@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Mesure le temps où les threads vCPU QEMU sont prêts sur l'hôte Linux."""
 import csv
+from bisect import bisect_left, bisect_right
 from fractions import Fraction
 import itertools
 import json
@@ -140,8 +141,12 @@ def residu_raccord(points):
 
 
 def chevauchement(intervalles, debut, fin, incertitude_debut=0, incertitude_fin=0):
+    # Un thread ne peut être en attente que dans un seul intervalle à la
+    # fois. Ignorer ceux qui sont entièrement hors de la fenêtre mesurée.
+    premier = bisect_right(intervalles, debut - incertitude_fin, key=lambda i: i[1])
+    dernier = bisect_left(intervalles, fin - incertitude_debut, key=lambda i: i[0])
     return sum(max(0, min(b + incertitude_fin, fin) - max(a + incertitude_debut, debut))
-               for a, b in intervalles)
+               for a, b in intervalles[premier:dernier])
 
 
 def rapproche(ligne, points, intervalles, residu):

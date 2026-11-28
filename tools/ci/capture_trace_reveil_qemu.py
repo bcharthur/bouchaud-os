@@ -100,6 +100,9 @@ def main():
     parser.add_argument("--smp", type=int, choices=(4, 8), default=4)
     parser.add_argument("--hote-cpus", type=int, choices=(2, 4))
     parser.add_argument("--trace-hote", action="store_true")
+    parser.add_argument("--qemu", default="qemu-system-x86_64")
+    parser.add_argument("--trace-qemu", type=Path)
+    parser.add_argument("--roms", type=Path)
     args = parser.parse_args()
     sortie = args.sortie.resolve()
     sortie.mkdir(parents=True, exist_ok=True)
@@ -115,7 +118,7 @@ def main():
         endpoint = Path(root) / "qmp"
         scenario = Path(root) / "scenario.img"
         shutil.copyfile(args.scenario, scenario)
-        cmd = ["qemu-system-x86_64", "-drive", f"format=raw,file={args.bios}",
+        cmd = [args.qemu, "-drive", f"format=raw,file={args.bios}",
                "-m", "4096", "-smp", str(args.smp), "-cpu", "max", "-display", "none", "-no-reboot",
                "-serial", f"file:{sortie / 'serial.log'}", "-netdev", "user,id=net0",
                "-device", "e1000,netdev=net0", "-audiodev", "none,id=muet",
@@ -123,6 +126,10 @@ def main():
                "-qmp", f"unix:{endpoint},server=on,wait=off"]
         if args.trace_hote:
             cmd += ['-S', '-debugcon', f'file:{sortie / "debugcon.bin"}']
+        if args.trace_qemu:
+            cmd += ['-trace', f'events={args.trace_qemu},file={sortie / "qemu-apic.trace"}']
+        if args.roms:
+            cmd += ['-L', str(args.roms)]
         if args.hote_cpus:
             cpus = sorted(os.sched_getaffinity(0))
             if len(cpus) < args.hote_cpus:

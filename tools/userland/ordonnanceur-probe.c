@@ -482,6 +482,18 @@ static void mesure_interface(struct phase *ph)
     memset(&ph->final, 0, sizeof ph->final);
     int comptes = lis_fil(&depart, NULL);
     long long attendu = maintenant_us();
+    /* Expérience de diagnostic. Seule la première échéance interactive est
+     * déphasée. La période, la charge et les règles du verdict suivent. */
+    const char *phase = getenv("BO_DIAG_PHASE_INTERACTIVE_US");
+    if (phase && strcmp(ph->nom, "sous charge (interactif)") == 0) {
+        char *fin;
+        long decalage = strtol(phase, &fin, 10);
+        if (fin == phase || *fin != '\0' || decalage < 0 || decalage >= 4000) {
+            fprintf(stderr, "Phase de diagnostic invalide : %s\n", phase);
+            exit(2);
+        }
+        attendu += decalage;
+    }
 
     for (int i = 0; i < REVEILS; i++) {
         attendu += PERIODE_US;
