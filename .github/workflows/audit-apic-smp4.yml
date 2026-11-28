@@ -1,0 +1,41 @@
+name: Extraire les traces APIC et ancres SMP4 existantes
+on:
+  push:
+    branches: [codex/audit-apic-smp4]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  lecture:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Vérifier les archives puis conserver les traces APIC et les ancres
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15274684253/zip" > traces.zip
+          printf '%s  %s\n' 54cf594b79ac1edb66df68256feb86a2389dc20f929741935cd768636fdc66eb traces.zip | sha256sum -c
+          mkdir preuves
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          import gzip
+
+          with ZipFile('traces.zip') as bundle:
+              for phase in (0, 1000, 2000, 3000):
+                  dossier = f'smp4-phase{phase}'
+                  sortie = Path('preuves', dossier)
+                  sortie.mkdir()
+                  (sortie / 'qemu-apic.trace.gz').write_bytes(bundle.read(f'{dossier}/qemu-apic.trace.gz'))
+                  with bundle.open(f'{dossier}/hote.trace.gz') as raw, gzip.open(raw, 'rt') as trace:
+                      ancres = [l for l in trace if any(m in l for m in ('sys_writev:', 'sys_enter_writev:', 'sys_write:', 'sys_enter_write:'))]
+                  if len(ancres) != 6:
+                      raise ValueError(f'{dossier} : {len(ancres)} ancres trouvées')
+                  (sortie / 'ancres.txt').write_text(''.join(ancres))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smp4-qemu-apic-et-horloge
+          path: preuves/
+          if-no-files-found: error
