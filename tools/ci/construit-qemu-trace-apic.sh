@@ -51,5 +51,6 @@ cd "$rep/build"
 "$rep/src/configure" --target-list=x86_64-softmmu --disable-docs --disable-werror \
   --disable-gtk --disable-sdl --disable-vnc --disable-curses --enable-slirp \
   --enable-trace-backends=simple
-ninja -j 4 qemu-system-x86_64
+ninja -j 4 qemu-system-x86_64 trace/trace-events-all
+test -s trace/trace-events-all
 ./qemu-system-x86_64 --version

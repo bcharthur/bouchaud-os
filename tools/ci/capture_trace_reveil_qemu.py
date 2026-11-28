@@ -34,7 +34,7 @@ def qmp(stream, command, args=None):
     raise RuntimeError("Connexion QMP interrompue")
 
 
-def capture(vm, endpoint, output, symbols, avec_trace_hote):
+def capture(vm, endpoint, output, symbols, avec_trace_hote, avec_trace_qemu):
     serial = output / "serial.log"
     with socket.socket(socket.AF_UNIX) as sock:
         sock.settimeout(10)
@@ -59,6 +59,8 @@ def capture(vm, endpoint, output, symbols, avec_trace_hote):
             finally:
                 if trace_hote is not None:
                     trace_hote.termine()
+            if avec_trace_qemu:
+                qmp(stream, "human-monitor-command", {"command-line": "trace-file flush"})
             for name, size in TAILLES.items():
                 path = output / name
                 response = qmp(stream, "human-monitor-command", {
@@ -140,7 +142,7 @@ def main():
         (sortie / 'qemu-argv.json').write_text(json.dumps(cmd) + '\n')
         with subprocess.Popen(cmd, stderr=stderr) as vm:
             try:
-                capture(vm, endpoint, sortie, symbols, args.trace_hote)
+                capture(vm, endpoint, sortie, symbols, args.trace_hote, args.trace_qemu is not None)
             finally:
                 if vm.poll() is None:
                     vm.terminate()

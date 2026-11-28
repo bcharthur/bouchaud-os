@@ -68,7 +68,7 @@ jobs:
           fi
           qemu="$RUNNER_TEMP/qemu-diag"
           export PYTHONPATH="$qemu/src/scripts:$GITHUB_WORKSPACE/tools/ci"
-          test -s "$qemu/build/trace-events-all"
+          test -s "$qemu/build/trace/trace-events-all"
           test -s "$qemu/src/pc-bios/bios-256k.bin"
           printf '%s\n' 'diag_*' > "$RUNNER_TEMP/qemu.events"
           rc=0
@@ -91,7 +91,7 @@ jobs:
                    "$dir/BO_TRACE_REVEIL" "$dir/echantillons.txt" "$dir/quantiles.csv" \
                    --file "$dir/BO_TRACE_FILE_TOTAL" "$dir/BO_TRACE_FILE" --horloge "$dir" &&
                  python3 tools/ci/trace_hote_reveil.py "$dir" &&
-                 python3 tools/ci/analyse_trace_apic_qemu.py "$qemu/build/trace-events-all" "$dir"; then
+                 python3 tools/ci/analyse_trace_apic_qemu.py "$qemu/build/trace/trace-events-all" "$dir"; then
                 printf '%s COLLECTE_OK\n' "$dir" | tee -a preuves/collecte.txt
               else
                 printf '%s COLLECTE_INCOMPLETE\n' "$dir" | tee -a preuves/collecte.txt
