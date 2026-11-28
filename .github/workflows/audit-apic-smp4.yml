@@ -21,6 +21,7 @@ jobs:
           from pathlib import Path
           from zipfile import ZipFile
           import gzip
+          import re
 
           with ZipFile('traces.zip') as bundle:
               for phase in (0, 1000, 2000, 3000):
@@ -29,7 +30,7 @@ jobs:
                   sortie.mkdir()
                   (sortie / 'qemu-apic.trace.gz').write_bytes(bundle.read(f'{dossier}/qemu-apic.trace.gz'))
                   with bundle.open(f'{dossier}/hote.trace.gz') as raw, gzip.open(raw, 'rt') as trace:
-                      ancres = [l for l in trace if any(m in l for m in ('sys_writev:', 'sys_enter_writev:', 'sys_write:', 'sys_enter_write:'))]
+                      ancres = [l for l in trace if re.search(r': sys_(?:enter_)?writev?[:(]', l)]
                   if len(ancres) != 6:
                       raise ValueError(f'{dossier} : {len(ancres)} ancres trouvées')
                   (sortie / 'ancres.txt').write_text(''.join(ancres))
