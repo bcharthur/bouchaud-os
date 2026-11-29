@@ -831,7 +831,7 @@ fn fil_verrou_suspendu() -> ! {
         // P13_TEMOIN_CONSOLE_SUIT_LE_FIL_V1 : deux temps, bornes ensemble.
         //   1. REVENDIQUER le coeur ou le fil est attache (sa file), hors
         //      d'execution -- un seul fil de banc gagne ; les autres
-        //      s'effacent. On sonde en dormant : un coeur non revendique
+        //      restent disponibles jusqu'a validation. On sonde en dormant : un coeur non revendique
         //      reste libre pour les ecrivains.
         //   2. TENIR ce coeur -- fil noyau, que le quantum ne coupe pas --
         //      jusqu'a ce que le fil y attende, PRET, avec du travail : des
@@ -844,27 +844,37 @@ fn fil_verrou_suspendu() -> ! {
         let ici = crate::arch::x86_64::smp::cpu_index();
         let debut = crate::kernel::timer::monotonic_ns();
         let borne = debut.saturating_add(VERROU_PRECONDITION_BORNE_NS);
-        while VERROU_REVENDIQUE.load(Ordering::Acquire) == usize::MAX
-            && crate::kernel::timer::monotonic_ns() < borne
-        {
+        // Une revendication n'est provisoire que tant que le fil reste
+        // attache a ce coeur. Ne pas parquer les autres candidats avant
+        // validation : le placement peut changer entre le CAS et le reveil.
+        let mut vu = crate::drivers::serial::fil_console_attend_avec_travail(ici, RAFALE_ARMEE.load(Ordering::Acquire));
+        while crate::kernel::timer::monotonic_ns() < borne {
+            if VERROU_SUSPENDU_FAIT.load(Ordering::Acquire) {
+                parque_fil_de_banc();
+            }
             if crate::drivers::serial::fil_console_attache_a(ici)
                 && VERROU_REVENDIQUE.compare_exchange(usize::MAX, ici, Ordering::AcqRel, Ordering::Acquire).is_ok()
             {
-                break;
+                vu = crate::drivers::serial::fil_console_attend_avec_travail(ici, RAFALE_ARMEE.load(Ordering::Acquire));
+                while !vu.0 && crate::kernel::timer::monotonic_ns() < borne {
+                    if !crate::drivers::serial::fil_console_attache_a(ici) {
+                        break;
+                    }
+                    core::hint::spin_loop();
+                    vu = crate::drivers::serial::fil_console_attend_avec_travail(ici, RAFALE_ARMEE.load(Ordering::Acquire));
+                }
+                if vu.0 {
+                    break;
+                }
+                // Le fil a quitte notre file : rendre la revendication
+                // pour que le candidat du nouveau coeur puisse la prendre.
+                let _ = VERROU_REVENDIQUE.compare_exchange(ici, usize::MAX, Ordering::AcqRel, Ordering::Acquire);
             }
             crate::kernel::task::sleep_ticks(1);
         }
         let revendique = VERROU_REVENDIQUE.load(Ordering::Acquire);
         if revendique != ici && revendique != usize::MAX {
-            // Un autre fil de banc tient le coeur du fil, ou a deja dit le refus.
             parque_fil_de_banc();
-        }
-        let mut vu = crate::drivers::serial::fil_console_attend_avec_travail(ici, RAFALE_ARMEE.load(Ordering::Acquire));
-        if revendique == ici {
-            while !vu.0 && crate::kernel::timer::monotonic_ns() < borne {
-                core::hint::spin_loop();
-                vu = crate::drivers::serial::fil_console_attend_avec_travail(ici, RAFALE_ARMEE.load(Ordering::Acquire));
-            }
         }
         precondition_us = crate::kernel::timer::monotonic_ns().saturating_sub(debut) / 1000;
         let a_moi = revendique == ici && vu.0 && !VERROU_SUSPENDU_FAIT.swap(true, Ordering::AcqRel);
