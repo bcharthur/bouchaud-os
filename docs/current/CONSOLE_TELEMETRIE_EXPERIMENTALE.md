@@ -111,3 +111,17 @@ Sur `e7f0b7191ac0c2b5086a8178b808df88ba59de17`, les quatre matrices TCG/KVM SMP1
 | KVM SMP4 | 835–925 | 1 111 / 4 480 / 4 599 ms | 181 / 181 / 181 ms |
 
 Les deux variantes ont zéro attente producteur dans les 16 bras correspondants. Les pics d’attente d’émission augmentent dans les quatre configurations. Dans ce témoin d’arrêt, un seul passage par bras et configuration permet d’établir l’intégrité et le code de sortie. Il n’établit pas de gain sur la durée de drainage. La fenêtre mesurée commence à l’observation hôte du marqueur et inclut le reste de l’arrêt. Les opérations de polling UART, les sorties de virtualisation et leur coût individuel restent sans mesure directe. [Campagne nominale corrigée](https://github.com/bcharthur/bouchaud-os/actions/runs/46246898685)
+
+## Producteurs série observés sous WHPX
+
+Le script `tools/perf/audit_producteurs_serie.py JOURNAL` compte les octets bruts, y compris préfixes et codes couleur, et les événements par intervalle entre la première et la dernière occurrence horodatée. La précision temporelle des préfixes est d’une seconde. Les deux journaux utilisateur proviennent de `b7cd529b`, avec des sessions et hôtes différents des campagnes KVM.
+
+| Producteur | SMP1, événements / octets / événements par seconde | SMP4, événements / octets / événements par seconde |
+|---|---:|---:|
+| M9_RS_START_RECU | 359 / 134 923 / 2,244 | 415 / 170 929 / 2,413 |
+| M9_RS_STATE | 1 409 / 130 791 / 8,698 | 1 630 / 151 709 / 9,477 |
+| LB:FRAME | 465 / 70 234 / 2,888 | 979 / 154 445 / 5,659 |
+
+`M9_RS_START_RECU` est émis par RequestServer lors de la réception d’une requête avec méthode et URL. `M9_RS_STATE` trace les transitions par identifiant de requête. Les deux sont conditionnés par `BOUCHAUD_M9`, activé dans le scénario E2E. Les états `DNSLookup → Error` servent au classement des erreurs externes E2E. `LB:FRAME` décrit les premières trames puis une trame sur 64, et possède une émission distincte après molette. Les scénarios E2E, `surface_declencheur.py` et le banc BrowserHost consomment ces preuves. Un changement de cadence doit donc conserver les événements requis ou adapter les consommateurs avec des témoins.
+
+Les octets et fréquences sont mesurés sur les journaux. Les coûts propres de formatage, copie, verrou, réveil, polling UART et sorties de VM par groupe ne sont pas isolés par ces journaux. Les comptes ci-dessus ne sont pas une mesure de ces coûts. La prochaine comparaison doit garder la recette Ladybird et les scénarios constants et attribuer ces coûts avant de modifier les émissions.
