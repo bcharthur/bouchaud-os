@@ -537,6 +537,7 @@ fn vide_differee_mure() -> bool {
     DIFFEREES[cpu].lis(t, DIFFEREE_REPERE.min(n), n, ecris_octets);
     DIFFEREES[cpu].retire(t, n);
     LIGNES_VIDANGEES.fetch_add(1, Ordering::Relaxed);
+    CONSOLE_TRAVAIL_EMIS.fetch_add(1, Ordering::Relaxed);
     true
 }
 
@@ -1170,6 +1171,7 @@ static CONSOLE_FIL_PRET: AtomicBool = AtomicBool::new(false);
 static CONSOLE_FIL_LANCE: AtomicBool = AtomicBool::new(false);
 static CONSOLE_FIL_ENDORMI: AtomicBool = AtomicBool::new(false);
 static CONSOLE_REPLI_SECURITE: AtomicBool = AtomicBool::new(false);
+static CONSOLE_TRAVAIL_EMIS: AtomicU64 = AtomicU64::new(0);
 static CONSOLE_DERNIER_PROGRES_NS: AtomicU64 = AtomicU64::new(0);
 /// BOUCHAUD_CONSOLE_REPLI_EXPLIQUE_V1 : le dernier tour du fil (qu'il ait
 /// emis ou non) et l'etat au moment du repli de securite -- un repli n'est
@@ -2019,6 +2021,7 @@ fn avance_tete(budget: usize, maintenant: u64) -> Option<bool> {
     let de = deja.max(CONSOLE_HORODATAGE).min(n);
     let a = de.saturating_add(budget).min(n);
     CONSOLE.lis(t, de, a, ecris_octets_sans_prefixe);
+    CONSOLE_TRAVAIL_EMIS.fetch_add(1, Ordering::Relaxed);
     if a < n {
         CONSOLE_ENTAME.store(a, Ordering::Relaxed);
         return Some(false);
@@ -2075,7 +2078,7 @@ fn vide_console_entiere() {
 /// SANS PROGRES, pas la vidange. Avec l'anneau de 512 Kio, un arriere plein
 /// demande plus de 5 s au debit du port (banc entrelacement KVM, detenteur
 /// suspendu 12 s : occupation 524 288, 8 lignes differees encore rangees au
-/// bilan, `lignes_vidangees=0`). Tant que le fil avance (`lus()` croit),
+/// bilan, `lignes_vidangees=0`). Tant que des morceaux ou lignes differees sont emis,
 /// l'echeance est repoussee ; plafond absolu : six fois la borne.
 fn attend_console_vide(borne_ns: u64) {
     if !console_active() {
@@ -2084,11 +2087,11 @@ fn attend_console_vide(borne_ns: u64) {
     let debut = crate::kernel::timer::monotonic_ns();
     let plafond = debut.saturating_add(borne_ns.saturating_mul(6));
     let mut echeance = debut.saturating_add(borne_ns);
-    let mut lus = CONSOLE.lus();
+    let mut lus = CONSOLE_TRAVAIL_EMIS.load(Ordering::Relaxed);
     let peut_ceder = crate::kernel::scheduler::preempt::cession_volontaire_sure();
     while !(CONSOLE.est_vide() && differees_vides()) {
         let maintenant = crate::kernel::timer::monotonic_ns();
-        let lus_maintenant = CONSOLE.lus();
+        let lus_maintenant = CONSOLE_TRAVAIL_EMIS.load(Ordering::Relaxed);
         if lus_maintenant != lus {
             lus = lus_maintenant;
             echeance = maintenant.saturating_add(borne_ns).min(plafond);
