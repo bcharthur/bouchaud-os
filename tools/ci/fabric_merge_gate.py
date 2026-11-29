@@ -17,9 +17,9 @@ PROFILES = QUALIFICATION["profiles"]
 
 def api(path, field):
     output = subprocess.check_output(
-        ["gh", "api", "--paginate", "--slurp", path], text=True,
+        ["gh", "api", "--paginate", path, "--jq", f".{field}[] | @json"], text=True,
     )
-    return [item for page in json.loads(output) for item in page[field]]
+    return [json.loads(line) for line in output.splitlines()]
 
 
 def latest_run(repo, sha, branch, workflow):

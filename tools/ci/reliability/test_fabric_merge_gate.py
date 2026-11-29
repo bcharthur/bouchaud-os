@@ -51,6 +51,30 @@ class MergeGate(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertFalse(fabric_merge_gate.valid_artifact({**artifact, **change}, run))
 
+    def test_inventory_matches_registered_names_after_partial_rerun(self):
+        import fabric_pr_gate
+
+        run = {"id": 12, "head_sha": "candidate", "run_attempt": 3, "created_at": "2026-11-26"}
+        digest = "sha256:" + "a" * 64
+        artifact = {"id": 42, "name": "fabric-verdict-1", "digest": digest,
+                    "created_at": "2026-11-27", "expired": False, "size_in_bytes": 1,
+                    "workflow_run": {"id": 12, "head_sha": "candidate"}}
+        job = {"name": "Bouchaud Fabric (périmètre migré)", "head_sha": "candidate",
+               "run_attempt": 1, "status": "completed", "conclusion": "success"}
+        required = ["fabric-verdict-{attempt}"]
+
+        def check(jobs, name):
+            with patch.object(fabric_pr_gate, "api", side_effect=[jobs, [artifact]]):
+                proof = {"checked": {name: {"id": 42, "digest": digest}}}
+                fabric_pr_gate.verify_archives("api", run, proof, required)
+
+        check([job], artifact["name"])
+        for jobs, name in (([], artifact["name"]), ([job, job], artifact["name"]),
+                           ([job], "fabric-verdict-3"), ([job], "journal"),
+                           ([job, {**job, "run_attempt": 2, "conclusion": "failure"}], artifact["name"])):
+            with self.subTest(jobs=jobs, name=name), self.assertRaises(ValueError):
+                check(jobs, name)
+
     def test_pr_gate_requires_live_attempts_and_archives(self):
         import fabric_pr_gate
 

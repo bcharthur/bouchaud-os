@@ -95,11 +95,25 @@ def verify(repo, head, branch):
 
 
 def verify_archives(path, run, proof, required):
-    if not required:
-        return
     checked = proof.get("checked", {})
-    if len(checked) != len(required):
-        raise ValueError("Inventaire des archives obligatoires incomplet.")
+    attempt = run["run_attempt"]
+    if attempt > 1 and any("{attempt}" in name for name in required):
+        # Une relance du seul profil réutilise le verdict du périmètre. Résoudre
+        # sa dernière exécution sur GitHub avant de reconstruire le nom requis.
+        jobs = api(f"{path}/runs/{run['id']}/jobs?filter=all&per_page=100", "jobs")
+        scope = [job for job in jobs if job["name"] == "Bouchaud Fabric (périmètre migré)"
+                 and job["head_sha"] == run["head_sha"] and 1 <= job["run_attempt"] <= attempt]
+        if not scope:
+            raise ValueError("Tentative du verdict Fabric introuvable.")
+        attempt = max(job["run_attempt"] for job in scope)
+        latest = [job for job in scope if job["run_attempt"] == attempt]
+        if len(latest) != 1 or latest[0]["status"] != "completed" or latest[0]["conclusion"] != "success":
+            raise ValueError("Dernier verdict Fabric ambigu ou en échec.")
+    expected = {name.format(sha=run["head_sha"], attempt=attempt) for name in required}
+    if set(checked) != expected:
+        raise ValueError("Noms des archives différents du registre de qualification.")
+    if not expected:
+        return
     listed = api(f"{path}/runs/{run['id']}/artifacts?per_page=100", "artifacts")
     for name, attested in checked.items():
         matches = [item for item in listed if item["name"] == name]
