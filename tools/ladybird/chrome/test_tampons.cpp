@@ -142,10 +142,14 @@ int main()
                 }
                 if (t == c.face)
                     ecrit_face = true;
-                tampons[t].copie_depuis(tampons[c.face < 0 ? t : c.face], c.rejeu(t, L, H));
-                c.rejeu_fait(t);
                 int x = static_cast<int>(alea() % L), y = static_cast<int>(alea() % H);
                 Rect r { x, y, 1 + static_cast<int>(alea() % (L - x)), 1 + static_cast<int>(alea() % (H - y)) };
+                if (trame % 5 == 0)
+                    r = { 0, 0, L, H };
+                auto rejeu = c.rejeu(t, L, H, r);
+                if (!rejeu.vide())
+                    tampons[t].copie_depuis(tampons[c.face], rejeu);
+                c.rejeu_fait(t);
                 uint32_t couleur = alea() | 1;
                 tampons[t].peint(r, couleur);
                 reference.peint(r, couleur);

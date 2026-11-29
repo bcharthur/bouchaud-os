@@ -87,15 +87,14 @@ struct Client {
     /// Ce qu'il faut recopier de la face vers `t` avant d'y peindre, pour que
     /// `t` porte exactement la derniere trame annoncee. Vide en V1, avant la
     /// premiere trame, ou si `t` est la face.
-    constexpr Rect rejeu(int t, int largeur, int hauteur) const
+    constexpr Rect rejeu(int t, int largeur, int hauteur, Rect reecrit = {}) const
     {
         if (nombre == 1 || face < 0 || t == face || t < 0 || t > 1 || rejoue[t])
             return {};
         // Un tampon qui n'a jamais porte de trame ne contient rien d'utile :
         // il recoit toute la surface.
-        if (!deja_annonce[t])
-            return Rect { 0, 0, largeur, hauteur };
-        return publie_face;
+        auto retard = deja_annonce[t] ? publie_face : Rect { 0, 0, largeur, hauteur };
+        return reecrit.intersecte(retard) == retard ? Rect {} : retard;
     }
 
     /// Le rejeu calcule par `rejeu(t)` vient d'etre recopie dans `t`.

@@ -1269,29 +1269,28 @@ inline Optional<Canvas> mapped_surface()
         s.surface_width, s.surface_height, s.surface_stride };
 }
 
-/// BOUCHAUD_GUI_SURFACE_DEUX_TAMPONS_V1 : avant toute peinture, choisit le
-/// tampon arriere et y rejoue depuis la face ce que la derniere trame a
-/// publie. Faux s'il faut attendre une `Liberation` -- rien n'est alors ecrit.
-/// En V1, toujours vrai et sans effet.
+/// Reserve le tampon avant de calculer le plan, qui avance le suivi de page.
 inline bool prepare_arriere()
 {
     auto& s = state();
-    if (s.tampons.nombre != 2)
+    if (s.tampons.choisit() >= 0)
         return true;
-    auto const t = s.tampons.choisit();
-    if (t < 0) {
-        ++s.tampons_attentes;
-        return false;
-    }
-    auto canvas_or_error = mapped_surface();
-    if (!canvas_or_error.has_value())
-        return false;
-    auto r = s.tampons.rejeu(t, s.surface_width, s.surface_height);
-    if (r.vide() || s.tampons.face < 0)
-        return true;
+    ++s.tampons_attentes;
+    return false;
+}
+
+/// Le mappage a reussi. Eviter la copie face-arriere lorsque la peinture
+/// qui suit reecrit integralement le rectangle en retard (scroll notamment).
+inline void rejoue_arriere(BouchaudDegat::Rect reecrit)
+{
+    auto& s = state();
+    auto const t = s.tampons.arriere;
+    auto r = s.tampons.rejeu(t, s.surface_width, s.surface_height, reecrit);
     // Une seule fois par preparation : une annonce ratee laisse ce tampon
     // arriere, et ce qui y est peint ne doit pas etre ecrase (test_tampons).
     s.tampons.rejeu_fait(t);
+    if (r.vide())
+        return;
     auto const pas = static_cast<size_t>(s.surface_stride);
     auto const octets_tampon = pas * static_cast<size_t>(s.surface_alloc_height);
     auto const* face = s.surface_mapping + static_cast<size_t>(s.tampons.face) * octets_tampon;
@@ -1305,7 +1304,6 @@ inline bool prepare_arriere()
         memcpy(arriere + decalage, face + decalage, static_cast<size_t>(x1 - x0) * 4);
     }
     s.tampons_rejeu_px += static_cast<u64>(x1 - x0) * static_cast<u64>(y1 - y0);
-    return true;
 }
 
 inline void fill_rect(Canvas const& canvas, int x, int y, int w, int h, u32 color)
@@ -2634,6 +2632,8 @@ inline bool compose_page(BouchaudDegat::Rect degat)
     // et grandit de ce que le chrome ajoute par-dessus : la barre d'outils si
     // elle est repeinte, la surface entiere sur une trame complete.
     auto publie = plan.publie;
+    // Chaque pixel de plan.publie sera efface ou copie depuis la page.
+    rejoue_arriere(plan.publie);
 
     // Un scroll peut endommager toute la page sans toucher le chrome.
     // Repeindre la barre si la surface a ete invalidee ou si la barre a change.
@@ -2744,6 +2744,7 @@ inline bool compose_toolbar_only()
     if (!canvas_or_error.has_value())
         return false;
     auto canvas = canvas_or_error.release_value();
+    rejoue_arriere({});
     draw_chrome(canvas);
 
     send_handshake();
