@@ -37,6 +37,23 @@ endif()
 find_package(CURL REQUIRED)""",
     )
 
+    services = "Services/Compositor"
+    (root / services / "BouchaudSurfaceTest.cpp").write_bytes(
+        Path(__file__).with_name("test-vulkan-surfaces.cpp").read_bytes()
+    )
+    remplace(
+        root, f"{services}/CMakeLists.txt", "add_executable(Compositor main.cpp)",
+        """add_executable(Compositor main.cpp)
+if (BOUCHAUD_VULKAN_COMPOSITOR)
+    add_executable(BouchaudSurfaceTest EXCLUDE_FROM_ALL BouchaudSurfaceTest.cpp BackingStoreManager.cpp)
+    target_include_directories(BouchaudSurfaceTest PRIVATE ${LADYBIRD_SOURCE_DIR}/Services/)
+    target_link_libraries(BouchaudSurfaceTest PRIVATE LibGfx LibCore LibIPC skia)
+    # Link the pinned static Rust crates with the runtime compositor link policy.
+    target_link_options(BouchaudSurfaceTest PRIVATE $<TARGET_PROPERTY:Compositor,LINK_OPTIONS>
+        LINKER:--wrap=_ZN9SkSurface10readPixelsERK8SkPixmapii)
+endif()""",
+    )
+
     # Do not inspect handles returned by an unsuccessful or truncated enumeration.
     vulkan = "Libraries/LibGfx/VulkanContext.cpp"
     remplace(
@@ -251,10 +268,14 @@ bool PaintingSurface::try_read_into_bitmap(Bitmap& bitmap, IntPoint source_posit
         static bool const partial = getenv("BOUCHAUD_SKIA_PARTIAL_READBACK") != nullptr;
         auto const damage = surface.bouchaud_readback_damage;
         surface.bouchaud_readback_damage.clear();
+        // Empty accumulated damage on an initialized store means its shared
+        // bitmap still contains every pixel. An absent rectangle is unknown.
+        if (partial && !needs_full_readback && damage.has_value() && damage->is_empty())
+            return;
         auto const start = MonotonicTime::now();
-        bool const copied_subset = partial && !needs_full_readback && damage.has_value()
-            && !damage->is_empty() && damage->size() != surface.size()
-            && surface.try_read_into_bitmap(*bitmap, damage->location(), damage);
+        bool const try_subset = partial && !needs_full_readback && damage.has_value()
+            && !damage->is_empty() && damage->size() != surface.size();
+        bool const copied_subset = try_subset && surface.try_read_into_bitmap(*bitmap, damage->location(), damage);
         surface.bouchaud_readback_succeeded = copied_subset || surface.try_read_into_bitmap(*bitmap);
         needs_full_readback = !surface.bouchaud_readback_succeeded;
         if (!surface.bouchaud_readback_succeeded) {
@@ -307,6 +328,35 @@ bool PaintingSurface::try_read_into_bitmap(Bitmap& bitmap, IntPoint source_posit
 #endif""",
     )
     remplace(
+        root, "Services/Compositor/ContextState.h", "    void invalidate_backing_stores();",
+        """    void invalidate_backing_stores();
+#ifdef BOUCHAUD_VULKAN_COMPOSITOR
+    void disable_gpu_publication()
+    {
+        m_bouchaud_cpu_publication = true;
+        invalidate_backing_stores();
+    }
+#endif""",
+    )
+    remplace(
+        root, "Services/Compositor/ContextState.h", "    RefPtr<Gfx::PaintingSurface> m_damage_surface;",
+        """    RefPtr<Gfx::PaintingSurface> m_damage_surface;
+#ifdef BOUCHAUD_VULKAN_COMPOSITOR
+    bool m_bouchaud_cpu_publication { false };
+#endif""",
+    )
+    remplace(
+        root, "Services/Compositor/ContextState.cpp",
+        "    return m_backing_store_manager.allocate_backing_stores(*allocation, skia_backend_context, presents_to_client(), gpu_sharing);",
+        """#ifdef BOUCHAUD_VULKAN_COMPOSITOR
+    if (m_bouchaud_cpu_publication) {
+        m_damage_surface = nullptr;
+        return m_backing_store_manager.allocate_backing_stores(*allocation, {}, presents_to_client(), gpu_sharing);
+    }
+#endif
+    return m_backing_store_manager.allocate_backing_stores(*allocation, skia_backend_context, presents_to_client(), gpu_sharing);""",
+    )
+    remplace(
         root, "Services/Compositor/CompositorState.cpp",
         """    context->did_finish_gpu_present(bitmap_id);
     if (context->presents_to_client()) {
@@ -317,6 +367,14 @@ bool PaintingSurface::try_read_into_bitmap(Bitmap& bitmap, IntPoint source_posit
         // The Skia completion callback reached the event loop. Require the
         // corresponding Vulkan surface and successful readback before attesting.
         auto const& rendered = context->latest_rendered_surface();
+        if (rendered && rendered->on_flush && !rendered->bouchaud_readback_succeeded) {
+            // Never publish stale pixels. The failed buffer was never sent to
+            // the UI. Allocate new IDs and repaint the viewport using CPU.
+            context->disable_gpu_publication();
+            resize_backing_stores_if_needed(context_id, *context);
+            schedule_pending_present_frame_if_unblocked(context_id, *context);
+            return;
+        }
         static bool reported_vulkan_render = false;
         if (!reported_vulkan_render && rendered && rendered->skia_backend_context() && rendered->bouchaud_readback_succeeded) {
             dbgln("LADYBIRD_RENDER_BACKEND=vulkan");
