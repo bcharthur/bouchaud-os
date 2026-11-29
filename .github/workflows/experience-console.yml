@@ -8,6 +8,7 @@ on:
       - 'tools/ci/*console*'
 permissions:
   contents: read
+  actions: read
 jobs:
   images:
     runs-on: ubuntu-24.04
@@ -17,7 +18,23 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Réutiliser les trois BIOS de la campagne appariée
+        id: archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15276151797/zip" > bios.zip; then
+            echo 'Archive indisponible : reconstruction des trois SHA historiques.'
+            echo 'reutilise=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf '%s  %s\n' 17baf8363be1ad039b87f6733ad27547b3f964042c7640807147e9a584bef999 bios.zip | sha256sum -c
+          unzip -q bios.zip -d images
+          (cd images && sha256sum -c SHA256SUMS)
+          echo 'reutilise=true' >> "$GITHUB_OUTPUT"
       - name: Trois BIOS vérifiés, même outil et même runner
+        if: steps.archive.outputs.reutilise == 'false'
         env:
           BASE: 95ab0678d7a60d419a2bc26f573b5fe1329e2742
           CAPACITE: 64b5b3fb6ba1aaff969c52a4b58f0cba5b96474e

@@ -28,9 +28,13 @@ def main():
     signature = b"KVMKVMKVM" if o.accel == "kvm" else b"TCGTCGTCGTCG"
     t_arret = None
     with tempfile.TemporaryDirectory() as rep, (o.preuves / "qemu.log").open("w") as journal:
+        bios = Path(rep) / "bios.bin"
         disque = Path(rep) / "arret.img"
+        # Le périphérique IDE attend un nœud inscriptible. Les entrées
+        # attestées restent intactes et QEMU ne reçoit que des copies.
+        shutil.copyfile(o.bios, bios)
         shutil.copyfile(o.image, disque)
-        commande = [o.qemu, *args, "-drive", f"format=raw,file={o.bios},readonly=on",
+        commande = [o.qemu, *args, "-drive", f"format=raw,file={bios}",
                     "-drive", f"format=raw,file={disque}", "-m", "2048", "-smp", str(o.smp),
                     "-display", "none", "-no-reboot", "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
                     "-serial", f"file:{serial}"]
