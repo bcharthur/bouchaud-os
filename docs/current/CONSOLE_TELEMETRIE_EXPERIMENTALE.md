@@ -81,3 +81,33 @@ foreach ($Smp in 1,4) {
 Jouer le même ordre de gestes pour chaque bras. Attendre le bureau, ouvrir Ladybird, visiter la même page légère puis Google et YouTube, ouvrir et changer des onglets, défiler, fermer puis rouvrir Ladybird, utiliser le Terminal et arrêter l’OS. Conserver les journaux QEMU et les captures. Refaire le bloc en ordre inverse pour mesurer la dispersion. Extraire `BOUCHAUD_CONSOLE_BILAN`, `BOUCHAUD_CONSOLE_CONTRE_PRESSION`, les marqueurs de chargement et de trame, la latence d’entrée et la sortie QEMU. Exécuter l’essai uniquement si le ZIP GitHub est toujours disponible et conforme. Les commandes WHPX n’ont pas été exécutées sur Windows lors de cette reprise.
 
 Le premier essai nominal TCG SMP4 a produit six bancs d’entrelacement valides. La médiane des pics série vaut 254 ms sur la base, 640 ms avec capacité seule et 652 ms avec l’attente de vidange. La médiane des attentes producteur est de 417,5 sur la base et zéro avec le nouveau tampon. Les trois essais d’arrêt se sont terminés avant l’amorçage parce que QEMU refuse le nœud IDE en lecture seule. Le banc corrigé présente une copie inscriptible du BIOS et maintient l’original attesté intact. Un essai local TCG SMP1 a confirmé le code QEMU 33 et la présence des 600 lignes. La reprise GitHub emploie les BIOS historiques vérifiés, avec une reconstruction aux mêmes SHA si l’archive devient indisponible. [Archive de la première mesure nominale TCG SMP4](https://github.com/bcharthur/bouchaud-os/actions/runs/46245947981/artifacts/15304870165)
+
+## Parcours graphique apparié
+
+Le parcours KVM SMP4 a exécuté six démarrages sur le même runner. Les trois BIOS proviennent de la première campagne et conservent leur manifeste de SHA. Le même disque, le même artefact Ladybird et le même collecteur ont été vérifiés et utilisés pour les six bras. Les cinq scénarios exigés sont verts à chaque démarrage. [Archive KVM SMP4 vérifiée](https://github.com/bcharthur/bouchaud-os/actions/runs/46246313007/artifacts/15304722090)
+
+| Mesure | Base | Capacité | Vidange |
+|---|---:|---:|---:|
+| Clic d’ouverture → première trame | 2 297 ms | 2 297 ms | 2 297 ms |
+| Hôte → bureau | 4 558–4 808 ms | 4 807–4 808 ms | 4 558–4 808 ms |
+| Page lourde → pixels utiles | 11 164–11 409 ms | 11 420–11 665 ms | 11 664 ms |
+| Première molette → trame | 125 ms | 125–378 ms | 379–631 ms |
+| Échantillons CPU du fil console | 14–16 % | 12–15 % | 10–15 % |
+| Octets série bruts | 525 338–525 784 | 522 776–531 757 | 526 785–533 766 |
+
+Il y a deux ouvertures par bras et deux observations CPU par ouverture. Le collecteur observe certains marqueurs par sondage. Ces mesures n’établissent pas de réduction nette du CPU ou du volume série. La queue de la première molette demande davantage de répétitions avec la même page et le même rythme.
+
+Dans les deux journaux WHPX précédemment fournis pour le SHA `b7cd529b`, les lignes portant `[ladybird-bouchaud]` ou `[LB:…]` représentent 927 193 octets (52,8 %) en SMP1 et 1 138 293 (55,7 %) en SMP4. Ce classement inclut les préfixes de journaux. Les trois plus gros groupes identifiés sont `M9_RS_START_RECU`, `M9_RS_STATE` et `LB:FRAME`. Les deux derniers ont des consommateurs CI existants. Prioriser la mesure du coût de ces événements et le décompte de leur répétition avant d’expérimenter une émission agrégée. Les mesures n’autorisent pas à retirer leurs marqueurs de preuve.
+
+## Qualification nominale et arrêt
+
+Sur `e7f0b7191ac0c2b5086a8178b808df88ba59de17`, les quatre matrices TCG/KVM SMP1/4 sont vertes. Les 24 essais d’entrelacement, les huit témoins de panique et les 12 arrêts propres passent. Les 12 arrêts renvoient le code QEMU 33 et conservent les 600 lignes numérotées. Les quatre archives de matrice ont été vérifiées par SHA-256.
+
+| Configuration | Attentes de la base, sur deux essais | Médiane des pics série, base / capacité / vidange | Observation du marqueur → sortie, base / capacité / vidange |
+|---|---:|---:|---:|
+| TCG SMP1 | 524–533 | 102 / 237 / 239 ms | 60 / 60 / 60 ms |
+| TCG SMP4 | 307–442 | 116 / 216 / 207 ms | 60 / 60 / 40 ms |
+| KVM SMP1 | 1 035–1 039 | 1 585 / 5 904 / 5 850 ms | 763 / 723 / 763 ms |
+| KVM SMP4 | 835–925 | 1 111 / 4 480 / 4 599 ms | 181 / 181 / 181 ms |
+
+Les deux variantes ont zéro attente producteur dans les 16 bras correspondants. Les pics d’attente d’émission augmentent dans les quatre configurations. Dans ce témoin d’arrêt, un seul passage par bras et configuration permet d’établir l’intégrité et le code de sortie. Il n’établit pas de gain sur la durée de drainage. La fenêtre mesurée commence à l’observation hôte du marqueur et inclut le reste de l’arrêt. Les opérations de polling UART, les sorties de virtualisation et leur coût individuel restent sans mesure directe. [Campagne nominale corrigée](https://github.com/bcharthur/bouchaud-os/actions/runs/46246898685)
