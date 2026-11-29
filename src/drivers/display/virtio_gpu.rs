@@ -2207,22 +2207,26 @@ unsafe fn texture_pour(p: &mut Peripherique, c: &CoucheGpu, trame_n: u64, prises
     }
     let texture = TextureFenetre { id, noeud: c.noeud, largeur: c.largeur, hauteur: c.hauteur, utilisee: trame_n };
     let attache_contexte = cg::contexte(true, id);
-    let requete = &attache_contexte[..];
     #[cfg(feature = "banc-gpu-refus-contexte")]
-    let requete = {
+    let (retour, injection) = {
         static UNE_FOIS: AtomicBool = AtomicBool::new(true);
         if UNE_FOIS.swap(false, Ordering::Relaxed) {
-            // Virgl ne retourne pas le statut de ctx_attach_resource. Au même
-            // point d'acquisition, demander une seconde création de l'ID déjà
-            // alloué : le périphérique renvoie ERR_INVALID_RESOURCE_ID.
-            crate::serial_println!("GPU_COMPOSITION_INJECTION creation_double_avant_contexte=1");
-            &cree[..]
+            // QEMU 8.2 VirGL ignore le statut de RESOURCE_CREATE_3D et de
+            // CTX_ATTACH_RESOURCE. SET_SCANOUT vérifie en revanche la ressource
+            // avant de changer le scanout, y compris sur cette ancienne version.
+            // La texture réelle n'est pas encore liée au contexte.
+            crate::serial_println!("GPU_COMPOSITION_INJECTION scanout_inconnu_avant_contexte=1");
+            let r = Rect { x: 0, y: 0, largeur: 1, hauteur: 1 };
+            (scanout(&mut p.file, 0, RESSOURCE_INCONNUE, r), true)
         } else {
-            requete
+            (p.file.commande(&attache_contexte, ENTETE), false)
         }
     };
-    let retour = p.file.commande(requete, ENTETE);
-    if retour != Ok(RESP_OK_NODATA) {
+    #[cfg(not(feature = "banc-gpu-refus-contexte"))]
+    let (retour, injection) = (p.file.commande(&attache_contexte, ENTETE), false);
+    // Même si un hôte acquitte à tort l'injection, ne jamais publier une
+    // texture non rattachée. Le banc exige toujours le véritable code 4611.
+    if retour != Ok(RESP_OK_NODATA) || injection {
         if !p.file.cassee {
             let liberee = retire_texture_fenetre(p, texture, false);
             crate::serial_println!("GPU_COMPOSITION_REFUS_CONTEXTE reponse={:?} pages_et_id_rendus={}", retour, liberee as u8);

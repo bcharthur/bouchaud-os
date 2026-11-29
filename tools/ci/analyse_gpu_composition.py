@@ -187,7 +187,7 @@ def refus_contexte(serie, capture):
     if any(m in texte for m in ("KERNEL PANIC", "panicked at", "TEXTURE_RETENUE", "SCANOUT_ABANDON")):
         return 1
     etapes = (
-        "GPU_COMPOSITION_INJECTION creation_double_avant_contexte=1",
+        "GPU_COMPOSITION_INJECTION scanout_inconnu_avant_contexte=1",
         "GPU_COMPOSITION_REFUS_CONTEXTE reponse=Ok(4611) pages_et_id_rendus=1",
         "GPU_COMPOSITION_ECHEC raison=contexte-texture-refuse file_cassee=0 repli=composition-processeur reprise=dans-5s",
         "BOUCHAUD_GPU_COMPOSITION_REPRISE tentative=1",

@@ -112,7 +112,7 @@ jobs:
           cp target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin boot-panne.bin
           cargo bootimage --locked --features banc-gpu-refus-contexte
           cp target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin boot-refus.bin
-          grep -aq creation_double_avant_contexte boot-refus.bin
+          grep -aq scanout_inconnu_avant_contexte boot-refus.bin
           cp boot-livre.bin target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin
           if grep -aq GPU_COMPOSITION_INJECTION boot-livre.bin; then echo "INJECTION_DANS_L_IMAGE_LIVREE" >&2; exit 1; fi
           grep -aq GPU_COMPOSITION_INJECTION boot-panne.bin
