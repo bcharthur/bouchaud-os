@@ -1,4 +1,4 @@
-name: Déphasage SMP4 TCG et chronologie APIC
+name: Témoin alterné SMP4 du réveil périodique précis
 on:
   push:
     branches: [codex/trace-smp4-heberge]
@@ -51,6 +51,7 @@ jobs:
           BOUCHAUD_BUILD_COMMIT="$(git rev-parse --short=12 HEAD)" cargo bootimage --features diag-trace-reveil
           tools/ci/fabrique-scenario-endurance.sh scenario
           sed -i '1i export BO_ORDO_TRACE_FILE=/ordo-trace.txt' scenario/scenario/autorun
+          printf 'reveil-precis\n' >> scenario/scenario/autorun
           for copie in 1 2 3; do
             printf 'echo TRACE_EXPORT_COPIE_%s\ncat /ordo-trace.txt\n' "$copie"
           done >> scenario/scenario/autorun
@@ -59,7 +60,7 @@ jobs:
           cp scenario/scenario/autorun "$RUNNER_TEMP/autorun"
           sha256sum target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             "$RUNNER_TEMP/qemu-diag/build/qemu-system-x86_64" > preuves/inputs.sha256
-      - name: Mesurer quatre phases sur le même hôte
+      - name: Comparer le mode périodique existant sur le même hôte
         run: |
           set -euo pipefail
           target=target/x86_64-bouchaud_os/debug
@@ -72,12 +73,14 @@ jobs:
           test -s "$qemu/src/pc-bios/bios-256k.bin"
           printf '%s\n' 'diag_*' > "$RUNNER_TEMP/qemu.events"
           rc=0
-          for phase in 0 2000 1000 3000; do
-              dir="preuves/smp4-phase$phase"
-              image="$RUNNER_TEMP/scenario-$phase.img"
+          numero=0
+          for mode in off on on off; do
+              numero=$((numero + 1))
+              dir="preuves/smp4-$numero-$mode"
+              image="$RUNNER_TEMP/scenario-$numero.img"
               mkdir "$dir"
               {
-                printf 'export BO_DIAG_PHASE_INTERACTIVE_US=%s\n' "$phase"
+                printf 'reveil-precis on\nreveil-precis periodique %s\nreveil-precis\n' "$mode"
                 cat "$RUNNER_TEMP/autorun"
               } > scenario/scenario/autorun
               (cd tools/userland && IMAGE="$image" ./mkdisk.sh "$GITHUB_WORKSPACE/scenario/scenario")

@@ -1,0 +1,14 @@
+# Diagnostic de l’inversion SMP4 en TCG
+
+Les échecs qualifiés historiques se trouvent aux cycles 42 et 102. Au cycle 102, les P99 filtrés valent 3 268 µs en classe normale et 3 781 µs en classe interactive. Le pire réveil est un rang différent. Aucune trace hôte/vecteur ne permet de reconstruire ce cycle a posteriori. Les comparaisons appariées précédentes n’ont pas démontré une régression de CI/CD Fabric. [Cycle 102](https://github.com/bcharthur/bouchaud-os/actions/runs/46140306888/job/140966706757)
+
+Le LAPIC TCG est périodique, environ 4 ms par quantum. La période de la sonde est de 16 ms. Une échéance située juste après un tir peut attendre le suivant. La phase du sommeil, le CPU qui le détecte et l’élection suivant la publication influent sur la latence. Dans deux P99 interactifs réussis des essais déphasés, la plus grande part du délai jusqu’à l’IRQ précède le callback prévu. Le callback a quelques microsecondes de retard et la trace ne relève aucune attente Linux avant l’IRQ sur ces deux rangs. Les quatre P99 normaux restent au-dessus de 5,137 ms, donc aucun des essais ne reproduit l’inversion. [Essais déphasés](https://github.com/bcharthur/bouchaud-os/actions/runs/46173632019)
+
+## Mécanismes existants à distinguer
+
+- `arme_echeance` publie l’échéance de sommeil après le parking. La voie cœur occupé peut avancer l’échéance interactive en mode **TSC-deadline**. Elle ne programme pas le LAPIC périodique.
+- En TCG, le réglage expérimental `reveil-precis periodique on` autorise le raccourcissement du compteur avant HLT, avec restauration au réveil. Ce code existe déjà dans `arme_reveil_precis_sous_drapeau`. Le réglage est OFF par défaut après un A/B antérieur non convaincant. Il ne force pas un tir anticipé sur tous les cœurs occupés.
+- Le vecteur 0xF1 sert au timer local et aux IPI de replanification. `sert_echeances_au_vecteur_local` filtre les échéances et respecte les exclusions de verrou et de transition avant `wake_sleepers`. Le balayage publie les tâches dues. Les files et notifications transversales gardent leurs propres délais avant élection et reprise.
+- Les traces APIC utilisent les échéances et callbacks QEMU, la destination, la demande et l’acceptation du vecteur. Les traces RAM invitées relient entrée IRQ, scan et publication. Les rapprochements ambigus, dont ceux qui peuvent sélectionner le quantum précédent, restent hors preuve causale.
+
+La nouvelle expérience compare `off / on / on / off` sur le même runner avec phase inchangée, même image invité diagnostique, même charge et mêmes règles du verdict. Elle vérifie l’effet du réglage déjà présent et enregistre ses compteurs. L’effet sur l’inversion historique nécessite un véritable rang fautif, son rang normal de référence et une chronologie raccordée. Aucun changement de la politique par défaut n’est envisagé avant cette preuve.
