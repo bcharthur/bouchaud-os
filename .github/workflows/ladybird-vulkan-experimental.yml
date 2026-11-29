@@ -9,6 +9,11 @@ on:
     paths:
       - '.github/workflows/ladybird-vulkan-experimental.yml'
       - 'third_party/UPSTREAM.md'
+      - 'src/drivers/display/**'
+      - 'src/gui/**'
+      - 'src/compat/linux/virtgpu.rs'
+      - 'Cargo.toml'
+      - '.github/workflows/gpu-composition.yml'
       - 'tools/ladybird/**'
       - 'tools/ci/apt-installe.sh'
       - 'tools/ci/ladybird_empreinte.py'

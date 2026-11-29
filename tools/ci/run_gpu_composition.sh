@@ -122,6 +122,12 @@ if [ -n "${GPU_COMPOSITION_BOOT_PANNE:-}" ]; then
   python3 tools/ci/analyse_gpu_composition.py panne "$SORTIE/panne/serie.log" "$SORTIE/panne/capture.png" || echec=1
 fi
 
+if [ -n "${GPU_COMPOSITION_BOOT_REFUS:-}" ]; then
+  BOOT=$GPU_COMPOSITION_BOOT_REFUS
+  CAPTURE_A=50 demarre refus-contexte 70 virtio-gpu-gl-pci 'export BO_AUTOSTART_APP=/mire-gpu'
+  python3 tools/ci/analyse_gpu_composition.py refus-contexte "$SORTIE/refus-contexte/serie.log" "$SORTIE/refus-contexte/capture.png" || echec=1
+fi
+
 if [ "$echec" = 0 ]; then
   echo "GPU_COMPOSITION_BANC_OK"
 else

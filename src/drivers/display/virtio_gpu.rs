@@ -2135,18 +2135,28 @@ pub fn oublie_surface(noeud: usize) {
 /// Detache et detruit la texture de l'emplacement `i`, puis rend la surface.
 /// Une commande sans reponse : la surface n'est JAMAIS rendue (l'hote peut
 /// encore tenir ses pages) -- fuite bornee plutot que memoire partagee.
-unsafe fn rend_texture(p: &mut Peripherique, i: usize) {
-    let Some(t) = p.textures[i].take() else { return };
-    let ok = p.file.commande(&cg::contexte(false, t.id), ENTETE) == Ok(RESP_OK_NODATA)
-        && p.file.commande(&cg::detache_memoire(t.id), ENTETE) == Ok(RESP_OK_NODATA)
-        && p.file.commande(&cg::libere(t.id), ENTETE) == Ok(RESP_OK_NODATA);
-    if ok {
+unsafe fn rend_texture(p: &mut Peripherique, i: usize) -> bool {
+    let Some(t) = p.textures[i].take() else { return true };
+    retire_texture_fenetre(p, t, true)
+}
+
+unsafe fn retire_texture_fenetre(p: &mut Peripherique, t: TextureFenetre, dans_contexte: bool) -> bool {
+    // Un refus explicite de CTX_ATTACH_RESOURCE n'acquiert aucune liaison
+    // au contexte. ATTACH_BACKING a déjà acquis la référence sur les pages.
+    let hors_contexte = !dans_contexte
+        || p.file.commande(&cg::contexte(false, t.id), ENTETE) == Ok(RESP_OK_NODATA);
+    let detachee = hors_contexte
+        && p.file.commande(&cg::detache_memoire(t.id), ENTETE) == Ok(RESP_OK_NODATA);
+    if detachee {
         crate::kernel::partage::ferme(t.noeud);
-    } else {
+    }
+    let liberee = detachee && p.file.commande(&cg::libere(t.id), ENTETE) == Ok(RESP_OK_NODATA);
+    if !liberee {
         COMPOSITION_INVALIDE.store(true, Ordering::Release);
         ECHEC_DEFINITIF.store(true, Ordering::Release);
-        crate::serial_println!("GPU_COMPOSITION_TEXTURE_RETENUE id={:#x} noeud={} (sans reponse : surface jamais rendue)", t.id, t.noeud);
+        crate::serial_println!("GPU_COMPOSITION_TEXTURE_RETENUE id={:#x} noeud={} pages_detachees={}", t.id, t.noeud, detachee as u8);
     }
+    liberee
 }
 
 /// L'emplacement de la texture de `c`, cree et attache s'il le faut. Rend
@@ -2165,9 +2175,8 @@ unsafe fn texture_pour(p: &mut Peripherique, c: &CoucheGpu, trame_n: u64, prises
             .filter(|&i| prises & (1 << i) == 0)
             .min_by_key(|&i| p.textures[i].map(|t| t.utilisee).unwrap_or(0)))
         .ok_or("aucun-emplacement")?;
-    if p.textures[i].is_some() {
-        rend_texture(p, i);
-        if p.file.cassee { return Err("file-cassee"); }
+    if !rend_texture(p, i) {
+        return Err("texture-precedente-retenue");
     }
     let octets_total = (c.octets as usize).checked_mul(c.tampons as usize).ok_or("taille")?;
     // Liste des pages : tampon DMA partage, pris une fois.
@@ -2176,12 +2185,9 @@ unsafe fn texture_pour(p: &mut Peripherique, c: &CoucheGpu, trame_n: u64, prises
         p.entrees = Some((phys, virt as usize));
     }
     let (entrees_p, entrees_v) = p.entrees.ok_or("dma-entrees")?;
-    // Sur le TAS : 32 Kio sur la pile du bureau depasseraient son budget
-    // (verifie-pile-noyau-profondeur.py). Rare : une fois par texture.
-    let mut liste = alloc::vec![cg::Entree::default(); ENTREES_MAX];
-    let n = cg::entrees_memoire(c.frames, octets_total, PAGE, &mut liste).ok_or("pages-surface")?;
-    let octets_liste = cg::encode_entrees(&liste[..n],
-        core::slice::from_raw_parts_mut(entrees_v as *mut u8, ENTREES_OCTETS)).ok_or("liste-pages")?;
+    let tampon = core::slice::from_raw_parts_mut(entrees_v as *mut u8, ENTREES_OCTETS);
+    let octets_liste = cg::encode_pages(c.frames, octets_total, PAGE, tampon).ok_or("pages-surface")?;
+    let n = octets_liste / 16;
     let id = cg::TEXTURE_BASE + i as u32;
     let cree = cg::cree_texture(id, c.largeur, c.hauteur).ok_or("texture-invalide")?;
     if p.file.commande(&cree, ENTETE) != Ok(RESP_OK_NODATA) {
@@ -2192,16 +2198,38 @@ unsafe fn texture_pour(p: &mut Peripherique, c: &CoucheGpu, trame_n: u64, prises
     let attache = p.file.commande_chainee(&cg::entete_attache(id, n as u32), entrees_p, octets_liste as u32, ENTETE);
     if attache != Ok(RESP_OK_NODATA) {
         if !p.file.cassee {
-            let _ = p.file.commande(&cg::libere(id), ENTETE);
             crate::kernel::partage::ferme(c.noeud);
+            if p.file.commande(&cg::libere(id), ENTETE) != Ok(RESP_OK_NODATA) {
+                ECHEC_DEFINITIF.store(true, Ordering::Release);
+            }
         }
         return Err("memoire-texture-refusee");
     }
-    if p.file.commande(&cg::contexte(true, id), ENTETE) != Ok(RESP_OK_NODATA) {
-        p.textures[i] = Some(TextureFenetre { id, noeud: c.noeud, largeur: c.largeur, hauteur: c.hauteur, utilisee: trame_n });
+    let texture = TextureFenetre { id, noeud: c.noeud, largeur: c.largeur, hauteur: c.hauteur, utilisee: trame_n };
+    let attache_contexte = cg::contexte(true, id);
+    let requete = &attache_contexte[..];
+    #[cfg(feature = "banc-gpu-refus-contexte")]
+    let requete = {
+        static UNE_FOIS: AtomicBool = AtomicBool::new(true);
+        if UNE_FOIS.swap(false, Ordering::Relaxed) {
+            // Virgl ne retourne pas le statut de ctx_attach_resource. Au même
+            // point d'acquisition, demander une seconde création de l'ID déjà
+            // alloué : le périphérique renvoie ERR_INVALID_RESOURCE_ID.
+            crate::serial_println!("GPU_COMPOSITION_INJECTION creation_double_avant_contexte=1");
+            &cree[..]
+        } else {
+            requete
+        }
+    };
+    let retour = p.file.commande(requete, ENTETE);
+    if retour != Ok(RESP_OK_NODATA) {
+        if !p.file.cassee {
+            let liberee = retire_texture_fenetre(p, texture, false);
+            crate::serial_println!("GPU_COMPOSITION_REFUS_CONTEXTE reponse={:?} pages_et_id_rendus={}", retour, liberee as u8);
+        }
         return Err("contexte-texture-refuse");
     }
-    p.textures[i] = Some(TextureFenetre { id, noeud: c.noeud, largeur: c.largeur, hauteur: c.hauteur, utilisee: trame_n });
+    p.textures[i] = Some(texture);
     let creees = GPU_TEXTURES_CREEES.fetch_add(1, Ordering::Relaxed) + 1;
     crate::serial_println!(
         "GPU_COMPOSITION_TEXTURE id={:#x} {}x{} pas={} tampons={} pages_fusionnees={} (adossee a la surface, zero copie) creees={}",

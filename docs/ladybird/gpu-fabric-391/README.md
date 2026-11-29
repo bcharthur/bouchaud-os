@@ -117,3 +117,11 @@ BO_SMOKE_ACCEL=tcg BO_SMOKE_SURFACE=double BO_SMOKE_SKIA_PARTIAL_READBACK=1 \
   tools/ci/run_ladybird_skia_ab.sh target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
   "$natif" "$rootfs" target/resultats-ladybird-venus 3
 ```
+
+## Textures de fenêtre du bureau Atelier
+
+Le pilote encode les groupes de pages contiguës directement dans le tampon DMA du périphérique. Il économise une allocation de 32 Kio à la création d’une texture de fenêtre. Sur WSL x86-64, un banc hôte de 2 048 pages, épinglé au CPU 13, mesure 2 184 → 1 832 ns par liste contiguë et 4 050 → 2 688 ns par liste fragmentée (médianes ABBA de dix lots de 10 000 par bras). Le coût mesuré porte sur les descripteurs. Pour reproduire, placer le banc à côté du fichier `src/drivers/display/composition_gpu.rs` de chaque révision, compiler avec `rustc --edition=2021 -O`, ajouter `--cfg historique` pour `927ee97`, puis exécuter les binaires dans l’ordre ABBA. [Banc hôte](mesure-descripteurs.rs) · [Durées des lots](descripteurs-tcg-hote.tsv)
+
+Sous QEMU 10.2.1 TCG SMP2 avec VirGL et llvmpipe, les deux noyaux passent la mire de 640 × 400 (254 934 pixels exacts, 1 066 blancs de l’animation, zéro pixel faux), l’occlusion DOOM et le repli 2D. L’A/B interne de composition réduit le temps de dessin CPU de 1 934,5 à 92,5 µs par trame sur le candidat. Entre les deux noyaux en VirGL, la présentation mesurée passe de 2 984,5 à 3 118 µs, avec 2 104,5 trames par intervalle de 30 s dans les deux cas. Le banc ne démontre pas de gain de cadence du bureau entre ces noyaux.
+
+Au point de rattachement d’une texture déjà adossée aux pages du client, le noyau de banc demande au périphérique une seconde création du même identifiant. QEMU refuse cette commande par `ERR_INVALID_RESOURCE_ID`. Après le détachement confirmé, le noyau rend la référence partagée et détruit la ressource. Le bureau passe au CPU, reprend le GPU après 5 s et réutilise l’identifiant `0xb200`. Sa capture retrouve les mêmes 254 934 pixels exacts. Un premier témoin utilisant un contexte absent avait reçu un acquittement de QEMU malgré une erreur VirGL ultérieure. Le verdict de refus exige donc la réponse numérique 4611, les libérations, la reprise dans l’ordre et les pixels. [Lanceur et analyse de la mire](../../../tools/ci/run_gpu_composition.sh)
