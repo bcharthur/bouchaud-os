@@ -1,5 +1,7 @@
 # Mesures GPU Fabric sous WSL
 
+La série suivante mesure les lectures et dépôts Canvas2D, la réutilisation des textures GPU et la recopie des zones de défilement qui se chevauchent. [Résultats et reproduction](transferts-canvas.md)
+
 Le 29 novembre 2026, le banc a tourné sur Ubuntu 26.04 sous WSL2, avec Clang 20.1.8, le loader Vulkan 1.4.350, le pilote logiciel Lavapipe et le port Ladybird épinglé à `cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6`.
 
 ## Lectures des tampons du compositeur

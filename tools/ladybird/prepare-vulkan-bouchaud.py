@@ -72,6 +72,18 @@ def prepare_canvas_snapshots(root: Path) -> None:
             context.presented_surface = create_presented_canvas_surface(source);
         m_canvas_surface_registry.set_canvas_surface(canvas_id, *context.presented_surface);
     }""")
+    remplace(root, registry, "    CanvasId allocate_canvas_id()", """    void discard_gpu_snapshot(CanvasId id)
+    {
+        m_presented_images.remove(id);
+    }
+
+    CanvasId allocate_canvas_id()""")
+    remplace(root, host, "            canvas_context->command_player->play(segment.commands);",
+             """            // The same synchronous segment replaces this presentation. Other
+            // consumers keep their sk_sp; Skia still preserves their pixels.
+            if (segment.present && !canvas_context->presented_surface)
+                m_canvas_surface_registry.discard_gpu_snapshot(segment.canvas_id);
+            canvas_context->command_player->play(segment.commands);""")
     remplace(root, "Libraries/LibWeb/Painting/DisplayListPlayerSkia.cpp",
              """    auto* canvas_surface = registry->canvas_surface(command.canvas_id);
     if (!canvas_surface)
@@ -81,11 +93,116 @@ def prepare_canvas_snapshots(root: Path) -> None:
              "    auto image = registry->presented_image(command.canvas_id);")
 
 
+def prepare_canvas_transfers(root: Path) -> None:
+    """Clip Canvas2D transfers and reuse small, immutable ImageData sources."""
+    canvas = "Libraries/LibWeb/HTML/Canvas"
+    view = "Libraries/LibWebView"
+    impl = f"{canvas}/Canvas2DContextBase.cpp"
+    # Only getImageData consumes the snapshot privately and returns a fresh JS
+    # array. Generic bitmap consumers may mutate their result.
+    remplace(root, f"{canvas}/Canvas2DContextBase.h", "read_pixels(Gfx::IntRect const&);",
+             "read_pixels(Gfx::IntRect const&, bool for_image_data = false);")
+    remplace(root, impl, "Canvas2DContextBase::read_pixels(Gfx::IntRect const& rect)",
+             "Canvas2DContextBase::read_pixels(Gfx::IntRect const& rect, bool for_image_data)")
+    remplace(root, impl, "m_transport->read_back_pixels(rect)",
+             "m_transport->read_back_pixels(rect, for_image_data)")
+    # A signed WebIDL origin plus a negative extent may exceed 32 bits.
+    # Narrow the source only once it is inside the canvas.
+    remplace(root, impl, "auto source_rect = Gfx::Rect { x, y, abs_width, abs_height };",
+             "Gfx::Rect<i64> source_rect { x, y, abs_width, abs_height };")
+    remplace(root, impl, "source_rect.intersected(Gfx::IntRect { {}, m_size });",
+             "source_rect.intersected(Gfx::IntRect { {}, m_size }.to_type<i64>());")
+    remplace(root, impl, "read_pixels(source_rect_intersected);",
+             "read_pixels(source_rect_intersected.to_type<int>(), true);")
+    # Pixels outside the canvas remain transparent in the allocated ImageData.
+    remplace(root, impl,
+             "    painter->draw_bitmap(image_data_bitmap->rect().to_type<float>(), snapshot, snapshot.rect(),",
+             """    auto destination = source_rect_intersected.translated(-source_rect.x(), -source_rect.y());
+    painter->draw_bitmap(destination.to_type<float>(), snapshot, snapshot.rect(),""")
+    remplace(root, impl, "    auto dst_rect = Gfx::FloatRect { dx + dirty_x, dy + dirty_y, dirty_width, dirty_height };",
+             "    // Compute the destination after validating the source bitmap below.")
+    remplace(root, impl, "    auto source_rect = Gfx::IntRect { dirty_x, dirty_y, dirty_width, dirty_height };",
+             "    Gfx::Rect<i64> requested { static_cast<i64>(dirty_x), static_cast<i64>(dirty_y), static_cast<i64>(dirty_width), static_cast<i64>(dirty_height) };")
+    remplace(root, impl, "    auto bitmap_snapshot = MUST(Gfx::Bitmap::create_shareable(source_bitmap->format(), source_bitmap->alpha_type(), source_rect.size()));",
+             """    // Only the intersection with this canvas can survive the untransformed
+    // putImageData. Keep the caller's pixel snapshot at recording time.
+    auto const origin_x = static_cast<i64>(dx);
+    auto const origin_y = static_cast<i64>(dy);
+    auto destination = requested.intersected(source_bitmap->rect().to_type<i64>())
+                           .translated(origin_x, origin_y)
+                           .intersected(Gfx::IntRect { {}, m_size }.to_type<i64>());
+    if (destination.is_empty())
+        return {};
+    auto source_rect = destination.translated(-origin_x, -origin_y).to_type<int>();
+    auto dst_rect = destination.to_type<float>();
+    auto bitmap_snapshot = TRY_OR_THROW_OOM(realm().vm(), Gfx::Bitmap::create_shareable(source_bitmap->format(), source_bitmap->alpha_type(), source_rect.size()));""")
+    remplace(root, f"{canvas}/RemoteCanvas2DTransport.h", "read_back_pixels(Gfx::IntRect const&) = 0;",
+             "read_back_pixels(Gfx::IntRect const&, bool for_image_data) = 0;")
+    remplace(root, f"{view}/CompositorHostBase.cpp", "read_back_pixels(Gfx::IntRect const& rect) override",
+             "read_back_pixels(Gfx::IntRect const& rect, bool for_image_data) override")
+    remplace(root, f"{view}/CompositorHostBase.cpp", "auto shareable_bitmap = m_connection->get_canvas_pixels(*m_canvas_id, rect)",
+             "auto shareable_bitmap = m_connection->get_canvas_pixels(*m_canvas_id, rect, for_image_data)")
+    header = f"{view}/CompositorConnection.h"
+    connection = f"{view}/CompositorConnection.cpp"
+    remplace(root, header, "get_canvas_pixels(Web::Painting::CanvasId, Gfx::IntRect);",
+             "get_canvas_pixels(Web::Painting::CanvasId, Gfx::IntRect, bool for_image_data = false);")
+    remplace(root, header, "    struct PendingScreenshot {", """    struct CanvasPixelRead {
+        Web::Painting::CanvasId id;
+        Gfx::IntRect rect;
+        Gfx::ShareableBitmap pixels;
+    };
+    Optional<CanvasPixelRead> m_last_canvas_read;
+
+    struct PendingScreenshot {""")
+    remplace(root, connection, "    auto encoded_message = MUST(Messages::CompositorWebContentServer::UpdateCanvas2dStream::static_encode(stream.take_segments()));",
+             """    auto segments = stream.take_segments();
+    if (m_last_canvas_read.has_value()) {
+        for (auto const& segment : segments) {
+            if (segment.canvas_id == m_last_canvas_read->id && !segment.commands.is_empty()) {
+                m_last_canvas_read.clear();
+                break;
+            }
+        }
+    }
+    auto encoded_message = MUST(Messages::CompositorWebContentServer::UpdateCanvas2dStream::static_encode(segments));""")
+    remplace(root, connection, "    async_destroy_canvas_context(canvas_id);",
+             """    if (m_last_canvas_read.has_value() && m_last_canvas_read->id == canvas_id)
+        m_last_canvas_read.clear();
+    async_destroy_canvas_context(canvas_id);""")
+    remplace(root, connection, "    m_has_lost_compositor = true;",
+             "    m_has_lost_compositor = true;\n    m_last_canvas_read.clear();")
+    remplace(root, connection, "CompositorConnection::get_canvas_pixels(Web::Painting::CanvasId canvas_id, Gfx::IntRect rect)",
+             "CompositorConnection::get_canvas_pixels(Web::Painting::CanvasId canvas_id, Gfx::IntRect rect, bool for_image_data)")
+    remplace(root, connection, """    auto response = send_sync<Messages::CompositorWebContentServer::GetCanvasPixels>(canvas_id, rect);
+    return response->take_pixels();""",
+             """    if (for_image_data && m_last_canvas_read.has_value()
+        && m_last_canvas_read->id == canvas_id && m_last_canvas_read->rect == rect)
+        return m_last_canvas_read->pixels;
+
+    auto response = send_sync_but_allow_failure<Messages::CompositorWebContentServer::GetCanvasPixels>(canvas_id, rect);
+    if (!response) {
+        did_lose_compositor();
+        return {};
+    }
+    auto pixels = response->take_pixels();
+    // The compositor creates a fresh shared bitmap for each read. Retain at
+    // most one small mapping; ImageData owns its separately converted array.
+    if (for_image_data && pixels.is_valid() && pixels.bitmap()->size() == rect.size()
+        && pixels.bitmap()->size_in_bytes() <= 16 * KiB)
+        m_last_canvas_read = CanvasPixelRead { canvas_id, rect, pixels };
+    return pixels;""")
+    remplace(root, "Services/Compositor/CanvasHost.cpp",
+             "    surface.read_into_bitmap(*bitmap, clipped_rect.location());",
+             """    if (!surface.try_read_into_bitmap(*bitmap, clipped_rect.location(), bitmap->rect()))
+        return {};""")
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("usage: prepare-vulkan-bouchaud.py LADYBIRD_WORKTREE")
     root = Path(sys.argv[1])
     prepare_canvas_snapshots(root)
+    prepare_canvas_transfers(root)
     deps = "Meta/CMake/check_for_dependencies.cmake"
     remplace(
         root, deps,

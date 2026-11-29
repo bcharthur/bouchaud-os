@@ -7,6 +7,8 @@
 #include <core/SkCanvas.h>
 #include <core/SkPaint.h>
 #include <core/SkPixmap.h>
+#include <gpu/ganesh/GrBackendSurface.h>
+#include <gpu/ganesh/SkImageGanesh.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -73,6 +75,54 @@ static void verify_canvas_snapshot(RefPtr<Gfx::SkiaBackendContext> const& contex
     VERIFY(pixels->scanline(3)[8] == 0xff00ff00u);
 }
 
+// An observer that holds a previous presentation forces Skia to preserve it.
+// Observe the actual backend texture across otherwise identical small writes.
+static void verify_canvas_texture_reuse(Gfx::SkiaBackendContext& context, bool discard)
+{
+    Web::Painting::CanvasSurfaceRegistry registry;
+    auto id = registry.allocate_canvas_id();
+    auto source = Gfx::PaintingSurface::create_with_size({ 512, 256 },
+        Gfx::BitmapFormat::BGRA8888, Gfx::AlphaType::Premultiplied, context);
+    source->canvas().clear(SK_ColorBLUE);
+    VERIFY(registry.publish_gpu_snapshot(id, *source));
+    auto texture = [&] {
+        GrBackendTexture result;
+        VERIFY(SkImages::GetBackendTextureFromImage(registry.presented_image(id).get(), &result, false));
+        return result;
+    };
+    auto previous = texture();
+    unsigned changes = 0;
+    read_calls = 0;
+    sk_sp<SkImage> held;
+    auto start = nanoseconds();
+    for (int i = 0; i < 48; ++i) {
+        if (i == 24)
+            held = registry.presented_image(id);
+        if (discard)
+            registry.discard_gpu_snapshot(id);
+        SkPaint paint;
+        paint.setColor(SkColorSetARGB(255, i, 0, 0));
+        source->canvas().drawRect(SkRect::MakeXYWH(8, 8, 16, 16), paint);
+        VERIFY(registry.publish_gpu_snapshot(id, *source));
+        auto current = texture();
+        changes += !previous.isSameTexture(current);
+        previous = current;
+    }
+    context.flush_and_submit(&source->sk_surface());
+    auto result = source->snapshot_bitmap();
+    auto elapsed = nanoseconds() - start;
+    VERIFY(read_calls == 1);
+    VERIFY(changes == (discard ? 1u : 48u));
+    VERIFY(result->scanline(9)[9] == 0xff2f0000u && result->scanline(0)[0] == 0xff0000ffu);
+    registry.remove_canvas_surface(id);
+    source->canvas().clear(SK_ColorGREEN);
+    source->canvas().drawImage(held, 0, 0);
+    auto saved = source->snapshot_bitmap();
+    VERIFY(saved->scanline(9)[9] == 0xff170000u && saved->scanline(0)[0] == 0xff0000ffu);
+    printf("canvas_frames=48 discard=%u changed_textures=%u through_read_us=%llu\n",
+        discard, changes, static_cast<unsigned long long>(elapsed / 1000));
+}
+
 int main(int argc, char** argv)
 {
     VERIFY(argc == 2 || (argc == 3 && strcmp(argv[2], "retry") == 0));
@@ -86,6 +136,10 @@ int main(int argc, char** argv)
     VERIFY(static_cast<bool>(context) == expect_gpu);
 
     verify_canvas_snapshot(context);
+    if (context) {
+        verify_canvas_texture_reuse(*context, partial);
+        verify_canvas_texture_reuse(*context, !partial);
+    }
 
     using Manager = Compositor::BackingStoreManager;
     u64 calls = 0, bytes = 0, elapsed = 0;

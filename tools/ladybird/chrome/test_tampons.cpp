@@ -97,6 +97,30 @@ int main()
     }
 
     {
+        // Tous les recouvrements d'un rectangle, y compris les bords et le vide.
+        bool exact = true;
+        for (int x = -2; x < 7; ++x) {
+            for (int y = -2; y < 7; ++y) {
+                for (int w = 0; w < 8; ++w) {
+                    for (int h = 0; h < 8; ++h) {
+                        int visites[5][5] {};
+                        Rect ecrit { x, y, w, h };
+                        BouchaudTampons::pour_chaque_bande({ 0, 0, 5, 5 }, ecrit, [&](Rect bande) {
+                            for (int j = bande.y; j < bande.y + bande.h; ++j)
+                                for (int i = bande.x; i < bande.x + bande.w; ++i)
+                                    ++visites[j][i];
+                        });
+                        for (int j = 0; j < 5; ++j)
+                            for (int i = 0; i < 5; ++i)
+                                exact &= visites[j][i] == ecrit.intersecte({ i, j, 1, 1 }).vide();
+                    }
+                }
+            }
+        }
+        verifie(exact, "chaque pixel a conserver est recopie une fois, aucun pixel repeint ne l'est");
+    }
+
+    {
         // Une annonce ratee (canal plein) : le meme tampon reste l'arriere.
         Client c = Client::negocie(2, true);
         c.choisit();
@@ -163,8 +187,9 @@ int main()
                 if (trame % 5 == 0)
                     r = { 0, 0, L, H };
                 auto rejeu = c.rejeu(t, L, H, r);
-                if (!rejeu.vide())
-                    tampons[t].copie_depuis(tampons[c.face], rejeu);
+                BouchaudTampons::pour_chaque_bande(rejeu, r, [&](Rect bande) {
+                    tampons[t].copie_depuis(tampons[c.face], bande);
+                });
                 c.rejeu_fait(t);
                 uint32_t couleur = alea() | 1;
                 tampons[t].peint(r, couleur);

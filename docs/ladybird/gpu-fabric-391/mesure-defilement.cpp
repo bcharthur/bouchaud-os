@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 using namespace BouchaudTampons;
@@ -25,8 +26,21 @@ static Rect rectangle_a_rejouer(T const& tampons, int arriere, Rect dommage)
         return tampons.rejeu(arriere, largeur, hauteur);
 }
 
-int main()
+template<typename R, typename Copie>
+static void rejoue(R retard, R dommage, Copie copie)
 {
+    if constexpr (requires { pour_chaque_bande(retard, dommage, copie); })
+        pour_chaque_bande(retard, dommage, copie);
+    else if (!retard.vide())
+        copie(retard);
+}
+
+int main(int argc, char** argv)
+{
+    bool mobile = argc == 2 && std::strcmp(argv[1], "mobile") == 0;
+    if (argc > 1 && !mobile)
+        return 2;
+    std::vector<uint32_t> reference(largeur * hauteur);
     std::array<std::vector<uint32_t>, 2> surfaces;
     for (auto& pixels : surfaces)
         pixels.resize(largeur * hauteur);
@@ -39,26 +53,29 @@ int main()
             std::abort();
         int haut = trame == 0 ? 0 : barre;
         Rect dommage { 0, haut, largeur, hauteur - haut };
-        auto rejeu = rectangle_a_rejouer(tampons, arriere, dommage);
-        for (int y = rejeu.y; y < rejeu.y + rejeu.h; ++y) {
-            auto offset = y * largeur + rejeu.x;
-            std::copy_n(surfaces[tampons.face].begin() + offset, rejeu.w, surfaces[arriere].begin() + offset);
-            octets += sizeof(uint32_t) * rejeu.w;
-        }
+        if (mobile && trame > 0)
+            dommage = Rect { trame % 2, haut, largeur - 1, hauteur - haut };
+        auto retard = rectangle_a_rejouer(tampons, arriere, dommage);
+        rejoue(retard, dommage, [&](Rect r) {
+            for (int y = r.y; y < r.y + r.h; ++y) {
+                auto offset = y * largeur + r.x;
+                std::copy_n(surfaces[tampons.face].begin() + offset, r.w, surfaces[arriere].begin() + offset);
+                octets += sizeof(uint32_t) * r.w;
+            }
+        });
         tampons.rejeu_fait(arriere);
-        std::fill(surfaces[arriere].begin() + haut * largeur, surfaces[arriere].end(), trame + 1u);
+        for (int y = dommage.y; y < dommage.y + dommage.h; ++y) {
+            auto offset = y * largeur + dommage.x;
+            std::fill_n(surfaces[arriere].begin() + offset, dommage.w, trame + 1u);
+            std::fill_n(reference.begin() + offset, dommage.w, trame + 1u);
+        }
         int ancienne_face = tampons.face;
         tampons.annonce(arriere, dommage);
         if (ancienne_face >= 0 && !tampons.libere(ancienne_face))
             std::abort();
         auto const& publiee = surfaces[tampons.face];
-        for (int y = 0; y < hauteur; ++y) {
-            auto attendu = y < barre ? 1u : trame + 1u;
-            for (int x = 0; x < largeur; ++x) {
-                if (publiee[y * largeur + x] != attendu)
-                    std::abort();
-            }
-        }
+        if (publiee != reference)
+            std::abort();
     }
     std::printf("frames=%d width=%d height=%d toolbar=%d replay_bytes=%llu\n",
         trames, largeur, hauteur, barre, static_cast<unsigned long long>(octets));

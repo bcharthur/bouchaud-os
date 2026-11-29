@@ -1301,4 +1301,13 @@ python3 tools/ci/ladybird_runtime_verdict.py "$LOG" \
     --json-out "convergence-browser-host${SUFFIXE}.json"
 # BOUCHAUD_DRAIN_MESURE_V1 : voir run_ladybird_endurance.sh.
 awk '{ gsub(/\x1b\[[0-9;]*m/, "") } match($0, /M9_BODY_DRAIN_DONE total=[0-9]+ deja_livre=[0-9]+ recupere=[0-9]+/) { s = substr($0, RSTART, RLENGTH); sub(/.*recupere=/, "", s); n++; if (s + 0 > 0) { k++; o += s } } END { printf "  DRAIN_MESURE drains=%d recupere_non_nul=%d octets_recuperes=%d\n", n, k, o }' "$LOG"
+if [[ ${BO_SMOKE_CANVAS_TRANSFERTS:-0} == 1 ]]; then
+  for preuve in 'CANVAS_TRANSFERTS_OK lectures=48 ms=' 'CANVAS_BORDS_OK' 'CANVAS_DEPOTS_OK partiels=24 hors_cadre=1 ms='; do
+    grep -aEq "\[LB:JS\] onglet=[0-9]+ log $preuve" "$LOG" || { echo "LADYBIRD_CANVAS_ECHEC preuve=$preuve"; exit 1; }
+  done
+  if grep -aEq '\[LB:JS\] onglet=[0-9]+ log CANVAS_TRANSFERTS_ECHEC ' "$LOG"; then
+    echo "LADYBIRD_CANVAS_ECHEC pixels"
+    exit 1
+  fi
+fi
 echo LADYBIRD_BROWSER_HOST_OK

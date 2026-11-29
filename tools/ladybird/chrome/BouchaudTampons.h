@@ -34,6 +34,30 @@ static constexpr unsigned CAPACITE_DEUX_TAMPONS = 1;
 
 using Rect = BouchaudDegat::Rect;
 
+/// Visite exactement les pixels du retard qui survivront a la prochaine
+/// peinture. Les bandes laterales sont limitees a la hauteur du recouvrement.
+template<typename Copie>
+constexpr void pour_chaque_bande(Rect retard, Rect reecrit, Copie copie)
+{
+    if (retard.vide())
+        return;
+    auto const centre = retard.intersecte(reecrit);
+    if (centre.vide()) {
+        copie(retard);
+        return;
+    }
+    Rect const bandes[] = {
+        { retard.x, retard.y, retard.w, centre.y - retard.y },
+        { retard.x, centre.y + centre.h, retard.w, retard.y + retard.h - (centre.y + centre.h) },
+        { retard.x, centre.y, centre.x - retard.x, centre.h },
+        { centre.x + centre.w, centre.y, retard.x + retard.w - (centre.x + centre.w), centre.h },
+    };
+    for (auto bande : bandes) {
+        if (!bande.vide())
+            copie(bande);
+    }
+}
+
 struct Client {
     /// Le contrat retenu : 1 (V1) ou 2.
     int nombre { 1 };

@@ -1244,7 +1244,10 @@ inline Optional<Canvas> mapped_surface()
     // Tous les tampons offerts, dans le meme mappage : le tampon `t` commence
     // a `t * pas * hauteur` (BOUCHAUD_GUI_SURFACE_DEUX_TAMPONS_V1).
     auto offerts = static_cast<size_t>(s.tampons_offerts == 2 ? 2 : 1);
-    auto bytes = stride_bytes * height_rows * offerts;
+    auto const octets_tampon = stride_bytes * height_rows;
+    if (octets_tampon > SIZE_MAX / offerts)
+        return {};
+    auto bytes = octets_tampon * offerts;
     if (bytes == 0)
         return {};
     if (!s.surface_mapping) {
@@ -1264,7 +1267,6 @@ inline Optional<Canvas> mapped_surface()
     auto const arriere = s.tampons.nombre == 2 ? s.tampons.arriere : 0;
     if (arriere < 0)
         return {};
-    auto const octets_tampon = stride_bytes * height_rows;
     return Canvas { s.surface_mapping + static_cast<size_t>(arriere) * octets_tampon,
         s.surface_width, s.surface_height, s.surface_stride };
 }
@@ -1295,15 +1297,15 @@ inline void rejoue_arriere(BouchaudDegat::Rect reecrit)
     auto const octets_tampon = pas * static_cast<size_t>(s.surface_alloc_height);
     auto const* face = s.surface_mapping + static_cast<size_t>(s.tampons.face) * octets_tampon;
     auto* arriere = s.surface_mapping + static_cast<size_t>(t) * octets_tampon;
-    auto const x0 = clamp(r.x, 0, s.surface_alloc_width);
-    auto const y0 = clamp(r.y, 0, s.surface_alloc_height);
-    auto const x1 = clamp(r.x + r.w, x0, s.surface_alloc_width);
-    auto const y1 = clamp(r.y + r.h, y0, s.surface_alloc_height);
-    for (int y = y0; y < y1; ++y) {
-        auto const decalage = static_cast<size_t>(y) * pas + static_cast<size_t>(x0) * 4;
-        memcpy(arriere + decalage, face + decalage, static_cast<size_t>(x1 - x0) * 4);
-    }
-    s.tampons_rejeu_px += static_cast<u64>(x1 - x0) * static_cast<u64>(y1 - y0);
+    r = r.intersecte({ 0, 0, s.surface_alloc_width, s.surface_alloc_height });
+    BouchaudTampons::pour_chaque_bande(r, reecrit, [&](auto bande) {
+        auto const octets = static_cast<size_t>(bande.w) * 4;
+        for (int y = bande.y; y < bande.y + bande.h; ++y) {
+            auto const decalage = static_cast<size_t>(y) * pas + static_cast<size_t>(bande.x) * 4;
+            memcpy(arriere + decalage, face + decalage, octets);
+        }
+        s.tampons_rejeu_px += static_cast<u64>(bande.w) * bande.h;
+    });
 }
 
 inline void fill_rect(Canvas const& canvas, int x, int y, int w, int h, u32 color)
