@@ -14,10 +14,78 @@ def remplace(root: Path, chemin: str, source: str, cible: str) -> None:
     fichier.write_text(texte.replace(source, cible, 1), encoding="utf-8")
 
 
+def prepare_canvas_snapshots(root: Path) -> None:
+    """Keep an immutable Skia image at the presentation boundary of GPU canvases."""
+    registry = "Libraries/LibWeb/Painting/CanvasSurfaceRegistry.h"
+    remplace(root, registry, "#include <AK/HashMap.h>", "#include <AK/HashMap.h>\n#include <core/SkImage.h>")
+    remplace(root, registry, "        m_surfaces.set(id, move(surface));",
+             "        m_presented_images.remove(id);\n        m_surfaces.set(id, move(surface));")
+    remplace(root, registry, "    void remove_canvas_surface(CanvasId id)\n    {",
+             """    bool publish_gpu_snapshot(CanvasId id, Gfx::PaintingSurface const& surface)
+    {
+        if (!surface.skia_backend_context())
+            return false;
+        auto image = surface.sk_image_snapshot<sk_sp<SkImage>>();
+        if (!image)
+            return false;
+        m_presented_images.set(id, move(image));
+        m_surfaces.remove(id);
+        return true;
+    }
+
+    sk_sp<SkImage> presented_image(CanvasId id) const
+    {
+        if (auto it = m_presented_images.find(id); it != m_presented_images.end())
+            return it->value;
+        auto const* surface = canvas_surface(id);
+        return surface ? surface->sk_image_snapshot<sk_sp<SkImage>>() : nullptr;
+    }
+
+    void remove_canvas_surface(CanvasId id)
+    {
+        m_presented_images.remove(id);""")
+    remplace(root, registry, "    u64 m_next_canvas_id { 1 };",
+             "    u64 m_next_canvas_id { 1 };\n    HashMap<CanvasId, sk_sp<SkImage>> m_presented_images;")
+
+    host = "Services/Compositor/CanvasHost.cpp"
+    remplace(root, "Services/Compositor/CanvasHost.h",
+             "        NonnullRefPtr<Gfx::PaintingSurface> presented_surface;",
+             "        RefPtr<Gfx::PaintingSurface> presented_surface;")
+    remplace(root, host, """    auto presented_surface = create_presented_canvas_surface(command_player->surface());
+    auto canvas_id = m_canvas_surface_registry.create_canvas_surface(presented_surface);
+    Canvas2DContext context {
+        .command_player = command_player.release_nonnull(),
+        .presented_surface = move(presented_surface),
+    };""",
+             """    auto canvas_id = m_canvas_surface_registry.allocate_canvas_id();
+    Canvas2DContext context { .command_player = command_player.release_nonnull(), .presented_surface = {} };
+    present_canvas_2d_context(canvas_id, context);""")
+    remplace(root, host, """    copy_surface_contents(context.command_player->surface(), context.presented_surface);
+    m_canvas_surface_registry.set_canvas_surface(canvas_id, context.presented_surface);""",
+             """    auto& source = *context.command_player->surface();
+    if (m_canvas_surface_registry.publish_gpu_snapshot(canvas_id, source)) {
+        context.presented_surface = nullptr;
+    } else {
+        if (context.presented_surface)
+            copy_surface_contents(source, *context.presented_surface);
+        else
+            context.presented_surface = create_presented_canvas_surface(source);
+        m_canvas_surface_registry.set_canvas_surface(canvas_id, *context.presented_surface);
+    }""")
+    remplace(root, "Libraries/LibWeb/Painting/DisplayListPlayerSkia.cpp",
+             """    auto* canvas_surface = registry->canvas_surface(command.canvas_id);
+    if (!canvas_surface)
+        return;
+
+    auto image = canvas_surface->sk_image_snapshot<sk_sp<SkImage>>();""",
+             "    auto image = registry->presented_image(command.canvas_id);")
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("usage: prepare-vulkan-bouchaud.py LADYBIRD_WORKTREE")
     root = Path(sys.argv[1])
+    prepare_canvas_snapshots(root)
     deps = "Meta/CMake/check_for_dependencies.cmake"
     remplace(
         root, deps,
@@ -287,6 +355,11 @@ bool PaintingSurface::try_read_into_bitmap(Bitmap& bitmap, IntPoint source_posit
         if (!surface.bouchaud_readback_succeeded) {
             warnln("[LB:SKIA] readback=failed");
             return;
+        }
+        static bool reported_subset = false;
+        if (copied_subset && !reported_subset) {
+            dbgln("[LB:SKIA] readback=partial");
+            reported_subset = true;
         }
         static u64 successful_readbacks = 0;
         if (++successful_readbacks == 1)

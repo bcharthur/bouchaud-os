@@ -1094,6 +1094,10 @@ if [ "$AFFICHAGE" = venus ] && [ "$SKIA_BACKEND" = vulkan ]; then
     echo "LADYBIRD_FUNCTIONAL_SMOKE fail raison=readback_skia" >&2
     exit 1
   fi
+  if [ "${BO_SMOKE_SKIA_PARTIAL_READBACK:-0}" = 1 ] && ! grep -aFq '[LB:SKIA] readback=partial' "$LOG"; then
+    echo "LADYBIRD_FUNCTIONAL_SMOKE fail raison=aucune_lecture_partielle" >&2
+    exit 1
+  fi
 fi
 
 # For the completed-frame qualification, also require the new compositor

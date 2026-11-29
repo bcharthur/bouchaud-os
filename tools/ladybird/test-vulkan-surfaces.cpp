@@ -3,6 +3,7 @@
 #include <LibGfx/Bitmap.h>
 #include <LibGfx/PaintingSurface.h>
 #include <LibGfx/SharedImageBuffer.h>
+#include <LibWeb/Painting/CanvasSurfaceRegistry.h>
 #include <core/SkCanvas.h>
 #include <core/SkPaint.h>
 #include <core/SkPixmap.h>
@@ -39,6 +40,39 @@ static u64 nanoseconds()
     return static_cast<u64>(ts.tv_sec) * 1000000000 + static_cast<u64>(ts.tv_nsec);
 }
 
+static void verify_canvas_snapshot(RefPtr<Gfx::SkiaBackendContext> const& context)
+{
+    Web::Painting::CanvasSurfaceRegistry registry;
+    auto make_surface = [&] {
+        return Gfx::PaintingSurface::create_with_size({ 17, 19 },
+            Gfx::BitmapFormat::BGRA8888, Gfx::AlphaType::Premultiplied, context);
+    };
+    RefPtr<Gfx::PaintingSurface> draw = make_surface();
+    draw->canvas().clear(SK_ColorRED);
+    auto id = registry.allocate_canvas_id();
+    read_calls = 0;
+    VERIFY(registry.publish_gpu_snapshot(id, *draw) == static_cast<bool>(context));
+    if (!context)
+        registry.set_canvas_surface(id, *draw);
+    auto red_frame = registry.presented_image(id);
+    VERIFY(red_frame);
+    draw->canvas().clear(SK_ColorGREEN);
+    if (context)
+        VERIFY(registry.publish_gpu_snapshot(id, *draw));
+    auto green_frame = registry.presented_image(id);
+    VERIFY(green_frame);
+    registry.remove_canvas_surface(id);
+    VERIFY(!registry.presented_image(id));
+    draw = nullptr;
+    auto composite = make_surface();
+    composite->canvas().drawImage(red_frame, 0, 0);
+    composite->canvas().drawImage(green_frame, 8, 0);
+    VERIFY(read_calls == 0);
+    auto pixels = composite->snapshot_bitmap();
+    VERIFY(pixels->scanline(3)[0] == 0xffff0000u);
+    VERIFY(pixels->scanline(3)[8] == 0xff00ff00u);
+}
+
 int main(int argc, char** argv)
 {
     VERIFY(argc == 2 || (argc == 3 && strcmp(argv[2], "retry") == 0));
@@ -49,6 +83,8 @@ int main(int argc, char** argv)
     VERIFY(expect_gpu || strcmp(argv[1], "cpu") == 0);
     auto context = Gfx::SkiaBackendContext::create_independent_gpu_backend();
     VERIFY(static_cast<bool>(context) == expect_gpu);
+
+    verify_canvas_snapshot(context);
 
     using Manager = Compositor::BackingStoreManager;
     u64 calls = 0, bytes = 0, elapsed = 0;
