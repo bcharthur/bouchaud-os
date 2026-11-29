@@ -41,3 +41,5 @@ boot=target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin
 BO_NVME_MESURE=1 taskset -c 4-11 bash tools/ci/run_nvme_parallele.sh "$boot" target/nvme-charge/serie.log
 BO_NVME_MESURE=1 BO_NVME_RETARD=1 bash tools/ci/run_nvme_parallele.sh "$boot" target/nvme-retard/serie.log
 ```
+
+La vérification finale utilise le prédicat de cession de l’ordonnanceur avant de dormir ou de céder le cœur. Il exclut notamment les IRQ, les verrous tournants et les lectures du registre des tâches. Sur une deuxième campagne ABBA complète, la médiane des P95 séquentiels passe de 338.85 à 3.93 ms et celle des P95 permutés de 403.58 à 3.65 ms. Le témoin, l’affinité et les images de données reprennent le protocole ci-dessus. Le scénario négatif observe une échéance et une restitution tardive pour le même CID. [Deuxième série brute](nvme-cession-tcg.tsv)

@@ -523,7 +523,7 @@ fn prend_un_emplacement(limite_ms: u64) -> Option<usize> {
             let ticket = PLACE_ES.ticket();
             draine_les_achevements();
             if EMPLACEMENTS_LIBRES.load(Ordering::Acquire) == 0
-                && peut_ceder_le_processeur() && crate::kernel::task::try_current().is_some()
+                && crate::kernel::scheduler::preempt::cession_volontaire_sure()
             {
                 // Une libération normale réveille directement un demandeur.
                 // Si tous les emplacements sont en quarantaine il ne reste
@@ -888,15 +888,9 @@ fn emet_es(sqe: &Sqe, limite_ms: u64) -> Result<(), &'static str> {
             statut = vu;
             return true;
         }
-        // Rendre la main. Attendre un disque en tournant sur un coeur pendant
-        // deux secondes prive la machine d'un seizieme de sa capacite pour
-        // n'apprendre strictement rien de plus.
-        //
-        // La condition n'est pas une precaution de style : ce chemin est aussi
-        // emprunte pendant la mise en service, avant que l'ordonnanceur ne
-        // tourne et avant que les interruptions ne soient armees. Y appeler
-        // `schedule()` reviendrait a commuter vers une tache qui n'existe pas.
-        if peut_ceder_le_processeur() {
+        // Une attente démarrée avant le scheduler, en IRQ ou sous un verrou
+        // tournant doit continuer à sonder sans commuter.
+        if crate::kernel::scheduler::preempt::cession_volontaire_sure() {
             crate::kernel::task::yield_now();
         }
         false
@@ -938,19 +932,6 @@ fn emet_es(sqe: &Sqe, limite_ms: u64) -> Result<(), &'static str> {
     }
 
     verdict_statut(cid, statut)
-}
-
-/// Peut-on rendre la main a l'ordonnanceur depuis ce point d'attente ?
-///
-/// Une seule condition a verifier ici : les interruptions. Sans elles, aucun
-/// timer ne nous reveillera -- commuter serait s'endormir pour toujours -- et
-/// l'ordonnanceur le refuse d'ailleurs par assertion. Le cas « pas encore de
-/// tache courante », lui, est deja traite par `schedule()`, qui rend la main
-/// sans rien commuter : ce chemin est emprunte pendant la mise en service,
-/// avant que l'ordonnanceur ne tourne.
-#[inline]
-fn peut_ceder_le_processeur() -> bool {
-    crate::arch::x86_64::cpu::interrupts_enabled()
 }
 
 /// Le controleur a-t-il leve son bit d'etat fatal ?
