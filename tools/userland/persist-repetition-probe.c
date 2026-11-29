@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <time.h>
+#include <string.h>
 #include <unistd.h>
 
 static uint64_t monotone_us(void)
@@ -13,7 +14,7 @@ static uint64_t monotone_us(void)
     return (uint64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     static char bloc[4096];
     bloc[0] = 'A';
@@ -25,12 +26,17 @@ int main(void)
         if (write(grand, bloc, sizeof(bloc)) != sizeof(bloc))
             return 2;
     }
+    int non_aligne = argc == 2 && !strcmp(argv[1], "non-aligne");
+    if (non_aligne && write(grand, "!", 1) != 1)
+        return 6;
     if (write(petit, "AB", 2) != 2)
         return 3;
     for (int i = 0; i < 8; ++i) {
         char version = 'a' + i;
         if (pwrite(petit, &version, 1, 1) != 1)
             return 4;
+        if (non_aligne && pwrite(grand, &version, 1, 0) != 1)
+            return 7;
         uint64_t debut = monotone_us();
         if (fsync(petit))
             return 5;

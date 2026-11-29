@@ -78,19 +78,10 @@ fn synchronise_snapshot(entrees: Vec<SnapshotEntree>) -> i64 {
             if identique {
                 sautees += 1;
             } else {
-                let longueur_disque = secteurs as usize * SECTOR_SIZE;
-                let tampon = if longueur == longueur_disque {
-                    alloc::borrow::Cow::Borrowed(entree.contenu.as_slice())
-                } else {
-                    let mut contenu = Vec::with_capacity(longueur_disque);
-                    contenu.extend_from_slice(&entree.contenu);
-                    contenu.resize(longueur_disque, 0);
-                    alloc::borrow::Cow::Owned(contenu)
-                };
                 let io_start = crate::kernel::timer::monotonic_ns();
-                let ecrits = volume_ecrit(secteur, secteurs as usize, &tampon);
+                let ok = ecrit_contenu(secteur, &entree.contenu, volume_ecrit);
                 TX_IO_NS.fetch_add(crate::kernel::timer::monotonic_ns().saturating_sub(io_start), Ordering::Relaxed);
-                if ecrits != secteurs as usize { oublie_le_disque(); return -1; }
+                if !ok { oublie_le_disque(); return -1; }
                 TX_BYTES.fetch_add(longueur as u64, Ordering::Relaxed);
                 ecrites += 1;
             }
@@ -132,7 +123,7 @@ fn synchronise_snapshot(entrees: Vec<SnapshotEntree>) -> i64 {
     // montage courant n'utilise PAS. Tant qu'il n'a pas ete ecrit, le systeme
     // monte reste l'ancien -- entierement, jamais a moitie. Et s'il est
     // dechire, sa somme de controle le rejette et l'ancien reste le bon.
-    let mut secteur_superbloc = vec![0u8; SECTOR_SIZE];
+    let mut secteur_superbloc = [0u8; SECTOR_SIZE];
     let nouveau_superbloc = Superbloc {
         generation,
         demi,
