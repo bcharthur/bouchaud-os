@@ -16,6 +16,7 @@ on:
       - 'tools/ci/reliability/test_unix_fiabilite.py'
       - 'tools/fs/**'
       - 'tools/ci/stockage/**'
+      - 'tools/ci/run_nvme_parallele.sh'
       - 'tools/userland/persist-barrieres-probe.c'
       - '.github/workflows/unix-fs-reliability.yml'
   push:
@@ -28,6 +29,7 @@ on:
       - 'tools/ci/reliability/test_unix_fiabilite.py'
       - 'tools/fs/**'
       - 'tools/ci/stockage/**'
+      - 'tools/ci/run_nvme_parallele.sh'
       - 'tools/userland/persist-barrieres-probe.c'
       - '.github/workflows/unix-fs-reliability.yml'
   workflow_dispatch:
@@ -108,11 +110,21 @@ jobs:
           done
           exit "$r"
 
+      - name: NVMe, concurrence et restitution des emplacements DMA (TCG)
+        run: |
+          boot=target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin
+          bash tools/ci/run_nvme_parallele.sh "$boot" target/nvme-ci/nominal/serie.log
+          cargo bootimage --locked --features banc-nvme-lectures
+          BO_NVME_MESURE=1 bash tools/ci/run_nvme_parallele.sh "$boot" target/nvme-ci/charge/serie.log
+          BO_NVME_MESURE=1 BO_NVME_RETARD=1 bash tools/ci/run_nvme_parallele.sh "$boot" target/nvme-ci/quarantaine/serie.log
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: unix-fs-reliability
           path: |
+            target/nvme-ci/**/serie.log
+            target/nvme-ci/**/nbdkit.log
             target/unix-fs-ci/**/serie.log
             target/unix-fs-ci/**/rapport.json
             target/barrieres-ci/**/*.serial

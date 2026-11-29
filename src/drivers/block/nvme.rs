@@ -508,6 +508,8 @@ fn alloue_les_emplacements() -> Option<[Emplacement; EMPLACEMENTS_ES]> {
     Some(places)
 }
 
+static PLACE_ES: crate::kernel::sync::WaitQueue = crate::kernel::sync::WaitQueue::new();
+
 /// Prend un emplacement libre, interruptions ACTIVES.
 ///
 /// Rend son indice, ou `None` sur echeance. Un emplacement retenu par une
@@ -518,9 +520,17 @@ fn prend_un_emplacement(limite_ms: u64) -> Option<usize> {
     let obtenu = crate::kernel::timer::attente_bornee(limite_ms, || {
         let libres = EMPLACEMENTS_LIBRES.load(Ordering::Acquire);
         if libres == 0 {
-            // Personne ne rendra son emplacement si les achevements ne sont
-            // pas draines : c'est ici que les commandes en vol se terminent.
+            let ticket = PLACE_ES.ticket();
             draine_les_achevements();
+            if EMPLACEMENTS_LIBRES.load(Ordering::Acquire) == 0
+                && peut_ceder_le_processeur() && crate::kernel::task::try_current().is_some()
+            {
+                // Une libération normale réveille directement un demandeur.
+                // Si tous les emplacements sont en quarantaine il ne reste
+                // aucun propriétaire pour sonder les achèvements tardifs.
+                let prochain = crate::kernel::timer::monotonic_ns().saturating_add(2_000_000);
+                PLACE_ES.wait_until_noyau(ticket, prochain);
+            }
             return false;
         }
         let indice = libres.trailing_zeros() as usize;
@@ -549,6 +559,7 @@ fn prend_un_emplacement(limite_ms: u64) -> Option<usize> {
 #[inline]
 fn rend_un_emplacement(indice: usize) {
     EMPLACEMENTS_LIBRES.fetch_or(1u32 << indice, Ordering::Release);
+    PLACE_ES.wake_one();
 }
 
 /// Le cycle de vie des commandes d'entree-sortie.
@@ -780,6 +791,7 @@ fn draine_les_achevements() -> usize {
     if lus == 0 {
         return 0;
     }
+    let mut rendus = 0u32;
     let mut suivi = SUIVI.lock();
     for &(cid, type_statut, code_statut) in &lot[..lus] {
         match suivi.range(cid, type_statut, code_statut) {
@@ -789,10 +801,13 @@ fn draine_les_achevements() -> usize {
                 // tampon de cet emplacement : il retourne au pot ICI, et
                 // nulle part ailleurs.
                 TARDIFS.fetch_add(1, Ordering::Relaxed);
-                rend_un_emplacement(emplacement as usize);
+                let retenu = suivi.emplacement_en_quarantaine(emplacement);
+                if !retenu {
+                    rendus |= 1 << emplacement;
+                }
                 crate::serial_println!(
-                    "NVME_IO_TARDIF cid={} emplacement={} consequence=emplacement-rendu",
-                    cid, emplacement,
+                    "NVME_IO_TARDIF cid={} emplacement={} consequence={}",
+                    cid, emplacement, if retenu { "quarantaine" } else { "emplacement-rendu" },
                 );
             }
             verdict => {
@@ -812,6 +827,12 @@ fn draine_les_achevements() -> usize {
                 );
             }
         }
+    }
+    drop(suivi);
+    while rendus != 0 {
+        let i = rendus.trailing_zeros() as usize;
+        rendus &= rendus - 1;
+        rend_un_emplacement(i);
     }
     lus
 }
@@ -1718,9 +1739,18 @@ refus_quarantaine={} cqe_rejetes={} cqe_tardifs={}",
 // ---------------------------------------------------------------------------
 
 /// Combien de lecteurs la sonde lance.
+#[cfg(not(feature = "banc-nvme-lectures"))]
 const SONDE_LECTEURS: usize = 4;
+#[cfg(feature = "banc-nvme-lectures")]
+const SONDE_LECTEURS: usize = 8;
 /// Lectures par lecteur.
+#[cfg(not(feature = "banc-nvme-lectures"))]
 const SONDE_LECTURES: u64 = 8;
+#[cfg(feature = "banc-nvme-lectures")]
+const SONDE_LECTURES: u64 = 128;
+#[cfg(feature = "banc-nvme-lectures")]
+#[path = "nvme/banc_lectures.rs"]
+mod banc_lectures;
 
 /// Lecteurs encore vivants.
 static SONDE_RESTANTS: AtomicU32 = AtomicU32::new(0);
@@ -1733,15 +1763,34 @@ static SONDE_ECHECS: AtomicU64 = AtomicU64::new(0);
 static SONDE_PROCHAIN: AtomicU64 = AtomicU64::new(0);
 
 fn sonde_lecteur() -> ! {
+    #[cfg(not(feature = "banc-nvme-lectures"))]
     let mut tampon = [0u8; 512];
+    #[cfg(feature = "banc-nvme-lectures")]
+    let mut tampon = alloc::vec![0u8; banc_lectures::OCTETS];
     for _ in 0..SONDE_LECTURES {
         // Des blocs DISTINCTS : deux lecteurs qui liraient le meme bloc
         // pourraient reussir en se partageant un cache imaginaire. Ceux-ci
         // n'en ont pas, mais la question ne doit pas se poser.
-        let lba = SONDE_PROCHAIN.fetch_add(1, Ordering::Relaxed) % 1024;
-        let requete = Requete::lecture(lba, 1);
-        match PILOTE.soumet(requete, &mut tampon) {
-            Achevement::Fait(_) => {
+        let numero = SONDE_PROCHAIN.fetch_add(1, Ordering::Relaxed);
+        #[cfg(not(feature = "banc-nvme-lectures"))]
+        let lba = numero % 1024;
+        #[cfg(feature = "banc-nvme-lectures")]
+        let lba = banc_lectures::adresse(numero);
+        let blocs = tampon.len() / 512;
+        let requete = Requete::lecture(lba, blocs);
+        #[cfg(feature = "banc-nvme-lectures")]
+        let debut = crate::kernel::timer::monotonic_ns();
+        let retour = PILOTE.soumet(requete, &mut tampon);
+        #[cfg(feature = "banc-nvme-lectures")]
+        banc_lectures::termine(numero, debut);
+        let intact = {
+            #[cfg(feature = "banc-nvme-lectures")]
+            { banc_lectures::verifie(lba, &tampon) }
+            #[cfg(not(feature = "banc-nvme-lectures"))]
+            { true }
+        };
+        match retour {
+            Achevement::Fait(n) if n == blocs && intact => {
                 SONDE_REUSSIES.fetch_add(1, Ordering::Relaxed);
             }
             _ => {
@@ -1785,6 +1834,8 @@ pub fn sonde_parallele() {
     SONDE_REUSSIES.store(0, Ordering::Relaxed);
     SONDE_ECHECS.store(0, Ordering::Relaxed);
 
+    #[cfg(feature = "banc-nvme-lectures")]
+    let debut = crate::kernel::timer::monotonic_ns();
     let mut lances = 0usize;
     for _ in 0..SONDE_LECTEURS {
         if crate::kernel::task::spawn_noyau(sonde_lecteur, "nvme-sonde") {
@@ -1812,6 +1863,10 @@ pub fn sonde_parallele() {
         }
     };
 
+    #[cfg(feature = "banc-nvme-lectures")]
+    if fini && lances == SONDE_LECTEURS && SONDE_REUSSIES.load(Ordering::Acquire) == SONDE_LECTURES * SONDE_LECTEURS as u64 {
+        banc_lectures::bilan(debut, SONDE_PROCHAIN.load(Ordering::Relaxed));
+    }
     let (emplacements, libres, profondeur, attentes) = file_stats();
     crate::serial_println!(
         "NVME_PARALLELE lecteurs={} fini={} reussies={} echecs={} \

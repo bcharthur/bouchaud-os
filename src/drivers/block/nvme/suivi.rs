@@ -273,6 +273,9 @@ impl Suivi {
     /// le pilote entier. La difference compte : une commande lente sur un
     /// emplacement ne doit pas arreter les trois autres.
     pub fn emplacement_en_quarantaine(&self, emplacement: u8) -> bool {
+        if self.quarantaine == 0 {
+            return false;
+        }
         for index in 1..CID_MAX {
             if self.etat[index] == EtatCid::Quarantaine
                 && self.emplacement[index] == emplacement
