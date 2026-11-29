@@ -2,6 +2,7 @@ name: Ladybird Vulkan experimental
 on:
   push:
     branches:
+      - codex/gpu-fabric
       - codex/p10-real-gpu-vulkan-20261119
       - codex/ladybird-ci-qualification-20261120
       - codex/skia-vulkan-device-20261121
@@ -12,6 +13,8 @@ on:
       - 'tools/ci/apt-installe.sh'
       - 'tools/ci/ladybird_empreinte.py'
       - 'tools/ci/ladybird_vulkan_provenance.py'
+      - 'tools/ci/ladybird_provenance.py'
+      - 'tools/verifie-chain-ladybird.py'
 
 permissions:
   contents: read
