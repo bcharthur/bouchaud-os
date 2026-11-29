@@ -119,16 +119,14 @@ fn synchronise_snapshot(entrees: Vec<SnapshotEntree>) -> i64 {
     // encore en cache, c'est-a-dire un etat coherent en apparence qui pointe
     // vers des secteurs jamais ecrits.
     //
-    // Un disque qui n'offre pas de barriere n'est pas une erreur : il rend
-    // `false`, on continue avec la garantie d'ordre seule -- celle qu'on avait
-    // avant --, et le compteur permet de le SAVOIR autrement qu'apres une
-    // coupure de courant.
+    // Sans confirmation de durabilite, ne publie pas le superbloc.
     // P13_FSYNC_PHASE_V6: retain the mandatory durability barrier.
     let barrier_start = crate::kernel::timer::monotonic_ns();
     let contenu_durable = volume_barriere();
     let barrier_ns = crate::kernel::timer::monotonic_ns().saturating_sub(barrier_start);
     TX_BARRIER_NS.fetch_add(barrier_ns, Ordering::Relaxed);
     TX_BARRIER_MAX_NS.fetch_max(barrier_ns, Ordering::Relaxed);
+    if !contenu_durable { oublie_le_disque(); return -1; }
 
     // LE COMMIT. Un seul secteur, ecrit dans l'emplacement de superbloc que le
     // montage courant n'utilise PAS. Tant qu'il n'a pas ete ecrit, le systeme
@@ -160,6 +158,12 @@ fn synchronise_snapshot(entrees: Vec<SnapshotEntree>) -> i64 {
     let barrier_ns = crate::kernel::timer::monotonic_ns().saturating_sub(barrier_start);
     TX_BARRIER_NS.fetch_add(barrier_ns, Ordering::Relaxed);
     TX_BARRIER_MAX_NS.fetch_max(barrier_ns, Ordering::Relaxed);
+    if !commit_durable {
+        // Le superbloc a peut-etre atteint le disque : conserver cet etat
+        // incertain, mais ne jamais annoncer un fsync durable.
+        oublie_la_v1();
+        oublie_le_disque(); return -1;
+    }
     // Le commit a eu lieu : l'etat V1 vient d'etre remplace d'un seul secteur,
     // et il n'y a plus rien a preserver.
     oublie_la_v1();
