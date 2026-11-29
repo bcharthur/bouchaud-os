@@ -116,6 +116,7 @@ if (BOUCHAUD_VULKAN_COMPOSITOR)
     # CompositorState.h exposes CanvasSurfaceRegistry and its Skia snapshots.
     target_link_libraries(compositorservice INTERFACE skia)
     add_executable(BouchaudSurfaceTest EXCLUDE_FROM_ALL BouchaudSurfaceTest.cpp BackingStoreManager.cpp)
+    add_dependencies(BouchaudSurfaceTest generate_bindings)
     target_include_directories(BouchaudSurfaceTest PRIVATE ${LADYBIRD_SOURCE_DIR}/Services/)
     target_link_libraries(BouchaudSurfaceTest PRIVATE LibGfx LibCore LibIPC skia)
     # Link the pinned static Rust crates with the runtime compositor link policy.
