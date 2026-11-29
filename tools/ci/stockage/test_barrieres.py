@@ -38,10 +38,10 @@ def demarre(boot, disque, dossier, nom, attendu, repere):
     serie = dossier / (nom + ".serial")
     serie.touch(exist_ok=False)
     def verdict():
-        texte = serie.read_bytes()
+        texte = serie.read_bytes().replace(b"\r\n", b"\n")
         if re.search(rb"BARRIERE_ECHEC|KERNEL PANIC|panicked at", texte):
             raise RuntimeError(f"échec invité dans {serie}")
-        ligne = re.search(repere + rb"[^\r\n]*[\r\n]", texte)
+        ligne = re.search(repere + rb"[^\n]*\n", texte)
         if ligne and not re.fullmatch(attendu, ligne.group()):
             raise RuntimeError(f"résultat inattendu dans {serie}: {ligne.group()!r}")
         return ligne is not None
