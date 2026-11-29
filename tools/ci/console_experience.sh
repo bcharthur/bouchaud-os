@@ -5,6 +5,10 @@ accel=$1
 export BO_SMP=$2
 images=$3
 preuves=$4
+(cd "$images" && sha256sum -c SHA256SUMS)
+if [[ -n ${GITHUB_SHA:-} ]]; then
+  grep -Fxq "candidat $GITHUB_SHA" "$images/sources.txt"
+fi
 mkdir -p "$preuves/bin"
 cp "$images/"{sources.txt,SHA256SUMS} "$preuves/"
 export CONSOLE_QEMU=$(command -v qemu-system-x86_64)
@@ -48,7 +52,7 @@ else
 fi
 resultat=0
 numero=0
-for bras in base capacite vidange vidange capacite base; do
+for bras in base capacite vidange vidange capacite base reference candidat candidat reference; do
   numero=$((numero + 1))
   out="$preuves/$numero-$bras"
   mkdir "$out"
@@ -62,11 +66,15 @@ for bras in base capacite vidange vidange capacite base; do
     echo "Accélérateur non prouvé : $signature" | tee -a "$out/banc.log"
     resultat=1
   fi
+  if [[ $bras == candidat ]] && ! grep -aEq 'cpu_tranches_terminees_ns=[1-9][0-9]* com1_octets_refuses=0([^0-9]|$)' "$out/serial.log"; then
+    echo "Temps CPU du fil ou émission COM1 non confirmés" | tee -a "$out/banc.log"
+    resultat=1
+  fi
   if (( statut != 0 )); then resultat=1; fi
   test -s "$CONSOLE_TEMPS_QEMU"
   tail -n 8 "$out/banc.log"
 done
-for bras in base vidange; do
+for bras in base vidange candidat; do
   out="$preuves/panique-$bras"
   mkdir "$out"
   export CONSOLE_TEMPS_QEMU="$out/temps-qemu.json"
@@ -82,7 +90,7 @@ mkdir -p "$preuves/arret-scenario"
 printf 'console-async rafale 600\npoweroff\n' > "$preuves/arret-scenario/autorun"
 (cd tools/userland && IMAGE="$preuves/arret.img" ./mkdisk.sh "$preuves/arret-scenario" >/dev/null)
 sha256sum "$preuves/arret.img" > "$preuves/arret-scenario.sha256"
-for bras in base capacite vidange; do
+for bras in base capacite vidange candidat; do
   python3 tools/ci/mesure_console_arret.py "$CONSOLE_QEMU" "$accel" "$BO_SMP" \
     "$images/$bras.bin" "$preuves/arret.img" "$preuves/arret-$bras" || resultat=1
 done

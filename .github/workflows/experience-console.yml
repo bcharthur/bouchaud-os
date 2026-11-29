@@ -4,6 +4,7 @@ on:
     branches: [codex/console-telemetrie-experimentale]
     paths:
       - '.github/workflows/experience-console.yml'
+      - '.github/workflows/console-ladybird-experience.yml'
       - 'src/drivers/serial/**'
       - 'tools/ci/*console*'
 permissions:
@@ -59,11 +60,36 @@ jobs:
             printf '%s %s\n' "$nom" "$sha" >> images/sources.txt
           done
           (cd images && sha256sum *.bin sources.txt > SHA256SUMS)
+      - name: Construire la référence Console et le candidat du push
+        env:
+          REFERENCE: 7acfbc5f0c1cac7c8a29ad2bcda7a1aedfa3da0d
+        run: |
+          set -euo pipefail
+          (cd images && sha256sum -c SHA256SUMS)
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/console-target"
+          for nom in reference candidat; do
+            sha="$REFERENCE"
+            if [[ $nom == candidat ]]; then sha="$GITHUB_SHA"; fi
+            git worktree add --detach "$RUNNER_TEMP/$nom" "$sha"
+            (
+              cd "$RUNNER_TEMP/$nom"
+              test "$(git rev-parse HEAD)" = "$sha"
+              rustup show active-toolchain
+              if ! command -v cargo-bootimage >/dev/null; then cargo install bootimage --locked; fi
+              BOUCHAUD_BUILD_COMMIT="$sha" cargo bootimage --locked
+            )
+            cp "$CARGO_TARGET_DIR/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin" "images/$nom.bin"
+            printf '%s %s\n' "$nom" "$sha" >> images/sources.txt
+          done
+          (cd images && sha256sum *.bin sources.txt > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: console-bios-apparies
           path: images/
           if-no-files-found: error
+  navigateur:
+    needs: images
+    uses: ./.github/workflows/console-ladybird-experience.yml
   comparer:
     needs: images
     runs-on: ubuntu-24.04
@@ -88,7 +114,7 @@ jobs:
           opts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o APT::Update::Error-Mode=any -o Acquire::Retries=3)
           sudo apt-get "${opts[@]}" update
           sudo apt-get "${opts[@]}" install -y --no-install-recommends qemu-system-x86 musl-tools build-essential
-      - name: Comparer les trois bras dans les deux ordres
+      - name: Comparer les BIOS historiques et le candidat dans les deux ordres
         env:
           ACCEL: ${{ matrix.accel }}
           BO_SMP: ${{ matrix.smp }}

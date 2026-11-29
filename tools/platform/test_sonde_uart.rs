@@ -109,3 +109,13 @@ fn chaque_etat_a_un_nom_distinct_pour_le_journal() {
         }
     }
 }
+
+#[test]
+fn attente_de_fifo_bornee_et_dernier_essai_valide() {
+    for instant in 1..=5 {
+        let mut lectures = 0;
+        let pret = sonde::attend_thre(4, || { lectures += 1; lectures == instant });
+        assert_eq!((pret, lectures), (instant <= 4, instant.min(4)));
+    }
+    assert!(!sonde::attend_thre(0, || panic!("aucun accès attendu")));
+}

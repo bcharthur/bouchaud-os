@@ -1,8 +1,6 @@
 name: Console — Ladybird interactif KVM SMP4 apparié
 on:
-  push:
-    branches: [codex/console-telemetrie-experimentale]
-    paths: ['.github/workflows/console-ladybird-experience.yml']
+  workflow_call:
 permissions:
   contents: read
   actions: read
@@ -19,22 +17,25 @@ jobs:
           ref: ae8148f68ce616d0745b6cf98cabffda1785e605
           path: collecteur
           persist-credentials: false
-      - name: Préparer les trois BIOS et le disque reproductible
+      - uses: actions/download-artifact@v4
+        with:
+          name: console-bios-apparies
+          path: images
+      - name: Préparer les BIOS vérifiés et le disque reproductible
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir preuves
           {
-            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15276151797/zip" > bios.zip
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/14966799459/zip" > ladybird.zip
             sha256sum -c <<'HASHES'
-          17baf8363be1ad039b87f6733ad27547b3f964042c7640807147e9a584bef999  bios.zip
           899cd04c542a58657a74cd44a48e3b59eb75fff9c64d9cffc1ea976d04fb60fc  ladybird.zip
           HASHES
-            unzip -q bios.zip -d images
             unzip -q ladybird.zip -d native-browser
             (cd images && sha256sum -c SHA256SUMS)
+            grep -Fx "candidat $GITHUB_SHA" images/sources.txt
+            grep -Fx "reference 7acfbc5f0c1cac7c8a29ad2bcda7a1aedfa3da0d" images/sources.txt
             empreinte=$(python3 tools/ci/ladybird_empreinte.py calcule)
             [[ "$empreinte" == LADYBIRD_EMPREINTE=dcdbf67d16b56a83921054ed7d5ac079d313f23666d3a64f2f669ba6c47091f6\ * ]]
             python3 tools/ci/ladybird_empreinte.py lie --manifest native-browser/BOUCHAUD_ARTIFACT_MANIFEST.json
@@ -54,13 +55,13 @@ jobs:
           test -c /dev/kvm
           sudo chown "$(id -u)" /dev/kvm
           lscpu > preuves/hote.txt
-      - name: Alterner les trois bras avec les mêmes gestes et pixels exigés
+      - name: Comparer les BIOS avec les mêmes gestes et pixels exigés
         run: |
           set -euo pipefail
           rc=0
           numero=0
           scenarios=E2E-01,E2E-02,E2E-04,E2E-05,E2E-11
-          for bras in base capacite vidange vidange capacite base; do
+          for bras in base capacite vidange vidange capacite base reference candidat candidat reference; do
             numero=$((numero + 1))
             dir="preuves/$numero-$bras"
             python3 collecteur/tools/e2e/ladybird/e2e.py --boot "images/$bras.bin" \

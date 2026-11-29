@@ -125,3 +125,18 @@ Le script `tools/perf/audit_producteurs_serie.py JOURNAL` compte les octets brut
 `M9_RS_START_RECU` est émis par RequestServer lors de la réception d’une requête avec méthode et URL. `M9_RS_STATE` trace les transitions par identifiant de requête. Les deux sont conditionnés par `BOUCHAUD_M9`, activé dans le scénario E2E. Les états `DNSLookup → Error` servent au classement des erreurs externes E2E. `LB:FRAME` décrit les premières trames puis une trame sur 64, et possède une émission distincte après molette. Les scénarios E2E, `surface_declencheur.py` et le banc BrowserHost consomment ces preuves. Un changement de cadence doit donc conserver les événements requis ou adapter les consommateurs avec des témoins.
 
 Les octets et fréquences sont mesurés sur les journaux. Les coûts propres de formatage, copie, verrou, réveil, polling UART et sorties de VM par groupe ne sont pas isolés par ces journaux. Les comptes ci-dessus ne sont pas une mesure de ces coûts. La prochaine comparaison doit garder la recette Ladybird et les scénarios constants et attribuer ces coûts avant de modifier les émissions.
+
+## Producteur et fil de vidange en TCG SMP4
+
+Le producteur compte les débuts de ligne avant de masquer les interruptions et de prendre le verrou. Il réserve puis copie les morceaux contigus de la ligne. Le consommateur émet les lots de 16 octets seulement quand le 16550 annonce une FIFO active et de la place. Une expiration conserve le lot dans le tambour et compte les octets refusés par COM1. Le port sans FIFO conserve une capacité d’un octet. Le bilan publie le temps CPU des tranches terminées du fil, tous cœurs confondus.
+
+| Ordre ABBA | CPU du fil (ms) | Pire attente du verrou (µs) | Pire ajout (µs) |
+| --- | ---: | ---: | ---: |
+| Référence | 704,94 | 280 | 1 202 |
+| Candidat | 545,29 | 95 | 2 454 |
+| Candidat | 468,86 | 64 | 1 952 |
+| Référence | 790,48 | 157 | 3 293 |
+
+QEMU 10.2.1 TCG SMP4 sous WSL, affinité hôte 0–7, trois écrivains, 200 lignes chacun, 120 processus, charge 160, aucun délai UART injecté. Le témoin provient de `7acfbc5f` avec pour seule modification la lecture du même compteur d’ordonnanceur. Les quatre boots ont livré 600 lignes intactes, dans l’ordre, sans attente de place. La médiane du temps CPU du fil est de 747,71 ms pour le témoin et 507,07 ms pour le candidat. Le pic d’ajout varie selon le boot. La mesure ne couvre ni le temps CPU global du système ni le coût sur le port physique du Trigkey.
+
+Le candidat a livré les 600 lignes avant la panique forcée et 600 lignes lors de l’arrêt normal (sortie QEMU 33). Le collecteur à 20 ms a observé la fin du processus avant de dater le marqueur d’arrêt. Le délai marqueur-vers-sortie reste donc indisponible sur cet essai.

@@ -95,3 +95,15 @@ pub fn depuis_octet(code: u8) -> Presence {
         _ => Presence::Present,
     }
 }
+
+/// THRE autorise un nouveau lot. Un port bloqué borne le coût du lot entier.
+#[inline]
+pub fn attend_thre(lectures: usize, mut disponible: impl FnMut() -> bool) -> bool {
+    for _ in 0..lectures {
+        if disponible() {
+            return true;
+        }
+        core::hint::spin_loop();
+    }
+    false
+}
