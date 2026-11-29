@@ -451,3 +451,11 @@ prévoient un dépôt `apt.llvm.org` avec `signed-by`. La partie Ubuntu de
 Vulkan utilise les seules sources de la distribution. Les scripts de
 construction consultés en aval affichent des prérequis pour l'hôte, et
 le provisionnement des runners dédiés conserve son installation propre.
+
+## Admission de l’endurance SMP et reprise de qualification
+
+Les quatre tranches d’endurance, le scénario TCG, les durées, les budgets et le registre restent en vigueur. SMP4 vérifie les quatre CPU logiques effectifs et archive la topologie. SMP8 nécessite huit cœurs physiques distincts sur Linux natif et le label dédié `bouchaud-kvm8`. La campagne refuse un préflight en échec et le verdict agrégé exige la réussite de toutes les tranches. Le BIOS de la campagne est vérifié par SHA-256 et lié au SHA GitHub avant emploi. Voir [la procédure de mise en service](qualification-kvm.md).
+
+Le [candidat historique](https://github.com/bcharthur/bouchaud-os/commit/ee311e024925e50d4f22ae128b31e9e52c05f1ee) conserve ses preuves et ses verdicts. Les deux tranches SMP1 et SMP2 sont vertes. SMP4 contient un échec au cycle 102. SMP8 est NON_QUALIFIANT. La reprise Ladybird a réussi à sa deuxième tentative. [Endurance historique](https://github.com/bcharthur/bouchaud-os/actions/runs/46140306888) · [Ladybird historique, tentative 2](https://github.com/bcharthur/bouchaud-os/actions/runs/46140302365/attempts/2)
+
+Sur le nouveau SHA, lancer les checks hébergés admissibles. Le tag FULL déclenche entre autres l’endurance de 90 min. Attendre l’admission de la classe 8 avant de lancer cette campagne. Après succès de FULL, réévaluer seulement `integration-gate` si ses preuves étaient en cours. Lancer CERTIFICATION avec les deux classes dédiées disponibles, la convergence Ladybird/C22 et Nightly sur le même SHA. Un préflight TCG valide ne constitue pas une preuve KVM, et aucune de ces qualifications ne vaut essai physique sur le Trigkey.

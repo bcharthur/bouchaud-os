@@ -53,16 +53,27 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - name: Construire le noyau
         run: tools/ci/build_kernel.sh
+      - name: Lier l’image d’endurance à son SHA
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cd target/x86_64-bouchaud_os/debug
+          printf '%s\n' "$GITHUB_SHA" > endurance-revision.txt
+          sha256sum bootimage-bouchaud-os.bin > endurance-bootimage.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: endurance-bootimage
-          path: target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin
+          path: |
+            target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin
+            target/x86_64-bouchaud_os/debug/endurance-revision.txt
+            target/x86_64-bouchaud_os/debug/endurance-bootimage.sha256
+          if-no-files-found: error
           retention-days: 7
 
   tranche:
     name: endurance / tranche ${{ matrix.tranche }} / SMP${{ matrix.cpus }}
     needs: construire
-    runs-on: ubuntu-24.04
+    # Les quatre tranches conservent TCG. Le label SMP8 sélectionne l’hôte natif.
+    runs-on: ${{ fromJSON(matrix.cpus == 8 && '["self-hosted","Linux","X64","bouchaud-kvm8"]' || '["ubuntu-24.04"]') }}
     # Bien sous la limite de six heures : une tranche qui la frole rendrait une
     # annulation, pas un verdict.
     timeout-minutes: 200
@@ -90,15 +101,30 @@ jobs:
           - { tranche: 4, cpus: 8 }
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: endurance-bootimage
           path: target/x86_64-bouchaud_os/debug/
+      - name: Vérifier l’image d’endurance reçue
+        working-directory: target/x86_64-bouchaud_os/debug/
+        run: |
+          test "$(cat endurance-revision.txt)" = "$GITHUB_SHA"
+          sha256sum -c endurance-bootimage.sha256
       - name: QEMU et chaine musl
+        if: matrix.cpus != 8
         run: |
           # musl-tools/build-essential : les sondes du scenario sont compilees
           # ici, depuis les sources du commit -- jamais un binaire perime.
           tools/ci/apt-installe-ubuntu.sh qemu-system-x86 musl-tools build-essential
+      - name: Vérifier les ressources réellement accessibles à QEMU
+        if: matrix.cpus >= 4
+        env:
+          BOUCHAUD_DEDICATED_HOST: ${{ matrix.cpus == 8 && 'YES' || 'NO' }}
+        run: |
+          python3 tools/ci/p13_kvm_host_preflight.py --tcg-endurance --min-cpus "${{ matrix.cpus }}" \
+            --output endurance-hote/preflight.json
       - name: Scenario d'endurance (disque autorun + charges reelles)
         shell: bash
         run: tools/ci/fabrique-scenario-endurance.sh endurance-scenario
@@ -136,6 +162,7 @@ jobs:
             endurance-tranche-${{ matrix.tranche }}
             endurance-scenario/scenario/autorun
             endurance-scenario/marqueurs-endurance.txt
+            endurance-hote/
           retention-days: 14
 
   endurance-gate:
@@ -151,6 +178,6 @@ jobs:
         run: |
           printf '%-12s %s\n' construire "$BUILD" tranches "$TRANCHES"
           for r in "$BUILD" "$TRANCHES"; do
-            [ "$r" != failure ] && [ "$r" != cancelled ] || exit 1
+            [ "$r" = success ] || exit 1
           done
           echo ENDURANCE_GATE_OK

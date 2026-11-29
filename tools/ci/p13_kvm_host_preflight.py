@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Garde hôte KVM pour campagne P13 dédiée. Refuse toute preuve simulée.
-
-Vérifie le nombre de CPU alloués, quota cgroup, droits KVM et outils. Ne
-prétend pas mesurer le temps volé : seul le journal invité peut le faire.
-"""
+"""Vérifie l’admission CPU d’un hôte d’endurance TCG ou de qualification P13 KVM."""
 from __future__ import annotations
 
 import argparse
@@ -18,17 +14,44 @@ from pathlib import Path
 
 
 def quota_cpus(text: str) -> float | None:
-    words = text.strip().split()
+    words = text.split()
     if len(words) != 2:
         return 0.0
-    if words[0] == "max":
-        return None
     try:
-        quota, period = map(int, words)
-        return quota / period if period > 0 else 0.0
+        period = int(words[1])
+        if period <= 0:
+            return 0.0
+        if words[0] == "max":
+            return None
+        return max(0, int(words[0])) / period
     except ValueError:
         return 0.0
 
+
+def quotas_parents(proc: Path, racine: Path = Path("/sys/fs/cgroup")) -> dict[str, str]:
+    """Inspecte le groupe courant et tous ses parents sur cgroup v2 unifié."""
+    montages = (proc / "mountinfo").read_text().splitlines()
+    if not any(len(c := m.split()) > 6 and c[3:5] == ["/", str(racine)]
+               and m.partition(" - ")[2].startswith("cgroup2 ") for m in montages):
+        raise ValueError("hiérarchie cgroup v2 complète non visible")
+    lignes = (proc / "cgroup").read_text().splitlines()
+    if len(lignes) != 1 or not lignes[0].startswith("0::/"):
+        raise ValueError("cgroup v2 unifié requis")
+    chemin = Path(lignes[0][4:])
+    if chemin.is_absolute() or ".." in chemin.parts:
+        raise ValueError("chemin cgroup invalide")
+    courant = racine / chemin
+    if not courant.is_dir() or not (racine / "cgroup.controllers").is_file():
+        raise ValueError("cgroup courant inaccessible")
+    resultats = {}
+    for groupe in (courant, *courant.parents):
+        try:
+            resultats[str(groupe / "cpu.max")] = (groupe / "cpu.max").read_text().strip()
+        except FileNotFoundError:
+            pass  # Contrôleur CPU sans limite configurée à ce niveau.
+        if groupe == racine:
+            break
+    return resultats
 
 
 def compte_coeurs_physiques(affinite: list[int], racine: Path = Path("/sys/devices/system/cpu")) -> int | None:
@@ -41,6 +64,8 @@ def compte_coeurs_physiques(affinite: list[int], racine: Path = Path("/sys/devic
             core = int((topo / "core_id").read_text().strip())
         except (OSError, ValueError):
             return None  # Ne jamais declarer SMP8 sur 4 coeurs + SMT.
+        if min(package, core) < 0:
+            return None
         coeurs.add((package, core))
     return len(coeurs)
 
@@ -68,42 +93,80 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--min-cpus", type=int, default=8)
     ap.add_argument("--output", type=Path, default=Path("p13-host-preflight.json"))
+    ap.add_argument("--tcg-endurance", action="store_true", help="admission TCG SMP4 ou SMP8")
+    ap.add_argument("--cpu-pid", type=int, default=0, help="inspecter aussi l’affinité du PID du service")
     ns = ap.parse_args()
-    if ns.min_cpus < 1:
-        ap.error("--min-cpus doit être positif")
-    affinity = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else []
-    coeurs_physiques = compte_coeurs_physiques(affinity)
-    p = Path("/sys/fs/cgroup/cpu.max")
-    quota = quota_cpus(p.read_text()) if p.exists() else None
-    required = ["qemu-system-x86_64", "python3", "bash", "gcc", "git"]
-    missing = [t for t in required if not shutil.which(t)]
-    kvm = False
-    kvm_error = None
+    if ns.min_cpus < 1 or ns.cpu_pid < 0:
+        ap.error("CPU minimal et PID invalides")
+    if ns.tcg_endurance and ns.min_cpus not in (4, 8):
+        ap.error("l’admission d’endurance vise SMP4 et SMP8")
+
+    errors = []
     try:
-        # A device node and mode bits alone do not prove ioctl access (cgroup,
-        # nested virtualization). Create and close a real empty VM as well.
-        with open("/dev/kvm", "r+b", buffering=0) as device:
-            if fcntl.ioctl(device, 0xAE00, 0) != 12:  # KVM_GET_API_VERSION
-                raise OSError("version API KVM inattendue")
-            vm = fcntl.ioctl(device, 0xAE01, 0)  # KVM_CREATE_VM
-            os.close(vm)
-            kvm = True
-    except OSError as error:
-        kvm_error = str(error)
-    load = os.getloadavg()[0] if hasattr(os, "getloadavg") else 0.0
+        affinity = os.sched_getaffinity(0)
+        if ns.cpu_pid:
+            affinity &= os.sched_getaffinity(ns.cpu_pid)
+        affinity = sorted(affinity)
+    except OSError as exc:
+        affinity = []
+        errors.append(f"affinité non vérifiable : {exc}")
+    coeurs_physiques = compte_coeurs_physiques(affinity)
+    quotas = {}
+    try:
+        quotas = quotas_parents(Path("/proc/self"))
+        if ns.cpu_pid:
+            quotas.update(quotas_parents(Path(f"/proc/{ns.cpu_pid}")))
+    except (OSError, ValueError) as exc:
+        errors.append(f"quota cgroup non vérifiable : {exc}")
+    quota = min((q for texte in quotas.values() if (q := quota_cpus(texte)) is not None), default=None)
+
+    try:
+        virt = subprocess.run(["systemd-detect-virt"], text=True, capture_output=True, check=False)
+        virtualisation = virt.stdout.strip()
+    except OSError:
+        virtualisation = ""
+    natif_exige = not ns.tcg_endurance or ns.min_cpus == 8
+    if natif_exige and virtualisation != "none":
+        errors.append(f"exécution Linux native requise : {virtualisation or 'indéterminée'}")
+    required = ["qemu-system-x86_64", "python3", "bash", "gcc", "git"]
+    if ns.tcg_endurance and ns.min_cpus == 8:
+        required.append("musl-gcc")
+    missing = [t for t in required if not shutil.which(t)]
+    kvm = None
+    kvm_error = None
+    if not ns.tcg_endurance:
+        kvm = False
+        try:
+            # Les bits de mode seuls ne prouvent pas l’accès au noyau KVM.
+            with open("/dev/kvm", "r+b", buffering=0) as device:
+                if fcntl.ioctl(device, 0xAE00, 0) != 12:  # KVM_GET_API_VERSION
+                    raise OSError("version API KVM inattendue")
+                vm = fcntl.ioctl(device, 0xAE01, 0)  # KVM_CREATE_VM
+                os.close(vm)
+                kvm = True
+        except OSError as error:
+            kvm_error = str(error)
+    load = os.getloadavg()[0]
     dedicated = os.environ.get("BOUCHAUD_DEDICATED_HOST") == "YES"
-    # La preuve SMP exige des COEURS, pas seulement un nombre de threads SMT.
-    errors = controle(coeurs_physiques or 0, quota, ns.min_cpus, kvm, missing, dedicated, load)
-    if coeurs_physiques is None:
-        errors.append("topologie CPU physique illisible : preuve KVM refusee")
+    # La classe SMP4 hébergée exige quatre CPU logiques et publie sa topologie.
+    # L’endurance SMP8 et le P13 dédié exigent des cœurs distincts.
+    capacite = (coeurs_physiques or 0) if natif_exige else len(affinity)
+    if natif_exige and coeurs_physiques is None:
+        errors.append("topologie CPU physique illisible")
+    errors.extend(controle(capacite, quota, ns.min_cpus, kvm is not False, missing,
+                           dedicated or not natif_exige, load))
     try:
         sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
     except (OSError, subprocess.CalledProcessError):
         sha = None
         errors.append("Git HEAD absent, impossible de relier les preuves à un SHA")
+    if (attendu := os.environ.get("GITHUB_SHA")) and sha != attendu:
+        errors.append("SHA exécuté différent du SHA GitHub")
     info = {"sha": sha, "uname": platform.uname()._asdict(), "allowed_cpu_ids": affinity,
             "allowed_count": len(affinity), "physical_core_count": coeurs_physiques,
-            "cpu_quota": quota, "host_load_1m": load,
+            "cpu_quota": quota, "cpu_quota_hierarchy": quotas, "host_load_1m": load,
+            "virtualisation": virtualisation, "service_pid": ns.cpu_pid or None,
+            "accelerator": "tcg" if ns.tcg_endurance else "kvm",
             "kvm_accessible": kvm, "kvm_error": kvm_error, "dedicated_confirmed_by_operator": dedicated,
             "minimum_cpu": ns.min_cpus, "errors": errors, "status": "PRECHECK_OK" if not errors else "PRECHECK_REFUSED"}
     ns.output.parent.mkdir(parents=True, exist_ok=True)

@@ -25,6 +25,10 @@ REPLACEMENTS = {
         "classification exhaustive explicite pour le profil FAST",
     ("ci.yml", "Verdict unique pour branch protection"):
         "verdict historique et succès de chaque job exigé en mode exhaustif",
+    ("endurance.yml", "QEMU et chaine musl"):
+        "APT signé sur hébergé, mêmes outils préinstallés et vérifiés sur SMP8 natif",
+    ("endurance.yml", "Verdict agrege"):
+        "mêmes tranches obligatoires, verdict rouge aussi si une tranche est ignorée",
     ("gpu-composition.yml", "Bootimage"):
         "BIOS attesté du run pour le banc GPU et le produit Ladybird",
     ("gpu-composition.yml", "Image de banc -- panne GPU injectee (non livrable)"):
