@@ -1,0 +1,81 @@
+# Console et Télémétrie expérimentales
+
+Base `95ab0678d7a60d419a2bc26f573b5fe1329e2742`. Les deux changements série de #375 sont repris à l’identique. `04fcf79d` devient le bras capacité `64b5b3fb6ba1aaff969c52a4b58f0cba5b96474e`. `7889ca03` ajoute l’attente bornée sans progrès dans le bras vidange `79556bc01d97263a6c2e9bf1bba83bd6222170fc`. Le seul fichier fonctionnel modifié est `src/drivers/serial/uart16550.rs`. [Diff exact des deux bras](https://github.com/bcharthur/bouchaud-os/compare/95ab0678d7a60d419a2bc26f573b5fe1329e2742...79556bc01d97263a6c2e9bf1bba83bd6222170fc) · [PR historique](https://github.com/bcharthur/bouchaud-os/pull/375)
+
+## Première campagne
+
+La charge injecte 20 µs par octet dans le pilote. Le banc historique d’entrelacement joue sur un seul runner par combinaison et enchaîne base, capacité, vidange, vidange, capacité, base. Les 24 bras et les huit témoins panique passent. Chaque témoin retrouve 600 lignes entières, ordonnées, avant la panique. La branche ne change ni le verdict historique, ni la règle de pertes.
+
+| Configuration | Attentes producteur avant → capacité → vidange | Pire retard d’émission par bras, médiane des deux pics | CPU hôte QEMU par bras, médiane |
+|---|---|---|---|
+| TCG SMP1 | 1 006–1 015 → 0 → 0 | 1,472 → 5,148 → 7,112 s | 12,265 → 11,395 → 11,235 s |
+| TCG SMP4 | 1 007–1 011 → 0 → 0 | 1,741 → 5,220 → 7,614 s | 25,030 → 20,460 → 19,080 s |
+| KVM SMP1 | 1 064–1 066 → 0 → 0 | 2,838 → 12,665 → 14,739 s | 21,525 → 21,215 → 22,915 s |
+| KVM SMP4 | 1 009–1 010 → 0 → 0 | 2,631 → 6,857 → 14,219 s | 30,020 → 31,140 → 23,260 s |
+
+Le bras capacité supprime l’attente producteur sous cette rafale et mobilise 448 Kio statiques supplémentaires. Le pire délai d’émission augmente. Le bras vidange maintient un plafond de six fois la borne d’origine, ce qui peut prolonger l’attente à la fin d’un lot. Le compteur de progrès de ce bras suit l’anneau principal. Le cas où seules les lignes différées avancent demande un témoin distinct. Les secondes de CPU du tableau couvrent l’ensemble de QEMU sur l’hôte. Le coût CPU du fil console et les entrées/sorties de virtualisation restent à mesurer. Les valeurs sous latence injectée ne prédisent pas le coût sous WHPX. [Campagne initiale et archives](https://github.com/bcharthur/bouchaud-os/actions/runs/46177019536)
+
+La campagne nominale emploie la même alternance sans latence injectée. Elle ajoute un arrêt volontaire avec les 600 lignes de la rafale, le code QEMU attendu et le marqueur d’arrêt du noyau. La latence entre observation série du marqueur et sortie QEMU est mesurée à 20 ms près lorsque le marqueur est observé avant la sortie. Elle inclut le chemin d’arrêt complet à partir de cette observation. Le collecteur de temps relaie SIGTERM à QEMU et attend sa sortie. Les bras restent expérimentaux tant que les mesures nominales et interactives ne suffisent pas.
+
+## Séparer les coûts
+
+Mesurer d’abord les étapes déjà instrumentées. L’occupation et les attentes des producteurs isolent l’effet de capacité. Les octets hôte, les compteurs de saturation et le nombre de réveils décrivent la charge. Les émissions du port et les lectures de statut du 16550 nécessitent un échantillonnage distinct par événements QEMU. Mesurer leur surcoût avant de les employer pour chronométrer. Les temps internes dédiés au formatage, copie, verrou et IRQ-off doivent être relevés sur les mêmes phases. Comparer séparément les compteurs noyau/userland existants et les statistiques hôte. Mesurer l’arrêt et la panique avec des bancs distincts du benchmark d’interactivité.
+
+Réserver le chemin panique/arrêt et les marqueurs critiques. Garder les événements fonctionnels utiles et leurs consommateurs CI. Utiliser l’instantané de métriques déjà consommé par le moniteur pour tester une télémétrie structurée avec volumes et pertes comptés. Garder les diagnostics détaillés activables et extraits hors phase mesurée. Tester séparément formatage différé, agrégation sur changement, drainage par lots, réduction des notifications et tampons par CPU. Aucune baisse de coût de ces mécanismes n’est acquise. Les marqueurs série P13, IPC, persistance et Ladybird demeurent des critères de non-régression.
+
+## WHPX SMP1 et SMP4
+
+Utiliser PowerShell 5.1, QEMU identique, 8 Gio, surface simple et `WhpxIrqchip off`. Le dépôt principal reste propre. À partir de `C:\Users\Arthur\RustroverProjects\bouchaud-os` :
+
+```powershell
+if (git status --porcelain=v1 --untracked-files=all) { throw 'Depot sale' }
+git fetch origin main codex/console-telemetrie-experimentale
+$Refs = [ordered]@{
+  base = '95ab0678d7a60d419a2bc26f573b5fe1329e2742'
+  capacite = '64b5b3fb6ba1aaff969c52a4b58f0cba5b96474e'
+  vidange = '79556bc01d97263a6c2e9bf1bba83bd6222170fc'
+}
+$Sortie = Join-Path $env:USERPROFILE ('bouchaud-console-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+New-Item -ItemType Directory -Path $Sortie | Out-Null
+$Zip = Join-Path $Sortie 'ladybird.zip'
+& cmd.exe /d /s /c ('gh api repos/bcharthur/bouchaud-os/actions/artifacts/14966799459/zip > "{0}"' -f $Zip)
+if ($LASTEXITCODE -ne 0 -or (Get-FileHash $Zip).Hash.ToLowerInvariant() -ne '899cd04c542a58657a74cd44a48e3b59eb75fff9c64d9cffc1ea976d04fb60fc') { throw 'ZIP Ladybird invalide' }
+foreach ($Bras in $Refs.Keys) {
+  $D = Join-Path $Sortie $Bras
+  git worktree add --detach $D $Refs[$Bras]
+  if ($LASTEXITCODE -ne 0) { throw "Worktree $Bras" }
+  Push-Location $D
+  try {
+    if ((git rev-parse HEAD) -ne $Refs[$Bras]) { throw "SHA $Bras" }
+    if ((python tools/ci/ladybird_empreinte.py calcule) -notmatch 'LADYBIRD_EMPREINTE=dcdbf67d16b56a83921054ed7d5ac079d313f23666d3a64f2f669ba6c47091f6 ') { throw 'Recette Ladybird incompatible' }
+    Expand-Archive -LiteralPath $Zip -DestinationPath .\native-browser-m9
+    python tools/ci/ladybird_empreinte.py lie --manifest .\native-browser-m9\BOUCHAUD_ARTIFACT_MANIFEST.json
+    if ($LASTEXITCODE -ne 0) { throw 'Manifeste Ladybird invalide' }
+    Copy-Item .\native-browser-m9\BOUCHAUD_ARTIFACT_MANIFEST.json (Join-Path $Sortie "manifest-$Bras.json")
+  } finally { Pop-Location }
+}
+foreach ($Smp in 1,4) {
+  $Ordre = if ($Smp -eq 1) { 'base','capacite','vidange' } else { 'vidange','capacite','base' }
+  foreach ($Bras in $Ordre) {
+    Push-Location (Join-Path $Sortie $Bras)
+    try {
+      if ((git rev-parse HEAD) -ne $Refs[$Bras]) { throw "SHA $Bras" }
+      powershell.exe -NoProfile -File .\run.ps1 -Accel whpx -WhpxIrqchip off -CpuCount $Smp -RamMiB 8192 -Surface simple -Audio none
+      if ($LASTEXITCODE -ne 0) { throw "Sortie QEMU $Bras SMP$Smp" }
+      $Serie = Get-ChildItem .\target\journaux-qemu\*-serie.log | Sort-Object Name -Descending | Select-Object -First 1
+      $Log = Get-Content $Serie.FullName -Raw
+      if ($Log -notmatch 'BOUCHAUD_CPU_ISA hyperviseur=MicrosoftHv\b' -or $Log -match 'hyperviseur=TCGTCGTCGTCG' -or
+          $Log -notmatch "BOUCHAUD_SMP_BATTEMENT_BILAN battants=$Smp en_ligne=$Smp\b" -or
+          $Log -notmatch 'BOUCHAUD_SYSTEM_EXIT raison=(centre_eteindre|menu_quitter|commande_shell) code=16\b') { throw 'Preuve WHPX/SMP/arret invalide' }
+      Copy-Item $Serie.FullName (Join-Path $Sortie "$Bras-smp$Smp-serie.log")
+      $Modifies = @(git diff --name-only)
+      if (@($Modifies | Where-Object { $_ -notlike 'scenario-m9/*' }).Count) { throw 'Modification hors scenario' }
+      git diff --binary -- scenario-m9 | Set-Content (Join-Path $Sortie "$Bras-smp$Smp-scenario.diff")
+      if ($Modifies.Count) { git restore --worktree -- scenario-m9 }
+      if (git status --porcelain=v1 --untracked-files=all) { throw 'Worktree a inspecter' }
+    } finally { Pop-Location }
+  }
+}
+```
+
+Jouer le même ordre de gestes pour chaque bras. Attendre le bureau, ouvrir Ladybird, visiter la même page légère puis Google et YouTube, ouvrir et changer des onglets, défiler, fermer puis rouvrir Ladybird, utiliser le Terminal et arrêter l’OS. Conserver les journaux QEMU et les captures. Refaire le bloc en ordre inverse pour mesurer la dispersion. Extraire `BOUCHAUD_CONSOLE_BILAN`, `BOUCHAUD_CONSOLE_CONTRE_PRESSION`, les marqueurs de chargement et de trame, la latence d’entrée et la sortie QEMU. Exécuter l’essai uniquement si le ZIP GitHub est toujours disponible et conforme. Les commandes WHPX n’ont pas été exécutées sur Windows lors de cette reprise.
