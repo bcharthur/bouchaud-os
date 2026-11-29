@@ -238,7 +238,7 @@ def main() -> int:
         return 1
     print("verifie-surface-tampons: OK (offre et mesure off par defaut, contrat negocie a la poignee de main, "
           "hors surface refuse, liberations jamais perdues, composition sur la face, regle pure, banc TCG+KVM, "
-          "chrome Ladybird a deux tampons, pont ring 3 sur la face ; 26 negatifs)")
+          "chrome Ladybird a deux tampons, pont ring 3 sur la face ; 28 negatifs)")
     return 0
 
 

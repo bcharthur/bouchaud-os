@@ -113,6 +113,8 @@ find_package(CURL REQUIRED)""",
         root, f"{services}/CMakeLists.txt", "add_executable(Compositor main.cpp)",
         """add_executable(Compositor main.cpp)
 if (BOUCHAUD_VULKAN_COMPOSITOR)
+    # CompositorState.h exposes CanvasSurfaceRegistry and its Skia snapshots.
+    target_link_libraries(compositorservice INTERFACE skia)
     add_executable(BouchaudSurfaceTest EXCLUDE_FROM_ALL BouchaudSurfaceTest.cpp BackingStoreManager.cpp)
     target_include_directories(BouchaudSurfaceTest PRIVATE ${LADYBIRD_SOURCE_DIR}/Services/)
     target_link_libraries(BouchaudSurfaceTest PRIVATE LibGfx LibCore LibIPC skia)
@@ -323,6 +325,7 @@ bool PaintingSurface::try_read_into_bitmap(Bitmap& bitmap, IntPoint source_posit
 #ifdef BOUCHAUD_VULKAN_COMPOSITOR
 #    include <AK/Time.h>
 #    include <stdlib.h>
+#    include <string.h>
 #endif""",
     )
     remplace(
@@ -339,7 +342,10 @@ bool PaintingSurface::try_read_into_bitmap(Bitmap& bitmap, IntPoint source_posit
         return Gfx::PaintingSurface::wrap_bitmap(*bitmap);
     // Each published bitmap needs a complete copy before partial updates.
     surface->on_flush = [bitmap = move(bitmap), needs_full_readback = true](auto& surface) mutable {
-        static bool const partial = getenv("BOUCHAUD_SKIA_PARTIAL_READBACK") != nullptr;
+        static bool const partial = [] {
+            auto const* setting = getenv("BOUCHAUD_SKIA_PARTIAL_READBACK");
+            return setting && strcmp(setting, "1") == 0;
+        }();
         auto const damage = surface.bouchaud_readback_damage;
         surface.bouchaud_readback_damage.clear();
         // Empty accumulated damage on an initialized store means its shared

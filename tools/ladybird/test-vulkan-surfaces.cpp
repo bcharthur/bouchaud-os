@@ -77,7 +77,8 @@ int main(int argc, char** argv)
 {
     VERIFY(argc == 2 || (argc == 3 && strcmp(argv[2], "retry") == 0));
     bool const exercise_retry = argc == 3;
-    bool const partial = getenv("BOUCHAUD_SKIA_PARTIAL_READBACK") != nullptr;
+    auto const* setting = getenv("BOUCHAUD_SKIA_PARTIAL_READBACK");
+    bool const partial = setting && strcmp(setting, "1") == 0;
     VERIFY(!exercise_retry || partial);
     bool const expect_gpu = strcmp(argv[1], "vulkan") == 0;
     VERIFY(expect_gpu || strcmp(argv[1], "cpu") == 0);

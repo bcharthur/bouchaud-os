@@ -14,7 +14,7 @@ for pair in 1 2 3 4; do
         if [[ $mode == partial ]]; then
             BOUCHAUD_SKIA_PARTIAL_READBACK=1 "$probe" vulkan
         else
-            env -u BOUCHAUD_SKIA_PARTIAL_READBACK "$probe" vulkan
+            BOUCHAUD_SKIA_PARTIAL_READBACK=0 "$probe" vulkan
         fi
     done
 done
