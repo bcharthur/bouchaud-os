@@ -12,7 +12,8 @@ static void construit(int nouveau)
 {
     for (size_t i = 0; i < sizeof(attendu); i++)
         attendu[i] = (unsigned char)(i * 37 + nouveau);
-    const char *marque = nouveau ? "BOUCHAUD-BARRIERE-NEUVE-V1" : "BOUCHAUD-BARRIERE-BASE-V1";
+    const char *marques[] = { "BOUCHAUD-BARRIERE-BASE-V1", "BOUCHAUD-BARRIERE-NEUVE-V1", "BOUCHAUD-BARRIERE-REPRISE-V2" };
+    const char *marque = marques[nouveau];
     memcpy(attendu, marque, strlen(marque));
 }
 
@@ -33,8 +34,12 @@ static int essai(void)
         if (memcmp(contenu, attendu, sizeof(contenu))) {
             version = 1;
             construit(1);
-            if (memcmp(contenu, attendu, sizeof(contenu)))
-                return 3;
+            if (memcmp(contenu, attendu, sizeof(contenu))) {
+                version = 2;
+                construit(2);
+                if (memcmp(contenu, attendu, sizeof(contenu)))
+                    return 3;
+            }
         }
         printf("BARRIERE_RELUE version=%d octets=%zu\n", version, sizeof(contenu));
         if (version)
@@ -47,6 +52,18 @@ static int essai(void)
     int rc = fsync(fd);
     int err = errno;
     printf("BARRIERE_FSYNC version=%d rc=%d errno=%d\n", !neuf, rc, err);
+    if (!neuf && rc == -1 && err == EIO) {
+        // L'hôte peut restaurer le disque après avoir lu le refus.
+        // Une troisième version distingue les deux commits au redémarrage.
+        sleep(2);
+        construit(2);
+        if (pwrite(fd, attendu, sizeof(attendu), 0) != sizeof(attendu))
+            return 5;
+        errno = 0;
+        rc = fsync(fd);
+        err = errno;
+        printf("BARRIERE_REPRISE rc=%d errno=%d\n", rc, err);
+    }
     return 0;
 }
 

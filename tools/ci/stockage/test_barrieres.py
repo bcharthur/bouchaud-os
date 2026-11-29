@@ -34,13 +34,19 @@ def lance(cmd, journal):
             process.wait()
 
 
-def demarre(boot, disque, dossier, nom, attendu, repere):
+def demarre(boot, disque, dossier, nom, attendu, repere, reprise=None):
     serie = dossier / (nom + ".serial")
     serie.touch(exist_ok=False)
     def verdict():
         texte = serie.read_bytes().replace(b"\r\n", b"\n")
         if re.search(rb"BARRIERE_ECHEC|KERNEL PANIC|panicked at", texte):
             raise RuntimeError(f"échec invité dans {serie}")
+        if reprise and not reprise.exists():
+            premiere = re.search(rb"BARRIERE_FSYNC version=1 rc=(-?\d+) errno=(\d+)\n", texte)
+            if premiere:
+                if premiere.groups() != (b"-1", b"5"):
+                    raise RuntimeError(f"refus EIO absent avant reprise dans {serie}")
+                reprise.touch(exist_ok=False)
         ligne = re.search(repere + rb"[^\n]*\n", texte)
         if ligne and not re.fullmatch(attendu, ligne.group()):
             raise RuntimeError(f"résultat inattendu dans {serie}: {ligne.group()!r}")
@@ -73,8 +79,20 @@ def main():
     subprocess.run(["bash", ROOT / "tools/userland/mkdisk.sh", scenario], check=True,
                    env={**os.environ, "IMAGE": str(base)}, stdout=subprocess.DEVNULL)
     demarre(boot, base, out, "preparation", rb"BARRIERE_FSYNC version=0 rc=0 errno=0[\r\n]", b"BARRIERE_FSYNC ")
-    for point in ("aucune", "ecriture-contenu", "barriere-contenu", "ecriture-superbloc", "barriere-superbloc"):
-        dossier = out / point
+    # Les deux issues possibles d'un flush en erreur : avant ou après la
+    # durabilité du superbloc. Le bras « reprise » répare le périphérique
+    # sans redémarrer le noyau et exige un nouveau fsync sur le même fd.
+    cas = (
+        ("aucune", "aucune", 1, ["contenu", "superbloc"]),
+        ("ecriture-contenu", "ecriture-contenu", 0, []),
+        ("barriere-contenu", "barriere-contenu", 0, []),
+        ("ecriture-superbloc", "ecriture-superbloc", 0, ["contenu"]),
+        ("barriere-superbloc", "barriere-superbloc", 0, ["contenu"]),
+        ("barriere-superbloc-apres", "barriere-superbloc-apres", 1, ["contenu", "superbloc"]),
+        ("reprise", "barriere-superbloc", 2, ["contenu", "contenu", "superbloc"]),
+    )
+    for nom, point, version, phases in cas:
+        dossier = out / nom
         dossier.mkdir()
         image = dossier / "disque.img"
         shutil.copyfile(base, image)
@@ -83,22 +101,28 @@ def main():
             sock = Path(tmp) / "disque"
             cmd = [os.getenv("NBDKIT", "nbdkit"), "-f", "-U", str(sock), os.getenv("NBDKIT_PYTHON", "python"),
                    str(Path(__file__).with_name("disque_barrieres.py")), "image=" + str(image), "faute=" + point]
+            reprise = dossier / "reprendre" if nom == "reprise" else None
+            if reprise:
+                cmd.append("reprise=" + str(reprise))
             with lance(cmd, journal) as serveur:
                 attend(serveur, sock.exists, 15)
-                attendu = b"0 errno=0" if point == "aucune" else b"-1 errno=5"
-                demarre(boot, "nbd:unix:" + str(sock), dossier, "injection", rb"BARRIERE_FSYNC version=1 rc=" + attendu + rb"[\r\n]", b"BARRIERE_FSYNC ")
+                if reprise:
+                    attendu = rb"BARRIERE_REPRISE rc=0 errno=0[\r\n]"
+                    repere = b"BARRIERE_REPRISE "
+                else:
+                    rc = b"0 errno=0" if point == "aucune" else b"-1 errno=5"
+                    attendu = rb"BARRIERE_FSYNC version=1 rc=" + rc + rb"[\r\n]"
+                    repere = b"BARRIERE_FSYNC "
+                demarre(boot, "nbd:unix:" + str(sock), dossier, "injection", attendu, repere, reprise)
         trace = journal.read_text()
         ecritures_durables = re.findall(r"^DISQUE_DURABLE (contenu|superbloc)$", trace, re.M)
-        phases = ["contenu", "superbloc"] if point == "aucune" else (
-            ["contenu"] if point.endswith("superbloc") else []
-        )
         if ecritures_durables != phases:
             raise RuntimeError(f"ordre des barrières incorrect dans {journal}: {ecritures_durables}")
         if point != "aucune" and "DISQUE_EIO " + point not in trace:
             raise RuntimeError(f"injection absente de {journal}")
-        version = b"1" if point == "aucune" else b"0"
-        demarre(boot, image, dossier, "relecture", rb"BARRIERE_RELUE version=" + version + rb" octets=8197[\r\n]", b"BARRIERE_RELUE ")
-        print(f"BARRIERE_OK phase={point}", flush=True)
+        attendu = f"BARRIERE_RELUE version={version} octets=8197".encode() + rb"[\r\n]"
+        demarre(boot, image, dossier, "relecture", attendu, b"BARRIERE_RELUE ")
+        print(f"BARRIERE_OK phase={nom}", flush=True)
 
 
 if __name__ == "__main__":

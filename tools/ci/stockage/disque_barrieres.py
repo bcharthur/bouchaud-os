@@ -14,7 +14,7 @@ refus = False
 
 
 def config(key, value):
-    if key not in ("image", "faute"):
+    if key not in ("image", "faute", "reprise"):
         raise ValueError(key)
     options[key] = value
 
@@ -59,10 +59,18 @@ def injecte(point):
 
 
 def pwrite(fd, buf, offset, flags):
-    global phase
+    global phase, refus
     data = bytes(buf)
     base = get_size(fd) - 128 * 1024 * 1024
-    if offset >= base and b"BOUCHAUD-BARRIERE-NEUVE-V1" in data:
+    nouvelle = b"BOUCHAUD-BARRIERE-NEUVE-V1" in data
+    reprise = b"BOUCHAUD-BARRIERE-REPRISE-V2" in data
+    if offset >= base and (nouvelle or reprise):
+        # Seule la nouvelle transaction de l'application rétablit le disque.
+        # Un flush différé de la version précédente doit encore échouer.
+        if reprise and refus and "reprise" in options and os.path.exists(options["reprise"]):
+            refus = False
+            options["faute"] = "aucune"
+            print("DISQUE_REPRIS", file=sys.stderr, flush=True)
         print("DISQUE_CONTENU", offset, file=sys.stderr, flush=True)
         phase = "contenu"
         injecte("ecriture-contenu")
@@ -86,3 +94,5 @@ def flush(fd, flags):
     attente.clear()
     if phase:
         print("DISQUE_DURABLE " + phase, file=sys.stderr, flush=True)
+    if phase == "superbloc":
+        injecte("barriere-superbloc-apres")

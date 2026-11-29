@@ -17,3 +17,5 @@ taskset -c 8-11 python3 tools/ci/stockage/mesure_fsync.py "$REFERENCE" "$CANDIDA
 python3 tools/ci/stockage/test_barrieres.py "$CANDIDAT" target/barrieres
 COUPURE_SORTIE=target/coupures bash tools/ci/run_coupure_persistance.sh "$CANDIDAT" 6
 ```
+
+Le scénario `barriere-superbloc-apres` rend EIO après avoir rendu les octets durables. La nouvelle version est alors lisible au redémarrage. Le scénario `reprise` rend EIO avant cette durabilité, conserve le processus et son descripteur ouverts, rétablit le disque pendant la soumission d’un troisième contenu, puis vérifie que le second fsync réussit. Après redémarrage, les 8 197 octets correspondent au troisième contenu.

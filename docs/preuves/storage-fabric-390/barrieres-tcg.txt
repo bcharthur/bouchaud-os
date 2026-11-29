@@ -14,3 +14,9 @@ BARRIERE_OK phase=ecriture-superbloc
 injection BARRIERE_FSYNC version=1 rc=-1 errno=5
 relecture BARRIERE_RELUE version=0 octets=8197
 BARRIERE_OK phase=barriere-superbloc
+injection BARRIERE_FSYNC version=1 rc=-1 errno=5
+relecture BARRIERE_RELUE version=1 octets=8197
+BARRIERE_OK phase=barriere-superbloc-apres
+injection BARRIERE_REPRISE rc=0 errno=0
+relecture BARRIERE_RELUE version=2 octets=8197
+BARRIERE_OK phase=reprise
