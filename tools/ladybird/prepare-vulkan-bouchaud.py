@@ -222,6 +222,12 @@ bool PaintingSurface::try_read_into_bitmap(Bitmap& bitmap, IntPoint source_posit
         """#ifdef BOUCHAUD_VULKAN_COMPOSITOR
     if (destination.has_value()) {
         auto const& rect = *destination;
+        // Skia may clip an out-of-bounds source and still return true. The
+        // compositor requires every requested pixel before publishing.
+        if (rect.is_empty() || source_position.x() < 0 || source_position.y() < 0
+            || rect.width() > size().width() - source_position.x()
+            || rect.height() > size().height() - source_position.y())
+            return false;
         auto const subset_rect = SkIRect::MakeXYWH(rect.x(), rect.y(), rect.width(), rect.height());
         SkPixmap subset;
         if (!pixmap.bounds().contains(subset_rect) || !pixmap.extractSubset(&subset, subset_rect))
@@ -331,11 +337,7 @@ bool PaintingSurface::try_read_into_bitmap(Bitmap& bitmap, IntPoint source_posit
         root, "Services/Compositor/ContextState.h", "    void invalidate_backing_stores();",
         """    void invalidate_backing_stores();
 #ifdef BOUCHAUD_VULKAN_COMPOSITOR
-    void disable_gpu_publication()
-    {
-        m_bouchaud_cpu_publication = true;
-        invalidate_backing_stores();
-    }
+    void disable_gpu_publication();
 #endif""",
     )
     remplace(
@@ -346,13 +348,29 @@ bool PaintingSurface::try_read_into_bitmap(Bitmap& bitmap, IntPoint source_posit
 #endif""",
     )
     remplace(
+        root, "Services/Compositor/ContextState.cpp", "void ContextState::invalidate_backing_stores()",
+        """#ifdef BOUCHAUD_VULKAN_COMPOSITOR
+void ContextState::disable_gpu_publication()
+{
+    m_bouchaud_cpu_publication = true;
+    m_damage_surface = nullptr;
+    m_latest_rendered_surface = nullptr;
+    // A queued frame may describe only damage since the failed present.
+    // Its publication must also replace every pixel of the lost frame.
+    if (m_pending_present_frame.has_value())
+        m_pending_present_frame->damage_rect = { {}, m_pending_present_frame->viewport_rect.size() };
+    invalidate_backing_stores();
+}
+#endif
+
+void ContextState::invalidate_backing_stores()""",
+    )
+    remplace(
         root, "Services/Compositor/ContextState.cpp",
         "    return m_backing_store_manager.allocate_backing_stores(*allocation, skia_backend_context, presents_to_client(), gpu_sharing);",
         """#ifdef BOUCHAUD_VULKAN_COMPOSITOR
-    if (m_bouchaud_cpu_publication) {
-        m_damage_surface = nullptr;
+    if (m_bouchaud_cpu_publication)
         return m_backing_store_manager.allocate_backing_stores(*allocation, {}, presents_to_client(), gpu_sharing);
-    }
 #endif
     return m_backing_store_manager.allocate_backing_stores(*allocation, skia_backend_context, presents_to_client(), gpu_sharing);""",
     )

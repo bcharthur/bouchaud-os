@@ -75,7 +75,26 @@ int main(int argc, char** argv)
             Gfx::AlphaType::Premultiplied, context);
         parent->copy_from_surface(child.surface);
         VERIFY(!nested.allocate_backing_stores(alloc, context, false, Manager::GpuSharing::Allowed).has_value());
-        VERIFY(parent->snapshot_bitmap()->scanline(height / 2)[width / 2] == 0xff0000ffu);
+        auto snapshot = parent->snapshot_bitmap();
+        VERIFY(snapshot->scanline(height / 2)[width / 2] == 0xff0000ffu);
+        Gfx::IntRect dest { 1, 1, 3, 3 };
+        snapshot->scanline(1)[1] = 0xff00ff00;
+        read_calls = 0;
+        VERIFY(!parent->try_read_into_bitmap(*snapshot, { width - 2, height - 2 }, dest));
+        VERIFY(!parent->try_read_into_bitmap(*snapshot, {}, Gfx::IntRect { width - 1, 1, 3, 3 }));
+        VERIFY(read_calls == 0 && snapshot->scanline(1)[1] == 0xff00ff00);
+
+        if (context) {
+            bool completed = false;
+            parent->canvas().clear(SK_ColorGREEN);
+            context->flush_and_submit_async(&parent->sk_surface(), [&completed] { completed = true; });
+            auto deadline = nanoseconds() + 5'000'000'000;
+            while (!completed) {
+                context->check_async_work_completion();
+                VERIFY(nanoseconds() < deadline);
+            }
+            VERIFY(parent->snapshot_bitmap()->scanline(0)[0] == 0xff00ff00u);
+        }
 
         Vector<u32> expected;
         expected.resize(static_cast<size_t>(width) * height);

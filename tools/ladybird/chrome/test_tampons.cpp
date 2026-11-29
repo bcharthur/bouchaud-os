@@ -81,6 +81,22 @@ int main()
     }
 
     {
+        Client c = Client::negocie(2, true);
+        Rect const fenetre { 0, 0, L, H };
+        Rect const page { 0, 4, L, H - 4 };
+        c.annonce(c.choisit(), fenetre);
+        int t = c.choisit();
+        verifie(c.rejeu(t, L, H, page) == fenetre, "le tampon neuf doit conserver la barre");
+        c.rejeu_fait(t);
+        c.annonce(t, page);
+        verifie(c.libere(0), "le gestionnaire rend le premier tampon");
+        t = c.choisit();
+        verifie(c.rejeu(t, L, H, page).vide(), "deux defilements successifs sans recopie de la page");
+        verifie(c.rejeu(t, L, H, { 1, 4, L - 1, H - 4 }) == page,
+            "une colonne non reecrite oblige a reprendre le rejeu");
+    }
+
+    {
         // Une annonce ratee (canal plein) : le meme tampon reste l'arriere.
         Client c = Client::negocie(2, true);
         c.choisit();
