@@ -1,5 +1,8 @@
 # CI et preuves
 
+> **Relevé 30/11/2026 :** Le modèle A/B/C ci-dessous décrit la référence historique. FAST/FABRIC/FULL/CERTIFICATION et Merge Gate appartiennent au candidat #386, non fusionné. Voir [registre](PR_EVIDENCE_REGISTER.md). Le script de protection exige quatre gates alors que le ruleset JSON en contient trois : divergence à traiter séparément par le mainteneur, aucune protection modifiée ici.
+
+
 Référence unique de la CI depuis le 17/11/2026 (`BOUCHAUD_CI_TROIS_NIVEAUX_V1`). L'ancien relevé du 2/11 est conservé dans [docs/historique/notes/CI_AND_PROOFS_2026-11-02.md](../historique/notes/CI_AND_PROOFS_2026-11-02.md).
 
 ## Contrat de preuve

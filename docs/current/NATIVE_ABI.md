@@ -1,4 +1,4 @@
-# ABI native Bouchaud — v1.4 (référence)
+# ABI native Bouchaud — v1.7 (version du noyau ; inventaire historique partiel)
 
 **Source de vérité du contrat :** `src/kernel/native/abi/{types,numbers,wire}.rs`.
 **Description C unique :** `userland/libs/bouchaud-sdk/include/bouchaud/abi.h` (+ wrappers `sdk.h`).
@@ -18,6 +18,11 @@ Un programme natif n'inclut que `bouchaud/sdk.h`, définit `int bo_main(const st
 | 1.2 | objet **Update** (kind 6), droits `UPDATE_HEALTH` (bit 8) et `UPDATE_INSTALL` (bit 9), `UPDATE_STATE`, `UPDATE_COMMIT_HEALTH`, `UPDATE_INSTALL_BEGIN/WRITE/FINISH/VERIFY` (0x70–0x75) |
 | 1.3 | objet **Display** (kind 7), droit `DISPLAY_PRESENT` (bit 10), `DISPLAY_PRESENT` (0x80), erreur `DeviceError` (15) |
 | 1.4 | objet **Fenetre** (kind 8), `DISPLAY_INFO` (0x81), `FENETRE_POMPE` (0x90), `FENETRE_LIT` (0x91) |
+
+| 1.5–1.6 | Inventaire à compléter depuis les contrats du noyau et du SDK ; ne pas déduire les ajouts de cette table historique. |
+| 1.7 | `SHM_MAP` / `SHM_UNMAP` (projection de mémoire partagée). |
+
+La version 1.7 est attestée par `ABI_MAJOR` et `ABI_MINOR` dans `types.rs` sur le main de référence. Les tableaux détaillés ci-dessous ne prétendent pas couvrir les additions 1.5–1.7 : les fichiers de contrat et le SDK priment.
 
 ## 2. Appels
 

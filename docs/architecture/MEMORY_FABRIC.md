@@ -1,5 +1,8 @@
 # Bouchaud Memory Fabric
 
+> **Relevé 30/11/2026 :** Les étapes ci-dessous décrivent les contrats historiques. Premières tranches intégrées #383/#384 ; #379 reste ouverte. Voir [relevé courant](../current/FABRIC_STATUS.md).
+
+
 ## Statut
 
 Ce document distingue **ce qui est implemente maintenant** de la cible long

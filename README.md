@@ -432,3 +432,5 @@ Le code de Bouchaud OS est publié sous **double licence MIT ou Apache-2.0**, au
 ## Consolidation Fabric
 
 Memory et CPU : premières tranches intégrées (#383, #384, #387). GPU, Storage, Console et CI/CD : candidats ouverts, non intégrés. Les gains mesurés et les anomalies restantes sont dans [le relevé Fabric](docs/current/FABRIC_STATUS.md). Network, IPC et Intelligence Fabric sont des directions futures. Les tableaux historiques ci-dessus conservent leurs conditions de mesure ; aucune qualification physique actuelle n'est revendiquée.
+
+Pour le détail des 15 candidats et leurs documents à leur SHA exact : [registre des PR](docs/current/PR_EVIDENCE_REGISTER.md). Les contrats techniques sont indexés dans [docs/current](docs/current/README.md).

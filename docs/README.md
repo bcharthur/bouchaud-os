@@ -2,7 +2,7 @@
 
 | Où | Nature | Fait foi pour l'état actuel ? |
 |---|---|---|
-| [`current/`](current/README.md) | documentation courante, et [`status.json`](current/status.json), la seule source des SHA et des verdicts | **oui** |
+| [`current/`](current/README.md) | documentation courante, et [`status.json`](current/status.json), un instantané daté des SHA et verdicts ; GitHub fait foi en direct | **oui** |
 | `*.md` de ce dossier | dossiers thématiques datés (août à octobre 2026) : audits, rapports de chantier, protocoles, notes de conception | non : chacun vaut à sa date et pour son sujet |
 | [`history/`](history/README.md) | anciennes documentations, rédigées pour être lues, qui ne disent plus vrai | non |
 | [`historique/`](historique/README.md) | pièces de travail brutes : manifestes de lot, notes de session | non |

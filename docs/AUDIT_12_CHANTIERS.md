@@ -1,5 +1,8 @@
 # Audit des douze chantiers centraux
 
+> **Relevé 30/11/2026 :** Les conclusions narratives restent datées ; consulter [relevé Fabric](current/FABRIC_STATUS.md) et [registre des PR](current/PR_EVIDENCE_REGISTER.md). Les mesures générées ne sont pas recalculées ici.
+
+
 Date : 8 septembre 2026. Base : `claude/bouchaud-os-modernization-f9zj01`,
 apres l'integration NVMe / GPT / ESP / installateur.
 
