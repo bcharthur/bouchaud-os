@@ -712,5 +712,39 @@
         "physical": "NOT_VALIDATED"
       }
     }
+  },
+  "current_observation": {
+    "as_of": "2026-11-30",
+    "observed_main_head": "11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f",
+    "functional_reference": "95ab0678d7a60d419a2bc26f573b5fe1329e2742",
+    "documentation_prs_merged": [
+      388,
+      393,
+      394
+    ],
+    "post_merge_runs": [
+      {
+        "name": "Non-regression Gate",
+        "run": 46480930557,
+        "verdict": "PASS"
+      },
+      {
+        "name": "CI Fast",
+        "run": 46480930668,
+        "verdict": "PASS"
+      }
+    ],
+    "protection": {
+      "protected": true,
+      "required_contexts": [
+        "fast-gate",
+        "integration-gate",
+        "reliability-gate",
+        "non-regression-gate"
+      ]
+    },
+    "workflow_files": 27,
+    "qualification": "DOC_ONLY_DELTA; NOT_FULL_PRODUCT_QUALIFICATION",
+    "legacy_fields_note": "Les champs ci, p13, C22, P10, atomic_platform, main_protection, observed_main_head et fabric_snapshot préexistants sont des relevés historiques ; lire current_observation pour le dernier constat. Les verdicts historiques ne sont pas promus."
   }
 }

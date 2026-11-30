@@ -1,11 +1,14 @@
 # Limites connues et chantiers ouverts — relevé 2026-11-10 (`main@6bdcb36`, branche `claude/c22-p13-p10-gpu-kernel-0y2ucg`)
 
+> **Rectifications statiques au 30/11 (après #394)** : la table du 10/11 est historique. Protection effective active ; VIRGL intégré ; #390/#391 non fusionnées ; `/persist` ne contrôle pas le résultat des barrières sur main. Voir [CODE_DOC_CONCORDANCE.md](CODE_DOC_CONCORDANCE.md).
+
+
 > **Actualisation du 30/11/2026 :** voir [FABRIC_STATUS.md](FABRIC_STATUS.md) pour le relevé courant, les PR, les limites de preuve et les priorités. Les observations datées ci-dessous sont historiques et ne qualifient pas le main actuel.
 
 
 Chaque statut se rapporte aux preuves disponibles, et non à une impossibilité architecturale. Ce tableau n'invalide pas les implémentations existantes. Il interdit seulement de les présenter comme utilisables au quotidien sans protocole mesuré.
 
-Les colonnes distinguent ce qui est **sur `main`**, ce qui est **dans une PR ouverte** (rien n'en est disponible sur `main`) et ce qui reste **à faire**. Les SHA et verdicts sont dans [status.json](status.json).
+Les colonnes distinguent ce qui est **sur `main`**, ce qui est **dans une PR ouverte** (seul le delta non intégré est absent de `main`) et ce qui reste **à faire**. Les SHA et verdicts sont dans [status.json](status.json).
 
 | Prio | Domaine | Sur `main` | Dans une PR ouverte | Reste à faire |
 |---|---|---|---|---|

@@ -65,3 +65,7 @@ Niveaux de preuve distincts : STATIC, HOST, TCG, KVM, PHYSICAL. Un workflow vert
 
 - [Registre des PR et documents sources](PR_EVIDENCE_REGISTER.md) : les 15 candidats, leurs changements documentaires et leurs SHA.
 - [Noyau](KERNEL_RUNTIME.md), [sécurité](SECURITY_MODEL.md), [graphisme](GRAPHICS_AUDIO_INPUT.md), [réseau et stockage](NETWORK_STORAGE.md), [fiabilité](OBSERVABILITY_RELIABILITY.md), [ABI](NATIVE_ABI.md).
+
+## Concordance avec les sources
+
+[CODE_DOC_CONCORDANCE.md](CODE_DOC_CONCORDANCE.md) : vérifications statiques ciblées, écarts corrigés, limites de preuve et points restant à auditer. `status.json.current_observation` consigne le dernier main effectivement observé.

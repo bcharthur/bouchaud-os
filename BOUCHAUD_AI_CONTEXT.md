@@ -65,3 +65,7 @@ Main observé : `f718decd56f2d2c04c6dbf7870709c242b39352e` ; diff documentaire s
 ### Audit documentaire complémentaire
 
 Le noyau expose l’ABI 1.7. Le [registre des PR](docs/current/PR_EVIDENCE_REGISTER.md) lie chaque candidat à ses documents exacts et à ses commits, sans recopier une branche sur main. Les procédures de protection divergent (trois gates dans le ruleset, quatre dans le script) ; décision administrateur nécessaire. Les preuves historiques et les candidats ne sont pas des qualifications du main.
+
+## Reprise après #394 — contrôle code ↔ documentation
+
+Référence observée : `11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f` ; trois PR documentaires fusionnées, CI Fast et Non-regression Gate post-fusion réussies. Les 15 têtes ouvertes du registre restent inchangées au relevé. Lire [CODE_DOC_CONCORDANCE](docs/current/CODE_DOC_CONCORDANCE.md) avant les chantiers ; ne pas confondre présence du code, qualification historique et intégration du delta. Points importants : ABI 1.7 (projection SHM), orphelins récoltés sans adoption, VIRGL intégré, durabilité `/persist` non garantie si barrière non confirmée, #389 512 Kio non fusionnée. Revoir les éventuels travaux locaux Codex séparément ; ils ne sont pas attestés sur GitHub.

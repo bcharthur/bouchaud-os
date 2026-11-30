@@ -1,4 +1,4 @@
-# ABI native Bouchaud — v1.7 (version du noyau ; inventaire historique partiel)
+# ABI native Bouchaud — v1.7 (version du noyau et du SDK)
 
 **Source de vérité du contrat :** `src/kernel/native/abi/{types,numbers,wire}.rs`.
 **Description C unique :** `userland/libs/bouchaud-sdk/include/bouchaud/abi.h` (+ wrappers `sdk.h`).
@@ -17,12 +17,12 @@ Un programme natif n'inclut que `bouchaud/sdk.h`, définit `int bo_main(const st
 | 1.1 | `PROCESS_SPAWN/INFO/KILL`, objet Process, signal `TERMINATED`, `WAITSET_WAIT`, `TIME_NOW`, erreur `TimedOut` |
 | 1.2 | objet **Update** (kind 6), droits `UPDATE_HEALTH` (bit 8) et `UPDATE_INSTALL` (bit 9), `UPDATE_STATE`, `UPDATE_COMMIT_HEALTH`, `UPDATE_INSTALL_BEGIN/WRITE/FINISH/VERIFY` (0x70–0x75) |
 | 1.3 | objet **Display** (kind 7), droit `DISPLAY_PRESENT` (bit 10), `DISPLAY_PRESENT` (0x80), erreur `DeviceError` (15) |
-| 1.4 | objet **Fenetre** (kind 8), `DISPLAY_INFO` (0x81), `FENETRE_POMPE` (0x90), `FENETRE_LIT` (0x91) |
-
-| 1.5–1.6 | Inventaire à compléter depuis les contrats du noyau et du SDK ; ne pas déduire les ajouts de cette table historique. |
+| 1.4 | objet **Fenetre** (kind 8), `DISPLAY_INFO` (0x81), `FENETRE_POMPE` (0x90), `FENETRE_LIT` (0x91), `FENETRE_CONFIGURE` (0x92), `FENETRE_FERME` (0x93), `DISPLAY_RELANCE_CLIENT` (0x82) |
+| 1.5 | `DISPLAY_ENTREES` (0x83), `FENETRE_ENTREE` (0x94) |
+| 1.6 | `SHM_FILL_RECT` (0x44) |
 | 1.7 | `SHM_MAP` / `SHM_UNMAP` (projection de mémoire partagée). |
 
-La version 1.7 est attestée par `ABI_MAJOR` et `ABI_MINOR` dans `types.rs` sur le main de référence. Les tableaux détaillés ci-dessous ne prétendent pas couvrir les additions 1.5–1.7 : les fichiers de contrat et le SDK priment.
+La version 1.7 est attestée par `ABI_MAJOR` et `ABI_MINOR` dans `types.rs` sur le main de référence. Les numéros et droits des additions sont décrits ci-dessous ; les structures binaires exactes et le SDK priment. Inventaire statique, pas nouvelle qualification de tous les appels.
 
 ## 2. Appels
 
@@ -36,32 +36,40 @@ Espace de noms `0x424F_0000 + n` (disjoint des numéros Linux). Retour : `>= 0` 
 | 0x20–0x23 | `event_create/signal/reset/query` | signal/reset: SIGNAL, query: WAIT | |
 | 0x30–0x33 | `waitset_create/add/remove/poll` | add/remove: WRITE sur le waitset, WAIT sur la cible ; poll: READ | |
 | 0x34 | `waitset_wait(ws, out, cap, timeout_ns)` | READ | bloquant, voir §6 |
+| 0x40–0x43 | `shm_create/size/read/write` | size: INSPECT, read: READ, write: WRITE | plafond par objet selon profil de sécurité |
+| 0x44 | `shm_fill_rect(region, decalage, couleur, pixels, lignes, pas)` | WRITE | Remplissage borné ; retourne le nombre de pixels écrits |
+| 0x45 | `shm_map(region, prot)` | MAP + READ et/ou WRITE selon prot | bit 0 lecture, bit 1 écriture ; projection des frames partagées, adresse retournée |
+| 0x46 | `shm_unmap(adresse)` | projection de l’appelant | Adresse exacte retournée par map ; retrait de la projection |
+| 0x50 | `process_spawn(path, len, handles, n, masks, out)` | TRANSFER sur chaque handle | voir §5 |
+| 0x51 | `process_info(proc, out)` | INSPECT | `{pid, state, exit_code}` |
+| 0x52 | `process_kill(proc)` | SIGNAL | idempotent |
+| 0x60 | `time_now()` | — | ns monotones depuis le boot |
 | 0x70 | `update_state(cap, out)` | INSPECT | passage du chargeur + bloc META (`struct bo_update_state`, 40 o) |
 | 0x71 | `update_commit_health(cap)` | UPDATE_HEALTH | 0 : candidat promu (durable) ; 1 : déjà l'actif Bon ; refus : `ACCESS_DENIED` / `NOT_FOUND` |
 | 0x72 | `update_install_begin(cap, slot, manifeste, len, sig64)` | UPDATE_INSTALL | SIGNATURE TRUSTED d'abord (clé de confiance compilée dans le noyau, manifeste canonique ≤ 1 Kio) ; refuse le slot en cours et l'actif ; le slot passe Vide AVANT toute écriture ; session liée au pid |
 | 0x73 | `update_install_write(cap, off, buf, len)` | UPDATE_INSTALL | aligné bloc, ≤ 1 Mio, borné à la partition du slot cible |
 | 0x75 | `update_install_verify(cap, len)` | UPDATE_INSTALL | relecture DU DISQUE par morceaux (≤ 1 Mio) ; rend les octets restants |
 | 0x74 | `update_install_finish(cap, sha256, len, essais)` | UPDATE_INSTALL | doit égaler le manifeste signé ; exige la relecture complète ; SHA-256 relu égal → Candidat{essais} |
-
-**Aucun appel ne crée un objet Update.** Le noyau en donne deux à `/bin/serviced system` au lancement : santé (`INSPECT|UPDATE_HEALTH|DUP|TRANSFER`) et installation (`INSPECT|UPDATE_INSTALL|TRANSFER`), que serviced passe atténuée (`INSPECT|UPDATE_INSTALL`) à `updated` seul. Voir [UPDATE_RECOVERY.md](UPDATE_RECOVERY.md).
-| 0x40–0x43 | `shm_create/size/read/write` | size: INSPECT, read: READ, write: WRITE | plafond par objet selon profil de sécurité |
-| 0x50 | `process_spawn(path, len, handles, n, masks, out)` | TRANSFER sur chaque handle | voir §5 |
-| 0x51 | `process_info(proc, out)` | INSPECT | `{pid, state, exit_code}` |
-| 0x52 | `process_kill(proc)` | SIGNAL | idempotent |
-| 0x60 | `time_now()` | — | ns monotones depuis le boot |
 | 0x80 | `display_present(cap, region, demande*)` | DISPLAY_PRESENT ; région : READ | pose un rectangle d'une région à l'écran ; bornes jugées avant lecture (`affichage_contrat.rs`) ; refus `WOULD_BLOCK` si le bureau noyau tient l'écran ; rend l'empreinte des pixels relus |
 | 0x81 | `display_info(cap)` | DISPLAY_PRESENT | `largeur << 32 \| hauteur` de l'écran |
+| 0x82 | `display_relance_client(affichage, rang)` | DISPLAY_PRESENT | relance le client configuré et retourne une capacité Fenetre |
+| 0x83 | `display_entrees(affichage, tampon, touches_max)` | DISPLAY_PRESENT | lecture des entrées, nombre de transitions de touche écrites |
 | 0x90 | `fenetre_pompe(fen, etat*)` | READ | le noyau valide les messages BOGU du client ; écrit dix `u32` (vivant, pid, taille peinte, dommage repris, trames, face) ; rend 1 vivant / 0 mort |
 | 0x91 | `fenetre_lit(fen, region, lecture*)` | READ ; région : WRITE | recopie un rectangle de la face livrée dans la région de l'appelant ; bornes jugées avant toute copie (`fenetre_contrat.rs`) : jamais hors de ce que le client a peint, jamais hors de la région |
+| 0x92 | `fenetre_configure(fenetre, largeur, hauteur, focus)` | WRITE | zone utile et foyer |
+| 0x93 | `fenetre_ferme(fenetre)` | WRITE | demande de fermeture polie |
+| 0x94 | `fenetre_entree(fenetre, genre, a, b, c, d)` | WRITE | route une entrée au client |
 
-**Aucun appel ne crée un objet Display ni un objet Fenetre.** Le noyau les donne au seul `/bin/composited` qu'il lance lui-même (ni DUP ni TRANSFER). Une `Fenetre` signale READABLE quand le client a écrit, PEER_CLOSED quand il est mort ; la fermer met fin au client. Voir [FENETRES_RING3_PLAN.md](FENETRES_RING3_PLAN.md).
+**Aucun appel ne crée librement un objet Update.** Le noyau en donne deux à `/bin/serviced system` au lancement : santé (`INSPECT|UPDATE_HEALTH|DUP|TRANSFER`) et installation (`INSPECT|UPDATE_INSTALL|TRANSFER`), que serviced passe atténuée (`INSPECT|UPDATE_INSTALL`) à `updated` seul. Voir [UPDATE_RECOVERY.md](UPDATE_RECOVERY.md).
+
+**Aucun appel ne crée librement un objet Display ni un objet Fenetre.** Le noyau les donne au seul `/bin/composited` qu'il lance lui-même (ni DUP ni TRANSFER). Une `Fenetre` signale READABLE quand le client a écrit, PEER_CLOSED quand il est mort ; la fermer met fin au client. Voir [FENETRES_RING3_PLAN.md](FENETRES_RING3_PLAN.md).
 
 ## 3. Objets, handles, droits
 
 - **Handle** : identifiant opaque **local au processus** (slot 32 bits + génération 31 bits ; bit 63 nul). Un handle fermé puis réutilisé change de génération : l'ancien identifiant rend `BadHandle` (pas d'ABA).
 - **Objet** : compté par références. Il vit tant qu'un handle, un message en file ou un waitset le référence.
-- **Droits** (`READ WRITE SIGNAL MAP DUP TRANSFER INSPECT WAIT`) : attachés au **handle**, pas à l'objet. Ils ne croissent jamais : `dup` et `send_attenuated` intersectent.
-- **Types** : Channel (1), Event (2), WaitSet (3), SharedRegion (4), **Process (5)**.
+- **Droits** (`READ WRITE SIGNAL MAP DUP TRANSFER INSPECT WAIT UPDATE_HEALTH UPDATE_INSTALL DISPLAY_PRESENT`) : attachés au **handle**, pas à l'objet. Ils ne croissent jamais : `dup` et `send_attenuated` intersectent.
+- **Types** : Channel (1), Event (2), WaitSet (3), SharedRegion (4), Process (5), Update (6), Display (7), Fenetre (8).
 - **DENY par défaut** : un processus neuf n'a **aucun** handle. Il ne reçoit que ce que son lanceur lui passe (§5) ou ce qu'on lui envoie par canal.
 
 ## 4. Transfert et propriété
@@ -83,25 +91,27 @@ Espace de noms `0x424F_0000 + n` (disjoint des numéros Linux). Retour : `>= 0` 
 
 **Mort.** À la mort (sortie volontaire ou tuée), dans cet ordre : descripteurs fermés, **table de handles natifs libérée** (les pairs voient `PEER_CLOSED`), `TERMINATED` levé sur les objets Process, parent notifié. Garantie exploitable : *quand `TERMINATED` est visible, les canaux du mort sont déjà fermés, et le fils est déjà un zombie.*
 
-**Propriété du zombie (BOUCHAUD_NATIVE_PROCESS_OBSERVATEUR_V1).** Un seul propriétaire : le **parent POSIX**, par `wait4` (SDK : `bo_posix_wait4`), exactement comme pour un fils de `fork`. Le handle Process est un **observateur** : `TERMINATED` + code de sortie copié à la mort ; le fermer, le dupliquer, le transférer ou mourir avec lui ne récolte **jamais** le zombie. Un non-parent qui détient le handle observe mais ne peut pas `wait4` (`ECHILD`). **Pas de reparenting** dans Bouchaud : le zombie d'un fils dont le parent est mort n'est pas adopté (limite POSIX préexistante, identique pour les fils de `fork`). Preuve : `userland/tests/native-process-probe.c` (6 cas, exécuté par `run_native_services.sh`).
+**Propriété du zombie (BOUCHAUD_NATIVE_PROCESS_OBSERVATEUR_V1).** Un seul propriétaire : le **parent POSIX**, par `wait4` (SDK : `bo_posix_wait4`), exactement comme pour un fils de `fork`. Le handle Process est un **observateur** : `TERMINATED` + code de sortie copié à la mort ; le fermer, le dupliquer, le transférer ou mourir avec lui ne récolte **jamais** le zombie. Un non-parent qui détient le handle observe mais ne peut pas `wait4` (`ECHILD`). **Pas d’adoption par init** : depuis le chantier du 25/11, le noyau récolte les orphelins zombies et les fils qui deviennent zombies après la mort du parent (`lifecycle.rs`, `recolte_orphelins_a_la_mort`). Le parent vivant reste propriétaire de wait4. Preuve : `userland/tests/native-process-probe.c` (6 cas, exécuté par `run_native_services.sh`).
 
 ## 6. Attente et concurrence
 
 - `waitset_poll` : instantané non bloquant des objets dont un signal est levé.
 - `waitset_wait` : **level-triggered**, rend dès qu'un signal est levé, `TimedOut` à l'échéance, `0` si un signal POSIX destiné au fil interrompt l'attente. Réveil par la source d'activité native (`src/kernel/native/activite.rs`, `WaitSource` existant) : le ticket est pris **avant** le poll, chaque montée de signal (envoi, fermeture d'extrémité, événement, mort de processus) avance la génération → aucun réveil perdu, aucun verrou tenu en dormant, aucun réveil périodique d'un service inactif. Une tranche de 20 ms ne sert qu'à relire signaux POSIX / état zombie. Coût connu : une montée de signal réveille tous les attendants natifs (qui re-pollent) ; des files par objet pourront le remplacer **sans changer l'ABI**.
 - Mesures (TCG, `run_native_services.sh`, RTT ping/pong 200 échantillons) : SMP4 p50 ≈ 0,1 ms ; SMP8 p50 66 µs / p99 0,48 ms ; **SMP1 p50 ≈ 4 ms**, découpé par horodatage de réception : aller (réveil de healthd) p50 1,1 ms / p99 4,1 ms, retour (réveil du superviseur) p50 2,5 ms / p99 6,8 ms ; SMP4 : 44 µs / 39 µs. Les deux jambes sont retardées sans se caler sur le tick : compatible avec une élection derrière d'autres tâches prêtes (mode UP, quantum 4 ms, 10–11 tâches noyau en file au boot), **pas** avec un réveil perdu rattrapé au tick. Attribution fine (pret→élu) : instrumentation noyau, point ouvert P13.
-- Tous les appels sont sûrs en SMP ; chaque objet a son propre verrou, aucun n'utilise le gros verrou noyau. Les destructeurs d'objets ne s'exécutent jamais sous le verrou d'une table de handles.
+- Le contrat vise la sûreté SMP ; chaque objet a son propre verrou, aucun n'utilise le gros verrou noyau. Les destructeurs d'objets ne s'exécutent jamais sous le verrou d'une table de handles.
 
 ## 7. Erreurs
 
-`InvalidCall 1, InvalidArgument 2, BadHandle 3, WrongType 4, AccessDenied 5, WouldBlock 6, BufferTooSmall 7, QueueFull 8, PeerClosed 9, NoSpace 10, Fault 11, TooLarge 12, NotFound 13, TimedOut 14`.
-Un appel en erreur ne laisse **aucun effet partiel** : ni handle installé, ni message consommé, ni processus lancé (les arguments sont lus et validés avant toute mutation ; les échecs tardifs sont annulés).
+`InvalidCall 1, InvalidArgument 2, BadHandle 3, WrongType 4, AccessDenied 5, WouldBlock 6, BufferTooSmall 7, QueueFull 8, PeerClosed 9, NoSpace 10, Fault 11, TooLarge 12, NotFound 13, TimedOut 14, DeviceError 15`.
+Le contrat vise l’absence d’effets partiels en cas d’erreur ; vérifier par appel, notamment pour les opérations d’installation et I/O : ni handle installé, ni message consommé, ni processus lancé (les arguments sont lus et validés avant toute mutation ; les échecs tardifs sont annulés).
 
-## 8. Limites connues (v1.2)
+## 8. Limites et preuves historiques
 
-- Pas de `mmap` des régions partagées (lecture/écriture par appel ; le droit MAP est réservé).
+- Les projections natives `SHM_MAP/UNMAP` existent depuis 1.7 ; elles ne sont pas une implémentation générale de `mmap` fichier Linux. La région reste vivante tant qu’un handle ou une projection la référence.
 - Réveil global (tous les attendants natifs re-pollent) ; latence SMP1 non attribuée (§6).
 - `argv` du fils = `[path]` seulement ; la configuration passe par le canal bootstrap.
 - Console et sortie passent encore par `write(1)` / `exit_group` (isolés dans le runtime SDK).
 - Preuves : appels 1.0/1.1 en TCG et KVM hébergés (CI) ; objet Update (0x70–0x75) en **HOST + TCG seulement** (bancs A/B sous OVMF), ni KVM ni PHYSICAL ; **PHYSICAL non démontré** pour l'ensemble.
 - Update : `begin`/`write`/`verify`/`finish` sont sérialisés dans le noyau (`BOUCHAUD_INSTALL_SERIALISE_V1`) ; aucune clé de production n'est configurée (installation refusée hors banc) ; pas d'anti-rollback ([UPDATE_RECOVERY.md](UPDATE_RECOVERY.md)).
+
+Sources de revue : [`src/kernel/native/abi/numbers.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/kernel/native/abi/numbers.rs), [`src/kernel/native/abi/types.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/kernel/native/abi/types.rs), [`src/kernel/native/abi/dispatch.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/kernel/native/abi/dispatch.rs), [`src/kernel/native/fenetre.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/kernel/native/fenetre.rs), [`src/kernel/process/thread/lifecycle.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/kernel/process/thread/lifecycle.rs), [`userland/libs/bouchaud-sdk/include/bouchaud/abi.h`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/userland/libs/bouchaud-sdk/include/bouchaud/abi.h).

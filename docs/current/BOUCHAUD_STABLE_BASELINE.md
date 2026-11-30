@@ -1,5 +1,8 @@
 # Baseline stable — Bouchaud OS
 
+> La protection de main est active au relevé GitHub du 30/11 ; la baseline produit reste NOT_ESTABLISHED. La section de configuration ci-dessous décrit le ruleset historique et non une consigne de réimportation.
+
+
 > **Relevé 30/11/2026 :** Le script `tools/ci/configure-protection.sh` exige aussi `non-regression-gate`, absent de `tools/github/ruleset-main.json`. Ne pas importer le ruleset en supposant une équivalence. Vérifier la configuration effective avec un administrateur ; aucune modification de protection dans cette PR.
 
 
@@ -8,7 +11,7 @@
 ## Ce qu'une baseline exigera
 
 Sur **un même SHA** :
-- les gates requis verts (`fast-gate`, `integration-gate`, `reliability-gate`) ;
+- les quatre gates requis verts (`fast-gate`, `integration-gate`, `reliability-gate`, `non-regression-gate`) ;
 - `native-ipc / verdict` vert, avec la matrice `ab-rollback` et les coupures ;
 - Ladybird `palier=qualification`, Nightly et `p13-primitives-noyau` verts ;
 - `P13_FINAL_STRICT_OK` sur runners dédiés ;

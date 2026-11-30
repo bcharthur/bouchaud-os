@@ -1,4 +1,4 @@
-# Gouvernance de main — actions humaines requises
+# Gouvernance de main — état observé et audit
 
 > **Relevé 30/11/2026 :** Le script `tools/ci/configure-protection.sh` exige aussi `non-regression-gate`, absent de `tools/github/ruleset-main.json`. Ne pas importer le ruleset en supposant une équivalence. Vérifier la configuration effective avec un administrateur ; aucune modification de protection dans cette PR.
 
@@ -7,12 +7,9 @@ La PR de ce chantier apporte un **audit en lecture seule**, pas une
 protection effective. Le connecteur de développement n'applique pas des
 rulesets d'administration.
 
-## Première action après revue
+## État observé le 30/11
 
-Sous **Settings → Rules → Rulesets**, importer
-`tools/github/ruleset-main.json`. Relire les checks nécessaires avant de
-l'activer : `fast-gate`, `integration-gate` et `reliability-gate`.
-Interdire push direct, force-push et suppression de `main` ; exiger une PR.
+`branches/main` retourne `protected: true` et les quatre contextes `fast-gate`, `integration-gate`, `reliability-gate`, `non-regression-gate`. Ne pas importer le ruleset historique à trois checks : il faut une revue administrative séparée pour établir l’ensemble des règles. Aucune protection n’est modifiée par cet audit.
 
 ## Preuve indépendante
 

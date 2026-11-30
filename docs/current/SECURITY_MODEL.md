@@ -14,3 +14,12 @@ bornée.
 Le noyau, les pilotes, le bureau et la pile réseau ne constituent pas des compartiments ring 3 indépendants. Les processus Ladybird et services natifs utilisent des espaces d’adressage séparés ; la seule présence d’un processus ne démontre pas son confinement complet. Les droits des handles natifs et les transferts atténués sont décrits dans [NATIVE_ABI.md](NATIVE_ABI.md). Les refus de copie utilisateur, la gestion des références, W^X et les tests négatifs font partie du contrat à vérifier sur le SHA exact.
 
 La PR #341 propose une exception JIT_RWX bornée pour HotSpot ; elle n’est pas intégrée par cette documentation. Ne pas généraliser cette exception à tous les processus. La signature Ed25519 du mécanisme A/B et la relecture disque ont des preuves historiques HOST/TCG ; elles ne constituent pas un Secure Boot de production. Clé de production et anti-rollback restent des limites documentées dans [UPDATE_RECOVERY.md](UPDATE_RECOVERY.md). Aucun changement de politique ou de protection ici.
+
+## Profils du navigateur : autorités maximales observées
+| Profil | JIT | NET_CONNECT | DEVICE_IO | IPC_TRANSFER | Sandbox / exec appelant |
+|---|---|---|---|---|---|
+| BrowserBroker | oui | oui | oui | oui | non / autorisé sous autres contrôles |
+| BrowserContent (WebContent, WebWorker, ImageDecoder, Compositor) | oui | non | non | oui | oui / refusé |
+| BrowserNetwork (RequestServer) | non | oui | non | oui | oui / refusé |
+Le bit EXEC du profil Content/Network décrit l'autorité d'image (être lancé), pas l'autorisation de lancer un autre programme. Le courtier dispose aussi de NET_CONNECT : ne pas présenter RequestServer comme l'unique profil doté du bit réseau. Les droits effectifs sont l'intersection des droits ambiants et du profil ; `transition_exec` ne peut en ajouter et `no_new_privs` est monotone. Les répertoires non fiables sont classés avant les noms de courtier. W^X est une règle distincte des permissions JIT ; aucune qualification exhaustive ou de production n'est déduite de cette lecture.
+Sources : [`src/kernel/security/profile.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/kernel/security/profile.rs), [`src/kernel/security/execution.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/kernel/security/execution.rs), [`src/kernel/security/wx.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/kernel/security/wx.rs).

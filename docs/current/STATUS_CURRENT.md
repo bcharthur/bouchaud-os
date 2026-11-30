@@ -3,20 +3,20 @@
 > **Actualisation du 30/11/2026 :** voir [FABRIC_STATUS.md](FABRIC_STATUS.md) pour le relevé courant, les PR, les limites de preuve et les priorités. Les observations datées ci-dessous sont historiques et ne qualifient pas le main actuel.
 
 
-**Source de vérité : [status.json](status.json).** Ce fichier ne recopie ni SHA ni verdict ; il dit où les lire et ce qu'ils signifient.
+**GitHub est la source de vérité courante ; [status.json](status.json) est un relevé daté.** Les anciennes preuves conservent leurs SHA et leurs périmètres.
 
 | Question | Où |
 |---|---|
 | Quel `main`, à quelle date ? | `status.json` → `observed_main_head`, `as_of` |
 | Y a-t-il un candidat de qualification ? | `status.json` → `candidate`, `fabric_snapshot` |
-| Quelles PR sont ouvertes, empilées ou non ? | `status.json` → `open_prs` ; **rien de ce qu'elles contiennent n'est sur `main`** |
-| Les workflows du push de `main` | `status.json` → `ci.push_main_*` |
+| Quelles PR sont ouvertes, empilées ou non ? | `status.json` → `open_prs` ; les deltas non fusionnés ne sont pas livrés ; le code commun peut déjà être intégré |
+| Les workflows du push de `main` | `status.json` → `current_observation.post_merge_runs` (les anciens `ci.*` sont historiques) |
 | Les workflows d'un SHA de branche qualifié | `status.json` → `ci.push_<sha>`, `ci.pr*` ; le SHA final d'une PR et ses checks : la PR elle-même |
 | Verdicts sécurité de la chaîne de mise à jour | `status.json` → `atomic_platform.security_verdicts` (+ `security_details`) |
 | Verdicts fonctionnels A/B, recovery, persistance, services | `status.json` → `atomic_platform.functional_verdicts` |
 | Niveau de preuve | `status.json` → `atomic_platform.proof_levels` : **HOST + TCG ; ni KVM ni PHYSICAL** |
 | P13 | `status.json` → `p13` : SMP1/2/4 PASS ; SMP8 `PENDING_DEDICATED_KVM8` ; final `BLOCKED_BY_RUNNER_PROVISIONING` |
-| Protection de `main` | `status.json` → `main_protection` = `BLOCKED_BY_HUMAN_GITHUB_SETTING` |
+| Protection de `main` | `status.json` → `current_observation.protection` ; protection active observée, quatre checks requis |
 | PHYSICAL | `status.json` → `physical` = `NOT_STARTED` ([TRIGKEY_CAMPAIGN.md](TRIGKEY_CAMPAIGN.md)) |
 | Limites et bloquants | `status.json` → `limitations`, `known_blockers` ; détail et priorités : [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) |
 | Anomalies ouvertes | `status.json` → `open_anomalies` |
