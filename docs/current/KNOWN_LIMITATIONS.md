@@ -1,5 +1,8 @@
 # Limites connues et chantiers ouverts — relevé 2026-11-10 (`main@6bdcb36`, branche `claude/c22-p13-p10-gpu-kernel-0y2ucg`)
 
+> **Actualisation du 30/11/2026 :** voir [FABRIC_STATUS.md](FABRIC_STATUS.md) pour le relevé courant, les PR, les limites de preuve et les priorités. Les observations datées ci-dessous sont historiques et ne qualifient pas le main actuel.
+
+
 Chaque statut se rapporte aux preuves disponibles, et non à une impossibilité architecturale. Ce tableau n'invalide pas les implémentations existantes. Il interdit seulement de les présenter comme utilisables au quotidien sans protocole mesuré.
 
 Les colonnes distinguent ce qui est **sur `main`**, ce qui est **dans une PR ouverte** (rien n'en est disponible sur `main`) et ce qui reste **à faire**. Les SHA et verdicts sont dans [status.json](status.json).

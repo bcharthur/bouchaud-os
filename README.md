@@ -18,7 +18,7 @@ Un système d'exploitation natif expérimental, écrit principalement en Rust, a
 >
 > *English summary:* Bouchaud OS is an experimental, from-scratch x86_64 operating system written mostly in Rust (`no_std`). It has its own kernel, SMP scheduler, virtual memory, native IPC ABI, drivers, desktop and a Ladybird-based browser running in user space. It runs under QEMU; physical hardware validation of the current code has not started.
 
-**Où lire l'état exact :** [`docs/current/status.json`](docs/current/status.json) est la source de vérité datée (SHA de `main`, verdicts, PR ouvertes). Ce README décrit le projet ; il ne recopie ni SHA de qualification ni verdict de CI.
+**Où lire l'état exact :** [Consolidation Fabric — 30 novembre](docs/current/FABRIC_STATUS.md) et [status.json](docs/current/status.json) distinguent les preuves historiques, les candidats et le main observé. GitHub reste la source de vérité pour les têtes et checks en temps réel.
 
 ## Sommaire
 
@@ -427,3 +427,8 @@ Le code de Bouchaud OS est publié sous **double licence MIT ou Apache-2.0**, au
   - sous-ensemble de DejaVu Sans.
 
   Leurs attributions et le manifeste des assets sont dans [`assets/atelier/ATTRIBUTIONS.md`](assets/atelier/ATTRIBUTIONS.md). Le logo provisoire (croissant) n'est plus affiché ; le fichier reste dans les assets.
+
+
+## Consolidation Fabric
+
+Memory et CPU : premières tranches intégrées (#383, #384, #387). GPU, Storage, Console et CI/CD : candidats ouverts, non intégrés. Les gains mesurés et les anomalies restantes sont dans [le relevé Fabric](docs/current/FABRIC_STATUS.md). Network, IPC et Intelligence Fabric sont des directions futures. Les tableaux historiques ci-dessus conservent leurs conditions de mesure ; aucune qualification physique actuelle n'est revendiquée.

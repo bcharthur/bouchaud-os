@@ -15,7 +15,7 @@ L'ancienne version de ce fichier (octobre 2026, HEAD `3658af04`) est archivée d
 ## Reprise Fabric — 30 novembre 2026
 
 Référence main observée : `95ab0678d7a60d419a2bc26f573b5fe1329e2742`.
-Le fichier docs/current/status.json contient encore un instantané du 11 novembre : ne pas le lire comme un verdict actuel. Les preuves historiques restent utiles pour leurs SHA respectifs.
+Le fichier docs/current/status.json contient un relevé du 30 novembre et conserve les preuves du 11 novembre comme historiques. Les preuves historiques restent utiles pour leurs SHA respectifs.
 
 Source de suivi : [issue #392](https://github.com/bcharthur/bouchaud-os/issues/392). Les premières tranches Memory/CPU ont été fusionnées via #383, #384 et #387 ; vérifier les travaux résiduels #379 et #385 (issue ou PR selon disponibilité). Aucun Fabric n'est déclaré intégralement terminé.
 
@@ -56,3 +56,8 @@ Profils FAST/FABRIC/FULL/CERTIFICATION, BIOS mutualisé, contrôle des artefacts
 5. Objectifs produit non acquis : bureau 5 s, 60 FPS, P95 interactif 16,67 ms, endurance 72 h sur Trigkey Ryzen 7 5700U. Distinguer HOST, TCG, KVM, WHPX et PHYSICAL ; Venus/Lavapipe ne constitue pas une preuve GPU AMD native.
 
 Les deux commits GPU sont les seules corrections ChatGPT publiées pendant cette consolidation ; les trois autres anomalies restent ouvertes. Aucun changement de seuil, protection ou fusion sans décision du mainteneur.
+
+
+### Après fusion documentaire #388
+
+Main observé : `f718decd56f2d2c04c6dbf7870709c242b39352e` ; diff documentaire seul depuis la référence fonctionnelle. Voir [relevé Fabric](docs/current/FABRIC_STATUS.md) pour l'inventaire des PR et les workflows vérifiés.

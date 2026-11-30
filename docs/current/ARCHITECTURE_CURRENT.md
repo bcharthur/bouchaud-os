@@ -1,5 +1,8 @@
 # Architecture vérifiée — 2026-11-02
 
+> **Actualisation du 30/11/2026 :** voir [FABRIC_STATUS.md](FABRIC_STATUS.md) pour le relevé courant, les PR, les limites de preuve et les priorités. Les observations datées ci-dessous sont historiques et ne qualifient pas le main actuel.
+
+
 ```text
 UEFI / bootimage
     └── Rust bare-metal x86_64
