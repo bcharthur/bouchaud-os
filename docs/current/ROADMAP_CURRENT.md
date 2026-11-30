@@ -1,3 +1,17 @@
+# Feuille de route courante — 30 novembre 2026
+
+Voir [FABRIC_STATUS.md](FABRIC_STATUS.md) pour le relevé et les têtes exactes.
+
+1. Consolider Storage #390, Console #389 et CI/CD #386 : reproduire, attribuer, corriger, qualifier sans changer les assertions.
+2. Vérifier GPU #391 sur sa tête et après intégration ; distinguer composition, Vulkan et matériel physique.
+3. Revoir les PR anciennes et les dépendances, dont #379, avant toute fusion ; ne pas fermer sur présomption de redondance.
+4. Mesurer les gains cumulés du produit, puis étudier Network, IPC et Intelligence Fabric. Aucun de ces chantiers futurs n'est déclaré livré.
+5. Préparer qualification physique Trigkey, stockage durable, isolation ring3, sécurité de production et endurance. Cibles indicatives : bureau 5 s, 60 FPS, P95 interactif 16,67 ms, 72 h ; non acquises.
+
+---
+
+## Historique (4 novembre, non prescriptif)
+
 # Feuille de route — 2026-11-04
 
 Des **projets**, par ordre de priorité. Ce qui est déjà fait est sur `main` ou dans une PR ouverte ([status.json](status.json) → `open_prs`). Les limites détaillées sont dans [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).

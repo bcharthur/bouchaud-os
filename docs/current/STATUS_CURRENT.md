@@ -1,11 +1,14 @@
 # État courant
 
+> **Actualisation du 30/11/2026 :** voir [FABRIC_STATUS.md](FABRIC_STATUS.md) pour le relevé courant, les PR, les limites de preuve et les priorités. Les observations datées ci-dessous sont historiques et ne qualifient pas le main actuel.
+
+
 **Source de vérité : [status.json](status.json).** Ce fichier ne recopie ni SHA ni verdict ; il dit où les lire et ce qu'ils signifient.
 
 | Question | Où |
 |---|---|
 | Quel `main`, à quelle date ? | `status.json` → `observed_main_head`, `as_of` |
-| Y a-t-il un candidat de qualification ? | `status.json` → `candidate` (aucun depuis la fusion de la PR #241) |
+| Y a-t-il un candidat de qualification ? | `status.json` → `candidate`, `fabric_snapshot` |
 | Quelles PR sont ouvertes, empilées ou non ? | `status.json` → `open_prs` ; **rien de ce qu'elles contiennent n'est sur `main`** |
 | Les workflows du push de `main` | `status.json` → `ci.push_main_*` |
 | Les workflows d'un SHA de branche qualifié | `status.json` → `ci.push_<sha>`, `ci.pr*` ; le SHA final d'une PR et ses checks : la PR elle-même |

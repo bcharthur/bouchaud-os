@@ -1,10 +1,10 @@
 {
   "schema_version": 2,
-  "as_of": "2026-11-11",
-  "observed_main_head": "d37ca9e04d40ae246b213400646d869949c979b4",
+  "as_of": "2026-11-30",
+  "observed_main_head": "f718decd56f2d2c04c6dbf7870709c242b39352e",
   "head_kind": "main_head_at_snapshot",
   "default_branch": "main",
-  "baseline_status": "NOT_ESTABLISHED",
+  "baseline_status": "FUNCTIONAL_REFERENCE_HISTORICAL_CURRENT_DOC_ONLY_DELTA",
   "ladybird_upstream": "cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6",
   "p_lots": {
     "P1": "UNKNOWN",
@@ -219,7 +219,7 @@
   ],
   "candidate": {
     "branch": null,
-    "note": "PR #241 (Atomic Platform) merged into main as 69e179a4 on 2026-11-03; no qualification candidate at this snapshot. A PR's final head SHA and its checks are reported in the PR, not here."
+    "note": "Quatre candidats Fabric ouverts séparément ; aucun candidat global qualifié. Voir fabric_snapshot."
   },
   "ladybird_sha": "cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6",
   "platform": {
@@ -245,12 +245,7 @@
     "main branch not protected: ruleset ready in tools/github/ruleset-main.json, needs a repository admin",
     "PHYSICAL Trigkey campaign not executed; the Trigkey image does not yet carry serviced/healthd/updated/logd"
   ],
-  "observed_work_branch": {
-    "branch": "claude/c22-p13-p10-gpu-kernel-0y2ucg",
-    "base": "main@6bdcb36",
-    "scope": "P10 GPU compositor (from PR #281), generic client launch (DOOM no longer shows the Ladybird splash), C22/P13 closure campaigns",
-    "note": "Work in progress; see docs/current/P10_GPU_COMPOSITEUR.md for the exact proof level of each claim."
-  },
+  "observed_work_branch": null,
   "updates_automatically": false,
   "atomic_platform": {
     "proof_levels": {
@@ -394,45 +389,113 @@
     }
   },
   "open_prs": {
-    "as_of": "2026-11-10",
-    "base": "main@6bdcb36",
-    "note": "PR #245/#247/#248 listed on 2026-11-04 are no longer open. All open PRs are drafts.",
-    "merged_since_2026_11_04": [
-      "#252",
-      "#253",
-      "#256",
-      "#257",
-      "#261",
-      "#263",
-      "#265",
-      "#266",
-      "#268",
-      "#269",
-      "#270",
-      "#271",
-      "#274",
-      "#276",
-      "#277",
-      "#278"
-    ],
+    "as_of": "2026-11-30",
+    "base": "f718decd56f2d2c04c6dbf7870709c242b39352e",
     "items": [
       {
-        "number": 281,
-        "scope": "P10 VIRGL window composition (up to 4 windows), opt-in features p10-universal-present + p10-virgl-experimental",
-        "head": "100af4040ec42fae156f5aa4d6b8a745d7e1a164",
-        "ci": "CI Fast, Integration, Reliability V3, Non-regression, ladybird-native-browser (PR) green; Ladybird launcher selector V7 red",
-        "integrated_in": "claude/c22-p13-p10-gpu-kernel-0y2ucg"
+        "number": 391,
+        "scope": "GPU Fabric — préserver le chrome pendant le défilement",
+        "head": "2cf134110c1046b9eda70a006fdbe342f913521d",
+        "branch": "codex/gpu-fabric",
+        "draft": true
       },
       {
-        "number": 280,
-        "scope": "older local snapshot of the same P10 prototype, 59 commits behind main",
-        "head": "c188155af37a6648603c7b394391cbed27a2e82a",
-        "status": "superseded by #281"
+        "number": 390,
+        "scope": "Storage Fabric — réduire les écritures de persistance répétées",
+        "head": "30b2a90633c7aa4511cfae8d806eff757574a3ab",
+        "branch": "codex/storage-fabric",
+        "draft": true
       },
       {
-        "number": 279,
-        "scope": "docs: P10 local VIRGL evidence of 2026-11-09",
-        "head": "35fdf7c891ce7dba6f2257229fbae657cd6fa3d7"
+        "number": 389,
+        "scope": "Console et Télémétrie — mesurer la capacité et le drainage UART",
+        "head": "348446ab61b341aafd35b5a239e9f16e0939d5d1",
+        "branch": "codex/console-telemetrie-experimentale",
+        "draft": true
+      },
+      {
+        "number": 386,
+        "scope": "CI/CD Fabric — orchestrer les premiers bancs et mutualiser le noyau",
+        "head": "38d5cb104cbc53a82a116b7d531e0f80e2d4f049",
+        "branch": "codex/ci-cd-fabric",
+        "draft": true
+      },
+      {
+        "number": 379,
+        "scope": "Mémoire : munmap rend les tables de pages devenues vides (corrige #377)",
+        "head": "9ae1954e72f045045d962f219387f31a467f74b2",
+        "branch": "claude/tables-pages-vides",
+        "draft": false
+      },
+      {
+        "number": 375,
+        "scope": "Réactivité 1 vCPU : journal série sans contre-pression, munmap/brk sans balayage, diagnostic des pics HID",
+        "head": "7d982ab2f0e0903c896ba3cb3e3b5607771f548f",
+        "branch": "claude/bouchaud-services-fix-yabxhp",
+        "draft": false
+      },
+      {
+        "number": 369,
+        "scope": "Qualification de l’intégration #367, #366 et #365",
+        "head": "27c75985b068f15907a441503e15bb372f36ad3d",
+        "branch": "codex/qualification-integration-finale-20261123",
+        "draft": true
+      },
+      {
+        "number": 366,
+        "scope": "P0 WHPX — préserver le chrome pendant le scroll",
+        "head": "218a556c733d412b30fc11c9ad0384e824edecf3",
+        "branch": "codex/p0-whpx-ladybird-20261122",
+        "draft": true
+      },
+      {
+        "number": 365,
+        "scope": "Ladybird — différer le réveil du parseur pendant le GC",
+        "head": "c43d00cf95f904e01eee83ec3f9d23e9e00c780f",
+        "branch": "codex/ladybird-libgc-parser-resume-20261122",
+        "draft": true
+      },
+      {
+        "number": 363,
+        "scope": "Corréler le détenteur du verrou aux relevés QEMU",
+        "head": "d6ff2d1b4a400d66378fb1a5a9a0d8b2023e336a",
+        "branch": "codex/rapport-gel-detenteur-20261121",
+        "draft": true
+      },
+      {
+        "number": 361,
+        "scope": "Ladybird Skia Vulkan — trames achevées et surfaces imbriquées",
+        "head": "dac3981b8b3e112364d1bedc5cf36b068f7339f6",
+        "branch": "codex/skia-vulkan-device-20261121",
+        "draft": true
+      },
+      {
+        "number": 357,
+        "scope": "Ladybird CPU — classifier l’arrêt volontaire, borner les échecs EGL",
+        "head": "81f4e81a437c1c80a1aa5bee8e7cf533cfabe73e",
+        "branch": "codex/ladybird-whpx-correctifs",
+        "draft": true
+      },
+      {
+        "number": 354,
+        "scope": "Persistance — réutiliser les contenus confirmés par demi-zone",
+        "head": "ba3db64724f1d90737b2a4b11ddd58acfa5ac1d7",
+        "branch": "codex/p0-persistance-independante",
+        "draft": true
+      },
+      {
+        "number": 345,
+        "scope": "perf(P0): réduire les latences noyau et les rafraîchissements Ladybird",
+        "head": "6a214d093593fe19f0b2ad027e65ad380f6c4dae",
+        "branch": "codex/p0-ladybird-fluency-20261119",
+        "draft": true
+      },
+      {
+        "number": 341,
+        "scope": "Java : exception W^X bornée (JIT_RWX) et appels système de HotSpot",
+        "head": "9b4b9b4fecade3b6b7a5f0c19b9abcee6330a742",
+        "branch": "claude/vibrant-cerf-erkko5",
+        "draft": false
       }
     ]
   },
@@ -534,6 +597,120 @@
       "282": 2,
       "286": 3,
       "287": 2
+    }
+  },
+  "historical_snapshot": {
+    "as_of": "2026-11-11",
+    "observed_main_head": "d37ca9e04d40ae246b213400646d869949c979b4",
+    "baseline_status": "NOT_ESTABLISHED",
+    "open_prs": {
+      "as_of": "2026-11-10",
+      "base": "main@6bdcb36",
+      "note": "PR #245/#247/#248 listed on 2026-11-04 are no longer open. All open PRs are drafts.",
+      "merged_since_2026_11_04": [
+        "#252",
+        "#253",
+        "#256",
+        "#257",
+        "#261",
+        "#263",
+        "#265",
+        "#266",
+        "#268",
+        "#269",
+        "#270",
+        "#271",
+        "#274",
+        "#276",
+        "#277",
+        "#278"
+      ],
+      "items": [
+        {
+          "number": 281,
+          "scope": "P10 VIRGL window composition (up to 4 windows), opt-in features p10-universal-present + p10-virgl-experimental",
+          "head": "100af4040ec42fae156f5aa4d6b8a745d7e1a164",
+          "ci": "CI Fast, Integration, Reliability V3, Non-regression, ladybird-native-browser (PR) green; Ladybird launcher selector V7 red",
+          "integrated_in": "claude/c22-p13-p10-gpu-kernel-0y2ucg"
+        },
+        {
+          "number": 280,
+          "scope": "older local snapshot of the same P10 prototype, 59 commits behind main",
+          "head": "c188155af37a6648603c7b394391cbed27a2e82a",
+          "status": "superseded by #281"
+        },
+        {
+          "number": 279,
+          "scope": "docs: P10 local VIRGL evidence of 2026-11-09",
+          "head": "35fdf7c891ce7dba6f2257229fbae657cd6fa3d7"
+        }
+      ]
+    },
+    "candidate": {
+      "branch": null,
+      "note": "PR #241 (Atomic Platform) merged into main as 69e179a4 on 2026-11-03; no qualification candidate at this snapshot. A PR's final head SHA and its checks are reported in the PR, not here."
+    },
+    "observed_work_branch": {
+      "branch": "claude/c22-p13-p10-gpu-kernel-0y2ucg",
+      "base": "main@6bdcb36",
+      "scope": "P10 GPU compositor (from PR #281), generic client launch (DOOM no longer shows the Ladybird splash), C22/P13 closure campaigns",
+      "note": "Work in progress; see docs/current/P10_GPU_COMPOSITEUR.md for the exact proof level of each claim."
+    },
+    "note": "Les champs de preuve historiques conservés au niveau racine (C22, ci, P10, P13, platform, limitations, hardware, etc.) gardent leurs SHA et dates propres ; ils ne constituent pas un verdict du 30 novembre."
+  },
+  "fabric_snapshot": {
+    "as_of": "2026-11-30",
+    "observed_main_head": "f718decd56f2d2c04c6dbf7870709c242b39352e",
+    "functional_reference": "95ab0678d7a60d419a2bc26f573b5fe1329e2742",
+    "main_documentation_only_diff": [
+      "BOUCHAUD_AI_CONTEXT.md",
+      "docs/current/CPU_FABRIC.md"
+    ],
+    "main_push_runs": [
+      {
+        "run": 46452993402,
+        "name": "CI Fast",
+        "verdict": "PASS"
+      },
+      {
+        "run": 46452992824,
+        "name": "Non-regression Gate",
+        "verdict": "PASS"
+      }
+    ],
+    "merged": [
+      383,
+      384,
+      387,
+      388
+    ],
+    "fabric": {
+      "386": {
+        "verdict": "NON_QUALIFIED",
+        "full_failure": 46270693642,
+        "integration_failure": 46270675894,
+        "weekly_queued": 46272406630
+      },
+      "389": {
+        "verdict": "NON_QUALIFIED",
+        "workflows_success": 6,
+        "workflows_failure": 1,
+        "failure": 46267691284
+      },
+      "390": {
+        "verdict": "NON_QUALIFIED",
+        "workflows_success": 10,
+        "workflows_failure": 1,
+        "failure": 46270648378
+      },
+      "391": {
+        "verdict": "OBSERVED_12_WORKFLOWS_SUCCESS_NOT_MERGED",
+        "workflows_success": 12,
+        "composition": 46313813657,
+        "p13": 46313813632,
+        "exact_head_push_ci": 46313807526,
+        "physical": "NOT_VALIDATED"
+      }
     }
   }
 }
