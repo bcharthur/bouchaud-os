@@ -60,3 +60,8 @@ Les artefacts de correctifs appliqués à la main, qui encombraient la racine, s
 Rien n'a été supprimé de Git.
 
 Niveaux de preuve distincts : STATIC, HOST, TCG, KVM, PHYSICAL. Un workflow vert ne transforme pas un niveau en un autre.
+
+## Reprise du 30 novembre
+
+- [Registre des PR et documents sources](PR_EVIDENCE_REGISTER.md) : les 15 candidats, leurs changements documentaires et leurs SHA.
+- [Noyau](KERNEL_RUNTIME.md), [sécurité](SECURITY_MODEL.md), [graphisme](GRAPHICS_AUDIO_INPUT.md), [réseau et stockage](NETWORK_STORAGE.md), [fiabilité](OBSERVABILITY_RELIABILITY.md), [ABI](NATIVE_ABI.md).

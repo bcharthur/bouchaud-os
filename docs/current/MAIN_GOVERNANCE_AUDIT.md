@@ -1,5 +1,8 @@
 # Gouvernance de main — actions humaines requises
 
+> **Relevé 30/11/2026 :** Le script `tools/ci/configure-protection.sh` exige aussi `non-regression-gate`, absent de `tools/github/ruleset-main.json`. Ne pas importer le ruleset en supposant une équivalence. Vérifier la configuration effective avec un administrateur ; aucune modification de protection dans cette PR.
+
+
 La PR de ce chantier apporte un **audit en lecture seule**, pas une
 protection effective. Le connecteur de développement n'applique pas des
 rulesets d'administration.

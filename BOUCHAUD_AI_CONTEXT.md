@@ -61,3 +61,7 @@ Les deux commits GPU sont les seules corrections ChatGPT publiées pendant cette
 ### Après fusion documentaire #388
 
 Main observé : `f718decd56f2d2c04c6dbf7870709c242b39352e` ; diff documentaire seul depuis la référence fonctionnelle. Voir [relevé Fabric](docs/current/FABRIC_STATUS.md) pour l'inventaire des PR et les workflows vérifiés.
+
+### Audit documentaire complémentaire
+
+Le noyau expose l’ABI 1.7. Le [registre des PR](docs/current/PR_EVIDENCE_REGISTER.md) lie chaque candidat à ses documents exacts et à ses commits, sans recopier une branche sur main. Les procédures de protection divergent (trois gates dans le ruleset, quatre dans le script) ; décision administrateur nécessaire. Les preuves historiques et les candidats ne sont pas des qualifications du main.

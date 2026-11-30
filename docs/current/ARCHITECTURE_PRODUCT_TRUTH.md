@@ -1,5 +1,8 @@
 # Bouchaud OS — architecture product truth (P1)
 
+> **Relevé 30/11/2026 :** Audit STATIC historique du 16 octobre. Le noyau expose maintenant l’ABI 1.7 ; voir [contrat](NATIVE_ABI.md). Les garanties de runtime nécessitent leurs preuves propres.
+
+
 > Statut : audit de code source STATIC uniquement. Les preuves QEMU et PHYSICAL
 > doivent être collectées séparément et horodatées sur un commit/arbre exact.
 

@@ -1,5 +1,8 @@
 # CPU Fabric · audit de #384
 
+> **Relevé 30/11/2026 :** #384 et #387 sont fusionnées, #388 documentaire aussi. Les têtes intermédiaires et le mot brouillon ci-dessous sont historiques ; les preuves ne sont pas transférées aux candidats ouverts.
+
+
 Base `fdef86bef300852a37584eefdb86b0dc27f71082`, qui fusionne #383. Tête Claude `dc280eabf904c52ca1af0ee16264351b30ee66d8`, neuf commits sans divergence. [Brouillon #384](https://github.com/bcharthur/bouchaud-os/pull/384)
 
 | Commit | Changement relu |

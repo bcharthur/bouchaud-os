@@ -1,5 +1,8 @@
 # Baseline stable — Bouchaud OS
 
+> **Relevé 30/11/2026 :** Le script `tools/ci/configure-protection.sh` exige aussi `non-regression-gate`, absent de `tools/github/ruleset-main.json`. Ne pas importer le ruleset en supposant une équivalence. Vérifier la configuration effective avec un administrateur ; aucune modification de protection dans cette PR.
+
+
 **NOT_ESTABLISHED.** Aucun tag de release ne doit être posé. L'état mesuré (candidat, runs, verdicts) est dans [status.json](status.json) ; ce fichier ne garde que la règle et ce qui la débloque.
 
 ## Ce qu'une baseline exigera
