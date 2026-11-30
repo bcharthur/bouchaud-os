@@ -40,7 +40,7 @@ La collecte retient maintenant chaque dossier, **avant** son contenu, ainsi que 
 - La référence du fil est la génération figée à la fin du montage : les écritures faites avant son lancement, celles d'un autorun par exemple, sont écrites elles aussi.
 - La politique est pure (`fs/ecriture_differee_politique.rs`).
 
-**Borne de perte après une coupure** : environ 8 s pour ce qui n'a pas été `fsync`é, et zéro pour ce qui l'a été, comme avant.
+**Politique de déclenchement, pas borne de durabilité** : objectif de déclencher une transaction sous 8 s après la première mutation, hors échecs et délais I/O. Sur main, `synchronise_snapshot` ne contrôle pas les deux résultats de `volume_barriere()` ; un `fsync` réussi ne garantit donc pas inconditionnellement zéro perte électrique. Le candidat #390 refuse un retour de barrière négatif ; il reste non qualifié côté Ladybird. Voir [NETWORK_STORAGE.md](NETWORK_STORAGE.md).
 
 ### 3. Dossiers personnels (`BOUCHAUD_DOSSIERS_PERSONNELS_V1`)
 

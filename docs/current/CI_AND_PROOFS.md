@@ -50,7 +50,7 @@ Les quatre checks requis sont `fast-gate`, `integration-gate`, `reliability-gate
 - **`fast-gate`** est publié sur la tête de la PR par le run `push` de CI Fast. Son workflow se déclenche sur toutes les branches, sans filtre (`tools/ci/declencheurs.py`).
 - **Les trois autres** sont publiés par les runs `pull_request`.
 
-> **`main` n'est pas protégé sur GitHub** : `tools/verifie-protection-main.py` le constate. Ces quatre checks ne sont exigés que par la procédure. Pour les rendre exécutoires, un administrateur lance `tools/ci/configure-protection.sh`, qui pose aussi `strict: true` (branche à jour avec `main`).
+> **Protection effective observée le 30/11/2026** : l'API GitHub `branches/main` indique `protected: true` et quatre contextes requis. Le fichier ruleset historique n'en définit que trois. Ne pas modifier la protection pour résoudre un délai de propagation des checks.
 
 Une **PR ouverte depuis un fork** ne reçoit pas `fast-gate`, puisque le push a lieu dans le fork. Elle reste donc bloquée : c'est un refus, pas un faux vert. Le dépôt n'a qu'un contributeur. Pour qu'une telle PR soit testée, sa branche est poussée dans ce dépôt, comme le fait déjà la production Ladybird, qui refuse les forks.
 
@@ -82,7 +82,7 @@ Correction de classement (`BOUCHAUD_CI_BASE_PREMIER_PUSH_V1`) : au premier push 
 
 ### B — avant fusion
 
-- **Integration** exécute ses suites sur **chaque** PR. Avant ce découpage, son run PR n'en lançait aucune sans le libellé `ci:integration`, et `integration-gate` y était vert sans rien avoir exécuté. Seule une PR strictement documentaire n'en lance aucune, et le verdict l'écrit : `INTEGRATION_GATE_DOCS_ONLY`.
+- **Integration** exécute ses suites sur **chaque** PR. Avant ce découpage, son run PR n'en lançait aucune sans le libellé `ci:integration`, et `integration-gate` y était vert sans rien avoir exécuté. Seule une PR classée `docs_only` par `tools/ci/classify_changes.py` n’en lance aucune : `INTEGRATION_GATE_DOCS_ONLY`. Ce classificateur accepte `docs/`, `.github/ISSUE_TEMPLATE/`, `README.md` et `STATUS.md`, mais pas `BOUCHAUD_AI_CONTEXT.md` à la racine. Une PR de contenu documentaire comme #394 peut donc lancer des bancs QEMU (28 checks réussis, 12 ignorés). Ne pas élargir le filtre pour obtenir un vert.
 - **Reliability V3** n'a plus le job `reliability / host`. Il rejouait exactement les scripts de CI Fast sur le même SHA, ce qui faisait quatre exécutions des tests hôte par commit. Restent la propriété (64 graines), le bootimage et la matrice SMP1/2/4/8.
 - **Workflows filtrés par chemins** : Ladybird, Native IPC, P13 primitives, GPU, sécurité, Unix et FS, Trigkey, DOOM et sélecteur Windows ne tournent que si leurs chemins changent.
   - Le job `dedoublonne` de Ladybird, Native IPC et P13 décide « aucun run push sur la tête », puis exécute ses tests.
@@ -142,3 +142,37 @@ Aucune assertion ni aucun seuil n'a été modifié. Aucune suite n'a été retir
 - Pour un `pull_request`, distinguer la tête de branche du commit de fusion testé.
 - Un `|| true` peut servir à recueillir des journaux, jamais à convertir une erreur.
 - Ne jamais requalifier P13 avec `P13_STRICT=0`, ni avec un runner KVM4 hébergé utilisé comme SMP8.
+
+## Inventaire statique actuel (30/11, main observé)
+
+27 fichiers YAML dans `.github/workflows/` ; présence ne signifie pas exécution ou succès. Le tableau du 17/11 reste historique.
+
+- `ci.yml`
+- `doom-port-windows.yml`
+- `endurance.yml`
+- `governance-audit.yml`
+- `gpu-composition.yml`
+- `integration.yml`
+- `ladybird-native-browser.yml`
+- `ladybird-run-selector-v7.yml`
+- `ladybird-sync.yml`
+- `ladybird-vulkan-experimental.yml`
+- `native-ipc-runtime.yml`
+- `nightly.yml`
+- `non-regression.yml`
+- `os-primitives.yml`
+- `p13-cible-kvm.yml`
+- `p13-final-candidate.yml`
+- `p13-primitives-noyau.yml`
+- `release-evidence.yml`
+- `release-trigkey.yml`
+- `release.yml`
+- `reliability-v3.yml`
+- `security-runtime.yml`
+- `soak.yml`
+- `temoin-battement-smp1.yml`
+- `trigkey-ab-preflight.yml`
+- `unix-fs-reliability.yml`
+- `userland.yml`
+
+Sources : [`tools/ci/classify_changes.py`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/tools/ci/classify_changes.py), [`.github/workflows/integration.yml`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/.github/workflows/integration.yml).

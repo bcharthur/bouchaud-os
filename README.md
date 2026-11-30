@@ -91,20 +91,20 @@ La colonne « Physique » désigne un essai sur la machine de référence **avec
 | Mémoire virtuelle, pagination à la demande, tas compagnon, DMA | ✅ | ◐ | ✅ | ✅ | — | pas de swap |
 | Processus, threads, signaux, `wait4`, futex | ✅ | ◐ | ✅ | ✅ | — | anomalie SIGCHLD multi-fils ouverte (voir limites) |
 | Ordonnanceur SMP (files par cœur, IPI, préemption) | ✅ | ◐ | ✅ SMP1/2/4 | ✅ SMP1/2/4 | — | SMP8 strict en attente d'un runner dédié |
-| ABI native 1.2 et IPC (handles, canaux, waitsets, mémoire partagée) | ✅ | ✅ | ✅ | — | — | contrat gelé et vérifié ; [NATIVE_ABI](docs/current/NATIVE_ABI.md) |
+| ABI native 1.7 et IPC (handles, canaux, waitsets, mémoire partagée) | ✅ | ✅ | ✅ | — | — | version noyau et SDK concordantes ; preuves par appel et SHA ; [NATIVE_ABI](docs/current/NATIVE_ABI.md) |
 | Compatibilité Linux/POSIX (ELF, `ld.so`, appels système) | ✅ | ◐ | ✅ | ✅ | — | sert à porter Ladybird |
 | Pilotes QEMU : NVMe, ATA, xHCI (HID, stockage BOT), e1000, AC'97, BGA, virtio-gpu 2D et 3D (VIRGL), PS/2, UART | ✅ | ◐ | ✅ | ◐ | — | |
 | Pilotes du matériel de référence : RTL8111/8168, GOP UEFI, NVMe et xHCI réels | ✅ | — | — | — | — | code présent, **non revalidé physiquement** |
 | Réseau : IPv4, ARP, DHCP, DNS, TCP/UDP, TLS, HTTP/1.1 et HTTP/2 | ✅ | ◐ | ✅ | ✅ | — | |
 | Bureau et gestionnaire de fenêtres (dans le noyau) | ✅ | ✅ | ✅ | ✅ | — | damage tracking, culling de scène ; fenêtres cachées filtrées par les calques opaques |
-| **Compositeur GPU des fenêtres** (VIRGL : textures adossées aux surfaces, `BLIT` GPU) | 🔀 | ✅ | ✅ | ✅ | — | branche du 10/11 ; Ladybird, DOOM et toute application ring 3 ; [P10_GPU_COMPOSITEUR](docs/current/P10_GPU_COMPOSITEUR.md) |
+| **Compositeur GPU des fenêtres** (VIRGL : textures adossées aux surfaces, `BLIT` GPU) | ✅ | ✅ | ✅ | ✅ | — | intégré, activation VIRGL conditionnelle ; preuves historiques du 10/11 ; [P10_GPU_COMPOSITEUR](docs/current/P10_GPU_COMPOSITEUR.md) |
 | DOOM (Freedoom) en ring 3 | ✅ | — | ✅ | ✅ | — | même protocole de fenêtre que toute application |
 | Atelier Experience 2.0 (design system, dock, centre de contrôle, Fichiers) | ✅ | ✅ | ✅ | — | — | fusionné par les PR #242 à #244 |
 | Applications natives : Terminal, Fichiers, Notes, Calculatrice, Rustpad, Journal, Services, Insights, Infos système | ✅ | ◐ | ✅ | — | — | applications du noyau, pas des processus isolés |
 | Bouchaud Navigateur (Ladybird, multiprocessus en ring 3) | ✅ | — | ✅ | ✅ | — | WebContent, RequestServer, ImageDecoder, WebWorker, Compositor ; rastérisation Skia **CPU**, composition de la fenêtre par le GPU sous VIRGL |
 | Services natifs ring 3 : `serviced`, `healthd`, `updated`, `logd` | ✅ | ◐ | ✅ SMP1/4 | — | — | supervision, santé, mise à jour, journal |
 | Atomic Platform A/B : chargeur UEFI, essai, commit de santé, retour arrière, recovery | ✅ | ✅ | ✅ | — | — | manifeste Ed25519 ; **pas de clé de production ni d'anti-rollback** |
-| Stockage : RAMFS, `/persist` transactionnel, GPT, FAT32 | ✅ | ✅ | ✅ | — | — | coupure de courant simulée sous TCG ; **pas de VFS disque généraliste** |
+| Stockage : RAMFS, `/persist` transactionnel, GPT, FAT32 | ✅ | ✅ | ✅ | — | — | coupures simulées historiques TCG ; `/persist` ignore le résultat de ses deux barrières sur main ; **pas de VFS disque généraliste** |
 | Vidange réelle USB (commit A/B sur clé), liaison volume ↔ support | ✅ | ✅ | ◐ | — | — | PR #246 ; en CI, le commit sur clé est parfois refusé quand l'hôte est lent (voir limites) |
 | Diagnostic : boîte noire, profil RIP, BRDP, journal série, console de recovery | ✅ | ◐ | ✅ | ◐ | — | |
 
@@ -154,7 +154,7 @@ flowchart TB
         direction TB
         core["SMP · ordonnanceur · temps<br/>mémoire virtuelle · tas · DMA"]
         proc["processus · threads · signaux<br/>chargeur ELF · compat Linux/POSIX"]
-        abi["ABI native 1.2<br/>handles · canaux · waitsets · mémoire partagée"]
+        abi["ABI native 1.7<br/>handles · canaux · waitsets · mémoire partagée"]
         fs["RAMFS · /persist · GPT · FAT32<br/>couche bloc"]
         net["pile réseau · TLS"]
         drv["pilotes : NVMe · ATA · xHCI · RTL8168 · e1000<br/>AC'97 · virtio-gpu 2D et VIRGL · GOP/BGA"]
@@ -329,7 +329,7 @@ La CI a **trois niveaux** ; chaque SHA de branche est vérifié une seule fois p
 | B — avant fusion | chaque `pull_request`, puis `main` | `integration.yml`, `reliability-v3.yml`, `non-regression.yml` ; selon les chemins : Ladybird, Native IPC, P13 primitives, GPU, sécurité, Unix/FS, Trigkey, Windows | démarrages QEMU, SMP, stockage, réseau, USB, navigateur, IPC, composition GPU, persistance |
 | C — qualification | nuit, semaine, manuel | `nightly.yml`, `endurance.yml`, `soak.yml`, `release*.yml`, `p13-*.yml` | endurance, charges combinées, release, matériel |
 
-Checks requis avant fusion : `fast-gate`, `integration-gate`, `reliability-gate`, `non-regression-gate`. **`main` n'est pas protégé sur GitHub** : ils ne sont exigés que par la procédure. `tools/ci/configure-protection.sh` les rend exécutoires.
+Checks requis avant fusion : `fast-gate`, `integration-gate`, `reliability-gate`, `non-regression-gate`. **`main` est protégé au relevé du 30/11/2026** : quatre contextes requis observés via GitHub. Le ruleset JSON historique n’en contient que trois ; ne pas le réimporter sans revue.
 
 Avant de pousser, la barrière locale rejoue l'essentiel :
 
@@ -434,3 +434,5 @@ Le code de Bouchaud OS est publié sous **double licence MIT ou Apache-2.0**, au
 Memory et CPU : premières tranches intégrées (#383, #384, #387). GPU, Storage, Console et CI/CD : candidats ouverts, non intégrés. Les gains mesurés et les anomalies restantes sont dans [le relevé Fabric](docs/current/FABRIC_STATUS.md). Network, IPC et Intelligence Fabric sont des directions futures. Les tableaux historiques ci-dessus conservent leurs conditions de mesure ; aucune qualification physique actuelle n'est revendiquée.
 
 Pour le détail des 15 candidats et leurs documents à leur SHA exact : [registre des PR](docs/current/PR_EVIDENCE_REGISTER.md). Les contrats techniques sont indexés dans [docs/current](docs/current/README.md).
+
+Les [constats code ↔ documentation](docs/current/CODE_DOC_CONCORDANCE.md) distinguent présence statique, preuve historique, candidat non fusionné et qualification physique. Les coches de preuve ci-dessus ne sont pas une nouvelle campagne sur le SHA courant.
