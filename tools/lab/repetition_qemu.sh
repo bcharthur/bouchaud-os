@@ -46,7 +46,7 @@ img, etat, conf = sys.argv[1:4]
 m = re.search(r"-s(\d+)-", pathlib.Path(img).name + "-")
 pathlib.Path(etat).write_text(json.dumps({"derniere_sequence": int(m.group(1)) if m else 0}) + "\n")
 src = json.loads((pathlib.Path.home() / ".config/bouchaud-lab/lab.json").read_text())
-src.update({"ecoute": ["0.0.0.0", 8765], "cible": None, "port_brdp": 2222, "alimentation": {"type": "manuel"},
+src.update({"ecoute": ["0.0.0.0", 8765], "cible": None, "source_ip": None, "port_brdp": 2222, "alimentation": {"type": "manuel"},
             "delais": {"installation_s": 1500, "sante_s": 240, "gel_s": 600, "stabilite_s": 30, "brdp_s": 10}})
 pathlib.Path(conf).write_text(json.dumps(src, indent=2) + "\n")
 PY
