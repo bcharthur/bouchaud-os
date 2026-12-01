@@ -82,6 +82,7 @@ Le chargeur ne revient au slot sain qu'**au démarrage suivant**. Un noyau figé
 - **2026-12-01, premier démarrage de l'image LAB.** L'écran reste figé sur le fond du préchargeur. Image de diagnostic (`bplab image --diag`) : le chargeur s'arrête sur `TRACE: exiting boot services`.
   - **Avec** la page de passage, que META soit écrite ou non : gel. **Sans** elle : démarrage jusqu'au bureau.
   - Cause : le type mémoire de chargeur d'OS `0x8000B0AB`. Corrigé par `BOUCHAUD_PASSAGE_TYPE_STANDARD_V1` (voir `UPDATE_RECOVERY.md`).
+  - La répétition QEMU a ensuite attrapé avant tout flash une panique du préchargeur : `MemoryType::custom()` refuse les types standard. Corrigé dans `63b635b9`.
   - Retirer les ouvertures exclusives du préchargeur (`9e8b2a68`) ne suffisait pas. Ce changement reste en place, car il est sans effet de bord.
 - **Même démarrage, sans passage.** La télémétrie reproduit le défaut connu du premier tour d'anneau RTL8168 : réception bloquée à 64 trames de 12 à environ 20 s, puis reprise de degré 3. Le bail DHCP a été obtenu (`192.168.137.211`), puisque l'agent OTA a interrogé le miroir. L'émission s'arrête ensuite entre 32 et 37 s.
 
