@@ -46,6 +46,14 @@ pub fn sante_confirmee() -> bool { SANTE_CONFIRMEE.load(core::sync::atomic::Orde
 /// "A" or "B" (for observability lines and BRDP).
 pub const fn nom_slot(s: Slot) -> &'static str { slot_texte(s) }
 
+/// BOUCHAUD_PASSAGE_TYPE_STANDARD_V1: several valid handoffs were found. None
+/// is taken (as if invalid): the boot never commits health on a guess.
+pub fn note_passage_ambigu(n: usize) {
+    BRUT_INVALIDE.store(true, core::sync::atomic::Ordering::Relaxed);
+    PASSAGES_AMBIGUS.store(n, core::sync::atomic::Ordering::Relaxed);
+}
+static PASSAGES_AMBIGUS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
 /// Called once by the boot normaliser with the 64 bytes of the handoff page.
 pub fn note_passage_brut(brut: &[u8]) {
     match passage::decode(brut) {
@@ -85,7 +93,8 @@ pub fn journalise_boot() {
     let Some(p) = passage() else {
         crate::serial_println!(
             "BOUCHAUD_BOOT_RECORD boot_id=none system_slot=none boot_reason={}",
-            if BRUT_INVALIDE.load(core::sync::atomic::Ordering::Relaxed) { "passage_invalide" } else { "sans_chargeur_ab" }
+            if PASSAGES_AMBIGUS.load(core::sync::atomic::Ordering::Relaxed) > 1 { "passage_ambigu" }
+            else if BRUT_INVALIDE.load(core::sync::atomic::Ordering::Relaxed) { "passage_invalide" } else { "sans_chargeur_ab" }
         );
         return;
     };

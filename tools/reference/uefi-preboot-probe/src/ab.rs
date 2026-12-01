@@ -49,13 +49,9 @@ pub fn ouvre<P: ProtocolPointer + ?Sized>(handle: Handle) -> uefi::Result<Scoped
     }
 }
 
-/// Mode d'essai du premier demarrage physique, choisi par une touche TENUE
-/// pendant la fenetre de demarrage (sans effet si aucune touche) :
-///   R  recovery (inchange) ;
-///   P  aucune page de passage deposee (le noyau ne pourra rien confirmer) ;
-///   M  aucune ecriture sur META (compteur, essai) : decision en lecture seule.
+/// The operator's choice at the boot prompt: R asks for RECOVERY.
 #[derive(Clone, Copy, Default)]
-pub struct Mode { pub recovery: bool, pub sans_passage: bool, pub sans_ecriture: bool }
+pub struct Mode { pub recovery: bool }
 
 pub enum Decision {
     /// No META partition on this disk: the pre-A/B layout, unchanged.
@@ -167,19 +163,14 @@ fn ecrit_compteur(meta: Handle, n: u32) -> bool {
 }
 
 /// The operator's key within the boot window (BOUCHAUD_RECOVERY_FENETRE_MS,
-/// 1 s): R recovery, P sans passage, M sans ecriture (see `Mode`).
+/// 1 s): R or r asks for RECOVERY.
 pub fn lit_mode() -> Mode {
     use uefi::proto::console::text::Key;
     let mut m = Mode::default();
     for _ in 0..20 {
         let k = uefi::system::with_stdin(|stdin| stdin.read_key());
         if let Ok(Some(Key::Printable(c))) = k {
-            match char::from(c) {
-                'r' | 'R' => m.recovery = true,
-                'p' | 'P' => m.sans_passage = true,
-                'm' | 'M' => m.sans_ecriture = true,
-                _ => {}
-            }
+            if matches!(char::from(c), 'r' | 'R') { m.recovery = true; }
         }
         boot::stall(core::time::Duration::from_millis(50));
     }
@@ -229,7 +220,7 @@ pub fn decide(journal: &mut alloc::string::String, mode: Mode) -> Decision {
     let mut choisi = slot;
     let mut sur_disque = e;
     if apres != e {
-        if !mode.sans_ecriture && persiste(meta, &apres) {
+        if persiste(meta, &apres) {
             sur_disque = apres;
             raison = if slot != e.actif { Raison::CandidatEssaiConsomme } else { Raison::RollbackCandidatEpuise };
         } else if slot != e.actif {
@@ -248,7 +239,7 @@ pub fn decide(journal: &mut alloc::string::String, mode: Mode) -> Decision {
             return recovery(Raison::RecoveryEchecsRepetes, "echecs_repetes", Some(&sur_disque));
         }
         Avant::Ecrire(n) => {
-            if n != compteur && !mode.sans_ecriture { let _ = ecrit_compteur(meta, n); }
+            if n != compteur { let _ = ecrit_compteur(meta, n); }
             let _ = writeln!(journal, "ab.echecs compteur={}", n);
         }
     }
@@ -261,20 +252,42 @@ pub fn decide(journal: &mut alloc::string::String, mode: Mode) -> Decision {
     }
 }
 
-/// Leaves the handoff in one page of OS-loader memory (passage::TYPE_MEMOIRE).
-/// The page survives ExitBootServices (it is not boot-services memory) and is
-/// reported to the kernel as an unknown UEFI region. Best effort: a kernel
-/// that finds no handoff simply never commits health (fail closed).
+/// Leaves the handoff in one page of EfiACPIReclaimMemory (passage::TYPE_MEMOIRE,
+/// BOUCHAUD_PASSAGE_TYPE_STANDARD_V1). The page survives ExitBootServices and
+/// is reported to the kernel as an unknown UEFI region, which the kernel scans
+/// for exactly one valid record. Every valid record already present in that
+/// memory (a previous boot's, kept across a warm reset) is erased first.
+/// Best effort: a kernel that finds no handoff never commits health.
 pub fn depose_passage(p: &Passage) -> bool {
+    efface_passages_perimes();
     let Ok(page) = boot::allocate_pages(
         boot::AllocateType::AnyPages,
         uefi::boot::MemoryType::custom(passage::TYPE_MEMOIRE),
         1,
     ) else { return false };
     let o = passage::encode(p);
+    // UEFI identity-maps memory while boot services run.
     unsafe {
         core::ptr::write_bytes(page.as_ptr(), 0, 4096);
         core::ptr::copy_nonoverlapping(o.as_ptr(), page.as_ptr(), o.len());
     }
     true
+}
+
+/// Erases the first bytes of every page of handoff-type memory that holds a
+/// VALID record (magic + CRC + zero padding): only a previous boot's handoff
+/// can match, never a firmware ACPI table. Nothing else is written.
+fn efface_passages_perimes() {
+    use uefi::mem::memory_map::MemoryMap as _;
+    let Ok(carte) = boot::memory_map(uefi::boot::MemoryType::LOADER_DATA) else { return };
+    for d in carte.entries() {
+        if d.ty.0 != passage::TYPE_MEMOIRE { continue; }
+        for i in 0..d.page_count {
+            let adresse = d.phys_start + i * passage::PAGE;
+            let octets = unsafe { core::slice::from_raw_parts_mut(adresse as *mut u8, passage::OCTETS) };
+            if passage::decode(octets).is_some() {
+                octets.fill(0);
+            }
+        }
+    }
 }

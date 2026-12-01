@@ -84,12 +84,7 @@ fn jalon(n: usize, couleur: BltPixel) {
     carre(&mut gop, n, couleur);
 }
 const ORANGE: BltPixel = BltPixel::new(0xF5, 0x9E, 0x0B);
-const BLEU: BltPixel = BltPixel::new(0x3B, 0x82, 0xF6);
-/// Toujours dessine (meme hors diagnostic) : un mode d'essai actif doit etre
-/// visible, sinon un demarrage « reussi » ne dirait pas ce qu'il a prouve.
-fn carre_force(gop: &mut GraphicsOutput, n: usize, couleur: BltPixel) {
-    let _ = gop.blt(BltOp::VideoFill { color: couleur, dest: (16 + n * 48, 16), dims: (36, 36) });
-}
+
 const ROUGE: BltPixel = BltPixel::new(0xEF, 0x44, 0x44);
 
 fn run() -> uefi::Result {
@@ -150,13 +145,6 @@ fn run() -> uefi::Result {
     // chemin d'avant, inchange.
     carre(&mut gop, 0, ORANGE); // 1 : prechargeur en marche, mode video choisi
     let mode = ab::lit_mode();
-    // Le mode d'essai se VOIT (carres bleus a droite de la rangee) : un essai
-    // dont on n'est pas sur qu'il a pris la touche ne prouve rien.
-    if mode.sans_passage { carre_force(&mut gop, 8, BLEU); }
-    if mode.sans_ecriture { carre_force(&mut gop, 9, BLEU); }
-    if mode.recovery { carre_force(&mut gop, 10, BLEU); }
-    let _ = writeln!(report, "mode recovery={} sans_passage={} sans_ecriture={}",
-                     mode.recovery, mode.sans_passage, mode.sans_ecriture);
     let decision = ab::decide(&mut report, mode);
     carre(&mut gop, 1, ORANGE); // 2 : decision A/B prise
     match &decision {
@@ -193,7 +181,7 @@ fn run() -> uefi::Result {
             drop(fs);
             drop(gop);
             // BOUCHAUD_BOOT_HANDOFF_V1: which slot, from which record.
-            let depose = !mode.sans_passage && ab::depose_passage(&passage);
+            let depose = ab::depose_passage(&passage);
             jalon(3, if depose { ORANGE } else { ROUGE }); // 4 : passage depose
             uefi::println!("BOUCHAUD_AB_PASSAGE depose={} boot_id={:#x} sequence={}",
                            depose, passage.boot_id, passage.sequence_meta);
