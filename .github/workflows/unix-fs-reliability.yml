@@ -15,6 +15,9 @@ on:
       - 'tools/ci/unix_fiabilite.py'
       - 'tools/ci/reliability/test_unix_fiabilite.py'
       - 'tools/fs/**'
+      - 'tools/ci/stockage/**'
+      - 'tools/ci/run_nvme_parallele.sh'
+      - 'tools/userland/persist-barrieres-probe.c'
       - '.github/workflows/unix-fs-reliability.yml'
   push:
     branches: [main]
@@ -25,6 +28,9 @@ on:
       - 'tools/ci/unix_fiabilite.py'
       - 'tools/ci/reliability/test_unix_fiabilite.py'
       - 'tools/fs/**'
+      - 'tools/ci/stockage/**'
+      - 'tools/ci/run_nvme_parallele.sh'
+      - 'tools/userland/persist-barrieres-probe.c'
       - '.github/workflows/unix-fs-reliability.yml'
   workflow_dispatch:
 
@@ -51,9 +57,11 @@ jobs:
           mkdir -p target-hote
           rustc --edition 2021 --test tools/fs/test_parcours.rs -o target-hote/parcours
           target-hote/parcours
+          rustc --edition 2021 --test tools/fs/test_ecrit_contenu.rs -o target-hote/ecrit-contenu
+          target-hote/ecrit-contenu
 
       - name: QEMU
-        run: tools/ci/apt-installe.sh qemu-system-x86 build-essential file
+        run: tools/ci/apt-installe.sh qemu-system-x86 build-essential file musl-tools nbdkit nbdkit-plugin-python
 
       - name: Cache Cargo
         uses: actions/cache@v4
@@ -68,6 +76,11 @@ jobs:
 
       - name: Bootimage
         run: tools/ci/build_kernel.sh
+
+      - name: Injecter les erreurs ATA et relire le disque durable (TCG)
+        run: |
+          python3 tools/ci/stockage/test_barrieres.py \
+            target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin target/barrieres-ci
 
       - name: Scenarios find et commandes (TCG)
         run: |
@@ -97,12 +110,25 @@ jobs:
           done
           exit "$r"
 
+      - name: NVMe, concurrence et restitution des emplacements DMA (TCG)
+        run: |
+          boot=target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin
+          bash tools/ci/run_nvme_parallele.sh "$boot" target/nvme-ci/nominal/serie.log
+          cargo bootimage --locked --features banc-nvme-lectures
+          BO_NVME_MESURE=1 bash tools/ci/run_nvme_parallele.sh "$boot" target/nvme-ci/charge/serie.log
+          BO_NVME_MESURE=1 BO_NVME_RETARD=1 bash tools/ci/run_nvme_parallele.sh "$boot" target/nvme-ci/quarantaine/serie.log
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: unix-fs-reliability
           path: |
+            target/nvme-ci/**/serie.log
+            target/nvme-ci/**/nbdkit.log
             target/unix-fs-ci/**/serie.log
             target/unix-fs-ci/**/rapport.json
+            target/barrieres-ci/**/*.serial
+            target/barrieres-ci/**/*.qemu
+            target/barrieres-ci/**/nbdkit.log
           if-no-files-found: error
           retention-days: 14
