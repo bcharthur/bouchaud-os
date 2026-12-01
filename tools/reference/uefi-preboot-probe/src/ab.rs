@@ -258,11 +258,14 @@ pub fn decide(journal: &mut alloc::string::String, mode: Mode) -> Decision {
 /// for exactly one valid record. Every valid record already present in that
 /// memory (a previous boot's, kept across a warm reset) is erased first.
 /// Best effort: a kernel that finds no handoff never commits health.
+// Le type deposé ici est celui que le noyau cherche (update-core) : une
+// divergence ne compile pas.
+const _: () = assert!(uefi::boot::MemoryType::ACPI_RECLAIM.0 == passage::TYPE_MEMOIRE);
 pub fn depose_passage(p: &Passage) -> bool {
     efface_passages_perimes();
     let Ok(page) = boot::allocate_pages(
         boot::AllocateType::AnyPages,
-        uefi::boot::MemoryType::custom(passage::TYPE_MEMOIRE),
+        uefi::boot::MemoryType::ACPI_RECLAIM,
         1,
     ) else { return false };
     let o = passage::encode(p);
