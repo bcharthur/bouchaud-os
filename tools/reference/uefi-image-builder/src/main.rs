@@ -147,6 +147,12 @@ fn configuration(min: Option<(u64, u64)>, avec_shim: bool) -> BootConfig {
     let mut config = BootConfig::default();
     config.serial_logging = false;
     config.frame_buffer_logging = false; // diagnostics remain in kernel serial/blackbox
+    // BOUCHAUD_DIAG_JALONS_V1 : image de diagnostic seulement -- le chargeur
+    // nomme ses propres etapes a l'ecran (lecture du noyau et du ramdisk,
+    // sortie des services UEFI, saut vers le noyau).
+    if env::var("BO_DIAG_JALONS").as_deref() == Ok("1") {
+        config.frame_buffer_logging = true;
+    }
     if let Some((width, height)) = min {
         if width != 0 && height != 0 && !avec_shim {
             config.frame_buffer.minimum_framebuffer_width = Some(width as _);

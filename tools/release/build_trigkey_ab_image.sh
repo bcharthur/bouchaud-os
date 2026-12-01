@@ -49,6 +49,16 @@ case "$PROFIL" in
     export BO_OTA_CANAL=lab BO_OTA_REDEMARRAGE=consenti ;;
   *) echo "TRIGKEY_AB_REFUSE profil_inconnu $PROFIL" >&2; exit 2 ;;
 esac
+# BOUCHAUD_DIAG_JALONS_V1 : jalons visuels de l'amorcage (prechargeur, journal
+# du chargeur, noyau avant l'ecran de demarrage). Image LAB seulement.
+DIAG=${BO_DIAG_JALONS:-0}
+SHIM_FEATURES=()
+if [ "$DIAG" = 1 ]; then
+  [ "$PROFIL" = lab ] || { echo "TRIGKEY_AB_REFUSE diag_jalons_hors_profil_lab" >&2; exit 2; }
+  FEATURES="$FEATURES,diag-jalons"
+  SHIM_FEATURES=(--features diag-jalons)
+fi
+export BO_DIAG_JALONS=$DIAG
 [ -z "$(git status --porcelain --untracked-files=normal)" ] || {
   echo "TRIGKEY_AB_REFUSE arbre_sale : committer les changements d'abord" >&2; exit 2;
 }
@@ -66,7 +76,7 @@ trap 'rm -rf "$WORK"' EXIT
 # Les mêmes chemins que le banc A/B de production.
 cargo +"$TOOLCHAIN" build --release \
   --manifest-path tools/reference/uefi-preboot-probe/Cargo.toml \
-  --target x86_64-unknown-uefi
+  --target x86_64-unknown-uefi "${SHIM_FEATURES[@]}"
 SHIM="$PWD/tools/reference/uefi-preboot-probe/target/x86_64-unknown-uefi/release/bouchaud-uefi-preboot-probe.efi"
 BOUCHAUD_BUILD_COMMIT=$(git rev-parse --short=12 HEAD) BOUCHAUD_MEDIA_AUTORISE="$MEDIA" \
   cargo +"$TOOLCHAIN" build --target targets/x86_64-bouchaud_os_uefi.json \

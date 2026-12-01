@@ -122,6 +122,11 @@ banc-cle-dev = []
 # echouer la construction ; exclusive de banc-cle-dev. Jamais dans `default`,
 # jamais livree : tools/verifie-cle-dev.py le verifie.
 cle-lab = []
+# BOUCHAUD_DIAG_JALONS_V1 : image de DIAGNOSTIC de l'amorcage physique. Chaque
+# etape du noyau avant l'ecran de demarrage allume un carre vert (deuxieme
+# rangee, sous les carres orange du prechargeur) : le dernier allume nomme la
+# derniere etape franchie, sans port serie. Jamais dans `default`.
+diag-jalons = []
 # BOUCHAUD_CA_BANC_V1 : fait confiance a une CA de BANC (BOUCHAUD_CA_BANC_DEV,
 # chemin d'un DER genere par le banc) pour prouver l'OTA en HTTPS sous QEMU.
 # Memes regles que banc-cle-dev : jamais dans `default`, jamais livree.

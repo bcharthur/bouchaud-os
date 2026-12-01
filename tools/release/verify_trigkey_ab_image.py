@@ -68,6 +68,7 @@ def verify(out: Path, commit: str) -> dict:
         # BOUCHAUD_LAB_PHYSIQUE_V1 : une image lab n'est jamais une release
         # (verifie_artefacts_release.py refuse tout profil autre que production).
         "profil": profil,
+        "diag_jalons": os.environ.get("BO_DIAG_JALONS", "0") == "1",
         "proof_level": "BUILD_ONLY",
         "physical": "NOT_RUN",
         "update_key": "LAB" if profil == "lab" else "NOT_CONFIGURED",

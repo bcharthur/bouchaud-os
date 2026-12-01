@@ -206,7 +206,7 @@ def arbre_a(commit: str) -> Path:
     return arbre
 
 
-def construit(commit: str, sequence: int, nom: str) -> Path:
+def construit(commit: str, sequence: int, nom: str, diag: bool = False) -> Path:
     """Image A/B de profil lab pour `commit`, avec la sequence anti-retour `sequence`."""
     c = config()
     arbre = arbre_a(commit)
@@ -222,6 +222,7 @@ def construit(commit: str, sequence: int, nom: str) -> Path:
         "BO_OTA_SOURCE": " ".join(sources_ota(c)),
         "BO_SEQUENCE": str(sequence),
         "BO_VERSION": f"lab-{commit[:12]}-s{sequence}",
+        "BO_DIAG_JALONS": "1" if diag else "0",
     })
     for v in ("BOUCHAUD_CLE_VERSION_DEV", "BOUCHAUD_CA_BANC_DEV"):
         env.pop(v, None)
@@ -257,7 +258,8 @@ def fait_image(args) -> int:
     commit = resout_commit(args.commit)
     seq = nouvelle_sequence()
     note_etat(derniere_sequence=seq)
-    sortie = construit(commit, seq, f"image-s{seq}-{commit[:12]}")
+    diag = bool(getattr(args, "diag", False))
+    sortie = construit(commit, seq, f"image-s{seq}-{commit[:12]}{'-diag' if diag else ''}", diag=diag)
     note_etat(image_initiale={"commit": commit, "sequence": seq, "chemin": str(sortie / "disque-ab.img"),
                               "construite": horodatage()})
     journal("IMAGE_INITIALE_PRETE", sortie / "disque-ab.img", f"commit={commit[:12]} sequence={seq}",
@@ -654,6 +656,9 @@ def parseur() -> argparse.ArgumentParser:
         x = sp.add_parser(nom)
         x.add_argument("commit", nargs="?", default="HEAD")
         x.set_defaults(f=f)
+        if nom == "image":
+            x.add_argument("--diag", action="store_true",
+                           help="jalons visuels d'amorcage (prechargeur, chargeur, noyau) : image de diagnostic")
         if nom == "deployer":
             x.add_argument("--deja-publie", action="store_true",
                            help="deployer le candidat deja publie pour ce commit (sans reconstruire)")
