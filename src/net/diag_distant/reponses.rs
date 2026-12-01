@@ -170,6 +170,17 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
             true
         }
 
+        // BOUCHAUD_LAB_PHYSIQUE_V1
+        Commande::UpdateStatus => {
+            update_status(t);
+            true
+        }
+        Commande::OtaVerifier => {
+            crate::kernel::update::ota::verifier_maintenant();
+            let _ = write!(t, ",\"accepted\":true,\"action\":\"ota-verifier\"");
+            true
+        }
+
         // BOUCHAUD_HOTFIX10_INTERNET_PROOF_CHAIN_V1
         Commande::InternetProofStart => {
             let started = crate::net::preuve_internet::lance();
@@ -331,6 +342,26 @@ fn status(t: &mut Reponse) {
     let _ = write!(t, ",\"service_guardian_version\":1,\"process_exits\":{sorties},\"process_abnormal_exits\":{anomalies},\"service_deaths\":{morts},\"service_restarts\":{relances},\"service_restart_failures\":{echecs},\"service_restart_denials\":{refuses}");
     // P18_CHILD_RECOVERY_V1: preuve de la version REELLEMENT demarree.
     let _ = t.write_str(",\"child_recovery_version\":1");
+}
+
+/// BOUCHAUD_LAB_PHYSIQUE_V1 : la verite du demarrage, pour le laboratoire.
+/// Le commit vient du binaire qui repond (tampon de construction), le slot et
+/// la raison du passage du chargeur, la sante du commit -- jamais d'une
+/// deduction. Aucune E/S disque : BRDP ne doit pas attendre META.
+fn update_status(t: &mut Reponse) {
+    use crate::kernel::update as u;
+    let _ = t.write_str(",\"build_commit\":");
+    json_chaine(t, crate::kernel::blackbox::BUILD_COMMIT);
+    match u::passage() {
+        Some(p) => {
+            let _ = write!(t, ",\"slot\":\"{}\",\"boot_reason\":\"{}\",\"attempts_left\":{},\"boot_id\":{},\"recovery\":{}",
+                u::nom_slot(p.slot), p.raison.texte(), p.essais_restants, p.boot_id, p.raison.est_recovery());
+        }
+        None => { let _ = t.write_str(",\"slot\":null,\"boot_reason\":\"sans_chargeur_ab\""); }
+    }
+    let cles = u::cles_de_confiance();
+    let _ = write!(t, ",\"health_confirmed\":{},\"trusted_keys\":{},\"lab_key\":{},\"install_refusals\":{}",
+        u::sante_confirmee(), cles.len(), cles.iter().any(|c| c.nom == "lab"), u::refus_installation());
 }
 
 fn audit(t: &mut Reponse) {

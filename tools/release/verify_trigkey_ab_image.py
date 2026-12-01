@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
 import tarfile
 from pathlib import Path
@@ -54,6 +55,9 @@ def verify(out: Path, commit: str) -> dict:
     for name in ("disque-ab.img", "kernel.elf", "meta.img"):
         if not (out / name).is_file() or (out / name).stat().st_size == 0:
             raise ValueError(f"{name} absent ou vide")
+    profil = os.environ.get("BO_PROFIL", "production")
+    if profil not in ("production", "lab"):
+        raise ValueError(f"profil inconnu {profil}")
     a = check_tar(out / "slot-a" / "ramdisk")
     b = check_tar(out / "slot-b" / "ramdisk")
     if a != b:
@@ -61,9 +65,12 @@ def verify(out: Path, commit: str) -> dict:
     return {
         "schema": "trigkey-ab-build/1",
         "commit": commit,
+        # BOUCHAUD_LAB_PHYSIQUE_V1 : une image lab n'est jamais une release
+        # (verifie_artefacts_release.py refuse tout profil autre que production).
+        "profil": profil,
         "proof_level": "BUILD_ONLY",
         "physical": "NOT_RUN",
-        "update_key": "NOT_CONFIGURED",
+        "update_key": "LAB" if profil == "lab" else "NOT_CONFIGURED",
         "boot_health": "NOT_TESTED",
         "image": {"sha256": sha256(out / "disque-ab.img"),
                   "bytes": (out / "disque-ab.img").stat().st_size},

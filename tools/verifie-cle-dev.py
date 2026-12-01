@@ -31,6 +31,11 @@ if "banc-ca-dev = []" not in cargo:
     errors.append("Cargo.toml: feature banc-ca-dev absente (le garde des racines en depend)")
 if "banc-cle-dev = []" not in cargo:
     errors.append("Cargo.toml: feature banc-cle-dev absente (le garde noyau en depend)")
+# BOUCHAUD_LAB_PHYSIQUE_V1 : la cle du laboratoire physique, memes regles.
+if m and "cle-lab" in m.group(1):
+    errors.append("Cargo.toml: cle-lab est dans default")
+if "cle-lab = []" not in cargo:
+    errors.append("Cargo.toml: feature cle-lab absente (le garde noyau en depend)")
 
 SHIPPING = [
     ".github/workflows/release.yml",
@@ -38,6 +43,25 @@ SHIPPING = [
     "tools/release/build_trigkey_image.sh",
     "tools/release/build_trigkey_ab_image.sh",
 ]
+# Les chemins de PUBLICATION ne connaissent pas le laboratoire : ni sa
+# feature, ni sa cle, ni son profil d'image, ni son canal. (Le script d'image
+# A/B les porte, mais seulement sous BO_PROFIL=lab, et il refuse ces
+# variables hors de ce profil ; verifie_artefacts_release.py refuse une image
+# de profil lab.)
+for rel in (".github/workflows/release.yml", ".github/workflows/release-trigkey.yml",
+            "tools/release/garde_release.py"):
+    p = ROOT / rel
+    if p.exists():
+        t = p.read_text(encoding="utf-8", errors="replace")
+        for needle in ("cle-lab", "BOUCHAUD_CLE_LAB", "BO_PROFIL", "--cle-lab", "canal lab"):
+            if needle in t:
+                errors.append(f"{rel}: chemin de publication qui mentionne {needle}")
+ab = (ROOT / "tools/release/build_trigkey_ab_image.sh").read_text(encoding="utf-8")
+if "TRIGKEY_AB_REFUSE $v pose hors profil lab" not in ab:
+    errors.append("build_trigkey_ab_image.sh: refus des variables lab hors profil lab absent")
+if "image_de_profil_" not in (ROOT / "tools/release/verifie_artefacts_release.py").read_text(encoding="utf-8"):
+    errors.append("verifie_artefacts_release.py: refus d'une image de profil lab absent")
+
 for rel in SHIPPING:
     p = ROOT / rel
     if p.exists():
@@ -118,6 +142,9 @@ if 'cfg(not(feature = "banc-ca-dev"))' not in racines or "refusing to build" not
 mod = (ROOT / "src/kernel/update/mod.rs").read_text(encoding="utf-8")
 if 'cfg(not(feature = "banc-cle-dev"))' not in mod or "refusing to build" not in mod:
     errors.append("src/kernel/update/mod.rs: garde de construction de la cle de dev absent")
+if ('cfg(not(feature = "cle-lab"))' not in mod or "BOUCHAUD_CLE_LAB is set but feature cle-lab is not" not in mod
+        or 'cfg(all(feature = "cle-lab", feature = "banc-cle-dev"))' not in mod):
+    errors.append("src/kernel/update/mod.rs: garde de construction de la cle lab absent")
 
 for e in errors:
     print("CLE_DEV_GARDE_ECHEC", e)

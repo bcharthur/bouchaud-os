@@ -145,6 +145,15 @@ pub enum Commande {
     ProcessKill { pid: u32 },
     ProcessKillTree { pid: u32 },
 
+    // BOUCHAUD_LAB_PHYSIQUE_V1
+    /// Ce qui a REELLEMENT demarre : commit de construction, slot, raison du
+    /// chargeur, sante confirmee. Lecture seule, sans E/S disque.
+    UpdateStatus,
+    /// Demande a l'agent OTA de verifier ses sources sans attendre sa periode
+    /// (meme effet que `bo-update verifier`). N'installe rien par elle-meme :
+    /// la politique, la signature et le consentement restent ceux de l'image.
+    OtaVerifier,
+
     Quit,
 }
 
@@ -188,6 +197,9 @@ impl Commande {
             Commande::BrowserRestart => 112,
             Commande::ProcessKill { .. } => 120,
             Commande::ProcessKillTree { .. } => 121,
+            // BOUCHAUD_LAB_PHYSIQUE_V1
+            Commande::UpdateStatus => 95,
+            Commande::OtaVerifier => 130,
         }
     }
 
@@ -195,7 +207,8 @@ impl Commande {
         matches!(self,
             Commande::SystemReboot | Commande::SystemShutdown |
             Commande::BrowserStart | Commande::BrowserStop | Commande::BrowserRestart |
-            Commande::ProcessKill { .. } | Commande::ProcessKillTree { .. })
+            Commande::ProcessKill { .. } | Commande::ProcessKillTree { .. } |
+            Commande::OtaVerifier)
     }
 
     pub fn cible_controle(&self) -> u64 {
@@ -708,6 +721,9 @@ pub fn analyse(ligne: &[u8]) -> Result<Commande, Erreur> {
             if pid <= 1 || pid > u32::MAX as u64 { return Err(Erreur::ArgumentInvalide); }
             Ok(Commande::ProcessKillTree { pid: pid as u32 })
         }
+        // BOUCHAUD_LAB_PHYSIQUE_V1
+        b"update status" => Ok(Commande::UpdateStatus),
+        b"ota verifier" => Ok(Commande::OtaVerifier),
         b"quit" => Ok(Commande::Quit),
         // PAS DE REPLI SUR UN SHELL. Une commande inconnue est refusee, et
         // c'est tout : il n'y a rien derriere la liste blanche.

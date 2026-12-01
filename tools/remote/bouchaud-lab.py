@@ -191,6 +191,10 @@ COMMANDES = [
     Commande("browser-restart", "browser restart", 112),
     Commande("process-kill", "process kill", 120, argument="pid"),
     Commande("process-kill-tree", "process kill-tree", 121, argument="pid"),
+
+    # BOUCHAUD_LAB_PHYSIQUE_V1
+    Commande("update-status", "update status", 95),
+    Commande("ota-verifier", "ota verifier", 130),
 ]
 
 PAR_NOM = {c.cli: c for c in COMMANDES}

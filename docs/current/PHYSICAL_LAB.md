@@ -1,0 +1,76 @@
+# Bouchaud Physical Lab
+
+`BOUCHAUD_LAB_PHYSIQUE_V1`. Construire, signer, déployer, redémarrer, qualifier et rétablir des candidats sur le Trigkey Speed S5, **depuis un commit Git, sans intervention**, pendant que le développement continue.
+
+**État : IMPLÉMENTÉ, compilé, tests HOST verts. PHYSICAL = NOT_RUN.** Aucune étape ci-dessous n'a encore été jouée sur le Trigkey.
+
+## Principe : aucune seconde infrastructure
+
+| Besoin | Mécanisme existant réutilisé |
+|---|---|
+| Image USB amorçable A/B | `build_trigkey_ab_image.sh`, profil `BO_PROFIL=lab` |
+| NVMe interne intouchable | feature `cle-usb-test` : ATA et NVMe en lecture seule au niveau du transport ; seule la clé dont le GUID GPT est gravé dans le noyau est inscriptible (`TRIGKEY_CLE_USB_TEST.md`) |
+| Signature LAB ≠ production | feature `cle-lab` + `BOUCHAUD_CLE_LAB` (moitié publique) ; le noyau LAB ne fait confiance qu'à cette clé ; `fabrique_release.py --canal lab --cle-lab` |
+| Canal LAB ≠ stable | `ota.conf` : `canal=lab`, `source=` miroir HTTP du labo, `redemarrage=consenti` |
+| Transfert, vérification, slot inactif | `bo-ota` (ring 3) télécharge par parties ; `updated` écrit le slot **inactif** ; le noyau revérifie signature, plancher anti-retour, empreinte relue sur disque |
+| Redémarrage, bascule, rollback | chargeur A/B : essais bornés, retour automatique au slot sain, RECOVERY après échecs répétés |
+| SHA réellement démarré, santé | BRDP `update status` : `build_commit` du binaire qui répond, slot, raison du chargeur, `health_confirmed` |
+| Journaux, métriques, anomalies | BRDP (`status`, `services`, `memory`, `rtl8168`, `blackbox`, journal série RAM) ; télémétrie UDP 2223 |
+| Écriture de la clé USB | `tools/install/installe_ssd.py` (identité exacte + phrase tapée) |
+
+L'orchestrateur `tools/lab/bplab.py` ne fait que les enchaîner. Bibliothèque standard Python seulement.
+
+## Garde-fous
+
+- Une image LAB n'est **jamais** une release : `manifest-ab.json` porte `"profil": "lab"`, que `verifie_artefacts_release.py` refuse ; la signature LAB est `developpement=true` ; `verifie-cle-dev.py` interdit `cle-lab`, `BOUCHAUD_CLE_LAB` et `BO_PROFIL` dans les chemins de publication.
+- `BOUCHAUD_CLE_LAB` sans la feature fait échouer la construction ; `cle-lab` et `banc-cle-dev` sont exclusives ; le profil production refuse toute variable LAB posée.
+- Secrets hors dépôt : `~/.config/bouchaud-lab/` (0700, fichiers 0600) : clé privée Ed25519, jeton BRDP, GUID de la clé USB. `bplab` refuse un secret lisible par d'autres et n'en affiche aucun. L'image LAB contient le jeton BRDP en clair : **elle ne se distribue pas**.
+- Anti-retour intact : chaque candidat a une séquence neuve (horloge, strictement croissante). « Revenir au dernier sain » après un candidat confirmé mais disqualifié = republier son commit **sous une séquence neuve** (`bplab retablir`), jamais redescendre.
+- Qualification : `QUALIFIE_PHYSIQUE` seulement si **tous** les contrôles sont `PASS`. Un contrôle sans donnée est `NOT_RUN` et donne `INCOMPLET`. Contrôles : SHA démarré = candidat, santé des services critiques confirmée, auditeur noyau sain, aucune mort de service, RTL8168 au second tour d'anneau, relevé mémoire, journal série sans panique, même démarrage et horloge qui avance après `stabilite_s`.
+
+## Cycle d'un candidat
+
+```text
+bplab deployer <commit>
+  ├ arbre de construction du labo (worktree détaché, cache cargo conservé) → image lab, séquence N
+  ├ fabrique_release --canal lab --cle-lab → releases/N → canal/lab (lien atomique)
+  ├ BRDP update status (boot_id avant) → BRDP ota verifier
+  │     Trigkey : bo-ota lit canal/lab, télécharge, updated installe le slot inactif, redémarre
+  ├ attente côté hôte : nouveau boot_id → health_confirmed
+  │     silence > gel_s : alimentation cycle (prise pilotée) ; 3 cycles max = 3 essais du chargeur
+  ├ verdict de bascule : CANDIDAT_SAIN | SANS_SANTE | ROLLBACK | RECOVERY | NON_INSTALLE | INJOIGNABLE
+  └ qualification matérielle (t0, t0 + stabilite_s) → QUALIFIE_PHYSIQUE → etat.json:dernier_sain
+        sinon : retablir (dernier sain, séquence neuve)
+```
+
+Tout se passe dans le processus hôte. `bplab file ajoute <commit>` dépose une demande et rend la main ; `bplab travailleur` (lancé une fois, en arrière-plan) les traite une par une. `bplab etat` donne le résumé en une lecture. **Personne n'attend activement.**
+
+## Mise en route
+
+```bash
+python3 tools/lab/bplab.py init          # clés, jeton, GUID, ~/.config/bouchaud-lab/lab.json
+$EDITOR ~/.config/bouchaud-lab/lab.json  # source_ota (gravée dans l'image), cible, alimentation
+python3 tools/lab/bplab.py image <commit>   # ~/.local/share/bouchaud-lab/constructions/image-s…/disque-ab.img
+nohup python3 tools/lab/bplab.py servir      > ~/.local/share/bouchaud-lab/journal/servir.log 2>&1 &
+nohup python3 tools/lab/bplab.py travailleur > ~/.local/share/bouchaud-lab/journal/travailleur.log 2>&1 &
+```
+
+`lab.json` :
+
+| Clé | Rôle |
+|---|---|
+| `source_ota` | liste d'URL `http://…/lab` **gravées dans l'image** ; l'agent essaie chacune |
+| `ecoute` | adresse et port du miroir (`0.0.0.0`, 8765) |
+| `cible` | adresse BRDP du Trigkey (bail DHCP ou adresse LAB `169.254.x.y`) |
+| `alimentation` | `{"type":"manuel"}`, ou `{"type":"commande","couper":[argv],"allumer":[argv]}` (prise pilotée sur le LAN) |
+| `delais` | `installation_s`, `sante_s`, `gel_s`, `stabilite_s`, `brdp_s` |
+
+## Récupération après un gel complet
+
+Le chargeur ne revient au slot sain qu'**au démarrage suivant**. Un noyau figé ne redémarre pas seul, et aucun chien de garde matériel n'est armé aujourd'hui. Le mécanisme est donc externe : une prise pilotable sur le LAN, commandée par `bplab alimentation cycle` ; le BIOS doit être réglé sur « restore on AC power loss = Power On ». Sans prise configurée, `bplab` s'arrête sur `GEL_INTERVENTION_REQUISE`. Le chien de garde du FCH AMD (SP5100 TCO) est la piste interne suivante : non implémenté.
+
+## Limites connues
+
+- WSL2 en NAT : le Trigkey ne joint pas le miroir et la télémétrie (diffusion) n'arrive pas. Il faut le mode réseau `mirrored` de WSL, ou un relais de port Windows.
+- Une vérification OTA refusée (signature, plancher, réseau) n'est visible qu'au bout de `installation_s` (`NON_INSTALLE`) ; la raison est dans le journal série capturé.
+- Images sans Ladybird tant que l'artefact natif CI n'est pas fourni (`livrable=non`, sans effet pour le labo).

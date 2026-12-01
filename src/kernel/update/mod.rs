@@ -35,6 +35,16 @@ pub fn en_recovery() -> bool { passage().map(|p| p.raison.est_recovery()).unwrap
 static PASSAGE: SpinLock<Option<Passage>> = SpinLock::new(None);
 static COMMITTE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static BRUT_INVALIDE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// BOUCHAUD_LAB_PHYSIQUE_V1: this boot's health was confirmed (committed now,
+/// or the slot was already the good active one). Read by BRDP `update status`
+/// so the lab host never infers health from silence.
+static SANTE_CONFIRMEE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Has `commit_sante` succeeded during this boot?
+pub fn sante_confirmee() -> bool { SANTE_CONFIRMEE.load(core::sync::atomic::Ordering::Acquire) }
+
+/// "A" or "B" (for observability lines and BRDP).
+pub const fn nom_slot(s: Slot) -> &'static str { slot_texte(s) }
 
 /// Called once by the boot normaliser with the 64 bytes of the handoff page.
 pub fn note_passage_brut(brut: &[u8]) {
@@ -398,6 +408,7 @@ pub fn commit_sante() -> Result<Commit, &'static str> {
     // release of the slot that runs (idempotent; repairs a lost write).
     if r.is_ok() {
         avance_plancher(&mut m, p.slot);
+        SANTE_CONFIRMEE.store(true, core::sync::atomic::Ordering::Release);
     }
     match r {
         Ok(c) => crate::serial_println!(
@@ -563,10 +574,43 @@ const fn decode_cles_production<const N: usize>(source: &[(&'static str, &'stati
     t
 }
 
-/// The trusted keys: the production keys, and -- in a bench build only -- the
-/// bench key. A bench build never ships (verifie-cle-dev.py).
+// LAB (BOUCHAUD_LAB_PHYSIQUE_V1): the physical lab's OWN key, distinct from
+// production and from the throwaway bench key. Same two-intent rule: the
+// cargo feature `cle-lab` AND BOUCHAUD_CLE_LAB (64 hex, the PUBLIC half; the
+// private half lives in ~/.config/bouchaud-lab on the lab host, never here).
+// The variable alone fails the build. A lab image trusts ONLY this key, is
+// never shipped (tools/verifie-cle-dev.py) and reports `laboratoire=1`.
+#[cfg(feature = "cle-lab")]
+const CLE_LAB: Option<[u8; 32]> = match option_env!("BOUCHAUD_CLE_LAB") {
+    Some(h) => match uc::manifeste::cle_hex(h) {
+        Some(k) => Some(k),
+        None => panic!("BOUCHAUD_CLE_LAB: 64 lowercase hex chars expected"),
+    },
+    None => panic!("feature cle-lab without BOUCHAUD_CLE_LAB"),
+};
+#[cfg(not(feature = "cle-lab"))]
+const CLE_LAB: Option<[u8; 32]> = {
+    if option_env!("BOUCHAUD_CLE_LAB").is_some() {
+        panic!("BOUCHAUD_CLE_LAB is set but feature cle-lab is not: refusing to build \
+                (a lab key must never enter an image by accident)");
+    }
+    None
+};
+#[cfg(all(feature = "cle-lab", feature = "banc-cle-dev"))]
+compile_error!("cle-lab and banc-cle-dev are exclusive: one image, one non-production key");
+/// The lab key is not a production key: `developpement` stays true so every
+/// release tool that refuses non-production signatures refuses it too.
+static CLES_LAB: [uc::manifeste::CleDeConfiance; 1] = [uc::manifeste::CleDeConfiance {
+    nom: "lab",
+    publique: match CLE_LAB { Some(k) => k, None => [0; 32] },
+    developpement: true,
+}];
+
+/// The trusted keys: the production keys, or -- in a bench or lab build
+/// only -- that build's single non-production key. Neither ships
+/// (verifie-cle-dev.py).
 pub fn cles_de_confiance() -> &'static [uc::manifeste::CleDeConfiance] {
-    if CLE_DEV.is_some() { &CLES_DEV } else { &CLES_PRODUCTION }
+    if CLE_DEV.is_some() { &CLES_DEV } else if CLE_LAB.is_some() { &CLES_LAB } else { &CLES_PRODUCTION }
 }
 
 /// Printed once at boot: which release keys this system trusts.
@@ -574,8 +618,8 @@ pub fn journalise_cles() {
     let cles = cles_de_confiance();
     let dev = cles.iter().filter(|c| c.developpement).count();
     crate::serial_println!(
-        "BOUCHAUD_UPDATE_CLES confiance={} production={} developpement={}{}",
-        cles.len(), cles.len() - dev, dev,
+        "BOUCHAUD_UPDATE_CLES confiance={} production={} developpement={} laboratoire={}{}",
+        cles.len(), cles.len() - dev, dev - CLE_LAB.is_some() as usize, CLE_LAB.is_some() as u8,
         if cles.is_empty() { " installation=refusee(aucune_cle_de_confiance)" } else { "" }
     );
 }

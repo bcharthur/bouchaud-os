@@ -24,7 +24,8 @@
 #
 # Variables : BO_VERSION (defaut : dev-<sha12>), BO_SEQUENCE (defaut 0 : build
 # de developpement, que l'anti-retour ne confondra jamais avec une release),
-# BO_OTA_SOURCE (defaut : releases/latest/download du depot).
+# BO_OTA_SOURCE (defaut : releases/latest/download du depot ; plusieurs sources
+# separees par des espaces deviennent plusieurs lignes `source=`).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 SORTIE=${1:?usage: assemble_systeme.sh SORTIE [NATIF_LADYBIRD]}
@@ -36,6 +37,14 @@ COMMIT=$(git rev-parse HEAD)
 VERSION=${BO_VERSION:-dev-${COMMIT:0:12}}
 SEQUENCE=${BO_SEQUENCE:-0}
 SOURCE=${BO_OTA_SOURCE:-https://github.com/bcharthur/bouchaud-os/releases/latest/download}
+# BOUCHAUD_LAB_PHYSIQUE_V1 : le canal lab (miroir HTTP du laboratoire,
+# redemarrage consenti) n'existe que dans une image construite pour le labo.
+CANAL=${BO_OTA_CANAL:-stable}
+REDEMARRAGE=${BO_OTA_REDEMARRAGE:-demande}
+case "$CANAL:$REDEMARRAGE" in
+  stable:demande|lab:consenti) ;;
+  *) echo "SYSTEME_REFUSE canal_ou_redemarrage_invalide $CANAL:$REDEMARRAGE" >&2; exit 2 ;;
+esac
 [[ "$SEQUENCE" =~ ^[0-9]{1,19}$ ]] || { echo "SYSTEME_REFUSE sequence_invalide" >&2; exit 2; }
 TRAVAIL=$(mktemp -d)
 trap 'rm -rf -- "$TRAVAIL"' EXIT
@@ -99,24 +108,26 @@ fi
 chmod 755 "$SORTIE/bin/"* "$SORTIE/doom"
 
 # --- identite et OTA -----------------------------------------------------------------
-printf 'version=%s\ncommit=%s\nsequence=%s\ncanal=stable\nmateriel=x86_64-uefi\n' \
-  "$VERSION" "$COMMIT" "$SEQUENCE" > "$SORTIE/etc/bouchaud/version"
+printf 'version=%s\ncommit=%s\nsequence=%s\ncanal=%s\nmateriel=x86_64-uefi\n' \
+  "$VERSION" "$COMMIT" "$SEQUENCE" "$CANAL" > "$SORTIE/etc/bouchaud/version"
 cat > "$SORTIE/etc/bouchaud/ota.conf" <<EOF
 # BOUCHAUD_OTA_V1 -- agent de mise a jour (/bin/bo-ota, anneau 3 ; le noyau
 # garde l'autorite et le redemarrage : src/kernel/update/ota.rs).
 # Canal stable : la derniere release NON prerelease du depot, c'est-a-dire une
 # release promue testing -> stable (.github/workflows/release-trigkey.yml).
-canal=stable
-source=$SOURCE
+# Canal lab : le miroir du laboratoire physique, redemarrage consenti.
+canal=$CANAL
+$(for s in $SOURCE; do printf 'source=%s\n' "$s"; done)
 # Telecharger et preparer le slot inactif sans demander.
 telechargement=consenti
-# Redemarrer : JAMAIS sans consentement (bo-update consentir, ou le bureau).
-redemarrage=demande
+# stable : JAMAIS de redemarrage sans consentement (bo-update consentir).
+redemarrage=$REDEMARRAGE
 EOF
 
 LIVRABLE=oui; [ "$LADYBIRD" = present ] || LIVRABLE=non
 {
   printf 'services=serviced,healthd,updated,logd,ota\ncomposited=present\ncalculatrice=present\nnotes=present\ndoom=present\nladybird=%s\n' "$LADYBIRD"
-  printf 'ota=stable\nlivrable=%s\n' "$LIVRABLE"
+  [ "$CANAL" = stable ] || LIVRABLE=non
+  printf 'ota=%s\nlivrable=%s\n' "$CANAL" "$LIVRABLE"
 } > "$SORTIE/etc/bouchaud/composants"
 echo "SYSTEME_ASSEMBLE version=$VERSION commit=${COMMIT:0:12} sequence=$SEQUENCE ladybird=$LADYBIRD livrable=$LIVRABLE fichiers=$(find "$SORTIE" -type f | wc -l) octets=$(du -sb "$SORTIE" | cut -f1)"
