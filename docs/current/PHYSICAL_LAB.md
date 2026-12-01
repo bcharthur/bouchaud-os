@@ -79,6 +79,9 @@ Le chargeur ne revient au slot sain qu'**au démarrage suivant**. Un noyau figé
 
 ## Limites connues
 
+- **Bloqueur de `QUALIFIE_PHYSIQUE` : la boîte noire n'est pas persistée sur une clé A/B.** Le disque A/B n'a pas de partition `BOUCHAUD-BLACKBOX`. Lui en ajouter une ne suffirait pas : quand la boîte noire prend une clé, le pilote lui cède le volume (`BOUCHAUD_USB_STOCKAGE_CEDE`), et META ou STATE deviendraient inaccessibles. Une seconde clé, elle, est refusée en écriture par `cle-usb-test`. L'auditeur noyau rend donc `AUDIT_BLACKBOX_PERSISTENCE_STALL`, et le contrôle `auditeur_noyau_sain` échoue, à raison. Correctif à faire dans le pilote USB : servir l'enregistreur de vol et le volume sur le même support.
+
+- BRDP n'écoute que sur l'adresse LAB (`169.254.x.y`, dérivée de la MAC) de sa pile de diagnostic, pas sur le bail DHCP : l'hôte doit avoir une adresse `169.254/16` sur le même segment L2 que le Trigkey (`tools/remote/windows-lab-host.ps1` pose `169.254.6.185` sur l'Ethernet). Le miroir OTA, lui, est joint par la pile principale, sur une adresse de `source_ota`.
 - WSL2 en NAT : le Trigkey ne joint pas le miroir et la télémétrie (diffusion) n'arrive pas. Il faut le mode réseau `mirrored` de WSL, ou un relais de port Windows.
 - Une vérification OTA refusée (signature, plancher, réseau) n'est visible qu'au bout de `installation_s` (`NON_INSTALLE`) ; la raison est dans le journal série capturé.
 - Images sans Ladybird tant que l'artefact natif CI n'est pas fourni (`livrable=non`, sans effet pour le labo).

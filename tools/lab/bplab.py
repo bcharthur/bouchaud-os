@@ -415,7 +415,8 @@ def controles_materiels(vu: dict, vu_plus_tard: dict, serie: str, candidat_commi
         c("sha_demarre", (candidat_commit.startswith(u["build_commit"]) and len(u["build_commit"]) >= 7)
           if u.get("build_commit") else None, u.get("build_commit")),
         c("sante_services_critiques", u.get("health_confirmed") if u else None, u.get("health_confirmed")),
-        c("auditeur_noyau_sain", s.get("audit", {}).get("sain") if s else None, s.get("audit")),
+        c("auditeur_noyau_sain", s.get("audit", {}).get("sain") if s else None,
+          {"sain": s.get("audit", {}).get("sain"), "dernier_verdict": vu.get("audit", {}).get("dernier")}),
         c("aucune_mort_de_service", (s.get("service_deaths") == 0) if "service_deaths" in s else None,
           {k: s.get(k) for k in ("service_deaths", "process_abnormal_exits", "service_restart_failures")}),
         c("reseau_rtl8168_second_tour", (int(s.get("rx_rendus_tour2", 0)) > 0) if s else None,
