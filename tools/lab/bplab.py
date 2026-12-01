@@ -52,12 +52,17 @@ from pathlib import Path
 RACINE = Path(__file__).resolve().parents[2]
 CONF = Path(os.environ.get("BOUCHAUD_LAB_CONF", Path.home() / ".config/bouchaud-lab"))
 DONNEES = Path(os.environ.get("BOUCHAUD_LAB_DONNEES", Path.home() / ".local/share/bouchaud-lab"))
+# La repetition QEMU (tools/lab/repetition_qemu.sh) garde les secrets et
+# l'arbre de construction, mais pas la configuration ni l'etat du vrai labo.
+CONFIG = Path(os.environ.get("BOUCHAUD_LAB_JSON", CONF / "lab.json"))
+ARBRE = Path(os.environ.get("BOUCHAUD_LAB_ARBRE", DONNEES / "arbre"))
 
 CONFIG_DEFAUT = {
     # Une liste : l'agent OTA essaie chaque source. Gravees dans l'image.
     "source_ota": ["http://192.168.1.57:8765/lab", "http://192.168.137.1:8765/lab"],
     "ecoute": ["0.0.0.0", 8765],
     "cible": "169.254.178.21",
+    "port_brdp": 2222,
     "source_ip": None,
     "alimentation": {"type": "manuel"},
     "delais": {"installation_s": 1800, "sante_s": 300, "gel_s": 240, "stabilite_s": 120, "brdp_s": 10},
@@ -122,9 +127,9 @@ def secret(nom: str) -> str:
 
 
 def config() -> dict:
-    c = lit_json(CONF / "lab.json")
+    c = lit_json(CONFIG)
     if c is None:
-        raise Refus(f"configuration_absente {CONF / 'lab.json'} (bplab.py init)")
+        raise Refus(f"configuration_absente {CONFIG} (bplab.py init)")
     fusion = dict(CONFIG_DEFAUT)
     fusion.update(c)
     fusion["delais"] = {**CONFIG_DEFAUT["delais"], **c.get("delais", {})}
@@ -163,9 +168,9 @@ def fait_init(_args) -> int:
                                   check=True, capture_output=True, text=True).stdout.strip().lower()
             guid.write_text(tire + "\n")
             journal("GUID_CLE_USB_TIRE", guid)
-        if not (CONF / "lab.json").exists():
-            ecrit_json(CONF / "lab.json", CONFIG_DEFAUT)
-            journal("CONFIGURATION_CREEE", CONF / "lab.json", "(a relire : source_ota, cible, alimentation)")
+        if not CONFIG.exists():
+            ecrit_json(CONFIG, CONFIG_DEFAUT)
+            journal("CONFIGURATION_CREEE", CONFIG, "(a relire : source_ota, cible, alimentation)")
     finally:
         os.umask(ancien)
     for nom in ("lab-ed25519.pem", "jeton-brdp", "media-guid", "lab.pub"):
@@ -189,7 +194,7 @@ def resout_commit(ref: str) -> str:
 
 def arbre_a(commit: str) -> Path:
     """Le worktree de construction du labo, place sur `commit` (jamais le tien)."""
-    arbre = DONNEES / "arbre"
+    arbre = ARBRE
     if not (arbre / ".git").exists():
         subprocess.run(["git", "-C", str(RACINE), "worktree", "add", "--detach", str(arbre), commit], check=True)
     else:
@@ -336,8 +341,8 @@ def interroge(*commandes: str) -> dict:
     c = config()
     lab = brdp()
     try:
-        with lab.ClientBrdp(c["cible"], secret("jeton-brdp"), delai=float(c["delais"]["brdp_s"]),
-                            source_ip=c.get("source_ip")) as client:
+        with lab.ClientBrdp(c["cible"], secret("jeton-brdp"), port=int(c["port_brdp"]),
+                            delai=float(c["delais"]["brdp_s"]), source_ip=c.get("source_ip")) as client:
             return {nom: client.commande(nom) for nom in commandes}
     except (lab.ErreurLab, OSError):
         return {}
@@ -352,7 +357,7 @@ def capture(dossier: Path, avec_serie: bool = True) -> dict:
         c = config()
         lab = brdp()
         try:
-            with lab.ClientBrdp(c["cible"], secret("jeton-brdp"), delai=30.0,
+            with lab.ClientBrdp(c["cible"], secret("jeton-brdp"), port=int(c["port_brdp"]), delai=30.0,
                                 source_ip=c.get("source_ip")) as client:
                 lab.capture_serial_snapshot(client, dossier / "serie.log", 512 * 1024)
         except (lab.ErreurLab, OSError) as e:
