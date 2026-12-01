@@ -14,6 +14,14 @@ GitHub (`bcharthur/bouchaud-os`) est la Golden Source : têtes, PR et checks fon
 - Pendant une qualification, avancer sur un chantier indépendant dans un worktree séparé (`git worktree add`).
 - Regrouper les qualifications longues (QEMU complet, Trigkey) aux vrais jalons d'intégration ; lire le résultat une fois, au jalon.
 
+## Méthode asynchrone (impérative)
+- Jamais d'attente passive ni de polling répétitif (CI, déploiement, qualification). Lancer en arrière-plan avec notification de fin, puis reprendre aussitôt un autre chantier.
+- Ne lire les journaux complets qu'en cas d'anomalie ; sinon, le rapport synthétique suffit (`bplab etat`, verdict final).
+- Un chantier = un worktree et une branche (`git worktree add`) ; ne pas mélanger les modifications.
+- Boucle d'incrément : lire les sources nécessaires → implémenter → compiler et tests ciblés → commit → push. Pas de campagne longue pour un incrément mineur.
+- Physical Lab est un outil : déposer un candidat (`bplab file ajoute <commit>`, travailleur permanent) et continuer ; lire le verdict plus tard.
+- Pas de nouveau rapport général sur un sujet déjà documenté : maximiser les modifications fonctionnelles utiles par token.
+
 ## Interdits
 - Ne jamais fusionner sur `main` sans autorisation explicite d'Arthur. Travailler sur branche + PR.
 - Ne jamais force-push, `reset --hard` partagé, `clean -fdx`, ni supprimer des branches ou artefacts d'autrui.
