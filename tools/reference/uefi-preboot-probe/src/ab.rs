@@ -25,7 +25,37 @@ use uefi::proto::device_path::{DevicePath, DeviceType};
 use uefi::proto::loaded_image::LoadedImage;
 use uefi::proto::media::block::BlockIO;
 use uefi::proto::media::partition::PartitionInfo;
+use uefi::boot::{OpenProtocolAttributes, OpenProtocolParams, ScopedProtocol};
+use uefi::proto::ProtocolPointer;
 use uefi::{boot, Guid, Handle};
+
+/// BOUCHAUD_PREBOOT_SANS_EXCLUSIF_V1 -- lire un protocole SANS deconnecter
+/// personne.
+///
+/// `open_protocol_exclusive` demande l'attribut EXCLUSIVE : le firmware
+/// DECONNECTE alors tout pilote qui tient ce protocole (DiskIo et le pilote
+/// de partitions sur une partition USB, la console graphique sur le GOP...)
+/// et ne le reconnecte jamais. Le prechargeur n'a besoin que de LIRE (et
+/// d'ecrire META) : GET_PROTOCOL, comme un chargeur ordinaire. Premier
+/// demarrage physique Trigkey : le chargeur suivant se figeait DANS
+/// `ExitBootServices`, la ou le firmware demonte ses pilotes USB ; le chemin
+/// historique (sans ces ouvertures) y passait.
+pub fn ouvre<P: ProtocolPointer + ?Sized>(handle: Handle) -> uefi::Result<ScopedProtocol<P>> {
+    unsafe {
+        boot::open_protocol::<P>(
+            OpenProtocolParams { handle, agent: boot::image_handle(), controller: None },
+            OpenProtocolAttributes::GetProtocol,
+        )
+    }
+}
+
+/// Mode d'essai du premier demarrage physique, choisi par une touche TENUE
+/// pendant la fenetre de demarrage (sans effet si aucune touche) :
+///   R  recovery (inchange) ;
+///   P  aucune page de passage deposee (le noyau ne pourra rien confirmer) ;
+///   M  aucune ecriture sur META (compteur, essai) : decision en lecture seule.
+#[derive(Clone, Copy, Default)]
+pub struct Mode { pub recovery: bool, pub sans_passage: bool, pub sans_ecriture: bool }
 
 pub enum Decision {
     /// No META partition on this disk: the pre-A/B layout, unchanged.
@@ -40,7 +70,7 @@ type Prefixe = Vec<(u8, u8, Vec<u8>)>;
 
 /// The device path of a partition handle without its MEDIA nodes: the disk.
 fn disque_de(handle: Handle) -> Option<Prefixe> {
-    let dp = boot::open_protocol_exclusive::<DevicePath>(handle).ok()?;
+    let dp = ouvre::<DevicePath>(handle).ok()?;
     let mut out = Vec::new();
     for node in dp.node_iter() {
         if node.device_type() == DeviceType::MEDIA { break; }
@@ -50,13 +80,13 @@ fn disque_de(handle: Handle) -> Option<Prefixe> {
 }
 
 fn type_gpt(handle: Handle) -> Option<Guid> {
-    let info = boot::open_protocol_exclusive::<PartitionInfo>(handle).ok()?;
+    let info = ouvre::<PartitionInfo>(handle).ok()?;
     info.gpt_partition_entry().map(|e| e.partition_type_guid.0)
 }
 
 /// Unique partition GUID, in GPT on-disk byte order.
 fn unique_gpt(handle: Handle) -> [u8; 16] {
-    let Ok(info) = boot::open_protocol_exclusive::<PartitionInfo>(handle) else { return [0; 16] };
+    let Ok(info) = ouvre::<PartitionInfo>(handle) else { return [0; 16] };
     info.gpt_partition_entry().map(|e| e.unique_partition_guid.to_bytes()).unwrap_or([0; 16])
 }
 
@@ -65,7 +95,7 @@ fn guid(t: disque::TypeGuid) -> Option<Guid> { Guid::try_parse(t.texte).ok() }
 struct Partitions { meta: Option<Handle>, a: Option<Handle>, b: Option<Handle>, recovery: Option<Handle> }
 
 fn trouve_partitions() -> Option<Partitions> {
-    let moi = boot::open_protocol_exclusive::<LoadedImage>(boot::image_handle()).ok()?;
+    let moi = ouvre::<LoadedImage>(boot::image_handle()).ok()?;
     let disque = disque_de(moi.device()?)?;
     drop(moi);
     let (gm, ga, gb) = (guid(disque::TYPE_META)?, guid(disque::TYPE_SLOT_A)?, guid(disque::TYPE_SLOT_B)?);
@@ -86,7 +116,7 @@ fn trouve_partitions() -> Option<Partitions> {
 
 /// Reads the two copies: (block size, copy0 block, copy1 block).
 fn lit_copies(meta: Handle) -> Option<(usize, Vec<u8>, Vec<u8>)> {
-    let bio = boot::open_protocol_exclusive::<BlockIO>(meta).ok()?;
+    let bio = ouvre::<BlockIO>(meta).ok()?;
     let media = bio.media();
     let taille = media.block_size() as usize;
     if taille < uc::OCTETS || media.last_block() < 1 { return None; }
@@ -105,7 +135,7 @@ fn persiste(meta: Handle, e: &uc::Enregistrement) -> bool {
     let mut bloc = if i == 0 { c0 } else { c1 };
     bloc[..uc::OCTETS].copy_from_slice(&uc::encode(e));
     {
-        let Ok(mut bio) = boot::open_protocol_exclusive::<BlockIO>(meta) else { return false };
+        let Ok(mut bio) = ouvre::<BlockIO>(meta) else { return false };
         let media_id = bio.media().media_id();
         if bio.write_blocks(media_id, i as u64, &bloc).is_err() { return false; }
         if bio.flush_blocks().is_err() { return false; }
@@ -117,7 +147,7 @@ fn persiste(meta: Handle, e: &uc::Enregistrement) -> bool {
 
 /// Unconfirmed boots of the active slot (META block 2). Unreadable -> 0.
 fn lit_compteur(meta: Handle) -> u32 {
-    let Ok(bio) = boot::open_protocol_exclusive::<BlockIO>(meta) else { return 0 };
+    let Ok(bio) = ouvre::<BlockIO>(meta) else { return 0 };
     let media = bio.media();
     if media.last_block() < echecs::BLOC { return 0; }
     let mut b = vec![0u8; media.block_size() as usize];
@@ -128,7 +158,7 @@ fn lit_compteur(meta: Handle) -> u32 {
 /// Write the counter durably (write + flush). Best effort: failing to count
 /// must not stop a good system from booting.
 fn ecrit_compteur(meta: Handle, n: u32) -> bool {
-    let Ok(mut bio) = boot::open_protocol_exclusive::<BlockIO>(meta) else { return false };
+    let Ok(mut bio) = ouvre::<BlockIO>(meta) else { return false };
     let media_id = bio.media().media_id();
     if bio.media().last_block() < echecs::BLOC { return false; }
     let mut b = vec![0u8; bio.media().block_size() as usize];
@@ -136,19 +166,24 @@ fn ecrit_compteur(meta: Handle, n: u32) -> bool {
     bio.write_blocks(media_id, echecs::BLOC, &b).is_ok() && bio.flush_blocks().is_ok()
 }
 
-/// The operator asks for recovery: 'r' or 'R' within the boot window
-/// (BOUCHAUD_RECOVERY_FENETRE_MS, 1 s).
-fn touche_recovery() -> bool {
+/// The operator's key within the boot window (BOUCHAUD_RECOVERY_FENETRE_MS,
+/// 1 s): R recovery, P sans passage, M sans ecriture (see `Mode`).
+pub fn lit_mode() -> Mode {
     use uefi::proto::console::text::Key;
+    let mut m = Mode::default();
     for _ in 0..20 {
         let k = uefi::system::with_stdin(|stdin| stdin.read_key());
         if let Ok(Some(Key::Printable(c))) = k {
-            let c: char = c.into();
-            if c == 'r' || c == 'R' { return true; }
+            match char::from(c) {
+                'r' | 'R' => m.recovery = true,
+                'p' | 'P' => m.sans_passage = true,
+                'm' | 'M' => m.sans_ecriture = true,
+                _ => {}
+            }
         }
         boot::stall(core::time::Duration::from_millis(50));
     }
-    false
+    m
 }
 
 fn boot_id(sequence: u64) -> u64 {
@@ -157,7 +192,7 @@ fn boot_id(sequence: u64) -> u64 {
     tsc ^ sequence.rotate_left(32) ^ 0xB0AB_0000_0000_0000
 }
 
-pub fn decide(journal: &mut alloc::string::String) -> Decision {
+pub fn decide(journal: &mut alloc::string::String, mode: Mode) -> Decision {
     use core::fmt::Write as _;
     let Some(p) = trouve_partitions() else { return Decision::Legacy };
     let Some(meta) = p.meta else { return Decision::Legacy };
@@ -176,7 +211,7 @@ pub fn decide(journal: &mut alloc::string::String) -> Decision {
             None => Decision::RecoveryRequired(motif),
         }
     };
-    let demande = touche_recovery();
+    let demande = mode.recovery;
     let lu = lit_copies(meta);
     let e = lu.as_ref().and_then(|(_, c0, c1)| uc::selectionne(&c0[..uc::OCTETS], &c1[..uc::OCTETS]));
     if demande {
@@ -194,7 +229,7 @@ pub fn decide(journal: &mut alloc::string::String) -> Decision {
     let mut choisi = slot;
     let mut sur_disque = e;
     if apres != e {
-        if persiste(meta, &apres) {
+        if !mode.sans_ecriture && persiste(meta, &apres) {
             sur_disque = apres;
             raison = if slot != e.actif { Raison::CandidatEssaiConsomme } else { Raison::RollbackCandidatEpuise };
         } else if slot != e.actif {
@@ -213,7 +248,7 @@ pub fn decide(journal: &mut alloc::string::String) -> Decision {
             return recovery(Raison::RecoveryEchecsRepetes, "echecs_repetes", Some(&sur_disque));
         }
         Avant::Ecrire(n) => {
-            if n != compteur { let _ = ecrit_compteur(meta, n); }
+            if n != compteur && !mode.sans_ecriture { let _ = ecrit_compteur(meta, n); }
             let _ = writeln!(journal, "ab.echecs compteur={}", n);
         }
     }
