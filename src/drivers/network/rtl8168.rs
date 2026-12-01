@@ -1077,10 +1077,14 @@ unsafe fn programme_le_materiel() -> bool {
         // n'est adressable que si `*DescAddrHigh` porte sa moitie haute ; les
         // ecrire systematiquement evite d'avoir a se demander ou l'allocateur
         // a bien voulu poser les anneaux.
-        write32(REG_TX_DESC_LOW, TX_RING_P as u32);
+        // BOUCHAUD_RTL8168_ADRESSE_HAUTE_DABORD_V1 : la moitie HAUTE avant
+        // la basse, comme `rtl_set_rx_tx_desc_registers` (r8169). Releve
+        // physique 2026-12-01 : anneau RX a 0x3_6E29_9000 (> 4 Gio) et la
+        // carte ecrit apres l'EOR au premier tour seulement.
         write32(REG_TX_DESC_HIGH, (TX_RING_P >> 32) as u32);
-        write32(REG_RX_DESC_LOW, RX_RING_P as u32);
+        write32(REG_TX_DESC_LOW, TX_RING_P as u32);
         write32(REG_RX_DESC_HIGH, (RX_RING_P >> 32) as u32);
+        write32(REG_RX_DESC_LOW, RX_RING_P as u32);
 
         write32(REG_TX_CONFIG, TX_DMA_BURST | TX_INTERFRAME_GAP);
         write32(REG_MAR0, 0xFFFF_FFFF);
@@ -2115,8 +2119,8 @@ unsafe fn reconstruit_anneau() {
     compiler_fence(Ordering::Release);
     // Reecrire la base remet le pointeur interne du controleur au debut : nos
     // deux curseurs repartent du meme descripteur.
-    write32(REG_RX_DESC_LOW, RX_RING_P as u32);
     write32(REG_RX_DESC_HIGH, (RX_RING_P >> 32) as u32);
+    write32(REG_RX_DESC_LOW, RX_RING_P as u32);
     compiler_fence(Ordering::Release);
     write8(REG_CHIP_CMD, CMD_TX_ENABLE | CMD_RX_ENABLE);
 }
