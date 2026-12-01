@@ -296,6 +296,18 @@ fn cree_disque_ab(sortie: &Path, shim: &Path, meta: &Path, charge_a: &Path, char
     if charge_r.is_some() {
         parts.push(("BOUCHAUD-RECOVERY", &sr, gpt::partition_types::Type { guid: GUID_RECOVERY, os: gpt::partition_types::OperatingSystem::Custom("Bouchaud".into()) }));
     }
+    // BOUCHAUD_BLACKBOX_VOLUME_V1 : partition de l'enregistreur de vol
+    // (BO_AB_BLACKBOX_MIO), a zero, AVANT STATE. Le noyau l'ecrit par le volume
+    // de la cle : le mode dedie refuse un disque qui porte META.
+    let bb = temp.path().join("blackbox.img");
+    let bb_mio: u64 = match env::var("BO_AB_BLACKBOX_MIO") {
+        Ok(v) => v.parse().map_err(|_| "BO_AB_BLACKBOX_MIO : entier attendu")?,
+        Err(_) => 0,
+    };
+    if bb_mio > 0 {
+        File::create(&bb)?.set_len(bb_mio * MIB)?;
+        parts.push(("BOUCHAUD-BLACKBOX", &bb, gpt::partition_types::LINUX_FS));
+    }
     // BOUCHAUD_STATE_AB_V1 : STATE optionnelle (BO_AB_STATE_MIO), DERNIERE
     // partition, laissee a ZERO (fichier creux) : un volume tout a zero est
     // une zone persistante vide que le premier `sync` formate.
@@ -331,7 +343,7 @@ fn cree_disque_ab(sortie: &Path, shim: &Path, meta: &Path, charge_a: &Path, char
     table.write()?;
     for ((nom, f, _), (lba, debut)) in parts.iter().zip(debuts) {
         // STATE : le disque vient d'etre cree a la bonne taille, donc a zero.
-        if *nom != "BOUCHAUD-STATE" {
+        if *nom != "BOUCHAUD-STATE" && *nom != "BOUCHAUD-BLACKBOX" {
             disque.seek(io::SeekFrom::Start(debut))?;
             io::copy(&mut File::open(f)?, &mut disque)?;
         }

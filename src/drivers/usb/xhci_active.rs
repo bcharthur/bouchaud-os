@@ -5587,7 +5587,10 @@ fn demarre_stockage(
     let (apres, decision) = liaison_courante().support_pret(numero, sonde.is_ok());
     publie_liaison(apres);
     match decision {
-        liaison::Decision::Lie => publie_le_volume_usb(numero, taille_bloc, blocs),
+        liaison::Decision::Lie => {
+            publie_le_volume_usb(numero, taille_bloc, blocs);
+            decouvre_bb_volume(controller, device, index, numero);
+        }
         liaison::Decision::DejaLie(lie) => crate::serial_println!(
             "BOUCHAUD_USB_STOCKAGE_NON_PUBLIE numero={} raison=volume-deja-lie lie={}",
             numero, lie,
