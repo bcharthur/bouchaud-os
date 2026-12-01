@@ -67,7 +67,7 @@ for ((tour = 1; tour <= repetitions; tour++)); do
         cp --reflink=auto -- "$boot" "$dossier/amorce.bin"
         suffixe="-skia-ab-${BASHPID}-${tour}-${bras_actif}"
         code=0
-        BO_SMOKE_ACCEL="$accel" BO_SMOKE_AFFICHAGE=venus BO_SMOKE_SKIA_BACKEND="$backend" \
+        BO_SMOKE_ACCEL="$accel" BO_SMOKE_EXIGE_RENDU_SKIA=1 BO_SMOKE_AFFICHAGE=venus BO_SMOKE_SKIA_BACKEND="$backend" \
             BO_SMOKE_SKIA_PARTIAL_READBACK="$partiel" BO_SMOKE_SKIA_READBACK_TRACE="$trace" \
             BO_SMOKE_VENUS_SYSROOT="$rootfs" BO_SMOKE_SUFFIXE="$suffixe" \
             tools/ci/run_ladybird_browser_host.sh "$dossier/amorce.bin" "$natif" \

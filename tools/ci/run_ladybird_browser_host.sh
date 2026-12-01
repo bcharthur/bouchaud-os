@@ -1145,6 +1145,24 @@ if [ "$AFFICHAGE" = venus ] && [ "$SKIA_BACKEND" = vulkan ]; then
     echo "LADYBIRD_FUNCTIONAL_SMOKE fail raison=readback_skia" >&2
     exit 1
   fi
+  if [ "${BO_SMOKE_SKIA_PARTIAL_READBACK:-0}" = 1 ] && ! grep -aFq '[LB:SKIA] readback=partial' "$LOG"; then
+    echo "LADYBIRD_FUNCTIONAL_SMOKE fail raison=aucune_lecture_partielle" >&2
+    exit 1
+  fi
+fi
+
+# For the completed-frame qualification, also require the new compositor
+# marker. Older artifacts can still run the pre-existing smoke.
+if [ "$AFFICHAGE" = venus ] && [ "$EXIGE_RENDU_SKIA" = 1 ]; then
+  rendu_vulkan=0
+  if grep -aFq 'LADYBIRD_RENDER_BACKEND=vulkan' "$LOG"; then
+    rendu_vulkan=1
+  fi
+  if { [ "$SKIA_BACKEND" = vulkan ] && [ "$rendu_vulkan" = 0 ]; } ||
+     { [ "$SKIA_BACKEND" = cpu ] && [ "$rendu_vulkan" = 1 ]; }; then
+    echo "LADYBIRD_FUNCTIONAL_SMOKE fail raison=trame_skia_achevee attendu=$SKIA_BACKEND" >&2
+    exit 1
+  fi
 fi
 
 # For the completed-frame qualification, also require the new compositor
@@ -1356,4 +1374,13 @@ python3 tools/ci/ladybird_runtime_verdict.py "$LOG" \
     --json-out "convergence-browser-host${SUFFIXE}.json"
 # BOUCHAUD_DRAIN_MESURE_V1 : voir run_ladybird_endurance.sh.
 awk '{ gsub(/\x1b\[[0-9;]*m/, "") } match($0, /M9_BODY_DRAIN_DONE total=[0-9]+ deja_livre=[0-9]+ recupere=[0-9]+/) { s = substr($0, RSTART, RLENGTH); sub(/.*recupere=/, "", s); n++; if (s + 0 > 0) { k++; o += s } } END { printf "  DRAIN_MESURE drains=%d recupere_non_nul=%d octets_recuperes=%d\n", n, k, o }' "$LOG"
+if [[ ${BO_SMOKE_CANVAS_TRANSFERTS:-0} == 1 ]]; then
+  for preuve in 'CANVAS_TRANSFERTS_OK lectures=48 ms=' 'CANVAS_BORDS_OK' 'CANVAS_DEPOTS_OK partiels=24 hors_cadre=1 ms='; do
+    grep -aEq "\[LB:JS\] onglet=[0-9]+ log $preuve" "$LOG" || { echo "LADYBIRD_CANVAS_ECHEC preuve=$preuve"; exit 1; }
+  done
+  if grep -aEq '\[LB:JS\] onglet=[0-9]+ log CANVAS_TRANSFERTS_ECHEC ' "$LOG"; then
+    echo "LADYBIRD_CANVAS_ECHEC pixels"
+    exit 1
+  fi
+fi
 echo LADYBIRD_BROWSER_HOST_OK

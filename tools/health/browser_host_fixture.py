@@ -2080,6 +2080,10 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         body = HTML.encode()
+        if _os.environ.get("BO_SMOKE_CANVAS_TRANSFERTS") == "1":
+            from pathlib import Path
+            script = (Path(__file__).resolve().parents[1] / "ladybird" / "test-canvas-transferts.js").read_bytes()
+            body = body.replace(b"</body>", b"<script>" + script + b"</script></body>")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))

@@ -2,16 +2,24 @@ name: Ladybird Vulkan experimental
 on:
   push:
     branches:
+      - codex/gpu-fabric
       - codex/p10-real-gpu-vulkan-20261119
       - codex/ladybird-ci-qualification-20261120
       - codex/skia-vulkan-device-20261121
     paths:
       - '.github/workflows/ladybird-vulkan-experimental.yml'
       - 'third_party/UPSTREAM.md'
+      - 'src/drivers/display/**'
+      - 'src/gui/**'
+      - 'src/compat/linux/virtgpu.rs'
+      - 'Cargo.toml'
+      - '.github/workflows/gpu-composition.yml'
       - 'tools/ladybird/**'
       - 'tools/ci/apt-installe.sh'
       - 'tools/ci/ladybird_empreinte.py'
       - 'tools/ci/ladybird_vulkan_provenance.py'
+      - 'tools/ci/ladybird_provenance.py'
+      - 'tools/verifie-chain-ladybird.py'
 
 permissions:
   contents: read
@@ -64,7 +72,7 @@ jobs:
             build-essential pkg-config python3 python3-dev python3-venv perl \
             clang lld ccache cmake ninja-build rsync git curl wget gnupg lsb-release zip unzip tar xz-utils file \
             autoconf autoconf-archive automake libtool libltdl-dev gettext m4 \
-            nasm bison flex libssl-dev libedit-dev linux-libc-dev mesa-common-dev ca-certificates
+            nasm bison flex libssl-dev libedit-dev linux-libc-dev mesa-common-dev mesa-vulkan-drivers ca-certificates
           if ! command -v clang-20 >/dev/null 2>&1; then
             codename=$(lsb_release -sc)
             wget -qO /tmp/llvm-snapshot-p10.gpg.key https://apt.llvm.org/llvm-snapshot.gpg.key
@@ -79,6 +87,13 @@ jobs:
         run: |
           set -o pipefail
           bash tools/ladybird/native-browser-final.sh --cible 2>&1 | tee /tmp/ladybird-vulkan.log
+
+          # Ce contrôle entre dans l'empreinte de la construction réutilisable.
+          shopt -s nullglob
+          icds=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          test "${#icds[@]}" -eq 1
+          VK_DRIVER_FILES="${icds[0]}" bash tools/ladybird/test-vulkan-surfaces.sh \
+            third_party/build-ladybird-browser-bouchaud-vulkan/bin/BouchaudSurfaceTest | tee /tmp/ladybird-vulkan-surfaces.log
 
       - name: Restaurer les modes des fichiers Vulkan
         if: steps.reutilisation.outputs.source_run != ''
@@ -127,5 +142,6 @@ jobs:
           path: |
             /tmp/ladybird-vulkan.log
             /tmp/ladybird-vulkan-dynamic.txt
+            /tmp/ladybird-vulkan-surfaces.log
           if-no-files-found: ignore
           retention-days: 7

@@ -39,6 +39,8 @@ p10-universal-present = []
 banc-gpu-composition-panne = []
 # Banc QEMU de lectures NVMe vérifiées, sans écriture sur le contrôleur.
 banc-nvme-lectures = []
+# Refus du périphérique au point de rattachement de la première texture au contexte.
+banc-gpu-refus-contexte = []
 # Banc UEFI : perdre VirtIO pendant une trame de couches sans transfert 2D.
 banc-gpu-perte-scanout = []
 # BANC DE CHARGE D'ENTREE-SORTIE.

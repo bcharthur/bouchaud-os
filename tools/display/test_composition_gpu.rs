@@ -211,3 +211,36 @@ fn centiles_bornes_hautes_et_classes() {
     let d = delta(&v, &v);
     assert_eq!(d.iter().sum::<u64>(), 0);
 }
+
+#[test]
+fn liste_dma_directe_exacte_et_bornee() {
+    let premiere = 0x1000;
+    let page = 4096;
+    for masque in 0..128 {
+        let mut frames = vec![premiere];
+        for i in 0..7 {
+            frames.push(frames[i] + if masque & (1 << i) == 0 { 0x1000 } else { 0x4000 });
+        }
+        for dernier in [1, page - 1, page] {
+            let octets = 7 * page + dernier;
+            let mut tampon = [0x5a; 8 * 16 + 3];
+            let n = encode_pages(&frames, octets, page, &mut tampon).unwrap();
+            let mut verif = Vec::new();
+            for morceau in tampon[..n].chunks_exact(16) {
+                let adresse = u64::from_le_bytes(morceau[..8].try_into().unwrap());
+                let longueur = u32::from_le_bytes(morceau[8..12].try_into().unwrap()) as usize;
+                assert_eq!(&morceau[12..16], &[0; 4]);
+                for off in (0..longueur).step_by(page) {
+                    verif.push((adresse + off as u64, (longueur - off).min(page)));
+                }
+            }
+            assert_eq!(verif, frames.iter().enumerate().map(|(i,&f)| (f,(octets-i*page).min(page))).collect::<Vec<_>>());
+            assert!(tampon[n..].iter().all(|&v| v == 0x5a));
+            assert_eq!(encode_pages(&frames, octets, page, &mut tampon[..n-1]), None);
+        }
+    }
+    let mut sortie = [0u8; 32];
+    assert_eq!(encode_pages(&[1], 1, 0, &mut sortie), None);
+    assert_eq!(encode_pages(&[0], 4096, 4096, &mut sortie), None);
+    assert_eq!(encode_pages(&[4096], 4097, 4096, &mut sortie), None);
+}

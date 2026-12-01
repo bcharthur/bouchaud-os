@@ -216,7 +216,9 @@ say "Rust Ladybird : $LADYBIRD_RUST_TOOLCHAIN"
 # WSL --exec bash does not load .profile; a user-installed rustup can be hidden.
 export PATH="$HOME/.cargo/bin:$PATH"
 if command -v rustup >/dev/null 2>&1; then
-    rustup toolchain install "$LADYBIRD_RUST_TOOLCHAIN" --profile minimal >/dev/null
+    if ! rustup run "$LADYBIRD_RUST_TOOLCHAIN" rustc --version >/dev/null 2>&1; then
+        rustup toolchain install "$LADYBIRD_RUST_TOOLCHAIN" --profile minimal >/dev/null
+    fi
     export RUSTUP_TOOLCHAIN="$LADYBIRD_RUST_TOOLCHAIN"
     say "P19_RUSTUP_TOOLCHAIN_VERIFIED=$LADYBIRD_RUST_TOOLCHAIN"
 else
@@ -343,12 +345,12 @@ if ! readelf -l "$GEN_LAYOUT" | grep 'INTERP' >/dev/null; then
     exit 1
 fi
 HOST_LAYOUT="$BUILD/generate-interpreter-layout-preflight.conf"
-if ! (ulimit -c 0; "$GEN_LAYOUT" > "$HOST_LAYOUT"); then
+(ulimit -c 0; "$GEN_LAYOUT" > "$HOST_LAYOUT") || {
     status=$?
     echo "ERREUR: generate_interpreter_layout plante sur le runner (status=$status)" >&2
     ldd "$GEN_LAYOUT" >&2 || true
     exit "$status"
-fi
+}
 [ -s "$HOST_LAYOUT" ] || { echo "generate_interpreter_layout a produit un fichier vide" >&2; exit 1; }
 grep -q '^const OBJECT_SIZE = ' "$HOST_LAYOUT" || {
     echo "sortie generate_interpreter_layout invalide (OBJECT_SIZE absent)" >&2
@@ -356,6 +358,10 @@ grep -q '^const OBJECT_SIZE = ' "$HOST_LAYOUT" || {
     exit 1
 }
 ok "generateur LibJS hote valide"
+
+if [[ "$VULKAN_COMPOSITOR" == ON ]]; then
+    cmake --build "$BUILD" --parallel "${BO_JOBS:-$(nproc)}" --target BouchaudSurfaceTest
+fi
 
 say "== build WebContent + services =="
 # Pendant le portage on veut decouvrir en un seul run toutes les incompatibilites
