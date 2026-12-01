@@ -88,6 +88,7 @@ fn observe(t_ns: u64) -> Observation {
         invariant_code: code_invariant(r.invariant),
 
         bb_storage_ready: crate::drivers::xhci_active::blackbox_storage_ready(),
+        bb_vidange_en_cours: crate::kernel::blackbox::vidange_en_cours(),
         bb_records_ram: tambour.poses,
         // `PROCHAIN_A_POSER` est le numero du prochain, donc le compte des
         // confirmes est celui d'avant. Un tambour neuf vaut un, pas zero.
