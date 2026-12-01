@@ -52,6 +52,9 @@ pathlib.Path(conf).write_text(json.dumps(src, indent=2) + "\n")
 PY
 python3 tools/lab/bplab.py candidat "$COMMIT" 2> "$TRAVAIL/candidat.log" \
   || { echo "LAB_REPETITION_QEMU_ECHEC candidat"; tail -3 "$TRAVAIL/candidat.log"; exit 1; }
+# Construit et signe, mais PAS encore visible : l'agent OTA le prendrait des
+# le premier demarrage, avant que `deployer` ait releve l'etat initial.
+mv "$DONNEES/canal/lab" "$DONNEES/canal/lab.prepare"
 exec unshare -Urn env BO_LAB_DANS_NS=1 bash "$0" "$IMAGE_DIR" "$COMMIT" "$TRAVAIL"
 fi
 # --- phase 2, dans l'espace de noms isole -----------------------------------------
@@ -121,6 +124,7 @@ done
 grep -aq "BOUCHAUD_UPDATE_CLES confiance=1 production=0 developpement=0 laboratoire=1" "$TRAVAIL/serie.log" \
   || { echo "LAB_REPETITION_QEMU_ECHEC cles_inattendues"; exit 1; }
 echo "BRDP_PRET cible=$cible"
+mv "$DONNEES/canal/lab.prepare" "$DONNEES/canal/lab"   # publication, maintenant
 
 set +e
 python3 tools/lab/bplab.py deployer --deja-publie "$COMMIT" > "$TRAVAIL/deployer.json" 2> "$TRAVAIL/deployer.log"
