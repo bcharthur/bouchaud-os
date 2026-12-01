@@ -1,0 +1,134 @@
+name: Console — rafale nominale et arrêt propre appariés
+on:
+  push:
+    branches: [codex/console-telemetrie-experimentale]
+    paths:
+      - '.github/workflows/experience-console.yml'
+      - '.github/workflows/console-ladybird-experience.yml'
+      - 'src/drivers/serial/**'
+      - 'tools/ci/*console*'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Réutiliser les trois BIOS de la campagne appariée
+        id: archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15276151797/zip" > bios.zip; then
+            echo 'Archive indisponible : reconstruction des trois SHA historiques.'
+            echo 'reutilise=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf '%s  %s\n' 17baf8363be1ad039b87f6733ad27547b3f964042c7640807147e9a584bef999 bios.zip | sha256sum -c
+          unzip -q bios.zip -d images
+          (cd images && sha256sum -c SHA256SUMS)
+          echo 'reutilise=true' >> "$GITHUB_OUTPUT"
+      - name: Trois BIOS vérifiés, même outil et même runner
+        if: steps.archive.outputs.reutilise == 'false'
+        env:
+          BASE: 95ab0678d7a60d419a2bc26f573b5fe1329e2742
+          CAPACITE: 64b5b3fb6ba1aaff969c52a4b58f0cba5b96474e
+          VIDANGE: 79556bc01d97263a6c2e9bf1bba83bd6222170fc
+        run: |
+          set -euo pipefail
+          mkdir images
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/console-target"
+          for couple in "base:$BASE" "capacite:$CAPACITE" "vidange:$VIDANGE"; do
+            nom=${couple%:*}
+            sha=${couple#*:}
+            git worktree add --detach "$RUNNER_TEMP/$nom" "$sha"
+            (
+              cd "$RUNNER_TEMP/$nom"
+              test "$(git rev-parse HEAD)" = "$sha"
+              rustup show active-toolchain
+              rustc --version
+              if ! command -v cargo-bootimage >/dev/null; then cargo install bootimage --locked; fi
+              BOUCHAUD_BUILD_COMMIT="$(git rev-parse --short=12 HEAD)" cargo bootimage
+            )
+            cp "$CARGO_TARGET_DIR/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin" "images/$nom.bin"
+            printf '%s %s\n' "$nom" "$sha" >> images/sources.txt
+          done
+          (cd images && sha256sum *.bin sources.txt > SHA256SUMS)
+      - name: Construire la référence Console et le candidat du push
+        env:
+          REFERENCE: 7acfbc5f0c1cac7c8a29ad2bcda7a1aedfa3da0d
+        run: |
+          set -euo pipefail
+          (cd images && sha256sum -c SHA256SUMS)
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/console-target"
+          for nom in reference candidat; do
+            sha="$REFERENCE"
+            if [[ $nom == candidat ]]; then sha="$GITHUB_SHA"; fi
+            git worktree add --detach "$RUNNER_TEMP/$nom" "$sha"
+            (
+              cd "$RUNNER_TEMP/$nom"
+              test "$(git rev-parse HEAD)" = "$sha"
+              rustup show active-toolchain
+              if ! command -v cargo-bootimage >/dev/null; then cargo install bootimage --locked; fi
+              BOUCHAUD_BUILD_COMMIT="$sha" cargo bootimage --locked
+            )
+            cp "$CARGO_TARGET_DIR/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin" "images/$nom.bin"
+            printf '%s %s\n' "$nom" "$sha" >> images/sources.txt
+          done
+          (cd images && sha256sum *.bin sources.txt > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: console-bios-apparies
+          path: images/
+          if-no-files-found: error
+  navigateur:
+    needs: images
+    uses: ./.github/workflows/console-ladybird-experience.yml
+  comparer:
+    needs: images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        accel: [tcg, kvm]
+        smp: [1, 4]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: console-bios-apparies
+          path: images
+      - name: Vérifier les BIOS et installer les outils Ubuntu signés
+        run: |
+          set -euo pipefail
+          (cd images && sha256sum -c SHA256SUMS)
+          opts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o APT::Update::Error-Mode=any -o Acquire::Retries=3)
+          sudo apt-get "${opts[@]}" update
+          sudo apt-get "${opts[@]}" install -y --no-install-recommends qemu-system-x86 musl-tools build-essential
+      - name: Comparer les BIOS historiques et le candidat dans les deux ordres
+        env:
+          ACCEL: ${{ matrix.accel }}
+          BO_SMP: ${{ matrix.smp }}
+        run: |
+          set -euo pipefail
+          if [ "$ACCEL" = kvm ]; then
+            test -c /dev/kvm
+            sudo chown "$(id -u)" /dev/kvm
+            export BO_QEMU_KVM=1
+          fi
+          bash tools/ci/console_experience.sh "$ACCEL" "$BO_SMP" "$PWD/images" "$PWD/preuves"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: console-${{ matrix.accel }}-smp${{ matrix.smp }}
+          path: preuves/
+          if-no-files-found: error
