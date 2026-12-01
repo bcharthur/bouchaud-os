@@ -65,6 +65,14 @@ nohup python3 tools/lab/bplab.py travailleur > ~/.local/share/bouchaud-lab/journ
 | `alimentation` | `{"type":"manuel"}`, ou `{"type":"commande","couper":[argv],"allumer":[argv]}` (prise pilotée sur le LAN) |
 | `delais` | `installation_s`, `sante_s`, `gel_s`, `stabilite_s`, `brdp_s` |
 
+## Répétition QEMU (avant tout passage sur le Trigkey)
+
+```bash
+tools/lab/repetition_qemu.sh ~/.local/share/bouchaud-lab/constructions/image-s<N>-<sha> <commit-candidat>
+```
+
+L'image LAB initiale démarre comme clé `usb-storage` sous OVMF, avec KVM si disponible. Elle tourne avec un NVMe témoin et le LAN 192.168.1.0/24 reproduit : l'adresse du miroir gravée dans l'image est redirigée vers `bplab servir`. Puis `bplab deployer` joue le cycle complet. Résultat : `LAB_REPETITION_QEMU_OK` si la bascule est `CANDIDAT_SAIN`, le SHA démarré est celui du candidat, la santé est confirmée, le journal est sans panique, le démarrage reste stable et le NVMe témoin est identique octet pour octet. Niveau QEMU : la qualification matérielle (RTL8168) n'y a pas de sens.
+
 ## Récupération après un gel complet
 
 Le chargeur ne revient au slot sain qu'**au démarrage suivant**. Un noyau figé ne redémarre pas seul, et aucun chien de garde matériel n'est armé aujourd'hui. Le mécanisme est donc externe : une prise pilotable sur le LAN, commandée par `bplab alimentation cycle` ; le BIOS doit être réglé sur « restore on AC power loss = Power On ». Sans prise configurée, `bplab` s'arrête sur `GEL_INTERVENTION_REQUISE`. Le chien de garde du FCH AMD (SP5100 TCO) est la piste interne suivante : non implémenté.

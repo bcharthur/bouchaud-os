@@ -8,15 +8,18 @@
 #   - la cle USB (usb-storage, xHCI) porte une COPIE de disque-ab.img ;
 #   - un NVMe TEMOIN tient le role du NVMe interne : son empreinte doit etre
 #     identique avant et apres (cle-usb-test) ;
-#   - le reseau QEMU reproduit le LAN (192.168.1.0/24) et redirige l'adresse
-#     du miroir gravee dans l'image (192.168.1.57:8765) vers `bplab servir`
-#     local ; BRDP est joint par une redirection de port ;
+#   - un VRAI segment L2 (TAP), dans un espace de noms reseau SANS PRIVILEGE
+#     (`unshare -Urn`) : l'hote y porte 169.254.254.1/16 (BRDP n'ecoute que
+#     sur l'adresse LAB de sa pile de diagnostic) ET l'adresse du miroir gravee
+#     dans l'image (192.168.1.57/24) ; tools/lab/dhcp_banc.py y donne le bail
+#     DHCP qu'attend l'agent OTA. Rien ne sort de l'espace de noms, rien
+#     n'exige root ;
 #   - `bplab deployer COMMIT_CANDIDAT` construit, signe, publie, declenche,
 #     attend la bascule et qualifie -- avec une configuration et un etat a part.
 #
 # Niveau de preuve : QEMU (KVM si /dev/kvm), JAMAIS PHYSICAL. Le controle
-# RTL8168 n'a pas de sens sous e1000 : la qualification y est donc ECHEC ou
-# INCOMPLET par construction ; la repetition juge la BASCULE et l'integrite.
+# RTL8168 n'a pas de sens sous e1000 : la qualification y est donc ECHEC par
+# construction ; la repetition juge la BASCULE et l'integrite.
 # Verdict final : LAB_REPETITION_QEMU_OK ou LAB_REPETITION_QEMU_ECHEC.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -27,26 +30,41 @@ mkdir -p "$TRAVAIL"; TRAVAIL=$(cd "$TRAVAIL" && pwd)
 [ -f "$IMAGE_DIR/disque-ab.img" ] || { echo "REPETITION_REFUSEE image_absente" >&2; exit 2; }
 grep -q '"profil": "lab"' "$IMAGE_DIR/manifest-ab.json" || { echo "REPETITION_REFUSEE image_non_lab" >&2; exit 2; }
 
-PORT_HTTP=${BO_LAB_PORT_HTTP:-18765}
-PORT_BRDP=${BO_LAB_PORT_BRDP:-12222}
-MIROIR=${BO_LAB_MIROIR:-192.168.1.57:8765}
 DONNEES="$TRAVAIL/donnees"
 mkdir -p "$DONNEES/journal"
 export BOUCHAUD_LAB_DONNEES="$DONNEES"
 export BOUCHAUD_LAB_JSON="$TRAVAIL/lab.json"
 export BOUCHAUD_LAB_ARBRE="${BOUCHAUD_LAB_ARBRE:-$HOME/.local/share/bouchaud-lab/arbre}"
-# L'etat de la repetition part de l'image : sa sequence est le plancher.
-python3 - "$IMAGE_DIR" "$DONNEES/etat.json" "$TRAVAIL/lab.json" "$PORT_HTTP" "$PORT_BRDP" <<'PY'
+
+if [ -z "${BO_LAB_DANS_NS:-}" ]; then
+# --- phase 1, sur l'hote : configuration, etat, candidat construit et publie ----
+# (la construction telecharge les binaires du chargeur : elle a besoin du reseau,
+# que l'espace de noms isole n'a pas)
+python3 - "$IMAGE_DIR" "$DONNEES/etat.json" "$TRAVAIL/lab.json" <<'PY'
 import json, re, sys, pathlib
-img, etat, conf, http, brdp = sys.argv[1:6]
-seq = int(re.search(r"-s(\d+)-", pathlib.Path(img).name + "-").group(1)) if re.search(r"-s(\d+)-", pathlib.Path(img).name + "-") else 0
-pathlib.Path(etat).write_text(json.dumps({"derniere_sequence": seq}) + "\n")
+img, etat, conf = sys.argv[1:4]
+m = re.search(r"-s(\d+)-", pathlib.Path(img).name + "-")
+pathlib.Path(etat).write_text(json.dumps({"derniere_sequence": int(m.group(1)) if m else 0}) + "\n")
 src = json.loads((pathlib.Path.home() / ".config/bouchaud-lab/lab.json").read_text())
-src.update({"ecoute": ["127.0.0.1", int(http)], "cible": "127.0.0.1", "port_brdp": int(brdp),
-            "alimentation": {"type": "manuel"},
+src.update({"ecoute": ["0.0.0.0", 8765], "cible": None, "port_brdp": 2222, "alimentation": {"type": "manuel"},
             "delais": {"installation_s": 1500, "sante_s": 240, "gel_s": 600, "stabilite_s": 30, "brdp_s": 10}})
 pathlib.Path(conf).write_text(json.dumps(src, indent=2) + "\n")
 PY
+python3 tools/lab/bplab.py candidat "$COMMIT" 2> "$TRAVAIL/candidat.log" \
+  || { echo "LAB_REPETITION_QEMU_ECHEC candidat"; tail -3 "$TRAVAIL/candidat.log"; exit 1; }
+exec unshare -Urn env BO_LAB_DANS_NS=1 bash "$0" "$IMAGE_DIR" "$COMMIT" "$TRAVAIL"
+fi
+# --- phase 2, dans l'espace de noms isole -----------------------------------------
+
+# --- le segment L2 ---------------------------------------------------------------
+ip link set lo up
+ip tuntap add dev lab0 mode tap
+ip addr add 169.254.254.1/16 dev lab0
+# Chaque source OTA gravee dans l'image devient une adresse de l'hote ici.
+MIROIRS=$(tar -xOf "$IMAGE_DIR/slot-a/ramdisk" etc/bouchaud/ota.conf | sed -n 's|^source=http://\([0-9.]*\):.*|\1|p')
+for m in $MIROIRS; do ip addr add "$m/24" dev lab0; done
+ip link set lab0 up
+PREMIER=$(echo "$MIROIRS" | head -1)
 
 cp "$IMAGE_DIR/disque-ab.img" "$TRAVAIL/cle.img"
 python3 tools/ci/fabrique-disque-gpt.py "$TRAVAIL/nvme-temoin.img" --mio 64 >/dev/null
@@ -55,9 +73,13 @@ cp /usr/share/OVMF/OVMF_VARS_4M.fd "$TRAVAIL/vars.fd"
 ACCEL=(-accel tcg); [ -w /dev/kvm ] && ACCEL=(-accel kvm)
 
 PIDS=()
-nettoie() { for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done; wait 2>/dev/null || true; }
+nettoie() {
+  for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
+  wait 2>/dev/null || true
+}
 trap nettoie EXIT
 
+python3 tools/lab/dhcp_banc.py lab0 "$PREMIER" "${PREMIER%.*}.100" "$TRAVAIL/dhcp.log" & PIDS+=($!)
 python3 tools/lab/bplab.py servir > "$DONNEES/journal/servir.log" 2>&1 & PIDS+=($!)
 qemu-system-x86_64 -machine q35 -m 4096 -smp 4 -cpu max "${ACCEL[@]}" \
   -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
@@ -67,14 +89,26 @@ qemu-system-x86_64 -machine q35 -m 4096 -smp 4 -cpu max "${ACCEL[@]}" \
   -device usb-storage,bus=xhci.0,drive=cle,removable=on,bootindex=0 \
   -drive if=none,id=nvme0,format=raw,file="$TRAVAIL/nvme-temoin.img" \
   -device nvme,drive=nvme0,serial=temoin-interne \
-  -netdev "user,id=n0,net=192.168.1.0/24,host=192.168.1.1,dhcpstart=192.168.1.100,hostfwd=tcp:127.0.0.1:$PORT_BRDP-192.168.1.100:2222,guestfwd=tcp:$MIROIR-cmd:nc 127.0.0.1 $PORT_HTTP" \
-  -device e1000,netdev=n0 \
+  -netdev tap,id=n0,ifname=lab0,script=no,downscript=no -device e1000,netdev=n0 \
   -display none -serial file:"$TRAVAIL/serie.log" 2>"$TRAVAIL/qemu.err" & PIDS+=($!)
+echo "REPETITION travail=$TRAVAIL accel=${ACCEL[1]} miroirs=$(echo $MIROIRS)"
 
-echo "REPETITION travail=$TRAVAIL accel=${ACCEL[1]}"
-# BRDP pret ? (cote hote ; la machine n'est jamais sondee autrement)
-pret=0
+# L'adresse BRDP est derivee de la MAC : on la lit dans ce que la machine dit.
+cible=""
 for _ in $(seq 1 120); do
+  [ -f "$TRAVAIL/serie.log" ] || { sleep 2; continue; }
+  cible=$(tr -d '\r' < "$TRAVAIL/serie.log" | grep -aoE "BOUCHAUD_BRDP_ECOUTE ip=[0-9.]+" | tail -1 | sed 's/.*ip=//' || true)
+  [ -n "$cible" ] && break
+  sleep 2
+done
+[ -n "$cible" ] || { echo "LAB_REPETITION_QEMU_ECHEC brdp_jamais_annonce"; exit 1; }
+python3 - "$TRAVAIL/lab.json" "$cible" <<'PY'
+import json, sys, pathlib
+p = pathlib.Path(sys.argv[1]); c = json.loads(p.read_text()); c["cible"] = sys.argv[2]
+p.write_text(json.dumps(c, indent=2) + "\n")
+PY
+pret=0
+for _ in $(seq 1 60); do
   if python3 - <<'PY' 2>/dev/null
 import importlib.util, sys
 s = importlib.util.spec_from_file_location("b", "tools/lab/bplab.py"); b = importlib.util.module_from_spec(s); s.loader.exec_module(b)
@@ -83,26 +117,28 @@ PY
   then pret=1; break; fi
   sleep 5
 done
-[ "$pret" = 1 ] || { echo "LAB_REPETITION_QEMU_ECHEC brdp_jamais_pret"; tail -40 "$TRAVAIL/serie.log" | tr -d '\r' >&2; exit 1; }
+[ "$pret" = 1 ] || { echo "LAB_REPETITION_QEMU_ECHEC brdp_injoignable cible=$cible"; exit 1; }
 grep -aq "BOUCHAUD_UPDATE_CLES confiance=1 production=0 developpement=0 laboratoire=1" "$TRAVAIL/serie.log" \
   || { echo "LAB_REPETITION_QEMU_ECHEC cles_inattendues"; exit 1; }
+echo "BRDP_PRET cible=$cible"
 
 set +e
-python3 tools/lab/bplab.py deployer "$COMMIT" > "$TRAVAIL/deployer.json" 2> "$TRAVAIL/deployer.log"
+python3 tools/lab/bplab.py deployer --deja-publie "$COMMIT" > "$TRAVAIL/deployer.json" 2> "$TRAVAIL/deployer.log"
 set -e
 cat "$TRAVAIL/deployer.json"
 TEMOIN_APRES=$(sha256sum "$TRAVAIL/nvme-temoin.img" | cut -d' ' -f1)
 python3 - "$TRAVAIL" "$TEMOIN_AVANT" "$TEMOIN_APRES" <<'PY'
 import json, sys, pathlib
 t, avant, apres = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-r = json.loads((t / "deployer.json").read_text())
+r = json.loads((t / "deployer.json").read_text() or "{}")
 ok = {"bascule_candidat_sain": r.get("bascule") == "CANDIDAT_SAIN", "nvme_temoin_intact": avant == apres}
 run = pathlib.Path(r["run"]) if r.get("run") else None
 q = json.loads((run / "qualification.json").read_text()) if run and (run / "qualification.json").exists() else {}
 for c in q.get("controles", []):
     if c["controle"] in ("sha_demarre", "sante_services_critiques", "journal_sans_panique", "stabilite_meme_demarrage"):
         ok[c["controle"]] = c["verdict"] == "PASS"
-print(json.dumps({"repetition": ok, "qualification_qemu": q.get("verdict")}, indent=2))
+print(json.dumps({"repetition": ok, "qualification_qemu": q.get("verdict"),
+                  "controles": [(c["controle"], c["verdict"]) for c in q.get("controles", [])]}, indent=2))
 print("LAB_REPETITION_QEMU_OK" if all(ok.values()) and len(ok) == 6 else "LAB_REPETITION_QEMU_ECHEC")
 sys.exit(0 if all(ok.values()) and len(ok) == 6 else 1)
 PY

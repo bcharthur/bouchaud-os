@@ -78,7 +78,8 @@ def horodatage() -> str:
 
 
 def journal(*mots) -> None:
-    print(f"[{horodatage()}] " + " ".join(str(m) for m in mots), flush=True)
+    """Le recit va sur stderr ; stdout ne porte que les resultats (JSON)."""
+    print(f"[{horodatage()}] " + " ".join(str(m) for m in mots), file=sys.stderr, flush=True)
 
 
 def ecrit_json(p: Path, objet) -> None:
@@ -504,14 +505,21 @@ def qualifie(dossier: Path, candidat_commit: str) -> dict:
     return rapport
 
 
-def deploie(commit: str, retablir_si_echec: bool = True) -> dict:
+def deploie(commit: str, retablir_si_echec: bool = True, deja_publie: bool = False) -> dict:
     run = DONNEES / "runs" / f"{dt.datetime.now().strftime('%Y%m%d-%H%M%S')}-{commit[:12]}"
     run.mkdir(parents=True)
     rapport = {"commit": commit, "debut": horodatage(), "run": str(run)}
     try:
         avant = interroge("update-status").get("update-status", {})
         rapport["avant"] = avant
-        candidat = fait_candidat_commit(commit)
+        if deja_publie:
+            # Construit et publie plus tot (ex. hors de l'espace de noms isole de
+            # la repetition QEMU) : il doit etre CE commit, et etre en ligne.
+            candidat = lit_json(DONNEES / "etat.json", {}).get("candidat") or {}
+            if candidat.get("commit") != commit or not (DONNEES / "canal" / "lab" / "manifest").is_file():
+                raise Refus("aucun_candidat_publie_pour_ce_commit")
+        else:
+            candidat = fait_candidat_commit(commit)
         rapport["candidat"] = candidat
         if not avant:
             rapport["bascule"] = "INJOIGNABLE_AVANT"
@@ -558,7 +566,7 @@ def retablit() -> dict:
 
 
 def fait_deployer(args) -> int:
-    r = deploie(resout_commit(args.commit))
+    r = deploie(resout_commit(args.commit), deja_publie=args.deja_publie)
     print(json.dumps({k: r.get(k) for k in ("bascule", "qualification", "refus", "run")}, ensure_ascii=False))
     return 0 if r.get("qualification") == "QUALIFIE_PHYSIQUE" else 1
 
@@ -645,6 +653,9 @@ def parseur() -> argparse.ArgumentParser:
         x = sp.add_parser(nom)
         x.add_argument("commit", nargs="?", default="HEAD")
         x.set_defaults(f=f)
+        if nom == "deployer":
+            x.add_argument("--deja-publie", action="store_true",
+                           help="deployer le candidat deja publie pour ce commit (sans reconstruire)")
     sp.add_parser("servir").set_defaults(f=fait_servir)
     x = sp.add_parser("qualifier")
     x.add_argument("--commit")
