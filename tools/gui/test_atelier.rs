@@ -21,6 +21,8 @@ mod centre;
 mod animations;
 #[path = "../../src/gui/atelier/fichiers.rs"]
 mod fichiers;
+#[path = "../../src/gui/atelier/version.rs"]
+mod version;
 #[path = "../../src/gui/protocole.rs"]
 mod protocole;
 #[path = "../../src/gui/disposition.rs"]
@@ -801,4 +803,91 @@ fn l_historique_reste_borne() {
         n += 1;
     }
     assert_eq!(n, 32, "32 retours au plus");
+}
+
+// ─── Version et mise a jour (BOUCHAUD_ATELIER_VERSION_V1) ──────────────────
+
+const VERSION_IMAGE: &str = "version=lab-7d75c210a297-s1796217976\ncommit=7d75c210a297fcb8e230782780a6588bd52650b8\nsequence=1796217976\ncanal=lab\nmateriel=x86_64-uefi\n";
+/// 2026-12-02T14:00:00Z, apres la verification ci-dessous.
+const MAINTENANT: u64 = 1_796_220_000;
+
+fn sources<'a>(etat: &'a str, hist: &'a str) -> version::Sources<'a> {
+    version::Sources {
+        version: VERSION_IMAGE, ota_etat: etat, ota_historique: hist,
+        slot: Some('B'), raison: "candidat_essai_consomme", sante: true, maintenant_s: MAINTENANT,
+    }
+}
+
+#[test]
+fn version_jamais_verte_sans_verification() {
+    let r = version::interprete(&sources("", ""));
+    assert_eq!(r.etat, version::Etat::Inconnu);
+    assert_eq!(r.commit, "7d75c210a297fcb8e230782780a6588bd52650b8");
+    assert_eq!(r.ligne_courte(), "? BO \u{b7} 7d75c210");
+    assert_eq!(r.installee, None, "une image flashee n'a pas de date d'installation");
+    assert_eq!(r.compilee.as_deref(), Some("2026-12-02 13:26"));
+}
+
+#[test]
+fn version_a_jour_exige_la_sequence_demarree_recente_et_saine() {
+    let ok = "derniere_verification=2026-12-02T13:50:00Z source=http://m/lab resultat=a_jour sequence=1796217976\n";
+    assert_eq!(version::interprete(&sources(ok, "")).etat, version::Etat::AJour);
+    // Une autre sequence « a jour » ne prouve rien pour celle qui tourne.
+    let autre = "derniere_verification=2026-12-02T13:50:00Z source=x resultat=a_jour sequence=1796000000\n";
+    assert_ne!(version::interprete(&sources(autre, "")).etat, version::Etat::AJour);
+    // Verification trop ancienne.
+    let vieille = "derniere_verification=2026-11-20T13:50:00Z source=x resultat=a_jour sequence=1796217976\n";
+    assert_eq!(version::interprete(&sources(vieille, "")).etat, version::Etat::Inconnu);
+    // Horloge inconnue : pas de vert.
+    let mut s = sources(ok, ""); s.maintenant_s = 0;
+    assert_eq!(version::interprete(&s).etat, version::Etat::Inconnu);
+    // Sante non confirmee : orange, meme verifiee.
+    let mut s = sources(ok, ""); s.sante = false;
+    assert_eq!(version::interprete(&s).etat, version::Etat::Degrade);
+}
+
+#[test]
+fn version_injoignable_disponible_en_cours_rollback() {
+    let refus = "derniere_verification=2026-12-02T13:50:00Z source=x resultat=refuse raison=transport\n";
+    assert_eq!(version::interprete(&sources(refus, "")).etat, version::Etat::Inconnu);
+    let dispo = "derniere_verification=2026-12-02T13:50:00Z source=x resultat=disponible sequence=1796227128\n";
+    let r = version::interprete(&sources(dispo, ""));
+    assert_eq!((r.etat, r.sequence_disponible), (version::Etat::Disponible, Some(1796227128)));
+    // Une « disponible » plus ancienne que celle qui tourne n'en est pas une.
+    let ancienne = "derniere_verification=2026-12-02T13:50:00Z source=x resultat=disponible sequence=1796000000\n";
+    assert_ne!(version::interprete(&sources(ancienne, "")).etat, version::Etat::Disponible);
+    let dl = format!("{}telechargement_en_cours=sequence=1796227128 debut=2026-12-02T13:55:00Z\n", dispo);
+    assert_eq!(version::interprete(&sources(&dl, "")).etat, version::Etat::EnCours);
+    let prete = "prochaine_installation=prete sequence=1796227128 version=v redemarrage=en_attente\n";
+    assert_eq!(version::interprete(&sources(prete, "")).etat, version::Etat::EnCours);
+    let mut s = sources(dispo, ""); s.raison = "rollback_candidat_epuise";
+    assert_eq!(version::interprete(&s).etat, version::Etat::Degrade);
+    let echec = "release_en_echec=1796227128\n";
+    assert_eq!(version::interprete(&sources(echec, "")).etat, version::Etat::Degrade);
+}
+
+#[test]
+fn version_date_d_installation_de_la_sequence_demarree() {
+    let hist = "2026-12-01T10:00:00Z candidat_pret sequence=1796100000 version=a\n\
+                2026-12-02T13:31:02Z candidat_pret sequence=1796217976 version=b\n\
+                2026-12-02T13:40:00Z rollback raison=x slot=A\n";
+    let r = version::interprete(&sources("", hist));
+    assert_eq!(r.installee.as_deref(), Some("2026-12-02 13:31"));
+    assert_eq!(r.ligne_date(), "install\u{e9}e 2026-12-02 13:31");
+    assert_eq!(version::secondes_iso("pas une date"), None);
+    assert_eq!(version::secondes_iso("1970-01-01T00:00:00Z"), Some(0));
+    assert_eq!(version::date_courte(1_796_217_976), "2026-12-02 13:26");
+}
+
+#[test]
+fn version_chaque_etat_a_un_glyphe_et_un_mot_distincts() {
+    use version::Etat::*;
+    let tous = [AJour, Disponible, EnCours, Degrade, Inconnu];
+    for (i, a) in tous.iter().enumerate() {
+        for b in &tous[i + 1..] {
+            assert_ne!(a.glyphe(), b.glyphe());
+            assert_ne!(a.libelle(), b.libelle());
+            assert_ne!(a.couleur(), b.couleur());
+        }
+    }
 }
