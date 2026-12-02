@@ -145,8 +145,64 @@ const CANDIDATS: [Volume; 3] = [Volume(2), Volume(3), Volume::AMORCE];
 
 fn guid_type(t: disque::TypeGuid) -> Guid { Guid::depuis(t.d1, t.d2, t.d3, t.d4) }
 
+/// BOUCHAUD_META_EMPLACEMENT_MEMORISE_V1 -- ou est META, une fois trouvee.
+///
+/// `/proc/bouchaud/ota` est relu toutes les cinq secondes par l'agent OTA, et
+/// chaque lecture appelait deux fois `trouve_meta`, qui relisait la table GPT
+/// complete de CHAQUE volume candidat -- le NVMe interne compris. Releve
+/// Trigkey 2026-12-02 (3,8 h) : ~14 lectures/s sur chaque disque, en
+/// permanence, chacune sous le verrou du pilote USB que la scrutation du
+/// clavier attend aussi.
+///
+/// La disposition ne change pas pendant un demarrage. On garde le volume, le
+/// debut de META et les 92 octets de l'en-tete GPT (GUID du disque, LBA et
+/// CRC des entrees, CRC de l'en-tete) ; la revalidation relit le SEUL bloc 1
+/// de ce volume. Un en-tete different, illisible ou un volume absent fait
+/// oublier l'emplacement et repartir de la recherche complete.
+#[derive(Clone, Copy)]
+struct EmplacementMeta { volume: Volume, premier: u64, entete: [u8; 92] }
+
+static EMPLACEMENT_META: SpinLock<Option<EmplacementMeta>> = SpinLock::new(None);
+
+fn entete_gpt(support: &mut SupportVolume) -> Option<[u8; 92]> {
+    let mut bloc1 = vec![0u8; support.taille_bloc];
+    if !support.lit(1, &mut bloc1) { return None; }
+    let mut e = [0u8; 92];
+    e.copy_from_slice(&bloc1[..92]);
+    Some(e)
+}
+
 fn trouve_meta(p: &Passage) -> Result<Meta, &'static str> {
     if p.meta_unique == [0u8; 16] { return Err("meta_sans_identite"); }
+    // Copie hors verrou : aucune entree-sortie sous `EMPLACEMENT_META`.
+    let memorise = *EMPLACEMENT_META.lock();
+    if let Some(e) = memorise {
+        if bloc::present(e.volume) {
+            let d = bloc::descripteur(e.volume);
+            let mut support = SupportVolume { volume: e.volume, taille_bloc: d.taille_bloc, blocs: d.blocs, erreur_es: false };
+            if d.vidange_reelle && d.taille_bloc >= uc::OCTETS {
+                match entete_gpt(&mut support) {
+                    Some(entete) if entete == e.entete => {
+                        return Ok(Meta { support: SupportVolume { erreur_es: false, ..support }, premier: e.premier });
+                    }
+                    // Lecture en echec : transitoire, ne PAS oublier
+                    // l'emplacement sur un seul hoquet du support.
+                    None => return Err("meta_illisible_es"),
+                    Some(_) => {}
+                }
+            }
+        }
+        *EMPLACEMENT_META.lock() = None;
+    }
+    let trouve = trouve_meta_complet(p)?;
+    let mut support = SupportVolume { erreur_es: false, ..trouve.support };
+    if let Some(entete) = entete_gpt(&mut support) {
+        *EMPLACEMENT_META.lock() = Some(EmplacementMeta { volume: trouve.support.volume, premier: trouve.premier, entete });
+    }
+    Ok(trouve)
+}
+
+fn trouve_meta_complet(p: &Passage) -> Result<Meta, &'static str> {
     let type_meta = guid_type(disque::TYPE_META);
     // BOUCHAUD_META_ILLISIBLE_DISTINCT_V1 : un GPT que le support n'a pas pu
     // LIRE n'est pas un GPT sans META. Releve Trigkey 2026-12-02 : deux
