@@ -815,6 +815,7 @@ fn sources<'a>(etat: &'a str, hist: &'a str) -> version::Sources<'a> {
     version::Sources {
         version: VERSION_IMAGE, ota_etat: etat, ota_historique: hist,
         slot: Some('B'), raison: "candidat_essai_consomme", sante: true, maintenant_s: MAINTENANT,
+        commit_noyau: "",
     }
 }
 
@@ -890,4 +891,13 @@ fn version_chaque_etat_a_un_glyphe_et_un_mot_distincts() {
             assert_ne!(a.couleur(), b.couleur());
         }
     }
+}
+
+#[test]
+fn version_sans_a_b_est_grise_et_nomme_le_noyau() {
+    let s = version::Sources { version: "", ota_etat: "", ota_historique: "", slot: None,
+        raison: "", sante: false, maintenant_s: MAINTENANT, commit_noyau: "2136ac1a6d82" };
+    let r = version::interprete(&s);
+    assert_eq!(r.etat, version::Etat::Inconnu, "pas d'orange sans mecanisme A/B");
+    assert_eq!(r.ligne_courte(), "? BO \u{b7} 2136ac1a");
 }

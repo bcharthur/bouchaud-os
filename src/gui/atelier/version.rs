@@ -94,6 +94,9 @@ pub struct Sources<'a> {
     pub sante: bool,
     /// Heure courante (UTC), secondes depuis 1970 ; 0 si inconnue.
     pub maintenant_s: u64,
+    /// Commit de compilation du noyau demarre (repli si l'image ne porte pas
+    /// `/etc/bouchaud/version`) ; vide si inconnu.
+    pub commit_noyau: &'a str,
 }
 
 /// Ce que l'Atelier affiche.
@@ -185,7 +188,8 @@ fn date_de_sequence(sequence: u64) -> Option<String> {
 /// donne `None` / `Inconnu`, jamais une valeur inventee.
 pub fn interprete(s: &Sources<'_>) -> Releve {
     let version = champ(s.version, "version").unwrap_or("inconnue").to_string();
-    let commit = champ(s.version, "commit").unwrap_or("").to_string();
+    let commit = champ(s.version, "commit").filter(|c| !c.is_empty())
+        .unwrap_or(s.commit_noyau).to_string();
     let sequence = champ(s.version, "sequence").and_then(|v| v.parse().ok()).unwrap_or(0);
     let canal = champ(s.version, "canal").unwrap_or("inconnu").to_string();
 
@@ -235,6 +239,10 @@ pub fn interprete(s: &Sources<'_>) -> Releve {
         (Etat::EnCours, "t\u{e9}l\u{e9}chargement en cours".into())
     } else if installation_prete.is_some() {
         (Etat::EnCours, "install\u{e9}e, red\u{e9}marrage en attente".into())
+    } else if s.slot.is_none() {
+        // Ni passage A/B ni META (image de banc, demarrage BIOS) : il n'y a
+        // pas de sante a confirmer ni de mise a jour possible.
+        (Etat::Inconnu, "syst\u{e8}me sans mise \u{e0} jour A/B".into())
     } else if rollback {
         (Etat::Degrade, "retour sur la version saine (rollback)".into())
     } else if !s.sante {

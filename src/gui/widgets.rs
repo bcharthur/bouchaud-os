@@ -1536,6 +1536,7 @@ fn releve_version_frais() -> crate::gui::atelier::version::Releve {
         raison: &raison,
         sante: crate::kernel::update::sante_confirmee(),
         maintenant_s: v::secondes_iso(&iso).unwrap_or(0),
+        commit_noyau: crate::kernel::blackbox::BUILD_COMMIT,
     })
 }
 
