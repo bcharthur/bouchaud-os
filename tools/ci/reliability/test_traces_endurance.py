@@ -274,6 +274,13 @@ class CycleNonQualifiant(unittest.TestCase):
                 "fatal_findings": [{"kind": "kernel_panic"}] * fatals,
                 "required_markers_missing": list(absents)}
 
+    def test_orpheline_du_soak_sans_sonde(self):
+        cycle = {"ok": False, "timed_out": True, "qemu_exit_ok": True,
+                 "fatal_findings": [{"kind": "scheduler_orphan"}] * 2}
+        etat, raison = etat_cycle.etat_du_cycle(cycle, "", None)
+        self.assertEqual(etat, etat_cycle.ECHEC)
+        self.assertIn("scheduler_orphan", raison)
+
     def etat(self, texte: str, **k) -> str:
         return etat_cycle.etat_du_cycle(self.resultat(texte, **k), texte, "ENDURANCE_ORDONNANCEUR_OK")[0]
 

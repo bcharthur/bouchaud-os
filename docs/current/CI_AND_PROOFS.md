@@ -50,7 +50,7 @@ Les quatre checks requis sont `fast-gate`, `integration-gate`, `reliability-gate
 - **`fast-gate`** est publié sur la tête de la PR par le run `push` de CI Fast. Son workflow se déclenche sur toutes les branches, sans filtre (`tools/ci/declencheurs.py`).
 - **Les trois autres** sont publiés par les runs `pull_request`.
 
-> **Protection effective observée le 30/11/2026** : l'API GitHub `branches/main` indique `protected: true` et quatre contextes requis. Le fichier ruleset historique n'en définit que trois. Ne pas modifier la protection pour résoudre un délai de propagation des checks.
+> **Protection effective observée le 30/11/2026** : l'API GitHub `branches/main` indique `protected: true` et quatre contextes requis. Le fichier ruleset historique n'en définit que trois. Ne pas modifier la protection pour résoudre un délai de propagation des checks. Le [bilan de migration CI/CD Fabric](CI_CD_FABRIC.md) décrit les contrôles à préserver.
 
 Une **PR ouverte depuis un fork** ne reçoit pas `fast-gate`, puisque le push a lieu dans le fork. Elle reste donc bloquée : c'est un refus, pas un faux vert. Le dépôt n'a qu'un contributeur. Pour qu'une telle PR soit testée, sa branche est poussée dans ce dépôt, comme le fait déjà la production Ladybird, qui refuse les forks.
 
