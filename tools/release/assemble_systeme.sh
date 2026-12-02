@@ -120,6 +120,10 @@ if [ -n "$NATIF" ]; then
   # BOUCHAUD_CRANELIFT_STATIQUE_V1 : l'auxiliaire du JIT WebAssembly, au
   # chemin exact que LibWasm cherche et que le noyau autorise.
   if [ -f "$NATIF/cranelift-compiler" ]; then
+    # Provenance : installe seulement s'il est ANNONCE et verifie par le
+    # manifeste (empreinte controlee ci-dessus) ; present sans annonce = refus.
+    grep -q '^fichier=cranelift-compiler ' "$SORTIE/etc/bouchaud/ladybird-provenance" \
+      || { echo "SYSTEME_REFUSE cranelift_compiler_hors_manifeste" >&2; exit 2; }
     strip --strip-all -o "$SORTIE/usr/libexec/ladybird/cranelift-compiler" "$NATIF/cranelift-compiler"
     printf 'cranelift_compiler=present sha256=%s\n' \
       "$(sha256sum "$SORTIE/usr/libexec/ladybird/cranelift-compiler" | cut -c1-64)" >> "$SORTIE/etc/bouchaud/ladybird-provenance"
