@@ -2271,7 +2271,7 @@ pub fn journalise_bilan_console() {
         tache.cpu_ns.iter().fold(0u64, |total, coeur| total.saturating_add(coeur.charge()))
     });
     if let Some(ns) = cpu_fil {
-        crate::serial_println!("  fil console : cpu_tranches_terminees_ns={} com1_octets_refuses={}",
+        crate::serial_println!("BOUCHAUD_CONSOLE_FIL cpu_tranches_terminees_ns={} com1_octets_refuses={}",
             ns, COM1_OCTETS_REFUSES.load(Ordering::Relaxed));
     }
     // BOUCHAUD_VGA_TEXTE_MESURE_V1 : la copie texte d'un `write(2)` et de
