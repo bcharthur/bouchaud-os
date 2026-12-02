@@ -414,7 +414,7 @@ rustup target add --toolchain "$LADYBIRD_RUST_TOOLCHAIN" x86_64-unknown-linux-mu
     cargo +"$LADYBIRD_RUST_TOOLCHAIN" build --release --locked -p libwasm_cranelift \
       --bin cranelift-compiler --target x86_64-unknown-linux-musl )
 cp -f "$BUILD/cranelift-bouchaud/x86_64-unknown-linux-musl/release/cranelift-compiler" "$OUT/cranelift-compiler"
-if readelf -l "$OUT/cranelift-compiler" | grep -q INTERP; then
+if readelf -l "$OUT/cranelift-compiler" | grep INTERP >/dev/null; then
     echo "ERREUR: cranelift-compiler demande un interpreteur ELF dynamique" >&2
     exit 1
 fi
