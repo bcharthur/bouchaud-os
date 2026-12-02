@@ -1,4 +1,4 @@
-# ABI native Bouchaud — v1.7 (version du noyau et du SDK)
+# ABI native Bouchaud — v1.8 (version du noyau et du SDK)
 
 **Source de vérité du contrat :** `src/kernel/native/abi/{types,numbers,wire}.rs`.
 **Description C unique :** `userland/libs/bouchaud-sdk/include/bouchaud/abi.h` (+ wrappers `sdk.h`).
@@ -21,8 +21,9 @@ Un programme natif n'inclut que `bouchaud/sdk.h`, définit `int bo_main(const st
 | 1.5 | `DISPLAY_ENTREES` (0x83), `FENETRE_ENTREE` (0x94) |
 | 1.6 | `SHM_FILL_RECT` (0x44) |
 | 1.7 | `SHM_MAP` / `SHM_UNMAP` (projection de mémoire partagée). |
+| 1.8 | `WAITSET_ADD` : argument 3 = masque d'intérêt ; 0 = tout sauf `WRITABLE` (un canal ouvert est presque toujours inscriptible, et le surveiller par défaut empêchait `WAITSET_WAIT` de dormir). |
 
-La version 1.7 est attestée par `ABI_MAJOR` et `ABI_MINOR` dans `types.rs` sur le main de référence. Les numéros et droits des additions sont décrits ci-dessous ; les structures binaires exactes et le SDK priment. Inventaire statique, pas nouvelle qualification de tous les appels.
+La version 1.8 est attestée par `ABI_MAJOR` et `ABI_MINOR` dans `types.rs` sur le main de référence. Les numéros et droits des additions sont décrits ci-dessous ; les structures binaires exactes et le SDK priment. Inventaire statique, pas nouvelle qualification de tous les appels.
 
 ## 2. Appels
 

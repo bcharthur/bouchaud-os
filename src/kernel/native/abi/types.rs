@@ -5,7 +5,13 @@ pub const ABI_MAJOR: u16 = 1;
 /// TIME_NOW, objet Process, signal TERMINATED, erreur TimedOut. Purement
 /// additif : un programme 1.0 ne voit aucune difference.
 /// 1.7 (BOUCHAUD_SHM_PROJECTION_V1) : SHM_MAP / SHM_UNMAP, additif.
-pub const ABI_MINOR: u16 = 7;
+/// 1.8 (BOUCHAUD_WAITSET_INTERET_V1) : WAITSET_ADD prend un masque d'interet
+/// (arg 3). 0 = interet par defaut : tout SAUF `WRITABLE`. Un canal ouvert
+/// est presque toujours inscriptible : le surveiller sans le demander rendait
+/// tout waitset contenant un canal perpetuellement pret, et WAITSET_WAIT ne
+/// dormait plus jamais (services natifs a 100 % d'un coeur, Trigkey et QEMU).
+/// Tous les appelants connus passaient 0 et aucun n'attendait `WRITABLE`.
+pub const ABI_MINOR: u16 = 8;
 pub const ABI_VERSION_PACKED: u64 = ((ABI_MAJOR as u64) << 16) | ABI_MINOR as u64;
 
 /// Native syscall namespace. Linux x86-64 syscalls currently used by the
@@ -193,6 +199,12 @@ impl Signals {
     pub const SIGNALED: Self = Self(1 << 2);
     pub const PEER_CLOSED: Self = Self(1 << 3);
     pub const TERMINATED: Self = Self(1 << 4);
+    /// Tous les signaux definis.
+    pub const TOUS: Self = Self(0x1F);
+    /// BOUCHAUD_WAITSET_INTERET_V1 : ce qu'une surveillance attend quand
+    /// l'appelant ne precise rien -- « il y a quelque chose a traiter ».
+    /// `WRITABLE` n'en fait pas partie : c'est un etat, pas un evenement.
+    pub const INTERET_DEFAUT: Self = Self(0x1F & !(1 << 1));
 
     #[inline]
     pub const fn is_empty(self) -> bool { self.0 == 0 }
@@ -204,4 +216,8 @@ impl BitOr for Signals {
 }
 impl BitOrAssign for Signals {
     fn bitor_assign(&mut self, rhs: Self) { self.0 |= rhs.0; }
+}
+impl BitAnd for Signals {
+    type Output = Self;
+    fn bitand(self, rhs: Self) -> Self::Output { Self(self.0 & rhs.0) }
 }
