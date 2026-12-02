@@ -209,6 +209,79 @@ const BUDGET_SCRUTATION_NS: u64 = 4_000_000;
 /// une cle qui ne repond pas -- et la reponse est la reprise, pas l'attente.
 const BUDGET_RUNTIME_BOT_NS: u64 = 60_000_000;
 
+/// BOUCHAUD_USB_BOT_BUDGET_ECRITURE_V1 -- le budget d'une commande, selon CE
+/// qu'elle demande au support.
+///
+/// Les soixante millisecondes ci-dessus sont justes pour une LECTURE. Une
+/// ECRITURE sur une vraie cle flash attend que le controleur de la cle ait
+/// programme ses pages, et une ecriture soutenue (installation OTA : 112 Mio)
+/// y declenche des pauses internes (effacement, ramasse-miettes) bien
+/// au-dela. Releve physique Trigkey du 2026-12-01 : apres l'installation, le
+/// transport etait HorsService (plus de 1 500 `bot-hors-service`, GPT
+/// illisible), l'installation refusee ; sous QEMU, ou l'ecriture est
+/// instantanee, rien. Une echeance sur une ecriture n'est donc pas « une cle
+/// qui ne repond pas » : c'est une cle qui travaille, et la reprise que
+/// l'echeance declenche, envoyee pendant ce travail, echoue a son tour.
+///
+/// Le verrou du pilote reste tenu pendant l'attente : une ecriture ou une
+/// vidange lente fait attendre la scrutation HID, ce qui vaut mieux qu'un
+/// support perdu jusqu'au redemarrage. Les lectures gardent le budget court.
+const BUDGET_ECRITURE_BOT_NS: u64 = 3_000_000_000;
+/// `SYNCHRONIZE CACHE` vide TOUT le cache de la cle : plusieurs secondes sont
+/// normales sur une cle chargee.
+const BUDGET_VIDANGE_BOT_NS: u64 = 20_000_000_000;
+/// BOUCHAUD_USB_BOT_BUDGET_LECTURE_V1 -- toute AUTRE commande (lecture, TEST
+/// UNIT READY, READ CAPACITY...).
+///
+/// Les soixante millisecondes ne valent pas non plus pour une lecture : une
+/// cle flash au repos se reveille avant de repondre. Releve physique Trigkey
+/// du 2026-12-02 (SanDisk 0781:5591, image 6df751f7) : les budgets passent en
+/// runtime a 10:44:40 ; la premiere lecture, 3 s plus tard (commit de sante,
+/// GPT LBA 1), expire ; la reprise part pendant que la cle travaille, le CBW
+/// rejoue rencontre une erreur de transaction (cc=4), la lecture echoue deux
+/// fois, le GPT est declare illisible et la sante n'est jamais confirmee.
+/// Ensuite, sous un trafic continu, plus aucune erreur en plusieurs minutes.
+/// Une seconde reste bornee (trois reprises au plus avant HorsService) ;
+/// `bot_latences` rend la latence reelle observee pour la reviser.
+const BUDGET_LECTURE_BOT_NS: u64 = 1_000_000_000;
+
+/// Budget d'une commande BOT d'apres son opcode SCSI.
+fn budget_bot_commande(cdb: &[u8]) -> u64 {
+    let base = budget_bot();
+    match cdb.first().copied() {
+        // WRITE(10), WRITE(12), WRITE(16), WRITE SAME(10/16)
+        Some(0x2A | 0xAA | 0x8A | 0x41 | 0x93) => base.max(BUDGET_ECRITURE_BOT_NS),
+        // SYNCHRONIZE CACHE(10), SYNCHRONIZE CACHE(16)
+        Some(0x35 | 0x91) => base.max(BUDGET_VIDANGE_BOT_NS),
+        _ => base.max(BUDGET_LECTURE_BOT_NS),
+    }
+}
+
+/// Latence des commandes BOT abouties au premier essai (mesure, pas politique).
+static BOT_DUREE_MAX_NS: AtomicU64 = AtomicU64::new(0);
+static BOT_OPCODE_PLUS_LENT: AtomicU64 = AtomicU64::new(0);
+/// Commandes abouties au-dela de l'ancien budget de 60 ms : chacune etait,
+/// avant BOUCHAUD_USB_BOT_BUDGET_LECTURE_V1, une echeance et une reprise.
+static BOT_LENTES: AtomicU64 = AtomicU64::new(0);
+
+fn note_duree_bot(opcode: u8, duree_ns: u64) {
+    if duree_ns > BUDGET_RUNTIME_BOT_NS {
+        BOT_LENTES.fetch_add(1, Ordering::Relaxed);
+    }
+    if BOT_DUREE_MAX_NS.fetch_max(duree_ns, Ordering::Relaxed) < duree_ns {
+        BOT_OPCODE_PLUS_LENT.store(opcode as u64, Ordering::Relaxed);
+    }
+}
+
+/// (duree max ns, opcode de cette commande, commandes > 60 ms).
+pub fn bot_latences() -> (u64, u8, u64) {
+    (
+        BOT_DUREE_MAX_NS.load(Ordering::Relaxed),
+        BOT_OPCODE_PLUS_LENT.load(Ordering::Relaxed) as u8,
+        BOT_LENTES.load(Ordering::Relaxed),
+    )
+}
+
 /// Le bring-up est-il termine ?
 ///
 /// Pose une fois, quand l'interface prend la main. Avant : la patience de
@@ -4998,6 +5071,7 @@ fn bulk_transfert(
     entree: bool,
     phys: u64,
     octets: usize,
+    budget_ns: u64,
 ) -> Result<usize, &'static str> {
     if octets == 0 || octets > TAMPON_STOCKAGE {
         return Err("bulk-longueur");
@@ -5034,7 +5108,7 @@ fn bulk_transfert(
         EVT_TRANSFER,
         Some(slot),
         Some(dci),
-        budget_bot(),
+        budget_ns,
         Some(trb_phys),
     )
     .ok_or("bulk-echeance")?;
@@ -5239,9 +5313,14 @@ fn bot_commande(
             return Err("bot-hors-service");
         }
     }
+    let debut_ns = crate::kernel::timer::monotonic_ns();
     let resultat = bot_commande_une_fois(controller, device, index, cdb, vers_hote, octets);
     let Err(erreur) = resultat else {
         TRANSPORT_BOT.sort_de_phase();
+        note_duree_bot(
+            cdb.first().copied().unwrap_or(0),
+            crate::kernel::timer::monotonic_ns().saturating_sub(debut_ns),
+        );
         return resultat;
     };
     // Un refus de la regle n'est pas un incident de transport : rien n'est
@@ -5383,7 +5462,9 @@ fn bot_commande_une_fois(
 
     // Phase de commande.
     TRANSPORT_BOT.entre_en_phase(Phase::Commande);
-    if let Err(erreur) = bulk_transfert(controller, index, false, enveloppe_phys, stockage::CBW_OCTETS) {
+    let budget = budget_bot_commande(cdb);
+    TRANSPORT_BOT.note_opcode(cdb.first().copied().unwrap_or(0));
+    if let Err(erreur) = bulk_transfert(controller, index, false, enveloppe_phys, stockage::CBW_OCTETS, budget) {
         if erreur == "bulk-echeance" {
             incident!(Incident::Echeance, "bot-cbw-echeance");
         }
@@ -5399,7 +5480,7 @@ fn bot_commande_une_fois(
         if injecte(INJECTE_ECHEANCE_DONNEES) {
             incident!(Incident::Echeance, "bot-injection-donnees");
         }
-        match bulk_transfert(controller, index, vers_hote, donnees_phys, octets as usize) {
+        match bulk_transfert(controller, index, vers_hote, donnees_phys, octets as usize, budget) {
             Ok(n) => transferes = n,
             Err("bulk-stall") => {
                 // Le peripherique refuse les donnees et attend qu'on vienne
@@ -5424,13 +5505,13 @@ fn bot_commande_une_fois(
     if injecte(INJECTE_ECHEANCE_STATUT) {
         incident!(Incident::Echeance, "bot-injection-statut");
     }
-    let lu = match bulk_transfert(controller, index, true, csw_phys, stockage::CSW_OCTETS) {
+    let lu = match bulk_transfert(controller, index, true, csw_phys, stockage::CSW_OCTETS, budget) {
         Ok(n) => n,
         Err("bulk-stall") => {
             if !recupere_point_bulk(controller, device, index, true) {
                 incident!(Incident::PointArrete, "bot-csw-non-recupere");
             }
-            match bulk_transfert(controller, index, true, csw_phys, stockage::CSW_OCTETS) {
+            match bulk_transfert(controller, index, true, csw_phys, stockage::CSW_OCTETS, budget) {
                 Ok(n) => n,
                 Err("bulk-echeance") => incident!(Incident::Echeance, "bot-csw-echeance"),
                 Err(_) => incident!(Incident::StatutInvalide, "bot-csw-illisible"),
@@ -5587,7 +5668,10 @@ fn demarre_stockage(
     let (apres, decision) = liaison_courante().support_pret(numero, sonde.is_ok());
     publie_liaison(apres);
     match decision {
-        liaison::Decision::Lie => publie_le_volume_usb(numero, taille_bloc, blocs),
+        liaison::Decision::Lie => {
+            publie_le_volume_usb(numero, taille_bloc, blocs);
+            decouvre_bb_volume(controller, device, index, numero);
+        }
         liaison::Decision::DejaLie(lie) => crate::serial_println!(
             "BOUCHAUD_USB_STOCKAGE_NON_PUBLIE numero={} raison=volume-deja-lie lie={}",
             numero, lie,

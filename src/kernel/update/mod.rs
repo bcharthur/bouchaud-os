@@ -35,6 +35,24 @@ pub fn en_recovery() -> bool { passage().map(|p| p.raison.est_recovery()).unwrap
 static PASSAGE: SpinLock<Option<Passage>> = SpinLock::new(None);
 static COMMITTE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static BRUT_INVALIDE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// BOUCHAUD_LAB_PHYSIQUE_V1: this boot's health was confirmed (committed now,
+/// or the slot was already the good active one). Read by BRDP `update status`
+/// so the lab host never infers health from silence.
+static SANTE_CONFIRMEE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Has `commit_sante` succeeded during this boot?
+pub fn sante_confirmee() -> bool { SANTE_CONFIRMEE.load(core::sync::atomic::Ordering::Acquire) }
+
+/// "A" or "B" (for observability lines and BRDP).
+pub const fn nom_slot(s: Slot) -> &'static str { slot_texte(s) }
+
+/// BOUCHAUD_PASSAGE_TYPE_STANDARD_V1: several valid handoffs were found. None
+/// is taken (as if invalid): the boot never commits health on a guess.
+pub fn note_passage_ambigu(n: usize) {
+    BRUT_INVALIDE.store(true, core::sync::atomic::Ordering::Relaxed);
+    PASSAGES_AMBIGUS.store(n, core::sync::atomic::Ordering::Relaxed);
+}
+static PASSAGES_AMBIGUS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
 /// Called once by the boot normaliser with the 64 bytes of the handoff page.
 pub fn note_passage_brut(brut: &[u8]) {
@@ -75,7 +93,8 @@ pub fn journalise_boot() {
     let Some(p) = passage() else {
         crate::serial_println!(
             "BOUCHAUD_BOOT_RECORD boot_id=none system_slot=none boot_reason={}",
-            if BRUT_INVALIDE.load(core::sync::atomic::Ordering::Relaxed) { "passage_invalide" } else { "sans_chargeur_ab" }
+            if PASSAGES_AMBIGUS.load(core::sync::atomic::Ordering::Relaxed) > 1 { "passage_ambigu" }
+            else if BRUT_INVALIDE.load(core::sync::atomic::Ordering::Relaxed) { "passage_invalide" } else { "sans_chargeur_ab" }
         );
         return;
     };
@@ -100,14 +119,16 @@ pub fn journalise_boot() {
 // ---------------------------------------------------------------------------
 
 /// A registered block volume seen as a GPT support (whole disk).
-struct SupportVolume { volume: Volume, taille_bloc: usize, blocs: u64 }
+struct SupportVolume { volume: Volume, taille_bloc: usize, blocs: u64, erreur_es: bool }
 
 impl Support for SupportVolume {
     fn taille_bloc(&self) -> usize { self.taille_bloc }
     fn blocs(&self) -> u64 { self.blocs }
     fn lit(&mut self, lba: u64, sortie: &mut [u8]) -> bool {
         let n = sortie.len() / self.taille_bloc;
-        n != 0 && bloc::lit(self.volume, lba, n, sortie).blocs() == n
+        let ok = n != 0 && bloc::lit(self.volume, lba, n, sortie).blocs() == n;
+        self.erreur_es |= n != 0 && !ok;
+        ok
     }
     fn ecrit(&mut self, lba: u64, donnees: &[u8]) -> bool {
         let n = donnees.len() / self.taille_bloc;
@@ -127,18 +148,27 @@ fn guid_type(t: disque::TypeGuid) -> Guid { Guid::depuis(t.d1, t.d2, t.d3, t.d4)
 fn trouve_meta(p: &Passage) -> Result<Meta, &'static str> {
     if p.meta_unique == [0u8; 16] { return Err("meta_sans_identite"); }
     let type_meta = guid_type(disque::TYPE_META);
+    // BOUCHAUD_META_ILLISIBLE_DISTINCT_V1 : un GPT que le support n'a pas pu
+    // LIRE n'est pas un GPT sans META. Releve Trigkey 2026-12-02 : deux
+    // lectures USB transitoires, et le commit de sante recevait NOT_FOUND
+    // (« pas de disposition A/B »), definitif, au lieu d'une erreur d'E/S.
+    let mut illisible = false;
     for volume in CANDIDATS {
         if !bloc::present(volume) { continue; }
         let d = bloc::descripteur(volume);
         if d.blocs == 0 || d.taille_bloc < uc::OCTETS { continue; }
-        let mut support = SupportVolume { volume, taille_bloc: d.taille_bloc, blocs: d.blocs };
-        let Ok((parts, _degradee)) = gpt::lit_table(&mut support) else { continue };
+        let mut support = SupportVolume { volume, taille_bloc: d.taille_bloc, blocs: d.blocs, erreur_es: false };
+        let Ok((parts, _degradee)) = gpt::lit_table(&mut support) else {
+            illisible |= support.erreur_es;
+            continue
+        };
         if let Some(m) = parts.iter().find(|x| x.type_guid == type_meta && x.unique.octets() == p.meta_unique) {
             if m.blocs() < 2 { return Err("meta_trop_petite"); }
             if !d.vidange_reelle { return Err("volume_sans_vidange_reelle"); }
             return Ok(Meta { support, premier: m.premier });
         }
     }
+    if illisible { return Err("meta_illisible_es"); }
     Err("meta_introuvable")
 }
 
@@ -398,6 +428,7 @@ pub fn commit_sante() -> Result<Commit, &'static str> {
     // release of the slot that runs (idempotent; repairs a lost write).
     if r.is_ok() {
         avance_plancher(&mut m, p.slot);
+        SANTE_CONFIRMEE.store(true, core::sync::atomic::Ordering::Release);
     }
     match r {
         Ok(c) => crate::serial_println!(
@@ -563,10 +594,43 @@ const fn decode_cles_production<const N: usize>(source: &[(&'static str, &'stati
     t
 }
 
-/// The trusted keys: the production keys, and -- in a bench build only -- the
-/// bench key. A bench build never ships (verifie-cle-dev.py).
+// LAB (BOUCHAUD_LAB_PHYSIQUE_V1): the physical lab's OWN key, distinct from
+// production and from the throwaway bench key. Same two-intent rule: the
+// cargo feature `cle-lab` AND BOUCHAUD_CLE_LAB (64 hex, the PUBLIC half; the
+// private half lives in ~/.config/bouchaud-lab on the lab host, never here).
+// The variable alone fails the build. A lab image trusts ONLY this key, is
+// never shipped (tools/verifie-cle-dev.py) and reports `laboratoire=1`.
+#[cfg(feature = "cle-lab")]
+const CLE_LAB: Option<[u8; 32]> = match option_env!("BOUCHAUD_CLE_LAB") {
+    Some(h) => match uc::manifeste::cle_hex(h) {
+        Some(k) => Some(k),
+        None => panic!("BOUCHAUD_CLE_LAB: 64 lowercase hex chars expected"),
+    },
+    None => panic!("feature cle-lab without BOUCHAUD_CLE_LAB"),
+};
+#[cfg(not(feature = "cle-lab"))]
+const CLE_LAB: Option<[u8; 32]> = {
+    if option_env!("BOUCHAUD_CLE_LAB").is_some() {
+        panic!("BOUCHAUD_CLE_LAB is set but feature cle-lab is not: refusing to build \
+                (a lab key must never enter an image by accident)");
+    }
+    None
+};
+#[cfg(all(feature = "cle-lab", feature = "banc-cle-dev"))]
+compile_error!("cle-lab and banc-cle-dev are exclusive: one image, one non-production key");
+/// The lab key is not a production key: `developpement` stays true so every
+/// release tool that refuses non-production signatures refuses it too.
+static CLES_LAB: [uc::manifeste::CleDeConfiance; 1] = [uc::manifeste::CleDeConfiance {
+    nom: "lab",
+    publique: match CLE_LAB { Some(k) => k, None => [0; 32] },
+    developpement: true,
+}];
+
+/// The trusted keys: the production keys, or -- in a bench or lab build
+/// only -- that build's single non-production key. Neither ships
+/// (verifie-cle-dev.py).
 pub fn cles_de_confiance() -> &'static [uc::manifeste::CleDeConfiance] {
-    if CLE_DEV.is_some() { &CLES_DEV } else { &CLES_PRODUCTION }
+    if CLE_DEV.is_some() { &CLES_DEV } else if CLE_LAB.is_some() { &CLES_LAB } else { &CLES_PRODUCTION }
 }
 
 /// Printed once at boot: which release keys this system trusts.
@@ -574,8 +638,8 @@ pub fn journalise_cles() {
     let cles = cles_de_confiance();
     let dev = cles.iter().filter(|c| c.developpement).count();
     crate::serial_println!(
-        "BOUCHAUD_UPDATE_CLES confiance={} production={} developpement={}{}",
-        cles.len(), cles.len() - dev, dev,
+        "BOUCHAUD_UPDATE_CLES confiance={} production={} developpement={} laboratoire={}{}",
+        cles.len(), cles.len() - dev, dev - CLE_LAB.is_some() as usize, CLE_LAB.is_some() as u8,
         if cles.is_empty() { " installation=refusee(aucune_cle_de_confiance)" } else { "" }
     );
 }

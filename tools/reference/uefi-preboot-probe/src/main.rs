@@ -13,6 +13,7 @@ use uefi::fs::FileSystem;
 use uefi::proto::console::gop::{BltOp, BltPixel, GraphicsOutput};
 use uefi::proto::console::pointer::Pointer;
 use uefi::proto::console::text::Input;
+use uefi::proto::device_path::build::{self, DevicePathBuilder};
 use uefi::proto::device_path::LoadedImageDevicePath;
 use uefi::proto::unsafe_protocol;
 use uefi::{boot, cstr16, entry, Handle, Status};
@@ -65,6 +66,26 @@ fn edid_native(edid: &[u8]) -> Option<(usize, usize)> {
 
 /// La teinte de `ecran_faute::FOND_DEMARRAGE`, a l'identique.
 const FOND: BltPixel = BltPixel::new(0x0D, 0x11, 0x17);
+
+// BOUCHAUD_DIAG_JALONS_V1 : le dernier carre allume nomme la derniere etape
+// franchie, sans texte ni port serie (le Trigkey n'en a pas). Rangee du
+// haut, orange ; le noyau tient la rangee suivante, en vert.
+#[cfg(feature = "diag-jalons")]
+fn carre(gop: &mut GraphicsOutput, n: usize, couleur: BltPixel) {
+    let _ = gop.blt(BltOp::VideoFill { color: couleur, dest: (16 + n * 48, 16), dims: (36, 36) });
+}
+#[cfg(not(feature = "diag-jalons"))]
+fn carre(_gop: &mut GraphicsOutput, _n: usize, _couleur: BltPixel) {}
+/// Quand le prechargeur ne tient plus le GOP : il le rouvre le temps du carre.
+fn jalon(n: usize, couleur: BltPixel) {
+    if !cfg!(feature = "diag-jalons") { return; }
+    let Ok(h) = boot::get_handle_for_protocol::<GraphicsOutput>() else { return };
+    let Ok(mut gop) = boot::open_protocol_exclusive::<GraphicsOutput>(h) else { return };
+    carre(&mut gop, n, couleur);
+}
+const ORANGE: BltPixel = BltPixel::new(0xF5, 0x9E, 0x0B);
+
+const ROUGE: BltPixel = BltPixel::new(0xEF, 0x44, 0x44);
 
 fn run() -> uefi::Result {
     uefi::helpers::init()?;
@@ -122,7 +143,10 @@ fn run() -> uefi::Result {
     // BOUCHAUD_LOADER_AB_V1 : decider AVANT d'ecrire le rapport, pour qu'il
     // porte la decision. Sans partition META sur ce disque : Legacy, le
     // chemin d'avant, inchange.
-    let decision = ab::decide(&mut report);
+    carre(&mut gop, 0, ORANGE); // 1 : prechargeur en marche, mode video choisi
+    let mode = ab::lit_mode();
+    let decision = ab::decide(&mut report, mode);
+    carre(&mut gop, 1, ORANGE); // 2 : decision A/B prise
     match &decision {
         ab::Decision::Legacy => { let _ = writeln!(report, "ab.mode=legacy"); }
         ab::Decision::Boot { slot, raison, recovery: false, .. } => {
@@ -142,6 +166,7 @@ fn run() -> uefi::Result {
     let fs_proto = boot::get_image_file_system(boot::image_handle())?;
     let mut fs = FileSystem::new(fs_proto);
     let _ = fs.write(cstr16!("\\BOUCHAUD-PREBOOT.TXT"), report.as_bytes());
+    carre(&mut gop, 2, ORANGE); // 3 : rapport ecrit sur l'ESP
 
     match decision {
         ab::Decision::Legacy => {}
@@ -157,25 +182,46 @@ fn run() -> uefi::Result {
             drop(gop);
             // BOUCHAUD_BOOT_HANDOFF_V1: which slot, from which record.
             let depose = ab::depose_passage(&passage);
+            jalon(3, if depose { ORANGE } else { ROUGE }); // 4 : passage depose
             uefi::println!("BOUCHAUD_AB_PASSAGE depose={} boot_id={:#x} sequence={}",
                            depose, passage.boot_id, passage.sequence_meta);
             // The second stage is loaded FROM THE SLOT'S PARTITION: its
             // LoadedImage device is that partition, so bootloader 0.11 reads
             // kernel-x86_64, boot.json and ramdisk from the same slot.
-            let slot_fs = boot::open_protocol_exclusive::<uefi::proto::media::fs::SimpleFileSystem>(partition)?;
+            let slot_fs = ab::ouvre::<uefi::proto::media::fs::SimpleFileSystem>(partition)?;
             let mut slot_fs = FileSystem::new(slot_fs);
             let loader = match slot_fs.read(cstr16!("\\EFI\\BOOT\\BOUCHAUD-LOADER.EFI")) {
                 Ok(bytes) => bytes,
                 Err(_) => return Err(Status::NOT_FOUND.into()),
             };
             drop(slot_fs);
-            let slot_path = boot::open_protocol_exclusive::<uefi::proto::device_path::DevicePath>(partition)?;
+            jalon(4, ORANGE); // 5 : second etage lu dans le slot
+            // Le chemin COMPLET (partition + fichier), comme le chemin
+            // historique qui demarrait sur le Trigkey : le second etage a une
+            // identite de fichier, pas seulement de partition.
+            let slot_path = ab::ouvre::<uefi::proto::device_path::DevicePath>(partition)?;
+            let mut stockage = Vec::new();
+            let mut b = DevicePathBuilder::with_vec(&mut stockage);
+            for noeud in slot_path.node_iter() {
+                b = b.push(&noeud).map_err(|_| uefi::Error::from(Status::BAD_BUFFER_SIZE))?;
+            }
+            let chemin = b
+                .push(&build::media::FilePath { path_name: cstr16!("\\EFI\\BOOT\\BOUCHAUD-LOADER.EFI") })
+                .and_then(|b| b.finalize())
+                .map_err(|_| uefi::Error::from(Status::BAD_BUFFER_SIZE))?;
             let child = boot::load_image(
                 boot::image_handle(),
-                LoadImageSource::FromBuffer { buffer: &loader, file_path: Some(&*slot_path) },
+                LoadImageSource::FromBuffer { buffer: &loader, file_path: Some(chemin) },
             )?;
             drop(slot_path);
-            return boot::start_image(child);
+            jalon(5, ORANGE); // 6 : second etage charge (load_image)
+            let r = boot::start_image(child);
+            // Un second etage qui REND la main a echoue : le dire a l'ecran
+            // au lieu de retomber silencieusement dans le firmware.
+            #[cfg(feature = "diag-jalons")]
+            { let _ = &r; jalon(6, ROUGE); loop { boot::stall(core::time::Duration::from_secs(60)); } }
+            #[allow(unreachable_code)]
+            return r;
         }
     }
 

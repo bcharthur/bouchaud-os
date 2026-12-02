@@ -459,6 +459,18 @@ unsafe fn pose_pixel(x: u32, y: u32, couleur: u32) {
     }
 }
 
+/// BOUCHAUD_DIAG_JALONS_V1 : un carre vert par etape du noyau avant l'ecran
+/// de demarrage (deuxieme rangee). Sans framebuffer, sans effet. Le carre
+/// rouge (`jalon_diag_echec`) dit qu'une etape a ete atteinte MAIS a echoue.
+#[cfg(feature = "diag-jalons")]
+pub fn jalon_diag(n: u32) {
+    if FB_ADRESSE.load(Ordering::Acquire) == 0 { return; }
+    unsafe { remplit(16 + n * 48, 68, 36, 36, 0x0022_C55E); }
+}
+#[cfg(not(feature = "diag-jalons"))]
+#[inline(always)]
+pub fn jalon_diag(_n: u32) {}
+
 unsafe fn remplit(x0: u32, y0: u32, largeur: u32, hauteur: u32, couleur: u32) {
     for y in y0..y0.saturating_add(hauteur) {
         for x in x0..x0.saturating_add(largeur) {

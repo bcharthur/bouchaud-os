@@ -1362,6 +1362,20 @@ pub struct Bilan {
 /// valide, simplement non persistee -- et c'est exactement ce qu'on veut
 /// pouvoir dire.
 pub fn vidange(echeance_ns: u64) -> Bilan {
+    VIDANGE_EN_COURS.store(true, Ordering::Release);
+    let bilan = vidange_interne(echeance_ns);
+    VIDANGE_EN_COURS.store(false, Ordering::Release);
+    bilan
+}
+
+/// BOUCHAUD_AUDIT_BB_CONTRAT_V3 : un vidage vers le support est-il engage ?
+/// (L'auditeur ne juge la persistance que pendant un vidage.)
+pub fn vidange_en_cours() -> bool {
+    VIDANGE_EN_COURS.load(Ordering::Acquire)
+}
+static VIDANGE_EN_COURS: AtomicBool = AtomicBool::new(false);
+
+fn vidange_interne(echeance_ns: u64) -> Bilan {
     let mut bilan = Bilan::default();
     DERNIER_FLUSH_DEBUT_NS.store(now_ns(), Ordering::Relaxed);
     if !crate::drivers::xhci_active::blackbox_storage_ready() {

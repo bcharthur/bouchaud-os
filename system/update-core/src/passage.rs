@@ -6,10 +6,26 @@
 //! the active slot while the record still says "candidate pending" -- a kernel
 //! that guessed "candidate" would then commit an image that never ran.
 //!
-//! The loader writes this 64-byte record into one page of UEFI memory of the
-//! OS-loader type [`TYPE_MEMOIRE`] (0x8000_0000..0xFFFF_FFFF is reserved by the
-//! UEFI spec for OS loaders). The second-stage loader reports that range to
-//! the kernel as an unknown UEFI region; the kernel reads it once at boot.
+//! The loader writes this 64-byte record at the start of one page of UEFI
+//! memory of the STANDARD type [`TYPE_MEMOIRE`] (EfiACPIReclaimMemory). The
+//! second-stage loader preserves that type (never usable before the kernel)
+//! and reports it as an unknown UEFI region; the kernel scans those regions
+//! page by page, once, at boot, and accepts exactly ONE valid record
+//! ([`unique`]).
+//!
+//! BOUCHAUD_PASSAGE_TYPE_STANDARD_V1. The first version used an OS-loader
+//! memory type (0x8000_B0AB, a range the UEFI spec reserves for loaders).
+//! OVMF accepts it; the Trigkey's AMI firmware hangs INSIDE ExitBootServices
+//! as soon as one page of that type exists (physical, 2026-12-01: same image
+//! boots to the desktop when only the deposit is skipped, hangs with it,
+//! with or without META writes). A standard type goes through the very code
+//! paths the firmware uses for its own ACPI tables.
+//!
+//! Uniqueness: a page of a previous boot may survive a warm reset in RAM.
+//! The loader erases every valid record found in those regions BEFORE
+//! depositing its own; the kernel erases the one it read; and should two
+//! valid records still be seen, the kernel takes none (fail closed: no
+//! health commit on an ambiguous handoff).
 //!
 //! Layout (little endian):
 //!   0..8   magic "BOHO0001"
@@ -29,8 +45,35 @@ use crate::{Enregistrement, Etat, Slot};
 
 pub const OCTETS: usize = 64;
 const MAGIC: &[u8; 8] = b"BOHO0001";
-/// UEFI memory type of the handoff page (OS-loader range).
-pub const TYPE_MEMOIRE: u32 = 0x8000_B0AB;
+/// UEFI memory type of the handoff page: EfiACPIReclaimMemory (standard).
+pub const TYPE_MEMOIRE: u32 = 9;
+/// Page granularity of the scan (UEFI pages).
+pub const PAGE: u64 = 4096;
+
+/// What a scan of the candidate pages found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouve {
+    Aucun,
+    /// Exactly one valid record, and the address of its page.
+    Un(Passage, u64),
+    /// More than one valid record: ambiguous, nothing is taken.
+    Plusieurs(usize),
+}
+
+/// The only valid handoff among `pages` (address, first bytes of the page).
+pub fn unique<'a>(pages: impl Iterator<Item = (u64, &'a [u8])>) -> Trouve {
+    let mut t = Trouve::Aucun;
+    for (adresse, octets) in pages {
+        if let Some(p) = decode(octets) {
+            t = match t {
+                Trouve::Aucun => Trouve::Un(p, adresse),
+                Trouve::Un(..) => Trouve::Plusieurs(2),
+                Trouve::Plusieurs(n) => Trouve::Plusieurs(n + 1),
+            };
+        }
+    }
+    t
+}
 
 /// Why the loader booted this slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

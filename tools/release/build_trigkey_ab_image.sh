@@ -8,12 +8,59 @@
 # Pas de clé de version de production : updated ne peut pas accepter d'update
 # signée tant qu'une vraie politique de confiance n'a pas été configurée.
 # PHYSICAL=NOT_RUN, même après compilation réussie.
+#
+# BO_PROFIL=lab (BOUCHAUD_LAB_PHYSIQUE_V1) : image du LABORATOIRE physique
+# (tools/lab/bplab.py), jamais une release. Elle ajoute, sans rien retirer :
+#   cle-usb-test   disques internes (NVMe, ATA) en lecture seule ; seule la cle
+#                  USB dont le GUID GPT est BO_MEDIA_AUTORISE est inscriptible ;
+#   cle-lab        confiance en la seule cle LAB (BOUCHAUD_CLE_LAB, publique) ;
+#   BRDP           plan de controle authentifie (BOUCHAUD_DEBUG_TOKEN) ;
+#   ota.conf       canal lab, source BO_OTA_SOURCE (miroir HTTP du labo),
+#                  redemarrage consenti : un candidat signe LAB s'installe dans
+#                  le slot inactif et redemarre seul ; sante ou rollback A/B.
+# Les valeurs secretes viennent de l'environnement (bplab les lit dans
+# ~/.config/bouchaud-lab) et ne sont jamais ecrites dans OUT.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 OUT=${1:?usage: build_trigkey_ab_image.sh OUT_DIR}
 # BOUCHAUD_STATE_AB_V1 : partition des donnees utilisateur (Mio). Un disque
 # installe la garde a travers toutes les mises a jour (tools/ci/run_state_ab.sh).
 export BO_AB_STATE_MIO=${BO_AB_STATE_MIO:-256}
+PROFIL=${BO_PROFIL:-production}
+FEATURES=uefi-boot,reference-bringup,reference-desktop
+MEDIA=""
+case "$PROFIL" in
+  production)
+    for v in BOUCHAUD_CLE_LAB BOUCHAUD_DEBUG_TOKEN BO_MEDIA_AUTORISE; do
+      [ -z "${!v:-}" ] || { echo "TRIGKEY_AB_REFUSE $v pose hors profil lab" >&2; exit 2; }
+    done ;;
+  lab)
+    [[ "${BOUCHAUD_CLE_LAB:-}" =~ ^[0-9a-f]{64}$ ]] || { echo "TRIGKEY_AB_REFUSE lab_cle_publique_absente" >&2; exit 2; }
+    [ "${#BOUCHAUD_DEBUG_TOKEN}" -ge 32 ] 2>/dev/null || { echo "TRIGKEY_AB_REFUSE lab_jeton_brdp_absent_ou_court" >&2; exit 2; }
+    [[ "${BO_MEDIA_AUTORISE:-}" =~ ^[0-9a-f]{32}$ ]] || { echo "TRIGKEY_AB_REFUSE lab_guid_media_invalide" >&2; exit 2; }
+    # Une ou plusieurs sources (separees par des espaces) : l'agent essaie chaque `source=`.
+    [ -n "${BO_OTA_SOURCE:-}" ] || { echo "TRIGKEY_AB_REFUSE lab_source_ota_absente" >&2; exit 2; }
+    for s in $BO_OTA_SOURCE; do
+      [[ "$s" =~ ^http://[A-Za-z0-9.:-]+(/[A-Za-z0-9._/-]*)?$ ]] || { echo "TRIGKEY_AB_REFUSE lab_source_ota_invalide" >&2; exit 2; }
+    done
+    [ "${BO_SEQUENCE:-0}" -gt 0 ] || { echo "TRIGKEY_AB_REFUSE lab_sequence_absente" >&2; exit 2; }
+    FEATURES="$FEATURES,cle-usb-test,cle-lab"
+    MEDIA=$BO_MEDIA_AUTORISE
+    export BO_OTA_CANAL=lab BO_OTA_REDEMARRAGE=consenti
+    # BOUCHAUD_BLACKBOX_VOLUME_V1 : l'enregistreur de vol sur la cle A/B.
+    export BO_AB_BLACKBOX_MIO=${BO_AB_BLACKBOX_MIO:-32} ;;
+  *) echo "TRIGKEY_AB_REFUSE profil_inconnu $PROFIL" >&2; exit 2 ;;
+esac
+# BOUCHAUD_DIAG_JALONS_V1 : jalons visuels de l'amorcage (prechargeur, journal
+# du chargeur, noyau avant l'ecran de demarrage). Image LAB seulement.
+DIAG=${BO_DIAG_JALONS:-0}
+SHIM_FEATURES=()
+if [ "$DIAG" = 1 ]; then
+  [ "$PROFIL" = lab ] || { echo "TRIGKEY_AB_REFUSE diag_jalons_hors_profil_lab" >&2; exit 2; }
+  FEATURES="$FEATURES,diag-jalons"
+  SHIM_FEATURES=(--features diag-jalons)
+fi
+export BO_DIAG_JALONS=$DIAG
 [ -z "$(git status --porcelain --untracked-files=normal)" ] || {
   echo "TRIGKEY_AB_REFUSE arbre_sale : committer les changements d'abord" >&2; exit 2;
 }
@@ -31,11 +78,11 @@ trap 'rm -rf "$WORK"' EXIT
 # Les mêmes chemins que le banc A/B de production.
 cargo +"$TOOLCHAIN" build --release \
   --manifest-path tools/reference/uefi-preboot-probe/Cargo.toml \
-  --target x86_64-unknown-uefi
+  --target x86_64-unknown-uefi "${SHIM_FEATURES[@]}"
 SHIM="$PWD/tools/reference/uefi-preboot-probe/target/x86_64-unknown-uefi/release/bouchaud-uefi-preboot-probe.efi"
-BOUCHAUD_BUILD_COMMIT=$(git rev-parse --short=12 HEAD) \
+BOUCHAUD_BUILD_COMMIT=$(git rev-parse --short=12 HEAD) BOUCHAUD_MEDIA_AUTORISE="$MEDIA" \
   cargo +"$TOOLCHAIN" build --target targets/x86_64-bouchaud_os_uefi.json \
-  --no-default-features --features uefi-boot,reference-bringup,reference-desktop
+  --no-default-features --features "$FEATURES"
 cp target/x86_64-bouchaud_os_uefi/debug/bouchaud-os "$OUT/kernel.elf"
 strip --strip-debug -o "$OUT/kernel-slot.elf" "$OUT/kernel.elf"
 
@@ -75,6 +122,16 @@ fi
 # la charge utile d'une mise a jour (ce que `updated` ecrit dans le slot
 # inactif et que le manifeste signe nomme).
 "$BUILDER" --image-slot "$OUT/slot-a" "$OUT/system-slot.img"
-python3 tools/release/verify_trigkey_ab_image.py "$OUT" "$COMMIT"
+if [ "$PROFIL" = lab ]; then
+  # Le GUID grave dans le noyau, pose sur le disque, relu sur le disque : les
+  # trois doivent concorder, sinon la cle serait en lecture seule (ou pire,
+  # une autre cle serait inscriptible) et l'image ne sort pas.
+  python3 tools/release/pose_guid_disque_gpt.py "$OUT/disque-ab.img" "$MEDIA"
+  [ "$(python3 tools/release/pose_guid_disque_gpt.py "$OUT/disque-ab.img" --lit)" = "$MEDIA" ] \
+    || { echo "TRIGKEY_AB_REFUSE guid_relu_different" >&2; exit 1; }
+  python3 -c "import sys; sys.exit(0 if bytes.fromhex(sys.argv[2]) in open(sys.argv[1],'rb').read() else 1)" \
+    "$OUT/kernel.elf" "$MEDIA" || { echo "TRIGKEY_AB_REFUSE guid_absent_du_noyau" >&2; exit 1; }
+fi
+BO_PROFIL=$PROFIL python3 tools/release/verify_trigkey_ab_image.py "$OUT" "$COMMIT"
 (cd "$OUT" && sha256sum disque-ab.img > disque-ab.img.sha256)
-echo "TRIGKEY_AB_BUILD_ONLY_OK commit=${COMMIT:0:12} image=$OUT/disque-ab.img PHYSICAL=NOT_RUN"
+echo "TRIGKEY_AB_BUILD_ONLY_OK commit=${COMMIT:0:12} profil=$PROFIL image=$OUT/disque-ab.img PHYSICAL=NOT_RUN"

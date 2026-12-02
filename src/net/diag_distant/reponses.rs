@@ -170,6 +170,21 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
             true
         }
 
+        // BOUCHAUD_LAB_PHYSIQUE_V1
+        Commande::UpdateStatus => {
+            update_status(t);
+            true
+        }
+        Commande::UsbStatus => {
+            usb_status(t);
+            true
+        }
+        Commande::OtaVerifier => {
+            crate::kernel::update::ota::verifier_maintenant();
+            let _ = write!(t, ",\"accepted\":true,\"action\":\"ota-verifier\"");
+            true
+        }
+
         // BOUCHAUD_HOTFIX10_INTERNET_PROOF_CHAIN_V1
         Commande::InternetProofStart => {
             let started = crate::net::preuve_internet::lance();
@@ -331,6 +346,48 @@ fn status(t: &mut Reponse) {
     let _ = write!(t, ",\"service_guardian_version\":1,\"process_exits\":{sorties},\"process_abnormal_exits\":{anomalies},\"service_deaths\":{morts},\"service_restarts\":{relances},\"service_restart_failures\":{echecs},\"service_restart_denials\":{refuses}");
     // P18_CHILD_RECOVERY_V1: preuve de la version REELLEMENT demarree.
     let _ = t.write_str(",\"child_recovery_version\":1");
+}
+
+/// BOUCHAUD_LAB_PHYSIQUE_V1 : la verite du demarrage, pour le laboratoire.
+/// Le commit vient du binaire qui repond (tampon de construction), le slot et
+/// la raison du passage du chargeur, la sante du commit -- jamais d'une
+/// deduction. Aucune E/S disque : BRDP ne doit pas attendre META.
+fn update_status(t: &mut Reponse) {
+    use crate::kernel::update as u;
+    let _ = t.write_str(",\"build_commit\":");
+    json_chaine(t, crate::kernel::blackbox::BUILD_COMMIT);
+    match u::passage() {
+        Some(p) => {
+            let _ = write!(t, ",\"slot\":\"{}\",\"boot_reason\":\"{}\",\"attempts_left\":{},\"boot_id\":{},\"recovery\":{}",
+                u::nom_slot(p.slot), p.raison.texte(), p.essais_restants, p.boot_id, p.raison.est_recovery());
+        }
+        None => { let _ = t.write_str(",\"slot\":null,\"boot_reason\":\"sans_chargeur_ab\""); }
+    }
+    let cles = u::cles_de_confiance();
+    let _ = write!(t, ",\"health_confirmed\":{},\"trusted_keys\":{},\"lab_key\":{},\"install_refusals\":{}",
+        u::sante_confirmee(), cles.len(), cles.iter().any(|c| c.nom == "lab"), u::refus_installation());
+}
+
+/// BOUCHAUD_USB_BOT_BUDGET_ECRITURE_V1 : le transport de masse, sans E/S.
+fn usb_status(t: &mut Reponse) {
+    use crate::drivers::reprise_bot::Incident;
+    let r = crate::drivers::xhci_active::releve_bot();
+    let (trouves, prets, transferts, octets, stalls, recuperations, reprises_bot, echecs, desaccords, occupes) =
+        crate::drivers::xhci_active::stockage_stats();
+    let _ = write!(
+        t,
+        ",\"bot_etat\":\"{}\",\"echeances\":{},\"reprises\":{},\"reprises_reussies\":{},\"reprises_echouees\":{},\"refus\":{},\"dernier_incident\":\"{}\",\"dernier_incident_ns\":{},\"dernier_dci\":{},\"premier_incident\":\"{}\",\"premier_incident_ns\":{},\"premier_opcode\":{},\"stockages_trouves\":{},\"stockages_prets\":{},\"transferts\":{},\"octets\":{},\"stalls\":{},\"recuperations\":{},\"reinitialisations\":{},\"echecs\":{},\"desaccords\":{},\"occupes\":{}",
+        r.etat.nom(), r.echeances, r.reprises, r.reprises_reussies, r.reprises_echouees, r.refus,
+        Incident::nom_du_code(r.dernier_incident), r.dernier_incident_ns, r.dernier_dci,
+        Incident::nom_du_code(r.premier_incident), r.premier_incident_ns, r.premier_opcode,
+        trouves, prets, transferts, octets, stalls, recuperations, reprises_bot, echecs, desaccords, occupes,
+    );
+    let (duree_max, opcode_lent, lentes) = crate::drivers::xhci_active::bot_latences();
+    let _ = write!(
+        t,
+        ",\"duree_max_ns\":{duree_max},\"opcode_plus_lent\":{opcode_lent},\"commandes_lentes\":{lentes},\"reprises_utiles\":{}",
+        crate::drivers::xhci_active::bot_reprises_utiles(),
+    );
 }
 
 fn audit(t: &mut Reponse) {

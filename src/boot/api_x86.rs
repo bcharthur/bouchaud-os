@@ -94,11 +94,37 @@ fn ramdisk_info(api: &ApiBootInfo) -> Option<RamdiskInfo> {
     Some(RamdiskInfo { address, byte_len })
 }
 
+/// BOUCHAUD_BOOT_HANDOFF_V1 + BOUCHAUD_PASSAGE_TYPE_STANDARD_V1 : la page que
+/// le chargeur A/B a laissee, en memoire EfiACPIReclaimMemory. Ces regions
+/// (tables ACPI du firmware, quelques centaines de Kio) sont parcourues page a
+/// page, UNE fois, tant que la correspondance physique du chargeur est
+/// garantie ; un seul enregistrement valide est accepte, puis efface (il ne
+/// doit pas survivre a un redemarrage a chaud). Deux ou plus : aucun
+/// (fail-closed, aucun commit de sante sur un passage ambigu).
+fn cherche_passage(api: &ApiBootInfo) {
+    use bouchaud_update_core::passage::{self, Trouve};
+    let Some(decalage) = api.physical_memory_offset.as_ref().copied() else { return };
+    let pages = api.memory_regions.iter()
+        .filter(|r| r.kind == ApiMemoryRegionKind::UnknownUefi(passage::TYPE_MEMOIRE) && r.end > r.start)
+        .flat_map(|r| (r.start..r.end).step_by(passage::PAGE as usize))
+        .map(|a| (a, unsafe { core::slice::from_raw_parts((decalage + a) as *const u8, passage::OCTETS) }));
+    match passage::unique(pages) {
+        Trouve::Un(_, adresse) => {
+            let page = unsafe { core::slice::from_raw_parts_mut((decalage + adresse) as *mut u8, passage::OCTETS) };
+            crate::kernel::update::note_passage_brut(page);
+            page.fill(0);
+        }
+        Trouve::Plusieurs(n) => crate::kernel::update::note_passage_ambigu(n),
+        Trouve::Aucun => {}
+    }
+}
+
 /// Convertit le BootInfo UEFI en contrat Bouchaud avant d'entrer dans le
 /// noyau générique.
 pub fn from_bootloader_api(api: &'static mut ApiBootInfo) -> &'static BootInfo {
     let mut count = 0usize;
     let mut complete = true;
+    cherche_passage(api);
 
     for region in api.memory_regions.iter() {
         if region.end <= region.start {
@@ -114,25 +140,6 @@ pub fn from_bootloader_api(api: &'static mut ApiBootInfo) -> &'static BootInfo {
             ApiMemoryRegionKind::Usable => MemoryRegionKind::Usable,
             _ => MemoryRegionKind::Reserved,
         };
-
-        // BOUCHAUD_BOOT_HANDOFF_V1 : la page que le chargeur A/B a laissee,
-        // dans le type de memoire reserve aux chargeurs d'OS. Copiee ICI, une
-        // fois, tant que la correspondance physique du chargeur est garantie ;
-        // la region reste Reserved (jamais rendue a l'allocateur).
-        if region.kind == ApiMemoryRegionKind::UnknownUefi(
-            bouchaud_update_core::passage::TYPE_MEMOIRE,
-        ) {
-            if let Some(decalage) = api.physical_memory_offset.as_ref().copied() {
-                let n = bouchaud_update_core::passage::OCTETS;
-                let mut brut = [0u8; bouchaud_update_core::passage::OCTETS];
-                unsafe {
-                    core::ptr::copy_nonoverlapping(
-                        (decalage + region.start) as *const u8, brut.as_mut_ptr(), n,
-                    );
-                }
-                crate::kernel::update::note_passage_brut(&brut);
-            }
-        }
 
         unsafe {
             MEMORY_REGIONS[count] = MemoryRegion {

@@ -448,7 +448,10 @@ fn process_info(args: [u64; 6]) -> Result<u64> {
 fn update_state(args: [u64; 6]) -> Result<u64> {
     handle::current_table().lookup_kind(HandleId::from_raw(args[0]), Rights::INSPECT, ObjectKind::Update)?;
     super::usercopy::validate_write(args[1], UpdateState::BYTE_LEN)?;
-    let e = crate::kernel::update::etat().map_err(|_| Error::NotFound)?;
+    let e = crate::kernel::update::etat().map_err(|raison| match raison {
+        "meta_illisible_es" | "meta_illisible" => Error::DeviceError,
+        _ => Error::NotFound,
+    })?;
     let etat = |s| match e.enregistrement.slot(s).etat {
         bouchaud_update_core::Etat::Vide => 0,
         bouchaud_update_core::Etat::Candidat { .. } => 1,
@@ -480,6 +483,9 @@ fn update_commit_health(args: [u64; 6]) -> Result<u64> {
         Ok(crate::kernel::update::Commit::Committe) => Ok(0),
         Ok(crate::kernel::update::Commit::DejaSain) => Ok(1),
         Err("sans_passage") | Err("meta_introuvable") | Err("meta_sans_identite") => Err(Error::NotFound),
+        // BOUCHAUD_META_ILLISIBLE_DISTINCT_V1 : transitoire, l'appelant peut
+        // reessayer ; rien n'a ete ecrit.
+        Err("meta_illisible_es") | Err("meta_illisible") => Err(Error::DeviceError),
         Err(_) => Err(Error::AccessDenied),
     }
 }

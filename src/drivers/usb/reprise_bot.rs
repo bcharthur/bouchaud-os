@@ -128,6 +128,17 @@ impl Incident {
     pub fn code(self) -> u8 {
         self as u8
     }
+    /// Le nom d'un code publie (0 : aucun incident).
+    pub fn nom_du_code(code: u8) -> &'static str {
+        match code {
+            1 => Self::Echeance.nom(),
+            2 => Self::PointArrete.nom(),
+            3 => Self::StatutInvalide.nom(),
+            4 => Self::PhaseIncoherente.nom(),
+            0 => "aucun",
+            _ => "inconnu",
+        }
+    }
     pub fn nom(self) -> &'static str {
         match self {
             Self::Echeance => "echeance",
@@ -162,6 +173,12 @@ pub struct Releve {
     pub tentatives_en_cours: u8,
     pub refus: u64,
     pub dernier_incident_ns: u64,
+    /// Le PREMIER incident depuis le demarrage, jamais ecrase : la cause
+    /// initiale d'une cascade, que les incidents suivants recouvraient.
+    pub premier_incident: u8,
+    pub premier_incident_ns: u64,
+    /// Opcode SCSI de la commande en cours au premier incident.
+    pub premier_opcode: u8,
 }
 
 impl Releve {
@@ -184,6 +201,10 @@ pub struct Transport {
     echouees: AtomicU64,
     refus: AtomicU64,
     dernier_incident_ns: AtomicU64,
+    premier_incident: AtomicU8,
+    premier_incident_ns: AtomicU64,
+    premier_opcode: AtomicU8,
+    opcode_en_cours: AtomicU8,
 }
 
 impl Transport {
@@ -201,7 +222,16 @@ impl Transport {
             echouees: AtomicU64::new(0),
             refus: AtomicU64::new(0),
             dernier_incident_ns: AtomicU64::new(0),
+            premier_incident: AtomicU8::new(0),
+            premier_incident_ns: AtomicU64::new(0),
+            premier_opcode: AtomicU8::new(0),
+            opcode_en_cours: AtomicU8::new(0),
         }
+    }
+
+    /// L'opcode SCSI de la commande qui part (pour dater le premier incident).
+    pub fn note_opcode(&self, opcode: u8) {
+        self.opcode_en_cours.store(opcode, Ordering::Relaxed);
     }
 
     pub fn etat(&self) -> Etat {
@@ -244,6 +274,11 @@ impl Transport {
         self.dernier_dci.store(dci, Ordering::Relaxed);
         self.dernier_incident_ns
             .store(maintenant_ns, Ordering::Relaxed);
+        if self.premier_incident_ns.load(Ordering::Relaxed) == 0 {
+            self.premier_incident.store(quoi.code(), Ordering::Relaxed);
+            self.premier_opcode.store(self.opcode_en_cours.load(Ordering::Relaxed), Ordering::Relaxed);
+            self.premier_incident_ns.store(maintenant_ns.max(1), Ordering::Relaxed);
+        }
         if self.etat() == Etat::HorsService {
             return Etat::HorsService;
         }
@@ -331,6 +366,9 @@ impl Transport {
             tentatives_en_cours: self.tentatives.load(Ordering::Relaxed),
             refus: self.refus.load(Ordering::Relaxed),
             dernier_incident_ns: self.dernier_incident_ns.load(Ordering::Relaxed),
+            premier_incident: self.premier_incident.load(Ordering::Relaxed),
+            premier_incident_ns: self.premier_incident_ns.load(Ordering::Relaxed),
+            premier_opcode: self.premier_opcode.load(Ordering::Relaxed),
         }
     }
 }

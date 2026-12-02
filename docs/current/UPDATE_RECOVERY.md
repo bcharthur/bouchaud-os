@@ -8,7 +8,7 @@ Ce document décrit **comment** la plateforme atomique fonctionne, **ce qui la p
 UEFI ─▶ BOOTX64.EFI = Bouchaud Loader (shim)            tools/reference/uefi-preboot-probe
           │ lit META (2 copies) ─ choisit_boot ─ consomme l'essai ─ ÉCRIT ─ FLUSH ─ RELIT
           │ compteur d'échecs du slot actif (bloc META 2) ─ touche R ─ RECOVERY
-          │ dépose le PASSAGE (page mémoire type OS-loader 0x8000B0AB)
+          │ dépose le PASSAGE (une page EfiACPIReclaimMemory, enregistrement unique)
           ▼
         partition SYS-A | SYS-B | RECOVERY  →  bootloader 0.11 → noyau (+ ramdisk du slot)
           ▼
@@ -43,6 +43,8 @@ Partitions trouvées **par type GPT sur le disque de démarrage**, jamais par nu
 - **I1–I6** (update-core) : actif toujours Bon ; essais bornés ; jamais de boot d'un slot Vide/Mauvais ; deux copies, la plus ancienne réécrite ; aucune installation sur l'actif ni sur le slot en cours (`running_slot != update_target`).
 - **Chargeur** : un candidat n'est booté que si son essai consommé est durable (écriture, flush, relecture décodée) ; sinon l'actif. Deux copies invalides → RECOVERY, ou arrêt sans partition RECOVERY ; jamais un boot deviné.
 - **Passage** : le noyau lit le slot réellement booté dans le passage ; il ne le déduit pas de META.
+- **Passage en mémoire standard** (`BOUCHAUD_PASSAGE_TYPE_STANDARD_V1`). La page est en `EfiACPIReclaimMemory`. Le noyau parcourt ces régions et n'accepte qu'un enregistrement valide unique, puis l'efface. Le préchargeur efface d'abord tout enregistrement périmé. Plusieurs enregistrements : aucun n'est pris, et la raison est `passage_ambigu`.
+  - La première version utilisait un type mémoire de chargeur d'OS (`0x8000B0AB`). Le firmware AMI du Trigkey se fige alors dans `ExitBootServices`, constaté le 2026-12-01. OVMF, lui, l'accepte.
 - **Commit de santé** : seul le candidat booté comme tel, sur l'enregistrement exact d'où il a booté, est promu ; vidange réelle exigée ; un boot RECOVERY ne confirme rien.
 - **Échecs répétés** : 3 boots de l'actif sans santé → RECOVERY ; rollback = compteur à 0 ; compteur illisible = 0.
 

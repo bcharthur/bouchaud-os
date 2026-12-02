@@ -132,17 +132,21 @@ fn kernel_main(boot_info: &'static boot::BootInfo) -> ! {
         platform::pc::ecran_faute::installe_framebuffer(fb);
     }
     platform::pc::ecran_faute::point("kernel-main");
+    platform::pc::ecran_faute::jalon_diag(0); // 1 : noyau entre, framebuffer recu
 
     // 2. Horloge, journal noyau, puis tas (alloc).
     kernel::timer::init();
     platform::pc::ecran_faute::point("horloge");
+    platform::pc::ecran_faute::jalon_diag(1); // 2 : horloge
     kernel::dmesg::init();
     kernel::heap::init();
+    platform::pc::ecran_faute::jalon_diag(2); // 3 : tas
     let reference_bringup = platform::pc::bringup::enabled();
     if reference_bringup {
         platform::pc::bringup::announce(boot_info);
     }
     kernel::memory::init(boot_info);
+    platform::pc::ecran_faute::jalon_diag(3); // 4 : memoire physique
     kernel::dmesg::log("kernel: boot Bouchaud OS");
     if boot_info.firmware == boot::FirmwareKind::LegacyBios {
         kernel::dmesg::log("vga: text mode initialise");
@@ -155,6 +159,7 @@ fn kernel_main(boot_info: &'static boot::BootInfo) -> ! {
     //    avant `usermode::init` (appele par `arch::init`) : c'est elle qui
     //    fournit les frames et le creneau d'adressage du ring 3.
     kernel::vmm::init();
+    platform::pc::ecran_faute::jalon_diag(4); // 5 : pagination
 
     // LA PAT ICI, ET PAS DANS `arch::init`.
     //
@@ -168,6 +173,7 @@ fn kernel_main(boot_info: &'static boot::BootInfo) -> ! {
     // apres la pagination, qui est tout ce dont elle a besoin, et avant le
     // premier pixel.
     arch::x86_64::pat::configure_ce_coeur();
+    platform::pc::ecran_faute::jalon_diag(5); // 6 : PAT
 
     // L'EXTINCTION SE PREPARE AU DEMARRAGE, PAS AU MOMENT DE COUPER.
     //
@@ -177,8 +183,10 @@ fn kernel_main(boot_info: &'static boot::BootInfo) -> ! {
     // releve de vol portera la preuve que la machine SAIT s'eteindre -- bien
     // avant qu'on le lui demande.
     kernel::acpi_s5::prepare(boot_info);
+    platform::pc::ecran_faute::jalon_diag(6); // 7 : ACPI S5
     // BOUCHAUD_SMP_MADT_V1 : la liste des processeurs vient de la MADT.
     arch::x86_64::smp::note_madt(boot_info);
+    platform::pc::ecran_faute::jalon_diag(7); // 8 : MADT
 
     // Stage 1 UEFI: preuve memoire + vraie ecriture framebuffer, toujours
     // AVANT GDT/IDT/PIC/PCI et avant tout pilote a effets de bord.
