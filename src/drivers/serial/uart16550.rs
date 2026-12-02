@@ -1140,7 +1140,18 @@ fn sous_jeton(octets: &[u8]) {
 // reste sous la capacite du port (~50 Kio/s a 20 us/octet) : ce sont les
 // RAFALES (demarrage, releve periodique de 18 Kio) qu'il faut absorber.
 // 512 Kio en absorbent une dizaine de secondes ; c'est de la BSS, pas du tas.
-const CONSOLE_OCTETS: usize = 512 * 1024;
+//
+// BOUCHAUD_CONSOLE_ANNEAU_64K_INTEGRATION_V1 -- l'integration (#397) revient
+// a 64 Kio. A 512 Kio, l'arriere de l'anneau monte a 335 Kio
+// (`occupation_pire=335579`) ; une ligne differee ne sort qu'apres tout ce
+// qui la precede (ordre), donc pendant le verrou d'anneau suspendu 3 s
+// l'anneau de 4 Kio de son coeur deborde : 136 lignes perdues (KVM SMP4),
+// 14 (TCG) -- P13 `aucune ligne differee perdue` rouge (run 46894691918).
+// Agrandir les anneaux de coeur a 64 Kio n'y suffit pas (93 perdues). A
+// 64 Kio : 0 perdue (KVM 3 s x2, TCG 3 s, KVM 12 s). Le gain WHPX de 512 Kio
+// reste a obtenir SANS ce recul (travail Codex, branche
+// codex/console-telemetrie-experimentale, #389 -- inchangee).
+const CONSOLE_OCTETS: usize = 65536;
 const CONSOLE_HORODATAGE: usize = 8;
 const CONSOLE_FIL_MUET_NS: u64 = 2_000_000_000;
 const CONSOLE_SOMME_NS: u64 = 50_000_000;
