@@ -828,7 +828,7 @@ pub fn ecrit_octets(fd: i32, data: &[u8]) -> i64 {
             };
             crate::kernel::fd::notifie_cle(crate::kernel::fd::cle_de(&outbox));
             if natif {
-                crate::kernel::native::activite::publie();
+                crate::kernel::native::activite::publie_depuis(crate::kernel::native::activite::Origine::Ecriture);
             }
             // BOUCHAUD_GUI_EVENT_DRIVEN_V1 : seul le canal client -> WM porte
             // ce drapeau. Un `write` de zero octet n'annonce rien.

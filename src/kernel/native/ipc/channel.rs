@@ -67,7 +67,7 @@ impl ChannelEndpoint {
         state.queued_bytes[target] += bytes;
         state.queues[target].push_back(message);
         drop(state);
-        crate::kernel::native::activite::publie();
+        crate::kernel::native::activite::publie_depuis(crate::kernel::native::activite::Origine::Canal);
         Ok(bytes)
     }
 
@@ -100,7 +100,7 @@ impl ChannelEndpoint {
                 state.queued_bytes[self.side].saturating_add(message.bytes.len());
             state.queues[self.side].push_front(message);
         }
-        crate::kernel::native::activite::publie();
+        crate::kernel::native::activite::publie_depuis(crate::kernel::native::activite::Origine::Remise);
     }
 
     pub fn signals(&self) -> Signals {
@@ -125,6 +125,6 @@ impl Drop for ChannelEndpoint {
             state.closed[self.side] = true;
         }
         // Le pair voit PEER_CLOSED : c'est une montee de signal.
-        crate::kernel::native::activite::publie();
+        crate::kernel::native::activite::publie_depuis(crate::kernel::native::activite::Origine::Fermeture);
     }
 }

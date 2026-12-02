@@ -1957,6 +1957,7 @@ fn releve_charge(wins: &mut Vec<Win>, periode_ms: u64) {
         if !ligne.is_empty() {
             crate::serial_println!("[ps] {}", ligne);
         }
+        crate::kernel::native::activite::journalise_stats();
 
         // ResourceGroup est une vue d'agrégation, pas une contrainte scheduler.
         // Un groupe multithread/multiprocessus peut utiliser tous les CPU.
