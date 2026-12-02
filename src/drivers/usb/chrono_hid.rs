@@ -218,3 +218,57 @@ impl ChronoHid {
         }
     }
 }
+
+/// BOUCHAUD_HID_ECARTS_V1 -- la DISTRIBUTION des ecarts entre deux tours HID
+/// servis (la borne de la latence d'entree), pas seulement leur maximum.
+///
+/// Seaux a bornes hautes fixes (microsecondes) ; un client qui lit deux
+/// releves en tire la distribution de la FENETRE (difference), et ses
+/// quantiles P50/P95/P99 a la resolution des seaux.
+pub const BORNES_ECART_US: [u64; 15] = [
+    250, 500, 1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 64_000, 128_000, 256_000, 512_000,
+    1_024_000, 2_048_000, u64::MAX,
+];
+
+pub struct HistogrammeEcarts {
+    seaux: [AtomicU64; 15],
+    max_ns: AtomicU64,
+}
+
+impl HistogrammeEcarts {
+    pub const fn neuf() -> Self {
+        Self { seaux: [const { AtomicU64::new(0) }; 15], max_ns: AtomicU64::new(0) }
+    }
+
+    pub fn note(&self, ecart_ns: u64) {
+        let us = ecart_ns / 1_000;
+        let i = BORNES_ECART_US.iter().position(|&b| us < b).unwrap_or(BORNES_ECART_US.len() - 1);
+        self.seaux[i].fetch_add(1, Ordering::Relaxed);
+        self.max_ns.fetch_max(ecart_ns, Ordering::Relaxed);
+    }
+
+    pub fn seaux(&self) -> [u64; 15] {
+        core::array::from_fn(|i| self.seaux[i].load(Ordering::Relaxed))
+    }
+
+    pub fn max_us(&self) -> u64 {
+        self.max_ns.load(Ordering::Relaxed) / 1_000
+    }
+}
+
+/// Borne haute (us) du quantile `pour_mille` d'une distribution de seaux.
+pub fn quantile_us(seaux: &[u64; 15], pour_mille: u64) -> u64 {
+    let total: u64 = seaux.iter().sum();
+    if total == 0 {
+        return 0;
+    }
+    let rang = (total * pour_mille).div_ceil(1000).max(1);
+    let mut cumul = 0;
+    for (i, n) in seaux.iter().enumerate() {
+        cumul += n;
+        if cumul >= rang {
+            return BORNES_ECART_US[i];
+        }
+    }
+    u64::MAX
+}

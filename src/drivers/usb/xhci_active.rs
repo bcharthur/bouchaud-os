@@ -706,6 +706,16 @@ fn note_poll_servi(maintenant_ns: u64) {
     }
     let ecart = maintenant_ns.saturating_sub(precedent);
     ECART_POLL_MAX_NS.fetch_max(ecart, Ordering::Relaxed);
+    ECARTS_HID.note(ecart);
+}
+
+/// BOUCHAUD_HID_ECARTS_V1 : distribution des ecarts entre tours HID servis.
+static ECARTS_HID: crate::drivers::chrono_hid::HistogrammeEcarts =
+    crate::drivers::chrono_hid::HistogrammeEcarts::neuf();
+
+/// (seaux, max en us) des ecarts entre tours HID servis.
+pub fn ecarts_hid() -> ([u64; 15], u64) {
+    (ECARTS_HID.seaux(), ECARTS_HID.max_us())
 }
 
 // BOUCHAUD_CHRONO_HID_V1 : l'ecart designe UN responsable, pas trois

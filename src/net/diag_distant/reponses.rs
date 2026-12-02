@@ -386,6 +386,26 @@ fn usb_status(t: &mut Reponse) {
         Incident::nom_du_code(r.premier_incident), r.premier_incident_ns, r.premier_opcode,
         trouves, prets, transferts, octets, stalls, recuperations, reprises_bot, echecs, desaccords, occupes,
     );
+    // BOUCHAUD_HID_ECARTS_V1 + BOUCHAUD_USB_VERROU_PAR_CONTROLEUR_V1 : la
+    // distribution des ecarts HID (seaux bruts : le client en tire une
+    // fenetre) et le verrou de CHAQUE controleur.
+    let (seaux, ecart_max_us) = crate::drivers::xhci_active::ecarts_hid();
+    let _ = write!(t, ",\"hid_ecart_max_us\":{ecart_max_us},\"hid_ecarts\":[");
+    for (i, n) in seaux.iter().enumerate() {
+        let _ = write!(t, "{}{}", if i == 0 { "" } else { "," }, n);
+    }
+    let _ = write!(t, "],\"controleurs\":[");
+    let mut ic = 0;
+    while let Some(e) = crate::drivers::xhci_active::etat_du_verrou_de(ic) {
+        let _ = write!(
+            t,
+            "{}{{\"detenteur\":\"{}\",\"tenue_max_us\":{},\"tenue_max_par\":\"{}\",\"prises\":{},\"contentions\":{},\"expirations\":{}}}",
+            if ic == 0 { "" } else { "," }, e.proprietaire.nom(), e.tenue_max_ns / 1_000,
+            e.tenue_max_proprietaire.nom(), e.prises, e.contentions, e.expirations,
+        );
+        ic += 1;
+    }
+    let _ = write!(t, "]");
     let (duree_max, opcode_lent, lentes) = crate::drivers::xhci_active::bot_latences();
     let _ = write!(
         t,
