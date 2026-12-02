@@ -908,6 +908,19 @@ pub fn init_with_device(device: &PciDevice) -> bool {
             TALLY_P = p;
             TALLY_V = v;
         }
+        // BOUCHAUD_RTL8168_PAGE_ANNEAU_PROPRE_V1 : la page de l'anneau
+        // appartient a lui seul (allocateur a la page), mais `alloc_dma` ne
+        // remet a zero que les 1 Kio demandes. Releve physique 2026-12-02 :
+        // au premier tour, la carte a ecrit 190 des 192 emplacements qui
+        // suivent l'EOR -- donc des « descripteurs » au contenu PERIME, dont
+        // l'adresse de tampon pointe n'importe ou. Une queue a zero fait au
+        // pire caler la carte (OWN=0) ; elle ne peut plus ecrire au hasard.
+        for i in 0..QUEUE_DESC {
+            for mot in 0..(DESC_SIZE / 4) {
+                desc_write32(RX_RING, N_RX + i, mot * 4, 0);
+            }
+        }
+        memory::dma_wmb();
         photographie_hors_anneau();
 
         pose_etat(crate::drivers::etat_pilote::Etat::Lie);
@@ -1099,6 +1112,29 @@ unsafe fn programme_le_materiel() -> bool {
         // `RxConfig` apres avoir arme les moteurs est ce que fait la
         // reference, et melanger l'acceptation dans la meme ecriture la ferait
         // perdre a chaque reprogrammation.
+        // BOUCHAUD_RTL8168_RXCFG_AVANT_ACTIVATION_V1 : `RxConfig` est DEJA
+        // juste quand la reception demarre. Linux le programme des le probe
+        // (`rtl_init_one` -> `rtl_init_rxcfg`) : a son `ChipCmd`, la puce a
+        // deja le mode de lecture des descripteurs (RX_MULTI_EN, rafale DMA).
+        // Ici, on armait la reception avec le `RxConfig` d'apres reset et on
+        // le changeait moteur lance. Releve physique 2026-12-02 : c'est la
+        // seule difference entre l'initialisation (premier tour : EOR passe,
+        // 190 descripteurs ecrits apres l'anneau, reception calee) et
+        // `reconstruit_anneau` (RxConfig deja en place : des milliers de
+        // tours sans faute). On l'ecrit avant ET apres, comme l'etat effectif
+        // de Linux ; la ligne de trace garde la valeur trouvee.
+        let rxcfg_trouve = read32(REG_RX_CONFIG);
+        write32(REG_RX_CONFIG, anneau::rx_config(generation));
+        write32(
+            REG_RX_CONFIG,
+            (read32(REG_RX_CONFIG) & !anneau::MASQUE_ACCEPTATION) | ACCEPTATION,
+        );
+        crate::serial_println!(
+            "BOUCHAUD_NET_RTL8168_RXCFG_AVANT_ACTIVATION trouve={:#010x} pose={:#010x}",
+            rxcfg_trouve,
+            read32(REG_RX_CONFIG),
+        );
+        compiler_fence(Ordering::Release);
         write8(REG_CHIP_CMD, CMD_TX_ENABLE | CMD_RX_ENABLE);
         write32(REG_RX_CONFIG, anneau::rx_config(generation));
         write32(
