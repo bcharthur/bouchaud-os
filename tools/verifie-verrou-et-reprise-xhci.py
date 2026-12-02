@@ -228,12 +228,21 @@ def main():
         longs = [n for n in ("BUDGET_LECTURE_BOT_NS", "BUDGET_ECRITURE_BOT_NS", "BUDGET_VIDANGE_BOT_NS")
                  if (m := re.search(r"const %s: u64 = ([0-9_]+);" % n, pur))
                  and int(m.group(1).replace("_", "")) > budgets.get("BUDGET_RUNTIME_BOT_NS", 0)]
-        if longs and "BOUCHAUD_USB_ATTENTE_SANS_VERROU_V1" not in pur:
+        # Sur le MEME controleur, la propriete tient si l'attente SERT le
+        # HID : elle livre en ligne chaque evenement de transfert qu'elle
+        # rencontre (BOUCHAUD_USB_ENTREE_PENDANT_STOCKAGE_V1). Exception
+        # documentee : le repli EP0 d'un peripherique muet attend le tour.
+        attente = corps(pur, "fn wait_event_budget(")
+        en_ligne = attente is not None and re.search(
+            r"if ty == EVT_TRANSFER \{\s*differe\(controller, event\);\s*traite_differes\(controller\);",
+            attente,
+        )
+        if longs and not en_ligne:
             fautes.append(
-                "xhci_active.rs : %s depassent le budget runtime, et une attente "
-                "Bulk tient encore son controleur : un clavier branche sur le MEME "
-                "controleur que la cle gele le temps de la commande "
-                "(BOUCHAUD_USB_ATTENTE_SANS_VERROU_V1 absent)." % ", ".join(longs)
+                "xhci_active.rs : %s depassent le budget runtime, et l'attente "
+                "Bulk ne livre plus les rapports HID qu'elle rencontre : un clavier "
+                "branche sur le MEME controleur que la cle gelerait le temps de la "
+                "commande (BOUCHAUD_USB_ENTREE_PENDANT_STOCKAGE_V1)." % ", ".join(longs)
             )
 
         # 5. Aucune entree-sortie de masse sans autorisation du transport.
