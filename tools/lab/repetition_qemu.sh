@@ -96,7 +96,7 @@ qemu-system-x86_64 -machine q35 -m 4096 -smp 4 -cpu max "${ACCEL[@]}" \
   -drive if=none,id=nvme0,format=raw,file="$TRAVAIL/nvme-temoin.img" \
   -device nvme,drive=nvme0,serial=temoin-interne \
   -netdev tap,id=n0,ifname=lab0,script=no,downscript=no -device e1000,netdev=n0,romfile= -boot strict=on \
-  -display none -serial file:"$TRAVAIL/serie.log" 2>"$TRAVAIL/qemu.err" & PIDS+=($!)
+  -display none -monitor none -serial file:"$TRAVAIL/serie.log" </dev/null 2>"$TRAVAIL/qemu.err" & PIDS+=($!)
 echo "REPETITION travail=$TRAVAIL accel=${ACCEL[1]} miroirs=$(echo $MIROIRS)"
 
 # L'adresse BRDP est derivee de la MAC : on la lit dans ce que la machine dit.
