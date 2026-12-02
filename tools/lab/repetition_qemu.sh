@@ -17,6 +17,9 @@
 #   - `bplab deployer COMMIT_CANDIDAT` construit, signe, publie, declenche,
 #     attend la bascule et qualifie -- avec une configuration et un etat a part.
 #
+# BO_LAB_QEMU_CLE_OPTS : options QEMU de la cle (ex. throttling.bps-write=1048576
+# pour une cle flash lente, comme une vraie : BOUCHAUD_USB_BOT_BUDGET_ECRITURE_V1).
+#
 # Niveau de preuve : QEMU (KVM si /dev/kvm), JAMAIS PHYSICAL. Le controle
 # RTL8168 n'a pas de sens sous e1000 : la qualification y est donc ECHEC par
 # construction ; la repetition juge la BASCULE et l'integrite.
@@ -88,7 +91,7 @@ qemu-system-x86_64 -machine q35 -m 4096 -smp 4 -cpu max "${ACCEL[@]}" \
   -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,unit=1,file="$TRAVAIL/vars.fd" \
   -device qemu-xhci,id=xhci \
-  -drive if=none,id=cle,format=raw,file="$TRAVAIL/cle.img" \
+  -drive if=none,id=cle,format=raw,file="$TRAVAIL/cle.img"${BO_LAB_QEMU_CLE_OPTS:+,$BO_LAB_QEMU_CLE_OPTS} \
   -device usb-storage,bus=xhci.0,drive=cle,removable=on,bootindex=0 \
   -drive if=none,id=nvme0,format=raw,file="$TRAVAIL/nvme-temoin.img" \
   -device nvme,drive=nvme0,serial=temoin-interne \
