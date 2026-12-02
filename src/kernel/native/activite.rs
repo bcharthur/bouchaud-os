@@ -24,8 +24,40 @@ static ACTIVITE: WaitSource = WaitSource::new();
 /// A native signal may have risen. Call AFTER releasing the object's lock.
 #[inline]
 pub fn publie() {
+    publie_depuis(Origine::Autre);
+}
+
+/// BOUCHAUD_NATIVE_ACTIVITE_ORIGINES_V1 -- QUI publie. Une seule source pour
+/// toute la couche native veut dire qu'une publication reveille TOUS les
+/// waiters ; un publieur trop frequent les empeche tous de se garer
+/// (`WaitSource::wait_until` rend `AlreadyChanged`). Releve physique Trigkey
+/// et QEMU (2026-12-02) : serviced, healthd, logd, bo-ota, updated a 80-100 %
+/// d'un coeur chacun des le demarrage. Compter par origine nomme le publieur.
+#[derive(Clone, Copy)]
+pub enum Origine { Canal = 0, Remise = 1, Fermeture = 2, Evenement = 3, Sortie = 4, Ecriture = 5, Entree = 6, Autre = 7 }
+const NOMS_ORIGINES: [&str; 8] = ["canal", "remise", "fermeture", "evenement", "sortie", "ecriture", "entree", "autre"];
+static PAR_ORIGINE: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
+
+#[inline]
+pub fn publie_depuis(origine: Origine) {
+    PAR_ORIGINE[origine as usize].fetch_add(1, Ordering::Relaxed);
     note_signal();
     ACTIVITE.signal_all();
+}
+
+/// Une ligne de releve : la source et ses publieurs (cumuls depuis le boot).
+pub fn journalise_stats() {
+    let s = ACTIVITE.stats();
+    let mut o = alloc::string::String::new();
+    for (i, nom) in NOMS_ORIGINES.iter().enumerate() {
+        let n = PAR_ORIGINE[i].load(Ordering::Relaxed);
+        if n != 0 { o.push_str(&alloc::format!(" {}={}", nom, n)); }
+    }
+    crate::serial_println!(
+        "NATIVE_ACTIVITE generation={} tickets={} attentes={} evitees={} signalees={} echeances={} signaux={} differes={} reveilles={} sans_parking={} origines:{}",
+        s.generation, s.tickets, s.waits, s.avoided_waits, s.signaled, s.deadlines, s.signals,
+        s.deferred_publications, s.tasks_woken, NON_GARES.load(Ordering::Relaxed), o,
+    );
 }
 
 /// BOUCHAUD_ENTREES_RING3_V1 : publication depuis une IRQ (souris, clavier).
@@ -35,6 +67,7 @@ static DIFFERE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool:
 
 #[inline]
 pub fn publie_differe() {
+    PAR_ORIGINE[Origine::Entree as usize].fetch_add(1, Ordering::Relaxed);
     ACTIVITE.publish_deferred();
     DIFFERE.store(true, core::sync::atomic::Ordering::Release);
 }
