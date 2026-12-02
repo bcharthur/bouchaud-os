@@ -251,6 +251,58 @@ pub fn zlib_decode(data: &[u8]) -> Result<Vec<u8>, ()> {
 
 /// Decompresse un flux gzip (RFC 1952) : en-tete variable + DEFLATE + CRC.
 pub fn gzip_decode(data: &[u8]) -> Result<Vec<u8>, ()> {
+    let pos = gzip_debut(data)?;
+    inflate(&data[pos..])
+}
+
+/// CRC32 IEEE par table (celui du gzip). La table est calculee une fois par
+/// appel : 1 Kio, negligeable devant les centaines de Mio verifies.
+fn crc32_table(donnees: &[u8]) -> u32 {
+    let mut table = [0u32; 256];
+    for i in 0..256u32 {
+        let mut c = i;
+        for _ in 0..8 { c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 }; }
+        table[i as usize] = c;
+    }
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in donnees { crc = table[((crc ^ b as u32) & 0xFF) as usize] ^ (crc >> 8); }
+    !crc
+}
+
+/// BOUCHAUD_RAMDISK_GZIP_V1 -- decompression VERIFIEE d'un gros flux gzip.
+///
+/// Contrairement a `gzip_decode` (corps HTTP), le resultat sert de systeme de
+/// fichiers : la sortie est dimensionnee d'avance sur ISIZE (aucune
+/// reallocation, pic memoire = taille finale), plafonnee, et rejetee si la
+/// longueur ou le CRC32 du trailer ne concordent pas.
+pub fn gzip_decode_verifie(data: &[u8], plafond: usize) -> Result<Vec<u8>, &'static str> {
+    let pos = gzip_debut(data).map_err(|_| "gzip_entete")?;
+    if data.len() < pos + 8 { return Err("gzip_tronque"); }
+    let fin = data.len() - 8;
+    let crc = u32::from_le_bytes([data[fin], data[fin + 1], data[fin + 2], data[fin + 3]]);
+    let taille = u32::from_le_bytes([data[fin + 4], data[fin + 5], data[fin + 6], data[fin + 7]]) as usize;
+    if taille > plafond { return Err("gzip_trop_grand"); }
+    let mut out = Vec::new();
+    out.try_reserve_exact(taille).map_err(|_| "gzip_memoire")?;
+    let mut br = BitReader::new(&data[pos..fin]);
+    loop {
+        let last = br.bits(1).map_err(|_| "gzip_flux")?;
+        let r = match br.bits(2).map_err(|_| "gzip_flux")? {
+            0 => stored(&mut br, &mut out),
+            1 => fixed(&mut br, &mut out),
+            2 => dynamic(&mut br, &mut out),
+            _ => Err(()),
+        };
+        r.map_err(|_| "gzip_flux")?;
+        if out.len() > taille { return Err("gzip_longueur"); }
+        if last == 1 { break; }
+    }
+    if out.len() != taille { return Err("gzip_longueur"); }
+    if crc32_table(&out) != crc { return Err("gzip_crc"); }
+    Ok(out)
+}
+
+fn gzip_debut(data: &[u8]) -> Result<usize, ()> {
     if data.len() < 10 || data[0] != 0x1f || data[1] != 0x8b || data[2] != 8 {
         return Err(());
     }
@@ -277,7 +329,7 @@ pub fn gzip_decode(data: &[u8]) -> Result<Vec<u8>, ()> {
         pos += 2;
     }
     if pos > data.len() { return Err(()); }
-    inflate(&data[pos..])
+    Ok(pos)
 }
 
 /// Decode un corps selon l'en-tete `Content-Encoding` (`gzip`/`deflate`/`x-gzip`).

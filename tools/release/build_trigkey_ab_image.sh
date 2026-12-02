@@ -51,6 +51,16 @@ case "$PROFIL" in
     export BO_AB_BLACKBOX_MIO=${BO_AB_BLACKBOX_MIO:-32} ;;
   *) echo "TRIGKEY_AB_REFUSE profil_inconnu $PROFIL" >&2; exit 2 ;;
 esac
+# BOUCHAUD_LAB_COMPLET_V1 : deux profils LAB. Minimal (defaut) : noyau,
+# services, pilotes, reprise -- rapide. Complet (BO_LAB_COMPLET=1) : le systeme
+# utilisable, Ladybird compris, sous forme multi-appels strippee et ramdisk
+# gzip (BOUCHAUD_RAMDISK_GZIP_V1) pour tenir dans le slot de 107 Mio.
+LAB_COMPLET=${BO_LAB_COMPLET:-0}
+if [ "$LAB_COMPLET" = 1 ]; then
+  [ "$PROFIL" = lab ] || { echo "TRIGKEY_AB_REFUSE lab_complet_hors_profil_lab" >&2; exit 2; }
+  [ -d "${BO_NATIF_LADYBIRD:-}" ] || { echo "TRIGKEY_AB_REFUSE lab_complet_sans_artefact_ladybird" >&2; exit 2; }
+  export BO_LADYBIRD_UNIQUE=1
+fi
 # BOUCHAUD_DIAG_JALONS_V1 : jalons visuels de l'amorcage (prechargeur, journal
 # du chargeur, noyau avant l'ecran de demarrage). Image LAB seulement.
 DIAG=${BO_DIAG_JALONS:-0}
@@ -101,6 +111,11 @@ done
 bash tools/release/assemble_systeme.sh "$WORK/systeme" ${BO_NATIF_LADYBIRD:+"$BO_NATIF_LADYBIRD"} | tee "$OUT/systeme.txt"
 # Tar USTAR deterministe (tools/release/tar_systeme.py) : le meme pour A et B.
 python3 tools/release/tar_systeme.py "$WORK/systeme" "$OUT/slot-a/ramdisk" "$OUT/slot-b/ramdisk"
+if [ "$LAB_COMPLET" = 1 ]; then
+  # Deterministe (-n : ni nom ni date) ; le noyau verifie longueur et CRC32.
+  for s in slot-a slot-b; do gzip -9 -n -c "$OUT/$s/ramdisk" > "$OUT/$s/ramdisk.gz" && mv "$OUT/$s/ramdisk.gz" "$OUT/$s/ramdisk"; done
+  grep -q '^ladybird=present' "$WORK/systeme/etc/bouchaud/composants" || { echo "TRIGKEY_AB_REFUSE lab_complet_sans_ladybird" >&2; exit 2; }
+fi
 cp "$WORK/systeme/etc/bouchaud/composants" "$OUT/composants.txt"
 
 # Boot actif A connu bon, B sain mais non candidat ; pas de mise à jour fantôme.
