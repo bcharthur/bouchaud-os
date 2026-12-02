@@ -53,6 +53,10 @@ src.update({"ecoute": ["0.0.0.0", 8765], "cible": None, "source_ip": None, "port
             "delais": {"installation_s": 1500, "sante_s": 240, "gel_s": 600, "stabilite_s": 30, "brdp_s": 10}})
 pathlib.Path(conf).write_text(json.dumps(src, indent=2) + "\n")
 PY
+# BOUCHAUD_LAB_CANDIDAT_DEFAILLANT_V1 : BO_LAB_REPETITION_PANIQUE=1 repete la
+# reprise -- candidat qui panique a chaque demarrage, retour attendu au slot sain.
+PANIQUE=${BO_LAB_REPETITION_PANIQUE:-0}
+[ "$PANIQUE" = 1 ] && export BO_BANC_AB=banc-ab-panique
 python3 tools/lab/bplab.py candidat "$COMMIT" 2> "$TRAVAIL/candidat.log" \
   || { echo "LAB_REPETITION_QEMU_ECHEC candidat"; tail -3 "$TRAVAIL/candidat.log"; exit 1; }
 # Construit et signe, mais PAS encore visible : l'agent OTA le prendrait des
@@ -130,14 +134,23 @@ echo "BRDP_PRET cible=$cible"
 mv "$DONNEES/canal/lab.prepare" "$DONNEES/canal/lab"   # publication, maintenant
 
 set +e
-python3 tools/lab/bplab.py deployer --deja-publie "$COMMIT" > "$TRAVAIL/deployer.json" 2> "$TRAVAIL/deployer.log"
+if [ "$PANIQUE" = 1 ]; then
+  python3 tools/lab/bplab.py deployer --deja-publie --banc-ab-panique "$COMMIT" > "$TRAVAIL/deployer.json" 2> "$TRAVAIL/deployer.log"
+else
+  python3 tools/lab/bplab.py deployer --deja-publie "$COMMIT" > "$TRAVAIL/deployer.json" 2> "$TRAVAIL/deployer.log"
+fi
 set -e
 cat "$TRAVAIL/deployer.json"
 TEMOIN_APRES=$(sha256sum "$TRAVAIL/nvme-temoin.img" | cut -d' ' -f1)
-python3 - "$TRAVAIL" "$TEMOIN_AVANT" "$TEMOIN_APRES" <<'PY'
+python3 - "$TRAVAIL" "$TEMOIN_AVANT" "$TEMOIN_APRES" "$PANIQUE" <<'PY'
 import json, sys, pathlib
 t, avant, apres = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 r = json.loads((t / "deployer.json").read_text() or "{}")
+if sys.argv[4] == "1":
+    ok = {"reprise_demontree": r.get("qualification") == "REPRISE_DEMONTREE", "nvme_temoin_intact": avant == apres}
+    print(json.dumps({"repetition_reprise": ok, "reprise": r.get("reprise")}, indent=2))
+    print("LAB_REPETITION_QEMU_OK" if all(ok.values()) else "LAB_REPETITION_QEMU_ECHEC")
+    sys.exit(0 if all(ok.values()) else 1)
 ok = {"bascule_candidat_sain": r.get("bascule") == "CANDIDAT_SAIN", "nvme_temoin_intact": avant == apres}
 run = pathlib.Path(r["run"]) if r.get("run") else None
 q = json.loads((run / "qualification.json").read_text()) if run and (run / "qualification.json").exists() else {}

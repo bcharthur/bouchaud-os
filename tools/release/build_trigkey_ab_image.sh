@@ -64,6 +64,18 @@ if [ "$LAB_COMPLET" = 1 ]; then
   [ -d "${BO_NATIF_LADYBIRD:-}" ] || { echo "TRIGKEY_AB_REFUSE lab_complet_sans_artefact_ladybird" >&2; exit 2; }
   export BO_LADYBIRD_UNIQUE=1
 fi
+# BOUCHAUD_LAB_CANDIDAT_DEFAILLANT_V1 : un candidat VOLONTAIREMENT defectueux
+# pour demontrer la reprise A/B (le noyau panique avant toute sante, a chaque
+# demarrage ; en profil lab la panique redemarre, le chargeur decompte ses
+# essais et revient au slot sain). Lab seulement, liste fermee.
+BANC_AB=${BO_BANC_AB:-}
+if [ -n "$BANC_AB" ]; then
+  [ "$PROFIL" = lab ] || { echo "TRIGKEY_AB_REFUSE banc_ab_hors_profil_lab" >&2; exit 2; }
+  case "$BANC_AB" in
+    banc-ab-panique) FEATURES="$FEATURES,$BANC_AB" ;;
+    *) echo "TRIGKEY_AB_REFUSE banc_ab_inconnu $BANC_AB" >&2; exit 2 ;;
+  esac
+fi
 # BOUCHAUD_DIAG_JALONS_V1 : jalons visuels de l'amorcage (prechargeur, journal
 # du chargeur, noyau avant l'ecran de demarrage). Image LAB seulement.
 DIAG=${BO_DIAG_JALONS:-0}
