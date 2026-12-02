@@ -117,6 +117,15 @@ if [ -n "$NATIF" ]; then
     cp "$NATIF/BouchaudBrowserHost" "$SORTIE/bo-navigateur"
     printf 'forme=executables-separes strip=non\n' >> "$SORTIE/etc/bouchaud/ladybird-provenance"
   fi
+  # BOUCHAUD_CRANELIFT_STATIQUE_V1 : l'auxiliaire du JIT WebAssembly, au
+  # chemin exact que LibWasm cherche et que le noyau autorise.
+  if [ -f "$NATIF/cranelift-compiler" ]; then
+    strip --strip-all -o "$SORTIE/usr/libexec/ladybird/cranelift-compiler" "$NATIF/cranelift-compiler"
+    printf 'cranelift_compiler=present sha256=%s\n' \
+      "$(sha256sum "$SORTIE/usr/libexec/ladybird/cranelift-compiler" | cut -c1-64)" >> "$SORTIE/etc/bouchaud/ladybird-provenance"
+  else
+    printf 'cranelift_compiler=absent wasm=interpreteur\n' >> "$SORTIE/etc/bouchaud/ladybird-provenance"
+  fi
   cp -a "$NATIF/resources/." "$SORTIE/usr/share/ladybird/"
   cp tools/ladybird/fontconfig/fonts.conf "$SORTIE/usr/share/ladybird/fontconfig/fonts.conf"
   cp tools/ladybird/start.html "$SORTIE/usr/share/ladybird/bouchaud-start.html"

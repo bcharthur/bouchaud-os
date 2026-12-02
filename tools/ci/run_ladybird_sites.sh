@@ -36,7 +36,8 @@ rm -rf "$SCENARIO" "$IMAGE" "$LOG"
 # Panique noyau : son contexte en DERNIER (tools/ci/extrait_panique.sh).
 trap 'tools/ci/extrait_panique.sh "$LOG" "$OUT"' EXIT
 mkdir -p "$SCENARIO/usr/libexec/ladybird" "$SCENARIO/usr/share/ladybird" "$SCENARIO/etc/ssl/certs"
-for f in BouchaudBrowserHost WebContent RequestServer ImageDecoder WebWorker Compositor WebDriver; do
+for f in BouchaudBrowserHost WebContent RequestServer ImageDecoder WebWorker Compositor WebDriver cranelift-compiler; do
+  if [ "$f" = cranelift-compiler ] && [ ! -f "$OUT/$f" ]; then continue; fi  # BOUCHAUD_CRANELIFT_STATIQUE_V1 : absent des artefacts anterieurs
   cp "$OUT/$f" "$SCENARIO/usr/libexec/ladybird/$f"
   chmod 755 "$SCENARIO/usr/libexec/ladybird/$f"
 done

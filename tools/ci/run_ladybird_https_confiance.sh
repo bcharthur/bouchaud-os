@@ -51,7 +51,8 @@ P_NOM=$(port); serveur "$P_NOM" nom
 SITES="ok=https://10.0.2.2:$P_OK/ok.html ca_inconnue=https://10.0.2.2:$P_IN/ok.html nom=https://10.0.2.2:$P_NOM/ok.html"
 
 mkdir -p "$SCENARIO/usr/libexec/ladybird" "$SCENARIO/usr/share/ladybird" "$SCENARIO/etc/ssl/certs"
-for f in BouchaudBrowserHost WebContent RequestServer ImageDecoder WebWorker Compositor WebDriver; do
+for f in BouchaudBrowserHost WebContent RequestServer ImageDecoder WebWorker Compositor WebDriver cranelift-compiler; do
+  if [ "$f" = cranelift-compiler ] && [ ! -f "$OUT/$f" ]; then continue; fi  # BOUCHAUD_CRANELIFT_STATIQUE_V1 : absent des artefacts anterieurs
   cp "$OUT/$f" "$SCENARIO/usr/libexec/ladybird/$f"; chmod 755 "$SCENARIO/usr/libexec/ladybird/$f"
 done
 cp "$OUT/BouchaudBrowserHost" "$SCENARIO/bo-navigateur"; chmod 755 "$SCENARIO/bo-navigateur"
