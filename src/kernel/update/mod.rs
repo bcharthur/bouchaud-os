@@ -119,14 +119,16 @@ pub fn journalise_boot() {
 // ---------------------------------------------------------------------------
 
 /// A registered block volume seen as a GPT support (whole disk).
-struct SupportVolume { volume: Volume, taille_bloc: usize, blocs: u64 }
+struct SupportVolume { volume: Volume, taille_bloc: usize, blocs: u64, erreur_es: bool }
 
 impl Support for SupportVolume {
     fn taille_bloc(&self) -> usize { self.taille_bloc }
     fn blocs(&self) -> u64 { self.blocs }
     fn lit(&mut self, lba: u64, sortie: &mut [u8]) -> bool {
         let n = sortie.len() / self.taille_bloc;
-        n != 0 && bloc::lit(self.volume, lba, n, sortie).blocs() == n
+        let ok = n != 0 && bloc::lit(self.volume, lba, n, sortie).blocs() == n;
+        self.erreur_es |= n != 0 && !ok;
+        ok
     }
     fn ecrit(&mut self, lba: u64, donnees: &[u8]) -> bool {
         let n = donnees.len() / self.taille_bloc;
@@ -146,18 +148,27 @@ fn guid_type(t: disque::TypeGuid) -> Guid { Guid::depuis(t.d1, t.d2, t.d3, t.d4)
 fn trouve_meta(p: &Passage) -> Result<Meta, &'static str> {
     if p.meta_unique == [0u8; 16] { return Err("meta_sans_identite"); }
     let type_meta = guid_type(disque::TYPE_META);
+    // BOUCHAUD_META_ILLISIBLE_DISTINCT_V1 : un GPT que le support n'a pas pu
+    // LIRE n'est pas un GPT sans META. Releve Trigkey 2026-12-02 : deux
+    // lectures USB transitoires, et le commit de sante recevait NOT_FOUND
+    // (« pas de disposition A/B »), definitif, au lieu d'une erreur d'E/S.
+    let mut illisible = false;
     for volume in CANDIDATS {
         if !bloc::present(volume) { continue; }
         let d = bloc::descripteur(volume);
         if d.blocs == 0 || d.taille_bloc < uc::OCTETS { continue; }
-        let mut support = SupportVolume { volume, taille_bloc: d.taille_bloc, blocs: d.blocs };
-        let Ok((parts, _degradee)) = gpt::lit_table(&mut support) else { continue };
+        let mut support = SupportVolume { volume, taille_bloc: d.taille_bloc, blocs: d.blocs, erreur_es: false };
+        let Ok((parts, _degradee)) = gpt::lit_table(&mut support) else {
+            illisible |= support.erreur_es;
+            continue
+        };
         if let Some(m) = parts.iter().find(|x| x.type_guid == type_meta && x.unique.octets() == p.meta_unique) {
             if m.blocs() < 2 { return Err("meta_trop_petite"); }
             if !d.vidange_reelle { return Err("volume_sans_vidange_reelle"); }
             return Ok(Meta { support, premier: m.premier });
         }
     }
+    if illisible { return Err("meta_illisible_es"); }
     Err("meta_introuvable")
 }
 

@@ -230,6 +230,20 @@ const BUDGET_ECRITURE_BOT_NS: u64 = 3_000_000_000;
 /// `SYNCHRONIZE CACHE` vide TOUT le cache de la cle : plusieurs secondes sont
 /// normales sur une cle chargee.
 const BUDGET_VIDANGE_BOT_NS: u64 = 20_000_000_000;
+/// BOUCHAUD_USB_BOT_BUDGET_LECTURE_V1 -- toute AUTRE commande (lecture, TEST
+/// UNIT READY, READ CAPACITY...).
+///
+/// Les soixante millisecondes ne valent pas non plus pour une lecture : une
+/// cle flash au repos se reveille avant de repondre. Releve physique Trigkey
+/// du 2026-12-02 (SanDisk 0781:5591, image 6df751f7) : les budgets passent en
+/// runtime a 10:44:40 ; la premiere lecture, 3 s plus tard (commit de sante,
+/// GPT LBA 1), expire ; la reprise part pendant que la cle travaille, le CBW
+/// rejoue rencontre une erreur de transaction (cc=4), la lecture echoue deux
+/// fois, le GPT est declare illisible et la sante n'est jamais confirmee.
+/// Ensuite, sous un trafic continu, plus aucune erreur en plusieurs minutes.
+/// Une seconde reste bornee (trois reprises au plus avant HorsService) ;
+/// `bot_latences` rend la latence reelle observee pour la reviser.
+const BUDGET_LECTURE_BOT_NS: u64 = 1_000_000_000;
 
 /// Budget d'une commande BOT d'apres son opcode SCSI.
 fn budget_bot_commande(cdb: &[u8]) -> u64 {
@@ -239,8 +253,33 @@ fn budget_bot_commande(cdb: &[u8]) -> u64 {
         Some(0x2A | 0xAA | 0x8A | 0x41 | 0x93) => base.max(BUDGET_ECRITURE_BOT_NS),
         // SYNCHRONIZE CACHE(10), SYNCHRONIZE CACHE(16)
         Some(0x35 | 0x91) => base.max(BUDGET_VIDANGE_BOT_NS),
-        _ => base,
+        _ => base.max(BUDGET_LECTURE_BOT_NS),
     }
+}
+
+/// Latence des commandes BOT abouties au premier essai (mesure, pas politique).
+static BOT_DUREE_MAX_NS: AtomicU64 = AtomicU64::new(0);
+static BOT_OPCODE_PLUS_LENT: AtomicU64 = AtomicU64::new(0);
+/// Commandes abouties au-dela de l'ancien budget de 60 ms : chacune etait,
+/// avant BOUCHAUD_USB_BOT_BUDGET_LECTURE_V1, une echeance et une reprise.
+static BOT_LENTES: AtomicU64 = AtomicU64::new(0);
+
+fn note_duree_bot(opcode: u8, duree_ns: u64) {
+    if duree_ns > BUDGET_RUNTIME_BOT_NS {
+        BOT_LENTES.fetch_add(1, Ordering::Relaxed);
+    }
+    if BOT_DUREE_MAX_NS.fetch_max(duree_ns, Ordering::Relaxed) < duree_ns {
+        BOT_OPCODE_PLUS_LENT.store(opcode as u64, Ordering::Relaxed);
+    }
+}
+
+/// (duree max ns, opcode de cette commande, commandes > 60 ms).
+pub fn bot_latences() -> (u64, u8, u64) {
+    (
+        BOT_DUREE_MAX_NS.load(Ordering::Relaxed),
+        BOT_OPCODE_PLUS_LENT.load(Ordering::Relaxed) as u8,
+        BOT_LENTES.load(Ordering::Relaxed),
+    )
 }
 
 /// Le bring-up est-il termine ?
@@ -5274,9 +5313,14 @@ fn bot_commande(
             return Err("bot-hors-service");
         }
     }
+    let debut_ns = crate::kernel::timer::monotonic_ns();
     let resultat = bot_commande_une_fois(controller, device, index, cdb, vers_hote, octets);
     let Err(erreur) = resultat else {
         TRANSPORT_BOT.sort_de_phase();
+        note_duree_bot(
+            cdb.first().copied().unwrap_or(0),
+            crate::kernel::timer::monotonic_ns().saturating_sub(debut_ns),
+        );
         return resultat;
     };
     // Un refus de la regle n'est pas un incident de transport : rien n'est

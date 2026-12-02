@@ -382,6 +382,12 @@ fn usb_status(t: &mut Reponse) {
         Incident::nom_du_code(r.premier_incident), r.premier_incident_ns, r.premier_opcode,
         trouves, prets, transferts, octets, stalls, recuperations, reprises_bot, echecs, desaccords, occupes,
     );
+    let (duree_max, opcode_lent, lentes) = crate::drivers::xhci_active::bot_latences();
+    let _ = write!(
+        t,
+        ",\"duree_max_ns\":{duree_max},\"opcode_plus_lent\":{opcode_lent},\"commandes_lentes\":{lentes},\"reprises_utiles\":{}",
+        crate::drivers::xhci_active::bot_reprises_utiles(),
+    );
 }
 
 fn audit(t: &mut Reponse) {
