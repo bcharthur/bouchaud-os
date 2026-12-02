@@ -179,6 +179,10 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
             usb_status(t);
             true
         }
+        Commande::BlackboxRelue => {
+            blackbox_relue(t);
+            true
+        }
         Commande::OtaVerifier => {
             crate::kernel::update::ota::verifier_maintenant();
             let _ = write!(t, ",\"accepted\":true,\"action\":\"ota-verifier\"");
@@ -387,6 +391,89 @@ fn usb_status(t: &mut Reponse) {
         t,
         ",\"duree_max_ns\":{duree_max},\"opcode_plus_lent\":{opcode_lent},\"commandes_lentes\":{lentes},\"reprises_utiles\":{}",
         crate::drivers::xhci_active::bot_reprises_utiles(),
+    );
+}
+
+/// BOUCHAUD_BLACKBOX_RELECTURE_V1 -- ce que la partition BLACKBOX garde, par
+/// demarrage : une preuve de RECUPERATION (en-tete, longueur et CRC32 de
+/// chaque enregistrement verifies), pas un compte d'ecritures.
+fn blackbox_relue(t: &mut Reponse) {
+    #[derive(Clone, Copy, Default)]
+    struct Boot { id: u64, n: u32, seq_min: u64, seq_max: u64, ts_max: u64, fatals: u32, marqueurs: u32 }
+    let mut boots = [Boot::default(); 8];
+    let (mut valides, mut vides, mut invalides, mut debordes) = (0u64, 0u64, 0u64, 0u64);
+    let courant = crate::kernel::blackbox::boot_id_public();
+    let mut fatal = [0u8; 96];
+    let (mut fatal_len, mut fatal_boot, mut fatal_seq) = (0usize, 0u64, 0u64);
+    let r = crate::drivers::xhci_active::blackbox_relis_volume(|_place, raw| {
+        if raw.len() < 64 || &raw[..8] != b"BOUBBX01" {
+            vides += 1;
+            return;
+        }
+        let u16_ = |o: usize| u16::from_le_bytes([raw[o], raw[o + 1]]);
+        let u32_ = |o: usize| u32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
+        let u64_ = |o: usize| u64::from_le_bytes(raw[o..o + 8].try_into().unwrap_or([0; 8]));
+        let (version, genre, entete) = (u16_(8), u16_(10), u32_(12));
+        let (boot, seq, ts) = (u64_(16), u64_(24), u64_(32));
+        let (len, crc) = (u32_(40) as usize, u32_(44));
+        if version != 1 || entete != 64 || len > raw.len() - 64 || crate::fs::gpt::crc32(&raw[64..64 + len]) != crc {
+            invalides += 1;
+            return;
+        }
+        valides += 1;
+        let Some(b) = boots.iter_mut().find(|b| b.id == boot || b.n == 0) else {
+            debordes += 1;
+            return;
+        };
+        if b.n == 0 {
+            *b = Boot { id: boot, seq_min: seq, ..Boot::default() };
+        }
+        b.n += 1;
+        b.seq_min = b.seq_min.min(seq);
+        b.seq_max = b.seq_max.max(seq);
+        b.ts_max = b.ts_max.max(ts);
+        match genre {
+            9 => {
+                b.fatals += 1;
+                if boot != courant && seq >= fatal_seq {
+                    fatal_seq = seq;
+                    fatal_boot = boot;
+                    fatal_len = 0;
+                    for &c in raw[64..64 + len].iter().take(fatal.len()) {
+                        fatal[fatal_len] = if (0x20..0x7f).contains(&c) && c != b'"' && c != b'\\' { c } else { b'.' };
+                        fatal_len += 1;
+                    }
+                }
+            }
+            3 => b.marqueurs += 1,
+            _ => {}
+        }
+    });
+    let (lus, illisibles) = match r {
+        Ok(x) => x,
+        Err(e) => {
+            let _ = write!(t, ",\"erreur\":\"{}\"", e);
+            return;
+        }
+    };
+    let _ = write!(
+        t,
+        ",\"boot_courant\":{courant},\"emplacements\":{lus},\"lots_illisibles\":{illisibles},\"valides\":{valides},\"vides\":{vides},\"invalides\":{invalides},\"boots_debordes\":{debordes},\"boots\":["
+    );
+    let mut premier = true;
+    for b in boots.iter().filter(|b| b.n != 0) {
+        let _ = write!(
+            t,
+            "{}{{\"boot_id\":{},\"courant\":{},\"enregistrements\":{},\"seq_min\":{},\"seq_max\":{},\"ts_max_ns\":{},\"fatals\":{},\"marqueurs\":{}}}",
+            if premier { "" } else { "," },
+            b.id, b.id == courant, b.n, b.seq_min, b.seq_max, b.ts_max, b.fatals, b.marqueurs,
+        );
+        premier = false;
+    }
+    let _ = write!(
+        t,
+        "],\"dernier_fatal_anterieur\":{{\"boot_id\":{},\"seq\":{},\"extrait\":\"{}\"}}",
+        fatal_boot, fatal_seq, core::str::from_utf8(&fatal[..fatal_len]).unwrap_or(""),
     );
 }
 

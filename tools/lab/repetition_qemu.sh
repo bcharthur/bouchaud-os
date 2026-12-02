@@ -28,6 +28,10 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 IMAGE_DIR=$(cd "${1:?usage: repetition_qemu.sh IMAGE_DIR COMMIT [TRAVAIL]}" && pwd)
 COMMIT=${2:?commit candidat}
+# BOUCHAUD_LAB_CANDIDAT_DEFAILLANT_V1 : BO_LAB_REPETITION_PANIQUE=1 repete la
+# reprise -- candidat qui panique a chaque demarrage, retour attendu au slot
+# sain. Lu ici (les DEUX phases, l'espace de noms herite de l'environnement).
+PANIQUE=${BO_LAB_REPETITION_PANIQUE:-0}
 TRAVAIL=${3:-$(mktemp -d)}
 mkdir -p "$TRAVAIL"; TRAVAIL=$(cd "$TRAVAIL" && pwd)
 [ -f "$IMAGE_DIR/disque-ab.img" ] || { echo "REPETITION_REFUSEE image_absente" >&2; exit 2; }
@@ -53,9 +57,6 @@ src.update({"ecoute": ["0.0.0.0", 8765], "cible": None, "source_ip": None, "port
             "delais": {"installation_s": 1500, "sante_s": 240, "gel_s": 600, "stabilite_s": 30, "brdp_s": 10}})
 pathlib.Path(conf).write_text(json.dumps(src, indent=2) + "\n")
 PY
-# BOUCHAUD_LAB_CANDIDAT_DEFAILLANT_V1 : BO_LAB_REPETITION_PANIQUE=1 repete la
-# reprise -- candidat qui panique a chaque demarrage, retour attendu au slot sain.
-PANIQUE=${BO_LAB_REPETITION_PANIQUE:-0}
 [ "$PANIQUE" = 1 ] && export BO_BANC_AB=banc-ab-panique
 python3 tools/lab/bplab.py candidat "$COMMIT" 2> "$TRAVAIL/candidat.log" \
   || { echo "LAB_REPETITION_QEMU_ECHEC candidat"; tail -3 "$TRAVAIL/candidat.log"; exit 1; }

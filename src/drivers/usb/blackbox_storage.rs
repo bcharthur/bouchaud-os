@@ -854,6 +854,43 @@ unsafe fn avec_le_volume_bb<R>(action: impl FnOnce(&mut Controller, &mut Device,
     .flatten()
 }
 
+/// BOUCHAUD_BLACKBOX_RELECTURE_V1 -- relit la partition BLACKBOX du volume en
+/// LECTURE seule, par lots de 16 emplacements (64 Kio), le jeton du
+/// controleur etant rendu entre deux lots. `visite(place, emplacement)` recoit
+/// chaque emplacement de 4 Kio tel qu'il est sur le support. Rend
+/// (emplacements lus, lots illisibles).
+pub fn blackbox_relis_volume(mut visite: impl FnMut(u64, &[u8])) -> Result<(u64, u64), &'static str> {
+    if !volume_bb_pret() {
+        return Err("volume_absent");
+    }
+    let record_blocks = (BLACKBOX_RECORD_BYTES / 512) as u64;
+    let (premier, blocs) = (VOLUME_BB_PREMIER.load(Ordering::Acquire), VOLUME_BB_BLOCS.load(Ordering::Acquire));
+    let places = blocs / record_blocks;
+    const LOT: u64 = 16;
+    let mut tampon = alloc::vec![0u8; LOT as usize * BLACKBOX_RECORD_BYTES];
+    let (mut lus, mut illisibles) = (0u64, 0u64);
+    let mut place = 0u64;
+    while place < places {
+        let n = LOT.min(places - place);
+        let lba = premier.saturating_add(place * record_blocks);
+        let nb = (n * record_blocks) as usize;
+        let zone = &mut tampon[..n as usize * BLACKBOX_RECORD_BYTES];
+        let ok = unsafe {
+            avec_le_volume_bb(|c, d, i| stockage_transfere(c, d, i, false, lba, nb, zone, None) == nb)
+        } == Some(true);
+        if ok {
+            for k in 0..n as usize {
+                visite(place + k as u64, &tampon[k * BLACKBOX_RECORD_BYTES..(k + 1) * BLACKBOX_RECORD_BYTES]);
+            }
+            lus += n;
+        } else {
+            illisibles += 1;
+        }
+        place += n;
+    }
+    Ok((lus, illisibles))
+}
+
 /// Le vidage d'un lot par le volume : meme decoupage que le mode dedie.
 fn blackbox_vidange_volume(maximum: usize, fournit: &mut impl FnMut(&mut [u8]) -> Option<u64>) -> usize {
     let record_blocks = (BLACKBOX_RECORD_BYTES / 512) as u64;

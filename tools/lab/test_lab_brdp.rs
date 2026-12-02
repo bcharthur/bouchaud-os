@@ -197,6 +197,7 @@ fn toutes_les_commandes_annoncees_sont_reconnues() {
         (br#"{"cmd":"memory snapshot"}"#, Commande::MemorySnapshot),
         (br#"{"cmd":"update status"}"#, Commande::UpdateStatus),
         (br#"{"cmd":"usb status"}"#, Commande::UsbStatus),
+        (br#"{"cmd":"blackbox relue"}"#, Commande::BlackboxRelue),
         (br#"{"cmd":"ota verifier"}"#, Commande::OtaVerifier),
         (br#"{"cmd":"quit"}"#, Commande::Quit),
     ];
@@ -327,6 +328,7 @@ fn chaque_commande_a_un_code_distinct() {
         Commande::MemorySnapshot,
         Commande::UpdateStatus,
         Commande::UsbStatus,
+        Commande::BlackboxRelue,
         Commande::OtaVerifier,
         Commande::SystemReboot,
         Commande::SystemShutdown,
