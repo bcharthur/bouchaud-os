@@ -163,12 +163,22 @@ jobs:
     with:
       artifact: ${{ needs.kernel.outputs.artifact }}
 
+  # Témoin NVMe (feature banc-nvme-lectures) compilé une fois par run, comme
+  # les témoins GPU : le job stockage ne recompile plus le noyau.
+  storage-nvme:
+    needs: plan
+    if: needs.plan.outputs.storage == 'true'
+    uses: ./.github/workflows/build-kernel.yml
+    with:
+      variant: banc-nvme-lectures
+
   storage:
-    needs: [plan, kernel]
+    needs: [plan, kernel, storage-nvme]
     if: needs.plan.outputs.storage == 'true'
     uses: ./.github/workflows/unix-fs-reliability.yml
     with:
       artifact: ${{ needs.kernel.outputs.artifact }}
+      nvme: ${{ needs.storage-nvme.outputs.artifact }}
 
   p13:
     needs: [plan, kernel]
@@ -195,7 +205,7 @@ jobs:
     outputs:
       attempt: ${{ steps.scope-attempt.outputs.attempt }}
     name: Bouchaud Fabric (périmètre migré)
-    needs: [plan, kernel, gpu-witness, gpu-refus, gpu, security, storage, p13, memory, ipc]
+    needs: [plan, kernel, gpu-witness, gpu-refus, storage-nvme, gpu, security, storage, p13, memory, ipc]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

@@ -15,6 +15,7 @@ MANIFEST = "fabric-bootimage.json"
 TEMOINS = {
     "banc-gpu-composition-panne": Path("boot-panne.bin"),
     "banc-gpu-refus-contexte": Path("boot-refus.bin"),
+    "banc-nvme-lectures": Path("boot-nvme-lectures.bin"),
 }
 VARIANTS = ("default", *TEMOINS)
 

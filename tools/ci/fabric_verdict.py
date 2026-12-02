@@ -28,9 +28,9 @@ def verdict(needs):
     if plan_result == "success" and not coherent:
         report["plan"] = "FAIL"
 
-    for name in ("kernel", "gpu-witness", *sorted(MIGRATED)):
+    for name in ("kernel", "gpu-witness", "storage-nvme", *sorted(MIGRATED)):
         result = needs.get(name, {}).get("result")
-        key = {"kernel": "any", "gpu-witness": "gpu"}.get(name, name)
+        key = {"kernel": "any", "gpu-witness": "gpu", "storage-nvme": "storage"}.get(name, name)
         flag = outputs.get(key)
         if report["plan"] != "PASS":
             report[name] = "BLOCKED"

@@ -138,6 +138,9 @@ jobs:
             target/bureau-utilisable/*.png
             target/calculatrice-bureau-noyau/serie.log
             target/calculatrice-bureau-noyau/*.png
+            target/notes-bureau/serie.log
+            target/notes-bureau/*.png
+            target/journal-bureau/serie.log
           if-no-files-found: error
           retention-days: 14
 

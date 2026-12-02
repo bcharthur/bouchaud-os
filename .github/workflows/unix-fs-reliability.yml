@@ -13,6 +13,10 @@ on:
         description: Image BIOS standard du run
         required: true
         type: string
+      nvme:
+        description: Image BIOS témoin banc-nvme-lectures du run
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -78,13 +82,20 @@ jobs:
           done
           exit "$r"
 
+      - uses: ./.github/actions/fabric-bootimage
+        with:
+          artifact: ${{ inputs.nvme }}
+          variant: banc-nvme-lectures
+
       - name: NVMe, concurrence et restitution des emplacements DMA (TCG)
         run: |
           boot=target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin
           bash tools/ci/run_nvme_parallele.sh "$boot" target/nvme-ci/nominal/serie.log
-          cargo bootimage --locked --features banc-nvme-lectures
-          BO_NVME_MESURE=1 bash tools/ci/run_nvme_parallele.sh "$boot" target/nvme-ci/charge/serie.log
-          BO_NVME_MESURE=1 BO_NVME_RETARD=1 bash tools/ci/run_nvme_parallele.sh "$boot" target/nvme-ci/quarantaine/serie.log
+          # Témoin compilé par la Fabric (même SHA, identité vérifiée) :
+          # l'image livrée n'est jamais remplacée.
+          temoin=boot-nvme-lectures.bin
+          BO_NVME_MESURE=1 bash tools/ci/run_nvme_parallele.sh "$temoin" target/nvme-ci/charge/serie.log
+          BO_NVME_MESURE=1 BO_NVME_RETARD=1 bash tools/ci/run_nvme_parallele.sh "$temoin" target/nvme-ci/quarantaine/serie.log
 
       - uses: actions/upload-artifact@v4
         if: always()
