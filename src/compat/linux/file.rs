@@ -592,6 +592,7 @@ pub(crate) const TRANCHE_COPIE: usize = 256 * 1024;
 /// Rend le nombre d'octets copies (moins que `wanted` seulement en fin de
 /// fichier), ou `-EFAULT` si rien n'a pu etre ecrit chez l'appelant.
 fn lit_fichier_par_tranches(node: usize, offset: usize, buffer: u64, wanted: usize) -> Result<usize, i64> {
+    crate::kernel::partage::coherence_avant_lecture(node);
     let mut tampon = alloc::vec![0u8; wanted.min(TRANCHE_COPIE)];
     let mut copies = 0usize;
     while copies < wanted {
@@ -739,6 +740,7 @@ pub fn ecrit_octets(fd: i32, data: &[u8]) -> i64 {
                 fs.touche(node); // BOUCHAUD_MTIME_STABLE_V1
                 end
             };
+            crate::kernel::partage::coherence_apres_ecriture(node, end - data.len(), &data);
             if let Some(desc) = process.files.lock().get_mut(fd) {
                 desc.offset = end;
             }
@@ -1153,6 +1155,8 @@ pub fn sys_pwrite(fd: i32, buffer: u64, count: usize, offset: i64) -> i64 {
             }
             content[offset..end].copy_from_slice(&data);
             fs.touche(node); // BOUCHAUD_MTIME_STABLE_V1
+            drop(fs);
+            crate::kernel::partage::coherence_apres_ecriture(node, offset, &data);
             data.len() as i64
         }
         FdKind::Dir(_) | FdKind::DossierMonte(_) => -errno::EISDIR,
