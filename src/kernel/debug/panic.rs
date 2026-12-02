@@ -141,5 +141,24 @@ fn panic(info: &PanicInfo) -> ! {
     );
 
     smp::arrete_les_autres_cpu();
+    // BOUCHAUD_LAB_PANIQUE_REDEMARRE_V1 -- profil LAB uniquement.
+    //
+    // Un candidat qui panique doit rendre la main au chargeur A/B : c'est lui
+    // qui decompte les essais et retombe sur le slot sain. Arretee pour de
+    // bon, la machine attendait une coupure de courant manuelle -- la
+    // reprise automatique du laboratoire n'existait pas pour ce cas. Le
+    // releve (serie, ecran, boite noire) est fait ci-dessus ; on laisse
+    // quelques secondes a l'ecran, puis on reinitialise. Une image de
+    // production garde l'arret definitif, ecran de panique affiche.
+    #[cfg(feature = "cle-lab")]
+    {
+        serial_println!("BOUCHAUD_LAB_PANIQUE_REDEMARRE delai_s=5");
+        let debut = crate::kernel::timer::monotonic_ns();
+        while crate::kernel::timer::monotonic_ns().saturating_sub(debut) < 5_000_000_000 {
+            core::hint::spin_loop();
+        }
+        crate::kernel::power::reinitialise_materiel();
+    }
+    #[cfg(not(feature = "cle-lab"))]
     idt::arret_definitif();
 }
