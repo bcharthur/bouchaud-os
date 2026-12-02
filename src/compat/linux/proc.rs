@@ -79,12 +79,20 @@ pub fn sys_fork_demande(frame: &TrapFrame, demande: DemandeClone) -> i64 {
     let debut_ns = crate::kernel::timer::monotonic_ns();
 
     let (space, compte, brk_start, brk, mmap_next, partages, limite_as, promesses,
-        clean_pages, invalidation, regions_natives, propres_prises, partages_pris, duree_references_ns) = {
+        clean_pages, invalidation, regions_natives, propres_prises, partages_pris, duree_references_ns,
+        identite_pere) = {
         let mut mm = parent.mm.lock();
         let (mut space, compte, invalidation) = match mm.space.duplicate() {
             Some(resultat) => resultat,
             None => return -errno::ENOMEM,
         };
+        // BOUCHAUD_FORK_TLB_AVANT_COW_V1 : publie SOUS `Mm`, retire apres
+        // l'acquittement de l'invalidation (plus bas, hors de `Mm`).
+        let identite_pere = invalidation.as_ref().map(|_| {
+            let identite = mm.space.identity();
+            identite.debut_invalidation_fork();
+            identite
+        });
         // Mm -> cache -> etat de la page. Ces prises n'attendent ni I/O
         // ni WaitQueue. Le parent tient encore les frames des PTE copiees.
         let debut_references_ns = crate::kernel::timer::monotonic_ns();
@@ -106,12 +114,16 @@ pub fn sys_fork_demande(frame: &TrapFrame, demande: DemandeClone) -> i64 {
         // (vvar/vDSO, zero, framebuffer) ont une duree de vie hors du Mm.
         (space, compte, mm.brk_start, mm.brk, mm.mmap_next, mm.partages.clone(),
             mm.limite_as, mm.promesses.clone(), mm.clean_pages.clone(), invalidation,
-            mm.regions_natives.clone(), propres_prises, partages_pris, duree_references_ns)
+            mm.regions_natives.clone(), propres_prises, partages_pris, duree_references_ns,
+            identite_pere)
     };
     // Le shootdown attend les ACK hors de Mm, meme sur echec de retention.
     // Aucun fils n'est visible avant cette barriere.
     if let Some(invalidation) = invalidation {
         invalidation.execute();
+    }
+    if let Some(identite) = identite_pere {
+        identite.fin_invalidation_fork();
     }
     let apres_references_ns = crate::kernel::timer::monotonic_ns();
     let apres_espace_ns = apres_references_ns.saturating_sub(duree_references_ns);
@@ -138,7 +150,7 @@ pub fn sys_fork_demande(frame: &TrapFrame, demande: DemandeClone) -> i64 {
     FORK_APPELS.fetch_add(1, Ordering::Relaxed);
     FORK_PIRE_NS.fetch_max(fin_ns.saturating_sub(debut_ns), Ordering::Relaxed);
     crate::kernel::dmesg::log_fmt(format_args!(
-        "PERF_FORK t={} pere={} enfant={} image={} duree_us={} copie_us={} references_us={} reste_us={} pages_copiees={} pages_empruntees={} kio_copies={} pages_partagees_cow={}",
+        "PERF_FORK t={} pere={} enfant={} image={} duree_us={} copie_us={} references_us={} reste_us={} pages_copiees={} pages_empruntees={} kio_copies={} pages_partagees_cow={} cow_pendant_invalidation_fork={}",
         fin_ns / 1_000_000,
         parent.pid,
         pid,
@@ -151,6 +163,7 @@ pub fn sys_fork_demande(frame: &TrapFrame, demande: DemandeClone) -> i64 {
         compte.pages_empruntees,
         kio_copies,
         compte.pages_partagees,
+        crate::kernel::vmm::FORK_TLB_AVANT_COW.load(Ordering::Relaxed),
     ));
 
     pid as i64

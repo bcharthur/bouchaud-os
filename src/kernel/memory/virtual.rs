@@ -1118,6 +1118,9 @@ struct BailGpuVma {
     bail: Arc<crate::drivers::virtio_gpu::BailGem>,
 }
 
+/// Cassures COW precedees de l'invalidation d'un `fork` en vol.
+pub static FORK_TLB_AVANT_COW: AtomicU64 = AtomicU64::new(0);
+
 /// Stable CR3 identity shared with `Mm`'s context-switch fast path.
 pub(crate) struct AddressSpaceIdentity {
     pml4: u64,
@@ -1125,9 +1128,24 @@ pub(crate) struct AddressSpaceIdentity {
     retiring: AtomicBool,
     quiescence_seq: AtomicU64,
     quiescence_waiter: AtomicU64,
+    /// BOUCHAUD_FORK_TLB_AVANT_COW_V1 : `fork` en cours dont l'invalidation
+    /// TLB des AUTRES coeurs n'est pas encore acquittee (voir
+    /// `prepare_casse_cow`).
+    invalidations_fork_en_vol: AtomicU64,
 }
 
 impl AddressSpaceIdentity {
+    /// Un `fork` vient de retrograder les PTE en COW ; ses autres coeurs
+    /// peuvent encore tenir des traductions INSCRIPTIBLES. Appele sous `Mm`.
+    pub(crate) fn debut_invalidation_fork(&self) {
+        self.invalidations_fork_en_vol.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// L'invalidation du `fork` est acquittee par tous les coeurs.
+    pub(crate) fn fin_invalidation_fork(&self) {
+        self.invalidations_fork_en_vol.fetch_sub(1, Ordering::SeqCst);
+    }
+
     pub(crate) unsafe fn try_activate(&self) -> bool {
         if self.retiring.load(Ordering::Acquire) {
             return false;
@@ -1399,6 +1417,7 @@ impl AddressSpace {
                 retiring: AtomicBool::new(false),
                 quiescence_seq: AtomicU64::new(0),
                 quiescence_waiter: AtomicU64::new(u64::MAX),
+                invalidations_fork_en_vol: AtomicU64::new(0),
             }),
             tables: hashbrown::HashSet::new(),
             pages: hashbrown::HashSet::new(),
@@ -1867,6 +1886,25 @@ impl AddressSpace {
             } else {
                 CasseCow::PasCow
             };
+        }
+        // BOUCHAUD_FORK_TLB_AVANT_COW_V1 -- C22 main@49123198 (run 46926704434,
+        // essai 5) : `/bo-navigateur` fait `fork` ; 1 ms plus tard son fil
+        // « IPC IO » faute sur un `ByteBuffer` incoherent (drapeau hors-ligne
+        // ecrit, pointeur perdu : cr2=0x2e00000000).
+        //
+        // `duplicate` retrograde les PTE du pere sous `Mm` mais n'invalide que
+        // le TLB LOCAL ; les autres coeurs sont invalides APRES `Mm` rendu.
+        // Dans cette fenetre, un fil du pere sur un autre coeur ecrit encore
+        // par sa traduction inscriptible perimee dans l'ANCIENNE frame. Si un
+        // troisieme fil casse la COW de cette page maintenant, il copie
+        // l'ancienne frame AVANT ces ecritures : elles sont perdues pour le
+        // pere. Avant de copier ou promouvoir, on execute donc nous-memes
+        // l'invalidation complete de l'espace : aucune attente du fil qui
+        // fait `fork` (il peut etre preempte), meme regle que
+        // `write_utilisateur`, qui invalide deja sous `Mm`.
+        if self.identity.invalidations_fork_en_vol.load(Ordering::SeqCst) != 0 {
+            FORK_TLB_AVANT_COW.fetch_add(1, Ordering::Relaxed);
+            self.invalidation(0, 0).execute();
         }
         let ancienne = ancienne_pte & ADDR_MASK;
         let depuis_zero = est_page_zero(ancienne);
