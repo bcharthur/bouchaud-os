@@ -115,8 +115,13 @@ static inline bo_i64 bo_waitset_create(void)
 
 /* A wait set can watch channels, events, shared regions and processes, but
  * never another wait set (BO_E_WRONG_TYPE): nesting is how a cycle forms. */
+/* Interet par defaut (ABI 1.8) : tout signal SAUF BO_SIGNAL_WRITABLE. */
 static inline bo_i64 bo_waitset_add(bo_handle_t ws, bo_handle_t target, bo_u64 key)
 { return bo__sys6(BO_NR_WAITSET_ADD, ws, target, key, 0, 0, 0); }
+
+/* ABI 1.8 : surveiller exactement `interet` (BO_SIGNAL_*), WRITABLE compris. */
+static inline bo_i64 bo_waitset_add_interet(bo_handle_t ws, bo_handle_t target, bo_u64 key, bo_u32 interet)
+{ return bo__sys6(BO_NR_WAITSET_ADD, ws, target, key, interet, 0, 0); }
 
 static inline bo_i64 bo_waitset_remove(bo_handle_t ws, bo_u64 key)
 { return bo__sys6(BO_NR_WAITSET_REMOVE, ws, key, 0, 0, 0, 0); }

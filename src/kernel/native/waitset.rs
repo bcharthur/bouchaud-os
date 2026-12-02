@@ -10,6 +10,9 @@ use super::object::Object;
 struct Watch {
     key: u64,
     object: Arc<Object>,
+    /// BOUCHAUD_WAITSET_INTERET_V1 : les seuls signaux qui rendent cette
+    /// surveillance prete.
+    interet: Signals,
 }
 
 pub struct WaitSet {
@@ -33,7 +36,7 @@ impl WaitSet {
     /// noyau non bornee. Detecter les cycles demanderait de parcourir un
     /// graphe sous verrous ; l'imbrication n'a aucun usage dans l'ABI v1 :
     /// on la refuse au point d'entree, avant toute mutation.
-    pub fn add(&self, key: u64, object: Arc<Object>) -> Result<()> {
+    pub fn add(&self, key: u64, object: Arc<Object>, interet: Signals) -> Result<()> {
         if matches!(object.as_ref(), Object::WaitSet(_)) {
             return Err(Error::WrongType);
         }
@@ -41,7 +44,7 @@ impl WaitSet {
         if watches.iter().any(|watch| watch.key == key) {
             return Err(Error::InvalidArgument);
         }
-        watches.push(Watch { key, object });
+        watches.push(Watch { key, object, interet });
         Ok(())
     }
 
@@ -56,7 +59,7 @@ impl WaitSet {
         let watches = self.watches.lock();
         let mut ready = Vec::new();
         for watch in watches.iter() {
-            let signals = watch.object.signals();
+            let signals = watch.object.signals() & watch.interet;
             if !signals.is_empty() {
                 ready.push((watch.key, signals));
                 if ready.len() == cap { break; }
@@ -66,7 +69,7 @@ impl WaitSet {
     }
 
     pub fn signals(&self) -> Signals {
-        if self.watches.lock().iter().any(|watch| !watch.object.signals().is_empty()) {
+        if self.watches.lock().iter().any(|watch| !(watch.object.signals() & watch.interet).is_empty()) {
             Signals::READABLE
         } else {
             Signals::NONE
