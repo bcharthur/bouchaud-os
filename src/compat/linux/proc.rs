@@ -311,6 +311,10 @@ fn read_string_array(addr: u64) -> Option<Vec<String>> {
 
 /// Tout le travail d'`execve`, jusqu'a la trame de la nouvelle image comprise.
 /// REVIENT toujours : voir `sys_execve`.
+fn process_pid_courant() -> i64 {
+    crate::kernel::task::current_process_local().map_or(-1, |p| p.pid as i64)
+}
+
 fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<TrapFrame, i64> {
     // BOUCHAUD_C55_LES_QUARANTE_TROIS_SECONDES
     //
@@ -369,7 +373,16 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
         match fs.resolve(&path, cwd) {
             Some(node) if fs.nodes[node].kind == crate::fs::ramfs::NodeKind::File => node,
             Some(_) => return Err(-errno::EISDIR),
-            None => return Err(-errno::ENOENT),
+            None => {
+                // BOUCHAUD_EXECVE_INTROUVABLE_V1 : un `execve` en ENOENT rend
+                // 127 au fils (posix_spawn/vfork) sans dire QUOI manquait.
+                crate::kernel::dmesg::log_fmt(format_args!(
+                    "EXECVE_INTROUVABLE pid={} chemin={} argv0={}",
+                    process_pid_courant(), path.as_str(),
+                    argv.first().map(|a| a.as_str()).unwrap_or("-"),
+                ));
+                return Err(-errno::ENOENT);
+            }
         }
     };
     let apres_ouverture_ns = crate::kernel::timer::monotonic_ns();
