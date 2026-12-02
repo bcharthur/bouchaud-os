@@ -96,6 +96,8 @@ class Expressions:
             return True
         if expr in ("failure()", "cancelled()"):
             return False
+        if "||" not in expr and "&&" in expr:
+            return all(self.evalue(partie) for partie in expr.split("&&"))
         if m := re.fullmatch(r"(.+?)\s*&&\s*(.+?)\s*\|\|\s*(.+)", expr):
             return self.valeur(m.group(2)) if self.evalue(m.group(1)) else self.valeur(m.group(3))
         if m := re.fullmatch(r"(.+?)\s*(==|!=)\s*(.+)", expr):
@@ -207,7 +209,10 @@ class Rejoueur:
         for i, etape in enumerate(self.job.get("steps", []), 1):
             nom = etape.get("name") or etape.get("uses") or (etape.get("run") or "").splitlines()[0]
             trace = {"n": i, "nom": nom}
-            if self.args.etapes and not re.search(self.args.etapes, nom) and "uses" not in etape:
+            # Le filtre épargne les prérequis : actions, et étapes à `id`
+            # (image, témoin) dont d'autres lisent le résultat.
+            if (self.args.etapes and not re.search(self.args.etapes, nom)
+                    and "uses" not in etape and "id" not in etape):
                 trace.update(statut="FILTREE")
                 self.etapes.append(trace)
                 continue
@@ -227,6 +232,10 @@ class Rejoueur:
                 statut, detail = "NON_REJOUABLE", f"expression inconnue : {e}"
                 debut = time.monotonic()
             trace.update(statut=statut, detail=detail, duree_s=round(time.monotonic() - debut, 1))
+            if etape.get("id"):
+                issue = "failure" if statut in ("ECHEC", "NON_REJOUABLE") else "success"
+                self.expr.c[f"steps.{etape['id']}.outcome"] = issue
+                self.expr.c[f"steps.{etape['id']}.conclusion"] = issue
             self.etapes.append(trace)
             print(f"  {statut:<14} {trace['duree_s']:>7}s  {nom}" + (f"  -- {detail}" if statut != "OK" else ""),
                   flush=True)
@@ -236,6 +245,8 @@ class Rejoueur:
 
     def une(self, etape: dict, env_base: dict, i: int, trace: dict) -> tuple[str, str]:
         uses = etape.get("uses", "")
+        if uses.startswith(SANS_EFFET):
+            return "SANS_OBJET", "équivalent local : dépôt et caches de l'hôte"
         avec = {k: self.expr.substitue(str(v)) for k, v in (etape.get("with") or {}).items()}
         if uses == "./.github/actions/fabric-bootimage":
             return self.image_fabric(avec)
