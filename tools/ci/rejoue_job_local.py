@@ -132,6 +132,8 @@ class Rejoueur:
             else:
                 contexte[f"inputs.{nom}"] = self.repères[nom] = f"local-{nom}"
         contexte.update({f"inputs.{k}": v for k, v in args.input.items()})
+        # Sorties d'autres jobs (`needs.X.outputs.Y`), fournies explicitement.
+        contexte.update(args.contexte)
         self.expr = Expressions(contexte)
         horo = time.strftime("%Y%m%dT%H%M%S")
         suffixe = "".join(f"__{k}-{v}" for k, v in sorted(args.matrix.items()))
@@ -289,7 +291,7 @@ class Rejoueur:
             "sha": self.sha, "arbre": self.arbre, "arbre_sale": self.sale,
             "workflow": str(self.workflow.relative_to(RACINE)),
             "workflow_sha256": empreinte(self.workflow), "job": self.job_id,
-            "matrix": self.args.matrix, "inputs": self.args.input, "inputs_reperes": self.repères,
+            "matrix": self.args.matrix, "inputs": self.args.input, "contexte": self.args.contexte, "inputs_reperes": self.repères,
             "filtre_etapes": self.args.etapes, "images_sha256": self.images,
             "outils": {"rustc": sortie(["rustc", "-V"]), "cargo": sortie(["cargo", "-V"]),
                        "qemu": sortie(["qemu-system-x86_64", "--version"]).splitlines()[0],
@@ -321,10 +323,12 @@ def main() -> int:
     ap.add_argument("--matrix", action="append")
     ap.add_argument("--input", action="append")
     ap.add_argument("--artefact", action="append")
+    ap.add_argument("--contexte", action="append", help="cle=valeur, ex. needs.artefact.outputs.liaison=entrees")
     ap.add_argument("--etapes", help="ne joue que les étapes `run:` dont le nom correspond")
     ap.add_argument("--liste", action="store_true")
     args = ap.parse_args()
     args.matrix, args.input, args.artefact = paires(args.matrix), paires(args.input), paires(args.artefact)
+    args.contexte = paires(args.contexte)
     chemin = Path(args.workflow)
     if not chemin.exists():
         chemin = RACINE / ".github/workflows" / args.workflow
