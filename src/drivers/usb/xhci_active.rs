@@ -241,9 +241,12 @@ const BUDGET_VIDANGE_BOT_NS: u64 = 20_000_000_000;
 /// rejoue rencontre une erreur de transaction (cc=4), la lecture echoue deux
 /// fois, le GPT est declare illisible et la sante n'est jamais confirmee.
 /// Ensuite, sous un trafic continu, plus aucune erreur en plusieurs minutes.
-/// Une seconde reste bornee (trois reprises au plus avant HorsService) ;
-/// `bot_latences` rend la latence reelle observee pour la reviser.
-const BUDGET_LECTURE_BOT_NS: u64 = 1_000_000_000;
+/// `bot_latences` rend la latence reelle observee pour la reviser : releve
+/// Trigkey 2026-12-02 (7d75c210), une lecture a 911 ms -- a 9 % du budget
+/// d'une seconde. Trois secondes, comme l'ecriture : depuis
+/// BOUCHAUD_USB_VERROU_PAR_CONTROLEUR_V1 l'attente ne tient que le controleur
+/// de la cle (tenue max du controleur du clavier mesuree : 2,3 ms).
+const BUDGET_LECTURE_BOT_NS: u64 = 3_000_000_000;
 
 /// Budget d'une commande BOT d'apres son opcode SCSI.
 fn budget_bot_commande(cdb: &[u8]) -> u64 {
