@@ -230,3 +230,23 @@ fn compteur_d_echecs_encodage_et_politique() {
     assert_eq!(avant_boot(2, false, false), Avant::Ecrire(2));
     assert_eq!(avant_boot(SEUIL, false, true), Avant::Ecrire(0));
 }
+
+// BOUCHAUD_PASSAGE_TYPE_STANDARD_V1 : le noyau parcourt des pages de tables
+// ACPI du firmware ; il ne prend qu'un passage valide UNIQUE.
+#[test]
+fn le_noyau_ne_prend_qu_un_passage_unique() {
+    use passage::{unique, Trouve};
+    let p = Passage { slot: Slot::A, raison: Raison::Actif, essais_restants: 0, sequence_meta: 3, boot_id: 9, meta_unique: [1; 16] };
+    let bon = passage::encode(&p);
+    let mut abime = bon;
+    abime[20] ^= 1;
+    let acpi = [b'F', b'A', b'C', b'P', 0, 1, 0, 0].repeat(8);
+    assert_eq!(unique([(0x1000, &acpi[..]), (0x2000, &abime[..])].into_iter()), Trouve::Aucun);
+    assert_eq!(unique([(0x1000, &acpi[..]), (0x2000, &bon[..]), (0x3000, &abime[..])].into_iter()), Trouve::Un(p, 0x2000));
+    // Un passage perime survivant a un redemarrage a chaud, a cote du neuf :
+    // ambigu, aucun n'est pris.
+    let mut q = p;
+    q.boot_id = 10;
+    let neuf = passage::encode(&q);
+    assert_eq!(unique([(0x2000, &bon[..]), (0x5000, &neuf[..])].into_iter()), Trouve::Plusieurs(2));
+}

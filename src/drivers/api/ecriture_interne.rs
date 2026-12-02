@@ -43,6 +43,14 @@ pub const LECTURE_SEULE: bool = cfg!(feature = "cle-usb-test");
 /// autorise, l'image est entierement en lecture seule.
 pub const GUID_AUTORISE: Option<[u8; 16]> = regle::guid_autorise(option_env!("BOUCHAUD_MEDIA_AUTORISE"));
 
+/// BOUCHAUD_LAB_CANDIDAT_DEFAILLANT_V1 : l'image se verifie en cherchant ce
+/// GUID dans le noyau. Un candidat `banc-ab-panique` n'atteint jamais le
+/// stockage : sans cette ancre, le compilateur elimine le GUID (code
+/// inatteignable) et l'image est refusee alors que la regle est la meme.
+#[cfg(feature = "cle-usb-test")]
+#[used]
+static GUID_AUTORISE_ANCRE: [u8; 16] = match GUID_AUTORISE { Some(g) => g, None => [0; 16] };
+
 static REFUSEES: AtomicU64 = AtomicU64::new(0);
 static REFUSEES_PAR_SUPPORT: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 /// Les supports (controleur xHCI, emplacement) qui ont presente le GUID

@@ -24,7 +24,8 @@
 #
 # Variables : BO_VERSION (defaut : dev-<sha12>), BO_SEQUENCE (defaut 0 : build
 # de developpement, que l'anti-retour ne confondra jamais avec une release),
-# BO_OTA_SOURCE (defaut : releases/latest/download du depot).
+# BO_OTA_SOURCE (defaut : releases/latest/download du depot ; plusieurs sources
+# separees par des espaces deviennent plusieurs lignes `source=`).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 SORTIE=${1:?usage: assemble_systeme.sh SORTIE [NATIF_LADYBIRD]}
@@ -36,6 +37,14 @@ COMMIT=$(git rev-parse HEAD)
 VERSION=${BO_VERSION:-dev-${COMMIT:0:12}}
 SEQUENCE=${BO_SEQUENCE:-0}
 SOURCE=${BO_OTA_SOURCE:-https://github.com/bcharthur/bouchaud-os/releases/latest/download}
+# BOUCHAUD_LAB_PHYSIQUE_V1 : le canal lab (miroir HTTP du laboratoire,
+# redemarrage consenti) n'existe que dans une image construite pour le labo.
+CANAL=${BO_OTA_CANAL:-stable}
+REDEMARRAGE=${BO_OTA_REDEMARRAGE:-demande}
+case "$CANAL:$REDEMARRAGE" in
+  stable:demande|lab:consenti) ;;
+  *) echo "SYSTEME_REFUSE canal_ou_redemarrage_invalide $CANAL:$REDEMARRAGE" >&2; exit 2 ;;
+esac
 [[ "$SEQUENCE" =~ ^[0-9]{1,19}$ ]] || { echo "SYSTEME_REFUSE sequence_invalide" >&2; exit 2; }
 TRAVAIL=$(mktemp -d)
 trap 'rm -rf -- "$TRAVAIL"' EXIT
@@ -81,10 +90,33 @@ if [ -n "$NATIF" ]; then
   done
   [ -d "$NATIF/resources" ] || { echo "SYSTEME_REFUSE artefact_ladybird_sans_resources" >&2; exit 2; }
   mkdir -p "$SORTIE/usr/libexec/ladybird" "$SORTIE/usr/share/ladybird/fontconfig" "$SORTIE/etc/ssl/certs"
-  for f in BouchaudBrowserHost WebContent RequestServer ImageDecoder Compositor WebWorker WebDriver webcontent-bootstrap; do
-    [ -f "$NATIF/$f" ] && cp "$NATIF/$f" "$SORTIE/usr/libexec/ladybird/$f"
-  done
-  cp "$NATIF/BouchaudBrowserHost" "$SORTIE/bo-navigateur"
+  # BOUCHAUD_LADYBIRD_PROVENANCE_V1 : chaque fichier utilise doit avoir
+  # l'empreinte que le manifeste de l'artefact annonce -- jamais un binaire
+  # pris parce qu'il etait la.
+  python3 tools/release/verifie_artefact_ladybird.py "$NATIF" > "$SORTIE/etc/bouchaud/ladybird-provenance" \
+    || { echo "SYSTEME_REFUSE artefact_ladybird_provenance" >&2; exit 2; }
+  if [ "${BO_LADYBIRD_UNIQUE:-0}" = 1 ]; then
+    # BOUCHAUD_SERVICES_UNIQUES_V1 (forme livree) : UN executable multi-appels,
+    # strippe, et des liens physiques -- six services et /bo-navigateur sur le
+    # meme noeud (tar type 1, projete sur un seul jeu de pages par le noyau).
+    # C'est ce qui fait tenir Ladybird dans un slot A/B de 107 Mio.
+    [ -f "$NATIF/BouchaudServices" ] || { echo "SYSTEME_REFUSE artefact_sans_BouchaudServices" >&2; exit 2; }
+    UNIQUE="$SORTIE/usr/libexec/ladybird/BouchaudServices"
+    strip --strip-all -o "$UNIQUE" "$NATIF/BouchaudServices"
+    for f in BouchaudBrowserHost WebContent RequestServer ImageDecoder Compositor WebWorker; do
+      ln -f "$UNIQUE" "$SORTIE/usr/libexec/ladybird/$f"
+    done
+    ln -f "$UNIQUE" "$SORTIE/bo-navigateur"
+    cp "$NATIF/webcontent-bootstrap" "$SORTIE/usr/libexec/ladybird/webcontent-bootstrap"
+    printf 'forme=services-uniques strip=all liens=%s sha256_strippe=%s\n' \
+      "$(stat -c %h "$UNIQUE")" "$(sha256sum "$UNIQUE" | cut -c1-64)" >> "$SORTIE/etc/bouchaud/ladybird-provenance"
+  else
+    for f in BouchaudBrowserHost WebContent RequestServer ImageDecoder Compositor WebWorker WebDriver webcontent-bootstrap; do
+      [ -f "$NATIF/$f" ] && cp "$NATIF/$f" "$SORTIE/usr/libexec/ladybird/$f"
+    done
+    cp "$NATIF/BouchaudBrowserHost" "$SORTIE/bo-navigateur"
+    printf 'forme=executables-separes strip=non\n' >> "$SORTIE/etc/bouchaud/ladybird-provenance"
+  fi
   cp -a "$NATIF/resources/." "$SORTIE/usr/share/ladybird/"
   cp tools/ladybird/fontconfig/fonts.conf "$SORTIE/usr/share/ladybird/fontconfig/fonts.conf"
   cp tools/ladybird/start.html "$SORTIE/usr/share/ladybird/bouchaud-start.html"
@@ -99,24 +131,26 @@ fi
 chmod 755 "$SORTIE/bin/"* "$SORTIE/doom"
 
 # --- identite et OTA -----------------------------------------------------------------
-printf 'version=%s\ncommit=%s\nsequence=%s\ncanal=stable\nmateriel=x86_64-uefi\n' \
-  "$VERSION" "$COMMIT" "$SEQUENCE" > "$SORTIE/etc/bouchaud/version"
+printf 'version=%s\ncommit=%s\nsequence=%s\ncanal=%s\nmateriel=x86_64-uefi\n' \
+  "$VERSION" "$COMMIT" "$SEQUENCE" "$CANAL" > "$SORTIE/etc/bouchaud/version"
 cat > "$SORTIE/etc/bouchaud/ota.conf" <<EOF
 # BOUCHAUD_OTA_V1 -- agent de mise a jour (/bin/bo-ota, anneau 3 ; le noyau
 # garde l'autorite et le redemarrage : src/kernel/update/ota.rs).
 # Canal stable : la derniere release NON prerelease du depot, c'est-a-dire une
 # release promue testing -> stable (.github/workflows/release-trigkey.yml).
-canal=stable
-source=$SOURCE
+# Canal lab : le miroir du laboratoire physique, redemarrage consenti.
+canal=$CANAL
+$(for s in $SOURCE; do printf 'source=%s\n' "$s"; done)
 # Telecharger et preparer le slot inactif sans demander.
 telechargement=consenti
-# Redemarrer : JAMAIS sans consentement (bo-update consentir, ou le bureau).
-redemarrage=demande
+# stable : JAMAIS de redemarrage sans consentement (bo-update consentir).
+redemarrage=$REDEMARRAGE
 EOF
 
 LIVRABLE=oui; [ "$LADYBIRD" = present ] || LIVRABLE=non
 {
   printf 'services=serviced,healthd,updated,logd,ota\ncomposited=present\ncalculatrice=present\nnotes=present\ndoom=present\nladybird=%s\n' "$LADYBIRD"
-  printf 'ota=stable\nlivrable=%s\n' "$LIVRABLE"
+  [ "$CANAL" = stable ] || LIVRABLE=non
+  printf 'ota=%s\nlivrable=%s\n' "$CANAL" "$LIVRABLE"
 } > "$SORTIE/etc/bouchaud/composants"
 echo "SYSTEME_ASSEMBLE version=$VERSION commit=${COMMIT:0:12} sequence=$SEQUENCE ladybird=$LADYBIRD livrable=$LIVRABLE fichiers=$(find "$SORTIE" -type f | wc -l) octets=$(du -sb "$SORTIE" | cut -f1)"

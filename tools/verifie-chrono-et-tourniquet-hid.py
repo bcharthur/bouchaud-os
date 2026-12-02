@@ -178,8 +178,10 @@ def main():
 
         # 4 et 6. Le tourniquet dans LES DEUX chemins, jamais contre HID.
         for nom, fonction in (
-            ("prends_le_pilote", corps(pur, "fn prends_le_pilote(")),
-            ("attends_le_pilote", corps(pur, "fn attends_le_pilote(")),
+            # BOUCHAUD_USB_VERROU_PAR_CONTROLEUR_V1 : les deux chemins sont
+            # desormais PAR controleur ; la regle d'equite y reste entiere.
+            ("prends_controleur", corps(pur, "fn prends_controleur(")),
+            ("attends_controleur", corps(pur, "fn attends_controleur(")),
         ):
             if fonction is None:
                 fautes.append("xhci_active.rs : `%s` est introuvable." % nom)

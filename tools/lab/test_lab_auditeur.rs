@@ -39,6 +39,7 @@ fn saine(t_ns: u64) -> Observation {
         desc_materiel: 60,
         desc_processeur: 4,
         bb_storage_ready: true,
+        bb_vidange_en_cours: true,
         ..Observation::default()
     }
 }
@@ -66,6 +67,7 @@ fn trigkey_fige(t_ns: u64, isr_ticks: u64) -> Observation {
         rx_missed: 0,
         chip_cmd: RX_ENB | TX_ENB,
         bb_storage_ready: true,
+        bb_vidange_en_cours: true,
         bb_records_ram: 100,
         bb_records_persistes: 100,
         ..Observation::default()
@@ -385,6 +387,26 @@ fn une_boite_noire_au_repos_n_est_pas_une_boite_noire_en_panne() {
         obs.bb_records_ram = 100;
         obs.bb_records_persistes = 100;
         assert!(!a_un(&a.examine(&obs), est_bb), "tour {tour}");
+    }
+}
+
+#[test]
+fn hors_vidage_la_ram_qui_avance_n_est_pas_une_panne() {
+    // BOUCHAUD_AUDIT_BB_CONTRAT_V3 : la trace ne part sur le support qu'a
+    // l'extinction. Pendant la session, la RAM avance seule : c'est voulu.
+    for (support, vidange) in [(true, false), (false, false), (false, true)] {
+        let mut a = Auditeur::nouveau();
+        for tour in 0..60u64 {
+            let mut obs = saine(tour * SECONDE);
+            obs.rx_paquets = tour;
+            obs.isr_rx_ok = tour;
+            obs.rx_own_rendus = tour;
+            obs.bb_storage_ready = support;
+            obs.bb_vidange_en_cours = vidange;
+            obs.bb_records_ram = 100 + tour * 5;
+            obs.bb_records_persistes = 100;
+            assert!(!a_un(&a.examine(&obs), est_bb), "support={support} vidange={vidange} tour {tour}");
+        }
     }
 }
 

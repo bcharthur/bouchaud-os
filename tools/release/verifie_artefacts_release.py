@@ -74,6 +74,10 @@ def verifie(d: Path, production: bool, cles_texte: str | None = None) -> dict:
     if (d / "disque-ab.img.sha256").read_text().split()[0] != disque:
         raise Refus("disque_modifie_depuis_la_construction (disque-ab.img.sha256)")
     ab = json.loads((d / "manifest-ab.json").read_text())
+    # BOUCHAUD_LAB_PHYSIQUE_V1 : une image de laboratoire (BRDP, cle lab,
+    # disques internes en lecture seule) n'est jamais une release.
+    if ab.get("profil", "production") != "production":
+        raise Refus(f"image_de_profil_{ab.get('profil')}")
     if ab.get("image", {}).get("sha256") != disque:
         raise Refus("disque_modifie_depuis_la_construction (manifest-ab.json)")
 

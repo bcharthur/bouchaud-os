@@ -730,11 +730,225 @@ fn blackbox_find_partition(
         if blocks < record_blocks.saturating_mul(64) {
             return Ok(false);
         }
+        // BOUCHAUD_BLACKBOX_VOLUME_V1 : un disque A/B (META present) n'est
+        // JAMAIS pris en mode dedie -- le volume lui serait retire, et avec
+        // lui META et STATE. Son enregistreur passe par le volume.
+        let mut lit = |lba: u64, s: &mut [u8; 512]| blackbox_read_blocks(controller, storage, lba, 1, s).is_ok();
+        if gpt_bb_et_meta(&mut lit).1 {
+            crate::serial_println!("BOUCHAUD_BLACKBOX_USB_PARTAGE slot={} raison=disque-ab", storage.slot_id);
+            return Ok(false);
+        }
         storage.partition_first = first;
         storage.partition_blocks = blocks;
         return Ok(true);
     }
     Ok(false)
+}
+
+// ===========================================================================
+// BOUCHAUD_BLACKBOX_VOLUME_V1 -- l'enregistreur sur la cle A/B, PAR LE VOLUME
+// ===========================================================================
+//
+// La cle A/B porte META, les slots, STATE et une partition BOUCHAUD-BLACKBOX.
+// Le mode dedie (son propre transport BOT) prendrait les points bulk et
+// retirerait le volume au systeme : sur cette cle, l'enregistreur ecrit sa
+// partition a travers le volume lie, sous le MEME jeton borne
+// (`attends_le_pilote`) que le mode dedie -- donc avec la meme surete depuis
+// le chemin de panique -- au meme emplacement `seq % places`, au meme format.
+
+/// Partition de l'enregistreur sur le volume lie : numero de liaison (0 :
+/// aucune), premier bloc, nombre de blocs.
+static VOLUME_BB_NUMERO: AtomicU32 = AtomicU32::new(0);
+static VOLUME_BB_PREMIER: AtomicU64 = AtomicU64::new(0);
+static VOLUME_BB_BLOCS: AtomicU64 = AtomicU64::new(0);
+/// Le lot en cours : `stockage_transfere` recopie la source dans son propre
+/// tampon DMA. Utilise seulement sous le jeton du pilote.
+static mut VOLUME_BB_TAMPON: [u8; BLACKBOX_DONNEES_MAX] = [0; BLACKBOX_DONNEES_MAX];
+
+/// Parcourt une GPT secteur par secteur : (partition BOUCHAUD-BLACKBOX
+/// (premier, blocs), META presente).
+fn gpt_bb_et_meta(lit: &mut impl FnMut(u64, &mut [u8; 512]) -> bool) -> (Option<(u64, u64)>, bool) {
+    let mut sector = [0u8; 512];
+    if !lit(1, &mut sector) || &sector[0..8] != b"EFI PART" {
+        return (None, false);
+    }
+    let entries_lba = le_u64(&sector, 72);
+    let entries = le_u32(&sector, 80) as usize;
+    let entry_size = le_u32(&sector, 84) as usize;
+    if entry_size < 128 || entry_size > 512 || 512 % entry_size != 0 {
+        return (None, false);
+    }
+    let t = bouchaud_update_core::disque::TYPE_META;
+    let mut meta_type = [0u8; 16];
+    meta_type[0..4].copy_from_slice(&t.d1.to_le_bytes());
+    meta_type[4..6].copy_from_slice(&t.d2.to_le_bytes());
+    meta_type[6..8].copy_from_slice(&t.d3.to_le_bytes());
+    meta_type[8..16].copy_from_slice(&t.d4);
+    let per_sector = 512 / entry_size;
+    let (mut bb, mut meta, mut cache) = (None, false, usize::MAX);
+    for index in 0..entries.min(BLACKBOX_SCAN_GPT_ENTRIES) {
+        let s = index / per_sector;
+        if s != cache {
+            if !lit(entries_lba.saturating_add(s as u64), &mut sector) {
+                return (None, false);
+            }
+            cache = s;
+        }
+        let entry = &sector[(index % per_sector) * entry_size..][..entry_size];
+        if entry[..16] == meta_type {
+            meta = true;
+        }
+        if bb.is_none() && blackbox_partition_name_matches(entry) {
+            let (first, last) = (le_u64(entry, 32), le_u64(entry, 40));
+            let record_blocks = (BLACKBOX_RECORD_BYTES / 512) as u64;
+            if first != 0 && last >= first && last - first + 1 >= record_blocks * 64 {
+                bb = Some((first, last - first + 1));
+            }
+        }
+    }
+    (bb, meta)
+}
+
+/// Appelee quand le volume USB vient d'etre publie (contexte du pilote) :
+/// retient la partition de l'enregistreur si ce support est un disque A/B.
+fn decouvre_bb_volume(controller: &mut Controller, device: &mut Device, index: usize, numero: liaison::Numero) {
+    if controller.stockages[index].taille_bloc != 512 {
+        return;
+    }
+    let mut lit = |lba: u64, s: &mut [u8; 512]| {
+        stockage_transfere(controller, device, index, false, lba, 1, &mut s[..], None) == 1
+    };
+    if let (Some((premier, blocs)), true) = gpt_bb_et_meta(&mut lit) {
+        VOLUME_BB_PREMIER.store(premier, Ordering::Release);
+        VOLUME_BB_BLOCS.store(blocs, Ordering::Release);
+        VOLUME_BB_NUMERO.store(numero, Ordering::Release);
+        crate::serial_println!(
+            "BOUCHAUD_BLACKBOX_VOLUME numero={} premier={} blocs={} places={}",
+            numero, premier, blocs, blocs / (BLACKBOX_RECORD_BYTES / 512) as u64,
+        );
+    }
+}
+
+/// L'enregistreur peut-il poser sur le volume lie ? (Sans E/S.)
+fn volume_bb_pret() -> bool {
+    let n = VOLUME_BB_NUMERO.load(Ordering::Acquire);
+    n != 0 && VOLUME_BB_BLOCS.load(Ordering::Acquire) != 0 && liaison_courante().cible() == Some(n)
+}
+
+/// Sous le jeton : le support lie, s'il est celui de la partition retenue.
+/// BOUCHAUD_USB_VERROU_PAR_CONTROLEUR_V1 : le jeton est celui du SEUL
+/// controleur du support, pris ici et rendu a la fin de `action` -- par lot
+/// d'ecriture, ce qui laisse passer un clavier qui partagerait ce controleur.
+unsafe fn avec_le_volume_bb<R>(action: impl FnOnce(&mut Controller, &mut Device, usize) -> R) -> Option<R> {
+    avec_le_support(Proprietaire::VidageBlackbox, ATTENTE_VIDAGE_NS, |lie| {
+        let (controleur, index, numero) = lie?;
+        if numero != VOLUME_BB_NUMERO.load(Ordering::Acquire) {
+            return None;
+        }
+        let slot = controleur.stockages[index].slot_id as usize;
+        let mut device = controleur.devices.get_mut(slot)?.take()?;
+        let r = action(controleur, &mut device, index);
+        controleur.devices[slot] = Some(device);
+        Some(r)
+    })
+    .flatten()
+}
+
+/// BOUCHAUD_BLACKBOX_RELECTURE_V1 -- relit la partition BLACKBOX du volume en
+/// LECTURE seule, par lots de 16 emplacements (64 Kio), le jeton du
+/// controleur etant rendu entre deux lots. `visite(place, emplacement)` recoit
+/// chaque emplacement de 4 Kio tel qu'il est sur le support. Rend
+/// (emplacements lus, lots illisibles).
+pub fn blackbox_relis_volume(mut visite: impl FnMut(u64, &[u8])) -> Result<(u64, u64), &'static str> {
+    if !volume_bb_pret() {
+        return Err("volume_absent");
+    }
+    let record_blocks = (BLACKBOX_RECORD_BYTES / 512) as u64;
+    let (premier, blocs) = (VOLUME_BB_PREMIER.load(Ordering::Acquire), VOLUME_BB_BLOCS.load(Ordering::Acquire));
+    let places = blocs / record_blocks;
+    const LOT: u64 = 16;
+    let mut tampon = alloc::vec![0u8; LOT as usize * BLACKBOX_RECORD_BYTES];
+    let (mut lus, mut illisibles) = (0u64, 0u64);
+    let mut place = 0u64;
+    while place < places {
+        let n = LOT.min(places - place);
+        let lba = premier.saturating_add(place * record_blocks);
+        let nb = (n * record_blocks) as usize;
+        let zone = &mut tampon[..n as usize * BLACKBOX_RECORD_BYTES];
+        let ok = unsafe {
+            avec_le_volume_bb(|c, d, i| stockage_transfere(c, d, i, false, lba, nb, zone, None) == nb)
+        } == Some(true);
+        if ok {
+            for k in 0..n as usize {
+                visite(place + k as u64, &tampon[k * BLACKBOX_RECORD_BYTES..(k + 1) * BLACKBOX_RECORD_BYTES]);
+            }
+            lus += n;
+        } else {
+            illisibles += 1;
+        }
+        place += n;
+    }
+    Ok((lus, illisibles))
+}
+
+/// Le vidage d'un lot par le volume : meme decoupage que le mode dedie.
+fn blackbox_vidange_volume(maximum: usize, fournit: &mut impl FnMut(&mut [u8]) -> Option<u64>) -> usize {
+    let record_blocks = (BLACKBOX_RECORD_BYTES / 512) as u64;
+    let (premier, blocs) = (VOLUME_BB_PREMIER.load(Ordering::Acquire), VOLUME_BB_BLOCS.load(Ordering::Acquire));
+    let places = blocs / record_blocks;
+    if places == 0 {
+        return 0;
+    }
+    #[allow(static_mut_refs)]
+    let tampon = unsafe { &mut VOLUME_BB_TAMPON };
+    let ecris = |lot: usize, place: u64, tampon: &[u8]| -> bool {
+        let n = lot * BLACKBOX_RECORD_BYTES / 512;
+        let lba = premier.saturating_add(place.saturating_mul(record_blocks));
+        let ok = unsafe {
+            avec_le_volume_bb(|c, d, i| {
+                let mut vide: [u8; 0] = [];
+                stockage_transfere(c, d, i, true, lba, n, &mut vide, Some(&tampon[..lot * BLACKBOX_RECORD_BYTES])) == n
+            })
+        } == Some(true);
+        if ok {
+            BLACKBOX_WRITES.fetch_add(lot as u64, Ordering::Relaxed);
+        } else {
+            BLACKBOX_FAILURES.fetch_add(1, Ordering::Relaxed);
+        }
+        ok
+    };
+    let (mut lot, mut place_debut, mut poses) = (0usize, 0u64, 0usize);
+    while poses + lot < maximum {
+        let zone = &mut tampon[lot * BLACKBOX_RECORD_BYTES..][..BLACKBOX_RECORD_BYTES];
+        let Some(seq) = fournit(zone) else { break };
+        let place = seq % places;
+        if lot > 0 && place != place_debut + lot as u64 {
+            // Le tour de l'anneau du support : ecrire ce qui precede, puis
+            // ouvrir le lot suivant avec l'enregistrement recu.
+            let (avant, dernier) = tampon.split_at_mut(lot * BLACKBOX_RECORD_BYTES);
+            if !ecris(lot, place_debut, avant) {
+                return poses;
+            }
+            poses += lot;
+            avant[..BLACKBOX_RECORD_BYTES].copy_from_slice(&dernier[..BLACKBOX_RECORD_BYTES]);
+            lot = 0;
+        }
+        if lot == 0 {
+            place_debut = place;
+        }
+        lot += 1;
+        if lot * BLACKBOX_RECORD_BYTES == tampon.len() {
+            if !ecris(lot, place_debut, tampon) {
+                return poses;
+            }
+            poses += lot;
+            lot = 0;
+        }
+    }
+    if lot > 0 && ecris(lot, place_debut, tampon) {
+        poses += lot;
+    }
+    poses
 }
 
 fn configure_blackbox_storage(
@@ -1015,7 +1229,7 @@ pub fn blackbox_storage_ready() -> bool {
     if SUPPORT_COUPE.load(Ordering::Acquire) {
         return false;
     }
-    BLACKBOX_STORAGE_READY.load(Ordering::Acquire)
+    BLACKBOX_STORAGE_READY.load(Ordering::Acquire) || volume_bb_pret()
 }
 
 pub fn blackbox_storage_counters() -> (u64, u64) {
@@ -1056,7 +1270,8 @@ pub fn blackbox_vidange_lot(
     maximum: usize,
     mut fournit: impl FnMut(&mut [u8]) -> Option<u64>,
 ) -> usize {
-    if !BLACKBOX_STORAGE_READY.load(Ordering::Acquire) {
+    let par_le_volume = !BLACKBOX_STORAGE_READY.load(Ordering::Acquire);
+    if par_le_volume && !volume_bb_pret() {
         return 0;
     }
     let maximum = lot_courant(maximum.min(BLACKBOX_RECORDS_PAR_LOT));
@@ -1079,22 +1294,30 @@ pub fn blackbox_vidange_lot(
     // ceder `avec_le_pilote_usb`, et sans elle une lecture soutenue garde le
     // verrou presque en continu.
     super::xhci_active::enregistreur_a_saute(crate::kernel::timer::monotonic_ns());
-    let Some(_jeton) = attends_le_pilote(Proprietaire::VidageBlackbox, ATTENTE_VIDAGE_NS) else {
-        BLACKBOX_BUSY_SKIPS.fetch_add(1, Ordering::Relaxed);
-        return 0;
-    };
-    super::xhci_active::enregistreur_a_reussi();
+    // BOUCHAUD_USB_VERROU_PAR_CONTROLEUR_V1 : plus de jeton global. Le volume
+    // prend le jeton de SON controleur a chaque lot (`avec_le_volume_bb`) ;
+    // le mode dedie prend celui du controleur qui porte le support.
+    if par_le_volume {
+        let poses = blackbox_vidange_volume(maximum, &mut fournit);
+        if poses != 0 {
+            super::xhci_active::enregistreur_a_reussi();
+        }
+        return poses;
+    }
 
     let mut poses = 0usize;
-    unsafe {
-        #[allow(static_mut_refs)]
-        let Some(runtime) = RUNTIME.as_mut() else {
-            return 0;
-        };
-        for controller in runtime.controllers.iter_mut() {
+    let mut tenu = false;
+    {
+        for ic in 0..nombre_controleurs() {
+            let Some(mut jeton) = attends_controleur(Proprietaire::VidageBlackbox, ic, ATTENTE_VIDAGE_NS) else {
+                continue;
+            };
+            tenu = true;
+            let controller: &mut Controller = &mut jeton;
             let Some(mut storage) = controller.blackbox_storage.take() else {
                 continue;
             };
+            super::xhci_active::enregistreur_a_reussi();
             poses = blackbox_vidange_un_support(controller, &mut storage, maximum, &mut fournit);
             controller.blackbox_storage = Some(storage);
             // UN SEUL SUPPORT EST SOLLICITE PAR APPEL, MEME S'IL ECHOUE.
@@ -1106,6 +1329,9 @@ pub fn blackbox_vidange_lot(
             // repasse au tour suivant, entier.
             break;
         }
+    }
+    if !tenu {
+        BLACKBOX_BUSY_SKIPS.fetch_add(1, Ordering::Relaxed);
     }
     poses
 }
@@ -1454,24 +1680,41 @@ pub fn blackbox_force_sync() -> bool {
 
 /// Comme `blackbox_force_sync`, mais dit POURQUOI quand elle echoue.
 pub fn blackbox_force_sync_detaille() -> (bool, u8) {
-    if !BLACKBOX_STORAGE_READY.load(Ordering::Acquire) {
+    let par_le_volume = !BLACKBOX_STORAGE_READY.load(Ordering::Acquire);
+    if par_le_volume && !volume_bb_pret() {
         return (false, SYNC_SANS_SUPPORT);
     }
     super::xhci_active::enregistreur_a_saute(crate::kernel::timer::monotonic_ns());
-    let Some(_jeton) = attends_le_pilote(Proprietaire::VidageBlackbox, ATTENTE_VIDAGE_NS) else {
-        return (false, SYNC_VERROU_REFUSE);
-    };
-    super::xhci_active::enregistreur_a_reussi();
+    if par_le_volume {
+        // `SYNCHRONIZE CACHE` sur le support lie, sous le jeton de SON
+        // controleur (pris par `avec_le_volume_bb`).
+        return match unsafe { avec_le_volume_bb(|c, d, i| stockage_vidange(c, d, i)) } {
+            Some(Ok(())) => {
+                super::xhci_active::enregistreur_a_reussi();
+                (true, SYNC_OK)
+            }
+            Some(Err(_)) => (false, SYNC_PILOTE_KO),
+            None => (false, SYNC_VERROU_REFUSE),
+        };
+    }
     let mut synced = false;
     let mut failed = false;
-    unsafe {
-        if let Some(runtime) = RUNTIME.as_mut() {
-            for controller in runtime.controllers.iter_mut() {
-                let Some(mut storage) = controller.blackbox_storage.take() else { continue; };
-                if blackbox_sync_cache(controller, &mut storage) { synced = true; } else { failed = true; }
-                controller.blackbox_storage = Some(storage);
-            }
-        }
+    let mut refuse = false;
+    for ic in 0..nombre_controleurs() {
+        let Some(mut jeton) = attends_controleur(Proprietaire::VidageBlackbox, ic, ATTENTE_VIDAGE_NS) else {
+            refuse = true;
+            continue;
+        };
+        let controller: &mut Controller = &mut jeton;
+        let Some(mut storage) = controller.blackbox_storage.take() else { continue; };
+        if blackbox_sync_cache(controller, &mut storage) { synced = true; } else { failed = true; }
+        controller.blackbox_storage = Some(storage);
+    }
+    if !synced && !failed && refuse {
+        return (false, SYNC_VERROU_REFUSE);
+    }
+    if synced {
+        super::xhci_active::enregistreur_a_reussi();
     }
     if synced && !failed {
         (true, SYNC_OK)

@@ -132,6 +132,16 @@ else
     echecs=$((echecs + 1))
 fi
 
+# BOUCHAUD_LAB_PHYSIQUE_V1 : les jugements de l'hote du laboratoire physique.
+echo
+echo "laboratoire physique :"
+if sortie_labo=$(python3 -m unittest discover -s tools/lab -p 'test_*.py' -v 2>&1); then
+    echo "$sortie_labo" | grep -E '^(Ran |OK)' || echo ok
+else
+    echo "$sortie_labo"
+    echecs=$((echecs + 1))
+fi
+
 # LE BANC D'IMAGES DOIT ETRE JUSTE AVANT DE SERVIR A ACCUSER LE PORT.
 #
 # Il annonce, pour chaque image, les pixels qu'elle contient. Si cette annonce

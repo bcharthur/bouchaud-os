@@ -673,6 +673,11 @@ static int qualify(void)
 #define CRITICAL_PROFILE  3
 #define HEALTH_WINDOW     (3000 * MS)
 #define HEALTH_DEADLINE   (90000 * MS)
+/* BOUCHAUD_META_ILLISIBLE_DISTINCT_V1 : -BO_E_DEVICE = META momentanement
+ * illisible (E/S), rien d'ecrit. On reessaie, borne : au-dela, le boot reste
+ * non confirme et le chargeur fait son travail (repli), comme avant. */
+#define HEALTH_COMMIT_TRIES 5
+#define HEALTH_COMMIT_RETRY (2000 * MS)
 
 enum sys_state { SYS_BOOTING, SYS_STARTING, SYS_HEALTHY, SYS_DEGRADED, SYS_RECOVERY, SYS_SHUTDOWN };
 
@@ -729,6 +734,8 @@ static int system_mode(const struct bo_start *start)
     bo_handle_t cap = 0, install = 0;
     bo_u64 t0, healthy_since = 0;
     int committed = 0, k;
+    int commit_tries = 0;
+    bo_u64 commit_retry_at = 0;
 
     /* [0] health capability (kept), [1] install capability (passed to
      * updated only). Recognised by kind AND rights, never by position alone. */
@@ -804,17 +811,25 @@ static int system_mode(const struct bo_start *start)
             continue;
         }
         if (!healthy_since) healthy_since = t;
-        if (t - healthy_since < HEALTH_WINDOW || sys == SYS_HEALTHY) continue;
-        sys_to(SYS_HEALTHY, committed ? "critical_services_back" : "critical_services_running_window");
+        if (sys == SYS_HEALTHY && !(commit_retry_at && t >= commit_retry_at)) continue;
+        if (sys != SYS_HEALTHY) {
+            if (t - healthy_since < HEALTH_WINDOW) continue;
+            sys_to(SYS_HEALTHY, committed ? "critical_services_back" : "critical_services_running_window");
+        }
         if (!committed) {
             bo_i64 rc;
+            int transitoire;
             rc = cap ? bo_update_commit_health(cap) : -BO_E_BAD_HANDLE;
-            log_event(rc >= 0 ? 6 : 2, "serviced", 0, "health_commit", rc == 0 ? "result=committed" : rc == 1 ? "result=already_good" : "result=refused");
-            committed = 1;
+            commit_tries++;
+            transitoire = rc == -BO_E_DEVICE && commit_tries < HEALTH_COMMIT_TRIES;
+            log_event(rc >= 0 ? 6 : 2, "serviced", 0, "health_commit", rc == 0 ? "result=committed" : rc == 1 ? "result=already_good" : transitoire ? "result=retry" : "result=refused");
+            committed = !transitoire;
+            commit_retry_at = transitoire ? t + HEALTH_COMMIT_RETRY : 0;
             bo_say("SERVICED_HEALTH_COMMIT");
             kv("rc", rc);
             kv("window_ms", (bo_i64)(HEALTH_WINDOW / MS));
-            bo_say(rc == 0 ? " result=committed\n" : rc == 1 ? " result=already_good\n" : " result=refused\n");
+            kv("essai", commit_tries);
+            bo_say(rc == 0 ? " result=committed\n" : rc == 1 ? " result=already_good\n" : transitoire ? " result=retry\n" : " result=refused\n");
             if (cap) say_update_state(cap);
         }
     }

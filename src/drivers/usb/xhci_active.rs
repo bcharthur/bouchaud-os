@@ -209,6 +209,82 @@ const BUDGET_SCRUTATION_NS: u64 = 4_000_000;
 /// une cle qui ne repond pas -- et la reponse est la reprise, pas l'attente.
 const BUDGET_RUNTIME_BOT_NS: u64 = 60_000_000;
 
+/// BOUCHAUD_USB_BOT_BUDGET_ECRITURE_V1 -- le budget d'une commande, selon CE
+/// qu'elle demande au support.
+///
+/// Les soixante millisecondes ci-dessus sont justes pour une LECTURE. Une
+/// ECRITURE sur une vraie cle flash attend que le controleur de la cle ait
+/// programme ses pages, et une ecriture soutenue (installation OTA : 112 Mio)
+/// y declenche des pauses internes (effacement, ramasse-miettes) bien
+/// au-dela. Releve physique Trigkey du 2026-12-01 : apres l'installation, le
+/// transport etait HorsService (plus de 1 500 `bot-hors-service`, GPT
+/// illisible), l'installation refusee ; sous QEMU, ou l'ecriture est
+/// instantanee, rien. Une echeance sur une ecriture n'est donc pas « une cle
+/// qui ne repond pas » : c'est une cle qui travaille, et la reprise que
+/// l'echeance declenche, envoyee pendant ce travail, echoue a son tour.
+///
+/// Le verrou du pilote reste tenu pendant l'attente : une ecriture ou une
+/// vidange lente fait attendre la scrutation HID, ce qui vaut mieux qu'un
+/// support perdu jusqu'au redemarrage. Les lectures gardent le budget court.
+const BUDGET_ECRITURE_BOT_NS: u64 = 3_000_000_000;
+/// `SYNCHRONIZE CACHE` vide TOUT le cache de la cle : plusieurs secondes sont
+/// normales sur une cle chargee.
+const BUDGET_VIDANGE_BOT_NS: u64 = 20_000_000_000;
+/// BOUCHAUD_USB_BOT_BUDGET_LECTURE_V1 -- toute AUTRE commande (lecture, TEST
+/// UNIT READY, READ CAPACITY...).
+///
+/// Les soixante millisecondes ne valent pas non plus pour une lecture : une
+/// cle flash au repos se reveille avant de repondre. Releve physique Trigkey
+/// du 2026-12-02 (SanDisk 0781:5591, image 6df751f7) : les budgets passent en
+/// runtime a 10:44:40 ; la premiere lecture, 3 s plus tard (commit de sante,
+/// GPT LBA 1), expire ; la reprise part pendant que la cle travaille, le CBW
+/// rejoue rencontre une erreur de transaction (cc=4), la lecture echoue deux
+/// fois, le GPT est declare illisible et la sante n'est jamais confirmee.
+/// Ensuite, sous un trafic continu, plus aucune erreur en plusieurs minutes.
+/// `bot_latences` rend la latence reelle observee pour la reviser : releve
+/// Trigkey 2026-12-02 (7d75c210), une lecture a 911 ms -- a 9 % du budget
+/// d'une seconde. Trois secondes, comme l'ecriture : depuis
+/// BOUCHAUD_USB_VERROU_PAR_CONTROLEUR_V1 l'attente ne tient que le controleur
+/// de la cle (tenue max du controleur du clavier mesuree : 2,3 ms).
+const BUDGET_LECTURE_BOT_NS: u64 = 3_000_000_000;
+
+/// Budget d'une commande BOT d'apres son opcode SCSI.
+fn budget_bot_commande(cdb: &[u8]) -> u64 {
+    let base = budget_bot();
+    match cdb.first().copied() {
+        // WRITE(10), WRITE(12), WRITE(16), WRITE SAME(10/16)
+        Some(0x2A | 0xAA | 0x8A | 0x41 | 0x93) => base.max(BUDGET_ECRITURE_BOT_NS),
+        // SYNCHRONIZE CACHE(10), SYNCHRONIZE CACHE(16)
+        Some(0x35 | 0x91) => base.max(BUDGET_VIDANGE_BOT_NS),
+        _ => base.max(BUDGET_LECTURE_BOT_NS),
+    }
+}
+
+/// Latence des commandes BOT abouties au premier essai (mesure, pas politique).
+static BOT_DUREE_MAX_NS: AtomicU64 = AtomicU64::new(0);
+static BOT_OPCODE_PLUS_LENT: AtomicU64 = AtomicU64::new(0);
+/// Commandes abouties au-dela de l'ancien budget de 60 ms : chacune etait,
+/// avant BOUCHAUD_USB_BOT_BUDGET_LECTURE_V1, une echeance et une reprise.
+static BOT_LENTES: AtomicU64 = AtomicU64::new(0);
+
+fn note_duree_bot(opcode: u8, duree_ns: u64) {
+    if duree_ns > BUDGET_RUNTIME_BOT_NS {
+        BOT_LENTES.fetch_add(1, Ordering::Relaxed);
+    }
+    if BOT_DUREE_MAX_NS.fetch_max(duree_ns, Ordering::Relaxed) < duree_ns {
+        BOT_OPCODE_PLUS_LENT.store(opcode as u64, Ordering::Relaxed);
+    }
+}
+
+/// (duree max ns, opcode de cette commande, commandes > 60 ms).
+pub fn bot_latences() -> (u64, u8, u64) {
+    (
+        BOT_DUREE_MAX_NS.load(Ordering::Relaxed),
+        BOT_OPCODE_PLUS_LENT.load(Ordering::Relaxed) as u8,
+        BOT_LENTES.load(Ordering::Relaxed),
+    )
+}
+
 /// Le bring-up est-il termine ?
 ///
 /// Pose une fois, quand l'interface prend la main. Avant : la patience de
@@ -344,7 +420,6 @@ static HID_CONTROL_FAILS: AtomicUsize = AtomicUsize::new(0);
 /// aux deux.
 static DERNIER_CODE_CONTROLE: AtomicUsize = AtomicUsize::new(0);
 static CONTROLLERS: AtomicUsize = AtomicUsize::new(0);
-static RUNTIME_BUSY: AtomicBool = AtomicBool::new(false);
 
 // ===========================================================================
 // BOUCHAUD_JETON_DU_PILOTE_V1 : le verrou se rend tout seul
@@ -377,7 +452,10 @@ static RUNTIME_BUSY: AtomicBool = AtomicBool::new(false);
 
 use crate::drivers::proprietaire_runtime::{Proprietaire, Registre};
 
-static VERROU: Registre = Registre::neuf();
+/// BOUCHAUD_USB_VERROU_PAR_CONTROLEUR_V1 : nombre maximal de controleurs
+/// geres ; un registre (detenteur, durees, contentions) par controleur.
+pub const MAX_CONTROLEURS: usize = 8;
+static VERROUS: [Registre; MAX_CONTROLEURS] = [const { Registre::neuf() }; MAX_CONTROLEURS];
 
 // BOUCHAUD_TOURNIQUET_V1 : la cession etait une politesse, pas une barriere.
 //
@@ -409,111 +487,139 @@ pub fn tourniquet_compteurs() -> (u64, u64, u64) {
 /// Il ne se construit que par `prends_le_pilote` ou `attends_le_pilote`, et il
 /// n'expose aucun moyen de le rendre a la main : oublier de rendre le verrou
 /// n'est plus une faute qu'on puisse commettre.
-struct Jeton;
+/// La vue PARTAGEE du pilote. Le vecteur des cellules est fige apres la mise
+/// en route : toute mutation d'un controleur passe par SA garde.
+fn runtime() -> Option<&'static Runtime> {
+    // SAFETY: `RUNTIME` n'est ecrit que par `bring_up`, une fois, avant que
+    // les fils du pilote (HID, repli, enregistreur, systeme de fichiers) ne
+    // demarrent ; on n'en prend ensuite que des references partagees.
+    unsafe { (*core::ptr::addr_of!(RUNTIME)).as_ref() }
+}
 
-impl Drop for Jeton {
+fn nombre_controleurs() -> usize {
+    runtime().map(|r| r.controllers.len().min(MAX_CONTROLEURS)).unwrap_or(0)
+}
+
+/// Le jeton d'UN controleur : l'acces exclusif a ce controleur seulement.
+/// Le registre est note libere AVANT que la cellule ne soit rendue (ordre de
+/// destruction : `drop` puis les champs).
+struct JetonCtl {
+    garde: crate::drivers::cellule_controleur::Garde<'static, Controller>,
+    ic: usize,
+}
+
+impl core::ops::Deref for JetonCtl {
+    type Target = Controller;
+    fn deref(&self) -> &Controller { &self.garde }
+}
+
+impl core::ops::DerefMut for JetonCtl {
+    fn deref_mut(&mut self) -> &mut Controller { &mut self.garde }
+}
+
+impl Drop for JetonCtl {
     fn drop(&mut self) {
-        VERROU.note_liberation(crate::kernel::timer::monotonic_ns());
-        RUNTIME_BUSY.store(false, Ordering::Release);
+        VERROUS[self.ic].note_liberation(crate::kernel::timer::monotonic_ns());
     }
 }
 
-/// Prend le pilote SANS attendre. `None` s'il est deja pris.
-///
-/// C'est la prise des chemins qui ne peuvent pas attendre : la scrutation HID
-/// tourne mille fois par seconde, et le pont EP0 la suit.
-fn prends_le_pilote(qui: Proprietaire) -> Option<Jeton> {
-    if injecte(INJECTE_VERROU_TENU) {
-        VERROU.note_contention();
+/// Prend le controleur `ic` s'il est libre. Ne bloque jamais.
+fn prends_controleur(qui: Proprietaire, ic: usize) -> Option<JetonCtl> {
+    if ic >= MAX_CONTROLEURS {
         return None;
     }
-    // LE PASSAGE RESERVE SE RESPECTE AVANT MEME D'ESSAYER.
-    //
-    // Tenter l'echange compare puis le rendre laisserait une fenetre ou le
-    // verrou est pris par quelqu'un qui allait le rendre : la scrutation, qui
-    // tente au meme instant, echouerait quand meme. On ne tente pas.
+    if injecte(INJECTE_VERROU_TENU) {
+        VERROUS[ic].note_contention();
+        return None;
+    }
+    // L'equite HID d'abord : un consommateur patient cede quand le clavier a
+    // ete affame (meme regle qu'avec l'ancien verrou unique).
     if qui != Proprietaire::Hid
         && TOURNIQUET.doit_ceder(
             crate::kernel::timer::monotonic_ns(),
             crate::drivers::equite_pilote::RESERVATION_MAXIMALE_NS,
         )
     {
-        VERROU.note_contention();
+        VERROUS[ic].note_contention();
         return None;
     }
-    if RUNTIME_BUSY
-        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-        .is_err()
-    {
-        VERROU.note_contention();
+    let cellule = runtime()?.controllers.get(ic)?;
+    let Some(garde) = cellule.essaie() else {
+        VERROUS[ic].note_contention();
         return None;
-    }
-    VERROU.note_prise(qui, crate::kernel::timer::monotonic_ns());
+    };
+    VERROUS[ic].note_prise(qui, crate::kernel::timer::monotonic_ns());
     if qui == Proprietaire::Hid {
-        // La scrutation a eu son tour : le passage se rouvre immediatement.
         TOURNIQUET.libere();
     }
-    Some(Jeton)
+    Some(JetonCtl { garde, ic })
 }
 
-/// Prend le pilote, au plus `budget_ns`. `None` si le budget expire.
-///
-/// L'attente est BORNEE EN TEMPS et non en tours : la meme constante de tours
-/// vaut trente millisecondes sur une machine et trois cents sur une autre,
-/// selon le cout d'un `pause`. Une borne en nanosecondes vaut ce qu'elle
-/// annonce, partout -- et c'est elle qu'on peut confronter au budget d'un
-/// transfert.
-fn attends_le_pilote(qui: Proprietaire, budget_ns: u64) -> Option<Jeton> {
+/// Attend le controleur `ic`, au plus `budget_ns`, SANS rien tenir d'autre :
+/// une attente ne se fait jamais verrou tenu (aucun interblocage possible).
+fn attends_controleur(qui: Proprietaire, ic: usize, budget_ns: u64) -> Option<JetonCtl> {
+    if ic >= MAX_CONTROLEURS {
+        return None;
+    }
     let debut = crate::kernel::timer::monotonic_ns();
     let mut premier = true;
     loop {
         let maintenant = crate::kernel::timer::monotonic_ns();
-        // MEME BARRIERE POUR LE CONSOMMATEUR PATIENT.
-        //
-        // C'est lui que le banc a mesure a quatre-vingt-dix pour cent des
-        // refus opposes a la scrutation : le systeme de fichiers attend le
-        // verrou en continu, et son attente PREND le verrou des qu'il se
-        // libere. Sans cette barriere ici, le tourniquet ne protegerait de
-        // rien du tout.
-        if qui != Proprietaire::Hid
-            && TOURNIQUET.doit_ceder(
-                maintenant,
-                crate::drivers::equite_pilote::RESERVATION_MAXIMALE_NS,
-            )
-        {
-            if premier {
-                VERROU.note_contention();
-                premier = false;
+        // Meme barriere pour le consommateur patient : sans elle, son attente
+        // reprendrait le verrou des qu'il se libere et affamerait le clavier.
+        let cede = qui != Proprietaire::Hid
+            && TOURNIQUET.doit_ceder(maintenant, crate::drivers::equite_pilote::RESERVATION_MAXIMALE_NS);
+        if !cede {
+            let cellule = runtime()?.controllers.get(ic)?;
+            if let Some(garde) = cellule.essaie() {
+                VERROUS[ic].note_prise(qui, crate::kernel::timer::monotonic_ns());
+                if qui == Proprietaire::Hid {
+                    TOURNIQUET.libere();
+                }
+                return Some(JetonCtl { garde, ic });
             }
-            if maintenant.saturating_sub(debut) >= budget_ns {
-                VERROU.note_expiration();
-                return None;
-            }
-            core::hint::spin_loop();
-            continue;
-        }
-        if RUNTIME_BUSY
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_ok()
-        {
-            VERROU.note_prise(qui, crate::kernel::timer::monotonic_ns());
-            return Some(Jeton);
         }
         if premier {
-            VERROU.note_contention();
+            VERROUS[ic].note_contention();
             premier = false;
         }
         if crate::kernel::timer::monotonic_ns().saturating_sub(debut) >= budget_ns {
-            VERROU.note_expiration();
+            VERROUS[ic].note_expiration();
             return None;
         }
         core::hint::spin_loop();
     }
 }
 
-/// Qui tient le pilote, depuis quand, et combien de temps au pire.
+/// L'etat du verrou le plus « charge » : le controleur tenu depuis le plus
+/// longtemps, sinon celui du controleur 0. Les compteurs sont SOMMES sur
+/// tous les controleurs (prises, contentions, expirations).
 pub fn etat_du_verrou() -> crate::drivers::proprietaire_runtime::Etat {
-    VERROU.etat(crate::kernel::timer::monotonic_ns())
+    let maintenant = crate::kernel::timer::monotonic_ns();
+    let n = nombre_controleurs().max(1);
+    let mut retenu = VERROUS[0].etat(maintenant);
+    let (mut prises, mut contentions, mut expirations) = (0u64, 0u64, 0u64);
+    for r in VERROUS.iter().take(n) {
+        let e = r.etat(maintenant);
+        prises += e.prises;
+        contentions += e.contentions;
+        expirations += e.expirations;
+        if !e.libre() && (retenu.libre() || e.tenue_courante_ns > retenu.tenue_courante_ns) {
+            retenu = e;
+        } else if retenu.libre() && e.tenue_max_ns > retenu.tenue_max_ns {
+            retenu.tenue_max_ns = e.tenue_max_ns;
+            retenu.tenue_max_proprietaire = e.tenue_max_proprietaire;
+        }
+    }
+    retenu.prises = prises;
+    retenu.contentions = contentions;
+    retenu.expirations = expirations;
+    retenu
+}
+
+/// L'etat du verrou d'UN controleur (BRDP, banc HID).
+pub fn etat_du_verrou_de(ic: usize) -> Option<crate::drivers::proprietaire_runtime::Etat> {
+    (ic < nombre_controleurs()).then(|| VERROUS[ic].etat(crate::kernel::timer::monotonic_ns()))
 }
 
 // BOUCHAUD_ECART_DE_SCRUTATION_HID_V1
@@ -603,6 +709,16 @@ fn note_poll_servi(maintenant_ns: u64) {
     }
     let ecart = maintenant_ns.saturating_sub(precedent);
     ECART_POLL_MAX_NS.fetch_max(ecart, Ordering::Relaxed);
+    ECARTS_HID.note(ecart);
+}
+
+/// BOUCHAUD_HID_ECARTS_V1 : distribution des ecarts entre tours HID servis.
+static ECARTS_HID: crate::drivers::chrono_hid::HistogrammeEcarts =
+    crate::drivers::chrono_hid::HistogrammeEcarts::neuf();
+
+/// (seaux, max en us) des ecarts entre tours HID servis.
+pub fn ecarts_hid() -> ([u64; 15], u64) {
+    (ECARTS_HID.seaux(), ECARTS_HID.max_us())
 }
 
 // BOUCHAUD_CHRONO_HID_V1 : l'ecart designe UN responsable, pas trois
@@ -691,25 +807,23 @@ pub fn repare_le_transport_bot() -> bool {
         Etat::HorsService => return false,
         Etat::Reprise => {}
     }
-    let Some(_jeton) = prends_le_pilote(Proprietaire::VidageBlackbox) else {
-        return false;
-    };
-    unsafe {
-        #[allow(static_mut_refs)]
-        let Some(runtime) = RUNTIME.as_mut() else {
-            return false;
-        };
-        for ic in 0..runtime.controllers.len() {
+    // BOUCHAUD_USB_VERROU_PAR_CONTROLEUR_V1 : un controleur a la fois ; celui
+    // qui est occupe est saute (rien n'attend verrou tenu).
+    {
+        for ic in 0..nombre_controleurs() {
+            let Some(mut jeton) = prends_controleur(Proprietaire::VidageBlackbox, ic) else {
+                continue;
+            };
+            let controleur: &mut Controller = &mut jeton;
             // Le support de l'enregistreur d'abord : c'est lui qui porte la
             // trace, et sa reprise est la moins couteuse.
-            if let Some(mut storage) = runtime.controllers[ic].blackbox_storage.take() {
-                let ok = blackbox_reprend_le_transport(&mut runtime.controllers[ic], &mut storage);
-                runtime.controllers[ic].blackbox_storage = Some(storage);
+            if let Some(mut storage) = controleur.blackbox_storage.take() {
+                let ok = blackbox_reprend_le_transport(controleur, &mut storage);
+                controleur.blackbox_storage = Some(storage);
                 if ok {
                     return true;
                 }
             }
-            let controleur = &mut runtime.controllers[ic];
             for index in 0..controleur.stockage_count {
                 if !controleur.stockages[index].actif {
                     continue;
@@ -1217,7 +1331,8 @@ struct Controller {
 }
 
 struct Runtime {
-    controllers: Vec<Controller>,
+    /// BOUCHAUD_USB_VERROU_PAR_CONTROLEUR_V1 : un verrou PAR controleur.
+    controllers: Vec<crate::drivers::cellule_controleur::Cellule<Controller>>,
 }
 
 /// OU un peripherique est branche dans l'arbre USB.
@@ -4453,14 +4568,13 @@ pub struct ReleveHid {
 /// `visite` est appelee sous le verrou du pilote : elle doit etre courte et ne
 /// rien emettre vers le materiel.
 pub fn pour_chaque_point_hid(mut visite: impl FnMut(ReleveHid)) {
-    let Some(_jeton) = prends_le_pilote(Proprietaire::Diagnostic) else {
-        return;
-    };
     let maintenant = crate::kernel::timer::monotonic_ns();
-    unsafe {
-        #[allow(static_mut_refs)]
-        if let Some(runtime) = RUNTIME.as_mut() {
-            for controleur in runtime.controllers.iter_mut() {
+    {
+        {
+            // Un controleur occupe n'est pas releve ce tour-ci (diagnostic).
+            for ic in 0..nombre_controleurs() {
+                let Some(mut jeton) = prends_controleur(Proprietaire::Diagnostic, ic) else { continue };
+                let controleur: &mut Controller = &mut jeton;
                 for index in 0..controleur.hid_count {
                     let ep = controleur.hids[index];
                     if !ep.active {
@@ -4998,6 +5112,7 @@ fn bulk_transfert(
     entree: bool,
     phys: u64,
     octets: usize,
+    budget_ns: u64,
 ) -> Result<usize, &'static str> {
     if octets == 0 || octets > TAMPON_STOCKAGE {
         return Err("bulk-longueur");
@@ -5034,7 +5149,7 @@ fn bulk_transfert(
         EVT_TRANSFER,
         Some(slot),
         Some(dci),
-        budget_bot(),
+        budget_ns,
         Some(trb_phys),
     )
     .ok_or("bulk-echeance")?;
@@ -5239,9 +5354,14 @@ fn bot_commande(
             return Err("bot-hors-service");
         }
     }
+    let debut_ns = crate::kernel::timer::monotonic_ns();
     let resultat = bot_commande_une_fois(controller, device, index, cdb, vers_hote, octets);
     let Err(erreur) = resultat else {
         TRANSPORT_BOT.sort_de_phase();
+        note_duree_bot(
+            cdb.first().copied().unwrap_or(0),
+            crate::kernel::timer::monotonic_ns().saturating_sub(debut_ns),
+        );
         return resultat;
     };
     // Un refus de la regle n'est pas un incident de transport : rien n'est
@@ -5383,7 +5503,9 @@ fn bot_commande_une_fois(
 
     // Phase de commande.
     TRANSPORT_BOT.entre_en_phase(Phase::Commande);
-    if let Err(erreur) = bulk_transfert(controller, index, false, enveloppe_phys, stockage::CBW_OCTETS) {
+    let budget = budget_bot_commande(cdb);
+    TRANSPORT_BOT.note_opcode(cdb.first().copied().unwrap_or(0));
+    if let Err(erreur) = bulk_transfert(controller, index, false, enveloppe_phys, stockage::CBW_OCTETS, budget) {
         if erreur == "bulk-echeance" {
             incident!(Incident::Echeance, "bot-cbw-echeance");
         }
@@ -5399,7 +5521,7 @@ fn bot_commande_une_fois(
         if injecte(INJECTE_ECHEANCE_DONNEES) {
             incident!(Incident::Echeance, "bot-injection-donnees");
         }
-        match bulk_transfert(controller, index, vers_hote, donnees_phys, octets as usize) {
+        match bulk_transfert(controller, index, vers_hote, donnees_phys, octets as usize, budget) {
             Ok(n) => transferes = n,
             Err("bulk-stall") => {
                 // Le peripherique refuse les donnees et attend qu'on vienne
@@ -5424,13 +5546,13 @@ fn bot_commande_une_fois(
     if injecte(INJECTE_ECHEANCE_STATUT) {
         incident!(Incident::Echeance, "bot-injection-statut");
     }
-    let lu = match bulk_transfert(controller, index, true, csw_phys, stockage::CSW_OCTETS) {
+    let lu = match bulk_transfert(controller, index, true, csw_phys, stockage::CSW_OCTETS, budget) {
         Ok(n) => n,
         Err("bulk-stall") => {
             if !recupere_point_bulk(controller, device, index, true) {
                 incident!(Incident::PointArrete, "bot-csw-non-recupere");
             }
-            match bulk_transfert(controller, index, true, csw_phys, stockage::CSW_OCTETS) {
+            match bulk_transfert(controller, index, true, csw_phys, stockage::CSW_OCTETS, budget) {
                 Ok(n) => n,
                 Err("bulk-echeance") => incident!(Incident::Echeance, "bot-csw-echeance"),
                 Err(_) => incident!(Incident::StatutInvalide, "bot-csw-illisible"),
@@ -5587,7 +5709,10 @@ fn demarre_stockage(
     let (apres, decision) = liaison_courante().support_pret(numero, sonde.is_ok());
     publie_liaison(apres);
     match decision {
-        liaison::Decision::Lie => publie_le_volume_usb(numero, taille_bloc, blocs),
+        liaison::Decision::Lie => {
+            publie_le_volume_usb(numero, taille_bloc, blocs);
+            decouvre_bb_volume(controller, device, index, numero);
+        }
         liaison::Decision::DejaLie(lie) => crate::serial_println!(
             "BOUCHAUD_USB_STOCKAGE_NON_PUBLIE numero={} raison=volume-deja-lie lie={}",
             numero, lie,
@@ -5909,7 +6034,9 @@ static USB_OCCUPE: AtomicUsize = AtomicUsize::new(0);
 const ATTENTE_RUNTIME_NS: u64 = 200_000_000;
 
 /// Prend le pilote USB pour la duree d'une operation.
-fn avec_le_pilote_usb<R>(action: impl FnOnce(&mut Runtime) -> R) -> Option<R> {
+fn avec_le_pilote_usb<R>(
+    action: impl FnOnce(Option<(&mut Controller, usize, liaison::Numero)>) -> R,
+) -> Option<R> {
     // CEDER AVANT DE PRENDRE.
     //
     // Le systeme de fichiers peut attendre ; la scrutation du clavier et
@@ -5937,15 +6064,49 @@ fn avec_le_pilote_usb<R>(action: impl FnOnce(&mut Runtime) -> R) -> Option<R> {
             EQUITE_ENREGISTREUR.note_cession();
         }
     }
-    let Some(_jeton) = attends_le_pilote(Proprietaire::SystemeDeFichiers, ATTENTE_RUNTIME_NS)
-    else {
+    let r = avec_le_support(Proprietaire::SystemeDeFichiers, ATTENTE_RUNTIME_NS, action);
+    if r.is_none() {
         USB_OCCUPE.fetch_add(1, Ordering::Relaxed);
-        return None;
-    };
-    unsafe {
-        #[allow(static_mut_refs)]
-        RUNTIME.as_mut().map(action)
     }
+    r
+}
+
+/// Le controleur ou le support lie a ete trouve en dernier : une INDICATION
+/// (on commence par lui), jamais une preuve -- la presence est reverifiee
+/// sous le jeton du controleur.
+static CONTROLEUR_DU_SUPPORT: AtomicUsize = AtomicUsize::new(0);
+
+/// BOUCHAUD_USB_VERROU_PAR_CONTROLEUR_V1 -- sous le jeton de SON controleur,
+/// et de lui seul, le support que le volume designe.
+///
+/// Rend `None` si un controleur susceptible de le porter n'a pas pu etre pris
+/// dans le budget (pilote occupe) ; `Some(action(None))` si aucun controleur
+/// ne le porte (absent). Les controleurs sont pris UN A LA FOIS : rien
+/// n'attend verrou tenu. Le controleur du clavier n'est donc jamais tenu
+/// pendant une entree-sortie de masse sur un autre controleur.
+fn avec_le_support<R>(
+    qui: Proprietaire,
+    budget_ns: u64,
+    action: impl FnOnce(Option<(&mut Controller, usize, liaison::Numero)>) -> R,
+) -> Option<R> {
+    let Some(numero) = liaison_courante().cible() else {
+        return Some(action(None));
+    };
+    let n = nombre_controleurs();
+    let indice = CONTROLEUR_DU_SUPPORT.load(Ordering::Relaxed);
+    let mut occupe = false;
+    for k in 0..n {
+        let ic = (indice + k) % n;
+        let Some(mut jeton) = attends_controleur(qui, ic, budget_ns) else {
+            occupe = true;
+            continue;
+        };
+        if let Some(index) = index_du_support(&jeton, numero) {
+            CONTROLEUR_DU_SUPPORT.store(ic, Ordering::Relaxed);
+            return Some(action(Some((&mut jeton, index, numero))));
+        }
+    }
+    if occupe { None } else { Some(action(None)) }
 }
 
 /// Le support que le volume designe, s'il est encore la.
@@ -5953,17 +6114,11 @@ fn avec_le_pilote_usb<R>(action: impl FnOnce(&mut Runtime) -> R) -> Option<R> {
 /// BOUCHAUD_USB_LIAISON_SUPPORT_V1 : par son NUMERO, jamais « le premier pret ».
 /// Avec deux cles, le premier pret n'est pas forcement celui dont le volume a
 /// publie la geometrie ; apres un debranchement, c'est une autre cle.
-fn support_lie(runtime: &mut Runtime) -> Option<(usize, usize, liaison::Numero)> {
-    let numero = liaison_courante().cible()?;
-    for (ic, controleur) in runtime.controllers.iter().enumerate() {
-        for index in 0..controleur.stockage_count {
-            let st = &controleur.stockages[index];
-            if st.actif && st.numero == numero && st.taille_bloc != 0 && st.blocs != 0 {
-                return Some((ic, index, numero));
-            }
-        }
-    }
-    None
+fn index_du_support(controleur: &Controller, numero: liaison::Numero) -> Option<usize> {
+    (0..controleur.stockage_count).find(|&index| {
+        let st = &controleur.stockages[index];
+        st.actif && st.numero == numero && st.taille_bloc != 0 && st.blocs != 0
+    })
 }
 
 /// Publie la geometrie du support LIE, et enregistre le volume.
@@ -6001,11 +6156,10 @@ impl PiloteUsbStockage {
         tampon: &mut [u8],
         source: Option<&[u8]>,
     ) -> Achevement {
-        let resultat = avec_le_pilote_usb(|runtime| {
-            let Some((ic, index, _numero)) = support_lie(runtime) else {
+        let resultat = avec_le_pilote_usb(|lie| {
+            let Some((controleur, index, _numero)) = lie else {
                 return Achevement::Absent;
             };
-            let controleur = &mut runtime.controllers[ic];
             let slot = controleur.stockages[index].slot_id as usize;
             if slot >= controleur.devices.len() {
                 return Achevement::Erreur;
@@ -6039,13 +6193,12 @@ impl PiloteUsbStockage {
         // la promesse -- sous UN verrou : aucune autre commande ne s'intercale
         // entre le refus et la lecture du sens, et la liaison ne peut pas
         // changer de support entre la commande et la decision.
-        let resultat = avec_le_pilote_usb(|runtime| {
-            let Some((ic, index, numero)) = support_lie(runtime) else {
+        let resultat = avec_le_pilote_usb(|lie| {
+            let Some((controleur, index, numero)) = lie else {
                 // Le support lie a disparu : `note_support_retire` a deja
                 // retire la promesse ; on ne pretend pas avoir vide.
                 return Err(("absent", None, 0));
             };
-            let controleur = &mut runtime.controllers[ic];
             let slot = controleur.stockages[index].slot_id as usize;
             if slot >= controleur.devices.len() {
                 return Err(("slot", None, numero));
@@ -6105,9 +6258,8 @@ impl PiloteUsbStockage {
 /// du tampon de donnees, tel quel). Rend l'identite du support et le resultat.
 #[cfg(feature = "banc-ecriture-interne")]
 pub fn sonde_scsi(cdb: &[u8], octets: u32) -> Option<(crate::drivers::ecriture_interne::Identite, Result<usize, &'static str>)> {
-    avec_le_pilote_usb(|runtime| {
-        let (ic, index, _numero) = support_lie(runtime)?;
-        let controleur = &mut runtime.controllers[ic];
+    avec_le_pilote_usb(|lie| {
+        let (controleur, index, _numero) = lie?;
         let slot = controleur.stockages[index].slot_id as usize;
         let mut device = controleur.devices.get_mut(slot)?.take()?;
         let identite = controleur.stockages[index].identite;
@@ -6248,17 +6400,30 @@ pub fn hid_keyboards() -> usize {
 /// # Securite
 /// A n'appeler que depuis un contexte qui tient deja `RUNTIME_BUSY`, comme
 /// `poll`, ou pendant `bring_up` avant publication.
-unsafe fn recompte_les_hid(runtime: &Runtime) {
-    let mut claviers = 0usize;
-    let mut souris = 0usize;
-    for controller in runtime.controllers.iter() {
-        for index in 0..controller.hid_count {
-            match controller.hids[index].kind {
-                1 => claviers += 1,
-                2 => souris += 1,
-                _ => {}
-            }
+/// BOUCHAUD_USB_VERROU_PAR_CONTROLEUR_V1 : (claviers << 16 | souris) de
+/// chaque controleur, publie sous SON jeton ; le total se fait sans verrou.
+static HID_PAR_CONTROLEUR: [AtomicU32; MAX_CONTROLEURS] = [const { AtomicU32::new(0) }; MAX_CONTROLEURS];
+
+fn note_hid_du_controleur(ic: usize, controller: &Controller) {
+    let (mut claviers, mut souris) = (0u32, 0u32);
+    for index in 0..controller.hid_count {
+        match controller.hids[index].kind {
+            1 => claviers += 1,
+            2 => souris += 1,
+            _ => {}
         }
+    }
+    if let Some(c) = HID_PAR_CONTROLEUR.get(ic) {
+        c.store((claviers << 16) | (souris & 0xffff), Ordering::Release);
+    }
+}
+
+fn recompte_les_hid() {
+    let (mut claviers, mut souris) = (0usize, 0usize);
+    for c in HID_PAR_CONTROLEUR.iter().take(nombre_controleurs()) {
+        let v = c.load(Ordering::Acquire);
+        claviers += (v >> 16) as usize;
+        souris += (v & 0xffff) as usize;
     }
     HID_KEYBOARDS.store(claviers, Ordering::Release);
     HID_MICE.store(souris, Ordering::Release);
@@ -6307,9 +6472,10 @@ pub fn hid_ready() -> bool {
 /// doit pas rendre ce mutisme invisible : sans cette ligne, un clavier servi
 /// uniquement par le repli ressemble a un clavier qui marche.
 pub fn log_hid_transports() {
-    unsafe {
-        let Some(runtime) = RUNTIME.as_ref() else { return };
-        for controller in runtime.controllers.iter() {
+    {
+        for ic in 0..nombre_controleurs() {
+            let Some(jeton) = prends_controleur(Proprietaire::Diagnostic, ic) else { continue };
+            let controller: &Controller = &jeton;
             for index in 0..controller.hid_count {
                 let ep = &controller.hids[index];
                 if !ep.active {
@@ -6473,9 +6639,6 @@ pub fn repli_ep0_compteurs() -> (u64, u64) {
 /// achevements. Ce qui change, c'est la DUREE de sa tenue -- un transfert de
 /// controle, pas cinq.
 fn repli_ep0_un_tour() -> TourRepli {
-    let Some(_jeton) = prends_le_pilote(Proprietaire::ReplieHid) else {
-        return TourRepli::Occupe;
-    };
     // LE CURSEUR TOURNE SUR LES DEUX AXES.
     //
     // Il choisit le controleur de depart ET le point de depart dans ce
@@ -6485,13 +6648,19 @@ fn repli_ep0_un_tour() -> TourRepli {
     let curseur = REPLI_CURSEUR.load(Ordering::Relaxed);
     let mut servi = false;
     let mut echeance = u64::MAX;
-    unsafe {
-        #[allow(static_mut_refs)]
-        if let Some(runtime) = RUNTIME.as_mut() {
-            let nombre = runtime.controllers.len();
+    // BOUCHAUD_USB_VERROU_PAR_CONTROLEUR_V1 : un controleur a la fois ; un
+    // controleur occupe est saute, les autres restent servis.
+    let nombre = nombre_controleurs();
+    let mut occupes = 0usize;
+    {
+        {
             for decalage in 0..nombre {
                 let ic = (curseur + decalage) % nombre;
-                if repli_ep0_un_point(&mut runtime.controllers[ic], curseur, &mut echeance)
+                let Some(mut jeton) = prends_controleur(Proprietaire::ReplieHid, ic) else {
+                    occupes += 1;
+                    continue;
+                };
+                if repli_ep0_un_point(&mut jeton, curseur, &mut echeance)
                     .is_some()
                 {
                     REPLI_CURSEUR.store(curseur.wrapping_add(1), Ordering::Relaxed);
@@ -6504,6 +6673,8 @@ fn repli_ep0_un_tour() -> TourRepli {
     }
     if servi {
         TourRepli::Servi
+    } else if nombre != 0 && occupes == nombre {
+        TourRepli::Occupe
     } else {
         TourRepli::Attente(echeance)
     }
@@ -6831,55 +7002,11 @@ fn poll_interne(mesure: Option<u64>) {
         return;
     }
     HID_POLLS.fetch_add(1, Ordering::Relaxed);
-    let Some(_jeton) = prends_le_pilote(Proprietaire::Hid) else {
-        if mesure.is_some() {
-            // QUI TENAIT LE VERROU, ET PAS SEULEMENT QU'IL ETAIT PRIS.
-            //
-            // Le proprietaire est lu APRES le refus : il a pu changer entre
-            // les deux. C'est une indication et non une preuve -- mais sur une
-            // serie, celui qui revient est bien celui qui tient.
-            CHRONO.note_echec_verrou(
-                etat_du_verrou().proprietaire.code(),
-                crate::kernel::timer::monotonic_ns(),
-            );
-        }
-        // LE CLAVIER NE SE DECONNECTE PAS : ON L'AFFAME.
-        //
-        // Renoncer ici, c'est ne pas lire les rapports HID de ce tour. Une
-        // fois, personne ne le voit. En continu -- ce que produit le systeme
-        // de fichiers pendant que le navigateur charge --, l'utilisateur ne
-        // peut plus taper, et le peripherique parait perdu.
-        use crate::drivers::equite_pilote as eq;
-        let maintenant = crate::kernel::timer::monotonic_ns();
-        if EQUITE_HID.saut(
-            maintenant,
-            eq::SAUTS_AVANT_PRIORITE,
-            eq::FAMINE_AVANT_PRIORITE_NS,
-        ) {
-            // HUIT REFUS, OU DEUX CENTS MILLISECONDES DE FAMINE.
-            //
-            // Reclamer des le premier refus serait trop : un refus isole coute
-            // quatre millisecondes et arrive normalement. Huit refus font
-            // trente-deux millisecondes -- juste au-dela de la cible produit,
-            // et c'est exactement la que la reservation doit s'ouvrir.
-            TOURNIQUET.reclame(maintenant);
-        }
-        return;
-    };
-    EQUITE_HID.succes();
-    // T2 : le pilote est en main.
-    let t2 = crate::kernel::timer::monotonic_ns();
-    note_poll_servi(t2);
-    if let Some(t1) = mesure {
-        CHRONO.note_verrou_pris(t1, t2);
-    }
-    // T3 est pris a la sortie, quel que soit le chemin emprunte : c'est le
-    // role de ce garde, que le compilateur pose sur toutes les sorties.
-    let _corps = CorpsMesure { debut: t2, actif: mesure.is_some() };
-
-    // L'heure de la prochaine relecture des ports, decidee UNE fois pour tous
-    // les controleurs : la calculer par controleur ferait scruter le second
-    // deux fois plus souvent que le premier.
+    // BOUCHAUD_USB_VERROU_PAR_CONTROLEUR_V1 : le tour HID prend les
+    // controleurs UN A UN. Un controleur occupe (entree-sortie de masse) est
+    // saute ; les autres -- celui du clavier en particulier -- sont servis.
+    // LE CLAVIER NE SE DECONNECTE PAS : ON L'AFFAME. Un saut n'est compte
+    // comme tel (equite, chrono) que si le controleur refuse PORTE des HID.
     let maintenant_ns = crate::kernel::timer::monotonic_ns();
     let echue = maintenant_ns.saturating_sub(
         DERNIERE_SCRUTATION_PORTS_NS.load(Ordering::Relaxed),
@@ -6887,15 +7014,31 @@ fn poll_interne(mesure: Option<u64>) {
     if echue {
         DERNIERE_SCRUTATION_PORTS_NS.store(maintenant_ns, Ordering::Relaxed);
     }
-
-    unsafe {
-        if let Some(runtime) = RUNTIME.as_mut() {
+    let mut _corps: Option<CorpsMesure> = None;
+    let mut hid_refuses = 0usize;
+    {
+        {
             let poll_no = HID_POLLS.load(Ordering::Relaxed);
             // Un branchement ou un debranchement a-t-il eu lieu pendant ce
-            // tour ? Le recompte se fait UNE fois, apres la boucle, et non par
-            // controleur : le total est un total.
+            // tour ? Le recompte se fait UNE fois, apres la boucle.
             let mut changement_hid = false;
-            for controller in runtime.controllers.iter_mut() {
+            for ic in 0..nombre_controleurs() {
+                let Some(mut jeton) = prends_controleur(Proprietaire::Hid, ic) else {
+                    if HID_PAR_CONTROLEUR[ic].load(Ordering::Relaxed) != 0 {
+                        hid_refuses += 1;
+                    }
+                    continue;
+                };
+                if _corps.is_none() {
+                    EQUITE_HID.succes();
+                    let t2 = crate::kernel::timer::monotonic_ns();
+                    note_poll_servi(t2);
+                    if let Some(t1) = mesure {
+                        CHRONO.note_verrou_pris(t1, t2);
+                    }
+                    _corps = Some(CorpsMesure { debut: t2, actif: mesure.is_some() });
+                }
+                let controller: &mut Controller = &mut jeton;
                 // LES RAPPORTS MIS DE COTE D'ABORD.
                 //
                 // Ils sont ARRIVES AVANT ceux qui sont encore dans l'anneau :
@@ -6952,9 +7095,10 @@ fn poll_interne(mesure: Option<u64>) {
                     // d'esperer, et remet le point en route.
                     veille_points_hid(controller);
                 }
+                note_hid_du_controleur(ic, controller);
             }
             if changement_hid {
-                recompte_les_hid(runtime);
+                recompte_les_hid();
                 HID_RECOMPTES.fetch_add(1, Ordering::Relaxed);
                 let claviers = HID_KEYBOARDS.load(Ordering::Acquire);
                 let souris = HID_MICE.load(Ordering::Acquire);
@@ -6972,6 +7116,19 @@ fn poll_interne(mesure: Option<u64>) {
                     HID_RECOMPTES_SILENCIEUX.fetch_add(1, Ordering::Relaxed);
                 }
             }
+        }
+    }
+    if hid_refuses != 0 {
+        if mesure.is_some() {
+            CHRONO.note_echec_verrou(
+                etat_du_verrou().proprietaire.code(),
+                crate::kernel::timer::monotonic_ns(),
+            );
+        }
+        use crate::drivers::equite_pilote as eq;
+        let maintenant = crate::kernel::timer::monotonic_ns();
+        if EQUITE_HID.saut(maintenant, eq::SAUTS_AVANT_PRIORITE, eq::FAMINE_AVANT_PRIORITE_NS) {
+            TOURNIQUET.reclame(maintenant);
         }
     }
 }
@@ -7080,15 +7237,15 @@ pub fn lsusb(attente_ms: u64) {
         DERNIERE_SCRUTATION_PORTS_NS.store(0, Ordering::Relaxed);
         poll();
     }
-    let jeton = prends_le_pilote(Proprietaire::Diagnostic);
-    if jeton.is_none() {
-        crate::println!("lsusb: enumeration en cours, reessayer");
-        return;
-    }
     let mut total = 0usize;
-    unsafe {
-        if let Some(runtime) = RUNTIME.as_ref() {
-            for (numero, controller) in runtime.controllers.iter().enumerate() {
+    {
+        {
+            for numero in 0..nombre_controleurs() {
+                let Some(jeton) = prends_controleur(Proprietaire::Diagnostic, numero) else {
+                    crate::println!("controleur {} : occupe (entree-sortie en cours), reessayer", numero);
+                    continue;
+                };
+                let controller: &Controller = &jeton;
                 crate::println!(
                     "controleur {} : {} port(s) racine, {} peripherique(s)",
                     numero, controller.max_ports, controller.compte_noeuds,
@@ -7143,7 +7300,6 @@ pub fn lsusb(attente_ms: u64) {
         );
     }
     log_stockage();
-    drop(jeton);
     if total == 0 {
         crate::println!("lsusb: aucun peripherique USB enumere");
     }
@@ -7279,7 +7435,12 @@ pub fn bring_up() -> ActiveSummary {
                         _ => {}
                     }
                 }
-                runtime.controllers.push(controller);
+                if runtime.controllers.len() < MAX_CONTROLEURS {
+                    note_hid_du_controleur(runtime.controllers.len(), &controller);
+                    runtime.controllers.push(crate::drivers::cellule_controleur::Cellule::new(controller));
+                } else {
+                    crate::serial_println!("BOUCHAUD_XHCI_CONTROLEUR_IGNORE max={}", MAX_CONTROLEURS);
+                }
             }
             Err(error) => {
                 crate::serial_println!(

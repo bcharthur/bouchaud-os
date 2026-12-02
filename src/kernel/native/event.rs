@@ -15,7 +15,7 @@ impl Event {
     pub fn signal(&self) -> u64 {
         self.signaled.store(true, Ordering::Release);
         let sequence = self.sequence.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
-        super::activite::publie();
+        super::activite::publie_depuis(super::activite::Origine::Evenement);
         sequence
     }
 

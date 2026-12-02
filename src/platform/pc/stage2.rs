@@ -103,6 +103,7 @@ pub fn run(boot: &'static BootInfo) -> ! {
     // L'ecran de faute AVANT tout le reste : a partir d'ici, une exception
     // noyau a de quoi s'afficher au lieu de laisser un ecran arrete.
     super::ecran_faute::installe_framebuffer(framebuffer);
+    super::ecran_faute::jalon_diag(8); // 9 : stage2, framebuffer valide
     point_de_controle("stage2-entree");
 
     // L'IDENTITE DU BINAIRE, EN CLAIR, AVANT TOUT LE RESTE.

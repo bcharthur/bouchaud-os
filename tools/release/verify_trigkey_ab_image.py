@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
 import tarfile
 from pathlib import Path
@@ -23,7 +24,13 @@ def sha256(path: Path) -> str:
 def check_tar(path: Path) -> dict[str, str]:
     """BOUCHAUD_LIVRAISON_V1 : le ramdisk est le systeme complet ; les quatre
     services critiques y sont EXIGES (le reste est decrit par composants)."""
-    with tarfile.open(path, "r:") as archive:
+    # BOUCHAUD_RAMDISK_GZIP_V1 : le LAB complet compresse son ramdisk ; une
+    # image de production reste en clair (refus explicite ci-dessous).
+    with path.open("rb") as brut:
+        gz = brut.read(2) == b"\x1f\x8b"
+    if gz and os.environ.get("BO_PROFIL", "production") != "lab":
+        raise ValueError(f"{path}: ramdisk compresse hors profil lab")
+    with tarfile.open(path, "r:gz" if gz else "r:") as archive:
         found = set(archive.getnames())
         expected = {f"bin/{name}" for name in SERVICES}
         if not expected <= found:
@@ -54,6 +61,9 @@ def verify(out: Path, commit: str) -> dict:
     for name in ("disque-ab.img", "kernel.elf", "meta.img"):
         if not (out / name).is_file() or (out / name).stat().st_size == 0:
             raise ValueError(f"{name} absent ou vide")
+    profil = os.environ.get("BO_PROFIL", "production")
+    if profil not in ("production", "lab"):
+        raise ValueError(f"profil inconnu {profil}")
     a = check_tar(out / "slot-a" / "ramdisk")
     b = check_tar(out / "slot-b" / "ramdisk")
     if a != b:
@@ -61,9 +71,13 @@ def verify(out: Path, commit: str) -> dict:
     return {
         "schema": "trigkey-ab-build/1",
         "commit": commit,
+        # BOUCHAUD_LAB_PHYSIQUE_V1 : une image lab n'est jamais une release
+        # (verifie_artefacts_release.py refuse tout profil autre que production).
+        "profil": profil,
+        "diag_jalons": os.environ.get("BO_DIAG_JALONS", "0") == "1",
         "proof_level": "BUILD_ONLY",
         "physical": "NOT_RUN",
-        "update_key": "NOT_CONFIGURED",
+        "update_key": "LAB" if profil == "lab" else "NOT_CONFIGURED",
         "boot_health": "NOT_TESTED",
         "image": {"sha256": sha256(out / "disque-ab.img"),
                   "bytes": (out / "disque-ab.img").stat().st_size},

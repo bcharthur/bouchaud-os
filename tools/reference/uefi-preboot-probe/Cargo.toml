@@ -8,3 +8,9 @@ publish = false
 uefi = { version = "=0.37.0", features = ["alloc", "global_allocator", "panic_handler"] }
 # BOUCHAUD_LOADER_AB_V1 : la politique A/B, une seule source.
 bouchaud-update-core = { path = "../../../system/update-core" }
+
+[features]
+# BOUCHAUD_DIAG_JALONS_V1 : image de DIAGNOSTIC seulement. Un carre orange par
+# etape du prechargeur (en haut a gauche), un carre rouge si le second etage
+# ne demarre pas. Jamais par defaut : l'ecran normal reste le fond seul.
+diag-jalons = []

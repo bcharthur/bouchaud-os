@@ -72,6 +72,49 @@ const USER_RESERVE_MAX: u64 = 4 * 1024 * 1024 * 1024;
 /// Initialise l'acces memoire physique, etend le tas sur la plus grande region
 /// de RAM libre, et reserve une arene DMA. La memoire physique est entierement
 /// mappee a `PHYS_OFFSET` (feature `map_physical_memory` du bootloader).
+// BOUCHAUD_RAMDISK_GZIP_V1 -- la plage physique du ramdisk decompresse.
+//
+// Le ramdisk du LAB complet (Ladybird) est un gzip : ~216 Mio en clair, dont
+// un executable de 183 Mio qui doit rester CONTIGU (l'index du ramdisk pointe
+// dans l'archive). Le tas ne sert pas plus de 128 Mio d'un tenant. Comme
+// `memblock` pour un initrd, on preleve donc, AVANT de donner la memoire aux
+// allocateurs, une plage contigue de la taille annoncee par le gzip, en haut
+// de la plus grande region utilisable hors tas et hors reserve DMA32. Elle
+// n'est rendue a personne : le systeme de fichiers racine y vit.
+static RESERVE_RAMDISK_DEBUT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static RESERVE_RAMDISK_OCTETS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static RESERVE_RAMDISK_PRISE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+fn taille_ramdisk_clair(boot: &BootInfo) -> u64 {
+    let Some(r) = boot.ramdisk else { return 0 };
+    if r.address == 0 || r.byte_len < 18 {
+        return 0;
+    }
+    // SAFETY: plage projetee par le chargeur (BootInfo), lue avant toute
+    // modification des tables.
+    let brut = unsafe { core::slice::from_raw_parts(r.address as *const u8, r.byte_len) };
+    if brut[0] != 0x1f || brut[1] != 0x8b {
+        return 0;
+    }
+    match crate::net::encoding::inflate::gzip_taille_annoncee(brut) {
+        Some(n) => ((n as u64) + 0xFFF) & !0xFFF,
+        None => 0,
+    }
+}
+
+/// La plage reservee, UNE fois, si elle couvre `octets`.
+pub fn prends_reserve_ramdisk(octets: usize) -> Option<&'static mut [u8]> {
+    use core::sync::atomic::Ordering;
+    let len = RESERVE_RAMDISK_OCTETS.load(Ordering::Acquire);
+    if len == 0 || (octets as u64) > len || RESERVE_RAMDISK_PRISE.swap(true, Ordering::AcqRel) {
+        return None;
+    }
+    let debut = RESERVE_RAMDISK_DEBUT.load(Ordering::Acquire);
+    // SAFETY: la plage a ete retiree de tous les allocateurs par `init`, est
+    // couverte par la projection directe, et n'est remise qu'une fois.
+    Some(unsafe { core::slice::from_raw_parts_mut(phys_to_virt(debut), octets) })
+}
+
 pub fn init(boot: &'static BootInfo) {
     if !boot.memory_regions_complete {
         panic!("memory: carte memoire de boot tronquee, refus de continuer");
@@ -190,6 +233,27 @@ pub fn init(boot: &'static BootInfo) {
             crate::kernel::vmm::add_region(USER_START, USER_END);
         }
     }
+    let besoin_ramdisk = taille_ramdisk_clair(boot);
+    let mut region_ramdisk: Option<u64> = None;
+    if besoin_ramdisk != 0 {
+        let mut plus_grande = 0u64;
+        for region in boot.memory_regions.iter() {
+            let (start, end) = (region.start, region.start.saturating_add(region.len));
+            let chevauche32 = reserve32.is_some_and(|(d, f)| d < end && f > start);
+            if region.kind == MemoryRegionKind::Usable && start != best_start && start >= 0x100000
+                && !chevauche32 && end - start >= besoin_ramdisk + 64 * 1024 * 1024
+                && end - start > plus_grande
+            {
+                plus_grande = end - start;
+                region_ramdisk = Some(start);
+            }
+        }
+        if region_ramdisk.is_none() {
+            crate::kernel::dmesg::log_fmt(format_args!(
+                "RAMDISK_RESERVE aucune region pour {} octets", besoin_ramdisk
+            ));
+        }
+    }
     for region in boot.memory_regions.iter() {
         if region.kind != MemoryRegionKind::Usable {
             continue;
@@ -198,6 +262,16 @@ pub fn init(boot: &'static BootInfo) {
         let end = region.start.saturating_add(region.len);
         // La grande region est deja repartie (tas / user / DMA).
         if start == best_start {
+            continue;
+        }
+        if start >= 0x100000 && end > start && region_ramdisk == Some(start) {
+            let debut = (end - besoin_ramdisk) & !0xFFF;
+            crate::kernel::vmm::add_region(start, debut);
+            RESERVE_RAMDISK_DEBUT.store(debut, core::sync::atomic::Ordering::Release);
+            RESERVE_RAMDISK_OCTETS.store(end - debut, core::sync::atomic::Ordering::Release);
+            crate::kernel::dmesg::log_fmt(format_args!(
+                "RAMDISK_RESERVE debut={:#x} octets={}", debut, end - debut
+            ));
             continue;
         }
         if start >= 0x100000 && end > start {

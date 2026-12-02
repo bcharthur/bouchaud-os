@@ -195,6 +195,10 @@ fn toutes_les_commandes_annoncees_sont_reconnues() {
         (br#"{"cmd":"services snapshot"}"#, Commande::ServicesSnapshot),
         (br#"{"cmd":"processes snapshot"}"#, Commande::ProcessesSnapshot),
         (br#"{"cmd":"memory snapshot"}"#, Commande::MemorySnapshot),
+        (br#"{"cmd":"update status"}"#, Commande::UpdateStatus),
+        (br#"{"cmd":"usb status"}"#, Commande::UsbStatus),
+        (br#"{"cmd":"blackbox relue"}"#, Commande::BlackboxRelue),
+        (br#"{"cmd":"ota verifier"}"#, Commande::OtaVerifier),
         (br#"{"cmd":"quit"}"#, Commande::Quit),
     ];
     for (ligne, attendue) in cas {
@@ -322,6 +326,13 @@ fn chaque_commande_a_un_code_distinct() {
         Commande::ServicesSnapshot,
         Commande::ProcessesSnapshot,
         Commande::MemorySnapshot,
+        Commande::UpdateStatus,
+        Commande::UsbStatus,
+        Commande::BlackboxRelue,
+        Commande::OtaVerifier,
+        Commande::SystemReboot,
+        Commande::SystemShutdown,
+        Commande::ProcessKill { pid: 2 },
         Commande::Quit,
     ];
     let mut vus = std::collections::HashSet::new();
@@ -586,4 +597,15 @@ fn hotfix10_les_codes_internet_sont_nouveaux() {
         Commande::InternetProofStart.code(),
         Commande::InternetProofStatus.code(),
     );
+}
+
+#[test]
+fn la_verification_ota_est_une_action_controlee_et_l_etat_ne_l_est_pas() {
+    // BOUCHAUD_LAB_PHYSIQUE_V1 : `ota verifier` a un effet (l'agent OTA se
+    // reveille), donc elle passe par le journal des controles ; `update
+    // status` est une lecture et n'y entre pas. Aucune des deux avant auth.
+    assert!(Commande::OtaVerifier.est_controle());
+    assert!(!Commande::UpdateStatus.est_controle());
+    assert!(!Commande::OtaVerifier.avant_auth());
+    assert!(!Commande::UpdateStatus.avant_auth());
 }

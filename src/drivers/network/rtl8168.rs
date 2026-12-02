@@ -908,6 +908,19 @@ pub fn init_with_device(device: &PciDevice) -> bool {
             TALLY_P = p;
             TALLY_V = v;
         }
+        // BOUCHAUD_RTL8168_PAGE_ANNEAU_PROPRE_V1 : la page de l'anneau
+        // appartient a lui seul (allocateur a la page), mais `alloc_dma` ne
+        // remet a zero que les 1 Kio demandes. Releve physique 2026-12-02 :
+        // au premier tour, la carte a ecrit 190 des 192 emplacements qui
+        // suivent l'EOR -- donc des « descripteurs » au contenu PERIME, dont
+        // l'adresse de tampon pointe n'importe ou. Une queue a zero fait au
+        // pire caler la carte (OWN=0) ; elle ne peut plus ecrire au hasard.
+        for i in 0..QUEUE_DESC {
+            for mot in 0..(DESC_SIZE / 4) {
+                desc_write32(RX_RING, N_RX + i, mot * 4, 0);
+            }
+        }
+        memory::dma_wmb();
         photographie_hors_anneau();
 
         pose_etat(crate::drivers::etat_pilote::Etat::Lie);
@@ -1077,10 +1090,14 @@ unsafe fn programme_le_materiel() -> bool {
         // n'est adressable que si `*DescAddrHigh` porte sa moitie haute ; les
         // ecrire systematiquement evite d'avoir a se demander ou l'allocateur
         // a bien voulu poser les anneaux.
-        write32(REG_TX_DESC_LOW, TX_RING_P as u32);
+        // BOUCHAUD_RTL8168_ADRESSE_HAUTE_DABORD_V1 : la moitie HAUTE avant
+        // la basse, comme `rtl_set_rx_tx_desc_registers` (r8169). Releve
+        // physique 2026-12-01 : anneau RX a 0x3_6E29_9000 (> 4 Gio) et la
+        // carte ecrit apres l'EOR au premier tour seulement.
         write32(REG_TX_DESC_HIGH, (TX_RING_P >> 32) as u32);
-        write32(REG_RX_DESC_LOW, RX_RING_P as u32);
+        write32(REG_TX_DESC_LOW, TX_RING_P as u32);
         write32(REG_RX_DESC_HIGH, (RX_RING_P >> 32) as u32);
+        write32(REG_RX_DESC_LOW, RX_RING_P as u32);
 
         write32(REG_TX_CONFIG, TX_DMA_BURST | TX_INTERFRAME_GAP);
         write32(REG_MAR0, 0xFFFF_FFFF);
@@ -1095,6 +1112,29 @@ unsafe fn programme_le_materiel() -> bool {
         // `RxConfig` apres avoir arme les moteurs est ce que fait la
         // reference, et melanger l'acceptation dans la meme ecriture la ferait
         // perdre a chaque reprogrammation.
+        // BOUCHAUD_RTL8168_RXCFG_AVANT_ACTIVATION_V1 : `RxConfig` est DEJA
+        // juste quand la reception demarre. Linux le programme des le probe
+        // (`rtl_init_one` -> `rtl_init_rxcfg`) : a son `ChipCmd`, la puce a
+        // deja le mode de lecture des descripteurs (RX_MULTI_EN, rafale DMA).
+        // Ici, on armait la reception avec le `RxConfig` d'apres reset et on
+        // le changeait moteur lance. Releve physique 2026-12-02 : c'est la
+        // seule difference entre l'initialisation (premier tour : EOR passe,
+        // 190 descripteurs ecrits apres l'anneau, reception calee) et
+        // `reconstruit_anneau` (RxConfig deja en place : des milliers de
+        // tours sans faute). On l'ecrit avant ET apres, comme l'etat effectif
+        // de Linux ; la ligne de trace garde la valeur trouvee.
+        let rxcfg_trouve = read32(REG_RX_CONFIG);
+        write32(REG_RX_CONFIG, anneau::rx_config(generation));
+        write32(
+            REG_RX_CONFIG,
+            (read32(REG_RX_CONFIG) & !anneau::MASQUE_ACCEPTATION) | ACCEPTATION,
+        );
+        crate::serial_println!(
+            "BOUCHAUD_NET_RTL8168_RXCFG_AVANT_ACTIVATION trouve={:#010x} pose={:#010x}",
+            rxcfg_trouve,
+            read32(REG_RX_CONFIG),
+        );
+        compiler_fence(Ordering::Release);
         write8(REG_CHIP_CMD, CMD_TX_ENABLE | CMD_RX_ENABLE);
         write32(REG_RX_CONFIG, anneau::rx_config(generation));
         write32(
@@ -2115,8 +2155,8 @@ unsafe fn reconstruit_anneau() {
     compiler_fence(Ordering::Release);
     // Reecrire la base remet le pointeur interne du controleur au debut : nos
     // deux curseurs repartent du meme descripteur.
-    write32(REG_RX_DESC_LOW, RX_RING_P as u32);
     write32(REG_RX_DESC_HIGH, (RX_RING_P >> 32) as u32);
+    write32(REG_RX_DESC_LOW, RX_RING_P as u32);
     compiler_fence(Ordering::Release);
     write8(REG_CHIP_CMD, CMD_TX_ENABLE | CMD_RX_ENABLE);
 }

@@ -5,7 +5,7 @@ use crate::arch::x86_64::usermode::TrapFrame;
 
 use super::numbers;
 use super::types::{
-    Error, HandleId, ObjectKind, Result, Rights, ABI_VERSION_PACKED,
+    Error, HandleId, ObjectKind, Result, Rights, Signals, ABI_VERSION_PACKED,
 };
 use super::wire::{HandleInfo, ProcessInfo, RecvMeta, SpawnResult, UpdateState, WaitEvent,
                   PROCESS_RUNNING, PROCESS_TERMINATED};
@@ -448,7 +448,10 @@ fn process_info(args: [u64; 6]) -> Result<u64> {
 fn update_state(args: [u64; 6]) -> Result<u64> {
     handle::current_table().lookup_kind(HandleId::from_raw(args[0]), Rights::INSPECT, ObjectKind::Update)?;
     super::usercopy::validate_write(args[1], UpdateState::BYTE_LEN)?;
-    let e = crate::kernel::update::etat().map_err(|_| Error::NotFound)?;
+    let e = crate::kernel::update::etat().map_err(|raison| match raison {
+        "meta_illisible_es" | "meta_illisible" => Error::DeviceError,
+        _ => Error::NotFound,
+    })?;
     let etat = |s| match e.enregistrement.slot(s).etat {
         bouchaud_update_core::Etat::Vide => 0,
         bouchaud_update_core::Etat::Candidat { .. } => 1,
@@ -480,6 +483,9 @@ fn update_commit_health(args: [u64; 6]) -> Result<u64> {
         Ok(crate::kernel::update::Commit::Committe) => Ok(0),
         Ok(crate::kernel::update::Commit::DejaSain) => Ok(1),
         Err("sans_passage") | Err("meta_introuvable") | Err("meta_sans_identite") => Err(Error::NotFound),
+        // BOUCHAUD_META_ILLISIBLE_DISTINCT_V1 : transitoire, l'appelant peut
+        // reessayer ; rien n'a ete ecrit.
+        Err("meta_illisible_es") | Err("meta_illisible") => Err(Error::DeviceError),
         Err(_) => Err(Error::AccessDenied),
     }
 }
@@ -604,9 +610,16 @@ fn dispatch_inner(number: u64, args: [u64; 6]) -> Result<u64> {
                 HandleId::from_raw(args[0]), Rights::WRITE, ObjectKind::WaitSet
             )?;
             let target = table.lookup(HandleId::from_raw(args[1]), Rights::WAIT)?;
+            // BOUCHAUD_WAITSET_INTERET_V1 (ABI 1.8) : arg 3 = masque d'interet,
+            // 0 = defaut (tout sauf WRITABLE) ; un bit inconnu est refuse.
+            let interet = match args[3] {
+                0 => Signals::INTERET_DEFAUT,
+                m if m & !(Signals::TOUS.0 as u64) != 0 => return Err(Error::InvalidArgument),
+                m => Signals(m as u32),
+            };
             match waitset.object.as_ref() {
                 Object::WaitSet(waitset) => {
-                    waitset.add(args[2], Arc::clone(&target.object))?;
+                    waitset.add(args[2], Arc::clone(&target.object), interet)?;
                     Ok(0)
                 }
                 _ => Err(Error::WrongType),
