@@ -113,12 +113,54 @@ const DEXT: [u16; 30] = [
     7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
 ];
 
-fn codes(br: &mut BitReader, out: &mut Vec<u8>, lencode: &Huffman, distcode: &Huffman) -> Result<(), ()> {
+/// Ou va le flux decompresse. `Vec` : sans borne (corps HTTP, PNG).
+/// `SortieBornee` : une tranche fixe -- deborder est une ERREUR, jamais une
+/// reallocation (BOUCHAUD_RAMDISK_GZIP_V1 : la tranche n'est pas au tas).
+pub trait Sortie {
+    fn pousse(&mut self, octet: u8) -> Result<(), ()>;
+    fn etend(&mut self, octets: &[u8]) -> Result<(), ()>;
+    fn longueur(&self) -> usize;
+    fn octet(&self, i: usize) -> u8;
+}
+
+impl Sortie for Vec<u8> {
+    fn pousse(&mut self, octet: u8) -> Result<(), ()> { self.push(octet); Ok(()) }
+    fn etend(&mut self, octets: &[u8]) -> Result<(), ()> { self.extend_from_slice(octets); Ok(()) }
+    fn longueur(&self) -> usize { self.len() }
+    fn octet(&self, i: usize) -> u8 { self[i] }
+}
+
+pub struct SortieBornee<'a> {
+    tampon: &'a mut [u8],
+    n: usize,
+}
+
+impl<'a> SortieBornee<'a> {
+    pub fn new(tampon: &'a mut [u8]) -> Self { Self { tampon, n: 0 } }
+}
+
+impl Sortie for SortieBornee<'_> {
+    fn pousse(&mut self, octet: u8) -> Result<(), ()> {
+        *self.tampon.get_mut(self.n).ok_or(())? = octet;
+        self.n += 1;
+        Ok(())
+    }
+    fn etend(&mut self, octets: &[u8]) -> Result<(), ()> {
+        let fin = self.n.checked_add(octets.len()).ok_or(())?;
+        self.tampon.get_mut(self.n..fin).ok_or(())?.copy_from_slice(octets);
+        self.n = fin;
+        Ok(())
+    }
+    fn longueur(&self) -> usize { self.n }
+    fn octet(&self, i: usize) -> u8 { self.tampon[i] }
+}
+
+fn codes<S: Sortie>(br: &mut BitReader, out: &mut S, lencode: &Huffman, distcode: &Huffman) -> Result<(), ()> {
     loop {
         let symbol = lencode.decode(br)?;
         if symbol < 0 { return Err(()); }
         if symbol < 256 {
-            out.push(symbol as u8);
+            out.pousse(symbol as u8)?;
         } else if symbol == 256 {
             return Ok(());
         } else {
@@ -128,16 +170,17 @@ fn codes(br: &mut BitReader, out: &mut Vec<u8>, lencode: &Huffman, distcode: &Hu
             let dsym = distcode.decode(br)?;
             if dsym < 0 || dsym as usize >= 30 { return Err(()); }
             let dist = DISTS[dsym as usize] as usize + br.bits(DEXT[dsym as usize] as u32)? as usize;
-            if dist > out.len() { return Err(()); }
-            let start = out.len() - dist;
+            if dist > out.longueur() { return Err(()); }
+            let start = out.longueur() - dist;
             for k in 0..len {
-                out.push(out[start + k]);
+                let b = out.octet(start + k);
+                out.pousse(b)?;
             }
         }
     }
 }
 
-fn stored(br: &mut BitReader, out: &mut Vec<u8>) -> Result<(), ()> {
+fn stored<S: Sortie>(br: &mut BitReader, out: &mut S) -> Result<(), ()> {
     // Aligne sur l'octet : jette les bits restants du tampon.
     br.bitbuf = 0;
     br.bitcnt = 0;
@@ -145,12 +188,12 @@ fn stored(br: &mut BitReader, out: &mut Vec<u8>) -> Result<(), ()> {
     let len = br.data[br.incnt] as usize | ((br.data[br.incnt + 1] as usize) << 8);
     br.incnt += 4; // len + ~len
     if br.incnt + len > br.data.len() { return Err(()); }
-    out.extend_from_slice(&br.data[br.incnt..br.incnt + len]);
+    out.etend(&br.data[br.incnt..br.incnt + len])?;
     br.incnt += len;
     Ok(())
 }
 
-fn fixed(br: &mut BitReader, out: &mut Vec<u8>) -> Result<(), ()> {
+fn fixed<S: Sortie>(br: &mut BitReader, out: &mut S) -> Result<(), ()> {
     let mut lengths = [0u16; FIXLCODES];
     for l in lengths.iter_mut().take(144) { *l = 8; }
     for l in lengths.iter_mut().take(256).skip(144) { *l = 9; }
@@ -164,7 +207,7 @@ fn fixed(br: &mut BitReader, out: &mut Vec<u8>) -> Result<(), ()> {
     codes(br, out, &lencode, &distcode)
 }
 
-fn dynamic(br: &mut BitReader, out: &mut Vec<u8>) -> Result<(), ()> {
+fn dynamic<S: Sortie>(br: &mut BitReader, out: &mut S) -> Result<(), ()> {
     const ORDER: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
     let nlen = br.bits(5)? as usize + 257;
     let ndist = br.bits(5)? as usize + 1;
@@ -276,30 +319,57 @@ fn crc32_table(donnees: &[u8]) -> u32 {
 /// reallocation, pic memoire = taille finale), plafonnee, et rejetee si la
 /// longueur ou le CRC32 du trailer ne concordent pas.
 pub fn gzip_decode_verifie(data: &[u8], plafond: usize) -> Result<Vec<u8>, &'static str> {
-    let pos = gzip_debut(data).map_err(|_| "gzip_entete")?;
-    if data.len() < pos + 8 { return Err("gzip_tronque"); }
-    let fin = data.len() - 8;
-    let crc = u32::from_le_bytes([data[fin], data[fin + 1], data[fin + 2], data[fin + 3]]);
-    let taille = u32::from_le_bytes([data[fin + 4], data[fin + 5], data[fin + 6], data[fin + 7]]) as usize;
+    let taille = gzip_taille_annoncee(data).ok_or("gzip_entete")?;
     if taille > plafond { return Err("gzip_trop_grand"); }
     let mut out = Vec::new();
     out.try_reserve_exact(taille).map_err(|_| "gzip_memoire")?;
+    decode_verifie(data, &mut out, taille)?;
+    Ok(out)
+}
+
+/// Meme verification, dans une tranche FIXE dont la longueur doit etre
+/// exactement la taille annoncee. Rend la longueur decompressee.
+pub fn gzip_decode_dans(data: &[u8], dest: &mut [u8]) -> Result<usize, &'static str> {
+    let taille = gzip_taille_annoncee(data).ok_or("gzip_entete")?;
+    if taille != dest.len() { return Err("gzip_destination"); }
+    let mut out = SortieBornee::new(dest);
+    decode_verifie(data, &mut out, taille)?;
+    Ok(taille)
+}
+
+/// ISIZE du trailer (taille decompressee modulo 2^32), si l'en-tete est un
+/// gzip valide. Lu AVANT toute allocation : c'est ce que la memoire reserve.
+pub fn gzip_taille_annoncee(data: &[u8]) -> Option<usize> {
+    let pos = gzip_debut(data).ok()?;
+    if data.len() < pos + 8 { return None; }
+    let fin = data.len() - 4;
+    Some(u32::from_le_bytes([data[fin], data[fin + 1], data[fin + 2], data[fin + 3]]) as usize)
+}
+
+fn decode_verifie<S: Sortie + AsRef<[u8]>>(data: &[u8], out: &mut S, taille: usize) -> Result<(), &'static str> {
+    let pos = gzip_debut(data).map_err(|_| "gzip_entete")?;
+    let fin = data.len() - 8;
+    let crc = u32::from_le_bytes([data[fin], data[fin + 1], data[fin + 2], data[fin + 3]]);
     let mut br = BitReader::new(&data[pos..fin]);
     loop {
         let last = br.bits(1).map_err(|_| "gzip_flux")?;
         let r = match br.bits(2).map_err(|_| "gzip_flux")? {
-            0 => stored(&mut br, &mut out),
-            1 => fixed(&mut br, &mut out),
-            2 => dynamic(&mut br, &mut out),
+            0 => stored(&mut br, out),
+            1 => fixed(&mut br, out),
+            2 => dynamic(&mut br, out),
             _ => Err(()),
         };
-        r.map_err(|_| "gzip_flux")?;
-        if out.len() > taille { return Err("gzip_longueur"); }
+        r.map_err(|_| if out.longueur() >= taille { "gzip_longueur" } else { "gzip_flux" })?;
+        if out.longueur() > taille { return Err("gzip_longueur"); }
         if last == 1 { break; }
     }
-    if out.len() != taille { return Err("gzip_longueur"); }
-    if crc32_table(&out) != crc { return Err("gzip_crc"); }
-    Ok(out)
+    if out.longueur() != taille { return Err("gzip_longueur"); }
+    if crc32_table(&out.as_ref()[..taille]) != crc { return Err("gzip_crc"); }
+    Ok(())
+}
+
+impl AsRef<[u8]> for SortieBornee<'_> {
+    fn as_ref(&self) -> &[u8] { &self.tampon[..self.n] }
 }
 
 fn gzip_debut(data: &[u8]) -> Result<usize, ()> {

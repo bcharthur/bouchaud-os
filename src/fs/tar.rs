@@ -676,9 +676,25 @@ fn decompresse_si_gzip(address: u64, byte_len: usize) -> Option<(u64, usize)> {
     let brut = unsafe { core::slice::from_raw_parts(address as *const u8, byte_len) };
     if brut[0] != 0x1f || brut[1] != 0x8b { return Some((address, byte_len)); }
     let debut = crate::kernel::timer::monotonic_ns();
-    match crate::net::encoding::inflate::gzip_decode_verifie(brut, MAX_ARCHIVE_DISK_SIZE) {
+    let Some(taille) = crate::net::encoding::inflate::gzip_taille_annoncee(brut) else {
+        crate::serial_println!("BOUCHAUD_RAMDISK_GZIP_REFUS raison=gzip_entete compresse={}", byte_len);
+        return None;
+    };
+    if taille > MAX_ARCHIVE_DISK_SIZE {
+        crate::serial_println!("BOUCHAUD_RAMDISK_GZIP_REFUS raison=gzip_trop_grand clair={}", taille);
+        return None;
+    }
+    // La plage reservee au demarrage (physical::init) ; a defaut, le tas.
+    let resultat = match crate::kernel::memory::prends_reserve_ramdisk(taille) {
+        Some(dest) => crate::net::encoding::inflate::gzip_decode_dans(brut, dest).map(|_| {
+            let r: &'static mut [u8] = dest;
+            r
+        }),
+        None => crate::net::encoding::inflate::gzip_decode_verifie(brut, MAX_ARCHIVE_DISK_SIZE)
+            .map(|v| -> &'static mut [u8] { v.leak() }),
+    };
+    match resultat {
         Ok(clair) => {
-            let clair: &'static mut [u8] = clair.leak();
             crate::serial_println!(
                 "BOUCHAUD_RAMDISK_GZIP compresse={} clair={} duree_ms={}",
                 byte_len, clair.len(),

@@ -82,3 +82,34 @@ fn flux_tronque_refuse() {
 fn pas_un_gzip() {
     assert_eq!(inflate_reel::gzip_decode_verifie(b"ustar00 pas du tout gzip", 1 << 30), Err("gzip_entete"));
 }
+
+#[test]
+fn dans_une_tranche_fixe() {
+    let clair = echantillon();
+    let Some(z) = gzip(&clair) else { return };
+    assert_eq!(inflate_reel::gzip_taille_annoncee(&z), Some(clair.len()));
+    let mut dest = vec![0u8; clair.len()];
+    assert_eq!(inflate_reel::gzip_decode_dans(&z, &mut dest), Ok(clair.len()));
+    assert_eq!(dest, clair);
+}
+
+#[test]
+fn tranche_de_mauvaise_taille_refusee() {
+    let clair = echantillon();
+    let Some(z) = gzip(&clair) else { return };
+    let mut petit = vec![0u8; clair.len() - 1];
+    assert_eq!(inflate_reel::gzip_decode_dans(&z, &mut petit), Err("gzip_destination"));
+}
+
+#[test]
+fn isize_menteur_ne_deborde_pas() {
+    // Trailer qui annonce MOINS que le flux : la sortie bornee refuse au lieu
+    // d'ecrire au-dela de la tranche.
+    let clair = echantillon();
+    let Some(mut z) = gzip(&clair) else { return };
+    let n = z.len();
+    let faux = (clair.len() as u32 - 4096).to_le_bytes();
+    z[n - 4..].copy_from_slice(&faux);
+    let mut dest = vec![0u8; clair.len() - 4096];
+    assert!(inflate_reel::gzip_decode_dans(&z, &mut dest).is_err());
+}
