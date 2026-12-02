@@ -221,7 +221,8 @@ def construit(commit: str, sequence: int, nom: str, diag: bool = False) -> Path:
         "BO_MEDIA_AUTORISE": secret("media-guid"),
         "BO_OTA_SOURCE": " ".join(sources_ota(c)),
         "BO_SEQUENCE": str(sequence),
-        "BO_VERSION": f"lab-{commit[:12]}-s{sequence}",
+        # Un candidat defaillant le dit dans sa version (jamais confondu).
+        "BO_VERSION": f"lab-{commit[:12]}-s{sequence}" + (f"-{os.environ['BO_BANC_AB']}" if os.environ.get("BO_BANC_AB") else ""),
         "BO_DIAG_JALONS": "1" if diag else "0",
     })
     for v in ("BOUCHAUD_CLE_VERSION_DEV", "BOUCHAUD_CA_BANC_DEV"):
@@ -508,7 +509,27 @@ def qualifie(dossier: Path, candidat_commit: str) -> dict:
     return rapport
 
 
-def deploie(commit: str, retablir_si_echec: bool = True, deja_publie: bool = False) -> dict:
+def juge_reprise(avant: dict, apres: dict, bascule: str) -> dict:
+    """BOUCHAUD_LAB_CANDIDAT_DEFAILLANT_V1 : un candidat qui panique a chaque
+    demarrage doit etre ABANDONNE par le chargeur (essais decomptes) au profit
+    du slot qui tournait -- meme SHA, meme slot, sante confirmee, sans
+    recovery. C'est un rollback du CHARGEUR avant toute confirmation de
+    sante, pas une republication sous une sequence neuve."""
+    controles = [
+        ("bascule_rollback", bascule == "ROLLBACK", bascule),
+        ("sha_restaure", bool(avant.get("build_commit")) and apres.get("build_commit") == avant.get("build_commit"),
+         [avant.get("build_commit"), apres.get("build_commit")]),
+        ("slot_restaure", apres.get("slot") == avant.get("slot"), [avant.get("slot"), apres.get("slot")]),
+        ("sante_confirmee", apres.get("health_confirmed") is True, apres.get("health_confirmed")),
+        ("sans_recovery", apres.get("recovery") is False, apres.get("recovery")),
+        ("nouveau_demarrage", apres.get("boot_id") not in (None, avant.get("boot_id")), apres.get("boot_id")),
+    ]
+    c = [{"controle": n, "verdict": "PASS" if ok else "FAIL", "observe": o} for n, ok, o in controles]
+    return {"controles": c, "verdict": "REPRISE_DEMONTREE" if all(x["verdict"] == "PASS" for x in c) else "ECHEC"}
+
+
+def deploie(commit: str, retablir_si_echec: bool = True, deja_publie: bool = False,
+            attendu: str = "CANDIDAT_SAIN") -> dict:
     run = DONNEES / "runs" / f"{dt.datetime.now().strftime('%Y%m%d-%H%M%S')}-{commit[:12]}"
     run.mkdir(parents=True)
     rapport = {"commit": commit, "debut": horodatage(), "run": str(run)}
@@ -533,6 +554,13 @@ def deploie(commit: str, retablir_si_echec: bool = True, deja_publie: bool = Fal
         bascule, apres, cycles = attend_bascule(avant, commit)
         rapport.update(bascule=bascule, apres=apres, cycles_alimentation=cycles)
         journal("BASCULE", bascule)
+        if attendu == "ROLLBACK":
+            capture(run / "apres-reprise")
+            r = juge_reprise(avant, apres, bascule)
+            rapport["reprise"] = r
+            rapport["qualification"] = r["verdict"]
+            journal("REPRISE", r["verdict"])
+            return rapport
         if bascule == "CANDIDAT_SAIN":
             q = qualifie(run, commit)
             rapport["qualification"] = q["verdict"]
@@ -569,6 +597,13 @@ def retablit() -> dict:
 
 
 def fait_deployer(args) -> int:
+    if getattr(args, "banc_ab_panique", False):
+        # Le candidat est construit avec la panique volontaire ; le seul
+        # succes est le retour du chargeur au slot qui tournait.
+        os.environ["BO_BANC_AB"] = "banc-ab-panique"
+        r = deploie(resout_commit(args.commit), retablir_si_echec=False, deja_publie=args.deja_publie, attendu="ROLLBACK")
+        print(json.dumps({k: r.get(k) for k in ("bascule", "qualification", "reprise", "refus", "run")}, ensure_ascii=False))
+        return 0 if r.get("qualification") == "REPRISE_DEMONTREE" else 1
     r = deploie(resout_commit(args.commit), deja_publie=args.deja_publie)
     print(json.dumps({k: r.get(k) for k in ("bascule", "qualification", "refus", "run")}, ensure_ascii=False))
     return 0 if r.get("qualification") == "QUALIFIE_PHYSIQUE" else 1
@@ -662,6 +697,9 @@ def parseur() -> argparse.ArgumentParser:
         if nom == "deployer":
             x.add_argument("--deja-publie", action="store_true",
                            help="deployer le candidat deja publie pour ce commit (sans reconstruire)")
+            x.add_argument("--banc-ab-panique", action="store_true",
+                           help="candidat VOLONTAIREMENT defaillant (panique a chaque demarrage) : "
+                                "succes = retour du chargeur au slot sain (BOUCHAUD_LAB_CANDIDAT_DEFAILLANT_V1)")
     sp.add_parser("servir").set_defaults(f=fait_servir)
     x = sp.add_parser("qualifier")
     x.add_argument("--commit")

@@ -90,10 +90,33 @@ if [ -n "$NATIF" ]; then
   done
   [ -d "$NATIF/resources" ] || { echo "SYSTEME_REFUSE artefact_ladybird_sans_resources" >&2; exit 2; }
   mkdir -p "$SORTIE/usr/libexec/ladybird" "$SORTIE/usr/share/ladybird/fontconfig" "$SORTIE/etc/ssl/certs"
-  for f in BouchaudBrowserHost WebContent RequestServer ImageDecoder Compositor WebWorker WebDriver webcontent-bootstrap; do
-    [ -f "$NATIF/$f" ] && cp "$NATIF/$f" "$SORTIE/usr/libexec/ladybird/$f"
-  done
-  cp "$NATIF/BouchaudBrowserHost" "$SORTIE/bo-navigateur"
+  # BOUCHAUD_LADYBIRD_PROVENANCE_V1 : chaque fichier utilise doit avoir
+  # l'empreinte que le manifeste de l'artefact annonce -- jamais un binaire
+  # pris parce qu'il etait la.
+  python3 tools/release/verifie_artefact_ladybird.py "$NATIF" > "$SORTIE/etc/bouchaud/ladybird-provenance" \
+    || { echo "SYSTEME_REFUSE artefact_ladybird_provenance" >&2; exit 2; }
+  if [ "${BO_LADYBIRD_UNIQUE:-0}" = 1 ]; then
+    # BOUCHAUD_SERVICES_UNIQUES_V1 (forme livree) : UN executable multi-appels,
+    # strippe, et des liens physiques -- six services et /bo-navigateur sur le
+    # meme noeud (tar type 1, projete sur un seul jeu de pages par le noyau).
+    # C'est ce qui fait tenir Ladybird dans un slot A/B de 107 Mio.
+    [ -f "$NATIF/BouchaudServices" ] || { echo "SYSTEME_REFUSE artefact_sans_BouchaudServices" >&2; exit 2; }
+    UNIQUE="$SORTIE/usr/libexec/ladybird/BouchaudServices"
+    strip --strip-all -o "$UNIQUE" "$NATIF/BouchaudServices"
+    for f in BouchaudBrowserHost WebContent RequestServer ImageDecoder Compositor WebWorker; do
+      ln -f "$UNIQUE" "$SORTIE/usr/libexec/ladybird/$f"
+    done
+    ln -f "$UNIQUE" "$SORTIE/bo-navigateur"
+    cp "$NATIF/webcontent-bootstrap" "$SORTIE/usr/libexec/ladybird/webcontent-bootstrap"
+    printf 'forme=services-uniques strip=all liens=%s sha256_strippe=%s\n' \
+      "$(stat -c %h "$UNIQUE")" "$(sha256sum "$UNIQUE" | cut -c1-64)" >> "$SORTIE/etc/bouchaud/ladybird-provenance"
+  else
+    for f in BouchaudBrowserHost WebContent RequestServer ImageDecoder Compositor WebWorker WebDriver webcontent-bootstrap; do
+      [ -f "$NATIF/$f" ] && cp "$NATIF/$f" "$SORTIE/usr/libexec/ladybird/$f"
+    done
+    cp "$NATIF/BouchaudBrowserHost" "$SORTIE/bo-navigateur"
+    printf 'forme=executables-separes strip=non\n' >> "$SORTIE/etc/bouchaud/ladybird-provenance"
+  fi
   cp -a "$NATIF/resources/." "$SORTIE/usr/share/ladybird/"
   cp tools/ladybird/fontconfig/fonts.conf "$SORTIE/usr/share/ladybird/fontconfig/fonts.conf"
   cp tools/ladybird/start.html "$SORTIE/usr/share/ladybird/bouchaud-start.html"

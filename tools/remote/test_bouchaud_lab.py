@@ -885,6 +885,7 @@ class TableDuProtocole(unittest.TestCase):
             # BOUCHAUD_LAB_PHYSIQUE_V1 : relues dans `brdp::analyse`.
             "update-status": ("update status", 95),
             "usb-status": ("usb status", 96),
+            "blackbox-relue": ("blackbox relue", 97),
             "ota-verifier": ("ota verifier", 130),
         }
         self.assertEqual(set(attendus), set(lab.PAR_NOM))

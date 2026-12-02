@@ -234,9 +234,40 @@ const GUID_RECOVERY: &str = "B0DC8A5D-0005-4B0D-9E21-424F55434844";
 const GUID_STATE: &str = "B0DC8A5D-0001-4B0D-9E21-424F55434844";
 
 fn fat_depuis(fichiers: &[(&str, &Path)], sortie: &Path) -> Result<u64, Box<dyn Error>> {
+    fat_depuis_taille(fichiers, sortie, None)
+}
+
+/// BOUCHAUD_SLOT_TAILLE_FIXE_V1 -- la taille d'un slot A/B est celle de la
+/// PARTITION deja posee sur le support, pas celle que son contenu suggere.
+/// Une mise a jour OTA ecrit l'image du slot dans la partition existante :
+/// une image plus grande serait refusee (et une disposition qui change de
+/// taille exigerait un reflash). `BO_AB_SLOT_OCTETS` fixe cette taille ; le
+/// contenu doit y tenir avec la marge des structures FAT, sinon refus net.
+fn taille_slot_fixe() -> Result<Option<u64>, Box<dyn Error>> {
+    match env::var("BO_AB_SLOT_OCTETS") {
+        Ok(v) if !v.is_empty() => {
+            let t: u64 = v.parse().map_err(|_| "BO_AB_SLOT_OCTETS invalide")?;
+            if t % MIB != 0 { return Err("BO_AB_SLOT_OCTETS doit etre un multiple de 1 Mio".into()); }
+            Ok(Some(t))
+        }
+        _ => Ok(None),
+    }
+}
+
+fn fat_depuis_taille(fichiers: &[(&str, &Path)], sortie: &Path, fixe: Option<u64>) -> Result<u64, Box<dyn Error>> {
     let mut besoin = 0u64;
     for (_, chemin) in fichiers { besoin += fs::metadata(chemin)?.len(); }
-    let taille = round_up_mib(besoin + FAT_MIN_HEADROOM.max(besoin / 32));
+    let taille = match fixe {
+        Some(t) => {
+            // FAT32, grappes de 4 Kio : tables + repertoires + arrondis.
+            let minimum = round_up_mib(besoin + besoin / 64 + 2 * MIB);
+            if minimum > t {
+                return Err(format!("slot trop petit : contenu {besoin} octets, minimum {minimum}, partition {t}").into());
+            }
+            t
+        }
+        None => round_up_mib(besoin + FAT_MIN_HEADROOM.max(besoin / 32)),
+    };
     let fichier = OpenOptions::new().read(true).write(true).create(true).truncate(true).open(sortie)?;
     fichier.set_len(taille)?;
     fatfs::format_volume(&fichier, fatfs::FormatVolumeOptions::new()
@@ -260,6 +291,15 @@ fn fat_depuis(fichiers: &[(&str, &Path)], sortie: &Path) -> Result<u64, Box<dyn 
 /// Un slot = le contenu de `--charge-installation` (sans shim) : le chargeur
 /// (`bootx64.efi`), le noyau, la configuration, et le ramdisk s'il existe.
 fn fat_de_slot(charge: &Path, sortie: &Path) -> Result<u64, Box<dyn Error>> {
+    fat_de_charge(charge, sortie, taille_slot_fixe()?)
+}
+
+/// RECOVERY garde sa taille calculee : `BO_AB_SLOT_OCTETS` ne vise que A/B.
+fn fat_de_recovery(charge: &Path, sortie: &Path) -> Result<u64, Box<dyn Error>> {
+    fat_de_charge(charge, sortie, None)
+}
+
+fn fat_de_charge(charge: &Path, sortie: &Path, fixe: Option<u64>) -> Result<u64, Box<dyn Error>> {
     let chargeur = if charge.join("bouchaud-loader.efi").is_file() { charge.join("bouchaud-loader.efi") } else { charge.join("bootx64.efi") };
     let noyau = charge.join("kernel-x86_64");
     let config = charge.join("boot.json");
@@ -271,7 +311,7 @@ fn fat_de_slot(charge: &Path, sortie: &Path) -> Result<u64, Box<dyn Error>> {
     ];
     if ramdisk.is_file() { fichiers.push(("ramdisk", &ramdisk)); }
     for (_, f) in &fichiers { if !f.is_file() { return Err(format!("slot: fichier absent {}", f.display()).into()); } }
-    fat_depuis(&fichiers, sortie)
+    fat_depuis_taille(&fichiers, sortie, fixe)
 }
 
 fn cree_disque_ab(sortie: &Path, shim: &Path, meta: &Path, charge_a: &Path, charge_b: &Path, charge_r: Option<&Path>) -> Result<(), Box<dyn Error>> {
@@ -283,7 +323,7 @@ fn cree_disque_ab(sortie: &Path, shim: &Path, meta: &Path, charge_a: &Path, char
     fat_de_slot(charge_a, &sa)?;
     fat_de_slot(charge_b, &sb)?;
     let sr = temp.path().join("recovery.img");
-    if let Some(r) = charge_r { fat_de_slot(r, &sr)?; }
+    if let Some(r) = charge_r { fat_de_recovery(r, &sr)?; }
     let meta_octets = fs::metadata(meta)?.len();
     if meta_octets != MIB { return Err("META doit faire exactement 1 Mio (tools/update/meta.rs)".into()); }
     let mut parts: Vec<(&str, &Path, gpt::partition_types::Type)> = vec![

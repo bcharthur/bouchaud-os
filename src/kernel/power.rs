@@ -421,6 +421,13 @@ pub fn reboot() -> ! {
         rapporte_echec(&vidage, persisted as i64);
     }
     crate::gui::power_screen::finish(complet);
+    reinitialise_materiel()
+}
+
+/// Les trois voies de reinitialisation, SANS rien d'autre : ni ecran, ni
+/// persistance, ni verrou. Appelable depuis la panique (voir
+/// BOUCHAUD_LAB_PANIQUE_REDEMARRE_V1), ou aucun verrou n'est sur.
+pub fn reinitialise_materiel() -> ! {
     x86_64::instructions::interrupts::disable();
     unsafe {
         // 1. Le chipset.
@@ -440,7 +447,6 @@ pub fn reboot() -> ! {
 
     // 3. Une IDT vide : sans gestionnaire ni double faute, le processeur se
     //    reinitialise. Dernier recours, et il aboutit toujours.
-    crate::serial_println!("[kernel] redemarrage: repli sur la reinitialisation par IDT vide");
     unsafe {
         let idt_vide: [u8; 10] = [0; 10];
         core::arch::asm!("lidt [{}]", in(reg) idt_vide.as_ptr(), options(nostack));

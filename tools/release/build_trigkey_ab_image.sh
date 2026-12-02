@@ -48,9 +48,34 @@ case "$PROFIL" in
     MEDIA=$BO_MEDIA_AUTORISE
     export BO_OTA_CANAL=lab BO_OTA_REDEMARRAGE=consenti
     # BOUCHAUD_BLACKBOX_VOLUME_V1 : l'enregistreur de vol sur la cle A/B.
-    export BO_AB_BLACKBOX_MIO=${BO_AB_BLACKBOX_MIO:-32} ;;
+    export BO_AB_BLACKBOX_MIO=${BO_AB_BLACKBOX_MIO:-32}
+    # BOUCHAUD_SLOT_TAILLE_FIXE_V1 : les slots de la cle LAB en service
+    # (107 Mio). Minimal comme complet : meme disposition, donc OTA possible.
+    export BO_AB_SLOT_OCTETS=${BO_AB_SLOT_OCTETS:-112197632} ;;
   *) echo "TRIGKEY_AB_REFUSE profil_inconnu $PROFIL" >&2; exit 2 ;;
 esac
+# BOUCHAUD_LAB_COMPLET_V1 : deux profils LAB. Minimal (defaut) : noyau,
+# services, pilotes, reprise -- rapide. Complet (BO_LAB_COMPLET=1) : le systeme
+# utilisable, Ladybird compris, sous forme multi-appels strippee et ramdisk
+# gzip (BOUCHAUD_RAMDISK_GZIP_V1) pour tenir dans le slot de 107 Mio.
+LAB_COMPLET=${BO_LAB_COMPLET:-0}
+if [ "$LAB_COMPLET" = 1 ]; then
+  [ "$PROFIL" = lab ] || { echo "TRIGKEY_AB_REFUSE lab_complet_hors_profil_lab" >&2; exit 2; }
+  [ -d "${BO_NATIF_LADYBIRD:-}" ] || { echo "TRIGKEY_AB_REFUSE lab_complet_sans_artefact_ladybird" >&2; exit 2; }
+  export BO_LADYBIRD_UNIQUE=1
+fi
+# BOUCHAUD_LAB_CANDIDAT_DEFAILLANT_V1 : un candidat VOLONTAIREMENT defectueux
+# pour demontrer la reprise A/B (le noyau panique avant toute sante, a chaque
+# demarrage ; en profil lab la panique redemarre, le chargeur decompte ses
+# essais et revient au slot sain). Lab seulement, liste fermee.
+BANC_AB=${BO_BANC_AB:-}
+if [ -n "$BANC_AB" ]; then
+  [ "$PROFIL" = lab ] || { echo "TRIGKEY_AB_REFUSE banc_ab_hors_profil_lab" >&2; exit 2; }
+  case "$BANC_AB" in
+    banc-ab-panique) FEATURES="$FEATURES,$BANC_AB" ;;
+    *) echo "TRIGKEY_AB_REFUSE banc_ab_inconnu $BANC_AB" >&2; exit 2 ;;
+  esac
+fi
 # BOUCHAUD_DIAG_JALONS_V1 : jalons visuels de l'amorcage (prechargeur, journal
 # du chargeur, noyau avant l'ecran de demarrage). Image LAB seulement.
 DIAG=${BO_DIAG_JALONS:-0}
@@ -101,6 +126,11 @@ done
 bash tools/release/assemble_systeme.sh "$WORK/systeme" ${BO_NATIF_LADYBIRD:+"$BO_NATIF_LADYBIRD"} | tee "$OUT/systeme.txt"
 # Tar USTAR deterministe (tools/release/tar_systeme.py) : le meme pour A et B.
 python3 tools/release/tar_systeme.py "$WORK/systeme" "$OUT/slot-a/ramdisk" "$OUT/slot-b/ramdisk"
+if [ "$LAB_COMPLET" = 1 ]; then
+  # Deterministe (-n : ni nom ni date) ; le noyau verifie longueur et CRC32.
+  for s in slot-a slot-b; do gzip -9 -n -c "$OUT/$s/ramdisk" > "$OUT/$s/ramdisk.gz" && mv "$OUT/$s/ramdisk.gz" "$OUT/$s/ramdisk"; done
+  grep -q '^ladybird=present' "$WORK/systeme/etc/bouchaud/composants" || { echo "TRIGKEY_AB_REFUSE lab_complet_sans_ladybird" >&2; exit 2; }
+fi
 cp "$WORK/systeme/etc/bouchaud/composants" "$OUT/composants.txt"
 
 # Boot actif A connu bon, B sain mais non candidat ; pas de mise à jour fantôme.

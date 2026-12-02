@@ -189,3 +189,24 @@ fn un_succes_sans_refus_ne_fabrique_pas_de_famine() {
     c.note_verrou_pris(1000 * MS, 1001 * MS);
     assert_eq!(c.releve().lock_starve_max_us, 0);
 }
+
+#[test]
+fn ecarts_distribution_et_quantiles() {
+    let h = chrono::HistogrammeEcarts::neuf();
+    // 98 tours a ~1 ms, 1 a 6 ms, 1 a 600 ms.
+    for _ in 0..98 { h.note(900_000); }
+    h.note(6_000_000);
+    h.note(600_000_000);
+    let s = h.seaux();
+    assert_eq!(s.iter().sum::<u64>(), 100);
+    assert_eq!(chrono::quantile_us(&s, 500), 1_000);
+    assert_eq!(chrono::quantile_us(&s, 990), 8_000);
+    assert_eq!(chrono::quantile_us(&s, 1000), 1_024_000);
+    assert_eq!(h.max_us(), 600_000);
+}
+
+#[test]
+fn ecarts_vides() {
+    let s = [0u64; 15];
+    assert_eq!(chrono::quantile_us(&s, 990), 0);
+}

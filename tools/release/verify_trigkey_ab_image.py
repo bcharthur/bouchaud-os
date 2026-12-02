@@ -24,7 +24,13 @@ def sha256(path: Path) -> str:
 def check_tar(path: Path) -> dict[str, str]:
     """BOUCHAUD_LIVRAISON_V1 : le ramdisk est le systeme complet ; les quatre
     services critiques y sont EXIGES (le reste est decrit par composants)."""
-    with tarfile.open(path, "r:") as archive:
+    # BOUCHAUD_RAMDISK_GZIP_V1 : le LAB complet compresse son ramdisk ; une
+    # image de production reste en clair (refus explicite ci-dessous).
+    with path.open("rb") as brut:
+        gz = brut.read(2) == b"\x1f\x8b"
+    if gz and os.environ.get("BO_PROFIL", "production") != "lab":
+        raise ValueError(f"{path}: ramdisk compresse hors profil lab")
+    with tarfile.open(path, "r:gz" if gz else "r:") as archive:
         found = set(archive.getnames())
         expected = {f"bin/{name}" for name in SERVICES}
         if not expected <= found:

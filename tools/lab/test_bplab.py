@@ -74,6 +74,37 @@ def vu(boot=8, t=1_000, commit=SHA[:12], sante=True, morts=0, tour2=5, sain=True
     }
 
 
+class JugeReprise(unittest.TestCase):
+    """BOUCHAUD_LAB_CANDIDAT_DEFAILLANT_V1 : le seul succes est le retour du
+    chargeur au slot qui tournait, sante confirmee."""
+    AVANT = {"build_commit": "c53f754a511a", "slot": "A", "boot_id": 1, "health_confirmed": True, "recovery": False}
+
+    def apres(self, **x):
+        d = dict(self.AVANT, boot_id=2)
+        d.update(x)
+        return d
+
+    def test_reprise_demontree(self):
+        r = bplab.juge_reprise(self.AVANT, self.apres(), "ROLLBACK")
+        self.assertEqual(r["verdict"], "REPRISE_DEMONTREE")
+
+    def test_candidat_qui_tourne_est_un_echec(self):
+        r = bplab.juge_reprise(self.AVANT, self.apres(build_commit="deadbeef1234", slot="B"), "CANDIDAT_SAIN")
+        self.assertEqual(r["verdict"], "ECHEC")
+
+    def test_autre_slot_est_un_echec(self):
+        self.assertEqual(bplab.juge_reprise(self.AVANT, self.apres(slot="B"), "ROLLBACK")["verdict"], "ECHEC")
+
+    def test_sante_non_confirmee_est_un_echec(self):
+        self.assertEqual(bplab.juge_reprise(self.AVANT, self.apres(health_confirmed=False), "ROLLBACK")["verdict"], "ECHEC")
+
+    def test_recovery_est_un_echec(self):
+        self.assertEqual(bplab.juge_reprise(self.AVANT, self.apres(recovery=True), "ROLLBACK")["verdict"], "ECHEC")
+
+    def test_meme_demarrage_est_un_echec(self):
+        self.assertEqual(bplab.juge_reprise(self.AVANT, dict(self.AVANT), "ROLLBACK")["verdict"], "ECHEC")
+
+
 class Qualification(unittest.TestCase):
     def verdict(self, a, b, serie="BOUCHAUD_BOOT ok\n"):
         return bplab.verdict_qualification(bplab.controles_materiels(a, b, serie, SHA))
