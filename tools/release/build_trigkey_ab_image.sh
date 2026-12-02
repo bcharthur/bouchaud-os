@@ -46,7 +46,9 @@ case "$PROFIL" in
     [ "${BO_SEQUENCE:-0}" -gt 0 ] || { echo "TRIGKEY_AB_REFUSE lab_sequence_absente" >&2; exit 2; }
     FEATURES="$FEATURES,cle-usb-test,cle-lab"
     MEDIA=$BO_MEDIA_AUTORISE
-    export BO_OTA_CANAL=lab BO_OTA_REDEMARRAGE=consenti ;;
+    export BO_OTA_CANAL=lab BO_OTA_REDEMARRAGE=consenti
+    # BOUCHAUD_BLACKBOX_VOLUME_V1 : l'enregistreur de vol sur la cle A/B.
+    export BO_AB_BLACKBOX_MIO=${BO_AB_BLACKBOX_MIO:-32} ;;
   *) echo "TRIGKEY_AB_REFUSE profil_inconnu $PROFIL" >&2; exit 2 ;;
 esac
 # BOUCHAUD_DIAG_JALONS_V1 : jalons visuels de l'amorcage (prechargeur, journal

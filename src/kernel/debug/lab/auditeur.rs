@@ -72,6 +72,9 @@ pub struct Observation {
 
     // --- la boite noire ---------------------------------------------------
     pub bb_storage_ready: bool,
+    /// Un vidage vers le support est engage (BOUCHAUD_BLACKBOX_V3 : la trace
+    /// ne part sur le support qu'a l'extinction ou sur checkpoint).
+    pub bb_vidange_en_cours: bool,
     pub bb_records_ram: u64,
     pub bb_records_persistes: u64,
 }
@@ -434,6 +437,17 @@ impl Auditeur {
     /// La conjonction, encore. Une boite noire dont RIEN n'avance est une
     /// machine au repos ; ce qui accuse, c'est l'ECART qui se creuse.
     fn juge_la_persistance(&mut self, obs: &Observation, rapport: &mut Rapport) {
+        // BOUCHAUD_AUDIT_BB_CONTRAT_V3 : depuis V3, rien ne part sur le
+        // support pendant la session ; « la RAM avance, le support est fige »
+        // est alors le fonctionnement NORMAL, et le juger accusait toute
+        // machine cinq secondes apres le demarrage (releve physique Trigkey
+        // du 2026-12-01, QEMU idem). Seul un vidage ENGAGE sur un support
+        // present peut se figer.
+        if !(obs.bb_storage_ready && obs.bb_vidange_en_cours) {
+            self.pose_temoin_bb(obs);
+            self.bb_signale = false;
+            return;
+        }
         if !self.bb_temoin_pose {
             self.pose_temoin_bb(obs);
             return;
