@@ -48,7 +48,10 @@ case "$PROFIL" in
     MEDIA=$BO_MEDIA_AUTORISE
     export BO_OTA_CANAL=lab BO_OTA_REDEMARRAGE=consenti
     # BOUCHAUD_BLACKBOX_VOLUME_V1 : l'enregistreur de vol sur la cle A/B.
-    export BO_AB_BLACKBOX_MIO=${BO_AB_BLACKBOX_MIO:-32} ;;
+    export BO_AB_BLACKBOX_MIO=${BO_AB_BLACKBOX_MIO:-32}
+    # BOUCHAUD_SLOT_TAILLE_FIXE_V1 : les slots de la cle LAB en service
+    # (107 Mio). Minimal comme complet : meme disposition, donc OTA possible.
+    export BO_AB_SLOT_OCTETS=${BO_AB_SLOT_OCTETS:-112197632} ;;
   *) echo "TRIGKEY_AB_REFUSE profil_inconnu $PROFIL" >&2; exit 2 ;;
 esac
 # BOUCHAUD_LAB_COMPLET_V1 : deux profils LAB. Minimal (defaut) : noyau,
