@@ -584,6 +584,8 @@ pub(crate) fn draw_centre(mx: i32, my: i32) {
         boite
     };
 
+    dessine_bloc_systeme(l, b, survol);
+
     // Reseau : l'etat courant, lu comme la barre le lit.
     let r = carte(c::Bloc::Reseau, false);
     let etat = etat_reseau();
@@ -1241,6 +1243,12 @@ pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
     let n = wins.len();
     let survol = survol_dock(n, mx, my);
     let cadre = dock::cadre(l, h, n);
+    // BOUCHAUD_ATELIER_VERSION_V1 : l'indicateur, sauf s'il chevaucherait le
+    // dock (beaucoup de fenetres sur un petit ecran : le dock a la priorite).
+    let i = indicateur_version();
+    if cadre.x + cadre.w + dock::OMBRE < i.x {
+        dessine_indicateur_version();
+    }
     // BOUCHAUD_GFX_CULLING_AMONT_V1 : un degat dans la bande qui ne touche pas
     // le dock (ses cotes) n'a rien a peindre ici -- le fond l'a deja fait.
     if !fb::decoupe_touche((cadre.x - dock::OMBRE).max(0) as usize,
@@ -1475,5 +1483,199 @@ pub(crate) fn draw_cursor(mx: usize, my: usize) {
                 fb::pixel_rgb(mx + col, my + row, fill);
             }
         }
+    }
+}
+
+// ─── Version et mises a jour (BOUCHAUD_ATELIER_VERSION_V1) ─────────────────
+//
+// L'interpretation est pure (`atelier::version`, testee). Ici : lire les
+// sources existantes (image demarree, passage A/B, etat de l'agent OTA), en
+// cache, au plus une fois toutes les `PERIODE_RELEVE_VERSION_MS`, depuis le
+// tic d'horloge du bureau -- aucune lecture par trame, aucun reseau, aucune
+// boucle en plus.
+
+const PERIODE_RELEVE_VERSION_MS: u64 = 5_000;
+
+struct CacheVersion {
+    releve_ms: u64,
+    releve: Option<crate::gui::atelier::version::Releve>,
+    invalide: bool,
+}
+
+static VERSION: crate::kernel::sync::SpinLock<CacheVersion> =
+    crate::kernel::sync::SpinLock::new(CacheVersion { releve_ms: 0, releve: None, invalide: true });
+
+fn lit_texte(chemin: &str) -> String {
+    let fs = ramfs::fs();
+    fs.resolve(chemin, 0)
+        .map(|i| String::from_utf8_lossy(&fs.nodes[i].content).into_owned())
+        .unwrap_or_default()
+}
+
+fn releve_version_frais() -> crate::gui::atelier::version::Releve {
+    use crate::gui::atelier::version as v;
+    let version = lit_texte("/etc/bouchaud/version");
+    let etat = crate::kernel::update::ota::etat_texte();
+    let historique = crate::kernel::update::ota::historique_texte();
+    let passage = crate::kernel::update::passage();
+    let (slot, raison) = match passage {
+        Some(p) => (
+            Some(if crate::kernel::update::en_recovery() { 'R' }
+                 else if p.slot == bouchaud_update_core::Slot::A { 'A' } else { 'B' }),
+            String::from(p.raison.texte()),
+        ),
+        None => (None, String::new()),
+    };
+    let d = rtc::now_utc();
+    let iso = format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", d.year, d.month, d.day, d.hour, d.minute, d.second);
+    v::interprete(&v::Sources {
+        version: &version,
+        ota_etat: &etat,
+        ota_historique: &historique,
+        slot,
+        raison: &raison,
+        sante: crate::kernel::update::sante_confirmee(),
+        maintenant_s: v::secondes_iso(&iso).unwrap_or(0),
+        commit_noyau: crate::kernel::blackbox::BUILD_COMMIT,
+    })
+}
+
+/// Le releve courant (cache).
+pub(crate) fn releve_version() -> crate::gui::atelier::version::Releve {
+    if let Some(r) = VERSION.lock().releve.clone() {
+        return r;
+    }
+    let r = releve_version_frais();
+    VERSION.lock().releve = Some(r.clone());
+    r
+}
+
+/// Appele au tic d'horloge : relit au plus toutes les 5 s (ou tout de suite
+/// apres `invalide_version`) ; `true` si ce qui s'affiche a change.
+pub(crate) fn version_a_change(maintenant_ms: u64) -> bool {
+    {
+        let c = VERSION.lock();
+        if !c.invalide && c.releve.is_some()
+            && maintenant_ms.wrapping_sub(c.releve_ms) < PERIODE_RELEVE_VERSION_MS {
+            return false;
+        }
+    }
+    let neuf = releve_version_frais();
+    let mut c = VERSION.lock();
+    c.releve_ms = maintenant_ms;
+    c.invalide = false;
+    let change = c.releve.as_ref() != Some(&neuf);
+    c.releve = Some(neuf);
+    change
+}
+
+/// Force la relecture au prochain tic (apres « Verifier »).
+pub(crate) fn invalide_version() {
+    VERSION.lock().invalide = true;
+}
+
+/// Largeur et hauteur de l'indicateur, en bas a droite.
+const INDICATEUR_L: i32 = 184;
+const INDICATEUR_H: i32 = 40;
+
+/// La boite de l'indicateur : peintre ET test de clic.
+pub(crate) fn indicateur_version() -> window::Rect {
+    let (l, h) = (fb::width() as i32, fb::height() as i32);
+    let zone = crate::gui::disposition::HAUTEUR_ZONE_DOCK as i32;
+    window::Rect {
+        x: (l - INDICATEUR_L - 12).max(0),
+        y: h - zone + (zone - INDICATEUR_H) / 2,
+        w: INDICATEUR_L,
+        h: INDICATEUR_H,
+    }
+}
+
+/// Un trait de 2 px de `(x0, y0)` a `(x1, y1)` (marques de la pastille).
+fn trait_marque(x0: i32, y0: i32, x1: i32, y1: i32, couleur: u32) {
+    let n = (x1 - x0).abs().max((y1 - y0).abs()).max(1);
+    for k in 0..=n {
+        let x = x0 + (x1 - x0) * k / n;
+        let y = y0 + (y1 - y0) * k / n;
+        fb::blend_rect_rgb(x.max(0) as usize, y.max(0) as usize, 2, couleur, 0xff);
+        fb::blend_rect_rgb(x.max(0) as usize, (y + 1).max(0) as usize, 2, couleur, 0xff);
+    }
+}
+
+/// La pastille d'etat : couleur ET forme (coche, croix, fleche, « ! », « ? »).
+fn pastille_etat(etat: crate::gui::atelier::version::Etat, x: i32, y: i32) {
+    use crate::gui::atelier::version::Etat;
+    const D: i32 = 16;
+    crate::gui::atelier::matiere::pave(crate::gui::windowing::Rect::new(x, y, D as u32, D as u32),
+        (D / 2) as u32, etat.couleur(), 0xff);
+    let blanc = 0xffffff;
+    match etat {
+        Etat::AJour => { trait_marque(x + 4, y + 8, x + 7, y + 11, blanc); trait_marque(x + 7, y + 11, x + 12, y + 4, blanc); }
+        Etat::Disponible => { trait_marque(x + 4, y + 4, x + 11, y + 11, blanc); trait_marque(x + 11, y + 4, x + 4, y + 11, blanc); }
+        Etat::EnCours => { trait_marque(x + 7, y + 3, x + 7, y + 11, blanc); trait_marque(x + 4, y + 8, x + 7, y + 11, blanc); trait_marque(x + 10, y + 8, x + 7, y + 11, blanc); }
+        Etat::Degrade | Etat::Inconnu => {
+            let s = if etat == Etat::Degrade { "!" } else { "?" };
+            let lw = fb::text_width(s, 12.0, true) as i32;
+            fb::draw_text_prop((x + (D - lw) / 2).max(0) as usize, (y + 1).max(0) as usize, s, blanc, 12.0, true);
+        }
+    }
+}
+
+/// Peint l'indicateur compact (appele par `draw_taskbar`, avant sa propre
+/// decoupe : la zone de l'indicateur n'est pas celle du dock).
+fn dessine_indicateur_version() {
+    use crate::gui::atelier::{jetons as j, matiere};
+    let i = indicateur_version();
+    if !fb::decoupe_touche(i.x.max(0) as usize, i.y.max(0) as usize, i.w as usize, i.h as usize) {
+        return;
+    }
+    let r = releve_version();
+    matiere::plaque_verre(crate::gui::windowing::Rect::new(i.x, i.y, i.w as u32, i.h as u32),
+        j::RAYON_CELLULE, j::VERRE_DOCK);
+    pastille_etat(r.etat, i.x + 10, i.y + (i.h - 16) / 2);
+    let petit = j::CORPS_BARRE - 1.0;
+    let court: String = r.commit.chars().take(8).collect();
+    let ligne1 = format!("BO \u{b7} {}", if court.is_empty() { String::from("?") } else { court });
+    fb::draw_text_prop((i.x + 34) as usize, (i.y + 5) as usize, &ligne1, j::ENCRE, petit, true);
+    fb::draw_text_prop((i.x + 34) as usize, (i.y + 21) as usize, &r.ligne_date(), j::ENCRE_DOUCE,
+        petit - 1.0, false);
+}
+
+/// Le bloc « Systeme et mises a jour » du centre (le panneau detaille).
+fn dessine_bloc_systeme(l: u32, b: u32, survol: Option<crate::gui::atelier::centre::Action>) {
+    use crate::gui::atelier::{centre as c, jetons as j, matiere};
+    let r = releve_version();
+    let s = c::bloc(l, b, c::Bloc::Systeme);
+    matiere::pave(rect_de(s), c::RAYON_BLOC, 0xffffff, 0xb8);
+    pastille_etat(r.etat, s.x + 12, s.y + 12);
+    let corps = j::CORPS_BARRE;
+    let petit = corps - 1.0;
+    let titre = format!("Bouchaud OS \u{b7} {}", r.etat.libelle());
+    fb::draw_text_prop((s.x + 36) as usize, (s.y + 11) as usize, &titre, j::ENCRE, corps, true);
+    // Verifier : demande non bloquante a l'agent OTA.
+    let v = c::boite_action(l, b, c::Action::VerifierMisesAJour);
+    matiere::pave(rect_de(v), 8, if survol == Some(c::Action::VerifierMisesAJour) { j::SURVOL } else { j::ENCRE_TENUE },
+        if survol == Some(c::Action::VerifierMisesAJour) { j::SURVOL_OPACITE } else { 0x30 });
+    let lw = fb::text_width("V\u{e9}rifier", petit, false) as i32;
+    fb::draw_text_prop((v.x + (v.w - lw) / 2).max(0) as usize, (v.y + 6) as usize, "V\u{e9}rifier", j::ENCRE, petit, false);
+    let inconnu = || String::from("inconnue");
+    let slot = match r.slot { Some(c) => alloc::string::ToString::to_string(&c), None => String::from("?") };
+    let lignes = [
+        format!("{}  \u{b7}  canal {}  \u{b7}  slot {}", r.version, r.canal, slot),
+        format!("commit {}", if r.commit.is_empty() { inconnu() } else { r.commit.clone() }),
+        format!("compil\u{e9}e {}  \u{b7}  install\u{e9}e {}", r.compilee.clone().unwrap_or_else(inconnu),
+            r.installee.clone().unwrap_or_else(inconnu)),
+        format!("d\u{e9}marrage : {}  \u{b7}  sant\u{e9} {}", if r.raison.is_empty() { String::from("?") } else { r.raison.clone() },
+            if r.sante { "confirm\u{e9}e" } else { "non confirm\u{e9}e" }),
+        format!("v\u{e9}rification : {}", match (&r.derniere_verification, &r.resultat_verification) {
+            (Some(d), Some(res)) => format!("{} \u{b7} {}", d, res),
+            (Some(d), None) => d.clone(),
+            _ => String::from("aucune"),
+        }),
+        r.motif.clone(),
+    ];
+    for (k, t) in lignes.iter().enumerate() {
+        let t: String = t.chars().take(64).collect();
+        fb::draw_text_prop((s.x + 12) as usize, (s.y + 38 + 15 * k as i32) as usize, &t,
+            if k == 5 { j::ENCRE } else { j::ENCRE_DOUCE }, petit - 1.0, false);
     }
 }

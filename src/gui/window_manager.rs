@@ -1502,6 +1502,14 @@ fn boucle() {
             for (rect, cible) in transition::tic_horloge(fb::width() as u32).iter() {
                 degats.ajoute(origine_de(cible), rect);
             }
+            // BOUCHAUD_ATELIER_VERSION_V1 : releve relu au plus toutes les
+            // 5 s, repeint seulement s'il a change (aucune boucle en plus).
+            if widgets::version_a_change(maintenant) {
+                degats.ajoute(Origine::BarreTaches, depuis_widget(widgets::indicateur_version()));
+                if centre_ouvert {
+                    degats.ajoute(Origine::Menu, empreinte_centre());
+                }
+            }
         }
         if sale && maintenant.wrapping_sub(derniere_trame) < PERIODE_TRAME_MS {
             reveil::note_trame_differee();
@@ -2846,6 +2854,13 @@ fn handle_click(
         use crate::gui::atelier::centre as c;
         let (l, b) = (fb::width() as u32, BAR_H as u32);
         match c::action_sous(l, b, mx, my) {
+            Some(c::Action::VerifierMisesAJour) => {
+                // Un compteur que l'agent OTA relit : ni attente, ni reseau ici.
+                crate::kernel::update::ota::verifier_maintenant();
+                widgets::invalide_version();
+                degats.ajoute(Origine::Menu, empreinte_centre());
+                return;
+            }
             Some(c::Action::Diagnostic) => {
                 crate::gui::atelier::reglages::bascule_diagnostic();
                 degats.ajoute(Origine::BarreHaute, barre_haute_rect());
@@ -2887,7 +2902,11 @@ fn handle_click(
         }
         return;
     }
-    if widgets::bouton_centre().hit(mx, my) && !*menu_open {
+    if (widgets::bouton_centre().hit(mx, my) || widgets::indicateur_version().hit(mx, my))
+        && !*menu_open
+    {
+        // BOUCHAUD_ATELIER_VERSION_V1 : l'indicateur ouvre le centre, dont le
+        // bloc Systeme est le panneau detaille.
         bascule_centre(centre_ouvert, true, degats);
         return;
     }
