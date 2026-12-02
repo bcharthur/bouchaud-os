@@ -36,7 +36,7 @@ jobs:
         run: |
           case "$VARIANT" in
             default) tools/ci/build_kernel.sh ;;
-            banc-gpu-composition-panne|banc-gpu-refus-contexte)
+            banc-gpu-composition-panne|banc-gpu-refus-contexte|banc-nvme-lectures)
               command -v cargo-bootimage >/dev/null || cargo install bootimage --locked
               BOUCHAUD_BUILD_COMMIT="$(git rev-parse --short=12 HEAD)" cargo bootimage --locked --features "$VARIANT"
               ;;
