@@ -226,7 +226,16 @@ def main():
         if vidange is None:
             fautes.append("blackbox_storage.rs : `blackbox_vidange_lot` est introuvable.")
         else:
-            if "attends_le_pilote" not in vidange:
+            # BOUCHAUD_USB_VERROU_PAR_CONTROLEUR_V1 : le mode dedie attend le
+            # jeton de SON controleur ; le volume l'attend par lot dans
+            # `avec_le_volume_bb` (verifie ci-dessous).
+            bb = corps(pur, "unsafe fn avec_le_volume_bb<R>(")
+            if bb is None or "avec_le_support(Proprietaire::VidageBlackbox, ATTENTE_VIDAGE_NS" not in bb:
+                fautes.append(
+                    "blackbox_storage.rs : le vidage par le volume n'attend plus le "
+                    "jeton de son controleur (`avec_le_support`, ATTENTE_VIDAGE_NS)."
+                )
+            if "attends_controleur(Proprietaire::VidageBlackbox" not in vidange:
                 fautes.append(
                     "blackbox_storage.rs : le vidage tente le verrou au lieu "
                     "de l'attendre. Mesure au banc : le fil de charge lisait "

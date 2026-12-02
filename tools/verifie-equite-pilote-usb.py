@@ -129,7 +129,9 @@ def main():
             # mutation M4, et elle n'etait pas attrapee.
             m_cede = re.search(r"while\s+eq::cede_encore\(", corps)
             i_cede = m_cede.start() if m_cede else -1
-            i_prend = corps.find("while RUNTIME_BUSY")
+            # BOUCHAUD_USB_VERROU_PAR_CONTROLEUR_V1 : la prise est l'appel a
+            # `avec_le_support` (jeton du SEUL controleur du support).
+            i_prend = corps.find("avec_le_support(")
             if i_cede == -1:
                 fautes.append(
                     "xhci_active.rs : le systeme de fichiers ne cede plus le "

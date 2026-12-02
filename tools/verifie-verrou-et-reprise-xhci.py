@@ -54,6 +54,7 @@ PROPRIETAIRE = RACINE / "src/drivers/usb/proprietaire_runtime.rs"
 REPRISE = RACINE / "src/drivers/usb/reprise_bot.rs"
 XHCI = RACINE / "src/drivers/usb/xhci_active.rs"
 STOCKAGE = RACINE / "src/drivers/usb/blackbox_storage.rs"
+CELLULE = RACINE / "src/drivers/usb/cellule_controleur.rs"
 
 
 def code_seul(source):
@@ -102,34 +103,79 @@ def main():
     if xhci is not None:
         pur = code_seul(xhci)
 
-        # 2. Le verrou se rend par Drop, et seulement par Drop.
-        rendus = re.findall(r"RUNTIME_BUSY\.store\(false", pur)
-        drop_jeton = corps(pur, "impl Drop for Jeton {")
-        if drop_jeton is None:
+        # 2. BOUCHAUD_USB_VERROU_PAR_CONTROLEUR_V1 : un verrou PAR controleur,
+        #    rendu par Drop et seulement par Drop ; aucun acces global mutable.
+        cellule = lit(CELLULE, fautes)
+        if cellule is not None:
+            pc = code_seul(cellule)
+            rendus = re.findall(r"occupe\.store\(false", pc)
+            drop_garde = corps(pc, "impl<T> Drop for Garde<'_, T> {")
+            if drop_garde is None or "occupe.store(false" not in drop_garde:
+                fautes.append(
+                    "cellule_controleur.rs : le `Drop` de la garde ne rend plus le "
+                    "controleur. Chaque `return` oublie le tiendrait pour toujours."
+                )
+            if len(rendus) != 1:
+                fautes.append(
+                    "cellule_controleur.rs : `occupe.store(false)` apparait %d fois ; "
+                    "il ne doit exister QUE dans le `Drop` de la garde." % len(rendus)
+                )
+            prises = re.findall(r"compare_exchange\(false, true", pc)
+            essaie = corps(pc, "pub fn essaie(&self)")
+            if len(prises) != 1 or essaie is None or "compare_exchange(false, true" not in essaie:
+                fautes.append(
+                    "cellule_controleur.rs : une cellule ne se prend plus "
+                    "uniquement par `essaie` (prise par essai, jamais d'attente)."
+                )
+            for interdit in ("crate::", "spin_loop", "hlt"):
+                if interdit in pc:
+                    fautes.append("cellule_controleur.rs doit rester pur (trouve `%s`)." % interdit)
+        if "RUNTIME_BUSY" in pur:
             fautes.append(
-                "xhci_active.rs : le `Drop` du jeton a disparu. Le verrou "
-                "redevient rendu par une instruction qu'on peut oublier -- et "
-                "chaque `return` oublie tient le controleur pour toujours."
+                "xhci_active.rs : `RUNTIME_BUSY` -- le verrou global -- a reapparu. "
+                "Un delai materiel sur un controleur redevient un gel de tous."
             )
-        elif "RUNTIME_BUSY.store(false" not in drop_jeton:
-            fautes.append("xhci_active.rs : le `Drop` du jeton ne rend plus le verrou.")
-        if len(rendus) != 1:
+        if re.search(r"RUNTIME\.as_mut\(\)", pur):
             fautes.append(
-                "xhci_active.rs : `RUNTIME_BUSY.store(false)` apparait %d fois. "
-                "Il ne doit exister QUE dans `Drop` : ailleurs, c'est un "
-                "chemin de sortie qui peut l'oublier." % len(rendus)
+                "xhci_active.rs : `RUNTIME.as_mut()` a reapparu : un `&mut` sur TOUS "
+                "les controleurs, alors que deux contextes en tiennent deux "
+                "differents. Passer par `runtime()` et la garde du controleur."
             )
-        if "RUNTIME_BUSY.swap(true" in pur:
+        if len(re.findall(r"RUNTIME = ", pur)) != 2:
             fautes.append(
-                "xhci_active.rs : une prise directe de `RUNTIME_BUSY` a "
-                "reapparu. Elle ne passe pas par le jeton, donc rien ne "
-                "garantit qu'elle sera rendue."
+                "xhci_active.rs : `RUNTIME` n'est plus ecrit seulement par "
+                "`bring_up` (remise a zero puis publication)."
             )
-        if stockage is not None and "RUNTIME_BUSY" in code_seul(stockage):
-            fautes.append(
-                "blackbox_storage.rs : une prise directe de `RUNTIME_BUSY` a "
-                "reapparu. Le vidage doit passer par le jeton."
-            )
+        drop_jeton = corps(pur, "impl Drop for JetonCtl {")
+        if drop_jeton is None or "note_liberation" not in drop_jeton:
+            fautes.append("xhci_active.rs : le jeton de controleur ne note plus sa liberation.")
+        if stockage is not None:
+            ps = code_seul(stockage)
+            if "RUNTIME" in ps or "RUNTIME_BUSY" in ps:
+                fautes.append(
+                    "blackbox_storage.rs : un acces direct a `RUNTIME` a reapparu. "
+                    "Le vidage doit passer par le jeton de SON controleur."
+                )
+        # Le clavier n'ATTEND jamais un controleur : il essaie, et saute.
+        for nom_fn, qui in (("fn poll_interne(", "Proprietaire::Hid"), ("fn repli_ep0_un_tour(", "Proprietaire::ReplieHid")):
+            c = corps(pur, nom_fn)
+            if c is None:
+                fautes.append("xhci_active.rs : `%s` est introuvable." % nom_fn)
+            elif "attends_controleur(" in c or ("prends_controleur(%s" % qui) not in c:
+                fautes.append(
+                    "xhci_active.rs : `%s` n'est plus une prise PAR ESSAI et PAR "
+                    "controleur. Le clavier ne doit jamais attendre le controleur "
+                    "d'un autre." % nom_fn
+                )
+        # Aucune attente verrou tenu : une fonction qui attend un controleur
+        # n'en prend pas un autre (ni par essai, ni par attente).
+        for m in re.finditer(r"\nfn (\w+)[^\n]*\{", pur):
+            c = corps(pur, m.group(0).strip())
+            if c and c.count("attends_controleur(") + c.count("prends_controleur(") > 1 and "attends_controleur(" in c and m.group(1) != "attends_controleur":
+                fautes.append(
+                    "xhci_active.rs : `%s` combine plusieurs prises dont une attente "
+                    "-- risque d'attendre un controleur en en tenant un autre." % m.group(1)
+                )
 
         # 3. Les budgets restent separes.
         budgets = {}
@@ -159,16 +205,35 @@ def main():
                     "en quelques millisecondes ne repondra pas."
                 )
 
-        # 4. Les transferts Bulk paient le budget du runtime.
+        # 4. Les transferts Bulk paient un budget DERIVE de `budget_bot()`
+        #    (bring-up/runtime), selon la commande.
         bulk = corps(pur, "fn bulk_transfert(")
+        par_commande = corps(pur, "fn budget_bot_commande(")
+        une_fois = corps(pur, "fn bot_commande_une_fois(")
         if bulk is None:
             fautes.append("xhci_active.rs : `bulk_transfert` est introuvable.")
-        elif "budget_bot()" not in bulk:
+        if par_commande is None or "budget_bot()" not in par_commande:
             fautes.append(
-                "xhci_active.rs : `bulk_transfert` n'utilise plus "
-                "`budget_bot()`. Trois transferts par commande a une "
-                "demi-seconde chacun gelaient l'entree pendant une seconde et "
-                "demie."
+                "xhci_active.rs : le budget d'une commande BOT ne derive plus de "
+                "`budget_bot()` : la distinction bring-up/runtime est perdue."
+            )
+        if une_fois is None or "budget_bot_commande(cdb)" not in une_fois:
+            fautes.append("xhci_active.rs : `bot_commande_une_fois` ne prend plus le budget de SA commande.")
+        # 4b. Un budget au-dela de celui du runtime (lecture 1 s, ecriture 3 s,
+        #     vidange 20 s : releve physique, cle SanDisk 534 ms) n'est
+        #     acceptable que si l'attente NE TIENT PAS un controleur que le
+        #     clavier peut partager. Le verrou par controleur protege un
+        #     clavier sur un AUTRE controleur ; sur le MEME, il faut rendre le
+        #     controleur pendant l'attente (BOUCHAUD_USB_ATTENTE_SANS_VERROU_V1).
+        longs = [n for n in ("BUDGET_LECTURE_BOT_NS", "BUDGET_ECRITURE_BOT_NS", "BUDGET_VIDANGE_BOT_NS")
+                 if (m := re.search(r"const %s: u64 = ([0-9_]+);" % n, pur))
+                 and int(m.group(1).replace("_", "")) > budgets.get("BUDGET_RUNTIME_BOT_NS", 0)]
+        if longs and "BOUCHAUD_USB_ATTENTE_SANS_VERROU_V1" not in pur:
+            fautes.append(
+                "xhci_active.rs : %s depassent le budget runtime, et une attente "
+                "Bulk tient encore son controleur : un clavier branche sur le MEME "
+                "controleur que la cle gele le temps de la commande "
+                "(BOUCHAUD_USB_ATTENTE_SANS_VERROU_V1 absent)." % ", ".join(longs)
             )
 
         # 5. Aucune entree-sortie de masse sans autorisation du transport.

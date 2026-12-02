@@ -836,19 +836,22 @@ fn volume_bb_pret() -> bool {
 }
 
 /// Sous le jeton : le support lie, s'il est celui de la partition retenue.
+/// BOUCHAUD_USB_VERROU_PAR_CONTROLEUR_V1 : le jeton est celui du SEUL
+/// controleur du support, pris ici et rendu a la fin de `action` -- par lot
+/// d'ecriture, ce qui laisse passer un clavier qui partagerait ce controleur.
 unsafe fn avec_le_volume_bb<R>(action: impl FnOnce(&mut Controller, &mut Device, usize) -> R) -> Option<R> {
-    #[allow(static_mut_refs)]
-    let runtime = unsafe { RUNTIME.as_mut() }?;
-    let (ic, index, numero) = support_lie(runtime)?;
-    if numero != VOLUME_BB_NUMERO.load(Ordering::Acquire) {
-        return None;
-    }
-    let controleur = &mut runtime.controllers[ic];
-    let slot = controleur.stockages[index].slot_id as usize;
-    let mut device = controleur.devices.get_mut(slot)?.take()?;
-    let r = action(controleur, &mut device, index);
-    controleur.devices[slot] = Some(device);
-    Some(r)
+    avec_le_support(Proprietaire::VidageBlackbox, ATTENTE_VIDAGE_NS, |lie| {
+        let (controleur, index, numero) = lie?;
+        if numero != VOLUME_BB_NUMERO.load(Ordering::Acquire) {
+            return None;
+        }
+        let slot = controleur.stockages[index].slot_id as usize;
+        let mut device = controleur.devices.get_mut(slot)?.take()?;
+        let r = action(controleur, &mut device, index);
+        controleur.devices[slot] = Some(device);
+        Some(r)
+    })
+    .flatten()
 }
 
 /// Le vidage d'un lot par le volume : meme decoupage que le mode dedie.
@@ -1254,25 +1257,30 @@ pub fn blackbox_vidange_lot(
     // ceder `avec_le_pilote_usb`, et sans elle une lecture soutenue garde le
     // verrou presque en continu.
     super::xhci_active::enregistreur_a_saute(crate::kernel::timer::monotonic_ns());
-    let Some(_jeton) = attends_le_pilote(Proprietaire::VidageBlackbox, ATTENTE_VIDAGE_NS) else {
-        BLACKBOX_BUSY_SKIPS.fetch_add(1, Ordering::Relaxed);
-        return 0;
-    };
-    super::xhci_active::enregistreur_a_reussi();
+    // BOUCHAUD_USB_VERROU_PAR_CONTROLEUR_V1 : plus de jeton global. Le volume
+    // prend le jeton de SON controleur a chaque lot (`avec_le_volume_bb`) ;
+    // le mode dedie prend celui du controleur qui porte le support.
     if par_le_volume {
-        return blackbox_vidange_volume(maximum, &mut fournit);
+        let poses = blackbox_vidange_volume(maximum, &mut fournit);
+        if poses != 0 {
+            super::xhci_active::enregistreur_a_reussi();
+        }
+        return poses;
     }
 
     let mut poses = 0usize;
-    unsafe {
-        #[allow(static_mut_refs)]
-        let Some(runtime) = RUNTIME.as_mut() else {
-            return 0;
-        };
-        for controller in runtime.controllers.iter_mut() {
+    let mut tenu = false;
+    {
+        for ic in 0..nombre_controleurs() {
+            let Some(mut jeton) = attends_controleur(Proprietaire::VidageBlackbox, ic, ATTENTE_VIDAGE_NS) else {
+                continue;
+            };
+            tenu = true;
+            let controller: &mut Controller = &mut jeton;
             let Some(mut storage) = controller.blackbox_storage.take() else {
                 continue;
             };
+            super::xhci_active::enregistreur_a_reussi();
             poses = blackbox_vidange_un_support(controller, &mut storage, maximum, &mut fournit);
             controller.blackbox_storage = Some(storage);
             // UN SEUL SUPPORT EST SOLLICITE PAR APPEL, MEME S'IL ECHOUE.
@@ -1284,6 +1292,9 @@ pub fn blackbox_vidange_lot(
             // repasse au tour suivant, entier.
             break;
         }
+    }
+    if !tenu {
+        BLACKBOX_BUSY_SKIPS.fetch_add(1, Ordering::Relaxed);
     }
     poses
 }
@@ -1637,27 +1648,36 @@ pub fn blackbox_force_sync_detaille() -> (bool, u8) {
         return (false, SYNC_SANS_SUPPORT);
     }
     super::xhci_active::enregistreur_a_saute(crate::kernel::timer::monotonic_ns());
-    let Some(_jeton) = attends_le_pilote(Proprietaire::VidageBlackbox, ATTENTE_VIDAGE_NS) else {
-        return (false, SYNC_VERROU_REFUSE);
-    };
-    super::xhci_active::enregistreur_a_reussi();
     if par_le_volume {
-        // `SYNCHRONIZE CACHE` sur le support lie, sous le meme jeton.
+        // `SYNCHRONIZE CACHE` sur le support lie, sous le jeton de SON
+        // controleur (pris par `avec_le_volume_bb`).
         return match unsafe { avec_le_volume_bb(|c, d, i| stockage_vidange(c, d, i)) } {
-            Some(Ok(())) => (true, SYNC_OK),
-            _ => (false, SYNC_PILOTE_KO),
+            Some(Ok(())) => {
+                super::xhci_active::enregistreur_a_reussi();
+                (true, SYNC_OK)
+            }
+            Some(Err(_)) => (false, SYNC_PILOTE_KO),
+            None => (false, SYNC_VERROU_REFUSE),
         };
     }
     let mut synced = false;
     let mut failed = false;
-    unsafe {
-        if let Some(runtime) = RUNTIME.as_mut() {
-            for controller in runtime.controllers.iter_mut() {
-                let Some(mut storage) = controller.blackbox_storage.take() else { continue; };
-                if blackbox_sync_cache(controller, &mut storage) { synced = true; } else { failed = true; }
-                controller.blackbox_storage = Some(storage);
-            }
-        }
+    let mut refuse = false;
+    for ic in 0..nombre_controleurs() {
+        let Some(mut jeton) = attends_controleur(Proprietaire::VidageBlackbox, ic, ATTENTE_VIDAGE_NS) else {
+            refuse = true;
+            continue;
+        };
+        let controller: &mut Controller = &mut jeton;
+        let Some(mut storage) = controller.blackbox_storage.take() else { continue; };
+        if blackbox_sync_cache(controller, &mut storage) { synced = true; } else { failed = true; }
+        controller.blackbox_storage = Some(storage);
+    }
+    if !synced && !failed && refuse {
+        return (false, SYNC_VERROU_REFUSE);
+    }
+    if synced {
+        super::xhci_active::enregistreur_a_reussi();
     }
     if synced && !failed {
         (true, SYNC_OK)

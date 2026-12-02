@@ -86,6 +86,9 @@ pub mod equite_pilote;
 /// Qui tient le pilote xHCI, pur : voir `usb/proprietaire_runtime.rs`.
 #[path = "usb/proprietaire_runtime.rs"]
 pub mod proprietaire_runtime;
+/// Un verrou par controleur xHCI, pur : voir `usb/cellule_controleur.rs`.
+#[path = "usb/cellule_controleur.rs"]
+pub mod cellule_controleur;
 /// Etat du transport Bulk-Only, pur : voir `usb/reprise_bot.rs`.
 #[path = "usb/reprise_bot.rs"]
 pub mod reprise_bot;
