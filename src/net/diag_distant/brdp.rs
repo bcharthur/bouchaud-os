@@ -149,6 +149,9 @@ pub enum Commande {
     /// Ce qui a REELLEMENT demarre : commit de construction, slot, raison du
     /// chargeur, sante confirmee. Lecture seule, sans E/S disque.
     UpdateStatus,
+    /// BOUCHAUD_USB_BOT_BUDGET_ECRITURE_V1 : l'etat du transport de masse USB
+    /// et son PREMIER incident (lecture seule).
+    UsbStatus,
     /// Demande a l'agent OTA de verifier ses sources sans attendre sa periode
     /// (meme effet que `bo-update verifier`). N'installe rien par elle-meme :
     /// la politique, la signature et le consentement restent ceux de l'image.
@@ -199,6 +202,7 @@ impl Commande {
             Commande::ProcessKillTree { .. } => 121,
             // BOUCHAUD_LAB_PHYSIQUE_V1
             Commande::UpdateStatus => 95,
+            Commande::UsbStatus => 96,
             Commande::OtaVerifier => 130,
         }
     }
@@ -723,6 +727,7 @@ pub fn analyse(ligne: &[u8]) -> Result<Commande, Erreur> {
         }
         // BOUCHAUD_LAB_PHYSIQUE_V1
         b"update status" => Ok(Commande::UpdateStatus),
+        b"usb status" => Ok(Commande::UsbStatus),
         b"ota verifier" => Ok(Commande::OtaVerifier),
         b"quit" => Ok(Commande::Quit),
         // PAS DE REPLI SUR UN SHELL. Une commande inconnue est refusee, et

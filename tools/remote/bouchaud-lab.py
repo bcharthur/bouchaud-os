@@ -194,6 +194,7 @@ COMMANDES = [
 
     # BOUCHAUD_LAB_PHYSIQUE_V1
     Commande("update-status", "update status", 95),
+    Commande("usb-status", "usb status", 96),
     Commande("ota-verifier", "ota verifier", 130),
 ]
 

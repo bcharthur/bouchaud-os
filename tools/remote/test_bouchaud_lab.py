@@ -884,6 +884,7 @@ class TableDuProtocole(unittest.TestCase):
             "process-kill-tree": ("process kill-tree", 121),
             # BOUCHAUD_LAB_PHYSIQUE_V1 : relues dans `brdp::analyse`.
             "update-status": ("update status", 95),
+            "usb-status": ("usb status", 96),
             "ota-verifier": ("ota verifier", 130),
         }
         self.assertEqual(set(attendus), set(lab.PAR_NOM))

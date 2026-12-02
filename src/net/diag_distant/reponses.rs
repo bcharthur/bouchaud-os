@@ -175,6 +175,10 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
             update_status(t);
             true
         }
+        Commande::UsbStatus => {
+            usb_status(t);
+            true
+        }
         Commande::OtaVerifier => {
             crate::kernel::update::ota::verifier_maintenant();
             let _ = write!(t, ",\"accepted\":true,\"action\":\"ota-verifier\"");
@@ -362,6 +366,22 @@ fn update_status(t: &mut Reponse) {
     let cles = u::cles_de_confiance();
     let _ = write!(t, ",\"health_confirmed\":{},\"trusted_keys\":{},\"lab_key\":{},\"install_refusals\":{}",
         u::sante_confirmee(), cles.len(), cles.iter().any(|c| c.nom == "lab"), u::refus_installation());
+}
+
+/// BOUCHAUD_USB_BOT_BUDGET_ECRITURE_V1 : le transport de masse, sans E/S.
+fn usb_status(t: &mut Reponse) {
+    use crate::drivers::reprise_bot::Incident;
+    let r = crate::drivers::xhci_active::releve_bot();
+    let (trouves, prets, transferts, octets, stalls, recuperations, reprises_bot, echecs, desaccords, occupes) =
+        crate::drivers::xhci_active::stockage_stats();
+    let _ = write!(
+        t,
+        ",\"bot_etat\":\"{}\",\"echeances\":{},\"reprises\":{},\"reprises_reussies\":{},\"reprises_echouees\":{},\"refus\":{},\"dernier_incident\":\"{}\",\"dernier_incident_ns\":{},\"dernier_dci\":{},\"premier_incident\":\"{}\",\"premier_incident_ns\":{},\"premier_opcode\":{},\"stockages_trouves\":{},\"stockages_prets\":{},\"transferts\":{},\"octets\":{},\"stalls\":{},\"recuperations\":{},\"reinitialisations\":{},\"echecs\":{},\"desaccords\":{},\"occupes\":{}",
+        r.etat.nom(), r.echeances, r.reprises, r.reprises_reussies, r.reprises_echouees, r.refus,
+        Incident::nom_du_code(r.dernier_incident), r.dernier_incident_ns, r.dernier_dci,
+        Incident::nom_du_code(r.premier_incident), r.premier_incident_ns, r.premier_opcode,
+        trouves, prets, transferts, octets, stalls, recuperations, reprises_bot, echecs, desaccords, occupes,
+    );
 }
 
 fn audit(t: &mut Reponse) {
