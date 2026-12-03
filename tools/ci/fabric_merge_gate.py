@@ -46,7 +46,13 @@ def evidence(repo, sha, branch, workflow, required, artifacts=()):
     if run is None:
         return {"status": "MISSING"}
     proof = {"run": run["id"], "attempt": run["run_attempt"], "status": "FAIL"}
-    if run["status"] != "completed" or run["conclusion"] != "success":
+    # BOUCHAUD_FABRIC_VERDICT_EN_ATTENTE_V1 : une campagne encore en file ou
+    # en cours n'a pas echoue -- elle n'a pas fini. La classer FAIL rendait un
+    # NO-GO definitif sur des preuves qui allaient passer (run 46962165883 :
+    # Ladybird en cours, endurance en file). PENDING n'est jamais un succes.
+    if run["status"] != "completed":
+        return {**proof, "status": "PENDING", "conclusion": run["conclusion"], "run_status": run["status"]}
+    if run["conclusion"] != "success":
         return {**proof, "conclusion": run["conclusion"], "run_status": run["status"]}
     jobs = api(
         f"repos/{repo}/actions/runs/{proof['run']}/jobs?filter=latest&per_page=100",
@@ -130,11 +136,13 @@ def main():
         except (KeyError, ValueError, subprocess.CalledProcessError) as error:
             results[workflow] = {"status": "ERROR", "type": type(error).__name__}
     success = bool(results) and all(proof["status"] == "PASS" for proof in results.values())
+    en_attente = not success and all(proof["status"] in ("PASS", "PENDING") for proof in results.values())
     result = {
         "sha": sha, "branch": branch, "profile": args.profile,
         "registry_sha256": hashlib.sha256(REGISTRY.read_bytes()).hexdigest(),
         "run_id": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"],
-        "decision": f"{args.profile}_PASS" if success else "NO-GO", "proofs": results,
+        "decision": f"{args.profile}_PASS" if success else ("PENDING" if en_attente else "NO-GO"),
+        "proofs": results,
     }
     output = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
     print(output, end="")
