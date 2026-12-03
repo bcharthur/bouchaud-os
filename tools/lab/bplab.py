@@ -944,6 +944,60 @@ def fait_cible(_args) -> int:
     return 0
 
 
+# ---------------------------------------------------------------------------
+# BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : autonomie du Trigkey PC eteint
+# ---------------------------------------------------------------------------
+
+VEILLE = DONNEES / "veille.jsonl"
+
+
+def fait_veille(_args) -> int:
+    """Un releve (timer systemd, toutes les 5 min, et au demarrage du PC)."""
+    r = {"pc_epoch": time.time(), "pc": horodatage()}
+    u = interroge("update-status", "status")
+    if u:
+        us, st = u.get("update-status", {}), u.get("status", {})
+        r.update(boot_id=us.get("boot_id"), build=us.get("build_commit"), slot=us.get("slot"),
+                 sante=us.get("health_confirmed"), t_ns=st.get("t_ns"))
+    else:
+        r["injoignable"] = True
+    VEILLE.parent.mkdir(parents=True, exist_ok=True)
+    with VEILLE.open("a") as f:
+        f.write(json.dumps(r) + "\n")
+    return 0
+
+
+def juge_autonomie(releves: list[dict], trou_min_s: float = 600) -> list[dict]:
+    """PURE. Chaque absence du PC (deux releves joignables espaces de plus de
+    `trou_min_s`) : le Trigkey a-t-il tenu SEUL ? Meme demarrage, horloge
+    noyau avancee d'au moins 90 % du temps ecoule, sante confirmee apres."""
+    vus = [r for r in releves if not r.get("injoignable") and r.get("boot_id") is not None]
+    rendu = []
+    for a, b in zip(vus, vus[1:]):
+        trou = b["pc_epoch"] - a["pc_epoch"]
+        if trou < trou_min_s:
+            continue
+        avance = ((b.get("t_ns") or 0) - (a.get("t_ns") or 0)) / 1e9
+        if a["boot_id"] != b["boot_id"]:
+            verdict = "REDEMARRE_PENDANT_L_ABSENCE"
+        elif not b.get("sante"):
+            verdict = "SANTE_PERDUE"
+        elif avance < 0.9 * trou:
+            verdict = "HORLOGE_INCOHERENTE"
+        else:
+            verdict = "AUTONOME"
+        rendu.append({"de": a["pc"], "a": b["pc"], "absence_s": round(trou), "avance_noyau_s": round(avance),
+                      "boot_id": b["boot_id"], "build": b.get("build"), "verdict": verdict})
+    return rendu
+
+
+def fait_autonomie(_args) -> int:
+    releves = [json.loads(l) for l in VEILLE.read_text().splitlines() if l.strip()] if VEILLE.exists() else []
+    absences = juge_autonomie(releves)
+    print(json.dumps({"releves": len(releves), "absences": absences}, indent=2, ensure_ascii=False))
+    return 0 if absences and all(a["verdict"] == "AUTONOME" for a in absences) else 1
+
+
 def fait_telemetrie(_args) -> int:
     lab = brdp()
     (DONNEES / "journal").mkdir(parents=True, exist_ok=True)
@@ -1011,6 +1065,8 @@ def parseur() -> argparse.ArgumentParser:
     x.set_defaults(f=fait_travailleur)
     sp.add_parser("etat").set_defaults(f=fait_etat)
     sp.add_parser("telemetrie").set_defaults(f=fait_telemetrie)
+    sp.add_parser("veille", help="un releve d'autonomie (timer systemd)").set_defaults(f=fait_veille)
+    sp.add_parser("autonomie", help="le Trigkey a-t-il tenu seul pendant les absences du PC ?").set_defaults(f=fait_autonomie)
     x = sp.add_parser("alimentation")
     x.add_argument("action", choices=["cycle", "couper", "allumer"])
     x.set_defaults(f=fait_alimentation)

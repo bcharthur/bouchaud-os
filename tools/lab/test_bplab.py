@@ -284,5 +284,22 @@ class Diagnostic(unittest.TestCase):
             self.assertIn(etat, bplab.ETATS_RESEAU)
 
 
+class Autonomie(unittest.TestCase):
+    def r(self, pc, boot=1, t=0, sante=True):
+        return {"pc_epoch": pc, "pc": str(pc), "boot_id": boot, "t_ns": int(t * 1e9), "sante": sante, "build": "x"}
+
+    def test_absence_tenue(self):
+        a = bplab.juge_autonomie([self.r(0, t=100), self.r(300, t=400), self.r(8000, t=8100)])
+        self.assertEqual([x["verdict"] for x in a], ["AUTONOME"])
+        self.assertEqual(a[0]["absence_s"], 7700)
+
+    def test_defauts(self):
+        j = bplab.juge_autonomie
+        self.assertEqual(j([self.r(0), self.r(7000, boot=2, t=50)])[0]["verdict"], "REDEMARRE_PENDANT_L_ABSENCE")
+        self.assertEqual(j([self.r(0), self.r(7000, t=7000, sante=False)])[0]["verdict"], "SANTE_PERDUE")
+        self.assertEqual(j([self.r(0), self.r(7000, t=100)])[0]["verdict"], "HORLOGE_INCOHERENTE")
+        self.assertEqual(j([self.r(0), {"pc_epoch": 7000, "pc": "x", "injoignable": True}]), [])
+
+
 if __name__ == "__main__":
     unittest.main()
