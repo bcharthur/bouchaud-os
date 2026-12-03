@@ -197,6 +197,9 @@ COMMANDES = [
     Commande("usb-status", "usb status", 96),
     Commande("blackbox-relue", "blackbox relue", 97),
     Commande("ota-verifier", "ota verifier", 130),
+    # BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : arguments TEXTE (str).
+    Commande("lab-prouve", "lab prouve", 131, argument="nonce"),
+    Commande("ota-source", "ota source", 132, argument="url"),
 ]
 
 PAR_NOM = {c.cli: c for c in COMMANDES}
@@ -469,7 +472,7 @@ class ClientBrdp:
 
     # -- les commandes -----------------------------------------------------
 
-    def commande(self, nom: str, valeur: int | None = None) -> dict:
+    def commande(self, nom: str, valeur: int | str | None = None) -> dict:
         """Envoie une commande de la table et rend sa reponse."""
         commande = PAR_NOM.get(nom)
         if commande is None:
@@ -481,7 +484,7 @@ class ClientBrdp:
         if commande.argument is not None:
             if valeur is None:
                 raise ErreurLab(f"« {nom} » demande un argument")
-            objet[commande.argument] = int(valeur)
+            objet[commande.argument] = valeur if isinstance(valeur, str) else int(valeur)
         self._envoie(objet)
 
         if nom == "services-page":

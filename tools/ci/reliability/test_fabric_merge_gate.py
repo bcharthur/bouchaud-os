@@ -23,7 +23,7 @@ class MergeGate(unittest.TestCase):
             ([exact], [], "FAIL"),
             ([exact], [skipped], "FAIL"),
             ([exact], [success, success], "FAIL"),
-            ([exact, {**exact, "run_number": 5, "status": "queued"}], [success], "FAIL"),
+            ([exact, {**exact, "run_number": 5, "status": "queued"}], [success], "PENDING"),
             ([exact], [success], "PASS"),
         ):
             with self.subTest(runs=runs, jobs=jobs), patch.object(

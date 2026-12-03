@@ -36,7 +36,7 @@ pub mod net {
 #[path = "../../src/net/diag_distant/brdp.rs"]
 mod brdp;
 
-use brdp::{
+use brdp::{source_lab_admise, 
     analyse, champ_entier, champ_texte, egal_temps_constant, hex_decode, hex_encode,
     lit_entier, signature, verifie, Commande, Decoupeur, Erreur, LectureEntier,
     Morceau, DESCRIPTEURS_MAX,
@@ -608,4 +608,36 @@ fn la_verification_ota_est_une_action_controlee_et_l_etat_ne_l_est_pas() {
     assert!(!Commande::UpdateStatus.est_controle());
     assert!(!Commande::OtaVerifier.avant_auth());
     assert!(!Commande::UpdateStatus.avant_auth());
+}
+
+// BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : preuve d'identite et source OTA de labo.
+#[test]
+fn lab_prouve_exige_un_nonce_de_32_octets_et_l_authentification() {
+    let n = "ab".repeat(32);
+    let ligne = format!(r#"{{"cmd":"lab prouve","nonce":"{}"}}"#, n);
+    let c = analyse(ligne.as_bytes()).unwrap();
+    assert!(matches!(c, Commande::LabProuve { .. }));
+    assert!(!c.avant_auth(), "jamais avant le hello authentifie");
+    assert_eq!(analyse(br#"{"cmd":"lab prouve"}"#), Err(Erreur::ArgumentManquant));
+    assert_eq!(analyse(br#"{"cmd":"lab prouve","nonce":"abcd"}"#), Err(Erreur::ArgumentInvalide));
+}
+
+#[test]
+fn ota_source_n_admet_que_le_reseau_prive_en_ipv4_litterale() {
+    for bonne in ["http://192.168.1.57:8765/lab", "http://10.0.0.2/lab", "https://172.20.1.1:8443/lab",
+                  "http://169.254.6.185:8765/lab"] {
+        assert!(source_lab_admise(bonne.as_bytes()), "{}", bonne);
+        let ligne = format!(r#"{{"cmd":"ota source","url":"{}"}}"#, bonne);
+        let c = analyse(ligne.as_bytes()).unwrap();
+        assert!(matches!(c, Commande::OtaSource { .. }));
+        assert!(c.est_controle(), "action de controle : auditee");
+    }
+    for mauvaise in ["http://8.8.8.8/lab", "http://172.32.0.1/lab", "http://mirror.example/lab",
+                     "ftp://192.168.1.2/lab", "http://192.168.1.2 /lab", "http://192.168.1/lab",
+                     "http://192.168.1.300/lab", "http://192.168.1.2:/lab", "http://192.168.1.2:123456/",
+                     "file:///etc/passwd", ""] {
+        assert!(!source_lab_admise(mauvaise.as_bytes()), "{}", mauvaise);
+    }
+    let longue = format!("http://192.168.1.2/{}", "a".repeat(100));
+    assert!(!source_lab_admise(longue.as_bytes()));
 }

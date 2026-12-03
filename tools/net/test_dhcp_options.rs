@@ -152,3 +152,23 @@ fn sans_cookie_rien_n_est_lu() {
     buf[238] = 0;
     assert!(parse_reply(&buf).is_none());
 }
+
+// BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : duree du bail et echeances.
+#[test]
+fn la_duree_du_bail_est_lue_et_t1_vaut_la_moitie() {
+    assert_eq!(echeances_bail(86_400), Some((43_200_000, 86_400_000)));
+    assert_eq!(echeances_bail(60), Some((60_000, 60_000)), "T1 au moins 60 s, jamais apres l'expiration");
+    assert_eq!(echeances_bail(0), None, "duree non annoncee : pas d'echeance inventee");
+    assert_eq!(echeances_bail(u32::MAX), None, "bail infini");
+}
+
+#[test]
+fn l_option_51_donne_la_duree_du_bail() {
+    let mut buf = entete(5);
+    buf.extend_from_slice(&[51, 4, 0, 1, 81, 128]); // 86 400 s
+    buf.push(255);
+    assert_eq!(parse_reply(&buf).unwrap().duree_s, 86_400);
+    let mut sans = entete(5);
+    sans.push(255);
+    assert_eq!(parse_reply(&sans).unwrap().duree_s, 0, "absente : 0, jamais inventee");
+}
