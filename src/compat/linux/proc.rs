@@ -382,7 +382,7 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
         None => return Err(-errno::ENOMEM),
     };
 
-    let mut new_promises = Vec::new();
+    let mut new_promises = crate::kernel::vma::Carte::new();
     let image = match elf::load_node_lazy(node, vmm::user_load_base(), &mut new_promises) {
         Ok(image) => image,
         Err(_) => return Err(-errno::ENOEXEC),

@@ -9,7 +9,7 @@ pub struct MmState {
     pub mmap_next: u64,
     pub partages: Vec<Partage>,
     pub limite_as: u64,
-    pub promesses: Vec<Promesse>,
+    pub promesses: crate::kernel::vma::Carte,
     pub clean_pages: Vec<CleanPageMapping>,
 }
 

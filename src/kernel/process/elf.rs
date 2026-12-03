@@ -228,7 +228,7 @@ pub fn parse_node(node: usize) -> Result<ElfHeader, &'static str> {
 pub fn load_node_lazy(
     node: usize,
     base_hint: u64,
-    promises: &mut Vec<crate::kernel::task::Promesse>,
+    promises: &mut crate::kernel::vma::Carte,
 ) -> Result<LoadedImage, &'static str> {
     let header = parse_node(node)?;
     let base = if header.kind == ET_DYN { base_hint } else { 0 };
@@ -516,7 +516,7 @@ pub struct StackLayout<'a> {
 /// ```
 pub fn build_stack(
     space: &mut AddressSpace,
-    promesses: &mut Vec<crate::kernel::vma::Vma>,
+    promesses: &mut crate::kernel::vma::Carte,
     layout: &StackLayout,
 ) -> Result<u64, &'static str> {
     let top = vmm::user_stack_top();

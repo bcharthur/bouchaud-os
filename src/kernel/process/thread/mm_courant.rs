@@ -277,7 +277,7 @@ fn mm_des_morts() -> Option<Arc<Mm>> {
             mmap_next: crate::kernel::vmm::user_mmap_base(),
             partages: Vec::new(),
             limite_as: 0,
-            promesses: Vec::new(),
+            promesses: crate::kernel::vma::Carte::new(),
             clean_pages: Vec::new(),
         })));
     }
