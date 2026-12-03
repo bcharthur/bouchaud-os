@@ -30,7 +30,9 @@ SONDE = "src/kernel/process/thread/diagnostic_stall.rs"
 VEILLE = "src/kernel/process/thread/veille_attente.rs"
 GEL = "src/kernel/process/thread/sonde_gel.rs"
 MAIN = "src/main.rs"
-FICHIERS = (SONDE, VEILLE, GEL, MAIN)
+# BOUCHAUD_UEFI_FIL_MESURES_V1 : le Trigkey demarre par stage2, pas par main.rs.
+STAGE2 = "src/platform/pc/stage2.rs"
+FICHIERS = (SONDE, VEILLE, GEL, MAIN, STAGE2)
 IMPRESSION = re.compile(r"\b(serial_println!|serial_print!|println!|print!|dmesg::log)")
 
 
@@ -78,8 +80,11 @@ def verifie(racine: Path) -> list[str]:
         fautes.append(f"{SONDE} : fil_diagnostic ne sert plus les demandes")
     if '"diag-noyau"' not in corps(src[SONDE], "demarre_fil_diagnostic"):
         fautes.append(f"{SONDE} : diag-noyau n'est plus lance")
-    if "kernel::task::demarre_fil_diagnostic();" not in src[MAIN]:
-        fautes.append(f"{MAIN} : diag-noyau n'est pas lance au demarrage")
+    for f in (MAIN, STAGE2):
+        for fil, nom in (("kernel::task::demarre_fil_diagnostic();", "diag-noyau"),
+                         ("gui::services::demarre_fil_mesures_processus();", "services-metrics")):
+            if fil not in sans_commentaires(src[f]):
+                fautes.append(f"{f} : {nom} n'est pas lance au demarrage")
     for f, nom in ((VEILLE, "veille_attentes_vives"), (GEL, "sonde_gel_tic")):
         c = corps(src[f], nom)
         if not c:
@@ -117,6 +122,9 @@ def main() -> int:
         (VEILLE, "        VEILLE_RAPPORT_PRET[n].store(1, Ordering::Release);\n",
          "        VEILLE_RAPPORT_PRET[n].store(1, Ordering::Release);\n        crate::serial_println!(\"x\");\n"),
         (MAIN, "    kernel::task::demarre_fil_diagnostic();\n", ""),
+        (STAGE2, "    crate::gui::services::demarre_fil_mesures_processus();\n", ""),
+        (STAGE2, "    crate::kernel::task::demarre_fil_diagnostic();\n", ""),
+        (MAIN, "    gui::services::demarre_fil_mesures_processus();\n", ""),
         (GEL, "    GEL_VUS.fetch_add(1, Ordering::Relaxed);\n",
          "    GEL_VUS.fetch_add(1, Ordering::Relaxed);\n    crate::kernel::dmesg::log(\"gel\");\n"),
     ]
