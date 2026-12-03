@@ -1227,6 +1227,14 @@ impl AddressSpaceIdentity {
     }
 }
 
+/// Retraits sans aucune PTE presente : shootdown evite
+/// (BOUCHAUD_INVALIDATION_UTILE_V1).
+static INVALIDATIONS_EVITEES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+pub fn invalidations_evitees() -> u64 {
+    INVALIDATIONS_EVITEES.load(Ordering::Relaxed)
+}
+
 /// Invalidation distante preparee pendant une mutation de tables, puis executee
 /// seulement apres avoir relache le BKL et tout emprunt de `Process`.
 #[derive(Clone, Copy)]
@@ -1666,6 +1674,7 @@ impl AddressSpace {
         let end = (virt + len + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
         let mut page = start;
         let mut retired: Vec<u64> = Vec::new();
+        let mut presentes_retirees = 0usize;
         // Fin du bloc de 2 Mio dont la table des pages est connue presente :
         // la verification n'est faite qu'une fois par bloc, pas par page.
         let mut table_vue_jusqu_a = 0u64;
@@ -1695,6 +1704,7 @@ impl AddressSpace {
                 None
             };
             if let Some(old) = removed {
+                presentes_retirees += 1;
                 self.resident.unmapped(old);
                 let phys = old & ADDR_MASK;
                 if self.pages.contains(&phys) {
@@ -1704,8 +1714,22 @@ impl AddressSpace {
             page += PAGE_SIZE;
         }
 
+        // BOUCHAUD_INVALIDATION_UTILE_V1 : AUCUNE PTE PRESENTE RETIREE, AUCUN
+        // SHOOTDOWN. Un TLB x86 ne garde jamais une traduction NON PRESENTE, et
+        // toute traduction retiree plus tot a eu son propre shootdown : il n'y a
+        // rien a invalider ailleurs. Les tables intermediaires ne sont pas
+        // liberees ici (pas de cache de structure a vider). Avant, chaque
+        // `madvise(DONTNEED)` ou `munmap` d'une plage jamais touchee (reserves
+        // de mimalloc, gardes de pile) payait un aller-retour d'IPI vers tous
+        // les coeurs actifs de l'espace, et l'attente de leurs acquittements.
+        let invalidation = if presentes_retirees == 0 {
+            INVALIDATIONS_EVITEES.fetch_add(1, Ordering::Relaxed);
+            TlbInvalidation { active_cpus: 0, ..self.invalidation(start, end.saturating_sub(start)) }
+        } else {
+            self.invalidation(start, end.saturating_sub(start))
+        };
         UnmapRetirement {
-            invalidation: self.invalidation(start, end.saturating_sub(start)),
+            invalidation,
             frames: retired,
             #[cfg(feature = "banc-gpu-venus")]
             _baux_gpu: self.baux_gpu.iter().filter(|bail| bail.debut < end && bail.fin > start)
