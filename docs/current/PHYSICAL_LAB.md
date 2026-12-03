@@ -114,8 +114,9 @@ avant toute opération sensible.
 | `IDENTITE_NON_PROUVEE` | une machine répond à l'adresse sans prouver l'identité (usurpation ou image antérieure hors câble direct) |
 | `ANNONCES_TUES` | plus d'annonce depuis plus de 60 s, collecteur actif : arrêt, redémarrage ou gel |
 
-Répétition QEMU des 12 scénarios réseau (LAN simulé sans lien local côté PC,
-baux courts, perte de lien, changement d'adresses, usurpation, gel simulé) :
+Répétition QEMU des 13 scénarios réseau (LAN de la box simulé par un pont, PC
+sans lien local avec une interface Wi-Fi et une Ethernet, baux courts, perte de
+lien, changement d'adresses, usurpation, gel simulé) :
 
 ```bash
 BOUCHAUD_DEBUG_TOKEN=bouchaud-qemu-lab-test tools/ci/build_kernel.sh
