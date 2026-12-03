@@ -191,6 +191,8 @@ struct Session {
     /// Une commande a ete refusee faute de place : il faut le dire au client.
     file_debordee: bool,
     fermer: bool,
+    /// L'adresse du pair de CETTE connexion (BOUCHAUD_LAB_RESEAU_AUTONOME_V1).
+    pair: [u8; 4],
 }
 
 impl Session {
@@ -205,6 +207,7 @@ impl Session {
             commandes: 0,
             file_debordee: false,
             fermer: false,
+            pair: [0; 4],
         }
     }
 
@@ -225,6 +228,7 @@ impl Session {
         self.commandes = 0;
         self.file_debordee = false;
         self.fermer = false;
+        self.pair = [0; 4];
     }
 
     /// Avale ce qui est arrive, et met CHAQUE ligne en file dans l'ordre.
@@ -316,7 +320,7 @@ fn traite(session: &mut Session, ligne: &[u8], sortie: &mut Reponse) {
         if brdp::verifie(jeton, &session.nonce, &mac) {
             session.authentifiee = true;
             AUTH_OK.fetch_add(1, Ordering::Relaxed);
-            super::note_client_authentifie();
+            super::note_client_authentifie(session.pair);
             crate::kernel::lab::emets(
                 crate::kernel::lab::Categorie::Remote,
                 crate::kernel::lab::id::BRDP_AUTH,
@@ -543,6 +547,14 @@ fn fil_brdp() -> ! {
             ouverte = true;
             let n = CONNEXIONS.fetch_add(1, Ordering::Relaxed) + 1;
             session.tire_un_nonce(n);
+            session.pair = match sock.remote_endpoint() {
+                Some(e) => match e.addr {
+                    smoltcp::wire::IpAddress::Ipv4(a) => a.octets(),
+                    #[allow(unreachable_patterns)]
+                    _ => [0; 4],
+                },
+                None => [0; 4],
+            };
             crate::kernel::lab::emets(
                 crate::kernel::lab::Categorie::Remote,
                 crate::kernel::lab::id::BRDP_CONNEXION,

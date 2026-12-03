@@ -162,18 +162,27 @@ pub fn ip_bail() -> [u8; 4] {
     if crate::net::bail_obtenu() { crate::net::our_ip() } else { [0, 0, 0, 0] }
 }
 
-static PAIR_MAC: AtomicU64 = AtomicU64::new(0);
-static PAIR_IP: AtomicU64 = AtomicU64::new(0);
-static PAIR_DST: AtomicU64 = AtomicU64::new(0);
+const PAIRS: usize = 4;
+#[allow(clippy::declare_interior_mutable_const)]
+const ZERO: AtomicU64 = AtomicU64::new(0);
+static PAIR_MAC: [AtomicU64; PAIRS] = [ZERO; PAIRS];
+static PAIR_IP: [AtomicU64; PAIRS] = [ZERO; PAIRS];
+static PAIR_DST: [AtomicU64; PAIRS] = [ZERO; PAIRS];
+static PAIR_SUIVANT: AtomicU64 = AtomicU64::new(0);
 static CLIENT_MAC: AtomicU64 = AtomicU64::new(0);
 static CLIENT_IP: AtomicU64 = AtomicU64::new(0);
 static CLIENT_DST: AtomicU64 = AtomicU64::new(0);
 
-/// Le pair TCP courant vient de prouver le jeton (HMAC du nonce).
-pub fn note_client_authentifie() {
-    CLIENT_MAC.store(PAIR_MAC.load(Ordering::Relaxed), Ordering::Relaxed);
-    CLIENT_DST.store(PAIR_DST.load(Ordering::Relaxed), Ordering::Relaxed);
-    CLIENT_IP.store(PAIR_IP.load(Ordering::Relaxed), Ordering::Release);
+/// Le pair `ip` de la connexion courante vient de prouver le jeton.
+pub fn note_client_authentifie(ip: [u8; 4]) {
+    let ip = u32::from_be_bytes(ip) as u64;
+    if ip == 0 {
+        return;
+    }
+    let Some(i) = (0..PAIRS).find(|&i| PAIR_IP[i].load(Ordering::Acquire) == ip) else { return };
+    CLIENT_MAC.store(PAIR_MAC[i].load(Ordering::Relaxed), Ordering::Relaxed);
+    CLIENT_DST.store(PAIR_DST[i].load(Ordering::Relaxed), Ordering::Relaxed);
+    CLIENT_IP.store(ip, Ordering::Release);
 }
 
 /// `(mac, ip du client, notre adresse qu'il a visee)` du dernier client
@@ -227,17 +236,21 @@ pub fn trie(trame: &[u8]) -> tri::Verdict {
             JETEES.fetch_add(1, Ordering::Relaxed);
         }
     }
-    // BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : qui parle au debugger, et a quelle
-    // adresse. Une seule session BRDP a la fois : le dernier pair TCP 2222
-    // est celui dont le HMAC sera verifie ; `note_client_authentifie` le
-    // promeut. La telemetrie lui ecrit ensuite en unicast, SANS ARP (MAC lue
-    // dans sa propre trame).
+    // BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : qui parle au debugger, et par quelle
+    // MAC. Une petite table (ip -> mac, adresse visee) apprise des trames TCP
+    // 2222 ; a l'authentification, le serveur designe SON pair (point de
+    // connexion smoltcp) : une trame d'un tiers ne peut pas detourner les
+    // evenements. La telemetrie lui ecrit ensuite en unicast, SANS ARP.
     if verdict.motif == tri::Motif::TcpBrdp && trame.len() >= 34 {
         let mut mac = [0u8; 8];
         mac[..6].copy_from_slice(&trame[6..12]);
-        PAIR_MAC.store(u64::from_le_bytes(mac), Ordering::Relaxed);
-        PAIR_IP.store(u32::from_be_bytes([trame[26], trame[27], trame[28], trame[29]]) as u64, Ordering::Relaxed);
-        PAIR_DST.store(u32::from_be_bytes([trame[30], trame[31], trame[32], trame[33]]) as u64, Ordering::Relaxed);
+        let ip = u32::from_be_bytes([trame[26], trame[27], trame[28], trame[29]]) as u64;
+        let dst = u32::from_be_bytes([trame[30], trame[31], trame[32], trame[33]]) as u64;
+        let i = (0..PAIRS).find(|&i| PAIR_IP[i].load(Ordering::Relaxed) == ip)
+            .unwrap_or_else(|| (PAIR_SUIVANT.fetch_add(1, Ordering::Relaxed) as usize) % PAIRS);
+        PAIR_MAC[i].store(u64::from_le_bytes(mac), Ordering::Relaxed);
+        PAIR_DST[i].store(dst, Ordering::Relaxed);
+        PAIR_IP[i].store(ip, Ordering::Release);
     }
     if verdict.pour_diagnostic() {
         match verdict.motif {
