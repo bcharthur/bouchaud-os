@@ -931,8 +931,7 @@ fn peuple_page_loader(
             // de la carte reduite y sont celles de la carte entiere.
             let fenetre_fin = page.saturating_add(
                 (FAULT_CLUSTER_MAX_PAGES + 1).saturating_mul(crate::kernel::vmm::PAGE_SIZE));
-            let regions = crate::kernel::vma::Carte::depuis(
-                p.promesses.recouvrantes(page, fenetre_fin).collect());
+            let regions = p.promesses.extrait(page, fenetre_fin);
             let current_flags = effective.drapeaux;
             let mut clean_key = None;
             if effective.drapeaux & crate::kernel::vmm::PTE_WRITE == 0 {
@@ -1002,7 +1001,9 @@ fn peuple_page_loader(
             // frame before I/O allowed concurrent mprotect to leave a present
             // but never-populated page behind.
             let mut page_data = [0u8; crate::kernel::vmm::PAGE_SIZE as usize];
-            for region in regions.recouvrantes(page, page_end) {
+            // Les octets se composent dans l'ordre d'insertion : la region la
+            // plus recente ecrit en dernier (BOUCHAUD_CARTE_VMA_RANG_V1).
+            for region in regions.recouvrantes_par_rang(page, page_end) {
                 if !region.chevauche(page, page_end) { continue; }
                 let (node, mapping_start, file_offset, file_size) = match region.backing {
                     PromesseBacking::File { node, mapping_start, file_offset, file_size } =>

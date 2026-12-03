@@ -125,12 +125,12 @@ fn align_up(value: u64) -> Option<u64> {
         .map(|value| value & !(PAGE_SIZE - 1))
 }
 
-/// La VMA effective en `addr`, en O(log n).
+/// La VMA effective en `addr`, en O(log n + k).
 ///
-/// Les PT_LOAD ELF peuvent partager une page de bordure : parmi les VMA qui
-/// contiennent l'adresse, celle de plus grand debut fait foi (a debut egal, la
-/// plus recente). Pour des PT_LOAD croissants, exiges par la specification
-/// ELF, c'est l'ancienne regle « le segment le plus recent fait foi ».
+/// Les PT_LOAD ELF peuvent partager une page de bordure. Leur ordre d'insertion
+/// est significatif pour les droits : la VMA la plus recente qui contient
+/// l'adresse fait foi, pour tout recouvrement (rang explicite de la carte,
+/// BOUCHAUD_CARTE_VMA_RANG_V1).
 pub fn trouve(regions: &Carte, addr: u64) -> Option<Vma> {
     regions.effective(addr)
 }
