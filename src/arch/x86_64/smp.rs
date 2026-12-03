@@ -783,6 +783,12 @@ pub fn arm_local_scheduler_timer() {
                         .div_ceil(u64::from(compte));
                     QUANTUM_NS[cpu].store(now.saturating_add(ns.max(1)), Ordering::Relaxed);
                 }
+                ARME_OCCUPE[cpu].store(false, Ordering::Relaxed);
+                // BOUCHAUD_REVEIL_OCCUPE_PERIODIQUE_V1 : nouveau quantum, mais
+                // une echeance interactive de ce coeur tombe avant lui.
+                if let Some(cible) = borne_occupee_periodique(cpu, now) {
+                    periodique_arme_avant(cpu, cible);
+                }
             }
         }),
         // Interruptions coupees : le MSR et l'etat qui le decrit (`ARME_TSC`,
@@ -864,6 +870,73 @@ fn cible_occupee(cpu: usize, tsc_maintenant: u64) -> Option<u64> {
     Some(cible.max(tsc_maintenant.saturating_add(1)))
 }
 
+/// BOUCHAUD_REVEIL_OCCUPE_PERIODIQUE_V1 -- la borne interactive d'un coeur
+/// OCCUPE en mode LAPIC periodique (Trigkey : AMD Zen 3, sans TSC-deadline).
+///
+/// Sans elle, un sommeil interactif attache a un coeur qui calcule n'etait
+/// detecte qu'au tic suivant -- jusqu'a un quantum (4 ms) de retard, sur la
+/// machine reelle comme sous TCG (`REVEIL_PRECIS ... armes=0`). Le TSC-deadline
+/// sous hyperviseur avait deja cette borne (`cible_occupee`).
+///
+/// Une borne DEJA ECHUE n'est pas armee : le vecteur vient de servir les
+/// echeances (`sert_echeances_au_vecteur_local`) ; si elle l'est encore, son
+/// service a ete refuse (section non preemptible) et un compte de 20 us la
+/// referait tirer en boucle. Le tic s'en charge, comme avant.
+fn borne_occupee_periodique(cpu: usize, maintenant_ns: u64) -> Option<u64> {
+    if cpu >= MAX_CPUS || !REVEIL_PRECIS.load(Ordering::Relaxed)
+        || !REVEIL_PRECIS_PERIODIQUE.load(Ordering::Relaxed)
+        || crate::arch::x86_64::cpu::is_idle(cpu)
+    {
+        return None;
+    }
+    let borne = crate::kernel::task::borne_interactive_a_jour(cpu, maintenant_ns);
+    crate::kernel::reveil_precis::echeance_occupee_periodique(borne, maintenant_ns)
+}
+
+/// Mode periodique : avance le minuteur local a `cible_ns` si elle tombe
+/// avant la fin du quantum et avant le compte deja arme. Passe en one-shot
+/// (`PERIODIQUE_COURT`) en gardant la phase du quantum (`QUANTUM_NS`) : le
+/// tir est alors ANTICIPE (`tir_anticipe`), sans imputation ni rotation, et
+/// `rearme_reste_du_quantum` restaure le reste. Interruptions masquees, coeur
+/// proprietaire.
+fn periodique_arme_avant(cpu: usize, cible_ns: u64) -> bool {
+    debug_assert!(!::x86_64::instructions::interrupts::are_enabled());
+    let quantum = LAPIC_COMPTE_QUANTUM.load(Ordering::Acquire);
+    if cpu >= MAX_CPUS || quantum == 0 {
+        return false;
+    }
+    let par_ms = u64::from(quantum) / SCHED_QUANTUM_TICKS;
+    let now = crate::kernel::timer::monotonic_ns();
+    unsafe {
+        let (x2, lapic) = local_apic();
+        let restant = timer_local_courant(x2, lapic);
+        let court = PERIODIQUE_COURT[cpu].load(Ordering::Relaxed);
+        let fin_quantum = if court {
+            QUANTUM_NS[cpu].load(Ordering::Relaxed)
+        } else {
+            now.saturating_add((u64::from(restant) * SCHED_QUANTUM_TICKS * 1_000_000).div_ceil(u64::from(quantum)))
+        };
+        // Le compte en cours (quantum ou echeance plus proche) n'est jamais
+        // repousse.
+        let Some(compte) = crate::kernel::reveil_precis::decide_compte(true, cible_ns, now, restant, par_ms) else {
+            return false;
+        };
+        if cible_ns >= fin_quantum {
+            return false;
+        }
+        if !court {
+            QUANTUM_NS[cpu].store(fin_quantum, Ordering::Relaxed);
+            timer_local_ecrit(x2, lapic, X2APIC_LVT_TIMER, LAPIC_LVT_TIMER, RESCHEDULE_VECTOR as u32);
+            PERIODIQUE_COURT[cpu].store(true, Ordering::Relaxed);
+        }
+        PRECIS_NS[cpu].store(cible_ns, Ordering::Relaxed);
+        timer_local_ecrit(x2, lapic, X2APIC_TIMER_INITIAL, LAPIC_TIMER_INITIAL, compte);
+    }
+    ARME_OCCUPE[cpu].store(true, Ordering::Relaxed);
+    ARMES_OCCUPES.fetch_add(1, Ordering::Relaxed);
+    true
+}
+
 /// A l'entree du vecteur local, AVANT tout rearmement : ce tir est-il
 /// anticipe -- echeance interactive armee, quantum non echu ? Un IPI recu dans
 /// la meme fenetre est traite de meme : il ne met pas fin au quantum non plus.
@@ -907,6 +980,7 @@ pub fn rearme_reste_du_quantum() -> bool {
             if restant != 0 { return true; }
         }
         PRECIS_NS[cpu].store(0, Ordering::Relaxed);
+        ARME_OCCUPE[cpu].store(false, Ordering::Relaxed);
         let now = crate::kernel::timer::monotonic_ns();
         let compte = crate::kernel::reveil_precis::reste_compte(
             QUANTUM_NS[cpu].load(Ordering::Relaxed), now,
@@ -914,6 +988,11 @@ pub fn rearme_reste_du_quantum() -> bool {
         unsafe {
             let (x2, lapic) = local_apic();
             timer_local_ecrit(x2, lapic, X2APIC_TIMER_INITIAL, LAPIC_TIMER_INITIAL, compte);
+        }
+        // BOUCHAUD_REVEIL_OCCUPE_PERIODIQUE_V1 : la prochaine echeance
+        // interactive de ce coeur, si elle vient avant le reste du quantum.
+        if let Some(cible) = borne_occupee_periodique(cpu, now) {
+            periodique_arme_avant(cpu, cible);
         }
         // Still one-shot: only QuantumExpired restores periodic mode.
         return true;
@@ -943,6 +1022,25 @@ pub fn rearme_reste_du_quantum() -> bool {
 /// Une tache interactive s'endort sur ce coeur, qui va executer autre chose :
 /// le minuteur est avance a son echeance s'il portait plus tard.
 pub fn avance_pour_sommeil_interactif(echeance_ns: u64) {
+    // BOUCHAUD_REVEIL_OCCUPE_PERIODIQUE_V1 : meme avance en mode periodique.
+    if MODE_TIMER_LOCAL.load(Ordering::Acquire) == MODE_LAPIC_PERIODIQUE {
+        if !LOCAL_SCHED_TIMER.load(Ordering::Acquire)
+            || !REVEIL_PRECIS.load(Ordering::Relaxed)
+            || !REVEIL_PRECIS_PERIODIQUE.load(Ordering::Relaxed)
+        {
+            return;
+        }
+        ::x86_64::instructions::interrupts::without_interrupts(|| {
+            let cpu = cpu_index();
+            let now = crate::kernel::timer::monotonic_ns();
+            if cpu < MAX_CPUS && !ARME_PRECIS[cpu].load(Ordering::Relaxed) && echeance_ns > now {
+                if periodique_arme_avant(cpu, echeance_ns) {
+                    AVANCES_OCCUPEES.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        });
+        return;
+    }
     if MODE_TIMER_LOCAL.load(Ordering::Acquire) != MODE_TSC_DEADLINE
         || !LOCAL_SCHED_TIMER.load(Ordering::Acquire)
         || !REVEIL_PRECIS.load(Ordering::Relaxed)

@@ -162,6 +162,17 @@ pub fn echeance_occupee(borne_ns: u64, maintenant_ns: u64) -> Option<u64> {
     Some(if borne_ns <= maintenant_ns { maintenant_ns.saturating_add(MARGE_NS) } else { borne_ns })
 }
 
+/// BOUCHAUD_REVEIL_OCCUPE_PERIODIQUE_V1 : en mode LAPIC periodique, l'instant
+/// a armer sur un coeur occupe -- la borne interactive si elle est FUTURE
+/// (au-dela de la marge). Une borne echue n'est jamais rearmee : son service
+/// vient d'etre tente au vecteur, la refaire tirer a `MARGE_NS` bouclerait.
+pub fn echeance_occupee_periodique(borne_ns: u64, maintenant_ns: u64) -> Option<u64> {
+    if borne_ns == JAMAIS || borne_ns == 0 || borne_ns <= maintenant_ns.saturating_add(MARGE_NS) {
+        return None;
+    }
+    Some(borne_ns)
+}
+
 /// Pourquoi une echeance n'est PAS armee.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refus {

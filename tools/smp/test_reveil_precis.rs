@@ -3,7 +3,7 @@
 #[path = "../../src/kernel/time/reveil_precis.rs"]
 mod reveil_precis;
 
-use reveil_precis::{decide, decide_compte, decide_motif, tsc_de, Armement, Refus, JAMAIS, MARGE_NS};
+use reveil_precis::{decide, decide_compte, echeance_occupee_periodique, decide_motif, tsc_de, Armement, Refus, JAMAIS, MARGE_NS};
 use reveil_precis::{EtatDeadline as Etat, doit_programmer, observe_deadline};
 use reveil_precis::{minuteur_perime, porte_vivante};
 
@@ -428,4 +428,32 @@ fn minuteur_perime_seulement_au_dela_d_un_quantum_et_arme() {
         assert!(!minuteur_perime(etat, 1_000, 1_000_000_000, q), "{etat:?} : rien d'arme");
     }
     assert!(!minuteur_perime(Etat::Quantum, 1_000, u64::MAX, 0), "frequence inconnue");
+}
+
+// BOUCHAUD_REVEIL_OCCUPE_PERIODIQUE_V1 : en mode LAPIC periodique, un coeur
+// occupe n'arme qu'une borne interactive FUTURE ; une borne echue (service
+// refuse au vecteur) n'est jamais rearmee a la marge -- pas de tempete d'IRQ.
+#[test]
+fn occupe_periodique_borne_future_seulement() {
+    let t = 1_000_000_000u64;
+    assert_eq!(echeance_occupee_periodique(JAMAIS, t), None);
+    assert_eq!(echeance_occupee_periodique(0, t), None);
+    assert_eq!(echeance_occupee_periodique(t - 1, t), None);
+    assert_eq!(echeance_occupee_periodique(t, t), None);
+    assert_eq!(echeance_occupee_periodique(t + MARGE_NS, t), None);
+    assert_eq!(echeance_occupee_periodique(t + MARGE_NS + 1, t), Some(t + MARGE_NS + 1));
+    assert_eq!(echeance_occupee_periodique(t + 1_500_000, t), Some(t + 1_500_000));
+}
+
+// Le compte arme sur coeur occupe ne repousse jamais le compte en cours et
+// n'arme rien au-dela du quantum : `decide_compte` (meme fonction que l'idle).
+#[test]
+fn occupe_periodique_ne_repousse_jamais() {
+    let t = 1_000_000_000u64;
+    let par_ms = 6_238u64; // Trigkey : 24 953 comptes pour 4 ms.
+    // 1,5 ms avant la fin d'un quantum dont il reste 4 ms : arme.
+    let c = decide_compte(true, t + 1_500_000, t, 24_953, par_ms).unwrap();
+    assert!(c < 24_953 && c >= 9_357 && c <= 9_358, "{c}");
+    // Un compte deja plus proche (1 ms restante) n'est pas repousse a 1,5 ms.
+    assert_eq!(decide_compte(true, t + 1_500_000, t, 6_238, par_ms), None);
 }

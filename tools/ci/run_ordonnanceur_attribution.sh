@@ -39,6 +39,10 @@ if [ "${BO_QEMU_KVM:-0}" = 1 ]; then
   [ -w /dev/kvm ] || { echo "BO_QEMU_KVM=1 mais /dev/kvm inaccessible" >&2; exit 1; }
   ACCEL="-enable-kvm -cpu host,kvm-steal-time=on"
   NOM=kvm
+  # BOUCHAUD_REVEIL_OCCUPE_PERIODIQUE_V1 : BANC_TIMER=periodique masque le
+  # TSC-deadline au noyau invite -- le minuteur LAPIC periodique du Trigkey
+  # (AMD Zen 3), avec la preuve de l'hote (temps vole) que TCG n'a pas.
+  if [ "${BANC_TIMER:-}" = periodique ]; then ACCEL="$ACCEL,-tsc-deadline"; NOM=kvm-periodique; fi
 fi
 SORTIE=${ORDO_SORTIE:-$PWD/ordonnanceur-attribution-$NOM}
 rm -rf "$SORTIE"
@@ -49,6 +53,9 @@ cp "$SORTIE/sondes/ordonnanceur-probe" "$SORTIE/scenario/bin/"
   # BOUCHAUD_CONSOLE_ASYNCHRONE_V1 : BANC_CONSOLE=off -- le bras temoin de
   # l'A/B, console synchrone (le chemin d'avant), meme binaire.
   if [ "${BANC_CONSOLE:-on}" = off ]; then echo "console-async off"; fi
+  # BANC_REVEIL_PERIODIQUE=on|off : la politique du reveil precis en mode
+  # periodique (`reveil-precis periodique`), pour l'A/B a image egale.
+  if [ -n "${BANC_REVEIL_PERIODIQUE:-}" ]; then echo "reveil-precis periodique ${BANC_REVEIL_PERIODIQUE}"; fi
   echo "echo ORDO_ATTRIBUTION_DEBUT"
   # Diagnostic seulement : les compteurs du reveil (armements, echeances dues,
   # IPI vers une tache installee, emissions serie masquees) avant et apres les
