@@ -965,7 +965,7 @@ def fait_ouvre(args) -> int:
         while time.monotonic() < fin:
             bout = int(c.commande("serial-status").get("end", 0))
             while curseur < bout:
-                rep, donnees = c.serial_read(curseur, min(4096, bout - curseur))
+                rep, donnees = c.serial_read(curseur, min(1536, bout - curseur))  # SERIAL_READ_MAX
                 curseur = max(int(rep["next"]), curseur + 1)
                 reste += donnees.decode(errors="replace")
             *lignes, reste = reste.split("\n")
