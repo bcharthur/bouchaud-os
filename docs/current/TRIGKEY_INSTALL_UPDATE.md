@@ -1,6 +1,6 @@
 # Trigkey : installation native et mise à jour automatique — état réel
 
-État au 2026-11-12. Cible : Trigkey Speed S5 (Ryzen 7 5700U, 32 Go, NVMe, RTL8168).
+État au 2026-11-12. Cible : Trigkey Speed S5 (Ryzen 7 5800H — CPUID, cf. TRIGKEY_REFERENCE.md —, 32 Go, NVMe, RTL8168).
 
 **Aucune installation ni mise à jour n'a été faite sur le Trigkey réel.**
 Toutes les preuves ci-dessous sont **HOST** (tests sur la machine de construction) ou **QEMU TCG/OVMF** (CI GitHub).

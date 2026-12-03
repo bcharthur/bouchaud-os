@@ -11,43 +11,35 @@ journal en vérité matérielle.
 | Composant | Référence actuelle |
 |---|---|
 | Machine | TRIGKEY Speed S5 |
-| CPU | **AMD Ryzen 7 5700U** |
+| CPU | **AMD Ryzen 7 5800H** (Zen 3 « Cezanne », 8 cœurs / 16 fils, TSC 3,194 GHz) — relevé CPUID, voir ci-dessous |
 | CPU logiques | 16 |
 | Stockage | NVMe interne |
 | Ethernet | Realtek RTL8111/8168 (`10ec:8168`) |
 | Boot | UEFI |
 | Affichage de base | GOP UEFI |
 
-## Incohérence à revalider au prochain boot
+## Processeur : incohérence levée (2026-12-03)
 
-Un ancien relevé physique conservé dans le dépôt a publié :
-
-```text
-AMD Ryzen 7 5800H with Radeon Graphics
-```
-
-avec des identifiants PCI associés à une plateforme Cezanne.
-
-Cette valeur entre en contradiction avec la configuration de référence
-**Ryzen 7 5700U**. Elle ne doit donc plus être répétée sans réserve dans la
-documentation courante.
-
-Au prochain test physique, capturer explicitement dans le même manifeste :
+La fiche commerciale de la TRIGKEY Speed S5 annonçait un **Ryzen 7 5700U** ;
+le dépôt a longtemps répété cette valeur. Le processeur réellement présent est
+un **Ryzen 7 5800H**. Preuve PHYSICAL : les 26 démarrages enregistrés par le
+laboratoire (`~/.local/share/bouchaud-lab/runs/*/t0/serie.log`, du
+2026-12-03) publient tous, à l'identique :
 
 ```text
-CPU brand string
-CPUID family/model/stepping
-RAM utilisable après ExitBootServices
-PCI vendor/device/class de chaque contrôleur
-résolution GOP
-identité NVMe
-identité Ethernet
-identité xHCI
-identité audio
-identité GPU
+BOUCHAUD_HWPROBE_CPUID brand="AMD Ryzen 7 5800H with Radeon Graphics" family=0x19 model=0x50 stepping=0 eax=0x00a50f00
+BOUCHAUD_CPU_ISA hyperviseur=aucun fournisseur=AuthenticAMD ... avx=1 avx2=1 avx512f=0
+BOUCHAUD_TSC_CONTROLE hz=3194137833 source=pit2 ...
+BOUCHAUD_SMP_DECOUVERTE count=16 source=madt madt_actifs=16 ... cpuid_logiques=16
 ```
 
-Ce nouveau relevé deviendra la source de vérité matérielle.
+Un 5700U (Zen 2 « Lucienne ») rendrait family `0x17`, model `0x68`, et une
+fréquence de base de 1,8 GHz ; family `0x19` model `0x50` et un TSC à
+3,19 GHz sont ceux du 5800H (Zen 3 « Cezanne », base 3,2 GHz).
+`hyperviseur=aucun` exclut un relevé pris sous QEMU.
+
+Restent à relever au prochain banc (non joués) : RAM utilisable après
+ExitBootServices, identités PCI détaillées, résolution GOP.
 
 ## Ce qui a déjà motivé le bring-up TRIGKEY
 
@@ -192,7 +184,7 @@ kernel ELF non strippé
 ## Ordre du prochain passage physique
 
 1. boot UEFI ;
-2. identification CPU/RAM/PCI pour résoudre définitivement l'incohérence 5700U/5800H ;
+2. identification RAM/PCI (CPU résolu : Ryzen 7 5800H, voir plus haut) ;
 3. GOP natif ;
 4. SMP ;
 5. USB/HID ;

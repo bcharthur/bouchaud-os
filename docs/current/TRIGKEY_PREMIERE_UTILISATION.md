@@ -49,7 +49,7 @@ Pour chaque ligne, conserve la **preuve** dans `target/physique/<date>/` : photo
 | # | Vérification (clé de validation, disques internes en lecture seule) | Preuve à conserver | Résultat |
 |---|---|---|---|
 | P1 | Démarrage UEFI depuis la clé (menu de démarrage du Trigkey) | photo | NOT_RUN |
-| P2 | CPU (8 cœurs Ryzen 7 5700U) et mémoire (32 Go) vus | photo de « Moniteur » | NOT_RUN |
+| P2 | CPU (8 cœurs Ryzen 7 5800H) et mémoire (32 Go) vus | photo de « Moniteur » | NOT_RUN |
 | P3 | Pilotes PCI (`lspci` dans le Terminal) | photo | NOT_RUN |
 | P4 | Affichage (résolution native, pas d'artefacts) | photo | NOT_RUN |
 | P5 | Clavier et souris (USB) | vidéo courte | NOT_RUN |

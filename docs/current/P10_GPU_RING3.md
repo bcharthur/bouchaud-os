@@ -265,7 +265,7 @@ GOP, VGA et VirtIO. Une branche AMD physique exige l’identifiant PCI
 exact de la Trigkey, les firmwares correspondants et une validation
 sur machine des opérations de mémoire et d’affichage.
 
-La référence TRIGKEY Speed S5 déclare un Ryzen 7 5700U. L’audit GPU
+La TRIGKEY Speed S5 porte un Ryzen 7 5800H (CPUID relevé, TRIGKEY_REFERENCE.md). L’audit GPU
 ancien se fonde sur un relevé 5800H/Cezanne. Confirmer, lors d’un
 même démarrage, le CPU et les identifiants vendeur/périphérique du
 contrôleur d’affichage avant de choisir la génération de firmware

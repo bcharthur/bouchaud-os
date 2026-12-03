@@ -123,6 +123,36 @@ pub fn trouve(regions: &[Vma], addr: u64) -> Option<Vma> {
     regions.iter().rev().find(|region| region.contient(addr)).copied()
 }
 
+/// BOUCHAUD_PERF_VMA_FENETRE_V1 -- les regions qui recouvrent `[debut, fin)`,
+/// DANS LEUR ORDRE. Pour toute adresse de `[debut, fin)`, `trouve` sur ce
+/// sous-ensemble rend exactement ce que rend `trouve` sur toutes les regions :
+/// une region qui ne recouvre pas la plage n'en contient aucune adresse, et
+/// l'ordre (« la plus recente fait foi ») est conserve. Un seul parcours pour
+/// toute une fenetre au lieu d'un parcours par page.
+pub fn recouvrant(regions: &[Vma], debut: u64, fin: u64) -> Vec<Vma> {
+    regions.iter().filter(|region| region.chevauche(debut, fin)).copied().collect()
+}
+
+/// BOUCHAUD_PERF_VMA_FENETRE_V1 -- en UN parcours : la region effective a
+/// `page` (celle que rendrait `trouve`) et les regions qui recouvrent
+/// `[page, fin)`, dans leur ordre. `None` si aucune region ne contient `page`.
+/// Toute region qui contient `page` recouvre `[page, fin)` des que
+/// `fin > page` : la derniere rencontree parmi elles est donc celle de `trouve`.
+pub fn effective_et_recouvrantes(regions: &[Vma], page: u64, fin: u64) -> Option<(Vma, Vec<Vma>)> {
+    let mut effective = None;
+    let mut recouvrantes = Vec::new();
+    for region in regions {
+        if !region.chevauche(page, fin) {
+            continue;
+        }
+        if region.contient(page) {
+            effective = Some(*region);
+        }
+        recouvrantes.push(*region);
+    }
+    effective.map(|effective| (effective, recouvrantes))
+}
+
 pub fn chevauche(regions: &[Vma], debut: u64, fin: u64) -> bool {
     regions.iter().any(|region| region.chevauche(debut, fin))
 }
