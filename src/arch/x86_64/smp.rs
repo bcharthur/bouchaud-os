@@ -1511,11 +1511,13 @@ pub fn local_scheduler_timer_enabled() -> bool {
 
 /// Invalide sur les autres CPU les traductions appartenant a `pml4`.
 ///
-/// Le broadcast est volontaire au premier jalon thread-SMP: tous les CPU
-/// repondent, mais seul celui dont CR3 correspond au PML4 cible invalide son
-/// TLB. Cela privilegie la correction et evite de dependre d'un active_cpus
-/// parfait pendant la migration. `AddressSpace::active_cpus` est tout de meme
-/// maintenu pour le diagnostic et l'optimisation future.
+/// Les CPU vises sont ceux du masque `active_cpus`, lu APRES les ecritures de
+/// PTE et une barriere complete (`AddressSpace::invalidation`) ; un CPU qui
+/// active l'espace pose son bit par un RMW verrouille AVANT d'ecrire CR3. Un
+/// CPU absent du masque a donc soit quitte l'espace (CR3 recharge, TLB vide,
+/// sans PCID), soit l'active apres les PTE neuves. Seuls les vises servent le
+/// creneau (`sert_shootdowns` ignore les autres) : l'IPI ne va qu'a eux
+/// (`envoie_shootdown`, BOUCHAUD_SHOOTDOWN_CIBLE_V1).
 pub fn shootdown_tlb(pml4: u64, active_cpus: u64, start: u64, len: u64) {
     demande_shootdown(pml4, active_cpus, start, len, false);
 }
@@ -1902,8 +1904,13 @@ pub fn init_probe() {
         dmesg::log("SMP4_STAGE init-assert");
         send_all_excluding_self(0x0000_C500);
         spin_delay(5_000_000);
-        dmesg::log("SMP4_STAGE init-deassert");
-        send_all_excluding_self(0x0000_8500);
+        // L'INIT de-assert (niveau 0) n'existe qu'en xAPIC : le SDM Intel ne
+        // le prend pas en charge en mode x2APIC (BOUCHAUD_X2APIC_HYPERVISEUR_V1),
+        // et la sequence INIT-SIPI-SIPI n'en a pas besoin.
+        if !local_apic().0 {
+            dmesg::log("SMP4_STAGE init-deassert");
+            send_all_excluding_self(0x0000_8500);
+        }
         spin_delay(500_000);
         dmesg::log("SMP4_STAGE sipi-1");
         send_all_excluding_self(0x0000_0600 | SIPI_VECTOR);
