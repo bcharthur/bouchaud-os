@@ -193,17 +193,20 @@ pub fn interprete(s: &Sources<'_>) -> Releve {
     let sequence = champ(s.version, "sequence").and_then(|v| v.parse().ok()).unwrap_or(0);
     let canal = champ(s.version, "canal").unwrap_or("inconnu").to_string();
 
-    // Installation : la DERNIERE ligne `candidat_pret sequence=<celle qui tourne>`.
-    let installee = (sequence != 0).then(|| {
+    // Installation : la mise en service de la version qui tourne
+    // (`mise_en_service`, ecrite par elle-meme une fois /persist monte), sinon
+    // la preparation par le systeme precedent (`candidat_pret`).
+    let date_de = |evenement: &str| -> Option<String> {
         s.ota_historique.lines().rev().find_map(|l| {
             let (h, reste) = l.split_once(' ')?;
             let r = reste.trim();
-            (r.starts_with("candidat_pret")
+            (r.starts_with(evenement)
                 && sous_champ(r, "sequence").and_then(|v| v.parse::<u64>().ok()) == Some(sequence))
                 .then(|| secondes_iso(h).map(date_courte))
                 .flatten()
         })
-    }).flatten();
+    };
+    let installee = (sequence != 0).then(|| date_de("mise_en_service").or_else(|| date_de("candidat_pret"))).flatten();
 
     let verif = champ(s.ota_etat, "derniere_verification");
     let (derniere_verification, resultat, horodatage_verif) = match verif {
@@ -293,5 +296,43 @@ impl Releve {
             (None, Some(c)) => format!("compil\u{e9}e {}", c),
             (None, None) => String::from("date inconnue"),
         }
+    }
+}
+
+/// Raison de demarrage du chargeur, en francais courant.
+pub fn raison_humaine(raison: &str) -> String {
+    let r = raison.trim();
+    String::from(match r {
+        "" => "inconnue",
+        "actif" => "d\u{e9}marrage normal",
+        "candidat_essai_consomme" => "premier d\u{e9}marrage de la nouvelle version",
+        "rollback_candidat_epuise" => "retour automatique sur la version saine",
+        _ if r.contains("rollback") => "retour sur la version pr\u{e9}c\u{e9}dente",
+        _ if r.contains("recovery") => "mode de secours",
+        _ => return String::from(r).replace('_', " "),
+    })
+}
+
+/// Resultat de la derniere verification, en francais courant.
+pub fn resultat_humain(resultat: &str) -> String {
+    let r = resultat.trim();
+    if r.starts_with("a_jour") {
+        String::from("aucune version plus r\u{e9}cente")
+    } else if r.starts_with("disponible") {
+        String::from("nouvelle version disponible")
+    } else if let Some(raison) = r.strip_prefix("refuse raison=") {
+        format!("v\u{e9}rification impossible ({})", raison.replace('_', " "))
+    } else {
+        r.replace('_', " ")
+    }
+}
+
+/// Canal en clair.
+pub fn canal_humain(canal: &str) -> &str {
+    match canal {
+        "lab" => "laboratoire",
+        "stable" => "stable",
+        "testing" => "test",
+        autre => autre,
     }
 }

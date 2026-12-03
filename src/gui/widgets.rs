@@ -1650,6 +1650,8 @@ fn dessine_bloc_systeme(l: u32, b: u32, survol: Option<crate::gui::atelier::cent
     let corps = j::CORPS_BARRE;
     let petit = corps - 1.0;
     let titre = format!("Bouchaud OS \u{b7} {}", r.etat.libelle());
+    let v_l = crate::gui::atelier::centre::BOUTON_VERIFIER_L as usize;
+    let titre = tronque_a_la_largeur(&titre, (s.w as usize).saturating_sub(36 + 16 + v_l), corps, true);
     fb::draw_text_prop((s.x + 36) as usize, (s.y + 11) as usize, &titre, j::ENCRE, corps, true);
     // Verifier : demande non bloquante a l'agent OTA.
     let v = c::boite_action(l, b, c::Action::VerifierMisesAJour);
@@ -1657,25 +1659,47 @@ fn dessine_bloc_systeme(l: u32, b: u32, survol: Option<crate::gui::atelier::cent
         if survol == Some(c::Action::VerifierMisesAJour) { j::SURVOL_OPACITE } else { 0x30 });
     let lw = fb::text_width("V\u{e9}rifier", petit, false) as i32;
     fb::draw_text_prop((v.x + (v.w - lw) / 2).max(0) as usize, (v.y + 6) as usize, "V\u{e9}rifier", j::ENCRE, petit, false);
-    let inconnu = || String::from("inconnue");
-    let slot = match r.slot { Some(c) => alloc::string::ToString::to_string(&c), None => String::from("?") };
+    use crate::gui::atelier::version as v;
+    let inconnue = || String::from("inconnue");
+    let court: String = r.commit.chars().take(12).collect();
+    let slot = match r.slot { Some(c) => format!("emplacement {}", c), None => String::from("sans A/B") };
     let lignes = [
-        format!("{}  \u{b7}  canal {}  \u{b7}  slot {}", r.version, r.canal, slot),
-        format!("commit {}", if r.commit.is_empty() { inconnu() } else { r.commit.clone() }),
-        format!("compil\u{e9}e {}  \u{b7}  install\u{e9}e {}", r.compilee.clone().unwrap_or_else(inconnu),
-            r.installee.clone().unwrap_or_else(inconnu)),
-        format!("d\u{e9}marrage : {}  \u{b7}  sant\u{e9} {}", if r.raison.is_empty() { String::from("?") } else { r.raison.clone() },
-            if r.sante { "confirm\u{e9}e" } else { "non confirm\u{e9}e" }),
-        format!("v\u{e9}rification : {}", match (&r.derniere_verification, &r.resultat_verification) {
-            (Some(d), Some(res)) => format!("{} \u{b7} {}", d, res),
-            (Some(d), None) => d.clone(),
-            _ => String::from("aucune"),
-        }),
-        r.motif.clone(),
+        format!("Version {} \u{b7} canal {} \u{b7} {}",
+            if court.is_empty() { String::from("?") } else { court }, v::canal_humain(&r.canal), slot),
+        format!("Install\u{e9}e le {}", r.installee.clone().unwrap_or_else(inconnue)),
+        format!("Compil\u{e9}e le {}", r.compilee.clone().unwrap_or_else(inconnue)),
+        format!("D\u{e9}marrage : {}", v::raison_humaine(&r.raison)),
+        if r.sante { String::from("Sant\u{e9} confirm\u{e9}e, version d\u{e9}finitive (META)") }
+        else if r.slot.is_some() { String::from("Sant\u{e9} pas encore confirm\u{e9}e") }
+        else { String::from("Pas de mise \u{e0} jour A/B sur ce syst\u{e8}me") },
+        match (&r.derniere_verification, &r.resultat_verification) {
+            (Some(d), Some(res)) => format!("V\u{e9}rifi\u{e9} le {} : {}", d, v::resultat_humain(res)),
+            (Some(d), None) => format!("V\u{e9}rifi\u{e9} le {}", d),
+            _ => String::from("Jamais v\u{e9}rifi\u{e9}"),
+        },
     ];
+    // Largeur utile du bloc : jamais de texte hors du panneau.
+    let largeur = (s.w - 24).max(0) as usize;
+    let corps_ligne = petit - 1.0;
     for (k, t) in lignes.iter().enumerate() {
-        let t: String = t.chars().take(64).collect();
+        let t = tronque_a_la_largeur(t, largeur, corps_ligne, false);
         fb::draw_text_prop((s.x + 12) as usize, (s.y + 38 + 15 * k as i32) as usize, &t,
-            if k == 5 { j::ENCRE } else { j::ENCRE_DOUCE }, petit - 1.0, false);
+            if k == 4 { j::ENCRE } else { j::ENCRE_DOUCE }, corps_ligne, false);
     }
+}
+
+/// Coupe `texte` pour qu'il tienne dans `largeur` pixels, avec « … ».
+fn tronque_a_la_largeur(texte: &str, largeur: usize, corps: f32, gras: bool) -> String {
+    if fb::text_width(texte, corps, gras) <= largeur {
+        return String::from(texte);
+    }
+    let mut t: String = String::from(texte);
+    while !t.is_empty() {
+        t.pop();
+        let essai = format!("{}\u{2026}", t.trim_end());
+        if fb::text_width(&essai, corps, gras) <= largeur {
+            return essai;
+        }
+    }
+    String::new()
 }

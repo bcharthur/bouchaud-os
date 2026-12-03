@@ -901,3 +901,16 @@ fn version_sans_a_b_est_grise_et_nomme_le_noyau() {
     assert_eq!(r.etat, version::Etat::Inconnu, "pas d'orange sans mecanisme A/B");
     assert_eq!(r.ligne_courte(), "? BO \u{b7} 2136ac1a");
 }
+
+#[test]
+fn version_mise_en_service_prime_et_libelles_humains() {
+    let hist = "2026-12-02T13:31:02Z candidat_pret sequence=1796217976 version=b\n\
+                2026-12-02T13:35:40Z mise_en_service sequence=1796217976 version=b slot=B demarrage=candidat_essai_consomme\n";
+    let r = version::interprete(&sources("", hist));
+    assert_eq!(r.installee.as_deref(), Some("2026-12-02 13:35"));
+    assert_eq!(version::raison_humaine("candidat_essai_consomme"), "premier d\u{e9}marrage de la nouvelle version");
+    assert_eq!(version::raison_humaine("rollback_candidat_epuise"), "retour automatique sur la version saine");
+    assert_eq!(version::resultat_humain("a_jour sequence=1"), "aucune version plus r\u{e9}cente");
+    assert_eq!(version::resultat_humain("refuse raison=transport_tcp"), "v\u{e9}rification impossible (transport tcp)");
+    assert_eq!(version::canal_humain("lab"), "laboratoire");
+}

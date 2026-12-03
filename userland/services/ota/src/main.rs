@@ -454,7 +454,21 @@ fn note_identite(etat: &mut Etat) {
     if raison.contains("rollback") || raison.contains("recovery") {
         historique(&format!("rollback raison={} slot={}", raison, slot));
     }
-    if !raison.is_empty() { etat.mets("dernier_demarrage", raison); }
+    if !raison.is_empty() { etat.mets("dernier_demarrage", raison.clone()); }
+    // BOUCHAUD_OTA_MISE_EN_SERVICE_V1 : la date ou cette version a commence a
+    // servir sur cette machine, ecrite UNE fois, par le systeme qui tourne et
+    // apres le montage de /persist (la ligne `candidat_pret` est ecrite par
+    // l'ANCIEN systeme juste avant le redemarrage, et peut manquer). Lue par
+    // l'indicateur de version de l'Atelier.
+    let sequence = champ("sequence");
+    if sequence != "?" && Path::new("/persist").is_dir() {
+        let deja = fs::read(HISTORIQUE).map(|c| String::from_utf8_lossy(&c).into_owned()).unwrap_or_default();
+        let marque = format!("mise_en_service sequence={} ", sequence);
+        if !deja.lines().any(|l| l.contains(&marque)) {
+            historique(&format!("mise_en_service sequence={} version={} slot={} demarrage={}",
+                sequence, champ("version"), slot, if raison.is_empty() { "?" } else { &raison }));
+        }
+    }
     etat.mets("prochaine_installation", "aucune".into());
     etat.mets("agent", "anneau3".into());
 }
