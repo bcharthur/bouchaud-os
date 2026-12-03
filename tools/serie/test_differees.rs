@@ -553,3 +553,31 @@ fn property_un_ecrivain_qui_change_de_coeur_garde_son_ordre() {
         }
     }
 }
+
+// BOUCHAUD_CONSOLE_PERTE_SIGNALEE_V1 : le marqueur de perte est une ligne
+// entiere, lisible, sans allocation, et ne deborde jamais son tampon.
+#[test]
+fn marqueur_de_perte_ligne_entiere() {
+    let mut t = [0u8; 96];
+    let n = differees::marqueur_perte(&mut t, 3, 17, 2048);
+    assert_eq!(&t[..n], b"[CONSOLE-PERTE] cpu=3 lignes=17 octets=2048\n");
+    let mut court = [0u8; 20];
+    let n = differees::marqueur_perte(&mut court, 3, u64::MAX, u64::MAX);
+    assert_eq!(n, 20);
+    assert_eq!(court[19], b'\n');
+    assert!(court.starts_with(b"[CONSOLE-PERTE]"));
+}
+
+// Le marqueur passe dans l'anneau du coeur, a sa place, entre les lignes
+// qui encadrent le trou.
+#[test]
+fn marqueur_de_perte_garde_l_ordre() {
+    let a: Anneau<256> = Anneau::neuf();
+    assert!(a.range(b"avant\n"));
+    let mut t = [0u8; 96];
+    let n = differees::marqueur_perte(&mut t, 0, 2, 120);
+    assert!(a.range(&t[..n]));
+    assert!(a.range(b"apres\n"));
+    let lignes = vide_en_lignes(&a);
+    assert_eq!(lignes, vec![b"avant\n".to_vec(), b"[CONSOLE-PERTE] cpu=0 lignes=2 octets=120\n".to_vec(), b"apres\n".to_vec()]);
+}

@@ -410,6 +410,54 @@ static DIFFEREES: [super::differees::Anneau<DIFFEREES_OCTETS>; crate::arch::x86_
     [const { super::differees::Anneau::neuf() }; crate::arch::x86_64::smp::MAX_CPUS];
 static LIGNES_DIFFEREES: AtomicU64 = AtomicU64::new(0);
 static LIGNES_PERDUES: AtomicU64 = AtomicU64::new(0);
+/// BOUCHAUD_CONSOLE_PERTE_SIGNALEE_V1 -- AUCUNE PERTE SILENCIEUSE.
+///
+/// La memoire est finie : sous une surcharge sans borne, un contexte qui ne
+/// peut pas ceder finit par trouver pleins l'anneau principal ET celui de son
+/// coeur, sans jeton pour vider -- sa ligne est perdue (`differe`). Le
+/// compteur global le disait au bilan, mais le JOURNAL, lui, ne montrait aucun
+/// trou : la ligne suivante du meme coeur suivait comme si de rien n'etait.
+///
+/// Chaque perte est desormais retenue PAR COEUR (lignes << 32 | octets), et la
+/// prochaine ligne emise depuis ce coeur est precedee, dans le flux et dans
+/// l'ordre, de `[CONSOLE-PERTE] cpu=C lignes=L octets=B`. Si ce marqueur est
+/// perdu a son tour, sa perte s'ajoute et il repart avec la ligne suivante :
+/// une perte est signalee ou encore en attente, jamais oubliee
+/// (`pertes_signalees` + en attente = `lignes_perdues`, au bilan).
+static PERTES_EN_ATTENTE: [AtomicU64; crate::arch::x86_64::smp::MAX_CPUS] =
+    [const { AtomicU64::new(0) }; crate::arch::x86_64::smp::MAX_CPUS];
+static PERTES_SIGNALEES: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+fn retiens_perte(cpu: usize, octets: usize) {
+    LIGNES_PERDUES.fetch_add(1, Ordering::Relaxed);
+    PERTES_EN_ATTENTE[cpu.min(PERTES_EN_ATTENTE.len() - 1)]
+        .fetch_add((1u64 << 32) | (octets.min(u32::MAX as usize) as u64), Ordering::Relaxed);
+}
+
+/// Le marqueur des pertes en attente sur le coeur courant, emis AVANT la ligne
+/// qui suit. Le marqueur passe par `emet` lui-meme (memes garanties, meme
+/// ordre) ; le compteur est deja vide, la recursion s'arrete la.
+fn signale_pertes_du_coeur() {
+    let cpu = crate::arch::x86_64::smp::cpu_index().min(PERTES_EN_ATTENTE.len() - 1);
+    if PERTES_EN_ATTENTE[cpu].load(Ordering::Relaxed) == 0 {
+        return;
+    }
+    let attente = PERTES_EN_ATTENTE[cpu].swap(0, Ordering::AcqRel);
+    if attente == 0 {
+        return;
+    }
+    let mut tampon = [0u8; 96];
+    let n = super::differees::marqueur_perte(&mut tampon, cpu, attente >> 32, attente & 0xffff_ffff);
+    PERTES_SIGNALEES.fetch_add(attente >> 32, Ordering::Relaxed);
+    emet(&tampon[..n]);
+}
+
+/// `(pertes signalees dans le flux, pertes encore en attente d'un marqueur)`.
+pub fn pertes_console() -> (u64, u64) {
+    let attente = PERTES_EN_ATTENTE.iter().map(|p| p.load(Ordering::Relaxed) >> 32).sum();
+    (PERTES_SIGNALEES.load(Ordering::Relaxed), attente)
+}
 static LIGNES_VIDANGEES: AtomicU64 = AtomicU64::new(0);
 static EN_PANIQUE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
@@ -738,7 +786,7 @@ fn differe(octets: &[u8]) {
             debut = crate::kernel::timer::monotonic_ns();
         }
         if total + 2 > DIFFEREES_OCTETS || !fait_place_differee(debut) {
-            LIGNES_PERDUES.fetch_add(1, Ordering::Relaxed);
+            retiens_perte(cpu, octets.len());
             return;
         }
     }
@@ -1323,6 +1371,9 @@ enum RefusConsole {
 
 /// Point d'entree de toute ligne normale (`_print`, `ecris_lignes`).
 fn emet(octets: &[u8]) {
+    if !octets.is_empty() {
+        signale_pertes_du_coeur();
+    }
     if !octets.is_empty() && console_active() {
         surveille_fil_console();
         if console_active() {
@@ -2235,7 +2286,8 @@ pub fn journalise_bilan_console() {
          morceau_pire_us={} retard_pire_us={} ajout_pire_us={} occupation_pire={} synchrones={} synchrone_pire_us={} \
          verrou_abandons={} verrou_cedees={} verrou_cedee_pire_us={} verrou_attente_pire_us={} \
          repli_a_ms={} repli_muet_ms={} repli_fil_vu_ms={} repli_occupation={} repli_jeton={} repli_fil_endormi={} \
-         secours_voulu={} secours={} secours_pire_ms={} relogees={} refus_entree={} soupcons={} repli_soupcon_ms={} gels={}",
+         secours_voulu={} secours={} secours_pire_ms={} relogees={} refus_entree={} soupcons={} repli_soupcon_ms={} gels={} \
+         lignes_perdues={} pertes_signalees={} pertes_en_attente={}",
         c.active as u8, c.repli_securite as u8, c.lignes, c.emises, c.pleines,
         c.replis_differes, c.vidanges_aidees, c.reentrees, c.differees_pendant_vidange, c.reveils, c.jeton_occupe,
         c.ligne_pire_ns / 1000, c.morceau_pire_ns / 1000, c.retard_pire_ns / 1000, c.ajout_pire_ns / 1000, c.occupation_pire,
@@ -2255,6 +2307,9 @@ pub fn journalise_bilan_console() {
         CONSOLE_SOUPCONS.load(Ordering::Relaxed),
         CONSOLE_REPLI_SOUPCON_NS.load(Ordering::Relaxed) / 1_000_000,
         CONSOLE_FIL_GELS.load(Ordering::Relaxed),
+        LIGNES_PERDUES.load(Ordering::Relaxed),
+        pertes_console().0,
+        pertes_console().1,
     );
     if CONSOLE_REPLI_A_NS.load(Ordering::Relaxed) != 0 {
         crate::serial_println!(

@@ -273,3 +273,28 @@ pub fn plus_ancienne_mure(candidats: impl Iterator<Item = (usize, u64, u64)>, lu
     }
     choix.map(|(coeur, _)| coeur)
 }
+
+/// BOUCHAUD_CONSOLE_PERTE_SIGNALEE_V1 : `[CONSOLE-PERTE] cpu=C lignes=L
+/// octets=B\n` dans `tampon`, sans allocation (contextes masques). Rend la
+/// longueur ecrite ; tronque proprement si `tampon` est trop court.
+pub fn marqueur_perte(tampon: &mut [u8], cpu: usize, lignes: u64, octets: u64) -> usize {
+    struct Pile<'a> { t: &'a mut [u8], n: usize }
+    impl core::fmt::Write for Pile<'_> {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            let place = self.t.len().saturating_sub(self.n + 1);
+            let k = s.len().min(place);
+            self.t[self.n..self.n + k].copy_from_slice(&s.as_bytes()[..k]);
+            self.n += k;
+            Ok(())
+        }
+    }
+    let mut p = Pile { t: tampon, n: 0 };
+    let _ = core::fmt::write(&mut p, format_args!("[CONSOLE-PERTE] cpu={} lignes={} octets={}", cpu, lignes, octets));
+    let n = p.n;
+    if n < tampon.len() {
+        tampon[n] = b'\n';
+        n + 1
+    } else {
+        n
+    }
+}
