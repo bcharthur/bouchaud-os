@@ -92,7 +92,8 @@ class Banc:
     def dhcp(self, client: str, bail_s: int) -> None:
         self.arrete("dhcp")
         env = dict(os.environ, DHCP_BANC_BAIL_S=str(bail_s))
-        self.lance("dhcp", [sys.executable, str(RACINE / "tools/lab/dhcp_banc.py"), "box0", BOX, client],
+        self.lance("dhcp", ["nsenter", "-t", str(self.box_pid), "-n", "--preserve-credentials",
+                            sys.executable, str(RACINE / "tools/lab/dhcp_banc.py"), "box0", BOX, client],
                    env=env)
 
     def collecteur(self) -> None:
@@ -287,9 +288,22 @@ class Banc:
             ip("link", "add", nom, "type", "veth", "peer", "name", nom + "p")
             ip("link", "set", nom + "p", "master", "br0")
             ip("link", "set", nom + "p", "up")
-            ip("addr", "add", f"{adresse}/24", "dev", nom)
-        for nom in ("br0", "lab0", "box0", "wifi0"):
+            if nom != "box0":
+                ip("addr", "add", f"{adresse}/24", "dev", nom)
+        for nom in ("br0", "lab0", "wifi0"):
             ip("link", "set", nom, "up")
+        # LA BOX EST UNE AUTRE MACHINE : son propre espace de noms reseau.
+        # Sinon le PC verrait 192.168.50.254 comme sienne (adresse source,
+        # route) et le banc ne jouerait plus le reseau domestique.
+        self.procs["box"] = subprocess.Popen(["unshare", "-n", "sleep", "infinity"])
+        self.box_pid = self.procs["box"].pid
+        time.sleep(0.5)
+        ip("link", "set", "box0", "netns", str(self.box_pid))
+        boite = lambda *a: subprocess.run(["nsenter", "-t", str(self.box_pid), "-n", "--preserve-credentials",  # noqa: E731
+                                           "ip", *a], check=True)
+        boite("link", "set", "lo", "up")
+        boite("addr", "add", f"{BOX}/24", "dev", "box0")
+        boite("link", "set", "box0", "up")
         # eth0 reste DEBRANCHEE jusqu'a S13. La box est la passerelle ; sans
         # route, la diffusion limitee (255.255.255.255) des annonces n'aurait
         # pas de chemin cote PC.
