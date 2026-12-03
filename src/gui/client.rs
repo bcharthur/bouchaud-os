@@ -215,15 +215,8 @@ impl Client {
         // Les valeurs exportees explicitement conservent la priorite.
         let mut base = crate::kernel::exec::shell_environment();
         base.extend(env_sup.iter().cloned());
-        // BOUCHAUD_NAVIGATEUR_URL_DISTANTE_V1 : l'URL demandee par BRDP
-        // remplace la page d'accueil pour CETTE session (getenv rend la
-        // premiere occurrence : l'ancienne valeur est retiree, pas masquee).
         if chemin == CHEMIN_NAVIGATEUR {
-            if let Some(url) = crate::gui::services::prend_url() {
-                base.retain(|e| !e.starts_with("BOUCHAUD_M9_URL="));
-                crate::serial_println!("BOUCHAUD_NAVIGATEUR_URL_OUVERTE url={}", url);
-                base.push(alloc::format!("BOUCHAUD_M9_URL={}", url));
-            }
+            applique_url_distante(&mut base);
         }
         if chemin == CHEMIN_NAVIGATEUR
             && !base.iter().any(|entry| entry == "BOUCHAUD_LB_C22_TEMOIN_HISTORIQUE=1")
@@ -1119,5 +1112,18 @@ impl Drop for Client {
             );
         }
         self.termine();
+    }
+}
+
+/// BOUCHAUD_NAVIGATEUR_URL_DISTANTE_V1 : l'URL demandee par BRDP (commande
+/// LAB) remplace la page d'accueil pour CETTE session. `getenv` rend la
+/// premiere occurrence : l'ancienne valeur est retiree, pas masquee. Ne
+/// touche QUE `BOUCHAUD_M9_URL` : le profil mimalloc C22 qui suit reste seul
+/// juge de ses deux variables (voir `test_c22_purge_runtime.py`).
+fn applique_url_distante(base: &mut Vec<String>) {
+    if let Some(url) = crate::gui::services::prend_url() {
+        base.retain(|e| !e.starts_with("BOUCHAUD_M9_URL="));
+        crate::serial_println!("BOUCHAUD_NAVIGATEUR_URL_OUVERTE url={}", url);
+        base.push(alloc::format!("BOUCHAUD_M9_URL={}", url));
     }
 }
