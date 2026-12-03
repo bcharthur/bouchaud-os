@@ -56,13 +56,26 @@ def verifie(smp: str, autres: str) -> list:
         fautes.append("local_apic : IA32_APIC_BASE relu sans consulter la memo, ou jamais memorise")
     if "APIC_BASE_MEMO.get(cpu_index())" not in apic:
         fautes.append("local_apic : la memo n'est pas indexee par coeur")
-    if smp.count(LECTURE) != 1 or smp.count("write_msr(IA32_APIC_BASE") != 1 or ECRITURE not in apic:
-        fautes.append("smp.rs : IA32_APIC_BASE lu ou ecrit hors de local_apic")
+    # Toute ecriture de IA32_APIC_BASE est dans local_apic, AVANT la memo.
+    ecritures = [i for i in range(len(apic)) if apic.startswith("write_msr(IA32_APIC_BASE", i)]
+    if smp.count(LECTURE) != 1 or smp.count("write_msr(IA32_APIC_BASE") != len(ecritures) \
+            or ECRITURE not in apic or not ecritures or any(not lecture < e < memo for e in ecritures):
+        fautes.append("smp.rs : IA32_APIC_BASE lu ou ecrit hors de local_apic, ou apres la memo")
     if re.search(r"write_msr\(\s*(IA32_APIC_BASE|0x1[bB])\b", autres) or "X2APIC_ENABLE" in autres:
         fautes.append("le mode APIC est modifie hors de smp.rs : la memo serait perimee")
+    # BOUCHAUD_X2APIC_HYPERVISEUR_V1 : la SEULE bascule x2APIC permise est
+    # celle de la premiere lecture, avant la memo, et sous hyperviseur
+    # seulement (materiel nu non qualifie). Toute autre forme rendrait la memo
+    # perimee ou changerait le mode sur la machine reelle.
+    BASCULE = "if apic_base & X2APIC_ENABLE == 0 && x2apic_sous_hyperviseur() {"
     usages = smp.replace("const X2APIC_ENABLE: u64 = 1 << 10;", "").replace("apic_base & X2APIC_ENABLE != 0", "")
-    if "X2APIC_ENABLE" in usages:
-        fautes.append("smp.rs : le noyau bascule le mode x2APIC : la memo serait perimee")
+    bascule = apic.find(BASCULE)
+    usages = usages.replace(BASCULE, "", 1).replace("apic_base |= X2APIC_ENABLE;", "", 1)
+    if "X2APIC_ENABLE" in usages or (bascule >= 0 and not lecture < bascule < memo):
+        fautes.append("smp.rs : le noyau bascule le mode x2APIC hors de la premiere lecture : la memo serait perimee")
+    hyperviseur = corps(smp, "fn x2apic_sous_hyperviseur()")
+    if bascule >= 0 and "ecx & (1 << 31) != 0" not in hyperviseur:
+        fautes.append("x2APIC bascule sans exiger un hyperviseur : materiel nu non qualifie")
     for fonction in ("pub fn eoi_local()", "pub fn reschedule_cpu("):
         f = corps(smp, fonction)
         if "local_apic()" not in f or "IA32_APIC_BASE" in f:
@@ -75,7 +88,10 @@ def negatifs(smp: str, autres: str) -> list:
         ("memo ignoree", "if connue & APIC_ENABLE != 0 {", "if false {"),
         ("memo jamais posee", "            memo.store(apic_base, Ordering::Relaxed);\n", ""),
         ("memo globale", "APIC_BASE_MEMO.get(cpu_index())", "APIC_BASE_MEMO.get(0)"),
-        ("bascule x2APIC", "            apic_base |= APIC_ENABLE;", "            apic_base |= APIC_ENABLE | X2APIC_ENABLE;"),
+        ("bascule x2APIC hors bascule permise", "            apic_base |= APIC_ENABLE;", "            apic_base |= APIC_ENABLE | X2APIC_ENABLE;"),
+        ("bascule x2APIC apres la memo", "unsafe fn enable_local_apic() {\n",
+         "unsafe fn enable_local_apic() {\n    usermode::write_msr(IA32_APIC_BASE, usermode::read_msr(0x1b) | X2APIC_ENABLE);\n"),
+        ("bascule x2APIC sur materiel nu", "ecx & (1 << 21) != 0 && ecx & (1 << 31) != 0", "ecx & (1 << 21) != 0"),
         ("EOI relit le MSR", "            usermode::write_msr(X2APIC_EOI, 0);",
          "            let _ = usermode::read_msr(IA32_APIC_BASE);\n            usermode::write_msr(X2APIC_EOI, 0);"),
     ]
@@ -99,7 +115,7 @@ def main() -> int:
         print(f"ECHEC {faute}")
     if fautes:
         return 1
-    print("APIC base memorisee par coeur : ok (6 mutations detectees)")
+    print("APIC base memorisee par coeur : ok (8 mutations detectees)")
     return 0
 
 

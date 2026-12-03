@@ -417,6 +417,19 @@ unsafe fn wait_xapic_delivery(base: *mut u8) {
 // memoriser la, et non dans `enable_local_apic`, couvre aussi ce cas.
 static APIC_BASE_MEMO: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
 
+static X2APIC_BASCULES: AtomicU64 = AtomicU64::new(0);
+
+/// Coeurs passes en x2APIC par le noyau (BOUCHAUD_X2APIC_HYPERVISEUR_V1).
+pub fn x2apic_bascules() -> u64 {
+    X2APIC_BASCULES.load(Ordering::Relaxed)
+}
+
+/// x2APIC disponible (CPUID.1:ECX[21]) ET sous hyperviseur (CPUID.1:ECX[31]).
+fn x2apic_sous_hyperviseur() -> bool {
+    let ecx = unsafe { core::arch::x86_64::__cpuid(1) }.ecx;
+    ecx & (1 << 21) != 0 && ecx & (1 << 31) != 0
+}
+
 unsafe fn local_apic() -> (bool, *mut u8) {
     let memo = APIC_BASE_MEMO.get(cpu_index());
     let connue = memo.map_or(0, |m| m.load(Ordering::Relaxed));
@@ -427,6 +440,20 @@ unsafe fn local_apic() -> (bool, *mut u8) {
         if apic_base & APIC_ENABLE == 0 {
             apic_base |= APIC_ENABLE;
             usermode::write_msr(IA32_APIC_BASE, apic_base);
+        }
+        // BOUCHAUD_X2APIC_HYPERVISEUR_V1 : sous hyperviseur, passer en x2APIC
+        // AVANT de memoriser le mode. En xAPIC, chaque IPI est une ecriture
+        // MMIO de l'ICR -- une sortie de VM avec decodage d'instruction (hote
+        // AMD sans AVIC) -- suivie d'une scrutation du bit de livraison : le
+        // premier point chaud noyau du WebContent (A/B Wikipedia KVM, PR #406).
+        // En x2APIC, l'ICR est un MSR que KVM sert sur son chemin rapide, sans
+        // scrutation. La transition xAPIC -> x2APIC (EN=1) conserve l'etat de
+        // l'APIC ; tout acces du noyau a deja sa forme x2APIC. Materiel nu :
+        // inchange tant que le niveau PHYSICAL n'est pas joue.
+        if apic_base & X2APIC_ENABLE == 0 && x2apic_sous_hyperviseur() {
+            apic_base |= X2APIC_ENABLE;
+            usermode::write_msr(IA32_APIC_BASE, apic_base);
+            X2APIC_BASCULES.fetch_add(1, Ordering::Relaxed);
         }
         if let Some(memo) = memo {
             memo.store(apic_base, Ordering::Relaxed);
