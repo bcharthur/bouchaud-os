@@ -433,6 +433,7 @@ fn fil_brdp() -> ! {
     ));
 
     let mut session = Session::neuve();
+    let mut adresse_bail_posee = [0u8; 4];
     let mut ouverte = false;
     let mut sortie = Reponse::neuf();
     // Ce qui reste a verser quand la chaussette etait pleine.
@@ -461,6 +462,21 @@ fn fil_brdp() -> ! {
             Ordering::Relaxed,
         );
 
+        // BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : l'adresse du bail, en plus de
+        // l'adresse LAB, des qu'un bail existe (et retiree s'il disparait).
+        // Le tri ne laisse arriver ici que le TCP 2222 vers elle.
+        let bail = super::ip_bail();
+        if bail != adresse_bail_posee {
+            adresse_bail_posee = bail;
+            iface.update_ip_addrs(|ips| {
+                ips.retain(|c| c.address() == IpAddress::v4(ip[0], ip[1], ip[2], ip[3]));
+                if bail != [0, 0, 0, 0] {
+                    let _ = ips.push(IpCidr::new(IpAddress::v4(bail[0], bail[1], bail[2], bail[3]), 32));
+                }
+            });
+            crate::serial_println!("BOUCHAUD_BRDP_ECOUTE_BAIL ip={}.{}.{}.{} port={}",
+                bail[0], bail[1], bail[2], bail[3], super::PORT_BRDP);
+        }
         iface.poll(maintenant(), &mut peripherique, &mut chaussettes);
         let sock = chaussettes.get_mut::<tcp::Socket>(poignee);
 

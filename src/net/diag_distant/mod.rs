@@ -156,10 +156,17 @@ pub fn mac() -> [u8; 6] {
     ]
 }
 
+/// BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : l'adresse du bail DHCP en cours, ou
+/// `[0; 4]`. Jamais une adresse de repli compilee : un bail reel seulement.
+pub fn ip_bail() -> [u8; 4] {
+    if crate::net::bail_obtenu() { crate::net::our_ip() } else { [0, 0, 0, 0] }
+}
+
 /// La configuration du tri, telle qu'elle est en ce moment.
 pub fn config() -> tri::Config {
     tri::Config {
         ip_diagnostic: ip(),
+        ip_bail: ip_bail(),
         mac: mac(),
         port_brdp: PORT_BRDP,
         port_telemetrie: PORT_TELEMETRIE,
