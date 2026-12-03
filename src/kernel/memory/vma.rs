@@ -272,28 +272,27 @@ pub fn protege(regions: &mut Carte, debut: u64, fin: u64, drapeaux: u64) -> bool
 }
 
 /// Somme de l'union des VMA, sans double-compter les overlays ELF.
-pub fn octets_virtuels(regions: &[Vma]) -> u64 {
-    if regions.is_empty() {
+///
+/// BOUCHAUD_CARTE_VMA_TRIEE_V1 : la carte est triee par debut ; l'union se
+/// fait en un parcours, sans copie ni tri (appelee a chaque mmap/brk quand
+/// RLIMIT_AS est pose).
+pub fn octets_virtuels(regions: &Carte) -> u64 {
+    let mut iter = regions.iter();
+    let Some(premiere) = iter.next() else {
         return 0;
-    }
-
-    let mut spans: Vec<(u64, u64)> = regions.iter().map(|r| (r.debut, r.fin)).collect();
-    spans.sort_by_key(|span| span.0);
-
+    };
     let mut total = 0u64;
-    let mut start = spans[0].0;
-    let mut end = spans[0].1;
-
-    for (next_start, next_end) in spans.into_iter().skip(1) {
-        if next_start <= end {
-            end = end.max(next_end);
+    let mut start = premiere.debut;
+    let mut end = premiere.fin;
+    for region in iter {
+        if region.debut <= end {
+            end = end.max(region.fin);
         } else {
             total = total.saturating_add(end.saturating_sub(start));
-            start = next_start;
-            end = next_end;
+            start = region.debut;
+            end = region.fin;
         }
     }
-
     total.saturating_add(end.saturating_sub(start))
 }
 
