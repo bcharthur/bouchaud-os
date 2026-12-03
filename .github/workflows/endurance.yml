@@ -72,8 +72,11 @@ jobs:
   tranche:
     name: endurance / tranche ${{ matrix.tranche }} / SMP${{ matrix.cpus }}
     needs: construire
-    # Les quatre tranches conservent TCG. Le label SMP8 sélectionne l’hôte natif.
-    runs-on: ${{ fromJSON(matrix.cpus == 8 && '["self-hosted","Linux","X64","bouchaud-kvm8"]' || '["ubuntu-24.04"]') }}
+    # Les quatre tranches conservent TCG, toutes sur runner GitHub standard
+    # (décision du 2026-12-03 : ni frais, ni runner auto-hébergé). SMP8 y
+    # est la classe SMP8_TCG_HEBERGE : correction de la topologie à huit
+    # cœurs invités, pas performance sur huit cœurs dédiés.
+    runs-on: ubuntu-24.04
     # Bien sous la limite de six heures : une tranche qui la frole rendrait une
     # annulation, pas un verdict.
     timeout-minutes: 200
@@ -113,7 +116,6 @@ jobs:
           test "$(cat endurance-revision.txt)" = "$GITHUB_SHA"
           sha256sum -c endurance-bootimage.sha256
       - name: QEMU et chaine musl
-        if: matrix.cpus != 8
         run: |
           # musl-tools/build-essential : les sondes du scenario sont compilees
           # ici, depuis les sources du commit -- jamais un binaire perime.
@@ -121,10 +123,10 @@ jobs:
       - name: Vérifier les ressources réellement accessibles à QEMU
         if: matrix.cpus >= 4
         env:
-          BOUCHAUD_DEDICATED_HOST: ${{ matrix.cpus == 8 && 'YES' || 'NO' }}
+          BOUCHAUD_DEDICATED_HOST: 'NO'
         run: |
           python3 tools/ci/p13_kvm_host_preflight.py --tcg-endurance --min-cpus "${{ matrix.cpus }}" \
-            --output endurance-hote/preflight.json
+            ${{ matrix.cpus == 8 && '--heberge' || '' }} --output endurance-hote/preflight.json
       - name: Scenario d'endurance (disque autorun + charges reelles)
         shell: bash
         run: tools/ci/fabrique-scenario-endurance.sh endurance-scenario
