@@ -122,13 +122,18 @@ class Qualification(unittest.TestCase):
             "autre binaire": (vu(commit="bbbbbbbbbbbb"), vu(t=2_000)),
             "sante non confirmee": (vu(sante=False), vu(t=2_000)),
             "service mort": (vu(morts=1), vu(t=2_000)),
-            "reseau au premier tour": (vu(tour2=0), vu(t=2_000)),
+            "reseau bloque au premier tour": (vu(tour2=0), vu(t=2_000, tour2=0)),
+            "reseau au premier tour au dernier releve": (vu(tour2=5), vu(t=2_000, tour2=0)),
             "auditeur malade": (vu(sain=False), vu(t=2_000)),
             "redemarrage pendant la fenetre": (vu(), vu(boot=9, t=2_000)),
             "horloge figee": (vu(), vu(t=1_000)),
         }
         for nom, (a, b) in cas.items():
             self.assertEqual(self.verdict(a, b), "ECHEC", nom)
+
+    def test_reseau_calme_au_demarrage_puis_second_tour_prouve(self):
+        # LAN domestique : < 64 trames a t0, second tour prouve a t1.
+        self.assertEqual(self.verdict(vu(tour2=0), vu(t=2_000, tour2=277)), "QUALIFIE_PHYSIQUE")
 
     def test_une_panique_au_journal_fait_echouer(self):
         self.assertEqual(self.verdict(vu(), vu(t=2_000), serie="x\nKERNEL PANIC at foo\n"), "ECHEC")
@@ -277,6 +282,23 @@ class Diagnostic(unittest.TestCase):
         self.assertEqual(d(piste, 1100, [("a", "s", "delai")], True), "ANNONCES_TUES")
         for etat in ("JOIGNABLE", "ANNONCE_RECENTE_BRDP_MUET", "ANNONCES_TUES"):
             self.assertIn(etat, bplab.ETATS_RESEAU)
+
+
+class Autonomie(unittest.TestCase):
+    def r(self, pc, boot=1, t=0, sante=True):
+        return {"pc_epoch": pc, "pc": str(pc), "boot_id": boot, "t_ns": int(t * 1e9), "sante": sante, "build": "x"}
+
+    def test_absence_tenue(self):
+        a = bplab.juge_autonomie([self.r(0, t=100), self.r(300, t=400), self.r(8000, t=8100)])
+        self.assertEqual([x["verdict"] for x in a], ["AUTONOME"])
+        self.assertEqual(a[0]["absence_s"], 7700)
+
+    def test_defauts(self):
+        j = bplab.juge_autonomie
+        self.assertEqual(j([self.r(0), self.r(7000, boot=2, t=50)])[0]["verdict"], "REDEMARRE_PENDANT_L_ABSENCE")
+        self.assertEqual(j([self.r(0), self.r(7000, t=7000, sante=False)])[0]["verdict"], "SANTE_PERDUE")
+        self.assertEqual(j([self.r(0), self.r(7000, t=100)])[0]["verdict"], "HORLOGE_INCOHERENTE")
+        self.assertEqual(j([self.r(0), {"pc_epoch": 7000, "pc": "x", "injoignable": True}]), [])
 
 
 if __name__ == "__main__":

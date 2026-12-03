@@ -641,6 +641,7 @@ def controles_materiels(vu: dict, vu_plus_tard: dict, serie: str, candidat_commi
     u, s = vu.get("update-status", {}), vu.get("status", {})
     u2, s2 = vu_plus_tard.get("update-status", {}), vu_plus_tard.get("status", {})
     mem = vu.get("memory", {})
+    sr = s2 if "rx_rendus_tour2" in s2 else s
     sortie = [
         c("sha_demarre", (candidat_commit.startswith(u["build_commit"]) and len(u["build_commit"]) >= 7)
           if u.get("build_commit") else None, u.get("build_commit")),
@@ -649,8 +650,13 @@ def controles_materiels(vu: dict, vu_plus_tard: dict, serie: str, candidat_commi
           {"sain": s.get("audit", {}).get("sain"), "dernier_verdict": vu.get("audit", {}).get("dernier")}),
         c("aucune_mort_de_service", (s.get("service_deaths") == 0) if "service_deaths" in s else None,
           {k: s.get(k) for k in ("service_deaths", "process_abnormal_exits", "service_restart_failures")}),
-        c("reseau_rtl8168_second_tour", (int(s.get("rx_rendus_tour2", 0)) > 0) if s else None,
-          {"rx_packets": s.get("rx_packets"), "rx_rendus_tour2": s.get("rx_rendus_tour2")} if s else None),
+        # Le second tour d'anneau se prouve sur le DERNIER releve : juste apres
+        # le demarrage, un reseau calme (LAN domestique) n'a pas encore rempli
+        # les 64 descripteurs. Meme exigence : au moins une trame rendue au
+        # second tour, sinon FAIL.
+        c("reseau_rtl8168_second_tour", (int(sr.get("rx_rendus_tour2", 0)) > 0) if sr else None,
+          {"releve": "t1" if sr is s2 else "t0", "rx_packets": sr.get("rx_packets"),
+           "rx_rendus_tour2": sr.get("rx_rendus_tour2")} if sr else None),
         c("memoire_releve", bool(mem) if vu else None,
           {k: v for k, v in mem.items() if k not in ("ok", "cmd")} if mem else None),
         c("journal_sans_panique", (not any(p in serie for p in SIGNES_DE_PANIQUE)) if serie else None,
@@ -938,6 +944,94 @@ def fait_cible(_args) -> int:
     return 0
 
 
+def fait_ouvre(args) -> int:
+    """BOUCHAUD_NAVIGATEUR_URL_DISTANTE_V1 : relance le navigateur du Trigkey
+    sur une URL, puis (--attend) lit le journal serie jusqu'a la ligne voulue,
+    au plus --delai secondes. Ex. qualification Cranelift :
+      bplab ouvre http://<pc>:8765/essais/wasm.html --attend WASM_PALIERS"""
+    motif = re.compile(args.attend) if args.attend else None
+    with client_brdp() as c:
+        curseur = int(c.commande("serial-status").get("end", 0))
+        r = c.commande("browser-open", args.url, **({"remplace": 1} if args.remplace else {}))
+        print(json.dumps({"browser_open": r}, ensure_ascii=False))
+        if not r.get("accepted"):
+            print("SESSION_EN_COURS : ajouter --remplace pour remplacer la session ouverte", file=sys.stderr)
+            return 5
+        if not motif:
+            return 0
+        fin = time.monotonic() + args.delai
+        reste = ""
+        while time.monotonic() < fin:
+            bout = int(c.commande("serial-status").get("end", 0))
+            while curseur < bout:
+                rep, donnees = c.serial_read(curseur, min(4096, bout - curseur))
+                curseur = max(int(rep["next"]), curseur + 1)
+                reste += donnees.decode(errors="replace")
+            *lignes, reste = reste.split("\n")
+            for l in lignes:
+                if motif.search(l) or "WASM_ECHEC" in l or "PROCESS_FAULT" in l:
+                    print(l.strip())
+                if motif.search(l):
+                    return 0
+            time.sleep(2)
+    print(f"MOTIF_ABSENT {args.attend} apres {args.delai} s", file=sys.stderr)
+    return 4
+
+
+# ---------------------------------------------------------------------------
+# BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : autonomie du Trigkey PC eteint
+# ---------------------------------------------------------------------------
+
+VEILLE = DONNEES / "veille.jsonl"
+
+
+def fait_veille(_args) -> int:
+    """Un releve (timer systemd, toutes les 5 min, et au demarrage du PC)."""
+    r = {"pc_epoch": time.time(), "pc": horodatage()}
+    u = interroge("update-status", "status")
+    if u:
+        us, st = u.get("update-status", {}), u.get("status", {})
+        r.update(boot_id=us.get("boot_id"), build=us.get("build_commit"), slot=us.get("slot"),
+                 sante=us.get("health_confirmed"), t_ns=st.get("t_ns"))
+    else:
+        r["injoignable"] = True
+    VEILLE.parent.mkdir(parents=True, exist_ok=True)
+    with VEILLE.open("a") as f:
+        f.write(json.dumps(r) + "\n")
+    return 0
+
+
+def juge_autonomie(releves: list[dict], trou_min_s: float = 600) -> list[dict]:
+    """PURE. Chaque absence du PC (deux releves joignables espaces de plus de
+    `trou_min_s`) : le Trigkey a-t-il tenu SEUL ? Meme demarrage, horloge
+    noyau avancee d'au moins 90 % du temps ecoule, sante confirmee apres."""
+    vus = [r for r in releves if not r.get("injoignable") and r.get("boot_id") is not None]
+    rendu = []
+    for a, b in zip(vus, vus[1:]):
+        trou = b["pc_epoch"] - a["pc_epoch"]
+        if trou < trou_min_s:
+            continue
+        avance = ((b.get("t_ns") or 0) - (a.get("t_ns") or 0)) / 1e9
+        if a["boot_id"] != b["boot_id"]:
+            verdict = "REDEMARRE_PENDANT_L_ABSENCE"
+        elif not b.get("sante"):
+            verdict = "SANTE_PERDUE"
+        elif avance < 0.9 * trou:
+            verdict = "HORLOGE_INCOHERENTE"
+        else:
+            verdict = "AUTONOME"
+        rendu.append({"de": a["pc"], "a": b["pc"], "absence_s": round(trou), "avance_noyau_s": round(avance),
+                      "boot_id": b["boot_id"], "build": b.get("build"), "verdict": verdict})
+    return rendu
+
+
+def fait_autonomie(_args) -> int:
+    releves = [json.loads(l) for l in VEILLE.read_text().splitlines() if l.strip()] if VEILLE.exists() else []
+    absences = juge_autonomie(releves)
+    print(json.dumps({"releves": len(releves), "absences": absences}, indent=2, ensure_ascii=False))
+    return 0 if absences and all(a["verdict"] == "AUTONOME" for a in absences) else 1
+
+
 def fait_telemetrie(_args) -> int:
     lab = brdp()
     (DONNEES / "journal").mkdir(parents=True, exist_ok=True)
@@ -1005,6 +1099,14 @@ def parseur() -> argparse.ArgumentParser:
     x.set_defaults(f=fait_travailleur)
     sp.add_parser("etat").set_defaults(f=fait_etat)
     sp.add_parser("telemetrie").set_defaults(f=fait_telemetrie)
+    o = sp.add_parser("ouvre", help="relancer le navigateur du Trigkey sur une URL (BRDP browser open)")
+    o.add_argument("url")
+    o.add_argument("--attend", help="expression a guetter dans le journal serie")
+    o.add_argument("--delai", type=int, default=120)
+    o.add_argument("--remplace", action="store_true", help="remplacer explicitement une session navigateur ouverte")
+    o.set_defaults(f=fait_ouvre)
+    sp.add_parser("veille", help="un releve d'autonomie (timer systemd)").set_defaults(f=fait_veille)
+    sp.add_parser("autonomie", help="le Trigkey a-t-il tenu seul pendant les absences du PC ?").set_defaults(f=fait_autonomie)
     x = sp.add_parser("alimentation")
     x.add_argument("action", choices=["cycle", "couper", "allumer"])
     x.set_defaults(f=fait_alimentation)

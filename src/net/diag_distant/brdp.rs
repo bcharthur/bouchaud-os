@@ -167,6 +167,12 @@ pub enum Commande {
     /// miroir du PC, qui change d'adresse). Reseau prive seulement ; la
     /// signature, l'anti-retour et le A/B decident toujours de tout.
     OtaSource { url: [u8; URL_SOURCE_MAX], len: u8 },
+    /// BOUCHAUD_NAVIGATEUR_URL_DISTANTE_V1 : relancer le navigateur sur une
+    /// URL (http, https, ou une page locale de /usr/share/ladybird). LAB
+    /// seulement (BRDP n'existe que dans une image construite avec le jeton
+    /// LAB), apres authentification. Une session navigateur ouverte n'est
+    /// JAMAIS remplacee sans `remplace=1` explicite.
+    NavigateurOuvre { url: [u8; URL_SOURCE_MAX], len: u8, remplace: bool },
 
     Quit,
 }
@@ -209,6 +215,7 @@ impl Commande {
             Commande::BrowserStart => 110,
             Commande::BrowserStop => 111,
             Commande::BrowserRestart => 112,
+            Commande::NavigateurOuvre { .. } => 113,
             Commande::ProcessKill { .. } => 120,
             Commande::ProcessKillTree { .. } => 121,
             // BOUCHAUD_LAB_PHYSIQUE_V1
@@ -225,6 +232,7 @@ impl Commande {
         matches!(self,
             Commande::SystemReboot | Commande::SystemShutdown |
             Commande::BrowserStart | Commande::BrowserStop | Commande::BrowserRestart |
+            Commande::NavigateurOuvre { .. } |
             Commande::ProcessKill { .. } | Commande::ProcessKillTree { .. } |
             Commande::OtaVerifier | Commande::OtaSource { .. })
     }
@@ -243,6 +251,26 @@ impl Commande {
     pub fn avant_auth(&self) -> bool {
         matches!(self, Commande::Hello { .. })
     }
+}
+
+/// BOUCHAUD_NAVIGATEUR_URL_DISTANTE_V1 -- une URL que `browser open` peut
+/// faire ouvrir : `http://hote...` ou `https://hote...` (hote non vide), ou une
+/// page locale sous `file:///usr/share/ladybird/` sans `..`. Caracteres
+/// imprimables, sans espace, guillemet ni barre inverse ; au plus
+/// URL_SOURCE_MAX octets. Ni `javascript:`, ni `data:`, ni un autre fichier
+/// local. Pure.
+pub fn url_navigation_admise(url: &[u8]) -> bool {
+    if url.is_empty() || url.len() > URL_SOURCE_MAX
+        || !url.iter().all(|&b| b > 0x20 && b < 0x7F && b != b'"' && b != b'\\')
+    {
+        return false;
+    }
+    if let Some(local) = url.strip_prefix(b"file:///usr/share/ladybird/") {
+        return !local.is_empty() && !local.windows(2).any(|w| w == b"..");
+    }
+    let reste = if let Some(r) = url.strip_prefix(b"http://") { r }
+        else if let Some(r) = url.strip_prefix(b"https://") { r } else { return false };
+    matches!(reste.first(), Some(b) if b.is_ascii_alphanumeric())
 }
 
 /// Longueur maximale d'une source OTA de laboratoire.
@@ -767,6 +795,22 @@ pub fn analyse(ligne: &[u8]) -> Result<Commande, Erreur> {
         b"browser start" => Ok(Commande::BrowserStart),
         b"browser stop" => Ok(Commande::BrowserStop),
         b"browser restart" => Ok(Commande::BrowserRestart),
+        b"browser open" => {
+            let Some(url) = champ_texte(ligne, "url") else {
+                return Err(Erreur::ArgumentManquant);
+            };
+            if !url_navigation_admise(url) {
+                return Err(Erreur::ArgumentInvalide);
+            }
+            let remplace = match lit_entier(ligne, "remplace") {
+                LectureEntier::Absent | LectureEntier::Valeur(0) => false,
+                LectureEntier::Valeur(1) => true,
+                _ => return Err(Erreur::ArgumentInvalide),
+            };
+            let mut copie = [0u8; URL_SOURCE_MAX];
+            copie[..url.len()].copy_from_slice(url);
+            Ok(Commande::NavigateurOuvre { url: copie, len: url.len() as u8, remplace })
+        }
         b"process kill" => {
             let pid = match lit_entier(ligne, "pid") {
                 LectureEntier::Absent => return Err(Erreur::ArgumentManquant),

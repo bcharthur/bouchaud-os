@@ -12,6 +12,31 @@ pub fn demande(action: u8) {
     crate::kernel::sync::reveil::INTERFACE.signale(crate::kernel::sync::reveil::Source::Explicite);
 }
 pub fn prend_commande() -> u8 { COMMANDE.swap(0, Ordering::AcqRel) }
+
+// BOUCHAUD_NAVIGATEUR_URL_DISTANTE_V1 -- `browser open url=` (BRDP authentifie,
+// action de controle) : la prochaine session du navigateur ouvre CETTE URL au
+// lieu de la page d'accueil, UNE fois. Rangee sous verrou ici, jamais dans
+// l'environnement du shell (un `static mut` que le bureau lit au lancement).
+// Sert la qualification sans operateur devant l'ecran : la page WebAssembly
+// de Cranelift, la page d'un plantage a rejouer.
+static URL_DEMANDEE: crate::kernel::sync::SpinLock<([u8; 96], usize)> =
+    crate::kernel::sync::SpinLock::new(([0; 96], 0));
+pub fn ouvre_url(url: &[u8]) {
+    let n = url.len().min(96);
+    {
+        let mut u = URL_DEMANDEE.lock();
+        u.0[..n].copy_from_slice(&url[..n]);
+        u.1 = n;
+    }
+    crate::serial_println!("BOUCHAUD_NAVIGATEUR_URL_DEMANDEE url={}", core::str::from_utf8(&url[..n]).unwrap_or("?"));
+    demande(REDEMARRER);
+}
+/// Consomme l'URL demandee (une seule session l'ouvre).
+pub fn prend_url() -> Option<alloc::string::String> {
+    let mut u = URL_DEMANDEE.lock();
+    let n = core::mem::replace(&mut u.1, 0);
+    (n != 0).then(|| alloc::string::String::from_utf8_lossy(&u.0[..n]).into_owned())
+}
 pub fn enregistre(pid: u32) { RACINE.store(pid, Ordering::Release); ECHEC.store(0, Ordering::Release); }
 pub fn echec() { ECHEC.store(1, Ordering::Release); }
 // Une session ouverte volontairement peut redemarrer apres un crash du

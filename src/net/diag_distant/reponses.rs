@@ -205,6 +205,23 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
                 core::str::from_utf8(url).unwrap_or(""));
             true
         }
+        Commande::NavigateurOuvre { url, len, remplace } => {
+            let url = &url[..len as usize];
+            let session = crate::gui::services::racine();
+            // Une session ouverte est peut-etre celle de l'utilisateur : on ne
+            // la remplace pas sans le dire explicitement (`remplace=1`).
+            if session != 0 && !remplace {
+                let _ = write!(t, ",\"accepted\":false,\"action\":\"browser-open\",\"refus\":\"session-en-cours\",\"root_pid\":{},\"indice\":\"remplace=1\"", session);
+            } else {
+                crate::kernel::dmesg::log_fmt(format_args!(
+                    "BRDP browser-open : session {} remplacee={} url={}", session, remplace,
+                    core::str::from_utf8(url).unwrap_or("?")));
+                crate::gui::services::ouvre_url(url);
+                let _ = write!(t, ",\"accepted\":true,\"action\":\"browser-open\",\"url\":\"{}\",\"root_pid\":{}",
+                    core::str::from_utf8(url).unwrap_or(""), session);
+            }
+            true
+        }
         Commande::OtaVerifier => {
             crate::kernel::update::ota::verifier_maintenant();
             let _ = write!(t, ",\"accepted\":true,\"action\":\"ota-verifier\"");

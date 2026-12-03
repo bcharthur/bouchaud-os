@@ -22,6 +22,7 @@ Scenarios (chacun PASS, ECHEC ou NOT_RUN -- jamais PASS par defaut) :
   S10 le Trigkey change d'adresse au renouvellement : la cible suit
   S11 bail expire sans serveur : abandon, puis nouveau bail
   S12 noyau fige (SIGSTOP) : ANNONCE_RECENTE puis ANNONCES_TUES, et reprise
+  S13 le PC passe du Wi-Fi a l'Ethernet : decouverte, BRDP et miroir suivent
 
 Niveau de preuve : QEMU (KVM si disponible), jamais PHYSICAL.
 Verdict : LAB_RESEAU_QEMU_OK ou LAB_RESEAU_QEMU_ECHEC.
@@ -43,7 +44,9 @@ import time
 from pathlib import Path
 
 RACINE = Path(__file__).resolve().parents[2]
-RESEAU, HOTE, HOTE2 = "192.168.50", "192.168.50.1", "192.168.50.2"
+# Le LAN de la box : un pont ; la box (DHCP, passerelle) sur sa propre
+# interface ; le PC avec DEUX interfaces sur ce LAN, Wi-Fi puis Ethernet.
+RESEAU, BOX, HOTE, HOTE2, HOTE_ETH = "192.168.50", "192.168.50.254", "192.168.50.1", "192.168.50.2", "192.168.50.58"
 BAIL1, BAIL2 = "192.168.50.100", "192.168.50.101"
 MAC = "52:54:00:42:42:42"
 
@@ -89,7 +92,8 @@ class Banc:
     def dhcp(self, client: str, bail_s: int) -> None:
         self.arrete("dhcp")
         env = dict(os.environ, DHCP_BANC_BAIL_S=str(bail_s))
-        self.lance("dhcp", [sys.executable, str(RACINE / "tools/lab/dhcp_banc.py"), "lab0", HOTE, client],
+        self.lance("dhcp", ["nsenter", "-t", str(self.box_pid), "-n", "--preserve-credentials",
+                            sys.executable, str(RACINE / "tools/lab/dhcp_banc.py"), "box0", BOX, client],
                    env=env)
 
     def collecteur(self) -> None:
@@ -198,16 +202,16 @@ class Banc:
         self.note("S07_mauvais_jeton_auth_refusee", r["etat"] == "AUTH_REFUSEE", etat=r["etat"])
 
     def s08(self):
-        subprocess.run(["ip", "addr", "add", f"{HOTE2}/24", "dev", "lab0"], check=True)
-        subprocess.run(["ip", "addr", "del", f"{HOTE}/24", "dev", "lab0"], check=True)
+        subprocess.run(["ip", "addr", "add", f"{HOTE2}/24", "dev", "wifi0"], check=True)
+        subprocess.run(["ip", "addr", "del", f"{HOTE}/24", "dev", "wifi0"], check=True)
         try:
             r = self.cible()
             url = self.b.url_miroir(self.b.adresse_vers(r.get("adresse") or BAIL1), 8765)
             with self.b.client_brdp() as c:
                 rendu = c.commande("ota-source", url).get("source_lab")
         finally:
-            subprocess.run(["ip", "addr", "add", f"{HOTE}/24", "dev", "lab0"], check=False)
-            subprocess.run(["ip", "addr", "del", f"{HOTE2}/24", "dev", "lab0"], check=False)
+            subprocess.run(["ip", "addr", "add", f"{HOTE}/24", "dev", "wifi0"], check=False)
+            subprocess.run(["ip", "addr", "del", f"{HOTE2}/24", "dev", "wifi0"], check=False)
         self.note("S08_pc_change_d_adresse", r["etat"] == "JOIGNABLE" and r.get("adresse_pc") == HOTE2
                   and rendu == f"http://{HOTE2}:8765/lab", etat=r["etat"], adresse_pc=r.get("adresse_pc"), url=rendu)
 
@@ -252,15 +256,58 @@ class Banc:
         self.note("S12_gel_distingue", recent == "ANNONCE_RECENTE_BRDP_MUET" and tues == "ANNONCES_TUES" and reprise,
                   pendant_8s=recent, pendant_73s=tues, reprise=reprise)
 
+    def s13(self):
+        # Le PC quitte le Wi-Fi pour l'Ethernet (autre interface, autre
+        # adresse) : seul le noyau du PC change de route. Niveau QEMU : la
+        # demonstration physique n'est pas jouee (une seule prise au bureau).
+        subprocess.run(["ip", "link", "set", "wifi0", "down"], check=True)
+        subprocess.run(["ip", "link", "set", "eth0", "up"], check=True)
+        subprocess.run(["ip", "route", "replace", "default", "via", BOX, "dev", "eth0"], check=True)
+        try:
+            vu = self.attend(lambda: self.piste().get("vu_epoch", 0) > time.time() - 20, 60)
+            r = self.cible()
+            url = self.b.url_miroir(self.b.adresse_vers(r.get("adresse") or BAIL1), 8765)
+            with self.b.client_brdp() as c:
+                rendu = c.commande("ota-source", url).get("source_lab")
+        finally:
+            subprocess.run(["ip", "link", "set", "wifi0", "up"], check=False)
+            subprocess.run(["ip", "route", "replace", "default", "via", BOX, "dev", "wifi0"], check=False)
+        self.note("S13_pc_du_wifi_a_l_ethernet", vu and r["etat"] == "JOIGNABLE" and r.get("adresse_pc") == HOTE_ETH
+                  and rendu == f"http://{HOTE_ETH}:8765/lab", annonce_recue_sur_ethernet=vu, etat=r["etat"],
+                  adresse_pc=r.get("adresse_pc"), url=rendu)
+
     # -- deroulement -------------------------------------------------------
     def joue(self) -> int:
-        subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
-        subprocess.run(["ip", "tuntap", "add", "dev", "lab0", "mode", "tap"], check=True)
-        subprocess.run(["ip", "addr", "add", f"{HOTE}/24", "dev", "lab0"], check=True)
-        subprocess.run(["ip", "link", "set", "lab0", "up"], check=True)
-        # Une route par defaut : sans elle, la diffusion limitee
-        # (255.255.255.255) des annonces n'aurait pas de chemin cote PC.
-        subprocess.run(["ip", "route", "add", "default", "via", f"{RESEAU}.254", "dev", "lab0"], check=False)
+        ip = lambda *a: subprocess.run(["ip", *a], check=True)  # noqa: E731
+        ip("link", "set", "lo", "up")
+        ip("link", "add", "br0", "type", "bridge")
+        ip("tuntap", "add", "dev", "lab0", "mode", "tap")
+        ip("link", "set", "lab0", "master", "br0")
+        # La box, le Wi-Fi et l'Ethernet du PC : trois veth sur le meme pont.
+        for nom, adresse in (("box0", BOX), ("wifi0", HOTE), ("eth0", HOTE_ETH)):
+            ip("link", "add", nom, "type", "veth", "peer", "name", nom + "p")
+            ip("link", "set", nom + "p", "master", "br0")
+            ip("link", "set", nom + "p", "up")
+            if nom != "box0":
+                ip("addr", "add", f"{adresse}/24", "dev", nom)
+        for nom in ("br0", "lab0", "wifi0"):
+            ip("link", "set", nom, "up")
+        # LA BOX EST UNE AUTRE MACHINE : son propre espace de noms reseau.
+        # Sinon le PC verrait 192.168.50.254 comme sienne (adresse source,
+        # route) et le banc ne jouerait plus le reseau domestique.
+        self.procs["box"] = subprocess.Popen(["unshare", "-n", "sleep", "infinity"])
+        self.box_pid = self.procs["box"].pid
+        time.sleep(0.5)
+        ip("link", "set", "box0", "netns", str(self.box_pid))
+        boite = lambda *a: subprocess.run(["nsenter", "-t", str(self.box_pid), "-n", "--preserve-credentials",  # noqa: E731
+                                           "ip", *a], check=True)
+        boite("link", "set", "lo", "up")
+        boite("addr", "add", f"{BOX}/24", "dev", "box0")
+        boite("link", "set", "box0", "up")
+        # eth0 reste DEBRANCHEE jusqu'a S13. La box est la passerelle ; sans
+        # route, la diffusion limitee (255.255.255.255) des annonces n'aurait
+        # pas de chemin cote PC.
+        ip("route", "add", "default", "via", BOX, "dev", "wifi0")
         self.dhcp(BAIL1, 120)
         self.collecteur()
         accel = ["-accel", "kvm"] if os.access("/dev/kvm", os.W_OK) else ["-accel", "tcg"]
@@ -272,7 +319,7 @@ class Banc:
                             "-serial", f"file:{self.t / 'serie.log'}"])
         print(f"REPETITION_RESEAU travail={self.t} accel={accel[1]}", flush=True)
         scenarios = [self.s01, self.s02, self.s03, self.s04, self.s05, self.s06, self.s07, self.s08,
-                     self.s09, self.s10, self.s11, self.s12]
+                     self.s09, self.s10, self.s11, self.s12, self.s13]
         try:
             for s in scenarios:
                 nom = s.__name__.upper()
@@ -289,7 +336,7 @@ class Banc:
             for n in list(self.procs):
                 self.arrete(n)
             self.mon.unlink(missing_ok=True)
-        ok = len(self.resultats) == 12 and all(r["verdict"] == "PASS" for r in self.resultats.values())
+        ok = len(self.resultats) == len(scenarios) and all(r["verdict"] == "PASS" for r in self.resultats.values())
         rapport = {"boot_sha256": hashlib.sha256(self.boot.read_bytes()).hexdigest(), "accel": accel[1],
                    "niveau": "QEMU", "scenarios": self.resultats,
                    "verdict": "LAB_RESEAU_QEMU_OK" if ok else "LAB_RESEAU_QEMU_ECHEC"}
