@@ -168,8 +168,11 @@ pub enum Commande {
     /// signature, l'anti-retour et le A/B decident toujours de tout.
     OtaSource { url: [u8; URL_SOURCE_MAX], len: u8 },
     /// BOUCHAUD_NAVIGATEUR_URL_DISTANTE_V1 : relancer le navigateur sur une
-    /// URL (http, https, ou une page locale de /usr/share/ladybird).
-    NavigateurOuvre { url: [u8; URL_SOURCE_MAX], len: u8 },
+    /// URL (http, https, ou une page locale de /usr/share/ladybird). LAB
+    /// seulement (BRDP n'existe que dans une image construite avec le jeton
+    /// LAB), apres authentification. Une session navigateur ouverte n'est
+    /// JAMAIS remplacee sans `remplace=1` explicite.
+    NavigateurOuvre { url: [u8; URL_SOURCE_MAX], len: u8, remplace: bool },
 
     Quit,
 }
@@ -799,9 +802,14 @@ pub fn analyse(ligne: &[u8]) -> Result<Commande, Erreur> {
             if !url_navigation_admise(url) {
                 return Err(Erreur::ArgumentInvalide);
             }
+            let remplace = match lit_entier(ligne, "remplace") {
+                LectureEntier::Absent | LectureEntier::Valeur(0) => false,
+                LectureEntier::Valeur(1) => true,
+                _ => return Err(Erreur::ArgumentInvalide),
+            };
             let mut copie = [0u8; URL_SOURCE_MAX];
             copie[..url.len()].copy_from_slice(url);
-            Ok(Commande::NavigateurOuvre { url: copie, len: url.len() as u8 })
+            Ok(Commande::NavigateurOuvre { url: copie, len: url.len() as u8, remplace })
         }
         b"process kill" => {
             let pid = match lit_entier(ligne, "pid") {

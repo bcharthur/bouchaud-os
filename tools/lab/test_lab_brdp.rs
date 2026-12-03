@@ -663,4 +663,11 @@ fn browser_open_n_ouvre_que_http_https_ou_une_page_locale_du_navigateur() {
     assert!(!url_navigation_admise(format!("https://a.example/{}", "x".repeat(96)).as_bytes()));
     assert_eq!(analyse(br#"{"cmd":"browser open"}"#), Err(Erreur::ArgumentManquant));
     assert_eq!(analyse(br#"{"cmd":"browser open","url":"javascript:1"}"#), Err(Erreur::ArgumentInvalide));
+    // Remplacer une session ouverte se demande explicitement, et seulement par 1.
+    let sans = analyse(br#"{"cmd":"browser open","url":"https://a.example/"}"#).unwrap();
+    assert!(matches!(sans, Commande::NavigateurOuvre { remplace: false, .. }));
+    let avec = analyse(br#"{"cmd":"browser open","url":"https://a.example/","remplace":1}"#).unwrap();
+    assert!(matches!(avec, Commande::NavigateurOuvre { remplace: true, .. }));
+    assert_eq!(analyse(br#"{"cmd":"browser open","url":"https://a.example/","remplace":2}"#),
+               Err(Erreur::ArgumentInvalide));
 }

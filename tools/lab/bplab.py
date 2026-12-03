@@ -952,8 +952,11 @@ def fait_ouvre(args) -> int:
     motif = re.compile(args.attend) if args.attend else None
     with client_brdp() as c:
         curseur = int(c.commande("serial-status").get("end", 0))
-        r = c.commande("browser-open", args.url)
+        r = c.commande("browser-open", args.url, **({"remplace": 1} if args.remplace else {}))
         print(json.dumps({"browser_open": r}, ensure_ascii=False))
+        if not r.get("accepted"):
+            print("SESSION_EN_COURS : ajouter --remplace pour remplacer la session ouverte", file=sys.stderr)
+            return 5
         if not motif:
             return 0
         fin = time.monotonic() + args.delai
@@ -1100,6 +1103,7 @@ def parseur() -> argparse.ArgumentParser:
     o.add_argument("url")
     o.add_argument("--attend", help="expression a guetter dans le journal serie")
     o.add_argument("--delai", type=int, default=120)
+    o.add_argument("--remplace", action="store_true", help="remplacer explicitement une session navigateur ouverte")
     o.set_defaults(f=fait_ouvre)
     sp.add_parser("veille", help="un releve d'autonomie (timer systemd)").set_defaults(f=fait_veille)
     sp.add_parser("autonomie", help="le Trigkey a-t-il tenu seul pendant les absences du PC ?").set_defaults(f=fait_autonomie)
