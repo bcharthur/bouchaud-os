@@ -65,6 +65,66 @@ nohup python3 tools/lab/bplab.py travailleur > ~/.local/share/bouchaud-lab/journ
 | `alimentation` | `{"type":"manuel"}`, ou `{"type":"commande","couper":[argv],"allumer":[argv]}` (prise pilotée sur le LAN) |
 | `delais` | `installation_s`, `sante_s`, `gel_s`, `stabilite_s`, `brdp_s` |
 
+## Réseau autonome (sans ICS) — BOUCHAUD_LAB_RESEAU_AUTONOME_V1
+
+But : le Trigkey branché sur le réseau domestique (box ou switch), le PC en
+Wi-Fi ou en Ethernet, sans partage ICS ni adresse figée. Le câble direct et
+le lien local 169.254/16 restent le mode de secours.
+
+| Brique | Avant | Après |
+|---|---|---|
+| DHCP | bail « terminal » : jamais renouvelé | durée (option 51), renouvellement à T1, réacquisition à expiration et au retour du lien |
+| BRDP | écoute sur 169.254/16 seulement | aussi sur l'adresse du bail (port 2222 seul) ; même HMAC par connexion |
+| Identité | adresse dérivée de la MAC | identité stable (MAC) + preuve HMAC du jeton : annonce et commande `lab prouve` |
+| Découverte | adresse figée dans lab.json | annonce UDP 2223 en diffusion toutes les 15 s et à chaque changement de bail, signée HMAC (aucun secret) ; le collecteur la vérifie et tient `cible.json` |
+| Télémétrie | diffusion en clair vers 169.254.255.255 | annonce seule en diffusion ; événements en unicast vers le dernier client authentifié quand un bail existe (diffusion lien local en mode câble direct) |
+| Miroir OTA | sources gravées à la compilation | source de laboratoire poussée par BRDP authentifié (`ota source URL`, réseau privé seulement) ; signatures, anti-retour et A/B inchangés |
+| Diagnostic | silence = « gel » | cible introuvable / adresse changée / sans bail / lien coupé / BRDP muet / miroir muet / redémarrage / gel confirmé |
+
+Une annonce n'est jamais une authentification : BRDP authentifie chaque
+connexion (nonce + HMAC), et l'hôte exige la preuve d'identité du Trigkey
+avant toute opération sensible.
+
+### Mise en service sur le réseau domestique
+
+1. Image LAB contenant ce lot (annonce, `lab prouve`, `ota source`) installée
+   sur le slot actif, **avant** de déplacer le câble (en câble direct : le
+   lien local suffit pour déployer).
+2. Sur le PC : `bplab telemetrie` (collecteur) et `bplab servir` (miroir)
+   tournent ; `lab.json` a `"cible": "auto"` (une adresse écrite reste un
+   forçage de dépannage). WSL en `networkingMode=mirrored`, règles Hyper-V
+   entrantes TCP 8765 et UDP 2223 sur le profil du réseau domestique ; le
+   pare-feu Windows reste actif, la box n'a aucune redirection de port.
+3. Câble du Trigkey dans la box (ou un switch du même LAN). En moins d'une
+   minute : bail DHCP, annonce vérifiée (`CIBLE_VUE` au journal du
+   collecteur), `bplab cible` rend l'adresse du bail.
+4. `bplab etat` donne l'état réseau classé ; `bplab deployer` pousse l'URL du
+   miroir vue depuis la route courante (Wi-Fi ou Ethernet) avant `ota verifier`.
+
+États de `bplab etat` (champ `reseau.etat`) — aucun n'est « gel » par défaut :
+
+| État | Sens |
+|---|---|
+| `JOIGNABLE` | BRDP authentifié, identité prouvée |
+| `PC_SANS_RESEAU` | le PC n'a pas de route vers la cible |
+| `COLLECTEUR_ARRETE` | `bplab telemetrie` ne tourne pas : rien ne permet de trancher |
+| `JAMAIS_ANNONCE` | aucune annonce reçue (Trigkey éteint, ailleurs, image antérieure) |
+| `ANNONCE_RECENTE_BRDP_MUET` | le noyau annonce (vivant), BRDP ne répond pas — **pas un gel** ; `attend_bascule` ne coupe pas l'alimentation |
+| `AUTH_REFUSEE` | jeton différent |
+| `IDENTITE_NON_PROUVEE` | une machine répond à l'adresse sans prouver l'identité (usurpation ou image antérieure hors câble direct) |
+| `ANNONCES_TUES` | plus d'annonce depuis plus de 60 s, collecteur actif : arrêt, redémarrage ou gel |
+
+Répétition QEMU des 13 scénarios réseau (LAN de la box simulé par un pont, PC
+sans lien local avec une interface Wi-Fi et une Ethernet, baux courts, perte de
+lien, changement d'adresses, usurpation, gel simulé) :
+
+```bash
+BOUCHAUD_DEBUG_TOKEN=bouchaud-qemu-lab-test tools/ci/build_kernel.sh
+tools/lab/repetition_reseau.py target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin bouchaud-qemu-lab-test [TRAVAIL]
+```
+
+Verdict `LAB_RESEAU_QEMU_OK` et `TRAVAIL/rapport.json` (PASS/ECHEC/NOT_RUN par scénario).
+
 ## Répétition QEMU (avant tout passage sur le Trigkey)
 
 ```bash
@@ -90,7 +150,8 @@ Le chargeur ne revient au slot sain qu'**au démarrage suivant**. Un noyau figé
 
 - **Bloqueur de `QUALIFIE_PHYSIQUE` : la boîte noire n'est pas persistée sur une clé A/B.** Le disque A/B n'a pas de partition `BOUCHAUD-BLACKBOX`. Lui en ajouter une ne suffirait pas : quand la boîte noire prend une clé, le pilote lui cède le volume (`BOUCHAUD_USB_STOCKAGE_CEDE`), et META ou STATE deviendraient inaccessibles. Une seconde clé, elle, est refusée en écriture par `cle-usb-test`. L'auditeur noyau rend donc `AUDIT_BLACKBOX_PERSISTENCE_STALL`, et le contrôle `auditeur_noyau_sain` échoue, à raison. Correctif à faire dans le pilote USB : servir l'enregistreur de vol et le volume sur le même support.
 
-- BRDP n'écoute que sur l'adresse LAB (`169.254.x.y`, dérivée de la MAC) de sa pile de diagnostic, pas sur le bail DHCP : l'hôte doit avoir une adresse `169.254/16` sur le même segment L2 que le Trigkey (`tools/remote/windows-lab-host.ps1` pose `169.254.6.185` sur l'Ethernet). Le miroir OTA, lui, est joint par la pile principale, sur une adresse de `source_ota`.
+- Image antérieure à `BOUCHAUD_LAB_RESEAU_AUTONOME_V1` : BRDP n'écoute que sur l'adresse LAB (`169.254.x.y`), sans annonce ni `lab prouve` ; elle reste pilotable en câble direct (`cible_secours`), pas sur le réseau domestique.
+- La source OTA poussée vit en RAM : un redémarrage l'oublie, `bplab deployer` la repousse.
 - WSL2 en NAT : le Trigkey ne joint pas le miroir et la télémétrie (diffusion) n'arrive pas. Il faut le mode réseau `mirrored` de WSL, ou un relais de port Windows.
 - Une vérification OTA refusée (signature, plancher, réseau) n'est visible qu'au bout de `installation_s` (`NON_INSTALLE`) ; la raison est dans le journal série capturé.
 - Images sans Ladybird tant que l'artefact natif CI n'est pas fourni (`livrable=non`, sans effet pour le labo).

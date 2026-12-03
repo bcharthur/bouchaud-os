@@ -7,7 +7,10 @@ Un seul bail, pour la seule machine du segment TAP de `repetition_qemu.sh`.
 Il existe parce que dnsmasq ne peut pas abandonner ses privileges dans un
 espace de noms utilisateur sans `newuidmap`. DISCOVER -> OFFER, REQUEST ->
 ACK ; tout le reste est ignore. Jamais sur un vrai reseau.
+DHCP_BANC_BAIL_S : duree du bail annoncee (defaut 3600 ; la repetition
+reseau l'abaisse pour jouer renouvellement et expiration).
 """
+import os
 import socket
 import struct
 import sys
@@ -30,7 +33,7 @@ def options(brut: bytes) -> dict:
 def reponse(requete: bytes, genre: int, serveur: bytes, client: bytes) -> bytes:
     xid, flags, chaddr = requete[4:8], requete[10:12], requete[28:44]
     entete = struct.pack("!BBBB", 2, 1, 6, 0) + xid + b"\0\0" + flags + b"\0" * 4 + client + serveur + b"\0" * 4
-    opts = (bytes([53, 1, genre]) + bytes([54, 4]) + serveur + bytes([51, 4]) + struct.pack("!I", 3600)
+    opts = (bytes([53, 1, genre]) + bytes([54, 4]) + serveur + bytes([51, 4]) + struct.pack("!I", int(os.environ.get("DHCP_BANC_BAIL_S", "3600")))
             + bytes([1, 4, 255, 255, 255, 0]) + bytes([3, 4]) + serveur + bytes([6, 4]) + serveur + b"\xff")
     return entete + chaddr + b"\0" * 192 + MAGIC + opts
 

@@ -122,13 +122,18 @@ class Qualification(unittest.TestCase):
             "autre binaire": (vu(commit="bbbbbbbbbbbb"), vu(t=2_000)),
             "sante non confirmee": (vu(sante=False), vu(t=2_000)),
             "service mort": (vu(morts=1), vu(t=2_000)),
-            "reseau au premier tour": (vu(tour2=0), vu(t=2_000)),
+            "reseau bloque au premier tour": (vu(tour2=0), vu(t=2_000, tour2=0)),
+            "reseau au premier tour au dernier releve": (vu(tour2=5), vu(t=2_000, tour2=0)),
             "auditeur malade": (vu(sain=False), vu(t=2_000)),
             "redemarrage pendant la fenetre": (vu(), vu(boot=9, t=2_000)),
             "horloge figee": (vu(), vu(t=1_000)),
         }
         for nom, (a, b) in cas.items():
             self.assertEqual(self.verdict(a, b), "ECHEC", nom)
+
+    def test_reseau_calme_au_demarrage_puis_second_tour_prouve(self):
+        # LAN domestique : < 64 trames a t0, second tour prouve a t1.
+        self.assertEqual(self.verdict(vu(tour2=0), vu(t=2_000, tour2=277)), "QUALIFIE_PHYSIQUE")
 
     def test_une_panique_au_journal_fait_echouer(self):
         self.assertEqual(self.verdict(vu(), vu(t=2_000), serie="x\nKERNEL PANIC at foo\n"), "ECHEC")
@@ -196,6 +201,161 @@ class CanalLab(unittest.TestCase):
                 m.publie(Path(d, "releases", seq))
                 self.assertEqual(Path(d, "canal", "lab", "manifest").read_text(), seq)
             self.assertFalse(Path(d, "canal", ".lab.tmp").exists())
+
+
+# BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : decouverte, identite, diagnostic.
+import hashlib as _hashlib, hmac as _hmac  # noqa: E402
+
+JETON = "jeton-de-test"
+
+
+def annonce(canon: str, jeton: str = JETON) -> dict:
+    return {"bouchaud_annonce": 1, "canon": canon,
+            "preuve": _hmac.new(jeton.encode(), canon.encode(), _hashlib.sha256).hexdigest()}
+
+
+CANON = "annonce|a1b2c3d4e5f6|192.168.1.97|169.254.178.21|2222|735ad759cdc7|42|90000"
+
+
+class Decouverte(unittest.TestCase):
+    def test_une_annonce_prouvee_est_lue(self):
+        a = bplab.verifie_annonce(annonce(CANON), JETON)
+        self.assertEqual(a["id"], "a1b2c3d4e5f6")
+        self.assertEqual(a["ip_bail"], "192.168.1.97")
+        self.assertEqual((a["brdp"], a["boot"], a["t_ms"]), (2222, 42, 90000))
+
+    def test_une_annonce_forgee_ou_modifiee_est_refusee(self):
+        self.assertIsNone(bplab.verifie_annonce(annonce(CANON, "autre-jeton"), JETON))
+        a = annonce(CANON)
+        a["canon"] = CANON.replace("192.168.1.97", "192.168.1.66")  # redirection
+        self.assertIsNone(bplab.verifie_annonce(a, JETON))
+        self.assertIsNone(bplab.verifie_annonce({"bouchaud_annonce": 1, "canon": CANON}, JETON))
+        self.assertIsNone(bplab.verifie_annonce(annonce("annonce|x|y"), JETON))
+
+    def test_rejeu_et_changement_d_identite_refuses(self):
+        a = bplab.verifie_annonce(annonce(CANON), JETON)
+        self.assertTrue(bplab.accepte_piste(None, a))
+        self.assertFalse(bplab.accepte_piste(a, a), "rejeu exact")
+        plus_tard = {**a, "t_ms": 105000, "ip_bail": "192.168.1.98"}
+        self.assertTrue(bplab.accepte_piste(a, plus_tard), "nouvelle adresse, meme machine")
+        redemarre = {**a, "boot": 43, "t_ms": 5000}
+        self.assertTrue(bplab.accepte_piste(a, redemarre), "redemarrage : horloge repartie de zero")
+        self.assertFalse(bplab.accepte_piste(a, {**plus_tard, "id": "ffffffffffff"}))
+
+    def test_ordre_des_adresses(self):
+        c = {"cible": "auto", "cible_secours": "169.254.178.21"}
+        piste = {"ip_bail": "192.168.1.97", "ip_lab": "169.254.178.21", "vu_epoch": 1000}
+        self.assertEqual(bplab.adresses_candidates(c, piste, 1010),
+                         [("192.168.1.97", "annonce"), ("169.254.178.21", "annonce")])
+        self.assertEqual(bplab.adresses_candidates(c, piste, 1000 + 121),
+                         [("169.254.178.21", "secours-lien-local")], "piste perimee")
+        self.assertEqual(bplab.adresses_candidates(c, {**piste, "ip_bail": "0.0.0.0"}, 1010),
+                         [("169.254.178.21", "annonce")], "cable direct : pas de bail")
+        self.assertEqual(bplab.adresses_candidates({**c, "cible": "10.0.0.5"}, piste, 1010),
+                         [("10.0.0.5", "lab.json")], "forcage explicite")
+
+    def test_preuve_d_identite(self):
+        nonce = "ab" * 32
+        r = {"id": "a1b2c3d4e5f6", "build": "735ad759cdc7"}
+        texte = f"prouve|{nonce}|a1b2c3d4e5f6|735ad759cdc7"
+        r["preuve"] = _hmac.new(JETON.encode(), texte.encode(), _hashlib.sha256).hexdigest()
+        self.assertTrue(bplab.preuve_identite_valide(r, nonce, JETON))
+        self.assertFalse(bplab.preuve_identite_valide(r, "cd" * 32, JETON), "autre nonce : rejeu")
+        self.assertFalse(bplab.preuve_identite_valide({**r, "id": "ffffffffffff"}, nonce, JETON))
+        self.assertFalse(bplab.preuve_identite_valide(r, nonce, "autre-jeton"))
+        self.assertFalse(bplab.preuve_identite_valide({"id": "x"}, nonce, JETON))
+
+
+class Diagnostic(unittest.TestCase):
+    def test_les_etats_sont_distingues(self):
+        d = bplab.diagnostique
+        piste = {"vu_epoch": 1000}
+        self.assertEqual(d(piste, 1010, [], True), "JOIGNABLE")
+        self.assertEqual(d(piste, 1010, [("a", "annonce", "delai")], True), "ANNONCE_RECENTE_BRDP_MUET")
+        self.assertEqual(d(piste, 1010, [("a", "annonce", "auth_refusee")], True), "AUTH_REFUSEE")
+        self.assertEqual(d(piste, 1010, [("a", "annonce", "identite_non_prouvee")], True), "IDENTITE_NON_PROUVEE")
+        self.assertEqual(d(None, 1010, [("a", "secours-lien-local", "pas_de_route")], True), "PC_SANS_RESEAU")
+        self.assertEqual(d(piste, 1100, [("a", "annonce", "hote_muet"), ("b", "annonce", "hote_muet")], True),
+                         "ANNONCES_TUES", "cible muette a l'ARP : pas « PC sans reseau »")
+        self.assertEqual(d(None, 1010, [("a", "s", "delai")], False), "COLLECTEUR_ARRETE")
+        self.assertEqual(d(None, 1010, [("a", "s", "delai")], True), "JAMAIS_ANNONCE")
+        self.assertEqual(d(piste, 1100, [("a", "s", "delai")], True), "ANNONCES_TUES")
+        for etat in ("JOIGNABLE", "ANNONCE_RECENTE_BRDP_MUET", "ANNONCES_TUES"):
+            self.assertIn(etat, bplab.ETATS_RESEAU)
+
+
+class Autonomie(unittest.TestCase):
+    def r(self, pc, boot=1, t=0, sante=True):
+        return {"pc_epoch": pc, "pc": str(pc), "boot_id": boot, "t_ns": int(t * 1e9), "sante": sante, "build": "x"}
+
+    def test_absence_tenue(self):
+        a = bplab.juge_autonomie([self.r(0, t=100), self.r(300, t=400), self.r(8000, t=8100)])
+        self.assertEqual([x["verdict"] for x in a], ["AUTONOME"])
+        self.assertEqual(a[0]["absence_s"], 7700)
+
+    def test_defauts(self):
+        j = bplab.juge_autonomie
+        self.assertEqual(j([self.r(0), self.r(7000, boot=2, t=50)])[0]["verdict"], "REDEMARRE_PENDANT_L_ABSENCE")
+        self.assertEqual(j([self.r(0), self.r(7000, t=7000, sante=False)])[0]["verdict"], "SANTE_PERDUE")
+        self.assertEqual(j([self.r(0), self.r(7000, t=100)])[0]["verdict"], "HORLOGE_INCOHERENTE")
+        self.assertEqual(j([self.r(0), {"pc_epoch": 7000, "pc": "x", "injoignable": True}]), [])
+
+
+class CanalJamaisLaisseAuCandidat(unittest.TestCase):
+    """Un candidat non qualifie ne reste jamais servi a l'agent OTA."""
+
+    def setUp(self):
+        self.d = bplab.DONNEES
+        import shutil
+        shutil.rmtree(self.d / "runs", ignore_errors=True)  # un run par seconde et par commit
+        for n in ("1000", "2000"):
+            (self.d / "releases" / n).mkdir(parents=True, exist_ok=True)
+            (self.d / "releases" / n / "manifest").write_text(f"sequence={n}\n")
+        bplab.ecrit_json(self.d / "etat.json", {"dernier_sain": {"commit": "c" * 40, "sequence": 1000}})
+        bplab.publie(self.d / "releases" / "2000")
+        self.appels = []
+        self.orig = {n: getattr(bplab, n) for n in ("interroge", "fait_candidat_commit", "demande_ota", "time")}
+        bplab.fait_candidat_commit = lambda c: self.appels.append("candidat") or {"commit": c, "sequence": 2000}
+        bplab.demande_ota = lambda: self.appels.append("ota")
+
+        class T:
+            @staticmethod
+            def sleep(_):
+                pass
+        bplab.time = T
+
+    def tearDown(self):
+        for n, v in self.orig.items():
+            setattr(bplab, n, v)
+
+    def servi(self):
+        return (self.d / "canal" / "lab").resolve().name
+
+    def test_cible_muette_rien_n_est_publie(self):
+        bplab.interroge = lambda *c: {}
+        r = bplab.deploie(SHA)
+        self.assertEqual(r["bascule"], "INJOIGNABLE_AVANT")
+        self.assertNotIn("candidat", self.appels)
+        self.assertNotIn("ota", self.appels)
+        self.assertEqual(self.servi(), "1000")
+
+    def test_candidat_deja_publie_retire_si_cible_muette(self):
+        bplab.interroge = lambda *c: {}
+        bplab.deploie(SHA, deja_publie=True)
+        self.assertEqual(self.servi(), "1000")
+
+    def test_candidat_non_installe_retire(self):
+        bplab.interroge = lambda *c: {"update-status": {"boot_id": 7, "build_commit": "aaaaaaaaaaaa"}}
+        orig = bplab.attend_bascule
+        bplab.attend_bascule = lambda avant, commit: ("NON_INSTALLE", dict(avant), 0)
+        orig_cap = bplab.capture
+        bplab.capture = lambda *a, **k: {}
+        try:
+            r = bplab.deploie(SHA, retablir_si_echec=False)
+        finally:
+            bplab.attend_bascule, bplab.capture = orig, orig_cap
+        self.assertEqual(r["canal"], "DERNIER_SAIN")
+        self.assertEqual(self.servi(), "1000")
 
 
 if __name__ == "__main__":

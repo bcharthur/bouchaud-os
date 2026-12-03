@@ -73,6 +73,10 @@ use super::session::{self, FileCommandes, ModeEvenements, LIGNE_TROP_LONGUE};
 /// noire, jamais renvoye sur le fil.
 const JETON: Option<&str> = option_env!("BOUCHAUD_DEBUG_TOKEN");
 
+/// Le jeton LAB (vide hors image de laboratoire). Ne sort JAMAIS : il ne
+/// sert qu'a calculer des HMAC.
+pub(crate) fn jeton() -> &'static [u8] { JETON.unwrap_or("").as_bytes() }
+
 const TRAME_MAX: usize = 1600;
 
 // P18_BRDP_ARP_TRACE_V1: l'etat d'un fil ne se deduit pas de spawn reussi.
@@ -187,6 +191,8 @@ struct Session {
     /// Une commande a ete refusee faute de place : il faut le dire au client.
     file_debordee: bool,
     fermer: bool,
+    /// L'adresse du pair de CETTE connexion (BOUCHAUD_LAB_RESEAU_AUTONOME_V1).
+    pair: [u8; 4],
 }
 
 impl Session {
@@ -201,6 +207,7 @@ impl Session {
             commandes: 0,
             file_debordee: false,
             fermer: false,
+            pair: [0; 4],
         }
     }
 
@@ -221,6 +228,7 @@ impl Session {
         self.commandes = 0;
         self.file_debordee = false;
         self.fermer = false;
+        self.pair = [0; 4];
     }
 
     /// Avale ce qui est arrive, et met CHAQUE ligne en file dans l'ordre.
@@ -312,6 +320,7 @@ fn traite(session: &mut Session, ligne: &[u8], sortie: &mut Reponse) {
         if brdp::verifie(jeton, &session.nonce, &mac) {
             session.authentifiee = true;
             AUTH_OK.fetch_add(1, Ordering::Relaxed);
+            super::note_client_authentifie(session.pair);
             crate::kernel::lab::emets(
                 crate::kernel::lab::Categorie::Remote,
                 crate::kernel::lab::id::BRDP_AUTH,
@@ -433,6 +442,7 @@ fn fil_brdp() -> ! {
     ));
 
     let mut session = Session::neuve();
+    let mut adresse_bail_posee = [0u8; 4];
     let mut ouverte = false;
     let mut sortie = Reponse::neuf();
     // Ce qui reste a verser quand la chaussette etait pleine.
@@ -461,6 +471,29 @@ fn fil_brdp() -> ! {
             Ordering::Relaxed,
         );
 
+        // BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : l'adresse du bail, en plus de
+        // l'adresse LAB, des qu'un bail existe (et retiree s'il disparait).
+        // Le tri ne laisse arriver ici que le TCP 2222 vers elle.
+        let bail = super::ip_bail();
+        if bail != adresse_bail_posee {
+            adresse_bail_posee = bail;
+            // Le prefixe REEL du bail : le PC du meme reseau est alors un
+            // voisin (ARP depuis l'adresse du bail) ; au-dela, la passerelle
+            // du bail. Le lien local, lui, reste sur sa route propre.
+            let reseau = super::reseau_bail();
+            iface.update_ip_addrs(|ips| {
+                ips.retain(|c| c.address() == IpAddress::v4(ip[0], ip[1], ip[2], ip[3]));
+                if let Some((prefixe, _)) = reseau {
+                    let _ = ips.push(IpCidr::new(IpAddress::v4(bail[0], bail[1], bail[2], bail[3]), prefixe));
+                }
+            });
+            iface.routes_mut().remove_default_ipv4_route();
+            if let Some((_, gw)) = reseau.filter(|(_, gw)| *gw != [0, 0, 0, 0]) {
+                let _ = iface.routes_mut().add_default_ipv4_route(smoltcp::wire::Ipv4Address::new(gw[0], gw[1], gw[2], gw[3]));
+            }
+            crate::serial_println!("BOUCHAUD_BRDP_ECOUTE_BAIL ip={}.{}.{}.{} prefixe={} port={}",
+                bail[0], bail[1], bail[2], bail[3], reseau.map(|r| r.0).unwrap_or(0), super::PORT_BRDP);
+        }
         iface.poll(maintenant(), &mut peripherique, &mut chaussettes);
         let sock = chaussettes.get_mut::<tcp::Socket>(poignee);
 
@@ -522,6 +555,14 @@ fn fil_brdp() -> ! {
             ouverte = true;
             let n = CONNEXIONS.fetch_add(1, Ordering::Relaxed) + 1;
             session.tire_un_nonce(n);
+            session.pair = match sock.remote_endpoint() {
+                Some(e) => match e.addr {
+                    smoltcp::wire::IpAddress::Ipv4(a) => a.octets(),
+                    #[allow(unreachable_patterns)]
+                    _ => [0; 4],
+                },
+                None => [0; 4],
+            };
             crate::kernel::lab::emets(
                 crate::kernel::lab::Categorie::Remote,
                 crate::kernel::lab::id::BRDP_CONNEXION,

@@ -56,6 +56,11 @@ verdict() {
 compte() {
     strings -a "$BIN" | grep -c -- "$1" || true
 }
+# Occurrences, et non lignes : deux litteraux voisins peuvent partager une
+# meme ligne de `strings`.
+occurrences() {
+    strings -a "$BIN" | grep -o -- "$1" | wc -l
+}
 
 # LE CODE DU FIL, ET NON PLUS SON NOM.
 #
@@ -106,6 +111,7 @@ SANS_SOMME=$(sha256sum "$BIN" | cut -d' ' -f1)
 # sont portes que par la branche armee.
 verdict "brdp: code du fil"         0 "$(present 'fil_brdp')"
 verdict "brdp: marqueur d'ecoute"   0 "$(compte 'BOUCHAUD_BRDP_ECOUTE')"
+verdict "brdp: ecoute sur le bail"  0 "$(occurrences 'BOUCHAUD_BRDP_ECOUTE_BAIL ip=')"
 verdict "jeton de banc absent"      0 "$(compte "$JETON_BANC")"
 # LA TELEMETRIE, ELLE, EST LA.
 verdict "telemetrie: code du fil"   1 "$(present 'fil_telemetrie')"
@@ -119,7 +125,18 @@ fi
 AVEC_SOMME=$(sha256sum "$BIN" | cut -d' ' -f1)
 
 verdict "brdp: code du fil"         1 "$(present 'fil_brdp')"
-verdict "brdp: marqueur d'ecoute"   1 "$(compte 'BOUCHAUD_BRDP_ECOUTE')"
+# DEUX ECOUTES LEGITIMES, ET PAS UNE DE PLUS (BOUCHAUD_LAB_RESEAU_AUTONOME_V1).
+# Le meme serveur, le meme port, une seule socket : l'adresse du lien local
+# du laboratoire (`BOUCHAUD_BRDP_ECOUTE ip=`) et, une fois le bail DHCP
+# obtenu, l'adresse du bail ajoutee a la meme interface
+# (`BOUCHAUD_BRDP_ECOUTE_BAIL ip=`). Chaque forme est comptee exactement,
+# et le total reste borne a deux : une troisieme ecoute, meme d'un nom
+# voisin, fait echouer le banc.
+verdict "brdp: ecoute lien local"   1 "$(occurrences 'BOUCHAUD_BRDP_ECOUTE ip=')"
+verdict "brdp: ecoute sur le bail"  1 "$(occurrences 'BOUCHAUD_BRDP_ECOUTE_BAIL ip=')"
+verdict "brdp: marqueurs d'ecoute"  2 "$(occurrences 'BOUCHAUD_BRDP_ECOUTE')"
+# Les deux ecoutes servent le port BRDP, celui de la meme socket.
+verdict "brdp: ecoutes sur PORT_BRDP" 2 "$(grep -A3 -E 'BOUCHAUD_BRDP_ECOUTE(_BAIL)? ip=' src/net/diag_distant/serveur.rs | grep -c 'PORT_BRDP' || true)"
 verdict "jeton de banc present"     1 "$(compte "$JETON_BANC")"
 verdict "telemetrie: code du fil"   1 "$(present 'fil_telemetrie')"
 verdict "releve d'amorcage present" 1 "$(compte 'BOUCHAUD_LAB_READY')"

@@ -880,6 +880,7 @@ class TableDuProtocole(unittest.TestCase):
             "browser-start": ("browser start", 110),
             "browser-stop": ("browser stop", 111),
             "browser-restart": ("browser restart", 112),
+            "browser-open": ("browser open", 113),
             "process-kill": ("process kill", 120),
             "process-kill-tree": ("process kill-tree", 121),
             # BOUCHAUD_LAB_PHYSIQUE_V1 : relues dans `brdp::analyse`.
@@ -887,6 +888,9 @@ class TableDuProtocole(unittest.TestCase):
             "usb-status": ("usb status", 96),
             "blackbox-relue": ("blackbox relue", 97),
             "ota-verifier": ("ota verifier", 130),
+            # BOUCHAUD_LAB_RESEAU_AUTONOME_V1
+            "lab-prouve": ("lab prouve", 131),
+            "ota-source": ("ota source", 132),
         }
         self.assertEqual(set(attendus), set(lab.PAR_NOM))
         for cli, (fil, code) in attendus.items():
