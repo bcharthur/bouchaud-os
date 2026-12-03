@@ -35,6 +35,7 @@ import platform
 import re
 import subprocess
 import sys
+import tarfile
 import time
 from pathlib import Path
 
@@ -138,13 +139,39 @@ def main() -> int:
     empreinte = hashlib.sha256((dossier / "preuve.json").read_bytes()).hexdigest()
     print(json.dumps(preuve, ensure_ascii=False, indent=2))
     print(f"PREUVE {dossier} sha256={empreinte}")
+    # Le paquet que le Merge Gate telechargera et reverifiera
+    # (`preuve_locale.verifie_paquet`) : preuve, journal brut, sortie du banc.
+    paquet = dossier / "paquet.tar.gz"
+    with tarfile.open(paquet, "w:gz") as tar:
+        tar.add(dossier / "preuve.json", arcname="preuve.json")
+        tar.add(journal, arcname="serie.log")
+        tar.add(dossier / "banc.txt", arcname="banc.txt")
+    empreinte_paquet = hashlib.sha256(paquet.read_bytes()).hexdigest()
+    print(f"PAQUET {paquet} sha256={empreinte_paquet}")
     if o.publie:
+        # Asset d'une pre-release dediee au SHA, puis statut qui en annonce
+        # l'empreinte. Un echec est publie aussi : jamais retouche.
+        etiquette = f"preuve-locale/reveils-smp{o.smp}/{sha}"
+        if subprocess.run(["gh", "release", "view", etiquette, "-R", DEPOT],
+                          capture_output=True).returncode != 0:
+            subprocess.check_call(["gh", "release", "create", etiquette, "-R", DEPOT, "--target", sha,
+                                   "--prerelease", "--title", f"Preuve LOCALE KVM SMP{o.smp} {sha[:12]}",
+                                   "--notes", "Preuve LOCALE (PC de developpement, KVM) -- PAS une "
+                                   "certification GitHub independante. BOUCHAUD_ENDURANCE_PRECISION_SEPAREE_V1."],
+                                  stdout=subprocess.DEVNULL)
+        nom = f"preuve-{empreinte_paquet[:16]}.tar.gz"
+        copie = dossier / nom
+        copie.write_bytes(paquet.read_bytes())
+        subprocess.check_call(["gh", "release", "upload", etiquette, str(copie), "-R", DEPOT], stdout=subprocess.DEVNULL)
+        assets = json.loads(sortie("gh", "release", "view", etiquette, "-R", DEPOT, "--json", "assets"))["assets"]
+        url = next(a["apiUrl"] for a in assets if a["name"] == nom)
         compte = re.search(r"qualifie_ok=(\d+)", bilan)
-        description = (f"{PREFIXE}KVM SMP{o.smp} {compte.group(1) if compte else 0}/{o.passes} QUALIFIE_OK "
-                       f"preuve={empreinte[:16]} (non independante de GitHub)")[:140]
+        description = (f"{PREFIXE}KVM SMP{o.smp} {compte.group(1) if compte else 0}/{o.passes} "
+                       f"paquet={empreinte_paquet}")[:140]
         subprocess.check_call(["gh", "api", "-X", "POST", f"repos/{DEPOT}/statuses/{sha}",
                                "-f", f"state={'success' if ok else 'failure'}", "-f", f"context={CONTEXTE}",
-                               "-f", f"description={description}"], stdout=subprocess.DEVNULL)
+                               "-f", f"description={description}", "-f", f"target_url={url}"],
+                              stdout=subprocess.DEVNULL)
         print(f"STATUT_PUBLIE {CONTEXTE} {'success' if ok else 'failure'} : {description}")
     return 0 if ok else 1
 

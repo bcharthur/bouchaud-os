@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fabric_merge_gate
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
 class MergeGate(unittest.TestCase):
@@ -171,32 +172,43 @@ class MergeGate(unittest.TestCase):
     def test_local_proof_is_exact_latest_signed_and_never_independent(self):
         """BOUCHAUD_ENDURANCE_PRECISION_SEPAREE_V1 : precision SMP8 prouvee sous KVM local."""
         ctx = "bouchaud-local/reveils-smp8-kvm"
+        url = "https://api.github.com/repos/owner/repo/releases/assets/99"
         ok = {"id": 7, "context": ctx, "state": "success", "created_at": "2026-12-03T18:00:00Z",
               "creator": {"login": "bcharthur"},
-              "description": "PREUVE_LOCALE KVM SMP8 10/10 QUALIFIE_OK", "target_url": None}
+              "description": "PREUVE_LOCALE KVM SMP8 10/10 paquet=" + "e" * 64, "target_url": url}
         cases = (
-            ([], "MISSING"),
-            ([{**ok, "context": "autre"}], "MISSING"),
-            ([ok], "PASS"),
-            ([{**ok, "state": "pending"}], "PENDING"),
-            ([{**ok, "state": "failure"}], "FAIL"),
-            ([{**ok, "state": "error"}], "FAIL"),
-            ([{**ok, "creator": {"login": "inconnu"}}], "FAIL"),
-            ([{**ok, "creator": None}], "FAIL"),
-            ([{**ok, "description": "QUALIFIE_OK"}], "FAIL"),
+            ([], [], "MISSING"),
+            ([{**ok, "context": "autre"}], [], "MISSING"),
+            ([ok], [], "PASS"),
+            ([ok], ["image differente"], "FAIL"),
+            ([{**ok, "state": "pending"}], [], "PENDING"),
+            ([{**ok, "state": "failure"}], [], "FAIL"),
+            ([{**ok, "state": "error"}], [], "FAIL"),
+            ([{**ok, "creator": {"login": "inconnu"}}], [], "FAIL"),
+            ([{**ok, "creator": None}], [], "FAIL"),
+            ([{**ok, "description": "QUALIFIE_OK"}], [], "FAIL"),
+            # Statut publie sans paquet verifiable.
+            ([{**ok, "description": "PREUVE_LOCALE KVM SMP8 10/10"}], [], "FAIL"),
+            ([{**ok, "target_url": "https://example.com/preuve.tar.gz"}], [], "FAIL"),
+            ([{**ok, "target_url": None}], [], "FAIL"),
             # Le dernier statut fait foi : un echec publie apres un succes l'annule.
-            ([ok, {**ok, "id": 8, "state": "failure", "created_at": "2026-12-03T19:00:00Z"}], "FAIL"),
-            ([{**ok, "id": 6, "state": "failure", "created_at": "2026-12-03T17:00:00Z"}, ok], "PASS"),
+            ([ok, {**ok, "id": 8, "state": "failure", "created_at": "2026-12-03T19:00:00Z"}], [], "FAIL"),
+            ([{**ok, "id": 6, "state": "failure", "created_at": "2026-12-03T17:00:00Z"}, ok], [], "PASS"),
         )
-        for statuses, expected in cases:
-            with self.subTest(statuses=statuses), patch.object(
+        import preuve_locale
+        for statuses, raisons, expected in cases:
+            with self.subTest(statuses=statuses, raisons=raisons), patch.object(
                 fabric_merge_gate, "api", return_value=statuses,
-            ) as api:
+            ) as api, patch.object(fabric_merge_gate.subprocess, "check_output", return_value=b"paquet"), patch.object(
+                fabric_merge_gate, "ci_image_sha256", return_value="b" * 64,
+            ), patch.object(preuve_locale, "verifie_paquet", return_value=raisons) as verifie:
                 proof = fabric_merge_gate.local_evidence("owner/repo", "candidate", ctx)
                 self.assertEqual(proof["status"], expected)
                 self.assertEqual(proof["niveau"], "LOCAL_KVM")
                 self.assertIs(proof["independante"], False)
-                self.assertIn("commits/candidate/statuses", api.call_args.args[0])
+                self.assertIn("commits/candidate/statuses", api.call_args_list[0].args[0])
+                if expected == "PASS":
+                    verifie.assert_called_once_with(b"paquet", "candidate", "e" * 64, "b" * 64)
 
     def test_pr_gate_rejects_replaced_local_proof(self):
         import fabric_pr_gate
