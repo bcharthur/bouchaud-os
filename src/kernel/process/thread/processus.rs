@@ -10,7 +10,7 @@ pub struct MmState {
     pub partages: Vec<Partage>,
     pub limite_as: u64,
     pub promesses: crate::kernel::vma::Carte,
-    pub clean_pages: Vec<CleanPageMapping>,
+    pub clean_pages: PagesPropres,
 }
 
 /// Une `SharedRegion` projetee : la plage, et la reference qui la garde.
@@ -274,6 +274,55 @@ pub struct CleanPageMapping {
     pub key: crate::kernel::clean_page_cache::Key,
 }
 
+/// BOUCHAUD_PAGES_PROPRES_ORDONNEES_V1 -- les pages de fichier propres
+/// projetees dans un espace, ordonnees par adresse.
+///
+/// Avant : un `Vec` dans l'ordre des fautes, une entree par page de fichier
+/// projetee (des milliers pour les bibliotheques de Ladybird), PARCOURU ET
+/// REECRIT EN ENTIER a chaque `munmap`, `madvise(DONTNEED)`, `mprotect` en
+/// ecriture et remplacement `MAP_FIXED`, sous le verrou mm. Ici : insertion et
+/// retrait d'une plage en O(log n + k). La cle (adresse, numero d'insertion)
+/// garde exactement l'ancien multiensemble -- deux entrees pour une meme page
+/// restent deux entrees, chacune rendue une fois.
+#[derive(Clone, Default)]
+pub struct PagesPropres {
+    pages: alloc::collections::BTreeMap<(u64, u64), crate::kernel::clean_page_cache::Key>,
+    suivant: u64,
+}
+
+impl PagesPropres {
+    pub const fn new() -> Self {
+        Self { pages: alloc::collections::BTreeMap::new(), suivant: 0 }
+    }
+
+    pub fn push(&mut self, mapping: CleanPageMapping) {
+        self.suivant = self.suivant.wrapping_add(1);
+        self.pages.insert((mapping.virt, self.suivant), mapping.key);
+    }
+
+    pub fn len(&self) -> usize {
+        self.pages.len()
+    }
+
+    /// Dans l'ordre des adresses.
+    pub fn iter(&self) -> impl Iterator<Item = CleanPageMapping> + '_ {
+        self.pages.iter().map(|(&(virt, _), &key)| CleanPageMapping { virt, key })
+    }
+
+    fn plage(&self, addr: u64, fin: u64) -> impl Iterator<Item = (&(u64, u64), &crate::kernel::clean_page_cache::Key)> + '_ {
+        self.pages.range((addr, 0)..(fin.max(addr), 0))
+    }
+}
+
+impl IntoIterator for PagesPropres {
+    type Item = CleanPageMapping;
+    type IntoIter = alloc::vec::IntoIter<CleanPageMapping>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.pages.into_iter().map(|((virt, _), key)| CleanPageMapping { virt, key })
+            .collect::<Vec<_>>().into_iter()
+    }
+}
+
 impl MmState {
     /// BOUCHAUD_SHM_PROJECTION_V1 : retire les projections natives que
     /// `[addr, addr+len)` couvre ENTIEREMENT. Une projection seulement
@@ -296,23 +345,17 @@ impl MmState {
 
     pub fn retire_clean_pages(&mut self, addr: u64, len: u64) -> Vec<crate::kernel::clean_page_cache::Key> {
         let fin = addr.saturating_add(len);
-        let mut keys = Vec::new();
-        self.clean_pages.retain(|mapping| {
-            if mapping.virt >= addr && mapping.virt < fin {
-                keys.push(mapping.key);
-                false
-            } else { true }
-        });
-        keys
+        let cles: Vec<(u64, u64)> = self.clean_pages.plage(addr, fin).map(|(&cle, _)| cle).collect();
+        cles.into_iter().filter_map(|cle| self.clean_pages.pages.remove(&cle)).collect()
     }
 
     pub fn has_clean_pages(&self, addr: u64, len: u64) -> bool {
         let fin = addr.saturating_add(len);
-        self.clean_pages.iter().any(|mapping| mapping.virt >= addr && mapping.virt < fin)
+        self.clean_pages.plage(addr, fin).next().is_some()
     }
 
     pub fn release_clean_pages(&mut self) {
-        for mapping in self.clean_pages.drain(..) {
+        for mapping in core::mem::take(&mut self.clean_pages) {
             crate::kernel::clean_page_cache::release(mapping.key);
         }
     }

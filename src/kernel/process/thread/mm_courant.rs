@@ -278,7 +278,7 @@ fn mm_des_morts() -> Option<Arc<Mm>> {
             partages: Vec::new(),
             limite_as: 0,
             promesses: crate::kernel::vma::Carte::new(),
-            clean_pages: Vec::new(),
+            clean_pages: crate::kernel::task::PagesPropres::new(),
         })));
     }
     case.clone()
