@@ -97,11 +97,21 @@ jobs:
         # en parallele -- elle creerait seulement un angle mort.
         #
         # La duree, elle, se regle : c'est `minutes_par_tranche`.
+        #
+        # BOUCHAUD_ENDURANCE_PRECISION_SEPAREE_V1 (decision d'Arthur du
+        # 2026-12-03) : SMP8 sur runner heberge (huit coeurs TCG sur quatre
+        # fils logiques, aucun temps vole publie) ne sait pas MESURER la
+        # precision des reveils -- 47110712019 : 78 cycles sur 78
+        # NON_QUALIFIANT. Cette tranche juge la stabilite, les invariants et
+        # l'integrite, et publie la precision NON_JOUEE (jamais OK). La
+        # precision SMP8 se prouve sous KVM local sur le SHA exact
+        # (`tools/ci/reliability/preuve_reveils_locale.py`), preuve LOCALE
+        # exigee a part par le Merge Gate. Seuils et criteres inchanges.
         include:
-          - { tranche: 1, cpus: 1 }
-          - { tranche: 2, cpus: 2 }
-          - { tranche: 3, cpus: 4 }
-          - { tranche: 4, cpus: 8 }
+          - { tranche: 1, cpus: 1, precision: exigee }
+          - { tranche: 2, cpus: 2, precision: exigee }
+          - { tranche: 3, cpus: 4, precision: exigee }
+          - { tranche: 4, cpus: 8, precision: non-jouee }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -139,6 +149,10 @@ jobs:
           # plus lent a SMP8) avec une marge : un cycle coupe avant
           # `ENDURANCE_CYCLE_FIN` est ROUGE (marqueur absent), jamais tronque
           # en silence.
+          # Precision non jouee : le code 2 (NON_QUALIFIANT) de soak.py ne
+          # coupe pas le job -- l'etape Verdict juge alors la stabilite et
+          # publie NON_JOUEE. Tout autre code reste un echec.
+          rc=0
           PYTHONPATH=tools/ci/reliability python3 tools/ci/reliability/soak.py \
             target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --cpus '${{ matrix.cpus }}' \
@@ -148,14 +162,20 @@ jobs:
             --disque endurance-scenario/endurance.img \
             --require-fichier endurance-scenario/marqueurs-endurance.txt \
             --marqueur-sonde ENDURANCE_ORDONNANCEUR_OK \
-            --out-dir endurance-tranche-${{ matrix.tranche }}
+            --out-dir endurance-tranche-${{ matrix.tranche }} || rc=$?
+          if [ "$rc" = 2 ] && [ '${{ matrix.precision }}' = non-jouee ]; then
+            echo "PRECISION_REVEILS_NON_JOUEE soak rc=2 -- stabilite jugee a l'etape Verdict"
+            exit 0
+          fi
+          exit "$rc"
       - name: Verdict (campagne / budgets / metriques absentes / noyau)
         if: always()
         shell: bash
         run: |
           # Le consommateur suit le chemin publie dans `summary.json` : aucun
           # nom de trace n'est devine ici. Voir `test_traces_endurance.py`.
-          python3 tools/ci/reliability/budgets_endurance.py endurance-tranche-${{ matrix.tranche }}
+          python3 tools/ci/reliability/budgets_endurance.py endurance-tranche-${{ matrix.tranche }} \
+            --precision-reveils '${{ matrix.precision }}'
       - uses: actions/upload-artifact@v4
         if: always()
         with:

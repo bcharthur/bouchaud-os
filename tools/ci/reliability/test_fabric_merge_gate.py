@@ -126,7 +126,7 @@ class MergeGate(unittest.TestCase):
                "path": ".github/workflows/bouchaud-ci.yml", "status": "completed",
                "conclusion": "success", "run_number": 1, "run_attempt": 2, "id": 12}
         required = fabric_pr_gate.PROFILES["FULL"]
-        names = (*required["current"], *required["campaigns"], "current-archives")
+        names = (*required["current"], *required["campaigns"], *required["local_proofs"], "current-archives")
         proofs = {key: {"status": "PASS"} for key in names}
         report = {"sha": head, "branch": branch, "profile": "FULL", "decision": "FULL_PASS",
                   "registry_sha256": hashlib.sha256(fabric_pr_gate.REGISTRY.read_bytes()).hexdigest(),
@@ -147,6 +147,12 @@ class MergeGate(unittest.TestCase):
              ["tree", "tree"], "obligatoire"),
             (run, {**report, "proofs": {**proofs, "endurance.yml": {"status": "NON_QUALIFIANT"}}},
              ["tree", "tree"], "obligatoire"),
+            # BOUCHAUD_ENDURANCE_PRECISION_SEPAREE_V1 : la preuve locale SMP8 est exigee.
+            (run, {**report, "proofs": {k: v for k, v in proofs.items()
+                                        if k != "bouchaud-local/reveils-smp8-kvm"}},
+             ["tree", "tree"], "Couverture"),
+            (run, {**report, "proofs": {**proofs, "bouchaud-local/reveils-smp8-kvm": {"status": "MISSING"}}},
+             ["tree", "tree"], "obligatoire"),
         )
         for run_case, report_case, trees, expected in cases:
             with self.subTest(expected=expected, report=report_case), patch.object(
@@ -155,12 +161,59 @@ class MergeGate(unittest.TestCase):
                 fabric_pr_gate, "read_report", return_value=report_case,
             ), patch.object(fabric_pr_gate, "verify_archives"), patch.object(
                 fabric_pr_gate, "verify_independent_campaigns",
-            ):
+            ), patch.object(fabric_pr_gate, "verify_local_proofs"):
                 if expected == "GO":
                     self.assertEqual(fabric_pr_gate.verify("owner/repo", head, branch)["decision"], "GO")
                 else:
                     with self.assertRaisesRegex(ValueError, expected):
                         fabric_pr_gate.verify("owner/repo", head, branch)
+
+    def test_local_proof_is_exact_latest_signed_and_never_independent(self):
+        """BOUCHAUD_ENDURANCE_PRECISION_SEPAREE_V1 : precision SMP8 prouvee sous KVM local."""
+        ctx = "bouchaud-local/reveils-smp8-kvm"
+        ok = {"id": 7, "context": ctx, "state": "success", "created_at": "2026-12-03T18:00:00Z",
+              "creator": {"login": "bcharthur"},
+              "description": "PREUVE_LOCALE KVM SMP8 10/10 QUALIFIE_OK", "target_url": None}
+        cases = (
+            ([], "MISSING"),
+            ([{**ok, "context": "autre"}], "MISSING"),
+            ([ok], "PASS"),
+            ([{**ok, "state": "pending"}], "PENDING"),
+            ([{**ok, "state": "failure"}], "FAIL"),
+            ([{**ok, "state": "error"}], "FAIL"),
+            ([{**ok, "creator": {"login": "inconnu"}}], "FAIL"),
+            ([{**ok, "creator": None}], "FAIL"),
+            ([{**ok, "description": "QUALIFIE_OK"}], "FAIL"),
+            # Le dernier statut fait foi : un echec publie apres un succes l'annule.
+            ([ok, {**ok, "id": 8, "state": "failure", "created_at": "2026-12-03T19:00:00Z"}], "FAIL"),
+            ([{**ok, "id": 6, "state": "failure", "created_at": "2026-12-03T17:00:00Z"}, ok], "PASS"),
+        )
+        for statuses, expected in cases:
+            with self.subTest(statuses=statuses), patch.object(
+                fabric_merge_gate, "api", return_value=statuses,
+            ) as api:
+                proof = fabric_merge_gate.local_evidence("owner/repo", "candidate", ctx)
+                self.assertEqual(proof["status"], expected)
+                self.assertEqual(proof["niveau"], "LOCAL_KVM")
+                self.assertIs(proof["independante"], False)
+                self.assertIn("commits/candidate/statuses", api.call_args.args[0])
+
+    def test_pr_gate_rejects_replaced_local_proof(self):
+        import fabric_pr_gate
+
+        ctx = "bouchaud-local/reveils-smp8-kvm"
+        attested = {ctx: {"status": "PASS", "id": 7}}
+        for current, raises in (({"status": "PASS", "id": 7}, False),
+                                ({"status": "PASS", "id": 8}, True),
+                                ({"status": "FAIL", "id": 7}, True)):
+            with self.subTest(current=current), patch.object(
+                fabric_pr_gate, "local_evidence", return_value=current,
+            ):
+                if raises:
+                    with self.assertRaisesRegex(ValueError, "Preuve locale"):
+                        fabric_pr_gate.verify_local_proofs("owner/repo", "candidate", [ctx], attested)
+                else:
+                    fabric_pr_gate.verify_local_proofs("owner/repo", "candidate", [ctx], attested)
 
     def test_report_zip_must_match_github_digest(self):
         import fabric_pr_gate

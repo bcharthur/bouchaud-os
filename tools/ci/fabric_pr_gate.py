@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 import zipfile
 
-from fabric_merge_gate import PROFILES, QUALIFICATION, REGISTRY, api, latest_run, valid_artifact
+from fabric_merge_gate import PROFILES, QUALIFICATION, REGISTRY, api, latest_run, local_evidence, valid_artifact
 from fabric_plan import CONFIG, MIGRATED, documentation, plan
 
 
@@ -85,12 +85,14 @@ def verify(repo, head, branch):
         raise ValueError("Identité ou verdict FULL invalide.")
     requirements = PROFILES["FULL"]
     proofs = report["proofs"]
-    if set(proofs) != set(requirements["current"]) | set(requirements["campaigns"]) | {"current-archives"}:
+    locales = set(requirements.get("local_proofs", []))
+    if set(proofs) != set(requirements["current"]) | set(requirements["campaigns"]) | locales | {"current-archives"}:
         raise ValueError("Couverture FULL incomplète.")
     if any(proof["status"] != "PASS" for proof in proofs.values()):
         raise ValueError("Une preuve FULL obligatoire n’a pas réussi.")
     verify_archives(path, run, proofs["current-archives"], requirements["current_artifacts"])
     verify_independent_campaigns(repo, head, branch, path, requirements["campaigns"], proofs)
+    verify_local_proofs(repo, head, sorted(locales), proofs)
     return {"decision": "GO", "profile": "FULL", **{key: expected[key] for key in ("sha", "run_id", "attempt")}}
 
 
@@ -134,6 +136,14 @@ def verify_independent_campaigns(repo, head, branch, path, campaigns, proofs):
                 or any(run[key] != proof.get(field) for key, field in (("id", "run"), ("run_attempt", "attempt")))):
             raise ValueError(f"Preuve FULL obsolète ou en échec : {workflow}.")
         verify_archives(path, run, proof.get("archives", {}), QUALIFICATION["campaigns"][workflow]["artifacts"])
+
+
+def verify_local_proofs(repo, head, contexts, proofs):
+    """Une preuve LOCALE attestee doit etre encore la derniere du contexte."""
+    for context in contexts:
+        current = local_evidence(repo, head, context)
+        if current["status"] != "PASS" or current.get("id") != proofs[context].get("id"):
+            raise ValueError(f"Preuve locale obsolète ou en échec : {context}.")
 
 
 def read_report(path, run, expected_name, member_name):

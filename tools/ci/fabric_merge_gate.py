@@ -68,6 +68,36 @@ def evidence(repo, sha, branch, workflow, required, artifacts=()):
     }
 
 
+def local_evidence(repo, sha, context):
+    """BOUCHAUD_ENDURANCE_PRECISION_SEPAREE_V1 : une preuve LOCALE sur le SHA exact.
+
+    Publiee par `tools/ci/reliability/preuve_reveils_locale.py` comme statut de
+    commit. Elle est exigee, mais jamais confondue avec une campagne GitHub :
+    le rapport la marque `niveau` LOCAL_KVM, `independante` faux. Seul le
+    DERNIER statut du contexte compte (un echec publie apres un succes
+    l'annule), seuls les signataires du registre sont admis, et la
+    description doit porter le prefixe du registre.
+    """
+    spec = QUALIFICATION["local_proofs"][context]
+    proof = {"niveau": spec["niveau"], "independante": spec["independante"], "status": "MISSING"}
+    statuses = [item for item in api(f"repos/{repo}/commits/{sha}/statuses?per_page=100", "")
+                if item.get("context") == context]
+    if not statuses:
+        return proof
+    latest = max(statuses, key=lambda item: (item["created_at"], item["id"]))
+    creator = (latest.get("creator") or {}).get("login")
+    description = latest.get("description") or ""
+    proof.update({"id": latest["id"], "state": latest["state"], "creator": creator,
+                  "description": description, "target_url": latest.get("target_url")})
+    if creator not in spec["signataires"] or not description.startswith(spec["prefixe_description"]):
+        proof["status"] = "FAIL"
+    elif latest["state"] == "pending":
+        proof["status"] = "PENDING"
+    else:
+        proof["status"] = "PASS" if latest["state"] == "success" else "FAIL"
+    return proof
+
+
 def artifact_report(repo, run, required, scope_attempt=None):
     listed = api(f"repos/{repo}/actions/runs/{run['id']}/artifacts?per_page=100", "artifacts")
     checked = {}
@@ -135,6 +165,11 @@ def main():
             results[workflow] = evidence(repo, sha, branch, workflow, campaign["jobs"], campaign["artifacts"])
         except (KeyError, ValueError, subprocess.CalledProcessError) as error:
             results[workflow] = {"status": "ERROR", "type": type(error).__name__}
+    for context in requirements.get("local_proofs", []):
+        try:
+            results[context] = local_evidence(repo, sha, context)
+        except (KeyError, ValueError, subprocess.CalledProcessError) as error:
+            results[context] = {"status": "ERROR", "type": type(error).__name__}
     success = bool(results) and all(proof["status"] == "PASS" for proof in results.values())
     en_attente = not success and all(proof["status"] in ("PASS", "PENDING") for proof in results.values())
     result = {
