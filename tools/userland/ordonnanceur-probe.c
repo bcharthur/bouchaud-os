@@ -722,6 +722,20 @@ static const char *premiere_non_jugeable(const struct phase *a, const struct pha
     return "";
 }
 
+// BOUCHAUD_SONDE_ORDO_PORTE_ELECTION_V1 : 5 % des reveils, comme
+// l'ecartement des contamines -- en deca, la contention n'encadre pas le p95.
+#define ELECTIONS_RETARDEES_MIN (REVEILS * 5 / 100)
+
+// Reveils dont le fil a attendu PRET (elu en retard) plus d'une milliseconde.
+static int attentes_election(const struct phase *ph)
+{
+    int n = 0;
+    for (int i = 0; i < REVEILS; i++)
+        if (ph->pret[i] > 1000000)
+            n++;
+    return n;
+}
+
 static enum verdict evalue(const struct phase *repos, const struct phase *normale,
                            const struct phase *prio, unsigned long long tours_normale,
                            unsigned long long tours_prio, long long grain, struct bilan *b);
@@ -779,6 +793,28 @@ static enum verdict evalue(const struct phase *repos_, const struct phase *norma
                               normale->propre.p95 > repos->propre.p95 + plancher, t, p,
                               premiere_non_jugeable(repos, normale, NULL), contamines,
                               raison, sizeof raison);
+    // BOUCHAUD_SONDE_ORDO_PORTE_ELECTION_V1 -- la porte doit prouver ce que
+    // la priorite peut changer : l'ATTENTE D'ELECTION. Endurance 46962276415,
+    // SMP4 TCG, cycle 64 : p95 sous charge 1 413 > repos 1 010, porte OK --
+    // mais l'attente « pret » cumulee valait 9 ms sur 300 reveils (30 us
+    // chacun, aucune de plus d'1 ms) dans les DEUX bras ; le retard venait de
+    // la livraison du tic (`detection`, tic_ecart_pire_us 3 928), sur laquelle
+    // une priorite n'a aucune prise. La comparaison departageait du bruit et
+    // rendait QUALIFIE_ECHEC. Meme cas sur main@95ab0678 (cycle 93). Sans
+    // contention d'election dans le bras normal, rien a departager :
+    // NON_QUALIFIANT (remesure ; jamais une reussite). Les criteres de
+    // jugement sont inchanges.
+    if (porte == QUALIFIE_OK && normale->comptes_presents) {
+        int attentes = attentes_election(normale);
+        printf("  PREUVE la charge retarde l'election (porte) : %d reveils sur %d prets plus de 1 ms (minimum %d)\n",
+               attentes, REVEILS, ELECTIONS_RETARDEES_MIN);
+        if (attentes < ELECTIONS_RETARDEES_MIN) {
+            porte = NON_QUALIFIANT;
+            snprintf(raison, sizeof raison,
+                     "la charge ne retarde pas l'election : %d reveils sur %d prets plus de 1 ms (minimum %d)",
+                     attentes, REVEILS, ELECTIONS_RETARDEES_MIN);
+        }
+    }
     const char *n1 = "la priorite interactive raccourcit la queue de latence";
     const char *n2 = "et n'aggrave pas le pire cas au-dela du bruit au repos";
     if (porte != QUALIFIE_OK) {
