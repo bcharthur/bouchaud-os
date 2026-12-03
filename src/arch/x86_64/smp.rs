@@ -490,21 +490,67 @@ fn renvoie_shootdown(cpu: usize) {
     if cpu >= schedulable_cpus() || cpu == cpu_index() {
         return;
     }
-    let Some(id) = cpu_local::CpuId::from_index(cpu) else { return; };
-    let Some(target) = cpu_local::descriptor(id) else { return; };
-    unsafe {
-        let (x2, lapic) = local_apic();
-        if x2 {
-            usermode::write_msr(
-                X2APIC_ICR,
-                ((target.apic_id as u64) << 32) | TLB_SHOOTDOWN_VECTOR as u64,
-            );
-        } else {
-            lapic_write(lapic, LAPIC_ICR_HIGH, (target.legacy_apic_id as u32) << 24);
-            lapic_write(lapic, LAPIC_ICR_LOW, TLB_SHOOTDOWN_VECTOR as u32);
-            wait_xapic_delivery(lapic);
-        }
+    unsafe { ipi_shootdown_vers(cpu) };
+}
+
+/// L'IPI de shootdown vers UN coeur. `false` si son APIC est inconnu.
+unsafe fn ipi_shootdown_vers(cpu: usize) -> bool {
+    let Some(id) = cpu_local::CpuId::from_index(cpu) else { return false; };
+    let Some(target) = cpu_local::descriptor(id) else { return false; };
+    let (x2, lapic) = local_apic();
+    if x2 {
+        usermode::write_msr(
+            X2APIC_ICR,
+            ((target.apic_id as u64) << 32) | TLB_SHOOTDOWN_VECTOR as u64,
+        );
+    } else {
+        lapic_write(lapic, LAPIC_ICR_HIGH, (target.legacy_apic_id as u32) << 24);
+        lapic_write(lapic, LAPIC_ICR_LOW, TLB_SHOOTDOWN_VECTOR as u32);
+        wait_xapic_delivery(lapic);
     }
+    true
+}
+
+/// BOUCHAUD_SHOOTDOWN_CIBLE_V1 -- l'IPI ne va qu'aux coeurs qui doivent
+/// acquitter.
+///
+/// Avant : une diffusion « tous sauf soi » a chaque shootdown, meme pour un
+/// seul coeur vise. Sous KVM SMP16 (A/B Wikipedia, ~400 000 `madvise`), chaque
+/// invalidation interrompait quinze vCPU -- y compris des coeurs inactifs,
+/// tires de `hlt` pour ne rien acquitter -- et l'ecriture de l'ICR etait le
+/// premier point chaud noyau du WebContent. Un coeur qui active l'espace
+/// APRES le calcul des cibles recharge CR3 (pas de PCID : TLB vide) ; il n'a
+/// jamais eu besoin de l'IPI.
+///
+/// Diffusion unique quand TOUS les autres coeurs en ligne sont vises
+/// (barriere CR3, espace actif partout) : un envoi au lieu de N. Repli sur la
+/// diffusion si un APIC cible est inconnu -- jamais un acquittement manquant.
+/// La reemission des manquants (BOUCHAUD_C1_SHOOTDOWN_REEMISSION_V1) reste.
+unsafe fn envoie_shootdown(cibles: u64, autres_en_ligne: u64) {
+    if cibles == autres_en_ligne {
+        TLB_IPI_DIFFUSES.fetch_add(1, Ordering::Relaxed);
+        send_all_excluding_self(TLB_SHOOTDOWN_VECTOR as u32);
+        return;
+    }
+    let mut reste = cibles;
+    while reste != 0 {
+        let cpu = reste.trailing_zeros() as usize;
+        reste &= reste - 1;
+        if !ipi_shootdown_vers(cpu) {
+            TLB_IPI_DIFFUSES.fetch_add(1, Ordering::Relaxed);
+            send_all_excluding_self(TLB_SHOOTDOWN_VECTOR as u32);
+            return;
+        }
+        TLB_IPI_CIBLES.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+static TLB_IPI_CIBLES: AtomicU64 = AtomicU64::new(0);
+static TLB_IPI_DIFFUSES: AtomicU64 = AtomicU64::new(0);
+
+/// `(IPI de shootdown cibles, diffusions)` -- BOUCHAUD_SHOOTDOWN_CIBLE_V1.
+pub fn tlb_ipi_envoyes() -> (u64, u64) {
+    (TLB_IPI_CIBLES.load(Ordering::Relaxed), TLB_IPI_DIFFUSES.load(Ordering::Relaxed))
 }
 
 /// Shootdowns ayant exige au moins une reemission.
@@ -1478,7 +1524,7 @@ fn demande_shootdown(pml4: u64, active_cpus: u64, start: u64, len: u64, attend_s
     slot.sequence.store(sequence, Ordering::Release);
     TLB_SHOOTDOWN_COUNT.fetch_add(1, Ordering::Relaxed);
 
-    unsafe { send_all_excluding_self(TLB_SHOOTDOWN_VECTOR as u32) };
+    unsafe { envoie_shootdown(targets, online & !self_bit) };
 
     // BOUCHAUD_C1_SHOOTDOWN_REEMISSION_V1
     //

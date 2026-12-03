@@ -59,7 +59,7 @@ def main() -> int:
     # creneau. On l'ancre sur ces deux bornes plutot que sur la forme de la
     # boucle : cette forme doit pouvoir changer, l'exigence non.
     attente = re.search(
-        r"send_all_excluding_self\(TLB_SHOOTDOWN_VECTOR(.{0,2500}?)slot\.sequence\.store\(0",
+        r"envoie_shootdown\(targets(.{0,2500}?)slot\.sequence\.store\(0",
         texte,
         re.S,
     )
@@ -101,13 +101,34 @@ def main() -> int:
             "    Cela reveille ceux qui ont deja repondu et masque lequel manque."
         )
 
+    # BOUCHAUD_SHOOTDOWN_CIBLE_V1 : l'emission initiale ne vise que les
+    # cibles ; la diffusion n'est permise que si TOUS les autres coeurs sont
+    # vises, ou en repli quand un APIC cible est inconnu.
+    unitaire = re.search(r"unsafe fn ipi_shootdown_vers\(cpu: usize\) -> bool(.*?)\n}", texte, re.S)
+    if not unitaire or "send_all_excluding_self" in unitaire.group(1):
+        fautes.append("`ipi_shootdown_vers` doit viser UN coeur, jamais diffuser.")
+    envoi = re.search(r"unsafe fn envoie_shootdown\(cibles: u64, autres_en_ligne: u64\)(.*?)\n}", texte, re.S)
+    if not envoi:
+        fautes.append("`envoie_shootdown` a disparu : l'emission initiale n'est plus ciblee.")
+    else:
+        corps_envoi = envoi.group(1)
+        diffusions = corps_envoi.count("send_all_excluding_self(TLB_SHOOTDOWN_VECTOR")
+        if "if cibles == autres_en_ligne" not in corps_envoi or diffusions != 2 \
+                or "if !ipi_shootdown_vers(cpu) {" not in corps_envoi:
+            fautes.append(
+                "`envoie_shootdown` diffuse hors des deux cas permis (tous vises,\n"
+                "    APIC inconnu) : chaque invalidation reveillerait tous les coeurs.")
+        if texte.count("send_all_excluding_self(TLB_SHOOTDOWN_VECTOR") != diffusions:
+            fautes.append(
+                "une diffusion du vecteur de shootdown existe hors de `envoie_shootdown`.")
+
     if fautes:
         print("ECHEC  l'attente d'acquittement du shootdown TLB ne peut pas progresser\n")
         for faute in fautes:
             print(f"  {faute}\n")
         return 1
 
-    print("ok  shootdown TLB : reemission ciblee et echec persistant fail-closed")
+    print("ok  shootdown TLB : emission et reemission ciblees, echec persistant fail-closed")
     return 0
 
 
