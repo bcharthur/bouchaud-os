@@ -49,6 +49,7 @@ import shutil
 import socket
 import socketserver
 import subprocess
+import re
 import sys
 import time
 from pathlib import Path
