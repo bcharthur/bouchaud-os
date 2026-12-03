@@ -65,6 +65,26 @@ nohup python3 tools/lab/bplab.py travailleur > ~/.local/share/bouchaud-lab/journ
 | `alimentation` | `{"type":"manuel"}`, ou `{"type":"commande","couper":[argv],"allumer":[argv]}` (prise pilotée sur le LAN) |
 | `delais` | `installation_s`, `sante_s`, `gel_s`, `stabilite_s`, `brdp_s` |
 
+## Réseau autonome (sans ICS) — BOUCHAUD_LAB_RESEAU_AUTONOME_V1
+
+But : le Trigkey branché sur le réseau domestique (box ou switch), le PC en
+Wi-Fi ou en Ethernet, sans partage ICS ni adresse figée. Le câble direct et
+le lien local 169.254/16 restent le mode de secours.
+
+| Brique | Avant | Après |
+|---|---|---|
+| DHCP | bail « terminal » : jamais renouvelé | durée (option 51), renouvellement à T1, réacquisition à expiration et au retour du lien |
+| BRDP | écoute sur 169.254/16 seulement | aussi sur l'adresse du bail (port 2222 seul) ; même HMAC par connexion |
+| Identité | adresse dérivée de la MAC | identité stable (MAC) + preuve HMAC du jeton : annonce et commande `lab prouve` |
+| Découverte | adresse figée dans lab.json | annonce UDP 2223 en diffusion toutes les 15 s et à chaque changement de bail, signée HMAC (aucun secret) ; le collecteur la vérifie et tient `cible.json` |
+| Télémétrie | diffusion en clair vers 169.254.255.255 | annonce seule en diffusion ; événements en unicast vers le dernier client authentifié quand un bail existe (diffusion lien local en mode câble direct) |
+| Miroir OTA | sources gravées à la compilation | source de laboratoire poussée par BRDP authentifié (`ota source URL`, réseau privé seulement) ; signatures, anti-retour et A/B inchangés |
+| Diagnostic | silence = « gel » | cible introuvable / adresse changée / sans bail / lien coupé / BRDP muet / miroir muet / redémarrage / gel confirmé |
+
+Une annonce n'est jamais une authentification : BRDP authentifie chaque
+connexion (nonce + HMAC), et l'hôte exige la preuve d'identité du Trigkey
+avant toute opération sensible.
+
 ## Répétition QEMU (avant tout passage sur le Trigkey)
 
 ```bash
