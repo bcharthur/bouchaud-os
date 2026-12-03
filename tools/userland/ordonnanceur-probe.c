@@ -806,7 +806,10 @@ static enum verdict evalue(const struct phase *repos_, const struct phase *norma
     // jugement sont inchanges.
     if (porte == QUALIFIE_OK && normale->comptes_presents) {
         int attentes = attentes_election(normale);
-        printf("  PREUVE la charge retarde l'election (porte) : %d reveils sur %d prets plus de 1 ms (minimum %d)\n",
+        // Pas une ligne `PREUVE` : celles-ci sont les cinq jugements chiffres
+        // de chaque tentative, comptes par run_ordonnanceur_attribution.sh
+        // (5 par tentative, exactement). Ce releve de porte n'en est pas un.
+        printf("  PORTE_ELECTION la charge retarde l'election : %d reveils sur %d prets plus de 1 ms (minimum %d)\n",
                attentes, REVEILS, ELECTIONS_RETARDEES_MIN);
         if (attentes < ELECTIONS_RETARDEES_MIN) {
             porte = NON_QUALIFIANT;
