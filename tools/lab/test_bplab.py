@@ -122,13 +122,18 @@ class Qualification(unittest.TestCase):
             "autre binaire": (vu(commit="bbbbbbbbbbbb"), vu(t=2_000)),
             "sante non confirmee": (vu(sante=False), vu(t=2_000)),
             "service mort": (vu(morts=1), vu(t=2_000)),
-            "reseau au premier tour": (vu(tour2=0), vu(t=2_000)),
+            "reseau bloque au premier tour": (vu(tour2=0), vu(t=2_000, tour2=0)),
+            "reseau au premier tour au dernier releve": (vu(tour2=5), vu(t=2_000, tour2=0)),
             "auditeur malade": (vu(sain=False), vu(t=2_000)),
             "redemarrage pendant la fenetre": (vu(), vu(boot=9, t=2_000)),
             "horloge figee": (vu(), vu(t=1_000)),
         }
         for nom, (a, b) in cas.items():
             self.assertEqual(self.verdict(a, b), "ECHEC", nom)
+
+    def test_reseau_calme_au_demarrage_puis_second_tour_prouve(self):
+        # LAN domestique : < 64 trames a t0, second tour prouve a t1.
+        self.assertEqual(self.verdict(vu(tour2=0), vu(t=2_000, tour2=277)), "QUALIFIE_PHYSIQUE")
 
     def test_une_panique_au_journal_fait_echouer(self):
         self.assertEqual(self.verdict(vu(), vu(t=2_000), serie="x\nKERNEL PANIC at foo\n"), "ECHEC")

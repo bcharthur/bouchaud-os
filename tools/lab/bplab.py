@@ -641,6 +641,7 @@ def controles_materiels(vu: dict, vu_plus_tard: dict, serie: str, candidat_commi
     u, s = vu.get("update-status", {}), vu.get("status", {})
     u2, s2 = vu_plus_tard.get("update-status", {}), vu_plus_tard.get("status", {})
     mem = vu.get("memory", {})
+    sr = s2 if "rx_rendus_tour2" in s2 else s
     sortie = [
         c("sha_demarre", (candidat_commit.startswith(u["build_commit"]) and len(u["build_commit"]) >= 7)
           if u.get("build_commit") else None, u.get("build_commit")),
@@ -649,8 +650,13 @@ def controles_materiels(vu: dict, vu_plus_tard: dict, serie: str, candidat_commi
           {"sain": s.get("audit", {}).get("sain"), "dernier_verdict": vu.get("audit", {}).get("dernier")}),
         c("aucune_mort_de_service", (s.get("service_deaths") == 0) if "service_deaths" in s else None,
           {k: s.get(k) for k in ("service_deaths", "process_abnormal_exits", "service_restart_failures")}),
-        c("reseau_rtl8168_second_tour", (int(s.get("rx_rendus_tour2", 0)) > 0) if s else None,
-          {"rx_packets": s.get("rx_packets"), "rx_rendus_tour2": s.get("rx_rendus_tour2")} if s else None),
+        # Le second tour d'anneau se prouve sur le DERNIER releve : juste apres
+        # le demarrage, un reseau calme (LAN domestique) n'a pas encore rempli
+        # les 64 descripteurs. Meme exigence : au moins une trame rendue au
+        # second tour, sinon FAIL.
+        c("reseau_rtl8168_second_tour", (int(sr.get("rx_rendus_tour2", 0)) > 0) if sr else None,
+          {"releve": "t1" if sr is s2 else "t0", "rx_packets": sr.get("rx_packets"),
+           "rx_rendus_tour2": sr.get("rx_rendus_tour2")} if sr else None),
         c("memoire_releve", bool(mem) if vu else None,
           {k: v for k, v in mem.items() if k not in ("ok", "cmd")} if mem else None),
         c("journal_sans_panique", (not any(p in serie for p in SIGNES_DE_PANIQUE)) if serie else None,
