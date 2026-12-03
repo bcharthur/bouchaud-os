@@ -428,11 +428,21 @@ static PERTES_EN_ATTENTE: [AtomicU64; crate::arch::x86_64::smp::MAX_CPUS] =
     [const { AtomicU64::new(0) }; crate::arch::x86_64::smp::MAX_CPUS];
 static PERTES_SIGNALEES: AtomicU64 = AtomicU64::new(0);
 
-#[inline]
-fn retiens_perte(cpu: usize, octets: usize) {
+fn retiens_perte(cpu: usize, ligne: &[u8]) {
+    let cpu = cpu.min(PERTES_EN_ATTENTE.len() - 1);
     LIGNES_PERDUES.fetch_add(1, Ordering::Relaxed);
-    PERTES_EN_ATTENTE[cpu.min(PERTES_EN_ATTENTE.len() - 1)]
-        .fetch_add((1u64 << 32) | (octets.min(u32::MAX as usize) as u64), Ordering::Relaxed);
+    // Un MARQUEUR perdu rend ce qu'il portait : ses pertes repartent avec le
+    // suivant, et ne comptent plus comme signalees. Lecture exacte du marqueur
+    // lui-meme -- aucune confusion avec une autre ligne du meme coeur.
+    let (lignes, octets) = match super::differees::lis_marqueur_perte(ligne) {
+        Some((l, o)) => {
+            PERTES_SIGNALEES.fetch_sub(l, Ordering::Relaxed);
+            (l + 1, o + ligne.len() as u64)
+        }
+        None => (1, ligne.len() as u64),
+    };
+    PERTES_EN_ATTENTE[cpu]
+        .fetch_add((lignes << 32) | octets.min(u32::MAX as u64), Ordering::Relaxed);
 }
 
 /// Le marqueur des pertes en attente sur le coeur courant, emis AVANT la ligne
@@ -449,6 +459,8 @@ fn signale_pertes_du_coeur() {
     }
     let mut tampon = [0u8; 96];
     let n = super::differees::marqueur_perte(&mut tampon, cpu, attente >> 32, attente & 0xffff_ffff);
+    // Compte AVANT l'emission : un marqueur perdu se retire lui-meme
+    // (`retiens_perte`). Invariant au bilan : signalees + en attente = perdues.
     PERTES_SIGNALEES.fetch_add(attente >> 32, Ordering::Relaxed);
     emet(&tampon[..n]);
 }
@@ -786,7 +798,7 @@ fn differe(octets: &[u8]) {
             debut = crate::kernel::timer::monotonic_ns();
         }
         if total + 2 > DIFFEREES_OCTETS || !fait_place_differee(debut) {
-            retiens_perte(cpu, octets.len());
+            retiens_perte(cpu, octets);
             return;
         }
     }

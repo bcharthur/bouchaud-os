@@ -581,3 +581,15 @@ fn marqueur_de_perte_garde_l_ordre() {
     let lignes = vide_en_lignes(&a);
     assert_eq!(lignes, vec![b"avant\n".to_vec(), b"[CONSOLE-PERTE] cpu=0 lignes=2 octets=120\n".to_vec(), b"apres\n".to_vec()]);
 }
+
+// Un marqueur perdu se relit exactement : ses pertes repartent, sans
+// confusion avec une ligne ordinaire.
+#[test]
+fn marqueur_de_perte_se_relit() {
+    let mut t = [0u8; 96];
+    let n = differees::marqueur_perte(&mut t, 2, 41, 9000);
+    assert_eq!(differees::lis_marqueur_perte(&t[..n]), Some((41, 9000)));
+    assert_eq!(differees::lis_marqueur_perte(b"[CONSOLE] lignes=3 octets=4\n"), None);
+    assert_eq!(differees::lis_marqueur_perte(b"x [CONSOLE-PERTE] cpu=0 lignes=1 octets=2\n"), None);
+    assert_eq!(differees::lis_marqueur_perte(b"[CONSOLE-PERTE] cpu=0 lignes= octets=2\n"), None);
+}

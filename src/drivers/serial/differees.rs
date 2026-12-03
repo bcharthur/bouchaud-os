@@ -298,3 +298,24 @@ pub fn marqueur_perte(tampon: &mut [u8], cpu: usize, lignes: u64, octets: u64) -
         n
     }
 }
+
+/// Le contenu d'un marqueur de perte (`lignes`, `octets`), si `ligne` en est
+/// un : `[CONSOLE-PERTE] cpu=C lignes=L octets=B`.
+pub fn lis_marqueur_perte(ligne: &[u8]) -> Option<(u64, u64)> {
+    const TETE: &[u8] = b"[CONSOLE-PERTE] ";
+    if !ligne.starts_with(TETE) {
+        return None;
+    }
+    let champ = |nom: &[u8]| -> Option<u64> {
+        let debut = ligne.windows(nom.len()).position(|w| w == nom)? + nom.len();
+        let chiffres = ligne[debut..].iter().take_while(|b| b.is_ascii_digit());
+        let mut v: u64 = 0;
+        let mut vu = false;
+        for b in chiffres {
+            v = v.checked_mul(10)?.checked_add(u64::from(b - b'0'))?;
+            vu = true;
+        }
+        vu.then_some(v)
+    };
+    Some((champ(b" lignes=")?, champ(b" octets=")?))
+}
