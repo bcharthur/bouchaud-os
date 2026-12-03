@@ -123,6 +123,16 @@ pub fn trouve(regions: &[Vma], addr: u64) -> Option<Vma> {
     regions.iter().rev().find(|region| region.contient(addr)).copied()
 }
 
+/// BOUCHAUD_PERF_VMA_FENETRE_V1 -- les regions qui recouvrent `[debut, fin)`,
+/// DANS LEUR ORDRE. Pour toute adresse de `[debut, fin)`, `trouve` sur ce
+/// sous-ensemble rend exactement ce que rend `trouve` sur toutes les regions :
+/// une region qui ne recouvre pas la plage n'en contient aucune adresse, et
+/// l'ordre (« la plus recente fait foi ») est conserve. Un seul parcours pour
+/// toute une fenetre au lieu d'un parcours par page.
+pub fn recouvrant(regions: &[Vma], debut: u64, fin: u64) -> Vec<Vma> {
+    regions.iter().filter(|region| region.chevauche(debut, fin)).copied().collect()
+}
+
 pub fn chevauche(regions: &[Vma], debut: u64, fin: u64) -> bool {
     regions.iter().any(|region| region.chevauche(debut, fin))
 }
