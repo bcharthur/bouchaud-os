@@ -20,7 +20,7 @@ pub mod kernel {
 #[path = "../../src/kernel/memory/vma.rs"]
 pub mod vma_source;
 
-use kernel::vma::{recouvrant, trouve, Backing, Vma};
+use kernel::vma::{effective_et_recouvrantes, recouvrant, trouve, Backing, Vma};
 
 const P: u64 = 4096;
 
@@ -52,6 +52,27 @@ fn le_sous_ensemble_de_la_fenetre_rend_la_meme_region_que_toute_la_liste() {
 }
 
 #[test]
+fn un_seul_parcours_rend_trouve_et_le_filtre_de_recouvrement() {
+    let mut graine: u64 = 0x2545f4914f6cdd1d;
+    let mut alea = |borne: u64| { graine ^= graine << 13; graine ^= graine >> 7; graine ^= graine << 17; graine % borne };
+    let mut regions = Vec::new();
+    for id in 1..=2000u64 {
+        // Bornes non alignees aussi : overlays ELF partageant une page.
+        let debut = alea(20_000) * P + if alea(4) == 0 { alea(P) } else { 0 };
+        let fin = debut + 1 + alea(40 * P);
+        regions.push(Vma { id, debut, fin, drapeaux: alea(8), backing: Backing::Zero });
+    }
+    for _ in 0..20_000 {
+        let page = alea(20_100) * P;
+        let fin = page + P;
+        let attendu = trouve(&regions, page).map(|effective| {
+            (effective, regions.iter().filter(|r| r.chevauche(page, fin)).copied().collect::<Vec<_>>())
+        });
+        assert_eq!(effective_et_recouvrantes(&regions, page, fin), attendu, "page {page:#x}");
+    }
+}
+
+#[test]
 fn la_plus_recente_fait_toujours_foi() {
     let z = Backing::Zero;
     let regions = [
@@ -63,4 +84,7 @@ fn la_plus_recente_fait_toujours_foi() {
     assert_eq!(proches.iter().map(|r| r.id).collect::<Vec<_>>(), vec![1, 2]);
     assert_eq!(trouve(&proches, 4 * P).unwrap().id, 2);
     assert_eq!(trouve(&proches, 5 * P).unwrap().id, 1);
+    let (effective, parts) = effective_et_recouvrantes(&regions, 4 * P, 5 * P).unwrap();
+    assert_eq!((effective.id, parts.len()), (2, 2));
+    assert!(effective_et_recouvrantes(&regions, 20 * P, 21 * P).is_none());
 }

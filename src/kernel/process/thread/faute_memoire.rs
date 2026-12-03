@@ -501,11 +501,17 @@ struct MappingToken {
 }
 
 fn mapping_token(regions: &[Promesse], page: u64) -> Option<MappingToken> {
+    mapping_token_effectif(regions, page).map(|(token, _)| token)
+}
+
+/// BOUCHAUD_PERF_VMA_FENETRE_V1 : le jeton ET la promesse effective en un seul
+/// parcours des promesses (au lieu de deux pour le jeton, plus un `trouve`).
+fn mapping_token_effectif(regions: &[Promesse], page: u64) -> Option<(MappingToken, Promesse)> {
     let page_end = page.checked_add(crate::kernel::vmm::PAGE_SIZE)?;
-    let effective_id = crate::kernel::vma::trouve(regions, page)?.id;
-    let parts = regions
+    let (effective, recouvrantes) =
+        crate::kernel::vma::effective_et_recouvrantes(regions, page, page_end)?;
+    let parts = recouvrantes
         .iter()
-        .filter(|region| region.chevauche(page, page_end))
         .map(|region| MappingPart {
             id: region.id,
             start: region.debut.max(page),
@@ -514,7 +520,7 @@ fn mapping_token(regions: &[Promesse], page: u64) -> Option<MappingToken> {
             backing: region.backing,
         })
         .collect();
-    Some(MappingToken { effective_id, parts })
+    Some((MappingToken { effective_id: effective.id, parts }, effective))
 }
 
 include!("faute_cluster.rs");
@@ -778,13 +784,11 @@ fn peuple_page_loader(
     if p.space.pml4() != fault_pml4 {
         return FaultOutcome::Retired;
     }
-    if mapping_token(&p.promesses, page).as_ref() != Some(token) {
-        return FaultOutcome::Retry;
-    }
-
-    let effective = match crate::kernel::vma::trouve(&p.promesses, page) {
-        Some(region) => region,
-        None => return FaultOutcome::Invalid,
+    // Un seul parcours : le jeton revalide et la promesse effective. Un jeton
+    // egal implique une promesse effective (meme `effective_id`).
+    let effective = match mapping_token_effectif(&p.promesses, page) {
+        Some((actuel, effective)) if actuel == *token => effective,
+        _ => return FaultOutcome::Retry,
     };
     if effective.drapeaux & crate::kernel::vmm::PTE_USER == 0 {
         return FaultOutcome::Invalid;
