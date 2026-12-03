@@ -162,6 +162,35 @@ pub fn ip_bail() -> [u8; 4] {
     if crate::net::bail_obtenu() { crate::net::our_ip() } else { [0, 0, 0, 0] }
 }
 
+static PAIR_MAC: AtomicU64 = AtomicU64::new(0);
+static PAIR_IP: AtomicU64 = AtomicU64::new(0);
+static PAIR_DST: AtomicU64 = AtomicU64::new(0);
+static CLIENT_MAC: AtomicU64 = AtomicU64::new(0);
+static CLIENT_IP: AtomicU64 = AtomicU64::new(0);
+static CLIENT_DST: AtomicU64 = AtomicU64::new(0);
+
+/// Le pair TCP courant vient de prouver le jeton (HMAC du nonce).
+pub fn note_client_authentifie() {
+    CLIENT_MAC.store(PAIR_MAC.load(Ordering::Relaxed), Ordering::Relaxed);
+    CLIENT_DST.store(PAIR_DST.load(Ordering::Relaxed), Ordering::Relaxed);
+    CLIENT_IP.store(PAIR_IP.load(Ordering::Relaxed), Ordering::Release);
+}
+
+/// `(mac, ip du client, notre adresse qu'il a visee)` du dernier client
+/// authentifie, si la machine l'a encore (adresse visee toujours a nous).
+pub fn client_authentifie() -> Option<([u8; 6], [u8; 4], [u8; 4])> {
+    let client = CLIENT_IP.load(Ordering::Acquire) as u32;
+    if client == 0 {
+        return None;
+    }
+    let dst = (CLIENT_DST.load(Ordering::Relaxed) as u32).to_be_bytes();
+    if dst != ip() && dst != ip_bail() {
+        return None;
+    }
+    let m = CLIENT_MAC.load(Ordering::Relaxed).to_le_bytes();
+    Some(([m[0], m[1], m[2], m[3], m[4], m[5]], client.to_be_bytes(), dst))
+}
+
 /// La configuration du tri, telle qu'elle est en ce moment.
 pub fn config() -> tri::Config {
     tri::Config {
@@ -197,6 +226,18 @@ pub fn trie(trame: &[u8]) -> tri::Verdict {
         tri::Pile::Aucune => {
             JETEES.fetch_add(1, Ordering::Relaxed);
         }
+    }
+    // BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : qui parle au debugger, et a quelle
+    // adresse. Une seule session BRDP a la fois : le dernier pair TCP 2222
+    // est celui dont le HMAC sera verifie ; `note_client_authentifie` le
+    // promeut. La telemetrie lui ecrit ensuite en unicast, SANS ARP (MAC lue
+    // dans sa propre trame).
+    if verdict.motif == tri::Motif::TcpBrdp && trame.len() >= 34 {
+        let mut mac = [0u8; 8];
+        mac[..6].copy_from_slice(&trame[6..12]);
+        PAIR_MAC.store(u64::from_le_bytes(mac), Ordering::Relaxed);
+        PAIR_IP.store(u32::from_be_bytes([trame[26], trame[27], trame[28], trame[29]]) as u64, Ordering::Relaxed);
+        PAIR_DST.store(u32::from_be_bytes([trame[30], trame[31], trame[32], trame[33]]) as u64, Ordering::Relaxed);
     }
     if verdict.pour_diagnostic() {
         match verdict.motif {

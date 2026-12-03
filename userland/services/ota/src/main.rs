@@ -180,11 +180,21 @@ fn config() -> String { fs::read_to_string(CONFIG).unwrap_or_default() }
 fn consenti(cle: &str) -> bool { config().lines().any(|l| l.trim() == format!("{}=consenti", cle)) }
 
 fn sources() -> Vec<String> {
-    config().lines()
+    let mut s: Vec<String> = config().lines()
         .filter_map(|l| l.trim().strip_prefix("source="))
         .map(|s| s.trim().trim_end_matches('/').to_string())
         .filter(|s| s.starts_with("https://") || s.starts_with("http://"))
-        .collect()
+        .collect();
+    // BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : sur le canal lab, la source que le PC
+    // a poussee par BRDP authentifie (le noyau l'a deja restreinte au reseau
+    // prive) passe EN PREMIER ; les sources de l'image restent en secours.
+    // Les exigences de signature et d'anti-retour sont les memes pour toutes.
+    let canal_lab = config().lines().any(|l| l.trim() == "canal=lab");
+    let lab = autorite().champ("source_lab").trim().trim_end_matches('/').to_string();
+    if canal_lab && (lab.starts_with("http://") || lab.starts_with("https://")) && !s.contains(&lab) {
+        s.insert(0, lab);
+    }
+    s
 }
 
 // ---- verification -----------------------------------------------------------

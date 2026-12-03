@@ -73,6 +73,10 @@ use super::session::{self, FileCommandes, ModeEvenements, LIGNE_TROP_LONGUE};
 /// noire, jamais renvoye sur le fil.
 const JETON: Option<&str> = option_env!("BOUCHAUD_DEBUG_TOKEN");
 
+/// Le jeton LAB (vide hors image de laboratoire). Ne sort JAMAIS : il ne
+/// sert qu'a calculer des HMAC.
+pub(crate) fn jeton() -> &'static [u8] { JETON.unwrap_or("").as_bytes() }
+
 const TRAME_MAX: usize = 1600;
 
 // P18_BRDP_ARP_TRACE_V1: l'etat d'un fil ne se deduit pas de spawn reussi.
@@ -312,6 +316,7 @@ fn traite(session: &mut Session, ligne: &[u8], sortie: &mut Reponse) {
         if brdp::verifie(jeton, &session.nonce, &mac) {
             session.authentifiee = true;
             AUTH_OK.fetch_add(1, Ordering::Relaxed);
+            super::note_client_authentifie();
             crate::kernel::lab::emets(
                 crate::kernel::lab::Categorie::Remote,
                 crate::kernel::lab::id::BRDP_AUTH,
