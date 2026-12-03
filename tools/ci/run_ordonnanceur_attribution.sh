@@ -106,7 +106,8 @@ exige "le noyau a attribue chaque phase : $ATTRIBUEES/$((TENTATIVES * 3))" test 
 COMPTES=$(compte '^  comptes [^:]+ : preuve_hote=(kvm-steal|absente) ')
 exige "les comptes du fil rapportes pour chaque phase (sommeils ranges a leur entree) : $COMPTES/$((TENTATIVES * 3))" test "$COMPTES" = "$((TENTATIVES * 3))"
 PROUVEES=$(compte '^  comptes [^:]+ : preuve_hote=kvm-steal ')
-if [ "$NOM" = kvm ]; then
+case $NOM in kvm*) KVM_BANC=1 ;; *) KVM_BANC=0 ;; esac
+if [ "$KVM_BANC" = 1 ]; then
   exige "sous KVM, la preuve de l'hote est publiee a chaque phase : $PROUVEES/$((TENTATIVES * 3))" test "$PROUVEES" = "$((TENTATIVES * 3))"
   PREUVE=kvm-steal
 else
