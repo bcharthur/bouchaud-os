@@ -507,8 +507,10 @@ def client_brdp(delai: float | None = None):
     erreurs, echecs = [], []
     for adresse, origine in adresses_candidates(c, lit_json(PISTE), time.time()):
         try:
+            # `source_ip` ne sert qu'au lien local (WSL choisirait sinon une
+            # autre adresse de la meme carte) ; vers le LAN, le systeme choisit.
             client = lab.ClientBrdp(adresse, jeton, port=int(c["port_brdp"]), delai=delai,
-                                    source_ip=c.get("source_ip"))
+                                    source_ip=c.get("source_ip") if adresse.startswith("169.254.") else None)
             client.__enter__()
         except (lab.ErreurLab, OSError) as e:
             erreurs.append(f"{adresse}({origine}): {e}")
