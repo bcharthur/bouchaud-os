@@ -50,11 +50,18 @@ def verifie(s: str, cargo: str) -> list:
     numero = d.find("DIFFEREE_NUMERO.fetch_add(1")
     pose = d.find("DIFFEREES[cpu].range_morceaux(DIFFEREE_REPERE + octets.len()")
     place = d.find("if total + 2 > DIFFEREES_OCTETS || !fait_place_differee(debut) {")
-    perdue = d.find("LIGNES_PERDUES.fetch_add(1")
+    # La perte passe par `retiens_perte` (BOUCHAUD_CONSOLE_PERTE_SIGNALEE_V1) :
+    # comptee ET signalee dans le flux par un marqueur [CONSOLE-PERTE]. C'est
+    # le SEUL endroit qui compte une ligne perdue, et `differe` son seul appel.
+    perdue = d.find("retiens_perte(cpu, octets)")
     if not 0 <= boucle < numero < pose < place < perdue:
         fautes.append("differe : ligne perdue sans tentative de faire de la place")
-    if d.count("LIGNES_PERDUES.fetch_add(1") != 1:
+    r = corps(s, "fn retiens_perte(cpu: usize, ligne: &[u8]) {")
+    if d.count("retiens_perte(") != 1 or s.count("retiens_perte(") != 2 \
+            or s.count("LIGNES_PERDUES.fetch_add(1") != 1 or r.count("LIGNES_PERDUES.fetch_add(1") != 1:
         fautes.append("differe : autre chemin de perte")
+    if "PERTES_EN_ATTENTE[cpu]" not in r:
+        fautes.append("retiens_perte : la perte n'est plus signalee dans le flux")
     f = corps(s, "fn fait_place_differee(debut: u64) -> bool {")
     for garde in ("EN_PANIQUE.load(Ordering::Acquire)", "EMISSION.load(Ordering::Acquire) == moi",
                   "VIDANGE_EN_COURS.load(Ordering::Acquire) == moi", "> DIFFEREE_PLACE_BORNE_NS"):
@@ -83,6 +90,7 @@ def verifie(s: str, cargo: str) -> list:
 
 def negatifs(s: str, cargo: str) -> list:
     mutations = [
+        ("perte silencieuse", "    PERTES_EN_ATTENTE[cpu]\n        .fetch_add(", "    let _ = (\n        "),
         ("perte immediate", "if total + 2 > DIFFEREES_OCTETS || !fait_place_differee(debut) {",
          "if true {"),
         ("sans garde panique", "    if EN_PANIQUE.load(Ordering::Acquire) {\n        return false;\n    }\n    let moi", "    let moi"),
@@ -113,7 +121,7 @@ def main() -> int:
         print(f"ECHEC {faute}")
     if fautes:
         return 1
-    print("lignes differees : contre-pression sans sommeil, bornee : ok (8 mutations detectees)")
+    print("lignes differees : contre-pression sans sommeil, bornee : ok (9 mutations detectees)")
     return 0
 
 
