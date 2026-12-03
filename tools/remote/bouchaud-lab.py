@@ -200,6 +200,7 @@ COMMANDES = [
     # BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : arguments TEXTE (str).
     Commande("lab-prouve", "lab prouve", 131, argument="nonce"),
     Commande("ota-source", "ota source", 132, argument="url"),
+    Commande("browser-open", "browser open", 113, argument="url"),
 ]
 
 PAR_NOM = {c.cli: c for c in COMMANDES}

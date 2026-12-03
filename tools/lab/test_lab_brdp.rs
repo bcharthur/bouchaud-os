@@ -36,7 +36,7 @@ pub mod net {
 #[path = "../../src/net/diag_distant/brdp.rs"]
 mod brdp;
 
-use brdp::{source_lab_admise, 
+use brdp::{source_lab_admise, url_navigation_admise, 
     analyse, champ_entier, champ_texte, egal_temps_constant, hex_decode, hex_encode,
     lit_entier, signature, verifie, Commande, Decoupeur, Erreur, LectureEntier,
     Morceau, DESCRIPTEURS_MAX,
@@ -640,4 +640,27 @@ fn ota_source_n_admet_que_le_reseau_prive_en_ipv4_litterale() {
     }
     let longue = format!("http://192.168.1.2/{}", "a".repeat(100));
     assert!(!source_lab_admise(longue.as_bytes()));
+}
+
+#[test]
+fn browser_open_n_ouvre_que_http_https_ou_une_page_locale_du_navigateur() {
+    for bonne in ["http://192.168.1.57:8765/essais/wasm.html", "https://bcharthur.github.io/",
+                  "https://www.youtube.com/", "file:///usr/share/ladybird/bouchaud-start.html"] {
+        assert!(url_navigation_admise(bonne.as_bytes()), "{}", bonne);
+        let ligne = format!(r#"{{"cmd":"browser open","url":"{}"}}"#, bonne);
+        let c = analyse(ligne.as_bytes()).unwrap();
+        assert!(matches!(c, Commande::NavigateurOuvre { .. }));
+        assert_eq!(c.code(), 113);
+        assert!(c.est_controle(), "action de controle : auditee");
+        assert!(!c.avant_auth(), "jamais avant le hello authentifie");
+    }
+    for mauvaise in ["javascript:alert(1)", "data:text/html,x", "file:///etc/passwd",
+                     "file:///usr/share/ladybird/../../../etc/passwd", "file:///usr/share/ladybird/",
+                     "ftp://192.168.1.2/", "http://", "https:///x", "http://a b/", "http://a\"b/",
+                     "about:blank", ""] {
+        assert!(!url_navigation_admise(mauvaise.as_bytes()), "{}", mauvaise);
+    }
+    assert!(!url_navigation_admise(format!("https://a.example/{}", "x".repeat(96)).as_bytes()));
+    assert_eq!(analyse(br#"{"cmd":"browser open"}"#), Err(Erreur::ArgumentManquant));
+    assert_eq!(analyse(br#"{"cmd":"browser open","url":"javascript:1"}"#), Err(Erreur::ArgumentInvalide));
 }

@@ -880,6 +880,7 @@ class TableDuProtocole(unittest.TestCase):
             "browser-start": ("browser start", 110),
             "browser-stop": ("browser stop", 111),
             "browser-restart": ("browser restart", 112),
+            "browser-open": ("browser open", 113),
             "process-kill": ("process kill", 120),
             "process-kill-tree": ("process kill-tree", 121),
             # BOUCHAUD_LAB_PHYSIQUE_V1 : relues dans `brdp::analyse`.

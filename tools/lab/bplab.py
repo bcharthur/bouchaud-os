@@ -944,6 +944,37 @@ def fait_cible(_args) -> int:
     return 0
 
 
+def fait_ouvre(args) -> int:
+    """BOUCHAUD_NAVIGATEUR_URL_DISTANTE_V1 : relance le navigateur du Trigkey
+    sur une URL, puis (--attend) lit le journal serie jusqu'a la ligne voulue,
+    au plus --delai secondes. Ex. qualification Cranelift :
+      bplab ouvre http://<pc>:8765/essais/wasm.html --attend WASM_PALIERS"""
+    motif = re.compile(args.attend) if args.attend else None
+    with client_brdp() as c:
+        curseur = int(c.commande("serial-status").get("end", 0))
+        r = c.commande("browser-open", args.url)
+        print(json.dumps({"browser_open": r}, ensure_ascii=False))
+        if not motif:
+            return 0
+        fin = time.monotonic() + args.delai
+        reste = ""
+        while time.monotonic() < fin:
+            bout = int(c.commande("serial-status").get("end", 0))
+            while curseur < bout:
+                rep, donnees = c.serial_read(curseur, min(4096, bout - curseur))
+                curseur = max(int(rep["next"]), curseur + 1)
+                reste += donnees.decode(errors="replace")
+            *lignes, reste = reste.split("\n")
+            for l in lignes:
+                if motif.search(l) or "WASM_ECHEC" in l or "PROCESS_FAULT" in l:
+                    print(l.strip())
+                if motif.search(l):
+                    return 0
+            time.sleep(2)
+    print(f"MOTIF_ABSENT {args.attend} apres {args.delai} s", file=sys.stderr)
+    return 4
+
+
 # ---------------------------------------------------------------------------
 # BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : autonomie du Trigkey PC eteint
 # ---------------------------------------------------------------------------
@@ -1065,6 +1096,11 @@ def parseur() -> argparse.ArgumentParser:
     x.set_defaults(f=fait_travailleur)
     sp.add_parser("etat").set_defaults(f=fait_etat)
     sp.add_parser("telemetrie").set_defaults(f=fait_telemetrie)
+    o = sp.add_parser("ouvre", help="relancer le navigateur du Trigkey sur une URL (BRDP browser open)")
+    o.add_argument("url")
+    o.add_argument("--attend", help="expression a guetter dans le journal serie")
+    o.add_argument("--delai", type=int, default=120)
+    o.set_defaults(f=fait_ouvre)
     sp.add_parser("veille", help="un releve d'autonomie (timer systemd)").set_defaults(f=fait_veille)
     sp.add_parser("autonomie", help="le Trigkey a-t-il tenu seul pendant les absences du PC ?").set_defaults(f=fait_autonomie)
     x = sp.add_parser("alimentation")

@@ -215,6 +215,16 @@ impl Client {
         // Les valeurs exportees explicitement conservent la priorite.
         let mut base = crate::kernel::exec::shell_environment();
         base.extend(env_sup.iter().cloned());
+        // BOUCHAUD_NAVIGATEUR_URL_DISTANTE_V1 : l'URL demandee par BRDP
+        // remplace la page d'accueil pour CETTE session (getenv rend la
+        // premiere occurrence : l'ancienne valeur est retiree, pas masquee).
+        if chemin == CHEMIN_NAVIGATEUR {
+            if let Some(url) = crate::gui::services::prend_url() {
+                base.retain(|e| !e.starts_with("BOUCHAUD_M9_URL="));
+                crate::serial_println!("BOUCHAUD_NAVIGATEUR_URL_OUVERTE url={}", url);
+                base.push(alloc::format!("BOUCHAUD_M9_URL={}", url));
+            }
+        }
         if chemin == CHEMIN_NAVIGATEUR
             && !base.iter().any(|entry| entry == "BOUCHAUD_LB_C22_TEMOIN_HISTORIQUE=1")
         {

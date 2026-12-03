@@ -205,6 +205,13 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
                 core::str::from_utf8(url).unwrap_or(""));
             true
         }
+        Commande::NavigateurOuvre { url, len } => {
+            let url = &url[..len as usize];
+            crate::gui::services::ouvre_url(url);
+            let _ = write!(t, ",\"accepted\":true,\"action\":\"browser-open\",\"url\":\"{}\",\"root_pid\":{}",
+                core::str::from_utf8(url).unwrap_or(""), crate::gui::services::racine());
+            true
+        }
         Commande::OtaVerifier => {
             crate::kernel::update::ota::verifier_maintenant();
             let _ = write!(t, ",\"accepted\":true,\"action\":\"ota-verifier\"");
