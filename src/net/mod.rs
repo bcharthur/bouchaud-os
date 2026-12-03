@@ -504,6 +504,9 @@ static mut NOM_RESEAU: [u8; NOM_RESEAU_MAX] = [0; NOM_RESEAU_MAX];
 static mut NOM_RESEAU_LEN: usize = 0;
 static mut MASQUE: Ipv4Addr = [0, 0, 0, 0];
 
+/// Le masque du bail courant (`0.0.0.0` inconnu).
+pub fn masque() -> Ipv4Addr { unsafe { MASQUE } }
+
 /// Retient ce que le bail DHCP a appris sur l'identite du reseau.
 pub fn pose_identite_reseau(domaine: &[u8], masque: Ipv4Addr) {
     unsafe {

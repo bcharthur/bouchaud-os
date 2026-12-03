@@ -270,6 +270,8 @@ class Diagnostic(unittest.TestCase):
         self.assertEqual(d(piste, 1010, [("a", "annonce", "auth_refusee")], True), "AUTH_REFUSEE")
         self.assertEqual(d(piste, 1010, [("a", "annonce", "identite_non_prouvee")], True), "IDENTITE_NON_PROUVEE")
         self.assertEqual(d(None, 1010, [("a", "secours-lien-local", "pas_de_route")], True), "PC_SANS_RESEAU")
+        self.assertEqual(d(piste, 1100, [("a", "annonce", "hote_muet"), ("b", "annonce", "hote_muet")], True),
+                         "ANNONCES_TUES", "cible muette a l'ARP : pas « PC sans reseau »")
         self.assertEqual(d(None, 1010, [("a", "s", "delai")], False), "COLLECTEUR_ARRETE")
         self.assertEqual(d(None, 1010, [("a", "s", "delai")], True), "JAMAIS_ANNONCE")
         self.assertEqual(d(piste, 1100, [("a", "s", "delai")], True), "ANNONCES_TUES")

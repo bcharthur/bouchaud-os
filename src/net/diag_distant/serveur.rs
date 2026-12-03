@@ -477,14 +477,22 @@ fn fil_brdp() -> ! {
         let bail = super::ip_bail();
         if bail != adresse_bail_posee {
             adresse_bail_posee = bail;
+            // Le prefixe REEL du bail : le PC du meme reseau est alors un
+            // voisin (ARP depuis l'adresse du bail) ; au-dela, la passerelle
+            // du bail. Le lien local, lui, reste sur sa route propre.
+            let reseau = super::reseau_bail();
             iface.update_ip_addrs(|ips| {
                 ips.retain(|c| c.address() == IpAddress::v4(ip[0], ip[1], ip[2], ip[3]));
-                if bail != [0, 0, 0, 0] {
-                    let _ = ips.push(IpCidr::new(IpAddress::v4(bail[0], bail[1], bail[2], bail[3]), 32));
+                if let Some((prefixe, _)) = reseau {
+                    let _ = ips.push(IpCidr::new(IpAddress::v4(bail[0], bail[1], bail[2], bail[3]), prefixe));
                 }
             });
-            crate::serial_println!("BOUCHAUD_BRDP_ECOUTE_BAIL ip={}.{}.{}.{} port={}",
-                bail[0], bail[1], bail[2], bail[3], super::PORT_BRDP);
+            iface.routes_mut().remove_default_ipv4_route();
+            if let Some((_, gw)) = reseau.filter(|(_, gw)| *gw != [0, 0, 0, 0]) {
+                let _ = iface.routes_mut().add_default_ipv4_route(smoltcp::wire::Ipv4Address::new(gw[0], gw[1], gw[2], gw[3]));
+            }
+            crate::serial_println!("BOUCHAUD_BRDP_ECOUTE_BAIL ip={}.{}.{}.{} prefixe={} port={}",
+                bail[0], bail[1], bail[2], bail[3], reseau.map(|r| r.0).unwrap_or(0), super::PORT_BRDP);
         }
         iface.poll(maintenant(), &mut peripherique, &mut chaussettes);
         let sock = chaussettes.get_mut::<tcp::Socket>(poignee);

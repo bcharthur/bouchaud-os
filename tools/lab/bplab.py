@@ -436,8 +436,10 @@ def classe_echec(exc: BaseException, lab) -> str:
         return "port_ferme"
     if isinstance(exc, (socket.timeout, TimeoutError)):
         return "delai"
-    if isinstance(exc, OSError) and exc.errno in (101, 113, 65, 51):  # ENETUNREACH, EHOSTUNREACH
+    if isinstance(exc, OSError) and exc.errno in (101, 51):  # ENETUNREACH : CE PC n'a pas de route
         return "pas_de_route"
+    if isinstance(exc, OSError) and exc.errno in (113, 65):  # EHOSTUNREACH : la cible ne repond pas a l'ARP
+        return "hote_muet"
     return "autre"
 
 
