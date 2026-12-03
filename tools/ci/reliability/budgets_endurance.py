@@ -38,27 +38,6 @@ depasse ou requis absent : le verdict est ROUGE. Rien d'absent ne se
 transforme en succes.
 
     budgets_endurance.py DOSSIER_TRANCHE [--check-budgets CHEMIN]
-                         [--precision-reveils exigee|non-jouee]
-
-# BOUCHAUD_ENDURANCE_PRECISION_SEPAREE_V1 -- deux proprietes, deux niveaux
-
-Une tranche juge DEUX choses : la STABILITE (cycles au bout, aucune faute
-fatale, marqueurs, budgets) et la PRECISION DES REVEILS (la sonde
-d'ordonnanceur). Sur un runner heberge, SMP8 fait tourner huit coeurs invites
-TCG sur quatre fils logiques, sans temps vole publie : la sonde y rend
-NON_QUALIFIANT (endurance 47110712019 : 78 cycles sur 78). Ce n'est ni un
-succes ni un echec du noyau : l'environnement ne sait pas mesurer.
-
-`--precision-reveils non-jouee` (SMP8 heberge seulement, decision d'Arthur du
-2026-12-03) separe les deux : la stabilite est jugee comme avant, et la
-precision est publiee `NON_JOUEE` -- jamais OK. Ce qui ne change pas :
-  * un cycle NON_QUALIFIANT n'est accepte que si TOUT le reste du cycle est
-    sain (`etat_cycle`) : stabilite jugee entierement ;
-  * un QUALIFIE_ECHEC (echec MESURE de la sonde) reste un ECHEC ;
-  * les criteres et seuils de la sonde sont inchanges ;
-  * la precision SMP8 se prouve ailleurs : KVM local sur le SHA exact
-    (`preuve_reveils_locale.py`), exigee par le Merge Gate comme preuve
-    LOCALE, distincte d'une certification GitHub.
 """
 
 from __future__ import annotations
@@ -190,22 +169,13 @@ def releve_noyau(trace: Path) -> dict:
     }
 
 
-PRECISION_EXIGEE = "exigee"
-PRECISION_NON_JOUEE = "non-jouee"
-
-
-def juge(dossier: Path, check_budgets: Path, precision_reveils: str = PRECISION_EXIGEE) -> dict:
-    if precision_reveils not in (PRECISION_EXIGEE, PRECISION_NON_JOUEE):
-        raise ValueError(f"precision_reveils inconnue : {precision_reveils!r}")
+def juge(dossier: Path, check_budgets: Path) -> dict:
     resume = dossier / "summary.json"
     fautes: list[str] = []
-    # Cycles stables dont la precision n'a pas pu etre jugee, en mode non-jouee.
-    precision_non_jugee: list[str] = []
     # BOUCHAUD_ENDURANCE_NON_QUALIFIANT_V1 : ce qui n'a pas pu etre JUGE, a
     # part de ce qui a echoue. Jamais un succes ; jamais impute au noyau.
     non_qualifies: list[str] = []
-    rapport: dict = {"dossier": str(dossier), "fautes": fautes, "non_qualifies": non_qualifies,
-                     "precision_reveils_mode": precision_reveils}
+    rapport: dict = {"dossier": str(dossier), "fautes": fautes, "non_qualifies": non_qualifies}
 
     if not resume.is_file():
         fautes.append(f"campagne : {resume} absent -- soak.py n'a pas tourne jusqu'au bout")
@@ -247,12 +217,7 @@ def juge(dossier: Path, check_budgets: Path, precision_reveils: str = PRECISION_
             "marqueurs_absents": cycle.get("required_markers_missing", []),
         }
         rapport["cycles"].append(fiche)
-        if etat == NON_QUALIFIANT and not fiche["ok"] and precision_reveils == PRECISION_NON_JOUEE:
-            # Stabilite jugee saine par `etat_cycle` ; seule la sonde n'a pas su
-            # juger. Ce n'est PAS un succes de la precision : NON_JOUEE.
-            precision_non_jugee.append(
-                f"precision : cycle {index} non jugee -- sonde : {fiche['raison']}")
-        elif etat == NON_QUALIFIANT and not fiche["ok"]:
+        if etat == NON_QUALIFIANT and not fiche["ok"]:
             non_qualifies.append(
                 f"qualification : cycle {index} NON_QUALIFIANT -- sonde : {fiche['raison']} "
                 f"(rien d'impute au noyau ; jamais une reussite)"
@@ -284,15 +249,6 @@ def juge(dossier: Path, check_budgets: Path, precision_reveils: str = PRECISION_
 
     rapport["verdict"] = ECHEC if fautes else (NON_QUALIFIANT if non_qualifies else OK)
     rapport["ok"] = rapport["verdict"] == OK
-    # La precision des reveils, publiee a part : en mode non-jouee elle n'est
-    # JAMAIS « OK », meme si des cycles l'ont qualifiee -- l'environnement
-    # n'est pas celui qui la certifie.
-    if precision_reveils == PRECISION_NON_JOUEE:
-        rapport["precision_reveils"] = "NON_JOUEE"
-        rapport["precision_reveils_non_jugee"] = precision_non_jugee
-        rapport["verdict_stabilite"] = rapport["verdict"]
-    else:
-        rapport["precision_reveils"] = rapport["verdict"]
     return rapport
 
 
@@ -340,15 +296,8 @@ def texte(rapport: dict) -> str:
         if fiche.get("budgets_sortie") and fiche["budgets"]["rc"] != 0:
             lignes.extend("     | " + l for l in fiche["budgets_sortie"].rstrip().splitlines())
     lignes.append("VERDICT : " + rapport.get("verdict", OK if rapport["ok"] else ECHEC))
-    if rapport.get("precision_reveils_mode") == PRECISION_NON_JOUEE:
-        lignes.append(
-            "  VERDICT porte sur la STABILITE seule. PRECISION_REVEILS : NON_JOUEE "
-            f"({len(rapport.get('precision_reveils_non_jugee', []))} cycle(s) non jugeable(s) ici) "
-            "-- preuve exigee ailleurs : KVM local sur le SHA exact (preuve LOCALE, "
-            "pas une certification GitHub)")
     lignes.extend("  - " + f for f in rapport["fautes"])
     lignes.extend("  - " + f for f in rapport.get("non_qualifies", []))
-    lignes.extend("  - " + f for f in rapport.get("precision_reveils_non_jugee", []))
     return "\n".join(lignes)
 
 
@@ -356,12 +305,9 @@ def main() -> int:
     parseur = argparse.ArgumentParser()
     parseur.add_argument("dossier", type=Path, help="dossier --out-dir de soak.py")
     parseur.add_argument("--check-budgets", type=Path, default=CHECK_BUDGETS)
-    parseur.add_argument("--precision-reveils", choices=(PRECISION_EXIGEE, PRECISION_NON_JOUEE),
-                         default=PRECISION_EXIGEE,
-                         help="non-jouee : SMP8 heberge seulement (BOUCHAUD_ENDURANCE_PRECISION_SEPAREE_V1)")
     options = parseur.parse_args()
 
-    rapport = juge(options.dossier, options.check_budgets, options.precision_reveils)
+    rapport = juge(options.dossier, options.check_budgets)
     options.dossier.mkdir(parents=True, exist_ok=True)
     (options.dossier / "verdict-endurance.json").write_text(
         json.dumps(rapport, indent=2) + "\n", encoding="utf-8")

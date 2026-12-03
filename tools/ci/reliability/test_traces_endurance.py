@@ -368,47 +368,6 @@ class CampagneNonQualifiante(unittest.TestCase):
         rapport = budgets_endurance.juge(sortie, budgets)
         self.assertEqual(rapport["verdict"], "ECHEC")
 
-    # BOUCHAUD_ENDURANCE_PRECISION_SEPAREE_V1 : SMP8 heberge.
-    def test_precision_non_jouee_juge_la_stabilite_sans_jamais_certifier_la_precision(self):
-        rc, sortie, _ = self.soak_sonde(trace_sonde("NON_QUALIFIANT", 2))
-        self.assertEqual(rc, 2, "soak.py ne change pas : la campagne reste NON_QUALIFIANT")
-        budgets = faux_check_budgets(self.tmp, 0, "execution : 9/9 grandeur(s) mesuree(s)")
-        rapport = budgets_endurance.juge(sortie, budgets, "non-jouee")
-        self.assertEqual(rapport["verdict"], "OK")
-        self.assertEqual(rapport["verdict_stabilite"], "OK")
-        self.assertEqual(rapport["precision_reveils"], "NON_JOUEE")
-        self.assertNotEqual(rapport["precision_reveils"], "OK")
-        self.assertEqual(rapport["non_qualifies"], [])
-        self.assertTrue(rapport["precision_reveils_non_jugee"])
-        self.assertIn("PRECISION_REVEILS : NON_JOUEE", budgets_endurance.texte(rapport))
-
-    def test_precision_non_jouee_garde_les_budgets(self):
-        _, sortie, _ = self.soak_sonde(trace_sonde("NON_QUALIFIANT", 2))
-        budgets = faux_check_budgets(self.tmp, 1, "  ready_latency_max_ms : REQUIS mais absent de x")
-        rapport = budgets_endurance.juge(sortie, budgets, "non-jouee")
-        self.assertEqual(rapport["verdict"], "ECHEC")
-
-    def test_precision_non_jouee_garde_les_autres_familles(self):
-        _, sortie, _ = self.soak_sonde(trace_sonde("NON_QUALIFIANT", 2, autres_ok=False))
-        budgets = faux_check_budgets(self.tmp, 0, "execution : 9/9 grandeur(s) mesuree(s)")
-        self.assertEqual(budgets_endurance.juge(sortie, budgets, "non-jouee")["verdict"], "ECHEC")
-
-    def test_precision_non_jouee_garde_un_echec_mesure(self):
-        _, sortie, _ = self.soak_sonde(trace_sonde("QUALIFIE_ECHEC", 1))
-        budgets = faux_check_budgets(self.tmp, 0, "execution : 9/9 grandeur(s) mesuree(s)")
-        rapport = budgets_endurance.juge(sortie, budgets, "non-jouee")
-        self.assertEqual(rapport["verdict"], "ECHEC")
-        self.assertEqual(rapport["precision_reveils"], "NON_JOUEE")
-
-    def test_precision_exigee_reste_le_defaut(self):
-        _, sortie, _ = self.soak_sonde(trace_sonde("NON_QUALIFIANT", 2))
-        budgets = faux_check_budgets(self.tmp, 0, "execution : 9/9 grandeur(s) mesuree(s)")
-        rapport = budgets_endurance.juge(sortie, budgets)
-        self.assertEqual(rapport["verdict"], "NON_QUALIFIANT")
-        self.assertEqual(rapport["precision_reveils"], "NON_QUALIFIANT")
-        with self.assertRaises(ValueError):
-            budgets_endurance.juge(sortie, budgets, "ok")
-
     def test_un_echec_qualifie_arrete_la_campagne(self):
         rc, _, resume = self.soak_sonde(trace_sonde("QUALIFIE_ECHEC", 1))
         self.assertEqual(rc, 1)
