@@ -362,3 +362,16 @@ fn sans_bail_ou_lab_eteint_l_adresse_du_bail_n_ouvre_rien() {
     c.lab_actif = false;
     assert_eq!(destination(&c, &t).pile, Pile::Normale, "LAB eteint");
 }
+
+#[test]
+fn une_reponse_arp_vers_le_bail_va_aux_deux_piles() {
+    // BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : le debugger resout le PC depuis
+    // l'adresse du bail ; la reponse doit lui parvenir.
+    let c = Config { ip_bail: IP_BAIL, ..cfg() };
+    let f = arp(IP_BAIL, false);
+    let v = destination(&c, &f);
+    assert_eq!(v.pile, Pile::LesDeux);
+    // Sans bail, rien ne change : la pile normale seule.
+    let v = destination(&cfg(), &f);
+    assert_eq!(v.pile, Pile::Normale);
+}

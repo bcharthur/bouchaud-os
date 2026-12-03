@@ -156,6 +156,17 @@ pub fn mac() -> [u8; 6] {
     ]
 }
 
+/// `(prefixe, passerelle)` du bail, pour que le debugger joigne le PC
+/// (meme sous-reseau, ou au-dela de la passerelle). `None` sans bail ;
+/// masque inconnu : /32 et la passerelle, jamais un prefixe suppose.
+pub fn reseau_bail() -> Option<(u8, [u8; 4])> {
+    if ip_bail() == [0, 0, 0, 0] {
+        return None;
+    }
+    let prefixe = crate::net::dhcp::options::longueur_prefixe(crate::net::masque()).unwrap_or(32);
+    Some((prefixe as u8, crate::net::gateway()))
+}
+
 /// BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : l'adresse du bail DHCP en cours, ou
 /// `[0; 4]`. Jamais une adresse de repli compilee : un bail reel seulement.
 pub fn ip_bail() -> [u8; 4] {

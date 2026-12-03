@@ -173,6 +173,14 @@ fn arp(cfg: &Config, trame: &[u8], charge: &[u8]) -> Verdict {
         // ne repondrait pas, et le PC conclurait que la machine est morte.
         return Verdict { pile: Pile::Diagnostic, motif: Motif::ArpDiagnostic, port: 0 };
     }
+    if cfg.ip_bail != [0, 0, 0, 0] && cible == cfg.ip_bail && trame[0..6] != DIFFUSION {
+        // BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : une reponse ARP vers l'adresse du
+        // bail peut repondre a l'une OU l'autre pile -- le debugger resout le
+        // PC depuis cette adresse pour lui rendre son SYN-ACK. Une reponse
+        // ARP n'ouvre rien : la donner aux deux est sans danger, la refuser
+        // a l'une la laisse sans voisin.
+        return Verdict { pile: Pile::LesDeux, motif: Motif::ArpDiffusion, port: 0 };
+    }
     if trame[0..6] == DIFFUSION {
         // Une requete de diffusion peut viser n'importe laquelle des deux
         // adresses. Les deux piles la voient, et celle qui est concernee
