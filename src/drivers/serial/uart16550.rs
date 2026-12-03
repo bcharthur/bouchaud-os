@@ -441,8 +441,86 @@ fn retiens_perte(cpu: usize, ligne: &[u8]) {
         }
         None => (1, ligne.len() as u64),
     };
-    PERTES_EN_ATTENTE[cpu]
-        .fetch_add((lignes << 32) | octets.min(u32::MAX as u64), Ordering::Relaxed);
+    ajoute_perte(cpu, lignes, octets);
+}
+
+/// Ajoute `(lignes, octets)` aux pertes en attente de `cpu`. Comptage EXACT des
+/// lignes : le champ des octets (32 bits bas) SATURE au lieu de deborder sur
+/// celui des lignes.
+fn ajoute_perte(cpu: usize, lignes: u64, octets: u64) {
+    let _ = PERTES_EN_ATTENTE[cpu].fetch_update(Ordering::AcqRel, Ordering::Relaxed, |v| {
+        let l = (v >> 32).saturating_add(lignes).min(u32::MAX as u64);
+        let o = (v & 0xffff_ffff).saturating_add(octets).min(u32::MAX as u64);
+        Some((l << 32) | o)
+    });
+}
+
+/// BOUCHAUD_CONSOLE_PERTE_ORDONNEE_V1 -- les marqueurs en attente de TOUS les
+/// coeurs, ranges dans l'anneau SOUS `CONSOLE_VERROU`, avant la ligne du
+/// detenteur. L'echange du compteur se fait sous le verrou : ou bien le coeur
+/// qui a perdu prend lui-meme sa perte avant sa prochaine ligne
+/// (`signale_pertes_du_coeur`), ou bien son marqueur est deja dans l'anneau
+/// quand cette ligne y entre -- jamais apres elle. Un coeur qui n'emet plus
+/// (la DERNIERE perte d'un releve) n'attend donc plus sa prochaine ligne : le
+/// prochain producteur, ou le fil au repos (`range_pertes_en_attente`), la
+/// signale. Un marqueur qui ne tient pas n'est pas perdu : sa perte reste en
+/// attente, intacte. Seulement en debut de ligne (jamais au milieu de la
+/// ligne partielle d'un autre).
+fn range_marqueurs_sous_verrou(prefixe: &[u8], horodatage: u64, reserve: usize) {
+    for cpu in 0..PERTES_EN_ATTENTE.len() {
+        if PERTES_EN_ATTENTE[cpu].load(Ordering::Relaxed) == 0 {
+            continue;
+        }
+        let attente = PERTES_EN_ATTENTE[cpu].swap(0, Ordering::AcqRel);
+        if attente == 0 {
+            continue;
+        }
+        let mut tampon = [0u8; 96];
+        let n = super::differees::marqueur_perte(&mut tampon, cpu, attente >> 32, attente & 0xffff_ffff);
+        let marqueur = &tampon[..n];
+        let total = CONSOLE_HORODATAGE + super::differees::longueur_prefixee(marqueur, prefixe.len(), true);
+        let fait = super::file_place::tient(CONSOLE_OCTETS - CONSOLE.occupation(), total, reserve)
+            && CONSOLE.range_morceaux(total, |pose| {
+                pose(&horodatage.to_le_bytes());
+                super::differees::pose_prefixee(marqueur, prefixe, true, pose);
+            });
+        if !fait {
+            ajoute_perte(cpu, attente >> 32, attente & 0xffff_ffff);
+            return;
+        }
+        PERTES_SIGNALEES.fetch_add(attente >> 32, Ordering::Relaxed);
+        MARQUEURS_RANGES.fetch_add(1, Ordering::Relaxed);
+        CONSOLE_LIGNES.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Marqueurs ranges sous le verrou de l'anneau (pour un autre coeur, ou sans
+/// ligne qui suive).
+static MARQUEURS_RANGES: AtomicU64 = AtomicU64::new(0);
+
+fn marqueurs_ranges() -> u64 {
+    MARQUEURS_RANGES.load(Ordering::Relaxed)
+}
+
+/// Le fil, avant de dormir : les pertes encore en attente sont rangees, meme si
+/// aucun de leurs coeurs n'emet plus. Verrou occupe : son detenteur les range.
+fn range_pertes_en_attente() {
+    if PERTES_EN_ATTENTE.iter().all(|p| p.load(Ordering::Relaxed) == 0) {
+        return;
+    }
+    let prefixe = crate::kernel::journal::prefixe();
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        let moi = crate::arch::x86_64::smp::cpu_index() + 1;
+        if CONSOLE_VERROU.compare_exchange(0, moi, Ordering::Acquire, Ordering::Relaxed).is_err() {
+            return;
+        }
+        CONSOLE_VERROU_GEN.fetch_add(1, Ordering::AcqRel);
+        // SAFETY : CONSOLE_DEBUT_LIGNE n'est lu et ecrit que sous CONSOLE_VERROU.
+        if unsafe { CONSOLE_DEBUT_LIGNE } {
+            range_marqueurs_sous_verrou(prefixe.octets(), crate::kernel::timer::monotonic_ns(), 0);
+        }
+        CONSOLE_VERROU.store(0, Ordering::Release);
+    });
 }
 
 /// Le marqueur des pertes en attente sur le coeur courant, emis AVANT la ligne
@@ -1567,6 +1645,9 @@ fn range_console(octets: &[u8], reserve: usize) -> Result<(), RefusConsole> {
     }
     // SAFETY : CONSOLE_DEBUT_LIGNE n'est lu et ecrit que sous CONSOLE_VERROU.
     let debut_ligne = unsafe { CONSOLE_DEBUT_LIGNE };
+    if debut_ligne {
+        range_marqueurs_sous_verrou(prefixe.octets(), debut, reserve);
+    }
     let total = CONSOLE_HORODATAGE
         + super::differees::longueur_prefixee(octets, prefixe.octets().len(), debut_ligne);
     let mut suivant = debut_ligne;
@@ -1885,6 +1966,12 @@ fn fil_console() -> ! {
             }
         }
         CONSOLE_DERNIER_PROGRES_NS.store(crate::kernel::timer::monotonic_ns(), Ordering::Relaxed);
+        // BOUCHAUD_CONSOLE_PERTE_ORDONNEE_V1 : la derniere perte n'attend pas
+        // une ligne de son coeur qui ne viendra peut-etre jamais.
+        range_pertes_en_attente();
+        if !CONSOLE.est_vide() {
+            continue;
+        }
         CONSOLE_FIL_ENDORMI.store(true, Ordering::SeqCst);
         // Pendant de `reveille_vidange` : se declarer endormi, PUIS relire.
         core::sync::atomic::fence(Ordering::SeqCst);
@@ -2299,7 +2386,7 @@ pub fn journalise_bilan_console() {
          verrou_abandons={} verrou_cedees={} verrou_cedee_pire_us={} verrou_attente_pire_us={} \
          repli_a_ms={} repli_muet_ms={} repli_fil_vu_ms={} repli_occupation={} repli_jeton={} repli_fil_endormi={} \
          secours_voulu={} secours={} secours_pire_ms={} relogees={} refus_entree={} soupcons={} repli_soupcon_ms={} gels={} \
-         lignes_perdues={} pertes_signalees={} pertes_en_attente={}",
+         lignes_perdues={} pertes_signalees={} pertes_en_attente={} marqueurs_ranges={}",
         c.active as u8, c.repli_securite as u8, c.lignes, c.emises, c.pleines,
         c.replis_differes, c.vidanges_aidees, c.reentrees, c.differees_pendant_vidange, c.reveils, c.jeton_occupe,
         c.ligne_pire_ns / 1000, c.morceau_pire_ns / 1000, c.retard_pire_ns / 1000, c.ajout_pire_ns / 1000, c.occupation_pire,
@@ -2322,6 +2409,7 @@ pub fn journalise_bilan_console() {
         LIGNES_PERDUES.load(Ordering::Relaxed),
         pertes_console().0,
         pertes_console().1,
+        marqueurs_ranges(),
     );
     if CONSOLE_REPLI_A_NS.load(Ordering::Relaxed) != 0 {
         crate::serial_println!(

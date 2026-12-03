@@ -60,8 +60,29 @@ def verifie(s: str, cargo: str) -> list:
     if d.count("retiens_perte(") != 1 or s.count("retiens_perte(") != 2 \
             or s.count("LIGNES_PERDUES.fetch_add(1") != 1 or r.count("LIGNES_PERDUES.fetch_add(1") != 1:
         fautes.append("differe : autre chemin de perte")
-    if "PERTES_EN_ATTENTE[cpu]" not in r:
+    a = corps(s, "fn ajoute_perte(cpu: usize, lignes: u64, octets: u64) {")
+    if "ajoute_perte(cpu, lignes, octets)" not in r or "PERTES_EN_ATTENTE[cpu].fetch_update(" not in a:
         fautes.append("retiens_perte : la perte n'est plus signalee dans le flux")
+    # Comptage exact : le champ des octets sature, il ne deborde jamais sur
+    # celui des lignes.
+    if a.count(".saturating_add(") != 2 or a.count(".min(u32::MAX as u64)") != 2:
+        fautes.append("ajoute_perte : debordement possible du champ des octets sur les lignes")
+    # BOUCHAUD_CONSOLE_PERTE_ORDONNEE_V1 : les marqueurs de TOUS les coeurs
+    # entrent dans l'anneau sous son verrou, avant la ligne du detenteur, en
+    # debut de ligne ; un marqueur qui ne tient pas rend sa perte (jamais
+    # comptee signalee sans etre rangee) ; le fil range la derniere perte.
+    m = corps(s, "fn range_marqueurs_sous_verrou(prefixe: &[u8], horodatage: u64, reserve: usize) {")
+    swap, echec, signal = m.find(".swap(0, Ordering::AcqRel)"), m.find("if !fait {"), m.find("PERTES_SIGNALEES.fetch_add(")
+    if not (0 <= swap < echec < signal) or "ajoute_perte(cpu, attente >> 32, attente & 0xffff_ffff);" not in m[echec:signal]:
+        fautes.append("range_marqueurs_sous_verrou : marqueur perdu ou compte signale sans etre range")
+    rc = corps(s, "fn range_console(octets: &[u8], reserve: usize) -> Result<(), RefusConsole> {")
+    prise, marque, ligne, rendu = (rc.find("Ok(_) => break,"), rc.find("range_marqueurs_sous_verrou(prefixe.octets(), debut, reserve);"),
+                                   rc.find("CONSOLE.range_morceaux(total,"), rc.find("CONSOLE_VERROU.store(0, Ordering::Release);"))
+    if not (0 <= prise < marque < ligne < rendu) or "if debut_ligne {\n        range_marqueurs_sous_verrou" not in rc:
+        fautes.append("range_console : marqueurs hors verrou, apres la ligne ou au milieu d'une ligne")
+    fil = corps(s, "fn fil_console() -> ! {")
+    if fil.find("range_pertes_en_attente();") < 0 or not fil.find("range_pertes_en_attente();") < fil.find("CONSOLE_FIL_ENDORMI.store(true"):
+        fautes.append("fil_console : la derniere perte attend une ligne de son coeur")
     f = corps(s, "fn fait_place_differee(debut: u64) -> bool {")
     for garde in ("EN_PANIQUE.load(Ordering::Acquire)", "EMISSION.load(Ordering::Acquire) == moi",
                   "VIDANGE_EN_COURS.load(Ordering::Acquire) == moi", "> DIFFEREE_PLACE_BORNE_NS"):
@@ -90,7 +111,12 @@ def verifie(s: str, cargo: str) -> list:
 
 def negatifs(s: str, cargo: str) -> list:
     mutations = [
-        ("perte silencieuse", "    PERTES_EN_ATTENTE[cpu]\n        .fetch_add(", "    let _ = (\n        "),
+        ("perte silencieuse", "    ajoute_perte(cpu, lignes, octets);\n}", "    let _ = (lignes, octets);\n}"),
+        ("octets debordant sur les lignes", "let o = (v & 0xffff_ffff).saturating_add(octets).min(u32::MAX as u64);",
+         "let o = (v & 0xffff_ffff) + octets;"),
+        ("marqueur sous verrou perdu", "            ajoute_perte(cpu, attente >> 32, attente & 0xffff_ffff);\n            return;", "            return;"),
+        ("marqueurs apres la ligne", "    if debut_ligne {\n        range_marqueurs_sous_verrou(prefixe.octets(), debut, reserve);\n    }\n", ""),
+        ("derniere perte oubliee au repos", "        range_pertes_en_attente();\n        if !CONSOLE.est_vide() {", "        if !CONSOLE.est_vide() {"),
         ("perte immediate", "if total + 2 > DIFFEREES_OCTETS || !fait_place_differee(debut) {",
          "if true {"),
         ("sans garde panique", "    if EN_PANIQUE.load(Ordering::Acquire) {\n        return false;\n    }\n    let moi", "    let moi"),
@@ -121,7 +147,7 @@ def main() -> int:
         print(f"ECHEC {faute}")
     if fautes:
         return 1
-    print("lignes differees : contre-pression sans sommeil, bornee : ok (9 mutations detectees)")
+    print("lignes differees : contre-pression sans sommeil, bornee : ok (13 mutations detectees)")
     return 0
 
 
