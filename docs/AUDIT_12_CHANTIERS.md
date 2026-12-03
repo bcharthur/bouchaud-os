@@ -45,7 +45,7 @@ lui fait confiance.
 | Sites d'acquisition du gros verrou | **0** |
 | Fichiers portant un point sur de preemption | **5** |
 | Garde-fous d'architecture | **185** |
-| Suites de test hote | **156** |
+| Suites de test hote | **157** |
 | W^X applique au chargement ELF | **oui** |
 | Canari de pile noyau | **oui** |
 <!-- MESURE-CHANTIERS:FIN -->
