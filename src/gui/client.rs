@@ -229,7 +229,7 @@ impl Client {
             && !base.iter().any(|entry| entry == "BOUCHAUD_LB_C22_TEMOIN_HISTORIQUE=1")
         {
             if !base.iter().any(|entry| entry.starts_with("MIMALLOC_PURGE_DELAY=")) {
-                base.push("MIMALLOC_PURGE_DELAY=0".to_string());
+                base.push("MIMALLOC_PURGE_DELAY=10".to_string()); // ESSAI A/B LAB, NE PAS FUSIONNER
             }
             if !base.iter().any(|entry| entry.starts_with("MIMALLOC_PURGE_DECOMMITS=")) {
                 base.push("MIMALLOC_PURGE_DECOMMITS=1".to_string());
