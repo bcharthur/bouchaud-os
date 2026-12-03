@@ -43,6 +43,7 @@ from pathlib import Path
 
 RACINE = Path(__file__).resolve().parent.parent
 SMP = RACINE / "src" / "arch" / "x86_64" / "smp.rs"
+VIRTUEL = RACINE / "src" / "kernel" / "memory" / "virtual.rs"
 
 
 def sans_commentaires(texte: str) -> str:
@@ -59,7 +60,7 @@ def main() -> int:
     # creneau. On l'ancre sur ces deux bornes plutot que sur la forme de la
     # boucle : cette forme doit pouvoir changer, l'exigence non.
     attente = re.search(
-        r"send_all_excluding_self\(TLB_SHOOTDOWN_VECTOR(.{0,2500}?)slot\.sequence\.store\(0",
+        r"envoie_shootdown\(targets(.{0,2500}?)slot\.sequence\.store\(0",
         texte,
         re.S,
     )
@@ -101,13 +102,59 @@ def main() -> int:
             "    Cela reveille ceux qui ont deja repondu et masque lequel manque."
         )
 
+    # BOUCHAUD_SHOOTDOWN_CIBLE_V1 : l'emission initiale ne vise que les
+    # cibles ; la diffusion n'est permise que si TOUS les autres coeurs sont
+    # vises, ou en repli quand un APIC cible est inconnu.
+    unitaire = re.search(r"unsafe fn ipi_shootdown_vers\(cpu: usize\) -> bool(.*?)\n}", texte, re.S)
+    if not unitaire or "send_all_excluding_self" in unitaire.group(1):
+        fautes.append("`ipi_shootdown_vers` doit viser UN coeur, jamais diffuser.")
+    envoi = re.search(r"unsafe fn envoie_shootdown\(cibles: u64, autres_en_ligne: u64\)(.*?)\n}", texte, re.S)
+    if not envoi:
+        fautes.append("`envoie_shootdown` a disparu : l'emission initiale n'est plus ciblee.")
+    else:
+        corps_envoi = envoi.group(1)
+        diffusions = corps_envoi.count("send_all_excluding_self(TLB_SHOOTDOWN_VECTOR")
+        if "if cibles == autres_en_ligne" not in corps_envoi or diffusions != 2 \
+                or "if !ipi_shootdown_vers(cpu) {" not in corps_envoi:
+            fautes.append(
+                "`envoie_shootdown` diffuse hors des deux cas permis (tous vises,\n"
+                "    APIC inconnu) : chaque invalidation reveillerait tous les coeurs.")
+        if texte.count("send_all_excluding_self(TLB_SHOOTDOWN_VECTOR") != diffusions:
+            fautes.append(
+                "une diffusion du vecteur de shootdown existe hors de `envoie_shootdown`.")
+
+    # BOUCHAUD_SHOOTDOWN_MASQUE_ORDONNE_V1 : le masque des cibles est lu
+    # APRES une barriere complete (les PTE ecrites sont visibles), et un
+    # coeur qui active l'espace pose son bit par RMW AVANT d'ecrire CR3.
+    virtuel = sans_commentaires(VIRTUEL.read_text(encoding="utf-8"))
+    inv = re.search(r"fn invalidation\(&self, start: u64, len: u64\) -> TlbInvalidation \{(.*?)\n    \}", virtuel, re.S)
+    if not inv or not re.search(r"fence\(Ordering::SeqCst\);\s*TlbInvalidation \{", inv.group(1)) \
+            or "active_cpus: self.active_cpus()" not in inv.group(1):
+        fautes.append("`invalidation` lit le masque des cibles sans barriere apres les PTE :\n"
+                      "    un coeur qui active l'espace peut manquer au masque ET voir l'ancienne PTE.")
+    act = re.search(r"unsafe fn try_activate\(&self\) -> bool \{(.*?)\n    \}", virtuel, re.S)
+    marque = re.search(r"fn mark_active\(&self, cpu: usize\) \{(.*?)\n    \}", virtuel, re.S)
+    if not act or not marque or "fetch_or(" not in marque.group(1) \
+            or not 0 <= act.group(1).find("self.mark_active(cpu);") < act.group(1).find("Cr3::write("):
+        fautes.append("l'activation n'annonce plus son coeur (RMW) avant d'ecrire CR3.")
+
+    # BOUCHAUD_INVALIDATION_EN_VOL_V1 : une invalidation n'est evitee que si
+    # aucune de cet espace n'attend encore ses ACK ; le decompte n'est rendu
+    # qu'apres l'execution (Drop de l'invalidation, porte par la retraite).
+    if "&& self.identity.invalidations_en_vol.load(Ordering::Acquire) == 0" not in virtuel \
+            or "self.identity.invalidations_en_vol.fetch_add(1, Ordering::AcqRel);" not in (inv.group(1) if inv else "") \
+            or virtuel.count("invalidations_en_vol.fetch_sub(") != 1 \
+            or not re.search(r"impl Drop for TlbInvalidation \{.*?invalidations_en_vol\.fetch_sub\(1, Ordering::Release\)", virtuel, re.S):
+        fautes.append("une invalidation est evitee alors qu'une autre de l'espace peut etre en vol :\n"
+                      "    une PTE absente n'y prouve pas l'absence de traduction ailleurs.")
+
     if fautes:
         print("ECHEC  l'attente d'acquittement du shootdown TLB ne peut pas progresser\n")
         for faute in fautes:
             print(f"  {faute}\n")
         return 1
 
-    print("ok  shootdown TLB : reemission ciblee et echec persistant fail-closed")
+    print("ok  shootdown TLB : emission et reemission ciblees, echec persistant fail-closed")
     return 0
 
 

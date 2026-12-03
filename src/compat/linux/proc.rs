@@ -79,20 +79,16 @@ pub fn sys_fork_demande(frame: &TrapFrame, demande: DemandeClone) -> i64 {
     let debut_ns = crate::kernel::timer::monotonic_ns();
 
     let (space, compte, brk_start, brk, mmap_next, partages, limite_as, promesses,
-        clean_pages, invalidation, regions_natives, propres_prises, partages_pris, duree_references_ns,
-        identite_pere) = {
+        clean_pages, invalidation, regions_natives, propres_prises, partages_pris, duree_references_ns) = {
         let mut mm = parent.mm.lock();
         let (mut space, compte, invalidation) = match mm.space.duplicate() {
             Some(resultat) => resultat,
             None => return -errno::ENOMEM,
         };
-        // BOUCHAUD_FORK_TLB_AVANT_COW_V1 : publie SOUS `Mm`, retire apres
-        // l'acquittement de l'invalidation (plus bas, hors de `Mm`).
-        let identite_pere = invalidation.as_ref().map(|_| {
-            let identite = mm.space.identity();
-            identite.debut_invalidation_fork();
-            identite
-        });
+        // BOUCHAUD_FORK_TLB_AVANT_COW_V1 : l'invalidation rendue par
+        // `duplicate` porte le jeton « en vol » de l'espace du pere, pris SOUS
+        // `Mm` et rendu apres son execution (plus bas, hors de `Mm`) :
+        // `prepare_casse_cow` le voit (BOUCHAUD_INVALIDATION_EN_VOL_V1).
         // Mm -> cache -> etat de la page. Ces prises n'attendent ni I/O
         // ni WaitQueue. Le parent tient encore les frames des PTE copiees.
         let debut_references_ns = crate::kernel::timer::monotonic_ns();
@@ -114,22 +110,18 @@ pub fn sys_fork_demande(frame: &TrapFrame, demande: DemandeClone) -> i64 {
         // (vvar/vDSO, zero, framebuffer) ont une duree de vie hors du Mm.
         (space, compte, mm.brk_start, mm.brk, mm.mmap_next, mm.partages.clone(),
             mm.limite_as, mm.promesses.clone(), mm.clean_pages.clone(), invalidation,
-            mm.regions_natives.clone(), propres_prises, partages_pris, duree_references_ns,
-            identite_pere)
+            mm.regions_natives.clone(), propres_prises, partages_pris, duree_references_ns)
     };
     // Le shootdown attend les ACK hors de Mm, meme sur echec de retention.
     // Aucun fils n'est visible avant cette barriere.
     if let Some(invalidation) = invalidation {
         invalidation.execute();
     }
-    if let Some(identite) = identite_pere {
-        identite.fin_invalidation_fork();
-    }
     let apres_references_ns = crate::kernel::timer::monotonic_ns();
     let apres_espace_ns = apres_references_ns.saturating_sub(duree_references_ns);
     if propres_prises != clean_pages.len() || partages_pris != partages.len() {
         drop(space);
-        for mapping in &clean_pages[..propres_prises] {
+        for mapping in clean_pages.iter().take(propres_prises) {
             crate::kernel::clean_page_cache::release(mapping.key);
         }
         for plage in &partages[..partages_pris] {
@@ -409,7 +401,7 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
         None => return Err(-errno::ENOMEM),
     };
 
-    let mut new_promises = Vec::new();
+    let mut new_promises = crate::kernel::vma::Carte::new();
     let image = match elf::load_node_lazy(node, vmm::user_load_base(), &mut new_promises) {
         Ok(image) => image,
         Err(_) => return Err(-errno::ENOEXEC),
@@ -547,7 +539,7 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
             partages: Vec::new(),
             limite_as,
             promesses: new_promises,
-            clean_pages: Vec::new(),
+            clean_pages: crate::kernel::task::PagesPropres::new(),
         }));
         // Case, CR3 et marque d'activite basculent sans qu'une commutation
         // puisse s'intercaler : une preemption entre `remplace` et `activate`

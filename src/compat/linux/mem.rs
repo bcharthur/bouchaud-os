@@ -364,8 +364,8 @@ fn installe_vma(
 }
 
 #[cfg(feature = "banc-gpu-venus")]
-fn croise_gem(promesses: &[Vma], debut: u64, fin: u64) -> bool {
-    promesses.iter().any(|vma| {
+fn croise_gem(promesses: &vma::Carte, debut: u64, fin: u64) -> bool {
+    promesses.recouvrantes(debut, fin).any(|vma| {
         vma.chevauche(debut, fin) && matches!(vma.backing, Backing::GemGpu { .. })
     })
 }
@@ -700,7 +700,7 @@ pub fn sys_mprotect(addr: u64, length: u64, prot: u32) -> i64 {
         ));
         return -errno::EACCES;
     }
-    if prot & PROT_WRITE != 0 && process.promesses.iter().any(|vma| {
+    if prot & PROT_WRITE != 0 && process.promesses.recouvrantes(addr, fin).any(|vma| {
         vma.debut < fin && vma.fin > addr && matches!(vma.backing,
             Backing::SharedFile { node, .. } if crate::fs::backing::is_disk_backed(node))
     }) {
@@ -709,7 +709,7 @@ pub fn sys_mprotect(addr: u64, length: u64, prot: u32) -> i64 {
     // BOUCHAUD_VDSO_V1 : vvar et vDSO sont communs a TOUS les processus.
     // Les rendre inscriptibles ici donnerait a un processus le code d'horloge
     // de tous les autres.
-    if process.promesses.iter().any(|vma| {
+    if process.promesses.recouvrantes(addr, fin).any(|vma| {
         vma.debut < fin && vma.fin > addr
             && matches!(vma.backing, Backing::Vdso { mapping_start, .. }
                 if prot & PROT_WRITE != 0

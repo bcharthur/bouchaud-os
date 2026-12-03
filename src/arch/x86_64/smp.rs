@@ -417,6 +417,19 @@ unsafe fn wait_xapic_delivery(base: *mut u8) {
 // memoriser la, et non dans `enable_local_apic`, couvre aussi ce cas.
 static APIC_BASE_MEMO: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
 
+static X2APIC_BASCULES: AtomicU64 = AtomicU64::new(0);
+
+/// Coeurs passes en x2APIC par le noyau (BOUCHAUD_X2APIC_HYPERVISEUR_V1).
+pub fn x2apic_bascules() -> u64 {
+    X2APIC_BASCULES.load(Ordering::Relaxed)
+}
+
+/// x2APIC disponible (CPUID.1:ECX[21]) ET sous hyperviseur (CPUID.1:ECX[31]).
+fn x2apic_sous_hyperviseur() -> bool {
+    let ecx = unsafe { core::arch::x86_64::__cpuid(1) }.ecx;
+    ecx & (1 << 21) != 0 && ecx & (1 << 31) != 0
+}
+
 unsafe fn local_apic() -> (bool, *mut u8) {
     let memo = APIC_BASE_MEMO.get(cpu_index());
     let connue = memo.map_or(0, |m| m.load(Ordering::Relaxed));
@@ -427,6 +440,20 @@ unsafe fn local_apic() -> (bool, *mut u8) {
         if apic_base & APIC_ENABLE == 0 {
             apic_base |= APIC_ENABLE;
             usermode::write_msr(IA32_APIC_BASE, apic_base);
+        }
+        // BOUCHAUD_X2APIC_HYPERVISEUR_V1 : sous hyperviseur, passer en x2APIC
+        // AVANT de memoriser le mode. En xAPIC, chaque IPI est une ecriture
+        // MMIO de l'ICR -- une sortie de VM avec decodage d'instruction (hote
+        // AMD sans AVIC) -- suivie d'une scrutation du bit de livraison : le
+        // premier point chaud noyau du WebContent (A/B Wikipedia KVM, PR #406).
+        // En x2APIC, l'ICR est un MSR que KVM sert sur son chemin rapide, sans
+        // scrutation. La transition xAPIC -> x2APIC (EN=1) conserve l'etat de
+        // l'APIC ; tout acces du noyau a deja sa forme x2APIC. Materiel nu :
+        // inchange tant que le niveau PHYSICAL n'est pas joue.
+        if apic_base & X2APIC_ENABLE == 0 && x2apic_sous_hyperviseur() {
+            apic_base |= X2APIC_ENABLE;
+            usermode::write_msr(IA32_APIC_BASE, apic_base);
+            X2APIC_BASCULES.fetch_add(1, Ordering::Relaxed);
         }
         if let Some(memo) = memo {
             memo.store(apic_base, Ordering::Relaxed);
@@ -490,21 +517,67 @@ fn renvoie_shootdown(cpu: usize) {
     if cpu >= schedulable_cpus() || cpu == cpu_index() {
         return;
     }
-    let Some(id) = cpu_local::CpuId::from_index(cpu) else { return; };
-    let Some(target) = cpu_local::descriptor(id) else { return; };
-    unsafe {
-        let (x2, lapic) = local_apic();
-        if x2 {
-            usermode::write_msr(
-                X2APIC_ICR,
-                ((target.apic_id as u64) << 32) | TLB_SHOOTDOWN_VECTOR as u64,
-            );
-        } else {
-            lapic_write(lapic, LAPIC_ICR_HIGH, (target.legacy_apic_id as u32) << 24);
-            lapic_write(lapic, LAPIC_ICR_LOW, TLB_SHOOTDOWN_VECTOR as u32);
-            wait_xapic_delivery(lapic);
-        }
+    unsafe { ipi_shootdown_vers(cpu) };
+}
+
+/// L'IPI de shootdown vers UN coeur. `false` si son APIC est inconnu.
+unsafe fn ipi_shootdown_vers(cpu: usize) -> bool {
+    let Some(id) = cpu_local::CpuId::from_index(cpu) else { return false; };
+    let Some(target) = cpu_local::descriptor(id) else { return false; };
+    let (x2, lapic) = local_apic();
+    if x2 {
+        usermode::write_msr(
+            X2APIC_ICR,
+            ((target.apic_id as u64) << 32) | TLB_SHOOTDOWN_VECTOR as u64,
+        );
+    } else {
+        lapic_write(lapic, LAPIC_ICR_HIGH, (target.legacy_apic_id as u32) << 24);
+        lapic_write(lapic, LAPIC_ICR_LOW, TLB_SHOOTDOWN_VECTOR as u32);
+        wait_xapic_delivery(lapic);
     }
+    true
+}
+
+/// BOUCHAUD_SHOOTDOWN_CIBLE_V1 -- l'IPI ne va qu'aux coeurs qui doivent
+/// acquitter.
+///
+/// Avant : une diffusion « tous sauf soi » a chaque shootdown, meme pour un
+/// seul coeur vise. Sous KVM SMP16 (A/B Wikipedia, ~400 000 `madvise`), chaque
+/// invalidation interrompait quinze vCPU -- y compris des coeurs inactifs,
+/// tires de `hlt` pour ne rien acquitter -- et l'ecriture de l'ICR etait le
+/// premier point chaud noyau du WebContent. Un coeur qui active l'espace
+/// APRES le calcul des cibles recharge CR3 (pas de PCID : TLB vide) ; il n'a
+/// jamais eu besoin de l'IPI.
+///
+/// Diffusion unique quand TOUS les autres coeurs en ligne sont vises
+/// (barriere CR3, espace actif partout) : un envoi au lieu de N. Repli sur la
+/// diffusion si un APIC cible est inconnu -- jamais un acquittement manquant.
+/// La reemission des manquants (BOUCHAUD_C1_SHOOTDOWN_REEMISSION_V1) reste.
+unsafe fn envoie_shootdown(cibles: u64, autres_en_ligne: u64) {
+    if cibles == autres_en_ligne {
+        TLB_IPI_DIFFUSES.fetch_add(1, Ordering::Relaxed);
+        send_all_excluding_self(TLB_SHOOTDOWN_VECTOR as u32);
+        return;
+    }
+    let mut reste = cibles;
+    while reste != 0 {
+        let cpu = reste.trailing_zeros() as usize;
+        reste &= reste - 1;
+        if !ipi_shootdown_vers(cpu) {
+            TLB_IPI_DIFFUSES.fetch_add(1, Ordering::Relaxed);
+            send_all_excluding_self(TLB_SHOOTDOWN_VECTOR as u32);
+            return;
+        }
+        TLB_IPI_CIBLES.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+static TLB_IPI_CIBLES: AtomicU64 = AtomicU64::new(0);
+static TLB_IPI_DIFFUSES: AtomicU64 = AtomicU64::new(0);
+
+/// `(IPI de shootdown cibles, diffusions)` -- BOUCHAUD_SHOOTDOWN_CIBLE_V1.
+pub fn tlb_ipi_envoyes() -> (u64, u64) {
+    (TLB_IPI_CIBLES.load(Ordering::Relaxed), TLB_IPI_DIFFUSES.load(Ordering::Relaxed))
 }
 
 /// Shootdowns ayant exige au moins une reemission.
@@ -1438,11 +1511,13 @@ pub fn local_scheduler_timer_enabled() -> bool {
 
 /// Invalide sur les autres CPU les traductions appartenant a `pml4`.
 ///
-/// Le broadcast est volontaire au premier jalon thread-SMP: tous les CPU
-/// repondent, mais seul celui dont CR3 correspond au PML4 cible invalide son
-/// TLB. Cela privilegie la correction et evite de dependre d'un active_cpus
-/// parfait pendant la migration. `AddressSpace::active_cpus` est tout de meme
-/// maintenu pour le diagnostic et l'optimisation future.
+/// Les CPU vises sont ceux du masque `active_cpus`, lu APRES les ecritures de
+/// PTE et une barriere complete (`AddressSpace::invalidation`) ; un CPU qui
+/// active l'espace pose son bit par un RMW verrouille AVANT d'ecrire CR3. Un
+/// CPU absent du masque a donc soit quitte l'espace (CR3 recharge, TLB vide,
+/// sans PCID), soit l'active apres les PTE neuves. Seuls les vises servent le
+/// creneau (`sert_shootdowns` ignore les autres) : l'IPI ne va qu'a eux
+/// (`envoie_shootdown`, BOUCHAUD_SHOOTDOWN_CIBLE_V1).
 pub fn shootdown_tlb(pml4: u64, active_cpus: u64, start: u64, len: u64) {
     demande_shootdown(pml4, active_cpus, start, len, false);
 }
@@ -1478,7 +1553,7 @@ fn demande_shootdown(pml4: u64, active_cpus: u64, start: u64, len: u64, attend_s
     slot.sequence.store(sequence, Ordering::Release);
     TLB_SHOOTDOWN_COUNT.fetch_add(1, Ordering::Relaxed);
 
-    unsafe { send_all_excluding_self(TLB_SHOOTDOWN_VECTOR as u32) };
+    unsafe { envoie_shootdown(targets, online & !self_bit) };
 
     // BOUCHAUD_C1_SHOOTDOWN_REEMISSION_V1
     //
@@ -1829,8 +1904,13 @@ pub fn init_probe() {
         dmesg::log("SMP4_STAGE init-assert");
         send_all_excluding_self(0x0000_C500);
         spin_delay(5_000_000);
-        dmesg::log("SMP4_STAGE init-deassert");
-        send_all_excluding_self(0x0000_8500);
+        // L'INIT de-assert (niveau 0) n'existe qu'en xAPIC : le SDM Intel ne
+        // le prend pas en charge en mode x2APIC (BOUCHAUD_X2APIC_HYPERVISEUR_V1),
+        // et la sequence INIT-SIPI-SIPI n'en a pas besoin.
+        if !local_apic().0 {
+            dmesg::log("SMP4_STAGE init-deassert");
+            send_all_excluding_self(0x0000_8500);
+        }
         spin_delay(500_000);
         dmesg::log("SMP4_STAGE sipi-1");
         send_all_excluding_self(0x0000_0600 | SIPI_VECTOR);
