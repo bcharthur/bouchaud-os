@@ -294,6 +294,24 @@ def publie(release: Path) -> None:
     os.replace(tmp, canal / "lab")
 
 
+def sert_dernier_sain() -> str:
+    """Remet le canal lab sur la release du dernier systeme QUALIFIE.
+
+    Un candidat ne reste en ligne que le temps d'un deploiement SURVEILLE :
+    l'agent OTA de la cible verifie seul (retour du reseau, puis toutes les
+    6 h) et installerait tout manifeste de sequence superieure, sans que
+    personne ne le qualifie. La release du dernier sain porte une sequence
+    deja atteinte par la cible : `Decision::AJour`, aucune installation."""
+    sain = lit_json(DONNEES / "etat.json", {}).get("dernier_sain") or {}
+    release = DONNEES / "releases" / str(sain.get("sequence", ""))
+    if not sain.get("sequence") or not (release / "manifest").is_file():
+        journal("CANAL_SANS_DERNIER_SAIN : canal laisse en l'etat")
+        return "INCHANGE"
+    publie(release)
+    journal("CANAL_DERNIER_SAIN", f"{str(sain.get('commit'))[:12]} sequence={sain['sequence']}")
+    return "DERNIER_SAIN"
+
+
 def fait_candidat_commit(commit: str) -> dict:
     seq = nouvelle_sequence()
     note_etat(derniere_sequence=seq)
@@ -773,8 +791,19 @@ def deploie(commit: str, retablir_si_echec: bool = True, deja_publie: bool = Fal
     run.mkdir(parents=True)
     rapport = {"commit": commit, "debut": horodatage(), "run": str(run)}
     try:
-        avant = interroge("update-status").get("update-status", {})
+        # Joignable AVANT de construire ou de publier : un candidat publie pour
+        # une cible muette s'installerait plus tard, sans surveillance.
+        avant = {}
+        for essai in range(3):
+            avant = interroge("update-status").get("update-status", {})
+            if avant:
+                break
+            time.sleep(10)
         rapport["avant"] = avant
+        if not avant:
+            rapport["bascule"] = "INJOIGNABLE_AVANT"
+            journal("CIBLE_INJOIGNABLE : rien n'est publie")
+            return rapport
         if deja_publie:
             # Construit et publie plus tot (ex. hors de l'espace de noms isole de
             # la repetition QEMU) : il doit etre CE commit, et etre en ligne.
@@ -784,10 +813,6 @@ def deploie(commit: str, retablir_si_echec: bool = True, deja_publie: bool = Fal
         else:
             candidat = fait_candidat_commit(commit)
         rapport["candidat"] = candidat
-        if not avant:
-            rapport["bascule"] = "INJOIGNABLE_AVANT"
-            journal("CIBLE_INJOIGNABLE : le candidat est publie ; l'agent OTA le prendra a son prochain cycle")
-            return rapport
         demande_ota()
         journal("OTA_VERIFIER_DEMANDE", f"boot_id={avant.get('boot_id')}")
         bascule, apres, cycles = attend_bascule(avant, commit)
@@ -817,6 +842,10 @@ def deploie(commit: str, retablir_si_echec: bool = True, deja_publie: bool = Fal
         journal("REFUS", e)
         return rapport
     finally:
+        # Hors d'un candidat QUALIFIE (ou d'un retablissement, qui republie
+        # lui-meme le dernier sain), rien d'experimental ne reste en ligne.
+        if rapport.get("qualification") != "QUALIFIE_PHYSIQUE" and "retablissement" not in rapport:
+            rapport["canal"] = sert_dernier_sain()
         rapport["fin"] = horodatage()
         ecrit_json(run / "rapport.json", rapport)
         note_etat(dernier_run={k: rapport.get(k) for k in ("commit", "bascule", "qualification", "refus", "run")})

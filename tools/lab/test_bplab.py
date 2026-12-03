@@ -301,5 +301,62 @@ class Autonomie(unittest.TestCase):
         self.assertEqual(j([self.r(0), {"pc_epoch": 7000, "pc": "x", "injoignable": True}]), [])
 
 
+class CanalJamaisLaisseAuCandidat(unittest.TestCase):
+    """Un candidat non qualifie ne reste jamais servi a l'agent OTA."""
+
+    def setUp(self):
+        self.d = bplab.DONNEES
+        import shutil
+        shutil.rmtree(self.d / "runs", ignore_errors=True)  # un run par seconde et par commit
+        for n in ("1000", "2000"):
+            (self.d / "releases" / n).mkdir(parents=True, exist_ok=True)
+            (self.d / "releases" / n / "manifest").write_text(f"sequence={n}\n")
+        bplab.ecrit_json(self.d / "etat.json", {"dernier_sain": {"commit": "c" * 40, "sequence": 1000}})
+        bplab.publie(self.d / "releases" / "2000")
+        self.appels = []
+        self.orig = {n: getattr(bplab, n) for n in ("interroge", "fait_candidat_commit", "demande_ota", "time")}
+        bplab.fait_candidat_commit = lambda c: self.appels.append("candidat") or {"commit": c, "sequence": 2000}
+        bplab.demande_ota = lambda: self.appels.append("ota")
+
+        class T:
+            @staticmethod
+            def sleep(_):
+                pass
+        bplab.time = T
+
+    def tearDown(self):
+        for n, v in self.orig.items():
+            setattr(bplab, n, v)
+
+    def servi(self):
+        return (self.d / "canal" / "lab").resolve().name
+
+    def test_cible_muette_rien_n_est_publie(self):
+        bplab.interroge = lambda *c: {}
+        r = bplab.deploie(SHA)
+        self.assertEqual(r["bascule"], "INJOIGNABLE_AVANT")
+        self.assertNotIn("candidat", self.appels)
+        self.assertNotIn("ota", self.appels)
+        self.assertEqual(self.servi(), "1000")
+
+    def test_candidat_deja_publie_retire_si_cible_muette(self):
+        bplab.interroge = lambda *c: {}
+        bplab.deploie(SHA, deja_publie=True)
+        self.assertEqual(self.servi(), "1000")
+
+    def test_candidat_non_installe_retire(self):
+        bplab.interroge = lambda *c: {"update-status": {"boot_id": 7, "build_commit": "aaaaaaaaaaaa"}}
+        orig = bplab.attend_bascule
+        bplab.attend_bascule = lambda avant, commit: ("NON_INSTALLE", dict(avant), 0)
+        orig_cap = bplab.capture
+        bplab.capture = lambda *a, **k: {}
+        try:
+            r = bplab.deploie(SHA, retablir_si_echec=False)
+        finally:
+            bplab.attend_bascule, bplab.capture = orig, orig_cap
+        self.assertEqual(r["canal"], "DERNIER_SAIN")
+        self.assertEqual(self.servi(), "1000")
+
+
 if __name__ == "__main__":
     unittest.main()
