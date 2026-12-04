@@ -47,39 +47,29 @@ def verifie(s: str, cargo: str) -> list:
     fautes = []
     d = corps(s, "fn differe(octets: &[u8]) {")
     boucle = d.find("loop {")
-    numero = d.find("DIFFEREE_NUMERO.fetch_add(1")
-    pose = d.find("DIFFEREES[cpu].range_morceaux(DIFFEREE_REPERE + octets.len()")
+    pose = d.find("if marqueur_publie && range_differee(cpu, octets)")
+    marque = d.find("publie_marqueur(cpu, |marqueur| range_differee(cpu, marqueur))")
     place = d.find("if total + 2 > DIFFEREES_OCTETS || !fait_place_differee(debut) {")
-    # La perte passe par `retiens_perte` (BOUCHAUD_CONSOLE_PERTE_SIGNALEE_V1) :
-    # comptee ET signalee dans le flux par un marqueur [CONSOLE-PERTE]. C'est
-    # le SEUL endroit qui compte une ligne perdue, et `differe` son seul appel.
     perdue = d.find("retiens_perte(cpu, octets)")
-    if not 0 <= boucle < numero < pose < place < perdue:
-        fautes.append("differe : ligne perdue sans tentative de faire de la place")
+    admission = corps(s, "fn range_differee(cpu: usize, octets: &[u8]) -> bool {")
+    numero = admission.find("DIFFEREE_NUMERO.fetch_add(1")
+    if not 0 <= boucle < marque < pose < place < perdue or not (
+        0 <= admission.find("CONSOLE.ecrits()") < numero < admission.find("DIFFEREES[cpu].range_morceaux(")
+    ):
+        fautes.append("differe : ordre du marqueur, du repere ou de la contre-pression perdu")
     r = corps(s, "fn retiens_perte(cpu: usize, ligne: &[u8]) {")
-    if d.count("retiens_perte(") != 1 or s.count("retiens_perte(") != 2 \
-            or s.count("LIGNES_PERDUES.fetch_add(1") != 1 or r.count("LIGNES_PERDUES.fetch_add(1") != 1:
-        fautes.append("differe : autre chemin de perte")
-    a = corps(s, "fn ajoute_perte(cpu: usize, lignes: u64, octets: u64) {")
-    if "ajoute_perte(cpu, lignes, octets)" not in r or "PERTES_EN_ATTENTE[cpu].fetch_update(" not in a:
-        fautes.append("retiens_perte : la perte n'est plus signalee dans le flux")
-    # Comptage exact : le champ des octets sature, il ne deborde jamais sur
-    # celui des lignes.
-    if a.count(".saturating_add(") != 2 or a.count(".min(u32::MAX as u64)") != 2:
-        fautes.append("ajoute_perte : debordement possible du champ des octets sur les lignes")
-    # BOUCHAUD_CONSOLE_PERTE_ORDONNEE_V1 : les marqueurs de TOUS les coeurs
-    # entrent dans l'anneau sous son verrou, avant la ligne du detenteur, en
-    # debut de ligne ; un marqueur qui ne tient pas rend sa perte (jamais
-    # comptee signalee sans etre rangee) ; le fil range la derniere perte.
-    m = corps(s, "fn range_marqueurs_sous_verrou(prefixe: &[u8], horodatage: u64, reserve: usize) {")
-    swap, echec, signal = m.find(".swap(0, Ordering::AcqRel)"), m.find("if !fait {"), m.find("PERTES_SIGNALEES.fetch_add(")
-    if not (0 <= swap < echec < signal) or "ajoute_perte(cpu, attente >> 32, attente & 0xffff_ffff);" not in m[echec:signal]:
-        fautes.append("range_marqueurs_sous_verrou : marqueur perdu ou compte signale sans etre range")
+    if d.count("retiens_perte(") != 1 or s.count("retiens_perte(") != 2 or (
+        s.count("LIGNES_PERDUES.fetch_add(1") != 1 or r.count("LIGNES_PERDUES.fetch_add(1") != 1
+        or "PERTES_EN_ATTENTE[cpu].note(ligne.len());" not in r
+    ):
+        fautes.append("differe : autre chemin de perte ou dette oubliee")
+    m = corps(s, "fn range_marqueurs_sous_verrou(prefixe: &[u8], horodatage: u64, reserve: usize) -> bool {")
+    if not (0 <= m.find("if !publie_marqueur(") < m.find("CONSOLE.range_morceaux(total,") < m.find("if fait {") < m.find("return false;")):
+        fautes.append("range_marqueurs_sous_verrou : publication ou refus perdu")
     rc = corps(s, "fn range_console(octets: &[u8], reserve: usize) -> Result<(), RefusConsole> {")
-    prise, marque, ligne, rendu = (rc.find("Ok(_) => break,"), rc.find("range_marqueurs_sous_verrou(prefixe.octets(), debut, reserve);"),
-                                   rc.find("CONSOLE.range_morceaux(total,"), rc.find("CONSOLE_VERROU.store(0, Ordering::Release);"))
-    if not (0 <= prise < marque < ligne < rendu) or "if debut_ligne {\n        range_marqueurs_sous_verrou" not in rc:
-        fautes.append("range_console : marqueurs hors verrou, apres la ligne ou au milieu d'une ligne")
+    if not (0 <= rc.find("Ok(_) => break,") < rc.find("let marqueurs_publies = range_marqueurs_sous_verrou(")
+            < rc.find("&& marqueurs_publies") < rc.find("CONSOLE.range_morceaux(total,") < rc.find("CONSOLE_VERROU.store(0, Ordering::Release);")):
+        fautes.append("range_console : une ligne peut depasser le marqueur")
     fil = corps(s, "fn fil_console() -> ! {")
     if fil.find("range_pertes_en_attente();") < 0 or not fil.find("range_pertes_en_attente();") < fil.find("CONSOLE_FIL_ENDORMI.store(true"):
         fautes.append("fil_console : la derniere perte attend une ligne de son coeur")
@@ -111,11 +101,10 @@ def verifie(s: str, cargo: str) -> list:
 
 def negatifs(s: str, cargo: str) -> list:
     mutations = [
-        ("perte silencieuse", "    ajoute_perte(cpu, lignes, octets);\n}", "    let _ = (lignes, octets);\n}"),
-        ("octets debordant sur les lignes", "let o = (v & 0xffff_ffff).saturating_add(octets).min(u32::MAX as u64);",
-         "let o = (v & 0xffff_ffff) + octets;"),
-        ("marqueur sous verrou perdu", "            ajoute_perte(cpu, attente >> 32, attente & 0xffff_ffff);\n            return;", "            return;"),
-        ("marqueurs apres la ligne", "    if debut_ligne {\n        range_marqueurs_sous_verrou(prefixe.octets(), debut, reserve);\n    }\n", ""),
+        ("perte silencieuse", "PERTES_EN_ATTENTE[cpu].note(ligne.len());", ""),
+        ("ligne courte differee avant marqueur", "if marqueur_publie && range_differee(cpu, octets)", "if range_differee(cpu, octets)"),
+        ("refus de marqueur ignore", "}) { return false; }", "}) { continue; }"),
+        ("ligne courte centrale avant marqueur", "&& marqueurs_publies", ""),
         ("derniere perte oubliee au repos", "        range_pertes_en_attente();\n        if !CONSOLE.est_vide() {", "        if !CONSOLE.est_vide() {"),
         ("perte immediate", "if total + 2 > DIFFEREES_OCTETS || !fait_place_differee(debut) {",
          "if true {"),

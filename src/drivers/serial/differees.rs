@@ -12,7 +12,7 @@
 //! Module pur (atomiques et `UnsafeCell`) : `tools/serie/test_differees.rs`.
 
 use core::cell::UnsafeCell;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 pub struct Anneau<const N: usize> {
     /// Position de lecture (croissante), ecrite par le lecteur seul.
@@ -299,23 +299,60 @@ pub fn marqueur_perte(tampon: &mut [u8], cpu: usize, lignes: u64, octets: u64) -
     }
 }
 
-/// Le contenu d'un marqueur de perte (`lignes`, `octets`), si `ligne` en est
-/// un : `[CONSOLE-PERTE] cpu=C lignes=L octets=B`.
-pub fn lis_marqueur_perte(ligne: &[u8]) -> Option<(u64, u64)> {
-    const TETE: &[u8] = b"[CONSOLE-PERTE] ";
-    if !ligne.starts_with(TETE) {
-        return None;
-    }
-    let champ = |nom: &[u8]| -> Option<u64> {
-        let debut = ligne.windows(nom.len()).position(|w| w == nom)? + nom.len();
-        let chiffres = ligne[debut..].iter().take_while(|b| b.is_ascii_digit());
-        let mut v: u64 = 0;
-        let mut vu = false;
-        for b in chiffres {
-            v = v.checked_mul(10)?.checked_add(u64::from(b - b'0'))?;
-            vu = true;
+/// Un seul producteur de pertes par coeur, interruptions masquees.
+pub struct Pertes {
+    sequence: AtomicU64,
+    lignes: AtomicU64,
+    octets: AtomicU64,
+    signalees: AtomicU64,
+    octets_signales: AtomicU64,
+    publication: AtomicBool,
+}
+
+impl Pertes {
+    pub const fn neuf() -> Self {
+        Self {
+            sequence: AtomicU64::new(0), lignes: AtomicU64::new(0), octets: AtomicU64::new(0),
+            signalees: AtomicU64::new(0), octets_signales: AtomicU64::new(0),
+            publication: AtomicBool::new(false),
         }
-        vu.then_some(v)
-    };
-    Some((champ(b" lignes=")?, champ(b" octets=")?))
+    }
+
+    pub fn note(&self, octets: usize) {
+        self.sequence.fetch_add(1, Ordering::SeqCst);
+        self.octets.fetch_add(octets as u64, Ordering::SeqCst);
+        self.lignes.fetch_add(1, Ordering::SeqCst);
+        self.sequence.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub fn bilan(&self) -> (u64, u64) {
+        let signalees = self.signalees.load(Ordering::Acquire);
+        (signalees, self.lignes.load(Ordering::Acquire).wrapping_sub(signalees))
+    }
+
+    /// Une seule tentative, y compris si une IRQ interrompt le publieur.
+    /// La dette reste visible jusqu'au commit dans l'anneau ou sur le port.
+    /// Les pertes survenues pendant la copie appartiennent au prochain marqueur.
+    pub fn publie(&self, range: impl FnOnce(u64, u64) -> bool) -> bool {
+        if self.bilan().1 == 0 { return true; }
+        if self.publication.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+            return false;
+        }
+        let seq = self.sequence.load(Ordering::SeqCst);
+        let lignes = self.lignes.load(Ordering::SeqCst);
+        let octets = self.octets.load(Ordering::SeqCst);
+        let fait = if seq & 1 != 0 || seq != self.sequence.load(Ordering::SeqCst) {
+            false
+        } else {
+            let n = lignes.wrapping_sub(self.signalees.load(Ordering::Relaxed));
+            let taille = octets.wrapping_sub(self.octets_signales.load(Ordering::Relaxed));
+            if n == 0 { true } else if range(n, taille) {
+                self.octets_signales.store(octets, Ordering::Relaxed);
+                self.signalees.store(lignes, Ordering::Release);
+                true
+            } else { false }
+        };
+        self.publication.store(false, Ordering::Release);
+        fait
+    }
 }
