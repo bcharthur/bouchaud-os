@@ -23,7 +23,7 @@ struct FaultClusterCandidate {
 }
 
 fn fault_cluster_candidates(
-    regions: &[Promesse],
+    regions: &crate::kernel::vma::Carte,
     current_page: u64,
 ) -> Vec<FaultClusterCandidate> {
     let page_size = crate::kernel::vmm::PAGE_SIZE;
@@ -59,9 +59,8 @@ fn fault_cluster_candidates(
         {
             break;
         }
-        let unique = regions.iter().filter(|candidate| {
+        let unique = regions.recouvrantes(next, next_end).filter(|candidate| {
             matches!(candidate.backing, PromesseBacking::File { .. })
-                && candidate.chevauche(next, next_end)
         }).count() == 1;
         if !unique { break; }
         match region.backing {
@@ -91,7 +90,7 @@ fn fault_cluster_candidates(
 fn fault_cluster_after_clean(
     processus: &Arc<Process>,
     fault_pml4: u64,
-    regions: &[Promesse],
+    regions: &crate::kernel::vma::Carte,
     current_page: u64,
 ) {
     let candidates = fault_cluster_candidates(regions, current_page);

@@ -1120,6 +1120,11 @@ pub(crate) struct AddressSpaceIdentity {
     retiring: AtomicBool,
     quiescence_seq: AtomicU64,
     quiescence_waiter: AtomicU64,
+    /// BOUCHAUD_INVALIDATION_EN_VOL_V1 : invalidations preparees (PTE deja
+    /// modifiees) dont les acquittements ne sont pas encore recus. Tant
+    /// qu'il y en a une, une PTE absente n'implique pas l'absence de
+    /// traduction ailleurs (equivalent de `tlb_flush_pending` de Linux).
+    invalidations_en_vol: AtomicU64,
 }
 
 impl AddressSpaceIdentity {
@@ -1227,19 +1232,44 @@ impl AddressSpaceIdentity {
     }
 }
 
+/// Retraits sans aucune PTE presente : shootdown evite
+/// (BOUCHAUD_INVALIDATION_UTILE_V1).
+static INVALIDATIONS_EVITEES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+pub fn invalidations_evitees() -> u64 {
+    INVALIDATIONS_EVITEES.load(Ordering::Relaxed)
+}
+
 /// Invalidation distante preparee pendant une mutation de tables, puis executee
 /// seulement apres avoir relache le BKL et tout emprunt de `Process`.
-#[derive(Clone, Copy)]
 pub struct TlbInvalidation {
     pml4: u64,
     active_cpus: u64,
     start: u64,
     len: u64,
+    /// L'espace dont `invalidations_en_vol` compte cette invalidation ;
+    /// rendu (decompte) quand elle est executee, ou abandonnee.
+    en_vol: Option<Arc<AddressSpaceIdentity>>,
 }
 
 impl TlbInvalidation {
+    /// Attend les acquittements de tous les coeurs vises ; le decompte « en
+    /// vol » est rendu ensuite (`Drop`), jamais avant.
     pub fn execute(self) {
         smp::shootdown_tlb(self.pml4, self.active_cpus, self.start, self.len);
+    }
+
+    /// La meme invalidation, sans le decompte (qui reste a son proprietaire).
+    fn sans_decompte(&self) -> TlbInvalidation {
+        TlbInvalidation { en_vol: None, ..*self }
+    }
+}
+
+impl Drop for TlbInvalidation {
+    fn drop(&mut self) {
+        if let Some(identite) = self.en_vol.take() {
+            identite.invalidations_en_vol.fetch_sub(1, Ordering::Release);
+        }
     }
 }
 
@@ -1252,8 +1282,10 @@ pub struct UnmapRetirement {
 }
 
 impl UnmapRetirement {
+    /// L'invalidation a executer. Le decompte « en vol » reste porte par la
+    /// retraite et n'est rendu qu'a `finish_unmap` (apres l'execution).
     pub fn invalidation(&self) -> TlbInvalidation {
-        self.invalidation
+        self.invalidation.sans_decompte()
     }
 
     /// Combien de frames `finish_unmap` aura a rendre. Sert au marqueur de
@@ -1385,6 +1417,7 @@ impl AddressSpace {
                 retiring: AtomicBool::new(false),
                 quiescence_seq: AtomicU64::new(0),
                 quiescence_waiter: AtomicU64::new(u64::MAX),
+                invalidations_en_vol: AtomicU64::new(0),
             }),
             tables: Vec::new(),
             pages: hashbrown::HashSet::new(),
@@ -1419,11 +1452,24 @@ impl AddressSpace {
 
     #[inline]
     fn invalidation(&self, start: u64, len: u64) -> TlbInvalidation {
+        // BOUCHAUD_SHOOTDOWN_MASQUE_ORDONNE_V1 : les ecritures de PTE qui
+        // precedent DOIVENT etre globalement visibles avant la lecture du
+        // masque. Sans barriere, x86 peut satisfaire cette lecture avant que
+        // le tampon d'ecriture ne soit vide (INVLPG n'est pas documente
+        // serialisant sur AMD) : un coeur qui active l'espace a cet instant
+        // (`mark_active`, RMW verrouille, PUIS ecriture de CR3) pourrait a la
+        // fois manquer au masque lu ici et parcourir l'ancienne PTE -- une
+        // traduction perimee que personne n'invaliderait. Avec la barriere
+        // des deux cotes (Dekker) : ou bien son bit est lu, ou bien son
+        // parcours voit la PTE neuve.
+        self.identity.invalidations_en_vol.fetch_add(1, Ordering::AcqRel);
+        core::sync::atomic::fence(Ordering::SeqCst);
         TlbInvalidation {
             pml4: self.pml4,
             active_cpus: self.active_cpus(),
             start,
             len,
+            en_vol: Some(Arc::clone(&self.identity)),
         }
     }
 
@@ -1666,6 +1712,7 @@ impl AddressSpace {
         let end = (virt + len + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
         let mut page = start;
         let mut retired: Vec<u64> = Vec::new();
+        let mut presentes_retirees = 0usize;
         // Fin du bloc de 2 Mio dont la table des pages est connue presente :
         // la verification n'est faite qu'une fois par bloc, pas par page.
         let mut table_vue_jusqu_a = 0u64;
@@ -1695,6 +1742,7 @@ impl AddressSpace {
                 None
             };
             if let Some(old) = removed {
+                presentes_retirees += 1;
                 self.resident.unmapped(old);
                 let phys = old & ADDR_MASK;
                 if self.pages.contains(&phys) {
@@ -1704,8 +1752,31 @@ impl AddressSpace {
             page += PAGE_SIZE;
         }
 
+        // BOUCHAUD_INVALIDATION_UTILE_V1 : AUCUNE PTE PRESENTE RETIREE, AUCUN
+        // SHOOTDOWN. Un TLB x86 ne garde jamais une traduction NON PRESENTE, et
+        // toute traduction retiree plus tot a eu son propre shootdown : il n'y a
+        // rien a invalider ailleurs. Les tables intermediaires ne sont pas
+        // liberees ici (pas de cache de structure a vider). Avant, chaque
+        // `madvise(DONTNEED)` ou `munmap` d'une plage jamais touchee (reserves
+        // de mimalloc, gardes de pile) payait un aller-retour d'IPI vers tous
+        // les coeurs actifs de l'espace, et l'attente de leurs acquittements.
+        //
+        // BOUCHAUD_INVALIDATION_EN_VOL_V1 : sauf si une invalidation de cet
+        // espace est encore en vol. Un munmap concurrent a pu retirer ces
+        // PTE, rendre le verrou mm et attendre ses ACK : un autre coeur garde
+        // encore l'ancienne traduction. Retourner sans attendre laisserait
+        // l'appelant remapper l'adresse (MAP_FIXED) et un fil prevenu ecrire
+        // dans l'ancienne frame. On invalide alors normalement.
+        let invalidation = if presentes_retirees == 0
+            && self.identity.invalidations_en_vol.load(Ordering::Acquire) == 0
+        {
+            INVALIDATIONS_EVITEES.fetch_add(1, Ordering::Relaxed);
+            TlbInvalidation { pml4: self.pml4, active_cpus: 0, start, len: end.saturating_sub(start), en_vol: None }
+        } else {
+            self.invalidation(start, end.saturating_sub(start))
+        };
         UnmapRetirement {
-            invalidation: self.invalidation(start, end.saturating_sub(start)),
+            invalidation,
             frames: retired,
             #[cfg(feature = "banc-gpu-venus")]
             _baux_gpu: self.baux_gpu.iter().filter(|bail| bail.debut < end && bail.fin > start)
