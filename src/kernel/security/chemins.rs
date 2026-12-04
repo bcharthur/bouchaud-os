@@ -257,3 +257,12 @@ pub fn ecriture_permise(profile: SecurityProfile, path: &str) -> bool {
     }
     joue_du_son(profile) && path == "/dev/dsp"
 }
+
+/// BOUCHAUD_RENDU_AUXILIAIRE_WASM_V1 -- le SEUL programme qu'un moteur de rendu
+/// (`BrowserContent`) peut lancer : le compilateur WebAssembly de LibWasm
+/// (Cranelift), livre a cote de WebContent, ou LibWasm le cherche
+/// (`resolve_cranelift_compiler_path`, « sibling-of-self »). Equivalent du
+/// landlock amont (`RendererSandboxLinux.cpp` : lecture+execution de CE
+/// chemin seul). Le fils garde le contexte de securite de son appelant
+/// (`fork` puis `execve` : meme profil, memes capacites, `no_new_privs`).
+pub const COMPILATEUR_WASM: &str = "/usr/libexec/ladybird/cranelift-compiler";

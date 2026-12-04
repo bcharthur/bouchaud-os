@@ -47,7 +47,8 @@ REQUIRED_FILES = ELF_RUNTIME + (
 # present mais non declare, declare mais absent, ou divergent -> refus.
 # Avant, `BouchaudServices` (executable multi-appels, BOUCHAUD_SERVICES_UNIQUES)
 # arrivait dans l'artefact sans figurer au manifeste, donc sans verification.
-OPTIONAL_ELF = ("BouchaudServices",)
+# BOUCHAUD_CRANELIFT_STATIQUE_V1 : l auxiliaire du JIT WebAssembly (musl static-pie).
+OPTIONAL_ELF = ("BouchaudServices", "cranelift-compiler")
 MANIFEST_NAME = "BOUCHAUD_ARTIFACT_MANIFEST.json"
 
 

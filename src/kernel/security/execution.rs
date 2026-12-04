@@ -41,6 +41,16 @@ pub const fn appelant_peut_executer(profil: super::profile::SecurityProfile) -> 
     }
 }
 
+/// BOUCHAUD_RENDU_AUXILIAIRE_WASM_V1 : la seule exception a la porte de
+/// l'appelant. Un `BrowserContent` peut lancer EXACTEMENT
+/// `chemins::COMPILATEUR_WASM` (chemin canonique, pas de prefixe) ; aucun
+/// autre profil sandboxe, aucun autre chemin. Le fils herite du contexte
+/// confine de l'appelant : l'exception n'eleve rien.
+pub fn auxiliaire_du_rendu(profil: super::profile::SecurityProfile, chemin_canonique: &str) -> bool {
+    profil == super::profile::SecurityProfile::BrowserContent
+        && chemin_canonique == super::chemins::COMPILATEUR_WASM
+}
+
 pub fn authorize_node(path: &str, node: usize, cwd: usize) -> Result<(), &'static str> {
     // Le profil de l'APPELANT d'abord. `policy::launch` classe la CIBLE ; sans
     // ce controle, la question « qui lance » n'etait posee nulle part.
@@ -50,7 +60,13 @@ pub fn authorize_node(path: &str, node: usize, cwd: usize) -> Result<(), &'stati
     // porte ne s'applique pas.
     if crate::kernel::task::in_user_task() {
         let appelant = policy::current();
-        if !appelant_peut_executer(appelant.profile) {
+        let auxiliaire = auxiliaire_du_rendu(appelant.profile,
+            filesystem::canonical_from_node(cwd, path).as_str());
+        if auxiliaire {
+            crate::kernel::dmesg::log_fmt(format_args!(
+                "EXEC_AUXILIAIRE_RENDU pid={} chemin={} profil=herite", appelant.pid, super::chemins::COMPILATEUR_WASM));
+        }
+        if !appelant_peut_executer(appelant.profile) && !auxiliaire {
             audit::deny(
                 appelant.pid,
                 appelant.credentials.euid,
