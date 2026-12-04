@@ -1,10 +1,15 @@
-# Bouchaud OS — architecture product truth (P1)
+# Architecture produit · frontières vérifiées
 
-> **Relevé 30/11/2026 :** Audit STATIC historique du 16 octobre. Le noyau expose maintenant l’ABI 1.7 ; voir [contrat](NATIVE_ABI.md). Les garanties de runtime nécessitent leurs preuves propres.
+Sur main `9549e5f1`, la frontière privilégiée englobe pilotes, ordonnanceur, espace virtuel, réseau natif et la composition habituelle d’Atelier. En ring 3, les processus du navigateur et les services supervisés ont leurs espaces d’adressage et leurs contrats de communication. La politique A/B est partagée avec le chargeur via `update-core`. La capacité de confirmer la santé est distincte du droit d’installer dans le slot inactif. Les directions de migration du compositeur et de la politique réseau ne valent que pour les tranches effectivement exercées. [Parcours du code](ARCHITECTURE_CURRENT.md) · [Contrat produit et preuves](CODE_DOC_CONCORDANCE.md)
 
+| Propriété observable | Preuve et frontière |
+|---|---|
+| Exécuter un client natif | ABI 1.8 commune au noyau et au SDK, objets, droits et masque d’intérêt. [ABI](NATIVE_ABI.md) |
+| Confirmer ou retirer une mise à jour | OTA et santé sur la clé A/B réelle, reprise observée sur un lot en échec. La tenue à toutes les coupures secteur reste à qualifier. [Campagnes](TRIGKEY_CAMPAIGN.md) |
+| Ouvrir des pages modernes | GitHub et Paris rendus sur le lot du 4 décembre, exception JavaScript sur YouTube et défaut multi-onglets ouvert. [Mesures](PERF_LADYBIRD.md) |
+| Afficher le bureau sur machine réelle | GOP physique, composition VIRGL sur machine virtuelle, essais Vulkan sur renderer identifié. Le pilote AMD et le bureau quotidien restent des objectifs. [Graphisme](GRAPHICS_AUDIO_INPUT.md) |
 
-> Statut : audit de code source STATIC uniquement. Les preuves QEMU et PHYSICAL
-> doivent être collectées séparément et horodatées sur un commit/arbre exact.
+## Archive de la revue P1 du 16 octobre
 
 ## Revue critique externe (16 octobre 2026)
 

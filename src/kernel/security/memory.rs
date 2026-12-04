@@ -68,7 +68,7 @@ pub fn mprotect(
     let mut saw_mapping = false;
     let mut anonymous = false;
     let mut shared_nodes: Vec<usize> = Vec::new();
-    for vma in &mm.promesses {
+    for vma in mm.promesses.recouvrantes(addr, end) {
         if vma.debut >= end || vma.fin <= addr {
             continue;
         }

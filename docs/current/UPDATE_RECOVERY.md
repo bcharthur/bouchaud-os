@@ -1,6 +1,6 @@
 # Mise à jour atomique, santé, rollback et recovery — conception et frontières
 
-Ce document décrit **comment** la plateforme atomique fonctionne, **ce qui la prouve** et **où elle s'arrête**. Les verdicts, les SHA et les runs vivent dans un seul endroit : [status.json](status.json) (`atomic_platform`). Niveau de preuve de toute cette chaîne : **HOST + TCG**. Rien n'est KVM ni PHYSICAL.
+Le chargeur et les services natifs ont démarré sur le Trigkey, confirmé des candidats et exercé un retour au dernier slot sain. La qualification physique du 4 décembre porte sur `0d1be736`. Le rollback de `c7643021` est enregistré comme `REPRISE_DEMONTREE`. Les preuves cryptographiques HOST, les injections de panne QEMU et les essais physiques ont des périmètres distincts. [Rapports par SHA](TRIGKEY_CAMPAIGN.md) · [Incident de publication OTA](PHYSICAL_LAB.md)
 
 ## Architecture
 
@@ -31,7 +31,7 @@ La **politique** (candidat, bon, mauvais, essais, rollback, échecs répétés, 
 | Partition | Type GUID | Contenu |
 |---|---|---|
 | BOUCHAUD-ESP | EFI | le shim seul (`BOOTX64.EFI`) |
-| BOUCHAUD-META | `B0DC8A5D-0002-…` | 1 Mio brut : copie 0 (bloc 0), copie 1 (bloc 1), compteur d'échecs (bloc 2) |
+| BOUCHAUD-META | `B0DC8A5D-0002-…` | 1 Mio brut : copie 0 (bloc 0), copie 1 (bloc 1), compteur d'échecs (bloc 2), plancher anti-retour (blocs 3 et 4) |
 | BOUCHAUD-SYS-A / SYS-B | `…-0003-` / `…-0004-` | FAT : `BOUCHAUD-LOADER.EFI`, noyau, `boot.json`, ramdisk (userland système) |
 | BOUCHAUD-RECOVERY (option) | `…-0005-` | FAT : système minimal (même format qu'un slot) |
 | STATE | `…-0001-` | persistance utilisateur (`fs::persistance`) |
@@ -141,7 +141,7 @@ Le scénario QEMU `sans-cle` prouve une image normale : `confiance=0`, `begin` r
 
 Le manifeste signé prouve **qui** a publié une image, pas **qu'elle est plus récente** que celle installée.
 
-**`ANTI_ROLLBACK_POLICY = IMPLEMENTED (HOST + QEMU TCG)`** — `BOUCHAUD_ANTI_RETOUR_V1`. Rien n'est qualifié en PHYSICAL.
+**`ANTI_ROLLBACK_POLICY = IMPLEMENTED (HOST + QEMU TCG)`** — `BOUCHAUD_ANTI_RETOUR_V1`. La campagne physique de santé ne teste pas tous les refus de downgrade.
 
 ### Manifeste v2
 
@@ -228,7 +228,7 @@ Contrainte pour le futur mécanisme : distinguer
 
 ## Limites connues
 
-- Image Trigkey : le ramdisk doit embarquer `serviced`, `healthd`, `updated`, `logd`, sinon tout candidat est retiré (voulu). Ce n'est pas encore intégré à `build_trigkey_image.sh`, donc **aucun test physique A/B n'est prêt à réussir**.
+- L’image A/B du laboratoire embarque les services natifs. La preuve LAB ne qualifie pas les clés ni la distribution de production.
 - Le commit exige un volume à vidange réelle : un NVMe sans cache volatil (VWC=0) est refusé (sûr ; à assouplir en distinguant « pas de cache » de « inconnu »).
 - `verifie` (recovery) mesure le volume FAT (taille du BPB).
 - META et slots : prouvés sous QEMU NVMe seulement.

@@ -9,7 +9,12 @@ OOPIF — frame isolée dans un autre processus.
 Process swap — changement de WebContent pour autre site.  
 Backing store — mémoire de surface.  
 TCG — émulation QEMU.  
-KVM — virtualisation matérielle.  
+KVM — accélération de QEMU par le noyau Linux.
+
+WHPX — accélération de QEMU par Windows Hypervisor Platform.
+
+HOST — tests exécutés sur le système de développement.
+
 PHYSICAL — preuve sur TRIGKEY.  
 NNP — no_new_privs.  
 WPT — Web Platform Tests.  

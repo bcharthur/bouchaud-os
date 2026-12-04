@@ -1,4 +1,53 @@
-# Ladybird : campagne de performance (`BOUCHAUD_PERF_V1`)
+# Performances de Ladybird et de son noyau hôte
+
+## Wikipédia Paris · Memory Fabric, 4 décembre
+
+La mesure `sys/faute` divise le temps CPU système de WebContent par son nombre de fautes. Elle inclut le travail noyau du processus dans la fenêtre. La durée de navigation va du départ à la fin de chargement observée. Le volume de fautes varie avec les purges de l’allocateur. Les écarts relatifs ci-dessous utilisent la référence indiquée pour chaque ligne.
+
+| Plateforme et scénario | Référence → arbre mesuré | n | Mesure | Différence |
+|---|---|---|---|---|
+| KVM local, SMP16, 8 Gio, Paris, fenêtre 130 s | `49123198` → `2c5bcd5f`, VMA et pages propres | 3 par bras, entrelacées | médiane 21,6 → 17,7 µs/faute | −3,9 µs (−18 %) |
+| Même banc, IPI ciblés | `2c5bcd5f` → `de3e7355` | 3 par bras, nouvelle série | médiane 15,2 → 4,4 µs/faute | −10,8 µs (−71 %) |
+| Même banc, x2APIC invité | `de3e7355` → `c7f67eaf` | 3 par bras, nouvelle série | médiane 4,35 → 3,54 µs/faute | −0,81 µs (−19 %). Chargement médian 47,2 → 47,4 s |
+| Trigkey 5800H, USB A/B, Paris, 130 s | `cdb228a4` → `0d1be736` | 3 par image | CPU système médian 15,7 → 9,2 s | −6,5 s (−41 %) |
+| Même campagne physique | mêmes images | 3 par image | ≈6,0 → 2,7–3,1 µs/faute | −2,9 à −3,3 µs (≈48–55 %). Chargement à chaud 48 → 53 s |
+
+La série KVM complète passe de 21,6 à environ 3,5 µs/faute (−18,1 µs, −84 %). Les références de deux séries consécutives peuvent différer même sur le même commit. Le Trigkey reste en xAPIC. Sur `bfc84cd4`, le coût baissait déjà à 3,4–3,7 µs, mais **aucun des trois chargements n’aboutissait**. Seule différence du candidat suivant, `60a7aa5d` protège les deux écritures ICR contre une interruption. La page charge alors 3/3. Le gain physique porte sur le CPU noyau, sans amélioration établie du temps de chargement. [VMA](https://github.com/bcharthur/bouchaud-os/pull/406#issuecomment-7389539877) · [IPI](https://github.com/bcharthur/bouchaud-os/pull/406#issuecomment-7389966125) · [x2APIC](https://github.com/bcharthur/bouchaud-os/pull/406#issuecomment-7390485735) · [Trigkey et ICR](https://github.com/bcharthur/bouchaud-os/pull/406#issuecomment-7396883877)
+
+## Décomposer les coûts sur le Trigkey · 3 décembre
+
+Même page Paris, paramètre de navigation unique, navigateur relancé, trois passages par variante. Le premier suit le démarrage, les deux suivants réutilisent le cache de ressources. Les durées et le CPU système viennent des `rep1.log` à `rep3.log`, agrégés dans `~/.local/share/bouchaud-lab/preuves-locales/ladybird-campagne-20261203/resultats.json`. Le lot de référence a le fil de mesures de #401. Ces variantes peuvent cumuler plusieurs différences. La dernière colonne compare la moyenne des deux chargements à chaud avec celle de la référence du jour (57,5 s).
+
+| Variante (dossier) | SHA du lot | Chargement froid / chaud 1 / chaud 2 (s) | CPU système WebContent correspondant (s) | Écart à chaud |
+|---|---|---|---|---|
+| avant-metriques | `8b67d10bebf8` | 104,8 / 73,3 / 39,0 | 49,7 / 17,4 / 10,3 | -1,4 s (-2 %) |
+| ref | `9789ea034132` | 88,3 / 73,9 / 41,1 | 38,0 / 38,1 / 12,0 | 0,0 s (+0%) |
+| vma1 | `49379a331563` | 97,1 / 39,3 / 66,9 | 44,2 / 10,9 / 31,8 | -4,4 s (-8 %) |
+| vma2 | `e8d5ba600cf1` | 43,6 / 37,9 / 58,4 | 10,1 / 8,0 / 22,1 | -9,4 s (-16 %) |
+| ref-vdso | `44e56d88b343` | 106,0 / 91,6 / 39,9 | 56,3 / 49,5 / 13,2 | +8,2 s (+14 %) |
+| vdso-cumul | `cdb228a4ba70` | 84,8 / 52,6 / 36,2 | 30,1 / 17,0 / 9,0 | -13,1 s (-23 %) |
+| ref-purge | `f1be478b6845` | 55,3 / 37,4 / 30,7 | 4,1 / 3,0 / 2,6 | -23,5 s (-41 %) |
+| purge-cumul | `097c4d73e794` | 41,1 / 45,7 / 39,1 | 1,9 / 2,1 / 2,1 | -15,1 s (-26 %) |
+| retour | `cdb228a4ba70` | 61,5 / 36,7 / 67,1 | 20,2 / 9,0 / 28,1 | -5,6 s (-10 %) |
+
+Le fichier `build.txt` de `vdso-cumul` identifie `cdb228a4ba70`. Le lot, déjà présent sur la machine, a été mesuré sans nouveau rapport de bascule dans ce dossier. Les deux essais à chaud du bras cumul à 10 ms moyennent 42,4 s, ceux du bras de référence à 10 ms 34,1 s. La forte dispersion sur une même image limite l’attribution d’un gain à une seule modification. Le préchauffage n’a pas ici de paire isolée. La branche publiée `claude/essai-purge-10ms` porte l’essai séparé `d4e2c207`. Le diagnostic C22 KVM associé à la tête #402 `e8dcd54e` (checkout de fusion `e01dc116`) a réussi 6/6 à 10 ms. La qualification prolongée reste locale et inachevée dans `bo-purge`, le profil produit reste à 0 ms. [Diagnostic CI](https://github.com/bcharthur/bouchaud-os/actions/runs/47171220940/job/144538127384) · [Réconciliation VMA et vDSO](https://github.com/bcharthur/bouchaud-os/pull/402#issuecomment-7394974156)
+
+## Navigation et expériences comparatives
+
+| Environnement et image | Scénario et observation | Limite de la comparaison |
+|---|---|---|
+| PHYSICAL `8b67d10b`, 5800H | GitHub dépôt Ladybird sans fin à 75 s, Paris 38,9 s, YouTube sans fin en 60–75 s. Sept ouvertures du site bcharthur, dont trois après YouTube, et quatre de YouTube sans faute processus. | Un onglet à la fois, binaire différent du crash initial. La cause du SIGSEGV LibJS en multi-onglets reste ouverte. |
+| PHYSICAL `0d1be736`, même machine | GitHub 2/2 en 3,7–5,3 s. YouTube sans fin de chargement à 150 s, exception JavaScript au démarrage de WebContent. | Aucun ratio valide contre un chargement antérieur inachevé. La cause de l’objet indéfini reste à isoler. |
+| PHYSICAL `8b67d10b`, #400 | Compilateur Cranelift exécuté, sortie 0, résultat 60824992. WebAssembly 6/6/6 ms contre 191 ms pour le calcul JS (−185 ms, −97 %). | Microbenchmark du calcul. Le comparatif JIT/interpréteur QEMU est distinct. |
+| KVM SMP4 périodique forcé, branche #407, politique de `3ad7ae6e` | 10 passes off/on par bras sur la même image. Moyenne des P95 interactifs 1594 → 607 µs (−987 µs, −62 %), P99 1757 → 827 µs. Chaque bras a 9 OK et 1 ÉCHEC. | Off atteint 6,4 ms au pire. On échoue à améliorer la queue sur une passe (2367 contre 2325 µs). Diagnostic `e92f66a8` écarte deux hypothèses. PHYSICAL non joué. |
+| Binaire Linux natif (Ladybird `cdfe5f8`) / Bouchaud KVM SMP16 (`86454f201507`), même PC Ryzen 7 7800X3D | Ladybird, Paris, 27,2 / 27,6 s (+0,4 s, +1,5 %). Une paire du 3 décembre, fichiers `linux-essai-rip2.json` et `kvm-wiki/propre.log` du scratchpad Claude. | Linux mesure jusqu’à la sortie du processus, Bouchaud entre les marqueurs start et finish. Les répétitions ne sont pas appariées et les métriques diffèrent. Aucune parité établie. |
+| Linux natif, essai CSS local, épingle Ladybird `cdfe5f8` | `ab-workspace/avant-{1,2,3}.txt` 40,0 / 31,4 / 69,1 s. Après 66,9 / 64,2 / 33,4 s. Médianes 40,0 → 64,2 s (+24,2 s, +61 %). | Durée jusqu’à la sortie du processus, variation élevée. Aucun gain du patch de workspace CSS démontré. |
+
+[Navigation du lot 3](https://github.com/bcharthur/bouchaud-os/pull/397#issuecomment-7380175784) · [Navigation et mimalloc du 4 décembre](https://github.com/bcharthur/bouchaud-os/pull/397#issuecomment-7397214332) · [Cranelift](https://github.com/bcharthur/bouchaud-os/pull/400) · [Réveils et résidu](https://github.com/bcharthur/bouchaud-os/pull/407#issuecomment-7395793904)
+
+## Archives des campagnes antérieures
+
+### Ladybird : campagne de performance (`BOUCHAUD_PERF_V1`)
 
 Ce document ne contient que des **mesures** (QEMU TCG, CI).
 
