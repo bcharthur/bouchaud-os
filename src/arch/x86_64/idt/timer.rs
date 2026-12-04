@@ -225,8 +225,10 @@ extern "x86-interrupt" fn timer_interrupt_handler(stack: InterruptStackFrame) {
     if preempt_now {
         dispatch_irq_preempt(PREEMPT_SOURCE_TIMER, preempt_ciblee);
     } else if !quantum && interrupted_user
+        // Une borne interactive périmée (réveil par signal ou futex) ne
+        // justifie aucune entrée si le prochain balayage global est futur.
         && crate::kernel::task::prochaine_echeance_interactive_ns(blackbox_cpu)
-            <= timer::monotonic_ns()
+            .max(crate::kernel::task::prochaine_echeance_ns()) <= timer::monotonic_ns()
         && crate::kernel::task::in_user_task()
     {
         // Au tic du PIT entre deux quantums, servir un dormeur interactif
