@@ -1,5 +1,9 @@
 # SMP-NG3 TLB shootdown
 
+**Code de main au 4 décembre.** #406 cible les IPI au masque lu après barrière et traite les invalidations en vol. Le couple destination/commande xAPIC est écrit interruptions masquées. La barrière de retrait CR3 reste distincte. [Parcours et sources](../current/ARCHITECTURE_CURRENT.md) · [Preuves](../current/FABRIC_STATUS.md)
+
+## Conception et essais antérieurs
+
 ## Protocole
 
 Chaque CPU logique possède une slot d'émission atomique. Une génération non

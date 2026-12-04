@@ -1,5 +1,7 @@
 # SUPER P10+ — de la présentation virtio-gpu 2D vers une pipeline accélérable
 
+> Archive · étapes graphiques du plan initial. Pour le périmètre du 4 décembre 2026, consulter la [référence courante](GRAPHICS_AUDIO_INPUT.md).
+
 > Ce document distingue **présentation** (copier des pixels rendus par le
 > processeur vers un écran) et **accélération** (faire calculer les pixels par
 > un GPU). Depuis le 10 novembre 2026, sous QEMU VIRGL, la **composition** des

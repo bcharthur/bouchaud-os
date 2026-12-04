@@ -1,34 +1,18 @@
-# État courant
+# État au 4 décembre 2026
 
-> **Actualisation du 30/11/2026 :** voir [FABRIC_STATUS.md](FABRIC_STATUS.md) pour le relevé courant, les PR, les limites de preuve et les priorités. Les observations datées ci-dessous sont historiques et ne qualifient pas le main actuel.
-
-
-**GitHub est la source de vérité courante ; [status.json](status.json) est un relevé daté.** Les anciennes preuves conservent leurs SHA et leurs périmètres.
-
-| Question | Où |
+| Périmètre | Dernier constat vérifié |
 |---|---|
-| Quel `main`, à quelle date ? | `status.json` → `observed_main_head`, `as_of` |
-| Y a-t-il un candidat de qualification ? | `status.json` → `candidate`, `fabric_snapshot` |
-| Quelles PR sont ouvertes, empilées ou non ? | `status.json` → `open_prs` ; les deltas non fusionnés ne sont pas livrés ; le code commun peut déjà être intégré |
-| Les workflows du push de `main` | `status.json` → `current_observation.post_merge_runs` (les anciens `ci.*` sont historiques) |
-| Les workflows d'un SHA de branche qualifié | `status.json` → `ci.push_<sha>`, `ci.pr*` ; le SHA final d'une PR et ses checks : la PR elle-même |
-| Verdicts sécurité de la chaîne de mise à jour | `status.json` → `atomic_platform.security_verdicts` (+ `security_details`) |
-| Verdicts fonctionnels A/B, recovery, persistance, services | `status.json` → `atomic_platform.functional_verdicts` |
-| Niveau de preuve | `status.json` → `atomic_platform.proof_levels` : **HOST + TCG ; ni KVM ni PHYSICAL** |
-| P13 | `status.json` → `p13` : SMP1/2/4 PASS ; SMP8 `PENDING_DEDICATED_KVM8` ; final `BLOCKED_BY_RUNNER_PROVISIONING` |
-| Protection de `main` | `status.json` → `current_observation.protection` ; protection active observée, quatre checks requis |
-| PHYSICAL | `status.json` → `physical` = `NOT_STARTED` ([TRIGKEY_CAMPAIGN.md](TRIGKEY_CAMPAIGN.md)) |
-| Limites et bloquants | `status.json` → `limitations`, `known_blockers` ; détail et priorités : [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) |
-| Anomalies ouvertes | `status.json` → `open_anomalies` |
+| Code publié | `main@9549e5f17035a6b5d5e03f4826f2e5a9ae5e9f38` après #406. #396 a livré le laboratoire et l’ABI 1.8, #403 la politique SMP8 et #404 la confirmation d’une perte sur le même épisode prêt. |
+| Candidats | #397 regroupe quinze anciennes PR fermées. #398–401 ciblent sa branche, #402 cible #401. #405 et #407 ciblent main. Les lignes du [registre](PR_EVIDENCE_REGISTER.md) donnent les têtes et checks. |
+| Machine réelle | `0d1be736`, USB A/B, santé confirmée, précédent sain `cdb228a4`. La campagne de navigation sur cette image composée a son propre verdict. [Journal](TRIGKEY_CAMPAIGN.md) |
+| Local | Qualification renforcée de mimalloc en préparation dans `bo-purge`, essai physique antérieur déjà tracé. Travaux GPU locaux à préserver. [Passation](../../BOUCHAUD_AI_CONTEXT.md) |
+| Qualification globale | Les résultats post-fusion sont dans `current_observation.post_merge_runs`. La tête main n’a pas de qualification physique identifiée. [Instantané](status.json) |
 
-## Lire un verdict
+Sur le push `9549e5f1`, **8 workflows sur 9 réussissent**. P13 échoue au banc `primitives / reveil-precis`. Au tour 2 du bras off, le P99 interactif est de 2977 µs contre 2797 µs en classe normale, le pire cas de 3081 contre 2822 µs. P3 est en `QUALIFIE_ECHEC`, 7 bras valides sur 8, verdict A/B `NON_CONVAINCANT`. La cause du retard reste ouverte. [Job P13 KVM SMP4](https://github.com/bcharthur/bouchaud-os/actions/runs/47293388253/job/144906997048)
 
-- `PASS` : la preuve nommée a tourné et est verte, au niveau indiqué (HOST = tests hôte, TCG = QEMU émulé). Jamais extrapolé à KVM ni au matériel.
-- `NOT_IMPLEMENTED` : le mécanisme n'existe pas (clé de production, anti-rollback) ; c'est voulu et documenté dans [UPDATE_RECOVERY.md](UPDATE_RECOVERY.md).
-- `NON_QUALIFYING` : un échec existe et sa cause n'est pas établie ; il n'est ni effacé ni requalifié en infra sans preuve (SIGCHLD multi-fils, voir ci-dessous).
-- `BLOCKED_*` : action humaine requise.
+Un verdict porte sur une propriété, un SHA, une plateforme et un protocole. Une mesure non qualifiante ou une étape non jouée conserve son statut. Les campagnes antérieures restent accessibles par SHA.
 
-## SIGCHLD multi-fils (run 41648148378, `main@992e67e1`)
+## Archive de diagnostic · SIGCHLD multi-fils (run 41648148378, `main@992e67e1`)
 
 `p13-primitives-noyau / primitives / probes` : `SIGCHLD_MULTIFIL_ECHEC n=1` dans la passe TCG ; les trois passes KVM du même job sont 8/8.
 

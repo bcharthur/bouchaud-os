@@ -1,10 +1,10 @@
 {
   "schema_version": 2,
-  "as_of": "2026-11-30",
-  "observed_main_head": "f718decd56f2d2c04c6dbf7870709c242b39352e",
+  "as_of": "2026-12-04",
+  "observed_main_head": "9549e5f17035a6b5d5e03f4826f2e5a9ae5e9f38",
   "head_kind": "main_head_at_snapshot",
   "default_branch": "main",
-  "baseline_status": "FUNCTIONAL_REFERENCE_HISTORICAL_CURRENT_DOC_ONLY_DELTA",
+  "baseline_status": "MAIN_POST_MERGE_OBSERVED",
   "ladybird_upstream": "cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6",
   "p_lots": {
     "P1": "UNKNOWN",
@@ -19,7 +19,7 @@
     "P10": "GPU_WINDOW_COMPOSITION_VERIFIED_AT_KVM",
     "P11": "UNKNOWN",
     "P12": "UNKNOWN",
-    "P13": "STRICT_SMP124_PASS_KVM_SMP8_BLOCKED_NO_DEDICATED_RUNNER",
+    "P13": "HISTORICAL_SMP124_PASS; CURRENT_FINAL_STRICT_UNPROVEN",
     "P14": "UNKNOWN",
     "P15": "UNKNOWN",
     "P16": "UNKNOWN",
@@ -28,7 +28,7 @@
     "P19": "UNKNOWN"
   },
   "C22": {
-    "status": "CLOSED_AT_KVM (6/6 replayed on 540fdfb; final-SHA replay pending)",
+    "status": "CLOSED_AT_KVM_ON_RECORDED_HISTORICAL_SHAS; NOT_A_PRODUCT_WIDE_VERDICT",
     "tested_sha": "5c3cd43a7a2a1c258388f9a81967abecdce51068",
     "run_id": 41518023294,
     "passes": 6,
@@ -93,6 +93,17 @@
         }
       ],
       "status": "PASS"
+    },
+    "purge_10ms_diagnostic": {
+      "pr": 402,
+      "source_head": "e8dcd54e173f15387f1153f86b1ebd8523a6eed5",
+      "run": 47171220940,
+      "job": 144538127384,
+      "passes": 6,
+      "total": 6,
+      "product_delay_ms": 0,
+      "extended_qualification": "LOCAL_IN_PREPARATION",
+      "execution_checkout_sha": "e01dc1164b572e619bbece36706278572a64262e"
     }
   },
   "ci": {
@@ -199,31 +210,30 @@
     }
   },
   "hardware": {
-    "trigkey": "UNKNOWN_CURRENT_SHA",
-    "nvme": "UNKNOWN_CURRENT_SHA",
-    "rtl8168": "UNKNOWN_CURRENT_SHA",
+    "trigkey": "Speed S5, AMD Ryzen 7 5800H Zen 3, 8C/16T, CPUID 19h/50h/0",
+    "nvme": "Interne protégé, aucune qualification en écriture",
+    "rtl8168": "PHYSICAL_RX_SECOND_RING_PASS_ON_0d1be736",
     "xhci": "UNKNOWN_CURRENT_SHA",
     "audio": "UNKNOWN_CURRENT_SHA",
-    "gpu": "VIRTIO_2D_CODE_PRESENT_PHYSICAL_UNKNOWN"
+    "gpu": "GOP physique, VIRGL virtuel, AMD natif non qualifié"
   },
   "limitations": [
-    "P13 strict: no dedicated KVM4/KVM8 self-hosted runner registered (tools/ci/runner/provision_kvm_runner.sh prepares the host)",
-    "main branch not protected: ruleset ready in tools/github/ruleset-main.json, needs a repository admin",
-    "PHYSICAL Trigkey campaign not executed; the Trigkey image does not yet carry serviced/healthd/updated/logd",
-    "no production release key; anti-rollback (downgrade) policy not implemented",
-    "SIGCHLD multithread probe: one unexplained failure on main, not reproduced in 125 targeted runs",
-    "SMP1 native IPC latency attributed (file->elu dominates), not corrected",
-    "no general-purpose on-disk VFS: RAMFS is the live filesystem, /persist rewrites its whole table per transaction, no unified page cache, no file-backed writable mmap",
-    "desktop, window manager, native apps, network stack and TLS still run in ring 0",
-    "rendering: Ladybird/Skia and native apps rasterise on the CPU; virtio-gpu 2D presents frames by default. Opt-in VIRGL build (p10-*) composes client windows on the host GPU via virglrenderer (QEMU only); no AMD driver, no guest Vulkan"
+    "P13 du push de main en échec au SHA observé (réveil précis KVM SMP4).",
+    "#397 : gate Integration en échec, preuve FULL exacte manquante.",
+    "Navigation YouTube et stabilité LibJS multi-onglets.",
+    "Clé de release de production et certification physique de main non établies.",
+    "Stockage généraliste, GPU AMD natif, audio physique et gestion énergétique incomplets.",
+    "Précision SMP8 distincte de la stabilité hébergée. Réveil périodique #407 non qualifié physiquement.",
+    "Durabilité de /persist : deux résultats de barrière ignorés sur main.",
+    "Purge mimalloc à 10 ms expérimentale."
   ],
   "candidate": {
-    "branch": null,
-    "note": "Quatre candidats Fabric ouverts séparément ; aucun candidat global qualifié. Voir fabric_snapshot."
+    "branch": "claude/integration-fabric-20261201",
+    "note": "#397 brouillon, FULL non acquis, dépendances dans open_prs."
   },
   "ladybird_sha": "cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6",
   "platform": {
-    "native_abi": "1.2",
+    "native_abi": "1.8",
     "native_services_qualify": {
       "tcg_smp": [
         1,
@@ -236,14 +246,15 @@
         "ipc-attribution"
       ]
     },
-    "update_ab": "TCG_PROVEN_WIRED",
-    "ab_bench": "tools/ci/run_ab_rollback.sh (11 scenarios; workflow native-ipc-runtime, job ab-rollback)",
-    "image_traceable": "tools/release/build_trigkey_image.sh"
+    "update_ab": "LAB_PHYSICAL_ON_COMPOSITE_IMAGE",
+    "ab_bench": "tools/ci/run_ab_rollback.sh; native-ipc-runtime.yml job ab-rollback (matrix by scenario and support)",
+    "image_traceable": "tools/release/build_trigkey_ab_image.sh"
   },
   "known_blockers": [
-    "P13 strict: no dedicated KVM4/KVM8 self-hosted runner registered (tools/ci/runner/provision_kvm_runner.sh prepares the host)",
-    "main branch not protected: ruleset ready in tools/github/ruleset-main.json, needs a repository admin",
-    "PHYSICAL Trigkey campaign not executed; the Trigkey image does not yet carry serviced/healthd/updated/logd"
+    "P13 du push de main en échec au SHA observé (réveil précis KVM SMP4).",
+    "#397 : gate Integration en échec, preuve FULL exacte manquante.",
+    "Navigation YouTube et stabilité LibJS multi-onglets.",
+    "Clé de release de production et certification physique de main non établies."
   ],
   "observed_work_branch": null,
   "updates_automatically": false,
@@ -251,8 +262,8 @@
     "proof_levels": {
       "HOST": "yes",
       "TCG": "yes",
-      "KVM": "no",
-      "PHYSICAL": "no"
+      "KVM": "yes (LAB rehearsal only)",
+      "PHYSICAL": "yes (LAB health and OTA, see last_physical)"
     },
     "security_verdicts": {
       "ED25519_RFC_VECTORS": "PASS",
@@ -261,8 +272,8 @@
       "SIGNED_MANIFEST_AUTHENTICITY": "PASS",
       "HASH_AFTER_DISK_READBACK": "PASS",
       "DEV_KEY_ISOLATION": "PASS",
-      "PRODUCTION_RELEASE_KEY": "NOT_IMPLEMENTED",
-      "ANTI_ROLLBACK_POLICY": "NOT_IMPLEMENTED",
+      "PRODUCTION_RELEASE_KEY": "NOT_CONFIGURED",
+      "ANTI_ROLLBACK_POLICY": "IMPLEMENTED_HOST_TCG",
       "UPDATE_SESSION_ISOLATION": "PASS",
       "UPDATED_HEARTBEAT": "PASS",
       "SIGCHLD_MULTITHREAD_STABILITY": "NON_QUALIFYING",
@@ -272,7 +283,7 @@
       "ED25519_ADVERSARIAL_ENCODINGS": "332 constructed cases vs OpenSSL and libsodium: Bouchaud == libsodium on 332, != OpenSSL on 16 (small-order/non-canonical inputs OpenSSL accepts); defect found and fixed (small-order and non-canonical keys accepted, like OpenSSL 3); mutation-tested: each refusal removed is detected except the negative-zero refusal, which is an equivalent mutation (only x=0 points are identity and order 2, already refused)",
       "DEV_KEY_ISOLATION": "feature banc-cle-dev AND BOUCHAUD_CLE_VERSION_DEV both required; the variable alone fails the build; QEMU sans-cle: trusted keys 0, begin refused, bench key absent from kernel ELF",
       "PRODUCTION_RELEASE_KEY": "NOT_CONFIGURED on purpose: production update = REFUSED until a human decision (offline/HSM, rotation, backup, revocation)",
-      "ANTI_ROLLBACK_POLICY": "a correctly signed OLD release can be reinstalled; local rollback (candidate -> previous Good) must stay possible",
+      "ANTI_ROLLBACK_POLICY": "Signed sequence checked against durable floor in META blocks 3/4. Local rollback remains available.",
       "UPDATE_SESSION_ISOLATION": "session bound to pid + all install calls serialized under a sleeping mutex; QEMU mise-a-jour-morts (updated killed during write and during verify)",
       "SIGCHLD_MULTITHREAD_STABILITY": "one unexplained failure on main; 125 targeted reproductions on the exact kernel 21fca026 (isolated, under strace at SMP1/2/4, full primitives context): 0 failures; root cause NOT established",
       "UPDATED_HEARTBEAT": "contract v3 unchanged (4 x 250 ms). QEMU TCG on the final tree: mise-a-jour max service gap 666 ms, mise-a-jour-morts 170 ms, no updated Running->Degraded; published (UPDATED_MESURE), not thresholded. Two defects found by measurement and fixed: (1) first strict Ed25519 used a 256-bit ladder for [8]P, updated was killed for heartbeat_missed in mise-a-jour-morts (BOUCHAUD_ED25519_PETIT_ORDRE_V2: 3 doublings, no inversion); (2) updated served no heartbeat between manifest parsing, the refusal self-test and the real begin (~1.4 s under TCG; BOUCHAUD_UPDATED_BATTEMENT_ETAPES_V1)",
@@ -346,17 +357,18 @@
     "sha": "93d942144de29c5344db3aeaef80014f4824a0df",
     "run": 42842861068,
     "evidence": "P13_STRICT_OK attribution smp=1,2,4 (runs 42842861068 et 42851644175 job primitives/probes), ORDONNANCEUR_ATTRIBUTION_OK qualifie_ok=2 non_qualifiant=0 qualifie_echec=0",
-    "smp8": "BLOCKED_EXTERNAL (runner KVM dedie 8 vCPU non provisionne)",
-    "final_strict": "BLOCKED_EXTERNAL (SMP8 strict sur runner KVM dedie non valide) -- P13 final reste OUVERT",
+    "smp8": "Stabilité hébergée distincte de la précision. Preuve locale KVM sur le SHA exact exigée par FULL dans #397.",
+    "final_strict": "NOT_ESTABLISHED_ON_OBSERVED_MAIN",
     "soak_smp4_20m": {
       "sha": "93d942144de29c5344db3aeaef80014f4824a0df",
       "run": 42851638554,
       "result": "PASS 9/9, 0 NON_QUALIFIANT",
       "level": "TCG hosted"
-    }
+    },
+    "current_policy": "Hosted SMP8 stability with optional NON_JOUEE for precision (#403); FULL local KVM exact SHA in #397."
   },
-  "main_protection": "BLOCKED_BY_HUMAN_GITHUB_SETTING",
-  "physical": "NOT_STARTED",
+  "main_protection": "PROTECTED_FOUR_REQUIRED_CONTEXTS_STRICT",
+  "physical": "QUALIFIE_PHYSIQUE_SUR_IMAGE_COMPOSEE",
   "open_anomalies": {
     "SIGCHLD_MULTIFIL_ECHEC": {
       "seen": "main@992e67e1 run 41648148378 TCG pass, once",
@@ -389,144 +401,278 @@
     }
   },
   "open_prs": {
-    "as_of": "2026-11-30",
-    "base": "f718decd56f2d2c04c6dbf7870709c242b39352e",
+    "as_of": "2026-12-04",
+    "base": "9549e5f17035a6b5d5e03f4826f2e5a9ae5e9f38",
     "items": [
       {
-        "number": 391,
-        "scope": "GPU Fabric — préserver le chrome pendant le défilement",
-        "head": "2cf134110c1046b9eda70a006fdbe342f913521d",
-        "branch": "codex/gpu-fabric",
-        "draft": true
+        "number": 407,
+        "scope": "Ordonnanceur : réveil précis sur cœur occupé en mode LAPIC périodique (Trigkey)",
+        "head": "e92f66a82de863946cda8e03f8d95e452484cfbf",
+        "branch": "claude/reveil-occupe-periodique",
+        "draft": false,
+        "base": "main",
+        "required_checks": [
+          {
+            "name": "non-regression-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47229037440/job/144690901310"
+          },
+          {
+            "name": "reliability-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47229037621/job/144714277603"
+          },
+          {
+            "name": "fast-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47229030295/job/144713272064"
+          },
+          {
+            "name": "integration-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47229037380/job/144743781861"
+          }
+        ]
       },
       {
-        "number": 390,
-        "scope": "Storage Fabric — réduire les écritures de persistance répétées",
-        "head": "30b2a90633c7aa4511cfae8d806eff757574a3ab",
-        "branch": "codex/storage-fabric",
-        "draft": true
+        "number": 405,
+        "scope": "Console Fabric : aucune perte silencieuse — marqueur [CONSOLE-PERTE] ordonné, compte exact",
+        "head": "427638b2615015df568ba911fea65e4a611a03f3",
+        "branch": "claude/console-fabric",
+        "draft": false,
+        "base": "main",
+        "required_checks": [
+          {
+            "name": "non-regression-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47293533135/job/144907435785"
+          },
+          {
+            "name": "reliability-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47293533206/job/144913726881"
+          },
+          {
+            "name": "fast-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47293526961/job/144914719830"
+          },
+          {
+            "name": "integration-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47293533176/job/144918482296"
+          }
+        ]
       },
       {
-        "number": 389,
-        "scope": "Console et Télémétrie — mesurer la capacité et le drainage UART",
-        "head": "348446ab61b341aafd35b5a239e9f16e0939d5d1",
-        "branch": "codex/console-telemetrie-experimentale",
-        "draft": true
+        "number": 402,
+        "scope": "perf(vm): parcours des promesses divisés sur le chemin de faute (Ladybird/Wikipédia, Trigkey)",
+        "head": "e8dcd54e173f15387f1153f86b1ebd8523a6eed5",
+        "branch": "claude/perf-ladybird-trigkey",
+        "draft": false,
+        "base": "claude/uefi-fil-mesures",
+        "required_checks": [
+          {
+            "name": "non-regression-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47171220806/job/144484801723"
+          },
+          {
+            "name": "reliability-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47171220761/job/144541553213"
+          },
+          {
+            "name": "fast-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47171210070/job/144495589752"
+          },
+          {
+            "name": "integration-gate",
+            "result": "FAILURE",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47171220700/job/144538144451"
+          }
+        ]
       },
       {
-        "number": 386,
-        "scope": "CI/CD Fabric — orchestrer les premiers bancs et mutualiser le noyau",
-        "head": "38d5cb104cbc53a82a116b7d531e0f80e2d4f049",
-        "branch": "codex/ci-cd-fabric",
-        "draft": true
+        "number": 401,
+        "scope": "Correctif UEFI : lancer le fil services-metrics sur le Trigkey (profil, gardien, checkpoint)",
+        "head": "86454f201507e2246ca60c8c63e9aa12f07456c3",
+        "branch": "claude/uefi-fil-mesures",
+        "draft": false,
+        "base": "claude/integration-fabric-20261201",
+        "required_checks": [
+          {
+            "name": "non-regression-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47119957564/job/144301008417"
+          },
+          {
+            "name": "reliability-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47119957584/job/144329821575"
+          },
+          {
+            "name": "fast-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47119860824/job/144332792143"
+          },
+          {
+            "name": "integration-gate",
+            "result": "FAILURE",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47119957871/job/144342603825"
+          }
+        ]
       },
       {
-        "number": 379,
-        "scope": "Mémoire : munmap rend les tables de pages devenues vides (corrige #377)",
-        "head": "9ae1954e72f045045d962f219387f31a467f74b2",
-        "branch": "claude/tables-pages-vides",
-        "draft": false
+        "number": 400,
+        "scope": "Ladybird : JIT WebAssembly Cranelift (compilateur statique, exec exact, cohérence MAP_SHARED)",
+        "head": "6821193146781e41537109326b3f66e9553b1381",
+        "branch": "claude/cranelift-jit",
+        "draft": false,
+        "base": "claude/integration-fabric-20261201",
+        "required_checks": [
+          {
+            "name": "non-regression-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47079600718/job/144159738632"
+          },
+          {
+            "name": "reliability-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47079600791/job/144192947451"
+          },
+          {
+            "name": "fast-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47079538453/job/144177423737"
+          },
+          {
+            "name": "integration-gate",
+            "result": "FAILURE",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47079600771/job/144215451853"
+          },
+          {
+            "name": "integration-gate",
+            "result": "FAILURE",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47115316618/job/144333688781"
+          }
+        ]
       },
       {
-        "number": 375,
-        "scope": "Réactivité 1 vCPU : journal série sans contre-pression, munmap/brk sans balayage, diagnostic des pics HID",
-        "head": "7d982ab2f0e0903c896ba3cb3e3b5607771f548f",
-        "branch": "claude/bouchaud-services-fix-yabxhp",
-        "draft": false
+        "number": 399,
+        "scope": "Atelier : indicateur de version et de mise à jour",
+        "head": "f8b59a1346421cfc4bd9902d94ea31fd733694ab",
+        "branch": "claude/atelier-version",
+        "draft": false,
+        "base": "claude/integration-fabric-20261201",
+        "required_checks": [
+          {
+            "name": "non-regression-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47079595721/job/144159719220"
+          },
+          {
+            "name": "reliability-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47079595689/job/144207075088"
+          },
+          {
+            "name": "fast-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47079537759/job/144194594061"
+          },
+          {
+            "name": "integration-gate",
+            "result": "FAILURE",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47079595976/job/144215761075"
+          },
+          {
+            "name": "integration-gate",
+            "result": "FAILURE",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47115327667/job/144317099230"
+          }
+        ]
       },
       {
-        "number": 369,
-        "scope": "Qualification de l’intégration #367, #366 et #365",
-        "head": "27c75985b068f15907a441503e15bb372f36ad3d",
-        "branch": "codex/qualification-integration-finale-20261123",
-        "draft": true
+        "number": 398,
+        "scope": "Physical Lab : autonomie réseau sans ICS (découverte signée, BRDP sur bail, OTA dynamique)",
+        "head": "cec67be460dcd1af913afeaa780f6ffebc90f868",
+        "branch": "claude/lab-reseau-autonome",
+        "draft": false,
+        "base": "claude/integration-fabric-20261201",
+        "required_checks": [
+          {
+            "name": "non-regression-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47199844273/job/144588111855"
+          },
+          {
+            "name": "reliability-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47199844260/job/144609302017"
+          },
+          {
+            "name": "fast-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47199830548/job/144609761748"
+          },
+          {
+            "name": "integration-gate",
+            "result": "FAILURE",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47199844312/job/144619849552"
+          }
+        ]
       },
       {
-        "number": 366,
-        "scope": "P0 WHPX — préserver le chrome pendant le scroll",
-        "head": "218a556c733d412b30fc11c9ad0384e824edecf3",
-        "branch": "codex/p0-whpx-ladybird-20261122",
-        "draft": true
-      },
-      {
-        "number": 365,
-        "scope": "Ladybird — différer le réveil du parseur pendant le GC",
-        "head": "c43d00cf95f904e01eee83ec3f9d23e9e00c780f",
-        "branch": "codex/ladybird-libgc-parser-resume-20261122",
-        "draft": true
-      },
-      {
-        "number": 363,
-        "scope": "Corréler le détenteur du verrou aux relevés QEMU",
-        "head": "d6ff2d1b4a400d66378fb1a5a9a0d8b2023e336a",
-        "branch": "codex/rapport-gel-detenteur-20261121",
-        "draft": true
-      },
-      {
-        "number": 361,
-        "scope": "Ladybird Skia Vulkan — trames achevées et surfaces imbriquées",
-        "head": "dac3981b8b3e112364d1bedc5cf36b068f7339f6",
-        "branch": "codex/skia-vulkan-device-20261121",
-        "draft": true
-      },
-      {
-        "number": 357,
-        "scope": "Ladybird CPU — classifier l’arrêt volontaire, borner les échecs EGL",
-        "head": "81f4e81a437c1c80a1aa5bee8e7cf533cfabe73e",
-        "branch": "codex/ladybird-whpx-correctifs",
-        "draft": true
-      },
-      {
-        "number": 354,
-        "scope": "Persistance — réutiliser les contenus confirmés par demi-zone",
-        "head": "ba3db64724f1d90737b2a4b11ddd58acfa5ac1d7",
-        "branch": "codex/p0-persistance-independante",
-        "draft": true
-      },
-      {
-        "number": 345,
-        "scope": "perf(P0): réduire les latences noyau et les rafraîchissements Ladybird",
-        "head": "6a214d093593fe19f0b2ad027e65ad380f6c4dae",
-        "branch": "codex/p0-ladybird-fluency-20261119",
-        "draft": true
-      },
-      {
-        "number": 341,
-        "scope": "Java : exception W^X bornée (JIT_RWX) et appels système de HotSpot",
-        "head": "9b4b9b4fecade3b6b7a5f0c19b9abcee6330a742",
-        "branch": "claude/vibrant-cerf-erkko5",
-        "draft": false
+        "number": 397,
+        "scope": "Intégration Fabric et PR ouvertes (en cours)",
+        "head": "25f7fae2a2fc54cef34bdc163974f6ab193646c7",
+        "branch": "claude/integration-fabric-20261201",
+        "draft": true,
+        "base": "main",
+        "required_checks": [
+          {
+            "name": "non-regression-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47239985753/job/144728755607"
+          },
+          {
+            "name": "reliability-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47239985775/job/144748275599"
+          },
+          {
+            "name": "fast-gate",
+            "result": "SUCCESS",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47239684090/job/144743064030"
+          },
+          {
+            "name": "integration-gate",
+            "result": "FAILURE",
+            "url": "https://github.com/bcharthur/bouchaud-os/actions/runs/47239985733/job/144755810271"
+          }
+        ]
       }
     ]
   },
   "open_issues": [
     {
-      "number": 264,
-      "title": "P13: intermittent SMP4 panic on scheduler hand-off during 20 min soak",
-      "status": "FIXED_MERGED_PENDING_HUMAN_CLOSE",
-      "cause": "switch_to published the hand-off (SWITCH_PENDING) with IF=1; a timer IRQ before switching_out completed a half-published hand-off",
-      "fix": "4311be8 (hand-off published and completed with IF=0, fail-closed assert, structural test + 4 mutations)",
-      "evidence": {
-        "sha": "8e3c777a1b6e73a1dc13abb6dd32aab3c40bb207",
-        "run": 42815448566,
-        "job": 129834446721,
-        "level": "hosted QEMU TCG -cpu max SMP4",
-        "result": "soak 9/9 cycles of 120 s in 1080 s, 0 NON_QUALIFIANT, verdict OK; reliability-gate success"
-      },
-      "close_decision": "human (issue left open on GitHub)",
-      "merged_in": "#285 (376ed88)"
-    },
-    {
       "number": 283,
       "title": "Ladybird : demarrage a froid intermittent fige ~20 min apres le fork des rendus",
       "status": "OPEN",
-      "frequency": "2/96 demarrages (piege du Compositor), main et branche candidate"
+      "frequency": "2/96 demarrages (piege du Compositor), main et branche candidate",
+      "github_state": "OPEN"
     },
     {
-      "number": 288,
-      "title": "Banc de coupure : faux INVENTION possible (acquittements dans l'anneau de la console asynchrone)",
-      "status": "OPEN",
-      "frequency": "1 occurrence / ~180 coupures ; seuil non modifie"
+      "number": 385,
+      "title": "Récolter les slots de tâches et les piles noyau après fermeture forcée",
+      "status": "OPEN"
+    },
+    {
+      "number": 392,
+      "title": "Suivi des qualifications Fabric et des mesures produit",
+      "status": "OPEN"
     }
   ],
   "P10": {
@@ -656,25 +802,88 @@
       "scope": "P10 GPU compositor (from PR #281), generic client launch (DOOM no longer shows the Ladybird splash), C22/P13 closure campaigns",
       "note": "Work in progress; see docs/current/P10_GPU_COMPOSITEUR.md for the exact proof level of each claim."
     },
-    "note": "Les champs de preuve historiques conservés au niveau racine (C22, ci, P10, P13, platform, limitations, hardware, etc.) gardent leurs SHA et dates propres ; ils ne constituent pas un verdict du 30 novembre."
+    "note": "Les champs de preuve historiques conservés au niveau racine (C22, ci, P10, P13, platform, limitations, hardware, etc.) gardent leurs SHA et dates propres ; ils ne constituent pas un verdict du 30 novembre.",
+    "subsequently_closed_issues": [
+      {
+        "number": 264,
+        "title": "P13: intermittent SMP4 panic on scheduler hand-off during 20 min soak",
+        "status": "FIXED_MERGED_PENDING_HUMAN_CLOSE",
+        "cause": "switch_to published the hand-off (SWITCH_PENDING) with IF=1; a timer IRQ before switching_out completed a half-published hand-off",
+        "fix": "4311be8 (hand-off published and completed with IF=0, fail-closed assert, structural test + 4 mutations)",
+        "evidence": {
+          "sha": "8e3c777a1b6e73a1dc13abb6dd32aab3c40bb207",
+          "run": 42815448566,
+          "job": 129834446721,
+          "level": "hosted QEMU TCG -cpu max SMP4",
+          "result": "soak 9/9 cycles of 120 s in 1080 s, 0 NON_QUALIFIANT, verdict OK; reliability-gate success"
+        },
+        "close_decision": "human (issue left open on GitHub)",
+        "merged_in": "#285 (376ed88)",
+        "github_state": "CLOSED"
+      },
+      {
+        "number": 288,
+        "title": "Banc de coupure : faux INVENTION possible (acquittements dans l'anneau de la console asynchrone)",
+        "status": "OPEN",
+        "frequency": "1 occurrence / ~180 coupures ; seuil non modifie",
+        "github_state": "CLOSED"
+      }
+    ],
+    "p13_policy_before_403": {
+      "p_lots_P13": "STRICT_SMP124_PASS_KVM_SMP8_BLOCKED_NO_DEDICATED_RUNNER",
+      "smp8": "BLOCKED_EXTERNAL (runner KVM dedie 8 vCPU non provisionne)",
+      "final_strict": "BLOCKED_EXTERNAL (SMP8 strict sur runner KVM dedie non valide) -- P13 final reste OUVERT"
+    }
   },
   "fabric_snapshot": {
-    "as_of": "2026-11-30",
-    "observed_main_head": "f718decd56f2d2c04c6dbf7870709c242b39352e",
-    "functional_reference": "95ab0678d7a60d419a2bc26f573b5fe1329e2742",
-    "main_documentation_only_diff": [
-      "BOUCHAUD_AI_CONTEXT.md",
-      "docs/current/CPU_FABRIC.md"
-    ],
+    "as_of": "2026-12-04",
+    "observed_main_head": "9549e5f17035a6b5d5e03f4826f2e5a9ae5e9f38",
+    "functional_reference": "9549e5f17035a6b5d5e03f4826f2e5a9ae5e9f38",
+    "main_documentation_only_diff": [],
     "main_push_runs": [
       {
-        "run": 46452993402,
+        "run": 47293388164,
+        "name": "Non-regression Gate",
+        "verdict": "PASS"
+      },
+      {
+        "run": 47293388287,
+        "name": "Unix & Filesystem Reliability",
+        "verdict": "PASS"
+      },
+      {
+        "run": 47293388212,
+        "name": "Security Runtime",
+        "verdict": "PASS"
+      },
+      {
+        "run": 47293388271,
+        "name": "Reliability V3",
+        "verdict": "PASS"
+      },
+      {
+        "run": 47293388103,
+        "name": "Native IPC Runtime",
+        "verdict": "PASS"
+      },
+      {
+        "run": 47293388248,
         "name": "CI Fast",
         "verdict": "PASS"
       },
       {
-        "run": 46452992824,
-        "name": "Non-regression Gate",
+        "run": 47293388320,
+        "name": "Integration",
+        "verdict": "PASS"
+      },
+      {
+        "run": 47293388253,
+        "name": "p13-primitives-noyau",
+        "verdict": "FAIL"
+      },
+      {
+        "run": 47293388308,
+        "name": "ladybird-native-browser",
         "verdict": "PASS"
       }
     ],
@@ -682,26 +891,61 @@
       383,
       384,
       387,
-      388
+      388,
+      396,
+      403,
+      404,
+      406
     ],
     "fabric": {
+      "397": {
+        "verdict": "OPEN_PR",
+        "head": "25f7fae2a2fc54cef34bdc163974f6ab193646c7",
+        "subject": "Intégration Fabric et PR ouvertes (en cours)"
+      },
+      "398": {
+        "verdict": "OPEN_PR",
+        "head": "cec67be460dcd1af913afeaa780f6ffebc90f868",
+        "subject": "Physical Lab : autonomie réseau sans ICS (découverte signée, BRDP sur bail, OTA dynamique)"
+      },
+      "405": {
+        "verdict": "OPEN_PR",
+        "head": "427638b2615015df568ba911fea65e4a611a03f3",
+        "subject": "Console Fabric : aucune perte silencieuse — marqueur [CONSOLE-PERTE] ordonné, compte exact"
+      },
+      "406": {
+        "verdict": "MERGED",
+        "head": "ce2d36e03df0cc184af805b5942cbff0d277f64e",
+        "subject": "Memory Fabric : carte VMA triée, shootdowns ciblés, x2APIC (KVM) — sys/faute WebContent 21,6 → 3,5 µs"
+      },
+      "407": {
+        "verdict": "OPEN_PR",
+        "head": "e92f66a82de863946cda8e03f8d95e452484cfbf",
+        "subject": "Ordonnanceur : réveil précis sur cœur occupé en mode LAPIC périodique (Trigkey)"
+      },
       "386": {
         "verdict": "NON_QUALIFIED",
         "full_failure": 46270693642,
         "integration_failure": 46270675894,
-        "weekly_queued": 46272406630
+        "weekly_queued": 46272406630,
+        "as_of": "2026-11-30",
+        "current_disposition": "CLOSED_CONSOLIDATED_IN_397"
       },
       "389": {
         "verdict": "NON_QUALIFIED",
         "workflows_success": 6,
         "workflows_failure": 1,
-        "failure": 46267691284
+        "failure": 46267691284,
+        "as_of": "2026-11-30",
+        "current_disposition": "CLOSED_CONSOLIDATED_IN_397"
       },
       "390": {
         "verdict": "NON_QUALIFIED",
         "workflows_success": 10,
         "workflows_failure": 1,
-        "failure": 46270648378
+        "failure": 46270648378,
+        "as_of": "2026-11-30",
+        "current_disposition": "CLOSED_CONSOLIDATED_IN_397"
       },
       "391": {
         "verdict": "OBSERVED_12_WORKFLOWS_SUCCESS_NOT_MERGED",
@@ -709,14 +953,16 @@
         "composition": 46313813657,
         "p13": 46313813632,
         "exact_head_push_ci": 46313807526,
-        "physical": "NOT_VALIDATED"
+        "physical": "NOT_VALIDATED",
+        "as_of": "2026-11-30",
+        "current_disposition": "CLOSED_CONSOLIDATED_IN_397"
       }
     }
   },
   "current_observation": {
-    "as_of": "2026-11-30",
-    "observed_main_head": "11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f",
-    "functional_reference": "95ab0678d7a60d419a2bc26f573b5fe1329e2742",
+    "as_of": "2026-12-04",
+    "observed_main_head": "9549e5f17035a6b5d5e03f4826f2e5a9ae5e9f38",
+    "functional_reference": "9549e5f17035a6b5d5e03f4826f2e5a9ae5e9f38",
     "documentation_prs_merged": [
       388,
       393,
@@ -724,13 +970,48 @@
     ],
     "post_merge_runs": [
       {
+        "run": 47293388164,
         "name": "Non-regression Gate",
-        "run": 46480930557,
         "verdict": "PASS"
       },
       {
+        "run": 47293388287,
+        "name": "Unix & Filesystem Reliability",
+        "verdict": "PASS"
+      },
+      {
+        "run": 47293388212,
+        "name": "Security Runtime",
+        "verdict": "PASS"
+      },
+      {
+        "run": 47293388271,
+        "name": "Reliability V3",
+        "verdict": "PASS"
+      },
+      {
+        "run": 47293388103,
+        "name": "Native IPC Runtime",
+        "verdict": "PASS"
+      },
+      {
+        "run": 47293388248,
         "name": "CI Fast",
-        "run": 46480930668,
+        "verdict": "PASS"
+      },
+      {
+        "run": 47293388320,
+        "name": "Integration",
+        "verdict": "PASS"
+      },
+      {
+        "run": 47293388253,
+        "name": "p13-primitives-noyau",
+        "verdict": "FAIL"
+      },
+      {
+        "run": 47293388308,
+        "name": "ladybird-native-browser",
         "verdict": "PASS"
       }
     ],
@@ -741,10 +1022,162 @@
         "integration-gate",
         "reliability-gate",
         "non-regression-gate"
-      ]
+      ],
+      "strict": true
     },
     "workflow_files": 27,
-    "qualification": "DOC_ONLY_DELTA; NOT_FULL_PRODUCT_QUALIFICATION",
-    "legacy_fields_note": "Les champs ci, p13, C22, P10, atomic_platform, main_protection, observed_main_head et fabric_snapshot préexistants sont des relevés historiques ; lire current_observation pour le dernier constat. Les verdicts historiques ne sont pas promus."
+    "qualification": "POST_MERGE_PUSH_SNAPSHOT; PHYSICAL_ONLY_ON_COMPOSITE_SHA",
+    "legacy_fields_note": "ci, P10, C22, p13 et les rapports nommés par SHA gardent leurs périmètres historiques.",
+    "previous_snapshot": "https://github.com/bcharthur/bouchaud-os/blob/9549e5f17035a6b5d5e03f4826f2e5a9ae5e9f38/docs/current/status.json",
+    "merged_prs": [
+      {
+        "number": 406,
+        "source_head": "ce2d36e03df0cc184af805b5942cbff0d277f64e",
+        "merge_sha": "9549e5f17035a6b5d5e03f4826f2e5a9ae5e9f38"
+      },
+      {
+        "number": 404,
+        "source_head": "8c3f03fc83838cda4bef61601b9bd358076c5401",
+        "merge_sha": "17c9c3b3cf820d0a420b5a1afa03ef979b717867"
+      },
+      {
+        "number": 403,
+        "source_head": "8e4898455be101df890d15a5902660895fb6cd0e",
+        "merge_sha": "6c8bc3c227231f9105a599b2db69886e70f22e1d"
+      },
+      {
+        "number": 396,
+        "source_head": "c7643021d7d14e7b885f5591eaeb4ded4c212f12",
+        "merge_sha": "49123198930db8e7540deef8a07289b38ab5929e"
+      }
+    ],
+    "remote_branches_at_snapshot": 88,
+    "local_work": "bo-purge: trois fichiers modifiés, aucune qualification renforcée publiée. bo-integ et bo-orph-main: artefacts. bouchaud-os: modifications GPU locales.",
+    "features": [
+      "ABI native 1.8",
+      "Carte VMA indexée et priorités d’insertion",
+      "IPI ciblés et ICR xAPIC atomique",
+      "Services natifs et mise à jour A/B signée",
+      "Mode de précision SMP8 NON_JOUEE"
+    ],
+    "failed_checks": [
+      {
+        "pr": 397,
+        "sha": "25f7fae2a2fc54cef34bdc163974f6ab193646c7",
+        "job": 144755810271,
+        "cause": "Preuve FULL par tag absente sur la tête exacte."
+      },
+      {
+        "sha": "9549e5f17035a6b5d5e03f4826f2e5a9ae5e9f38",
+        "run": 47293388253,
+        "job": 144906997048,
+        "event": "push",
+        "scenario": "reveil-precis, KVM SMP4, tour 2 off",
+        "observed": "P3 QUALIFIE_ECHEC; 7/8 bras valides; NON_CONVAINCANT",
+        "root_cause": "UNKNOWN"
+      }
+    ],
+    "snapshot_scope": "Relevé de la matinée du 4 décembre, avant création de la PR documentaire.",
+    "preceding_post_merge_runs": [
+      {
+        "sha": "17c9c3b3cf820d0a420b5a1afa03ef979b717867",
+        "run": 47234811882,
+        "event": "push",
+        "workflow": "Unix & Filesystem Reliability",
+        "result": "success"
+      },
+      {
+        "sha": "17c9c3b3cf820d0a420b5a1afa03ef979b717867",
+        "run": 47234811675,
+        "event": "push",
+        "workflow": "p13-primitives-noyau",
+        "result": "success"
+      },
+      {
+        "sha": "17c9c3b3cf820d0a420b5a1afa03ef979b717867",
+        "run": 47234811621,
+        "event": "push",
+        "workflow": "Native IPC Runtime",
+        "result": "success"
+      },
+      {
+        "sha": "17c9c3b3cf820d0a420b5a1afa03ef979b717867",
+        "run": 47234811810,
+        "event": "push",
+        "workflow": "Integration",
+        "result": "success"
+      },
+      {
+        "sha": "17c9c3b3cf820d0a420b5a1afa03ef979b717867",
+        "run": 47234811678,
+        "event": "push",
+        "workflow": "CI Fast",
+        "result": "success"
+      },
+      {
+        "sha": "17c9c3b3cf820d0a420b5a1afa03ef979b717867",
+        "run": 47234811645,
+        "event": "push",
+        "workflow": "Reliability V3",
+        "result": "success"
+      },
+      {
+        "sha": "17c9c3b3cf820d0a420b5a1afa03ef979b717867",
+        "run": 47234811650,
+        "event": "push",
+        "workflow": "Non-regression Gate",
+        "result": "success"
+      },
+      {
+        "sha": "17c9c3b3cf820d0a420b5a1afa03ef979b717867",
+        "run": 47234811716,
+        "event": "push",
+        "workflow": "ladybird-native-browser",
+        "result": "success"
+      },
+      {
+        "sha": "6c8bc3c227231f9105a599b2db69886e70f22e1d",
+        "run": 47211483493,
+        "event": "push",
+        "workflow": "Non-regression Gate",
+        "result": "success"
+      },
+      {
+        "sha": "6c8bc3c227231f9105a599b2db69886e70f22e1d",
+        "run": 47211483822,
+        "event": "push",
+        "workflow": "Reliability V3",
+        "result": "success"
+      },
+      {
+        "sha": "6c8bc3c227231f9105a599b2db69886e70f22e1d",
+        "run": 47211484298,
+        "event": "push",
+        "workflow": "CI Fast",
+        "result": "success"
+      },
+      {
+        "sha": "6c8bc3c227231f9105a599b2db69886e70f22e1d",
+        "run": 47211483698,
+        "event": "push",
+        "workflow": "Integration",
+        "result": "success"
+      }
+    ],
+    "physical_evidence_directory": "~/.local/share/bouchaud-lab"
+  },
+  "last_physical": {
+    "sha": "0d1be736a2dce3f6da31b978617073179804cbc3",
+    "previous_good_sha": "cdb228a4ba70e6ce04dc0275b8ff34a5e7f8e793",
+    "slot": "A",
+    "previous_slot": "B",
+    "sequence": 1796343442,
+    "previous_sequence": 1796342286,
+    "qualified_at_utc": "2026-12-04T00:24:02Z",
+    "proof": "runs/20261204-011722-0d1be736a2dc/qualification.json",
+    "scope": "8 contrôles de santé LAB, USB A/B, OTA. Main exact non joué.",
+    "passive_observed_at_utc": "2026-12-04T08:51:32+00:00",
+    "passive_source": "veille.jsonl",
+    "health_confirmed": true
   }
 }

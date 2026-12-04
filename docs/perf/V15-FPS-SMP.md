@@ -1,5 +1,7 @@
 # Bouchaud OS — V15 Browser UI / FPS / SMP
 
+> Archive · campagne FPS/SMP. Pour le périmètre du 4 décembre 2026, consulter la [référence courante](../current/PERF_LADYBIRD.md).
+
 V15 est incremental sur V14.1.
 
 ## Interface navigateur

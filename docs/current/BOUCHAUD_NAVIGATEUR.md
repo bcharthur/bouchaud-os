@@ -1,5 +1,7 @@
 # Bouchaud Navigateur
 
+**4 décembre 2026.** GitHub 2/2 et Wikipédia 3/3 sur le Trigkey `0d1be736`. YouTube et le défaut LibJS multi-onglets restent ouverts. Cranelift a été exercé physiquement sur le lot `8b67d10b` et reste candidat dans #400. [Mesures et preuves](PERF_LADYBIRD.md)
+
 Produit navigateur de Bouchaud OS.
 
 Moteur dérivé de Ladybird :

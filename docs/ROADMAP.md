@@ -1,5 +1,7 @@
 # Roadmap Bouchaud OS
 
+> Archive · journal des versions. Pour le périmètre du 4 décembre 2026, consulter la [référence courante](current/ROADMAP_CURRENT.md).
+
 OS souverain francais experimental, from scratch, en Rust `no_std`.
 Etat des versions : `[x]` fait, `[~]` prepare/stub, `[ ]` planifie.
 
