@@ -410,6 +410,90 @@ static DIFFEREES: [super::differees::Anneau<DIFFEREES_OCTETS>; crate::arch::x86_
     [const { super::differees::Anneau::neuf() }; crate::arch::x86_64::smp::MAX_CPUS];
 static LIGNES_DIFFEREES: AtomicU64 = AtomicU64::new(0);
 static LIGNES_PERDUES: AtomicU64 = AtomicU64::new(0);
+/// BOUCHAUD_CONSOLE_PERTE_SIGNALEE_V1 -- AUCUNE PERTE SILENCIEUSE.
+///
+/// La memoire est finie : sous une surcharge sans borne, un contexte qui ne
+/// peut pas ceder finit par trouver pleins l'anneau principal ET celui de son
+/// coeur, sans jeton pour vider -- sa ligne est perdue (`differe`). Le
+/// compteur global le disait au bilan, mais le JOURNAL, lui, ne montrait aucun
+/// trou : la ligne suivante du meme coeur suivait comme si de rien n'etait.
+///
+/// Les pertes d'une ligne ordinaire sont inscrites une fois, meme quand son
+/// contenu ressemble a un marqueur. Seule la pose reussie du marqueur acquitte
+/// la dette. La publication ne rentre jamais dans `emet`.
+static PERTES_EN_ATTENTE: [super::differees::Pertes; crate::arch::x86_64::smp::MAX_CPUS] =
+    [const { super::differees::Pertes::neuf() }; crate::arch::x86_64::smp::MAX_CPUS];
+
+fn retiens_perte(cpu: usize, ligne: &[u8]) {
+    LIGNES_PERDUES.fetch_add(1, Ordering::Relaxed);
+    PERTES_EN_ATTENTE[cpu].note(ligne.len());
+}
+
+fn publie_marqueur(cpu: usize, range: impl FnOnce(&[u8]) -> bool) -> bool {
+    PERTES_EN_ATTENTE[cpu].publie(|lignes, octets| {
+        let mut tampon = [0u8; 96];
+        let n = super::differees::marqueur_perte(&mut tampon, cpu, lignes, octets);
+        range(&tampon[..n])
+    })
+}
+
+/// BOUCHAUD_CONSOLE_PERTE_ORDONNEE_V1 : sous CONSOLE_VERROU, les marqueurs
+/// precedent la prochaine ligne. Un refus ferme aussi la voie a la ligne courte.
+fn range_marqueurs_sous_verrou(prefixe: &[u8], horodatage: u64, reserve: usize) -> bool {
+    for cpu in 0..PERTES_EN_ATTENTE.len() {
+        if !publie_marqueur(cpu, |marqueur| {
+            let debut = unsafe { CONSOLE_DEBUT_LIGNE };
+            // Apres une perte au milieu d'un fragment, fermer cette ligne avant
+            // le marqueur. Le separateur fait partie de la meme reservation.
+            let total = CONSOLE_HORODATAGE + usize::from(!debut)
+                + super::differees::longueur_prefixee(marqueur, prefixe.len(), true);
+            let fait = super::file_place::tient(CONSOLE_OCTETS - CONSOLE.occupation(), total, reserve)
+                && CONSOLE.range_morceaux(total, |pose| {
+                    pose(&horodatage.to_le_bytes());
+                    if !debut { pose(b"\n"); }
+                    super::differees::pose_prefixee(marqueur, prefixe, true, pose);
+                });
+            if fait {
+                unsafe { CONSOLE_DEBUT_LIGNE = true; }
+                MARQUEURS_RANGES.fetch_add(1, Ordering::Relaxed);
+                CONSOLE_LIGNES.fetch_add(1, Ordering::Relaxed);
+            }
+            fait
+        }) { return false; }
+    }
+    true
+}
+
+/// Marqueurs ranges sous le verrou de l'anneau (pour un autre coeur, ou sans
+/// ligne qui suive).
+static MARQUEURS_RANGES: AtomicU64 = AtomicU64::new(0);
+
+fn marqueurs_ranges() -> u64 {
+    MARQUEURS_RANGES.load(Ordering::Relaxed)
+}
+
+/// Le fil, avant de dormir : les pertes encore en attente sont rangees, meme si
+/// aucun de leurs coeurs n'emet plus. Verrou occupe : son detenteur les range.
+fn range_pertes_en_attente() {
+    if PERTES_EN_ATTENTE.iter().all(|p| p.bilan().1 == 0) {
+        return;
+    }
+    let prefixe = crate::kernel::journal::prefixe();
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        let moi = crate::arch::x86_64::smp::cpu_index() + 1;
+        if CONSOLE_VERROU.compare_exchange(0, moi, Ordering::Acquire, Ordering::Relaxed).is_err() {
+            return;
+        }
+        CONSOLE_VERROU_GEN.fetch_add(1, Ordering::AcqRel);
+        range_marqueurs_sous_verrou(prefixe.octets(), crate::kernel::timer::monotonic_ns(), 0);
+        CONSOLE_VERROU.store(0, Ordering::Release);
+    });
+}
+
+/// Comptes cumules des marqueurs publies et des pertes en attente.
+pub fn pertes_console() -> (u64, u64) {
+    PERTES_EN_ATTENTE.iter().map(|p| p.bilan()).fold((0, 0), |(s, a), (n, r)| (s + n, a + r))
+}
 static LIGNES_VIDANGEES: AtomicU64 = AtomicU64::new(0);
 static EN_PANIQUE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
@@ -717,14 +801,8 @@ fn differe(octets: &[u8]) {
     let total = DIFFEREE_REPERE + octets.len();
     let mut debut = 0u64;
     loop {
-        let repere = (CONSOLE.ecrits() as u64).to_le_bytes();
-        let numero = DIFFEREE_NUMERO.fetch_add(1, Ordering::AcqRel).to_le_bytes();
-        if DIFFEREES[cpu].range_morceaux(DIFFEREE_REPERE + octets.len(), |pose| {
-            pose(&repere);
-            pose(&numero);
-            pose(octets);
-        }) {
-            LIGNES_DIFFEREES.fetch_add(1, Ordering::Relaxed);
+        let marqueur_publie = publie_marqueur(cpu, |marqueur| range_differee(cpu, marqueur));
+        if marqueur_publie && range_differee(cpu, octets) {
             if debut != 0 {
                 DIFFEREES_PLACE_FAITE.fetch_add(1, Ordering::Relaxed);
                 DIFFEREES_PLACE_PIRE_NS.fetch_max(
@@ -738,10 +816,24 @@ fn differe(octets: &[u8]) {
             debut = crate::kernel::timer::monotonic_ns();
         }
         if total + 2 > DIFFEREES_OCTETS || !fait_place_differee(debut) {
-            LIGNES_PERDUES.fetch_add(1, Ordering::Relaxed);
+            retiens_perte(cpu, octets);
             return;
         }
     }
+}
+
+/// Producteur unique, interruptions masquees. Prendre le repere apres la
+/// publication du marqueur, y compris si un autre coeur l'a range dans CONSOLE.
+fn range_differee(cpu: usize, octets: &[u8]) -> bool {
+    let repere = (CONSOLE.ecrits() as u64).to_le_bytes();
+    let numero = DIFFEREE_NUMERO.fetch_add(1, Ordering::AcqRel).to_le_bytes();
+    let fait = DIFFEREES[cpu].range_morceaux(DIFFEREE_REPERE + octets.len(), |pose| {
+        pose(&repere);
+        pose(&numero);
+        pose(octets);
+    });
+    if fait { LIGNES_DIFFEREES.fetch_add(1, Ordering::Relaxed); }
+    fait
 }
 
 /// Au plus 20 ms d'essais, la borne des contextes masques d'`aide_a_vider`.
@@ -1029,6 +1121,9 @@ fn sous_jeton(octets: &[u8]) {
             let debut_emission = crate::kernel::timer::monotonic_ns();
             // BOUCHAUD_CONSOLE_ASYNCHRONE_V1 : une ligne de la console entamee
             // par un morceau precedent se termine AVANT tout autre octet.
+            let cpu = crate::arch::x86_64::smp::cpu_index();
+            let precede = octets.is_empty() || EN_PANIQUE.load(Ordering::Acquire)
+                || publie_marqueur(cpu, |marqueur| range_differee(cpu, marqueur));
             finis_entame();
             vide_differees();
             // BOUCHAUD_CONSOLE_ASYNCHRONE_V1 : console coupee ou repliee, les
@@ -1041,19 +1136,25 @@ fn sous_jeton(octets: &[u8]) {
             if !console_active() && !EN_PANIQUE.load(Ordering::Acquire) {
                 vide_console_entiere();
             }
-            ecris_octets(octets);
-            let duree = crate::kernel::timer::monotonic_ns().saturating_sub(debut_emission);
-            EMISSION_PIRE_NS.fetch_max(duree, Ordering::Relaxed);
-            if duree > EMISSION_LONGUE_NS {
-                EMISSIONS_LONGUES.fetch_add(1, Ordering::Relaxed);
+            if !octets.is_empty() && !EN_PANIQUE.load(Ordering::Acquire)
+                && (!precede || console_active())
+            {
+                differe(octets);
+            } else {
+                ecris_octets(octets);
+                let duree = crate::kernel::timer::monotonic_ns().saturating_sub(debut_emission);
+                EMISSION_PIRE_NS.fetch_max(duree, Ordering::Relaxed);
+                if duree > EMISSION_LONGUE_NS {
+                    EMISSIONS_LONGUES.fetch_add(1, Ordering::Relaxed);
+                }
+                // BOUCHAUD_CONSOLE_ASYNCHRONE_V1 : ce qui reste synchrone une fois
+                // le fil `console` pret (repli, reentrance, console coupee).
+                if CONSOLE_FIL_PRET.load(Ordering::Relaxed) && !octets.is_empty() {
+                    CONSOLE_SYNCHRONES.fetch_add(1, Ordering::Relaxed);
+                    CONSOLE_SYNCHRONE_PIRE_NS.fetch_max(duree, Ordering::Relaxed);
+                }
+                EMISSIONS_FAITES.fetch_add(1, Ordering::Relaxed);
             }
-            // BOUCHAUD_CONSOLE_ASYNCHRONE_V1 : ce qui reste synchrone une fois
-            // le fil `console` pret (repli, reentrance, console coupee).
-            if CONSOLE_FIL_PRET.load(Ordering::Relaxed) && !octets.is_empty() {
-                CONSOLE_SYNCHRONES.fetch_add(1, Ordering::Relaxed);
-                CONSOLE_SYNCHRONE_PIRE_NS.fetch_max(duree, Ordering::Relaxed);
-            }
-            EMISSIONS_FAITES.fetch_add(1, Ordering::Relaxed);
             EMISSION.store(0, Ordering::Release);
         }
         // BOUCHAUD_SERIE_JAMAIS_SANS_JETON_V1 : sans le jeton -- borne d'un
@@ -1503,11 +1604,13 @@ fn range_console(octets: &[u8], reserve: usize) -> Result<(), RefusConsole> {
         CONSOLE_VERROU_ATTENTE_PIRE_NS.fetch_max(attendu, Ordering::Relaxed);
     }
     // SAFETY : CONSOLE_DEBUT_LIGNE n'est lu et ecrit que sous CONSOLE_VERROU.
+    let marqueurs_publies = range_marqueurs_sous_verrou(prefixe.octets(), debut, reserve);
     let debut_ligne = unsafe { CONSOLE_DEBUT_LIGNE };
     let total = CONSOLE_HORODATAGE
         + super::differees::longueur_prefixee(octets, prefixe.octets().len(), debut_ligne);
     let mut suivant = debut_ligne;
     let fait = super::file_place::tient(CONSOLE_OCTETS - CONSOLE.occupation(), total, reserve)
+        && marqueurs_publies
         && CONSOLE.range_morceaux(total, |pose| {
             pose(&debut.to_le_bytes());
             suivant = super::differees::pose_prefixee(octets, prefixe.octets(), debut_ligne, pose);
@@ -1822,6 +1925,12 @@ fn fil_console() -> ! {
             }
         }
         CONSOLE_DERNIER_PROGRES_NS.store(crate::kernel::timer::monotonic_ns(), Ordering::Relaxed);
+        // BOUCHAUD_CONSOLE_PERTE_ORDONNEE_V1 : la derniere perte n'attend pas
+        // une ligne de son coeur qui ne viendra peut-etre jamais.
+        range_pertes_en_attente();
+        if !CONSOLE.est_vide() {
+            continue;
+        }
         CONSOLE_FIL_ENDORMI.store(true, Ordering::SeqCst);
         // Pendant de `reveille_vidange` : se declarer endormi, PUIS relire.
         core::sync::atomic::fence(Ordering::SeqCst);
@@ -2235,7 +2344,8 @@ pub fn journalise_bilan_console() {
          morceau_pire_us={} retard_pire_us={} ajout_pire_us={} occupation_pire={} synchrones={} synchrone_pire_us={} \
          verrou_abandons={} verrou_cedees={} verrou_cedee_pire_us={} verrou_attente_pire_us={} \
          repli_a_ms={} repli_muet_ms={} repli_fil_vu_ms={} repli_occupation={} repli_jeton={} repli_fil_endormi={} \
-         secours_voulu={} secours={} secours_pire_ms={} relogees={} refus_entree={} soupcons={} repli_soupcon_ms={} gels={}",
+         secours_voulu={} secours={} secours_pire_ms={} relogees={} refus_entree={} soupcons={} repli_soupcon_ms={} gels={} \
+         lignes_perdues={} pertes_signalees={} pertes_en_attente={} marqueurs_ranges={}",
         c.active as u8, c.repli_securite as u8, c.lignes, c.emises, c.pleines,
         c.replis_differes, c.vidanges_aidees, c.reentrees, c.differees_pendant_vidange, c.reveils, c.jeton_occupe,
         c.ligne_pire_ns / 1000, c.morceau_pire_ns / 1000, c.retard_pire_ns / 1000, c.ajout_pire_ns / 1000, c.occupation_pire,
@@ -2255,6 +2365,10 @@ pub fn journalise_bilan_console() {
         CONSOLE_SOUPCONS.load(Ordering::Relaxed),
         CONSOLE_REPLI_SOUPCON_NS.load(Ordering::Relaxed) / 1_000_000,
         CONSOLE_FIL_GELS.load(Ordering::Relaxed),
+        LIGNES_PERDUES.load(Ordering::Relaxed),
+        pertes_console().0,
+        pertes_console().1,
+        marqueurs_ranges(),
     );
     if CONSOLE_REPLI_A_NS.load(Ordering::Relaxed) != 0 {
         crate::serial_println!(
