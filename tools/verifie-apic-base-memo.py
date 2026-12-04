@@ -80,6 +80,15 @@ def verifie(smp: str, autres: str) -> list:
         f = corps(smp, fonction)
         if "local_apic()" not in f or "IA32_APIC_BASE" in f:
             fautes.append(f"{fonction} : RDMSR direct de IA32_APIC_BASE sur le chemin IRQ/IPI")
+    # BOUCHAUD_ICR_XAPIC_ATOMIQUE_V1 : en xAPIC, destination (ICR haut) et
+    # commande (ICR bas) s'ecrivent interruptions masquees, dans le SEUL
+    # assistant `xapic_icr` ; une IRQ qui emet entre les deux detournerait
+    # l'IPI interrompu vers son propre coeur.
+    icr = corps(smp, "unsafe fn xapic_icr(lapic: *mut u8, haut: u32, bas: u32) {")
+    masque, haut, bas = icr.find("without_interrupts("), icr.find("LAPIC_ICR_HIGH, haut"), icr.find("LAPIC_ICR_LOW, bas")
+    if not 0 <= masque < haut < bas or smp.count("lapic_write(lapic, LAPIC_ICR_HIGH") != 1 \
+            or smp.count("lapic_write(lapic, LAPIC_ICR_LOW") != 1 or "LAPIC_ICR_HIGH" in autres:
+        fautes.append("ICR xAPIC ecrit hors de `xapic_icr` ou interruptions ouvertes : un IPI peut changer de destination")
     return fautes
 
 
@@ -94,6 +103,12 @@ def negatifs(smp: str, autres: str) -> list:
         ("bascule x2APIC sur materiel nu", "ecx & (1 << 21) != 0 && ecx & (1 << 31) != 0", "ecx & (1 << 21) != 0"),
         ("EOI relit le MSR", "            usermode::write_msr(X2APIC_EOI, 0);",
          "            let _ = usermode::read_msr(IA32_APIC_BASE);\n            usermode::write_msr(X2APIC_EOI, 0);"),
+    ]
+    mutations += [
+        ("ICR xAPIC interruptions ouvertes", "    ::x86_64::instructions::interrupts::without_interrupts(|| unsafe {\n        lapic_write(lapic, LAPIC_ICR_HIGH, haut);\n        lapic_write(lapic, LAPIC_ICR_LOW, bas);\n        wait_xapic_delivery(lapic);\n    });",
+         "    unsafe {\n        lapic_write(lapic, LAPIC_ICR_HIGH, haut);\n        lapic_write(lapic, LAPIC_ICR_LOW, bas);\n        wait_xapic_delivery(lapic);\n    }"),
+        ("ICR xAPIC ecrit a la main", "            xapic_icr(lapic, (target.legacy_apic_id as u32) << 24, RESCHEDULE_VECTOR as u32);",
+         "            lapic_write(lapic, LAPIC_ICR_HIGH, (target.legacy_apic_id as u32) << 24);\n            lapic_write(lapic, LAPIC_ICR_LOW, RESCHEDULE_VECTOR as u32);"),
     ]
     echecs = []
     for nom, avant, apres in mutations:
@@ -115,7 +130,7 @@ def main() -> int:
         print(f"ECHEC {faute}")
     if fautes:
         return 1
-    print("APIC base memorisee par coeur : ok (8 mutations detectees)")
+    print("APIC base memorisee par coeur : ok (10 mutations detectees)")
     return 0
 
 
