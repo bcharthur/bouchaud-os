@@ -1,5 +1,7 @@
 # Architecture de Bouchaud OS
 
+> Archive · description d’août. Pour le périmètre du 4 décembre 2026, consulter la [référence courante](current/ARCHITECTURE_CURRENT.md).
+
 > **Note de statut (27 août 2026).** Ce document conserve une description
 > détaillée du chemin navigateur historique et certains chemins antérieurs à la
 > refonte multiplateforme. Pour distinguer l'architecture réellement en service

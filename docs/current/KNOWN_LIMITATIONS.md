@@ -1,30 +1,19 @@
-# Limites connues et chantiers ouverts — relevé 2026-11-10 (`main@6bdcb36`, branche `claude/c22-p13-p10-gpu-kernel-0y2ucg`)
+# Limites connues au 4 décembre 2026
 
-> **Rectifications statiques au 30/11 (après #394)** : la table du 10/11 est historique. Protection effective active ; VIRGL intégré ; #390/#391 non fusionnées ; `/persist` ne contrôle pas le résultat des barrières sur main. Voir [CODE_DOC_CONCORDANCE.md](CODE_DOC_CONCORDANCE.md).
+| Domaine | Symptôme ou frontière | Preuve manquante pour lever la limite |
+|---|---|---|
+| Intégration | #397 manque de FULL sur la tête exacte, des branches dépendent de son arbre. | Rebasage coordonné avec #406 puis campagnes et précision locale du SHA commun. [Registre](PR_EVIDENCE_REGISTER.md) |
+| P13 de main | A/B réveil précis KVM SMP4 `NON_CONVAINCANT`, 7/8 bras valides sur le push de #406. | Attribuer l’échec du contrôle off sans transférer un rejeu d’une autre tête. [Job P13 KVM SMP4](https://github.com/bcharthur/bouchaud-os/actions/runs/47293388253/job/144906997048) |
+| CPU | #407 baisse le P95 périodique moyen sous KVM, un passage échoue dans chaque bras. | Attribution du pire réveil, endurance, puis essai du mode sur Trigkey. [Résidu](https://github.com/bcharthur/bouchaud-os/pull/407#issuecomment-7395793904) |
+| Navigateur | YouTube sans fin de chargement, LibJS multi-onglets ouvert, Paris lente et variable. | Reproduire sur le même binaire avec onglets simultanés, isoler l’API fautive et mesurer un scénario complet. [Mesures](PERF_LADYBIRD.md) |
+| Mémoire | Purge mimalloc produit 0 ms. 10 ms a un diagnostic 6/6, la qualification prolongée est inachevée. | Comparer les deux délais sur la même image et sous pression avec les exigences C22. |
+| Stockage | RAMFS et persistance transactionnelle, barrières non vérifiées sur main, VFS généraliste incomplet. | Intégration des contrôles de barrière, relecture après panne sur support autorisé et contrat de cohérence des fichiers. [Stockage](NETWORK_STORAGE.md) |
+| Matériel | La santé de lots physiques ne qualifie ni main ni la distribution de production. GOP, Ethernet et USB A/B exercés. | GPU AMD, audio HDA, énergie, endurance longue et couverture des pannes de la machine réelle. [Campagnes](TRIGKEY_CAMPAIGN.md) |
+| Sécurité | Profil LAB distinct du circuit de production. Composants privilégiés encore étendus. | Clés et procédures de distribution opérationnelles, confinement et reprise vérifiés par service et par périphérique. [Modèle](SECURITY_MODEL.md) |
 
+## Archive des anomalies et limites de novembre
 
-> **Actualisation du 30/11/2026 :** voir [FABRIC_STATUS.md](FABRIC_STATUS.md) pour le relevé courant, les PR, les limites de preuve et les priorités. Les observations datées ci-dessous sont historiques et ne qualifient pas le main actuel.
-
-
-Chaque statut se rapporte aux preuves disponibles, et non à une impossibilité architecturale. Ce tableau n'invalide pas les implémentations existantes. Il interdit seulement de les présenter comme utilisables au quotidien sans protocole mesuré.
-
-Les colonnes distinguent ce qui est **sur `main`**, ce qui est **dans une PR ouverte** (seul le delta non intégré est absent de `main`) et ce qui reste **à faire**. Les SHA et verdicts sont dans [status.json](status.json).
-
-| Prio | Domaine | Sur `main` | Dans une PR ouverte | Reste à faire |
-|---|---|---|---|---|
-| P0 | Qualification P13 stricte | SMP1/2/4 PASS (TCG et KVM hébergés) | branche du 10/11 : `P13_STRICT_OK` SMP1/2/4 KVM (`540fdfb`) ; correctif #264 (passation sous IF coupé) | runners dédiés `bouchaud-kvm4` et `bouchaud-kvm8` (action humaine) : SMP8 et `P13_FINAL_STRICT_OK` = **BLOCKED_EXTERNAL** |
-| P0 | Protection de `main` | ruleset prêt (`tools/github/ruleset-main.json`) | — | application par un administrateur |
-| P0 | Matériel physique (Trigkey) | pilotes RTL8168, NVMe, xHCI et GOP présents ; image traçable `tools/release/build_trigkey_image.sh` ; vidange USB réelle et commit A/B sur clé (TCG) | — | campagne PHYSICAL (`NOT_STARTED`), image A/B physique avec les services natifs, paquet de mise à jour hors image |
-| P0 | Stockage généraliste | RAMFS vivant, `/persist` transactionnel A/B résistant aux coupures (TCG), GPT, FAT32 | #245 : dossiers personnels, écriture différée, métadonnées | VFS disque (inodes, montages), cache de pages unifié, `mmap` en écriture sur fichier, journal, volumes externes ; `/persist` réécrit encore toute sa table à chaque transaction |
-| P0 | Stockage USB | un volume USB exposé ; capacité de vidange liée au support, volume orphelin au débranchement | — | plusieurs volumes USB, remontage à chaud dans le VFS ; commit sur clé fiable quand l'hôte est lent (anomalie attribuée ci-dessous) |
-| P1 | Mises à jour | A/B de bout en bout sous TCG (chargeur, essai, commit de santé, retour arrière, recovery) ; manifeste Ed25519 | — | clé de version de production (décision humaine : hors ligne, HSM, rotation, révocation), politique anti-retour arrière, preuve KVM et PHYSICAL |
-| P1 | Isolation | 4 services natifs en ring 3 (`serviced`, `healthd`, `updated`, `logd`), navigateur en ring 3 | — | bureau, gestionnaire de fenêtres, applications natives, réseau et TLS encore en ring 0 ; pilotes à privilèges minimaux, isolation DMA |
-| P1 | Graphique | composition logicielle par régions, présentation GOP, BGA ou virtio-gpu 2D ; bureau Atelier (design system, dock, centre de contrôle, Fichiers) | branche du 10/11 : **composition GPU des fenêtres sous QEMU VIRGL** (KVM CI, mire au pixel, A/B, repli 2D, panne puis reprise) | raster GPU de Skia/Ladybird (BLOCKED_EXTERNAL : QEMU ≥ 9.2 Venus + uAPI DRM invitée), pilote AMD (Trigkey), compositeur en ring 3, multi-écran, HiDPI |
-| P1 | Latence IPC native SMP1 | mesurée et attribuée (`file→élu`) | — | correction |
-| P1 | Audio, énergie | AC'97 sous QEMU | — | HDA, batterie, suspend et reprise, thermique : non pris en charge |
-| P1 | Périphériques | xHCI (HID, stockage), PS/2 | — | Wi-Fi, Bluetooth, touchpad : non pris en charge |
-| P2 | Distribution | — | — | installateur sur disque interne, gestion de paquets, examen LGPL de l'image userland statique |
-| P3 | Projets futurs | — | — | IA locale comme service isolé, conteneurs, modes d'usage : **projets, non commencés** |
+Les constats ci-dessous décrivent leurs SHA d’origine. La configuration de protection, la présence du laboratoire et l’anti-retour ont évolué depuis ce relevé.
 
 ## Anomalies ouvertes, non attribuées
 
@@ -73,4 +62,3 @@ Une anomalie non attribuée n'est ni effacée ni requalifiée en problème d'inf
 | `#247` comptabilité SMP2 `COMPTA_INJECTION_NON_QUALIFIANT` | P13 de #247 (run 41809544156), reproduit en local à chaque passage | **Manque de fenêtres**, pas une violation : bras correctif 0 à 3 fenêtres avec la précharge de police, 13, 16 et 18 sans (même noyau, appel neutralisé), `main` 8 à 27 ; zéro chevauchement partout. Le mécanisme exact (la précharge se termine vers 3,3 s) reste à établir. | #247 non fusionnable ; le banc n'est pas modifié. |
 | `#245` et `#247` scanout virtio `SCANOUT_VIVANT_ECHEC pixels_changes=0` | P13 de #245 et #247 | Le banc regardait les secondes de l'ancienne horloge ; la barre Atelier n'en affiche plus. Le framebuffer n'est pas figé. | **Corrigé sur `main`** par #242 (`BOUCHAUD_SCANOUT_VIVANT_POINTEUR_V1`, avec témoin négatif VM arrêtée). #245 et #247 l'obtiendront en intégrant `main`. |
 | `#247` console série (étape 21) | P13 de #247 (run 41809544156) | Non reproduit : les deux variantes TCG passent en local sur le même noyau ; les variantes KVM ne peuvent pas tourner ici. | Non attribué ; à relire au prochain P13 de #247. |
-
