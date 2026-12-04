@@ -1142,19 +1142,19 @@ fn sous_jeton(octets: &[u8]) {
                 differe(octets);
             } else {
                 ecris_octets(octets);
+                let duree = crate::kernel::timer::monotonic_ns().saturating_sub(debut_emission);
+                EMISSION_PIRE_NS.fetch_max(duree, Ordering::Relaxed);
+                if duree > EMISSION_LONGUE_NS {
+                    EMISSIONS_LONGUES.fetch_add(1, Ordering::Relaxed);
+                }
+                // BOUCHAUD_CONSOLE_ASYNCHRONE_V1 : ce qui reste synchrone une fois
+                // le fil `console` pret (repli, reentrance, console coupee).
+                if CONSOLE_FIL_PRET.load(Ordering::Relaxed) && !octets.is_empty() {
+                    CONSOLE_SYNCHRONES.fetch_add(1, Ordering::Relaxed);
+                    CONSOLE_SYNCHRONE_PIRE_NS.fetch_max(duree, Ordering::Relaxed);
+                }
+                EMISSIONS_FAITES.fetch_add(1, Ordering::Relaxed);
             }
-            let duree = crate::kernel::timer::monotonic_ns().saturating_sub(debut_emission);
-            EMISSION_PIRE_NS.fetch_max(duree, Ordering::Relaxed);
-            if duree > EMISSION_LONGUE_NS {
-                EMISSIONS_LONGUES.fetch_add(1, Ordering::Relaxed);
-            }
-            // BOUCHAUD_CONSOLE_ASYNCHRONE_V1 : ce qui reste synchrone une fois
-            // le fil `console` pret (repli, reentrance, console coupee).
-            if CONSOLE_FIL_PRET.load(Ordering::Relaxed) && !octets.is_empty() {
-                CONSOLE_SYNCHRONES.fetch_add(1, Ordering::Relaxed);
-                CONSOLE_SYNCHRONE_PIRE_NS.fetch_max(duree, Ordering::Relaxed);
-            }
-            EMISSIONS_FAITES.fetch_add(1, Ordering::Relaxed);
             EMISSION.store(0, Ordering::Release);
         }
         // BOUCHAUD_SERIE_JAMAIS_SANS_JETON_V1 : sans le jeton -- borne d'un
