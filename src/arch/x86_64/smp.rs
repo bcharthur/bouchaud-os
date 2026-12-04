@@ -487,11 +487,32 @@ pub fn ipi_vers_soi(vecteur: u8) {
         if x2 {
             usermode::write_msr(X2APIC_ICR, low as u64);
         } else {
-            lapic_write(lapic, LAPIC_ICR_HIGH, 0);
-            lapic_write(lapic, LAPIC_ICR_LOW, low);
-            wait_xapic_delivery(lapic);
+            xapic_icr(lapic, 0, low);
         }
     }
+}
+
+/// BOUCHAUD_ICR_XAPIC_ATOMIQUE_V1 -- UN IPI xAPIC S'ECRIT INTERRUPTIONS
+/// MASQUEES.
+///
+/// En xAPIC, un IPI est DEUX ecritures MMIO : la destination (ICR haut), puis
+/// la commande (ICR bas), qui part avec la destination presente a cet
+/// instant. Interruptions ouvertes, une IRQ entre les deux qui emet elle-meme
+/// un IPI (un reveil publie par le balayage des echeances : `reschedule_cpu`)
+/// reecrit l'ICR haut : la commande interrompue part vers le coeur de l'IRQ.
+/// Un shootdown cible perdu attend sa reemission ; un IPI de reveil perdu
+/// laisse un coeur en `hlt` avec une tache prete. La diffusion par raccourci
+/// n'avait pas besoin de la destination ; l'IPI cible (BOUCHAUD_SHOOTDOWN_CIBLE_V1,
+/// des centaines de milliers par chargement de page) a multiplie l'exposition
+/// sur materiel nu (Trigkey, xAPIC). Sous hyperviseur, l'ICR x2APIC est une
+/// seule ecriture de MSR. Seul ecrivain de `LAPIC_ICR_HIGH`
+/// (`tools/verifie-shootdown-tlb.py`).
+unsafe fn xapic_icr(lapic: *mut u8, haut: u32, bas: u32) {
+    ::x86_64::instructions::interrupts::without_interrupts(|| unsafe {
+        lapic_write(lapic, LAPIC_ICR_HIGH, haut);
+        lapic_write(lapic, LAPIC_ICR_LOW, bas);
+        wait_xapic_delivery(lapic);
+    });
 }
 
 unsafe fn send_all_excluding_self(low: u32) {
@@ -500,9 +521,7 @@ unsafe fn send_all_excluding_self(low: u32) {
     if x2 {
         usermode::write_msr(X2APIC_ICR, low as u64);
     } else {
-        lapic_write(lapic, LAPIC_ICR_HIGH, 0);
-        lapic_write(lapic, LAPIC_ICR_LOW, low);
-        wait_xapic_delivery(lapic);
+        xapic_icr(lapic, 0, low);
     }
 }
 
@@ -531,9 +550,7 @@ unsafe fn ipi_shootdown_vers(cpu: usize) -> bool {
             ((target.apic_id as u64) << 32) | TLB_SHOOTDOWN_VECTOR as u64,
         );
     } else {
-        lapic_write(lapic, LAPIC_ICR_HIGH, (target.legacy_apic_id as u32) << 24);
-        lapic_write(lapic, LAPIC_ICR_LOW, TLB_SHOOTDOWN_VECTOR as u32);
-        wait_xapic_delivery(lapic);
+        xapic_icr(lapic, (target.legacy_apic_id as u32) << 24, TLB_SHOOTDOWN_VECTOR as u32);
     }
     true
 }
@@ -672,9 +689,7 @@ pub fn reschedule_cpu(cpu: usize) {
                 ((target.apic_id as u64) << 32) | RESCHEDULE_VECTOR as u64,
             );
         } else {
-            lapic_write(lapic, LAPIC_ICR_HIGH, (target.legacy_apic_id as u32) << 24);
-            lapic_write(lapic, LAPIC_ICR_LOW, RESCHEDULE_VECTOR as u32);
-            wait_xapic_delivery(lapic);
+            xapic_icr(lapic, (target.legacy_apic_id as u32) << 24, RESCHEDULE_VECTOR as u32);
         }
     }
 }
