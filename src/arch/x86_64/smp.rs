@@ -1006,12 +1006,9 @@ fn periodique_arme_avant(cpu: usize, cible_ns: u64) -> bool {
         };
         // Le compte en cours (quantum ou echeance plus proche) n'est jamais
         // repousse.
-        let Some(compte) = crate::kernel::reveil_precis::decide_compte(true, cible_ns, now, restant, par_ms) else {
-            return false;
-        };
-        if cible_ns >= fin_quantum {
-            return false;
-        }
+        let Some(compte) = crate::kernel::reveil_precis::compte_occupe_periodique(
+            cible_ns, now, fin_quantum, restant, par_ms)
+        else { return false; };
         if !court {
             QUANTUM_NS[cpu].store(fin_quantum, Ordering::Relaxed);
             timer_local_ecrit(x2, lapic, X2APIC_LVT_TIMER, LAPIC_LVT_TIMER, RESCHEDULE_VECTOR as u32);
@@ -1561,6 +1558,22 @@ pub fn retire_reveil_precis_apres_hlt() {
     ::x86_64::instructions::interrupts::without_interrupts(|| {
         let cpu = cpu_index();
         if cpu < MAX_CPUS && ARME_PRECIS[cpu].load(Ordering::Relaxed) {
+            // Une IRQ de peripherique peut terminer hlt avant le one-shot.
+            // Le retour a l'ordonnanceur retire la propriete "idle", mais
+            // garde le compte qui sert aussi le prochain dormeur interactif.
+            // Aucun nouveau quantum et aucune reprogrammation du LAPIC.
+            if MODE_TIMER_LOCAL.load(Ordering::Acquire) == MODE_LAPIC_PERIODIQUE
+                && REVEIL_PRECIS.load(Ordering::Relaxed) && REVEIL_PRECIS_PERIODIQUE.load(Ordering::Relaxed)
+                && PERIODIQUE_COURT[cpu].load(Ordering::Relaxed) {
+                let now = crate::kernel::timer::monotonic_ns();
+                let borne = crate::kernel::task::borne_interactive_a_jour(cpu, now);
+                if crate::kernel::reveil_precis::conserve_compte_interactif(
+                    PRECIS_NS[cpu].load(Ordering::Relaxed), borne, now) {
+                    ARME_PRECIS[cpu].store(false, Ordering::Relaxed);
+                    ARME_OCCUPE[cpu].store(true, Ordering::Relaxed);
+                    return;
+                }
+            }
             REVEILS_PRECIS_RETIRES.fetch_add(1, Ordering::Relaxed);
             rearme_reste_du_quantum();
         }

@@ -162,15 +162,27 @@ pub fn echeance_occupee(borne_ns: u64, maintenant_ns: u64) -> Option<u64> {
     Some(if borne_ns <= maintenant_ns { maintenant_ns.saturating_add(MARGE_NS) } else { borne_ns })
 }
 
-/// BOUCHAUD_REVEIL_OCCUPE_PERIODIQUE_V1 : en mode LAPIC periodique, l'instant
-/// a armer sur un coeur occupe -- la borne interactive si elle est FUTURE
-/// (au-dela de la marge). Une borne echue n'est jamais rearmee : son service
-/// vient d'etre tente au vecteur, la refaire tirer a `MARGE_NS` bouclerait.
+/// Une borne deja servie ou echue ne doit pas entretenir une tempete
+/// d'interruptions. Une borne encore future, meme a moins de MARGE_NS,
+/// reste a servir : le compteur court respectera le plancher materiel.
 pub fn echeance_occupee_periodique(borne_ns: u64, maintenant_ns: u64) -> Option<u64> {
-    if borne_ns == JAMAIS || borne_ns == 0 || borne_ns <= maintenant_ns.saturating_add(MARGE_NS) {
-        return None;
-    }
-    Some(borne_ns)
+    (borne_ns != JAMAIS && borne_ns > maintenant_ns).then_some(borne_ns)
+}
+
+/// En quittant le repos, le one-shot deja programme reste utile si sa
+/// cible est encore la prochaine borne interactive future de CE coeur.
+pub fn conserve_compte_interactif(arme_ns: u64, interactive_ns: u64, maintenant_ns: u64) -> bool {
+    arme_ns == interactive_ns && echeance_occupee_periodique(interactive_ns, maintenant_ns).is_some()
+}
+
+/// La borne etait future lors de sa selection. Si elle est imminente ou a
+/// expire pendant la lecture du LAPIC, tirer une fois a la marge, a condition
+/// de ne repousser ni le compte courant, ni la fin de quantum conservee.
+pub fn compte_occupe_periodique(borne_ns: u64, maintenant_ns: u64, fin_quantum: u64,
+                               restant: u32, comptes_par_ms: u64) -> Option<u32> {
+    let cible = borne_ns.max(maintenant_ns.saturating_add(MARGE_NS));
+    if cible >= fin_quantum { return None; }
+    compte_avant(cible - maintenant_ns, restant, comptes_par_ms)
 }
 
 /// Pourquoi une echeance n'est PAS armee.
@@ -282,7 +294,11 @@ pub fn decide_compte(
     if borne_ns <= maintenant_ns.saturating_add(MARGE_NS) {
         return None;
     }
-    let delai = borne_ns - maintenant_ns;
+    compte_avant(borne_ns - maintenant_ns, compte_restant, comptes_par_ms)
+}
+
+fn compte_avant(delai: u64, compte_restant: u32, comptes_par_ms: u64) -> Option<u32> {
+    if comptes_par_ms == 0 { return None; }
     let compte = (delai as u128 * comptes_par_ms as u128).div_ceil(1_000_000).max(1);
     if compte >= compte_restant as u128 {
         return None;
