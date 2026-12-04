@@ -161,6 +161,16 @@ extern "x86-interrupt" fn timer_interrupt_handler(stack: InterruptStackFrame) {
     crate::kernel::task::secours_coeurs_muets();
     crate::kernel::blackbox::timer_stage(blackbox_cpu, 4);
 
+    // Sur le BSP occupé en ring 3, le PIT bat à 1 ms, mais l'élection ne
+    // balayait les dormeurs qu'au quantum de 4 ms. Servir une échéance
+    // interactive locale déjà passée ne programme aucun tir supplémentaire.
+    let interactive_due = interrupted_user
+        && crate::kernel::task::prochaine_echeance_interactive_ns(blackbox_cpu)
+            <= timer::monotonic_ns();
+    if interactive_due {
+        crate::kernel::task::sert_echeances_au_vecteur_local();
+    }
+
     let mut preempt_now = false;
     let mut preempt_ciblee = false;
     {
@@ -199,7 +209,7 @@ extern "x86-interrupt" fn timer_interrupt_handler(stack: InterruptStackFrame) {
 
         crate::kernel::blackbox::timer_stage(blackbox_cpu, 8);
 
-        if quantum && crate::kernel::task::in_user_task() {
+        if (quantum || interactive_due) && crate::kernel::task::in_user_task() {
             if interrupted_user {
                 preempt_now = true;
             } else if !crate::kernel::task::current_is_kernel_task() {
@@ -223,6 +233,6 @@ extern "x86-interrupt" fn timer_interrupt_handler(stack: InterruptStackFrame) {
     crate::kernel::blackbox::timer_stage(blackbox_cpu, 9);
 
     if preempt_now {
-        dispatch_irq_preempt(PREEMPT_SOURCE_TIMER, preempt_ciblee);
+        dispatch_irq_preempt_anticipe(PREEMPT_SOURCE_TIMER, preempt_ciblee, !quantum);
     }
 }
