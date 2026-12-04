@@ -34,6 +34,30 @@ static constexpr unsigned CAPACITE_DEUX_TAMPONS = 1;
 
 using Rect = BouchaudDegat::Rect;
 
+/// Visite exactement les pixels du retard qui survivront a la prochaine
+/// peinture. Les bandes laterales sont limitees a la hauteur du recouvrement.
+template<typename Copie>
+constexpr void pour_chaque_bande(Rect retard, Rect reecrit, Copie copie)
+{
+    if (retard.vide())
+        return;
+    auto const centre = retard.intersecte(reecrit);
+    if (centre.vide()) {
+        copie(retard);
+        return;
+    }
+    Rect const bandes[] = {
+        { retard.x, retard.y, retard.w, centre.y - retard.y },
+        { retard.x, centre.y + centre.h, retard.w, retard.y + retard.h - (centre.y + centre.h) },
+        { retard.x, centre.y, centre.x - retard.x, centre.h },
+        { centre.x + centre.w, centre.y, retard.x + retard.w - (centre.x + centre.w), centre.h },
+    };
+    for (auto bande : bandes) {
+        if (!bande.vide())
+            copie(bande);
+    }
+}
+
 struct Client {
     /// Le contrat retenu : 1 (V1) ou 2.
     int nombre { 1 };
@@ -87,15 +111,14 @@ struct Client {
     /// Ce qu'il faut recopier de la face vers `t` avant d'y peindre, pour que
     /// `t` porte exactement la derniere trame annoncee. Vide en V1, avant la
     /// premiere trame, ou si `t` est la face.
-    constexpr Rect rejeu(int t, int largeur, int hauteur) const
+    constexpr Rect rejeu(int t, int largeur, int hauteur, Rect reecrit = {}) const
     {
         if (nombre == 1 || face < 0 || t == face || t < 0 || t > 1 || rejoue[t])
             return {};
         // Un tampon qui n'a jamais porte de trame ne contient rien d'utile :
         // il recoit toute la surface.
-        if (!deja_annonce[t])
-            return Rect { 0, 0, largeur, hauteur };
-        return publie_face;
+        auto retard = deja_annonce[t] ? publie_face : Rect { 0, 0, largeur, hauteur };
+        return reecrit.intersecte(retard) == retard ? Rect {} : retard;
     }
 
     /// Le rejeu calcule par `rejeu(t)` vient d'etre recopie dans `t`.

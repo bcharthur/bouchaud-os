@@ -25,6 +25,8 @@ static PRESENCE: AtomicU8 = AtomicU8::new(2);
 
 const COM1: u16 = 0x3F8;
 const PROFONDEUR_FIFO: usize = 16;
+static COM1_OCTETS_REFUSES: AtomicU64 = AtomicU64::new(0);
+static FIFO_ACTIVE: AtomicBool = AtomicBool::new(false);
 const FORMAT_BUFFER_SIZE: usize = 2048;
 
 // BOUCHAUD_PHYSICAL_SERIAL_TRACE_V31
@@ -142,6 +144,7 @@ fn sonde_com1() -> sonde::Presence {
     unsafe {
         let lsr = inb(COM1 + 5);
         let iir = inb(COM1 + 2);
+        FIFO_ACTIVE.store(iir & 0xc0 == 0xc0, Ordering::Relaxed);
         outb(COM1 + 4, 0x1E); // boucle locale, RTS/DTR/OUT1/OUT2
         outb(COM1, sonde::MOTIF_BOUCLAGE);
         let echo = inb(COM1);
@@ -176,18 +179,6 @@ pub fn is_ready() -> bool {
 #[inline]
 fn transmit_empty() -> bool {
     unsafe { inb(COM1 + 5) & 0x20 != 0 }
-}
-
-#[inline]
-fn attends_place() {
-    let mut spin = 0u32;
-    while !transmit_empty() {
-        spin = spin.wrapping_add(1);
-        if spin > 100_000 {
-            break;
-        }
-        core::hint::spin_loop();
-    }
 }
 
 /// BOUCHAUD_SERIE_LENTE_BANC_V1 -- banc seulement (`serie-lente NS`, 0 par
@@ -228,13 +219,35 @@ fn write_lot(octets: &[u8]) {
     // secondes et arrete la machine pour une ligne de diagnostic.
     let masquees = !x86_64::instructions::interrupts::are_enabled();
     let lent = SERIE_LENTE_NS_PAR_OCTET.load(Ordering::Relaxed);
+    let profondeur = if FIFO_ACTIVE.load(Ordering::Relaxed) { PROFONDEUR_FIFO } else { 1 };
     let mut pose = 0usize;
     while pose < octets.len() {
         if masquees {
             crate::arch::x86_64::smp::sert_shootdowns_en_attente();
         }
-        attends_place();
-        let fin = (pose + PROFONDEUR_FIFO).min(octets.len());
+        if !sonde::attend_thre(100_001, transmit_empty) {
+            // La trace contient le lot entier. Le bilan distingue les octets
+            // que le port bloqué n'a pas pu accepter.
+            COM1_OCTETS_REFUSES.fetch_add((octets.len() - pose) as u64, Ordering::Relaxed);
+            return;
+        }
+        let fin = (pose + profondeur).min(octets.len());
+        if lent == 0 && fin - pose > 1 {
+            // THRE a confirme que la FIFO est vide. Chaque iteration ecrit
+            // un octet sur le meme port, dans l'ordre du tampon. Le pilote
+            // ATA emploie le meme mecanisme x86 pour les mots de donnees.
+            unsafe {
+                core::arch::asm!(
+                    "rep outsb",
+                    in("dx") COM1,
+                    inout("rsi") octets[pose..fin].as_ptr() => _,
+                    inout("rcx") fin - pose => _,
+                    options(nostack)
+                );
+            }
+            pose = fin;
+            continue;
+        }
         while pose < fin {
             unsafe { outb(COM1, octets[pose]); }
             pose += 1;
@@ -537,6 +550,7 @@ fn vide_differee_mure() -> bool {
     DIFFEREES[cpu].lis(t, DIFFEREE_REPERE.min(n), n, ecris_octets);
     DIFFEREES[cpu].retire(t, n);
     LIGNES_VIDANGEES.fetch_add(1, Ordering::Relaxed);
+    CONSOLE_TRAVAIL_EMIS.fetch_add(1, Ordering::Relaxed);
     true
 }
 
@@ -1113,6 +1127,30 @@ fn sous_jeton(octets: &[u8]) {
 // l'extinction vident l'anneau. Le demarrage, avant le fil, garde le chemin
 // synchrone. `console-async on|off` bascule a chaud, pour l'A/B.
 
+// BOUCHAUD_CONSOLE_ANNEAU_RAFALES_V1 -- 64 Kio ne passaient pas les rafales.
+//
+// Banc WHPX simule (TCG, 1 vCPU, `serie-lente 20000` : une sortie de VM de
+// 20 us par octet COM1), smoke Ladybird complet : anneau plein
+// (`occupation_pire=65521`, 754 lignes refusees), 731 producteurs mis en
+// attente, attente pire 868 ms et moyenne 57 ms POUR ECRIRE UNE LIGNE DE
+// JOURNAL, 9 289 vidanges faites par les producteurs eux-memes au debit du
+// port. Les processus Ladybird qui journalisent (RequestServer, WebContent,
+// BrowserHost) etaient ainsi freines par leur propre journal : 25 a 44 ms de
+// noyau par tenue du coeur, devant le fil HID. Le debit moyen (~12 Kio/s)
+// reste sous la capacite du port (~50 Kio/s a 20 us/octet) : ce sont les
+// RAFALES (demarrage, releve periodique de 18 Kio) qu'il faut absorber.
+// 512 Kio en absorbent une dizaine de secondes ; c'est de la BSS, pas du tas.
+//
+// BOUCHAUD_CONSOLE_ANNEAU_64K_INTEGRATION_V1 -- l'integration (#397) revient
+// a 64 Kio. A 512 Kio, l'arriere de l'anneau monte a 335 Kio
+// (`occupation_pire=335579`) ; une ligne differee ne sort qu'apres tout ce
+// qui la precede (ordre), donc pendant le verrou d'anneau suspendu 3 s
+// l'anneau de 4 Kio de son coeur deborde : 136 lignes perdues (KVM SMP4),
+// 14 (TCG) -- P13 `aucune ligne differee perdue` rouge (run 46894691918).
+// Agrandir les anneaux de coeur a 64 Kio n'y suffit pas (93 perdues). A
+// 64 Kio : 0 perdue (KVM 3 s x2, TCG 3 s, KVM 12 s). Le gain WHPX de 512 Kio
+// reste a obtenir SANS ce recul (travail Codex, branche
+// codex/console-telemetrie-experimentale, #389 -- inchangee).
 const CONSOLE_OCTETS: usize = 65536;
 const CONSOLE_HORODATAGE: usize = 8;
 const CONSOLE_FIL_MUET_NS: u64 = 2_000_000_000;
@@ -1157,6 +1195,7 @@ static CONSOLE_FIL_PRET: AtomicBool = AtomicBool::new(false);
 static CONSOLE_FIL_LANCE: AtomicBool = AtomicBool::new(false);
 static CONSOLE_FIL_ENDORMI: AtomicBool = AtomicBool::new(false);
 static CONSOLE_REPLI_SECURITE: AtomicBool = AtomicBool::new(false);
+static CONSOLE_TRAVAIL_EMIS: AtomicU64 = AtomicU64::new(0);
 static CONSOLE_DERNIER_PROGRES_NS: AtomicU64 = AtomicU64::new(0);
 /// BOUCHAUD_CONSOLE_REPLI_EXPLIQUE_V1 : le dernier tour du fil (qu'il ait
 /// emis ou non) et l'etat au moment du repli de securite -- un repli n'est
@@ -1418,6 +1457,7 @@ fn emet(octets: &[u8]) {
 /// (BOUCHAUD_CONSOLE_CONTRE_PRESSION_V1 : la reserve d'urgence, laissee par
 /// qui peut attendre).
 fn range_console(octets: &[u8], reserve: usize) -> Result<(), RefusConsole> {
+    let prefixes = super::differees::Prefixes::prepare(octets);
     // Hors verrou : l'heure, les charges, les FPS (lus comme avant).
     let prefixe = crate::kernel::journal::prefixe();
     // Lu interruptions encore ouvertes : peut-on attendre en cedant ?
@@ -1505,12 +1545,12 @@ fn range_console(octets: &[u8], reserve: usize) -> Result<(), RefusConsole> {
     // SAFETY : CONSOLE_DEBUT_LIGNE n'est lu et ecrit que sous CONSOLE_VERROU.
     let debut_ligne = unsafe { CONSOLE_DEBUT_LIGNE };
     let total = CONSOLE_HORODATAGE
-        + super::differees::longueur_prefixee(octets, prefixe.octets().len(), debut_ligne);
+        + prefixes.longueur(prefixe.octets().len(), debut_ligne);
     let mut suivant = debut_ligne;
     let fait = super::file_place::tient(CONSOLE_OCTETS - CONSOLE.occupation(), total, reserve)
         && CONSOLE.range_morceaux(total, |pose| {
             pose(&debut.to_le_bytes());
-            suivant = super::differees::pose_prefixee(octets, prefixe.octets(), debut_ligne, pose);
+            suivant = prefixes.pose(prefixe.octets(), debut_ligne, pose);
         });
     if fait {
         unsafe { CONSOLE_DEBUT_LIGNE = suivant; }
@@ -2006,6 +2046,7 @@ fn avance_tete(budget: usize, maintenant: u64) -> Option<bool> {
     let de = deja.max(CONSOLE_HORODATAGE).min(n);
     let a = de.saturating_add(budget).min(n);
     CONSOLE.lis(t, de, a, ecris_octets_sans_prefixe);
+    CONSOLE_TRAVAIL_EMIS.fetch_add(1, Ordering::Relaxed);
     if a < n {
         CONSOLE_ENTAME.store(a, Ordering::Relaxed);
         return Some(false);
@@ -2055,15 +2096,34 @@ fn vide_console_entiere() {
     }
 }
 
-/// Attend (au plus `borne_ns`) que le fil ait tout emis : fin d'autorun, avant
-/// le bilan, et bascule `console-async off`.
+/// Attend que le fil ait tout emis : fin d'autorun, avant le bilan, et
+/// bascule `console-async off`.
+///
+/// BOUCHAUD_CONSOLE_ATTENTE_SANS_PROGRES_V1 -- `borne_ns` borne l'attente
+/// SANS PROGRES, pas la vidange. Avec l'anneau de 512 Kio, un arriere plein
+/// demande plus de 5 s au debit du port (banc entrelacement KVM, detenteur
+/// suspendu 12 s : occupation 524 288, 8 lignes differees encore rangees au
+/// bilan, `lignes_vidangees=0`). Tant que des morceaux ou lignes differees sont emis,
+/// l'echeance est repoussee ; plafond absolu : six fois la borne.
 fn attend_console_vide(borne_ns: u64) {
     if !console_active() {
         return;
     }
-    let echeance = crate::kernel::timer::monotonic_ns().saturating_add(borne_ns);
+    let debut = crate::kernel::timer::monotonic_ns();
+    let plafond = debut.saturating_add(borne_ns.saturating_mul(6));
+    let mut echeance = debut.saturating_add(borne_ns);
+    let mut lus = CONSOLE_TRAVAIL_EMIS.load(Ordering::Relaxed);
     let peut_ceder = crate::kernel::scheduler::preempt::cession_volontaire_sure();
-    while !(CONSOLE.est_vide() && differees_vides()) && crate::kernel::timer::monotonic_ns() < echeance {
+    while !(CONSOLE.est_vide() && differees_vides()) {
+        let maintenant = crate::kernel::timer::monotonic_ns();
+        let lus_maintenant = CONSOLE_TRAVAIL_EMIS.load(Ordering::Relaxed);
+        if lus_maintenant != lus {
+            lus = lus_maintenant;
+            echeance = maintenant.saturating_add(borne_ns).min(plafond);
+        }
+        if maintenant >= echeance {
+            break;
+        }
         if peut_ceder {
             reveille_vidange();
             crate::kernel::task::yield_now();
@@ -2204,6 +2264,16 @@ pub fn journalise_bilan_console() {
     // peut finir dans l'anneau d'un coeur. Avant le bilan : les bancs
     // arretent la machine deux secondes apres lui.
     let attentes = CONSOLE_CONTRE_PRESSIONS.load(Ordering::Relaxed);
+    // Le fil console vit jusqu'a l'arret. Compte ordonnance en nanosecondes,
+    // hors sommeil et hors temps du QEMU hote. Le garde est rendu avant l'I/O.
+    let index_fil = CONSOLE_FIL_TACHE.load(Ordering::Acquire);
+    let cpu_fil = crate::kernel::task::registre_tache(index_fil).map(|tache| {
+        tache.cpu_ns.iter().fold(0u64, |total, coeur| total.saturating_add(coeur.charge()))
+    });
+    if let Some(ns) = cpu_fil {
+        crate::serial_println!("BOUCHAUD_CONSOLE_FIL cpu_tranches_terminees_ns={} com1_octets_refuses={}",
+            ns, COM1_OCTETS_REFUSES.load(Ordering::Relaxed));
+    }
     // BOUCHAUD_VGA_TEXTE_MESURE_V1 : la copie texte d'un `write(2)` et de
     // chaque `println!`, interruptions masquees.
     let (prises, tenu, attente, abandons, recopie) = crate::drivers::vga::mesures_console();

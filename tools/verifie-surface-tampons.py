@@ -70,7 +70,7 @@ PREPARE = ("    if (!prepare_arriere()) {", "    auto canvas_or_error = mapped_s
 CAPACITE = "put32(hello + 8, s.tampons.nombre == 2 ? BouchaudTampons::CAPACITE_DEUX_TAMPONS : 0u);"
 TAMPON_TRAME = "auto const tampon = s.tampons.nombre == 2 ? s.tampons.arriere : 0;"
 LIBERE = "if (size >= 8 && s.tampons.libere(static_cast<int>(read_u32(payload, 4))))"
-REJEU_UNIQUE = "    s.tampons.rejeu_fait(t);\n    auto const pas = static_cast<size_t>(s.surface_stride);"
+REJEU_UNIQUE = "    s.tampons.rejeu_fait(t);\n    if (r.vide())"
 EQUIVALENCE = "la face egale la surface unique, pixel a pixel"
 TESTS = ("un_client_conforme_n_ecrit_jamais_dans_la_face", "le_client_retrouve_toujours_un_tampon_libre",
          "une_liberation_qui_n_a_pas_pu_partir_reste_due", "la_negociation_exige_l_offre_et_la_capacite")
@@ -145,7 +145,9 @@ def verifie(t: dict, src: str) -> list:
     for signature in ("inline bool compose_page(", "inline bool compose_toolbar_only("):
         c = corps_haut(t["chrome"], signature)
         i, j = c.find(PREPARE[0]), c.find(PREPARE[1])
-        if i < 0 or j < 0 or i > j:
+        rejeu = "rejoue_arriere(plan.publie);" if "compose_page" in signature else "rejoue_arriere({});"
+        k, peinture = c.find(rejeu), c.find("draw_chrome(canvas);")
+        if not (0 <= i < j < k < peinture):
             fautes.append(f"chrome : {signature.split('(')[0]} prend la toile sans preparer le tampon arriere.")
     if '#include "BouchaudTampons.h"' not in t["chrome"]:
         fautes.append("chrome : la regle BouchaudTampons n'est plus incluse.")
@@ -155,7 +157,7 @@ def verifie(t: dict, src: str) -> list:
         fautes.append("chrome : FrameReady ne nomme plus le tampon arriere.")
     if LIBERE not in t["chrome"]:
         fautes.append("chrome : une Liberation ne passe plus par BouchaudTampons::libere.")
-    if REJEU_UNIQUE not in corps_haut(t["chrome"], "inline bool prepare_arriere(") \
+    if REJEU_UNIQUE not in corps_haut(t["chrome"], "inline void rejoue_arriere(") \
             or "|| rejoue[t])" not in t["pur_chrome"]:
         fautes.append("chrome : le rejeu peut ecraser une trame peinte mais pas annoncee (rejeu unique par preparation).")
     if "annonce ratee puis nouvelle trame" not in t["test_chrome"]:
@@ -194,6 +196,8 @@ def negatifs(t: dict, src: str) -> list:
         ("commande debranchee", "shell", '"gui-surface" => gui_surface(argc, &argv),', ""),
         ("chrome sans preparation", "chrome", "    if (!prepare_arriere()) {\n        s.composition_differee = true;",
          "    if (false) {\n        s.composition_differee = true;"),
+        ("rejeu page omis", "chrome", "rejoue_arriere(plan.publie);", ""),
+        ("rejeu chrome omis", "chrome", "rejoue_arriere({});", ""),
         ("capacite toujours annoncee", "chrome", CAPACITE, "put32(hello + 8, BouchaudTampons::CAPACITE_DEUX_TAMPONS);"),
         ("trame sur le tampon 0", "chrome", TAMPON_TRAME, "auto const tampon = 0;"),
         ("liberation ignoree", "chrome", LIBERE, "if (false)"),
@@ -234,7 +238,7 @@ def main() -> int:
         return 1
     print("verifie-surface-tampons: OK (offre et mesure off par defaut, contrat negocie a la poignee de main, "
           "hors surface refuse, liberations jamais perdues, composition sur la face, regle pure, banc TCG+KVM, "
-          "chrome Ladybird a deux tampons, pont ring 3 sur la face ; 26 negatifs)")
+          "chrome Ladybird a deux tampons, pont ring 3 sur la face ; 28 negatifs)")
     return 0
 
 

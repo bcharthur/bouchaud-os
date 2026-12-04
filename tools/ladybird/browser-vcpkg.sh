@@ -118,6 +118,26 @@ grep -Fq "REF $FONTCONFIG_GIT_COMMIT" "$FONTCONFIG_OVERLAY/portfile.cmake"
 grep -Fq '"port-version": 1' "$FONTCONFIG_OVERLAY/vcpkg.json"
 say "fontconfig : port 2.17.1#1 conserve, source miroir GitHub epinglee"
 
+# Le port libedit 2024-08-08#0 de Ladybird garde son archive et son SHA-512.
+# GitHub Actions reçoit parfois HTTP 454 chez l'amont. vcpkg peut aussi
+# vérifier la copie octet pour octet des distfiles MacPorts.
+LIBEDIT_OVERLAY="$LOCAL_OVERLAY_PORTS/libedit"
+mkdir -p "$LIBEDIT_OVERLAY"
+git -C "$VCPKG" archive 56b7b25793f17cac55a48c44958b26f6ca8440d5 | tar -x -C "$LIBEDIT_OVERLAY"
+python3 - "$LIBEDIT_OVERLAY/portfile.cmake" <<'PYLIBEDIT'
+from pathlib import Path
+import sys
+
+port = Path(sys.argv[1])
+source = port.read_text()
+filename = 'libedit-${REF_SHORT_VERSION_DATE}-3.1.tar.gz'
+upstream = f'"https://thrysoee.dk/editline/{filename}"'
+mirror = f'"https://distfiles.macports.org/libedit/{filename}"'
+if source.count(upstream) != 1:
+    raise SystemExit("port libedit inattendu")
+port.write_text(source.replace(upstream, f'{upstream} {mirror}'))
+PYLIBEDIT
+
 # L'install root est réutilisable uniquement si le manifeste transformé, les
 # overlays réellement consommés et la baseline sont identiques. Le stamp ferme
 # la régression historique où un cache ancien conservait dbus[systemd] après sa

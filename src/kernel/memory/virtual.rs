@@ -1072,7 +1072,12 @@ pub struct AddressSpace {
     /// CPU logiques dont le CR3 pointe actuellement sur cet espace.
     identity: Arc<AddressSpaceIdentity>,
     /// Frames de tables intermediaires, liberees avec l'espace.
-    tables: Vec<u64>,
+    /// Frames de tables intermediaires. Rendues avec l'espace, ou par
+    /// `finish_unmap` quand un demontage les a videes et detachees
+    /// (BOUCHAUD_TABLES_VIDES_RENDUES_V1, #377) : un ENSEMBLE, pour qu'une
+    /// table ne puisse etre rendue qu'une fois, et que le retrait soit en
+    /// temps constant (meme structure que `pages`).
+    tables: hashbrown::HashSet<u64>,
     // BOUCHAUD_P2_PAGES_POSSEDEES_SET_V1
     //
     // ENSEMBLE, ET NON LISTE.
@@ -1113,6 +1118,9 @@ struct BailGpuVma {
     bail: Arc<crate::drivers::virtio_gpu::BailGem>,
 }
 
+/// Cassures COW precedees de l'invalidation d'un `fork` en vol.
+pub static FORK_TLB_AVANT_COW: AtomicU64 = AtomicU64::new(0);
+
 /// Stable CR3 identity shared with `Mm`'s context-switch fast path.
 pub(crate) struct AddressSpaceIdentity {
     pml4: u64,
@@ -1120,9 +1128,24 @@ pub(crate) struct AddressSpaceIdentity {
     retiring: AtomicBool,
     quiescence_seq: AtomicU64,
     quiescence_waiter: AtomicU64,
+    /// BOUCHAUD_FORK_TLB_AVANT_COW_V1 : `fork` en cours dont l'invalidation
+    /// TLB des AUTRES coeurs n'est pas encore acquittee (voir
+    /// `prepare_casse_cow`).
+    invalidations_fork_en_vol: AtomicU64,
 }
 
 impl AddressSpaceIdentity {
+    /// Un `fork` vient de retrograder les PTE en COW ; ses autres coeurs
+    /// peuvent encore tenir des traductions INSCRIPTIBLES. Appele sous `Mm`.
+    pub(crate) fn debut_invalidation_fork(&self) {
+        self.invalidations_fork_en_vol.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// L'invalidation du `fork` est acquittee par tous les coeurs.
+    pub(crate) fn fin_invalidation_fork(&self) {
+        self.invalidations_fork_en_vol.fetch_sub(1, Ordering::SeqCst);
+    }
+
     pub(crate) unsafe fn try_activate(&self) -> bool {
         if self.retiring.load(Ordering::Acquire) {
             return false;
@@ -1247,6 +1270,10 @@ impl TlbInvalidation {
 pub struct UnmapRetirement {
     invalidation: TlbInvalidation,
     frames: Vec<u64>,
+    /// Tables de pages videes et DETACHEES par `prepare_unmap` : plus aucune
+    /// entree ne les designe, mais un coeur peut encore les tenir dans ses
+    /// caches de structures de pagination jusqu'a l'invalidation.
+    tables: Vec<u64>,
     #[cfg(feature = "banc-gpu-venus")]
     _baux_gpu: Vec<Arc<crate::drivers::virtio_gpu::BailGem>>,
 }
@@ -1260,6 +1287,11 @@ impl UnmapRetirement {
     /// phase : une finition longue doit pouvoir dire COMBIEN de pages.
     pub fn frames_a_rendre(&self) -> usize {
         self.frames.len()
+    }
+
+    /// Tables de pages que `finish_unmap` rendra (BOUCHAUD_TABLES_VIDES_RENDUES_V1).
+    pub fn tables_a_rendre(&self) -> usize {
+        self.tables.len()
     }
 }
 
@@ -1385,8 +1417,9 @@ impl AddressSpace {
                 retiring: AtomicBool::new(false),
                 quiescence_seq: AtomicU64::new(0),
                 quiescence_waiter: AtomicU64::new(u64::MAX),
+                invalidations_fork_en_vol: AtomicU64::new(0),
             }),
-            tables: Vec::new(),
+            tables: hashbrown::HashSet::new(),
             pages: hashbrown::HashSet::new(),
             resident: ResidentStats::default(),
             #[cfg(feature = "banc-gpu-venus")]
@@ -1456,7 +1489,7 @@ impl AddressSpace {
                 }
                 self.tables.try_reserve(1).ok()?;
                 let frame = alloc_frame()?;
-                self.tables.push(frame);
+                self.tables.insert(frame);
                 table[index] = frame | PTE_PRESENT | PTE_WRITE | PTE_USER;
                 frame
             };
@@ -1572,17 +1605,20 @@ impl AddressSpace {
     ) -> bool {
         let start = virt & !(PAGE_SIZE - 1);
         let end = (virt + len + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
+        let flags = (flags & !PTE_RSS_KIND_MASK) | kind.bits() | PTE_PRESENT;
         let mut page = start;
         while page < end {
-            if self.translate(page).is_none() {
-                let frame = match alloc_frame() {
-                    Some(f) => f,
-                    None => return false,
-                };
+            let Some(entry) = self.entry_mut(page, true) else { return false };
+            if *entry & PTE_PRESENT == 0 {
+                let Some(frame) = alloc_frame() else { return false };
+                // Comme pour map(), la frame appartient a l'espace avant
+                // publication et le RSS est impute une fois par nouvelle PTE.
+                // Garder cette entree evite de reparcourir les tables de pages.
                 self.pages.insert(frame);
-                if !self.map_accounted(page, frame, flags, kind) {
-                    return false;
-                }
+                let new = (frame & ADDR_MASK) | flags;
+                *entry = new;
+                flush(page);
+                self.resident.mapped(new);
             }
             page += PAGE_SIZE;
         }
@@ -1704,9 +1740,34 @@ impl AddressSpace {
             page += PAGE_SIZE;
         }
 
+        // BOUCHAUD_TABLES_VIDES_RENDUES_V1 (#377, porte de #379 sur l'espace
+        // COW actuel) -- les tables que ce demontage a laissees VIDES sont
+        // detachees maintenant (sous le verrou mm, comme les PTE) et rendues
+        // par `finish_unmap`, APRES l'invalidation.
+        //
+        // Avant : une table n'etait rendue qu'a la destruction de l'espace ;
+        // un processus qui reserve et demonte a des adresses neuves (tas, GC
+        // de Ladybird) accumulait des tables vides (2 743 pages en 10 cycles
+        // de la sonde munmap-invariants).
+        //
+        // Invalidation : une table detachee peut rester dans les caches de
+        // structures de pagination d'un coeur. Des qu'une table est detachee,
+        // l'invalidation devient COMPLETE -- CR3 recharge ici, `len = 0` pour
+        // les autres coeurs actifs -- quelle que soit l'etendue que la table
+        // couvrait hors de la plage. Les tables ne sont jamais partagees entre
+        // espaces (le fork COW alloue les siennes : `table_feuille`).
+        let mut tables = Vec::new();
+        self.detache_tables_vides(start, end, &mut tables);
+        let longueur = if tables.is_empty() {
+            end.saturating_sub(start)
+        } else {
+            flush_local_range(0, 0);
+            0
+        };
         UnmapRetirement {
-            invalidation: self.invalidation(start, end.saturating_sub(start)),
+            invalidation: self.invalidation(start, longueur),
             frames: retired,
+            tables,
             #[cfg(feature = "banc-gpu-venus")]
             _baux_gpu: self.baux_gpu.iter().filter(|bail| bail.debut < end && bail.fin > start)
                 .map(|bail| Arc::clone(&bail.bail)).collect(),
@@ -1727,6 +1788,75 @@ impl AddressSpace {
         // (partagee par `fork`) n'est pas rendue a l'allocateur.
         for phys in frames_a_liberer(rendues) {
             free_frame(phys);
+        }
+        // BOUCHAUD_TABLES_VIDES_RENDUES_V1 : meme regle pour les tables. Une
+        // table n'est rendue que si l'espace la possede encore -- jamais deux
+        // fois, jamais une table qu'il ne possede pas.
+        for phys in retirement.tables {
+            if self.tables.remove(&phys) {
+                free_frame(phys);
+            }
+        }
+    }
+
+    /// BOUCHAUD_TABLES_VIDES_RENDUES_V1 -- detache les tables de pages de la
+    /// moitie UTILISATEUR qui recouvrent `[start, end)` et sont devenues
+    /// entierement vides (512 entrees nulles), du dernier niveau vers le haut :
+    /// table des pages, puis repertoire, puis PDPT. Jamais la PML4, jamais une
+    /// entree noyau, jamais une grande page, et seulement une table que cet
+    /// espace possede (`self.tables`). L'entree parente est mise a zero ; la
+    /// frame va dans `sortie`, a rendre apres l'invalidation.
+    ///
+    /// Le parcours ne visite que les tables PRESENTES : son cout suit le
+    /// nombre de tables, pas l'etendue.
+    fn detache_tables_vides(&mut self, start: u64, end: u64, sortie: &mut Vec<u64>) {
+        /// Fin (exclue) de la moitie utilisateur : 256 entrees de PML4.
+        const FIN_UTILISATEUR: u64 = 1u64 << 47;
+        let end = end.min(FIN_UTILISATEUR);
+        if start >= end {
+            return;
+        }
+        let index = |virt: u64, niveau: u32| ((virt >> (12 + 9 * niveau)) & 0x1FF) as usize;
+        let vide = |phys: u64| table_at(phys).iter().all(|&entree| entree == 0);
+        let pml4 = table_at(self.pml4);
+        for i in index(start, 3)..=index(end - 1, 3) {
+            let e4 = pml4[i];
+            if e4 & PTE_PRESENT == 0 {
+                continue;
+            }
+            let pdpt_phys = e4 & ADDR_MASK;
+            let base4 = (i as u64) << 39;
+            let (lo4, hi4) = (start.max(base4), end.min(base4 + (1u64 << 39)));
+            let pdpt = table_at(pdpt_phys);
+            for j in index(lo4, 2)..=index(hi4 - 1, 2) {
+                let e3 = pdpt[j];
+                if e3 & PTE_PRESENT == 0 || e3 & PTE_HUGE != 0 {
+                    continue;
+                }
+                let pd_phys = e3 & ADDR_MASK;
+                let base3 = base4 + ((j as u64) << 30);
+                let (lo3, hi3) = (lo4.max(base3), hi4.min(base3 + (1u64 << 30)));
+                let pd = table_at(pd_phys);
+                for k in index(lo3, 1)..=index(hi3 - 1, 1) {
+                    let e2 = pd[k];
+                    if e2 & PTE_PRESENT == 0 || e2 & PTE_HUGE != 0 {
+                        continue;
+                    }
+                    let pt_phys = e2 & ADDR_MASK;
+                    if self.tables.contains(&pt_phys) && vide(pt_phys) {
+                        pd[k] = 0;
+                        sortie.push(pt_phys);
+                    }
+                }
+                if self.tables.contains(&pd_phys) && vide(pd_phys) {
+                    pdpt[j] = 0;
+                    sortie.push(pd_phys);
+                }
+            }
+            if self.tables.contains(&pdpt_phys) && vide(pdpt_phys) {
+                pml4[i] = 0;
+                sortie.push(pdpt_phys);
+            }
         }
     }
 
@@ -1756,6 +1886,25 @@ impl AddressSpace {
             } else {
                 CasseCow::PasCow
             };
+        }
+        // BOUCHAUD_FORK_TLB_AVANT_COW_V1 -- C22 main@49123198 (run 46926704434,
+        // essai 5) : `/bo-navigateur` fait `fork` ; 1 ms plus tard son fil
+        // « IPC IO » faute sur un `ByteBuffer` incoherent (drapeau hors-ligne
+        // ecrit, pointeur perdu : cr2=0x2e00000000).
+        //
+        // `duplicate` retrograde les PTE du pere sous `Mm` mais n'invalide que
+        // le TLB LOCAL ; les autres coeurs sont invalides APRES `Mm` rendu.
+        // Dans cette fenetre, un fil du pere sur un autre coeur ecrit encore
+        // par sa traduction inscriptible perimee dans l'ANCIENNE frame. Si un
+        // troisieme fil casse la COW de cette page maintenant, il copie
+        // l'ancienne frame AVANT ces ecritures : elles sont perdues pour le
+        // pere. Avant de copier ou promouvoir, on execute donc nous-memes
+        // l'invalidation complete de l'espace : aucune attente du fil qui
+        // fait `fork` (il peut etre preempte), meme regle que
+        // `write_utilisateur`, qui invalide deja sous `Mm`.
+        if self.identity.invalidations_fork_en_vol.load(Ordering::SeqCst) != 0 {
+            FORK_TLB_AVANT_COW.fetch_add(1, Ordering::Relaxed);
+            self.invalidation(0, 0).execute();
         }
         let ancienne = ancienne_pte & ADDR_MASK;
         let depuis_zero = est_page_zero(ancienne);
@@ -2132,7 +2281,7 @@ impl AddressSpace {
             } else {
                 self.tables.try_reserve(1).ok()?;
                 let frame = alloc_frame()?;
-                self.tables.push(frame);
+                self.tables.insert(frame);
                 table[index] = frame | PTE_PRESENT | PTE_WRITE | PTE_USER;
                 frame
             };

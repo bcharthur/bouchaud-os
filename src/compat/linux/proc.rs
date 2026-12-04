@@ -79,12 +79,20 @@ pub fn sys_fork_demande(frame: &TrapFrame, demande: DemandeClone) -> i64 {
     let debut_ns = crate::kernel::timer::monotonic_ns();
 
     let (space, compte, brk_start, brk, mmap_next, partages, limite_as, promesses,
-        clean_pages, invalidation, regions_natives, propres_prises, partages_pris, duree_references_ns) = {
+        clean_pages, invalidation, regions_natives, propres_prises, partages_pris, duree_references_ns,
+        identite_pere) = {
         let mut mm = parent.mm.lock();
         let (mut space, compte, invalidation) = match mm.space.duplicate() {
             Some(resultat) => resultat,
             None => return -errno::ENOMEM,
         };
+        // BOUCHAUD_FORK_TLB_AVANT_COW_V1 : publie SOUS `Mm`, retire apres
+        // l'acquittement de l'invalidation (plus bas, hors de `Mm`).
+        let identite_pere = invalidation.as_ref().map(|_| {
+            let identite = mm.space.identity();
+            identite.debut_invalidation_fork();
+            identite
+        });
         // Mm -> cache -> etat de la page. Ces prises n'attendent ni I/O
         // ni WaitQueue. Le parent tient encore les frames des PTE copiees.
         let debut_references_ns = crate::kernel::timer::monotonic_ns();
@@ -106,12 +114,16 @@ pub fn sys_fork_demande(frame: &TrapFrame, demande: DemandeClone) -> i64 {
         // (vvar/vDSO, zero, framebuffer) ont une duree de vie hors du Mm.
         (space, compte, mm.brk_start, mm.brk, mm.mmap_next, mm.partages.clone(),
             mm.limite_as, mm.promesses.clone(), mm.clean_pages.clone(), invalidation,
-            mm.regions_natives.clone(), propres_prises, partages_pris, duree_references_ns)
+            mm.regions_natives.clone(), propres_prises, partages_pris, duree_references_ns,
+            identite_pere)
     };
     // Le shootdown attend les ACK hors de Mm, meme sur echec de retention.
     // Aucun fils n'est visible avant cette barriere.
     if let Some(invalidation) = invalidation {
         invalidation.execute();
+    }
+    if let Some(identite) = identite_pere {
+        identite.fin_invalidation_fork();
     }
     let apres_references_ns = crate::kernel::timer::monotonic_ns();
     let apres_espace_ns = apres_references_ns.saturating_sub(duree_references_ns);
@@ -138,7 +150,7 @@ pub fn sys_fork_demande(frame: &TrapFrame, demande: DemandeClone) -> i64 {
     FORK_APPELS.fetch_add(1, Ordering::Relaxed);
     FORK_PIRE_NS.fetch_max(fin_ns.saturating_sub(debut_ns), Ordering::Relaxed);
     crate::kernel::dmesg::log_fmt(format_args!(
-        "PERF_FORK t={} pere={} enfant={} image={} duree_us={} copie_us={} references_us={} reste_us={} pages_copiees={} pages_empruntees={} kio_copies={} pages_partagees_cow={}",
+        "PERF_FORK t={} pere={} enfant={} image={} duree_us={} copie_us={} references_us={} reste_us={} pages_copiees={} pages_empruntees={} kio_copies={} pages_partagees_cow={} cow_pendant_invalidation_fork={}",
         fin_ns / 1_000_000,
         parent.pid,
         pid,
@@ -151,6 +163,7 @@ pub fn sys_fork_demande(frame: &TrapFrame, demande: DemandeClone) -> i64 {
         compte.pages_empruntees,
         kio_copies,
         compte.pages_partagees,
+        crate::kernel::vmm::FORK_TLB_AVANT_COW.load(Ordering::Relaxed),
     ));
 
     pid as i64
@@ -200,9 +213,10 @@ fn construit_fils(
     demande: &DemandeClone,
 ) -> (u32, String) {
     let files = parent.files.lock().clone();
-    let (cwd, uid, gid, name, ecran) = {
+    let (cwd, uid, gid, name, ecran, image_java_sure) = {
         let metadata = parent.metadata.lock();
-        (metadata.cwd, metadata.uid, metadata.gid, metadata.name.clone(), metadata.ecran)
+        (metadata.cwd, metadata.uid, metadata.gid, metadata.name.clone(), metadata.ecran,
+         metadata.image_java_sure)
     };
     let signals = parent.signals.lock().clone();
     let parent_pid = parent.pid;
@@ -224,7 +238,7 @@ fn construit_fils(
         mm: task::MmCourant::new(mm),
         vfork: SpinLock::new(vfork),
         files: Arc::new(FileTable::new(files)),
-        metadata: SpinLock::new(ProcessMetadata { name, cwd, uid, gid, ecran }),
+        metadata: SpinLock::new(ProcessMetadata { name, cwd, uid, gid, ecran, image_java_sure }),
         espace_rendu: core::sync::atomic::AtomicBool::new(false),
         lifecycle: SpinLock::new(ProcessLifecycle { exit_code: 0, par_signal: false, zombie: false, threads: 1, groupe_en_sortie: false }),
         signals: SpinLock::new(child_signals),
@@ -310,6 +324,10 @@ fn read_string_array(addr: u64) -> Option<Vec<String>> {
 
 /// Tout le travail d'`execve`, jusqu'a la trame de la nouvelle image comprise.
 /// REVIENT toujours : voir `sys_execve`.
+fn process_pid_courant() -> i64 {
+    crate::kernel::task::current_process_local().map_or(-1, |p| p.pid as i64)
+}
+
 fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<TrapFrame, i64> {
     // BOUCHAUD_C55_LES_QUARANTE_TROIS_SECONDES
     //
@@ -368,7 +386,16 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
         match fs.resolve(&path, cwd) {
             Some(node) if fs.nodes[node].kind == crate::fs::ramfs::NodeKind::File => node,
             Some(_) => return Err(-errno::EISDIR),
-            None => return Err(-errno::ENOENT),
+            None => {
+                // BOUCHAUD_EXECVE_INTROUVABLE_V1 : un `execve` en ENOENT rend
+                // 127 au fils (posix_spawn/vfork) sans dire QUOI manquait.
+                crate::kernel::dmesg::log_fmt(format_args!(
+                    "EXECVE_INTROUVABLE pid={} chemin={} argv0={}",
+                    process_pid_courant(), path.as_str(),
+                    argv.first().map(|a| a.as_str()).unwrap_or("-"),
+                ));
+                return Err(-errno::ENOENT);
+            }
         }
     };
     let apres_ouverture_ns = crate::kernel::timer::monotonic_ns();
@@ -487,7 +514,14 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
     let nom_journal = path.clone();
     // Releve TOT : `process` n'est plus empruntable au point no-return.
     let pid_journal = process.pid;
-    process.metadata.lock().name = path;
+    // BOUCHAUD_JIT_RWX_V1 : verifie ICI, avant de reprendre le verrou du
+    // processus -- la verification prend celui du systeme de fichiers.
+    let image_java_sure = crate::kernel::security::policy::lanceur_java_de_confiance(&path);
+    {
+        let mut metadata = process.metadata.lock();
+        metadata.name = path;
+        metadata.image_java_sure = image_java_sure;
+    }
     // BOUCHAUD_EOF_HORS_CLOSE_V1 : le pere de `posix_spawn` attend la fin de
     // fichier de ce tube CLOEXEC pour savoir que l'exec a reussi.
     let fermes = process.files.lock().close_on_exec();
@@ -652,7 +686,15 @@ duration_us={} lock_hold_us={} max_lock_hold_us={} attente_us={} contentions={}"
 pub fn sys_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> i64 {
     let frame = match prepare_execve(path_addr, argv_addr, envp_addr) {
         Ok(frame) => frame,
-        Err(erreur) => return erreur,
+        Err(erreur) => {
+            crate::kernel::dmesg::log_fmt(format_args!(
+                "EXECVE_SYSCALL_ERR t={} pid={} errno={}",
+                crate::kernel::timer::monotonic_ms(),
+                task::current_process_local().map_or(0, |p| p.pid),
+                -erreur,
+            ));
+            return erreur;
+        }
     };
     // Le garde de tache est deja rendu (`prepare_execve`) : le conserver
     // laisserait l'emplacement marque exclusif pour toujours.

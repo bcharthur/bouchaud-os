@@ -40,6 +40,17 @@ rm -f "$LOG" "$DISQUE" "$SCENARIO"
 
 python3 tools/ci/fabrique-disque-gpt.py "$DISQUE" --mio 64 || exit 1
 
+if [[ ${BO_NVME_MESURE:-0} == 1 ]]; then
+    # DISQUE vient d'être créé dans le répertoire de ce passage.
+    python3 - "$DISQUE" <<'IMAGE'
+import sys
+with open(sys.argv[1], "r+b") as image:
+    image.seek(8192 * 512)
+    for lba in range(8192, 16384):
+        image.write(lba.to_bytes(8, "little") * 64)
+IMAGE
+fi
+
 python3 - "$SCENARIO" <<'PY'
 import sys, tarfile
 from pathlib import Path
@@ -68,14 +79,31 @@ with image.open("ab") as out:
     out.write(b"\0" * (4 * 1024 * 1024))
 PY
 
+support="$DISQUE"
+if [[ ${BO_NVME_RETARD:-0} == 1 ]]; then
+    [[ ${BO_NVME_MESURE:-0} == 1 ]] || { echo 'Le retard demande le profil de charge' >&2; exit 1; }
+    socket_dir=$(mktemp -d) || exit 1
+    "${NBDKIT:-nbdkit}" -f -r -U "$socket_dir/nbd" "${NBDKIT_PYTHON:-python}" \
+        tools/ci/stockage/nvme_retard.py "image=$DISQUE" "serie=$LOG" >"$RACINE/nbdkit.log" 2>&1 &
+    serveur=$!
+    trap 'kill "$serveur" 2>/dev/null; wait "$serveur" 2>/dev/null; rm -rf -- "$socket_dir"' EXIT
+    for ((i=0; i<100; i++)); do
+        [[ -S $socket_dir/nbd ]] && break
+        kill -0 "$serveur" 2>/dev/null || { cat "$RACINE/nbdkit.log" >&2; exit 1; }
+        sleep 0.1
+    done
+    [[ -S $socket_dir/nbd ]] || exit 1
+    support="nbd:unix:$socket_dir/nbd,readonly=on"
+fi
+
 echo "=== QEMU NVMe : profondeur de file ==="
 timeout 240 qemu-system-x86_64 \
   -drive format=raw,file="$BOOT" \
   -drive format=raw,file="$SCENARIO" \
   -m 2048 -smp 4 -display none -no-reboot \
-  -drive if=none,id=nvm,format=raw,file="$DISQUE" \
+  -drive if=none,id=nvm,format=raw,file="$support" \
   -device nvme,serial=bouchaud0,drive=nvm \
-  -serial file:"$LOG"
+  -serial file:"$LOG" || { echo "QEMU en échec ou expiré" >&2; exit 1; }
 
 if [ ! -s "$LOG" ]; then
     echo "aucune sortie serie : le noyau n'a rien emis" >&2
@@ -93,6 +121,11 @@ NETTOYE="$RACINE/propre.log"
 sed -e 's/\x1b\[[0-9;]*m//g' "$LOG" > "$NETTOYE"
 grep -aE 'BOUCHAUD_NVME_EMPLACEMENTS|NVME_PARALLELE' "$NETTOYE" || true
 echo "--- fin du releve ---"
+
+if [[ ${BO_NVME_RETARD:-0} == 1 ]]; then
+    python3 tools/ci/stockage/verifie_nvme_tardif.py "$NETTOYE" "$RACINE/nbdkit.log"
+    exit $?
+fi
 
 problemes=0
 plainte() { printf 'ECHEC   %s\n' "$1"; problemes=$((problemes + 1)); }
@@ -139,6 +172,18 @@ fi
 # Le correctif est dans `registre.rs` (garde de lecture reentrant par coeur),
 # et les trois passages sont depuis rendus a chaque essai. Le compte EXACT de
 # trois verdicts reste donc une verification reelle, et non une tolerance.
+if [[ ${BO_NVME_MESURE:-0} == 1 ]]; then
+    # Trois passages complets et trois distributions sur les blocs vérifiés.
+    # Le témoin séquentiel et la permutation lisent la même région.
+    if ! python3 - "$NETTOYE" <<'MESURE'
+import re, sys
+texte = open(sys.argv[1], errors="replace").read()
+passages = re.findall(r'NVME_PARALLELE lecteurs=8 fini=1 reussies=1024 echecs=0 emplacements=4 libres=4 ', texte)
+motifs = re.findall(r'NVME_MESURE motif=(\w+) lectures=1024 octets=4194304 ', texte)
+sys.exit(0 if len(passages) == 3 and motifs == ["sequentiel", "permutation", "sequentiel"] else 1)
+MESURE
+    then plainte 'mesure incomplète ou données incorrectes'; fi
+fi
 dernier=$(grep -aE 'NVME_PARALLELE lecteurs=' "$NETTOYE" | tail -1)
 if [ -z "$dernier" ]; then
     plainte 'aucun passage mesure'

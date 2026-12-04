@@ -57,10 +57,11 @@ BORNE = "        let borne = debut.saturating_add(VERROU_PRECONDITION_BORNE_NS);
 CAS = "VERROU_REVENDIQUE.compare_exchange(usize::MAX, ici, Ordering::AcqRel, Ordering::Acquire).is_ok()"
 REVENDIQUE = "            if crate::drivers::serial::fil_console_attache_a(ici)\n                && " + CAS
 EFFACE = "        if revendique != ici && revendique != usize::MAX {"
-BOUCLE = ("            while !vu.0 && crate::kernel::timer::monotonic_ns() < borne {\n"
-          "                core::hint::spin_loop();\n"
-          "                vu = crate::drivers::serial::fil_console_attend_avec_travail(ici, RAFALE_ARMEE.load(Ordering::Acquire));\n"
-          "            }")
+BOUCLE = "                while !vu.0 && crate::kernel::timer::monotonic_ns() < borne {"
+RESTITUTION = "VERROU_REVENDIQUE.compare_exchange(ici, usize::MAX, Ordering::AcqRel, Ordering::Acquire)"
+MIGRATION = "if !crate::drivers::serial::fil_console_attache_a(ici) {"
+VALIDATION = "if VERROU_SUSPENDU_FAIT.load(Ordering::Acquire) {"
+
 A_MOI = "        let a_moi = revendique == ici && vu.0 && !VERROU_SUSPENDU_FAIT.swap(true, Ordering::AcqRel);"
 REFUS = "                VERROU_RESULTAT.store(2, Ordering::Release);\n            }\n            parque_fil_de_banc();"
 PRISE = "    let pris = crate::drivers::serial::banc_verrou_console_suspendu(duree);"
@@ -116,7 +117,7 @@ def verifie(t: dict) -> list:
     if PAR_COEUR not in corps(t["shell"], "fn serie_verrou_suspendu("):
         fautes.append("serie_verrou_suspendu : plus un fil de banc par coeur.")
     fil = corps(t["shell"], "fn fil_verrou_suspendu()")
-    ordre = [fil.find(j) for j in (BORNE, REVENDIQUE, EFFACE, BOUCLE, A_MOI, REFUS, PRISE)]
+    ordre = [fil.find(j) for j in (BORNE, VALIDATION, REVENDIQUE, BOUCLE, MIGRATION, RESTITUTION, EFFACE, A_MOI, REFUS, PRISE)]
     if min(ordre) < 0 or ordre != sorted(ordre):
         fautes.append("fil_verrou_suspendu : le verrou n'est plus pris APRES la revendication et la precondition "
                       "bornees, ou un refus ne rend plus HORS_CIBLE.")
@@ -166,8 +167,11 @@ def negatifs(t: dict) -> tuple:
          "        let a_moi = revendique == ici && !VERROU_SUSPENDU_FAIT.swap(true, Ordering::AcqRel);"),
         ("verrou pris sans revendication", "shell", A_MOI,
          "        let a_moi = vu.0 && !VERROU_SUSPENDU_FAIT.swap(true, Ordering::AcqRel);"),
-        ("attente sans borne", "shell", "            while !vu.0 && crate::kernel::timer::monotonic_ns() < borne {",
-         "            while !vu.0 {"),
+        ("attente sans borne", "shell", BOUCLE,
+         "                while !vu.0 {"),
+        ("revendication jamais rendue", "shell", RESTITUTION, "Ok::<usize, usize>(ici)"),
+        ("migration ignoree", "shell", MIGRATION, "if false {"),
+        ("candidats parques avant validation", "shell", VALIDATION, "if true {"),
         ("refus sans resultat", "shell", REFUS, "            }\n            parque_fil_de_banc();"),
         ("attente non publiee", "shell", " precondition_us={} aides_pendant={}\",", " aides_pendant={}\","),
         ("aides non publiees", "shell", " aides_pendant={}\",", "\","),

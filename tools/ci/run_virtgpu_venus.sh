@@ -51,6 +51,8 @@ export LD_LIBRARY_PATH=/lib
 export VK_DRIVER_FILES=/venus.json
 export VK_LOADER_DEBUG=error,warn,driver
 export VN_DEBUG=init
+export MESA_LOG=stderr
+export MESA_LOG_LEVEL=debug
 RUN
     if [[ $fenetre == 1 ]]; then
         printf 'export BO_AUTOSTART_APP=/skia-vulkan-probe\ndesktop\n' >>"$sortie/scen/autorun"

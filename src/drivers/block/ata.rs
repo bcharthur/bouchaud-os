@@ -268,9 +268,15 @@ pub fn contention_stats() -> (u64, u64, u64) {
 /// sonde des disques tourne avant que le minuteur n'avance, et une borne
 /// exprimee en ticks ne progresserait jamais.
 fn wait_not_busy() -> bool {
+    attend_non_occupe(5)
+}
+
+/// `wait_not_busy` avec une borne en secondes (`FLUSH CACHE` : voir
+/// `irq::VIDANGE_LIMITE_NS`).
+fn attend_non_occupe(secondes: u64) -> bool {
     const TOURS_MAX: u64 = 400_000_000;
     let debut = crate::kernel::timer::ticks();
-    let limite = 5 * crate::kernel::timer::TICKS_PER_SECOND;
+    let limite = secondes * crate::kernel::timer::TICKS_PER_SECOND;
     let mut tours = 0u64;
     loop {
         let status = unsafe { inb(STATUS) };
@@ -1264,7 +1270,7 @@ fn flush(drive: Drive) -> bool {
         return false;
     }
     if dort {
-        let fini = irq::attend(irq::LIMITE_NS, &mut || {
+        let fini = irq::attend(irq::VIDANGE_LIMITE_NS, &mut || {
             let st = unsafe { inb(ALT_STATUS) };
             st == 0xFF || st & ST_BUSY == 0
         });
@@ -1272,7 +1278,7 @@ fn flush(drive: Drive) -> bool {
             return false;
         }
     }
-    if !wait_not_busy() {
+    if !attend_non_occupe(irq::VIDANGE_LIMITE_NS / 1_000_000_000) {
         return false;
     }
     let statut = unsafe { inb(STATUS) };
@@ -1318,6 +1324,17 @@ mod irq {
 
     /// Borne d'une attente, comme `wait_not_busy`.
     pub const LIMITE_NS: u64 = 5_000_000_000;
+    /// BOUCHAUD_ATA_VIDANGE_30S_V1 -- borne PROPRE a `FLUSH CACHE`.
+    ///
+    /// Vider le cache d'ecriture peut legitimement durer plus de 5 s : disque
+    /// tournant, ou, sous QEMU, `fsync` de l'image par l'hote. CI #397 (runs
+    /// 46894691853, 46920085001) : la PREMIERE vidange apres le demarrage
+    /// echoue a 5 000 ms pile (`echues=1`), puis tout est normal. Depuis que la
+    /// persistance refuse une barriere non confirmee (d82b9329, correct), cette
+    /// echeance devenait `disk I/O error` pour SQLite et BrowserHost quittait.
+    /// 30 s, comme la commande de vidange sous Linux (libata) : une barriere
+    /// lente reste une barriere ; au-dela, elle est refusee comme avant.
+    pub const VIDANGE_LIMITE_NS: u64 = 30_000_000_000;
     /// Rotation ESPACEE avant de dormir (`rotation_espacee`).
     ///
     /// Premiere campagne A/B (TCG, 3 paires) avec 10 us de rotation : attente

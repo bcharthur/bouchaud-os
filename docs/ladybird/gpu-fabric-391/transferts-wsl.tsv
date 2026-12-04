@@ -1,0 +1,8 @@
+paire	revision	lecture_48_ms	depot_24_et_hors_cadre_ms	liberations	rouge	vert	bleu	bords
+1	avant	3636.5	2537.8	206	4608	4096	8704	marge_bleue
+1	apres	21.8	1742.5	142	4608	4096	8704	OK
+2	apres	19.8	1721.6	142	4608	4096	8704	OK
+2	avant	3682.8	2564.6	206	4608	4096	8704	marge_bleue
+3	avant	3659.1	2576.5	206	4608	4096	8704	marge_bleue
+3	apres	26.9	1726.5	142	4608	4096	8704	OK
+cpu	apres	20.1	64.7	110	4608	4096	8704	OK

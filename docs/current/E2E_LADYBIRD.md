@@ -136,3 +136,9 @@ Le refus est désormais prouvé sur le site de référence.
 - **Le test hôte `RefusTls`** vérifie que le refus porte sur l'**expiration**, et non sur une autorité inconnue ou une extension manquante. Il a attrapé l'absence d'AKI/SKI dans la première version du certificat.
 
 `expired.badssl.com` reste joué dans E2E-03X, en parcours non bloquant.
+
+## Faux négatif E2E-02 et limites de couverture
+
+Sur le candidat historique `ee311e02`, le document `accueil.html` est chargé à la ligne 510 et la première trame est émise ligne 514. Le collecteur parcourait le journal à partir de la trame et a manqué la ligne antérieure. Après le lancement du navigateur et de BrowserHost, le collecteur rapproche désormais les jalons du démarrage sans dépendre de leur ordre. Il exige le PID de fenêtre, l’onglet 1, la première trame et l’URL complète de la fixture. Un autre lancement invalide le groupe. Une capture de 20 000 pixels de la couleur attendue reste nécessaire. [Archive rouge](https://github.com/bcharthur/bouchaud-os/actions/runs/46140302365/artifacts/15263078403)
+
+La reprise officielle et le parcours de diagnostic avec le collecteur corrigé donnent huit PASS, un FAIL optionnel et cinq NOT_RUN. E2E-04G reçoit HTTP 200 et termine le transfert du document principal. Le marqueur de fin reste absent. Les cinq scénarios non implémentés sont E2E-06 (fenêtre), E2E-07 (DOOM simultané), E2E-08 (endurance intégrée), E2E-09 (favoris persistants) et E2E-10 (arrêt de WebContent dans le parcours). Les succès dédiés de bureau ring 3, d’endurance et de crash de rendu restent des preuves distinctes. [Reprise officielle](https://github.com/bcharthur/bouchaud-os/actions/runs/46140302365/artifacts/15274117573) · [Parcours corrigé sur le BIOS vérifié](https://github.com/bcharthur/bouchaud-os/actions/runs/46172522153/artifacts/15274501495)
