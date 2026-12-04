@@ -1,5 +1,9 @@
 # Bouchaud Memory Fabric
 
+**Code de main au 4 décembre.** Le demand paging, le fork/COW et la page zéro évoqués dans le plan initial sont implémentés. #406 indexe VMA et pages propres. La restitution des tables vides est portée dans #397. [Parcours et sources](../current/ARCHITECTURE_CURRENT.md) · [Preuves](../current/FABRIC_STATUS.md)
+
+## Conception et essais antérieurs
+
 > **Relevé 30/11/2026 :** Les étapes ci-dessous décrivent les contrats historiques. Premières tranches intégrées #383/#384 ; #379 reste ouverte. Voir [relevé courant](../current/FABRIC_STATUS.md).
 
 
