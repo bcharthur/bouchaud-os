@@ -28,7 +28,7 @@ L'option `--fixture exemple.json` fournit un jeu de données indépendant des ap
 - Les éventuels runs absents ou pages de résultats tronquées ne sont jamais considérés verts.
 - Aucune issue #262 (USB/BOT) ou #264 (SMP) ne doit disparaître de l'acceptation sans preuve documentée.
 
-Le test PHYSICAL Trigkey demeure **NOT_STARTED** jusqu'à collecte réelle, pas tant que l'image démarre seulement dans QEMU.
+Les campagnes PHYSICAL sont enregistrées par SHA dans le [journal Trigkey](TRIGKEY_CAMPAIGN.md). Une release exige sa propre preuve.
 
 ## Chronologie locale des incidents de boot
 

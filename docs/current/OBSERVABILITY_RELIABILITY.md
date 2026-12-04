@@ -1,5 +1,7 @@
 # Observabilité et fiabilité
 
+**4 décembre.** #397 reprend les anciennes expériences #389 et #386 détaillées ci-dessous. #405 ajoute le comptage et la publication ordonnée des pertes du tampon différé. Pour la télémétrie de la machine en Ethernet et l’auditeur noyau, voir le [laboratoire](PHYSICAL_LAB.md) et les [huit contrôles](TRIGKEY_CAMPAIGN.md).
+
 Bouchaud OS utilise :
 - journal série ;
 - blackbox ;

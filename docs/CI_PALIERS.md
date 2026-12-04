@@ -1,5 +1,7 @@
 # Paliers CI et provenance de l'artefact Ladybird (BOUCHAUD_CI_PALIERS_V2)
 
+> Archive · conception des paliers. Pour le périmètre du 4 décembre 2026, consulter la [référence courante](current/CI_AND_PROOFS.md).
+
 Ce document explique d'où venait le coût des runs `ladybird-native-browser`,
 ce qui a été changé, et ce qui n'a pas bougé. Les mesures avant/après sont
 dans `docs/CI_PALIERS_MESURE.md`.

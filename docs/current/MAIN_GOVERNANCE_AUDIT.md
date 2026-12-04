@@ -1,5 +1,7 @@
 # Gouvernance de main — état observé et audit
 
+> Archive · configuration observée en novembre. Pour le périmètre du 4 décembre 2026, consulter la [référence courante](CI_AND_PROOFS.md).
+
 > **Relevé 30/11/2026 :** Le script `tools/ci/configure-protection.sh` exige aussi `non-regression-gate`, absent de `tools/github/ruleset-main.json`. Ne pas importer le ruleset en supposant une équivalence. Vérifier la configuration effective avec un administrateur ; aucune modification de protection dans cette PR.
 
 

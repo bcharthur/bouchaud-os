@@ -1,40 +1,14 @@
-# Bouchaud OS — point d'entrée (2026-11-17)
+# Documentation courante de Bouchaud OS
 
-> **Actualisation du 30/11/2026 :** voir [FABRIC_STATUS.md](FABRIC_STATUS.md) pour le relevé courant, les PR, les limites de preuve et les priorités. Les observations datées ci-dessous sont historiques et ne qualifient pas le main actuel.
+**4 décembre 2026.** Commencer par le document qui répond à la question posée.
 
-
-## En une minute
-
-| Question | Réponse |
+| Question | Référence |
 |---|---|
-| Branche de référence | **`main`**. Le travail se fait sur une seule branche à la fois, avec sa PR. Les verdicts valent pour un SHA. |
-| Compiler et démarrer | [README principal → Construire et démarrer](../../README.md#construire-et-démarrer) : `cargo bootimage`, puis QEMU (BIOS, UEFI, VIRGL, Trigkey). |
-| Tester en local | `tools/ci/run_host_tests.sh`, `tools/ci/run_architecture_guards.sh` (après `cargo build`), `tools/ci/run_barriere_locale.sh` |
-| La CI | [CI_AND_PROOFS.md](CI_AND_PROOFS.md) : trois niveaux (A au push, B avant fusion, C la nuit), checks requis, règle de fusion, inventaire des workflows |
-| Ce qui marche, à quel niveau de preuve | [README principal → Ce qui existe réellement](../../README.md#ce-qui-existe-réellement), [status.json](status.json) (instantané daté) |
-| Les limites | [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) |
-| La dernière passation | [PASSATION_2026-11-17.md](PASSATION_2026-11-17.md), puis sa suite [PASSATION_2026-11-17_SUITE.md](PASSATION_2026-11-17_SUITE.md) |
-
-## Audit architectural du 25/11/2026
-
-Suivi des chantiers noyau appliqués (vfork réel et `Mm` remplaçable, mémoire rendue à la mort, OOM contrôlé, récolte des orphelins, `getppid`) et de ceux laissés, avec leur raison : [AUDIT_2026-11-25_SUIVI.md](AUDIT_2026-11-25_SUIVI.md). Preuves TCG locales uniquement.
-
-## Chantiers ouverts, 17/11/2026, par priorité
-
-1. **Réactivité de l'Atelier sous WHPX.**
-   - Insights ré-énumérait le bus PCI à chaque trame, soit environ 30 000 E/S, chacune une sortie de VM.
-   - Le correctif et le banc A/B sont fusionnés (#333) : `tools/ci/banc_atelier.py`, le job `qemu / reactivite Atelier (KVM, TCG)` et le document [BANC_ATELIER.md](BANC_ATELIER.md).
-   - Sous KVM, en CI : 0 accès PCI par trame, pire trame 7,6 ms.
-   - Reste à faire : la mesure sur Windows et WHPX (SMP1/2/4).
-2. **#283 — Ladybird figé au démarrage à froid.**
-   - Les correctifs sont fusionnés (#330, #331, #328).
-   - **Le ticket n'est pas clos.** Il faut d'abord une campagne Ladybird sur `main`, puis WHPX ou le matériel.
-3. **Performances de Ladybird, puis `CLONE_VFORK`** (le `CLONE_VFORK` réel et le `Mm` remplaçable sont faits le 25/11, voir le suivi de l'audit).
-   - Chaque processus du navigateur coûte 11 à 18 ms de copie d'espace, plus 7 à 10 ms de libération ([PERF_LADYBIRD.md](PERF_LADYBIRD.md)).
-   - Prérequis : un `Mm` remplaçable par processus (voir la passation).
-4. **P13 strict** : SMP8 et verdict final. Bloqué par les runners auto-hébergés non enregistrés (`p13-final-candidate.yml`).
-5. **Plateforme Trigkey (PHYSICAL)** : campagne non commencée ([TRIGKEY_CAMPAIGN.md](TRIGKEY_CAMPAIGN.md)).
-6. **Grands chantiers** (VFS disque, isolation, pilotes, sécurité de production) : [ROADMAP_CURRENT.md](ROADMAP_CURRENT.md).
+| Qu’est-ce qui est livré, en revue ou uniquement en essai ? | [État courant](STATUS_CURRENT.md), [instantané structuré](status.json), [registre des PR](PR_EVIDENCE_REGISTER.md) |
+| Comment démarrer et suivre le code ? | [Construire et démarrer](../../README.md#construire-et-démarrer), [architecture](ARCHITECTURE_CURRENT.md), [concordance](CODE_DOC_CONCORDANCE.md) |
+| Qu’a-t-on réellement mesuré ? | [Performances](PERF_LADYBIRD.md), [campagnes Trigkey](TRIGKEY_CAMPAIGN.md), [CI et preuves](CI_AND_PROOFS.md) |
+| Où reprendre le travail ? | [Passation Claude et Codex](../../BOUCHAUD_AI_CONTEXT.md), [Fabric](FABRIC_STATUS.md), [limites](KNOWN_LIMITATIONS.md), [jalons](ROADMAP_CURRENT.md) |
+| Comment retrouver une note ancienne ? | [Inventaire documentaire](../README.md) |
 
 ## Références courantes
 
@@ -59,11 +33,11 @@ Les artefacts de correctifs appliqués à la main, qui encombraient la racine, s
 
 Rien n'a été supprimé de Git.
 
-Niveaux de preuve distincts : STATIC, HOST, TCG, KVM, PHYSICAL. Un workflow vert ne transforme pas un niveau en un autre.
+Niveaux de preuve distincts : STATIC, HOST, TCG, KVM, WHPX, PHYSICAL. Un workflow vert ne transforme pas un niveau en un autre.
 
-## Reprise du 30 novembre
+## Suivre les branches
 
-- [Registre des PR et documents sources](PR_EVIDENCE_REGISTER.md) : les 15 candidats, leurs changements documentaires et leurs SHA.
+- [Registre des PR et documents sources](PR_EVIDENCE_REGISTER.md) : les huit PR ouvertes au relevé, leurs bases et les quinze anciennes branches consolidées.
 - [Noyau](KERNEL_RUNTIME.md), [sécurité](SECURITY_MODEL.md), [graphisme](GRAPHICS_AUDIO_INPUT.md), [réseau et stockage](NETWORK_STORAGE.md), [fiabilité](OBSERVABILITY_RELIABILITY.md), [ABI](NATIVE_ABI.md).
 
 ## Concordance avec les sources

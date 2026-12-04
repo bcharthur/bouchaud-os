@@ -1,5 +1,9 @@
 # VMA Engine — Bouchaud Memory Fabric
 
+**Code de main au 4 décembre.** La recherche actuelle utilise une carte indexée par début et bornes de recouvrement, avec rang d’insertion explicite. Les fragments héritent du rang et la composition des recouvrements le respecte. [Parcours et sources](../current/ARCHITECTURE_CURRENT.md) · [Preuves](../current/FABRIC_STATUS.md)
+
+## Conception et essais antérieurs
+
 Le premier patch file-backed a reduit le montage Ladybird d'environ trois
 minutes a environ deux secondes, mais `promesses` restait une liste append-only.
 Une operation partielle pouvait supprimer la metadata d'une arene entiere.
