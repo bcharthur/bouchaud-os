@@ -417,6 +417,27 @@ fn update_status(t: &mut Reponse) {
     // Unix, celle des programmes et de l'historique OTA), que le laboratoire
     // compare a la sienne.
     let _ = write!(t, ",\"mural_s\":{}", crate::kernel::abi::unix_time());
+    // BOUCHAUD_ATELIER_VERSION_V1 : ce que l'indicateur AFFICHE, et la ligne
+    // d'historique dont il le tire (date d'installation observee en 2023 sur
+    // le Trigkey le 8 decembre 2026 : la qualification le compare au PC).
+    let r = crate::gui::widgets::releve_version();
+    let _ = write!(t, ",\"atelier_sequence\":{},\"atelier_installee\":", r.sequence);
+    json_option(t, r.installee.as_deref());
+    let _ = t.write_str(",\"atelier_compilee\":");
+    json_option(t, r.compilee.as_deref());
+    let historique = u::ota::historique_texte();
+    let ligne = historique.lines().rev()
+        .find(|l| l.contains("mise_en_service") || l.contains("candidat_pret"))
+        .map(|l| l.get(..160).unwrap_or(l));
+    let _ = t.write_str(",\"atelier_source\":");
+    json_option(t, ligne);
+}
+
+fn json_option(t: &mut Reponse, v: Option<&str>) {
+    match v {
+        Some(v) => json_chaine(t, v),
+        None => { let _ = t.write_str("null"); }
+    }
 }
 
 /// BOUCHAUD_USB_BOT_BUDGET_ECRITURE_V1 : le transport de masse, sans E/S.
