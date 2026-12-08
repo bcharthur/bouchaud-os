@@ -63,6 +63,8 @@ pub mod dma_compagnon;
 pub mod pages_tas;
 #[path = "memory/dalles_tas.rs"]
 pub mod dalles_tas;
+#[path = "memory/reserve_dalles.rs"]
+pub mod reserve_dalles;
 #[path = "memory/arene_dma.rs"]
 pub mod arene_dma;
 pub mod input;

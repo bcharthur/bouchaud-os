@@ -17,9 +17,14 @@
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use crate::kernel::pages_tas;
+use crate::kernel::reserve_dalles::{Fiche, Forme};
 
 const ENTREES: usize = 16 * 1024;
 const RESERVEE: usize = 1;
+/// BOUCHAUD_DALLES_RENDUES_V1 : marque d'une entree dont la dalle est
+/// retournee au compagnon. Les sondes la traversent (la chaine de hachage
+/// reste continue) et un enregistrement peut la reprendre.
+const TOMBE: usize = 2;
 const PROBES_CHAUDS: usize = 32;
 
 struct Dalle {
@@ -43,6 +48,11 @@ impl Dalle {
 }
 
 static DALLES: [Dalle; ENTREES] = [const { Dalle::neuve() }; ENTREES];
+/// BOUCHAUD_DALLES_RENDUES_V1 : l'etat de chaque dalle dans la reserve de sa
+/// classe (meme indice que `DALLES`), modifie sous le verrou de cette reserve.
+static FICHES: [Fiche; ENTREES] = [const { Fiche::neuve() }; ENTREES];
+static RENDUES: AtomicU64 = AtomicU64::new(0);
+static REFUS_VIVANTS: AtomicU64 = AtomicU64::new(0);
 
 static ENREGISTREES: AtomicU64 = AtomicU64::new(0);
 static CANDIDATS_VIDES: AtomicU64 = AtomicU64::new(0);
@@ -125,12 +135,12 @@ pub fn enregistre(base: usize, taille: usize, octets: usize) -> bool {
             MANQUES.fetch_add(1, Ordering::Relaxed);
             return false;
         }
-        if vue != 0 {
+        if vue != 0 && vue != TOMBE {
             continue;
         }
         if entree
             .base
-            .compare_exchange(0, RESERVEE, Ordering::AcqRel, Ordering::Acquire)
+            .compare_exchange(vue, RESERVEE, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
         {
             continue;
@@ -140,6 +150,7 @@ pub fn enregistre(base: usize, taille: usize, octets: usize) -> bool {
         entree.octets.store(octets, Ordering::Relaxed);
         entree.total.store(octets / taille, Ordering::Relaxed);
         entree.vivants.store(0, Ordering::Relaxed);
+        FICHES[(depart + probe) & (ENTREES - 1)].efface();
         entree.base.store(base, Ordering::Release);
 
         ENREGISTREES.fetch_add(1, Ordering::Relaxed);
@@ -235,7 +246,7 @@ pub fn stats() -> Stats {
     let mut vivants = 0usize;
     for entree in DALLES.iter() {
         let base = entree.base.load(Ordering::Acquire);
-        if base <= RESERVEE {
+        if base <= TOMBE {
             continue;
         }
         let n = entree.vivants.load(Ordering::Acquire);
@@ -260,7 +271,7 @@ pub fn stats() -> Stats {
 pub fn log_stats() {
     let s = stats();
     crate::serial_println!(
-        "[MEM-NG-DALLES] enregistrees={} vides={} objets_vivants={} candidats_vides={} manques={} saturations={} sous_flux={} surallocations={} max_probe={}",
+        "[MEM-NG-DALLES] enregistrees={} vides={} objets_vivants={} candidats_vides={} manques={} saturations={} sous_flux={} surallocations={} max_probe={} rendues={} refus_vivants={}",
         s.enregistrees,
         s.dalles_vides,
         s.objets_vivants,
@@ -270,5 +281,63 @@ pub fn log_stats() {
         s.sous_flux,
         s.surallocations,
         s.max_probe,
+        RENDUES.load(Ordering::Relaxed),
+        REFUS_VIVANTS.load(Ordering::Relaxed),
     );
+}
+
+/// BOUCHAUD_DALLES_RENDUES_V1 -- la dalle d'un bloc : son indice dans le
+/// registre, sa forme et son compte de blocs vivants.
+pub fn fiche_de(adresse: usize, taille: usize, lot: usize) -> Option<(usize, Forme, usize)> {
+    if !pages_tas::nous_appartient(adresse) {
+        return None;
+    }
+    let octets = taille_dalle(taille, lot);
+    let base = base_pour(adresse, taille, octets)?;
+    let (entree, _) = cherche(base)?;
+    if entree.taille.load(Ordering::Acquire) != taille || entree.octets.load(Ordering::Acquire) != octets {
+        return None;
+    }
+    let indice = (entree as *const Dalle as usize - DALLES.as_ptr() as usize) / core::mem::size_of::<Dalle>();
+    Some((indice, Forme { base, octets, taille }, entree.vivants.load(Ordering::Acquire)))
+}
+
+/// La forme de la dalle d'indice `i` (pour la reserve de sa classe).
+pub fn forme(i: usize) -> Forme {
+    let d = &DALLES[i];
+    Forme {
+        base: d.base.load(Ordering::Acquire),
+        octets: d.octets.load(Ordering::Relaxed),
+        taille: d.taille.load(Ordering::Relaxed),
+    }
+}
+
+pub fn vivants(i: usize) -> usize {
+    DALLES[i].vivants.load(Ordering::Acquire)
+}
+
+pub fn fiches() -> &'static [Fiche] {
+    &FICHES
+}
+
+/// Retire du registre la dalle `base`, que sa reserve vient de detacher
+/// entierement libre, AVANT qu'elle reparte au compagnon : une dalle future a
+/// la meme adresse doit pouvoir s'enregistrer.
+pub fn retire(base: usize) {
+    if let Some((entree, _)) = cherche(base) {
+        entree.vivants.store(0, Ordering::Relaxed);
+        entree.base.store(TOMBE, Ordering::Release);
+        ENREGISTREES.fetch_sub(1, Ordering::Relaxed);
+        RENDUES.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+pub fn rendues() -> u64 {
+    RENDUES.load(Ordering::Relaxed)
+}
+
+/// Une dalle entierement revenue en reserve alors que des blocs y sont
+/// comptes vivants (double liberation ?) : elle n'est pas rendue.
+pub fn note_refus_vivants() {
+    REFUS_VIVANTS.fetch_add(1, Ordering::Relaxed);
 }

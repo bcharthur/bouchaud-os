@@ -39,21 +39,18 @@
 //! survive au changement d'arene, et c'est pourquoi `dealloc` interroge
 //! `pages_tas::nous_appartient` avant tout le reste.
 //!
-//! # Ce que les dalles ne rendent pas, et pourquoi
+//! # Quand une dalle repart au compagnon (BOUCHAUD_DALLES_RENDUES_V1)
 //!
-//! Une dalle decoupee en blocs de 32 octets ne peut pas retourner au compagnon
-//! tant qu'UN seul de ses cent-vingt-huit blocs vit encore, et ces blocs sont
-//! disperses dans les listes de seize CPU et dans les magasins du depot :
-//! aucune structure ne permet de les y retrouver. Les blocs qui debordent du
-//! depot vont donc dans une RESERVE PAR CLASSE au lieu de repartir au
-//! compagnon.
-//!
-//! Ce n'est pas une fuite, et la difference est mesurable : ce qu'une classe
-//! retient est borne par son PIC de demande simultanee -- on ne retient que de
-//! la memoire qui a reellement ete vivante --, et cette memoire reste servable
-//! par cette classe. `[MEM-NG-RESERVE]` publie ce que chaque classe retient,
-//! afin que la borne soit une mesure et pas une esperance. Rendre une dalle
-//! partielle demanderait une liste libre PAR DALLE, ce qui est un autre lot.
+//! Une dalle ne peut pas retourner au compagnon tant qu'UN seul de ses blocs
+//! vit encore. Les blocs qui debordent du depot vont dans la RESERVE de leur
+//! classe, rangee PAR DALLE (`reserve_dalles`) : chaque dalle y tient sa liste
+//! et son compte. Quand tous les blocs d'une dalle y sont revenus et que le
+//! registre n'en compte aucun vivant, la dalle est detachee en O(1) ; au-dela
+//! de `DALLES_LIBRES_GARDEES` dalles entierement libres par classe, elle est
+//! retiree du registre et rendue au compagnon. Les blocs encore dans les
+//! listes par CPU ou le depot retardent ce retour, ils ne le faussent pas.
+//! `[MEM-NG-RESERVE]` publie ce que chaque classe retient, `[MEM-NG-DALLES]`
+//! les dalles rendues.
 
 use core::alloc::{GlobalAlloc, Layout};
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -61,6 +58,7 @@ use linked_list_allocator::LockedHeap;
 use crate::arch::x86_64::smp;
 use crate::kernel::magasin::{self, Depot, Magasin, LOT};
 use crate::kernel::{dalles_tas, pages_tas};
+use crate::kernel::reserve_dalles::{self, Chaine};
 use x86_64::instructions::interrupts;
 
 pub const BOOTSTRAP_SIZE: usize = 8 * 1024 * 1024;
@@ -203,6 +201,9 @@ fn dans_amorcage(adresse: usize) -> bool {
 /// simultanee de sa classe. `blocs` et `pic` publient cette borne.
 struct Reserve {
     verrou: AtomicBool,
+    /// Les blocs de dalles connues du registre, rangees par dalle.
+    dalles: Chaine,
+    /// Les blocs ORPHELINS (dalle absente du registre) : pile d'avant.
     tete: AtomicUsize,
     blocs: AtomicUsize,
     pic: AtomicUsize,
@@ -214,6 +215,7 @@ impl Reserve {
     const fn neuve() -> Self {
         Self {
             verrou: AtomicBool::new(false),
+            dalles: Chaine::neuve(),
             tete: AtomicUsize::new(0),
             blocs: AtomicUsize::new(0),
             pic: AtomicUsize::new(0),
@@ -244,7 +246,36 @@ impl Reserve {
     /// L'appelant doit les avoir masquees : le tas est atteignable depuis un
     /// gestionnaire d'interruption, et une reprise sur ce CPU serait un
     /// interblocage sur `verrou`.
-    unsafe fn depose(&self, bloc: usize) {
+    unsafe fn depose(&self, bloc: usize, taille: usize) {
+        if let Some((i, forme, _)) = dalles_tas::fiche_de(bloc, taille, LOT) {
+            self.prend();
+            // Le compte des vivants est lu SOUS le verrou : un bloc ne quitte
+            // la reserve que sous ce verrou, donc une dalle entierement
+            // revenue ne peut plus gagner de vivant pendant la decision.
+            let vivants = dalles_tas::vivants(i);
+            let issue = self.dalles.depose(
+                dalles_tas::fiches(), i, forme, bloc, vivants, DALLES_LIBRES_GARDEES, &LiensTas,
+            );
+            self.pic.fetch_max(self.total(), Ordering::Relaxed);
+            self.rend();
+            self.recus.fetch_add(1, Ordering::Relaxed);
+            match issue {
+                reserve_dalles::Depot::Range => {}
+                reserve_dalles::Depot::RefusVivants => {
+                    dalles_tas::note_refus_vivants();
+                }
+                reserve_dalles::Depot::DalleARendre(base) => {
+                    // Hors du verrou : le registre d'abord (une dalle future a
+                    // la meme adresse doit pouvoir s'enregistrer), puis le
+                    // compagnon.
+                    dalles_tas::retire(base);
+                    pages_tas::libere(base, forme.octets);
+                    DALLES.fetch_sub(1, Ordering::Relaxed);
+                    DALLES_OCTETS.fetch_sub(forme.octets, Ordering::Relaxed);
+                }
+            }
+            return;
+        }
         self.prend();
         let ancienne = self.tete.load(Ordering::Relaxed);
         magasin::lien_ecrit(bloc, ancienne);
@@ -253,7 +284,12 @@ impl Reserve {
         self.blocs.store(n, Ordering::Relaxed);
         self.rend();
         self.recus.fetch_add(1, Ordering::Relaxed);
-        self.pic.fetch_max(n, Ordering::Relaxed);
+        self.pic.fetch_max(n + self.dalles.blocs(), Ordering::Relaxed);
+    }
+
+    /// Tous les blocs retenus : rangés par dalle et orphelins.
+    fn total(&self) -> usize {
+        self.blocs.load(Ordering::Relaxed) + self.dalles.blocs()
     }
 
     /// Detache au plus `LOT` blocs. Rend `None` si la reserve est vide.
@@ -266,6 +302,16 @@ impl Reserve {
     /// Voir [`Reserve::depose`].
     unsafe fn retire_lot(&self, taille: usize) -> Option<Magasin> {
         self.prend();
+        if let Some((tete, compte, refuses)) =
+            self.dalles.retire(dalles_tas::fiches(), LOT, dalles_tas::forme, &LiensTas)
+        {
+            self.rend();
+            if refuses != 0 {
+                LIENS_REFUSES.fetch_add(refuses as u64, Ordering::Relaxed);
+            }
+            self.servis.fetch_add(1, Ordering::Relaxed);
+            return Some(Magasin { tete, compte });
+        }
         let tete = self.tete.load(Ordering::Relaxed);
         if tete == 0 || !lien_suivable(tete, taille) {
             // Une tete invraisemblable veut dire que la chaine ne decrit plus
@@ -301,6 +347,7 @@ impl Reserve {
 
     fn vide(&self) {
         self.prend();
+        self.dalles.vide(dalles_tas::fiches());
         self.tete.store(0, Ordering::Relaxed);
         self.blocs.store(0, Ordering::Relaxed);
         self.rend();
@@ -308,6 +355,16 @@ impl Reserve {
 }
 
 static RESERVES: [Reserve; CLASS_COUNT] = [const { Reserve::neuve() }; CLASS_COUNT];
+
+/// Dalles entierement libres conservees par classe avant tout retour au
+/// compagnon : amortit l'alternance allocation/liberation autour d'une dalle.
+const DALLES_LIBRES_GARDEES: usize = 2;
+
+struct LiensTas;
+impl reserve_dalles::Liens for LiensTas {
+    unsafe fn lit(&self, bloc: usize) -> usize { magasin::lien_lit(bloc) }
+    unsafe fn ecrit(&self, bloc: usize, suivant: usize) { magasin::lien_ecrit(bloc, suivant) }
+}
 
 pub(crate) struct NgHeap { inner: LockedHeap }
 impl NgHeap { const fn empty() -> Self { Self { inner: LockedHeap::empty() } } }
@@ -586,7 +643,7 @@ unsafe fn recharge_depuis_reserve(index: usize, taille: usize) -> *mut u8 {
 ///   * le `LockedHeap` -- le bloc lui revient.
 unsafe fn rend_un_bloc(index: usize, taille: usize, bloc: usize) {
     if pages_tas::nous_appartient(bloc) {
-        interrupts::without_interrupts(|| RESERVES[index].depose(bloc));
+        interrupts::without_interrupts(|| RESERVES[index].depose(bloc, taille));
         return;
     }
     if dans_amorcage(bloc) && ARENE_BASCULEE.load(Ordering::Acquire) {
@@ -879,7 +936,7 @@ unsafe fn vide_les_caches() {
         }
     }
     for reserve in RESERVES.iter() {
-        abandonnes = abandonnes.saturating_add(reserve.blocs.load(Ordering::Relaxed) as u64);
+        abandonnes = abandonnes.saturating_add(reserve.total() as u64);
         reserve.vide();
     }
     CACHE_BYTES.store(0, Ordering::Relaxed);
@@ -953,7 +1010,7 @@ pub fn ng_stats() -> NgStats {
     let mut reserve_blocs = 0usize;
     let mut reserve_octets = 0usize;
     for (index, taille) in CLASS_SIZES.iter().enumerate() {
-        let n = RESERVES[index].blocs.load(Ordering::Relaxed);
+        let n = RESERVES[index].total();
         reserve_blocs += n;
         reserve_octets += n * taille;
     }
@@ -1007,7 +1064,7 @@ pub fn log_ng_stats() {
     for (index, taille) in CLASS_SIZES.iter().enumerate() {
         let d = DEPOTS[index].compteurs();
         let r = &RESERVES[index];
-        let blocs = r.blocs.load(Ordering::Relaxed);
+        let blocs = r.total();
         let recus = r.recus.load(Ordering::Relaxed);
         // Une classe jamais sollicitee n'a rien a dire : la taire garde la
         // trace lisible sur un port serie.
@@ -1020,9 +1077,10 @@ pub fn log_ng_stats() {
         );
         if recus != 0 {
             crate::serial_println!(
-                "[MEM-NG-RESERVE] classe={} blocs={} octets={} pic={} recus={} servis={}",
+                "[MEM-NG-RESERVE] classe={} blocs={} octets={} pic={} recus={} servis={} dalles={} libres_gardees={} orphelins={}",
                 taille, blocs, blocs * taille, r.pic.load(Ordering::Relaxed),
-                recus, r.servis.load(Ordering::Relaxed)
+                recus, r.servis.load(Ordering::Relaxed), r.dalles.dalles(),
+                r.dalles.libres_gardees(), r.blocs.load(Ordering::Relaxed)
             );
         }
     }
