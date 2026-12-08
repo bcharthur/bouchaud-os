@@ -136,7 +136,8 @@ for outil in socat nc; do
   fi
 done
 
-for f in BouchaudBrowserHost WebContent RequestServer ImageDecoder WebWorker Compositor WebDriver; do
+for f in BouchaudBrowserHost WebContent RequestServer ImageDecoder WebWorker Compositor WebDriver cranelift-compiler; do
+  if [ "$f" = cranelift-compiler ] && [ ! -f "$OUT/$f" ]; then continue; fi  # BOUCHAUD_CRANELIFT_STATIQUE_V1 : absent des artefacts anterieurs
   test -f "$OUT/$f"
   file "$OUT/$f"
   # BOUCHAUD_PIPEFAIL_SANS_SIGPIPE_V1 : `! a | b` ne declenche jamais `set -e`

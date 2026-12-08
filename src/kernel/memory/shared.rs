@@ -382,3 +382,71 @@ pub fn etat(node: usize) -> Option<(usize, usize, usize)> {
         .find(|entry| entry.node == node)
         .map(|entry| (entry.ouverts, entry.mappages, entry.pages.len()))
 }
+
+// BOUCHAUD_MAP_SHARED_COHERENCE_ES_V1 -- `read`/`pread` et `write`/`pwrite`
+// voient la meme memoire qu'un `mmap(MAP_SHARED)` du meme fichier.
+//
+// Les pages d'une projection partagee vivent ici (frames par noeud) ; le
+// contenu RAMFS (`content`) n'en recevait une copie qu'a `msync` ou a
+// l'eviction -- et JAMAIS pour un `memfd` anonyme. Un processus qui remplit
+// un memfd par sa projection puis le passe a un fils qui le lit par `pread`
+// (LibWasm -> cranelift-compiler) lisait des zeros : « out of bounds read ».
+// POSIX exige la coherence ; Linux l'a par construction (un seul page cache).
+//
+// Sans projection (aucune page presente), ces deux fonctions ne font rien.
+
+/// Avant une lecture par descripteur : recopie les pages projetees presentes
+/// dans le contenu du noeud.
+pub fn coherence_avant_lecture(node: usize) {
+    if etat(node).is_none() {
+        return;
+    }
+    ouvre(node);
+    let pages = present_pages(node);
+    if !pages.is_empty() {
+        let mut fs = crate::fs::ramfs::fs();
+        for &(numero, frame) in &pages {
+            let debut = (numero * PAGE_SIZE) as usize;
+            if debut >= fs.nodes[node].content.len() {
+                continue;
+            }
+            let fin = core::cmp::min(fs.nodes[node].content.len(), debut + PAGE_SIZE as usize);
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    crate::kernel::memory::phys_to_virt(frame),
+                    fs.nodes[node].content[debut..fin].as_mut_ptr(),
+                    fin - debut,
+                );
+            }
+        }
+    }
+    ferme(node);
+}
+
+/// Apres une ecriture par descripteur de `donnees` a `decalage` : reporte les
+/// octets dans les pages deja projetees (les autres seront chargees depuis le
+/// contenu a leur premiere faute).
+pub fn coherence_apres_ecriture(node: usize, decalage: usize, donnees: &[u8]) {
+    if donnees.is_empty() || etat(node).is_none() {
+        return;
+    }
+    ouvre(node);
+    let fin = decalage + donnees.len();
+    for (numero, frame) in present_pages(node) {
+        let debut_page = (numero * PAGE_SIZE) as usize;
+        let fin_page = debut_page + PAGE_SIZE as usize;
+        let a = core::cmp::max(debut_page, decalage);
+        let b = core::cmp::min(fin_page, fin);
+        if a >= b {
+            continue;
+        }
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                donnees[a - decalage..b - decalage].as_ptr(),
+                crate::kernel::memory::phys_to_virt(frame).add(a - debut_page),
+                b - a,
+            );
+        }
+    }
+    ferme(node);
+}
