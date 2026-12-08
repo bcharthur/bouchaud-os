@@ -208,6 +208,8 @@ fn dort_s(s: u64) {
 }
 
 fn redemarre(sequence: &str, pourquoi: &str) -> ! {
+    // BOUCHAUD_GARDE_REDEMARRAGE_V1 : arme AVANT la synchronisation de /persist.
+    crate::kernel::garde_redemarrage::arme();
     historique(&format!("redemarrage sequence={} consentement={}", sequence, pourquoi));
     // L'etat et l'historique sont dans /persist : les ecrire AVANT de couper.
     let rc = crate::fs::persistance::synchronise();

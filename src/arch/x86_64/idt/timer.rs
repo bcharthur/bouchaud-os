@@ -45,6 +45,8 @@ extern "x86-interrupt" fn timer_interrupt_handler(stack: InterruptStackFrame) {
     );
 
     timer::tick();
+    // BOUCHAUD_GARDE_REDEMARRAGE_V1 : atomiques seulement (mode amorcage).
+    crate::kernel::garde_redemarrage::surveille();
     // BOUCHAUD_ATTRIBUTION_REVEIL_V1 : un tic perdu, et ce qu'il interrompt.
     crate::kernel::attribution_reveil::note_tic_tsc(
         blackbox_cpu,
