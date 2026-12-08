@@ -576,10 +576,11 @@ fn net(t: &mut Reponse) {
         t,
         ",\"brdp\":\"{}\",\"telemetry\":\"{}\",\"telemetrie_datagrammes\":{datagrammes},\
 \"telemetrie_evenements\":{evenements},\"telemetrie_abandons\":{abandons},\
-\"telemetrie_perdus\":{}",
+\"telemetrie_perdus\":{},\"telemetrie_retenus\":{}",
         etat.brdp.nom(),
         etat.telemetrie.nom(),
         super::telemetrie::perdus(),
+        super::telemetrie::retenus(),
     );
     ip_json(t, "ip_lab", super::ip());
 }

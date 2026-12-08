@@ -38,10 +38,12 @@ import argparse
 import contextlib
 import datetime as dt
 import functools
+import gzip
 import hashlib
 import hmac
 import http.server
 import importlib.util
+import io
 import json
 import os
 import secrets
@@ -51,6 +53,7 @@ import socketserver
 import subprocess
 import re
 import sys
+import tarfile
 import time
 from pathlib import Path
 
@@ -216,8 +219,13 @@ def arbre_a(commit: str) -> Path:
     return arbre
 
 
-def construit(commit: str, sequence: int, nom: str, diag: bool = False) -> Path:
-    """Image A/B de profil lab pour `commit`, avec la sequence anti-retour `sequence`."""
+def construit(commit: str, sequence: int, nom: str, diag: bool = False, produit: bool = True) -> Path:
+    """Image A/B de profil lab pour `commit`, avec la sequence anti-retour `sequence`.
+
+    `produit` : candidat d'un deploiement PHYSIQUE, soumis au contrat produit
+    (`verifie_contrat_produit`) ; le profil minimal y est interdit."""
+    if produit and os.environ.get("BO_LAB_MINIMAL") == "1":
+        raise Refus("BO_LAB_MINIMAL_interdit_pour_un_deploiement_physique")
     c = config()
     arbre = arbre_a(commit)
     sortie = DONNEES / "constructions" / nom
@@ -235,6 +243,19 @@ def construit(commit: str, sequence: int, nom: str, diag: bool = False) -> Path:
         "BO_VERSION": f"lab-{commit[:12]}-s{sequence}" + (f"-{os.environ['BO_BANC_AB']}" if os.environ.get("BO_BANC_AB") else ""),
         "BO_DIAG_JALONS": "1" if diag else "0",
     })
+    # BOUCHAUD_LAB_COMPOSANTS_V1 : le profil COMPLET (Ladybird compris) ne doit
+    # pas dependre de l'environnement du shell qui lance la construction.
+    # 2d881ebd (s1796747249) a ete construit sans BO_NATIF_LADYBIRD : candidat
+    # sain, mais sans navigateur, la ou 0d1be736 l'avait. `ladybird_natif`
+    # (lab.json) designe l'artefact ; BO_LAB_MINIMAL=1 demande le profil rapide.
+    natif = os.environ.get("BO_NATIF_LADYBIRD") or c.get("ladybird_natif")
+    if produit:
+        if not natif:
+            raise Refus("artefact_ladybird_non_configure (ladybird_natif dans lab.json)")
+        verifie_artefact_ladybird(Path(natif).expanduser(), arbre)
+    if natif and os.environ.get("BO_LAB_MINIMAL") != "1":
+        env["BO_NATIF_LADYBIRD"] = str(Path(natif).expanduser())
+        env["BO_LAB_COMPLET"] = "1"
     for v in ("BOUCHAUD_CLE_VERSION_DEV", "BOUCHAUD_CA_BANC_DEV"):
         env.pop(v, None)
     journaux = DONNEES / "journal"
@@ -249,7 +270,145 @@ def construit(commit: str, sequence: int, nom: str, diag: bool = False) -> Path:
     ab = lit_json(sortie / "manifest-ab.json", {})
     if ab.get("profil") != "lab" or ab.get("commit") != commit:
         raise Refus("manifest-ab.json_ne_decrit_pas_cette_construction")
+    if produit:
+        verifie_contrat_produit(sortie, composants_du_dernier_sain_complet())
     return sortie
+
+
+# ---------------------------------------------------------------------------
+# BOUCHAUD_LAB_CONTRAT_PRODUIT_V1 -- ce qu'un deploiement PHYSIQUE doit livrer.
+#
+# `dernier_sain` dit la sante TECHNIQUE (demarre, sante confirmee, qualifie) ;
+# `dernier_sain_complet` y ajoute le produit (Ladybird, Cranelift, bureau).
+# 2d881ebd a ete qualifie sans navigateur : comparer au seul `dernier_sain`
+# aurait accepte le candidat suivant sans navigateur. Tout manque est un REFUS :
+# reference absente, artefact invalide, fichier absent de l'image construite.
+
+COMPOSANTS_OBLIGATOIRES = {"ladybird": "present", "composited": "present"}
+SERVICES_OBLIGATOIRES = ("serviced", "healthd", "updated", "logd", "ota")
+# Executables reels (fichier, ou lien physique vers un fichier), non vides, 0755.
+EXECUTABLES_OBLIGATOIRES = (
+    "bin/serviced", "bin/healthd", "bin/updated", "bin/logd", "bin/bo-ota", "bin/composited",
+    "bo-navigateur",
+    "usr/libexec/ladybird/BouchaudBrowserHost", "usr/libexec/ladybird/BouchaudServices",
+    "usr/libexec/ladybird/Compositor", "usr/libexec/ladybird/ImageDecoder",
+    "usr/libexec/ladybird/RequestServer", "usr/libexec/ladybird/WebContent",
+    "usr/libexec/ladybird/WebWorker", "usr/libexec/ladybird/webcontent-bootstrap",
+    "usr/libexec/ladybird/cranelift-compiler",
+)
+DONNEES_OBLIGATOIRES = (
+    "etc/bouchaud/composants", "etc/bouchaud/version", "etc/bouchaud/ladybird-provenance",
+    "etc/ssl/certs/ca-certificates.crt", "usr/share/ladybird/fontconfig/fonts.conf",
+)
+ARTEFACT_OBLIGATOIRE = ("BouchaudBrowserHost", "WebContent", "RequestServer", "ImageDecoder",
+                        "WebWorker", "Compositor", "BouchaudServices", "webcontent-bootstrap",
+                        "cranelift-compiler")
+
+
+def verifie_artefact_ladybird(dossier: Path, arbre: Path) -> dict:
+    """L'artefact natif : manifeste lisible, fichiers obligatoires presents a la
+    taille et a l'empreinte annoncees, amont = SHA epingle de l'arbre construit."""
+    m = lit_json(dossier / "BOUCHAUD_ARTIFACT_MANIFEST.json")
+    if not isinstance(m, dict) or m.get("kind") != "bouchaud-ladybird-native-browser":
+        raise Refus(f"artefact_ladybird_invalide manifeste_absent_ou_inattendu {dossier}")
+    fichiers = {f.get("path"): f for f in m.get("files", []) if isinstance(f, dict)}
+    manquants = [n for n in ARTEFACT_OBLIGATOIRE if n not in fichiers]
+    if manquants:
+        raise Refus("artefact_ladybird_invalide fichiers_absents_du_manifeste " + ",".join(manquants))
+    for nom, f in fichiers.items():
+        chemin = dossier / str(nom)
+        if not chemin.is_file() or chemin.stat().st_size != f.get("bytes"):
+            raise Refus(f"artefact_ladybird_invalide taille {nom}")
+        h = hashlib.sha256()
+        with chemin.open("rb") as flux:
+            for bloc in iter(lambda: flux.read(1 << 20), b""):
+                h.update(bloc)
+        if h.hexdigest() != f.get("sha256"):
+            raise Refus(f"artefact_ladybird_invalide empreinte {nom}")
+    epingle = sha_ladybird_epingle(arbre)
+    amont = (m.get("ladybird_upstream") or {}).get("sha")
+    if not epingle or amont != epingle:
+        raise Refus(f"artefact_ladybird_invalide amont={amont} epingle={epingle}")
+    return m
+
+
+def sha_ladybird_epingle(arbre: Path) -> str:
+    f = arbre / "third_party/UPSTREAM.md"
+    if not f.is_file():
+        return ""
+    l = re.search(r"^\s+sha\s+([0-9a-f]{40})", f.read_text(), re.M)
+    return l.group(1) if l else ""
+
+
+def composants(construction: Path) -> dict:
+    """`composants.txt` d'une construction (`cle=valeur`), {} s'il manque."""
+    f = construction / "composants.txt"
+    if not f.is_file():
+        return {}
+    return dict(l.split("=", 1) for l in f.read_text().splitlines() if "=" in l)
+
+
+def composants_du_dernier_sain_complet() -> dict:
+    """La reference produit. Absente ou illisible : REFUS (jamais {})."""
+    sain = lit_json(DONNEES / "etat.json", {}).get("dernier_sain_complet") or {}
+    if not sain.get("sequence") or not sain.get("commit"):
+        raise Refus("reference_produit_absente dernier_sain_complet non defini")
+    ref = composants(DONNEES / "constructions" / f"s{sain['sequence']}-{sain['commit'][:12]}")
+    if not ref:
+        raise Refus(f"reference_produit_illisible composants de {sain['commit'][:12]} s{sain['sequence']}")
+    return ref
+
+
+def composants_perdus(candidat: dict, sain: dict) -> list[str]:
+    """Les composants `present` de la reference que le candidat n'a plus."""
+    return sorted(k for k, v in sain.items() if v == "present" and candidat.get(k) != "present")
+
+
+def contenu_ramdisk(construction: Path) -> tuple[dict, bytes]:
+    """Le ramdisk REELLEMENT embarque : celui de `slot-a`, exige octet pour octet
+    dans `system-slot.img` (l'image publiee), puis ses membres."""
+    brut = (construction / "slot-a" / "ramdisk").read_bytes()
+    with (construction / "system-slot.img").open("rb") as f:
+        import mmap
+        image = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+        i = image.find(brut[:65536])
+        if i < 0 or image[i:i + len(brut)] != brut:
+            raise Refus("contrat_produit ramdisk_absent_de_system-slot.img")
+    donnees = gzip.decompress(brut) if brut[:2] == b"\x1f\x8b" else brut
+    with tarfile.open(fileobj=io.BytesIO(donnees)) as t:
+        membres = {m.name: m for m in t.getmembers()}
+        composants_image = t.extractfile(membres["etc/bouchaud/composants"]).read().decode() \
+            if "etc/bouchaud/composants" in membres and membres["etc/bouchaud/composants"].isfile() else ""
+    return membres, composants_image.encode()
+
+
+def verifie_contrat_produit(construction: Path, reference: dict) -> None:
+    """Refuse toute construction qui ne livre pas le produit complet."""
+    declares = composants(construction)
+    fautes = [f"{k}!={v}" for k, v in COMPOSANTS_OBLIGATOIRES.items() if declares.get(k) != v]
+    services = set(declares.get("services", "").split(","))
+    fautes += [f"service:{s}" for s in SERVICES_OBLIGATOIRES if s not in services]
+    fautes += [f"perdu:{k}" for k in composants_perdus(declares, reference)]
+    try:
+        membres, composants_image = contenu_ramdisk(construction)
+    except (OSError, ValueError, KeyError, tarfile.TarError) as e:
+        raise Refus(f"contrat_produit image_illisible {e}")
+    if composants_image.decode().strip() != (construction / "composants.txt").read_text().strip():
+        fautes.append("composants.txt!=etc/bouchaud/composants")
+    for n in EXECUTABLES_OBLIGATOIRES:
+        m = membres.get(n)
+        cible = membres.get(m.linkname) if m is not None and m.islnk() else m
+        if cible is None or not cible.isfile() or cible.size == 0 or not (m.mode & 0o111):
+            fautes.append(f"executable:{n}")
+    for n in DONNEES_OBLIGATOIRES:
+        m = membres.get(n)
+        if m is None or not m.isfile() or m.size == 0:
+            fautes.append(f"fichier:{n}")
+    if not any(n.startswith("usr/share/ladybird/fonts/") and m.isfile() and m.size for n, m in membres.items()):
+        fautes.append("fichier:usr/share/ladybird/fonts/*")
+    if fautes:
+        raise Refus("contrat_produit_non_satisfait " + " ".join(fautes))
+
 
 
 def nouvelle_sequence() -> int:
@@ -270,7 +429,8 @@ def fait_image(args) -> int:
     seq = nouvelle_sequence()
     note_etat(derniere_sequence=seq)
     diag = bool(getattr(args, "diag", False))
-    sortie = construit(commit, seq, f"image-s{seq}-{commit[:12]}{'-diag' if diag else ''}", diag=diag)
+    sortie = construit(commit, seq, f"image-s{seq}-{commit[:12]}{'-diag' if diag else ''}", diag=diag,
+                       produit=os.environ.get("BO_LAB_MINIMAL") != "1")
     note_etat(image_initiale={"commit": commit, "sequence": seq, "chemin": str(sortie / "disque-ab.img"),
                               "construite": horodatage()})
     journal("IMAGE_INITIALE_PRETE", sortie / "disque-ab.img", f"commit={commit[:12]} sequence={seq}",
@@ -685,7 +845,18 @@ def controles_materiels(vu: dict, vu_plus_tard: dict, serie: str, candidat_commi
           if (u and u2) else None,
           {"boot_id": [u.get("boot_id"), u2.get("boot_id")], "t_ns": [s.get("t_ns"), s2.get("t_ns")]}),
     ]
+    # BOUCHAUD_HORLOGE_MURALE_OBSERVABLE_V1 : une cible qui publie son heure
+    # murale (`mural_s`) la voit comparee a celle du PC. Les builds anterieurs
+    # ne la publient pas : le controle n'existe pas pour eux (jamais PASS).
+    if "mural_s" in u:
+        ecart = int(u["mural_s"]) - int(time.time())
+        sortie.append(c("horloge_murale", abs(ecart) <= ECART_HORLOGE_MAX_S,
+                        {"mural_s": u["mural_s"], "ecart_s": ecart}))
     return sortie
+
+
+# Au-dela, l'historique OTA, les certificats TLS et l'affichage sont faux.
+ECART_HORLOGE_MAX_S = 300
 
 
 def verdict_qualification(controles: list[dict]) -> str:
@@ -829,7 +1000,10 @@ def deploie(commit: str, retablir_si_echec: bool = True, deja_publie: bool = Fal
             q = qualifie(run, commit)
             rapport["qualification"] = q["verdict"]
             if q["verdict"] == "QUALIFIE_PHYSIQUE":
-                note_etat(dernier_sain={"commit": commit, "sequence": candidat["sequence"], "qualifie": horodatage()})
+                sain = {"commit": commit, "sequence": candidat["sequence"], "qualifie": horodatage()}
+                # Un candidat physique a satisfait le contrat produit a sa
+                # construction (`construit(produit=True)`) : il est aussi complet.
+                note_etat(dernier_sain=sain, dernier_sain_complet=sain)
             elif retablir_si_echec:
                 rapport["retablissement"] = retablit()
         else:
@@ -856,7 +1030,10 @@ def retablit() -> dict:
     on ne redescend jamais de sequence, on republie son commit sous une
     sequence neuve. (Un candidat qui n'a pas confirme sa sante est deja
     retire par le chargeur A/B seul.)"""
-    sain = lit_json(DONNEES / "etat.json", {}).get("dernier_sain")
+    etat = lit_json(DONNEES / "etat.json", {})
+    # Le retour vise le dernier systeme COMPLET : republier un sain technique
+    # sans navigateur ne retablit pas le produit.
+    sain = etat.get("dernier_sain_complet") or etat.get("dernier_sain")
     if not sain:
         journal("RETABLISSEMENT_IMPOSSIBLE aucun candidat qualifie connu")
         return {"verdict": "AUCUN_SAIN_CONNU"}
