@@ -96,6 +96,27 @@ def hote(cpus_hote: str) -> dict:
     }
 
 
+def demarre_temoin(dossier: Path) -> subprocess.Popen:
+    """BOUCHAUD_TEMOIN_HOTE_SMP8_V1 : un fil dormeur par CPU hote. Diagnostic
+    seulement : ni la preuve, ni le paquet, ni le verdict ne le lisent."""
+    binaire = dossier / "temoin_hote"
+    subprocess.check_call(["gcc", "-O2", "-pthread", "-o", str(binaire),
+                           str(RACINE / "tools/ci/reliability/temoin_hote.c")])
+    cpus = [str(c) for c in sorted(os.sched_getaffinity(0))]
+    return subprocess.Popen([str(binaire), *cpus], stdout=(dossier / "temoin.txt").open("w"))
+
+
+def arrete_temoin(p: subprocess.Popen, dossier: Path) -> None:
+    p.terminate()
+    p.wait(timeout=30)
+    lignes = (dossier / "temoin.txt").read_text().splitlines()
+    pires = {l.split()[1]: float(l.rsplit("=", 1)[1]) for l in lignes if l.startswith("TEMOIN ")}
+    if pires:
+        cpu, pire = max(pires.items(), key=lambda kv: kv[1])
+        print(f"TEMOIN_HOTE pire_ms={pire:.2f} {cpu} retards_gt3ms={sum(l.startswith('RETARD ') for l in lignes)}"
+              f" (diagnostic, hors verdict : {dossier / 'temoin.txt'})")
+
+
 def main() -> int:
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("sha")
@@ -104,6 +125,8 @@ def main() -> int:
     a.add_argument("--cpus-hote", default="0,2,4,6,8,10,12,14",
                    help="fils hote dedies (un par coeur physique par defaut)")
     a.add_argument("--publie", action="store_true", help="deposer le statut de commit (succes OU echec)")
+    a.add_argument("--temoin-hote", action="store_true",
+                   help="diagnostic : retards de reveil des CPU hote pendant le banc (temoin.txt, hors verdict)")
     o = a.parse_args()
     sha = sortie("git", "-C", str(RACINE), "rev-parse", o.sha)
     arbre_au_sha(sha)
@@ -115,6 +138,7 @@ def main() -> int:
     dossier.mkdir(parents=True)
     image = image_ci(sha, dossier)
     conditions = hote(o.cpus_hote)
+    temoin = demarre_temoin(dossier) if o.temoin_hote else None
     debut = time.time()
     banc = subprocess.run(
         ["taskset", "-c", o.cpus_hote, str(RACINE / "tools/ci/run_ordonnanceur_attribution.sh"),
@@ -122,6 +146,8 @@ def main() -> int:
         cwd=RACINE, env=dict(os.environ, BO_QEMU_KVM="1", ORDO_SORTIE=str(dossier / "banc")),
         capture_output=True, text=True)
     (dossier / "banc.txt").write_text(banc.stdout + banc.stderr)
+    if temoin:
+        arrete_temoin(temoin, dossier)
     bilan = next((l for l in reversed(banc.stdout.splitlines()) if l.startswith("ORDONNANCEUR_ATTRIBUTION_")), "")
     ok = banc.returncode == 0 and bilan.startswith("ORDONNANCEUR_ATTRIBUTION_OK ")
     conditions["charge_apres"] = Path("/proc/loadavg").read_text().strip()
