@@ -400,5 +400,171 @@ class HorlogeMurale(unittest.TestCase):
         self.assertEqual(self.controles(1_700_000_000)["horloge_murale"], "FAIL")
 
 
+
+def fausse_construction(racine: Path, nom: str, *, sans=(), composants_txt=None, ramdisk_hors_image=False) -> Path:
+    """Une construction de laboratoire minimale mais REELLE : ramdisk tar.gz dans
+    slot-a et copie octet pour octet dans system-slot.img."""
+    import gzip, io, tarfile
+    c = racine / nom
+    (c / "slot-a").mkdir(parents=True)
+    comp = composants_txt or "services=serviced,healthd,updated,logd,ota\ncomposited=present\nladybird=present\n"
+    (c / "composants.txt").write_text(comp)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        def fichier(nom_, contenu=b"x", mode=0o755):
+            if nom_ in sans:
+                return
+            i = tarfile.TarInfo(nom_); i.size = len(contenu); i.mode = mode
+            t.addfile(i, io.BytesIO(contenu))
+        for e in ("bin/serviced", "bin/healthd", "bin/updated", "bin/logd", "bin/bo-ota", "bin/composited",
+                  "bo-navigateur", "usr/libexec/ladybird/webcontent-bootstrap",
+                  "usr/libexec/ladybird/cranelift-compiler"):
+            fichier(e)
+        for l in ("BouchaudBrowserHost", "BouchaudServices", "Compositor", "ImageDecoder",
+                  "RequestServer", "WebContent", "WebWorker"):
+            n = "usr/libexec/ladybird/" + l
+            if n not in sans:
+                i = tarfile.TarInfo(n); i.type = tarfile.LNKTYPE; i.linkname = "bo-navigateur"; i.mode = 0o755
+                t.addfile(i)
+        fichier("etc/bouchaud/composants", comp.encode(), 0o644)
+        for d in ("etc/bouchaud/version", "etc/bouchaud/ladybird-provenance",
+                  "etc/ssl/certs/ca-certificates.crt", "usr/share/ladybird/fontconfig/fonts.conf",
+                  "usr/share/ladybird/fonts/SerenitySans-Regular.ttf"):
+            fichier(d, b"d", 0o644)
+    ramdisk = gzip.compress(buf.getvalue())
+    (c / "slot-a" / "ramdisk").write_bytes(ramdisk)
+    (c / "system-slot.img").write_bytes(b"\0" * 4096 + (b"autre" if ramdisk_hors_image else ramdisk) + b"\0" * 4096)
+    return c
+
+
+class ContratProduit(unittest.TestCase):
+    """BOUCHAUD_LAB_CONTRAT_PRODUIT_V1 : tout manque est un refus."""
+
+    REF = {"ladybird": "present", "composited": "present", "doom": "present"}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.r = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def refuse(self, construction, ref=None, motif=""):
+        with self.assertRaises(bplab.Refus) as e:
+            bplab.verifie_contrat_produit(construction, self.REF if ref is None else ref)
+        self.assertIn(motif, str(e.exception))
+
+    def test_construction_complete_acceptee(self):
+        ref = {"ladybird": "present", "composited": "present"}
+        bplab.verifie_contrat_produit(fausse_construction(self.r, "ok"), ref)
+
+    def test_navigateur_absent_refuse_meme_si_le_dernier_sain_ne_l_a_pas(self):
+        c = fausse_construction(self.r, "sans", composants_txt="services=serviced,healthd,updated,logd,ota\ncomposited=present\nladybird=absent\n")
+        self.refuse(c, ref={"ladybird": "absent"}, motif="ladybird!=present")
+
+    def test_composant_de_la_reference_perdu(self):
+        self.refuse(fausse_construction(self.r, "doom"), motif="perdu:doom")
+
+    def test_executable_absent_malgre_la_declaration(self):
+        c = fausse_construction(self.r, "exe", sans=("usr/libexec/ladybird/cranelift-compiler",))
+        self.refuse(c, ref={}, motif="executable:usr/libexec/ladybird/cranelift-compiler")
+
+    def test_lien_vers_binaire_absent(self):
+        c = fausse_construction(self.r, "lien", sans=("bo-navigateur",))
+        self.refuse(c, ref={}, motif="executable:usr/libexec/ladybird/WebContent")
+
+    def test_dependance_absente(self):
+        c = fausse_construction(self.r, "certs", sans=("etc/ssl/certs/ca-certificates.crt",))
+        self.refuse(c, ref={}, motif="fichier:etc/ssl/certs/ca-certificates.crt")
+
+    def test_ramdisk_hors_de_l_image_publiee(self):
+        self.refuse(fausse_construction(self.r, "hors", ramdisk_hors_image=True), ref={}, motif="ramdisk_absent")
+
+    def test_service_obligatoire_absent(self):
+        c = fausse_construction(self.r, "svc", composants_txt="services=serviced,healthd,updated,logd\ncomposited=present\nladybird=present\n")
+        self.refuse(c, ref={}, motif="service:ota")
+
+
+class ReferenceProduit(unittest.TestCase):
+    def setUp(self):
+        self.avant = bplab.lit_json(bplab.DONNEES / "etat.json", {})
+
+    def tearDown(self):
+        bplab.ecrit_json(bplab.DONNEES / "etat.json", self.avant)
+
+    def test_reference_absente_refuse(self):
+        bplab.ecrit_json(bplab.DONNEES / "etat.json", {"dernier_sain": {"commit": "a" * 40, "sequence": 5}})
+        with self.assertRaises(bplab.Refus):
+            bplab.composants_du_dernier_sain_complet()
+
+    def test_reference_illisible_refuse(self):
+        bplab.ecrit_json(bplab.DONNEES / "etat.json", {"dernier_sain_complet": {"commit": "b" * 40, "sequence": 6}})
+        with self.assertRaises(bplab.Refus):
+            bplab.composants_du_dernier_sain_complet()
+
+    def test_reference_lue(self):
+        c = bplab.DONNEES / "constructions" / ("s7-" + "c" * 12)
+        c.mkdir(parents=True, exist_ok=True)
+        (c / "composants.txt").write_text("ladybird=present\n")
+        bplab.ecrit_json(bplab.DONNEES / "etat.json", {"dernier_sain_complet": {"commit": "c" * 40, "sequence": 7}})
+        self.assertEqual(bplab.composants_du_dernier_sain_complet(), {"ladybird": "present"})
+
+    def test_minimal_interdit_pour_un_deploiement_physique(self):
+        os.environ["BO_LAB_MINIMAL"] = "1"
+        try:
+            with self.assertRaises(bplab.Refus) as e:
+                bplab.construit(SHA, 1, "x", produit=True)
+            self.assertIn("BO_LAB_MINIMAL", str(e.exception))
+        finally:
+            del os.environ["BO_LAB_MINIMAL"]
+
+
+class ArtefactLadybird(unittest.TestCase):
+    def setUp(self):
+        import hashlib
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name, "art"); self.d.mkdir()
+        self.arbre = Path(self.tmp.name, "arbre"); (self.arbre / "third_party").mkdir(parents=True)
+        (self.arbre / "third_party/UPSTREAM.md").write_text("## Ladybird\n    sha     " + "f" * 40 + "\n")
+        fichiers = []
+        for n in bplab.ARTEFACT_OBLIGATOIRE:
+            (self.d / n).write_bytes(n.encode())
+            fichiers.append({"path": n, "bytes": len(n), "sha256": hashlib.sha256(n.encode()).hexdigest()})
+        self.m = {"kind": "bouchaud-ladybird-native-browser", "files": fichiers, "ladybird_upstream": {"sha": "f" * 40}}
+        self.ecrit()
+
+    def ecrit(self):
+        (self.d / "BOUCHAUD_ARTIFACT_MANIFEST.json").write_text(json.dumps(self.m))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def refuse(self, motif):
+        with self.assertRaises(bplab.Refus) as e:
+            bplab.verifie_artefact_ladybird(self.d, self.arbre)
+        self.assertIn(motif, str(e.exception))
+
+    def test_valide(self):
+        bplab.verifie_artefact_ladybird(self.d, self.arbre)
+
+    def test_manifeste_absent(self):
+        (self.d / "BOUCHAUD_ARTIFACT_MANIFEST.json").unlink()
+        self.refuse("manifeste_absent")
+
+    def test_empreinte_fausse(self):
+        (self.d / "WebContent").write_bytes(b"WebConteNt")
+        self.refuse("empreinte WebContent")
+
+    def test_cranelift_absent(self):
+        self.m["files"] = [f for f in self.m["files"] if f["path"] != "cranelift-compiler"]
+        self.ecrit()
+        self.refuse("cranelift-compiler")
+
+    def test_amont_different(self):
+        self.m["ladybird_upstream"] = {"sha": "e" * 40}
+        self.ecrit()
+        self.refuse("amont=")
+
+
 if __name__ == "__main__":
     unittest.main()
