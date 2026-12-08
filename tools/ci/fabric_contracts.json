@@ -747,6 +747,9 @@
           "non-regression-report",
           "userland",
           "serie-produit-legacy"
+        ],
+        "local_proofs": [
+          "bouchaud-local/reveils-smp8-kvm"
         ]
       },
       "CERTIFICATION": {
@@ -945,6 +948,19 @@
           "ladybird-native-browser.yml",
           "nightly.yml"
         ]
+      }
+    },
+    "local_proofs": {
+      "bouchaud-local/reveils-smp8-kvm": {
+        "propriete": "precision des reveils SMP8 (sonde d'ordonnanceur, criteres et seuils inchanges)",
+        "niveau": "LOCAL_KVM",
+        "independante": false,
+        "outil": "tools/ci/reliability/preuve_reveils_locale.py",
+        "prefixe_description": "PREUVE_LOCALE ",
+        "signataires": [
+          "bcharthur"
+        ],
+        "motif": "BOUCHAUD_ENDURANCE_PRECISION_SEPAREE_V1 : SMP8 heberge publie la precision NON_JOUEE"
       }
     }
   }

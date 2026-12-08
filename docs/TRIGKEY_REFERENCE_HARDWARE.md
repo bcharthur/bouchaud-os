@@ -1,5 +1,7 @@
 # H10 — TRIGKEY, machine de reference
 
+> Archive · relevé de bring-up. Pour le périmètre du 4 décembre 2026, consulter la [référence courante](current/TRIGKEY_REFERENCE.md).
+
 Ce document decrit ce que Bouchaud OS sait prouver **sur la machine physique**,
 et par quels moyens. Il ne decrit pas ce qu'il devrait savoir faire.
 

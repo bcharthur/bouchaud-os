@@ -570,3 +570,88 @@ fn les_prefixes_prepares_conservent_chaque_octet_et_la_continuation() {
         }
     }
 }
+
+// BOUCHAUD_CONSOLE_PERTE_SIGNALEE_V1 : le marqueur de perte est une ligne
+// entiere, lisible, sans allocation, et ne deborde jamais son tampon.
+#[test]
+fn marqueur_de_perte_ligne_entiere() {
+    let mut t = [0u8; 96];
+    let n = differees::marqueur_perte(&mut t, 3, 17, 2048);
+    assert_eq!(&t[..n], b"[CONSOLE-PERTE] cpu=3 lignes=17 octets=2048\n");
+    let mut court = [0u8; 20];
+    let n = differees::marqueur_perte(&mut court, 3, u64::MAX, u64::MAX);
+    assert_eq!(n, 20);
+    assert_eq!(court[19], b'\n');
+    assert!(court.starts_with(b"[CONSOLE-PERTE]"));
+}
+
+// Le marqueur passe dans l'anneau du coeur, a sa place, entre les lignes
+// qui encadrent le trou.
+#[test]
+fn marqueur_de_perte_garde_l_ordre() {
+    let a: Anneau<256> = Anneau::neuf();
+    assert!(a.range(b"avant\n"));
+    let mut t = [0u8; 96];
+    let n = differees::marqueur_perte(&mut t, 0, 2, 120);
+    assert!(a.range(&t[..n]));
+    assert!(a.range(b"apres\n"));
+    let lignes = vide_en_lignes(&a);
+    assert_eq!(lignes, vec![b"avant\n".to_vec(), b"[CONSOLE-PERTE] cpu=0 lignes=2 octets=120\n".to_vec(), b"apres\n".to_vec()]);
+}
+
+// Le rappel se produit a l'instruction qui publie physiquement le marqueur.
+// Il exerce la meme instance de Pertes que le producteur interrompu.
+#[test]
+fn interruption_pendant_la_publication() {
+    let pertes = differees::Pertes::neuf();
+    let anneau: Anneau<128> = Anneau::neuf();
+    pertes.note(12);
+    assert!(pertes.publie(|n, octets| {
+        assert_eq!((n, octets), (1, 12));
+        if pertes.publie(|_, _| unreachable!()) {
+            anneau.range(b"irq\n");
+        } else {
+            pertes.note(4);
+        }
+        anneau.range(b"marqueur 1/12\n")
+    }));
+    assert_eq!(pertes.bilan(), (1, 1));
+    assert!(pertes.publie(|n, octets| {
+        assert_eq!((n, octets), (1, 4));
+        anneau.range(b"marqueur 1/4\n")
+    }));
+    assert!(anneau.range(b"ligne\n"));
+    assert_eq!(vide_en_lignes(&anneau), [b"marqueur 1/12\n".as_slice(), b"marqueur 1/4\n", b"ligne\n"]);
+    assert_eq!(pertes.bilan(), (2, 0));
+}
+
+#[test]
+fn ligne_courte_ne_double_pas_un_marqueur_refuse() {
+    let pertes = differees::Pertes::neuf();
+    let a: Anneau<48> = Anneau::neuf();
+    assert!(a.range(&[b'x'; 40])); // six octets libres, assez pour "i\n"
+    pertes.note(99);
+    let accepte = |ligne: &[u8]| pertes.publie(|n, octets| {
+        let mut tampon = [0; 96];
+        let len = differees::marqueur_perte(&mut tampon, 0, n, octets);
+        a.range(&tampon[..len])
+    }) && a.range(ligne);
+    assert!(!accepte(b"i\n"));
+    assert_eq!(pertes.bilan(), (0, 1));
+    assert_eq!(vide_en_lignes(&a), [vec![b'x'; 40]]);
+    assert!(accepte(b"i\n"));
+    assert_eq!(vide_en_lignes(&a), [b"[CONSOLE-PERTE] cpu=0 lignes=1 octets=99\n".as_slice(), b"i\n"]);
+    assert_eq!(pertes.bilan(), (1, 0));
+}
+
+#[test]
+fn comptes_independants_au_dela_de_quatre_gio() {
+    let pertes = differees::Pertes::neuf();
+    pertes.note(u32::MAX as usize);
+    pertes.note(11);
+    assert!(pertes.publie(|lignes, octets| {
+        assert_eq!((lignes, octets), (2, u64::from(u32::MAX) + 11));
+        true
+    }));
+    assert_eq!(pertes.bilan(), (2, 0));
+}

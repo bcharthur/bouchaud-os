@@ -1,6 +1,6 @@
 # Audit des douze chantiers centraux
 
-> **Relevé 30/11/2026 :** Les conclusions narratives restent datées ; consulter [relevé Fabric](current/FABRIC_STATUS.md) et [registre des PR](current/PR_EVIDENCE_REGISTER.md). Les mesures générées ne sont pas recalculées ici.
+> **Lecture du 4 décembre 2026.** Le texte conserve le checkpoint de septembre, y compris l’ancienne désignation commerciale du CPU. Le [CPUID physique](current/TRIGKEY_REFERENCE.md) identifie le 5800H. Le [relevé Fabric](current/FABRIC_STATUS.md) donne les intégrations et candidats actuels. Le bloc de mesures ci-dessous relève du générateur du dépôt.
 
 
 Date : 8 septembre 2026. Base : `claude/bouchaud-os-modernization-f9zj01`,
@@ -45,7 +45,7 @@ lui fait confiance.
 | Sites d'acquisition du gros verrou | **0** |
 | Fichiers portant un point sur de preemption | **5** |
 | Garde-fous d'architecture | **185** |
-| Suites de test hote | **157** |
+| Suites de test hote | **158** |
 | W^X applique au chargement ELF | **oui** |
 | Canari de pile noyau | **oui** |
 <!-- MESURE-CHANTIERS:FIN -->

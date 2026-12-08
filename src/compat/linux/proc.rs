@@ -129,7 +129,7 @@ pub fn sys_fork_demande(frame: &TrapFrame, demande: DemandeClone) -> i64 {
     let apres_espace_ns = apres_references_ns.saturating_sub(duree_references_ns);
     if propres_prises != clean_pages.len() || partages_pris != partages.len() {
         drop(space);
-        for mapping in &clean_pages[..propres_prises] {
+        for mapping in clean_pages.iter().take(propres_prises) {
             crate::kernel::clean_page_cache::release(mapping.key);
         }
         for plage in &partages[..partages_pris] {
@@ -409,7 +409,7 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
         None => return Err(-errno::ENOMEM),
     };
 
-    let mut new_promises = Vec::new();
+    let mut new_promises = crate::kernel::vma::Carte::new();
     let image = match elf::load_node_lazy(node, vmm::user_load_base(), &mut new_promises) {
         Ok(image) => image,
         Err(_) => return Err(-errno::ENOEXEC),
@@ -547,7 +547,7 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
             partages: Vec::new(),
             limite_as,
             promesses: new_promises,
-            clean_pages: Vec::new(),
+            clean_pages: crate::kernel::task::PagesPropres::new(),
         }));
         // Case, CR3 et marque d'activite basculent sans qu'une commutation
         // puisse s'intercaler : une preemption entre `remplace` et `activate`

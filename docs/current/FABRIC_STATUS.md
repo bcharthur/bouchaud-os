@@ -1,41 +1,28 @@
-# Consolidation Fabric — état observé le 30 novembre 2026
+# Consolidation Fabric au 4 décembre 2026
 
-Référence fonctionnelle historique : `95ab0678d7a60d419a2bc26f573b5fe1329e2742`. Main observé après #388 : `f718decd56f2d2c04c6dbf7870709c242b39352e`. Le diff entre ces deux SHA ne contient que deux documents ; CI Fast [46452993402](https://github.com/bcharthur/bouchaud-os/actions/runs/46452993402) et Non-regression Gate [46452992824](https://github.com/bcharthur/bouchaud-os/actions/runs/46452992824) réussis. Aucun transfert automatique des qualifications de l'ancien SHA au nouveau.
+Le terme Fabric désigne ici un chantier avec des invariants et des bancs identifiés. Le code publié est `9549e5f1`. La branche d’intégration est `25f7fae2` (#397). Elle rassemble les anciennes PR GPU, Storage, Console et CI/CD, dont les rapports conservent leur valeur pour les arbres testés. Aucun des six chantiers n’a une clôture produit complète. [Registre des dépendances et des checks](PR_EVIDENCE_REGISTER.md)
 
-| Domaine | Intégration / preuve | Reste à faire |
+| Fabric et objectif | Sur main | En revue ou en essai |
 |---|---|---|
-| Memory | Premières tranches #383 fusionnées | #379, vérifier issue #385 ; pas de clôture globale |
-| CPU | #384 et #387 fusionnées ; [CPU_FABRIC](CPU_FABRIC.md) | Endurance SMP4/SMP8 et attribution des anomalies |
-| GPU | #391 ouverte, 12 workflows réussis au relevé | Vérifier intégration, provenance Vulkan exacte et preuve physique |
-| Storage | #390 ouverte, 10 workflows réussis, Ladybird en échec | Localiser première erreur E/S et comparer main ; conserver durabilité |
-| Console | #389 ouverte, 6 workflows réussis, C22 en échec | Faute 0x1400000000, swaps incomplets |
-| CI/CD | #386 ouverte, FULL et Integration historiques en échec ; campagnes ciblées ultérieures réussies, endurance en file | NMI, fil console orphelin et qualification intégrale |
-| Network, IPC, Intelligence | Directions futures, pas de nouveau Fabric engagé | Après consolidation ; IPC et réseau existants ne sont pas synonymes de Fabric qualifié |
+| CPU · élire rapidement tout fil prêt et admissible | Files par CPU, préemption, réveils, #384/#387 et détecteur par épisode #404 | #407 étend le réveil précis périodique au cœur occupé, désactivé par défaut. #397 consolide les bancs et l’endurance. |
+| Memory · servir les fautes et rendre les ressources sans course | #383 et #406, carte VMA à rang, pages propres indexées, ciblage des IPI, restitution après invalidation | #397 porte la restitution des tables vides de #379. Les parcours linéaires de #402 ont vocation à disparaître lors du rebasage. |
+| Storage · publier des données durables avec un coût borné | RAMFS, transactions à demi-zones, périphériques ATA/NVMe/USB. Deux résultats de barrière ignorés dans la persistance. | #397 reprend #390 (barrières, écritures répétées et chemin NVMe) et les apports de #354. |
+| GPU · réduire les copies en préservant les pixels et le repli | Scanout virtio, VIRGL conditionnel, composition GPU de fenêtres démontrée sous QEMU. Venus expérimental. | #397 combine #361/#366/#391, lectures partielles, préservation du chrome et essais Skia. Le worktree GPU de Codex conserve des différences locales. |
+| Console · tracer sous charge sans bloquer un producteur en IRQ | Anneau global 64 Kio, anneaux différés par cœur et fil de drainage | #397 reprend #389 (512 Kio et drainage). #405, distincte, rend visibles les pertes. Tête `427638b2` après fusion de main. |
+| CI/CD · lier la décision à des preuves identifiables | Quatre checks protégés, workflows par domaine, politique SMP8 #403 | #397 reprend #386, plan et verdict Fabric, profils, archives par tentative et Merge Gate. |
 
-Voir [contexte de reprise](../../BOUCHAUD_AI_CONTEXT.md), [issue #392](https://github.com/bcharthur/bouchaud-os/issues/392) et les [preuves CI](CI_AND_PROOFS.md). Les runs pull_request portent sur un commit de fusion de test ; vérifier checkout et artefact avant d'attribuer une preuve au SHA source. Pas de validation physique déduite de QEMU.
+## Invariants, résultats et critères de clôture
 
-## Inventaire des PR ouvertes au relevé (hors future PR documentaire)
+**CPU.** Une tâche Ready retirée de la file pendant une élection ne doit pas être diagnostiquée perdue. #404 revalide l’identité et le même `ready_since_ns` sur deux passes. Son témoin de perte reste détecté en KVM. Sous KVM SMP4 périodique, 10 passes par bras de #407 donnent un P95 moyen de 1594 puis 607 µs, avec un échec dans chaque bras. Pour clore la politique, attribuer le résidu, démontrer la précision sur le Trigkey et conserver les preuves d’endurance au SHA candidat. [CPU Fabric](CPU_FABRIC.md) · [A/B et limites](PERF_LADYBIRD.md)
 
-| PR | Objet | Tête | État |
-|---|---|---|---|
-| [#391](https://github.com/bcharthur/bouchaud-os/pull/391) | GPU Fabric — préserver le chrome pendant le défilement | `2cf134110c10` | Brouillon |
-| [#390](https://github.com/bcharthur/bouchaud-os/pull/390) | Storage Fabric — réduire les écritures de persistance répétées | `30b2a90633c7` | Brouillon |
-| [#389](https://github.com/bcharthur/bouchaud-os/pull/389) | Console et Télémétrie — mesurer la capacité et le drainage UART | `348446ab61b3` | Brouillon |
-| [#386](https://github.com/bcharthur/bouchaud-os/pull/386) | CI/CD Fabric — orchestrer les premiers bancs et mutualiser le noyau | `38d5cb104cbc` | Brouillon |
-| [#379](https://github.com/bcharthur/bouchaud-os/pull/379) | Mémoire : munmap rend les tables de pages devenues vides (corrige #377) | `9ae1954e72f0` | Ouverte |
-| [#375](https://github.com/bcharthur/bouchaud-os/pull/375) | Réactivité 1 vCPU : journal série sans contre-pression, munmap/brk sans balayage, diagnostic des pics HID | `7d982ab2f0e0` | Ouverte |
-| [#369](https://github.com/bcharthur/bouchaud-os/pull/369) | Qualification de l’intégration #367, #366 et #365 | `27c75985b068` | Brouillon |
-| [#366](https://github.com/bcharthur/bouchaud-os/pull/366) | P0 WHPX — préserver le chrome pendant le scroll | `218a556c733d` | Brouillon |
-| [#365](https://github.com/bcharthur/bouchaud-os/pull/365) | Ladybird — différer le réveil du parseur pendant le GC | `c43d00cf95f9` | Brouillon |
-| [#363](https://github.com/bcharthur/bouchaud-os/pull/363) | Corréler le détenteur du verrou aux relevés QEMU | `d6ff2d1b4a40` | Brouillon |
-| [#361](https://github.com/bcharthur/bouchaud-os/pull/361) | Ladybird Skia Vulkan — trames achevées et surfaces imbriquées | `dac3981b8b3e` | Brouillon |
-| [#357](https://github.com/bcharthur/bouchaud-os/pull/357) | Ladybird CPU — classifier l’arrêt volontaire, borner les échecs EGL | `81f4e81a437c` | Brouillon |
-| [#354](https://github.com/bcharthur/bouchaud-os/pull/354) | Persistance — réutiliser les contenus confirmés par demi-zone | `ba3db64724f1` | Brouillon |
-| [#345](https://github.com/bcharthur/bouchaud-os/pull/345) | perf(P0): réduire les latences noyau et les rafraîchissements Ladybird | `6a214d093593` | Brouillon |
-| [#341](https://github.com/bcharthur/bouchaud-os/pull/341) | Java : exception W^X bornée (JIT_RWX) et appels système de HotSpot | `9b4b9b4fecad` | Ouverte |
+**Memory.** Un fragment de VMA conserve sa priorité, une PTE reste valide jusqu’à publication de son remplacement et aucune frame ne retourne à l’allocateur avant les acquittements requis. Le test différentiel de la carte finale couvre 60 graines × 1200 opérations. COW, tempête exec et munmap ont des bancs KVM. Le coût noyau baisse en KVM et sur le 5800H. Le lot physique a nécessité la correction ICR. Pour clore l’intégration, réunir détachement de table et invalidation en vol, puis vérifier le bilan pages/tables et les durées de vie sur la tête commune. L’issue #385 suit séparément les slots et piles après fermeture forcée. [Code et mesures](ARCHITECTURE_CURRENT.md) · [Revue des invariants](https://github.com/bcharthur/bouchaud-os/pull/406#issuecomment-7395349595)
 
-Ne pas fusionner, fermer ou supprimer ces branches sans revue de dépendances et décision du mainteneur.
+**Storage.** Une erreur de barrière empêche le commit et un CID tardif doit être restitué exactement une fois. Le banc #390, TCG SMP4, mesure un P95 séquentiel NVMe de 338,85 à 3,93 ms (−334,92 ms, −98,8 %). Son banc Unix/FS inclut un témoin DMA et des erreurs E/S. Les échecs Ladybird de cette série demandent l’identification du premier accès en erreur avant d’en attribuer la cause. Clôture sur l’arbre commun avec durabilité, refus et navigation exercés ensemble. Le NVMe interne du labo est protégé. [Banc Unix/FS](https://github.com/bcharthur/bouchaud-os/actions/runs/46270643791) · [Échec Ladybird](https://github.com/bcharthur/bouchaud-os/actions/runs/46270648378)
 
-## Mesures expérimentales (non intégrées)
+**GPU.** Le banc de refus vérifie restitution, repli et reprise avec contrôle des pixels. Sur 240 trames de l’expérience #391, les lectures passent de 155 072 640 à 22 270 080 octets (−85,6 %). Sur 48 lectures Canvas TCG/Venus/Lavapipe, 3659,1 → 21,8 ms. Le temps global du navigateur, la provenance du renderer et l’isolation des ressources exigent des preuves séparées. Clôture sur la tête intégrée avec images comparées, traces de backend et tests négatifs. Le pilote AMD physique reste un objectif distinct. [Expérience GPU](https://github.com/bcharthur/bouchaud-os/pull/391) · [Banc de refus](https://github.com/bcharthur/bouchaud-os/actions/runs/46290525209)
 
-GPU #391 : lectures 155 072 640 → 22 270 080 octets sur 240 trames ; Canvas 48 lectures 3659,1 → 21,8 ms. Storage #390 : NVMe P95 TCG SMP4 338,85 → 3,93 ms sur le banc dédié. Console #389 : drainage CPU 747,71 → 507,07 ms. Conditions et limites dans le contexte de reprise. Aucun de ces ratios ne constitue une accélération globale du navigateur ni une mesure physique. Les mesures CPU et Memory fusionnées restent décrites dans leurs documents dédiés.
+**Console.** Sous TCG SMP4, #389 mesure 747,71 → 507,07 ms de CPU pour le drainage (−240,64 ms, −32 %). Le C22 de cette série échoue (faute utilisateur, swaps incomplets). Sur #405, le bras livré en KVM SMP4 donne zéro perte, le témoin provoque 756 pertes comptabilisées. Le rejeu documenté sur `69f138a2` et les checks de la tête ultérieure sont distincts. Invariant de clôture : pertes signalées + en attente = pertes réelles, ordre du flux respecté, chemin distant/au repos exercé et C22 qualifié sur l’ensemble. [Drainage](https://github.com/bcharthur/bouchaud-os/actions/runs/46267686812) · [C22](https://github.com/bcharthur/bouchaud-os/actions/runs/46267691284) · [Rejeu #405](https://github.com/bcharthur/bouchaud-os/pull/405#issuecomment-7388900608)
+
+**CI/CD.** Le Merge Gate candidat vérifie SHA, tentative, périmètre, jobs et archives attendus. Un sous-ensemble vert ou une preuve en attente conserve son statut. À `25f7fae2`, Integration renvoie `NO-GO` faute de FULL par tag sur la tête exacte. Le bénéfice recherché est la réutilisation des constructions vérifiées. Aucune réduction globale de temps ou de coût n’est mesurée ici. Pour clore, démontrer le profil exigé sur l’intégration finale, avec son endurance et sa preuve locale complémentaire. [Job de décision](https://github.com/bcharthur/bouchaud-os/actions/runs/47239985733/job/144755810271) · [Contrats CI](CI_AND_PROOFS.md)
+
+**Network, IPC et Intelligence Fabric** restent des directions de travail. Ethernet, BRDP, les sockets, les canaux natifs et les waitsets ont déjà des utilisateurs et des tests. La présence d’un contrat CI nommé NETWORK ou IPC décrit ce que le banc sélectionne. Elle ne clôt pas une architecture Fabric dans ces domaines.

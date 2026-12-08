@@ -29,6 +29,10 @@ REPLACEMENTS = {
         "APT signé sur hébergé, mêmes outils préinstallés et vérifiés sur SMP8 natif",
     ("endurance.yml", "Verdict agrege"):
         "mêmes tranches obligatoires, verdict rouge aussi si une tranche est ignorée",
+    ("endurance.yml", "Campagne"):
+        "même soak.py ; code 2 toléré seulement pour SMP8 hébergé (précision NON_JOUEE, stabilité jugée au verdict)",
+    ("endurance.yml", "Verdict (campagne / budgets / metriques absentes / noyau)"):
+        "même rapport ; --precision-reveils non-jouee pour SMP8 hébergé (revue séparée #403), preuve KVM locale exigée par le Merge Gate",
     ("gpu-composition.yml", "Bootimage"):
         "BIOS attesté du run pour le banc GPU et le produit Ladybird",
     ("gpu-composition.yml", "Image de banc -- panne GPU injectee (non livrable)"):
