@@ -123,10 +123,23 @@ static CURSEUR: AtomicU64 = AtomicU64::new(0);
 static HEARTBEATS: AtomicU64 = AtomicU64::new(0);
 static DERNIER_HEARTBEAT_MS: AtomicU64 = AtomicU64::new(0);
 
-/// Emet un datagramme de diffusion. Rend faux si la carte n'a pas pris.
+/// Ce que devient un datagramme.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Emission {
+    Parti,
+    /// Aucun destinataire admis (reseau partage, aucun client BRDP
+    /// authentifie) : rien ne part, VOLONTAIREMENT. Les evenements restent
+    /// dans l'anneau (`events tail`) : ils ne sont pas perdus.
+    Retenu,
+    /// La carte n'a pas pris : perte reelle.
+    Echec,
+}
+
+/// Emet un datagramme vers le destinataire admis, s'il y en a un.
 ///
 /// N'EMET AUCUN EVENEMENT, ni en succes ni en echec. Voir l'en-tete du module.
-fn emet(charge: &[u8]) -> bool {
+fn emet(charge: &[u8]) -> Emission {
+    let parti = |ok: bool| if ok { Emission::Parti } else { Emission::Echec };
     // BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : ou vont les evenements.
     //  - un client BRDP authentifie : a LUI seul, en unicast (MAC apprise de
     //    sa trame : toujours aucune dependance a la reception) ;
@@ -135,17 +148,21 @@ fn emet(charge: &[u8]) -> bool {
     //  - sinon (reseau domestique, aucun client authentifie) : RIEN ne part
     //    -- les evenements restent dans l'anneau, lisibles par `events tail`.
     match super::client_authentifie() {
-        Some((mac, ip, source)) => emet_vers(charge, source, ip, mac),
-        None if super::ip_bail() == [0, 0, 0, 0] => emet_vers(charge, super::ip(), [169, 254, 255, 255], [0xFF; 6]),
+        Some((mac, ip, source)) => parti(emet_vers(charge, source, ip, mac)),
+        None if super::ip_bail() == [0, 0, 0, 0] => parti(emet_vers(charge, super::ip(), [169, 254, 255, 255], [0xFF; 6])),
         None => {
             RETENUS_LAN.fetch_add(1, Ordering::Relaxed);
-            false
+            Emission::Retenu
         }
     }
 }
 
-/// Evenements non emis faute de client authentifie sur un reseau partage.
+/// Datagrammes non emis faute de client authentifie sur un reseau partage.
 static RETENUS_LAN: AtomicU64 = AtomicU64::new(0);
+/// BOUCHAUD_TELEMETRIE_RETENUS_V1 : les EVENEMENTS de ces datagrammes. Ils
+/// etaient comptes dans `PERDUS` (relevé Trigkey 2d881ebd : 62 « perdus »
+/// avec un anneau intact, tous emis avant la premiere session BRDP).
+static RETENUS_EVENEMENTS: AtomicU64 = AtomicU64::new(0);
 static ANNONCES: AtomicU64 = AtomicU64::new(0);
 static DERNIERE_ANNONCE_MS: AtomicU64 = AtomicU64::new(0);
 static ANNONCE_IP_BAIL: AtomicU64 = AtomicU64::new(u64::MAX);
@@ -344,12 +361,19 @@ pub fn tour() -> usize {
     if bilan.ajoutes == 0 {
         return 0;
     }
-    if emet(charge.octets()) {
-        EVENEMENTS.fetch_add(bilan.ajoutes as u64, Ordering::Relaxed);
-        bilan.ajoutes as usize
-    } else {
-        PERDUS.fetch_add(bilan.ajoutes as u64, Ordering::Relaxed);
-        0
+    match emet(charge.octets()) {
+        Emission::Parti => {
+            EVENEMENTS.fetch_add(bilan.ajoutes as u64, Ordering::Relaxed);
+            bilan.ajoutes as usize
+        }
+        Emission::Retenu => {
+            RETENUS_EVENEMENTS.fetch_add(bilan.ajoutes as u64, Ordering::Relaxed);
+            0
+        }
+        Emission::Echec => {
+            PERDUS.fetch_add(bilan.ajoutes as u64, Ordering::Relaxed);
+            0
+        }
     }
 }
 
@@ -444,7 +468,7 @@ fn emet_heartbeat_si_du() {
         let _ = write!(charge, "{{\"telemetry\":1,\"heartbeat\":true,\"lab_truncated\":true}}");
     }
     charge.termine();
-    if emet(charge.octets()) {
+    if emet(charge.octets()) == Emission::Parti {
         HEARTBEATS.fetch_add(1, Ordering::Relaxed);
         DERNIER_HEARTBEAT_MS.store(maintenant_ms, Ordering::Relaxed);
     }
@@ -498,6 +522,12 @@ pub fn compteurs() -> (u64, u64, u64, u64) {
 }
 
 /// Evenements que ce canal n'a pas transmis, pour une raison ou une autre.
+/// Evenements non transportes faute de destinataire admis (toujours dans
+/// l'anneau).
+pub fn retenus() -> u64 {
+    RETENUS_EVENEMENTS.load(Ordering::Relaxed)
+}
+
 pub fn perdus() -> u64 {
     PERDUS.load(Ordering::Relaxed)
 }
