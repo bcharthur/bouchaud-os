@@ -3,6 +3,7 @@ use alloc::sync::Arc;
 
 use crate::kernel::sync::SpinLock;
 
+use super::cimetiere::Cimetiere;
 use super::message::Message;
 use crate::kernel::native::abi::types::{Error, Result, Signals};
 
@@ -118,13 +119,24 @@ impl ChannelEndpoint {
     }
 }
 
+/// BOUCHAUD_NATIVE_CIMETIERE_V1 : ce que les extremites fermees lachent.
+static CIMETIERE: Cimetiere<Message> = Cimetiere::neuf();
+
 impl Drop for ChannelEndpoint {
     fn drop(&mut self) {
-        {
+        // BOUCHAUD_NATIVE_CANAL_VIDE_A_LA_FERMETURE_V1 : plus personne ne lira
+        // la file de cette extremite. La garder retenait ses octets et ses
+        // handles transferes (d'autres extremites, leurs files...) jusqu'a la
+        // fermeture du PAIR, parfois jamais. Elle est detachee sous le verrou,
+        // detruite hors du verrou, iterativement.
+        let orphelins = {
             let mut state = self.state.inner.lock();
             state.closed[self.side] = true;
-        }
+            state.queued_bytes[self.side] = 0;
+            core::mem::take(&mut state.queues[self.side])
+        };
         // Le pair voit PEER_CLOSED : c'est une montee de signal.
         crate::kernel::native::activite::publie_depuis(crate::kernel::native::activite::Origine::Fermeture);
+        CIMETIERE.enterre(orphelins);
     }
 }

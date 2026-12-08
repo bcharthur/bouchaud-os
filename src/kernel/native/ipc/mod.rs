@@ -1,4 +1,5 @@
 pub mod channel;
+pub mod cimetiere;
 pub mod message;
 
 pub use channel::ChannelEndpoint;
