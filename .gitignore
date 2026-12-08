@@ -326,3 +326,10 @@ reveil-coeur-muet.log
 # BOUCHAUD_CLE_USB_TEST_V1 : repertoires de build du banc (image cle, temoin).
 /target-cle-usb-test
 /target-temoin-ecriture
+# BOUCHAUD_VIBEFS_V1 : vibe-fs (third_party) et son banc hote sont des paquets
+# cargo sans dependance de registre ; run_host_tests.sh les construit hors du
+# depot (CARGO_TARGET_DIR temporaire). Un verrou ne figerait rien.
+third_party/vibeos/fs/Cargo.lock
+third_party/vibeos/fs/target/
+tools/fs/vibefs-hote/Cargo.lock
+tools/fs/vibefs-hote/target/

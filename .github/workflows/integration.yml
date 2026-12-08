@@ -232,6 +232,11 @@ jobs:
       # echoue si la profondeur retombe a un, ou si un emplacement fuit.
       - name: Profondeur de file reellement atteinte
         run: tools/ci/run_nvme_parallele.sh image/bootimage-bouchaud-os.bin target/nvme-parallele-ci/nvme-parallele.log
+      # BOUCHAUD_VIBEFS_V1 : vibe-fs sur la partition dediee d'un NVMe
+      # virtuel -- format, ecritures, sync, demontage, REDEMARRAGE de QEMU,
+      # relecture identique, fsck ; temoin : partition etrangere intacte.
+      - name: vibe-fs a travers un redemarrage
+        run: tools/ci/run_vibefs.sh image/bootimage-bouchaud-os.bin target/vibefs-ci
       - name: Publier le diagnostic de profondeur NVMe
         if: always()
         run: |

@@ -182,6 +182,10 @@ banc-virtio-gpu-irq-pannes = []
 # BOUCHAUD_UPDATE_CORE_V1 : la politique A/B (no_std, sans allocation), la meme
 # que celle du chargeur. Le noyau n'en porte que le MECANISME (kernel::update).
 bouchaud-update-core = { path = "system/update-core" }
+# BOUCHAUD_VIBEFS_V1 : systeme de fichiers de vibeOS (MIT, no_std + alloc),
+# importe sans modification de code dans third_party/vibeos/fs (provenance :
+# third_party/vibeos/fs/PROVENANCE.md). Adaptation : src/fs/vibefs.
+vibe-fs = { path = "third_party/vibeos/fs", default-features = false }
 # Allocateur de tas pour activer `alloc` (Vec/String/BTreeMap).
 linked_list_allocator = "0.10"
 

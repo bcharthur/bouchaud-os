@@ -1,0 +1,16 @@
+# BOUCHAUD_VIBEFS_V1 -- banc HOTE de l'adaptation de vibe-fs (src/fs/vibefs).
+#
+# Un paquet cargo plutot qu'un `test_*.rs` compile par `rustc --test` : le
+# code teste depend du crate `vibe-fs` (third_party/vibeos/fs). Lance par
+# tools/ci/run_host_tests.sh, HORS du repertoire du depot (sa configuration
+# cargo vise la cible du noyau).
+[package]
+name = "vibefs-hote"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+vibe-fs = { path = "../../../third_party/vibeos/fs" }
+
+[workspace]

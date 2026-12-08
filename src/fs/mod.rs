@@ -25,5 +25,7 @@ pub mod persistance;
 pub mod ramfs;
 pub mod renommage;
 pub mod vfs_chemins;
+/// BOUCHAUD_VIBEFS_V1 : vibe-fs (vibeOS, MIT) sur une partition GPT dediee.
+pub mod vibefs;
 pub mod vfs;
 pub mod tar;

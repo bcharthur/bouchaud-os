@@ -1,0 +1,22 @@
+[package]
+name = "vibe-fs"
+# BOUCHAUD : valeurs du `[workspace.package]` de vibeOS (0.1.0, 2024) recopiees
+# ici, le crate n'etant plus dans l'espace de travail amont. Voir PROVENANCE.md.
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[features]
+# Host-side helpers (file-backed block device, host directory import/export, the `vibefs`
+# CLI logic). Never enabled in the kernel.
+std = []
+
+[dependencies]
+
+[[example]]
+name = "vibefs"
+required-features = ["std"]
+
+# BOUCHAUD : paquet autonome. Sans cette table, cargo chercherait l'espace de
+# travail dans les repertoires parents (le noyau Bouchaud n'en declare pas).
+[workspace]

@@ -95,6 +95,19 @@ pub const TYPE_SYSTEME_BOUCHAUD: Guid = Guid::depuis(
     [0x9E, 0x21, 0x42, 0x4F, 0x55, 0x43, 0x48, 0x44],
 );
 
+/// BOUCHAUD_VIBEFS_V1 : le type d'une partition vibe-fs de Bouchaud OS
+/// (`B0DC8A5D-0002-4B0D-9E21-424F55434844`). C'est CE type, pose
+/// deliberement, qui autorise `fs::vibefs` a ecrire sur une partition ; un
+/// disque n'en porte jamais par hasard. Les octets sur disque sont repetes,
+/// pour le code pur, dans `fs/vibefs/borne.rs` (`TYPE_VIBEFS_OCTETS`) ; le
+/// banc hote `tools/fs/vibefs-hote` verifie qu'ils concordent.
+pub const TYPE_VIBEFS_BOUCHAUD: Guid = Guid::depuis(
+    0xB0DC_8A5D,
+    0x0002,
+    0x4B0D,
+    [0x9E, 0x21, 0x42, 0x4F, 0x55, 0x43, 0x48, 0x44],
+);
+
 /// Un GUID, dans sa forme mixte GPT.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Guid {

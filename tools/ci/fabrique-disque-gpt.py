@@ -40,6 +40,11 @@ ENTREES = 128
 # l'ordre du texte donne un GUID que rien ne reconnait.
 TYPE_SYSTEME_BOUCHAUD = (0xB0DC8A5D, 0x0001, 0x4B0D,
                          bytes([0x9E, 0x21, 0x42, 0x4F, 0x55, 0x43, 0x48, 0x44]))
+# BOUCHAUD_VIBEFS_V1 : `gpt::TYPE_VIBEFS_BOUCHAUD`, le seul type sur lequel
+# `fs::vibefs` accepte d'ecrire.
+TYPE_VIBEFS_BOUCHAUD = (0xB0DC8A5D, 0x0002, 0x4B0D,
+                        bytes([0x9E, 0x21, 0x42, 0x4F, 0x55, 0x43, 0x48, 0x44]))
+TYPES = {"systeme": TYPE_SYSTEME_BOUCHAUD, "vibefs": TYPE_VIBEFS_BOUCHAUD}
 UNIQUE_PARTITION = (0x11111111, 0x2222, 0x3333,
                     bytes([0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB]))
 UNIQUE_DISQUE = (0xCAFEBABE, 0xDEAD, 0xBEEF,
@@ -87,10 +92,10 @@ def entete(mon_lba, autre_lba, premier, dernier, tableau_lba, crc_tableau):
     return bytes(e)
 
 
-def table(premier, dernier, nom):
+def table(premier, dernier, nom, type_guid=TYPE_SYSTEME_BOUCHAUD):
     """La table des entrees. Seule la premiere est occupee."""
     t = bytearray(ENTREES * TAILLE_ENTREE)
-    t[0:16] = guid(*TYPE_SYSTEME_BOUCHAUD)
+    t[0:16] = guid(*type_guid)
     t[16:32] = guid(*UNIQUE_PARTITION)
     t[32:40] = struct.pack("<Q", premier)
     t[40:48] = struct.pack("<Q", dernier)
@@ -107,6 +112,8 @@ def main() -> int:
     p.add_argument("--mio", type=int, default=64,
                    help="taille du disque en mebioctets")
     p.add_argument("--nom", default="BOUCHAUD")
+    p.add_argument("--type", choices=sorted(TYPES), default="systeme",
+                   help="type GPT de la partition (defaut : systeme Bouchaud)")
     args = p.parse_args()
 
     blocs = args.mio * 1024 * 1024 // TAILLE_BLOC
@@ -117,7 +124,7 @@ def main() -> int:
         raise SystemExit("disque trop petit pour une table GPT")
 
     # La partition occupe toute la zone utilisable.
-    entrees = table(premier_utilisable, dernier_utilisable, args.nom)
+    entrees = table(premier_utilisable, dernier_utilisable, args.nom, TYPES[args.type])
     crc_tableau = binascii.crc32(entrees) & 0xFFFFFFFF
 
     tableau_primaire = 2
@@ -142,8 +149,8 @@ def main() -> int:
 
     args.sortie.parent.mkdir(parents=True, exist_ok=True)
     args.sortie.write_bytes(bytes(image))
-    print("DISQUE_GPT_OK image=%s blocs=%d partition=%d..%d crc_tableau=%#010x"
-          % (args.sortie, blocs, premier_utilisable, dernier_utilisable, crc_tableau))
+    print("DISQUE_GPT_OK image=%s blocs=%d partition=%d..%d type=%s crc_tableau=%#010x"
+          % (args.sortie, blocs, premier_utilisable, dernier_utilisable, args.type, crc_tableau))
     return 0
 
 

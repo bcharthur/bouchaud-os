@@ -132,6 +132,35 @@ else
     echecs=$((echecs + 1))
 fi
 
+# BOUCHAUD_VIBEFS_V1 : vibe-fs (third_party/vibeos/fs) -- ses suites AMONT
+# (fonctionnelles, corruption, coupure de courant avec ecritures perdues,
+# reordonnees ou dechirees, modele aleatoire, absence d'allocation) -- et le
+# banc de l'adaptation Bouchaud (tools/fs/vibefs-hote : volume borne a la
+# partition, refus du montage en ecriture sans vidange reelle).
+#
+# Des paquets cargo : lances HORS du depot, dont la configuration cargo vise
+# la cible du noyau (build-std sans std). La chaine reste celle qu'epingle
+# rust-toolchain.toml.
+echo
+echo "vibe-fs (cargo test) :"
+RACINE_DEPOT=$(pwd)
+CHAINE=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+python3 tools/ci/fabrique-disque-gpt.py "$SORTIE/disque-vibefs.img" --mio 16 \
+    --type vibefs >/dev/null 2>&1 && export BO_DISQUE_VIBEFS="$SORTIE/disque-vibefs.img"
+for paquet in third_party/vibeos/fs tools/fs/vibefs-hote; do
+    printf '%-38s ' "$paquet"
+    if resultat=$(cd "$SORTIE" && CARGO_TARGET_DIR="$SORTIE/cargo-vibefs" \
+            cargo "+$CHAINE" test --release --manifest-path "$RACINE_DEPOT/$paquet/Cargo.toml" 2>&1); then
+        reussis=$(echo "$resultat" | sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' \
+            | awk '{s += $1} END {print s + 0}')
+        echo "ok ($reussis tests)"
+    else
+        echo "ECHEC"
+        echo "$resultat" | grep -E '^(test .*FAILED|error|failures:|---- )' | awk 'NR<=24' | sed 's/^/    /'
+        echecs=$((echecs + 1))
+    fi
+done
+
 # BOUCHAUD_LAB_PHYSIQUE_V1 : les jugements de l'hote du laboratoire physique.
 echo
 echo "laboratoire physique :"

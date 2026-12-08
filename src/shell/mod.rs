@@ -226,7 +226,7 @@ pub const INTERNES: &[&str] = &[
     "services", "shutdown", "smoltest", "smpstat", "sonde-ecriture-interne", "source", "stat",
     "strace", "su", "sync", "syscalls", "sysinfo", "tail", "tasks", "ticks", "tls", "tls-selftest",
     "touch", "tree", "true", "type", "uname", "unset", "uptime", "usbetat", "usbfault", "usbvolume",
-    "useradd", "userdel", "usermode", "users", "version", "vmstat", "wasm", "wasm-selftest", "wc",
+    "useradd", "userdel", "usermode", "users", "version", "vibefs", "vmstat", "wasm", "wasm-selftest", "wc",
     "wget", "which", "whoami", "write",
 ];
 
@@ -251,7 +251,7 @@ pub const COMMANDS: &[&str] = &[
     "python", "python3", "pip", "pip3", "python-selftest",
     "pybrowser",
     "exec", "elfinfo", "usermode", "poll-selftest", "tasks", "vmstat", "strace", "profil-rip",
-    "ipc-attribution",
+    "ipc-attribution", "vibefs",
 ];
 
 /// Operateur reliant un segment de commande au precedent.
@@ -2300,6 +2300,8 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
         "installer" => c::installer(argc, &argv),
         "bo-update" => c::bo_update(argc, &argv),
         "sync" => c::sync_persistant(),
+        // BOUCHAUD_VIBEFS_V1 : vibe-fs sur la partition GPT de type vibe-fs.
+        "vibefs" => crate::fs::vibefs::commande(line, argc, &argv),
         "mount" | "mkfs.bfs" => { c::disk_placeholder(argv[0]); 0 }
 
         // Git — contrôle de version natif

@@ -21,6 +21,7 @@ par `Cargo.lock`.
 | x86_64 0.14 | MIT / Apache-2.0 | structures du processeur |
 | pic8259 0.10 | Apache-2.0 / MIT | controleur d'interruptions historique |
 | bootloader 0.9, bootloader_api 0.11 | MIT / Apache-2.0 | chargeurs BIOS et UEFI ; 0.9.34 vendu dans `third_party/bootloader-0.9.34` (licences jointes) avec une seule modification : le stage 2 lit le noyau par lots de 64 secteurs |
+| vibe-fs 0.1.0 (vibeOS `libs/fs`, revision `95012b38d239`) | MIT, Copyright (c) 2026 DimitriFourny ; texte dans `THIRD_PARTY_LICENSES/vibeos-MIT.txt` | systeme de fichiers sur une partition GPT dediee (`vibefs`) ; vendu dans `third_party/vibeos/fs`, code source inchange, provenance et modifications du `Cargo.toml` dans `third_party/vibeos/fs/PROVENANCE.md` |
 
 ## Incorpore aujourd'hui
 

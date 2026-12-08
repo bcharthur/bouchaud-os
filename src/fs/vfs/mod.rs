@@ -109,6 +109,15 @@ impl<O: 'static> Table<O> {
         table.push(Montage { point, systeme, identifiant });
     }
 
+    /// BOUCHAUD_VIBEFS_V1 : retire le montage de `point` ; `true` s'il y en
+    /// avait un. Les identifiants des autres montages ne changent pas.
+    pub fn demonte(&self, point: &str) -> bool {
+        let mut table = self.montages.lock();
+        let avant = table.len();
+        table.retain(|m| m.point != point);
+        table.len() != avant
+    }
+
     /// Le montage le plus specifique pour `chemin` (canonique) et le chemin
     /// relatif sous lui.
     pub fn resout<'a>(&self, chemin: &'a str) -> Option<(&'static dyn SystemeFichiers<O>, u16, &'a str)> {
