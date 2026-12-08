@@ -23,7 +23,7 @@ struct FaultClusterCandidate {
 }
 
 fn fault_cluster_candidates(
-    regions: &[Promesse],
+    regions: &crate::kernel::vma::Carte,
     current_page: u64,
 ) -> Vec<FaultClusterCandidate> {
     let page_size = crate::kernel::vmm::PAGE_SIZE;
@@ -59,9 +59,8 @@ fn fault_cluster_candidates(
         {
             break;
         }
-        let unique = regions.iter().filter(|candidate| {
+        let unique = regions.recouvrantes(next, next_end).filter(|candidate| {
             matches!(candidate.backing, PromesseBacking::File { .. })
-                && candidate.chevauche(next, next_end)
         }).count() == 1;
         if !unique { break; }
         match region.backing {
@@ -91,7 +90,7 @@ fn fault_cluster_candidates(
 fn fault_cluster_after_clean(
     processus: &Arc<Process>,
     fault_pml4: u64,
-    regions: &[Promesse],
+    regions: &crate::kernel::vma::Carte,
     current_page: u64,
 ) {
     let candidates = fault_cluster_candidates(regions, current_page);
@@ -248,20 +247,12 @@ fn fault_cluster_after_zero(
     let mut mapped_batch = 0u64;
     let mut mm = processus.mm.lock();
     if mm.space.pml4() != fault_pml4 { ZERO_CLUSTER_ABORTS.fetch_add(1, Ordering::Relaxed); return; }
-    // BOUCHAUD_PERF_VMA_FENETRE_V1 : profil RIP physique (Trigkey, 9789ea03,
-    // Wikipedia) -- 45 % du temps noyau de WebContent etait ici, un parcours
-    // lineaire de TOUTES les promesses pour CHACUNE des pages de la fenetre.
-    // Un parcours extrait celles qui recouvrent la fenetre (le verrou Mm est
-    // tenu jusqu'a la fin de la boucle : elles ne changent pas) ; le resultat
-    // de `trouve` est identique page par page.
-    let fenetre_fin = current_page.saturating_add(step.saturating_mul(window.saturating_add(1)));
-    let proches = crate::kernel::vma::recouvrant(&mm.promesses, current_page.saturating_add(step), fenetre_fin);
     for n in 1..=window {
         let next = current_page.saturating_add(step.saturating_mul(n));
         // Extraire les metadonnees du VMA dans un petit scope : on ne garde
         // jamais une reference dans `mm.promesses` pendant qu'on emprunte
         // `mm.space` mutablement (important pour le borrow-checker du Guard).
-        let candidate_flags = match crate::kernel::vma::trouve(&proches, next) {
+        let candidate_flags = match crate::kernel::vma::trouve(&mm.promesses, next) {
             Some(region)
                 if region.id == effective_id
                     && region.drapeaux == expected_flags

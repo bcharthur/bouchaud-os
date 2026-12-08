@@ -1,5 +1,7 @@
 # P13 — correctif de vérité de qualification (base e0a5d8c)
 
+> Archive · audit du faux vert P13. Pour le périmètre du 4 décembre 2026, consulter la [référence courante](CI_AND_PROOFS.md).
+
 Ce patch ne modifie **pas** le noyau ni les seuils de latence. Il ferme un
 faux vert diagnostiqué dans le run 38757205092 : les huit bras KVM A/B de
 réveil précis étaient NON_QUALIFIANT mais l'analyseur utilisait leur médiane

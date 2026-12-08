@@ -1,5 +1,7 @@
 # Trigkey T1 — vidange réelle du stockage USB (BOUCHAUD_USB_VIDANGE_REELLE_V1)
 
+> Archive · banc de vidange USB sous QEMU. Pour le périmètre du 4 décembre 2026, consulter la [référence courante](TRIGKEY_CAMPAIGN.md).
+
 Branche `claude/trigkey-t1-vidange-usb-20261104`, issue de `main@69e179a4`. Premier point du plan T1 (`docs/current/TRIGKEY_PLATFORM_PLAN.md`, branche `claude/trigkey-physical-20261103`).
 
 Le code de mise à jour A/B (`kernel/update`) **n'est pas modifié** : il refuse toujours un commit sur un volume sans vidange réelle. C'est le pilote USB qui, désormais, peut prouver qu'il en a une.

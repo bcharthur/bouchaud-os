@@ -500,18 +500,11 @@ struct MappingToken {
     parts: Vec<MappingPart>,
 }
 
-fn mapping_token(regions: &[Promesse], page: u64) -> Option<MappingToken> {
-    mapping_token_effectif(regions, page).map(|(token, _)| token)
-}
-
-/// BOUCHAUD_PERF_VMA_FENETRE_V1 : le jeton ET la promesse effective en un seul
-/// parcours des promesses (au lieu de deux pour le jeton, plus un `trouve`).
-fn mapping_token_effectif(regions: &[Promesse], page: u64) -> Option<(MappingToken, Promesse)> {
+fn mapping_token(regions: &crate::kernel::vma::Carte, page: u64) -> Option<MappingToken> {
     let page_end = page.checked_add(crate::kernel::vmm::PAGE_SIZE)?;
-    let (effective, recouvrantes) =
-        crate::kernel::vma::effective_et_recouvrantes(regions, page, page_end)?;
-    let parts = recouvrantes
-        .iter()
+    let effective_id = crate::kernel::vma::trouve(regions, page)?.id;
+    let parts = regions
+        .recouvrantes(page, page_end)
         .map(|region| MappingPart {
             id: region.id,
             start: region.debut.max(page),
@@ -520,7 +513,7 @@ fn mapping_token_effectif(regions: &[Promesse], page: u64) -> Option<(MappingTok
             backing: region.backing,
         })
         .collect();
-    Some((MappingToken { effective_id: effective.id, parts }, effective))
+    Some(MappingToken { effective_id, parts })
 }
 
 include!("faute_cluster.rs");
@@ -784,11 +777,13 @@ fn peuple_page_loader(
     if p.space.pml4() != fault_pml4 {
         return FaultOutcome::Retired;
     }
-    // Un seul parcours : le jeton revalide et la promesse effective. Un jeton
-    // egal implique une promesse effective (meme `effective_id`).
-    let effective = match mapping_token_effectif(&p.promesses, page) {
-        Some((actuel, effective)) if actuel == *token => effective,
-        _ => return FaultOutcome::Retry,
+    if mapping_token(&p.promesses, page).as_ref() != Some(token) {
+        return FaultOutcome::Retry;
+    }
+
+    let effective = match crate::kernel::vma::trouve(&p.promesses, page) {
+        Some(region) => region,
+        None => return FaultOutcome::Invalid,
     };
     if effective.drapeaux & crate::kernel::vmm::PTE_USER == 0 {
         return FaultOutcome::Invalid;
@@ -927,14 +922,21 @@ fn peuple_page_loader(
             FaultOutcome::Resolved
         }
         PromesseBacking::File { .. } => {
-            let regions = p.promesses.clone();
             let page_end = page + crate::kernel::vmm::PAGE_SIZE;
+            // BOUCHAUD_CARTE_VMA_TRIEE_V1 : seule la FENETRE utile est copiee
+            // pour travailler hors du verrou mm -- la page fautive et la grappe
+            // qui la suit (`fault_cluster_candidates`) -- et non les ~4 000 VMA
+            // d'un WebContent a chaque faute de fichier. Toute VMA qui contient
+            // ou recouvre une page de la fenetre en fait partie : les reponses
+            // de la carte reduite y sont celles de la carte entiere.
+            let fenetre_fin = page.saturating_add(
+                (FAULT_CLUSTER_MAX_PAGES + 1).saturating_mul(crate::kernel::vmm::PAGE_SIZE));
+            let regions = p.promesses.extrait(page, fenetre_fin);
             let current_flags = effective.drapeaux;
             let mut clean_key = None;
             if effective.drapeaux & crate::kernel::vmm::PTE_WRITE == 0 {
-                let covering: Vec<_> = regions.iter().filter(|region| {
+                let covering: Vec<_> = regions.recouvrantes(page, page_end).filter(|region| {
                     matches!(region.backing, PromesseBacking::File { .. })
-                        && region.chevauche(page, page_end)
                 }).collect();
                 if covering.len() == 1 {
                     if let PromesseBacking::File { node, mapping_start, file_offset, file_size } = effective.backing {
@@ -999,7 +1001,9 @@ fn peuple_page_loader(
             // frame before I/O allowed concurrent mprotect to leave a present
             // but never-populated page behind.
             let mut page_data = [0u8; crate::kernel::vmm::PAGE_SIZE as usize];
-            for region in regions {
+            // Les octets se composent dans l'ordre d'insertion : la region la
+            // plus recente ecrit en dernier (BOUCHAUD_CARTE_VMA_RANG_V1).
+            for region in regions.recouvrantes_par_rang(page, page_end) {
                 if !region.chevauche(page, page_end) { continue; }
                 let (node, mapping_start, file_offset, file_size) = match region.backing {
                     PromesseBacking::File { node, mapping_start, file_offset, file_size } =>

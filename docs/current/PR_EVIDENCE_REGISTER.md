@@ -1,8 +1,65 @@
-# Registre documentaire des candidats — 30 novembre 2026
+# Registre des branches, PR et preuves · 4 décembre 2026
 
-Base de l’archive : `51005c2e0328d38315433ca353b63e302ad6ddf0`. 15 PR ouvertes au relevé, 7 674 occurrences de fichiers documentaires (versions répétées comprises). Les chemins ci-dessous sont ceux du diff à trois points exporté par Git. Ils ne constituent pas une preuve de fusion ni une qualification. Les documents inchangés restent accessibles dans chaque arbre.
+Le relevé GitHub précède la publication documentaire. Les têtes sont celles des branches sources. Un check de PR peut exécuter le commit de fusion synthétique avec sa base. Un run de push ou un artefact portant un SHA vérifié permet une attribution plus précise. Les références abrégées ci-dessous sont développées dans [status.json](status.json).
 
-Les liens pointent sur des SHA immuables. Les commits et les preuves restent dans leurs branches ; ne pas copier un document expérimental dans une référence normative sans revue.
+## Candidats ouverts
+
+| PR et objet | Branche → base GitHub | Tête | Checks requis affichés sur la PR |
+|---|---|---|---|
+| [#397](https://github.com/bcharthur/bouchaud-os/pull/397) Intégration Fabric et PR ouvertes (en cours) | `claude/integration-fabric-20261201` → `main` | `25f7fae2a2fc` | [integration-gate FAILURE](https://github.com/bcharthur/bouchaud-os/actions/runs/47239985733/job/144755810271) |
+| [#398](https://github.com/bcharthur/bouchaud-os/pull/398) Physical Lab : autonomie réseau sans ICS (découverte signée, BRDP sur bail, OTA dynamique) | `claude/lab-reseau-autonome` → `claude/integration-fabric-20261201` | `cec67be460dc` | [integration-gate FAILURE](https://github.com/bcharthur/bouchaud-os/actions/runs/47199844312/job/144619849552) |
+| [#399](https://github.com/bcharthur/bouchaud-os/pull/399) Atelier : indicateur de version et de mise à jour | `claude/atelier-version` → `claude/integration-fabric-20261201` | `f8b59a134642` | [integration-gate FAILURE](https://github.com/bcharthur/bouchaud-os/actions/runs/47079595976/job/144215761075), [integration-gate FAILURE](https://github.com/bcharthur/bouchaud-os/actions/runs/47115327667/job/144317099230) |
+| [#400](https://github.com/bcharthur/bouchaud-os/pull/400) Ladybird : JIT WebAssembly Cranelift (compilateur statique, exec exact, cohérence MAP_SHARED) | `claude/cranelift-jit` → `claude/integration-fabric-20261201` | `682119314678` | [integration-gate FAILURE](https://github.com/bcharthur/bouchaud-os/actions/runs/47079600771/job/144215451853), [integration-gate FAILURE](https://github.com/bcharthur/bouchaud-os/actions/runs/47115316618/job/144333688781) |
+| [#401](https://github.com/bcharthur/bouchaud-os/pull/401) Correctif UEFI : lancer le fil services-metrics sur le Trigkey (profil, gardien, checkpoint) | `claude/uefi-fil-mesures` → `claude/integration-fabric-20261201` | `86454f201507` | [integration-gate FAILURE](https://github.com/bcharthur/bouchaud-os/actions/runs/47119957871/job/144342603825) |
+| [#402](https://github.com/bcharthur/bouchaud-os/pull/402) perf(vm): parcours des promesses divisés sur le chemin de faute (Ladybird/Wikipédia, Trigkey) | `claude/perf-ladybird-trigkey` → `claude/uefi-fil-mesures` | `e8dcd54e173f` | [integration-gate FAILURE](https://github.com/bcharthur/bouchaud-os/actions/runs/47171220700/job/144538144451) |
+| [#405](https://github.com/bcharthur/bouchaud-os/pull/405) Console Fabric : aucune perte silencieuse — marqueur [CONSOLE-PERTE] ordonné, compte exact | `claude/console-fabric` → `main` | `427638b26150` | 4 réussis |
+| [#407](https://github.com/bcharthur/bouchaud-os/pull/407) Ordonnanceur : réveil précis sur cœur occupé en mode LAPIC périodique (Trigkey) | `claude/reveil-occupe-periodique` → `main` | `e92f66a82de8` | 4 réussis |
+
+#397 (brouillon) a intégré #404 mais sa tête précède l’intégration de #406 dans main. Les lots physiques de validation combinent plusieurs lignées. Lors de la réconciliation, conserver le rang d’insertion de la carte VMA et l’invalidation obligatoire si une table vide est détachée. #402 conserve notamment le vDSO UEFI et la garde des deux chemins. Les deux optimisations linéaires de recherche VMA sont englobées par #406. [Décision de réconciliation](https://github.com/bcharthur/bouchaud-os/pull/402#issuecomment-7394974156)
+
+## Fusions publiées
+
+| PR | Tête révisée | Commit de fusion sur main | Objet et portée |
+|---|---|---|---|
+| [#396](https://github.com/bcharthur/bouchaud-os/pull/396) | `c7643021d7d1` | [`49123198930d`](https://github.com/bcharthur/bouchaud-os/commit/49123198930db8e7540deef8a07289b38ab5929e) | Physical Lab, ABI 1.8 et waitsets à masque d’intérêt |
+| [#403](https://github.com/bcharthur/bouchaud-os/pull/403) | `8e4898455be1` | [`6c8bc3c22723`](https://github.com/bcharthur/bouchaud-os/commit/6c8bc3c227231f9105a599b2db69886e70f22e1d) | Mode de précision SMP8 NON_JOUEE. Revue séparée du changement de politique, gate de non-régression rouge enregistré. |
+| [#404](https://github.com/bcharthur/bouchaud-os/pull/404) | `8c3f03fc8383` | [`17c9c3b3cf82`](https://github.com/bcharthur/bouchaud-os/commit/17c9c3b3cf820d0a420b5a1afa03ef979b717867) | Revalidation du même épisode Ready. Banc KVM de perte injectée et quatre checks requis réussis. |
+| [#406](https://github.com/bcharthur/bouchaud-os/pull/406) | `ce2d36e03df0` | [`9549e5f17035`](https://github.com/bcharthur/bouchaud-os/commit/9549e5f17035a6b5d5e03f4826f2e5a9ae5e9f38) | Carte VMA, pages propres, IPI ciblés, x2APIC virtuel et correction ICR xAPIC. Quatre checks requis réussis sur la PR. |
+
+## Consolidation des anciennes branches
+
+| Apport à #397 | Provenance | Particularité |
+|---|---|---|
+| Réactivité, pages et diagnostic | #375, #379, #363, #345 | Suppression d’un double montage, portage de #379 en `c56611de`, sonde et bancs réconciliés. |
+| Stockage | #390, #354 | Barrières et attente NVMe, réutilisation des contenus confirmés. Une partie de #354 était déjà reprise. |
+| Graphique et Ladybird | #369 (inclut #365), #366, #357, #361, #391 | Fusion des traces de lectures et du banc Vulkan, préservation du chrome et travail du parseur. |
+| Console, plateformes et CI | #389, #341, #386 | Drainage et télémétrie, exception JIT bornée pour Java, orchestration et contrats Fabric. |
+
+Les quinze PR ont été fermées. Le registre historique plus bas conserve les têtes d’origine et leurs campagnes propres. La fermeture ne donne aucune qualification de l’ensemble sur main. [Décisions par branche](https://github.com/bcharthur/bouchaud-os/pull/397) · [Clôture des branches redondantes](https://github.com/bcharthur/bouchaud-os/pull/397#issuecomment-7379360640)
+
+## Échecs à conserver
+
+- Sur #397 à `add1799a`, le fil épinglé au BSP n’a pas progressé dans la fenêtre attendue (KVM SMP2). Le même banc a réussi 30/30 localement. Cause de la latence rare encore ouverte. [Analyse](https://github.com/bcharthur/bouchaud-os/pull/397#issuecomment-7374038295)
+- Sur `0cf90f0f`, le banc a compté une ligne de porte parmi les preuves attendues (12/10), corrigé dans `7253d729`. L’échec distinct du bras off P3 (P99 2645 contre 2070 µs) conserve une cause inconnue. Le blocage de l’ancien run d’endurance est documenté séparément. [Analyse FULL](https://github.com/bcharthur/bouchaud-os/pull/397#issuecomment-7379360640)
+- Sur `25f7fae2`, Bouchaud CI de PR a réussi et le job de convergence Integration a échoué. Le journal du gate refuse la fusion car la preuve FULL par tag manque sur la tête exacte. [Bouchaud CI](https://github.com/bcharthur/bouchaud-os/actions/runs/47239985946) · [Integration](https://github.com/bcharthur/bouchaud-os/actions/runs/47239985733/job/144755810271)
+
+## Après fusion sur main
+
+Les pushes des deux fusions précédentes ont aussi été relevés : quatre workflows réussis à `6c8bc3c2` (#403), huit à `17c9c3b3` (#404). Le détail par run figure dans `current_observation.preceding_post_merge_runs` de [status.json](status.json). Les exécutions planifiées ou manuelles ont une provenance distincte.
+
+Sur le push `9549e5f1`, **8 workflows sur 9 réussissent**. P13 échoue au banc `primitives / reveil-precis`. Au tour 2 du bras off, le P99 interactif est de 2977 µs contre 2797 µs en classe normale, le pire cas de 3081 contre 2822 µs. P3 est en `QUALIFIE_ECHEC`, 7 bras valides sur 8, verdict A/B `NON_CONVAINCANT`. La cause du retard reste ouverte. [Job P13 KVM SMP4](https://github.com/bcharthur/bouchaud-os/actions/runs/47293388253/job/144906997048)
+
+- [p13-primitives-noyau](https://github.com/bcharthur/bouchaud-os/actions/runs/47293388253) · `failure` (push).
+- [Non-regression Gate](https://github.com/bcharthur/bouchaud-os/actions/runs/47293388164) · `success` (push).
+- [Unix & Filesystem Reliability](https://github.com/bcharthur/bouchaud-os/actions/runs/47293388287) · `success` (push).
+- [Security Runtime](https://github.com/bcharthur/bouchaud-os/actions/runs/47293388212) · `success` (push).
+- [Reliability V3](https://github.com/bcharthur/bouchaud-os/actions/runs/47293388271) · `success` (push).
+- [Native IPC Runtime](https://github.com/bcharthur/bouchaud-os/actions/runs/47293388103) · `success` (push).
+- [CI Fast](https://github.com/bcharthur/bouchaud-os/actions/runs/47293388248) · `success` (push).
+- [Integration](https://github.com/bcharthur/bouchaud-os/actions/runs/47293388320) · `success` (push).
+- [ladybird-native-browser](https://github.com/bcharthur/bouchaud-os/actions/runs/47293388308) · `success` (push).
+
+## Archive des candidatures individuelles du 30 novembre
 
 ## [PR #391](https://github.com/bcharthur/bouchaud-os/pull/391)
 

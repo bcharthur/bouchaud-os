@@ -1,5 +1,7 @@
 # Contrôle distant et télémétrie — Bouchaud OS
 
+> Archive · premiers contrôles distants. Pour le périmètre du 4 décembre 2026, consulter la [référence courante](current/PHYSICAL_LAB.md).
+
 Ce document décrit le plan de contrôle de la machine de référence TRIGKEY. Il
 complète `docs/BOUCHAUD_LAB_REMOTE.md`, qui documente le protocole BRDP et le
 canal de survie UDP.

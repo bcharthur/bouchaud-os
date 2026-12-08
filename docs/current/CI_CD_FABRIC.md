@@ -459,3 +459,20 @@ Les quatre tranches d’endurance, le scénario TCG, les durées, les budgets et
 Le [candidat historique](https://github.com/bcharthur/bouchaud-os/commit/ee311e024925e50d4f22ae128b31e9e52c05f1ee) conserve ses preuves et ses verdicts. Les deux tranches SMP1 et SMP2 sont vertes. SMP4 contient un échec au cycle 102. SMP8 est NON_QUALIFIANT. La reprise Ladybird a réussi à sa deuxième tentative. [Endurance historique](https://github.com/bcharthur/bouchaud-os/actions/runs/46140306888) · [Ladybird historique, tentative 2](https://github.com/bcharthur/bouchaud-os/actions/runs/46140302365/attempts/2)
 
 Sur le nouveau SHA, lancer les checks hébergés admissibles. Le tag FULL déclenche entre autres l’endurance de 90 min. Attendre l’admission de la classe 8 avant de lancer cette campagne. Après succès de FULL, réévaluer seulement `integration-gate` si ses preuves étaient en cours. Lancer CERTIFICATION avec les deux classes dédiées disponibles, la convergence Ladybird/C22 et Nightly sur le même SHA. Un préflight TCG valide ne constitue pas une preuve KVM, et aucune de ces qualifications ne vaut essai physique sur le Trigkey.
+
+### Queue de latence SMP4 hébergée : l'hôte, preuve appariée (2026-12-03)
+
+Échecs SMP4 analysés : cycle 155 (`7253d729`), cycle 14 (`310433e4`, run 47145232279, artefact 15750370480) et main `95ab0678` (cycle 93). Le cycle 14, tentative 2, échoue sur « n'aggrave pas le pire cas » : 8 086 µs avec priorité contre 4 003 µs sans. Le pire réveil interactif ne vient pas d'une détection tardive (328 µs) mais d'une **attente d'élection de 7 492 µs**, contemporaine d'une section masquée de 4 007 µs dans le vecteur 0x20 (tick), avec 11 sections masquées de plus d'une milliseconde dans la phase.
+
+Le témoin apparié est la même image `7253d729`, le même TCG SMP4 et le même banc (`run_ordonnanceur_attribution.sh`, seuils inchangés), sur le PC de développement (Ryzen 7 7800X3D). Seul le nombre de fils hôte change :
+
+| Fils hôte (cœurs physiques) | Passes | QUALIFIE_OK | NON_QUALIFIANT | QUALIFIE_ECHEC | Sections masquées > 1 ms, normal / interactif |
+|---|---|---|---|---|---|
+| 4 (2), comme le runner hébergé | 100 | 95 | 4 | 1 | 447 / 290 sur 136 phases |
+| 8 (4) | 30 | 30 | 0 | 0 | 7 / 3 sur 37 phases |
+
+Le code invité est identique dans les deux lignes. Les longues sections « masquées » apparaissent quand quatre vCPU TCG et les fils de QEMU se partagent deux cœurs physiques. Ce sont donc des vCPU désordonnancés par l'hôte, et TCG ne publie aucun temps volé qui permette de les écarter. **Conclusion** : sur runner hébergé, la queue SMP4 mesure l'hôte et non un défaut noyau démontré. Aucun seuil n'a été modifié.
+
+Proposer pour SMP4 la séparation déjà décidée pour SMP8 (stabilité hébergée, précision locale KVM) relève d'une **décision du mainteneur**. Elle n'est pas appliquée.
+
+Le job KVM SMP4 de #401 (job 144319542312) se lit autrement. Son échec « 9 237 contre 8 797 µs » est le **témoin console synchrone** (`CONSOLE_OFF_TEMOIN … (temoin, non compte)`), que le banc ne compte pas par conception. Dans ce témoin, le réveil interactif attend 8 157 µs derrière le fil noyau `diag-noyau`, qui écrit en synchrone (`console_synchrone_pire_us=17121`). C'est exactement ce que la console asynchrone corrige. La passe principale SMP4 KVM est `QUALIFIE_OK` 2/2. L'étape réellement rouge du job est autre : « fil noyau migrable derrière un cœur muet ». En KVM SMP2, le fil épinglé sur le BSP ne reprend pas dans les 50 ms qui suivent le démasquage (`epingle_tours_apres=0`). Le défaut existe déjà sur main ; sa cause reste ouverte (hypothèse : le BSP tenu par le shell de l'autorun).

@@ -9,6 +9,11 @@
 //! jeter la metadata des portions gauche/droite encore vivantes.
 
 use alloc::vec::Vec;
+
+pub use crate::kernel::carte_vma::Intervalle;
+
+/// BOUCHAUD_CARTE_VMA_TRIEE_V1 : la carte d'un espace, triee et indexee.
+pub type Carte = crate::kernel::carte_vma::Carte<Vma>;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::kernel::vmm::PAGE_SIZE;
@@ -99,6 +104,11 @@ pub fn nouvelle_identite() -> u64 {
         .expect("vma: monotonic identity space exhausted")
 }
 
+impl Intervalle for Vma {
+    fn debut(&self) -> u64 { self.debut }
+    fn fin(&self) -> u64 { self.fin }
+}
+
 impl Vma {
     pub fn contient(self, addr: u64) -> bool {
         addr >= self.debut && addr < self.fin
@@ -115,46 +125,23 @@ fn align_up(value: u64) -> Option<u64> {
         .map(|value| value & !(PAGE_SIZE - 1))
 }
 
-/// Derniere VMA couvrant l'adresse.
+/// La VMA effective en `addr`, en O(log n + k).
 ///
 /// Les PT_LOAD ELF peuvent partager une page de bordure. Leur ordre d'insertion
-/// est significatif pour les droits : le segment le plus recent fait foi.
-pub fn trouve(regions: &[Vma], addr: u64) -> Option<Vma> {
-    regions.iter().rev().find(|region| region.contient(addr)).copied()
+/// est significatif pour les droits : la VMA la plus recente qui contient
+/// l'adresse fait foi, pour tout recouvrement (rang explicite de la carte,
+/// BOUCHAUD_CARTE_VMA_RANG_V1).
+pub fn trouve(regions: &Carte, addr: u64) -> Option<Vma> {
+    regions.effective(addr)
 }
 
-/// BOUCHAUD_PERF_VMA_FENETRE_V1 -- les regions qui recouvrent `[debut, fin)`,
-/// DANS LEUR ORDRE. Pour toute adresse de `[debut, fin)`, `trouve` sur ce
-/// sous-ensemble rend exactement ce que rend `trouve` sur toutes les regions :
-/// une region qui ne recouvre pas la plage n'en contient aucune adresse, et
-/// l'ordre (« la plus recente fait foi ») est conserve. Un seul parcours pour
-/// toute une fenetre au lieu d'un parcours par page.
-pub fn recouvrant(regions: &[Vma], debut: u64, fin: u64) -> Vec<Vma> {
-    regions.iter().filter(|region| region.chevauche(debut, fin)).copied().collect()
+pub fn chevauche(regions: &Carte, debut: u64, fin: u64) -> bool {
+    regions.chevauche(debut, fin)
 }
 
-/// BOUCHAUD_PERF_VMA_FENETRE_V1 -- en UN parcours : la region effective a
-/// `page` (celle que rendrait `trouve`) et les regions qui recouvrent
-/// `[page, fin)`, dans leur ordre. `None` si aucune region ne contient `page`.
-/// Toute region qui contient `page` recouvre `[page, fin)` des que
-/// `fin > page` : la derniere rencontree parmi elles est donc celle de `trouve`.
-pub fn effective_et_recouvrantes(regions: &[Vma], page: u64, fin: u64) -> Option<(Vma, Vec<Vma>)> {
-    let mut effective = None;
-    let mut recouvrantes = Vec::new();
-    for region in regions {
-        if !region.chevauche(page, fin) {
-            continue;
-        }
-        if region.contient(page) {
-            effective = Some(*region);
-        }
-        recouvrantes.push(*region);
-    }
-    effective.map(|effective| (effective, recouvrantes))
-}
-
-pub fn chevauche(regions: &[Vma], debut: u64, fin: u64) -> bool {
-    regions.iter().any(|region| region.chevauche(debut, fin))
+/// Les VMA qui recouvrent `[debut, fin)`, dans l'ordre de la carte.
+pub fn recouvrantes(regions: &Carte, debut: u64, fin: u64) -> impl Iterator<Item = Vma> + '_ {
+    regions.recouvrantes(debut, fin)
 }
 
 /// Retire `[debut, fin)` en preservant les fragments non couverts.
@@ -162,18 +149,17 @@ pub fn chevauche(regions: &[Vma], debut: u64, fin: u64) -> bool {
 /// C'est la correction structurelle du crash Ladybird : retirer quelques pages
 /// d'une arene de 1 Gio ne doit pas supprimer la promesse des centaines de Mio
 /// restantes.
-pub fn retire(regions: &mut Vec<Vma>, debut: u64, fin: u64) {
+pub fn retire(regions: &mut Carte, debut: u64, fin: u64) {
     if debut >= fin {
         return;
     }
-
-    let mut next = Vec::with_capacity(regions.len() + 2);
-    for region in regions.iter().copied() {
+    // Seule la fenetre des VMA recouvrantes est reecrite (O(log n + k) et un
+    // decalage), au lieu de reconstruire toute la carte a chaque munmap.
+    regions.reecrit(debut, fin, |region, next| {
         if !region.chevauche(debut, fin) {
             next.push(region);
-            continue;
+            return;
         }
-
         if region.debut < debut {
             let mut gauche = region;
             gauche.fin = debut;
@@ -181,7 +167,6 @@ pub fn retire(regions: &mut Vec<Vma>, debut: u64, fin: u64) {
                 next.push(gauche);
             }
         }
-
         if region.fin > fin {
             let mut droite = region;
             droite.debut = fin;
@@ -189,33 +174,31 @@ pub fn retire(regions: &mut Vec<Vma>, debut: u64, fin: u64) {
                 next.push(droite);
             }
         }
-    }
-    *regions = next;
+    });
 }
 
 /// Remplace un intervalle comme `MAP_FIXED` puis ajoute la nouvelle VMA.
-pub fn remplace(regions: &mut Vec<Vma>, region: Vma) {
+pub fn remplace(regions: &mut Carte, region: Vma) {
     retire(regions, region.debut, region.fin);
-    regions.push(region);
+    regions.insere(region);
 }
 
 /// Ajoute un overlay sans supprimer les autres VMA.
 ///
 /// Reserve au chargeur ELF : deux `PT_LOAD` peuvent partager une page et leurs
 /// octets doivent etre composes au premier fault.
-pub fn overlay(regions: &mut Vec<Vma>, region: Vma) {
-    regions.push(region);
+pub fn overlay(regions: &mut Carte, region: Vma) {
+    regions.insere(region);
 }
 
 /// L'intervalle est-il entierement couvert par au moins une union de VMA ?
-pub fn couvre(regions: &[Vma], debut: u64, fin: u64) -> bool {
+pub fn couvre(regions: &Carte, debut: u64, fin: u64) -> bool {
     if debut >= fin {
         return true;
     }
 
     let mut spans: Vec<(u64, u64)> = regions
-        .iter()
-        .filter(|region| region.chevauche(debut, fin))
+        .recouvrantes(debut, fin)
         .map(|region| (region.debut.max(debut), region.fin.min(fin)))
         .collect();
 
@@ -240,16 +223,15 @@ pub fn couvre(regions: &[Vma], debut: u64, fin: u64) -> bool {
 /// Change les droits d'un sous-intervalle sans perdre le backing.
 ///
 /// Renvoie `false` si une partie de la plage n'etait pas mappee/reservee.
-pub fn protege(regions: &mut Vec<Vma>, debut: u64, fin: u64, drapeaux: u64) -> bool {
+pub fn protege(regions: &mut Carte, debut: u64, fin: u64, drapeaux: u64) -> bool {
     if !couvre(regions, debut, fin) {
         return false;
     }
 
-    let mut next = Vec::with_capacity(regions.len() + 4);
-    for region in regions.iter().copied() {
+    regions.reecrit(debut, fin, |region, next| {
         if !region.chevauche(debut, fin) {
             next.push(region);
-            continue;
+            return;
         }
 
         if region.debut < debut {
@@ -285,40 +267,37 @@ pub fn protege(regions: &mut Vec<Vma>, debut: u64, fin: u64, drapeaux: u64) -> b
                 next.push(droite);
             }
         }
-    }
-
-    *regions = next;
+    });
     true
 }
 
 /// Somme de l'union des VMA, sans double-compter les overlays ELF.
-pub fn octets_virtuels(regions: &[Vma]) -> u64 {
-    if regions.is_empty() {
+///
+/// BOUCHAUD_CARTE_VMA_TRIEE_V1 : la carte est triee par debut ; l'union se
+/// fait en un parcours, sans copie ni tri (appelee a chaque mmap/brk quand
+/// RLIMIT_AS est pose).
+pub fn octets_virtuels(regions: &Carte) -> u64 {
+    let mut iter = regions.iter();
+    let Some(premiere) = iter.next() else {
         return 0;
-    }
-
-    let mut spans: Vec<(u64, u64)> = regions.iter().map(|r| (r.debut, r.fin)).collect();
-    spans.sort_by_key(|span| span.0);
-
+    };
     let mut total = 0u64;
-    let mut start = spans[0].0;
-    let mut end = spans[0].1;
-
-    for (next_start, next_end) in spans.into_iter().skip(1) {
-        if next_start <= end {
-            end = end.max(next_end);
+    let mut start = premiere.debut;
+    let mut end = premiere.fin;
+    for region in iter {
+        if region.debut <= end {
+            end = end.max(region.fin);
         } else {
             total = total.saturating_add(end.saturating_sub(start));
-            start = next_start;
-            end = next_end;
+            start = region.debut;
+            end = region.fin;
         }
     }
-
     total.saturating_add(end.saturating_sub(start))
 }
 
 /// Trouve un trou d'au moins `longueur` a partir de `depart`.
-pub fn trouve_trou(regions: &[Vma], depart: u64, longueur: u64, limite: u64) -> Option<u64> {
+pub fn trouve_trou(regions: &Carte, depart: u64, longueur: u64, limite: u64) -> Option<u64> {
     let mut candidat = align_up(depart)?;
 
     loop {
@@ -327,18 +306,7 @@ pub fn trouve_trou(regions: &[Vma], depart: u64, longueur: u64, limite: u64) -> 
             return None;
         }
 
-        let mut collision_fin = None;
-        for region in regions {
-            if region.chevauche(candidat, fin) {
-                collision_fin = Some(
-                    collision_fin
-                        .map(|value: u64| value.max(region.fin))
-                        .unwrap_or(region.fin),
-                );
-            }
-        }
-
-        match collision_fin {
+        match regions.fin_des_recouvrantes(candidat, fin) {
             None => return Some(candidat),
             Some(end) => {
                 candidat = align_up(end.checked_add(PAGE_SIZE)?)?;
@@ -348,25 +316,8 @@ pub fn trouve_trou(regions: &[Vma], depart: u64, longueur: u64, limite: u64) -> 
 }
 
 /// VMA precedente et suivante pour les diagnostics de fault.
-pub fn voisines(regions: &[Vma], addr: u64) -> (Option<Vma>, Option<Vma>) {
-    let mut avant: Option<Vma> = None;
-    let mut apres: Option<Vma> = None;
-
-    for region in regions.iter().copied() {
-        if region.fin <= addr {
-            match avant {
-                Some(current) if current.fin >= region.fin => {}
-                _ => avant = Some(region),
-            }
-        } else if region.debut > addr {
-            match apres {
-                Some(current) if current.debut <= region.debut => {}
-                _ => apres = Some(region),
-            }
-        }
-    }
-
-    (avant, apres)
+pub fn voisines(regions: &Carte, addr: u64) -> (Option<Vma>, Option<Vma>) {
+    regions.voisines(addr)
 }
 
 /// Petit autotest sans materiel, execute par `meminfo` et la CI health.
@@ -376,7 +327,7 @@ pub fn self_test() -> bool {
     let rw = PTE_PRESENT | PTE_USER | PTE_WRITE | PTE_NO_EXEC;
     let ro = PTE_PRESENT | PTE_USER | PTE_NO_EXEC;
 
-    let mut regions = Vec::new();
+    let mut regions = Carte::new();
     remplace(
         &mut regions,
         Vma {

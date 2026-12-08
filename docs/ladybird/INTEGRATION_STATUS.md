@@ -1,5 +1,7 @@
 # Etat d'integration de Ladybird
 
+> Archive · intégration à l’époque de ce rapport. Pour le périmètre du 4 décembre 2026, consulter la [référence courante](../current/STATUS_CURRENT.md).
+
 <!--
   CE FICHIER EST GENERE. Ne pas le modifier a la main entre les balises
   MESURE:DEBUT et MESURE:FIN : `tools/verifie-integration-ladybird.py` les
