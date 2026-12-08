@@ -166,7 +166,8 @@ class SimulationTests(unittest.TestCase):
         # Les jobs des branches de perf (ab-perf, son bilan, C22 sous purge
         # 10 ms) sautent ici de toute facon : aucune branche claude/perf-*.
         self.assertEqual(len([j for j in sautes if j not in ("build", "primitives", "performance", "attente",
-                                                            "ab-perf", "ab-perf-bilan", "memoire-c22-delai10")]), 18,
+                                                            "ab-perf", "ab-perf-bilan", "memoire-c22-purge",
+                                                            "memoire-c22-purge-bilan")]), 18,
                          sautes)
         self.assertFalse(r["verdict_ok"])
         self.assertTrue(self.sp.controle(casse))

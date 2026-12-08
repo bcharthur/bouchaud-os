@@ -104,11 +104,16 @@ if [ "${BO_QEMU_KVM:-0}" = 1 ]; then
   [ -w /dev/kvm ] || { echo "BO_QEMU_KVM=1 mais /dev/kvm inaccessible" >&2; exit 1; }
   ACCEL="-enable-kvm -cpu host"
 fi
-echo "MEMOIRE_ACCEL ${ACCEL} n_par_phase=$N"
+# BOUCHAUD_C22_PURGE_10MS_V1 : memoire de l'invite, 8192 Mio par defaut (le
+# C22 contractuel ne change pas). Un banc de PRESSION la reduit ; banc,
+# analyse et seuils restent identiques.
+MEMOIRE_MIO=${BO_C22_MEMOIRE_MIO:-8192}
+case "$MEMOIRE_MIO" in ''|*[!0-9]*) echo "BO_C22_MEMOIRE_MIO invalide : $MEMOIRE_MIO" >&2; exit 2 ;; esac
+echo "MEMOIRE_ACCEL ${ACCEL} n_par_phase=$N memoire_mio=$MEMOIRE_MIO purge=${BO_C22_MIMALLOC_DELAI:-produit}"
 qemu-system-x86_64 \
   -drive format=raw,file="$BOOT" \
   -drive format=raw,file="$IMAGE" \
-  -m 8192 -smp 4 $ACCEL -display none -no-reboot \
+  -m "$MEMOIRE_MIO" -smp 4 $ACCEL -display none -no-reboot \
   -netdev "user,id=net0,guestfwd=tcp:10.0.2.100:18082-cmd:nc 127.0.0.1 18082" -device e1000,netdev=net0 \
   -audiodev none,id=muet -device AC97,audiodev=muet \
   -serial file:"$LOG" &
