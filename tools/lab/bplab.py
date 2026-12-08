@@ -35,16 +35,21 @@ Secrets : ~/.config/bouchaud-lab (0700 ; fichiers 0600). Donnees :
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import functools
+import hashlib
+import hmac
 import http.server
 import importlib.util
 import json
 import os
 import secrets
 import shutil
+import socket
 import socketserver
 import subprocess
+import re
 import sys
 import time
 from pathlib import Path
@@ -61,7 +66,12 @@ CONFIG_DEFAUT = {
     # Une liste : l'agent OTA essaie chaque source. Gravees dans l'image.
     "source_ota": ["http://192.168.1.57:8765/lab", "http://192.168.137.1:8765/lab"],
     "ecoute": ["0.0.0.0", 8765],
-    "cible": "169.254.178.21",
+    # BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : « auto » = la cible annoncee et
+    # verifiee (cible.json, tenu par `bplab telemetrie`), puis l'adresse lien
+    # local de secours (cable direct). Une adresse ecrite ici reste un
+    # forcage de depannage, pas un prerequis.
+    "cible": "auto",
+    "cible_secours": "169.254.178.21",
     "port_brdp": 2222,
     "source_ip": None,
     "alimentation": {"type": "manuel"},
@@ -284,6 +294,24 @@ def publie(release: Path) -> None:
     os.replace(tmp, canal / "lab")
 
 
+def sert_dernier_sain() -> str:
+    """Remet le canal lab sur la release du dernier systeme QUALIFIE.
+
+    Un candidat ne reste en ligne que le temps d'un deploiement SURVEILLE :
+    l'agent OTA de la cible verifie seul (retour du reseau, puis toutes les
+    6 h) et installerait tout manifeste de sequence superieure, sans que
+    personne ne le qualifie. La release du dernier sain porte une sequence
+    deja atteinte par la cible : `Decision::AJour`, aucune installation."""
+    sain = lit_json(DONNEES / "etat.json", {}).get("dernier_sain") or {}
+    release = DONNEES / "releases" / str(sain.get("sequence", ""))
+    if not sain.get("sequence") or not (release / "manifest").is_file():
+        journal("CANAL_SANS_DERNIER_SAIN : canal laisse en l'etat")
+        return "INCHANGE"
+    publie(release)
+    journal("CANAL_DERNIER_SAIN", f"{str(sain.get('commit'))[:12]} sequence={sain['sequence']}")
+    return "DERNIER_SAIN"
+
+
 def fait_candidat_commit(commit: str) -> dict:
     seq = nouvelle_sequence()
     note_etat(derniere_sequence=seq)
@@ -340,15 +368,235 @@ def fait_servir(_args) -> int:
 # BRDP : observer ce qui tourne VRAIMENT
 # ---------------------------------------------------------------------------
 
-def interroge(*commandes: str) -> dict:
-    """Une session BRDP, les commandes demandees ; {} si la cible ne repond pas."""
+# ---------------------------------------------------------------------------
+# BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : trouver le Trigkey, et s'assurer que c'est
+# lui. Les fonctions marquees PURE sont testees (tools/lab/test_bplab.py).
+# ---------------------------------------------------------------------------
+
+PISTE = DONNEES / "cible.json"
+#: Une annonce plus vieille ne designe plus une adresse fiable.
+FRAICHEUR_PISTE_S = 120
+
+
+def verifie_annonce(objet: dict, jeton: str) -> dict | None:
+    """PURE. L'annonce signee du Trigkey, ou None si elle n'est pas prouvee.
+
+    `canon` = annonce|id|ip_bail|ip_lab|brdp|build|boot|t_ms ;
+    `preuve` = HMAC-SHA256(jeton, canon). Un faux Trigkey ne connait pas le
+    jeton : il ne peut ni forger ni modifier une annonce. Le rejeu d'une
+    annonce authentique est borne par `t_ms`/`boot` (voir `accepte_piste`)."""
+    canon, preuve = objet.get("canon"), objet.get("preuve")
+    if objet.get("bouchaud_annonce") != 1 or not isinstance(canon, str) or not isinstance(preuve, str):
+        return None
+    attendu = hmac.new(jeton.encode(), canon.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(attendu, preuve.lower()):
+        return None
+    champs = canon.split("|")
+    if len(champs) != 8 or champs[0] != "annonce":
+        return None
+    try:
+        return {"id": champs[1], "ip_bail": champs[2], "ip_lab": champs[3], "brdp": int(champs[4]),
+                "build": champs[5], "boot": int(champs[6]), "t_ms": int(champs[7])}
+    except ValueError:
+        return None
+
+
+def accepte_piste(ancienne: dict | None, nouvelle: dict) -> bool:
+    """PURE. Une annonce verifiee remplace la piste sauf si c'est un REJEU :
+    meme demarrage et horodatage noyau qui n'avance pas."""
+    if not ancienne:
+        return True
+    if ancienne.get("id") and ancienne.get("id") != nouvelle.get("id"):
+        # Une autre machine qui connait le jeton : refuse, jamais de bascule
+        # silencieuse d'identite.
+        return False
+    return not (ancienne.get("boot") == nouvelle.get("boot") and nouvelle.get("t_ms", 0) <= ancienne.get("t_ms", 0))
+
+
+def adresses_candidates(c: dict, piste: dict | None, maintenant: float) -> list[tuple[str, str]]:
+    """PURE. Les adresses a essayer, dans l'ordre, avec leur origine."""
+    if c.get("cible") not in (None, "", "auto"):
+        return [(c["cible"], "lab.json")]
+    rendu: list[tuple[str, str]] = []
+    if piste and maintenant - piste.get("vu_epoch", 0) <= FRAICHEUR_PISTE_S:
+        for cle in ("ip_bail", "ip_lab"):
+            ip = piste.get(cle, "")
+            if ip and ip != "0.0.0.0" and (ip, "annonce") not in rendu:
+                rendu.append((ip, "annonce"))
+    secours = c.get("cible_secours")
+    if secours and all(secours != a for a, _ in rendu):
+        rendu.append((secours, "secours-lien-local"))
+    return rendu
+
+
+def preuve_identite_valide(reponse: dict, nonce_hex: str, jeton: str) -> bool:
+    """PURE. `lab prouve` : HMAC(jeton, prouve|nonce|id|build)."""
+    texte = f"prouve|{nonce_hex}|{reponse.get('id', '')}|{reponse.get('build', '')}"
+    attendu = hmac.new(jeton.encode(), texte.encode(), hashlib.sha256).hexdigest()
+    return isinstance(reponse.get("preuve"), str) and hmac.compare_digest(attendu, reponse["preuve"].lower())
+
+
+class CibleIntrouvable(Exception):
+    def __init__(self, message: str, echecs: list | None = None):
+        super().__init__(message)
+        #: [(adresse, origine, classe)] : de quoi distinguer les pannes.
+        self.echecs = echecs or []
+
+
+def classe_echec(exc: BaseException, lab) -> str:
+    """PURE (sauf types). La nature d'un echec de connexion BRDP."""
+    if isinstance(exc, CibleIntrouvable):
+        return "identite_non_prouvee"
+    if isinstance(exc, lab.ErreurAuth):
+        return "auth_refusee"
+    if isinstance(exc, lab.ErreurProtocole):
+        return "protocole"
+    if isinstance(exc, ConnectionRefusedError):
+        return "port_ferme"
+    if isinstance(exc, (socket.timeout, TimeoutError)):
+        return "delai"
+    if isinstance(exc, OSError) and exc.errno in (101, 51):  # ENETUNREACH : CE PC n'a pas de route
+        return "pas_de_route"
+    if isinstance(exc, OSError) and exc.errno in (113, 65):  # EHOSTUNREACH : la cible ne repond pas a l'ARP
+        return "hote_muet"
+    return "autre"
+
+
+#: Les etats distingues par `diagnostique` (aucun « gel » par defaut).
+ETATS_RESEAU = {
+    "JOIGNABLE": "BRDP authentifie et identite prouvee",
+    "PC_SANS_RESEAU": "ce PC n'a aucune route vers la cible (Wi-Fi/Ethernet coupe ?)",
+    "COLLECTEUR_ARRETE": "le collecteur (bplab telemetrie) ne tourne pas : rien ne permet de distinguer",
+    "JAMAIS_ANNONCE": "aucune annonce recue : Trigkey eteint, ailleurs, ou image sans annonce",
+    "ANNONCE_RECENTE_BRDP_MUET": "le noyau annonce (vivant) mais BRDP ne repond pas : PAS un gel",
+    "AUTH_REFUSEE": "jeton different (image d'un autre labo ?)",
+    "IDENTITE_NON_PROUVEE": "une machine repond a l'adresse mais ne prouve pas l'identite",
+    "ANNONCES_TUES": "plus aucune annonce depuis plus de 60 s alors que le collecteur tourne : arret, redemarrage ou gel",
+}
+
+
+def diagnostique(piste: dict | None, maintenant: float, echecs: list, collecteur_actif: bool) -> str:
+    """PURE. Un etat de ETATS_RESEAU, a partir de ce qu'on SAIT.
+
+    Le « gel » n'est plus deduit d'un silence BRDP : un noyau qui annonce
+    est vivant, quoi que dise BRDP."""
+    classes = {c for _, _, c in echecs}
+    if not echecs:
+        return "JOIGNABLE"
+    if "auth_refusee" in classes:
+        return "AUTH_REFUSEE"
+    if "identite_non_prouvee" in classes:
+        return "IDENTITE_NON_PROUVEE"
+    age = maintenant - piste.get("vu_epoch", 0) if piste else None
+    if age is not None and age <= 60:
+        return "ANNONCE_RECENTE_BRDP_MUET"
+    if classes == {"pas_de_route"}:
+        return "PC_SANS_RESEAU"
+    if not collecteur_actif:
+        return "COLLECTEUR_ARRETE"
+    if piste is None:
+        return "JAMAIS_ANNONCE"
+    return "ANNONCES_TUES"
+
+
+COLLECTEUR = DONNEES / "collecteur.pid"
+
+
+def collecteur_actif() -> bool:
+    try:
+        pid = int(COLLECTEUR.read_text().strip())
+        os.kill(pid, 0)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+@contextlib.contextmanager
+def client_brdp(delai: float | None = None):
+    """Une session BRDP AUTHENTIFIEE avec le Trigkey, ou CibleIntrouvable.
+
+    Chaque connexion est authentifiee (nonce + HMAC) ; une cible trouvee par
+    annonce doit en plus PROUVER son identite (`lab prouve`) : une adresse
+    usurpee qui accepterait n'importe quel hello est refusee. Le lien local
+    de secours (cable direct) tolere une image anterieure sans `lab prouve`."""
     c = config()
     lab = brdp()
+    jeton = secret("jeton-brdp")
+    delai = float(c["delais"]["brdp_s"]) if delai is None else delai
+    erreurs, echecs = [], []
+    for adresse, origine in adresses_candidates(c, lit_json(PISTE), time.time()):
+        try:
+            # `source_ip` ne sert qu'au lien local (WSL choisirait sinon une
+            # autre adresse de la meme carte) ; vers le LAN, le systeme choisit.
+            client = lab.ClientBrdp(adresse, jeton, port=int(c["port_brdp"]), delai=delai,
+                                    source_ip=c.get("source_ip") if adresse.startswith("169.254.") else None)
+            client.__enter__()
+        except (lab.ErreurLab, OSError) as e:
+            erreurs.append(f"{adresse}({origine}): {e}")
+            echecs.append((adresse, origine, classe_echec(e, lab)))
+            continue
+        try:
+            nonce = os.urandom(32).hex()
+            prouvee = False
+            try:
+                prouvee = preuve_identite_valide(client.commande("lab-prouve", nonce), nonce, jeton)
+            except lab.ErreurCommande:
+                # Image anterieure a la preuve : admise seulement la ou
+                # l'operateur l'a designee (lab.json) ou en cable direct.
+                prouvee = origine in ("secours-lien-local", "lab.json")
+            if not prouvee:
+                erreurs.append(f"{adresse}({origine}): identite non prouvee (cible usurpee ?)")
+                echecs.append((adresse, origine, "identite_non_prouvee"))
+                continue
+            yield client
+            return
+        finally:
+            client.__exit__(None, None, None)
+    raise CibleIntrouvable("aucune cible joignable : " + " ; ".join(erreurs or ["aucune adresse candidate"]),
+                           echecs)
+
+
+def adresse_vers(cible: str) -> str:
+    """L'adresse de CE PC sur la route vers `cible` (Wi-Fi, Ethernet... : le
+    noyau de l'hote choisit). Aucun paquet n'est envoye (UDP connect)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.connect((cible, 9))
+        return s.getsockname()[0]
+
+
+def url_miroir(adresse_pc: str, port: int) -> str:
+    """PURE. Le miroir de CE PC tel que le Trigkey le joint."""
+    return f"http://{adresse_pc}:{port}/lab"
+
+
+def demande_ota() -> None:
+    """Pousse au Trigkey l'adresse ACTUELLE du miroir (le PC change d'adresse
+    entre Wi-Fi, Ethernet, cable direct), puis demande la verification.
+    La source ne decide de rien : signature, materiel et anti-retour
+    restent verifies par l'image. Une image anterieure (ota-source inconnue)
+    garde ses sources gravees."""
+    lab = brdp()
     try:
-        with lab.ClientBrdp(c["cible"], secret("jeton-brdp"), port=int(c["port_brdp"]),
-                            delai=float(c["delais"]["brdp_s"]), source_ip=c.get("source_ip")) as client:
+        with client_brdp() as client:
+            url = url_miroir(adresse_vers(client.hote), int(config()["ecoute"][1]))
+            try:
+                client.commande("ota-source", url)
+                journal("OTA_SOURCE_POUSSEE", url)
+            except lab.ErreurCommande as e:
+                journal("OTA_SOURCE_NON_POUSSEE", str(e), "(image anterieure : sources gravees)")
+            client.commande("ota-verifier")
+    except (lab.ErreurLab, OSError, CibleIntrouvable) as e:
+        journal("BRDP_INJOIGNABLE", str(e)[:200])
+
+
+def interroge(*commandes: str) -> dict:
+    """Une session BRDP, les commandes demandees ; {} si la cible ne repond pas."""
+    lab = brdp()
+    try:
+        with client_brdp() as client:
             return {nom: client.commande(nom) for nom in commandes}
-    except (lab.ErreurLab, OSError):
+    except (lab.ErreurLab, OSError, CibleIntrouvable) as e:
+        journal("BRDP_INJOIGNABLE", str(e)[:200])
         return {}
 
 
@@ -358,13 +606,11 @@ def capture(dossier: Path, avec_serie: bool = True) -> dict:
     vu = interroge("update-status", "status", "services", "memory", "net", "rtl8168", "blackbox", "audit")
     ecrit_json(dossier / "brdp.json", vu)
     if avec_serie and vu:
-        c = config()
         lab = brdp()
         try:
-            with lab.ClientBrdp(c["cible"], secret("jeton-brdp"), port=int(c["port_brdp"]), delai=30.0,
-                                source_ip=c.get("source_ip")) as client:
+            with client_brdp(30.0) as client:
                 lab.capture_serial_snapshot(client, dossier / "serie.log", 512 * 1024)
-        except (lab.ErreurLab, OSError) as e:
+        except (lab.ErreurLab, OSError, CibleIntrouvable) as e:
             (dossier / "serie.erreur").write_text(str(e) + "\n")
     return vu
 
@@ -414,6 +660,7 @@ def controles_materiels(vu: dict, vu_plus_tard: dict, serie: str, candidat_commi
     u, s = vu.get("update-status", {}), vu.get("status", {})
     u2, s2 = vu_plus_tard.get("update-status", {}), vu_plus_tard.get("status", {})
     mem = vu.get("memory", {})
+    sr = s2 if "rx_rendus_tour2" in s2 else s
     sortie = [
         c("sha_demarre", (candidat_commit.startswith(u["build_commit"]) and len(u["build_commit"]) >= 7)
           if u.get("build_commit") else None, u.get("build_commit")),
@@ -422,8 +669,13 @@ def controles_materiels(vu: dict, vu_plus_tard: dict, serie: str, candidat_commi
           {"sain": s.get("audit", {}).get("sain"), "dernier_verdict": vu.get("audit", {}).get("dernier")}),
         c("aucune_mort_de_service", (s.get("service_deaths") == 0) if "service_deaths" in s else None,
           {k: s.get(k) for k in ("service_deaths", "process_abnormal_exits", "service_restart_failures")}),
-        c("reseau_rtl8168_second_tour", (int(s.get("rx_rendus_tour2", 0)) > 0) if s else None,
-          {"rx_packets": s.get("rx_packets"), "rx_rendus_tour2": s.get("rx_rendus_tour2")} if s else None),
+        # Le second tour d'anneau se prouve sur le DERNIER releve : juste apres
+        # le demarrage, un reseau calme (LAN domestique) n'a pas encore rempli
+        # les 64 descripteurs. Meme exigence : au moins une trame rendue au
+        # second tour, sinon FAIL.
+        c("reseau_rtl8168_second_tour", (int(sr.get("rx_rendus_tour2", 0)) > 0) if sr else None,
+          {"releve": "t1" if sr is s2 else "t0", "rx_packets": sr.get("rx_packets"),
+           "rx_rendus_tour2": sr.get("rx_rendus_tour2")} if sr else None),
         c("memoire_releve", bool(mem) if vu else None,
           {k: v for k, v in mem.items() if k not in ("ok", "cmd")} if mem else None),
         c("journal_sans_panique", (not any(p in serie for p in SIGNES_DE_PANIQUE)) if serie else None,
@@ -484,11 +736,16 @@ def attend_bascule(avant: dict, candidat_commit: str) -> tuple[str, dict, int]:
                 return juge_bascule(avant, u, candidat_commit), u, cycles
         else:
             silence_depuis = silence_depuis or time.monotonic()
-            if time.monotonic() - silence_depuis > d["gel_s"] and cycles < 3:
+            etat_reseau = diagnostique(lit_json(PISTE), time.time(), [("?", "?", "delai")], collecteur_actif())
+            if etat_reseau == "ANNONCE_RECENTE_BRDP_MUET":
+                # BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : le noyau vit (il annonce).
+                # Couper l'alimentation d'une machine vivante serait faux.
+                silence_depuis = time.monotonic()
+            elif time.monotonic() - silence_depuis > d["gel_s"] and cycles < 3:
                 # Gel complet ou redemarrage bloque : seul un mecanisme externe
                 # peut agir. Chaque essai consomme une tentative du chargeur,
                 # donc apres 3, il revient seul au slot sain.
-                journal("GEL_PRESUME silence_s=%d" % (time.monotonic() - silence_depuis))
+                journal("GEL_PRESUME silence_s=%d etat_reseau=%s" % (time.monotonic() - silence_depuis, etat_reseau))
                 if not alimentation("cycle"):
                     return "GEL_INTERVENTION_REQUISE", dernier, cycles
                 cycles += 1
@@ -534,8 +791,19 @@ def deploie(commit: str, retablir_si_echec: bool = True, deja_publie: bool = Fal
     run.mkdir(parents=True)
     rapport = {"commit": commit, "debut": horodatage(), "run": str(run)}
     try:
-        avant = interroge("update-status").get("update-status", {})
+        # Joignable AVANT de construire ou de publier : un candidat publie pour
+        # une cible muette s'installerait plus tard, sans surveillance.
+        avant = {}
+        for essai in range(3):
+            avant = interroge("update-status").get("update-status", {})
+            if avant:
+                break
+            time.sleep(10)
         rapport["avant"] = avant
+        if not avant:
+            rapport["bascule"] = "INJOIGNABLE_AVANT"
+            journal("CIBLE_INJOIGNABLE : rien n'est publie")
+            return rapport
         if deja_publie:
             # Construit et publie plus tot (ex. hors de l'espace de noms isole de
             # la repetition QEMU) : il doit etre CE commit, et etre en ligne.
@@ -545,11 +813,7 @@ def deploie(commit: str, retablir_si_echec: bool = True, deja_publie: bool = Fal
         else:
             candidat = fait_candidat_commit(commit)
         rapport["candidat"] = candidat
-        if not avant:
-            rapport["bascule"] = "INJOIGNABLE_AVANT"
-            journal("CIBLE_INJOIGNABLE : le candidat est publie ; l'agent OTA le prendra a son prochain cycle")
-            return rapport
-        interroge("ota-verifier")
+        demande_ota()
         journal("OTA_VERIFIER_DEMANDE", f"boot_id={avant.get('boot_id')}")
         bascule, apres, cycles = attend_bascule(avant, commit)
         rapport.update(bascule=bascule, apres=apres, cycles_alimentation=cycles)
@@ -578,6 +842,10 @@ def deploie(commit: str, retablir_si_echec: bool = True, deja_publie: bool = Fal
         journal("REFUS", e)
         return rapport
     finally:
+        # Hors d'un candidat QUALIFIE (ou d'un retablissement, qui republie
+        # lui-meme le dernier sain), rien d'experimental ne reste en ligne.
+        if rapport.get("qualification") != "QUALIFIE_PHYSIQUE" and "retablissement" not in rapport:
+            rapport["canal"] = sert_dernier_sain()
         rapport["fin"] = horodatage()
         ecrit_json(run / "rapport.json", rapport)
         note_etat(dernier_run={k: rapport.get(k) for k in ("commit", "bascule", "qualification", "refus", "run")})
@@ -664,15 +932,161 @@ def fait_etat(_args) -> int:
     etat["derniers_runs"] = [{k: lit_json(r, {}).get(k) for k in ("commit", "bascule", "qualification", "refus")}
                              for r in runs]
     etat["file"] = len(list((DONNEES / "file").glob("*.json"))) if (DONNEES / "file").exists() else 0
+    etat["reseau"] = etat_reseau_courant()
     print(json.dumps(etat, indent=2, ensure_ascii=False))
     return 0
+
+
+def etat_reseau_courant() -> dict:
+    """Ce que l'on sait MAINTENANT du chemin vers le Trigkey."""
+    piste = lit_json(PISTE)
+    lab = brdp()
+    rendu = {"piste": piste, "collecteur": collecteur_actif()}
+    try:
+        with client_brdp() as client:
+            rendu["adresse"] = client.hote
+            u = client.commande("update-status")
+            rendu["build"] = u.get("build_commit") or u.get("commit")
+            echecs = []
+    except CibleIntrouvable as e:
+        echecs = e.echecs or [("?", "?", "autre")]
+        rendu["echecs"] = echecs
+    except (lab.ErreurLab, OSError) as e:
+        echecs = [("?", "?", classe_echec(e, lab))]
+        rendu["echecs"] = echecs
+    rendu["etat"] = diagnostique(piste, time.time(), echecs, rendu["collecteur"])
+    rendu["explication"] = ETATS_RESEAU[rendu["etat"]]
+    if rendu.get("adresse"):
+        try:
+            rendu["adresse_pc"] = adresse_vers(rendu["adresse"])
+        except OSError:
+            pass
+    return rendu
+
+
+def fait_cible(_args) -> int:
+    """L'adresse VERIFIEE du Trigkey (pour bouchaud-lab.py --host ...)."""
+    r = etat_reseau_courant()
+    if r["etat"] != "JOIGNABLE":
+        print(json.dumps(r, indent=2, ensure_ascii=False), file=sys.stderr)
+        return 3
+    print(r["adresse"])
+    return 0
+
+
+def fait_ouvre(args) -> int:
+    """BOUCHAUD_NAVIGATEUR_URL_DISTANTE_V1 : relance le navigateur du Trigkey
+    sur une URL, puis (--attend) lit le journal serie jusqu'a la ligne voulue,
+    au plus --delai secondes. Ex. qualification Cranelift :
+      bplab ouvre http://<pc>:8765/essais/wasm.html --attend WASM_PALIERS"""
+    motif = re.compile(args.attend) if args.attend else None
+    with client_brdp() as c:
+        curseur = int(c.commande("serial-status").get("end", 0))
+        r = c.commande("browser-open", args.url, **({"remplace": 1} if args.remplace else {}))
+        print(json.dumps({"browser_open": r}, ensure_ascii=False))
+        if not r.get("accepted"):
+            print("SESSION_EN_COURS : ajouter --remplace pour remplacer la session ouverte", file=sys.stderr)
+            return 5
+        if not motif:
+            return 0
+        fin = time.monotonic() + args.delai
+        reste = ""
+        while time.monotonic() < fin:
+            bout = int(c.commande("serial-status").get("end", 0))
+            while curseur < bout:
+                rep, donnees = c.serial_read(curseur, min(1536, bout - curseur))  # SERIAL_READ_MAX
+                curseur = max(int(rep["next"]), curseur + 1)
+                reste += donnees.decode(errors="replace")
+            *lignes, reste = reste.split("\n")
+            for l in lignes:
+                if motif.search(l) or "WASM_ECHEC" in l or "PROCESS_FAULT" in l:
+                    print(l.strip())
+                if motif.search(l):
+                    return 0
+            time.sleep(2)
+    print(f"MOTIF_ABSENT {args.attend} apres {args.delai} s", file=sys.stderr)
+    return 4
+
+
+# ---------------------------------------------------------------------------
+# BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : autonomie du Trigkey PC eteint
+# ---------------------------------------------------------------------------
+
+VEILLE = DONNEES / "veille.jsonl"
+
+
+def fait_veille(_args) -> int:
+    """Un releve (timer systemd, toutes les 5 min, et au demarrage du PC)."""
+    r = {"pc_epoch": time.time(), "pc": horodatage()}
+    u = interroge("update-status", "status")
+    if u:
+        us, st = u.get("update-status", {}), u.get("status", {})
+        r.update(boot_id=us.get("boot_id"), build=us.get("build_commit"), slot=us.get("slot"),
+                 sante=us.get("health_confirmed"), t_ns=st.get("t_ns"))
+    else:
+        r["injoignable"] = True
+    VEILLE.parent.mkdir(parents=True, exist_ok=True)
+    with VEILLE.open("a") as f:
+        f.write(json.dumps(r) + "\n")
+    return 0
+
+
+def juge_autonomie(releves: list[dict], trou_min_s: float = 600) -> list[dict]:
+    """PURE. Chaque absence du PC (deux releves joignables espaces de plus de
+    `trou_min_s`) : le Trigkey a-t-il tenu SEUL ? Meme demarrage, horloge
+    noyau avancee d'au moins 90 % du temps ecoule, sante confirmee apres."""
+    vus = [r for r in releves if not r.get("injoignable") and r.get("boot_id") is not None]
+    rendu = []
+    for a, b in zip(vus, vus[1:]):
+        trou = b["pc_epoch"] - a["pc_epoch"]
+        if trou < trou_min_s:
+            continue
+        avance = ((b.get("t_ns") or 0) - (a.get("t_ns") or 0)) / 1e9
+        if a["boot_id"] != b["boot_id"]:
+            verdict = "REDEMARRE_PENDANT_L_ABSENCE"
+        elif not b.get("sante"):
+            verdict = "SANTE_PERDUE"
+        elif avance < 0.9 * trou:
+            verdict = "HORLOGE_INCOHERENTE"
+        else:
+            verdict = "AUTONOME"
+        rendu.append({"de": a["pc"], "a": b["pc"], "absence_s": round(trou), "avance_noyau_s": round(avance),
+                      "boot_id": b["boot_id"], "build": b.get("build"), "verdict": verdict})
+    return rendu
+
+
+def fait_autonomie(_args) -> int:
+    releves = [json.loads(l) for l in VEILLE.read_text().splitlines() if l.strip()] if VEILLE.exists() else []
+    absences = juge_autonomie(releves)
+    print(json.dumps({"releves": len(releves), "absences": absences}, indent=2, ensure_ascii=False))
+    return 0 if absences and all(a["verdict"] == "AUTONOME" for a in absences) else 1
 
 
 def fait_telemetrie(_args) -> int:
     lab = brdp()
     (DONNEES / "journal").mkdir(parents=True, exist_ok=True)
 
+    jeton = secret("jeton-brdp")
+    COLLECTEUR.parent.mkdir(parents=True, exist_ok=True)
+    COLLECTEUR.write_text(f"{os.getpid()}\n")
+
     def rappel(source, objet, brut):
+        if isinstance(objet, dict) and "bouchaud_annonce" in objet:
+            # BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : une annonce n'est retenue que
+            # prouvee ; un rejeu ou une autre identite est ignore et journalise.
+            a = verifie_annonce(objet, jeton)
+            if a is None:
+                journal("ANNONCE_REFUSEE", source, "(preuve absente ou fausse)")
+                return
+            ancienne = lit_json(PISTE)
+            if not accepte_piste(ancienne, a):
+                journal("ANNONCE_IGNOREE", source, f"(rejeu ou autre identite : {a['id']})")
+                return
+            change = not ancienne or ancienne.get("ip_bail") != a["ip_bail"] or ancienne.get("boot") != a["boot"]
+            ecrit_json(PISTE, {**a, "source_paquet": source, "vu": horodatage(), "vu_epoch": time.time()})
+            if change:
+                journal("CIBLE_VUE", f"id={a['id']} bail={a['ip_bail']} lab={a['ip_lab']} build={a['build']} boot={a['boot']}")
+            return
         with (DONNEES / "journal" / f"telemetrie-{dt.date.today():%Y%m%d}.jsonl").open("a") as f:
             f.write(json.dumps({"recu": horodatage(), "source": source, "evenement": objet}) + "\n")
     lab.ecoute_telemetrie(lab.PORT_TELEMETRIE, None, rappel)
@@ -687,6 +1101,7 @@ def parseur() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = p.add_subparsers(dest="cmd", required=True)
     sp.add_parser("init").set_defaults(f=fait_init)
+    sp.add_parser("cible", help="adresse verifiee du Trigkey (decouverte + preuve d'identite)").set_defaults(f=fait_cible)
     for nom, f in (("image", fait_image), ("candidat", fait_candidat), ("deployer", fait_deployer)):
         x = sp.add_parser(nom)
         x.add_argument("commit", nargs="?", default="HEAD")
@@ -714,6 +1129,14 @@ def parseur() -> argparse.ArgumentParser:
     x.set_defaults(f=fait_travailleur)
     sp.add_parser("etat").set_defaults(f=fait_etat)
     sp.add_parser("telemetrie").set_defaults(f=fait_telemetrie)
+    o = sp.add_parser("ouvre", help="relancer le navigateur du Trigkey sur une URL (BRDP browser open)")
+    o.add_argument("url")
+    o.add_argument("--attend", help="expression a guetter dans le journal serie")
+    o.add_argument("--delai", type=int, default=120)
+    o.add_argument("--remplace", action="store_true", help="remplacer explicitement une session navigateur ouverte")
+    o.set_defaults(f=fait_ouvre)
+    sp.add_parser("veille", help="un releve d'autonomie (timer systemd)").set_defaults(f=fait_veille)
+    sp.add_parser("autonomie", help="le Trigkey a-t-il tenu seul pendant les absences du PC ?").set_defaults(f=fait_autonomie)
     x = sp.add_parser("alimentation")
     x.add_argument("action", choices=["cycle", "couper", "allumer"])
     x.set_defaults(f=fait_alimentation)

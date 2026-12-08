@@ -263,6 +263,18 @@ pub fn negocie() -> Option<Bail> {
 }
 
 /// `negocie`, avec un budget d'attente explicite par etape.
+/// BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : instant (monotone, ms) et duree (s) du
+/// dernier bail obtenu.
+static BAIL_OBTENU_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static BAIL_DUREE_S: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// `(obtenu_ms, duree_s)` du dernier bail ; duree 0 = non annoncee.
+pub fn bail_horodatage() -> (u64, u32) {
+    (BAIL_OBTENU_MS.load(Ordering::Acquire), BAIL_DUREE_S.load(Ordering::Acquire))
+}
+
+pub use options::echeances_bail;
+
 pub fn negocie_avant(budget_ms: u64) -> Option<Bail> {
     if !e1000::is_ready() && !e1000::init() {
         return None;
@@ -308,6 +320,13 @@ pub fn negocie_avant(budget_ms: u64) -> Option<Bail> {
     let dns = if ack.dns == [0, 0, 0, 0] { net::dns_server() } else { ack.dns };
     net::set_config(ack.your_ip, gateway, dns);
     net::pose_identite_reseau(&ack.domaine[..ack.domaine_len], ack.masque);
+    // BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : l'instant et la duree du bail, pour
+    // le renouveler (T1) et l'abandonner a son expiration.
+    BAIL_OBTENU_MS.store(crate::kernel::timer::monotonic_ms(), Ordering::Release);
+    BAIL_DUREE_S.store(ack.duree_s, Ordering::Release);
+    crate::serial_println!("BOUCHAUD_DHCP_BAIL ip={}.{}.{}.{} duree_s={} serveur={}.{}.{}.{}",
+        ack.your_ip[0], ack.your_ip[1], ack.your_ip[2], ack.your_ip[3], ack.duree_s,
+        ack.server_id[0], ack.server_id[1], ack.server_id[2], ack.server_id[3]);
     crate::net::chronologie::phase(crate::net::chronologie::Phase::Ipv4Prete, xid);
     Some(Bail { ip: ack.your_ip, gateway, dns })
 }

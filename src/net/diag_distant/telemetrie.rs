@@ -127,6 +127,91 @@ static DERNIER_HEARTBEAT_MS: AtomicU64 = AtomicU64::new(0);
 ///
 /// N'EMET AUCUN EVENEMENT, ni en succes ni en echec. Voir l'en-tete du module.
 fn emet(charge: &[u8]) -> bool {
+    // BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : ou vont les evenements.
+    //  - un client BRDP authentifie : a LUI seul, en unicast (MAC apprise de
+    //    sa trame : toujours aucune dependance a la reception) ;
+    //  - sinon, cable direct (aucun bail) : diffusion du segment lien local,
+    //    comme avant ;
+    //  - sinon (reseau domestique, aucun client authentifie) : RIEN ne part
+    //    -- les evenements restent dans l'anneau, lisibles par `events tail`.
+    match super::client_authentifie() {
+        Some((mac, ip, source)) => emet_vers(charge, source, ip, mac),
+        None if super::ip_bail() == [0, 0, 0, 0] => emet_vers(charge, super::ip(), [169, 254, 255, 255], [0xFF; 6]),
+        None => {
+            RETENUS_LAN.fetch_add(1, Ordering::Relaxed);
+            false
+        }
+    }
+}
+
+/// Evenements non emis faute de client authentifie sur un reseau partage.
+static RETENUS_LAN: AtomicU64 = AtomicU64::new(0);
+static ANNONCES: AtomicU64 = AtomicU64::new(0);
+static DERNIERE_ANNONCE_MS: AtomicU64 = AtomicU64::new(0);
+static ANNONCE_IP_BAIL: AtomicU64 = AtomicU64::new(u64::MAX);
+const ANNONCE_MS: u64 = 15_000;
+
+/// `(annonces, evenements retenus sur reseau partage)`.
+pub fn compteurs_reseau() -> (u64, u64) {
+    (ANNONCES.load(Ordering::Relaxed), RETENUS_LAN.load(Ordering::Relaxed))
+}
+
+/// BOUCHAUD_LAB_RESEAU_AUTONOME_V1 -- l'annonce de decouverte, en diffusion
+/// limitee (255.255.255.255:2223, joignable quel que soit le sous-reseau du
+/// PC sur le meme segment), toutes les 15 s et des que l'adresse du bail
+/// change. Elle porte une identite STABLE (la MAC), les adresses, le build et
+/// le demarrage, et `preuve` = HMAC(jeton, texte canonique) : un faux
+/// Trigkey ne peut pas la forger. AUCUN secret n'y figure. Ce n'est PAS une
+/// authentification : BRDP reste authentifie par connexion, et l'hote exige
+/// `lab prouve` avant toute operation sensible.
+fn emet_annonce_si_due() {
+    let jeton = super::serveur::jeton();
+    if jeton.is_empty() {
+        return;
+    }
+    let maintenant_ms = crate::kernel::timer::monotonic_ms();
+    let bail = super::ip_bail();
+    let bail_u = u32::from_be_bytes(bail) as u64;
+    let precedent = DERNIERE_ANNONCE_MS.load(Ordering::Relaxed);
+    let change = ANNONCE_IP_BAIL.load(Ordering::Relaxed) != bail_u;
+    if !change && precedent != 0 && maintenant_ms.saturating_sub(precedent) < ANNONCE_MS {
+        return;
+    }
+    let mac = super::mac();
+    let lab = super::ip();
+    let mut canon = Charge::neuf();
+    let _ = write!(canon,
+        "annonce|{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}|{}.{}.{}.{}|{}.{}.{}.{}|{}|{}|{}|{}",
+        mac[0], mac[1], mac[2], mac[3], mac[4], mac[5],
+        bail[0], bail[1], bail[2], bail[3], lab[0], lab[1], lab[2], lab[3],
+        super::PORT_BRDP, crate::kernel::blackbox::BUILD_COMMIT,
+        crate::kernel::blackbox::boot_id_public(), maintenant_ms);
+    if canon.tronque() {
+        return;
+    }
+    let preuve = super::brdp::signature(jeton, canon.octets());
+    let mut charge = Charge::neuf();
+    let _ = write!(charge, "{{\"bouchaud_annonce\":1,\"canon\":\"");
+    for &b in canon.octets() {
+        let _ = charge.write_char(b as char);
+    }
+    let _ = write!(charge, "\",\"preuve\":\"");
+    for b in preuve.iter() {
+        let _ = write!(charge, "{:02x}", b);
+    }
+    let _ = write!(charge, "\"}}");
+    if charge.tronque() {
+        return;
+    }
+    let source = if bail != [0, 0, 0, 0] { bail } else { lab };
+    if emet_vers(charge.octets(), source, [255, 255, 255, 255], [0xFF; 6]) {
+        ANNONCES.fetch_add(1, Ordering::Relaxed);
+        DERNIERE_ANNONCE_MS.store(maintenant_ms, Ordering::Relaxed);
+        ANNONCE_IP_BAIL.store(bail_u, Ordering::Relaxed);
+    }
+}
+
+fn emet_vers(charge: &[u8], source: [u8; 4], destination: [u8; 4], mac_dst: [u8; 6]) -> bool {
     use crate::net::{ethernet, ipv4, udp};
 
     let mut udp_paquet = [0u8; CHARGE_MAX + 8];
@@ -143,10 +228,10 @@ fn emet(charge: &[u8]) -> bool {
     let mut ip_paquet = [0u8; CHARGE_MAX + 32];
     let Some(n_ip) = ipv4::build_packet(
         &mut ip_paquet,
-        super::ip(),
-        // La diffusion du segment link-local. Aucune resolution ARP, donc
-        // aucune dependance a la reception.
-        [169, 254, 255, 255],
+        source,
+        // Diffusion ou client connu : aucune resolution ARP, donc aucune
+        // dependance a la reception.
+        destination,
         ipv4::PROTO_UDP,
         (DATAGRAMMES.load(Ordering::Relaxed) & 0xFFFF) as u16,
         &udp_paquet[..n_udp],
@@ -158,7 +243,7 @@ fn emet(charge: &[u8]) -> bool {
     let mut trame = [0u8; CHARGE_MAX + 64];
     let Some(n) = ethernet::build_frame(
         &mut trame,
-        ethernet::BROADCAST,
+        mac_dst,
         crate::drivers::e1000::mac(),
         ethernet::ETHERTYPE_IPV4,
         &ip_paquet[..n_ip],
@@ -369,6 +454,7 @@ fn fil_telemetrie() -> ! {
     loop {
         tour();
         emet_heartbeat_si_du();
+        emet_annonce_si_due();
         crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(PERIODE_MS));
     }
 }

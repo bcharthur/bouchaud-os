@@ -183,6 +183,45 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
             blackbox_relue(t);
             true
         }
+        Commande::LabProuve { nonce } => {
+            // Le texte prouve : nonce du client, identite stable, build.
+            let mac = super::mac();
+            let mut texte = alloc::string::String::new();
+            let _ = write!(texte, "prouve|");
+            for b in nonce.iter() { let _ = write!(texte, "{:02x}", b); }
+            let _ = write!(texte, "|{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}|{}",
+                mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], crate::kernel::blackbox::BUILD_COMMIT);
+            let preuve = super::brdp::signature(super::serveur::jeton(), texte.as_bytes());
+            let _ = write!(t, ",\"id\":\"{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}\",\"build\":\"{}\",\"preuve\":\"",
+                mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], crate::kernel::blackbox::BUILD_COMMIT);
+            for b in preuve.iter() { let _ = write!(t, "{:02x}", b); }
+            let _ = write!(t, "\"");
+            true
+        }
+        Commande::OtaSource { url, len } => {
+            let url = &url[..len as usize];
+            crate::kernel::update::ota::pose_source_lab(url);
+            let _ = write!(t, ",\"accepted\":true,\"action\":\"ota-source\",\"source_lab\":\"{}\"",
+                core::str::from_utf8(url).unwrap_or(""));
+            true
+        }
+        Commande::NavigateurOuvre { url, len, remplace } => {
+            let url = &url[..len as usize];
+            let session = crate::gui::services::racine();
+            // Une session ouverte est peut-etre celle de l'utilisateur : on ne
+            // la remplace pas sans le dire explicitement (`remplace=1`).
+            if session != 0 && !remplace {
+                let _ = write!(t, ",\"accepted\":false,\"action\":\"browser-open\",\"refus\":\"session-en-cours\",\"root_pid\":{},\"indice\":\"remplace=1\"", session);
+            } else {
+                crate::kernel::dmesg::log_fmt(format_args!(
+                    "BRDP browser-open : session {} remplacee={} url={}", session, remplace,
+                    core::str::from_utf8(url).unwrap_or("?")));
+                crate::gui::services::ouvre_url(url);
+                let _ = write!(t, ",\"accepted\":true,\"action\":\"browser-open\",\"url\":\"{}\",\"root_pid\":{}",
+                    core::str::from_utf8(url).unwrap_or(""), session);
+            }
+            true
+        }
         Commande::OtaVerifier => {
             crate::kernel::update::ota::verifier_maintenant();
             let _ = write!(t, ",\"accepted\":true,\"action\":\"ota-verifier\"");
