@@ -380,5 +380,25 @@ class ComposantsDuDernierSain(unittest.TestCase):
             self.assertEqual(bplab.composants(Path(d)), {"ladybird": "present", "services": "a,b"})
 
 
+
+class HorlogeMurale(unittest.TestCase):
+    """BOUCHAUD_HORLOGE_MURALE_OBSERVABLE_V1."""
+
+    def controles(self, mural):
+        u = {"build_commit": SHA[:12], "health_confirmed": True, "boot_id": 1}
+        if mural is not None:
+            u["mural_s"] = mural
+        vu = {"update-status": u, "status": {"t_ns": 1}}
+        return {x["controle"]: x["verdict"] for x in bplab.controles_materiels(vu, vu, "", SHA)}
+
+    def test_absente_pas_de_controle(self):
+        self.assertNotIn("horloge_murale", self.controles(None))
+
+    def test_juste_et_fausse(self):
+        import time
+        self.assertEqual(self.controles(int(time.time()) + 10)["horloge_murale"], "PASS")
+        self.assertEqual(self.controles(1_700_000_000)["horloge_murale"], "FAIL")
+
+
 if __name__ == "__main__":
     unittest.main()

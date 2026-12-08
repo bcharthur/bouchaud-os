@@ -718,7 +718,18 @@ def controles_materiels(vu: dict, vu_plus_tard: dict, serie: str, candidat_commi
           if (u and u2) else None,
           {"boot_id": [u.get("boot_id"), u2.get("boot_id")], "t_ns": [s.get("t_ns"), s2.get("t_ns")]}),
     ]
+    # BOUCHAUD_HORLOGE_MURALE_OBSERVABLE_V1 : une cible qui publie son heure
+    # murale (`mural_s`) la voit comparee a celle du PC. Les builds anterieurs
+    # ne la publient pas : le controle n'existe pas pour eux (jamais PASS).
+    if "mural_s" in u:
+        ecart = int(u["mural_s"]) - int(time.time())
+        sortie.append(c("horloge_murale", abs(ecart) <= ECART_HORLOGE_MAX_S,
+                        {"mural_s": u["mural_s"], "ecart_s": ecart}))
     return sortie
+
+
+# Au-dela, l'historique OTA, les certificats TLS et l'affichage sont faux.
+ECART_HORLOGE_MAX_S = 300
 
 
 def verdict_qualification(controles: list[dict]) -> str:
