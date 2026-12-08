@@ -1,5 +1,7 @@
 # Modernité et différenciation
 
+La [feuille de route du 4 décembre](ROADMAP_CURRENT.md) distingue les capacités démontrées (A/B, diagnostic, santé) des objectifs de différenciation, dont l’intelligence locale isolée.
+
 Bouchaud OS se distingue par :
 - noyau bare-metal propre ;
 - navigateur moderne comme juge de l'OS ;

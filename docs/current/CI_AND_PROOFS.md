@@ -1,9 +1,69 @@
-# CI et preuves
+# CI, artefacts et qualification · 4 décembre 2026
 
-> **Relevé 30/11/2026 :** Le modèle A/B/C ci-dessous décrit la référence historique. FAST/FABRIC/FULL/CERTIFICATION et Merge Gate appartiennent au candidat #386, non fusionné. Voir [registre](PR_EVIDENCE_REGISTER.md). Le script de protection exige quatre gates alors que le ruleset JSON en contient trois : divergence à traiter séparément par le mainteneur, aucune protection modifiée ici.
+## Politique effectivement publiée
 
+Sur `9549e5f1`, GitHub protège main avec mise à jour stricte de la branche et quatre contextes requis : `fast-gate`, `integration-gate`, `reliability-gate`, `non-regression-gate`. La résolution des conversations est exigée. Le dépôt contient 27 fichiers de workflow. Le ruleset conservé sur disque est un modèle, l’API de protection donne la configuration appliquée. [Workflows au SHA](https://github.com/bcharthur/bouchaud-os/tree/9549e5f17035a6b5d5e03f4826f2e5a9ae5e9f38/.github/workflows) · [Runs après fusion](PR_EVIDENCE_REGISTER.md)
 
-Référence unique de la CI depuis le 17/11/2026 (`BOUCHAUD_CI_TROIS_NIVEAUX_V1`). L'ancien relevé du 2/11 est conservé dans [docs/historique/notes/CI_AND_PROOFS_2026-11-02.md](../historique/notes/CI_AND_PROOFS_2026-11-02.md).
+| Environnement | Ce que le résultat permet d’affirmer |
+|---|---|
+| HOST | Tests de politique, structures pures, SDK, gardes et mutations sur la machine de construction. |
+| TCG | Démarrage et comportement du noyau en émulation logicielle, y compris les témoins négatifs. |
+| KVM | Invité accéléré, topologie et ressources de l’hôte à rattacher au run. Le temps volé compte pour les mesures d’ordonnancement. |
+| WHPX | Exécution QEMU accélérée sur Windows. Un test du sélecteur avec QEMU simulé ne qualifie pas WHPX. |
+| PHYSICAL | Machine réelle, image, SHA, support et protocole nommés. Le verdict LAB est borné aux contrôles de son rapport. |
+
+CI Fast donne le premier verdict de construction et de gardes. Integration, Reliability V3, Non-regression et les workflows de domaine sélectionnent leurs jobs selon l’événement et le diff. Nightly, endurance et qualification P13 ont leurs propres déclencheurs. L’absence de marqueur, une annulation ou une étape ignorée ne constituent pas une preuve. Pour un résultat, relever le SHA source, le checkout réellement exécuté, le SHA de l’image, l’événement, le run, la tentative, le job et son artefact. Exemple concret : le diagnostic C22 de #402 sur la tête `e8dcd54e` a exécuté le checkout de fusion `e01dc1164b572e619bbece36706278572a64262e`, 6/6 à 10 ms. [Journal C22](https://github.com/bcharthur/bouchaud-os/actions/runs/47171220940/job/144538127384)
+
+## SMP8 et précision des réveils
+
+#403 introduit dans l’analyse d’endurance le mode explicite `--precision-reveils non-jouee`. En TCG hébergé SMP8 sur quatre fils, 78 cycles sur 78 de la tranche du run 47110712019 étaient non qualifiants pour la précision. Le mode permet de juger entièrement la stabilité et l’intégrité dans ces conditions. Un cycle sain mais non mesurable reste `NON_JOUEE` pour la précision. Un `QUALIFIE_ECHEC` mesuré reste un échec. La sonde, les seuils numériques et le mode strict par défaut gardent leurs critères. La revue de politique de #403 a conservé le rouge de non-régression lié au fichier protégé. [Décision et revue](https://github.com/bcharthur/bouchaud-os/pull/403)
+
+Sur l’endurance de la lignée #397, le run 47110712019 (`7253d729`) garde les échecs SMP4 et SMP8. Les runs ultérieurs de `310433e4`, `266bfa66` et `8810397b` ont une tranche SMP8 verte et une tranche SMP4 rouge. Ces résultats qualifient la stabilité hébergée de la tranche SMP8 dans le périmètre joué. La précision SMP8 nécessite la preuve KVM complémentaire. [Tranches sur 8810397b](https://github.com/bcharthur/bouchaud-os/actions/runs/47222945608)
+
+## Profils du candidat #397
+
+Le registre `tools/ci/fabric_contracts.json`, l’orchestrateur `bouchaud-ci.yml` et le Merge Gate décrits ici sont lus à `25f7fae2`. Le gate vérifie le SHA et la tentative du run, les archives requises et les campagnes externes. Le verdict en attente reste visible. [Registre du candidat](https://github.com/bcharthur/bouchaud-os/blob/25f7fae2a2fc54cef34bdc163974f6ab193646c7/tools/ci/fabric_contracts.json) · [Code du gate](https://github.com/bcharthur/bouchaud-os/blob/25f7fae2a2fc54cef34bdc163974f6ab193646c7/tools/ci/fabric_merge_gate.py)
+
+| Profil | Demande du registre à cette tête |
+|---|---|
+| FAST | CI rapide, non-régression et leurs archives. |
+| FABRIC | Plan et verdict du périmètre migré, bancs choisis pour le domaine. Pour le gate de profil complet, le périmètre doit être `all`. |
+| FULL | Fabric, FAST, non-régression, userland, sélecteur Windows et campagnes Integration, Reliability, Ladybird, Nightly, Endurance, DOOM Windows. Preuve locale `bouchaud-local/reveils-smp8-kvm` exigée, SHA et empreinte de l’image d’endurance CI contrôlés, `independante: false`. |
+| CERTIFICATION | Mêmes familles de jobs et archives, avec campagne P13 finale supplémentaire. À cette tête la liste `local_proofs` est définie pour FULL. |
+
+C22 porte sur la mémoire bornée de WebContent et la fin effective des phases multi-onglets. Le diagnostic mimalloc 6/6 et la campagne renforcée en préparation ont des objectifs distincts. P13 distingue mesures qualifiées, non qualifiantes et échecs. Une endurance valide la stabilité pendant ses cycles et dans sa configuration. Le gate Integration du candidat #397 a refusé `25f7fae2` car la preuve FULL par tag manquait pour ce SHA. [Preuve du refus](https://github.com/bcharthur/bouchaud-os/actions/runs/47239985733/job/144755810271)
+
+## Répertoire des workflows de main
+
+- [ci.yml](../../.github/workflows/ci.yml)
+- [doom-port-windows.yml](../../.github/workflows/doom-port-windows.yml)
+- [endurance.yml](../../.github/workflows/endurance.yml)
+- [governance-audit.yml](../../.github/workflows/governance-audit.yml)
+- [gpu-composition.yml](../../.github/workflows/gpu-composition.yml)
+- [integration.yml](../../.github/workflows/integration.yml)
+- [ladybird-native-browser.yml](../../.github/workflows/ladybird-native-browser.yml)
+- [ladybird-run-selector-v7.yml](../../.github/workflows/ladybird-run-selector-v7.yml)
+- [ladybird-sync.yml](../../.github/workflows/ladybird-sync.yml)
+- [ladybird-vulkan-experimental.yml](../../.github/workflows/ladybird-vulkan-experimental.yml)
+- [native-ipc-runtime.yml](../../.github/workflows/native-ipc-runtime.yml)
+- [nightly.yml](../../.github/workflows/nightly.yml)
+- [non-regression.yml](../../.github/workflows/non-regression.yml)
+- [os-primitives.yml](../../.github/workflows/os-primitives.yml)
+- [p13-cible-kvm.yml](../../.github/workflows/p13-cible-kvm.yml)
+- [p13-final-candidate.yml](../../.github/workflows/p13-final-candidate.yml)
+- [p13-primitives-noyau.yml](../../.github/workflows/p13-primitives-noyau.yml)
+- [release-evidence.yml](../../.github/workflows/release-evidence.yml)
+- [release-trigkey.yml](../../.github/workflows/release-trigkey.yml)
+- [release.yml](../../.github/workflows/release.yml)
+- [reliability-v3.yml](../../.github/workflows/reliability-v3.yml)
+- [security-runtime.yml](../../.github/workflows/security-runtime.yml)
+- [soak.yml](../../.github/workflows/soak.yml)
+- [temoin-battement-smp1.yml](../../.github/workflows/temoin-battement-smp1.yml)
+- [trigkey-ab-preflight.yml](../../.github/workflows/trigkey-ab-preflight.yml)
+- [unix-fs-reliability.yml](../../.github/workflows/unix-fs-reliability.yml)
+- [userland.yml](../../.github/workflows/userland.yml)
+
+## Archives des protocoles et des inventaires de novembre
 
 ## Contrat de preuve
 
@@ -143,7 +203,7 @@ Aucune assertion ni aucun seuil n'a été modifié. Aucune suite n'a été retir
 - Un `|| true` peut servir à recueillir des journaux, jamais à convertir une erreur.
 - Ne jamais requalifier P13 avec `P13_STRICT=0`, ni avec un runner KVM4 hébergé utilisé comme SMP8.
 
-## Inventaire statique actuel (30/11, main observé)
+## Inventaire statique historique (30/11, main observé)
 
 27 fichiers YAML dans `.github/workflows/` ; présence ne signifie pas exécution ou succès. Le tableau du 17/11 reste historique.
 

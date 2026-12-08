@@ -1564,6 +1564,12 @@ fn reveil_precis(argc: usize, argv: &[&str; 12]) -> i32 {
     // est une sortie vers QEMU ; a SMP1, c'est un retard impose a tout reveil.
     let serie = crate::drivers::serial::emissions_masquees();
     let occupe = crate::arch::x86_64::smp::compteurs_reveil_occupe();
+    // DIAGNOSTIC #407 : balayages dus refuses a l'IRQ, sommeils interactifs
+    // attaches a un autre coeur (minuteur d'attache non avance).
+    let refus = crate::kernel::task::compteurs_refus_balayage();
+    crate::serial_println!(
+        "REVEIL_REFUS_BALAYAGE refuses={} pire_serie_us={} interactives_distantes={}",
+        refus[0], refus[1] / 1000, refus[2]);
     let attente = crate::kernel::task::compteurs_attente_interactive();
     let occupants = crate::kernel::task::occupants_attente_interactive();
     let longues = crate::kernel::task::attentes_longues_classees();

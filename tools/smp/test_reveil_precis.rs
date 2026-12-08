@@ -3,7 +3,7 @@
 #[path = "../../src/kernel/time/reveil_precis.rs"]
 mod reveil_precis;
 
-use reveil_precis::{decide, decide_compte, decide_motif, tsc_de, Armement, Refus, JAMAIS, MARGE_NS};
+use reveil_precis::{decide, decide_compte, echeance_occupee_periodique, decide_motif, tsc_de, Armement, Refus, JAMAIS, MARGE_NS};
 use reveil_precis::{EtatDeadline as Etat, doit_programmer, observe_deadline};
 use reveil_precis::{minuteur_perime, porte_vivante};
 
@@ -428,4 +428,57 @@ fn minuteur_perime_seulement_au_dela_d_un_quantum_et_arme() {
         assert!(!minuteur_perime(etat, 1_000, 1_000_000_000, q), "{etat:?} : rien d'arme");
     }
     assert!(!minuteur_perime(Etat::Quantum, 1_000, u64::MAX, 0), "frequence inconnue");
+}
+
+// BOUCHAUD_REVEIL_OCCUPE_PERIODIQUE_V1 : en mode LAPIC periodique, un coeur
+// occupe n'arme qu'une borne interactive FUTURE ; une borne echue (service
+// refuse au vecteur) n'est jamais rearmee a la marge -- pas de tempete d'IRQ.
+#[test]
+fn occupe_periodique_borne_future_seulement() {
+    let t = 1_000_000_000u64;
+    assert_eq!(echeance_occupee_periodique(JAMAIS, t), None);
+    assert_eq!(echeance_occupee_periodique(0, t), None);
+    assert_eq!(echeance_occupee_periodique(t - 1, t), None);
+    assert_eq!(echeance_occupee_periodique(t, t), None);
+    assert_eq!(echeance_occupee_periodique(t + MARGE_NS, t), Some(t + MARGE_NS));
+    assert_eq!(echeance_occupee_periodique(t + MARGE_NS + 1, t), Some(t + MARGE_NS + 1));
+    assert_eq!(echeance_occupee_periodique(t + 1_500_000, t), Some(t + 1_500_000));
+}
+
+// Le compte arme sur coeur occupe ne repousse jamais le compte en cours et
+// n'arme rien au-dela du quantum conserve.
+#[test]
+fn occupe_periodique_ne_repousse_jamais() {
+    let t = 1_000_000_000u64;
+    let par_ms = 6_238u64; // Trigkey : 24 953 comptes pour 4 ms.
+    // 1,5 ms avant la fin d'un quantum dont il reste 4 ms : arme.
+    let c = reveil_precis::compte_occupe_periodique(t + 1_500_000, t, t + 4_000_000, 24_953, par_ms).unwrap();
+    assert!(c < 24_953 && c >= 9_357 && c <= 9_358, "{c}");
+    // Un compte deja plus proche (1 ms restante) n'est pas repousse a 1,5 ms.
+    assert_eq!(reveil_precis::compte_occupe_periodique(t + 1_500_000, t, t + 4_000_000, 6_238, par_ms), None);
+}
+
+#[test]
+fn une_borne_future_dans_la_marge_garde_un_tir_avant_le_quantum() {
+    use reveil_precis::compte_occupe_periodique;
+    let now = 1_000_000;
+    let cible = echeance_occupee_periodique(now + 1, now).unwrap();
+    // L'echeance passe entre la selection et la lecture du compte courant.
+    let lecture = now + 80;
+    let par_ms = 100_000;
+    let plancher = (MARGE_NS * par_ms).div_ceil(1_000_000) as u32;
+    assert_eq!(compte_occupe_periodique(cible, lecture, now + 4_000_000, 400_000, par_ms), Some(plancher));
+    assert_eq!(compte_occupe_periodique(cible, lecture, lecture + MARGE_NS, 400_000, par_ms), None);
+    assert_eq!(compte_occupe_periodique(cible, lecture, now + 4_000_000, plancher, par_ms), None);
+    assert_eq!(echeance_occupee_periodique(cible, lecture), None);
+}
+
+#[test]
+fn retour_idle_transmet_seulement_le_compte_interactif_encore_vivant() {
+    use reveil_precis::conserve_compte_interactif;
+    assert!(conserve_compte_interactif(100, 100, 99));
+    assert!(!conserve_compte_interactif(100, 101, 99));
+    assert!(!conserve_compte_interactif(100, 100, 100));
+    assert!(!conserve_compte_interactif(JAMAIS, JAMAIS, 99));
+    assert!(!conserve_compte_interactif(0, 0, 99));
 }
