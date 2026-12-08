@@ -1481,8 +1481,8 @@ jobs:
 
   memoire-c22-purge-bilan:
     name: ladybird / C22 purge 10 ms (bilan de qualification)
-    needs: [memoire-c22-purge]
-    if: ${{ !cancelled() && needs.memoire-c22-purge.result != 'skipped' }}
+    needs: [dedoublonne, memoire-c22-purge]
+    if: ${{ !cancelled() && needs.dedoublonne.outputs.reutilise != 'true' && needs.memoire-c22-purge.result != 'skipped' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
