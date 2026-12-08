@@ -176,8 +176,9 @@ fn ajoute_fps(out: &mut Prefixe, valeur: Option<u16>) {
 fn heure_locale() -> rtc::DateTime {
     match crate::kernel::abi::realtime_ns_ancree() {
         Some(ns) => {
-            let decalage = rtc::LOCAL_UTC_OFFSET_HOURS as i64 * 3600;
-            let s = ((ns / 1_000_000_000) as i64 + decalage).rem_euclid(86_400) as u32;
+            let unix_s = (ns / 1_000_000_000) as i64;
+            let decalage = crate::arch::x86_64::fuseau::decalage_paris_s(unix_s);
+            let s = (unix_s + decalage).rem_euclid(86_400) as u32;
             rtc::DateTime {
                 second: (s % 60) as u8,
                 minute: (s / 60 % 60) as u8,

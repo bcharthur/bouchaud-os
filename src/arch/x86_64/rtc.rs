@@ -10,7 +10,13 @@ use crate::arch::x86_64::ports::{inb, outb};
 /// La RTC de QEMU/PC est lue en UTC dans cette implementation. Bouchaud OS
 /// affiche l'heure francaise d'ete (UTC+2), ce qui corrige l'ecart observe de
 /// 07h30 affichees pour 09h30 locales.
-pub const LOCAL_UTC_OFFSET_HOURS: i8 = 2;
+/// BOUCHAUD_FUSEAU_PARIS_V1 : decalage local (Europe/Paris, heure d'ete
+/// comprise) a l'instant UTC `d`, en heures.
+pub fn decalage_local_heures(d: &DateTime) -> i8 {
+    let s = super::fuseau::jours_depuis_1970(d.year as i64, d.month as u32, d.day as u32) * 86_400
+        + d.hour as i64 * 3600 + d.minute as i64 * 60 + d.second as i64;
+    (super::fuseau::decalage_paris_s(s) / 3600) as i8
+}
 
 #[derive(Clone, Copy)]
 pub struct DateTime {
@@ -139,9 +145,10 @@ pub fn now_utc() -> DateTime {
     dt
 }
 
-/// Lit la date et l'heure locales affichees par l'OS (UTC+2).
+/// Lit la date et l'heure locales affichees par l'OS (Europe/Paris, `fuseau`).
 pub fn now() -> DateTime {
-    add_hours(now_utc(), LOCAL_UTC_OFFSET_HOURS)
+    let utc = now_utc();
+    add_hours(utc, decalage_local_heures(&utc))
 }
 
 // BOUCHAUD_RTC_LISSE_V1
