@@ -204,6 +204,8 @@ pub fn pour_app(app: &crate::gui::window::App) -> Option<usize> {
         App::Application { client } => match client.image.as_str() {
             crate::gui::window_manager::CHEMIN_NOTES => 6,
             crate::gui::window_manager::CHEMIN_JOURNAL => 9,
+            crate::gui::window_manager::CHEMIN_CALCULATRICE => 1,
+            crate::gui::window_manager::CHEMIN_MONITEUR => 8,
             _ => return None,
         },
         App::Navigateur { .. } => 0,

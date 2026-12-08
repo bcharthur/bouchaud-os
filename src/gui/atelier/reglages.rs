@@ -15,13 +15,41 @@
 //! * `BO_ATELIER_ANIMATIONS=normales|reduites|aucune` : le mouvement des
 //!   fenetres (`atelier::animations::Mode`). « reduites » garde le fondu et
 //!   retire tout deplacement ; « aucune » ne lance rien.
+//! * `BO_ATELIER_THEME=clair|sombre` : l'apparence d'Atelier 2
+//!   (`atelier::theme`). Claire par defaut ; se change dans le centre.
 
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use super::animations::Mode;
+use super::theme::Apparence;
 
 static DIAGNOSTIC: AtomicBool = AtomicBool::new(false);
 static PERF_TRAME: AtomicBool = AtomicBool::new(false);
 static ANIMATIONS: AtomicU8 = AtomicU8::new(0);
+/// BOUCHAUD_ATELIER2_THEME_V1 : 0 claire, 1 sombre.
+static THEME: AtomicU8 = AtomicU8::new(0);
+
+/// L'apparence courante.
+pub fn apparence() -> Apparence {
+    if THEME.load(Ordering::Relaxed) == 1 { Apparence::Sombre } else { Apparence::Claire }
+}
+
+/// La palette de l'apparence courante : ce que lisent tous les peintres du
+/// chrome.
+pub fn palette() -> &'static super::theme::Palette {
+    super::theme::de(apparence())
+}
+
+/// Change l'apparence ; rend `true` si elle a change (tout l'ecran est alors
+/// a recomposer, fond compris).
+pub fn regle_apparence(a: Apparence) -> bool {
+    let code = if a == Apparence::Sombre { 1 } else { 0 };
+    if THEME.swap(code, Ordering::Relaxed) == code {
+        return false;
+    }
+    crate::serial_println!("BOUCHAUD_ATELIER_REGLAGE theme={}",
+        if code == 1 { "sombre" } else { "clair" });
+    true
+}
 
 const fn code(mode: Mode) -> u8 {
     match mode {
@@ -64,6 +92,10 @@ pub fn charge() {
                 _ => Mode::Normal,
             };
             ANIMATIONS.store(code(mode), Ordering::Relaxed);
+        }
+        if let Some(v) = entree.strip_prefix("BO_ATELIER_THEME=") {
+            let sombre = matches!(v.trim(), "sombre" | "dark" | "nuit");
+            THEME.store(sombre as u8, Ordering::Relaxed);
         }
     }
 }

@@ -191,6 +191,12 @@ wasmi = { version = "0.31", default-features = false }
 # Pile TCP/IP no_std + alloc.
 smoltcp = { version = "0.12", default-features = false, features = ["alloc", "proto-ipv4", "medium-ethernet", "socket-tcp"] }
 
+# BOUCHAUD_ATELIER2_VIBE_GFX_V1 : bibliotheque 2D no_std + alloc de vibeOS
+# (MIT), importee telle quelle dans third_party/vibeos/gfx (provenance :
+# third_party/vibeos/PROVENANCE.md). Sert au bureau Atelier 2 : fond
+# procedural, icones agrandies du dock, marque de la barre.
+vibe-gfx = { path = "third_party/vibeos/gfx" }
+
 # Rasterizer TrueType/OpenType no_std + alloc.
 fontdue = { version = "0.9", default-features = false, features = ["hashbrown"] }
 

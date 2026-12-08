@@ -70,8 +70,11 @@ pub enum Nature {
     /// Une fenetre disparait : son INSTANTANE (copie de pixels, jamais sa
     /// surface) s'efface et se reduit legerement.
     Fermeture,
-    /// Une cellule du dock prend le survol : voile et levee de l'icone.
+    /// Une cellule du dock prend le survol : fondu de l'infobulle.
     Survol,
+    /// BOUCHAUD_ATELIER2_REBOND_V1 : l'icone d'une application lancee depuis
+    /// le dock saute deux fois (un grand bond, un petit), dans sa bande.
+    Rebond,
 }
 
 /// Une animation en cours.
@@ -121,6 +124,8 @@ pub const fn courbe(nature: Nature) -> Courbe {
         Nature::Ouverture => Courbe::SortieCubique,
         Nature::Fermeture => Courbe::EntreeSortieCubique,
         Nature::Survol => Courbe::SortieCubique,
+        // Le profil du bond est dans `hauteur_rebond` : le temps reste lineaire.
+        Nature::Rebond => Courbe::Lineaire,
     }
 }
 
@@ -133,6 +138,9 @@ pub const fn duree_ms(mode: Mode, nature: Nature) -> u32 {
         (Mode::Reduit, Nature::Fermeture) => 90,
         (Mode::Normal, Nature::Survol) => 120,
         (Mode::Reduit, Nature::Survol) => 80,
+        // Le rebond est un DEPLACEMENT : le mode reduit n'en garde rien.
+        (Mode::Normal, Nature::Rebond) => 320,
+        (Mode::Reduit, Nature::Rebond) => 0,
         (Mode::Aucun, _) => 0,
     }
 }
@@ -171,7 +179,24 @@ pub const fn opacite(nature: Nature, depart: u8, p: u32) -> u8 {
         Nature::Ouverture => (255 * p / PLEIN) as u8,
         Nature::Fermeture => (depart as u32 * (PLEIN - p) / PLEIN) as u8,
         Nature::Survol => (255 * p / PLEIN) as u8,
+        Nature::Rebond => 255,
     }
+}
+
+/// Fraction du rebond consacree au premier bond, en pour mille.
+pub const PREMIER_BOND: u32 = 640;
+
+/// Hauteur d'un rebond de `max` pixels a la progression `p` : deux paraboles,
+/// la seconde au tiers de la premiere. Nulle au depart et a l'arrivee.
+pub const fn hauteur_rebond(max: i32, p: u32) -> i32 {
+    let p = if p > PLEIN { PLEIN } else { p };
+    let (u, d, h) = if p < PREMIER_BOND {
+        (p, PREMIER_BOND, max)
+    } else {
+        (p - PREMIER_BOND, PLEIN - PREMIER_BOND, max / 3)
+    };
+    // 4 u (d - u) / d^2, en entiers.
+    (4 * h as i64 * u as i64 * (d - u) as i64 / (d as i64 * d as i64)) as i32
 }
 
 /// Union de deux boites ; une boite vide est neutre.

@@ -1,0 +1,12 @@
+# vibe-gfx, importe de vibeOS (MIT, Copyright (c) 2026 DimitriFourny).
+# Seule modification : les cles `version.workspace` / `edition.workspace`
+# deviennent des valeurs explicites (le crate est hors de l'espace de travail
+# vibeOS). Provenance : ../PROVENANCE.md.
+[package]
+name = "vibe-gfx"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]

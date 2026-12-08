@@ -302,7 +302,7 @@ pub fn tour(maintenant: u64, peinte: impl Fn(u64) -> Option<Boite>, mut ajoute_z
                     n += 1;
                 }
             },
-            Nature::Fermeture | Nature::Survol => {
+            Nature::Fermeture | Nature::Survol | Nature::Rebond => {
                 if let Some(a) = registre().cherche(cle, nature) {
                     ajoute(a.bornes);
                 }
@@ -410,7 +410,46 @@ fn mesure_et_oublie() {
 pub fn cle_survol(cible: super::dock::Cible) -> u64 {
     (1 << 62) | match cible {
         super::dock::Cible::Applications => 0,
+        super::dock::Cible::Epingle(i) => (1 << 20) | i as u64,
         super::dock::Cible::Fenetre(i) => i as u64 + 1,
+    }
+}
+
+/// Cle du rebond d'une application epinglee : ni une fenetre, ni un survol.
+fn cle_rebond(epingle: usize) -> u64 {
+    (1 << 61) | epingle as u64
+}
+
+/// BOUCHAUD_ATELIER2_REBOND_V1 : l'application epinglee `epingle` vient
+/// d'etre lancee depuis le dock ; son icone rebondit dans `zone` (la bande du
+/// dock, que chaque trame du rebond recompose). Rien en mode reduit ou aucun.
+pub fn rebondit(epingle: usize, zone: Boite) {
+    if !fil_ok() {
+        return;
+    }
+    let duree = an::duree_ms(mode(), Nature::Rebond);
+    if duree == 0 {
+        return;
+    }
+    if let Some(e) = registre().lance(Animation {
+        cle: cle_rebond(epingle), nature: Nature::Rebond, debut_ms: an::EN_ATTENTE,
+        duree_ms: duree, depart: 0, bornes: zone,
+    }) {
+        retire(e);
+    }
+}
+
+/// Levee de l'icone de `epingle` a l'instant de la trame (0 hors rebond).
+pub fn levee_rebond(epingle: usize) -> i32 {
+    if !lecture_ok() {
+        return 0;
+    }
+    match registre().cherche(cle_rebond(epingle), Nature::Rebond) {
+        Some(a) => {
+            unsafe { ANIME_CETTE_TRAME = true; }
+            an::hauteur_rebond(super::dock::REBOND_MAX, a.progression(unsafe { HORLOGE_TRAME }))
+        }
+        None => 0,
     }
 }
 

@@ -17,7 +17,6 @@
 //! le melange est fait par segment (`blend_rect_rgb`). L'interieur d'une
 //! fenetre opaque passe par `fill_rect_rgb`.
 
-use super::jetons as j;
 use crate::gui::framebuffer as fb;
 use crate::gui::windowing::Rect;
 
@@ -31,6 +30,7 @@ fn decoupe() -> Rect {
 /// contact) au plus leger. Decroissance quadratique : l'oeil lit une ombre
 /// lineaire comme un trait.
 pub fn ombre_douce(cadre: Rect, rayon: u32, etendue: u32, opacite_max: u8) {
+    let teinte = super::reglages::palette().ombre;
     let clip = decoupe();
     let opacite = |e: u32| -> u8 {
         let reste = etendue + 1 - e;
@@ -55,7 +55,7 @@ pub fn ombre_douce(cadre: Rect, rayon: u32, etendue: u32, opacite_max: u8) {
         .then(|| (cadre.y + rayon as i32, cadre.bottom() - rayon as i32))
         .filter(|(debut, fin)| fin > debut);
     let Some((bande_debut, bande_fin)) = bande else {
-        anneaux(cadre, rayon, etendue, &opacite, clip);
+        anneaux(cadre, rayon, etendue, &opacite, clip, teinte);
         return;
     };
     let lignes = |y0: i32, y1: i32| {
@@ -64,10 +64,10 @@ pub fn ombre_douce(cadre: Rect, rayon: u32, etendue: u32, opacite_max: u8) {
         (y1 > y0).then(|| Rect::new(clip.x, y0, clip.width, (y1 - y0) as u32))
     };
     if let Some(haut) = lignes(i32::MIN / 2, bande_debut) {
-        anneaux(cadre, rayon, etendue, &opacite, haut);
+        anneaux(cadre, rayon, etendue, &opacite, haut, teinte);
     }
     if let Some(bas) = lignes(bande_fin, i32::MAX / 2) {
-        anneaux(cadre, rayon, etendue, &opacite, bas);
+        anneaux(cadre, rayon, etendue, &opacite, bas, teinte);
     }
     let n = etendue as usize;
     let mut gauche = [0u8; RAMPE_MAX];
@@ -82,17 +82,18 @@ pub fn ombre_douce(cadre: Rect, rayon: u32, etendue: u32, opacite_max: u8) {
     let x_droite = cadre.right();
     for y in bande_debut.max(clip.y)..bande_fin.min(clip.bottom()) {
         if saut < n {
-            fb::melange_rampe((x_gauche + saut as i32) as usize, y as usize, j::OMBRE,
+            fb::melange_rampe((x_gauche + saut as i32) as usize, y as usize, teinte,
                 &gauche[saut..n]);
         }
         if x_droite >= 0 {
-            fb::melange_rampe(x_droite as usize, y as usize, j::OMBRE, &droite[..n]);
+            fb::melange_rampe(x_droite as usize, y as usize, teinte, &droite[..n]);
         }
     }
 }
 
 /// Les anneaux de l'ombre, un par un, bornes a `clip`.
-fn anneaux(cadre: Rect, rayon: u32, etendue: u32, opacite: &impl Fn(u32) -> u8, clip: Rect) {
+fn anneaux(cadre: Rect, rayon: u32, etendue: u32, opacite: &impl Fn(u32) -> u8, clip: Rect,
+    teinte: u32) {
     for e in 1..=etendue {
         let a = opacite(e);
         if a == 0 {
@@ -102,7 +103,7 @@ fn anneaux(cadre: Rect, rayon: u32, etendue: u32, opacite: &impl Fn(u32) -> u8, 
         crate::gui::graphics::spans_stroke_rounded_rect(anneau, rayon + e, 1, clip,
             |x, y, largeur| {
                 fb::blend_rect_rgb(x.max(0) as usize, y.max(0) as usize, largeur as usize,
-                    j::OMBRE, a)
+                    teinte, a)
             });
     }
 }
@@ -129,42 +130,59 @@ pub fn filet(cadre: Rect, rayon: u32, couleur: u32, opacite: u8) {
         });
 }
 
-/// Plaque de verre flottante (dock, menu) : ombre, verre, liseré, filet.
+/// Plaque de verre flottante (dock, menu, centre) : ombre, verre, liseré,
+/// filet -- aux couleurs de l'apparence courante.
 pub fn plaque_verre(cadre: Rect, rayon: u32, opacite: u8) {
-    ombre_douce(cadre, rayon, 8, j::OMBRE_FLOTTANT);
-    pave(cadre, rayon, j::VERRE, opacite);
+    let p = super::reglages::palette();
+    ombre_douce(cadre, rayon, 8, p.ombre_flottant);
+    pave(cadre, rayon, p.verre, opacite);
     // Le liseré : la lumiere accroche le bord superieur. Une ligne, en retrait
     // des coins pour ne pas les deborder.
     let r = rayon as i32;
     let largeur = (cadre.width as i32 - 2 * r).max(0) as usize;
     fb::blend_rect_rgb((cadre.x + r).max(0) as usize, (cadre.y + 1).max(0) as usize,
-        largeur, j::VERRE, j::VERRE_LISERE);
-    filet(cadre, rayon, j::FILET, j::FILET_OPACITE);
+        largeur, p.lisere, p.lisere_opacite);
+    filet(cadre, rayon, p.filet, p.filet_opacite);
 }
 
 /// Bande de verre pleine largeur (barre du haut) : verre + filet bas.
 pub fn bande_verre(x: usize, y: usize, largeur: usize, hauteur: usize, opacite: u8) {
+    let p = super::reglages::palette();
     for ligne in 0..hauteur {
-        fb::blend_rect_rgb(x, y + ligne, largeur, j::VERRE, opacite);
+        fb::blend_rect_rgb(x, y + ligne, largeur, p.verre, opacite);
     }
-    fb::blend_rect_rgb(x, y + hauteur.saturating_sub(1), largeur, j::FILET, j::FILET_OPACITE);
+    fb::blend_rect_rgb(x, y + hauteur.saturating_sub(1), largeur, p.filet, p.filet_opacite);
 }
 
+/// BOUCHAUD_ATELIER2_OMBRE_PORTEE_V1 : decalage vertical de l'ombre « cle » des
+/// fenetres -- la lumiere vient du haut. Avec son etendue, elle reste dans le
+/// debord de `SHADOW_EXTENT` : bas = decalage + etendue = 8.
+const DECALAGE_OMBRE: i32 = 3;
+const ETENDUE_OMBRE_CLE: u32 = 5;
+
 /// Le corps d'une fenetre Atelier : ombre douce, surface, bordure.
+///
+/// L'ombre a deux couches : une ombre AMBIANTE legere sur `etendue` pixels
+/// tout autour, et une ombre CLE plus dense, decalee vers le bas. Les deux
+/// restent dans le debord annonce (`painted_bounds`) : rien de nouveau a
+/// invalider.
 ///
 /// `surface` est la couleur du CORPS : les applications natives peignent
 /// encore leur contenu pour une surface sombre, donc le corps garde
 /// `theme::COLOR_SURFACE` tant qu'elles ne sont pas passees a Atelier ; la
-/// barre de titre, peinte par-dessus, porte la matiere claire.
+/// barre de titre, peinte par-dessus, porte la matiere de l'apparence.
 ///
 /// `opaque` : zone que l'appelant repeindra opaque plus tard dans la trame
 /// (client ring 3) ; la surface ne l'ecrit pas, comme dans
 /// `paint_window_shape_spans` (BOUCHAUD_C13_PAS_DEUX_FOIS_LE_MEME_PIXEL_V1).
 pub fn fenetre(cadre: Rect, rayon: u32, etendue: u32, active: bool, surface: u32,
     opaque: Option<Rect>) {
+    let p = super::reglages::palette();
     let clip = decoupe();
-    ombre_douce(cadre, rayon, etendue,
-        if active { j::OMBRE_FENETRE_ACTIVE } else { j::OMBRE_FENETRE_INACTIVE });
+    let dense = if active { p.ombre_active } else { p.ombre_inactive };
+    ombre_douce(cadre, rayon, etendue, dense / 3);
+    let cle = Rect::new(cadre.x, cadre.y + DECALAGE_OMBRE, cadre.width, cadre.height);
+    ombre_douce(cle, rayon, ETENDUE_OMBRE_CLE.min(etendue), dense);
     crate::gui::graphics::spans_rounded_rect_aa_sauf(cadre, rayon, clip,
         opaque.unwrap_or(Rect::new(0, 0, 0, 0)),
         |x, y, largeur, couverture| {
@@ -174,6 +192,6 @@ pub fn fenetre(cadre: Rect, rayon: u32, etendue: u32, active: bool, surface: u32
     crate::gui::graphics::spans_stroke_rounded_rect_aa(cadre, rayon, 1, clip,
         |x, y, largeur, couverture| {
             fb::blend_rect_rgb(x.max(0) as usize, y.max(0) as usize, largeur as usize,
-                j::BORDURE_FENETRE, couverture)
+                p.bordure_fenetre, couverture)
         });
 }

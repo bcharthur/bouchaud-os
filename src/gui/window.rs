@@ -247,26 +247,83 @@ pub(crate) fn clip(s: &str, n: usize) -> &str {
     &s[..end]
 }
 
-/// BOUCHAUD_ATELIER_DOCK_V1 : la cellule Applications du dock. Le dock est
-/// centre et sa largeur suit le nombre de fenetres `n` : le test d'impact et le
-/// peintre lisent la meme geometrie, `atelier::dock`.
-pub(crate) fn start_btn(n: usize) -> Rect {
-    depuis_boite(crate::gui::atelier::dock::cellule_applications(width() as u32,
-        height() as u32, n))
+/// BOUCHAUD_ATELIER2_DOCK_V1 : applications EPINGLEES au dock, dans l'ordre.
+/// (libelle de l'infobulle, `kind` lance par un clic quand aucune fenetre de
+/// l'application n'est ouverte). Le `kind` est explicite, comme dans `MENU`.
+pub(crate) const EPINGLES: [(&str, usize); 8] = [
+    (TITRE_NAVIGATEUR, KIND_NAVIGATEUR),
+    ("Terminal", 0),
+    ("Fichiers", 1),
+    ("Notes", KIND_NOTES),
+    ("Calculatrice", KIND_CALCULATRICE),
+    ("Moniteur", KIND_MONITEUR),
+    ("Journal", KIND_JOURNAL),
+    ("Services", KIND_SERVICES),
+];
+
+/// L'epingle d'une fenetre, si son application est epinglee. Une fenetre et
+/// une epingle se reconnaissent par leur ICONE (`icones::pour_app` et
+/// `icones::pour_kind`) : la meme traduction que le bureau et le menu.
+pub(crate) fn epingle_de(w: &Win) -> Option<usize> {
+    let icone = crate::gui::icones::pour_app(&w.app)?;
+    EPINGLES.iter().position(|&(_, kind)| crate::gui::icones::pour_kind(kind) == Some(icone))
+}
+
+/// Les fenetres « autres » du dock (application non epinglee), dans l'ordre de
+/// la pile : la `i`-ieme est la cellule `Cible::Fenetre(i)`.
+pub(crate) fn fenetres_autres(wins: &[Win]) -> impl Iterator<Item = usize> + '_ {
+    wins.iter().enumerate().filter(|(_, w)| epingle_de(w).is_none()).map(|(i, _)| i)
+}
+
+/// Ce que le dock contient.
+pub(crate) fn contenu_dock(wins: &[Win]) -> crate::gui::atelier::dock::Contenu {
+    crate::gui::atelier::dock::Contenu { epingles: EPINGLES.len(), autres: fenetres_autres(wins).count() }
+}
+
+/// Le dock pose pour le pointeur `(mx, my)`. LA definition, pour le peintre,
+/// l'infobulle, le clic et les degats.
+pub(crate) fn agencement_dock(wins: &[Win], mx: i32, my: i32) -> crate::gui::atelier::dock::Agencement {
+    crate::gui::atelier::dock::agence(width() as u32, height() as u32, contenu_dock(wins),
+        Some((mx, my)))
+}
+
+/// La cellule Applications AU REPOS, `autres` fenetres non epinglees ouvertes.
+/// C'est la geometrie journalisee pour les bancs (`BOUCHAUD_ATELIER_DEMARRER`) :
+/// un pointeur pose en son centre designe toujours Applications, agrandie ou
+/// non (test d'hote `le_centre_au_repos_reste_sous_le_pointeur_agrandi`).
+pub(crate) fn start_btn(autres: usize) -> Rect {
+    let a = crate::gui::atelier::dock::agence(width() as u32, height() as u32,
+        crate::gui::atelier::dock::Contenu { epingles: EPINGLES.len(), autres }, None);
+    depuis_boite(a.cellule(0))
 }
 
 fn depuis_boite(b: crate::gui::atelier::dock::Boite) -> Rect {
     Rect { x: b.x, y: b.y, w: b.w, h: b.h }
 }
 
+/// BOUCHAUD_ATELIER2_MENU_V1 : le menu Applications s'ouvre depuis la cellule
+/// Applications du dock (au-dessus de lui) OU depuis la marque de la barre du
+/// haut (sous elle). L'ancre est choisie a l'ouverture et ne change pas tant
+/// qu'il est ouvert : `menu_rect` reste LA definition pour le peintre, le
+/// survol, le clic et les degats.
+static MENU_DEPUIS_BARRE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Choisit l'ancre du menu, avant de l'ouvrir.
+pub(crate) fn ancre_menu_barre(depuis_barre: bool) {
+    MENU_DEPUIS_BARRE.store(depuis_barre, core::sync::atomic::Ordering::Relaxed);
+}
+
 pub(crate) fn menu_rect() -> Rect {
     let h = MENU.len() as i32 * MENU_ITEM_H + MENU_HEADER_H + 8;
-    // Au-dessus du dock, aligne sur sa cellule Applications. Le menu ne
-    // depend pas du nombre de fenetres : il s'ancre a gauche du dock le plus
-    // large qu'on puisse avoir sans fenetre, pour ne pas sauter quand une
-    // fenetre s'ouvre pendant qu'il est ouvert.
-    let ancre = crate::gui::atelier::dock::cadre(width() as u32, height() as u32, 0);
-    Rect { x: (ancre.x).max(2), y: height() as i32 - DOCK_H as i32 - h, w: MENU_W, h }
+    if MENU_DEPUIS_BARRE.load(core::sync::atomic::Ordering::Relaxed) {
+        return Rect { x: 8, y: BAR_H as i32 + 6, w: MENU_W, h };
+    }
+    // Au-dessus du dock, aligne sur sa cellule Applications AU REPOS et sans
+    // fenetre « autre » : le menu ne saute pas quand une fenetre s'ouvre
+    // pendant qu'il est ouvert.
+    let ancre = start_btn(0);
+    Rect { x: (ancre.x - crate::gui::atelier::dock::REMBOURRAGE).max(8),
+        y: height() as i32 - DOCK_H as i32 - h, w: MENU_W, h }
 }
 
 /// Le menu, dans le systeme de coordonnees du compositeur.
@@ -296,13 +353,6 @@ pub(crate) fn ligne_menu_survolee(mx: i32, my: i32) -> Option<usize> {
 /// Rectangle repeint quand la ligne `index` prend ou perd le survol.
 pub(crate) fn rect_ligne_menu(index: usize) -> crate::gui::protocole::Rect {
     crate::gui::disposition::rect_ligne_menu(menu_proto(), index)
-}
-
-/// Cellule du dock de la fenetre `i` parmi `n`. Rectangle vide (jamais
-/// touche) si le dock n'a pas de place pour elle.
-pub(crate) fn taskbar_btn(i: usize, n: usize) -> Rect {
-    depuis_boite(crate::gui::atelier::dock::cellule_fenetre(width() as u32,
-        height() as u32, n, i))
 }
 
 /// Rectangle de l'icone de bureau `i`. Position pilotee par ICON_POSITIONS (drag).

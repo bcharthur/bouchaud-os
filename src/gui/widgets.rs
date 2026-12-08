@@ -297,50 +297,97 @@ fn jour_semaine(annee: u16, mois: u8, jour: u8) -> usize {
     (a + a / 4 - a / 100 + a / 400 + T[mois - 1] as usize + jour as usize) % 7
 }
 
-fn draw_topbar(centre_ouvert: bool, survol_bouton: bool) {
+/// Le titre de l'application active, pour la barre du haut : le nom de
+/// l'application (« Notes », « Ladybird »), pas le titre de sa fenetre. Sans
+/// fenetre, le systeme lui-meme.
+pub(crate) fn application_active(wins: &[Win]) -> &'static str {
+    let Some(i) = indice_focus(wins) else { return "Bouchaud OS" };
+    let w = &wins[i];
+    if let Some(e) = window::epingle_de(w) {
+        return window::EPINGLES[e].0;
+    }
+    match &w.app {
+        App::Rustpad { .. } => "Rustpad",
+        App::Insights => "Insights",
+        App::Doom { .. } => "DOOM",
+        _ => "Application",
+    }
+}
+
+/// Le titre de la fenetre active, borne : ce que la barre peut montrer en plus
+/// du nom de l'application (un document, une page).
+fn titre_fenetre_active(wins: &[Win]) -> Option<&str> {
+    let w = &wins[indice_focus(wins)?];
+    let nom = application_active(wins);
+    (w.title.as_str() != nom && !w.title.is_empty()).then_some(w.title.as_str())
+}
+
+// BOUCHAUD_ATELIER2_BARRE_HAUTE_V1
+//
+// Une barre de verre fine, a la maniere d'un bureau moderne, mais aux couleurs
+// de Bouchaud :
+//   * a gauche, la MARQUE (les ondes du fond, dans une tuile d'accent) -- elle
+//     ouvre le menu Applications --, puis le nom de l'application active en
+//     gras et, plus discret, le titre de sa fenetre ;
+//   * a droite, remplie de la DROITE vers la gauche : le bouton du centre de
+//     controle (etat du lien + glyphe), puis la date et l'heure, puis le
+//     compteur de trames en mode diagnostic.
+// Le son et la batterie n'ont ni pilote ni service : aucune icone pour eux
+// (le centre le dit). Une commande visuelle qui ne fait rien n'est pas peinte.
+fn draw_topbar(centre_ouvert: bool, survol_bouton: bool, wins: &[Win], menu_barre: bool,
+    survol_marque: bool) {
     use crate::gui::atelier::jetons as j;
-    crate::gui::atelier::matiere::bande_verre(0, 0, fb::width(), BAR_H, j::VERRE_BARRE);
+    let p = crate::gui::atelier::reglages::palette();
+    crate::gui::atelier::matiere::bande_verre(0, 0, fb::width(), BAR_H, p.verre_barre);
     let corps = j::CORPS_BARRE;
     let ligne = ligne_texte_barre(0);
 
-    // La marque, a gauche : le nom seul (BOUCHAUD_ATELIER_SANS_CROISSANT_V1).
-    let x = j::ESPACE_4 as usize;
-    fb::draw_text_prop(x, ligne, "Bouchaud OS", j::ENCRE, corps, true);
-
-    // Date et heure, au centre.
-    // BOUCHAUD_RTC_LISSE_V1 : heure d'affichage, CMOS relu au plus 1 fois/s.
-    let dt = rtc::maintenant_lisse();
-    let horloge = format!("{} {} {}   {:02}:{:02}",
-        JOURS[jour_semaine(dt.year, dt.month, dt.day)], dt.day,
-        MOIS[(dt.month.clamp(1, 12) - 1) as usize], dt.hour, dt.minute);
-    let largeur = fb::text_width(&horloge, corps, true);
-    fb::draw_text_prop((fb::width() / 2).saturating_sub(largeur / 2), ligne, &horloge,
-        j::ENCRE, corps, true);
-
-    // Le bouton du centre de controle : voile au survol, accent quand il est
-    // ouvert. Sa boite est `bouton_centre()`, la meme que le test de clic.
-    let bouton = bouton_centre();
-    if centre_ouvert || survol_bouton {
-        let (teinte, opacite) = if centre_ouvert {
-            (j::ACCENT, 0x2e)
-        } else {
-            (j::SURVOL, j::SURVOL_OPACITE)
-        };
+    // La marque, bouton du menu Applications.
+    let marque = bouton_marque();
+    if menu_barre || survol_marque {
+        let (teinte, opacite) = if menu_barre { (p.accent, 0x34) } else { (p.survol, p.survol_opacite) };
         crate::gui::atelier::matiere::pave(
-            crate::gui::windowing::Rect::new(bouton.x, bouton.y, bouton.w as u32, bouton.h as u32),
+            crate::gui::windowing::Rect::new(marque.x, marque.y, marque.w as u32, marque.h as u32),
             j::RAYON_PASTILLE, teinte, opacite);
     }
+    dessine_marque((marque.x + (marque.w - COTE_MARQUE as i32) / 2) as usize,
+        (BAR_H - COTE_MARQUE) / 2);
+
+    // L'application active, en gras ; le titre de sa fenetre, en retrait.
+    let mut x = (marque.x + marque.w) as usize + 8;
+    let nom = application_active(wins);
+    fb::draw_text_prop(x, ligne, nom, p.encre, corps, true);
+    x += fb::text_width(nom, corps, true) + 14;
 
     // Zone d'etat, remplie de la DROITE vers la gauche
     // (BOUCHAUD_GUI_BARRE_HAUTE_UNE_SEULE_MISE_EN_PAGE_V1) : chaque element
     // prend sa largeur reelle et le suivant commence ou il s'arrete.
+    let bouton = bouton_centre();
+    if centre_ouvert || survol_bouton {
+        let (teinte, opacite) = if centre_ouvert { (p.accent, 0x34) } else { (p.survol, p.survol_opacite) };
+        crate::gui::atelier::matiere::pave(
+            crate::gui::windowing::Rect::new(bouton.x, bouton.y, bouton.w as u32, bouton.h as u32),
+            j::RAYON_PASTILLE, teinte, opacite);
+    }
     let mut droite = (bouton.x + bouton.w) as usize - crate::gui::atelier::centre::BOUTON_REMBOURRAGE as usize;
     droite = droite.saturating_sub(GLYPHE_BARRE);
     crate::gui::atelier::assets::pose_masque(crate::gui::atelier::assets::SYMBOLE_REGLAGES_16,
-        droite, (BAR_H - GLYPHE_BARRE) / 2, j::ENCRE, 0xff);
+        droite, (BAR_H - GLYPHE_BARRE) / 2, p.encre, 0xff);
     droite = droite.saturating_sub(ECART_GLYPHE);
     dessine_reseau(droite, ligne);
-    droite = droite.saturating_sub(largeur_reseau() + ECART_ELEMENTS);
+    droite = bouton.x.max(0) as usize;
+    droite = droite.saturating_sub(ECART_ELEMENTS);
+
+    // Date et heure. BOUCHAUD_RTC_LISSE_V1 : heure d'affichage, CMOS relu au
+    // plus 1 fois/s.
+    let dt = rtc::maintenant_lisse();
+    let date = format!("{} {} {}", JOURS[jour_semaine(dt.year, dt.month, dt.day)], dt.day,
+        MOIS[(dt.month.clamp(1, 12) - 1) as usize]);
+    let heure = format!("{:02}:{:02}", dt.hour, dt.minute);
+    droite = droite.saturating_sub(fb::text_width(&heure, corps, true));
+    fb::draw_text_prop(droite, ligne, &heure, p.encre, corps, true);
+    droite = droite.saturating_sub(8 + fb::text_width(&date, corps, false));
+    fb::draw_text_prop(droite, ligne, &date, p.encre_douce, corps, false);
 
     // Le compteur de trames : une MESURE, montree a qui la demande (mode
     // diagnostic). Toujours dans la meme mise en page, jamais par-dessus.
@@ -353,9 +400,52 @@ fn draw_topbar(centre_ouvert: bool, survol_bouton: bool) {
         };
         let corps_fps = corps - 1.0;
         let largeur = fb::text_width(&fps, corps_fps, false);
-        droite = droite.saturating_sub(largeur);
-        fb::draw_text_prop(droite, ligne + 1, &fps, j::ENCRE_TENUE, corps_fps, false);
+        droite = droite.saturating_sub(ECART_ELEMENTS + largeur);
+        fb::draw_text_prop(droite, ligne + 1, &fps, p.encre_tenue, corps_fps, false);
     }
+
+    // Le titre de la fenetre, s'il reste de la place entre le nom et l'etat.
+    if let Some(titre) = titre_fenetre_active(wins) {
+        let place = droite.saturating_sub(x + 24);
+        if place > 40 {
+            let t = tronque_a_largeur(titre, place, corps - 1.0);
+            fb::draw_text_prop(x, ligne + 1, t, p.encre_tenue, corps - 1.0, false);
+        }
+    }
+}
+
+/// Cote de la marque Atelier 2 dans la barre.
+const COTE_MARQUE: usize = 18;
+
+/// La marque peinte une fois par vibe-gfx, posee ensuite comme une image.
+static mut MARQUE: Option<(crate::gui::atelier::theme::Apparence, alloc::vec::Vec<u32>)> = None;
+
+/// BOUCHAUD_ATELIER2_MARQUE_V1 : la marque d'Atelier 2 -- une tuile arrondie
+/// a l'accent de l'apparence, traversee des deux ondes du fond. Dessinee par
+/// le code (vibe-gfx), aucune image : l'identite et le fond parlent la meme
+/// langue.
+fn dessine_marque(x: usize, y: usize) {
+    if !fb::decoupe_touche(x, y, COTE_MARQUE, COTE_MARQUE) {
+        return;
+    }
+    let apparence = crate::gui::atelier::reglages::apparence();
+    // SAFETY : fil unique du gestionnaire de fenetres, comme `icones::CACHE`.
+    let image = unsafe {
+        let m = &mut *core::ptr::addr_of_mut!(MARQUE);
+        if !matches!(m, Some((a, _)) if *a == apparence) {
+            *m = Some((apparence, crate::gui::atelier::toile::marque(COTE_MARQUE,
+                crate::gui::atelier::reglages::palette().accent)));
+        }
+        match m { Some((_, px)) => &*px, None => return }
+    };
+    for l in 0..COTE_MARQUE {
+        fb::blit_argb_span(x, y + l, &image[l * COTE_MARQUE..(l + 1) * COTE_MARQUE]);
+    }
+}
+
+/// Le bouton de la marque (menu Applications). Peintre ET test de clic.
+pub(crate) fn bouton_marque() -> window::Rect {
+    window::Rect { x: 6, y: 3, w: 30, h: BAR_H as i32 - 6 }
 }
 
 /// Ecart entre deux elements de la partie droite de la barre, en pixels.
@@ -836,9 +926,12 @@ fn draw_window(w: &Win, focused: bool) {
         crate::gui::windowing::manager::SHADOW_EXTENT, focused,
         crate::gui::theme::COLOR_SURFACE, opaque);
 
+    // BOUCHAUD_ATELIER2_FENETRE_V1 : barre de titre epuree, a la matiere de
+    // l'apparence ; l'icone et le titre forment un groupe CENTRE dans la place
+    // laissee par les boutons.
+    let p = crate::gui::atelier::reglages::palette();
     let title_h = TITLE_H as usize;
-    let title_color = if focused { crate::gui::atelier::jetons::TITRE_ACTIF }
-        else { crate::gui::atelier::jetons::TITRE_INACTIF };
+    let title_color = if focused { p.titre_actif } else { p.titre_inactif };
     let title = crate::gui::windowing::titlebar_rect(outer,
         crate::gui::windowing::WINDOW_CHROME);
     // Les coins HAUTS de la barre de titre sont le bord le plus regarde d'une
@@ -848,30 +941,34 @@ fn draw_window(w: &Win, focused: bool) {
             fb::blend_rect_rgb(px.max(0) as usize, py.max(0) as usize,
                 largeur as usize, title_color, couverture)
         });
-    fb::fill_rect_rgb(x + 1, y + title_h - 1, ww.saturating_sub(2), 1,
-        crate::gui::atelier::jetons::SEPARATEUR);
+    fb::fill_rect_rgb(x + 1, y + title_h - 1, ww.saturating_sub(2), 1, p.separateur);
 
-    // L'icone de l'application dans sa barre de titre, comme dans la barre des
-    // taches : c'est ce qui permet de reconnaitre une fenetre au coin de
-    // l'oeil, sans lire.
+    // Titre fenetre en TTF, tronque a la place REELLE : du bord gauche
+    // jusqu'au premier bouton de la barre de titre. Le compte de caracteres
+    // precedent -- `ww / 8 - 6` -- ignorait la largeur des lettres, et un
+    // titre etroit comme « Fichiers » laissait un vide pendant qu'un titre
+    // large passait sous les boutons.
     let petite = crate::gui::icones::TAILLE_PETITE;
-    let mut origine_titre = x + 12;
-    if let Some(icone) = crate::gui::icones::pour_app(&w.app) {
-        crate::gui::icones::dessine(icone, x + 10, y + (title_h - petite) / 2, petite);
-        origine_titre = x + 10 + petite + 8;
-    }
-
-    // Titre fenêtre en TTF, tronque a la place REELLE : de son origine jusqu'au
-    // premier bouton de la barre de titre. Le compte de caracteres precedent
-    // -- `ww / 8 - 6` -- ignorait la largeur des lettres, et un titre etroit
-    // comme « Fichiers » laissait un vide pendant qu'un titre large passait
-    // sous les boutons.
+    let icone = crate::gui::icones::pour_app(&w.app);
+    let avec_icone = if icone.is_some() { petite + 8 } else { 0 };
     let premier_bouton = crate::gui::windowing::minimize_button_rect(outer,
         crate::gui::windowing::WINDOW_CHROME).x.max(0) as usize;
-    let place = premier_bouton.saturating_sub(origine_titre + 6);
+    let gauche = x + 12;
+    let place = premier_bouton.saturating_sub(gauche + 6 + avec_icone);
     let title_clipped = tronque_a_largeur(&w.title, place, 12.0);
-    let encre_titre = if focused { crate::gui::atelier::jetons::ENCRE }
-        else { crate::gui::atelier::jetons::ENCRE_DOUCE };
+    let largeur_titre = fb::text_width(title_clipped, 12.0, focused);
+    // Centre sur la fenetre si le groupe y tient, sinon cale a gauche.
+    let groupe = avec_icone + largeur_titre;
+    let centre = (x + ww / 2).saturating_sub(groupe / 2);
+    let debut = centre.max(gauche).min(premier_bouton.saturating_sub(6 + groupe).max(gauche));
+    let mut origine_titre = debut;
+    // L'icone de l'application dans sa barre de titre, comme dans le dock :
+    // c'est ce qui permet de reconnaitre une fenetre au coin de l'oeil.
+    if let Some(icone) = icone {
+        crate::gui::icones::dessine(icone, debut, y + (title_h - petite) / 2, petite);
+        origine_titre = debut + avec_icone;
+    }
+    let encre_titre = if focused { p.encre } else { p.encre_douce };
     fb::draw_text_prop(origine_titre, y + (title_h - 12) / 2, title_clipped,
         encre_titre, crate::gui::atelier::jetons::CORPS_TITRE, focused);
     // BOUCHAUD_P19_BROWSER_LOADING_SINGLE_OWNER_V1
@@ -1148,50 +1245,77 @@ fn tronque_a_largeur(s: &str, largeur: usize, px: f32) -> &str {
     &s[..fin]
 }
 
-// BOUCHAUD_ATELIER_DOCK_V1
+// BOUCHAUD_ATELIER2_DOCK_V1
 //
-// La barre des taches devient un DOCK : une pastille de verre centree, qui
-// flotte au-dessus du fond avec sa propre ombre. A gauche, la cellule
-// Applications (le menu) ; apres le separateur, une cellule par fenetre, dans
-// l'ordre de la pile -- la meme liste que l'ancienne barre, donc le meme test
-// d'impact (`window::start_btn`, `window::taskbar_btn`) et les memes degats.
+// Le dock d'Atelier 2 : une pastille de verre centree, qui porte la cellule
+// Applications, les applications EPINGLEES (lancables meme fermees) et, apres
+// un separateur, les fenetres des applications non epinglees. La geometrie --
+// agrandissement au survol compris -- est `window::agencement_dock`, la meme
+// pour le peintre, l'infobulle, le clic et les degats.
 //
-// Les etats se lisent sans texte : la fenetre au premier plan porte un point
-// d'accent sous son icone, une fenetre rangee un point tenu, et la cellule
-// survolee un voile.
+// Les etats se lisent sans texte : un point sous une application ouverte, un
+// trait d'accent sous celle qui a le focus, un point tenu pour une fenetre
+// rangee ; une application lancee depuis le dock rebondit
+// (`effets::levee_rebond`).
 
-/// Pictogramme Applications : le glyphe Lucide `layout-grid`, teinte.
-fn pictogramme_applications(cellule: crate::gui::atelier::dock::Boite, actif: bool) {
-    use crate::gui::atelier::{assets, jetons as j};
-    let cote = 22;
-    let x = cellule.x + (cellule.w - cote) / 2;
-    let y = cellule.y + (cellule.h - cote) / 2;
-    assets::pose_masque(assets::SYMBOLE_GRILLE_22, x.max(0) as usize, y.max(0) as usize,
-        if actif { j::ACCENT } else { j::ENCRE_DOUCE }, 255);
+/// La cellule Applications : une tuile d'accent et une grille de quatre
+/// carres, tracees au cote `ic.w` (elle grandit avec les autres icones).
+fn tuile_applications(ic: crate::gui::atelier::dock::Boite, ouvert: bool) {
+    use crate::gui::atelier::matiere;
+    let p = crate::gui::atelier::reglages::palette();
+    let r = crate::gui::windowing::Rect::new(ic.x, ic.y, ic.w as u32, ic.h as u32);
+    matiere::pave(r, (ic.w * 26 / 100) as u32, if ouvert { p.accent } else { 0x3b3f58 }, 0xff);
+    matiere::pave(crate::gui::windowing::Rect::new(ic.x, ic.y, ic.w as u32, (ic.h / 2) as u32),
+        (ic.w * 26 / 100) as u32, 0xffffff, 0x18);
+    let cote = ic.w * 18 / 100;
+    let ecart = ic.w * 8 / 100;
+    let x0 = ic.x + (ic.w - 2 * cote - ecart) / 2;
+    let y0 = ic.y + (ic.h - 2 * cote - ecart) / 2;
+    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+        let c = crate::gui::windowing::Rect::new(x0 + dx * (cote + ecart), y0 + dy * (cote + ecart),
+            cote as u32, cote as u32);
+        matiere::pave(c, (cote / 3).max(1) as u32, 0xffffff, 0xf0);
+    }
 }
 
-fn voile_cellule(cellule: crate::gui::atelier::dock::Boite, opacite: u8) {
-    let r = crate::gui::windowing::Rect::new(cellule.x, cellule.y, cellule.w as u32,
-        cellule.h as u32);
-    crate::gui::atelier::matiere::pave(r, crate::gui::atelier::jetons::RAYON_CELLULE,
-        crate::gui::atelier::jetons::SURVOL, opacite);
+/// Pastille a l'initiale, pour une application sans image : une cellule vide
+/// ne se distinguerait pas d'un trou.
+fn tuile_initiale(ic: crate::gui::atelier::dock::Boite, titre: &str) {
+    let p = crate::gui::atelier::reglages::palette();
+    let r = crate::gui::windowing::Rect::new(ic.x, ic.y, ic.w as u32, ic.h as u32);
+    crate::gui::atelier::matiere::pave(r, (ic.w * 26 / 100) as u32, p.accent, 255);
+    let initiale: String = titre.chars().take(1).collect();
+    let corps = ic.w as f32 * 0.45;
+    let lw = fb::text_width(&initiale, corps, true) as i32;
+    fb::draw_text_prop((ic.x + (ic.w - lw) / 2).max(0) as usize,
+        (ic.y + (ic.h - corps as i32) / 2 - 1).max(0) as usize, &initiale, 0xffffff, corps, true);
 }
 
-/// Survol du dock a l'instant de la trame : la cible sous le pointeur, son
-/// avancement (0..=PLEIN), la levee de son icone.
-fn survol_dock(n: usize, mx: i32, my: i32) -> Option<(crate::gui::atelier::dock::Cible, u32, i32)> {
-    use crate::gui::atelier::{dock, effets, mouvement::PLEIN};
-    let cible = dock::cible_sous(fb::width() as u32, fb::height() as u32, n, mx, my)?;
-    let p = effets::survol(cible);
-    let levee = if effets::deplacement_permis() { dock::LEVEE * p as i32 / PLEIN as i32 } else { 0 };
-    Some((cible, p, levee))
+/// La fenetre designee par la cellule « autre » `i` du dock.
+pub(crate) fn fenetre_autre(wins: &[Win], i: usize) -> Option<usize> {
+    window::fenetres_autres(wins).nth(i)
+}
+
+/// La fenetre la plus haute de l'application epinglee `k`, s'il y en a une.
+pub(crate) fn fenetre_epinglee(wins: &[Win], k: usize) -> Option<usize> {
+    wins.iter().rposition(|w| window::epingle_de(w) == Some(k))
+}
+
+/// La cellule du dock sous le pointeur. LA definition du clic et du survol.
+pub(crate) fn cible_dock(wins: &[Win], mx: i32, my: i32) -> Option<crate::gui::atelier::dock::Cible> {
+    if my < fb::height() as i32 - crate::gui::atelier::dock::HAUTEUR_ZONE as i32 {
+        return None;
+    }
+    window::agencement_dock(wins, mx, my).cible_sous(mx, my)
 }
 
 /// Libelle de l'infobulle d'une cible.
 fn libelle_cible(wins: &[Win], cible: crate::gui::atelier::dock::Cible) -> String {
+    use crate::gui::atelier::dock::Cible;
     match cible {
-        crate::gui::atelier::dock::Cible::Applications => String::from("Applications"),
-        crate::gui::atelier::dock::Cible::Fenetre(i) => match wins.get(i) {
+        Cible::Applications => String::from("Applications"),
+        Cible::Epingle(k) => String::from(window::EPINGLES.get(k).map_or("", |e| e.0)),
+        Cible::Fenetre(i) => match fenetre_autre(wins, i).and_then(|i| wins.get(i)) {
             Some(w) => {
                 let titre: String = w.title.chars().take(40).collect();
                 if w.min { format!("{} (r\u{e9}duite)", titre) } else { titre }
@@ -1208,141 +1332,133 @@ pub(crate) fn infobulle_dock(wins: &[Win], mx: i32, my: i32)
 {
     use crate::gui::atelier::dock;
     let (l, h) = (fb::width() as u32, fb::height() as u32);
-    let cible = dock::cible_sous(l, h, wins.len(), mx, my)?;
+    if my < h as i32 - dock::HAUTEUR_ZONE as i32 {
+        return None;
+    }
+    let a = window::agencement_dock(wins, mx, my);
+    let cible = a.cible_sous(mx, my)?;
+    let r = dock::rang(a.contenu, cible)?;
     let texte = fb::text_width(&libelle_cible(wins, cible), CORPS_INFOBULLE, false) as i32;
-    Some((cible, dock::infobulle(l, h, wins.len(), cible, texte)))
+    Some((cible, dock::infobulle(&a, l, h, r, texte)))
 }
 
 const CORPS_INFOBULLE: f32 = 12.0;
 
 /// Peint l'infobulle du dock (calque `Element::Infobulle`).
 pub(crate) fn draw_infobulle(wins: &[Win], mx: i32, my: i32) {
-    use crate::gui::atelier::{jetons as j, matiere, mouvement::PLEIN};
+    use crate::gui::atelier::{matiere, mouvement::PLEIN};
+    let p = crate::gui::atelier::reglages::palette();
     let Some((cible, b)) = infobulle_dock(wins, mx, my) else { return };
-    let p = crate::gui::atelier::effets::survol(cible);
-    let fond = (0xe6 * p / PLEIN) as u8;
+    let progression = crate::gui::atelier::effets::survol(cible);
+    let fond = (p.infobulle_opacite as u32 * progression / PLEIN) as u8;
     if fond == 0 {
         return;
     }
     let r = crate::gui::windowing::Rect::new(b.x, b.y, b.w as u32, b.h as u32);
-    matiere::pave(r, 8, j::ENCRE, fond);
+    matiere::pave(r, 8, p.infobulle, fond);
     let texte = libelle_cible(wins, cible);
     // Texte opaque : la police n'a pas d'opacite propre. Il n'apparait qu'a
     // mi-fondu, quand le fond est assez dense pour le porter.
-    if p * 2 >= PLEIN {
+    if progression * 2 >= PLEIN {
         fb::draw_text_prop((b.x + crate::gui::atelier::dock::INFOBULLE_REMBOURRAGE) as usize,
-            (b.y + 5) as usize, &texte, 0xffffff, CORPS_INFOBULLE, false);
+            (b.y + 5) as usize, &texte, p.infobulle_encre, CORPS_INFOBULLE, false);
     }
 }
 
 pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
-    use crate::gui::atelier::{dock, jetons as j, matiere};
-    let (l, h) = (fb::width() as u32, fb::height() as u32);
-    let n = wins.len();
-    let survol = survol_dock(n, mx, my);
-    let cadre = dock::cadre(l, h, n);
+    use crate::gui::atelier::{dock, dock::Cible, jetons as j, matiere};
+    let p = crate::gui::atelier::reglages::palette();
+    let h = fb::height() as u32;
+    let a = window::agencement_dock(wins, mx, my);
+    let e = a.empreinte(h);
     // BOUCHAUD_GFX_CULLING_AMONT_V1 : un degat dans la bande qui ne touche pas
     // le dock (ses cotes) n'a rien a peindre ici -- le fond l'a deja fait.
-    if !fb::decoupe_touche((cadre.x - dock::OMBRE).max(0) as usize,
-        (cadre.y - dock::OMBRE).max(0) as usize,
-        (cadre.w + 2 * dock::OMBRE) as usize, (cadre.h + 2 * dock::OMBRE) as usize) {
+    if !fb::decoupe_touche(e.x.max(0) as usize, e.y.max(0) as usize, e.w.max(0) as usize,
+        e.h.max(0) as usize) {
         return;
     }
-    matiere::plaque_verre(crate::gui::windowing::Rect::new(cadre.x, cadre.y,
-        cadre.w as u32, cadre.h as u32), j::RAYON_DOCK, j::VERRE_DOCK);
+    matiere::plaque_verre(crate::gui::windowing::Rect::new(a.cadre.x, a.cadre.y,
+        a.cadre.w as u32, a.cadre.h as u32), j::RAYON_DOCK, p.verre_dock);
 
-    // BOUCHAUD_ATELIER_DOCK_SURVOL_V1 : voile et levee de la cellule survolee.
-    // Le gestionnaire invalide la cellule quittee ET la cellule atteinte ; la
-    // cible vient de `dock::cible_sous`, la meme que le clic.
-    let voile = |cible: dock::Cible| -> i32 {
-        match survol {
-            Some((c, p, levee)) if c == cible => {
-                let o = (0x1e * p / crate::gui::atelier::mouvement::PLEIN) as u8;
-                if o > 0 {
-                    voile_cellule(dock::boite_cible(l, h, n, cible), o);
-                }
-                levee
-            }
-            _ => 0,
-        }
-    };
-    let apps = dock::cellule_applications(l, h, n);
-    if menu_open {
-        voile_cellule(apps, 0x24);
-    }
-    let levee = voile(dock::Cible::Applications);
-    pictogramme_applications(dock::Boite { y: apps.y - levee, ..apps }, menu_open);
-
-    if dock::visibles(l, n) == 0 {
-        return;
-    }
     // Separateur : un filet vertical court, centre.
-    let sx = dock::x_separateur(l, h, n);
-    let marge = dock::CELLULE / 4;
-    for y in (apps.y + marge)..(apps.y + apps.h - marge) {
-        fb::blend_rect_rgb(sx.max(0) as usize, y.max(0) as usize, 1, j::FILET, 0x30);
+    if let Some(sx) = a.separateur {
+        let marge = dock::CELLULE / 4;
+        for y in (a.cadre.y + dock::REMBOURRAGE + marge)..(a.cadre.y + a.cadre.h - dock::REMBOURRAGE - marge) {
+            fb::blend_rect_rgb(sx.max(0) as usize, y.max(0) as usize, 1, p.filet, 0x40);
+        }
     }
 
-    let focus = indice_focus(wins);
-    for (i, w) in wins.iter().enumerate() {
-        let c = dock::cellule_fenetre(l, h, n, i);
-        if c.w == 0 { break; }
-        if !fb::decoupe_touche(c.x.max(0) as usize, c.y.max(0) as usize,
-            c.w as usize, (c.h + dock::REMBOURRAGE) as usize) { continue }
-        let levee = voile(dock::Cible::Fenetre(i));
-        let ix = c.x + (c.w - dock::ICONE) / 2;
-        let iy = c.y + (c.h - dock::ICONE) / 2 - 2 - levee;
-        match crate::gui::icones::pour_app(&w.app) {
-            Some(icone) => crate::gui::icones::dessine(icone, ix.max(0) as usize,
-                iy.max(0) as usize, crate::gui::icones::TAILLE_DOCK),
-            None => {
-                // Une application sans image garde une pastille a son initiale :
-                // une cellule vide ne se distinguerait pas d'un trou.
-                let r = crate::gui::windowing::Rect::new(ix, iy, dock::ICONE as u32,
-                    dock::ICONE as u32);
-                matiere::pave(r, j::RAYON_CELLULE, j::ACCENT, 255);
-                let initiale: String = w.title.chars().take(1).collect();
-                let lw = fb::text_width(&initiale, 18.0, true);
-                fb::draw_text_prop((ix + (dock::ICONE - lw as i32) / 2).max(0) as usize,
-                    (iy + 10).max(0) as usize, &initiale, 0xffffff, 18.0, true);
-            }
+    let focus = indice_focus(wins).filter(|&i| !wins[i].min);
+    for r in 0..a.n {
+        let cible = dock::cible_de_rang(a.contenu, r);
+        let levee = match cible {
+            Cible::Epingle(k) => crate::gui::atelier::effets::levee_rebond(k),
+            _ => 0,
+        };
+        let ic = a.icone(r, levee, h);
+        let c = a.cellule(r);
+        let haut = ic.y.min(c.y);
+        if !fb::decoupe_touche(c.x.max(0) as usize, haut.max(0) as usize, c.w.max(0) as usize,
+            (a.cadre.y + a.cadre.h - haut).max(0) as usize) {
+            continue;
         }
-        // Indicateur sous l'icone.
-        let actif = focus == Some(i) && !w.min;
-        let (largeur, couleur, opacite) = if actif { (14, j::ACCENT, 255) }
-            else if w.min { (4, j::ENCRE_TENUE, 160) } else { (4, j::ENCRE_DOUCE, 220) };
-        let point = crate::gui::windowing::Rect::new(c.x + (c.w - largeur) / 2,
-            c.y + c.h + 1, largeur as u32, 4);
-        matiere::pave(point, 2, couleur, opacite);
+        // (fenetres de la cellule, l'une a-t-elle le focus, toutes rangees ?)
+        let (ouvertes, active, rangees) = match cible {
+            Cible::Applications => {
+                tuile_applications(ic, menu_open);
+                (0, false, false)
+            }
+            Cible::Epingle(k) => {
+                if let Some(icone) = crate::gui::icones::pour_kind(window::EPINGLES[k].1) {
+                    crate::gui::icones::dessine(icone, ic.x.max(0) as usize, ic.y.max(0) as usize,
+                        ic.w as usize);
+                }
+                let mut n = 0;
+                let mut toutes_rangees = true;
+                for w in wins.iter().filter(|w| window::epingle_de(w) == Some(k)) {
+                    n += 1;
+                    toutes_rangees &= w.min;
+                }
+                (n, focus.is_some_and(|f| window::epingle_de(&wins[f]) == Some(k)), toutes_rangees)
+            }
+            Cible::Fenetre(i) => {
+                let Some(wi) = fenetre_autre(wins, i) else { continue };
+                let w = &wins[wi];
+                match crate::gui::icones::pour_app(&w.app) {
+                    Some(icone) => crate::gui::icones::dessine(icone, ic.x.max(0) as usize,
+                        ic.y.max(0) as usize, ic.w as usize),
+                    None => tuile_initiale(ic, &w.title),
+                }
+                (1, focus == Some(wi), w.min)
+            }
+        };
+        if ouvertes > 0 {
+            let (largeur, couleur, opacite) = if active { (12, p.accent, 255) }
+                else if rangees { (4, p.indicateur, 0x70) } else { (4, p.indicateur, 0xc8) };
+            let point = a.indicateur(r, largeur);
+            matiere::pave(crate::gui::windowing::Rect::new(point.x, point.y, point.w as u32,
+                point.h as u32), 2, couleur, opacite);
+        }
     }
 }
 
-// ─── Menu Démarrer (style Windows moderne) ─────────────────────────────────
+// ─── Menu Applications ─────────────────────────────────────────────────────
 
-/// Dessine le menu Démarrer avec hover selon la position souris (mx, my).
+/// Dessine le menu Applications avec le survol selon la position souris.
+///
+/// BOUCHAUD_ATELIER2_MENU_V1 : un panneau de VERRE aux couleurs de
+/// l'apparence, comme le dock et le centre ; ombre douce sur les quatre cotes
+/// (le calque le declare transparent, bornes `disposition::empreinte_fenetre_peinte`).
 pub(crate) fn draw_menu(mx: i32, my: i32) {
+    use crate::gui::atelier::{jetons as j, matiere};
+    let p = crate::gui::atelier::reglages::palette();
     let mr = menu_rect();
     let mxi = mr.x as usize;
     let myi = mr.y as usize;
     let mw = mr.w as usize;
-    let mh = mr.h as usize;
 
-    // Ombre portée, meme debordement que les fenetres.
-    let debord = DEBORD_OMBRE as usize;
-    fb::fill_rect_rgb(mxi + debord, myi + debord, mw, mh, 0x030608);
-
-    // BOUCHAUD_GUI_COQUILLE_V1 : meme matiere que les fenetres -- surface du
-    // theme, coins arrondis, filet de bordure -- plutot que les bleus en dur
-    // d'un theme qui n'existe plus ailleurs.
-    let cadre = crate::gui::windowing::Rect::new(mr.x, mr.y, mw as u32, mh as u32);
-    let rayon = crate::gui::theme::RADIUS_MD;
-    pave_arrondi(cadre, rayon, crate::gui::theme::COLOR_SURFACE);
-
-    // Bordure
-    fb::fill_rect_rgb(mxi, myi, mw, 1, crate::gui::theme::COLOR_BORDER);
-    fb::fill_rect_rgb(mxi, myi, 1, mh, crate::gui::theme::COLOR_BORDER);
-    fb::fill_rect_rgb(mxi + mw - 1, myi, 1, mh, crate::gui::theme::COLOR_BORDER);
-    fb::fill_rect_rgb(mxi, myi + mh - 1, mw, 1, crate::gui::theme::COLOR_BORDER);
+    let cadre = crate::gui::windowing::Rect::new(mr.x, mr.y, mw as u32, mr.h as u32);
+    matiere::plaque_verre(cadre, crate::gui::atelier::centre::RAYON, p.verre_panneau);
 
     // BOUCHAUD_GUI_HOVER_CONTRAT_V1
     //
@@ -1371,46 +1487,43 @@ pub(crate) fn draw_menu(mx: i32, my: i32) {
     for (i, (item, _kind)) in MENU.iter().enumerate() {
         let iy = myi + MENU_HEADER_H as usize + i * MENU_ITEM_H as usize;
 
-        // Séparateur avant Quitter
+        // Separateur avant Quitter.
         if i == sep_idx {
-            fb::fill_rect_rgb(mxi + bande + 4, iy, mw - bande - 8, 1,
-                crate::gui::theme::COLOR_BORDER);
+            fb::blend_rect_rgb(mxi + bande + 6, iy, mw - bande * 2 - 12, p.filet, 0x30);
         }
 
-        // Fond survolé : un pave arrondi, comme un bouton de barre.
-        if hover_row == Some(i) {
+        // Fond survole : un pave d'accent, comme une selection.
+        let survole = hover_row == Some(i);
+        if survole {
             let ligne = crate::gui::windowing::Rect::new(
-                mr.x + bande as i32, iy as i32,
-                (mw - bande * 2) as u32, MENU_ITEM_H as u32);
-            pave_arrondi(ligne, crate::gui::theme::RADIUS_SM,
-                crate::gui::theme::COLOR_SURFACE_ELEVATED);
+                mr.x + bande as i32, iy as i32 + 2,
+                (mw - bande * 2) as u32, MENU_ITEM_H as u32 - 4);
+            let teinte = if i >= sep_idx { p.danger } else { p.accent };
+            matiere::pave(ligne, j::RAYON_PASTILLE, teinte, 0xff);
         }
 
-        // L'icone de l'application, la meme que sur le bureau et dans la barre
-        // des taches. « Quitter » et « Moniteur » n'en ont pas : une pastille
-        // prend leur place, rouge pour la premiere.
+        // L'icone de l'application, la meme que sur le bureau et dans le dock.
+        // Les entrees d'alimentation n'en ont pas : une pastille la remplace.
         let petite = crate::gui::icones::TAILLE_PETITE;
         let image_x = mxi + bande + 8;
         let image_y = iy + (MENU_ITEM_H as usize - petite) / 2;
         match crate::gui::icones::pour_kind(*_kind) {
             Some(icone) => crate::gui::icones::dessine(icone, image_x, image_y, petite),
             None => {
-                let teinte = if i == sep_idx { crate::gui::theme::COLOR_DANGER }
-                    else { crate::gui::theme::COLOR_TEXT_SECONDARY };
-                pave_arrondi(
-                    crate::gui::windowing::Rect::new(
-                        (image_x + 4) as i32, (image_y + 4) as i32, 10, 10),
-                    3, teinte);
+                let teinte = if survole { 0xffffff }
+                    else if i == sep_idx { p.danger } else { p.encre_tenue };
+                matiere::pave(crate::gui::windowing::Rect::new(
+                    (image_x + 4) as i32, (image_y + 4) as i32, 10, 10), 5, teinte, 0xff);
             }
         }
 
         // Texte de l'entree.
-        let couleur = if i == sep_idx {
-            crate::gui::theme::COLOR_DANGER
-        } else if hover_row == Some(i) {
-            crate::gui::theme::COLOR_TEXT_PRIMARY
+        let couleur = if survole {
+            0xffffff
+        } else if i == sep_idx {
+            p.danger
         } else {
-            crate::gui::theme::COLOR_TEXT_SECONDARY
+            p.encre
         };
         fb::draw_text_prop(
             mxi + bande + 8 + crate::gui::icones::TAILLE_PETITE + 10,
@@ -1418,7 +1531,7 @@ pub(crate) fn draw_menu(mx: i32, my: i32) {
             item,
             couleur,
             12.0,
-            hover_row == Some(i),
+            survole,
         );
     }
 }

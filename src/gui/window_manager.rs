@@ -2600,6 +2600,8 @@ const ZONE_NOTES: (i32, i32) = (660, 470);
 /// capacite DEBUG). Meme fenetre que l'ancienne : 760x460, soit cette zone
 /// utile. `gui/apps/journal.rs` ne reste qu'en repli si le binaire manque.
 pub(crate) const CHEMIN_JOURNAL: &str = "/bin/journal-gui";
+/// Le Moniteur ring 3, lance seulement sous `BO_MONITEUR_RING3=1`.
+pub(crate) const CHEMIN_MONITEUR: &str = "/bin/moniteur-gui";
 const ZONE_JOURNAL: (i32, i32) = (758, 426);
 
 fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind: usize, spawn_n: &mut i32) {
@@ -2615,7 +2617,7 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
     }
     if kind == window::KIND_MONITEUR
         && crate::shell::exported().iter().any(|e| e == "BO_MONITEUR_RING3=1")
-        && lance_application_zone(wins, cwd, degats, "/bin/moniteur-gui", "Moniteur", (420, 180))
+        && lance_application_zone(wins, cwd, degats, CHEMIN_MONITEUR, "Moniteur", (420, 180))
     {
         return;
     }
