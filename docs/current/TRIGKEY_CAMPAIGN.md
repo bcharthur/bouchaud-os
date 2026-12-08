@@ -1,23 +1,63 @@
-# Campagne PHYSICAL Trigkey Speed S5 — protocole exact
+# Campagnes physiques du Trigkey
 
-**Statut : PHYSICAL = NOT_STARTED** (voir [status.json](status.json)) — aucune étape ci-dessous n'a été exécutée physiquement. Ce document n'affirme rien sur le matériel ; il dit comment le prouver.
+**Dernière qualification physique archivée** : le 4 décembre à 00:24:02 UTC, `0d1be736` est sain en A après OTA (séquence 1796343442). Le précédent sain `cdb228a4` est en B (1796342286). Une prochaine installation écrirait ce dernier slot. Ce relevé provient des fichiers du PC de laboratoire. [Compte rendu de la comparaison](https://github.com/bcharthur/bouchaud-os/pull/406#issuecomment-7396883877)
 
-## 0. Image et provenance (obligatoire avant de brancher la clé)
+Une lecture ultérieure de `veille.jsonl` sur le PC confirme le build `0d1be736a2dc`, le slot A et la santé à `2026-12-04T08:51:32+00:00`.
 
-```bash
-git switch <SHA candidat> && git status --porcelain   # doit être vide
-tools/release/build_trigkey_image.sh out/trigkey [ramdisk-ladybird.img]
-sha256sum -c out/trigkey/bouchaud-trigkey.img.sha256
-```
+Le tableau transcrit tous les répertoires présents dans `~/.local/share/bouchaud-lab/runs/`. Les heures dans les identifiants sont celles du nom de répertoire. `rapport.json` décrit la bascule, `qualification.json` les contrôles effectivement joués. Un candidat peut démarrer sain, satisfaire les huit contrôles et échouer ensuite sur une page web, comme `bfc84cd4` (Wikipédia 0/3). Les lignes de qualification isolée concernent le SHA lu dans le rapport. Le prélèvement incomplet du 2 décembre ne fournit aucun verdict.
 
-Conserver **ensemble** : `bouchaud-trigkey.img`, `.sha256`, `kernel.elf` (non strippé), `manifest.json` (commit, SHA Ladybird `third_party/UPSTREAM.md`, toolchain, fonctionnalités). Flash : mode DD (Rufus/`dd`), Secure Boot désactivé, Boot Override sur la clé. **Jamais** le NVMe interne comme cible du flash. Une campagne = un `manifest.json` ; ne pas mélanger deux images.
+| Dossier de preuve local | SHA du candidat ou du contrôle | Bascule | Verdict du banc |
+|---|---|---|---|
+| `20261201-202734-qualif` | 63b635b92509 | — | ECHEC |
+| `20261201-202958-d80184d7554d` | d80184d7554d | NON_INSTALLE | sans verdict |
+| `20261202-094518-qualif` | inconnu | — | sans verdict |
+| `20261202-095104-94198c7ac96e` | 94198c7ac96e | CANDIDAT_SAIN | ECHEC |
+| `20261202-100015-c53f754a511a` | c53f754a511a | CANDIDAT_SAIN | QUALIFIE_PHYSIQUE |
+| `20261202-142616-7d75c210a297` | 7d75c210a297 | CANDIDAT_SAIN | QUALIFIE_PHYSIQUE |
+| `20261202-165848-c7643021d7d1` | c7643021d7d1 | ROLLBACK | REPRISE_DEMONTREE |
+| `20261202-203613-2136ac1a6d82` | 2136ac1a6d82 | CANDIDAT_SAIN | QUALIFIE_PHYSIQUE |
+| `20261202-212438-735ad759cdc7` | 735ad759cdc7 | GEL_INTERVENTION_REQUISE | sans verdict |
+| `20261203-085734-qualif` | 735ad759cdc7 | — | QUALIFIE_PHYSIQUE |
+| `20261203-101744-qualif` | 8f2e9c35c94a | — | QUALIFIE_PHYSIQUE |
+| `20261203-102059-bbbaf6f3b510` | bbbaf6f3b510 | CANDIDAT_SAIN | ECHEC |
+| `20261203-102603-8f2e9c35c94a` | 8f2e9c35c94a | CANDIDAT_SAIN | QUALIFIE_PHYSIQUE |
+| `20261203-103234-bbbaf6f3b510` | bbbaf6f3b510 | CANDIDAT_SAIN | QUALIFIE_PHYSIQUE |
+| `20261203-140601-8b67d10bebf8` | 8b67d10bebf8 | CANDIDAT_SAIN | QUALIFIE_PHYSIQUE |
+| `20261203-145006-9789ea034132` | 9789ea034132 | CANDIDAT_SAIN | QUALIFIE_PHYSIQUE |
+| `20261203-150249-49379a331563` | 49379a331563 | CANDIDAT_SAIN | QUALIFIE_PHYSIQUE |
+| `20261203-151421-d4e2c2075a0c` | d4e2c2075a0c | CANDIDAT_SAIN | QUALIFIE_PHYSIQUE |
+| `20261203-152357-e8d5ba600cf1` | e8d5ba600cf1 | CANDIDAT_SAIN | QUALIFIE_PHYSIQUE |
+| `20261203-153359-cdb228a4ba70` | cdb228a4ba70 | CANDIDAT_SAIN | QUALIFIE_PHYSIQUE |
+| `20261203-154319-cdb228a4ba70` | cdb228a4ba70 | CANDIDAT_SAIN | QUALIFIE_PHYSIQUE |
+| `20261203-155722-097c4d73e794` | 097c4d73e794 | CANDIDAT_SAIN | QUALIFIE_PHYSIQUE |
+| `20261203-161121-44e56d88b343` | 44e56d88b343 | CANDIDAT_SAIN | QUALIFIE_PHYSIQUE |
+| `20261203-162602-f1be478b6845` | f1be478b6845 | CANDIDAT_SAIN | QUALIFIE_PHYSIQUE |
+| `20261203-164020-9789ea034132` | 9789ea034132 | CANDIDAT_SAIN | QUALIFIE_PHYSIQUE |
+| `20261203-165353-49379a331563` | 49379a331563 | CANDIDAT_SAIN | QUALIFIE_PHYSIQUE |
+| `20261203-170754-e8d5ba600cf1` | e8d5ba600cf1 | CANDIDAT_SAIN | QUALIFIE_PHYSIQUE |
+| `20261203-172254-8b67d10bebf8` | 8b67d10bebf8 | CANDIDAT_SAIN | QUALIFIE_PHYSIQUE |
+| `20261203-173739-cdb228a4ba70` | cdb228a4ba70 | CANDIDAT_SAIN | QUALIFIE_PHYSIQUE |
+| `20261203-205756-c7f67eaf6475` | c7f67eaf6475 | INJOIGNABLE_AVANT | sans verdict |
+| `20261203-205913-49123198930d` | 49123198930d | INJOIGNABLE_AVANT | sans verdict |
+| `20261204-002345-cdb228a4ba70` | cdb228a4ba70 | CANDIDAT_SAIN | QUALIFIE_PHYSIQUE |
+| `20261204-003120-bfc84cd46bd1` | bfc84cd46bd1 | CANDIDAT_SAIN | QUALIFIE_PHYSIQUE |
+| `20261204-005806-cdb228a4ba70` | cdb228a4ba70 | CANDIDAT_SAIN | QUALIFIE_PHYSIQUE |
+| `20261204-011722-0d1be736a2dc` | 0d1be736a2dc | CANDIDAT_SAIN | QUALIFIE_PHYSIQUE |
 
-Capture : console série si câble disponible, sinon boîte noire sur la clé (`tools/reference/extract-blackbox.py --image <clé>`), photos d'écran horodatées pour les étapes visuelles. Symbolisation d'une panne : `tools/reference/symbolise-blackbox.py` avec **ce** `kernel.elf` (le manifeste est vérifié).
+Sur `0d1be736`, les huit contrôles portent sur le SHA démarré, la santé des services critiques, l’auditeur noyau, l’absence de mort de service, le second tour RX RTL8168, le relevé mémoire, le journal sans panique et la continuité du même boot. Le contrôle réseau comptait 429 paquets et 365 restitutions au second tour. Les deux prélèvements de stabilité sont espacés d’environ 123 s. Les contrôles d’endurance longue, de panne secteur et de navigation ont leurs propres protocoles.
 
-## 1. Identification (lève l'incohérence 5700U/5800H)
+## Avant les campagnes OTA de décembre
+
+Le rapport du 13 septembre documente GOP 1920 × 1080, 16 CPU et timers actifs et deux contrôleurs xHCI. `f2398ef5` est sa base de consolidation ; l’archive de ce boot n’embarque ni SHA ni ELF exact. Les essais suivants ont produit des traces du navigateur, de ses services et de la remise de main SMP. Le 25 septembre, le compte rendu de BRDP V1.2 rapporte arrêt et lancement du navigateur, acquittement de redémarrage et retour du contrôle après reboot. Ces archives restent des preuves sur leurs sessions identifiées. [Bring-up du 13 septembre](../TRIGKEY_FLUIDITE_2026-09-13.md) · [Navigation](../ladybird/TRIGKEY_2026-09-13_NAVIGATION.md) · [Services](../ladybird/TRIGKEY_2026-09-14_SERVICES.md) · [Diagnostic SMP](../TRIGKEY_AUDIT_2026-09-15.md) · [Relevé BRDP](../history/STATUS_2026-10-07.md)
+
+## Protocole complémentaire et provenance
+
+Pour la dernière image, le dossier local `constructions/s1796343442-0d1be736a2dc/` contient `manifest-ab.json`, `disque-ab.img`, son fichier SHA-256, `kernel.elf` et `kernel-slot.elf`. Le manifeste de construction porte `proof_level=BUILD_ONLY`. C’est le rapport de démarrage et de santé, dans le dossier `runs/` correspondant, qui apporte la preuve physique. Pour les sources, la topologie et la construction du disque, voir le [laboratoire](PHYSICAL_LAB.md).
+
+## 1. Identification de chaque image
 
 `BOUCHAUD_HWPROBE_CPUID brand="…" family=… model=… stepping=… eax=…` puis le rapport `/diagnostics` (PCI, mémoire, GOP).
-Attendu 5700U : family `0x17`, model `0x68`. Attendu 5800H : family `0x19`, model `0x50`. Recopier la ligne telle quelle dans `TRIGKEY_REFERENCE.md` ; c'est elle qui fait foi, pas l'étiquette commerciale.
+Référence mesurée et provenance : [CPUID du 5800H](TRIGKEY_REFERENCE.md).
 
 Relever aussi : RAM utilisable, liste PCI (NVMe, RTL8168 `10ec:8168`, xHCI, HDA `class=04:03`, iGPU `class=03`), mode GOP courant.
 
@@ -31,7 +71,7 @@ Relever aussi : RAM utilisable, liste PCI (NVMe, RTL8168 `10ec:8168`, xHCI, HDA 
 | 4 | Clavier | `BOUCHAUD_USB_HID_FIL_LANCE` + saisie terminal | touche perdue/répétée |
 | 5 | Souris | `[USB-HID-POINT]` + déplacement fluide | gel du pointeur |
 | 6 | Hotplug USB | débrancher/rebrancher clavier : reprise sans reboot | périphérique perdu |
-| 7–9 | NVMe read/write/flush | `BOUCHAUD_NVME_GREEN`, `NVME_IO_CQE_OK`, écrire un fichier, `sync` | erreur CQE, timeout |
+| 7–9 | Stockage du support USB autorisé | lecture, écriture et vidange sur la clé identifiée | toute écriture interne ou erreur de vidange |
 | 10 | Reboot/persistance | le fichier de l'étape 8 relu identique après reboot | contenu absent/différent |
 | 11 | RTL8168 | `BOUCHAUD_TRIGKEY_RTL8168_DETECTED`, `…_LINK_UP` | pas de lien câble branché |
 | 12–14 | DHCP / DNS / TCP | bail obtenu, résolution d'un nom, connexion TCP | timeout |
@@ -55,7 +95,7 @@ Relever aussi : RAM utilisable, liste PCI (NVMe, RTL8168 `10ec:8168`, xHCI, HDA 
 
 ## 2bis. A/B, rollback et recovery sur la machine (BOUCHAUD_LOADER_AB_V1)
 
-> **Pas prêt.** L'image Trigkey actuelle (`build_trigkey_image.sh`) n'embarque pas encore `serviced`, `healthd`, `updated`, `logd`. Sans eux, aucun candidat n'est confirmé et AB3, AB4 et AB6 échoueraient par construction. Cette adaptation n'est pas faite ; tant qu'elle ne l'est pas, ces étapes restent `NOT_RUN` et ne sont présentées comme prêtes à personne.
+Le constructeur de référence pour cette série est `tools/release/build_trigkey_ab_image.sh`. Le lot LAB contient les services de santé et de mise à jour. AB2, AB6 et AB8 ont chacun leurs propres critères. Le verdict général du laboratoire ne suffit pas à les cocher.
 
 Image : un disque GPT A/B construit par `uefi-image-builder --disque-ab OUT shim.efi meta.img SLOT_A SLOT_B RECOVERY` (même chaîne que `tools/ci/run_ab_rollback.sh`), les ramdisks des slots contenant `serviced`, `healthd`, `updated`, `logd` **en plus** de l'archive Ladybird. Flash sur **clé USB** ; jamais le NVMe interne pour cette campagne.
 
@@ -74,4 +114,4 @@ Ces étapes ne sont **jamais** déclarées PASS sur la foi des preuves QEMU : `N
 
 ## 3. Rapport
 
-Remplir `docs/current/TRIGKEY_CRITERIA_EXAMPLE.json` (copie datée) avec : `manifest.json` (copié), résultat par étape (`PASS/FAIL/NOT_RUN` + preuve), ligne CPUID, journaux/boîte noire en artefacts. Mettre à jour `status.json` → `last_physical` uniquement avec un rapport complet.
+Remplir `docs/current/TRIGKEY_CRITERIA_EXAMPLE.json` (copie datée) avec : `manifest.json` (copié), résultat par étape (`PASS/FAIL/NOT_RUN` + preuve), ligne CPUID, journaux/boîte noire en artefacts. Relier le rapport et le SHA dans le champ `last_physical` de [status.json](status.json).

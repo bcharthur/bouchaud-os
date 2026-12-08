@@ -930,6 +930,18 @@ const ORPHELINES_SUIVIES: usize = 16;
 static ORPHELINES_SUSPECTES: [AtomicU64; ORPHELINES_SUIVIES] =
     [const { AtomicU64::new(0) }; ORPHELINES_SUIVIES];
 
+/// BOUCHAUD_ORPHELINE_EPISODE_V1 -- l'EPISODE « prete » de chaque suspecte :
+/// son `ready_since_ns` a la passe precedente. Il est pose a la premiere
+/// publication (`publie_pret`) et remis a zero a chaque election
+/// (`commutation`). Une tache reellement perdue garde le MEME episode d'une
+/// passe a l'autre ; une tache elue puis reveillee entre deux passes en change.
+/// Une perte se confirme sur deux passes, meme identite ET meme episode.
+static ORPHELINES_EPISODES: [AtomicU64; ORPHELINES_SUIVIES] =
+    [const { AtomicU64::new(0) }; ORPHELINES_SUIVIES];
+/// Suspicions de deux passes sur deux episodes distincts : la tache a ete
+/// elue entre elles. Publie par `[SCHED-RESUME]` (`orph_episodes_distincts`).
+static ORPHELINES_EPISODES_DISTINCTS: AtomicU64 = AtomicU64::new(0);
+
 /// Une seule passe a la fois : deux passes concurrentes se voleraient leurs
 /// suspects et recreeraient le faux positif qu'on vient de supprimer.
 static ORPHELINES_EN_COURS: AtomicBool = AtomicBool::new(false);
@@ -940,23 +952,41 @@ fn etait_suspecte(mot: u64) -> bool {
         .any(|suspecte| suspecte.load(Ordering::Relaxed) == mot)
 }
 
+/// L'episode retenu pour `mot` a la passe precedente.
+fn episode_precedent(mot: u64) -> u64 {
+    ORPHELINES_SUSPECTES
+        .iter()
+        .position(|suspecte| suspecte.load(Ordering::Relaxed) == mot)
+        .map_or(0, |i| ORPHELINES_EPISODES[i].load(Ordering::Relaxed))
+}
+
 fn signale_taches_orphelines() {
     if ORPHELINES_EN_COURS.swap(true, Ordering::Acquire) {
         return;
     }
     let mut vues = [0u64; ORPHELINES_SUIVIES];
+    let mut episodes = [0u64; ORPHELINES_SUIVIES];
     let mut nombre_vues = 0usize;
+    let maintenant_ns = crate::kernel::timer::monotonic_ns();
     let mut confirmees = 0usize;
     for emplacement in 0..registre_longueur() {
         let Some(identite) = registre_id(emplacement) else { continue };
         let Some(tache) = registre_tache_id(identite) else { continue };
+        // BOUCHAUD_ORPHELINE_EPISODE_V1 : un INSTANTANE VALIDE. L'episode
+        // (`ready_since_ns`) et la file (`runq_cpu`) sont lus AVANT la file,
+        // puis tout est relu APRES : une republication vers un autre coeur
+        // (`publie_pret` pose `runq_cpu` puis met en file) ou une election en
+        // cours (retrait de l'entree, puis `on_cpu`) change l'un d'eux -- la
+        // passe ne conclut pas. Une tache reellement perdue ne bouge plus :
+        // son instantane se relit a l'identique.
+        let episode = tache.ready_since_ns.charge();
+        let rq = tache.runq_cpu.charge() as usize;
         if tache.state != TaskState::Ready
             || tache.on_cpu >= 0
             || tache.switching_out.charge()
         {
             continue;
         }
-        let rq = tache.runq_cpu.charge() as usize;
         let Some(id) = crate::arch::x86_64::cpu_local::CpuId::from_index(rq) else { continue };
         // `None` = file verrouillee a cet instant : on ne conclut pas.
         if crate::arch::x86_64::cpu_local::local(id).file_contient(identite.en_mot())
@@ -964,20 +994,42 @@ fn signale_taches_orphelines() {
         {
             continue;
         }
+        core::sync::atomic::fence(Ordering::SeqCst);
+        if tache.state != TaskState::Ready
+            || tache.on_cpu >= 0
+            || tache.switching_out.charge()
+            || tache.runq_cpu.charge() as usize != rq
+            || tache.ready_since_ns.charge() != episode
+            || registre_id(emplacement) != Some(identite)
+        {
+            continue;
+        }
         let mot = identite.en_mot();
         if nombre_vues < ORPHELINES_SUIVIES {
             vues[nombre_vues] = mot;
+            episodes[nombre_vues] = episode;
             nombre_vues += 1;
         }
         // Premiere observation : on la retient, on ne l'annonce pas.
         if !etait_suspecte(mot) {
             continue;
         }
+        // LE MEME EPISODE PRET, PAS SEULEMENT LA MEME TACHE. `ready_since_ns`
+        // n'est pose que s'il vaut zero et n'est remis a zero qu'a l'election :
+        // une tache perdue garde le sien d'une passe a l'autre (zero compris,
+        // si elle n'a jamais ete publiee). Un autre episode prouve une election
+        // entre les deux passes : deux etats transitoires distincts, pas une
+        // perte -- ils sont comptes a part, sans le marqueur fatal.
+        let precedent = episode_precedent(mot);
+        if precedent != episode {
+            ORPHELINES_EPISODES_DISTINCTS.fetch_add(1, Ordering::Relaxed);
+            continue;
+        }
         confirmees += 1;
         let (jetees_gen, jetees_non_eligibles) = pick_jetees(rq);
         crate::serial_println!(
             "[SCHED-ORPHELINE] tid={} slot={} gen={} rq={} aff={:#x} idle={} file_len={} \
-jetees_generation={} jetees_non_eligibles={}",
+jetees_generation={} jetees_non_eligibles={} pret_depuis_us={}",
             tache.tid,
             identite.emplacement(),
             identite.generation(),
@@ -987,11 +1039,16 @@ jetees_generation={} jetees_non_eligibles={}",
             crate::arch::x86_64::cpu_local::local(id).run_queue_len(),
             jetees_gen,
             jetees_non_eligibles,
+            if episode == 0 { 0 } else { maintenant_ns.saturating_sub(episode) / 1_000 },
         );
     }
     for (indice, suspecte) in ORPHELINES_SUSPECTES.iter().enumerate() {
         suspecte.store(
             if indice < nombre_vues { vues[indice] } else { 0 },
+            Ordering::Relaxed,
+        );
+        ORPHELINES_EPISODES[indice].store(
+            if indice < nombre_vues { episodes[indice] } else { 0 },
             Ordering::Relaxed,
         );
     }
@@ -1165,8 +1222,10 @@ fn resume_ordonnancement() {
         }
     }
     crate::serial_println!(
-        "[SCHED-RESUME] coeurs={} au_repos={} en_file={} taches={} pretes={} bloquees={} sur_coeur={} remises={}",
-        coeurs, au_repos, en_file, vivantes, pretes, bloquees, sur_coeur, pick_remises(),
+        "[SCHED-RESUME] coeurs={} au_repos={} en_file={} taches={} pretes={} bloquees={} \
+orph_episodes_distincts={} sur_coeur={} remises={}",
+        coeurs, au_repos, en_file, vivantes, pretes, bloquees,
+        ORPHELINES_EPISODES_DISTINCTS.load(Ordering::Relaxed), sur_coeur, pick_remises(),
     );
 }
 

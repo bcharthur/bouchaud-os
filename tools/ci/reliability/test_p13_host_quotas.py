@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from p13_kvm_host_preflight import compte_coeurs_physiques, controle, quota_cpus, quotas_parents
+from p13_kvm_host_preflight import compte_coeurs_physiques, controle, exigences, quota_cpus, quotas_parents
 
 
 class QuotasHote(unittest.TestCase):
@@ -55,3 +55,20 @@ class QuotasHote(unittest.TestCase):
     def test_affinite_smp4_insuffisante_meme_sans_quota(self):
         self.assertTrue(controle(2, None, 4, True, [], True, 0))
         self.assertIsNone(compte_coeurs_physiques([0, 1], self.racine))
+
+
+class Exigences(unittest.TestCase):
+    def test_smp8_heberge_est_une_classe_nommee(self):
+        e = exigences(True, 8, True)
+        self.assertEqual(e, {"natif": False, "capacite_min": 4, "dedie": False, "classe": "SMP8_TCG_HEBERGE"})
+
+    def test_dedie_inchange(self):
+        d = exigences(True, 8, False)
+        self.assertEqual((d["classe"], d["natif"], d["dedie"], d["capacite_min"]), ("SMP8_DEDIE", True, True, 8))
+        self.assertTrue(exigences(False, 4, False)["natif"])
+        self.assertFalse(exigences(True, 4, False)["natif"])
+
+    def test_heberge_refuse_hors_endurance_smp8(self):
+        for args in ((False, 8, True), (True, 4, True)):
+            with self.assertRaises(ValueError):
+                exigences(*args)

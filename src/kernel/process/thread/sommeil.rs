@@ -455,6 +455,8 @@ fn arme_si_interactive(deadline_ns: u64) {
     }
     if coeur == local_cpu() {
         crate::arch::x86_64::smp::avance_pour_sommeil_interactif(deadline_ns);
+    } else {
+        INTERACTIVES_DISTANTES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -607,8 +609,34 @@ pub fn sert_echeances_au_vecteur_local() {
     // lockdep, garde de registre ou shootdown ne lance pas de scan.
     if !crate::kernel::scheduler::preempt::preemption_noyau_sure()
         || transition_ouverte_sans_passation(local_cpu())
-    { return; }
+    {
+        note_balayage_refuse();
+        return;
+    }
     wake_sleepers_depuis_irq();
+}
+
+// DIAGNOSTIC #407 -- sans effet sur l'ordonnancement. Un balayage DU refuse a
+// l'IRQ (section non preemptible) date une serie ; le prochain balayage reel,
+// quel que soit son chemin, la clot (`wake_sleepers`). Mesure KVM SMP4 :
+// series <= 1 ms, et un balayage differe en fin d'appel systeme n'en aurait
+// servi qu'une sur 50 -- ce n'est pas la cause des reveils tardifs de 2 ms.
+static BALAYAGES_REFUSES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static BALAYAGE_REFUSE_DEPUIS_NS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static BALAYAGE_REFUS_PIRE_NS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static INTERACTIVES_DISTANTES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+fn note_balayage_refuse() {
+    use core::sync::atomic::Ordering::Relaxed;
+    BALAYAGES_REFUSES.fetch_add(1, Relaxed);
+    let _ = BALAYAGE_REFUSE_DEPUIS_NS.compare_exchange(0, crate::kernel::timer::monotonic_ns(), Relaxed, Relaxed);
+}
+
+/// `(balayages dus refuses a l'IRQ, pire serie de refus ns, sommeils
+/// interactifs attaches a un AUTRE coeur que celui qui s'endort)`.
+pub fn compteurs_refus_balayage() -> [u64; 3] {
+    use core::sync::atomic::Ordering::Relaxed;
+    [BALAYAGES_REFUSES.load(Relaxed), BALAYAGE_REFUS_PIRE_NS.load(Relaxed), INTERACTIVES_DISTANTES.load(Relaxed)]
 }
 
 /// `(soi, autre, irq, inactif)` : reveils tardifs par contexte de balayage.
@@ -622,6 +650,10 @@ fn wake_sleepers() {
     // Le raccourci : une charge atomique au lieu d'un balayage complet.
     if !PROCHAINE_ECHEANCE.commence_balayage(now) {
         return;
+    }
+    let refuse = BALAYAGE_REFUSE_DEPUIS_NS.swap(0, core::sync::atomic::Ordering::Relaxed);
+    if refuse != 0 {
+        BALAYAGE_REFUS_PIRE_NS.fetch_max(now.saturating_sub(refuse), core::sync::atomic::Ordering::Relaxed);
     }
     // Comme la borne globale : retirer seulement les bornes dues AVANT
     // le scan, puis fetch_min. Un armement concurrent ne peut être écrasé.

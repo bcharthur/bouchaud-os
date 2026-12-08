@@ -2,7 +2,14 @@
 
 `BOUCHAUD_LAB_PHYSIQUE_V1`. Construire, signer, déployer, redémarrer, qualifier et rétablir des candidats sur le Trigkey Speed S5, **depuis un commit Git, sans intervention**, pendant que le développement continue.
 
-**État : IMPLÉMENTÉ, compilé, tests HOST verts. PHYSICAL = NOT_RUN.** Aucune étape ci-dessous n'a encore été jouée sur le Trigkey.
+**État au 4 décembre.** Le laboratoire est intégré depuis #396. Les huit contrôles ont qualifié l’image composée `0d1be736`, sur USB A/B, avec `cdb228a4` dans le slot de secours. La chronologie inclut aussi les gels, retours au slot précédent et tentatives sans installation. [Campagnes et SHA](TRIGKEY_CAMPAIGN.md)
+
+## Réseau et publication du canal LAB
+
+Le déploiement observé utilise le Trigkey en Ethernet vers la box et le PC en Wi-Fi. Le collecteur de #398 vérifie l’annonce de découverte, puis l’identité du pair BRDP. La télémétrie vise le pair authentifié. Le miroir sert une release LAB signée. Le câble en lien local demeure le secours. Le chemin PC en Ethernet a été répété sous KVM (13/13 sur l’image de banc `14b644e5`). La continuité après une vraie extinction prolongée du PC demande sa propre observation. [Campagne réseau](https://github.com/bcharthur/bouchaud-os/pull/398#issuecomment-7379102407)
+
+Le 3 décembre, `update-status` est resté muet avant deux comparaisons Wikipédia. L’ancien outil publiait avant de vérifier la joignabilité et pouvait laisser `49123198` disponible pour un cycle OTA ultérieur. Les deux rapports portent `INJOIGNABLE_AVANT`. Une installation de ce SHA par cet incident n’est pas établie. Dans #398, `cec67be4` vérifie la cible avant publication et remet le canal sur la release du dernier sain après une fin sans qualification. Servir une séquence déjà installée donne `AJour`. Rétablir volontairement un ancien **contenu** après une installation confirmée utilise au contraire une **nouvelle séquence**. [Correctif du miroir et tests](https://github.com/bcharthur/bouchaud-os/commit/cec67be460dcd1af913afeaa780f6ffebc90f868)
+
 
 ## Principe : aucune seconde infrastructure
 
@@ -28,10 +35,11 @@ L'orchestrateur `tools/lab/bplab.py` ne fait que les enchaîner. Bibliothèque s
 - Anti-retour intact : chaque candidat a une séquence neuve (horloge, strictement croissante). « Revenir au dernier sain » après un candidat confirmé mais disqualifié = republier son commit **sous une séquence neuve** (`bplab retablir`), jamais redescendre.
 - Qualification : `QUALIFIE_PHYSIQUE` seulement si **tous** les contrôles sont `PASS`. Un contrôle sans donnée est `NOT_RUN` et donne `INCOMPLET`. Contrôles : SHA démarré = candidat, santé des services critiques confirmée, auditeur noyau sain, aucune mort de service, RTL8168 au second tour d'anneau, relevé mémoire, journal série sans panique, même démarrage et horloge qui avance après `stabilite_s`.
 
-## Cycle d'un candidat
+## Cycle d’un candidat avec les outils de #398
 
 ```text
 bplab deployer <commit>
+  ├ vérifie la joignabilité BRDP avant toute construction ou publication
   ├ arbre de construction du labo (worktree détaché, cache cargo conservé) → image lab, séquence N
   ├ fabrique_release --canal lab --cle-lab → releases/N → canal/lab (lien atomique)
   ├ BRDP update status (boot_id avant) → BRDP ota verifier
@@ -40,7 +48,8 @@ bplab deployer <commit>
   │     silence > gel_s : alimentation cycle (prise pilotée) ; 3 cycles max = 3 essais du chargeur
   ├ verdict de bascule : CANDIDAT_SAIN | SANS_SANTE | ROLLBACK | RECOVERY | NON_INSTALLE | INJOIGNABLE
   └ qualification matérielle (t0, t0 + stabilite_s) → QUALIFIE_PHYSIQUE → etat.json:dernier_sain
-        sinon : retablir (dernier sain, séquence neuve)
+        sinon : remettre le miroir sur la release du dernier sain
+        rétablissement du contenu après bascule confirmée : séquence neuve
 ```
 
 Tout se passe dans le processus hôte. `bplab file ajoute <commit>` dépose une demande et rend la main ; `bplab travailleur` (lancé une fois, en arrière-plan) les traite une par une. `bplab etat` donne le résumé en une lecture. **Personne n'attend activement.**
@@ -146,9 +155,9 @@ Le chargeur ne revient au slot sain qu'**au démarrage suivant**. Un noyau figé
   - Retirer les ouvertures exclusives du préchargeur (`9e8b2a68`) ne suffisait pas. Ce changement reste en place, car il est sans effet de bord.
 - **Même démarrage, sans passage.** La télémétrie reproduit le défaut connu du premier tour d'anneau RTL8168 : réception bloquée à 64 trames de 12 à environ 20 s, puis reprise de degré 3. Le bail DHCP a été obtenu (`192.168.137.211`), puisque l'agent OTA a interrogé le miroir. L'émission s'arrête ensuite entre 32 et 37 s.
 
-## Limites connues
+## Limites observées lors du premier bring-up (1er décembre)
 
-- **Bloqueur de `QUALIFIE_PHYSIQUE` : la boîte noire n'est pas persistée sur une clé A/B.** Le disque A/B n'a pas de partition `BOUCHAUD-BLACKBOX`. Lui en ajouter une ne suffirait pas : quand la boîte noire prend une clé, le pilote lui cède le volume (`BOUCHAUD_USB_STOCKAGE_CEDE`), et META ou STATE deviendraient inaccessibles. Une seconde clé, elle, est refusée en écriture par `cle-usb-test`. L'auditeur noyau rend donc `AUDIT_BLACKBOX_PERSISTENCE_STALL`, et le contrôle `auditeur_noyau_sain` échoue, à raison. Correctif à faire dans le pilote USB : servir l'enregistreur de vol et le volume sur le même support.
+- **Bloqueur initial de `QUALIFIE_PHYSIQUE` : la boîte noire n'est pas persistée sur une clé A/B.** Le disque A/B n'a pas de partition `BOUCHAUD-BLACKBOX`. Lui en ajouter une ne suffirait pas : quand la boîte noire prend une clé, le pilote lui cède le volume (`BOUCHAUD_USB_STOCKAGE_CEDE`), et META ou STATE deviendraient inaccessibles. Une seconde clé, elle, est refusée en écriture par `cle-usb-test`. L'auditeur noyau rend donc `AUDIT_BLACKBOX_PERSISTENCE_STALL`, et le contrôle `auditeur_noyau_sain` échoue, à raison. Ce constat est daté du premier bring-up. Les campagnes suivantes ont satisfait le contrôle de l’auditeur. Voir le [registre des campagnes](TRIGKEY_CAMPAIGN.md).
 
 - Image antérieure à `BOUCHAUD_LAB_RESEAU_AUTONOME_V1` : BRDP n'écoute que sur l'adresse LAB (`169.254.x.y`), sans annonce ni `lab prouve` ; elle reste pilotable en câble direct (`cible_secours`), pas sur le réseau domestique.
 - La source OTA poussée vit en RAM : un redémarrage l'oublie, `bplab deployer` la repousse.

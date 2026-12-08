@@ -1,5 +1,7 @@
 # Couche reseau Bouchaud OS — recapitulatif (cloture)
 
+> Archive · premier parcours de la pile. Pour le périmètre du 4 décembre 2026, consulter la [référence courante](current/NETWORK_STORAGE.md).
+
 > **HISTORIQUE.** Recapitulatif de cloture du premier lot reseau. L'etat a
 > change depuis : TLS 1.3 est implemente ([README_TLS.md](README_TLS.md)), la
 > pile est organisee par couches sous `src/net/` (`link/`, `internet/`,

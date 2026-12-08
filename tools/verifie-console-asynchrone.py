@@ -268,7 +268,7 @@ def verifie(racine: Path) -> list[str]:
     # repere (position d'ecriture de l'anneau), ne sort que lorsque la lecture
     # l'a atteint, la plus ancienne d'abord, avant la tete et jamais au milieu
     # d'un enregistrement entame ; le chemin synchrone fusionne de meme.
-    dif = corps(u, "differe")
+    dif = corps(u, "range_differee")
     mure = corps(u, "vide_differee_mure")
     entiere = corps(u, "vide_console_entiere")
     if not re.search(r"if !entame \{\s*fait = vide_differee_mure\(\);\s*\}\s*if !fait \{\s*fait = avance_tete\(CONSOLE_MORCEAU, debut\)\.is_some\(\);\s*\}", v) \
@@ -362,7 +362,7 @@ def verifie(racine: Path) -> list[str]:
     if not re.search(r"CONSOLE_FILE_PLACE\.saute\(vu, ticket\)", corps_boucle):
         f.append(f"{UART} : une tete de file figee bloque les suivants sans fin")
     rg = corps(u, "range_console")
-    if not re.search(r"let fait = super::file_place::tient\(CONSOLE_OCTETS - CONSOLE\.occupation\(\), total, reserve\)\s*&& CONSOLE\.range_morceaux\(", rg):
+    if not re.search(r"let fait = super::file_place::tient\(CONSOLE_OCTETS - CONSOLE\.occupation\(\), total, reserve\)\s*&& marqueurs_publies\s*&& CONSOLE\.range_morceaux\(", rg):
         f.append(f"{UART} : `range_console` ignore la reserve d'urgence")
     fp = src[FILE_PLACE]
     if "self.servi.fetch_max(ticket.saturating_add(1), Ordering::AcqRel);" not in fp \
@@ -433,7 +433,7 @@ NEGATIFS = [
     # 12 : tete figee jamais sautee
     (UART, "            && CONSOLE_FILE_PLACE.saute(vu, ticket)", "            && false"),
     # 12 : reserve ignoree
-    (UART, "    let fait = super::file_place::tient(CONSOLE_OCTETS - CONSOLE.occupation(), total, reserve)\n        && CONSOLE.range_morceaux(",
+    (UART, "    let fait = super::file_place::tient(CONSOLE_OCTETS - CONSOLE.occupation(), total, reserve)\n        && marqueurs_publies\n        && CONSOLE.range_morceaux(",
      "    let fait = CONSOLE.range_morceaux("),
     # 12 : file qui recule
     (FILE_PLACE, "self.servi.fetch_max(ticket.saturating_add(1), Ordering::AcqRel);", "self.servi.store(ticket.saturating_add(1), Ordering::Release);"),
@@ -488,7 +488,7 @@ NEGATIFS = [
     (ANNEAU, "        if repere <= lus && choix.map_or(true, |(_, cle)| (repere, numero) < cle) {",
      "        if repere <= lus && choix.map_or(true, |(_, cle)| repere < cle.0) {"),
     # 6 (V2) : numero d'ordre absent de l'enregistrement
-    (UART, "            pose(&repere);\n            pose(&numero);\n            pose(octets);", "            pose(&repere);\n            pose(octets);"),
+    (UART, "        pose(&repere);\n        pose(&numero);\n        pose(octets);", "        pose(&repere);\n        pose(octets);"),
     # 6 : ligne differee sans repere
     (UART, "    let repere = (CONSOLE.ecrits() as u64).to_le_bytes();", "    let repere = 0u64.to_le_bytes();"),
     # 6 : le repere emis avec la ligne

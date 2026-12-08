@@ -1,40 +1,31 @@
-# Trigkey : installation native et mise à jour automatique — état réel
+# Installation et mise à jour du Trigkey
 
-État au 2026-11-12. Cible : Trigkey Speed S5 (Ryzen 7 5700U, 32 Go, NVMe, RTL8168).
+Le système de référence démarre sur une **clé USB A/B**. Le Ryzen 7 5800H est identifié par CPUID. Le NVMe interne reste protégé au niveau transport. Le constructeur A/B embarque les services natifs et l’agent OTA. L’outil serveur installé au laboratoire incorpore des changements de #398 encore en revue sur GitHub.
 
-**Aucune installation ni mise à jour n'a été faite sur le Trigkey réel.**
-Toutes les preuves ci-dessous sont **HOST** (tests sur la machine de construction) ou **QEMU TCG/OVMF** (CI GitHub).
-Aucune ne vaut preuve **PHYSICAL**.
+La dernière installation observée a écrit le slot inactif, vérifié le contenu, démarré `0d1be736` et confirmé sa santé. Le slot B contient `cdb228a4`. Pour retrouver la séquence exacte et le verdict, consulter le [journal physique](TRIGKEY_CAMPAIGN.md). Pour le choix du slot et la distinction entre rollback local et nouvelle installation signée, consulter la [politique de récupération](UPDATE_RECOVERY.md). Le [guide de première utilisation](TRIGKEY_PREMIERE_UTILISATION.md) décrit le parcours du laboratoire.
 
-Aucun candidat installable n'est qualifié aujourd'hui. Il manque :
+## Dossier technique des phases de novembre
 
-- une clé de production engagée ;
-- un slot complet (Ladybird, DOOM, bureau) ;
-- un agent de mise à jour réseau ;
-- un installateur A/B audité.
-
-Niveaux de preuve, à ne jamais confondre : HOST, QEMU TCG, QEMU KVM, OVMF, VIRGL, PHYSICAL.
-
-## État par phase
+Les verdicts ci-dessous sont ceux des bancs à leur date. Les procédures d’installation sur image disque concernent un support dédié de test. Le support employé pour les campagnes physiques est la clé USB identifiée. [Protections de la clé](TRIGKEY_CLE_USB_TEST.md)
 
 | Phase | Objet | État | Preuve |
 |---|---|---|---|
 | 0 | Fusion #300/#301/#302/#304, main vérifiée | **FAIT** | CI au SHA exact |
-| 0 | « Unix & Filesystem Reliability » en check requis | **ACTION HUMAINE** | API 403 (droits admin) |
+| 0 | « Unix & Filesystem Reliability » en check requis | Hors des quatre contextes requis au 4 décembre | API de protection de main |
 | 1 | Disposition ESP / META / SYS-A / SYS-B / RECOVERY | **FAIT** (image) | QEMU TCG/OVMF (`trigkey-ab-preflight`, `run_ab_rollback.sh`) |
 | 1 | Partition STATE | **FAIT** (image) | QEMU TCG/OVMF (`run_state_ab.sh`) |
 | 2 | Installateur SSD dédié (hôte Linux) | **FAIT**, jamais lancé sur un vrai disque | HOST (13 tests) + QEMU TCG/OVMF (`run_installe_ssd_qemu.sh`) |
 | 3 | Image de livraison unique (A/B + STATE, services, compositeur, DOOM, Ladybird, /etc, OTA stable) | **FAIT** ; Ladybird prouvé seulement dans le job CI qui a l'artefact | QEMU TCG/OVMF, image exacte, gestes réels (`test_livraison_qemu.py`) |
 | 4 | Release signée, canaux, promotion | **FAIT (outillage)**, bloqué par la clé | HOST (31 tests, dont témoins négatifs) + QEMU TCG (banc A/B) |
 | 5 | Agent OTA : vérification signée périodique | **TRANCHE 1 FAITE** (vérifie, n'installe pas) | HOST (`test_ota.rs`) + QEMU TCG (`run_ab_rollback.sh ota-verifie`, serveur HTTP hôte) |
-| 5 | Agent OTA : téléchargement HTTPS, reprise, installation, redémarrage consenti, santé, rollback | **DÉMONTRÉ EN QEMU** (non qualifié en physique) | QEMU TCG (`run_ab_rollback.sh ota-complet` et `ota-rollback`) |
+| 5 | Agent OTA : téléchargement HTTPS, reprise, installation, redémarrage consenti, santé, rollback | Scénarios de panne en QEMU. Installation OTA LAB observée sur USB réel | QEMU TCG (`run_ab_rollback.sh ota-complet` et `ota-rollback`) |
 | 6 | Ed25519, anti-retour, refus sans clé | **FAIT** | HOST + QEMU TCG |
 | 6 | Rotation et révocation de clé | **PROCÉDURE** | aucun banc |
 | 7 | Rollback, recovery | **FAIT** | QEMU TCG (`run_ab_rollback.sh`, 11 scénarios) |
 | 8 | Persistance à travers coupures et changement de slot | **FAIT** | QEMU TCG/OVMF (`run_state_ab.sh` : A, A, B ; compteur 1, 2, 3) |
-| 9 | Réseau RTL8168, DHCP, DNS, TLS, horloge | **BLOCKED_PHYSICAL** | QEMU seulement (autres NIC) |
+| 9 | Réseau RTL8168, DHCP, DNS, TLS, horloge | LAN et pages HTTPS exercés sur images de lot. Chaque refus TLS et scénario d’horloge garde son propre niveau. | [Campagnes physiques](TRIGKEY_CAMPAIGN.md) |
 | 10 | `bo-update status|historique|verifier|consentir` (Terminal) | **FAIT** | compile, garde des commandes ; exécution QEMU : voir ci-dessous |
-| 11 | Qualification physique | **BLOCKED_PHYSICAL** | procédures ci-dessous |
+| 11 | Qualification physique | Huit contrôles LAB sur `0d1be736` | [Rapports par SHA](TRIGKEY_CAMPAIGN.md) |
 | 12 | Scripts Windows | **NON FAIT** | procédure manuelle ci-dessous |
 
 Détail des lignes marquées « voir ci-dessous » :
@@ -226,7 +217,7 @@ Changements de comportement apportés par cette campagne :
   - HOST : `tools/update/test_ota.rs`. Il couvre les cas « disponible », « à jour » et « installation neuve », plus des témoins de refus : aucune clé, autre clé, octet ou bit altéré, rétrogradation signée, autre matériel, v1, non canonique, registre illisible.
   - QEMU TCG : `run_ab_rollback.sh ota-verifie`, avec une carte e1000 et le réseau utilisateur de QEMU. L'hôte sert six sources. Le banc exige exactement six verdicts : `ok` disponible (1001), `egal` à jour (1000), `vieux` rétrograde, `arm` matériel incompatible, `autre` signature non fiable, `absent` injoignable. Il exige aussi qu'**aucune** installation ne démarre et que le serveur ait réellement été sollicité.
   - **Défaut trouvé par ce banc et corrigé** : un 404 était lu comme un corps de manifeste.
-- **Non qualifié** : TLS vers github.com depuis le Trigkey (RTL8168, horloge, racines) reste `BLOCKED_PHYSICAL`.
+- **Non qualifié** : la mise à jour de production par le canal stable doit être éprouvée avec sa clé et son image. Les visites de GitHub par Ladybird et les installations OTA du canal LAB ont des preuves physiques séparées.
 
 ## Ce qui est en place
 
@@ -283,40 +274,6 @@ Voir `UPDATE_RECOVERY.md` § « Authenticité ≠ anti-rollback ».
 
 **Aujourd'hui, toute exécution du workflow est refusée par la garde.** Le motif est `aucune_cle_de_production_engagee`, et ce refus est voulu.
 
-## Actions humaines (rien de cela n'a été fait en ton nom)
-
-### 1. Check requis (droits administrateur du dépôt)
-
-Settings → Branches (ou Rules) → règle de `main` → « Require status checks to pass ». Ajouter les checks du workflow **Unix & Filesystem Reliability**.
-
-L'API a répondu 403 à cette session : c'est une action d'administrateur.
-
-### 2. Clé de signature de production (hors ligne)
-
-1. Sur une machine hors ligne, jamais un runner, jamais le Trigkey :
-   ```
-   openssl genpkey -algorithm ed25519 -out release-2026-11.pem
-   python3 tools/release/cle_publique.py release-2026-11.pem --nom release-2026-11
-   ```
-2. Coller la ligne affichée dans `src/kernel/update/cles_production.rs`.
-   - Passer par une PR relue.
-   - Seule la moitié **publique** va dans le dépôt.
-3. Sauvegarder la clé privée hors ligne, en deux copies chiffrées.
-   - Sa perte interdit toute nouvelle release vers les machines existantes, sauf réinstallation.
-
-### 3. Environnements GitHub
-
-Settings → Environments :
-
-- **`trigkey-testing`**
-  - Relecteur requis : toi.
-  - Branches de déploiement : `main` seulement.
-  - Secret `BOUCHAUD_RELEASE_ED25519_PEM` = contenu PEM de la clé privée.
-- **`trigkey-stable`**
-  - Relecteur requis : toi.
-  - Branches : `main` seulement.
-  - Aucun secret nécessaire : la promotion ne re-signe pas.
-
 ### 4. Rotation et révocation
 
 - **Rotation.** Elle se fait en trois étapes :
@@ -326,46 +283,6 @@ Settings → Environments :
 - **Révocation.** Retirer l'ancienne clé de `cles_production.rs` dans une release suivante.
   - Une machine qui n'a pas reçu cette release fait encore confiance à l'ancienne clé.
   - Aucun banc ne prouve encore ce scénario.
-
-## Opérations physiques (BLOCKED_PHYSICAL)
-
-Ces opérations sont à faire par toi, sur place.
-
-**Aucune écriture NVMe sur un disque contenant des données importantes.**
-
-1. **Clé USB d'essai (`cle-usb-test`), sans risque pour le NVMe.**
-   - Procédure : `TRIGKEY_CLE_USB_TEST.md`.
-   - Les écritures vers ATA et NVMe sont refusées au niveau du transport (`tools/verifie-ecriture-interne.py`, 16 mutations témoins).
-   - L'installateur ne peut donc rien écrire en interne dans ce mode.
-   - À relever :
-     - démarrage UEFI ;
-     - détection RTL8168, DHCP, DNS, TLS, horloge ;
-     - écran, clavier et souris.
-2. **NVMe de test vierge (ou disque dont la perte est acceptée).**
-   - À faire seulement après les phases 2, 3 et 5.
-   - L'installateur A/B à venir exigera l'identité exacte du disque (modèle, numéro de série, taille), tapée par toi.
-3. **Cycle de mise à jour réel.**
-   - Publier une release `testing`.
-   - L'installer depuis le Trigkey et redémarrer, avec ton consentement.
-   - Vérifier le commit de santé et la montée du plancher.
-   - Provoquer un échec (coupure pendant l'écriture), puis vérifier le rollback.
-4. **Coupures secteur.**
-   - Pendant `write`, pendant `finish`, et entre le commit A/B et le plancher.
-   - Le système attendu est l'ancien ou le nouveau, jamais un état intermédiaire (prouvé en HOST et QEMU, pas en PHYSICAL).
-
-## Procédure Windows → Trigkey
-
-La procédure complète est dans `TRIGKEY_PREMIERE_UTILISATION.md` : préparation du poste, clé de validation, installation sur SSD dédié, checklist physique, retour arrière, configuration GitHub, mise à jour au quotidien.
-
-- **Scripts** (`tools/windows/`) :
-  - `Build-BouchaudOS.ps1`, `Test-BouchaudOS.ps1`, `Prepare-TrigkeyUSB.ps1`, `Release-BouchaudOS.ps1` ;
-  - ils orchestrent dans WSL 2 les mêmes outils Linux que la CI.
-- **Niveau de preuve** : **non qualifiés sur Windows**.
-  - La CI exécute sous `pwsh` les chemins de refus de `Prepare-TrigkeyUSB.ps1`, avec des disques simulés (`tools/ci/test-scripts-windows-trigkey.ps1`).
-  - Aucune écriture physique n'a été faite.
-- **Côté Trigkey** : l'agent OTA de l'image livrée vérifie, télécharge et prépare la release **stable**, puis attend `bo-update consentir`.
-  - Prouvé en QEMU seulement (`ota-complet`, `ota-rollback`, test de livraison).
-  - Rien n'est fait sur le matériel.
 
 ## Risques de perte de données
 

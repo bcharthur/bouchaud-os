@@ -89,17 +89,46 @@ def controle(allowed: int, quota: float | None, min_cpus: int, kvm: bool, tools:
     return errors
 
 
+def exigences(tcg_endurance: bool, min_cpus: int, heberge: bool) -> dict:
+    """PURE. Ce que l'hote doit prouver.
+
+    - P13 KVM dedie et endurance SMP8 dediee : Linux natif, `min_cpus` coeurs
+      PHYSIQUES distincts, hote declare dedie ;
+    - endurance SMP4 hebergee : quatre CPU logiques ;
+    - endurance SMP8 HEBERGEE (decision d'Arthur, 2026-12-03 : runner GitHub
+      standard, sans frais, sans runner auto-heberge) : la topologie SMP8 du
+      systeme invite sous TCG, sur les quatre CPU logiques d'un runner
+      standard. C'est une preuve de CORRECTION SMP8 (huit coeurs invites,
+      scenario, budgets inchanges), PAS une preuve de performance sur huit
+      coeurs dedies : la classe publiee le dit (`SMP8_TCG_HEBERGE`), et la
+      surreservation est chiffree.
+    """
+    if heberge and not (tcg_endurance and min_cpus == 8):
+        raise ValueError("--heberge ne vaut que pour l'endurance TCG SMP8")
+    if heberge:
+        return {"natif": False, "capacite_min": 4, "dedie": False, "classe": "SMP8_TCG_HEBERGE"}
+    natif = not tcg_endurance or min_cpus == 8
+    return {"natif": natif, "capacite_min": min_cpus, "dedie": natif,
+            "classe": ("SMP8_DEDIE" if tcg_endurance else f"P13_KVM_DEDIE_{min_cpus}") if natif else f"SMP{min_cpus}_TCG_HEBERGE"}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--min-cpus", type=int, default=8)
     ap.add_argument("--output", type=Path, default=Path("p13-host-preflight.json"))
     ap.add_argument("--tcg-endurance", action="store_true", help="admission TCG SMP4 ou SMP8")
     ap.add_argument("--cpu-pid", type=int, default=0, help="inspecter aussi l’affinité du PID du service")
+    ap.add_argument("--heberge", action="store_true",
+                    help="endurance TCG SMP8 sur runner GitHub standard (classe SMP8_TCG_HEBERGE)")
     ns = ap.parse_args()
     if ns.min_cpus < 1 or ns.cpu_pid < 0:
         ap.error("CPU minimal et PID invalides")
     if ns.tcg_endurance and ns.min_cpus not in (4, 8):
         ap.error("l’admission d’endurance vise SMP4 et SMP8")
+    try:
+        exige = exigences(ns.tcg_endurance, ns.min_cpus, ns.heberge)
+    except ValueError as exc:
+        ap.error(str(exc))
 
     errors = []
     try:
@@ -125,7 +154,7 @@ def main() -> int:
         virtualisation = virt.stdout.strip()
     except OSError:
         virtualisation = ""
-    natif_exige = not ns.tcg_endurance or ns.min_cpus == 8
+    natif_exige = exige["natif"]
     if natif_exige and virtualisation != "none":
         errors.append(f"exécution Linux native requise : {virtualisation or 'indéterminée'}")
     required = ["qemu-system-x86_64", "python3", "bash", "gcc", "git"]
@@ -153,8 +182,8 @@ def main() -> int:
     capacite = (coeurs_physiques or 0) if natif_exige else len(affinity)
     if natif_exige and coeurs_physiques is None:
         errors.append("topologie CPU physique illisible")
-    errors.extend(controle(capacite, quota, ns.min_cpus, kvm is not False, missing,
-                           dedicated or not natif_exige, load))
+    errors.extend(controle(capacite, quota, exige["capacite_min"], kvm is not False, missing,
+                           dedicated or not exige["dedie"], load))
     try:
         sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
     except (OSError, subprocess.CalledProcessError):
@@ -168,7 +197,9 @@ def main() -> int:
             "virtualisation": virtualisation, "service_pid": ns.cpu_pid or None,
             "accelerator": "tcg" if ns.tcg_endurance else "kvm",
             "kvm_accessible": kvm, "kvm_error": kvm_error, "dedicated_confirmed_by_operator": dedicated,
-            "minimum_cpu": ns.min_cpus, "errors": errors, "status": "PRECHECK_OK" if not errors else "PRECHECK_REFUSED"}
+            "minimum_cpu": ns.min_cpus, "classe": exige["classe"],
+            "surreservation_invite_sur_hote": round(ns.min_cpus / len(affinity), 2) if affinity else None,
+            "errors": errors, "status": "PRECHECK_OK" if not errors else "PRECHECK_REFUSED"}
     ns.output.parent.mkdir(parents=True, exist_ok=True)
     ns.output.write_text(json.dumps(info, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(info["status"] + " sha=" + str(sha) + " logical_cpus=" + str(len(affinity)) + " physical_cores=" + str(coeurs_physiques) + " quota=" + str(quota))

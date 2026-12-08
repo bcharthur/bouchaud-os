@@ -53,6 +53,11 @@ CORRIGE = "exige \"chaque rejet injecte remis (remises ${REMISES:-?} >= injectes
 BANNIERE = (OPTION + "\n    crate::serial_println!(\"BOUCHAUD_IMAGE_TEMOIN feature=banc-rejet-election "
             "livrable=non qualifiable=non\");")
 SONDE = "exige \"la sonde a fini, tous ses ecrivains a zero\""
+# BOUCHAUD_ORPHELINE_EPISODE_V1 : le detecteur relit son instantane et ne
+# confirme une perte que sur le MEME episode pret (deux passes).
+RELU = ("            || tache.runq_cpu.charge() as usize != rq\n"
+        "            || tache.ready_since_ns.charge() != episode\n")
+MEME_EPISODE = "        if precedent != episode {\n            ORPHELINES_EPISODES_DISTINCTS.fetch_add(1, Ordering::Relaxed);\n            continue;\n        }"
 
 
 def corps(source: str, signature: str) -> str:
@@ -102,6 +107,9 @@ def verifie(t: dict) -> list:
         fautes.append("Cargo.toml : l'option banc-rejet-election ne doit exister que hors de default.")
     if TEMOIN not in t["banc"] or CORRIGE not in t["banc"] or SONDE not in t["banc"]:
         fautes.append("run_rejet_election.sh : l'exigence du temoin ou du bras corrige a change.")
+    if RELU not in t["diag"] or MEME_EPISODE not in t["diag"] or "orph_episodes_distincts={}" not in t["diag"]:
+        fautes.append("diagnostic_stall.rs : le detecteur d'orphelines ne relit plus son instantane, "
+                      "ou confirme sans exiger le meme episode pret.")
     if BANNIERE not in t["main"] or "grep -aq 'BOUCHAUD_IMAGE_TEMOIN feature=banc-rejet-election'" not in t["banc"]:
         fautes.append("banc : l'image de banc ne se declare plus non livrable, ou le banc ne l'exige plus.")
     return fautes
@@ -128,6 +136,9 @@ def negatifs(t: dict) -> tuple:
         ("remises non exigees", "banc", CORRIGE, "exige \"remises\" true"),
         ("sonde non exigee", "banc", SONDE, "exige \"sonde\""),
         ("banniere hors option", "main", BANNIERE, BANNIERE.split("\n", 1)[1]),
+        ("instantane non relu", "diag", RELU, ""),
+        ("confirmation sans episode", "diag", MEME_EPISODE, ""),
+        ("episodes distincts non publies", "diag", "orph_episodes_distincts={} ", ""),
     ]
     echecs = []
     for nom, cle, avant, apres in mutations:

@@ -137,6 +137,9 @@ pub mod vol_hote;
 /// BOUCHAUD_REVEIL_PRECIS_V1 (P13+) : quelle echeance armer avant `hlt` (pur, teste sur l'hote).
 #[path = "time/reveil_precis.rs"]
 pub mod reveil_precis;
+/// BOUCHAUD_CARTE_VMA_TRIEE_V1 : carte d'intervalles triee (pur, teste sur l'hote).
+#[path = "memory/carte_vma.rs"]
+pub mod carte_vma;
 #[path = "memory/vma.rs"]
 pub mod vma;
 #[path = "memory/frames_libres.rs"]

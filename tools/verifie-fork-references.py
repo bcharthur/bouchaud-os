@@ -35,7 +35,9 @@ def main():
         "release(mapping.key)", "demappe(plage.node)", "construit_fils(",
     )]
     assert indices == sorted(indices), "ordre protection, acquisition, rollback ou publication"
-    assert "in &clean_pages[..propres_prises]" in fork
+    # BOUCHAUD_PAGES_PROPRES_ORDONNEES_V1 : la table ordonnee n'est plus un
+    # slice ; le rollback rend toujours EXACTEMENT le prefixe acquis.
+    assert "in clean_pages.iter().take(propres_prises)" in fork
     assert "in &partages[..partages_pris]" in fork
     fixture = r'''
 use std::collections::BTreeMap;
