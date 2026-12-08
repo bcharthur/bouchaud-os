@@ -235,6 +235,15 @@ def construit(commit: str, sequence: int, nom: str, diag: bool = False) -> Path:
         "BO_VERSION": f"lab-{commit[:12]}-s{sequence}" + (f"-{os.environ['BO_BANC_AB']}" if os.environ.get("BO_BANC_AB") else ""),
         "BO_DIAG_JALONS": "1" if diag else "0",
     })
+    # BOUCHAUD_LAB_COMPOSANTS_V1 : le profil COMPLET (Ladybird compris) ne doit
+    # pas dependre de l'environnement du shell qui lance la construction.
+    # 2d881ebd (s1796747249) a ete construit sans BO_NATIF_LADYBIRD : candidat
+    # sain, mais sans navigateur, la ou 0d1be736 l'avait. `ladybird_natif`
+    # (lab.json) designe l'artefact ; BO_LAB_MINIMAL=1 demande le profil rapide.
+    natif = os.environ.get("BO_NATIF_LADYBIRD") or c.get("ladybird_natif")
+    if natif and os.environ.get("BO_LAB_MINIMAL") != "1":
+        env["BO_NATIF_LADYBIRD"] = str(Path(natif).expanduser())
+        env["BO_LAB_COMPLET"] = "1"
     for v in ("BOUCHAUD_CLE_VERSION_DEV", "BOUCHAUD_CA_BANC_DEV"):
         env.pop(v, None)
     journaux = DONNEES / "journal"
@@ -249,7 +258,31 @@ def construit(commit: str, sequence: int, nom: str, diag: bool = False) -> Path:
     ab = lit_json(sortie / "manifest-ab.json", {})
     if ab.get("profil") != "lab" or ab.get("commit") != commit:
         raise Refus("manifest-ab.json_ne_decrit_pas_cette_construction")
+    perdus = composants_perdus(composants(sortie), composants_du_dernier_sain())
+    if perdus and os.environ.get("BO_LAB_MINIMAL") != "1":
+        raise Refus("composants_perdus_par_rapport_au_dernier_sain " + ",".join(perdus)
+                    + " (ladybird_natif dans lab.json, ou BO_LAB_MINIMAL=1 si voulu)")
     return sortie
+
+
+def composants(construction: Path) -> dict:
+    """`composants.txt` d'une construction (`cle=valeur`), {} s'il manque."""
+    f = construction / "composants.txt"
+    if not f.is_file():
+        return {}
+    return dict(l.split("=", 1) for l in f.read_text().splitlines() if "=" in l)
+
+
+def composants_du_dernier_sain() -> dict:
+    sain = lit_json(DONNEES / "etat.json", {}).get("dernier_sain") or {}
+    if not sain.get("sequence") or not sain.get("commit"):
+        return {}
+    return composants(DONNEES / "constructions" / f"s{sain['sequence']}-{sain['commit'][:12]}")
+
+
+def composants_perdus(candidat: dict, sain: dict) -> list[str]:
+    """Les composants `present` du dernier sain que le candidat n'a plus."""
+    return sorted(k for k, v in sain.items() if v == "present" and candidat.get(k) != "present")
 
 
 def nouvelle_sequence() -> int:

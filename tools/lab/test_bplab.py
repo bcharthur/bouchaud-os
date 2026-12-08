@@ -358,5 +358,27 @@ class CanalJamaisLaisseAuCandidat(unittest.TestCase):
         self.assertEqual(self.servi(), "1000")
 
 
+
+class ComposantsDuDernierSain(unittest.TestCase):
+    """BOUCHAUD_LAB_COMPOSANTS_V1 : un candidat ne perd pas en silence ce que
+    le dernier sain avait (2d881ebd construit sans Ladybird apres 0d1be736)."""
+
+    def test_navigateur_perdu_detecte(self):
+        sain = {"ladybird": "present", "doom": "present", "ota": "lab"}
+        self.assertEqual(bplab.composants_perdus({"ladybird": "absent", "doom": "present"}, sain), ["ladybird"])
+        self.assertEqual(bplab.composants_perdus({}, sain), ["doom", "ladybird"])
+
+    def test_rien_de_perdu(self):
+        sain = {"ladybird": "present", "ota": "lab"}
+        self.assertEqual(bplab.composants_perdus({"ladybird": "present", "ota": "lab"}, sain), [])
+        self.assertEqual(bplab.composants_perdus({"ladybird": "absent"}, {}), [])
+
+    def test_lecture_composants(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(bplab.composants(Path(d)), {})
+            (Path(d) / "composants.txt").write_text("ladybird=present\nservices=a,b\n")
+            self.assertEqual(bplab.composants(Path(d)), {"ladybird": "present", "services": "a,b"})
+
+
 if __name__ == "__main__":
     unittest.main()
