@@ -38,6 +38,13 @@ La **politique** (candidat, bon, mauvais, essais, rollback, échecs répétés, 
 
 Partitions trouvées **par type GPT sur le disque de démarrage**, jamais par numéro.
 
+### Image installée : profil `ssd` (`BOUCHAUD_DISQUE_DEMARRAGE_V1`)
+
+`BO_PROFIL=ssd tools/release/build_trigkey_ab_image.sh` : comme `production` (aucune clé LAB, aucun jeton, aucun GUID gravé), plus l'option noyau `disque-demarrage` (exclusive de `cle-usb-test`) et la disposition de la clé LAB (BLACKBOX 32 Mio, slots de 107 Mio).
+- **Règle d'écriture** (`stockage_regle::verdict_demarrage`, aux trois points d'émission ATA/NVMe/USB) : une écriture ne part que si elle tombe entièrement dans META, SYS-A, SYS-B, STATE ou BOUCHAUD-BLACKBOX du disque de démarrage ; ESP, RECOVERY, tables GPT et tout autre disque restent en lecture seule ; TRIM/Format/micrologiciel jamais. Rien n'est écrit tant que le disque n'est pas identifié.
+- **Identification** (`update::identifie_disque_demarrage`, Stage 2 juste après le NVMe) : le disque qui porte, **seul**, la META dont le chargeur a transmis le GUID unique (NVMe ou clé USB ; ATA refusé). Clé USB : son GUID GPT doit être celui-là et non ambigu.
+- **Installation autonome** (`installation::installe_ab`) : console RECOVERY `installe <MODELE|SERIE|OCTETS> --confirme EFFACER <SERIE>` (ou shell `installer --go …`) d'une clé portant l'image ; recopie sur le NVMe aux mêmes positions, GUID neufs, STATE étendue et vide, SHA-256 relus, table écrite en dernier ; la règle n'ouvre le NVMe entier que pendant la copie. Bancs : `tools/ci/run_installe_autonome_qemu.sh`, `tools/ci/run_installe_ssd_qemu.sh`, `BO_AB_PROFIL=ssd tools/ci/run_ab_rollback.sh`.
+
 ## Invariants
 
 - **I1–I6** (update-core) : actif toujours Bon ; essais bornés ; jamais de boot d'un slot Vide/Mauvais ; deux copies, la plus ancienne réécrite ; aucune installation sur l'actif ni sur le slot en cours (`running_slot != update_target`).

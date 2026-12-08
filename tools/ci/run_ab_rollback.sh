@@ -24,6 +24,12 @@
 #
 # BO_AB_SUPPORT=nvme|usb|usb-deux selects the disk transport (default nvme);
 # usb-deux adds a second, blank USB key on port 2.
+# BO_QEMU_KVM=1: under KVM (default TCG).
+# BO_AB_PROFIL=ssd (BOUCHAUD_DISQUE_DEMARRAGE_V1): every kernel is built with
+# `disque-demarrage` (the installed-SSD write rule). Each boot that reaches
+# Stage 2 must then identify its boot disk on the selected transport and see
+# ZERO refused write: META, slot and STATE writes all fall inside the
+# writable Bouchaud partitions of the disk the loader booted.
 #
 # Each "boot" is a fresh QEMU process on the SAME disk image (state persists
 # between boots exactly as it would on a disk). A candidate failure ends by
@@ -74,6 +80,11 @@ if [ "$SCENARIO" = mise-a-jour-morts ]; then SCENARIO=mise-a-jour; VARIANTE=mort
 OUT=${2:-target/ab-rollback-$SCENARIO}
 TOOLCHAIN=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
 FEATURES=uefi-boot,reference-bringup,reference-desktop
+case "${BO_AB_PROFIL:-}" in
+  "") ;;
+  ssd) FEATURES="$FEATURES,disque-demarrage" ;;
+  *) echo "BO_AB_PROFIL inconnu : ${BO_AB_PROFIL}" >&2; exit 2 ;;
+esac
 BOOT_DELAI_S=${BO_AB_BOOT_S:-150}
 rm -rf "$OUT"; mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
@@ -526,7 +537,8 @@ for i in $(seq 1 "$nb"); do
   MONITEUR=(); moniteur="$TRAVAIL/m$i.sock"
   [ "$SCENARIO" = ota-reseau ] && MONITEUR=(-monitor "unix:$moniteur,server=on,wait=off")
   lien=actif; t_coupe=0
-  qemu-system-x86_64 -machine q35 -m 2048 -smp 2 -cpu max \
+  ACCEL=(-cpu max); [ "${BO_QEMU_KVM:-0}" = 1 ] && ACCEL=(-accel kvm -cpu host)
+  qemu-system-x86_64 -machine q35 -m 2048 -smp 2 "${ACCEL[@]}" \
     -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
     -drive if=pflash,format=raw,unit=1,file="$OUT/vars.fd" \
     -drive if=none,id=disque,format=raw,file="$OUT/disque-ab.img" \
@@ -893,6 +905,23 @@ if [ "$SCENARIO" = mise-a-jour ] || [ "$SCENARIO" = sans-cle ]; then
     echo "AB_ROLLBACK_FAIL scenario=$SCENARIO raison=cle_privee_dans_les_sorties" >&2; exit 1
   fi
   echo "AB_AUCUNE_CLE_PRIVEE_DANS_LES_SORTIES"
+fi
+if [ "${BO_AB_PROFIL:-}" = ssd ]; then
+  transport=nvme; case "${BO_AB_SUPPORT:-nvme}" in usb*) transport=usb ;; esac
+  joues=0
+  for f in "$OUT"/boot-*.log; do
+    p=$(sed 's/\x1b\[[0-9;]*m//g' "$f" | tr -d '\r')
+    grep -aq "BOUCHAUD_STAGE2_LIVE" <<< "$p" || continue
+    joues=$((joues + 1))
+    for m in "image=disque-demarrage media_autorise=passage-meta" "BOUCHAUD_DISQUE_DEMARRAGE support=$transport "; do
+      grep -aqF "$m" <<< "$p" || { echo "AB_ROLLBACK_FAIL profil=ssd $(basename "$f") marqueur_absent=$m" >&2; exit 1; }
+    done
+    if grep -aq "BOUCHAUD_ECRITURE_INTERNE_REFUSEE" <<< "$p"; then
+      echo "AB_ROLLBACK_FAIL profil=ssd $(basename "$f") $(grep -a -m1 -o 'BOUCHAUD_ECRITURE_INTERNE_REFUSEE.*' <<< "$p")" >&2; exit 1
+    fi
+  done
+  [ "$joues" -gt 0 ] || { echo "AB_ROLLBACK_FAIL profil=ssd aucun_demarrage_stage2" >&2; exit 1; }
+  echo "AB_SSD_OK disque_demarrage=$transport demarrages_stage2=$joues ecritures_refusees=0"
 fi
 if [ "$obtenu" != "$ATTENDU" ]; then
   echo "AB_ROLLBACK_FAIL scenario=$SCENARIO" >&2

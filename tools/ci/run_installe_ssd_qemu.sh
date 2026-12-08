@@ -11,6 +11,9 @@
 #   relecture, extension de STATE -> QEMU/OVMF demarre CE fichier deux fois,
 #   coupe par SIGKILL : compteur de demarrages 1 puis 2, STATE montee a sa
 #   taille etendue. PHYSICAL=NOT_RUN.
+# Image de profil ssd (BOUCHAUD_DISQUE_DEMARRAGE_V1) : chaque demarrage doit
+# en plus identifier le NVMe comme disque de demarrage et ne voir AUCUNE
+# ecriture refusee. BO_QEMU_KVM=1 : sous KVM (defaut TCG).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 OUT=$(cd "${1:?usage: run_installe_ssd_qemu.sh OUT_DIR}" && pwd)
@@ -64,7 +67,8 @@ retourne() {  # LBA_RELATIF : inverse l octet 13 (generation, sous la somme de c
 demarre() {
   local log="$OUT/ssd-boot-$1.log"
   : > "$log"
-  qemu-system-x86_64 -machine q35 -m 2048 -smp 2 -cpu max \
+  local accel=(-cpu max); [ "${BO_QEMU_KVM:-0}" = 1 ] && accel=(-accel kvm -cpu host)
+  qemu-system-x86_64 -machine q35 -m 2048 -smp 2 "${accel[@]}" \
     -drive if=pflash,format=raw,unit=0,readonly=on,file="$OVMF/OVMF_CODE_4M.fd" \
     -drive if=pflash,format=raw,unit=1,file="$J/vars.fd" \
     -drive if=none,id=disque,format=raw,file="$J/ssdq" \
@@ -109,6 +113,8 @@ import re, sys
 out = sys.argv[1]
 propre = lambda p: re.sub(r"\x1b\[[0-9;]*m", "", open(p, errors="replace").read())
 # (n attendu ou None, etat de montage attendu)
+import json
+ssd = json.load(open(f"{out}/manifest-ab.json")).get("profil") == "ssd"
 attendu = {1: (1, "neuf"), 2: (2, "restaure"), 3: (1, "neuf"), 4: (2, "restaure"),
            5: (None, "echec"), 6: (3, "restaure")}
 e = []
@@ -130,6 +136,12 @@ for k, (n, etat) in attendu.items():
     s = re.findall(r"BOUCHAUD_INSTALL_SYSTEME_MONTE premier=\d+ blocs=(\d+)", t)
     if not s or int(s[0]) * 512 < 1024 * 1024 * 1024:
         e.append(f"demarrage {k} : STATE non etendue ({s})")
+    if ssd:
+        if "image=disque-demarrage media_autorise=passage-meta" not in t or "BOUCHAUD_DISQUE_DEMARRAGE support=nvme " not in t:
+            e.append(f"demarrage {k} : profil ssd sans disque de demarrage nvme identifie")
+        r = re.findall(r"BOUCHAUD_ECRITURE_INTERNE_REFUSEE[^\n]*", t)
+        if r:
+            e.append(f"demarrage {k} : ecriture refusee {r[0]}")
     for x in ("*** KERNEL PANIC ***", "LOCKDEP"):
         if x in t:
             e.append(f"demarrage {k} : {x}")
@@ -138,5 +150,6 @@ for x in e:
 if e:
     sys.exit(1)
 print("INSTALL_SSD_QEMU_OK installe=oui relu=oui state_etendue=oui compteur=1,2 "
-      "reinstallation=neuf(1,2) montage_echec=lecture_seule,zone_intacte reparation=3 PHYSICAL=NOT_RUN")
+      "reinstallation=neuf(1,2) montage_echec=lecture_seule,zone_intacte reparation=3"
+      + (" profil=ssd disque_demarrage=nvme ecritures_refusees=0" if ssd else "") + " PHYSICAL=NOT_RUN")
 PY
