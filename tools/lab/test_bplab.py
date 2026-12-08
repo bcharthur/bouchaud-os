@@ -519,6 +519,47 @@ class ReferenceProduit(unittest.TestCase):
             del os.environ["BO_LAB_MINIMAL"]
 
 
+class DejaPublie(unittest.TestCase):
+    """`deployer --deja-publie` repasse le contrat produit."""
+
+    def setUp(self):
+        self.avant = bplab.lit_json(bplab.DONNEES / "etat.json", {})
+        (bplab.DONNEES / "canal" / "lab").mkdir(parents=True, exist_ok=True)
+        self.manifeste = bplab.DONNEES / "canal" / "lab" / "manifest"
+        ref = bplab.DONNEES / "constructions" / ("s7-" + "c" * 12)
+        ref.mkdir(parents=True, exist_ok=True)
+        (ref / "composants.txt").write_text("ladybird=present\ncomposited=present\n")
+        bplab.ecrit_json(bplab.DONNEES / "etat.json", {"dernier_sain_complet": {"commit": "c" * 40, "sequence": 7}})
+
+    def tearDown(self):
+        bplab.ecrit_json(bplab.DONNEES / "etat.json", self.avant)
+        self.manifeste.unlink(missing_ok=True)
+
+    def test_candidat_sans_navigateur_refuse(self):
+        import shutil
+        d = bplab.DONNEES / "constructions"
+        shutil.rmtree(d / ("s9-" + "d" * 12), ignore_errors=True)
+        fausse_construction(d, "s9-" + "d" * 12, composants_txt="services=serviced,healthd,updated,logd,ota\ncomposited=present\nladybird=absent\n")
+        self.manifeste.write_text("sequence=9\n")
+        with self.assertRaises(bplab.Refus) as e:
+            bplab.verifie_candidat_deja_publie({"commit": "d" * 40, "sequence": 9})
+        self.assertIn("ladybird!=present", str(e.exception))
+
+    def test_canal_sert_autre_chose(self):
+        self.manifeste.write_text("sequence=8\n")
+        with self.assertRaises(bplab.Refus) as e:
+            bplab.verifie_candidat_deja_publie({"commit": "d" * 40, "sequence": 9})
+        self.assertIn("canal_sert_une_autre_sequence", str(e.exception))
+
+    def test_candidat_complet_accepte(self):
+        import shutil
+        d = bplab.DONNEES / "constructions"
+        shutil.rmtree(d / ("s10-" + "e" * 12), ignore_errors=True)
+        fausse_construction(d, "s10-" + "e" * 12)
+        self.manifeste.write_text("sequence=10\n")
+        bplab.verifie_candidat_deja_publie({"commit": "e" * 40, "sequence": 10})
+
+
 class ArtefactLadybird(unittest.TestCase):
     def setUp(self):
         import hashlib
