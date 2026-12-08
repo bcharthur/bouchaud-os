@@ -228,6 +228,79 @@ fn trouve_meta_complet(p: &Passage) -> Result<Meta, &'static str> {
     Err("meta_introuvable")
 }
 
+/// BOUCHAUD_DISQUE_DEMARRAGE_V1 -- identifie le disque de demarrage et ses
+/// partitions Bouchaud ECRIVABLES, une fois, avant toute ecriture de ce
+/// demarrage (appele par Stage 2 juste apres la mise en service du stockage).
+///
+/// Le disque de demarrage est celui qui porte la partition META dont le
+/// chargeur a transmis le GUID UNIQUE -- et il doit etre le SEUL a la porter.
+/// Ecrivables : META, SYS-A, SYS-B, STATE et BOUCHAUD-BLACKBOX ; ESP,
+/// RECOVERY et les tables GPT restent en lecture seule. Un doute (pas de
+/// passage, META introuvable ou presente deux fois, GPT illisible, volume
+/// sans vidange reelle, transport non identifiable a la commande) laisse le
+/// disque NON identifie : la regle refuse alors toute ecriture.
+#[cfg(feature = "disque-demarrage")]
+pub fn identifie_disque_demarrage() {
+    use crate::drivers::ecriture_interne::{self as ei, regle};
+    let r = (|| -> Result<(Volume, regle::DisqueDemarrage), &'static str> {
+        let p = passage().ok_or("sans_passage")?;
+        if p.meta_unique == [0u8; 16] { return Err("meta_sans_identite"); }
+        let type_meta = guid_type(disque::TYPE_META);
+        let mut trouve: Option<(Volume, vec::Vec<gpt::Partition>, [u8; 16])> = None;
+        let mut porteurs = 0;
+        for volume in CANDIDATS {
+            if !bloc::present(volume) { continue; }
+            let d = bloc::descripteur(volume);
+            if d.blocs == 0 || d.taille_bloc < uc::OCTETS { continue; }
+            let mut support = SupportVolume { volume, taille_bloc: d.taille_bloc, blocs: d.blocs, erreur_es: false };
+            let Ok((parts, _)) = gpt::lit_table(&mut support) else { continue };
+            if !parts.iter().any(|x| x.type_guid == type_meta && x.unique.octets() == p.meta_unique) { continue; }
+            porteurs += 1;
+            let entete = entete_gpt(&mut support).ok_or("entete_illisible")?;
+            let guid = regle::guid_disque(&entete).ok_or("entete_primaire_invalide")?;
+            trouve = Some((volume, parts, guid));
+        }
+        if porteurs > 1 { return Err("meta_sur_plusieurs_disques"); }
+        let (volume, parts, guid) = trouve.ok_or("meta_introuvable")?;
+        if !bloc::descripteur(volume).vidange_reelle { return Err("volume_sans_vidange_reelle"); }
+        let support = if volume == crate::drivers::nvme::VOLUME_INTERNE {
+            regle::Support::Nvme
+        } else if volume == crate::drivers::xhci_active::VOLUME_USB {
+            regle::Support::Usb
+        } else {
+            // ATA : une commande ne dit pas a quel disque elle va.
+            return Err("transport_non_identifiable");
+        };
+        let ecrivables = [disque::TYPE_META, disque::TYPE_SLOT_A, disque::TYPE_SLOT_B, disque::TYPE_ETAT].map(guid_type);
+        let mut d = regle::DisqueDemarrage::neuf(support, guid);
+        for x in &parts {
+            let nom = x.nom.split(|&c| c == 0).next().unwrap_or(&[]);
+            if ecrivables.contains(&x.type_guid) || nom == b"BOUCHAUD-BLACKBOX" {
+                if !d.ajoute(x.premier, x.dernier) { return Err("trop_de_partitions"); }
+            }
+        }
+        if d.plages().is_empty() { return Err("aucune_partition_ecrivable"); }
+        Ok((volume, d))
+    })();
+    match r {
+        Ok((volume, d)) => {
+            let fixe = ei::fixe_disque_demarrage(d);
+            let mut g = alloc::string::String::new();
+            for o in d.guid { g.push_str(&alloc::format!("{:02x}", o)); }
+            crate::serial_println!(
+                "BOUCHAUD_DISQUE_DEMARRAGE support={} volume={} guid={} partitions_ecrivables={} fixe={}",
+                d.support.nom(), volume.0, g, d.plages().len(), fixe as u8
+            );
+            for (premier, dernier) in d.plages() {
+                crate::serial_println!("BOUCHAUD_DISQUE_DEMARRAGE_PLAGE premier={} dernier={}", premier, dernier);
+            }
+        }
+        Err(raison) => crate::serial_println!(
+            "BOUCHAUD_DISQUE_DEMARRAGE_INCONNU raison={} consequence=aucune_ecriture", raison
+        ),
+    }
+}
+
 fn lit_copies(m: &mut Meta) -> Option<(vec::Vec<u8>, vec::Vec<u8>)> {
     let t = m.support.taille_bloc;
     let mut c0 = vec![0u8; t];

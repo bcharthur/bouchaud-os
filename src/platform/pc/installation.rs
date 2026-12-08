@@ -103,20 +103,32 @@ pub struct Rapport {
 // Le disque interne, vu comme un support
 // ---------------------------------------------------------------------------
 
-/// Le disque interne entier.
-struct DisqueInterne {
+/// Un disque entier, vu par son volume bloc : le NVMe interne, ou (pour
+/// l'installation autonome) le disque de demarrage qui sert de source.
+struct Disque {
+    volume: Volume,
     blocs: u64,
     taille_bloc: usize,
 }
 
-impl DisqueInterne {
-    fn ouvre() -> Option<Self> {
+impl Disque {
+    /// Le disque interne (NVMe).
+    fn interne() -> Option<Self> {
         let (blocs, taille_bloc) = nvme::geometrie()?;
-        Some(Self { blocs, taille_bloc })
+        Some(Self { volume: nvme::VOLUME_INTERNE, blocs, taille_bloc })
+    }
+
+    /// Un volume enregistre quelconque.
+    fn du_volume(volume: Volume) -> Option<Self> {
+        if !bloc::present(volume) {
+            return None;
+        }
+        let d = bloc::descripteur(volume);
+        (d.blocs != 0 && d.taille_bloc != 0).then_some(Self { volume, blocs: d.blocs, taille_bloc: d.taille_bloc })
     }
 }
 
-impl Support for DisqueInterne {
+impl Support for Disque {
     fn taille_bloc(&self) -> usize {
         self.taille_bloc
     }
@@ -125,14 +137,14 @@ impl Support for DisqueInterne {
     }
     fn lit(&mut self, lba: u64, sortie: &mut [u8]) -> bool {
         let n = sortie.len() / self.taille_bloc;
-        n != 0 && bloc::lit(nvme::VOLUME_INTERNE, lba, n, sortie).blocs() == n
+        n != 0 && bloc::lit(self.volume, lba, n, sortie).blocs() == n
     }
     fn ecrit(&mut self, lba: u64, donnees: &[u8]) -> bool {
         let n = donnees.len() / self.taille_bloc;
-        n != 0 && bloc::ecrit(nvme::VOLUME_INTERNE, lba, n, donnees).blocs() == n
+        n != 0 && bloc::ecrit(self.volume, lba, n, donnees).blocs() == n
     }
     fn vidange(&mut self) -> bool {
-        bloc::vidange(nvme::VOLUME_INTERNE)
+        bloc::vidange(self.volume)
     }
 }
 
@@ -344,7 +356,7 @@ pub struct Etat {
 
 /// Regarde le disque sans rien y ecrire.
 pub fn examine() -> Etat {
-    let Some(mut disque) = DisqueInterne::ouvre() else {
+    let Some(mut disque) = Disque::interne() else {
         return Etat::default();
     };
     let mut etat = Etat {
@@ -382,7 +394,7 @@ pub fn examine() -> Etat {
 pub fn installe(ecrase: bool) -> Result<Rapport, Erreur> {
     let charge = charge_d_amorcage()?;
     let archive = archive_vivante()?;
-    let Some(mut disque) = DisqueInterne::ouvre() else {
+    let Some(mut disque) = Disque::interne() else {
         return Err(Erreur::DisqueAbsent);
     };
     let taille_bloc = disque.taille_bloc;
@@ -518,6 +530,329 @@ pub fn installe(ecrase: bool) -> Result<Rapport, Erreur> {
     })
 }
 
+// ---------------------------------------------------------------------------
+// BOUCHAUD_INSTALL_AUTONOME_V1 : le disque A/B de demarrage recopie sur le NVMe
+// ---------------------------------------------------------------------------
+//
+// Une image `disque-demarrage` demarree sur une cle (live, ou sa console
+// RECOVERY) se recopie sur le NVMe : meme disposition GPT (ESP, META, SYS-A,
+// SYS-B, RECOVERY, BLACKBOX, STATE), memes positions, STATE etendue a la fin
+// du disque. Nouveaux GUID (disque et partitions) : la cle et le NVMe ne
+// portent jamais la meme META, et le chargeur designe la sienne par son GUID.
+//
+// Ce qui est exige avant la premiere ecriture :
+//   - l'image est `disque-demarrage`, son disque de demarrage est identifie et
+//     n'est PAS le NVMe ;
+//   - l'identite du NVMe, `MODELE|SERIE|OCTETS`, est EXACTEMENT celle donnee ;
+//   - la confirmation est EXACTEMENT `EFFACER <SERIE>` ;
+//   - la source est bien le disque de demarrage (GUID GPT relu) et porte une
+//     disposition A/B complete, STATE en derniere position.
+// Puis : armement de la regle d'ecriture pour le NVMe (desarme a la sortie,
+// quelle qu'elle soit), en-tetes GPT de la cible effaces, partitions copiees
+// avec leur SHA-256, BLACKBOX mise a zero, STATE vide (premier Mio et zone
+// persistante finale a zero), vidange, RELECTURE de chaque partition copiee
+// et comparaison des empreintes, table ecrite EN DERNIER puis relue.
+
+/// Ce que l'installation autonome a fait.
+pub struct RapportAb {
+    pub partitions: usize,
+    pub octets_copies: u64,
+    pub state_blocs: u64,
+}
+
+const BLOCS_PAR_LOT: u64 = 2048; // 1 Mio en blocs de 512 octets
+
+fn nom_partition(p: &Partition) -> &str {
+    let n = p.nom.split(|&c| c == 0).next().unwrap_or(&[]);
+    core::str::from_utf8(n).unwrap_or("?")
+}
+
+/// Copie `blocs` blocs de `premier` (meme LBA des deux cotes) ; rend le SHA-256 lu.
+fn copie_partition(source: &mut Disque, cible: &mut Disque, premier: u64, blocs: u64) -> Result<[u8; 32], &'static str> {
+    let mut h = crate::net::security::tls::sha256::Sha256::new();
+    let mut tampon = vec![0u8; (BLOCS_PAR_LOT as usize) * 512];
+    let mut fait = 0u64;
+    while fait < blocs {
+        let n = (blocs - fait).min(BLOCS_PAR_LOT) as usize;
+        let lot = &mut tampon[..n * 512];
+        if !source.lit(premier + fait, lot) {
+            return Err("lecture_source");
+        }
+        h.update(lot);
+        if !cible.ecrit(premier + fait, lot) {
+            return Err("ecriture_cible");
+        }
+        fait += n as u64;
+    }
+    Ok(h.finalize())
+}
+
+/// Le SHA-256 de `blocs` blocs a partir de `premier`.
+fn empreinte_zone(disque: &mut Disque, premier: u64, blocs: u64) -> Result<[u8; 32], &'static str> {
+    let mut h = crate::net::security::tls::sha256::Sha256::new();
+    let mut tampon = vec![0u8; (BLOCS_PAR_LOT as usize) * 512];
+    let mut fait = 0u64;
+    while fait < blocs {
+        let n = (blocs - fait).min(BLOCS_PAR_LOT) as usize;
+        let lot = &mut tampon[..n * 512];
+        if !disque.lit(premier + fait, lot) {
+            return Err("relecture_cible");
+        }
+        h.update(lot);
+        fait += n as u64;
+    }
+    Ok(h.finalize())
+}
+
+/// Met `blocs` blocs a zero a partir de `premier`, puis les RELIT.
+fn zero_zone(disque: &mut Disque, premier: u64, blocs: u64) -> Result<(), &'static str> {
+    let zeros = vec![0u8; (BLOCS_PAR_LOT as usize) * 512];
+    let mut fait = 0u64;
+    while fait < blocs {
+        let n = (blocs - fait).min(BLOCS_PAR_LOT) as usize;
+        if !disque.ecrit(premier + fait, &zeros[..n * 512]) {
+            return Err("mise_a_zero");
+        }
+        fait += n as u64;
+    }
+    Ok(())
+}
+
+fn zone_relue_nulle(disque: &mut Disque, premier: u64, blocs: u64) -> Result<(), &'static str> {
+    let mut tampon = vec![0u8; (BLOCS_PAR_LOT as usize) * 512];
+    let mut fait = 0u64;
+    while fait < blocs {
+        let n = (blocs - fait).min(BLOCS_PAR_LOT) as usize;
+        let lot = &mut tampon[..n * 512];
+        if !disque.lit(premier + fait, lot) {
+            return Err("relecture_zero");
+        }
+        if lot.iter().any(|&o| o != 0) {
+            return Err("zone_non_nulle_apres_effacement");
+        }
+        fait += n as u64;
+    }
+    Ok(())
+}
+
+fn hex32(o: &[u8; 32]) -> String {
+    let mut s = String::new();
+    for b in o {
+        s.push_str(&alloc::format!("{:02x}", b));
+    }
+    s
+}
+
+/// L'identite du NVMe cible, `MODELE|SERIE|OCTETS`.
+pub fn identite_cible() -> Option<String> {
+    nvme::identite()
+}
+
+/// Installe le disque A/B de demarrage sur le NVMe. Voir l'en-tete de section.
+pub fn installe_ab(identite: &str, confirmation: &str) -> Result<RapportAb, &'static str> {
+    use crate::drivers::ecriture_interne as ei;
+    use bouchaud_update_core::disque as dq;
+    if !ei::DISQUE_DEMARRAGE {
+        return Err("image_sans_disque_demarrage");
+    }
+    let d = ei::disque_demarrage().ok_or("disque_demarrage_inconnu")?;
+    let volume_source = match d.support {
+        ei::Support::Usb => crate::drivers::xhci_active::VOLUME_USB,
+        ei::Support::Nvme => return Err("cible_est_le_disque_de_demarrage"),
+        ei::Support::Ata => return Err("source_non_prise_en_charge"),
+    };
+    let lue = nvme::identite().ok_or("cible_absente")?;
+    if lue != identite {
+        return Err("identite_differente");
+    }
+    let serie = lue.split('|').nth(1).unwrap_or("");
+    if serie.is_empty() || confirmation != alloc::format!("EFFACER {}", serie) {
+        return Err("confirmation_absente");
+    }
+    let mut source = Disque::du_volume(volume_source).ok_or("source_absente")?;
+    let mut cible = Disque::interne().ok_or("cible_absente")?;
+    if source.taille_bloc != 512 || cible.taille_bloc != 512 {
+        return Err("taille_de_bloc_non_512");
+    }
+    let mut b1 = vec![0u8; 512];
+    if !source.lit(1, &mut b1) || ei::regle::guid_disque(&b1) != Some(d.guid) {
+        return Err("source_n_est_pas_le_disque_de_demarrage");
+    }
+    let (parts, degradee) = gpt::lit_table(&mut source).map_err(|_| "gpt_source_illisible")?;
+    if degradee {
+        return Err("gpt_source_degradee");
+    }
+    let t = |x: dq::TypeGuid| gpt::Guid::depuis(x.d1, x.d2, x.d3, x.d4);
+    for exige in [gpt::TYPE_ESP, t(dq::TYPE_META), t(dq::TYPE_SLOT_A), t(dq::TYPE_SLOT_B), t(dq::TYPE_ETAT)] {
+        if parts.iter().filter(|p| p.type_guid == exige).count() != 1 {
+            return Err("disposition_ab_incomplete");
+        }
+    }
+    let state = *parts.iter().find(|p| p.type_guid == t(dq::TYPE_ETAT)).ok_or("state_absente")?;
+    if parts.iter().any(|p| p.premier > state.premier) {
+        return Err("state_pas_en_dernier");
+    }
+    let plan = gpt::disposition(cible.blocs, 512).ok_or("cible_trop_petite")?;
+    let state_dernier = plan.dernier_utilisable;
+    // 160 Mio au moins, comme le constructeur d'image : zone persistante + marge.
+    if state_dernier < state.premier || state_dernier - state.premier + 1 < 160 * 2048 {
+        return Err("cible_trop_petite");
+    }
+    let mut graine = {
+        let mut o = [0u8; 8];
+        crate::net::security::tls::rng::fill(&mut o);
+        u64::from_le_bytes(o)
+    };
+    let disque_guid = gpt::guid_aleatoire(&mut graine);
+    let mut nouvelles = Vec::new();
+    for p in &parts {
+        let mut n = *p;
+        n.unique = gpt::guid_aleatoire(&mut graine);
+        if p.premier == state.premier {
+            n.dernier = state_dernier;
+        }
+        if n.premier < plan.premier_utilisable || n.dernier > plan.dernier_utilisable {
+            return Err("cible_trop_petite");
+        }
+        nouvelles.push(n);
+    }
+
+    // --- Armement : la regle ouvre le NVMe, et le refermera quoi qu'il arrive.
+    if !ei::arme_installation(cible.blocs) {
+        return Err("armement_refuse");
+    }
+    struct Desarme;
+    impl Drop for Desarme {
+        fn drop(&mut self) {
+            crate::drivers::ecriture_interne::desarme_installation();
+        }
+    }
+    let _desarme = Desarme;
+    crate::serial_println!(
+        "BOUCHAUD_INSTALL_AB_DEBUT cible={} partitions={} state_blocs={}",
+        lue, parts.len(), state_dernier - state.premier + 1
+    );
+
+    // --- 1. La cible cesse d'etre un disque partitionne (en-tetes effaces).
+    zero_zone(&mut cible, 0, plan.premier_utilisable)?;
+    let fin_secours = cible.blocs - plan.tableau_secours;
+    zero_zone(&mut cible, plan.tableau_secours, fin_secours)?;
+
+    // --- 2. Les partitions.
+    let mut empreintes: Vec<(usize, [u8; 32])> = Vec::new();
+    let mut octets = 0u64;
+    for (i, p) in parts.iter().enumerate() {
+        let nom = nom_partition(p);
+        if p.premier == state.premier {
+            // STATE vide : premier Mio et zone persistante FINALE a zero.
+            let n = &nouvelles[i];
+            zero_zone(&mut cible, n.premier, BLOCS_PAR_LOT.min(n.blocs()))?;
+            let zone = crate::fs::persistance::SECTEURS_ZONE.min(n.blocs());
+            zero_zone(&mut cible, n.dernier + 1 - zone, zone)?;
+            crate::serial_println!("BOUCHAUD_INSTALL_AB_PARTITION nom={} action=vide blocs={}", nom, n.blocs());
+        } else if nom == "BOUCHAUD-BLACKBOX" {
+            zero_zone(&mut cible, p.premier, p.blocs())?;
+            crate::serial_println!("BOUCHAUD_INSTALL_AB_PARTITION nom={} action=zero blocs={}", nom, p.blocs());
+        } else {
+            let h = copie_partition(&mut source, &mut cible, p.premier, p.blocs())?;
+            octets += p.blocs() * 512;
+            crate::serial_println!(
+                "BOUCHAUD_INSTALL_AB_PARTITION nom={} action=copie blocs={} sha256={}",
+                nom, p.blocs(), hex32(&h)
+            );
+            empreintes.push((i, h));
+        }
+    }
+    if !cible.vidange() {
+        return Err("vidange_cible");
+    }
+
+    // --- 3. Relecture : chaque partition copiee, octet pour octet (SHA-256).
+    for (i, attendu) in &empreintes {
+        let p = &parts[*i];
+        let relu = empreinte_zone(&mut cible, p.premier, p.blocs())?;
+        if &relu != attendu {
+            crate::serial_println!("BOUCHAUD_INSTALL_AB_RELECTURE nom={} resultat=different", nom_partition(p));
+            return Err("relecture_differente");
+        }
+        crate::serial_println!("BOUCHAUD_INSTALL_AB_RELECTURE nom={} resultat=conforme", nom_partition(p));
+    }
+    for (i, p) in parts.iter().enumerate() {
+        let n = &nouvelles[i];
+        if p.premier == state.premier {
+            zone_relue_nulle(&mut cible, n.premier, BLOCS_PAR_LOT.min(n.blocs()))?;
+            let zone = crate::fs::persistance::SECTEURS_ZONE.min(n.blocs());
+            zone_relue_nulle(&mut cible, n.dernier + 1 - zone, zone)?;
+        } else if nom_partition(p) == "BOUCHAUD-BLACKBOX" {
+            zone_relue_nulle(&mut cible, n.premier, n.blocs())?;
+        }
+    }
+
+    // --- 4. La table, EN DERNIER : le disque ne se declare partitionne que
+    // complet. Puis relue et comparee.
+    gpt::ecrit_table(&mut cible, disque_guid, &nouvelles).map_err(|_| "table_refusee")?;
+    if !cible.vidange() {
+        return Err("vidange_cible");
+    }
+    let (relues, degradee) = gpt::lit_table(&mut cible).map_err(|_| "table_relue_illisible")?;
+    if degradee || relues != nouvelles {
+        return Err("table_relue_differente");
+    }
+    crate::serial_println!(
+        "BOUCHAUD_INSTALL_AB_OK cible={} partitions={} octets_copies={} relu=conforme state_blocs={}",
+        lue, nouvelles.len(), octets, state_dernier - state.premier + 1
+    );
+    Ok(RapportAb { partitions: nouvelles.len(), octets_copies: octets, state_blocs: state_dernier - state.premier + 1 })
+}
+
+/// La commande d'installation autonome, partagee par le shell (`installer`)
+/// et la console RECOVERY (`installe`). `arguments` : vide -> etat, rien
+/// n'est ecrit ; sinon `<MODELE|SERIE|OCTETS> --confirme EFFACER <SERIE>`.
+pub fn commande_ab(arguments: &str) -> i32 {
+    let arguments = arguments.trim();
+    let demarrage = crate::drivers::ecriture_interne::disque_demarrage();
+    let cible = identite_cible();
+    if arguments.is_empty() {
+        crate::println!(
+            "disque de demarrage : {}",
+            demarrage.map(|d| d.support.nom()).unwrap_or("non identifie (aucune ecriture possible)")
+        );
+        match &cible {
+            Some(c) => crate::println!("disque cible (NVMe) : {}", c),
+            None => crate::println!("disque cible (NVMe) : absent"),
+        }
+        crate::serial_println!(
+            "BOUCHAUD_INSTALL_AB_ETAT demarrage={} cible={}",
+            demarrage.map(|d| d.support.nom()).unwrap_or("inconnu"),
+            cible.as_deref().unwrap_or("absente")
+        );
+        crate::println!("Rien n'a ete ecrit. Pour installer (EFFACE tout le NVMe) :");
+        crate::println!("  <MODELE|SERIE|OCTETS exacts> --confirme EFFACER <SERIE>");
+        return 0;
+    }
+    let Some((identite, confirmation)) = arguments.split_once("--confirme") else {
+        crate::println!("installation : --confirme EFFACER <SERIE> exige ; rien n'a ete ecrit.");
+        crate::serial_println!("BOUCHAUD_INSTALL_AB_REFUS raison=confirmation_absente");
+        return 2;
+    };
+    crate::println!("Installation sur le NVMe en cours. Ne coupez pas la machine.");
+    match installe_ab(identite.trim(), confirmation.trim()) {
+        Ok(r) => {
+            crate::println!(
+                "Termine : {} partitions, {} Mio copies et relus, STATE {} Mio.",
+                r.partitions, r.octets_copies / (1024 * 1024), r.state_blocs / 2048
+            );
+            crate::println!("Retirez la cle et redemarrez : la machine part de son NVMe.");
+            0
+        }
+        Err(raison) => {
+            crate::println!("installation refusee ou interrompue : {}", raison);
+            crate::serial_println!("BOUCHAUD_INSTALL_AB_REFUS raison={}", raison);
+            2
+        }
+    }
+}
+
 /// Cree les repertoires d'un chemin et rend (repertoire, nom du fichier).
 fn pose_chemin<'a, S: Support>(
     volume: &mut fat32::Volume<'a, S>,
@@ -592,7 +927,18 @@ fn effacer_debut<S: Support>(
 /// fenetre encore vide rendrait un descripteur absent au premier appelant qui
 /// regarde, et la persistance conclurait qu'il n'y a pas de disque.
 pub fn monte_le_systeme_installe() -> bool {
-    let Some(mut disque) = DisqueInterne::ouvre() else {
+    // BOUCHAUD_DISQUE_DEMARRAGE_V1 : une image installee ne monte QUE la
+    // STATE de son disque de demarrage. Demarree sur la cle d'installation,
+    // la STATE d'un NVMe deja installe n'est pas la sienne (et la regle y
+    // refuserait toute ecriture).
+    if crate::drivers::ecriture_interne::DISQUE_DEMARRAGE
+        && crate::drivers::ecriture_interne::disque_demarrage().map(|d| d.support)
+            != Some(crate::drivers::ecriture_interne::Support::Nvme)
+    {
+        crate::serial_println!("BOUCHAUD_INSTALL_SYSTEME_NON_MONTE raison=nvme-hors-disque-demarrage");
+        return false;
+    }
+    let Some(mut disque) = Disque::interne() else {
         return false;
     };
     let Ok((partitions, degradee)) = gpt::lit_table(&mut disque) else {

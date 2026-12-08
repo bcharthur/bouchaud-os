@@ -73,6 +73,15 @@ banc-fenetre-migration = []
 # disque GPT grave a la construction : `BOUCHAUD_MEDIA_AUTORISE`). Voir
 # `src/drivers/api/ecriture_interne.rs`. Jamais dans `default`.
 cle-usb-test = []
+# BOUCHAUD_DISQUE_DEMARRAGE_V1 -- IMAGE INSTALLEE (profil `ssd` de
+# tools/release/build_trigkey_ab_image.sh). Les ecritures ne partent QUE vers
+# les partitions Bouchaud ecrivables (META, SYS-A, SYS-B, STATE, BLACKBOX) du
+# disque de demarrage identifie -- celui qui porte la META transmise par le
+# chargeur --, et nulle part tant qu'il ne l'est pas ; tout autre disque reste
+# en lecture seule, sauf la cible d'une installation armee apres
+# confirmation. Exclusive de `cle-usb-test`. Jamais dans `default`. Voir
+# `src/drivers/api/ecriture_interne.rs`.
+disque-demarrage = []
 # BANC de la precedente, QEMU UNIQUEMENT : ajoute la commande
 # `sonde-ecriture-interne`, qui EMET de vraies commandes d'ecriture vers chaque
 # support et refuse de s'executer hors d'une machine virtuelle. Sans

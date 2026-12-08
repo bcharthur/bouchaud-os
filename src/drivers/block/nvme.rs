@@ -186,6 +186,8 @@ struct Etat {
     /// Le controleur sait-il vraiment vider son cache ?
     vidange_reelle: bool,
     modele: [u8; 40],
+    /// Numero de serie (Identify Controller, octets 4..24).
+    serie: [u8; 40],
 }
 
 unsafe impl Send for Etat {}
@@ -1143,6 +1145,7 @@ fn initialise(dev: PciDevice) -> Result<(Etat, FilesEs), &'static str> {
         prochain_id: 0,
         vidange_reelle: false,
         modele: [b' '; 40],
+        serie: [b' '; 40],
     };
 
     // --- Identify Controller ------------------------------------------------
@@ -1154,6 +1157,7 @@ fn initialise(dev: PciDevice) -> Result<(Etat, FilesEs), &'static str> {
         core::ptr::copy_nonoverlapping(etat.rebond_virt, tampon.as_mut_ptr(), PAGE);
     }
     etat.modele = champ_ascii(&tampon, 24, 40);
+    etat.serie = champ_ascii(&tampon, 4, 20);
     // `VWC` (octet 525), bit 0 : le controleur a-t-il un cache d'ecriture
     // volatil ? S'il n'en a pas, une vidange n'a rien a vider et la durabilite
     // est acquise des l'achevement de l'ecriture. S'il en a un, la vidange est
@@ -1888,6 +1892,24 @@ pub fn suivi_stats() -> (u16, u16, u32, u32, u32) {
 /// unique, et donc l'argument chiffre pour en avoir plusieurs.
 pub fn occupes() -> u64 {
     OCCUPES.load(Ordering::Relaxed)
+}
+
+/// BOUCHAUD_INSTALL_AUTONOME_V1 : l'identite du disque, telle qu'un
+/// installateur l'exige -- `MODELE|SERIE|OCTETS` (modele et serie sans les
+/// espaces de bourrage, octets = blocs x taille de bloc).
+pub fn identite() -> Option<alloc::string::String> {
+    if hors_service() {
+        return None;
+    }
+    let garde = ETAT.lock();
+    let e = garde.as_ref()?;
+    let texte = |o: &[u8; 40]| alloc::string::String::from(core::str::from_utf8(o).unwrap_or("?").trim());
+    Some(alloc::format!(
+        "{}|{}|{}",
+        texte(&e.modele),
+        texte(&e.serie),
+        e.blocs.saturating_mul(e.format.taille_bloc as u64)
+    ))
 }
 
 /// Capacite du disque interne en blocs et taille de bloc.

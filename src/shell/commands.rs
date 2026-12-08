@@ -1993,6 +1993,21 @@ pub fn bo_update(argc: usize, argv: &[&str; 12]) -> i32 {
 }
 
 pub fn installer(argc: usize, argv: &[&str; 12]) -> i32 {
+    // BOUCHAUD_INSTALL_AUTONOME_V1 : une image installee se recopie (disque
+    // A/B entier) ; `installer` seul regarde, `installer --go <MODELE|SERIE|
+    // OCTETS> --confirme EFFACER <SERIE>` installe. L'ancienne disposition
+    // (ESP + SYSTEME) n'a pas cours ici : la regle d'ecriture la refuserait.
+    if crate::drivers::ecriture_interne::DISQUE_DEMARRAGE {
+        let mots = &argv[1..argc.max(1)];
+        return match mots.first() {
+            None => crate::platform::pc::installation::commande_ab(""),
+            Some(&"--go") if mots.len() > 1 => crate::platform::pc::installation::commande_ab(&mots[1..].join(" ")),
+            _ => {
+                println!("usage : installer | installer --go <MODELE|SERIE|OCTETS> --confirme EFFACER <SERIE>");
+                1
+            }
+        };
+    }
     let mut ecrase = false;
     let mut demande = false;
     for arg in argv.iter().take(argc).skip(1) {

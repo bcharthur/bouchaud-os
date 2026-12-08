@@ -37,6 +37,70 @@ pub use regle::{Identite, Support};
 /// Les disques internes sont-ils en lecture seule dans cette image ?
 pub const LECTURE_SEULE: bool = cfg!(feature = "cle-usb-test");
 
+/// BOUCHAUD_DISQUE_DEMARRAGE_V1 -- image INSTALLEE (profil `ssd`) : on
+/// n'ecrit QUE dans les partitions Bouchaud ecrivables du disque de
+/// demarrage identifie (`fixe_disque_demarrage`), et nulle part tant qu'il ne
+/// l'est pas. Tout autre disque reste en lecture seule ; seule une
+/// installation armee (`arme_installation`) ouvre le NVMe cible. Regle pure :
+/// `stockage_regle::verdict_demarrage`.
+pub const DISQUE_DEMARRAGE: bool = cfg!(feature = "disque-demarrage");
+
+#[cfg(all(feature = "disque-demarrage", feature = "cle-usb-test"))]
+compile_error!("disque-demarrage et cle-usb-test sont exclusives : deux regles d'ecriture, une seule image");
+
+static DEMARRAGE: crate::kernel::sync::SpinLockIrq<Option<regle::DisqueDemarrage>> =
+    crate::kernel::sync::SpinLockIrq::new(None);
+static CIBLE: crate::kernel::sync::SpinLockIrq<Option<regle::CibleInstallation>> =
+    crate::kernel::sync::SpinLockIrq::new(None);
+static SUPPORTS_VUS: crate::kernel::sync::SpinLockIrq<regle::SupportsVus> =
+    crate::kernel::sync::SpinLockIrq::new(regle::SupportsVus::neuf());
+
+fn hex16(g: &[u8; 16]) -> alloc::string::String {
+    let mut s = alloc::string::String::new();
+    for o in g {
+        s.push_str(&alloc::format!("{:02x}", o));
+    }
+    s
+}
+
+/// Fixe le disque de demarrage, UNE fois par demarrage. Un second appel est
+/// refuse : rien ne doit pouvoir deplacer l'autorisation en cours de route.
+pub fn fixe_disque_demarrage(d: regle::DisqueDemarrage) -> bool {
+    let mut g = DEMARRAGE.lock();
+    if g.is_some() {
+        return false;
+    }
+    *g = Some(d);
+    true
+}
+
+/// Le disque de demarrage identifie, s'il l'est.
+pub fn disque_demarrage() -> Option<regle::DisqueDemarrage> {
+    *DEMARRAGE.lock()
+}
+
+/// Arme l'installation sur le NVMe (`blocs` : sa capacite). Refuse si le
+/// NVMe est le disque de demarrage, ou si une installation est deja armee.
+pub fn arme_installation(blocs: u64) -> bool {
+    if !DISQUE_DEMARRAGE || DEMARRAGE.lock().map(|d| d.support) == Some(Support::Nvme) {
+        return false;
+    }
+    let mut c = CIBLE.lock();
+    if c.is_some() {
+        return false;
+    }
+    *c = Some(regle::CibleInstallation { blocs });
+    crate::serial_println!("BOUCHAUD_INSTALL_CIBLE_ARMEE support=nvme blocs={}", blocs);
+    true
+}
+
+/// Desarme l'installation (idempotent).
+pub fn desarme_installation() {
+    if CIBLE.lock().take().is_some() {
+        crate::serial_println!("BOUCHAUD_INSTALL_CIBLE_DESARMEE support=nvme");
+    }
+}
+
 /// Le GUID de disque du support de demarrage autorise, grave a la
 /// construction de l'image (`BOUCHAUD_MEDIA_AUTORISE`, voir
 /// `tools/release/build_trigkey_image.sh`). Absent : aucun support n'est
@@ -70,8 +134,19 @@ fn indice(support: Support) -> usize {
     }
 }
 
-fn juge(support: Support, identite: Identite, classe: regle::Classe, code: u8, detail: u64) -> bool {
-    let v = regle::verdict(LECTURE_SEULE, support, identite, AMBIGU.load(Ordering::Acquire), classe);
+fn juge(support: Support, identite: Identite, classe: regle::Classe, portee: regle::Portee, code: u8, detail: u64) -> bool {
+    let v = if DISQUE_DEMARRAGE {
+        // Copies hors verrou : le verdict ne tient aucun verrou.
+        let demarrage = *DEMARRAGE.lock();
+        let cible = *CIBLE.lock();
+        let ambigu = match (support, identite, demarrage) {
+            (Support::Usb, Identite::Disque(g), _) => SUPPORTS_VUS.lock().ambigu(&g),
+            _ => false,
+        };
+        regle::verdict_demarrage(support, identite, ambigu, classe, portee, demarrage.as_ref(), cible.as_ref())
+    } else {
+        regle::verdict(LECTURE_SEULE, support, identite, AMBIGU.load(Ordering::Acquire), classe)
+    };
     let regle::Verdict::Refuse(raison) = v else { return true };
     let n = REFUSEES.fetch_add(1, Ordering::Relaxed) + 1;
     REFUSEES_PAR_SUPPORT[indice(support)].fetch_add(1, Ordering::Relaxed);
@@ -88,19 +163,19 @@ fn juge(support: Support, identite: Identite, classe: regle::Classe, code: u8, d
 
 /// Une commande ATA peut-elle partir ? (registre de commande)
 pub fn ata(commande: u8, lba: u64) -> bool {
-    juge(Support::Ata, Identite::Inconnue, regle::classe_ata(commande), commande, lba)
+    juge(Support::Ata, Identite::Inconnue, regle::classe_ata(commande), regle::Portee::Inconnue, commande, lba)
 }
 
 /// Une entree de file de soumission NVMe peut-elle etre posee ?
 pub fn nvme(admin: bool, sqe: &[u32; 16]) -> bool {
     let detail = ((admin as u64) << 63) | sqe[10] as u64 | ((sqe[11] as u64) << 32);
-    juge(Support::Nvme, Identite::Inconnue, regle::classe_nvme(admin, sqe), (sqe[0] & 0xFF) as u8, detail)
+    juge(Support::Nvme, Identite::Inconnue, regle::classe_nvme(admin, sqe), regle::portee_nvme(admin, sqe), (sqe[0] & 0xFF) as u8, detail)
 }
 
 /// Un bloc de commande SCSI peut-il partir vers ce stockage USB ?
 pub fn scsi(identite: Identite, cdb: &[u8]) -> bool {
     let lba = if cdb.len() >= 6 { u32::from_be_bytes([cdb[2], cdb[3], cdb[4], cdb[5]]) as u64 } else { 0 };
-    juge(Support::Usb, identite, regle::classe_scsi(cdb), cdb.first().copied().unwrap_or(0), lba)
+    juge(Support::Usb, identite, regle::classe_scsi(cdb), regle::portee_scsi(cdb), cdb.first().copied().unwrap_or(0), lba)
 }
 
 /// L'identite d'un stockage USB d'apres son bloc LBA 1, ETABLIE ET JOURNALISEE.
@@ -117,6 +192,19 @@ pub fn scsi(identite: Identite, cdb: &[u8]) -> bool {
 /// envoie `SYNCHRONIZE CACHE` (sans donnees, apres aucune ecriture : rien n'est
 /// modifie). Aucun peripherique ne peut savoir qu'un autre arrivera.
 pub fn etablit_identite(controleur: u64, slot: u8, bloc_lba1: Option<&[u8]>) -> Identite {
+    if DISQUE_DEMARRAGE {
+        // BOUCHAUD_DISQUE_DEMARRAGE_V1 : le GUID est RETENU ; l'autorisation
+        // se juge a chaque commande, contre le disque de demarrage.
+        let id = regle::identite_gpt(bloc_lba1);
+        if let Identite::Disque(g) = id {
+            SUPPORTS_VUS.lock().note(controleur, slot, g);
+        }
+        crate::serial_println!(
+            "BOUCHAUD_MEDIA_IDENTITE support=usb controleur={:#x} slot={} identite={} guid={}",
+            controleur, slot, id.nom(), match id { Identite::Disque(g) => hex16(&g), _ => alloc::string::String::from("-") }
+        );
+        return id;
+    }
     let id = regle::identite(bloc_lba1, GUID_AUTORISE);
     if id == Identite::Autorisee && SUPPORTS_AUTORISES.lock().note(controleur, slot) {
         AMBIGU.store(true, Ordering::Release);
@@ -142,6 +230,12 @@ pub fn refusees() -> (u64, u64, u64, u64) {
 
 /// Une ligne, au demarrage, avant le premier pilote de stockage.
 pub fn annonce() {
+    if DISQUE_DEMARRAGE {
+        crate::serial_println!(
+            "BOUCHAUD_DISQUES_INTERNES lecture_seule=hors-disque-demarrage image=disque-demarrage media_autorise=passage-meta"
+        );
+        return;
+    }
     crate::serial_println!(
         "BOUCHAUD_DISQUES_INTERNES lecture_seule={} image={} media_autorise={}",
         LECTURE_SEULE as u8,

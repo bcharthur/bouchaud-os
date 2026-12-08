@@ -15,7 +15,8 @@ passe par elle. Ce garde verifie, sur les sources :
   4. USB : `encode_cbw(` n'apparait qu'aux deux transports (volume et boite
      noire), chacun APRES `ecriture_interne::scsi(` dans la meme fonction ;
      l'identite est etablie AVANT la sonde de vidange du montage ;
-  5. `cle-usb-test` et `banc-ecriture-interne` ne sont pas dans `default` ;
+  5. `cle-usb-test`, `disque-demarrage` et `banc-ecriture-interne` ne sont
+     pas dans `default` ;
      la sonde n'est compilee que derriere `banc-ecriture-interne` et refuse
      de tourner hors d'une VM QEMU ;
   6. le banc QEMU juge de l'exterieur (trace QEMU, empreintes) et a son
@@ -136,9 +137,9 @@ def verifie(racine: Path, tout_src: bool = True) -> list[str]:
 
     # 5. Options et sonde
     m = re.search(r"^default\s*=\s*\[([^\]]*)\]", s[CARGO], re.M)
-    if not m or re.search(r"cle-usb-test|banc-ecriture-interne", m.group(1)):
-        fautes.append(f"{CARGO} : cle-usb-test ou banc-ecriture-interne dans default")
-    for option in ("cle-usb-test = []", "banc-ecriture-interne = []"):
+    if not m or re.search(r"cle-usb-test|disque-demarrage|banc-ecriture-interne", m.group(1)):
+        fautes.append(f"{CARGO} : cle-usb-test, disque-demarrage ou banc-ecriture-interne dans default")
+    for option in ("cle-usb-test = []", "disque-demarrage = []", "banc-ecriture-interne = []"):
         if option not in s[CARGO]:
             fautes.append(f"{CARGO} : option `{option}` absente")
     if not re.search(r'#\[cfg\(feature = "banc-ecriture-interne"\)\]\s*pub mod sonde_ecriture_interne;', s[PCMOD]):
@@ -176,6 +177,7 @@ NEGATIFS = [
     (SONDE, "fn sous_qemu() -> bool {", "fn cbw(c: &mut [u8; 31]) { crate::drivers::xhci_active::stockage::encode_cbw(c, 0, 0, false, 0, &[0x2A]); }\nfn sous_qemu() -> bool {"),
     # 5. Options et sonde
     (CARGO, 'default = ["legacy-boot"]', 'default = ["legacy-boot", "cle-usb-test"]'),
+    (CARGO, 'default = ["legacy-boot"]', 'default = ["legacy-boot", "disque-demarrage"]'),
     (PCMOD, '#[cfg(feature = "banc-ecriture-interne")]\npub mod sonde_ecriture_interne;', "pub mod sonde_ecriture_interne;"),
     (SONDE, "    if !sous_qemu() {", "    if false && !sous_qemu() {"),
     # 6. Banc

@@ -103,7 +103,7 @@ const SECTEUR_CONTENU: u64 = 1 + SECTEURS_TABLE;
 ///
 /// `tools/userland/mkdisk.sh` ajoute exactement autant de secteurs nuls a la
 /// fin de l'image : les deux valeurs doivent bouger ensemble.
-const SECTEURS_ZONE: u64 = 262144;
+pub const SECTEURS_ZONE: u64 = 262144;
 
 /// Racine des fichiers persistants dans le RAMFS.
 pub const RACINE: &str = "/persist";

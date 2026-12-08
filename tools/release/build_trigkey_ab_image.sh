@@ -20,6 +20,16 @@
 #                  le slot inactif et redemarre seul ; sante ou rollback A/B.
 # Les valeurs secretes viennent de l'environnement (bplab les lit dans
 # ~/.config/bouchaud-lab) et ne sont jamais ecrites dans OUT.
+#
+# BO_PROFIL=ssd (BOUCHAUD_DISQUE_DEMARRAGE_V1) : image INSTALLEE, pour un SSD
+# (tools/install/installe_ssd.py, ou la commande `installer`/`installe` d'une
+# cle portant cette meme image). Comme production (aucune cle LAB, aucun
+# jeton, aucun GUID grave), plus :
+#   disque-demarrage  le noyau n'ecrit QUE dans META, SYS-A, SYS-B, STATE et
+#                     BLACKBOX du disque qui porte la META transmise par le
+#                     chargeur (NVMe ou cle) ; tout autre disque, et ESP,
+#                     RECOVERY et GPT du sien, restent en lecture seule ;
+#   disposition       celle de la cle LAB (BLACKBOX 32 Mio, slots de 107 Mio).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 OUT=${1:?usage: build_trigkey_ab_image.sh OUT_DIR}
@@ -51,6 +61,13 @@ case "$PROFIL" in
     export BO_AB_BLACKBOX_MIO=${BO_AB_BLACKBOX_MIO:-32}
     # BOUCHAUD_SLOT_TAILLE_FIXE_V1 : les slots de la cle LAB en service
     # (107 Mio). Minimal comme complet : meme disposition, donc OTA possible.
+    export BO_AB_SLOT_OCTETS=${BO_AB_SLOT_OCTETS:-112197632} ;;
+  ssd)
+    for v in BOUCHAUD_CLE_LAB BOUCHAUD_DEBUG_TOKEN BO_MEDIA_AUTORISE; do
+      [ -z "${!v:-}" ] || { echo "TRIGKEY_AB_REFUSE $v pose hors profil lab" >&2; exit 2; }
+    done
+    FEATURES="$FEATURES,disque-demarrage"
+    export BO_AB_BLACKBOX_MIO=${BO_AB_BLACKBOX_MIO:-32}
     export BO_AB_SLOT_OCTETS=${BO_AB_SLOT_OCTETS:-112197632} ;;
   *) echo "TRIGKEY_AB_REFUSE profil_inconnu $PROFIL" >&2; exit 2 ;;
 esac

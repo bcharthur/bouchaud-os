@@ -266,6 +266,12 @@ pub fn run(boot: &'static BootInfo) -> ! {
     // qui exige un disque.
     let nvme_pret = crate::drivers::nvme::bring_up();
     point_de_controle("nvme-bring-up");
+    // BOUCHAUD_DISQUE_DEMARRAGE_V1 : image installee -- tout le stockage est
+    // en service (USB a la sonde materielle, NVMe ici) ; le disque de
+    // demarrage est identifie AVANT la premiere ecriture de ce demarrage
+    // (persistance, OTA, commit de sante). Sans lui, rien n'est ecrit.
+    #[cfg(feature = "disque-demarrage")]
+    crate::kernel::update::identifie_disque_demarrage();
 
     // LA PERSISTANCE N'EST PLUS UNE ETAPE D'AMORCAGE.
     //

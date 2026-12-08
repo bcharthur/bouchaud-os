@@ -292,3 +292,195 @@ fn registre_plein_est_ambigu() {
     }
     assert!(r.ambigu());
 }
+
+// --- BOUCHAUD_DISQUE_DEMARRAGE_V1 : l'image installee (profil ssd) -----------
+
+const G_DEMARRAGE: [u8; 16] = [0xB0, 0xDC, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 0x77];
+const G_AUTRE: [u8; 16] = [0xEE; 16];
+
+/// Un disque de demarrage NVMe : META 4096..6143, SYS-A 6144..9999,
+/// STATE 20000..29999 (ESP 2048..4095 et RECOVERY 10000..19999 absentes : en
+/// lecture seule).
+fn demarrage(support: Support) -> DisqueDemarrage {
+    let mut d = DisqueDemarrage::neuf(support, G_DEMARRAGE);
+    assert!(d.ajoute(4096, 6143));
+    assert!(d.ajoute(6144, 9999));
+    assert!(d.ajoute(20000, 29999));
+    d
+}
+
+fn ecriture_nvme(lba: u64, n: u64) -> [u32; 16] {
+    let mut m = [0u32; 16];
+    m[0] = 0x01;
+    m[10] = lba as u32;
+    m[11] = (lba >> 32) as u32;
+    m[12] = (n - 1) as u32;
+    m
+}
+
+fn vd(support: Support, identite: Identite, classe: Classe, portee: Portee, d: Option<&DisqueDemarrage>) -> Verdict {
+    verdict_demarrage(support, identite, false, classe, portee, d, None)
+}
+
+#[test]
+fn demarrage_portee_nvme_et_scsi_decodees() {
+    assert_eq!(portee_nvme(false, &ecriture_nvme(0x1_0000_0002, 8)), Portee::Blocs { lba: 0x1_0000_0002, n: 8 });
+    assert_eq!(portee_nvme(false, &sqe(0x00, 0)), Portee::Vidange);
+    assert_eq!(portee_nvme(false, &sqe(0x08, 0)), Portee::Inconnue, "Write Zeroes");
+    assert_eq!(portee_nvme(true, &sqe(0x01, 0)), Portee::Inconnue, "file admin");
+    let mut w10 = [0u8; 10];
+    w10[0] = 0x2A;
+    w10[2..6].copy_from_slice(&0x0102_0304u32.to_be_bytes());
+    w10[7..9].copy_from_slice(&16u16.to_be_bytes());
+    assert_eq!(portee_scsi(&w10), Portee::Blocs { lba: 0x0102_0304, n: 16 });
+    let mut w16 = [0u8; 16];
+    w16[0] = 0x8A;
+    w16[2..10].copy_from_slice(&0x1_0000_0000u64.to_be_bytes());
+    w16[10..14].copy_from_slice(&1u32.to_be_bytes());
+    assert_eq!(portee_scsi(&w16), Portee::Blocs { lba: 0x1_0000_0000, n: 1 });
+    w10[7..9].copy_from_slice(&0u16.to_be_bytes());
+    assert_eq!(portee_scsi(&w10), Portee::Inconnue, "longueur nulle");
+    assert_eq!(portee_scsi(&[0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0]), Portee::Vidange);
+    assert_eq!(portee_scsi(&[0x2A, 0, 0]), Portee::Inconnue, "CDB tronque");
+}
+
+#[test]
+fn demarrage_inconnu_rien_n_est_ecrit() {
+    for support in [Support::Ata, Support::Nvme, Support::Usb] {
+        assert_eq!(
+            vd(support, Identite::Inconnue, Classe::Ecriture, Portee::Blocs { lba: 5000, n: 1 }, None),
+            Verdict::Refuse(Raison::DisqueDemarrageInconnu)
+        );
+        assert!(vd(support, Identite::Inconnue, Classe::SansEffet, Portee::Inconnue, None).permis());
+    }
+}
+
+#[test]
+fn demarrage_nvme_ecrit_seulement_dans_ses_partitions_bouchaud() {
+    let d = demarrage(Support::Nvme);
+    let v = |lba, n| vd(Support::Nvme, Identite::Inconnue, Classe::Ecriture, Portee::Blocs { lba, n }, Some(&d));
+    assert!(v(4096, 1).permis(), "META");
+    assert!(v(6144, 3856).permis(), "SYS-A entiere");
+    assert!(v(29999, 1).permis(), "dernier bloc de STATE");
+    assert_eq!(v(2048, 1), Verdict::Refuse(Raison::HorsPartitionBouchaud), "ESP");
+    assert_eq!(v(12000, 8), Verdict::Refuse(Raison::HorsPartitionBouchaud), "RECOVERY");
+    assert_eq!(v(1, 1), Verdict::Refuse(Raison::HorsPartitionBouchaud), "en-tete GPT");
+    assert_eq!(v(30000, 1), Verdict::Refuse(Raison::HorsPartitionBouchaud), "apres STATE");
+    assert_eq!(v(9999, 2), Verdict::Refuse(Raison::HorsPartitionBouchaud), "a cheval sur SYS-A et le vide");
+    assert_eq!(v(6143, 2), Verdict::Refuse(Raison::HorsPartitionBouchaud), "a cheval sur META et SYS-A");
+    assert_eq!(v(u64::MAX, 2), Verdict::Refuse(Raison::HorsPartitionBouchaud), "debordement");
+    assert!(vd(Support::Nvme, Identite::Inconnue, Classe::Ecriture, Portee::Vidange, Some(&d)).permis());
+    assert_eq!(
+        vd(Support::Nvme, Identite::Inconnue, Classe::Interdite, Portee::Blocs { lba: 4096, n: 1 }, Some(&d)),
+        Verdict::Refuse(Raison::CommandeInterdite),
+        "TRIM, Format... jamais"
+    );
+}
+
+#[test]
+fn demarrage_nvme_les_autres_disques_restent_en_lecture_seule() {
+    let d = demarrage(Support::Nvme);
+    let p = Portee::Blocs { lba: 4096, n: 1 };
+    assert_eq!(vd(Support::Ata, Identite::Inconnue, Classe::Ecriture, p, Some(&d)), Verdict::Refuse(Raison::HorsDisqueDemarrage));
+    for identite in [Identite::Inconnue, Identite::Etrangere, Identite::Autorisee, Identite::Disque(G_DEMARRAGE), Identite::Disque(G_AUTRE)] {
+        assert_eq!(vd(Support::Usb, identite, Classe::Ecriture, p, Some(&d)), Verdict::Refuse(Raison::HorsDisqueDemarrage));
+    }
+}
+
+#[test]
+fn demarrage_usb_seul_le_support_au_bon_guid_non_ambigu() {
+    let d = demarrage(Support::Usb);
+    let p = Portee::Blocs { lba: 20000, n: 64 };
+    assert!(vd(Support::Usb, Identite::Disque(G_DEMARRAGE), Classe::Ecriture, p, Some(&d)).permis());
+    assert_eq!(vd(Support::Usb, Identite::Disque(G_AUTRE), Classe::Ecriture, p, Some(&d)), Verdict::Refuse(Raison::HorsDisqueDemarrage));
+    assert_eq!(vd(Support::Usb, Identite::Inconnue, Classe::Ecriture, p, Some(&d)), Verdict::Refuse(Raison::IdentiteIncertaine));
+    assert_eq!(
+        verdict_demarrage(Support::Usb, Identite::Disque(G_DEMARRAGE), true, Classe::Ecriture, p, Some(&d), None),
+        Verdict::Refuse(Raison::IdentiteAmbigue)
+    );
+    assert_eq!(
+        verdict_demarrage(Support::Usb, Identite::Disque(G_DEMARRAGE), true, Classe::Ecriture, Portee::Vidange, Some(&d), None),
+        Verdict::Refuse(Raison::IdentiteAmbigue),
+        "meme une vidange, si deux supports portent le GUID"
+    );
+    assert_eq!(
+        vd(Support::Nvme, Identite::Inconnue, Classe::Ecriture, Portee::Blocs { lba: 20000, n: 1 }, Some(&d)),
+        Verdict::Refuse(Raison::HorsDisqueDemarrage),
+        "demarre sur cle : le NVMe est en lecture seule"
+    );
+}
+
+#[test]
+fn demarrage_vidange_usb_permise_avant_identification_sans_donnees() {
+    // La sonde de montage precede l'identification ; elle ne porte aucune donnee.
+    assert!(vd(Support::Usb, Identite::Disque(G_AUTRE), Classe::Ecriture, Portee::Vidange, None).permis());
+    assert_eq!(
+        vd(Support::Usb, Identite::Inconnue, Classe::Ecriture, Portee::Vidange, None),
+        Verdict::Refuse(Raison::DisqueDemarrageInconnu)
+    );
+    assert_eq!(
+        vd(Support::Nvme, Identite::Inconnue, Classe::Ecriture, Portee::Vidange, None),
+        Verdict::Refuse(Raison::DisqueDemarrageInconnu)
+    );
+    assert_eq!(
+        vd(Support::Usb, Identite::Disque(G_AUTRE), Classe::Ecriture, Portee::Blocs { lba: 0, n: 1 }, None),
+        Verdict::Refuse(Raison::DisqueDemarrageInconnu)
+    );
+}
+
+#[test]
+fn demarrage_cible_armee_nvme_entier_jamais_le_disque_de_demarrage() {
+    let cle = demarrage(Support::Usb);
+    let c = CibleInstallation { blocs: 1000 };
+    let v = |p, d: Option<&DisqueDemarrage>| verdict_demarrage(Support::Nvme, Identite::Inconnue, false, Classe::Ecriture, p, d, Some(&c));
+    assert!(v(Portee::Blocs { lba: 0, n: 1 }, Some(&cle)).permis(), "MBR protecteur");
+    assert!(v(Portee::Blocs { lba: 999, n: 1 }, Some(&cle)).permis(), "en-tete de secours");
+    assert!(v(Portee::Vidange, Some(&cle)).permis());
+    assert_eq!(v(Portee::Blocs { lba: 999, n: 2 }, Some(&cle)), Verdict::Refuse(Raison::HorsPartitionBouchaud), "au-dela du disque");
+    assert_eq!(
+        verdict_demarrage(Support::Nvme, Identite::Inconnue, false, Classe::Interdite, Portee::Blocs { lba: 0, n: 1 }, Some(&cle), Some(&c)),
+        Verdict::Refuse(Raison::CommandeInterdite),
+        "meme armee, ni TRIM ni Format"
+    );
+    // Demarre sur le NVMe : l'armement ne l'ouvre pas en entier.
+    let nvme = demarrage(Support::Nvme);
+    assert_eq!(v(Portee::Blocs { lba: 0, n: 1 }, Some(&nvme)), Verdict::Refuse(Raison::HorsPartitionBouchaud));
+    // L'armement ne vaut que pour le NVMe.
+    assert_eq!(
+        verdict_demarrage(Support::Ata, Identite::Inconnue, false, Classe::Ecriture, Portee::Blocs { lba: 0, n: 1 }, Some(&cle), Some(&c)),
+        Verdict::Refuse(Raison::HorsDisqueDemarrage)
+    );
+}
+
+#[test]
+fn demarrage_plages_bornees() {
+    let mut d = DisqueDemarrage::neuf(Support::Nvme, G_DEMARRAGE);
+    assert!(!d.ajoute(10, 9), "plage inversee");
+    for i in 0..PLAGES_MAX as u64 {
+        assert!(d.ajoute(i * 10, i * 10 + 9));
+    }
+    assert!(!d.ajoute(1000, 1001), "au-dela de PLAGES_MAX");
+    assert!(!d.couvre(0, 0), "zero bloc");
+}
+
+#[test]
+fn demarrage_identite_gpt_et_ambiguite() {
+    assert_eq!(identite_gpt(Some(&entete(G_DEMARRAGE, 1))), Identite::Disque(G_DEMARRAGE));
+    assert_eq!(identite_gpt(Some(&entete(G_DEMARRAGE, 2))), Identite::Inconnue, "pas l'en-tete primaire");
+    assert_eq!(identite_gpt(None), Identite::Inconnue);
+    // Le lab ne produit jamais Disque, et ne l'autorise jamais.
+    assert_eq!(v(Support::Usb, Identite::Disque(G_DEMARRAGE), Classe::Ecriture), Verdict::Refuse(Raison::SupportNonAutorise));
+    let mut s = SupportsVus::neuf();
+    s.note(0xA, 1, G_DEMARRAGE);
+    s.note(0xA, 1, G_DEMARRAGE);
+    s.note(0xA, 2, G_AUTRE);
+    assert!(!s.ambigu(&G_DEMARRAGE), "le meme support sonde deux fois");
+    s.note(0xB, 1, G_DEMARRAGE);
+    assert!(s.ambigu(&G_DEMARRAGE), "meme emplacement, autre controleur");
+    assert!(!s.ambigu(&G_AUTRE));
+    let mut plein = SupportsVus::neuf();
+    for i in 0..=SUPPORTS_AUTORISES_MAX as u8 {
+        plein.note(1, i, G_AUTRE);
+    }
+    assert!(plein.ambigu(&G_DEMARRAGE), "registre plein");
+}

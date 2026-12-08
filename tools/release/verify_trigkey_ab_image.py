@@ -62,8 +62,11 @@ def verify(out: Path, commit: str) -> dict:
         if not (out / name).is_file() or (out / name).stat().st_size == 0:
             raise ValueError(f"{name} absent ou vide")
     profil = os.environ.get("BO_PROFIL", "production")
-    if profil not in ("production", "lab"):
+    if profil not in ("production", "lab", "ssd"):
         raise ValueError(f"profil inconnu {profil}")
+    # BOUCHAUD_DISQUE_DEMARRAGE_V1 : une image ssd porte sa regle d'ecriture.
+    if profil == "ssd" and b"image=disque-demarrage media_autorise=passage-meta" not in (out / "kernel.elf").read_bytes():
+        raise ValueError("profil ssd sans regle disque-demarrage dans le noyau")
     a = check_tar(out / "slot-a" / "ramdisk")
     b = check_tar(out / "slot-b" / "ramdisk")
     if a != b:

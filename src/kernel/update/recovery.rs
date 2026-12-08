@@ -19,6 +19,11 @@
 //!   panique                           last panic (what is actually available)
 //!   rollback --confirme               WRITE: active <- previous Good version
 //!   remet-compteur --confirme         WRITE: failure counter <- 0
+//!   installe                          boot disk and NVMe identity (reads only)
+//!   installe <MODELE|SERIE|OCTETS> --confirme EFFACER <SERIE>
+//!                                     WRITE: copy this A/B disk onto the NVMe
+//!                                     (image `disque-demarrage` booted from a
+//!                                     key; BOUCHAUD_INSTALL_AUTONOME_V1)
 //!   redemarre | arrete
 use alloc::string::String;
 
@@ -94,7 +99,7 @@ fn execute(ligne: &str) -> bool {
     crate::serial_println!("BOUCHAUD_RECOVERY_CMD {}", cmd);
     match cmd {
         "aide" | "help" => crate::println!(
-            "etat | manifestes | verifie A|B | boite-noire | panique | rollback --confirme | remet-compteur --confirme | redemarre | arrete"),
+            "etat | manifestes | verifie A|B | boite-noire | panique | rollback --confirme | remet-compteur --confirme | installe [<MODELE|SERIE|OCTETS> --confirme EFFACER <SERIE>] | redemarre | arrete"),
         "etat" => etat(),
         "manifestes" => manifestes(),
         "verifie" => verifie(arg),
@@ -111,6 +116,10 @@ fn execute(ligne: &str) -> bool {
             Ok(()) => crate::println!("BOUCHAUD_RECOVERY_COMPTEUR_OK"),
             Err(r) => crate::println!("BOUCHAUD_RECOVERY_COMPTEUR_REFUS raison={}", r),
         },
+        "installe" => {
+            let reste = ligne.trim_start().strip_prefix("installe").unwrap_or("");
+            crate::platform::pc::installation::commande_ab(reste);
+        }
         "redemarre" | "reboot" => { crate::println!("redemarrage"); crate::kernel::power::reboot() }
         "arrete" | "poweroff" => crate::kernel::power::shutdown_avec_raison(crate::kernel::power::EXIT_OK, "recovery"),
         _ => crate::println!("commande inconnue : {} (aide)", cmd),

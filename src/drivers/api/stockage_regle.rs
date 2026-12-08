@@ -31,6 +31,21 @@
 //!
 //! Hors image `cle-usb-test`, tout est permis : la regle ne change rien au
 //! comportement d'une image standard.
+//!
+//! # BOUCHAUD_DISQUE_DEMARRAGE_V1 -- l'image installee (profil `ssd`)
+//!
+//! Une image `disque-demarrage` vit sur un disque INSTALLE (NVMe, ou la cle
+//! qui sert d'installateur). Elle doit ecrire sur CE disque -- META, slots,
+//! STATE, BLACKBOX -- et sur aucun autre. La regle n'est pas « cle-usb-test
+//! retiree » : une ecriture n'est permise que si elle tombe ENTIEREMENT dans
+//! une partition Bouchaud ecrivable du disque de demarrage identifie
+//! ([`DisqueDemarrage`] : le disque qui porte la partition META dont le
+//! chargeur a transmis le GUID unique, seul a la porter). Tant qu'il n'est
+//! pas identifie, rien n'est ecrit. ESP, RECOVERY, tables GPT et tout autre
+//! disque restent en lecture seule. Seule exception : la cible d'une
+//! installation ARMEE explicitement ([`CibleInstallation`], NVMe identifie
+//! par modele, serie et taille, apres confirmation), pour la duree de la
+//! copie. Voir [`verdict_demarrage`].
 
 /// Le transport d'un support.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +74,10 @@ pub enum Identite {
     Etrangere,
     /// En-tete GPT valide portant le GUID de l'image.
     Autorisee,
+    /// BOUCHAUD_DISQUE_DEMARRAGE_V1 : en-tete GPT valide, GUID de disque
+    /// RETENU ; l'autorisation se decide a chaque commande, contre le disque
+    /// de demarrage identifie plus tard. Jamais produit dans `cle-usb-test`.
+    Disque([u8; 16]),
 }
 
 impl Identite {
@@ -67,6 +86,7 @@ impl Identite {
             Identite::Inconnue => "inconnue",
             Identite::Etrangere => "etrangere",
             Identite::Autorisee => "autorisee",
+            Identite::Disque(_) => "gpt",
         }
     }
 }
@@ -84,6 +104,14 @@ pub enum Raison {
     IdentiteAmbigue,
     /// Commande hors liste blanche, meme sur le support autorise.
     CommandeInterdite,
+    /// Image `disque-demarrage` : le disque de demarrage n'est pas (encore)
+    /// identifie.
+    DisqueDemarrageInconnu,
+    /// Image `disque-demarrage` : ce support n'est pas le disque de demarrage.
+    HorsDisqueDemarrage,
+    /// Image `disque-demarrage` : la plage ecrite deborde des partitions
+    /// Bouchaud ecrivables (ESP, RECOVERY, GPT, espace libre...).
+    HorsPartitionBouchaud,
 }
 
 impl Raison {
@@ -94,6 +122,9 @@ impl Raison {
             Raison::IdentiteIncertaine => "identite-incertaine",
             Raison::IdentiteAmbigue => "identite-ambigue",
             Raison::CommandeInterdite => "commande-interdite",
+            Raison::DisqueDemarrageInconnu => "disque-demarrage-inconnu",
+            Raison::HorsDisqueDemarrage => "hors-disque-demarrage",
+            Raison::HorsPartitionBouchaud => "hors-partition-bouchaud",
         }
     }
 }
@@ -243,7 +274,7 @@ pub const fn verdict(cle: bool, support: Support, identite: Identite, ambigu: bo
             Support::Usb => match identite {
                 Identite::Autorisee if ambigu => Verdict::Refuse(Raison::IdentiteAmbigue),
                 Identite::Autorisee => Verdict::Permis,
-                Identite::Etrangere => Verdict::Refuse(Raison::SupportNonAutorise),
+                Identite::Etrangere | Identite::Disque(_) => Verdict::Refuse(Raison::SupportNonAutorise),
                 Identite::Inconnue => Verdict::Refuse(Raison::IdentiteIncertaine),
             },
         },
@@ -385,5 +416,206 @@ impl SupportsAutorises {
 
     pub fn ambigu(&self) -> bool {
         self.n >= 2 || self.plein
+    }
+}
+
+// --- BOUCHAUD_DISQUE_DEMARRAGE_V1 : l'image installee -------------------------
+
+/// L'identite GPT d'un stockage USB pour une image `disque-demarrage` : le
+/// GUID de disque d'un en-tete primaire valide, ou `Inconnue`.
+pub fn identite_gpt(bloc_lba1: Option<&[u8]>) -> Identite {
+    match bloc_lba1.and_then(guid_disque) {
+        Some(guid) => Identite::Disque(guid),
+        None => Identite::Inconnue,
+    }
+}
+
+/// Ce qu'une commande d'ecriture touche.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Portee {
+    /// Vidange du cache : aucune donnee, tout le support.
+    Vidange,
+    /// `n` blocs a partir de `lba` (n >= 1).
+    Blocs { lba: u64, n: u64 },
+    /// Indecodable : refusee.
+    Inconnue,
+}
+
+/// La portee d'une entree de soumission NVMe d'entree-sortie : Write
+/// (SLBA = CDW10/11, NLB = CDW12[15:0] + 1), Flush. Le reste : `Inconnue`.
+pub const fn portee_nvme(admin: bool, mots: &[u32; 16]) -> Portee {
+    if admin {
+        return Portee::Inconnue;
+    }
+    match (mots[0] & 0xFF) as u8 {
+        0x00 => Portee::Vidange,
+        0x01 => Portee::Blocs {
+            lba: (mots[10] as u64) | ((mots[11] as u64) << 32),
+            n: (mots[12] & 0xFFFF) as u64 + 1,
+        },
+        _ => Portee::Inconnue,
+    }
+}
+
+/// La portee d'un bloc de commande SCSI d'ecriture : WRITE (10/12/16),
+/// SYNCHRONIZE CACHE (10/16). Une longueur nulle (WRITE 10 : « aucun bloc »)
+/// est `Inconnue` -- rien a ecrire n'a besoin d'etre permis.
+pub fn portee_scsi(cdb: &[u8]) -> Portee {
+    let be = |o: &[u8]| o.iter().fold(0u64, |a, &b| (a << 8) | b as u64);
+    let (lba, n) = match (cdb.first(), cdb.len()) {
+        (Some(0x35), l) if l >= 10 => return Portee::Vidange,
+        (Some(0x91), l) if l >= 16 => return Portee::Vidange,
+        (Some(0x2A), l) if l >= 10 => (be(&cdb[2..6]), be(&cdb[7..9])),
+        (Some(0xAA), l) if l >= 12 => (be(&cdb[2..6]), be(&cdb[6..10])),
+        (Some(0x8A), l) if l >= 16 => (be(&cdb[2..10]), be(&cdb[10..14])),
+        _ => return Portee::Inconnue,
+    };
+    if n == 0 { Portee::Inconnue } else { Portee::Blocs { lba, n } }
+}
+
+/// Partitions ecrivables retenues au plus.
+pub const PLAGES_MAX: usize = 8;
+
+/// Le disque de demarrage identifie et ses partitions Bouchaud ECRIVABLES
+/// (bornes incluses, en blocs du support).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DisqueDemarrage {
+    pub support: Support,
+    /// GUID de disque de l'en-tete GPT primaire (octets 56..72).
+    pub guid: [u8; 16],
+    plages: [(u64, u64); PLAGES_MAX],
+    n: usize,
+}
+
+impl DisqueDemarrage {
+    pub const fn neuf(support: Support, guid: [u8; 16]) -> Self {
+        Self { support, guid, plages: [(0, 0); PLAGES_MAX], n: 0 }
+    }
+
+    /// Retient une partition [premier, dernier]. Refuse une plage vide ou
+    /// inversee, et au-dela de `PLAGES_MAX` (le disque n'est alors PAS
+    /// identifie : l'appelant renonce).
+    pub fn ajoute(&mut self, premier: u64, dernier: u64) -> bool {
+        if dernier < premier || self.n == PLAGES_MAX {
+            return false;
+        }
+        self.plages[self.n] = (premier, dernier);
+        self.n += 1;
+        true
+    }
+
+    pub fn plages(&self) -> &[(u64, u64)] {
+        &self.plages[..self.n]
+    }
+
+    /// Les `n` blocs a partir de `lba` tombent-ils ENTIEREMENT dans UNE
+    /// partition ? Une ecriture a cheval sur deux partitions est refusee
+    /// (aucun appelant legitime n'en emet).
+    pub fn couvre(&self, lba: u64, n: u64) -> bool {
+        let Some(fin) = lba.checked_add(n.saturating_sub(1)) else { return false };
+        n != 0 && self.plages().iter().any(|&(p, d)| p <= lba && fin <= d)
+    }
+}
+
+/// La cible d'une installation ARMEE : le disque NVMe, entier, pour la duree
+/// de la copie. Jamais le disque de demarrage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CibleInstallation {
+    pub blocs: u64,
+}
+
+/// Le verdict d'une image `disque-demarrage`.
+///
+/// `ambigu` : plusieurs supports USB distincts presentent le GUID du disque
+/// de demarrage. `demarrage` : `None` tant que le disque n'est pas
+/// identifie. `cible` : installation armee (NVMe seulement).
+pub fn verdict_demarrage(
+    support: Support,
+    identite: Identite,
+    ambigu: bool,
+    classe: Classe,
+    portee: Portee,
+    demarrage: Option<&DisqueDemarrage>,
+    cible: Option<&CibleInstallation>,
+) -> Verdict {
+    match classe {
+        Classe::SansEffet => return Verdict::Permis,
+        Classe::Interdite => return Verdict::Refuse(Raison::CommandeInterdite),
+        Classe::Ecriture => {}
+    }
+    // La cible armee : le NVMe entier, s'il n'est pas le disque de demarrage.
+    if let (Support::Nvme, Some(c)) = (support, cible) {
+        if demarrage.map(|d| d.support) != Some(Support::Nvme) {
+            return match portee {
+                Portee::Vidange => Verdict::Permis,
+                Portee::Blocs { lba, n } if lba.checked_add(n).map_or(false, |f| f <= c.blocs) => Verdict::Permis,
+                Portee::Blocs { .. } => Verdict::Refuse(Raison::HorsPartitionBouchaud),
+                Portee::Inconnue => Verdict::Refuse(Raison::CommandeInterdite),
+            };
+        }
+    }
+    // Une vidange ne porte aucune donnee. Le montage d'un stockage USB la
+    // sonde AVANT que le disque de demarrage puisse etre identifie (il faut
+    // lire sa GPT d'abord) : elle est permise sur un support USB d'identite
+    // GPT etablie et non ambigue, comme sur le disque de demarrage.
+    if let (Support::Usb, Identite::Disque(g), Portee::Vidange) = (support, identite, portee) {
+        let est_demarrage = demarrage.map_or(false, |d| d.support == Support::Usb && d.guid == g);
+        if !(ambigu && est_demarrage) {
+            return Verdict::Permis;
+        }
+    }
+    let Some(d) = demarrage else { return Verdict::Refuse(Raison::DisqueDemarrageInconnu) };
+    if d.support != support {
+        return Verdict::Refuse(Raison::HorsDisqueDemarrage);
+    }
+    match (support, identite) {
+        (Support::Nvme, _) => {}
+        (Support::Usb, Identite::Disque(g)) if g == d.guid => {
+            if ambigu {
+                return Verdict::Refuse(Raison::IdentiteAmbigue);
+            }
+        }
+        (Support::Usb, Identite::Inconnue) => return Verdict::Refuse(Raison::IdentiteIncertaine),
+        (Support::Usb, _) => return Verdict::Refuse(Raison::HorsDisqueDemarrage),
+        // Une commande ATA ne dit pas a quel disque elle va : jamais permise.
+        (Support::Ata, _) => return Verdict::Refuse(Raison::HorsDisqueDemarrage),
+    }
+    match portee {
+        Portee::Vidange => Verdict::Permis,
+        Portee::Blocs { lba, n } if d.couvre(lba, n) => Verdict::Permis,
+        Portee::Blocs { .. } => Verdict::Refuse(Raison::HorsPartitionBouchaud),
+        Portee::Inconnue => Verdict::Refuse(Raison::CommandeInterdite),
+    }
+}
+
+/// Les supports USB vus avec leur GUID de disque, pour juger l'ambiguite :
+/// deux supports distincts (controleur, emplacement) portant le GUID du
+/// disque de demarrage -> aucune ecriture USB vers ce GUID. Registre plein :
+/// ambigu (un oubli ne doit jamais devenir une autorisation).
+pub struct SupportsVus {
+    vus: [(u64, u8, [u8; 16]); SUPPORTS_AUTORISES_MAX],
+    n: usize,
+    plein: bool,
+}
+
+impl SupportsVus {
+    pub const fn neuf() -> Self {
+        Self { vus: [(0, 0, [0; 16]); SUPPORTS_AUTORISES_MAX], n: 0, plein: false }
+    }
+
+    /// Note (ou met a jour) le GUID presente par un support.
+    pub fn note(&mut self, controleur: u64, slot: u8, guid: [u8; 16]) {
+        if let Some(e) = self.vus[..self.n].iter_mut().find(|e| e.0 == controleur && e.1 == slot) {
+            e.2 = guid;
+        } else if self.n == SUPPORTS_AUTORISES_MAX {
+            self.plein = true;
+        } else {
+            self.vus[self.n] = (controleur, slot, guid);
+            self.n += 1;
+        }
+    }
+
+    pub fn ambigu(&self, guid: &[u8; 16]) -> bool {
+        self.plein || self.vus[..self.n].iter().filter(|e| &e.2 == guid).count() >= 2
     }
 }
