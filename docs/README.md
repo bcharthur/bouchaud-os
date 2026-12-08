@@ -56,6 +56,7 @@ Le classement porte sur l’usage du fichier à cette date. **Actuel et exact** 
 | [docs/current/CODE_DOC_CONCORDANCE.md](current/CODE_DOC_CONCORDANCE.md) | Actuel et exact |
 | [docs/current/CPU_FABRIC.md](current/CPU_FABRIC.md) | Preuve expérimentale |
 | [docs/current/DEPENDENCIES_AND_LICENSES.md](current/DEPENDENCIES_AND_LICENSES.md) | Référence normative |
+| [docs/atlas/README.md](atlas/README.md) | Atlas des architectures externes : licences vérifiées, décisions de réutilisation |
 | [docs/current/E2E_LADYBIRD.md](current/E2E_LADYBIRD.md) | Actuel mais incomplet |
 | [docs/current/FABRIC_STATUS.md](current/FABRIC_STATUS.md) | Actuel et exact |
 | [docs/current/FENETRES_RING3_PLAN.md](current/FENETRES_RING3_PLAN.md) | Actuel mais incomplet |
