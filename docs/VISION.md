@@ -1,5 +1,7 @@
 # Bouchaud OS — vision et plan de developpement
 
+> Archive · vision initiale. Pour le périmètre du 4 décembre 2026, consulter la [référence courante](current/ROADMAP_CURRENT.md).
+
 *Document de conception, ecrit le 18 aout 2026. Il dit ou l'on veut aller. Ce qui
 est **fait** est dans `ETAT_DES_LIEUX.md`, et les deux ne doivent jamais etre
 confondus.*

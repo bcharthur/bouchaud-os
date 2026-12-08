@@ -1,5 +1,7 @@
 # Passation Codex — PR #348
 
+> Archive · passation de la PR #348. Pour le périmètre du 4 décembre 2026, consulter la [référence courante](../../BOUCHAUD_AI_CONTEXT.md).
+
 Branche `codex/p10-real-gpu-vulkan-20261119`, reprise depuis `9233071a`.
 La PR reste en brouillon. Travail GPU uniquement sur cette branche.
 

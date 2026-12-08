@@ -1,5 +1,7 @@
 # Atelier — handoff (reprise de session)
 
+> Archive · passation Atelier antérieure. Pour le périmètre du 4 décembre 2026, consulter la [référence courante](../../BOUCHAUD_AI_CONTEXT.md).
+
 **Branches** :
 - `claude/atelier-experience-20261103`, issue de `main@69e179a4`, porte la PR #242 (incréments 1 et 2) ;
 - `claude/atelier-increment-a-20261104` en est issue (incréments A et suivants).

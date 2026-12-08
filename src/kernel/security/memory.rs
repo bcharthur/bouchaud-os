@@ -91,7 +91,7 @@ pub fn mprotect(
     // memoire anonyme et fichier prive ne doit pas devenir RWX.
     let mut autre_que_anonyme = false;
     let mut shared_nodes: Vec<usize> = Vec::new();
-    for vma in &mm.promesses {
+    for vma in mm.promesses.recouvrantes(addr, end) {
         if vma.debut >= end || vma.fin <= addr {
             continue;
         }

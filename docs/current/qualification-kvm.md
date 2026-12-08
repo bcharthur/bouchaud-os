@@ -1,6 +1,6 @@
 # Hôtes natifs de qualification KVM4 et KVM8
 
-Les campagnes dédiées P13 attendent `self-hosted`, `Linux`, `X64` et le label `bouchaud-kvm4` ou `bouchaud-kvm8`. L’endurance SMP8 utilise le même hôte de classe 8 avec QEMU TCG. Les preuves TCG, KVM, WHPX et démarrage physique sont publiées séparément.
+Les campagnes dédiées P13 attendent `self-hosted`, `Linux`, `X64` et le label `bouchaud-kvm4` ou `bouchaud-kvm8`. L’endurance SMP8 tourne désormais sur runner GitHub standard (classe `SMP8_TCG_HEBERGE`, voir CI_CD_FABRIC.md) ; l’hôte de classe 8 reste réservé aux campagnes P13 dédiées. Les preuves TCG, KVM, WHPX et démarrage physique sont publiées séparément.
 
 | Ressource | Classe 4 | Classe 8 |
 |---|---:|---:|

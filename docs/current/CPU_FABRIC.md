@@ -1,5 +1,9 @@
 # CPU Fabric · audit de #384
 
+**4 décembre 2026.** #404 exige la confirmation sur le même épisode prêt et conserve le témoin de perte sous KVM. #407 essaie le réveil anticipé en mode périodique sur cœur occupé ; PHYSICAL demeure non joué pour cette politique. Le diagnostic sur `e92f66a8` écarte le refus de balayage et l’attache distante pour le cas observé. [Résultats et répétitions](PERF_LADYBIRD.md) · [Critères de clôture](FABRIC_STATUS.md)
+
+## Archive des tranches #384 et #387
+
 > **Relevé 30/11/2026 :** #384 et #387 sont fusionnées, #388 documentaire aussi. Les têtes intermédiaires et le mot brouillon ci-dessous sont historiques ; les preuves ne sont pas transférées aux candidats ouverts.
 
 
