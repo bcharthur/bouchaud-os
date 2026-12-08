@@ -615,6 +615,12 @@ pub fn run(boot: &'static BootInfo) -> ! {
     // interruptions capturent ; ce chemin ne rend jamais la main a main.rs.
     crate::drivers::serial::demarre_console_asynchrone();
     crate::kernel::task::demarre_fil_diagnostic();
+    // BOUCHAUD_UEFI_FIL_MESURES_V1 : le fil `services-metrics` (releve 5 s des
+    // processus, profil RIP, gardien des services, point de controle de la
+    // boite noire) n'etait lance que par main.rs -- jamais sur le Trigkey,
+    // qui demarre par ce chemin UEFI. Releve physique 8b67d10b : aucune ligne
+    // PERF-RIP ni BOUCHAUD_SERVICES_METRICS_FIL_LANCE, sys.diag.metrics absent.
+    crate::gui::services::demarre_fil_mesures_processus();
     crate::drivers::xhci_active::demarre_le_fil_blackbox();
 
     // LE BRING-UP EST FINI : LES BUDGETS PASSENT EN MODE RUNTIME.
