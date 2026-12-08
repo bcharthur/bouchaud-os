@@ -183,6 +183,10 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
             blackbox_relue(t);
             true
         }
+        Commande::PciListe => {
+            pci_liste(t);
+            true
+        }
         Commande::LabProuve { nonce } => {
             // Le texte prouve : nonce du client, identite stable, build.
             let mac = super::mac();
@@ -460,6 +464,27 @@ fn usb_status(t: &mut Reponse) {
 /// BOUCHAUD_BLACKBOX_RELECTURE_V1 -- ce que la partition BLACKBOX garde, par
 /// demarrage : une preuve de RECUPERATION (en-tete, longueur et CRC32 de
 /// chaque enregistrement verifies), pas un compte d'ecritures.
+/// BOUCHAUD_BRDP_PCI_V1 : `"bb:ss.f vvvv:dddd cc.ss.pp"` par fonction, borne
+/// pour tenir dans REPONSE_MAX (29 fonctions sur le Trigkey : ~1 Kio).
+fn pci_liste(t: &mut Reponse) {
+    const MAX: usize = 96;
+    let mut n = 0usize;
+    let _ = write!(t, ",\"fonctions\":[");
+    crate::arch::x86_64::pci::parcours(&mut |d| {
+        if n < MAX {
+            let _ = write!(
+                t,
+                "{}\"{:02x}:{:02x}.{} {:04x}:{:04x} {:02x}.{:02x}.{:02x}\"",
+                if n == 0 { "" } else { "," },
+                d.bus, d.slot, d.func, d.vendor, d.device, d.class, d.subclass, d.prog_if
+            );
+        }
+        n += 1;
+        true
+    });
+    let _ = write!(t, "],\"total\":{},\"tronque\":{}", n, n > MAX);
+}
+
 fn blackbox_relue(t: &mut Reponse) {
     #[derive(Clone, Copy, Default)]
     struct Boot { id: u64, n: u32, seq_min: u64, seq_max: u64, ts_max: u64, fatals: u32, marqueurs: u32 }
