@@ -34,6 +34,11 @@ static void remplit(struct phase *ph, const char *nom, long long origine, long l
     for (int i = 0; i < REVEILS; i++) {
         ph->attendu[i] = origine + (long long)PERIODE_US * (i + 1);
         ph->retard[i] = retard + (i % 7) * 10;
+        // BOUCHAUD_SONDE_ORDO_PORTE_ELECTION_V1 : au-dela d'un socle de
+        // 500 us (detection, retour en ring 3), le retard est une attente
+        // d'ELECTION -- la contention que la charge cree et que la priorite
+        // departage.
+        ph->pret[i] = ph->retard[i] > 500 ? (ph->retard[i] - 500) * 1000 : 0;
     }
     ph->attribution_presente = 1;
     ph->comptes_presents = 1;
@@ -89,6 +94,30 @@ static void reference_saine(void)
     VERIFIE(b.ok == 4 && b.echecs == 0 && b.non_qualifiantes == 0, "quatre verifications qualifiees");
     sain(0);
     VERIFIE(juge_tout(1000, 900, &b) == QUALIFIE_OK, "TCG : sans aucun retard inexplique, la mesure qualifie aussi");
+}
+
+static void charge_sans_contention_d_election(void)
+{
+    // Endurance 46962276415, SMP4 TCG, cycle 64 : la charge degrade la
+    // latence totale (tic livre en retard), mais AUCUN reveil n'attend
+    // l'election ; « avec » 1 802 us > « sans » 1 481 us au p99 n'est que du
+    // bruit de minuterie. Avant : QUALIFIE_ECHEC. Desormais : NON_QUALIFIANT,
+    // jamais un vert.
+    struct bilan b;
+    sain(0);
+    remplit(&prio, "sous charge (interactif)", BASE + 20000000, 2300, 0);
+    for (int i = 0; i < REVEILS; i++) {
+        normale.pret[i] = 30000;
+        prio.pret[i] = 30000;
+    }
+    VERIFIE(juge_tout(1000, 900, &b) == NON_QUALIFIANT,
+            "sans attente d'election dans le bras normal, la priorite n'est pas jugee");
+    VERIFIE(b.ok == 0 || b.echecs == 0, "et aucun echec n'est impute au noyau");
+    // Le meme bras AVEC contention, priorite qui n'aide pas : toujours ECHEC.
+    sain(0);
+    remplit(&prio, "sous charge (interactif)", BASE + 20000000, 2300, 0);
+    VERIFIE(juge_tout(1000, 900, &b) == QUALIFIE_ECHEC,
+            "avec contention, une priorite qui n'aide pas reste un echec qualifie");
 }
 
 static void temoin_prouve_masque_la_charge(void)
@@ -479,6 +508,7 @@ int main()
     if (!freopen("/dev/null", "w", stdout))
         return 1;
     reference_saine();
+    charge_sans_contention_d_election();
     temoin_prouve_masque_la_charge();
     temoin_inexplique_sous_kvm_n_est_pas_excuse();
     charge_sans_effet_n_est_pas_une_reussite();

@@ -149,7 +149,7 @@ pub(crate) fn adresse_vvar() -> u64 {
 
 /// Projette vvar + vDSO dans un espace neuf (exec) et y reserve leurs VMA.
 /// Rend l'adresse de l'en-tete ELF du vDSO (`AT_SYSINFO_EHDR`), ou 0.
-pub fn projette(space: &mut vmm::AddressSpace, promesses: &mut alloc::vec::Vec<crate::kernel::vma::Vma>) -> u64 {
+pub fn projette(space: &mut vmm::AddressSpace, promesses: &mut crate::kernel::vma::Carte) -> u64 {
     let phys = VVAR_PHYS.load(Ordering::Acquire);
     if phys == 0 {
         return 0;

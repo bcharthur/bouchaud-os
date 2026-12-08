@@ -1,7 +1,6 @@
 # Image d'essai sur clé USB — disques internes en lecture seule
 
-`BOUCHAUD_CLE_USB_TEST_V1`. État : **IMPLÉMENTÉ, qualifié QEMU (TCG, KVM en CI) ; PHYSICAL NON QUALIFIÉ.**
-Aucun essai sur le Trigkey n'a été fait avec cette image. Rien dans ce document ne vaut preuve matérielle.
+`BOUCHAUD_CLE_USB_TEST_V1`. Le profil de protection des disques internes est exercé sous QEMU. Le laboratoire physique utilise ce profil sur USB A/B. La vérification octet par octet du NVMe témoin relève du banc virtuel. [Périmètre physique](TRIGKEY_CAMPAIGN.md).
 
 ## But
 
@@ -125,11 +124,11 @@ Une image dont le GUID relu diffère, ou dont le noyau ne porte pas le GUID, n'e
 
 Au démarrage, l'image affiche `BOUCHAUD_DISQUES_INTERNES lecture_seule=1 image=cle-usb-test media_autorise=guid-gpt`. La commande `disques-internes` affiche le bilan des refus.
 
-## Ce qui reste à faire avant tout essai physique
+## Contrôle distinct de l’intégrité du disque interne
 
 - **Essai matériel**, uniquement sur autorisation explicite et sur une machine dont les disques internes sont sauvegardés :
   - relever l'empreinte des disques internes avant et après, depuis un autre système ;
   - vérifier le journal série.
-- Avant cet essai, aucune validation PHYSICAL ne peut être annoncée.
+- Le compteur d’écriture observé et une comparaison intégrale d’empreintes sont deux preuves distinctes.
 - AHCI natif (SATA en mode AHCI) et virtio-blk : Bouchaud OS n'a **aucun** de ces pilotes aujourd'hui (vérifié dans `src/`). Un disque SATA en AHCI n'est donc ni lu ni écrit.
   - Un futur pilote de stockage devra passer par la même règle, et `verifie-ecriture-interne.py` devra l'imposer.

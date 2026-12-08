@@ -1,5 +1,7 @@
 # Bouchaud OS — etat des lieux
 
+> Archive · état des lieux du 18 août. Pour le périmètre du 4 décembre 2026, consulter la [référence courante](current/STATUS_CURRENT.md).
+
 *Arrete au 18 aout 2026. Ce document ne dit que ce qui a ete **constate**, avec
 l'endroit ou la preuve se relit. Tout le reste est dans `VISION.md`, qui est un
 plan et s'annonce comme tel.*

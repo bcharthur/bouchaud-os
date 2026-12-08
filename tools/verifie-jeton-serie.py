@@ -157,7 +157,13 @@ def verifie(racine: Path) -> list[str]:
         fautes.append(f"{UART} : hors panique, une ligne sans jeton n'est plus differee (emise, ou reentrance emise)")
     if not re.search(r"pub fn repli\(panique: bool\) -> Repli \{\s*if panique \{\s*Repli::EmetSansJeton\s*\} else \{\s*Repli::Differe\s*\}", src[ATTENTE]):
         fautes.append(f"{ATTENTE} : `repli(false)` ne rend plus `Differe`")
-    if not re.search(r"Some\(true\) => \{.{0,1400}?vide_differees\(\);\s*if !console_active\(\) && !EN_PANIQUE\.load\(Ordering::Acquire\) \{\s*vide_console_entiere\(\);\s*\}\s*ecris_octets\(octets\);", p, re.S):
+    detenteur = p.partition("Some(true) => {")[2].partition("Some(false) | None")[0]
+    ordre = (
+        r"vide_differees\(\);\s*if !console_active\(\) && !EN_PANIQUE\.load\(Ordering::Acquire\) \{"
+        r"\s*vide_console_entiere\(\);\s*\}\s*if !octets\.is_empty\(\) && !EN_PANIQUE\.load\(Ordering::Acquire\)"
+        r"\s*&& \(!precede \|\| console_active\(\)\)\s*\{\s*differe\(octets\);\s*\} else \{\s*ecris_octets\(octets\);"
+    )
+    if detenteur.count("ecris_octets(octets);") != 1 or not re.search(ordre, detenteur):
         fautes.append(f"{UART} : le detenteur n'emet plus les lignes differees AVANT la sienne (ordre d'un ecrivain)")
     if u.count("EN_PANIQUE.store(") != 1 or "EN_PANIQUE.store(true, Ordering::SeqCst);" not in corps(u, "passe_en_panique"):
         fautes.append(f"{UART} : la bascule en panique est ecrite hors de `passe_en_panique`")
@@ -174,7 +180,7 @@ def verifie(racine: Path) -> list[str]:
     # le verrou de l'anneau tenu par un detenteur suspendu
     # (BOUCHAUD_CONSOLE_VERROU_BORNE_V1) -- ajout direct, ou pendant l'attente
     # de place (BOUCHAUD_CONSOLE_CONTRE_PRESSION_V1).
-    if u.count("differe(octets)") != 4 or "fn differe(octets: &[u8])" not in u \
+    if u.count("differe(octets)") != 5 or detenteur.count("differe(octets);") != 1 or "fn differe(octets: &[u8])" not in u \
             or corps(u, "emet").count("interrupts::without_interrupts(|| differe(octets));") != 3:
         fautes.append(f"{UART} : une ligne est differee hors de la course masquee de sous_jeton")
     # 13. Echeance sans progres, renouvelee seulement par a_l_echeance.
@@ -183,8 +189,13 @@ def verifie(racine: Path) -> list[str]:
             or len(re.findall(r"\n\s*echeance = ", p)) != 1:
         fautes.append(f"{UART} : l'echeance est renouvelee hors de attente::a_l_echeance (progres non verifie)")
     progres = u.count("EMISSIONS_FAITES.fetch_add(")
-    if progres < 1 or len(re.findall(r"EMISSIONS_FAITES\.fetch_add\(1, Ordering::Relaxed\);\s*EMISSION\.store\(0, Ordering::Release\);", u)) != progres \
-            or not re.search(r"Some\(true\) => \{.{0,1400}?EMISSIONS_FAITES\.fetch_add\(1, Ordering::Relaxed\);\s*EMISSION\.store\(0", p, re.S):
+    # Le detenteur peut encore differer sa ligne si son marqueur est en
+    # cours de publication. Seule sa branche d'emission compte un progres.
+    rend_direct = r"EMISSIONS_FAITES\.fetch_add\(1, Ordering::Relaxed\);\s*EMISSION\.store\(0, Ordering::Release\);"
+    rend_apres_emission = r"EMISSIONS_FAITES\.fetch_add\(1, Ordering::Relaxed\);\s*\}\s*EMISSION\.store\(0, Ordering::Release\);"
+    if (progres < 1 or len(re.findall(rend_direct, u)) + 1 != progres
+            or not re.search(rend_apres_emission, detenteur)
+            or not 0 <= detenteur.find("ecris_octets(octets);") < detenteur.find("EMISSIONS_FAITES.fetch_add(")):
         fautes.append(f"{UART} : le progres est compte hors du jeton (une emission sans jeton renouvellerait l'attente)")
     a = src[ATTENTE]
     m = re.search(r"pub const PLAFOND_ABSOLU_NS: u64 = ([0-9_]+);", a)
@@ -202,7 +213,7 @@ def verifie(racine: Path) -> list[str]:
         fautes.append(f"{UART} : les interruptions sont rouvertes sans avoir ete ouvertes a l'entree")
     if "let moi = crate::arch::x86_64::smp::cpu_index() + 1;" not in p:
         fautes.append(f"{UART} : le detenteur n'est plus `cpu_index() + 1` (zero doit rester « libre »)")
-    if p.count("EMISSION.store") != 1 or not re.search(r"Some\(true\) => \{.{0,1400}?EMISSIONS_FAITES\.fetch_add\(1, Ordering::Relaxed\);\s*EMISSION\.store\(0", p, re.S):
+    if p.count("EMISSION.store") != 1 or not re.search(rend_apres_emission, detenteur):
         fautes.append(f"{UART} : le jeton est rendu sans avoir ete pris, ou plusieurs fois")
     if not re.search(r"Err\(detenteur\) if detenteur == moi => \{\s*if VIDANGE_EN_COURS\.load\(Ordering::Relaxed\) == moi \{"
                      r"\s*CONSOLE_DIFFEREES_VIDANGE\.fetch_add\(1, Ordering::Relaxed\);\s*\} else \{"

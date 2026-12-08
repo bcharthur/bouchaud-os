@@ -282,6 +282,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+      # Preuves LOCALES (statuts de commit) : BOUCHAUD_ENDURANCE_PRECISION_SEPAREE_V1.
+      statuses: read
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
