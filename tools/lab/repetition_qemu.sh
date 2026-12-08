@@ -51,7 +51,20 @@ python3 - "$IMAGE_DIR" "$DONNEES/etat.json" "$TRAVAIL/lab.json" <<'PY'
 import json, re, sys, pathlib
 img, etat, conf = sys.argv[1:4]
 m = re.search(r"-s(\d+)-", pathlib.Path(img).name + "-")
-pathlib.Path(etat).write_text(json.dumps({"derniere_sequence": int(m.group(1)) if m else 0}) + "\n")
+etat_reel = pathlib.Path.home() / ".local/share/bouchaud-lab/etat.json"
+complet = (json.loads(etat_reel.read_text()) if etat_reel.is_file() else {}).get("dernier_sain_complet")
+nouvel = {"derniere_sequence": int(m.group(1)) if m else 0}
+# Le contrat produit de la repetition est CELUI du laboratoire : meme
+# reference complete (sa construction est liee, jamais copiee ni modifiee).
+if complet:
+    nouvel["dernier_sain_complet"] = complet
+    nom = f"s{complet['sequence']}-{complet['commit'][:12]}"
+    ref = etat_reel.parent / "constructions" / nom
+    lien = pathlib.Path(etat).parent / "constructions" / nom
+    lien.parent.mkdir(parents=True, exist_ok=True)
+    if ref.is_dir() and not lien.exists():
+        lien.symlink_to(ref)
+pathlib.Path(etat).write_text(json.dumps(nouvel) + "\n")
 src = json.loads((pathlib.Path.home() / ".config/bouchaud-lab/lab.json").read_text())
 src.update({"ecoute": ["0.0.0.0", 8765], "cible": None, "source_ip": None, "port_brdp": 2222, "alimentation": {"type": "manuel"},
             "delais": {"installation_s": 1500, "sante_s": 240, "gel_s": 600, "stabilite_s": 30, "brdp_s": 10}})
