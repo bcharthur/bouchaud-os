@@ -409,6 +409,10 @@ fn update_status(t: &mut Reponse) {
     let cles = u::cles_de_confiance();
     let _ = write!(t, ",\"health_confirmed\":{},\"trusted_keys\":{},\"lab_key\":{},\"install_refusals\":{}",
         u::sante_confirmee(), cles.len(), cles.iter().any(|c| c.nom == "lab"), u::refus_installation());
+    // BOUCHAUD_HORLOGE_MURALE_OBSERVABLE_V1 : l'heure murale de la cible (secondes
+    // Unix, celle des programmes et de l'historique OTA), que le laboratoire
+    // compare a la sienne.
+    let _ = write!(t, ",\"mural_s\":{}", crate::kernel::abi::unix_time());
 }
 
 /// BOUCHAUD_USB_BOT_BUDGET_ECRITURE_V1 : le transport de masse, sans E/S.
