@@ -495,6 +495,16 @@ def fait_candidat_commit(commit: str) -> dict:
     return candidat
 
 
+def verifie_candidat_deja_publie(candidat: dict) -> None:
+    """Un candidat publie plus tot (eventuellement par un outil anterieur au
+    contrat produit) repasse le contrat, et le canal sert bien CETTE sequence."""
+    seq, commit = candidat.get("sequence"), candidat.get("commit") or ""
+    servi = dict(l.split("=", 1) for l in (DONNEES / "canal" / "lab" / "manifest").read_text().splitlines() if "=" in l)
+    if str(servi.get("sequence")) != str(seq):
+        raise Refus(f"canal_sert_une_autre_sequence servie={servi.get('sequence')} candidat={seq}")
+    verifie_contrat_produit(DONNEES / "constructions" / f"s{seq}-{commit[:12]}", composants_du_dernier_sain_complet())
+
+
 def fait_candidat(args) -> int:
     fait_candidat_commit(resout_commit(args.commit))
     return 0
@@ -981,6 +991,7 @@ def deploie(commit: str, retablir_si_echec: bool = True, deja_publie: bool = Fal
             candidat = lit_json(DONNEES / "etat.json", {}).get("candidat") or {}
             if candidat.get("commit") != commit or not (DONNEES / "canal" / "lab" / "manifest").is_file():
                 raise Refus("aucun_candidat_publie_pour_ce_commit")
+            verifie_candidat_deja_publie(candidat)
         else:
             candidat = fait_candidat_commit(commit)
         rapport["candidat"] = candidat
