@@ -159,6 +159,9 @@ pub enum Commande {
     /// (meme effet que `bo-update verifier`). N'installe rien par elle-meme :
     /// la politique, la signature et le consentement restent ceux de l'image.
     OtaVerifier,
+    /// BOUCHAUD_BRDP_PCI_V1 : l'inventaire PCI deja releve au demarrage
+    /// (identite, classe), en LECTURE : aucun acces de configuration de plus.
+    PciListe,
     /// BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : le Trigkey prouve SON identite au
     /// client (HMAC du jeton sur le nonce du client) -- un faux Trigkey peut
     /// accepter un `hello`, pas produire cette preuve.
@@ -225,6 +228,7 @@ impl Commande {
             Commande::OtaVerifier => 130,
             Commande::LabProuve { .. } => 131,
             Commande::OtaSource { .. } => 132,
+            Commande::PciListe => 133,
         }
     }
 
@@ -834,6 +838,7 @@ pub fn analyse(ligne: &[u8]) -> Result<Commande, Erreur> {
         b"usb status" => Ok(Commande::UsbStatus),
         b"blackbox relue" => Ok(Commande::BlackboxRelue),
         b"ota verifier" => Ok(Commande::OtaVerifier),
+        b"pci list" => Ok(Commande::PciListe),
         b"lab prouve" => {
             let Some(hex) = champ_texte(ligne, "nonce") else {
                 return Err(Erreur::ArgumentManquant);
