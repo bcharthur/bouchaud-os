@@ -1,0 +1,15 @@
+[package]
+name = "wifi-hote"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+aes = { version = "0.8", default-features = false }
+ccm = { version = "0.5", default-features = false, features = ["alloc"] }
+aes-kw = { version = "0.2", default-features = false }
+
+[workspace]

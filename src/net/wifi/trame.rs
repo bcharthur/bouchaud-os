@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! Trames de gestion 802.11 (BOUCHAUD_WIFI_TRAME_V1), PURES : decodage des
 //! balises (beacon) et reponses de sondage, d'ou sort la liste des reseaux
 //! visibles (SSID, canal, securite, RSSI). C'est la moitie « lecture » d'un

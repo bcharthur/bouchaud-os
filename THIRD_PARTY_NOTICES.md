@@ -15,6 +15,7 @@ par `Cargo.lock`.
 |---|---|---|
 | fontdue 0.9 (et ttf-parser) | MIT OR Apache-2.0 OR Zlib | rasterisation des polices |
 | smoltcp 0.12 | 0BSD | pile TCP/IP |
+| aes 0.8, ccm 0.5, aes-kw 0.2 (RustCrypto, et leurs dependances) | MIT OR Apache-2.0 | CCMP (WPA2) et Key Wrap du Wi-Fi |
 | wasmi 0.31 | MIT / Apache-2.0 | interpreteur WebAssembly |
 | hashbrown 0.15 | MIT OR Apache-2.0 | tables de hachage `no_std` |
 | linked_list_allocator 0.10 | Apache-2.0 / MIT | tas d'amorcage |

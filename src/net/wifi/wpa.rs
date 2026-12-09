@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! Cles WPA2-Personnel (BOUCHAUD_WIFI_WPA_V1), PURES : SHA-1, HMAC-SHA1,
 //! PBKDF2 (IEEE 802.11i, annexe H.4) et la PRF-512 qui derive la PTK.
 //!

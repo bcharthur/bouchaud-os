@@ -146,6 +146,16 @@ for banc in tools/wifi/test_wifi.rs tools/bt/test_hci.rs tools/iwx/test_iwx.rs; 
     fi
 done
 
+# CCMP / AES-KW du Wi-Fi : paquet cargo lance HORS du depot (sa configuration
+# cible le noyau), comme les paquets vibe-fs ci-dessus.
+printf '%-30s ' "tools/wifi/hote"
+if resultat=$(cd "$SORTIE" && CARGO_TARGET_DIR="$SORTIE/cargo-wifi" \
+        cargo "+$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$OLDPWD/rust-toolchain.toml")" test --manifest-path "$OLDPWD/tools/wifi/hote/Cargo.toml" 2>&1); then
+    echo "$resultat" | sed -n 's/^test result: ok\. \([1-9][0-9]*\) passed.*/ok (\1 tests)/p'
+else
+    echo ECHEC; echo "$resultat" | tail -8; echecs=$((echecs + 1))
+fi
+
 # BOUCHAUD_LAB_PHYSIQUE_V1 : les jugements de l'hote du laboratoire physique.
 echo
 echo "laboratoire physique :"

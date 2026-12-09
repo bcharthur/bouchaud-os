@@ -1,5 +1,8 @@
 [build]
 target = "targets/x86_64-bouchaud_os.json"
+# BOUCHAUD_AES_SOFT_V1 : le noyau est compile sans SSE ; la crate `aes` doit prendre
+# son implementation logicielle (sinon LLVM echoue sur les intrinseques AES-NI).
+rustflags = ["--cfg", "aes_force_soft"]
 
 [unstable]
 json-target-spec = true

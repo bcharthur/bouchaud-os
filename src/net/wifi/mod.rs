@@ -2,3 +2,4 @@
 //! du Trigkey) viendra s'y brancher ; ici, tout ce qui se verifie sans elle.
 pub mod trame;
 pub mod wpa;
+pub mod ccmp;
