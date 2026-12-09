@@ -325,6 +325,11 @@ impl CpuLocal {
         Some(runqueue::identite_en_file(emplacement))
     }
 
+    /// La tache normale qui tourne garde-t-elle le processeur (partage pondere) ?
+    pub fn courante_normale_a_la_main(&self, emplacement: usize) -> bool {
+        self.run_queue.courante_a_la_main(emplacement)
+    }
+
     /// Prend une identite a voler : la bande normale d'abord.
     pub fn steal(&self) -> Option<u64> {
         let emplacement = self.run_queue.vole()?;

@@ -112,6 +112,24 @@ pub fn preempt_from_irq(anticipe: bool) {
         return;
     }
 
+    // BOUCHAUD_EQUITE_PONDEREE_V1 : une tache normale qui n'a pas encore consomme sa part
+    // (temps virtuel pas plus avance que celui des taches en attente) garde le coeur.
+    // Borne dure : au plus `GARDE_PARTAGE_MAX_TICS` tics de suite, quoi qu'en dise le temps virtuel
+    // (une comptabilite en defaut ne doit jamais pouvoir geler les autres taches).
+    if tasks()[cur].priorite.charge() == Priorite::Normale {
+        if let Some(id) = crate::arch::x86_64::cpu_local::CpuId::from_index(cpu_id) {
+            let serie = GARDE_PARTAGE_SERIE[cpu_id.min(MAX_CPUS - 1)].load(Ordering::Relaxed);
+            if serie < GARDE_PARTAGE_MAX_TICS && crate::arch::x86_64::cpu_local::local(id).courante_normale_a_la_main(cur) {
+                GARDE_PARTAGE_SERIE[cpu_id.min(MAX_CPUS - 1)].store(serie + 1, Ordering::Relaxed);
+                note_renonce_battement(cpu_id, RENONCE_MEME);
+                termine_transition_ordonnanceur();
+                stall_site_clear();
+                return;
+            }
+        }
+    }
+
+    GARDE_PARTAGE_SERIE[cpu_id.min(MAX_CPUS - 1)].store(0, Ordering::Relaxed);
     let Some(next) = pick_next(cur, cpu_id) else {
         note_renonce_battement(cpu_id, RENONCE_RIEN);
         termine_transition_ordonnanceur();
@@ -159,6 +177,10 @@ pub fn preempt_from_irq(anticipe: bool) {
     complete_switch_handoff();
     stall_site_clear();
 }
+
+/// Tics consecutifs ou la courante normale a garde le coeur grace a son temps virtuel, par coeur.
+static GARDE_PARTAGE_SERIE: [AtomicU32; MAX_CPUS] = [const { AtomicU32::new(0) }; MAX_CPUS];
+const GARDE_PARTAGE_MAX_TICS: u32 = 200;
 
 fn add_current_ticks(delta: u64) {
     let index = current_index_raw();

@@ -63,6 +63,7 @@ impl Task {
             migrable: false,
             latency_sensitive: DrapeauAtomique::neuf(false),
             budget_reveil_ns: EcheanceAtomique::neuf(0),
+            emplacement: core::sync::atomic::AtomicUsize::new(usize::MAX),
             reveil_pret_ns: EcheanceAtomique::neuf(0),
             reveil_elu_ns: EcheanceAtomique::neuf(0),
             ipc_file_ns: EcheanceAtomique::neuf(0),
@@ -794,6 +795,7 @@ pub fn register_place(mut task: Box<Task>, coeur_initial: Option<u8>) -> usize {
     })
     .expect("registre des taches plein");
     let index = identite.emplacement();
+    tasks()[index].emplacement.store(index, Ordering::Relaxed);
 
     {
         let registered = &tasks()[index];

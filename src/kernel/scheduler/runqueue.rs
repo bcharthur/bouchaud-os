@@ -128,7 +128,7 @@ pub mod equite {
     pub const CREDIT_SOMMEIL_NS: u64 = 3_000_000;
     /// Avance maximale conservee par une tache qui migre depuis une file au temps
     /// virtuel plus avance.
-    pub const AVANCE_MAX_NS: u64 = 60_000_000;
+    pub const AVANCE_MAX_NS: u64 = 400_000_000;
 
     #[inline]
     pub const fn poids(gentillesse: i8) -> u32 {
@@ -149,6 +149,16 @@ pub mod equite {
         (a.wrapping_sub(b) as i64) < 0
     }
 
+    /// Rentree dans la MEME file : seul le credit de sommeil borne (un dormeur ne revient pas
+    /// avec un retard infini) ; l'avance est conservee EXACTEMENT, sinon une tache de grand
+    /// poids -- dont chaque tranche avance beaucoup le temps virtuel -- serait rapprochee et
+    /// recevrait plus que sa part (mesure : parts 58/32/10 au lieu de 70/23/7 avec une borne de 60 ms).
+    #[inline]
+    pub fn place_meme_file(vr: u64, min: u64) -> u64 {
+        let plancher = min.wrapping_sub(CREDIT_SOMMEIL_NS);
+        if plus_ancien(vr, plancher) { plancher } else { vr }
+    }
+
     /// Temps virtuel a l'entree dans une file de minimum `min` : jamais plus ancien que
     /// `min - credit`, jamais plus avance que `min + avance`.
     #[inline]
@@ -164,6 +174,9 @@ static VR: [AtomicU64; EMPLACEMENTS] = [const { AtomicU64::new(0) }; EMPLACEMENT
 static GENTILLESSE: [AtomicI8; EMPLACEMENTS] = [const { AtomicI8::new(0) }; EMPLACEMENTS];
 /// Gentillesse a donner a la prochaine incarnation de l'emplacement (heritage a la creation).
 static HERITEE: [AtomicI8; EMPLACEMENTS] = [const { AtomicI8::new(0) }; EMPLACEMENTS];
+/// File (adresse) ou l'emplacement a ete elu en dernier, et son retard sur le minimum de cette file.
+static DERNIERE_FILE: [AtomicUsize; EMPLACEMENTS] = [const { AtomicUsize::new(0) }; EMPLACEMENTS];
+static RETARD: [AtomicU64; EMPLACEMENTS] = [const { AtomicU64::new(0) }; EMPLACEMENTS];
 static PROPRIETAIRE: [AtomicU64; EMPLACEMENTS] = [const { AtomicU64::new(0) }; EMPLACEMENTS];
 
 /// Facture `ns` de CPU a l'emplacement : avance son temps virtuel selon son poids.
@@ -198,6 +211,7 @@ pub fn oublie(emplacement: usize) {
         GENTILLESSE[emplacement].store(0, Ordering::Relaxed);
         PROPRIETAIRE[emplacement].store(0, Ordering::Relaxed);
         HERITEE[emplacement].store(0, Ordering::Relaxed);
+        DERNIERE_FILE[emplacement].store(0, Ordering::Relaxed);
     }
 }
 
@@ -618,8 +632,40 @@ impl FileCpu {
             VR[emplacement].store(min, Ordering::Relaxed);
         } else {
             let vr = VR[emplacement].load(Ordering::Relaxed);
-            VR[emplacement].store(equite::place(vr, min), Ordering::Relaxed);
+            let moi = self as *const Self as usize;
+            if DERNIERE_FILE[emplacement].load(Ordering::Relaxed) == moi {
+                VR[emplacement].store(equite::place_meme_file(vr, min), Ordering::Relaxed);
+            } else {
+                // Migration (vol, secours, premiere file) : on garde le retard sur le minimum de la
+                // file d'origine, applique au minimum de celle-ci (bornes des deux cotes).
+                let retard = RETARD[emplacement].load(Ordering::Relaxed);
+                let rel = min.wrapping_add(retard);
+                VR[emplacement].store(equite::place(rel, min), Ordering::Relaxed);
+            }
         }
+    }
+
+    /// BOUCHAUD_EQUITE_PONDEREE_V1 : la tache NORMALE qui tourne (`emplacement`, absente de la file)
+    /// a-t-elle encore droit au processeur ? Oui si aucune tache interactive n'attend et qu'aucune
+    /// tache normale en attente n'a un temps virtuel STRICTEMENT plus ancien que le sien. Sans ce
+    /// test, la courante etait toujours evincee au tic par le minimum de la file : un tourniquet
+    /// deguise, qui ecrasait les parts (mesure : 58/32/10 % au lieu de 70/23/7 %).
+    pub fn courante_a_la_main(&self, emplacement: usize) -> bool {
+        if emplacement >= EMPLACEMENTS || !self.bandes[0].est_vide() {
+            return false;
+        }
+        let vr = VR[emplacement].load(Ordering::Relaxed);
+        for mot in 0..MOTS {
+            let mut v = self.bandes[1].mots[mot].load(Ordering::Acquire);
+            while v != 0 {
+                let e = mot * 64 + v.trailing_zeros() as usize;
+                v &= v - 1;
+                if equite::plus_ancien(VR[e].load(Ordering::Relaxed), vr) {
+                    return false;
+                }
+            }
+        }
+        true
     }
 
     /// Plus petit temps virtuel servi sur cette file.
@@ -648,6 +694,8 @@ impl FileCpu {
                 if equite::plus_ancien(self.min_vr.load(Ordering::Relaxed), vr) {
                     self.min_vr.store(vr, Ordering::Relaxed);
                 }
+                DERNIERE_FILE[emplacement].store(self as *const Self as usize, Ordering::Relaxed);
+                RETARD[emplacement].store(vr.wrapping_sub(self.min_vr.load(Ordering::Relaxed)), Ordering::Relaxed);
             }
             if indice == 0 {
                 self.tours_interactifs.fetch_add(1, Ordering::Relaxed);

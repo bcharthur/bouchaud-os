@@ -150,6 +150,9 @@ pub struct Task {
     /// publication est donc exactement ce que l'activation PRECEDENTE a
     /// consomme. C'est le budget qui desarme le privilege.
     pub budget_reveil_ns: EcheanceAtomique,
+    /// Emplacement de la tache dans le registre (pose a l'enregistrement) : la comptabilite du
+    /// partage pondere facture CETTE tache, jamais celle que `CURRENT` designe au moment du repli.
+    pub emplacement: core::sync::atomic::AtomicUsize,
     /// BOUCHAUD_ATTRIBUTION_REVEIL_V1 : l'instant ou le balayage des
     /// echeances a rendu cette tache prete (0 : pas encore, pour le sommeil
     /// en cours) ...
