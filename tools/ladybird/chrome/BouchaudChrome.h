@@ -4692,8 +4692,13 @@ inline void tick()
     ++s.chargement_horloge; // horloge GUI, aucun repaint de page force
     auto const* actif = onglet_de_la_page(page_active());
     auto const& suivi = actif ? actif->chargement : s.chargement_initial;
-    if (suivi.actif() && s.chargement_horloge % 4 == 0)
-        request_chrome_frame(); // 15 fps maximum, chrome uniquement
+    // BOUCHAUD_ATELIER2_CHARGEMENT_LENT : un chargement qui dure plus de 30 s
+    // (page bloquee, ressource muette) garde son segment ambre mais ne
+    // recompose plus la barre qu'a ~4 fps au lieu de 15 : sur Trigkey, 576
+    // recompositions en 37 s sans changement de page.
+    auto const cadence = suivi.lent(s.chargement_horloge) ? 16u : 4u;
+    if (suivi.actif() && s.chargement_horloge % cadence == 0)
+        request_chrome_frame(); // 15 fps (4 fps si lent), chrome uniquement
     if (suivi.phase == BouchaudChargement::Phase::Termine
         && s.chargement_horloge == suivi.fin_tick + BouchaudChargement::TICKS_FADE)
         request_chrome_frame(); // efface la bande de succes apres 224 ms
