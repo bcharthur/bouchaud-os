@@ -9,6 +9,7 @@
 pub mod ac97;
 #[path = "audio/hda.rs"]
 pub mod hda;
+pub mod bluetooth;
 #[path = "audio/ac97_position.rs"]
 pub mod ac97_position;
 #[path = "block/ata.rs"]

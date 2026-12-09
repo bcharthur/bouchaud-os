@@ -16,6 +16,7 @@
 
 // Couches OSI.
 /// Choix du resolveur DNS remis au navigateur, pur : voir `resolveur.rs`.
+pub mod wifi;
 pub mod resolveur;
 pub mod link;
 pub mod internet;

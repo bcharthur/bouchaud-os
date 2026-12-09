@@ -1,0 +1,103 @@
+//! Trames de gestion 802.11 (BOUCHAUD_WIFI_TRAME_V1), PURES : decodage des
+//! balises (beacon) et reponses de sondage, d'ou sort la liste des reseaux
+//! visibles (SSID, canal, securite, RSSI). C'est la moitie « lecture » d'un
+//! scan ; l'envoi des requetes et la reception passent par la puce.
+
+extern crate alloc;
+use alloc::vec::Vec;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Securite {
+    Ouvert,
+    Wep,
+    Wpa,
+    Wpa2,
+    Wpa3,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reseau {
+    pub bssid: [u8; 6],
+    pub ssid: Vec<u8>,
+    pub canal: u8,
+    pub securite: Securite,
+    pub rssi: i8,
+}
+
+const MGMT: u8 = 0;
+const SOUS_PROBE_RESP: u8 = 5;
+const SOUS_BEACON: u8 = 8;
+const IE_SSID: u8 = 0;
+const IE_DS: u8 = 3;
+const IE_RSN: u8 = 48;
+const IE_VENDEUR: u8 = 221;
+
+/// Decode une balise ou une reponse de sondage. `None` : autre trame, ou tronquee.
+pub fn decode_balise(trame: &[u8], rssi: i8) -> Option<Reseau> {
+    if trame.len() < 24 + 12 {
+        return None;
+    }
+    let fc = trame[0];
+    let (type_, sous) = ((fc >> 2) & 3, fc >> 4);
+    if type_ != MGMT || !matches!(sous, SOUS_BEACON | SOUS_PROBE_RESP) {
+        return None;
+    }
+    let mut bssid = [0u8; 6];
+    bssid.copy_from_slice(&trame[16..22]);
+    let capacite = u16::from_le_bytes([trame[34], trame[35]]);
+    let mut r = Reseau {
+        bssid,
+        ssid: Vec::new(),
+        canal: 0,
+        securite: if capacite & 0x0010 != 0 { Securite::Wep } else { Securite::Ouvert },
+        rssi,
+    };
+    let mut i = 36;
+    while i + 2 <= trame.len() {
+        let (id, l) = (trame[i], trame[i + 1] as usize);
+        if i + 2 + l > trame.len() {
+            return None;
+        }
+        let v = &trame[i + 2..i + 2 + l];
+        match id {
+            IE_SSID => r.ssid = v.to_vec(),
+            IE_DS if l == 1 => r.canal = v[0],
+            IE_RSN => r.securite = securite_rsn(v),
+            IE_VENDEUR if v.len() >= 4 && v[..4] == [0x00, 0x50, 0xF2, 0x01]
+                && r.securite != Securite::Wpa2 && r.securite != Securite::Wpa3 => r.securite = Securite::Wpa,
+            _ => {}
+        }
+        i += 2 + l;
+    }
+    Some(r)
+}
+
+/// RSN : WPA3 si la suite d'authentification SAE (8) est annoncee, sinon WPA2.
+fn securite_rsn(v: &[u8]) -> Securite {
+    // version(2) groupe(4) n_paires(2) paires(4*n) n_akm(2) akm(4*m)
+    if v.len() >= 8 {
+        let n = u16::from_le_bytes([v[6], v[7]]) as usize;
+        let a = 8 + 4 * n;
+        if v.len() >= a + 2 {
+            let m = u16::from_le_bytes([v[a], v[a + 1]]) as usize;
+            for k in 0..m {
+                let o = a + 2 + 4 * k;
+                if v.len() >= o + 4 && v[o..o + 3] == [0x00, 0x0F, 0xAC] && v[o + 3] == 8 {
+                    return Securite::Wpa3;
+                }
+            }
+        }
+    }
+    Securite::Wpa2
+}
+
+/// Fusionne un reseau vu : un BSSID deja connu garde son meilleur RSSI.
+pub fn fusionne(liste: &mut Vec<Reseau>, r: Reseau) {
+    match liste.iter_mut().find(|x| x.bssid == r.bssid) {
+        Some(x) => {
+            x.rssi = x.rssi.max(r.rssi);
+            if x.ssid.is_empty() { x.ssid = r.ssid; }
+        }
+        None => liste.push(r),
+    }
+}

@@ -132,6 +132,20 @@ else
     echecs=$((echecs + 1))
 fi
 
+# BOUCHAUD_WIFI_BT_V1 : couches Wi-Fi (WPA2, balises) et Bluetooth (HCI) pures,
+# contre les vecteurs de la norme et un controleur simule.
+echo
+echo "Wi-Fi / Bluetooth (hote) :"
+for banc in tools/wifi/test_wifi.rs tools/bt/test_hci.rs; do
+    printf '%-30s ' "$banc"
+    if resultat=$(rustc --edition 2021 --test -o "$SORTIE/$(basename "$banc" .rs)" "$banc" 2>&1 \
+            && "$SORTIE/$(basename "$banc" .rs)" 2>&1); then
+        echo "$resultat" | sed -n 's/^test result: ok\. \([0-9]*\) passed.*/ok (\1 tests)/p'
+    else
+        echo ECHEC; echo "$resultat" | tail -8; echecs=$((echecs + 1))
+    fi
+done
+
 # BOUCHAUD_LAB_PHYSIQUE_V1 : les jugements de l'hote du laboratoire physique.
 echo
 echo "laboratoire physique :"
