@@ -18,6 +18,8 @@ use core::ptr::{read_volatile, write_volatile};
 use super::ctxt;
 use super::fw::Firmware;
 use super::hw::{Bus, ErreurHw, Nic};
+use super::moteur::{Evenement, Memoire, Moteur, Zone};
+use super::proto::Phase;
 use super::regs::*;
 use crate::arch::x86_64::pci::{self, Bar};
 use crate::kernel::memory;
@@ -63,6 +65,7 @@ pub enum Etape {
     DmaAlloue,
     FirmwareLance,
     Alive,
+    Pret,
 }
 
 pub struct Etat {
@@ -124,6 +127,66 @@ struct Dma {
     phys: u64,
     virt: *mut u8,
     taille: usize,
+}
+
+/// Zones DMA du moteur : copie entre les tampons du moteur et la memoire du NIC.
+struct ZonesDma {
+    libres: Dma,
+    etat: Dma,
+    tampons: Dma,
+    tfd: Dma,
+    emplacements: Dma,
+    grand: Dma,
+}
+
+unsafe impl Send for ZonesDma {}
+
+impl ZonesDma {
+    fn zone(&self, z: Zone) -> &Dma {
+        match z {
+            Zone::Libres => &self.libres, Zone::Etat => &self.etat, Zone::Tampons => &self.tampons,
+            Zone::Tfd => &self.tfd, Zone::Emplacements => &self.emplacements, Zone::Grand => &self.grand,
+        }
+    }
+}
+
+impl Memoire for ZonesDma {
+    fn vers_carte(&mut self, z: Zone, decalage: usize, donnees: &[u8]) {
+        let d = self.zone(z);
+        if decalage + donnees.len() <= d.taille {
+            unsafe { core::ptr::copy_nonoverlapping(donnees.as_ptr(), d.virt.add(decalage), donnees.len()) };
+        }
+        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+    }
+    fn depuis_carte(&mut self, z: Zone, decalage: usize, sortie: &mut [u8]) {
+        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+        let d = self.zone(z);
+        if decalage + sortie.len() <= d.taille {
+            for (i, o) in sortie.iter_mut().enumerate() {
+                *o = unsafe { core::ptr::read_volatile(d.virt.add(decalage + i)) };
+            }
+        }
+    }
+}
+
+/// Moteur actif apres `demarre()` : il reste la pour les commandes, le scan, etc.
+pub static MOTEUR: SleepMutex<Option<Moteur<Mmio>>> = SleepMutex::new(None);
+
+/// Fait tourner le moteur (scrutation) jusqu'a la fin de la sequence ou le delai.
+pub fn pompe_jusqu_a(fin: impl Fn(&Moteur<Mmio>) -> bool, timo_us: u32) -> bool {
+    let mut ecoule = 0u32;
+    loop {
+        {
+            let mut g = MOTEUR.lock();
+            let Some(m) = g.as_mut() else { return false };
+            if let Evenement::Erreur(_) = m.pompe() { return false; }
+            if m.erreur.is_some() { return false; }
+            if fin(m) { return true; }
+            if ecoule >= timo_us { return false; }
+            m.nic.bus.attend_us(1000);
+        }
+        ecoule += 1000;
+    }
 }
 
 fn alloue(taille: usize) -> Option<Dma> {
@@ -208,15 +271,18 @@ pub fn demarre() -> Etape {
     for s in &dec.lmac { match copie(s, &mut total) { Some(p) => lmac.push(p), None => { echec(Etape::MaterielPret, String::from("DMA lmac")); return Etape::MaterielPret; } } }
     for s in &dec.umac { match copie(s, &mut total) { Some(p) => umac.push(p), None => { echec(Etape::MaterielPret, String::from("DMA umac")); return Etape::MaterielPret; } } }
     for s in &dec.paging { match copie(s, &mut total) { Some(p) => paging.push(p), None => { echec(Etape::MaterielPret, String::from("DMA paging")); return Etape::MaterielPret; } } }
-    let (Some(rx_libres), Some(rx_utilises), Some(rx_etat), Some(cmd), Some(ci)) = (
-        alloue(8 * 512), alloue(4 * 512), alloue(16), alloue(256 * 256), alloue(ctxt::TAILLE)) else {
+    let (Some(rx_libres), Some(rx_utilises), Some(rx_etat), Some(tampons), Some(tfd), Some(empl), Some(grand), Some(ci)) = (
+        alloue(8 * 512), alloue(4 * 512), alloue(16), alloue(super::moteur::NB_RB * super::moteur::TAILLE_RB),
+        alloue(256 * 256), alloue(512 * 256), alloue(4096), alloue(ctxt::TAILLE)) else {
         echec(Etape::MaterielPret, String::from("DMA anneaux"));
         return Etape::MaterielPret;
     };
-    total += rx_libres.taille + rx_utilises.taille + rx_etat.taille + cmd.taille + ci.taille;
+    total += rx_libres.taille + rx_utilises.taille + rx_etat.taille + tampons.taille + tfd.taille + empl.taille + grand.taille + ci.taille;
+    let dma_cmd = super::cmd::Dma { tfd_phys: tfd.phys, emplacements_phys: empl.phys, grand_phys: grand.phys };
+    let (phys_tampons, phys_rx_libres, phys_rx_etat, phys_tfd) = (tampons.phys, rx_libres.phys, rx_etat.phys, tfd.phys);
     let image = match ctxt::construit(&ctxt::Adresses {
-        hw_rev: nic.hw_rev, rx_libres: rx_libres.phys, rx_utilises: rx_utilises.phys, rx_etat: rx_etat.phys,
-        file_commandes: cmd.phys, lmac: &lmac, umac: &umac, paging: &paging,
+        hw_rev: nic.hw_rev, rx_libres: phys_rx_libres, rx_utilises: rx_utilises.phys, rx_etat: phys_rx_etat,
+        file_commandes: phys_tfd, lmac: &lmac, umac: &umac, paging: &paging,
     }) {
         Ok(i) => i,
         Err(e) => { echec(Etape::MaterielPret, String::from(e)); return Etape::MaterielPret; }
@@ -225,33 +291,47 @@ pub fn demarre() -> Etape {
     ETAT.lock().octets_dma = total;
     etape(Etape::DmaAlloue, &alloc::format!("octets={} sections={}+{}+{}", total, lmac.len(), umac.len(), paging.len()));
 
-    // Interruptions masquees, puis lancement et attente d'ALIVE par scrutation.
+    // Interruptions masquees ; le moteur scrute CSR_INT.
     nic.bus.ecrit32(CSR_INT, !0);
     nic.bus.ecrit32(CSR_INT_MASK, 0);
     nic.bus.ecrit32(CSR_UCODE_DRV_GP1_CLR, CSR_UCODE_SW_BIT_RFKILL);
     nic.bus.ecrit32(CSR_UCODE_DRV_GP1_CLR, CSR_UCODE_DRV_GP1_BIT_CMD_BLOCKED);
-    nic.bus.ecrit32(CSR_INT, !0);
-    if let Err(e) = nic.lance_firmware(ci.phys) {
+    let phy_cfg = fw.phy_sku;
+    let mut moteur = Moteur::new(nic, dma_cmd, phys_tampons, false, fw.calib[0], phy_cfg, true);
+    moteur.memoire = Some(alloc::boxed::Box::new(ZonesDma { libres: rx_libres, etat: rx_etat, tampons, tfd, emplacements: empl, grand }));
+    core::mem::forget(rx_utilises);
+    let lancement = moteur.lance(ci.phys);
+    *MOTEUR.lock() = Some(moteur);
+    if let Err(e) = lancement {
         echec(Etape::DmaAlloue, alloc::format!("lancement : {:?}", e));
         return Etape::DmaAlloue;
     }
     etape(Etape::FirmwareLance, "context info remis a la carte");
-    match nic.attend_alive(1_000_000) {
-        Ok(()) => {
-            etape(Etape::Alive, "le firmware a repondu");
-            // Les blocs DMA (firmware, anneaux) restent alloues : le firmware tourne.
-            core::mem::forget(blocs);
-            Etape::Alive
-        }
-        Err(ErreurHw::ErreurFirmware { csr_int }) => {
-            echec(Etape::FirmwareLance, alloc::format!("erreur firmware csr_int={:#x}", csr_int));
-            Etape::FirmwareLance
-        }
-        Err(e) => {
-            echec(Etape::FirmwareLance, alloc::format!("{:?}", e));
-            Etape::FirmwareLance
-        }
+    // Les blocs DMA (firmware, anneaux) restent alloues : le firmware tourne.
+    core::mem::forget(blocs);
+    // ALIVE, puis INIT_EXTENDED_CFG / INIT_COMPLETE / configuration, par scrutation.
+    if !pompe_jusqu_a(|m| m.seq.phase >= Phase::ConfigEnvoyee || m.seq.phase == Phase::InitEnvoyee, 2_000_000) {
+        let raison = MOTEUR.lock().as_ref().and_then(|m| m.erreur.clone()).unwrap_or_else(|| String::from("ALIVE non recu (delai)"));
+        echec(Etape::FirmwareLance, raison);
+        return Etape::FirmwareLance;
     }
+    etape(Etape::Alive, "le firmware a repondu (ALIVE)");
+    if pompe_jusqu_a(|m| m.seq.phase == Phase::Pret, 2_000_000) {
+        if let Some(m) = MOTEUR.lock().as_mut() { m.demande_nvm(); }
+        if pompe_jusqu_a(|m| m.mac.is_some(), 1_000_000) {
+            let g = MOTEUR.lock();
+            let m = g.as_ref().unwrap();
+            let a = m.mac.unwrap();
+            etape(Etape::Pret, &alloc::format!("mac={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", a[0], a[1], a[2], a[3], a[4], a[5]));
+            return Etape::Pret;
+        }
+        let raison = MOTEUR.lock().as_ref().and_then(|m| m.erreur.clone()).unwrap_or_else(|| String::from("NVM_GET_INFO sans reponse (delai)"));
+        echec(Etape::Alive, raison);
+        return Etape::Alive;
+    }
+    let raison = MOTEUR.lock().as_ref().and_then(|m| m.erreur.clone()).unwrap_or_else(|| String::from("configuration non acceptee (delai)"));
+    echec(Etape::Alive, raison);
+    Etape::Alive
 }
 
 /// Lit et analyse le firmware depuis le VFS, SANS toucher au materiel : verifiable

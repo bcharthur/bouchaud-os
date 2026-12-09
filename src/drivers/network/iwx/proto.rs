@@ -90,7 +90,7 @@ pub fn decode_alive(charge: &[u8]) -> Option<Alive> {
 }
 
 /// Etapes de la sequence d'initialisation, pour le diagnostic.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Phase {
     Arret,
     Chargement,

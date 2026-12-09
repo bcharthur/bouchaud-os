@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: ISC AND BSD-3-Clause
+// Derive d'OpenBSD if_iwx.c (ISC) et if_iwxreg.h (Intel, BSD-3-Clause) : voir THIRD_PARTY_LICENSES/.
+//! Moteur du pilote iwx (BOUCHAUD_IWX_MOTEUR_V1) : relie la couche materielle
+//! (`hw`), la file de commandes (`cmd`), l'anneau de reception, la sequence
+//! d'initialisation (`proto`) et la NVM (`nvm`). Generique sur `Bus` : sous
+//! QEMU/hote, un firmware SIMULE lui repond ; sur le Trigkey, c'est le BAR0.
+//!
+//! Adapte de `iwx_intr()`, `iwx_notif_intr()`, `iwx_rx_pkt()`, `iwx_update_rx_desc()`
+//! et `iwx_cmd_done()` d'OpenBSD (`if_iwx.c`, ISC). Difference voulue : les
+//! interruptions restent MASQUEES et le moteur SCRUTE `CSR_INT` (`pompe`) ; le
+//! meme code servira derriere un gestionnaire d'interruption plus tard.
+
+extern crate alloc;
+use alloc::boxed::Box;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use super::cmd::{decode_paquet, TAILLE_EMPLACEMENT, TAILLE_GRAND, TAILLE_TFD, Dma as DmaCmd, ErreurCmd, FileCmd};
+use super::fw::Calibration;
+use super::hw::{Bus, Nic};
+use super::nvm::{self, DonneesNvm};
+use super::proto::{self, Action, Alive, CommandeOwned, Sequence};
+use super::regs::*;
+
+const ENTETE_LARGE_CMD: usize = super::cmd::ENTETE_LARGE;
+pub const NB_RB: usize = 512;
+pub const TAILLE_RB: usize = 4096;
+const ALIGNEMENT: usize = FH_RSCSR_FRAME_ALIGN as usize;
+/// Codes de notification (groupe << 8 | opcode).
+pub const CODE_ALIVE: u16 = 0x0001;
+pub const CODE_INIT_COMPLETE: u16 = ((SYSTEM_GROUP as u16) << 8) | INIT_COMPLETE_NOTIF as u16;
+
+/// Zones DMA partagees avec le NIC.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Zone { Libres, Etat, Tampons, Tfd, Emplacements, Grand }
+
+/// Passerelle vers la memoire DMA reelle : le moteur travaille sur ses propres
+/// tampons, la passerelle les recopie vers/depuis la memoire vue par le NIC.
+/// Sans passerelle (tests hote), le « firmware » simule ecrit directement
+/// dans les tampons du moteur.
+pub trait Memoire: Send {
+    fn vers_carte(&mut self, zone: Zone, decalage: usize, donnees: &[u8]);
+    fn depuis_carte(&mut self, zone: Zone, decalage: usize, sortie: &mut [u8]);
+}
+
+/// Anneau de reception : descripteurs libres, tampons et zone d'etat.
+pub struct Rx {
+    /// Descripteurs libres : adresse physique du tampon | (indice & 0xfff), u64 LE.
+    pub libres: Vec<u8>,
+    pub tampons: Vec<u8>,
+    /// `struct iwx_rb_status` : `closed_rb_num` (u16) en tete.
+    pub etat: [u8; 16],
+    pub cur: usize,
+    phys_tampons: u64,
+}
+
+impl Rx {
+    pub fn new(phys_tampons: u64) -> Self {
+        Rx { libres: alloc::vec![0; 8 * NB_RB], tampons: alloc::vec![0; NB_RB * TAILLE_RB], etat: [0; 16], cur: 0, phys_tampons }
+    }
+
+    /// `iwx_update_rx_desc` pour tous les tampons (au signal ALIVE).
+    pub fn remplit_descripteurs(&mut self) {
+        for i in 0..NB_RB {
+            let v = (self.phys_tampons + (i * TAILLE_RB) as u64) | (i as u64 & 0x0fff);
+            self.libres[i * 8..i * 8 + 8].copy_from_slice(&v.to_le_bytes());
+        }
+    }
+
+    /// Indice du dernier tampon ferme par le firmware.
+    pub fn ferme(&self) -> usize {
+        (u16::from_le_bytes([self.etat[0], self.etat[1]]) as usize & 0xfff) & (NB_RB - 1)
+    }
+
+    /// Valeur a ecrire dans `RFH_Q0_FRBDCB_WIDX_TRG` apres traitement jusqu'a `hw`.
+    pub fn widx_apres(hw: usize) -> u32 {
+        let h = if hw == 0 { NB_RB - 1 } else { hw - 1 };
+        (h & !7) as u32
+    }
+
+    fn tampon(&self, i: usize) -> &[u8] { &self.tampons[i * TAILLE_RB..(i + 1) * TAILLE_RB] }
+}
+
+/// Une reponse ou notification extraite d'un tampon.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recu {
+    pub code: u16,
+    pub idx: u8,
+    pub qid: u8,
+    pub est_reponse: bool,
+    pub charge: Vec<u8>,
+}
+
+/// Decoupe un tampon en paquets (alignement 64 octets, arret sur trame invalide).
+pub fn paquets_du_tampon(b: &[u8]) -> Vec<Recu> {
+    let mut sortie = Vec::new();
+    let mut off = 0;
+    while off + 8 <= b.len() {
+        let len_n_flags = u32::from_le_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]]);
+        if len_n_flags == FH_RSCSR_FRAME_INVALID {
+            break;
+        }
+        let Some(p) = decode_paquet(&b[off..]) else { break };
+        let nul = p.qid == 0 && p.idx == 0 && p.code == 0;
+        if nul {
+            break;
+        }
+        sortie.push(Recu { code: p.code, idx: p.idx, qid: p.qid, est_reponse: p.est_reponse, charge: p.charge.to_vec() });
+        off += (p.taille_trame + ALIGNEMENT - 1) / ALIGNEMENT * ALIGNEMENT;
+    }
+    sortie
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Evenement {
+    Rien,
+    /// Le firmware s'est signale (ALIVE) : les descripteurs RX sont postes.
+    AliveMateriel,
+    /// Une ou plusieurs trames traitees.
+    Trames(usize),
+    Erreur(&'static str),
+}
+
+pub struct Moteur<B: Bus> {
+    pub nic: Nic<B>,
+    pub cmd: FileCmd,
+    pub rx: Rx,
+    pub seq: Sequence,
+    pub calib: Calibration,
+    pub phy_cfg: u32,
+    pub antennes_tx: u8,
+    pub nvm: Option<DonneesNvm>,
+    pub mac: Option<[u8; 6]>,
+    pub erreur: Option<String>,
+    pub journal: Vec<String>,
+    /// Derniere reponse a une commande, par indice.
+    pub reponses: Vec<Recu>,
+    pub memoire: Option<Box<dyn Memoire>>,
+    nvm_idx: Option<u8>,
+    config_en_vol: usize,
+    lar_supporte: bool,
+}
+
+impl<B: Bus> Moteur<B> {
+    pub fn new(nic: Nic<B>, dma_cmd: DmaCmd, phys_rx: u64, lire_nvm: bool, calib: Calibration, phy_cfg: u32, lar: bool) -> Self {
+        Moteur {
+            nic, cmd: FileCmd::new(dma_cmd), rx: Rx::new(phys_rx), seq: Sequence::new(lire_nvm), calib, phy_cfg,
+            antennes_tx: 3, nvm: None, mac: None, erreur: None, journal: Vec::new(), reponses: Vec::new(),
+            memoire: None, nvm_idx: None, config_en_vol: 0, lar_supporte: lar,
+        }
+    }
+
+    fn note(&mut self, m: &str) { self.journal.push(String::from(m)); }
+
+    /// Envoie une commande au NIC : file + declenchement par `HBUS_TARG_WRPTR`.
+    pub fn envoie(&mut self, c: &CommandeOwned) -> Result<u8, ErreurCmd> {
+        let idx = self.cmd.courant() as u8;
+        let wr = self.cmd.envoie(&c.vue())?;
+        if let Some(m) = self.memoire.as_mut() {
+            let (t, e) = (idx as usize * TAILLE_TFD, idx as usize * TAILLE_EMPLACEMENT);
+            m.vers_carte(Zone::Tfd, t, &self.cmd.tfd[t..t + TAILLE_TFD]);
+            if c.charge.len() > TAILLE_EMPLACEMENT - ENTETE_LARGE_CMD {
+                m.vers_carte(Zone::Grand, 0, &self.cmd.grand[..TAILLE_GRAND]);
+            } else {
+                m.vers_carte(Zone::Emplacements, e, &self.cmd.emplacements[e..e + TAILLE_EMPLACEMENT]);
+            }
+        }
+        self.nic.bus.ecrit32(HBUS_TARG_WRPTR, wr);
+        Ok(idx)
+    }
+
+    /// Lance la sequence : demarrage materiel, firmware, attente d'ALIVE (a la charge de `pompe`).
+    pub fn demarre_sequence(&mut self, ctxt_phys: u64) -> Result<(), super::hw::ErreurHw> {
+        self.nic.phy_cfg = self.phy_cfg;
+        self.nic.demarre()?;
+        self.nic.nic_init()?;
+        self.lance(ctxt_phys)
+    }
+
+    /// Materiel deja prepare (`demarre` + `nic_init`) : arme la sequence et lance le firmware.
+    pub fn lance(&mut self, ctxt_phys: u64) -> Result<(), super::hw::ErreurHw> {
+        self.seq.demarre();
+        self.nic.bus.ecrit32(CSR_INT, !0);
+        self.nic.lance_firmware(ctxt_phys)?;
+        Ok(())
+    }
+
+    /// Un passage du gestionnaire d'interruptions, par scrutation.
+    pub fn pompe(&mut self) -> Evenement {
+        let r1 = self.nic.bus.lit32(CSR_INT);
+        if r1 == 0xffff_ffff || (r1 & 0xffff_fff0) == 0xa5a5_a5a0 || r1 == 0 {
+            return Evenement::Rien;
+        }
+        self.nic.bus.ecrit32(CSR_INT, r1);
+        if r1 & CSR_INT_BIT_SW_ERR != 0 {
+            self.erreur = Some(alloc::format!("erreur logicielle du firmware csr_int={:#x}", r1));
+            return Evenement::Erreur("SW_ERR");
+        }
+        if r1 & CSR_INT_BIT_HW_ERR != 0 {
+            self.erreur = Some(alloc::format!("erreur materielle csr_int={:#x}", r1));
+            return Evenement::Erreur("HW_ERR");
+        }
+        let mut evt = Evenement::Rien;
+        if r1 & CSR_INT_BIT_ALIVE != 0 {
+            self.rx.remplit_descripteurs();
+            if let Some(m) = self.memoire.as_mut() { m.vers_carte(Zone::Libres, 0, &self.rx.libres); }
+            self.nic.bus.ecrit32(RFH_Q0_FRBDCB_WIDX_TRG, 8);
+            self.note("ALIVE materiel : descripteurs RX postes");
+            evt = Evenement::AliveMateriel;
+        }
+        if r1 & (CSR_INT_BIT_FH_RX | CSR_INT_BIT_SW_RX | CSR_INT_BIT_RX_PERIODIC) != 0 {
+            if r1 & (CSR_INT_BIT_FH_RX | CSR_INT_BIT_SW_RX) != 0 {
+                self.nic.bus.ecrit32(CSR_FH_INT_STATUS, CSR_FH_INT_RX_MASK);
+            }
+            let n = self.traite_rx();
+            if n > 0 {
+                evt = Evenement::Trames(n);
+            }
+        }
+        evt
+    }
+
+    /// `iwx_notif_intr` : traite les tampons fermes puis acquitte le firmware.
+    pub fn traite_rx(&mut self) -> usize {
+        if let Some(m) = self.memoire.as_mut() { m.depuis_carte(Zone::Etat, 0, &mut self.rx.etat); }
+        let hw = self.rx.ferme();
+        let mut n = 0;
+        while self.rx.cur != hw {
+            let cur = self.rx.cur;
+            if let Some(m) = self.memoire.as_mut() {
+                m.depuis_carte(Zone::Tampons, cur * TAILLE_RB, &mut self.rx.tampons[cur * TAILLE_RB..(cur + 1) * TAILLE_RB]);
+            }
+            let paquets = paquets_du_tampon(self.rx.tampon(cur));
+            for p in paquets {
+                n += 1;
+                self.distribue(p);
+            }
+            self.rx.cur = (cur + 1) % NB_RB;
+        }
+        self.nic.bus.ecrit32(RFH_Q0_FRBDCB_WIDX_TRG, Rx::widx_apres(hw));
+        n
+    }
+
+    fn distribue(&mut self, p: Recu) {
+        if p.est_reponse && p.qid == 0 {
+            // Reponse a une commande (groupe 0 envoye en LONG_GROUP : le code revient etroit).
+            if self.cmd.termine(p.qid, p.idx).is_err() {
+                self.note("reponse de commande inattendue");
+            }
+            if Some(p.idx) == self.nvm_idx {
+                self.nvm_idx = None;
+                self.recoit_nvm(&p.charge);
+            } else if self.config_en_vol > 0 {
+                self.config_en_vol -= 1;
+                if self.config_en_vol == 0 {
+                    let _ = self.seq.config_acceptee();
+                }
+            }
+            self.reponses.push(p);
+            return;
+        }
+        match p.code {
+            CODE_ALIVE => match proto::decode_alive(&p.charge) {
+                Some(a) => self.alive(a),
+                None => self.erreur = Some(String::from("ALIVE illisible")),
+            },
+            CODE_INIT_COMPLETE => {
+                let action = self.seq.init_complete();
+                self.agit(action);
+            }
+            _ => {} // autres notifications : ignorees a ce stade
+        }
+    }
+
+    fn alive(&mut self, a: Alive) {
+        let action = self.seq.alive(&a);
+        self.agit(action);
+    }
+
+    fn agit(&mut self, a: Action) {
+        match a {
+            Action::Rien => {}
+            Action::Echec(m) => self.erreur = Some(String::from(m)),
+            Action::Envoyer(2) => {
+                for c in [proto::init_extended_cfg(), proto::nvm_access_complete()] {
+                    if self.envoie(&c).is_err() { self.erreur = Some(String::from("file de commandes pleine")); }
+                }
+            }
+            Action::Envoyer(_) => {
+                self.config_en_vol = proto::NB_CONFIG;
+                for c in [proto::tx_ant_cfg(self.antennes_tx), proto::phy_config(self.phy_cfg, self.calib), proto::dqa_enable()] {
+                    if self.envoie(&c).is_err() { self.erreur = Some(String::from("file de commandes pleine")); }
+                }
+            }
+            Action::LireNvm => match self.envoie(&nvm::nvm_get_info()) {
+                Ok(i) => self.nvm_idx = Some(i),
+                Err(_) => self.erreur = Some(String::from("NVM_GET_INFO : file pleine")),
+            },
+        }
+    }
+
+    /// Demande `NVM_GET_INFO` (apres INIT_COMPLETE) ; la reponse renseigne `nvm` et `mac`.
+    pub fn demande_nvm(&mut self) {
+        match self.envoie(&nvm::nvm_get_info()) {
+            Ok(i) => self.nvm_idx = Some(i),
+            Err(_) => self.erreur = Some(String::from("NVM_GET_INFO : file pleine")),
+        }
+    }
+
+    fn recoit_nvm(&mut self, charge: &[u8]) {
+        match nvm::decode_nvm_get_info(charge, self.lar_supporte) {
+            Ok(d) => {
+                // Adresse MAC : registres (verrou NIC requis).
+                if self.nic.nic_lock().is_ok() {
+                    let (s0, s1) = (self.nic.bus.lit32(nvm::MAC_STRAP0), self.nic.bus.lit32(nvm::MAC_STRAP1));
+                    let (o0, o1) = (self.nic.bus.lit32(nvm::MAC_OTP0), self.nic.bus.lit32(nvm::MAC_OTP1));
+                    self.nic.nic_unlock();
+                    self.mac = nvm::choisit_mac(s0, s1, o0, o1);
+                }
+                if self.mac.is_none() {
+                    self.erreur = Some(String::from("aucune adresse MAC valide"));
+                }
+                self.antennes_tx = d.antennes_tx;
+                self.nvm = Some(d);
+            }
+            Err(_) => self.erreur = Some(String::from("reponse NVM_GET_INFO de taille inattendue")),
+        }
+    }
+}

@@ -1361,7 +1361,7 @@ pub fn wifi(argc: usize, argv: &[&str]) -> i32 {
         "demarre" => {
             let e = pilote::demarre();
             println!("{}", pilote::resume());
-            if e == pilote::Etape::Alive { 0 } else { 1 }
+            if e >= pilote::Etape::Alive { 0 } else { 1 }
         }
         _ => { println!("usage: wifi [etat|firmware|demarre]"); 1 }
     }

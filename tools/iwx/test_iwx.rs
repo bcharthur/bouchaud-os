@@ -15,6 +15,8 @@ mod cmd;
 mod proto;
 #[path = "../../src/drivers/network/iwx/nvm.rs"]
 mod nvm;
+#[path = "../../src/drivers/network/iwx/moteur.rs"]
+mod moteur;
 use fw::*;
 use hw::*;
 use regs::*;
@@ -494,4 +496,127 @@ fn la_reponse_nvm_get_info_v4_est_decodee() {
     assert_eq!(nvm::decode_nvm_get_info(&r[..400], true), Err(nvm::ErreurNvm::Taille(400)));
     let c = nvm::nvm_get_info();
     assert_eq!((c.groupe, c.opcode, c.charge.len()), (REGULATORY_AND_NVM_GROUP as u8, 2, 4));
+}
+
+// ─── Moteur : sequence complete contre un firmware simule ─────────────────
+
+fn moteur_sim(lire_nvm: bool) -> moteur::Moteur<Simule> {
+    let mut b = Simule::default();
+    b.reg.insert(CSR_HW_REV, 0x340);
+    // Adresse MAC en fusibles OTP : 00:11:22:33:44:55 (mot 0 = octets inverses par groupe de 4).
+    b.reg.insert(nvm::MAC_OTP0, 0x3022_1100);
+    b.reg.insert(nvm::MAC_OTP1, 0x0000_5544);
+    moteur::Moteur::new(Nic::new(b), cmd::Dma { tfd_phys: 0x10_0000, emplacements_phys: 0x20_0000, grand_phys: 0x30_0000 },
+        0x4000_0000, lire_nvm, Calibration::default(), 0x1234, true)
+}
+
+fn paquet(opcode: u8, groupe: u8, idx: u8, notif: bool, charge: &[u8]) -> Vec<u8> {
+    let mut p = vec![0u8; 8 + charge.len()];
+    p[0..4].copy_from_slice(&((4 + charge.len()) as u32).to_le_bytes());
+    p[4] = opcode; p[5] = groupe; p[6] = idx; p[7] = if notif { 0x80 } else { 0 };
+    p[8..].copy_from_slice(charge);
+    p
+}
+
+/// Le « firmware » depose des paquets dans le tampon suivant et leve l'interruption.
+fn depose(m: &mut moteur::Moteur<Simule>, paquets: &[Vec<u8>]) {
+    let i = m.rx.cur;
+    let tampon = &mut m.rx.tampons[i * moteur::TAILLE_RB..(i + 1) * moteur::TAILLE_RB];
+    tampon.fill(0);
+    let mut off = 0;
+    for p in paquets {
+        tampon[off..off + p.len()].copy_from_slice(p);
+        off += (p.len() + 63) / 64 * 64;
+    }
+    m.rx.etat[0..2].copy_from_slice(&((i as u16 + 1) % moteur::NB_RB as u16).to_le_bytes());
+    *m.nic.bus.reg.entry(CSR_INT).or_insert(0) |= CSR_INT_BIT_FH_RX;
+}
+
+fn alive_ok() -> Vec<u8> { let mut c = vec![0u8; 28]; c[0..2].copy_from_slice(&(ALIVE_STATUS_OK as u16).to_le_bytes()); c }
+
+fn nvm_reponse() -> Vec<u8> {
+    let mut r = vec![0u8; nvm::TAILLE_REPONSE_V4];
+    r[8..12].copy_from_slice(&(nvm::SKU_BANDE_2_4 | nvm::SKU_BANDE_5_2 | nvm::SKU_11AX).to_le_bytes());
+    r[12..16].copy_from_slice(&2u32.to_le_bytes());
+    r[16..20].copy_from_slice(&2u32.to_le_bytes());
+    r
+}
+
+fn nb_ecritures(m: &moteur::Moteur<Simule>, off: u32) -> usize { m.nic.bus.ecritures.iter().filter(|e| e.0 == off).count() }
+
+#[test]
+fn le_moteur_mene_alive_init_nvm_et_adresse_mac_de_bout_en_bout() {
+    let mut m = moteur_sim(true);
+    m.demarre_sequence(0x1_0000_0000).expect("demarrage");
+    assert_eq!(m.pompe(), moteur::Evenement::AliveMateriel);
+    assert_eq!(nb_ecritures(&m, RFH_Q0_FRBDCB_WIDX_TRG), 1, "descripteurs RX postes");
+    // Le premier descripteur pointe le premier tampon, indice dans les 12 bits bas.
+    assert_eq!(u64::from_le_bytes(m.rx.libres[8..16].try_into().unwrap()), (0x4000_0000u64 + 4096) | 1);
+    depose(&mut m, &[paquet(1, 0, 0, true, &alive_ok())]);
+    assert_eq!(m.pompe(), moteur::Evenement::Trames(1));
+    assert_eq!(m.seq.phase, proto::Phase::InitEnvoyee);
+    assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), 2, "INIT_EXTENDED_CFG + NVM_ACCESS_COMPLETE");
+    depose(&mut m, &[paquet(INIT_COMPLETE_NOTIF as u8, SYSTEM_GROUP as u8, 0, true, &[])]);
+    m.pompe();
+    assert_eq!(m.seq.phase, proto::Phase::NvmALire);
+    assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), 3, "NVM_GET_INFO");
+    // Reponse a la commande d'indice 2 (la troisieme).
+    depose(&mut m, &[paquet(2, REGULATORY_AND_NVM_GROUP as u8, 2, false, &nvm_reponse())]);
+    m.pompe();
+    assert!(m.erreur.is_none(), "{:?}", m.erreur);
+    assert_eq!(m.nvm.as_ref().unwrap().antennes_tx, 2);
+    assert_eq!(m.mac, Some(nvm::retourne_adresse(0x3022_1100, 0x0000_5544)));
+    assert_eq!(m.nic.verrous(), 0);
+}
+
+#[test]
+fn le_moteur_enchaine_la_configuration_quand_la_nvm_n_est_pas_demandee() {
+    let mut m = moteur_sim(false);
+    m.demarre_sequence(0x1_0000_0000).unwrap();
+    m.pompe();
+    depose(&mut m, &[paquet(1, 0, 0, true, &alive_ok())]);
+    m.pompe();
+    depose(&mut m, &[paquet(INIT_COMPLETE_NOTIF as u8, SYSTEM_GROUP as u8, 0, true, &[])]);
+    m.pompe();
+    assert_eq!(m.seq.phase, proto::Phase::ConfigEnvoyee);
+    assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), 5);
+    // Les deux premieres commandes (idx 0, 1) sont acquittees, puis les trois de configuration.
+    let reps: Vec<_> = (0..5u8).map(|i| paquet(0x58, 0, i, false, &[])).collect();
+    depose(&mut m, &reps);
+    assert_eq!(m.pompe(), moteur::Evenement::Trames(5));
+    assert_eq!(m.seq.phase, proto::Phase::Pret);
+    assert_eq!(m.cmd.en_file, 0);
+}
+
+#[test]
+fn le_moteur_rapporte_les_erreurs_firmware_et_un_alive_en_echec() {
+    let mut m = moteur_sim(true);
+    m.nic.bus.erreur_fw = true;
+    m.demarre_sequence(0x1_0000_0000).unwrap();
+    assert_eq!(m.pompe(), moteur::Evenement::Erreur("SW_ERR"));
+    assert!(m.erreur.is_some());
+    let mut m = moteur_sim(true);
+    m.demarre_sequence(0x1_0000_0000).unwrap();
+    m.pompe();
+    depose(&mut m, &[paquet(1, 0, 0, true, &[1, 0, 0, 0])]);
+    m.pompe();
+    assert!(m.erreur.as_deref().unwrap().contains("ALIVE"));
+    assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), 0, "aucune commande apres un ALIVE en erreur");
+}
+
+#[test]
+fn les_tampons_rx_sont_acquittes_et_le_bourrage_invalide_arrete_la_lecture() {
+    let mut m = moteur_sim(true);
+    m.demarre_sequence(0x1_0000_0000).unwrap();
+    m.pompe();
+    depose(&mut m, &[paquet(0x77, 3, 9, true, &[1, 2, 3])]);
+    m.pompe();
+    assert_eq!(m.rx.cur, 1);
+    assert_eq!(m.nic.bus.ecritures.last().map(|e| e.0), Some(RFH_Q0_FRBDCB_WIDX_TRG));
+    // Trame marquee invalide : ignoree.
+    let i = m.rx.cur;
+    m.rx.tampons[i * 4096..i * 4096 + 4].copy_from_slice(&FH_RSCSR_FRAME_INVALID.to_le_bytes());
+    assert!(moteur::paquets_du_tampon(&m.rx.tampons[i * 4096..(i + 1) * 4096]).is_empty());
+    assert_eq!(moteur::Rx::widx_apres(0), 504);
+    assert_eq!(moteur::Rx::widx_apres(20), 16);
 }
