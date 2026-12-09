@@ -226,7 +226,15 @@ impl Ac97 {
 
         // Volume au maximum : l'attenuation se fait plus haut, dans le
         // programme, ou elle sait ce qu'elle attenue.
-        self.mixeur_ecrit(NAM_MASTER_VOLUME, 0x0000);
+        {
+            let v = VOLUME_AC97.load(core::sync::atomic::Ordering::Relaxed) as u16;
+            let att = (100 - v.min(100)) * 31 / 100;
+            let mut valeur = (att << 8) | att;
+            if MUET_AC97.load(core::sync::atomic::Ordering::Relaxed) || v == 0 {
+                valeur |= 0x8000;
+            }
+            self.mixeur_ecrit(NAM_MASTER_VOLUME, valeur);
+        }
         self.mixeur_ecrit(NAM_PCM_VOLUME, 0x0000);
 
         // Frequence variable, si le codec la propose. Sinon tout sera reechantillonne
@@ -648,6 +656,53 @@ pub fn arrete() {
         etat.en_vol = 0;
         etat.reelles = [0; DESCRIPTEURS];
         etat.en_lecture = false;
+    }
+}
+
+/// Volume 0..=100 (BOUCHAUD_VOLUME_V1) : HDA par l'amplificateur du codec,
+/// AC'97 par l'attenuation du mixeur maitre. Memorise avant l'initialisation.
+static VOLUME_AC97: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(75);
+static MUET_AC97: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+pub fn volume() -> u8 {
+    if hda_actif() { crate::drivers::hda::volume() } else { VOLUME_AC97.load(core::sync::atomic::Ordering::Relaxed) }
+}
+
+pub fn muet() -> bool {
+    if hda_actif() { crate::drivers::hda::muet() } else { MUET_AC97.load(core::sync::atomic::Ordering::Relaxed) }
+}
+
+fn applique_volume_ac97() {
+    let etat = ETAT.lock();
+    if !etat.pret {
+        return;
+    }
+    let v = VOLUME_AC97.load(core::sync::atomic::Ordering::Relaxed) as u16;
+    // Attenuation 0..=31 par pas de 1,5 dB, bit 15 = sourdine.
+    let att = (100 - v.min(100)) * 31 / 100;
+    let mut valeur = (att << 8) | att;
+    if MUET_AC97.load(core::sync::atomic::Ordering::Relaxed) || v == 0 {
+        valeur |= 0x8000;
+    }
+    unsafe { etat.mixeur_ecrit(NAM_MASTER_VOLUME, valeur); }
+}
+
+/// Regle le volume (0..=100). Sans carte, la valeur est gardee pour la suivante.
+pub fn regle_volume(v: u8) {
+    if hda_actif() {
+        crate::drivers::hda::regle_volume(v);
+    } else {
+        VOLUME_AC97.store(v.min(100), core::sync::atomic::Ordering::Relaxed);
+        applique_volume_ac97();
+    }
+}
+
+pub fn regle_muet(m: bool) {
+    if hda_actif() {
+        crate::drivers::hda::regle_muet(m);
+    } else {
+        MUET_AC97.store(m, core::sync::atomic::Ordering::Relaxed);
+        applique_volume_ac97();
     }
 }
 

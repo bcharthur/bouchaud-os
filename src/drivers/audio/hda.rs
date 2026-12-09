@@ -118,6 +118,13 @@ struct Hda {
     /// Adresse du codec (0..15) et noeud du DAC choisi.
     codec: u8,
     dac: u8,
+    /// Noeud dont l'amplificateur de sortie regle le volume, et sa course
+    /// (nombre de pas) ; 0 pas = aucun amplificateur reglable.
+    noeud_volume: u8,
+    pas_volume: u32,
+    /// Volume 0..=100 et sourdine.
+    volume: u8,
+    muet: bool,
     corb: *mut u32,
     rirb: *mut u64,
     rirb_rp: u16,
@@ -143,6 +150,10 @@ static ETAT: SleepMutex<Hda> = SleepMutex::new(Hda {
     mmio: core::ptr::null_mut(),
     codec: 0,
     dac: 0,
+    noeud_volume: 0,
+    pas_volume: 0,
+    volume: 75,
+    muet: false,
     corb: core::ptr::null_mut(),
     rirb: core::ptr::null_mut(),
     rirb_rp: 0,
@@ -462,6 +473,10 @@ impl Hda {
                     continue;
                 }
                 // 3/4 de la course : audible sans saturer.
+                if sortie && self.pas_volume == 0 && pas > 0 {
+                    self.noeud_volume = nid;
+                    self.pas_volume = pas;
+                }
                 let gain = (pas * 3 / 4).min(0x7F);
                 let mut charge = 0xA000 | 0x1000 | 0x2000 | gain; // gauche+droite, regle
                 charge = if sortie { (charge & !0x4000) | 0x8000 } else { (charge & !0x8000) | 0x4000 };
@@ -471,6 +486,7 @@ impl Hda {
                 self.v16(nid, V_AMP, charge);
             }
         }
+        self.applique_volume();
         // Broche : sortie active (casque : amplificateur actif), EAPD si present.
         let ctl = if peripherique == 2 { 0xC0 } else { 0x40 };
         self.v12(broche, V_PIN_CTL, ctl);
@@ -506,6 +522,20 @@ impl Hda {
         );
         dmesg::log("hda: sortie audio prete (48 kHz, 16 bits, stereo)");
         true
+    }
+
+    /// Ecrit le volume sur l'amplificateur de sortie du chemin : gain
+    /// proportionnel, bit de sourdine a 0 volume ou en sourdine.
+    unsafe fn applique_volume(&mut self) {
+        if self.pas_volume == 0 {
+            return;
+        }
+        let gain = if self.muet { 0 } else { self.pas_volume * self.volume as u32 / 100 };
+        let sourdine = if self.muet || self.volume == 0 { 0x80 } else { 0 };
+        // sortie (bit 15) + gauche (13) + droite (12) + regle gain/mute.
+        let charge = 0x8000 | 0x2000 | 0x1000 | sourdine | (gain & 0x7F);
+        let nid = self.noeud_volume;
+        self.v16(nid, V_AMP, charge);
     }
 
     /// (Re)initialise le descripteur de flux : reset, liste, format, etiquette.
@@ -736,4 +766,30 @@ pub fn arrete() {
 pub fn resume() -> (bool, u32, u8, u8, usize, usize) {
     let e = ETAT.lock();
     (e.pret, e.frequence, e.voies, e.bits, e.en_vol_octets() / OCTETS_PAR_FRAGMENT, FRAGMENTS)
+}
+
+/// Volume 0..=100.
+pub fn volume() -> u8 {
+    ETAT.lock().volume
+}
+
+/// Regle le volume (0..=100) ; l'ecriture au codec est immediate.
+pub fn regle_volume(v: u8) {
+    let mut e = ETAT.lock();
+    e.volume = v.min(100);
+    if e.pret {
+        unsafe { e.applique_volume(); }
+    }
+}
+
+pub fn muet() -> bool {
+    ETAT.lock().muet
+}
+
+pub fn regle_muet(m: bool) {
+    let mut e = ETAT.lock();
+    e.muet = m;
+    if e.pret {
+        unsafe { e.applique_volume(); }
+    }
 }

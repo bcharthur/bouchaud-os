@@ -1307,6 +1307,38 @@ pub fn bip(argc: usize, argv: &[&str]) -> i32 {
     0
 }
 
+/// `volume [0-100|+N|-N|muet|son]` : lit ou regle le volume de sortie.
+pub fn volume(argc: usize, argv: &[&str]) -> i32 {
+    use crate::drivers::ac97;
+    if !ac97::pret() && !ac97::init() {
+        println!("volume: aucune carte son");
+        return 1;
+    }
+    if argc > 1 {
+        let a = argv[1];
+        match a {
+            "muet" => ac97::regle_muet(true),
+            "son" => ac97::regle_muet(false),
+            _ => {
+                let actuel = ac97::volume() as i32;
+                let nouveau = if let Some(n) = a.strip_prefix('+') {
+                    actuel + n.parse::<i32>().unwrap_or(0)
+                } else if let Some(n) = a.strip_prefix('-') {
+                    actuel - n.parse::<i32>().unwrap_or(0)
+                } else {
+                    match a.parse::<i32>() {
+                        Ok(n) => n,
+                        Err(_) => { println!("usage: volume [0-100|+N|-N|muet|son]"); return 1; }
+                    }
+                };
+                ac97::regle_volume(nouveau.clamp(0, 100) as u8);
+            }
+        }
+    }
+    println!("volume: {} %{}", ac97::volume(), if ac97::muet() { " (muet)" } else { "" });
+    0
+}
+
 pub fn date() {
     let dt = crate::arch::x86_64::rtc::now();
     println!(
