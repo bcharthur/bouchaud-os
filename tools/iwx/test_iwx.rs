@@ -7,6 +7,8 @@ mod fw;
 mod regs;
 #[path = "../../src/drivers/network/iwx/hw.rs"]
 mod hw;
+#[path = "../../src/drivers/network/iwx/ctxt.rs"]
+mod ctxt;
 use fw::*;
 use hw::*;
 use regs::*;
@@ -255,4 +257,51 @@ fn l_ecriture_memoire_incremente_l_adresse_et_prend_le_verrou() {
     let wd: Vec<u32> = n.bus.ecritures.iter().filter(|e| e.0 == HBUS_TARG_MEM_WDAT).map(|e| e.1).collect();
     assert_eq!(wd, vec![1, 2, 3]);
     assert_eq!(n.verrous(), 0);
+}
+
+// ─── Context info ─────────────────────────────────────────────────────────
+
+#[test]
+fn la_taille_du_context_info_est_celle_de_la_structure_c() {
+    // sizeof(struct iwx_context_info) = 1792 : en-tete 24, rbd 24, hcmd 16, reserved1 16, dump/edbg/pnvm 48, reserved2 64, dram 1536, reserved3 64.
+    assert_eq!(ctxt::TAILLE, 1792);
+}
+
+#[test]
+fn le_context_info_place_chaque_champ_au_bon_decalage() {
+    let a = ctxt::Adresses {
+        hw_rev: 0x1234_0340, rx_libres: 0x1111_0000_0000, rx_utilises: 0x2222_0000_0000, rx_etat: 0x3333_0000_0000,
+        file_commandes: 0x4444_0000_0000, lmac: &[0xA1, 0xA2], umac: &[0xB1], paging: &[0xC1, 0xC2, 0xC3],
+    };
+    let b = ctxt::construit(&a).unwrap();
+    let u16at = |o: usize| u16::from_le_bytes([b[o], b[o + 1]]);
+    let u32at = |o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap());
+    let u64at = |o: usize| u64::from_le_bytes(b[o..o + 8].try_into().unwrap());
+    assert_eq!(u16at(0), 0x0340, "mac_id = 16 bits bas de HW_REV");
+    assert_eq!(u16at(4) as usize, 1792 / 4, "taille en mots de 32 bits");
+    let attendu = CTXT_INFO_TFD_FORMAT_LONG | (9 << CTXT_INFO_RB_CB_SIZE_POS) | (CTXT_INFO_RB_SIZE_4K << CTXT_INFO_RB_SIZE_POS);
+    assert_eq!(u32at(8), attendu, "RX 512 entrees => exposant 9");
+    assert_eq!((u64at(24), u64at(32), u64at(40)), (0x1111_0000_0000, 0x2222_0000_0000, 0x3333_0000_0000));
+    assert_eq!(u64at(48), 0x4444_0000_0000);
+    assert_eq!(b[56], 5, "256 entrees de commande => 8 - 3");
+    let dram = 8 + 8 + 8 + 24 + 16 + 16 + 16 + 16 + 16 + 64;
+    assert_eq!(u64at(dram), 0xB1, "umac_img[0]");
+    assert_eq!(u64at(dram + 64 * 8), 0xA1, "lmac_img[0]");
+    assert_eq!(u64at(dram + 64 * 8 + 8), 0xA2);
+    assert_eq!(u64at(dram + 2 * 64 * 8 + 16), 0xC3, "virtual_img[2]");
+}
+
+#[test]
+fn le_decoupage_suit_les_separateurs_et_le_vrai_firmware_donne_trois_groupes() {
+    let s = |a| Section { adresse: a, debut: 0, longueur: 4 };
+    let d = ctxt::decoupe(&[s(1), s(2), s(ctxt::SEPARATEUR_CPU1_CPU2), s(3), s(ctxt::SEPARATEUR_PAGING), s(4), s(5)]);
+    assert_eq!((d.lmac.len(), d.umac.len(), d.paging.len()), (2, 1, 2));
+    assert!(ctxt::construit(&ctxt::Adresses { hw_rev: 0, rx_libres: 0, rx_utilises: 0, rx_etat: 0, file_commandes: 0,
+        lmac: &[0; 65], umac: &[], paging: &[] }).is_err());
+    let Some(d) = charge_fw() else { return };
+    let fw = Firmware::analyse(d).unwrap();
+    let dec = ctxt::sections_regulieres(&fw);
+    println!("lmac {} umac {} paging {}", dec.lmac.len(), dec.umac.len(), dec.paging.len());
+    assert!(!dec.lmac.is_empty() && !dec.umac.is_empty());
+    assert_eq!(dec.lmac.len() + dec.umac.len() + dec.paging.len() + 2, fw.sections[0].len(), "deux separateurs exactement");
 }

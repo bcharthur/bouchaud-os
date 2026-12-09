@@ -1339,6 +1339,30 @@ pub fn volume(argc: usize, argv: &[&str]) -> i32 {
     0
 }
 
+/// `wifi [etat|demarre]` : diagnostic du pilote Wi-Fi AX200 (iwx). `demarre`
+/// reveille la carte et charge le firmware jusqu'a ALIVE ; chaque etape est
+/// ecrite sur la console serie (`BOUCHAUD_IWX etape=...`).
+pub fn wifi(argc: usize, argv: &[&str]) -> i32 {
+    use crate::drivers::iwx::pilote;
+    let sous = if argc > 1 { argv[1] } else { "etat" };
+    match sous {
+        "etat" => {
+            match pilote::present() {
+                Some(d) => println!("AX200 present : pci {:02x}:{:02x}.{} ({:04x}:{:04x})", d.bus, d.slot, d.func, d.vendor, d.device),
+                None => println!("AX200 absent (8086:2723)"),
+            }
+            println!("{}", pilote::resume());
+            0
+        }
+        "demarre" => {
+            let e = pilote::demarre();
+            println!("{}", pilote::resume());
+            if e == pilote::Etape::Alive { 0 } else { 1 }
+        }
+        _ => { println!("usage: wifi [etat|demarre]"); 1 }
+    }
+}
+
 pub fn date() {
     let dt = crate::arch::x86_64::rtc::now();
     println!(

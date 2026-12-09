@@ -227,7 +227,7 @@ pub const INTERNES: &[&str] = &[
     "strace", "su", "sync", "syscalls", "sysinfo", "tail", "tasks", "ticks", "tls", "tls-selftest",
     "touch", "tree", "true", "type", "uname", "unset", "uptime", "usbetat", "usbfault", "usbvolume",
     "useradd", "userdel", "usermode", "users", "version", "vmstat", "volume", "wasm", "wasm-selftest", "wc",
-    "wget", "which", "whoami", "write",
+    "wget", "which", "whoami", "wifi", "write",
 ];
 
 /// Liste des commandes connues, pour la tab-completion.
@@ -242,7 +242,7 @@ pub const COMMANDS: &[&str] = &[
     "installer", "bo-update", "mkfs.bfs", "true", "false", "logout", "exit", "poweroff", "halt", "shutdown",
     "export", "env", "unset", "run",
     "source", "desktop", "gui", "banc-present", "gpu-irq", "gpu-tampon", "gpu-trame", "gpu-composition", "banc-trame", "reveil-precis", "ordo-variante", "ordo-cession", "ps", "fautes", "kill", "free", "syscalls", "apps", "launch",
-    "ifup", "bip", "volume", "arping", "ethinfo", "netetat", "netdiag", "netbanc-rx", "netbanc-dhcp", "dnsdiag", "services", "nslookup", "http", "https", "tls-selftest", "tls",
+    "ifup", "bip", "volume", "wifi", "arping", "ethinfo", "netetat", "netdiag", "netbanc-rx", "netbanc-dhcp", "dnsdiag", "services", "nslookup", "http", "https", "tls-selftest", "tls",
     "smoltest", "nvme-parallele", "sched-latence",
     "type", "which", "hwinfo", "hwtest", "bootlog", "nvmetest", "disktest", "ata-integrite", "persist-test", "safe-mode",
     "disques-internes", "sonde-ecriture-interne",
@@ -2055,6 +2055,7 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
         "date" => { c::date(); 0 }
         "bip" => c::bip(argc, &argv),
         "volume" => c::volume(argc, &argv),
+        "wifi" => c::wifi(argc, &argv),
         "grep" => c::grep(argc, &argv, *cwd),
         "wc" => c::wc(argc, &argv, *cwd),
         "head" => c::head(argc, &argv, *cwd),

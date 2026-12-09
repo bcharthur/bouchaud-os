@@ -1,5 +1,7 @@
 //! Pilote Wi-Fi Intel AX200 (iwx). Couches pures et generiques, verifiees sur
 //! l'hote ; le branchement sur le PCIe reel est dans `pilote.rs`.
+pub mod ctxt;
 pub mod fw;
 pub mod hw;
 pub mod regs;
+pub mod pilote;

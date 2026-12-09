@@ -79,6 +79,8 @@ pub mod analyse_refus;
 pub mod etat_pilote;
 #[path = "network/e1000.rs"]
 pub mod e1000;
+#[path = "network/iwx/mod.rs"]
+pub mod iwx;
 #[path = "network/rtl8168.rs"]
 pub mod rtl8168;
 #[path = "usb/xhci_probe.rs"]
