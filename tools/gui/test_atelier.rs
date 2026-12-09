@@ -117,27 +117,53 @@ fn la_zone_du_dock_est_celle_de_la_disposition() {
     assert_eq!(dock::OMBRE as u32, disposition::DEBORD_OMBRE);
 }
 
+fn contenus() -> Vec<dock::Contenu> {
+    let mut v = Vec::new();
+    for epingles in [0usize, 3, 8] {
+        for autres in 0..6 {
+            v.push(dock::Contenu { epingles, autres });
+        }
+    }
+    v
+}
+
+fn pointeurs(l: u32, h: u32, a: &dock::Agencement) -> Vec<Option<(i32, i32)>> {
+    let y = h as i32 - 30;
+    vec![None, Some((l as i32 / 2, y)), Some((a.cadre.x + 1, y)),
+        Some((a.cadre.x + a.cadre.w - 2, y)), Some((5, 5))]
+}
+
 #[test]
 fn le_dock_et_son_ombre_tiennent_dans_la_bande_du_bas() {
     for (l, h) in ECRANS {
         let bande = disposition::barre_taches(l, h);
-        for n in 0..12 {
-            let d = dock::cadre(l, h, n);
-            assert!(d.y - dock::OMBRE >= bande.y, "{l}x{h} n={n}: ombre hors bande");
-            assert_eq!(d.y + d.h + dock::MARGE_BAS, h as i32, "{l}x{h}: posé a MARGE_BAS");
-            assert!(d.x >= 0 && d.x + d.w <= l as i32, "{l}x{h} n={n}: hors ecran");
+        for c in contenus() {
+            let repos = dock::agence(l, h, c, None);
+            for p in pointeurs(l, h, &repos) {
+                let a = dock::agence(l, h, c, p);
+                assert!(a.cadre.y - dock::OMBRE >= bande.y, "{l}x{h} {c:?}: ombre hors bande");
+                assert_eq!(a.cadre.y + a.cadre.h + dock::MARGE_BAS, h as i32, "{l}x{h}: pose a MARGE_BAS");
+                assert!(a.cadre.x >= 0 && a.cadre.x + a.cadre.w <= l as i32, "{l}x{h} {c:?} {p:?}: hors ecran");
+                let e = a.empreinte(h);
+                assert!(e.y >= bande.y && e.y + e.h <= h as i32);
+                for r in 0..a.n {
+                    // Meme en plein rebond, l'icone reste dans la bande.
+                    let ic = a.icone(r, dock::REBOND_MAX, h);
+                    assert!(ic.y >= h as i32 - dock::HAUTEUR_ZONE as i32, "{l}x{h} r={r}");
+                }
+            }
         }
     }
 }
 
 #[test]
-fn le_dock_est_centre() {
+fn le_dock_au_repos_est_centre() {
     for (l, h) in ECRANS {
-        for n in 0..8 {
-            let d = dock::cadre(l, h, n);
-            let gauche = d.x;
-            let droite = l as i32 - (d.x + d.w);
-            assert!((gauche - droite).abs() <= 1, "{l}x{h} n={n}: {gauche} vs {droite}");
+        for c in contenus() {
+            let a = dock::agence(l, h, c, None);
+            let gauche = a.cadre.x;
+            let droite = l as i32 - (a.cadre.x + a.cadre.w);
+            assert!((gauche - droite).abs() <= 1, "{l}x{h} {c:?}: {gauche} vs {droite}");
         }
     }
 }
@@ -145,49 +171,70 @@ fn le_dock_est_centre() {
 #[test]
 fn les_cellules_sont_dans_le_dock_et_ne_se_chevauchent_pas() {
     for (l, h) in ECRANS {
-        for n in 0..10 {
-            let d = dock::cadre(l, h, n);
-            let apps = dock::cellule_applications(l, h, n);
-            let dedans = |c: dock::Boite| c.x >= d.x && c.y >= d.y
-                && c.x + c.w <= d.x + d.w && c.y + c.h <= d.y + d.h;
-            assert!(dedans(apps));
-            let mut precedente = apps;
-            for i in 0..dock::visibles(l, n) {
-                let c = dock::cellule_fenetre(l, h, n, i);
-                assert!(dedans(c), "{l}x{h} n={n} i={i}");
-                assert!(c.x >= precedente.x + precedente.w, "{l}x{h} n={n} i={i} chevauche");
-                precedente = c;
-            }
-            // Le separateur passe entre Applications et la premiere fenetre.
-            if dock::visibles(l, n) > 0 {
-                let sep = dock::x_separateur(l, h, n);
-                assert!(sep >= apps.x + apps.w);
-                assert!(sep < dock::cellule_fenetre(l, h, n, 0).x);
+        for c in contenus() {
+            let repos = dock::agence(l, h, c, None);
+            for p in pointeurs(l, h, &repos) {
+                let a = dock::agence(l, h, c, p);
+                let mut precedente: Option<dock::Boite> = None;
+                for r in 0..a.n {
+                    let cel = a.cellule(r);
+                    assert!(cel.x >= a.cadre.x && cel.x + cel.w <= a.cadre.x + a.cadre.w,
+                        "{l}x{h} {c:?} r={r}");
+                    if let Some(pr) = precedente {
+                        assert!(cel.x >= pr.x + pr.w, "{l}x{h} {c:?} r={r} chevauche");
+                    }
+                    precedente = Some(cel);
+                }
+                if let Some(sep) = a.separateur {
+                    let avant = a.cellule(a.contenu.epingles);
+                    let apres = a.cellule(1 + a.contenu.epingles);
+                    assert!(sep >= avant.x + avant.w && sep < apres.x);
+                }
             }
         }
     }
 }
 
 #[test]
-fn une_fenetre_sans_place_n_a_pas_de_cellule() {
-    let (l, h) = (640, 480);
+fn applications_est_toujours_la_et_les_autres_cedent_la_place_les_premieres() {
+    let l = 640;
     let cap = dock::capacite(l);
-    let n = cap + 3;
-    for i in cap..n {
-        let c = dock::cellule_fenetre(l, h, n, i);
-        assert_eq!(c.w, 0);
-        assert!(!c.contient(c.x, c.y), "une cellule vide n'est jamais touchee");
-    }
+    assert!(cap >= 2);
+    let v = dock::visible(l, dock::Contenu { epingles: 8, autres: 10 });
+    assert!(1 + v.epingles + v.autres <= cap);
+    let v2 = dock::visible(l, dock::Contenu { epingles: 8, autres: 0 });
+    assert_eq!(v2.epingles, 8.min(cap - 1));
+    assert_eq!(dock::visible(10, dock::Contenu { epingles: 3, autres: 2 }),
+        dock::Contenu { epingles: 0, autres: 0 });
 }
 
 #[test]
-fn le_test_d_impact_suit_la_cellule() {
-    let (l, h) = (1280, 720);
-    let c = dock::cellule_fenetre(l, h, 3, 1);
-    assert!(c.contient(c.x, c.y));
-    assert!(c.contient(c.x + c.w - 1, c.y + c.h - 1));
-    assert!(!c.contient(c.x + c.w, c.y));
-    assert!(!c.contient(c.x - 1, c.y));
+fn le_survol_agrandit_l_icone_sous_le_pointeur() {
+    let (l, h) = (1280u32, 720u32);
+    let c = dock::Contenu { epingles: 8, autres: 1 };
+    let repos = dock::agence(l, h, c, None);
+    let cel = repos.cellule(3);
+    let p = (cel.x + cel.w / 2, h as i32 - 20);
+    let a = dock::agence(l, h, c, Some(p));
+    assert!(a.cote(3) > dock::ICONE && a.cote(3) <= dock::ICONE_MAX);
+    assert!(a.cote(3) >= a.cote(2) && a.cote(3) >= a.cote(4));
+    assert!(a.cadre.w > repos.cadre.w, "le dock s'elargit");
+    // Hors de la bande du bas : rien ne grandit.
+    let loin = dock::agence(l, h, c, Some((p.0, 10)));
+    assert_eq!(loin.cadre, repos.cadre);
+}
+
+#[test]
+fn le_centre_au_repos_reste_sous_le_pointeur_agrandi() {
+    let (l, h) = (1280u32, 720u32);
+    for autres in 0..4 {
+        let c = dock::Contenu { epingles: 8, autres };
+        let repos = dock::agence(l, h, c, None);
+        let cel = repos.cellule(0);
+        let p = (cel.x + cel.w / 2, cel.y + cel.h - 2);
+        let a = dock::agence(l, h, c, Some(p));
+        assert_eq!(a.cible_sous(p.0, p.1), Some(dock::Cible::Applications), "autres={autres}");
+    }
 }
 
 // ─── Centre de controle ───────────────────────────────────────────────────
@@ -473,17 +520,16 @@ fn une_animation_commence_a_sa_premiere_trame_et_non_a_son_lancement() {
 #[test]
 fn le_survol_du_dock_designe_au_pixel_pres_la_cellule_du_clic() {
     for (l, h) in [(1280u32, 720u32), (1920, 1080), (640, 480)] {
-        for n in 0..7usize {
-            let d = dock::cadre(l, h, n);
-            for y in d.y - 3..d.y + d.h + 3 {
-                for x in d.x - 3..d.x + d.w + 3 {
-                    let attendu = if dock::cellule_applications(l, h, n).contient(x, y) {
-                        Some(dock::Cible::Applications)
-                    } else {
-                        (0..n).find(|&i| dock::cellule_fenetre(l, h, n, i).contient(x, y))
-                            .map(dock::Cible::Fenetre)
-                    };
-                    assert_eq!(dock::cible_sous(l, h, n, x, y), attendu, "{l}x{h} n={n} ({x},{y})");
+        let c = dock::Contenu { epingles: 8, autres: 2 };
+        let repos = dock::agence(l, h, c, None);
+        let milieu = (l as i32 / 2, h as i32 - 20);
+        for p in [None, Some(milieu)] {
+            let a = dock::agence(l, h, c, p);
+            for y in a.cadre.y - 3..a.cadre.y + a.cadre.h + 3 {
+                for x in repos.cadre.x - 3..repos.cadre.x + repos.cadre.w + 3 {
+                    let attendu = (0..a.n).find(|&r| a.cellule(r).contient(x, y))
+                        .map(|r| dock::cible_de_rang(a.contenu, r));
+                    assert_eq!(a.cible_sous(x, y), attendu, "{l}x{h} ({x},{y})");
                 }
             }
         }
@@ -492,38 +538,38 @@ fn le_survol_du_dock_designe_au_pixel_pres_la_cellule_du_clic() {
 
 #[test]
 fn hors_du_dock_rien_n_est_survole() {
-    let (l, h) = (1280, 720);
-    for n in 0..4 {
-        assert_eq!(dock::cible_sous(l, h, n, 5, 5), None);
-        assert_eq!(dock::cible_sous(l, h, n, l as i32 / 2, h as i32 / 2), None);
+    let (l, h) = (1280u32, 720u32);
+    for autres in 0..4 {
+        let a = dock::agence(l, h, dock::Contenu { epingles: 8, autres }, None);
+        assert_eq!(a.cible_sous(5, 5), None);
+        assert_eq!(a.cible_sous(l as i32 / 2, h as i32 / 2), None);
     }
+}
+
+#[test]
+fn rang_et_cible_sont_reciproques() {
+    let c = dock::Contenu { epingles: 5, autres: 3 };
+    for r in 0..9 {
+        assert_eq!(dock::rang(c, dock::cible_de_rang(c, r)), Some(r));
+    }
+    assert_eq!(dock::rang(c, dock::Cible::Epingle(5)), None);
+    assert_eq!(dock::rang(c, dock::Cible::Fenetre(3)), None);
 }
 
 #[test]
 fn l_infobulle_est_au_dessus_du_dock_et_dans_l_ecran() {
     for (l, h) in ECRANS_CENTRE {
-        for n in 0..6usize {
-            let d = dock::cadre(l, h, n);
-            let mut cibles = vec![dock::Cible::Applications];
-            cibles.extend((0..n).map(dock::Cible::Fenetre));
-            for c in cibles {
-                for texte in [10, 120, 400] {
-                    let b = dock::infobulle(l, h, n, c, texte);
-                    assert!(b.x >= 4 && b.x + b.w <= l as i32 - 4 || b.w > l as i32 - 8, "{c:?}");
-                    assert!(b.y + b.h + dock::INFOBULLE_ECART == d.y, "colle au-dessus du dock");
-                    assert!(b.y >= 0);
-                    assert_eq!(b.w, texte + 2 * dock::INFOBULLE_REMBOURRAGE);
-                }
+        let a = dock::agence(l, h, dock::Contenu { epingles: 8, autres: 3 }, None);
+        for r in 0..a.n {
+            for texte in [10, 120, 400] {
+                let b = dock::infobulle(&a, l, h, r, texte);
+                assert!(b.x >= 4 && b.x + b.w <= l as i32 - 4 || b.w > l as i32 - 8);
+                assert!(b.y + b.h + dock::INFOBULLE_ECART <= h as i32 - dock::HAUTEUR_ZONE as i32 + 0);
+                assert!(b.y >= 0);
+                assert_eq!(b.w, texte + 2 * dock::INFOBULLE_REMBOURRAGE);
             }
         }
     }
-}
-
-#[test]
-fn la_levee_de_l_icone_reste_dans_la_cellule() {
-    let c = dock::cellule_fenetre(1280, 720, 3, 1);
-    let haut_icone = c.y + (c.h - dock::ICONE) / 2 - 2 - dock::LEVEE;
-    assert!(haut_icone >= c.y, "l'image levee ne sort pas de la zone de clic");
 }
 
 #[test]
