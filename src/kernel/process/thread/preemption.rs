@@ -103,15 +103,6 @@ pub fn preempt_from_irq(anticipe: bool) {
         stall_site_clear();
         return;
     }
-    // BOUCHAUD_CESSION_PAR_CLASSE_V1 : une interactive sous budget ne cede
-    // pas son coeur a un calcul normal (`scheduler::reveil::cession`).
-    if courante_garde_le_coeur(cur, cpu_id) {
-        note_renonce_battement(cpu_id, RENONCE_GARDE);
-        termine_transition_ordonnanceur();
-        stall_site_clear();
-        return;
-    }
-
     // BOUCHAUD_EQUITE_PONDEREE_V1 : une tache normale qui n'a pas encore consomme sa part
     // (temps virtuel pas plus avance que celui des taches en attente) garde le coeur.
     // Borne dure : au plus `GARDE_PARTAGE_MAX_TICS` tics de suite, quoi qu'en dise le temps virtuel
@@ -130,6 +121,16 @@ pub fn preempt_from_irq(anticipe: bool) {
     }
 
     GARDE_PARTAGE_SERIE[cpu_id.min(MAX_CPUS - 1)].store(0, Ordering::Relaxed);
+
+    // BOUCHAUD_CESSION_PAR_CLASSE_V1 : une interactive sous budget ne cede
+    // pas son coeur a un calcul normal (`scheduler::reveil::cession`).
+    if courante_garde_le_coeur(cur, cpu_id) {
+        note_renonce_battement(cpu_id, RENONCE_GARDE);
+        termine_transition_ordonnanceur();
+        stall_site_clear();
+        return;
+    }
+
     let Some(next) = pick_next(cur, cpu_id) else {
         note_renonce_battement(cpu_id, RENONCE_RIEN);
         termine_transition_ordonnanceur();
