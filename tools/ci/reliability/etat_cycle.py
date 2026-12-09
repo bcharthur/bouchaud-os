@@ -56,10 +56,11 @@ def etat_du_cycle(resultat: dict, texte: str, marqueur_sonde: str | None) -> tup
     """(etat, raison) d'un cycle `qemu_matrix.run_one`, d'apres son journal."""
     if resultat.get("ok"):
         return OK, ""
+    if fautes := resultat.get("fatal_findings"):
+        familles = sorted({f.get("kind", "inconnue") for f in fautes})
+        return ECHEC, f"{len(fautes)} constat(s) fatal(s) : {', '.join(familles)}"
     if marqueur_sonde is None:
         return ECHEC, "aucune sonde designee pour un NON_QUALIFIANT"
-    if resultat.get("fatal_findings"):
-        return ECHEC, f"{len(resultat['fatal_findings'])} faute(s) fatale(s)"
     if resultat.get("timed_out"):
         return ECHEC, "cycle coupe au delai"
     if not resultat.get("qemu_exit_ok", False):

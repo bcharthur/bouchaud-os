@@ -1,0 +1,37 @@
+name: Fabric -- relance du verdict en attente
+
+# BOUCHAUD_FABRIC_VERDICT_EN_ATTENTE_V1 : quand une campagne independante
+# demandee par un tag ci-fabric/FULL (ou CERTIFICATION) se termine, le verdict
+# du profil reste PENDING tant qu'il n'est pas recalcule. Ce workflow relance
+# seulement les jobs en echec d'un run dont le verdict publie est PENDING.
+
+on:
+  workflow_run:
+    workflows:
+      - Integration
+      - Reliability V3
+      - ladybird-native-browser
+      - Nightly Full
+      - Endurance hebdomadaire
+      - DOOM Windows reproducible port
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  relance:
+    if: ${{ github.event.workflow_run.event == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Relancer le verdict si et seulement s'il est en attente
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CAMPAGNE_SHA: ${{ github.event.workflow_run.head_sha }}
+          CAMPAGNE_BRANCHE: ${{ github.event.workflow_run.head_branch }}
+        run: python3 tools/ci/fabric_relance_verdict.py

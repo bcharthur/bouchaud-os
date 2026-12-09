@@ -136,12 +136,26 @@ impl<const N: usize> Anneau<N> {
         }
         let mut pose = 0usize;
         ecrit(&mut |morceau: &[u8]| {
-            for &b in morceau {
-                if pose < total {
-                    unsafe { *base.add((q + 2 + pose) % N) = b; }
-                }
-                pose += 1;
+            // La reservation est toujours privee jusqu'au store Release de queue.
+            // Une tranche depassant la longueur promise invalide tout le message.
+            if morceau.len() > total.saturating_sub(pose) {
+                pose = total + 1;
+                return;
             }
+            if morceau.is_empty() {
+                return;
+            }
+            let debut = (q + 2 + pose) % N;
+            let premier = morceau.len().min(N - debut);
+            // SAFETY : les deux plages sont dans la reservation libre et
+            // disjointes de la tranche source. Aucun lecteur ne les voit.
+            unsafe {
+                core::ptr::copy_nonoverlapping(morceau.as_ptr(), base.add(debut), premier);
+                if premier < morceau.len() {
+                    core::ptr::copy_nonoverlapping(morceau.as_ptr().add(premier), base, morceau.len() - premier);
+                }
+            }
+            pose += morceau.len();
         });
         if pose != total {
             return false;
@@ -228,6 +242,39 @@ pub fn longueur_prefixee(octets: &[u8], prefixe: usize, mut debut_ligne: bool) -
         debut_ligne = b == b'\n';
     }
     n
+}
+
+/// Le nombre de lignes internes depend du message seul. Le producteur
+/// l'etablit avant de masquer les interruptions et de reserver l'anneau.
+pub struct Prefixes<'a> {
+    octets: &'a [u8],
+    internes: usize,
+}
+
+impl<'a> Prefixes<'a> {
+    pub fn prepare(octets: &'a [u8]) -> Self {
+        let internes = longueur_prefixee(octets, 1, false) - octets.len();
+        Self { octets, internes }
+    }
+
+    fn premiere(&self, debut: bool) -> bool {
+        debut && self.octets.first().is_some_and(|b| *b != b'\n')
+    }
+
+    pub fn longueur(&self, prefixe: usize, debut: bool) -> usize {
+        self.octets.len() + (self.internes + usize::from(self.premiere(debut))) * prefixe
+    }
+
+    pub fn pose(&self, prefixe: &[u8], debut: bool, pose: &mut dyn FnMut(&[u8])) -> bool {
+        if self.internes != 0 {
+            return pose_prefixee(self.octets, prefixe, debut, pose);
+        }
+        if self.premiere(debut) {
+            pose(prefixe);
+        }
+        pose(self.octets);
+        self.octets.last().map_or(debut, |b| *b == b'\n')
+    }
 }
 
 /// Pose `octets`, `prefixe` devant chaque debut de ligne non vide, dans

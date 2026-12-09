@@ -7,33 +7,20 @@ name: Unix & Filesystem Reliability
 # Voir tools/ci/unix_fiabilite.py.
 
 on:
-  pull_request:
-    paths:
-      - 'src/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'tools/ci/unix_fiabilite.py'
-      - 'tools/ci/reliability/test_unix_fiabilite.py'
-      - 'tools/fs/**'
-      - '.github/workflows/unix-fs-reliability.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'src/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'tools/ci/unix_fiabilite.py'
-      - 'tools/ci/reliability/test_unix_fiabilite.py'
-      - 'tools/fs/**'
-      - '.github/workflows/unix-fs-reliability.yml'
-  workflow_dispatch:
+  workflow_call:
+    inputs:
+      artifact:
+        description: Image BIOS standard du run
+        required: true
+        type: string
+      nvme:
+        description: Image BIOS témoin banc-nvme-lectures du run
+        required: true
+        type: string
 
 permissions:
   contents: read
 
-concurrency:
-  group: unix-fs-reliability-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   unix-fs:
@@ -51,23 +38,21 @@ jobs:
           mkdir -p target-hote
           rustc --edition 2021 --test tools/fs/test_parcours.rs -o target-hote/parcours
           target-hote/parcours
+          rustc --edition 2021 --test tools/fs/test_ecrit_contenu.rs -o target-hote/ecrit-contenu
+          target-hote/ecrit-contenu
 
       - name: QEMU
-        run: tools/ci/apt-installe.sh qemu-system-x86 build-essential file
+        run: tools/ci/apt-installe-ubuntu.sh qemu-system-x86 build-essential file musl-tools nbdkit nbdkit-plugin-python
 
-      - name: Cache Cargo
-        uses: actions/cache@v4
+
+      - uses: ./.github/actions/fabric-bootimage
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            ~/.cargo/bin
-          key: unix-fs-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: |
-            cargo-${{ runner.os }}-
+          artifact: ${{ inputs.artifact }}
 
-      - name: Bootimage
-        run: tools/ci/build_kernel.sh
+      - name: Injecter les erreurs ATA et relire le disque durable (TCG)
+        run: |
+          python3 tools/ci/stockage/test_barrieres.py \
+            target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin target/barrieres-ci
 
       - name: Scenarios find et commandes (TCG)
         run: |
@@ -97,12 +82,32 @@ jobs:
           done
           exit "$r"
 
+      - uses: ./.github/actions/fabric-bootimage
+        with:
+          artifact: ${{ inputs.nvme }}
+          variant: banc-nvme-lectures
+
+      - name: NVMe, concurrence et restitution des emplacements DMA (TCG)
+        run: |
+          boot=target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin
+          bash tools/ci/run_nvme_parallele.sh "$boot" target/nvme-ci/nominal/serie.log
+          # Témoin compilé par la Fabric (même SHA, identité vérifiée) :
+          # l'image livrée n'est jamais remplacée.
+          temoin=boot-nvme-lectures.bin
+          BO_NVME_MESURE=1 bash tools/ci/run_nvme_parallele.sh "$temoin" target/nvme-ci/charge/serie.log
+          BO_NVME_MESURE=1 BO_NVME_RETARD=1 bash tools/ci/run_nvme_parallele.sh "$temoin" target/nvme-ci/quarantaine/serie.log
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: unix-fs-reliability
           path: |
+            target/nvme-ci/**/serie.log
+            target/nvme-ci/**/nbdkit.log
             target/unix-fs-ci/**/serie.log
             target/unix-fs-ci/**/rapport.json
+            target/barrieres-ci/**/*.serial
+            target/barrieres-ci/**/*.qemu
+            target/barrieres-ci/**/nbdkit.log
           if-no-files-found: error
           retention-days: 14

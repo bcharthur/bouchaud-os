@@ -1,0 +1,8 @@
+NVME_NBD_RETIENT
+NVME_NBD_LIBERE
+NVME_IO_DELAI cid=69 limite_ms=2000 quarantaine=1 csts_fatal=0
+NVME_IO_TARDIF cid=69 emplacement=0 consequence=emplacement-rendu
+NVME_PARALLELE lecteurs=8 fini=1 reussies=1023 echecs=1 emplacements=4 libres=4 profondeur_max=4 attentes=0
+NVME_PARALLELE lecteurs=8 fini=1 reussies=1024 echecs=0 emplacements=4 libres=4 profondeur_max=4 attentes=0
+NVME_PARALLELE lecteurs=8 fini=1 reussies=1024 echecs=0 emplacements=4 libres=4 profondeur_max=4 attentes=0
+NVME_QUARANTAINE_SCENARIO_OK cid=69 lectures_intactes=3071 echeances=1 restitutions=1
