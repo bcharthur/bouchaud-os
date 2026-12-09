@@ -3,7 +3,14 @@
 //!     BO_FW_IWX=/chemin/iwlwifi-cc-a0-77.ucode rustc --edition 2021 --test -o /tmp/iwx tools/iwx/test_iwx.rs && BO_FW_IWX=... /tmp/iwx
 #[path = "../../src/drivers/network/iwx/fw.rs"]
 mod fw;
+#[path = "../../src/drivers/network/iwx/regs.rs"]
+mod regs;
+#[path = "../../src/drivers/network/iwx/hw.rs"]
+mod hw;
 use fw::*;
+use hw::*;
+use regs::*;
+use std::collections::HashMap;
 
 fn charge_fw() -> Option<Vec<u8>> {
     let chemin = std::env::var("BO_FW_IWX").ok()?;
@@ -94,4 +101,158 @@ fn le_vrai_firmware_cc_a0_est_analyse() {
         }
     }
     assert!(fw.capa_active(2), "UMAC_SCAN requis");
+}
+
+// ─── NIC simule ───────────────────────────────────────────────────────────
+
+#[derive(Default)]
+struct Simule {
+    reg: HashMap<u32, u32>,
+    prph: HashMap<u32, u32>,
+    raddr: u32,
+    waddr: u32,
+    horloge_us: u64,
+    // Comportements
+    jamais_pret: bool,
+    pas_d_horloge: bool,
+    pas_d_acces: bool,
+    protege_wfpm: bool,
+    pas_d_alive: bool,
+    erreur_fw: bool,
+    ecritures: Vec<(u32, u32)>,
+}
+
+impl Bus for Simule {
+    fn lit32(&mut self, o: u32) -> u32 {
+        let v = *self.reg.get(&o).unwrap_or(&0);
+        match o {
+            CSR_HW_IF_CONFIG_REG if !self.jamais_pret && v & CSR_HW_IF_CONFIG_REG_BIT_NIC_READY != 0 => v,
+            CSR_HW_IF_CONFIG_REG => v & !CSR_HW_IF_CONFIG_REG_BIT_NIC_READY,
+            CSR_GP_CNTRL => {
+                // Bit 0 : horloge MAC prete (apres INIT_DONE). Bit GOING_TO_SLEEP :
+                // le MAC dort et refuse l'acces tant qu'on le laisse dormir.
+                let mut r = v & !CSR_GP_CNTRL_REG_FLAG_GOING_TO_SLEEP;
+                if !self.pas_d_horloge && v & CSR_GP_CNTRL_REG_FLAG_INIT_DONE != 0 {
+                    r |= CSR_GP_CNTRL_REG_FLAG_MAC_CLOCK_READY;
+                } else {
+                    r &= !CSR_GP_CNTRL_REG_FLAG_MAC_CLOCK_READY;
+                }
+                if self.pas_d_acces && v & CSR_GP_CNTRL_REG_FLAG_MAC_ACCESS_REQ != 0 {
+                    r |= CSR_GP_CNTRL_REG_FLAG_GOING_TO_SLEEP;
+                }
+                r
+            }
+            HBUS_TARG_PRPH_RDAT => *self.prph.get(&(self.raddr & 0x000f_ffff)).unwrap_or(&0),
+            _ => v,
+        }
+    }
+    fn ecrit32(&mut self, o: u32, v: u32) {
+        self.ecritures.push((o, v));
+        match o {
+            HBUS_TARG_PRPH_RADDR => self.raddr = v,
+            HBUS_TARG_PRPH_WADDR => self.waddr = v,
+            HBUS_TARG_PRPH_WDAT => {
+                let a = self.waddr & 0x000f_ffff;
+                self.prph.insert(a, v);
+                if a == UREG_CPU_INIT_RUN & 0x000f_ffff && v == 1 {
+                    let bit = if self.erreur_fw { CSR_INT_BIT_SW_ERR } else if self.pas_d_alive { 0 } else { CSR_INT_BIT_ALIVE };
+                    *self.reg.entry(CSR_INT).or_insert(0) |= bit;
+                }
+            }
+            CSR_INT => { // ecriture = acquittement (bits a 1 effaces)
+                let e = self.reg.entry(CSR_INT).or_insert(0);
+                *e &= !v;
+            }
+            _ => { self.reg.insert(o, v); }
+        }
+    }
+    fn ecrit8(&mut self, o: u32, v: u8) { self.reg.insert(o, v as u32); }
+    fn attend_us(&mut self, us: u32) { self.horloge_us += us as u64; }
+}
+
+fn nic(s: Simule) -> Nic<Simule> { Nic::new(s) }
+
+#[test]
+fn le_demarrage_nominal_atteint_alive_et_lance_le_firmware() {
+    let mut n = nic(Simule::default());
+    n.bus.reg.insert(CSR_HW_REV, 0x340);
+    n.demarre().expect("demarrage");
+    assert_eq!(n.hw_rev, 0x340);
+    n.nic_init().expect("nic_init");
+    n.lance_firmware(0x1_2345_6000).expect("lancement");
+    assert_eq!(n.bus.reg[&CSR_CTXT_INFO_BA], 0x2345_6000);
+    assert_eq!(n.bus.reg[&(CSR_CTXT_INFO_BA + 4)], 1);
+    n.attend_alive(1_000_000).expect("alive");
+    assert_eq!(n.verrous(), 0, "le verrou est rendu");
+    // L'ordre compte : LTR, puis CPU_INIT_RUN.
+    let ordre: Vec<u32> = n.bus.ecritures.iter().map(|e| e.0).collect();
+    let i_ltr = ordre.iter().position(|&o| o == CSR_LTR_LONG_VAL_AD).unwrap();
+    let i_run = ordre.iter().rposition(|&o| o == HBUS_TARG_PRPH_WDAT).unwrap();
+    assert!(i_ltr < i_run);
+    assert_eq!(n.bus.prph[&(UREG_CPU_INIT_RUN & 0x000f_ffff)], 1);
+}
+
+#[test]
+fn une_carte_qui_ne_devient_pas_prete_donne_une_erreur_apres_les_delais_de_la_norme() {
+    let mut n = nic(Simule { jamais_pret: true, ..Default::default() });
+    assert_eq!(n.demarre(), Err(ErreurHw::CartePasPrete));
+    assert!(n.bus.horloge_us > 400_000, "150 ms de sondage puis 9 pauses de 25 ms : {}", n.bus.horloge_us);
+}
+
+#[test]
+fn horloge_mac_et_acces_nic_absents_sont_des_erreurs_distinctes() {
+    let mut n = nic(Simule { pas_d_horloge: true, ..Default::default() });
+    assert_eq!(n.demarre(), Err(ErreurHw::HorlogeMac));
+    let mut n = nic(Simule { pas_d_acces: true, ..Default::default() });
+    n.demarre().unwrap();
+    assert_eq!(n.nic_lock(), Err(ErreurHw::AccesNic));
+    assert_eq!(n.verrous(), 0);
+    assert_eq!(n.ecrit_prph(0x100, 1), Err(ErreurHw::AccesNic), "pas d'ecriture sans verrou");
+}
+
+#[test]
+fn le_verrou_est_compte_et_rendu_a_la_derniere_liberation() {
+    let mut n = nic(Simule::default());
+    n.demarre().unwrap();
+    n.nic_lock().unwrap(); n.nic_lock().unwrap();
+    assert_eq!(n.verrous(), 2);
+    n.nic_unlock();
+    assert_ne!(n.bus.reg[&CSR_GP_CNTRL] & CSR_GP_CNTRL_REG_FLAG_MAC_ACCESS_REQ, 0, "encore tenu");
+    n.nic_unlock();
+    assert_eq!(n.bus.reg[&CSR_GP_CNTRL] & CSR_GP_CNTRL_REG_FLAG_MAC_ACCESS_REQ, 0);
+}
+
+#[test]
+fn le_bit_de_persistance_est_efface_sauf_si_le_wfpm_est_protege() {
+    let mut s = Simule::default();
+    s.prph.insert(HPM_DEBUG & 0x000f_ffff, PERSISTENCE_BIT | 0x10);
+    let mut n = nic(s);
+    n.demarre().unwrap();
+    assert_eq!(n.bus.prph[&(HPM_DEBUG & 0x000f_ffff)], 0x10);
+    let mut s = Simule::default();
+    s.prph.insert(HPM_DEBUG & 0x000f_ffff, PERSISTENCE_BIT);
+    s.prph.insert(PREG_PRPH_WPROT_22000 & 0x000f_ffff, PREG_WFPM_ACCESS);
+    assert_eq!(nic(s).demarre(), Err(ErreurHw::Persistance));
+}
+
+#[test]
+fn les_defaillances_du_firmware_sont_rapportees() {
+    for (s, attendu) in [
+        (Simule { pas_d_alive: true, ..Default::default() }, ErreurHw::PasDAlive),
+        (Simule { erreur_fw: true, ..Default::default() }, ErreurHw::ErreurFirmware { csr_int: CSR_INT_BIT_SW_ERR }),
+    ] {
+        let mut n = nic(s);
+        n.demarre().unwrap(); n.nic_init().unwrap(); n.lance_firmware(0x1000).unwrap();
+        assert_eq!(n.attend_alive(3000), Err(attendu));
+    }
+}
+
+#[test]
+fn l_ecriture_memoire_incremente_l_adresse_et_prend_le_verrou() {
+    let mut n = nic(Simule::default());
+    n.demarre().unwrap();
+    n.ecrit_mem(0x4000, &[1, 2, 3]).unwrap();
+    let wd: Vec<u32> = n.bus.ecritures.iter().filter(|e| e.0 == HBUS_TARG_MEM_WDAT).map(|e| e.1).collect();
+    assert_eq!(wd, vec![1, 2, 3]);
+    assert_eq!(n.verrous(), 0);
 }
