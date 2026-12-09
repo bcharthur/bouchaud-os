@@ -34,6 +34,12 @@ par `Cargo.lock`.
 | QuickJS | MIT | JavaScript de l'ancien navigateur (userland historique) |
 | FFmpeg 6.1.1 | LGPL-2.1+ | media (userland) |
 
+## Pilotes adaptes
+
+| Composant | Licence | Usage |
+|---|---|---|
+| Haiku `hda` (`src/add-ons/kernel/drivers/audio/hda/`, Copyright 2007-2012 Haiku, Inc. ; Ithamar Adema, Axel Doerfler) | MIT | deroulement du pilote Intel HDA (CORB/RIRB, enumeration des widgets, chemin DAC -> broche, flux cyclique) reecrit en Rust dans `src/drivers/audio/hda.rs` ; aucun code copie tel quel |
+
 ## Assets du bureau Atelier (sur `main` depuis les PR #242 à #244)
 
 | Composant | Licence | Usage |

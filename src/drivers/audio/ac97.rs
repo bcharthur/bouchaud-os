@@ -157,7 +157,17 @@ impl Ac97 {
 
 /// Le peripherique audio a-t-il ete initialise ?
 pub fn pret() -> bool {
-    ETAT.lock().pret
+    hda_actif() || ETAT.lock().pret
+}
+
+/// BOUCHAUD_HDA_V1 : sur une machine a controleur Intel HDA (le Trigkey,
+/// `-device intel-hda` de QEMU), `/dev/dsp` est servi par `hda` ; l'AC'97 reste
+/// le chemin de `-device AC97`. Meme interface publique, un seul point de choix.
+static HDA: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+#[inline]
+fn hda_actif() -> bool {
+    HDA.load(core::sync::atomic::Ordering::Acquire)
 }
 
 /// Cherche et initialise la carte. Rend `false` s'il n'y en a pas.
@@ -166,6 +176,16 @@ pub fn pret() -> bool {
 /// exactement comme avant. Deux premiers appels simultanes n'initialisent
 /// qu'une fois : le second attend le verrou et trouve `pret`.
 pub fn init() -> bool {
+    if hda_actif() {
+        return true;
+    }
+    if crate::drivers::hda::present() {
+        let ok = crate::drivers::hda::init();
+        if ok {
+            HDA.store(true, core::sync::atomic::Ordering::Release);
+        }
+        return ok;
+    }
     let mut etat = ETAT.lock();
     unsafe { etat.init() }
 }
@@ -281,6 +301,9 @@ impl Ac97 {
 /// les voies. La lecture de l'ancien format et l'ecriture du nouveau se font
 /// sous la meme prise -- un `SNDCTL_DSP_SPEED` concurrent n'est pas perdu.
 pub fn configure(frequence: Option<u32>, voies: Option<u8>, bits: Option<u8>) -> (u32, u8, u8) {
+    if hda_actif() {
+        return crate::drivers::hda::configure(frequence, voies, bits);
+    }
     let mut etat = ETAT.lock();
     if let Some(frequence) = frequence {
         etat.frequence = frequence.clamp(4000, 96000);
@@ -296,18 +319,27 @@ pub fn configure(frequence: Option<u32>, voies: Option<u8>, bits: Option<u8>) ->
 
 /// Format courant `(frequence, voies, bits)`.
 pub fn format() -> (u32, u8, u8) {
+    if hda_actif() {
+        return crate::drivers::hda::format();
+    }
     let etat = ETAT.lock();
     (etat.frequence, etat.voies, etat.bits)
 }
 
 /// Nombre de tampons libres : c'est la place disponible pour ecrire.
 pub fn libres() -> usize {
+    if hda_actif() {
+        return crate::drivers::hda::libres();
+    }
     let mut etat = ETAT.lock();
     unsafe { etat.libres() }
 }
 
 /// Octets que le programme peut ecrire sans bloquer, dans **son** format.
 pub fn place_disponible() -> usize {
+    if hda_actif() {
+        return crate::drivers::hda::place_disponible();
+    }
     let mut etat = ETAT.lock();
     let par_tampon = etat.vers_octets_programme(ECHANTILLONS_PAR_TAMPON);
     unsafe { etat.libres() * par_tampon.max(1) }
@@ -316,6 +348,9 @@ pub fn place_disponible() -> usize {
 /// Taille d'un fragment (un descripteur plein), dans le format du programme :
 /// `SNDCTL_DSP_GETBLKSIZE` et `GETOSPACE.fragsize` annoncent la meme.
 pub fn octets_par_fragment() -> usize {
+    if hda_actif() {
+        return crate::drivers::hda::octets_par_fragment();
+    }
     let etat = ETAT.lock();
     etat.vers_octets_programme(ECHANTILLONS_PAR_TAMPON).max(1)
 }
@@ -329,6 +364,9 @@ pub fn octets_par_fragment() -> usize {
 /// n'ecrit que lorsque le delai passe sous sa cible (Ladybird) attendait un
 /// delai qui ne pouvait plus baisser, et son horloge restait a zero.
 pub fn octets_en_vol() -> usize {
+    if hda_actif() {
+        return crate::drivers::hda::octets_en_vol();
+    }
     let mut etat = ETAT.lock();
     let trames = unsafe { etat.trames_en_vol() };
     etat.vers_octets_programme(trames)
@@ -336,6 +374,9 @@ pub fn octets_en_vol() -> usize {
 
 /// `true` quand tout ce qui a ete ecrit a ete joue (`SNDCTL_DSP_SYNC`).
 pub fn vide() -> bool {
+    if hda_actif() {
+        return crate::drivers::hda::vide();
+    }
     let mut etat = ETAT.lock();
     unsafe {
         etat.recolte();
@@ -349,6 +390,9 @@ pub fn vide() -> bool {
 /// consomme, et l'appelant reessaie. C'est ce que fait `/dev/dsp` en mode non
 /// bloquant, et cela evite qu'une ecriture tienne le verrou pendant 40 ms.
 pub fn ecrit(donnees: &[u8]) -> usize {
+    if hda_actif() {
+        return crate::drivers::hda::ecrit(donnees);
+    }
     let mut etat = ETAT.lock();
     unsafe { etat.ecrit(donnees) }
 }
@@ -553,6 +597,9 @@ impl Ac97 {
 /// C'est l'horloge sur laquelle l'image se cale : le son ne peut pas accelerer
 /// ni ralentir sans qu'on l'entende, l'image si.
 pub fn position_echantillons() -> u64 {
+    if hda_actif() {
+        return crate::drivers::hda::position_echantillons();
+    }
     let mut etat = ETAT.lock();
     if !etat.pret {
         return 0;
@@ -578,6 +625,10 @@ pub fn position_echantillons() -> u64 {
 
 /// Vide la file : tout ce qui n'est pas encore joue est abandonne.
 pub fn arrete() {
+    if hda_actif() {
+        crate::drivers::hda::arrete();
+        return;
+    }
     let mut etat = ETAT.lock();
     unsafe {
         if !etat.pret {
@@ -602,6 +653,9 @@ pub fn arrete() {
 
 /// Etat lisible pour la commande `audio`.
 pub fn resume() -> (bool, u32, u8, u8, usize, usize) {
+    if hda_actif() {
+        return crate::drivers::hda::resume();
+    }
     let etat = ETAT.lock();
     (etat.pret, etat.frequence, etat.voies, etat.bits, etat.en_vol, DESCRIPTEURS)
 }

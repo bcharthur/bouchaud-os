@@ -207,7 +207,7 @@ fn env_export(line: &str) {
 /// n'est que la liste de completion (revue #302 : elle en omettait).
 pub const INTERNES: &[&str] = &[
     "alloctest", "append", "apps", "arp", "arping", "ata-integrite", "banc-present", "banc-trame",
-    "bo-update", "bootlog", "breakpoint", "cargo", "cat", "cd", "chmod", "chown", "clear", "compta-injection",
+    "bip", "bo-update", "bootlog", "breakpoint", "cargo", "cat", "cd", "chmod", "chown", "clear", "compta-injection",
     "console-async", "contexte-banc", "continuation-banc", "cp", "cpuinfo", "curl", "date",
     "desktop", "devices", "df", "dhcp", "diag-save", "disktest", "disques-internes", "dmesg", "dns",
     "dnsdiag", "echo", "edit", "elfinfo", "env", "ethinfo", "exec", "exit", "export",
@@ -242,7 +242,7 @@ pub const COMMANDS: &[&str] = &[
     "installer", "bo-update", "mkfs.bfs", "true", "false", "logout", "exit", "poweroff", "halt", "shutdown",
     "export", "env", "unset", "run",
     "source", "desktop", "gui", "banc-present", "gpu-irq", "gpu-tampon", "gpu-trame", "gpu-composition", "banc-trame", "reveil-precis", "ordo-variante", "ordo-cession", "ps", "fautes", "kill", "free", "syscalls", "apps", "launch",
-    "ifup", "arping", "ethinfo", "netetat", "netdiag", "netbanc-rx", "netbanc-dhcp", "dnsdiag", "services", "nslookup", "http", "https", "tls-selftest", "tls",
+    "ifup", "bip", "arping", "ethinfo", "netetat", "netdiag", "netbanc-rx", "netbanc-dhcp", "dnsdiag", "services", "nslookup", "http", "https", "tls-selftest", "tls",
     "smoltest", "nvme-parallele", "sched-latence",
     "type", "which", "hwinfo", "hwtest", "bootlog", "nvmetest", "disktest", "ata-integrite", "persist-test", "safe-mode",
     "disques-internes", "sonde-ecriture-interne",
@@ -2053,6 +2053,7 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
         "chown" => c::chown(argc, &argv, *cwd),
         "echo" => { println!("{}", remainder_after_tokens(line, 1)); 0 }
         "date" => { c::date(); 0 }
+        "bip" => c::bip(argc, &argv),
         "grep" => c::grep(argc, &argv, *cwd),
         "wc" => c::wc(argc, &argv, *cwd),
         "head" => c::head(argc, &argv, *cwd),
