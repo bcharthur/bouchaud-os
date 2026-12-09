@@ -864,6 +864,9 @@ struct State {
     u64 chrome_full_frames { 0 };
     u64 chrome_partial_frames { 0 };
     u64 chrome_toolbar_frames { 0 };
+    u64 chrome_chargement_frames { 0 };
+    /// La bande de chargement attend une recomposition (BOUCHAUD_ATELIER2_CHARGEMENT_BANDE).
+    bool chargement_en_attente { false };
     u64 page_frames { 0 };
     u64 chrome_pixels_written { 0 };
     u64 published_frames { 0 };
@@ -1151,10 +1154,10 @@ inline void log_render_stats_if_due()
     auto& s = state();
     if (s.published_frames == 0 || (s.published_frames % 16) != 0)
         return;
-    outln("[ladybird-bouchaud] M11_RENDER_STATS full={} partiel={} toolbar={} page={} "
+    outln("[ladybird-bouchaud] M11_RENDER_STATS full={} partiel={} toolbar={} chargement={} page={} "
           "sans_effet={} pixels={} tampons={} liberations={} attentes={} rejeu_px={}",
         s.chrome_full_frames, s.chrome_partial_frames, s.chrome_toolbar_frames,
-        s.page_frames, s.page_frames_sans_effet, s.chrome_pixels_written,
+        s.chrome_chargement_frames, s.page_frames, s.page_frames_sans_effet, s.chrome_pixels_written,
         s.tampons.nombre, s.tampons_liberations, s.tampons_attentes, s.tampons_rejeu_px);
 }
 
@@ -1837,6 +1840,36 @@ inline void draw_onglets(Canvas const& canvas)
     }
 }
 
+/// BOUCHAUD_P19_LOADING_UNIFIED_V1 : indicateur UNIQUE sous l'URL. Segment
+/// indetermine : sans octets totaux, on n'invente PAS un pourcentage.
+///
+/// BOUCHAUD_ATELIER2_CHARGEMENT_BANDE : peint SEULEMENT sa bande (2 lignes sous
+/// le champ d'adresse), fond compris. Appele par `draw_toolbar` (recomposition
+/// complete) et par `compose_chargement_seul` (le segment avance, rien d'autre
+/// ne change).
+inline void draw_chargement(Canvas const& canvas)
+{
+    auto& s = state();
+    s.chargement_en_attente = false;
+    auto const field_x = address_field_x();
+    auto const field_w = address_field_width();
+    auto const* onglet = onglet_de_la_page(page_active());
+    auto const& suivi = onglet ? onglet->chargement : s.chargement_initial;
+    if (field_w <= 30)
+        return;
+    fill_rect(canvas, field_x, toolbar_height - 3, field_w, 2, color_toolbar);
+    if (suivi.actif()) {
+        auto const segment = BouchaudChargement::segment_indetermine(s.chargement_horloge, field_w);
+        if (segment.droite > segment.gauche)
+            fill_rect(canvas, field_x + segment.gauche, toolbar_height - 3,
+                segment.droite - segment.gauche, 2,
+                suivi.signale_rafale(s.chargement_horloge) || suivi.lent(s.chargement_horloge)
+                    ? 0x00f59e0bu : 0x003b82f6u);
+    } else if (suivi.affiche_fin(s.chargement_horloge)) {
+        fill_rect(canvas, field_x, toolbar_height - 3, field_w, 2, 0x0022c55eu);
+    }
+}
+
 inline void draw_toolbar(Canvas const& canvas)
 {
     auto& s = state();
@@ -1952,25 +1985,7 @@ inline void draw_toolbar(Canvas const& canvas)
 
     draw_favori(canvas);
 
-    // BOUCHAUD_P19_LOADING_UNIFIED_V1 : indicateur UNIQUE sous l'URL.
-    // Segment indetermine : sans octets totaux, on n'invente PAS un pourcentage.
-    auto const* onglet = onglet_de_la_page(page_active());
-    auto const& suivi = onglet ? onglet->chargement : s.chargement_initial;
-    if (field_w > 30 && suivi.actif()) {
-        auto const largeur = max(12, field_w / 5);
-        auto const periode = static_cast<uint64_t>(field_w + largeur);
-        auto const avance = static_cast<int>((s.chargement_horloge * 7u) % periode);
-        auto const debut = avance - largeur;
-        auto const gauche = max(0, debut);
-        auto const droite = min(field_w, avance);
-        if (droite > gauche)
-            fill_rect(canvas, field_x + gauche, toolbar_height - 3,
-                droite - gauche, 2,
-                suivi.signale_rafale(s.chargement_horloge) || suivi.lent(s.chargement_horloge)
-                    ? 0x00f59e0bu : 0x003b82f6u);
-    } else if (field_w > 30 && suivi.affiche_fin(s.chargement_horloge)) {
-        fill_rect(canvas, field_x, toolbar_height - 3, field_w, 2, 0x0022c55eu);
-    }
+    draw_chargement(canvas);
 }
 
 /// Tout ce que le chrome peint au-dessus de la page : barre et onglets.
@@ -2752,6 +2767,32 @@ inline bool compose_toolbar_only()
     auto damage_height = min(page_origin_y(), s.surface_height);
     s.chrome_pixels_written += static_cast<u64>(s.surface_width) * static_cast<u64>(damage_height);
     send_frame_ready({ 0, 0, s.surface_width, damage_height });
+    return true;
+}
+
+/// BOUCHAUD_ATELIER2_CHARGEMENT_BANDE : le segment de chargement avance, rien
+/// d'autre dans le chrome n'a change : on ne repeint et ne publie que sa bande
+/// (deux lignes sous le champ d'adresse), pas la barre et les onglets entiers.
+inline bool compose_chargement_seul()
+{
+    auto& s = state();
+    if (s.surface_fd < 0 || s.gui_fd < 0 || s.surface_width <= 0 || s.surface_height <= 0)
+        return false;
+    if (address_field_width() <= 30) {
+        s.chargement_en_attente = false;
+        return false;
+    }
+    if (!prepare_arriere())
+        return false; // reste en attente : `tick` reessaiera
+    auto canvas_or_error = mapped_surface();
+    if (!canvas_or_error.has_value())
+        return false;
+    auto canvas = canvas_or_error.release_value();
+    draw_chargement(canvas);
+    send_handshake();
+    ++s.chrome_chargement_frames;
+    s.chrome_pixels_written += static_cast<u64>(address_field_width()) * 2u;
+    send_frame_ready({ address_field_x(), toolbar_height - 3, address_field_width(), 2 });
     return true;
 }
 
@@ -4692,16 +4733,14 @@ inline void tick()
     ++s.chargement_horloge; // horloge GUI, aucun repaint de page force
     auto const* actif = onglet_de_la_page(page_active());
     auto const& suivi = actif ? actif->chargement : s.chargement_initial;
-    // BOUCHAUD_ATELIER2_CHARGEMENT_LENT : un chargement qui dure plus de 30 s
-    // (page bloquee, ressource muette) garde son segment ambre mais ne
-    // recompose plus la barre qu'a ~4 fps au lieu de 15 : sur Trigkey, 576
-    // recompositions en 37 s sans changement de page.
-    auto const cadence = suivi.lent(s.chargement_horloge) ? 16u : 4u;
-    if (suivi.actif() && s.chargement_horloge % cadence == 0)
-        request_chrome_frame(); // 15 fps (4 fps si lent), chrome uniquement
+    // Le segment avance a 15 fps, mais il ne coute plus que sa bande
+    // (BOUCHAUD_ATELIER2_CHARGEMENT_BANDE) : plus de barre ni d'onglets entiers
+    // recomposes pour deux lignes de pixels.
+    if (suivi.actif() && s.chargement_horloge % 4 == 0)
+        s.chargement_en_attente = true;
     if (suivi.phase == BouchaudChargement::Phase::Termine
         && s.chargement_horloge == suivi.fin_tick + BouchaudChargement::TICKS_FADE)
-        request_chrome_frame(); // efface la bande de succes apres 224 ms
+        s.chargement_en_attente = true; // efface la bande de succes apres 224 ms
 
     // BOUCHAUD_CHROME_V19_CALQUES
     //
@@ -4733,8 +4772,12 @@ inline void tick()
         return;
     }
 
-    if (s.chrome_frames_pending <= 0)
+    if (s.chrome_frames_pending <= 0) {
+        // Rien d'autre que la bande de chargement n'a change.
+        if (s.chargement_en_attente)
+            compose_chargement_seul();
         return;
+    }
 
     --s.chrome_frames_pending;
     compose_toolbar_only();
