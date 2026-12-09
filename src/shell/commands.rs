@@ -1258,6 +1258,87 @@ pub fn wasm(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
     }
 }
 
+/// `bip [hz] [ms]` : joue un la (440 Hz, 500 ms par defaut) sur la carte son --
+/// HDA (Trigkey) ou AC'97 -- par le meme chemin que `/dev/dsp`. Sert de test de
+/// bout en bout du pilote audio.
+pub fn bip(argc: usize, argv: &[&str]) -> i32 {
+    let hz: u32 = if argc > 1 { argv[1].parse().unwrap_or(440) } else { 440 }.clamp(40, 12000);
+    let ms: u32 = if argc > 2 { argv[2].parse().unwrap_or(500) } else { 500 }.clamp(20, 10000);
+    use crate::drivers::ac97;
+    if !ac97::pret() && !ac97::init() {
+        println!("bip: aucune carte son");
+        return 1;
+    }
+    ac97::configure(Some(48000), Some(2), Some(16));
+    let trames = (ms as usize * 48) as usize;
+    let mut pcm: Vec<u8> = Vec::with_capacity(trames * 4);
+    for i in 0..trames {
+        // Sinus par parabole (erreur < 1 %), amplitude 1/4 : jamais fort.
+        let phase = ((i as u64 * hz as u64 * 65536 / 48000) & 0xFFFF) as i32;
+        let (x, signe) = if phase < 32768 { (phase, 1) } else { (phase - 32768, -1) };
+        let x = x as i64;
+        let v = (4 * x * (32768 - x) / 32768) as i32; // 0..=32768
+        let echantillon = (signe * (v / 4)) as i16;
+        for _ in 0..2 {
+            pcm.extend_from_slice(&echantillon.to_le_bytes());
+        }
+    }
+    let debut = timer::monotonic_ns();
+    let mut ecrits = 0usize;
+    while ecrits < pcm.len() {
+        let n = ac97::ecrit(&pcm[ecrits..]);
+        ecrits += n;
+        if n == 0 {
+            if timer::monotonic_ns().saturating_sub(debut) > (ms as u64 + 3000) * 1_000_000 {
+                println!("bip: ecriture bloquee");
+                ac97::arrete();
+                return 1;
+            }
+            crate::kernel::task::attends_un_tick();
+        }
+    }
+    while !ac97::vide() {
+        if timer::monotonic_ns().saturating_sub(debut) > (ms as u64 + 3000) * 1_000_000 {
+            break;
+        }
+        crate::kernel::task::attends_un_tick();
+    }
+    println!("bip: {} Hz, {} ms joues (position {} trames)", hz, ms, ac97::position_echantillons());
+    0
+}
+
+/// `volume [0-100|+N|-N|muet|son]` : lit ou regle le volume de sortie.
+pub fn volume(argc: usize, argv: &[&str]) -> i32 {
+    use crate::drivers::ac97;
+    if !ac97::pret() && !ac97::init() {
+        println!("volume: aucune carte son");
+        return 1;
+    }
+    if argc > 1 {
+        let a = argv[1];
+        match a {
+            "muet" => ac97::regle_muet(true),
+            "son" => ac97::regle_muet(false),
+            _ => {
+                let actuel = ac97::volume() as i32;
+                let nouveau = if let Some(n) = a.strip_prefix('+') {
+                    actuel + n.parse::<i32>().unwrap_or(0)
+                } else if let Some(n) = a.strip_prefix('-') {
+                    actuel - n.parse::<i32>().unwrap_or(0)
+                } else {
+                    match a.parse::<i32>() {
+                        Ok(n) => n,
+                        Err(_) => { println!("usage: volume [0-100|+N|-N|muet|son]"); return 1; }
+                    }
+                };
+                ac97::regle_volume(nouveau.clamp(0, 100) as u8);
+            }
+        }
+    }
+    println!("volume: {} %{}", ac97::volume(), if ac97::muet() { " (muet)" } else { "" });
+    0
+}
+
 pub fn date() {
     let dt = crate::arch::x86_64::rtc::now();
     println!(
