@@ -9,6 +9,8 @@ mod regs;
 mod hw;
 #[path = "../../src/drivers/network/iwx/ctxt.rs"]
 mod ctxt;
+#[path = "../../src/drivers/network/iwx/cmd.rs"]
+mod cmd;
 use fw::*;
 use hw::*;
 use regs::*;
@@ -304,4 +306,90 @@ fn le_decoupage_suit_les_separateurs_et_le_vrai_firmware_donne_trois_groupes() {
     println!("lmac {} umac {} paging {}", dec.lmac.len(), dec.umac.len(), dec.paging.len());
     assert!(!dec.lmac.is_empty() && !dec.umac.is_empty());
     assert_eq!(dec.lmac.len() + dec.umac.len() + dec.paging.len() + 2, fw.sections[0].len(), "deux separateurs exactement");
+}
+
+// ─── File de commandes et paquets recus ───────────────────────────────────
+
+fn file() -> cmd::FileCmd {
+    cmd::FileCmd::new(cmd::Dma { tfd_phys: 0x10_0000, emplacements_phys: 0x20_0000, grand_phys: 0x30_0000 })
+}
+
+fn u16at(b: &[u8], o: usize) -> u16 { u16::from_le_bytes([b[o], b[o + 1]]) }
+fn u64at(b: &[u8], o: usize) -> u64 { u64::from_le_bytes(b[o..o + 8].try_into().unwrap()) }
+
+#[test]
+fn une_petite_commande_tient_en_un_tb_et_l_en_tete_est_celui_du_firmware() {
+    let mut f = file();
+    let wr = f.envoie(&cmd::Commande { groupe: 2, opcode: 0x11, version: 3, charge: &[0xAA, 0xBB] }).unwrap();
+    assert_eq!(wr, 1, "file 0, index suivant");
+    let e = &f.emplacements[..10];
+    assert_eq!(&e[..4], &[0x11, 2, 0, 0], "opcode, groupe, idx, qid");
+    assert_eq!(u16at(e, 4), 2, "longueur de charge");
+    assert_eq!((e[7], e[8], e[9]), (3, 0xAA, 0xBB), "version puis charge");
+    let t = &f.tfd[..256];
+    assert_eq!(u16at(t, 0), 1, "un seul TB");
+    assert_eq!(u16at(t, 2), 10, "8 + 2 octets");
+    assert_eq!(u64at(t, 4), 0x20_0000);
+}
+
+#[test]
+fn une_commande_de_plus_de_20_octets_part_en_deux_tb() {
+    let mut f = file();
+    f.envoie(&cmd::Commande { groupe: 1, opcode: 5, version: 0, charge: &[7u8; 40] }).unwrap();
+    let t = &f.tfd[..256];
+    assert_eq!(u16at(t, 0), 2);
+    assert_eq!((u16at(t, 2), u16at(t, 12)), (20, 28), "20 puis 48 - 20");
+    assert_eq!(u64at(t, 14), 0x20_0000 + 20, "le second TB reprend 20 octets plus loin");
+}
+
+#[test]
+fn le_groupe_zero_part_dans_long_group_et_s_en_souvient() {
+    let mut f = file();
+    f.envoie(&cmd::Commande { groupe: 0, opcode: 0x6a, version: 0, charge: &[] }).unwrap();
+    assert_eq!(f.emplacements[1], cmd::GROUPE_LONG);
+    assert!(f.etait_etroite(0));
+    f.envoie(&cmd::Commande { groupe: 3, opcode: 1, version: 0, charge: &[] }).unwrap();
+    assert!(!f.etait_etroite(1));
+}
+
+#[test]
+fn une_grosse_charge_passe_par_le_tampon_grand_et_au_dela_c_est_refuse() {
+    let mut f = file();
+    f.envoie(&cmd::Commande { groupe: 4, opcode: 9, version: 0, charge: &[1u8; 1500] }).unwrap();
+    assert_eq!(u64at(&f.tfd[..256], 4), 0x30_0000, "tampon grand");
+    assert_eq!(&f.grand[8..12], &[1, 1, 1, 1]);
+    assert_eq!(f.envoie(&cmd::Commande { groupe: 4, opcode: 9, version: 0, charge: &vec![0u8; cmd::CHARGE_MAX + 1] }),
+        Err(cmd::ErreurCmd::TropGrosse));
+}
+
+#[test]
+fn la_file_tourne_se_remplit_et_se_libere_dans_l_ordre() {
+    let mut f = file();
+    let mut dernier = 0;
+    for i in 0..(cmd::NB_TFD - 1) {
+        dernier = f.envoie(&cmd::Commande { groupe: 1, opcode: i as u8, version: 0, charge: &[] }).unwrap();
+    }
+    assert_eq!(dernier, (cmd::NB_TFD - 1) as u32);
+    assert_eq!(f.envoie(&cmd::Commande { groupe: 1, opcode: 0, version: 0, charge: &[] }), Err(cmd::ErreurCmd::FilePleine));
+    assert_eq!(f.termine(0, 1), Err(cmd::ErreurCmd::ReponseInattendue), "pas dans l'ordre");
+    assert_eq!(f.termine(5, 0), Err(cmd::ErreurCmd::ReponseInattendue), "autre file");
+    f.termine(0, 0).unwrap();
+    // Un emplacement libre : l'ecriture suivante reprend a l'indice 255 puis tourne a 0.
+    assert_eq!(f.envoie(&cmd::Commande { groupe: 1, opcode: 1, version: 0, charge: &[] }).unwrap(), 0, "tour complet de l'anneau");
+    assert_eq!(f.en_file, cmd::NB_TFD - 1);
+}
+
+#[test]
+fn le_decodage_des_paquets_distingue_reponses_notifications_et_troncatures() {
+    // len_n_flags = 8 octets apres le premier mot (code, groupe, idx, qid + 4 de charge).
+    let mut p = vec![8, 0, 0, 0, 0x6a, 1, 7, 0, 9, 9, 9, 9];
+    let r = cmd::decode_paquet(&p).unwrap();
+    assert_eq!((r.code, r.idx, r.qid, r.est_reponse, r.charge), (0x016a, 7, 0, true, &[9u8, 9, 9, 9][..]));
+    p[7] = 0x80; // bit 7 : notification
+    let n = cmd::decode_paquet(&p).unwrap();
+    assert!(!n.est_reponse && n.qid == 0);
+    assert!(cmd::decode_paquet(&p[..6]).is_none());
+    p[0] = 40; // annonce plus que le tampon
+    assert!(cmd::decode_paquet(&p).is_none());
+    assert!(cmd::decode_paquet(&[2, 0, 0, 0, 0, 0, 0, 0]).is_none(), "trop court pour un en-tete");
 }

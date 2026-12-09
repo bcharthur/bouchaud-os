@@ -209,7 +209,7 @@ pub fn demarre() -> Etape {
     for s in &dec.umac { match copie(s, &mut total) { Some(p) => umac.push(p), None => { echec(Etape::MaterielPret, String::from("DMA umac")); return Etape::MaterielPret; } } }
     for s in &dec.paging { match copie(s, &mut total) { Some(p) => paging.push(p), None => { echec(Etape::MaterielPret, String::from("DMA paging")); return Etape::MaterielPret; } } }
     let (Some(rx_libres), Some(rx_utilises), Some(rx_etat), Some(cmd), Some(ci)) = (
-        alloue(8 * 512), alloue(4 * 512), alloue(16), alloue(128 * 256), alloue(ctxt::TAILLE)) else {
+        alloue(8 * 512), alloue(4 * 512), alloue(16), alloue(256 * 256), alloue(ctxt::TAILLE)) else {
         echec(Etape::MaterielPret, String::from("DMA anneaux"));
         return Etape::MaterielPret;
     };

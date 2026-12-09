@@ -41,12 +41,8 @@ pub fn floute_pixels(px: &mut [u32], l: usize, h: usize, rayon: usize, passes: u
     }
 }
 
-/// Flou a cout reduit : moyenne par blocs de `f` x `f`, flou de boite sur la
-/// grille reduite (`rayon_reduit`, 2 passes), puis interpolation bilineaire
-/// entiere. Pour un flou large, le resultat est voisin de `floute_pixels` a
-/// `f * rayon_reduit` pixels, pour environ `f * f` fois moins de travail.
-pub fn floute_reduit(px: &mut [u32], l: usize, h: usize, f: usize, rayon_reduit: usize) {
-    if l == 0 || h == 0 || f == 0 || px.len() < l * h { return; }
+/// Moyenne par blocs de `f` x `f` : la grille reduite (largeur, hauteur, pixels).
+pub fn reduit(px: &[u32], l: usize, h: usize, f: usize) -> (usize, usize, alloc::vec::Vec<u32>) {
     let (w2, h2) = ((l + f - 1) / f, (h + f - 1) / f);
     let mut petit = alloc::vec![0u32; w2 * h2];
     for by in 0..h2 {
@@ -63,7 +59,32 @@ pub fn floute_reduit(px: &mut [u32], l: usize, h: usize, f: usize, rayon_reduit:
             petit[by * w2 + bx] = (((r + n / 2) / n) << 16) | (((g + n / 2) / n) << 8) | ((b + n / 2) / n);
         }
     }
+    (w2, h2, petit)
+}
+
+/// Empreinte (FNV-1a) d'une grille : la cle du cache du flou.
+pub fn empreinte(petit: &[u32]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &v in petit {
+        h ^= v as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// Flou a cout reduit : moyenne par blocs de `f` x `f`, flou de boite sur la
+/// grille reduite (`rayon_reduit`, 2 passes), puis interpolation bilineaire
+/// entiere. Pour un flou large, le resultat est voisin de `floute_pixels` a
+/// `f * rayon_reduit` pixels, pour environ `f * f` fois moins de travail.
+pub fn floute_reduit(px: &mut [u32], l: usize, h: usize, f: usize, rayon_reduit: usize) {
+    if l == 0 || h == 0 || f == 0 || px.len() < l * h { return; }
+    let (w2, h2, mut petit) = reduit(px, l, h, f);
     floute_pixels(&mut petit, w2, h2, rayon_reduit, 2);
+    agrandit(&petit, w2, h2, px, l, h, f);
+}
+
+/// Interpolation bilineaire entiere de la grille floutee vers `px`.
+pub fn agrandit(petit: &[u32], w2: usize, h2: usize, px: &mut [u32], l: usize, h: usize, f: usize) {
     // Interpolation : le centre du bloc `i` est en `i * f + f / 2`.
     let fi = f as i32;
     let pos = |x: usize, n: usize| -> (usize, usize, u32) {
@@ -89,6 +110,58 @@ pub fn floute_reduit(px: &mut [u32], l: usize, h: usize, f: usize, rayon_reduit:
             ligne[x] = mix(haut, bas, ty);
         }
         px[y * l..(y + 1) * l].copy_from_slice(&ligne);
+    }
+}
+
+/// Une entree du cache : le rectangle, l'empreinte de la grille reduite, le
+/// resultat floute.
+pub struct EntreeCache {
+    pub cle: (usize, usize, usize, usize),
+    pub empreinte: u64,
+    pub pixels: alloc::vec::Vec<u32>,
+}
+
+/// Cache du flou d'arriere-plan (BOUCHAUD_ATELIER2_FLOU_CACHE_V1). Un flou ne
+/// depend que du contenu sous la plaque : tant que l'empreinte de sa grille
+/// reduite ne change pas, le resultat precedent est reutilise tel quel (une
+/// copie), sans flou ni interpolation.
+#[derive(Default)]
+pub struct CacheFlou {
+    pub entrees: alloc::vec::Vec<EntreeCache>,
+    pub succes: u64,
+    pub echecs: u64,
+}
+
+impl CacheFlou {
+    pub const CAPACITE: usize = 6;
+
+    pub const fn neuf() -> Self {
+        CacheFlou { entrees: alloc::vec::Vec::new(), succes: 0, echecs: 0 }
+    }
+
+    /// Floute `px` (rectangle `cle` = x, y, l, h) ; rend `true` si le cache a servi.
+    pub fn floute(&mut self, cle: (usize, usize, usize, usize), px: &mut [u32], f: usize, rayon_reduit: usize) -> bool {
+        let (_, _, l, h) = cle;
+        if l == 0 || h == 0 || px.len() < l * h { return false; }
+        let (w2, h2, mut petit) = reduit(px, l, h, f);
+        let e = empreinte(&petit);
+        if let Some(i) = self.entrees.iter().position(|x| x.cle == cle && x.empreinte == e) {
+            px[..l * h].copy_from_slice(&self.entrees[i].pixels);
+            self.succes += 1;
+            return true;
+        }
+        floute_pixels(&mut petit, w2, h2, rayon_reduit, 2);
+        agrandit(&petit, w2, h2, px, l, h, f);
+        let pixels = px[..l * h].to_vec();
+        match self.entrees.iter().position(|x| x.cle == cle) {
+            Some(i) => self.entrees[i] = EntreeCache { cle, empreinte: e, pixels },
+            None => {
+                if self.entrees.len() >= Self::CAPACITE { self.entrees.remove(0); }
+                self.entrees.push(EntreeCache { cle, empreinte: e, pixels });
+            }
+        }
+        self.echecs += 1;
+        false
     }
 }
 
@@ -140,6 +213,29 @@ mod tests {
         assert!(ligne[20] < 0x20 && ligne[44] > 0xe0, "extremites conservees");
         let milieu = ligne[31] as i32;
         assert!(milieu > 0x30 && milieu < 0xd0, "le bord est adouci : {milieu}");
+    }
+
+    #[test]
+    fn le_cache_reutilise_un_arriere_plan_inchange_et_recalcule_quand_il_change() {
+        let (l, h) = (40usize, 20usize);
+        let base: alloc::vec::Vec<u32> = (0..l * h).map(|i| (i as u32).wrapping_mul(2654435761) & 0xffffff).collect();
+        let mut cache = CacheFlou::neuf();
+        let cle = (10, 5, l, h);
+        let mut a = base.clone();
+        assert!(!cache.floute(cle, &mut a, 4, 2), "premier passage : calcul");
+        let mut b = base.clone();
+        assert!(cache.floute(cle, &mut b, 4, 2), "meme arriere-plan : cache");
+        assert_eq!(a, b, "le cache rend exactement le resultat calcule");
+        let mut c = base.clone();
+        c[100] ^= 0x00ff00;
+        // Un seul pixel change la moyenne de son bloc : l'empreinte change.
+        assert!(!cache.floute(cle, &mut c, 4, 2));
+        let mut d = base.clone();
+        assert!(!cache.floute((11, 5, l, h), &mut d, 4, 2), "autre rectangle : autre entree");
+        assert_eq!((cache.succes, cache.echecs), (1, 3));
+        // Plafond d'entrees.
+        for k in 0..10 { let mut e = base.clone(); cache.floute((k, 0, l, h), &mut e, 4, 2); }
+        assert!(cache.entrees.len() <= CacheFlou::CAPACITE);
     }
 
     #[test]

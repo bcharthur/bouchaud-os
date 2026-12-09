@@ -5,3 +5,4 @@ pub mod fw;
 pub mod hw;
 pub mod regs;
 pub mod pilote;
+pub mod cmd;

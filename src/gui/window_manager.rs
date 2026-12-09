@@ -1716,7 +1716,7 @@ fn boucle() {
             // `delta_ms`. La chronologie va donc jusqu'au navigateur.
             if derniere_trame == 0 {
                 crate::platform::pc::ecran_faute::point("bureau-premiere-trame");
-                journalise_demarrer(wins.len());
+                journalise_demarrer(window::fenetres_autres(&wins).count());
             }
             derniere_trame = maintenant;
             sale = false;
@@ -1976,6 +1976,10 @@ fn releve_charge(wins: &mut Vec<Win>, periode_ms: u64) {
     // BOUCHAUD_GUI_EVENT_DRIVEN_V1 : ce que le compositeur a reellement fait,
     // et surtout ce qu'il n'a PAS fait. Une ligne par releve.
     crate::gui::reveil::publie();
+    {
+        let (succes, echecs) = crate::gui::atelier::matiere::stats_cache_flou();
+        crate::serial_println!("[GUI-FLOU] cache_succes={} cache_echecs={}", succes, echecs);
+    }
 
     let (mesures, total) = task::mesure_processus();
     crate::gui::services::observe(&mesures, total);
@@ -2431,7 +2435,7 @@ fn ferme_fenetre(wins: &mut Vec<Win>, index: usize, degats: &mut Degats) {
     // BOUCHAUD_ATELIER_GEOMETRIE_V1 : la fermeture laisse une trace, et le
     // bouton Demarrer (dont la place depend du nombre de fenetres) se republie.
     crate::serial_println!("BOUCHAUD_ATELIER_FENETRE_FERMEE titre={}", w.window.title);
-    journalise_demarrer(wins.len());
+    journalise_demarrer(window::fenetres_autres(&wins).count());
     if let Some(client) = w.app.client_mut() {
         // BOUCHAUD_GPU_COMPOSITION_V2 : la texture rend la surface AVANT
         // que le client ne disparaisse.
@@ -2560,7 +2564,7 @@ fn ouvre_fenetre(wins: &mut Vec<Win>, fenetre: Win, degats: &mut Degats) {
     }
     journalise_geometrie(&fenetre);
     wins.push(fenetre);
-    journalise_demarrer(wins.len());
+    journalise_demarrer(window::fenetres_autres(&wins).count());
 }
 
 /// Remonte au premier plan une fenetre DEJA presente, et rend son nouvel index.
@@ -3128,7 +3132,7 @@ fn handle_click(
     // Dock : restaure (si minimisee) et donne le focus. La cellule de la
     // fenetre ACTIVE la reduit (BOUCHAUD_ATELIER_DOCK_SURVOL_V1) : meme chemin
     // que le bouton de la barre de titre.
-    for i in cellule_fenetre {
+    if let Some(i) = cellule_fenetre {
         if widgets::indice_focus(wins) == Some(i) && !wins[i].min && wins[i].flags.minimizable
         {
             let id = wins[i].id;

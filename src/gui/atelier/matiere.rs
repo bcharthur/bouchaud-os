@@ -145,6 +145,14 @@ pub fn filet(cadre: Rect, rayon: u32, couleur: u32, opacite: u8) {
 // par passe), sur trois canaux empaquetes. Tampon de travail reutilise.
 
 static TAMPON_FLOU: crate::kernel::sync::SpinLock<Vec<u32>> = crate::kernel::sync::SpinLock::new(Vec::new());
+/// Cache du flou (BOUCHAUD_ATELIER2_FLOU_CACHE_V1) : arriere-plan inchange => pas de recalcul.
+static CACHE_FLOU: crate::kernel::sync::SpinLock<super::flou::CacheFlou> = crate::kernel::sync::SpinLock::new(super::flou::CacheFlou::neuf());
+
+/// (succes, echecs) du cache du flou, pour la mesure.
+pub fn stats_cache_flou() -> (u64, u64) {
+    let c = CACHE_FLOU.lock();
+    (c.succes, c.echecs)
+}
 
 /// Floute l'arriere-plan de `cadre` (forme arrondie de rayon `rayon`), dans la
 /// decoupe courante, avec un flou de `flou` pixels.
@@ -164,7 +172,7 @@ pub fn flou_arriere(cadre: Rect, rayon: u32, flou: usize) {
         if ligne.len() < l { return; }
         tampon[y * l..(y + 1) * l].copy_from_slice(&ligne[..l]);
     }
-    super::flou::floute_reduit(&mut tampon, l, h, 4, (flou / 3).max(1));
+    CACHE_FLOU.lock().floute((x0, y0, l, h), &mut tampon, 4, (flou / 3).max(1));
     let (bx0, by0) = (cadre.x as i64, cadre.y as i64);
     let (bw, bh) = (cadre.width as i32, cadre.height as i32);
     let r = (rayon as i32).min(bw / 2).min(bh / 2);
