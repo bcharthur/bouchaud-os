@@ -7,3 +7,4 @@ pub mod regs;
 pub mod pilote;
 pub mod cmd;
 pub mod proto;
+pub mod nvm;

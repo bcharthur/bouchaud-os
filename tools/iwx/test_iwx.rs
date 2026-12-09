@@ -13,6 +13,8 @@ mod ctxt;
 mod cmd;
 #[path = "../../src/drivers/network/iwx/proto.rs"]
 mod proto;
+#[path = "../../src/drivers/network/iwx/nvm.rs"]
+mod nvm;
 use fw::*;
 use hw::*;
 use regs::*;
@@ -449,4 +451,47 @@ fn la_lecture_de_la_nvm_s_arrete_apres_init_complete_et_un_alive_en_erreur_echou
     s.demarre(); s.alive(&proto::Alive { ok: true, flags: 0, table_erreurs_lmac: None });
     assert_eq!(s.init_complete(), proto::Action::LireNvm);
     assert_eq!(s.phase, proto::Phase::NvmALire);
+}
+
+// ─── Adresse MAC et NVM ───────────────────────────────────────────────────
+
+#[test]
+fn l_adresse_mac_est_retournee_et_les_adresses_invalides_refusees() {
+    // mot0 = octets 3..0 (poids faible en tete), mot1 = octets 5..4.
+    let m = nvm::retourne_adresse(u32::from_le_bytes([0x44, 0x33, 0x22, 0x10]), u32::from_le_bytes([0x66, 0x55, 0, 0]));
+    assert_eq!(m, [0x10, 0x22, 0x33, 0x44, 0x55, 0x66]);
+    assert!(nvm::adresse_valide(&m));
+    assert!(!nvm::adresse_valide(&[0; 6]) && !nvm::adresse_valide(&[0xff; 6]));
+    assert!(!nvm::adresse_valide(&[0x02, 0xcc, 0xaa, 0xff, 0xee, 0x00]), "adresse reservee d'Intel");
+    assert!(!nvm::adresse_valide(&[0x01, 2, 3, 4, 5, 6]), "multicast");
+}
+
+#[test]
+fn les_fusibles_oem_priment_sur_l_otp() {
+    let strap_ok = (u32::from_le_bytes([0x44, 0x33, 0x22, 0x10]), u32::from_le_bytes([0x66, 0x55, 0, 0]));
+    let otp_ok = (u32::from_le_bytes([4, 3, 2, 0x20]), u32::from_le_bytes([6, 5, 0, 0]));
+    assert_eq!(nvm::choisit_mac(strap_ok.0, strap_ok.1, otp_ok.0, otp_ok.1), Some([0x10, 0x22, 0x33, 0x44, 0x55, 0x66]));
+    assert_eq!(nvm::choisit_mac(0, 0, otp_ok.0, otp_ok.1), Some([0x20, 2, 3, 4, 5, 6]), "repli sur l'OTP");
+    assert_eq!(nvm::choisit_mac(0, 0, 0, 0), None);
+}
+
+#[test]
+fn la_reponse_nvm_get_info_v4_est_decodee() {
+    assert_eq!(nvm::TAILLE_REPONSE_V4, 468);
+    let mut r = vec![0u8; nvm::TAILLE_REPONSE_V4];
+    r[4..6].copy_from_slice(&0x0123u16.to_le_bytes());
+    r[7] = 2;
+    r[8..12].copy_from_slice(&(nvm::SKU_BANDE_2_4 | nvm::SKU_BANDE_5_2 | nvm::SKU_11N | nvm::SKU_11AC | nvm::SKU_11AX).to_le_bytes());
+    r[12..16].copy_from_slice(&3u32.to_le_bytes());
+    r[16..20].copy_from_slice(&3u32.to_le_bytes());
+    r[20..24].copy_from_slice(&1u32.to_le_bytes());
+    r[28..32].copy_from_slice(&0xdead_beefu32.to_le_bytes());
+    let d = nvm::decode_nvm_get_info(&r, true).unwrap();
+    assert_eq!((d.version, d.nb_adresses, d.antennes_tx, d.antennes_rx), (0x0123, 2, 3, 3));
+    assert!(d.bande_2_4() && d.bande_5() && d.n() && d.ac() && d.ax() && d.lar);
+    assert_eq!((d.profil_canaux.len(), d.profil_canaux[0]), (110, 0xdead_beef));
+    assert!(!nvm::decode_nvm_get_info(&r, false).unwrap().lar, "LAR exige la capacite du firmware");
+    assert_eq!(nvm::decode_nvm_get_info(&r[..400], true), Err(nvm::ErreurNvm::Taille(400)));
+    let c = nvm::nvm_get_info();
+    assert_eq!((c.groupe, c.opcode, c.charge.len()), (REGULATORY_AND_NVM_GROUP as u8, 2, 4));
 }

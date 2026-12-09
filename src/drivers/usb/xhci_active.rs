@@ -340,7 +340,7 @@ static HID_RECOMPTES: AtomicUsize = AtomicUsize::new(0);
 // Le decodage pur -- tables de touches, differences de rapports,
 // disposition de la souris -- vit a part et est mis a l'epreuve sur l'hote.
 #[path = "hid/decodage.rs"]
-mod hid;
+pub(crate) mod hid;
 
 // La traversee d'un concentrateur est de l'arithmetique de champs de bits :
 // chaine de route, contexte de slot, descripteur, etat d'un port. Une faute
