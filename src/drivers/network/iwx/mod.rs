@@ -6,3 +6,4 @@ pub mod hw;
 pub mod regs;
 pub mod pilote;
 pub mod cmd;
+pub mod proto;

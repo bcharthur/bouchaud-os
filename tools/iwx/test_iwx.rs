@@ -11,6 +11,8 @@ mod hw;
 mod ctxt;
 #[path = "../../src/drivers/network/iwx/cmd.rs"]
 mod cmd;
+#[path = "../../src/drivers/network/iwx/proto.rs"]
+mod proto;
 use fw::*;
 use hw::*;
 use regs::*;
@@ -392,4 +394,59 @@ fn le_decodage_des_paquets_distingue_reponses_notifications_et_troncatures() {
     p[0] = 40; // annonce plus que le tampon
     assert!(cmd::decode_paquet(&p).is_none());
     assert!(cmd::decode_paquet(&[2, 0, 0, 0, 0, 0, 0, 0]).is_none(), "trop court pour un en-tete");
+}
+
+// ─── Sequence d'initialisation ────────────────────────────────────────────
+
+#[test]
+fn les_commandes_d_initialisation_sont_encodees_comme_le_firmware_les_attend() {
+    let c = proto::init_extended_cfg();
+    assert_eq!((c.groupe, c.opcode, c.charge.as_slice()), (SYSTEM_GROUP as u8, 3, &[2u8, 0, 0, 0][..]));
+    let c = proto::nvm_access_complete();
+    assert_eq!((c.groupe, c.opcode, c.charge.len()), (REGULATORY_AND_NVM_GROUP as u8, NVM_ACCESS_COMPLETE as u8, 4));
+    let c = proto::phy_config(0x0033_0018, Calibration { flow_trigger: 7, event_trigger: 9 });
+    assert_eq!((c.groupe, c.opcode), (0, 0x6a), "groupe 0 : partira dans LONG_GROUP");
+    assert_eq!(c.charge, [0x18, 0, 0x33, 0, 9, 0, 0, 0, 7, 0, 0, 0], "phy_cfg, event_trigger, flow_trigger");
+    assert_eq!(proto::tx_ant_cfg(3).charge, [3, 0, 0, 0]);
+    let c = proto::dqa_enable();
+    assert_eq!((c.groupe, c.opcode, c.charge.as_slice()), (DATA_PATH_GROUP as u8, 0, &[0u8; 4][..]));
+}
+
+#[test]
+fn alive_se_decode_et_distingue_succes_et_erreur() {
+    let mut p = vec![0xfe, 0xca, 1, 0];
+    p.extend_from_slice(&[0u8; 16]);
+    p.extend_from_slice(&0x00a0_1234u32.to_le_bytes());
+    let a = proto::decode_alive(&p).unwrap();
+    assert!(a.ok);
+    assert_eq!((a.flags, a.table_erreurs_lmac), (1, Some(0x00a0_1234 & !0xC000_0000)));
+    p[0] = 0xad; p[1] = 0xde;
+    assert!(!proto::decode_alive(&p).unwrap().ok);
+    assert!(proto::decode_alive(&[1, 2]).is_none());
+}
+
+#[test]
+fn la_sequence_de_mise_en_route_enchaine_alive_init_complete_et_configuration() {
+    let alive = proto::Alive { ok: true, flags: 0, table_erreurs_lmac: None };
+    let mut s = proto::Sequence::new(false);
+    assert_eq!(s.init_complete(), proto::Action::Echec("INIT_COMPLETE hors sequence"));
+    s.demarre();
+    assert_eq!(s.alive(&alive), proto::Action::Envoyer(2));
+    assert_eq!(s.alive(&alive), proto::Action::Echec("ALIVE inattendu"), "un second ALIVE est un redemarrage du firmware");
+    let mut s = proto::Sequence::new(false);
+    s.demarre(); s.alive(&alive);
+    assert_eq!(s.init_complete(), proto::Action::Envoyer(proto::NB_CONFIG));
+    assert_eq!(s.config_acceptee(), proto::Action::Rien);
+    assert_eq!(s.phase, proto::Phase::Pret);
+}
+
+#[test]
+fn la_lecture_de_la_nvm_s_arrete_apres_init_complete_et_un_alive_en_erreur_echoue() {
+    let mut s = proto::Sequence::new(true);
+    s.demarre();
+    assert!(matches!(s.alive(&proto::Alive { ok: false, flags: 0, table_erreurs_lmac: Some(0x1234) }), proto::Action::Echec(_)));
+    let mut s = proto::Sequence::new(true);
+    s.demarre(); s.alive(&proto::Alive { ok: true, flags: 0, table_erreurs_lmac: None });
+    assert_eq!(s.init_complete(), proto::Action::LireNvm);
+    assert_eq!(s.phase, proto::Phase::NvmALire);
 }
