@@ -147,6 +147,15 @@ telechargement=consenti
 redemarrage=$REDEMARRAGE
 EOF
 
+# BOUCHAUD_FIRMWARE_WIFI_BT_V1 : firmwares Intel (Wi-Fi AX200, Bluetooth) deposes
+# par tools/lab/prepare-firmware-wifi-bt.py -- jamais dans le depot (licence
+# Intel « Redistributable » : redistribuables avec leur licence, pas versionnes).
+if [ -n "${BO_FIRMWARE_WIFI_BT:-}" ] && [ -d "$BO_FIRMWARE_WIFI_BT/lib/firmware" ]; then
+  mkdir -p "$SORTIE/lib"
+  cp -r "$BO_FIRMWARE_WIFI_BT/lib/firmware" "$SORTIE/lib/"
+  echo "FIRMWARE_WIFI_BT inclus : $(find "$SORTIE/lib/firmware" -type f | wc -l) fichiers"
+fi
+
 LIVRABLE=oui; [ "$LADYBIRD" = present ] || LIVRABLE=non
 {
   printf 'services=serviced,healthd,updated,logd,ota\ncomposited=present\ncalculatrice=present\nnotes=present\ndoom=present\nladybird=%s\n' "$LADYBIRD"

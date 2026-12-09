@@ -1,0 +1,59 @@
+# Wi-Fi AX200 et Bluetooth — état, preuves, qualification physique
+
+Branche `claude/atelier2-nocturne-20261209` (PR #416). Niveaux : **implémenté → compilé → HOST (simulation) → PHYSICAL**. Rien ci-dessous n'est PHYSICAL.
+
+## Ce qui existe
+
+| Brique | Fichier | Niveau |
+|---|---|---|
+| Analyse du firmware iwlwifi (TLV), adaptée d'OpenBSD `iwx` (ISC) | `src/drivers/network/iwx/fw.rs` | HOST sur le **vrai** `iwlwifi-cc-a0-77.ucode` ; lecture VFS + analyse **dans le noyau sous QEMU** |
+| Constantes registres/TLV générées depuis `if_iwxreg.h` | `regs.rs` (`tools/iwx/genere_constantes.py`) | généré, pas recopié |
+| Réveil de la carte, verrou NIC, périph, mémoire, lancement du firmware | `hw.rs` | HOST contre un NIC **simulé** (poignées de main + défaillances) |
+| Context info (structure lue par le matériel, 1792 octets) | `ctxt.rs` | HOST (taille et décalages vérifiés) |
+| Liaison noyau : PCI, MMIO, DMA, VFS, jusqu'à **ALIVE**, journal d'étapes | `pilote.rs`, commande `wifi` | compilé ; chemin d'erreur « carte absente » sous QEMU |
+| WPA2 (PBKDF2/PRF/MIC) et balises 802.11 | `src/net/wifi/` | HOST, vecteurs IEEE 802.11i et RFC 2202 |
+| HCI Bluetooth (commandes, événements, amorçage, scan LE) | `src/drivers/bluetooth/hci.rs` | HOST contre un contrôleur simulé |
+
+## Ce qui N'existe PAS (limites réelles)
+
+- **Wi-Fi** : au-delà d'ALIVE — file de commandes (TFD), anneau RX, notifications, init (PHY, NVM, MCC), scan, authentification/association, clés, émission/réception de données, branchement à la pile réseau, DHCP/DNS/TCP/TLS **via Wi-Fi**, reconnexion. Donc **pas de navigation Ladybird en Wi-Fi**.
+- **Bluetooth** : transport USB (point de contrôle/interruption/bulk) non branché dans la pile xHCI ; téléchargement du firmware Intel (boot loader) ; appairage ; HID Bluetooth ; intégration à la couche d'entrée.
+- **Atelier** : pas de sélection de réseau, de mot de passe ni d'état de connexion (rien à afficher de réel avant le scan). Le centre dit « Wi-Fi, Bluetooth (aucun pilote) ».
+- Protocole Intel Bluetooth : le code de référence (Linux `btintel`, GPL) n'est pas repris ; il faudra l'écrire d'après la spécification.
+
+## Procédure de qualification physique (Trigkey, à lancer par Arthur)
+
+Prérequis : firmwares préparés hors dépôt.
+
+```bash
+mkdir -p /tmp/fw && apt-get download linux-firmware-intel-wireless && dpkg-deb -x linux-firmware-intel-wireless_*.deb /tmp/fw
+pip install zstandard
+python3 tools/lab/prepare-firmware-wifi-bt.py /tmp/fw/lib/firmware /tmp/fw-bo
+BO_FIRMWARE_WIFI_BT=/tmp/fw-bo python3 tools/lab/bplab.py file ajoute <COMMIT>     # dépôt d'un candidat ; ne redémarre rien
+python3 tools/lab/bplab.py etat                                                    # verdict plus tard
+```
+
+Une fois le candidat installé sur le Trigkey (action du labo, avec ton autorisation), dans le terminal d'Atelier :
+
+| Étape | Commande | Attendu si tout va bien | Si ça échoue |
+|---|---|---|---|
+| 1. Détection | `wifi etat` | `AX200 present : pci 02:00.0 (8086:2723)` | absent : relever `lspci` |
+| 2. Firmware lu | `wifi firmware` | `firmware ok : 1368096 octets, version 77.249.0` | fichier absent du ramdisk |
+| 3. Démarrage | `wifi demarre` | `etape=Alive` | l'étape atteinte et `ECHEC=` disent où (voir ci-dessous) |
+
+Lecture du diagnostic (`BOUCHAUD_IWX etape=… statut=…` sur la télémétrie UDP 2223 / `bplab telemetrie`) : `Detecte` (carte vue) → `BarMappe` → `FirmwareLu` → `MaterielPret` (réveil et horloge MAC OK) → `DmaAlloue` → `FirmwareLance` (context info remis) → `Alive` (le firmware a répondu). Un échec à `FirmwareLance` avec `csr_int=…` est une erreur du firmware : joindre la valeur.
+
+Étapes **non qualifiables aujourd'hui** (code absent) : recherche des réseaux, connexion, navigation sans Ethernet, détection Bluetooth, appairage, reconnexion.
+
+## Commandes de contrôle côté hôte (sans matériel)
+
+```bash
+tools/ci/run_host_tests.sh                                   # inclut tools/iwx, tools/wifi, tools/bt
+BO_FW_IWX=<…>/iwlwifi-cc-a0-77.ucode /tmp/iwx                # banc iwx contre le vrai firmware
+tools/ci/run_wifi_firmware.sh <bootimage> /tmp/fw-bo         # QEMU : firmware lu et analysé par le noyau
+```
+
+## Provenance et licences
+
+- OpenBSD `sys/dev/pci/if_iwx.c`, `if_iwxreg.h` (genua gmbh, Stefan Sperling, Intel ; **ISC**) : `fw.rs`, `hw.rs`, `ctxt.rs`, `regs.rs` (notice : `THIRD_PARTY_NOTICES.md`).
+- Firmware Intel (`iwlwifi-*`, `ibt-*`) : licence « Redistributable », **non versionné** ; copier la licence avec tout système qui l'embarque.

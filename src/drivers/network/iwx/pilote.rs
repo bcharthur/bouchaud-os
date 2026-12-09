@@ -100,17 +100,21 @@ pub fn present() -> Option<pci::PciDevice> {
 }
 
 fn lit_firmware(chemin: &str) -> Option<Vec<u8>> {
-    let fs = crate::fs::ramfs::fs();
-    let idx = fs.resolve(chemin, 0)?;
+    // Le garde du RAMFS n'est JAMAIS tenu pendant un appel a `backing` (garde
+    // `verifie-verrou-vfs.py`) : on releve le noeud, on rend le garde, puis on lit.
+    let (idx, contenu) = {
+        let fs = crate::fs::ramfs::fs();
+        let idx = fs.resolve(chemin, 0)?;
+        (idx, fs.nodes[idx].content.clone())
+    };
     if crate::fs::backing::is_disk_backed(idx) || crate::fs::backing::is_memory_backed(idx) {
         let n = crate::fs::backing::logical_len(idx);
         let mut v = alloc::vec![0u8; n];
-        drop(fs);
         let lus = crate::fs::backing::read_at(idx, 0, &mut v);
         v.truncate(lus);
         Some(v)
     } else {
-        Some(fs.nodes[idx].content.clone())
+        Some(contenu)
     }
 }
 
@@ -246,6 +250,21 @@ pub fn demarre() -> Etape {
             Etape::FirmwareLance
         }
     }
+}
+
+/// Lit et analyse le firmware depuis le VFS, SANS toucher au materiel : verifiable
+/// sous QEMU, ou aucun AX200 n'existe.
+pub fn verifie_firmware() -> Result<String, String> {
+    let octets = lit_firmware(CHEMIN_FIRMWARE)
+        .ok_or_else(|| alloc::format!("firmware absent : {}", CHEMIN_FIRMWARE))?;
+    let taille = octets.len();
+    let fw = Firmware::analyse(octets).map_err(|e| alloc::format!("firmware invalide : {:?}", e))?;
+    let d = ctxt::sections_regulieres(&fw);
+    Ok(alloc::format!(
+        "firmware ok : {} octets, version {}.{}.{}, sections lmac={} umac={} paging={}, canaux_scan={}, commandes={}",
+        taille, fw.version.0, fw.version.1, fw.version.2, d.lmac.len(), d.umac.len(), d.paging.len(),
+        fw.canaux_scan, fw.versions_commandes.len()
+    ))
 }
 
 /// Resume pour `wifi etat`.

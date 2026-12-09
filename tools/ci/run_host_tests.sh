@@ -136,7 +136,7 @@ fi
 # contre les vecteurs de la norme et un controleur simule.
 echo
 echo "Wi-Fi / Bluetooth (hote) :"
-for banc in tools/wifi/test_wifi.rs tools/bt/test_hci.rs; do
+for banc in tools/wifi/test_wifi.rs tools/bt/test_hci.rs tools/iwx/test_iwx.rs; do
     printf '%-30s ' "$banc"
     if resultat=$(rustc --edition 2021 --test -o "$SORTIE/$(basename "$banc" .rs)" "$banc" 2>&1 \
             && "$SORTIE/$(basename "$banc" .rs)" 2>&1); then

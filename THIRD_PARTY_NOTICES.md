@@ -38,6 +38,7 @@ par `Cargo.lock`.
 
 | Composant | Licence | Usage |
 |---|---|---|
+| OpenBSD `sys/dev/pci/if_iwx.c`, `if_iwxreg.h` (Copyright (c) 2014, 2016 genua gmbh ; 2014 Fixup Software Ltd. ; 2017-2020 Stefan Sperling ; Intel Corporation) | ISC | demarrage du Wi-Fi Intel AX200 : analyse du firmware, reveil de la carte, context info, constantes (generees) ; reecrits en Rust (`src/drivers/network/iwx/`) ; firmwares Intel non versionnes |
 | Haiku `hda` (`src/add-ons/kernel/drivers/audio/hda/`, Copyright 2007-2012 Haiku, Inc. ; Ithamar Adema, Axel Doerfler) | MIT | deroulement du pilote Intel HDA (CORB/RIRB, enumeration des widgets, chemin DAC -> broche, flux cyclique) reecrit en Rust dans `src/drivers/audio/hda.rs` ; aucun code copie tel quel |
 
 ## Assets du bureau Atelier (sur `main` depuis les PR #242 à #244)

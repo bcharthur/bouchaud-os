@@ -1354,12 +1354,16 @@ pub fn wifi(argc: usize, argv: &[&str]) -> i32 {
             println!("{}", pilote::resume());
             0
         }
+        "firmware" => match pilote::verifie_firmware() {
+            Ok(m) => { println!("{}", m); 0 }
+            Err(m) => { println!("wifi: {}", m); 1 }
+        },
         "demarre" => {
             let e = pilote::demarre();
             println!("{}", pilote::resume());
             if e == pilote::Etape::Alive { 0 } else { 1 }
         }
-        _ => { println!("usage: wifi [etat|demarre]"); 1 }
+        _ => { println!("usage: wifi [etat|firmware|demarre]"); 1 }
     }
 }
 
