@@ -21,6 +21,8 @@ mod centre;
 mod animations;
 #[path = "../../src/gui/atelier/fichiers.rs"]
 mod fichiers;
+#[path = "../../src/gui/atelier/flou.rs"]
+mod flou;
 #[path = "../../src/gui/protocole.rs"]
 mod protocole;
 #[path = "../../src/gui/disposition.rs"]

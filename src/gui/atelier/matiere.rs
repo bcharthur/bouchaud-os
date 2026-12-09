@@ -17,6 +17,7 @@
 //! le melange est fait par segment (`blend_rect_rgb`). L'interieur d'une
 //! fenetre opaque passe par `fill_rect_rgb`.
 
+use alloc::vec::Vec;
 use crate::gui::framebuffer as fb;
 use crate::gui::windowing::Rect;
 
@@ -130,10 +131,63 @@ pub fn filet(cadre: Rect, rayon: u32, couleur: u32, opacite: u8) {
         });
 }
 
+// BOUCHAUD_ATELIER2_FLOU_V1
+//
+// FLOU D'ARRIERE-PLAN. Le verre ne se contente plus de teinter ce qui est
+// dessous : il le FLOUTE. Le compositeur repeint les calques inferieurs dans
+// la decoupe courante, puis le verre lit ces pixels dans le tampon arriere.
+// Pour que le resultat ne depende pas du decoupage, le gestionnaire de
+// fenetres etend tout degat qui touche une plaque de verre a la plaque entiere
+// (`Degats::etend_aux`) : la lecture reste ainsi dans la decoupe, et le flou ne
+// se melange jamais a la trame precedente.
+//
+// Deux passes de flou de boite par axe (somme glissante, O(1) par pixel et
+// par passe), sur trois canaux empaquetes. Tampon de travail reutilise.
+
+static TAMPON_FLOU: crate::kernel::sync::SpinLock<Vec<u32>> = crate::kernel::sync::SpinLock::new(Vec::new());
+
+/// Floute l'arriere-plan de `cadre` (forme arrondie de rayon `rayon`), dans la
+/// decoupe courante, avec un flou de `flou` pixels.
+pub fn flou_arriere(cadre: Rect, rayon: u32, flou: usize) {
+    let (cx0, cy0, cx1, cy1) = fb::clip_rect();
+    let x0 = (cadre.x.max(0) as usize).max(cx0);
+    let y0 = (cadre.y.max(0) as usize).max(cy0);
+    let x1 = ((cadre.x as i64 + cadre.width as i64).max(0) as usize).min(cx1);
+    let y1 = ((cadre.y as i64 + cadre.height as i64).max(0) as usize).min(cy1);
+    if x1 <= x0 || y1 <= y0 { return; }
+    let (l, h) = (x1 - x0, y1 - y0);
+    let mut tampon = TAMPON_FLOU.lock();
+    tampon.clear();
+    tampon.resize(l * h, 0);
+    for y in 0..h {
+        let ligne = fb::ligne_mut(x0, y0 + y, l);
+        if ligne.len() < l { return; }
+        tampon[y * l..(y + 1) * l].copy_from_slice(&ligne[..l]);
+    }
+    super::flou::floute_pixels(&mut tampon, l, h, flou, 2);
+    let (bx0, by0) = (cadre.x as i64, cadre.y as i64);
+    let (bw, bh) = (cadre.width as i32, cadre.height as i32);
+    let r = (rayon as i32).min(bw / 2).min(bh / 2);
+    for y in 0..h {
+        let dy = (y0 + y) as i64 - by0;
+        let ligne_haut = dy as i32;
+        let ligne_bas = bh - 1 - dy as i32;
+        let retrait = super::flou::retrait_coin(r, ligne_haut.min(ligne_bas)) as i64;
+        let gauche = (bx0 + retrait).max(x0 as i64) as usize;
+        let droite = ((bx0 + bw as i64 - retrait).min(x1 as i64)).max(0) as usize;
+        if droite <= gauche { continue; }
+        let ligne = fb::ligne_mut(gauche, y0 + y, droite - gauche);
+        let n = ligne.len();
+        ligne.copy_from_slice(&tampon[y * l + (gauche - x0)..y * l + (gauche - x0) + n]);
+    }
+    fb::note_pixels_dessines((l * h) as u64);
+}
+
 /// Plaque de verre flottante (dock, menu, centre) : ombre, verre, liseré,
 /// filet -- aux couleurs de l'apparence courante.
 pub fn plaque_verre(cadre: Rect, rayon: u32, opacite: u8) {
     let p = super::reglages::palette();
+    flou_arriere(cadre, rayon, 7);
     ombre_douce(cadre, rayon, 8, p.ombre_flottant);
     pave(cadre, rayon, p.verre, opacite);
     // Le liseré : la lumiere accroche le bord superieur. Une ligne, en retrait
@@ -148,6 +202,7 @@ pub fn plaque_verre(cadre: Rect, rayon: u32, opacite: u8) {
 /// Bande de verre pleine largeur (barre du haut) : verre + filet bas.
 pub fn bande_verre(x: usize, y: usize, largeur: usize, hauteur: usize, opacite: u8) {
     let p = super::reglages::palette();
+    flou_arriere(Rect::new(x as i32, y as i32, largeur as u32, hauteur as u32), 0, 6);
     for ligne in 0..hauteur {
         fb::blend_rect_rgb(x, y + ligne, largeur, p.verre, opacite);
     }

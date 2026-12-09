@@ -232,11 +232,9 @@ fn plan_de_scene(
 
     if menu_open {
         // Meme forme que les fenetres, meme raison.
-        calques.push(Calque::avec_ombre(
-            Element::Menu,
-            empreinte_menu(),
-            depuis_widget(menu_rect()),
-        ));
+        // Du VERRE flou : jamais opaque. Declare opaque, le culling sauterait
+        // l'arriere-plan que le flou doit lire.
+        calques.push(Calque::transparent(Element::Menu, empreinte_menu()));
     }
 
     if centre_ouvert {
@@ -1545,6 +1543,18 @@ fn boucle() {
                 degats.ajoute(origine_de(cible), rect);
             }
 
+            // Le verre floute ce qu'il y a dessous : un degat qui le touche le
+            // recompose en entier (voir `Degats::etend_aux`).
+            {
+                let (l, b) = (fb::width() as u32, BAR_H as u32);
+                let mut zones = [Rect::default(); 4];
+                zones[0] = barre_haute_rect();
+                let dock = window::agencement_dock(&wins, mx, my).cadre;
+                zones[1] = depuis_boite(dock);
+                if menu_open { zones[2] = depuis_widget(menu_rect()); }
+                if centre_ouvert { zones[3] = depuis_boite(crate::gui::atelier::centre::cadre(l, b)); }
+                degats.etend_aux(&zones);
+            }
             if matches!(GUI_RENDER_DIAGNOSTIC_MODE, 1 | 3) { degats.tout(); }
             if !degats.vide() || trame_gpu_due {
                 trame_gpu_due = false;

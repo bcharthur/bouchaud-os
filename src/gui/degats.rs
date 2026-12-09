@@ -162,6 +162,25 @@ impl Degats {
         FUSIONS_RECTS.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// BOUCHAUD_ATELIER2_FLOU_V1 : tout degat qui TOUCHE une zone de verre
+    /// (sans la couvrir) recompose aussi la zone entiere, parce que le flou lit
+    /// l'arriere-plan dans son voisinage. Sans cela, un flou calcule sur une
+    /// decoupe partielle depend de la decoupe et se melange a la trame
+    /// precedente. Hors du verre : aucun effet.
+    pub fn etend_aux(&mut self, zones: &[Rect]) {
+        let avant = self.regions;
+        let n = self.nombre;
+        for region in &avant[..n] {
+            for z in zones {
+                let z = z.intersecte(&self.ecran);
+                if z.vide() || region.intersecte(&z).vide() || recouvre_rect(region, &z) {
+                    continue;
+                }
+                self.insere(z);
+            }
+        }
+    }
+
     /// Plein ecran intentionnel : une seule region, pas 16 fragments.
     pub fn tout(&mut self) {
         DEGATS_PAR_ORIGINE[Origine::PleinEcran.index()].fetch_add(1, Ordering::Relaxed);
@@ -274,4 +293,9 @@ pub fn total_degats() -> u64 {
 
 pub fn degats_plein_ecran() -> u64 {
     DEGATS_PAR_ORIGINE[Origine::PleinEcran.index()].load(Ordering::Relaxed)
+}
+
+fn recouvre_rect(contenant: &Rect, zone: &Rect) -> bool {
+    contenant.x as i64 <= zone.x as i64 && contenant.y as i64 <= zone.y as i64
+        && contenant.droite() >= zone.droite() && contenant.bas() >= zone.bas()
 }

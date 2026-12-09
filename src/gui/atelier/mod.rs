@@ -50,3 +50,4 @@ pub mod session;
 pub mod theme;
 pub mod ondes;
 pub mod toile;
+pub mod flou;

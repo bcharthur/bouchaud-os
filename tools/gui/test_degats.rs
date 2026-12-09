@@ -404,3 +404,23 @@ fn metriques_comparent_sparse_a_la_boite_gate0() {
     assert_eq!(pixels, 200);
     assert!(bbox > pixels);
 }
+#[test]
+fn un_degat_qui_touche_le_verre_recompose_toute_la_plaque() {
+    let mut d = Degats::neuf(ecran());
+    let verre = Rect::neuf(100, 0, 600, 30);
+    // Touche le bord de la plaque sans la couvrir : la plaque entiere s'ajoute.
+    d.ajoute(Origine::Curseur, Rect::neuf(90, 10, 20, 20));
+    d.etend_aux(&[verre]);
+    assert!(d.regions().iter().any(|r| r.x <= 100 && r.droite() >= 700 && r.y <= 0 && r.bas() >= 30),
+        "la plaque doit etre couverte : {:?}", d.regions());
+    // Loin de la plaque : rien n'est ajoute.
+    let mut e = Degats::neuf(ecran());
+    e.ajoute(Origine::Curseur, Rect::neuf(500, 500, 20, 20));
+    e.etend_aux(&[verre]);
+    assert_eq!(e.nombre_regions(), 1);
+    // Deja couverte : rien non plus.
+    let mut f = Degats::neuf(ecran());
+    f.ajoute(Origine::Curseur, Rect::neuf(0, 0, 1280, 40));
+    f.etend_aux(&[verre]);
+    assert_eq!(f.nombre_regions(), 1);
+}
