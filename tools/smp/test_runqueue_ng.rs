@@ -530,3 +530,93 @@ fn le_tourniquet_revient_au_debut_apres_le_dernier_emplacement() {
     }
     assert_eq!(ordre, vec![5, 70, EMPLACEMENTS - 1, 5, 70, EMPLACEMENTS - 1]);
 }
+
+// ─── BOUCHAUD_EQUITE_PONDEREE_V1 : partage proportionnel dans la bande normale ───
+
+fn part_de_cpu(gentillesses: &[(usize, i8)], tours: usize) -> Vec<u64> {
+    let file = FileCpu::neuve();
+    for (i, &(e, g)) in gentillesses.iter().enumerate() {
+        runqueue::publie_identite(e, 1000 + i as u64);
+        file.enfile(e, Bande::Normale);
+        runqueue::pose_gentillesse(e, g);
+    }
+    let mut cpu = vec![0u64; gentillesses.len()];
+    for _ in 0..tours {
+        let e = file.defile().expect("file non vide");
+        let i = gentillesses.iter().position(|&(x, _)| x == e).unwrap();
+        cpu[i] += 1_000_000; // une tranche de 1 ms
+        runqueue::facture(e, 1_000_000);
+        file.enfile(e, Bande::Normale);
+    }
+    for &(e, _) in gentillesses { runqueue::oublie(e); }
+    cpu
+}
+
+#[test]
+fn deux_taches_de_meme_poids_se_partagent_le_cpu_a_parts_egales() {
+    let c = part_de_cpu(&[(610, 0), (611, 0)], 2000);
+    assert!((c[0] as i64 - c[1] as i64).abs() <= 2_000_000, "{:?}", c);
+}
+
+#[test]
+fn la_part_de_cpu_suit_le_poids_de_la_gentillesse() {
+    // nice 0 (1024) contre nice 10 (110) : rapport attendu ~ 9,3.
+    let c = part_de_cpu(&[(620, 0), (621, 10)], 10_000);
+    let rapport = c[0] as f64 / c[1] as f64;
+    assert!((8.5..10.2).contains(&rapport), "rapport {rapport} ({:?})", c);
+    // Aucune famine : la tache gentille progresse.
+    assert!(c[1] > 500_000_000);
+}
+
+#[test]
+fn trois_taches_nice_moins_cinq_zero_et_cinq_respectent_leurs_poids() {
+    let c = part_de_cpu(&[(630, -5), (631, 0), (632, 5)], 20_000);
+    let somme: f64 = c.iter().sum::<u64>() as f64;
+    let (p0, p1, p2) = (3121.0, 1024.0, 335.0);
+    let total = p0 + p1 + p2;
+    for (mesure, poids) in [(c[0], p0), (c[1], p1), (c[2], p2)] {
+        let attendu = poids / total;
+        let obtenu = mesure as f64 / somme;
+        assert!((obtenu - attendu).abs() < 0.02, "attendu {attendu} obtenu {obtenu}");
+    }
+}
+
+#[test]
+fn une_tache_qui_se_reveille_passe_devant_mais_ne_peut_pas_affamer() {
+    let file = FileCpu::neuve();
+    // Une tache tourne longtemps : le minimum de la file avance.
+    runqueue::publie_identite(640, 4000);
+    file.enfile(640, Bande::Normale);
+    for _ in 0..1000 {
+        let e = file.defile().unwrap();
+        runqueue::facture(e, 1_000_000);
+        file.enfile(e, Bande::Normale);
+    }
+    // Une nouvelle arrive : elle ne repart pas de zero (ce qui lui donnerait 1 s de CPU d'affilee).
+    runqueue::publie_identite(641, 4100);
+    file.enfile(641, Bande::Normale);
+    let mut consecutifs = 0;
+    for _ in 0..50 {
+        let e = file.defile().unwrap();
+        if e == 641 { consecutifs += 1; } else { break; }
+        runqueue::facture(e, 1_000_000);
+        file.enfile(e, Bande::Normale);
+    }
+    runqueue::oublie(640); runqueue::oublie(641);
+    assert!(consecutifs <= 4, "la nouvelle a monopolise le CPU pendant {consecutifs} tranches");
+}
+
+#[test]
+fn le_temps_virtuel_est_comparable_apres_debordement() {
+    use runqueue::equite::*;
+    assert!(plus_ancien(u64::MAX - 5, 3));
+    assert!(!plus_ancien(3, u64::MAX - 5));
+    assert_eq!(delta_vr(1_000_000, POIDS_NEUTRE), 1_000_000);
+    assert_eq!(delta_vr(1_000_000, 2048), 500_000);
+    assert_eq!(poids(-20), 88761);
+    assert_eq!(poids(19), 15);
+    assert_eq!(poids(100), 15);
+    // Un temps virtuel trop avance est ramene ; un temps trop ancien est releve.
+    assert_eq!(place(1_000_000_000, 0), AVANCE_MAX_NS);
+    assert_eq!(place(0, 100_000_000), 100_000_000 - CREDIT_SOMMEIL_NS);
+}

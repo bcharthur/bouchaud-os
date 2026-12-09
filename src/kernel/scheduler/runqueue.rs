@@ -78,7 +78,7 @@
 //!      `MOTS` -- seize, quel que soit le nombre de taches --, et la
 //!      correction ne depend donc jamais du protocole du resume.
 
-use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicI8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 /// Nombre d'emplacements du registre des taches couverts par les bitmaps.
 ///
@@ -107,6 +107,96 @@ pub const TOURS_INTERACTIFS_MAX: u32 = 8;
 /// rien -- les bits restants sont toujours la -- et borne le temps passe dans
 /// l'election.
 const TENTATIVES_MAX: usize = 8;
+
+/// BOUCHAUD_EQUITE_PONDEREE_V1 : partage proportionnel du processeur dans la bande
+/// NORMALE (idee de CFS/EEVDF de Linux : temps virtuel `vruntime`, poids selon la
+/// gentillesse). La tache de plus petit temps virtuel passe en premier ; chaque
+/// tranche consommee avance son temps virtuel de `duree * 1024 / poids`. Une tache
+/// de poids double avance deux fois moins vite, donc recoit deux fois plus de CPU.
+pub mod equite {
+    /// Poids de la gentillesse 0.
+    pub const POIDS_NEUTRE: u32 = 1024;
+    /// Gentillesse -20..=19 -> poids (rapport 1,25 par cran, table de Linux).
+    pub const POIDS_NICE: [u32; 40] = [
+        88761, 71755, 56483, 46273, 36291, 29154, 23254, 18705, 14949, 11916,
+        9548, 7620, 6100, 4904, 3906, 3121, 2501, 1991, 1586, 1277,
+        1024, 820, 655, 526, 423, 335, 272, 215, 172, 137,
+        110, 87, 70, 56, 45, 36, 29, 23, 18, 15,
+    ];
+    /// Credit maximal accorde a une tache qui se reveille : elle repasse un peu devant,
+    /// jamais assez pour affamer les autres.
+    pub const CREDIT_SOMMEIL_NS: u64 = 3_000_000;
+    /// Avance maximale conservee par une tache qui migre depuis une file au temps
+    /// virtuel plus avance.
+    pub const AVANCE_MAX_NS: u64 = 60_000_000;
+
+    #[inline]
+    pub const fn poids(gentillesse: i8) -> u32 {
+        let g = if gentillesse < -20 { -20 } else if gentillesse > 19 { 19 } else { gentillesse };
+        POIDS_NICE[(g + 20) as usize]
+    }
+
+    /// Avance du temps virtuel pour `ns` nanosecondes de CPU a ce poids.
+    #[inline]
+    pub fn delta_vr(ns: u64, poids: u32) -> u64 {
+        let v = (ns as u128 * POIDS_NEUTRE as u128) / poids.max(1) as u128;
+        if v > u64::MAX as u128 { u64::MAX } else { v as u64 }
+    }
+
+    /// `a` est strictement plus ancien que `b` (comparaison circulaire).
+    #[inline]
+    pub fn plus_ancien(a: u64, b: u64) -> bool {
+        (a.wrapping_sub(b) as i64) < 0
+    }
+
+    /// Temps virtuel a l'entree dans une file de minimum `min` : jamais plus ancien que
+    /// `min - credit`, jamais plus avance que `min + avance`.
+    #[inline]
+    pub fn place(vr: u64, min: u64) -> u64 {
+        let plancher = min.wrapping_sub(CREDIT_SOMMEIL_NS);
+        let plafond = min.wrapping_add(AVANCE_MAX_NS);
+        if plus_ancien(vr, plancher) { plancher } else if plus_ancien(plafond, vr) { plafond } else { vr }
+    }
+}
+
+/// Temps virtuel, gentillesse et proprietaire (identite) de chaque emplacement.
+static VR: [AtomicU64; EMPLACEMENTS] = [const { AtomicU64::new(0) }; EMPLACEMENTS];
+static GENTILLESSE: [AtomicI8; EMPLACEMENTS] = [const { AtomicI8::new(0) }; EMPLACEMENTS];
+static PROPRIETAIRE: [AtomicU64; EMPLACEMENTS] = [const { AtomicU64::new(0) }; EMPLACEMENTS];
+
+/// Facture `ns` de CPU a l'emplacement : avance son temps virtuel selon son poids.
+#[inline]
+pub fn facture(emplacement: usize, ns: u64) {
+    if emplacement >= EMPLACEMENTS || ns == 0 {
+        return;
+    }
+    let poids = equite::poids(GENTILLESSE[emplacement].load(Ordering::Relaxed));
+    VR[emplacement].fetch_add(equite::delta_vr(ns, poids), Ordering::Relaxed);
+}
+
+/// Fixe la gentillesse (-20..=19) d'un emplacement.
+pub fn pose_gentillesse(emplacement: usize, gentillesse: i8) {
+    if emplacement < EMPLACEMENTS {
+        GENTILLESSE[emplacement].store(gentillesse.clamp(-20, 19), Ordering::Relaxed);
+    }
+}
+
+/// Efface l'etat d'equite d'un emplacement (bancs hote : les statiques sont communs).
+pub fn oublie(emplacement: usize) {
+    if emplacement < EMPLACEMENTS {
+        VR[emplacement].store(0, Ordering::Relaxed);
+        GENTILLESSE[emplacement].store(0, Ordering::Relaxed);
+        PROPRIETAIRE[emplacement].store(0, Ordering::Relaxed);
+    }
+}
+
+pub fn gentillesse(emplacement: usize) -> i8 {
+    if emplacement < EMPLACEMENTS { GENTILLESSE[emplacement].load(Ordering::Relaxed) } else { 0 }
+}
+
+pub fn temps_virtuel(emplacement: usize) -> u64 {
+    if emplacement < EMPLACEMENTS { VR[emplacement].load(Ordering::Relaxed) } else { 0 }
+}
 
 /// Les deux bandes d'une file. L'ordre est la priorite.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -239,6 +329,43 @@ impl BandeFile {
     /// Sert le plus petit emplacement a partir du curseur (tourniquet).
     pub fn retire_bas(&self) -> Option<usize> {
         self.sert(false)
+    }
+
+    /// Sert l'emplacement de plus petit temps virtuel (bande normale equitable).
+    /// `None` seulement si la bande est vide ou apres `TENTATIVES_MAX` courses perdues.
+    pub fn retire_min_vr(&self) -> Option<usize> {
+        for _ in 0..TENTATIVES_MAX {
+            if self.est_vide() {
+                return None;
+            }
+            let mut meilleur: Option<(usize, u64)> = None;
+            let curseur = self.curseur_bas.load(Ordering::Relaxed) % EMPLACEMENTS;
+            let distance = |e: usize| (e + EMPLACEMENTS - curseur) % EMPLACEMENTS;
+            // Balayage integral : MOTS lectures, independant du resume.
+            for mot in 0..MOTS {
+                let mut v = self.mots[mot].load(Ordering::Acquire);
+                while v != 0 {
+                    let emplacement = mot * 64 + v.trailing_zeros() as usize;
+                    v &= v - 1;
+                    let vr = VR[emplacement].load(Ordering::Relaxed);
+                    // Le plus petit temps virtuel gagne ; a egalite, le tourniquet :
+                    // le premier emplacement apres le dernier servi.
+                    match meilleur {
+                        Some((e, m)) if equite::plus_ancien(m, vr) || (m == vr && distance(e) <= distance(emplacement)) => {}
+                        _ => meilleur = Some((emplacement, vr)),
+                    }
+                }
+            }
+            let Some((emplacement, _)) = meilleur else {
+                core::hint::spin_loop();
+                continue;
+            };
+            if self.retire(emplacement) {
+                self.curseur_bas.store((emplacement + 1) % EMPLACEMENTS, Ordering::Relaxed);
+                return Some(emplacement);
+            }
+        }
+        None
     }
 
     /// Sert le plus grand emplacement (bout oppose).
@@ -426,6 +553,8 @@ pub struct FileCpu {
     volees: AtomicU64,
     /// Tours rendus a la bande normale par la borne anti-famine.
     anti_famine: AtomicU64,
+    /// Plus petit temps virtuel servi dans la bande normale (monotone).
+    min_vr: AtomicU64,
 }
 
 impl FileCpu {
@@ -438,6 +567,7 @@ impl FileCpu {
             defilees: AtomicU64::new(0),
             volees: AtomicU64::new(0),
             anti_famine: AtomicU64::new(0),
+            min_vr: AtomicU64::new(0),
         }
     }
 
@@ -455,6 +585,9 @@ impl FileCpu {
         if self.bandes[autre.indice()].contient(emplacement) {
             self.bandes[autre.indice()].retire(emplacement);
         }
+        if bande == Bande::Normale && emplacement < EMPLACEMENTS {
+            self.place_temps_virtuel(emplacement);
+        }
         let neuve = self.bandes[bande.indice()].insere(emplacement);
         if neuve {
             self.enfilees.fetch_add(1, Ordering::Relaxed);
@@ -462,6 +595,25 @@ impl FileCpu {
             self.doublons.fetch_add(1, Ordering::Relaxed);
         }
         neuve
+    }
+
+    /// Place le temps virtuel d'une tache qui entre dans la bande normale : nouvelle
+    /// incarnation -> au minimum de la file, gentillesse neutre ; sinon borne autour du minimum.
+    fn place_temps_virtuel(&self, emplacement: usize) {
+        let min = self.min_vr.load(Ordering::Relaxed);
+        let identite = IDENTITES.lit(emplacement);
+        if PROPRIETAIRE[emplacement].swap(identite, Ordering::Relaxed) != identite {
+            GENTILLESSE[emplacement].store(0, Ordering::Relaxed);
+            VR[emplacement].store(min, Ordering::Relaxed);
+        } else {
+            let vr = VR[emplacement].load(Ordering::Relaxed);
+            VR[emplacement].store(equite::place(vr, min), Ordering::Relaxed);
+        }
+    }
+
+    /// Plus petit temps virtuel servi sur cette file.
+    pub fn minimum_virtuel(&self) -> u64 {
+        self.min_vr.load(Ordering::Relaxed)
     }
 
     /// Elit un emplacement : interactive d'abord, normale garantie.
@@ -472,9 +624,20 @@ impl FileCpu {
 
         let ordre = if normale_dabord { [1usize, 0] } else { [0usize, 1] };
         for indice in ordre {
-            let Some(emplacement) = self.bandes[indice].retire_bas() else {
+            let choisi = if indice == 1 {
+                self.bandes[1].retire_min_vr().or_else(|| self.bandes[1].retire_bas())
+            } else {
+                self.bandes[0].retire_bas()
+            };
+            let Some(emplacement) = choisi else {
                 continue;
             };
+            if indice == 1 {
+                let vr = VR[emplacement].load(Ordering::Relaxed);
+                if equite::plus_ancien(self.min_vr.load(Ordering::Relaxed), vr) {
+                    self.min_vr.store(vr, Ordering::Relaxed);
+                }
+            }
             if indice == 0 {
                 self.tours_interactifs.fetch_add(1, Ordering::Relaxed);
             } else {

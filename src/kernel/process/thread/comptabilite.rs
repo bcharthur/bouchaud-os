@@ -167,6 +167,9 @@ fn account_until(task: &Task, now: u64) {
         Ordering::Relaxed,
     );
     task.cpu_ns[cpu].range(task.cpu_ns[cpu].charge().saturating_add(elapsed));
+    // BOUCHAUD_EQUITE_PONDEREE_V1 : le temps consomme avance le temps virtuel de la tache
+    // (poids selon sa gentillesse) ; c'est ce qui fait passer devant celles qui ont moins couru.
+    crate::kernel::scheduler::runqueue::facture(CURRENT[cpu].load(Ordering::Relaxed), elapsed);
     // EWMA 7/8 historique + 1/8 dernière tranche: stable mais réactif en
     // quelques quanta, sans utiliser les ticks comme unité.
     // Moyenne glissante : sept huitiemes de l'ancienne, un huitieme de la

@@ -789,15 +789,13 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
                 task::Priorite::Normale
             };
             task::pose_priorite(voulue);
+            task::pose_gentillesse(gentillesse.clamp(-20, 19) as i8);
             0
         }
         GETPRIORITY => {
             // Linux decale la valeur rendue de 20 pour distinguer une erreur ;
             // musl la remet en place. On rend donc `20 - nice`.
-            match task::priorite() {
-                task::Priorite::Interactive => 25, // nice = -5
-                task::Priorite::Normale => 20,     // nice = 0
-            }
+            20 - task::gentillesse_courante() as i64
         }
         SCHED_GETSCHEDULER => 0,
         SCHED_GET_PRIORITY_MAX | SCHED_GET_PRIORITY_MIN => 0,
