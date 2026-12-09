@@ -643,6 +643,9 @@ pub fn run(boot: &'static BootInfo) -> ! {
     // Le navigateur est lance sur demande. Le prechauffage automatique reste
     // desactive pour preserver les ressources du bureau et du diagnostic LAB.
 
+    // BOUCHAUD_MEM_KRECLAIMD_V1 : recuperation en arriere-plan (filigranes), aussi sur la machine de reference.
+    crate::kernel::reclamation_fond::demarre();
+
     // Vrai desktop -> vrai window_manager -> vrai handle_click.
     crate::serial_println!("[STAGE2] entering real Bouchaud window manager");
     point_de_controle("bureau");
