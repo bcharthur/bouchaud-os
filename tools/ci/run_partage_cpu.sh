@@ -29,7 +29,7 @@ echo "PARTAGE_CPU_ACCEL ${ACCEL[*]}"
 passe() { # NOM IMAGE
   local nom=$1 image=$2 log="$SORTIE/$1.log"
   : > "$log"
-  qemu-system-x86_64 "${ACCEL[@]}" -m 1024 -smp 1 -display none -no-reboot \
+  qemu-system-x86_64 "${ACCEL[@]}" -m 1024 -smp "${BO_PARTAGE_SMP:-1}" -display none -no-reboot \
     -serial "file:$log" -drive "file=$image,format=raw,snapshot=on" \
     -drive "file=$SORTIE/sonde.img,format=raw,snapshot=on" >"$SORTIE/$nom.qemu.log" 2>&1 &
   local pid=$! limite=$((SECONDS + 150))
@@ -43,7 +43,13 @@ passe() { # NOM IMAGE
 
 passe nouveau "$BOOT"
 verdict=0
-grep -aq 'CPU_PARTAGE_OK' "$SORTIE/nouveau.log" || verdict=1
+if [ "${BO_PARTAGE_SMP:-1}" = 1 ]; then
+  grep -aq 'CPU_PARTAGE_OK' "$SORTIE/nouveau.log" || verdict=1
+else
+  # Plusieurs coeurs : seul le non-affamement est juge ; la conformite aux poids est NON JUGEE (dit).
+  grep -aqE 'CPU_PARTAGE_(OK|NON_JUGE)' "$SORTIE/nouveau.log" || verdict=1
+  grep -aq 'CPU_PARTAGE_NON_JUGE' "$SORTIE/nouveau.log" && echo 'PARTAGE_CPU_MULTI_COEUR conformite aux poids NON JUGEE (equilibrage entre coeurs non pondere)'
+fi
 if [ -n "$REF" ]; then
   passe reference "$(realpath -e "$REF")"
   # Le temoin : l'ancien ordonnanceur NE donne PAS ces parts (la sonde conclut a l'echec).

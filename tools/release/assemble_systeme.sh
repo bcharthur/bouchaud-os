@@ -77,6 +77,13 @@ musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/notes-gui
 musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/journal-gui" \
   userland/apps/journal/journal-gui.c
 
+# --- Qualification physique (BOUCHAUD_QUALIFICATION_PHYSIQUE_V1) -----------------------------
+# Les sondes utilisateur du partage de CPU et de la pression memoire, et le script qui les enchaine
+# avec les commandes wifi / bluetooth : `source /etc/bouchaud/qualification-physique.sh`.
+musl-gcc -O2 -static-pie -fPIE -o "$SORTIE/bin/cpu-partage" tools/userland/cpu-partage-probe.c
+musl-gcc -O2 -static-pie -fPIE -pthread -o "$SORTIE/bin/pression" tools/userland/pression-memoire-probe.c
+cp tools/lab/qualification-physique.sh "$SORTIE/etc/bouchaud/qualification-physique.sh"
+
 # --- DOOM ------------------------------------------------------------------------
 [ -x target/doom-bouchaud/doom-bouchaud ] || tools/doom/build-linux.sh >/dev/null
 cp target/doom-bouchaud/doom-bouchaud "$SORTIE/doom"
