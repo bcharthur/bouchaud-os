@@ -34,3 +34,17 @@ tous `tools/gui/test_*.rs` (test_atelier 95/95, test_degats, test_reveil 25/25, 
 - Volume : amplificateur de sortie du codec HDA (mixeur maître pour l'AC'97), commande shell `volume`, curseur + sourdine dans le centre. Preuve TCG : `tools/ci/run_hda.sh` joue 880 Hz à 100 % puis 20 % ; la crête du WAV passe de 8191 à 1542 (×5,3). Clic sur le curseur dans le bureau : `BOUCHAUD_ATELIER_REGLAGE volume=25` (capture `centre_volume_luminosite.png`).
 - Luminosité : **logicielle** (voile noir translucide 0–80 %, calque `Voile`) — aucun rétroéclairage ni DDC/CI n'est piloté. Ne couvre pas un contenu composé par le GPU virtio. Capture : même image.
 - Wi-Fi, Bluetooth : **aucun pilote**, donc aucun interrupteur : le centre l'indique.
+
+## Cache du flou (arrière-plans inchangés) — TCG, µs par trame composée
+| phase | avant (main) p50 / moy | flou sans cache p50 / moy | **flou + cache** p50 / moy |
+|---|---|---|---|
+| ouverture | 994 / 4669 | 8086 / 11634 | **3532 / 8753** |
+| fermeture | 997 / 7017 | 4522 / 10189 | **2308 / 9465** |
+| redimensionnement | 299 / 841 | 6959 / 7719 | **5325 / 5931** |
+| bureau_vide | 265 / 334 | 257 / 522 | 282 / 415 |
+Le cache (empreinte de la grille réduite de l'arrière-plan, `atelier/flou.rs`) a servi 144 fois pour 32 recalculs sur la session du banc (`[GUI-FLOU]`). Le surcoût du verre sous TCG reste net face à `main` ; ces chiffres ne sont **pas** des gains physiques (Trigkey NOT_RUN).
+
+## Corrections CI du commit 45ba588f
+- Clippy `never_loop` : une boucle `for` sur un `Option` dans le clic du dock → `if let`.
+- Bancs Trigkey A/B et Ladybird natif (« le menu Démarrer ne s'ouvre pas ») : le noyau journalisait la géométrie de la cellule Applications avec `wins.len()` alors que le dock compte les fenêtres **non épinglées** (le Terminal, DOOM-épinglé exclus) ; une fenêtre épinglée décalait donc la cible. La journalisation utilise maintenant `window::fenetres_autres`. Vérifié sous QEMU BIOS : avec Terminal et Calculatrice ouverts, le clic sur la cellule journalisée ouvre le menu (`BOUCHAUD_ATELIER_MENU_LIGNE`). Les deux jobs UEFI n'ont pas été rejoués localement (image A/B + OVMF).
+- P13 `VIRTIO_GPU_IRQ_PANNES_BANC_ECHEC` : ce banc déclenche ses pannes au fil des présentations ; le bureau immobile n'en émet plus qu'une par minute (comportement voulu). Le banc demande désormais la cadence à la seconde (`BO_ATELIER_DIAGNOSTIC=1`) sans changer une assertion. Rejoué localement avec le noyau `banc-virtio-gpu-irq-pannes` : `VIRTIO_GPU_IRQ_PANNES_BANC_OK` (11 contrôles).

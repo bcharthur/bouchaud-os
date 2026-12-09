@@ -12,13 +12,18 @@ Branche `claude/atelier2-nocturne-20261209` (PR #416). Niveaux : **implémenté 
 | Context info (structure lue par le matériel, 1792 octets) | `ctxt.rs` | HOST (taille et décalages vérifiés) |
 | Liaison noyau : PCI, MMIO, DMA, VFS, jusqu'à **ALIVE**, journal d'étapes | `pilote.rs`, commande `wifi` | compilé ; chemin d'erreur « carte absente » sous QEMU |
 | Firmware Bluetooth Intel `.sfi` : découpage en commandes `0xFC09` « secure send » + reset de démarrage | `src/drivers/bluetooth/intel.rs` | HOST sur le **vrai** `ibt-20-1-3.sfi` (3234 commandes, recomposition sans reste) ; jamais exécuté sur un contrôleur |
+| File de commandes (TFD, grosses charges, groupe 0 -> LONG_GROUP, bouclage de l'anneau) et décodage des paquets reçus | `src/drivers/network/iwx/cmd.rs` | HOST contre des tampons ; jamais présentée à un matériel |
+| Séquence d'initialisation : encodage de `INIT_EXTENDED_CFG`, `NVM_ACCESS_COMPLETE`, `PHY_CONFIG`, `TX_ANT`, `DQA_ENABLE`, décodage d'`ALIVE`, machine d'états | `proto.rs` | HOST |
+| Adresse MAC (fusibles OEM puis OTP), décodage de `NVM_GET_INFO` v4 | `nvm.rs` | HOST |
+| Client ATT/GATT HID sur GATT (découverte, mode d'amorçage, notifications) contre un serveur GATT simulé ; rapports → décodeur HID USB existant → files clavier/souris existantes | `src/drivers/bluetooth/att.rs`, `entree.rs` | HOST (ATT) ; compilé (raccord à l'entrée) |
+| CCMP (WPA2) et AES Key Wrap via les crates RustCrypto | `src/net/wifi/ccmp.rs` | HOST |
 | WPA2 (PBKDF2/PRF/MIC) et balises 802.11 | `src/net/wifi/` | HOST, vecteurs IEEE 802.11i et RFC 2202 |
 | HCI Bluetooth (commandes, événements, amorçage, scan LE) | `src/drivers/bluetooth/hci.rs` | HOST contre un contrôleur simulé |
 
 ## Ce qui N'existe PAS (limites réelles)
 
-- **Wi-Fi** : au-delà d'ALIVE — file de commandes (TFD), anneau RX, notifications, init (PHY, NVM, MCC), scan, authentification/association, clés, émission/réception de données, branchement à la pile réseau, DHCP/DNS/TCP/TLS **via Wi-Fi**, reconnexion. Donc **pas de navigation Ladybird en Wi-Fi**.
-- **Bluetooth** : transport USB (point de contrôle/interruption/bulk) non branché dans la pile xHCI ; envoi effectif du firmware (le découpage existe, pas l'envoi) ; appairage ; HID Bluetooth ; intégration à la couche d'entrée.
+- **Wi-Fi** : les briques pures existent (file TFD, séquence d'init, NVM, CCMP) mais **rien n'est branché au matériel au-delà d'ALIVE** : anneau RX réel et gestion des interruptions, envoi effectif des commandes au NIC, MCC, scan (commande UMAC), authentification/association, installation des clés dans le firmware, émission/réception de données, branchement à la pile réseau, DHCP/DNS/TCP/TLS **via Wi-Fi**, reconnexion. Donc **pas de navigation Ladybird en Wi-Fi**.
+- **Bluetooth** : transport USB (point de contrôle/interruption/bulk) non branché dans la pile xHCI (aucun périphérique Bluetooth n'existe sous QEMU 8.2 pour l'essayer) ; L2CAP et SMP (appairage) non écrits ; envoi effectif du firmware (le découpage existe, pas l'envoi) ; appairage ; HID Bluetooth ; intégration à la couche d'entrée.
 - **Atelier** : pas de sélection de réseau, de mot de passe ni d'état de connexion (rien à afficher de réel avant le scan). Le centre dit « Wi-Fi, Bluetooth (aucun pilote) ».
 - Protocole Intel Bluetooth : le code de référence (Linux `btintel`, GPL-2.0) n'est pas repris ; le découpage est écrit d'après le format observé du fichier réel.
 
