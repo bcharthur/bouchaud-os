@@ -806,6 +806,10 @@ pub fn register_place(mut task: Box<Task>, coeur_initial: Option<u8>) -> usize {
             registered.noyau, registered.priorite, metadata.name.as_str(),
         );
     }
+    // BOUCHAUD_EQUITE_PONDEREE_V1 : un fil utilisateur herite de la gentillesse de son createur.
+    if !tasks()[index].noyau {
+        crate::kernel::scheduler::runqueue::pose_heritage(index, gentillesse_courante());
+    }
     publish_ready(index);
     index
 }

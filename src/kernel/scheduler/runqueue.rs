@@ -162,6 +162,8 @@ pub mod equite {
 /// Temps virtuel, gentillesse et proprietaire (identite) de chaque emplacement.
 static VR: [AtomicU64; EMPLACEMENTS] = [const { AtomicU64::new(0) }; EMPLACEMENTS];
 static GENTILLESSE: [AtomicI8; EMPLACEMENTS] = [const { AtomicI8::new(0) }; EMPLACEMENTS];
+/// Gentillesse a donner a la prochaine incarnation de l'emplacement (heritage a la creation).
+static HERITEE: [AtomicI8; EMPLACEMENTS] = [const { AtomicI8::new(0) }; EMPLACEMENTS];
 static PROPRIETAIRE: [AtomicU64; EMPLACEMENTS] = [const { AtomicU64::new(0) }; EMPLACEMENTS];
 
 /// Facture `ns` de CPU a l'emplacement : avance son temps virtuel selon son poids.
@@ -172,6 +174,14 @@ pub fn facture(emplacement: usize, ns: u64) {
     }
     let poids = equite::poids(GENTILLESSE[emplacement].load(Ordering::Relaxed));
     VR[emplacement].fetch_add(equite::delta_vr(ns, poids), Ordering::Relaxed);
+}
+
+/// Un nouveau fil herite de la gentillesse de son createur (fork, clone, spawn) : elle
+/// s'applique des sa premiere mise en file.
+pub fn pose_heritage(emplacement: usize, gentillesse: i8) {
+    if emplacement < EMPLACEMENTS {
+        HERITEE[emplacement].store(gentillesse.clamp(-20, 19), Ordering::Relaxed);
+    }
 }
 
 /// Fixe la gentillesse (-20..=19) d'un emplacement.
@@ -187,6 +197,7 @@ pub fn oublie(emplacement: usize) {
         VR[emplacement].store(0, Ordering::Relaxed);
         GENTILLESSE[emplacement].store(0, Ordering::Relaxed);
         PROPRIETAIRE[emplacement].store(0, Ordering::Relaxed);
+        HERITEE[emplacement].store(0, Ordering::Relaxed);
     }
 }
 
@@ -603,7 +614,7 @@ impl FileCpu {
         let min = self.min_vr.load(Ordering::Relaxed);
         let identite = IDENTITES.lit(emplacement);
         if PROPRIETAIRE[emplacement].swap(identite, Ordering::Relaxed) != identite {
-            GENTILLESSE[emplacement].store(0, Ordering::Relaxed);
+            GENTILLESSE[emplacement].store(HERITEE[emplacement].swap(0, Ordering::Relaxed), Ordering::Relaxed);
             VR[emplacement].store(min, Ordering::Relaxed);
         } else {
             let vr = VR[emplacement].load(Ordering::Relaxed);

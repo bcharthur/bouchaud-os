@@ -620,3 +620,18 @@ fn le_temps_virtuel_est_comparable_apres_debordement() {
     assert_eq!(place(1_000_000_000, 0), AVANCE_MAX_NS);
     assert_eq!(place(0, 100_000_000), 100_000_000 - CREDIT_SOMMEIL_NS);
 }
+
+#[test]
+fn un_nouveau_fil_herite_de_la_gentillesse_de_son_createur() {
+    let file = FileCpu::neuve();
+    runqueue::publie_identite(650, 6500);
+    runqueue::pose_heritage(650, 7);
+    file.enfile(650, Bande::Normale);
+    assert_eq!(runqueue::gentillesse(650), 7);
+    // L'heritage est consomme : une incarnation suivante repart de zero.
+    file.defile();
+    runqueue::publie_identite(650, 6501);
+    file.enfile(650, Bande::Normale);
+    assert_eq!(runqueue::gentillesse(650), 0);
+    runqueue::oublie(650);
+}

@@ -1367,6 +1367,21 @@ pub fn wifi(argc: usize, argv: &[&str]) -> i32 {
     }
 }
 
+/// `nice [N]` : lit ou fixe la gentillesse (-20..19) du shell ; les programmes lances ensuite
+/// l'heritent. Plus elle est haute, plus la part de CPU est petite (poids de CFS : 1024 a 0, 110 a 10).
+pub fn nice(argc: usize, argv: &[&str]) -> i32 {
+    use crate::kernel::task;
+    if argc > 1 {
+        match argv[1].parse::<i32>() {
+            Ok(n) if (-20..=19).contains(&n) => task::pose_gentillesse(n as i8),
+            _ => { println!("usage: nice [-20..19]"); return 1; }
+        }
+    }
+    let n = task::gentillesse_courante();
+    println!("gentillesse={} poids={}", n, crate::kernel::scheduler::runqueue::equite::poids(n));
+    0
+}
+
 pub fn bluetooth(argc: usize, argv: &[&str]) -> i32 {
     use crate::drivers::bluetooth::{hci, pilote, transport::Usb};
     let sous = if argc > 1 { argv[1] } else { "etat" };
