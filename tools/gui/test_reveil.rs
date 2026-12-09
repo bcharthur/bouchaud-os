@@ -634,3 +634,22 @@ fn scrutation_de_secours_garde_les_echeances_et_les_ports() {
     assert_eq!(politique::avec_scrutation_usb(Some(1001), 1000, false, true, true), Some(1001));
     assert_eq!(politique::avec_scrutation_usb(None, 1000, false, false, false), None);
 }
+
+#[test]
+fn la_periode_de_l_horloge_se_relache_quand_rien_ne_change_a_la_seconde() {
+    // Par defaut : une seconde (compteur de trames, moniteur).
+    let seconde = politique::Etat { horloge_visible: true, derniere_horloge_ms: 1000, ..Default::default() };
+    assert_eq!(politique::prochaine_echeance(&seconde).map(|d| d.min(1000 + politique::PERIODE_HORLOGE_MS)),
+        Some(2000));
+    // Repos : l'echeance suit la periode relachee, sous le seuil du chien de garde.
+    let repos = politique::Etat {
+        horloge_visible: true, derniere_horloge_ms: 1000,
+        periode_horloge_ms: politique::PERIODE_LIEN_MS, dernier_releve_ms: 1000,
+        ..Default::default()
+    };
+    assert_eq!(politique::prochaine_echeance(&repos), Some(1000 + politique::PERIODE_LIEN_MS));
+    assert!(politique::PERIODE_LIEN_MS < 2000, "sous le seuil de 2 s du chien de garde");
+    assert!(!politique::doit_rafraichir_horloge(&politique::Etat { maintenant_ms: 2200, ..repos }));
+    assert!(politique::doit_rafraichir_horloge(&politique::Etat {
+        maintenant_ms: 1000 + politique::PERIODE_LIEN_MS, ..repos }));
+}

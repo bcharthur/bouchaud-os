@@ -41,6 +41,57 @@ pub fn floute_pixels(px: &mut [u32], l: usize, h: usize, rayon: usize, passes: u
     }
 }
 
+/// Flou a cout reduit : moyenne par blocs de `f` x `f`, flou de boite sur la
+/// grille reduite (`rayon_reduit`, 2 passes), puis interpolation bilineaire
+/// entiere. Pour un flou large, le resultat est voisin de `floute_pixels` a
+/// `f * rayon_reduit` pixels, pour environ `f * f` fois moins de travail.
+pub fn floute_reduit(px: &mut [u32], l: usize, h: usize, f: usize, rayon_reduit: usize) {
+    if l == 0 || h == 0 || f == 0 || px.len() < l * h { return; }
+    let (w2, h2) = ((l + f - 1) / f, (h + f - 1) / f);
+    let mut petit = alloc::vec![0u32; w2 * h2];
+    for by in 0..h2 {
+        for bx in 0..w2 {
+            let (x0, y0) = (bx * f, by * f);
+            let (x1, y1) = ((x0 + f).min(l), (y0 + f).min(h));
+            let (mut r, mut g, mut b) = (0u32, 0u32, 0u32);
+            for y in y0..y1 {
+                for &p in &px[y * l + x0..y * l + x1] {
+                    r += (p >> 16) & 0xff; g += (p >> 8) & 0xff; b += p & 0xff;
+                }
+            }
+            let n = ((x1 - x0) * (y1 - y0)) as u32;
+            petit[by * w2 + bx] = (((r + n / 2) / n) << 16) | (((g + n / 2) / n) << 8) | ((b + n / 2) / n);
+        }
+    }
+    floute_pixels(&mut petit, w2, h2, rayon_reduit, 2);
+    // Interpolation : le centre du bloc `i` est en `i * f + f / 2`.
+    let fi = f as i32;
+    let pos = |x: usize, n: usize| -> (usize, usize, u32) {
+        let c = 2 * x as i32 + 1 - fi; // position * 2, relative au centre du bloc 0 (en 1/(2f))
+        let t = (c * 256) / (2 * fi);
+        let t = t.max(0);
+        let i0 = ((t >> 8) as usize).min(n - 1);
+        let i1 = (i0 + 1).min(n - 1);
+        (i0, i1, (t & 0xff) as u32)
+    };
+    let cols: alloc::vec::Vec<(usize, usize, u32)> = (0..l).map(|x| pos(x, w2)).collect();
+    let mix = |a: u32, b: u32, t: u32| -> u32 {
+        let c = |s: u32| (((a >> s) & 0xff) * (256 - t) + ((b >> s) & 0xff) * t + 128) >> 8;
+        (c(16) << 16) | (c(8) << 8) | c(0)
+    };
+    let mut ligne = alloc::vec![0u32; l];
+    for y in 0..h {
+        let (j0, j1, ty) = pos(y, h2);
+        for x in 0..l {
+            let (i0, i1, tx) = cols[x];
+            let haut = mix(petit[j0 * w2 + i0], petit[j0 * w2 + i1], tx);
+            let bas = mix(petit[j1 * w2 + i0], petit[j1 * w2 + i1], tx);
+            ligne[x] = mix(haut, bas, ty);
+        }
+        px[y * l..(y + 1) * l].copy_from_slice(&ligne);
+    }
+}
+
 /// Retrait horizontal du coin arrondi de rayon `r` a la ligne `dy` du bord.
 pub fn retrait_coin(r: i32, dy: i32) -> i32 {
     if dy >= r { return 0; }
@@ -72,6 +123,23 @@ mod tests {
         assert!(centre > 0 && centre < 0xff, "le point s'etale : {centre}");
         assert!(px[15 * l + 18] & 0xff > 0, "voisin atteint");
         assert_eq!(px[0], 0, "loin du point : rien");
+    }
+
+    #[test]
+    fn le_flou_reduit_garde_les_aplats_et_etale_un_bord() {
+        let mut px = alloc::vec![0x445566u32; 37 * 23];
+        floute_reduit(&mut px, 37, 23, 4, 2);
+        assert!(px.iter().all(|&p| p == 0x445566), "aplat conserve (tailles non multiples)");
+        // Un bord net devient un degrade monotone.
+        let (l, h) = (64usize, 8usize);
+        let mut px = alloc::vec![0u32; l * h];
+        for y in 0..h { for x in 32..l { px[y * l + x] = 0xffffff; } }
+        floute_reduit(&mut px, l, h, 4, 2);
+        let ligne: alloc::vec::Vec<u32> = (0..l).map(|x| px[3 * l + x] & 0xff).collect();
+        assert!(ligne.windows(2).all(|w| w[0] <= w[1]), "monotone : {ligne:?}");
+        assert!(ligne[20] < 0x20 && ligne[44] > 0xe0, "extremites conservees");
+        let milieu = ligne[31] as i32;
+        assert!(milieu > 0x30 && milieu < 0xd0, "le bord est adouci : {milieu}");
     }
 
     #[test]

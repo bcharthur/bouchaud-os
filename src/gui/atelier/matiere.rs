@@ -164,7 +164,7 @@ pub fn flou_arriere(cadre: Rect, rayon: u32, flou: usize) {
         if ligne.len() < l { return; }
         tampon[y * l..(y + 1) * l].copy_from_slice(&ligne[..l]);
     }
-    super::flou::floute_pixels(&mut tampon, l, h, flou, 2);
+    super::flou::floute_reduit(&mut tampon, l, h, 4, (flou / 3).max(1));
     let (bx0, by0) = (cadre.x as i64, cadre.y as i64);
     let (bw, bh) = (cadre.width as i32, cadre.height as i32);
     let r = (rayon as i32).min(bw / 2).min(bh / 2);

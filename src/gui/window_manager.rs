@@ -698,6 +698,10 @@ fn boucle() {
     let mut portail = crate::gui::demarrage_navigateur::Portail::neuf();
     let mut derniere_trame = 0u64;
     let mut derniere_horloge = 0u64;
+    // BOUCHAUD_ATELIER2_REPOS_V1 : periode courante de l'horloge et derniere
+    // signature affichee (minute, etat du lien).
+    let mut periode_horloge = PERIODE_HORLOGE_MS;
+    let mut signature_horloge: (u8, u8, u8, u32) = (255, 255, 255, 0);
     let mut derniere_souris = (usize::MAX, usize::MAX);
     let mut derniers_boutons = 0u32;
     // BOUCHAUD_GUI_HOVER_CONTRAT_V1 : la ligne du menu actuellement en
@@ -1509,17 +1513,40 @@ fn boucle() {
         // d'inactivite puisse distinguer « le bureau dort » de « le bureau se
         // reveille pour rien ».
         let mut horloge_seule = false;
-        if maintenant.wrapping_sub(derniere_horloge) >= PERIODE_HORLOGE_MS {
+        // Ce qui change a la SECONDE : le compteur de trames (diagnostic) et les
+        // fenetres qui montrent des statistiques vivantes. Sans cela, la barre
+        // (HH:MM, lien) ne change qu'a la minute ou quand le lien change.
+        let besoin_seconde = crate::gui::atelier::reglages::diagnostic()
+            || wins.iter().any(|w| !w.min && matches!(w.app, App::Services | App::Monitor | App::Insights));
+        if besoin_seconde && periode_horloge != PERIODE_HORLOGE_MS {
+            periode_horloge = PERIODE_HORLOGE_MS;
+        }
+        if maintenant.wrapping_sub(derniere_horloge) >= periode_horloge {
             derniere_horloge = maintenant;
-            for w in wins.iter().filter(|w| !w.min && matches!(w.app, App::Services | App::Monitor | App::Insights)) {
-                degats.ajoute(Origine::Client, window::zone_utile(w));
-            }
-            horloge_seule = !sale;
-            sale = true; // horloge, charge CPU, memoire : ils bougent seuls
-            // BOUCHAUD_GUI_TOPBAR_DAMAGE_V1 : la barre du HAUT. Voir
-            // `barre_haute_rect`. La barre du bas n'a rien qui bouge tout seul.
-            for (rect, cible) in transition::tic_horloge(fb::width() as u32).iter() {
-                degats.ajoute(origine_de(cible), rect);
+            let dt = crate::arch::x86_64::rtc::maintenant_lisse();
+            let lien = widgets::etat_reseau();
+            let signature = (dt.minute, dt.hour, lien as u8,
+                crate::net::qualite_lien().vitesse_mbps as u32);
+            let change = besoin_seconde || signature != signature_horloge;
+            signature_horloge = signature;
+            periode_horloge = if besoin_seconde {
+                PERIODE_HORLOGE_MS
+            } else {
+                // Reveil au plus tard a la minute pleine, sinon controle du lien.
+                let avant_minute = (60u64.saturating_sub(dt.second as u64)) * 1000 + 50;
+                avant_minute.clamp(PERIODE_HORLOGE_MS, politique::PERIODE_LIEN_MS)
+            };
+            if change {
+                for w in wins.iter().filter(|w| !w.min && matches!(w.app, App::Services | App::Monitor | App::Insights)) {
+                    degats.ajoute(Origine::Client, window::zone_utile(w));
+                }
+                horloge_seule = !sale;
+                sale = true;
+                // BOUCHAUD_GUI_TOPBAR_DAMAGE_V1 : la barre du HAUT. Voir
+                // `barre_haute_rect`. La barre du bas n'a rien qui bouge tout seul.
+                for (rect, cible) in transition::tic_horloge(fb::width() as u32).iter() {
+                    degats.ajoute(origine_de(cible), rect);
+                }
             }
         }
         if sale && maintenant.wrapping_sub(derniere_trame) < PERIODE_TRAME_MS {
@@ -1764,6 +1791,7 @@ fn boucle() {
             horloge_visible: true,
             derniere_trame_ms: derniere_trame,
             derniere_horloge_ms: derniere_horloge,
+            periode_horloge_ms: periode_horloge,
             dernier_releve_ms: dernier_releve,
             dernier_aveugle_ms: dernier_aveugle,
             derniere_entree_ms: derniere_entree,
