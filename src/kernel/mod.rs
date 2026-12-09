@@ -18,6 +18,11 @@ pub mod readahead;
 /// Prechauffage du cache de pages propres pour le navigateur.
 #[path = "memory/prechauffage.rs"]
 pub mod prechauffage;
+/// Politique pure et fil de recuperation en arriere-plan (filigranes a la kswapd).
+#[path = "memory/reclamation_politique.rs"]
+pub mod reclamation_politique;
+#[path = "memory/reclamation_fond.rs"]
+pub mod reclamation_fond;
 #[path = "memory/frame_cache.rs"]
 pub mod frame_cache;
 #[path = "memory/pressure.rs"]

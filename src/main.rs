@@ -395,6 +395,8 @@ fn kernel_main(boot_info: &'static boot::BootInfo) -> ! {
     // change entre les deux, c'est le cache de pages propres. Ce fil le
     // remplit une fois, trois secondes apres le bureau, et se tait.
     kernel::prechauffage::demarre();
+    // BOUCHAUD_MEM_KRECLAIMD_V1 : recuperation en arriere-plan, avant que l'allocation n'attende.
+    kernel::reclamation_fond::demarre();
 
     // BOUCHAUD_COMPOSITORD_PRESENTATION_V1 : `/bin/composited`, s'il est sur
     // le disque, part avec la capacite d'affichage (seule origine de cette

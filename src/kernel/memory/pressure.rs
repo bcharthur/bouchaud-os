@@ -71,4 +71,5 @@ pub fn log_stats() {
         ALLOC_FAILURES.load(Ordering::Relaxed),
         OOM_EVENTS.load(Ordering::Relaxed)
     );
+    crate::kernel::reclamation_fond::log_stats();
 }
