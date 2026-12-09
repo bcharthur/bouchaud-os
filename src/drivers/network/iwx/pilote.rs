@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: ISC AND BSD-3-Clause
+// Liaison noyau ; sequence derivee d'OpenBSD if_iwx.c (ISC) : voir THIRD_PARTY_LICENSES/.
 //! Liaison noyau du pilote iwx (AX200) : PCI, MMIO, DMA, firmware depuis le
 //! VFS, et sequence de demarrage JUSQU'A « ALIVE » (BOUCHAUD_IWX_PILOTE_V1).
 //!

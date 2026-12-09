@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Derive du flux du pilote HDA de Haiku (MIT, Haiku Inc.) : voir THIRD_PARTY_LICENSES/haiku-hda-MIT.txt.
 //! Pilote Intel High Definition Audio (BOUCHAUD_HDA_V1).
 //!
 //! Sortie PCM sur le Trigkey (codec Realtek, controleur AMD/Intel HDA) et sur

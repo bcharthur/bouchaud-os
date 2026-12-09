@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: ISC AND BSD-3-Clause
+// Derive d'OpenBSD if_iwx.c (ISC) et if_iwxreg.h (Intel, BSD-3-Clause) : voir THIRD_PARTY_LICENSES/.
 //! « Context info » de l'AX200 (BOUCHAUD_IWX_CTXT_V1) : la structure que le
 //! materiel lit pour charger LUI-MEME le firmware depuis la memoire DMA.
 //! PUR : construit les octets ; le pilote fournit les adresses physiques.

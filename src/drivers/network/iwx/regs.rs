@@ -1,6 +1,9 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright(c) 2017 Intel Deutschland GmbH ; Copyright(c) 2018 - 2019 Intel Corporation.
 //! Constantes du pilote iwx, GENEREES par `tools/iwx/genere_constantes.py` depuis
-//! `sys/dev/pci/if_iwxreg.h` d'OpenBSD (Copyright (c) 2014 genua gmbh, Intel Corporation ;
-//! licence ISC, notice dans `THIRD_PARTY_NOTICES.md`). Ne pas editer a la main.
+//! `sys/dev/pci/if_iwxreg.h` d'OpenBSD (commit e0d6a1edf51b), fichier Intel sous double licence
+//! BSD/GPLv2 : l'option BSD-3-Clause est retenue. Texte et obligations :
+//! `THIRD_PARTY_LICENSES/intel-iwlwifi-BSD-3-Clause.txt`. Ne pas editer a la main.
 #![allow(dead_code)]
 pub const MAX_DRAM_ENTRY: u32 = 0x40;
 pub const CSR_CTXT_INFO_BA: u32 = 0x40;

@@ -12,3 +12,20 @@ Règles :
 - épingler les versions importantes ;
 - distinguer build et runtime ;
 - ne pas présenter un moteur tiers comme from scratch.
+
+## Inventaire du code tiers importé ou adapté
+
+Source unique des provenances. Vérifié à chaque CI par `tools/verifie-inventaire-tiers.py` : chaque chemin listé existe, chaque texte de licence cité existe, chaque fichier d'un répertoire listé porte un `SPDX-License-Identifier`, aucun firmware binaire n'est versionné. Règle d'entrée : licence explicite et permissive (domaine public, CC0, Unlicense, 0BSD, MIT-0, MIT, ISC, BSD-2/3, Apache-2.0), vérifiée **fichier par fichier** ; une licence du pilote ne couvre jamais son firmware.
+
+<!-- INVENTAIRE:DEBUT -->
+| Composant | Source (dépôt @ commit) | SPDX | Dans le dépôt | Nature | Obligations |
+|---|---|---|---|---|---|
+| Pilote Wi-Fi OpenBSD `if_iwx.c` | github.com/openbsd/src @ `e0d6a1edf51b` (`sys/dev/pci/`) | ISC | `src/drivers/network/iwx/fw.rs`, `src/drivers/network/iwx/hw.rs`, `src/drivers/network/iwx/ctxt.rs`, `src/drivers/network/iwx/pilote.rs` | adaptation (Rust, flux et valeurs d'origine) | notice ISC conservée : `THIRD_PARTY_LICENSES/openbsd-if_iwx-ISC.txt` |
+| Constantes Intel `if_iwxreg.h` | github.com/openbsd/src @ `e0d6a1edf51b` | BSD-3-Clause (option du fichier double BSD/GPLv2) | `src/drivers/network/iwx/regs.rs` | généré par `tools/iwx/genere_constantes.py` | copyright + conditions reproduits dans la documentation des binaires : `THIRD_PARTY_LICENSES/intel-iwlwifi-BSD-3-Clause.txt` ; pas d'usage du nom Intel |
+| Pilote audio Haiku `hda` | github.com/haiku/haiku @ `cbe073b1d95c` (`src/add-ons/kernel/drivers/audio/hda/`) | MIT | `src/drivers/audio/hda.rs` | adaptation (Rust, flux du pilote) | notice MIT : `THIRD_PARTY_LICENSES/haiku-hda-MIT.txt` |
+| vibeOS `libs/gfx` (vibe-gfx) | github.com/DimitriFourny/vibeOS @ `95012b38d239` | MIT | `third_party/vibeos/LICENSE`, `third_party/vibeos/gfx/Cargo.toml` | copie sans modification de code | licence MIT conservée dans `third_party/vibeos/LICENSE` |
+| Firmware Wi-Fi Intel `iwlwifi-cc-a0-77.ucode` | linux-firmware (paquet `linux-firmware-intel-wireless` 20240318) | LicenseRef-Intel-iwlwifi-firmware (« Redistributable ») | **non versionné** | binaire propriétaire, chargé à l'exécution | redistribuable avec son texte de licence, sans modification ; **non couvert** par la licence du pilote ; déposé par `tools/lab/prepare-firmware-wifi-bt.py` |
+| Firmware Bluetooth Intel `ibt-20-1-3.sfi`, `ibt-0040-0041.ddc` | linux-firmware (idem) | LicenseRef-Intel-ibt-firmware (« Redistributable ») | **non versionné** | binaire propriétaire | idem ; le code Linux `btintel` (GPL-2.0) n'est **pas** repris |
+<!-- INVENTAIRE:FIN -->
+
+Les composants listés plus haut (`THIRD_PARTY_NOTICES.md` : crates Rust, Ladybird et ses dépendances, polices, assets) restent régis par ce fichier de notices ; tout nouveau code importé s'ajoute au tableau ci-dessus **dans le même commit**.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: ISC AND BSD-3-Clause
+// Derive d'OpenBSD if_iwx.c (ISC) et if_iwxreg.h (Intel, BSD-3-Clause) : voir THIRD_PARTY_LICENSES/.
 //! Couche materielle de l'AX200 (famille 22000) : acces aux registres, reveil de
 //! la carte, chargement du firmware par « context info » (BOUCHAUD_IWX_HW_V1).
 //!

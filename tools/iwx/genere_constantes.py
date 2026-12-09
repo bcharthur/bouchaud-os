@@ -55,9 +55,12 @@ for m in motifs:
     if nom.startswith(PREFIXES) and nom not in ordre:
         ordre.append(nom)
 
+print("// SPDX-License-Identifier: BSD-3-Clause")
+print("// Copyright(c) 2017 Intel Deutschland GmbH ; Copyright(c) 2018 - 2019 Intel Corporation.")
 print("//! Constantes du pilote iwx, GENEREES par `tools/iwx/genere_constantes.py` depuis")
-print("//! `sys/dev/pci/if_iwxreg.h` d'OpenBSD (Copyright (c) 2014 genua gmbh, Intel Corporation ;")
-print("//! licence ISC, notice dans `THIRD_PARTY_NOTICES.md`). Ne pas editer a la main.")
+print("//! `sys/dev/pci/if_iwxreg.h` d'OpenBSD (commit e0d6a1edf51b), fichier Intel sous double licence")
+print("//! BSD/GPLv2 : l'option BSD-3-Clause est retenue. Texte et obligations :")
+print("//! `THIRD_PARTY_LICENSES/intel-iwlwifi-BSD-3-Clause.txt`. Ne pas editer a la main.")
 print("#![allow(dead_code)]")
 vus = set()
 for n in ordre:

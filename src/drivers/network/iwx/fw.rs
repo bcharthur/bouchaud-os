@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: ISC AND BSD-3-Clause
+// Derive d'OpenBSD if_iwx.c (ISC) et if_iwxreg.h (Intel, BSD-3-Clause) : voir THIRD_PARTY_LICENSES/.
 //! Analyse du firmware iwlwifi (format TLV) pour l'Intel AX200
 //! (BOUCHAUD_IWX_FW_V1). PUR : aucun acces materiel, verifie sur l'hote contre
 //! le vrai `iwlwifi-cc-a0-77.ucode`.
