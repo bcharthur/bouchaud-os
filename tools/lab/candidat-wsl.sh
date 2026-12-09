@@ -33,7 +33,7 @@ refuse() { echo "CANDIDAT_REFUSE $*" >&2; exit 1; }
 dit "1/7 prerequis"
 [ -z "$(git status --porcelain)" ] || refuse "arbre sale : committer d'abord (la construction refuse un arbre sale)"
 git fetch -q origin
-BR=$(git branch -r --contains "$COMMIT" | head -1 | tr -d ' ')
+BR=$(git branch -r --contains "$COMMIT" | sed -n '1p' | tr -d ' ')
 [ -n "$BR" ] || refuse "le commit ${COMMIT:0:12} n'est sur aucune branche distante : le pousser d'abord"
 command -v gh >/dev/null || refuse "gh absent : sudo apt install gh puis gh auth login"
 gh auth status >/dev/null 2>&1 || refuse "gh non connecte : gh auth login"
@@ -77,7 +77,7 @@ export BO_NATIF_LADYBIRD=$NAT
 
 dit "5/7 image LAB A/B (BUILD_ONLY, aucune ecriture de disque)"
 python3 tools/lab/bplab.py image "$COMMIT"
-IMG=$(ls -dt "$HOME"/.local/share/bouchaud-lab/constructions/image-s*-"${COMMIT:0:12}" | head -1)
+IMG=$(ls -dt "$HOME"/.local/share/bouchaud-lab/constructions/image-s*-"${COMMIT:0:12}" | sed -n '1p')
 echo "IMAGE_PRETE $IMG/disque-ab.img"
 sha256sum "$IMG/disque-ab.img"
 
