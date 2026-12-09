@@ -59,3 +59,8 @@ impl Transport for Usb {
         None
     }
 }
+
+impl super::lien::Liaison for Usb {
+    fn envoie_acl(&mut self, trame: &[u8]) -> bool { crate::drivers::xhci_active::bt_envoie_acl(trame) }
+    fn lit_acl(&mut self) -> Option<Vec<u8>> { prend_acl() }
+}

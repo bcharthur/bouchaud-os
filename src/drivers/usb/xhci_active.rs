@@ -2547,15 +2547,13 @@ fn bluetooth_descripteurs(bytes: &[u8], sortie: &mut [HidDescriptor]) -> usize {
             5 if dans && len >= 7 => {
                 let (adr, attr) = (bytes[offset + 2], bytes[offset + 3] & 3);
                 let mps = u16::from_le_bytes([bytes[offset + 4], bytes[offset + 5]]) & 0x07ff;
-                let kind = match (adr & 0x80 != 0, attr) { (true, 3) => 9, (true, 2) => 10, _ => 0 };
+                let kind = match (adr & 0x80 != 0, attr) { (true, 3) => 9, (true, 2) => 10, (false, 2) => 11, _ => 0 };
                 if kind != 0 && n < sortie.len() {
                     sortie[n] = HidDescriptor {
                         interface: iface, subclass: 1, protocol: 0, kind, classe_par_rapport: true,
                         report_len: 0, report_id: 0, endpoint_address: adr, max_packet: mps, interval: bytes[offset + 6],
                     };
                     n += 1;
-                } else if adr & 0x80 == 0 && attr == 2 {
-                    BT_BULK_OUT.store(adr as usize, Ordering::Relaxed);
                 }
             }
             _ => {}
@@ -2568,9 +2566,6 @@ fn bluetooth_descripteurs(bytes: &[u8], sortie: &mut [HidDescriptor]) -> usize {
 
 /// Nombre d'enumerations de controleurs Bluetooth (change quand le firmware redemarre le dispositif).
 pub static BT_ENUM: AtomicUsize = AtomicUsize::new(0);
-
-/// Adresse du point bulk OUT du controleur Bluetooth (0 = aucun).
-static BT_BULK_OUT: AtomicUsize = AtomicUsize::new(0);
 
 /// Controleur Bluetooth USB pret (point d'evenements arme) ?
 pub fn bt_present() -> bool {
@@ -2593,6 +2588,31 @@ pub fn bt_envoie_commande(octets: &[u8]) -> bool {
         let r = control_transfer_sortant(c, &mut device, setup, octets, 200_000_000);
         c.devices[slot] = Some(device);
         return r.is_ok();
+    }
+    false
+}
+
+/// Envoie une trame ACL (en-tete HCI ACL compris) par le point bulk OUT du controleur Bluetooth.
+pub fn bt_envoie_acl(octets: &[u8]) -> bool {
+    if octets.is_empty() || octets.len() > 1024 { return false; }
+    for ic in 0..nombre_controleurs() {
+        let Some(mut j) = attends_controleur(Proprietaire::Bluetooth, ic, 200_000_000) else { continue };
+        let c: &mut Controller = &mut j;
+        let Some(index) = (0..c.hid_count).find(|&i| c.hids[i].kind == 11) else { continue };
+        let (slot, dci, phys, virt) = {
+            let e = &c.hids[index];
+            (e.slot_id, e.dci, e.buffer_phys, e.buffer_virt)
+        };
+        unsafe { copy_nonoverlapping(octets.as_ptr(), virt as *mut u8, octets.len()) };
+        let trb_phys = ring_push(
+            &mut c.hids[index].ring,
+            Trb { parameter: phys, status: octets.len() as u32, control: (TRB_NORMAL << 10) | TRB_IOC },
+        );
+        fence(Ordering::SeqCst);
+        ring_doorbell(c, slot, dci);
+        let Some(ev) = wait_event_budget(c, EVT_TRANSFER, Some(slot), Some(dci), 200_000_000, Some(trb_phys)) else { return false };
+        let cc = completion_code(ev.status);
+        return cc == CC_SUCCESS || cc == CC_SHORT_PACKET;
     }
     false
 }
@@ -2800,7 +2820,8 @@ fn configure_hids(
         if ep_number == 0 {
             continue;
         }
-        let dci = ep_number.saturating_mul(2).saturating_add(1);
+        // Bulk OUT (kind 11) : DCI = 2n ; les points IN : 2n + 1.
+        let dci = if kind == 11 { ep_number.saturating_mul(2) } else { ep_number.saturating_mul(2).saturating_add(1) };
         if dci >= 32 || descriptor.max_packet == 0 {
             continue;
         }
@@ -2822,9 +2843,9 @@ fn configure_hids(
         );
         fill_endpoint_context(
             ep_ctx,
-            if kind == 10 { 6 } else { 7 }, // Bulk IN (ACL) ou Interrupt IN
+            match kind { 10 => 6, 11 => 2, _ => 7 }, // Bulk IN (ACL), Bulk OUT (ACL) ou Interrupt IN
             descriptor.max_packet,
-            if kind == 10 { 0 } else { xhci_interval(device.speed, descriptor.interval) },
+            if kind >= 10 { 0 } else { xhci_interval(device.speed, descriptor.interval) },
             &ring,
         );
         add_flags |= 1u32 << dci;
@@ -2943,7 +2964,8 @@ fn configure_hids(
     for index in base_index..base_index + installed {
         // Arm only after every port on this controller has finished control
         // enumeration, so interrupt events cannot steal command/control events.
-        controller.hids[index].active = true;
+        // Un point OUT (kind 11) n'est jamais arme en lecture : on y ecrit sur demande.
+        controller.hids[index].active = controller.hids[index].kind != 11;
         controller.hids[index].arme_depuis_ns = arme_a;
         // Un point qu'on vient d'armer n'a pas « cesse » de parler : sans
         // cette date, le chien de garde le declarerait muet des sa premiere

@@ -8,6 +8,8 @@ mod intel;
 mod att;
 #[path = "../../src/drivers/usb/hid/decodage.rs"]
 mod decodage;
+#[path = "../../src/drivers/bluetooth/l2cap.rs"]
+mod l2cap;
 use hci::*;
 use std::collections::VecDeque;
 
@@ -279,4 +281,30 @@ fn le_mode_intel_se_lit_dans_les_tlv_de_la_version() {
     assert_eq!(intel::mode_depuis_version_tlv(&op), Some(Mode::Operationnel));
     assert_eq!(intel::mode_depuis_version_tlv(&[0x1C, 1, 0x07]), Some(Mode::Inconnu(7)));
     assert_eq!(intel::mode_depuis_version_tlv(&[0x10, 9, 1]), None, "TLV tronque ignore");
+}
+
+#[test]
+fn l2cap_fragmente_et_reassemble_une_sdu() {
+    let charge: Vec<u8> = (0..100u8).collect();
+    let trames = l2cap::encode(0x0040, l2cap::CID_ATT, &charge, 27);
+    assert!(trames.len() > 1);
+    // Premiere trame : debut (PB = 2) ; les suivantes : continuation (PB = 1).
+    assert_eq!(u16::from_le_bytes([trames[0][0], trames[0][1]]) >> 12 & 3, 2);
+    assert_eq!(u16::from_le_bytes([trames[1][0], trames[1][1]]) >> 12 & 3, 1);
+    let mut r = l2cap::Reassemblage::new();
+    let mut sdu = None;
+    for t in &trames { sdu = r.recoit(t).or(sdu); }
+    let sdu = sdu.expect("sdu");
+    assert_eq!((sdu.handle, sdu.cid, sdu.charge), (0x0040, l2cap::CID_ATT, charge));
+}
+
+#[test]
+fn l2cap_refuse_une_suite_orpheline_ou_une_sdu_trop_longue() {
+    let mut r = l2cap::Reassemblage::new();
+    // Continuation sans debut.
+    assert!(r.recoit(&[0x40, 0x10, 2, 0, 9, 9]).is_none());
+    // Debut annoncant 2 octets mais en portant 3.
+    assert!(r.recoit(&[0x40, 0x20, 7, 0, 2, 0, 4, 0, 1, 2, 3]).is_none());
+    // Trame ACL tronquee.
+    assert!(r.recoit(&[0x40, 0x20, 9]).is_none());
 }

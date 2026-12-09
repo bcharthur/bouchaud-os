@@ -119,3 +119,32 @@ pub fn resume() -> String {
     alloc::format!("etape={:?} evenements_perdus={}{}", s.etape, transport::evenements_perdus(),
         match &s.echec { Some(r) => alloc::format!(" ECHEC={}", r), None => String::new() })
 }
+
+/// Connecte un clavier/souris LE, l'appaire, decouvre HOGP, puis injecte ses rapports
+/// dans les files d'entree existantes pendant `secondes`. Rend un message de verdict.
+pub fn connecte_hid(pair: [u8; 6], secondes: u64) -> Result<String, String> {
+    use super::entree::Peripherique;
+    use super::lien::{self, Etat};
+    let Some(locale) = ETAT.lock().adresse else { return Err(String::from("controleur non amorce : `bluetooth demarre` d'abord")) };
+    let mut a = [0u8; 16];
+    a.copy_from_slice(&crate::net::security::tls::rng::random32()[..16]);
+    // Les adresses HCI sont en ordre du fil (poids faible en premier) ; `adresse` est stockee poids fort en premier.
+    let (mut l_fil, p_fil) = (locale, pair);
+    l_fil.reverse();
+    let mut p_fil2 = p_fil;
+    p_fil2.reverse();
+    let mut t = Usb;
+    let mut l = lien::connecte(&mut t, p_fil2, 0, l_fil, a, 600).map_err(String::from)?;
+    if !l.appaire(&mut t) { return Err(String::from("envoi de la demande d'appairage")); }
+    let mut per = Peripherique::new();
+    let mut rapports = 0usize;
+    let fin = crate::kernel::timer::monotonic_ns() + secondes * 1_000_000_000;
+    while crate::kernel::timer::monotonic_ns() < fin {
+        xhci_active::poll();
+        if !l.pompe(&mut t, &mut |r| { rapports += per.injecte(r); }) { break; }
+    }
+    match l.etat {
+        Etat::Echec(m) => Err(alloc::format!("{} (rapports injectes : {})", m, rapports)),
+        e => Ok(alloc::format!("etat={:?} evenements_d_entree={}", e, rapports)),
+    }
+}
