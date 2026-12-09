@@ -27,6 +27,30 @@ static PERF_TRAME: AtomicBool = AtomicBool::new(false);
 static ANIMATIONS: AtomicU8 = AtomicU8::new(0);
 /// BOUCHAUD_ATELIER2_THEME_V1 : 0 claire, 1 sombre.
 static THEME: AtomicU8 = AtomicU8::new(0);
+/// BOUCHAUD_ATELIER2_REGLAGES_V1 : luminosite logicielle 20..=100 (100 = aucune
+/// attenuation). Un voile noir translucide pose par le compositeur ; sans
+/// retroeclairage commandable (ecran externe), c'est le seul reglage reel.
+static LUMINOSITE: AtomicU8 = AtomicU8::new(100);
+
+/// Luminosite courante, 20..=100.
+pub fn luminosite() -> u8 {
+    LUMINOSITE.load(Ordering::Relaxed)
+}
+
+/// Regle la luminosite ; rend `true` si elle a change.
+pub fn regle_luminosite(v: u8) -> bool {
+    let v = v.clamp(20, 100);
+    if LUMINOSITE.swap(v, Ordering::Relaxed) == v {
+        return false;
+    }
+    crate::serial_println!("BOUCHAUD_ATELIER_REGLAGE luminosite={}", v);
+    true
+}
+
+/// Opacite (0..=255) du voile noir pour la luminosite courante.
+pub fn opacite_voile() -> u8 {
+    ((100 - luminosite() as u32) * 255 / 100) as u8
+}
 
 /// L'apparence courante.
 pub fn apparence() -> Apparence {

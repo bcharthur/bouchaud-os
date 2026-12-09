@@ -43,6 +43,10 @@ pub enum Bloc {
     Reseau,
     Affichage,
     Diagnostic,
+    /// Volume de sortie : sourdine + curseur (BOUCHAUD_ATELIER2_REGLAGES_V1).
+    Volume,
+    /// Luminosite de l'affichage (logicielle) : curseur.
+    Luminosite,
     /// Apparence : claire ou sombre (BOUCHAUD_ATELIER2_THEME_V1).
     Apparence,
     Animations,
@@ -51,11 +55,13 @@ pub enum Bloc {
 }
 
 /// Hauteur de chaque bloc, dans l'ordre d'affichage.
-pub const BLOCS: [(Bloc, u32); 8] = [
+pub const BLOCS: [(Bloc, u32); 10] = [
     (Bloc::Titre, 24),
     (Bloc::Reseau, 58),
     (Bloc::Affichage, 44),
     (Bloc::Diagnostic, 44),
+    (Bloc::Volume, 44),
+    (Bloc::Luminosite, 44),
     (Bloc::Apparence, 44),
     (Bloc::Animations, 44),
     (Bloc::Indisponibles, 34),
@@ -67,6 +73,12 @@ pub const BLOCS: [(Bloc, u32); 8] = [
 pub enum Action {
     /// Affiche ou masque le compteur de trames dans la barre du haut.
     Diagnostic,
+    /// Piste du volume : un clic fixe la valeur.
+    VolumePiste,
+    /// Icone haut-parleur : sourdine.
+    VolumeMuet,
+    /// Piste de la luminosite.
+    LuminositePiste,
     /// Apparence du bureau : claire, sombre.
     ApparenceClaire,
     ApparenceSombre,
@@ -80,8 +92,9 @@ pub enum Action {
     QuitterBureau,
 }
 
-pub const ACTIONS: [Action; 9] = [
+pub const ACTIONS: [Action; 12] = [
     Action::Diagnostic,
+    Action::VolumePiste, Action::VolumeMuet, Action::LuminositePiste,
     Action::ApparenceClaire, Action::ApparenceSombre,
     Action::AnimationsNormales, Action::AnimationsReduites, Action::AnimationsAucune,
     Action::Redemarrer, Action::Eteindre, Action::QuitterBureau,
@@ -156,6 +169,12 @@ pub fn bloc(l: u32, barre: u32, quel: Bloc) -> Boite {
 pub fn boite_action(l: u32, barre: u32, action: Action) -> Boite {
     match action {
         Action::Diagnostic => bloc(l, barre, Bloc::Diagnostic),
+        Action::VolumePiste => piste(bloc(l, barre, Bloc::Volume)),
+        Action::LuminositePiste => piste(bloc(l, barre, Bloc::Luminosite)),
+        Action::VolumeMuet => {
+            let a = bloc(l, barre, Bloc::Volume);
+            Boite { x: a.x + 6, y: a.y + (a.h - 28) / 2, w: 30, h: 28 }
+        }
         Action::ApparenceClaire | Action::ApparenceSombre => {
             let a = bloc(l, barre, Bloc::Apparence);
             let rang = SEGMENTS_APPARENCE.iter().position(|x| *x == action).unwrap_or(0) as i32;
@@ -178,6 +197,27 @@ pub fn boite_action(l: u32, barre: u32, action: Action) -> Boite {
             Boite { x: a.x + rang * (largeur + ECART), y: a.y, w: largeur, h: a.h }
         }
     }
+}
+
+/// Piste d'un curseur : a droite de l'icone, avec une marge pour la poignee.
+pub fn piste(a: Boite) -> Boite {
+    Boite { x: a.x + 46, y: a.y + (a.h - 24) / 2, w: (a.w - 46 - 14).max(0), h: 24 }
+}
+
+/// Marge de la poignee a chaque bout de la piste.
+pub const POIGNEE: i32 = 8;
+
+/// Valeur 0..=100 d'un clic a l'abscisse `x` sur la piste `p` (bornee).
+pub fn valeur_piste(p: Boite, x: i32) -> u8 {
+    let utile = (p.w - 2 * POIGNEE).max(1);
+    let d = (x - p.x - POIGNEE).clamp(0, utile);
+    (d * 100 / utile) as u8
+}
+
+/// Abscisse du centre de la poignee pour une valeur 0..=100.
+pub fn x_poignee(p: Boite, valeur: u8) -> i32 {
+    let utile = (p.w - 2 * POIGNEE).max(1);
+    p.x + POIGNEE + utile * valeur.min(100) as i32 / 100
 }
 
 /// L'action sous le pointeur, ou `None`. LA definition du survol et du clic.

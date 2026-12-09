@@ -29,3 +29,8 @@ HOST : suites amont 35 tests + banc d'adaptation 10 tests OK. TCG : `tools/ci/ru
 
 ## Tests exécutés
 tous `tools/gui/test_*.rs` (test_atelier 95/95, test_degats, test_reveil 25/25, test_rendu, test_transitions, test_scene…), `flou.rs` 5/5, C++ `test_chargement`/`test_degat`/`test_calques`/`test_tampons`/`test_zoom`/`test_url`/`test_nom_fichier`, gardes d'architecture 218/218, `CI_POLICY_OK`, `cargo bootimage`, banc atelier `BANC_ATELIER_OK`.
+
+## Réglages réels : volume et luminosité (centre de contrôle)
+- Volume : amplificateur de sortie du codec HDA (mixeur maître pour l'AC'97), commande shell `volume`, curseur + sourdine dans le centre. Preuve TCG : `tools/ci/run_hda.sh` joue 880 Hz à 100 % puis 20 % ; la crête du WAV passe de 8191 à 1542 (×5,3). Clic sur le curseur dans le bureau : `BOUCHAUD_ATELIER_REGLAGE volume=25` (capture `centre_volume_luminosite.png`).
+- Luminosité : **logicielle** (voile noir translucide 0–80 %, calque `Voile`) — aucun rétroéclairage ni DDC/CI n'est piloté. Ne couvre pas un contenu composé par le GPU virtio. Capture : même image.
+- Wi-Fi, Bluetooth : **aucun pilote**, donc aucun interrupteur : le centre l'indique.

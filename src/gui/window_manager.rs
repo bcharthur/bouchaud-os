@@ -250,6 +250,11 @@ fn plan_de_scene(
     if let Some((_, b)) = widgets::infobulle_dock(wins, souris.0 as i32, souris.1 as i32) {
         calques.push(Calque::transparent(Element::Infobulle, depuis_boite(b)));
     }
+    // BOUCHAUD_ATELIER2_REGLAGES_V1 : le voile de luminosite couvre tout sauf le
+    // curseur ; il n'existe que s'il attenue quelque chose.
+    if crate::gui::atelier::reglages::opacite_voile() > 0 {
+        calques.push(Calque::transparent(Element::Voile, plein_ecran()));
+    }
     calques.push(Calque::transparent(
         Element::Curseur,
         degat_curseur(souris.0, souris.1),
@@ -271,6 +276,7 @@ fn dessine_calque(
         Element::Filigrane => widgets::draw_filigrane(),
         Element::Icone(index) => widgets::draw_icone(index),
         Element::Widget => widgets::draw_widget(),
+        Element::Voile => widgets::draw_voile(),
         Element::BarreHaute => widgets::draw_barre_haute(wins, centre_ouvert,
             menu_open && window::menu_depuis_barre(), mx, my),
         Element::Fenetre(index) => {
@@ -2940,6 +2946,33 @@ fn handle_click(
                 degats.ajoute(Origine::Menu, rect_action_centre(c::Action::Diagnostic));
                 return;
             }
+            Some(c::Action::VolumePiste) => {
+                let v = c::valeur_piste(c::boite_action(l, b, c::Action::VolumePiste), mx);
+                let _ = crate::drivers::ac97::pret() || crate::drivers::ac97::init();
+                crate::drivers::ac97::regle_muet(false);
+                crate::drivers::ac97::regle_volume(v);
+                crate::serial_println!("BOUCHAUD_ATELIER_REGLAGE volume={}", crate::drivers::ac97::volume());
+                degats.ajoute(Origine::Menu, rect_action_centre(c::Action::VolumePiste));
+                degats.ajoute(Origine::Menu, rect_action_centre(c::Action::VolumeMuet));
+                return;
+            }
+            Some(c::Action::VolumeMuet) => {
+                let _ = crate::drivers::ac97::pret() || crate::drivers::ac97::init();
+                crate::drivers::ac97::regle_muet(!crate::drivers::ac97::muet());
+                degats.ajoute(Origine::Menu, rect_action_centre(c::Action::VolumePiste));
+                degats.ajoute(Origine::Menu, rect_action_centre(c::Action::VolumeMuet));
+                return;
+            }
+            Some(c::Action::LuminositePiste) => {
+                let v = c::valeur_piste(c::boite_action(l, b, c::Action::LuminositePiste), mx);
+                if crate::gui::atelier::reglages::regle_luminosite(20 + (v as u32 * 80 / 100) as u8) {
+                    // Le voile couvre l'ecran : tout est a recomposer.
+                    degats.tout();
+                } else {
+                    degats.ajoute(Origine::Menu, rect_action_centre(c::Action::LuminositePiste));
+                }
+                return;
+            }
             Some(segment @ (c::Action::ApparenceClaire | c::Action::ApparenceSombre)) => {
                 use crate::gui::atelier::theme::Apparence;
                 let apparence = if segment == c::Action::ApparenceSombre {
@@ -3356,6 +3389,7 @@ mod profil_trames {
             Element::Filigrane => 1,
             Element::Icone(_) => 2,
             Element::Widget => 1,
+            Element::Voile => 8,
             Element::BarreHaute => 3,
             Element::Fenetre(_) | Element::Fantome(_) => 4,
             Element::Menu => 5,

@@ -867,3 +867,32 @@ fn le_centre_porte_un_reglage_d_apparence_reel() {
 }
 
 struct Boite8(dock::Boite);
+
+#[test]
+fn les_curseurs_du_centre_convertissent_la_position_en_valeur_et_inversement() {
+    for (l, h) in ECRANS_CENTRE {
+        let b = 30;
+        for action in [centre::Action::VolumePiste, centre::Action::LuminositePiste] {
+            let piste = centre::boite_action(l, b, action);
+            assert!(piste.w > 100 && dans(piste, centre::cadre(l, b)), "{l}x{h}");
+            assert_eq!(centre::valeur_piste(piste, piste.x - 50), 0, "borne basse");
+            assert_eq!(centre::valeur_piste(piste, piste.x + piste.w + 50), 100, "borne haute");
+            for v in 0..=100u8 {
+                let x = centre::x_poignee(piste, v);
+                let relu = centre::valeur_piste(piste, x);
+                assert!((relu as i32 - v as i32).abs() <= 1, "{v} -> {x} -> {relu}");
+                assert!(x >= piste.x && x <= piste.x + piste.w);
+            }
+            // Monotone.
+            let mut prec = 0;
+            for x in piste.x..piste.x + piste.w {
+                let v = centre::valeur_piste(piste, x);
+                assert!(v >= prec);
+                prec = v;
+            }
+        }
+        let muet = centre::boite_action(l, b, centre::Action::VolumeMuet);
+        let piste = centre::boite_action(l, b, centre::Action::VolumePiste);
+        assert!(muet.x + muet.w <= piste.x, "la sourdine ne recouvre pas la piste");
+    }
+}

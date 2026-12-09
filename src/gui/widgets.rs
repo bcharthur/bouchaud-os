@@ -165,6 +165,18 @@ pub(crate) fn draw_widget() {
         j::CORPS_BARRE, false);
 }
 
+/// BOUCHAUD_ATELIER2_REGLAGES_V1 : voile de luminosite, sur toute la decoupe.
+pub(crate) fn draw_voile() {
+    let opacite = crate::gui::atelier::reglages::opacite_voile();
+    if opacite == 0 {
+        return;
+    }
+    let (cx0, cy0, cx1, cy1) = fb::clip_rect();
+    for y in cy0..cy1 {
+        fb::blend_rect_rgb(cx0, y, cx1 - cx0, 0x000000, opacite);
+    }
+}
+
 /// Fond d'ecran seul.
 pub(crate) fn draw_fond() {
     draw_wallpaper();
@@ -747,6 +759,32 @@ pub(crate) fn draw_centre(mx: i32, my: i32) {
     matiere::pave(crate::gui::windowing::Rect::new(bouton_x, interrupteur.y + 2, 16, 16), 8,
         0xffffff, 0xff);
 
+    // Volume et luminosite : sourdine + curseur, reglages reels.
+    {
+        let curseur = |bloc: c::Bloc, piste: c::Action, valeur: u8, etiquette: &str, couleur: u32| {
+            let m = carte(bloc, false);
+            fb::draw_text_prop(m.x as usize + 10, m.y as usize + 15, etiquette, couleur, petit, true);
+            let t = c::boite_action(l, b, piste);
+            let rail = crate::gui::windowing::Rect::new(t.x + c::POIGNEE, t.y + t.h / 2 - 2,
+                (t.w - 2 * c::POIGNEE).max(0) as u32, 4);
+            matiere::pave(rail, 2, p.encre_tenue, 0x70);
+            let px = c::x_poignee(t, valeur);
+            let rempli = crate::gui::windowing::Rect::new(rail.x, rail.y, (px - rail.x).max(0) as u32, 4);
+            matiere::pave(rempli, 2, p.accent, 0xff);
+            matiere::pave(crate::gui::windowing::Rect::new(px - 8, t.y + t.h / 2 - 8, 16, 16), 8,
+                0xffffff, 0xff);
+            matiere::filet(crate::gui::windowing::Rect::new(px - 8, t.y + t.h / 2 - 8, 16, 16), 8,
+                p.filet, 0x50);
+        };
+        let volume = crate::drivers::ac97::volume();
+        let muet = crate::drivers::ac97::muet();
+        curseur(c::Bloc::Volume, c::Action::VolumePiste, if muet { 0 } else { volume },
+            if muet { "Muet" } else { "Son" }, if muet { p.danger } else { p.encre_douce });
+        curseur(c::Bloc::Luminosite, c::Action::LuminositePiste,
+            ((crate::gui::atelier::reglages::luminosite() as u32 - 20) * 100 / 80) as u8,
+            "Lum.", p.encre_douce);
+    }
+
     // Apparence : deux segments, un reglage reel (`reglages::apparence`, lu par
     // tous les peintres du chrome et par le fond).
     {
@@ -798,7 +836,7 @@ pub(crate) fn draw_centre(mx: i32, my: i32) {
     fb::draw_text_prop(n.x as usize + 4, n.y as usize + 4,
         "Non pris en charge pour l'instant :", p.encre_tenue, petit, false);
     fb::draw_text_prop(n.x as usize + 4, n.y as usize + 19,
-        "Wi-Fi, son.", p.encre_tenue, petit, false);
+        "Wi-Fi, Bluetooth (aucun pilote).", p.encre_tenue, petit, false);
 
     // Alimentation : les memes chemins que le menu Applications.
     for action in c::ALIMENTATION {
