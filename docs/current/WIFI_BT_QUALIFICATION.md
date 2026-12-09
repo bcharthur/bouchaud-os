@@ -19,13 +19,17 @@ Branche `claude/atelier2-nocturne-20261209` (PR #416). Niveaux : **implémenté 
 | CCMP (WPA2) et AES Key Wrap via les crates RustCrypto | `src/net/wifi/ccmp.rs` | HOST |
 | WPA2 (PBKDF2/PRF/MIC) et balises 802.11 | `src/net/wifi/` | HOST, vecteurs IEEE 802.11i et RFC 2202 |
 | HCI Bluetooth (commandes, événements, amorçage, scan LE) | `src/drivers/bluetooth/hci.rs` | HOST contre un contrôleur simulé |
+| Moteur iwx : anneau RX 512×4 Kio, file de commandes déclenchée par `HBUS_TARG_WRPTR`, pompe par scrutation de `CSR_INT`, séquence ALIVE → INIT_EXTENDED_CFG → INIT_COMPLETE → config → `NVM_GET_INFO` → MAC ; branché à `pilote.rs` (étape `Pret`) | `moteur.rs`, `pilote.rs` | HOST contre un NIC/firmware **simulé** (30 tests) ; compilé ; jamais exécuté sur la carte |
+| Transport HCI sur USB : interface E0/01/01 énumérée par le pilote xHCI (interruption IN = événements, bulk IN/OUT = ACL, contrôle classe = commandes) | `xhci_active.rs` (kinds 9/10/11), `bluetooth/transport.rs` | compilé ; jamais exécuté sur un contrôleur |
+| Mise en route Intel : version TLV (boot loader / opérationnel), envoi du `.sfi`, réénumération, amorce HCI | `bluetooth/pilote.rs`, `intel.rs` | HOST (TLV, découpage) ; compilé |
+| L2CAP (fragmentation/réassemblage), SMP legacy « Just Works » (vecteurs c1/s1 de la spécification), liaison LE → appairage → chiffrement → HOGP → files d'entrée existantes | `l2cap.rs`, `smp.rs`, `lien.rs` | HOST contre un contrôleur et un périphérique **simulés** |
 
 ## Ce qui N'existe PAS (limites réelles)
 
-- **Wi-Fi** : les briques pures existent (file TFD, séquence d'init, NVM, CCMP) mais **rien n'est branché au matériel au-delà d'ALIVE** : anneau RX réel et gestion des interruptions, envoi effectif des commandes au NIC, MCC, scan (commande UMAC), authentification/association, installation des clés dans le firmware, émission/réception de données, branchement à la pile réseau, DHCP/DNS/TCP/TLS **via Wi-Fi**, reconnexion. Donc **pas de navigation Ladybird en Wi-Fi**.
-- **Bluetooth** : transport USB (point de contrôle/interruption/bulk) non branché dans la pile xHCI (aucun périphérique Bluetooth n'existe sous QEMU 8.2 pour l'essayer) ; L2CAP et SMP (appairage) non écrits ; envoi effectif du firmware (le découpage existe, pas l'envoi) ; appairage ; HID Bluetooth ; intégration à la couche d'entrée.
-- **Atelier** : pas de sélection de réseau, de mot de passe ni d'état de connexion (rien à afficher de réel avant le scan). Le centre dit « Wi-Fi, Bluetooth (aucun pilote) ».
-- Protocole Intel Bluetooth : le code de référence (Linux `btintel`, GPL-2.0) n'est pas repris ; le découpage est écrit d'après le format observé du fichier réel.
+- **Wi-Fi** : au-delà de `NVM_GET_INFO` rien n'est écrit : MCC, **scan** (commande UMAC), authentification/association, installation des clés, émission/réception de données, branchement à la pile réseau, DHCP/DNS/TCP/TLS **via Wi-Fi**, reconnexion. Donc **pas de navigation Ladybird en Wi-Fi**. Le moteur n'a jamais parlé à une vraie carte : la sortie de `INIT_COMPLETE`/`NVM_GET_INFO` sur le firmware réel est inconnue.
+- **Bluetooth** : jamais exécuté sur un contrôleur réel (aucun Bluetooth sous QEMU 8.2). Pas de LE Secure Connections (seulement legacy Just Works), pas de reconnexion avec LTK mémorisée, pas d'autre profil que HOGP clavier/souris d'amorçage. Le clavier/souris à appairer doit accepter l'appairage legacy.
+- **Atelier** : pas de sélection de réseau, de mot de passe ni d'état de connexion. Le centre dit « Wi-Fi, Bluetooth (aucun pilote) ».
+- Protocole Intel Bluetooth : le code de référence (Linux `btintel`, GPL-2.0) n'est pas repris ; la séquence suit le format observé du fichier et la documentation.
 
 ## Procédure de qualification physique (Trigkey, à lancer par Arthur)
 
@@ -49,7 +53,18 @@ Une fois le candidat installé sur le Trigkey (action du labo, avec ton autorisa
 
 Lecture du diagnostic (`BOUCHAUD_IWX etape=… statut=…` sur la télémétrie UDP 2223 / `bplab telemetrie`) : `Detecte` (carte vue) → `BarMappe` → `FirmwareLu` → `MaterielPret` (réveil et horloge MAC OK) → `DmaAlloue` → `FirmwareLance` (context info remis) → `Alive` (le firmware a répondu). Un échec à `FirmwareLance` avec `csr_int=…` est une erreur du firmware : joindre la valeur.
 
-Étapes **non qualifiables aujourd'hui** (code absent) : recherche des réseaux, connexion, navigation sans Ethernet, détection Bluetooth, appairage, reconnexion.
+`wifi demarre` va désormais jusqu'à `etape=Pret` (journal : `mac=…`) ; un échec dit l'étape (`Alive` + `ECHEC=` : INIT_COMPLETE ou NVM non reçus dans le délai).
+
+Bluetooth (terminal d'Atelier), à lancer dans l'ordre :
+
+| Étape | Commande | Attendu | Si ça échoue |
+|---|---|---|---|
+| 1. Contrôleur + firmware | `bluetooth demarre` | `etape=Amorce`, journal `BOUCHAUD_BT etape=… adresse=…` | `ECHEC=` dit l'étape (détection, version, envoi, réénumération, amorce) ; joindre la ligne `BOUCHAUD_BT` |
+| 2. Scan LE | `bluetooth scan` | adresses des périphériques à proximité | 0 périphérique : mettre le clavier en mode appairage |
+| 3. Appairage + HID | `bluetooth connecte AA:BB:CC:DD:EE:FF 60` | `etat=Actif evenements_d_entree=N` ; les touches/mouvements arrivent dans Atelier | message d'échec (appairage refusé, chiffrement refusé, HOGP) |
+| 4. État | `bluetooth etat` | étape et pertes d'événements | |
+
+Étapes **non qualifiables aujourd'hui** (code absent) : recherche des réseaux Wi-Fi, connexion Wi-Fi, navigation Ladybird sans Ethernet, reconnexion Bluetooth.
 
 ## Commandes de contrôle côté hôte (sans matériel)
 
