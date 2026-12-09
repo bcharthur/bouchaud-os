@@ -495,6 +495,7 @@ fn peins_calque(toile: &mut Toile, calque: &Calque, etat: &Etat) {
     match calque.element {
         Element::Fond => peins_fond(toile),
         Element::Filigrane => peins_filigrane(toile),
+        Element::Widget => {}
         Element::Icone(index) => peins_icone(toile, index, etat),
         Element::BarreHaute => peins_barre_haute(toile, etat),
         Element::Fenetre(index) => {

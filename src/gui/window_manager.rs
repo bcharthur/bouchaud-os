@@ -194,6 +194,10 @@ fn plan_de_scene(
         ));
     }
 
+    // BOUCHAUD_ATELIER2_WIDGET_V1 : le widget horloge, sous les fenetres.
+    let (wx, wy, ww, wh) = widgets::widget_rect();
+    calques.push(Calque::transparent(Element::Widget, Rect::neuf(wx as i32, wy as i32, ww as u32, wh as u32)));
+
     // BOUCHAUD_ATELIER_VERRE_V1 : la barre du haut et le dock sont du VERRE.
     // Declares opaques, ils masqueraient le fond que leur translucidite montre :
     // le culling sauterait le fond sous eux et le verre se melangerait a la
@@ -266,6 +270,7 @@ fn dessine_calque(
         Element::Fond => widgets::draw_fond(),
         Element::Filigrane => widgets::draw_filigrane(),
         Element::Icone(index) => widgets::draw_icone(index),
+        Element::Widget => widgets::draw_widget(),
         Element::BarreHaute => widgets::draw_barre_haute(wins, centre_ouvert,
             menu_open && window::menu_depuis_barre(), mx, my),
         Element::Fenetre(index) => {
@@ -1528,6 +1533,7 @@ fn boucle() {
             let signature = (dt.minute, dt.hour, lien as u8,
                 crate::net::qualite_lien().vitesse_mbps as u32);
             let change = besoin_seconde || signature != signature_horloge;
+            let minute_change = (signature.0, signature.1) != (signature_horloge.0, signature_horloge.1);
             signature_horloge = signature;
             periode_horloge = if besoin_seconde {
                 PERIODE_HORLOGE_MS
@@ -1542,6 +1548,10 @@ fn boucle() {
                 }
                 horloge_seule = !sale;
                 sale = true;
+                if minute_change {
+                    let (wx, wy, ww, wh) = widgets::widget_rect();
+                    degats.ajoute(Origine::Icone, Rect::neuf(wx as i32, wy as i32, ww as u32, wh as u32));
+                }
                 // BOUCHAUD_GUI_TOPBAR_DAMAGE_V1 : la barre du HAUT. Voir
                 // `barre_haute_rect`. La barre du bas n'a rien qui bouge tout seul.
                 for (rect, cible) in transition::tic_horloge(fb::width() as u32).iter() {
@@ -1574,10 +1584,14 @@ fn boucle() {
             // recompose en entier (voir `Degats::etend_aux`).
             {
                 let (l, b) = (fb::width() as u32, BAR_H as u32);
-                let mut zones = [Rect::default(); 4];
+                let mut zones = [Rect::default(); 5];
                 zones[0] = barre_haute_rect();
                 let dock = window::agencement_dock(&wins, mx, my).cadre;
                 zones[1] = depuis_boite(dock);
+                {
+                    let (wx, wy, ww, wh) = widgets::widget_rect();
+                    zones[4] = Rect::neuf(wx as i32 + 10, wy as i32 + 2, ww as u32 - 20, wh as u32 - 20);
+                }
                 if menu_open { zones[2] = depuis_widget(menu_rect()); }
                 if centre_ouvert { zones[3] = depuis_boite(crate::gui::atelier::centre::cadre(l, b)); }
                 degats.etend_aux(&zones);
@@ -2926,6 +2940,20 @@ fn handle_click(
                 degats.ajoute(Origine::Menu, rect_action_centre(c::Action::Diagnostic));
                 return;
             }
+            Some(segment @ (c::Action::ApparenceClaire | c::Action::ApparenceSombre)) => {
+                use crate::gui::atelier::theme::Apparence;
+                let apparence = if segment == c::Action::ApparenceSombre {
+                    Apparence::Sombre
+                } else {
+                    Apparence::Claire
+                };
+                // Tout change : fond, verre, fenetres. Le fond est regenere
+                // une fois pour l'apparence (cache de `atelier::fond`).
+                if crate::gui::atelier::reglages::regle_apparence(apparence) {
+                    degats.tout();
+                }
+                return;
+            }
             Some(segment @ (c::Action::AnimationsNormales | c::Action::AnimationsReduites
                 | c::Action::AnimationsAucune)) => {
                 use crate::gui::atelier::animations::Mode;
@@ -3327,6 +3355,7 @@ mod profil_trames {
             Element::Fond => 0,
             Element::Filigrane => 1,
             Element::Icone(_) => 2,
+            Element::Widget => 1,
             Element::BarreHaute => 3,
             Element::Fenetre(_) | Element::Fantome(_) => 4,
             Element::Menu => 5,

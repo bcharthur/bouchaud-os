@@ -43,17 +43,20 @@ pub enum Bloc {
     Reseau,
     Affichage,
     Diagnostic,
+    /// Apparence : claire ou sombre (BOUCHAUD_ATELIER2_THEME_V1).
+    Apparence,
     Animations,
     Indisponibles,
     Alimentation,
 }
 
 /// Hauteur de chaque bloc, dans l'ordre d'affichage.
-pub const BLOCS: [(Bloc, u32); 7] = [
+pub const BLOCS: [(Bloc, u32); 8] = [
     (Bloc::Titre, 24),
     (Bloc::Reseau, 58),
     (Bloc::Affichage, 44),
     (Bloc::Diagnostic, 44),
+    (Bloc::Apparence, 44),
     (Bloc::Animations, 44),
     (Bloc::Indisponibles, 34),
     (Bloc::Alimentation, 62),
@@ -64,6 +67,9 @@ pub const BLOCS: [(Bloc, u32); 7] = [
 pub enum Action {
     /// Affiche ou masque le compteur de trames dans la barre du haut.
     Diagnostic,
+    /// Apparence du bureau : claire, sombre.
+    ApparenceClaire,
+    ApparenceSombre,
     /// Mouvement des fenetres : normal, reduit (fondu seul), aucun.
     AnimationsNormales,
     AnimationsReduites,
@@ -74,11 +80,15 @@ pub enum Action {
     QuitterBureau,
 }
 
-pub const ACTIONS: [Action; 7] = [
+pub const ACTIONS: [Action; 9] = [
     Action::Diagnostic,
+    Action::ApparenceClaire, Action::ApparenceSombre,
     Action::AnimationsNormales, Action::AnimationsReduites, Action::AnimationsAucune,
     Action::Redemarrer, Action::Eteindre, Action::QuitterBureau,
 ];
+
+/// Les deux segments du reglage d'apparence, de gauche a droite.
+pub const SEGMENTS_APPARENCE: [Action; 2] = [Action::ApparenceClaire, Action::ApparenceSombre];
 
 /// Les trois segments du reglage de mouvement, de gauche a droite.
 pub const SEGMENTS_ANIMATIONS: [Action; 3] =
@@ -146,6 +156,13 @@ pub fn bloc(l: u32, barre: u32, quel: Bloc) -> Boite {
 pub fn boite_action(l: u32, barre: u32, action: Action) -> Boite {
     match action {
         Action::Diagnostic => bloc(l, barre, Bloc::Diagnostic),
+        Action::ApparenceClaire | Action::ApparenceSombre => {
+            let a = bloc(l, barre, Bloc::Apparence);
+            let rang = SEGMENTS_APPARENCE.iter().position(|x| *x == action).unwrap_or(0) as i32;
+            let n = SEGMENTS_APPARENCE.len() as i32;
+            let x0 = a.x + a.w - 8 - n * SEGMENT_L;
+            Boite { x: x0 + rang * SEGMENT_L, y: a.y + (a.h - SEGMENT_H) / 2, w: SEGMENT_L, h: SEGMENT_H }
+        }
         Action::AnimationsNormales | Action::AnimationsReduites | Action::AnimationsAucune => {
             let a = bloc(l, barre, Bloc::Animations);
             let rang = SEGMENTS_ANIMATIONS.iter().position(|x| *x == action).unwrap_or(0) as i32;

@@ -850,3 +850,20 @@ fn l_historique_reste_borne() {
     }
     assert_eq!(n, 32, "32 retours au plus");
 }
+
+#[test]
+fn le_centre_porte_un_reglage_d_apparence_reel() {
+    for (l, h) in ECRANS_CENTRE {
+        let b = 30;
+        let claire = centre::boite_action(l, b, centre::Action::ApparenceClaire);
+        let sombre = centre::boite_action(l, b, centre::Action::ApparenceSombre);
+        let bloc = centre::bloc(l, b, centre::Bloc::Apparence);
+        assert!(dans(claire, bloc) && dans(sombre, bloc), "{l}x{h}: segments dans leur bloc");
+        assert!(claire.x + claire.w <= sombre.x, "claire a gauche de sombre");
+        assert_eq!(centre::action_sous(l, b, claire.x + 2, claire.y + 2), Some(centre::Action::ApparenceClaire));
+        assert_eq!(centre::action_sous(l, b, sombre.x + 2, sombre.y + 2), Some(centre::Action::ApparenceSombre));
+        assert!(dans(Boite8(centre::cadre(l, b)).0, centre::empreinte(l, b)));
+    }
+}
+
+struct Boite8(dock::Boite);
