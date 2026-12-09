@@ -940,7 +940,7 @@ fn proc_meminfo() -> Vec<u8> {
     let (total_kb, libre_kb) = (total * 4, libres * 4);
     alloc::format!(
         "MemTotal:       {:>8} kB\nMemFree:        {:>8} kB\nMemAvailable:   {:>8} kB\nSwapTotal:             0 kB\nSwapFree:              0 kB\n",
-        total_kb, libre_kb, libre_kb
+        total_kb, libre_kb, libre_kb + crate::kernel::clean_page_cache::indice_recuperables() as u64 * 4
     ).into_bytes()
 }
 

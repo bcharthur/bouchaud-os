@@ -5,10 +5,10 @@ use politique::*;
 
 #[test]
 fn les_filigranes_suivent_la_formule_de_linux() {
-    // 1 Gio = 262 144 pages : sqrt(1 048 576 * 16) = 4096 Kio = 1024 pages.
+    // 1 Gio = 262 144 pages : sqrt(1 048 576 * 16) = 4096 Kio = 1024 pages ; + 1 % / 2 % de la memoire.
     let f = filigranes(262_144);
     assert_eq!(f.min, 1024);
-    assert_eq!((f.bas, f.haut), (1280, 1536));
+    assert_eq!((f.bas, f.haut), (1024 + 2621, 1024 + 5242));
     // 16 Gio : sqrt(16 777 216 * 16) = 16 384 Kio = 4096 pages.
     assert_eq!(filigranes(4_194_304).min, 4096);
     // Plancher pour une toute petite machine.
@@ -70,4 +70,14 @@ fn simulation_la_reserve_remonte_sans_depasser_le_seuil_haut_de_plus_d_un_lot() 
         assert!(tours < 100, "ne converge pas");
     }
     assert!(libres >= f.haut && libres <= f.haut + LOT_MAX, "libres={libres}");
+}
+
+#[test]
+fn la_periode_se_raccourcit_a_l_approche_du_seuil() {
+    let f = filigranes(262_144);
+    assert_eq!(periode_tics(f.haut * 10, f), 250);
+    assert_eq!(periode_tics(f.haut * 4, f), 50);
+    assert_eq!(periode_tics(f.haut, f), 10);
+    assert_eq!(periode_tics(0, f), 2);
+    assert!(periode_tics(0, f) < periode_tics(f.haut * 10, f));
 }

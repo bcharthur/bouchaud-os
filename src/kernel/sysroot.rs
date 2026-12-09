@@ -215,7 +215,7 @@ fn install_proc() {
         "meminfo",
         &format!(
             "MemTotal:       {:>8} kB\nMemFree:        {:>8} kB\nMemAvailable:   {:>8} kB\nSwapTotal:             0 kB\nSwapFree:              0 kB\n",
-            total_kb, free_kb, free_kb
+            total_kb, free_kb, free_kb + crate::kernel::clean_page_cache::indice_recuperables() as u64 * 4
         ),
         0o444,
     );

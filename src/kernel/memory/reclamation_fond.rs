@@ -8,7 +8,7 @@
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use super::reclamation_politique::{decide, filigranes, Decision};
+use super::reclamation_politique::{decide, filigranes, periode_tics, Decision};
 
 static PASSAGES: AtomicU64 = AtomicU64::new(0);
 static CAMPAGNES: AtomicU64 = AtomicU64::new(0);
@@ -29,6 +29,8 @@ fn fil() -> ! {
     // Laisser le bureau s'installer : la recuperation n'a rien a faire au boot.
     crate::kernel::task::sleep_ticks(5_000);
     let mut actif = false;
+    let mut libres_debut = 0u64;
+    let mut rendues_campagne = 0u64;
     {
         let (_, total) = crate::kernel::vmm::frame_stats_relaxed();
         let f = filigranes(total);
@@ -42,20 +44,33 @@ fn fil() -> ! {
         let (decision, suivant) = decide(libres, f, actif);
         if suivant && !actif {
             CAMPAGNES.fetch_add(1, Ordering::Relaxed);
+            libres_debut = libres;
+            rendues_campagne = 0;
+        }
+        if actif && !suivant {
+            // Fin de campagne (seuil haut atteint ou plus rien a rendre) : les chiffres se relisent.
+            let n = CAMPAGNES.load(Ordering::Relaxed);
+            if n <= 32 {
+                crate::serial_println!(
+                    "BOUCHAUD_KRECLAIMD campagne={} libres_debut={} libres_fin={} rendues={} haut={}",
+                    n, libres_debut, libres, rendues_campagne, f.haut
+                );
+            }
         }
         actif = suivant;
         match decision {
-            Decision::Dormir => crate::kernel::task::sleep_ticks(200),
+            Decision::Dormir => crate::kernel::task::sleep_ticks(periode_tics(libres, f)),
             Decision::Recuperer(n) => {
                 let rendues = crate::kernel::memory_pressure::reclaim_now(n as usize) as u64;
                 PAGES_RENDUES.fetch_add(rendues, Ordering::Relaxed);
+                rendues_campagne += rendues;
                 if rendues == 0 {
                     // Rien de recuperable : inutile de boucler a vide, on laisse la main.
                     EPUISE.fetch_add(1, Ordering::Relaxed);
                     actif = false;
                     crate::kernel::task::sleep_ticks(500);
                 } else {
-                    crate::kernel::task::sleep_ticks(5);
+                    crate::kernel::task::sleep_ticks(1);
                 }
             }
         }

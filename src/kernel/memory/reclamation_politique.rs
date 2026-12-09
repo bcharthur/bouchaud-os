@@ -29,16 +29,27 @@ pub fn racine_entiere(n: u64) -> u64 {
     x
 }
 
-/// Filigranes d'une machine de `pages_total` pages : `min = sqrt(Kio * 16) / 4` pages,
-/// `bas = min * 5/4`, `haut = min * 3/2`, avec un plancher de 128 pages.
+/// Filigranes d'une machine de `pages_total` pages : `min = sqrt(Kio * 16) / 4` pages (Linux),
+/// `bas = min + 1 %` et `haut = min + 2 %` de la memoire (le `watermark_scale_factor` de Linux,
+/// pris large : sans swap, une rafale d'allocations -- le navigateur -- ne peut etre absorbee
+/// que par une reserve deja prete). Plancher de 128 pages pour `min`.
 pub fn filigranes(pages_total: u64) -> Filigranes {
     let kio = pages_total.saturating_mul(4);
     let min = (racine_entiere(kio.saturating_mul(16)) / 4).max(128);
-    Filigranes { min, bas: min * 5 / 4, haut: min * 3 / 2 }
+    Filigranes { min, bas: min + pages_total / 100, haut: min + pages_total / 50 }
+}
+
+/// Periode de reveil du fil en tics (1 ms) : d'autant plus courte que la reserve est proche du
+/// seuil, pour suivre une rafale ; longue quand la memoire est abondante.
+pub fn periode_tics(libres: u64, f: Filigranes) -> u64 {
+    if libres >= f.haut.saturating_mul(8) { 250 }
+    else if libres >= f.haut.saturating_mul(3) { 50 }
+    else if libres >= f.haut { 10 }
+    else { 2 }
 }
 
 /// Lot maximal recupere en un tour : borne le temps passe sous les verrous du cache.
-pub const LOT_MAX: u64 = 128;
+pub const LOT_MAX: u64 = 512;
 
 /// Ce que le fil fait a ce tour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
