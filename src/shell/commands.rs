@@ -1367,6 +1367,31 @@ pub fn wifi(argc: usize, argv: &[&str]) -> i32 {
     }
 }
 
+pub fn bluetooth(argc: usize, argv: &[&str]) -> i32 {
+    use crate::drivers::bluetooth::{hci, pilote, transport::Usb};
+    let sous = if argc > 1 { argv[1] } else { "etat" };
+    match sous {
+        "etat" => { println!("{}", pilote::resume()); 0 }
+        "demarre" => {
+            let e = pilote::demarre();
+            println!("{}", pilote::resume());
+            if e >= pilote::Etape::Amorce { 0 } else { 1 }
+        }
+        "scan" => match hci::scanne(&mut Usb, 400) {
+            Ok(v) => {
+                for p in &v {
+                    let a = p.adresse;
+                    println!("{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} rssi={}", a[0], a[1], a[2], a[3], a[4], a[5], p.rssi);
+                }
+                println!("{} peripherique(s)", v.len());
+                0
+            }
+            Err(e) => { println!("bluetooth: scan : {:?}", e); 1 }
+        },
+        _ => { println!("usage: bluetooth [etat|demarre|scan]"); 1 }
+    }
+}
+
 pub fn date() {
     let dt = crate::arch::x86_64::rtc::now();
     println!(

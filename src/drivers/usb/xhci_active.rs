@@ -2531,6 +2531,72 @@ fn enrich_hid_descriptor(
     }
 }
 
+/// Interface Bluetooth HCI (classe E0, sous-classe 01, protocole 01), alternat 0 :
+/// point interruption IN (evenements, kind 9) et bulk IN (ACL, kind 10). Le bulk OUT
+/// (ACL sortant) est retenu a part par `bt_note_bulk_out`.
+fn bluetooth_descripteurs(bytes: &[u8], sortie: &mut [HidDescriptor]) -> usize {
+    let (mut offset, mut dans, mut n, mut iface) = (0usize, false, 0usize, 0u8);
+    while offset + 2 <= bytes.len() {
+        let len = bytes[offset] as usize;
+        if len < 2 || offset + len > bytes.len() { break; }
+        match bytes[offset + 1] {
+            4 if len >= 9 => {
+                iface = bytes[offset + 2];
+                dans = bytes[offset + 3] == 0 && bytes[offset + 5] == 0xE0 && bytes[offset + 6] == 1 && bytes[offset + 7] == 1;
+            }
+            5 if dans && len >= 7 => {
+                let (adr, attr) = (bytes[offset + 2], bytes[offset + 3] & 3);
+                let mps = u16::from_le_bytes([bytes[offset + 4], bytes[offset + 5]]) & 0x07ff;
+                let kind = match (adr & 0x80 != 0, attr) { (true, 3) => 9, (true, 2) => 10, _ => 0 };
+                if kind != 0 && n < sortie.len() {
+                    sortie[n] = HidDescriptor {
+                        interface: iface, subclass: 1, protocol: 0, kind, classe_par_rapport: true,
+                        report_len: 0, report_id: 0, endpoint_address: adr, max_packet: mps, interval: bytes[offset + 6],
+                    };
+                    n += 1;
+                } else if adr & 0x80 == 0 && attr == 2 {
+                    BT_BULK_OUT.store(adr as usize, Ordering::Relaxed);
+                }
+            }
+            _ => {}
+        }
+        offset += len;
+    }
+    if n > 0 { BT_ENUM.fetch_add(1, Ordering::Relaxed); }
+    n
+}
+
+/// Nombre d'enumerations de controleurs Bluetooth (change quand le firmware redemarre le dispositif).
+pub static BT_ENUM: AtomicUsize = AtomicUsize::new(0);
+
+/// Adresse du point bulk OUT du controleur Bluetooth (0 = aucun).
+static BT_BULK_OUT: AtomicUsize = AtomicUsize::new(0);
+
+/// Controleur Bluetooth USB pret (point d'evenements arme) ?
+pub fn bt_present() -> bool {
+    for ic in 0..nombre_controleurs() {
+        if let Some(j) = attends_controleur(Proprietaire::Bluetooth, ic, 50_000_000) {
+            if j.hids[..j.hid_count].iter().any(|e| e.kind == 9 && e.active) { return true; }
+        }
+    }
+    false
+}
+
+/// Envoie une commande HCI (sans octet H4) par controle classe : bmRequestType 0x20, bRequest 0.
+pub fn bt_envoie_commande(octets: &[u8]) -> bool {
+    for ic in 0..nombre_controleurs() {
+        let Some(mut j) = attends_controleur(Proprietaire::Bluetooth, ic, 200_000_000) else { continue };
+        let c: &mut Controller = &mut j;
+        let Some(slot) = c.hids[..c.hid_count].iter().find(|e| e.kind == 9 && e.active).map(|e| e.slot_id as usize) else { continue };
+        let Some(mut device) = c.devices.get_mut(slot).and_then(|d| d.take()) else { return false };
+        let setup = setup_packet(0x20, 0, 0, 0, octets.len() as u16);
+        let r = control_transfer_sortant(c, &mut device, setup, octets, 200_000_000);
+        c.devices[slot] = Some(device);
+        return r.is_ok();
+    }
+    false
+}
+
 fn parse_hid_descriptors(bytes: &[u8], output: &mut [HidDescriptor]) -> (u8, usize) {
     if bytes.len() < 9 || bytes[1] != 2 {
         return (0, 0);
@@ -2663,7 +2729,9 @@ fn configure_hids(
         return Ok(0);
     }
     for descriptor in descriptors.iter_mut() {
-        enrich_hid_descriptor(controller, device, descriptor);
+        if descriptor.kind < 9 {
+            enrich_hid_descriptor(controller, device, descriptor);
+        }
     }
     let available = MAX_HID_ENDPOINTS_PER_CONTROLLER.saturating_sub(controller.hid_count);
     let wanted = descriptors.len().min(available);
@@ -2742,7 +2810,11 @@ fn configure_hids(
         let Some((buffer_phys, buffer_virt)) = alloc_zeroed(4096) else {
             continue;
         };
-        let buffer_len = (descriptor.max_packet as usize).clamp(3, 64);
+        let buffer_len = if kind >= 9 {
+            (descriptor.max_packet as usize).clamp(3, 512)
+        } else {
+            (descriptor.max_packet as usize).clamp(3, 64)
+        };
         let ep_ctx = context_ptr(
             device.in_ctx_virt,
             controller.context_size,
@@ -2750,9 +2822,9 @@ fn configure_hids(
         );
         fill_endpoint_context(
             ep_ctx,
-            7, // Interrupt IN
+            if kind == 10 { 6 } else { 7 }, // Bulk IN (ACL) ou Interrupt IN
             descriptor.max_packet,
-            xhci_interval(device.speed, descriptor.interval),
+            if kind == 10 { 0 } else { xhci_interval(device.speed, descriptor.interval) },
             &ring,
         );
         add_flags |= 1u32 << dci;
@@ -2852,7 +2924,9 @@ fn configure_hids(
                 device.slot_id, interface, boot as u8,
             );
         }
-        set_idle(controller, device, interface);
+        if controller.hids[index].kind < 9 {
+            set_idle(controller, device, interface);
+        }
         // LE TEMOIN EST UNE PREUVE, PAS UNE DECORATION.
         //
         // Sur un clavier d'amorcage, allumer le verrouillage numerique est le
@@ -3389,7 +3463,8 @@ fn enumerate_device(controller: &mut Controller, chemin: Chemin, file: &mut File
         core::slice::from_raw_parts(device.control_virt as *const u8, config_len)
     };
     let blackbox_descriptor = parse_blackbox_storage_descriptor(config_slice);
-    let (configuration_value, hid_count) = parse_hid_descriptors(config_slice, &mut descriptors);
+    let (configuration_value, mut hid_count) = parse_hid_descriptors(config_slice, &mut descriptors);
+    hid_count += bluetooth_descripteurs(config_slice, &mut descriptors[hid_count..]);
     // LE DESCRIPTEUR EST LU MAINTENANT, PAS PLUS TARD.
     //
     // `config_slice` designe le tampon de controle du peripherique, que le
@@ -4256,6 +4331,10 @@ fn process_hid_event(controller: &mut Controller, event: Trb) {
                 }
                 verdict
             }
+            9 | 10 => {
+                crate::drivers::bluetooth::transport::recu(controller.hids[index].kind, data);
+                Verdict::Analyse
+            }
             _ => Verdict::Refuse,
         };
         let accepted = verdict.analyse();
@@ -4429,7 +4508,7 @@ fn veille_points_hid(controller: &mut Controller) {
     let maintenant = crate::kernel::timer::monotonic_ns();
     for index in 0..controller.hid_count {
         let ep = controller.hids[index];
-        if !ep.active { continue; }
+        if !ep.active || ep.kind >= 9 { continue; }
 
         let silence = maintenant.saturating_sub(ep.dernier_evenement_ns);
         if silence < SENTINELLE_APRES_NS { continue; }
@@ -4743,6 +4822,8 @@ fn repli_ep0_un_point(
         // session. Le chien de garde tente d'abord la reparation ; il ne pose
         // `interrupt_in_casse` que lorsqu'elle a echoue.
         let ep_courant = controller.hids[index];
+        // Bluetooth (kind >= 9) : un controleur muet n'est pas en panne, et GET_REPORT n'a pas de sens.
+        if ep_courant.kind >= 9 { continue; }
         let silence = maintenant.saturating_sub(ep_courant.dernier_evenement_ns);
         let sentinelle = (ep_courant.kind == 1 || ep_courant.kind == 2)
             && ep_courant.evenements != 0

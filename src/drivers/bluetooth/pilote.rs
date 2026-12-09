@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Mise en route du controleur Bluetooth Intel (AX200) sur USB (BOUCHAUD_BT_PILOTE_V1) :
+//! detection, version, telechargement du firmware si le controleur est en boot loader,
+//! redemarrage, amorce HCI (reset, version, adresse). Etat lisible par `bluetooth etat`.
+//!
+//! NIVEAU : compile. Pures couches testees sur l'hote ; AUCUNE execution sur controleur reel.
+
+extern crate alloc;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::sync::atomic::Ordering;
+
+use super::hci::{self, Transport};
+use super::intel::{self, Mode, Sfi};
+use super::transport::{self, Usb};
+use crate::drivers::xhci_active;
+use crate::kernel::sync::SleepMutex;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Etape { Aucune, Detecte, VersionLue, FirmwareCharge, Operationnel, Amorce }
+
+struct Etat { etape: Etape, echec: Option<String>, adresse: Option<[u8; 6]>, version: Vec<u8> }
+
+static ETAT: SleepMutex<Etat> = SleepMutex::new(Etat { etape: Etape::Aucune, echec: None, adresse: None, version: Vec::new() });
+
+fn echec(e: Etape, r: String) -> Etape {
+    crate::serial_println!("BOUCHAUD_BT etape={:?} statut=ECHEC raison={}", e, r);
+    let mut s = ETAT.lock();
+    s.echec = Some(r);
+    e
+}
+
+fn etape(e: Etape, d: &str) -> Etape {
+    crate::serial_println!("BOUCHAUD_BT etape={:?} statut=OK {}", e, d);
+    let mut s = ETAT.lock();
+    s.etape = e;
+    s.echec = None;
+    e
+}
+
+fn attend_ms(ms: u64) {
+    let fin = crate::kernel::timer::monotonic_ns() + ms * 1_000_000;
+    while crate::kernel::timer::monotonic_ns() < fin {
+        xhci_active::poll();
+        core::hint::spin_loop();
+    }
+}
+
+fn attend_present(ms: u64, apres_generation: usize) -> bool {
+    let fin = crate::kernel::timer::monotonic_ns() + ms * 1_000_000;
+    loop {
+        if xhci_active::BT_ENUM.load(Ordering::Relaxed) > apres_generation && xhci_active::bt_present() { return true; }
+        if crate::kernel::timer::monotonic_ns() >= fin { return false; }
+        attend_ms(20);
+    }
+}
+
+pub fn demarre() -> Etape {
+    ETAT.lock().echec = None;
+    let g0 = xhci_active::BT_ENUM.load(Ordering::Relaxed).saturating_sub(1);
+    if !attend_present(3000, g0) {
+        return echec(Etape::Aucune, String::from("aucun controleur Bluetooth USB (classe E0/01/01) enumere"));
+    }
+    etape(Etape::Detecte, "controleur HCI USB arme");
+    let mut t = Usb;
+    // Le reset standard peut etre refuse par un boot loader : on ne s'y arrete pas.
+    let _ = hci::execute(&mut t, hci::OP_RESET, &[], 300);
+    let version = match hci::execute(&mut t, intel::OP_LIRE_VERSION_INTEL, &[0xFF], 300) {
+        Ok(v) => v,
+        Err(e) => return echec(Etape::Detecte, alloc::format!("version Intel : {:?}", e)),
+    };
+    ETAT.lock().version = version.clone();
+    let mode = intel::mode_depuis_version_tlv(&version);
+    etape(Etape::VersionLue, &alloc::format!("mode={:?} octets={}", mode, version.len()));
+    match mode {
+        Some(Mode::Operationnel) => {}
+        Some(Mode::BootLoader) => {
+            let Some(octets) = crate::drivers::iwx::pilote::lit_firmware(intel::CHEMIN_SFI) else {
+                return echec(Etape::VersionLue, alloc::format!("firmware absent : {}", intel::CHEMIN_SFI));
+            };
+            let sfi = match Sfi::analyse(octets) {
+                Ok(s) => s,
+                Err(e) => return echec(Etape::VersionLue, alloc::format!("firmware invalide : {:?}", e)),
+            };
+            let g = xhci_active::BT_ENUM.load(Ordering::Relaxed);
+            let cmds = sfi.commandes_secure_send();
+            // Les Command Complete des morceaux arrivent en asynchrone : on les vide au fil de l'eau.
+            for (i, c) in cmds.iter().enumerate() {
+                if !t.envoie_commande(c) {
+                    return echec(Etape::VersionLue, alloc::format!("envoi du morceau {}/{}", i, cmds.len()));
+                }
+                while transport::prend_evenement().is_some() {}
+            }
+            if !t.envoie_commande(&sfi.commande_demarrage()) {
+                return echec(Etape::VersionLue, String::from("envoi de la commande de demarrage"));
+            }
+            etape(Etape::FirmwareCharge, &alloc::format!("{} morceaux envoyes", cmds.len()));
+            // Le controleur se reenumere sous son firmware.
+            attend_ms(500);
+            if !attend_present(15_000, g) {
+                return echec(Etape::FirmwareCharge, String::from("le controleur ne s'est pas reenumere apres le demarrage"));
+            }
+        }
+        other => return echec(Etape::VersionLue, alloc::format!("mode inattendu {:?}", other)),
+    }
+    etape(Etape::Operationnel, "firmware operationnel");
+    match hci::amorce(&mut t, 300) {
+        Ok(i) => {
+            ETAT.lock().adresse = Some(i.adresse);
+            let a = i.adresse;
+            etape(Etape::Amorce, &alloc::format!("hci={} fabricant={} adresse={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", i.version_hci, i.fabricant, a[0], a[1], a[2], a[3], a[4], a[5]))
+        }
+        Err(e) => echec(Etape::Operationnel, alloc::format!("amorce HCI : {:?}", e)),
+    }
+}
+
+pub fn resume() -> String {
+    let s = ETAT.lock();
+    alloc::format!("etape={:?} evenements_perdus={}{}", s.etape, transport::evenements_perdus(),
+        match &s.echec { Some(r) => alloc::format!(" ECHEC={}", r), None => String::new() })
+}

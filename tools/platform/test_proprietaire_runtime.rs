@@ -114,6 +114,7 @@ fn chaque_proprietaire_a_un_code_et_un_nom_stables() {
         Proprietaire::VidageBlackbox,
         Proprietaire::Enumeration,
         Proprietaire::Diagnostic,
+        Proprietaire::Bluetooth,
     ] {
         assert_eq!(Proprietaire::depuis_code(qui.code()), qui);
         assert!(!qui.nom().is_empty());

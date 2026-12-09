@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Transport HCI sur USB (BOUCHAUD_BT_TRANSPORT_V1) : commandes par controle
+//! classe (`xhci_active::bt_envoie_commande`), evenements et ACL recus par les
+//! points interruption/bulk IN armes par le pilote xHCI et deposes ici.
+//!
+//! NIVEAU : compile. Jamais execute sur un controleur reel.
+
+extern crate alloc;
+use alloc::collections::VecDeque;
+use alloc::vec::Vec;
+
+use super::hci::Transport;
+use crate::kernel::sync::SpinLock;
+
+const PROFONDEUR: usize = 64;
+
+struct Files {
+    evenements: VecDeque<Vec<u8>>,
+    acl: VecDeque<Vec<u8>>,
+    perdus: u32,
+}
+
+static FILES: SpinLock<Files> = SpinLock::new(Files { evenements: VecDeque::new(), acl: VecDeque::new(), perdus: 0 });
+
+/// Appele par le pilote xHCI pour chaque transfert termine (kind 9 : evenement, 10 : ACL).
+pub fn recu(kind: u8, donnees: &[u8]) {
+    if donnees.is_empty() { return; }
+    let mut f = FILES.lock();
+    let file = if kind == 9 { &mut f.evenements } else { &mut f.acl };
+    if file.len() >= PROFONDEUR {
+        file.pop_front();
+        f.perdus += 1;
+        // `file` emprunte `f` : le compteur est incremente apres.
+    }
+    let file = if kind == 9 { &mut f.evenements } else { &mut f.acl };
+    file.push_back(donnees.to_vec());
+}
+
+pub fn evenements_perdus() -> u32 { FILES.lock().perdus }
+
+pub fn prend_evenement() -> Option<Vec<u8>> { FILES.lock().evenements.pop_front() }
+pub fn prend_acl() -> Option<Vec<u8>> { FILES.lock().acl.pop_front() }
+
+/// Le controleur USB reel, vu comme un `Transport` HCI.
+pub struct Usb;
+
+impl Transport for Usb {
+    fn envoie_commande(&mut self, octets: &[u8]) -> bool {
+        crate::drivers::xhci_active::bt_envoie_commande(octets)
+    }
+    fn lit_evenement(&mut self) -> Option<Vec<u8>> {
+        // Les evenements arrivent par la scrutation HID ; on laisse le temps de passer.
+        for _ in 0..20 {
+            if let Some(e) = prend_evenement() { return Some(e); }
+            crate::drivers::xhci_active::poll();
+            let fin = crate::kernel::timer::monotonic_ns() + 1_000_000;
+            while crate::kernel::timer::monotonic_ns() < fin { core::hint::spin_loop(); }
+        }
+        None
+    }
+}

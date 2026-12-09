@@ -111,3 +111,27 @@ impl Sfi {
         commande(OP_RESET_INTEL, &p)
     }
 }
+
+/// Mode du controleur, d'apres la reponse TLV a `0xFC05` (type 0x1C : 1 = boot loader,
+/// 3 = firmware operationnel).
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Mode { BootLoader, Operationnel, Inconnu(u8) }
+
+pub const OP_LIRE_VERSION_INTEL: u16 = 0xFC05;
+pub const TLV_TYPE_IMAGE: u8 = 0x1C;
+
+/// Parcourt les TLV (type u8, longueur u8, valeur) apres l'octet de statut deja retire.
+pub fn mode_depuis_version_tlv(retour: &[u8]) -> Option<Mode> {
+    let (mut i, mut mode) = (0usize, None);
+    while i + 2 <= retour.len() {
+        let (t, l) = (retour[i], retour[i + 1] as usize);
+        if i + 2 + l > retour.len() { break; }
+        if t == TLV_TYPE_IMAGE && l >= 1 {
+            mode = Some(match retour[i + 2] { 1 => Mode::BootLoader, 3 => Mode::Operationnel, o => Mode::Inconnu(o) });
+        }
+        i += 2 + l;
+    }
+    mode
+}
+
+pub const CHEMIN_SFI: &str = "/lib/firmware/intel/ibt-20-1-3.sfi";

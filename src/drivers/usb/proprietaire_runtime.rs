@@ -47,6 +47,8 @@ pub enum Proprietaire {
     Enumeration = 5,
     /// Releve de diagnostic : `lsusb`, parcours des points.
     Diagnostic = 6,
+    /// Transport HCI Bluetooth : commandes (controle) et evenements.
+    Bluetooth = 7,
 }
 
 impl Proprietaire {
@@ -62,6 +64,7 @@ impl Proprietaire {
             4 => Self::VidageBlackbox,
             5 => Self::Enumeration,
             6 => Self::Diagnostic,
+            7 => Self::Bluetooth,
             _ => Self::Aucun,
         }
     }
@@ -75,6 +78,7 @@ impl Proprietaire {
             Self::VidageBlackbox => "vidage-blackbox",
             Self::Enumeration => "enumeration",
             Self::Diagnostic => "diagnostic",
+            Self::Bluetooth => "bluetooth",
         }
     }
 }

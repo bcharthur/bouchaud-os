@@ -268,3 +268,15 @@ fn sans_service_hid_ou_sans_cccd_la_decouverte_echoue_proprement() {
     // Une reponse sans requete en vol est ignoree.
     assert!(c.recoit(&[att::OP_ECRIT_REP]).is_empty());
 }
+
+#[test]
+fn le_mode_intel_se_lit_dans_les_tlv_de_la_version() {
+    use intel::Mode;
+    // CNVI (0x10) puis IMAGE (0x1C) = 1 : boot loader ; = 3 : operationnel.
+    let boot = [0x10, 4, 1, 2, 3, 4, 0x1C, 1, 0x01, 0x1D, 4, 0, 0, 0, 0];
+    assert_eq!(intel::mode_depuis_version_tlv(&boot), Some(Mode::BootLoader));
+    let op = [0x1C, 1, 0x03];
+    assert_eq!(intel::mode_depuis_version_tlv(&op), Some(Mode::Operationnel));
+    assert_eq!(intel::mode_depuis_version_tlv(&[0x1C, 1, 0x07]), Some(Mode::Inconnu(7)));
+    assert_eq!(intel::mode_depuis_version_tlv(&[0x10, 9, 1]), None, "TLV tronque ignore");
+}

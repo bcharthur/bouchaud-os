@@ -104,7 +104,7 @@ pub fn present() -> Option<pci::PciDevice> {
     trouve
 }
 
-fn lit_firmware(chemin: &str) -> Option<Vec<u8>> {
+pub(crate) fn lit_firmware(chemin: &str) -> Option<Vec<u8>> {
     // Le garde du RAMFS n'est JAMAIS tenu pendant un appel a `backing` (garde
     // `verifie-verrou-vfs.py`) : on releve le noeud, on rend le garde, puis on lit.
     let (idx, contenu) = {
