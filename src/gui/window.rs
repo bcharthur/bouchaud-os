@@ -313,6 +313,11 @@ pub(crate) fn ancre_menu_barre(depuis_barre: bool) {
     MENU_DEPUIS_BARRE.store(depuis_barre, core::sync::atomic::Ordering::Relaxed);
 }
 
+/// Le menu est-il (ou sera-t-il) ancre a la marque de la barre du haut ?
+pub(crate) fn menu_depuis_barre() -> bool {
+    MENU_DEPUIS_BARRE.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 pub(crate) fn menu_rect() -> Rect {
     let h = MENU.len() as i32 * MENU_ITEM_H + MENU_HEADER_H + 8;
     if MENU_DEPUIS_BARRE.load(core::sync::atomic::Ordering::Relaxed) {

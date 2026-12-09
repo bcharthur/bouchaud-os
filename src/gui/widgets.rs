@@ -134,8 +134,9 @@ pub(crate) fn draw_fond() {
 
 /// Barre superieure seule. `centre_ouvert` et le pointeur decident du voile
 /// pose sur le bouton du centre de controle.
-pub(crate) fn draw_barre_haute(centre_ouvert: bool, mx: i32, my: i32) {
-    draw_topbar(centre_ouvert, bouton_centre().hit(mx, my));
+pub(crate) fn draw_barre_haute(wins: &[Win], centre_ouvert: bool, menu_barre: bool, mx: i32, my: i32) {
+    draw_topbar(centre_ouvert, bouton_centre().hit(mx, my), wins, menu_barre,
+        bouton_marque().hit(mx, my));
 }
 
 /// Une icone du bureau.
@@ -199,7 +200,7 @@ pub(crate) fn draw_desktop(wins: &[Win]) {
     draw_fond();
     draw_filigrane();
     draw_icons();
-    draw_topbar(false, false);
+    draw_topbar(false, false, wins, false, false);
 
     let focus = indice_focus(wins);
     for (i, w) in wins.iter().enumerate() {

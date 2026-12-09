@@ -36,7 +36,7 @@ use crate::gui::protocole::Rect;
 use crate::gui::widgets;
 use crate::gui::window::{
     self as window,
-    clamp_win, icon_rect, make_app, menu_rect, start_btn, taskbar_btn,
+    clamp_win, icon_rect, make_app, menu_rect,
     zone_utile, App, Drag, Win, BAR_H, DOCK_H, ICONS, MENU, MIN_H, MIN_W,
     NAV_HAUTEUR, NAV_LARGEUR, TITLE_H,
 };
@@ -268,7 +268,8 @@ fn dessine_calque(
         Element::Fond => widgets::draw_fond(),
         Element::Filigrane => widgets::draw_filigrane(),
         Element::Icone(index) => widgets::draw_icone(index),
-        Element::BarreHaute => widgets::draw_barre_haute(centre_ouvert, mx, my),
+        Element::BarreHaute => widgets::draw_barre_haute(wins, centre_ouvert,
+            menu_open && window::menu_depuis_barre(), mx, my),
         Element::Fenetre(index) => {
             if let Some(w) = wins.get(index) {
                 let actif = widgets::indice_focus(wins) == Some(index);
@@ -602,6 +603,8 @@ fn boucle() {
     // BOUCHAUD_ATELIER_DOCK_SURVOL_V1 : la cellule du dock survolee, et ce
     // qu'elle a peint (cellule + infobulle) pour l'effacer en la quittant.
     let mut survol_dock: Option<(crate::gui::atelier::dock::Cible, Rect)> = None;
+    let mut dernier_pointeur_dock: (i32, i32) = (-1, -1);
+    let mut signature_barre: Option<(u64, usize)> = None;
     crate::gui::atelier::reglages::charge();
     // BOUCHAUD_ANCRE_MURALE_AU_BUREAU_V1 : l'ancre de l'horloge murale n'etait
     // posee qu'au premier `clock_gettime` d'un programme. Un bureau sans
@@ -1112,6 +1115,16 @@ fn boucle() {
             }
             sale = true;
         }
+        // La barre du haut nomme l'application active et le titre de sa
+        // fenetre : elle n'est recomposee que si l'un des deux change.
+        {
+            let signature = widgets::indice_focus(&wins).map(|i| (wins[i].id.get(), wins[i].title.len()));
+            if signature != signature_barre {
+                signature_barre = signature;
+                degats.ajoute(Origine::BarreHaute, barre_haute_rect());
+                sale = true;
+            }
+        }
         if wheel != 0 {
             if handle_wheel(mx, my, wheel, &mut wins, &mut degats) {
                 sale = true;
@@ -1175,29 +1188,37 @@ fn boucle() {
         }
         // Survol du dock. Mesure seulement pres du bas de l'ecran (ou si une
         // cellule etait survolee) : ailleurs, aucune cellule ne peut l'etre.
-        let pres_dock = my >= fb::height() as i32 - DOCK_H as i32;
+        // L'agrandissement suit le pointeur : tant qu'il bouge au-dessus du
+        // dock, la bande du dock est recomposee -- et rien d'autre.
+        let pres_dock = my >= fb::height() as i32 - crate::gui::atelier::dock::HAUTEUR_ZONE as i32;
         if pres_dock || survol_dock.is_some() {
-            let (l, h) = (fb::width() as u32, fb::height() as u32);
-            let n = wins.len();
+            let h = fb::height() as u32;
             let nouveau = if pres_dock && !menu_open && !centre_ouvert {
                 widgets::infobulle_dock(&wins, mx, my).map(|(cible, bulle)| {
-                    let cellule = depuis_boite(crate::gui::atelier::dock::boite_cible(l, h, n, cible));
-                    (cible, cellule.union(&depuis_boite(bulle)))
+                    let emp = window::agencement_dock(&wins, mx, my).empreinte(h);
+                    (cible, depuis_boite(emp).union(&depuis_boite(bulle)))
                 })
             } else {
                 None
             };
-            if nouveau.map(|x| x.0) != survol_dock.map(|x| x.0) {
+            let bouge = (mx, my) != dernier_pointeur_dock;
+            let change = nouveau.map(|x| x.0) != survol_dock.map(|x| x.0);
+            if change || (bouge && (nouveau.is_some() || survol_dock.is_some())) {
                 if let Some((cible, zone)) = survol_dock {
-                    crate::gui::atelier::effets::quitte(cible);
+                    if change {
+                        crate::gui::atelier::effets::quitte(cible);
+                    }
                     degats.ajoute(Origine::BarreTaches, zone);
                 }
                 if let Some((cible, zone)) = nouveau {
-                    crate::gui::atelier::effets::survole(cible, vers_boite(zone));
+                    if change {
+                        crate::gui::atelier::effets::survole(cible, vers_boite(zone));
+                    }
                     degats.ajoute(Origine::BarreTaches, zone);
                 }
                 sale = true;
             }
+            dernier_pointeur_dock = (mx, my);
             survol_dock = nouveau;
         }
         // Survol dans l'application native active (BOUCHAUD_ATELIER_FICHIERS_V1).
@@ -2442,7 +2463,7 @@ pub fn inactif_depuis_ms() -> u64 {
 /// la calcule. Le test de l'image de livraison clique dessus avec la souris
 /// de QEMU au lieu de deviner des coordonnees.
 pub(crate) fn journalise_demarrer(n: usize) {
-    let r = start_btn(n);
+    let r = window::start_btn(n);
     crate::serial_println!("BOUCHAUD_ATELIER_DEMARRER fenetres={} x={} y={} w={} h={}", n, r.x, r.y, r.w, r.h);
 }
 
@@ -2603,6 +2624,19 @@ pub(crate) const CHEMIN_JOURNAL: &str = "/bin/journal-gui";
 /// Le Moniteur ring 3, lance seulement sous `BO_MONITEUR_RING3=1`.
 pub(crate) const CHEMIN_MONITEUR: &str = "/bin/moniteur-gui";
 const ZONE_JOURNAL: (i32, i32) = (758, 426);
+
+/// Lance l'application de `kind` : meme dispatch que le menu Applications.
+fn lance_par_kind(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n: &mut i32, kind: usize) {
+    if kind == window::KIND_NAVIGATEUR {
+        lance_navigateur(wins, home, degats);
+    } else if kind == window::KIND_DOOM {
+        lance_doom(wins, home, degats);
+    } else if kind == window::KIND_CALCULATRICE {
+        lance_calculatrice(wins, home, degats);
+    } else {
+        ouvre_app_integree(wins, home, degats, kind, spawn_n);
+    }
+}
 
 fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind: usize, spawn_n: &mut i32) {
     if kind == window::KIND_NOTES
@@ -2949,6 +2983,7 @@ fn handle_click(
         for (rect, cible) in transition::menu_bascule(window::menu_proto(), barre_taches_rect()).iter() {
             degats.ajoute(origine_de(cible), rect);
         }
+        degats.ajoute(Origine::BarreHaute, barre_haute_rect());
         if fenetre_ouverte {
             // `ouvre_fenetre` a deja annonce le plein ecran ; ce drapeau ne
             // sert plus qu'a documenter qu'une fenetre est apparue ici.
@@ -2956,21 +2991,46 @@ fn handle_click(
         }
         return;
     }
-    if start_btn(wins.len()).hit(mx, my) {
+    // BOUCHAUD_ATELIER2_DOCK_V1 : un clic sur la marque de la barre du haut ouvre
+    // le menu Applications SOUS elle ; sur la cellule Applications du dock,
+    // AU-DESSUS de lui. Le menu garde son ancre tant qu'il est ouvert.
+    let cible_dock = widgets::cible_dock(wins, mx, my);
+    let depuis_marque = widgets::bouton_marque().hit(mx, my);
+    if depuis_marque || cible_dock == Some(crate::gui::atelier::dock::Cible::Applications) {
+        window::ancre_menu_barre(depuis_marque);
         *menu_open = true;
         journalise_menu();
         for (rect, cible) in transition::menu_bascule(window::menu_proto(), barre_taches_rect()).iter() {
             degats.ajoute(origine_de(cible), rect);
         }
+        degats.ajoute(Origine::BarreHaute, barre_haute_rect());
         return;
     }
 
-    // Barre des taches : restaure (si minimisee) et donne le focus. La
-    // cellule de la fenetre ACTIVE la reduit (BOUCHAUD_ATELIER_DOCK_SURVOL_V1) :
-    // meme chemin que le bouton de la barre de titre.
-    for i in 0..wins.len() {
-        if taskbar_btn(i, wins.len()).hit(mx, my)
-            && widgets::indice_focus(wins) == Some(i) && !wins[i].min && wins[i].flags.minimizable
+    // Applications epinglees : une fenetre ouverte est activee, sinon
+    // l'application se lance (et son icone rebondit).
+    let mut cellule_fenetre: Option<usize> = None;
+    match cible_dock {
+        Some(crate::gui::atelier::dock::Cible::Epingle(k)) => match widgets::fenetre_epinglee(wins, k) {
+            Some(i) => cellule_fenetre = Some(i),
+            None => {
+                let kind = window::EPINGLES[k].1;
+                lance_par_kind(wins, home, degats, spawn_n, kind);
+                let emp = window::agencement_dock(wins, mx, my).empreinte(fb::height() as u32);
+                crate::gui::atelier::effets::rebondit(k, emp);
+                degats.ajoute(Origine::BarreTaches, depuis_boite(emp));
+                return;
+            }
+        },
+        Some(crate::gui::atelier::dock::Cible::Fenetre(j)) => cellule_fenetre = widgets::fenetre_autre(wins, j),
+        _ => {}
+    }
+
+    // Dock : restaure (si minimisee) et donne le focus. La cellule de la
+    // fenetre ACTIVE la reduit (BOUCHAUD_ATELIER_DOCK_SURVOL_V1) : meme chemin
+    // que le bouton de la barre de titre.
+    for i in cellule_fenetre {
+        if widgets::indice_focus(wins) == Some(i) && !wins[i].min && wins[i].flags.minimizable
         {
             let id = wins[i].id;
             route_window_command(&mut wins[i], crate::gui::windowing::WindowCommand::Minimize(id));
@@ -2979,7 +3039,7 @@ fn handle_click(
             degats.tout();
             return;
         }
-        if taskbar_btn(i, wins.len()).hit(mx, my) {
+        {
             // BOUCHAUD_GUI_FOCUS_DAMAGE_V1 : meme raison qu'a la remontee par
             // clic. Le bouton de la barre des taches donne aussi le focus, donc
             // il le retire aussi a quelqu'un.
