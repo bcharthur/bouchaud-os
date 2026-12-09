@@ -46,6 +46,7 @@ use core::sync::atomic::{fence, AtomicBool, AtomicU16, AtomicU64, AtomicU8, Atom
 
 use crate::arch::x86_64::pci::{self, Bar, PciDevice};
 use crate::drivers::virtio_gpu_dma::{self as dma, Memoire};
+use crate::drivers::virtio_gpu_curseur as cur;
 use crate::drivers::virtio_gpu_3d as gpu3d;
 use crate::drivers::virtio_gpu_file as file;
 use crate::drivers::virtio_gpu_irq::{self as irq, Reveil, Strategie};
@@ -114,6 +115,7 @@ const FORMAT_B8G8R8X8: u32 = 2;
 /// La ressource du bureau, et celle de l'autotest (detruite apres usage).
 const RESSOURCE_BUREAU: u32 = 1;
 const RESSOURCE_ESSAI: u32 = 0x7E57;
+const RESSOURCE_CURSEUR: u32 = 0xC0C0;
 /// Une ressource qu'on ne cree jamais (tests negatifs).
 const RESSOURCE_INCONNUE: u32 = 0x00BA_D1D0;
 const MAX_ECRANS: usize = 16;
@@ -304,6 +306,35 @@ fn initialise(dev: &PciDevice) -> Result<(), &'static str> {
                 false
             }
         };
+        // BOUCHAUD_VIRTIO_GPU_CURSEUR_V1 : la file 1 (cursorq), avant DRIVER_OK.
+        let mut curseur = if files >= 2 {
+            commune.e16(QUEUE_SELECT, 1);
+            let max1 = commune.l16(QUEUE_SIZE);
+            if max1 == 0 {
+                None
+            } else {
+                let t1 = max1.min(FILE_MAX);
+                commune.e16(QUEUE_SIZE, t1);
+                match (memory::alloc_dma(PAGE), memory::alloc_dma(PAGE), memory::alloc_dma(PAGE), memory::alloc_dma(PAGE)) {
+                    (Some((dp, dv)), Some((ap, av)), Some((up, uv)), Some((cp, cv))) => {
+                        for v in [dv, av, uv, cv] { core::ptr::write_bytes(v, 0, PAGE); }
+                        commune.e64(QUEUE_DESC, dp);
+                        commune.e64(QUEUE_DRIVER, ap);
+                        commune.e64(QUEUE_DEVICE, up);
+                        let off1 = commune.l16(QUEUE_NOTIFY_OFF) as usize * multiplicateur as usize;
+                        commune.e16(QUEUE_ENABLE, 1);
+                        Some(FileCurseur {
+                            sonnette: notification + off1, taille: t1, desc: dv as usize, dispo: av as usize,
+                            util: uv as usize, tampon_p: cp, tampon_v: cv as usize, prochain_dispo: 0, visible: false,
+                        })
+                    }
+                    _ => None,
+                }
+            }
+        } else {
+            None
+        };
+        commune.e16(QUEUE_SELECT, 0);
         commune.e16(QUEUE_ENABLE, 1);
         commune.e8(DEVICE_STATUS, ACKNOWLEDGE | DRIVER | FEATURES_OK | DRIVER_OK);
         IRQ_ARMEE.store(irq_armee, Ordering::Release);
@@ -461,6 +492,33 @@ fn initialise(dev: &PciDevice) -> Result<(), &'static str> {
                 Err(cause) => crate::serial_println!("P10_VENUS_CONTEXTE_ECHEC etape={}", cause),
             }
         }
+        // Le curseur materiel : ressource 64x64 B8G8R8A8, image posee, puis UPDATE_CURSOR.
+        if !file.cassee {
+            if let Some(c) = curseur.as_mut() {
+                match unsafe { prepare_curseur(&mut file) } {
+                    Ok(()) => {
+                        let ok = unsafe { c.envoie(&cur::commande(true, 0, 0, RESSOURCE_CURSEUR, 0, 0)) };
+                        c.visible = false;
+                        crate::serial_println!("VIRTIO_GPU_CURSEUR pret ressource={:#x} commande_postee={}", RESSOURCE_CURSEUR, ok as u8);
+                        // Cache jusqu'a ce que le bureau prenne le scanout.
+                        unsafe { c.envoie(&cur::commande(true, 0, 0, 0, 0, 0)) };
+                        // Preuve que l'hote CONSOMME la file : l'indice « utilise » doit rejoindre les 2 commandes.
+                        let fin = crate::kernel::timer::monotonic_ns() + 50_000_000;
+                        let mut consomme = 0u16;
+                        while crate::kernel::timer::monotonic_ns() < fin {
+                            consomme = unsafe { read_volatile((c.util + 2) as *const u16) };
+                            if consomme >= 2 { break; }
+                            core::hint::spin_loop();
+                        }
+                        crate::serial_println!("VIRTIO_GPU_CURSEUR file consommee={}/2", consomme);
+                    }
+                    Err(e) => {
+                        crate::serial_println!("VIRTIO_GPU_CURSEUR indisponible etape={} (curseur logiciel)", e);
+                        curseur = None;
+                    }
+                }
+            }
+        }
         if file.cassee { autotest_ok = false; }
         #[cfg(feature = "banc-gpu-venus")]
         let publie_drm = !file.cassee && capset.is_some() && capset_venus.is_some();
@@ -488,6 +546,7 @@ fn initialise(dev: &PciDevice) -> Result<(), &'static str> {
                     textures: [None; cg::TEXTURES_MAX],
                     bureau_attache: false,
                     entrees: None,
+                    curseur,
                 });
                 drop(garde);
                 #[cfg(feature = "banc-gpu-venus")]
@@ -718,6 +777,48 @@ pub fn p10_virgl_pret() -> bool {
 }
 
 /// La file de controle, une commande a la fois.
+/// La file du curseur (file 1) : commandes sans reponse, une par emplacement de 64 octets.
+struct FileCurseur {
+    sonnette: usize,
+    taille: u16,
+    desc: usize,
+    dispo: usize,
+    util: usize,
+    tampon_p: u64,
+    tampon_v: usize,
+    prochain_dispo: u16,
+    /// Le curseur est a l'ecran (image posee, ressource 0 sinon).
+    visible: bool,
+}
+
+impl FileCurseur {
+    /// Poste une commande de curseur sans attendre : la file est asynchrone. Rend `false`
+    /// si elle est pleine (le peripherique n'a pas rendu les precedentes) -- un
+    /// deplacement perdu est sans consequence, le suivant porte la position.
+    unsafe fn envoie(&mut self, c: &[u8; cur::TAILLE_COMMANDE]) -> bool {
+        let util_idx = read_volatile((self.util + 2) as *const u16);
+        if self.prochain_dispo.wrapping_sub(util_idx) >= self.taille {
+            return false;
+        }
+        let case = (self.prochain_dispo % self.taille) as usize;
+        let emplacement = self.tampon_v + case * 64;
+        core::ptr::copy_nonoverlapping(c.as_ptr(), emplacement as *mut u8, cur::TAILLE_COMMANDE);
+        let d = (self.desc + case * 16) as *mut u8;
+        write_volatile(d as *mut u64, self.tampon_p + (case * 64) as u64);
+        write_volatile(d.add(8) as *mut u32, cur::TAILLE_COMMANDE as u32);
+        write_volatile(d.add(12) as *mut u16, 0);
+        write_volatile(d.add(14) as *mut u16, 0);
+        let dispo = self.dispo as *mut u16;
+        write_volatile(dispo.add(2 + case), case as u16);
+        fence(Ordering::SeqCst);
+        self.prochain_dispo = self.prochain_dispo.wrapping_add(1);
+        write_volatile(dispo.add(1), self.prochain_dispo);
+        fence(Ordering::SeqCst);
+        write_volatile(self.sonnette as *mut u16, 1);
+        true
+    }
+}
+
 struct FileControle {
     sonnette: usize,
     taille: u16,
@@ -1030,6 +1131,20 @@ const MIRE_COTE: u32 = 64;
 /// presenter, puis detacher et detruire. Negatif : chaque refus attendu doit
 /// revenir avec SON code -- un peripherique qui accepterait tout ne prouverait
 /// rien, et un pilote qui confondrait les erreurs non plus.
+/// Cree la ressource du curseur et y pose la fleche (creation, backing, transfert).
+unsafe fn prepare_curseur(f: &mut FileControle) -> Result<(), &'static str> {
+    let octets = cur::COTE * cur::COTE * 4;
+    let (phys, virt) = memory::alloc_dma(octets).ok_or("dma-curseur")?;
+    let img = cur::image();
+    core::ptr::copy_nonoverlapping(img.as_ptr() as *const u8, virt, octets);
+    let tout = Rect { x: 0, y: 0, largeur: cur::COTE as u32, hauteur: cur::COTE as u32 };
+    exige("curseur-creation", cree_2d(f, RESSOURCE_CURSEUR, cur::FORMAT_B8G8R8A8, cur::COTE as u32, cur::COTE as u32), RESP_OK_NODATA)?;
+    exige("curseur-attache", attache(f, RESSOURCE_CURSEUR, phys, octets as u32), RESP_OK_NODATA)?;
+    exige("curseur-transfert", transfert(f, RESSOURCE_CURSEUR, tout, 0), RESP_OK_NODATA)?;
+    // La memoire reste attachee a la ressource pour toute la vie du pilote.
+    Ok(())
+}
+
 unsafe fn autotest_2d(f: &mut FileControle, compat_virgl: bool) -> Result<MireTenue, &'static str> {
     let cote = MIRE_COTE;
     let octets = (cote * cote * 4) as usize;
@@ -1184,6 +1299,8 @@ struct Peripherique {
     textures: [Option<TextureFenetre>; cg::TEXTURES_MAX],
     bureau_attache: bool,
     entrees: Option<(u64, usize)>,
+    /// BOUCHAUD_VIRTIO_GPU_CURSEUR_V1 : le curseur materiel, s'il est disponible.
+    curseur: Option<FileCurseur>,
 }
 
 #[derive(Clone, Copy)]
@@ -1756,10 +1873,63 @@ pub fn active_scanout(largeur: usize, hauteur: usize) -> Option<(*mut u32, u64)>
     Some((virt as *mut u32, phys))
 }
 
+/// Politique (commande `gpu-curseur`) : le curseur materiel est voulu par defaut. `off` force le
+/// curseur logiciel, dont les bancs se servent pour prouver que les presentations partielles
+/// atteignent l'ecran.
+static CURSEUR_VOULU: AtomicBool = AtomicBool::new(true);
+static CURSEUR_DEPLACEMENTS: AtomicU64 = AtomicU64::new(0);
+
+pub fn veut_curseur_materiel(oui: bool) -> bool { CURSEUR_VOULU.swap(oui, Ordering::Relaxed) }
+pub fn curseur_deplacements() -> u64 { CURSEUR_DEPLACEMENTS.load(Ordering::Relaxed) }
+
+/// Le curseur materiel est-il disponible ET le bureau noyau tient-il le scanout ?
+pub fn curseur_materiel_actif() -> bool {
+    let Some(garde) = verrou() else { return false };
+    garde.as_ref().map_or(false, |p| p.scanout.is_some() && p.curseur.as_ref().map_or(false, |c| c.visible))
+}
+
+/// Deplace le curseur materiel (le montre au premier appel). Rend `false` si le curseur
+/// materiel n'est pas disponible : l'appelant dessine alors le curseur logiciel.
+pub fn curseur_materiel_pose(x: usize, y: usize) -> bool {
+    if !CURSEUR_VOULU.load(Ordering::Relaxed) {
+        return false;
+    }
+    let Some(mut garde) = verrou() else { return false };
+    let Some(p) = garde.as_mut() else { return false };
+    if p.scanout.is_none() {
+        return false;
+    }
+    let Some(c) = p.curseur.as_mut() else { return false };
+    let (x, y) = (x as u32, y as u32);
+    let ok = unsafe {
+        if !c.visible {
+            let ok = c.envoie(&cur::commande(true, x, y, RESSOURCE_CURSEUR, 0, 0));
+            if ok { c.visible = true; }
+            ok
+        } else {
+            c.envoie(&cur::commande(false, x, y, RESSOURCE_CURSEUR, 0, 0));
+            true
+        }
+    };
+    if ok {
+        let n = CURSEUR_DEPLACEMENTS.fetch_add(1, Ordering::Relaxed) + 1;
+        if n <= 8 {
+            crate::serial_println!("BOUCHAUD_CURSEUR_MATERIEL deplacements={} x={} y={}", n, x, y);
+        }
+    }
+    ok
+}
+
 /// Ferme le scanout lors du retour au GOP, sous le meme verrou que la presentation.
 pub fn desactive_scanout() {
     let Some(mut garde) = verrou() else { return };
     let Some(p) = garde.as_mut() else { return };
+    if let Some(c) = p.curseur.as_mut() {
+        if c.visible {
+            unsafe { c.envoie(&cur::commande(true, 0, 0, 0, 0, 0)) };
+            c.visible = false;
+        }
+    }
     if let Some(s) = p.scanout {
         unsafe { rend_scanout(p, s) };
     }

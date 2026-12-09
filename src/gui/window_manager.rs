@@ -255,11 +255,19 @@ fn plan_de_scene(
     if crate::gui::atelier::reglages::opacite_voile() > 0 {
         calques.push(Calque::transparent(Element::Voile, plein_ecran()));
     }
-    calques.push(Calque::transparent(
-        Element::Curseur,
-        degat_curseur(souris.0, souris.1),
-    ));
+    // BOUCHAUD_VIRTIO_GPU_CURSEUR_V1 : avec le curseur materiel, l'hote superpose le pointeur ;
+    // le dessiner aussi ferait deux curseurs et reintroduirait la recomposition a chaque mouvement.
+    if !CURSEUR_MATERIEL.load(core::sync::atomic::Ordering::Relaxed) {
+        calques.push(Calque::transparent(
+            Element::Curseur,
+            degat_curseur(souris.0, souris.1),
+        ));
+    }
 }
+
+/// Le pointeur est porte par le plan curseur du GPU (virtio-gpu `cursorq`) : il se deplace
+/// sans recomposition ni transfert.
+static CURSEUR_MATERIEL: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// Dessine un calque. Le seul endroit qui traduit un `Element` en pixels.
 fn dessine_calque(
@@ -969,8 +977,18 @@ fn boucle() {
             } else {
                 Some((derniere_souris.0 as i32, derniere_souris.1 as i32))
             };
-            for (rect, cible) in transition::curseur_deplace(avant, (mx, my)).iter() {
-                degats.ajoute(origine_de(cible), rect);
+            // Curseur materiel : un message sur sa propre file, aucun degat. S'il cesse d'etre
+            // disponible (scanout rendu), retour au curseur logiciel.
+            let materiel = crate::drivers::virtio_gpu::curseur_materiel_pose(mxu, myu);
+            if materiel != CURSEUR_MATERIEL.swap(materiel, core::sync::atomic::Ordering::Relaxed) {
+                crate::serial_println!("BOUCHAUD_CURSEUR_MATERIEL actif={}", materiel as u8);
+                // Bascule (une fois) : le curseur logiciel deja peint, ou a repeindre, vaut tout l'ecran.
+                degats.ajoute(Origine::Fenetre, plein_ecran());
+            }
+            if !materiel {
+                for (rect, cible) in transition::curseur_deplace(avant, (mx, my)).iter() {
+                    degats.ajoute(origine_de(cible), rect);
+                }
             }
             derniere_souris = (mxu, myu);
             derniers_boutons = boutons;

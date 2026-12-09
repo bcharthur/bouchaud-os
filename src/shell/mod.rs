@@ -212,7 +212,7 @@ pub const INTERNES: &[&str] = &[
     "desktop", "devices", "df", "dhcp", "diag-save", "disktest", "disques-internes", "dmesg", "dns",
     "dnsdiag", "echo", "edit", "elfinfo", "env", "ethinfo", "exec", "exit", "export",
     "expr-selftest", "false", "fautes", "find", "free", "git", "gpu-composition", "gpu-irq",
-    "gpu-tampon", "gpu-trame", "gpuinfo", "grep", "gui", "gui-surface", "halt", "head", "help",
+    "gpu-tampon", "gpu-trame", "gpu-curseur", "gpuinfo", "grep", "gui", "gui-surface", "halt", "head", "help",
     "history", "http", "https", "hwinfo", "hwtest", "id", "ifconfig", "ifup", "installer",
     "interrupts", "ip", "ipc-attribution", "journal", "kill", "launch", "logout", "ls", "lspci",
     "lsusb", "meminfo", "memtop", "mkdir", "mkfs.bfs", "mount", "mv", "nano", "netbanc-dhcp",
@@ -241,7 +241,7 @@ pub const COMMANDS: &[&str] = &[
     "ip", "route", "arp", "dhcp", "dns", "wget", "curl", "mount", "df", "sync",
     "installer", "bo-update", "mkfs.bfs", "true", "false", "logout", "exit", "poweroff", "halt", "shutdown",
     "export", "env", "unset", "run",
-    "source", "desktop", "gui", "banc-present", "gpu-irq", "gpu-tampon", "gpu-trame", "gpu-composition", "banc-trame", "reveil-precis", "ordo-variante", "ordo-cession", "ps", "fautes", "kill", "free", "syscalls", "apps", "launch",
+    "source", "desktop", "gui", "banc-present", "gpu-irq", "gpu-tampon", "gpu-trame", "gpu-curseur", "gpu-composition", "banc-trame", "reveil-precis", "ordo-variante", "ordo-cession", "ps", "fautes", "kill", "free", "syscalls", "apps", "launch",
     "ifup", "bip", "volume", "wifi", "bluetooth", "nice", "arping", "ethinfo", "netetat", "netdiag", "netbanc-rx", "netbanc-dhcp", "dnsdiag", "services", "nslookup", "http", "https", "tls-selftest", "tls",
     "smoltest", "nvme-parallele", "sched-latence",
     "type", "which", "hwinfo", "hwtest", "bootlog", "nvmetest", "disktest", "ata-integrite", "persist-test", "safe-mode",
@@ -1476,6 +1476,26 @@ fn gpu_composition(argc: usize, argv: &[&str; 12]) -> i32 {
     }
 }
 
+/// `gpu-curseur [on|off]` : curseur materiel virtio-gpu (on par defaut) ou logiciel.
+fn gpu_curseur(argc: usize, argv: &[&str; 12]) -> i32 {
+    if argc >= 2 {
+        match argv[1] {
+            "on" => { crate::drivers::virtio_gpu::veut_curseur_materiel(true); }
+            "off" => { crate::drivers::virtio_gpu::veut_curseur_materiel(false); }
+            autre => {
+                crate::println!("gpu-curseur : {} inconnu (on | off)", autre);
+                return 1;
+            }
+        }
+    }
+    crate::serial_println!(
+        "GPU_CURSEUR deplacements={} actif={}",
+        crate::drivers::virtio_gpu::curseur_deplacements(),
+        crate::drivers::virtio_gpu::curseur_materiel_actif() as u8
+    );
+    0
+}
+
 fn gpu_trame(argc: usize, argv: &[&str; 12]) -> i32 {
     if argc >= 2 {
         match argv[1] {
@@ -1834,6 +1854,7 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
         // (on) ou deux commandes par region (off, defaut) ; sans argument,
         // les compteurs. `banc-trame` : la trame type, chronometree.
         "gpu-trame" => gpu_trame(argc, &argv),
+        "gpu-curseur" => gpu_curseur(argc, &argv),
         "gpu-composition" => gpu_composition(argc, &argv),
         "banc-trame" => {
             crate::drivers::gfx::banc_trame();

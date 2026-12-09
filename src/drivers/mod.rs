@@ -60,6 +60,9 @@ pub mod virtio_gpu_tampons;
 /// BOUCHAUD_VIRTIO_GPU_TRAME_V1 (P10+.3a) : une trame, une soumission (pur, teste sur l'hote).
 #[path = "display/virtio_gpu_trame.rs"]
 pub mod virtio_gpu_trame;
+/// BOUCHAUD_VIRTIO_GPU_CURSEUR_V1 : curseur materiel (cursorq), encodage et image purs.
+#[path = "display/virtio_gpu_curseur.rs"]
+pub mod virtio_gpu_curseur;
 #[path = "display/politique_scanout.rs"]
 pub mod politique_scanout;
 /// Discipline de l'anneau de reception RTL8168, PURE : voir
