@@ -4,6 +4,10 @@
 mod hci;
 #[path = "../../src/drivers/bluetooth/intel.rs"]
 mod intel;
+#[path = "../../src/drivers/bluetooth/att.rs"]
+mod att;
+#[path = "../../src/drivers/usb/hid/decodage.rs"]
+mod decodage;
 use hci::*;
 use std::collections::VecDeque;
 
@@ -168,4 +172,99 @@ fn le_vrai_firmware_bluetooth_est_decoupe_et_recompose_sans_reste() {
     for c in &cmds { if c[3] == intel::TYPE_DONNEES { donnees.extend_from_slice(&c[4..]); } }
     assert_eq!(donnees, octets[intel::TAILLE_ENTETE..], "aucun octet perdu ni ajoute ({} octets)", total);
     for c in &cmds { assert!(c.len() - 4 <= intel::MORCEAU_MAX); }
+}
+
+// ─── HID sur GATT (HOGP) contre un serveur GATT simule ─────────────────────
+
+/// Serveur simule : un service HID (0x0010..0x001F) avec clavier et souris
+/// d'amorcage, leurs CCCD et le mode de protocole.
+struct Serveur {
+    ecrits: Vec<(u16, Vec<u8>)>,
+    cccd_actives: Vec<u16>,
+}
+
+impl Serveur {
+    fn repond(&mut self, req: &[u8]) -> Vec<u8> {
+        let u16at = |o: usize| u16::from_le_bytes([req[o], req[o + 1]]);
+        let erreur = |op: u8, h: u16, code: u8| vec![att::OP_ERREUR, op, h as u8, (h >> 8) as u8, code];
+        match req[0] {
+            att::OP_LIT_PAR_GROUPE_REQ => {
+                if u16at(1) <= 0x0001 {
+                    // GAP (0x1800) puis HID (0x1812)
+                    vec![att::OP_LIT_PAR_GROUPE_REP, 6, 1, 0, 0x0F, 0, 0x00, 0x18, 0x10, 0, 0x1F, 0, 0x12, 0x18]
+                } else { erreur(req[0], u16at(1), att::ERR_ATTRIBUT_ABSENT) }
+            }
+            att::OP_LIT_PAR_TYPE_REQ => {
+                // Deux pages : la premiere donne deux caracteristiques, la seconde la derniere.
+                if u16at(1) <= 0x0010 {
+                    vec![att::OP_LIT_PAR_TYPE_REP, 7,
+                        0x11, 0, 0x1A, 0x12, 0, 0x22, 0x2A,   // clavier d'amorcage, valeur 0x12
+                        0x14, 0, 0x1A, 0x15, 0, 0x33, 0x2A]   // souris d'amorcage, valeur 0x15
+                } else if u16at(1) <= 0x0015 {
+                    vec![att::OP_LIT_PAR_TYPE_REP, 7, 0x17, 0, 0x06, 0x18, 0, 0x4E, 0x2A] // mode de protocole
+                } else { erreur(req[0], u16at(1), att::ERR_ATTRIBUT_ABSENT) }
+            }
+            att::OP_TROUVE_INFO_REQ => {
+                if u16at(1) <= 0x0010 {
+                    vec![att::OP_TROUVE_INFO_REP, 1, 0x11, 0, 0x03, 0x28, 0x12, 0, 0x22, 0x2A, 0x13, 0, 0x02, 0x29,
+                         0x14, 0, 0x03, 0x28, 0x15, 0, 0x33, 0x2A, 0x16, 0, 0x02, 0x29]
+                } else { erreur(req[0], u16at(1), att::ERR_ATTRIBUT_ABSENT) }
+            }
+            att::OP_ECRIT_REQ => {
+                self.ecrits.push((u16at(1), req[3..].to_vec()));
+                if req[3..] == [1, 0] { self.cccd_actives.push(u16at(1)); }
+                vec![att::OP_ECRIT_REP]
+            }
+            op => panic!("requete inattendue {op:#x}"),
+        }
+    }
+}
+
+fn notification(h: u16, rapport: &[u8]) -> Vec<u8> {
+    let mut v = vec![att::OP_NOTIFICATION, h as u8, (h >> 8) as u8];
+    v.extend_from_slice(rapport);
+    v
+}
+
+#[test]
+fn le_client_decouvre_le_service_hid_configure_et_recoit_les_rapports() {
+    let mut c = att::Hogp::new();
+    let mut srv = Serveur { ecrits: vec![], cccd_actives: vec![] };
+    let mut garde = 0;
+    while let Some(req) = c.prochaine_requete() {
+        garde += 1; assert!(garde < 40, "la decouverte ne converge pas");
+        let rep = srv.repond(&req);
+        assert!(c.recoit(&rep).is_empty());
+    }
+    assert!(c.actif() && !c.echec());
+    assert_eq!(srv.cccd_actives, vec![0x13, 0x16], "notifications clavier puis souris");
+    assert_eq!(c.commandes_sans_reponse, vec![vec![att::OP_ECRIT_CMD, 0x18, 0, 0]], "protocole d'amorcage");
+    // Rapport clavier : touche 'a' (usage 0x04) puis relachement ; passe par le decodeur USB existant.
+    let r = c.recoit(&notification(0x12, &[0, 0, 0x04, 0, 0, 0, 0, 0]));
+    assert_eq!(r.len(), 1);
+    assert_eq!(r[0].genre, att::GenreRapport::Clavier);
+    let mut etat = decodage::EtatClavier::default();
+    let mut ev = [decodage::Evenement { code: 0, etendu: false, appui: false }; decodage::EVENEMENTS_MAX];
+    let n = decodage::evenements_clavier(&mut etat, 0, &r[0].octets, &mut ev).unwrap();
+    assert!(n >= 1 && ev[0].appui, "un appui de touche");
+    // Rapport souris : bouton gauche, dx=5, dy=-3.
+    let m = c.recoit(&notification(0x15, &[1, 5, 0xFD]));
+    assert_eq!(m[0].genre, att::GenreRapport::Souris);
+    let s = decodage::decode_souris(0, &m[0].octets).unwrap();
+    assert_eq!((s.boutons, s.dx, s.dy), (1, 5, -3));
+    // Une notification d'une autre caracteristique ne produit rien.
+    assert!(c.recoit(&notification(0x40, &[1, 2, 3])).is_empty());
+}
+
+#[test]
+fn sans_service_hid_ou_sans_cccd_la_decouverte_echoue_proprement() {
+    let mut c = att::Hogp::new();
+    c.prochaine_requete().unwrap();
+    // Un seul service (GAP), puis plus rien.
+    c.recoit(&[att::OP_LIT_PAR_GROUPE_REP, 6, 1, 0, 0x0F, 0, 0x00, 0x18]);
+    c.prochaine_requete().unwrap();
+    c.recoit(&[att::OP_ERREUR, 0x10, 0x10, 0, att::ERR_ATTRIBUT_ABSENT]);
+    assert!(c.echec() && c.prochaine_requete().is_none());
+    // Une reponse sans requete en vol est ignoree.
+    assert!(c.recoit(&[att::OP_ECRIT_REP]).is_empty());
 }
