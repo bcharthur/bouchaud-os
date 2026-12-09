@@ -11,15 +11,16 @@ Branche `claude/atelier2-nocturne-20261209` (PR #416). Niveaux : **implémenté 
 | Réveil de la carte, verrou NIC, périph, mémoire, lancement du firmware | `hw.rs` | HOST contre un NIC **simulé** (poignées de main + défaillances) |
 | Context info (structure lue par le matériel, 1792 octets) | `ctxt.rs` | HOST (taille et décalages vérifiés) |
 | Liaison noyau : PCI, MMIO, DMA, VFS, jusqu'à **ALIVE**, journal d'étapes | `pilote.rs`, commande `wifi` | compilé ; chemin d'erreur « carte absente » sous QEMU |
+| Firmware Bluetooth Intel `.sfi` : découpage en commandes `0xFC09` « secure send » + reset de démarrage | `src/drivers/bluetooth/intel.rs` | HOST sur le **vrai** `ibt-20-1-3.sfi` (3234 commandes, recomposition sans reste) ; jamais exécuté sur un contrôleur |
 | WPA2 (PBKDF2/PRF/MIC) et balises 802.11 | `src/net/wifi/` | HOST, vecteurs IEEE 802.11i et RFC 2202 |
 | HCI Bluetooth (commandes, événements, amorçage, scan LE) | `src/drivers/bluetooth/hci.rs` | HOST contre un contrôleur simulé |
 
 ## Ce qui N'existe PAS (limites réelles)
 
 - **Wi-Fi** : au-delà d'ALIVE — file de commandes (TFD), anneau RX, notifications, init (PHY, NVM, MCC), scan, authentification/association, clés, émission/réception de données, branchement à la pile réseau, DHCP/DNS/TCP/TLS **via Wi-Fi**, reconnexion. Donc **pas de navigation Ladybird en Wi-Fi**.
-- **Bluetooth** : transport USB (point de contrôle/interruption/bulk) non branché dans la pile xHCI ; téléchargement du firmware Intel (boot loader) ; appairage ; HID Bluetooth ; intégration à la couche d'entrée.
+- **Bluetooth** : transport USB (point de contrôle/interruption/bulk) non branché dans la pile xHCI ; envoi effectif du firmware (le découpage existe, pas l'envoi) ; appairage ; HID Bluetooth ; intégration à la couche d'entrée.
 - **Atelier** : pas de sélection de réseau, de mot de passe ni d'état de connexion (rien à afficher de réel avant le scan). Le centre dit « Wi-Fi, Bluetooth (aucun pilote) ».
-- Protocole Intel Bluetooth : le code de référence (Linux `btintel`, GPL) n'est pas repris ; il faudra l'écrire d'après la spécification.
+- Protocole Intel Bluetooth : le code de référence (Linux `btintel`, GPL-2.0) n'est pas repris ; le découpage est écrit d'après le format observé du fichier réel.
 
 ## Procédure de qualification physique (Trigkey, à lancer par Arthur)
 
@@ -50,6 +51,7 @@ Lecture du diagnostic (`BOUCHAUD_IWX etape=… statut=…` sur la télémétrie 
 ```bash
 tools/ci/run_host_tests.sh                                   # inclut tools/iwx, tools/wifi, tools/bt
 BO_FW_IWX=<…>/iwlwifi-cc-a0-77.ucode /tmp/iwx                # banc iwx contre le vrai firmware
+BO_SFI=<…>/intel/ibt-20-1-3.sfi /tmp/hci                      # banc Bluetooth contre le vrai .sfi
 tools/ci/run_wifi_firmware.sh <bootimage> /tmp/fw-bo         # QEMU : firmware lu et analysé par le noyau
 ```
 
