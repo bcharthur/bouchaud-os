@@ -684,3 +684,33 @@ fn la_courante_normale_garde_le_coeur_tant_qu_elle_n_a_pas_depasse_sa_part() {
     assert!(!file2.courante_a_la_main(670));
     runqueue::oublie(670); runqueue::oublie(671); runqueue::oublie(672);
 }
+
+#[test]
+fn le_poids_en_attente_suit_les_mises_en_file_les_elections_et_les_vols() {
+    let file = FileCpu::neuve();
+    for (e, id, g) in [(680usize, 6800u64, 0i8), (681, 6810, 10), (682, 6820, 5)] {
+        runqueue::publie_identite(e, id);
+        file.enfile(e, Bande::Normale);
+        runqueue::pose_gentillesse(e, g);
+    }
+    // pose_gentillesse apres la mise en file : le poids compte est celui de l'entree (neutre).
+    assert_eq!(file.poids_en_attente(), 3 * 1024);
+    // Un doublon ne compte pas deux fois.
+    assert!(!file.enfile(680, Bande::Normale));
+    assert_eq!(file.poids_en_attente(), 3 * 1024);
+    let e = file.defile().unwrap();
+    assert_eq!(file.poids_en_attente(), 2 * 1024, "l'election retranche le poids compte de {e}");
+    let v = file.vole().unwrap();
+    assert_ne!(e, v);
+    assert_eq!(file.poids_en_attente(), 1024);
+    let reste = [680usize, 681, 682].into_iter().find(|&x| x != e && x != v).unwrap();
+    assert!(file.retire(reste));
+    assert_eq!(file.poids_en_attente(), 0);
+    // Les poids suivent la gentillesse fixee AVANT la mise en file.
+    runqueue::pose_heritage(683, 10); // heritage a la creation : appliquee a la premiere mise en file
+    runqueue::publie_identite(683, 6830);
+    file.enfile(683, Bande::Normale);
+    assert_eq!(file.poids_en_attente(), 110);
+    file.defile();
+    for e in 680..=683 { runqueue::oublie(e); }
+}

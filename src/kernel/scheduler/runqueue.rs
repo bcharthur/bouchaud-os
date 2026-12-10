@@ -177,6 +177,8 @@ static HERITEE: [AtomicI8; EMPLACEMENTS] = [const { AtomicI8::new(0) }; EMPLACEM
 /// File (adresse) ou l'emplacement a ete elu en dernier, et son retard sur le minimum de cette file.
 static DERNIERE_FILE: [AtomicUsize; EMPLACEMENTS] = [const { AtomicUsize::new(0) }; EMPLACEMENTS];
 static RETARD: [AtomicU64; EMPLACEMENTS] = [const { AtomicU64::new(0) }; EMPLACEMENTS];
+/// Poids compte dans la file au moment de la mise en file (pour le retrancher exactement).
+static POIDS_COMPTE: [AtomicU32; EMPLACEMENTS] = [const { AtomicU32::new(0) }; EMPLACEMENTS];
 static PROPRIETAIRE: [AtomicU64; EMPLACEMENTS] = [const { AtomicU64::new(0) }; EMPLACEMENTS];
 
 /// Facture `ns` de CPU a l'emplacement : avance son temps virtuel selon son poids.
@@ -213,6 +215,11 @@ pub fn oublie(emplacement: usize) {
         HERITEE[emplacement].store(0, Ordering::Relaxed);
         DERNIERE_FILE[emplacement].store(0, Ordering::Relaxed);
     }
+}
+
+/// Poids actuel (gentillesse) d'un emplacement.
+pub fn poids_de(emplacement: usize) -> u32 {
+    equite::poids(gentillesse(emplacement))
 }
 
 pub fn gentillesse(emplacement: usize) -> i8 {
@@ -580,6 +587,8 @@ pub struct FileCpu {
     anti_famine: AtomicU64,
     /// Plus petit temps virtuel servi dans la bande normale (monotone).
     min_vr: AtomicU64,
+    /// Somme des poids des taches EN ATTENTE sur cette file (placement des reveils par charge ponderee).
+    poids_file: AtomicU32,
 }
 
 impl FileCpu {
@@ -593,6 +602,7 @@ impl FileCpu {
             volees: AtomicU64::new(0),
             anti_famine: AtomicU64::new(0),
             min_vr: AtomicU64::new(0),
+            poids_file: AtomicU32::new(0),
         }
     }
 
@@ -608,13 +618,16 @@ impl FileCpu {
     pub fn enfile(&self, emplacement: usize, bande: Bande) -> bool {
         let autre = Bande::depuis_indice(1 - bande.indice());
         if self.bandes[autre.indice()].contient(emplacement) {
-            self.bandes[autre.indice()].retire(emplacement);
+            if self.bandes[autre.indice()].retire(emplacement) {
+                self.moins_poids(emplacement);
+            }
         }
         if bande == Bande::Normale && emplacement < EMPLACEMENTS {
             self.place_temps_virtuel(emplacement);
         }
         let neuve = self.bandes[bande.indice()].insere(emplacement);
         if neuve {
+            self.plus_poids(emplacement);
             self.enfilees.fetch_add(1, Ordering::Relaxed);
         } else {
             self.doublons.fetch_add(1, Ordering::Relaxed);
@@ -668,6 +681,25 @@ impl FileCpu {
         true
     }
 
+    fn plus_poids(&self, emplacement: usize) {
+        let w = equite::poids(GENTILLESSE[emplacement].load(Ordering::Relaxed));
+        let ancien = POIDS_COMPTE[emplacement].swap(w, Ordering::Relaxed);
+        if ancien != 0 {
+            let _ = self.poids_file.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| Some(v.saturating_sub(ancien)));
+        }
+        self.poids_file.fetch_add(w, Ordering::Relaxed);
+    }
+
+    fn moins_poids(&self, emplacement: usize) {
+        let w = POIDS_COMPTE[emplacement].swap(0, Ordering::Relaxed);
+        let _ = self.poids_file.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| Some(v.saturating_sub(w)));
+    }
+
+    /// Poids total des taches en attente : la charge de cette file, a poids egal par tache = longueur * 1024.
+    pub fn poids_en_attente(&self) -> u32 {
+        self.poids_file.load(Ordering::Relaxed)
+    }
+
     /// Plus petit temps virtuel servi sur cette file.
     pub fn minimum_virtuel(&self) -> u64 {
         self.min_vr.load(Ordering::Relaxed)
@@ -705,6 +737,7 @@ impl FileCpu {
                 }
                 self.tours_interactifs.store(0, Ordering::Relaxed);
             }
+            self.moins_poids(emplacement);
             self.defilees.fetch_add(1, Ordering::Relaxed);
             return Some(emplacement);
         }
@@ -719,6 +752,7 @@ impl FileCpu {
     pub fn vole(&self) -> Option<usize> {
         for indice in [1usize, 0] {
             if let Some(emplacement) = self.bandes[indice].retire_haut() {
+                self.moins_poids(emplacement);
                 self.volees.fetch_add(1, Ordering::Relaxed);
                 return Some(emplacement);
             }
@@ -728,7 +762,11 @@ impl FileCpu {
 
     /// Retire un emplacement de la file, quelle que soit sa bande.
     pub fn retire(&self, emplacement: usize) -> bool {
-        self.bandes[0].retire(emplacement) || self.bandes[1].retire(emplacement)
+        let ok = self.bandes[0].retire(emplacement) || self.bandes[1].retire(emplacement);
+        if ok {
+            self.moins_poids(emplacement);
+        }
+        ok
     }
 
     #[inline]

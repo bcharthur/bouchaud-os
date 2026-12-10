@@ -372,6 +372,11 @@ impl CpuLocal {
         self.run_queue.longueur()
     }
 
+    /// Poids total des taches en attente sur cette file (charge ponderee).
+    pub fn poids_en_attente(&self) -> u32 {
+        self.run_queue.poids_en_attente()
+    }
+
     /// Ce qu'un voleur peut prendre sans deplacer une tache interactive.
     pub fn pression_volable(&self) -> usize {
         self.run_queue.pression_volable()
