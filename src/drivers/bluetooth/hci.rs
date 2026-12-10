@@ -18,6 +18,10 @@ use alloc::vec::Vec;
 
 /// Codes d'operation (OGF << 10 | OCF).
 pub const OP_RESET: u16 = 0x0C03;
+pub const OP_MASQUE_EVENEMENTS: u16 = 0x0C01;
+/// Masque par defaut (bits 0 a 44) plus le bit 61, « LE Meta » : sans lui, un
+/// controleur remis a zero ne remonte aucune annonce, et le scan ne voit rien.
+pub const MASQUE_EVENEMENTS: [u8; 8] = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x1F, 0x00, 0x20];
 pub const OP_LIRE_VERSION: u16 = 0x1001;
 pub const OP_LIRE_ADRESSE: u16 = 0x1009;
 pub const OP_LE_PARAMS_SCAN: u16 = 0x200B;
@@ -172,9 +176,10 @@ pub fn execute<T: Transport>(t: &mut T, opcode: u16, params: &[u8], tentatives: 
     Err(Erreur::Delai(opcode))
 }
 
-/// Amorce : reset, version locale, adresse.
+/// Amorce : reset, masque d'evenements, version locale, adresse.
 pub fn amorce<T: Transport>(t: &mut T, tentatives: u32) -> Result<Infos, Erreur> {
     execute(t, OP_RESET, &[], tentatives)?;
+    execute(t, OP_MASQUE_EVENEMENTS, &MASQUE_EVENEMENTS, tentatives)?;
     let v = execute(t, OP_LIRE_VERSION, &[], tentatives)?;
     if v.len() < 8 {
         return Err(Erreur::Transport);

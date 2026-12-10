@@ -2567,14 +2567,22 @@ fn bluetooth_descripteurs(bytes: &[u8], sortie: &mut [HidDescriptor]) -> usize {
 /// Nombre d'enumerations de controleurs Bluetooth (change quand le firmware redemarre le dispositif).
 pub static BT_ENUM: AtomicUsize = AtomicUsize::new(0);
 
-/// `vid << 16 | pid` du dernier controleur Bluetooth enumere, pour le diagnostic.
+/// `vid << 16 | pid` du controleur Bluetooth retenu, et ou il se trouve.
 pub static BT_IDENTITE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static BT_CONTROLEUR: AtomicUsize = AtomicUsize::new(0);
+static BT_SLOT: AtomicUsize = AtomicUsize::new(0);
+
+/// Ce point de terminaison appartient-il au controleur Bluetooth retenu ? Une
+/// machine peut en porter deux (puce integree et cle USB) : un seul est pilote.
+fn bt_retenu(c: &Controller, e: &HidEndpoint) -> bool {
+    c.base == BT_CONTROLEUR.load(Ordering::Relaxed) && e.slot_id as usize == BT_SLOT.load(Ordering::Relaxed)
+}
 
 /// Controleur Bluetooth USB pret (point d'evenements arme) ?
 pub fn bt_present() -> bool {
     for ic in 0..nombre_controleurs() {
         if let Some(j) = attends_controleur(Proprietaire::Bluetooth, ic, 50_000_000) {
-            if j.hids[..j.hid_count].iter().any(|e| e.kind == 9 && e.active) { return true; }
+            if j.hids[..j.hid_count].iter().any(|e| e.kind == 9 && e.active && bt_retenu(&j, e)) { return true; }
         }
     }
     false
@@ -2585,7 +2593,7 @@ pub fn bt_envoie_commande(octets: &[u8]) -> bool {
     for ic in 0..nombre_controleurs() {
         let Some(mut j) = attends_controleur(Proprietaire::Bluetooth, ic, 200_000_000) else { continue };
         let c: &mut Controller = &mut j;
-        let Some(slot) = c.hids[..c.hid_count].iter().find(|e| e.kind == 9 && e.active).map(|e| e.slot_id as usize) else { continue };
+        let Some(slot) = c.hids[..c.hid_count].iter().find(|e| e.kind == 9 && e.active && bt_retenu(c, e)).map(|e| e.slot_id as usize) else { continue };
         let Some(mut device) = c.devices.get_mut(slot).and_then(|d| d.take()) else { return false };
         let setup = setup_packet(0x20, 0, 0, 0, octets.len() as u16);
         let r = control_transfer_sortant(c, &mut device, setup, octets, 200_000_000);
@@ -2601,7 +2609,7 @@ pub fn bt_envoie_acl(octets: &[u8]) -> bool {
     for ic in 0..nombre_controleurs() {
         let Some(mut j) = attends_controleur(Proprietaire::Bluetooth, ic, 200_000_000) else { continue };
         let c: &mut Controller = &mut j;
-        let Some(index) = (0..c.hid_count).find(|&i| c.hids[i].kind == 11) else { continue };
+        let Some(index) = (0..c.hid_count).find(|&i| c.hids[i].kind == 11 && bt_retenu(c, &c.hids[i])) else { continue };
         let (slot, dci, phys, virt) = {
             let e = &c.hids[index];
             (e.slot_id, e.dci, e.buffer_phys, e.buffer_virt)
@@ -3491,7 +3499,12 @@ fn enumerate_device(controller: &mut Controller, chemin: Chemin, file: &mut File
     let (configuration_value, mut hid_count) = parse_hid_descriptors(config_slice, &mut descriptors);
     let bluetooth = bluetooth_descripteurs(config_slice, &mut descriptors[hid_count..]);
     if bluetooth > 0 {
-        BT_IDENTITE.store((vendor as u32) << 16 | product as u32, Ordering::Relaxed);
+        let identite = (vendor as u32) << 16 | product as u32;
+        if crate::drivers::bluetooth::intel::preferer(BT_IDENTITE.load(Ordering::Relaxed), identite) {
+            BT_IDENTITE.store(identite, Ordering::Relaxed);
+            BT_CONTROLEUR.store(controller.base, Ordering::Relaxed);
+            BT_SLOT.store(device.slot_id as usize, Ordering::Relaxed);
+        }
     }
     hid_count += bluetooth;
     // LE DESCRIPTEUR EST LU MAINTENANT, PAS PLUS TARD.
@@ -4361,7 +4374,9 @@ fn process_hid_event(controller: &mut Controller, event: Trb) {
                 verdict
             }
             9 | 10 => {
-                crate::drivers::bluetooth::transport::recu(controller.hids[index].kind, data);
+                if bt_retenu(controller, &controller.hids[index]) {
+                    crate::drivers::bluetooth::transport::recu(controller.hids[index].kind, data);
+                }
                 Verdict::Analyse
             }
             _ => Verdict::Refuse,

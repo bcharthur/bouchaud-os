@@ -82,7 +82,8 @@ fn l_amorce_lit_version_et_adresse() {
     assert_eq!(infos.version_hci, 0x0B);
     assert_eq!(infos.fabricant, 0x1234);
     assert_eq!(infos.adresse, [0x11, 0x22, 0x33, 0x44, 0x55, 0x66]);
-    assert_eq!(t.journal, vec![OP_RESET, OP_LIRE_VERSION, OP_LIRE_ADRESSE]);
+    assert_eq!(t.journal, vec![OP_RESET, OP_MASQUE_EVENEMENTS, OP_LIRE_VERSION, OP_LIRE_ADRESSE]);
+    assert_eq!(MASQUE_EVENEMENTS[7] & 0x20, 0x20, "bit 61 : les annonces LE sont remontees");
 }
 
 #[test]
@@ -432,4 +433,15 @@ fn un_controleur_qui_ignore_la_commande_intel_mais_parle_hci_est_identifie() {
         }
         intel::Sonde::Intel(_) => panic!("la commande Intel n'existe pas"),
     }
+}
+
+#[test]
+fn la_puce_intel_integree_passe_avant_une_cle_usb() {
+    // Trigkey, physique 2026-12-10 : la cle TP-Link (Realtek) est enumeree
+    // avant l'AX200 integree, et recevait les commandes Intel.
+    let (cle, intel_) = (0x2357_0604, 0x8087_0029);
+    assert!(intel::preferer(0, cle), "faute de mieux");
+    assert!(intel::preferer(cle, intel_));
+    assert!(!intel::preferer(intel_, cle));
+    assert!(intel::preferer(intel_, intel_), "re-enumeration apres chargement du firmware");
 }
