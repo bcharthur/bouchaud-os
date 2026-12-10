@@ -17,6 +17,8 @@
 //! `iwx_apm_init`, `iwx_start_hw`, `iwx_nic_config`, `iwx_nic_init`,
 //! `iwx_ctxt_info_init`. Les constantes viennent de `regs.rs` (generees).
 
+extern crate alloc;
+use alloc::vec::Vec;
 use super::regs::*;
 
 /// Acces aux registres du NIC et aux delais.
@@ -157,6 +159,18 @@ impl<B: Bus> Nic<B> {
         }
         self.nic_unlock();
         Ok(())
+    }
+
+    /// Lit `n` mots de la memoire du NIC a `adresse` (l'adresse s'incremente seule).
+    pub fn lit_mem(&mut self, adresse: u32, n: usize) -> Result<Vec<u32>, ErreurHw> {
+        self.nic_lock()?;
+        self.bus.ecrit32(HBUS_TARG_MEM_RADDR, adresse);
+        let mut v = Vec::with_capacity(n);
+        for _ in 0..n {
+            v.push(self.bus.lit32(HBUS_TARG_MEM_RDAT));
+        }
+        self.nic_unlock();
+        Ok(v)
     }
 
     // --- Reveil de la carte ------------------------------------------------

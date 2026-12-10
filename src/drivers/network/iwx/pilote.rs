@@ -346,6 +346,7 @@ pub fn demarre() -> Etape {
     let phy_cfg = fw.phy_sku;
     let mut moteur = Moteur::new(nic, dma_cmd, phys_tampons, false, fw.calib[0], phy_cfg, true);
     let ver = |g: u8, c: u8, defaut: u8| fw.versions_commandes.iter().find(|v| v.groupe == g && v.commande == c).map_or(defaut, |v| v.version_commande);
+    moteur.tables_erreurs = (fw.umac_erreurs, fw.lmac_erreurs);
     moteur.version_scan_cfg = ver(1, 0x0c, 5);
     moteur.version_scan_req = ver(1, 0x0d, 15);
     moteur.version_tx = fw.versions_commandes.iter().find(|v| v.groupe == 1 && v.commande == 0x1c).map_or(7, |v| v.version_notif.max(v.version_commande));
@@ -363,7 +364,14 @@ pub fn demarre() -> Etape {
     core::mem::forget(blocs);
     // ALIVE, puis INIT_EXTENDED_CFG / INIT_COMPLETE / configuration, par scrutation.
     if !pompe_jusqu_a(|m| m.seq.phase >= Phase::ConfigEnvoyee || m.seq.phase == Phase::InitEnvoyee, 2_000_000) {
-        let raison = MOTEUR.lock().as_ref().and_then(|m| m.erreur.clone()).unwrap_or_else(|| String::from("ALIVE non recu (delai)"));
+        let (raison, rapport) = {
+            let mut g = MOTEUR.lock();
+            match g.as_mut() {
+                Some(m) => (m.erreur.clone().unwrap_or_else(|| String::from("ALIVE non recu (delai)")), m.rapport_erreur_fw()),
+                None => (String::from("ALIVE non recu (delai)"), String::new()),
+            }
+        };
+        crate::serial_println!("BOUCHAUD_IWX_FW_ERREUR\n{}", rapport);
         echec(Etape::FirmwareLance, raison);
         return Etape::FirmwareLance;
     }
@@ -378,12 +386,19 @@ pub fn demarre() -> Etape {
             return Etape::Pret;
         }
         let raison = MOTEUR.lock().as_ref().and_then(|m| m.erreur.clone()).unwrap_or_else(|| String::from("NVM_GET_INFO sans reponse (delai)"));
+        crate::serial_println!("BOUCHAUD_IWX_FW_ERREUR\n{}", rapport_fw());
         echec(Etape::Alive, raison);
         return Etape::Alive;
     }
     let raison = MOTEUR.lock().as_ref().and_then(|m| m.erreur.clone()).unwrap_or_else(|| String::from("configuration non acceptee (delai)"));
+    crate::serial_println!("BOUCHAUD_IWX_FW_ERREUR\n{}", rapport_fw());
     echec(Etape::Alive, raison);
     Etape::Alive
+}
+
+/// Tables d'erreurs du firmware, en une chaine (vide si le pilote n'est pas demarre).
+fn rapport_fw() -> String {
+    MOTEUR.lock().as_mut().map(|m| m.rapport_erreur_fw()).unwrap_or_default()
 }
 
 /// Balayage des reseaux (passif, ou sonde dirigee si `ssid` n'est pas vide). Les trames de gestion

@@ -156,6 +156,8 @@ pub struct Moteur<B: Bus> {
     pub scan_fini: Option<FinScan>,
     /// Statut (premier mot de la reponse) de chaque commande de configuration, dans l'ordre.
     pub statuts: Vec<(u8, u32)>,
+    /// Adresses SRAM des tables d'erreurs du firmware (UMAC, LMAC), lues dans le fichier du firmware puis `ALIVE`.
+    pub tables_erreurs: (u32, u32),
     /// File d'emission de donnees (creee a la connexion) et connexion en cours.
     pub tx: Option<FileTx>,
     conn: Option<Connexion>,
@@ -180,7 +182,7 @@ impl<B: Bus> Moteur<B> {
         Moteur {
             nic, cmd: FileCmd::new(dma_cmd), rx: Rx::new(phys_rx), seq: Sequence::new(lire_nvm), calib, phy_cfg,
             antennes_tx: 3, nvm: None, mac: None, erreur: None, journal: Vec::new(), reponses: Vec::new(),
-            memoire: None, suite: VecDeque::new(), suite_idx: None, config_complete: false, version_scan_cfg: 5, version_scan_req: 15, lar, balises: Vec::new(), scan_en_cours: false, scan_fini: None, statuts: Vec::new(), tx: None, conn: None, conn_idx: None, queue_idx: None, eapol_idx: None, dma_tx: None, bssid: None, bande_24: true, version_tx: 7, connecte: false, erreur_conn: None, rx_eth: VecDeque::new(), nvm_idx: None, config_en_vol: 0, lar_supporte: lar,
+            memoire: None, suite: VecDeque::new(), suite_idx: None, config_complete: false, version_scan_cfg: 5, version_scan_req: 15, lar, balises: Vec::new(), scan_en_cours: false, scan_fini: None, statuts: Vec::new(), tables_erreurs: (0, 0), tx: None, conn: None, conn_idx: None, queue_idx: None, eapol_idx: None, dma_tx: None, bssid: None, bande_24: true, version_tx: 7, connecte: false, erreur_conn: None, rx_eth: VecDeque::new(), nvm_idx: None, config_en_vol: 0, lar_supporte: lar,
         }
     }
 
@@ -531,7 +533,36 @@ impl<B: Bus> Moteur<B> {
         self.emet(&t, 24, assoc::TX_FLAGS_CMD_RATE, debit).map(|_| ()).ok_or("emission impossible")
     }
 
+    /// Releve les tables d'erreurs du firmware (equivalent de `iwx_nic_error` d'OpenBSD) : premiers mots de
+    /// `iwx_error_event_table` -- validite, identifiant d'erreur, etats materiels, liens, donnees.
+    pub fn rapport_erreur_fw(&mut self) -> String {
+        let mut sortie = String::new();
+        let tables = self.tables_erreurs;
+        for (nom, adr) in [("UMAC", tables.0), ("LMAC", tables.1)] {
+            if adr == 0 {
+                continue;
+            }
+            match self.nic.lit_mem(adr, 16) {
+                Ok(m) => {
+                    sortie.push_str(&alloc::format!("{} table={:#x} valid={:#x} erreur_id={:#x} mots=", nom, adr, m[0], m[1]));
+                    for w in &m[2..] {
+                        sortie.push_str(&alloc::format!("{:08x} ", w));
+                    }
+                    sortie.push('\n');
+                }
+                Err(e) => sortie.push_str(&alloc::format!("{} table={:#x} illisible ({:?})\n", nom, adr, e)),
+            }
+        }
+        if sortie.is_empty() {
+            sortie.push_str("aucune table d'erreurs connue du firmware\n");
+        }
+        sortie
+    }
+
     fn alive(&mut self, a: Alive) {
+        if let Some(t) = a.table_erreurs_lmac {
+            self.tables_erreurs.1 = t;
+        }
         let action = self.seq.alive(&a);
         self.agit(action);
     }

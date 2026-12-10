@@ -140,6 +140,7 @@ struct Simule {
     pas_d_alive: bool,
     erreur_fw: bool,
     ecritures: Vec<(u32, u32)>,
+    mem_lecture: std::collections::VecDeque<u32>,
 }
 
 impl Bus for Simule {
@@ -163,6 +164,7 @@ impl Bus for Simule {
                 r
             }
             HBUS_TARG_PRPH_RDAT => *self.prph.get(&(self.raddr & 0x000f_ffff)).unwrap_or(&0),
+            HBUS_TARG_MEM_RDAT => self.mem_lecture.pop_front().unwrap_or(0),
             _ => v,
         }
     }
@@ -1055,4 +1057,23 @@ fn la_file_d_emission_numerote_libere_et_se_declare_pleine() {
     // Entree de la table des octets : 60 octets, 3 TB -> 15 mots, un morceau de 64 octets (code 0).
     assert_eq!(u16::from_le_bytes([f.bc[0], f.bc[1]]), 15);
     assert_eq!(u16::from_le_bytes([f.bc[512], f.bc[513]]), 15, "les 64 premieres entrees sont dupliquees");
+}
+
+#[test]
+fn le_releve_d_erreur_du_firmware_lit_les_tables_umac_et_lmac() {
+    let mut m = moteur_sim(true);
+    m.nic.demarre().unwrap();
+    m.tables_erreurs = (0x80_0000, 0x40_0000);
+    // Table UMAC : valid=1, erreur_id=0x70 ; table LMAC : valid=1, erreur_id=0x4.
+    let mut mem: Vec<u32> = vec![1, 0x70];
+    mem.extend((0..14).map(|i| 0x100 + i));
+    mem.extend([1u32, 4]);
+    mem.extend((0..14).map(|i| 0x200 + i));
+    m.nic.bus.mem_lecture = mem.into();
+    let r = m.rapport_erreur_fw();
+    assert!(r.contains("UMAC table=0x800000 valid=0x1 erreur_id=0x70"), "{r}");
+    assert!(r.contains("LMAC table=0x400000 valid=0x1 erreur_id=0x4"), "{r}");
+    assert_eq!(m.nic.verrous(), 0, "le verrou du NIC est rendu");
+    let mut vide = moteur_sim(true);
+    assert!(vide.rapport_erreur_fw().contains("aucune table"));
 }
