@@ -11,6 +11,7 @@ wifi etat
 wifi firmware
 wifi demarre
 wifi scan
+# Connexion (a saisir a la main, avec le mot de passe) :  wifi connecte MonReseau MotDePasse  puis  netetat
 echo QUAL_BLUETOOTH
 bluetooth etat
 bluetooth demarre

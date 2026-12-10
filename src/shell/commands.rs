@@ -1378,7 +1378,14 @@ pub fn wifi(argc: usize, argv: &[&str]) -> i32 {
                 Err(e) => { println!("wifi: scan : {}", e); 1 }
             }
         }
-        _ => { println!("usage: wifi [etat|firmware|demarre|scan [ssid]]"); 1 }
+        "connecte" if argc > 2 => {
+            let mdp = if argc > 3 { Some(argv[3].as_bytes()) } else { None };
+            match pilote::connecte(argv[2].as_bytes(), mdp) {
+                Ok(m) => { println!("{}", m); 0 }
+                Err(e) => { println!("wifi: connexion : {}", e); 1 }
+            }
+        }
+        _ => { println!("usage: wifi [etat|firmware|demarre|scan [ssid]|connecte SSID [mot-de-passe]]"); 1 }
     }
 }
 

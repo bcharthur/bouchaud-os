@@ -106,6 +106,11 @@ static mut TX_ANNEAU_PLEIN: u64 = 0;
 const ATTENTE_TX: u32 = 20_000;
 
 /// Nombre d'emissions abandonnees faute de descripteur libre.
+/// Le Wi-Fi porte-t-il le trafic ? Oui quand il est connecte et que l'Ethernet n'a pas de lien.
+fn wifi_actif() -> bool {
+    crate::drivers::iwx::pilote::wifi_connecte() && !(rtl8168::is_ready() && rtl8168::link_up())
+}
+
 pub fn tx_anneau_plein() -> u64 {
     unsafe { TX_ANNEAU_PLEIN }.saturating_add(rtl8168::tx_anneau_plein())
 }
@@ -177,11 +182,12 @@ fn delay(loops: u32) {
 
 /// Indique si la carte est initialisee.
 pub fn is_ready() -> bool {
-    rtl8168::is_ready() || unsafe { READY }
+    rtl8168::is_ready() || unsafe { READY } || crate::drivers::iwx::pilote::wifi_connecte()
 }
 
 /// Adresse MAC lue sur la carte.
 pub fn mac() -> [u8; 6] {
+    if wifi_actif() { return crate::drivers::iwx::pilote::wifi_mac(); }
     if rtl8168::is_ready() { rtl8168::mac() } else { unsafe { MAC } }
 }
 
@@ -327,6 +333,7 @@ pub fn reveille_le_lien() -> bool {
 }
 
 pub fn link_up() -> bool {
+    if wifi_actif() { return true; }
     if rtl8168::is_ready() { return rtl8168::link_up(); }
     unsafe {
         if !READY { return false; }
@@ -337,6 +344,7 @@ pub fn link_up() -> bool {
 /// Emet une trame Ethernet complete. Renvoie false si non prete/trop grande.
 pub fn send(frame: &[u8]) -> bool {
     let _anneau = ANNEAU_TX.lock();
+    if wifi_actif() { return crate::drivers::iwx::pilote::wifi_envoie(frame); }
     if rtl8168::is_ready() { return rtl8168::send(frame); }
     unsafe {
         if !READY || frame.is_empty() || frame.len() > BUF { return false; }
@@ -392,6 +400,7 @@ pub fn send(frame: &[u8]) -> bool {
 /// Tente de recevoir une trame ; copie dans `out`, renvoie sa longueur.
 pub fn receive(out: &mut [u8]) -> Option<usize> {
     let _anneau = ANNEAU_RX.lock();
+    if wifi_actif() { return crate::drivers::iwx::pilote::wifi_recoit(out); }
     if rtl8168::is_ready() { return rtl8168::receive(out); }
     unsafe {
         if !READY { return None; }
@@ -421,6 +430,7 @@ static DERNIER_DESC_CPU: AtomicU64 = AtomicU64::new(0);
 /// Les deux cartes ne tombent pas en panne de la meme facon : une ligne
 /// `RX_RECOVERY_*` qui ne dit pas laquelle a parle n'est pas exploitable.
 pub fn nom_pilote() -> &'static str {
+    if wifi_actif() { return "iwx-wifi"; }
     if rtl8168::is_ready() { "rtl8168" } else { "e1000" }
 }
 

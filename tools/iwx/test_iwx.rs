@@ -17,6 +17,14 @@ mod proto;
 mod nvm;
 #[path = "../../src/drivers/network/iwx/scan.rs"]
 mod scan;
+#[path = "../../src/drivers/network/iwx/assoc.rs"]
+mod assoc;
+#[path = "../../src/drivers/network/iwx/tx.rs"]
+mod tx;
+#[path = "../../src/drivers/network/iwx/connexion.rs"]
+mod connexion;
+#[path = "eapol_stub.rs"]
+mod eapol;
 #[path = "../../src/drivers/network/iwx/moteur.rs"]
 mod moteur;
 use fw::*;
@@ -663,7 +671,7 @@ fn les_commandes_de_configuration_ont_l_encodage_du_firmware() {
     assert_eq!(scan::scan_cfg(5, 3, 3).charge[2], 0);
     assert_eq!(scan::scan_cfg(5, 3, 3).charge[4..12], [3, 0, 0, 0, 3, 0, 0, 0]);
     assert_eq!(scan::power_table().charge, vec![0; 4]);
-    assert_eq!(scan::beacon_filter_off().charge.len(), 56);
+    assert_eq!(scan::beacon_filter_off().charge.len(), 60, "sizeof(iwx_beacon_filter_cmd) mesure en C");
 }
 
 #[test]
@@ -796,4 +804,255 @@ fn un_scan_collecte_les_balises_puis_s_arrete_a_la_notification_de_fin() {
     assert!(!m.scan_en_cours);
     assert_eq!(m.scan_fini, Some(scan::FinScan { uid: 0, statut: 0 }));
     assert!(m.erreur.is_none());
+}
+
+// ─── Tailles et decalages mesures sur if_iwxreg.h compile en C (gcc, __packed) ───
+
+#[test]
+fn les_commandes_de_connexion_ont_la_taille_des_structures_c() {
+    assert_eq!(assoc::phy_ctxt(1, 6, true, 3, 1, 1).charge.len(), 28);
+    assert_eq!(assoc::mac_ctxt(1, [2; 6], [3; 6], false, 0, 100, 1).charge.len(), 148);
+    assert_eq!(assoc::binding(1, false).charge.len(), 28);
+    assert_eq!(assoc::add_sta([3; 6], false).charge.len(), 48);
+    assert_eq!(assoc::add_sta_key(&[7; 16], 1, true, 0).charge.len(), 76);
+    assert_eq!(assoc::scd_queue_add(1, 0, 0x1000, 0x2000, 8).charge.len(), 36);
+    assert_eq!(assoc::session_protection(300).charge.len(), 24);
+    assert_eq!(scan::mcc_update(*b"ZZ").charge.len(), 28);
+    assert_eq!(scan::scan_cfg(5, 3, 3).charge.len(), 12);
+    assert_eq!(scan::scan_req(15, [2; 6], b"", &scan::canaux_par_defaut()).charge.len(), 1940);
+}
+
+#[test]
+fn les_champs_des_commandes_de_connexion_sont_aux_decalages_c() {
+    let phy = assoc::phy_ctxt(1, 36, false, 3, 2, 2);
+    assert_eq!((phy.charge[8], phy.charge[9], phy.charge[10]), (36, 0, 0), "canal, bande 5 GHz, 20 MHz");
+    assert_eq!(u32::from_le_bytes(phy.charge[16..20].try_into().unwrap()), (3 << 1) | (2 << 10) | (2 << 12));
+    let mac = assoc::mac_ctxt(1, [2, 0, 0, 0, 0, 9], [3, 0, 0, 0, 0, 8], true, 5, 100, 2);
+    let c = &mac.charge;
+    assert_eq!(u32::from_le_bytes(c[8..12].try_into().unwrap()), 5, "BSS_STA");
+    assert_eq!((&c[16..22], &c[24..30]), (&[2, 0, 0, 0, 0, 9][..], &[3, 0, 0, 0, 0, 8][..]));
+    let filtre = u32::from_le_bytes(c[52..56].try_into().unwrap());
+    assert_eq!(filtre & (1 << 6), 0, "associe avec DTIM connu : plus de balises vers l'hote");
+    assert_eq!(u32::from_le_bytes(c[100..104].try_into().unwrap()), 1, "is_assoc");
+    assert_eq!(u32::from_le_bytes(c[116..120].try_into().unwrap()), 100, "bi");
+    assert_eq!(u32::from_le_bytes(c[124..128].try_into().unwrap()), 200, "dtim_interval");
+    assert_eq!(u32::from_le_bytes(c[136..140].try_into().unwrap()), 5, "assoc_id");
+    // Quatre EDCA, FIFO en puissances de deux.
+    assert_eq!((c[60 + 5], c[68 + 5], c[76 + 5], c[84 + 5]), (1, 2, 4, 8));
+    let sta = assoc::add_sta([3, 0, 0, 0, 0, 8], false);
+    assert_eq!((&sta.charge[8..14], sta.charge[16], sta.charge[35]), (&[3, 0, 0, 0, 0, 8][..], 0, 0));
+    assert_eq!(u32::from_le_bytes(sta.charge[24..28].try_into().unwrap()), (3 << 26) | (3 << 28));
+    let cle = assoc::add_sta_key(&[0xAB; 16], 2, true, 0x1122);
+    let k = &cle.charge;
+    assert_eq!((k[0], k[1]), (0, 1), "station 0, offset de cle 1 pour le groupe");
+    assert_eq!(u16::from_le_bytes([k[2], k[3]]), 2 | (1 << 3) | (2 << 8) | (1 << 14));
+    assert_eq!(&k[4..20], &[0xAB; 16]);
+    assert_eq!(u64::from_le_bytes(k[68..76].try_into().unwrap()), 0x1122);
+    let q = assoc::scd_queue_add(1, 0, 0xAABB_0000, 0xCCDD_0000, 8);
+    assert_eq!(u64::from_le_bytes(q.charge[20..28].try_into().unwrap()), 0xCCDD_0000, "bc_dram_addr");
+    assert_eq!(u64::from_le_bytes(q.charge[28..36].try_into().unwrap()), 0xAABB_0000, "tfdq_dram_addr");
+}
+
+#[test]
+fn les_trames_d_authentification_et_d_association_sont_bien_formees() {
+    let (sta, ap) = ([2, 0, 0, 0, 0, 1], [3, 0, 0, 0, 0, 2]);
+    let a = assoc::trame_auth(sta, ap);
+    assert_eq!((a[0], a.len()), (0xb0, 30));
+    assert_eq!((&a[4..10], &a[10..16], &a[16..22]), (&ap[..], &sta[..], &ap[..]));
+    assert_eq!(&a[24..30], &[0, 0, 1, 0, 0, 0], "systeme ouvert, sequence 1, statut 0");
+    let r = assoc::trame_assoc_req(sta, ap, b"Maison", true, &[48, 2, 1, 0]);
+    assert_eq!(r[0], 0x00);
+    assert_eq!(&r[24..28], &[0x31, 0x04, 10, 0]);
+    assert_eq!((r[28], r[29], &r[30..36]), (0, 6, &b"Maison"[..]));
+    assert!(r.ends_with(&[48, 2, 1, 0]));
+    // Reponses.
+    let mut rep = vec![0xb0, 0, 0, 0];
+    rep.extend_from_slice(&sta); rep.extend_from_slice(&ap); rep.extend_from_slice(&ap);
+    rep.extend_from_slice(&[0, 0, 0, 0, 2, 0, 0, 0]);
+    assert_eq!(assoc::decode_auth(&rep, ap), assoc::RepAuth::Acceptee);
+    rep[28] = 13;
+    assert_eq!(assoc::decode_auth(&rep, ap), assoc::RepAuth::Refusee(13));
+    let mut ar = vec![0x10, 0, 0, 0];
+    ar.extend_from_slice(&sta); ar.extend_from_slice(&ap); ar.extend_from_slice(&ap);
+    ar.extend_from_slice(&[0, 0, 0x31, 0x04, 0, 0, 0x05, 0xc0]);
+    assert_eq!(assoc::decode_assoc_resp(&ar, ap), assoc::RepAssoc::Acceptee { aid: 5 });
+    ar[26] = 17;
+    assert_eq!(assoc::decode_assoc_resp(&ar, ap), assoc::RepAssoc::Refusee(17));
+    assert_eq!(assoc::decode_assoc_resp(&ar[..20], ap), assoc::RepAssoc::Autre);
+}
+
+#[test]
+fn la_conversion_ethernet_80211_est_reversible() {
+    let (sta, ap, dest) = ([2, 0, 0, 0, 0, 1], [3, 0, 0, 0, 0, 2], [9, 8, 7, 6, 5, 4]);
+    let mut eth = Vec::new();
+    eth.extend_from_slice(&dest); eth.extend_from_slice(&sta); eth.extend_from_slice(&[0x08, 0x00]);
+    eth.extend_from_slice(b"charge utile IPv4");
+    let t = assoc::eth_vers_80211(&eth, ap, sta, true).unwrap();
+    assert_eq!((t[0], t[1]), (0x08, 0x41), "donnees, vers le DS, protegee");
+    assert_eq!((&t[4..10], &t[10..16], &t[16..22]), (&ap[..], &sta[..], &dest[..]));
+    assert_eq!(&t[24..32], &[0xaa, 0xaa, 0x03, 0, 0, 0, 0x08, 0x00]);
+    // Reception : depuis le DS (addr1 = nous, addr2 = BSSID, addr3 = source d'origine).
+    let mut rx = vec![0x08, 0x02, 0, 0];
+    rx.extend_from_slice(&sta); rx.extend_from_slice(&ap); rx.extend_from_slice(&dest);
+    rx.extend_from_slice(&[0, 0, 0xaa, 0xaa, 0x03, 0, 0, 0, 0x08, 0x06]);
+    rx.extend_from_slice(b"arp");
+    let e = assoc::trame_80211_vers_eth(&rx).unwrap();
+    assert_eq!((&e[0..6], &e[6..12], &e[12..14], &e[14..]), (&sta[..], &dest[..], &[0x08, 0x06][..], &b"arp"[..]));
+    assert!(assoc::trame_80211_vers_eth(&rx[..20]).is_none());
+    assert!(assoc::eth_vers_80211(&eth[..10], ap, sta, false).is_none());
+}
+
+#[test]
+fn la_commande_d_emission_porte_la_longueur_le_remplissage_et_le_debit() {
+    let t = assoc::trame_auth([2, 0, 0, 0, 0, 1], [3, 0, 0, 0, 0, 2]);
+    let c = assoc::commande_tx(5, 9, &t, 24, assoc::TX_FLAGS_CMD_RATE, assoc::debit_gestion(true, false));
+    assert_eq!(&c.octets[0..4], &[0x1c, 0, 5, 9]);
+    assert_eq!(u16::from_le_bytes([c.octets[4], c.octets[5]]) as usize, t.len());
+    assert_eq!(u16::from_le_bytes([c.octets[6], c.octets[7]]), 12 << 8, "en-tete MAC de 24 octets = 12 mots, sans remplissage");
+    assert_eq!(u32::from_le_bytes(c.octets[20..24].try_into().unwrap()), (1 << 14) | (1 << 9) | 10, "1 Mb/s CCK v1");
+    assert_eq!(c.octets.len(), 4 + 20 + 24);
+    assert_eq!(c.longueur_tb1, c.octets.len() - assoc::FIRST_TB_SIZE);
+    // En-tete de 26 octets (QoS) : deux octets de remplissage.
+    let q = assoc::commande_tx(0, 9, &vec![0u8; 60], 26, 0, 0);
+    assert_eq!(u16::from_le_bytes([q.octets[6], q.octets[7]]), (13 << 8) | (1 << 13));
+    assert_eq!(q.octets.len(), 4 + 20 + 26 + 2);
+    assert_eq!(assoc::debit_gestion(false, true), (1 << 14) | (1 << 8));
+    assert_eq!(assoc::debit_gestion(false, false), (1 << 14) | 13);
+    assert_eq!(assoc::entree_bc(1500, 3), (375 | (0 << 12)) as u16);
+}
+
+// ─── Connexion a un point d'acces (reseau ouvert) contre un firmware simule ──
+
+const STA: [u8; 6] = [2, 0, 0, 0, 0, 1];
+const AP: [u8; 6] = [3, 0, 0, 0, 0, 2];
+
+fn moteur_configure() -> moteur::Moteur<Simule> {
+    let mut m = moteur_pret();
+    for i in 5..11u8 {
+        depose(&mut m, &[paquet(0x99, 0, i, false, &[0, 0, 0, 0])]);
+        m.pompe();
+    }
+    assert!(m.config_complete);
+    m.mac = Some(STA);
+    m.reserve_tx(tx::DmaTx { tfd_phys: 0x50_0000, cmds_phys: 0x60_0000, donnees_phys: 0x70_0000, bc_phys: 0x80_0000 });
+    m
+}
+
+fn derniere_commande(m: &moteur::Moteur<Simule>) -> u8 { ((m.cmd.courant() + 255) % 256) as u8 }
+
+fn repond(m: &mut moteur::Moteur<Simule>, charge: &[u8]) {
+    let i = derniere_commande(m);
+    depose(m, &[paquet(0x08, 1, i, false, charge)]);
+    m.pompe();
+}
+
+fn trame_rx(t: &[u8]) -> Vec<u8> {
+    paquet(scan::REPLY_RX_MPDU_CMD, 0, 0, true, &rx_mpdu(t, 3, 0, 50, 6))
+}
+
+fn params_ouvert() -> connexion::Params {
+    connexion::Params { mac: STA, bssid: AP, ssid: b"Maison".to_vec(), canal: 6, bande_24: true, rx_valides: 3, intervalle_balise: 100, pmk: None, rsn_ap: vec![], snonce: [1; 32] }
+}
+
+fn rep_auth() -> Vec<u8> {
+    let mut r = vec![0xb0, 0, 0, 0];
+    r.extend_from_slice(&STA); r.extend_from_slice(&AP); r.extend_from_slice(&AP);
+    r.extend_from_slice(&[0, 0, 0, 0, 2, 0, 0, 0]);
+    r
+}
+
+fn rep_assoc() -> Vec<u8> {
+    let mut r = vec![0x10, 0, 0, 0];
+    r.extend_from_slice(&STA); r.extend_from_slice(&AP); r.extend_from_slice(&AP);
+    r.extend_from_slice(&[0, 0, 0x31, 0x04, 0, 0, 0x05, 0xc0]);
+    r
+}
+
+#[test]
+fn le_moteur_connecte_un_reseau_ouvert_de_bout_en_bout_et_fait_passer_des_donnees() {
+    let mut m = moteur_configure();
+    m.connecte_ap(params_ouvert()).unwrap();
+    let base = nb_ecritures(&m, HBUS_TARG_WRPTR);
+    // PHY, MAC, liaison, station : quatre reponses (ADD_STA rend un statut 1 = succes).
+    repond(&mut m, &[]);
+    repond(&mut m, &[]);
+    repond(&mut m, &[0, 0, 0, 0]);
+    repond(&mut m, &[1, 0, 0, 0]);
+    // Protection de session (pas de statut), puis creation de la file d'emission.
+    repond(&mut m, &[]);
+    assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), base + 5, "MAC, liaison, station, protection puis SCD_QUEUE_CONFIG");
+    assert!(m.tx.is_some());
+    repond(&mut m, &[1, 0, 0, 0, 0, 0, 0, 0]); // file 1, pointeur d'ecriture 0
+    // L'authentification est partie sur la file de donnees (WRPTR = qid << 16 | 1).
+    let dernier = m.nic.bus.ecritures.iter().rev().find(|e| e.0 == HBUS_TARG_WRPTR).unwrap().1;
+    assert_eq!(dernier, (1 << 16) | 1);
+    let tx = m.tx.as_ref().unwrap();
+    assert_eq!(u16::from_le_bytes([tx.tfd[0], tx.tfd[1]]), 3, "TFD de l'authentification : commande, en-tete, corps de 6 octets");
+    assert_eq!(u16::from_le_bytes([tx.tfd[22], tx.tfd[23]]), 6, "TB2 = corps de la trame d'authentification");
+    assert_eq!(u64::from_le_bytes(tx.tfd[4..12].try_into().unwrap()), 0x60_0000, "TB0 = commande");
+    assert_eq!(tx.cmds[0], 0x1c);
+    // L'AP repond ; la requete d'association part ; reponse ; contexte MAC mis a jour.
+    depose(&mut m, &[trame_rx(&rep_auth())]);
+    m.pompe();
+    assert_eq!(m.tx.as_ref().unwrap().cur, 2, "requete d'association emise");
+    depose(&mut m, &[trame_rx(&rep_assoc())]);
+    m.pompe();
+    repond(&mut m, &[]); // MAC_CONTEXT_CMD modifie
+    assert!(m.connecte, "erreur_conn={:?}", m.erreur_conn);
+    // Donnees : IPv4 vers l'AP.
+    let mut eth = vec![9, 8, 7, 6, 5, 4];
+    eth.extend_from_slice(&STA);
+    eth.extend_from_slice(&[0x08, 0x00]);
+    eth.extend_from_slice(b"ping");
+    m.envoie_eth(&eth).unwrap();
+    let tx = m.tx.as_ref().unwrap();
+    assert_eq!(tx.cur, 3);
+    let t = 2 * 256;
+    assert_eq!(u16::from_le_bytes([tx.tfd[t], tx.tfd[t + 1]]), 3, "commande + en-tete + charge utile");
+    // La charge utile (LLC/SNAP + IP) est dans son propre tampon DMA.
+    assert_eq!(&tx.donnees[2 * tx::TAILLE_DONNEES..2 * tx::TAILLE_DONNEES + 12], &[0xaa, 0xaa, 0x03, 0, 0, 0, 8, 0, b'p', b'i', b'n', b'g']);
+    // Reception : trame de donnees chiffree-dechiffree par le firmware, depuis l'AP.
+    let mut rx = vec![0x08, 0x02, 0, 0];
+    rx.extend_from_slice(&STA); rx.extend_from_slice(&AP); rx.extend_from_slice(&[9, 8, 7, 6, 5, 4]);
+    rx.extend_from_slice(&[0, 0, 0xaa, 0xaa, 0x03, 0, 0, 0, 0x08, 0x06]);
+    rx.extend_from_slice(b"reponse");
+    depose(&mut m, &[trame_rx(&rx)]);
+    m.pompe();
+    let e = m.rx_eth.pop_front().expect("trame Ethernet recue");
+    assert_eq!(&e[12..14], &[0x08, 0x06]);
+    assert_eq!(&e[14..], b"reponse");
+    // Les reponses d'emission liberent la file.
+    let mut reponse_tx = paquet(assoc::TX_CMD, 1, 2, false, &[0; 16]);
+    reponse_tx[7] = assoc::QUEUE_DONNEES; // la reponse d'emission porte le numero de file
+    depose(&mut m, &[reponse_tx]);
+    m.pompe();
+    assert_eq!(m.tx.as_ref().unwrap().en_file, 0);
+}
+
+#[test]
+fn un_refus_du_firmware_ou_de_l_ap_remonte_une_erreur_et_n_emet_plus() {
+    let mut m = moteur_configure();
+    m.connecte_ap(params_ouvert()).unwrap();
+    repond(&mut m, &[0xef, 0xbe, 0, 0]); // PHY_CONTEXT refuse
+    assert_eq!(m.erreur_conn, Some("le firmware a refuse une commande de connexion"));
+    assert!(!m.connecte);
+    assert_eq!(m.envoie_eth(&[0; 20]).err(), Some("pas de connexion"));
+}
+
+#[test]
+fn la_file_d_emission_numerote_libere_et_se_declare_pleine() {
+    let mut f = tx::FileTx::new(1, tx::DmaTx { tfd_phys: 0x1000, cmds_phys: 0x2000, donnees_phys: 0x3000, bc_phys: 0x4000 });
+    let trame = vec![0x08u8; 60];
+    for i in 0..230 {
+        let d = f.envoie(&trame, 24, 0, 0).unwrap();
+        assert_eq!((d.idx, d.wrptr), (i, (1 << 16) | ((i + 1) % 256) as u32));
+    }
+    assert!(f.pleine, "au-dessus de la marque haute (224)");
+    assert_eq!(f.termine(209), 210);
+    assert!(!f.pleine, "sous la marque basse (192)");
+    assert_eq!(f.en_file, 20);
+    assert_eq!(f.envoie(&vec![0u8; 5000], 24, 0, 0).err(), Some(tx::ErreurTx::TropGrosse));
+    // Entree de la table des octets : 60 octets, 3 TB -> 15 mots, un morceau de 64 octets (code 0).
+    assert_eq!(u16::from_le_bytes([f.bc[0], f.bc[1]]), 15);
+    assert_eq!(u16::from_le_bytes([f.bc[512], f.bc[513]]), 15, "les 64 premieres entrees sont dupliquees");
 }

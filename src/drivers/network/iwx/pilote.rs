@@ -137,6 +137,10 @@ struct ZonesDma {
     tfd: Dma,
     emplacements: Dma,
     grand: Dma,
+    tx_tfd: Dma,
+    tx_cmds: Dma,
+    tx_donnees: Dma,
+    tx_bc: Dma,
 }
 
 unsafe impl Send for ZonesDma {}
@@ -146,6 +150,7 @@ impl ZonesDma {
         match z {
             Zone::Libres => &self.libres, Zone::Etat => &self.etat, Zone::Tampons => &self.tampons,
             Zone::Tfd => &self.tfd, Zone::Emplacements => &self.emplacements, Zone::Grand => &self.grand,
+            Zone::TxTfd => &self.tx_tfd, Zone::TxCmds => &self.tx_cmds, Zone::TxDonnees => &self.tx_donnees, Zone::TxBc => &self.tx_bc,
         }
     }
 }
@@ -170,6 +175,41 @@ impl Memoire for ZonesDma {
 }
 
 /// Moteur actif apres `demarre()` : il reste la pour les commandes, le scan, etc.
+/// Facade pour la pile reseau (BOUCHAUD_IWX_NETIF_V1) : etat lu sans verrou, trames par `envoie_eth` / `rx_eth`.
+pub static WIFI_CONNECTE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static WIFI_MAC: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+pub fn wifi_connecte() -> bool { WIFI_CONNECTE.load(core::sync::atomic::Ordering::Acquire) }
+
+pub fn wifi_mac() -> [u8; 6] {
+    let v = WIFI_MAC.load(core::sync::atomic::Ordering::Relaxed).to_le_bytes();
+    [v[0], v[1], v[2], v[3], v[4], v[5]]
+}
+
+/// Emet une trame Ethernet par le Wi-Fi. Rend `false` si la connexion est tombee ou la file pleine.
+pub fn wifi_envoie(trame: &[u8]) -> bool {
+    let Some(mut g) = MOTEUR.try_lock() else { return false };
+    let Some(m) = g.as_mut() else { return false };
+    m.envoie_eth(trame).is_ok()
+}
+
+/// Recoit une trame Ethernet : un tour de scrutation du NIC (anneau RX, acquittements TX), puis la file.
+pub fn wifi_recoit(sortie: &mut [u8]) -> Option<usize> {
+    let mut g = MOTEUR.try_lock()?;
+    let m = g.as_mut()?;
+    m.pompe();
+    if m.connecte && m.erreur.is_some() {
+        m.connecte = false;
+        WIFI_CONNECTE.store(false, core::sync::atomic::Ordering::Release);
+    }
+    let e = m.rx_eth.pop_front()?;
+    if e.len() > sortie.len() {
+        return None;
+    }
+    sortie[..e.len()].copy_from_slice(&e);
+    Some(e.len())
+}
+
 pub static MOTEUR: SleepMutex<Option<Moteur<Mmio>>> = SleepMutex::new(None);
 
 /// Fait tourner le moteur (scrutation) jusqu'a la fin de la sequence ou le delai.
@@ -271,6 +311,13 @@ pub fn demarre() -> Etape {
     for s in &dec.lmac { match copie(s, &mut total) { Some(p) => lmac.push(p), None => { echec(Etape::MaterielPret, String::from("DMA lmac")); return Etape::MaterielPret; } } }
     for s in &dec.umac { match copie(s, &mut total) { Some(p) => umac.push(p), None => { echec(Etape::MaterielPret, String::from("DMA umac")); return Etape::MaterielPret; } } }
     for s in &dec.paging { match copie(s, &mut total) { Some(p) => paging.push(p), None => { echec(Etape::MaterielPret, String::from("DMA paging")); return Etape::MaterielPret; } } }
+    let (Some(tx_tfd), Some(tx_cmds), Some(tx_donnees), Some(tx_bc)) = (
+        alloue(super::tx::NB_TFD * super::tx::TAILLE_TFD), alloue(super::tx::NB_TFD * super::tx::TAILLE_CMD),
+        alloue(super::tx::NB_TFD * super::tx::TAILLE_DONNEES), alloue(super::tx::TAILLE_BC)) else {
+        echec(Etape::MaterielPret, String::from("DMA emission"));
+        return Etape::MaterielPret;
+    };
+    let dma_tx = super::tx::DmaTx { tfd_phys: tx_tfd.phys, cmds_phys: tx_cmds.phys, donnees_phys: tx_donnees.phys, bc_phys: tx_bc.phys };
     let (Some(rx_libres), Some(rx_utilises), Some(rx_etat), Some(tampons), Some(tfd), Some(empl), Some(grand), Some(ci)) = (
         alloue(8 * 512), alloue(4 * 512), alloue(16), alloue(super::moteur::NB_RB * super::moteur::TAILLE_RB),
         alloue(256 * 256), alloue(512 * 256), alloue(4096), alloue(ctxt::TAILLE)) else {
@@ -301,7 +348,9 @@ pub fn demarre() -> Etape {
     let ver = |g: u8, c: u8, defaut: u8| fw.versions_commandes.iter().find(|v| v.groupe == g && v.commande == c).map_or(defaut, |v| v.version_commande);
     moteur.version_scan_cfg = ver(1, 0x0c, 5);
     moteur.version_scan_req = ver(1, 0x0d, 15);
-    moteur.memoire = Some(alloc::boxed::Box::new(ZonesDma { libres: rx_libres, etat: rx_etat, tampons, tfd, emplacements: empl, grand }));
+    moteur.version_tx = fw.versions_commandes.iter().find(|v| v.groupe == 1 && v.commande == 0x1c).map_or(7, |v| v.version_notif.max(v.version_commande));
+    moteur.reserve_tx(dma_tx);
+    moteur.memoire = Some(alloc::boxed::Box::new(ZonesDma { libres: rx_libres, etat: rx_etat, tampons, tfd, emplacements: empl, grand, tx_tfd, tx_cmds, tx_donnees, tx_bc }));
     core::mem::forget(rx_utilises);
     let lancement = moteur.lance(ci.phys);
     *MOTEUR.lock() = Some(moteur);
@@ -363,6 +412,75 @@ pub fn scanne(ssid: &[u8]) -> Result<Vec<crate::net::wifi::trame::Reseau>, Strin
         }
     }
     Ok(liste)
+}
+
+/// Connexion a un reseau (WPA2-PSK si `mot_de_passe`, ouvert sinon) apres un `wifi scan` : le point d'acces est
+/// retrouve dans la liste des balises recues (meilleur signal pour ce SSID).
+pub fn connecte(ssid: &[u8], mot_de_passe: Option<&[u8]>) -> Result<String, String> {
+    use crate::net::wifi::trame::Securite;
+    let reseaux = scanne(ssid)?;
+    let Some(r) = reseaux.iter().filter(|r| r.ssid == ssid).max_by_key(|r| r.rssi) else {
+        return Err(String::from("reseau introuvable au balayage"));
+    };
+    match (&r.securite, mot_de_passe) {
+        (Securite::Ouvert, _) => {}
+        (Securite::Wpa2, Some(_)) => {}
+        (s, _) => return Err(alloc::format!("securite {:?} non geree ou mot de passe manquant", s)),
+    }
+    let (bssid, canal, bande_24, rssi) = (r.bssid, r.canal, r.canal <= 14, r.rssi);
+    let rsn_ap = {
+        let g = MOTEUR.lock();
+        let m = g.as_ref().ok_or_else(|| String::from("pilote perdu"))?;
+        m.balises.iter().find_map(|(t, _, _)| ie_rsn_de_balise(t, &bssid)).unwrap_or_default()
+    };
+    let mut snonce = [0u8; 32];
+    snonce.copy_from_slice(&crate::net::security::tls::rng::random32());
+    let pmk = mot_de_passe.map(|p| crate::net::wifi::wpa::pmk(p, ssid));
+    {
+        let mut g = MOTEUR.lock();
+        let m = g.as_mut().ok_or_else(|| String::from("pilote perdu"))?;
+        let mac = m.mac.ok_or_else(|| String::from("adresse MAC inconnue"))?;
+        let p = super::connexion::Params { mac, bssid, ssid: ssid.to_vec(), canal, bande_24, rx_valides: m.antennes_tx, intervalle_balise: 100, pmk, rsn_ap, snonce };
+        m.connecte_ap(p).map_err(String::from)?;
+    }
+    let ok = pompe_jusqu_a(|m| m.connecte || m.erreur_conn.is_some(), 15_000_000);
+    let g = MOTEUR.lock();
+    let m = g.as_ref().ok_or_else(|| String::from("pilote perdu"))?;
+    if m.connecte {
+        if let Some(mac) = m.mac {
+            let mut v = [0u8; 8];
+            v[..6].copy_from_slice(&mac);
+            WIFI_MAC.store(u64::from_le_bytes(v), core::sync::atomic::Ordering::Relaxed);
+        }
+        WIFI_CONNECTE.store(true, core::sync::atomic::Ordering::Release);
+        let b = bssid;
+        Ok(alloc::format!("connecte a {} ({:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}, canal {}, {} dBm)", core::str::from_utf8(ssid).unwrap_or("?"), b[0], b[1], b[2], b[3], b[4], b[5], canal, rssi))
+    } else if let Some(e) = m.erreur_conn {
+        Err(String::from(e))
+    } else if !ok {
+        Err(String::from("connexion sans issue apres 15 s"))
+    } else {
+        Err(String::from("connexion echouee"))
+    }
+}
+
+/// IE RSN (48) d'une balise de `bssid`, octets complets (identifiant et longueur compris).
+fn ie_rsn_de_balise(t: &[u8], bssid: &[u8; 6]) -> Option<Vec<u8>> {
+    if t.len() < 36 || t[16..22] != bssid[..] || (t[0] >> 4) != 8 {
+        return None;
+    }
+    let mut i = 36;
+    while i + 2 <= t.len() {
+        let l = t[i + 1] as usize;
+        if i + 2 + l > t.len() {
+            return None;
+        }
+        if t[i] == 48 {
+            return Some(t[i..i + 2 + l].to_vec());
+        }
+        i += 2 + l;
+    }
+    None
 }
 
 /// Lit et analyse le firmware depuis le VFS, SANS toucher au materiel : verifiable

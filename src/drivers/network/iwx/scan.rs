@@ -83,9 +83,9 @@ pub fn scan_cfg(version: u8, tx: u32, rx: u32) -> CommandeOwned {
     cmd(LONG, SCAN_CFG_CMD, c)
 }
 
-/// Filtre de balises desactive : structure de 14 mots nuls.
+/// Filtre de balises desactive : `iwx_beacon_filter_cmd` (60 octets) nul.
 pub fn beacon_filter_off() -> CommandeOwned {
-    cmd(LEGACY, BEACON_FILTERING_CMD, alloc::vec![0u8; 56])
+    cmd(LEGACY, BEACON_FILTERING_CMD, alloc::vec![0u8; 60])
 }
 
 /// Canaux de balayage : (numero, bande) avec bande 1 = 2,4 GHz et 0 = 5 GHz (`IWX_PHY_BAND_*`).

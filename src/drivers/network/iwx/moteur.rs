@@ -21,6 +21,9 @@ use super::hw::{Bus, Nic};
 use super::nvm::{self, DonneesNvm};
 use super::proto::{self, Action, Alive, CommandeOwned, Sequence};
 use super::scan::{self, FinScan};
+use super::assoc;
+use super::connexion::{Action as ActConn, Connexion, Evt as EvtConn, Params as ParamsConn};
+use super::tx::{DmaTx, FileTx};
 use alloc::collections::VecDeque;
 use super::regs::*;
 
@@ -34,7 +37,7 @@ pub const CODE_INIT_COMPLETE: u16 = ((SYSTEM_GROUP as u16) << 8) | INIT_COMPLETE
 
 /// Zones DMA partagees avec le NIC.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Zone { Libres, Etat, Tampons, Tfd, Emplacements, Grand }
+pub enum Zone { Libres, Etat, Tampons, Tfd, Emplacements, Grand, TxTfd, TxCmds, TxDonnees, TxBc }
 
 /// Passerelle vers la memoire DMA reelle : le moteur travaille sur ses propres
 /// tampons, la passerelle les recopie vers/depuis la memoire vue par le NIC.
@@ -153,6 +156,20 @@ pub struct Moteur<B: Bus> {
     pub scan_fini: Option<FinScan>,
     /// Statut (premier mot de la reponse) de chaque commande de configuration, dans l'ordre.
     pub statuts: Vec<(u8, u32)>,
+    /// File d'emission de donnees (creee a la connexion) et connexion en cours.
+    pub tx: Option<FileTx>,
+    conn: Option<Connexion>,
+    conn_idx: Option<u8>,
+    queue_idx: Option<u8>,
+    eapol_idx: Option<usize>,
+    dma_tx: Option<DmaTx>,
+    pub bssid: Option<[u8; 6]>,
+    pub bande_24: bool,
+    pub version_tx: u8,
+    pub connecte: bool,
+    pub erreur_conn: Option<&'static str>,
+    /// Trames Ethernet recues (deja dechiffrees par le firmware), pour la pile reseau.
+    pub rx_eth: VecDeque<Vec<u8>>,
     nvm_idx: Option<u8>,
     config_en_vol: usize,
     lar_supporte: bool,
@@ -163,7 +180,7 @@ impl<B: Bus> Moteur<B> {
         Moteur {
             nic, cmd: FileCmd::new(dma_cmd), rx: Rx::new(phys_rx), seq: Sequence::new(lire_nvm), calib, phy_cfg,
             antennes_tx: 3, nvm: None, mac: None, erreur: None, journal: Vec::new(), reponses: Vec::new(),
-            memoire: None, suite: VecDeque::new(), suite_idx: None, config_complete: false, version_scan_cfg: 5, version_scan_req: 15, lar, balises: Vec::new(), scan_en_cours: false, scan_fini: None, statuts: Vec::new(), nvm_idx: None, config_en_vol: 0, lar_supporte: lar,
+            memoire: None, suite: VecDeque::new(), suite_idx: None, config_complete: false, version_scan_cfg: 5, version_scan_req: 15, lar, balises: Vec::new(), scan_en_cours: false, scan_fini: None, statuts: Vec::new(), tx: None, conn: None, conn_idx: None, queue_idx: None, eapol_idx: None, dma_tx: None, bssid: None, bande_24: true, version_tx: 7, connecte: false, erreur_conn: None, rx_eth: VecDeque::new(), nvm_idx: None, config_en_vol: 0, lar_supporte: lar,
         }
     }
 
@@ -259,6 +276,17 @@ impl<B: Bus> Moteur<B> {
     }
 
     fn distribue(&mut self, p: Recu) {
+        // Reponse d'emission (TX_CMD) sur la file de donnees.
+        if p.qid != 0 && p.est_reponse && (p.code & 0xff) as u8 == assoc::TX_CMD {
+            if let Some(tx) = self.tx.as_mut() {
+                tx.termine(p.idx as usize);
+            }
+            if self.eapol_idx == Some(p.idx as usize) {
+                self.eapol_idx = None;
+                self.evt_conn(EvtConn::EapolEnvoye);
+            }
+            return;
+        }
         if p.est_reponse && p.qid == 0 {
             // Reponse a une commande (groupe 0 envoye en LONG_GROUP : le code revient etroit).
             if self.cmd.termine(p.qid, p.idx).is_err() {
@@ -267,6 +295,16 @@ impl<B: Bus> Moteur<B> {
             if Some(p.idx) == self.nvm_idx {
                 self.nvm_idx = None;
                 self.recoit_nvm(&p.charge);
+            } else if Some(p.idx) == self.conn_idx {
+                self.conn_idx = None;
+                let statut = if p.charge.len() >= 4 { u32::from_le_bytes([p.charge[0], p.charge[1], p.charge[2], p.charge[3]]) } else { 0 };
+                self.statuts.push(((p.code & 0xff) as u8, statut));
+                self.evt_conn(EvtConn::Reponse(statut));
+            } else if Some(p.idx) == self.queue_idx {
+                self.queue_idx = None;
+                // SCD_QUEUE_CONFIG : reponse = (numero de file u16, drapeaux u16, pointeur d'ecriture u16).
+                let ok = p.charge.len() >= 6 && u16::from_le_bytes([p.charge[0], p.charge[1]]) as u8 == assoc::QUEUE_DONNEES && u16::from_le_bytes([p.charge[4], p.charge[5]]) == 0;
+                if ok { self.evt_conn(EvtConn::FileTxPrete); } else { self.erreur_conn = Some("file d'emission refusee par le firmware"); }
             } else if Some(p.idx) == self.suite_idx {
                 let statut = if p.charge.len() >= 4 { u32::from_le_bytes([p.charge[0], p.charge[1], p.charge[2], p.charge[3]]) } else { 0 };
                 self.statuts.push(((p.code & 0xff) as u8, statut));
@@ -286,9 +324,12 @@ impl<B: Bus> Moteur<B> {
         let code = if (p.code >> 8) as u8 == scan::LONG { p.code & 0xff } else { p.code };
         match code {
             c if c == scan::REPLY_RX_MPDU_CMD as u16 => {
-                if self.scan_en_cours && self.balises.len() < 256 {
-                    if let Some(t) = scan::decode_rx_mpdu(&p.charge) {
-                        self.balises.push((t.trame, t.rssi, t.canal));
+                if let Some(t) = scan::decode_rx_mpdu(&p.charge) {
+                    if self.scan_en_cours && self.balises.len() < 256 {
+                        self.balises.push((t.trame.clone(), t.rssi, t.canal));
+                    }
+                    if self.conn.is_some() || self.connecte {
+                        self.trame_connexion(t.trame);
                     }
                 }
             }
@@ -352,6 +393,142 @@ impl<B: Bus> Moteur<B> {
         self.envoie(&c).map_err(|_| "file de commandes pleine")?;
         self.scan_en_cours = true;
         Ok(())
+    }
+
+    /// Aiguille une trame recue vers la connexion : gestion (auth/assoc), EAPOL, ou donnees pour la pile reseau.
+    fn trame_connexion(&mut self, t: Vec<u8>) {
+        let Some(bssid) = self.bssid else { return };
+        if t.len() < 24 {
+            return;
+        }
+        match t[0] & 0x0c {
+            0x00 => {
+                if t[16..22] == bssid {
+                    self.evt_conn(EvtConn::Gestion(t));
+                }
+            }
+            0x08 => {
+                let mut hl = 24;
+                if t[1] & 3 == 3 { hl += 6; }
+                if t[0] & 0x80 != 0 { hl += 2; }
+                if t.len() >= hl + 8 && t[hl..hl + 6] == [0xaa, 0xaa, 0x03, 0, 0, 0] {
+                    if t[hl + 6] == 0x88 && t[hl + 7] == 0x8e {
+                        let corps = t[hl + 8..].to_vec();
+                        self.evt_conn(EvtConn::Eapol(corps));
+                        return;
+                    }
+                }
+                if self.connecte && self.rx_eth.len() < 256 {
+                    if let Some(e) = assoc::trame_80211_vers_eth(&t) {
+                        self.rx_eth.push_back(e);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Memoire DMA de la file d'emission, reservee au demarrage du pilote.
+    pub fn reserve_tx(&mut self, dma: DmaTx) { self.dma_tx = Some(dma); }
+
+    /// Demarre la connexion : contextes du firmware, authentification, association, WPA2 si `pmk`.
+    pub fn connecte_ap(&mut self, p: ParamsConn) -> Result<(), &'static str> {
+        let Some(dma_tx) = self.dma_tx.take() else { return Err("memoire d'emission non reservee") };
+        if !self.config_complete {
+            return Err("configuration du firmware incomplete");
+        }
+        self.bssid = Some(p.bssid);
+        self.bande_24 = p.bande_24;
+        self.dma_tx = Some(dma_tx);
+        self.connecte = false;
+        self.erreur_conn = None;
+        self.conn = Some(Connexion::new(p));
+        self.evt_conn(EvtConn::Demarre);
+        Ok(())
+    }
+
+    fn evt_conn(&mut self, e: EvtConn) {
+        let Some(c) = self.conn.as_mut() else { return };
+        let actions = c.evt(e);
+        for a in actions {
+            match a {
+                ActConn::Commande(cmd) => match self.envoie(&cmd) {
+                    Ok(i) => self.conn_idx = Some(i),
+                    Err(_) => self.erreur_conn = Some("file de commandes pleine (connexion)"),
+                },
+                ActConn::CreeFileTx => self.cree_file_tx(),
+                ActConn::TrameGestion(t) => {
+                    let debit = assoc::debit_gestion(self.bande_24, self.version_tx > 6);
+                    if self.emet(&t, 24, assoc::TX_FLAGS_CMD_RATE, debit).is_none() {
+                        self.erreur_conn = Some("emission de la trame de gestion impossible");
+                    }
+                }
+                ActConn::TrameEapol(corps) => {
+                    let (Some(b), Some(m)) = (self.bssid, self.mac) else { continue };
+                    let mut eth = Vec::with_capacity(14 + corps.len());
+                    eth.extend_from_slice(&b);
+                    eth.extend_from_slice(&m);
+                    eth.extend_from_slice(&[0x88, 0x8e]);
+                    eth.extend_from_slice(&corps);
+                    if let Some(t) = assoc::eth_vers_80211(&eth, b, m, false) {
+                        let debit = assoc::debit_gestion(self.bande_24, self.version_tx > 6);
+                        self.eapol_idx = self.emet(&t, 24, assoc::TX_FLAGS_CMD_RATE | assoc::TX_FLAGS_ENCRYPT_DIS | assoc::TX_FLAGS_HIGH_PRI, debit);
+                    }
+                }
+                ActConn::Connecte => {
+                    self.connecte = true;
+                    self.note("connecte au point d'acces");
+                }
+                ActConn::Echec(m) => {
+                    self.erreur_conn = Some(m);
+                    self.note(m);
+                }
+            }
+        }
+    }
+
+    fn cree_file_tx(&mut self) {
+        let Some(dma) = self.dma_tx.take() else { return };
+        let (tfd, bc) = (dma.tfd_phys, dma.bc_phys);
+        let tx = FileTx::new(assoc::QUEUE_DONNEES, dma);
+        let cb = super::ctxt::cb_rx(super::tx::NB_TFD as u32) - 3;
+        let cmd = assoc::scd_queue_add(1 << assoc::STATION_ID, 0, tfd, bc, cb);
+        self.tx = Some(tx);
+        match self.envoie(&cmd) {
+            Ok(i) => self.queue_idx = Some(i),
+            Err(_) => self.erreur_conn = Some("file de commandes pleine (file d'emission)"),
+        }
+    }
+
+    /// Place une trame 802.11 dans la file d'emission et declenche le firmware. Rend l'emplacement.
+    fn emet(&mut self, trame: &[u8], longueur_entete: usize, flags: u32, rate: u32) -> Option<usize> {
+        let tx = self.tx.as_mut()?;
+        let d = tx.envoie(trame, longueur_entete, flags, rate).ok()?;
+        if let Some(m) = self.memoire.as_mut() {
+            use super::tx::{TAILLE_CMD, TAILLE_DONNEES, TAILLE_TFD};
+            m.vers_carte(Zone::TxTfd, d.idx * TAILLE_TFD, &tx.tfd[d.idx * TAILLE_TFD..(d.idx + 1) * TAILLE_TFD]);
+            m.vers_carte(Zone::TxCmds, d.idx * TAILLE_CMD, &tx.cmds[d.idx * TAILLE_CMD..(d.idx + 1) * TAILLE_CMD]);
+            let charge = trame.len().saturating_sub(longueur_entete);
+            m.vers_carte(Zone::TxDonnees, d.idx * TAILLE_DONNEES, &tx.donnees[d.idx * TAILLE_DONNEES..d.idx * TAILLE_DONNEES + charge]);
+            m.vers_carte(Zone::TxBc, 0, &tx.bc);
+        }
+        self.nic.bus.ecrit32(HBUS_TARG_WRPTR, d.wrptr);
+        Some(d.idx)
+    }
+
+    /// Emet une trame Ethernet vers le point d'acces (le firmware la chiffre avec la cle installee).
+    pub fn envoie_eth(&mut self, eth: &[u8]) -> Result<(), &'static str> {
+        if !self.connecte {
+            return Err("pas de connexion");
+        }
+        let (Some(b), Some(m)) = (self.bssid, self.mac) else { return Err("adresses inconnues") };
+        let t = assoc::eth_vers_80211(eth, b, m, true).ok_or("trame Ethernet trop courte")?;
+        let debit = assoc::debit_gestion(self.bande_24, self.version_tx > 6);
+        let plein = self.tx.as_ref().map_or(true, |t| t.pleine);
+        if plein {
+            return Err("file d'emission pleine");
+        }
+        self.emet(&t, 24, assoc::TX_FLAGS_CMD_RATE, debit).map(|_| ()).ok_or("emission impossible")
     }
 
     fn alive(&mut self, a: Alive) {

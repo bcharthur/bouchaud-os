@@ -10,3 +10,7 @@ pub mod proto;
 pub mod nvm;
 pub mod moteur;
 pub mod scan;
+pub mod assoc;
+pub mod connexion;
+pub use crate::net::wifi::eapol;
+pub mod tx;

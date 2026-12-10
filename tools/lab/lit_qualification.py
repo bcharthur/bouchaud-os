@@ -25,6 +25,8 @@ def controles(t: str):
     ajoute("Wi-Fi : firmware execute (ALIVE)", a(r"etape=(Alive|Pret)\b"), a(r"ECHEC=.*(ALIVE|firmware|demarrage|nic_init|lancement)"))
     ajoute("Wi-Fi : init complete et adresse MAC lue", a(r"etape=Pret"), a(r"etape=Alive.*ECHEC="))
     ajoute("Wi-Fi : balayage (au moins un reseau)", a(r"\b[1-9]\d* reseau\(x\)"), a(r"wifi: scan"))
+    ajoute("Wi-Fi : connexion (wifi connecte SSID mot-de-passe)", a(r"connecte a .+ canal \d+"), a(r"wifi: connexion"))
+    ajoute("Wi-Fi : adresse IP obtenue (netetat)", a(r"\b(inet|ip)\S*[: =]+\d+\.\d+\.\d+\.\d+") and a(r"iwx-wifi"), False)
     # Bluetooth.
     ajoute("Bluetooth : controleur USB detecte", a(r"etape=(Detecte|VersionLue|FirmwareCharge|Operationnel|Amorce)\b"), a(r"aucun controleur Bluetooth"))
     ajoute("Bluetooth : firmware charge, controleur operationnel", a(r"etape=(Operationnel|Amorce)\b"), a(r"ECHEC=.*(firmware|reenumere|envoi)"))
