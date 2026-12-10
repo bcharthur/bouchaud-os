@@ -20,6 +20,8 @@ use super::fw::Calibration;
 use super::hw::{Bus, Nic};
 use super::nvm::{self, DonneesNvm};
 use super::proto::{self, Action, Alive, CommandeOwned, Sequence};
+use super::scan::{self, FinScan};
+use alloc::collections::VecDeque;
 use super::regs::*;
 
 const ENTETE_LARGE_CMD: usize = super::cmd::ENTETE_LARGE;
@@ -136,6 +138,21 @@ pub struct Moteur<B: Bus> {
     /// Derniere reponse a une commande, par indice.
     pub reponses: Vec<Recu>,
     pub memoire: Option<Box<dyn Memoire>>,
+    /// Commandes de configuration envoyees apres INIT (une a la fois, chacune attend sa reponse).
+    suite: VecDeque<CommandeOwned>,
+    suite_idx: Option<u8>,
+    /// `true` quand BT, SOC, alimentation, MCC, scan et filtre de balises ont tous ete acceptes.
+    pub config_complete: bool,
+    /// Versions de commande lues dans le firmware (`SCAN_CFG_CMD`, `SCAN_REQ_UMAC`).
+    pub version_scan_cfg: u8,
+    pub version_scan_req: u8,
+    pub lar: bool,
+    /// Trames de gestion recues pendant un balayage : (trame, RSSI, canal).
+    pub balises: Vec<(Vec<u8>, i8, u8)>,
+    pub scan_en_cours: bool,
+    pub scan_fini: Option<FinScan>,
+    /// Statut (premier mot de la reponse) de chaque commande de configuration, dans l'ordre.
+    pub statuts: Vec<(u8, u32)>,
     nvm_idx: Option<u8>,
     config_en_vol: usize,
     lar_supporte: bool,
@@ -146,7 +163,7 @@ impl<B: Bus> Moteur<B> {
         Moteur {
             nic, cmd: FileCmd::new(dma_cmd), rx: Rx::new(phys_rx), seq: Sequence::new(lire_nvm), calib, phy_cfg,
             antennes_tx: 3, nvm: None, mac: None, erreur: None, journal: Vec::new(), reponses: Vec::new(),
-            memoire: None, nvm_idx: None, config_en_vol: 0, lar_supporte: lar,
+            memoire: None, suite: VecDeque::new(), suite_idx: None, config_complete: false, version_scan_cfg: 5, version_scan_req: 15, lar, balises: Vec::new(), scan_en_cours: false, scan_fini: None, statuts: Vec::new(), nvm_idx: None, config_en_vol: 0, lar_supporte: lar,
         }
     }
 
@@ -250,14 +267,36 @@ impl<B: Bus> Moteur<B> {
             if Some(p.idx) == self.nvm_idx {
                 self.nvm_idx = None;
                 self.recoit_nvm(&p.charge);
+            } else if Some(p.idx) == self.suite_idx {
+                let statut = if p.charge.len() >= 4 { u32::from_le_bytes([p.charge[0], p.charge[1], p.charge[2], p.charge[3]]) } else { 0 };
+                self.statuts.push(((p.code & 0xff) as u8, statut));
+                self.suite_idx = None;
+                self.envoie_suivante();
             } else if self.config_en_vol > 0 {
                 self.config_en_vol -= 1;
                 if self.config_en_vol == 0 {
                     let _ = self.seq.config_acceptee();
+                    self.demarre_suite();
                 }
             }
             self.reponses.push(p);
             return;
+        }
+        // Les commandes du groupe LONG peuvent aussi arriver dans le groupe 0 : on ne regarde que l'opcode.
+        let code = if (p.code >> 8) as u8 == scan::LONG { p.code & 0xff } else { p.code };
+        match code {
+            c if c == scan::REPLY_RX_MPDU_CMD as u16 => {
+                if self.scan_en_cours && self.balises.len() < 256 {
+                    if let Some(t) = scan::decode_rx_mpdu(&p.charge) {
+                        self.balises.push((t.trame, t.rssi, t.canal));
+                    }
+                }
+            }
+            c if c == scan::SCAN_COMPLETE_UMAC as u16 => {
+                self.scan_fini = scan::decode_fin_scan(&p.charge);
+                self.scan_en_cours = false;
+            }
+            _ => {}
         }
         match p.code {
             CODE_ALIVE => match proto::decode_alive(&p.charge) {
@@ -270,6 +309,49 @@ impl<B: Bus> Moteur<B> {
             }
             _ => {} // autres notifications : ignorees a ce stade
         }
+    }
+
+    /// Prepare la suite de configuration (bt, soc, alimentation, mcc, scan, filtre de balises).
+    fn demarre_suite(&mut self) {
+        self.suite.clear();
+        self.suite.push_back(scan::bt_config());
+        self.suite.push_back(scan::soc_config(false, 0, 0));
+        self.suite.push_back(scan::power_table());
+        if self.lar {
+            self.suite.push_back(scan::mcc_update(*b"ZZ"));
+        }
+        let ant = self.antennes_tx as u32;
+        self.suite.push_back(scan::scan_cfg(self.version_scan_cfg, ant, ant));
+        self.suite.push_back(scan::beacon_filter_off());
+        self.config_complete = false;
+        self.envoie_suivante();
+    }
+
+    fn envoie_suivante(&mut self) {
+        match self.suite.pop_front() {
+            None => {
+                self.config_complete = true;
+                self.note("configuration complete");
+            }
+            Some(c) => match self.envoie(&c) {
+                Ok(i) => self.suite_idx = Some(i),
+                Err(_) => self.erreur = Some(String::from("file de commandes pleine (configuration)")),
+            },
+        }
+    }
+
+    /// Lance un balayage. `ssid` vide : passif sur tous les canaux ; sinon sonde dirigee.
+    pub fn lance_scan(&mut self, ssid: &[u8]) -> Result<(), &'static str> {
+        if !self.config_complete {
+            return Err("configuration du firmware incomplete");
+        }
+        let Some(mac) = self.mac else { return Err("adresse MAC inconnue") };
+        self.balises.clear();
+        self.scan_fini = None;
+        let c = scan::scan_req(self.version_scan_req, mac, ssid, &scan::canaux_par_defaut());
+        self.envoie(&c).map_err(|_| "file de commandes pleine")?;
+        self.scan_en_cours = true;
+        Ok(())
     }
 
     fn alive(&mut self, a: Alive) {

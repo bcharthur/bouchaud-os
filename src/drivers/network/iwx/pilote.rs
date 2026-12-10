@@ -298,6 +298,9 @@ pub fn demarre() -> Etape {
     nic.bus.ecrit32(CSR_UCODE_DRV_GP1_CLR, CSR_UCODE_DRV_GP1_BIT_CMD_BLOCKED);
     let phy_cfg = fw.phy_sku;
     let mut moteur = Moteur::new(nic, dma_cmd, phys_tampons, false, fw.calib[0], phy_cfg, true);
+    let ver = |g: u8, c: u8, defaut: u8| fw.versions_commandes.iter().find(|v| v.groupe == g && v.commande == c).map_or(defaut, |v| v.version_commande);
+    moteur.version_scan_cfg = ver(1, 0x0c, 5);
+    moteur.version_scan_req = ver(1, 0x0d, 15);
     moteur.memoire = Some(alloc::boxed::Box::new(ZonesDma { libres: rx_libres, etat: rx_etat, tampons, tfd, emplacements: empl, grand }));
     core::mem::forget(rx_utilises);
     let lancement = moteur.lance(ci.phys);
@@ -316,7 +319,7 @@ pub fn demarre() -> Etape {
         return Etape::FirmwareLance;
     }
     etape(Etape::Alive, "le firmware a repondu (ALIVE)");
-    if pompe_jusqu_a(|m| m.seq.phase == Phase::Pret, 2_000_000) {
+    if pompe_jusqu_a(|m| m.seq.phase == Phase::Pret && m.config_complete, 4_000_000) {
         if let Some(m) = MOTEUR.lock().as_mut() { m.demande_nvm(); }
         if pompe_jusqu_a(|m| m.mac.is_some(), 1_000_000) {
             let g = MOTEUR.lock();
@@ -332,6 +335,34 @@ pub fn demarre() -> Etape {
     let raison = MOTEUR.lock().as_ref().and_then(|m| m.erreur.clone()).unwrap_or_else(|| String::from("configuration non acceptee (delai)"));
     echec(Etape::Alive, raison);
     Etape::Alive
+}
+
+/// Balayage des reseaux (passif, ou sonde dirigee si `ssid` n'est pas vide). Les trames de gestion
+/// recues sont decodees par `net::wifi::trame` ; un meme point d'acces n'apparait qu'une fois.
+pub fn scanne(ssid: &[u8]) -> Result<Vec<crate::net::wifi::trame::Reseau>, String> {
+    {
+        let mut g = MOTEUR.lock();
+        let m = g.as_mut().ok_or_else(|| String::from("pilote non demarre : `wifi demarre` d'abord"))?;
+        m.lance_scan(ssid).map_err(String::from)?;
+    }
+    let fini = pompe_jusqu_a(|m| !m.scan_en_cours, 25_000_000);
+    let mut g = MOTEUR.lock();
+    let m = g.as_mut().ok_or_else(|| String::from("pilote perdu"))?;
+    if !fini {
+        return Err(alloc::format!("balayage sans fin de notification apres 25 s ({} trames deja recues)", m.balises.len()));
+    }
+    let mut liste = Vec::new();
+    for (trame, rssi, _canal) in m.balises.iter() {
+        if let Some(r) = crate::net::wifi::trame::decode_balise(trame, *rssi) {
+            crate::net::wifi::trame::fusionne(&mut liste, r);
+        }
+    }
+    if let Some(f) = m.scan_fini {
+        if f.statut != 0 {
+            crate::serial_println!("BOUCHAUD_IWX scan statut={} reseaux={}", f.statut, liste.len());
+        }
+    }
+    Ok(liste)
 }
 
 /// Lit et analyse le firmware depuis le VFS, SANS toucher au materiel : verifiable

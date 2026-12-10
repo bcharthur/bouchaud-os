@@ -15,6 +15,8 @@ mod cmd;
 mod proto;
 #[path = "../../src/drivers/network/iwx/nvm.rs"]
 mod nvm;
+#[path = "../../src/drivers/network/iwx/scan.rs"]
+mod scan;
 #[path = "../../src/drivers/network/iwx/moteur.rs"]
 mod moteur;
 use fw::*;
@@ -585,7 +587,7 @@ fn le_moteur_enchaine_la_configuration_quand_la_nvm_n_est_pas_demandee() {
     depose(&mut m, &reps);
     assert_eq!(m.pompe(), moteur::Evenement::Trames(5));
     assert_eq!(m.seq.phase, proto::Phase::Pret);
-    assert_eq!(m.cmd.en_file, 0);
+    assert_eq!(m.cmd.en_file, 1, "la suite de configuration a envoye BT_CONFIG et attend sa reponse");
 }
 
 #[test]
@@ -619,4 +621,179 @@ fn les_tampons_rx_sont_acquittes_et_le_bourrage_invalide_arrete_la_lecture() {
     assert!(moteur::paquets_du_tampon(&m.rx.tampons[i * 4096..(i + 1) * 4096]).is_empty());
     assert_eq!(moteur::Rx::widx_apres(0), 504);
     assert_eq!(moteur::Rx::widx_apres(20), 16);
+}
+
+// ─── Configuration apres INIT et scan ─────────────────────────────────────
+
+fn rx_mpdu(trame: &[u8], status: u32, mflg2: u8, energie: u8, canal: u8) -> Vec<u8> {
+    let mut d = vec![0u8; scan::DESC_RX_V1];
+    d[0..2].copy_from_slice(&(trame.len() as u16).to_le_bytes());
+    d[3] = mflg2;
+    d[12..16].copy_from_slice(&status.to_le_bytes());
+    d[32] = energie;
+    d[34] = canal;
+    d.extend_from_slice(trame);
+    d
+}
+
+fn balise(ssid: &[u8], canal: u8) -> Vec<u8> {
+    let mut t = vec![0x80, 0, 0, 0];
+    t.extend_from_slice(&[0xff; 6]);
+    t.extend_from_slice(&[2, 3, 4, 5, 6, 7]);
+    t.extend_from_slice(&[2, 3, 4, 5, 6, 7]);
+    t.extend_from_slice(&[0, 0]);
+    t.extend_from_slice(&[0u8; 8]); // horodatage
+    t.extend_from_slice(&[100, 0, 0x01, 0x04]); // intervalle, capacites
+    t.extend_from_slice(&[0, ssid.len() as u8]);
+    t.extend_from_slice(ssid);
+    t.extend_from_slice(&[3, 1, canal]);
+    t
+}
+
+#[test]
+fn les_commandes_de_configuration_ont_l_encodage_du_firmware() {
+    let b = scan::bt_config();
+    assert_eq!((b.groupe, b.opcode, b.charge), (0, 0x9b, vec![3, 0, 0, 0, 0, 0, 0, 0]));
+    let soc = scan::soc_config(false, 0, 0);
+    assert_eq!((soc.groupe, soc.opcode, soc.charge), (2, 1, vec![1, 0, 0, 0, 0, 0, 0, 0]));
+    let m = scan::mcc_update(*b"ZZ");
+    assert_eq!((m.opcode, m.charge.len()), (0xc8, 28));
+    assert_eq!(&m.charge[0..3], &[b'Z', b'Z', 0x10], "mcc = 'Z'<<8|'Z' en little endian, source GET_CURRENT");
+    assert_eq!(scan::scan_cfg(4, 3, 3).charge[2], 0xff);
+    assert_eq!(scan::scan_cfg(5, 3, 3).charge[2], 0);
+    assert_eq!(scan::scan_cfg(5, 3, 3).charge[4..12], [3, 0, 0, 0, 3, 0, 0, 0]);
+    assert_eq!(scan::power_table().charge, vec![0; 4]);
+    assert_eq!(scan::beacon_filter_off().charge.len(), 56);
+}
+
+#[test]
+fn la_requete_de_scan_a_la_taille_et_les_champs_de_la_structure_c() {
+    let canaux = scan::canaux_par_defaut();
+    assert_eq!(canaux.len(), 38);
+    let c = scan::scan_req(15, [2, 0, 0, 0, 0, 1], b"", &canaux);
+    assert_eq!((c.groupe, c.opcode, c.charge.len()), (1, 0x0d, 1940));
+    let f = &c.charge;
+    assert_eq!(u32::from_le_bytes(f[4..8].try_into().unwrap()), 6, "priorite EXT_6");
+    let flags = u16::from_le_bytes(f[8..10].try_into().unwrap());
+    assert_eq!(flags, (1 << 1) | (1 << 2) | (1 << 7) | (1 << 11), "passif sans SSID");
+    assert_eq!((f[12], f[13], f[14], f[15], f[16]), (10, 10, 2, 8, 10));
+    assert_eq!(u16::from_le_bytes(f[18..20].try_into().unwrap()), 300);
+    assert_eq!((f[40], f[41]), (110, 110));
+    // Canaux : v14 -> (flags u32, canal, bande, iter, intervalle)
+    assert_eq!((f[44], f[45]), (1 << 5, 38));
+    assert_eq!((f[48 + 4], f[48 + 5]), (1, 1), "canal 1, bande 2,4 GHz");
+    assert_eq!((f[48 + 13 * 8 + 4], f[48 + 13 * 8 + 5]), (36, 0), "canal 36, bande 5 GHz");
+    assert_eq!(f[44 + 540 + 2], 1, "une iteration");
+    // Sondage : en-tete MAC avec notre adresse, IE de debits.
+    let pr = 44 + 540 + 12;
+    assert_eq!(u16::from_le_bytes(f[pr + 2..pr + 4].try_into().unwrap()), 26);
+    assert_eq!(&f[pr + 20 + 10..pr + 20 + 16], &[2, 0, 0, 0, 0, 1]);
+    assert_eq!(f[pr + 20 + 26], 1, "IE debits");
+    // v17 : bande dans les bits 30-31 des drapeaux du canal, psd_20 = -128.
+    let c17 = scan::scan_req(17, [2, 0, 0, 0, 0, 1], b"", &canaux);
+    let o = 48 + 13 * 8;
+    assert_eq!(u32::from_le_bytes(c17.charge[o..o + 4].try_into().unwrap()), 0);
+    assert_eq!((c17.charge[o + 4], c17.charge[o + 5]), (36, 0x80));
+    let o1 = 48;
+    assert_eq!(u32::from_le_bytes(c17.charge[o1..o1 + 4].try_into().unwrap()) >> 30, 1, "2,4 GHz = bande 1");
+}
+
+#[test]
+fn un_scan_dirige_porte_le_ssid_et_n_est_plus_force_passif() {
+    let c = scan::scan_req(15, [2; 6], b"MonReseau", &scan::canaux_par_defaut());
+    let f = &c.charge;
+    let flags = u16::from_le_bytes(f[8..10].try_into().unwrap());
+    assert_eq!(flags & (1 << 11), 0);
+    let d = 44 + 540 + 12 + 536;
+    assert_eq!((f[d], f[d + 1]), (0, 9));
+    assert_eq!(&f[d + 2..d + 11], b"MonReseau");
+    assert_eq!(u32::from_le_bytes(f[48..52].try_into().unwrap()), 1, "bit SSID dans les drapeaux de canal");
+}
+
+#[test]
+fn le_decodage_des_trames_recues_rend_trame_rssi_et_canal() {
+    let t = balise(b"Maison", 6);
+    let ok = scan::decode_rx_mpdu(&rx_mpdu(&t, 3, 0, 52, 6)).unwrap();
+    assert_eq!((ok.trame.clone(), ok.rssi, ok.canal, ok.chiffree_ccmp), (t.clone(), -52, 6, false));
+    assert!(scan::decode_rx_mpdu(&rx_mpdu(&t, 1, 0, 52, 6)).is_none(), "overrun_ok manquant");
+    assert!(scan::decode_rx_mpdu(&rx_mpdu(&t, 0, 0, 52, 6)).is_none(), "CRC faux");
+    assert!(scan::decode_rx_mpdu(&[0u8; 20]).is_none());
+    // Remplissage : deux octets apres l'en-tete MAC (24) sont retires.
+    let mut avec_pad = t[..24].to_vec();
+    avec_pad.extend_from_slice(&[0xAA, 0xBB]);
+    avec_pad.extend_from_slice(&t[24..]);
+    let p = scan::decode_rx_mpdu(&rx_mpdu(&avec_pad, 3, 0x20, 40, 1)).unwrap();
+    assert_eq!(p.trame, t);
+    // Pas de signal d'energie : -127.
+    assert_eq!(scan::decode_rx_mpdu(&rx_mpdu(&t, 3, 0, 0, 1)).unwrap().rssi, -127);
+}
+
+#[test]
+fn la_fin_de_scan_se_decode() {
+    let mut c = vec![0u8; 16];
+    c[0] = 7;
+    c[6] = 0;
+    assert_eq!(scan::decode_fin_scan(&c), Some(scan::FinScan { uid: 7, statut: 0 }));
+    assert_eq!(scan::decode_fin_scan(&c[..8]), None);
+}
+
+fn moteur_pret() -> moteur::Moteur<Simule> {
+    let mut m = moteur_sim(false);
+    m.demarre_sequence(0x1_0000_0000).unwrap();
+    m.pompe();
+    depose(&mut m, &[paquet(1, 0, 0, true, &alive_ok())]);
+    m.pompe();
+    depose(&mut m, &[paquet(INIT_COMPLETE_NOTIF as u8, SYSTEM_GROUP as u8, 0, true, &[])]);
+    m.pompe();
+    let reps: Vec<_> = (0..5u8).map(|i| paquet(0x58, 0, i, false, &[])).collect();
+    depose(&mut m, &reps);
+    m.pompe();
+    m
+}
+
+#[test]
+fn la_suite_de_configuration_s_enchaine_une_commande_a_la_fois_jusqu_a_config_complete() {
+    let mut m = moteur_pret();
+    assert_eq!(m.seq.phase, proto::Phase::Pret);
+    assert!(!m.config_complete);
+    let avant = nb_ecritures(&m, HBUS_TARG_WRPTR);
+    assert_eq!(avant, 6, "2 init + 3 config + BT_CONFIG");
+    // BT, SOC, POWER, MCC (LAR), SCAN_CFG, BEACON : six commandes, indices 5..10.
+    for i in 5..11u8 {
+        assert!(!m.config_complete);
+        depose(&mut m, &[paquet(0x99, 0, i, false, &[0, 0, 0, 0])]);
+        m.pompe();
+    }
+    assert!(m.config_complete, "erreur={:?}", m.erreur);
+    assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), 11);
+    assert_eq!(m.statuts.len(), 6);
+    assert!(m.statuts.iter().all(|&(_, s)| s == 0));
+}
+
+#[test]
+fn un_scan_collecte_les_balises_puis_s_arrete_a_la_notification_de_fin() {
+    let mut m = moteur_pret();
+    assert_eq!(m.lance_scan(b"").err(), Some("configuration du firmware incomplete"));
+    for i in 5..11u8 {
+        depose(&mut m, &[paquet(0x99, 0, i, false, &[0, 0, 0, 0])]);
+        m.pompe();
+    }
+    m.mac = Some([2, 0, 0, 0, 0, 1]);
+    m.lance_scan(b"").unwrap();
+    assert!(m.scan_en_cours);
+    assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), 12);
+    let b1 = rx_mpdu(&balise(b"Maison", 6), 3, 0, 50, 6);
+    let b2 = rx_mpdu(&balise(b"Cafe", 1), 3, 0, 70, 1);
+    depose(&mut m, &[paquet(scan::REPLY_RX_MPDU_CMD, 0, 0, true, &b1), paquet(scan::REPLY_RX_MPDU_CMD, 0, 0, true, &b2)]);
+    m.pompe();
+    assert_eq!(m.balises.len(), 2);
+    assert!(m.scan_en_cours);
+    // Reponse de la commande, puis la notification de fin (groupe LONG).
+    let mut fin = vec![0u8; 16];
+    fin[6] = 0;
+    depose(&mut m, &[paquet(scan::SCAN_COMPLETE_UMAC, 1, 0, true, &fin)]);
+    m.pompe();
+    assert!(!m.scan_en_cours);
+    assert_eq!(m.scan_fini, Some(scan::FinScan { uid: 0, statut: 0 }));
+    assert!(m.erreur.is_none());
 }

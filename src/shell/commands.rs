@@ -1363,7 +1363,22 @@ pub fn wifi(argc: usize, argv: &[&str]) -> i32 {
             println!("{}", pilote::resume());
             if e >= pilote::Etape::Alive { 0 } else { 1 }
         }
-        _ => { println!("usage: wifi [etat|firmware|demarre]"); 1 }
+        "scan" => {
+            let ssid = if argc > 2 { argv[2].as_bytes() } else { &[][..] };
+            match pilote::scanne(ssid) {
+                Ok(l) => {
+                    for r in &l {
+                        let b = r.bssid;
+                        println!("{:<32} canal {:>3} {:>4} dBm {:?} {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+                            core::str::from_utf8(&r.ssid).unwrap_or("?"), r.canal, r.rssi, r.securite, b[0], b[1], b[2], b[3], b[4], b[5]);
+                    }
+                    println!("{} reseau(x)", l.len());
+                    0
+                }
+                Err(e) => { println!("wifi: scan : {}", e); 1 }
+            }
+        }
+        _ => { println!("usage: wifi [etat|firmware|demarre|scan [ssid]]"); 1 }
     }
 }
 

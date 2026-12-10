@@ -9,3 +9,4 @@ pub mod cmd;
 pub mod proto;
 pub mod nvm;
 pub mod moteur;
+pub mod scan;

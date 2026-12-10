@@ -24,6 +24,7 @@ def controles(t: str):
     ajoute("Wi-Fi : firmware lu et analyse", a(r"firmware ok : \d+ octets"), a(r"wifi: firmware (absent|invalide)"))
     ajoute("Wi-Fi : firmware execute (ALIVE)", a(r"etape=(Alive|Pret)\b"), a(r"ECHEC=.*(ALIVE|firmware|demarrage|nic_init|lancement)"))
     ajoute("Wi-Fi : init complete et adresse MAC lue", a(r"etape=Pret"), a(r"etape=Alive.*ECHEC="))
+    ajoute("Wi-Fi : balayage (au moins un reseau)", a(r"\b[1-9]\d* reseau\(x\)"), a(r"wifi: scan"))
     # Bluetooth.
     ajoute("Bluetooth : controleur USB detecte", a(r"etape=(Detecte|VersionLue|FirmwareCharge|Operationnel|Amorce)\b"), a(r"aucun controleur Bluetooth"))
     ajoute("Bluetooth : firmware charge, controleur operationnel", a(r"etape=(Operationnel|Amorce)\b"), a(r"ECHEC=.*(firmware|reenumere|envoi)"))
@@ -47,7 +48,7 @@ def rapport(t: str):
 
 def autotest() -> int:
     ok = ("QUAL_DEBUT\nAX200 present : pci 02:00.0\nfirmware ok : 1368096 octets\netape=Pret mac=00:11:22\n"
-          "etape=Amorce hci=11\n3 peripherique(s)\nCPU_PARTAGE_OK\nQUAL_FIN\n")
+          "etape=Amorce hci=11\n4 reseau(x)\n3 peripherique(s)\nCPU_PARTAGE_OK\nQUAL_FIN\n")
     assert rapport(ok) == 0
     assert rapport(ok.replace("etape=Pret", "etape=Alive ECHEC=INIT_COMPLETE")) == 1
     assert rapport("QUAL_DEBUT\n") == 2, "sans trace, NOT_RUN et jamais PASS"

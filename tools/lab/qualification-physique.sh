@@ -10,6 +10,7 @@ echo QUAL_WIFI
 wifi etat
 wifi firmware
 wifi demarre
+wifi scan
 echo QUAL_BLUETOOTH
 bluetooth etat
 bluetooth demarre
