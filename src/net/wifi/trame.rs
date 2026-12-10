@@ -33,6 +33,18 @@ const IE_DS: u8 = 3;
 const IE_RSN: u8 = 48;
 const IE_VENDEUR: u8 = 221;
 
+impl Reseau {
+    /// Une balise 5 GHz n'annonce pas son canal (pas d'element « DS Parameter
+    /// Set ») : celui sur lequel la radio l'a recue fait foi. Sans cela le
+    /// reseau sort au « canal 0 », sur lequel on ne peut pas se connecter.
+    pub fn avec_canal_radio(mut self, canal: u8) -> Reseau {
+        if self.canal == 0 {
+            self.canal = canal;
+        }
+        self
+    }
+}
+
 /// Decode une balise ou une reponse de sondage. `None` : autre trame, ou tronquee.
 pub fn decode_balise(trame: &[u8], rssi: i8) -> Option<Reseau> {
     if trame.len() < 24 + 12 {

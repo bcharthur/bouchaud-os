@@ -460,9 +460,9 @@ pub fn scanne(ssid: &[u8]) -> Result<Vec<crate::net::wifi::trame::Reseau>, Strin
         return Err(alloc::format!("balayage sans fin de notification apres 25 s ({} trames deja recues)", m.balises.len()));
     }
     let mut liste = Vec::new();
-    for (trame, rssi, _canal) in m.balises.iter() {
+    for (trame, rssi, canal) in m.balises.iter() {
         if let Some(r) = crate::net::wifi::trame::decode_balise(trame, *rssi) {
-            crate::net::wifi::trame::fusionne(&mut liste, r);
+            crate::net::wifi::trame::fusionne(&mut liste, r.avec_canal_radio(*canal));
         }
     }
     if let Some(f) = m.scan_fini {

@@ -19,9 +19,9 @@ use crate::kernel::sync::SleepMutex;
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Etape { Aucune, Detecte, VersionLue, FirmwareCharge, Operationnel, Amorce }
 
-struct Etat { etape: Etape, echec: Option<String>, adresse: Option<[u8; 6]>, version: Vec<u8> }
+struct Etat { etape: Etape, echec: Option<String>, adresse: Option<[u8; 6]>, version: Vec<u8>, remarque: String }
 
-static ETAT: SleepMutex<Etat> = SleepMutex::new(Etat { etape: Etape::Aucune, echec: None, adresse: None, version: Vec::new() });
+static ETAT: SleepMutex<Etat> = SleepMutex::new(Etat { etape: Etape::Aucune, echec: None, adresse: None, version: Vec::new(), remarque: String::new() });
 
 fn echec(e: Etape, r: String) -> Etape {
     crate::serial_println!("BOUCHAUD_BT etape={:?} statut=ECHEC raison={}", e, r);
@@ -57,8 +57,21 @@ fn attend_present(ms: u64, apres_generation: usize) -> bool {
 
 /// Lit la version et, si le controleur est en boot loader, lui envoie son firmware.
 fn amorce_firmware(t: &mut Usb) -> Result<(), (Etape, String)> {
-    let brut = intel::demande_version(t, 100)
-        .map_err(|e| (Etape::Detecte, alloc::format!("version Intel : {}", e)))?;
+    let usb = xhci_active::BT_IDENTITE.load(Ordering::Relaxed);
+    let usb = alloc::format!("usb={:04x}:{:04x}", usb >> 16, usb & 0xffff);
+    let brut = match intel::sonde(t, 100)
+        .map_err(|e| (Etape::Detecte, alloc::format!("{} version Intel : {}", usb, e)))?
+    {
+        intel::Sonde::Intel(v) => v,
+        intel::Sonde::Standard { fabricant, refus_intel } => {
+            // Aucun firmware n'est charge ; l'amorce HCI qui suit dira si le
+            // controleur est utilisable tel quel.
+            let r = alloc::format!("{} fabricant={} sans chargement de firmware ({})", usb, fabricant, refus_intel);
+            crate::serial_println!("BOUCHAUD_BT hci_standard {}", r);
+            ETAT.lock().remarque = r;
+            return Ok(());
+        }
+    };
     ETAT.lock().version = brut.clone();
     let Some(v) = intel::lit_version(&brut) else {
         return Err((Etape::Detecte, alloc::format!("version Intel illisible : {:02x?}", brut)));
@@ -135,7 +148,8 @@ pub fn etat_court() -> &'static str {
 
 pub fn resume() -> String {
     let s = ETAT.lock();
-    alloc::format!("etape={:?} evenements_perdus={}{}", s.etape, transport::evenements_perdus(),
+    alloc::format!("etape={:?} evenements_perdus={}{}{}{}", s.etape, transport::evenements_perdus(),
+        if s.remarque.is_empty() { "" } else { " " }, s.remarque,
         match &s.echec { Some(r) => alloc::format!(" ECHEC={}", r), None => String::new() })
 }
 

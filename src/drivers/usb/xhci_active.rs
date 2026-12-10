@@ -2567,6 +2567,9 @@ fn bluetooth_descripteurs(bytes: &[u8], sortie: &mut [HidDescriptor]) -> usize {
 /// Nombre d'enumerations de controleurs Bluetooth (change quand le firmware redemarre le dispositif).
 pub static BT_ENUM: AtomicUsize = AtomicUsize::new(0);
 
+/// `vid << 16 | pid` du dernier controleur Bluetooth enumere, pour le diagnostic.
+pub static BT_IDENTITE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
 /// Controleur Bluetooth USB pret (point d'evenements arme) ?
 pub fn bt_present() -> bool {
     for ic in 0..nombre_controleurs() {
@@ -3486,7 +3489,11 @@ fn enumerate_device(controller: &mut Controller, chemin: Chemin, file: &mut File
     };
     let blackbox_descriptor = parse_blackbox_storage_descriptor(config_slice);
     let (configuration_value, mut hid_count) = parse_hid_descriptors(config_slice, &mut descriptors);
-    hid_count += bluetooth_descripteurs(config_slice, &mut descriptors[hid_count..]);
+    let bluetooth = bluetooth_descripteurs(config_slice, &mut descriptors[hid_count..]);
+    if bluetooth > 0 {
+        BT_IDENTITE.store((vendor as u32) << 16 | product as u32, Ordering::Relaxed);
+    }
+    hid_count += bluetooth;
     // LE DESCRIPTEUR EST LU MAINTENANT, PAS PLUS TARD.
     //
     // `config_slice` designe le tampon de controle du peripherique, que le

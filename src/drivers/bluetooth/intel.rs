@@ -18,7 +18,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::hci::{commande, decode, execute, Evenement, Transport, OP_RESET};
+use super::hci::{commande, decode, execute, Evenement, Transport, OP_LIRE_VERSION, OP_RESET};
 
 pub const OP_SECURE_SEND: u16 = 0xFC09;
 pub const OP_RESET_INTEL: u16 = 0xFC01;
@@ -152,6 +152,26 @@ pub fn demande_version<T: Transport>(t: &mut T, tentatives: u32) -> Result<Vec<u
     let reset = execute(t, OP_RESET, &[], tentatives).map(|_| ());
     execute(t, OP_LIRE_VERSION_INTEL, &[], tentatives)
         .map_err(|e| format!("avec 0xFF : {:?} ; sans parametre : {:?} ; HCI reset : {:?} ; apres reset : {:?}", avec, sans, reset, e))
+}
+
+/// Ce que le controleur a bien voulu dire de lui.
+pub enum Sonde {
+    /// Reponse a `Read Version` d'Intel.
+    Intel(Vec<u8>),
+    /// `Read Version` refusee, mais le HCI standard repond : fabricant (2 = Intel)
+    /// et les refus, pour le diagnostic.
+    Standard { fabricant: u16, refus_intel: String },
+}
+
+pub fn sonde<T: Transport>(t: &mut T, tentatives: u32) -> Result<Sonde, String> {
+    let refus_intel = match demande_version(t, tentatives) {
+        Ok(v) => return Ok(Sonde::Intel(v)),
+        Err(e) => e,
+    };
+    match execute(t, OP_LIRE_VERSION, &[], tentatives) {
+        Ok(v) if v.len() >= 8 => Ok(Sonde::Standard { fabricant: u16::from_le_bytes([v[4], v[5]]), refus_intel }),
+        autre => Err(format!("{} ; version HCI standard : {:?}", refus_intel, autre)),
+    }
 }
 
 /// `retour` : parametres de la reponse a `0xFC05`, octet de statut deja retire.
