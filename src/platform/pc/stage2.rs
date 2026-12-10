@@ -645,6 +645,12 @@ pub fn run(boot: &'static BootInfo) -> ! {
 
     // BOUCHAUD_MEM_KRECLAIMD_V1 : recuperation en arriere-plan (filigranes), aussi sur la machine de reference.
     crate::kernel::reclamation_fond::demarre();
+    // BOUCHAUD_RADIOS_AU_BOOT_V1 : sans ce fil, Wi-Fi et Bluetooth restaient
+    // eteints tant que personne ne tapait `wifi demarre` / `bluetooth demarre`.
+    // En fil separe : leurs attentes (secondes) ne retardent pas le bureau.
+    if !crate::kernel::task::spawn_noyau(fil_radios, "radios") {
+        crate::serial_println!("BOUCHAUD_RADIOS fil refuse : demarrage manuel au terminal");
+    }
 
     // Vrai desktop -> vrai window_manager -> vrai handle_click.
     crate::serial_println!("[STAGE2] entering real Bouchaud window manager");
@@ -662,4 +668,14 @@ pub fn run(boot: &'static BootInfo) -> ! {
     loop {
         x86_64::instructions::hlt();
     }
+}
+
+/// Demarre les radios presentes. Chaque pilote journalise ses etapes et garde
+/// son echec lisible (`wifi etat`, `bluetooth etat`, centre de controle).
+fn fil_radios() -> ! {
+    if crate::drivers::iwx::pilote::present().is_some() {
+        crate::drivers::iwx::pilote::demarre();
+    }
+    crate::drivers::bluetooth::pilote::demarre();
+    crate::kernel::task::exit_current(0)
 }
