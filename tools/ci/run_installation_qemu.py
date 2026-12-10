@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import hashlib
+import json
 import os
 import shutil
 import socket
@@ -241,13 +242,31 @@ def lab_nvme(image: Path) -> int:
                 echec(f"demarrage {n} sans cle : {marque} absent", m)
         if extra and "BOUCHAUD_ECRAN_ABSENT" not in m.contenu():
             echec("demarrage sans ecran : la machine avait un ecran, essai non probant", m)
-        time.sleep(8)
+        if "BOUCHAUD_BLACKBOX_NVME " not in m.contenu():
+            echec(f"demarrage {n} : boite noire du disque interne absente", m)
+        # Le deuxieme demarrage vit assez longtemps pour un point de controle
+        # periodique (45 s) : c'est lui qu'on doit relire apres la coupure.
+        time.sleep(60 if n == 2 else 8)
         texte = m.contenu()
         if "KERNEL PANIC" in texte or "BOUCHAUD_INSTALLATEUR_ECRAN" in texte:
             echec(f"demarrage {n} sans cle : panique ou installateur", m)
         m.arrete()  # coupure, pas extinction
         temoin_intact(f"demarrage {n}")
         print(f"LAB_NVME_DEMARRAGE_OK n={n} sans_cle=1 sans_ecran={int(bool(extra))} temoin=intact")
+
+    # 4. La boite noire, relue de l'exterieur apres trois coupures.
+    sortie = travail / "boite-noire"
+    extracteur = Path(__file__).resolve().parent.parent / "reference" / "extract-blackbox.py"
+    r = subprocess.run([sys.executable, str(extracteur), "--image", str(cible), "--output", str(sortie)],
+                       capture_output=True, text=True)
+    bilan = r.stdout.strip()
+    if r.returncode != 0 or "OK: " not in bilan:
+        echec("boite noire illisible : " + (bilan + r.stderr)[-600:])
+    sessions = json.loads((sortie / "manifest.json").read_text())["sessions"]
+    controles = max(int(x.get("checkpoints") or 0) for x in sessions)
+    if controles < 1:
+        echec("boite noire : aucun point de controle relu\n" + bilan[-600:])
+    print(f"LAB_NVME_BOITE_NOIRE_OK sessions={len(sessions)} points_de_controle={controles}")
 
     print("LAB_NVME_QEMU_OK demarrages=3 temoin=intact PHYSICAL=NOT_RUN")
     print("journaux:", travail)

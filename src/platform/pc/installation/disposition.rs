@@ -165,6 +165,7 @@ pub const fn se_recouvrent(plan: &Plan) -> bool {
 //           choisi ; bootloader 0.11 lit alors noyau et ramdisk sur le meme
 //           peripherique. Les deux slots ont la meme taille : n'importe quelle
 //           version doit pouvoir aller dans n'importe lequel.
+//   BLACKBOX brut : l'enregistreur de vol, relu apres un plantage.
 //   STATE   le reste : la persistance (zone `fs::persistance` a la fin).
 //
 // Tailles :
@@ -180,7 +181,10 @@ pub const fn se_recouvrent(plan: &Plan) -> bool {
 /// Taille de la partition META, en mebioctets.
 pub const META_MIO: u64 = 1;
 
-/// Ou vont les cinq partitions (bornes INCLUSES, en blocs).
+/// Taille de la partition BLACKBOX, en mebioctets.
+pub const BLACKBOX_MIO: u64 = 64;
+
+/// Ou vont les sept partitions (bornes INCLUSES, en blocs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlanAB {
     pub esp: (u64, u64),
@@ -188,12 +192,13 @@ pub struct PlanAB {
     pub slot_a: (u64, u64),
     pub slot_b: (u64, u64),
     pub recovery: (u64, u64),
+    pub boite_noire: (u64, u64),
     pub etat: (u64, u64),
 }
 
 impl PlanAB {
-    pub const fn partitions(&self) -> [(u64, u64); 6] {
-        [self.esp, self.meta, self.slot_a, self.slot_b, self.recovery, self.etat]
+    pub const fn partitions(&self) -> [(u64, u64); 7] {
+        [self.esp, self.meta, self.slot_a, self.slot_b, self.recovery, self.boite_noire, self.etat]
     }
 }
 
@@ -225,12 +230,13 @@ pub fn plan_ab(
     let slot_a = pose(slot_mio)?;
     let slot_b = pose(slot_mio)?;
     let recovery = pose(ESP_MINIMUM_MIO)?;
+    let boite_noire = pose(BLACKBOX_MIO)?;
     let etat_premier = aligne(curseur, taille_bloc);
     let etat_minimum = (SECTEURS_PERSISTANCE * 512 * 4).div_ceil(taille_bloc as u64);
     if etat_premier.checked_add(etat_minimum)? > dernier_utilisable {
         return None;
     }
-    Some(PlanAB { esp, meta, slot_a, slot_b, recovery, etat: (etat_premier, dernier_utilisable) })
+    Some(PlanAB { esp, meta, slot_a, slot_b, recovery, boite_noire, etat: (etat_premier, dernier_utilisable) })
 }
 
 /// Deux partitions quelconques du plan se recouvrent-elles ?

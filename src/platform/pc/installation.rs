@@ -478,6 +478,7 @@ pub fn installe(
         partie(type_bouchaud(3), pose.slot_a, "BOUCHAUD-SYS-A"),
         partie(type_bouchaud(4), pose.slot_b, "BOUCHAUD-SYS-B"),
         partie(type_bouchaud(5), pose.recovery, "BOUCHAUD-RECOVERY"),
+        partie(type_bouchaud(6), pose.boite_noire, "BOUCHAUD-BLACKBOX"),
         partie(gpt::TYPE_SYSTEME_BOUCHAUD, pose.etat, "BOUCHAUD-STATE"),
     ];
     // Les anciennes structures sont effacees AVANT la table : un disque
@@ -517,6 +518,9 @@ pub fn installe(
     ecrit_systeme(&mut disque, pose.slot_b, &charge, Some(archive), "BOUCHAUDOS_B", serie ^ 0xB)?;
     progres(Etape::Recovery);
     ecrit_systeme(&mut disque, pose.recovery, &charge, None, "BOUCHAUDREC", serie ^ 0xC)?;
+
+    // L'ancien contenu du disque ne doit pas passer pour un enregistrement.
+    efface_blocs(&mut disque, pose.boite_noire.0, pose.boite_noire.1 - pose.boite_noire.0 + 1)?;
 
     progres(Etape::Etat);
     efface_debut_etat(&mut disque, pose.etat, taille_bloc)?;
@@ -573,8 +577,6 @@ fn est_type_bouchaud(guid: &gpt::Guid) -> bool {
     o[0..4] == r[0..4] && o[6..16] == r[6..16]
 }
 
-/// Le bloc META d'une installation neuve : slot A actif et bon, empreinte et
-/// registre anti-retour repris du systeme qui tourne.
 /// L'installation est-elle allee au bout ?
 ///
 /// La table des partitions est ecrite en premier : seule, elle ne prouve rien.
@@ -598,6 +600,8 @@ fn installation_complete(disque: &mut DisqueInterne, partitions: &[Partition]) -
     premiere || decode(&tampon[512..512 + OCTETS]).is_some()
 }
 
+/// Le bloc META d'une installation neuve : slot A actif et bon, empreinte et
+/// registre anti-retour repris du systeme qui tourne.
 fn meta_initiale() -> [[u8; 512]; 5] {
     use bouchaud_update_core::{self as ab, anti_retour};
     let (empreinte, release) = match crate::kernel::update::meta_lecture() {
@@ -736,6 +740,12 @@ pub fn monte_le_systeme_installe() -> bool {
     if !installation_complete(&mut disque, &partitions) {
         crate::serial_println!("BOUCHAUD_INSTALL_INCOMPLETE");
         return false;
+    }
+    // BOUCHAUD_BLACKBOX_NVME_V1 : l'enregistreur de vol du systeme installe.
+    if disque.taille_bloc == 512 && crate::drivers::ecriture_interne::disque_interne_inscriptible() {
+        if let Some(b) = partitions.iter().find(|p| p.nom.starts_with(b"BOUCHAUD-BLACKBOX")) {
+            crate::drivers::xhci_active::blackbox_pose_nvme(b.premier, b.blocs());
+        }
     }
     SYSTEME.pose(systeme.premier, systeme.blocs());
     bloc::enregistre(Volume::DONNEES, &SYSTEME);
