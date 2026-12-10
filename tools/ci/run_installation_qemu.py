@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import hashlib
 import os
 import shutil
 import socket
@@ -129,11 +130,111 @@ def echec(msg: str, *machines: Machine) -> None:
     sys.exit(1)
 
 
+def empreinte(chemin: Path) -> str:
+    h = hashlib.sha256()
+    with open(chemin, "rb") as f:
+        for bloc in iter(lambda: f.read(1 << 20), b""):
+            h.update(bloc)
+    return h.hexdigest()
+
+
+def nvme_qemu(nom: str, chemin: Path, serie: str, adresse: int, amorce: int | None = None) -> list[str]:
+    boot = "" if amorce is None else f",bootindex={amorce}"
+    return ["-drive", f"if=none,id={nom},format=raw,file={chemin}",
+            "-device", f"nvme,drive={nom},serial={serie},addr={adresse:#x}{boot}"]
+
+
+def lab_nvme(image: Path) -> int:
+    """BOUCHAUD_LAB_NVME_V1 : l'image `lab-nvme` n'ecrit que sur le disque dont
+    le numero de serie est grave. Un disque TEMOIN, place AVANT lui sur le bus,
+    doit rester identique octet pour octet d'un bout a l'autre."""
+    serie = os.environ.get("BO_NVME_SERIE", "BO_INTERNE")
+    travail = Path(tempfile.mkdtemp(prefix="bo-lab-nvme-"))
+    usb = travail / "cle.img"
+    shutil.copyfile(image, usb)
+    cible = travail / "interne.img"
+    with open(cible, "wb") as f:
+        f.truncate(NVME_GIO << 30)
+    temoin = travail / "temoin.img"
+    with open(temoin, "wb") as f:
+        f.truncate(1 << 30)
+    gpt_etrangere(temoin, 1)
+    with open(temoin, "r+b") as f:
+        f.seek(1 << 20)
+        f.write(os.urandom(4 << 20))
+    avant = empreinte(temoin)
+    cle = ["-drive", f"if=none,id=cle,format=raw,file={usb}",
+           "-device", "usb-storage,bus=xhci.0,drive=cle,bootindex=0"]
+
+    def machine(nom: str, disques: list[str]) -> Machine:
+        v = travail / f"{nom}.vars"
+        shutil.copyfile(VARS, v)
+        return Machine(travail, nom, disques, v)
+
+    def temoin_intact(etape: str) -> None:
+        if empreinte(temoin) != avant:
+            echec(f"LE DISQUE TEMOIN A CHANGE ({etape})")
+
+    # 1. Temoin seul : l'image ne reconnait aucun disque, elle n'ecrit rien.
+    m = machine("sans-cible", cle + nvme_qemu("temoin", temoin, "BO_TEMOIN", 4, 1))
+    if not m.attend("BOUCHAUD_NVME_IGNORE", 300):
+        echec("le disque etranger n'a pas ete ecarte", m)
+    time.sleep(20)
+    if "BOUCHAUD_INSTALL_TABLE_OK" in m.contenu():
+        echec("installation sur un disque non autorise", m)
+    m.arrete()
+    temoin_intact("sans cible")
+    print("LAB_NVME_REFUS_OK disque_non_autorise=ignore temoin=intact")
+
+    # 2. Installation, le temoin passant en premier sur le bus.
+    m = machine("installation", cle + nvme_qemu("temoin", temoin, "BO_TEMOIN", 4)
+                + nvme_qemu("interne", cible, serie, 5, 1))
+    if not m.attend("BOUCHAUD_INSTALLATEUR_ECRAN affiche=1"):
+        echec("ecran d'installation jamais affiche", m)
+    time.sleep(3)
+    m.touche("i")
+    time.sleep(1)
+    m.texte("installer")
+    m.touche("ret")
+    if not m.attend("BOUCHAUD_INSTALL_GREEN"):
+        echec("installation non terminee", m)
+    if "BOUCHAUD_NVME_IGNORE" not in m.contenu():
+        echec("le temoin n'a pas ete ecarte pendant l'installation", m)
+    if not m.attend("BOUCHAUD_INSTALLATEUR_FIN ok=1", 30):
+        echec("fin d'installation non annoncee", m)
+    m.arrete()
+    temoin_intact("installation")
+    print("LAB_NVME_INSTALLATION_OK temoin=intact")
+
+    # 3. Sans la cle, trois demarrages coupes net ; le dernier sans carte video.
+    for n, extra in ((1, []), (2, []), (3, ["-vga", "none"])):
+        m = machine(f"demarrage{n}", nvme_qemu("temoin", temoin, "BO_TEMOIN", 4)
+                    + nvme_qemu("interne", cible, serie, 5, 0) + extra)
+        for marque in ("BOUCHAUD_DISQUES_INTERNES lecture_seule=0 image=lab-nvme",
+                       "BOUCHAUD_AB_BOOT slot=A", "BOUCHAUD_INSTALL_SYSTEME_MONTE",
+                       "SERVICED_HEALTH_COMMIT", f"BOUCHAUD_PERSIST_DEMARRAGES n={n} "):
+            if not m.attend(marque, 300):
+                echec(f"demarrage {n} sans cle : {marque} absent", m)
+        time.sleep(8)
+        texte = m.contenu()
+        if "KERNEL PANIC" in texte or "BOUCHAUD_INSTALLATEUR_ECRAN" in texte:
+            echec(f"demarrage {n} sans cle : panique ou installateur", m)
+        m.arrete()  # coupure, pas extinction
+        temoin_intact(f"demarrage {n}")
+        print(f"LAB_NVME_DEMARRAGE_OK n={n} sans_cle=1 sans_ecran={int(bool(extra))} temoin=intact")
+
+    print("LAB_NVME_QEMU_OK demarrages=3 temoin=intact PHYSICAL=NOT_RUN")
+    print("journaux:", travail)
+    return 0
+
+
 def main() -> int:
     image = Path(sys.argv[1]) / "disque-ab.img"
     if not image.is_file():
         print("INSTALLATION_QEMU_REFUSE image absente")
         return 2
+    if "--lab-nvme" in sys.argv:
+        return lab_nvme(image)
     travail = Path(tempfile.mkdtemp(prefix="bo-install-"))
     usb = travail / "cle.img"
     shutil.copyfile(image, usb)
