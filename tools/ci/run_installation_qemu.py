@@ -186,6 +186,30 @@ def lab_nvme(image: Path) -> int:
     temoin_intact("sans cible")
     print("LAB_NVME_REFUS_OK disque_non_autorise=ignore temoin=intact")
 
+    # 1 bis. Coupure de courant au milieu de l'installation : la table est
+    # ecrite, les systemes ne le sont pas encore. L'etape 2 doit reinstaller
+    # par-dessus ce disque a moitie ecrit.
+    m = machine("coupure", cle + nvme_qemu("temoin", temoin, "BO_TEMOIN", 4)
+                + nvme_qemu("interne", cible, serie, 5, 1))
+    if not m.attend("BOUCHAUD_INSTALLATEUR_ECRAN affiche=1"):
+        echec("coupure : ecran d'installation jamais affiche", m)
+    time.sleep(3)
+    m.touche("i")
+    time.sleep(1)
+    m.texte("installer")
+    m.touche("ret")
+    fin = time.time() + 120
+    while "BOUCHAUD_INSTALL_TABLE_OK" not in m.contenu() and time.time() < fin:
+        time.sleep(0.05)
+    if "BOUCHAUD_INSTALL_TABLE_OK" not in m.contenu():
+        echec("coupure : la table n'a pas ete ecrite", m)
+    m.proc.kill()
+    m.proc.wait()
+    if "BOUCHAUD_INSTALL_GREEN" in m.contenu():
+        echec("coupure : l'installation s'etait deja terminee, essai non probant", m)
+    temoin_intact("coupure pendant l'installation")
+    print("LAB_NVME_COUPURE_OK installation_interrompue=1 temoin=intact")
+
     # 2. Installation, le temoin passant en premier sur le bus.
     m = machine("installation", cle + nvme_qemu("temoin", temoin, "BO_TEMOIN", 4)
                 + nvme_qemu("interne", cible, serie, 5, 1))

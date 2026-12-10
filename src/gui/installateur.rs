@@ -246,11 +246,11 @@ fn peint(ecran: &Ecran, disque: &Disque, etape: Option<Etape>) {
                 Etape::Verification,
                 Etape::Table,
                 Etape::Esp,
-                Etape::Meta,
                 Etape::SlotA,
                 Etape::SlotB,
                 Etape::Recovery,
                 Etape::Etat,
+                Etape::Meta,
                 Etape::Vidange,
             ];
             for e in etapes {

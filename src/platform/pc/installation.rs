@@ -351,12 +351,13 @@ pub fn examine() -> Etat {
     };
     if let Ok((partitions, degradee)) = gpt::lit_table(&mut disque) {
         etat.degradee = degradee;
+        let complete = installation_complete(&mut disque, &partitions);
         for p in partitions {
             let nom = String::from_utf8_lossy(&p.nom)
                 .trim_end_matches('\0')
                 .trim()
                 .into();
-            if p.type_guid == gpt::TYPE_SYSTEME_BOUCHAUD {
+            if p.type_guid == gpt::TYPE_SYSTEME_BOUCHAUD && complete {
                 etat.bouchaud = true;
             }
             etat.partitions.push((nom, p.premier, p.blocs()));
@@ -375,11 +376,11 @@ pub enum Etape {
     Verification,
     Table,
     Esp,
-    Meta,
     SlotA,
     SlotB,
     Recovery,
     Etat,
+    Meta,
     Vidange,
 }
 
@@ -483,6 +484,10 @@ pub fn installe(
     // interrompu ici n'a plus de table du tout plutot qu'une table qui designe
     // des partitions a moitie ecrites.
     efface_blocs(&mut disque, 0, 34.max(table.premier_utilisable))?;
+    // BOUCHAUD_INSTALLATION_COMPLETE_V1 : les metadonnees A/B sont la marque
+    // d'une installation terminee. Celles d'avant sont effacees ici, les
+    // neuves ne sont ecrites qu'apres tout le reste (voir `installation_complete`).
+    efface_blocs(&mut disque, pose.meta.0, blocs_par_mio(taille_bloc))?;
     gpt::ecrit_table(&mut disque, disque_guid, &partitions).map_err(|erreur| {
         crate::serial_println!("BOUCHAUD_INSTALL_TABLE_REFUSEE {:?}", erreur);
         Erreur::TableRefusee
@@ -506,9 +511,6 @@ pub fn installe(
         volume.termine().map_err(|_| Erreur::EcritureRefusee)?;
     }
 
-    progres(Etape::Meta);
-    ecrit_meta(&mut disque, pose.meta.0, taille_bloc, &meta)?;
-
     progres(Etape::SlotA);
     ecrit_systeme(&mut disque, pose.slot_a, &charge, Some(archive), "BOUCHAUDOS_A", serie ^ 0xA)?;
     progres(Etape::SlotB);
@@ -518,6 +520,16 @@ pub fn installe(
 
     progres(Etape::Etat);
     efface_debut_etat(&mut disque, pose.etat, taille_bloc)?;
+
+    // En dernier, et apres une barriere : tant que ce secteur n'est pas sur le
+    // disque, l'ecran d'installation revient au demarrage suivant.
+    disque.vidange();
+    if !bloc::vidange_aboutie(nvme::VOLUME_INTERNE) {
+        crate::serial_println!("BOUCHAUD_INSTALL_VIDANGE_REFUSEE");
+        return Err(Erreur::VidangeRefusee);
+    }
+    progres(Etape::Meta);
+    ecrit_meta(&mut disque, pose.meta.0, taille_bloc, &meta)?;
 
     progres(Etape::Vidange);
     let barriere_reelle = disque.vidange();
@@ -563,6 +575,28 @@ fn est_type_bouchaud(guid: &gpt::Guid) -> bool {
 
 /// Le bloc META d'une installation neuve : slot A actif et bon, empreinte et
 /// registre anti-retour repris du systeme qui tourne.
+/// L'installation est-elle allee au bout ?
+///
+/// La table des partitions est ecrite en premier : seule, elle ne prouve rien.
+/// Un disque sans partition de metadonnees (installation d'avant le schema A/B)
+/// est tenu pour complet.
+fn installation_complete(disque: &mut DisqueInterne, partitions: &[Partition]) -> bool {
+    let Some(meta) = partitions.iter().find(|p| p.nom.starts_with(b"BOUCHAUD-META")) else {
+        return true;
+    };
+    let taille = disque.taille_bloc;
+    let mut tampon = vec![0u8; taille.max(1024)];
+    if !disque.lit(meta.premier, &mut tampon[..taille]) {
+        return false;
+    }
+    let premiere = bouchaud_update_core::decode(&tampon[..512]).is_some();
+    // La seconde copie est au secteur 1 (octet 512).
+    if taille < 1024 && !disque.lit(meta.premier + 1, &mut tampon[taille..taille * 2]) {
+        return premiere;
+    }
+    premiere || bouchaud_update_core::decode(&tampon[512..1024]).is_some()
+}
+
 fn meta_initiale() -> [[u8; 512]; 5] {
     use bouchaud_update_core::{self as ab, anti_retour};
     let (empreinte, release) = match crate::kernel::update::meta_lecture() {
@@ -698,6 +732,10 @@ pub fn monte_le_systeme_installe() -> bool {
     else {
         return false;
     };
+    if !installation_complete(&mut disque, &partitions) {
+        crate::serial_println!("BOUCHAUD_INSTALL_INCOMPLETE");
+        return false;
+    }
     SYSTEME.pose(systeme.premier, systeme.blocs());
     bloc::enregistre(Volume::DONNEES, &SYSTEME);
     SYSTEME_MONTE.store(true, core::sync::atomic::Ordering::Release);
