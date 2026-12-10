@@ -277,9 +277,18 @@ def construit(commit: str, sequence: int, nom: str, diag: bool = False, produit:
     ab = lit_json(sortie / "manifest-ab.json", {})
     if ab.get("profil") != "lab" or ab.get("commit") != commit:
         raise Refus("manifest-ab.json_ne_decrit_pas_cette_construction")
+    verifie_brdp_embarque(sortie, env["BOUCHAUD_DEBUG_TOKEN"])
     if produit:
         verifie_contrat_produit(sortie, composants_du_dernier_sain_complet())
     return sortie
+
+
+def verifie_brdp_embarque(construction: Path, jeton: str) -> None:
+    """Une image LAB sans le jeton dans son noyau n'a pas de BRDP : une fois
+    flashee, elle n'est plus pilotable. Le jeton n'est jamais affiche."""
+    noyau = construction / "kernel-slot.elf"
+    if not noyau.is_file() or jeton.encode() not in noyau.read_bytes():
+        raise Refus(f"image_sans_brdp jeton_absent_de {noyau}")
 
 
 # ---------------------------------------------------------------------------

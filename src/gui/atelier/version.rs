@@ -283,6 +283,20 @@ pub fn interprete(s: &Sources<'_>) -> Releve {
 }
 
 impl Releve {
+    /// Les deux lignes du badge permanent, et d'`uname` : version et SHA court ;
+    /// profil, slot demarre, canal de mise a jour. Rien d'invente.
+    pub fn lignes_badge(&self, version_os: &str, profil: &str) -> (String, String) {
+        let court: String = self.commit.chars().take(8).collect();
+        let court = if court.is_empty() { String::from("?") } else { court };
+        let slot = match self.slot {
+            Some('R') => String::from("recovery"),
+            Some(c) => format!("slot {}", c),
+            None => String::from("sans A/B"),
+        };
+        (format!("Bouchaud OS {} \u{b7} {}", version_os, court),
+         format!("{} \u{b7} {} \u{b7} canal {}", profil, slot, self.canal))
+    }
+
     /// Premiere ligne compacte : « ✓ BO · 7d75c210 ».
     pub fn ligne_courte(&self) -> String {
         let court: String = self.commit.chars().take(8).collect();

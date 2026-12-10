@@ -634,5 +634,17 @@ class Radio(unittest.TestCase):
         self.assertEqual((r["verdict"], r["rapport"]), ("PASS", "2 reseau(x)"))
 
 
+class ImagePilotable(unittest.TestCase):
+    def test_un_noyau_sans_jeton_est_refuse(self):
+        with tempfile.TemporaryDirectory() as d:
+            noyau = Path(d, "kernel-slot.elf")
+            noyau.write_bytes(b"\x7fELF...sans jeton")
+            with self.assertRaises(bplab.Refus) as e:
+                bplab.verifie_brdp_embarque(Path(d), "jeton-secret-de-test")
+            self.assertNotIn("jeton-secret-de-test", str(e.exception))
+            noyau.write_bytes(b"\x7fELF...jeton-secret-de-test...")
+            bplab.verifie_brdp_embarque(Path(d), "jeton-secret-de-test")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -58,7 +58,8 @@ pub fn version() {
 }
 
 pub fn uname() {
-    println!("Bouchaud OS {} x86_64 cli unix-like rust-no_std", VERSION);
+    let (version, build) = crate::gui::widgets::releve_version().lignes_badge(VERSION, crate::PROFIL);
+    println!("{} x86_64 \u{b7} {}", version, build);
 }
 
 pub fn sysinfo() {

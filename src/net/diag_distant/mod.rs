@@ -263,7 +263,7 @@ pub fn trie(trame: &[u8]) -> tri::Verdict {
         PAIR_DST[i].store(dst, Ordering::Relaxed);
         PAIR_IP[i].store(ip, Ordering::Release);
     }
-    if verdict.pour_diagnostic() {
+    if verdict.a_mettre_en_file(serveur::arme()) {
         match verdict.motif {
             tri::Motif::ArpDiagnostic => { ARP_LAB.fetch_add(1, Ordering::Relaxed); }
             tri::Motif::IcmpDiagnostic => { ICMP_LAB.fetch_add(1, Ordering::Relaxed); }

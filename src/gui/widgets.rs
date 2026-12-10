@@ -1786,7 +1786,7 @@ pub(crate) fn invalide_version() {
 }
 
 /// Largeur et hauteur de l'indicateur, en bas a droite.
-const INDICATEUR_L: i32 = 184;
+const INDICATEUR_L: i32 = 220;
 const INDICATEUR_H: i32 = 40;
 
 /// La boite de l'indicateur : peintre ET test de clic.
@@ -1844,10 +1844,12 @@ fn dessine_indicateur_version() {
         j::RAYON_CELLULE, j::VERRE_DOCK);
     pastille_etat(r.etat, i.x + 10, i.y + (i.h - 16) / 2);
     let petit = j::CORPS_BARRE - 1.0;
-    let court: String = r.commit.chars().take(8).collect();
-    let ligne1 = format!("BO \u{b7} {}", if court.is_empty() { String::from("?") } else { court });
-    fb::draw_text_prop((i.x + 34) as usize, (i.y + 5) as usize, &ligne1, j::ENCRE, petit, true);
-    fb::draw_text_prop((i.x + 34) as usize, (i.y + 21) as usize, &r.ligne_date(), j::ENCRE_DOUCE,
+    let (ligne1, ligne2) = r.lignes_badge(crate::VERSION, crate::PROFIL);
+    let largeur = (i.w - 40).max(0) as usize;
+    let ligne1 = tronque_a_la_largeur(&ligne1, largeur, petit - 1.0, true);
+    let ligne2 = tronque_a_la_largeur(&ligne2, largeur, petit - 1.0, false);
+    fb::draw_text_prop((i.x + 34) as usize, (i.y + 5) as usize, &ligne1, j::ENCRE, petit - 1.0, true);
+    fb::draw_text_prop((i.x + 34) as usize, (i.y + 21) as usize, &ligne2, j::ENCRE_DOUCE,
         petit - 1.0, false);
 }
 

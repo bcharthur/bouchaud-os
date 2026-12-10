@@ -396,7 +396,9 @@ fn emet_heartbeat_si_du() {
     };
     let _ = write!(
         charge,
-        "{{\"telemetry\":1,\"heartbeat\":true,\"t_ms\":{},\"seq\":{},\"brdp_loop_age_ms\":{},\"brdp_force_abort\":{}}}",
+        "{{\"telemetry\":1,\"heartbeat\":true,\"build\":\"{}\",\"profil\":\"{}\",\"t_ms\":{},\"seq\":{},\"brdp_loop_age_ms\":{},\"brdp_force_abort\":{}}}",
+        crate::kernel::blackbox::BUILD_COMMIT,
+        crate::PROFIL,
         maintenant_ms,
         HEARTBEATS.load(Ordering::Relaxed),
         brdp_loop_age_ms,

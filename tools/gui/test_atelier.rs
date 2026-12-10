@@ -1008,3 +1008,15 @@ fn version_mise_en_service_prime_et_libelles_humains() {
     assert_eq!(version::resultat_humain("refuse raison=transport_tcp"), "v\u{e9}rification impossible (transport tcp)");
     assert_eq!(version::canal_humain("lab"), "laboratoire");
 }
+
+#[test]
+fn le_badge_distingue_deux_builds() {
+    let (v, d) = version::interprete(&sources("", "")).lignes_badge("0.35.0", "LAB");
+    assert_eq!(v, "Bouchaud OS 0.35.0 \u{b7} 7d75c210");
+    assert_eq!(d, "LAB \u{b7} slot B \u{b7} canal lab");
+    let sans = version::Sources { version: "", ota_etat: "", ota_historique: "", slot: None,
+        raison: "", sante: false, maintenant_s: MAINTENANT, commit_noyau: "b5e3e49e0000" };
+    let (v, d) = version::interprete(&sans).lignes_badge("0.35.0", "production");
+    assert!(v.ends_with("b5e3e49e"));
+    assert_eq!(d, "production \u{b7} sans A/B \u{b7} canal inconnu");
+}

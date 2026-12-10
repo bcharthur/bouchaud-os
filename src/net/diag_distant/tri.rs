@@ -270,6 +270,13 @@ impl Verdict {
         matches!(self.pile, Pile::Normale | Pile::LesDeux)
     }
 
+    /// Faut-il la METTRE EN FILE ? Seul BRDP la vide : sans lui (image sans
+    /// jeton), la file se remplirait puis compterait des pertes sans fin, ce
+    /// qui ressemble a une panne du serveur.
+    pub fn a_mettre_en_file(&self, brdp_arme: bool) -> bool {
+        brdp_arme && self.pour_diagnostic()
+    }
+
     /// La pile de diagnostic doit-elle voir cette trame ?
     pub fn pour_diagnostic(&self) -> bool {
         matches!(self.pile, Pile::Diagnostic | Pile::LesDeux)

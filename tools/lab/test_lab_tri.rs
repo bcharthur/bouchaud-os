@@ -375,3 +375,13 @@ fn une_reponse_arp_vers_le_bail_va_aux_deux_piles() {
     let v = destination(&cfg(), &f);
     assert_eq!(v.pile, Pile::Normale);
 }
+
+#[test]
+fn sans_serveur_brdp_rien_n_entre_dans_la_file() {
+    // Physique, 2026-12-10 : image sans jeton, lab_q_depth=32, lab_q_lost
+    // croissant, brdp_rx_polls=0.
+    let c = Config { ip_bail: IP_BAIL, ..cfg() };
+    let v = destination(&c, &ip(IP_BAIL, PROTO_TCP, &tcp(51000, 2222)));
+    assert!(v.a_mettre_en_file(true));
+    assert!(!v.a_mettre_en_file(false));
+}
