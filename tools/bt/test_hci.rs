@@ -166,7 +166,13 @@ fn le_vrai_firmware_bluetooth_est_decoupe_et_recompose_sans_reste() {
     let octets = std::fs::read(chemin).unwrap();
     let total = octets.len();
     let s = intel::Sfi::analyse(octets.clone()).expect("vrai .sfi");
-    assert_eq!(s.nb_commandes, 3234);
+    // Compte exact par revision connue de `ibt-20-1-3.sfi` (taille du fichier).
+    let attendu = match total {
+        801_224 => 3234,
+        800_036 => 3229, // paquet linux-firmware d'Ubuntu 24.04
+        _ => panic!("revision inconnue de {} octets : relever son nombre de commandes", total),
+    };
+    assert_eq!(s.nb_commandes, attendu);
     println!("demarrage {:#x}", s.param_demarrage);
     let cmds = s.commandes_secure_send();
     // Recomposition : les donnees (type 1) bout a bout redonnent EXACTEMENT la charge.
