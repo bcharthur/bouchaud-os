@@ -249,8 +249,19 @@ impl<B: Bus> Nic<B> {
         self.efface_persistance()?;
         self.reset_logiciel();
         self.apm_init()?;
+        self.passe_en_msi();
         self.hw_rev = self.bus.lit32(CSR_HW_REV);
         Ok(())
+    }
+
+    /// `iwx_conf_msix_hw` sans MSI-X : l'AX200 demarre en MSI-X, ou les causes
+    /// (dont ALIVE) n'apparaissent pas dans `CSR_INT`, que le moteur scrute.
+    /// Comme OpenBSD, un verrou refuse n'arrete pas le demarrage.
+    fn passe_en_msi(&mut self) {
+        if self.nic_lock().is_ok() {
+            self.ecrit_prph_sans_verrou(UREG_CHICK, UREG_CHICK_MSI_ENABLE);
+            self.nic_unlock();
+        }
     }
 
     /// `iwx_nic_config` : revision MAC et configuration radio du firmware.

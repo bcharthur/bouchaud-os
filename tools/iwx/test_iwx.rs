@@ -177,7 +177,10 @@ impl Bus for Simule {
                 let a = self.waddr & 0x000f_ffff;
                 self.prph.insert(a, v);
                 if a == UREG_CPU_INIT_RUN & 0x000f_ffff && v == 1 {
-                    let bit = if self.erreur_fw { CSR_INT_BIT_SW_ERR } else if self.pas_d_alive { 0 } else { CSR_INT_BIT_ALIVE };
+                    // Comme le vrai AX200 : MSI-X par defaut, les causes n'apparaissent
+                    // dans CSR_INT qu'apres la bascule en MSI par UREG_CHICK.
+                    let msi = self.prph.get(&(UREG_CHICK & 0x000f_ffff)) == Some(&UREG_CHICK_MSI_ENABLE);
+                    let bit = if !msi { 0 } else if self.erreur_fw { CSR_INT_BIT_SW_ERR } else if self.pas_d_alive { 0 } else { CSR_INT_BIT_ALIVE };
                     *self.reg.entry(CSR_INT).or_insert(0) |= bit;
                 }
             }

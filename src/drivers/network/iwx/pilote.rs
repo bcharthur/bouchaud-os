@@ -260,6 +260,12 @@ pub fn demarre() -> Etape {
     };
     etape(Etape::Detecte, &alloc::format!("pci={:02x}:{:02x}.{}", dev.bus, dev.slot, dev.func));
     pci::enable_bus_master(&dev);
+    // Comme OpenBSD : RETRY_TIMEOUT (octet 0x41) a zero, pour que les reprises
+    // PCI ne genent pas les etats C3 ; ligne INTx coupee, le moteur scrute.
+    let retry = pci::config_lit32(&dev, 0x40);
+    pci::config_ecrit32(&dev, 0x40, retry & !0xff00);
+    let commande = pci::config_lit32(&dev, 0x04);
+    pci::config_ecrit32(&dev, 0x04, (commande & 0xffff) | (1 << 10));
     let bar = match pci::bar_decode(&dev, 0) {
         Bar::Memoire32 { adresse, .. } => adresse as u64,
         Bar::Memoire64 { adresse, .. } => adresse,
