@@ -10,7 +10,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::Ordering;
 
-use super::hci::{self, Transport};
+use super::hci;
 use super::intel::{self, Mode, Sfi};
 use super::transport::{self, Usb};
 use crate::drivers::xhci_active;
@@ -55,6 +55,30 @@ fn attend_present(ms: u64, apres_generation: usize) -> bool {
     }
 }
 
+/// Lit la version et, si le controleur est en boot loader, lui envoie son firmware.
+fn amorce_firmware(t: &mut Usb) -> Result<(), (Etape, String)> {
+    let brut = hci::execute(t, intel::OP_LIRE_VERSION_INTEL, &[0xFF], 100)
+        .map_err(|e| (Etape::Detecte, alloc::format!("version Intel : {:?}", e)))?;
+    ETAT.lock().version = brut.clone();
+    let Some(v) = intel::lit_version(&brut) else {
+        return Err((Etape::Detecte, alloc::format!("version Intel illisible : {:02x?}", brut)));
+    };
+    etape(Etape::VersionLue, &alloc::format!("variante={:#x} materiel={} firmware={} mode={:?}", v.variante, v.revision_materiel, v.revision_firmware, v.mode));
+    match v.mode {
+        Mode::Operationnel => Ok(()),
+        Mode::BootLoader => {
+            let chemin = v.chemin_sfi();
+            let octets = crate::drivers::iwx::pilote::lit_firmware(&chemin)
+                .ok_or_else(|| (Etape::VersionLue, alloc::format!("firmware absent : {}", chemin)))?;
+            let sfi = Sfi::analyse(octets).map_err(|e| (Etape::VersionLue, alloc::format!("firmware invalide : {:?}", e)))?;
+            let n = intel::charge(t, &sfi, 250).map_err(|e| (Etape::VersionLue, alloc::format!("chargement {} : {:?}", chemin, e)))?;
+            etape(Etape::FirmwareCharge, &alloc::format!("{} morceaux envoyes, firmware demarre", n));
+            Ok(())
+        }
+        Mode::Inconnu(o) => Err((Etape::VersionLue, alloc::format!("mode inconnu {:#x}", o))),
+    }
+}
+
 pub fn demarre() -> Etape {
     ETAT.lock().echec = None;
     let g0 = xhci_active::BT_ENUM.load(Ordering::Relaxed).saturating_sub(1);
@@ -63,45 +87,13 @@ pub fn demarre() -> Etape {
     }
     etape(Etape::Detecte, "controleur HCI USB arme");
     let mut t = Usb;
-    // Le reset standard peut etre refuse par un boot loader : on ne s'y arrete pas.
-    let _ = hci::execute(&mut t, hci::OP_RESET, &[], 300);
-    let version = match hci::execute(&mut t, intel::OP_LIRE_VERSION_INTEL, &[0xFF], 300) {
-        Ok(v) => v,
-        Err(e) => return echec(Etape::Detecte, alloc::format!("version Intel : {:?}", e)),
-    };
-    ETAT.lock().version = version.clone();
-    let mode = intel::mode_depuis_version_tlv(&version);
-    etape(Etape::VersionLue, &alloc::format!("mode={:?} octets={}", mode, version.len()));
-    match mode {
-        Some(Mode::Operationnel) => {}
-        Some(Mode::BootLoader) => {
-            let Some(octets) = crate::drivers::iwx::pilote::lit_firmware(intel::CHEMIN_SFI) else {
-                return echec(Etape::VersionLue, alloc::format!("firmware absent : {}", intel::CHEMIN_SFI));
-            };
-            let sfi = match Sfi::analyse(octets) {
-                Ok(s) => s,
-                Err(e) => return echec(Etape::VersionLue, alloc::format!("firmware invalide : {:?}", e)),
-            };
-            let g = xhci_active::BT_ENUM.load(Ordering::Relaxed);
-            let cmds = sfi.commandes_secure_send();
-            // Les Command Complete des morceaux arrivent en asynchrone : on les vide au fil de l'eau.
-            for (i, c) in cmds.iter().enumerate() {
-                if !t.envoie_commande(c) {
-                    return echec(Etape::VersionLue, alloc::format!("envoi du morceau {}/{}", i, cmds.len()));
-                }
-                while transport::prend_evenement().is_some() {}
-            }
-            if !t.envoie_commande(&sfi.commande_demarrage()) {
-                return echec(Etape::VersionLue, String::from("envoi de la commande de demarrage"));
-            }
-            etape(Etape::FirmwareCharge, &alloc::format!("{} morceaux envoyes", cmds.len()));
-            // Le controleur se reenumere sous son firmware.
-            attend_ms(500);
-            if !attend_present(15_000, g) {
-                return echec(Etape::FirmwareCharge, String::from("le controleur ne s'est pas reenumere apres le demarrage"));
-            }
-        }
-        other => return echec(Etape::VersionLue, alloc::format!("mode inattendu {:?}", other)),
+    // Un boot loader repond par l'interruption OU par le bulk IN : tant que le
+    // mode n'est pas connu comme operationnel, les deux portent des evenements.
+    transport::mode_amorce(true);
+    let verdict = amorce_firmware(&mut t);
+    transport::mode_amorce(false);
+    if let Err((e, raison)) = verdict {
+        return echec(e, raison);
     }
     etape(Etape::Operationnel, "firmware operationnel");
     match hci::amorce(&mut t, 300) {

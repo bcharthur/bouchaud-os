@@ -8,6 +8,7 @@
 extern crate alloc;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use super::hci::Transport;
 use crate::kernel::sync::SpinLock;
@@ -20,11 +21,17 @@ struct Files {
     perdus: u32,
 }
 
+/// Pendant l'amorcage, le bulk IN porte des evenements HCI et non de l'ACL.
+static AMORCE: AtomicBool = AtomicBool::new(false);
+
+pub fn mode_amorce(actif: bool) { AMORCE.store(actif, Ordering::Release); }
+
 static FILES: SpinLock<Files> = SpinLock::new(Files { evenements: VecDeque::new(), acl: VecDeque::new(), perdus: 0 });
 
 /// Appele par le pilote xHCI pour chaque transfert termine (kind 9 : evenement, 10 : ACL).
 pub fn recu(kind: u8, donnees: &[u8]) {
     if donnees.is_empty() { return; }
+    let kind = if AMORCE.load(Ordering::Acquire) { 9 } else { kind };
     let mut f = FILES.lock();
     let file = if kind == 9 { &mut f.evenements } else { &mut f.acl };
     if file.len() >= PROFONDEUR {
@@ -57,6 +64,12 @@ impl Transport for Usb {
             while crate::kernel::timer::monotonic_ns() < fin { core::hint::spin_loop(); }
         }
         None
+    }
+}
+
+impl super::intel::TransportAmorce for Usb {
+    fn envoie_secure_send(&mut self, commande: &[u8]) -> bool {
+        crate::drivers::xhci_active::bt_envoie_acl(commande)
     }
 }
 

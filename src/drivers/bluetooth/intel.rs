@@ -14,9 +14,11 @@
 //! telechargement sur un controleur reel n'a jamais ete execute.
 
 extern crate alloc;
+use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::hci::commande;
+use super::hci::{commande, decode, Evenement, Transport};
 
 pub const OP_SECURE_SEND: u16 = 0xFC09;
 pub const OP_RESET_INTEL: u16 = 0xFC01;
@@ -112,26 +114,134 @@ impl Sfi {
     }
 }
 
-/// Mode du controleur, d'apres la reponse TLV a `0xFC05` (type 0x1C : 1 = boot loader,
-/// 3 = firmware operationnel).
+/// Mode du controleur (`fw_variant`) : 0x06 boot loader, 0x23 firmware operationnel.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Mode { BootLoader, Operationnel, Inconnu(u8) }
 
 pub const OP_LIRE_VERSION_INTEL: u16 = 0xFC05;
-pub const TLV_TYPE_IMAGE: u8 = 0x1C;
+/// Valeur fixe de `hw_platform` : signe le format de version d'origine.
+pub const PLATEFORME_INTEL: u8 = 0x37;
+/// Sous-evenements constructeur (evenement HCI 0xFF) emis pendant l'amorcage.
+pub const EVT_CONSTRUCTEUR: u8 = 0xFF;
+pub const SOUS_EVT_DEMARRE: u8 = 0x02;
+pub const SOUS_EVT_FIN_CHARGEMENT: u8 = 0x06;
 
-/// Parcourt les TLV (type u8, longueur u8, valeur) apres l'octet de statut deja retire.
-pub fn mode_depuis_version_tlv(retour: &[u8]) -> Option<Mode> {
-    let (mut i, mut mode) = (0usize, None);
-    while i + 2 <= retour.len() {
-        let (t, l) = (retour[i], retour[i + 1] as usize);
-        if i + 2 + l > retour.len() { break; }
-        if t == TLV_TYPE_IMAGE && l >= 1 {
-            mode = Some(match retour[i + 2] { 1 => Mode::BootLoader, 3 => Mode::Operationnel, o => Mode::Inconnu(o) });
-        }
-        i += 2 + l;
-    }
-    mode
+/// Version au format d'origine, celui que repond l'AX200 (variante 0x14) meme
+/// quand on lui demande les TLV des puces plus recentes.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub struct Version {
+    pub variante: u8,
+    pub revision_materiel: u8,
+    pub mode: Mode,
+    pub revision_firmware: u8,
 }
 
-pub const CHEMIN_SFI: &str = "/lib/firmware/intel/ibt-20-1-3.sfi";
+/// `retour` : parametres de la reponse a `0xFC05`, octet de statut deja retire.
+pub fn lit_version(retour: &[u8]) -> Option<Version> {
+    if retour.len() != 9 || retour[0] != PLATEFORME_INTEL {
+        return None;
+    }
+    Some(Version {
+        variante: retour[1],
+        revision_materiel: retour[2],
+        mode: match retour[3] { 0x06 => Mode::BootLoader, 0x23 => Mode::Operationnel, o => Mode::Inconnu(o) },
+        revision_firmware: retour[4],
+    })
+}
+
+impl Version {
+    /// Fichier que ce boot loader attend (`ibt-20-1-3.sfi` sur l'AX200 du Trigkey).
+    pub fn chemin_sfi(&self) -> String {
+        format!("/lib/firmware/intel/ibt-{}-{}-{}.sfi", self.variante, self.revision_materiel, self.revision_firmware)
+    }
+}
+
+/// Transport d'un boot loader : les commandes partent par le controle, sauf le
+/// « secure send » qui part par le point bulk OUT ; les evenements reviennent
+/// par l'interruption OU le bulk IN.
+pub trait TransportAmorce: Transport {
+    fn envoie_secure_send(&mut self, commande: &[u8]) -> bool;
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ErreurChargement {
+    Envoi { morceau: usize },
+    /// Le morceau n'a pas ete acquitte.
+    SansAccuse { morceau: usize },
+    Refus { morceau: usize, statut: u8 },
+    /// Pas d'evenement de fin de chargement.
+    SansVerdict,
+    /// Le boot loader rejette l'image (signature, version).
+    Rejete { resultat: u8 },
+    EnvoiDemarrage,
+    /// Le firmware charge n'a pas annonce son demarrage.
+    PasDeDemarrage,
+}
+
+/// Envoie l'image morceau par morceau (chacun acquitte), attend le verdict du
+/// boot loader, demarre le firmware et attend qu'il s'annonce. Chaque attente
+/// est bornee a `tentatives` lectures.
+pub fn charge<T: TransportAmorce>(t: &mut T, sfi: &Sfi, tentatives: u32) -> Result<usize, ErreurChargement> {
+    let morceaux = sfi.commandes_secure_send();
+    let mut verdict: Option<u8> = None;
+    for (i, c) in morceaux.iter().enumerate() {
+        if !t.envoie_secure_send(c) {
+            return Err(ErreurChargement::Envoi { morceau: i });
+        }
+        let mut accuse = false;
+        for _ in 0..tentatives {
+            let Some(brut) = t.lit_evenement() else { continue };
+            if let Some(r) = resultat_chargement(&brut) {
+                verdict = Some(r);
+            }
+            for e in decode(&brut).unwrap_or_default() {
+                if let Evenement::CommandComplete { opcode: OP_SECURE_SEND, statut, .. } = e {
+                    if statut != 0 {
+                        return Err(ErreurChargement::Refus { morceau: i, statut });
+                    }
+                    accuse = true;
+                }
+            }
+            if accuse || verdict.is_some_and(|r| r != 0) {
+                break;
+            }
+        }
+        if let Some(r) = verdict.filter(|&r| r != 0) {
+            return Err(ErreurChargement::Rejete { resultat: r });
+        }
+        if !accuse {
+            return Err(ErreurChargement::SansAccuse { morceau: i });
+        }
+    }
+    for _ in 0..tentatives {
+        if verdict.is_some() {
+            break;
+        }
+        if let Some(brut) = t.lit_evenement() {
+            verdict = resultat_chargement(&brut);
+        }
+    }
+    match verdict {
+        None => return Err(ErreurChargement::SansVerdict),
+        Some(0) => {}
+        Some(r) => return Err(ErreurChargement::Rejete { resultat: r }),
+    }
+    // Le reset de demarrage n'a PAS de Command Complete : seul l'evenement
+    // « demarre » du firmware confirme.
+    if !t.envoie_commande(&sfi.commande_demarrage()) {
+        return Err(ErreurChargement::EnvoiDemarrage);
+    }
+    for _ in 0..tentatives {
+        if let Some(brut) = t.lit_evenement() {
+            if brut.len() >= 3 && brut[0] == EVT_CONSTRUCTEUR && brut[2] == SOUS_EVT_DEMARRE {
+                return Ok(morceaux.len());
+            }
+        }
+    }
+    Err(ErreurChargement::PasDeDemarrage)
+}
+
+/// Octet « resultat » d'un evenement de fin de chargement (0 = accepte).
+fn resultat_chargement(brut: &[u8]) -> Option<u8> {
+    (brut.len() >= 4 && brut[0] == EVT_CONSTRUCTEUR && brut[2] == SOUS_EVT_FIN_CHARGEMENT).then(|| brut[3])
+}

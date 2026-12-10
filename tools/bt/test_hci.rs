@@ -272,15 +272,82 @@ fn sans_service_hid_ou_sans_cccd_la_decouverte_echoue_proprement() {
 }
 
 #[test]
-fn le_mode_intel_se_lit_dans_les_tlv_de_la_version() {
+fn la_version_de_l_ax200_se_lit_au_format_d_origine() {
     use intel::Mode;
-    // CNVI (0x10) puis IMAGE (0x1C) = 1 : boot loader ; = 3 : operationnel.
-    let boot = [0x10, 4, 1, 2, 3, 4, 0x1C, 1, 0x01, 0x1D, 4, 0, 0, 0, 0];
-    assert_eq!(intel::mode_depuis_version_tlv(&boot), Some(Mode::BootLoader));
-    let op = [0x1C, 1, 0x03];
-    assert_eq!(intel::mode_depuis_version_tlv(&op), Some(Mode::Operationnel));
-    assert_eq!(intel::mode_depuis_version_tlv(&[0x1C, 1, 0x07]), Some(Mode::Inconnu(7)));
-    assert_eq!(intel::mode_depuis_version_tlv(&[0x10, 9, 1]), None, "TLV tronque ignore");
+    // plateforme 0x37, variante 0x14 (AX200), materiel 1, boot loader 0x06, firmware 3.
+    let boot = [0x37, 0x14, 0x01, 0x06, 0x03, 0, 0, 0, 0];
+    let v = intel::lit_version(&boot).unwrap();
+    assert_eq!((v.variante, v.revision_materiel, v.mode, v.revision_firmware), (0x14, 1, Mode::BootLoader, 3));
+    assert_eq!(v.chemin_sfi(), "/lib/firmware/intel/ibt-20-1-3.sfi");
+    let op = [0x37, 0x14, 0x01, 0x23, 0x03, 0, 0, 0, 0];
+    assert_eq!(intel::lit_version(&op).unwrap().mode, Mode::Operationnel);
+    assert_eq!(intel::lit_version(&boot[..8]), None, "tronquee");
+    assert_eq!(intel::lit_version(&[0x38, 0x14, 1, 6, 3, 0, 0, 0, 0]), None, "autre plateforme");
+}
+
+/// Boot loader simule : n'accepte le « secure send » que par le bulk, n'emet pas
+/// de Command Complete au reset de demarrage et ne se reenumere pas.
+#[derive(Default)]
+struct Amorceur {
+    attendus: usize,
+    recus: usize,
+    verdict: u8,
+    muet_au_demarrage: bool,
+    file: std::collections::VecDeque<Vec<u8>>,
+    par_controle: Vec<u16>,
+}
+
+impl hci::Transport for Amorceur {
+    fn envoie_commande(&mut self, o: &[u8]) -> bool {
+        let op = u16::from_le_bytes([o[0], o[1]]);
+        self.par_controle.push(op);
+        if op == intel::OP_RESET_INTEL && !self.muet_au_demarrage {
+            self.file.push_back(vec![0xFF, 2, intel::SOUS_EVT_DEMARRE, 0]);
+        }
+        true
+    }
+    fn lit_evenement(&mut self) -> Option<Vec<u8>> { self.file.pop_front() }
+}
+
+impl intel::TransportAmorce for Amorceur {
+    fn envoie_secure_send(&mut self, _c: &[u8]) -> bool {
+        self.recus += 1;
+        self.file.push_back(vec![0x0E, 4, 1, 0x09, 0xFC, 0]);
+        if self.recus == self.attendus {
+            self.file.push_back(vec![0xFF, 5, intel::SOUS_EVT_FIN_CHARGEMENT, self.verdict, 0x09, 0xFC, 0]);
+        }
+        true
+    }
+}
+
+fn sfi_court() -> intel::Sfi {
+    let mut f = vec![0u8; intel::TAILLE_ENTETE];
+    f.extend_from_slice(&[0x0E, 0xFC, 5, 0x78, 0x56, 0x34, 0x12, 0]);
+    intel::Sfi::analyse(f).unwrap()
+}
+
+#[test]
+fn le_firmware_part_par_bulk_puis_demarre_sur_les_evenements_constructeur() {
+    let s = sfi_court();
+    let n = s.commandes_secure_send().len();
+    let mut a = Amorceur { attendus: n, ..Default::default() };
+    assert_eq!(intel::charge(&mut a, &s, 10), Ok(n));
+    assert_eq!(a.recus, n);
+    assert_eq!(a.par_controle, vec![intel::OP_RESET_INTEL], "seul le reset passe par le controle");
+}
+
+#[test]
+fn les_echecs_du_chargement_sont_distingues() {
+    use intel::ErreurChargement as E;
+    let s = sfi_court();
+    let n = s.commandes_secure_send().len();
+    let mut a = Amorceur { attendus: n, verdict: 3, ..Default::default() };
+    assert_eq!(intel::charge(&mut a, &s, 10), Err(E::Rejete { resultat: 3 }));
+    assert!(a.par_controle.is_empty(), "on ne demarre pas une image rejetee");
+    let mut a = Amorceur { attendus: n + 1, ..Default::default() };
+    assert_eq!(intel::charge(&mut a, &s, 10), Err(E::SansVerdict));
+    let mut a = Amorceur { attendus: n, muet_au_demarrage: true, ..Default::default() };
+    assert_eq!(intel::charge(&mut a, &s, 10), Err(E::PasDeDemarrage));
 }
 
 #[test]
