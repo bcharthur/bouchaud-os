@@ -312,8 +312,7 @@ fn archive_vivante() -> Result<&'static [u8], Erreur> {
     if adresse == 0 || octets == 0 {
         return Err(Erreur::ArchiveAbsente);
     }
-    let source = crate::kernel::memory::phys_to_virt(adresse);
-    Ok(unsafe { core::slice::from_raw_parts(source as *const u8, octets) })
+    Ok(unsafe { core::slice::from_raw_parts(adresse as *const u8, octets) })
 }
 
 // ---------------------------------------------------------------------------
