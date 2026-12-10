@@ -57,8 +57,8 @@ fn attend_present(ms: u64, apres_generation: usize) -> bool {
 
 /// Lit la version et, si le controleur est en boot loader, lui envoie son firmware.
 fn amorce_firmware(t: &mut Usb) -> Result<(), (Etape, String)> {
-    let brut = hci::execute(t, intel::OP_LIRE_VERSION_INTEL, &[0xFF], 100)
-        .map_err(|e| (Etape::Detecte, alloc::format!("version Intel : {:?}", e)))?;
+    let brut = intel::demande_version(t, 100)
+        .map_err(|e| (Etape::Detecte, alloc::format!("version Intel : {}", e)))?;
     ETAT.lock().version = brut.clone();
     let Some(v) = intel::lit_version(&brut) else {
         return Err((Etape::Detecte, alloc::format!("version Intel illisible : {:02x?}", brut)));

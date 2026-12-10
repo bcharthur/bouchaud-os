@@ -390,6 +390,7 @@ fn demarre_exclusif() -> Etape {
     let mut moteur = Moteur::new(nic, dma_cmd, phys_tampons, false, fw.calib[0], phy_cfg, true);
     let ver = |g: u8, c: u8, defaut: u8| fw.versions_commandes.iter().find(|v| v.groupe == g && v.commande == c).map_or(defaut, |v| v.version_commande);
     moteur.tables_erreurs = (fw.umac_erreurs, fw.lmac_erreurs);
+    moteur.dqa = fw.capa_active(12); // IWX_UCODE_TLV_CAPA_DQA_SUPPORT
     moteur.version_scan_cfg = ver(1, 0x0c, 5);
     moteur.version_scan_req = ver(1, 0x0d, 15);
     moteur.version_tx = fw.versions_commandes.iter().find(|v| v.groupe == 1 && v.commande == 0x1c).map_or(7, |v| v.version_notif.max(v.version_commande));

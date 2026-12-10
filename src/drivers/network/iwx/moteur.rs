@@ -154,6 +154,8 @@ pub struct Moteur<B: Bus> {
     pub version_scan_cfg: u8,
     pub version_scan_req: u8,
     pub lar: bool,
+    /// Capacite DQA_SUPPORT du firmware : sans elle, `DQA_ENABLE` le fait planter.
+    pub dqa: bool,
     /// Trames de gestion recues pendant un balayage : (trame, RSSI, canal).
     pub balises: Vec<(Vec<u8>, i8, u8)>,
     pub scan_en_cours: bool,
@@ -198,7 +200,7 @@ impl<B: Bus> Moteur<B> {
         Moteur {
             nic, cmd: FileCmd::new(dma_cmd), rx: Rx::new(phys_rx), seq: Sequence::new(lire_nvm), calib, phy_cfg,
             antennes_tx: 3, nvm: None, mac: None, erreur: None, journal: Vec::new(), reponses: Vec::new(),
-            memoire: None, suite: VecDeque::new(), suite_idx: None, config_complete: false, version_scan_cfg: 5, version_scan_req: 15, lar, balises: Vec::new(), scan_en_cours: false, scan_fini: None, statuts: Vec::new(), tables_erreurs: (0, 0), tx: None, conn: None, conn_idx: None, queue_idx: None, eapol_idx: None, dma_tx: None, bssid: None, bande_24: true, version_tx: 7, connecte: false, perdue: false, derniere: None, file_tx_creee: false, erreur_conn: None, rx_eth: VecDeque::new(), nvm_idx: None, lar_supporte: lar, envoyees: alloc::vec![(0, 0, 0); super::cmd::NB_TFD], nb_envoyees: 0, nb_reponses: 0, init_complete_recu: false, derniers: VecDeque::new(),
+            memoire: None, suite: VecDeque::new(), suite_idx: None, config_complete: false, version_scan_cfg: 5, version_scan_req: 15, lar, dqa: false, balises: Vec::new(), scan_en_cours: false, scan_fini: None, statuts: Vec::new(), tables_erreurs: (0, 0), tx: None, conn: None, conn_idx: None, queue_idx: None, eapol_idx: None, dma_tx: None, bssid: None, bande_24: true, version_tx: 7, connecte: false, perdue: false, derniere: None, file_tx_creee: false, erreur_conn: None, rx_eth: VecDeque::new(), nvm_idx: None, lar_supporte: lar, envoyees: alloc::vec![(0, 0, 0); super::cmd::NB_TFD], nb_envoyees: 0, nb_reponses: 0, init_complete_recu: false, derniers: VecDeque::new(),
         }
     }
 
@@ -383,7 +385,9 @@ impl<B: Bus> Moteur<B> {
         self.suite.push_back(proto::tx_ant_cfg(self.antennes_tx));
         self.suite.push_back(scan::bt_config());
         self.suite.push_back(scan::soc_config(false, 0, 0));
-        self.suite.push_back(proto::dqa_enable());
+        if self.dqa {
+            self.suite.push_back(proto::dqa_enable());
+        }
         self.suite.push_back(scan::power_table());
         if self.lar {
             self.suite.push_back(scan::mcc_update(*b"ZZ"));

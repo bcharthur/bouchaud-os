@@ -18,7 +18,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::hci::{commande, decode, Evenement, Transport};
+use super::hci::{commande, decode, execute, Evenement, Transport, OP_RESET};
 
 pub const OP_SECURE_SEND: u16 = 0xFC09;
 pub const OP_RESET_INTEL: u16 = 0xFC01;
@@ -134,6 +134,24 @@ pub struct Version {
     pub revision_materiel: u8,
     pub mode: Mode,
     pub revision_firmware: u8,
+}
+
+/// `Read Version`, sous les formes qu'un controleur peut accepter. Linux envoie
+/// le parametre 0xFF ; l'AX200 du Trigkey le refuse (statut 0x01, « commande
+/// inconnue », physique 2026-12-10). On essaie alors la forme historique sans
+/// parametre, puis la meme apres un `HCI Reset`. L'erreur rapporte chaque essai.
+pub fn demande_version<T: Transport>(t: &mut T, tentatives: u32) -> Result<Vec<u8>, String> {
+    let avec = match execute(t, OP_LIRE_VERSION_INTEL, &[0xFF], tentatives) {
+        Ok(v) => return Ok(v),
+        Err(e) => e,
+    };
+    let sans = match execute(t, OP_LIRE_VERSION_INTEL, &[], tentatives) {
+        Ok(v) => return Ok(v),
+        Err(e) => e,
+    };
+    let reset = execute(t, OP_RESET, &[], tentatives).map(|_| ());
+    execute(t, OP_LIRE_VERSION_INTEL, &[], tentatives)
+        .map_err(|e| format!("avec 0xFF : {:?} ; sans parametre : {:?} ; HCI reset : {:?} ; apres reset : {:?}", avec, sans, reset, e))
 }
 
 /// `retour` : parametres de la reponse a `0xFC05`, octet de statut deja retire.

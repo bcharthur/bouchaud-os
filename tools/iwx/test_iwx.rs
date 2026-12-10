@@ -122,6 +122,7 @@ fn le_vrai_firmware_cc_a0_est_analyse() {
     }
     assert!(fw.capa_active(2), "UMAC_SCAN requis");
     // Les trois proprietes qui fixent le format des commandes de connexion.
+    assert!(!fw.capa_active(12), "pas de DQA_SUPPORT : DQA_ENABLE plante le firmware (physique, 2026-12-10)");
     assert!(fw.capa_active(48), "ULTRA_HB_CHANNELS : PHY_CONTEXT de 32 octets");
     assert!(!fw.capa_active(40), "pas de CDB : lmac_id = 0");
     assert_eq!(fw.version_commande(5, 8, 0), 2, "RLC_CONFIG v2 : chaines hors de PHY_CONTEXT");
@@ -782,8 +783,11 @@ fn la_fin_de_scan_se_decode() {
     assert_eq!(scan::decode_fin_scan(&c[..8]), None);
 }
 
-fn moteur_pret() -> moteur::Moteur<Simule> {
+fn moteur_pret() -> moteur::Moteur<Simule> { moteur_pret_avec(false) }
+
+fn moteur_pret_avec(dqa: bool) -> moteur::Moteur<Simule> {
     let mut m = moteur_sim(false);
+    m.dqa = dqa;
     m.demarre_sequence(0x1_0000_0000).unwrap();
     m.pompe();
     depose(&mut m, &[paquet(1, 0, 0, true, &alive_ok())]);
@@ -802,31 +806,44 @@ fn la_suite_de_configuration_s_enchaine_une_commande_a_la_fois_jusqu_a_config_co
     assert!(!m.config_complete);
     let avant = nb_ecritures(&m, HBUS_TARG_WRPTR);
     assert_eq!(avant, 3, "2 init + TX_ANT");
-    // TX_ANT, BT, SOC, DQA, POWER, MCC (LAR), SCAN_CFG, BEACON : indices 2..9.
-    for i in 2..10u8 {
+    // TX_ANT, BT, SOC, POWER, MCC (LAR), SCAN_CFG, BEACON : indices 2..8.
+    // Pas de DQA : ce firmware ne l'annonce pas et plante dessus.
+    for i in 2..9u8 {
         assert!(!m.config_complete);
         depose(&mut m, &[paquet(0x99, 0, i, false, &[0, 0, 0, 0])]);
         m.pompe();
     }
     assert!(m.config_complete, "erreur={:?}", m.erreur);
     assert_eq!(m.seq.phase, proto::Phase::Pret);
-    assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), 10);
-    assert_eq!(m.statuts.len(), 8);
+    assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), 9);
+    assert_eq!(m.statuts.len(), 7);
     assert!(m.statuts.iter().all(|&(_, s)| s == 0));
+}
+
+#[test]
+fn dqa_n_est_envoyee_qu_a_un_firmware_qui_l_annonce() {
+    let mut m = moteur_pret_avec(true);
+    for i in 2..10u8 {
+        assert!(!m.config_complete);
+        depose(&mut m, &[paquet(0x99, 0, i, false, &[0, 0, 0, 0])]);
+        m.pompe();
+    }
+    assert!(m.config_complete, "erreur={:?}", m.erreur);
+    assert_eq!(m.statuts.len(), 8, "une commande de plus : DQA_ENABLE");
 }
 
 #[test]
 fn un_scan_collecte_les_balises_puis_s_arrete_a_la_notification_de_fin() {
     let mut m = moteur_pret();
     assert_eq!(m.lance_scan(b"").err(), Some("configuration du firmware incomplete"));
-    for i in 2..10u8 {
+    for i in 2..9u8 {
         depose(&mut m, &[paquet(0x99, 0, i, false, &[0, 0, 0, 0])]);
         m.pompe();
     }
     m.mac = Some([2, 0, 0, 0, 0, 1]);
     m.lance_scan(b"").unwrap();
     assert!(m.scan_en_cours);
-    assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), 11);
+    assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), 10);
     let b1 = rx_mpdu(&balise(b"Maison", 6), 3, 0, 50, 6);
     let b2 = rx_mpdu(&balise(b"Cafe", 1), 3, 0, 70, 1);
     depose(&mut m, &[paquet(scan::REPLY_RX_MPDU_CMD, 0, 0, true, &b1), paquet(scan::REPLY_RX_MPDU_CMD, 0, 0, true, &b2)]);
@@ -970,7 +987,7 @@ const AP: [u8; 6] = [3, 0, 0, 0, 0, 2];
 
 fn moteur_configure() -> moteur::Moteur<Simule> {
     let mut m = moteur_pret();
-    for i in 2..10u8 {
+    for i in 2..9u8 {
         depose(&mut m, &[paquet(0x99, 0, i, false, &[0, 0, 0, 0])]);
         m.pompe();
     }

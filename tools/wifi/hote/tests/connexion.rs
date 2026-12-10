@@ -78,7 +78,7 @@ fn un_reseau_ouvert_se_connecte_apres_authentification_et_association() {
     let mut c = Connexion::new(params(None));
     let mut t = Trace::default();
     pompe(&mut c, &mut t, Evt::Demarre);
-    assert_eq!(t.commandes, vec![(1, 0x08), (1, 0x28), (1, 0x2b), (1, 0x18), (3, 0x05)], "phy, mac, liaison, station, protection");
+    assert_eq!(t.commandes, vec![(1, 0x08), (5, 0x08), (1, 0x28), (1, 0x2b), (1, 0x18), (3, 0x05)], "phy, chaines (RLC), mac, liaison, station, protection");
     assert!(t.file_tx);
     assert_eq!(t.gestion.len(), 1);
     assert_eq!(t.gestion[0][0], 0xb0);

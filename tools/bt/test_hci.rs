@@ -381,3 +381,40 @@ fn l2cap_refuse_une_suite_orpheline_ou_une_sdu_trop_longue() {
     // Trame ACL tronquee.
     assert!(r.recoit(&[0x40, 0x20, 9]).is_none());
 }
+
+/// Controleur qui refuse `Read Version` avec parametre, et la refuse sans
+/// parametre tant qu'il n'a pas vu `HCI Reset` si `exige_reset`.
+struct Capricieux {
+    exige_reset: bool,
+    reset_vu: bool,
+    recues: Vec<Vec<u8>>,
+    evenements: VecDeque<Vec<u8>>,
+}
+
+impl hci::Transport for Capricieux {
+    fn envoie_commande(&mut self, c: &[u8]) -> bool {
+        self.recues.push(c.to_vec());
+        let opcode = u16::from_le_bytes([c[0], c[1]]);
+        let (statut, retour): (u8, &[u8]) = match (opcode, c[2]) {
+            (0x0C03, _) => { self.reset_vu = true; (0, &[]) }
+            (0xFC05, 0) if !self.exige_reset || self.reset_vu => (0, &[0x37, 0x14, 0, 0, 0x06, 0, 0, 0, 0]),
+            _ => (1, &[]),
+        };
+        let mut e = vec![0x0E, 4 + retour.len() as u8, 1, c[0], c[1], statut];
+        e.extend_from_slice(retour);
+        self.evenements.push_back(e);
+        true
+    }
+    fn lit_evenement(&mut self) -> Option<Vec<u8>> { self.evenements.pop_front() }
+}
+
+#[test]
+fn la_version_est_lue_sous_la_forme_que_le_controleur_accepte() {
+    for exige_reset in [false, true] {
+        let mut c = Capricieux { exige_reset, reset_vu: false, recues: vec![], evenements: VecDeque::new() };
+        let v = intel::demande_version(&mut c, 4).expect("version");
+        assert_eq!(v[..2], [0x37, 0x14]);
+        assert_eq!(c.recues[0], [0x05, 0xFC, 1, 0xFF], "la forme de Linux d'abord");
+        assert_eq!(c.reset_vu, exige_reset, "reset seulement s'il le faut");
+    }
+}
