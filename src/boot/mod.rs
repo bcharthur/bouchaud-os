@@ -15,6 +15,8 @@ pub use legacy_x86::from_bootloader_09;
 
 #[cfg(all(target_arch = "x86_64", feature = "uefi-boot"))]
 mod api_x86;
+#[cfg(all(target_arch = "x86_64", feature = "uefi-boot"))]
+pub use api_x86::sans_ecran;
 
 #[cfg(all(target_arch = "x86_64", feature = "uefi-boot"))]
 pub use api_x86::from_bootloader_api;

@@ -215,6 +215,8 @@ def lab_nvme(image: Path) -> int:
                        "SERVICED_HEALTH_COMMIT", f"BOUCHAUD_PERSIST_DEMARRAGES n={n} "):
             if not m.attend(marque, 300):
                 echec(f"demarrage {n} sans cle : {marque} absent", m)
+        if extra and "BOUCHAUD_ECRAN_ABSENT" not in m.contenu():
+            echec("demarrage sans ecran : la machine avait un ecran, essai non probant", m)
         time.sleep(8)
         texte = m.contenu()
         if "KERNEL PANIC" in texte or "BOUCHAUD_INSTALLATEUR_ECRAN" in texte:

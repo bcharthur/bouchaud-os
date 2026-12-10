@@ -128,6 +128,11 @@ fn kernel_main(boot_info: &'static boot::BootInfo) -> ! {
     if boot_info.firmware == boot::FirmwareKind::Uefi {
         crate::serial_println!("BOUCHAUD_UEFI_ENTRY_OK");
     }
+    // BOUCHAUD_DEMARRAGE_SANS_ECRAN_V1
+    #[cfg(feature = "uefi-boot")]
+    if boot::sans_ecran() {
+        crate::serial_println!("BOUCHAUD_ECRAN_ABSENT remplacement=memoire");
+    }
     if boot_info.firmware == boot::FirmwareKind::LegacyBios {
         drivers::vga::clear();
     }
