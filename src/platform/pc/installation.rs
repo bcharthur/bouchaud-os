@@ -69,6 +69,8 @@ pub enum Erreur {
     DisqueProtege,
     /// Ce que le disque rend a la relecture n'est pas ce qui a ete ecrit.
     VerificationRefusee,
+    /// Le disque n'a pas confirme que les ecritures sont durables.
+    VidangeRefusee,
 }
 
 impl Erreur {
@@ -86,6 +88,7 @@ impl Erreur {
             Erreur::FormatageRefuse => "le formatage de la partition EFI a echoue",
             Erreur::EcritureRefusee => "le disque a refuse une ecriture",
             Erreur::ArchiveAbsente => "l'archive n'est pas en memoire : rien a recopier",
+            Erreur::VidangeRefusee => "le disque n'a pas confirme la durabilite des ecritures : installation non validee",
             Erreur::VerificationRefusee => "la relecture du disque differe de ce qui a ete ecrit",
             Erreur::DisqueProtege => "cette image est en lecture seule sur les disques internes",
         }
@@ -516,6 +519,10 @@ pub fn installe(
 
     progres(Etape::Vidange);
     let barriere_reelle = disque.vidange();
+    if !bloc::vidange_aboutie(nvme::VOLUME_INTERNE) {
+        crate::serial_println!("BOUCHAUD_INSTALL_VIDANGE_REFUSEE");
+        return Err(Erreur::VidangeRefusee);
+    }
 
     let fichiers = 1 + 2 * 4 + 3;
     let amorcage_slot = (charge.chargeur.len() + charge.noyau.len() + charge.config.len()) as u64;

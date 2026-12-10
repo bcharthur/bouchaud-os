@@ -255,6 +255,16 @@ pub fn vidange(volume: Volume) -> bool {
     resultat.reussi() && p.descripteur().vidange_reelle
 }
 
+/// La vidange a-t-elle ABOUTI ? Vrai aussi pour un disque sans cache volatil, dont les
+/// ecritures acheves sont deja durables ; faux seulement si la commande a echoue.
+pub fn vidange_aboutie(volume: Volume) -> bool {
+    let Some(p) = pilote(volume) else { return false };
+    note_soumission(volume);
+    let resultat = p.soumet_ecriture(Requete::vidange(), &[]);
+    note_achevement(volume, resultat, Genre::Vidange);
+    resultat.reussi()
+}
+
 fn note_soumission(volume: Volume) {
     REGISTRE[volume.indice()].soumissions.fetch_add(1, Ordering::Relaxed);
 }

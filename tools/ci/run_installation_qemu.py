@@ -201,7 +201,7 @@ def main() -> int:
     texte = m2.contenu()
     verdict = ok and "BOUCHAUD_INSTALLATEUR_ECRAN" not in texte and "KERNEL PANIC" not in texte
     if verdict and "BOUCHAUD_INSTALL_SYSTEME_MONTE" not in texte:
-        print("INSTALLATION_QEMU_NOTE partition d'etat non montee dans la fenetre observee")
+        verdict = False
     if not verdict:
         echec("demarrage sans la cle", m2)
     m2.arrete()
