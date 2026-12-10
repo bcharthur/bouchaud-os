@@ -102,3 +102,33 @@ tools/ci/run_wifi_firmware.sh <bootimage> /tmp/fw-bo         # QEMU : firmware l
 
 - OpenBSD `sys/dev/pci/if_iwx.c`, `if_iwxreg.h` (genua gmbh, Stefan Sperling, Intel ; **ISC**) : `fw.rs`, `hw.rs`, `ctxt.rs`, `regs.rs` (notice : `THIRD_PARTY_NOTICES.md`).
 - Firmware Intel (`iwlwifi-*`, `ibt-*`) : licence « Redistributable », **non versionné** ; copier la licence avec tout système qui l'embarque.
+
+## Qualification à distance (image LAB)
+
+Aucune commande à taper sur le Trigkey. Depuis le PC, BRDP par Ethernet :
+
+```bash
+python3 tools/lab/bplab.py radio etat    # version, démarrage auto, états des pilotes
+python3 tools/lab/bplab.py radio tout    # les huit actions, relevé dans runs/*-radio-*/radio.json
+```
+
+Actions (liste fermée, une à la fois, aucune commande libre) : `wifi-demarre`,
+`wifi-diag`, `wifi-scan`, `wifi-connecte`, `wifi-trafic`, `bt-demarre`,
+`bt-scan`, `bt-diag`.
+
+`wifi-trafic` émet un DHCPDISCOVER sur la radio et attend l'OFFER : il prouve
+association, clés, émission et réception pendant qu'Ethernet reste branché. Il ne
+prouve pas la navigation : la pile IP n'utilise le Wi-Fi que sans lien Ethernet.
+
+### Identifiants Wi-Fi
+
+Créer sur le PC, hors dépôt, `~/.config/bouchaud-lab/wifi.json` en mode 0600 :
+
+```json
+{"ssid": "...", "mot_de_passe": "..."}
+```
+
+Seule la clé dérivée (PMK) part sur le réseau, voilée par le jeton BRDP et le
+nonce de la connexion ; le Trigkey la garde en RAM, donc elle est à renvoyer
+après chaque redémarrage (`bplab radio wifi-connecte` le fait). Sans ce fichier,
+`wifi-connecte` et `wifi-trafic` sont `NOT_RUN`.
