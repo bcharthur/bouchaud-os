@@ -1081,6 +1081,11 @@ fn le_moteur_connecte_un_reseau_ouvert_de_bout_en_bout_et_fait_passer_des_donnee
     let e = m.rx_eth.pop_front().expect("trame Ethernet recue");
     assert_eq!(&e[12..14], &[0x08, 0x06]);
     assert_eq!(&e[14..], b"reponse");
+    // La meme trame en clair sur un reseau WPA2 est ignoree.
+    m.derniere.as_mut().unwrap().pmk = Some([0; 32]);
+    depose(&mut m, &[trame_rx(&rx)]);
+    m.pompe();
+    assert!(m.rx_eth.is_empty(), "donnee en clair refusee sous WPA2");
     // Les reponses d'emission liberent la file.
     let mut reponse_tx = paquet(assoc::TX_CMD, 1, 2, false, &[0; 16]);
     reponse_tx[7] = assoc::QUEUE_DONNEES; // la reponse d'emission porte le numero de file
@@ -1174,4 +1179,22 @@ fn une_desauthentification_demonte_puis_la_reconnexion_reutilise_la_file_d_emiss
     m.pompe();
     repond(&mut m, &[]);
     assert!(m.connecte, "reconnecte ; erreur_conn={:?}", m.erreur_conn);
+}
+
+#[test]
+fn une_trame_ccmp_dechiffree_perd_son_en_tete_et_une_trame_non_authentifiee_est_jetee() {
+    const CCM: u32 = 3 | (2 << 8);
+    const VERIFIEE: u32 = CCM | (1 << 6) | (1 << 11);
+    // Donnee depuis le DS, protegee : en-tete 802.11, 8 octets CCMP, LLC/SNAP.
+    let mut t = vec![0x08, 0x42, 0, 0];
+    t.extend_from_slice(&[1; 6]); t.extend_from_slice(&[2; 6]); t.extend_from_slice(&[3; 6]);
+    t.extend_from_slice(&[0, 0]);
+    t.extend_from_slice(&[5, 0, 0, 0x20, 0, 0, 0, 0]);
+    t.extend_from_slice(&[0xaa, 0xaa, 0x03, 0, 0, 0, 0x08, 0x00, b'o', b'k']);
+    let r = scan::decode_rx_mpdu(&rx_mpdu(&t, VERIFIEE, 0, 50, 36)).expect("trame");
+    assert!(r.chiffree_ccmp);
+    let e = assoc::trame_80211_vers_eth(&r.trame).expect("Ethernet");
+    assert_eq!((&e[12..14], &e[14..]), (&[0x08, 0x00][..], &b"ok"[..]));
+    assert!(scan::decode_rx_mpdu(&rx_mpdu(&t, CCM | (1 << 11), 0, 50, 36)).is_none(), "MIC faux");
+    assert!(scan::decode_rx_mpdu(&rx_mpdu(&t, CCM | (1 << 6), 0, 50, 36)).is_none(), "pas dechiffree");
 }

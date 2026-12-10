@@ -354,7 +354,7 @@ impl<B: Bus> Moteur<B> {
                         self.balises.push((t.trame.clone(), t.rssi, t.canal));
                     }
                     if self.conn.is_some() || self.connecte {
-                        self.trame_connexion(t.trame);
+                        self.trame_connexion(t.trame, t.chiffree_ccmp);
                     }
                 }
             }
@@ -428,7 +428,7 @@ impl<B: Bus> Moteur<B> {
     }
 
     /// Aiguille une trame recue vers la connexion : gestion (auth/assoc), EAPOL, ou donnees pour la pile reseau.
-    fn trame_connexion(&mut self, t: Vec<u8>) {
+    fn trame_connexion(&mut self, t: Vec<u8>, dechiffree: bool) {
         let Some(bssid) = self.bssid else { return };
         if t.len() < 24 {
             return;
@@ -457,7 +457,10 @@ impl<B: Bus> Moteur<B> {
                         return;
                     }
                 }
-                if self.connecte && self.rx_eth.len() < 256 {
+                // Sur un reseau WPA2, une donnee en clair n'a rien a faire la :
+                // n'importe qui peut en emettre au nom du point d'acces.
+                let wpa = self.derniere.as_ref().is_some_and(|p| p.pmk.is_some());
+                if self.connecte && (dechiffree || !wpa) && self.rx_eth.len() < 256 {
                     if let Some(e) = assoc::trame_80211_vers_eth(&t) {
                         self.rx_eth.push_back(e);
                     }
@@ -513,9 +516,13 @@ impl<B: Bus> Moteur<B> {
                     eth.extend_from_slice(&m);
                     eth.extend_from_slice(&[0x88, 0x8e]);
                     eth.extend_from_slice(&corps);
-                    if let Some(t) = assoc::eth_vers_80211(&eth, b, m, false) {
+                    // La poignee de main initiale part en clair ; un renouvellement
+                    // de cle de groupe, lui, part chiffre comme toute donnee.
+                    let chiffree = self.connecte;
+                    if let Some(t) = assoc::eth_vers_80211(&eth, b, m, chiffree) {
                         let debit = assoc::debit_gestion(self.bande_24, self.version_tx > 6);
-                        self.eapol_idx = self.emet(&t, 24, assoc::TX_FLAGS_CMD_RATE | assoc::TX_FLAGS_ENCRYPT_DIS | assoc::TX_FLAGS_HIGH_PRI, debit);
+                        let clair = if chiffree { 0 } else { assoc::TX_FLAGS_ENCRYPT_DIS };
+                        self.eapol_idx = self.emet(&t, 24, assoc::TX_FLAGS_CMD_RATE | clair | assoc::TX_FLAGS_HIGH_PRI, debit);
                     }
                 }
                 ActConn::Connecte => {

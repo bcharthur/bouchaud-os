@@ -220,6 +220,8 @@ pub struct TrameRecue {
     pub trame: Vec<u8>,
     pub rssi: i8,
     pub canal: u8,
+    /// Trame protegee, dechiffree et authentifiee par le firmware ; son en-tete
+    /// CCMP est retire de `trame`.
     pub chiffree_ccmp: bool,
 }
 
@@ -227,6 +229,9 @@ const STATUS_CRC_OK: u32 = 1 << 0;
 const STATUS_OVERRUN_OK: u32 = 1 << 1;
 const STATUS_SEC_MASK: u32 = 7 << 8;
 const STATUS_SEC_CCM: u32 = 2 << 8;
+const STATUS_MIC_OK: u32 = 1 << 6;
+const STATUS_DEC_DONE: u32 = 1 << 11;
+const CCMP_ENTETE: usize = 8;
 const MFLG2_PAD: u8 = 0x20;
 
 fn longueur_entete(trame: &[u8]) -> usize {
@@ -241,7 +246,8 @@ fn longueur_entete(trame: &[u8]) -> usize {
     n
 }
 
-/// Decode un `REPLY_RX_MPDU_CMD` (AX200 : descripteur v1 de 48 octets). `None` : CRC faux, tronque.
+/// Decode un `REPLY_RX_MPDU_CMD` (AX200 : descripteur v1 de 48 octets). `None` : CRC faux, tronque,
+/// ou trame CCMP que le firmware n'a pas pu authentifier.
 pub fn decode_rx_mpdu(charge: &[u8]) -> Option<TrameRecue> {
     if charge.len() < DESC_RX_V1 {
         return None;
@@ -263,6 +269,22 @@ pub fn decode_rx_mpdu(charge: &[u8]) -> Option<TrameRecue> {
         if hl + 2 <= trame.len() {
             trame.drain(hl..hl + 2);
         }
+    }
+    // Le firmware dechiffre en place mais LAISSE l'en-tete CCMP : sans ce
+    // retrait, plus aucune donnee n'est reconnue apres la poignee de main
+    // (physique 2026-12-10 : WPA2 etabli, aucune OFFER DHCP).
+    let protegee = trame.get(1).is_some_and(|f| f & 0x40 != 0);
+    let ccmp = ccmp && protegee;
+    if ccmp {
+        if status & (STATUS_DEC_DONE | STATUS_MIC_OK) != STATUS_DEC_DONE | STATUS_MIC_OK {
+            return None;
+        }
+        let hl = longueur_entete(&trame);
+        if hl + CCMP_ENTETE > trame.len() {
+            return None;
+        }
+        trame.drain(hl..hl + CCMP_ENTETE);
+        trame[1] &= !0x40;
     }
     let (ea, eb) = (charge[32], charge[33]);
     let e = [ea, eb].iter().copied().filter(|&v| v != 0).min();
