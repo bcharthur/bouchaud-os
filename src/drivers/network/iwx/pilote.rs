@@ -498,6 +498,23 @@ pub fn verifie_firmware() -> Result<String, String> {
     ))
 }
 
+/// Etat en un mot pour le centre de controle : jamais optimiste.
+pub fn etat_court() -> &'static str {
+    if wifi_connecte() {
+        return "connect\u{e9}";
+    }
+    match ETAT.try_lock() {
+        None => "en cours",
+        Some(e) => match e.etape {
+            Etape::Pret => "pr\u{ea}t, non connect\u{e9}",
+            Etape::Aucune if e.echec.is_some() => "carte absente ou en \u{e9}chec",
+            Etape::Aucune => "non d\u{e9}marr\u{e9} (wifi demarre)",
+            _ if e.echec.is_some() => "\u{e9}chec au d\u{e9}marrage",
+            _ => "d\u{e9}marrage",
+        },
+    }
+}
+
 /// Resume pour `wifi etat`.
 pub fn resume() -> String {
     let e = ETAT.lock();

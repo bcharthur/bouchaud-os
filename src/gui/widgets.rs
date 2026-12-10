@@ -833,10 +833,11 @@ pub(crate) fn draw_centre(mx: i32, my: i32) {
 
     // Ce qui n'existe pas : dit, pas simule.
     let n = c::bloc(l, b, c::Bloc::Indisponibles);
-    fb::draw_text_prop(n.x as usize + 4, n.y as usize + 4,
-        "Non pris en charge pour l'instant :", p.encre_tenue, petit, false);
-    fb::draw_text_prop(n.x as usize + 4, n.y as usize + 19,
-        "Wi-Fi, Bluetooth (aucun pilote).", p.encre_tenue, petit, false);
+    // Sans fil : l'etat REEL des deux pilotes, jamais plus optimiste que le journal.
+    let wifi = alloc::format!("Wi-Fi : {}", crate::drivers::iwx::pilote::etat_court());
+    let bt = alloc::format!("Bluetooth : {}", crate::drivers::bluetooth::pilote::etat_court());
+    fb::draw_text_prop(n.x as usize + 4, n.y as usize + 4, &wifi, p.encre_tenue, petit, false);
+    fb::draw_text_prop(n.x as usize + 4, n.y as usize + 19, &bt, p.encre_tenue, petit, false);
 
     // Alimentation : les memes chemins que le menu Applications.
     for action in c::ALIMENTATION {

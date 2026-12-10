@@ -114,6 +114,20 @@ pub fn demarre() -> Etape {
     }
 }
 
+/// Etat en un mot pour le centre de controle.
+pub fn etat_court() -> &'static str {
+    match ETAT.try_lock() {
+        None => "en cours",
+        Some(e) => match e.etape {
+            Etape::Amorce => "pr\u{ea}t (bluetooth scan)",
+            Etape::Aucune if e.echec.is_some() => "contr\u{f4}leur absent ou en \u{e9}chec",
+            Etape::Aucune => "non d\u{e9}marr\u{e9} (bluetooth demarre)",
+            _ if e.echec.is_some() => "\u{e9}chec au d\u{e9}marrage",
+            _ => "d\u{e9}marrage",
+        },
+    }
+}
+
 pub fn resume() -> String {
     let s = ETAT.lock();
     alloc::format!("etape={:?} evenements_perdus={}{}", s.etape, transport::evenements_perdus(),

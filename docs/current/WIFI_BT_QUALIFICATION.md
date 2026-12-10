@@ -20,15 +20,18 @@ Branche `claude/atelier2-nocturne-20261209` (PR #416). Niveaux : **implémenté 
 | WPA2 (PBKDF2/PRF/MIC) et balises 802.11 | `src/net/wifi/` | HOST, vecteurs IEEE 802.11i et RFC 2202 |
 | HCI Bluetooth (commandes, événements, amorçage, scan LE) | `src/drivers/bluetooth/hci.rs` | HOST contre un contrôleur simulé |
 | Moteur iwx : anneau RX 512×4 Kio, file de commandes déclenchée par `HBUS_TARG_WRPTR`, pompe par scrutation de `CSR_INT`, séquence ALIVE → INIT_EXTENDED_CFG → INIT_COMPLETE → config → `NVM_GET_INFO` → MAC ; branché à `pilote.rs` (étape `Pret`) | `moteur.rs`, `pilote.rs` | HOST contre un NIC/firmware **simulé** (30 tests) ; compilé ; jamais exécuté sur la carte |
+| Configuration après INIT (BT, SOC, alimentation, MCC, SCAN_CFG, filtre de balises), scan UMAC v14/v17, décodage `RX_MPDU` | `iwx/scan.rs`, `moteur.rs` | HOST contre firmware simulé ; tailles des commandes vérifiées sur `if_iwxreg.h` compilé en C |
+| Connexion : contextes PHY/MAC, liaison, station, protection de session, file d'émission, trames auth/assoc, clés CCMP ; données Ethernet ↔ 802.11 | `iwx/assoc.rs`, `connexion.rs`, `tx.rs` | HOST (machine d'états contre un AP simulé ; moteur contre firmware simulé) |
+| Demandeur WPA2-PSK : poignée de main à 4 messages, GTK, renouvellement de groupe | `net/wifi/eapol.rs` | HOST (AP simulé, MIC, rejeu, IE RSN) |
 | Transport HCI sur USB : interface E0/01/01 énumérée par le pilote xHCI (interruption IN = événements, bulk IN/OUT = ACL, contrôle classe = commandes) | `xhci_active.rs` (kinds 9/10/11), `bluetooth/transport.rs` | compilé ; jamais exécuté sur un contrôleur |
 | Mise en route Intel : version TLV (boot loader / opérationnel), envoi du `.sfi`, réénumération, amorce HCI | `bluetooth/pilote.rs`, `intel.rs` | HOST (TLV, découpage) ; compilé |
 | L2CAP (fragmentation/réassemblage), SMP legacy « Just Works » (vecteurs c1/s1 de la spécification), liaison LE → appairage → chiffrement → HOGP → files d'entrée existantes | `l2cap.rs`, `smp.rs`, `lien.rs` | HOST contre un contrôleur et un périphérique **simulés** |
 
 ## Ce qui N'existe PAS (limites réelles)
 
-- **Wi-Fi** : au-delà de `NVM_GET_INFO` rien n'est écrit : MCC, **scan** (commande UMAC), authentification/association, installation des clés, émission/réception de données, branchement à la pile réseau, DHCP/DNS/TCP/TLS **via Wi-Fi**, reconnexion. Donc **pas de navigation Ladybird en Wi-Fi**. Le moteur n'a jamais parlé à une vraie carte : la sortie de `INIT_COMPLETE`/`NVM_GET_INFO` sur le firmware réel est inconnue.
+- **Wi-Fi** : écrits mais jamais exécutés sur la carte : balayage (`wifi scan`), connexion ouverte ou WPA2-PSK (`wifi connecte SSID [mot-de-passe]`), clés CCMP, données Ethernet <-> 802.11 branchées à la pile réseau via la façade `e1000`. Non écrits : WPA3/SAE, 802.11n/ac/ax (débits historiques uniquement, pas de TLC), économie d’énergie, itinérance, reconnexion automatique. Ladybird sur Wi-Fi dépend de DHCP/DNS via cette façade : non vérifié.
 - **Bluetooth** : jamais exécuté sur un contrôleur réel (aucun Bluetooth sous QEMU 8.2). Pas de LE Secure Connections (seulement legacy Just Works), pas de reconnexion avec LTK mémorisée, pas d'autre profil que HOGP clavier/souris d'amorçage. Le clavier/souris à appairer doit accepter l'appairage legacy.
-- **Atelier** : pas de sélection de réseau, de mot de passe ni d'état de connexion. Le centre dit « Wi-Fi, Bluetooth (aucun pilote) ».
+- **Atelier** : pas de sélection de réseau, de mot de passe ni d'état de connexion. Le centre de contrôle affiche l’état réel des deux pilotes (une ligne chacun).
 - Protocole Intel Bluetooth : le code de référence (Linux `btintel`, GPL-2.0) n'est pas repris ; la séquence suit le format observé du fichier et la documentation.
 
 ## Procédure de qualification physique (Trigkey, à lancer par Arthur)
