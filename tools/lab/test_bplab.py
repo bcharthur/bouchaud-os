@@ -646,5 +646,24 @@ class ImagePilotable(unittest.TestCase):
             bplab.verifie_brdp_embarque(Path(d), "jeton-secret-de-test")
 
 
+class ProfilLabNvme(unittest.TestCase):
+    """BOUCHAUD_LAB_NVME_V1 : un canal par profil."""
+
+    def test_la_cle_usb_garde_son_canal(self):
+        self.assertEqual(bplab.sources_ota({"source_ota": ["http://h:1/lab"]}), ["http://h:1/lab"])
+
+    def test_le_disque_installe_a_le_sien(self):
+        c = {"profil": "lab-nvme", "source_ota": ["http://h:1/lab", "http://g:1/lab/"]}
+        self.assertEqual(bplab.sources_ota(c), ["http://h:1/lab-nvme", "http://g:1/lab-nvme"])
+
+    def test_source_inattendue_refusee(self):
+        with self.assertRaises(bplab.Refus):
+            bplab.sources_ota({"profil": "lab-nvme", "source_ota": "http://h:1/autre"})
+
+    def test_profil_inconnu_refuse(self):
+        with self.assertRaises(bplab.Refus):
+            bplab.profil({"profil": "production"})
+
+
 if __name__ == "__main__":
     unittest.main()

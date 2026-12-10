@@ -150,9 +150,36 @@ def config() -> dict:
     return fusion
 
 
+def profil(c: dict) -> str:
+    """BOUCHAUD_LAB_NVME_V1 : `lab` (cle USB, disques internes en lecture seule)
+    ou `lab-nvme` (systeme installe sur le disque identifie par `nvme_serie`).
+    Un jeu de donnees du labo ne sert qu'UN profil."""
+    p = c.get("profil", "lab")
+    if p not in ("lab", "lab-nvme"):
+        raise Refus(f"profil_inconnu {p}")
+    note = lit_json(DONNEES / "etat.json", {}).get("profil")
+    if note and note != p:
+        raise Refus(f"donnees_d_un_autre_profil etat={note} configuration={p} (BOUCHAUD_LAB_DONNEES)")
+    return p
+
+
+def profil_courant() -> str:
+    """Le profil de la configuration, `lab` quand il n'y en a pas."""
+    return profil(lit_json(CONFIG) or {})
+
+
 def sources_ota(c: dict) -> list[str]:
+    """Les sources gravees dans l'image. Le profil `lab-nvme` a son propre
+    canal : une machine installee et la cle USB ne s'echangent jamais de mise a
+    jour."""
     s = c["source_ota"]
-    return [s] if isinstance(s, str) else list(s)
+    sources = [s] if isinstance(s, str) else list(s)
+    if c.get("profil", "lab") != "lab-nvme":
+        return sources
+    suffixe = "/lab"
+    if any(not u.rstrip("/").endswith(suffixe) for u in sources):
+        raise Refus("source_ota_sans_suffixe_lab")
+    return [u.rstrip("/") + "-nvme" for u in sources]
 
 
 def cle_publique() -> str:
@@ -231,12 +258,21 @@ def construit(commit: str, sequence: int, nom: str, diag: bool = False, produit:
     sortie = DONNEES / "constructions" / nom
     if sortie.exists():
         raise Refus(f"construction_deja_presente {sortie}")
+    p = profil(c)
     env = dict(os.environ)
+    for v in ("BO_MEDIA_AUTORISE", "BO_NVME_SERIE", "BOUCHAUD_NVME_SERIE"):
+        env.pop(v, None)
+    if p == "lab":
+        env["BO_MEDIA_AUTORISE"] = secret("media-guid")
+    elif c.get("nvme_serie"):
+        env["BO_NVME_SERIE"] = c["nvme_serie"]
+    else:
+        raise Refus("nvme_serie_absente (lab.json : le numero de serie du disque autorise)")
+    note_etat(profil=p)
     env.update({
-        "BO_PROFIL": "lab",
+        "BO_PROFIL": p,
         "BOUCHAUD_CLE_LAB": cle_publique(),
         "BOUCHAUD_DEBUG_TOKEN": secret("jeton-brdp"),
-        "BO_MEDIA_AUTORISE": secret("media-guid"),
         "BO_OTA_SOURCE": " ".join(sources_ota(c)),
         "BO_SEQUENCE": str(sequence),
         # Un candidat defaillant le dit dans sa version (jamais confondu).
@@ -275,7 +311,7 @@ def construit(commit: str, sequence: int, nom: str, diag: bool = False, produit:
     if r.returncode != 0:
         raise Refus(f"construction_echouee code={r.returncode} journal={trace}")
     ab = lit_json(sortie / "manifest-ab.json", {})
-    if ab.get("profil") != "lab" or ab.get("commit") != commit:
+    if ab.get("profil") != p or ab.get("commit") != commit:
         raise Refus("manifest-ab.json_ne_decrit_pas_cette_construction")
     verifie_brdp_embarque(sortie, env["BOUCHAUD_DEBUG_TOKEN"])
     if produit:
@@ -463,11 +499,14 @@ def fait_image(args) -> int:
 def publie(release: Path) -> None:
     canal = DONNEES / "canal"
     canal.mkdir(parents=True, exist_ok=True)
-    tmp = canal / ".lab.tmp"
+    nom = profil_courant()
+    tmp = canal / f".{nom}.tmp"
     if tmp.is_symlink() or tmp.exists():
         tmp.unlink()
-    tmp.symlink_to(os.path.relpath(release, canal))
-    os.replace(tmp, canal / "lab")
+    # Chemins resolus : le dossier du canal peut etre un lien vers celui que le
+    # miroir sert deja.
+    tmp.symlink_to(os.path.relpath(release.resolve(), canal.resolve()))
+    os.replace(tmp, canal / nom)
 
 
 def sert_dernier_sain() -> str:
@@ -515,7 +554,7 @@ def verifie_candidat_deja_publie(candidat: dict) -> None:
     """Un candidat publie plus tot (eventuellement par un outil anterieur au
     contrat produit) repasse le contrat, et le canal sert bien CETTE sequence."""
     seq, commit = candidat.get("sequence"), candidat.get("commit") or ""
-    servi = dict(l.split("=", 1) for l in (DONNEES / "canal" / "lab" / "manifest").read_text().splitlines() if "=" in l)
+    servi = dict(l.split("=", 1) for l in (DONNEES / "canal" / profil_courant() / "manifest").read_text().splitlines() if "=" in l)
     if str(servi.get("sequence")) != str(seq):
         raise Refus(f"canal_sert_une_autre_sequence servie={servi.get('sequence')} candidat={seq}")
     verifie_contrat_produit(DONNEES / "constructions" / f"s{seq}-{commit[:12]}", composants_du_dernier_sain_complet())
@@ -1005,7 +1044,7 @@ def deploie(commit: str, retablir_si_echec: bool = True, deja_publie: bool = Fal
             # Construit et publie plus tot (ex. hors de l'espace de noms isole de
             # la repetition QEMU) : il doit etre CE commit, et etre en ligne.
             candidat = lit_json(DONNEES / "etat.json", {}).get("candidat") or {}
-            if candidat.get("commit") != commit or not (DONNEES / "canal" / "lab" / "manifest").is_file():
+            if candidat.get("commit") != commit or not (DONNEES / "canal" / profil_courant() / "manifest").is_file():
                 raise Refus("aucun_candidat_publie_pour_ce_commit")
             verifie_candidat_deja_publie(candidat)
         else:

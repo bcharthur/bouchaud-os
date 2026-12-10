@@ -20,6 +20,12 @@
 # BO_LAB_QEMU_CLE_OPTS : options QEMU de la cle (ex. throttling.bps-write=1048576
 # pour une cle flash lente, comme une vraie : BOUCHAUD_USB_BOT_BUDGET_ECRITURE_V1).
 #
+# BO_LAB_NVME_DISQUE=disque.img (BOUCHAUD_LAB_NVME_V1) : la cible est un
+# systeme `lab-nvme` DEJA INSTALLE (le disque laisse par
+# `run_installation_qemu.py --lab-nvme`, ou par une repetition precedente).
+# Aucune cle USB ; le disque est modifie sur place, d'une repetition a l'autre ;
+# le temoin reste un second NVMe qui ne doit pas changer.
+#
 # Niveau de preuve : QEMU (KVM si /dev/kvm), JAMAIS PHYSICAL. Le controle
 # RTL8168 n'a pas de sens sous e1000 : la qualification y est donc ECHEC par
 # construction ; la repetition juge la BASCULE et l'integrite.
@@ -35,7 +41,11 @@ PANIQUE=${BO_LAB_REPETITION_PANIQUE:-0}
 TRAVAIL=${3:-$(mktemp -d)}
 mkdir -p "$TRAVAIL"; TRAVAIL=$(cd "$TRAVAIL" && pwd)
 [ -f "$IMAGE_DIR/disque-ab.img" ] || { echo "REPETITION_REFUSEE image_absente" >&2; exit 2; }
-grep -q '"profil": "lab"' "$IMAGE_DIR/manifest-ab.json" || { echo "REPETITION_REFUSEE image_non_lab" >&2; exit 2; }
+DISQUE=${BO_LAB_NVME_DISQUE:-}
+CANAL=lab; [ -z "$DISQUE" ] || CANAL=lab-nvme
+grep -q "\"profil\": \"$CANAL\"" "$IMAGE_DIR/manifest-ab.json" || { echo "REPETITION_REFUSEE image_non_$CANAL" >&2; exit 2; }
+[ -z "$DISQUE" ] || [ -f "$DISQUE" ] || { echo "REPETITION_REFUSEE disque_installe_absent" >&2; exit 2; }
+export BO_NVME_SERIE_BANC=${BO_NVME_SERIE_BANC:-BO_INTERNE}
 
 DONNEES="$TRAVAIL/donnees"
 mkdir -p "$DONNEES/journal"
@@ -68,6 +78,11 @@ pathlib.Path(etat).write_text(json.dumps(nouvel) + "\n")
 src = json.loads((pathlib.Path.home() / ".config/bouchaud-lab/lab.json").read_text())
 src.update({"ecoute": ["0.0.0.0", 8765], "cible": None, "source_ip": None, "port_brdp": 2222, "alimentation": {"type": "manuel"},
             "delais": {"installation_s": 1500, "sante_s": 240, "gel_s": 600, "stabilite_s": 30, "brdp_s": 10}})
+import os
+if os.environ.get("BO_LAB_NVME_DISQUE"):
+    src.update({"profil": "lab-nvme", "nvme_serie": os.environ["BO_NVME_SERIE_BANC"]})
+else:
+    src.pop("profil", None)
 pathlib.Path(conf).write_text(json.dumps(src, indent=2) + "\n")
 PY
 [ "$PANIQUE" = 1 ] && export BO_BANC_AB=banc-ab-panique
@@ -75,7 +90,7 @@ python3 tools/lab/bplab.py candidat "$COMMIT" 2> "$TRAVAIL/candidat.log" \
   || { echo "LAB_REPETITION_QEMU_ECHEC candidat"; tail -3 "$TRAVAIL/candidat.log"; exit 1; }
 # Construit et signe, mais PAS encore visible : l'agent OTA le prendrait des
 # le premier demarrage, avant que `deployer` ait releve l'etat initial.
-mv "$DONNEES/canal/lab" "$DONNEES/canal/lab.prepare"
+mv "$DONNEES/canal/$CANAL" "$DONNEES/canal/$CANAL.prepare"
 exec unshare -Urn env BO_LAB_DANS_NS=1 bash "$0" "$IMAGE_DIR" "$COMMIT" "$TRAVAIL"
 fi
 # --- phase 2, dans l'espace de noms isole -----------------------------------------
@@ -90,6 +105,15 @@ for m in $MIROIRS; do ip addr add "$m/24" dev lab0; done
 ip link set lab0 up
 PREMIER=$(echo "$MIROIRS" | head -1)
 
+SUPPORT=(-drive if=none,id=cle,format=raw,file="$TRAVAIL/cle.img"${BO_LAB_QEMU_CLE_OPTS:+,$BO_LAB_QEMU_CLE_OPTS}
+         -device usb-storage,bus=xhci.0,drive=cle,removable=on,bootindex=0)
+# Le temoin d'abord sur le bus : le systeme installe doit le passer.
+INTERNE=()
+if [ -n "$DISQUE" ]; then
+  SUPPORT=()
+  INTERNE=(-drive if=none,id=interne,format=raw,file="$DISQUE"
+           -device nvme,drive=interne,serial="$BO_NVME_SERIE_BANC",addr=0x6,bootindex=0)
+fi
 cp "$IMAGE_DIR/disque-ab.img" "$TRAVAIL/cle.img"
 python3 tools/ci/fabrique-disque-gpt.py "$TRAVAIL/nvme-temoin.img" --mio 64 >/dev/null
 TEMOIN_AVANT=$(sha256sum "$TRAVAIL/nvme-temoin.img" | cut -d' ' -f1)
@@ -111,10 +135,10 @@ lance_qemu() {
     -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
     -drive if=pflash,format=raw,unit=1,file="$TRAVAIL/vars.fd" \
     -device qemu-xhci,id=xhci \
-    -drive if=none,id=cle,format=raw,file="$TRAVAIL/cle.img"${BO_LAB_QEMU_CLE_OPTS:+,$BO_LAB_QEMU_CLE_OPTS} \
-    -device usb-storage,bus=xhci.0,drive=cle,removable=on,bootindex=0 \
+    "${SUPPORT[@]}" \
     -drive if=none,id=nvme0,format=raw,file="$TRAVAIL/nvme-temoin.img" \
-    -device nvme,drive=nvme0,serial=temoin-interne \
+    -device nvme,drive=nvme0,serial=temoin-interne,addr=0x5 \
+    "${INTERNE[@]}" \
     -netdev tap,id=n0,ifname=lab0,script=no,downscript=no -device e1000,netdev=n0,romfile= -boot strict=on \
     -display none -monitor none -serial file:"$TRAVAIL/serie.log" </dev/null 2>"$TRAVAIL/qemu.err" & QEMU=$!; PIDS+=($QEMU)
 }
@@ -163,7 +187,7 @@ done
 grep -aq "BOUCHAUD_UPDATE_CLES confiance=1 production=0 developpement=0 laboratoire=1" "$TRAVAIL/serie.log" \
   || { echo "LAB_REPETITION_QEMU_ECHEC cles_inattendues"; exit 1; }
 echo "BRDP_PRET cible=$cible"
-mv "$DONNEES/canal/lab.prepare" "$DONNEES/canal/lab"   # publication, maintenant
+mv "$DONNEES/canal/$CANAL.prepare" "$DONNEES/canal/$CANAL"   # publication, maintenant
 
 set +e
 if [ "$PANIQUE" = 1 ]; then
