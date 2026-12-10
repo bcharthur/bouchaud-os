@@ -19,7 +19,11 @@ passe par elle. Ce garde verifie, sur les sources :
      la sonde n'est compilee que derriere `banc-ecriture-interne` et refuse
      de tourner hors d'une VM QEMU ;
   6. le banc QEMU juge de l'exterieur (trace QEMU, empreintes) et a son
-     temoin.
+     temoin ;
+  7. `lab-nvme` : hors de `default`, exclusif de `cle-usb-test` ; un disque non
+     reconnu est abandonne AVANT toute file d'entree-sortie ; l'installateur
+     refuse avant d'ouvrir le disque ; les metadonnees A/B, preuve d'une
+     installation terminee, sont ecrites APRES les systemes.
 
 Fail-closed ; chaque regle a son temoin negatif (une mutation des sources
 qui doit faire rougir le garde).
@@ -40,7 +44,9 @@ SONDE = "src/platform/pc/sonde_ecriture_interne.rs"
 PCMOD = "src/platform/pc/mod.rs"
 CARGO = "Cargo.toml"
 BANC = "tools/ci/run_cle_usb_test.sh"
-FICHIERS = (ATA, NVME, XHCI, BBX, SONDE, PCMOD, CARGO, BANC)
+ECRITURE = "src/drivers/api/ecriture_interne.rs"
+INSTALL = "src/platform/pc/installation.rs"
+FICHIERS = (ATA, NVME, XHCI, BBX, SONDE, PCMOD, CARGO, BANC, ECRITURE, INSTALL)
 
 
 def sans_commentaires(t: str) -> str:
@@ -156,6 +162,22 @@ def verifie(racine: Path, tout_src: bool = True) -> list[str]:
                   "BOOT_TEMOIN", "le banc est aveugle", "sha256sum"):
         if motif not in t[BANC]:
             fautes.append(f"{BANC} : `{motif}` absent (juge exterieur ou temoin)")
+
+    # 7. LAB NVMe
+    if m and "lab-nvme" in m.group(1):
+        fautes.append(f"{CARGO} : lab-nvme dans default")
+    if not re.search(r'#\[cfg\(all\(feature = "cle-usb-test", feature = "lab-nvme"\)\)\]\s*compile_error!', s[ECRITURE]):
+        fautes.append(f"{ECRITURE} : cle-usb-test et lab-nvme ne sont plus exclusifs")
+    init = corps(s[NVME], "fn initialise(dev: PciDevice)")
+    if not init or not avant(init, 'return Err("disque-non-autorise")', "commande_nombre_de_files("):
+        fautes.append(f"{NVME} : un disque non autorise n'est pas abandonne avant les files d'E/S")
+    if not init or "!= crate::drivers::ecriture_interne::Identite::Autorisee" not in init:
+        fautes.append(f"{NVME} : l'identite du disque n'est plus exigee")
+    inst = corps(s[INSTALL], "pub fn installe(")
+    if not inst or not avant(inst, "if !crate::drivers::ecriture_interne::disque_interne_inscriptible()", "DisqueInterne::ouvre()"):
+        fautes.append(f"{INSTALL} : l'installateur ouvre le disque sans verifier qu'il est inscriptible")
+    if not inst or not avant(inst, "Etape::Recovery", "ecrit_meta("):
+        fautes.append(f"{INSTALL} : les metadonnees A/B sont ecrites avant la fin de l'installation")
     return fautes
 
 
@@ -181,6 +203,13 @@ NEGATIFS = [
     # 6. Banc
     (BANC, "-trace events=", "-no-trace="),
     (BANC, "le banc est aveugle", "rien"),
+    # 7. LAB NVMe
+    (CARGO, 'default = ["legacy-boot"]', 'default = ["legacy-boot", "lab-nvme"]'),
+    (ECRITURE, "compile_error!(\"cle-usb-test et lab-nvme", "const _: &str = (\"cle-usb-test et lab-nvme"),
+    (NVME, '        return Err("disque-non-autorise");\n', ""),
+    (NVME, "!= crate::drivers::ecriture_interne::Identite::Autorisee", "== crate::drivers::ecriture_interne::Identite::Autorisee"),
+    (INSTALL, "    if !crate::drivers::ecriture_interne::disque_interne_inscriptible() {", "    if false {"),
+    (INSTALL, "    progres(Etape::SlotA);", "    ecrit_meta(&mut disque, pose.meta.0, taille_bloc, &meta)?;\n    progres(Etape::SlotA);"),
 ]
 
 
