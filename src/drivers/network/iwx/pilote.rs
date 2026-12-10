@@ -198,6 +198,34 @@ pub fn wifi_envoie(trame: &[u8]) -> bool {
 pub fn wifi_recoit(sortie: &mut [u8]) -> Option<usize> {
     let mut g = MOTEUR.try_lock()?;
     let m = g.as_mut()?;
+    suit_la_liaison(m);
+    let e = m.rx_eth.pop_front()?;
+    if e.len() > sortie.len() {
+        return None;
+    }
+    sortie[..e.len()].copy_from_slice(&e);
+    Some(e.len())
+}
+
+/// Appele chaque seconde par le veilleur de lien. Quand le cable porte le
+/// trafic, personne ne lit la radio : sans cela une coupure ne serait ni vue ni
+/// reparee, et un renouvellement de cle resterait sans reponse.
+pub fn entretien() {
+    let Some(mut g) = MOTEUR.try_lock() else { return };
+    let Some(m) = g.as_mut() else { return };
+    suit_la_liaison(m);
+    if !crate::drivers::e1000::wifi_porte_le_trafic() {
+        m.rx_eth.clear();
+    }
+}
+
+/// Coupe la liaison comme le ferait une desauthentification (qualification de
+/// la reconnexion).
+pub fn simule_perte() -> bool {
+    MOTEUR.lock().as_mut().is_some_and(|m| m.simule_perte())
+}
+
+fn suit_la_liaison(m: &mut Moteur<Mmio>) {
     m.pompe();
     if m.connecte && m.erreur.is_some() {
         m.connecte = false;
@@ -219,12 +247,6 @@ pub fn wifi_recoit(sortie: &mut [u8]) -> Option<usize> {
     if m.connecte && !WIFI_CONNECTE.load(core::sync::atomic::Ordering::Relaxed) {
         WIFI_CONNECTE.store(true, core::sync::atomic::Ordering::Release);
     }
-    let e = m.rx_eth.pop_front()?;
-    if e.len() > sortie.len() {
-        return None;
-    }
-    sortie[..e.len()].copy_from_slice(&e);
-    Some(e.len())
 }
 
 pub static MOTEUR: SleepMutex<Option<Moteur<Mmio>>> = SleepMutex::new(None);

@@ -1136,7 +1136,7 @@ def fait_travailleur(args) -> int:
 
 ACTIONS_RADIO = ("wifi-demarre", "wifi-diag", "wifi-scan", "wifi-connecte",
                  "wifi-trafic", "bt-demarre", "bt-scan", "bt-diag",
-                 "wifi-internet", "ethernet-internet")
+                 "wifi-internet", "ethernet-internet", "wifi-coupe")
 # `tout` s'arrete avant la bascule : elle change la voie d'Internet 15 minutes.
 ACTIONS_TOUT = ACTIONS_RADIO[:8]
 

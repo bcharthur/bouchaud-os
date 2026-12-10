@@ -5,7 +5,9 @@
 //! s'execute dans un fil noyau, une a la fois, et le client relit `radio status`.
 //! BRDP n'existe que dans une image portant un jeton (profil LAB).
 //!
-//! La cle Wi-Fi (PMK) provisionnee reste en RAM : ni disque, ni journal.
+//! La cle Wi-Fi (PMK) provisionnee n'est jamais journalisee. Elle n'est gardee
+//! sur la partition d'etat (fichier 0600) qu'apres une connexion REUSSIE : un
+//! mauvais mot de passe n'est pas retenu.
 
 extern crate alloc;
 use alloc::string::String;
@@ -17,10 +19,10 @@ use crate::drivers::bluetooth;
 use crate::drivers::iwx::pilote as wifi;
 use crate::kernel::sync::SleepMutex;
 
-pub const ACTIONS: [&str; 10] = [
+pub const ACTIONS: [&str; 11] = [
     "wifi-demarre", "wifi-diag", "wifi-scan", "wifi-connecte",
     "wifi-trafic", "bt-demarre", "bt-scan", "bt-diag",
-    "wifi-internet", "ethernet-internet",
+    "wifi-internet", "ethernet-internet", "wifi-coupe",
 ];
 
 /// Duree de la bascule Internet par Wi-Fi, apres laquelle Ethernet reprend.
@@ -106,7 +108,7 @@ fn execute(n: u8) -> (bool, String) {
                 return (false, String::from("aucun reseau provisionne"));
             };
             match wifi::connecte_pmk(&ssid, Some(pmk)) {
-                Ok(m) => (true, m),
+                Ok(m) => (true, alloc::format!("{}\n{}", m, memorise(&ssid, &pmk))),
                 Err(e) => (false, alloc::format!("{}\n{}", e, wifi::resume())),
             }
         }
@@ -133,8 +135,80 @@ fn execute(n: u8) -> (bool, String) {
             crate::net::bascule::vers_ethernet();
             (true, String::from("Internet par Ethernet"))
         }
+        11 => coupe_et_attend_le_retour(),
         _ => (false, String::from("action inconnue")),
     }
+}
+
+/// Coupe la liaison Wi-Fi et mesure le temps qu'elle met a revenir seule.
+fn coupe_et_attend_le_retour() -> (bool, String) {
+    if !wifi::simule_perte() {
+        return (false, String::from("wifi non connecte"));
+    }
+    let debut = crate::kernel::timer::monotonic_ms();
+    let mut tombee = false;
+    while crate::kernel::timer::monotonic_ms() < debut + 40_000 {
+        wifi::entretien();
+        let connecte = wifi::wifi_connecte();
+        tombee |= !connecte;
+        if tombee && connecte {
+            return (true, alloc::format!("liaison coupee puis retablie seule en {} ms", crate::kernel::timer::monotonic_ms() - debut));
+        }
+        crate::kernel::task::sleep_ticks(10);
+    }
+    (false, alloc::format!("pas de retour en 40 s (coupure constatee : {})\n{}", tombee, wifi::resume()))
+}
+
+const DOSSIER: &str = ".bouchaud";
+const FICHIER: &str = "wifi";
+
+fn memorise(ssid: &[u8], pmk: &[u8; 32]) -> &'static str {
+    if !crate::platform::pc::installation::systeme_monte() {
+        return "non memorise : partition d'etat absente";
+    }
+    let texte = crate::net::wifi::memoire::encode(ssid, pmk);
+    // Sous le verrou du RAMFS : aucune E/S.
+    let ecrit: Option<()> = (|| {
+        let mut fs = crate::fs::ramfs::fs();
+        let racine = fs.resolve("/persist", 0)?;
+        let d = match fs.find_child(racine, DOSSIER) {
+            Some(d) => d,
+            None => fs.mkdir_at(racine, DOSSIER).ok()?,
+        };
+        let f = fs.touch_at(d, FICHIER).ok()?;
+        fs.nodes[f].mode = 0o600;
+        if !fs.write_node_bytes(f, texte.as_bytes()) {
+            return None;
+        }
+        Some(())
+    })();
+    if ecrit.is_none() {
+        return "non memorise : ecriture refusee";
+    }
+    let _ = crate::fs::persistance::synchronise();
+    "memorise pour le prochain demarrage"
+}
+
+fn relit_la_memoire() -> Option<(Vec<u8>, [u8; 32])> {
+    let fs = crate::fs::ramfs::fs();
+    let f = fs.resolve("/persist/.bouchaud/wifi", 0)?;
+    crate::net::wifi::memoire::decode(&fs.nodes[f].content)
+}
+
+/// Au demarrage : rejoint le reseau memorise, des que la partition d'etat est
+/// montee. N'attend jamais plus de 90 s.
+pub fn reconnecte_au_demarrage() {
+    let fin = crate::kernel::timer::monotonic_ms() + 90_000;
+    while !crate::platform::pc::installation::systeme_monte() {
+        if crate::kernel::timer::monotonic_ms() >= fin {
+            crate::serial_println!("BOUCHAUD_RADIO pas de partition d'etat : aucun reseau a rejoindre");
+            return;
+        }
+        crate::kernel::task::sleep_ticks(50);
+    }
+    let Some((ssid, pmk)) = relit_la_memoire() else { return };
+    provisionne(&ssid, pmk);
+    lance(4);
 }
 
 /// Passe Internet sur le Wi-Fi puis exerce toute la chaine par la pile normale :

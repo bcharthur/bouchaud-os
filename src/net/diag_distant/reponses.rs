@@ -483,6 +483,12 @@ fn radio_status(t: &mut Reponse) {
         wifi::DEMARRAGE_AUTO.load(core::sync::atomic::Ordering::Relaxed), wifi::wifi_connecte(),
         radio::provisionne_deja(), radio::en_cours(), radio::terminees(),
     );
+    let (emises, recues) = crate::drivers::e1000::compteurs_wifi();
+    let _ = write!(
+        t,
+        ",\"internet_par_wifi\":{},\"wifi_trames_emises\":{emises},\"wifi_trames_recues\":{recues}",
+        crate::drivers::e1000::wifi_porte_le_trafic(),
+    );
     chaine_json(t, "build", option_env!("BOUCHAUD_BUILD_COMMIT").unwrap_or("inconnu"), 48);
     chaine_json(t, "wifi", wifi::etat_court(), 64);
     chaine_json(t, "bluetooth", bluetooth::pilote::etat_court(), 64);

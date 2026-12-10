@@ -5,3 +5,4 @@ pub mod wpa;
 pub mod ccmp;
 pub mod eapol;
 pub mod essai;
+pub mod memoire;

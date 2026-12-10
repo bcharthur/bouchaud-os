@@ -692,5 +692,8 @@ fn fil_radios() -> ! {
         crate::drivers::iwx::pilote::demarre();
     }
     crate::drivers::bluetooth::pilote::demarre();
+    if crate::drivers::iwx::pilote::present().is_some() {
+        crate::drivers::radio_pilotage::reconnecte_au_demarrage();
+    }
     crate::kernel::task::exit_current(0)
 }

@@ -758,6 +758,7 @@ fn veilleur_de_lien() -> ! {
         crate::kernel::task::sleep_ticks(
             crate::kernel::timer::ms_to_ticks(PERIODE_LIEN_MS),
         );
+        crate::drivers::iwx::pilote::entretien();
         bascule::surveille();
         let lien = e1000::link_up();
         verifie_la_reception();

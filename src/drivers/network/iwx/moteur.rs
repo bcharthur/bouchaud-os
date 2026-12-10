@@ -470,6 +470,17 @@ impl<B: Bus> Moteur<B> {
         }
     }
 
+    /// Traite la liaison comme perdue (meme chemin qu'une desauthentification).
+    pub fn simule_perte(&mut self) -> bool {
+        if !self.connecte {
+            return false;
+        }
+        self.connecte = false;
+        self.perdue = true;
+        self.evt_conn(EvtConn::Perdue);
+        true
+    }
+
     /// Memoire DMA de la file d'emission, reservee au demarrage du pilote.
     pub fn reserve_tx(&mut self, dma: DmaTx) { self.dma_tx = Some(dma); }
 

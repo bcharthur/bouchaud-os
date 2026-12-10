@@ -271,7 +271,7 @@ impl Commande {
 }
 
 /// Nombre d'actions radio ; `radio_pilotage::ACTIONS` en a autant.
-pub const ACTIONS_RADIO: u8 = 10;
+pub const ACTIONS_RADIO: u8 = 11;
 
 /// Voile (ou devoile) une PMK : ou-exclusif avec HMAC(jeton, etiquette | nonce).
 /// La cle ne circule pas en clair sur le segment, et le voile change a chaque

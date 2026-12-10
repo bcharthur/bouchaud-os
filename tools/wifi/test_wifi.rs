@@ -4,6 +4,8 @@
 mod wpa;
 #[path = "../../src/net/wifi/trame.rs"]
 mod trame;
+#[path = "../../src/net/wifi/memoire.rs"]
+mod memoire;
 #[path = "../../src/net/wifi/essai.rs"]
 mod essai;
 use trame::*;
@@ -148,4 +150,15 @@ fn une_balise_sans_canal_prend_celui_de_la_radio() {
     // Un canal annonce par la balise n'est pas remplace.
     let r = decode_balise(&balise(b"Maison", 6, &[], 0x0001), -56).unwrap();
     assert_eq!(r.avec_canal_radio(5).canal, 6);
+}
+
+#[test]
+fn le_reseau_memorise_se_relit_et_un_fichier_abime_est_ignore() {
+    let pmk = [0xA5u8; 32];
+    let t = memoire::encode(b"Maison", &pmk);
+    assert!(!t.contains("Maison"), "ni nom ni mot de passe en clair");
+    assert_eq!(memoire::decode(t.as_bytes()), Some((b"Maison".to_vec(), pmk)));
+    for abime in ["", "autre/1\n41\n00\n", &t[..t.len() - 10], "bouchaud-wifi/1\n\n"] {
+        assert_eq!(memoire::decode(abime.as_bytes()), None, "{abime:?}");
+    }
 }

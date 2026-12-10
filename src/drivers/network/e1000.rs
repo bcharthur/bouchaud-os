@@ -113,6 +113,8 @@ fn wifi_actif() -> bool {
         && (wifi_prefere() || !(rtl8168::is_ready() && rtl8168::link_up()))
 }
 
+pub fn wifi_porte_le_trafic() -> bool { wifi_actif() }
+
 static PREFERE_WIFI: AtomicBool = AtomicBool::new(false);
 static VOIE_PILOTAGE: AtomicBool = AtomicBool::new(false);
 /// Trames de la pile normale parties et arrivees par la radio : la preuve que

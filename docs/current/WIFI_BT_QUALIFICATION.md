@@ -136,6 +136,16 @@ Actions (liste fermée, une à la fois, aucune commande libre) : `wifi-demarre`,
 association, clés, émission et réception pendant qu'Ethernet reste branché. Il ne
 prouve pas la navigation : la pile IP n'utilise le Wi-Fi que sans lien Ethernet.
 
+### Mémorisation de la clé Wi-Fi et limites de sa protection
+
+Après une connexion réussie, le Trigkey écrit le nom du réseau et la clé dérivée (PMK) dans `/persist/.bouchaud/wifi` (mode 0600) et se reconnecte seul au démarrage suivant. Une connexion refusée n'est pas mémorisée.
+
+**La PMK suffit à rejoindre le réseau : elle vaut un mot de passe.** Limites : elle est **en clair sur la partition d'état** (pas de chiffrement de disque, pas de TPM) — qui détient la clé USB ou le disque peut la lire ; les processus bac à sable de Ladybird n'y ont pas accès, les processus système non confinés si. Pour l'effacer : changer le mot de passe du réseau, ou supprimer le fichier.
+
+### Internet par le Wi-Fi
+
+`bplab radio wifi-internet` fait passer la pile réseau (DHCP, DNS, TCP, TLS, HTTP, Ladybird) sur la radio ; le pilotage reste sur Ethernet. Retour automatique à Ethernet après 15 minutes, si le Wi-Fi tombe, ou au redémarrage. `bplab radio ethernet-internet` y revient tout de suite ; `bplab radio wifi-coupe` provoque une coupure et mesure la reconnexion.
+
 ### Identifiants Wi-Fi
 
 Créer sur le PC, hors dépôt, `~/.config/bouchaud-lab/wifi.json` en mode 0600 :
