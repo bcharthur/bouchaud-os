@@ -22,6 +22,7 @@ pub const MAC_CONTEXT_CMD: u8 = 0x28;
 pub const BINDING_CONTEXT_CMD: u8 = 0x2b;
 pub const SESSION_PROTECTION_CMD: u8 = 0x05;
 pub const SCD_QUEUE_CONFIG_CMD: u8 = 0x17;
+pub const RLC_CONFIG_CMD: u8 = 0x08;
 
 pub const ACTION_ADD: u32 = 1;
 pub const ACTION_MODIFY: u32 = 2;
@@ -57,21 +58,27 @@ fn commande(groupe: u8, opcode: u8, charge: Vec<u8>) -> CommandeOwned {
 fn p32(c: &mut [u8], o: usize, v: u32) { c[o..o + 4].copy_from_slice(&v.to_le_bytes()); }
 fn p16(c: &mut [u8], o: usize, v: u16) { c[o..o + 2].copy_from_slice(&v.to_le_bytes()); }
 
-/// Contexte PHY (versions 3/4, variante non UHB) : canal, bande, largeur 20 MHz, chaines de reception.
-pub fn phy_ctxt(action: u32, canal: u8, bande_24: bool, rx_valides: u8, chaines_statiques: u8, chaines_dynamiques: u8) -> CommandeOwned {
-    // iwx_phy_context_cmd = 28 octets : id_et_couleur, action, ci (canal, bande, largeur, position),
-    // lmac_id, rxchain_info, dsp_cfg_flags, reserve.
-    let mut c = alloc::vec![0u8; 28];
+/// `PHY_CONTEXT_CMD` v4 au format `iwx_phy_context_cmd_uhb` (32 octets) : le
+/// firmware -77 de l'AX200 annonce ULTRA_HB_CHANNELS (canal sur 32 bits), pas
+/// CDB (`lmac_id` toujours 0) et RLC_CONFIG v2 (les chaines de reception vont
+/// dans `rlc_config`, le champ reste nul ici).
+pub fn phy_ctxt(action: u32, canal: u8, bande_24: bool) -> CommandeOwned {
+    let mut c = alloc::vec![0u8; 32];
     p32(&mut c, 0, id_et_couleur(0, 0));
     p32(&mut c, 4, action);
-    c[8] = canal;
-    c[9] = if bande_24 { 1 } else { 0 };
-    c[10] = 0; // largeur 20 MHz
-    c[11] = 0; // position du canal de controle : POS_1_BELOW
-    p32(&mut c, 12, 0); // lmac_id : 24 GHz
-    let rx = ((rx_valides as u32) << 1) | ((chaines_statiques as u32) << 10) | ((chaines_dynamiques as u32) << 12);
-    p32(&mut c, 16, rx);
+    p32(&mut c, 8, canal as u32);
+    c[12] = if bande_24 { 1 } else { 0 };
+    // c[13] = largeur 20 MHz, c[14] = canal de controle POS_1_BELOW : nuls.
     commande(LONG, PHY_CONTEXT_CMD, c)
+}
+
+/// `RLC_CONFIG_CMD` v2 (`iwx_phy_send_rlc`) : les chaines de reception du
+/// contexte PHY 0. A envoyer apres chaque ajout ou modification de celui-ci.
+pub fn rlc_config(rx_valides: u8, chaines_statiques: u8, chaines_dynamiques: u8) -> CommandeOwned {
+    let mut c = alloc::vec![0u8; 32];
+    let rx = ((rx_valides as u32) << 1) | ((chaines_statiques as u32) << 10) | ((chaines_dynamiques as u32) << 12);
+    p32(&mut c, 4, rx); // c[0..4] : phy_id 0
+    CommandeOwned { groupe: DATA_PATH_GROUP, opcode: RLC_CONFIG_CMD, version: 2, charge: c }
 }
 
 /// Contexte MAC station : `assoc` = false avant l'association (balises acceptees), true apres.
@@ -118,7 +125,7 @@ pub fn mac_ctxt(action: u32, mac: [u8; 6], bssid: [u8; 6], assoc: bool, aid: u16
 }
 
 /// Liaison contexte PHY <-> contexte MAC.
-pub fn binding(action: u32, lmac_5g: bool) -> CommandeOwned {
+pub fn binding(action: u32) -> CommandeOwned {
     let mut c = alloc::vec![0u8; 8 + 12 + 8];
     p32(&mut c, 0, id_et_couleur(0, 0));
     p32(&mut c, 4, action);
@@ -126,7 +133,7 @@ pub fn binding(action: u32, lmac_5g: bool) -> CommandeOwned {
     p32(&mut c, 12, 0xffff_ffff);
     p32(&mut c, 16, 0xffff_ffff);
     p32(&mut c, 20, id_et_couleur(0, 0)); // phy
-    p32(&mut c, 24, lmac_5g as u32);
+    p32(&mut c, 24, 0); // lmac_id : un seul LMAC sans la capacite CDB
     commande(LONG, BINDING_CONTEXT_CMD, c)
 }
 

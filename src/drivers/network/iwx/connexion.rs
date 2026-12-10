@@ -38,7 +38,7 @@ pub enum Evt {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Etat {
-    Repos, Phy, Mac, Liaison, Station, Protection, FileTx, Auth, Assoc, MacAssocie, Eapol, CleSol, CleGroupe, Connecte, Echec,
+    Repos, Phy, Chaines, Mac, Liaison, Station, Protection, FileTx, Auth, Assoc, MacAssocie, Eapol, CleSol, CleGroupe, Connecte, Echec,
     DemonteSta, DemonteLiaison, DemonteMac, Perdue,
 }
 
@@ -87,15 +87,19 @@ impl Connexion {
         match (self.etat, e) {
             (Repos, Evt::Demarre) => {
                 self.etat = Phy;
-                alloc::vec![Action::Commande(assoc::phy_ctxt(if self.p.reprise { assoc::ACTION_MODIFY } else { assoc::ACTION_ADD }, self.p.canal, self.p.bande_24, self.p.rx_valides, 1, 1))]
+                alloc::vec![Action::Commande(assoc::phy_ctxt(if self.p.reprise { assoc::ACTION_MODIFY } else { assoc::ACTION_ADD }, self.p.canal, self.p.bande_24))]
             }
             (Phy, Evt::Reponse(s)) if bon(s) => {
+                self.etat = Chaines;
+                alloc::vec![Action::Commande(assoc::rlc_config(self.p.rx_valides, 1, 1))]
+            }
+            (Chaines, Evt::Reponse(s)) if bon(s) => {
                 self.etat = Mac;
                 alloc::vec![Action::Commande(assoc::mac_ctxt(assoc::ACTION_ADD, self.p.mac, self.p.bssid, false, 0, self.p.intervalle_balise, 1))]
             }
             (Mac, Evt::Reponse(s)) if bon(s) => {
                 self.etat = Liaison;
-                alloc::vec![Action::Commande(assoc::binding(assoc::ACTION_ADD, !self.p.bande_24))]
+                alloc::vec![Action::Commande(assoc::binding(assoc::ACTION_ADD))]
             }
             (Liaison, Evt::Reponse(s)) if bon(s) => {
                 self.etat = Station;
@@ -188,7 +192,7 @@ impl Connexion {
             }
             (DemonteSta, Evt::Reponse(_)) => {
                 self.etat = DemonteLiaison;
-                alloc::vec![Action::Commande(assoc::binding(assoc::ACTION_REMOVE, !self.p.bande_24))]
+                alloc::vec![Action::Commande(assoc::binding(assoc::ACTION_REMOVE))]
             }
             (DemonteLiaison, Evt::Reponse(_)) => {
                 self.etat = DemonteMac;
@@ -199,7 +203,7 @@ impl Connexion {
                 alloc::vec![Action::Echec("connexion perdue")]
             }
             // Un echec de commande, quelle que soit l'etape, arrete la connexion.
-            (Phy | Mac | Liaison | Station | CleGroupe | MacAssocie, Evt::Reponse(_)) => self.echec("le firmware a refuse une commande de connexion"),
+            (Phy | Chaines | Mac | Liaison | Station | CleGroupe | MacAssocie, Evt::Reponse(_)) => self.echec("le firmware a refuse une commande de connexion"),
             // Gestion de groupe apres l'etablissement (renouvellement de GTK) : transmise au demandeur.
             (Connecte, Evt::Eapol(t)) => {
                 let Some(d) = self.dem.as_mut() else { return Vec::new() };

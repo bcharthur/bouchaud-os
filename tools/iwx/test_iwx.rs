@@ -121,6 +121,11 @@ fn le_vrai_firmware_cc_a0_est_analyse() {
         }
     }
     assert!(fw.capa_active(2), "UMAC_SCAN requis");
+    // Les trois proprietes qui fixent le format des commandes de connexion.
+    assert!(fw.capa_active(48), "ULTRA_HB_CHANNELS : PHY_CONTEXT de 32 octets");
+    assert!(!fw.capa_active(40), "pas de CDB : lmac_id = 0");
+    assert_eq!(fw.version_commande(5, 8, 0), 2, "RLC_CONFIG v2 : chaines hors de PHY_CONTEXT");
+    assert_eq!(fw.version_commande(1, 8, 0), 4, "PHY_CONTEXT v4");
 }
 
 // ─── NIC simule ───────────────────────────────────────────────────────────
@@ -842,9 +847,10 @@ fn un_scan_collecte_les_balises_puis_s_arrete_a_la_notification_de_fin() {
 
 #[test]
 fn les_commandes_de_connexion_ont_la_taille_des_structures_c() {
-    assert_eq!(assoc::phy_ctxt(1, 6, true, 3, 1, 1).charge.len(), 28);
+    assert_eq!(assoc::phy_ctxt(1, 6, true).charge.len(), 32);
+    assert_eq!(assoc::rlc_config(3, 1, 1).charge.len(), 32);
     assert_eq!(assoc::mac_ctxt(1, [2; 6], [3; 6], false, 0, 100, 1).charge.len(), 148);
-    assert_eq!(assoc::binding(1, false).charge.len(), 28);
+    assert_eq!(assoc::binding(1).charge.len(), 28);
     assert_eq!(assoc::add_sta([3; 6], false).charge.len(), 48);
     assert_eq!(assoc::add_sta_key(&[7; 16], 1, true, 0).charge.len(), 76);
     assert_eq!(assoc::scd_queue_add(1, 0, 0x1000, 0x2000, 8).charge.len(), 36);
@@ -856,9 +862,13 @@ fn les_commandes_de_connexion_ont_la_taille_des_structures_c() {
 
 #[test]
 fn les_champs_des_commandes_de_connexion_sont_aux_decalages_c() {
-    let phy = assoc::phy_ctxt(1, 36, false, 3, 2, 2);
-    assert_eq!((phy.charge[8], phy.charge[9], phy.charge[10]), (36, 0, 0), "canal, bande 5 GHz, 20 MHz");
-    assert_eq!(u32::from_le_bytes(phy.charge[16..20].try_into().unwrap()), (3 << 1) | (2 << 10) | (2 << 12));
+    let phy = assoc::phy_ctxt(1, 36, false);
+    assert_eq!(u32::from_le_bytes(phy.charge[8..12].try_into().unwrap()), 36, "canal sur 32 bits");
+    assert_eq!((phy.charge[12], phy.charge[13], phy.charge[14]), (0, 0, 0), "bande 5 GHz, 20 MHz");
+    assert!(phy.charge[16..32].iter().all(|&o| o == 0), "lmac 0 ; chaines portees par RLC_CONFIG");
+    let rlc = assoc::rlc_config(3, 2, 2);
+    assert_eq!((rlc.groupe, rlc.opcode, rlc.version), (5, 8, 2));
+    assert_eq!(u32::from_le_bytes(rlc.charge[4..8].try_into().unwrap()), (3 << 1) | (2 << 10) | (2 << 12));
     let mac = assoc::mac_ctxt(1, [2, 0, 0, 0, 0, 9], [3, 0, 0, 0, 0, 8], true, 5, 100, 2);
     let c = &mac.charge;
     assert_eq!(u32::from_le_bytes(c[8..12].try_into().unwrap()), 5, "BSS_STA");
@@ -1005,14 +1015,15 @@ fn le_moteur_connecte_un_reseau_ouvert_de_bout_en_bout_et_fait_passer_des_donnee
     let mut m = moteur_configure();
     m.connecte_ap(params_ouvert()).unwrap();
     let base = nb_ecritures(&m, HBUS_TARG_WRPTR);
-    // PHY, MAC, liaison, station : quatre reponses (ADD_STA rend un statut 1 = succes).
+    // PHY, chaines (RLC), MAC, liaison, station (ADD_STA rend un statut 1 = succes).
+    repond(&mut m, &[]);
     repond(&mut m, &[]);
     repond(&mut m, &[]);
     repond(&mut m, &[0, 0, 0, 0]);
     repond(&mut m, &[1, 0, 0, 0]);
     // Protection de session (pas de statut), puis creation de la file d'emission.
     repond(&mut m, &[]);
-    assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), base + 5, "MAC, liaison, station, protection puis SCD_QUEUE_CONFIG");
+    assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), base + 6, "RLC, MAC, liaison, station, protection puis SCD_QUEUE_CONFIG");
     assert!(m.tx.is_some());
     repond(&mut m, &[1, 0, 0, 0, 0, 0, 0, 0]); // file 1, pointeur d'ecriture 0
     // L'authentification est partie sur la file de donnees (WRPTR = qid << 16 | 1).
@@ -1112,7 +1123,7 @@ fn le_releve_d_erreur_du_firmware_lit_les_tables_umac_et_lmac() {
 fn une_desauthentification_demonte_puis_la_reconnexion_reutilise_la_file_d_emission() {
     let mut m = moteur_configure();
     m.connecte_ap(params_ouvert()).unwrap();
-    for charge in [&[][..], &[][..], &[0, 0, 0, 0][..], &[1, 0, 0, 0][..], &[][..]] { repond(&mut m, charge); }
+    for charge in [&[][..], &[][..], &[][..], &[0, 0, 0, 0][..], &[1, 0, 0, 0][..], &[][..]] { repond(&mut m, charge); }
     repond(&mut m, &[1, 0, 0, 0, 0, 0, 0, 0]);
     depose(&mut m, &[trame_rx(&rep_auth())]);
     m.pompe();
@@ -1138,7 +1149,7 @@ fn une_desauthentification_demonte_puis_la_reconnexion_reutilise_la_file_d_emiss
     m.connecte_ap(p).unwrap();
     assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), cmds_avant + 1);
     let tx_avant = m.tx.as_ref().unwrap().cur;
-    for charge in [&[][..], &[][..], &[0, 0, 0, 0][..], &[1, 0, 0, 0][..], &[][..]] { repond(&mut m, charge); }
+    for charge in [&[][..], &[][..], &[][..], &[0, 0, 0, 0][..], &[1, 0, 0, 0][..], &[][..]] { repond(&mut m, charge); }
     assert_eq!(m.tx.as_ref().unwrap().cur, tx_avant + 1, "l'authentification repart par la file existante");
     depose(&mut m, &[trame_rx(&rep_auth())]);
     m.pompe();
