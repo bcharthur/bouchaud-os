@@ -3,19 +3,18 @@
 //! Commandes de la sequence d'initialisation et notifications du firmware
 //! (BOUCHAUD_IWX_PROTO_V1). PUR : encode les charges des commandes et decode
 //! `ALIVE` / `INIT_COMPLETE`. Adapte de `iwx_run_init_mvm_ucode()`,
-//! `iwx_send_phy_cfg_cmd()`, `iwx_send_tx_ant_cfg()`, `iwx_send_dqa_cmd()` et
+//! `iwx_send_tx_ant_cfg()`, `iwx_send_dqa_cmd()` et
 //! du traitement de `IWX_ALIVE` (`iwx_rx_pkt`) d'OpenBSD.
 //!
 //! Sequence AX200 (famille 22000) : image unifiee chargee une premiere fois pour
 //! lire la NVM (`INIT_EXTENDED_CFG` puis `NVM_ACCESS_COMPLETE`, attente de
-//! `INIT_COMPLETE`), puis arret et rechargement ; ensuite `TX_ANT_CFG`,
-//! `PHY_CONFIGURATION`, `DQA_ENABLE`.
+//! `INIT_COMPLETE`), puis la configuration (`iwx_init_hw`). L'AX200 n'a pas la
+//! diversite SISO : ni OpenBSD ni Linux ne lui envoient `PHY_CONFIGURATION`.
 
 extern crate alloc;
 use alloc::vec::Vec;
 
 use super::cmd::Commande;
-use super::fw::Calibration;
 use super::regs::*;
 
 /// Une commande prete a etre envoyee (charge possedee).
@@ -42,15 +41,6 @@ pub fn init_extended_cfg() -> CommandeOwned {
 /// `NVM_ACCESS_COMPLETE` (groupe REGULATORY_AND_NVM) : plus d'acces NVM.
 pub fn nvm_access_complete() -> CommandeOwned {
     CommandeOwned { groupe: REGULATORY_AND_NVM_GROUP as u8, opcode: NVM_ACCESS_COMPLETE as u8, version: 0, charge: u32le(0).to_vec() }
-}
-
-/// `PHY_CONFIGURATION_CMD` (groupe 0 -> LONG_GROUP) : configuration radio du firmware.
-pub fn phy_config(phy_cfg: u32, calib: Calibration) -> CommandeOwned {
-    let mut c = Vec::with_capacity(12);
-    c.extend_from_slice(&u32le(phy_cfg));
-    c.extend_from_slice(&u32le(calib.event_trigger));
-    c.extend_from_slice(&u32le(calib.flow_trigger));
-    CommandeOwned { groupe: 0, opcode: PHY_CONFIGURATION_CMD as u8, version: 0, charge: c }
 }
 
 /// `TX_ANT_CONFIGURATION_CMD` : antennes d'emission valides (masque).
@@ -115,14 +105,12 @@ pub enum Action {
     Rien,
     /// Envoyer ce nombre de commandes preparees par l'appelant, dans l'ordre.
     Envoyer(usize),
+    /// Derouler la configuration, une commande acquittee a la fois.
+    Configurer,
     /// La NVM est lisible : l'appelant la lit (NVM_ACCESS_CMD), puis arrete la carte.
     LireNvm,
     Echec(&'static str),
 }
-
-/// Nombre de commandes de configuration minimales envoyees apres INIT_COMPLETE :
-/// TX_ANT, PHY_CONFIG, DQA_ENABLE.
-pub const NB_CONFIG: usize = 3;
 
 impl Sequence {
     pub fn new(lire_nvm: bool) -> Self { Sequence { phase: Phase::Arret, lire_nvm } }
@@ -151,7 +139,7 @@ impl Sequence {
             Action::LireNvm
         } else {
             self.phase = Phase::ConfigEnvoyee;
-            Action::Envoyer(NB_CONFIG)
+            Action::Configurer
         }
     }
 

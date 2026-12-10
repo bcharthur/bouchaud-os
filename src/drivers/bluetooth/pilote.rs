@@ -8,7 +8,7 @@
 extern crate alloc;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::sync::atomic::Ordering;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use super::hci;
 use super::intel::{self, Mode, Sfi};
@@ -79,7 +79,20 @@ fn amorce_firmware(t: &mut Usb) -> Result<(), (Etape, String)> {
     }
 }
 
+/// Un seul demarrage a la fois (fil du boot et `bluetooth demarre`).
+static DEMARRAGE_EN_COURS: AtomicBool = AtomicBool::new(false);
+
 pub fn demarre() -> Etape {
+    if DEMARRAGE_EN_COURS.swap(true, Ordering::AcqRel) {
+        crate::serial_println!("BOUCHAUD_BT demarrage deja en cours");
+        return ETAT.lock().etape;
+    }
+    let e = demarre_exclusif();
+    DEMARRAGE_EN_COURS.store(false, Ordering::Release);
+    e
+}
+
+fn demarre_exclusif() -> Etape {
     ETAT.lock().echec = None;
     let g0 = xhci_active::BT_ENUM.load(Ordering::Relaxed).saturating_sub(1);
     if !attend_present(3000, g0) {

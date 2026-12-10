@@ -423,9 +423,6 @@ fn les_commandes_d_initialisation_sont_encodees_comme_le_firmware_les_attend() {
     assert_eq!((c.groupe, c.opcode, c.charge.as_slice()), (SYSTEM_GROUP as u8, 3, &[2u8, 0, 0, 0][..]));
     let c = proto::nvm_access_complete();
     assert_eq!((c.groupe, c.opcode, c.charge.len()), (REGULATORY_AND_NVM_GROUP as u8, NVM_ACCESS_COMPLETE as u8, 4));
-    let c = proto::phy_config(0x0033_0018, Calibration { flow_trigger: 7, event_trigger: 9 });
-    assert_eq!((c.groupe, c.opcode), (0, 0x6a), "groupe 0 : partira dans LONG_GROUP");
-    assert_eq!(c.charge, [0x18, 0, 0x33, 0, 9, 0, 0, 0, 7, 0, 0, 0], "phy_cfg, event_trigger, flow_trigger");
     assert_eq!(proto::tx_ant_cfg(3).charge, [3, 0, 0, 0]);
     let c = proto::dqa_enable();
     assert_eq!((c.groupe, c.opcode, c.charge.as_slice()), (DATA_PATH_GROUP as u8, 0, &[0u8; 4][..]));
@@ -454,7 +451,7 @@ fn la_sequence_de_mise_en_route_enchaine_alive_init_complete_et_configuration() 
     assert_eq!(s.alive(&alive), proto::Action::Echec("ALIVE inattendu"), "un second ALIVE est un redemarrage du firmware");
     let mut s = proto::Sequence::new(false);
     s.demarre(); s.alive(&alive);
-    assert_eq!(s.init_complete(), proto::Action::Envoyer(proto::NB_CONFIG));
+    assert_eq!(s.init_complete(), proto::Action::Configurer);
     assert_eq!(s.config_acceptee(), proto::Action::Rien);
     assert_eq!(s.phase, proto::Phase::Pret);
 }
@@ -571,7 +568,7 @@ fn le_moteur_mene_alive_init_nvm_et_adresse_mac_de_bout_en_bout() {
     assert_eq!(m.pompe(), moteur::Evenement::Trames(1));
     assert_eq!(m.seq.phase, proto::Phase::InitEnvoyee);
     assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), 2, "INIT_EXTENDED_CFG + NVM_ACCESS_COMPLETE");
-    depose(&mut m, &[paquet(INIT_COMPLETE_NOTIF as u8, SYSTEM_GROUP as u8, 0, true, &[])]);
+    depose(&mut m, &[paquet(INIT_COMPLETE_NOTIF as u8, 0, 0, true, &[])]);
     m.pompe();
     assert_eq!(m.seq.phase, proto::Phase::NvmALire);
     assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), 3, "NVM_GET_INFO");
@@ -591,16 +588,46 @@ fn le_moteur_enchaine_la_configuration_quand_la_nvm_n_est_pas_demandee() {
     m.pompe();
     depose(&mut m, &[paquet(1, 0, 0, true, &alive_ok())]);
     m.pompe();
-    depose(&mut m, &[paquet(INIT_COMPLETE_NOTIF as u8, SYSTEM_GROUP as u8, 0, true, &[])]);
+    depose(&mut m, &[paquet(INIT_COMPLETE_NOTIF as u8, 0, 0, true, &[])]);
     m.pompe();
     assert_eq!(m.seq.phase, proto::Phase::ConfigEnvoyee);
-    assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), 5);
-    // Les deux premieres commandes (idx 0, 1) sont acquittees, puis les trois de configuration.
-    let reps: Vec<_> = (0..5u8).map(|i| paquet(0x58, 0, i, false, &[])).collect();
-    depose(&mut m, &reps);
-    assert_eq!(m.pompe(), moteur::Evenement::Trames(5));
-    assert_eq!(m.seq.phase, proto::Phase::Pret);
-    assert_eq!(m.cmd.en_file, 1, "la suite de configuration a envoye BT_CONFIG et attend sa reponse");
+    assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), 3, "2 init + TX_ANT, une commande a la fois");
+    // Les reponses des deux commandes d'init arrivent APRES INIT_COMPLETE : elles
+    // ne doivent pas etre comptees pour la configuration.
+    depose(&mut m, &[paquet(0x58, 0, 0, false, &[]), paquet(0x58, 0, 1, false, &[])]);
+    m.pompe();
+    assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), 3);
+    assert!(m.attente().contains("cmd=0x98") && m.attente().contains("seq=2"), "{}", m.attente());
+    assert!(!m.config_complete);
+}
+
+#[test]
+fn init_complete_dans_un_autre_groupe_est_ignore_et_le_diagnostic_le_dit() {
+    let mut m = moteur_sim(false);
+    m.demarre_sequence(0x1_0000_0000).unwrap();
+    m.pompe();
+    depose(&mut m, &[paquet(1, 0, 0, true, &alive_ok())]);
+    m.pompe();
+    depose(&mut m, &[paquet(INIT_COMPLETE_NOTIF as u8, SYSTEM_GROUP as u8, 0, true, &[])]);
+    m.pompe();
+    assert_eq!(m.seq.phase, proto::Phase::InitEnvoyee);
+    let d = m.diagnostic();
+    assert!(d.contains("INIT_COMPLETE (0x0004)") && d.contains("0x0204") && d.contains("init_complete=false"), "{}", d);
+}
+
+#[test]
+fn une_commande_refusee_est_nommee() {
+    let mut m = moteur_sim(false);
+    m.demarre_sequence(0x1_0000_0000).unwrap();
+    m.pompe();
+    depose(&mut m, &[paquet(1, 0, 0, true, &alive_ok())]);
+    m.pompe();
+    depose(&mut m, &[paquet(INIT_COMPLETE_NOTIF as u8, 0, 0, true, &[])]);
+    m.pompe();
+    depose(&mut m, &[paquet(0x58, 0, 0, false, &[]), paquet(0x58, 0, 1, false, &[]), paquet(0x98, 0x41, 2, false, &[])]);
+    m.pompe();
+    let e = m.erreur.clone().expect("refus signale");
+    assert!(e.contains("cmd=0x98") && e.contains("seq=2"), "{}", e);
 }
 
 #[test]
@@ -756,10 +783,9 @@ fn moteur_pret() -> moteur::Moteur<Simule> {
     m.pompe();
     depose(&mut m, &[paquet(1, 0, 0, true, &alive_ok())]);
     m.pompe();
-    depose(&mut m, &[paquet(INIT_COMPLETE_NOTIF as u8, SYSTEM_GROUP as u8, 0, true, &[])]);
+    depose(&mut m, &[paquet(INIT_COMPLETE_NOTIF as u8, 0, 0, true, &[])]);
     m.pompe();
-    let reps: Vec<_> = (0..5u8).map(|i| paquet(0x58, 0, i, false, &[])).collect();
-    depose(&mut m, &reps);
+    depose(&mut m, &[paquet(0x58, 0, 0, false, &[]), paquet(0x58, 0, 1, false, &[])]);
     m.pompe();
     m
 }
@@ -767,19 +793,20 @@ fn moteur_pret() -> moteur::Moteur<Simule> {
 #[test]
 fn la_suite_de_configuration_s_enchaine_une_commande_a_la_fois_jusqu_a_config_complete() {
     let mut m = moteur_pret();
-    assert_eq!(m.seq.phase, proto::Phase::Pret);
+    assert_eq!(m.seq.phase, proto::Phase::ConfigEnvoyee);
     assert!(!m.config_complete);
     let avant = nb_ecritures(&m, HBUS_TARG_WRPTR);
-    assert_eq!(avant, 6, "2 init + 3 config + BT_CONFIG");
-    // BT, SOC, POWER, MCC (LAR), SCAN_CFG, BEACON : six commandes, indices 5..10.
-    for i in 5..11u8 {
+    assert_eq!(avant, 3, "2 init + TX_ANT");
+    // TX_ANT, BT, SOC, DQA, POWER, MCC (LAR), SCAN_CFG, BEACON : indices 2..9.
+    for i in 2..10u8 {
         assert!(!m.config_complete);
         depose(&mut m, &[paquet(0x99, 0, i, false, &[0, 0, 0, 0])]);
         m.pompe();
     }
     assert!(m.config_complete, "erreur={:?}", m.erreur);
-    assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), 11);
-    assert_eq!(m.statuts.len(), 6);
+    assert_eq!(m.seq.phase, proto::Phase::Pret);
+    assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), 10);
+    assert_eq!(m.statuts.len(), 8);
     assert!(m.statuts.iter().all(|&(_, s)| s == 0));
 }
 
@@ -787,14 +814,14 @@ fn la_suite_de_configuration_s_enchaine_une_commande_a_la_fois_jusqu_a_config_co
 fn un_scan_collecte_les_balises_puis_s_arrete_a_la_notification_de_fin() {
     let mut m = moteur_pret();
     assert_eq!(m.lance_scan(b"").err(), Some("configuration du firmware incomplete"));
-    for i in 5..11u8 {
+    for i in 2..10u8 {
         depose(&mut m, &[paquet(0x99, 0, i, false, &[0, 0, 0, 0])]);
         m.pompe();
     }
     m.mac = Some([2, 0, 0, 0, 0, 1]);
     m.lance_scan(b"").unwrap();
     assert!(m.scan_en_cours);
-    assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), 12);
+    assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), 11);
     let b1 = rx_mpdu(&balise(b"Maison", 6), 3, 0, 50, 6);
     let b2 = rx_mpdu(&balise(b"Cafe", 1), 3, 0, 70, 1);
     depose(&mut m, &[paquet(scan::REPLY_RX_MPDU_CMD, 0, 0, true, &b1), paquet(scan::REPLY_RX_MPDU_CMD, 0, 0, true, &b2)]);
@@ -933,7 +960,7 @@ const AP: [u8; 6] = [3, 0, 0, 0, 0, 2];
 
 fn moteur_configure() -> moteur::Moteur<Simule> {
     let mut m = moteur_pret();
-    for i in 5..11u8 {
+    for i in 2..10u8 {
         depose(&mut m, &[paquet(0x99, 0, i, false, &[0, 0, 0, 0])]);
         m.pompe();
     }

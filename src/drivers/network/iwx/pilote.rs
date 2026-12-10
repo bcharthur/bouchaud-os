@@ -251,8 +251,28 @@ fn alloue(taille: usize) -> Option<Dma> {
     Some(Dma { phys, virt, taille })
 }
 
-/// Demarre l'AX200 jusqu'a ALIVE. Rend l'etape atteinte.
+/// Un seul demarrage a la fois : le fil du boot et la commande `wifi demarre`
+/// ne doivent pas programmer la carte en meme temps.
+static DEMARRAGE_EN_COURS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// Fil de demarrage automatique : 0 non cree, 1 cree, 2 execute.
+pub static DEMARRAGE_AUTO: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// Demarre l'AX200 jusqu'a `Pret`. Rend l'etape atteinte.
 pub fn demarre() -> Etape {
+    use core::sync::atomic::Ordering;
+    if DEMARRAGE_EN_COURS.swap(true, Ordering::AcqRel) {
+        crate::serial_println!("BOUCHAUD_IWX demarrage deja en cours");
+        return ETAT.lock().etape;
+    }
+    // L'ancien moteur ne doit plus toucher la carte pendant qu'on la reinitialise.
+    WIFI_CONNECTE.store(false, Ordering::Release);
+    *MOTEUR.lock() = None;
+    let e = demarre_exclusif();
+    DEMARRAGE_EN_COURS.store(false, Ordering::Release);
+    e
+}
+
+fn demarre_exclusif() -> Etape {
     ETAT.lock().echec = None;
     let Some(dev) = present() else {
         echec(Etape::Aucune, String::from("aucun AX200 (8086:2723) sur le bus PCI"));
@@ -413,7 +433,7 @@ pub fn demarre() -> Etape {
         echec(Etape::Alive, raison);
         return Etape::Alive;
     }
-    let raison = MOTEUR.lock().as_ref().and_then(|m| m.erreur.clone()).unwrap_or_else(|| String::from("configuration non acceptee (delai)"));
+    let raison = MOTEUR.lock().as_ref().map(|m| m.erreur.clone().unwrap_or_else(|| alloc::format!("configuration non acceptee (delai), attente : {}", m.attente()))).unwrap_or_default();
     crate::serial_println!("BOUCHAUD_IWX_FW_ERREUR\n{}", rapport_fw());
     echec(Etape::Alive, raison);
     Etape::Alive
@@ -555,10 +575,22 @@ pub fn etat_court() -> &'static str {
 
 /// Resume pour `wifi etat`.
 pub fn resume() -> String {
-    let e = ETAT.lock();
-    alloc::format!(
-        "etape={:?} hw_rev={:#x} firmware={}.{}.{} sections={} dma={} Kio{}",
-        e.etape, e.hw_rev, e.version_fw.0, e.version_fw.1, e.version_fw.2, e.sections, e.octets_dma / 1024,
-        match &e.echec { Some(r) => alloc::format!(" ECHEC={}", r), None => String::new() }
-    )
+    let mut s = {
+        let e = ETAT.lock();
+        alloc::format!(
+            "systeme={} demarrage_auto={}\netape={:?} hw_rev={:#x} firmware={}.{}.{} sections={} dma={} Kio{}",
+            option_env!("BOUCHAUD_BUILD_COMMIT").unwrap_or("inconnu"),
+            match DEMARRAGE_AUTO.load(core::sync::atomic::Ordering::Relaxed) { 0 => "fil non cree", 1 => "fil cree, jamais execute", _ => "execute" },
+            e.etape, e.hw_rev, e.version_fw.0, e.version_fw.1, e.version_fw.2, e.sections, e.octets_dma / 1024,
+            match &e.echec { Some(r) => alloc::format!(" ECHEC={}", r), None => String::new() }
+        )
+    };
+    // `try_lock` : `wifi etat` doit repondre meme pendant un demarrage ou un scan.
+    if let Some(mut g) = MOTEUR.try_lock() {
+        if let Some(m) = g.as_mut() {
+            s.push('\n');
+            s.push_str(&m.diagnostic());
+        }
+    }
+    s
 }

@@ -31,9 +31,13 @@ const ENTETE_LARGE_CMD: usize = super::cmd::ENTETE_LARGE;
 pub const NB_RB: usize = 512;
 pub const TAILLE_RB: usize = 4096;
 const ALIGNEMENT: usize = FH_RSCSR_FRAME_ALIGN as usize;
-/// Codes de notification (groupe << 8 | opcode).
+/// Codes de notification (groupe << 8 | opcode). Les deux sont dans le groupe 0 :
+/// `INIT_COMPLETE_NOTIF` vaut 0x0004 (Linux et OpenBSD), pas 0x0204.
 pub const CODE_ALIVE: u16 = 0x0001;
-pub const CODE_INIT_COMPLETE: u16 = ((SYSTEM_GROUP as u16) << 8) | INIT_COMPLETE_NOTIF as u16;
+pub const CODE_INIT_COMPLETE: u16 = INIT_COMPLETE_NOTIF as u16;
+/// Bit du groupe d'une reponse : le firmware a refuse la commande.
+const REPONSE_REFUSEE: u16 = 0x40 << 8;
+const NB_DERNIERS: usize = 8;
 
 /// Zones DMA partagees avec le NIC.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -179,8 +183,14 @@ pub struct Moteur<B: Bus> {
     /// Trames Ethernet recues (deja dechiffrees par le firmware), pour la pile reseau.
     pub rx_eth: VecDeque<Vec<u8>>,
     nvm_idx: Option<u8>,
-    config_en_vol: usize,
     lar_supporte: bool,
+    /// Diagnostic : (groupe, opcode, version) de chaque emplacement de la file.
+    envoyees: Vec<(u8, u8, u8)>,
+    pub nb_envoyees: u32,
+    pub nb_reponses: u32,
+    pub init_complete_recu: bool,
+    /// Derniers paquets recus : (code, file, sequence, notification, longueur).
+    derniers: VecDeque<(u16, u8, u8, bool, usize)>,
 }
 
 impl<B: Bus> Moteur<B> {
@@ -188,7 +198,7 @@ impl<B: Bus> Moteur<B> {
         Moteur {
             nic, cmd: FileCmd::new(dma_cmd), rx: Rx::new(phys_rx), seq: Sequence::new(lire_nvm), calib, phy_cfg,
             antennes_tx: 3, nvm: None, mac: None, erreur: None, journal: Vec::new(), reponses: Vec::new(),
-            memoire: None, suite: VecDeque::new(), suite_idx: None, config_complete: false, version_scan_cfg: 5, version_scan_req: 15, lar, balises: Vec::new(), scan_en_cours: false, scan_fini: None, statuts: Vec::new(), tables_erreurs: (0, 0), tx: None, conn: None, conn_idx: None, queue_idx: None, eapol_idx: None, dma_tx: None, bssid: None, bande_24: true, version_tx: 7, connecte: false, perdue: false, derniere: None, file_tx_creee: false, erreur_conn: None, rx_eth: VecDeque::new(), nvm_idx: None, config_en_vol: 0, lar_supporte: lar,
+            memoire: None, suite: VecDeque::new(), suite_idx: None, config_complete: false, version_scan_cfg: 5, version_scan_req: 15, lar, balises: Vec::new(), scan_en_cours: false, scan_fini: None, statuts: Vec::new(), tables_erreurs: (0, 0), tx: None, conn: None, conn_idx: None, queue_idx: None, eapol_idx: None, dma_tx: None, bssid: None, bande_24: true, version_tx: 7, connecte: false, perdue: false, derniere: None, file_tx_creee: false, erreur_conn: None, rx_eth: VecDeque::new(), nvm_idx: None, lar_supporte: lar, envoyees: alloc::vec![(0, 0, 0); super::cmd::NB_TFD], nb_envoyees: 0, nb_reponses: 0, init_complete_recu: false, derniers: VecDeque::new(),
         }
     }
 
@@ -198,6 +208,8 @@ impl<B: Bus> Moteur<B> {
     pub fn envoie(&mut self, c: &CommandeOwned) -> Result<u8, ErreurCmd> {
         let idx = self.cmd.courant() as u8;
         let wr = self.cmd.envoie(&c.vue())?;
+        self.envoyees[idx as usize] = (c.groupe, c.opcode, c.version);
+        self.nb_envoyees += 1;
         if let Some(m) = self.memoire.as_mut() {
             let (t, e) = (idx as usize * TAILLE_TFD, idx as usize * TAILLE_EMPLACEMENT);
             m.vers_carte(Zone::Tfd, t, &self.cmd.tfd[t..t + TAILLE_TFD]);
@@ -284,6 +296,10 @@ impl<B: Bus> Moteur<B> {
     }
 
     fn distribue(&mut self, p: Recu) {
+        if self.derniers.len() == NB_DERNIERS {
+            self.derniers.pop_front();
+        }
+        self.derniers.push_back((p.code, p.qid, p.idx, !p.est_reponse, p.charge.len()));
         // Reponse d'emission (TX_CMD) sur la file de donnees.
         if p.qid != 0 && p.est_reponse && (p.code & 0xff) as u8 == assoc::TX_CMD {
             if let Some(tx) = self.tx.as_mut() {
@@ -299,6 +315,11 @@ impl<B: Bus> Moteur<B> {
             // Reponse a une commande (groupe 0 envoye en LONG_GROUP : le code revient etroit).
             if self.cmd.termine(p.qid, p.idx).is_err() {
                 self.note("reponse de commande inattendue");
+            }
+            self.nb_reponses += 1;
+            if p.code & REPONSE_REFUSEE != 0 {
+                let (g, o, v) = self.envoyees[p.idx as usize];
+                self.erreur = Some(alloc::format!("commande refusee par le firmware : groupe={:#x} cmd={:#x} version={} seq={}", g, o, v, p.idx));
             }
             if Some(p.idx) == self.nvm_idx {
                 self.nvm_idx = None;
@@ -318,12 +339,6 @@ impl<B: Bus> Moteur<B> {
                 self.statuts.push(((p.code & 0xff) as u8, statut));
                 self.suite_idx = None;
                 self.envoie_suivante();
-            } else if self.config_en_vol > 0 {
-                self.config_en_vol -= 1;
-                if self.config_en_vol == 0 {
-                    let _ = self.seq.config_acceptee();
-                    self.demarre_suite();
-                }
             }
             self.reponses.push(p);
             return;
@@ -347,12 +362,13 @@ impl<B: Bus> Moteur<B> {
             }
             _ => {}
         }
-        match p.code {
+        match code {
             CODE_ALIVE => match proto::decode_alive(&p.charge) {
                 Some(a) => self.alive(a),
                 None => self.erreur = Some(String::from("ALIVE illisible")),
             },
             CODE_INIT_COMPLETE => {
+                self.init_complete_recu = true;
                 let action = self.seq.init_complete();
                 self.agit(action);
             }
@@ -360,11 +376,14 @@ impl<B: Bus> Moteur<B> {
         }
     }
 
-    /// Prepare la suite de configuration (bt, soc, alimentation, mcc, scan, filtre de balises).
+    /// Configuration apres INIT, dans l'ordre d'`iwx_init_hw` : antennes, coexistence BT,
+    /// SOC, DQA, alimentation, domaine reglementaire, scan, filtre de balises.
     fn demarre_suite(&mut self) {
         self.suite.clear();
+        self.suite.push_back(proto::tx_ant_cfg(self.antennes_tx));
         self.suite.push_back(scan::bt_config());
         self.suite.push_back(scan::soc_config(false, 0, 0));
+        self.suite.push_back(proto::dqa_enable());
         self.suite.push_back(scan::power_table());
         if self.lar {
             self.suite.push_back(scan::mcc_update(*b"ZZ"));
@@ -379,6 +398,7 @@ impl<B: Bus> Moteur<B> {
     fn envoie_suivante(&mut self) {
         match self.suite.pop_front() {
             None => {
+                let _ = self.seq.config_acceptee();
                 self.config_complete = true;
                 self.note("configuration complete");
             }
@@ -552,6 +572,45 @@ impl<B: Bus> Moteur<B> {
         self.emet(&t, 24, assoc::TX_FLAGS_CMD_RATE, debit).map(|_| ()).ok_or("emission impossible")
     }
 
+    /// Ce que le pilote attend en ce moment, en nommant la commande exacte.
+    pub fn attente(&self) -> String {
+        let commande = |quoi: &str, i: u8| {
+            let (g, o, v) = self.envoyees[i as usize];
+            alloc::format!("reponse a {} groupe={:#x} cmd={:#x} version={} seq={}", quoi, g, o, v, i)
+        };
+        if let Some(i) = self.suite_idx {
+            commande("la configuration", i)
+        } else if let Some(i) = self.nvm_idx {
+            commande("NVM_GET_INFO", i)
+        } else if let Some(i) = self.conn_idx.or(self.queue_idx) {
+            commande("la connexion", i)
+        } else if self.seq.phase == proto::Phase::InitEnvoyee {
+            String::from("notification INIT_COMPLETE (0x0004)")
+        } else if self.seq.phase == proto::Phase::Chargement {
+            String::from("notification ALIVE (0x0001)")
+        } else {
+            String::from("rien")
+        }
+    }
+
+    /// Releve complet pour `wifi etat` : tient sur quelques lignes photographiables.
+    pub fn diagnostic(&mut self) -> String {
+        if let Some(m) = self.memoire.as_mut() { m.depuis_carte(Zone::Etat, 0, &mut self.rx.etat); }
+        let mut s = alloc::format!(
+            "attente : {}\ncommandes : envoyees={} repondues={} en_vol={} prochaine_seq={} init_complete={}\nrx : ferme_par_fw={} lu={}  csr_int={:#x} fh_int={:#x} gp={:#x}\nderniers recus (code file seq type octets) :",
+            self.attente(), self.nb_envoyees, self.nb_reponses, self.cmd.en_file, self.cmd.courant(), self.init_complete_recu,
+            self.rx.ferme(), self.rx.cur,
+            self.nic.bus.lit32(CSR_INT), self.nic.bus.lit32(CSR_FH_INT_STATUS), self.nic.bus.lit32(CSR_GP_CNTRL),
+        );
+        if self.derniers.is_empty() {
+            s.push_str(" aucun");
+        }
+        for (code, qid, idx, notif, n) in &self.derniers {
+            s.push_str(&alloc::format!("\n  {:#06x} q{} s{} {} {}", code, qid, idx, if *notif { "notif" } else { "reponse" }, n));
+        }
+        s
+    }
+
     /// Releve les tables d'erreurs du firmware (equivalent de `iwx_nic_error` d'OpenBSD) : premiers mots de
     /// `iwx_error_event_table` -- validite, identifiant d'erreur, etats materiels, liens, donnees.
     pub fn rapport_erreur_fw(&mut self) -> String {
@@ -590,17 +649,12 @@ impl<B: Bus> Moteur<B> {
         match a {
             Action::Rien => {}
             Action::Echec(m) => self.erreur = Some(String::from(m)),
-            Action::Envoyer(2) => {
+            Action::Envoyer(_) => {
                 for c in [proto::init_extended_cfg(), proto::nvm_access_complete()] {
                     if self.envoie(&c).is_err() { self.erreur = Some(String::from("file de commandes pleine")); }
                 }
             }
-            Action::Envoyer(_) => {
-                self.config_en_vol = proto::NB_CONFIG;
-                for c in [proto::tx_ant_cfg(self.antennes_tx), proto::phy_config(self.phy_cfg, self.calib), proto::dqa_enable()] {
-                    if self.envoie(&c).is_err() { self.erreur = Some(String::from("file de commandes pleine")); }
-                }
-            }
+            Action::Configurer => self.demarre_suite(),
             Action::LireNvm => match self.envoie(&nvm::nvm_get_info()) {
                 Ok(i) => self.nvm_idx = Some(i),
                 Err(_) => self.erreur = Some(String::from("NVM_GET_INFO : file pleine")),

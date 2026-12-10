@@ -648,7 +648,9 @@ pub fn run(boot: &'static BootInfo) -> ! {
     // BOUCHAUD_RADIOS_AU_BOOT_V1 : sans ce fil, Wi-Fi et Bluetooth restaient
     // eteints tant que personne ne tapait `wifi demarre` / `bluetooth demarre`.
     // En fil separe : leurs attentes (secondes) ne retardent pas le bureau.
-    if !crate::kernel::task::spawn_noyau(fil_radios, "radios") {
+    if crate::kernel::task::spawn_noyau(fil_radios, "radios") {
+        let _ = crate::drivers::iwx::pilote::DEMARRAGE_AUTO.compare_exchange(0, 1, core::sync::atomic::Ordering::Relaxed, core::sync::atomic::Ordering::Relaxed);
+    } else {
         crate::serial_println!("BOUCHAUD_RADIOS fil refuse : demarrage manuel au terminal");
     }
 
@@ -673,6 +675,7 @@ pub fn run(boot: &'static BootInfo) -> ! {
 /// Demarre les radios presentes. Chaque pilote journalise ses etapes et garde
 /// son echec lisible (`wifi etat`, `bluetooth etat`, centre de controle).
 fn fil_radios() -> ! {
+    crate::drivers::iwx::pilote::DEMARRAGE_AUTO.store(2, core::sync::atomic::Ordering::Relaxed);
     if crate::drivers::iwx::pilote::present().is_some() {
         crate::drivers::iwx::pilote::demarre();
     }
