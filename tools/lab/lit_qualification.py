@@ -50,7 +50,7 @@ def rapport(t: str):
 
 def autotest() -> int:
     ok = ("QUAL_DEBUT\nAX200 present : pci 02:00.0\nfirmware ok : 1368096 octets\netape=Pret mac=00:11:22\n"
-          "etape=Amorce hci=11\n4 reseau(x)\n3 peripherique(s)\nCPU_PARTAGE_OK\nQUAL_FIN\n")
+          "connecte a Maison (aa:bb:cc:dd:ee:ff, canal 6, -50 dBm)\niwx-wifi inet 192.168.1.5\netape=Amorce hci=11\n4 reseau(x)\n3 peripherique(s)\nCPU_PARTAGE_OK\nQUAL_FIN\n")
     assert rapport(ok) == 0
     assert rapport(ok.replace("etape=Pret", "etape=Alive ECHEC=INIT_COMPLETE")) == 1
     assert rapport("QUAL_DEBUT\n") == 2, "sans trace, NOT_RUN et jamais PASS"
