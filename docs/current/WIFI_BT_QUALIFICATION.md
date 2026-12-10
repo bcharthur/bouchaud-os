@@ -1,6 +1,16 @@
 # Wi-Fi AX200 et Bluetooth — état, preuves, qualification physique
 
-Branche `claude/atelier2-nocturne-20261209` (PR #416). Niveaux : **implémenté → compilé → HOST (simulation) → PHYSICAL**. Rien ci-dessous n'est PHYSICAL.
+Branche `claude/beta-next-20261210`. Niveaux : **implémenté → compilé → HOST (simulation) → PHYSICAL**. Rien ci-dessous n'est PHYSICAL.
+
+## 2026-12-10 : premier démarrage physique (4546b485), ni Wi-Fi ni Bluetooth
+
+Causes trouvées par lecture comparée (OpenBSD `iwx`, protocole `btintel`), corrigées à `3110ebd4` (HOST + boot QEMU ; PHYSICAL `NOT_RUN`) :
+
+- rien ne démarrait les radios hors des commandes du terminal → fil noyau `radios` au boot ;
+- Wi-Fi : l'AX200 restait en MSI-X, `ALIVE` n'apparaissait pas dans `CSR_INT` → bascule MSI (`UREG_CHICK`) ;
+- Bluetooth : version lue en TLV (l'AX200 répond au format d'origine), firmware envoyé par le contrôle au lieu du bulk OUT sans accusés, attente d'une réénumération au lieu des événements `0xFF/06` et `0xFF/02`.
+
+Le profil production n'a ni BRDP ni télémétrie : le diagnostic se lit à l'écran (`wifi etat`, `bluetooth etat`, centre de contrôle).
 
 ## Ce qui existe
 
