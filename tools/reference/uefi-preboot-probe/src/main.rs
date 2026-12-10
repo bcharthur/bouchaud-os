@@ -87,20 +87,9 @@ const ORANGE: BltPixel = BltPixel::new(0xF5, 0x9E, 0x0B);
 
 const ROUGE: BltPixel = BltPixel::new(0xEF, 0x44, 0x44);
 
-fn run() -> uefi::Result {
-    uefi::helpers::init()?;
-    let gop_handle = boot::get_handle_for_protocol::<GraphicsOutput>()?;
-    let edid = read_edid(gop_handle.clone());
-    let native = edid_native(&edid);
-
-    let mut gop = boot::open_protocol_exclusive::<GraphicsOutput>(gop_handle)?;
+/// Choisit le mode video, le decrit dans le rapport, et peint le fond.
+fn prepare_ecran(gop: &mut GraphicsOutput, native: Option<(usize, usize)>, report: &mut String) {
     let modes: Vec<_> = gop.modes().collect();
-
-    let mut report = String::new();
-    let _ = writeln!(report, "BOUCHAUD UEFI PREBOOT PROBE V2");
-    let _ = writeln!(report, "edid.bytes={}", edid.len());
-    let _ = writeln!(report, "edid.native={}", native.map(|(w,h)| alloc::format!("{}x{}", w, h)).unwrap_or_else(|| String::from("unavailable")));
-
     for (index, mode) in modes.iter().enumerate() {
         let info = mode.info();
         let (w, h) = info.resolution();
@@ -122,12 +111,6 @@ fn run() -> uefi::Result {
     let (cw, ch) = current.resolution();
     let _ = writeln!(report, "gop.current={}x{} stride={} format={:?}", cw, ch, current.stride(), current.pixel_format());
 
-    let pointer_count = boot::find_handles::<Pointer>().map(|v| v.len()).unwrap_or(0);
-    let keyboard_count = boot::find_handles::<Input>().map(|v| v.len()).unwrap_or(0);
-    let _ = writeln!(report, "firmware.pointer_handles={}", pointer_count);
-    let _ = writeln!(report, "firmware.keyboard_handles={}", keyboard_count);
-    let _ = writeln!(report, "note=written before ExitBootServices; kernel xHCI report follows after handoff");
-
     // LE FOND SEUL, ET APRES `set_mode`.
     //
     // Avant `set_mode` la resolution n'est pas encore la bonne : peindre
@@ -139,14 +122,42 @@ fn run() -> uefi::Result {
         dest: (0, 0),
         dims: (cw, ch),
     });
+}
+
+fn run() -> uefi::Result {
+    uefi::helpers::init()?;
+    // BOUCHAUD_DEMARRAGE_SANS_ECRAN_V1 : l'ecran est FACULTATIF. Une machine
+    // sans moniteur peut ne publier aucun GOP ; le prechargeur doit alors
+    // continuer jusqu'au slot, pas rendre la main au micrologiciel.
+    let gop_handle = boot::get_handle_for_protocol::<GraphicsOutput>().ok();
+    let edid = gop_handle.map(read_edid).unwrap_or_default();
+    let native = edid_native(&edid);
+    let mut gop = gop_handle.and_then(|h| boot::open_protocol_exclusive::<GraphicsOutput>(h).ok());
+
+    let mut report = String::new();
+    let _ = writeln!(report, "BOUCHAUD UEFI PREBOOT PROBE V2");
+    let _ = writeln!(report, "edid.bytes={}", edid.len());
+    let _ = writeln!(report, "edid.native={}", native.map(|(w,h)| alloc::format!("{}x{}", w, h)).unwrap_or_else(|| String::from("unavailable")));
+
+    if let Some(gop) = gop.as_mut() {
+        prepare_ecran(gop, native, &mut report);
+    } else {
+        let _ = writeln!(report, "gop=ABSENT");
+    }
+
+    let pointer_count = boot::find_handles::<Pointer>().map(|v| v.len()).unwrap_or(0);
+    let keyboard_count = boot::find_handles::<Input>().map(|v| v.len()).unwrap_or(0);
+    let _ = writeln!(report, "firmware.pointer_handles={}", pointer_count);
+    let _ = writeln!(report, "firmware.keyboard_handles={}", keyboard_count);
+    let _ = writeln!(report, "note=written before ExitBootServices; kernel xHCI report follows after handoff");
 
     // BOUCHAUD_LOADER_AB_V1 : decider AVANT d'ecrire le rapport, pour qu'il
     // porte la decision. Sans partition META sur ce disque : Legacy, le
     // chemin d'avant, inchange.
-    carre(&mut gop, 0, ORANGE); // 1 : prechargeur en marche, mode video choisi
+    if let Some(g) = gop.as_mut() { carre(g, 0, ORANGE); } // 1 : prechargeur en marche, mode video choisi
     let mode = ab::lit_mode();
     let decision = ab::decide(&mut report, mode);
-    carre(&mut gop, 1, ORANGE); // 2 : decision A/B prise
+    if let Some(g) = gop.as_mut() { carre(g, 1, ORANGE); } // 2 : decision A/B prise
     match &decision {
         ab::Decision::Legacy => { let _ = writeln!(report, "ab.mode=legacy"); }
         ab::Decision::Boot { slot, raison, recovery: false, .. } => {
@@ -166,7 +177,7 @@ fn run() -> uefi::Result {
     let fs_proto = boot::get_image_file_system(boot::image_handle())?;
     let mut fs = FileSystem::new(fs_proto);
     let _ = fs.write(cstr16!("\\BOUCHAUD-PREBOOT.TXT"), report.as_bytes());
-    carre(&mut gop, 2, ORANGE); // 3 : rapport ecrit sur l'ESP
+    if let Some(g) = gop.as_mut() { carre(g, 2, ORANGE); } // 3 : rapport ecrit sur l'ESP
 
     match decision {
         ab::Decision::Legacy => {}
