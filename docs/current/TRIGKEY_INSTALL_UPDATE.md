@@ -4,6 +4,56 @@ Le système de référence démarre sur une **clé USB A/B**. Le Ryzen 7 5800H e
 
 La dernière installation observée a écrit le slot inactif, vérifié le contenu, démarré `0d1be736` et confirmé sa santé. Le slot B contient `cdb228a4`. Pour retrouver la séquence exacte et le verdict, consulter le [journal physique](TRIGKEY_CAMPAIGN.md). Pour le choix du slot et la distinction entre rollback local et nouvelle installation signée, consulter la [politique de récupération](UPDATE_RECOVERY.md). Le [guide de première utilisation](TRIGKEY_PREMIERE_UTILISATION.md) décrit le parcours du laboratoire.
 
+## GO / NO-GO : installation LAB NVMe sur le Trigkey (2026-12-11)
+
+**Avis : GO sous trois conditions** — (1) rien à conserver sur le disque interne, ou sauvegarde faite et vérifiée ; (2) une **seconde** clé USB pour l'installateur, la clé LAB actuelle restant intacte comme secours ; (3) accord explicite d'Arthur. Aucune écriture sur le vrai NVMe n'a eu lieu.
+
+Commit : `651d323d` (`claude/lab-nvme-20261210`). Disque visé : le seul NVMe interne, Kingston OM8SEP4512N 512 Go, secteurs de 512 octets ; son numéro de série est gravé dans l'image et conservé hors dépôt. Tout autre disque est ignoré.
+
+Image (hors dépôt, contient les secrets du labo, à ne pas diffuser) : `D:\Arthur\BouchaudOS\bouchaud-installation-nvme-651d323d.img`, SHA-256 `67323f3312d4f958d92d3f9346cf05111c7570df02d68b39b1271d87c4271f77`.
+
+### Preuves
+
+| Essai | Niveau | Résultat |
+|---|---|---|
+| Disque non autorisé seul : ignoré, rien d'écrit | QEMU | PASS |
+| Installation, un disque témoin placé avant la cible reste identique octet pour octet | QEMU | PASS |
+| Coupure de courant pendant l'installation, puis réinstallation | QEMU | PASS |
+| Trois démarrages sans clé, dont un sans écran ; données conservées | QEMU | PASS |
+| Boîte noire du disque interne relue après trois coupures | QEMU | PASS |
+| Pilotage à distance et mises à jour signées A→B puis B→A | QEMU | PASS |
+| Mise à jour cassée : retour automatique au slot sain | QEMU | PASS (`d3f9ffa4`/`79f94f2b`) |
+| Coupure de courant pendant l'écriture d'une mise à jour | QEMU | PASS (`e689995e`) |
+| Installateur production, disque vierge et disque étranger | QEMU | PASS |
+| Image production sans jeton, clé LAB ni identifiants Wi-Fi | BUILD | PASS |
+| Règle d'écriture, disposition du disque, garde (22 témoins négatifs) | HOST | PASS |
+| Même commit en profil clé USB sur le Trigkey ; disque interne identifié en lecture seule | PHYSICAL | PASS |
+| Installation et démarrage depuis le vrai NVMe | PHYSICAL | **NOT_RUN** |
+
+### Risques résiduels
+
+- Le firmware du Trigkey n'a jamais démarré ce système depuis le NVMe : ordre de démarrage et démarrage sans écran restent à constater.
+- L'installation **détruit tout** le disque interne.
+- Reconnexion Wi-Fi et réglages Bluetooth après redémarrage d'un système installé : NOT_RUN (pas de radio en machine virtuelle).
+- La boîte noire perd au plus les dernières 45 secondes lors d'une coupure.
+- Les canaux de mise à jour des profils clé et NVMe sont séparés par leur adresse, pas par le contenu signé du manifeste : ne pas publier à la main d'un canal dans l'autre.
+- Le jeton de pilotage est dans l'image, non chiffré : un accès physique au disque le révèle.
+- Pas de coupure d'alimentation à distance : si les deux slots étaient perdus, il faudrait une intervention avec une clé.
+
+### Procédure
+
+1. Écrire l'image sur la seconde clé (Rufus, mode DD). Ne pas réutiliser la clé LAB.
+2. Brancher écran, clavier, câble réseau et cette clé ; choisir la clé dans le menu de démarrage du firmware.
+3. L'écran liste les partitions du disque. Touche `I`, puis taper `EFFACER` (disque occupé) ou `INSTALLER` (disque vierge), Entrée. Ne rien débrancher pendant l'écriture.
+4. À « Installation terminée », retirer la clé, Entrée. La suite (santé, pilotage, première mise à jour A/B) se vérifie à distance avec `BOUCHAUD_LAB_JSON=~/.config/bouchaud-lab/lab-nvme.json BOUCHAUD_LAB_DONNEES=~/.local/share/bouchaud-lab-nvme`.
+
+### Récupération
+
+- Installation interrompue : rebrancher la clé d'installation, l'écran d'installation revient.
+- Mise à jour défaillante : retour automatique au slot précédent.
+- Système installé qui ne démarre plus : démarrer sur la clé LAB (disque interne en lecture seule, diagnostic possible) ; réinstaller avec la clé d'installation.
+- Revenir à l'ancien système : réinstaller celui-ci depuis son propre support et restaurer la sauvegarde.
+
 ## Qualification virtuelle de l'installation (2026-12-10, `e59ea691`, PHYSICAL=NOT_RUN)
 
 Sur NVMe virtuel (QEMU/OVMF), image de production :
