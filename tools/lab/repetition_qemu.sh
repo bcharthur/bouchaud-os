@@ -199,7 +199,7 @@ echo "BRDP_PRET cible=$cible"
 mv "$DONNEES/canal/$CANAL.prepare" "$DONNEES/canal/$CANAL"   # publication, maintenant
 
 if [ "$COUPURE" = 1 ]; then
-  slot_de() { tr -d '\r' < "$TRAVAIL/serie.log" | grep -aoE 'BOUCHAUD_AB_BOOT slot=[AB]' | head -1 | sed 's/.*=//'; }
+  slot_de() { awk 'match($0, /BOUCHAUD_AB_BOOT slot=[AB]/) { print substr($0, RSTART + RLENGTH - 1, 1); exit }' "$TRAVAIL/serie.log"; }
   AVANT=$(slot_de)
   python3 tools/lab/bplab.py deployer --deja-publie "$COMMIT" > "$TRAVAIL/deployer.json" 2> "$TRAVAIL/deployer.log" & DEP=$!; PIDS+=($DEP)
   vu=0

@@ -242,7 +242,13 @@ pub fn run(boot: &'static BootInfo) -> ! {
 
     // BOUCHAUD_LOADER_AB_V1 : candidats de banc (jamais livres).
     #[cfg(feature = "banc-ab-panique")]
-    panic!("BOUCHAUD_AB_CANDIDAT_PANIQUE_VOLONTAIRE");
+    {
+        // BOUCHAUD_LAB_CANDIDAT_DEFAILLANT_V1 : ce candidat n'atteint jamais
+        // BRDP. Sans cette lecture le compilateur eliminerait le jeton, et la
+        // garde `image_sans_brdp` du labo refuserait l'image a essayer.
+        core::hint::black_box(crate::net::diag_distant::serveur::jeton());
+        panic!("BOUCHAUD_AB_CANDIDAT_PANIQUE_VOLONTAIRE");
+    }
     #[cfg(feature = "banc-ab-gel")]
     {
         crate::serial_println!("BOUCHAUD_AB_CANDIDAT_GEL_VOLONTAIRE");
