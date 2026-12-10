@@ -176,7 +176,6 @@ impl Memoire for ZonesDma {
 
 /// Moteur actif apres `demarre()` : il reste la pour les commandes, le scan, etc.
 /// Facade pour la pile reseau (BOUCHAUD_IWX_NETIF_V1) : etat lu sans verrou, trames par `envoie_eth` / `rx_eth`.
-static PROCHAINE_RECONNEXION_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 pub static WIFI_CONNECTE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static WIFI_MAC: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
@@ -230,19 +229,11 @@ fn suit_la_liaison(m: &mut Moteur<Mmio>) {
     if m.connecte && m.erreur.is_some() {
         m.connecte = false;
     }
-    // Perte de liaison : le lien tombe cote pile reseau ; apres le demontage, reconnexion toutes les 5 s.
+    // Perte de liaison : le lien tombe cote pile reseau. La reprise est faite
+    // par `radio_pilotage::surveille_la_liaison`, qui relance la radio : le
+    // firmware ne repond pas au retrait de la station (physique 2026-12-10).
     if !m.connecte && WIFI_CONNECTE.swap(false, core::sync::atomic::Ordering::AcqRel) {
         crate::serial_println!("BOUCHAUD_IWX liaison perdue (desauthentification ou erreur)");
-    }
-    if m.perdue && m.erreur_conn == Some("connexion perdue") {
-        let maintenant = crate::kernel::timer::monotonic_ms();
-        if maintenant >= PROCHAINE_RECONNEXION_MS.load(core::sync::atomic::Ordering::Relaxed) {
-            PROCHAINE_RECONNEXION_MS.store(maintenant + 5_000, core::sync::atomic::Ordering::Relaxed);
-            if let Some(p) = m.derniere.clone() {
-                crate::serial_println!("BOUCHAUD_IWX reconnexion tentee");
-                let _ = m.connecte_ap(p);
-            }
-        }
     }
     if m.connecte && !WIFI_CONNECTE.load(core::sync::atomic::Ordering::Relaxed) {
         WIFI_CONNECTE.store(true, core::sync::atomic::Ordering::Release);

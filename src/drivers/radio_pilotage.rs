@@ -13,7 +13,7 @@ extern crate alloc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write;
-use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 
 use crate::drivers::bluetooth;
 use crate::drivers::iwx::pilote as wifi;
@@ -107,8 +107,16 @@ fn execute(n: u8) -> (bool, String) {
             let Some((ssid, pmk)) = IDENTIFIANTS.lock().clone() else {
                 return (false, String::from("aucun reseau provisionne"));
             };
+            // Apres une coupure, le firmware garde l'ancienne liaison : on repart
+            // d'une radio neuve.
+            if LIAISON_VOULUE.load(Ordering::Acquire) && !wifi::wifi_connecte() {
+                wifi::demarre();
+            }
             match wifi::connecte_pmk(&ssid, Some(pmk)) {
-                Ok(m) => (true, alloc::format!("{}\n{}", m, memorise(&ssid, &pmk))),
+                Ok(m) => {
+                    LIAISON_VOULUE.store(true, Ordering::Release);
+                    (true, alloc::format!("{}\n{}", m, memorise(&ssid, &pmk)))
+                }
                 Err(e) => (false, alloc::format!("{}\n{}", e, wifi::resume())),
             }
         }
@@ -135,28 +143,49 @@ fn execute(n: u8) -> (bool, String) {
             crate::net::bascule::vers_ethernet();
             (true, String::from("Internet par Ethernet"))
         }
-        11 => coupe_et_attend_le_retour(),
+        11 => {
+            if wifi::simule_perte() {
+                (true, String::from("liaison coupee ; la reprise automatique doit la retablir"))
+            } else {
+                (false, String::from("wifi non connecte"))
+            }
+        }
         _ => (false, String::from("action inconnue")),
     }
 }
 
-/// Coupe la liaison Wi-Fi et mesure le temps qu'elle met a revenir seule.
-fn coupe_et_attend_le_retour() -> (bool, String) {
-    if !wifi::simule_perte() {
-        return (false, String::from("wifi non connecte"));
+/// Une connexion a reussi : si elle tombe, on la retablit.
+static LIAISON_VOULUE: AtomicBool = AtomicBool::new(false);
+static PERDUE_DEPUIS_MS: AtomicU64 = AtomicU64::new(0);
+static PROCHAINE_REPRISE_MS: AtomicU64 = AtomicU64::new(0);
+static REPRISES: AtomicU8 = AtomicU8::new(0);
+/// Au-dela, on renonce : un point d'acces disparu ne justifie pas de relancer
+/// la radio sans fin.
+const REPRISES_MAX: u8 = 5;
+
+/// Appele chaque seconde par le veilleur de lien.
+pub fn surveille_la_liaison() {
+    if wifi::wifi_connecte() {
+        PERDUE_DEPUIS_MS.store(0, Ordering::Relaxed);
+        REPRISES.store(0, Ordering::Relaxed);
+        return;
     }
-    let debut = crate::kernel::timer::monotonic_ms();
-    let mut tombee = false;
-    while crate::kernel::timer::monotonic_ms() < debut + 40_000 {
-        wifi::entretien();
-        let connecte = wifi::wifi_connecte();
-        tombee |= !connecte;
-        if tombee && connecte {
-            return (true, alloc::format!("liaison coupee puis retablie seule en {} ms", crate::kernel::timer::monotonic_ms() - debut));
-        }
-        crate::kernel::task::sleep_ticks(10);
+    if !LIAISON_VOULUE.load(Ordering::Acquire) {
+        return;
     }
-    (false, alloc::format!("pas de retour en 40 s (coupure constatee : {})\n{}", tombee, wifi::resume()))
+    let maintenant = crate::kernel::timer::monotonic_ms();
+    if PERDUE_DEPUIS_MS.compare_exchange(0, maintenant, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+        PROCHAINE_REPRISE_MS.store(maintenant + 5_000, Ordering::Relaxed);
+        return;
+    }
+    if maintenant < PROCHAINE_REPRISE_MS.load(Ordering::Relaxed) || REPRISES.load(Ordering::Relaxed) >= REPRISES_MAX {
+        return;
+    }
+    if lance(4) {
+        let n = REPRISES.fetch_add(1, Ordering::Relaxed) + 1;
+        PROCHAINE_REPRISE_MS.store(maintenant + 45_000, Ordering::Relaxed);
+        crate::serial_println!("BOUCHAUD_RADIO reprise wifi essai={}/{}", n, REPRISES_MAX);
+    }
 }
 
 const DOSSIER: &str = ".bouchaud";

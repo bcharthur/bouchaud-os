@@ -759,6 +759,7 @@ fn veilleur_de_lien() -> ! {
             crate::kernel::timer::ms_to_ticks(PERIODE_LIEN_MS),
         );
         crate::drivers::iwx::pilote::entretien();
+        crate::drivers::radio_pilotage::surveille_la_liaison();
         bascule::surveille();
         if bascule::en_negociation() {
             continue;
