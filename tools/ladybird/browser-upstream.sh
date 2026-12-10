@@ -399,6 +399,26 @@ find "$BUILD" -type f \( -name WebContent -o -name RequestServer -o -name ImageD
 
 [ -x "$OUT/WebContent" ] || { echo "WebContent non produit" >&2; exit 1; }
 
+# BOUCHAUD_CRANELIFT_STATIQUE_V1 : l'auxiliaire du JIT WebAssembly de
+# LibWasm. Celui que construit l'amont (cmake) est lie a glibc et vit dans
+# $BUILD/bin, chemin fige dans l'executable : inutilisable sur Bouchaud. On
+# construit le MEME crate (Libraries/LibWasm/Rust, binaire cranelift-compiler)
+# avec la chaine Rust epinglee par Ladybird, en musl static-pie (aucun
+# PT_INTERP, comme les services), et on le livre a cote de WebContent :
+# LibWasm l'y trouve (« sibling-of-self »), le noyau n'autorise un moteur de
+# rendu a lancer que ce chemin (BOUCHAUD_RENDU_AUXILIAIRE_WASM_V1).
+say "== cranelift-compiler statique (musl, static-pie) =="
+rustup target add --toolchain "$LADYBIRD_RUST_TOOLCHAIN" x86_64-unknown-linux-musl >/dev/null
+( cd "$SRC" && CARGO_TARGET_DIR="$BUILD/cranelift-bouchaud" \
+    RUSTFLAGS="-C target-feature=+crt-static -C relocation-model=pie" \
+    cargo +"$LADYBIRD_RUST_TOOLCHAIN" build --release --locked -p libwasm_cranelift \
+      --bin cranelift-compiler --target x86_64-unknown-linux-musl )
+cp -f "$BUILD/cranelift-bouchaud/x86_64-unknown-linux-musl/release/cranelift-compiler" "$OUT/cranelift-compiler"
+if readelf -l "$OUT/cranelift-compiler" | grep INTERP >/dev/null; then
+    echo "ERREUR: cranelift-compiler demande un interpreteur ELF dynamique" >&2
+    exit 1
+fi
+
 # BOUCHAUD_SERVICES_UNIQUES_V2 -- l'executable multi-appels, EXPERIMENTAL.
 #
 # Construit APRES les services separes et sans pouvoir les casser : un echec
@@ -530,7 +550,7 @@ elif [ -z "$STRIP" ]; then
     exit 1
 else
     say "== depouillement DWARF des runtimes (${STRIP##*/}) =="
-    for runtime in WebContent RequestServer ImageDecoder WebWorker Compositor WebDriver BouchaudBrowserHost; do
+    for runtime in WebContent RequestServer ImageDecoder WebWorker Compositor WebDriver BouchaudBrowserHost cranelift-compiler; do
         [ -x "$OUT/$runtime" ] || continue
         avant=$(stat -c '%s' "$OUT/$runtime")
         "$STRIP" --strip-debug "$OUT/$runtime"
@@ -541,7 +561,7 @@ fi
 
 # `file` peut varier selon la version du runner; readelf est l'invariant utile
 # pour Bouchaud : aucun PT_INTERP ne doit demander ld-linux au demarrage.
-for runtime in WebContent RequestServer ImageDecoder WebWorker Compositor WebDriver BouchaudBrowserHost; do
+for runtime in WebContent RequestServer ImageDecoder WebWorker Compositor WebDriver BouchaudBrowserHost cranelift-compiler; do
     [ -x "$OUT/$runtime" ] || continue
     file "$OUT/$runtime" | tee "$OUT/$runtime.file.txt"
     if readelf -l "$OUT/$runtime" | grep 'INTERP' >/dev/null; then

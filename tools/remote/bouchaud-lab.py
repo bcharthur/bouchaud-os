@@ -201,6 +201,10 @@ COMMANDES = [
     # BOUCHAUD_RADIO_PILOTAGE_V1
     Commande("radio-status", "radio status", 140),
     Commande("radio-action", "radio action", 141, argument="n"),
+    # BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : arguments TEXTE (str).
+    Commande("lab-prouve", "lab prouve", 131, argument="nonce"),
+    Commande("ota-source", "ota source", 132, argument="url"),
+    Commande("browser-open", "browser open", 113, argument="url"),
 ]
 
 PAR_NOM = {c.cli: c for c in COMMANDES}
@@ -489,7 +493,7 @@ class ClientBrdp:
 
     # -- les commandes -----------------------------------------------------
 
-    def commande(self, nom: str, valeur: int | None = None) -> dict:
+    def commande(self, nom: str, valeur: int | str | None = None, **entiers: int) -> dict:
         """Envoie une commande de la table et rend sa reponse."""
         commande = PAR_NOM.get(nom)
         if commande is None:
@@ -501,7 +505,9 @@ class ClientBrdp:
         if commande.argument is not None:
             if valeur is None:
                 raise ErreurLab(f"« {nom} » demande un argument")
-            objet[commande.argument] = int(valeur)
+            objet[commande.argument] = valeur if isinstance(valeur, str) else int(valeur)
+        # Champs entiers optionnels (ex. browser open remplace=1).
+        objet.update({k: int(v) for k, v in entiers.items()})
         self._envoie(objet)
 
         if nom == "services-page":

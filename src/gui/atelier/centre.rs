@@ -40,8 +40,9 @@ pub const OMBRE: i32 = 8;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Bloc {
     Titre,
+    /// BOUCHAUD_ATELIER_VERSION_V1 : version demarree et etat des mises a jour.
+    Systeme,
     Reseau,
-    Affichage,
     Diagnostic,
     /// Volume de sortie : sourdine + curseur (BOUCHAUD_ATELIER2_REGLAGES_V1).
     Volume,
@@ -57,8 +58,8 @@ pub enum Bloc {
 /// Hauteur de chaque bloc, dans l'ordre d'affichage.
 pub const BLOCS: [(Bloc, u32); 10] = [
     (Bloc::Titre, 24),
+    (Bloc::Systeme, 84),
     (Bloc::Reseau, 58),
-    (Bloc::Affichage, 44),
     (Bloc::Diagnostic, 44),
     (Bloc::Volume, 44),
     (Bloc::Luminosite, 44),
@@ -71,6 +72,9 @@ pub const BLOCS: [(Bloc, u32); 10] = [
 /// Ce qu'un clic dans le centre peut declencher. Rien d'autre n'est cliquable.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
+    /// Demande a l'agent OTA une verification immediate (non bloquante :
+    /// un compteur que l'agent relit ; aucune installation, aucun redemarrage).
+    VerifierMisesAJour,
     /// Affiche ou masque le compteur de trames dans la barre du haut.
     Diagnostic,
     /// Piste du volume : un clic fixe la valeur.
@@ -92,7 +96,8 @@ pub enum Action {
     QuitterBureau,
 }
 
-pub const ACTIONS: [Action; 12] = [
+pub const ACTIONS: [Action; 13] = [
+    Action::VerifierMisesAJour,
     Action::Diagnostic,
     Action::VolumePiste, Action::VolumeMuet, Action::LuminositePiste,
     Action::ApparenceClaire, Action::ApparenceSombre,
@@ -106,6 +111,9 @@ pub const SEGMENTS_APPARENCE: [Action; 2] = [Action::ApparenceClaire, Action::Ap
 /// Les trois segments du reglage de mouvement, de gauche a droite.
 pub const SEGMENTS_ANIMATIONS: [Action; 3] =
     [Action::AnimationsNormales, Action::AnimationsReduites, Action::AnimationsAucune];
+
+/// Largeur du bouton « Verifier » du bloc Systeme.
+pub const BOUTON_VERIFIER_L: i32 = 76;
 
 /// Largeur d'un segment du reglage de mouvement.
 pub const SEGMENT_L: i32 = 64;
@@ -181,6 +189,10 @@ pub fn boite_action(l: u32, barre: u32, action: Action) -> Boite {
             let n = SEGMENTS_APPARENCE.len() as i32;
             let x0 = a.x + a.w - 8 - n * SEGMENT_L;
             Boite { x: x0 + rang * SEGMENT_L, y: a.y + (a.h - SEGMENT_H) / 2, w: SEGMENT_L, h: SEGMENT_H }
+        }
+        Action::VerifierMisesAJour => {
+            let s = bloc(l, barre, Bloc::Systeme);
+            Boite { x: s.x + s.w - 8 - BOUTON_VERIFIER_L, y: s.y + 8, w: BOUTON_VERIFIER_L, h: SEGMENT_H }
         }
         Action::AnimationsNormales | Action::AnimationsReduites | Action::AnimationsAucune => {
             let a = bloc(l, barre, Bloc::Animations);

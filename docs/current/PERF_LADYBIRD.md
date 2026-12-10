@@ -226,3 +226,86 @@ Banc `tools/ci/run_ladybird_https_confiance.sh`, dans le job « Sites réels » 
 Dans les deux refus, Ladybird affiche sa page d'erreur. Le critère n'est donc pas « aucun document chargé » mais « aucune requête servie ».
 
 Sous Windows, `code=60 verify=20` venait d'un bundle tiré du magasin racine **local**, que Windows ne remplit qu'à la demande. `fabrique-bundle.ps1` ajoute la liste Windows Update et le magasin Mozilla de WSL. `diagnostic-https.ps1` distingue une racine absente d'une interception TLS.
+
+## Wikipédia sur le Trigkey : contributions isolées (`BOUCHAUD_PERF_TRIGKEY_V1`, 2026-12-03)
+
+Niveau **PHYSICAL** (Trigkey, Ryzen 7 5800H). Protocole : chaque variante est
+déployée par OTA (`bplab deployer`, candidat qualifié, slot sain préservé),
+puis trois ouvertures de `https://fr.wikipedia.org/wiki/Paris?t=<epoch>`
+(`browser-open remplace=1`, 130 s de série chacune). Chargement = NAV-TRACE
+`start` → `finish` (événement `load`, le même que `ladybird --headless`
+sous Linux). Rep. 1 = à froid (cache disque `/tmp/ladybird-cache` vidé par le
+redémarrage), rep. 2-3 = à chaud (médiane). Chiffres du WebContent principal.
+Outils et journaux bruts : `~/.local/share/bouchaud-lab/preuves-locales/ladybird-campagne-20261203/`
+(`campagne.py`, `analyse.py`, `resultats.json`).
+
+| Variante (commit) | froid s | chaud s | sys chaud s | fautes chaud | `madvise` chaud | `clock_gettime` noyau |
+|---|---|---|---|---|---|---|
+| avant métriques (8b67d10b) | 104,8 | 56,2 | 13,9 | 1,50 M | 153 k | 286 k |
+| référence (9789ea03) | 88,3 | 57,5 | 25,1 | 2,61 M | 221 k | 168 k |
+| + VMA 1 (49379a33) | 97,1 | 53,1 | 21,3 | 2,61 M | 227 k | 200 k |
+| + VMA 1+2 (e8d5ba60) | 43,6 | 48,2 | 15,0 | 2,50 M | 243 k | 161 k |
+| référence + vDSO (44e56d88) | 106,0 | 65,8 | 31,4 | 3,03 M | 409 k | **0** |
+| référence + purge 10 ms (f1be478b) | 55,3 | **34,1** | **2,8** | **0,15 M** | **0** | 1,97 M |
+| VMA 1+2 + vDSO (cdb228a4) | 84,8 | 44,4 | 13,0 | 2,46 M | 339 k | 0 |
+| idem, remesuré en fin de campagne | 61,5 | 51,9 | 18,6 | 2,98 M | 417 k | 0 |
+| VMA 1+2 + vDSO + purge 10 ms (097c4d73) | **41,1** | 42,4 | 2,1 | 0,21 M | 0 | 0 |
+
+Ce que la campagne établit :
+
+- **Variabilité.** La même image (cdb228a4) mesurée deux fois donne 84,8 puis
+  61,5 s à froid et 44,4 puis 51,9 s à chaud. Le temps CPU utilisateur varie
+  de ±30 % d'une ouverture à l'autre (25 à 35 s) : le coût dominant, le
+  planificateur d'invalidation de style de Ladybird, se paie par transaction
+  de style, et le découpage des mutations DOM en transactions dépend du
+  rythme d'arrivée des ressources. Une contribution inférieure à ~20 % n'est
+  donc pas démontrée par trois ouvertures.
+- **Purge mimalloc 10 ms** : seule contribution nettement hors du bruit.
+  Sur la référence, à chaud : temps noyau 25,1 → 2,8 s (−89 %), fautes
+  2,61 → 0,15 M (−94 %), `madvise` 221 k → 0, chargement 57,5 → 34,1 s.
+  Coût : +30 à +60 Mo de RSS. Non adoptée tant que C22 (seuils inchangés)
+  ne l'a pas validée.
+- **vDSO** : `clock_gettime` passe de 168 k–2,9 M appels noyau à 0 dans
+  toutes les variantes qui le portent (usage effectif par la libc prouvé).
+  Son effet sur le temps de chargement reste dans le bruit.
+- **VMA 1 / VMA 2** : baisse du temps noyau (25 → 15 s à chaud avec les
+  deux), mais le temps de chargement reste dans le bruit. Depuis #406, la
+  carte triée des VMA (`carte_vma.rs`, O(log n + k), rang d'insertion
+  explicite) remplace ces deux parcours linéaires ; ils ne sont plus dans
+  l'arbre (réconciliation de #402 sur #397, 2026-12-08).
+- **Métriques** (8b67d10b, avant le fil de métriques) : pas plus rapide
+  (104,8 s à froid). Les « 39 s » historiques mesuraient
+  ouverture → `document_charge`, sans contournement du cache : une autre
+  définition, pas une régression.
+- **Préchauffage** : NOT_RUN (absent de `stage2`, divergence documentée par
+  `tools/verifie-chemins-amorcage.py`).
+
+### Part de Bouchaud, part de Ladybird
+
+Même révision Ladybird (cdfe5f858eb5), même page, même PC (Ryzen 7 7800X3D) :
+Linux amont 27,2 s, Bouchaud sous KVM 27,6 s ; CPU utilisateur 25,2 contre
+25,5 s, noyau 1,1 contre 3,6 s. Niveau KVM pour Bouchaud, une page : pas une
+égalité générale. Des piles complètes (gdb, 80 échantillons pendant le
+chargement) montrent que **sous Linux aussi** le temps part dans
+`ImpactPlanningWorkspace::extend_remaining_posting`,
+`drop_in_place<ImpactPlanningWorkspace>` et `Option::default` (un ancien
+échantillonneur RIP attribuait mal les adresses de la bibliothèque partagée
+et désignait `candidate_changes`). Le coût utilisateur appartient à
+Ladybird ; la part propre à Bouchaud est le temps noyau, que la purge 10 ms
+ramène au niveau de Linux.
+
+Piste algorithmique (HYPOTHÈSE, non démontrée) : `StyleEngine::add_narrowed_region`
+(routing.rs) crée un `ImpactPlanningWorkspace` neuf par ancre candidate d'un
+sélecteur relationnel, dans les boucles de `route_from_anchors` et
+`route_from_possible_witnesses` ; chaque création redimensionne trois colonnes
+jusqu'à l'identité dense de la posting, recopie la posting, puis libère le
+tout. Un correctif qui partage le workspace sur ces deux boucles
+(`workspace-partage.patch`, hors dépôt) a été mesuré sous Linux, même
+révision, même page, 3 répétitions : avant 40,0 / 31,4 / 69,1 s, après
+66,9 / 64,2 / 33,4 s. **Gain NON démontré** : la variabilité dépasse l'effet.
+Après correctif, les piles désignent encore `extend_remaining_posting`, via
+`route_relational_sequence_changes` et `route_relational_anchor`, qui créent
+toujours leurs propres workspaces. Prochaine étape : compter les
+reconstructions de workspace (instrumentation), puis un A/B déterministe
+(cache et contenu figés, ≥ 5 répétitions). Aucune contribution amont tant que
+le gain n'est pas mesuré.

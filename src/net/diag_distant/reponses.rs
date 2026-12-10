@@ -198,6 +198,49 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
             let _ = write!(t, ",\"accepted\":true");
             true
         }
+        Commande::PciListe => {
+            pci_liste(t);
+            true
+        }
+        Commande::LabProuve { nonce } => {
+            // Le texte prouve : nonce du client, identite stable, build.
+            let mac = super::mac();
+            let mut texte = alloc::string::String::new();
+            let _ = write!(texte, "prouve|");
+            for b in nonce.iter() { let _ = write!(texte, "{:02x}", b); }
+            let _ = write!(texte, "|{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}|{}",
+                mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], crate::kernel::blackbox::BUILD_COMMIT);
+            let preuve = super::brdp::signature(super::serveur::jeton(), texte.as_bytes());
+            let _ = write!(t, ",\"id\":\"{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}\",\"build\":\"{}\",\"preuve\":\"",
+                mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], crate::kernel::blackbox::BUILD_COMMIT);
+            for b in preuve.iter() { let _ = write!(t, "{:02x}", b); }
+            let _ = write!(t, "\"");
+            true
+        }
+        Commande::OtaSource { url, len } => {
+            let url = &url[..len as usize];
+            crate::kernel::update::ota::pose_source_lab(url);
+            let _ = write!(t, ",\"accepted\":true,\"action\":\"ota-source\",\"source_lab\":\"{}\"",
+                core::str::from_utf8(url).unwrap_or(""));
+            true
+        }
+        Commande::NavigateurOuvre { url, len, remplace } => {
+            let url = &url[..len as usize];
+            let session = crate::gui::services::racine();
+            // Une session ouverte est peut-etre celle de l'utilisateur : on ne
+            // la remplace pas sans le dire explicitement (`remplace=1`).
+            if session != 0 && !remplace {
+                let _ = write!(t, ",\"accepted\":false,\"action\":\"browser-open\",\"refus\":\"session-en-cours\",\"root_pid\":{},\"indice\":\"remplace=1\"", session);
+            } else {
+                crate::kernel::dmesg::log_fmt(format_args!(
+                    "BRDP browser-open : session {} remplacee={} url={}", session, remplace,
+                    core::str::from_utf8(url).unwrap_or("?")));
+                crate::gui::services::ouvre_url(url);
+                let _ = write!(t, ",\"accepted\":true,\"action\":\"browser-open\",\"url\":\"{}\",\"root_pid\":{}",
+                    core::str::from_utf8(url).unwrap_or(""), session);
+            }
+            true
+        }
         Commande::OtaVerifier => {
             crate::kernel::update::ota::verifier_maintenant();
             let _ = write!(t, ",\"accepted\":true,\"action\":\"ota-verifier\"");
@@ -385,6 +428,31 @@ fn update_status(t: &mut Reponse) {
     let cles = u::cles_de_confiance();
     let _ = write!(t, ",\"health_confirmed\":{},\"trusted_keys\":{},\"lab_key\":{},\"install_refusals\":{}",
         u::sante_confirmee(), cles.len(), cles.iter().any(|c| c.nom == "lab"), u::refus_installation());
+    // BOUCHAUD_HORLOGE_MURALE_OBSERVABLE_V1 : l'heure murale de la cible (secondes
+    // Unix, celle des programmes et de l'historique OTA), que le laboratoire
+    // compare a la sienne.
+    let _ = write!(t, ",\"mural_s\":{}", crate::kernel::abi::unix_time());
+    // BOUCHAUD_ATELIER_VERSION_V1 : ce que l'indicateur AFFICHE, et la ligne
+    // d'historique dont il le tire (date d'installation observee en 2023 sur
+    // le Trigkey le 8 decembre 2026 : la qualification le compare au PC).
+    let r = crate::gui::widgets::releve_version();
+    let _ = write!(t, ",\"atelier_sequence\":{},\"atelier_installee\":", r.sequence);
+    json_option(t, r.installee.as_deref());
+    let _ = t.write_str(",\"atelier_compilee\":");
+    json_option(t, r.compilee.as_deref());
+    let historique = u::ota::historique_texte();
+    let ligne = historique.lines().rev()
+        .find(|l| l.contains("mise_en_service") || l.contains("candidat_pret"))
+        .map(|l| l.get(..160).unwrap_or(l));
+    let _ = t.write_str(",\"atelier_source\":");
+    json_option(t, ligne);
+}
+
+fn json_option(t: &mut Reponse, v: Option<&str>) {
+    match v {
+        Some(v) => json_chaine(t, v),
+        None => { let _ = t.write_str("null"); }
+    }
 }
 
 /// BOUCHAUD_USB_BOT_BUDGET_ECRITURE_V1 : le transport de masse, sans E/S.
@@ -468,6 +536,27 @@ fn usb_status(t: &mut Reponse) {
 /// BOUCHAUD_BLACKBOX_RELECTURE_V1 -- ce que la partition BLACKBOX garde, par
 /// demarrage : une preuve de RECUPERATION (en-tete, longueur et CRC32 de
 /// chaque enregistrement verifies), pas un compte d'ecritures.
+/// BOUCHAUD_BRDP_PCI_V1 : `"bb:ss.f vvvv:dddd cc.ss.pp"` par fonction, borne
+/// pour tenir dans REPONSE_MAX (29 fonctions sur le Trigkey : ~1 Kio).
+fn pci_liste(t: &mut Reponse) {
+    const MAX: usize = 96;
+    let mut n = 0usize;
+    let _ = write!(t, ",\"fonctions\":[");
+    crate::arch::x86_64::pci::parcours(&mut |d| {
+        if n < MAX {
+            let _ = write!(
+                t,
+                "{}\"{:02x}:{:02x}.{} {:04x}:{:04x} {:02x}.{:02x}.{:02x}\"",
+                if n == 0 { "" } else { "," },
+                d.bus, d.slot, d.func, d.vendor, d.device, d.class, d.subclass, d.prog_if
+            );
+        }
+        n += 1;
+        true
+    });
+    let _ = write!(t, "],\"total\":{},\"tronque\":{}", n, n > MAX);
+}
+
 fn blackbox_relue(t: &mut Reponse) {
     #[derive(Clone, Copy, Default)]
     struct Boot { id: u64, n: u32, seq_min: u64, seq_max: u64, ts_max: u64, fatals: u32, marqueurs: u32 }
@@ -588,10 +677,11 @@ fn net(t: &mut Reponse) {
         t,
         ",\"brdp\":\"{}\",\"telemetry\":\"{}\",\"telemetrie_datagrammes\":{datagrammes},\
 \"telemetrie_evenements\":{evenements},\"telemetrie_abandons\":{abandons},\
-\"telemetrie_perdus\":{}",
+\"telemetrie_perdus\":{},\"telemetrie_retenus\":{}",
         etat.brdp.nom(),
         etat.telemetrie.nom(),
         super::telemetrie::perdus(),
+        super::telemetrie::retenus(),
     );
     ip_json(t, "ip_lab", super::ip());
 }

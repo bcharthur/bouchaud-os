@@ -137,6 +137,7 @@ pub mod task;
 pub mod accord_horloges;
 #[path = "time/timer.rs"]
 pub mod timer;
+pub mod garde_redemarrage;
 #[path = "time/vol_hote.rs"]
 pub mod vol_hote;
 /// BOUCHAUD_REVEIL_PRECIS_V1 (P13+) : quelle echeance armer avant `hlt` (pur, teste sur l'hote).

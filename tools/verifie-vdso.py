@@ -106,6 +106,10 @@ def verifie_noyau(t: dict) -> list:
         fautes.append("mem.rs : mprotect(PROT_EXEC) n'est plus refuse sur vvar")
     if "effective.drapeaux & !crate::kernel::vmm::PTE_WRITE" not in t["faute"]:
         fautes.append("faute_memoire.rs : une faute sur le vDSO pourrait le projeter inscriptible")
+    # BOUCHAUD_UEFI_VDSO_V1 : les DEUX chemins d'amorcage installent le vDSO.
+    for fichier in ("main", "stage2"):
+        if "kernel::vdso::init();" not in t[fichier]:
+            fautes.append(f"{fichier} : le vDSO n'est pas installe sur ce chemin d'amorcage")
     for fichier, motif in (
         ("proc", "space.write_utilisateur(demande.child_tid"),
         ("cycle", "space.write_utilisateur(clear,"),
@@ -126,6 +130,8 @@ def textes() -> dict:
         "cycle": "src/kernel/process/thread/lifecycle.rs",
         "usercopy": "src/kernel/native/abi/usercopy.rs",
         "compat": "src/compat/linux/mod.rs",
+        "main": "src/main.rs",
+        "stage2": "src/platform/pc/stage2.rs",
     }
     return {k: (RACINE / v).read_text(encoding="utf-8") for k, v in chemins.items()}
 
@@ -149,6 +155,9 @@ def negatifs(image: bytes, t: dict) -> list:
     m = dict(t, mem=t["mem"].replace("Backing::Vdso { mapping_start, .. }", "Backing::Zero"))
     if not verifie_noyau(m):
         passent.append("mprotect inscriptible")
+    m = dict(t, stage2=t["stage2"].replace("crate::kernel::vdso::init();", ""))
+    if not verifie_noyau(m):
+        passent.append("vDSO absent du chemin UEFI")
     return passent
 
 
