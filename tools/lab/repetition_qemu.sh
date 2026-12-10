@@ -26,6 +26,10 @@
 # Aucune cle USB ; le disque est modifie sur place, d'une repetition a l'autre ;
 # le temoin reste un second NVMe qui ne doit pas changer.
 #
+# BO_LAB_REPETITION_COUPURE=1 (avec BO_LAB_NVME_DISQUE) : le courant est coupe
+# PENDANT l'ecriture du nouveau systeme ; au redemarrage, l'ancien slot doit
+# demarrer sain, la mise a jour n'ayant laisse aucune trace active.
+#
 # Niveau de preuve : QEMU (KVM si /dev/kvm), JAMAIS PHYSICAL. Le controle
 # RTL8168 n'a pas de sens sous e1000 : la qualification y est donc ECHEC par
 # construction ; la repetition juge la BASCULE et l'integrite.
@@ -38,6 +42,8 @@ COMMIT=${2:?commit candidat}
 # reprise -- candidat qui panique a chaque demarrage, retour attendu au slot
 # sain. Lu ici (les DEUX phases, l'espace de noms herite de l'environnement).
 PANIQUE=${BO_LAB_REPETITION_PANIQUE:-0}
+COUPURE=${BO_LAB_REPETITION_COUPURE:-0}
+[ "$COUPURE" != 1 ] || [ -n "${BO_LAB_NVME_DISQUE:-}" ] || { echo "REPETITION_REFUSEE coupure_sans_disque" >&2; exit 2; }
 TRAVAIL=${3:-$(mktemp -d)}
 mkdir -p "$TRAVAIL"; TRAVAIL=$(cd "$TRAVAIL" && pwd)
 [ -f "$IMAGE_DIR/disque-ab.img" ] || { echo "REPETITION_REFUSEE image_absente" >&2; exit 2; }
@@ -111,7 +117,10 @@ SUPPORT=(-drive if=none,id=cle,format=raw,file="$TRAVAIL/cle.img"${BO_LAB_QEMU_C
 INTERNE=()
 if [ -n "$DISQUE" ]; then
   SUPPORT=()
-  INTERNE=(-drive if=none,id=interne,format=raw,file="$DISQUE"
+  # Ecritures bridees pour la coupure : l'installation dure alors assez
+  # longtemps pour etre interrompue au milieu.
+  BRIDE=""; [ "$COUPURE" != 1 ] || BRIDE=",throttling.bps-write=4194304"
+  INTERNE=(-drive if=none,id=interne,format=raw,file="$DISQUE$BRIDE"
            -device nvme,drive=interne,serial="$BO_NVME_SERIE_BANC",addr=0x6,bootindex=0)
 fi
 cp "$IMAGE_DIR/disque-ab.img" "$TRAVAIL/cle.img"
@@ -188,6 +197,37 @@ grep -aq "BOUCHAUD_UPDATE_CLES confiance=1 production=0 developpement=0 laborato
   || { echo "LAB_REPETITION_QEMU_ECHEC cles_inattendues"; exit 1; }
 echo "BRDP_PRET cible=$cible"
 mv "$DONNEES/canal/$CANAL.prepare" "$DONNEES/canal/$CANAL"   # publication, maintenant
+
+if [ "$COUPURE" = 1 ]; then
+  slot_de() { tr -d '\r' < "$TRAVAIL/serie.log" | grep -aoE 'BOUCHAUD_AB_BOOT slot=[AB]' | head -1 | sed 's/.*=//'; }
+  AVANT=$(slot_de)
+  python3 tools/lab/bplab.py deployer --deja-publie "$COMMIT" > "$TRAVAIL/deployer.json" 2> "$TRAVAIL/deployer.log" & DEP=$!; PIDS+=($DEP)
+  vu=0
+  for _ in $(seq 1 3000); do
+    grep -aq "UPDATED_PROGRESS written=33554432" "$TRAVAIL/serie.log" && { vu=1; break; }
+    sleep 0.2
+  done
+  [ "$vu" = 1 ] || { echo "LAB_REPETITION_QEMU_ECHEC coupure_ecriture_jamais_vue"; exit 1; }
+  kill -9 "$QEMU"; wait "$QEMU" 2>/dev/null || true
+  kill "$DEP" 2>/dev/null || true
+  ! grep -aq "UPDATED_INSTALL_OK" "$TRAVAIL/serie.log" || { echo "LAB_REPETITION_QEMU_ECHEC coupure_trop_tardive"; exit 1; }
+  cp "$TRAVAIL/serie.log" "$TRAVAIL/serie-avant-coupure.log"
+  # Le miroir est retire : on juge le redemarrage, pas une seconde tentative.
+  mv "$DONNEES/canal/$CANAL" "$DONNEES/canal/$CANAL.prepare"
+  lance_qemu
+  sain=0
+  for _ in $(seq 1 150); do
+    grep -aq "SERVICED_HEALTH_COMMIT" "$TRAVAIL/serie.log" 2>/dev/null && { sain=1; break; }
+    sleep 2
+  done
+  APRES=$(slot_de)
+  TEMOIN_APRES=$(sha256sum "$TRAVAIL/nvme-temoin.img" | cut -d' ' -f1)
+  echo "coupure slot_avant=$AVANT slot_apres=$APRES sain=$sain"
+  if [ "$sain" = 1 ] && [ "$AVANT" = "$APRES" ] && [ "$TEMOIN_AVANT" = "$TEMOIN_APRES" ]; then
+    echo "LAB_REPETITION_QEMU_OK coupure_pendant_mise_a_jour"; exit 0
+  fi
+  echo "LAB_REPETITION_QEMU_ECHEC coupure"; exit 1
+fi
 
 set +e
 if [ "$PANIQUE" = 1 ]; then
