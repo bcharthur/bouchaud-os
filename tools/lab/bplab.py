@@ -258,18 +258,13 @@ def construit(commit: str, sequence: int, nom: str, diag: bool = False, produit:
         env["BO_LAB_COMPLET"] = "1"
     for v in ("BOUCHAUD_CLE_VERSION_DEV", "BOUCHAUD_CA_BANC_DEV"):
         env.pop(v, None)
-    # Composants hors depot declares dans lab.json : chaque candidat les porte,
-    # sans variable a exporter. L'environnement, s'il les pose, a priorite.
-    for cle, variable in (("ladybird_natif", "BO_NATIF_LADYBIRD"), ("firmware_wifi_bt", "BO_FIRMWARE_WIFI_BT")):
-        if c.get(cle) and not env.get(variable):
-            chemin = Path(c[cle]).expanduser()
-            if not chemin.is_absolute():
-                chemin = DONNEES / chemin
-            if not chemin.is_dir():
-                raise Refus(f"composant_absent {cle}={chemin}")
-            env[variable] = str(chemin)
-    if env.get("BO_NATIF_LADYBIRD"):
-        env.setdefault("BO_LAB_COMPLET", "1")
+    # Firmwares Wi-Fi/Bluetooth : hors depot, declares dans lab.json.
+    firmware = os.environ.get("BO_FIRMWARE_WIFI_BT") or c.get("firmware_wifi_bt")
+    if firmware:
+        chemin = Path(firmware).expanduser()
+        if not (chemin / "lib/firmware").is_dir():
+            raise Refus(f"firmware_radio_absent {chemin}")
+        env["BO_FIRMWARE_WIFI_BT"] = str(chemin)
     journaux = DONNEES / "journal"
     journaux.mkdir(parents=True, exist_ok=True)
     trace = journaux / f"construction-{nom}.log"
