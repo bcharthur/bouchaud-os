@@ -155,6 +155,12 @@ else
 fi
 set -e
 cat "$TRAVAIL/deployer.json"
+# BOUCHAUD_RADIO_PILOTAGE_V1 : sans radio sous QEMU, chaque action doit
+# CONCLURE (FAIL ou NOT_RUN) par BRDP, noyau toujours vivant ensuite.
+if [ "$PANIQUE" != 1 ]; then
+  python3 tools/lab/bplab.py radio tout > "$TRAVAIL/radio.log" 2>&1 || true
+  python3 tools/lab/bplab.py radio etat >> "$TRAVAIL/radio.log" 2>&1 || echo RADIO_CIBLE_PERDUE >> "$TRAVAIL/radio.log"
+fi
 TEMOIN_APRES=$(sha256sum "$TRAVAIL/nvme-temoin.img" | cut -d' ' -f1)
 python3 - "$TRAVAIL" "$TEMOIN_AVANT" "$TEMOIN_APRES" "$PANIQUE" <<'PY'
 import json, sys, pathlib
@@ -171,8 +177,11 @@ q = json.loads((run / "qualification.json").read_text()) if run and (run / "qual
 for c in q.get("controles", []):
     if c["controle"] in ("sha_demarre", "sante_services_critiques", "journal_sans_panique", "stabilite_meme_demarrage"):
         ok[c["controle"]] = c["verdict"] == "PASS"
+radio = (t / "radio.log").read_text()
+ok["pilotage_radio"] = (radio.count("\n== ") == 8 and "pas de conclusion" not in radio
+                        and "RADIO_CIBLE_PERDUE" not in radio)
 print(json.dumps({"repetition": ok, "qualification_qemu": q.get("verdict"),
                   "controles": [(c["controle"], c["verdict"]) for c in q.get("controles", [])]}, indent=2))
-print("LAB_REPETITION_QEMU_OK" if all(ok.values()) and len(ok) == 6 else "LAB_REPETITION_QEMU_ECHEC")
-sys.exit(0 if all(ok.values()) and len(ok) == 6 else 1)
+print("LAB_REPETITION_QEMU_OK" if all(ok.values()) and len(ok) == 7 else "LAB_REPETITION_QEMU_ECHEC")
+sys.exit(0 if all(ok.values()) and len(ok) == 7 else 1)
 PY

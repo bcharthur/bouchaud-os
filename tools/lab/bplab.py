@@ -1129,11 +1129,6 @@ ACTIONS_RADIO = ("wifi-demarre", "wifi-diag", "wifi-scan", "wifi-connecte",
                  "wifi-trafic", "bt-demarre", "bt-scan", "bt-diag")
 
 
-def client_brdp(c: dict):
-    return brdp().ClientBrdp(c["cible"], secret("jeton-brdp"), port=int(c["port_brdp"]),
-                             delai=float(c["delais"]["brdp_s"]), source_ip=c.get("source_ip"))
-
-
 def identifiants_wifi() -> tuple[str, str] | None:
     """`wifi.json` ({"ssid": ..., "mot_de_passe": ...}, 0600), hors depot."""
     if not (CONF / "wifi.json").is_file():
@@ -1145,10 +1140,10 @@ def identifiants_wifi() -> tuple[str, str] | None:
         raise Refus(f"wifi.json_illisible {CONF / 'wifi.json'}") from None
 
 
-def action_radio(c: dict, nom: str, delai_s: float = 120.0) -> dict:
+def action_radio(nom: str, delai_s: float = 120.0) -> dict:
     """Lance une action et rend le `radio status` qui la conclut (attente bornee)."""
     n = ACTIONS_RADIO.index(nom) + 1
-    with client_brdp(c) as client:
+    with client_brdp() as client:
         if nom == "wifi-connecte":
             ids = identifiants_wifi()
             if ids is None:
@@ -1162,9 +1157,9 @@ def action_radio(c: dict, nom: str, delai_s: float = 120.0) -> dict:
     while time.monotonic() < fin:
         time.sleep(2)
         try:
-            with client_brdp(c) as client:
+            with client_brdp() as client:
                 etat = client.commande("radio-status")
-        except (brdp().ErreurLab, OSError):
+        except (brdp().ErreurLab, OSError, CibleIntrouvable):
             continue
         if etat["terminees"] > avant and etat.get("action") == n:
             return {"nom": nom, "verdict": "PASS" if etat["reussie"] else "FAIL", "rapport": etat.get("rapport", "")}
@@ -1172,11 +1167,10 @@ def action_radio(c: dict, nom: str, delai_s: float = 120.0) -> dict:
 
 
 def fait_radio(args) -> int:
-    c = config()
     try:
-        with client_brdp(c) as client:
+        with client_brdp() as client:
             etat = client.commande("radio-status")
-    except (brdp().ErreurLab, OSError) as e:
+    except (brdp().ErreurLab, OSError, CibleIntrouvable) as e:
         raise Refus(f"cible_injoignable {e}") from None
     etat.pop("rapport", None)
     print(json.dumps(etat, ensure_ascii=False))
@@ -1189,7 +1183,10 @@ def fait_radio(args) -> int:
         if nom == "wifi-trafic" and any(r["nom"] == "wifi-connecte" and r["verdict"] != "PASS" for r in resultats):
             r = {"nom": nom, "verdict": "NOT_RUN", "rapport": "wifi non connecte"}
         else:
-            r = action_radio(c, nom)
+            try:
+                r = action_radio(nom)
+            except (brdp().ErreurLab, OSError, CibleIntrouvable) as e:
+                r = {"nom": nom, "verdict": "FAIL", "rapport": f"BRDP : {e}"}
         resultats.append(r)
         print(f"== {r['nom']} : {r['verdict']}\n{r['rapport']}", flush=True)
     if args.action == "tout":

@@ -607,5 +607,32 @@ class ArtefactLadybird(unittest.TestCase):
         self.refuse("amont=")
 
 
+class Radio(unittest.TestCase):
+    def test_aucune_fonction_n_en_masque_une_autre(self):
+        # Un second `client_brdp` avait casse `interroge`, donc tout deploiement.
+        import ast
+        arbre = ast.parse((ICI / "bplab.py").read_text())
+        noms = [n.name for n in arbre.body if isinstance(n, (ast.FunctionDef, ast.ClassDef))]
+        self.assertEqual(sorted({n for n in noms if noms.count(n) > 1}), [])
+
+    def test_une_action_rend_le_releve_qui_la_conclut(self):
+        import contextlib
+        from unittest import mock
+
+        class Faux:
+            def commande(self, nom, valeur=None):
+                if nom == "radio-action":
+                    return {"accepted": True, "terminees": 3}
+                return {"terminees": 4, "action": 3, "reussie": True, "rapport": "2 reseau(x)"}
+
+        @contextlib.contextmanager
+        def session(delai=None):
+            yield Faux()
+
+        with mock.patch.object(bplab, "client_brdp", session), mock.patch.object(bplab.time, "sleep"):
+            r = bplab.action_radio("wifi-scan")
+        self.assertEqual((r["verdict"], r["rapport"]), ("PASS", "2 reseau(x)"))
+
+
 if __name__ == "__main__":
     unittest.main()
