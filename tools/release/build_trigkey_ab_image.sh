@@ -33,7 +33,8 @@ case "$PROFIL" in
   production)
     for v in BOUCHAUD_CLE_LAB BOUCHAUD_DEBUG_TOKEN BO_MEDIA_AUTORISE; do
       [ -z "${!v:-}" ] || { echo "TRIGKEY_AB_REFUSE $v pose hors profil lab" >&2; exit 2; }
-    done ;;
+    done
+    FEATURES="$FEATURES,installateur" ;;
   lab)
     [[ "${BOUCHAUD_CLE_LAB:-}" =~ ^[0-9a-f]{64}$ ]] || { echo "TRIGKEY_AB_REFUSE lab_cle_publique_absente" >&2; exit 2; }
     [ "${#BOUCHAUD_DEBUG_TOKEN}" -ge 32 ] 2>/dev/null || { echo "TRIGKEY_AB_REFUSE lab_jeton_brdp_absent_ou_court" >&2; exit 2; }
@@ -124,6 +125,11 @@ done
 # (si BO_NATIF_LADYBIRD designe l'artefact natif), /etc/bouchaud (version, OTA
 # stable). Sans Ladybird, l'image est construite mais declaree NON livrable.
 bash tools/release/assemble_systeme.sh "$WORK/systeme" ${BO_NATIF_LADYBIRD:+"$BO_NATIF_LADYBIRD"} | tee "$OUT/systeme.txt"
+# L'installateur du noyau recopie ces cinq fichiers sur le disque interne.
+mkdir -p "$WORK/systeme/install"
+cp "$SHIM" "$WORK/systeme/install/bootx64.efi"
+cp "$OUT/slot-a/bootx64.efi" "$WORK/systeme/install/bouchaud-loader.efi"
+cp "$OUT/slot-a/kernel-x86_64" "$OUT/slot-a/boot.json" "$WORK/systeme/install/"
 # Tar USTAR deterministe (tools/release/tar_systeme.py) : le meme pour A et B.
 python3 tools/release/tar_systeme.py "$WORK/systeme" "$OUT/slot-a/ramdisk" "$OUT/slot-b/ramdisk"
 if [ "$LAB_COMPLET" = 1 ]; then

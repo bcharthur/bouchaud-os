@@ -501,6 +501,8 @@ fn fil_bureau() -> ! {
     #[cfg(feature = "reference-desktop")]
     crate::serial_println!("BOUCHAUD_STAGE2_DESKTOP_TASK_ENTER");
 
+    #[cfg(feature = "installateur")]
+    crate::gui::installateur::avant_le_bureau();
     boucle();
     task::exit_current(0)
 }

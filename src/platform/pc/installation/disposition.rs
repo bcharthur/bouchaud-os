@@ -187,12 +187,13 @@ pub struct PlanAB {
     pub meta: (u64, u64),
     pub slot_a: (u64, u64),
     pub slot_b: (u64, u64),
+    pub recovery: (u64, u64),
     pub etat: (u64, u64),
 }
 
 impl PlanAB {
-    pub const fn partitions(&self) -> [(u64, u64); 5] {
-        [self.esp, self.meta, self.slot_a, self.slot_b, self.etat]
+    pub const fn partitions(&self) -> [(u64, u64); 6] {
+        [self.esp, self.meta, self.slot_a, self.slot_b, self.recovery, self.etat]
     }
 }
 
@@ -223,12 +224,13 @@ pub fn plan_ab(
     let meta = pose(META_MIO)?;
     let slot_a = pose(slot_mio)?;
     let slot_b = pose(slot_mio)?;
+    let recovery = pose(ESP_MINIMUM_MIO)?;
     let etat_premier = aligne(curseur, taille_bloc);
     let etat_minimum = (SECTEURS_PERSISTANCE * 512 * 4).div_ceil(taille_bloc as u64);
     if etat_premier.checked_add(etat_minimum)? > dernier_utilisable {
         return None;
     }
-    Some(PlanAB { esp, meta, slot_a, slot_b, etat: (etat_premier, dernier_utilisable) })
+    Some(PlanAB { esp, meta, slot_a, slot_b, recovery, etat: (etat_premier, dernier_utilisable) })
 }
 
 /// Deux partitions quelconques du plan se recouvrent-elles ?

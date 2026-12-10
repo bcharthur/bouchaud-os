@@ -2228,7 +2228,15 @@ pub fn installer(argc: usize, argv: &[&str; 12]) -> i32 {
 
     println!("");
     println!("Installation en cours. Ne coupez pas la machine.");
-    match crate::platform::pc::installation::installe(ecrase) {
+    let mut progres = |etape: crate::platform::pc::installation::Etape| {
+        println!(
+            "  [{}/{}] {}",
+            etape.rang() + 1,
+            crate::platform::pc::installation::Etape::TOTAL,
+            etape.libelle()
+        );
+    };
+    match crate::platform::pc::installation::installe(ecrase, &mut progres) {
         Ok(rapport) => {
             println!(
                 "  partition EFI     bloc {:>12}  {} Mio",
