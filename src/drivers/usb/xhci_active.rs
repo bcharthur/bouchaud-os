@@ -18,6 +18,8 @@ use crate::kernel::memory;
 
 #[path = "xhci_policy.rs"]
 mod politique_xhci;
+#[path = "branchement.rs"]
+mod branchement;
 
 const USBCMD_RUN: u32 = 1 << 0;
 const USBCMD_HCRST: u32 = 1 << 1;
@@ -1321,6 +1323,8 @@ struct Controller {
     ports_a_traiter: u32,
     /// Premier instant ou PORTSC.CCS a ete observe a zero.
     deconnexion_depuis_ns: [u64; MAX_PORTS_PER_CONTROLLER],
+    /// BOUCHAUD_USB_BRANCHEMENT_FIABLE_V1 : stabilisation et reprises par port.
+    branchements: [branchement::Port; MAX_PORTS_PER_CONTROLLER],
     arbre: [Option<NoeudUsb>; NOEUDS_MAX],
     compte_noeuds: usize,
     hid_count: usize,
@@ -3800,7 +3804,9 @@ fn retire_sous_arbre(controller: &mut Controller, port: u8) -> usize {
 /// Enumerer emet des transferts de controle, qui attendent leurs propres
 /// evenements. Le faire depuis la boucle qui draine l'anneau reentrerait
 /// dedans. Les ports sont donc NOTES pendant le drainage et traites apres.
-fn traite_port_change(controller: &mut Controller, port_index: usize) {
+/// Rend vrai quand le tour a fait un vrai travail (enumeration, retrait) ; une
+/// simple attente ne doit pas prendre la place d'un autre port.
+fn traite_port_change(controller: &mut Controller, port_index: usize) -> bool {
     let off = 0x400 + port_index * 0x10;
     let portsc = unsafe { r32(controller.op, off) };
     let port = (port_index + 1) as u8;
@@ -3818,6 +3824,7 @@ fn traite_port_change(controller: &mut Controller, port_index: usize) {
     }
 
     if portsc & PORTSC_CCS == 0 {
+        controller.branchements[port_index].oublie();
         // P17_XHCI_CONFIRM_DISCONNECT
         let maintenant = crate::kernel::timer::monotonic_ns();
         let depuis = controller.deconnexion_depuis_ns[port_index];
@@ -3828,13 +3835,13 @@ fn traite_port_change(controller: &mut Controller, port_index: usize) {
                 "P17_XHCI_DISCONNECT_SUSPECT port={} portsc={:#010x}",
                 port, portsc,
             );
-            return;
+            return false;
         }
 
         let age = maintenant.saturating_sub(depuis);
         if age < DECONNEXION_CONFIRMATION_NS {
             controller.ports_a_traiter |= 1u32 << port_index;
-            return;
+            return false;
         }
 
         controller.deconnexion_depuis_ns[port_index] = 0;
@@ -3843,7 +3850,7 @@ fn traite_port_change(controller: &mut Controller, port_index: usize) {
             port, age / 1_000_000, portsc,
         );
         retire_sous_arbre(controller, port);
-        return;
+        return true;
     }
 
     if controller.deconnexion_depuis_ns[port_index] != 0 {
@@ -3864,15 +3871,34 @@ fn traite_port_change(controller: &mut Controller, port_index: usize) {
         .flatten()
         .any(|n| n.port_racine == port);
     if deja {
-        return;
+        return false;
     }
 
-    if portsc & PORTSC_PED == 0 && !reset_root_port(controller, port_index) {
+    let reprise = match controller.branchements[port_index]
+        .present(crate::kernel::timer::monotonic_ns())
+    {
+        branchement::Decision::Attendre => {
+            controller.ports_a_traiter |= 1u32 << port_index;
+            return false;
+        }
+        branchement::Decision::Abandonner => return false,
+        branchement::Decision::Enumerer { reprise } => reprise,
+    };
+
+    // A la reprise, un port deja actif est reinitialise quand meme : c'est ce
+    // que ferait un debranchement suivi d'un rebranchement.
+    if (reprise || portsc & PORTSC_PED == 0) && !reset_root_port(controller, port_index, reprise) {
         crate::serial_println!(
             "BOUCHAUD_USB_BRANCHEMENT_ECHEC port={} phase=reset portsc={:#010x}",
             port, portsc,
         );
-        return;
+        reprogramme_branchement(controller, port_index);
+        return true;
+    }
+    // Recuperation apres reinitialisation (USB 2.0 : 10 ms).
+    let fin = crate::kernel::timer::monotonic_ns().saturating_add(10_000_000);
+    while crate::kernel::timer::monotonic_ns() < fin {
+        core::hint::spin_loop();
     }
 
     BRANCHEMENTS.fetch_add(1, Ordering::Relaxed);
@@ -3892,6 +3918,30 @@ fn traite_port_change(controller: &mut Controller, port_index: usize) {
         controller.hids[..controller.hid_count].iter().filter(|e| e.kind == 1).count(),
         controller.hids[..controller.hid_count].iter().filter(|e| e.kind == 2).count(),
     );
+    let enumere = controller
+        .arbre[..controller.compte_noeuds]
+        .iter()
+        .flatten()
+        .any(|n| n.port_racine == port);
+    if enumere {
+        controller.branchements[port_index].oublie();
+    } else {
+        reprogramme_branchement(controller, port_index);
+    }
+    true
+}
+
+fn reprogramme_branchement(controller: &mut Controller, port_index: usize) {
+    let encore = controller.branchements[port_index].echec(crate::kernel::timer::monotonic_ns());
+    crate::serial_println!(
+        "BOUCHAUD_USB_BRANCHEMENT_REPRISE port={} essai={} encore={}",
+        port_index + 1,
+        controller.branchements[port_index].essais(),
+        encore as u8,
+    );
+    if encore {
+        controller.ports_a_traiter |= 1u32 << port_index;
+    }
 }
 
 /// Scrute les ports a la recherche d'un changement que l'anneau n'a pas dit.
@@ -3931,11 +3981,11 @@ fn wait_port_enabled(controller: &Controller, port_index: usize, timeout_ms: u64
     }
 }
 
-fn reset_root_port(controller: &mut Controller, port_index: usize) -> bool {
+fn reset_root_port(controller: &mut Controller, port_index: usize, meme_actif: bool) -> bool {
     let off = 0x400 + port_index * 0x10;
     let before = unsafe { r32(controller.op, off) };
     if before & PORTSC_CCS == 0 { return false; }
-    if before & PORTSC_PED != 0 { return true; }
+    if before & PORTSC_PED != 0 && !meme_actif { return true; }
 
     // USB2 ports use PR; USB3 ports use WPR. Choose from the Supported Protocol
     // capability instead of assuming a particular numeric Speed ID mapping.
@@ -3987,7 +4037,7 @@ fn prepare_root_ports(controller: &mut Controller) {
         }
         connected += 1;
         wait_ms(20);
-        let reset_ok = reset_root_port(controller, port);
+        let reset_ok = reset_root_port(controller, port, false);
         let mut after = unsafe { r32(controller.op, off) };
         if reset_ok && after & PORTSC_PED != 0 { enabled += 1; }
         if after & PORTSC_CHANGE_BITS != 0 {
@@ -4186,6 +4236,7 @@ fn init_controller(dev: PciDevice) -> Result<(Controller, usize), &'static str> 
             differes_len: 0,
             ports_a_traiter: 0,
             deconnexion_depuis_ns: [0; MAX_PORTS_PER_CONTROLLER],
+            branchements: [branchement::Port::VIERGE; MAX_PORTS_PER_CONTROLLER],
             arbre: [None; NOEUDS_MAX],
             compte_noeuds: 0,
             hid_count: 0,
@@ -7201,11 +7252,16 @@ fn poll_interne(mesure: Option<u64>) {
                     releve_ports_changes(controller);
                 }
                 let mut traites = 0usize;
-                while traites < BRANCHEMENTS_PAR_TOUR && controller.ports_a_traiter != 0 {
-                    let port_index = controller.ports_a_traiter.trailing_zeros() as usize;
+                // Chaque port en attente est vu une fois ; ceux qui se
+                // remettent en file attendront le tour suivant.
+                let mut a_voir = controller.ports_a_traiter;
+                while traites < BRANCHEMENTS_PAR_TOUR && a_voir != 0 {
+                    let port_index = a_voir.trailing_zeros() as usize;
+                    a_voir &= !(1u32 << port_index);
                     controller.ports_a_traiter &= !(1u32 << port_index);
-                    traite_port_change(controller, port_index);
-                    traites += 1;
+                    if traite_port_change(controller, port_index) {
+                        traites += 1;
+                    }
                 }
                 if traites != 0 {
                     changement_hid = true;

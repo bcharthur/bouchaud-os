@@ -407,3 +407,45 @@ fn seule_la_sous_classe_d_amorcage_designe_un_role() {
     assert_eq!(genre_interface(1, 0), 0);
     assert_eq!(genre_interface(0, 0), 0);
 }
+
+// --- BOUCHAUD_USB_BRANCHEMENT_FIABLE_V1 -------------------------------------
+
+#[path = "../../src/drivers/usb/branchement.rs"]
+mod branchement;
+use branchement::{Decision, Port, ANTIREBOND_NS, ESSAIS_MAX, RECUL_NS};
+
+#[test]
+fn un_port_branche_attend_la_stabilisation() {
+    let mut p = Port::VIERGE;
+    assert_eq!(p.present(1_000), Decision::Attendre);
+    assert_eq!(p.present(1_000 + ANTIREBOND_NS - 1), Decision::Attendre);
+    assert_eq!(p.present(1_000 + ANTIREBOND_NS), Decision::Enumerer { reprise: false });
+}
+
+#[test]
+fn un_echec_est_suivi_d_une_reprise_puis_d_un_abandon() {
+    let mut p = Port::VIERGE;
+    let mut t = 1;
+    p.present(t);
+    t += ANTIREBOND_NS;
+    for essai in 1..ESSAIS_MAX {
+        assert!(matches!(p.present(t), Decision::Enumerer { .. }), "essai {essai}");
+        assert!(p.echec(t));
+        assert_eq!(p.present(t), Decision::Attendre, "le recul est respecte");
+        t += RECUL_NS * essai as u64;
+        assert_eq!(p.present(t), Decision::Enumerer { reprise: true });
+    }
+    assert!(!p.echec(t), "dernier essai");
+    assert_eq!(p.present(t + 100 * RECUL_NS), Decision::Abandonner);
+}
+
+#[test]
+fn debrancher_remet_le_port_a_neuf() {
+    let mut p = Port::VIERGE;
+    p.present(1);
+    for _ in 0..ESSAIS_MAX {
+        p.echec(1);
+    }
+    p.oublie();
+    assert_eq!(p.present(5), Decision::Attendre);
+}
