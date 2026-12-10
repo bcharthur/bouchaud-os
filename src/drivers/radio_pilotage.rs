@@ -215,8 +215,13 @@ pub fn reconnecte_au_demarrage() {
 /// ARP, DNS, TCP, TLS verifie, HTTP. Les compteurs de la radio prouvent la voie.
 fn internet_par_wifi() -> (bool, String) {
     use crate::net::preuve_internet as preuve;
+    let (avant_tx, avant_rx) = crate::drivers::e1000::compteurs_wifi();
     if let Err(e) = crate::net::bascule::vers_wifi(DUREE_BASCULE_MS) {
-        return (false, String::from(e));
+        let (tx, rx) = crate::drivers::e1000::compteurs_wifi();
+        let d = crate::net::dhcp::compteurs();
+        return (false, alloc::format!(
+            "{}\ntrames par la radio : emises={} recues={} ; dhcp depuis le demarrage : discover={} offres={}",
+            e, tx - avant_tx, rx - avant_rx, d.discover_envoyes, d.offres_vues));
     }
     let (tx0, rx0) = crate::drivers::e1000::compteurs_wifi();
     if !preuve::lance() {

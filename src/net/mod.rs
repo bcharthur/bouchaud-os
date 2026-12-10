@@ -760,6 +760,9 @@ fn veilleur_de_lien() -> ! {
         );
         crate::drivers::iwx::pilote::entretien();
         bascule::surveille();
+        if bascule::en_negociation() {
+            continue;
+        }
         let lien = e1000::link_up();
         verifie_la_reception();
         let etat = etat_demarrage();

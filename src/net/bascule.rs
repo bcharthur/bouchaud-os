@@ -8,7 +8,7 @@
 //! liaison Wi-Fi tombe, et rien n'est conserve apres un redemarrage. Une radio
 //! defaillante ne doit pas pouvoir couper la machine de son pilotage.
 
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::drivers::e1000;
 use crate::kernel::sync::SleepMutex;
@@ -23,6 +23,14 @@ struct Filaire {
 
 static FILAIRE: SleepMutex<Option<Filaire>> = SleepMutex::new(None);
 static ECHEANCE_MS: AtomicU64 = AtomicU64::new(0);
+static EN_NEGOCIATION: AtomicBool = AtomicBool::new(false);
+/// Une box peut mettre plusieurs secondes a offrir une adresse a un nouveau
+/// poste (2,1 s mesurees sur le Trigkey par la radio) : trois essais longs.
+const ESSAIS_DHCP: u32 = 3;
+
+/// Le veilleur de lien doit alors s'abstenir : deux clients DHCP simultanes se
+/// prendraient les reponses.
+pub fn en_negociation() -> bool { EN_NEGOCIATION.load(Ordering::Acquire) }
 
 /// Fait passer la pile normale sur le Wi-Fi pendant `duree_ms`.
 pub fn vers_wifi(duree_ms: u64) -> Result<(), &'static str> {
@@ -40,9 +48,12 @@ pub fn vers_wifi(duree_ms: u64) -> Result<(), &'static str> {
     }
     let f = Filaire { ip: super::our_ip(), passerelle: super::gateway(), dns: super::dns_server(), masque: super::masque() };
     crate::net::diag_distant::fige_bail(f.ip, f.masque, f.passerelle);
+    EN_NEGOCIATION.store(true, Ordering::Release);
     e1000::prefere_wifi(true);
     super::oublie_bail();
-    if super::dhcp::negocie().is_none() {
+    let obtenu = (0..ESSAIS_DHCP).any(|_| super::dhcp::negocie_avant(super::dhcp::ATTENTE_COMMANDE_MS).is_some());
+    EN_NEGOCIATION.store(false, Ordering::Release);
+    if !obtenu {
         restaure(f);
         return Err("aucun bail DHCP par le wifi ; retour a Ethernet");
     }
