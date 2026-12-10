@@ -589,12 +589,13 @@ fn installation_complete(disque: &mut DisqueInterne, partitions: &[Partition]) -
     if !disque.lit(meta.premier, &mut tampon[..taille]) {
         return false;
     }
-    let premiere = bouchaud_update_core::decode(&tampon[..512]).is_some();
+    use bouchaud_update_core::{decode, OCTETS};
+    let premiere = decode(&tampon[..OCTETS]).is_some();
     // La seconde copie est au secteur 1 (octet 512).
     if taille < 1024 && !disque.lit(meta.premier + 1, &mut tampon[taille..taille * 2]) {
         return premiere;
     }
-    premiere || bouchaud_update_core::decode(&tampon[512..1024]).is_some()
+    premiere || decode(&tampon[512..512 + OCTETS]).is_some()
 }
 
 fn meta_initiale() -> [[u8; 512]; 5] {
