@@ -3684,6 +3684,7 @@ fn retire_slot(controller: &mut Controller, slot: u8) -> usize {
     let mut index = 0usize;
     while index < controller.hid_count {
         if controller.hids[index].slot_id == slot {
+            relache_tout(&mut controller.hids[index].clavier);
             // L'anneau et le tampon de cette extremite, rendus eux aussi : ils
             // sont alloues PAR EXTREMITE, pas par peripherique, et un clavier
             // composite en a deux.
@@ -5057,10 +5058,20 @@ const CC_ERREUR_TRANSACTION: u8 = 4;
 static REPLIS_EN_QUARANTAINE: AtomicUsize = AtomicUsize::new(0);
 
 fn push_ps2(code: u8, extended: bool, pressed: bool) {
-    if extended {
-        crate::drivers::keyboard::push_scancode(0xe0);
+    crate::drivers::keyboard::pousse_hid(code, extended, pressed);
+}
+
+/// Un clavier qui disparait ne relachera jamais ses touches : un rapport vide
+/// le fait a sa place, sans quoi Ctrl ou Maj resteraient enfonces et la
+/// derniere touche se repeterait sans fin.
+fn relache_tout(clavier: &mut hid::EtatClavier) {
+    let mut sortie = [hid::Evenement { code: 0, etendu: false, appui: false };
+        hid::EVENEMENTS_MAX];
+    if let Some(n) = hid::evenements_clavier(clavier, 0, &[0u8; 8], &mut sortie) {
+        for e in sortie.iter().take(n) {
+            push_ps2(e.code, e.etendu, e.appui);
+        }
     }
-    crate::drivers::keyboard::push_scancode(if pressed { code } else { code | 0x80 });
 }
 
 
@@ -7122,6 +7133,7 @@ fn poll_mesure(t1_ns: u64) {
 }
 
 fn poll_interne(mesure: Option<u64>) {
+    crate::drivers::keyboard::tic_repetition();
     let hid = hid_polling();
     if !hid && !surveille_branchements() {
         return;

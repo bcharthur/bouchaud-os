@@ -14,6 +14,8 @@
 
 #[path = "../../src/drivers/input/clavier_decodeur.rs"]
 mod decodeur;
+#[path = "../../src/drivers/input/repetition.rs"]
+mod repetition;
 
 use decodeur::{EtatClavier, Key, KeyEvent};
 
@@ -235,18 +237,109 @@ fn suppr_n_est_pas_retour_arriere() {
 
 #[test]
 fn le_pave_numerique_ne_se_prend_pas_pour_le_pave_de_navigation() {
-    // Les MEMES scancodes, sans le prefixe 0xE0, appartiennent au pave
-    // numerique, dont la signification depend de Verr.Num -- un etat que ce
-    // decodeur ne suit pas. Les accepter ferait taper « Origine » a qui appuie
-    // sur 7, une fois sur deux, et le defaut serait intermittent.
-    for scancode in [SC_ORIGINE, SC_FIN, SC_PAGE_HAUT, SC_PAGE_BAS, SC_INSER, SC_SUPPR] {
+    // Les MEMES scancodes, sans le prefixe 0xE0 : Verr.Num etant allume au
+    // demarrage, ce sont des chiffres, jamais de la navigation.
+    let attendus = [(SC_ORIGINE, '7'), (SC_FIN, '1'), (SC_PAGE_HAUT, '9'),
+        (SC_PAGE_BAS, '3'), (SC_INSER, '0'), (SC_SUPPR, '.')];
+    for (scancode, c) in attendus {
         let evenements = joue(&[scancode]);
-        assert!(
-            evenements.is_empty(),
-            "{:#04x} nu appartient au pave numerique, pas au pave de navigation",
-            scancode
-        );
+        assert_eq!(evenements.len(), 1, "{:#04x}", scancode);
+        assert_eq!(evenements[0].logique, Key::Char(c as u8));
+        assert_eq!(evenements[0].unicode, c as u32);
     }
+}
+
+#[test]
+fn verr_num_eteint_rend_la_navigation_du_pave() {
+    let evenements = joue(&[0x45, 0xc5, SC_ORIGINE, SC_ORIGINE | RELACHE, 0x45, 0xc5, SC_ORIGINE]);
+    assert_eq!(evenements[0].logique, Key::Home);
+    assert_eq!(evenements[2].logique, Key::Char(b'7'), "rallume");
+}
+
+#[test]
+fn les_operateurs_du_pave_sortent_quel_que_soit_verr_num() {
+    for codes in [&[0x37u8][..], &[0x4a], &[0x4e], &[0xe0, 0x35]] {
+        assert_eq!(joue(codes).len(), 1, "{:x?}", codes);
+        let mut sans = vec![0x45, 0xc5];
+        sans.extend_from_slice(codes);
+        assert_eq!(joue(&sans).len(), 1, "{:x?} sans Verr.Num", codes);
+    }
+}
+
+/// Les caracteres produits a l'appui par une suite de scancodes.
+fn texte(codes: &[u8]) -> String {
+    joue(codes).iter().filter(|e| e.appui).filter_map(|e| char::from_u32(e.unicode)).collect()
+}
+
+#[test]
+fn la_rangee_des_chiffres_azerty() {
+    let rangee: Vec<u8> = (0x02..=0x0b).flat_map(|sc| [sc, sc | RELACHE]).collect();
+    assert_eq!(texte(&rangee), "&é\"'(-è_çà");
+    for maj in [SC_SHIFT_G, 0x36] {
+        let mut codes = vec![maj];
+        codes.extend_from_slice(&rangee);
+        assert_eq!(texte(&codes), "1234567890", "Maj {:#04x}", maj);
+    }
+}
+
+#[test]
+fn verr_maj_majuscules_et_chiffres_et_maj_les_inverse() {
+    assert_eq!(texte(&[0x3a, 0xba, SC_A, 0x02]), "A1");
+    assert_eq!(texte(&[0x3a, 0xba, SC_SHIFT_G, SC_A, 0x02]), "a&");
+    assert_eq!(texte(&[0x3a, 0xba, 0x3a, 0xba, SC_A]), "a", "second appui : eteint");
+    // La ponctuation n'est pas concernee.
+    assert_eq!(texte(&[0x3a, 0xba, 0x32]), ",");
+}
+
+#[test]
+fn la_touche_morte_compose_avec_la_lettre_suivante() {
+    assert_eq!(texte(&[0x1a, 0x9a, 0x12]), "ê");
+    assert_eq!(texte(&[SC_SHIFT_G, 0x1a, 0x9a, SC_SHIFT_G | RELACHE, 0x12]), "ë");
+    assert_eq!(texte(&[0x1a, 0x9a, 0x39]), "^", "espace : l'accent seul");
+    assert_eq!(texte(&[0x1a, 0x9a, SC_B]), "b", "lettre sans accent");
+    assert_eq!(texte(&[0x1a, 0x9a, 0x12, 0x92, 0x12]), "êe", "un seul usage");
+}
+
+#[test]
+fn les_accents_gardent_un_repli_ascii_pour_le_noyau() {
+    let e = joue(&[0x03]);
+    assert_eq!(e[0].logique, Key::Char(b'e'));
+    assert_eq!(e[0].unicode, 'é' as u32);
+}
+
+// --- La repetition d'une touche maintenue (claviers USB et Bluetooth) --------
+
+#[test]
+fn une_touche_maintenue_se_repete_apres_le_delai_puis_cesse_au_relachement() {
+    let mut r = repetition::Repetition::neuve();
+    r.note(0x0e, false, true, 1_000);
+    assert_eq!(r.tic(1_000 + repetition::DELAI_NS - 1), None, "trop tot");
+    let t = 1_000 + repetition::DELAI_NS;
+    assert_eq!(r.tic(t), Some((0x0e, false)));
+    assert_eq!(r.tic(t + 1), None);
+    assert_eq!(r.tic(t + repetition::PERIODE_NS), Some((0x0e, false)));
+    r.note(0x0e, false, false, t + repetition::PERIODE_NS);
+    assert_eq!(r.tic(t + 10 * repetition::PERIODE_NS), None, "relachee");
+}
+
+#[test]
+fn un_retard_ne_produit_pas_de_rafale() {
+    let mut r = repetition::Repetition::neuve();
+    r.note(0x0e, false, true, 0);
+    let tard = 100 * repetition::DELAI_NS;
+    assert!(r.tic(tard).is_some());
+    assert_eq!(r.tic(tard), None);
+}
+
+#[test]
+fn la_derniere_touche_enfoncee_se_repete_et_les_modificateurs_jamais() {
+    let mut r = repetition::Repetition::neuve();
+    r.note(SC_SHIFT_G, false, true, 0);
+    assert_eq!(r.tic(10 * repetition::DELAI_NS), None);
+    r.note(SC_A, false, true, 0);
+    r.note(SC_B, false, true, 0);
+    r.note(SC_A, false, false, 0);
+    assert_eq!(r.tic(repetition::DELAI_NS), Some((SC_B, false)));
 }
 
 #[test]

@@ -392,6 +392,33 @@ fn read_scancode() -> u8 {
     }
 }
 
+#[path = "repetition.rs"]
+mod repetition;
+static REPETITION: crate::kernel::sync::SpinLock<repetition::Repetition> =
+    crate::kernel::sync::SpinLock::new(repetition::Repetition::neuve());
+
+fn pose_transition(code: u8, etendu: bool, appui: bool) {
+    if etendu {
+        push_scancode(0xe0);
+    }
+    push_scancode(if appui { code } else { code | 0x80 });
+}
+
+/// Une transition venue d'un clavier USB ou Bluetooth : il ne repete pas une
+/// touche maintenue, c'est [`tic_repetition`] qui le fait pour lui.
+pub fn pousse_hid(code: u8, etendu: bool, appui: bool) {
+    REPETITION.lock().note(code, etendu, appui, crate::kernel::timer::monotonic_ns());
+    pose_transition(code, etendu, appui);
+}
+
+/// Appelee par la scrutation USB.
+pub fn tic_repetition() {
+    let touche = REPETITION.lock().tic(crate::kernel::timer::monotonic_ns());
+    if let Some((code, etendu)) = touche {
+        pose_transition(code, etendu, true);
+    }
+}
+
 #[path = "clavier_decodeur.rs"]
 mod decodeur;
 pub use decodeur::{EtatClavier, Key, KeyEvent, Modificateurs};

@@ -26,10 +26,7 @@ impl Peripherique {
                 let mut sortie = [hid::Evenement { code: 0, etendu: false, appui: false }; hid::EVENEMENTS_MAX];
                 let Some(n) = hid::evenements_clavier(&mut self.clavier, 0, &r.octets, &mut sortie) else { return 0 };
                 for e in &sortie[..n] {
-                    if e.etendu {
-                        crate::drivers::keyboard::push_scancode(0xe0);
-                    }
-                    crate::drivers::keyboard::push_scancode(if e.appui { e.code } else { e.code | 0x80 });
+                    crate::drivers::keyboard::pousse_hid(e.code, e.etendu, e.appui);
                 }
                 n
             }
@@ -44,6 +41,13 @@ impl Peripherique {
 
 impl Drop for Peripherique {
     fn drop(&mut self) {
+        // Touches encore enfoncees a la deconnexion : relachees ici.
+        let mut sortie = [hid::Evenement { code: 0, etendu: false, appui: false }; hid::EVENEMENTS_MAX];
+        if let Some(n) = hid::evenements_clavier(&mut self.clavier, 0, &[0u8; 8], &mut sortie) {
+            for e in &sortie[..n] {
+                crate::drivers::keyboard::pousse_hid(e.code, e.etendu, e.appui);
+            }
+        }
         crate::drivers::mouse::libere_source_souris(self.source_souris);
     }
 }
