@@ -1,6 +1,22 @@
 # Wi-Fi AX200 et Bluetooth — état, preuves, qualification physique
 
-Branche `claude/beta-next-20261210`. Niveaux : **implémenté → compilé → HOST (simulation) → PHYSICAL**. Rien ci-dessous n'est PHYSICAL.
+Branche `claude/beta-next-20261210`. Niveaux : **implémenté → compilé → HOST (simulation) → PHYSICAL**. Chaque section dit son niveau.
+
+## 2026-12-10 (soir) : Wi-Fi et Bluetooth scannent sur le Trigkey (PHYSICAL)
+
+Image LAB flashée une fois (`a40672d6`), puis trois mises à jour OTA A/B par la box, toutes `CANDIDAT_SAIN` / `QUALIFIE_PHYSIQUE`, jusqu'à `9fc16259`. Relevés par `bplab radio tout` :
+
+| Étape | Résultat à `9fc16259` |
+|---|---|
+| Démarrage automatique des deux radios | PHYSICAL `PASS` |
+| Wi-Fi : firmware prêt (10 commandes, 10 réponses) | PHYSICAL `PASS` |
+| Wi-Fi : scan, 2,4 et 5 GHz | PHYSICAL `PASS` (5 réseaux) |
+| Wi-Fi : connexion, trafic | `NOT_RUN` (pas de `wifi.json`) |
+| Bluetooth : amorce de l'AX200 | PHYSICAL `PASS` |
+| Bluetooth : scan LE | PHYSICAL `PASS` (8 périphériques) |
+| Bluetooth : appairage, HID | `NOT_RUN` |
+
+Causes corrigées en chemin : `DQA_ENABLE` envoyé à un firmware qui ne l'annonce pas (`b081e299`) ; balises 5 GHz au canal 0 (`24b7b251`) ; une clé Bluetooth TP-Link `2357:0604` pilotée à la place de l'AX200, et événement LE Meta masqué après `HCI Reset` (`9fc16259`).
 
 ## 2026-12-10 : Trigkey, Wi-Fi jusqu'à ALIVE (PHYSICAL), configuration en échec
 
