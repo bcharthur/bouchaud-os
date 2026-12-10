@@ -1068,6 +1068,8 @@ struct HidEndpoint {
     buffer_len: usize,
     /// L'etat du clavier entre deux rapports, tenu par le decodeur pur.
     clavier: hid::EtatClavier,
+    /// Les voyants tels qu'on les a poses en dernier (clavier d'amorcage).
+    temoins: u8,
     /// Evenements de transfert recus par CE point de terminaison.
     ///
     /// # Pourquoi il ne peut pas etre global
@@ -1182,6 +1184,7 @@ const EMPTY_RING: ProducerRing = ProducerRing {
 };
 
 const EMPTY_HID_ENDPOINT: HidEndpoint = HidEndpoint {
+    temoins: TEMOIN_VERR_NUM,
     arme_depuis_ns: 0,
     dernier_evenement_ns: 0,
     reprises_silence: 0,
@@ -2317,6 +2320,27 @@ pub fn temoins_clavier() -> (usize, usize) {
     )
 }
 
+/// BOUCHAUD_HID_VOYANTS_V1 : Verr.Maj et Verr.Num se voient sur le clavier.
+///
+/// Un seul transfert par tour, avec le budget court de la scrutation ; l'etat
+/// est note avant l'essai, pour qu'un clavier qui refuse ne soit pas
+/// redemande en boucle.
+fn synchronise_voyants(controller: &mut Controller) {
+    let voulus = crate::drivers::keyboard::voyants();
+    let Some(index) = (0..controller.hid_count).find(|&i| {
+        let ep = &controller.hids[i];
+        ep.active && ep.kind == 1 && ep.report_id == 0 && ep.temoins != voulus
+    }) else { return };
+    controller.hids[index].temoins = voulus;
+    let (slot, interface) = (controller.hids[index].slot_id as usize, controller.hids[index].interface);
+    if slot >= controller.devices.len() {
+        return;
+    }
+    let Some(mut device) = controller.devices[slot] else { return };
+    set_temoins_clavier(controller, &mut device, interface, voulus, BUDGET_SCRUTATION_NS);
+    controller.devices[slot] = Some(device);
+}
+
 /// Rapports EP0 decodes, toutes entrees confondues.
 pub fn sondes_ep0_utiles() -> usize {
     HID_CONTROL_SONDES_UTILES.load(Ordering::Relaxed)
@@ -2332,6 +2356,7 @@ fn set_temoins_clavier(
     device: &mut Device,
     interface: u8,
     temoins: u8,
+    budget_ns: u64,
 ) -> bool {
     let setup = setup_packet(0x21, 0x09, 2u16 << 8, interface as u16, 1);
     let ok = control_transfer_sortant(
@@ -2339,7 +2364,7 @@ fn set_temoins_clavier(
         device,
         setup,
         &[temoins],
-        BUDGET_ATTENTE_NS,
+        budget_ns,
     )
     .is_ok();
     if ok {
@@ -2866,6 +2891,7 @@ fn configure_hids(
         add_flags |= 1u32 << dci;
         highest_dci = highest_dci.max(dci);
         controller.hids[base_index + installed] = HidEndpoint {
+            temoins: TEMOIN_VERR_NUM,
             arme_depuis_ns: 0,
             dernier_evenement_ns: 0,
             reprises_silence: 0,
@@ -2970,7 +2996,7 @@ fn configure_hids(
         // atteint reellement l'interface clavier. Un temoin eteint apres
         // l'enumeration veut dire que l'enumeration a menti.
         if controller.hids[index].kind == 1 {
-            set_temoins_clavier(controller, device, interface, TEMOIN_VERR_NUM);
+            set_temoins_clavier(controller, device, interface, TEMOIN_VERR_NUM, BUDGET_ATTENTE_NS);
         }
     }
     wait_ms(10);
@@ -7266,6 +7292,7 @@ fn poll_interne(mesure: Option<u64>) {
                 if traites != 0 {
                     changement_hid = true;
                 }
+                synchronise_voyants(controller);
                 // Some physical controllers are conservative about periodic
                 // scheduling after Configure Endpoint. Re-kicking an endpoint
                 // with an already pending TD is harmless and gives us a robust

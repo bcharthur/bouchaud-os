@@ -441,6 +441,13 @@ pub use decodeur::{EtatClavier, Key, KeyEvent, Modificateurs};
 static ETAT: crate::kernel::sync::SpinLock<EtatClavier> =
     crate::kernel::sync::SpinLock::new(EtatClavier::neuf());
 
+/// Les voyants a allumer, au format du rapport de sortie HID :
+/// bit 0 Verr.Num, bit 1 Verr.Maj.
+pub fn voyants() -> u8 {
+    let (maj, num) = ETAT.lock().verrous();
+    (num as u8) | ((maj as u8) << 1)
+}
+
 /// Lit la prochaine touche logique (bloquant).
 pub fn read_key() -> Key {
     loop {
