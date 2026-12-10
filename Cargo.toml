@@ -78,6 +78,13 @@ banc-fenetre-migration = []
 # disque GPT grave a la construction : `BOUCHAUD_MEDIA_AUTORISE`). Voir
 # `src/drivers/api/ecriture_interne.rs`. Jamais dans `default`.
 cle-usb-test = []
+# BOUCHAUD_LAB_NVME_V1 -- SYSTEME DE DEVELOPPEMENT INSTALLE SUR NVMe.
+#
+# Ecriture permise sur le seul disque NVMe dont le numero de serie est grave a
+# la construction (`BOUCHAUD_NVME_SERIE`) ; ni disque ATA, ni autre NVMe, ni
+# stockage USB ; ni formatage, effacement ou TRIM. Exclusive de
+# `cle-usb-test`. Jamais dans `default`, jamais livree.
+lab-nvme = []
 # BANC de la precedente, QEMU UNIQUEMENT : ajoute la commande
 # `sonde-ecriture-interne`, qui EMET de vraies commandes d'ecriture vers chaque
 # support et refuse de s'executer hors d'une machine virtuelle. Sans

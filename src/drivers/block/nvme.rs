@@ -186,6 +186,7 @@ struct Etat {
     /// Le controleur sait-il vraiment vider son cache ?
     vidange_reelle: bool,
     modele: [u8; 40],
+    serie: [u8; 40],
 }
 
 unsafe impl Send for Etat {}
@@ -1145,6 +1146,7 @@ fn initialise(dev: PciDevice) -> Result<(Etat, FilesEs), &'static str> {
         prochain_id: 0,
         vidange_reelle: false,
         modele: [b' '; 40],
+        serie: [b' '; 40],
     };
 
     // --- Identify Controller ------------------------------------------------
@@ -1156,6 +1158,17 @@ fn initialise(dev: PciDevice) -> Result<(Etat, FilesEs), &'static str> {
         core::ptr::copy_nonoverlapping(etat.rebond_virt, tampon.as_mut_ptr(), PAGE);
     }
     etat.modele = champ_ascii(&tampon, 24, 40);
+    // BOUCHAUD_LAB_NVME_V1 : l'identite AVANT la file d'entree-sortie. Une image
+    // `lab-nvme` ne met en service que le disque autorise.
+    etat.serie = champ_ascii(&tampon, 4, 20);
+    let identite = crate::drivers::ecriture_interne::etablit_identite_nvme(&etat.serie[..20]);
+    if matches!(
+        crate::drivers::ecriture_interne::POLITIQUE,
+        crate::drivers::ecriture_interne::regle::Politique::NvmeInstalle
+    ) && identite != crate::drivers::ecriture_interne::Identite::Autorisee
+    {
+        return Err("disque-non-autorise");
+    }
     // `VWC` (octet 525), bit 0 : le controleur a-t-il un cache d'ecriture
     // volatil ? S'il n'en a pas, une vidange n'a rien a vider et la durabilite
     // est acquise des l'achevement de l'ecriture. S'il en a un, la vidange est
@@ -1534,15 +1547,31 @@ pub fn bring_up() -> bool {
     if PRESENT.load(Ordering::Acquire) {
         return true;
     }
-    let Some(dev) = pci::find_nvme() else {
-        crate::serial_println!("BOUCHAUD_NVME_ABSENT");
-        return false;
+    // BOUCHAUD_LAB_NVME_V1 : les controleurs dans l'ordre du bus ; une image
+    // `lab-nvme` passe ceux qui ne sont pas le disque autorise.
+    let mut rang = 0;
+    let (dev, resultat) = loop {
+        let Some(dev) = pci::nvme_de_rang(rang) else {
+            crate::serial_println!("BOUCHAUD_NVME_ABSENT examines={}", rang);
+            return false;
+        };
+        match initialise(dev) {
+            Err("disque-non-autorise") => {
+                crate::serial_println!(
+                    "BOUCHAUD_NVME_IGNORE bdf={:02x}:{:02x}.{} raison=disque-non-autorise",
+                    dev.bus, dev.slot, dev.func
+                );
+                rang += 1;
+            }
+            r => break (dev, r),
+        }
     };
-    match initialise(dev) {
+    match resultat {
         Ok((etat, files)) => {
             let taille = etat.format.taille_bloc;
             let blocs = etat.blocs;
             let modele = etat.modele;
+            let serie = etat.serie;
             let vidange = etat.vidange_reelle;
             let transfert = etat.transfert_max;
             // LES FILES AVANT LA CONFIGURATION, ET LA CONFIGURATION AVANT
@@ -1574,7 +1603,7 @@ pub fn bring_up() -> bool {
             PRESENT.store(true, Ordering::Release);
             let mio = blocs.saturating_mul(taille as u64) / (1024 * 1024);
             crate::serial_println!(
-                "BOUCHAUD_NVME_GREEN bdf={:02x}:{:02x}.{} blocs={} taille_bloc={} mio={} vidange={} transfert_max={} modele={}",
+                "BOUCHAUD_NVME_GREEN bdf={:02x}:{:02x}.{} blocs={} taille_bloc={} mio={} vidange={} transfert_max={} modele={} serie={}",
                 dev.bus,
                 dev.slot,
                 dev.func,
@@ -1583,7 +1612,8 @@ pub fn bring_up() -> bool {
                 mio,
                 vidange as u8,
                 transfert,
-                core::str::from_utf8(&modele).unwrap_or("?").trim_end()
+                core::str::from_utf8(&modele).unwrap_or("?").trim_end(),
+                core::str::from_utf8(&serie[..20]).unwrap_or("?").trim()
             );
             crate::serial_println!(
                 "BOUCHAUD_NVME_EMPLACEMENTS nombre={} rebond_octets={} total_dma={}",

@@ -90,7 +90,7 @@ impl Erreur {
             Erreur::ArchiveAbsente => "l'archive n'est pas en memoire : rien a recopier",
             Erreur::VidangeRefusee => "le disque n'a pas confirme la durabilite des ecritures : installation non validee",
             Erreur::VerificationRefusee => "la relecture du disque differe de ce qui a ete ecrit",
-            Erreur::DisqueProtege => "cette image est en lecture seule sur les disques internes",
+            Erreur::DisqueProtege => "cette image n'a pas le droit d'ecrire sur ce disque",
         }
     }
 }
@@ -414,7 +414,9 @@ pub fn installe(
     ecrase: bool,
     progres: &mut dyn FnMut(Etape),
 ) -> Result<Rapport, Erreur> {
-    if crate::drivers::ecriture_interne::LECTURE_SEULE {
+    // BOUCHAUD_LAB_NVME_V1 : une image `lab-nvme` n'installe que sur le disque
+    // dont le pilote a reconnu le numero de serie.
+    if !crate::drivers::ecriture_interne::disque_interne_inscriptible() {
         return Err(Erreur::DisqueProtege);
     }
     progres(Etape::Verification);

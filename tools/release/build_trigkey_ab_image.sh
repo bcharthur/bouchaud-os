@@ -20,6 +20,12 @@
 #                  le slot inactif et redemarre seul ; sante ou rollback A/B.
 # Les valeurs secretes viennent de l'environnement (bplab les lit dans
 # ~/.config/bouchaud-lab) et ne sont jamais ecrites dans OUT.
+#
+# BO_PROFIL=lab-nvme (BOUCHAUD_LAB_NVME_V1) : le systeme de developpement
+# INSTALLE sur le NVMe. L'image produite est un support d'installation ; le
+# meme noyau tourne ensuite depuis le disque. Elle ecrit sur le seul disque NVMe
+# dont le numero de serie est BO_NVME_SERIE, porte la cle LAB et BRDP, et suit
+# le canal LAB (BO_OTA_SOURCE propre a ce profil, jamais celui de la cle USB).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 OUT=${1:?usage: build_trigkey_ab_image.sh OUT_DIR}
@@ -31,25 +37,37 @@ FEATURES=uefi-boot,reference-bringup,reference-desktop
 MEDIA=""
 case "$PROFIL" in
   production)
-    for v in BOUCHAUD_CLE_LAB BOUCHAUD_DEBUG_TOKEN BO_MEDIA_AUTORISE; do
+    for v in BOUCHAUD_CLE_LAB BOUCHAUD_DEBUG_TOKEN BO_MEDIA_AUTORISE BO_NVME_SERIE BOUCHAUD_NVME_SERIE; do
       [ -z "${!v:-}" ] || { echo "TRIGKEY_AB_REFUSE $v pose hors profil lab" >&2; exit 2; }
     done
     FEATURES="$FEATURES,installateur" ;;
-  lab)
+  lab|lab-nvme)
     [[ "${BOUCHAUD_CLE_LAB:-}" =~ ^[0-9a-f]{64}$ ]] || { echo "TRIGKEY_AB_REFUSE lab_cle_publique_absente" >&2; exit 2; }
     [ "${#BOUCHAUD_DEBUG_TOKEN}" -ge 32 ] 2>/dev/null || { echo "TRIGKEY_AB_REFUSE lab_jeton_brdp_absent_ou_court" >&2; exit 2; }
-    [[ "${BO_MEDIA_AUTORISE:-}" =~ ^[0-9a-f]{32}$ ]] || { echo "TRIGKEY_AB_REFUSE lab_guid_media_invalide" >&2; exit 2; }
+    if [ "$PROFIL" = lab ]; then
+      [[ "${BO_MEDIA_AUTORISE:-}" =~ ^[0-9a-f]{32}$ ]] || { echo "TRIGKEY_AB_REFUSE lab_guid_media_invalide" >&2; exit 2; }
+      [ -z "${BO_NVME_SERIE:-}" ] || { echo "TRIGKEY_AB_REFUSE serie_nvme_hors_profil_lab_nvme" >&2; exit 2; }
+    else
+      [ -z "${BO_MEDIA_AUTORISE:-}" ] || { echo "TRIGKEY_AB_REFUSE guid_media_hors_profil_lab" >&2; exit 2; }
+      [[ "${BO_NVME_SERIE:-}" =~ ^[A-Za-z0-9._-]([A-Za-z0-9._\ -]{0,18}[A-Za-z0-9._-])?$ ]] \
+        || { echo "TRIGKEY_AB_REFUSE serie_nvme_absente_ou_invalide" >&2; exit 2; }
+    fi
     # Une ou plusieurs sources (separees par des espaces) : l'agent essaie chaque `source=`.
     [ -n "${BO_OTA_SOURCE:-}" ] || { echo "TRIGKEY_AB_REFUSE lab_source_ota_absente" >&2; exit 2; }
     for s in $BO_OTA_SOURCE; do
       [[ "$s" =~ ^http://[A-Za-z0-9.:-]+(/[A-Za-z0-9._/-]*)?$ ]] || { echo "TRIGKEY_AB_REFUSE lab_source_ota_invalide" >&2; exit 2; }
     done
     [ "${BO_SEQUENCE:-0}" -gt 0 ] || { echo "TRIGKEY_AB_REFUSE lab_sequence_absente" >&2; exit 2; }
-    FEATURES="$FEATURES,cle-usb-test,cle-lab"
-    MEDIA=$BO_MEDIA_AUTORISE
     export BO_OTA_CANAL=lab BO_OTA_REDEMARRAGE=consenti
-    # BOUCHAUD_BLACKBOX_VOLUME_V1 : l'enregistreur de vol sur la cle A/B.
-    export BO_AB_BLACKBOX_MIO=${BO_AB_BLACKBOX_MIO:-32}
+    if [ "$PROFIL" = lab ]; then
+      FEATURES="$FEATURES,cle-usb-test,cle-lab"
+      MEDIA=$BO_MEDIA_AUTORISE
+      # BOUCHAUD_BLACKBOX_VOLUME_V1 : l'enregistreur de vol sur la cle A/B.
+      export BO_AB_BLACKBOX_MIO=${BO_AB_BLACKBOX_MIO:-32}
+    else
+      FEATURES="$FEATURES,installateur,cle-lab,lab-nvme"
+      export BOUCHAUD_NVME_SERIE=$BO_NVME_SERIE
+    fi
     # BOUCHAUD_SLOT_TAILLE_FIXE_V1 : les slots de la cle LAB en service
     # (107 Mio). Minimal comme complet : meme disposition, donc OTA possible.
     export BO_AB_SLOT_OCTETS=${BO_AB_SLOT_OCTETS:-112197632} ;;
@@ -61,7 +79,7 @@ esac
 # gzip (BOUCHAUD_RAMDISK_GZIP_V1) pour tenir dans le slot de 107 Mio.
 LAB_COMPLET=${BO_LAB_COMPLET:-0}
 if [ "$LAB_COMPLET" = 1 ]; then
-  [ "$PROFIL" = lab ] || { echo "TRIGKEY_AB_REFUSE lab_complet_hors_profil_lab" >&2; exit 2; }
+  [ "$PROFIL" != production ] || { echo "TRIGKEY_AB_REFUSE lab_complet_hors_profil_lab" >&2; exit 2; }
   [ -d "${BO_NATIF_LADYBIRD:-}" ] || { echo "TRIGKEY_AB_REFUSE lab_complet_sans_artefact_ladybird" >&2; exit 2; }
   export BO_LADYBIRD_UNIQUE=1
 fi
@@ -71,7 +89,7 @@ fi
 # essais et revient au slot sain). Lab seulement, liste fermee.
 BANC_AB=${BO_BANC_AB:-}
 if [ -n "$BANC_AB" ]; then
-  [ "$PROFIL" = lab ] || { echo "TRIGKEY_AB_REFUSE banc_ab_hors_profil_lab" >&2; exit 2; }
+  [ "$PROFIL" != production ] || { echo "TRIGKEY_AB_REFUSE banc_ab_hors_profil_lab" >&2; exit 2; }
   case "$BANC_AB" in
     banc-ab-panique) FEATURES="$FEATURES,$BANC_AB" ;;
     *) echo "TRIGKEY_AB_REFUSE banc_ab_inconnu $BANC_AB" >&2; exit 2 ;;
@@ -82,7 +100,7 @@ fi
 DIAG=${BO_DIAG_JALONS:-0}
 SHIM_FEATURES=()
 if [ "$DIAG" = 1 ]; then
-  [ "$PROFIL" = lab ] || { echo "TRIGKEY_AB_REFUSE diag_jalons_hors_profil_lab" >&2; exit 2; }
+  [ "$PROFIL" != production ] || { echo "TRIGKEY_AB_REFUSE diag_jalons_hors_profil_lab" >&2; exit 2; }
   FEATURES="$FEATURES,diag-jalons"
   SHIM_FEATURES=(--features diag-jalons)
 fi

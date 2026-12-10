@@ -250,6 +250,89 @@ pub const fn verdict(cle: bool, support: Support, identite: Identite, ambigu: bo
     }
 }
 
+// --- BOUCHAUD_LAB_NVME_V1 : le systeme de developpement INSTALLE --------------
+
+/// Ce qu'une image a le droit d'ecrire. Choisi a la COMPILATION.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Politique {
+    /// Image standard (production) : la regle ne change rien.
+    Libre,
+    /// `cle-usb-test` : aucun disque interne ; la seule cle USB autorisee.
+    CleUsb,
+    /// `lab-nvme` : le seul disque NVMe dont le numero de serie est grave dans
+    /// le noyau. Ni disque ATA, ni autre NVMe, ni aucun stockage USB.
+    NvmeInstalle,
+}
+
+/// Le verdict selon la politique de l'image. `identite` est celle du support
+/// vise (cle USB pour `CleUsb`, disque NVMe pour `NvmeInstalle`).
+pub const fn verdict_politique(
+    politique: Politique,
+    support: Support,
+    identite: Identite,
+    ambigu: bool,
+    classe: Classe,
+) -> Verdict {
+    match politique {
+        Politique::Libre => Verdict::Permis,
+        Politique::CleUsb => verdict(true, support, identite, ambigu, classe),
+        Politique::NvmeInstalle => match classe {
+            Classe::SansEffet => Verdict::Permis,
+            // Formatage, effacement, TRIM, micrologiciel : jamais, meme sur le
+            // disque autorise.
+            Classe::Interdite => Verdict::Refuse(Raison::CommandeInterdite),
+            Classe::Ecriture => match support {
+                Support::Nvme => match identite {
+                    Identite::Autorisee if ambigu => Verdict::Refuse(Raison::IdentiteAmbigue),
+                    Identite::Autorisee => Verdict::Permis,
+                    Identite::Etrangere => Verdict::Refuse(Raison::SupportNonAutorise),
+                    Identite::Inconnue => Verdict::Refuse(Raison::IdentiteIncertaine),
+                },
+                Support::Ata => Verdict::Refuse(Raison::DisqueInterne),
+                Support::Usb => Verdict::Refuse(Raison::SupportNonAutorise),
+            },
+        },
+    }
+}
+
+/// Longueur du numero de serie dans `Identify Controller` (octets 4..24).
+pub const SERIE_NVME_OCTETS: usize = 20;
+
+/// Le numero de serie autorise, tel que grave a la construction. `None` pour un
+/// texte absent, vide, trop long, borde d'espaces ou non imprimable : rien
+/// n'est alors inscriptible.
+pub const fn serie_autorisee(texte: Option<&str>) -> Option<&str> {
+    let Some(t) = texte else { return None };
+    let o = t.as_bytes();
+    if o.is_empty() || o.len() > SERIE_NVME_OCTETS || o[0] == b' ' || o[o.len() - 1] == b' ' {
+        return None;
+    }
+    let mut i = 0;
+    while i < o.len() {
+        if o[i] < 0x20 || o[i] > 0x7E {
+            return None;
+        }
+        i += 1;
+    }
+    Some(t)
+}
+
+/// L'identite d'un disque NVMe d'apres son champ numero de serie, comparaison
+/// EXACTE apres retrait du bourrage (espaces et octets nuls).
+pub fn identite_nvme(champ: &[u8], autorisee: Option<&str>) -> Identite {
+    if champ.len() < SERIE_NVME_OCTETS {
+        return Identite::Inconnue;
+    }
+    let champ = &champ[..SERIE_NVME_OCTETS];
+    let bourrage = |c: &u8| *c == b' ' || *c == 0;
+    let Some(debut) = champ.iter().position(|c| !bourrage(c)) else { return Identite::Inconnue };
+    let fin = champ.iter().rposition(|c| !bourrage(c)).unwrap_or(debut);
+    match autorisee {
+        Some(a) if a.as_bytes() == &champ[debut..=fin] => Identite::Autorisee,
+        _ => Identite::Etrangere,
+    }
+}
+
 // --- L'identite du support autorise --------------------------------------------
 
 /// Le GUID de disque autorise, tel que grave a la construction : 32 chiffres

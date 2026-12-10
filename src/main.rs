@@ -54,7 +54,13 @@ mod wasm;
 /// Version courante de Bouchaud OS.
 pub const VERSION: &str = "0.35.0";
 /// Profil de construction, tel qu'affiche (badge, `uname`, telemetrie).
-pub const PROFIL: &str = if cfg!(feature = "cle-lab") { "LAB" } else { "production" };
+pub const PROFIL: &str = if cfg!(feature = "lab-nvme") {
+    "LAB-NVME"
+} else if cfg!(feature = "cle-lab") {
+    "LAB"
+} else {
+    "production"
+};
 /// Nom du systeme.
 pub const OS_NAME: &str = "Bouchaud OS";
 
