@@ -4,6 +4,25 @@ Le système de référence démarre sur une **clé USB A/B**. Le Ryzen 7 5800H e
 
 La dernière installation observée a écrit le slot inactif, vérifié le contenu, démarré `0d1be736` et confirmé sa santé. Le slot B contient `cdb228a4`. Pour retrouver la séquence exacte et le verdict, consulter le [journal physique](TRIGKEY_CAMPAIGN.md). Pour le choix du slot et la distinction entre rollback local et nouvelle installation signée, consulter la [politique de récupération](UPDATE_RECOVERY.md). Le [guide de première utilisation](TRIGKEY_PREMIERE_UTILISATION.md) décrit le parcours du laboratoire.
 
+## Qualification virtuelle de l'installation (2026-12-10, `e59ea691`, PHYSICAL=NOT_RUN)
+
+Sur NVMe virtuel (QEMU/OVMF), image de production :
+
+| Essai | Banc | Résultat |
+|---|---|---|
+| Installation sur disque vierge, démarrage sans la clé | `run_installation_qemu.py` | `PASS` |
+| Disque portant un autre système : rien d'écrit sans la phrase EFFACER | `run_installation_qemu.py --etranger` | `PASS` |
+| Partition d'état à travers coupures et changement de slot | `run_state_ab.sh` | `PASS` |
+| Installateur hôte : relecture, réinstallation, montage abîmé puis réparé | `run_installe_ssd_qemu.sh` | `PASS` |
+| Noyau qui panique ou gèle, métadonnées abîmées, santé jamais confirmée, mise à jour, récupération | `run_ab_rollback.sh` (`panique`, `gel`, `meta-0`, `meta-2`, `sante-ko`, `mise-a-jour`, `recovery-rollback`, `echecs-repetes`) | 8/8 `PASS` |
+
+**Ce qui bloque une installation permanente pilotable.** L'image installable est
+l'image de **production** : ni BRDP, ni mises à jour signées LAB, ni boîte
+noire. L'image **LAB** les porte, mais met tous les disques internes en lecture
+seule (`cle-usb-test`). Installer un système LAB sur le NVMe demande d'étendre
+la règle d'écriture à un NVMe portant le GUID autorisé : c'est un changement de
+garde de sécurité, à décider avant d'écrire sur le vrai disque.
+
 ## Dossier technique des phases de novembre
 
 Les verdicts ci-dessous sont ceux des bancs à leur date. Les procédures d’installation sur image disque concernent un support dédié de test. Le support employé pour les campagnes physiques est la clé USB identifiée. [Protections de la clé](TRIGKEY_CLE_USB_TEST.md)
