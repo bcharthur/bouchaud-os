@@ -73,14 +73,6 @@ use super::session::{self, FileCommandes, ModeEvenements, LIGNE_TROP_LONGUE};
 /// noire, jamais renvoye sur le fil.
 const JETON: Option<&str> = option_env!("BOUCHAUD_DEBUG_TOKEN");
 
-/// BOUCHAUD_LAB_CANDIDAT_DEFAILLANT_V1 : un candidat `banc-ab-panique` n'atteint
-/// jamais ce serveur. Sans cette ancre le compilateur elimine le jeton, et la
-/// garde `image_sans_brdp` du labo refuse l'image qu'on veut justement essayer
-/// (meme raison que `GUID_AUTORISE_ANCRE`).
-#[cfg(feature = "banc-ab-panique")]
-#[used]
-static JETON_ANCRE: Option<&str> = JETON;
-
 /// Le jeton LAB (vide hors image de laboratoire). Ne sort JAMAIS : il ne
 /// sert qu'a calculer des HMAC.
 pub(crate) fn jeton() -> &'static [u8] { JETON.unwrap_or("").as_bytes() }
