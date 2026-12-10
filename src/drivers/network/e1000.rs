@@ -8,7 +8,7 @@
 //! passe mal, le reste du systeme n'est pas affecte.
 
 use core::ptr::{read_volatile, write_volatile};
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use crate::drivers::anneau_rx as anneau;
 use crate::arch::x86_64::pci;
 use crate::drivers::rtl8168;
@@ -106,10 +106,23 @@ static mut TX_ANNEAU_PLEIN: u64 = 0;
 const ATTENTE_TX: u32 = 20_000;
 
 /// Nombre d'emissions abandonnees faute de descripteur libre.
-/// Le Wi-Fi porte-t-il le trafic ? Oui quand il est connecte et que l'Ethernet n'a pas de lien.
+/// Le Wi-Fi porte-t-il le trafic ? Oui quand il est connecte et que l'Ethernet
+/// n'a pas de lien, ou qu'on l'a demande (`net::bascule`).
 fn wifi_actif() -> bool {
-    crate::drivers::iwx::pilote::wifi_connecte() && !(rtl8168::is_ready() && rtl8168::link_up())
+    crate::drivers::iwx::pilote::wifi_connecte()
+        && (wifi_prefere() || !(rtl8168::is_ready() && rtl8168::link_up()))
 }
+
+static PREFERE_WIFI: AtomicBool = AtomicBool::new(false);
+static VOIE_PILOTAGE: AtomicBool = AtomicBool::new(false);
+/// Trames de la pile normale parties et arrivees par la radio : la preuve que
+/// le trafic l'emprunte vraiment.
+static WIFI_TX: AtomicU64 = AtomicU64::new(0);
+static WIFI_RX: AtomicU64 = AtomicU64::new(0);
+
+pub fn prefere_wifi(oui: bool) { PREFERE_WIFI.store(oui, Ordering::Release) }
+pub fn wifi_prefere() -> bool { PREFERE_WIFI.load(Ordering::Acquire) }
+pub fn compteurs_wifi() -> (u64, u64) { (WIFI_TX.load(Ordering::Relaxed), WIFI_RX.load(Ordering::Relaxed)) }
 
 pub fn tx_anneau_plein() -> u64 {
     unsafe { TX_ANNEAU_PLEIN }.saturating_add(rtl8168::tx_anneau_plein())
@@ -188,6 +201,10 @@ pub fn is_ready() -> bool {
 /// Adresse MAC lue sur la carte.
 pub fn mac() -> [u8; 6] {
     if wifi_actif() { return crate::drivers::iwx::pilote::wifi_mac(); }
+    mac_filaire()
+}
+
+pub fn mac_filaire() -> [u8; 6] {
     if rtl8168::is_ready() { rtl8168::mac() } else { unsafe { MAC } }
 }
 
@@ -344,7 +361,11 @@ pub fn link_up() -> bool {
 /// Emet une trame Ethernet complete. Renvoie false si non prete/trop grande.
 pub fn send(frame: &[u8]) -> bool {
     let _anneau = ANNEAU_TX.lock();
-    if wifi_actif() { return crate::drivers::iwx::pilote::wifi_envoie(frame); }
+    if wifi_actif() {
+        let parti = crate::drivers::iwx::pilote::wifi_envoie(frame);
+        if parti { WIFI_TX.fetch_add(1, Ordering::Relaxed); }
+        return parti;
+    }
     if rtl8168::is_ready() { return rtl8168::send(frame); }
     unsafe {
         if !READY || frame.is_empty() || frame.len() > BUF { return false; }
@@ -397,10 +418,35 @@ pub fn send(frame: &[u8]) -> bool {
     }
 }
 
+/// Emet par la carte filaire quoi que fasse le Wi-Fi : c'est la voie du
+/// pilotage. Le Wi-Fi n'existe que sur la machine physique, dont la carte
+/// filaire est la RTL8168.
+pub fn send_filaire(frame: &[u8]) -> bool {
+    if !wifi_actif() {
+        return send(frame);
+    }
+    let _anneau = ANNEAU_TX.lock();
+    rtl8168::is_ready() && rtl8168::send(frame)
+}
+
+/// La derniere trame rendue par `receive` vient-elle du cable alors qu'Internet
+/// passe par le Wi-Fi ? Elle ne concerne alors que le pilotage. N'a de sens que
+/// pour l'unique lecteur, le drainage.
+pub fn derniere_trame_est_du_pilotage() -> bool { VOIE_PILOTAGE.load(Ordering::Relaxed) }
+
 /// Tente de recevoir une trame ; copie dans `out`, renvoie sa longueur.
 pub fn receive(out: &mut [u8]) -> Option<usize> {
     let _anneau = ANNEAU_RX.lock();
-    if wifi_actif() { return crate::drivers::iwx::pilote::wifi_recoit(out); }
+    // La radio d'abord ; puis la carte filaire, qui reste lue pour le pilotage.
+    let wifi = wifi_actif();
+    if wifi {
+        if let Some(n) = crate::drivers::iwx::pilote::wifi_recoit(out) {
+            WIFI_RX.fetch_add(1, Ordering::Relaxed);
+            VOIE_PILOTAGE.store(false, Ordering::Relaxed);
+            return Some(n);
+        }
+    }
+    VOIE_PILOTAGE.store(wifi, Ordering::Relaxed);
     if rtl8168::is_ready() { return rtl8168::receive(out); }
     unsafe {
         if !READY { return None; }

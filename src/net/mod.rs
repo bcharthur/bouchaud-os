@@ -17,6 +17,7 @@
 // Couches OSI.
 /// Choix du resolveur DNS remis au navigateur, pur : voir `resolveur.rs`.
 pub mod wifi;
+pub mod bascule;
 pub mod resolveur;
 pub mod link;
 pub mod internet;
@@ -757,6 +758,7 @@ fn veilleur_de_lien() -> ! {
         crate::kernel::task::sleep_ticks(
             crate::kernel::timer::ms_to_ticks(PERIODE_LIEN_MS),
         );
+        bascule::surveille();
         let lien = e1000::link_up();
         verifie_la_reception();
         let etat = etat_demarrage();
@@ -1901,6 +1903,12 @@ fn draine_verrouille() -> usize {
         DRAIN_TRAMES.fetch_add(1, OrdreCompteur::Relaxed);
         crate::net::chronologie::note(&crate::net::chronologie::RX_TRAMES);
         TRAMES_ROUTEES.fetch_add(1, OrdreCompteur::Relaxed);
+        // BOUCHAUD_NET_BASCULE_V1 : Internet est sur le Wi-Fi ; une trame du
+        // cable va au debugger seulement, jamais a la pile normale.
+        if e1000::derniere_trame_est_du_pilotage() {
+            let _ = crate::net::diag_distant::trie(&buf[..n]);
+            continue;
+        }
         route_trame(&buf[..n]);
     }
     if crate::net::rx_recuperation::verdict_du() {

@@ -616,8 +616,8 @@ fn la_verification_ota_est_une_action_controlee_et_l_etat_ne_l_est_pas() {
 #[test]
 fn les_commandes_radio_sont_bornees_et_la_cle_ne_circule_pas_en_clair() {
     assert_eq!(analyse(br#"{"cmd":"radio status"}"#), Ok(Commande::RadioStatus));
-    assert_eq!(analyse(br#"{"cmd":"radio action","n":8}"#), Ok(Commande::RadioAction { n: 8 }));
-    for refusee in [&br#"{"cmd":"radio action","n":0}"#[..], br#"{"cmd":"radio action","n":9}"#, br#"{"cmd":"radio action"}"#] {
+    assert_eq!(analyse(br#"{"cmd":"radio action","n":10}"#), Ok(Commande::RadioAction { n: 10 }));
+    for refusee in [&br#"{"cmd":"radio action","n":0}"#[..], br#"{"cmd":"radio action","n":11}"#, br#"{"cmd":"radio action"}"#] {
         assert!(analyse(refusee).is_err());
     }
     let ligne = format!(r#"{{"cmd":"wifi provision","ssid":"4d61","pmk":"{}"}}"#, "ab".repeat(32));

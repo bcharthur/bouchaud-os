@@ -261,7 +261,7 @@ fn emet_vers(charge: &[u8], source: [u8; 4], destination: [u8; 4], mac_dst: [u8;
     let Some(n) = ethernet::build_frame(
         &mut trame,
         mac_dst,
-        crate::drivers::e1000::mac(),
+        crate::drivers::e1000::mac_filaire(),
         ethernet::ETHERTYPE_IPV4,
         &ip_paquet[..n_ip],
     ) else {
@@ -269,7 +269,7 @@ fn emet_vers(charge: &[u8], source: [u8; 4], destination: [u8; 4], mac_dst: [u8;
         return false;
     };
 
-    if !crate::drivers::e1000::send(&trame[..n]) {
+    if !crate::drivers::e1000::send_filaire(&trame[..n]) {
         ABANDONS.fetch_add(1, Ordering::Relaxed);
         return false;
     }

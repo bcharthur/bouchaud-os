@@ -135,7 +135,7 @@ impl smoltcp::phy::TxToken for JetonTx {
         let n = taille.min(TRAME_MAX);
         let r = f(&mut tampon[..n]);
         TX_TENTEES.fetch_add(1, Ordering::Relaxed);
-        if crate::drivers::e1000::send(&tampon[..n]) {
+        if crate::drivers::e1000::send_filaire(&tampon[..n]) {
             TX_ACCEPTEES.fetch_add(1, Ordering::Relaxed);
         }
         r

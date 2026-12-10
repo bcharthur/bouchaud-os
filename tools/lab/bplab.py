@@ -1135,7 +1135,10 @@ def fait_travailleur(args) -> int:
 # ---------------------------------------------------------------------------
 
 ACTIONS_RADIO = ("wifi-demarre", "wifi-diag", "wifi-scan", "wifi-connecte",
-                 "wifi-trafic", "bt-demarre", "bt-scan", "bt-diag")
+                 "wifi-trafic", "bt-demarre", "bt-scan", "bt-diag",
+                 "wifi-internet", "ethernet-internet")
+# `tout` s'arrete avant la bascule : elle change la voie d'Internet 15 minutes.
+ACTIONS_TOUT = ACTIONS_RADIO[:8]
 
 
 def identifiants_wifi() -> tuple[str, str] | None:
@@ -1185,7 +1188,7 @@ def fait_radio(args) -> int:
     print(json.dumps(etat, ensure_ascii=False))
     if args.action == "etat":
         return 0
-    noms = ACTIONS_RADIO if args.action == "tout" else (args.action,)
+    noms = ACTIONS_TOUT if args.action == "tout" else (args.action,)
     resultats = []
     for nom in noms:
         # Sans connexion, l'essai de trafic ne mesurerait rien.

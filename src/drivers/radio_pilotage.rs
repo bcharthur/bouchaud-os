@@ -17,12 +17,16 @@ use crate::drivers::bluetooth;
 use crate::drivers::iwx::pilote as wifi;
 use crate::kernel::sync::SleepMutex;
 
-pub const ACTIONS: [&str; 8] = [
+pub const ACTIONS: [&str; 10] = [
     "wifi-demarre", "wifi-diag", "wifi-scan", "wifi-connecte",
     "wifi-trafic", "bt-demarre", "bt-scan", "bt-diag",
+    "wifi-internet", "ethernet-internet",
 ];
 
-/// Action en cours (1..=8), 0 si aucune.
+/// Duree de la bascule Internet par Wi-Fi, apres laquelle Ethernet reprend.
+const DUREE_BASCULE_MS: u64 = 15 * 60 * 1000;
+
+/// Action en cours (numero dans `ACTIONS`, a partir de 1), 0 si aucune.
 static EN_COURS: AtomicU8 = AtomicU8::new(0);
 /// Nombre d'actions terminees : le client sait que le releve est le sien.
 static TERMINEES: AtomicU32 = AtomicU32::new(0);
@@ -46,7 +50,7 @@ pub fn provisionne_deja() -> bool {
     IDENTIFIANTS.try_lock().map_or(true, |i| i.is_some())
 }
 
-/// Lance l'action `n` (1..=8). `false` si une autre tourne ou si le fil est refuse.
+/// Lance l'action `n` (a partir de 1). `false` si une autre tourne ou si le fil est refuse.
 pub fn lance(n: u8) -> bool {
     if n == 0 || n as usize > ACTIONS.len() {
         return false;
@@ -124,8 +128,38 @@ fn execute(n: u8) -> (bool, String) {
             Err(e) => (false, alloc::format!("scan : {:?}\n{}", e, bluetooth::pilote::resume())),
         },
         8 => (true, bluetooth::pilote::resume()),
+        9 => internet_par_wifi(),
+        10 => {
+            crate::net::bascule::vers_ethernet();
+            (true, String::from("Internet par Ethernet"))
+        }
         _ => (false, String::from("action inconnue")),
     }
+}
+
+/// Passe Internet sur le Wi-Fi puis exerce toute la chaine par la pile normale :
+/// ARP, DNS, TCP, TLS verifie, HTTP. Les compteurs de la radio prouvent la voie.
+fn internet_par_wifi() -> (bool, String) {
+    use crate::net::preuve_internet as preuve;
+    if let Err(e) = crate::net::bascule::vers_wifi(DUREE_BASCULE_MS) {
+        return (false, String::from(e));
+    }
+    let (tx0, rx0) = crate::drivers::e1000::compteurs_wifi();
+    if !preuve::lance() {
+        return (false, String::from("preuve Internet deja en cours ou refusee"));
+    }
+    let fin = crate::kernel::timer::monotonic_ms() + 60_000;
+    while preuve::releve().en_cours && crate::kernel::timer::monotonic_ms() < fin {
+        crate::kernel::task::sleep_ticks(20);
+    }
+    let r = preuve::releve();
+    let (tx, rx) = crate::drivers::e1000::compteurs_wifi();
+    let texte = alloc::format!(
+        "chaine_ok={} etape={} premier_echec={}\narp={} dns={} ({} ms) tcp80={} tcp443={} tls={} certificat_verifie={} http={} octets={}\ntrames par la radio pendant l'essai : emises={} recues={}\nbascule de {} min puis retour a Ethernet",
+        r.chaine_ok, preuve::etape_nom(r.etape), preuve::echec_nom(r.premier_echec),
+        r.arp_ok, r.dns_ok, r.dns_ms, r.tcp80_ok, r.tcp443_ok, r.tls_ok, r.tls_trusted && r.tls_hostname_ok,
+        r.http_status, r.http_raw, tx - tx0, rx - rx0, DUREE_BASCULE_MS / 60_000);
+    (r.chaine_ok && rx > rx0, texte)
 }
 
 /// DHCPDISCOVER emis et OFFER recue PAR LA RADIO, Ethernet restant en place.

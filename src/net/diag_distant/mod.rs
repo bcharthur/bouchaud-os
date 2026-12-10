@@ -163,13 +163,38 @@ pub fn reseau_bail() -> Option<(u8, [u8; 4])> {
     if ip_bail() == [0, 0, 0, 0] {
         return None;
     }
-    let prefixe = crate::net::dhcp::options::longueur_prefixe(crate::net::masque()).unwrap_or(32);
-    Some((prefixe as u8, crate::net::gateway()))
+    let (masque, passerelle) = if BAIL_FIGE.load(Ordering::Acquire) != 0 {
+        let m = MASQUE_PASSERELLE_FIGES.load(Ordering::Relaxed);
+        (((m >> 32) as u32).to_be_bytes(), (m as u32).to_be_bytes())
+    } else {
+        (crate::net::masque(), crate::net::gateway())
+    };
+    let prefixe = crate::net::dhcp::options::longueur_prefixe(masque).unwrap_or(32);
+    Some((prefixe as u8, passerelle))
+}
+
+static BAIL_FIGE: AtomicU64 = AtomicU64::new(0);
+static MASQUE_PASSERELLE_FIGES: AtomicU64 = AtomicU64::new(0);
+
+/// BOUCHAUD_NET_BASCULE_V1 : la pile normale part sur le Wi-Fi et va changer
+/// d'adresse ; le pilotage garde le bail filaire.
+pub fn fige_bail(ip: [u8; 4], masque: [u8; 4], passerelle: [u8; 4]) {
+    let m = (u32::from_be_bytes(masque) as u64) << 32 | u32::from_be_bytes(passerelle) as u64;
+    MASQUE_PASSERELLE_FIGES.store(m, Ordering::Relaxed);
+    BAIL_FIGE.store(u32::from_be_bytes(ip) as u64, Ordering::Release);
+}
+
+pub fn libere_bail() {
+    BAIL_FIGE.store(0, Ordering::Release);
 }
 
 /// BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : l'adresse du bail DHCP en cours, ou
 /// `[0; 4]`. Jamais une adresse de repli compilee : un bail reel seulement.
 pub fn ip_bail() -> [u8; 4] {
+    let fige = BAIL_FIGE.load(Ordering::Acquire);
+    if fige != 0 {
+        return (fige as u32).to_be_bytes();
+    }
     if crate::net::bail_obtenu() { crate::net::our_ip() } else { [0, 0, 0, 0] }
 }
 
