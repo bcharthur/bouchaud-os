@@ -2,6 +2,19 @@
 
 Branche `claude/beta-next-20261210`. Niveaux : **implémenté → compilé → HOST (simulation) → PHYSICAL**. Chaque section dit son niveau.
 
+## 2026-12-10 (nuit) : Internet et Ladybird par le Wi-Fi (PHYSICAL, `302b324c`)
+
+| Étape | Résultat |
+|---|---|
+| Mise à jour OTA A/B `456eade7` (slot A) → `302b324c` (slot B), nouvel identifiant de démarrage, santé confirmée | PHYSICAL `PASS` |
+| Connexion WPA2, 5 GHz | PHYSICAL `PASS` |
+| Coupure provoquée (`wifi-coupe`), reconnexion automatique | PHYSICAL `PASS` (moins de 10 s) |
+| Internet par la radio : ARP, DNS (9 ms), TCP 80/443, TLS certificat vérifié, HTTP 200 | PHYSICAL `PASS` |
+| Ladybird charge Wikipédia en HTTPS par la radio (trames radio 30 → 1424 émises, 42 → 1489 reçues), pilotage resté sur Ethernet | PHYSICAL `PASS` |
+| Redémarrage piloté, retour en 40 s | PHYSICAL `PASS` |
+| Reconnexion après redémarrage | `NOT_RUN` : un démarrage sur clé USB n'a pas de partition d'état montée ; la persistance n'existe que sur un système installé |
+| Appairage Bluetooth, HID | `NOT_RUN` : aucun périphérique à nous disponible |
+
 ## 2026-12-10 (soir) : Wi-Fi et Bluetooth scannent sur le Trigkey (PHYSICAL)
 
 Image LAB flashée une fois (`a40672d6`), puis trois mises à jour OTA A/B par la box, toutes `CANDIDAT_SAIN` / `QUALIFIE_PHYSIQUE`, jusqu'à `9fc16259`. Relevés par `bplab radio tout` :
