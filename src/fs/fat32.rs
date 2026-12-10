@@ -602,6 +602,8 @@ impl<'a, S: Support> Volume<'a, S> {
             // pointer une taille nulle sur un amas alloue, que rien ne
             // libererait jamais.
             (0u32, 0u32)
+        } else if let Some(premier) = self.ecrit_contigu(donnees)? {
+            (premier, 0u32)
         } else {
             let premier = self.alloue()?;
             let mut courant = premier;
@@ -632,6 +634,72 @@ impl<'a, S: Support> Volume<'a, S> {
             donnees.len() as u32,
         ));
         self.ajoute_entrees(parent, &entrees)
+    }
+
+    /// Chemin rapide d'un volume neuf : les amas libres sont contigus a partir
+    /// du curseur, donc les donnees partent par grands transferts et la chaine
+    /// FAT est ecrite en une passe par copie. Rend `None` (rien n'est ecrit)
+    /// quand la plage n'est pas entierement libre : l'appelant retombe alors
+    /// sur l'allocation amas par amas.
+    fn ecrit_contigu(&mut self, donnees: &[u8]) -> Result<Option<u32>, Erreur> {
+        if self.libres.is_none() {
+            return Ok(None);
+        }
+        let octets_secteur = self.params.octets_par_secteur as usize;
+        let octets_amas = self.params.octets_par_amas() as usize;
+        let n = donnees.len().div_ceil(octets_amas) as u32;
+        let premier = self.curseur.max(PREMIER_AMAS);
+        let Some(fin) = premier.checked_add(n) else { return Ok(None) };
+        if fin > self.params.amas + PREMIER_AMAS || n > self.libres.unwrap_or(0) {
+            return Ok(None);
+        }
+        let par_secteur = self.params.octets_par_secteur / 4;
+        let s0 = self.params.secteurs_reserves + premier / par_secteur;
+        let s1 = self.params.secteurs_reserves + (fin - 1) / par_secteur;
+        let nb = (s1 - s0 + 1) as usize;
+        let mut table = vec![0u8; nb * octets_secteur];
+        self.lit_secteur(s0, &mut table)?;
+        let decalage_entree = |amas: u32| ((amas / par_secteur - premier / par_secteur) as usize * octets_secteur)
+            + (amas % par_secteur) as usize * 4;
+        for amas in premier..fin {
+            let o = decalage_entree(amas);
+            let v = u32::from_le_bytes([table[o], table[o + 1], table[o + 2], table[o + 3]]) & 0x0FFF_FFFF;
+            if v != 0 {
+                return Ok(None);
+            }
+        }
+        for amas in premier..fin {
+            let o = decalage_entree(amas);
+            let suivant = if amas + 1 == fin { FIN_DE_CHAINE } else { amas + 1 };
+            let ancien = u32::from_le_bytes([table[o], table[o + 1], table[o + 2], table[o + 3]]);
+            let valeur = (ancien & 0xF000_0000) | (suivant & 0x0FFF_FFFF);
+            table[o..o + 4].copy_from_slice(&valeur.to_le_bytes());
+        }
+
+        const LOT: usize = 1024 * 1024;
+        let debut = self.params.secteur_de_l_amas(premier);
+        let mut ecrits = 0usize;
+        let mut secteur = debut;
+        while ecrits < donnees.len() {
+            let fin_lot = (ecrits + LOT).min(donnees.len());
+            let utile = &donnees[ecrits..fin_lot];
+            let rempli = utile.len().div_ceil(octets_amas) * octets_amas;
+            if rempli == utile.len() {
+                self.ecrit_secteur(secteur, utile)?;
+            } else {
+                let mut tampon = vec![0u8; rempli];
+                tampon[..utile.len()].copy_from_slice(utile);
+                self.ecrit_secteur(secteur, &tampon)?;
+            }
+            secteur += (rempli / octets_secteur) as u32;
+            ecrits = fin_lot;
+        }
+        for copie in 0..self.params.fats {
+            self.ecrit_secteur(s0 + copie * self.params.secteurs_par_fat, &table)?;
+        }
+        self.curseur = fin;
+        self.libres = self.libres.map(|l| l.saturating_sub(n));
+        Ok(Some(premier))
     }
 
     fn ecrit_amas(&mut self, amas: u32, donnees: &[u8]) -> Result<(), Erreur> {

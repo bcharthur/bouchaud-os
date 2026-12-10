@@ -93,6 +93,7 @@ pub fn avant_le_bureau() {
             continue;
         }
         let touche = evenement.logique;
+        crate::serial_println!("BOUCHAUD_INSTALLATEUR_TOUCHE unicode={}", evenement.unicode);
         let caractere = match touche {
             Key::Char(c) => Some((c as char).to_ascii_uppercase()),
             _ => None,
