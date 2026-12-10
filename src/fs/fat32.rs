@@ -378,9 +378,34 @@ pub struct Volume<'a, S: Support> {
     /// Amas encore libres, ou `None` quand on ne le sait pas -- un volume
     /// ouvert sans avoir ete formate ici, par exemple.
     libres: Option<u32>,
+    /// Premier amas du dernier fichier ecrit par le chemin contigu.
+    dernier_contigu: Option<u32>,
 }
 
 impl<'a, S: Support> Volume<'a, S> {
+    /// Relit le dernier fichier ecrit et le compare a `donnees`. Rend `Ok(false)`
+    /// au premier octet different, et `Ok(true)` aussi quand le fichier n'a pas
+    /// ete ecrit d'un seul tenant (rien a comparer par ce chemin).
+    pub fn verifie_dernier(&mut self, donnees: &[u8]) -> Result<bool, Erreur> {
+        let Some(premier) = self.dernier_contigu.take() else { return Ok(true) };
+        const LOT: usize = 1024 * 1024;
+        let secteur = self.params.octets_par_secteur as usize;
+        let mut sect = self.params.secteur_de_l_amas(premier);
+        let mut tampon = vec![0u8; LOT];
+        let mut fait = 0usize;
+        while fait < donnees.len() {
+            let n = (donnees.len() - fait).min(LOT);
+            let lu = n.div_ceil(secteur) * secteur;
+            self.lit_secteur(sect, &mut tampon[..lu])?;
+            if tampon[..n] != donnees[fait..fait + n] {
+                return Ok(false);
+            }
+            sect += (lu / secteur) as u32;
+            fait += n;
+        }
+        Ok(true)
+    }
+
     fn lit_secteur(&mut self, secteur: u32, sortie: &mut [u8]) -> Result<(), Erreur> {
         if self.support.lit(self.decalage + secteur as u64, sortie) {
             Ok(())
@@ -699,6 +724,7 @@ impl<'a, S: Support> Volume<'a, S> {
         }
         self.curseur = fin;
         self.libres = self.libres.map(|l| l.saturating_sub(n));
+        self.dernier_contigu = Some(premier);
         Ok(Some(premier))
     }
 
@@ -870,7 +896,7 @@ pub fn formate<'a, S: Support>(
     }
 
     let mut volume =
-        Volume { support, decalage, params, curseur: PREMIER_AMAS, libres: None };
+        Volume { support, decalage, params, curseur: PREMIER_AMAS, libres: None, dernier_contigu: None };
 
     // La FAT d'abord, entierement remise a zero. Ne pas l'effacer laisserait
     // les chaines de l'ancien systeme de fichiers, et le premier fichier
@@ -992,5 +1018,5 @@ pub fn ouvre<'a, S: Support>(
         return Err(Erreur::SecteurInvalide);
     }
     let params = Parametres { amas, premier_secteur_donnees, ..params };
-    Ok(Volume { support, decalage, params, curseur: PREMIER_AMAS, libres: None })
+    Ok(Volume { support, decalage, params, curseur: PREMIER_AMAS, libres: None, dernier_contigu: None })
 }

@@ -5,6 +5,9 @@ import socket
 import subprocess
 import sys
 import tempfile
+import uuid
+import zlib
+import struct
 import time
 from pathlib import Path
 
@@ -13,6 +16,42 @@ CODE = OVMF / "OVMF_CODE_4M.fd"
 VARS = OVMF / "OVMF_VARS_4M.fd"
 NVME_GIO = int(os.environ.get("BO_INSTALL_NVME_GIO", "8"))
 ATTENTE = int(os.environ.get("BO_INSTALL_ATTENTE_S", "600"))
+
+
+def gpt_etrangere(chemin: Path, gio: int) -> None:
+    secteurs = (gio << 30) // 512
+    with open(chemin, "r+b") as f:
+        mbr = bytearray(512)
+        mbr[446 + 4] = 0xEE
+        struct.pack_into("<II", mbr, 446 + 8, 1, min(secteurs - 1, 0xFFFFFFFF))
+        mbr[510:512] = b"\x55\xaa"
+        f.write(mbr)
+        entree = bytearray(128)
+        entree[0:16] = uuid.UUID("EBD0A0A2-B9E5-4433-87C0-68B6B72699C7").bytes_le
+        entree[16:32] = uuid.uuid4().bytes_le
+        struct.pack_into("<QQQ", entree, 32, 2048, 2048 + (1 << 21) - 1, 0)
+        entree[56:56 + 2 * 7] = "Windows".encode("utf-16-le")
+        table = bytes(entree) + bytes(128 * 127)
+        crc_table = zlib.crc32(table) & 0xFFFFFFFF
+        premier_utilisable, dernier_utilisable = 34, secteurs - 34
+
+        def entete(lba, autre, table_lba):
+            h = bytearray(92)
+            h[0:8] = b"EFI PART"
+            struct.pack_into("<IIIIQQQQ", h, 8, 0x10000, 92, 0, 0, lba, autre,
+                             premier_utilisable, dernier_utilisable)
+            h[56:72] = uuid.uuid4().bytes_le if False else bytes(range(16))
+            struct.pack_into("<QIII", h, 72, table_lba, 128, 128, crc_table)
+            struct.pack_into("<I", h, 16, zlib.crc32(bytes(h)) & 0xFFFFFFFF)
+            return bytes(h) + bytes(512 - 92)
+
+        f.seek(512)
+        f.write(entete(1, secteurs - 1, 2))
+        f.write(table)
+        f.seek((secteurs - 33) * 512)
+        f.write(table)
+        f.seek((secteurs - 1) * 512)
+        f.write(entete(secteurs - 1, 1, secteurs - 33))
 
 
 class Machine:
@@ -101,6 +140,9 @@ def main() -> int:
     nvme = travail / "interne.img"
     with open(nvme, "wb") as f:
         f.truncate(NVME_GIO << 30)
+    etranger = "--etranger" in sys.argv
+    if etranger:
+        gpt_etrangere(nvme, NVME_GIO)
     vars1 = travail / "vars1.fd"
     shutil.copyfile(VARS, vars1)
     m1 = Machine(travail, "installation", [
@@ -116,7 +158,15 @@ def main() -> int:
     m1.touche("i")
     time.sleep(1)
     m1.capture(str(travail / "confirmation.ppm"))
-    m1.texte("installer")
+    if etranger:
+        m1.texte("installer")
+        m1.touche("ret")
+        time.sleep(2)
+        if "BOUCHAUD_INSTALL_TABLE_OK" in m1.contenu():
+            echec("un disque etranger a ete ecrase sans la phrase EFFACER", m1)
+        m1.texte("effacer")
+    else:
+        m1.texte("installer")
     m1.capture(str(travail / "saisie.ppm"))
     m1.touche("ret")
     time.sleep(2)
@@ -155,7 +205,7 @@ def main() -> int:
     if not verdict:
         echec("demarrage sans la cle", m2)
     m2.arrete()
-    print("INSTALLATION_QEMU_OK demarrage_sans_cle=1 PHYSICAL=NOT_RUN")
+    print("INSTALLATION_QEMU_OK demarrage_sans_cle=1 etranger=%d PHYSICAL=NOT_RUN" % etranger)
     print("journaux:", travail)
     return 0
 

@@ -642,3 +642,25 @@ fn de_gros_fichiers_successifs_se_relisent_octet_pour_octet() {
         assert_ne!(a.amas, b.amas);
     }
 }
+
+#[test]
+fn la_relecture_confirme_un_fichier_intact_et_refuse_un_octet_altere() {
+    let secteurs = 64 * 1024 * 1024 / 512u64;
+    let mut disque = Disque::neuf(secteurs, 512);
+    let donnees: Vec<u8> = (0..2_500_000u32).map(|i| (i % 241) as u8).collect();
+    {
+        let mut v = formate(&mut disque, 0, secteurs, "VERIF", 1).unwrap();
+        let racine = v.racine();
+        v.ecrit_fichier(racine, "ramdisk", &donnees).unwrap();
+        assert_eq!(v.verifie_dernier(&donnees), Ok(true));
+    }
+    let mut disque2 = Disque::neuf(secteurs, 512);
+    {
+        let mut v = formate(&mut disque2, 0, secteurs, "VERIF", 1).unwrap();
+        let racine = v.racine();
+        v.ecrit_fichier(racine, "ramdisk", &donnees).unwrap();
+        let mut faux = donnees.clone();
+        faux[1_234_567] ^= 0x40;
+        assert_eq!(v.verifie_dernier(&faux), Ok(false));
+    }
+}

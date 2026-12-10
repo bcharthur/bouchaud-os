@@ -67,6 +67,8 @@ pub enum Erreur {
     ArchiveAbsente,
     /// Cette image n'a pas le droit d'ecrire sur un disque interne.
     DisqueProtege,
+    /// Ce que le disque rend a la relecture n'est pas ce qui a ete ecrit.
+    VerificationRefusee,
 }
 
 impl Erreur {
@@ -84,6 +86,7 @@ impl Erreur {
             Erreur::FormatageRefuse => "le formatage de la partition EFI a echoue",
             Erreur::EcritureRefusee => "le disque a refuse une ecriture",
             Erreur::ArchiveAbsente => "l'archive n'est pas en memoire : rien a recopier",
+            Erreur::VerificationRefusee => "la relecture du disque differe de ce qui a ete ecrit",
             Erreur::DisqueProtege => "cette image est en lecture seule sur les disques internes",
         }
     }
@@ -494,6 +497,7 @@ pub fn installe(
         volume
             .ecrit_fichier(amorce, "BOOTX64.EFI", &charge.shim)
             .map_err(|_| Erreur::EcritureRefusee)?;
+        verifie(&mut volume, &charge.shim)?;
         volume.termine().map_err(|_| Erreur::EcritureRefusee)?;
     }
 
@@ -609,6 +613,7 @@ fn ecrit_systeme<S: Support>(
     volume
         .ecrit_fichier(racine, "kernel-x86_64", &charge.noyau)
         .map_err(|_| Erreur::EcritureRefusee)?;
+    verifie(&mut volume, &charge.noyau)?;
     volume
         .ecrit_fichier(racine, "boot.json", &charge.config)
         .map_err(|_| Erreur::EcritureRefusee)?;
@@ -616,8 +621,19 @@ fn ecrit_systeme<S: Support>(
         volume
             .ecrit_fichier(racine, "ramdisk", ramdisk)
             .map_err(|_| Erreur::EcritureRefusee)?;
+        verifie(&mut volume, ramdisk)?;
     }
     volume.termine().map_err(|_| Erreur::EcritureRefusee)
+}
+
+fn verifie<S: Support>(volume: &mut fat32::Volume<'_, S>, donnees: &[u8]) -> Result<(), Erreur> {
+    match volume.verifie_dernier(donnees) {
+        Ok(true) => Ok(()),
+        _ => {
+            crate::serial_println!("BOUCHAUD_INSTALL_VERIFICATION_REFUSEE");
+            Err(Erreur::VerificationRefusee)
+        }
+    }
 }
 
 fn efface_blocs<S: Support>(disque: &mut S, premier: u64, blocs: u64) -> Result<(), Erreur> {
