@@ -169,6 +169,12 @@ pub struct Moteur<B: Bus> {
     pub bande_24: bool,
     pub version_tx: u8,
     pub connecte: bool,
+    /// Vrai apres une perte de liaison (desauthentification) : le demontage est en cours ou fini.
+    pub perdue: bool,
+    /// Derniers parametres, pour la reconnexion.
+    pub derniere: Option<ParamsConn>,
+    /// Une file d'emission existe deja (reconnexion).
+    pub file_tx_creee: bool,
     pub erreur_conn: Option<&'static str>,
     /// Trames Ethernet recues (deja dechiffrees par le firmware), pour la pile reseau.
     pub rx_eth: VecDeque<Vec<u8>>,
@@ -182,7 +188,7 @@ impl<B: Bus> Moteur<B> {
         Moteur {
             nic, cmd: FileCmd::new(dma_cmd), rx: Rx::new(phys_rx), seq: Sequence::new(lire_nvm), calib, phy_cfg,
             antennes_tx: 3, nvm: None, mac: None, erreur: None, journal: Vec::new(), reponses: Vec::new(),
-            memoire: None, suite: VecDeque::new(), suite_idx: None, config_complete: false, version_scan_cfg: 5, version_scan_req: 15, lar, balises: Vec::new(), scan_en_cours: false, scan_fini: None, statuts: Vec::new(), tables_erreurs: (0, 0), tx: None, conn: None, conn_idx: None, queue_idx: None, eapol_idx: None, dma_tx: None, bssid: None, bande_24: true, version_tx: 7, connecte: false, erreur_conn: None, rx_eth: VecDeque::new(), nvm_idx: None, config_en_vol: 0, lar_supporte: lar,
+            memoire: None, suite: VecDeque::new(), suite_idx: None, config_complete: false, version_scan_cfg: 5, version_scan_req: 15, lar, balises: Vec::new(), scan_en_cours: false, scan_fini: None, statuts: Vec::new(), tables_erreurs: (0, 0), tx: None, conn: None, conn_idx: None, queue_idx: None, eapol_idx: None, dma_tx: None, bssid: None, bande_24: true, version_tx: 7, connecte: false, perdue: false, derniere: None, file_tx_creee: false, erreur_conn: None, rx_eth: VecDeque::new(), nvm_idx: None, config_en_vol: 0, lar_supporte: lar,
         }
     }
 
@@ -406,6 +412,13 @@ impl<B: Bus> Moteur<B> {
         match t[0] & 0x0c {
             0x00 => {
                 if t[16..22] == bssid {
+                    // Desauthentification (0xc0) ou dissociation (0xa0) : la liaison est perdue.
+                    if (t[0] == 0xc0 || t[0] == 0xa0) && (self.connecte || self.conn.is_some()) {
+                        self.connecte = false;
+                        self.perdue = true;
+                        self.evt_conn(EvtConn::Perdue);
+                        return;
+                    }
                     self.evt_conn(EvtConn::Gestion(t));
                 }
             }
@@ -435,15 +448,19 @@ impl<B: Bus> Moteur<B> {
 
     /// Demarre la connexion : contextes du firmware, authentification, association, WPA2 si `pmk`.
     pub fn connecte_ap(&mut self, p: ParamsConn) -> Result<(), &'static str> {
-        let Some(dma_tx) = self.dma_tx.take() else { return Err("memoire d'emission non reservee") };
+        let Some(dma_tx) = self.dma_tx.take().or_else(|| if self.file_tx_creee { Some(DmaTx { tfd_phys: 0, cmds_phys: 0, donnees_phys: 0, bc_phys: 0 }) } else { None }) else { return Err("memoire d'emission non reservee") };
+        let mut p = p;
+        p.reprise = self.file_tx_creee;
         if !self.config_complete {
             return Err("configuration du firmware incomplete");
         }
         self.bssid = Some(p.bssid);
         self.bande_24 = p.bande_24;
         self.dma_tx = Some(dma_tx);
+        self.perdue = false;
         self.connecte = false;
         self.erreur_conn = None;
+        self.derniere = Some(ParamsConn { mac: p.mac, bssid: p.bssid, ssid: p.ssid.clone(), canal: p.canal, bande_24: p.bande_24, rx_valides: p.rx_valides, intervalle_balise: p.intervalle_balise, pmk: p.pmk, rsn_ap: p.rsn_ap.clone(), snonce: p.snonce, reprise: true });
         self.conn = Some(Connexion::new(p));
         self.evt_conn(EvtConn::Demarre);
         Ok(())
@@ -482,6 +499,7 @@ impl<B: Bus> Moteur<B> {
                     self.note("connecte au point d'acces");
                 }
                 ActConn::Echec(m) => {
+                    self.connecte = false;
                     self.erreur_conn = Some(m);
                     self.note(m);
                 }
@@ -496,6 +514,7 @@ impl<B: Bus> Moteur<B> {
         let cb = super::ctxt::cb_rx(super::tx::NB_TFD as u32) - 3;
         let cmd = assoc::scd_queue_add(1 << assoc::STATION_ID, 0, tfd, bc, cb);
         self.tx = Some(tx);
+        self.file_tx_creee = true;
         match self.envoie(&cmd) {
             Ok(i) => self.queue_idx = Some(i),
             Err(_) => self.erreur_conn = Some("file de commandes pleine (file d'emission)"),

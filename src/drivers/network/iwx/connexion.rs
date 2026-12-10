@@ -32,13 +32,17 @@ pub enum Evt {
     Eapol(Vec<u8>),
     /// La trame EAPOL envoyee est partie (reponse `TX_CMD`).
     EapolEnvoye,
+    /// Desauthentification / dissociation recue de l'AP, ou perte jugee par l'appelant : demontage propre.
+    Perdue,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Etat {
     Repos, Phy, Mac, Liaison, Station, Protection, FileTx, Auth, Assoc, MacAssocie, Eapol, CleSol, CleGroupe, Connecte, Echec,
+    DemonteSta, DemonteLiaison, DemonteMac, Perdue,
 }
 
+#[derive(Clone)]
 pub struct Params {
     pub mac: [u8; 6],
     pub bssid: [u8; 6],
@@ -51,6 +55,8 @@ pub struct Params {
     pub pmk: Option<[u8; 32]>,
     pub rsn_ap: Vec<u8>,
     pub snonce: [u8; 32],
+    /// Reconnexion : le contexte PHY existe deja (MODIFY) et la file d'emission aussi.
+    pub reprise: bool,
 }
 
 pub struct Connexion {
@@ -81,7 +87,7 @@ impl Connexion {
         match (self.etat, e) {
             (Repos, Evt::Demarre) => {
                 self.etat = Phy;
-                alloc::vec![Action::Commande(assoc::phy_ctxt(assoc::ACTION_ADD, self.p.canal, self.p.bande_24, self.p.rx_valides, 1, 1))]
+                alloc::vec![Action::Commande(assoc::phy_ctxt(if self.p.reprise { assoc::ACTION_MODIFY } else { assoc::ACTION_ADD }, self.p.canal, self.p.bande_24, self.p.rx_valides, 1, 1))]
             }
             (Phy, Evt::Reponse(s)) if bon(s) => {
                 self.etat = Mac;
@@ -98,6 +104,10 @@ impl Connexion {
             (Station, Evt::Reponse(s)) if bon(s) => {
                 self.etat = Protection;
                 alloc::vec![Action::Commande(assoc::session_protection(300))]
+            }
+            (Protection, Evt::Reponse(_)) if self.p.reprise => {
+                self.etat = Auth;
+                alloc::vec![Action::TrameGestion(assoc::trame_auth(self.p.mac, self.p.bssid))]
             }
             (Protection, Evt::Reponse(_)) => {
                 self.etat = FileTx;
@@ -171,6 +181,23 @@ impl Connexion {
                     alloc::vec![Action::Connecte]
                 }
             },
+            // Perte de la liaison : demontage dans l'ordre inverse de la mise en place.
+            (Auth | Assoc | MacAssocie | Eapol | CleSol | CleGroupe | Connecte, Evt::Perdue) => {
+                self.etat = DemonteSta;
+                alloc::vec![Action::Commande(assoc::rm_sta())]
+            }
+            (DemonteSta, Evt::Reponse(_)) => {
+                self.etat = DemonteLiaison;
+                alloc::vec![Action::Commande(assoc::binding(assoc::ACTION_REMOVE, !self.p.bande_24))]
+            }
+            (DemonteLiaison, Evt::Reponse(_)) => {
+                self.etat = DemonteMac;
+                alloc::vec![Action::Commande(assoc::mac_ctxt(assoc::ACTION_REMOVE, self.p.mac, self.p.bssid, false, 0, 0, 0))]
+            }
+            (DemonteMac, Evt::Reponse(_)) => {
+                self.etat = Perdue;
+                alloc::vec![Action::Echec("connexion perdue")]
+            }
             // Un echec de commande, quelle que soit l'etape, arrete la connexion.
             (Phy | Mac | Liaison | Station | CleGroupe | MacAssocie, Evt::Reponse(_)) => self.echec("le firmware a refuse une commande de connexion"),
             // Gestion de groupe apres l'etablissement (renouvellement de GTK) : transmise au demandeur.

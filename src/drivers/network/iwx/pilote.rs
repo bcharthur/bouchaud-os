@@ -176,6 +176,7 @@ impl Memoire for ZonesDma {
 
 /// Moteur actif apres `demarre()` : il reste la pour les commandes, le scan, etc.
 /// Facade pour la pile reseau (BOUCHAUD_IWX_NETIF_V1) : etat lu sans verrou, trames par `envoie_eth` / `rx_eth`.
+static PROCHAINE_RECONNEXION_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 pub static WIFI_CONNECTE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static WIFI_MAC: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
@@ -200,7 +201,23 @@ pub fn wifi_recoit(sortie: &mut [u8]) -> Option<usize> {
     m.pompe();
     if m.connecte && m.erreur.is_some() {
         m.connecte = false;
-        WIFI_CONNECTE.store(false, core::sync::atomic::Ordering::Release);
+    }
+    // Perte de liaison : le lien tombe cote pile reseau ; apres le demontage, reconnexion toutes les 5 s.
+    if !m.connecte && WIFI_CONNECTE.swap(false, core::sync::atomic::Ordering::AcqRel) {
+        crate::serial_println!("BOUCHAUD_IWX liaison perdue (desauthentification ou erreur)");
+    }
+    if m.perdue && m.erreur_conn == Some("connexion perdue") {
+        let maintenant = crate::kernel::timer::monotonic_ms();
+        if maintenant >= PROCHAINE_RECONNEXION_MS.load(core::sync::atomic::Ordering::Relaxed) {
+            PROCHAINE_RECONNEXION_MS.store(maintenant + 5_000, core::sync::atomic::Ordering::Relaxed);
+            if let Some(p) = m.derniere.clone() {
+                crate::serial_println!("BOUCHAUD_IWX reconnexion tentee");
+                let _ = m.connecte_ap(p);
+            }
+        }
+    }
+    if m.connecte && !WIFI_CONNECTE.load(core::sync::atomic::Ordering::Relaxed) {
+        WIFI_CONNECTE.store(true, core::sync::atomic::Ordering::Release);
     }
     let e = m.rx_eth.pop_front()?;
     if e.len() > sortie.len() {
@@ -455,7 +472,7 @@ pub fn connecte(ssid: &[u8], mot_de_passe: Option<&[u8]>) -> Result<String, Stri
         let mut g = MOTEUR.lock();
         let m = g.as_mut().ok_or_else(|| String::from("pilote perdu"))?;
         let mac = m.mac.ok_or_else(|| String::from("adresse MAC inconnue"))?;
-        let p = super::connexion::Params { mac, bssid, ssid: ssid.to_vec(), canal, bande_24, rx_valides: m.antennes_tx, intervalle_balise: 100, pmk, rsn_ap, snonce };
+        let p = super::connexion::Params { mac, bssid, ssid: ssid.to_vec(), canal, bande_24, rx_valides: m.antennes_tx, intervalle_balise: 100, pmk, rsn_ap, snonce, reprise: false };
         m.connecte_ap(p).map_err(String::from)?;
     }
     let ok = pompe_jusqu_a(|m| m.connecte || m.erreur_conn.is_some(), 15_000_000);

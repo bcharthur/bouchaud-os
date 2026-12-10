@@ -10,7 +10,7 @@ const ANONCE: [u8; 32] = [0xA1; 32];
 const SNONCE: [u8; 32] = [0x5E; 32];
 
 fn params(pmk: Option<[u8; 32]>) -> Params {
-    Params { mac: STA, bssid: AP, ssid: b"MonReseau".to_vec(), canal: 6, bande_24: true, rx_valides: 3, intervalle_balise: 100, pmk, rsn_ap: eapol::ie_rsn_wpa2_psk(), snonce: SNONCE }
+    Params { mac: STA, bssid: AP, ssid: b"MonReseau".to_vec(), canal: 6, bande_24: true, rx_valides: 3, intervalle_balise: 100, pmk, rsn_ap: eapol::ie_rsn_wpa2_psk(), snonce: SNONCE, reprise: false }
 }
 
 fn pmk() -> [u8; 32] { wpa::pmk(b"MotDePasseWPA2", b"MonReseau") }
@@ -163,4 +163,32 @@ fn une_trame_eapol_forgee_est_ignoree_sans_casser_la_connexion() {
     pompe(&mut c, &mut t, Evt::Gestion(rep_assoc(0, 3)));
     pompe(&mut c, &mut t, Evt::Eapol(vec![1, 2, 3]));
     assert!(t.eapol.is_empty() && t.echec.is_none() && c.etat == Etat::Eapol);
+}
+
+#[test]
+fn une_desauthentification_demonte_station_liaison_et_contexte_mac_dans_l_ordre() {
+    let mut c = Connexion::new(params(None));
+    let mut t = Trace::default();
+    pompe(&mut c, &mut t, Evt::Demarre);
+    pompe(&mut c, &mut t, Evt::Gestion(rep_auth(0)));
+    pompe(&mut c, &mut t, Evt::Gestion(rep_assoc(0, 7)));
+    assert!(t.connecte);
+    t.commandes.clear();
+    pompe(&mut c, &mut t, Evt::Perdue);
+    assert_eq!(t.commandes, vec![(1, 0x19), (1, 0x2b), (1, 0x28)], "retrait de la station, de la liaison puis du contexte MAC");
+    assert_eq!(t.echec, Some("connexion perdue"));
+    assert_eq!(c.etat, Etat::Perdue);
+}
+
+#[test]
+fn la_reconnexion_reutilise_le_contexte_phy_et_la_file_d_emission() {
+    let mut p = params(None);
+    p.reprise = true;
+    let mut c = Connexion::new(p);
+    let mut t = Trace::default();
+    pompe(&mut c, &mut t, Evt::Demarre);
+    // Phy en MODIFY (action 2), pas de creation de file : l'authentification part directement.
+    assert!(!t.file_tx, "la file d'emission existe deja");
+    assert_eq!(t.gestion.len(), 1);
+    assert_eq!(t.gestion[0][0], 0xb0);
 }

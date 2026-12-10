@@ -953,7 +953,7 @@ fn trame_rx(t: &[u8]) -> Vec<u8> {
 }
 
 fn params_ouvert() -> connexion::Params {
-    connexion::Params { mac: STA, bssid: AP, ssid: b"Maison".to_vec(), canal: 6, bande_24: true, rx_valides: 3, intervalle_balise: 100, pmk: None, rsn_ap: vec![], snonce: [1; 32] }
+    connexion::Params { mac: STA, bssid: AP, ssid: b"Maison".to_vec(), canal: 6, bande_24: true, rx_valides: 3, intervalle_balise: 100, pmk: None, rsn_ap: vec![], snonce: [1; 32], reprise: false }
 }
 
 fn rep_auth() -> Vec<u8> {
@@ -1076,4 +1076,44 @@ fn le_releve_d_erreur_du_firmware_lit_les_tables_umac_et_lmac() {
     assert_eq!(m.nic.verrous(), 0, "le verrou du NIC est rendu");
     let mut vide = moteur_sim(true);
     assert!(vide.rapport_erreur_fw().contains("aucune table"));
+}
+
+#[test]
+fn une_desauthentification_demonte_puis_la_reconnexion_reutilise_la_file_d_emission() {
+    let mut m = moteur_configure();
+    m.connecte_ap(params_ouvert()).unwrap();
+    for charge in [&[][..], &[][..], &[0, 0, 0, 0][..], &[1, 0, 0, 0][..], &[][..]] { repond(&mut m, charge); }
+    repond(&mut m, &[1, 0, 0, 0, 0, 0, 0, 0]);
+    depose(&mut m, &[trame_rx(&rep_auth())]);
+    m.pompe();
+    depose(&mut m, &[trame_rx(&rep_assoc())]);
+    m.pompe();
+    repond(&mut m, &[]);
+    assert!(m.connecte);
+    // Desauthentification de l'AP (raison 3).
+    let mut d = vec![0xc0, 0, 0, 0];
+    d.extend_from_slice(&STA); d.extend_from_slice(&AP); d.extend_from_slice(&AP);
+    d.extend_from_slice(&[0, 0, 3, 0]);
+    let avant = nb_ecritures(&m, HBUS_TARG_WRPTR);
+    depose(&mut m, &[trame_rx(&d)]);
+    m.pompe();
+    assert!(!m.connecte && m.perdue);
+    for _ in 0..3 { repond(&mut m, &[0, 0, 0, 0]); } // station, liaison, contexte MAC retires
+    assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), avant + 3);
+    assert_eq!(m.erreur_conn, Some("connexion perdue"));
+    assert_eq!(m.envoie_eth(&[0; 20]).err(), Some("pas de connexion"));
+    // Reconnexion avec les derniers parametres : contexte PHY modifie, aucune nouvelle file d'emission.
+    let p = m.derniere.take().expect("derniers parametres");
+    let cmds_avant = nb_ecritures(&m, HBUS_TARG_WRPTR);
+    m.connecte_ap(p).unwrap();
+    assert_eq!(nb_ecritures(&m, HBUS_TARG_WRPTR), cmds_avant + 1);
+    let tx_avant = m.tx.as_ref().unwrap().cur;
+    for charge in [&[][..], &[][..], &[0, 0, 0, 0][..], &[1, 0, 0, 0][..], &[][..]] { repond(&mut m, charge); }
+    assert_eq!(m.tx.as_ref().unwrap().cur, tx_avant + 1, "l'authentification repart par la file existante");
+    depose(&mut m, &[trame_rx(&rep_auth())]);
+    m.pompe();
+    depose(&mut m, &[trame_rx(&rep_assoc())]);
+    m.pompe();
+    repond(&mut m, &[]);
+    assert!(m.connecte, "reconnecte ; erreur_conn={:?}", m.erreur_conn);
 }
