@@ -733,7 +733,16 @@ pub(crate) fn draw_centre(mx: i32, my: i32) {
     let etat = etat_reseau();
     let (teinte, _) = teintes_reseau(etat);
     a::pose_masque(glyphe_reseau(etat, true), r.x as usize + 12, r.y as usize + 12, teinte, 0xff);
-    fb::draw_text_prop(r.x as usize + 40, r.y as usize + 10, &libelle_reseau(etat), p.encre, corps, true);
+    let mut libelle = libelle_reseau(etat);
+    // Par quel chemin passe le trafic : le cable, ou la radio.
+    if matches!(etat, EtatReseau::Connecte) {
+        libelle.push_str(if crate::drivers::e1000::wifi_porte_le_trafic() {
+            "  \u{b7}  par le Wi-Fi"
+        } else {
+            "  \u{b7}  par le c\u{e2}ble"
+        });
+    }
+    fb::draw_text_prop(r.x as usize + 40, r.y as usize + 10, &libelle, p.encre, corps, true);
     let detail = match etat {
         EtatReseau::Connecte => format!("IPv4 {}  \u{b7}  passerelle {}",
             ipv4_lisible(crate::net::our_ip()), ipv4_lisible(crate::net::gateway())),
