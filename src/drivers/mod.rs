@@ -84,6 +84,7 @@ pub mod etat_pilote;
 pub mod e1000;
 #[path = "network/iwx/mod.rs"]
 pub mod iwx;
+pub mod radio_pilotage;
 #[path = "network/rtl8168.rs"]
 pub mod rtl8168;
 #[path = "usb/xhci_probe.rs"]

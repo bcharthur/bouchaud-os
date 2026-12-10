@@ -475,12 +475,18 @@ pub fn scanne(ssid: &[u8]) -> Result<Vec<crate::net::wifi::trame::Reseau>, Strin
 /// Connexion a un reseau (WPA2-PSK si `mot_de_passe`, ouvert sinon) apres un `wifi scan` : le point d'acces est
 /// retrouve dans la liste des balises recues (meilleur signal pour ce SSID).
 pub fn connecte(ssid: &[u8], mot_de_passe: Option<&[u8]>) -> Result<String, String> {
+    connecte_pmk(ssid, mot_de_passe.map(|p| crate::net::wifi::wpa::pmk(p, ssid)))
+}
+
+/// Comme `connecte`, avec la cle deja derivee (provisionnement a distance :
+/// le mot de passe ne quitte pas la machine qui le connait).
+pub fn connecte_pmk(ssid: &[u8], pmk: Option<[u8; 32]>) -> Result<String, String> {
     use crate::net::wifi::trame::Securite;
     let reseaux = scanne(ssid)?;
     let Some(r) = reseaux.iter().filter(|r| r.ssid == ssid).max_by_key(|r| r.rssi) else {
         return Err(String::from("reseau introuvable au balayage"));
     };
-    match (&r.securite, mot_de_passe) {
+    match (&r.securite, pmk) {
         (Securite::Ouvert, _) => {}
         (Securite::Wpa2, Some(_)) => {}
         (s, _) => return Err(alloc::format!("securite {:?} non geree ou mot de passe manquant", s)),
@@ -493,7 +499,6 @@ pub fn connecte(ssid: &[u8], mot_de_passe: Option<&[u8]>) -> Result<String, Stri
     };
     let mut snonce = [0u8; 32];
     snonce.copy_from_slice(&crate::net::security::tls::rng::random32());
-    let pmk = mot_de_passe.map(|p| crate::net::wifi::wpa::pmk(p, ssid));
     {
         let mut g = MOTEUR.lock();
         let m = g.as_mut().ok_or_else(|| String::from("pilote perdu"))?;

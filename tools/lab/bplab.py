@@ -227,6 +227,18 @@ def construit(commit: str, sequence: int, nom: str, diag: bool = False) -> Path:
     })
     for v in ("BOUCHAUD_CLE_VERSION_DEV", "BOUCHAUD_CA_BANC_DEV"):
         env.pop(v, None)
+    # Composants hors depot declares dans lab.json : chaque candidat les porte,
+    # sans variable a exporter. L'environnement, s'il les pose, a priorite.
+    for cle, variable in (("ladybird_natif", "BO_NATIF_LADYBIRD"), ("firmware_wifi_bt", "BO_FIRMWARE_WIFI_BT")):
+        if c.get(cle) and not env.get(variable):
+            chemin = Path(c[cle]).expanduser()
+            if not chemin.is_absolute():
+                chemin = DONNEES / chemin
+            if not chemin.is_dir():
+                raise Refus(f"composant_absent {cle}={chemin}")
+            env[variable] = str(chemin)
+    if env.get("BO_NATIF_LADYBIRD"):
+        env.setdefault("BO_LAB_COMPLET", "1")
     journaux = DONNEES / "journal"
     journaux.mkdir(parents=True, exist_ok=True)
     trace = journaux / f"construction-{nom}.log"
@@ -658,6 +670,85 @@ def fait_travailleur(args) -> int:
         ecrit_json(fait / p.name, {**d, "resultat": {k: r.get(k) for k in ("bascule", "qualification", "refus", "run")}})
 
 
+# ---------------------------------------------------------------------------
+# Radios : actions a distance (BOUCHAUD_RADIO_PILOTAGE_V1)
+# ---------------------------------------------------------------------------
+
+ACTIONS_RADIO = ("wifi-demarre", "wifi-diag", "wifi-scan", "wifi-connecte",
+                 "wifi-trafic", "bt-demarre", "bt-scan", "bt-diag")
+
+
+def client_brdp(c: dict):
+    return brdp().ClientBrdp(c["cible"], secret("jeton-brdp"), port=int(c["port_brdp"]),
+                             delai=float(c["delais"]["brdp_s"]), source_ip=c.get("source_ip"))
+
+
+def identifiants_wifi() -> tuple[str, str] | None:
+    """`wifi.json` ({"ssid": ..., "mot_de_passe": ...}, 0600), hors depot."""
+    if not (CONF / "wifi.json").is_file():
+        return None
+    try:
+        d = json.loads(secret("wifi.json"))
+        return d["ssid"], d["mot_de_passe"]
+    except (ValueError, KeyError):
+        raise Refus(f"wifi.json_illisible {CONF / 'wifi.json'}") from None
+
+
+def action_radio(c: dict, nom: str, delai_s: float = 120.0) -> dict:
+    """Lance une action et rend le `radio status` qui la conclut (attente bornee)."""
+    n = ACTIONS_RADIO.index(nom) + 1
+    with client_brdp(c) as client:
+        if nom == "wifi-connecte":
+            ids = identifiants_wifi()
+            if ids is None:
+                return {"nom": nom, "verdict": "NOT_RUN", "rapport": f"{CONF / 'wifi.json'} absent"}
+            client.provisionne_wifi(*ids)
+        depart = client.commande("radio-action", n)
+    if not depart.get("accepted"):
+        return {"nom": nom, "verdict": "NOT_RUN", "rapport": "refusee : une autre action est en cours"}
+    avant = depart["terminees"]
+    fin = time.monotonic() + delai_s
+    while time.monotonic() < fin:
+        time.sleep(2)
+        try:
+            with client_brdp(c) as client:
+                etat = client.commande("radio-status")
+        except (brdp().ErreurLab, OSError):
+            continue
+        if etat["terminees"] > avant and etat.get("action") == n:
+            return {"nom": nom, "verdict": "PASS" if etat["reussie"] else "FAIL", "rapport": etat.get("rapport", "")}
+    return {"nom": nom, "verdict": "FAIL", "rapport": f"pas de conclusion en {delai_s:.0f} s"}
+
+
+def fait_radio(args) -> int:
+    c = config()
+    try:
+        with client_brdp(c) as client:
+            etat = client.commande("radio-status")
+    except (brdp().ErreurLab, OSError) as e:
+        raise Refus(f"cible_injoignable {e}") from None
+    etat.pop("rapport", None)
+    print(json.dumps(etat, ensure_ascii=False))
+    if args.action == "etat":
+        return 0
+    noms = ACTIONS_RADIO if args.action == "tout" else (args.action,)
+    resultats = []
+    for nom in noms:
+        # Sans connexion, l'essai de trafic ne mesurerait rien.
+        if nom == "wifi-trafic" and any(r["nom"] == "wifi-connecte" and r["verdict"] != "PASS" for r in resultats):
+            r = {"nom": nom, "verdict": "NOT_RUN", "rapport": "wifi non connecte"}
+        else:
+            r = action_radio(c, nom)
+        resultats.append(r)
+        print(f"== {r['nom']} : {r['verdict']}\n{r['rapport']}", flush=True)
+    if args.action == "tout":
+        dossier = DONNEES / "runs" / f"{time.strftime('%Y%m%d-%H%M%S')}-radio-{etat.get('build', 'inconnu')[:12]}"
+        dossier.mkdir(parents=True, exist_ok=True)
+        ecrit_json(dossier / "radio.json", {"etat": etat, "resultats": resultats})
+        journal("RADIO_RELEVE", dossier / "radio.json")
+    return 0 if all(r["verdict"] == "PASS" for r in resultats) else 1
+
+
 def fait_etat(_args) -> int:
     etat = lit_json(DONNEES / "etat.json", {})
     runs = sorted((DONNEES / "runs").glob("*/rapport.json"))[-5:] if (DONNEES / "runs").exists() else []
@@ -713,6 +804,9 @@ def parseur() -> argparse.ArgumentParser:
     x.add_argument("--une-fois", action="store_true")
     x.set_defaults(f=fait_travailleur)
     sp.add_parser("etat").set_defaults(f=fait_etat)
+    x = sp.add_parser("radio", help="piloter Wi-Fi et Bluetooth a distance")
+    x.add_argument("action", choices=("etat", "tout") + ACTIONS_RADIO)
+    x.set_defaults(f=fait_radio)
     sp.add_parser("telemetrie").set_defaults(f=fait_telemetrie)
     x = sp.add_parser("alimentation")
     x.add_argument("action", choices=["cycle", "couper", "allumer"])

@@ -183,6 +183,21 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
             blackbox_relue(t);
             true
         }
+        // BOUCHAUD_RADIO_PILOTAGE_V1
+        Commande::RadioStatus => {
+            radio_status(t);
+            true
+        }
+        Commande::RadioAction { n } => {
+            let acceptee = crate::drivers::radio_pilotage::lance(n);
+            let _ = write!(t, ",\"accepted\":{acceptee},\"terminees\":{}", crate::drivers::radio_pilotage::terminees());
+            true
+        }
+        Commande::WifiProvision { .. } => {
+            // Deja retenu par le serveur ; rien de la cle n'est renvoye.
+            let _ = write!(t, ",\"accepted\":true");
+            true
+        }
         Commande::OtaVerifier => {
             crate::kernel::update::ota::verifier_maintenant();
             let _ = write!(t, ",\"accepted\":true,\"action\":\"ota-verifier\"");
@@ -373,6 +388,42 @@ fn update_status(t: &mut Reponse) {
 }
 
 /// BOUCHAUD_USB_BOT_BUDGET_ECRITURE_V1 : le transport de masse, sans E/S.
+/// Ecrit une chaine JSON echappee, tronquee pour tenir dans la reponse.
+fn chaine_json(t: &mut Reponse, nom: &str, valeur: &str, max: usize) {
+    let _ = write!(t, ",\"{nom}\":\"");
+    let mut ecrits = 0;
+    for c in valeur.chars() {
+        let _ = match c {
+            '"' => { ecrits += 2; t.write_str("\\\"") }
+            '\\' => { ecrits += 2; t.write_str("\\\\") }
+            '\n' => { ecrits += 2; t.write_str("\\n") }
+            c if (c as u32) < 0x20 => { ecrits += 1; t.write_char(' ') }
+            c => { ecrits += c.len_utf8(); t.write_char(c) }
+        };
+        if ecrits >= max {
+            break;
+        }
+    }
+    let _ = t.write_char('"');
+}
+
+fn radio_status(t: &mut Reponse) {
+    use crate::drivers::{bluetooth, iwx::pilote as wifi, radio_pilotage as radio};
+    let _ = write!(
+        t,
+        ",\"demarrage_auto\":{},\"wifi_connecte\":{},\"provisionne\":{},\"en_cours\":{},\"terminees\":{}",
+        wifi::DEMARRAGE_AUTO.load(core::sync::atomic::Ordering::Relaxed), wifi::wifi_connecte(),
+        radio::provisionne_deja(), radio::en_cours(), radio::terminees(),
+    );
+    chaine_json(t, "build", option_env!("BOUCHAUD_BUILD_COMMIT").unwrap_or("inconnu"), 48);
+    chaine_json(t, "wifi", wifi::etat_court(), 64);
+    chaine_json(t, "bluetooth", bluetooth::pilote::etat_court(), 64);
+    if let Some((action, reussie, texte)) = radio::dernier() {
+        let _ = write!(t, ",\"action\":{action},\"reussie\":{reussie}");
+        chaine_json(t, "rapport", &texte, 3000);
+    }
+}
+
 fn usb_status(t: &mut Reponse) {
     use crate::drivers::reprise_bot::Incident;
     let r = crate::drivers::xhci_active::releve_bot();

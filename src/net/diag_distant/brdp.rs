@@ -160,6 +160,14 @@ pub enum Commande {
     /// la politique, la signature et le consentement restent ceux de l'image.
     OtaVerifier,
 
+    // BOUCHAUD_RADIO_PILOTAGE_V1
+    /// Etat des radios et releve de la derniere action. Lecture seule.
+    RadioStatus,
+    /// Une action radio d'une liste FERMEE (`radio_pilotage::ACTIONS`), 1..=8.
+    RadioAction { n: u8 },
+    /// Reseau Wi-Fi a joindre. La PMK arrive voilee (`voile`), jamais le mot de passe.
+    WifiProvision { ssid: [u8; 32], longueur: u8, pmk_voilee: [u8; 32] },
+
     Quit,
 }
 
@@ -208,6 +216,9 @@ impl Commande {
             Commande::UsbStatus => 96,
             Commande::BlackboxRelue => 97,
             Commande::OtaVerifier => 130,
+            Commande::RadioStatus => 140,
+            Commande::RadioAction { .. } => 141,
+            Commande::WifiProvision { .. } => 142,
         }
     }
 
@@ -216,12 +227,14 @@ impl Commande {
             Commande::SystemReboot | Commande::SystemShutdown |
             Commande::BrowserStart | Commande::BrowserStop | Commande::BrowserRestart |
             Commande::ProcessKill { .. } | Commande::ProcessKillTree { .. } |
-            Commande::OtaVerifier)
+            Commande::OtaVerifier |
+            Commande::RadioAction { .. } | Commande::WifiProvision { .. })
     }
 
     pub fn cible_controle(&self) -> u64 {
         match self {
             Commande::ProcessKill { pid } | Commande::ProcessKillTree { pid } => *pid as u64,
+            Commande::RadioAction { n } => *n as u64,
             _ => 0,
         }
     }
@@ -233,6 +246,26 @@ impl Commande {
     pub fn avant_auth(&self) -> bool {
         matches!(self, Commande::Hello { .. })
     }
+}
+
+/// Nombre d'actions radio ; `radio_pilotage::ACTIONS` en a autant.
+pub const ACTIONS_RADIO: u8 = 8;
+
+/// Voile (ou devoile) une PMK : ou-exclusif avec HMAC(jeton, etiquette | nonce).
+/// La cle ne circule pas en clair sur le segment, et le voile change a chaque
+/// connexion. Le canal n'est pas chiffre par ailleurs.
+pub fn voile(jeton: &[u8], nonce: &[u8], pmk: &[u8; 32]) -> [u8; 32] {
+    const ETIQUETTE: &[u8] = b"bouchaud-wifi-pmk";
+    let mut m = [0u8; 17 + NONCE_LEN];
+    m[..17].copy_from_slice(ETIQUETTE);
+    let n = nonce.len().min(NONCE_LEN);
+    m[17..17 + n].copy_from_slice(&nonce[..n]);
+    let flux = sha256::hmac(jeton, &m[..17 + n]);
+    let mut r = *pmk;
+    for (o, f) in r.iter_mut().zip(flux.iter()) {
+        *o ^= f;
+    }
+    r
 }
 
 /// Bornes du descripteur demandable. La carte en a soixante-quatre.
@@ -734,6 +767,26 @@ pub fn analyse(ligne: &[u8]) -> Result<Commande, Erreur> {
         b"usb status" => Ok(Commande::UsbStatus),
         b"blackbox relue" => Ok(Commande::BlackboxRelue),
         b"ota verifier" => Ok(Commande::OtaVerifier),
+        // BOUCHAUD_RADIO_PILOTAGE_V1
+        b"radio status" => Ok(Commande::RadioStatus),
+        b"radio action" => match lit_entier(ligne, "n") {
+            LectureEntier::Absent => Err(Erreur::ArgumentManquant),
+            LectureEntier::Valeur(n) if (1..=ACTIONS_RADIO as u64).contains(&n) => Ok(Commande::RadioAction { n: n as u8 }),
+            _ => Err(Erreur::ArgumentInvalide),
+        },
+        b"wifi provision" => {
+            let (Some(s), Some(k)) = (champ_texte(ligne, "ssid"), champ_texte(ligne, "pmk")) else {
+                return Err(Erreur::ArgumentManquant);
+            };
+            let longueur = s.len() / 2;
+            let (mut ssid, mut pmk_voilee) = ([0u8; 32], [0u8; 32]);
+            if s.len() % 2 != 0 || !(1..=32).contains(&longueur)
+                || !hex_decode(s, &mut ssid[..longueur]) || !hex_decode(k, &mut pmk_voilee)
+            {
+                return Err(Erreur::ArgumentInvalide);
+            }
+            Ok(Commande::WifiProvision { ssid, longueur: longueur as u8, pmk_voilee })
+        }
         b"quit" => Ok(Commande::Quit),
         // PAS DE REPLI SUR UN SHELL. Une commande inconnue est refusee, et
         // c'est tout : il n'y a rien derriere la liste blanche.

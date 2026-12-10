@@ -307,6 +307,12 @@ fn traite(session: &mut Session, ligne: &[u8], sortie: &mut Reponse) {
         return;
     }
 
+    // La PMK se devoile ici : seul le serveur connait le nonce de la session.
+    if let Commande::WifiProvision { ssid, longueur, pmk_voilee } = commande {
+        let pmk = brdp::voile(JETON.unwrap_or("").as_bytes(), &session.nonce, &pmk_voilee);
+        crate::drivers::radio_pilotage::provisionne(&ssid[..longueur as usize], pmk);
+    }
+
     if let Commande::Hello { mac } = commande {
         let jeton = JETON.unwrap_or("").as_bytes();
         if brdp::verifie(jeton, &session.nonce, &mac) {

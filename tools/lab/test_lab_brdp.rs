@@ -39,7 +39,7 @@ mod brdp;
 use brdp::{
     analyse, champ_entier, champ_texte, egal_temps_constant, hex_decode, hex_encode,
     lit_entier, signature, verifie, Commande, Decoupeur, Erreur, LectureEntier,
-    Morceau, DESCRIPTEURS_MAX,
+    voile, Morceau, DESCRIPTEURS_MAX,
     EVENTS_TAIL_MAX, LIGNE_MAX,
 };
 
@@ -330,6 +330,9 @@ fn chaque_commande_a_un_code_distinct() {
         Commande::UsbStatus,
         Commande::BlackboxRelue,
         Commande::OtaVerifier,
+        Commande::RadioStatus,
+        Commande::RadioAction { n: 1 },
+        Commande::WifiProvision { ssid: [0; 32], longueur: 1, pmk_voilee: [0; 32] },
         Commande::SystemReboot,
         Commande::SystemShutdown,
         Commande::ProcessKill { pid: 2 },
@@ -608,4 +611,27 @@ fn la_verification_ota_est_une_action_controlee_et_l_etat_ne_l_est_pas() {
     assert!(!Commande::UpdateStatus.est_controle());
     assert!(!Commande::OtaVerifier.avant_auth());
     assert!(!Commande::UpdateStatus.avant_auth());
+}
+
+#[test]
+fn les_commandes_radio_sont_bornees_et_la_cle_ne_circule_pas_en_clair() {
+    assert_eq!(analyse(br#"{"cmd":"radio status"}"#), Ok(Commande::RadioStatus));
+    assert_eq!(analyse(br#"{"cmd":"radio action","n":8}"#), Ok(Commande::RadioAction { n: 8 }));
+    for refusee in [&br#"{"cmd":"radio action","n":0}"#[..], br#"{"cmd":"radio action","n":9}"#, br#"{"cmd":"radio action"}"#] {
+        assert!(analyse(refusee).is_err());
+    }
+    let ligne = format!(r#"{{"cmd":"wifi provision","ssid":"4d61","pmk":"{}"}}"#, "ab".repeat(32));
+    let Ok(Commande::WifiProvision { ssid, longueur, pmk_voilee }) = analyse(ligne.as_bytes()) else { panic!("provision") };
+    assert_eq!((&ssid[..longueur as usize], pmk_voilee), (&b"Ma"[..], [0xab; 32]));
+    for mauvais in ["", "4", &"41".repeat(33)] {
+        let l = format!(r#"{{"cmd":"wifi provision","ssid":"{}","pmk":"{}"}}"#, mauvais, "ab".repeat(32));
+        assert!(analyse(l.as_bytes()).is_err(), "ssid {mauvais:?}");
+    }
+    assert!(Commande::RadioAction { n: 1 }.est_controle());
+    assert!(!Commande::RadioStatus.est_controle());
+    let (pmk, n1, n2) = ([7u8; 32], [1u8; 32], [2u8; 32]);
+    let v = voile(b"jeton", &n1, &pmk);
+    assert_ne!(v, pmk);
+    assert_eq!(voile(b"jeton", &n1, &v), pmk);
+    assert_ne!(voile(b"jeton", &n2, &pmk), v, "le voile change avec le nonce");
 }
