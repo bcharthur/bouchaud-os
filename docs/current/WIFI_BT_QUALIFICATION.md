@@ -2,6 +2,16 @@
 
 Branche `claude/beta-next-20261210`. Niveaux : **implémenté → compilé → HOST (simulation) → PHYSICAL**. Rien ci-dessous n'est PHYSICAL.
 
+## 2026-12-10 : Trigkey, Wi-Fi jusqu'à ALIVE (PHYSICAL), configuration en échec
+
+`wifi demarre` sur la machine : `etape=Alive hw_rev=0x340 firmware=77.249.0 … ECHEC=configuration non acceptee (delai)`.
+**PHYSICAL** : détection PCI, BAR0, réveil, chargement du firmware, ALIVE. Bluetooth : pas encore tenté (`NOT_RUN`).
+
+Cause : `INIT_COMPLETE_NOTIF` est la notification `0x0004`, le moteur attendait `0x0204`. Corrigé à `b5e3e49e`
+(HOST + boot QEMU ; PHYSICAL `NOT_RUN`), avec la séquence d'`iwx_init_hw` (sans `PHY_CONFIGURATION` sur AX200).
+`wifi etat` y donne le build, la commande attendue (groupe, code, version, séquence), les files, les registres
+et les derniers paquets reçus.
+
 ## 2026-12-10 : premier démarrage physique (4546b485), ni Wi-Fi ni Bluetooth
 
 Causes trouvées par lecture comparée (OpenBSD `iwx`, protocole `btintel`), corrigées à `3110ebd4` (HOST + boot QEMU ; PHYSICAL `NOT_RUN`) :
