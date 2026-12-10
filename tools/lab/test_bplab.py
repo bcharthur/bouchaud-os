@@ -656,6 +656,10 @@ class ProfilLabNvme(unittest.TestCase):
         c = {"profil": "lab-nvme", "source_ota": ["http://h:1/lab", "http://g:1/lab/"]}
         self.assertEqual(bplab.sources_ota(c), ["http://h:1/lab-nvme", "http://g:1/lab-nvme"])
 
+    def test_la_source_poussee_suit_le_profil(self):
+        self.assertEqual(bplab.url_miroir("h", 1), "http://h:1/lab")
+        self.assertEqual(bplab.url_miroir("h", 1, "lab-nvme"), "http://h:1/lab-nvme")
+
     def test_source_inattendue_refusee(self):
         with self.assertRaises(bplab.Refus):
             bplab.sources_ota({"profil": "lab-nvme", "source_ota": "http://h:1/autre"})

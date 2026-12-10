@@ -789,9 +789,10 @@ def adresse_vers(cible: str) -> str:
         return s.getsockname()[0]
 
 
-def url_miroir(adresse_pc: str, port: int) -> str:
-    """PURE. Le miroir de CE PC tel que le Trigkey le joint."""
-    return f"http://{adresse_pc}:{port}/lab"
+def url_miroir(adresse_pc: str, port: int, canal: str = "lab") -> str:
+    """PURE. Le miroir de CE PC tel que le Trigkey le joint, sur le canal de
+    SON profil."""
+    return f"http://{adresse_pc}:{port}/{canal}"
 
 
 def demande_ota() -> None:
@@ -803,7 +804,7 @@ def demande_ota() -> None:
     lab = brdp()
     try:
         with client_brdp() as client:
-            url = url_miroir(adresse_vers(client.hote), int(config()["ecoute"][1]))
+            url = url_miroir(adresse_vers(client.hote), int(config()["ecoute"][1]), profil(config()))
             try:
                 client.commande("ota-source", url)
                 journal("OTA_SOURCE_POUSSEE", url)
