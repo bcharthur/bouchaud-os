@@ -105,16 +105,34 @@ trap nettoie EXIT
 
 python3 tools/lab/dhcp_banc.py lab0 "$PREMIER" "${PREMIER%.*}.100" "$TRAVAIL/dhcp.log" & PIDS+=($!)
 python3 tools/lab/bplab.py servir > "$DONNEES/journal/servir.log" 2>&1 & PIDS+=($!)
-qemu-system-x86_64 -machine q35 -m 4096 -smp 4 -cpu max "${ACCEL[@]}" \
-  -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
-  -drive if=pflash,format=raw,unit=1,file="$TRAVAIL/vars.fd" \
-  -device qemu-xhci,id=xhci \
-  -drive if=none,id=cle,format=raw,file="$TRAVAIL/cle.img"${BO_LAB_QEMU_CLE_OPTS:+,$BO_LAB_QEMU_CLE_OPTS} \
-  -device usb-storage,bus=xhci.0,drive=cle,removable=on,bootindex=0 \
-  -drive if=none,id=nvme0,format=raw,file="$TRAVAIL/nvme-temoin.img" \
-  -device nvme,drive=nvme0,serial=temoin-interne \
-  -netdev tap,id=n0,ifname=lab0,script=no,downscript=no -device e1000,netdev=n0,romfile= -boot strict=on \
-  -display none -monitor none -serial file:"$TRAVAIL/serie.log" </dev/null 2>"$TRAVAIL/qemu.err" & PIDS+=($!)
+lance_qemu() {
+  rm -f "$TRAVAIL/serie.log"
+  qemu-system-x86_64 -machine q35 -m 4096 -smp 4 -cpu max "${ACCEL[@]}" \
+    -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+    -drive if=pflash,format=raw,unit=1,file="$TRAVAIL/vars.fd" \
+    -device qemu-xhci,id=xhci \
+    -drive if=none,id=cle,format=raw,file="$TRAVAIL/cle.img"${BO_LAB_QEMU_CLE_OPTS:+,$BO_LAB_QEMU_CLE_OPTS} \
+    -device usb-storage,bus=xhci.0,drive=cle,removable=on,bootindex=0 \
+    -drive if=none,id=nvme0,format=raw,file="$TRAVAIL/nvme-temoin.img" \
+    -device nvme,drive=nvme0,serial=temoin-interne \
+    -netdev tap,id=n0,ifname=lab0,script=no,downscript=no -device e1000,netdev=n0,romfile= -boot strict=on \
+    -display none -monitor none -serial file:"$TRAVAIL/serie.log" </dev/null 2>"$TRAVAIL/qemu.err" & QEMU=$!; PIDS+=($QEMU)
+}
+# BOUCHAUD_REPETITION_FIRMWARE_FIGE_V1 : sous KVM/WSL, OVMF reste parfois
+# suspendu AVANT de lire notre chargeur. On relance (trois fois au plus), et
+# seulement tant qu'aucune ligne a nous n'est sortie : passe ce point, un
+# blocage est le notre et reste un echec.
+for essai in 1 2 3 4; do
+  lance_qemu
+  for _ in $(seq 1 30); do
+    grep -aq "BOUCHAUD_" "$TRAVAIL/serie.log" 2>/dev/null && break 2
+    sleep 2
+  done
+  [ "$essai" = 4 ] && { echo "LAB_REPETITION_QEMU_ECHEC firmware_fige essais=4"; exit 1; }
+  echo "REPETITION_FIRMWARE_FIGE relance=$essai"
+  kill "$QEMU" 2>/dev/null || true; wait "$QEMU" 2>/dev/null || true
+  cp "$IMAGE_DIR/disque-ab.img" "$TRAVAIL/cle.img"; cp /usr/share/OVMF/OVMF_VARS_4M.fd "$TRAVAIL/vars.fd"
+done
 echo "REPETITION travail=$TRAVAIL accel=${ACCEL[1]} miroirs=$(echo $MIROIRS)"
 
 # L'adresse BRDP est derivee de la MAC : on la lit dans ce que la machine dit.
