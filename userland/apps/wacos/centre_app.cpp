@@ -56,6 +56,10 @@ int main(int argc, char** argv) {
     if (argc != 3 || strcmp(argv[1], "--image")) { fprintf(stderr, "usage: wacos-centre --image sortie.png\n"); return 2; }
     if (!polices::charge()) return 1;
     idioma::SetCode(L"fr");
+    // Les SF Symbols d'origine ; absents, les icones Material prennent le relais.
+    const char* icones = getenv("WACOS_ICONES");
+    std::string dossier = std::string(icones ? icones : "/usr/share/wacos/icones") + "/simbolos";
+    simbolo::Dir() = std::wstring(dossier.begin(), dossier.end());
     g_style.liquid = true;  // theme Tahoe
     g_tfBold = ui::Format(13, DWRITE_FONT_WEIGHT_SEMI_BOLD, false, DWRITE_TEXT_ALIGNMENT_LEADING);
     g_tfSmall = ui::Format(11, DWRITE_FONT_WEIGHT_NORMAL, false, DWRITE_TEXT_ALIGNMENT_LEADING);

@@ -101,22 +101,34 @@ fn prepare(index: usize, cote: usize) -> Option<&'static Prete> {
         if let Some(i) = cache.iter().position(|p| p.index == index && p.cote == cote) {
             return cache.get(i);
         }
-        let pixels = match octets(index, cote) {
+        let pixels = match depuis_disque(index, cote).or_else(|| octets(index, cote).map(|o| o.to_vec())) {
             Some(png) => {
-                let image = crate::gui::png::decode(png)?;
+                let image = crate::gui::png::decode(&png)?;
                 if image.largeur != cote || image.hauteur != cote {
                     return None;
                 }
                 image.pixels
             }
             None => {
-                let grande = crate::gui::png::decode(SOURCES[index][TAILLES.len() - 1])?;
+                let grande = match depuis_disque(index, TAILLE_DOCK_MAX) {
+                    Some(png) => crate::gui::png::decode(&png)?,
+                    None => crate::gui::png::decode(SOURCES[index][TAILLES.len() - 1])?,
+                };
                 reduit(&grande, cote)
             }
         };
         cache.push(Prete { index, cote, pixels });
         cache.last()
     }
+}
+
+/// BOUCHAUD_WACOS_ICONES_V1 : l'icone d'origine de WacOS, si le systeme la
+/// porte (`userland/apps/wacos/prepare_icones.sh`) ; sinon la tuile d'Atelier.
+fn depuis_disque(index: usize, cote: usize) -> Option<Vec<u8>> {
+    let chemin = alloc::format!("/usr/share/wacos/icones/dock/{}-{}.png", index, cote);
+    let fs = crate::fs::ramfs::fs();
+    let noeud = fs.resolve(&chemin, 0)?;
+    Some(fs.nodes[noeud].content.clone())
 }
 
 /// Moyenne par blocs, sur l'alpha premultiplie (taille non fabriquee).

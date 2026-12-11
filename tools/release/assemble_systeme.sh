@@ -79,6 +79,7 @@ musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/journal-g
 
 # BOUCHAUD_WACOS_WIDGETS_V2 : les widgets du bureau, le code C++ de WacOS tel quel.
 userland/apps/wacos/construit.sh "$SORTIE/bin/wacos-widgets"
+userland/apps/wacos/prepare_icones.sh "$SORTIE/usr/share/wacos/icones"
 
 # --- Qualification physique (BOUCHAUD_QUALIFICATION_PHYSIQUE_V1) -----------------------------
 # Les sondes utilisateur du partage de CPU et de la pression memoire, et le script qui les enchaine
