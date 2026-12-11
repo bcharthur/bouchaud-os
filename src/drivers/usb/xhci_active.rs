@@ -3957,7 +3957,28 @@ fn traite_port_change(controller: &mut Controller, port_index: usize) -> bool {
     true
 }
 
+/// Tentatives de branchement a chaud ratees depuis le demarrage.
+static BRANCHEMENTS_RATES: AtomicUsize = AtomicUsize::new(0);
+
+/// BOUCHAUD_HID_DIAGNOSTIC_V1 : claviers et souris vus par BRDP, en lecture.
+pub fn releve_entrees() -> [(&'static str, usize); 10] {
+    let lu = |c: &AtomicUsize| c.load(Ordering::Relaxed);
+    [
+        ("claviers", hid_keyboards()),
+        ("souris", hid_mice()),
+        ("concentrateurs", concentrateurs()),
+        ("branchements", lu(&BRANCHEMENTS)),
+        ("branchements_rates", lu(&BRANCHEMENTS_RATES)),
+        ("rapports_clavier", lu(&HID_KEYBOARD_REPORTS)),
+        ("rapports_souris", lu(&HID_MOUSE_REPORTS)),
+        ("erreurs_hid", lu(&HID_TRANSFER_ERRORS)),
+        ("reprises_hid", lu(&HID_REPRISES)),
+        ("transports_hid_casses", lu(&HID_TRANSPORTS_CASSES)),
+    ]
+}
+
 fn reprogramme_branchement(controller: &mut Controller, port_index: usize) {
+    BRANCHEMENTS_RATES.fetch_add(1, Ordering::Relaxed);
     let encore = controller.branchements[port_index].echec(crate::kernel::timer::monotonic_ns());
     crate::serial_println!(
         "BOUCHAUD_USB_BRANCHEMENT_REPRISE port={} essai={} encore={}",

@@ -537,6 +537,9 @@ fn usb_status(t: &mut Reponse) {
         ",\"duree_max_ns\":{duree_max},\"opcode_plus_lent\":{opcode_lent},\"commandes_lentes\":{lentes},\"reprises_utiles\":{}",
         crate::drivers::xhci_active::bot_reprises_utiles(),
     );
+    for (nom, valeur) in crate::drivers::xhci_active::releve_entrees() {
+        let _ = write!(t, ",\"{nom}\":{valeur}");
+    }
 }
 
 /// BOUCHAUD_BLACKBOX_RELECTURE_V1 -- ce que la partition BLACKBOX garde, par
