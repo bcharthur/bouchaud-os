@@ -122,7 +122,7 @@ fn install(task: &mut Task) {
         usermode::set_fs_base(task.fs_base);
         usermode::per_cpu().current = task.tid as u64;
         PID_LOCAL[local_cpu()].store(task.process.pid as u64, Ordering::Relaxed);
-        usermode::fxrstor(task.fpu_ptr() as *const u8);
+        usermode::restaure_vecteurs(task.fpu_ptr() as *const u8);
 
         // BOUCHAUD_C55_LES_QUARANTE_TROIS_SECONDES
         //

@@ -6,14 +6,13 @@ impl Task {
         // La page de garde occupe le PIED de l'allocation ; la pile utilisable
         // commence apres elle. Voir `GARDE_PILE` et `CANARI_PILE`.
         unsafe { pose_le_canari(kstack.as_ptr() as u64) };
-        let fpu = vec![0u8; 512 + 16];
-        let fpu_area = (fpu.as_ptr() as u64 + 15) & !0xF;
-        unsafe {
-            let area = fpu_area as *mut u8;
-            core::ptr::copy_nonoverlapping(0x037Fu16.to_le_bytes().as_ptr(), area, 2);
-            core::ptr::copy_nonoverlapping(0x1F80u32.to_le_bytes().as_ptr(), area.add(24), 4);
-            core::ptr::copy_nonoverlapping(0x0000_FFBFu32.to_le_bytes().as_ptr(), area.add(28), 4);
-        }
+        use crate::arch::x86_64::etat_vectoriel;
+        let fpu = vec![0u8; etat_vectoriel::OCTETS + etat_vectoriel::ALIGNEMENT];
+        let fpu_area = etat_vectoriel::aligne(fpu.as_ptr() as u64);
+        // SAFETY : `fpu_area` laisse `OCTETS` octets dans l'allocation `fpu`.
+        etat_vectoriel::prepare(unsafe {
+            core::slice::from_raw_parts_mut(fpu_area as *mut u8, etat_vectoriel::OCTETS)
+        });
 
         let mut task = Box::new(Task {
             tid: alloc_tid(),

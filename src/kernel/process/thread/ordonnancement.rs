@@ -600,7 +600,7 @@ fn switch_to(from: usize, to: usize) {
 
         CONTEXT_SWITCHES.fetch_add(1, Ordering::Relaxed);
         account_slice_end(&mut *from_ptr);
-        usermode::fxsave((*from_ptr).fpu_ptr() as *mut u8);
+        usermode::sauve_vecteurs((*from_ptr).fpu_ptr() as *mut u8);
         (*from_ptr).fs_base = usermode::fs_base();
         quitte_espace(&*from_ptr, &*to_ptr, cpu_id);
         prepare_switch_handoff(from, &mut *from_ptr, cpu_id);
