@@ -321,16 +321,30 @@ pub(crate) fn menu_depuis_barre() -> bool {
 }
 
 pub(crate) fn menu_rect() -> Rect {
-    let h = MENU.len() as i32 * MENU_ITEM_H + MENU_HEADER_H + 8;
-    if MENU_DEPUIS_BARRE.load(core::sync::atomic::Ordering::Relaxed) {
-        return Rect { x: 8, y: BAR_H as i32 + 6, w: MENU_W, h };
+    // BOUCHAUD_WACOS_LANCEUR_V1 : ouvert depuis le Dock, le menu est le
+    // lanceur plein ecran ; depuis la marque, la liste sous la barre.
+    if lanceur() {
+        let z = zone_lanceur();
+        return Rect { x: z.x, y: z.y, w: z.w, h: z.h };
     }
-    // Au-dessus du dock, aligne sur sa cellule Applications AU REPOS et sans
-    // fenetre « autre » : le menu ne saute pas quand une fenetre s'ouvre
-    // pendant qu'il est ouvert.
-    let ancre = start_btn(0);
-    Rect { x: (ancre.x - crate::gui::atelier::dock::REMBOURRAGE).max(8),
-        y: height() as i32 - DOCK_H as i32 - h, w: MENU_W, h }
+    let h = MENU.len() as i32 * MENU_ITEM_H + MENU_HEADER_H + 8;
+    Rect { x: 8, y: BAR_H as i32 + 6, w: MENU_W, h }
+}
+
+/// Le menu ouvert (ou sur le point de l'etre) est-il le lanceur ?
+pub(crate) fn lanceur() -> bool {
+    !MENU_DEPUIS_BARRE.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// Entre la barre du haut et la bande du Dock.
+pub(crate) fn zone_lanceur() -> crate::gui::atelier::dock::Boite {
+    crate::gui::atelier::dock::Boite { x: 0, y: BAR_H as i32, w: crate::gui::framebuffer::width() as i32,
+        h: (height() as i32 - BAR_H as i32 - DOCK_H as i32).max(0) }
+}
+
+/// Les applications du menu : tout ce qui precede « Quitter ».
+pub(crate) fn applications() -> usize {
+    MENU.iter().position(|(libelle, _)| *libelle == "Quitter").unwrap_or(MENU.len())
 }
 
 /// Le menu, dans le systeme de coordonnees du compositeur.
@@ -354,11 +368,18 @@ pub(crate) fn menu_proto() -> crate::gui::protocole::Rect {
 
 /// Ligne du menu sous le pointeur, ou `None` si le menu n'est pas survole.
 pub(crate) fn ligne_menu_survolee(mx: i32, my: i32) -> Option<usize> {
+    if lanceur() {
+        return crate::gui::atelier::lanceur::case_sous(zone_lanceur(), applications(), mx, my);
+    }
     crate::gui::disposition::ligne_menu_survolee(menu_proto(), mx, my)
 }
 
 /// Rectangle repeint quand la ligne `index` prend ou perd le survol.
 pub(crate) fn rect_ligne_menu(index: usize) -> crate::gui::protocole::Rect {
+    if lanceur() {
+        let c = crate::gui::atelier::lanceur::cellule(zone_lanceur(), applications(), index);
+        return crate::gui::protocole::Rect::neuf(c.x, c.y, c.w as u32, c.h as u32);
+    }
     crate::gui::disposition::rect_ligne_menu(menu_proto(), index)
 }
 

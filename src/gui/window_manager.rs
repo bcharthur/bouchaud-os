@@ -1207,11 +1207,17 @@ fn boucle() {
             None
         };
         if nouveau_survol != survol_menu {
-            let lignes = transition::survol_menu_change(
-                window::menu_proto(), survol_menu, nouveau_survol,
-            );
-            for (rect, cible) in lignes.iter() {
-                degats.ajoute(origine_de(cible), rect);
+            if window::lanceur() {
+                for case in [survol_menu, nouveau_survol].into_iter().flatten() {
+                    degats.ajoute(Origine::Menu, window::rect_ligne_menu(case));
+                }
+            } else {
+                let lignes = transition::survol_menu_change(
+                    window::menu_proto(), survol_menu, nouveau_survol,
+                );
+                for (rect, cible) in lignes.iter() {
+                    degats.ajoute(origine_de(cible), rect);
+                }
             }
             survol_menu = nouveau_survol;
             sale = true;
@@ -1638,7 +1644,8 @@ fn boucle() {
                     let (wx, wy, ww, wh) = widgets::widget_rect();
                     zones[4] = Rect::neuf(wx as i32 + 10, wy as i32 + 2, ww as u32 - 20, wh as u32 - 20);
                 }
-                if menu_open { zones[2] = depuis_widget(menu_rect()); }
+                // Le lanceur floute un fond precalcule : rien a etendre.
+                if menu_open && !window::lanceur() { zones[2] = depuis_widget(menu_rect()); }
                 if centre_ouvert { zones[3] = depuis_boite(crate::gui::atelier::centre::cadre(l, b)); }
                 degats.etend_aux(&zones);
             }

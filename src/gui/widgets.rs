@@ -1663,8 +1663,38 @@ pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
 /// BOUCHAUD_ATELIER2_MENU_V1 : un panneau de VERRE aux couleurs de
 /// l'apparence, comme le dock et le centre ; ombre douce sur les quatre cotes
 /// (le calque le declare transparent, bornes `disposition::empreinte_fenetre_peinte`).
+/// BOUCHAUD_WACOS_LANCEUR_V1 : le bureau floute, puis la grille des
+/// applications.
+fn draw_lanceur(mx: i32, my: i32) {
+    use crate::gui::atelier::{lanceur, matiere};
+    let zone = window::zone_lanceur();
+    crate::gui::atelier::fond::dessine_floute(zone.y as usize, (zone.y + zone.h) as usize);
+    let n = window::applications();
+    let survol = window::ligne_menu_survolee(mx, my);
+    let cote = lanceur::icone(zone);
+    for (i, (nom, kind)) in MENU.iter().take(n).enumerate() {
+        let c = lanceur::cellule(zone, n, i);
+        if survol == Some(i) {
+            matiere::pave(crate::gui::windowing::Rect::new(c.x + 6, c.y, (c.w - 12) as u32,
+                (c.h - 6) as u32), 22, 0xffffff, 0x2a);
+        }
+        let x = c.x + (c.w - cote) / 2;
+        if let Some(icone) = crate::gui::icones::pour_kind(*kind) {
+            crate::gui::icones::dessine(icone, x.max(0) as usize, (c.y + 8).max(0) as usize,
+                cote as usize);
+        }
+        let w = fb::text_width(nom, 14.0, false) as i32;
+        fb::draw_text_prop((c.x + (c.w - w) / 2).max(0) as usize, (c.y + cote + 20) as usize,
+            nom, 0xffffff, 14.0, false);
+    }
+}
+
 pub(crate) fn draw_menu(mx: i32, my: i32) {
     use crate::gui::atelier::{jetons as j, matiere};
+    if window::lanceur() {
+        draw_lanceur(mx, my);
+        return;
+    }
     let p = crate::gui::atelier::reglages::palette();
     let mr = menu_rect();
     let mxi = mr.x as usize;

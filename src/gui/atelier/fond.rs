@@ -58,6 +58,70 @@ pub fn dessine() {
     fb::note_pixels_dessines(ecrits);
 }
 
+/// Le fond floute et assombri, calcule a la premiere ouverture du lanceur.
+static mut FLOUTE: Option<(usize, usize, Vec<u32>)> = None;
+
+/// Peint le fond floute sur les lignes `de..a` (sous la decoupe courante).
+pub fn dessine_floute(de: usize, a: usize) {
+    let (largeur, hauteur) = (fb::width(), fb::height());
+    // SAFETY : fil unique du gestionnaire de fenetres, comme `CACHE`.
+    let pixels = unsafe {
+        let cache = &mut *core::ptr::addr_of_mut!(FLOUTE);
+        if !matches!(cache, Some((l, h, _)) if *l == largeur && *h == hauteur) {
+            let net = prepare(largeur, hauteur, super::reglages::apparence());
+            *cache = Some((largeur, hauteur, floute(&net, largeur, hauteur)));
+        }
+        match cache {
+            Some((_, _, p)) => &*p,
+            None => return,
+        }
+    };
+    let (cx0, cy0, cx1, cy1) = fb::clip_rect();
+    let cx1 = cx1.min(largeur);
+    if cx1 <= cx0 {
+        return;
+    }
+    for y in cy0.max(de)..cy1.min(hauteur).min(a) {
+        let destination = fb::ligne_mut(cx0, y, cx1 - cx0);
+        let n = destination.len();
+        let debut = y * largeur + cx0;
+        destination.copy_from_slice(&pixels[debut..debut + n]);
+        fb::note_pixels_dessines(n as u64);
+    }
+}
+
+/// Reduction au 1/16, trois passes de moyenne 3x3, agrandissement bilineaire,
+/// puis 55 % de la luminosite.
+fn floute(net: &[u32], largeur: usize, hauteur: usize) -> Vec<u32> {
+    let (l, h) = ((largeur / 16).max(1), (hauteur / 16).max(1));
+    let mut petit: Vec<u32> = (0..l * h)
+        .map(|i| net[(i / l) * hauteur / h * largeur + (i % l) * largeur / l])
+        .collect();
+    for _ in 0..3 {
+        let source = petit.clone();
+        for y in 0..h {
+            for x in 0..l {
+                let mut somme = [0u32; 3];
+                for dy in 0..3 {
+                    for dx in 0..3 {
+                        let p = source[(y + dy).saturating_sub(1).min(h - 1) * l
+                            + (x + dx).saturating_sub(1).min(l - 1)];
+                        somme[0] += (p >> 16) & 0xff;
+                        somme[1] += (p >> 8) & 0xff;
+                        somme[2] += p & 0xff;
+                    }
+                }
+                petit[y * l + x] = (somme[0] / 9) << 16 | (somme[1] / 9) << 8 | somme[2] / 9;
+            }
+        }
+    }
+    let mut grand = super::echelle::couvre(&petit, l, h, largeur, hauteur);
+    for p in grand.iter_mut() {
+        *p = super::echelle::mix(0, *p, 141);
+    }
+    grand
+}
+
 fn prepare(largeur: usize, hauteur: usize, apparence: Apparence) -> Vec<u32> {
     let debut = crate::kernel::timer::monotonic_ms();
     let (pixels, source, nom) = match crate::gui::png::decode(SOIE) {
