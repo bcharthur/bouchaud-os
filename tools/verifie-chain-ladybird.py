@@ -39,6 +39,7 @@ ORDRE = [
     "prepare-m16-dns.py",
     "prepare-dns-une-question.py",
     "prepare-dns-attente-partagee.py",
+    "prepare-cadence-affichage.py",
     "prepare-fonts-systeme.py",
     "prepare-v16-fonts.py",
     "prepare-tls-diagnostic.py",
