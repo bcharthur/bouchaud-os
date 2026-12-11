@@ -1,0 +1,76 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Compatibilite navigateur</title>
+<pre id="sortie">EN_COURS</pre>
+<script>
+// Sonde LOCALE de compatibilite : ce qu'un grand site video attend d'un
+// navigateur. Aucune requete externe. Une ligne « cle=valeur » par point ;
+// la meme page sert a comparer Ladybird amont (Linux) et le portage.
+(async () => {
+  const r = [];
+  const note = (k, v) => r.push(k + "=" + v);
+  const essaie = async (k, f) => {
+    try {
+      const v = await Promise.race([Promise.resolve().then(f),
+        new Promise((_, non) => setTimeout(() => non(new Error("delai")), 4000))]);
+      note(k, v);
+    } catch (e) { note(k, "ERREUR " + (e && e.name) + " " + String(e && e.message).slice(0, 80)); }
+  };
+  await essaie("ua", () => navigator.userAgent);
+  await essaie("plateforme", () => navigator.platform);
+  await essaie("langues", () => JSON.stringify(navigator.languages));
+  await essaie("webdriver", () => navigator.webdriver);
+  await essaie("coeurs", () => navigator.hardwareConcurrency);
+  await essaie("cookies_actifs", () => navigator.cookieEnabled);
+  await essaie("annee", () => new Date().getFullYear());
+  await essaie("fuseau", () => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  await essaie("cookie_js", () => { document.cookie = "a=1; SameSite=Lax; path=/"; return document.cookie.includes("a=1"); });
+  await essaie("cookie_serveur", async () => {
+    await fetch("/pose-cookies", { cache: "no-store" });
+    const vus = await (await fetch("/relit-cookies", { cache: "no-store" })).text();
+    return "renvoyes[" + vus + "] visibles_js[" + document.cookie + "]";
+  });
+  await essaie("localStorage", () => { localStorage.setItem("k", "v"); return localStorage.getItem("k") === "v"; });
+  await essaie("visites_precedentes", () => { const n = Number(localStorage.getItem("visites") || 0); localStorage.setItem("visites", n + 1); return n; });
+  await essaie("sessionStorage", () => { sessionStorage.setItem("k", "v"); return sessionStorage.getItem("k") === "v"; });
+  await essaie("indexedDB", () => new Promise((oui, non) => {
+    const o = indexedDB.open("sonde", 1);
+    o.onupgradeneeded = () => o.result.createObjectStore("s");
+    o.onerror = () => non(o.error);
+    o.onsuccess = () => {
+      const t = o.result.transaction("s", "readwrite");
+      t.objectStore("s").put("v", "k");
+      const g = t.objectStore("s").get("k");
+      t.oncomplete = () => oui(g.result === "v");
+      t.onerror = () => non(t.error);
+    };
+  }));
+  for (const nom of ["MediaSource", "ManagedMediaSource", "SourceBuffer", "WebAssembly", "Worker",
+      "SharedWorker", "WebSocket", "AudioContext", "OffscreenCanvas", "BroadcastChannel", "ReadableStream",
+      "TransformStream", "IntersectionObserver", "ResizeObserver", "PerformanceObserver", "URLPattern",
+      "structuredClone", "requestIdleCallback", "queueMicrotask", "TextDecoderStream", "CompressionStream",
+      "caches", "customElements", "matchMedia", "MessageChannel", "VideoDecoder", "MediaCapabilities"])
+    await essaie("api_" + nom, () => typeof window[nom] !== "undefined");
+  await essaie("api_serviceWorker", () => "serviceWorker" in navigator);
+  await essaie("api_sendBeacon", () => typeof navigator.sendBeacon === "function");
+  await essaie("api_mediaSession", () => "mediaSession" in navigator);
+  await essaie("api_mediaCapabilities", () => "mediaCapabilities" in navigator);
+  await essaie("api_eme", () => typeof navigator.requestMediaKeySystemAccess === "function");
+  await essaie("randomUUID", () => crypto.randomUUID().length === 36);
+  await essaie("sha256", async () => (await crypto.subtle.digest("SHA-256", new Uint8Array(3))).byteLength === 32);
+  await essaie("webgl", () => !!document.createElement("canvas").getContext("webgl"));
+  const types = { h264: 'video/mp4; codecs="avc1.64001f"', vp9: 'video/webm; codecs="vp9"',
+    vp8: 'video/webm; codecs="vp8"', av1: 'video/mp4; codecs="av01.0.05M.08"',
+    hevc: 'video/mp4; codecs="hvc1.1.6.L93.B0"', aac: 'audio/mp4; codecs="mp4a.40.2"',
+    opus: 'audio/webm; codecs="opus"' };
+  for (const [k, t] of Object.entries(types)) {
+    await essaie("lit_" + k, () => document.createElement("video").canPlayType(t) || "non");
+    await essaie("mse_" + k, () => window.MediaSource ? MediaSource.isTypeSupported(t) : "sans_MediaSource");
+  }
+  const texte = r.join("\n");
+  document.getElementById("sortie").textContent = texte + "\nFIN";
+  // Pour une cible distante : le serveur journalise les requetes.
+  for (let i = 0; i < r.length; i += 8)
+    fetch("/compat-resultat?lot=" + i + "&r=" + encodeURIComponent(r.slice(i, i + 8).join("|")), { cache: "no-store" }).catch(() => {});
+})();
+</script>
