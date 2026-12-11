@@ -1,11 +1,12 @@
 use super::{Point, Rect, WindowId};
 
 pub const TITLEBAR_HEIGHT: u32 = 32;
-/// BOUCHAUD_ATELIER3_PASTILLES_V1 : trois pastilles a GAUCHE de la barre de
-/// titre -- fermer, reduire, agrandir.
-pub const WINDOW_BUTTON_WIDTH: u32 = 20;
-/// Retrait de la premiere pastille depuis le bord gauche.
-pub const WINDOW_BUTTON_INSET: u32 = 8;
+/// BOUCHAUD_WACOS_FEUX_V1 : trois boutons a GAUCHE -- fermer, reduire,
+/// agrandir. WacOS, theme Tahoe (`janelas/src/mj1.rs::lights_layout`) : centres
+/// a 16, 39 et 62 px, rayon 7.
+pub const WINDOW_BUTTON_WIDTH: u32 = 23;
+/// Retrait de la premiere case : son centre tombe a 16 px du bord.
+pub const WINDOW_BUTTON_INSET: u32 = 5;
 pub const RESIZE_BORDER: u32 = 5;
 
 pub const WINDOW_CHROME: ChromeMetrics = ChromeMetrics {

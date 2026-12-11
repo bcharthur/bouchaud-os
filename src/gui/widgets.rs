@@ -1107,38 +1107,71 @@ fn draw_window(w: &Win, focused: bool) {
 
 }
 
+/// Un disque (ou un anneau si `creux > 0`) de rayon `r`, centre sur un coin de
+/// pixel, lisse par 16 echantillons par pixel. En entiers : unite = 1/8 px.
+fn disque_lisse(cx: i32, cy: i32, r: i32, creux: i32, couleur: u32, opacite: u32) {
+    for dy in -r..r {
+        for dx in -r..r {
+            let mut dedans = 0u32;
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    let (x, y) = (dx * 8 + sx * 2 + 1, dy * 8 + sy * 2 + 1);
+                    let d2 = x * x + y * y;
+                    if d2 <= r * r * 64 && d2 >= creux * creux * 64 {
+                        dedans += 1;
+                    }
+                }
+            }
+            if dedans > 0 {
+                fb::blend_rect_rgb((cx + dx).max(0) as usize, (cy + dy).max(0) as usize, 1,
+                    couleur, (opacite * dedans / 16) as u8);
+            }
+        }
+    }
+}
+
 fn draw_window_controls(outer: crate::gui::windowing::Rect,
     hover: crate::gui::windowing::HitRegion, focused: bool) {
     use crate::gui::windowing::{close_button_rect, maximize_button_rect,
         minimize_button_rect, HitRegion, WINDOW_CHROME};
     use crate::gui::atelier::theme as t;
-    let p = crate::gui::atelier::reglages::palette();
     let buttons = [
         (close_button_rect(outer, WINDOW_CHROME), HitRegion::Close, t::FEU_ROUGE),
         (minimize_button_rect(outer, WINDOW_CHROME), HitRegion::Minimize, t::FEU_JAUNE),
         (maximize_button_rect(outer, WINDOW_CHROME), HitRegion::Maximize, t::FEU_VERT)];
+    // BOUCHAUD_WACOS_FEUX_V1 : portage de `janelas/src/mj1.rs` (theme Tahoe) --
+    // disque de 14 px, cerclage noir a 12 %, symbole noir a 55 % au survol,
+    // fleches diagonales pour l'agrandissement. Fenetre inactive en apparence
+    // sombre : blanc a 22 % ; claire : noir a 18 %.
+    let sombre = crate::gui::atelier::reglages::apparence()
+        == crate::gui::atelier::theme::Apparence::Sombre;
     for (rect, region, vive) in buttons {
         let survole = hover == region;
         let cx = rect.x + rect.width as i32 / 2;
         let cy = rect.y + rect.height as i32 / 2;
-        // Une fenetre inactive eteint ses pastilles, sauf celle qu'on vise.
-        let teinte = if focused || survole { vive } else { p.pastille };
-        crate::gui::atelier::matiere::pave(
-            crate::gui::windowing::Rect::new(cx - 6, cy - 6, 12, 12), 6, teinte, 255);
+        let (teinte, a) = if focused || survole { (vive, 255) }
+            else if sombre { (0xffffff, 56) } else { (0x000000, 46) };
+        disque_lisse(cx, cy, 7, 0, teinte, a);
+        disque_lisse(cx, cy, 7, 6, 0x000000, 31);
         if !survole {
             continue;
         }
-        let signe = t::FEU_SIGNE;
+        let mut point = |dx: i32, dy: i32| {
+            fb::blend_rect_rgb((cx + dx).max(0) as usize, (cy + dy).max(0) as usize, 1, 0x000000, 140)
+        };
         match region {
-            HitRegion::Minimize => fb::fill_rect_rgb((cx - 3) as usize, cy as usize, 6, 1, signe),
-            HitRegion::Maximize => {
-                fb::fill_rect_rgb((cx - 3) as usize, cy as usize, 7, 1, signe);
-                fb::fill_rect_rgb(cx as usize, (cy - 3) as usize, 1, 7, signe);
-            }
-            _ => for offset in -3..=3 {
-                fb::fill_rect_rgb((cx + offset) as usize, (cy + offset) as usize, 1, 1, signe);
-                fb::fill_rect_rgb((cx + offset) as usize, (cy - offset) as usize, 1, 1, signe);
-            }
+            HitRegion::Minimize => for dx in -3..=3 { point(dx, 0) },
+            // Les deux triangles de `mj1.rs` : en haut a gauche et en bas a
+            // droite, separes par la diagonale.
+            HitRegion::Maximize => for dy in -3..=3i32 {
+                for dx in -3..=3i32 {
+                    if (dx + dy).abs() >= 2 { point(dx, dy) }
+                }
+            },
+            _ => for o in -3..=3 {
+                point(o, o);
+                if o != 0 { point(o, -o) }
+            },
         }
     }
 }

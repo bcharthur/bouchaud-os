@@ -18,5 +18,18 @@ Autorisation et provenance : `third_party/wacos/AUTORISATION.md`.
 
 ![Dock : WacOS et Atelier](wacos/01-dock.png)
 
+## Jalon 2 — Boutons de fenêtre
+
+| | |
+|---|---|
+| Origine | `rust-teste/janelas/src/mj1.rs` (`lights_layout`, peinture des boutons) ; couleurs de `comum/src/semaforo.rs` |
+| Bouchaud OS | `src/gui/windowing/hit_test.rs`, `src/gui/widgets.rs` (`draw_window_controls`, `disque_lisse`) |
+| Repris | centres à 16 / 39 / 62, rayon 7 ; couleurs ; cerclage noir 12 % ; inactif blanc 22 % (sombre), noir 18 % (clair) ; symboles noirs 55 %, flèches diagonales Tahoe |
+| Adaptations | disque lissé par 16 échantillons à la place de `FillEllipse` |
+| Différences restantes | le symbole n'apparaît que sur le bouton survolé (WacOS : les trois) ; pas de barre unifiée (centres 26 / 49 / 72), ni de coins « squircle », ni d'ombres de `sombra.rs` |
+| Preuves | HOST `test-fenetrage` 78/78 ; QEMU |
+
+![Boutons : WacOS et Atelier](wacos/02-boutons.png)
+
 ## À porter
-Barre supérieure et menus, décorations de fenêtres (`janelas/`, `semaforo.rs`), centre de contrôle (`central.rs`), puis Spotlight, Launchpad, Mission Control, notifications, widgets, Quick Look, Genie, applications.
+Barre supérieure et menus, reste des décorations (barre unifiée, ombres, squircle), centre de contrôle (`central.rs`), puis Spotlight, Launchpad, Mission Control, notifications, widgets, Quick Look, Genie, applications.
