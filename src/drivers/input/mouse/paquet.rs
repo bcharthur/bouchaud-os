@@ -214,6 +214,11 @@ pub fn libere_source_souris(source: usize) {
     BTN.store(union & 0x07, Ordering::Release);
 }
 
+/// Relache les boutons que `source` tient.
+pub fn relache_source(source: usize) {
+    BTN.store(recompose_boutons(source, 0), Ordering::Release);
+}
+
 // BOUCHAUD_USB_HID_MOUSE_BRIDGE_V3
 /// Injecte un rapport HID boot mouse dans le MEME etat que le chemin PS/2.
 /// HID utilise +Y vers le bas, contrairement aux paquets PS/2 (+Y vers le haut).
@@ -223,6 +228,10 @@ pub fn libere_source_souris(source: usize) {
 /// Sans cela, une interface au repos effacait le bouton maintenu sur une
 /// autre -- voir `recompose_boutons`.
 pub fn inject_usb_report(source: usize, buttons: u8, dx: i8, dy: i8, wheel: i8) {
+    // La main de l'utilisateur passe devant le pilotage du laboratoire.
+    if buttons != 0 || dx != 0 || dy != 0 || wheel != 0 {
+        crate::net::diag_distant::observation::note_souris(source);
+    }
     PACKETS.fetch_add(1, Ordering::Relaxed);
     LAST_PACKET_NS.store(crate::kernel::timer::monotonic_ns(), Ordering::Release);
 

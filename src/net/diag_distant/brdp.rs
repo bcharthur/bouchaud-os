@@ -185,6 +185,20 @@ pub enum Commande {
     /// Reseau Wi-Fi a joindre. La PMK arrive voilee (`voile`), jamais le mot de passe.
     WifiProvision { ssid: [u8; 32], longueur: u8, pmk_voilee: [u8; 32] },
 
+    // BOUCHAUD_LAB_OBSERVATION_V1
+    /// Capture le bureau, reduit `echelle` fois (1 a 4).
+    EcranCapture { echelle: u8 },
+    /// La capture prete : numero, dimensions, taille ; et l'etat du pointeur.
+    EcranEtat,
+    /// Une tranche de la capture (QOI).
+    EcranLit { start: u32, combien: u16 },
+    /// Pointeur synthetique : position, boutons, molette (128 = immobile).
+    Souris { x: u16, y: u16, boutons: u8, molette: u8 },
+    /// Un octet de scancode clavier synthetique.
+    Touche { code: u8 },
+    /// La chaine audio telle que le materiel la voit.
+    AudioEtat,
+
     Quit,
 }
 
@@ -240,6 +254,12 @@ impl Commande {
             Commande::LabProuve { .. } => 131,
             Commande::OtaSource { .. } => 132,
             Commande::PciListe => 133,
+            Commande::EcranCapture { .. } => 150,
+            Commande::EcranEtat => 151,
+            Commande::EcranLit { .. } => 152,
+            Commande::Souris { .. } => 153,
+            Commande::Touche { .. } => 154,
+            Commande::AudioEtat => 155,
         }
     }
 
@@ -250,7 +270,9 @@ impl Commande {
             Commande::NavigateurOuvre { .. } |
             Commande::ProcessKill { .. } | Commande::ProcessKillTree { .. } |
             Commande::OtaVerifier | Commande::OtaSource { .. } |
-            Commande::RadioAction { .. } | Commande::WifiProvision { .. })
+            Commande::RadioAction { .. } | Commande::WifiProvision { .. } |
+            // Une capture et une entree synthetique sont des actes : audites.
+            Commande::EcranCapture { .. } | Commande::Souris { .. } | Commande::Touche { .. })
     }
 
     pub fn cible_controle(&self) -> u64 {
@@ -892,6 +914,22 @@ pub fn analyse(ligne: &[u8]) -> Result<Commande, Erreur> {
             Ok(Commande::WifiProvision { ssid, longueur: longueur as u8, pmk_voilee })
         }
         b"pci list" => Ok(Commande::PciListe),
+        b"ecran capture" => Ok(Commande::EcranCapture {
+            echelle: entier_borne(ligne, "echelle", 1, 4)? as u8,
+        }),
+        b"ecran etat" => Ok(Commande::EcranEtat),
+        b"ecran lit" => Ok(Commande::EcranLit {
+            start: entier_borne(ligne, "start", 0, u32::MAX as u64)? as u32,
+            combien: entier_borne(ligne, "n", 1, SERIAL_READ_MAX as u64)? as u16,
+        }),
+        b"souris" => Ok(Commande::Souris {
+            x: entier_borne(ligne, "x", 0, 16383)? as u16,
+            y: entier_borne(ligne, "y", 0, 16383)? as u16,
+            boutons: entier_borne(ligne, "boutons", 0, 7)? as u8,
+            molette: entier_borne(ligne, "molette", 1, 255)? as u8,
+        }),
+        b"touche" => Ok(Commande::Touche { code: entier_borne(ligne, "code", 1, 255)? as u8 }),
+        b"audio etat" => Ok(Commande::AudioEtat),
         b"lab prouve" => {
             let Some(hex) = champ_texte(ligne, "nonce") else {
                 return Err(Erreur::ArgumentManquant);
@@ -917,6 +955,15 @@ pub fn analyse(ligne: &[u8]) -> Result<Commande, Erreur> {
         // PAS DE REPLI SUR UN SHELL. Une commande inconnue est refusee, et
         // c'est tout : il n'y a rien derriere la liste blanche.
         _ => Err(Erreur::CommandeInconnue),
+    }
+}
+
+/// Un champ entier obligatoire, dans `min..=max`.
+fn entier_borne(ligne: &[u8], cle: &str, min: u64, max: u64) -> Result<u64, Erreur> {
+    match lit_entier(ligne, cle) {
+        LectureEntier::Absent => Err(Erreur::ArgumentManquant),
+        LectureEntier::Valeur(n) if (min..=max).contains(&n) => Ok(n),
+        _ => Err(Erreur::ArgumentInvalide),
     }
 }
 

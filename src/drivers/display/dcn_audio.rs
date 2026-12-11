@@ -251,3 +251,21 @@ pub fn retablit() {
     }
     crate::serial_println!("BOUCHAUD_HDMI_RETABLI registres={}", s.n);
 }
+
+/// L'etat de la sortie video et de son circuit audio, relu des registres.
+pub fn releve_json(t: &mut impl core::fmt::Write) {
+    let Some(r) = Registres::ouvre() else {
+        let _ = write!(t, ",\"dcn\":false");
+        return;
+    };
+    let Some((flux, liaison, mode)) = encodeur_actif(r) else {
+        let _ = write!(t, ",\"dcn\":true,\"encodeur\":null");
+        return;
+    };
+    let d = flux * PAS_DIG;
+    let _ = write!(t, ",\"dcn\":true,\"liaison\":{},\"mode\":{},\"hdmi_ouvert\":{},\"hdmi_control\":{},\"afmt_cntl\":{},\"afmt_paquets\":{},\"afmt_voies\":{},\"dto_source\":{},\"dto_module\":{},\"dto_phase\":{},\"point_branchement\":{},\"point_haut_parleurs\":{}",
+        liaison, mode, SAUVEGARDE.lock().is_some(), r.lis(SEG2, 0x2071 + d),
+        r.lis(SEG2, 0x20e6 + d), r.lis(SEG2, 0x20aa + d), r.lis(SEG2, 0x207c + d),
+        r.lis(SEG1, DTO_SOURCE), r.lis(SEG1, DTO0_MODULE), r.lis(SEG1, DTO0_PHASE),
+        az_lis(r, IX_BRANCHEMENT), az_lis(r, IX_HAUT_PARLEURS));
+}

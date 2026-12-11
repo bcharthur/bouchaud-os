@@ -894,6 +894,7 @@ fn boucle() {
         // une trame, meme quand le support est perdu : c'etait la seule
         // reserve qui pesait sur cet appel.
         crate::kernel::blackbox::filet_de_securite(SILENCE_ENREGISTREUR_NS);
+        crate::net::diag_distant::observation::pompe();
         if crate::drivers::son_test::pompe() {
             degats.tout();
         }

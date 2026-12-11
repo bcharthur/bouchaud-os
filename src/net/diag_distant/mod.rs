@@ -30,6 +30,8 @@
 
 pub mod adresse;
 pub mod brdp;
+pub mod observation;
+pub mod qoi;
 pub mod politique;
 pub mod reponses;
 pub mod serveur;

@@ -124,6 +124,9 @@ struct Hda {
     /// Adresse du codec (0..15) et noeud du DAC choisi.
     codec: u8,
     dac: u8,
+    /// Broche de sortie choisie, et identite PCI du controleur.
+    broche: u8,
+    pci: (u16, u16),
     /// Noeud dont l'amplificateur de sortie regle le volume, et sa course
     /// (nombre de pas) ; 0 pas = aucun amplificateur reglable.
     noeud_volume: u8,
@@ -156,6 +159,8 @@ static ETAT: SleepMutex<Hda> = SleepMutex::new(Hda {
     mmio: core::ptr::null_mut(),
     codec: 0,
     dac: 0,
+    broche: 0,
+    pci: (0, 0),
     noeud_volume: 0,
     pas_volume: 0,
     volume: 75,
@@ -488,6 +493,8 @@ impl Hda {
         let peripherique = (config >> 20) & 0xF;
         let dac = c.last().map(|x| x.0).unwrap_or(0);
         self.dac = dac;
+        self.broche = broche;
+        self.pci = (dev.vendor, dev.device);
 
         // Mise sous tension, selection de connexion et demutage du chemin.
         for &(nid, idx) in &c {
@@ -766,6 +773,26 @@ pub fn reinit() -> bool {
         e.noeud_volume = 0;
         e.init()
     }
+}
+
+/// L'etat de la sortie, lu du materiel : ce que le pilote a ecrit, ou en est
+/// le DMA (LPIB), et ce que la broche choisie detecte.
+pub fn releve_json(t: &mut impl core::fmt::Write) {
+    let mut e = ETAT.lock();
+    let pret = e.pret;
+    let (lpib, controle, detection) = if pret {
+        unsafe {
+            e.recolte();
+            let broche = e.broche;
+            (e.r32(e.sd + SD_LPIB), e.r32(e.sd + SD_CTL) & 0x00ff_ffff,
+             e.verbe(broche, V_PIN_SENSE << 8).unwrap_or(0))
+        }
+    } else {
+        (0, 0, 0)
+    };
+    let _ = write!(t, ",\"hda_pret\":{},\"controleur\":\"{:04x}:{:04x}\",\"broche\":{},\"dac\":{},\"detection\":{},\"flux_controle\":{},\"lpib\":{},\"en_lecture\":{},\"trames_jouees\":{},\"volume\":{},\"sourdine\":{},\"frequence\":{}",
+        pret, e.pci.0, e.pci.1, e.broche, e.dac, detection >> 31, controle, lpib, e.en_lecture,
+        e.echantillons_joues, e.volume, e.muet, e.frequence);
 }
 
 pub fn configure(frequence: Option<u32>, voies: Option<u8>, bits: Option<u8>) -> (u32, u8, u8) {

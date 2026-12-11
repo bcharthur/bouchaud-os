@@ -266,6 +266,44 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
             serial_read(t, start, combien);
             true
         }
+        Commande::EcranCapture { echelle } => {
+            let sequence = super::observation::demande(echelle as u32);
+            let _ = write!(t, ",\"accepted\":true,\"sequence\":{}", sequence);
+            true
+        }
+        Commande::EcranEtat => {
+            let (seq, l, h, octets, prise, encodage) = super::observation::etat();
+            let (x, y) = crate::drivers::mouse::pos();
+            let _ = write!(t, ",\"sequence\":{},\"largeur\":{},\"hauteur\":{},\"octets\":{},\"prise_ms\":{},\"encodage_ms\":{},\"ecran_largeur\":{},\"ecran_hauteur\":{},\"curseur_x\":{},\"curseur_y\":{},\"boutons\":{},\"maintenant_ms\":{}",
+                seq, l, h, octets, prise, encodage, crate::drivers::gfx::width(),
+                crate::drivers::gfx::height(), x, y, crate::drivers::mouse::buttons(),
+                crate::kernel::timer::monotonic_ms());
+            true
+        }
+        Commande::EcranLit { start, combien } => {
+            let _ = write!(t, ",\"start\":{},\"data_hex\":\"", start);
+            super::observation::lit(start as usize, combien as usize, |o| {
+                let _ = write!(t, "{:02x}", o);
+            });
+            let _ = t.write_char('"');
+            true
+        }
+        Commande::Souris { x, y, boutons, molette } => {
+            let molette = (molette as i16 - 128).clamp(-127, 127) as i8;
+            let ok = super::observation::souris(x as usize, y as usize, boutons, molette);
+            let _ = write!(t, ",\"accepted\":{},\"synthetique\":true", ok);
+            true
+        }
+        Commande::Touche { code } => {
+            let ok = super::observation::touche(code);
+            let _ = write!(t, ",\"accepted\":{},\"synthetique\":true", ok);
+            true
+        }
+        Commande::AudioEtat => {
+            crate::drivers::hda::releve_json(t);
+            crate::drivers::dcn_audio::releve_json(t);
+            true
+        }
         Commande::Quit => false,
     };
     let _ = t.write_char('}');

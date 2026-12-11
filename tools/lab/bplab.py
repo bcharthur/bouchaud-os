@@ -1416,6 +1416,30 @@ def fait_telemetrie(_args) -> int:
     return 0
 
 
+def fait_pilotage(args) -> int:
+    """Voir et manipuler le Trigkey (BOUCHAUD_LAB_OBSERVATION_V1)."""
+    obs = module(Path(__file__).with_name("observation.py"), "observation")
+    with client_brdp(30.0) as client:
+        try:
+            if args.cmd == "ecran":
+                sortie = Path(args.sortie or DONNEES / "captures" / f"ecran-{dt.datetime.now():%Y%m%d-%H%M%S}.png")
+                print(json.dumps(obs.capture(client, sortie, args.echelle), ensure_ascii=False))
+            elif args.cmd == "clic":
+                obs.clic(client, args.x, args.y, 2 if args.droit else 1, 2 if args.double else 1)
+            elif args.cmd == "glisse":
+                obs.glisse(client, args.x1, args.y1, args.x2, args.y2)
+            elif args.cmd == "touche":
+                obs.combinaison(client, args.noms)
+            elif args.cmd == "texte":
+                obs.texte(client, args.chaine)
+            else:
+                print(json.dumps(obs.ordre(client, "audio etat"), indent=2, ensure_ascii=False))
+        except obs.UtilisateurActif as e:
+            print(f"PILOTAGE_REFUSE : {e}")
+            return 4
+    return 0
+
+
 def fait_alimentation(args) -> int:
     return 0 if alimentation(args.action) else 3
 
@@ -1463,6 +1487,27 @@ def parseur() -> argparse.ArgumentParser:
     o.set_defaults(f=fait_ouvre)
     sp.add_parser("veille", help="un releve d'autonomie (timer systemd)").set_defaults(f=fait_veille)
     sp.add_parser("autonomie", help="le Trigkey a-t-il tenu seul pendant les absences du PC ?").set_defaults(f=fait_autonomie)
+    x = sp.add_parser("ecran", help="capturer le bureau du Trigkey en PNG")
+    x.add_argument("sortie", nargs="?")
+    x.add_argument("--echelle", type=int, default=2, choices=(1, 2, 4))
+    x.set_defaults(f=fait_pilotage)
+    x = sp.add_parser("clic", help="clic synthetique en pixels ecran")
+    x.add_argument("x", type=int)
+    x.add_argument("y", type=int)
+    x.add_argument("--droit", action="store_true")
+    x.add_argument("--double", action="store_true")
+    x.set_defaults(f=fait_pilotage)
+    x = sp.add_parser("glisse", help="glisser-deposer synthetique")
+    for nom in ("x1", "y1", "x2", "y2"):
+        x.add_argument(nom, type=int)
+    x.set_defaults(f=fait_pilotage)
+    x = sp.add_parser("touche", help="touche ou combinaison (ctrl+espace)")
+    x.add_argument("noms")
+    x.set_defaults(f=fait_pilotage)
+    x = sp.add_parser("texte", help="saisir du texte (AZERTY)")
+    x.add_argument("chaine")
+    x.set_defaults(f=fait_pilotage)
+    sp.add_parser("audio", help="etat reel de la sortie son").set_defaults(f=fait_pilotage)
     x = sp.add_parser("alimentation")
     x.add_argument("action", choices=["cycle", "couper", "allumer"])
     x.set_defaults(f=fait_alimentation)
