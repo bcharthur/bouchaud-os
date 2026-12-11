@@ -60,6 +60,7 @@ python3 tools/ladybird/prepare-compositor-lien.py "$SRC"
 python3 tools/ladybird/prepare-control-channel-diagnostics.py "$SRC"
 python3 tools/ladybird/prepare-compositor-memoire.py "$SRC"
 python3 tools/ladybird/prepare-skia-init.py "$SRC"
+python3 tools/ladybird/prepare-video-rapide.py "$SRC"
 python3 tools/ladybird/prepare-echange-processus.py "$SRC"
 # BOUCHAUD_C22_NATIVE_POSTGC_V20_GUARD: verifier le vrai source C++ qui sera compile.
 python3 - "$SRC/Libraries/LibWeb/HTML/LocalTraversableNavigable.cpp" <<'PY_C22_NATIVE_GUARD'
