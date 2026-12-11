@@ -823,6 +823,15 @@ pub fn releve_json(t: &mut impl core::fmt::Write) {
         e.echantillons_joues, e.volume, e.muet, e.frequence);
 }
 
+/// BOUCHAUD_LAB_REGISTRES_AUDIO_V1 : un verbe au codec de la sortie active.
+pub fn lab_verbe(nid: u8, verbe20: u32) -> Option<u32> {
+    let mut e = ETAT.lock();
+    if !e.pret {
+        return None;
+    }
+    unsafe { e.verbe(nid, verbe20) }
+}
+
 pub fn configure(frequence: Option<u32>, voies: Option<u8>, bits: Option<u8>) -> (u32, u8, u8) {
     let mut e = ETAT.lock();
     if let Some(f) = frequence { e.frequence = f.clamp(4000, 96000); }

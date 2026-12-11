@@ -269,3 +269,39 @@ pub fn releve_json(t: &mut impl core::fmt::Write) {
         r.lis(SEG1, DTO_SOURCE), r.lis(SEG1, DTO0_MODULE), r.lis(SEG1, DTO0_PHASE),
         az_lis(r, IX_BRANCHEMENT), az_lis(r, IX_HAUT_PARLEURS));
 }
+
+// BOUCHAUD_LAB_REGISTRES_AUDIO_V1 : mise au point a distance (BRDP, LAB).
+
+fn base_segment(segment: u8) -> Option<usize> {
+    match segment {
+        1 => Some(SEG1),
+        2 => Some(SEG2),
+        _ => None,
+    }
+}
+
+/// Lit un registre du moteur d'affichage, dans la fenetre projetee.
+pub fn lab_lit(segment: u8, offset: u32) -> Option<u32> {
+    let base = base_segment(segment)?;
+    ((base + offset as usize) * 4 < 0x40000).then_some(())?;
+    Some(Registres::ouvre()?.lis(base, offset as usize))
+}
+
+/// N'ECRIT que dans les registres du son : horloge audio (segment 1), blocs
+/// HDMI/AFMT des encodeurs, point de sortie Azalia et alimentation des
+/// memoires DIO. Rien de la synchronisation video, des plans ni de la liaison.
+pub fn lab_ecrit(segment: u8, offset: u32, valeur: u32) -> bool {
+    let permis = match segment {
+        1 => (0x00ab..=0x00ad).contains(&offset),
+        2 => (0..ENCODEURS as u32).any(|i| (0x2071..=0x20a9 + 0x3d).contains(&offset.wrapping_sub(i * PAS_DIG as u32))
+                && offset.wrapping_sub(i * PAS_DIG as u32) != 0x20af
+                && offset.wrapping_sub(i * PAS_DIG as u32) != 0x20b0)
+            || matches!(offset, 0x0386 | 0x0387 | 0x03c2 | 0x03c3 | 0x1ede),
+        _ => false,
+    };
+    let (true, Some(base), Some(r)) = (permis, base_segment(segment), Registres::ouvre()) else {
+        return false;
+    };
+    r.ecris(base, offset as usize, valeur);
+    true
+}

@@ -304,6 +304,30 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
             crate::drivers::dcn_audio::releve_json(t);
             true
         }
+        Commande::DcnLit { segment, offset, combien } => {
+            let _ = write!(t, ",\"valeurs\":[");
+            for i in 0..combien as u32 {
+                let virgule = if i == 0 { "" } else { "," };
+                match crate::drivers::dcn_audio::lab_lit(segment, offset + i) {
+                    Some(v) => { let _ = write!(t, "{}{}", virgule, v); }
+                    None => { let _ = write!(t, "{}null", virgule); }
+                }
+            }
+            let _ = write!(t, "]");
+            true
+        }
+        Commande::DcnEcrit { segment, offset, valeur } => {
+            let ok = crate::drivers::dcn_audio::lab_ecrit(segment, offset, valeur);
+            let _ = write!(t, ",\"accepted\":{}", ok);
+            true
+        }
+        Commande::HdaVerbe { nid, verbe } => {
+            match crate::drivers::hda::lab_verbe(nid, verbe) {
+                Some(v) => { let _ = write!(t, ",\"reponse\":{}", v); }
+                None => { let _ = write!(t, ",\"reponse\":null"); }
+            }
+            true
+        }
         Commande::Quit => false,
     };
     let _ = t.write_char('}');

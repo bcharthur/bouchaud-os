@@ -198,6 +198,12 @@ pub enum Commande {
     Touche { code: u8 },
     /// La chaine audio telle que le materiel la voit.
     AudioEtat,
+    /// Registres du moteur d'affichage, en lecture.
+    DcnLit { segment: u8, offset: u32, combien: u8 },
+    /// Un registre AUDIO (liste bornee cote pilote).
+    DcnEcrit { segment: u8, offset: u32, valeur: u32 },
+    /// Un verbe au codec audio actif.
+    HdaVerbe { nid: u8, verbe: u32 },
 
     Quit,
 }
@@ -260,6 +266,9 @@ impl Commande {
             Commande::Souris { .. } => 153,
             Commande::Touche { .. } => 154,
             Commande::AudioEtat => 155,
+            Commande::DcnLit { .. } => 156,
+            Commande::DcnEcrit { .. } => 157,
+            Commande::HdaVerbe { .. } => 158,
         }
     }
 
@@ -272,7 +281,8 @@ impl Commande {
             Commande::OtaVerifier | Commande::OtaSource { .. } |
             Commande::RadioAction { .. } | Commande::WifiProvision { .. } |
             // Une capture et une entree synthetique sont des actes : audites.
-            Commande::EcranCapture { .. } | Commande::Souris { .. } | Commande::Touche { .. })
+            Commande::EcranCapture { .. } | Commande::Souris { .. } | Commande::Touche { .. } |
+            Commande::DcnEcrit { .. } | Commande::HdaVerbe { .. })
     }
 
     pub fn cible_controle(&self) -> u64 {
@@ -930,6 +940,20 @@ pub fn analyse(ligne: &[u8]) -> Result<Commande, Erreur> {
         }),
         b"touche" => Ok(Commande::Touche { code: entier_borne(ligne, "code", 1, 255)? as u8 }),
         b"audio etat" => Ok(Commande::AudioEtat),
+        b"dcn lit" => Ok(Commande::DcnLit {
+            segment: entier_borne(ligne, "segment", 1, 2)? as u8,
+            offset: entier_borne(ligne, "offset", 0, 0xffff)? as u32,
+            combien: entier_borne(ligne, "n", 1, 64)? as u8,
+        }),
+        b"dcn ecrit" => Ok(Commande::DcnEcrit {
+            segment: entier_borne(ligne, "segment", 1, 2)? as u8,
+            offset: entier_borne(ligne, "offset", 0, 0xffff)? as u32,
+            valeur: entier_borne(ligne, "valeur", 0, u32::MAX as u64)? as u32,
+        }),
+        b"hda verbe" => Ok(Commande::HdaVerbe {
+            nid: entier_borne(ligne, "nid", 0, 127)? as u8,
+            verbe: entier_borne(ligne, "verbe", 0, 0xf_ffff)? as u32,
+        }),
         b"lab prouve" => {
             let Some(hex) = champ_texte(ligne, "nonce") else {
                 return Err(Erreur::ArgumentManquant);
