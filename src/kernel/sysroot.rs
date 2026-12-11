@@ -147,6 +147,17 @@ pub fn install() {
     crate::kernel::dmesg::log("sysroot: fonts, fixtures, /proc, /sys et /etc installes");
 }
 
+/// BOUCHAUD_TOPOLOGIE_APRES_SMP_V1 : republie `/proc` et `/sys` apres
+/// l'allumage des coeurs. Sur le demarrage physique, `install` passe AVANT :
+/// `cpu/online` disait « 0 » sur une machine a seize fils, la glibc en
+/// concluait un seul processeur, et le navigateur (decodage video compris)
+/// dimensionnait tous ses groupes de fils a un.
+pub fn rafraichit_processeurs() {
+    install_proc();
+    install_sys();
+    crate::serial_println!("BOUCHAUD_TOPOLOGIE_PUBLIEE processeurs={}", processeurs_annonces());
+}
+
 /// Depose les polices DejaVu dans `/usr/share/fonts`.
 ///
 /// Sans au moins une police lisible, une interface graphique demarre mais

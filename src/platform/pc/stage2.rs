@@ -538,6 +538,7 @@ pub fn run(boot: &'static BootInfo) -> ! {
     if !crate::arch::x86_64::smp::scheduler_enabled() {
         crate::arch::x86_64::smp::enable_scheduler();
     }
+    crate::kernel::sysroot::rafraichit_processeurs();
     crate::serial_println!(
         "BOUCHAUD_STAGE2_SMP_WIRED_V31 online={} detected={}",
         crate::arch::x86_64::smp::schedulable_cpus(),
