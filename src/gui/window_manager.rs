@@ -1617,11 +1617,14 @@ fn boucle() {
             degats.tout(); sale = true;
         } else if service_action == crate::gui::services::DEMARRER
             && !wins.iter().any(|w| matches!(&w.app, App::Navigateur { .. })) {
+            // Lu AVANT le lancement, qui consomme l'URL. Le demarrage de
+            // service reste reduit au Dock ; une ouverture d'URL se montre.
+            let montrer = crate::gui::services::url_en_attente();
             lance_navigateur(&mut wins, home, &mut degats);
             if let Some(w) = wins.last_mut() {
                 if let App::Navigateur { client } = &mut w.app {
                     client.envoie_configuration(false);
-                    w.min = true;
+                    w.min = !montrer;
                 }
             }
             // LE DERNIER POINT DE LA CHRONOLOGIE, ET IL DIT LE RESULTAT.

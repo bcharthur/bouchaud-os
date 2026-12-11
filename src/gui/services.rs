@@ -31,6 +31,8 @@ pub fn ouvre_url(url: &[u8]) {
     crate::serial_println!("BOUCHAUD_NAVIGATEUR_URL_DEMANDEE url={}", core::str::from_utf8(&url[..n]).unwrap_or("?"));
     demande(REDEMARRER);
 }
+/// Une page precise attend d'etre ouverte : la fenetre doit alors se voir.
+pub fn url_en_attente() -> bool { URL_DEMANDEE.lock().1 != 0 }
 /// Consomme l'URL demandee (une seule session l'ouvre).
 pub fn prend_url() -> Option<alloc::string::String> {
     let mut u = URL_DEMANDEE.lock();
