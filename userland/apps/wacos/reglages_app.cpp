@@ -1,0 +1,467 @@
+// BOUCHAUD_WACOS_REGLAGES_V1 : /bin/wacos-reglages, la fenetre Reglages.
+//
+// L'interface est celle de WacOS (blocs intacts de ajustes/main.cpp, voir
+// extrait_reglages.sh). Seules les PAGES sont ecrites ici : elles montrent
+// l'etat de Bouchaud OS lu dans /proc/bouchaud/systeme, relu chaque seconde.
+#include "reglages_extrait.inc"
+#include "compat/polices.h"
+
+#include <poll.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <fstream>
+
+namespace {
+
+// ================= L'etat de la machine
+std::multimap<std::string, std::string> g_etat;
+std::string g_brut;
+
+std::wstring large(const std::string& s) {
+    std::wstring w;
+    for (size_t i = 0; i < s.size();) {
+        unsigned char c = s[i];
+        int n = c < 0x80 ? 0 : c < 0xE0 ? 1 : c < 0xF0 ? 2 : 3;
+        uint32_t v = n == 0 ? c : c & (0x3F >> n);
+        for (int k = 1; k <= n && i + k < s.size(); k++) v = v << 6 | (s[i + k] & 0x3F);
+        w += (wchar_t)v;
+        i += n + 1;
+    }
+    return w;
+}
+
+bool lit_etat() {
+    const char* chemin = getenv("WACOS_ETAT");
+    std::ifstream f(chemin ? chemin : "/proc/bouchaud/systeme");
+    std::string tout((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (tout == g_brut) return false;
+    g_brut = tout;
+    g_etat.clear();
+    for (size_t d = 0; d < tout.size();) {
+        size_t fin = tout.find('\n', d);
+        if (fin == std::string::npos) fin = tout.size();
+        std::string l = tout.substr(d, fin - d);
+        size_t e = l.find('=');
+        if (e != std::string::npos) g_etat.insert({ l.substr(0, e), l.substr(e + 1) });
+        d = fin + 1;
+    }
+    return true;
+}
+
+std::string brut(const char* cle, const char* defaut = "") {
+    auto it = g_etat.find(cle);
+    return it == g_etat.end() ? defaut : it->second;
+}
+long nombre(const char* cle) { return atol(brut(cle, "0").c_str()); }
+std::wstring texte(const char* cle) { return large(brut(cle, "inconnu")); }
+std::wstring oui_non(const char* cle, const wchar_t* oui, const wchar_t* non) {
+    if (!g_etat.count(cle)) return L"inconnu";
+    return nombre(cle) ? oui : non;
+}
+std::vector<std::string> champs(const std::string& s) {
+    std::vector<std::string> r;
+    size_t d = 0;
+    for (;;) {
+        size_t t = s.find('\t', d);
+        r.push_back(s.substr(d, t == std::string::npos ? t : t - d));
+        if (t == std::string::npos) return r;
+        d = t + 1;
+    }
+}
+
+// ================= Briques de page
+aj::Row ligne(const std::wstring& libelle, const std::wstring& valeur, const std::wstring& detail = L"") {
+    aj::Row r;
+    r.label = libelle;
+    r.detail = detail;
+    r.value = [valeur] { return valeur; };
+    return r;
+}
+aj::Group groupe(const std::wstring& titre, std::vector<aj::Row> lignes) {
+    aj::Group g;
+    g.title = titre;
+    g.rows = std::move(lignes);
+    return g;
+}
+std::wstring entier(long v, const wchar_t* unite = L"") { return std::to_wstring(v) + unite; }
+std::wstring duree(long s) {
+    if (s < 60) return entier(s, L" s");
+    if (s < 3600) return entier(s / 60, L" min");
+    return entier(s / 3600, L" h ") + entier(s / 60 % 60, L" min");
+}
+
+// ================= Les pages
+aj::Page page_systeme() {
+    aj::Page p;
+    std::wstring memoire = entier(nombre("memoire.utilisee_mo"), L" Mo sur ") + entier(nombre("memoire.totale_mo"), L" Mo");
+    p.groups.push_back(groupe(L"Bouchaud OS", {
+        ligne(L"Version", large(brut("systeme.version", "inconnue").substr(0, 12))),
+        ligne(L"Emplacement de démarrage", texte("systeme.emplacement")),
+        ligne(L"Santé", oui_non("systeme.sain", L"Confirmée", L"En cours de vérification")),
+        ligne(L"Allumé depuis", duree(nombre("systeme.allume_s"))),
+    }));
+    p.groups.push_back(groupe(L"En direct", {
+        ligne(L"Processeur", g_etat.count("cpu.charge") ? entier(nombre("cpu.charge"), L" %") : std::wstring(L"mesure en cours"),
+              entier(nombre("cpu.coeurs"), L" cœurs logiques")),
+        ligne(L"Mémoire", memoire),
+        ligne(L"Processus", entier(nombre("processus.nombre"))),
+        ligne(L"Images affichées", entier(nombre("ecran.trames"))),
+    }));
+    return p;
+}
+
+aj::Page page_wifi() {
+    aj::Page p;
+    p.groups.push_back(groupe(L"Wi‑Fi", {
+        ligne(L"État", texte("wifi.etat")),
+        ligne(L"Connexion", oui_non("wifi.connecte", L"Connecté", L"Non connecté")),
+        ligne(L"Internet passe par", oui_non("reseau.par_wifi", L"le Wi‑Fi", L"le câble")),
+        ligne(L"Trames envoyées", entier(nombre("wifi.trames_emises"))),
+        ligne(L"Trames reçues", entier(nombre("wifi.trames_recues"))),
+    }));
+    return p;
+}
+
+aj::Page page_bluetooth() {
+    aj::Page p;
+    p.groups.push_back(groupe(L"Bluetooth", { ligne(L"État", texte("bluetooth.etat")) }));
+    return p;
+}
+
+aj::Page page_reseau() {
+    aj::Page p;
+    p.groups.push_back(groupe(L"Réseau", {
+        ligne(L"Adresse obtenue", oui_non("reseau.bail", L"Oui", L"Non")),
+        ligne(L"Adresse de cet ordinateur", g_etat.count("reseau.adresse") ? texte("reseau.adresse") : std::wstring(L"aucune")),
+        ligne(L"Internet passe par", oui_non("reseau.par_wifi", L"le Wi‑Fi", L"le câble")),
+        ligne(L"Paquets reçus par câble", entier(nombre("reseau.cable_recus"))),
+    }));
+    return p;
+}
+
+aj::Page page_son() {
+    aj::Page p;
+    std::vector<aj::Row> l = { ligne(L"Sortie son", oui_non("son.pret", L"Détectée", L"Absente")) };
+    if (g_etat.count("son.volume")) {
+        l.push_back(ligne(L"Volume", entier(nombre("son.volume"), L" %")));
+        l.push_back(ligne(L"Muet", oui_non("son.muet", L"Oui", L"Non")));
+    }
+    p.groups.push_back(groupe(L"Son", l));
+    return p;
+}
+
+aj::Page page_ecran() {
+    aj::Page p;
+    p.groups.push_back(groupe(L"Écran", {
+        ligne(L"Résolution", entier(nombre("ecran.largeur"), L" × ") + entier(nombre("ecran.hauteur"))),
+        ligne(L"Luminosité", entier(nombre("ecran.luminosite"), L" %")),
+        ligne(L"Apparence", oui_non("ecran.sombre", L"Sombre", L"Claire")),
+    }));
+    return p;
+}
+
+aj::Page page_usb() {
+    aj::Page p;
+    std::vector<aj::Row> l;
+    for (auto& [cle, valeur] : g_etat) {
+        if (cle.rfind("usb.", 0)) continue;
+        std::string nom = cle.substr(4);
+        for (auto& ch : nom) if (ch == '_') ch = ' ';
+        if (!nom.empty()) nom[0] = (char)toupper((unsigned char)nom[0]);
+        l.push_back(ligne(large(nom), large(valeur)));
+    }
+    p.groups.push_back(groupe(L"Ports USB", l));
+    return p;
+}
+
+aj::Page page_materiel() {
+    aj::Page p;
+    std::vector<aj::Row> l;
+    auto plage = g_etat.equal_range("pci");
+    for (auto it = plage.first; it != plage.second; ++it) {
+        auto c = champs(it->second);
+        if (c.size() < 3) continue;
+        long classe = strtol(c[1].c_str(), nullptr, 16), sous = strtol(c[2].c_str(), nullptr, 16);
+        const wchar_t* genre = classe == 0x01 ? L"Stockage" : classe == 0x02 ? (sous == 0x80 ? L"Carte Wi‑Fi" : L"Carte réseau")
+            : classe == 0x03 ? L"Carte graphique" : classe == 0x04 ? L"Son" : classe == 0x06 ? L"Pont interne"
+            : classe == 0x0C ? (sous == 0x03 ? L"Contrôleur USB" : L"Bus série") : classe == 0x08 ? L"Système"
+            : classe == 0x10 ? L"Chiffrement" : classe == 0x11 ? L"Capteur" : L"Autre";
+        std::string v = c[0].substr(0, 4);
+        const wchar_t* marque = v == "1022" || v == "1002" ? L"AMD" : v == "8086" ? L"Intel" : v == "10ec" ? L"Realtek"
+            : v == "144d" ? L"Samsung" : v == "1af4" ? L"Virtio" : v == "1234" ? L"QEMU" : L"";
+        if (classe == 0x06) continue;  // les ponts n'apprennent rien
+        l.push_back(ligne(genre, large(c[0]), marque));
+    }
+    p.groups.push_back(groupe(L"Composants détectés", l));
+    p.groups.push_back(groupe(L"Disque", {
+        ligne(L"SSD NVMe", oui_non("disque.nvme", L"Présent", L"Absent")),
+        ligne(L"Lu depuis le démarrage", entier(nombre("disque.lu_mo"), L" Mo")),
+        ligne(L"Écrit depuis le démarrage", entier(nombre("disque.ecrit_mo"), L" Mo")),
+    }));
+    return p;
+}
+
+// « net.config » : le domaine (net) donne le groupe, le reste le nom.
+std::wstring domaine(const std::string& d) {
+    static const std::map<std::string, const wchar_t*> m = {
+        { "sys", L"Système" }, { "net", L"Réseau" }, { "gui", L"Bureau" }, { "ui", L"Bureau" }, { "web", L"Navigateur" },
+        { "browser", L"Navigateur" }, { "audio", L"Son" }, { "wifi", L"Wi‑Fi" }, { "bt", L"Bluetooth" },
+        { "usb", L"USB" }, { "storage", L"Stockage" }, { "update", L"Mises à jour" },
+    };
+    auto it = m.find(d);
+    if (it != m.end()) return it->second;
+    std::string t = d;
+    if (!t.empty()) t[0] = (char)toupper((unsigned char)t[0]);
+    return large(t);
+}
+std::wstring etat_francais(const std::string& e) {
+    static const std::map<std::string, const wchar_t*> m = {
+        { "inconnu", L"Pas de mesure" }, { "demarrage", L"Démarrage" }, { "actif", L"Actif" }, { "repos", L"Au repos" },
+        { "attente", L"En attente" }, { "degrade", L"Dégradé" }, { "reprise", L"Reprise" }, { "arrete", L"Arrêté" },
+        { "panne", L"En panne" }, { "indisponible", L"Indisponible" },
+    };
+    auto it = m.find(e);
+    return it == m.end() ? large(e) : it->second;
+}
+
+aj::Page page_services() {
+    aj::Page p;
+    std::vector<std::pair<std::string, std::vector<aj::Row>>> domaines;
+    auto plage = g_etat.equal_range("service");
+    for (auto it = plage.first; it != plage.second; ++it) {
+        auto c = champs(it->second);
+        if (c.size() < 5) continue;
+        size_t point = c[0].find('.');
+        std::string d = c[0].substr(0, point);
+        // La ligne du domaine lui-meme (« net ») ne dit rien de plus.
+        if (point == std::string::npos && c[1] == "groupe") continue;
+        std::string nom = point == std::string::npos ? c[0] : c[0].substr(point + 1);
+        std::wstring detail = large(c[3]);
+        if (c[4] != "0") detail += (detail.empty() ? L"" : L" · ") + large(c[4]) + L" Mo";
+        auto g = std::find_if(domaines.begin(), domaines.end(), [&](auto& x) { return x.first == d; });
+        if (g == domaines.end()) { domaines.push_back({ d, {} }); g = domaines.end() - 1; }
+        g->second.push_back(ligne(large(nom), etat_francais(c[2]), detail));
+    }
+    for (auto& g : domaines) p.groups.push_back(groupe(domaine(g.first), g.second));
+    return p;
+}
+
+}  // namespace
+
+// ================= Ce que leur interface demande
+std::vector<SideItem>& SidebarItems() {
+    static std::vector<SideItem> v = {
+        { L"Wi‑Fi", 0xE701, 0x007AFF, page_wifi, 0, L"reseau sans fil", L"wifi" },
+        { L"Bluetooth", 0xE702, 0x007AFF, page_bluetooth, 0, L"appairage", L"bluetooth" },
+        { L"Réseau", 0xE774, 0x007AFF, page_reseau, 0, L"ethernet cable adresse", L"reseau" },
+        { L"Système", 0xE770, 0x8E8E93, page_systeme, 1, L"version memoire processeur", L"systeme" },
+        { L"Services", 0xE9D9, 0x34C759, page_services, 1, L"processus pilotes", L"services" },
+        { L"Écran", 0xE706, 0x007AFF, page_ecran, 2, L"luminosite apparence", L"ecran" },
+        { L"Son", 0xE767, 0xFF2D55, page_son, 2, L"volume audio", L"son" },
+        { L"USB", 0xE88E, 0x8E8E93, page_usb, 3, L"clavier souris cle", L"usb" },
+        { L"Matériel", 0xE950, 0xFF9500, page_materiel, 3, L"pci disque ssd", L"materiel" },
+    };
+    return v;
+}
+int SidebarIndexFor(const std::wstring& id) {
+    auto& v = SidebarItems();
+    for (int i = 0; i < (int)v.size(); i++) if (v[i].id == id) return i;
+    return -1;
+}
+std::wstring SymbolFor(const std::wstring& l) {
+    static const std::map<std::wstring, std::wstring> m = {
+        { L"Wi‑Fi", L"wifi" }, { L"Bluetooth", L"" }, { L"Réseau", L"globe" }, { L"Système", L"desktopcomputer" },
+        { L"Services", L"gearshape.fill" }, { L"Écran", L"sun.max.fill" }, { L"Son", L"speaker.wave.3.fill" },
+        { L"USB", L"cable.connector" }, { L"Matériel", L"internaldrive.fill" },
+    };
+    auto it = m.find(l);
+    return it == m.end() ? L"" : it->second;
+}
+namespace sys {
+const Info& About() { static Info i; i.fullName = L"Bouchaud OS"; return i; }
+ID2D1Bitmap* AccountPicture() { return nullptr; }
+}
+namespace aj {
+std::wstring Setting(const wchar_t* cle, const wchar_t* defaut) {
+    if (!wcscmp(cle, L"ocultar_windows")) return L"1";
+    return defaut;
+}
+void SetSetting(const wchar_t*, const std::wstring&) {}
+D2D1_COLOR_F Accent() { return Rgb(g_dark ? 0x0A84FF : 0x007AFF); }
+}
+// La fenetre est celle de Bouchaud : pas de coins decoupes, pas de scene
+// floue hors ecran, pas de theme Golden Gate ni Leopard.
+namespace tahoe {
+bool Leopard() { return false; }
+bool Golden() { return false; }
+float Radius(HWND) { return 0; }
+D2D1_COLOR_F Tint(D2D1_COLOR_F base) { return base; }
+void SetPanel(HWND, D2D1_RECT_F, float) {}
+bool PushWindowClip(ID2D1DeviceContext*, D2D1_SIZE_F, float) { return false; }
+ID2D1DeviceContext* SceneBegin(ID2D1DeviceContext*, int, D2D1_SIZE_F, float) { return nullptr; }
+void SceneEnd(int) {}
+const wchar_t* SceneError() { return L""; }
+void SceneDraw(ID2D1DeviceContext*, int, D2D1_RECT_F, float, D2D1_COLOR_F) {}
+}
+void Log(const wchar_t*, ...) {}
+void TextField::SetText(const std::wstring& t, bool) { text = t; }
+void TextField::Draw(ID2D1DeviceContext*, IDWriteTextFormat*, D2D1_RECT_F, ID2D1Brush*, ID2D1Brush*, ID2D1Brush*, bool, bool) {}
+
+// ================= La fenetre
+namespace {
+const int LARGEUR = 800, HAUTEUR = 540;  // partage avec window_manager.rs
+plutovg_surface_t* g_toile;
+}
+namespace gfx {
+IDWriteFactory* dw = new IDWriteFactory;
+ID2D1DeviceContext* Begin(float) {
+    static ID2D1DeviceContext* dc = new ID2D1DeviceContext;
+    dc->Attach(g_toile, 1.f);
+    return dc;
+}
+void End(double*) {}
+}
+
+namespace {
+float MaxScroll() { return std::max(0.f, g_contentH - (HAUTEUR - TOOL_H)); }
+
+// Leur barre laterale est un verre transparent, floute par Windows. Ici la
+// fenetre est opaque : leur dessin est pose sur la couleur de cette barre.
+void dessine(plutovg_surface_t* ecran) {
+    Render();
+    plutovg_canvas_t* c = plutovg_canvas_create(ecran);
+    D2D1_COLOR_F f = g_dark ? Rgb(0x2B2A2E) : Rgb(0xE6E6EA);
+    plutovg_canvas_set_rgb(c, f.r, f.g, f.b);
+    plutovg_canvas_rect(c, 0, 0, LARGEUR, HAUTEUR);
+    plutovg_canvas_fill(c);
+    plutovg_canvas_set_texture(c, g_toile, PLUTOVG_TEXTURE_TYPE_PLAIN, 1, nullptr);
+    plutovg_canvas_new_path(c);
+    plutovg_canvas_rect(c, 0, 0, LARGEUR, HAUTEUR);
+    plutovg_canvas_fill(c);
+    plutovg_canvas_destroy(c);
+}
+
+void montre(int page) {
+    g_hist.clear();
+    g_histAt = -1;
+    g_hist.push_back({ page, {} });
+    g_histAt = 0;
+    g_scroll = g_scrollTarget = 0;
+    ShowPage();
+}
+
+void envoie(int fd, uint16_t genre, const void* charge, uint32_t n) {
+    static uint32_t serie = 1;
+    uint8_t d[16 + 64];
+    uint32_t magie = 0x55474F42u, s = serie++;
+    uint16_t version = 1;
+    if (n > 64) n = 64;
+    memcpy(d, &magie, 4); memcpy(d + 4, &version, 2); memcpy(d + 6, &genre, 2);
+    memcpy(d + 8, &n, 4); memcpy(d + 12, &s, 4);
+    memcpy(d + 16, charge, n);
+    (void)!write(fd, d, 16 + n);
+}
+
+bool clic(float x, float y) {
+    const Hit* h = HitAt({ x, y });
+    if (!h) return false;
+    if (h->kind == H_LIGHT && h->a == 0) exit(0);  // le bouton rouge ferme
+    if (h->kind == H_SIDE) { SelectSide(h->a); return true; }
+    if (h->kind == H_BACK) { Go(-1); return true; }
+    if (h->kind == H_FWD) { Go(1); return true; }
+    return false;
+}
+
+void prepare() {
+    idioma::SetCode(L"fr");
+    const char* icones = getenv("WACOS_ICONES");
+    std::string dossier = std::string(icones ? icones : "/usr/share/wacos/icones") + "/simbolos";
+    simbolo::Dir() = std::wstring(dossier.begin(), dossier.end());
+    g_tahoe = true;
+    SIDE_W = 215; SIDE_ROW = 32; ROW_H = 42;
+    lit_etat();
+    g_dark = nombre("ecran.sombre") != 0 || !g_etat.count("ecran.sombre");
+    CreateFormats();
+    g_toile = plutovg_surface_create(LARGEUR, HAUTEUR);
+    UpdateSideVisible();
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (!polices::charge()) { fprintf(stderr, "WACOS_REGLAGES polices illisibles\n"); return 1; }
+    bouchaud_fenetre_largeur = LARGEUR;
+    bouchaud_fenetre_hauteur = HAUTEUR;
+    prepare();
+    const char* depart = getenv("WACOS_PAGE");
+    int page = depart ? SidebarIndexFor(large(depart)) : -1;
+    montre(page < 0 ? SidebarIndexFor(L"systeme") : page);
+
+    plutovg_surface_t* ecran = plutovg_surface_create(LARGEUR, HAUTEUR);
+    if (argc == 3 && !strcmp(argv[1], "--image")) {
+        dessine(ecran);
+        return plutovg_surface_write_to_png(ecran, argv[2]) ? 0 : 1;
+    }
+    auto env = [](const char* n) { const char* v = getenv(n); return v ? atoi(v) : 0; };
+    int canal = env("BO_GUI_FD"), sfd = env("BO_SURFACE_FD");
+    int aw = env("BO_SURFACE_WIDTH"), ah = env("BO_SURFACE_HEIGHT"), pas = env("BO_SURFACE_STRIDE");
+    if (!canal || aw < LARGEUR || ah < HAUTEUR || pas < aw * 4) { fprintf(stderr, "WACOS_REGLAGES environnement absent\n"); return 1; }
+    void* m = mmap(nullptr, (size_t)pas * ah, PROT_READ | PROT_WRITE, MAP_SHARED, sfd, 0);
+    if (m == MAP_FAILED) { perror("WACOS_REGLAGES mmap"); return 1; }
+    auto presente = [&] {
+        dessine(ecran);
+        const unsigned char* src = plutovg_surface_get_data(ecran);
+        for (int y = 0; y < HAUTEUR; y++)
+            memcpy((char*)m + (size_t)y * pas, src + y * plutovg_surface_get_stride(ecran), LARGEUR * 4);
+        uint32_t t[6] = { 1, 0, 0, 0, LARGEUR, HAUTEUR };
+        envoie(canal, 6, t, 24);
+    };
+    uint32_t bonjour[2] = { 1, (uint32_t)getpid() };
+    envoie(canal, 1, bonjour, 8);
+    presente();
+    fprintf(stderr, "WACOS_REGLAGES_PRET pid=%d lignes=%zu\n", (int)getpid(), g_etat.size());
+    std::vector<uint8_t> recu;
+    bool appuye = false;
+    time_t relu = time(nullptr);
+    for (;;) {
+        pollfd f = { canal, POLLIN, 0 };
+        int pret = poll(&f, 1, 1000);
+        bool redessine = false;
+        if (time(nullptr) - relu >= 2) {
+            relu = time(nullptr);
+            if (lit_etat()) {
+                g_dark = nombre("ecran.sombre") != 0;
+                ShowPage();
+                redessine = true;
+            }
+        }
+        if (pret > 0) {
+            uint8_t tampon[1024];
+            ssize_t n = read(canal, tampon, sizeof tampon);
+            if (n <= 0) usleep(20000);
+            else recu.insert(recu.end(), tampon, tampon + n);
+        }
+        while (recu.size() >= 16) {
+            uint16_t genre; uint32_t taille;
+            memcpy(&genre, &recu[6], 2); memcpy(&taille, &recu[8], 4);
+            if (taille > 65536) { recu.clear(); break; }
+            if (recu.size() < 16 + taille) break;
+            if (genre == 0x104 && taille >= 16) {
+                int32_t x, y; uint32_t boutons;
+                memcpy(&x, &recu[20], 4); memcpy(&y, &recu[24], 4); memcpy(&boutons, &recu[28], 4);
+                bool bas = (boutons & 1) != 0;
+                if (bas && !appuye) redessine |= clic((float)x, (float)y);
+                appuye = bas;
+            } else if (genre == 0x105 && taille >= 16) {
+                int32_t delta, x;
+                memcpy(&delta, &recu[20], 4); memcpy(&x, &recu[24], 4);
+                float pas_molette = delta > 0 ? -60.f : 60.f;
+                if (x > SIDE_W) g_scroll = g_scrollTarget = std::clamp(g_scroll + pas_molette, 0.f, MaxScroll());
+                redessine = true;
+            } else if (genre == 0x106) {
+                return 0;
+            }
+            recu.erase(recu.begin(), recu.begin() + 16 + taille);
+        }
+        if (redessine) presente();
+    }
+}

@@ -284,3 +284,21 @@ typedef ULONGLONG* PULONGLONG;
 inline int QueryPerformanceFrequency(LARGE_INTEGER* f) { f->QuadPart = 1000000000LL; return 1; }
 inline int QueryPerformanceCounter(LARGE_INTEGER* c) { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); c->QuadPart = t.tv_sec * 1000000000LL + t.tv_nsec; return 1; }
 inline void* GetProcAddress(void*, const char*) { return nullptr; }
+
+// Ce que la fenetre des Reglages de WacOS demande a Windows pour ses fichiers
+// et sa fenetre. La fenetre est celle de Bouchaud : sa taille vient d'elle.
+struct IUnknown { virtual ~IUnknown() {} };
+struct IDropTarget;
+struct WIN32_FILE_ATTRIBUTE_DATA { FILETIME ftLastWriteTime; DWORD nFileSizeLow; };
+#define GetFileExInfoStandard 0
+inline BOOL GetFileAttributesExW(const wchar_t*, int, WIN32_FILE_ATTRIBUTE_DATA*) { return 0; }
+inline long CompareFileTime(const FILETIME* a, const FILETIME* b) { return memcmp(a, b, sizeof *a); }
+#define MOVEFILE_REPLACE_EXISTING 1
+inline BOOL DeleteFileW(const wchar_t*) { return 0; }
+inline BOOL MoveFileExW(const wchar_t*, const wchar_t*, DWORD) { return 0; }
+#define HKEY_CURRENT_USER nullptr
+#define RRF_RT_REG_DWORD 0
+inline long RegGetValueW(const void*, const wchar_t*, const wchar_t*, DWORD, DWORD*, void*, DWORD*) { return 1; }
+inline BOOL InvalidateRect(HWND, const RECT*, BOOL) { return 1; }
+inline int bouchaud_fenetre_largeur = 800, bouchaud_fenetre_hauteur = 600;
+inline BOOL GetClientRect(HWND, RECT* r) { *r = { 0, 0, bouchaud_fenetre_largeur, bouchaud_fenetre_hauteur }; return 1; }

@@ -868,6 +868,7 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
             // BOUCHAUD_OTA_ANNEAU3_V1 : l'etat d'autorite des mises a jour, pour
             // l'agent OTA en anneau 3 (lecture seule, regenere a chaque ouverture).
             "bouchaud/ota" => crate::kernel::update::ota::instantane(),
+            "bouchaud/systeme" => crate::kernel::etat_systeme::texte(),
             "self/maps" | "self/smaps" => carte_memoire(),
             // BOUCHAUD_VFS_MONTAGES_V1 : servis VIVANTS. L'instantane RAMFS
             // ecrit au demarrage annoncait la memoire libre du boot.
@@ -923,6 +924,7 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
             "bouchaud" => alloc::vec![
                 Entree::fichier("memoire"), Entree::fichier("ota"), Entree::fichier("appels"),
                 Entree::fichier("journal"), Entree::fichier("journal_octets"),
+                Entree::fichier("systeme"),
             ],
             pid if !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()) => {
                 let pid = pid.parse::<u32>().ok()?;

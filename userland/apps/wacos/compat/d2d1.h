@@ -133,6 +133,11 @@ struct ID2D1Factory : ID2D1Resource {
         auto* g = new ID2D1EllipseGeometry; auto* p = plutovg_path_create();
         plutovg_path_add_ellipse(p, e.point.x, e.point.y, e.radiusX, e.radiusY); g->parts.push_back({ p, D2D1_COMBINE_MODE_UNION }); *o = g; return S_OK;
     }
+    HRESULT CreateRectangleGeometry(const D2D1_RECT_F& r, ID2D1RectangleGeometry** o) {
+        auto* g = new ID2D1RectangleGeometry; auto* p = plutovg_path_create();
+        plutovg_path_add_rect(p, r.left, r.top, r.right - r.left, r.bottom - r.top);
+        g->parts.push_back({ p, D2D1_COMBINE_MODE_UNION }); *o = g; return S_OK;
+    }
     HRESULT CreateRoundedRectangleGeometry(const D2D1_ROUNDED_RECT& r, ID2D1RoundedRectangleGeometry** o) {
         auto* g = new ID2D1RoundedRectangleGeometry; auto* p = plutovg_path_create();
         plutovg_path_add_round_rect(p, r.rect.left, r.rect.top, r.rect.right - r.rect.left, r.rect.bottom - r.rect.top, r.radiusX, r.radiusY);
@@ -153,6 +158,14 @@ inline D2D1_LAYER_PARAMETERS LayerParameters(D2D1_RECT_F r = InfiniteRect(), ID2
 inline D2D1_LAYER_PARAMETERS LayerParameters1(D2D1_RECT_F r = InfiniteRect(), ID2D1Geometry* g = nullptr, D2D1_ANTIALIAS_MODE a = D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_MATRIX_3X2_F m = IdentityMatrix(), float o = 1) { return LayerParameters(r, g, a, m, o); }
 }
 struct ID2D1Bitmap1 : ID2D1Bitmap {};
+
+enum { DXGI_FORMAT_B8G8R8A8_UNORM = 87 };
+enum D2D1_ALPHA_MODE { D2D1_ALPHA_MODE_PREMULTIPLIED };
+struct D2D1_PIXEL_FORMAT { int format; D2D1_ALPHA_MODE alphaMode; };
+namespace D2D1 { inline D2D1_PIXEL_FORMAT PixelFormat(int f, D2D1_ALPHA_MODE a) { return { f, a }; } }
+struct D2D1_BITMAP_PROPERTIES { D2D1_PIXEL_FORMAT pixelFormat; float dpiX, dpiY; };
+namespace D2D1 { inline D2D1_BITMAP_PROPERTIES BitmapProperties(D2D1_PIXEL_FORMAT f, float x = 96, float y = 96) { return { f, x, y }; } }
+const D2D1_INTERPOLATION_MODE D2D1_BITMAP_INTERPOLATION_MODE_LINEAR = D2D1_INTERPOLATION_MODE_LINEAR;
 
 struct ID2D1RenderTarget : ID2D1Resource {
     plutovg_surface_t* surface = nullptr;
@@ -193,6 +206,8 @@ struct ID2D1RenderTarget : ID2D1Resource {
     std::vector<float> calques;  // opacite a retablir a chaque PopLayer
     float opacite = 1;
     HRESULT CreateLayer(const void*, ID2D1Layer** o) { *o = new ID2D1Layer; return S_OK; }
+    void GetDpi(float* x, float* y) const { *x = *y = 96 * scale; }
+    HRESULT CreateBitmap(D2D1_SIZE_U, const void*, unsigned, const D2D1_BITMAP_PROPERTIES&, ID2D1Bitmap** o) { *o = nullptr; return E_FAIL; }
     void PushLayer(const D2D1_LAYER_PARAMETERS&, ID2D1Layer*);
     void PopLayer();
     // Le « plus clair » de Direct2D n'existe pas ici : dessin normal.

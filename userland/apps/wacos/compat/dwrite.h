@@ -69,6 +69,8 @@ struct IDWriteTextLayout : IDWriteTextFormat {
 };
 
 struct IDWriteFactory : BouchaudRef {
+    // Vide : aucune famille « installee », leur code garde son repli.
+    HRESULT GetSystemFontCollection(IDWriteFontCollection** o) { *o = new IDWriteFontCollection; return S_OK; }
     HRESULT CreateTextFormat(LPCWSTR, IDWriteFontCollection*, DWRITE_FONT_WEIGHT w, DWRITE_FONT_STYLE, DWRITE_FONT_STRETCH, float size, LPCWSTR, IDWriteTextFormat** o) {
         *o = new IDWriteTextFormat; (*o)->weight = w; (*o)->size = size; return S_OK;
     }

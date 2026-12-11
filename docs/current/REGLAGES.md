@@ -33,3 +33,12 @@ Méthode : l'interface est celle de `third_party/wacos/src/ajustes` (barre laté
 2. Réglages déjà possibles : son, apparence, luminosité, navigateur, mises à jour, alimentation.
 3. Wi‑Fi et Bluetooth complets.
 4. Ce qui demande un pilote : capteurs, ports USB nommés, jack, clavier/souris.
+
+## Etat
+
+- Etape 1 faite (TCG) : `/bin/wacos-reglages` (`userland/apps/wacos/reglages_app.cpp`)
+  reprend la fenetre de WacOS et lit `/proc/bouchaud/systeme`
+  (`src/kernel/etat_systeme.rs`, reserve a `DEBUG`). Pages : Wi-Fi, Bluetooth,
+  Reseau, Systeme, Services, Ecran, Son, USB, Materiel. Lecture seule ; la
+  recherche n'est pas branchee. L'icone du dock l'ouvre ; la vue Services reste
+  le repli sans le binaire.

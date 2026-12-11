@@ -2946,6 +2946,10 @@ pub(crate) const CHEMIN_JOURNAL: &str = "/bin/journal-gui";
 /// Le Moniteur ring 3, lance seulement sous `BO_MONITEUR_RING3=1`.
 pub(crate) const CHEMIN_MONITEUR: &str = "/bin/moniteur-gui";
 const ZONE_JOURNAL: (i32, i32) = (758, 426);
+/// BOUCHAUD_WACOS_REGLAGES_V1 : les Reglages (interface de WacOS, anneau 3)
+/// prennent la place de la vue Services, qui reste le repli sans le binaire.
+pub(crate) const CHEMIN_REGLAGES: &str = "/bin/wacos-reglages";
+const ZONE_REGLAGES: (i32, i32) = (800, 540);
 
 /// Lance l'application de `kind` : meme dispatch que le menu Applications.
 fn lance_par_kind(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n: &mut i32, kind: usize) {
@@ -2961,6 +2965,11 @@ fn lance_par_kind(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n
 }
 
 fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind: usize, spawn_n: &mut i32) {
+    if kind == window::KIND_SERVICES
+        && lance_application_zone(wins, cwd, degats, CHEMIN_REGLAGES, "Reglages", ZONE_REGLAGES)
+    {
+        return;
+    }
     if kind == window::KIND_NOTES
         && lance_application_zone(wins, cwd, degats, CHEMIN_NOTES, "Bouchaud Notes", ZONE_NOTES)
     {

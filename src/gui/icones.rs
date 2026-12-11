@@ -226,6 +226,7 @@ pub fn pour_app(app: &crate::gui::window::App) -> Option<usize> {
             crate::gui::window_manager::CHEMIN_JOURNAL => 9,
             crate::gui::window_manager::CHEMIN_CALCULATRICE => 1,
             crate::gui::window_manager::CHEMIN_MONITEUR => 8,
+            crate::gui::window_manager::CHEMIN_REGLAGES => 5,
             _ => return None,
         },
         App::Navigateur { .. } => 0,
