@@ -1,10 +1,17 @@
-// BOUCHAUD_WACOS_CENTRE_V1 : le centre de controle de WacOS.
+// BOUCHAUD_WACOS_CENTRE_V2 : /bin/wacos-centre, le centre de controle de WacOS.
 //
 // `central_extrait.inc` (extrait_central.sh) porte SES blocs : etat, grille,
-// dessin. Ce fichier fournit ce que Windows leur donnait. Premier jalon : un
-// rendu en image sur le PC (`--image`) ; le branchement au bureau suit.
+// dessin. Ce fichier fournit ce que Windows leur donnait.
+//
+//   sous le bureau : lance a l'ouverture du panneau, l'etat du systeme dans
+//     l'environnement ; il recoit le pointeur et renvoie les reglages par des
+//     titres « wacos:cle=valeur » (src/gui/wacos_centre.rs).
+//   sur un PC      : wacos-centre --image sortie.png
 #include "central_extrait.inc"
 #include "compat/polices.h"
+#include <poll.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 namespace {
 bool g_sombre = true;
@@ -52,9 +59,81 @@ void GpuEnd(GpuSurface&) {}
 void GpuScale(GpuSurface&, float, float, float) {}
 }
 
+namespace {
+const int LARGEUR = 308, HAUTEUR = 560;  // partage avec wacos_centre.rs
+
+int env(const char* nom, int defaut) { const char* v = getenv(nom); return v ? atoi(v) : defaut; }
+
+// Leur dessin, sur les plaques de verre qu'il a demandees.
+void compose(plutovg_surface_t* ecran) {
+    PaintTahoe();  // la fonction de WacOS
+    plutovg_color_t vide = { 0, 0, 0, 0 };
+    plutovg_surface_clear(ecran, &vide);
+    plutovg_canvas_t* c = plutovg_canvas_create(ecran);
+    for (auto& v : g_verres) {
+        // Plus dense que chez eux : le flou du bureau est plus leger.
+        plutovg_canvas_set_rgba(c, v.teinte.r * 0.55f, v.teinte.g * 0.55f, v.teinte.b * 0.62f, g_sombre ? 0.58f : 0.46f);
+        plutovg_canvas_new_path(c);
+        plutovg_canvas_round_rect(c, v.r.left, v.r.top, v.r.right - v.r.left, v.r.bottom - v.r.top, v.rayon, v.rayon);
+        plutovg_canvas_fill(c);
+    }
+    plutovg_canvas_set_texture(c, g_toile, PLUTOVG_TEXTURE_TYPE_PLAIN, 1, nullptr);
+    plutovg_canvas_new_path(c);
+    plutovg_canvas_rect(c, 0, 0, plutovg_surface_get_width(g_toile), plutovg_surface_get_height(g_toile));
+    plutovg_canvas_fill(c);
+    plutovg_canvas_destroy(c);
+}
+
+void envoie(int fd, uint16_t genre, const void* charge, uint32_t n) {
+    static uint32_t serie = 1;
+    uint8_t d[16 + 64];
+    uint32_t magie = 0x55474F42u, s = serie++;
+    uint16_t version = 1;
+    if (n > 64) n = 64;
+    memcpy(d, &magie, 4); memcpy(d + 4, &version, 2); memcpy(d + 6, &genre, 2);
+    memcpy(d + 8, &n, 4); memcpy(d + 12, &s, 4);
+    memcpy(d + 16, charge, n);
+    (void)!write(fd, d, 16 + n);
+}
+void regle(int fd, const char* cle, int valeur) {
+    char t[48];
+    int n = snprintf(t, sizeof t, "wacos:%s=%d", cle, valeur);
+    envoie(fd, 3, t, n);
+}
+
+// Un appui ou un glissement en (x, y). Rend vrai s'il faut redessiner.
+bool pointeur(int fd, float x, float y, bool appuye) {
+    static bool avant = false;
+    static D2D1_RECT_F piste{};
+    bool appui = appuye && !avant;
+    avant = appuye;
+    bool change = g_ccHover.x != x || g_ccHover.y != y;
+    g_ccHover = { x, y };
+    if (!appuye) {
+        if (g_drag >= 0) { g_drag = -1; return true; }
+        return change;
+    }
+    if (appui) {
+        for (auto h = g_hits.rbegin(); h != g_hits.rend(); ++h) {
+            bool glissiere = h->id == H_VOLUME || h->id == H_BRIGHT;
+            float marge = glissiere ? 10.f : 0.f;
+            if (x < h->r.left || x > h->r.right || y < h->r.top - marge || y > h->r.bottom + marge) continue;
+            if (glissiere) { g_drag = h->id; piste = h->r; }
+            else if (h->id == H_DARK) { g_sombre = !g_sombre; regle(fd, "sombre", g_sombre); return true; }
+            else return change;  // les autres commandes ne sont pas encore branchees
+            break;
+        }
+    }
+    if (g_drag < 0) return change;
+    float v = std::clamp((x - piste.left) / std::max(1.f, piste.right - piste.left), 0.f, 1.f);
+    if (g_drag == H_VOLUME) { g_st.volume = v; g_st.mute = false; regle(fd, "volume", (int)std::lround(v * 100)); }
+    else { g_st.bright = v; regle(fd, "luminosite", (int)std::lround(v * 100)); }
+    return true;
+}
+}  // namespace
+
 int main(int argc, char** argv) {
-    if (argc != 3 || strcmp(argv[1], "--image")) { fprintf(stderr, "usage: wacos-centre --image sortie.png\n"); return 2; }
-    if (!polices::charge()) return 1;
+    if (!polices::charge()) { fprintf(stderr, "WACOS_CENTRE polices illisibles\n"); return 1; }
     idioma::SetCode(L"fr");
     // Les SF Symbols d'origine ; absents, les icones Material prennent le relais.
     const char* icones = getenv("WACOS_ICONES");
@@ -69,28 +148,65 @@ int main(int argc, char** argv) {
         tf->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         tf->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     }
-    g_st.radio[0] = 1; g_st.radio[1] = 0; g_st.ssid = L"Maison"; g_st.volume = 0.6f; g_st.bright = 0.8f;
+    g_sombre = env("WACOS_SOMBRE", 1) != 0;
+    int wifi = env("WACOS_WIFI", -1);  // 1 : le Wi-Fi porte le trafic ; -1 : le cable
+    g_st.radio[0] = wifi;
+    if (wifi == 1) g_st.ssid = L"Connecté";
+    g_st.radio[1] = -1;
+    g_st.volume = env("WACOS_VOLUME", 50) / 100.f;
+    g_st.mute = env("WACOS_MUET", 0) != 0;
+    g_st.bright = env("WACOS_LUMINOSITE", 100) / 100.f;
     g_open = true;
-    g_openAt = anim::Now() - 5000;  // animation terminee
-    PaintTahoe();                   // la fonction de WacOS
+    g_openAt = anim::Now() - 5000;  // sans animation d'ouverture pour l'instant
+    plutovg_surface_t* ecran = plutovg_surface_create(LARGEUR, HAUTEUR);
 
-    const int L = 380, H = (int)PanelH() + 60;
-    plutovg_surface_t* ecran = plutovg_surface_create(L, H);
-    plutovg_canvas_t* c = plutovg_canvas_create(ecran);
-    plutovg_gradient_stop_t fond[] = { { 0, { 0.28f, 0.17f, 0.74f, 1 } }, { 1, { 0.03f, 0.16f, 0.52f, 1 } } };
-    plutovg_canvas_set_linear_gradient(c, 0, 0, L, H, PLUTOVG_SPREAD_METHOD_PAD, fond, 2, nullptr);
-    plutovg_canvas_fill_rect(c, 0, 0, L, H);
-    plutovg_canvas_translate(c, 36, 30);
-    for (auto& v : g_verres) {
-        plutovg_canvas_set_rgba(c, v.teinte.r, v.teinte.g, v.teinte.b, v.teinte.a);
-        plutovg_canvas_new_path(c);
-        plutovg_canvas_round_rect(c, v.r.left, v.r.top, v.r.right - v.r.left, v.r.bottom - v.r.top, v.rayon, v.rayon);
-        plutovg_canvas_fill(c);
+    if (argc == 3 && !strcmp(argv[1], "--image")) {
+        compose(ecran);
+        for (auto& v : g_verres)
+            printf("VERRE %d %d %d %d %d\n", (int)v.r.left, (int)v.r.top, (int)(v.r.right - v.r.left), (int)(v.r.bottom - v.r.top), (int)v.rayon);
+        printf("HAUTEUR %d\n", (int)PanelH());
+        return plutovg_surface_write_to_png(ecran, argv[2]) ? 0 : 1;
     }
-    plutovg_canvas_set_texture(c, g_toile, PLUTOVG_TEXTURE_TYPE_PLAIN, 1, nullptr);
-    plutovg_canvas_new_path(c);
-    plutovg_canvas_rect(c, 0, 0, plutovg_surface_get_width(g_toile), plutovg_surface_get_height(g_toile));
-    plutovg_canvas_fill(c);
-    plutovg_canvas_destroy(c);
-    return plutovg_surface_write_to_png(ecran, argv[2]) ? 0 : 1;
+    int canal = env("BO_GUI_FD", 0), sfd = env("BO_SURFACE_FD", 0);
+    int aw = env("BO_SURFACE_WIDTH", 0), ah = env("BO_SURFACE_HEIGHT", 0), pas = env("BO_SURFACE_STRIDE", 0);
+    if (!canal || aw < LARGEUR || ah < HAUTEUR || pas < aw * 4) { fprintf(stderr, "WACOS_CENTRE environnement absent\n"); return 1; }
+    void* m = mmap(nullptr, (size_t)pas * ah, PROT_READ | PROT_WRITE, MAP_SHARED, sfd, 0);
+    if (m == MAP_FAILED) { perror("WACOS_CENTRE mmap"); return 1; }
+    auto presente = [&] {
+        compose(ecran);
+        const unsigned char* src = plutovg_surface_get_data(ecran);
+        for (int y = 0; y < HAUTEUR; y++)
+            memcpy((char*)m + (size_t)y * pas, src + y * plutovg_surface_get_stride(ecran), LARGEUR * 4);
+        uint32_t t[6] = { 1, 0, 0, 0, LARGEUR, HAUTEUR };
+        envoie(canal, 6, t, 24);
+    };
+    uint32_t bonjour[2] = { 1, (uint32_t)getpid() };
+    envoie(canal, 1, bonjour, 8);
+    presente();
+    fprintf(stderr, "WACOS_CENTRE_PRET pid=%d\n", (int)getpid());
+    std::vector<uint8_t> recu;
+    for (;;) {
+        pollfd f = { canal, POLLIN, 0 };
+        if (poll(&f, 1, -1) <= 0) continue;
+        uint8_t tampon[1024];
+        ssize_t n = read(canal, tampon, sizeof tampon);
+        if (n <= 0) { usleep(20000); continue; }
+        recu.insert(recu.end(), tampon, tampon + n);
+        bool redessine = false;
+        while (recu.size() >= 16) {
+            uint16_t genre; uint32_t taille;
+            memcpy(&genre, &recu[6], 2); memcpy(&taille, &recu[8], 4);
+            if (taille > 65536) { recu.clear(); break; }
+            if (recu.size() < 16 + taille) break;
+            if (genre == 0x104 && taille >= 16) {
+                int32_t x, y; uint32_t boutons;
+                memcpy(&x, &recu[20], 4); memcpy(&y, &recu[24], 4); memcpy(&boutons, &recu[28], 4);
+                redessine |= pointeur(canal, (float)x, (float)y, (boutons & 1) != 0);
+            } else if (genre == 0x106) {
+                return 0;
+            }
+            recu.erase(recu.begin(), recu.begin() + 16 + taille);
+        }
+        if (redessine) presente();
+    }
 }

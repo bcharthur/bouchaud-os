@@ -81,6 +81,7 @@ pub fn pose_echelle_affichage(echelle: u32) -> u32 {
 pub mod surface;
 pub mod surface_tampons;
 pub mod wacos_widgets;
+pub mod wacos_centre;
 pub mod desktop;
 #[cfg(feature = "installateur")]
 pub mod installateur;

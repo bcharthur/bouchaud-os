@@ -64,8 +64,12 @@ pub fn dessine(x: usize, y: usize) {
     for (cx, cy, l, h) in CARTES {
         crate::gui::atelier::matiere::flou_arriere(Rect::new(x as i32 + cx, y as i32 + cy, l, h), RAYON, 12);
     }
-    let image = IMAGE.lock();
-    for (j, ligne) in image.chunks(LARGEUR).enumerate() {
+    pose_premultiplie(x, y, LARGEUR, &IMAGE.lock());
+}
+
+/// Compose une image ARGB premultiplie de `largeur` pixels par ligne.
+pub fn pose_premultiplie(x: usize, y: usize, largeur: usize, image: &[u32]) {
+    for (j, ligne) in image.chunks(largeur).enumerate() {
         for (i, &p) in ligne.iter().enumerate() {
             let a = p >> 24;
             if a == 0 {

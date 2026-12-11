@@ -308,7 +308,11 @@ fn dessine_calque(
         }
         Element::Fantome(rang) => crate::gui::atelier::effets::dessine_instantane(rang),
         Element::Menu => widgets::draw_menu(mx, my),
-        Element::Centre => widgets::draw_centre(mx, my),
+        Element::Centre => if crate::gui::wacos_centre::actif() {
+            crate::gui::wacos_centre::dessine()
+        } else {
+            widgets::draw_centre(mx, my)
+        },
         Element::BarreTaches => widgets::draw_taskbar(wins, menu_open, mx, my),
         Element::Infobulle => widgets::draw_infobulle(wins, mx, my),
         Element::Curseur => widgets::draw_cursor(souris.0, souris.1),
@@ -438,6 +442,10 @@ fn proto_from_window_rect(rect: crate::gui::windowing::Rect) -> Rect {
 /// Ce que le centre de controle peut peindre, ombre comprise.
 /// (BOUCHAUD_ATELIER_CENTRE_V1 : bornes du calque ET de chaque degat.)
 fn empreinte_centre() -> Rect {
+    if crate::gui::wacos_centre::actif() {
+        let r = crate::gui::wacos_centre::rect();
+        return Rect::neuf(r.x, r.y, r.width, r.height);
+    }
     depuis_boite(crate::gui::atelier::centre::empreinte(fb::width() as u32, BAR_H as u32))
 }
 
@@ -462,6 +470,9 @@ fn bascule_centre(centre_ouvert: &mut bool, ouvert: bool, degats: &mut Degats) {
     }
     *centre_ouvert = ouvert;
     degats.ajoute(Origine::Menu, empreinte_centre());
+    if !ouvert {
+        crate::gui::wacos_centre::ferme();
+    }
     // Les widgets du bureau s'effacent tant que le centre est ouvert : ils
     // transparaitraient entre ses tuiles.
     let (wx, wy, ww, wh) = widgets::widget_rect();
@@ -1108,6 +1119,9 @@ fn boucle() {
         // fonctionnait, puis plus aucun.
         let boutons = crate::drivers::mouse::buttons() as u32;
         if (mxu, myu) != derniere_souris || boutons != derniers_boutons {
+            if centre_ouvert {
+                crate::gui::wacos_centre::pointeur(mxu as i32, myu as i32, boutons);
+            }
             let avant = if derniere_souris.0 == usize::MAX {
                 None // premier tour : rien n'a encore ete dessine
             } else {
@@ -1665,6 +1679,36 @@ fn boucle() {
                 }
                 sale = true;
             }
+        }
+
+        // BOUCHAUD_WACOS_CENTRE_V2 : l'image du panneau et ses reglages.
+        let (trame, reglage) = crate::gui::wacos_centre::pompe();
+        if trame {
+            degats.ajoute(Origine::Menu, empreinte_centre());
+            sale = true;
+        }
+        match reglage {
+            Some(crate::gui::wacos_centre::Reglage::Volume(v)) => {
+                crate::drivers::ac97::regle_muet(false);
+                crate::drivers::ac97::regle_volume(v);
+                crate::serial_println!("BOUCHAUD_WACOS_REGLAGE volume={}", crate::drivers::ac97::volume());
+            }
+            Some(crate::gui::wacos_centre::Reglage::Luminosite(v)) => {
+                if crate::gui::atelier::reglages::regle_luminosite(v) {
+                    crate::serial_println!("BOUCHAUD_WACOS_REGLAGE luminosite={}", v);
+                    degats.tout();
+                    sale = true;
+                }
+            }
+            Some(crate::gui::wacos_centre::Reglage::Sombre(s)) => {
+                use crate::gui::atelier::theme::Apparence;
+                if crate::gui::atelier::reglages::regle_apparence(if s { Apparence::Sombre } else { Apparence::Claire }) {
+                    crate::serial_println!("BOUCHAUD_WACOS_REGLAGE sombre={}", s as u8);
+                    degats.tout();
+                    sale = true;
+                }
+            }
+            None => {}
         }
 
         // BOUCHAUD_NOTES_OUVRIR_V1 : une application a demande d'ouvrir un
@@ -3156,6 +3200,14 @@ fn handle_click(
     // Centre ouvert : un clic sur une action la declenche ; un clic dans le
     // panneau hors action ne fait rien ; un clic AILLEURS ferme le centre et
     // s'arrete la -- comme le menu, il ne traverse pas vers ce qui est dessous.
+    if *centre_ouvert && crate::gui::wacos_centre::actif() {
+        // Le panneau WacOS recoit le pointeur par la boucle ; un clic ailleurs
+        // le ferme.
+        if !crate::gui::wacos_centre::dans_panneau(mx, my) {
+            bascule_centre(centre_ouvert, false, degats);
+        }
+        return;
+    }
     if *centre_ouvert {
         use crate::gui::atelier::centre as c;
         let (l, b) = (fb::width() as u32, BAR_H as u32);
@@ -3259,6 +3311,12 @@ fn handle_click(
     {
         // BOUCHAUD_ATELIER_VERSION_V1 : l'indicateur ouvre le centre, dont le
         // bloc Systeme est le panneau detaille.
+        // BOUCHAUD_WACOS_CENTRE_V2 : le bouton ouvre le panneau WacOS ;
+        // l'indicateur de version garde celui d'Atelier (mises a jour,
+        // alimentation).
+        if widgets::bouton_centre().hit(mx, my) {
+            crate::gui::wacos_centre::ouvre(home);
+        }
         bascule_centre(centre_ouvert, true, degats);
         return;
     }
