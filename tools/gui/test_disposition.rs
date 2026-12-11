@@ -169,6 +169,22 @@ fn un_cadre_vide_n_a_pas_d_ombre_de_fenetre() {
     assert!(empreinte_fenetre_peinte(Rect::neuf(10, 10, 0, 50)).vide());
 }
 
+/// Un menu ferme laissait son ombre a gauche et en haut : son degat ne la
+/// comptait qu'en bas et a droite. Son empreinte est celle d'une fenetre.
+#[test]
+fn le_degat_du_menu_couvre_son_ombre_en_haut_et_a_gauche() {
+    let empreinte = empreinte_fenetre_peinte(menu());
+    assert_eq!(empreinte.x, menu().x - DEBORD_OMBRE as i32);
+    assert_eq!(empreinte.y, menu().y - DEBORD_OMBRE as i32);
+}
+
+#[test]
+fn le_degat_du_menu_couvre_son_ombre_en_bas_et_a_droite() {
+    let empreinte = empreinte_fenetre_peinte(menu());
+    assert_eq!(empreinte.droite(), menu().droite() + DEBORD_OMBRE as i64);
+    assert_eq!(empreinte.bas(), menu().bas() + DEBORD_OMBRE as i64);
+}
+
 // ─── Survol du menu ────────────────────────────────────────────────────────
 
 #[test]
