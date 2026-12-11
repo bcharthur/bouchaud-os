@@ -36,7 +36,9 @@ def main() -> int:
     remplace(
         main_cpp,
         "#include <LibWebView/Utilities.h>\n",
-        "#include <LibWebView/Utilities.h>\n#include <core/SkGraphics.h>\n",
+        "#include <LibWebView/Utilities.h>\n"
+        "// Declaration locale : la cible Compositor ne voit pas les en-tetes Skia.\n"
+        "class SkGraphics { public: static void Init(); };\n",
     )
     remplace(
         main_cpp,
