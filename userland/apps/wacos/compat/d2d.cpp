@@ -145,6 +145,32 @@ void ID2D1RenderTarget::PushAxisAlignedClip(const D2D1_RECT_F& r, D2D1_ANTIALIAS
     plutovg_canvas_clip_rect(canvas, r.left, r.top, r.right - r.left, r.bottom - r.top);
 }
 void ID2D1RenderTarget::PopAxisAlignedClip() { plutovg_canvas_restore(canvas); applique_matrice(this); }
+void ID2D1RenderTarget::PushLayer(const D2D1_LAYER_PARAMETERS& p, ID2D1Layer*) {
+    plutovg_canvas_save(canvas);
+    calques.push_back(opacite);
+    opacite *= p.opacity;
+    plutovg_canvas_set_opacity(canvas, opacite);
+    if (p.geometricMask) {
+        plutovg_canvas_new_path(canvas);
+        for (auto& part : p.geometricMask->parts) plutovg_canvas_add_path(canvas, part.path);
+        plutovg_canvas_clip(canvas);
+    }
+}
+void ID2D1RenderTarget::PopLayer() {
+    plutovg_canvas_restore(canvas);
+    if (!calques.empty()) { opacite = calques.back(); calques.pop_back(); }
+    applique_matrice(this);
+}
+HRESULT ID2D1PathGeometry::GetBounds(const D2D1_MATRIX_3X2_F*, D2D1_RECT_F* r) {
+    *r = { 1e9f, 1e9f, -1e9f, -1e9f };
+    for (auto& part : parts) {
+        plutovg_rect_t e;
+        plutovg_path_extents(part.path, &e, true);
+        r->left = std::min(r->left, e.x); r->top = std::min(r->top, e.y);
+        r->right = std::max(r->right, e.x + e.w); r->bottom = std::max(r->bottom, e.y + e.h);
+    }
+    return S_OK;
+}
 void ID2D1RenderTarget::DrawLine(D2D1_POINT_2F a, D2D1_POINT_2F z, ID2D1Brush* b, float w, ID2D1StrokeStyle* s) {
     trace(this, b, w, s, [&] { plutovg_canvas_move_to(canvas, a.x, a.y); plutovg_canvas_line_to(canvas, z.x, z.y); });
 }

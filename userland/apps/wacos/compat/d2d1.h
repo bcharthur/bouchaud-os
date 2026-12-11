@@ -36,6 +36,7 @@ struct D2D1_STROKE_STYLE_PROPERTIES { D2D1_CAP_STYLE startCap, endCap, dashCap; 
 struct D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { D2D1_POINT_2F startPoint, endPoint; };
 struct D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES { D2D1_POINT_2F center, gradientOriginOffset; float radiusX, radiusY; };
 
+enum D2D1_LINE_JOIN { D2D1_LINE_JOIN_MITER, D2D1_LINE_JOIN_BEVEL, D2D1_LINE_JOIN_ROUND };
 namespace D2D1 {
 struct ColorF : D2D1_COLOR_F {
     ColorF(float R, float G, float B, float A = 1) : D2D1_COLOR_F{ R, G, B, A } {}
@@ -48,7 +49,7 @@ inline D2D1_SIZE_U SizeU(UINT32 w = 0, UINT32 h = 0) { return { w, h }; }
 inline D2D1_RECT_F RectF(float l = 0, float t = 0, float r = 0, float b = 0) { return { l, t, r, b }; }
 inline D2D1_ROUNDED_RECT RoundedRect(const D2D1_RECT_F& r, float x, float y) { return { r, x, y }; }
 inline D2D1_ELLIPSE Ellipse(const D2D1_POINT_2F& c, float x, float y) { return { c, x, y }; }
-inline D2D1_STROKE_STYLE_PROPERTIES StrokeStyleProperties(D2D1_CAP_STYLE a = D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE b = D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE c = D2D1_CAP_STYLE_FLAT) { return { a, b, c }; }
+inline D2D1_STROKE_STYLE_PROPERTIES StrokeStyleProperties(D2D1_CAP_STYLE a = D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE b = D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE c = D2D1_CAP_STYLE_FLAT, D2D1_LINE_JOIN = D2D1_LINE_JOIN_MITER) { return { a, b, c }; }
 inline D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES LinearGradientBrushProperties(D2D1_POINT_2F a, D2D1_POINT_2F b) { return { a, b }; }
 inline D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES RadialGradientBrushProperties(D2D1_POINT_2F c, D2D1_POINT_2F o, float rx, float ry) { return { c, o, rx, ry }; }
 inline D2D1_BEZIER_SEGMENT BezierSegment(D2D1_POINT_2F a, D2D1_POINT_2F b, D2D1_POINT_2F c) { return { a, b, c }; }
@@ -116,6 +117,7 @@ struct ID2D1GeometrySink : BouchaudRef {
     HRESULT Close() { return S_OK; }
 };
 struct ID2D1PathGeometry : ID2D1Geometry {
+    HRESULT GetBounds(const D2D1_MATRIX_3X2_F*, D2D1_RECT_F* r);
     HRESULT Open(ID2D1GeometrySink** s) {
         auto* k = new ID2D1GeometrySink; k->target = this; k->path = plutovg_path_create();
         parts.push_back({ k->path, D2D1_COMBINE_MODE_UNION }); *s = k; return S_OK;
@@ -138,7 +140,18 @@ struct ID2D1Factory : ID2D1Resource {
     }
 };
 
-struct ID2D1Bitmap : ID2D1Resource {};
+struct ID2D1Bitmap : ID2D1Resource { D2D1_SIZE_F GetSize() const { return { 1, 1 }; } };
+// Les calques de WacOS servent a l'opacite d'ensemble et a la decoupe.
+struct ID2D1Layer : ID2D1Resource {};
+struct D2D1_LAYER_PARAMETERS { D2D1_RECT_F contentBounds; ID2D1Geometry* geometricMask; float opacity; };
+enum D2D1_PRIMITIVE_BLEND { D2D1_PRIMITIVE_BLEND_SOURCE_OVER, D2D1_PRIMITIVE_BLEND_ADD };
+enum D2D1_INTERPOLATION_MODE { D2D1_INTERPOLATION_MODE_LINEAR, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC };
+namespace D2D1 {
+inline D2D1_RECT_F InfiniteRect() { return { -1e7f, -1e7f, 1e7f, 1e7f }; }
+inline D2D1_MATRIX_3X2_F IdentityMatrix() { return { 1, 0, 0, 1, 0, 0 }; }
+inline D2D1_LAYER_PARAMETERS LayerParameters(D2D1_RECT_F r = InfiniteRect(), ID2D1Geometry* g = nullptr, D2D1_ANTIALIAS_MODE = D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_MATRIX_3X2_F = IdentityMatrix(), float o = 1) { return { r, g, o }; }
+inline D2D1_LAYER_PARAMETERS LayerParameters1(D2D1_RECT_F r = InfiniteRect(), ID2D1Geometry* g = nullptr, D2D1_ANTIALIAS_MODE a = D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_MATRIX_3X2_F m = IdentityMatrix(), float o = 1) { return LayerParameters(r, g, a, m, o); }
+}
 struct ID2D1Bitmap1 : ID2D1Bitmap {};
 
 struct ID2D1RenderTarget : ID2D1Resource {
@@ -177,6 +190,15 @@ struct ID2D1RenderTarget : ID2D1Resource {
         *o = new ID2D1RadialGradientBrush; (*o)->p = p; (*o)->stops = s->stops; return S_OK;
     }
     void GetFactory(ID2D1Factory** f);
+    std::vector<float> calques;  // opacite a retablir a chaque PopLayer
+    float opacite = 1;
+    HRESULT CreateLayer(const void*, ID2D1Layer** o) { *o = new ID2D1Layer; return S_OK; }
+    void PushLayer(const D2D1_LAYER_PARAMETERS&, ID2D1Layer*);
+    void PopLayer();
+    // Le « plus clair » de Direct2D n'existe pas ici : dessin normal.
+    void SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND) {}
+    // Les pochettes d'album : pas encore de lecteur multimedia a interroger.
+    void DrawBitmap(ID2D1Bitmap*, const D2D1_RECT_F&, float = 1, D2D1_INTERPOLATION_MODE = D2D1_INTERPOLATION_MODE_LINEAR) {}
 };
 struct ID2D1DeviceContext : ID2D1RenderTarget {};
 struct ID2D1DCRenderTarget : ID2D1RenderTarget {};

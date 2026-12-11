@@ -26,6 +26,12 @@ typedef wchar_t* PWSTR;
 typedef const wchar_t* LPCWSTR;
 typedef void* LPVOID;
 typedef void* HANDLE;
+// L'enumeration de dossiers de Windows : sans objet (les icones sont lues une a une).
+struct WIN32_FIND_DATAW { wchar_t cFileName[260]; };
+#define INVALID_HANDLE_VALUE ((HANDLE)(long long)-1)
+inline HANDLE FindFirstFileW(const wchar_t*, WIN32_FIND_DATAW*) { return INVALID_HANDLE_VALUE; }
+inline int FindNextFileW(HANDLE, WIN32_FIND_DATAW*) { return 0; }
+inline int FindClose(HANDLE) { return 1; }
 typedef intptr_t LPARAM, LRESULT, LONG_PTR, INT_PTR;
 typedef uintptr_t WPARAM, UINT_PTR, ULONG_PTR, DWORD_PTR;
 typedef size_t SIZE_T;
@@ -270,3 +276,11 @@ inline BOOL EqualRect(const RECT* a, const RECT* b) { return !memcmp(a, b, sizeo
 #define DWMWA_WINDOW_CORNER_PREFERENCE 33
 inline HRESULT DwmSetWindowAttribute(HWND, DWORD, const void*, DWORD) { return S_OK; }
 inline HRESULT DwmGetWindowAttribute(HWND, DWORD, void*, DWORD) { return E_FAIL; }
+#include <ctime>
+
+// L'horloge fine de Windows, sur l'horloge monotone (nanosecondes).
+union LARGE_INTEGER { long long QuadPart; };
+typedef ULONGLONG* PULONGLONG;
+inline int QueryPerformanceFrequency(LARGE_INTEGER* f) { f->QuadPart = 1000000000LL; return 1; }
+inline int QueryPerformanceCounter(LARGE_INTEGER* c) { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); c->QuadPart = t.tv_sec * 1000000000LL + t.tv_nsec; return 1; }
+inline void* GetProcAddress(void*, const char*) { return nullptr; }
