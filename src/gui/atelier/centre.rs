@@ -38,7 +38,7 @@ pub const COLONNE: i32 = (LARGEUR as i32 - 2 * REMBOURRAGE - 3 * ECART) / 4;
 /// Hauteur d'une rangee.
 pub const RANGEE: i32 = 64;
 /// Nombre de rangees.
-const RANGEES: i32 = 6;
+const RANGEES: i32 = 7;
 /// Rayon des grandes cartes ; les pilules et les ronds prennent la demi-hauteur.
 pub const RAYON: u32 = 22;
 /// Debord de l'ombre des tuiles, sur les quatre cotes.
@@ -61,10 +61,12 @@ pub enum Bloc {
     Luminosite,
     /// Volume de sortie : sourdine + curseur (BOUCHAUD_ATELIER2_REGLAGES_V1).
     Volume,
+    /// BOUCHAUD_SON_TEST_V1 : joue trois notes sur la sortie courante.
+    TestSon,
 }
 
 /// (tuile, colonne, rangee, colonnes occupees, rangees occupees).
-pub const BLOCS: [(Bloc, i32, i32, i32, i32); 9] = [
+pub const BLOCS: [(Bloc, i32, i32, i32, i32); 10] = [
     (Bloc::Reseau, 0, 0, 2, 1),
     (Bloc::Systeme, 2, 0, 2, 2),
     (Bloc::SansFil, 0, 1, 2, 1),
@@ -74,6 +76,7 @@ pub const BLOCS: [(Bloc, i32, i32, i32, i32); 9] = [
     (Bloc::Alimentation, 1, 3, 3, 1),
     (Bloc::Luminosite, 0, 4, 4, 1),
     (Bloc::Volume, 0, 5, 4, 1),
+    (Bloc::TestSon, 0, 6, 4, 1),
 ];
 
 /// Ce qu'un clic dans le centre peut declencher. Rien d'autre n'est cliquable.
@@ -88,6 +91,8 @@ pub enum Action {
     VolumePiste,
     /// Icone haut-parleur : sourdine.
     VolumeMuet,
+    /// Joue le son d'essai.
+    TesterSon,
     /// Piste de la luminosite.
     LuminositePiste,
     /// Apparence du bureau : claire, sombre.
@@ -103,10 +108,10 @@ pub enum Action {
     QuitterBureau,
 }
 
-pub const ACTIONS: [Action; 13] = [
+pub const ACTIONS: [Action; 14] = [
     Action::VerifierMisesAJour,
     Action::Diagnostic,
-    Action::VolumePiste, Action::VolumeMuet, Action::LuminositePiste,
+    Action::VolumePiste, Action::VolumeMuet, Action::TesterSon, Action::LuminositePiste,
     Action::ApparenceClaire, Action::ApparenceSombre,
     Action::AnimationsNormales, Action::AnimationsReduites, Action::AnimationsAucune,
     Action::Redemarrer, Action::Eteindre, Action::QuitterBureau,
@@ -179,6 +184,7 @@ pub fn boite_action(l: u32, barre: u32, action: Action) -> Boite {
     match action {
         Action::Diagnostic => rond(bloc(l, barre, Bloc::Diagnostic), 0),
         Action::VolumePiste => piste(bloc(l, barre, Bloc::Volume)),
+        Action::TesterSon => bloc(l, barre, Bloc::TestSon),
         Action::LuminositePiste => piste(bloc(l, barre, Bloc::Luminosite)),
         Action::VolumeMuet => {
             let a = bloc(l, barre, Bloc::Volume);

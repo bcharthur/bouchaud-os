@@ -9,6 +9,8 @@
 pub mod ac97;
 #[path = "audio/hda.rs"]
 pub mod hda;
+#[path = "audio/son_test.rs"]
+pub mod son_test;
 #[path = "audio/hda_choix.rs"]
 pub mod hda_choix;
 #[path = "display/dcn_audio_sonde.rs"]

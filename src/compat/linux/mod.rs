@@ -1259,7 +1259,13 @@ fn sys_futex(args: [u64; 6]) -> i64 {
                 Some(ms) if operation == FUTEX_WAIT => ms.max(1),
                 Some(deadline_ms) => {
                     let now_ms = if raw_operation & FUTEX_CLOCK_REALTIME != 0 {
-                        unix_time().saturating_mul(1000)
+                        // BOUCHAUD_FUTEX_MILLISECONDE_V1 : en MILLISECONDES.
+                        // La seconde entiere (`unix_time() * 1000`) etait en
+                        // retard de 0 a 999 ms sur l'heure, et chaque attente
+                        // datee durait d'autant en trop : le fil audio du
+                        // navigateur dormait une demi-seconde au lieu de 5 ms,
+                        // et la video, calee sur le son, avancait par a-coups.
+                        realtime_ms()
                     } else {
                         crate::kernel::timer::monotonic_ms()
                     };

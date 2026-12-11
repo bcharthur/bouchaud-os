@@ -894,6 +894,7 @@ fn boucle() {
         // une trame, meme quand le support est perdu : c'etait la seule
         // reserve qui pesait sur cet appel.
         crate::kernel::blackbox::filet_de_securite(SILENCE_ENREGISTREUR_NS);
+        crate::drivers::son_test::pompe();
         let maintenant = crate::kernel::timer::monotonic_ms();
 
         // ---- Clavier (non bloquant) ----
@@ -3157,6 +3158,10 @@ fn handle_click(
                 crate::serial_println!("BOUCHAUD_ATELIER_REGLAGE volume={}", crate::drivers::ac97::volume());
                 degats.ajoute(Origine::Menu, rect_action_centre(c::Action::VolumePiste));
                 degats.ajoute(Origine::Menu, rect_action_centre(c::Action::VolumeMuet));
+                return;
+            }
+            Some(c::Action::TesterSon) => {
+                crate::drivers::son_test::joue();
                 return;
             }
             Some(c::Action::VolumeMuet) => {

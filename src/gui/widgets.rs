@@ -945,6 +945,9 @@ pub(crate) fn draw_centre(mx: i32, my: i32) {
     let t = curseur(c::Bloc::Luminosite, c::Action::LuminositePiste,
         ((crate::gui::atelier::reglages::luminosite() as u32 - 20) * 100 / 80) as u8, "Affichage");
     a::pose_masque(a::SYMBOLE_ECRAN_18, (t.x + 18) as usize, (t.y + 35) as usize, p.encre, 0xff);
+    let test = c::boite_action(l, b, c::Action::TesterSon);
+    tuile_verre(test, survol == Some(c::Action::TesterSon));
+    texte_centre(test, test.y + test.h / 2 - 8, "\u{266a}  Tester le son", p.encre, corps);
     let muet = crate::drivers::ac97::muet();
     curseur(c::Bloc::Volume, c::Action::VolumePiste,
         if muet { 0 } else { crate::drivers::ac97::volume() }, "Son");
