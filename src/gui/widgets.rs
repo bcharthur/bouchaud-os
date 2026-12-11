@@ -1494,8 +1494,9 @@ pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
         e.h.max(0) as usize) {
         return;
     }
-    matiere::plaque_verre(crate::gui::windowing::Rect::new(a.cadre.x, a.cadre.y,
-        a.cadre.w as u32, a.cadre.h as u32), j::RAYON_DOCK, p.verre_dock);
+    let plaque = crate::gui::windowing::Rect::new(a.cadre.x, a.cadre.y,
+        a.cadre.w as u32, a.cadre.h as u32);
+    matiere::plaque_dock(plaque, dock::RAYON);
 
     // Separateur : un filet vertical court, centre.
     if let Some(sx) = a.separateur {
@@ -1513,6 +1514,11 @@ pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
             _ => 0,
         };
         let ic = a.icone(r, levee, h);
+        // Les icones de WacOS portent leur marge dans l'image : le dessin
+        // occupe environ 82 % de la case (grille d'icones macOS, 824/1024).
+        let marge = ic.w * 9 / 100;
+        let ic = dock::Boite { x: ic.x + marge, y: ic.y + marge,
+            w: ic.w - 2 * marge, h: ic.h - 2 * marge };
         let c = a.cellule(r);
         let haut = ic.y.min(c.y);
         if !fb::decoupe_touche(c.x.max(0) as usize, haut.max(0) as usize, c.w.max(0) as usize,
@@ -1550,8 +1556,11 @@ pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
             }
         };
         if ouvertes > 0 {
-            let (largeur, couleur, opacite) = if active { (12, p.accent, 255) }
-                else if rangees { (4, p.indicateur, 0x70) } else { (4, p.indicateur, 0xc8) };
+            // Un point rond sous l'icone, comme dans WacOS ; plus pale quand
+            // toutes les fenetres sont rangees.
+            let _ = active;
+            let (largeur, couleur, opacite) = if rangees { (4, p.indicateur, 0x70) }
+                else { (4, p.indicateur, 0xd8) };
             let point = a.indicateur(r, largeur);
             matiere::pave(crate::gui::windowing::Rect::new(point.x, point.y, point.w as u32,
                 point.h as u32), 2, couleur, opacite);

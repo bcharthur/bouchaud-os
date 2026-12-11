@@ -59,7 +59,7 @@ if "boot_step" in checkpoint:
 # « pas d'icone pixelisee » se verifie donc sur les assets, taille par taille,
 # et `verifie-assets-atelier.py` en garde les empreintes.
 icones = (ROOT / "src/gui/icones.rs").read_text(encoding="utf-8")
-for taille in ("18", "40", "56"):
+for taille in ("18", "48", "56", "72"):
     if not (ROOT / f"src/assets/atelier/apps/services-{taille}.png").is_file():
         erreurs.append(f"assets: tuile Services {taille} px absente")
 if 'tuile!("services")' not in icones or "fn reduit" not in icones:

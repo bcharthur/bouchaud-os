@@ -1020,3 +1020,23 @@ fn le_badge_distingue_deux_builds() {
     assert!(v.ends_with("b5e3e49e"));
     assert_eq!(d, "production \u{b7} sans A/B \u{b7} canal inconnu");
 }
+
+/// BOUCHAUD_WACOS_DOCK_V1 : les proportions et la courbe sont celles de
+/// `shell/src/dock.rs` de WacOS (theme Tahoe), appliquees a `tile = 48`.
+#[test]
+fn le_dock_suit_les_proportions_et_la_courbe_de_wacos() {
+    let t = dock::ICONE as f32;
+    for (nom, obtenu, facteur) in [
+        ("slot", dock::CELLULE, 1.0625), ("pad_x", dock::REMBOURRAGE, 0.125),
+        ("pad_top", dock::REMBOURRAGE_HAUT, 0.156), ("pad_bottom", dock::REMBOURRAGE_BAS, 0.148),
+        ("sep_w", dock::SEPARATEUR, 0.484), ("margin", dock::MARGE_BAS, 0.10),
+        ("dock_radius", dock::RAYON as i32, 0.40),
+    ] {
+        assert!((obtenu as f32 - t * facteur).abs() < 0.8, "{nom}: {obtenu} / {}", t * facteur);
+    }
+    for pas in 0..=20 {
+        let d = dock::RAYON_INFLUENCE * pas / 20;
+        let k = (d as f32 / dock::RAYON_INFLUENCE as f32 * std::f32::consts::FRAC_PI_2).cos();
+        assert!((dock::influence(d) as f32 - k * k * 256.0).abs() <= 1.5, "d={d}");
+    }
+}

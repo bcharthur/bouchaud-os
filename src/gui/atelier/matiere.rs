@@ -207,6 +207,65 @@ pub fn plaque_verre(cadre: Rect, rayon: u32, opacite: u8) {
     filet(cadre, rayon, p.filet, p.filet_opacite);
 }
 
+// BOUCHAUD_WACOS_VERRE_V1
+//
+// Portage de `rust-teste/comum/src/vidro.rs::borda` de WacOS (renzyxx), verre
+// « clair » en apparence sombre : un fil blanc faible tout autour (0,24), un
+// eclat sur le coin haut gauche et un plus faible sur le coin oppose, chacun
+// en degrade (1 a 0, 0,28 a 45 %, 0 au bout), sur deux anneaux d'un pixel
+// (0,85 puis 0,10). Direct2D est remplace par un contour peint segment par
+// segment.
+const ECLAT_AVANT: f32 = 0.42 * 0.75;
+const ECLAT_ARRIERE: f32 = 0.20 * 0.75;
+const FIL_AMBIANT: f32 = 0.24;
+
+fn degrade_eclat(t: f32) -> f32 {
+    if t <= 0.0 { 1.0 }
+    else if t < 0.45 { 1.0 - t / 0.45 * 0.72 }
+    else if t < 1.0 { 0.28 * (1.0 - (t - 0.45) / 0.55) }
+    else { 0.0 }
+}
+
+/// Le contour du verre WacOS sur la plaque `cadre`.
+pub fn lisere_wacos(cadre: Rect, rayon: u32) {
+    if cadre.width < 4 || cadre.height < 4 {
+        return;
+    }
+    let (w, h) = (cadre.width as f32, cadre.height as f32);
+    // `span` : jusqu'ou porte l'eclat de chaque coin ; `d = span / √2`.
+    let portee = (w.min(h) * 0.5 + w.max(h) * 0.18) * core::f32::consts::FRAC_1_SQRT_2;
+    let (gauche, haut) = (cadre.x as f32, cadre.y as f32);
+    let clip = decoupe();
+    for (anneau, force) in [(1u32, 0.85f32), (2, 0.10)] {
+        let interieur = Rect::new(cadre.x + anneau as i32, cadre.y + anneau as i32,
+            cadre.width.saturating_sub(2 * anneau), cadre.height.saturating_sub(2 * anneau));
+        crate::gui::graphics::spans_stroke_rounded_rect_aa(interieur,
+            rayon.saturating_sub(anneau), 1, clip, |x, y, largeur, couverture| {
+                for px in x..x + largeur as i32 {
+                    let (dx, dy) = (px as f32 - gauche, y as f32 - haut);
+                    let diagonale = core::f32::consts::FRAC_1_SQRT_2 / portee;
+                    let avant = degrade_eclat((dx + dy) * diagonale);
+                    let arriere = degrade_eclat((w - dx + h - dy) * diagonale);
+                    let ambiant = if anneau == 1 { FIL_AMBIANT } else { 0.0 };
+                    let a = 1.0 - (1.0 - ambiant)
+                        * (1.0 - force * ECLAT_AVANT * avant)
+                        * (1.0 - force * ECLAT_ARRIERE * arriere);
+                    let a = (a * couverture as f32) as u8;
+                    fb::blend_rect_rgb(px.max(0) as usize, y.max(0) as usize, 1, 0xffffff, a);
+                }
+            });
+    }
+}
+
+/// La plaque du Dock : flou, ombre, teinte et contour de WacOS.
+pub fn plaque_dock(cadre: Rect, rayon: u32) {
+    let p = super::reglages::palette();
+    flou_arriere(cadre, rayon, 12);
+    ombre_douce(cadre, rayon, 8, p.ombre_flottant);
+    pave(cadre, rayon, p.verre, p.verre_dock);
+    lisere_wacos(cadre, rayon);
+}
+
 /// Bande de verre pleine largeur (barre du haut) : verre + filet bas.
 pub fn bande_verre(x: usize, y: usize, largeur: usize, hauteur: usize, opacite: u8) {
     let p = super::reglages::palette();

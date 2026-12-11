@@ -47,7 +47,7 @@ APPS = [
     ("journal",      "scroll-text",            "#7fd5ea", "#2b97bd", "#ffffff"),
     ("parametres",   "settings",               "#bcc2d0", "#666d82", "#ffffff"),
 ]
-TAILLES_APPS = (18, 40, 56)
+TAILLES_APPS = (18, 48, 56, 72)
 SYMBOLES = [
     ("layout-grid", (22,)),
     # Barre haute (16 px) et centre de controle (18 px). L'etat du reseau se

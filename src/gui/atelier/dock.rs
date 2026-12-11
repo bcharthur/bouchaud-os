@@ -1,4 +1,11 @@
-//! Geometrie du dock Atelier 2 (BOUCHAUD_ATELIER2_DOCK_V1).
+//! Geometrie du dock (BOUCHAUD_ATELIER2_DOCK_V1, BOUCHAUD_WACOS_DOCK_V1).
+//!
+//! # Portage WacOS
+//!
+//! Les proportions et l'agrandissement viennent de
+//! `rust-teste/shell/src/dock.rs` de WacOS (renzyxx), theme Tahoe : voir
+//! `third_party/wacos/` et `docs/current/PORTAGE_WACOS.md`. Chaque constante
+//! ci-dessous donne le facteur d'origine, applique a une icone de 48 px.
 //!
 //! Pur : prend les dimensions de l'ecran, ce que le dock contient et la
 //! position du pointeur ; rend des boites. Le peintre (`widgets::draw_taskbar`),
@@ -18,12 +25,11 @@
 //!
 //! # L'agrandissement
 //!
-//! Quand le pointeur survole le dock, chaque icone grandit selon la distance
-//! entre le pointeur et son centre AU REPOS (profil quadratique, rayon
-//! `RAYON_INFLUENCE`), de `ICONE` a `ICONE_MAX`, et sa cellule s'elargit
-//! d'autant : le dock s'elargit, toujours centre. Le test d'impact lit
-//! l'agencement AGRANDI calcule pour le meme pointeur : ce qui grossit sous le
-//! pointeur est ce que le clic designe.
+//! Celui de WacOS : une icone dont le centre AU REPOS est a moins de 3,5 cases
+//! du pointeur grandit selon `cos²(d / portee × π/2)`, de `ICONE` a
+//! `ICONE_MAX`, et sa case s'elargit d'autant ; le separateur grandit aussi
+//! (40/31). Le test d'impact lit l'agencement AGRANDI calcule pour le meme
+//! pointeur : ce qui grossit sous le pointeur est ce que le clic designe.
 //!
 //! # La zone
 //!
@@ -31,32 +37,39 @@
 //! contient le dock, sa marge, son ombre et le debord des icones agrandies ou
 //! en rebond : aucune n'en sort (verifie par le test d'hote).
 
-/// Cote d'une cellule au repos (icone + respiration).
-pub const CELLULE: i32 = 48;
-/// Cote de l'icone au repos. Egal a `icones::TAILLE_DOCK`.
-pub const ICONE: i32 = 40;
-/// Cote de l'icone survolee. Egal a `icones::TAILLE_BUREAU` : la plus grande
-/// tuile fabriquee, nette a son maximum.
-pub const ICONE_MAX: i32 = 56;
-/// Ecart entre deux cellules.
-pub const ECART: i32 = 4;
-/// Rembourrage interieur du dock.
+/// Case au repos : `slot = tile × 1,0625` (WacOS).
+pub const CELLULE: i32 = 51;
+/// Cote de l'icone au repos : `tile` (48 par defaut dans WacOS). Egal a
+/// `icones::TAILLE_DOCK`.
+pub const ICONE: i32 = 48;
+/// Cote de l'icone au sommet de l'agrandissement. WacOS monte a 128 par
+/// defaut ; ici 72, ce que la bande du dock peut montrer en entier.
+pub const ICONE_MAX: i32 = 72;
+/// Ecart entre deux cases : nul, `slot` le contient deja.
+pub const ECART: i32 = 0;
+/// Marge laterale interieure : `pad_x = tile × 0,125`.
 pub const REMBOURRAGE: i32 = 6;
-/// Largeur reservee au separateur (filet + ses deux marges).
-pub const SEPARATEUR: i32 = 13;
+/// Marge au-dessus des icones : `pad_top = tile × 0,156`.
+pub const REMBOURRAGE_HAUT: i32 = 7;
+/// Marge sous les icones : `pad_bottom = tile × 0,148`.
+pub const REMBOURRAGE_BAS: i32 = 7;
+/// Place du separateur : `sep_w = tile × 0,484`.
+pub const SEPARATEUR: i32 = 23;
 /// Hauteur du dock lui-meme.
-pub const HAUTEUR: i32 = CELLULE + 2 * REMBOURRAGE;
-/// Ecart entre le dock et le bas de l'ecran.
-pub const MARGE_BAS: i32 = 8;
+pub const HAUTEUR: i32 = REMBOURRAGE_HAUT + ICONE + REMBOURRAGE_BAS;
+/// Ecart entre le dock et le bas de l'ecran : `margin = tile × 0,10`.
+pub const MARGE_BAS: i32 = 5;
+/// Rayon des coins : `dock_radius = tile × 0,40`.
+pub const RAYON: u32 = 19;
 /// Debord de l'ombre du dock (egal a `disposition::DEBORD_OMBRE`).
 pub const OMBRE: i32 = 8;
-/// Bande du bas reservee au dock : dock + marge + ombre + debord des icones
-/// agrandies. Egale a `disposition::HAUTEUR_ZONE_DOCK`.
+/// Bande du bas reservee au dock : marge + marge basse + icone agrandie.
+/// Egale a `disposition::HAUTEUR_ZONE_DOCK`.
 pub const HAUTEUR_ZONE: u32 = 84;
 /// Marge laterale minimale entre le dock et les bords de l'ecran.
 pub const MARGE_LATERALE: i32 = 24;
-/// Distance au pointeur au-dela de laquelle une icone ne grandit plus.
-pub const RAYON_INFLUENCE: i32 = 132;
+/// Portee de l'agrandissement : 3,5 cases.
+pub const RAYON_INFLUENCE: i32 = CELLULE * 7 / 2;
 /// Nombre maximal de cellules (Applications comprise).
 pub const MAX_CELLULES: usize = 24;
 /// Hauteur maximale d'un rebond de lancement, en pixels.
@@ -157,6 +170,8 @@ pub struct Agencement {
     cote: [i32; MAX_CELLULES],
     /// Abscisse du filet separateur, s'il y en a un.
     pub separateur: Option<i32>,
+    /// Place qu'il prend : elle grandit avec l'agrandissement.
+    largeur_separateur: i32,
 }
 
 impl Agencement {
@@ -166,14 +181,14 @@ impl Agencement {
         if r >= self.n {
             return Boite { x: 0, y: 0, w: 0, h: 0 };
         }
-        let bas = self.cadre.y + REMBOURRAGE + CELLULE;
+        let bas = self.cadre.y + HAUTEUR;
         let haut = self.ligne_icones() - self.cote[r];
         Boite { x: self.x[r], y: haut, w: self.w[r], h: bas - haut }
     }
 
     /// Ordonnee du BAS des icones : elles grandissent vers le haut.
     pub const fn ligne_icones(&self) -> i32 {
-        self.cadre.y + REMBOURRAGE + (CELLULE + ICONE) / 2
+        self.cadre.y + REMBOURRAGE_HAUT + ICONE
     }
 
     /// Boite de l'icone de rang `r`, levee de `levee` pixels (rebond), gardee
@@ -198,7 +213,7 @@ impl Agencement {
         }
         Boite {
             x: self.x[r] + (self.w[r] - largeur) / 2,
-            y: self.ligne_icones() + 3,
+            y: self.ligne_icones() + 2,
             w: largeur,
             h: 4,
         }
@@ -234,19 +249,26 @@ pub const fn sous_influence(r: &Agencement, hauteur: u32, px: i32, py: i32) -> b
         && px >= r.cadre.x - CELLULE / 2 && px < r.cadre.x + r.cadre.w + CELLULE / 2
 }
 
-/// Agrandissement (0..=256) d'une icone a `d` pixels du pointeur.
-pub const fn influence(d: i32) -> i32 {
+/// Cosinus sur `[0, π/2]` par sa serie : le noyau n'a pas de libm ici.
+fn cosinus_quart(x: f32) -> f32 {
+    let x2 = x * x;
+    1.0 - x2 / 2.0 * (1.0 - x2 / 12.0 * (1.0 - x2 / 30.0 * (1.0 - x2 / 56.0)))
+}
+
+/// Agrandissement (0..=256) d'une icone a `d` pixels du pointeur : `cos²` de
+/// WacOS (`k = cos(d / portee × π/2)`, `s = 1 + (m − 1) k²`).
+pub fn influence(d: i32) -> i32 {
     let d = if d < 0 { -d } else { d };
     if d >= RAYON_INFLUENCE {
         return 0;
     }
-    let u = 256 - d * 256 / RAYON_INFLUENCE;
-    u * u / 256
+    let k = cosinus_quart(d as f32 / RAYON_INFLUENCE as f32 * core::f32::consts::FRAC_PI_2);
+    ((k * k * 256.0 + 0.5) as i32).clamp(0, 256)
 }
 
 /// Pose les cellules a partir de `x0` ; rend la largeur de la plaque.
 fn pose(a: &mut Agencement, x0: i32) -> i32 {
-    let sep = if a.contenu.autres > 0 { SEPARATEUR } else { 0 };
+    let sep = if a.contenu.autres > 0 { a.largeur_separateur } else { 0 };
     let mut x = x0 + REMBOURRAGE;
     a.separateur = None;
     for r in 0..a.n {
@@ -276,6 +298,7 @@ pub fn agence(largeur: u32, hauteur: u32, contenu: Contenu, pointeur: Option<(i3
         w: [CELLULE; MAX_CELLULES],
         cote: [ICONE; MAX_CELLULES],
         separateur: None,
+        largeur_separateur: SEPARATEUR,
     };
     let y = hauteur as i32 - MARGE_BAS - HAUTEUR;
     // 1. Au repos, centre.
@@ -290,14 +313,36 @@ pub fn agence(largeur: u32, hauteur: u32, contenu: Contenu, pointeur: Option<(i3
     if n == 0 || !sous_influence(&a, hauteur, px, py) {
         return a;
     }
-    let mut croissance = 0;
+    let mut centres = [0; MAX_CELLULES];
     for r in 0..n {
-        let centre = a.x[r] + CELLULE / 2;
-        let cote = ICONE + (ICONE_MAX - ICONE) * influence(px - centre) / 256;
-        a.cote[r] = cote;
-        a.w[r] = CELLULE + (cote - ICONE);
-        croissance += cote - ICONE;
+        centres[r] = a.x[r] + CELLULE / 2;
     }
+    // Comme `fit_tile` de WacOS : quand le dock agrandi ne tiendrait pas dans
+    // l'ecran, c'est l'agrandissement qui se reduit, jusqu'a ce qu'il tienne.
+    let place = (largeur as i32 - 2 * OMBRE - w).max(0);
+    let separateur = a.separateur;
+    let mut amplitude = ICONE_MAX - ICONE;
+    let croissance = loop {
+        let mut croissance = 0;
+        for r in 0..n {
+            let centre = centres[r];
+            let cote = ICONE + amplitude * influence(px - centre) / 256;
+            a.cote[r] = cote;
+            // `wv = slot × s` : la case grandit dans le meme rapport que l'icone.
+            a.w[r] = (CELLULE * cote + ICONE / 2) / ICONE;
+            croissance += a.w[r] - CELLULE;
+        }
+        if let Some(sx) = separateur {
+            // `sep_s = 1 + (40/31 − 1) × cos²`.
+            a.largeur_separateur = SEPARATEUR
+                + SEPARATEUR * 9 * amplitude * influence(px - sx) / (31 * 256 * (ICONE_MAX - ICONE));
+            croissance += a.largeur_separateur - SEPARATEUR;
+        }
+        if croissance <= place || amplitude == 0 {
+            break croissance;
+        }
+        amplitude -= 1;
+    };
     let x0 = x_repos - croissance / 2;
     let w = pose(&mut a, x0);
     a.cadre = Boite { x: x0, y, w, h: HAUTEUR };

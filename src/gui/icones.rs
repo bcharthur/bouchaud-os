@@ -5,7 +5,7 @@
 //! Chaque icone est une tuile Atelier -- carre arrondi en degrade, glyphe
 //! Lucide (ISC) -- ecrite en SVG dans `assets/atelier/sources/apps/` par
 //! `tools/assets/fabrique-atelier.py`, puis RENDUE par resvg a chaque taille
-//! posee (18, 40, 56 px). Rien n'est dessine ici : ce module choisit le PNG de
+//! posee (18, 48, 56, 72 px). Rien n'est dessine ici : ce module choisit le PNG de
 //! la bonne taille, le decode une fois, et le recopie.
 //!
 //! Les anciennes icones (disques et rectangles, puis PNG reduits a la volee,
@@ -30,17 +30,20 @@ pub const TAILLE_BUREAU: usize = 56;
 /// Cote d'une icone dans une barre ou un menu.
 pub const TAILLE_PETITE: usize = 18;
 /// Cote d'une icone dans le dock Atelier (`atelier::dock::ICONE`).
-pub const TAILLE_DOCK: usize = 40;
+pub const TAILLE_DOCK: usize = 48;
+/// Cote d'une icone du dock agrandie au maximum (`atelier::dock::ICONE_MAX`).
+pub const TAILLE_DOCK_MAX: usize = 72;
 
 /// Tailles fabriquees, dans l'ordre des colonnes de `SOURCES`.
-const TAILLES: [usize; 3] = [TAILLE_PETITE, TAILLE_DOCK, TAILLE_BUREAU];
+const TAILLES: [usize; 4] = [TAILLE_PETITE, TAILLE_DOCK, TAILLE_BUREAU, TAILLE_DOCK_MAX];
 
 macro_rules! tuile {
     ($nom:literal) => {
         [
             include_bytes!(concat!("../assets/atelier/apps/", $nom, "-18.png")).as_slice(),
-            include_bytes!(concat!("../assets/atelier/apps/", $nom, "-40.png")).as_slice(),
+            include_bytes!(concat!("../assets/atelier/apps/", $nom, "-48.png")).as_slice(),
             include_bytes!(concat!("../assets/atelier/apps/", $nom, "-56.png")).as_slice(),
+            include_bytes!(concat!("../assets/atelier/apps/", $nom, "-72.png")).as_slice(),
         ]
     };
 }
@@ -48,7 +51,7 @@ macro_rules! tuile {
 /// Les tuiles dans leur ordre propre (INDEPENDANT de `window::ICONS`).
 /// Le bureau comme le dock doivent utiliser `pour_kind` / `pour_app`, jamais
 /// le rang d'une icone de bureau : l'index 8 est Moniteur, 11 est DOOM.
-const SOURCES: [[&[u8]; 3]; 12] = [
+const SOURCES: [[&[u8]; 4]; 12] = [
     tuile!("navigateur"),
     tuile!("calculatrice"),
     tuile!("terminal"),
