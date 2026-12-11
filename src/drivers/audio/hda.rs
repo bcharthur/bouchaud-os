@@ -695,7 +695,14 @@ impl Hda {
             if t >= trames_source {
                 break;
             }
-            let (mut g, mut d) = self.lit_trame(donnees, t * par_trame);
+            // BOUCHAUD_REECHANTILLONNAGE_V1 : entre deux echantillons source,
+            // interpolation lineaire (recopier le plus proche deforme tout son
+            // qui n'est pas a 48 kHz). A 48 kHz, `part` vaut toujours zero.
+            let (g0, d0) = self.lit_trame(donnees, t * par_trame);
+            let (g1, d1) = self.lit_trame(donnees, (t + 1).min(trames_source - 1) * par_trame);
+            let part = (position & 0xffff) as i64;
+            let entre = |a: i16, b: i16| (a as i64 + (((b as i64 - a as i64) * part) >> 16)) as i16;
+            let (mut g, mut d) = (entre(g0, g1), entre(d0, d1));
             // Sans amplificateur dans le codec (HDMI), le volume se regle ici.
             if self.pas_volume == 0 {
                 let v = if self.muet { 0 } else { self.volume as i32 };
