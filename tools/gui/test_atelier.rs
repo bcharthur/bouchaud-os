@@ -17,10 +17,20 @@ mod mouvement;
 mod dock;
 #[path = "../../src/gui/atelier/centre.rs"]
 mod centre;
+#[path = "../../src/gui/atelier/lanceur.rs"]
+mod lanceur;
+#[path = "../../src/gui/atelier/recherche.rs"]
+mod recherche;
+#[path = "../../src/gui/atelier/menu_fenetre.rs"]
+mod menu_fenetre;
 #[path = "../../src/gui/atelier/animations.rs"]
 mod animations;
 #[path = "../../src/gui/atelier/fichiers.rs"]
 mod fichiers;
+#[path = "../../src/gui/atelier/flou.rs"]
+mod flou;
+#[path = "../../src/gui/atelier/version.rs"]
+mod version;
 #[path = "../../src/gui/protocole.rs"]
 mod protocole;
 #[path = "../../src/gui/disposition.rs"]
@@ -117,27 +127,53 @@ fn la_zone_du_dock_est_celle_de_la_disposition() {
     assert_eq!(dock::OMBRE as u32, disposition::DEBORD_OMBRE);
 }
 
+fn contenus() -> Vec<dock::Contenu> {
+    let mut v = Vec::new();
+    for epingles in [0usize, 3, 8] {
+        for autres in 0..6 {
+            v.push(dock::Contenu { epingles, autres });
+        }
+    }
+    v
+}
+
+fn pointeurs(l: u32, h: u32, a: &dock::Agencement) -> Vec<Option<(i32, i32)>> {
+    let y = h as i32 - 30;
+    vec![None, Some((l as i32 / 2, y)), Some((a.cadre.x + 1, y)),
+        Some((a.cadre.x + a.cadre.w - 2, y)), Some((5, 5))]
+}
+
 #[test]
 fn le_dock_et_son_ombre_tiennent_dans_la_bande_du_bas() {
     for (l, h) in ECRANS {
         let bande = disposition::barre_taches(l, h);
-        for n in 0..12 {
-            let d = dock::cadre(l, h, n);
-            assert!(d.y - dock::OMBRE >= bande.y, "{l}x{h} n={n}: ombre hors bande");
-            assert_eq!(d.y + d.h + dock::MARGE_BAS, h as i32, "{l}x{h}: posé a MARGE_BAS");
-            assert!(d.x >= 0 && d.x + d.w <= l as i32, "{l}x{h} n={n}: hors ecran");
+        for c in contenus() {
+            let repos = dock::agence(l, h, c, None);
+            for p in pointeurs(l, h, &repos) {
+                let a = dock::agence(l, h, c, p);
+                assert!(a.cadre.y - dock::OMBRE >= bande.y, "{l}x{h} {c:?}: ombre hors bande");
+                assert_eq!(a.cadre.y + a.cadre.h + dock::MARGE_BAS, h as i32, "{l}x{h}: pose a MARGE_BAS");
+                assert!(a.cadre.x >= 0 && a.cadre.x + a.cadre.w <= l as i32, "{l}x{h} {c:?} {p:?}: hors ecran");
+                let e = a.empreinte(h);
+                assert!(e.y >= bande.y && e.y + e.h <= h as i32);
+                for r in 0..a.n {
+                    // Meme en plein rebond, l'icone reste dans la bande.
+                    let ic = a.icone(r, dock::REBOND_MAX, h);
+                    assert!(ic.y >= h as i32 - dock::HAUTEUR_ZONE as i32, "{l}x{h} r={r}");
+                }
+            }
         }
     }
 }
 
 #[test]
-fn le_dock_est_centre() {
+fn le_dock_au_repos_est_centre() {
     for (l, h) in ECRANS {
-        for n in 0..8 {
-            let d = dock::cadre(l, h, n);
-            let gauche = d.x;
-            let droite = l as i32 - (d.x + d.w);
-            assert!((gauche - droite).abs() <= 1, "{l}x{h} n={n}: {gauche} vs {droite}");
+        for c in contenus() {
+            let a = dock::agence(l, h, c, None);
+            let gauche = a.cadre.x;
+            let droite = l as i32 - (a.cadre.x + a.cadre.w);
+            assert!((gauche - droite).abs() <= 1, "{l}x{h} {c:?}: {gauche} vs {droite}");
         }
     }
 }
@@ -145,49 +181,70 @@ fn le_dock_est_centre() {
 #[test]
 fn les_cellules_sont_dans_le_dock_et_ne_se_chevauchent_pas() {
     for (l, h) in ECRANS {
-        for n in 0..10 {
-            let d = dock::cadre(l, h, n);
-            let apps = dock::cellule_applications(l, h, n);
-            let dedans = |c: dock::Boite| c.x >= d.x && c.y >= d.y
-                && c.x + c.w <= d.x + d.w && c.y + c.h <= d.y + d.h;
-            assert!(dedans(apps));
-            let mut precedente = apps;
-            for i in 0..dock::visibles(l, n) {
-                let c = dock::cellule_fenetre(l, h, n, i);
-                assert!(dedans(c), "{l}x{h} n={n} i={i}");
-                assert!(c.x >= precedente.x + precedente.w, "{l}x{h} n={n} i={i} chevauche");
-                precedente = c;
-            }
-            // Le separateur passe entre Applications et la premiere fenetre.
-            if dock::visibles(l, n) > 0 {
-                let sep = dock::x_separateur(l, h, n);
-                assert!(sep >= apps.x + apps.w);
-                assert!(sep < dock::cellule_fenetre(l, h, n, 0).x);
+        for c in contenus() {
+            let repos = dock::agence(l, h, c, None);
+            for p in pointeurs(l, h, &repos) {
+                let a = dock::agence(l, h, c, p);
+                let mut precedente: Option<dock::Boite> = None;
+                for r in 0..a.n {
+                    let cel = a.cellule(r);
+                    assert!(cel.x >= a.cadre.x && cel.x + cel.w <= a.cadre.x + a.cadre.w,
+                        "{l}x{h} {c:?} r={r}");
+                    if let Some(pr) = precedente {
+                        assert!(cel.x >= pr.x + pr.w, "{l}x{h} {c:?} r={r} chevauche");
+                    }
+                    precedente = Some(cel);
+                }
+                if let Some(sep) = a.separateur {
+                    let avant = a.cellule(a.contenu.epingles);
+                    let apres = a.cellule(1 + a.contenu.epingles);
+                    assert!(sep >= avant.x + avant.w && sep < apres.x);
+                }
             }
         }
     }
 }
 
 #[test]
-fn une_fenetre_sans_place_n_a_pas_de_cellule() {
-    let (l, h) = (640, 480);
+fn applications_est_toujours_la_et_les_autres_cedent_la_place_les_premieres() {
+    let l = 640;
     let cap = dock::capacite(l);
-    let n = cap + 3;
-    for i in cap..n {
-        let c = dock::cellule_fenetre(l, h, n, i);
-        assert_eq!(c.w, 0);
-        assert!(!c.contient(c.x, c.y), "une cellule vide n'est jamais touchee");
-    }
+    assert!(cap >= 2);
+    let v = dock::visible(l, dock::Contenu { epingles: 8, autres: 10 });
+    assert!(1 + v.epingles + v.autres <= cap);
+    let v2 = dock::visible(l, dock::Contenu { epingles: 8, autres: 0 });
+    assert_eq!(v2.epingles, 8.min(cap - 1));
+    assert_eq!(dock::visible(10, dock::Contenu { epingles: 3, autres: 2 }),
+        dock::Contenu { epingles: 0, autres: 0 });
 }
 
 #[test]
-fn le_test_d_impact_suit_la_cellule() {
-    let (l, h) = (1280, 720);
-    let c = dock::cellule_fenetre(l, h, 3, 1);
-    assert!(c.contient(c.x, c.y));
-    assert!(c.contient(c.x + c.w - 1, c.y + c.h - 1));
-    assert!(!c.contient(c.x + c.w, c.y));
-    assert!(!c.contient(c.x - 1, c.y));
+fn le_survol_agrandit_l_icone_sous_le_pointeur() {
+    let (l, h) = (1280u32, 720u32);
+    let c = dock::Contenu { epingles: 8, autres: 1 };
+    let repos = dock::agence(l, h, c, None);
+    let cel = repos.cellule(3);
+    let p = (cel.x + cel.w / 2, h as i32 - 20);
+    let a = dock::agence(l, h, c, Some(p));
+    assert!(a.cote(3) > dock::ICONE && a.cote(3) <= dock::ICONE_MAX);
+    assert!(a.cote(3) >= a.cote(2) && a.cote(3) >= a.cote(4));
+    assert!(a.cadre.w > repos.cadre.w, "le dock s'elargit");
+    // Hors de la bande du bas : rien ne grandit.
+    let loin = dock::agence(l, h, c, Some((p.0, 10)));
+    assert_eq!(loin.cadre, repos.cadre);
+}
+
+#[test]
+fn le_centre_au_repos_reste_sous_le_pointeur_agrandi() {
+    let (l, h) = (1280u32, 720u32);
+    for autres in 0..4 {
+        let c = dock::Contenu { epingles: 8, autres };
+        let repos = dock::agence(l, h, c, None);
+        let cel = repos.cellule(0);
+        let p = (cel.x + cel.w / 2, cel.y + cel.h - 2);
+        let a = dock::agence(l, h, c, Some(p));
+        assert_eq!(a.cible_sous(p.0, p.1), Some(dock::Cible::Applications), "autres={autres}");
+    }
 }
 
 // ─── Centre de controle ───────────────────────────────────────────────────
@@ -261,16 +318,21 @@ fn le_survol_et_le_clic_designent_la_boite_peinte() {
 }
 
 #[test]
-fn les_blocs_se_suivent_sans_se_chevaucher() {
+fn les_tuiles_tiennent_dans_le_panneau_sans_se_chevaucher() {
     let c = centre::cadre(1280, 30);
+    let boites: Vec<_> = centre::BLOCS.iter()
+        .map(|(bloc, ..)| (*bloc, centre::bloc(1280, 30, *bloc))).collect();
     let mut bas = c.y;
-    for (bloc, h) in centre::BLOCS {
-        let b = centre::bloc(1280, 30, bloc);
-        assert_eq!(b.h, h as i32);
-        assert!(b.y >= bas, "{bloc:?}");
-        bas = b.y + b.h;
+    for (i, (bloc, b)) in boites.iter().enumerate() {
+        assert!(b.w > 0 && b.h > 0 && dans(*b, c), "{bloc:?}");
+        for (autre, o) in boites.iter().skip(i + 1) {
+            let chevauche = b.x < o.x + o.w && o.x < b.x + b.w
+                && b.y < o.y + o.h && o.y < b.y + b.h;
+            assert!(!chevauche, "{bloc:?} et {autre:?}");
+        }
+        bas = bas.max(b.y + b.h);
     }
-    assert_eq!(bas + centre::REMBOURRAGE, c.y + c.h, "le dernier bloc ferme le panneau");
+    assert_eq!(bas + centre::REMBOURRAGE, c.y + c.h, "la derniere rangee ferme le panneau");
 }
 
 #[test]
@@ -473,17 +535,16 @@ fn une_animation_commence_a_sa_premiere_trame_et_non_a_son_lancement() {
 #[test]
 fn le_survol_du_dock_designe_au_pixel_pres_la_cellule_du_clic() {
     for (l, h) in [(1280u32, 720u32), (1920, 1080), (640, 480)] {
-        for n in 0..7usize {
-            let d = dock::cadre(l, h, n);
-            for y in d.y - 3..d.y + d.h + 3 {
-                for x in d.x - 3..d.x + d.w + 3 {
-                    let attendu = if dock::cellule_applications(l, h, n).contient(x, y) {
-                        Some(dock::Cible::Applications)
-                    } else {
-                        (0..n).find(|&i| dock::cellule_fenetre(l, h, n, i).contient(x, y))
-                            .map(dock::Cible::Fenetre)
-                    };
-                    assert_eq!(dock::cible_sous(l, h, n, x, y), attendu, "{l}x{h} n={n} ({x},{y})");
+        let c = dock::Contenu { epingles: 8, autres: 2 };
+        let repos = dock::agence(l, h, c, None);
+        let milieu = (l as i32 / 2, h as i32 - 20);
+        for p in [None, Some(milieu)] {
+            let a = dock::agence(l, h, c, p);
+            for y in a.cadre.y - 3..a.cadre.y + a.cadre.h + 3 {
+                for x in repos.cadre.x - 3..repos.cadre.x + repos.cadre.w + 3 {
+                    let attendu = (0..a.n).find(|&r| a.cellule(r).contient(x, y))
+                        .map(|r| dock::cible_de_rang(a.contenu, r));
+                    assert_eq!(a.cible_sous(x, y), attendu, "{l}x{h} ({x},{y})");
                 }
             }
         }
@@ -492,38 +553,38 @@ fn le_survol_du_dock_designe_au_pixel_pres_la_cellule_du_clic() {
 
 #[test]
 fn hors_du_dock_rien_n_est_survole() {
-    let (l, h) = (1280, 720);
-    for n in 0..4 {
-        assert_eq!(dock::cible_sous(l, h, n, 5, 5), None);
-        assert_eq!(dock::cible_sous(l, h, n, l as i32 / 2, h as i32 / 2), None);
+    let (l, h) = (1280u32, 720u32);
+    for autres in 0..4 {
+        let a = dock::agence(l, h, dock::Contenu { epingles: 8, autres }, None);
+        assert_eq!(a.cible_sous(5, 5), None);
+        assert_eq!(a.cible_sous(l as i32 / 2, h as i32 / 2), None);
     }
+}
+
+#[test]
+fn rang_et_cible_sont_reciproques() {
+    let c = dock::Contenu { epingles: 5, autres: 3 };
+    for r in 0..9 {
+        assert_eq!(dock::rang(c, dock::cible_de_rang(c, r)), Some(r));
+    }
+    assert_eq!(dock::rang(c, dock::Cible::Epingle(5)), None);
+    assert_eq!(dock::rang(c, dock::Cible::Fenetre(3)), None);
 }
 
 #[test]
 fn l_infobulle_est_au_dessus_du_dock_et_dans_l_ecran() {
     for (l, h) in ECRANS_CENTRE {
-        for n in 0..6usize {
-            let d = dock::cadre(l, h, n);
-            let mut cibles = vec![dock::Cible::Applications];
-            cibles.extend((0..n).map(dock::Cible::Fenetre));
-            for c in cibles {
-                for texte in [10, 120, 400] {
-                    let b = dock::infobulle(l, h, n, c, texte);
-                    assert!(b.x >= 4 && b.x + b.w <= l as i32 - 4 || b.w > l as i32 - 8, "{c:?}");
-                    assert!(b.y + b.h + dock::INFOBULLE_ECART == d.y, "colle au-dessus du dock");
-                    assert!(b.y >= 0);
-                    assert_eq!(b.w, texte + 2 * dock::INFOBULLE_REMBOURRAGE);
-                }
+        let a = dock::agence(l, h, dock::Contenu { epingles: 8, autres: 3 }, None);
+        for r in 0..a.n {
+            for texte in [10, 120, 400] {
+                let b = dock::infobulle(&a, l, h, r, texte);
+                assert!(b.x >= 4 && b.x + b.w <= l as i32 - 4 || b.w > l as i32 - 8);
+                assert!(b.y + b.h + dock::INFOBULLE_ECART <= h as i32 - dock::HAUTEUR_ZONE as i32 + 0);
+                assert!(b.y >= 0);
+                assert_eq!(b.w, texte + 2 * dock::INFOBULLE_REMBOURRAGE);
             }
         }
     }
-}
-
-#[test]
-fn la_levee_de_l_icone_reste_dans_la_cellule() {
-    let c = dock::cellule_fenetre(1280, 720, 3, 1);
-    let haut_icone = c.y + (c.h - dock::ICONE) / 2 - 2 - dock::LEVEE;
-    assert!(haut_icone >= c.y, "l'image levee ne sort pas de la zone de clic");
 }
 
 #[test]
@@ -801,4 +862,334 @@ fn l_historique_reste_borne() {
         n += 1;
     }
     assert_eq!(n, 32, "32 retours au plus");
+}
+
+#[test]
+fn le_centre_porte_un_reglage_d_apparence_reel() {
+    for (l, h) in ECRANS_CENTRE {
+        let b = 30;
+        let claire = centre::boite_action(l, b, centre::Action::ApparenceClaire);
+        let sombre = centre::boite_action(l, b, centre::Action::ApparenceSombre);
+        let bloc = centre::bloc(l, b, centre::Bloc::Apparence);
+        assert!(dans(claire, bloc) && dans(sombre, bloc), "{l}x{h}: segments dans leur bloc");
+        assert!(claire.x + claire.w <= sombre.x, "claire a gauche de sombre");
+        assert_eq!(centre::action_sous(l, b, claire.x + 2, claire.y + 2), Some(centre::Action::ApparenceClaire));
+        assert_eq!(centre::action_sous(l, b, sombre.x + 2, sombre.y + 2), Some(centre::Action::ApparenceSombre));
+        assert!(dans(Boite8(centre::cadre(l, b)).0, centre::empreinte(l, b)));
+    }
+}
+
+struct Boite8(dock::Boite);
+
+#[test]
+fn les_curseurs_du_centre_convertissent_la_position_en_valeur_et_inversement() {
+    for (l, h) in ECRANS_CENTRE {
+        let b = 30;
+        for action in [centre::Action::VolumePiste, centre::Action::LuminositePiste] {
+            let piste = centre::boite_action(l, b, action);
+            assert!(piste.w > 100 && dans(piste, centre::cadre(l, b)), "{l}x{h}");
+            assert_eq!(centre::valeur_piste(piste, piste.x - 50), 0, "borne basse");
+            assert_eq!(centre::valeur_piste(piste, piste.x + piste.w + 50), 100, "borne haute");
+            for v in 0..=100u8 {
+                let x = centre::x_poignee(piste, v);
+                let relu = centre::valeur_piste(piste, x);
+                assert!((relu as i32 - v as i32).abs() <= 1, "{v} -> {x} -> {relu}");
+                assert!(x >= piste.x && x <= piste.x + piste.w);
+            }
+            // Monotone.
+            let mut prec = 0;
+            for x in piste.x..piste.x + piste.w {
+                let v = centre::valeur_piste(piste, x);
+                assert!(v >= prec);
+                prec = v;
+            }
+        }
+        let muet = centre::boite_action(l, b, centre::Action::VolumeMuet);
+        let piste = centre::boite_action(l, b, centre::Action::VolumePiste);
+        assert!(muet.x + muet.w <= piste.x, "la sourdine ne recouvre pas la piste");
+    }
+}
+
+// ─── Version et mise a jour (BOUCHAUD_ATELIER_VERSION_V1) ──────────────────
+
+const VERSION_IMAGE: &str = "version=lab-7d75c210a297-s1796217976\ncommit=7d75c210a297fcb8e230782780a6588bd52650b8\nsequence=1796217976\ncanal=lab\nmateriel=x86_64-uefi\n";
+/// 2026-12-02T14:00:00Z, apres la verification ci-dessous.
+const MAINTENANT: u64 = 1_796_220_000;
+
+fn sources<'a>(etat: &'a str, hist: &'a str) -> version::Sources<'a> {
+    version::Sources {
+        version: VERSION_IMAGE, ota_etat: etat, ota_historique: hist,
+        slot: Some('B'), raison: "candidat_essai_consomme", sante: true, maintenant_s: MAINTENANT,
+        commit_noyau: "",
+    }
+}
+
+#[test]
+fn version_jamais_verte_sans_verification() {
+    let r = version::interprete(&sources("", ""));
+    assert_eq!(r.etat, version::Etat::Inconnu);
+    assert_eq!(r.commit, "7d75c210a297fcb8e230782780a6588bd52650b8");
+    assert_eq!(r.ligne_courte(), "? BO \u{b7} 7d75c210");
+    assert_eq!(r.installee, None, "une image flashee n'a pas de date d'installation");
+    assert_eq!(r.compilee.as_deref(), Some("2026-12-02 13:26"));
+}
+
+#[test]
+fn version_a_jour_exige_la_sequence_demarree_recente_et_saine() {
+    let ok = "derniere_verification=2026-12-02T13:50:00Z source=http://m/lab resultat=a_jour sequence=1796217976\n";
+    assert_eq!(version::interprete(&sources(ok, "")).etat, version::Etat::AJour);
+    // Une autre sequence « a jour » ne prouve rien pour celle qui tourne.
+    let autre = "derniere_verification=2026-12-02T13:50:00Z source=x resultat=a_jour sequence=1796000000\n";
+    assert_ne!(version::interprete(&sources(autre, "")).etat, version::Etat::AJour);
+    // Verification trop ancienne.
+    let vieille = "derniere_verification=2026-11-20T13:50:00Z source=x resultat=a_jour sequence=1796217976\n";
+    assert_eq!(version::interprete(&sources(vieille, "")).etat, version::Etat::Inconnu);
+    // Horloge inconnue : pas de vert.
+    let mut s = sources(ok, ""); s.maintenant_s = 0;
+    assert_eq!(version::interprete(&s).etat, version::Etat::Inconnu);
+    // Sante non confirmee : orange, meme verifiee.
+    let mut s = sources(ok, ""); s.sante = false;
+    assert_eq!(version::interprete(&s).etat, version::Etat::Degrade);
+}
+
+#[test]
+fn version_injoignable_disponible_en_cours_rollback() {
+    let refus = "derniere_verification=2026-12-02T13:50:00Z source=x resultat=refuse raison=transport\n";
+    assert_eq!(version::interprete(&sources(refus, "")).etat, version::Etat::Inconnu);
+    let dispo = "derniere_verification=2026-12-02T13:50:00Z source=x resultat=disponible sequence=1796227128\n";
+    let r = version::interprete(&sources(dispo, ""));
+    assert_eq!((r.etat, r.sequence_disponible), (version::Etat::Disponible, Some(1796227128)));
+    // Une « disponible » plus ancienne que celle qui tourne n'en est pas une.
+    let ancienne = "derniere_verification=2026-12-02T13:50:00Z source=x resultat=disponible sequence=1796000000\n";
+    assert_ne!(version::interprete(&sources(ancienne, "")).etat, version::Etat::Disponible);
+    let dl = format!("{}telechargement_en_cours=sequence=1796227128 debut=2026-12-02T13:55:00Z\n", dispo);
+    assert_eq!(version::interprete(&sources(&dl, "")).etat, version::Etat::EnCours);
+    let prete = "prochaine_installation=prete sequence=1796227128 version=v redemarrage=en_attente\n";
+    assert_eq!(version::interprete(&sources(prete, "")).etat, version::Etat::EnCours);
+    let mut s = sources(dispo, ""); s.raison = "rollback_candidat_epuise";
+    assert_eq!(version::interprete(&s).etat, version::Etat::Degrade);
+    let echec = "release_en_echec=1796227128\n";
+    assert_eq!(version::interprete(&sources(echec, "")).etat, version::Etat::Degrade);
+}
+
+#[test]
+fn version_date_d_installation_de_la_sequence_demarree() {
+    let hist = "2026-12-01T10:00:00Z candidat_pret sequence=1796100000 version=a\n\
+                2026-12-02T13:31:02Z candidat_pret sequence=1796217976 version=b\n\
+                2026-12-02T13:40:00Z rollback raison=x slot=A\n";
+    let r = version::interprete(&sources("", hist));
+    assert_eq!(r.installee.as_deref(), Some("2026-12-02 13:31"));
+    assert_eq!(r.ligne_date(), "install\u{e9}e 2026-12-02 13:31");
+    assert_eq!(version::secondes_iso("pas une date"), None);
+    assert_eq!(version::secondes_iso("1970-01-01T00:00:00Z"), Some(0));
+    assert_eq!(version::date_courte(1_796_217_976), "2026-12-02 13:26");
+}
+
+#[test]
+fn version_chaque_etat_a_un_glyphe_et_un_mot_distincts() {
+    use version::Etat::*;
+    let tous = [AJour, Disponible, EnCours, Degrade, Inconnu];
+    for (i, a) in tous.iter().enumerate() {
+        for b in &tous[i + 1..] {
+            assert_ne!(a.glyphe(), b.glyphe());
+            assert_ne!(a.libelle(), b.libelle());
+            assert_ne!(a.couleur(), b.couleur());
+        }
+    }
+}
+
+#[test]
+fn version_sans_a_b_est_grise_et_nomme_le_noyau() {
+    let s = version::Sources { version: "", ota_etat: "", ota_historique: "", slot: None,
+        raison: "", sante: false, maintenant_s: MAINTENANT, commit_noyau: "2136ac1a6d82" };
+    let r = version::interprete(&s);
+    assert_eq!(r.etat, version::Etat::Inconnu, "pas d'orange sans mecanisme A/B");
+    assert_eq!(r.ligne_courte(), "? BO \u{b7} 2136ac1a");
+}
+
+#[test]
+fn version_mise_en_service_prime_et_libelles_humains() {
+    let hist = "2026-12-02T13:31:02Z candidat_pret sequence=1796217976 version=b\n\
+                2026-12-02T13:35:40Z mise_en_service sequence=1796217976 version=b slot=B demarrage=candidat_essai_consomme\n";
+    let r = version::interprete(&sources("", hist));
+    assert_eq!(r.installee.as_deref(), Some("2026-12-02 13:35"));
+    assert_eq!(version::raison_humaine("candidat_essai_consomme"), "premier d\u{e9}marrage de la nouvelle version");
+    assert_eq!(version::raison_humaine("rollback_candidat_epuise"), "retour automatique sur la version saine");
+    assert_eq!(version::resultat_humain("a_jour sequence=1"), "aucune version plus r\u{e9}cente");
+    assert_eq!(version::resultat_humain("refuse raison=transport_tcp"), "v\u{e9}rification impossible (transport tcp)");
+    assert_eq!(version::canal_humain("lab"), "laboratoire");
+}
+
+#[test]
+fn le_badge_distingue_deux_builds() {
+    let (v, d) = version::interprete(&sources("", "")).lignes_badge("0.35.0", "LAB");
+    assert_eq!(v, "Bouchaud OS 0.35.0 \u{b7} 7d75c210");
+    assert_eq!(d, "LAB \u{b7} slot B \u{b7} canal lab");
+    let sans = version::Sources { version: "", ota_etat: "", ota_historique: "", slot: None,
+        raison: "", sante: false, maintenant_s: MAINTENANT, commit_noyau: "b5e3e49e0000" };
+    let (v, d) = version::interprete(&sans).lignes_badge("0.35.0", "production");
+    assert!(v.ends_with("b5e3e49e"));
+    assert_eq!(d, "production \u{b7} sans A/B \u{b7} canal inconnu");
+}
+
+/// BOUCHAUD_WACOS_DOCK_V1 : les proportions et la courbe sont celles de
+/// `shell/src/dock.rs` de WacOS (theme Tahoe), appliquees a `tile = 48`.
+#[test]
+fn le_dock_suit_les_proportions_et_la_courbe_de_wacos() {
+    let t = dock::ICONE as f32;
+    for (nom, obtenu, facteur) in [
+        ("slot", dock::CELLULE, 1.0625), ("pad_x", dock::REMBOURRAGE, 0.125),
+        ("pad_top", dock::REMBOURRAGE_HAUT, 0.156), ("pad_bottom", dock::REMBOURRAGE_BAS, 0.148),
+        ("sep_w", dock::SEPARATEUR, 0.484), ("margin", dock::MARGE_BAS, 0.10),
+        ("dock_radius", dock::RAYON as i32, 0.40),
+    ] {
+        assert!((obtenu as f32 - t * facteur).abs() < 0.8, "{nom}: {obtenu} / {}", t * facteur);
+    }
+    for pas in 0..=20 {
+        let d = dock::RAYON_INFLUENCE * pas / 20;
+        let k = (d as f32 / dock::RAYON_INFLUENCE as f32 * std::f32::consts::FRAC_PI_2).cos();
+        assert!((dock::influence(d) as f32 - k * k * 256.0).abs() <= 1.5, "d={d}");
+    }
+}
+
+#[test]
+fn le_lanceur_range_ses_applications_sans_chevauchement_et_le_clic_les_designe() {
+    for (l, h) in [(1280, 720), (1920, 1080), (2560, 1440)] {
+        let zone = dock::Boite { x: 0, y: 30, w: l, h: h - 30 - dock::HAUTEUR_ZONE as i32 };
+        let n = 11;
+        for i in 0..n {
+            let c = lanceur::cellule(zone, n, i);
+            assert!(dans(c, zone), "{l}x{h} : case {i} hors de la zone");
+            assert_eq!(lanceur::case_sous(zone, n, c.x + c.w / 2, c.y + c.h / 2), Some(i));
+            for k in i + 1..n {
+                let o = lanceur::cellule(zone, n, k);
+                assert!(c.x + c.w <= o.x || o.x + o.w <= c.x || c.y + c.h <= o.y || o.y + o.h <= c.y,
+                    "{l}x{h} : cases {i} et {k}");
+            }
+        }
+        assert_eq!(lanceur::case_sous(zone, n, zone.x + 2, zone.y + 2), None);
+    }
+}
+
+#[test]
+fn la_recherche_ignore_accents_et_majuscules_et_classe_les_debuts_de_nom() {
+    let noms = ["Terminal", "Notes", "Téléchargements", "mes notes.txt", "Insights", "annotes"];
+    assert_eq!(recherche::meilleurs("tele", noms.iter().copied()), vec![2]);
+    // Debut du nom, puis debut d'un mot, puis milieu.
+    assert_eq!(recherche::meilleurs("NOTE", noms.iter().copied()), vec![1, 3, 5]);
+    assert!(recherche::meilleurs("", noms.iter().copied()).is_empty());
+    assert!(recherche::meilleurs("zzz", noms.iter().copied()).is_empty());
+    let beaucoup: Vec<String> = (0..30).map(|i| format!("note {i}")).collect();
+    assert_eq!(recherche::meilleurs("note", beaucoup.iter().map(|s| s.as_str())).len(),
+        recherche::MAX_RESULTATS);
+}
+
+#[test]
+fn les_resultats_tiennent_au_dessus_du_dock_et_le_clic_les_designe() {
+    for (l, h) in [(1280, 720), (1920, 1080), (2560, 1440)] {
+        let p = recherche::panneau(l, h, recherche::MAX_RESULTATS);
+        assert!(p.y + p.h < h - dock::HAUTEUR_ZONE as i32, "{l}x{h}");
+        for i in 0..recherche::MAX_RESULTATS {
+            let c = recherche::ligne(l, h, i);
+            assert!(dans(c, p));
+            assert_eq!(recherche::ligne_sous(l, h, recherche::MAX_RESULTATS, c.x + 3, c.y + 3), Some(i));
+        }
+    }
+}
+
+#[test]
+fn le_menu_fenetre_designe_chaque_commande_dans_son_panneau() {
+    let p = menu_fenetre::panneau(120, 28);
+    for (i, &action) in menu_fenetre::ACTIONS.iter().enumerate() {
+        let c = menu_fenetre::ligne(120, 28, i);
+        assert!(dans(c, p));
+        assert_eq!(menu_fenetre::ligne_sous(120, 28, c.x + 2, c.y + 2), Some(i));
+        assert!(!menu_fenetre::libelle(action, false).is_empty());
+    }
+    assert_eq!(menu_fenetre::ligne_sous(120, 28, p.x - 5, p.y + 10), None);
+    assert_eq!(menu_fenetre::libelle(menu_fenetre::Action::Agrandir, true), "Restaurer");
+}
+
+#[test]
+fn le_genie_part_de_la_fenetre_et_finit_dans_le_dock() {
+    use animations::{genie, opacite_genie};
+    use dock::Boite;
+    let f = Boite { x: 200, y: 60, w: 800, h: 560 };
+    let d = Boite { x: 900, y: 650, w: 48, h: 48 };
+    // Au depart : exactement la fenetre.
+    assert_eq!(genie(f, d, 0, 0), (60, 200, 1000));
+    assert_eq!(genie(f, d, 0, 1000), (620, 200, 1000));
+    // A l'arrivee : exactement la place.
+    assert_eq!(genie(f, d, 1000, 0), (650, 900, 948));
+    assert_eq!(genie(f, d, 1000, 1000), (698, 900, 948));
+    // En route : le pied est plus etroit que le haut (l'entonnoir).
+    let (_, hg, hd) = genie(f, d, 350, 0);
+    let (_, bg, bd) = genie(f, d, 350, 1000);
+    assert!(bd - bg < hd - hg);
+    assert_eq!((opacite_genie(0), opacite_genie(1000)), (255, 0));
+}
+
+#[test]
+fn les_lignes_du_genie_ne_se_croisent_jamais() {
+    use animations::genie;
+    use dock::Boite;
+    let f = Boite { x: 0, y: 28, w: 1280, h: 620 };
+    let d = Boite { x: 600, y: 660, w: 40, h: 40 };
+    for p in (0..=1000).step_by(25) {
+        let mut avant = i32::MIN;
+        for v in (0..=1000).step_by(10) {
+            let (y, g, dr) = genie(f, d, p, v);
+            assert!(y >= avant, "p={p} v={v}");
+            assert!(dr >= g);
+            avant = y;
+        }
+    }
+}
+
+#[test]
+fn le_zoom_glisse_puis_se_fond() {
+    use animations::{zoom, ZOOM_DEPLACEMENT};
+    use dock::Boite;
+    let a = Boite { x: 100, y: 100, w: 400, h: 300 };
+    let b = Boite { x: 0, y: 28, w: 1280, h: 620 };
+    assert_eq!(zoom(a, b, 0), (a, 255));
+    assert_eq!(zoom(a, b, ZOOM_DEPLACEMENT), (b, 255));
+    assert_eq!(zoom(a, b, 1000), (b, 0));
+}
+
+#[test]
+fn la_courbe_mac_va_de_zero_a_un_sans_reculer() {
+    use mouvement::{applique, Courbe};
+    assert_eq!(applique(Courbe::Mac, 0), 0);
+    assert!(applique(Courbe::Mac, 1000) >= 997);
+    let mut avant = 0;
+    for p in 0..=1000 {
+        let v = applique(Courbe::Mac, p);
+        assert!(v >= avant, "p={p}");
+        avant = v;
+    }
+    // Le milieu de cubic-bezier(0.25, 0.1, 0.25, 1) vaut environ 0,80.
+    assert!((780..=830).contains(&applique(Courbe::Mac, 500)));
+}
+
+#[test]
+fn un_nom_libre_ne_prend_jamais_un_nom_existant() {
+    use fichiers::nom_libre;
+    assert_eq!(nom_libre("Nouveau dossier", &[]), "Nouveau dossier");
+    assert_eq!(nom_libre("Nouveau dossier", &["Nouveau dossier"]), "Nouveau dossier 2");
+    assert_eq!(nom_libre("Nouveau dossier", &["Nouveau dossier", "Nouveau dossier 2"]), "Nouveau dossier 3");
+    assert_eq!(nom_libre("Nouveau dossier", &["Nouveau dossier 2"]), "Nouveau dossier");
+}
+
+#[test]
+fn le_menu_des_fichiers_propose_creer_dans_le_vide_et_supprimer_sur_un_element() {
+    use fichiers::{actions, Action};
+    let vide = actions(false, false, false);
+    assert!(vide.contains(&Action::NouveauDossier) && vide.contains(&Action::NouveauFichier));
+    assert!(!vide.contains(&Action::Supprimer));
+    for (dossier, texte) in [(true, false), (false, true), (false, false)] {
+        let a = actions(true, dossier, texte);
+        assert!(a.contains(&Action::Supprimer), "{a:?}");
+        assert!(!a.contains(&Action::NouveauDossier));
+    }
 }

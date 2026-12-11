@@ -77,6 +77,21 @@ musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/notes-gui
 musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/journal-gui" \
   userland/apps/journal/journal-gui.c
 
+# BOUCHAUD_WACOS_WIDGETS_V2 : les widgets du bureau, le code C++ de WacOS tel quel.
+userland/apps/wacos/construit.sh "$SORTIE/bin/wacos-widgets"
+userland/apps/wacos/construit_centre.sh "$SORTIE/bin/wacos-centre"
+userland/apps/wacos/construit_reglages.sh "$SORTIE/bin/wacos-reglages"
+mkdir -p "$SORTIE/usr/share/wacos/polices"
+cp assets/wacos/polices/*.ttf "$SORTIE/usr/share/wacos/polices/"
+userland/apps/wacos/prepare_icones.sh "$SORTIE/usr/share/wacos/icones"
+
+# --- Qualification physique (BOUCHAUD_QUALIFICATION_PHYSIQUE_V1) -----------------------------
+# Les sondes utilisateur du partage de CPU et de la pression memoire, et le script qui les enchaine
+# avec les commandes wifi / bluetooth : `source /etc/bouchaud/qualification-physique.sh`.
+musl-gcc -O2 -static-pie -fPIE -o "$SORTIE/bin/cpu-partage" tools/userland/cpu-partage-probe.c
+musl-gcc -O2 -static-pie -fPIE -pthread -o "$SORTIE/bin/pression" tools/userland/pression-memoire-probe.c
+cp tools/lab/qualification-physique.sh "$SORTIE/etc/bouchaud/qualification-physique.sh"
+
 # --- DOOM ------------------------------------------------------------------------
 [ -x target/doom-bouchaud/doom-bouchaud ] || tools/doom/build-linux.sh >/dev/null
 cp target/doom-bouchaud/doom-bouchaud "$SORTIE/doom"
@@ -117,6 +132,19 @@ if [ -n "$NATIF" ]; then
     cp "$NATIF/BouchaudBrowserHost" "$SORTIE/bo-navigateur"
     printf 'forme=executables-separes strip=non\n' >> "$SORTIE/etc/bouchaud/ladybird-provenance"
   fi
+  # BOUCHAUD_CRANELIFT_STATIQUE_V1 : l'auxiliaire du JIT WebAssembly, au
+  # chemin exact que LibWasm cherche et que le noyau autorise.
+  if [ -f "$NATIF/cranelift-compiler" ]; then
+    # Provenance : installe seulement s'il est ANNONCE et verifie par le
+    # manifeste (empreinte controlee ci-dessus) ; present sans annonce = refus.
+    grep -q '^fichier=cranelift-compiler ' "$SORTIE/etc/bouchaud/ladybird-provenance" \
+      || { echo "SYSTEME_REFUSE cranelift_compiler_hors_manifeste" >&2; exit 2; }
+    strip --strip-all -o "$SORTIE/usr/libexec/ladybird/cranelift-compiler" "$NATIF/cranelift-compiler"
+    printf 'cranelift_compiler=present sha256=%s\n' \
+      "$(sha256sum "$SORTIE/usr/libexec/ladybird/cranelift-compiler" | cut -c1-64)" >> "$SORTIE/etc/bouchaud/ladybird-provenance"
+  else
+    printf 'cranelift_compiler=absent wasm=interpreteur\n' >> "$SORTIE/etc/bouchaud/ladybird-provenance"
+  fi
   cp -a "$NATIF/resources/." "$SORTIE/usr/share/ladybird/"
   cp tools/ladybird/fontconfig/fonts.conf "$SORTIE/usr/share/ladybird/fontconfig/fonts.conf"
   cp tools/ladybird/start.html "$SORTIE/usr/share/ladybird/bouchaud-start.html"
@@ -146,6 +174,15 @@ telechargement=consenti
 # stable : JAMAIS de redemarrage sans consentement (bo-update consentir).
 redemarrage=$REDEMARRAGE
 EOF
+
+# BOUCHAUD_FIRMWARE_WIFI_BT_V1 : firmwares Intel (Wi-Fi AX200, Bluetooth) deposes
+# par tools/lab/prepare-firmware-wifi-bt.py -- jamais dans le depot (licence
+# Intel « Redistributable » : redistribuables avec leur licence, pas versionnes).
+if [ -n "${BO_FIRMWARE_WIFI_BT:-}" ] && [ -d "$BO_FIRMWARE_WIFI_BT/lib/firmware" ]; then
+  mkdir -p "$SORTIE/lib"
+  cp -r "$BO_FIRMWARE_WIFI_BT/lib/firmware" "$SORTIE/lib/"
+  echo "FIRMWARE_WIFI_BT inclus : $(find "$SORTIE/lib/firmware" -type f | wc -l) fichiers"
+fi
 
 LIVRABLE=oui; [ "$LADYBIRD" = present ] || LIVRABLE=non
 {

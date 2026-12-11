@@ -12,6 +12,7 @@ legacy-boot = ["dep:bootloader"]
 uefi-boot = ["dep:bootloader_api"]
 reference-bringup = []
 reference-desktop = ["reference-bringup"]
+installateur = ["reference-desktop"]
 # P19 experimental QEMU TCG profile, opt-in; the physical default is unchanged.
 p19-tcg-low-latency = []
 # Python (RustPython, 16,4 Mo) EMBARQUE dans le noyau, comme avant le
@@ -37,6 +38,10 @@ p10-universal-present = []
 # repasser en composition processeur sans pixel perime, puis le GPU reprendre
 # 5 s plus tard. Jamais dans `default` : voir tools/ci/run_gpu_composition.sh.
 banc-gpu-composition-panne = []
+# Banc QEMU de lectures NVMe vérifiées, sans écriture sur le contrôleur.
+banc-nvme-lectures = []
+# Refus du périphérique au point de rattachement de la première texture au contexte.
+banc-gpu-refus-contexte = []
 # Banc UEFI : perdre VirtIO pendant une trame de couches sans transfert 2D.
 banc-gpu-perte-scanout = []
 # BANC DE CHARGE D'ENTREE-SORTIE.
@@ -73,6 +78,13 @@ banc-fenetre-migration = []
 # disque GPT grave a la construction : `BOUCHAUD_MEDIA_AUTORISE`). Voir
 # `src/drivers/api/ecriture_interne.rs`. Jamais dans `default`.
 cle-usb-test = []
+# BOUCHAUD_LAB_NVME_V1 -- SYSTEME DE DEVELOPPEMENT INSTALLE SUR NVMe.
+#
+# Ecriture permise sur le seul disque NVMe dont le numero de serie est grave a
+# la construction (`BOUCHAUD_NVME_SERIE`) ; ni disque ATA, ni autre NVMe, ni
+# stockage USB ; ni formatage, effacement ou TRIM. Exclusive de
+# `cle-usb-test`. Jamais dans `default`, jamais livree.
+lab-nvme = []
 # BANC de la precedente, QEMU UNIQUEMENT : ajoute la commande
 # `sonde-ecriture-interne`, qui EMET de vraies commandes d'ecriture vers chaque
 # support et refuse de s'executer hors d'une machine virtuelle. Sans
@@ -179,6 +191,9 @@ banc-virtio-gpu-reponse-etrangere = []
 banc-virtio-gpu-irq-pannes = []
 
 [dependencies]
+aes = { version = "0.8", default-features = false }
+ccm = { version = "0.5", default-features = false, features = ["alloc"] }
+aes-kw = { version = "0.2", default-features = false }
 # BOUCHAUD_UPDATE_CORE_V1 : la politique A/B (no_std, sans allocation), la meme
 # que celle du chargeur. Le noyau n'en porte que le MECANISME (kernel::update).
 bouchaud-update-core = { path = "system/update-core" }
@@ -190,6 +205,12 @@ wasmi = { version = "0.31", default-features = false }
 
 # Pile TCP/IP no_std + alloc.
 smoltcp = { version = "0.12", default-features = false, features = ["alloc", "proto-ipv4", "medium-ethernet", "socket-tcp"] }
+
+# BOUCHAUD_ATELIER2_VIBE_GFX_V1 : bibliotheque 2D no_std + alloc de vibeOS
+# (MIT), importee telle quelle dans third_party/vibeos/gfx (provenance :
+# third_party/vibeos/PROVENANCE.md). Sert au bureau Atelier 2 : fond
+# procedural, icones agrandies du dock, marque de la barre.
+vibe-gfx = { path = "third_party/vibeos/gfx" }
 
 # Rasterizer TrueType/OpenType no_std + alloc.
 fontdue = { version = "0.9", default-features = false, features = ["hashbrown"] }

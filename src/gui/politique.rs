@@ -32,8 +32,16 @@ pub const PERIODE_TRAME_MS: u64 = 16;
 #[cfg(not(feature = "reference-desktop"))]
 pub const PERIODE_TRAME_MS: u64 = 8;
 
-/// Rafraîchissement de l'horloge/indicateurs visibles.
+/// Rafraîchissement de l'horloge/indicateurs visibles quand quelque chose
+/// change à la seconde (compteur de trames, moniteur).
 pub const PERIODE_HORLOGE_MS: u64 = 1000;
+
+/// BOUCHAUD_ATELIER2_REPOS_V1 : la barre n'affiche que HH:MM et l'état du lien.
+/// Sans compteur à la seconde, le bureau ne se réveille que pour contrôler le
+/// lien (jamais pour composer) et à la minute pleine. 1,5 s : sous le seuil de
+/// 2 s du chien de garde du bureau (`watchdog_from_timer`), qui prend un
+/// sommeil plus long pour un blocage.
+pub const PERIODE_LIEN_MS: u64 = 1500;
 
 /// Cadence d'animation de la jauge de chargement d'un client.
 ///
@@ -116,6 +124,8 @@ pub struct Etat {
     pub horloge_visible: bool,
     pub derniere_trame_ms: u64,
     pub derniere_horloge_ms: u64,
+    /// Période courante de l'horloge (0 : `PERIODE_HORLOGE_MS`).
+    pub periode_horloge_ms: u64,
     pub dernier_releve_ms: u64,
     pub dernier_aveugle_ms: u64,
     pub derniere_entree_ms: u64,
@@ -125,6 +135,10 @@ pub struct Etat {
 }
 
 impl Etat {
+    pub fn periode_horloge(&self) -> u64 {
+        if self.periode_horloge_ms == 0 { PERIODE_HORLOGE_MS } else { self.periode_horloge_ms }
+    }
+
     pub fn periode_aveugle(&self) -> u64 {
         if self.maintenant_ms.wrapping_sub(self.derniere_entree_ms) < REACTIVITE_MUETTE_MS {
             PERIODE_TRAME_MS
@@ -147,7 +161,7 @@ pub fn prochaine_echeance(etat: &Etat) -> Option<u64> {
         retiens(etat.derniere_trame_ms.wrapping_add(PERIODE_TRAME_MS));
     }
     if etat.horloge_visible {
-        retiens(etat.derniere_horloge_ms.wrapping_add(PERIODE_HORLOGE_MS));
+        retiens(etat.derniere_horloge_ms.wrapping_add(etat.periode_horloge()));
     }
     if etat.client_muet_visible {
         retiens(etat.dernier_aveugle_ms.wrapping_add(etat.periode_aveugle()));
@@ -181,7 +195,7 @@ pub fn doit_animer_jauge(etat: &Etat) -> bool {
 
 pub fn doit_rafraichir_horloge(etat: &Etat) -> bool {
     etat.horloge_visible
-        && etat.maintenant_ms.wrapping_sub(etat.derniere_horloge_ms) >= PERIODE_HORLOGE_MS
+        && etat.maintenant_ms.wrapping_sub(etat.derniere_horloge_ms) >= etat.periode_horloge()
 }
 
 pub fn duree_sommeil_ms(etat: &Etat) -> Option<u64> {

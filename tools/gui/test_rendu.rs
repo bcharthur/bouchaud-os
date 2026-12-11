@@ -139,16 +139,10 @@ fn avec_ombre_fenetre(cadre: Rect) -> Rect {
     )
 }
 
-/// Ce qu'un MENU occupe : `draw_menu` peint une copie du cadre translatee vers
-/// le bas et la droite, donc le debord n'existe que de ces deux cotes.
-/// C'est `disposition::empreinte_avec_ombre`.
+/// Ce qu'un MENU occupe : la meme ombre sur quatre cotes qu'une fenetre.
+/// C'est `disposition::empreinte_fenetre_peinte`.
 fn avec_ombre_menu(cadre: Rect) -> Rect {
-    Rect::neuf(
-        cadre.x,
-        cadre.y,
-        cadre.largeur + DEBORD_OMBRE,
-        cadre.hauteur + DEBORD_OMBRE,
-    )
+    avec_ombre_fenetre(cadre)
 }
 
 /// Le degat qu'un deplacement de fenetre doit produire : l'union des deux
@@ -163,6 +157,8 @@ fn couleur(element: Element) -> u32 {
     match element {
         Element::Fond => 0x10_2030,
         Element::Filigrane => 0x33_4466,
+        Element::Widget => 0x44_5577,
+        Element::Voile => 0x55_6688,
         Element::Icone(i) => 0x40_5000 + (i as u32 + 1) * 0x11,
         Element::BarreHaute => 0x0d_1a30,
         Element::Fenetre(i) => 0x11_1827 + (i as u32 + 1) * 0x10_0000,
@@ -207,7 +203,7 @@ impl Scene {
                 tampon.remplit(&cadre, c, clip);
             }
             // Ne remplissent pas leur boite : jamais opaques.
-            Element::Filigrane | Element::Icone(_) | Element::Curseur | Element::Centre | Element::Fantome(_) | Element::Infobulle => {
+            Element::Filigrane | Element::Widget | Element::Voile | Element::Icone(_) | Element::Curseur | Element::Centre | Element::Fantome(_) | Element::Infobulle => {
                 tampon.tramage(&calque.bornes_dessin, c, clip);
             }
         }

@@ -186,6 +186,7 @@ struct Etat {
     /// Le controleur sait-il vraiment vider son cache ?
     vidange_reelle: bool,
     modele: [u8; 40],
+    serie: [u8; 40],
 }
 
 unsafe impl Send for Etat {}
@@ -508,6 +509,8 @@ fn alloue_les_emplacements() -> Option<[Emplacement; EMPLACEMENTS_ES]> {
     Some(places)
 }
 
+static PLACE_ES: crate::kernel::sync::WaitQueue = crate::kernel::sync::WaitQueue::new();
+
 /// Prend un emplacement libre, interruptions ACTIVES.
 ///
 /// Rend son indice, ou `None` sur echeance. Un emplacement retenu par une
@@ -518,9 +521,17 @@ fn prend_un_emplacement(limite_ms: u64) -> Option<usize> {
     let obtenu = crate::kernel::timer::attente_bornee(limite_ms, || {
         let libres = EMPLACEMENTS_LIBRES.load(Ordering::Acquire);
         if libres == 0 {
-            // Personne ne rendra son emplacement si les achevements ne sont
-            // pas draines : c'est ici que les commandes en vol se terminent.
+            let ticket = PLACE_ES.ticket();
             draine_les_achevements();
+            if EMPLACEMENTS_LIBRES.load(Ordering::Acquire) == 0
+                && crate::kernel::scheduler::preempt::cession_volontaire_sure()
+            {
+                // Une libération normale réveille directement un demandeur.
+                // Si tous les emplacements sont en quarantaine il ne reste
+                // aucun propriétaire pour sonder les achèvements tardifs.
+                let prochain = crate::kernel::timer::monotonic_ns().saturating_add(2_000_000);
+                PLACE_ES.wait_until_noyau(ticket, prochain);
+            }
             return false;
         }
         let indice = libres.trailing_zeros() as usize;
@@ -549,6 +560,7 @@ fn prend_un_emplacement(limite_ms: u64) -> Option<usize> {
 #[inline]
 fn rend_un_emplacement(indice: usize) {
     EMPLACEMENTS_LIBRES.fetch_or(1u32 << indice, Ordering::Release);
+    PLACE_ES.wake_one();
 }
 
 /// Le cycle de vie des commandes d'entree-sortie.
@@ -780,6 +792,7 @@ fn draine_les_achevements() -> usize {
     if lus == 0 {
         return 0;
     }
+    let mut rendus = 0u32;
     let mut suivi = SUIVI.lock();
     for &(cid, type_statut, code_statut) in &lot[..lus] {
         match suivi.range(cid, type_statut, code_statut) {
@@ -789,10 +802,13 @@ fn draine_les_achevements() -> usize {
                 // tampon de cet emplacement : il retourne au pot ICI, et
                 // nulle part ailleurs.
                 TARDIFS.fetch_add(1, Ordering::Relaxed);
-                rend_un_emplacement(emplacement as usize);
+                let retenu = suivi.emplacement_en_quarantaine(emplacement);
+                if !retenu {
+                    rendus |= 1 << emplacement;
+                }
                 crate::serial_println!(
-                    "NVME_IO_TARDIF cid={} emplacement={} consequence=emplacement-rendu",
-                    cid, emplacement,
+                    "NVME_IO_TARDIF cid={} emplacement={} consequence={}",
+                    cid, emplacement, if retenu { "quarantaine" } else { "emplacement-rendu" },
                 );
             }
             verdict => {
@@ -812,6 +828,12 @@ fn draine_les_achevements() -> usize {
                 );
             }
         }
+    }
+    drop(suivi);
+    while rendus != 0 {
+        let i = rendus.trailing_zeros() as usize;
+        rendus &= rendus - 1;
+        rend_un_emplacement(i);
     }
     lus
 }
@@ -867,15 +889,9 @@ fn emet_es(sqe: &Sqe, limite_ms: u64) -> Result<(), &'static str> {
             statut = vu;
             return true;
         }
-        // Rendre la main. Attendre un disque en tournant sur un coeur pendant
-        // deux secondes prive la machine d'un seizieme de sa capacite pour
-        // n'apprendre strictement rien de plus.
-        //
-        // La condition n'est pas une precaution de style : ce chemin est aussi
-        // emprunte pendant la mise en service, avant que l'ordonnanceur ne
-        // tourne et avant que les interruptions ne soient armees. Y appeler
-        // `schedule()` reviendrait a commuter vers une tache qui n'existe pas.
-        if peut_ceder_le_processeur() {
+        // Une attente démarrée avant le scheduler, en IRQ ou sous un verrou
+        // tournant doit continuer à sonder sans commuter.
+        if crate::kernel::scheduler::preempt::cession_volontaire_sure() {
             crate::kernel::task::yield_now();
         }
         false
@@ -917,19 +933,6 @@ fn emet_es(sqe: &Sqe, limite_ms: u64) -> Result<(), &'static str> {
     }
 
     verdict_statut(cid, statut)
-}
-
-/// Peut-on rendre la main a l'ordonnanceur depuis ce point d'attente ?
-///
-/// Une seule condition a verifier ici : les interruptions. Sans elles, aucun
-/// timer ne nous reveillera -- commuter serait s'endormir pour toujours -- et
-/// l'ordonnanceur le refuse d'ailleurs par assertion. Le cas « pas encore de
-/// tache courante », lui, est deja traite par `schedule()`, qui rend la main
-/// sans rien commuter : ce chemin est emprunte pendant la mise en service,
-/// avant que l'ordonnanceur ne tourne.
-#[inline]
-fn peut_ceder_le_processeur() -> bool {
-    crate::arch::x86_64::cpu::interrupts_enabled()
 }
 
 /// Le controleur a-t-il leve son bit d'etat fatal ?
@@ -1143,6 +1146,7 @@ fn initialise(dev: PciDevice) -> Result<(Etat, FilesEs), &'static str> {
         prochain_id: 0,
         vidange_reelle: false,
         modele: [b' '; 40],
+        serie: [b' '; 40],
     };
 
     // --- Identify Controller ------------------------------------------------
@@ -1154,6 +1158,17 @@ fn initialise(dev: PciDevice) -> Result<(Etat, FilesEs), &'static str> {
         core::ptr::copy_nonoverlapping(etat.rebond_virt, tampon.as_mut_ptr(), PAGE);
     }
     etat.modele = champ_ascii(&tampon, 24, 40);
+    // BOUCHAUD_LAB_NVME_V1 : l'identite AVANT la file d'entree-sortie. Une image
+    // `lab-nvme` ne met en service que le disque autorise.
+    etat.serie = champ_ascii(&tampon, 4, 20);
+    let identite = crate::drivers::ecriture_interne::etablit_identite_nvme(&etat.serie[..20]);
+    if matches!(
+        crate::drivers::ecriture_interne::POLITIQUE,
+        crate::drivers::ecriture_interne::regle::Politique::NvmeInstalle
+    ) && identite != crate::drivers::ecriture_interne::Identite::Autorisee
+    {
+        return Err("disque-non-autorise");
+    }
     // `VWC` (octet 525), bit 0 : le controleur a-t-il un cache d'ecriture
     // volatil ? S'il n'en a pas, une vidange n'a rien a vider et la durabilite
     // est acquise des l'achevement de l'ecriture. S'il en a un, la vidange est
@@ -1532,15 +1547,31 @@ pub fn bring_up() -> bool {
     if PRESENT.load(Ordering::Acquire) {
         return true;
     }
-    let Some(dev) = pci::find_nvme() else {
-        crate::serial_println!("BOUCHAUD_NVME_ABSENT");
-        return false;
+    // BOUCHAUD_LAB_NVME_V1 : les controleurs dans l'ordre du bus ; une image
+    // `lab-nvme` passe ceux qui ne sont pas le disque autorise.
+    let mut rang = 0;
+    let (dev, resultat) = loop {
+        let Some(dev) = pci::nvme_de_rang(rang) else {
+            crate::serial_println!("BOUCHAUD_NVME_ABSENT examines={}", rang);
+            return false;
+        };
+        match initialise(dev) {
+            Err("disque-non-autorise") => {
+                crate::serial_println!(
+                    "BOUCHAUD_NVME_IGNORE bdf={:02x}:{:02x}.{} raison=disque-non-autorise",
+                    dev.bus, dev.slot, dev.func
+                );
+                rang += 1;
+            }
+            r => break (dev, r),
+        }
     };
-    match initialise(dev) {
+    match resultat {
         Ok((etat, files)) => {
             let taille = etat.format.taille_bloc;
             let blocs = etat.blocs;
             let modele = etat.modele;
+            let serie = etat.serie;
             let vidange = etat.vidange_reelle;
             let transfert = etat.transfert_max;
             // LES FILES AVANT LA CONFIGURATION, ET LA CONFIGURATION AVANT
@@ -1572,7 +1603,7 @@ pub fn bring_up() -> bool {
             PRESENT.store(true, Ordering::Release);
             let mio = blocs.saturating_mul(taille as u64) / (1024 * 1024);
             crate::serial_println!(
-                "BOUCHAUD_NVME_GREEN bdf={:02x}:{:02x}.{} blocs={} taille_bloc={} mio={} vidange={} transfert_max={} modele={}",
+                "BOUCHAUD_NVME_GREEN bdf={:02x}:{:02x}.{} blocs={} taille_bloc={} mio={} vidange={} transfert_max={} modele={} serie={}",
                 dev.bus,
                 dev.slot,
                 dev.func,
@@ -1581,7 +1612,8 @@ pub fn bring_up() -> bool {
                 mio,
                 vidange as u8,
                 transfert,
-                core::str::from_utf8(&modele).unwrap_or("?").trim_end()
+                core::str::from_utf8(&modele).unwrap_or("?").trim_end(),
+                core::str::from_utf8(&serie[..20]).unwrap_or("?").trim()
             );
             crate::serial_println!(
                 "BOUCHAUD_NVME_EMPLACEMENTS nombre={} rebond_octets={} total_dma={}",
@@ -1718,9 +1750,18 @@ refus_quarantaine={} cqe_rejetes={} cqe_tardifs={}",
 // ---------------------------------------------------------------------------
 
 /// Combien de lecteurs la sonde lance.
+#[cfg(not(feature = "banc-nvme-lectures"))]
 const SONDE_LECTEURS: usize = 4;
+#[cfg(feature = "banc-nvme-lectures")]
+const SONDE_LECTEURS: usize = 8;
 /// Lectures par lecteur.
+#[cfg(not(feature = "banc-nvme-lectures"))]
 const SONDE_LECTURES: u64 = 8;
+#[cfg(feature = "banc-nvme-lectures")]
+const SONDE_LECTURES: u64 = 128;
+#[cfg(feature = "banc-nvme-lectures")]
+#[path = "nvme/banc_lectures.rs"]
+mod banc_lectures;
 
 /// Lecteurs encore vivants.
 static SONDE_RESTANTS: AtomicU32 = AtomicU32::new(0);
@@ -1733,15 +1774,34 @@ static SONDE_ECHECS: AtomicU64 = AtomicU64::new(0);
 static SONDE_PROCHAIN: AtomicU64 = AtomicU64::new(0);
 
 fn sonde_lecteur() -> ! {
+    #[cfg(not(feature = "banc-nvme-lectures"))]
     let mut tampon = [0u8; 512];
+    #[cfg(feature = "banc-nvme-lectures")]
+    let mut tampon = alloc::vec![0u8; banc_lectures::OCTETS];
     for _ in 0..SONDE_LECTURES {
         // Des blocs DISTINCTS : deux lecteurs qui liraient le meme bloc
         // pourraient reussir en se partageant un cache imaginaire. Ceux-ci
         // n'en ont pas, mais la question ne doit pas se poser.
-        let lba = SONDE_PROCHAIN.fetch_add(1, Ordering::Relaxed) % 1024;
-        let requete = Requete::lecture(lba, 1);
-        match PILOTE.soumet(requete, &mut tampon) {
-            Achevement::Fait(_) => {
+        let numero = SONDE_PROCHAIN.fetch_add(1, Ordering::Relaxed);
+        #[cfg(not(feature = "banc-nvme-lectures"))]
+        let lba = numero % 1024;
+        #[cfg(feature = "banc-nvme-lectures")]
+        let lba = banc_lectures::adresse(numero);
+        let blocs = tampon.len() / 512;
+        let requete = Requete::lecture(lba, blocs);
+        #[cfg(feature = "banc-nvme-lectures")]
+        let debut = crate::kernel::timer::monotonic_ns();
+        let retour = PILOTE.soumet(requete, &mut tampon);
+        #[cfg(feature = "banc-nvme-lectures")]
+        banc_lectures::termine(numero, debut);
+        let intact = {
+            #[cfg(feature = "banc-nvme-lectures")]
+            { banc_lectures::verifie(lba, &tampon) }
+            #[cfg(not(feature = "banc-nvme-lectures"))]
+            { true }
+        };
+        match retour {
+            Achevement::Fait(n) if n == blocs && intact => {
                 SONDE_REUSSIES.fetch_add(1, Ordering::Relaxed);
             }
             _ => {
@@ -1785,6 +1845,8 @@ pub fn sonde_parallele() {
     SONDE_REUSSIES.store(0, Ordering::Relaxed);
     SONDE_ECHECS.store(0, Ordering::Relaxed);
 
+    #[cfg(feature = "banc-nvme-lectures")]
+    let debut = crate::kernel::timer::monotonic_ns();
     let mut lances = 0usize;
     for _ in 0..SONDE_LECTEURS {
         if crate::kernel::task::spawn_noyau(sonde_lecteur, "nvme-sonde") {
@@ -1812,6 +1874,10 @@ pub fn sonde_parallele() {
         }
     };
 
+    #[cfg(feature = "banc-nvme-lectures")]
+    if fini && lances == SONDE_LECTEURS && SONDE_REUSSIES.load(Ordering::Acquire) == SONDE_LECTURES * SONDE_LECTEURS as u64 {
+        banc_lectures::bilan(debut, SONDE_PROCHAIN.load(Ordering::Relaxed));
+    }
     let (emplacements, libres, profondeur, attentes) = file_stats();
     crate::serial_println!(
         "NVME_PARALLELE lecteurs={} fini={} reussies={} echecs={} \

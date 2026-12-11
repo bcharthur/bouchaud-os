@@ -15,6 +15,7 @@ par `Cargo.lock`.
 |---|---|---|
 | fontdue 0.9 (et ttf-parser) | MIT OR Apache-2.0 OR Zlib | rasterisation des polices |
 | smoltcp 0.12 | 0BSD | pile TCP/IP |
+| aes 0.8, ccm 0.5, aes-kw 0.2 (RustCrypto, et leurs dependances) | MIT OR Apache-2.0 | CCMP (WPA2) et Key Wrap du Wi-Fi |
 | wasmi 0.31 | MIT / Apache-2.0 | interpreteur WebAssembly |
 | hashbrown 0.15 | MIT OR Apache-2.0 | tables de hachage `no_std` |
 | linked_list_allocator 0.10 | Apache-2.0 / MIT | tas d'amorcage |
@@ -33,6 +34,13 @@ par `Cargo.lock`.
 | CPython 3.12.3 | PSF-2.0 | ancien navigateur et environnement Python (userland historique) |
 | QuickJS | MIT | JavaScript de l'ancien navigateur (userland historique) |
 | FFmpeg 6.1.1 | LGPL-2.1+ | media (userland) |
+
+## Pilotes adaptes
+
+| Composant | Licence | Usage |
+|---|---|---|
+| OpenBSD `sys/dev/pci/if_iwx.c` (genua gmbh, Fixup Software, Stefan Sperling) et `if_iwxreg.h` (Intel Corporation, option BSD-3-Clause du fichier double BSD/GPLv2) | ISC (`if_iwx.c`) ; BSD-3-Clause (`if_iwxreg.h`) | demarrage du Wi-Fi Intel AX200 : analyse du firmware, reveil de la carte, context info, constantes (generees) ; reecrits en Rust (`src/drivers/network/iwx/`) ; firmwares Intel non versionnes |
+| Haiku `hda` (`src/add-ons/kernel/drivers/audio/hda/`, Copyright 2007-2012 Haiku, Inc. ; Ithamar Adema, Axel Doerfler) | MIT | deroulement du pilote Intel HDA (CORB/RIRB, enumeration des widgets, chemin DAC -> broche, flux cyclique) reecrit en Rust dans `src/drivers/audio/hda.rs` ; aucun code copie tel quel |
 
 ## Assets du bureau Atelier (sur `main` depuis les PR #242 à #244)
 

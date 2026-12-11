@@ -22,7 +22,7 @@ pub use geometry::{client_rect, outer_rect_for_client_size, Point, Rect, ResizeE
     window_render_geometry, WindowRenderGeometry, WorkArea, SNAP_THRESHOLD, WINDOW_BORDER,
     WINDOW_RADIUS};
 pub use hit_test::{close_button_rect, hit_test, maximize_button_rect,
-    minimize_button_rect, titlebar_rect, ChromeMetrics, DoubleClickDetector, HitRegion};
+    minimize_button_rect, tire_assez, titlebar_rect, ChromeMetrics, DoubleClickDetector, HitRegion};
 pub use hit_test::{RESIZE_BORDER, TITLEBAR_HEIGHT, WINDOW_BUTTON_WIDTH, WINDOW_CHROME};
 pub use id::WindowId;
 pub use manager::{BouchaudWindowManager, Damage, Transition};

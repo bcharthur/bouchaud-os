@@ -183,6 +183,64 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
             blackbox_relue(t);
             true
         }
+        // BOUCHAUD_RADIO_PILOTAGE_V1
+        Commande::RadioStatus => {
+            radio_status(t);
+            true
+        }
+        Commande::RadioAction { n } => {
+            let acceptee = crate::drivers::radio_pilotage::lance(n);
+            let _ = write!(t, ",\"accepted\":{acceptee},\"terminees\":{}", crate::drivers::radio_pilotage::terminees());
+            true
+        }
+        Commande::WifiProvision { .. } => {
+            // Deja retenu par le serveur ; rien de la cle n'est renvoye.
+            let _ = write!(t, ",\"accepted\":true");
+            true
+        }
+        Commande::PciListe => {
+            pci_liste(t);
+            true
+        }
+        Commande::LabProuve { nonce } => {
+            // Le texte prouve : nonce du client, identite stable, build.
+            let mac = super::mac();
+            let mut texte = alloc::string::String::new();
+            let _ = write!(texte, "prouve|");
+            for b in nonce.iter() { let _ = write!(texte, "{:02x}", b); }
+            let _ = write!(texte, "|{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}|{}",
+                mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], crate::kernel::blackbox::BUILD_COMMIT);
+            let preuve = super::brdp::signature(super::serveur::jeton(), texte.as_bytes());
+            let _ = write!(t, ",\"id\":\"{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}\",\"build\":\"{}\",\"preuve\":\"",
+                mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], crate::kernel::blackbox::BUILD_COMMIT);
+            for b in preuve.iter() { let _ = write!(t, "{:02x}", b); }
+            let _ = write!(t, "\"");
+            true
+        }
+        Commande::OtaSource { url, len } => {
+            let url = &url[..len as usize];
+            crate::kernel::update::ota::pose_source_lab(url);
+            let _ = write!(t, ",\"accepted\":true,\"action\":\"ota-source\",\"source_lab\":\"{}\"",
+                core::str::from_utf8(url).unwrap_or(""));
+            true
+        }
+        Commande::NavigateurOuvre { url, len, remplace } => {
+            let url = &url[..len as usize];
+            let session = crate::gui::services::racine();
+            // Une session ouverte est peut-etre celle de l'utilisateur : on ne
+            // la remplace pas sans le dire explicitement (`remplace=1`).
+            if session != 0 && !remplace {
+                let _ = write!(t, ",\"accepted\":false,\"action\":\"browser-open\",\"refus\":\"session-en-cours\",\"root_pid\":{},\"indice\":\"remplace=1\"", session);
+            } else {
+                crate::kernel::dmesg::log_fmt(format_args!(
+                    "BRDP browser-open : session {} remplacee={} url={}", session, remplace,
+                    core::str::from_utf8(url).unwrap_or("?")));
+                crate::gui::services::ouvre_url(url);
+                let _ = write!(t, ",\"accepted\":true,\"action\":\"browser-open\",\"url\":\"{}\",\"root_pid\":{}",
+                    core::str::from_utf8(url).unwrap_or(""), session);
+            }
+            true
+        }
         Commande::OtaVerifier => {
             crate::kernel::update::ota::verifier_maintenant();
             let _ = write!(t, ",\"accepted\":true,\"action\":\"ota-verifier\"");
@@ -206,6 +264,68 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
         }
         Commande::SerialRead { start, combien } => {
             serial_read(t, start, combien);
+            true
+        }
+        Commande::EcranCapture { echelle } => {
+            let sequence = super::observation::demande(echelle as u32);
+            let _ = write!(t, ",\"accepted\":true,\"sequence\":{}", sequence);
+            true
+        }
+        Commande::EcranEtat => {
+            let (seq, l, h, octets, prise, encodage) = super::observation::etat();
+            let (x, y) = crate::drivers::mouse::pos();
+            let _ = write!(t, ",\"sequence\":{},\"largeur\":{},\"hauteur\":{},\"octets\":{},\"prise_ms\":{},\"encodage_ms\":{},\"ecran_largeur\":{},\"ecran_hauteur\":{},\"curseur_x\":{},\"curseur_y\":{},\"boutons\":{},\"maintenant_ms\":{}",
+                seq, l, h, octets, prise, encodage, crate::drivers::gfx::width(),
+                crate::drivers::gfx::height(), x, y, crate::drivers::mouse::buttons(),
+                crate::kernel::timer::monotonic_ms());
+            true
+        }
+        Commande::EcranLit { start, combien } => {
+            let _ = write!(t, ",\"start\":{},\"data_hex\":\"", start);
+            super::observation::lit(start as usize, combien as usize, |o| {
+                let _ = write!(t, "{:02x}", o);
+            });
+            let _ = t.write_char('"');
+            true
+        }
+        Commande::Souris { x, y, boutons, molette } => {
+            let molette = (molette as i16 - 128).clamp(-127, 127) as i8;
+            let ok = super::observation::souris(x as usize, y as usize, boutons, molette);
+            let _ = write!(t, ",\"accepted\":{},\"synthetique\":true", ok);
+            true
+        }
+        Commande::Touche { code } => {
+            let ok = super::observation::touche(code);
+            let _ = write!(t, ",\"accepted\":{},\"synthetique\":true", ok);
+            true
+        }
+        Commande::AudioEtat => {
+            crate::drivers::hda::releve_json(t);
+            crate::drivers::dcn_audio::releve_json(t);
+            true
+        }
+        Commande::DcnLit { segment, offset, combien } => {
+            let _ = write!(t, ",\"valeurs\":[");
+            for i in 0..combien as u32 {
+                let virgule = if i == 0 { "" } else { "," };
+                match crate::drivers::dcn_audio::lab_lit(segment, offset + i) {
+                    Some(v) => { let _ = write!(t, "{}{}", virgule, v); }
+                    None => { let _ = write!(t, "{}null", virgule); }
+                }
+            }
+            let _ = write!(t, "]");
+            true
+        }
+        Commande::DcnEcrit { segment, offset, valeur } => {
+            let ok = crate::drivers::dcn_audio::lab_ecrit(segment, offset, valeur);
+            let _ = write!(t, ",\"accepted\":{}", ok);
+            true
+        }
+        Commande::HdaVerbe { nid, verbe } => {
+            match crate::drivers::hda::lab_verbe(nid, verbe) {
+                Some(v) => { let _ = write!(t, ",\"reponse\":{}", v); }
+                None => { let _ = write!(t, ",\"reponse\":null"); }
+            }
             true
         }
         Commande::Quit => false,
@@ -370,9 +490,76 @@ fn update_status(t: &mut Reponse) {
     let cles = u::cles_de_confiance();
     let _ = write!(t, ",\"health_confirmed\":{},\"trusted_keys\":{},\"lab_key\":{},\"install_refusals\":{}",
         u::sante_confirmee(), cles.len(), cles.iter().any(|c| c.nom == "lab"), u::refus_installation());
+    // BOUCHAUD_HORLOGE_MURALE_OBSERVABLE_V1 : l'heure murale de la cible (secondes
+    // Unix, celle des programmes et de l'historique OTA), que le laboratoire
+    // compare a la sienne.
+    let _ = write!(t, ",\"mural_s\":{}", crate::kernel::abi::unix_time());
+    // BOUCHAUD_ATELIER_VERSION_V1 : ce que l'indicateur AFFICHE, et la ligne
+    // d'historique dont il le tire (date d'installation observee en 2023 sur
+    // le Trigkey le 8 decembre 2026 : la qualification le compare au PC).
+    let r = crate::gui::widgets::releve_version();
+    let _ = write!(t, ",\"atelier_sequence\":{},\"atelier_installee\":", r.sequence);
+    json_option(t, r.installee.as_deref());
+    let _ = t.write_str(",\"atelier_compilee\":");
+    json_option(t, r.compilee.as_deref());
+    let historique = u::ota::historique_texte();
+    let ligne = historique.lines().rev()
+        .find(|l| l.contains("mise_en_service") || l.contains("candidat_pret"))
+        .map(|l| l.get(..160).unwrap_or(l));
+    let _ = t.write_str(",\"atelier_source\":");
+    json_option(t, ligne);
+}
+
+fn json_option(t: &mut Reponse, v: Option<&str>) {
+    match v {
+        Some(v) => json_chaine(t, v),
+        None => { let _ = t.write_str("null"); }
+    }
 }
 
 /// BOUCHAUD_USB_BOT_BUDGET_ECRITURE_V1 : le transport de masse, sans E/S.
+/// Ecrit une chaine JSON echappee, tronquee pour tenir dans la reponse.
+fn chaine_json(t: &mut Reponse, nom: &str, valeur: &str, max: usize) {
+    let _ = write!(t, ",\"{nom}\":\"");
+    let mut ecrits = 0;
+    for c in valeur.chars() {
+        let _ = match c {
+            '"' => { ecrits += 2; t.write_str("\\\"") }
+            '\\' => { ecrits += 2; t.write_str("\\\\") }
+            '\n' => { ecrits += 2; t.write_str("\\n") }
+            c if (c as u32) < 0x20 => { ecrits += 1; t.write_char(' ') }
+            c => { ecrits += c.len_utf8(); t.write_char(c) }
+        };
+        if ecrits >= max {
+            break;
+        }
+    }
+    let _ = t.write_char('"');
+}
+
+fn radio_status(t: &mut Reponse) {
+    use crate::drivers::{bluetooth, iwx::pilote as wifi, radio_pilotage as radio};
+    let _ = write!(
+        t,
+        ",\"demarrage_auto\":{},\"wifi_connecte\":{},\"provisionne\":{},\"en_cours\":{},\"terminees\":{}",
+        wifi::DEMARRAGE_AUTO.load(core::sync::atomic::Ordering::Relaxed), wifi::wifi_connecte(),
+        radio::provisionne_deja(), radio::en_cours(), radio::terminees(),
+    );
+    let (emises, recues) = crate::drivers::e1000::compteurs_wifi();
+    let _ = write!(
+        t,
+        ",\"internet_par_wifi\":{},\"wifi_trames_emises\":{emises},\"wifi_trames_recues\":{recues}",
+        crate::drivers::e1000::wifi_porte_le_trafic(),
+    );
+    chaine_json(t, "build", option_env!("BOUCHAUD_BUILD_COMMIT").unwrap_or("inconnu"), 48);
+    chaine_json(t, "wifi", wifi::etat_court(), 64);
+    chaine_json(t, "bluetooth", bluetooth::pilote::etat_court(), 64);
+    if let Some((action, reussie, texte)) = radio::dernier() {
+        let _ = write!(t, ",\"action\":{action},\"reussie\":{reussie}");
+        chaine_json(t, "rapport", &texte, 3000);
+    }
+}
+
 fn usb_status(t: &mut Reponse) {
     use crate::drivers::reprise_bot::Incident;
     let r = crate::drivers::xhci_active::releve_bot();
@@ -412,11 +599,35 @@ fn usb_status(t: &mut Reponse) {
         ",\"duree_max_ns\":{duree_max},\"opcode_plus_lent\":{opcode_lent},\"commandes_lentes\":{lentes},\"reprises_utiles\":{}",
         crate::drivers::xhci_active::bot_reprises_utiles(),
     );
+    for (nom, valeur) in crate::drivers::xhci_active::releve_entrees() {
+        let _ = write!(t, ",\"{nom}\":{valeur}");
+    }
 }
 
 /// BOUCHAUD_BLACKBOX_RELECTURE_V1 -- ce que la partition BLACKBOX garde, par
 /// demarrage : une preuve de RECUPERATION (en-tete, longueur et CRC32 de
 /// chaque enregistrement verifies), pas un compte d'ecritures.
+/// BOUCHAUD_BRDP_PCI_V1 : `"bb:ss.f vvvv:dddd cc.ss.pp"` par fonction, borne
+/// pour tenir dans REPONSE_MAX (29 fonctions sur le Trigkey : ~1 Kio).
+fn pci_liste(t: &mut Reponse) {
+    const MAX: usize = 96;
+    let mut n = 0usize;
+    let _ = write!(t, ",\"fonctions\":[");
+    crate::arch::x86_64::pci::parcours(&mut |d| {
+        if n < MAX {
+            let _ = write!(
+                t,
+                "{}\"{:02x}:{:02x}.{} {:04x}:{:04x} {:02x}.{:02x}.{:02x}\"",
+                if n == 0 { "" } else { "," },
+                d.bus, d.slot, d.func, d.vendor, d.device, d.class, d.subclass, d.prog_if
+            );
+        }
+        n += 1;
+        true
+    });
+    let _ = write!(t, "],\"total\":{},\"tronque\":{}", n, n > MAX);
+}
+
 fn blackbox_relue(t: &mut Reponse) {
     #[derive(Clone, Copy, Default)]
     struct Boot { id: u64, n: u32, seq_min: u64, seq_max: u64, ts_max: u64, fatals: u32, marqueurs: u32 }
@@ -537,10 +748,11 @@ fn net(t: &mut Reponse) {
         t,
         ",\"brdp\":\"{}\",\"telemetry\":\"{}\",\"telemetrie_datagrammes\":{datagrammes},\
 \"telemetrie_evenements\":{evenements},\"telemetrie_abandons\":{abandons},\
-\"telemetrie_perdus\":{}",
+\"telemetrie_perdus\":{},\"telemetrie_retenus\":{}",
         etat.brdp.nom(),
         etat.telemetrie.nom(),
         super::telemetrie::perdus(),
+        super::telemetrie::retenus(),
     );
     ip_json(t, "ip_lab", super::ip());
 }

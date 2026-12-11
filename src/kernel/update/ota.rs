@@ -69,6 +69,28 @@ fn a_des_sources() -> bool {
     })
 }
 
+/// BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : la source de laboratoire poussee par
+/// BRDP authentifie (le miroir du PC, dont l'adresse change). En RAM : un
+/// redemarrage l'oublie, le PC la repousse avant chaque deploiement. Deja
+/// validee (`brdp::source_lab_admise`) ; ne change RIEN aux exigences : un
+/// manifeste non signe, de materiel etranger ou plus ancien que le plancher
+/// est refuse quelle que soit sa source.
+static SOURCE_LAB: crate::kernel::sync::SpinLock<([u8; 96], usize)> =
+    crate::kernel::sync::SpinLock::new(([0; 96], 0));
+
+pub fn pose_source_lab(url: &[u8]) {
+    let n = url.len().min(96);
+    let mut s = SOURCE_LAB.lock();
+    s.0[..n].copy_from_slice(&url[..n]);
+    s.1 = n;
+    crate::serial_println!("BOUCHAUD_OTA_SOURCE_LAB url={}", core::str::from_utf8(&url[..n]).unwrap_or("?"));
+}
+
+fn source_lab() -> Option<String> {
+    let s = SOURCE_LAB.lock();
+    (s.1 != 0).then(|| String::from_utf8_lossy(&s.0[..s.1]).into_owned())
+}
+
 /// `bo-update consentir` : redemarrer vers la release preparee.
 pub fn consentir() { CONSENTEMENT.store(true, Ordering::Release); }
 /// `bo-update verifier` : verifier les sources sans attendre la periode.
@@ -117,6 +139,9 @@ pub fn instantane() -> Vec<u8> {
     t.push_str(&format!("bail_reseau={}\n", crate::net::bail_obtenu() as u8));
     t.push_str(&format!("persist_en_attente={}\n",
         crate::platform::pc::installation::montage_differe_en_attente() as u8));
+    if let Some(src) = source_lab() {
+        t.push_str(&format!("source_lab={}\n", src));
+    }
     t.push_str(&format!("verifications_demandees={}\n", VERIFICATIONS.load(Ordering::Acquire)));
     t.push_str(&format!("consentement={}\n", CONSENTEMENT.load(Ordering::Acquire) as u8));
     t.push_str(&format!("horodatage={}\n", horodatage()));
@@ -183,6 +208,8 @@ fn dort_s(s: u64) {
 }
 
 fn redemarre(sequence: &str, pourquoi: &str) -> ! {
+    // BOUCHAUD_GARDE_REDEMARRAGE_V1 : arme AVANT la synchronisation de /persist.
+    crate::kernel::garde_redemarrage::arme();
     historique(&format!("redemarrage sequence={} consentement={}", sequence, pourquoi));
     // L'etat et l'historique sont dans /persist : les ecrire AVANT de couper.
     let rc = crate::fs::persistance::synchronise();

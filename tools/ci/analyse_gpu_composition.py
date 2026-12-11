@@ -182,6 +182,30 @@ def panne(serie, capture):
     return 0
 
 
+def refus_contexte(serie, capture):
+    texte = "".join(lignes(serie))
+    if any(m in texte for m in ("KERNEL PANIC", "panicked at", "TEXTURE_RETENUE", "SCANOUT_ABANDON")):
+        return 1
+    etapes = (
+        "GPU_COMPOSITION_INJECTION scanout_inconnu_avant_contexte=1",
+        "GPU_COMPOSITION_REFUS_CONTEXTE reponse=Ok(4611) pages_et_id_rendus=1",
+        "GPU_COMPOSITION_ECHEC raison=contexte-texture-refuse file_cassee=0 repli=composition-processeur reprise=dans-5s",
+        "BOUCHAUD_GPU_COMPOSITION_REPRISE tentative=1",
+        "GPU_COMPOSITION_TEXTURE id=0xb200",
+        "BOUCHAUD_GPU_COMPOSITION_OK",
+    )
+    suite = texte
+    for etape in etapes:
+        _, trouve, suite = suite.partition(etape)
+        if not trouve:
+            print(f"REFUS_CONTEXTE_ECHEC étape absente ou désordonnée {etape}")
+            return 1
+    if mire(serie, capture) != 0:
+        return 1
+    print("REFUS_CONTEXTE_OK référence rendue, identifiant réutilisé et mire exacte")
+    return 0
+
+
 def releves_texte(t):
     out = []
     for l in t.splitlines():
@@ -191,6 +215,8 @@ def releves_texte(t):
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "refus-contexte":
+        sys.exit(refus_contexte(sys.argv[2], sys.argv[3]))
     if sys.argv[1] == "panne":
         sys.exit(panne(sys.argv[2], sys.argv[3]))
     if sys.argv[1] == "occlusion":

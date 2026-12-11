@@ -1,30 +1,21 @@
-//! Fond d'ecran Atelier : une vraie photographie (BOUCHAUD_ATELIER_FOND_IMAGE_V1).
+//! Fond d'ecran (BOUCHAUD_WACOS_FOND_V1).
 //!
-//! « summer 1am », Risto Saukonpää, LGPLv3 (KDE plasma-workspace-wallpapers),
-//! recadree « cover » a 1280x720 et 1920x1080 par `tools/assets/fabrique-atelier.py`.
-//! Le fond procedural de l'increment 1 (montagnes calculees) n'existe plus.
+//! « Soie » : une image 1920x1080 originale (`tools/assets/fond-soie.py`),
+//! decodee une fois puis recadree « cover » a l'ecran. Si le decodage echoue,
+//! le fond calcule (`ondes`) prend le relais.
 //!
-//! # Decode une fois, recopie ensuite
-//!
-//! A la premiere trame, a la resolution courante :
-//!   1. une variante EXACTE existe : elle est decodee et devient le tampon ;
-//!   2. sinon, la plus grande est decodee puis recadree « cover » (centre, sans
-//!      deformation) a l'ecran, en echantillonnage bilineaire, une fois ;
-//!   3. si le decodage echoue : repli sur un degrade leger dans la meme
-//!      palette -- le bureau reste utilisable, et le journal le dit.
-//! Une trame ne fait ensuite que recopier les lignes de sa decoupe. Le journal
-//! publie la source, le mode, la duree et la memoire retenue
-//! (`BOUCHAUD_ATELIER_FOND`).
+//! Une trame ne fait que recopier les lignes de sa decoupe.
 
 extern crate alloc;
 
 use alloc::vec::Vec;
 use crate::gui::framebuffer as fb;
-use super::assets;
-use super::echelle::{couvre, mix};
+use super::theme::Apparence;
 
-/// (largeur, hauteur, pixels) du fond pret a l'ecran.
-static mut CACHE: Option<(usize, usize, Vec<u32>)> = None;
+const SOIE: &[u8] = include_bytes!("../../assets/atelier/fond/soie-1920x1080.png");
+
+/// (largeur, hauteur, apparence, pixels) du fond pret a l'ecran.
+static mut CACHE: Option<(usize, usize, Apparence, Vec<u32>)> = None;
 
 /// Peint le fond sous la decoupe courante.
 pub fn dessine() {
@@ -32,15 +23,19 @@ pub fn dessine() {
     if largeur == 0 || hauteur == 0 {
         return;
     }
+    let apparence = super::reglages::apparence();
     // SAFETY : fil unique du gestionnaire de fenetres, comme `icones::CACHE`.
     let pixels = unsafe {
         let cache = &mut *core::ptr::addr_of_mut!(CACHE);
-        let perime = !matches!(cache, Some((l, h, _)) if *l == largeur && *h == hauteur);
+        let perime = !matches!(cache, Some((l, h, a, _))
+            if *l == largeur && *h == hauteur && *a == apparence);
         if perime {
-            *cache = Some((largeur, hauteur, prepare(largeur, hauteur)));
+            // L'ancien d'abord : deux fonds 2560x1600 pesent 32 Mio.
+            *cache = None;
+            *cache = Some((largeur, hauteur, apparence, prepare(largeur, hauteur, apparence)));
         }
         match cache {
-            Some((_, _, p)) => &*p,
+            Some((_, _, _, p)) => &*p,
             None => return,
         }
     };
@@ -63,55 +58,90 @@ pub fn dessine() {
     fb::note_pixels_dessines(ecrits);
 }
 
-/// Variantes embarquees, de la plus petite a la plus grande.
-const VARIANTES: [(&str, usize, usize, &[u8]); 2] = [
-    ("summer_1am-1280x720", 1280, 720, assets::FOND_1280X720),
-    ("summer_1am-1920x1080", 1920, 1080, assets::FOND_1920X1080),
-];
+/// Le fond floute et assombri, calcule a la premiere ouverture du lanceur.
+static mut FLOUTE: Option<(usize, usize, Vec<u32>)> = None;
 
-fn prepare(largeur: usize, hauteur: usize) -> Vec<u32> {
-    let debut = crate::kernel::timer::monotonic_ms();
-    let exacte = VARIANTES.iter().find(|v| v.1 == largeur && v.2 == hauteur);
-    let (source, mode, resultat) = match exacte {
-        Some(v) => (v.0, "exact", crate::gui::png::decode(v.3)
-            .filter(|i| i.largeur == largeur && i.hauteur == hauteur)
-            .map(|i| opaque(i.pixels))),
-        None => {
-            let v = VARIANTES[VARIANTES.len() - 1];
-            (v.0, "cover", crate::gui::png::decode(v.3)
-                .map(|i| couvre(&i.pixels, i.largeur, i.hauteur, largeur, hauteur)))
+/// Peint le fond floute sur les lignes `de..a` (sous la decoupe courante).
+pub fn dessine_floute(de: usize, a: usize) {
+    let (largeur, hauteur) = (fb::width(), fb::height());
+    // SAFETY : fil unique du gestionnaire de fenetres, comme `CACHE`.
+    let pixels = unsafe {
+        let cache = &mut *core::ptr::addr_of_mut!(FLOUTE);
+        if !matches!(cache, Some((l, h, _)) if *l == largeur && *h == hauteur) {
+            let net = prepare(largeur, hauteur, super::reglages::apparence());
+            *cache = Some((largeur, hauteur, floute(&net, largeur, hauteur)));
+        }
+        match cache {
+            Some((_, _, p)) => &*p,
+            None => return,
         }
     };
-    let (pixels, mode) = match resultat {
-        Some(p) => (p, mode),
-        None => (repli(largeur, hauteur), "repli"),
+    let (cx0, cy0, cx1, cy1) = fb::clip_rect();
+    let cx1 = cx1.min(largeur);
+    if cx1 <= cx0 {
+        return;
+    }
+    for y in cy0.max(de)..cy1.min(hauteur).min(a) {
+        let destination = fb::ligne_mut(cx0, y, cx1 - cx0);
+        let n = destination.len();
+        let debut = y * largeur + cx0;
+        destination.copy_from_slice(&pixels[debut..debut + n]);
+        fb::note_pixels_dessines(n as u64);
+    }
+}
+
+/// Reduction au 1/16, trois passes de moyenne 3x3, agrandissement bilineaire,
+/// puis 55 % de la luminosite.
+fn floute(net: &[u32], largeur: usize, hauteur: usize) -> Vec<u32> {
+    let (l, h) = ((largeur / 16).max(1), (hauteur / 16).max(1));
+    let mut petit: Vec<u32> = (0..l * h)
+        .map(|i| net[(i / l) * hauteur / h * largeur + (i % l) * largeur / l])
+        .collect();
+    for _ in 0..3 {
+        let source = petit.clone();
+        for y in 0..h {
+            for x in 0..l {
+                let mut somme = [0u32; 3];
+                for dy in 0..3 {
+                    for dx in 0..3 {
+                        let p = source[(y + dy).saturating_sub(1).min(h - 1) * l
+                            + (x + dx).saturating_sub(1).min(l - 1)];
+                        somme[0] += (p >> 16) & 0xff;
+                        somme[1] += (p >> 8) & 0xff;
+                        somme[2] += p & 0xff;
+                    }
+                }
+                petit[y * l + x] = (somme[0] / 9) << 16 | (somme[1] / 9) << 8 | somme[2] / 9;
+            }
+        }
+    }
+    let mut grand = super::echelle::couvre(&petit, l, h, largeur, hauteur);
+    for p in grand.iter_mut() {
+        *p = super::echelle::mix(0, *p, 141);
+    }
+    grand
+}
+
+fn prepare(largeur: usize, hauteur: usize, apparence: Apparence) -> Vec<u32> {
+    let debut = crate::kernel::timer::monotonic_ms();
+    let (pixels, source, nom) = match crate::gui::png::decode(SOIE) {
+        Some(image) => {
+            let pixels = if image.largeur == largeur && image.hauteur == hauteur {
+                image.pixels.iter().map(|p| p & 0x00ff_ffff).collect()
+            } else {
+                super::echelle::couvre(&image.pixels, image.largeur, image.hauteur, largeur, hauteur)
+            };
+            (pixels, "image", "soie")
+        }
+        None => {
+            let (pixels, nom) = super::ondes::genere(largeur, hauteur, apparence);
+            (pixels, "procedural", nom)
+        }
     };
     crate::serial_println!(
-        "BOUCHAUD_ATELIER_FOND source={} mode={} ecran={}x{} ms={} ram_kio={}",
-        source, mode, largeur, hauteur,
+        "BOUCHAUD_ATELIER_FOND source={} variante={} ecran={}x{} ms={} ram_kio={}",
+        source, nom, largeur, hauteur,
         crate::kernel::timer::monotonic_ms().saturating_sub(debut),
         pixels.len() * 4 / 1024);
     pixels
-}
-
-/// Le framebuffer ne lit pas l'alpha : on le met a zero pour qu'une copie
-/// brute ne transporte rien d'autre que la couleur.
-fn opaque(mut p: Vec<u32>) -> Vec<u32> {
-    for px in p.iter_mut() {
-        *px &= 0x00ff_ffff;
-    }
-    p
-}
-
-/// Repli : ciel lavande vers rose, la palette de la photographie. Une couleur
-/// par ligne, aucun calcul par pixel.
-fn repli(largeur: usize, hauteur: usize) -> Vec<u32> {
-    let mut p = alloc::vec![0u32; largeur * hauteur];
-    for y in 0..hauteur {
-        let t = (y * 256 / hauteur.max(1)) as u32;
-        let c = if t < 160 { mix(0x6f6ac8, 0xc7a9dd, t * 256 / 160) }
-            else { mix(0xc7a9dd, 0xf0c3cf, (t - 160) * 256 / 96) };
-        p[y * largeur..(y + 1) * largeur].fill(c);
-    }
-    p
 }

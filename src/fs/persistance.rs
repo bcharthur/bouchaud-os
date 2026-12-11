@@ -127,6 +127,7 @@ include!("persistance/arbre.rs");
 include!("persistance/index.rs");
 include!("persistance/montage.rs");
 include!("persistance/snapshot.rs");
+include!("persistance/ecrit_contenu.rs");
 include!("persistance/io.rs");
 include!("persistance/sync.rs");
 include!("persistance/diagnostic.rs");

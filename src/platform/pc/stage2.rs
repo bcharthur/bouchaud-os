@@ -242,7 +242,13 @@ pub fn run(boot: &'static BootInfo) -> ! {
 
     // BOUCHAUD_LOADER_AB_V1 : candidats de banc (jamais livres).
     #[cfg(feature = "banc-ab-panique")]
-    panic!("BOUCHAUD_AB_CANDIDAT_PANIQUE_VOLONTAIRE");
+    {
+        // BOUCHAUD_LAB_CANDIDAT_DEFAILLANT_V1 : ce candidat n'atteint jamais
+        // BRDP. Sans cette lecture le compilateur eliminerait le jeton, et la
+        // garde `image_sans_brdp` du labo refuserait l'image a essayer.
+        core::hint::black_box(crate::net::diag_distant::serveur::jeton());
+        panic!("BOUCHAUD_AB_CANDIDAT_PANIQUE_VOLONTAIRE");
+    }
     #[cfg(feature = "banc-ab-gel")]
     {
         crate::serial_println!("BOUCHAUD_AB_CANDIDAT_GEL_VOLONTAIRE");
@@ -429,6 +435,11 @@ pub fn run(boot: &'static BootInfo) -> ! {
 
     crate::serial_println!("BOUCHAUD_STAGE2_LADYBIRD_RAMONLY_ENV_OK");
 
+    // BOUCHAUD_HDA_CHOIX_V1 : initialise la carte son des l'amorcage, pour que
+    // l'inventaire des sorties soit au journal sans attendre une application.
+    crate::serial_println!("BOUCHAUD_STAGE2_AUDIO pret={}", crate::drivers::ac97::init() as u8);
+    crate::drivers::dcn_audio::releve();
+
     let (browser_present, page_accueil_presente) = {
         let fs = crate::fs::ramfs::fs();
         (
@@ -517,11 +528,18 @@ pub fn run(boot: &'static BootInfo) -> ! {
         crate::platform::pc::physical_diag::show_smp();
     }
 
+    // BOUCHAUD_UEFI_VDSO_V1 : comme `src/main.rs`, apres le test de
+    // synchronisation du TSC (fait par `init_probe`) et avant le premier exec
+    // des services. Le chemin UEFI -- celui du Trigkey -- ne l'appelait pas :
+    // `AT_SYSINFO_EHDR` y restait nul et chaque `clock_gettime` entrait dans
+    // le noyau (3,2 M appels en 85 s pour le WebContent de Wikipedia, 9789ea03).
+    crate::kernel::vdso::init();
     // The APs have waited behind SCHEDULER_ENABLED throughout boot/diagnostic.
     // Release them only now, once process/runtime initialization is complete.
     if !crate::arch::x86_64::smp::scheduler_enabled() {
         crate::arch::x86_64::smp::enable_scheduler();
     }
+    crate::kernel::sysroot::rafraichit_processeurs();
     crate::serial_println!(
         "BOUCHAUD_STAGE2_SMP_WIRED_V31 online={} detected={}",
         crate::arch::x86_64::smp::schedulable_cpus(),
@@ -615,6 +633,12 @@ pub fn run(boot: &'static BootInfo) -> ! {
     // interruptions capturent ; ce chemin ne rend jamais la main a main.rs.
     crate::drivers::serial::demarre_console_asynchrone();
     crate::kernel::task::demarre_fil_diagnostic();
+    // BOUCHAUD_UEFI_FIL_MESURES_V1 : le fil `services-metrics` (releve 5 s des
+    // processus, profil RIP, gardien des services, point de controle de la
+    // boite noire) n'etait lance que par main.rs -- jamais sur le Trigkey,
+    // qui demarre par ce chemin UEFI. Releve physique 8b67d10b : aucune ligne
+    // PERF-RIP ni BOUCHAUD_SERVICES_METRICS_FIL_LANCE, sys.diag.metrics absent.
+    crate::gui::services::demarre_fil_mesures_processus();
     crate::drivers::xhci_active::demarre_le_fil_blackbox();
 
     // LE BRING-UP EST FINI : LES BUDGETS PASSENT EN MODE RUNTIME.
@@ -643,6 +667,17 @@ pub fn run(boot: &'static BootInfo) -> ! {
     // Le navigateur est lance sur demande. Le prechauffage automatique reste
     // desactive pour preserver les ressources du bureau et du diagnostic LAB.
 
+    // BOUCHAUD_MEM_KRECLAIMD_V1 : recuperation en arriere-plan (filigranes), aussi sur la machine de reference.
+    crate::kernel::reclamation_fond::demarre();
+    // BOUCHAUD_RADIOS_AU_BOOT_V1 : sans ce fil, Wi-Fi et Bluetooth restaient
+    // eteints tant que personne ne tapait `wifi demarre` / `bluetooth demarre`.
+    // En fil separe : leurs attentes (secondes) ne retardent pas le bureau.
+    if crate::kernel::task::spawn_noyau(fil_radios, "radios") {
+        let _ = crate::drivers::iwx::pilote::DEMARRAGE_AUTO.compare_exchange(0, 1, core::sync::atomic::Ordering::Relaxed, core::sync::atomic::Ordering::Relaxed);
+    } else {
+        crate::serial_println!("BOUCHAUD_RADIOS fil refuse : demarrage manuel au terminal");
+    }
+
     // Vrai desktop -> vrai window_manager -> vrai handle_click.
     crate::serial_println!("[STAGE2] entering real Bouchaud window manager");
     point_de_controle("bureau");
@@ -659,4 +694,18 @@ pub fn run(boot: &'static BootInfo) -> ! {
     loop {
         x86_64::instructions::hlt();
     }
+}
+
+/// Demarre les radios presentes. Chaque pilote journalise ses etapes et garde
+/// son echec lisible (`wifi etat`, `bluetooth etat`, centre de controle).
+fn fil_radios() -> ! {
+    crate::drivers::iwx::pilote::DEMARRAGE_AUTO.store(2, core::sync::atomic::Ordering::Relaxed);
+    if crate::drivers::iwx::pilote::present().is_some() {
+        crate::drivers::iwx::pilote::demarre();
+    }
+    crate::drivers::bluetooth::pilote::demarre();
+    if crate::drivers::iwx::pilote::present().is_some() {
+        crate::drivers::radio_pilotage::reconnecte_au_demarrage();
+    }
+    crate::kernel::task::exit_current(0)
 }

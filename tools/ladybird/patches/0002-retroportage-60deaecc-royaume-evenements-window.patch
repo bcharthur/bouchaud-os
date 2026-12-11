@@ -1,0 +1,86 @@
+Sujet: rétroportage amont 60deaecc — envelopper les événements des écouteurs de `window` dans le royaume de la fenêtre
+
+Provenance : commit amont LadybirdBrowser/ladybird 60deaecc90eae49f92883959a6390f1d5783497e
+(PR #11653, Tim Ledbetter, fusionné le 2026-09-08), licence BSD-2-Clause de Ladybird.
+Diff repris à l'identique, test de régression amont compris ; aucune adaptation.
+
+Défaut corrigé : la WindowProxy d'un contexte de navigation est créée une fois,
+dans le royaume du document about:blank initial. Un écouteur de `window`
+enveloppait l'événement dans ce royaume périmé : `event instanceof Event`
+devenait faux pour tous les écouteurs suivants. Effet observé sur le Trigkey et
+sous Linux au même SHA cdfe5f8 : YouTube lève
+`TypeError: Cannot access property "indexOf" on undefined object` dans
+`_onCaptureFocus` (ShadyDOM forcé, `_.Hq(event)` prend l'API « nœud »).
+
+Patch TEMPORAIRE : à retirer à la prochaine montée de l'épingle au-delà de
+60deaecc (fetch.sh le signalera : le patch sera « déjà appliqué »).
+
+diff --git a/Libraries/LibWeb/DOM/EventTarget.cpp b/Libraries/LibWeb/DOM/EventTarget.cpp
+index c57bcea2fd9ad..0b8c59f827e07 100644
+--- a/Libraries/LibWeb/DOM/EventTarget.cpp
++++ b/Libraries/LibWeb/DOM/EventTarget.cpp
+@@ -161,7 +161,7 @@ JS::Completion invoke_event_listener(WebIDL::CallbackType& callback, DOM::Event&
+ {
+     auto& callback_realm = callback.callback->shape().realm();
+     auto this_value = current_target_wrapper(callback_realm, event);
+-    auto& event_realm = this_value ? this_value->realm() : callback_realm;
++    auto& event_realm = this_value ? this_value_realm(callback_realm, this_value) : callback_realm;
+     auto wrapped_event = Bindings::event(event_realm, GC::Ref { event });
+ 
+     return WebIDL::call_user_object_operation(callback, "handleEvent"_utf16_fly_string, this_value.ptr(), { { wrapped_event } });
+@@ -185,7 +185,7 @@ JS::Completion invoke_event_handler(WebIDL::CallbackType& callback, DOM::Event&
+ 
+     auto& callback_realm = callback.callback->shape().realm();
+     auto this_value = current_target_wrapper(callback_realm, event);
+-    auto& event_realm = this_value ? this_value->realm() : callback_realm;
++    auto& event_realm = this_value ? this_value_realm(callback_realm, this_value) : callback_realm;
+     auto wrapped_event = Bindings::event(event_realm, GC::Ref { event });
+ 
+     return WebIDL::invoke_callback(callback, this_value.ptr(), { { wrapped_event } });
+diff --git a/Tests/LibWeb/Text/expected/DOM/Event-wrapper-realm-with-capturing-window-listener.txt b/Tests/LibWeb/Text/expected/DOM/Event-wrapper-realm-with-capturing-window-listener.txt
+new file mode 100644
+index 0000000000000..6cc8d9d6ba6ff
+--- /dev/null
++++ b/Tests/LibWeb/Text/expected/DOM/Event-wrapper-realm-with-capturing-window-listener.txt
+@@ -0,0 +1,2 @@
++keydown: instanceof Event = true, instanceof KeyboardEvent = true, prototype chain ends in Object.prototype = true
++click: instanceof Event = true, instanceof PointerEvent = true, prototype chain ends in Object.prototype = true
+diff --git a/Tests/LibWeb/Text/input/DOM/Event-wrapper-realm-with-capturing-window-listener.html b/Tests/LibWeb/Text/input/DOM/Event-wrapper-realm-with-capturing-window-listener.html
+new file mode 100644
+index 0000000000000..cabfd4b9ab45d
+--- /dev/null
++++ b/Tests/LibWeb/Text/input/DOM/Event-wrapper-realm-with-capturing-window-listener.html
+@@ -0,0 +1,33 @@
++<!DOCTYPE html>
++<textarea id="target"></textarea>
++<script src="../include.js"></script>
++<script>
++    // Events fired by the engine are wrapped when the first listener receives them. A capturing listener on the window
++    // runs first, so the wrapper it triggers must belong to the page's realm rather than the realm the WindowProxy was
++    // created in. Otherwise, every later listener sees prototypes from the wrong realm.
++    test(() => {
++        const target = document.getElementById("target");
++        const results = [];
++
++        window.addEventListener("keydown", () => {}, true);
++        window.addEventListener("click", () => {}, true);
++
++        for (const type of ["keydown", "click"]) {
++            target.addEventListener(type, event => {
++                let chainEnd = event;
++                while (Object.getPrototypeOf(chainEnd) !== null)
++                    chainEnd = Object.getPrototypeOf(chainEnd);
++                results.push(`${type}: instanceof Event = ${event instanceof Event}, `
++                    + `instanceof ${event.constructor.name} = ${event instanceof window[event.constructor.name]}, `
++                    + `prototype chain ends in Object.prototype = ${chainEnd === Object.prototype}`);
++            });
++        }
++
++        target.focus();
++        internals.sendKey(target, "A");
++        target.click();
++
++        for (const result of results)
++            println(result);
++    });
++</script>

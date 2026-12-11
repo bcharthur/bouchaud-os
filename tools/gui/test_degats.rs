@@ -404,3 +404,66 @@ fn metriques_comparent_sparse_a_la_boite_gate0() {
     assert_eq!(pixels, 200);
     assert!(bbox > pixels);
 }
+#[test]
+fn un_degat_qui_touche_le_verre_recompose_toute_la_plaque() {
+    let mut d = Degats::neuf(ecran());
+    let verre = Rect::neuf(100, 0, 600, 30);
+    // Touche le bord de la plaque sans la couvrir : la plaque entiere s'ajoute.
+    d.ajoute(Origine::Curseur, Rect::neuf(90, 10, 20, 20));
+    d.etend_aux(&[verre]);
+    assert!(d.regions().iter().any(|r| r.x <= 100 && r.droite() >= 700 && r.y <= 0 && r.bas() >= 30),
+        "la plaque doit etre couverte : {:?}", d.regions());
+    // Loin de la plaque : rien n'est ajoute.
+    let mut e = Degats::neuf(ecran());
+    e.ajoute(Origine::Curseur, Rect::neuf(500, 500, 20, 20));
+    e.etend_aux(&[verre]);
+    assert_eq!(e.nombre_regions(), 1);
+    // Deja couverte : rien non plus.
+    let mut f = Degats::neuf(ecran());
+    f.ajoute(Origine::Curseur, Rect::neuf(0, 0, 1280, 40));
+    f.etend_aux(&[verre]);
+    assert_eq!(f.nombre_regions(), 1);
+}
+
+#[test]
+fn aucune_region_ne_coupe_une_plaque_de_verre() {
+    let mut d = Degats::neuf(ecran());
+    // Deux plaques qui se touchent, des petits degats a cheval sur chacune.
+    let plaques = [Rect::neuf(300, 600, 600, 90), Rect::neuf(880, 560, 200, 60)];
+    d.ajoute(Origine::Curseur, Rect::neuf(290, 610, 14, 22));
+    d.ajoute(Origine::Curseur, Rect::neuf(870, 600, 14, 22));
+    d.ajoute(Origine::Curseur, Rect::neuf(10, 10, 14, 22));
+    d.etend_aux(&plaques);
+    for r in d.regions() {
+        for z in &plaques {
+            let touche = !r.intersecte(z).vide();
+            let couvre = r.x <= z.x && r.y <= z.y && r.droite() >= z.droite() && r.bas() >= z.bas();
+            assert!(!touche || couvre, "{r:?} coupe {z:?}");
+        }
+    }
+}
+
+#[test]
+fn le_suivi_degrade_l_ancienne_et_la_nouvelle_empreinte() {
+    use gui::degats::Suivi;
+    let a = Rect::neuf(100, 600, 400, 100);
+    let b = Rect::neuf(80, 600, 440, 100);
+    let mut suivi = Suivi::default();
+    let couvre = |d: &Degats, z: Rect| d.regions().iter()
+        .any(|r| r.x <= z.x && r.y <= z.y && r.droite() >= z.droite() && r.bas() >= z.bas());
+    let mut d = Degats::neuf(ecran());
+    suivi.observe(Origine::BarreTaches, Some((1, a)), &mut d);
+    assert!(couvre(&d, a));
+    // Rien ne change : aucun degat.
+    let mut d = Degats::neuf(ecran());
+    suivi.observe(Origine::BarreTaches, Some((1, a)), &mut d);
+    assert!(d.vide());
+    // L'etat change : ancien et nouveau.
+    let mut d = Degats::neuf(ecran());
+    suivi.observe(Origine::BarreTaches, Some((2, b)), &mut d);
+    assert!(couvre(&d, a) && couvre(&d, b));
+    // Le calque disparait : son ancienne place est repeinte.
+    let mut d = Degats::neuf(ecran());
+    suivi.observe(Origine::BarreTaches, None, &mut d);
+    assert!(couvre(&d, b));
+}

@@ -474,6 +474,27 @@ pub enum Action {
     Proprietes,
     VueGrille,
     VueListe,
+    /// BOUCHAUD_FICHIERS_ECRITURE_V1 : creer dans le dossier courant, supprimer
+    /// l'element vise (un dossier doit etre vide).
+    NouveauDossier,
+    NouveauFichier,
+    Supprimer,
+}
+
+/// Premier nom libre : « base », puis « base 2 », « base 3 »... La casse
+/// compte comme dans le RAMFS (noms exacts).
+pub fn nom_libre(base: &str, existants: &[&str]) -> String {
+    if !existants.contains(&base) {
+        return base.into();
+    }
+    let mut n = 2usize;
+    loop {
+        let candidat = alloc::format!("{} {}", base, n);
+        if !existants.contains(&candidat.as_str()) {
+            return candidat;
+        }
+        n += 1;
+    }
 }
 
 /// Les entrees du menu, selon ce qui est sous le pointeur.
@@ -481,10 +502,11 @@ pub enum Action {
 /// fichier vise s'edite dans Notes ([`editable_dans_notes`]).
 pub fn actions(sur_element: bool, dossier: bool, texte: bool) -> &'static [Action] {
     match (sur_element, dossier, texte) {
-        (true, true, _) => &[Action::Ouvrir, Action::CopierChemin, Action::Proprietes],
-        (true, false, true) => &[Action::OuvrirNotes, Action::CopierChemin, Action::Proprietes],
-        (true, false, false) => &[Action::CopierChemin, Action::Proprietes],
-        (false, _, _) => &[Action::VueGrille, Action::VueListe, Action::CopierChemin],
+        (true, true, _) => &[Action::Ouvrir, Action::CopierChemin, Action::Proprietes, Action::Supprimer],
+        (true, false, true) => &[Action::OuvrirNotes, Action::CopierChemin, Action::Proprietes, Action::Supprimer],
+        (true, false, false) => &[Action::CopierChemin, Action::Proprietes, Action::Supprimer],
+        (false, _, _) => &[Action::NouveauDossier, Action::NouveauFichier, Action::VueGrille,
+                           Action::VueListe, Action::CopierChemin],
     }
 }
 
@@ -507,6 +529,9 @@ pub const fn libelle_action(a: Action, sur_element: bool) -> &'static str {
         Action::Proprietes => "Propri\u{e9}t\u{e9}s",
         Action::VueGrille => "Afficher en grille",
         Action::VueListe => "Afficher en liste",
+        Action::NouveauDossier => "Nouveau dossier",
+        Action::NouveauFichier => "Nouveau fichier",
+        Action::Supprimer => "Supprimer",
     }
 }
 

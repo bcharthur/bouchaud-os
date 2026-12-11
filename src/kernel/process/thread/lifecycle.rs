@@ -1187,6 +1187,11 @@ pub fn tue_processus(pid: u32, code: i32) {
             ));
             // Le pere d'un fils vfork condamne ne peut reprendre que
             // lorsque le fil de retraite a constate l'extinction du fils.
+            // Les verrous d'enregistrement meurent avec leur detenteur, ici
+            // comme a la sortie volontaire. Sans cela, fermer la fenetre du
+            // navigateur laissait sa base SQL verrouillee : chaque relance
+            // mourait sur « database is locked » jusqu'au redemarrage.
+            crate::kernel::abi::verrous::libere_processus(pid);
             // BOUCHAUD_DESCRIPTEURS_A_LA_MORT_V1 : meme regle qu'une sortie
             // volontaire -- fermer avant de prevenir le parent.
             ferme_descripteurs(&process);

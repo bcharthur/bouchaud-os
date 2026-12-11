@@ -127,18 +127,6 @@ fn une_barre_reste_dans_l_ecran() {
 
 // ─── Ombre portee ──────────────────────────────────────────────────────────
 
-/// L'ombre DECALEE du menu Demarrer : `draw_menu` peint une copie du cadre
-/// translatee vers le bas et la droite.
-#[test]
-fn l_empreinte_du_menu_deborde_en_bas_et_a_droite() {
-    let cadre = Rect::neuf(100, 100, 200, 150);
-    let empreinte = empreinte_avec_ombre(cadre);
-    assert_eq!(empreinte.x, cadre.x, "l'ombre du menu ne deborde pas a gauche");
-    assert_eq!(empreinte.y, cadre.y, "ni en haut");
-    assert_eq!(empreinte.droite(), cadre.droite() + DEBORD_OMBRE as i64);
-    assert_eq!(empreinte.bas(), cadre.bas() + DEBORD_OMBRE as i64);
-}
-
 /// L'ombre d'une FENETRE est un anneau : `paint_window_shape` peint
 /// `SHADOW_EXTENT` contours AUTOUR du cadre. Elle deborde donc des QUATRE
 /// cotes, et un degat qui ne l'ajouterait qu'en bas et a droite laisserait
@@ -181,10 +169,20 @@ fn un_cadre_vide_n_a_pas_d_ombre_de_fenetre() {
     assert!(empreinte_fenetre_peinte(Rect::neuf(10, 10, 0, 50)).vide());
 }
 
+/// Un menu ferme laissait son ombre a gauche et en haut : son degat ne la
+/// comptait qu'en bas et a droite. Son empreinte est celle d'une fenetre.
 #[test]
-fn un_cadre_vide_n_a_pas_d_ombre() {
-    assert!(empreinte_avec_ombre(Rect::default()).vide());
-    assert!(empreinte_avec_ombre(Rect::neuf(10, 10, 0, 50)).vide());
+fn le_degat_du_menu_couvre_son_ombre_en_haut_et_a_gauche() {
+    let empreinte = empreinte_fenetre_peinte(menu());
+    assert_eq!(empreinte.x, menu().x - DEBORD_OMBRE as i32);
+    assert_eq!(empreinte.y, menu().y - DEBORD_OMBRE as i32);
+}
+
+#[test]
+fn le_degat_du_menu_couvre_son_ombre_en_bas_et_a_droite() {
+    let empreinte = empreinte_fenetre_peinte(menu());
+    assert_eq!(empreinte.droite(), menu().droite() + DEBORD_OMBRE as i64);
+    assert_eq!(empreinte.bas(), menu().bas() + DEBORD_OMBRE as i64);
 }
 
 // ─── Survol du menu ────────────────────────────────────────────────────────

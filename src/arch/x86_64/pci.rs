@@ -318,6 +318,24 @@ pub fn find_nvme() -> Option<PciDevice> {
     trouve
 }
 
+/// BOUCHAUD_LAB_NVME_V1 : le controleur NVMe de rang `rang`, dans l'ordre du
+/// parcours. Une machine peut en porter plusieurs.
+pub fn nvme_de_rang(rang: usize) -> Option<PciDevice> {
+    let mut vus = 0;
+    let mut trouve = None;
+    parcours(&mut |d| {
+        if est_nvme(d.class, d.subclass, d.prog_if) {
+            if vus == rang {
+                trouve = Some(*d);
+                return false;
+            }
+            vus += 1;
+        }
+        true
+    });
+    trouve
+}
+
 /// Compte les peripheriques PCI presents, PONTS COMPRIS.
 // BOUCHAUD_PCI_COMPTE_FIXE_V1
 //
@@ -419,6 +437,18 @@ pub fn find_audio() -> Option<PciDevice> {
         true
     });
     trouve
+}
+
+/// Tous les controleurs Intel HDA : il y en a souvent deux (HDMI et prise).
+pub fn liste_hda() -> alloc::vec::Vec<PciDevice> {
+    let mut trouves = alloc::vec::Vec::new();
+    parcours(&mut |d| {
+        if d.class == 0x04 && d.subclass == 0x03 {
+            trouves.push(*d);
+        }
+        true
+    });
+    trouves
 }
 
 /// Ligne d'interruption affectee au peripherique (registre 0x3C).

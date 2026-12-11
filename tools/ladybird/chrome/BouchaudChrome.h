@@ -165,29 +165,32 @@ inline constexpr size_t onglets_max = 12;
 inline constexpr int page_origin_y() { return toolbar_height + onglets_hauteur; }
 
 // Couleurs XRGB8888 (l'octet de poids fort est ignore par le compositeur).
-inline constexpr u32 color_toolbar = 0x00'23'27'2b;
-inline constexpr u32 color_toolbar_edge = 0x00'11'13'15;
-inline constexpr u32 color_button = 0x00'3a'40'46;
-inline constexpr u32 color_button_off = 0x00'2b'2f'34;
-inline constexpr u32 color_field = 0x00'ff'ff'ff;
-inline constexpr u32 color_field_idle = 0x00'e3'e6'ea;
-inline constexpr u32 color_field_text = 0x00'16'1a'1e;
-// Selection du champ d'adresse : bleu pale, texte inchange. C'est la convention
-// des champs clairs, et cela evite de dependre de la couleur du texte -- que
-// `tools/ladybird/chrome/modernise-v15.py` reecrit pour passer au rendu Skia.
-inline constexpr u32 color_field_selection = 0x00'ac'ce'f7;
-inline constexpr u32 color_glyph = 0x00'e8'ea'ed;
-inline constexpr u32 color_glyph_off = 0x00'6b'71'78;
-inline constexpr u32 color_secure = 0x00'1e'8e'3e;
-inline constexpr u32 color_insecure = 0x00'c5'39'29;
+//
+// BOUCHAUD_CHROME_WACOS_V1 : la palette sombre de WacOS, celle de la fenetre
+// Reglages -- barre d'outils, capsules de verre, champ d'adresse en pilule.
+inline constexpr u32 color_toolbar = 0x00'2b'2a'2e;
+inline constexpr u32 color_toolbar_edge = 0x00'16'15'18;
+inline constexpr u32 color_button = 0x00'45'44'4a;
+inline constexpr u32 color_button_off = 0x00'35'34'39;
+inline constexpr u32 color_field = 0x00'1c'1c'1f;
+inline constexpr u32 color_field_idle = 0x00'3b'3a'40;
+inline constexpr u32 color_field_text = 0x00'ec'ec'ee;
+// Selection du champ d'adresse : bleu sombre, texte inchange.
+inline constexpr u32 color_field_selection = 0x00'2f'5b'99;
+/// Anneau du champ quand il a le clavier (bleu d'accent).
+inline constexpr u32 color_focus = 0x00'0a'6c'd0;
+inline constexpr u32 color_glyph = 0x00'ec'ec'ee;
+inline constexpr u32 color_glyph_off = 0x00'98'98'9d;
+inline constexpr u32 color_secure = 0x00'30'd1'58;
+inline constexpr u32 color_insecure = 0x00'ff'45'3a;
 inline constexpr u32 color_page_backdrop = 0x00'ff'ff'ff;
 /// Etoile des favoris : doree quand l'adresse est mise de cote.
 inline constexpr u32 color_favori = 0x00'f5'a6'23;
 
 // BOUCHAUD_CHROME_V19_CALQUES : les surfaces flottantes.
-inline constexpr u32 color_calque_fond = 0x00'23'27'2b;
-inline constexpr u32 color_calque_bord = 0x00'11'13'15;
-inline constexpr u32 color_calque_texte = 0x00'e8'ea'ed;
+inline constexpr u32 color_calque_fond = 0x00'2c'2c'31;
+inline constexpr u32 color_calque_bord = 0x00'4a'4a'50;
+inline constexpr u32 color_calque_texte = 0x00'ec'ec'ee;
 
 /// Hauteur d'une ligne de texte d'interface, celle que Skia recoit en V15.
 inline constexpr int ui_text_height = 22;
@@ -625,6 +628,7 @@ struct ImagePage {
 struct State {
     BouchaudTransport::Sortie<> sortie_gui;
     bool trame_a_republier { false };
+    bool fermeture_volontaire { false };
     // Descripteurs et geometrie fournis par le gestionnaire de fenetres.
     int gui_fd { -1 };
     int surface_fd { -1 };
@@ -864,6 +868,9 @@ struct State {
     u64 chrome_full_frames { 0 };
     u64 chrome_partial_frames { 0 };
     u64 chrome_toolbar_frames { 0 };
+    u64 chrome_chargement_frames { 0 };
+    /// La bande de chargement attend une recomposition (BOUCHAUD_ATELIER2_CHARGEMENT_BANDE).
+    bool chargement_en_attente { false };
     u64 page_frames { 0 };
     u64 chrome_pixels_written { 0 };
     u64 published_frames { 0 };
@@ -1151,10 +1158,10 @@ inline void log_render_stats_if_due()
     auto& s = state();
     if (s.published_frames == 0 || (s.published_frames % 16) != 0)
         return;
-    outln("[ladybird-bouchaud] M11_RENDER_STATS full={} partiel={} toolbar={} page={} "
+    outln("[ladybird-bouchaud] M11_RENDER_STATS full={} partiel={} toolbar={} chargement={} page={} "
           "sans_effet={} pixels={} tampons={} liberations={} attentes={} rejeu_px={}",
         s.chrome_full_frames, s.chrome_partial_frames, s.chrome_toolbar_frames,
-        s.page_frames, s.page_frames_sans_effet, s.chrome_pixels_written,
+        s.chrome_chargement_frames, s.page_frames, s.page_frames_sans_effet, s.chrome_pixels_written,
         s.tampons.nombre, s.tampons_liberations, s.tampons_attentes, s.tampons_rejeu_px);
 }
 
@@ -1244,7 +1251,10 @@ inline Optional<Canvas> mapped_surface()
     // Tous les tampons offerts, dans le meme mappage : le tampon `t` commence
     // a `t * pas * hauteur` (BOUCHAUD_GUI_SURFACE_DEUX_TAMPONS_V1).
     auto offerts = static_cast<size_t>(s.tampons_offerts == 2 ? 2 : 1);
-    auto bytes = stride_bytes * height_rows * offerts;
+    auto const octets_tampon = stride_bytes * height_rows;
+    if (octets_tampon > SIZE_MAX / offerts)
+        return {};
+    auto bytes = octets_tampon * offerts;
     if (bytes == 0)
         return {};
     if (!s.surface_mapping) {
@@ -1264,48 +1274,45 @@ inline Optional<Canvas> mapped_surface()
     auto const arriere = s.tampons.nombre == 2 ? s.tampons.arriere : 0;
     if (arriere < 0)
         return {};
-    auto const octets_tampon = stride_bytes * height_rows;
     return Canvas { s.surface_mapping + static_cast<size_t>(arriere) * octets_tampon,
         s.surface_width, s.surface_height, s.surface_stride };
 }
 
-/// BOUCHAUD_GUI_SURFACE_DEUX_TAMPONS_V1 : avant toute peinture, choisit le
-/// tampon arriere et y rejoue depuis la face ce que la derniere trame a
-/// publie. Faux s'il faut attendre une `Liberation` -- rien n'est alors ecrit.
-/// En V1, toujours vrai et sans effet.
+/// Reserve le tampon avant de calculer le plan, qui avance le suivi de page.
 inline bool prepare_arriere()
 {
     auto& s = state();
-    if (s.tampons.nombre != 2)
+    if (s.tampons.choisit() >= 0)
         return true;
-    auto const t = s.tampons.choisit();
-    if (t < 0) {
-        ++s.tampons_attentes;
-        return false;
-    }
-    auto canvas_or_error = mapped_surface();
-    if (!canvas_or_error.has_value())
-        return false;
-    auto r = s.tampons.rejeu(t, s.surface_width, s.surface_height);
-    if (r.vide() || s.tampons.face < 0)
-        return true;
+    ++s.tampons_attentes;
+    return false;
+}
+
+/// Le mappage a reussi. Eviter la copie face-arriere lorsque la peinture
+/// qui suit reecrit integralement le rectangle en retard (scroll notamment).
+inline void rejoue_arriere(BouchaudDegat::Rect reecrit)
+{
+    auto& s = state();
+    auto const t = s.tampons.arriere;
+    auto r = s.tampons.rejeu(t, s.surface_width, s.surface_height, reecrit);
     // Une seule fois par preparation : une annonce ratee laisse ce tampon
     // arriere, et ce qui y est peint ne doit pas etre ecrase (test_tampons).
     s.tampons.rejeu_fait(t);
+    if (r.vide())
+        return;
     auto const pas = static_cast<size_t>(s.surface_stride);
     auto const octets_tampon = pas * static_cast<size_t>(s.surface_alloc_height);
     auto const* face = s.surface_mapping + static_cast<size_t>(s.tampons.face) * octets_tampon;
     auto* arriere = s.surface_mapping + static_cast<size_t>(t) * octets_tampon;
-    auto const x0 = clamp(r.x, 0, s.surface_alloc_width);
-    auto const y0 = clamp(r.y, 0, s.surface_alloc_height);
-    auto const x1 = clamp(r.x + r.w, x0, s.surface_alloc_width);
-    auto const y1 = clamp(r.y + r.h, y0, s.surface_alloc_height);
-    for (int y = y0; y < y1; ++y) {
-        auto const decalage = static_cast<size_t>(y) * pas + static_cast<size_t>(x0) * 4;
-        memcpy(arriere + decalage, face + decalage, static_cast<size_t>(x1 - x0) * 4);
-    }
-    s.tampons_rejeu_px += static_cast<u64>(x1 - x0) * static_cast<u64>(y1 - y0);
-    return true;
+    r = r.intersecte({ 0, 0, s.surface_alloc_width, s.surface_alloc_height });
+    BouchaudTampons::pour_chaque_bande(r, reecrit, [&](auto bande) {
+        auto const octets = static_cast<size_t>(bande.w) * 4;
+        for (int y = bande.y; y < bande.y + bande.h; ++y) {
+            auto const decalage = static_cast<size_t>(y) * pas + static_cast<size_t>(bande.x) * 4;
+            memcpy(arriere + decalage, face + decalage, octets);
+        }
+        s.tampons_rejeu_px += static_cast<u64>(bande.w) * bande.h;
+    });
 }
 
 inline void fill_rect(Canvas const& canvas, int x, int y, int w, int h, u32 color)
@@ -1318,6 +1325,50 @@ inline void fill_rect(Canvas const& canvas, int x, int y, int w, int h, u32 colo
         auto* pixels = canvas.row(row_index);
         for (int column = x0; column < x1; ++column)
             pixels[column] = color;
+    }
+}
+
+/// Rectangle aux coins arrondis, bords lisses. Les pixels du coin se melangent
+/// a ce qui est deja peint : le fond se peint donc toujours avant la forme.
+inline void fill_arrondi(Canvas const& canvas, int x, int y, int w, int h, int rayon, u32 color)
+{
+    auto const r = max(0, min(rayon, min(w, h) / 2));
+    fill_rect(canvas, x, y + r, w, h - 2 * r, color);
+    for (int j = 0; j < r; ++j) {
+        fill_rect(canvas, x + r, y + j, w - 2 * r, 1, color);
+        fill_rect(canvas, x + r, y + h - 1 - j, w - 2 * r, 1, color);
+        for (int i = 0; i < r; ++i) {
+            // Couverture du pixel par le quart de disque, sur 4 x 4 points.
+            int dedans = 0;
+            for (int sy = 0; sy < 4; ++sy) {
+                for (int sx = 0; sx < 4; ++sx) {
+                    auto const dx = 8 * (r - i) - 2 * sx - 1;
+                    auto const dy = 8 * (r - j) - 2 * sy - 1;
+                    if (dx * dx + dy * dy <= 64 * r * r)
+                        ++dedans;
+                }
+            }
+            if (dedans == 0)
+                continue;
+            int const xs[2] = { x + i, x + w - 1 - i };
+            int const ys[2] = { y + j, y + h - 1 - j };
+            for (auto py : ys) {
+                if (py < 0 || py >= canvas.height)
+                    continue;
+                for (auto px : xs) {
+                    if (px < 0 || px >= canvas.width)
+                        continue;
+                    auto& pixel = canvas.row(py)[px];
+                    u32 melange = 0;
+                    for (int decalage = 0; decalage <= 16; decalage += 8) {
+                        auto const dessus = (color >> decalage) & 0xff;
+                        auto const dessous = (pixel >> decalage) & 0xff;
+                        melange |= ((dessus * dedans + dessous * (16 - dedans)) / 16) << decalage;
+                    }
+                    pixel = melange;
+                }
+            }
+        }
     }
 }
 
@@ -1787,14 +1838,9 @@ inline void draw_onglets(Canvas const& canvas)
             continue;
 
         auto const est_actif = rang == actif;
-        fill_rect(canvas, boite.x, boite.y + 2, boite.w - 2, boite.h - 2,
-            est_actif ? color_button : color_button_off);
-        if (est_actif) {
-            // Un trait clair sur l'arete haute : c'est ce qui distingue
-            // l'onglet actif au premier coup d'oeil, meme en vision
-            // peripherique, la ou deux gris proches ne se distinguent pas.
-            fill_rect(canvas, boite.x + 1, boite.y + 7, 2, boite.h - 12, color_glyph); // onglet actif, PAS une seconde barre de chargement
-        }
+        // Une pilule par onglet ; l'active est nettement plus claire.
+        fill_arrondi(canvas, boite.x + 2, boite.y + 3, boite.w - 4, boite.h - 7,
+            (boite.h - 7) / 2, est_actif ? color_button : color_button_off);
 
         auto const fermeture = boite_fermeture_onglet(static_cast<int>(rang));
         auto const reserve = fermeture.vide() ? calque_marge : (fermeture.w + 2 * calque_marge);
@@ -1829,11 +1875,42 @@ inline void draw_onglets(Canvas const& canvas)
 
     auto const plus = boite_nouvel_onglet();
     if (!plus.vide()) {
-        fill_rect(canvas, plus.x, plus.y + 2, plus.w, plus.h - 2, color_button_off);
+        fill_arrondi(canvas, plus.x + 2, plus.y + 3, plus.w - 4, plus.h - 7,
+            (plus.h - 7) / 2, color_button_off);
         auto const centre_x = plus.x + plus.w / 2;
         auto const centre_y = plus.y + onglets_hauteur / 2;
         fill_rect(canvas, centre_x - 5, centre_y, 11, 1, color_glyph);
         fill_rect(canvas, centre_x, centre_y - 5, 1, 11, color_glyph);
+    }
+}
+
+/// BOUCHAUD_P19_LOADING_UNIFIED_V1 : indicateur UNIQUE sous l'URL. Segment
+/// indetermine : sans octets totaux, on n'invente PAS un pourcentage.
+///
+/// BOUCHAUD_ATELIER2_CHARGEMENT_BANDE : peint SEULEMENT sa bande (2 lignes sous
+/// le champ d'adresse), fond compris. Appele par `draw_toolbar` (recomposition
+/// complete) et par `compose_chargement_seul` (le segment avance, rien d'autre
+/// ne change).
+inline void draw_chargement(Canvas const& canvas)
+{
+    auto& s = state();
+    s.chargement_en_attente = false;
+    auto const field_x = address_field_x();
+    auto const field_w = address_field_width();
+    auto const* onglet = onglet_de_la_page(page_active());
+    auto const& suivi = onglet ? onglet->chargement : s.chargement_initial;
+    if (field_w <= 30)
+        return;
+    fill_rect(canvas, field_x, toolbar_height - 3, field_w, 2, color_toolbar);
+    if (suivi.actif()) {
+        auto const segment = BouchaudChargement::segment_indetermine(s.chargement_horloge, field_w);
+        if (segment.droite > segment.gauche)
+            fill_rect(canvas, field_x + segment.gauche, toolbar_height - 3,
+                segment.droite - segment.gauche, 2,
+                suivi.signale_rafale(s.chargement_horloge) || suivi.lent(s.chargement_horloge)
+                    ? 0x00f59e0bu : 0x003b82f6u);
+    } else if (suivi.affiche_fin(s.chargement_horloge)) {
+        fill_rect(canvas, field_x, toolbar_height - 3, field_w, 2, 0x0022c55eu);
     }
 }
 
@@ -1844,9 +1921,16 @@ inline void draw_toolbar(Canvas const& canvas)
     fill_rect(canvas, 0, 0, canvas.width, toolbar_height, color_toolbar);
     fill_rect(canvas, 0, toolbar_height - 1, canvas.width, 1, color_toolbar_edge);
 
+    // Reculer et avancer partagent une capsule ; recharger a la sienne.
+    auto const gauche = back_button();
+    auto const droite = forward_button();
+    fill_arrondi(canvas, gauche.x, button_top, droite.x + droite.width - gauche.x, button_height,
+        button_height / 2, color_button_off);
+    fill_rect(canvas, droite.x - button_gap / 2, button_top + 6, 1, button_height - 12, color_button);
+    fill_arrondi(canvas, reload_button().x, button_top, reload_button().width, button_height,
+        button_height / 2, color_button_off);
+
     auto draw_button = [&](Button const& button, bool active) {
-        fill_rect(canvas, button.x, button_top, button.width, button_height,
-            active ? color_button : color_button_off);
         auto icon_x = button.x + (button.width - BouchaudChromeV15Assets::ICON_SIZE) / 2;
         auto icon_y = button_top + (button_height - BouchaudChromeV15Assets::ICON_SIZE) / 2;
         auto const* icon = BouchaudChromeV15Assets::BACK;
@@ -1866,17 +1950,20 @@ inline void draw_toolbar(Canvas const& canvas)
 
     auto field_x = address_field_x();
     auto field_w = address_field_width();
-    fill_rect(canvas, field_x, button_top, field_w, button_height,
+    if (s.address_focused)
+        fill_arrondi(canvas, field_x - 2, button_top - 2, field_w + 4, button_height + 4,
+            button_height / 2 + 2, color_focus);
+    fill_arrondi(canvas, field_x, button_top, field_w, button_height, button_height / 2,
         s.address_focused ? color_field : color_field_idle);
 
     // Pastille de securite : verte pour https, rouge sinon. Elle ne prouve rien
     // de plus que le schema — la chaine, elle, est verifiee par RequestServer.
-    fill_rect(canvas, field_x + 4, button_top + 6, 4, button_height - 12,
+    fill_arrondi(canvas, field_x + 7, button_top + button_height / 2 - 3, 6, 6, 3,
         s.secure ? color_secure : color_insecure);
 
-    auto text_x = field_x + 14;
+    auto text_x = field_x + 19;
     auto text_y = button_top + 3;
-    auto available = field_w - 20;
+    auto available = field_w - 32;
 
     StringBuilder builder;
     for (auto byte : s.address.texte)
@@ -1952,25 +2039,7 @@ inline void draw_toolbar(Canvas const& canvas)
 
     draw_favori(canvas);
 
-    // BOUCHAUD_P19_LOADING_UNIFIED_V1 : indicateur UNIQUE sous l'URL.
-    // Segment indetermine : sans octets totaux, on n'invente PAS un pourcentage.
-    auto const* onglet = onglet_de_la_page(page_active());
-    auto const& suivi = onglet ? onglet->chargement : s.chargement_initial;
-    if (field_w > 30 && suivi.actif()) {
-        auto const largeur = max(12, field_w / 5);
-        auto const periode = static_cast<uint64_t>(field_w + largeur);
-        auto const avance = static_cast<int>((s.chargement_horloge * 7u) % periode);
-        auto const debut = avance - largeur;
-        auto const gauche = max(0, debut);
-        auto const droite = min(field_w, avance);
-        if (droite > gauche)
-            fill_rect(canvas, field_x + gauche, toolbar_height - 3,
-                droite - gauche, 2,
-                suivi.signale_rafale(s.chargement_horloge) || suivi.lent(s.chargement_horloge)
-                    ? 0x00f59e0bu : 0x003b82f6u);
-    } else if (field_w > 30 && suivi.affiche_fin(s.chargement_horloge)) {
-        fill_rect(canvas, field_x, toolbar_height - 3, field_w, 2, 0x0022c55eu);
-    }
+    draw_chargement(canvas);
 }
 
 /// Tout ce que le chrome peint au-dessus de la page : barre et onglets.
@@ -2634,11 +2703,12 @@ inline bool compose_page(BouchaudDegat::Rect degat)
     // et grandit de ce que le chrome ajoute par-dessus : la barre d'outils si
     // elle est repeinte, la surface entiere sur une trame complete.
     auto publie = plan.publie;
+    // Chaque pixel de plan.publie sera efface ou copie depuis la page.
+    rejoue_arriere(plan.publie);
 
-    // La barre d'outils ne bouge pas quand la page bouge. Sur une trame
-    // complete -- premiere trame, fenetre redimensionnee -- la surface a cesse
-    // de la porter et il faut la repeindre.
-    if (plan.complet) {
+    // Un scroll peut endommager toute la page sans toucher le chrome.
+    // Repeindre la barre si la surface a ete invalidee ou si la barre a change.
+    if (plan.reconstruit_surface) {
         draw_chrome(canvas);
         // Elle vient d'etre repeinte : une recomposition de chrome en attente
         // serait redondante.
@@ -2745,6 +2815,7 @@ inline bool compose_toolbar_only()
     if (!canvas_or_error.has_value())
         return false;
     auto canvas = canvas_or_error.release_value();
+    rejoue_arriere({});
     draw_chrome(canvas);
 
     send_handshake();
@@ -2752,6 +2823,32 @@ inline bool compose_toolbar_only()
     auto damage_height = min(page_origin_y(), s.surface_height);
     s.chrome_pixels_written += static_cast<u64>(s.surface_width) * static_cast<u64>(damage_height);
     send_frame_ready({ 0, 0, s.surface_width, damage_height });
+    return true;
+}
+
+/// BOUCHAUD_ATELIER2_CHARGEMENT_BANDE : le segment de chargement avance, rien
+/// d'autre dans le chrome n'a change : on ne repeint et ne publie que sa bande
+/// (deux lignes sous le champ d'adresse), pas la barre et les onglets entiers.
+inline bool compose_chargement_seul()
+{
+    auto& s = state();
+    if (s.surface_fd < 0 || s.gui_fd < 0 || s.surface_width <= 0 || s.surface_height <= 0)
+        return false;
+    if (address_field_width() <= 30) {
+        s.chargement_en_attente = false;
+        return false;
+    }
+    if (!prepare_arriere())
+        return false; // reste en attente : `tick` reessaiera
+    auto canvas_or_error = mapped_surface();
+    if (!canvas_or_error.has_value())
+        return false;
+    auto canvas = canvas_or_error.release_value();
+    draw_chargement(canvas);
+    send_handshake();
+    ++s.chrome_chargement_frames;
+    s.chrome_pixels_written += static_cast<u64>(address_field_width()) * 2u;
+    send_frame_ready({ address_field_x(), toolbar_height - 3, address_field_width(), 2 });
     return true;
 }
 
@@ -4692,11 +4789,14 @@ inline void tick()
     ++s.chargement_horloge; // horloge GUI, aucun repaint de page force
     auto const* actif = onglet_de_la_page(page_active());
     auto const& suivi = actif ? actif->chargement : s.chargement_initial;
+    // Le segment avance a 15 fps, mais il ne coute plus que sa bande
+    // (BOUCHAUD_ATELIER2_CHARGEMENT_BANDE) : plus de barre ni d'onglets entiers
+    // recomposes pour deux lignes de pixels.
     if (suivi.actif() && s.chargement_horloge % 4 == 0)
-        request_chrome_frame(); // 15 fps maximum, chrome uniquement
+        s.chargement_en_attente = true;
     if (suivi.phase == BouchaudChargement::Phase::Termine
         && s.chargement_horloge == suivi.fin_tick + BouchaudChargement::TICKS_FADE)
-        request_chrome_frame(); // efface la bande de succes apres 224 ms
+        s.chargement_en_attente = true; // efface la bande de succes apres 224 ms
 
     // BOUCHAUD_CHROME_V19_CALQUES
     //
@@ -4728,8 +4828,12 @@ inline void tick()
         return;
     }
 
-    if (s.chrome_frames_pending <= 0)
+    if (s.chrome_frames_pending <= 0) {
+        // Rien d'autre que la bande de chargement n'a change.
+        if (s.chargement_en_attente)
+            compose_chargement_seul();
         return;
+    }
 
     --s.chrome_frames_pending;
     compose_toolbar_only();

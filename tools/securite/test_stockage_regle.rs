@@ -292,3 +292,87 @@ fn registre_plein_est_ambigu() {
     }
     assert!(r.ambigu());
 }
+
+// --- BOUCHAUD_LAB_NVME_V1 : le systeme de developpement installe -------------
+
+fn nvme_installe(support: Support, identite: Identite, classe: Classe) -> Verdict {
+    verdict_politique(Politique::NvmeInstalle, support, identite, false, classe)
+}
+
+#[test]
+fn lab_nvme_n_ecrit_que_sur_le_disque_autorise() {
+    assert_eq!(nvme_installe(Support::Nvme, Identite::Autorisee, Classe::Ecriture), Verdict::Permis);
+    assert_eq!(
+        nvme_installe(Support::Nvme, Identite::Etrangere, Classe::Ecriture),
+        Verdict::Refuse(Raison::SupportNonAutorise)
+    );
+    assert_eq!(
+        nvme_installe(Support::Nvme, Identite::Inconnue, Classe::Ecriture),
+        Verdict::Refuse(Raison::IdentiteIncertaine)
+    );
+    assert!(!verdict_politique(Politique::NvmeInstalle, Support::Nvme, Identite::Autorisee, true, Classe::Ecriture).permis());
+}
+
+#[test]
+fn lab_nvme_refuse_ata_et_toute_cle_usb_meme_reconnue() {
+    for id in [Identite::Autorisee, Identite::Etrangere, Identite::Inconnue] {
+        assert!(!nvme_installe(Support::Ata, id, Classe::Ecriture).permis());
+        assert!(!nvme_installe(Support::Usb, id, Classe::Ecriture).permis());
+    }
+}
+
+#[test]
+fn lab_nvme_ne_formate_ni_n_efface_jamais() {
+    for support in [Support::Ata, Support::Nvme, Support::Usb] {
+        assert_eq!(
+            nvme_installe(support, Identite::Autorisee, Classe::Interdite),
+            Verdict::Refuse(Raison::CommandeInterdite)
+        );
+        assert!(nvme_installe(support, Identite::Inconnue, Classe::SansEffet).permis());
+    }
+}
+
+#[test]
+fn les_autres_politiques_ne_changent_pas() {
+    for support in [Support::Ata, Support::Nvme, Support::Usb] {
+        for classe in [Classe::SansEffet, Classe::Ecriture, Classe::Interdite] {
+            for id in [Identite::Autorisee, Identite::Etrangere, Identite::Inconnue] {
+                assert!(verdict_politique(Politique::Libre, support, id, false, classe).permis());
+                assert_eq!(
+                    verdict_politique(Politique::CleUsb, support, id, false, classe),
+                    verdict(true, support, id, false, classe)
+                );
+            }
+        }
+    }
+}
+
+fn champ(texte: &str) -> [u8; SERIE_NVME_OCTETS] {
+    let mut c = [b' '; SERIE_NVME_OCTETS];
+    c[..texte.len()].copy_from_slice(texte.as_bytes());
+    c
+}
+
+#[test]
+fn le_numero_de_serie_est_compare_exactement() {
+    let a = Some("BO_INTERNE");
+    assert_eq!(identite_nvme(&champ("BO_INTERNE"), a), Identite::Autorisee);
+    assert_eq!(identite_nvme(&champ("   BO_INTERNE"), a), Identite::Autorisee);
+    for autre in ["BO_INTERN", "BO_INTERNE2", "bo_interne", "TEMOIN"] {
+        assert_eq!(identite_nvme(&champ(autre), a), Identite::Etrangere, "{autre}");
+    }
+    assert_eq!(identite_nvme(&champ(""), a), Identite::Inconnue);
+    assert_eq!(identite_nvme(&[0u8; 20], a), Identite::Inconnue);
+    assert_eq!(identite_nvme(b"court", a), Identite::Inconnue);
+    // Sans numero grave, rien n'est autorise.
+    assert_eq!(identite_nvme(&champ("BO_INTERNE"), None), Identite::Etrangere);
+}
+
+#[test]
+fn un_numero_grave_mal_forme_n_autorise_rien() {
+    assert_eq!(serie_autorisee(Some("BO_INTERNE")), Some("BO_INTERNE"));
+    for mauvais in ["", " BO", "BO ", "123456789012345678901", "a\nb", "é"] {
+        assert_eq!(serie_autorisee(Some(mauvais)), None, "{mauvais:?}");
+    }
+    assert_eq!(serie_autorisee(None), None);
+}

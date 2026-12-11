@@ -13,11 +13,17 @@ pub mod autorun;
 pub mod navigateur;
 #[path = "memory/page_cache.rs"]
 pub mod clean_page_cache;
+pub mod etat_systeme;
 #[path = "memory/readahead.rs"]
 pub mod readahead;
 /// Prechauffage du cache de pages propres pour le navigateur.
 #[path = "memory/prechauffage.rs"]
 pub mod prechauffage;
+/// Politique pure et fil de recuperation en arriere-plan (filigranes a la kswapd).
+#[path = "memory/reclamation_politique.rs"]
+pub mod reclamation_politique;
+#[path = "memory/reclamation_fond.rs"]
+pub mod reclamation_fond;
 #[path = "memory/frame_cache.rs"]
 pub mod frame_cache;
 #[path = "memory/pressure.rs"]
@@ -132,6 +138,7 @@ pub mod task;
 pub mod accord_horloges;
 #[path = "time/timer.rs"]
 pub mod timer;
+pub mod garde_redemarrage;
 #[path = "time/vol_hote.rs"]
 pub mod vol_hote;
 /// BOUCHAUD_REVEIL_PRECIS_V1 (P13+) : quelle echeance armer avant `hlt` (pur, teste sur l'hote).

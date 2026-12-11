@@ -530,3 +530,187 @@ fn le_tourniquet_revient_au_debut_apres_le_dernier_emplacement() {
     }
     assert_eq!(ordre, vec![5, 70, EMPLACEMENTS - 1, 5, 70, EMPLACEMENTS - 1]);
 }
+
+// ─── BOUCHAUD_EQUITE_PONDEREE_V1 : partage proportionnel dans la bande normale ───
+
+fn part_de_cpu(gentillesses: &[(usize, i8)], tours: usize) -> Vec<u64> {
+    let file = FileCpu::neuve();
+    for (i, &(e, g)) in gentillesses.iter().enumerate() {
+        runqueue::publie_identite(e, 1000 + i as u64);
+        file.enfile(e, Bande::Normale);
+        runqueue::pose_gentillesse(e, g);
+    }
+    let mut cpu = vec![0u64; gentillesses.len()];
+    for _ in 0..tours {
+        let e = file.defile().expect("file non vide");
+        let i = gentillesses.iter().position(|&(x, _)| x == e).unwrap();
+        cpu[i] += 1_000_000; // une tranche de 1 ms
+        runqueue::facture(e, 1_000_000);
+        file.enfile(e, Bande::Normale);
+    }
+    for &(e, _) in gentillesses { runqueue::oublie(e); }
+    cpu
+}
+
+#[test]
+fn deux_taches_de_meme_poids_se_partagent_le_cpu_a_parts_egales() {
+    let c = part_de_cpu(&[(610, 0), (611, 0)], 2000);
+    assert!((c[0] as i64 - c[1] as i64).abs() <= 2_000_000, "{:?}", c);
+}
+
+#[test]
+fn la_part_de_cpu_suit_le_poids_de_la_gentillesse() {
+    // nice 0 (1024) contre nice 10 (110) : rapport attendu ~ 9,3.
+    let c = part_de_cpu(&[(620, 0), (621, 10)], 10_000);
+    // (tranches de 1 ms)
+    let rapport = c[0] as f64 / c[1] as f64;
+    assert!((8.5..10.2).contains(&rapport), "rapport {rapport} ({:?})", c);
+    // Aucune famine : la tache gentille progresse.
+    assert!(c[1] > 500_000_000);
+}
+
+#[test]
+fn trois_taches_nice_moins_cinq_zero_et_cinq_respectent_leurs_poids() {
+    let c = part_de_cpu(&[(630, -5), (631, 0), (632, 5)], 20_000);
+    let somme: f64 = c.iter().sum::<u64>() as f64;
+    let (p0, p1, p2) = (3121.0, 1024.0, 335.0);
+    let total = p0 + p1 + p2;
+    for (mesure, poids) in [(c[0], p0), (c[1], p1), (c[2], p2)] {
+        let attendu = poids / total;
+        let obtenu = mesure as f64 / somme;
+        assert!((obtenu - attendu).abs() < 0.02, "attendu {attendu} obtenu {obtenu}");
+    }
+}
+
+#[test]
+fn une_tache_qui_se_reveille_passe_devant_mais_ne_peut_pas_affamer() {
+    let file = FileCpu::neuve();
+    // Une tache tourne longtemps : le minimum de la file avance.
+    runqueue::publie_identite(640, 4000);
+    file.enfile(640, Bande::Normale);
+    for _ in 0..1000 {
+        let e = file.defile().unwrap();
+        runqueue::facture(e, 1_000_000);
+        file.enfile(e, Bande::Normale);
+    }
+    // Une nouvelle arrive : elle ne repart pas de zero (ce qui lui donnerait 1 s de CPU d'affilee).
+    runqueue::publie_identite(641, 4100);
+    file.enfile(641, Bande::Normale);
+    let mut consecutifs = 0;
+    for _ in 0..50 {
+        let e = file.defile().unwrap();
+        if e == 641 { consecutifs += 1; } else { break; }
+        runqueue::facture(e, 1_000_000);
+        file.enfile(e, Bande::Normale);
+    }
+    runqueue::oublie(640); runqueue::oublie(641);
+    assert!(consecutifs <= 4, "la nouvelle a monopolise le CPU pendant {consecutifs} tranches");
+}
+
+#[test]
+fn le_temps_virtuel_est_comparable_apres_debordement() {
+    use runqueue::equite::*;
+    assert!(plus_ancien(u64::MAX - 5, 3));
+    assert!(!plus_ancien(3, u64::MAX - 5));
+    assert_eq!(delta_vr(1_000_000, POIDS_NEUTRE), 1_000_000);
+    assert_eq!(delta_vr(1_000_000, 2048), 500_000);
+    assert_eq!(poids(-20), 88761);
+    assert_eq!(poids(19), 15);
+    assert_eq!(poids(100), 15);
+    // Un temps virtuel trop avance est ramene ; un temps trop ancien est releve.
+    assert_eq!(place(10_000_000_000, 0), AVANCE_MAX_NS);
+    // Meme file : l'avance est conservee, seul le credit de sommeil borne.
+    assert_eq!(place_meme_file(10_000_000_000, 0), 10_000_000_000);
+    assert_eq!(place_meme_file(0, 100_000_000), 100_000_000 - CREDIT_SOMMEIL_NS);
+    assert_eq!(place(0, 100_000_000), 100_000_000 - CREDIT_SOMMEIL_NS);
+}
+
+#[test]
+fn un_nouveau_fil_herite_de_la_gentillesse_de_son_createur() {
+    let file = FileCpu::neuve();
+    runqueue::publie_identite(650, 6500);
+    runqueue::pose_heritage(650, 7);
+    file.enfile(650, Bande::Normale);
+    assert_eq!(runqueue::gentillesse(650), 7);
+    // L'heritage est consomme : une incarnation suivante repart de zero.
+    file.defile();
+    runqueue::publie_identite(650, 6501);
+    file.enfile(650, Bande::Normale);
+    assert_eq!(runqueue::gentillesse(650), 0);
+    runqueue::oublie(650);
+}
+
+#[test]
+fn des_tranches_longues_ne_deforment_pas_les_parts() {
+    // Tranches de 10 ms (le noyau preempte sur tic) : l'avance d'une tache de faible poids
+    // depasse 90 ms par tranche ; les parts doivent rester celles des poids.
+    let file = FileCpu::neuve();
+    let lot = [(660usize, 0i8), (661, 5), (662, 10)];
+    for (i, &(e, g)) in lot.iter().enumerate() {
+        runqueue::publie_identite(e, 6600 + i as u64);
+        file.enfile(e, Bande::Normale);
+        runqueue::pose_gentillesse(e, g);
+    }
+    let mut cpu = [0u64; 3];
+    for _ in 0..3000 {
+        let e = file.defile().unwrap();
+        let i = lot.iter().position(|&(x, _)| x == e).unwrap();
+        cpu[i] += 10_000_000;
+        runqueue::facture(e, 10_000_000);
+        file.enfile(e, Bande::Normale);
+    }
+    for &(e, _) in &lot { runqueue::oublie(e); }
+    let somme: f64 = cpu.iter().sum::<u64>() as f64;
+    for (i, w) in [1024.0, 335.0, 110.0].iter().enumerate() {
+        let attendu = w / 1469.0;
+        let obtenu = cpu[i] as f64 / somme;
+        assert!((obtenu - attendu).abs() < 0.03, "nice#{i}: attendu {attendu:.3} obtenu {obtenu:.3}");
+    }
+}
+
+#[test]
+fn la_courante_normale_garde_le_coeur_tant_qu_elle_n_a_pas_depasse_sa_part() {
+    let file = FileCpu::neuve();
+    for (e, id) in [(670usize, 6700u64), (671, 6710)] { runqueue::publie_identite(e, id); }
+    file.enfile(671, Bande::Normale);          // en attente, temps virtuel 0
+    // La courante (670) a un temps virtuel egal : pas strictement en retard sur 671 -> garde.
+    assert!(file.courante_a_la_main(670));
+    runqueue::facture(670, 5_000_000);          // elle a consomme : 671 est maintenant plus ancien
+    assert!(!file.courante_a_la_main(670));
+    // Une tache interactive en attente evince toujours la courante normale.
+    let file2 = FileCpu::neuve();
+    runqueue::publie_identite(672, 6720);
+    file2.enfile(672, Bande::Interactive);
+    assert!(!file2.courante_a_la_main(670));
+    runqueue::oublie(670); runqueue::oublie(671); runqueue::oublie(672);
+}
+
+#[test]
+fn le_poids_en_attente_suit_les_mises_en_file_les_elections_et_les_vols() {
+    let file = FileCpu::neuve();
+    for (e, id, g) in [(680usize, 6800u64, 0i8), (681, 6810, 10), (682, 6820, 5)] {
+        runqueue::publie_identite(e, id);
+        file.enfile(e, Bande::Normale);
+        runqueue::pose_gentillesse(e, g);
+    }
+    // pose_gentillesse apres la mise en file : le poids compte est celui de l'entree (neutre).
+    assert_eq!(file.poids_en_attente(), 3 * 1024);
+    // Un doublon ne compte pas deux fois.
+    assert!(!file.enfile(680, Bande::Normale));
+    assert_eq!(file.poids_en_attente(), 3 * 1024);
+    let e = file.defile().unwrap();
+    assert_eq!(file.poids_en_attente(), 2 * 1024, "l'election retranche le poids compte de {e}");
+    let v = file.vole().unwrap();
+    assert_ne!(e, v);
+    assert_eq!(file.poids_en_attente(), 1024);
+    let reste = [680usize, 681, 682].into_iter().find(|&x| x != e && x != v).unwrap();
+    assert!(file.retire(reste));
+    assert_eq!(file.poids_en_attente(), 0);
+    // Les poids suivent la gentillesse fixee AVANT la mise en file.
+    runqueue::pose_heritage(683, 10); // heritage a la creation : appliquee a la premiere mise en file
+    runqueue::publie_identite(683, 6830);
+    file.enfile(683, Bande::Normale);
+    assert_eq!(file.poids_en_attente(), 110);
+    file.defile();
+    for e in 680..=683 { runqueue::oublie(e); }
+}

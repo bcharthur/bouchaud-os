@@ -325,6 +325,11 @@ impl CpuLocal {
         Some(runqueue::identite_en_file(emplacement))
     }
 
+    /// La tache normale qui tourne garde-t-elle le processeur (partage pondere) ?
+    pub fn courante_normale_a_la_main(&self, emplacement: usize) -> bool {
+        self.run_queue.courante_a_la_main(emplacement)
+    }
+
     /// Prend une identite a voler : la bande normale d'abord.
     pub fn steal(&self) -> Option<u64> {
         let emplacement = self.run_queue.vole()?;
@@ -365,6 +370,11 @@ impl CpuLocal {
     /// interruptions sur un AUTRE coeur.
     pub fn run_queue_len(&self) -> usize {
         self.run_queue.longueur()
+    }
+
+    /// Poids total des taches en attente sur cette file (charge ponderee).
+    pub fn poids_en_attente(&self) -> u32 {
+        self.run_queue.poids_en_attente()
     }
 
     /// Ce qu'un voleur peut prendre sans deplacer une tache interactive.

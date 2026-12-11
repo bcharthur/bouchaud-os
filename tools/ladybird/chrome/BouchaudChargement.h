@@ -7,6 +7,21 @@ inline constexpr uint64_t TICKS_10S = 625;  // GUI tick 16 ms
 inline constexpr uint64_t TICKS_30S = 1875;
 inline constexpr uint64_t TICKS_FADE = 14;
 
+// Le segment indetermine sous l'URL : position pure, testee sur l'hote
+// (test_chargement.cpp). `gauche >= droite` : rien a peindre.
+struct Segment { int gauche; int droite; };
+inline constexpr int SEGMENT_PAS_PAR_TIC = 7;
+inline Segment segment_indetermine(uint64_t horloge, int field_w)
+{
+    if (field_w <= 30)
+        return { 0, 0 };
+    int const largeur = field_w / 5 > 12 ? field_w / 5 : 12;
+    uint64_t const periode = static_cast<uint64_t>(field_w + largeur);
+    int const avance = static_cast<int>((horloge * SEGMENT_PAS_PAR_TIC) % periode);
+    int const debut = avance - largeur;
+    return { debut > 0 ? debut : 0, avance < field_w ? avance : field_w };
+}
+
 enum class Phase : unsigned char { Repos, Chargement, Termine, Arrete, Echec };
 enum class Transition : unsigned char { Nouvelle, DoublonDebut, Fin, DoublonFin, Arret, Erreur };
 struct Etat {

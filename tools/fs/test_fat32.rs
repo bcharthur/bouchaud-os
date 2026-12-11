@@ -615,3 +615,52 @@ fn ecrit_l_image_pour_fsck_et_mtools() {
     let (disque, _, _) = esp(96, 512);
     std::fs::write(&chemin, &disque.octets).expect("image ecrite");
 }
+
+#[test]
+fn de_gros_fichiers_successifs_se_relisent_octet_pour_octet() {
+    for taille_bloc in [512usize, 4096] {
+        let secteurs = 400 * 1024 * 1024 / taille_bloc as u64;
+        let mut disque = Disque::neuf(secteurs, taille_bloc);
+        let grand: Vec<u8> = (0..(3 * 1024 * 1024 + 12_345u32)).map(|i| (i * 7 % 253) as u8).collect();
+        let petit: Vec<u8> = (0..70_001u32).map(|i| (i % 199) as u8).collect();
+        {
+            let mut volume = formate(&mut disque, 0, secteurs, "GROS", 7).expect("formatage");
+            let racine = volume.racine();
+            volume.ecrit_fichier(racine, "ramdisk", &grand).expect("grand");
+            volume.ecrit_fichier(racine, "boot.json", &petit).expect("petit");
+            volume.ecrit_fichier(racine, "kernel-x86_64", &grand).expect("grand 2");
+            volume.termine().expect("referme");
+        }
+        let lecteur = Lecteur::neuf(&disque.octets);
+        for (nom, attendu) in [("ramdisk", &grand), ("boot.json", &petit), ("kernel-x86_64", &grand)] {
+            let f = lecteur.cherche(lecteur.racine, nom).expect(nom);
+            assert_eq!(f.taille as usize, attendu.len());
+            assert_eq!(&lecteur.chaine(f.amas, attendu.len()), attendu, "{nom} / {taille_bloc}");
+        }
+        let a = lecteur.cherche(lecteur.racine, "ramdisk").unwrap();
+        let b = lecteur.cherche(lecteur.racine, "boot.json").unwrap();
+        assert_ne!(a.amas, b.amas);
+    }
+}
+
+#[test]
+fn la_relecture_confirme_un_fichier_intact_et_refuse_un_octet_altere() {
+    let secteurs = 64 * 1024 * 1024 / 512u64;
+    let mut disque = Disque::neuf(secteurs, 512);
+    let donnees: Vec<u8> = (0..2_500_000u32).map(|i| (i % 241) as u8).collect();
+    {
+        let mut v = formate(&mut disque, 0, secteurs, "VERIF", 1).unwrap();
+        let racine = v.racine();
+        v.ecrit_fichier(racine, "ramdisk", &donnees).unwrap();
+        assert_eq!(v.verifie_dernier(&donnees), Ok(true));
+    }
+    let mut disque2 = Disque::neuf(secteurs, 512);
+    {
+        let mut v = formate(&mut disque2, 0, secteurs, "VERIF", 1).unwrap();
+        let racine = v.racine();
+        v.ecrit_fichier(racine, "ramdisk", &donnees).unwrap();
+        let mut faux = donnees.clone();
+        faux[1_234_567] ^= 0x40;
+        assert_eq!(v.verifie_dernier(&faux), Ok(false));
+    }
+}

@@ -65,6 +65,12 @@ pub enum Erreur {
     FormatageRefuse,
     EcritureRefusee,
     ArchiveAbsente,
+    /// Cette image n'a pas le droit d'ecrire sur un disque interne.
+    DisqueProtege,
+    /// Ce que le disque rend a la relecture n'est pas ce qui a ete ecrit.
+    VerificationRefusee,
+    /// Le disque n'a pas confirme que les ecritures sont durables.
+    VidangeRefusee,
 }
 
 impl Erreur {
@@ -82,6 +88,9 @@ impl Erreur {
             Erreur::FormatageRefuse => "le formatage de la partition EFI a echoue",
             Erreur::EcritureRefusee => "le disque a refuse une ecriture",
             Erreur::ArchiveAbsente => "l'archive n'est pas en memoire : rien a recopier",
+            Erreur::VidangeRefusee => "le disque n'a pas confirme la durabilite des ecritures : installation non validee",
+            Erreur::VerificationRefusee => "la relecture du disque differe de ce qui a ete ecrit",
+            Erreur::DisqueProtege => "cette image n'a pas le droit d'ecrire sur ce disque",
         }
     }
 }
@@ -238,11 +247,18 @@ impl PiloteBloc for Fenetre {
 // Lecture de la charge d'installation
 // ---------------------------------------------------------------------------
 
-/// Un fichier a deposer dans l'ESP.
+/// Les fichiers d'amorcage que l'archive porte sous `/install`.
 struct Charge {
-    /// Chemin dans l'ESP, separateurs `/`.
-    destination: String,
-    contenu: Vec<u8>,
+    shim: Vec<u8>,
+    chargeur: Vec<u8>,
+    noyau: Vec<u8>,
+    config: Vec<u8>,
+}
+
+impl Charge {
+    fn octets(&self) -> u64 {
+        (self.shim.len() + self.chargeur.len() + self.noyau.len() + self.config.len()) as u64
+    }
 }
 
 fn lit_fichier(chemin: &str) -> Option<Vec<u8>> {
@@ -262,38 +278,21 @@ fn lit_fichier(chemin: &str) -> Option<Vec<u8>> {
     Some(octets)
 }
 
-/// Les fichiers d'amorcage, lus dans l'archive.
-///
-/// L'ordre compte pour la lisibilite du journal, pas pour le resultat. Ce qui
-/// compte, c'est que le CHARGEUR soit obligatoire : sans lui, l'ESP est un
-/// systeme de fichiers valide que le micrologiciel ignorera, ce qui est le
-/// plus mauvais des resultats -- une installation qui se declare reussie et
-/// une machine qui ne demarre pas.
-fn charge_d_amorcage() -> Result<Vec<Charge>, Erreur> {
-    let obligatoires = [
-        ("bootx64.efi", CHEMIN_CHARGEUR),
-        ("kernel-x86_64", "kernel-x86_64"),
-        ("boot.json", "boot.json"),
-    ];
-    let mut sortie = Vec::new();
-    for (source, destination) in obligatoires {
-        let chemin = alloc::format!("{}/{}", DOSSIER_CHARGE, source);
-        let Some(contenu) = lit_fichier(&chemin) else {
+fn charge_d_amorcage() -> Result<Charge, Erreur> {
+    let lit = |nom: &str| {
+        let chemin = alloc::format!("{}/{}", DOSSIER_CHARGE, nom);
+        let contenu = lit_fichier(&chemin);
+        if contenu.is_none() {
             crate::serial_println!("BOUCHAUD_INSTALL_CHARGE_ABSENTE {}", chemin);
-            return Err(Erreur::ChargeIntrouvable);
-        };
-        sortie.push(Charge { destination: String::from(destination), contenu });
-    }
-    // Le second etage du chargeur n'existe que dans les images qui ont un
-    // preboot : son absence n'est pas une faute.
-    let optionnel = alloc::format!("{}/bouchaud-loader.efi", DOSSIER_CHARGE);
-    if let Some(contenu) = lit_fichier(&optionnel) {
-        sortie.push(Charge {
-            destination: String::from("EFI/BOOT/BOUCHAUD-LOADER.EFI"),
-            contenu,
-        });
-    }
-    Ok(sortie)
+        }
+        contenu.ok_or(Erreur::ChargeIntrouvable)
+    };
+    Ok(Charge {
+        shim: lit("bootx64.efi")?,
+        chargeur: lit("bouchaud-loader.efi")?,
+        noyau: lit("kernel-x86_64")?,
+        config: lit("boot.json")?,
+    })
 }
 
 static ARCHIVE_ADRESSE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
@@ -313,16 +312,13 @@ pub fn note_archive(adresse: u64, octets: usize) {
 }
 
 /// L'archive qui tourne, telle que le chargeur l'a mise en memoire.
-fn archive_vivante() -> Result<Vec<u8>, Erreur> {
+fn archive_vivante() -> Result<&'static [u8], Erreur> {
     let adresse = ARCHIVE_ADRESSE.load(core::sync::atomic::Ordering::Acquire);
     let octets = ARCHIVE_OCTETS.load(core::sync::atomic::Ordering::Acquire);
     if adresse == 0 || octets == 0 {
         return Err(Erreur::ArchiveAbsente);
     }
-    let source = crate::kernel::memory::phys_to_virt(adresse);
-    let mut copie = vec![0u8; octets];
-    unsafe { core::ptr::copy_nonoverlapping(source, copie.as_mut_ptr(), octets) };
-    Ok(copie)
+    Ok(unsafe { core::slice::from_raw_parts(adresse as *const u8, octets) })
 }
 
 // ---------------------------------------------------------------------------
@@ -355,12 +351,13 @@ pub fn examine() -> Etat {
     };
     if let Ok((partitions, degradee)) = gpt::lit_table(&mut disque) {
         etat.degradee = degradee;
+        let complete = installation_complete(&mut disque, &partitions);
         for p in partitions {
             let nom = String::from_utf8_lossy(&p.nom)
                 .trim_end_matches('\0')
                 .trim()
                 .into();
-            if p.type_guid == gpt::TYPE_SYSTEME_BOUCHAUD {
+            if p.type_guid == gpt::TYPE_SYSTEME_BOUCHAUD && complete {
                 etat.bouchaud = true;
             }
             etat.partitions.push((nom, p.premier, p.blocs()));
@@ -373,13 +370,57 @@ pub fn examine() -> Etat {
 // L'installation
 // ---------------------------------------------------------------------------
 
-/// Installe le systeme sur le disque interne.
+/// Les etapes de l'installation, dans l'ordre ou elles s'executent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Etape {
+    Verification,
+    Table,
+    Esp,
+    SlotA,
+    SlotB,
+    Recovery,
+    Etat,
+    Meta,
+    Vidange,
+}
+
+impl Etape {
+    pub const TOTAL: usize = 9;
+
+    pub fn rang(self) -> usize {
+        self as usize
+    }
+
+    pub fn libelle(self) -> &'static str {
+        match self {
+            Etape::Verification => "Verification du disque et de la charge",
+            Etape::Table => "Ecriture de la table de partitions",
+            Etape::Esp => "Partition d'amorcage",
+            Etape::Meta => "Metadonnees A/B",
+            Etape::SlotA => "Systeme A",
+            Etape::SlotB => "Systeme B",
+            Etape::Recovery => "Recuperation",
+            Etape::Etat => "Donnees utilisateur",
+            Etape::Vidange => "Vidange du cache du disque",
+        }
+    }
+}
+
+/// Installe le systeme sur le disque interne, en disposition A/B : ESP (shim),
+/// META, deux slots complets, recovery, puis la partition d'etat.
 ///
 /// `ecrase` autorise la destruction de partitions qui ne sont pas les notres.
-/// Sans lui, un disque qui porte deja autre chose est refuse : un utilisateur
-/// qui a un autre systeme sur ce disque doit se voir refuser l'installation
-/// avec une phrase, pas la decouvrir detruite.
-pub fn installe(ecrase: bool) -> Result<Rapport, Erreur> {
+/// Sans lui, un disque qui porte deja autre chose est refuse.
+pub fn installe(
+    ecrase: bool,
+    progres: &mut dyn FnMut(Etape),
+) -> Result<Rapport, Erreur> {
+    // BOUCHAUD_LAB_NVME_V1 : une image `lab-nvme` n'installe que sur le disque
+    // dont le pilote a reconnu le numero de serie.
+    if !crate::drivers::ecriture_interne::disque_interne_inscriptible() {
+        return Err(Erreur::DisqueProtege);
+    }
+    progres(Etape::Verification);
     let charge = charge_d_amorcage()?;
     let archive = archive_vivante()?;
     let Some(mut disque) = DisqueInterne::ouvre() else {
@@ -387,12 +428,11 @@ pub fn installe(ecrase: bool) -> Result<Rapport, Erreur> {
     };
     let taille_bloc = disque.taille_bloc;
 
-    // Un disque deja occupe par autre chose que nous.
     if !ecrase {
         if let Ok((partitions, _)) = gpt::lit_table(&mut disque) {
             let etrangere = partitions
                 .iter()
-                .any(|p| p.type_guid != gpt::TYPE_ESP && p.type_guid != gpt::TYPE_SYSTEME_BOUCHAUD);
+                .any(|p| p.type_guid != gpt::TYPE_ESP && !est_type_bouchaud(&p.type_guid));
             if etrangere {
                 return Err(Erreur::DisqueOccupe);
             }
@@ -400,182 +440,272 @@ pub fn installe(ecrase: bool) -> Result<Rapport, Erreur> {
     }
 
     let table = gpt::disposition(disque.blocs, taille_bloc).ok_or(Erreur::DisqueTropPetit)?;
-
-    // --- Ou poser les deux partitions --------------------------------------
-    let utile: u64 = charge.iter().map(|c| c.contenu.len() as u64).sum::<u64>()
-        + archive.len() as u64;
-    let pose = plan(
+    let octets_slot = charge.octets() + archive.len() as u64;
+    let pose = plan_ab(
         table.premier_utilisable,
         table.dernier_utilisable,
         taille_bloc,
-        utile,
+        octets_slot,
     )
     .ok_or(Erreur::DisqueTropPetit)?;
-    let (esp_premier, esp_dernier) = (pose.esp_premier, pose.esp_dernier);
-    let (systeme_premier, systeme_dernier) = (pose.systeme_premier, pose.systeme_dernier);
-    let esp_blocs = pose.esp_blocs();
-    let systeme_blocs = pose.systeme_blocs();
+    if plan_ab_se_recouvre(&pose) {
+        return Err(Erreur::TableRefusee);
+    }
 
-    // --- La table -----------------------------------------------------------
-    // Les GUID viennent de l'entropie du noyau. Deux disques installes depuis
-    // la meme image ne doivent pas porter le meme identifiant : un chargeur qui
-    // designe une partition par son GUID demarrerait alors le mauvais disque.
+    let meta = meta_initiale();
+
+    progres(Etape::Table);
     let mut graine = {
         let mut octets = [0u8; 8];
         crate::net::security::tls::rng::fill(&mut octets);
         u64::from_le_bytes(octets)
     };
     let disque_guid = gpt::guid_aleatoire(&mut graine);
+    let type_bouchaud = |n: u16| {
+        gpt::Guid::depuis(
+            0xB0DC_8A5D,
+            n,
+            0x4B0D,
+            [0x9E, 0x21, 0x42, 0x4F, 0x55, 0x43, 0x48, 0x44],
+        )
+    };
+    let mut partie = |type_guid: gpt::Guid, bornes: (u64, u64), nom: &str| {
+        Partition::neuve(type_guid, gpt::guid_aleatoire(&mut graine), bornes.0, bornes.1, nom)
+    };
     let partitions = [
-        Partition::neuve(
-            gpt::TYPE_ESP,
-            gpt::guid_aleatoire(&mut graine),
-            esp_premier,
-            esp_dernier,
-            "BOUCHAUD ESP",
-        ),
-        Partition::neuve(
-            gpt::TYPE_SYSTEME_BOUCHAUD,
-            gpt::guid_aleatoire(&mut graine),
-            systeme_premier,
-            systeme_dernier,
-            "BOUCHAUD SYSTEME",
-        ),
+        partie(gpt::TYPE_ESP, pose.esp, "BOUCHAUD-ESP"),
+        partie(type_bouchaud(2), pose.meta, "BOUCHAUD-META"),
+        partie(type_bouchaud(3), pose.slot_a, "BOUCHAUD-SYS-A"),
+        partie(type_bouchaud(4), pose.slot_b, "BOUCHAUD-SYS-B"),
+        partie(type_bouchaud(5), pose.recovery, "BOUCHAUD-RECOVERY"),
+        partie(type_bouchaud(6), pose.boite_noire, "BOUCHAUD-BLACKBOX"),
+        partie(gpt::TYPE_SYSTEME_BOUCHAUD, pose.etat, "BOUCHAUD-STATE"),
     ];
+    // Les anciennes structures sont effacees AVANT la table : un disque
+    // interrompu ici n'a plus de table du tout plutot qu'une table qui designe
+    // des partitions a moitie ecrites.
+    efface_blocs(&mut disque, 0, 34.max(table.premier_utilisable))?;
+    // BOUCHAUD_INSTALLATION_COMPLETE_V1 : les metadonnees A/B sont la marque
+    // d'une installation terminee. Celles d'avant sont effacees ici, les
+    // neuves ne sont ecrites qu'apres tout le reste (voir `installation_complete`).
+    efface_blocs(&mut disque, pose.meta.0, blocs_par_mio(taille_bloc))?;
     gpt::ecrit_table(&mut disque, disque_guid, &partitions).map_err(|erreur| {
         crate::serial_println!("BOUCHAUD_INSTALL_TABLE_REFUSEE {:?}", erreur);
         Erreur::TableRefusee
     })?;
-    crate::serial_println!(
-        "BOUCHAUD_INSTALL_TABLE_OK esp={}+{} systeme={}+{}",
-        esp_premier,
-        esp_blocs,
-        systeme_premier,
-        systeme_blocs
-    );
+    crate::serial_println!("BOUCHAUD_INSTALL_TABLE_OK partitions={}", partitions.len());
 
-    // --- L'ESP --------------------------------------------------------------
-    let mut fichiers = 0usize;
-    let mut octets = 0u64;
+    let blocs_de = |b: (u64, u64)| b.1 - b.0 + 1;
+    let serie = graine as u32;
+
+    progres(Etape::Esp);
     {
-        let mut volume = fat32::formate(
-            &mut disque,
-            esp_premier,
-            esp_blocs,
-            "BOUCHAUDESP",
-            graine as u32,
-        )
-        .map_err(|erreur| {
-            crate::serial_println!("BOUCHAUD_INSTALL_FORMAT_REFUSE {:?}", erreur);
-            Erreur::FormatageRefuse
-        })?;
-
-        for element in &charge {
-            let (repertoire, nom) = pose_chemin(&mut volume, &element.destination)?;
-            volume
-                .ecrit_fichier(repertoire, nom, &element.contenu)
-                .map_err(|_| Erreur::EcritureRefusee)?;
-            fichiers += 1;
-            octets += element.contenu.len() as u64;
-        }
-
+        let mut volume = fat32::formate(&mut disque, pose.esp.0, blocs_de(pose.esp), "BOUCHAUDESP", serie)
+            .map_err(|_| Erreur::FormatageRefuse)?;
         let racine = volume.racine();
+        let efi = volume.cree_repertoire(racine, "EFI").map_err(|_| Erreur::EcritureRefusee)?;
+        let amorce = volume.cree_repertoire(efi, "BOOT").map_err(|_| Erreur::EcritureRefusee)?;
         volume
-            .ecrit_fichier(racine, "ramdisk", &archive)
+            .ecrit_fichier(amorce, "BOOTX64.EFI", &charge.shim)
             .map_err(|_| Erreur::EcritureRefusee)?;
-        fichiers += 1;
-        octets += archive.len() as u64;
-
+        verifie(&mut volume, &charge.shim)?;
         volume.termine().map_err(|_| Erreur::EcritureRefusee)?;
     }
 
-    // --- La partition systeme ----------------------------------------------
-    // On efface le debut de la partition : la persistance y cherche un
-    // superbloc, et d'anciens octets qui ressemblent a un superbloc valide la
-    // feraient monter des donnees qui n'existent plus.
-    effacer_debut(&mut disque, systeme_premier, taille_bloc)?;
+    progres(Etape::SlotA);
+    ecrit_systeme(&mut disque, pose.slot_a, &charge, Some(archive), "BOUCHAUDOS_A", serie ^ 0xA)?;
+    progres(Etape::SlotB);
+    ecrit_systeme(&mut disque, pose.slot_b, &charge, Some(archive), "BOUCHAUDOS_B", serie ^ 0xB)?;
+    progres(Etape::Recovery);
+    ecrit_systeme(&mut disque, pose.recovery, &charge, None, "BOUCHAUDREC", serie ^ 0xC)?;
 
+    // L'ancien contenu du disque ne doit pas passer pour un enregistrement.
+    efface_blocs(&mut disque, pose.boite_noire.0, pose.boite_noire.1 - pose.boite_noire.0 + 1)?;
+
+    progres(Etape::Etat);
+    efface_debut_etat(&mut disque, pose.etat, taille_bloc)?;
+
+    // En dernier, et apres une barriere : tant que ce secteur n'est pas sur le
+    // disque, l'ecran d'installation revient au demarrage suivant.
+    disque.vidange();
+    if !bloc::vidange_aboutie(nvme::VOLUME_INTERNE) {
+        crate::serial_println!("BOUCHAUD_INSTALL_VIDANGE_REFUSEE");
+        return Err(Erreur::VidangeRefusee);
+    }
+    progres(Etape::Meta);
+    ecrit_meta(&mut disque, pose.meta.0, taille_bloc, &meta)?;
+
+    progres(Etape::Vidange);
     let barriere_reelle = disque.vidange();
+    if !bloc::vidange_aboutie(nvme::VOLUME_INTERNE) {
+        crate::serial_println!("BOUCHAUD_INSTALL_VIDANGE_REFUSEE");
+        return Err(Erreur::VidangeRefusee);
+    }
+
+    let fichiers = 1 + 2 * 4 + 3;
+    let amorcage_slot = (charge.chargeur.len() + charge.noyau.len() + charge.config.len()) as u64;
+    let octets = charge.shim.len() as u64 + 3 * amorcage_slot + 2 * archive.len() as u64;
     crate::serial_println!(
-        "BOUCHAUD_INSTALL_GREEN fichiers={} octets={} esp={}+{} systeme={}+{} barriere={}",
+        "BOUCHAUD_INSTALL_GREEN fichiers={} octets={} esp={}+{} slot_a={}+{} slot_b={}+{} etat={}+{} barriere={}",
         fichiers,
         octets,
-        esp_premier,
-        esp_blocs,
-        systeme_premier,
-        systeme_blocs,
+        pose.esp.0,
+        blocs_de(pose.esp),
+        pose.slot_a.0,
+        blocs_de(pose.slot_a),
+        pose.slot_b.0,
+        blocs_de(pose.slot_b),
+        pose.etat.0,
+        blocs_de(pose.etat),
         barriere_reelle as u8
     );
 
     Ok(Rapport {
-        esp_premier,
-        esp_blocs,
-        systeme_premier,
-        systeme_blocs,
+        esp_premier: pose.esp.0,
+        esp_blocs: blocs_de(pose.esp),
+        systeme_premier: pose.etat.0,
+        systeme_blocs: blocs_de(pose.etat),
         fichiers,
         octets,
         barriere_reelle,
     })
 }
 
-/// Cree les repertoires d'un chemin et rend (repertoire, nom du fichier).
-fn pose_chemin<'a, S: Support>(
-    volume: &mut fat32::Volume<'a, S>,
-    chemin: &str,
-) -> Result<(u32, &'static str), Erreur> {
-    // Les noms sont des constantes du module : on rend une reference statique
-    // plutot qu'une tranche du chemin, pour ne pas emprunter `chemin` au-dela
-    // de l'appel.
-    let mut repertoire = volume.racine();
-    let mut dernier = "";
-    let total = chemin.split('/').count();
-    for (i, element) in chemin.split('/').enumerate() {
-        if element.is_empty() {
-            continue;
-        }
-        if i + 1 == total {
-            dernier = nom_statique(element).ok_or(Erreur::EcritureRefusee)?;
-            break;
-        }
-        repertoire = volume
-            .cree_repertoire(repertoire, element)
-            .map_err(|_| Erreur::EcritureRefusee)?;
-    }
-    if dernier.is_empty() {
-        return Err(Erreur::EcritureRefusee);
-    }
-    Ok((repertoire, dernier))
+fn est_type_bouchaud(guid: &gpt::Guid) -> bool {
+    let o = guid.octets();
+    let r = gpt::TYPE_SYSTEME_BOUCHAUD.octets();
+    o[0..4] == r[0..4] && o[6..16] == r[6..16]
 }
 
-/// Les seuls noms de fichier que l'installateur depose.
+/// L'installation est-elle allee au bout ?
 ///
-/// Une liste FERMEE plutot qu'un nom quelconque : ce qui atterrit dans une ESP
-/// decide de ce que le micrologiciel demarre, et une liste ouverte ferait de
-/// ce chemin un moyen d'ecrire un fichier arbitraire dans la partition
-/// d'amorcage.
-fn nom_statique(nom: &str) -> Option<&'static str> {
-    match nom {
-        "BOOTX64.EFI" => Some("BOOTX64.EFI"),
-        "BOUCHAUD-LOADER.EFI" => Some("BOUCHAUD-LOADER.EFI"),
-        "kernel-x86_64" => Some("kernel-x86_64"),
-        "boot.json" => Some("boot.json"),
-        "ramdisk" => Some("ramdisk"),
-        _ => None,
+/// La table des partitions est ecrite en premier : seule, elle ne prouve rien.
+/// Un disque sans partition de metadonnees (installation d'avant le schema A/B)
+/// est tenu pour complet.
+fn installation_complete(disque: &mut DisqueInterne, partitions: &[Partition]) -> bool {
+    let Some(meta) = partitions.iter().find(|p| p.nom.starts_with(b"BOUCHAUD-META")) else {
+        return true;
+    };
+    let taille = disque.taille_bloc;
+    let mut tampon = vec![0u8; taille.max(1024)];
+    if !disque.lit(meta.premier, &mut tampon[..taille]) {
+        return false;
     }
+    use bouchaud_update_core::{decode, OCTETS};
+    let premiere = decode(&tampon[..OCTETS]).is_some();
+    // La seconde copie est au secteur 1 (octet 512).
+    if taille < 1024 && !disque.lit(meta.premier + 1, &mut tampon[taille..taille * 2]) {
+        return premiere;
+    }
+    premiere || decode(&tampon[512..512 + OCTETS]).is_some()
 }
 
-fn effacer_debut<S: Support>(
-    support: &mut S,
+/// Le bloc META d'une installation neuve : slot A actif et bon, empreinte et
+/// registre anti-retour repris du systeme qui tourne.
+fn meta_initiale() -> [[u8; 512]; 5] {
+    use bouchaud_update_core::{self as ab, anti_retour};
+    let (empreinte, release) = match crate::kernel::update::meta_lecture() {
+        Ok((enregistrement, _)) => {
+            let (_, courante, _) = crate::kernel::update::etat_anti_retour();
+            let slot = enregistrement.actif;
+            (enregistrement.slot(slot).image, courante)
+        }
+        Err(_) => ([0xA1u8; 32], 0),
+    };
+    let enregistrement = ab::Enregistrement::initial(ab::Slot::A, empreinte);
+    let mut blocs = [[0u8; 512]; 5];
+    let octets = ab::encode(&enregistrement);
+    blocs[0][..octets.len()].copy_from_slice(&octets);
+    blocs[1][..octets.len()].copy_from_slice(&octets);
+    if release > 0 {
+        let registre = anti_retour::Registre { sequence: 1, plancher: release, slots: [release, 0] };
+        let octets = anti_retour::encode(&registre);
+        blocs[3][..octets.len()].copy_from_slice(&octets);
+    }
+    blocs
+}
+
+fn ecrit_meta<S: Support>(
+    disque: &mut S,
     premier: u64,
     taille_bloc: usize,
+    meta: &[[u8; 512]; 5],
 ) -> Result<(), Erreur> {
-    let vide = vec![0u8; taille_bloc];
-    for i in 0..8u64 {
-        if !support.ecrit(premier + i, &vide) {
+    let mut tampon = vec![0u8; 1024 * 1024];
+    for (i, secteur) in meta.iter().enumerate() {
+        tampon[i * 512..(i + 1) * 512].copy_from_slice(secteur);
+    }
+    if disque.ecrit(premier, &tampon) {
+        Ok(())
+    } else {
+        Err(Erreur::EcritureRefusee)
+    }
+}
+
+fn ecrit_systeme<S: Support>(
+    disque: &mut S,
+    bornes: (u64, u64),
+    charge: &Charge,
+    ramdisk: Option<&[u8]>,
+    etiquette: &str,
+    serie: u32,
+) -> Result<(), Erreur> {
+    let mut volume = fat32::formate(disque, bornes.0, bornes.1 - bornes.0 + 1, etiquette, serie)
+        .map_err(|_| Erreur::FormatageRefuse)?;
+    let racine = volume.racine();
+    let efi = volume.cree_repertoire(racine, "EFI").map_err(|_| Erreur::EcritureRefusee)?;
+    let amorce = volume.cree_repertoire(efi, "BOOT").map_err(|_| Erreur::EcritureRefusee)?;
+    volume
+        .ecrit_fichier(amorce, "BOUCHAUD-LOADER.EFI", &charge.chargeur)
+        .map_err(|_| Erreur::EcritureRefusee)?;
+    volume
+        .ecrit_fichier(racine, "kernel-x86_64", &charge.noyau)
+        .map_err(|_| Erreur::EcritureRefusee)?;
+    verifie(&mut volume, &charge.noyau)?;
+    volume
+        .ecrit_fichier(racine, "boot.json", &charge.config)
+        .map_err(|_| Erreur::EcritureRefusee)?;
+    if let Some(ramdisk) = ramdisk {
+        volume
+            .ecrit_fichier(racine, "ramdisk", ramdisk)
+            .map_err(|_| Erreur::EcritureRefusee)?;
+        verifie(&mut volume, ramdisk)?;
+    }
+    volume.termine().map_err(|_| Erreur::EcritureRefusee)
+}
+
+fn verifie<S: Support>(volume: &mut fat32::Volume<'_, S>, donnees: &[u8]) -> Result<(), Erreur> {
+    match volume.verifie_dernier(donnees) {
+        Ok(true) => Ok(()),
+        _ => {
+            crate::serial_println!("BOUCHAUD_INSTALL_VERIFICATION_REFUSEE");
+            Err(Erreur::VerificationRefusee)
+        }
+    }
+}
+
+fn efface_blocs<S: Support>(disque: &mut S, premier: u64, blocs: u64) -> Result<(), Erreur> {
+    let vide = vec![0u8; disque.taille_bloc()];
+    for i in 0..blocs {
+        if !disque.ecrit(premier + i, &vide) {
             return Err(Erreur::EcritureRefusee);
         }
     }
     Ok(())
+}
+
+/// La persistance cherche son superbloc au debut de sa zone, a la fin de la
+/// partition : l'ancien contenu d'un disque ne doit pas pouvoir y ressembler.
+fn efface_debut_etat<S: Support>(
+    disque: &mut S,
+    etat: (u64, u64),
+    taille_bloc: usize,
+) -> Result<(), Erreur> {
+    let par_mio = blocs_par_mio(taille_bloc);
+    efface_blocs(disque, etat.0, par_mio)?;
+    let zone = SECTEURS_PERSISTANCE * 512 / taille_bloc as u64;
+    let debut_zone = (etat.1 + 1).saturating_sub(zone).max(etat.0);
+    efface_blocs(disque, debut_zone, par_mio)
 }
 
 // ---------------------------------------------------------------------------
@@ -607,6 +737,16 @@ pub fn monte_le_systeme_installe() -> bool {
     else {
         return false;
     };
+    if !installation_complete(&mut disque, &partitions) {
+        crate::serial_println!("BOUCHAUD_INSTALL_INCOMPLETE");
+        return false;
+    }
+    // BOUCHAUD_BLACKBOX_NVME_V1 : l'enregistreur de vol du systeme installe.
+    if disque.taille_bloc == 512 && crate::drivers::ecriture_interne::disque_interne_inscriptible() {
+        if let Some(b) = partitions.iter().find(|p| p.nom.starts_with(b"BOUCHAUD-BLACKBOX")) {
+            crate::drivers::xhci_active::blackbox_pose_nvme(b.premier, b.blocs());
+        }
+    }
     SYSTEME.pose(systeme.premier, systeme.blocs());
     bloc::enregistre(Volume::DONNEES, &SYSTEME);
     SYSTEME_MONTE.store(true, core::sync::atomic::Ordering::Release);

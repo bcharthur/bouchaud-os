@@ -44,6 +44,8 @@ python3 tools/ladybird/prepare-m9-source.py "$SRC"
 python3 tools/ladybird/prepare-m9-diagnostics.py "$SRC"
 python3 tools/ladybird/prepare-m16-dns.py "$SRC"
 python3 tools/ladybird/prepare-dns-une-question.py "$SRC"
+python3 tools/ladybird/prepare-dns-attente-partagee.py "$SRC"
+python3 tools/ladybird/prepare-cadence-affichage.py "$SRC"
 python3 tools/ladybird/prepare-fonts-systeme.py "$SRC"
 python3 tools/ladybird/prepare-v16-fonts.py "$SRC"
 python3 tools/ladybird/prepare-tls-diagnostic.py "$SRC"
@@ -57,6 +59,7 @@ python3 tools/ladybird/prepare-worker-terminate.py "$SRC"
 python3 tools/ladybird/prepare-compositor-lien.py "$SRC"
 python3 tools/ladybird/prepare-control-channel-diagnostics.py "$SRC"
 python3 tools/ladybird/prepare-compositor-memoire.py "$SRC"
+python3 tools/ladybird/prepare-skia-init.py "$SRC"
 python3 tools/ladybird/prepare-echange-processus.py "$SRC"
 # BOUCHAUD_C22_NATIVE_POSTGC_V20_GUARD: verifier le vrai source C++ qui sera compile.
 python3 - "$SRC/Libraries/LibWeb/HTML/LocalTraversableNavigable.cpp" <<'PY_C22_NATIVE_GUARD'
@@ -80,6 +83,7 @@ PY_C22_NATIVE_GUARD
 # (layout, paintables...) rendent leurs pages videes apres chaque balayage GC.
 python3 tools/ladybird/prepare-c22-partitions.py "$SRC"
 python3 tools/ladybird/prepare-gc-retention-proof.py "$SRC"
+python3 tools/ladybird/prepare-parser-resume-after-gc.py "$SRC"
 python3 tools/ladybird/prepare-cache-journal.py "$SRC"
 # BOUCHAUD_LIBJS_VALEUR_DIAGNOSTIC_V1 : l'assertion Value.cpp:484 nomme la
 # famille de la valeur (vide / accesseur / inconnue) AVANT de se declencher.
@@ -215,7 +219,9 @@ say "Rust Ladybird : $LADYBIRD_RUST_TOOLCHAIN"
 # WSL --exec bash does not load .profile; a user-installed rustup can be hidden.
 export PATH="$HOME/.cargo/bin:$PATH"
 if command -v rustup >/dev/null 2>&1; then
-    rustup toolchain install "$LADYBIRD_RUST_TOOLCHAIN" --profile minimal >/dev/null
+    if ! rustup run "$LADYBIRD_RUST_TOOLCHAIN" rustc --version >/dev/null 2>&1; then
+        rustup toolchain install "$LADYBIRD_RUST_TOOLCHAIN" --profile minimal >/dev/null
+    fi
     export RUSTUP_TOOLCHAIN="$LADYBIRD_RUST_TOOLCHAIN"
     say "P19_RUSTUP_TOOLCHAIN_VERIFIED=$LADYBIRD_RUST_TOOLCHAIN"
 else
@@ -342,12 +348,12 @@ if ! readelf -l "$GEN_LAYOUT" | grep 'INTERP' >/dev/null; then
     exit 1
 fi
 HOST_LAYOUT="$BUILD/generate-interpreter-layout-preflight.conf"
-if ! (ulimit -c 0; "$GEN_LAYOUT" > "$HOST_LAYOUT"); then
+(ulimit -c 0; "$GEN_LAYOUT" > "$HOST_LAYOUT") || {
     status=$?
     echo "ERREUR: generate_interpreter_layout plante sur le runner (status=$status)" >&2
     ldd "$GEN_LAYOUT" >&2 || true
     exit "$status"
-fi
+}
 [ -s "$HOST_LAYOUT" ] || { echo "generate_interpreter_layout a produit un fichier vide" >&2; exit 1; }
 grep -q '^const OBJECT_SIZE = ' "$HOST_LAYOUT" || {
     echo "sortie generate_interpreter_layout invalide (OBJECT_SIZE absent)" >&2
@@ -355,6 +361,10 @@ grep -q '^const OBJECT_SIZE = ' "$HOST_LAYOUT" || {
     exit 1
 }
 ok "generateur LibJS hote valide"
+
+if [[ "$VULKAN_COMPOSITOR" == ON ]]; then
+    cmake --build "$BUILD" --parallel "${BO_JOBS:-$(nproc)}" --target BouchaudSurfaceTest
+fi
 
 say "== build WebContent + services =="
 # Pendant le portage on veut decouvrir en un seul run toutes les incompatibilites
@@ -391,6 +401,26 @@ mkdir -p "$OUT"
 find "$BUILD" -type f \( -name WebContent -o -name RequestServer -o -name ImageDecoder -o -name WebWorker -o -name Compositor -o -name WebDriver -o -name BouchaudBrowserHost \) -perm -111 -exec cp -f {} "$OUT/" \;
 
 [ -x "$OUT/WebContent" ] || { echo "WebContent non produit" >&2; exit 1; }
+
+# BOUCHAUD_CRANELIFT_STATIQUE_V1 : l'auxiliaire du JIT WebAssembly de
+# LibWasm. Celui que construit l'amont (cmake) est lie a glibc et vit dans
+# $BUILD/bin, chemin fige dans l'executable : inutilisable sur Bouchaud. On
+# construit le MEME crate (Libraries/LibWasm/Rust, binaire cranelift-compiler)
+# avec la chaine Rust epinglee par Ladybird, en musl static-pie (aucun
+# PT_INTERP, comme les services), et on le livre a cote de WebContent :
+# LibWasm l'y trouve (« sibling-of-self »), le noyau n'autorise un moteur de
+# rendu a lancer que ce chemin (BOUCHAUD_RENDU_AUXILIAIRE_WASM_V1).
+say "== cranelift-compiler statique (musl, static-pie) =="
+rustup target add --toolchain "$LADYBIRD_RUST_TOOLCHAIN" x86_64-unknown-linux-musl >/dev/null
+( cd "$SRC" && CARGO_TARGET_DIR="$BUILD/cranelift-bouchaud" \
+    RUSTFLAGS="-C target-feature=+crt-static -C relocation-model=pie" \
+    cargo +"$LADYBIRD_RUST_TOOLCHAIN" build --release --locked -p libwasm_cranelift \
+      --bin cranelift-compiler --target x86_64-unknown-linux-musl )
+cp -f "$BUILD/cranelift-bouchaud/x86_64-unknown-linux-musl/release/cranelift-compiler" "$OUT/cranelift-compiler"
+if readelf -l "$OUT/cranelift-compiler" | grep INTERP >/dev/null; then
+    echo "ERREUR: cranelift-compiler demande un interpreteur ELF dynamique" >&2
+    exit 1
+fi
 
 # BOUCHAUD_SERVICES_UNIQUES_V2 -- l'executable multi-appels, EXPERIMENTAL.
 #
@@ -523,7 +553,7 @@ elif [ -z "$STRIP" ]; then
     exit 1
 else
     say "== depouillement DWARF des runtimes (${STRIP##*/}) =="
-    for runtime in WebContent RequestServer ImageDecoder WebWorker Compositor WebDriver BouchaudBrowserHost; do
+    for runtime in WebContent RequestServer ImageDecoder WebWorker Compositor WebDriver BouchaudBrowserHost cranelift-compiler; do
         [ -x "$OUT/$runtime" ] || continue
         avant=$(stat -c '%s' "$OUT/$runtime")
         "$STRIP" --strip-debug "$OUT/$runtime"
@@ -534,7 +564,7 @@ fi
 
 # `file` peut varier selon la version du runner; readelf est l'invariant utile
 # pour Bouchaud : aucun PT_INTERP ne doit demander ld-linux au demarrage.
-for runtime in WebContent RequestServer ImageDecoder WebWorker Compositor WebDriver BouchaudBrowserHost; do
+for runtime in WebContent RequestServer ImageDecoder WebWorker Compositor WebDriver BouchaudBrowserHost cranelift-compiler; do
     [ -x "$OUT/$runtime" ] || continue
     file "$OUT/$runtime" | tee "$OUT/$runtime.file.txt"
     if readelf -l "$OUT/$runtime" | grep 'INTERP' >/dev/null; then

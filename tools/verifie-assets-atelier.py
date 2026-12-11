@@ -80,7 +80,7 @@ def verifie(t: dict) -> list:
         if f"src/assets/atelier/{chemin}" not in entrees:
             f.append(f"include_bytes vers {chemin} : hors manifeste")
     for nom in re.findall(r'tuile!\("([a-z_]+)"\)', t["code"]):
-        for taille in ("18", "40", "56"):
+        for taille in ("18", "48", "56", "72"):
             if f"src/assets/atelier/apps/{nom}-{taille}.png" not in entrees:
                 f.append(f"tuile {nom}-{taille} : hors manifeste")
     # Les icones de types de fichiers passent par une macro (`type_fichier!`),

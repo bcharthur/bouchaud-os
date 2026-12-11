@@ -5,11 +5,13 @@
 //! preparer l'activation reelle des interruptions en V0.7.
 
 pub mod ports;
+pub mod fuseau; // BOUCHAUD_FUSEAU_PARIS_V1
 pub mod cpu;
 pub mod cpu_local; // BOUCHAUD_SMP_NG1_CPU_FOUNDATION
 pub mod eoi_pv; // P13_EOI_PARAVIRTUALISE_V1
 pub mod irq_context;
 pub mod pat; // BOUCHAUD_PAT_ECRITURE_COMBINEE_V1
+pub mod etat_vectoriel;
 pub mod gdt;
 pub mod idt;
 pub mod interrupts;

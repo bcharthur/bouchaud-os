@@ -32,6 +32,7 @@ const IP_PC: [u8; 4] = [192, 168, 1, 50];
 fn cfg() -> Config {
     Config {
         ip_diagnostic: IP_LAB,
+        ip_bail: [0, 0, 0, 0],
         mac: MAC,
         port_brdp: 2222,
         port_telemetrie: 2223,
@@ -332,4 +333,55 @@ fn une_adresse_de_bail_n_est_pas_link_local() {
 fn deux_adresses_link_local_sont_sur_le_meme_segment() {
     assert!(adresse::meme_segment([169, 254, 1, 1], [169, 254, 200, 9]));
     assert!(!adresse::meme_segment([169, 254, 1, 1], [192, 168, 1, 1]));
+}
+
+// BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : le debugger sur l'adresse du bail.
+
+#[test]
+fn le_debugger_repond_aussi_sur_l_adresse_du_bail_et_seulement_au_port_brdp() {
+    let mut c = cfg();
+    c.ip_bail = IP_BAIL;
+    let v = destination(&c, &ip(IP_BAIL, PROTO_TCP, &tcp(51000, 2222)));
+    assert_eq!((v.pile, v.motif), (Pile::Diagnostic, Motif::TcpBrdp));
+    assert!(!v.pour_normale(), "smoltcp repondrait RST au port 2222 du bail");
+    // Le navigateur sur la meme adresse : pile normale, jamais le diagnostic.
+    for t in [ip(IP_BAIL, PROTO_TCP, &tcp(443, 51000)), ip(IP_BAIL, PROTO_UDP, &udp(53, 40000)),
+              ip(IP_BAIL, PROTO_UDP, &udp(2223, 2223)), ip(IP_BAIL, PROTO_ICMP, &[8, 0, 0, 0])] {
+        let v = destination(&c, &t);
+        assert_eq!(v.pile, Pile::Normale, "{:?}", v.motif);
+        assert!(!v.pour_diagnostic());
+    }
+}
+
+#[test]
+fn sans_bail_ou_lab_eteint_l_adresse_du_bail_n_ouvre_rien() {
+    let t = ip(IP_BAIL, PROTO_TCP, &tcp(51000, 2222));
+    assert_eq!(destination(&cfg(), &t).pile, Pile::Normale, "sans bail");
+    let mut c = cfg();
+    c.ip_bail = IP_BAIL;
+    c.lab_actif = false;
+    assert_eq!(destination(&c, &t).pile, Pile::Normale, "LAB eteint");
+}
+
+#[test]
+fn une_reponse_arp_vers_le_bail_va_aux_deux_piles() {
+    // BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : le debugger resout le PC depuis
+    // l'adresse du bail ; la reponse doit lui parvenir.
+    let c = Config { ip_bail: IP_BAIL, ..cfg() };
+    let f = arp(IP_BAIL, false);
+    let v = destination(&c, &f);
+    assert_eq!(v.pile, Pile::LesDeux);
+    // Sans bail, rien ne change : la pile normale seule.
+    let v = destination(&cfg(), &f);
+    assert_eq!(v.pile, Pile::Normale);
+}
+
+#[test]
+fn sans_serveur_brdp_rien_n_entre_dans_la_file() {
+    // Physique, 2026-12-10 : image sans jeton, lab_q_depth=32, lab_q_lost
+    // croissant, brdp_rx_polls=0.
+    let c = Config { ip_bail: IP_BAIL, ..cfg() };
+    let v = destination(&c, &ip(IP_BAIL, PROTO_TCP, &tcp(51000, 2222)));
+    assert!(v.a_mettre_en_file(true));
+    assert!(!v.a_mettre_en_file(false));
 }

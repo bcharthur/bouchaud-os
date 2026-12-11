@@ -380,6 +380,8 @@ const CMD_8042: u16 = 0x64;
 /// redemarrage est une fin de session comme une autre.
 pub fn reboot() -> ! {
     crate::drivers::serial::arrete_console_asynchrone();
+    // BOUCHAUD_GARDE_REDEMARRAGE_V1 : le chemin ordonne est borne.
+    crate::kernel::garde_redemarrage::arme();
     crate::serial_println!("[kernel] redemarrage demande");
     crate::gui::services::arrete();
     let _ = crate::kernel::blackbox::vide_avant_extinction("redemarrage");

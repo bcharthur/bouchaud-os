@@ -1,0 +1,178 @@
+[backend 1 84a9a56d cpu] exit=0
+[LB:SKIA] backend=cpu
+[LB:FRAME] onglet=1 seq=1 t=6286 degat=0,0 1100x538 vue=1100x538 publie=0,0 1100x604 copie_px=591800 complet=1 present_us=20567
+[LB:PERF] trames=16 vues=1 degat_px=4189595 zone_px=9468800 copie_px=7467595 trames_partielles=8 trames_completes=8 sans_effet=1 sans_image=0 present_us_moy=4964 present_us_pire=20567
+HOST_SURFACE_VERDICT ok classe=ok
+HOST_SCROLL_CHAINE OK wm=1 chrome=1 page=1 trame=1 defilement_async=oui
+HOST_AUDIO_CHAINE OK dsp=1 ecriture=1 page=1
+HOST_LIEN_CHAINE OK coupe=1 reprise=1 trame=1 tardifs=0 retenues=0
+LADYBIRD_FUNCTIONAL_SMOKE ok
+LADYBIRD_SURFACE_DOUBLE_OK M11_RENDER_STATS full=46 partiel=19 toolbar=47 page=66 sans_effet=1 pixels=31680966 tampons=2 liberations=110 attentes=2 rejeu_px=13667553
+LADYBIRD_CONVERGENCE_OK startup=1 ipc=1 worker_http=1 worker_blob=1 codecs=11/11 js=1 surface=1
+LADYBIRD_BROWSER_HOST_OK
+
+[backend 1 84a9a56d vulkan] exit=0
+[LB:SKIA] backend=vulkan
+LADYBIRD_RENDER_BACKEND=vulkan
+[LB:SKIA] readback=partial
+[LB:FRAME] onglet=1 seq=1 t=8305 degat=0,0 1278x538 vue=1278x538 publie=0,0 1100x604 copie_px=591800 complet=1 present_us=20085
+[LB:PERF] trames=16 vues=1 degat_px=4285235 zone_px=9564564 copie_px=9718071 trames_partielles=8 trames_completes=8 sans_effet=1 sans_image=0 present_us_moy=5360 present_us_pire=21168
+HOST_SURFACE_VERDICT ok classe=ok
+HOST_SCROLL_CHAINE OK wm=1 chrome=1 page=1 trame=1 defilement_async=oui
+HOST_AUDIO_CHAINE OK dsp=1 ecriture=1 page=1
+HOST_LIEN_CHAINE OK coupe=1 reprise=1 trame=1 tardifs=0 retenues=0
+LADYBIRD_FUNCTIONAL_SMOKE ok
+LADYBIRD_SURFACE_DOUBLE_OK M11_RENDER_STATS full=6 partiel=6 toolbar=68 page=13 sans_effet=1 pixels=8527601 tampons=2 liberations=78 attentes=0 rejeu_px=8728684
+LADYBIRD_CONVERGENCE_OK startup=1 ipc=1 worker_http=1 worker_blob=1 codecs=11/11 js=1 surface=1
+LADYBIRD_BROWSER_HOST_OK
+
+[backend 2 84a9a56d vulkan] exit=0
+[LB:SKIA] backend=vulkan
+LADYBIRD_RENDER_BACKEND=vulkan
+[LB:SKIA] readback=partial
+[LB:FRAME] onglet=1 seq=1 t=8333 degat=0,0 1278x538 vue=1278x538 publie=0,0 1100x604 copie_px=591800 complet=1 present_us=21220
+[LB:PERF] trames=16 vues=1 degat_px=4285235 zone_px=9564564 copie_px=9718071 trames_partielles=8 trames_completes=8 sans_effet=1 sans_image=0 present_us_moy=5155 present_us_pire=22839
+HOST_SURFACE_VERDICT ok classe=ok
+HOST_SCROLL_CHAINE OK wm=1 chrome=1 page=1 trame=1 defilement_async=oui
+HOST_AUDIO_CHAINE OK dsp=1 ecriture=1 page=1
+HOST_LIEN_CHAINE OK coupe=1 reprise=1 trame=1 tardifs=0 retenues=1
+LADYBIRD_FUNCTIONAL_SMOKE ok
+LADYBIRD_SURFACE_DOUBLE_OK M11_RENDER_STATS full=6 partiel=6 toolbar=68 page=13 sans_effet=1 pixels=8527601 tampons=2 liberations=78 attentes=0 rejeu_px=8728684
+LADYBIRD_CONVERGENCE_OK startup=1 ipc=1 worker_http=1 worker_blob=1 codecs=11/11 js=1 surface=1
+LADYBIRD_BROWSER_HOST_OK
+
+[backend 2 84a9a56d cpu] exit=0
+[LB:SKIA] backend=cpu
+[LB:FRAME] onglet=1 seq=1 t=6411 degat=0,0 1100x538 vue=1100x538 publie=0,0 1100x604 copie_px=591800 complet=1 present_us=21164
+[LB:PERF] trames=16 vues=1 degat_px=3733196 zone_px=9468800 copie_px=7011196 trames_partielles=10 trames_completes=7 sans_effet=0 sans_image=0 present_us_moy=5028 present_us_pire=21164
+HOST_SURFACE_VERDICT ok classe=ok
+HOST_SCROLL_CHAINE OK wm=1 chrome=1 page=1 trame=1 defilement_async=oui
+HOST_AUDIO_CHAINE OK dsp=1 ecriture=1 page=1
+HOST_LIEN_CHAINE OK coupe=1 reprise=1 trame=1 tardifs=0 retenues=0
+LADYBIRD_FUNCTIONAL_SMOKE ok
+LADYBIRD_SURFACE_DOUBLE_OK M11_RENDER_STATS full=56 partiel=25 toolbar=47 page=81 sans_effet=0 pixels=38649416 tampons=2 liberations=126 attentes=0 rejeu_px=161713
+LADYBIRD_CONVERGENCE_OK startup=1 ipc=1 worker_http=1 worker_blob=1 codecs=11/11 js=1 surface=1
+LADYBIRD_BROWSER_HOST_OK
+
+[backend 3 84a9a56d cpu] exit=0
+[LB:SKIA] backend=cpu
+[LB:FRAME] onglet=1 seq=1 t=6202 degat=0,0 1100x538 vue=1100x538 publie=0,0 1100x604 copie_px=591800 complet=1 present_us=22035
+[LB:PERF] trames=16 vues=1 degat_px=3597801 zone_px=9468800 copie_px=6803201 trames_partielles=9 trames_completes=7 sans_effet=1 sans_image=0 present_us_moy=5137 present_us_pire=22035
+HOST_SURFACE_VERDICT ok classe=ok
+HOST_SCROLL_CHAINE OK wm=1 chrome=1 page=1 trame=1 defilement_async=oui
+HOST_AUDIO_CHAINE OK dsp=1 ecriture=1 page=1
+HOST_LIEN_CHAINE OK coupe=1 reprise=1 trame=1 tardifs=0 retenues=0
+LADYBIRD_FUNCTIONAL_SMOKE ok
+LADYBIRD_SURFACE_DOUBLE_OK M11_RENDER_STATS full=48 partiel=19 toolbar=45 page=69 sans_effet=2 pixels=32780211 tampons=2 liberations=110 attentes=0 rejeu_px=12931709
+LADYBIRD_CONVERGENCE_OK startup=1 ipc=1 worker_http=1 worker_blob=1 codecs=11/11 js=1 surface=1
+LADYBIRD_BROWSER_HOST_OK
+
+[backend 3 84a9a56d vulkan] exit=0
+[LB:SKIA] backend=vulkan
+LADYBIRD_RENDER_BACKEND=vulkan
+[LB:SKIA] readback=partial
+[LB:FRAME] onglet=1 seq=1 t=8429 degat=0,0 1278x538 vue=1278x538 publie=0,0 1100x604 copie_px=591800 complet=1 present_us=19297
+[LB:PERF] trames=16 vues=1 degat_px=5113905 zone_px=9564564 copie_px=10401541 trames_partielles=8 trames_completes=9 sans_effet=0 sans_image=0 present_us_moy=5340 present_us_pire=19492
+HOST_SURFACE_VERDICT ok classe=ok
+HOST_SCROLL_CHAINE OK wm=1 chrome=1 page=1 trame=1 defilement_async=oui
+HOST_AUDIO_CHAINE OK dsp=1 ecriture=1 page=1
+HOST_LIEN_CHAINE OK coupe=1 reprise=1 trame=1 tardifs=0 retenues=0
+LADYBIRD_FUNCTIONAL_SMOKE ok
+LADYBIRD_SURFACE_DOUBLE_OK M11_RENDER_STATS full=6 partiel=8 toolbar=66 page=14 sans_effet=0 pixels=8626141 tampons=2 liberations=78 attentes=0 rejeu_px=8671149
+LADYBIRD_CONVERGENCE_OK startup=1 ipc=1 worker_http=1 worker_blob=1 codecs=11/11 js=1 surface=1
+LADYBIRD_BROWSER_HOST_OK
+
+[revision 1 55d2727e vulkan] exit=0
+[LB:SKIA] backend=vulkan
+LADYBIRD_RENDER_BACKEND=vulkan
+[LB:FRAME] onglet=1 seq=1 t=8384 degat=0,0 1278x538 vue=1278x538 publie=0,0 1100x604 copie_px=591800 complet=1 present_us=19480
+[LB:PERF] trames=16 vues=1 degat_px=4285359 zone_px=9564564 copie_px=9790795 trames_partielles=8 trames_completes=8 sans_effet=1 sans_image=0 present_us_moy=5478 present_us_pire=24432
+HOST_SURFACE_VERDICT ok classe=ok
+HOST_SCROLL_CHAINE OK wm=1 chrome=1 page=1 trame=1 defilement_async=oui
+HOST_AUDIO_CHAINE OK dsp=1 ecriture=1 page=1
+HOST_LIEN_CHAINE OK coupe=1 reprise=1 trame=1 tardifs=0 retenues=0
+LADYBIRD_FUNCTIONAL_SMOKE ok
+LADYBIRD_SURFACE_DOUBLE_OK M11_RENDER_STATS full=6 partiel=5 toolbar=69 page=12 sans_effet=1 pixels=8600319 tampons=2 liberations=78 attentes=0 rejeu_px=8813894
+LADYBIRD_CONVERGENCE_OK startup=1 ipc=1 worker_http=1 worker_blob=1 codecs=11/11 js=1 surface=1
+LADYBIRD_BROWSER_HOST_OK
+
+[revision 1 84a9a56d vulkan] exit=0
+[LB:SKIA] backend=vulkan
+LADYBIRD_RENDER_BACKEND=vulkan
+[LB:FRAME] onglet=1 seq=1 t=8424 degat=0,0 1278x538 vue=1278x538 publie=0,0 1100x604 copie_px=591800 complet=1 present_us=21664
+[LB:PERF] trames=16 vues=1 degat_px=4332965 zone_px=9564564 copie_px=9838401 trames_partielles=8 trames_completes=8 sans_effet=1 sans_image=0 present_us_moy=5383 present_us_pire=21664
+HOST_SURFACE_VERDICT ok classe=ok
+HOST_SCROLL_CHAINE OK wm=1 chrome=1 page=1 trame=1 defilement_async=oui
+HOST_AUDIO_CHAINE OK dsp=1 ecriture=1 page=1
+HOST_LIEN_CHAINE OK coupe=1 reprise=1 trame=1 tardifs=0 retenues=0
+LADYBIRD_FUNCTIONAL_SMOKE ok
+LADYBIRD_SURFACE_DOUBLE_OK M11_RENDER_STATS full=6 partiel=5 toolbar=69 page=12 sans_effet=1 pixels=8600195 tampons=2 liberations=78 attentes=0 rejeu_px=8801284
+LADYBIRD_CONVERGENCE_OK startup=1 ipc=1 worker_http=1 worker_blob=1 codecs=11/11 js=1 surface=1
+LADYBIRD_BROWSER_HOST_OK
+
+[revision 2 84a9a56d vulkan] exit=0
+[LB:SKIA] backend=vulkan
+LADYBIRD_RENDER_BACKEND=vulkan
+[LB:FRAME] onglet=1 seq=1 t=8107 degat=0,0 1278x538 vue=1278x538 publie=0,0 1100x604 copie_px=591800 complet=1 present_us=19387
+[LB:PERF] trames=16 vues=1 degat_px=4285359 zone_px=9564564 copie_px=9718195 trames_partielles=8 trames_completes=8 sans_effet=1 sans_image=0 present_us_moy=5128 present_us_pire=21488
+HOST_SURFACE_VERDICT ok classe=ok
+HOST_SCROLL_CHAINE OK wm=1 chrome=1 page=1 trame=1 defilement_async=oui
+HOST_AUDIO_CHAINE OK dsp=1 ecriture=1 page=1
+HOST_LIEN_CHAINE OK coupe=1 reprise=1 trame=1 tardifs=0 retenues=0
+LADYBIRD_FUNCTIONAL_SMOKE ok
+LADYBIRD_SURFACE_DOUBLE_OK M11_RENDER_STATS full=6 partiel=6 toolbar=68 page=13 sans_effet=1 pixels=8527725 tampons=2 liberations=78 attentes=1 rejeu_px=8745519
+LADYBIRD_CONVERGENCE_OK startup=1 ipc=1 worker_http=1 worker_blob=1 codecs=11/11 js=1 surface=1
+LADYBIRD_BROWSER_HOST_OK
+
+[revision 2 55d2727e vulkan] exit=0
+[LB:SKIA] backend=vulkan
+LADYBIRD_RENDER_BACKEND=vulkan
+[LB:FRAME] onglet=1 seq=1 t=8425 degat=0,0 1278x538 vue=1278x538 publie=0,0 1100x604 copie_px=591800 complet=1 present_us=19275
+[LB:PERF] trames=16 vues=1 degat_px=3693565 zone_px=9564564 copie_px=9199001 trames_partielles=9 trames_completes=7 sans_effet=1 sans_image=0 present_us_moy=4772 present_us_pire=19275
+HOST_SURFACE_VERDICT ok classe=ok
+HOST_SCROLL_CHAINE OK wm=1 chrome=1 page=1 trame=1 defilement_async=oui
+HOST_AUDIO_CHAINE OK dsp=1 ecriture=1 page=1
+HOST_LIEN_CHAINE OK coupe=1 reprise=1 trame=1 tardifs=0 retenues=1
+LADYBIRD_FUNCTIONAL_SMOKE ok
+LADYBIRD_SURFACE_DOUBLE_OK M11_RENDER_STATS full=6 partiel=5 toolbar=69 page=12 sans_effet=1 pixels=8600319 tampons=2 liberations=78 attentes=1 rejeu_px=8813894
+LADYBIRD_CONVERGENCE_OK startup=1 ipc=1 worker_http=1 worker_blob=1 codecs=11/11 js=1 surface=1
+LADYBIRD_BROWSER_HOST_OK
+
+[revision 3 55d2727e vulkan] exit=0
+[LB:SKIA] backend=vulkan
+LADYBIRD_RENDER_BACKEND=vulkan
+[LB:FRAME] onglet=1 seq=1 t=8280 degat=0,0 1278x538 vue=1278x538 publie=0,0 1100x604 copie_px=591800 complet=1 present_us=18273
+[LB:PERF] trames=16 vues=1 degat_px=3772383 zone_px=9564564 copie_px=9495619 trames_partielles=9 trames_completes=7 sans_effet=1 sans_image=0 present_us_moy=5267 present_us_pire=21969
+HOST_SURFACE_VERDICT ok classe=ok
+HOST_SCROLL_CHAINE OK wm=1 chrome=1 page=1 trame=1 defilement_async=oui
+HOST_AUDIO_CHAINE OK dsp=1 ecriture=1 page=1
+HOST_LIEN_CHAINE OK coupe=1 reprise=1 trame=1 tardifs=0 retenues=0
+LADYBIRD_FUNCTIONAL_SMOKE ok
+LADYBIRD_SURFACE_DOUBLE_OK M11_RENDER_STATS full=6 partiel=2 toolbar=72 page=8 sans_effet=0 pixels=8862247 tampons=2 liberations=78 attentes=1 rejeu_px=8488247
+LADYBIRD_CONVERGENCE_OK startup=1 ipc=1 worker_http=1 worker_blob=1 codecs=11/11 js=1 surface=1
+LADYBIRD_BROWSER_HOST_OK
+
+[revision 3 84a9a56d vulkan] exit=0
+[LB:SKIA] backend=vulkan
+LADYBIRD_RENDER_BACKEND=vulkan
+[LB:FRAME] onglet=1 seq=1 t=8177 degat=0,0 1278x538 vue=1278x538 publie=0,0 1100x604 copie_px=591800 complet=1 present_us=23148
+[LB:PERF] trames=16 vues=1 degat_px=5012424 zone_px=9564564 copie_px=10372660 trames_partielles=8 trames_completes=9 sans_effet=0 sans_image=0 present_us_moy=5421 present_us_pire=23148
+HOST_SURFACE_VERDICT ok classe=ok
+HOST_SCROLL_CHAINE OK wm=1 chrome=1 page=1 trame=1 defilement_async=oui
+HOST_AUDIO_CHAINE OK dsp=1 ecriture=1 page=1
+HOST_LIEN_CHAINE OK coupe=1 reprise=1 trame=1 tardifs=0 retenues=0
+LADYBIRD_FUNCTIONAL_SMOKE ok
+LADYBIRD_SURFACE_DOUBLE_OK M11_RENDER_STATS full=6 partiel=7 toolbar=67 page=13 sans_effet=0 pixels=8590396 tampons=2 liberations=78 attentes=1 rejeu_px=8743743
+LADYBIRD_CONVERGENCE_OK startup=1 ipc=1 worker_http=1 worker_blob=1 codecs=11/11 js=1 surface=1
+LADYBIRD_BROWSER_HOST_OK
+
+[failure-injection 84a9a56d vulkan]
+SURFACE_TEST_REJECT_FIRST_VIEWPORT w=1534 h=794
+[LB:SKIA] readback=failed
+SURFACE_TEST_DISABLE_GPU_PUBLICATION
+HOST_SURFACE_VERDICT ok classe=ok
+HOST_SCROLL_CHAINE OK wm=1 chrome=1 page=1 trame=1 defilement_async=oui
+HOST_LIEN_CHAINE OK coupe=1 reprise=1 trame=1 tardifs=0 retenues=0
+LADYBIRD_FUNCTIONAL_SMOKE fail raison=readback_skia
+strict_smoke_exit=1
+recovery=observed strict_vulkan_attestation=rejected

@@ -47,7 +47,18 @@ APPS = [
     ("journal",      "scroll-text",            "#7fd5ea", "#2b97bd", "#ffffff"),
     ("parametres",   "settings",               "#bcc2d0", "#666d82", "#ffffff"),
 ]
-TAILLES_APPS = (18, 40, 56)
+TAILLES_APPS = (18, 48, 56, 64, 72, 104)
+# BOUCHAUD_WACOS_ICONES_V1 : les icones d'application viennent du theme
+# MacTahoe (GPL-3.0), reduites ici depuis leurs rendus 512 px.
+MACTAHOE = RACINE / "third_party/mactahoe-icons"
+
+
+def icone_mactahoe(ident: str, taille: int) -> bytes:
+    from PIL import Image
+    im = Image.open(MACTAHOE / f"{ident}.png").convert("RGBA").resize((taille, taille), Image.LANCZOS)
+    sortie = io.BytesIO()
+    im.save(sortie, format="PNG", optimize=True)
+    return sortie.getvalue()
 SYMBOLES = [
     ("layout-grid", (22,)),
     # Barre haute (16 px) et centre de controle (18 px). L'etat du reseau se
@@ -204,7 +215,11 @@ def main() -> int:
                                 "metadata": "assets/atelier/sources/fond/metadata.json"},
             "logo-bouchaud-os": {"licence": "projet Bouchaud OS", "statut": "PROVISOIRE",
                                  "source": "assets/atelier/sources/logo/bouchaud-os-provisoire.svg"},
-            "tuiles-apps": {"licence": "projet Bouchaud OS (tuiles) + ISC (glyphes Lucide)"},
+            "mactahoe-icones": {"licence": "GPL-3.0", "auteur": "vinceliuice",
+                                "source": "https://github.com/vinceliuice/MacTahoe-icon-theme",
+                                "texte": "third_party/mactahoe-icons/LICENSE"},
+            "fond-soie": {"licence": "projet Bouchaud OS",
+                          "source": "tools/assets/fond-soie.py (image calculee, originale)"},
             "logo-doom": {
                 "licence": "PD-textlogo (Wikimedia Commons), marque deposee",
                 "auteur": "id Software / Bethesda Softworks",
@@ -216,13 +231,10 @@ def main() -> int:
         },
         "fichiers": {},
     }
-    for ident, nom, haut, bas, encre in APPS:
-        svg = tuile(nom, haut, bas, encre)
-        (SOURCES / "apps").mkdir(parents=True, exist_ok=True)
-        (SOURCES / "apps" / f"{ident}.svg").write_text(svg + "\n", encoding="utf-8")
+    for ident in [a[0] for a in APPS] + ["lanceur"]:
         for t in TAILLES_APPS:
-            ecrit(SORTIE / "apps" / f"{ident}-{t}.png", rend(svg, t), manifeste,
-                  largeur=t, hauteur=t, alpha=True, licence="tuiles-apps", glyphe=nom)
+            ecrit(SORTIE / "apps" / f"{ident}-{t}.png", icone_mactahoe(ident, t), manifeste,
+                  largeur=t, hauteur=t, alpha=True, licence="mactahoe-icones")
     # DOOM : veritable silhouette du logo officiel, pas un glyphe de substitution.
     # La tuile vectorielle a une source accompagnee de son attribution.
     doom_svg = (SOURCES / "apps" / "doom.svg").read_text(encoding="utf-8")
@@ -254,6 +266,8 @@ def main() -> int:
         for (l, h) in tailles:
             ecrit(SORTIE / "fond" / f"{nom}-{l}x{h}.png", fond(SOURCES / "fond" / fichier, l, h),
                   manifeste, largeur=l, hauteur=h, alpha=False, licence=f"fond-{nom}")
+    ecrit(SORTIE / "fond" / "soie-1920x1080.png", (SOURCES / "fond" / "soie.png").read_bytes(),
+          manifeste, largeur=1920, hauteur=1080, alpha=False, licence="fond-soie")
     (SORTIE / "MANIFEST.json").write_text(json.dumps(manifeste, indent=2, ensure_ascii=False) + "\n",
                                           encoding="utf-8")
     total = sum(f["octets"] for f in manifeste["fichiers"].values())

@@ -411,6 +411,26 @@ pub fn pose_priorite(priorite: Priorite) -> Priorite {
     ancienne
 }
 
+/// BOUCHAUD_EQUITE_PONDEREE_V1 : fixe la gentillesse (-20..=19) de tous les fils du
+/// processus courant ; elle pese sur la part de CPU dans la bande normale.
+pub fn pose_gentillesse(gentillesse: i8) {
+    let pid = current().process.pid;
+    let vue = tasks();
+    for index in 0..vue.len() {
+        if let Some(task) = vue.get(index) {
+            if task.process.pid == pid {
+                crate::kernel::scheduler::runqueue::pose_gentillesse(index, gentillesse);
+            }
+        }
+    }
+}
+
+/// Gentillesse de la tache courante.
+pub fn gentillesse_courante() -> i8 {
+    let index = CURRENT[local_cpu()].load(Ordering::Relaxed);
+    crate::kernel::scheduler::runqueue::gentillesse(index)
+}
+
 /// BOUCHAUD_AFFINITE_VISIBLE_V1 : le masque d'affinite que voit l'espace
 /// utilisateur (`sched_getaffinity`) -- celui de la tache, limite aux coeurs
 /// en ligne. `tid == 0` designe la tache courante ; `None` si la tache
@@ -580,7 +600,7 @@ fn switch_to(from: usize, to: usize) {
 
         CONTEXT_SWITCHES.fetch_add(1, Ordering::Relaxed);
         account_slice_end(&mut *from_ptr);
-        usermode::fxsave((*from_ptr).fpu_ptr() as *mut u8);
+        usermode::sauve_vecteurs((*from_ptr).fpu_ptr() as *mut u8);
         (*from_ptr).fs_base = usermode::fs_base();
         quitte_espace(&*from_ptr, &*to_ptr, cpu_id);
         prepare_switch_handoff(from, &mut *from_ptr, cpu_id);

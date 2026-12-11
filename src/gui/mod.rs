@@ -80,7 +80,11 @@ pub fn pose_echelle_affichage(echelle: u32) -> u32 {
 }
 pub mod surface;
 pub mod surface_tampons;
+pub mod wacos_widgets;
+pub mod wacos_centre;
 pub mod desktop;
+#[cfg(feature = "installateur")]
+pub mod installateur;
 pub mod stage2_preview;
 pub mod event;
 
@@ -104,6 +108,7 @@ pub mod scene;
 /// BOUCHAUD_GPU_COMPOSITION_V2 : quelles fenetres le GPU compose (P10).
 pub mod composition;
 pub mod silence;
+mod sortie_courtier;
 
 // V15 superpose les FPS au rendu historique sans remplacer le gros widgets.rs.
 #[path = "widgets_v15.rs"]
@@ -111,6 +116,8 @@ pub mod widgets;
 
 pub mod window;
 pub mod window_manager;
+pub mod recherche;
+pub mod verif_rendu;
 pub mod windowing;
 pub mod theme;
 /// Bouchaud OS Experience 2.0 -- design system Atelier.

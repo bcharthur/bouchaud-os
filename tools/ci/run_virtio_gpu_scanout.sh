@@ -41,8 +41,15 @@ TAMPON=${SCANOUT_TAMPON:-direct}
 # BOUCHAUD_VIRTIO_GPU_TRAME_V1 (P10+.3b) : SCANOUT_TRAME=on fait soumettre
 # chaque trame du bureau d'un bloc ; les memes pixels sont exiges.
 TRAME=${SCANOUT_TRAME:-on}
-printf 'gpu-tampon %s\ngpu-trame %s\ndesktop\n' "$TAMPON" "$TRAME" > "$SORTIE/scenario/autorun"
+# BOUCHAUD_VIRTIO_GPU_CURSEUR_V1 : les bancs de pixels (bureau = BGA, pointeur vivant) jugent le
+# curseur LOGICIEL : le pointeur dessine par le compositeur est la preuve que les presentations
+# partielles atteignent l'ecran. Le curseur materiel (plan curseur de l'hote, absent de la capture)
+# a sa propre passe `curseur`, plus bas.
+printf 'gpu-tampon %s\ngpu-trame %s\ngpu-curseur off\ndesktop\n' "$TAMPON" "$TRAME" > "$SORTIE/scenario/autorun"
 (cd tools/userland && IMAGE="$SORTIE/bureau.img" ./mkdisk.sh "$SORTIE/scenario" >/dev/null)
+mkdir -p "$SORTIE/scenario-curseur"
+printf 'gpu-tampon %s\ngpu-trame %s\ngpu-curseur on\ndesktop\n' "$TAMPON" "$TRAME" > "$SORTIE/scenario-curseur/autorun"
+(cd tools/userland && IMAGE="$SORTIE/bureau-curseur.img" ./mkdisk.sh "$SORTIE/scenario-curseur" >/dev/null)
 echo "SCANOUT_ACCEL ${ACCEL}"
 
 # Le chemin d'une socket unix est borne a 108 octets : les sockets du moniteur
@@ -154,6 +161,9 @@ TELEMETRIE='\[GUI-VIRTIO-GPU\] presents_ok=.* regions_differees=[0-9]+$'
 # negatif joue a chaque passage (captures fige-a et fige-b, VM arretee).
 ENTRE="mouse_move 40 30" SECONDE=3 FINAL="$TELEMETRIE" demarre virtio '\[gui\] window manager demarre' 8 vgpu \
   -vga none -device virtio-gpu-pci,id=vgpu -drive format=raw,file="$SORTIE/bureau.img"
+# Curseur materiel : trois mouvements du pointeur (PS/2, par le moniteur) ; la file curseur les recoit.
+ENTRE="mouse_move 40 30" SECONDE=2 demarre curseur '\[gui\] window manager demarre' 8 vgpu \
+  -vga none -device virtio-gpu-pci,id=vgpu -drive format=raw,file="$SORTIE/bureau-curseur.img"
 demarre bga '\[gui\] window manager demarre' 8 - \
   -drive format=raw,file="$SORTIE/bureau.img"
 demarre aucun '\[gui\] window manager demarre' 3 - \
@@ -162,7 +172,7 @@ demarre aucun '\[gui\] window manager demarre' 3 - \
 echo "== verdict =="
 echecs=0
 exige() { local quoi=$1; shift; if "$@"; then echo "  ok      $quoi"; else echo "  ECHEC   $quoi"; echecs=$((echecs + 1)); fi; }
-for nom in mire virtio bga aucun; do
+for nom in mire virtio curseur bga aucun; do
   exige "demarrage $nom : point de capture atteint" grep -qx "$nom" "$SORTIE/atteints"
 done
 exige "autotest 2D : chemin positif complet" grep -aq 'VIRTIO_GPU_2D positif creation+attache+scanout+transfert+flush ok' "$SORTIE/serie-mire.log"
@@ -173,6 +183,10 @@ exige "sans BGA, le bureau prend le scanout virtio-gpu 2D" grep -aq 'BOUCHAUD_VI
 exige "bureau virtio : capture 1280x720" python3 tools/ci/analyse_scanout.py taille "$SORTIE/capture-virtio.ppm" 1280 720
 exige "bureau virtio = bureau BGA (pixels)" python3 tools/ci/analyse_scanout.py compare "$SORTIE/capture-virtio.ppm" "$SORTIE/capture-bga.ppm"
 exige "bureau virtio vivant : le pointeur deplace atteint l'ecran (presentations partielles)" python3 tools/ci/analyse_scanout.py vivant "$SORTIE/capture-virtio.ppm" "$SORTIE/capture-virtio-2.ppm"
+exige "curseur materiel : file curseur consommee par l'hote (UPDATE_CURSOR)" grep -aq 'VIRTIO_GPU_CURSEUR file consommee=2/2' "$SORTIE/serie-curseur.log"
+exige "curseur materiel : le bureau le prend (plus de curseur logiciel)" grep -aq 'BOUCHAUD_CURSEUR_MATERIEL actif=1' "$SORTIE/serie-curseur.log"
+exige "curseur materiel : trois mouvements du pointeur recus par la file curseur" grep -aq 'BOUCHAUD_CURSEUR_MATERIEL deplacements=3 ' "$SORTIE/serie-curseur.log"
+exige "curseur materiel : aucune panique" bash -c "! grep -aqE 'KERNEL PANIC|panicked at' '$SORTIE/serie-curseur.log'"
 exige "temoin : VM arretee, pointeur deplace, l'analyse conclut a un ecran fige" bash -c "test -s '$SORTIE/capture-virtio-fige-a.ppm' && test -s '$SORTIE/capture-virtio-fige-b.ppm' && ! python3 tools/ci/analyse_scanout.py vivant '$SORTIE/capture-virtio-fige-a.ppm' '$SORTIE/capture-virtio-fige-b.ppm'"
 exige "aucune attente non cedable DANS une tache (verrou tournant tenu par un appelant)" bash -c "! grep -aq 'VIRTIO_GPU_ATTENTE non_cedable_en_tache' '$SORTIE'/serie-*.log"
 # P10_TELEMETRIE_COMPLETE_V1 : la derniere ligne ENTIERE, jamais un fragment.

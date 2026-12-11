@@ -197,6 +197,14 @@ COMMANDES = [
     Commande("usb-status", "usb status", 96),
     Commande("blackbox-relue", "blackbox relue", 97),
     Commande("ota-verifier", "ota verifier", 130),
+
+    # BOUCHAUD_RADIO_PILOTAGE_V1
+    Commande("radio-status", "radio status", 140),
+    Commande("radio-action", "radio action", 141, argument="n"),
+    # BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : arguments TEXTE (str).
+    Commande("lab-prouve", "lab prouve", 131, argument="nonce"),
+    Commande("ota-source", "ota source", 132, argument="url"),
+    Commande("browser-open", "browser open", 113, argument="url"),
 ]
 
 PAR_NOM = {c.cli: c for c in COMMANDES}
@@ -458,6 +466,22 @@ class ClientBrdp:
             # reessayer sur ce nonce, il ne resservira jamais.
             raise ErreurAuth(f"authentification refusee par la machine : {nom}")
         self.authentifiee = True
+        self._nonce = nonce
+
+    def provisionne_wifi(self, ssid: str, mot_de_passe: str) -> None:
+        """Envoie la PMK (jamais le mot de passe), voilee par le jeton et le nonce."""
+        if not self.authentifiee:
+            raise ErreurAuth("commande envoyee avant authentification")
+        nom = ssid.encode("utf-8")
+        if not 1 <= len(nom) <= 32 or not 8 <= len(mot_de_passe) <= 63:
+            raise ErreurLab("SSID de 1 a 32 octets et mot de passe de 8 a 63 caracteres attendus")
+        pmk = hashlib.pbkdf2_hmac("sha1", mot_de_passe.encode("utf-8"), nom, 4096, 32)
+        flux = hmac.new(self._jeton, b"bouchaud-wifi-pmk" + self._nonce, hashlib.sha256).digest()
+        voilee = bytes(a ^ b for a, b in zip(pmk, flux))
+        self._envoie({"cmd": "wifi provision", "ssid": nom.hex(), "pmk": voilee.hex()})
+        reponse = self._lecteur.objet()
+        if not reponse.get("ok") or reponse.get("cmd") != 142:
+            raise ErreurCommande(reponse.get("error", "inconnue"), reponse.get("code", 0))
 
     # -- l'envoi -----------------------------------------------------------
 
@@ -469,7 +493,7 @@ class ClientBrdp:
 
     # -- les commandes -----------------------------------------------------
 
-    def commande(self, nom: str, valeur: int | None = None) -> dict:
+    def commande(self, nom: str, valeur: int | str | None = None, **entiers: int) -> dict:
         """Envoie une commande de la table et rend sa reponse."""
         commande = PAR_NOM.get(nom)
         if commande is None:
@@ -481,7 +505,9 @@ class ClientBrdp:
         if commande.argument is not None:
             if valeur is None:
                 raise ErreurLab(f"« {nom} » demande un argument")
-            objet[commande.argument] = int(valeur)
+            objet[commande.argument] = valeur if isinstance(valeur, str) else int(valeur)
+        # Champs entiers optionnels (ex. browser open remplace=1).
+        objet.update({k: int(v) for k, v in entiers.items()})
         self._envoie(objet)
 
         if nom == "services-page":

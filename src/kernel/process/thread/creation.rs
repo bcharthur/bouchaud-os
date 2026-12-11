@@ -6,14 +6,13 @@ impl Task {
         // La page de garde occupe le PIED de l'allocation ; la pile utilisable
         // commence apres elle. Voir `GARDE_PILE` et `CANARI_PILE`.
         unsafe { pose_le_canari(kstack.as_ptr() as u64) };
-        let fpu = vec![0u8; 512 + 16];
-        let fpu_area = (fpu.as_ptr() as u64 + 15) & !0xF;
-        unsafe {
-            let area = fpu_area as *mut u8;
-            core::ptr::copy_nonoverlapping(0x037Fu16.to_le_bytes().as_ptr(), area, 2);
-            core::ptr::copy_nonoverlapping(0x1F80u32.to_le_bytes().as_ptr(), area.add(24), 4);
-            core::ptr::copy_nonoverlapping(0x0000_FFBFu32.to_le_bytes().as_ptr(), area.add(28), 4);
-        }
+        use crate::arch::x86_64::etat_vectoriel;
+        let fpu = vec![0u8; etat_vectoriel::OCTETS + etat_vectoriel::ALIGNEMENT];
+        let fpu_area = etat_vectoriel::aligne(fpu.as_ptr() as u64);
+        // SAFETY : `fpu_area` laisse `OCTETS` octets dans l'allocation `fpu`.
+        etat_vectoriel::prepare(unsafe {
+            core::slice::from_raw_parts_mut(fpu_area as *mut u8, etat_vectoriel::OCTETS)
+        });
 
         let mut task = Box::new(Task {
             tid: alloc_tid(),
@@ -63,6 +62,7 @@ impl Task {
             migrable: false,
             latency_sensitive: DrapeauAtomique::neuf(false),
             budget_reveil_ns: EcheanceAtomique::neuf(0),
+            emplacement: core::sync::atomic::AtomicUsize::new(usize::MAX),
             reveil_pret_ns: EcheanceAtomique::neuf(0),
             reveil_elu_ns: EcheanceAtomique::neuf(0),
             ipc_file_ns: EcheanceAtomique::neuf(0),
@@ -253,18 +253,36 @@ fn pression_volable(cpu_id: usize) -> usize {
     crate::kernel::scheduler::reveil::pression_de_secours(interactives, normales)
 }
 
+fn poids_attente(cpu_id: usize) -> u32 {
+    crate::arch::x86_64::cpu_local::CpuId::from_index(cpu_id)
+        .map(|id| crate::arch::x86_64::cpu_local::local(id).poids_en_attente())
+        .unwrap_or(0)
+}
+
+/// Poids de la tache qui tourne sur ce coeur (0 si le coeur est au repos).
+fn poids_courante(cpu_id: usize) -> u32 {
+    let index = CURRENT[cpu_id].load(Ordering::Relaxed);
+    if index == NO_TASK { 0 } else { crate::kernel::scheduler::runqueue::poids_de(index) }
+}
+
 fn choose_runq_cpu(mask: u64) -> u8 {
     let online = smp::schedulable_cpus().max(1).min(MAX_CPUS);
     let mut best_cpu = 0usize;
     let mut best_score = usize::MAX;
     for cpu_id in 0..online {
         if cpu_id >= 64 || mask & (1u64 << cpu_id) == 0 { continue; }
+        // BOUCHAUD_EQUITE_PONDEREE_V1 : la charge est PONDEREE -- une tache de gentillesse 10 pese
+        // 110, une de gentillesse 0 pese 1024 (un cran de score = 32 de poids) ; sans cela, trois
+        // taches de faible poids seules sur un coeur y prendraient tout le processeur.
         let rq = queue_pressure(cpu_id);
+        let attente_ponderee = (poids_attente(cpu_id) / 32) as usize;
         let running = running_count_cpu(cpu_id);
+        let poids_courant = poids_courante(cpu_id);
         let measured = cpu::load_percent_cpu(cpu_id) as usize;
         let bsp_penalty = if cpu_id == 0 && online > 1 { 24 } else { 0 };
-        let score = rq.saturating_mul(32)
-            .saturating_add(running.saturating_mul(16))
+        let _ = rq;
+        let score = attente_ponderee
+            .saturating_add(if running > 0 { (poids_courant / 32) as usize } else { 0 })
             .saturating_add(measured)
             .saturating_add(bsp_penalty);
         if score < best_score { best_score = score; best_cpu = cpu_id; }
@@ -794,6 +812,7 @@ pub fn register_place(mut task: Box<Task>, coeur_initial: Option<u8>) -> usize {
     })
     .expect("registre des taches plein");
     let index = identite.emplacement();
+    tasks()[index].emplacement.store(index, Ordering::Relaxed);
 
     {
         let registered = &tasks()[index];
@@ -805,6 +824,10 @@ pub fn register_place(mut task: Box<Task>, coeur_initial: Option<u8>) -> usize {
             registered.last_cpu, registered.affinity_mask, registered.on_cpu,
             registered.noyau, registered.priorite, metadata.name.as_str(),
         );
+    }
+    // BOUCHAUD_EQUITE_PONDEREE_V1 : un fil utilisateur herite de la gentillesse de son createur.
+    if !tasks()[index].noyau {
+        crate::kernel::scheduler::runqueue::pose_heritage(index, gentillesse_courante());
     }
     publish_ready(index);
     index

@@ -143,7 +143,9 @@ third_party/prep-verif/
 # Chemin cree par erreur lors d'un ajout de worktree relatif.
 third_party/third_party/
 third_party/build-ladybird-browser-bouchaud/
+third_party/build-ladybird-browser-bouchaud-vulkan/
 third_party/native-browser-bouchaud/
+third_party/native-browser-bouchaud-vulkan/
 
 # Magasin d'autorites fabrique par tools/ladybird/certs/fabrique-bundle.ps1.
 # Il decrit la confiance de LA machine qui l'a produit : le versionner

@@ -28,7 +28,7 @@ def check_tar(path: Path) -> dict[str, str]:
     # image de production reste en clair (refus explicite ci-dessous).
     with path.open("rb") as brut:
         gz = brut.read(2) == b"\x1f\x8b"
-    if gz and os.environ.get("BO_PROFIL", "production") != "lab":
+    if gz and os.environ.get("BO_PROFIL", "production") not in ("lab", "lab-nvme"):
         raise ValueError(f"{path}: ramdisk compresse hors profil lab")
     with tarfile.open(path, "r:gz" if gz else "r:") as archive:
         found = set(archive.getnames())
@@ -62,7 +62,7 @@ def verify(out: Path, commit: str) -> dict:
         if not (out / name).is_file() or (out / name).stat().st_size == 0:
             raise ValueError(f"{name} absent ou vide")
     profil = os.environ.get("BO_PROFIL", "production")
-    if profil not in ("production", "lab"):
+    if profil not in ("production", "lab", "lab-nvme"):
         raise ValueError(f"profil inconnu {profil}")
     a = check_tar(out / "slot-a" / "ramdisk")
     b = check_tar(out / "slot-b" / "ramdisk")
@@ -77,7 +77,7 @@ def verify(out: Path, commit: str) -> dict:
         "diag_jalons": os.environ.get("BO_DIAG_JALONS", "0") == "1",
         "proof_level": "BUILD_ONLY",
         "physical": "NOT_RUN",
-        "update_key": "LAB" if profil == "lab" else "NOT_CONFIGURED",
+        "update_key": "NOT_CONFIGURED" if profil == "production" else "LAB",
         "boot_health": "NOT_TESTED",
         "image": {"sha256": sha256(out / "disque-ab.img"),
                   "bytes": (out / "disque-ab.img").stat().st_size},

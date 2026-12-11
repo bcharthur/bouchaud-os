@@ -482,3 +482,14 @@ La fenêtre est 2,9 fois plus grande pour un coût moindre. Les icônes sont des
 | **5 — Paramètres** | Apparence (Clair, Sombre, Automatique), couleur d'accent. | — |
 
 Ordre fixé par le produit : la qualification physique (Trigkey) et le GPU P10+ passent avant les innovations d'interface au-delà de ces incréments.
+
+## 6. Atelier 3 : premier incrément (BOUCHAUD_ATELIER3_*)
+
+- Apparence sombre par défaut, gris neutres, accent bleu `#0a84ff`.
+- Pastilles fermer / réduire / agrandir à gauche ; signe au survol.
+- Date et heure à l'extrémité droite de la barre, dans le bouton du centre.
+- Fond « ondes-crepuscule », calculé par le code.
+- Fichiers suit l'apparence (champs `contenu`, `lateral`, `champ` de la palette).
+
+HOST : suites GUI vertes. QEMU : capture. PHYSICAL : NOT_RUN.
+Reste : Dock, centre de contrôle, menu Applications, autres applications.

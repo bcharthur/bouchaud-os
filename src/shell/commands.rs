@@ -58,7 +58,8 @@ pub fn version() {
 }
 
 pub fn uname() {
-    println!("Bouchaud OS {} x86_64 cli unix-like rust-no_std", VERSION);
+    let (version, build) = crate::gui::widgets::releve_version().lignes_badge(VERSION, crate::PROFIL);
+    println!("{} x86_64 \u{b7} {}", version, build);
 }
 
 pub fn sysinfo() {
@@ -1258,6 +1259,187 @@ pub fn wasm(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
     }
 }
 
+/// `bip [hz] [ms]` : joue un la (440 Hz, 500 ms par defaut) sur la carte son --
+/// HDA (Trigkey) ou AC'97 -- par le meme chemin que `/dev/dsp`. Sert de test de
+/// bout en bout du pilote audio.
+pub fn bip(argc: usize, argv: &[&str]) -> i32 {
+    let hz: u32 = if argc > 1 { argv[1].parse().unwrap_or(440) } else { 440 }.clamp(40, 12000);
+    let ms: u32 = if argc > 2 { argv[2].parse().unwrap_or(500) } else { 500 }.clamp(20, 10000);
+    use crate::drivers::ac97;
+    if !ac97::pret() && !ac97::init() {
+        println!("bip: aucune carte son");
+        return 1;
+    }
+    ac97::configure(Some(48000), Some(2), Some(16));
+    let trames = (ms as usize * 48) as usize;
+    let mut pcm: Vec<u8> = Vec::with_capacity(trames * 4);
+    for i in 0..trames {
+        // Sinus par parabole (erreur < 1 %), amplitude 1/4 : jamais fort.
+        let phase = ((i as u64 * hz as u64 * 65536 / 48000) & 0xFFFF) as i32;
+        let (x, signe) = if phase < 32768 { (phase, 1) } else { (phase - 32768, -1) };
+        let x = x as i64;
+        let v = (4 * x * (32768 - x) / 32768) as i32; // 0..=32768
+        let echantillon = (signe * (v / 4)) as i16;
+        for _ in 0..2 {
+            pcm.extend_from_slice(&echantillon.to_le_bytes());
+        }
+    }
+    let debut = timer::monotonic_ns();
+    let mut ecrits = 0usize;
+    while ecrits < pcm.len() {
+        let n = ac97::ecrit(&pcm[ecrits..]);
+        ecrits += n;
+        if n == 0 {
+            if timer::monotonic_ns().saturating_sub(debut) > (ms as u64 + 3000) * 1_000_000 {
+                println!("bip: ecriture bloquee");
+                ac97::arrete();
+                return 1;
+            }
+            crate::kernel::task::attends_un_tick();
+        }
+    }
+    while !ac97::vide() {
+        if timer::monotonic_ns().saturating_sub(debut) > (ms as u64 + 3000) * 1_000_000 {
+            break;
+        }
+        crate::kernel::task::attends_un_tick();
+    }
+    println!("bip: {} Hz, {} ms joues (position {} trames)", hz, ms, ac97::position_echantillons());
+    0
+}
+
+/// `volume [0-100|+N|-N|muet|son]` : lit ou regle le volume de sortie.
+pub fn volume(argc: usize, argv: &[&str]) -> i32 {
+    use crate::drivers::ac97;
+    if !ac97::pret() && !ac97::init() {
+        println!("volume: aucune carte son");
+        return 1;
+    }
+    if argc > 1 {
+        let a = argv[1];
+        match a {
+            "muet" => ac97::regle_muet(true),
+            "son" => ac97::regle_muet(false),
+            _ => {
+                let actuel = ac97::volume() as i32;
+                let nouveau = if let Some(n) = a.strip_prefix('+') {
+                    actuel + n.parse::<i32>().unwrap_or(0)
+                } else if let Some(n) = a.strip_prefix('-') {
+                    actuel - n.parse::<i32>().unwrap_or(0)
+                } else {
+                    match a.parse::<i32>() {
+                        Ok(n) => n,
+                        Err(_) => { println!("usage: volume [0-100|+N|-N|muet|son]"); return 1; }
+                    }
+                };
+                ac97::regle_volume(nouveau.clamp(0, 100) as u8);
+            }
+        }
+    }
+    println!("volume: {} %{}", ac97::volume(), if ac97::muet() { " (muet)" } else { "" });
+    0
+}
+
+/// `wifi [etat|demarre]` : diagnostic du pilote Wi-Fi AX200 (iwx). `demarre`
+/// reveille la carte et charge le firmware jusqu'a ALIVE ; chaque etape est
+/// ecrite sur la console serie (`BOUCHAUD_IWX etape=...`).
+pub fn wifi(argc: usize, argv: &[&str]) -> i32 {
+    use crate::drivers::iwx::pilote;
+    let sous = if argc > 1 { argv[1] } else { "etat" };
+    match sous {
+        "etat" => {
+            match pilote::present() {
+                Some(d) => println!("AX200 present : pci {:02x}:{:02x}.{} ({:04x}:{:04x})", d.bus, d.slot, d.func, d.vendor, d.device),
+                None => println!("AX200 absent (8086:2723)"),
+            }
+            println!("{}", pilote::resume());
+            0
+        }
+        "firmware" => match pilote::verifie_firmware() {
+            Ok(m) => { println!("{}", m); 0 }
+            Err(m) => { println!("wifi: {}", m); 1 }
+        },
+        "demarre" => {
+            let e = pilote::demarre();
+            println!("{}", pilote::resume());
+            if e >= pilote::Etape::Alive { 0 } else { 1 }
+        }
+        "scan" => {
+            let ssid = if argc > 2 { argv[2].as_bytes() } else { &[][..] };
+            match pilote::scanne(ssid) {
+                Ok(l) => {
+                    for r in &l {
+                        let b = r.bssid;
+                        println!("{:<32} canal {:>3} {:>4} dBm {:?} {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+                            core::str::from_utf8(&r.ssid).unwrap_or("?"), r.canal, r.rssi, r.securite, b[0], b[1], b[2], b[3], b[4], b[5]);
+                    }
+                    println!("{} reseau(x)", l.len());
+                    0
+                }
+                Err(e) => { println!("wifi: scan : {}", e); 1 }
+            }
+        }
+        "connecte" if argc > 2 => {
+            let mdp = if argc > 3 { Some(argv[3].as_bytes()) } else { None };
+            match pilote::connecte(argv[2].as_bytes(), mdp) {
+                Ok(m) => { println!("{}", m); 0 }
+                Err(e) => { println!("wifi: connexion : {}", e); 1 }
+            }
+        }
+        _ => { println!("usage: wifi [etat|firmware|demarre|scan [ssid]|connecte SSID [mot-de-passe]]"); 1 }
+    }
+}
+
+/// `nice [N]` : lit ou fixe la gentillesse (-20..19) du shell ; les programmes lances ensuite
+/// l'heritent. Plus elle est haute, plus la part de CPU est petite (poids de CFS : 1024 a 0, 110 a 10).
+pub fn nice(argc: usize, argv: &[&str]) -> i32 {
+    use crate::kernel::task;
+    if argc > 1 {
+        match argv[1].parse::<i32>() {
+            Ok(n) if (-20..=19).contains(&n) => task::pose_gentillesse(n as i8),
+            _ => { println!("usage: nice [-20..19]"); return 1; }
+        }
+    }
+    let n = task::gentillesse_courante();
+    println!("gentillesse={} poids={}", n, crate::kernel::scheduler::runqueue::equite::poids(n));
+    0
+}
+
+pub fn bluetooth(argc: usize, argv: &[&str]) -> i32 {
+    use crate::drivers::bluetooth::{hci, pilote, transport::Usb};
+    let sous = if argc > 1 { argv[1] } else { "etat" };
+    match sous {
+        "etat" => { println!("{}", pilote::resume()); 0 }
+        "demarre" => {
+            let e = pilote::demarre();
+            println!("{}", pilote::resume());
+            if e >= pilote::Etape::Amorce { 0 } else { 1 }
+        }
+        "scan" => match hci::scanne(&mut Usb, 400) {
+            Ok(v) => {
+                for p in &v {
+                    let a = p.adresse;
+                    println!("{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} rssi={}", a[0], a[1], a[2], a[3], a[4], a[5], p.rssi);
+                }
+                println!("{} peripherique(s)", v.len());
+                0
+            }
+            Err(e) => { println!("bluetooth: scan : {:?}", e); 1 }
+        },
+        "connecte" if argc > 2 => {
+            let mut a = [0u8; 6];
+            let ok = argv[2].split(':').count() == 6 && argv[2].split(':').enumerate().all(|(i, h)| match u8::from_str_radix(h, 16) { Ok(v) => { a[i] = v; true } Err(_) => false });
+            if !ok { println!("bluetooth: adresse AA:BB:CC:DD:EE:FF attendue"); return 1; }
+            let secs = if argc > 3 { argv[3].parse().unwrap_or(30) } else { 30 };
+            match pilote::connecte_hid(a, secs) {
+                Ok(m) => { println!("{}", m); 0 }
+                Err(m) => { println!("bluetooth: {}", m); 1 }
+            }
+        }
+        _ => { println!("usage: bluetooth [etat|demarre|scan|connecte AA:BB:CC:DD:EE:FF [secondes]]"); 1 }
+    }
+}
+
 pub fn date() {
     let dt = crate::arch::x86_64::rtc::now();
     println!(
@@ -2047,7 +2229,15 @@ pub fn installer(argc: usize, argv: &[&str; 12]) -> i32 {
 
     println!("");
     println!("Installation en cours. Ne coupez pas la machine.");
-    match crate::platform::pc::installation::installe(ecrase) {
+    let mut progres = |etape: crate::platform::pc::installation::Etape| {
+        println!(
+            "  [{}/{}] {}",
+            etape.rang() + 1,
+            crate::platform::pc::installation::Etape::TOTAL,
+            etape.libelle()
+        );
+    };
+    match crate::platform::pc::installation::installe(ecrase, &mut progres) {
         Ok(rapport) => {
             println!(
                 "  partition EFI     bloc {:>12}  {} Mio",

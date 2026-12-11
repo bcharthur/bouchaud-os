@@ -231,19 +231,17 @@ def regle_liste_fermee(install, fautes):
     micrologiciel demarre. Une liste ouverte ferait de ce chemin un moyen
     d'ecrire un fichier arbitraire dans la partition d'amorcage.
     """
-    bloc = corps(install, "fn nom_statique(")
-    if bloc is None:
-        fautes.append("installation.rs : la liste fermee des noms a disparu.")
-        return
-    if "_ => None" not in bloc:
+    appels = re.findall(r"ecrit_fichier\(\s*\w+,\s*(\S)", install)
+    if not appels:
+        fautes.append("installation.rs : plus aucun fichier n'est depose.")
+    if any(premier != '"' for premier in appels):
         fautes.append(
-            "installation.rs : la liste des noms deposes dans l'ESP n'est plus "
-            "fermee."
+            "installation.rs : un fichier de l'ESP ou d'un slot porte un nom qui "
+            "n'est pas une constante ; la liste n'est plus fermee."
         )
-    for nom in OBLIGATOIRES:
-        cible = "BOOTX64.EFI" if nom == "bootx64.efi" else nom
-        if cible not in bloc:
-            fautes.append("installation.rs : « %s » n'est plus depose." % cible)
+    for nom in ("BOOTX64.EFI", "BOUCHAUD-LOADER.EFI", "kernel-x86_64", "boot.json", "ramdisk"):
+        if '"%s"' % nom not in install:
+            fautes.append("installation.rs : « %s » n'est plus depose." % nom)
 
 
 def regle_charge_obligatoire(install, fautes):

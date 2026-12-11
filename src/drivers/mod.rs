@@ -7,6 +7,15 @@
 
 #[path = "audio/ac97.rs"]
 pub mod ac97;
+#[path = "audio/hda.rs"]
+pub mod hda;
+#[path = "audio/son_test.rs"]
+pub mod son_test;
+#[path = "audio/hda_choix.rs"]
+pub mod hda_choix;
+#[path = "display/dcn_audio.rs"]
+pub mod dcn_audio;
+pub mod bluetooth;
 #[path = "audio/ac97_position.rs"]
 pub mod ac97_position;
 #[path = "block/ata.rs"]
@@ -57,6 +66,9 @@ pub mod virtio_gpu_tampons;
 /// BOUCHAUD_VIRTIO_GPU_TRAME_V1 (P10+.3a) : une trame, une soumission (pur, teste sur l'hote).
 #[path = "display/virtio_gpu_trame.rs"]
 pub mod virtio_gpu_trame;
+/// BOUCHAUD_VIRTIO_GPU_CURSEUR_V1 : curseur materiel (cursorq), encodage et image purs.
+#[path = "display/virtio_gpu_curseur.rs"]
+pub mod virtio_gpu_curseur;
 #[path = "display/politique_scanout.rs"]
 pub mod politique_scanout;
 /// Discipline de l'anneau de reception RTL8168, PURE : voir
@@ -76,6 +88,9 @@ pub mod analyse_refus;
 pub mod etat_pilote;
 #[path = "network/e1000.rs"]
 pub mod e1000;
+#[path = "network/iwx/mod.rs"]
+pub mod iwx;
+pub mod radio_pilotage;
 #[path = "network/rtl8168.rs"]
 pub mod rtl8168;
 #[path = "usb/xhci_probe.rs"]

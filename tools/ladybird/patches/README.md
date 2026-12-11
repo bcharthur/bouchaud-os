@@ -14,8 +14,11 @@ Un patch par sujet, numerote, applique dans l'ordre par `../fetch.sh`.
 4. Un patch qui cesse de s'appliquer est le signal d'une divergence a examiner.
    `fetch.sh` s'arrete alors : il ne force jamais.
 
-Aujourd'hui, un seul patch : `0001-intrinsics-embed-clang18.patch` (la chaine
-Bouchaud utilise Clang 18, qui ne connait pas `#embed`). L'essentiel de
+Aujourd'hui, deux patchs : `0001-intrinsics-embed-clang18.patch` (la chaine
+Bouchaud utilise Clang 18, qui ne connait pas `#embed`) et
+`0002-retroportage-60deaecc-royaume-evenements-window.patch`, retroportage
+TEMPORAIRE et inchange du correctif amont 60deaecc (PR #11653), a retirer a la
+prochaine montee de l'epingle. L'essentiel de
 l'adaptation de Ladybird a Bouchaud passe par les scripts
 `tools/ladybird/prepare-*.py`, appliques sur l'arbre amont epingle ; leur dette
 est decrite dans `docs/current/ARCHITECTURE_CURRENT.md` (« Dette du port

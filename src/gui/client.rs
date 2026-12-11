@@ -84,6 +84,7 @@ pub struct Client {
     serie: u32,
     verdict: VerdictProtocole,
     pub fermeture_demandee: bool,
+    fermeture_volontaire: bool,
     pub trames: u64,
     pub octets_recus: u64,
     pub evenements_envoyes: u64,
@@ -214,6 +215,9 @@ impl Client {
         // Les valeurs exportees explicitement conservent la priorite.
         let mut base = crate::kernel::exec::shell_environment();
         base.extend(env_sup.iter().cloned());
+        if chemin == CHEMIN_NAVIGATEUR {
+            applique_url_distante(&mut base);
+        }
         if chemin == CHEMIN_NAVIGATEUR
             && !base.iter().any(|entry| entry == "BOUCHAUD_LB_C22_TEMOIN_HISTORIQUE=1")
         {
@@ -233,13 +237,12 @@ impl Client {
 
         let mut prepare = move |processus: &task::Process| -> Vec<String> {
             processus.metadata.lock().ecran = Some(ecran);
-            let mut files = processus.files.lock();
-            let fd_surface =
-                files.insert(FileDesc::fichier_partage_inscriptible(surface_node));
-            let fd_gui = files.insert(FileDesc::new(FdKind::SocketPair(
-                canal_client.clone(),
-                canal_wm.clone(),
-            )));
+            let surface = FileDesc::fichier_partage_inscriptible(surface_node);
+            let gui = FileDesc::new(FdKind::SocketPair(canal_client.clone(), canal_wm.clone()));
+            let (fd_surface, fd_gui) = {
+                let mut files = processus.files.lock();
+                (files.insert(surface), files.insert(gui))
+            };
             alloc::vec![
                 alloc::format!("BO_SURFACE_FD={}", fd_surface),
                 alloc::format!("BO_SURFACE_WIDTH={}", largeur_px),
@@ -366,6 +369,7 @@ impl Client {
             serie: 0,
             verdict: VerdictProtocole::neuf(),
             fermeture_demandee: false,
+            fermeture_volontaire: false,
             trames: 0,
             octets_recus: 0,
             evenements_envoyes: 0,
@@ -571,7 +575,7 @@ impl Client {
 
     pub fn demande_fermeture(&mut self) {
         let charge = proto::FENETRE_PRINCIPALE.to_le_bytes();
-        self.envoie(Genre::CloseRequest, &charge);
+        self.fermeture_volontaire |= self.envoie(Genre::CloseRequest, &charge);
         self.fermeture_demandee = true;
     }
 
@@ -839,7 +843,13 @@ impl Client {
                 false
             }
             Genre::Close => {
-                self.fermeture_demandee = true;
+                if crate::gui::services::racine() == self.pid {
+                    // Le navigateur a fini son arrêt. Lire son vrai statut avant
+                    // de récolter la session, même si le message Close est arrivé.
+                    self.fermeture_volontaire |= charge == proto::FENETRE_PRINCIPALE.to_le_bytes();
+                } else {
+                    self.fermeture_demandee = true;
+                }
                 false
             }
             _ => false,
@@ -1047,9 +1057,7 @@ impl Client {
                 "gui: client pid={} termine (code {})",
                 self.pid, code
             ));
-            // P18_CHILD_RECOVERY_V1: une sortie inattendue du courtier, meme
-            // avec code 0, ne laisse ni racine stale ni enfants orphelins.
-            crate::gui::services::relance_apres_crash(self.pid, code);
+            crate::gui::services::sortie_courtier(self.pid, code, self.fermeture_volontaire);
             self.etat = Etat::Termine;
             let arbre = task::arbre_de(self.pid);
             // BOUCHAUD_BUREAU_RING3_MORT_ISOLEE_V1 : la mort d'UN client
@@ -1104,5 +1112,18 @@ impl Drop for Client {
             );
         }
         self.termine();
+    }
+}
+
+/// BOUCHAUD_NAVIGATEUR_URL_DISTANTE_V1 : l'URL demandee par BRDP (commande
+/// LAB) remplace la page d'accueil pour CETTE session. `getenv` rend la
+/// premiere occurrence : l'ancienne valeur est retiree, pas masquee. Ne
+/// touche QUE `BOUCHAUD_M9_URL` : le profil mimalloc C22 qui suit reste seul
+/// juge de ses deux variables (voir `test_c22_purge_runtime.py`).
+fn applique_url_distante(base: &mut Vec<String>) {
+    if let Some(url) = crate::gui::services::prend_url() {
+        base.retain(|e| !e.starts_with("BOUCHAUD_M9_URL="));
+        crate::serial_println!("BOUCHAUD_NAVIGATEUR_URL_OUVERTE url={}", url);
+        base.push(alloc::format!("BOUCHAUD_M9_URL={}", url));
     }
 }

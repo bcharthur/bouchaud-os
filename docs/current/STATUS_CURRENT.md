@@ -1,16 +1,37 @@
-# État au 4 décembre 2026
+# État au 11 décembre 2026
 
-| Périmètre | Dernier constat vérifié |
+| Périmètre | Constat |
 |---|---|
-| Code publié | `main@9549e5f17035a6b5d5e03f4826f2e5a9ae5e9f38` après #406. #396 a livré le laboratoire et l’ABI 1.8, #403 la politique SMP8 et #404 la confirmation d’une perte sur le même épisode prêt. |
-| Candidats | #397 regroupe quinze anciennes PR fermées. #398–401 ciblent sa branche, #402 cible #401. #405 et #407 ciblent main. Les lignes du [registre](PR_EVIDENCE_REGISTER.md) donnent les têtes et checks. |
-| Machine réelle | `0d1be736`, USB A/B, santé confirmée, précédent sain `cdb228a4`. La campagne de navigation sur cette image composée a son propre verdict. [Journal](TRIGKEY_CAMPAIGN.md) |
-| Local | Qualification renforcée de mimalloc en préparation dans `bo-purge`, essai physique antérieur déjà tracé. Travaux GPU locaux à préserver. [Passation](../../BOUCHAUD_AI_CONTEXT.md) |
-| Qualification globale | Les résultats post-fusion sont dans `current_observation.post_merge_runs`. La tête main n’a pas de qualification physique identifiée. [Instantané](status.json) |
+| Machine réelle | Trigkey, système installé sur le SSD interne. Dernière image qualifiée : `e41a2aba`, emplacement B, santé confirmée, pilotage à distance et mise à jour A/B fonctionnels. |
+| Code | `main` reçoit en une livraison le travail mené sur les branches depuis le 4 décembre (385 commits). Les anciennes PR sont fusionnées ou fermées. |
+| Méthode | `main` = production, une branche `features/` ou `fix/` par changement ([CONTRIBUTING.md](../../CONTRIBUTING.md)). |
 
-Sur le push `9549e5f1`, **8 workflows sur 9 réussissent**. P13 échoue au banc `primitives / reveil-precis`. Au tour 2 du bras off, le P99 interactif est de 2977 µs contre 2797 µs en classe normale, le pire cas de 3081 contre 2822 µs. P3 est en `QUALIFIE_ECHEC`, 7 bras valides sur 8, verdict A/B `NON_CONVAINCANT`. La cause du retard reste ouverte. [Job P13 KVM SMP4](https://github.com/bcharthur/bouchaud-os/actions/runs/47293388253/job/144906997048)
+## Vérifié sur la machine réelle
+- Installation sur le SSD, démarrage sans clé, mise à jour A/B (A→B et B→A).
+- Bureau, widgets WacOS, icônes du dock, ouverture du centre de contrôle, ouverture des Réglages (page Système).
+- Ethernet, HTTPS ; Wi-Fi WPA2 avec navigation ; recherche Bluetooth ([détail](WIFI_BT_QUALIFICATION.md)).
+- Capture d'écran à distance et souris synthétique du laboratoire.
 
-Un verdict porte sur une propriété, un SHA, une plateforme et un protocole. Une mesure non qualifiante ou une étape non jouée conserve son statut. Les campagnes antérieures restent accessibles par SHA.
+## Vérifié dans l'émulateur seulement
+- Réglages : pages Services, Matériel, Écran, Wi-Fi ; volume affiché, luminosité et mode sombre actionnés ; recherche Wi-Fi et Bluetooth lancée sans radio.
+- Centre de contrôle : curseurs et mode sombre.
+
+## Pas joué
+- Retour arrière automatique et coupure de courant sur le système installé.
+- Effet du dernier correctif de cadence sur la vidéo.
+- Appairage Bluetooth.
+
+## Travail écarté, à reprendre
+Fermés sans fusion parce que leurs contrôles échouaient ou entraient en conflit ; les branches sont conservées.
+
+| Ancienne PR | Sujet | Branche |
+|---|---|---|
+| #412 | Rendre au système la mémoire libérée par le tas | `claude/dalles-retour` |
+| #415 | IPC : vider la file à la fermeture d'un canal | `claude/canal-cimetiere` |
+| #414 | Diagnostic des trous d'horloge du banc SMP8 | `claude/smp8-temoin-hote` |
+| #409 | Banc de qualification de la purge mémoire à 10 ms | `claude/perf-purge-10ms` |
+
+`status.json` est un instantané arrêté au 4 décembre.
 
 ## Archive de diagnostic · SIGCHLD multi-fils (run 41648148378, `main@992e67e1`)
 

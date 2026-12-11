@@ -147,6 +147,17 @@ pub fn install() {
     crate::kernel::dmesg::log("sysroot: fonts, fixtures, /proc, /sys et /etc installes");
 }
 
+/// BOUCHAUD_TOPOLOGIE_APRES_SMP_V1 : republie `/proc` et `/sys` apres
+/// l'allumage des coeurs. Sur le demarrage physique, `install` passe AVANT :
+/// `cpu/online` disait « 0 » sur une machine a seize fils, la glibc en
+/// concluait un seul processeur, et le navigateur (decodage video compris)
+/// dimensionnait tous ses groupes de fils a un.
+pub fn rafraichit_processeurs() {
+    install_proc();
+    install_sys();
+    crate::serial_println!("BOUCHAUD_TOPOLOGIE_PUBLIEE processeurs={}", processeurs_annonces());
+}
+
 /// Depose les polices DejaVu dans `/usr/share/fonts`.
 ///
 /// Sans au moins une police lisible, une interface graphique demarre mais
@@ -215,7 +226,7 @@ fn install_proc() {
         "meminfo",
         &format!(
             "MemTotal:       {:>8} kB\nMemFree:        {:>8} kB\nMemAvailable:   {:>8} kB\nSwapTotal:             0 kB\nSwapFree:              0 kB\n",
-            total_kb, free_kb, free_kb
+            total_kb, free_kb, free_kb + crate::kernel::clean_page_cache::indice_recuperables() as u64 * 4
         ),
         0o444,
     );
@@ -233,11 +244,18 @@ fn install_proc() {
     let vendor = crate::arch::x86_64::cpu::vendor();
     let vendor = core::str::from_utf8(&vendor).unwrap_or("unknown");
     let mut cpuinfo = String::new();
+    let marque = crate::arch::x86_64::cpu::marque();
+    let (ecx1, ebx7) = unsafe {
+        (core::arch::x86_64::__cpuid(1).ecx, core::arch::x86_64::__cpuid_count(7, 0).ebx)
+    };
+    let mut drapeaux = String::new();
+    let _ = crate::arch::x86_64::etat_vectoriel::drapeaux(
+        ecx1, ebx7, crate::arch::x86_64::usermode::avx_actif(), &mut drapeaux);
     let mut index = 0usize;
     while let Some(bloc) = crate::kernel::cpu_topologie::bloc(logiques, fils, index) {
         cpuinfo.push_str(&format!(
-            "processor\t: {}\nvendor_id\t: {}\ncpu family\t: 6\nmodel name\t: Bouchaud OS virtual CPU\ncpu MHz\t\t: 1000.000\ncache size\t: 0 KB\nphysical id\t: 0\nsiblings\t: {}\ncore id\t\t: {}\ncpu cores\t: {}\nflags\t\t: fpu tsc msr pae cx8 sep cmov pat mmx fxsr sse sse2\n\n",
-            bloc.processeur, vendor, bloc.siblings, bloc.core_id, bloc.coeurs,
+            "processor\t: {}\nvendor_id\t: {}\ncpu family\t: 6\nmodel name\t: {}\ncpu MHz\t\t: 1000.000\ncache size\t: 0 KB\nphysical id\t: 0\nsiblings\t: {}\ncore id\t\t: {}\ncpu cores\t: {}\nflags\t\t: {}\n\n",
+            bloc.processeur, vendor, marque, bloc.siblings, bloc.core_id, bloc.coeurs, drapeaux,
         ));
         index += 1;
     }

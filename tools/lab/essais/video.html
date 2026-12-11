@@ -1,0 +1,45 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Essai video</title>
+<style>body{margin:0;background:#111;color:#eee;font:16px monospace}video{display:block;width:960px;height:540px;background:#000}pre{margin:8px;font-size:18px}</style>
+<video id="v" loop autoplay muted playsinline></video>
+<pre id="p">chargement...</pre>
+<script>
+// Fluidite vue par le navigateur, sur un media local : intervalles entre deux
+// rafraichissements (requestAnimationFrame) et entre deux avancees de la video.
+// Ce n'est PAS la presentation a l'ecran : elle se lit au journal du noyau.
+const q = new URLSearchParams(location.search);
+const media = q.get('media') || 'media/test-webm.webm';
+const duree = Number(q.get('s') || 20);
+const v = document.getElementById('v'), p = document.getElementById('p');
+v.src = media;
+v.muted = q.get('son') !== '1';
+const raf = [], avances = [];
+let debut = 0, avant = 0, dernierTemps = -1, derniereAvance = 0;
+const centile = (t, c) => { const s = [...t].sort((a, b) => a - b); return s.length ? Math.round(s[Math.min(s.length - 1, Math.floor(s.length * c))]) : null; };
+const resume = t => ({n: t.length, med: centile(t, .5), p95: centile(t, .95), p99: centile(t, .99), max: centile(t, 1)});
+function bilan(fini) {
+  const ecoule = (performance.now() - debut) / 1000;
+  const qualite = v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : null;
+  return {fini, media, s: Math.round(ecoule), l: v.videoWidth, h: v.videoHeight, lue_s: Math.round(v.currentTime * 10) / 10,
+          images_par_s: Math.round(avances.length / ecoule * 10) / 10, raf_ms: resume(raf), image_ms: resume(avances),
+          a_coups_100ms: avances.filter(x => x > 100).length,
+          perdues: qualite ? qualite.droppedVideoFrames : null, totales: qualite ? qualite.totalVideoFrames : null};
+}
+function envoie(b) { new Image().src = 'mesure?' + encodeURIComponent(JSON.stringify(b)); }
+function tour(t) {
+  if (!debut) { debut = derniereAvance = t; avant = t; }
+  else raf.push(t - avant);
+  avant = t;
+  if (v.currentTime !== dernierTemps) {
+    if (dernierTemps >= 0) avances.push(t - derniereAvance);
+    dernierTemps = v.currentTime; derniereAvance = t;
+  }
+  if (t - debut >= duree * 1000) { const b = bilan(true); p.textContent = JSON.stringify(b, null, 1); envoie(b); return; }
+  requestAnimationFrame(tour);
+}
+v.addEventListener('playing', () => { if (!debut) requestAnimationFrame(tour); }, {once: true});
+v.addEventListener('error', () => { p.textContent = 'ERREUR media'; envoie({erreur: v.error && v.error.code, media}); });
+setInterval(() => { if (debut && performance.now() - debut < duree * 1000) { const b = bilan(false); p.textContent = JSON.stringify(b, null, 1); } }, 2000);
+v.play().catch(e => { p.textContent = 'lecture refusee ' + e; envoie({erreur: String(e), media}); });
+</script>

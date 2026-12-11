@@ -829,6 +829,35 @@ fn decouvre_bb_volume(controller: &mut Controller, device: &mut Device, index: u
     }
 }
 
+// BOUCHAUD_BLACKBOX_NVME_V1 : un systeme installe n'a pas de cle. La partition
+// BOUCHAUD-BLACKBOX de son disque interne sert alors de support, avec le meme
+// format ; une cle presente garde la priorite. Blocs de 512 octets.
+static NVME_BB_PREMIER: AtomicU64 = AtomicU64::new(0);
+static NVME_BB_BLOCS: AtomicU64 = AtomicU64::new(0);
+
+/// Pose par le montage du systeme installe.
+pub fn blackbox_pose_nvme(premier: u64, blocs: u64) {
+    NVME_BB_PREMIER.store(premier, Ordering::Release);
+    NVME_BB_BLOCS.store(blocs, Ordering::Release);
+    crate::serial_println!(
+        "BOUCHAUD_BLACKBOX_NVME premier={} blocs={} places={}",
+        premier, blocs, blocs / (BLACKBOX_RECORD_BYTES / 512) as u64,
+    );
+}
+
+fn nvme_bb_pret() -> bool {
+    NVME_BB_BLOCS.load(Ordering::Acquire) != 0
+}
+
+/// Le support « volume » retenu : (sur le disque interne, premier bloc, blocs).
+fn volume_bb_support() -> (bool, u64, u64) {
+    if !volume_bb_pret() && nvme_bb_pret() {
+        (true, NVME_BB_PREMIER.load(Ordering::Acquire), NVME_BB_BLOCS.load(Ordering::Acquire))
+    } else {
+        (false, VOLUME_BB_PREMIER.load(Ordering::Acquire), VOLUME_BB_BLOCS.load(Ordering::Acquire))
+    }
+}
+
 /// L'enregistreur peut-il poser sur le volume lie ? (Sans E/S.)
 fn volume_bb_pret() -> bool {
     let n = VOLUME_BB_NUMERO.load(Ordering::Acquire);
@@ -860,11 +889,11 @@ unsafe fn avec_le_volume_bb<R>(action: impl FnOnce(&mut Controller, &mut Device,
 /// chaque emplacement de 4 Kio tel qu'il est sur le support. Rend
 /// (emplacements lus, lots illisibles).
 pub fn blackbox_relis_volume(mut visite: impl FnMut(u64, &[u8])) -> Result<(u64, u64), &'static str> {
-    if !volume_bb_pret() {
+    if !volume_bb_pret() && !nvme_bb_pret() {
         return Err("volume_absent");
     }
     let record_blocks = (BLACKBOX_RECORD_BYTES / 512) as u64;
-    let (premier, blocs) = (VOLUME_BB_PREMIER.load(Ordering::Acquire), VOLUME_BB_BLOCS.load(Ordering::Acquire));
+    let (interne, premier, blocs) = volume_bb_support();
     let places = blocs / record_blocks;
     const LOT: u64 = 16;
     let mut tampon = alloc::vec![0u8; LOT as usize * BLACKBOX_RECORD_BYTES];
@@ -875,9 +904,14 @@ pub fn blackbox_relis_volume(mut visite: impl FnMut(u64, &[u8])) -> Result<(u64,
         let lba = premier.saturating_add(place * record_blocks);
         let nb = (n * record_blocks) as usize;
         let zone = &mut tampon[..n as usize * BLACKBOX_RECORD_BYTES];
-        let ok = unsafe {
-            avec_le_volume_bb(|c, d, i| stockage_transfere(c, d, i, false, lba, nb, zone, None) == nb)
-        } == Some(true);
+        let ok = if interne {
+            crate::drivers::bloc::lit(crate::drivers::nvme::VOLUME_INTERNE, lba, nb, zone).blocs() == nb
+        } else {
+            let lu = unsafe {
+                avec_le_volume_bb(|c, d, i| stockage_transfere(c, d, i, false, lba, nb, zone, None) == nb)
+            };
+            lu == Some(true)
+        };
         if ok {
             for k in 0..n as usize {
                 visite(place + k as u64, &tampon[k * BLACKBOX_RECORD_BYTES..(k + 1) * BLACKBOX_RECORD_BYTES]);
@@ -894,7 +928,7 @@ pub fn blackbox_relis_volume(mut visite: impl FnMut(u64, &[u8])) -> Result<(u64,
 /// Le vidage d'un lot par le volume : meme decoupage que le mode dedie.
 fn blackbox_vidange_volume(maximum: usize, fournit: &mut impl FnMut(&mut [u8]) -> Option<u64>) -> usize {
     let record_blocks = (BLACKBOX_RECORD_BYTES / 512) as u64;
-    let (premier, blocs) = (VOLUME_BB_PREMIER.load(Ordering::Acquire), VOLUME_BB_BLOCS.load(Ordering::Acquire));
+    let (interne, premier, blocs) = volume_bb_support();
     let places = blocs / record_blocks;
     if places == 0 {
         return 0;
@@ -904,12 +938,18 @@ fn blackbox_vidange_volume(maximum: usize, fournit: &mut impl FnMut(&mut [u8]) -
     let ecris = |lot: usize, place: u64, tampon: &[u8]| -> bool {
         let n = lot * BLACKBOX_RECORD_BYTES / 512;
         let lba = premier.saturating_add(place.saturating_mul(record_blocks));
-        let ok = unsafe {
-            avec_le_volume_bb(|c, d, i| {
-                let mut vide: [u8; 0] = [];
-                stockage_transfere(c, d, i, true, lba, n, &mut vide, Some(&tampon[..lot * BLACKBOX_RECORD_BYTES])) == n
-            })
-        } == Some(true);
+        let donnees = &tampon[..lot * BLACKBOX_RECORD_BYTES];
+        let ok = if interne {
+            crate::drivers::bloc::ecrit(crate::drivers::nvme::VOLUME_INTERNE, lba, n, donnees).blocs() == n
+        } else {
+            let ecrit = unsafe {
+                avec_le_volume_bb(|c, d, i| {
+                    let mut vide: [u8; 0] = [];
+                    stockage_transfere(c, d, i, true, lba, n, &mut vide, Some(donnees)) == n
+                })
+            };
+            ecrit == Some(true)
+        };
         if ok {
             BLACKBOX_WRITES.fetch_add(lot as u64, Ordering::Relaxed);
         } else {
@@ -1229,7 +1269,7 @@ pub fn blackbox_storage_ready() -> bool {
     if SUPPORT_COUPE.load(Ordering::Acquire) {
         return false;
     }
-    BLACKBOX_STORAGE_READY.load(Ordering::Acquire) || volume_bb_pret()
+    BLACKBOX_STORAGE_READY.load(Ordering::Acquire) || volume_bb_pret() || nvme_bb_pret()
 }
 
 pub fn blackbox_storage_counters() -> (u64, u64) {
@@ -1271,7 +1311,7 @@ pub fn blackbox_vidange_lot(
     mut fournit: impl FnMut(&mut [u8]) -> Option<u64>,
 ) -> usize {
     let par_le_volume = !BLACKBOX_STORAGE_READY.load(Ordering::Acquire);
-    if par_le_volume && !volume_bb_pret() {
+    if par_le_volume && !volume_bb_pret() && !nvme_bb_pret() {
         return 0;
     }
     let maximum = lot_courant(maximum.min(BLACKBOX_RECORDS_PAR_LOT));
@@ -1681,10 +1721,18 @@ pub fn blackbox_force_sync() -> bool {
 /// Comme `blackbox_force_sync`, mais dit POURQUOI quand elle echoue.
 pub fn blackbox_force_sync_detaille() -> (bool, u8) {
     let par_le_volume = !BLACKBOX_STORAGE_READY.load(Ordering::Acquire);
-    if par_le_volume && !volume_bb_pret() {
+    if par_le_volume && !volume_bb_pret() && !nvme_bb_pret() {
         return (false, SYNC_SANS_SUPPORT);
     }
     super::xhci_active::enregistreur_a_saute(crate::kernel::timer::monotonic_ns());
+    if par_le_volume && volume_bb_support().0 {
+        return if crate::drivers::bloc::vidange(crate::drivers::nvme::VOLUME_INTERNE) {
+            super::xhci_active::enregistreur_a_reussi();
+            (true, SYNC_OK)
+        } else {
+            (false, SYNC_PILOTE_KO)
+        };
+    }
     if par_le_volume {
         // `SYNCHRONIZE CACHE` sur le support lie, sous le jeton de SON
         // controleur (pris par `avec_le_volume_bb`).

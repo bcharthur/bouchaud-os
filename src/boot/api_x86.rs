@@ -83,6 +83,39 @@ fn framebuffer_info(api: &mut ApiBootInfo) -> Option<FramebufferInfo> {
     })
 }
 
+// BOUCHAUD_DEMARRAGE_SANS_ECRAN_V1
+//
+// Une machine sans moniteur peut ne publier aucun GOP. Le noyau et le bureau
+// supposent un framebuffer : on leur en donne un en memoire, que personne ne
+// regarde, plutot que de paniquer ou de multiplier les cas particuliers.
+const LARGEUR_VIRTUELLE: usize = 1024;
+const HAUTEUR_VIRTUELLE: usize = 768;
+const OCTETS_VIRTUELS: usize = LARGEUR_VIRTUELLE * HAUTEUR_VIRTUELLE * 4;
+
+#[repr(C, align(4096))]
+struct EcranVirtuel([u8; OCTETS_VIRTUELS]);
+
+static mut ECRAN_VIRTUEL: EcranVirtuel = EcranVirtuel([0; OCTETS_VIRTUELS]);
+
+fn ecran_virtuel() -> FramebufferInfo {
+    FramebufferInfo {
+        address: unsafe { core::ptr::addr_of_mut!(ECRAN_VIRTUEL) } as u64,
+        byte_len: OCTETS_VIRTUELS,
+        width: LARGEUR_VIRTUELLE as u32,
+        height: HAUTEUR_VIRTUELLE as u32,
+        stride: LARGEUR_VIRTUELLE as u32,
+        bytes_per_pixel: 4,
+        pixel_format: FramebufferPixelFormat::Bgr,
+    }
+}
+
+/// Le firmware n'a donne aucun ecran : l'affichage part dans la memoire.
+pub fn sans_ecran() -> bool {
+    SANS_ECRAN.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+static SANS_ECRAN: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 fn ramdisk_info(api: &ApiBootInfo) -> Option<RamdiskInfo> {
     let address = api.ramdisk_addr.as_ref().copied()?;
     let byte_len = usize::try_from(api.ramdisk_len).ok()?;
@@ -154,7 +187,10 @@ pub fn from_bootloader_api(api: &'static mut ApiBootInfo) -> &'static BootInfo {
     let physical_memory_offset = api.physical_memory_offset.as_ref().copied();
     let rsdp_address = api.rsdp_addr.as_ref().copied();
     let ramdisk = ramdisk_info(api);
-    let framebuffer = framebuffer_info(api);
+    let framebuffer = framebuffer_info(api).or_else(|| {
+        SANS_ECRAN.store(true, core::sync::atomic::Ordering::Relaxed);
+        Some(ecran_virtuel())
+    });
 
     unsafe {
         let regions = core::slice::from_raw_parts(

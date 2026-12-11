@@ -122,13 +122,18 @@ class Qualification(unittest.TestCase):
             "autre binaire": (vu(commit="bbbbbbbbbbbb"), vu(t=2_000)),
             "sante non confirmee": (vu(sante=False), vu(t=2_000)),
             "service mort": (vu(morts=1), vu(t=2_000)),
-            "reseau au premier tour": (vu(tour2=0), vu(t=2_000)),
+            "reseau bloque au premier tour": (vu(tour2=0), vu(t=2_000, tour2=0)),
+            "reseau au premier tour au dernier releve": (vu(tour2=5), vu(t=2_000, tour2=0)),
             "auditeur malade": (vu(sain=False), vu(t=2_000)),
             "redemarrage pendant la fenetre": (vu(), vu(boot=9, t=2_000)),
             "horloge figee": (vu(), vu(t=1_000)),
         }
         for nom, (a, b) in cas.items():
             self.assertEqual(self.verdict(a, b), "ECHEC", nom)
+
+    def test_reseau_calme_au_demarrage_puis_second_tour_prouve(self):
+        # LAN domestique : < 64 trames a t0, second tour prouve a t1.
+        self.assertEqual(self.verdict(vu(tour2=0), vu(t=2_000, tour2=277)), "QUALIFIE_PHYSIQUE")
 
     def test_une_panique_au_journal_fait_echouer(self):
         self.assertEqual(self.verdict(vu(), vu(t=2_000), serie="x\nKERNEL PANIC at foo\n"), "ECHEC")
@@ -196,6 +201,472 @@ class CanalLab(unittest.TestCase):
                 m.publie(Path(d, "releases", seq))
                 self.assertEqual(Path(d, "canal", "lab", "manifest").read_text(), seq)
             self.assertFalse(Path(d, "canal", ".lab.tmp").exists())
+
+
+# BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : decouverte, identite, diagnostic.
+import hashlib as _hashlib, hmac as _hmac  # noqa: E402
+
+JETON = "jeton-de-test"
+
+
+def annonce(canon: str, jeton: str = JETON) -> dict:
+    return {"bouchaud_annonce": 1, "canon": canon,
+            "preuve": _hmac.new(jeton.encode(), canon.encode(), _hashlib.sha256).hexdigest()}
+
+
+CANON = "annonce|a1b2c3d4e5f6|192.168.1.97|169.254.178.21|2222|735ad759cdc7|42|90000"
+
+
+class Decouverte(unittest.TestCase):
+    def test_une_annonce_prouvee_est_lue(self):
+        a = bplab.verifie_annonce(annonce(CANON), JETON)
+        self.assertEqual(a["id"], "a1b2c3d4e5f6")
+        self.assertEqual(a["ip_bail"], "192.168.1.97")
+        self.assertEqual((a["brdp"], a["boot"], a["t_ms"]), (2222, 42, 90000))
+
+    def test_une_annonce_forgee_ou_modifiee_est_refusee(self):
+        self.assertIsNone(bplab.verifie_annonce(annonce(CANON, "autre-jeton"), JETON))
+        a = annonce(CANON)
+        a["canon"] = CANON.replace("192.168.1.97", "192.168.1.66")  # redirection
+        self.assertIsNone(bplab.verifie_annonce(a, JETON))
+        self.assertIsNone(bplab.verifie_annonce({"bouchaud_annonce": 1, "canon": CANON}, JETON))
+        self.assertIsNone(bplab.verifie_annonce(annonce("annonce|x|y"), JETON))
+
+    def test_rejeu_et_changement_d_identite_refuses(self):
+        a = bplab.verifie_annonce(annonce(CANON), JETON)
+        self.assertTrue(bplab.accepte_piste(None, a))
+        self.assertFalse(bplab.accepte_piste(a, a), "rejeu exact")
+        plus_tard = {**a, "t_ms": 105000, "ip_bail": "192.168.1.98"}
+        self.assertTrue(bplab.accepte_piste(a, plus_tard), "nouvelle adresse, meme machine")
+        redemarre = {**a, "boot": 43, "t_ms": 5000}
+        self.assertTrue(bplab.accepte_piste(a, redemarre), "redemarrage : horloge repartie de zero")
+        self.assertFalse(bplab.accepte_piste(a, {**plus_tard, "id": "ffffffffffff"}))
+
+    def test_ordre_des_adresses(self):
+        c = {"cible": "auto", "cible_secours": "169.254.178.21"}
+        piste = {"ip_bail": "192.168.1.97", "ip_lab": "169.254.178.21", "vu_epoch": 1000}
+        self.assertEqual(bplab.adresses_candidates(c, piste, 1010),
+                         [("192.168.1.97", "annonce"), ("169.254.178.21", "annonce")])
+        self.assertEqual(bplab.adresses_candidates(c, piste, 1000 + 121),
+                         [("169.254.178.21", "secours-lien-local")], "piste perimee")
+        self.assertEqual(bplab.adresses_candidates(c, {**piste, "ip_bail": "0.0.0.0"}, 1010),
+                         [("169.254.178.21", "annonce")], "cable direct : pas de bail")
+        self.assertEqual(bplab.adresses_candidates({**c, "cible": "10.0.0.5"}, piste, 1010),
+                         [("10.0.0.5", "lab.json")], "forcage explicite")
+
+    def test_preuve_d_identite(self):
+        nonce = "ab" * 32
+        r = {"id": "a1b2c3d4e5f6", "build": "735ad759cdc7"}
+        texte = f"prouve|{nonce}|a1b2c3d4e5f6|735ad759cdc7"
+        r["preuve"] = _hmac.new(JETON.encode(), texte.encode(), _hashlib.sha256).hexdigest()
+        self.assertTrue(bplab.preuve_identite_valide(r, nonce, JETON))
+        self.assertFalse(bplab.preuve_identite_valide(r, "cd" * 32, JETON), "autre nonce : rejeu")
+        self.assertFalse(bplab.preuve_identite_valide({**r, "id": "ffffffffffff"}, nonce, JETON))
+        self.assertFalse(bplab.preuve_identite_valide(r, nonce, "autre-jeton"))
+        self.assertFalse(bplab.preuve_identite_valide({"id": "x"}, nonce, JETON))
+
+
+class Diagnostic(unittest.TestCase):
+    def test_les_etats_sont_distingues(self):
+        d = bplab.diagnostique
+        piste = {"vu_epoch": 1000}
+        self.assertEqual(d(piste, 1010, [], True), "JOIGNABLE")
+        self.assertEqual(d(piste, 1010, [("a", "annonce", "delai")], True), "ANNONCE_RECENTE_BRDP_MUET")
+        self.assertEqual(d(piste, 1010, [("a", "annonce", "auth_refusee")], True), "AUTH_REFUSEE")
+        self.assertEqual(d(piste, 1010, [("a", "annonce", "identite_non_prouvee")], True), "IDENTITE_NON_PROUVEE")
+        self.assertEqual(d(None, 1010, [("a", "secours-lien-local", "pas_de_route")], True), "PC_SANS_RESEAU")
+        self.assertEqual(d(piste, 1100, [("a", "annonce", "hote_muet"), ("b", "annonce", "hote_muet")], True),
+                         "ANNONCES_TUES", "cible muette a l'ARP : pas « PC sans reseau »")
+        self.assertEqual(d(None, 1010, [("a", "s", "delai")], False), "COLLECTEUR_ARRETE")
+        self.assertEqual(d(None, 1010, [("a", "s", "delai")], True), "JAMAIS_ANNONCE")
+        self.assertEqual(d(piste, 1100, [("a", "s", "delai")], True), "ANNONCES_TUES")
+        for etat in ("JOIGNABLE", "ANNONCE_RECENTE_BRDP_MUET", "ANNONCES_TUES"):
+            self.assertIn(etat, bplab.ETATS_RESEAU)
+
+
+class Autonomie(unittest.TestCase):
+    def r(self, pc, boot=1, t=0, sante=True):
+        return {"pc_epoch": pc, "pc": str(pc), "boot_id": boot, "t_ns": int(t * 1e9), "sante": sante, "build": "x"}
+
+    def test_absence_tenue(self):
+        a = bplab.juge_autonomie([self.r(0, t=100), self.r(300, t=400), self.r(8000, t=8100)])
+        self.assertEqual([x["verdict"] for x in a], ["AUTONOME"])
+        self.assertEqual(a[0]["absence_s"], 7700)
+
+    def test_defauts(self):
+        j = bplab.juge_autonomie
+        self.assertEqual(j([self.r(0), self.r(7000, boot=2, t=50)])[0]["verdict"], "REDEMARRE_PENDANT_L_ABSENCE")
+        self.assertEqual(j([self.r(0), self.r(7000, t=7000, sante=False)])[0]["verdict"], "SANTE_PERDUE")
+        self.assertEqual(j([self.r(0), self.r(7000, t=100)])[0]["verdict"], "HORLOGE_INCOHERENTE")
+        self.assertEqual(j([self.r(0), {"pc_epoch": 7000, "pc": "x", "injoignable": True}]), [])
+
+
+class CanalJamaisLaisseAuCandidat(unittest.TestCase):
+    """Un candidat non qualifie ne reste jamais servi a l'agent OTA."""
+
+    def setUp(self):
+        self.d = bplab.DONNEES
+        import shutil
+        shutil.rmtree(self.d / "runs", ignore_errors=True)  # un run par seconde et par commit
+        for n in ("1000", "2000"):
+            (self.d / "releases" / n).mkdir(parents=True, exist_ok=True)
+            (self.d / "releases" / n / "manifest").write_text(f"sequence={n}\n")
+        bplab.ecrit_json(self.d / "etat.json", {"dernier_sain": {"commit": "c" * 40, "sequence": 1000}})
+        bplab.publie(self.d / "releases" / "2000")
+        self.appels = []
+        self.orig = {n: getattr(bplab, n) for n in ("interroge", "fait_candidat_commit", "demande_ota", "time")}
+        bplab.fait_candidat_commit = lambda c: self.appels.append("candidat") or {"commit": c, "sequence": 2000}
+        bplab.demande_ota = lambda: self.appels.append("ota")
+
+        class T:
+            @staticmethod
+            def sleep(_):
+                pass
+        bplab.time = T
+
+    def tearDown(self):
+        for n, v in self.orig.items():
+            setattr(bplab, n, v)
+
+    def servi(self):
+        return (self.d / "canal" / "lab").resolve().name
+
+    def test_cible_muette_rien_n_est_publie(self):
+        bplab.interroge = lambda *c: {}
+        r = bplab.deploie(SHA)
+        self.assertEqual(r["bascule"], "INJOIGNABLE_AVANT")
+        self.assertNotIn("candidat", self.appels)
+        self.assertNotIn("ota", self.appels)
+        self.assertEqual(self.servi(), "1000")
+
+    def test_candidat_deja_publie_retire_si_cible_muette(self):
+        bplab.interroge = lambda *c: {}
+        bplab.deploie(SHA, deja_publie=True)
+        self.assertEqual(self.servi(), "1000")
+
+    def test_candidat_non_installe_retire(self):
+        bplab.interroge = lambda *c: {"update-status": {"boot_id": 7, "build_commit": "aaaaaaaaaaaa"}}
+        orig = bplab.attend_bascule
+        bplab.attend_bascule = lambda avant, commit: ("NON_INSTALLE", dict(avant), 0)
+        orig_cap = bplab.capture
+        bplab.capture = lambda *a, **k: {}
+        try:
+            r = bplab.deploie(SHA, retablir_si_echec=False)
+        finally:
+            bplab.attend_bascule, bplab.capture = orig, orig_cap
+        self.assertEqual(r["canal"], "DERNIER_SAIN")
+        self.assertEqual(self.servi(), "1000")
+
+
+
+class ComposantsDuDernierSain(unittest.TestCase):
+    """BOUCHAUD_LAB_COMPOSANTS_V1 : un candidat ne perd pas en silence ce que
+    le dernier sain avait (2d881ebd construit sans Ladybird apres 0d1be736)."""
+
+    def test_navigateur_perdu_detecte(self):
+        sain = {"ladybird": "present", "doom": "present", "ota": "lab"}
+        self.assertEqual(bplab.composants_perdus({"ladybird": "absent", "doom": "present"}, sain), ["ladybird"])
+        self.assertEqual(bplab.composants_perdus({}, sain), ["doom", "ladybird"])
+
+    def test_rien_de_perdu(self):
+        sain = {"ladybird": "present", "ota": "lab"}
+        self.assertEqual(bplab.composants_perdus({"ladybird": "present", "ota": "lab"}, sain), [])
+        self.assertEqual(bplab.composants_perdus({"ladybird": "absent"}, {}), [])
+
+    def test_lecture_composants(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(bplab.composants(Path(d)), {})
+            (Path(d) / "composants.txt").write_text("ladybird=present\nservices=a,b\n")
+            self.assertEqual(bplab.composants(Path(d)), {"ladybird": "present", "services": "a,b"})
+
+
+
+class HorlogeMurale(unittest.TestCase):
+    """BOUCHAUD_HORLOGE_MURALE_OBSERVABLE_V1."""
+
+    def controles(self, mural):
+        u = {"build_commit": SHA[:12], "health_confirmed": True, "boot_id": 1}
+        if mural is not None:
+            u["mural_s"] = mural
+        vu = {"update-status": u, "status": {"t_ns": 1}}
+        return {x["controle"]: x["verdict"] for x in bplab.controles_materiels(vu, vu, "", SHA)}
+
+    def test_absente_pas_de_controle(self):
+        self.assertNotIn("horloge_murale", self.controles(None))
+
+    def test_juste_et_fausse(self):
+        import time
+        self.assertEqual(self.controles(int(time.time()) + 10)["horloge_murale"], "PASS")
+        self.assertEqual(self.controles(1_700_000_000)["horloge_murale"], "FAIL")
+
+
+
+def fausse_construction(racine: Path, nom: str, *, sans=(), composants_txt=None, ramdisk_hors_image=False) -> Path:
+    """Une construction de laboratoire minimale mais REELLE : ramdisk tar.gz dans
+    slot-a et copie octet pour octet dans system-slot.img."""
+    import gzip, io, tarfile
+    c = racine / nom
+    (c / "slot-a").mkdir(parents=True)
+    comp = composants_txt or "services=serviced,healthd,updated,logd,ota\ncomposited=present\nladybird=present\n"
+    (c / "composants.txt").write_text(comp)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        def fichier(nom_, contenu=b"x", mode=0o755):
+            if nom_ in sans:
+                return
+            i = tarfile.TarInfo(nom_); i.size = len(contenu); i.mode = mode
+            t.addfile(i, io.BytesIO(contenu))
+        for e in ("bin/serviced", "bin/healthd", "bin/updated", "bin/logd", "bin/bo-ota", "bin/composited",
+                  "bo-navigateur", "usr/libexec/ladybird/webcontent-bootstrap",
+                  "usr/libexec/ladybird/cranelift-compiler"):
+            fichier(e)
+        for l in ("BouchaudBrowserHost", "BouchaudServices", "Compositor", "ImageDecoder",
+                  "RequestServer", "WebContent", "WebWorker"):
+            n = "usr/libexec/ladybird/" + l
+            if n not in sans:
+                i = tarfile.TarInfo(n); i.type = tarfile.LNKTYPE; i.linkname = "bo-navigateur"; i.mode = 0o755
+                t.addfile(i)
+        fichier("etc/bouchaud/composants", comp.encode(), 0o644)
+        for d in ("etc/bouchaud/version", "etc/bouchaud/ladybird-provenance",
+                  "etc/ssl/certs/ca-certificates.crt", "usr/share/ladybird/fontconfig/fonts.conf",
+                  "usr/share/ladybird/fonts/SerenitySans-Regular.ttf"):
+            fichier(d, b"d", 0o644)
+    ramdisk = gzip.compress(buf.getvalue())
+    (c / "slot-a" / "ramdisk").write_bytes(ramdisk)
+    (c / "system-slot.img").write_bytes(b"\0" * 4096 + (b"autre" if ramdisk_hors_image else ramdisk) + b"\0" * 4096)
+    return c
+
+
+class ContratProduit(unittest.TestCase):
+    """BOUCHAUD_LAB_CONTRAT_PRODUIT_V1 : tout manque est un refus."""
+
+    REF = {"ladybird": "present", "composited": "present", "doom": "present"}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.r = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def refuse(self, construction, ref=None, motif=""):
+        with self.assertRaises(bplab.Refus) as e:
+            bplab.verifie_contrat_produit(construction, self.REF if ref is None else ref)
+        self.assertIn(motif, str(e.exception))
+
+    def test_construction_complete_acceptee(self):
+        ref = {"ladybird": "present", "composited": "present"}
+        bplab.verifie_contrat_produit(fausse_construction(self.r, "ok"), ref)
+
+    def test_navigateur_absent_refuse_meme_si_le_dernier_sain_ne_l_a_pas(self):
+        c = fausse_construction(self.r, "sans", composants_txt="services=serviced,healthd,updated,logd,ota\ncomposited=present\nladybird=absent\n")
+        self.refuse(c, ref={"ladybird": "absent"}, motif="ladybird!=present")
+
+    def test_composant_de_la_reference_perdu(self):
+        self.refuse(fausse_construction(self.r, "doom"), motif="perdu:doom")
+
+    def test_executable_absent_malgre_la_declaration(self):
+        c = fausse_construction(self.r, "exe", sans=("usr/libexec/ladybird/cranelift-compiler",))
+        self.refuse(c, ref={}, motif="executable:usr/libexec/ladybird/cranelift-compiler")
+
+    def test_lien_vers_binaire_absent(self):
+        c = fausse_construction(self.r, "lien", sans=("bo-navigateur",))
+        self.refuse(c, ref={}, motif="executable:usr/libexec/ladybird/WebContent")
+
+    def test_dependance_absente(self):
+        c = fausse_construction(self.r, "certs", sans=("etc/ssl/certs/ca-certificates.crt",))
+        self.refuse(c, ref={}, motif="fichier:etc/ssl/certs/ca-certificates.crt")
+
+    def test_ramdisk_hors_de_l_image_publiee(self):
+        self.refuse(fausse_construction(self.r, "hors", ramdisk_hors_image=True), ref={}, motif="ramdisk_absent")
+
+    def test_service_obligatoire_absent(self):
+        c = fausse_construction(self.r, "svc", composants_txt="services=serviced,healthd,updated,logd\ncomposited=present\nladybird=present\n")
+        self.refuse(c, ref={}, motif="service:ota")
+
+
+class ReferenceProduit(unittest.TestCase):
+    def setUp(self):
+        self.avant = bplab.lit_json(bplab.DONNEES / "etat.json", {})
+
+    def tearDown(self):
+        bplab.ecrit_json(bplab.DONNEES / "etat.json", self.avant)
+
+    def test_reference_absente_refuse(self):
+        bplab.ecrit_json(bplab.DONNEES / "etat.json", {"dernier_sain": {"commit": "a" * 40, "sequence": 5}})
+        with self.assertRaises(bplab.Refus):
+            bplab.composants_du_dernier_sain_complet()
+
+    def test_reference_illisible_refuse(self):
+        bplab.ecrit_json(bplab.DONNEES / "etat.json", {"dernier_sain_complet": {"commit": "b" * 40, "sequence": 6}})
+        with self.assertRaises(bplab.Refus):
+            bplab.composants_du_dernier_sain_complet()
+
+    def test_reference_lue(self):
+        c = bplab.DONNEES / "constructions" / ("s7-" + "c" * 12)
+        c.mkdir(parents=True, exist_ok=True)
+        (c / "composants.txt").write_text("ladybird=present\n")
+        bplab.ecrit_json(bplab.DONNEES / "etat.json", {"dernier_sain_complet": {"commit": "c" * 40, "sequence": 7}})
+        self.assertEqual(bplab.composants_du_dernier_sain_complet(), {"ladybird": "present"})
+
+    def test_minimal_interdit_pour_un_deploiement_physique(self):
+        os.environ["BO_LAB_MINIMAL"] = "1"
+        try:
+            with self.assertRaises(bplab.Refus) as e:
+                bplab.construit(SHA, 1, "x", produit=True)
+            self.assertIn("BO_LAB_MINIMAL", str(e.exception))
+        finally:
+            del os.environ["BO_LAB_MINIMAL"]
+
+
+class DejaPublie(unittest.TestCase):
+    """`deployer --deja-publie` repasse le contrat produit."""
+
+    def setUp(self):
+        self.avant = bplab.lit_json(bplab.DONNEES / "etat.json", {})
+        (bplab.DONNEES / "canal" / "lab").mkdir(parents=True, exist_ok=True)
+        self.manifeste = bplab.DONNEES / "canal" / "lab" / "manifest"
+        ref = bplab.DONNEES / "constructions" / ("s7-" + "c" * 12)
+        ref.mkdir(parents=True, exist_ok=True)
+        (ref / "composants.txt").write_text("ladybird=present\ncomposited=present\n")
+        bplab.ecrit_json(bplab.DONNEES / "etat.json", {"dernier_sain_complet": {"commit": "c" * 40, "sequence": 7}})
+
+    def tearDown(self):
+        bplab.ecrit_json(bplab.DONNEES / "etat.json", self.avant)
+        self.manifeste.unlink(missing_ok=True)
+
+    def test_candidat_sans_navigateur_refuse(self):
+        import shutil
+        d = bplab.DONNEES / "constructions"
+        shutil.rmtree(d / ("s9-" + "d" * 12), ignore_errors=True)
+        fausse_construction(d, "s9-" + "d" * 12, composants_txt="services=serviced,healthd,updated,logd,ota\ncomposited=present\nladybird=absent\n")
+        self.manifeste.write_text("sequence=9\n")
+        with self.assertRaises(bplab.Refus) as e:
+            bplab.verifie_candidat_deja_publie({"commit": "d" * 40, "sequence": 9})
+        self.assertIn("ladybird!=present", str(e.exception))
+
+    def test_canal_sert_autre_chose(self):
+        self.manifeste.write_text("sequence=8\n")
+        with self.assertRaises(bplab.Refus) as e:
+            bplab.verifie_candidat_deja_publie({"commit": "d" * 40, "sequence": 9})
+        self.assertIn("canal_sert_une_autre_sequence", str(e.exception))
+
+    def test_candidat_complet_accepte(self):
+        import shutil
+        d = bplab.DONNEES / "constructions"
+        shutil.rmtree(d / ("s10-" + "e" * 12), ignore_errors=True)
+        fausse_construction(d, "s10-" + "e" * 12)
+        self.manifeste.write_text("sequence=10\n")
+        bplab.verifie_candidat_deja_publie({"commit": "e" * 40, "sequence": 10})
+
+
+class ArtefactLadybird(unittest.TestCase):
+    def setUp(self):
+        import hashlib
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name, "art"); self.d.mkdir()
+        self.arbre = Path(self.tmp.name, "arbre"); (self.arbre / "third_party").mkdir(parents=True)
+        (self.arbre / "third_party/UPSTREAM.md").write_text("## Ladybird\n    sha     " + "f" * 40 + "\n")
+        fichiers = []
+        for n in bplab.ARTEFACT_OBLIGATOIRE:
+            (self.d / n).write_bytes(n.encode())
+            fichiers.append({"path": n, "bytes": len(n), "sha256": hashlib.sha256(n.encode()).hexdigest()})
+        self.m = {"kind": "bouchaud-ladybird-native-browser", "files": fichiers, "ladybird_upstream": {"sha": "f" * 40}}
+        self.ecrit()
+
+    def ecrit(self):
+        (self.d / "BOUCHAUD_ARTIFACT_MANIFEST.json").write_text(json.dumps(self.m))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def refuse(self, motif):
+        with self.assertRaises(bplab.Refus) as e:
+            bplab.verifie_artefact_ladybird(self.d, self.arbre)
+        self.assertIn(motif, str(e.exception))
+
+    def test_valide(self):
+        bplab.verifie_artefact_ladybird(self.d, self.arbre)
+
+    def test_manifeste_absent(self):
+        (self.d / "BOUCHAUD_ARTIFACT_MANIFEST.json").unlink()
+        self.refuse("manifeste_absent")
+
+    def test_empreinte_fausse(self):
+        (self.d / "WebContent").write_bytes(b"WebConteNt")
+        self.refuse("empreinte WebContent")
+
+    def test_cranelift_absent(self):
+        self.m["files"] = [f for f in self.m["files"] if f["path"] != "cranelift-compiler"]
+        self.ecrit()
+        self.refuse("cranelift-compiler")
+
+    def test_amont_different(self):
+        self.m["ladybird_upstream"] = {"sha": "e" * 40}
+        self.ecrit()
+        self.refuse("amont=")
+
+
+class Radio(unittest.TestCase):
+    def test_aucune_fonction_n_en_masque_une_autre(self):
+        # Un second `client_brdp` avait casse `interroge`, donc tout deploiement.
+        import ast
+        arbre = ast.parse((ICI / "bplab.py").read_text())
+        noms = [n.name for n in arbre.body if isinstance(n, (ast.FunctionDef, ast.ClassDef))]
+        self.assertEqual(sorted({n for n in noms if noms.count(n) > 1}), [])
+
+    def test_une_action_rend_le_releve_qui_la_conclut(self):
+        import contextlib
+        from unittest import mock
+
+        class Faux:
+            def commande(self, nom, valeur=None):
+                if nom == "radio-action":
+                    return {"accepted": True, "terminees": 3}
+                return {"terminees": 4, "action": 3, "reussie": True, "rapport": "2 reseau(x)"}
+
+        @contextlib.contextmanager
+        def session(delai=None):
+            yield Faux()
+
+        with mock.patch.object(bplab, "client_brdp", session), mock.patch.object(bplab.time, "sleep"):
+            r = bplab.action_radio("wifi-scan")
+        self.assertEqual((r["verdict"], r["rapport"]), ("PASS", "2 reseau(x)"))
+
+
+class ImagePilotable(unittest.TestCase):
+    def test_un_noyau_sans_jeton_est_refuse(self):
+        with tempfile.TemporaryDirectory() as d:
+            noyau = Path(d, "kernel-slot.elf")
+            noyau.write_bytes(b"\x7fELF...sans jeton")
+            with self.assertRaises(bplab.Refus) as e:
+                bplab.verifie_brdp_embarque(Path(d), "jeton-secret-de-test")
+            self.assertNotIn("jeton-secret-de-test", str(e.exception))
+            noyau.write_bytes(b"\x7fELF...jeton-secret-de-test...")
+            bplab.verifie_brdp_embarque(Path(d), "jeton-secret-de-test")
+
+
+class ProfilLabNvme(unittest.TestCase):
+    """BOUCHAUD_LAB_NVME_V1 : un canal par profil."""
+
+    def test_la_cle_usb_garde_son_canal(self):
+        self.assertEqual(bplab.sources_ota({"source_ota": ["http://h:1/lab"]}), ["http://h:1/lab"])
+
+    def test_le_disque_installe_a_le_sien(self):
+        c = {"profil": "lab-nvme", "source_ota": ["http://h:1/lab", "http://g:1/lab/"]}
+        self.assertEqual(bplab.sources_ota(c), ["http://h:1/lab-nvme", "http://g:1/lab-nvme"])
+
+    def test_la_source_poussee_suit_le_profil(self):
+        self.assertEqual(bplab.url_miroir("h", 1), "http://h:1/lab")
+        self.assertEqual(bplab.url_miroir("h", 1, "lab-nvme"), "http://h:1/lab-nvme")
+
+    def test_source_inattendue_refusee(self):
+        with self.assertRaises(bplab.Refus):
+            bplab.sources_ota({"profil": "lab-nvme", "source_ota": "http://h:1/autre"})
+
+    def test_profil_inconnu_refuse(self):
+        with self.assertRaises(bplab.Refus):
+            bplab.profil({"profil": "production"})
 
 
 if __name__ == "__main__":

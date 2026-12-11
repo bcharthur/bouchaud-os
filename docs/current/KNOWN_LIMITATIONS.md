@@ -1,15 +1,17 @@
-# Limites connues au 4 décembre 2026
+# Limites connues au 11 décembre 2026
 
-| Domaine | Symptôme ou frontière | Preuve manquante pour lever la limite |
-|---|---|---|
-| Intégration | #397 manque de FULL sur la tête exacte, des branches dépendent de son arbre. | Rebasage coordonné avec #406 puis campagnes et précision locale du SHA commun. [Registre](PR_EVIDENCE_REGISTER.md) |
-| P13 de main | A/B réveil précis KVM SMP4 `NON_CONVAINCANT`, 7/8 bras valides sur le push de #406. | Attribuer l’échec du contrôle off sans transférer un rejeu d’une autre tête. [Job P13 KVM SMP4](https://github.com/bcharthur/bouchaud-os/actions/runs/47293388253/job/144906997048) |
-| CPU | #407 baisse le P95 périodique moyen sous KVM, un passage échoue dans chaque bras. | Attribution du pire réveil, endurance, puis essai du mode sur Trigkey. [Résidu](https://github.com/bcharthur/bouchaud-os/pull/407#issuecomment-7395793904) |
-| Navigateur | YouTube sans fin de chargement, LibJS multi-onglets ouvert, Paris lente et variable. | Reproduire sur le même binaire avec onglets simultanés, isoler l’API fautive et mesurer un scénario complet. [Mesures](PERF_LADYBIRD.md) |
-| Mémoire | Purge mimalloc produit 0 ms. 10 ms a un diagnostic 6/6, la qualification prolongée est inachevée. | Comparer les deux délais sur la même image et sous pression avec les exigences C22. |
-| Stockage | RAMFS et persistance transactionnelle, barrières non vérifiées sur main, VFS généraliste incomplet. | Intégration des contrôles de barrière, relecture après panne sur support autorisé et contrat de cohérence des fichiers. [Stockage](NETWORK_STORAGE.md) |
-| Matériel | La santé de lots physiques ne qualifie ni main ni la distribution de production. GOP, Ethernet et USB A/B exercés. | GPU AMD, audio HDA, énergie, endurance longue et couverture des pannes de la machine réelle. [Campagnes](TRIGKEY_CAMPAIGN.md) |
-| Sécurité | Profil LAB distinct du circuit de production. Composants privilégiés encore étendus. | Clés et procédures de distribution opérationnelles, confinement et reprise vérifiés par service et par périphérique. [Modèle](SECURITY_MODEL.md) |
+| Domaine | Limite |
+|---|---|
+| Son | Aucun son entendu, ni en HDMI (écran sans haut-parleurs probable) ni sur la prise jack, dont la présence n'est pas détectée. |
+| Wi-Fi | Pas de saisie du mot de passe à l'écran : le réseau se configure depuis le laboratoire. |
+| Bluetooth | Recherche seulement, aucun appairage qualifié. |
+| Souris | Parfois non détectée au démarrage. |
+| Vidéo | Correctif de cadence installé, gain non mesuré. |
+| Réglages | La plupart des pages sont en lecture seule ; la recherche et plusieurs boutons du centre de contrôle sont sans effet. |
+| Widgets | Météo et soleil non affichés (pas de source de données). |
+| Récupération | Retour arrière et coupure de courant non rejoués depuis l'installation sur SSD. Plus de clé USB de secours. |
+| Matériel | Pas de pilote GPU AMD, de capteurs ni de gestion d'énergie. |
+| Stockage | Pas de système de fichiers disque généraliste. |
 
 ## Archive des anomalies et limites de novembre
 

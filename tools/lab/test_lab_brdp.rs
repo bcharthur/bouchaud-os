@@ -36,10 +36,10 @@ pub mod net {
 #[path = "../../src/net/diag_distant/brdp.rs"]
 mod brdp;
 
-use brdp::{
+use brdp::{source_lab_admise, url_navigation_admise, 
     analyse, champ_entier, champ_texte, egal_temps_constant, hex_decode, hex_encode,
     lit_entier, signature, verifie, Commande, Decoupeur, Erreur, LectureEntier,
-    Morceau, DESCRIPTEURS_MAX,
+    voile, Morceau, DESCRIPTEURS_MAX,
     EVENTS_TAIL_MAX, LIGNE_MAX,
 };
 
@@ -330,6 +330,9 @@ fn chaque_commande_a_un_code_distinct() {
         Commande::UsbStatus,
         Commande::BlackboxRelue,
         Commande::OtaVerifier,
+        Commande::RadioStatus,
+        Commande::RadioAction { n: 1 },
+        Commande::WifiProvision { ssid: [0; 32], longueur: 1, pmk_voilee: [0; 32] },
         Commande::SystemReboot,
         Commande::SystemShutdown,
         Commande::ProcessKill { pid: 2 },
@@ -608,4 +611,89 @@ fn la_verification_ota_est_une_action_controlee_et_l_etat_ne_l_est_pas() {
     assert!(!Commande::UpdateStatus.est_controle());
     assert!(!Commande::OtaVerifier.avant_auth());
     assert!(!Commande::UpdateStatus.avant_auth());
+}
+
+#[test]
+fn les_commandes_radio_sont_bornees_et_la_cle_ne_circule_pas_en_clair() {
+    assert_eq!(analyse(br#"{"cmd":"radio status"}"#), Ok(Commande::RadioStatus));
+    assert_eq!(analyse(br#"{"cmd":"radio action","n":11}"#), Ok(Commande::RadioAction { n: 11 }));
+    for refusee in [&br#"{"cmd":"radio action","n":0}"#[..], br#"{"cmd":"radio action","n":12}"#, br#"{"cmd":"radio action"}"#] {
+        assert!(analyse(refusee).is_err());
+    }
+    let ligne = format!(r#"{{"cmd":"wifi provision","ssid":"4d61","pmk":"{}"}}"#, "ab".repeat(32));
+    let Ok(Commande::WifiProvision { ssid, longueur, pmk_voilee }) = analyse(ligne.as_bytes()) else { panic!("provision") };
+    assert_eq!((&ssid[..longueur as usize], pmk_voilee), (&b"Ma"[..], [0xab; 32]));
+    for mauvais in ["", "4", &"41".repeat(33)] {
+        let l = format!(r#"{{"cmd":"wifi provision","ssid":"{}","pmk":"{}"}}"#, mauvais, "ab".repeat(32));
+        assert!(analyse(l.as_bytes()).is_err(), "ssid {mauvais:?}");
+    }
+    assert!(Commande::RadioAction { n: 1 }.est_controle());
+    assert!(!Commande::RadioStatus.est_controle());
+    let (pmk, n1, n2) = ([7u8; 32], [1u8; 32], [2u8; 32]);
+    let v = voile(b"jeton", &n1, &pmk);
+    assert_ne!(v, pmk);
+    assert_eq!(voile(b"jeton", &n1, &v), pmk);
+    assert_ne!(voile(b"jeton", &n2, &pmk), v, "le voile change avec le nonce");
+}
+
+// BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : preuve d'identite et source OTA de labo.
+#[test]
+fn lab_prouve_exige_un_nonce_de_32_octets_et_l_authentification() {
+    let n = "ab".repeat(32);
+    let ligne = format!(r#"{{"cmd":"lab prouve","nonce":"{}"}}"#, n);
+    let c = analyse(ligne.as_bytes()).unwrap();
+    assert!(matches!(c, Commande::LabProuve { .. }));
+    assert!(!c.avant_auth(), "jamais avant le hello authentifie");
+    assert_eq!(analyse(br#"{"cmd":"lab prouve"}"#), Err(Erreur::ArgumentManquant));
+    assert_eq!(analyse(br#"{"cmd":"lab prouve","nonce":"abcd"}"#), Err(Erreur::ArgumentInvalide));
+}
+
+#[test]
+fn ota_source_n_admet_que_le_reseau_prive_en_ipv4_litterale() {
+    for bonne in ["http://192.168.1.57:8765/lab", "http://10.0.0.2/lab", "https://172.20.1.1:8443/lab",
+                  "http://169.254.6.185:8765/lab"] {
+        assert!(source_lab_admise(bonne.as_bytes()), "{}", bonne);
+        let ligne = format!(r#"{{"cmd":"ota source","url":"{}"}}"#, bonne);
+        let c = analyse(ligne.as_bytes()).unwrap();
+        assert!(matches!(c, Commande::OtaSource { .. }));
+        assert!(c.est_controle(), "action de controle : auditee");
+    }
+    for mauvaise in ["http://8.8.8.8/lab", "http://172.32.0.1/lab", "http://mirror.example/lab",
+                     "ftp://192.168.1.2/lab", "http://192.168.1.2 /lab", "http://192.168.1/lab",
+                     "http://192.168.1.300/lab", "http://192.168.1.2:/lab", "http://192.168.1.2:123456/",
+                     "file:///etc/passwd", ""] {
+        assert!(!source_lab_admise(mauvaise.as_bytes()), "{}", mauvaise);
+    }
+    let longue = format!("http://192.168.1.2/{}", "a".repeat(100));
+    assert!(!source_lab_admise(longue.as_bytes()));
+}
+
+#[test]
+fn browser_open_n_ouvre_que_http_https_ou_une_page_locale_du_navigateur() {
+    for bonne in ["http://192.168.1.57:8765/essais/wasm.html", "https://bcharthur.github.io/",
+                  "https://www.youtube.com/", "file:///usr/share/ladybird/bouchaud-start.html"] {
+        assert!(url_navigation_admise(bonne.as_bytes()), "{}", bonne);
+        let ligne = format!(r#"{{"cmd":"browser open","url":"{}"}}"#, bonne);
+        let c = analyse(ligne.as_bytes()).unwrap();
+        assert!(matches!(c, Commande::NavigateurOuvre { .. }));
+        assert_eq!(c.code(), 113);
+        assert!(c.est_controle(), "action de controle : auditee");
+        assert!(!c.avant_auth(), "jamais avant le hello authentifie");
+    }
+    for mauvaise in ["javascript:alert(1)", "data:text/html,x", "file:///etc/passwd",
+                     "file:///usr/share/ladybird/../../../etc/passwd", "file:///usr/share/ladybird/",
+                     "ftp://192.168.1.2/", "http://", "https:///x", "http://a b/", "http://a\"b/",
+                     "about:blank", ""] {
+        assert!(!url_navigation_admise(mauvaise.as_bytes()), "{}", mauvaise);
+    }
+    assert!(!url_navigation_admise(format!("https://a.example/{}", "x".repeat(96)).as_bytes()));
+    assert_eq!(analyse(br#"{"cmd":"browser open"}"#), Err(Erreur::ArgumentManquant));
+    assert_eq!(analyse(br#"{"cmd":"browser open","url":"javascript:1"}"#), Err(Erreur::ArgumentInvalide));
+    // Remplacer une session ouverte se demande explicitement, et seulement par 1.
+    let sans = analyse(br#"{"cmd":"browser open","url":"https://a.example/"}"#).unwrap();
+    assert!(matches!(sans, Commande::NavigateurOuvre { remplace: false, .. }));
+    let avec = analyse(br#"{"cmd":"browser open","url":"https://a.example/","remplace":1}"#).unwrap();
+    assert!(matches!(avec, Commande::NavigateurOuvre { remplace: true, .. }));
+    assert_eq!(analyse(br#"{"cmd":"browser open","url":"https://a.example/","remplace":2}"#),
+               Err(Erreur::ArgumentInvalide));
 }

@@ -57,8 +57,7 @@ def main():
     b = bplab()
     c = b.config()
     lab = b.brdp()
-    with lab.ClientBrdp(c["cible"], b.secret("jeton-brdp"), port=int(c["port_brdp"]), delai=120.0,
-                        source_ip=c.get("source_ip")) as cl:
+    with b.client_brdp(120.0) as cl:
         r0 = cl.commande("usb-status")
         time.sleep(a.repos)
         r1 = cl.commande("usb-status")

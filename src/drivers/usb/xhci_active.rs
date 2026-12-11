@@ -18,6 +18,8 @@ use crate::kernel::memory;
 
 #[path = "xhci_policy.rs"]
 mod politique_xhci;
+#[path = "branchement.rs"]
+mod branchement;
 
 const USBCMD_RUN: u32 = 1 << 0;
 const USBCMD_HCRST: u32 = 1 << 1;
@@ -340,7 +342,7 @@ static HID_RECOMPTES: AtomicUsize = AtomicUsize::new(0);
 // Le decodage pur -- tables de touches, differences de rapports,
 // disposition de la souris -- vit a part et est mis a l'epreuve sur l'hote.
 #[path = "hid/decodage.rs"]
-mod hid;
+pub(crate) mod hid;
 
 // La traversee d'un concentrateur est de l'arithmetique de champs de bits :
 // chaine de route, contexte de slot, descripteur, etat d'un port. Une faute
@@ -1066,6 +1068,8 @@ struct HidEndpoint {
     buffer_len: usize,
     /// L'etat du clavier entre deux rapports, tenu par le decodeur pur.
     clavier: hid::EtatClavier,
+    /// Les voyants tels qu'on les a poses en dernier (clavier d'amorcage).
+    temoins: u8,
     /// Evenements de transfert recus par CE point de terminaison.
     ///
     /// # Pourquoi il ne peut pas etre global
@@ -1180,6 +1184,7 @@ const EMPTY_RING: ProducerRing = ProducerRing {
 };
 
 const EMPTY_HID_ENDPOINT: HidEndpoint = HidEndpoint {
+    temoins: TEMOIN_VERR_NUM,
     arme_depuis_ns: 0,
     dernier_evenement_ns: 0,
     reprises_silence: 0,
@@ -1321,6 +1326,8 @@ struct Controller {
     ports_a_traiter: u32,
     /// Premier instant ou PORTSC.CCS a ete observe a zero.
     deconnexion_depuis_ns: [u64; MAX_PORTS_PER_CONTROLLER],
+    /// BOUCHAUD_USB_BRANCHEMENT_FIABLE_V1 : stabilisation et reprises par port.
+    branchements: [branchement::Port; MAX_PORTS_PER_CONTROLLER],
     arbre: [Option<NoeudUsb>; NOEUDS_MAX],
     compte_noeuds: usize,
     hid_count: usize,
@@ -2210,11 +2217,30 @@ fn control_transfer_interne(
             device.slot_id, cc, setup, data_len, event.status
         );
         DERNIER_CODE_CONTROLE.store(cc as usize, Ordering::Relaxed);
+        if politique_xhci::arrete_le_point(cc as u32) {
+            relance_ep0(controller, device);
+        }
         return Err("control-transfer-error");
     }
     CONTROL_OK.fetch_add(1, Ordering::Relaxed);
     let residual = (event.status & 0x00ff_ffff) as usize;
     Ok(data_len.saturating_sub(residual.min(data_len)))
+}
+
+/// BOUCHAUD_EP0_RELANCE_V1 : apres un refus (STALL) ou une erreur de bus, le
+/// controleur ARRETE le point de controle ; il faut Reset Endpoint puis Set TR
+/// Dequeue, sinon plus aucun transfert de controle ne passe. Le recepteur
+/// Logitech refuse SET_IDLE a chaque branchement : son EP0 restait mort, et la
+/// reprise des points HID (qui commence par un CLEAR_FEATURE sur EP0) echouait
+/// toujours -- souris perdue jusqu'au redemarrage.
+fn relance_ep0(controller: &mut Controller, device: &mut Device) {
+    let slot = (device.slot_id as u32) << 24;
+    let pointeur = device.ep0.phys + (device.ep0.index * TRB_SIZE) as u64 | device.ep0.cycle as u64;
+    let ok = command_raw_budget(controller, 0,
+            (CMD_RESET_ENDPOINT << 10) | (1 << 16) | slot, BUDGET_REPRISE_NS).is_ok()
+        && command_raw_budget(controller, pointeur,
+            (CMD_SET_TR_DEQUEUE << 10) | (1 << 16) | slot, BUDGET_REPRISE_NS).is_ok();
+    crate::serial_println!("BOUCHAUD_USB_EP0_RELANCE slot={} ok={}", device.slot_id, ok as u8);
 }
 
 fn get_descriptor(
@@ -2313,6 +2339,27 @@ pub fn temoins_clavier() -> (usize, usize) {
     )
 }
 
+/// BOUCHAUD_HID_VOYANTS_V1 : Verr.Maj et Verr.Num se voient sur le clavier.
+///
+/// Un seul transfert par tour, avec le budget court de la scrutation ; l'etat
+/// est note avant l'essai, pour qu'un clavier qui refuse ne soit pas
+/// redemande en boucle.
+fn synchronise_voyants(controller: &mut Controller) {
+    let voulus = crate::drivers::keyboard::voyants();
+    let Some(index) = (0..controller.hid_count).find(|&i| {
+        let ep = &controller.hids[i];
+        ep.active && ep.kind == 1 && ep.report_id == 0 && ep.temoins != voulus
+    }) else { return };
+    controller.hids[index].temoins = voulus;
+    let (slot, interface) = (controller.hids[index].slot_id as usize, controller.hids[index].interface);
+    if slot >= controller.devices.len() {
+        return;
+    }
+    let Some(mut device) = controller.devices[slot] else { return };
+    set_temoins_clavier(controller, &mut device, interface, voulus, BUDGET_SCRUTATION_NS);
+    controller.devices[slot] = Some(device);
+}
+
 /// Rapports EP0 decodes, toutes entrees confondues.
 pub fn sondes_ep0_utiles() -> usize {
     HID_CONTROL_SONDES_UTILES.load(Ordering::Relaxed)
@@ -2328,6 +2375,7 @@ fn set_temoins_clavier(
     device: &mut Device,
     interface: u8,
     temoins: u8,
+    budget_ns: u64,
 ) -> bool {
     let setup = setup_packet(0x21, 0x09, 2u16 << 8, interface as u16, 1);
     let ok = control_transfer_sortant(
@@ -2335,7 +2383,7 @@ fn set_temoins_clavier(
         device,
         setup,
         &[temoins],
-        BUDGET_ATTENTE_NS,
+        budget_ns,
     )
     .is_ok();
     if ok {
@@ -2531,6 +2579,103 @@ fn enrich_hid_descriptor(
     }
 }
 
+/// Interface Bluetooth HCI (classe E0, sous-classe 01, protocole 01), alternat 0 :
+/// point interruption IN (evenements, kind 9) et bulk IN (ACL, kind 10). Le bulk OUT
+/// (ACL sortant) est retenu a part par `bt_note_bulk_out`.
+fn bluetooth_descripteurs(bytes: &[u8], sortie: &mut [HidDescriptor]) -> usize {
+    let (mut offset, mut dans, mut n, mut iface) = (0usize, false, 0usize, 0u8);
+    while offset + 2 <= bytes.len() {
+        let len = bytes[offset] as usize;
+        if len < 2 || offset + len > bytes.len() { break; }
+        match bytes[offset + 1] {
+            4 if len >= 9 => {
+                iface = bytes[offset + 2];
+                dans = bytes[offset + 3] == 0 && bytes[offset + 5] == 0xE0 && bytes[offset + 6] == 1 && bytes[offset + 7] == 1;
+            }
+            5 if dans && len >= 7 => {
+                let (adr, attr) = (bytes[offset + 2], bytes[offset + 3] & 3);
+                let mps = u16::from_le_bytes([bytes[offset + 4], bytes[offset + 5]]) & 0x07ff;
+                let kind = match (adr & 0x80 != 0, attr) { (true, 3) => 9, (true, 2) => 10, (false, 2) => 11, _ => 0 };
+                if kind != 0 && n < sortie.len() {
+                    sortie[n] = HidDescriptor {
+                        interface: iface, subclass: 1, protocol: 0, kind, classe_par_rapport: true,
+                        report_len: 0, report_id: 0, endpoint_address: adr, max_packet: mps, interval: bytes[offset + 6],
+                    };
+                    n += 1;
+                }
+            }
+            _ => {}
+        }
+        offset += len;
+    }
+    if n > 0 { BT_ENUM.fetch_add(1, Ordering::Relaxed); }
+    n
+}
+
+/// Nombre d'enumerations de controleurs Bluetooth (change quand le firmware redemarre le dispositif).
+pub static BT_ENUM: AtomicUsize = AtomicUsize::new(0);
+
+/// `vid << 16 | pid` du controleur Bluetooth retenu, et ou il se trouve.
+pub static BT_IDENTITE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static BT_CONTROLEUR: AtomicUsize = AtomicUsize::new(0);
+static BT_SLOT: AtomicUsize = AtomicUsize::new(0);
+
+/// Ce point de terminaison appartient-il au controleur Bluetooth retenu ? Une
+/// machine peut en porter deux (puce integree et cle USB) : un seul est pilote.
+fn bt_retenu(c: &Controller, e: &HidEndpoint) -> bool {
+    c.base == BT_CONTROLEUR.load(Ordering::Relaxed) && e.slot_id as usize == BT_SLOT.load(Ordering::Relaxed)
+}
+
+/// Controleur Bluetooth USB pret (point d'evenements arme) ?
+pub fn bt_present() -> bool {
+    for ic in 0..nombre_controleurs() {
+        if let Some(j) = attends_controleur(Proprietaire::Bluetooth, ic, 50_000_000) {
+            if j.hids[..j.hid_count].iter().any(|e| e.kind == 9 && e.active && bt_retenu(&j, e)) { return true; }
+        }
+    }
+    false
+}
+
+/// Envoie une commande HCI (sans octet H4) par controle classe : bmRequestType 0x20, bRequest 0.
+pub fn bt_envoie_commande(octets: &[u8]) -> bool {
+    for ic in 0..nombre_controleurs() {
+        let Some(mut j) = attends_controleur(Proprietaire::Bluetooth, ic, 200_000_000) else { continue };
+        let c: &mut Controller = &mut j;
+        let Some(slot) = c.hids[..c.hid_count].iter().find(|e| e.kind == 9 && e.active && bt_retenu(c, e)).map(|e| e.slot_id as usize) else { continue };
+        let Some(mut device) = c.devices.get_mut(slot).and_then(|d| d.take()) else { return false };
+        let setup = setup_packet(0x20, 0, 0, 0, octets.len() as u16);
+        let r = control_transfer_sortant(c, &mut device, setup, octets, 200_000_000);
+        c.devices[slot] = Some(device);
+        return r.is_ok();
+    }
+    false
+}
+
+/// Envoie une trame ACL (en-tete HCI ACL compris) par le point bulk OUT du controleur Bluetooth.
+pub fn bt_envoie_acl(octets: &[u8]) -> bool {
+    if octets.is_empty() || octets.len() > 1024 { return false; }
+    for ic in 0..nombre_controleurs() {
+        let Some(mut j) = attends_controleur(Proprietaire::Bluetooth, ic, 200_000_000) else { continue };
+        let c: &mut Controller = &mut j;
+        let Some(index) = (0..c.hid_count).find(|&i| c.hids[i].kind == 11 && bt_retenu(c, &c.hids[i])) else { continue };
+        let (slot, dci, phys, virt) = {
+            let e = &c.hids[index];
+            (e.slot_id, e.dci, e.buffer_phys, e.buffer_virt)
+        };
+        unsafe { copy_nonoverlapping(octets.as_ptr(), virt as *mut u8, octets.len()) };
+        let trb_phys = ring_push(
+            &mut c.hids[index].ring,
+            Trb { parameter: phys, status: octets.len() as u32, control: (TRB_NORMAL << 10) | TRB_IOC },
+        );
+        fence(Ordering::SeqCst);
+        ring_doorbell(c, slot, dci);
+        let Some(ev) = wait_event_budget(c, EVT_TRANSFER, Some(slot), Some(dci), 200_000_000, Some(trb_phys)) else { return false };
+        let cc = completion_code(ev.status);
+        return cc == CC_SUCCESS || cc == CC_SHORT_PACKET;
+    }
+    false
+}
+
 fn parse_hid_descriptors(bytes: &[u8], output: &mut [HidDescriptor]) -> (u8, usize) {
     if bytes.len() < 9 || bytes[1] != 2 {
         return (0, 0);
@@ -2663,7 +2808,9 @@ fn configure_hids(
         return Ok(0);
     }
     for descriptor in descriptors.iter_mut() {
-        enrich_hid_descriptor(controller, device, descriptor);
+        if descriptor.kind < 9 {
+            enrich_hid_descriptor(controller, device, descriptor);
+        }
     }
     let available = MAX_HID_ENDPOINTS_PER_CONTROLLER.saturating_sub(controller.hid_count);
     let wanted = descriptors.len().min(available);
@@ -2732,7 +2879,8 @@ fn configure_hids(
         if ep_number == 0 {
             continue;
         }
-        let dci = ep_number.saturating_mul(2).saturating_add(1);
+        // Bulk OUT (kind 11) : DCI = 2n ; les points IN : 2n + 1.
+        let dci = if kind == 11 { ep_number.saturating_mul(2) } else { ep_number.saturating_mul(2).saturating_add(1) };
         if dci >= 32 || descriptor.max_packet == 0 {
             continue;
         }
@@ -2742,7 +2890,11 @@ fn configure_hids(
         let Some((buffer_phys, buffer_virt)) = alloc_zeroed(4096) else {
             continue;
         };
-        let buffer_len = (descriptor.max_packet as usize).clamp(3, 64);
+        let buffer_len = if kind >= 9 {
+            (descriptor.max_packet as usize).clamp(3, 512)
+        } else {
+            (descriptor.max_packet as usize).clamp(3, 64)
+        };
         let ep_ctx = context_ptr(
             device.in_ctx_virt,
             controller.context_size,
@@ -2750,14 +2902,15 @@ fn configure_hids(
         );
         fill_endpoint_context(
             ep_ctx,
-            7, // Interrupt IN
+            match kind { 10 => 6, 11 => 2, _ => 7 }, // Bulk IN (ACL), Bulk OUT (ACL) ou Interrupt IN
             descriptor.max_packet,
-            xhci_interval(device.speed, descriptor.interval),
+            if kind >= 10 { 0 } else { xhci_interval(device.speed, descriptor.interval) },
             &ring,
         );
         add_flags |= 1u32 << dci;
         highest_dci = highest_dci.max(dci);
         controller.hids[base_index + installed] = HidEndpoint {
+            temoins: TEMOIN_VERR_NUM,
             arme_depuis_ns: 0,
             dernier_evenement_ns: 0,
             reprises_silence: 0,
@@ -2852,7 +3005,9 @@ fn configure_hids(
                 device.slot_id, interface, boot as u8,
             );
         }
-        set_idle(controller, device, interface);
+        if controller.hids[index].kind < 9 {
+            set_idle(controller, device, interface);
+        }
         // LE TEMOIN EST UNE PREUVE, PAS UNE DECORATION.
         //
         // Sur un clavier d'amorcage, allumer le verrouillage numerique est le
@@ -2860,7 +3015,7 @@ fn configure_hids(
         // atteint reellement l'interface clavier. Un temoin eteint apres
         // l'enumeration veut dire que l'enumeration a menti.
         if controller.hids[index].kind == 1 {
-            set_temoins_clavier(controller, device, interface, TEMOIN_VERR_NUM);
+            set_temoins_clavier(controller, device, interface, TEMOIN_VERR_NUM, BUDGET_ATTENTE_NS);
         }
     }
     wait_ms(10);
@@ -2869,7 +3024,8 @@ fn configure_hids(
     for index in base_index..base_index + installed {
         // Arm only after every port on this controller has finished control
         // enumeration, so interrupt events cannot steal command/control events.
-        controller.hids[index].active = true;
+        // Un point OUT (kind 11) n'est jamais arme en lecture : on y ecrit sur demande.
+        controller.hids[index].active = controller.hids[index].kind != 11;
         controller.hids[index].arme_depuis_ns = arme_a;
         // Un point qu'on vient d'armer n'a pas « cesse » de parler : sans
         // cette date, le chien de garde le declarerait muet des sa premiere
@@ -3389,7 +3545,17 @@ fn enumerate_device(controller: &mut Controller, chemin: Chemin, file: &mut File
         core::slice::from_raw_parts(device.control_virt as *const u8, config_len)
     };
     let blackbox_descriptor = parse_blackbox_storage_descriptor(config_slice);
-    let (configuration_value, hid_count) = parse_hid_descriptors(config_slice, &mut descriptors);
+    let (configuration_value, mut hid_count) = parse_hid_descriptors(config_slice, &mut descriptors);
+    let bluetooth = bluetooth_descripteurs(config_slice, &mut descriptors[hid_count..]);
+    if bluetooth > 0 {
+        let identite = (vendor as u32) << 16 | product as u32;
+        if crate::drivers::bluetooth::intel::preferer(BT_IDENTITE.load(Ordering::Relaxed), identite) {
+            BT_IDENTITE.store(identite, Ordering::Relaxed);
+            BT_CONTROLEUR.store(controller.base, Ordering::Relaxed);
+            BT_SLOT.store(device.slot_id as usize, Ordering::Relaxed);
+        }
+    }
+    hid_count += bluetooth;
     // LE DESCRIPTEUR EST LU MAINTENANT, PAS PLUS TARD.
     //
     // `config_slice` designe le tampon de controle du peripherique, que le
@@ -3567,6 +3733,7 @@ fn retire_slot(controller: &mut Controller, slot: u8) -> usize {
     let mut index = 0usize;
     while index < controller.hid_count {
         if controller.hids[index].slot_id == slot {
+            relache_tout(&mut controller.hids[index].clavier);
             // L'anneau et le tampon de cette extremite, rendus eux aussi : ils
             // sont alloues PAR EXTREMITE, pas par peripherique, et un clavier
             // composite en a deux.
@@ -3682,7 +3849,9 @@ fn retire_sous_arbre(controller: &mut Controller, port: u8) -> usize {
 /// Enumerer emet des transferts de controle, qui attendent leurs propres
 /// evenements. Le faire depuis la boucle qui draine l'anneau reentrerait
 /// dedans. Les ports sont donc NOTES pendant le drainage et traites apres.
-fn traite_port_change(controller: &mut Controller, port_index: usize) {
+/// Rend vrai quand le tour a fait un vrai travail (enumeration, retrait) ; une
+/// simple attente ne doit pas prendre la place d'un autre port.
+fn traite_port_change(controller: &mut Controller, port_index: usize) -> bool {
     let off = 0x400 + port_index * 0x10;
     let portsc = unsafe { r32(controller.op, off) };
     let port = (port_index + 1) as u8;
@@ -3700,6 +3869,7 @@ fn traite_port_change(controller: &mut Controller, port_index: usize) {
     }
 
     if portsc & PORTSC_CCS == 0 {
+        controller.branchements[port_index].oublie();
         // P17_XHCI_CONFIRM_DISCONNECT
         let maintenant = crate::kernel::timer::monotonic_ns();
         let depuis = controller.deconnexion_depuis_ns[port_index];
@@ -3710,13 +3880,13 @@ fn traite_port_change(controller: &mut Controller, port_index: usize) {
                 "P17_XHCI_DISCONNECT_SUSPECT port={} portsc={:#010x}",
                 port, portsc,
             );
-            return;
+            return false;
         }
 
         let age = maintenant.saturating_sub(depuis);
         if age < DECONNEXION_CONFIRMATION_NS {
             controller.ports_a_traiter |= 1u32 << port_index;
-            return;
+            return false;
         }
 
         controller.deconnexion_depuis_ns[port_index] = 0;
@@ -3725,7 +3895,7 @@ fn traite_port_change(controller: &mut Controller, port_index: usize) {
             port, age / 1_000_000, portsc,
         );
         retire_sous_arbre(controller, port);
-        return;
+        return true;
     }
 
     if controller.deconnexion_depuis_ns[port_index] != 0 {
@@ -3746,15 +3916,34 @@ fn traite_port_change(controller: &mut Controller, port_index: usize) {
         .flatten()
         .any(|n| n.port_racine == port);
     if deja {
-        return;
+        return false;
     }
 
-    if portsc & PORTSC_PED == 0 && !reset_root_port(controller, port_index) {
+    let reprise = match controller.branchements[port_index]
+        .present(crate::kernel::timer::monotonic_ns())
+    {
+        branchement::Decision::Attendre => {
+            controller.ports_a_traiter |= 1u32 << port_index;
+            return false;
+        }
+        branchement::Decision::Abandonner => return false,
+        branchement::Decision::Enumerer { reprise } => reprise,
+    };
+
+    // A la reprise, un port deja actif est reinitialise quand meme : c'est ce
+    // que ferait un debranchement suivi d'un rebranchement.
+    if (reprise || portsc & PORTSC_PED == 0) && !reset_root_port(controller, port_index, reprise) {
         crate::serial_println!(
             "BOUCHAUD_USB_BRANCHEMENT_ECHEC port={} phase=reset portsc={:#010x}",
             port, portsc,
         );
-        return;
+        reprogramme_branchement(controller, port_index);
+        return true;
+    }
+    // Recuperation apres reinitialisation (USB 2.0 : 10 ms).
+    let fin = crate::kernel::timer::monotonic_ns().saturating_add(10_000_000);
+    while crate::kernel::timer::monotonic_ns() < fin {
+        core::hint::spin_loop();
     }
 
     BRANCHEMENTS.fetch_add(1, Ordering::Relaxed);
@@ -3774,6 +3963,51 @@ fn traite_port_change(controller: &mut Controller, port_index: usize) {
         controller.hids[..controller.hid_count].iter().filter(|e| e.kind == 1).count(),
         controller.hids[..controller.hid_count].iter().filter(|e| e.kind == 2).count(),
     );
+    let enumere = controller
+        .arbre[..controller.compte_noeuds]
+        .iter()
+        .flatten()
+        .any(|n| n.port_racine == port);
+    if enumere {
+        controller.branchements[port_index].oublie();
+    } else {
+        reprogramme_branchement(controller, port_index);
+    }
+    true
+}
+
+/// Tentatives de branchement a chaud ratees depuis le demarrage.
+static BRANCHEMENTS_RATES: AtomicUsize = AtomicUsize::new(0);
+
+/// BOUCHAUD_HID_DIAGNOSTIC_V1 : claviers et souris vus par BRDP, en lecture.
+pub fn releve_entrees() -> [(&'static str, usize); 10] {
+    let lu = |c: &AtomicUsize| c.load(Ordering::Relaxed);
+    [
+        ("claviers", hid_keyboards()),
+        ("souris", hid_mice()),
+        ("concentrateurs", concentrateurs()),
+        ("branchements", lu(&BRANCHEMENTS)),
+        ("branchements_rates", lu(&BRANCHEMENTS_RATES)),
+        ("rapports_clavier", lu(&HID_KEYBOARD_REPORTS)),
+        ("rapports_souris", lu(&HID_MOUSE_REPORTS)),
+        ("erreurs_hid", lu(&HID_TRANSFER_ERRORS)),
+        ("reprises_hid", lu(&HID_REPRISES)),
+        ("transports_hid_casses", lu(&HID_TRANSPORTS_CASSES)),
+    ]
+}
+
+fn reprogramme_branchement(controller: &mut Controller, port_index: usize) {
+    BRANCHEMENTS_RATES.fetch_add(1, Ordering::Relaxed);
+    let encore = controller.branchements[port_index].echec(crate::kernel::timer::monotonic_ns());
+    crate::serial_println!(
+        "BOUCHAUD_USB_BRANCHEMENT_REPRISE port={} essai={} encore={}",
+        port_index + 1,
+        controller.branchements[port_index].essais(),
+        encore as u8,
+    );
+    if encore {
+        controller.ports_a_traiter |= 1u32 << port_index;
+    }
 }
 
 /// Scrute les ports a la recherche d'un changement que l'anneau n'a pas dit.
@@ -3813,11 +4047,11 @@ fn wait_port_enabled(controller: &Controller, port_index: usize, timeout_ms: u64
     }
 }
 
-fn reset_root_port(controller: &mut Controller, port_index: usize) -> bool {
+fn reset_root_port(controller: &mut Controller, port_index: usize, meme_actif: bool) -> bool {
     let off = 0x400 + port_index * 0x10;
     let before = unsafe { r32(controller.op, off) };
     if before & PORTSC_CCS == 0 { return false; }
-    if before & PORTSC_PED != 0 { return true; }
+    if before & PORTSC_PED != 0 && !meme_actif { return true; }
 
     // USB2 ports use PR; USB3 ports use WPR. Choose from the Supported Protocol
     // capability instead of assuming a particular numeric Speed ID mapping.
@@ -3869,7 +4103,7 @@ fn prepare_root_ports(controller: &mut Controller) {
         }
         connected += 1;
         wait_ms(20);
-        let reset_ok = reset_root_port(controller, port);
+        let reset_ok = reset_root_port(controller, port, false);
         let mut after = unsafe { r32(controller.op, off) };
         if reset_ok && after & PORTSC_PED != 0 { enabled += 1; }
         if after & PORTSC_CHANGE_BITS != 0 {
@@ -4068,6 +4302,7 @@ fn init_controller(dev: PciDevice) -> Result<(Controller, usize), &'static str> 
             differes_len: 0,
             ports_a_traiter: 0,
             deconnexion_depuis_ns: [0; MAX_PORTS_PER_CONTROLLER],
+            branchements: [branchement::Port::VIERGE; MAX_PORTS_PER_CONTROLLER],
             arbre: [None; NOEUDS_MAX],
             compte_noeuds: 0,
             hid_count: 0,
@@ -4256,6 +4491,12 @@ fn process_hid_event(controller: &mut Controller, event: Trb) {
                 }
                 verdict
             }
+            9 | 10 => {
+                if bt_retenu(controller, &controller.hids[index]) {
+                    crate::drivers::bluetooth::transport::recu(controller.hids[index].kind, data);
+                }
+                Verdict::Analyse
+            }
             _ => Verdict::Refuse,
         };
         let accepted = verdict.analyse();
@@ -4429,7 +4670,7 @@ fn veille_points_hid(controller: &mut Controller) {
     let maintenant = crate::kernel::timer::monotonic_ns();
     for index in 0..controller.hid_count {
         let ep = controller.hids[index];
-        if !ep.active { continue; }
+        if !ep.active || ep.kind >= 9 { continue; }
 
         let silence = maintenant.saturating_sub(ep.dernier_evenement_ns);
         if silence < SENTINELLE_APRES_NS { continue; }
@@ -4743,6 +4984,8 @@ fn repli_ep0_un_point(
         // session. Le chien de garde tente d'abord la reparation ; il ne pose
         // `interrupt_in_casse` que lorsqu'elle a echoue.
         let ep_courant = controller.hids[index];
+        // Bluetooth (kind >= 9) : un controleur muet n'est pas en panne, et GET_REPORT n'a pas de sens.
+        if ep_courant.kind >= 9 { continue; }
         let silence = maintenant.saturating_sub(ep_courant.dernier_evenement_ns);
         let sentinelle = (ep_courant.kind == 1 || ep_courant.kind == 2)
             && ep_courant.evenements != 0
@@ -4932,10 +5175,20 @@ const CC_ERREUR_TRANSACTION: u8 = 4;
 static REPLIS_EN_QUARANTAINE: AtomicUsize = AtomicUsize::new(0);
 
 fn push_ps2(code: u8, extended: bool, pressed: bool) {
-    if extended {
-        crate::drivers::keyboard::push_scancode(0xe0);
+    crate::drivers::keyboard::pousse_hid(code, extended, pressed);
+}
+
+/// Un clavier qui disparait ne relachera jamais ses touches : un rapport vide
+/// le fait a sa place, sans quoi Ctrl ou Maj resteraient enfonces et la
+/// derniere touche se repeterait sans fin.
+fn relache_tout(clavier: &mut hid::EtatClavier) {
+    let mut sortie = [hid::Evenement { code: 0, etendu: false, appui: false };
+        hid::EVENEMENTS_MAX];
+    if let Some(n) = hid::evenements_clavier(clavier, 0, &[0u8; 8], &mut sortie) {
+        for e in sortie.iter().take(n) {
+            push_ps2(e.code, e.etendu, e.appui);
+        }
     }
-    crate::drivers::keyboard::push_scancode(if pressed { code } else { code | 0x80 });
 }
 
 
@@ -6997,6 +7250,7 @@ fn poll_mesure(t1_ns: u64) {
 }
 
 fn poll_interne(mesure: Option<u64>) {
+    crate::drivers::keyboard::tic_repetition();
     let hid = hid_polling();
     if !hid && !surveille_branchements() {
         return;
@@ -7064,15 +7318,21 @@ fn poll_interne(mesure: Option<u64>) {
                     releve_ports_changes(controller);
                 }
                 let mut traites = 0usize;
-                while traites < BRANCHEMENTS_PAR_TOUR && controller.ports_a_traiter != 0 {
-                    let port_index = controller.ports_a_traiter.trailing_zeros() as usize;
+                // Chaque port en attente est vu une fois ; ceux qui se
+                // remettent en file attendront le tour suivant.
+                let mut a_voir = controller.ports_a_traiter;
+                while traites < BRANCHEMENTS_PAR_TOUR && a_voir != 0 {
+                    let port_index = a_voir.trailing_zeros() as usize;
+                    a_voir &= !(1u32 << port_index);
                     controller.ports_a_traiter &= !(1u32 << port_index);
-                    traite_port_change(controller, port_index);
-                    traites += 1;
+                    if traite_port_change(controller, port_index) {
+                        traites += 1;
+                    }
                 }
                 if traites != 0 {
                     changement_hid = true;
                 }
+                synchronise_voyants(controller);
                 // Some physical controllers are conservative about periodic
                 // scheduling after Configure Endpoint. Re-kicking an endpoint
                 // with an already pending TD is harmless and gives us a robust

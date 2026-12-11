@@ -207,12 +207,12 @@ fn env_export(line: &str) {
 /// n'est que la liste de completion (revue #302 : elle en omettait).
 pub const INTERNES: &[&str] = &[
     "alloctest", "append", "apps", "arp", "arping", "ata-integrite", "banc-present", "banc-trame",
-    "bo-update", "bootlog", "breakpoint", "cargo", "cat", "cd", "chmod", "chown", "clear", "compta-injection",
+    "bip", "bo-update", "bootlog", "breakpoint", "cargo", "cat", "cd", "chmod", "chown", "clear", "compta-injection",
     "console-async", "contexte-banc", "continuation-banc", "cp", "cpuinfo", "curl", "date",
     "desktop", "devices", "df", "dhcp", "diag-save", "disktest", "disques-internes", "dmesg", "dns",
     "dnsdiag", "echo", "edit", "elfinfo", "env", "ethinfo", "exec", "exit", "export",
     "expr-selftest", "false", "fautes", "find", "free", "git", "gpu-composition", "gpu-irq",
-    "gpu-tampon", "gpu-trame", "gpuinfo", "grep", "gui", "gui-surface", "halt", "head", "help",
+    "gpu-tampon", "gpu-trame", "gpu-curseur", "gpuinfo", "grep", "gui", "gui-surface", "halt", "head", "help",
     "history", "http", "https", "hwinfo", "hwtest", "id", "ifconfig", "ifup", "installer",
     "interrupts", "ip", "ipc-attribution", "journal", "kill", "launch", "logout", "ls", "lspci",
     "lsusb", "meminfo", "memtop", "mkdir", "mkfs.bfs", "mount", "mv", "nano", "netbanc-dhcp",
@@ -226,8 +226,8 @@ pub const INTERNES: &[&str] = &[
     "services", "shutdown", "smoltest", "smpstat", "sonde-ecriture-interne", "source", "stat",
     "strace", "su", "sync", "syscalls", "sysinfo", "tail", "tasks", "ticks", "tls", "tls-selftest",
     "touch", "tree", "true", "type", "uname", "unset", "uptime", "usbetat", "usbfault", "usbvolume",
-    "useradd", "userdel", "usermode", "users", "version", "vmstat", "wasm", "wasm-selftest", "wc",
-    "wget", "which", "whoami", "write",
+    "useradd", "userdel", "usermode", "users", "version", "vmstat", "volume", "wasm", "wasm-selftest", "wc",
+    "wget", "which", "whoami", "wifi", "bluetooth", "nice", "write",
 ];
 
 /// Liste des commandes connues, pour la tab-completion.
@@ -241,8 +241,8 @@ pub const COMMANDS: &[&str] = &[
     "ip", "route", "arp", "dhcp", "dns", "wget", "curl", "mount", "df", "sync",
     "installer", "bo-update", "mkfs.bfs", "true", "false", "logout", "exit", "poweroff", "halt", "shutdown",
     "export", "env", "unset", "run",
-    "source", "desktop", "gui", "banc-present", "gpu-irq", "gpu-tampon", "gpu-trame", "gpu-composition", "banc-trame", "reveil-precis", "ordo-variante", "ordo-cession", "ps", "fautes", "kill", "free", "syscalls", "apps", "launch",
-    "ifup", "arping", "ethinfo", "netetat", "netdiag", "netbanc-rx", "netbanc-dhcp", "dnsdiag", "services", "nslookup", "http", "https", "tls-selftest", "tls",
+    "source", "desktop", "gui", "banc-present", "gpu-irq", "gpu-tampon", "gpu-trame", "gpu-curseur", "gpu-composition", "banc-trame", "reveil-precis", "ordo-variante", "ordo-cession", "ps", "fautes", "kill", "free", "syscalls", "apps", "launch",
+    "ifup", "bip", "volume", "wifi", "bluetooth", "nice", "arping", "ethinfo", "netetat", "netdiag", "netbanc-rx", "netbanc-dhcp", "dnsdiag", "services", "nslookup", "http", "https", "tls-selftest", "tls",
     "smoltest", "nvme-parallele", "sched-latence",
     "type", "which", "hwinfo", "hwtest", "bootlog", "nvmetest", "disktest", "ata-integrite", "persist-test", "safe-mode",
     "disques-internes", "sonde-ecriture-interne",
@@ -831,7 +831,7 @@ fn fil_verrou_suspendu() -> ! {
         // P13_TEMOIN_CONSOLE_SUIT_LE_FIL_V1 : deux temps, bornes ensemble.
         //   1. REVENDIQUER le coeur ou le fil est attache (sa file), hors
         //      d'execution -- un seul fil de banc gagne ; les autres
-        //      s'effacent. On sonde en dormant : un coeur non revendique
+        //      restent disponibles jusqu'a validation. On sonde en dormant : un coeur non revendique
         //      reste libre pour les ecrivains.
         //   2. TENIR ce coeur -- fil noyau, que le quantum ne coupe pas --
         //      jusqu'a ce que le fil y attende, PRET, avec du travail : des
@@ -844,27 +844,37 @@ fn fil_verrou_suspendu() -> ! {
         let ici = crate::arch::x86_64::smp::cpu_index();
         let debut = crate::kernel::timer::monotonic_ns();
         let borne = debut.saturating_add(VERROU_PRECONDITION_BORNE_NS);
-        while VERROU_REVENDIQUE.load(Ordering::Acquire) == usize::MAX
-            && crate::kernel::timer::monotonic_ns() < borne
-        {
+        // Une revendication n'est provisoire que tant que le fil reste
+        // attache a ce coeur. Ne pas parquer les autres candidats avant
+        // validation : le placement peut changer entre le CAS et le reveil.
+        let mut vu = crate::drivers::serial::fil_console_attend_avec_travail(ici, RAFALE_ARMEE.load(Ordering::Acquire));
+        while crate::kernel::timer::monotonic_ns() < borne {
+            if VERROU_SUSPENDU_FAIT.load(Ordering::Acquire) {
+                parque_fil_de_banc();
+            }
             if crate::drivers::serial::fil_console_attache_a(ici)
                 && VERROU_REVENDIQUE.compare_exchange(usize::MAX, ici, Ordering::AcqRel, Ordering::Acquire).is_ok()
             {
-                break;
+                vu = crate::drivers::serial::fil_console_attend_avec_travail(ici, RAFALE_ARMEE.load(Ordering::Acquire));
+                while !vu.0 && crate::kernel::timer::monotonic_ns() < borne {
+                    if !crate::drivers::serial::fil_console_attache_a(ici) {
+                        break;
+                    }
+                    core::hint::spin_loop();
+                    vu = crate::drivers::serial::fil_console_attend_avec_travail(ici, RAFALE_ARMEE.load(Ordering::Acquire));
+                }
+                if vu.0 {
+                    break;
+                }
+                // Le fil a quitte notre file : rendre la revendication
+                // pour que le candidat du nouveau coeur puisse la prendre.
+                let _ = VERROU_REVENDIQUE.compare_exchange(ici, usize::MAX, Ordering::AcqRel, Ordering::Acquire);
             }
             crate::kernel::task::sleep_ticks(1);
         }
         let revendique = VERROU_REVENDIQUE.load(Ordering::Acquire);
         if revendique != ici && revendique != usize::MAX {
-            // Un autre fil de banc tient le coeur du fil, ou a deja dit le refus.
             parque_fil_de_banc();
-        }
-        let mut vu = crate::drivers::serial::fil_console_attend_avec_travail(ici, RAFALE_ARMEE.load(Ordering::Acquire));
-        if revendique == ici {
-            while !vu.0 && crate::kernel::timer::monotonic_ns() < borne {
-                core::hint::spin_loop();
-                vu = crate::drivers::serial::fil_console_attend_avec_travail(ici, RAFALE_ARMEE.load(Ordering::Acquire));
-            }
         }
         precondition_us = crate::kernel::timer::monotonic_ns().saturating_sub(debut) / 1000;
         let a_moi = revendique == ici && vu.0 && !VERROU_SUSPENDU_FAIT.swap(true, Ordering::AcqRel);
@@ -1466,6 +1476,26 @@ fn gpu_composition(argc: usize, argv: &[&str; 12]) -> i32 {
     }
 }
 
+/// `gpu-curseur [on|off]` : curseur materiel virtio-gpu (on par defaut) ou logiciel.
+fn gpu_curseur(argc: usize, argv: &[&str; 12]) -> i32 {
+    if argc >= 2 {
+        match argv[1] {
+            "on" => { crate::drivers::virtio_gpu::veut_curseur_materiel(true); }
+            "off" => { crate::drivers::virtio_gpu::veut_curseur_materiel(false); }
+            autre => {
+                crate::println!("gpu-curseur : {} inconnu (on | off)", autre);
+                return 1;
+            }
+        }
+    }
+    crate::serial_println!(
+        "GPU_CURSEUR deplacements={} actif={}",
+        crate::drivers::virtio_gpu::curseur_deplacements(),
+        crate::drivers::virtio_gpu::curseur_materiel_actif() as u8
+    );
+    0
+}
+
 fn gpu_trame(argc: usize, argv: &[&str; 12]) -> i32 {
     if argc >= 2 {
         match argv[1] {
@@ -1824,6 +1854,7 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
         // (on) ou deux commandes par region (off, defaut) ; sans argument,
         // les compteurs. `banc-trame` : la trame type, chronometree.
         "gpu-trame" => gpu_trame(argc, &argv),
+        "gpu-curseur" => gpu_curseur(argc, &argv),
         "gpu-composition" => gpu_composition(argc, &argv),
         "banc-trame" => {
             crate::drivers::gfx::banc_trame();
@@ -2053,6 +2084,11 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
         "chown" => c::chown(argc, &argv, *cwd),
         "echo" => { println!("{}", remainder_after_tokens(line, 1)); 0 }
         "date" => { c::date(); 0 }
+        "bip" => c::bip(argc, &argv),
+        "volume" => c::volume(argc, &argv),
+        "wifi" => c::wifi(argc, &argv),
+        "bluetooth" => c::bluetooth(argc, &argv),
+        "nice" => c::nice(argc, &argv),
         "grep" => c::grep(argc, &argv, *cwd),
         "wc" => c::wc(argc, &argv, *cwd),
         "head" => c::head(argc, &argv, *cwd),

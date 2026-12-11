@@ -13,14 +13,16 @@
 //!   * [`jetons`]    valeurs pures (couleurs, rayons, espaces, corps, duree) ;
 //!   * [`mouvement`] courbes d'acceleration et interpolation, pures ;
 //!   * [`dock`]      geometrie pure du dock flottant ;
-//!   * [`fond`]      fond d'ecran (photographie), decode une fois puis recopie ;
+//!   * [`fond`]      fond d'ecran procedural (Atelier 2), calcule une fois puis recopie ;
 //!   * [`assets`]    logo, symboles et fond embarques (manifeste verifie) ;
 //!   * [`matiere`]   peintres de matieres (verre, ombre douce, fenetre) ;
 //!   * [`centre`]    geometrie pure du centre de controle ;
 //!   * [`reglages`]  reglages reels du bureau (diagnostic, mouvement) ;
 //!   * [`animations`] registre borne d'animations datees, pur ;
 //!   * [`effets`]    composition de l'ouverture et de la fermeture des fenetres ;
-//!   * [`fichiers`]  geometrie, cibles et modele purs de l'application Fichiers.
+//!   * [`fichiers`]  geometrie, cibles et modele purs de l'application Fichiers ;
+//!   * [`theme`]     palettes des apparences claire et sombre (Atelier 2), pures ;
+//!   * [`toile`]     pont vers vibe-gfx (rendu hors ecran : fond, icones agrandies).
 //!
 //! `jetons`, `mouvement`, `dock`, `centre`, `animations` et `fichiers` ne connaissent ni le framebuffer ni l'allocateur : les
 //! tests d'hote les incluent tels quels (`tools/gui/test_atelier.rs`).
@@ -36,6 +38,9 @@ pub mod jetons;
 pub mod mouvement;
 pub mod dock;
 pub mod fond;
+pub mod lanceur;
+pub mod recherche;
+pub mod menu_fenetre;
 pub mod matiere;
 pub mod assets;
 pub mod echelle;
@@ -45,3 +50,8 @@ pub mod animations;
 pub mod effets;
 pub mod fichiers;
 pub mod session;
+pub mod theme;
+pub mod ondes;
+pub mod toile;
+pub mod flou;
+pub mod version;

@@ -34,6 +34,9 @@ pub struct Lease {
     /// nom qu'un reseau filaire se donne : un cable n'a pas de SSID.
     pub domaine: [u8; LONGUEUR_DOMAINE],
     pub domaine_len: usize,
+    /// BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : duree du bail en secondes (option
+    /// 51) ; 0 si le serveur ne l'annonce pas.
+    pub duree_s: u32,
 }
 
 // `derive(Default)` ne sait pas construire un tableau de plus de trente-deux
@@ -49,6 +52,7 @@ impl Default for Lease {
             masque: [0; 4],
             domaine: [0; LONGUEUR_DOMAINE],
             domaine_len: 0,
+            duree_s: 0,
         }
     }
 }
@@ -93,6 +97,7 @@ pub fn parse_reply(buf: &[u8]) -> Option<Lease> {
         if data + len > buf.len() { break; }
         match code {
             53 if len >= 1 => lease.msg_type = buf[data],
+            51 if len >= 4 => lease.duree_s = u32::from_be_bytes([buf[data], buf[data + 1], buf[data + 2], buf[data + 3]]),
             54 if len >= 4 => lease.server_id = [buf[data], buf[data + 1], buf[data + 2], buf[data + 3]],
             3 if len >= 4 => lease.router = [buf[data], buf[data + 1], buf[data + 2], buf[data + 3]],
             6 if len >= 4 => lease.dns = [buf[data], buf[data + 1], buf[data + 2], buf[data + 3]],
@@ -270,4 +275,15 @@ mod tests {
             [10, 12, 0, 0]
         );
     }
+}
+
+/// Echeances d'un bail, pures (testees sur l'hote) : `(t1_ms, expiration_ms)`
+/// depuis l'obtention. T1 = moitie de la duree (RFC 2131 §4.4.5), au moins
+/// 60 s ; `None` si la duree est inconnue ou infinie (0xFFFF_FFFF).
+pub fn echeances_bail(duree_s: u32) -> Option<(u64, u64)> {
+    if duree_s == 0 || duree_s == u32::MAX {
+        return None;
+    }
+    let duree_ms = duree_s as u64 * 1000;
+    Some(((duree_ms / 2).max(60_000).min(duree_ms), duree_ms))
 }

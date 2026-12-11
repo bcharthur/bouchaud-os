@@ -21,6 +21,7 @@
 
 use crate::fs::ramfs;
 use crate::gui::atelier::{assets as a, dock::Boite, fichiers as f, jetons as j, matiere};
+use crate::gui::atelier::reglages::palette as pal;
 use crate::gui::framebuffer as fb;
 use alloc::format;
 use alloc::string::String;
@@ -188,11 +189,11 @@ fn tient(s: &str, largeur: i32, corps: f32, gras: bool) -> String {
 
 fn bouton(b: Boite, glyphe: &'static [u8], actif: bool, survole: bool, choisi: bool) {
     if choisi {
-        matiere::pave(rect(b), 8, j::ACCENT, 0x2a);
+        matiere::pave(rect(b), 8, pal().accent, 0x2a);
     } else if survole && actif {
-        matiere::pave(rect(b), 8, j::SURVOL, j::SURVOL_OPACITE);
+        matiere::pave(rect(b), 8, pal().survol, pal().survol_opacite);
     }
-    let couleur = if !actif { j::ENCRE_TENUE } else if choisi { j::ACCENT } else { j::ENCRE_DOUCE };
+    let couleur = if !actif { pal().encre_tenue } else if choisi { pal().accent } else { pal().encre_douce };
     a::pose_masque(glyphe, (b.x + (b.w - 16) / 2) as usize, (b.y + (b.h - 16) / 2) as usize,
         couleur, if actif { 0xff } else { 0x90 });
 }
@@ -215,8 +216,8 @@ pub(crate) fn draw(cur: usize, scroll: i32, selected: Option<usize>, history: &H
     // ── Barre de navigation ──
     let barre = abs(g.barre(), bx, by);
     if { let (x, y, l, h) = u(barre); fb::decoupe_touche(x, y, l, h) } {
-        fb::fill_rect_rgb(barre.x as usize, barre.y as usize, barre.w as usize, barre.h as usize, j::TITRE_ACTIF);
-        fb::fill_rect_rgb(barre.x as usize, (barre.y + barre.h - 1) as usize, barre.w as usize, 1, j::SEPARATEUR);
+        fb::fill_rect_rgb(barre.x as usize, barre.y as usize, barre.w as usize, barre.h as usize, pal().titre_actif);
+        fb::fill_rect_rgb(barre.x as usize, (barre.y + barre.h - 1) as usize, barre.w as usize, 1, pal().separateur);
         let s = ui.survol;
         bouton(abs(g.bouton(f::Cible::Retour), bx, by), a::SYMBOLE_PRECEDENT_16,
             history.peut_reculer(), s == f::Cible::Retour, false);
@@ -233,25 +234,25 @@ pub(crate) fn draw(cur: usize, scroll: i32, selected: Option<usize>, history: &H
         // courant en gras.
         let zone = abs(g.zone_ariane(), bx, by);
         if zone.w > 0 {
-            matiere::pave(rect(zone), 8, 0xffffff, 0xff);
-            matiere::filet(rect(zone), 8, j::FILET, j::FILET_OPACITE);
+            matiere::pave(rect(zone), 8, pal().champ, 0xff);
+            matiere::filet(rect(zone), 8, pal().filet, pal().filet_opacite);
             let (boites, ellipse, segs) = ariane(&g, cur);
             let dernier = segs.len().saturating_sub(1);
             for (k, (i, b)) in boites.iter().enumerate() {
                 let b = abs(*b, bx, by);
                 if k > 0 {
-                    texte(b.x - f::SEPARATEUR_L + 5, b.y + 6, "\u{203a}", j::ENCRE_TENUE, CORPS, false);
+                    texte(b.x - f::SEPARATEUR_L + 5, b.y + 6, "\u{203a}", pal().encre_tenue, CORPS, false);
                 }
                 if s == f::Cible::Segment(*i) && *i != dernier {
-                    matiere::pave(rect(Boite { y: b.y + 3, h: b.h - 6, ..b }), 6, j::SURVOL, j::SURVOL_OPACITE);
+                    matiere::pave(rect(Boite { y: b.y + 3, h: b.h - 6, ..b }), 6, pal().survol, pal().survol_opacite);
                 }
                 let gras = *i == dernier;
                 let nom = tient(&segs[*i].1, b.w - 12, CORPS, gras);
-                texte(b.x + 8, b.y + 6, &nom, if gras { j::ENCRE } else { j::ENCRE_DOUCE }, CORPS, gras);
+                texte(b.x + 8, b.y + 6, &nom, if gras { pal().encre } else { pal().encre_douce }, CORPS, gras);
             }
             if let Some(e) = ellipse {
                 let e = abs(e, bx, by);
-                texte(e.x + 4, e.y + 6, "\u{2026}", j::ENCRE_TENUE, CORPS, false);
+                texte(e.x + 4, e.y + 6, "\u{2026}", pal().encre_tenue, CORPS, false);
             }
         }
     }
@@ -259,34 +260,34 @@ pub(crate) fn draw(cur: usize, scroll: i32, selected: Option<usize>, history: &H
     // ── Barre laterale ──
     let lat = abs(g.laterale(), bx, by);
     if lat.w > 0 && { let (x, y, l, h) = u(lat); fb::decoupe_touche(x, y, l, h) } {
-        fb::fill_rect_rgb(lat.x as usize, lat.y as usize, lat.w as usize, lat.h as usize, 0xf2f3f8);
-        fb::fill_rect_rgb((lat.x + lat.w - 1) as usize, lat.y as usize, 1, lat.h as usize, j::SEPARATEUR);
+        fb::fill_rect_rgb(lat.x as usize, lat.y as usize, lat.w as usize, lat.h as usize, pal().lateral);
+        fb::fill_rect_rgb((lat.x + lat.w - 1) as usize, lat.y as usize, 1, lat.h as usize, pal().separateur);
         for (s, titre) in f::SECTIONS.iter().enumerate() {
-            texte(lat.x + 18, g.titre_section(s) + by as i32 + 8, titre, j::ENCRE_TENUE, CORPS_PETIT, true);
+            texte(lat.x + 18, g.titre_section(s) + by as i32 + 8, titre, pal().encre_tenue, CORPS_PETIT, true);
         }
         for (i, (libelle, _, _)) in f::RACCOURCIS.iter().enumerate() {
             let b = abs(g.raccourci(i), bx, by);
             let dest = dossier_raccourci(i);
             let courant = dest == Some(cur);
             if courant {
-                matiere::pave(rect(b), 8, j::ACCENT, 0x24);
+                matiere::pave(rect(b), 8, pal().accent, 0x24);
             } else if ui.survol == f::Cible::Raccourci(i) && dest.is_some() {
-                matiere::pave(rect(b), 8, j::SURVOL, j::SURVOL_OPACITE);
+                matiere::pave(rect(b), 8, pal().survol, pal().survol_opacite);
             }
             let glyphe = [a::SYMBOLE_ACCUEIL_16, a::SYMBOLE_DOCUMENTS_16, a::SYMBOLE_IMAGES_16,
                 a::SYMBOLE_TELECHARGEMENTS_16, a::SYMBOLE_RACINE_16, a::SYMBOLE_GRILLE_16,
                 a::SYMBOLE_DOSSIER_16][i];
             let (encre, glyphe_encre) = match (dest.is_some(), courant) {
-                (false, _) => (j::ENCRE_TENUE, j::ENCRE_TENUE),
-                (true, true) => (j::ENCRE, j::ACCENT),
-                (true, false) => (j::ENCRE, j::ENCRE_DOUCE),
+                (false, _) => (pal().encre_tenue, pal().encre_tenue),
+                (true, true) => (pal().encre, pal().accent),
+                (true, false) => (pal().encre, pal().encre_douce),
             };
             a::pose_masque(glyphe, (b.x + 10) as usize, (b.y + 7) as usize, glyphe_encre, 0xff);
             let mut place = b.w - 34 - 8;
             if dest.is_none() {
                 // Absent : dit, pas cree. Le raccourci ne reagit pas.
                 let w = fb::text_width("absent", CORPS_PETIT - 1.0, false) as i32;
-                texte(b.x + b.w - w - 8, b.y + 8, "absent", j::ENCRE_TENUE, CORPS_PETIT - 1.0, false);
+                texte(b.x + b.w - w - 8, b.y + 8, "absent", pal().encre_tenue, CORPS_PETIT - 1.0, false);
                 place -= w + 6;
             }
             texte(b.x + 34, b.y + 7, &tient(libelle, place, CORPS, courant), encre, CORPS, courant);
@@ -297,7 +298,7 @@ pub(crate) fn draw(cur: usize, scroll: i32, selected: Option<usize>, history: &H
     let contenu = abs(g.contenu(), bx, by);
     let mut entrees: Option<Vec<f::Entree>> = None;
     if { let (x, y, l, h) = u(contenu); fb::decoupe_touche(x, y, l, h) } {
-        fb::fill_rect_rgb(contenu.x as usize, contenu.y as usize, contenu.w as usize, contenu.h as usize, 0xffffff);
+        fb::fill_rect_rgb(contenu.x as usize, contenu.y as usize, contenu.w as usize, contenu.h as usize, pal().contenu);
         let e = liste(cur);
         let defil = (scroll.max(0) as usize).min(g.defilement_max(e.len(), ui.vue));
         match ui.vue {
@@ -307,7 +308,7 @@ pub(crate) fn draw(cur: usize, scroll: i32, selected: Option<usize>, history: &H
         if e.is_empty() {
             let msg = "Ce dossier est vide";
             let w = fb::text_width(msg, CORPS, false) as i32;
-            texte(contenu.x + (contenu.w - w) / 2, contenu.y + contenu.h / 2 - 8, msg, j::ENCRE_TENUE, CORPS, false);
+            texte(contenu.x + (contenu.w - w) / 2, contenu.y + contenu.h / 2 - 8, msg, pal().encre_tenue, CORPS, false);
         }
         entrees = Some(e);
     }
@@ -315,8 +316,8 @@ pub(crate) fn draw(cur: usize, scroll: i32, selected: Option<usize>, history: &H
     // ── Barre d'etat ──
     let etat = abs(g.etat(), bx, by);
     if { let (x, y, l, h) = u(etat); fb::decoupe_touche(x, y, l, h) } {
-        fb::fill_rect_rgb(etat.x as usize, etat.y as usize, etat.w as usize, etat.h as usize, j::TITRE_ACTIF);
-        fb::fill_rect_rgb(etat.x as usize, etat.y as usize, etat.w as usize, 1, j::SEPARATEUR);
+        fb::fill_rect_rgb(etat.x as usize, etat.y as usize, etat.w as usize, etat.h as usize, pal().titre_actif);
+        fb::fill_rect_rgb(etat.x as usize, etat.y as usize, etat.w as usize, 1, pal().separateur);
         let e = match entrees.take() { Some(e) => e, None => liste(cur) };
         let nombre = e.len();
         let gauche = if let Some(m) = &ui.message {
@@ -332,14 +333,14 @@ pub(crate) fn draw(cur: usize, scroll: i32, selected: Option<usize>, history: &H
             format!("{} \u{e9}l\u{e9}ment{}", nombre, if nombre > 1 { "s" } else { "" })
         };
         texte(etat.x + 14, etat.y + 6, &tient(&gauche, etat.w - 160, CORPS_PETIT, false),
-            j::ENCRE_DOUCE, CORPS_PETIT, false);
+            pal().encre_douce, CORPS_PETIT, false);
         // Le stockage dit ce qu'il est, dossier par dossier : sous `/persist`,
         // le disque (ecriture differee, BOUCHAUD_ECRITURE_DIFFEREE_V1) ;
         // ailleurs, le RAMFS, qui ne survit pas au redemarrage.
         let persistant = ramfs::fs().sous_persistant(cur);
         let droite = if persistant { "Sur le disque \u{b7} persistant" } else { "RAMFS \u{b7} non persistant" };
         let w = fb::text_width(droite, CORPS_PETIT, false) as i32;
-        texte(etat.x + etat.w - w - 14, etat.y + 6, droite, j::ENCRE_TENUE, CORPS_PETIT, false);
+        texte(etat.x + etat.w - w - 14, etat.y + 6, droite, pal().encre_tenue, CORPS_PETIT, false);
     }
 
     // ── Menu contextuel, par-dessus le reste ──
@@ -348,14 +349,14 @@ pub(crate) fn draw(cur: usize, scroll: i32, selected: Option<usize>, history: &H
         let boite = abs(g.menu(m.x, m.y, actions.len()), bx, by);
         if { let (x, y, l, h) = u(Boite { x: boite.x - 6, y: boite.y - 6, w: boite.w + 12, h: boite.h + 12 }); fb::decoupe_touche(x, y, l, h) } {
             matiere::ombre_douce(rect(boite), 10, 6, j::OMBRE_FLOTTANT);
-            matiere::pave(rect(boite), 10, 0xffffff, 0xff);
-            matiere::filet(rect(boite), 10, j::FILET, j::FILET_OPACITE);
+            matiere::pave(rect(boite), 10, pal().champ, 0xff);
+            matiere::filet(rect(boite), 10, pal().filet, pal().filet_opacite);
             for (k, act) in actions.iter().enumerate() {
                 let e = f::Geometrie::entree_menu(boite, k);
                 if m.survol == Some(k) {
-                    matiere::pave(rect(e), 6, j::ACCENT, 0xff);
+                    matiere::pave(rect(e), 6, pal().accent, 0xff);
                 }
-                let encre = if m.survol == Some(k) { 0xffffff } else { j::ENCRE };
+                let encre = if m.survol == Some(k) { 0xffffff } else { pal().encre };
                 let glyphe = match act {
                     f::Action::Ouvrir => a::SYMBOLE_DOSSIER_16,
                     f::Action::OuvrirNotes => a::SYMBOLE_DOCUMENTS_16,
@@ -363,6 +364,9 @@ pub(crate) fn draw(cur: usize, scroll: i32, selected: Option<usize>, history: &H
                     f::Action::Proprietes => a::SYMBOLE_DOCUMENTS_16,
                     f::Action::VueGrille => a::SYMBOLE_GRILLE_16,
                     f::Action::VueListe => a::SYMBOLE_LISTE_16,
+                    f::Action::NouveauDossier => a::SYMBOLE_DOSSIER_16,
+                    f::Action::NouveauFichier => a::SYMBOLE_DOCUMENTS_16,
+                    f::Action::Supprimer => a::SYMBOLE_ALERTE_16,
                 };
                 a::pose_masque(glyphe, (e.x + 10) as usize, (e.y + 7) as usize, encre, 0xff);
                 texte(e.x + 34, e.y + 7, f::libelle_action(*act, m.element.is_some()), encre, CORPS, false);
@@ -392,17 +396,17 @@ fn peins_grille(g: &f::Geometrie, e: &[f::Entree], defil: usize, selected: Optio
         let interieur = Boite { x: c.x + 4, y: c.y + 2, w: c.w - 8, h: c.h - 4 };
         let choisi = selected == Some(i);
         if choisi {
-            matiere::pave(rect(interieur), 10, j::ACCENT, 0x26);
-            matiere::filet(rect(interieur), 10, j::ACCENT, 0x70);
+            matiere::pave(rect(interieur), 10, pal().accent, 0x26);
+            matiere::filet(rect(interieur), 10, pal().accent, 0x70);
         } else if ui.survol == f::Cible::Element(i) {
-            matiere::pave(rect(interieur), 10, j::SURVOL, j::SURVOL_OPACITE);
+            matiere::pave(rect(interieur), 10, pal().survol, pal().survol_opacite);
         }
         let genre = f::genre(&entree.nom, entree.dossier);
         icone(genre, true, c.x + (c.w - f::ICONE_GRILLE) / 2, c.y + 10);
         let nom = tient(&entree.nom, c.w - 12, CORPS_PETIT, false);
         let w = fb::text_width(&nom, CORPS_PETIT, false) as i32;
         texte(c.x + (c.w - w) / 2, c.y + 10 + f::ICONE_GRILLE + 10, &nom,
-            if choisi { j::ACCENT } else { j::ENCRE }, CORPS_PETIT, choisi);
+            if choisi { pal().accent } else { pal().encre }, CORPS_PETIT, choisi);
     }
 }
 
@@ -414,12 +418,12 @@ fn peins_liste(g: &f::Geometrie, e: &[f::Entree], defil: usize, selected: Option
     // En-tete.
     let entete = Boite { x: c.x, y: c.y, w: c.w, h: f::ENTETE_LISTE_H };
     if { let (x, y, l, h) = u(entete); fb::decoupe_touche(x, y, l, h) } {
-        texte(c.x + 50, c.y + 7, "Nom", j::ENCRE_TENUE, CORPS_PETIT, true);
-        texte(col_type, c.y + 7, "Type", j::ENCRE_TENUE, CORPS_PETIT, true);
+        texte(c.x + 50, c.y + 7, "Nom", pal().encre_tenue, CORPS_PETIT, true);
+        texte(col_type, c.y + 7, "Type", pal().encre_tenue, CORPS_PETIT, true);
         let w = fb::text_width("Taille", CORPS_PETIT, true) as i32;
-        texte(col_taille - w, c.y + 7, "Taille", j::ENCRE_TENUE, CORPS_PETIT, true);
+        texte(col_taille - w, c.y + 7, "Taille", pal().encre_tenue, CORPS_PETIT, true);
         fb::fill_rect_rgb((c.x + 12) as usize, (c.y + f::ENTETE_LISTE_H - 1) as usize,
-            (c.w - 24).max(0) as usize, 1, j::SEPARATEUR);
+            (c.w - 24).max(0) as usize, 1, pal().separateur);
     }
     for (i, entree) in e.iter().enumerate() {
         let b = g.element(i, f::Vue::Liste, defil);
@@ -431,18 +435,18 @@ fn peins_liste(g: &f::Geometrie, e: &[f::Entree], defil: usize, selected: Option
         let ligne = Boite { x: r.x, y: r.y + 1, w: r.w, h: r.h - 2 };
         let choisi = selected == Some(i);
         if choisi {
-            matiere::pave(rect(ligne), 6, j::ACCENT, 0x26);
+            matiere::pave(rect(ligne), 6, pal().accent, 0x26);
         } else if ui.survol == f::Cible::Element(i) {
-            matiere::pave(rect(ligne), 6, j::SURVOL, j::SURVOL_OPACITE);
+            matiere::pave(rect(ligne), 6, pal().survol, pal().survol_opacite);
         }
         let genre = f::genre(&entree.nom, entree.dossier);
         icone(genre, false, r.x + 14, r.y + 5);
         let nom = tient(&entree.nom, col_type - (r.x + 44) - 12, CORPS, false);
-        texte(r.x + 44, r.y + 7, &nom, if choisi { j::ACCENT } else { j::ENCRE }, CORPS, choisi);
-        texte(col_type, r.y + 8, f::libelle(genre), j::ENCRE_DOUCE, CORPS_PETIT, false);
+        texte(r.x + 44, r.y + 7, &nom, if choisi { pal().accent } else { pal().encre }, CORPS, choisi);
+        texte(col_type, r.y + 8, f::libelle(genre), pal().encre_douce, CORPS_PETIT, false);
         let taille = if entree.dossier { String::from("\u{2014}") } else { f::taille_lisible(entree.octets) };
         let w = fb::text_width(&taille, CORPS_PETIT, false) as i32;
-        texte(col_taille - w, r.y + 8, &taille, j::ENCRE_DOUCE, CORPS_PETIT, false);
+        texte(col_taille - w, r.y + 8, &taille, pal().encre_douce, CORPS_PETIT, false);
     }
 }
 
@@ -511,6 +515,39 @@ fn agit(cur: &mut usize, scroll: &mut i32, selected: &mut Option<usize>, history
                     entree.nom, f::libelle(genre),
                     if entree.dossier { String::new() } else { format!(", {}", f::taille_lisible(entree.octets)) },
                     mode, crate::users::name_of_uid(uid)));
+            }
+        }
+        f::Action::NouveauDossier | f::Action::NouveauFichier => {
+            let dossier = matches!(action, f::Action::NouveauDossier);
+            let base = if dossier { "Nouveau dossier" } else { "Nouveau fichier" };
+            let noms: Vec<&str> = e.iter().map(|x| x.nom.as_str()).collect();
+            let nom = f::nom_libre(base, &noms);
+            let mut fs = ramfs::fs();
+            ui.message = Some(if !fs.can(*cur, ramfs::PERM_W) {
+                format!("Permission refus\u{e9}e dans ce dossier")
+            } else {
+                let r = if dossier { fs.mkdir_at(*cur, &nom) } else { fs.touch_at(*cur, &nom) };
+                match r {
+                    Ok(_) => format!("\u{ab} {} \u{bb} cr\u{e9}\u{e9}", nom),
+                    Err(err) => format!("Cr\u{e9}ation impossible : {}", err),
+                }
+            });
+        }
+        f::Action::Supprimer => {
+            if let Some(entree) = menu.element.and_then(|i| e.get(i)) {
+                let mut fs = ramfs::fs();
+                let idx = entree.noeud;
+                ui.message = Some(if idx == 0 {
+                    String::from("La racine ne se supprime pas")
+                } else if entree.dossier && !fs.is_empty_dir(idx) {
+                    format!("\u{ab} {} \u{bb} n'est pas vide", entree.nom)
+                } else if !fs.can(fs.nodes[idx].parent, ramfs::PERM_W) {
+                    String::from("Permission refus\u{e9}e")
+                } else {
+                    fs.libere_noeud(idx);
+                    *selected = None;
+                    format!("\u{ab} {} \u{bb} supprim\u{e9}", entree.nom)
+                });
             }
         }
         f::Action::VueGrille => { ui.vue = f::Vue::Grille; *scroll = 0; }

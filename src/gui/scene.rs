@@ -60,6 +60,8 @@ pub enum Element {
     Filigrane,
     /// Une icone du bureau, par indice.
     Icone(usize),
+    /// Widget du bureau (BOUCHAUD_ATELIER2_WIDGET_V1) : verre, jamais opaque.
+    Widget,
     /// Barre superieure : horloge, statistiques systeme.
     BarreHaute,
     /// Une fenetre, par indice dans la liste (l'ordre de la liste EST le
@@ -76,6 +78,8 @@ pub enum Element {
     BarreTaches,
     /// Infobulle du dock (au-dessus de lui, jamais opaque).
     Infobulle,
+    /// Voile de luminosite : plein ecran, translucide, sous le curseur.
+    Voile,
     /// Curseur logiciel. Jamais opaque : il a des bords transparents.
     Curseur,
 }

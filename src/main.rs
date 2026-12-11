@@ -53,6 +53,14 @@ mod wasm;
 
 /// Version courante de Bouchaud OS.
 pub const VERSION: &str = "0.35.0";
+/// Profil de construction, tel qu'affiche (badge, `uname`, telemetrie).
+pub const PROFIL: &str = if cfg!(feature = "lab-nvme") {
+    "LAB-NVME"
+} else if cfg!(feature = "cle-lab") {
+    "LAB"
+} else {
+    "production"
+};
 /// Nom du systeme.
 pub const OS_NAME: &str = "Bouchaud OS";
 
@@ -119,6 +127,11 @@ fn kernel_main(boot_info: &'static boot::BootInfo) -> ! {
     kernel::services::phase("sys");
     if boot_info.firmware == boot::FirmwareKind::Uefi {
         crate::serial_println!("BOUCHAUD_UEFI_ENTRY_OK");
+    }
+    // BOUCHAUD_DEMARRAGE_SANS_ECRAN_V1
+    #[cfg(feature = "uefi-boot")]
+    if boot::sans_ecran() {
+        crate::serial_println!("BOUCHAUD_ECRAN_ABSENT remplacement=memoire");
     }
     if boot_info.firmware == boot::FirmwareKind::LegacyBios {
         drivers::vga::clear();
@@ -395,6 +408,8 @@ fn kernel_main(boot_info: &'static boot::BootInfo) -> ! {
     // change entre les deux, c'est le cache de pages propres. Ce fil le
     // remplit une fois, trois secondes apres le bureau, et se tait.
     kernel::prechauffage::demarre();
+    // BOUCHAUD_MEM_KRECLAIMD_V1 : recuperation en arriere-plan, avant que l'allocation n'attende.
+    kernel::reclamation_fond::demarre();
 
     // BOUCHAUD_COMPOSITORD_PRESENTATION_V1 : `/bin/composited`, s'il est sur
     // le disque, part avec la capacite d'affichage (seule origine de cette

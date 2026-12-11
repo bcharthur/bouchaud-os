@@ -150,38 +150,58 @@ pub struct Entree {
 
 /// Les pages `frames` (une par 4 Kio, dans l'ordre de la surface) en entrees
 /// memoire, les pages physiquement contigues fusionnees, sur `octets` octets.
-/// Rend le nombre d'entrees, ou `None` si `sortie` ne suffit pas ou si les
-/// pages ne couvrent pas `octets`.
-pub fn entrees_memoire(frames: &[u64], octets: usize, page: usize, sortie: &mut [Entree]) -> Option<usize> {
-    if octets == 0 || page == 0 {
+/// Une entrée terminée est émise directement dans la destination du pilote.
+fn visite_entrees(
+    frames: &[u64], octets: usize, page: usize,
+    mut emet: impl FnMut(Entree) -> Option<()>,
+) -> Option<()> {
+    if octets == 0 || page == 0 || page > u32::MAX as usize {
         return None;
     }
-    let pages = octets.div_ceil(page);
-    if frames.len() < pages {
-        return None;
-    }
-    let mut n = 0usize;
+    let pages = frames.get(..octets.div_ceil(page))?;
     let mut reste = octets;
-    for &f in &frames[..pages] {
-        if f == 0 || f % page as u64 != 0 {
+    let mut groupe: Option<Entree> = None;
+    for &adresse in pages {
+        if adresse == 0 || adresse % page as u64 != 0 {
             return None;
         }
-        let ici = reste.min(page) as u32;
-        reste -= ici as usize;
-        if n > 0 {
-            let d = &mut sortie[n - 1];
-            if d.adresse + d.longueur as u64 == f && d.longueur as u64 + ici as u64 <= u32::MAX as u64 {
-                d.longueur += ici;
-                continue;
+        let longueur = reste.min(page) as u32;
+        adresse.checked_add(u64::from(longueur) - 1)?;
+        reste -= longueur as usize;
+        if let Some(courant) = &mut groupe {
+            if courant.adresse.checked_add(u64::from(courant.longueur)) == Some(adresse) {
+                if let Some(fusion) = courant.longueur.checked_add(longueur) {
+                    courant.longueur = fusion;
+                    continue;
+                }
             }
+            emet(*courant)?;
         }
-        if n >= sortie.len() {
-            return None;
-        }
-        sortie[n] = Entree { adresse: f, longueur: ici };
-        n += 1;
+        groupe = Some(Entree { adresse, longueur });
     }
+    emet(groupe?)
+}
+
+#[cfg(test)]
+pub fn entrees_memoire(frames: &[u64], octets: usize, page: usize, sortie: &mut [Entree]) -> Option<usize> {
+    let mut n = 0;
+    visite_entrees(frames, octets, page, |e| {
+        *sortie.get_mut(n)? = e;
+        n += 1;
+        Some(())
+    })?;
     Some(n)
+}
+
+/// Encode les groupes dans le tampon DMA de la file. Seul un résultat complet
+/// peut être soumis au périphérique. Le reste du tampon peut être réutilisé.
+pub fn encode_pages(frames: &[u64], octets: usize, page: usize, sortie: &mut [u8]) -> Option<usize> {
+    let mut ecrits = 0;
+    visite_entrees(frames, octets, page, |e| {
+        ecrits += encode_entrees(core::slice::from_ref(&e), &mut sortie[ecrits..])?;
+        Some(())
+    })?;
+    Some(ecrits)
 }
 
 // ---- Commandes virtio-gpu 3D du compositeur ---------------------------------

@@ -440,7 +440,7 @@ fn ecrit_l_image_pour_fsck_et_mtools() {
 // ---- BOUCHAUD_DISPOSITION_AB_V1 ------------------------------------------
 
 #[test]
-fn le_plan_ab_porte_cinq_partitions_alignees_sans_recouvrement() {
+fn le_plan_ab_porte_sept_partitions_alignees_sans_recouvrement() {
     for (gio, bloc) in [(64u64, 512usize), (256, 512), (512, 4096), (2048, 4096)] {
         let (premier, dernier) = bornes(gio * 1024 * 1024 * 1024 / bloc as u64, bloc);
         let p = plan_ab(premier, dernier, bloc, 700 * 1024 * 1024).expect("plan A/B");
@@ -450,6 +450,8 @@ fn le_plan_ab_porte_cinq_partitions_alignees_sans_recouvrement() {
             assert!(a >= premier && b <= dernier && a <= b);
         }
         assert_eq!(p.etat.1, dernier, "la persistance prend le reste");
+        let octets = (p.boite_noire.1 - p.boite_noire.0 + 1) * bloc as u64;
+        assert_eq!(octets, BLACKBOX_MIO * 1024 * 1024, "place de l'enregistreur");
     }
 }
 

@@ -33,26 +33,31 @@ macro_rules! tuiles {
     ($($nom:literal),*) => {
         [$(
             ($nom, 18, include_bytes!(concat!("../../src/assets/atelier/apps/", $nom, "-18.png")).as_slice()),
-            ($nom, 40, include_bytes!(concat!("../../src/assets/atelier/apps/", $nom, "-40.png")).as_slice()),
+            ($nom, 48, include_bytes!(concat!("../../src/assets/atelier/apps/", $nom, "-48.png")).as_slice()),
             ($nom, 56, include_bytes!(concat!("../../src/assets/atelier/apps/", $nom, "-56.png")).as_slice()),
+            ($nom, 64, include_bytes!(concat!("../../src/assets/atelier/apps/", $nom, "-64.png")).as_slice()),
+            ($nom, 72, include_bytes!(concat!("../../src/assets/atelier/apps/", $nom, "-72.png")).as_slice()),
+            ($nom, 104, include_bytes!(concat!("../../src/assets/atelier/apps/", $nom, "-104.png")).as_slice()),
         )*]
     };
 }
 
-fn tuiles() -> [(&'static str, usize, &'static [u8]); 36] {
+fn tuiles() -> [(&'static str, usize, &'static [u8]); 78] {
     tuiles!("navigateur", "calculatrice", "terminal", "fichiers", "edition", "services",
-        "notes", "insights", "moniteur", "journal", "parametres", "doom")
+        "notes", "insights", "moniteur", "journal", "parametres", "doom", "lanceur")
 }
 
 /// Budgets : ce que le bureau garde en memoire une fois les images decodees.
 const BUDGET_FOND_1080_OCTETS: usize = 1920 * 1080 * 4;
-/// Mesure : 12 tuiles x (18^2 + 40^2 + 56^2) x 4 = 242 880 octets si TOUTES
-/// les tailles sont decodees (le bureau ne decode que celles qu'il pose).
-const BUDGET_TUILES_OCTETS: usize = 256 * 1024;
+/// Mesure : 13 icones x (18^2+48^2+56^2+64^2+72^2+104^2) x 4 = 1 344 720
+/// octets si TOUTES les tailles sont decodees (le bureau ne decode que celles
+/// qu'il pose). Releve avec les grandes icones du Dock en 1080p.
+const BUDGET_TUILES_OCTETS: usize = 1344 * 1024;
+const SOIE: &[u8] = include_bytes!("../../src/assets/atelier/fond/soie-1920x1080.png");
 
 #[test]
 fn les_fonds_se_decodent_a_leur_taille_et_sont_opaques() {
-    for (octets, l, h) in [(FOND_1280, 1280, 720), (FOND_1920, 1920, 1080)] {
+    for (octets, l, h) in [(FOND_1280, 1280, 720), (FOND_1920, 1920, 1080), (SOIE, 1920, 1080)] {
         let i = png::decode(octets).expect("fond indecodable par le noyau");
         assert_eq!((i.largeur, i.hauteur), (l, h));
         assert!(i.pixels.iter().all(|p| p >> 24 == 255), "un fond n'a pas d'alpha");

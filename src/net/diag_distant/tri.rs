@@ -108,6 +108,12 @@ pub struct Config {
     pub port_brdp: u16,
     /// Port UDP de la telemetrie.
     pub port_telemetrie: u16,
+    /// BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : l'adresse du bail DHCP de la pile
+    /// normale, `[0; 4]` sans bail. Sur le reseau domestique, le PC n'a pas
+    /// d'adresse 169.254/16 : il joint le debugger par CETTE adresse. Seul
+    /// le TCP vers `port_brdp` y va au diagnostic ; tout le reste est a la
+    /// pile normale, qui la possede.
+    pub ip_bail: [u8; 4],
     /// Le LAB ecoute-t-il ?
     ///
     /// LAB eteint, TOUT va a la pile normale -- y compris ce qui vise
@@ -167,6 +173,14 @@ fn arp(cfg: &Config, trame: &[u8], charge: &[u8]) -> Verdict {
         // ne repondrait pas, et le PC conclurait que la machine est morte.
         return Verdict { pile: Pile::Diagnostic, motif: Motif::ArpDiagnostic, port: 0 };
     }
+    if cfg.ip_bail != [0, 0, 0, 0] && cible == cfg.ip_bail && trame[0..6] != DIFFUSION {
+        // BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : une reponse ARP vers l'adresse du
+        // bail peut repondre a l'une OU l'autre pile -- le debugger resout le
+        // PC depuis cette adresse pour lui rendre son SYN-ACK. Une reponse
+        // ARP n'ouvre rien : la donner aux deux est sans danger, la refuser
+        // a l'une la laisse sans voisin.
+        return Verdict { pile: Pile::LesDeux, motif: Motif::ArpDiffusion, port: 0 };
+    }
     if trame[0..6] == DIFFUSION {
         // Une requete de diffusion peut viser n'importe laquelle des deux
         // adresses. Les deux piles la voient, et celle qui est concernee
@@ -197,6 +211,18 @@ fn ipv4(cfg: &Config, charge: &[u8]) -> Verdict {
 
     if !cfg.lab_actif {
         return Verdict { pile: Pile::Normale, motif: Motif::LabEteint, port: 0 };
+    }
+    // BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : le debugger sur l'adresse du bail --
+    // le port BRDP en TCP, et rien d'autre (le navigateur, le DHCP, l'ICMP de
+    // cette adresse restent a la pile normale).
+    if cfg.ip_bail != [0, 0, 0, 0] && dst == cfg.ip_bail && dst != cfg.ip_diagnostic {
+        let entete_transport = &charge[ihl..];
+        if proto == PROTO_TCP && entete_transport.len() >= 4
+            && u16_be(&entete_transport[2..4]) == cfg.port_brdp
+        {
+            return Verdict { pile: Pile::Diagnostic, motif: Motif::TcpBrdp, port: cfg.port_brdp };
+        }
+        return Verdict { pile: Pile::Normale, motif: Motif::IpNormale, port: 0 };
     }
     if dst != cfg.ip_diagnostic {
         // Pas pour le LAB. La pile de diagnostic n'en voit RIEN : si elle le
@@ -242,6 +268,13 @@ impl Verdict {
     /// La pile normale doit-elle voir cette trame ?
     pub fn pour_normale(&self) -> bool {
         matches!(self.pile, Pile::Normale | Pile::LesDeux)
+    }
+
+    /// Faut-il la METTRE EN FILE ? Seul BRDP la vide : sans lui (image sans
+    /// jeton), la file se remplirait puis compterait des pertes sans fin, ce
+    /// qui ressemble a une panne du serveur.
+    pub fn a_mettre_en_file(&self, brdp_arme: bool) -> bool {
+        brdp_arme && self.pour_diagnostic()
     }
 
     /// La pile de diagnostic doit-elle voir cette trame ?

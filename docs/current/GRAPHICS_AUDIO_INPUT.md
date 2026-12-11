@@ -8,3 +8,19 @@ Le bureau et le gestionnaire de fenêtres gardent des responsabilités ring 0 ; 
 
 ## Implémentation de référence
 VIRGL est compilé sans option supplémentaire (`p10-virgl-experimental` conservée sans effet). L'activation dépend de la capacité proposée par l'hôte et des sondes 3D/BLIT ; sinon repli 2D/BGA/GOP. `virtio_gpu_venus.rs` contient déjà des chemins expérimentaux GEM, mapping et contextes Venus sur main ; le profil de banc `banc-gpu-venus` ne représente pas un mode produit universel. #391 apporte des optimisations supplémentaires non intégrées. Le compositeur noyau reste le défaut ; `composited` en ring 3 est une tranche, pas la migration complète. Sources : [`Cargo.toml`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/Cargo.toml), [`src/drivers/display/virtio_gpu.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/drivers/display/virtio_gpu.rs), [`src/drivers/display/virtio_gpu_venus.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/drivers/display/virtio_gpu_venus.rs), [`src/gui/composited.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/gui/composited.rs).
+
+## Clavier et souris : séance de vérification sur le Trigkey
+
+Environ cinq minutes, dans la barre d'adresse du navigateur (elle affiche les accents). Noter chaque ligne : oui / non.
+
+1. La rangée des chiffres sans MAJ écrit `&é"'(-è_çà`.
+2. Avec MAJ, puis avec Verr. maj, elle écrit `1234567890`.
+3. `^` puis `e` écrit `ê` ; MAJ + `^` puis `e` écrit `ë`.
+4. Le pavé numérique écrit chiffres, `. + - * /` et valide avec Entrée.
+5. Après Verr. num, le pavé déplace le curseur (4 et 6) ; un second appui rend les chiffres.
+6. Retour arrière maintenu efface en continu et s'arrête dès qu'on lâche.
+7. Une lettre maintenue pendant qu'on débranche le clavier ne continue pas à s'écrire ; après rebranchement, rien n'est resté enfoncé.
+8. Débrancher et rebrancher le récepteur de la souris dix fois : combien de fois elle répond en moins de trois secondes.
+9. Clic gauche, clic droit, molette, déplacement d'une fenêtre à la souris ; débrancher pendant le déplacement : la fenêtre est lâchée.
+
+Pas encore faits : voyants du clavier, touches multimédia, boutons latéraux, molette horizontale, réglages de répétition et de sensibilité.

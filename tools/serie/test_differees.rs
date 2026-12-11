@@ -554,6 +554,23 @@ fn property_un_ecrivain_qui_change_de_coeur_garde_son_ordre() {
     }
 }
 
+#[test]
+fn les_prefixes_prepares_conservent_chaque_octet_et_la_continuation() {
+    for masque in 0u16..256 {
+        let octets: Vec<_> = (0..8).map(|i| if masque & (1 << i) == 0 { b'x' } else { b'\n' }).collect();
+        for n in 0..=octets.len() {
+            let plan = differees::Prefixes::prepare(&octets[..n]);
+            for debut in [false, true] {
+                let (mut reference, mut obtenu) = (Vec::new(), Vec::new());
+                let fin = differees::pose_prefixee(&octets[..n], b"[p]", debut, &mut |s| reference.extend_from_slice(s));
+                assert_eq!(plan.longueur(3, debut), reference.len());
+                assert_eq!(plan.pose(b"[p]", debut, &mut |s| obtenu.extend_from_slice(s)), fin);
+                assert_eq!(obtenu, reference);
+            }
+        }
+    }
+}
+
 // BOUCHAUD_CONSOLE_PERTE_SIGNALEE_V1 : le marqueur de perte est une ligne
 // entiere, lisible, sans allocation, et ne deborde jamais son tampon.
 #[test]

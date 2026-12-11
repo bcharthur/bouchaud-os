@@ -479,7 +479,7 @@ fn plan(etat: &Etat) -> alloc::vec::Vec<Calque> {
     if etat.menu_ouvert {
         calques.push(Calque::avec_ombre(
             Element::Menu,
-            disposition::empreinte_avec_ombre(menu()),
+            disposition::empreinte_fenetre_peinte(menu()),
             menu(),
         ));
     }
@@ -495,6 +495,7 @@ fn peins_calque(toile: &mut Toile, calque: &Calque, etat: &Etat) {
     match calque.element {
         Element::Fond => peins_fond(toile),
         Element::Filigrane => peins_filigrane(toile),
+        Element::Widget | Element::Voile => {}
         Element::Icone(index) => peins_icone(toile, index, etat),
         Element::BarreHaute => peins_barre_haute(toile, etat),
         Element::Fenetre(index) => {

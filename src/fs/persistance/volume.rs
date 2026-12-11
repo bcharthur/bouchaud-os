@@ -24,10 +24,8 @@
 //
 // Et elle est HONNETE : `bloc::vidange` rend `false` quand le pilote ne sait
 // pas vraiment vider son cache. On ne transforme donc pas un `false` en
-// echec -- un disque sans barriere reste utilisable, avec la garantie plus
-// faible qu'il avait deja --, mais on le COMPTE, pour qu'un systeme qui croit
-// avoir une barriere qu'il n'a pas puisse le decouvrir autrement qu'apres une
-// coupure de courant.
+// succes : un disque sans barriere ne peut pas confirmer un fsync durable.
+// Les echecs restent comptes pour le diagnostic.
 
 use crate::drivers::bloc::{self as couche_bloc, Volume};
 
@@ -65,10 +63,8 @@ pub fn volume_ecrit(lba: u64, n: usize, donnees: &[u8]) -> usize {
 
 /// Exige que tout ce qui precede soit durable.
 ///
-/// Rend `true` quand la barriere est REELLE. Un `false` n'est pas une erreur :
-/// c'est l'aveu que le disque n'en offre pas, et l'appelant continue avec la
-/// garantie d'ordre seule -- celle qu'il avait avant. Ce qui change, c'est
-/// qu'il le SAIT.
+/// Rend `true` uniquement quand la barriere est confirmee. Un `false`
+/// interdit de declarer la transaction durable.
 pub fn volume_barriere() -> bool {
     if couche_bloc::vidange(VOLUME_PERSISTANT) {
         BARRIERES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);

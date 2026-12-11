@@ -14,59 +14,79 @@ Un système d'exploitation natif expérimental, écrit principalement en Rust, a
 
 </div>
 
-Bouchaud OS démarre sur x86_64 avec son propre noyau Rust, son ordonnanceur et ses pilotes. Son bureau Atelier accueille des applications natives et un navigateur Ladybird multiprocessus. Le projet vise une machine interactive dont on peut expliquer la latence sous charge, confiner une panne et retrouver une version saine après une mise à jour.
+Bouchaud OS démarre sur x86_64 avec son propre noyau Rust, son ordonnanceur et ses pilotes. Il est **installé sur le disque d'un mini-PC réel** (Trigkey, Ryzen 7 5800H), y démarre sans clé USB et se met à jour tout seul, avec retour à la version précédente prévu en cas d'échec. Son bureau accueille des applications natives, le navigateur Ladybird, et des éléments d'interface de [WacOS](third_party/wacos/AUTORISATION.md) exécutés depuis leur code d'origine.
 
-**Au 4 décembre 2026**, le code publié est `9549e5f1`. Une autre image, `0d1be736`, a démarré par OTA sur la clé A/B du Trigkey et satisfait les huit contrôles de santé du laboratoire. Sur cette image, Ladybird a chargé GitHub deux fois et Wikipédia trois fois. YouTube et la stabilité multi-onglets restent des obstacles à un usage quotidien. [État et niveaux de preuve](docs/current/STATUS_CURRENT.md) · [Campagnes physiques](docs/current/TRIGKEY_CAMPAIGN.md)
+**État au 11 décembre 2026.** [Détail et niveaux de preuve](docs/current/STATUS_CURRENT.md) · [Ce qui manque](docs/current/KNOWN_LIMITATIONS.md) · [Feuille de route](docs/current/ROADMAP_CURRENT.md)
 
-## L'interface Atelier
+## À quoi ça ressemble
 
-**Atelier** est le bureau de Bouchaud OS : barre haute, dock, centre de contrôle, fenêtres animées, icônes [Lucide](https://lucide.dev) et fond photographique. La marque est le nom seul (le croissant provisoire a été retiré le 10 novembre 2026) et **aucune fenêtre ne s'ouvre d'elle-même au démarrage** : ni Terminal, ni navigateur.
-
-> **Captures du 10 novembre 2026**, branche `claude/c22-p13-p10-gpu-kernel-0y2ucg` (archivée par `archive/prune-20261117/claude/c22-p13-p10-gpu-kernel-0y2ucg`). Ce sont des **captures réelles de l'écran de l'hôte** (QEMU 8.2, `virtio-gpu-gl-pci`, sortie SDL sous Xvfb), en 1280×720, sans retouche. Le contenu des fenêtres DOOM et Mire y est **composé par le GPU de l'hôte** (VIRGL) ; le reste du bureau est peint par le processeur.
+> Captures réelles du 11 décembre 2026, dans l'émulateur QEMU en 1280×720, sans retouche. Les icônes sont celles livrées dans le dépôt.
 
 <table>
 <tr>
-<td width="50%"><img src="docs/current/atelier/2026-11-10/bureau.png" alt="Bureau Atelier au démarrage, sans fenêtre ouverte"></td>
-<td width="50%"><img src="docs/current/atelier/2026-11-10/doom.png" alt="DOOM composé par le GPU"></td>
+<td width="50%"><img src="docs/current/captures/2026-12-11/bureau.png" alt="Bureau avec les widgets horloge, calendrier et horloge mondiale"></td>
+<td width="50%"><img src="docs/current/captures/2026-12-11/centre.png" alt="Centre de contrôle ouvert en haut à droite"></td>
 </tr>
 <tr>
-<td><sub><b>Le bureau au démarrage</b> : aucune fenêtre imposée, marque sans croissant.</sub></td>
-<td><sub><b>DOOM</b> (Freedoom, processus ring 3) : sa fenêtre est une texture GPU, posée par un <code>BLIT</code> VIRGL.</sub></td>
+<td><sub><b>Le bureau</b> : widgets horloge, calendrier et fuseaux, dock.</sub></td>
+<td><sub><b>Centre de contrôle</b> : luminosité, volume, mode sombre.</sub></td>
 </tr>
 <tr>
-<td><img src="docs/current/atelier/2026-11-10/fichiers-doom.png" alt="Fichiers et DOOM côte à côte"></td>
-<td><img src="docs/current/atelier/2026-11-10/mire.png" alt="Mire de vérification au pixel"></td>
+<td><img src="docs/current/captures/2026-12-11/systeme.png" alt="Réglages, page Système"></td>
+<td><img src="docs/current/captures/2026-12-11/services.png" alt="Réglages, page Services"></td>
 </tr>
 <tr>
-<td><sub><b>Fichiers</b> (application native, CPU) sous <b>DOOM</b> (GPU) : la découpe des fenêtres superposées est exacte.</sub></td>
-<td><sub><b>Mire</b> : chaque pixel code sa position ; la capture décodée montre 254 934 pixels exacts, 0 faux (banc <code>run_gpu_composition.sh</code>).</sub></td>
+<td><sub><b>Réglages &gt; Système</b> : version, santé, processeur, mémoire, en direct.</sub></td>
+<td><sub><b>Réglages &gt; Services</b> : chaque service du noyau et son état.</sub></td>
+</tr>
+<tr>
+<td><img src="docs/current/captures/2026-12-11/wifi.png" alt="Réglages, page Wi-Fi"></td>
+<td></td>
+</tr>
+<tr>
+<td><sub><b>Réglages &gt; Wi-Fi</b> : allumer la radio et chercher les réseaux (l'émulateur n'a pas de carte Wi-Fi).</sub></td>
+<td></td>
 </tr>
 </table>
 
-Captures plus anciennes (Atelier 2.0, PR #242 à #244) : [`docs/current/atelier/`](docs/current/atelier/).
+## Ce qui marche, ce qui ne marche pas
 
----
+**Machine réelle** = vérifié sur le Trigkey. **Émulateur** = vérifié seulement sous QEMU.
 
-## Ce qui existe réellement
+| Fonction | État | Vérifié sur |
+|---|---|---|
+| Installation sur le SSD interne, démarrage sans clé | ✅ | Machine réelle |
+| Mise à jour A/B à distance, santé confirmée | ✅ | Machine réelle |
+| Retour arrière sur une mise à jour cassée | ⚠️ pas rejoué depuis l'installation sur SSD | Émulateur |
+| Bureau, fenêtres, dock, clavier, souris | ✅ (la souris n'a parfois pas été détectée au démarrage) | Machine réelle |
+| Widgets WacOS (horloge, calendrier, fuseaux) | ✅ | Machine réelle |
+| Centre de contrôle WacOS | ✅ ouverture · curseurs testés sous émulateur | Machine réelle / Émulateur |
+| Réglages : état du système en direct | ✅ | Machine réelle (page Système) |
+| Réglages : volume, luminosité, mode sombre | ✅ | Émulateur |
+| Réglages : recherche Wi-Fi et Bluetooth | ✅ lancement de la recherche | Émulateur (sans radio) |
+| Ethernet, DHCP, DNS, HTTPS | ✅ | Machine réelle |
+| Wi-Fi : recherche, connexion WPA2, navigation | ✅ en ligne de commande | Machine réelle |
+| Wi-Fi : choisir un réseau et taper le mot de passe à l'écran | ❌ | — |
+| Bluetooth : recherche d'appareils | ✅ | Machine réelle |
+| Bluetooth : appairage, casque, clavier | ❌ | — |
+| Navigateur Ladybird (GitHub, Wikipédia) | ✅ | Machine réelle |
+| Vidéo YouTube | ⚠️ plutôt fluide selon l'utilisateur ; dernier correctif non mesuré | Machine réelle |
+| Son (HDMI et prise jack) | ❌ aucun son entendu | — |
+| Capteurs (température, ventilateurs) | ❌ pas de pilote | — |
+| GPU AMD (accélération matérielle) | ❌ | — |
+| Développer Bouchaud OS depuis Bouchaud OS | ❌ objectif, pas commencé | — |
 
-| Couche | Fonctionnement et périmètre démontré |
+## Sous le capot
+
+| Couche | Contenu |
 |---|---|
-| Noyau et CPU | Rust bare-metal, interruptions x86_64, SMP, files par CPU, affinité, migration et préemption. Les bancs distinguent détection d’une échéance, élection et reprise du fil. |
-| Mémoire | Espaces virtuels par processus, ELF chargé à la demande, fork/COW et pages partagées. La carte VMA indexée traite les recouvrements par priorité d’insertion. Le noyau cible les invalidations TLB avant restitution des frames. |
-| Applications | Les programmes du SDK natif utilisent des handles à droits, canaux IPC et waitsets (ABI 1.8). Une couche Linux/POSIX permet d’exécuter des ports ELF dont les processus Ladybird. La compatibilité dépend des appels système réellement implémentés. |
-| Bureau et graphique | Atelier gère fenêtres, dock, Fichiers et diagnostic. Le framebuffer GOP sert le Trigkey. Sous QEMU, VIRGL sait composer des fenêtres. Le raster CPU reste essentiel, Vulkan/Venus est expérimental et le GPU AMD natif reste à développer. |
-| Réseau et stockage | Ethernet, DHCP, DNS, TCP et HTTPS sont exercés sur le Web. Les pilotes couvrent notamment RTL8168, ATA, NVMe et USB. RAMFS et la persistance transactionnelle servent le bureau. Un système de fichiers disque généraliste reste à construire. |
-| Sécurité et récupération | Les espaces ring 3, profils et permissions mémoire bornent les processus. Le chargeur choisit le slot, les services natifs confirment sa santé, le manifeste signé et le plancher anti-retour encadrent l’installation. Le laboratoire exerce aussi rollback, télémétrie et collecte de la boîte noire. La distribution de production a ses propres exigences de clés. |
+| Noyau | Rust bare-metal, x86_64, SMP (16 cœurs logiques sur le Trigkey), préemption, mémoire virtuelle par processus, fork/COW. |
+| Applications | SDK natif (handles à droits, IPC, waitsets) et compatibilité Linux pour des programmes ELF, dont Ladybird. |
+| Graphique | Compositeur « Atelier » sur le framebuffer UEFI ; composition GPU VIRGL sous QEMU ; Vulkan expérimental. |
+| Réseau et stockage | Ethernet RTL8168, Wi-Fi Intel AX200, TCP/TLS, NVMe, USB. Pas encore de système de fichiers disque généraliste. |
+| Mise à jour | Deux emplacements A/B, manifeste signé, anti-retour, confirmation de santé. |
 
-[Architecture et chemins de code](docs/current/ARCHITECTURE_CURRENT.md) · [ABI native](docs/current/NATIVE_ABI.md) · [Architecture A/B](docs/current/UPDATE_RECOVERY.md)
-
-## Performances mesurées
-
-Sur le Trigkey **Ryzen 7 5800H**, la comparaison de trois chargements de Wikipédia Paris par image montre un temps système médian de WebContent de **15,7 à 9,2 s** entre `cdb228a4` et `0d1be736`. Le temps de chargement à chaud passe de 48 à 53 s, dans la variabilité observée. Sur QEMU/KVM SMP16, les optimisations de la mémoire virtuelle et des IPI font passer le coût médian par faute de **21,6 à 3,5 µs** sur les arbres du banc. Le mode x2APIC contribue à la mesure virtuelle uniquement. [Protocole, SHA et résultats](docs/current/PERF_LADYBIRD.md)
-
-## Laboratoire physique
-
-Le Trigkey démarre en UEFI sur USB. Le NVMe interne est protégé en écriture. Le PC de développement en Wi-Fi collecte les diagnostics du Trigkey relié en Ethernet au réseau domestique. La santé du slot, la stabilité des services, la progression de l’anneau RTL8168 et la navigation se mesurent séparément. Les extensions d’autonomie réseau et de sécurisation du miroir OTA sont en revue dans #398. [Matériel](docs/current/TRIGKEY_REFERENCE.md) · [Laboratoire](docs/current/PHYSICAL_LAB.md)
+[Architecture](docs/current/ARCHITECTURE_CURRENT.md) · [ABI native](docs/current/NATIVE_ABI.md) · [Mises à jour](docs/current/UPDATE_RECOVERY.md) · [Wi-Fi et Bluetooth](docs/current/WIFI_BT_QUALIFICATION.md) · [Réglages](docs/current/REGLAGES.md) · [Performances](docs/current/PERF_LADYBIRD.md)
 
 ## Construire et démarrer
 
@@ -163,17 +183,23 @@ Le [banc A/B sous QEMU et OVMF](tools/ci/run_ab_rollback.sh) exerce le choix du 
 
 L’image système de laboratoire utilise le [constructeur A/B](tools/release/build_trigkey_ab_image.sh) et un ramdisk avec les services natifs. Pour les prérequis, le support autorisé et les contrôles d’identité, consulter le [guide Trigkey](docs/current/TRIGKEY_INSTALL_UPDATE.md).
 
-## Tests et CI
+## Tests
 
-Quatre checks protègent main. Sur le push du 4 décembre, huit workflows ont réussi, dont Ladybird. P13 a échoué sur un bras du banc KVM SMP4 de réveil précis. HOST vérifie le code sur l’hôte, TCG et KVM exercent des machines QEMU différentes, WHPX est le chemin Windows et PHYSICAL désigne une image démarrée sur la machine réelle. Les résultats d’un push, d’une fusion de test et d’une image de lots ont chacun leur SHA. [Politique CI](docs/current/CI_AND_PROOFS.md) · [Registre des PR](docs/current/PR_EVIDENCE_REGISTER.md)
+| Niveau | Quoi | Commande ou lieu |
+|---|---|---|
+| Gardes du dépôt | environ 190 vérifications statiques et tests rapides | `for g in tools/verifie-*.py; do python3 $g; done` |
+| Émulateur | plus de 100 bancs QEMU : démarrage, mise à jour A/B, SMP, réseau, navigateur | `tools/ci/run_*.sh` |
+| Capture du bureau | démarre le système, clique et photographie l'écran | `tools/ci/run_bureau_capture.sh` |
+| CI GitHub | quatre contrôles obligatoires pour fusionner dans `main` | `fast-gate`, `integration-gate`, `reliability-gate`, `non-regression-gate` |
+| Machine réelle | construire, signer, installer sur le Trigkey et juger la santé | `tools/lab/bplab.py deployer <commit>` ([guide](docs/current/PHYSICAL_LAB.md)) |
 
-## Travaux en cours et feuille de route
+Un résultat vaut pour un commit et un niveau précis : un test réussi dans l'émulateur ne prouve rien sur la machine réelle. [Politique CI](docs/current/CI_AND_PROOFS.md)
 
-Le premier jalon consolide les Fabric CPU, mémoire, stockage, GPU, console et CI. Le second vise une navigation quotidienne et mesurable. Le bureau matériel, l’énergie et le multimédia viennent ensuite. L’ambition de différenciation porte sur la réactivité sous charge, l’autonomie et la reprise automatique. [Limites](docs/current/KNOWN_LIMITATIONS.md) · [Feuille de route](docs/current/ROADMAP_CURRENT.md)
+## Contribuer
 
-## Se repérer et contribuer
+`main` est la version de production. Tout changement part de `main` dans une branche `features/…`, `fix/…`, `docs/…` ou `chore/…`, et revient par une pull request courte. Le détail est dans [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Le noyau est sous `src/`, la politique de mise à jour sous `system/`, les services et le SDK sous `userland/`. Les bancs, constructeurs et outils de diagnostic vivent sous `tools/`. Pour une modification, partir du code du SHA visé, vérifier le contrat concerné et joindre les preuves obtenues à la PR. [Index technique](docs/current/README.md) · [Passation](BOUCHAUD_AI_CONTEXT.md)
+Le noyau est sous `src/`, la politique de mise à jour sous `system/`, les services et applications sous `userland/`, les outils sous `tools/`. [Index de la documentation](docs/current/README.md)
 
 ## Licences et attributions
 
@@ -188,3 +214,4 @@ Le code de Bouchaud OS est publié sous **double licence MIT ou Apache-2.0**, au
   - sous-ensemble de DejaVu Sans.
 
   Leurs attributions et le manifeste des assets sont dans [`assets/atelier/ATTRIBUTIONS.md`](assets/atelier/ATTRIBUTIONS.md). Le logo provisoire (croissant) n'est plus affiché ; le fichier reste dans les assets.
+- **WacOS** : code repris avec l'autorisation de son auteur, voir [`third_party/wacos/AUTORISATION.md`](third_party/wacos/AUTORISATION.md). **plutovg** (MIT), polices **Lato** (OFL) et **Material Icons** (Apache-2.0).

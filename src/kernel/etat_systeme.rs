@@ -1,0 +1,122 @@
+//! BOUCHAUD_ETAT_SYSTEME_V1 : `/proc/bouchaud/systeme`, l'etat vivant de la
+//! machine pour l'application Reglages (anneau 3). Une ligne `cle=valeur` ;
+//! les listes repetent la cle, champs separes par des tabulations.
+//!
+//! Rien n'est mesure ici : tout vient des releves que le bureau et BRDP lisent
+//! deja. Reserve a `DEBUG`, comme le journal. Aucun secret (ni SSID provisionne,
+//! ni cle).
+
+use alloc::{string::String, vec::Vec};
+use core::fmt::Write;
+
+pub fn texte() -> Vec<u8> {
+    let mut t = String::with_capacity(4096);
+    systeme(&mut t);
+    reseau(&mut t);
+    son_et_ecran(&mut t);
+    radio(&mut t);
+    usb(&mut t);
+    materiel(&mut t);
+    services(&mut t);
+    t.into_bytes()
+}
+
+fn systeme(t: &mut String) {
+    use crate::kernel::update as u;
+    let _ = writeln!(t, "systeme.version={}", crate::kernel::blackbox::BUILD_COMMIT);
+    if let Some(p) = u::passage() {
+        let _ = writeln!(t, "systeme.emplacement={}", u::nom_slot(p.slot));
+        let _ = writeln!(t, "systeme.demarrage={}", p.raison.texte());
+    }
+    let _ = writeln!(t, "systeme.sain={}", u::sante_confirmee() as u8);
+    let _ = writeln!(t, "systeme.allume_s={}", crate::kernel::timer::monotonic_ms() / 1000);
+    let m = crate::kernel::system_metrics::current().unwrap_or_default();
+    let _ = writeln!(t, "cpu.coeurs={}", crate::arch::x86_64::smp::discovered_cpus());
+    if let Some(c) = m.cpu_busy_pct {
+        let _ = writeln!(t, "cpu.charge={}", c);
+    }
+    let _ = writeln!(t, "memoire.utilisee_mo={}", m.ram_used_bytes >> 20);
+    let _ = writeln!(t, "memoire.totale_mo={}", m.ram_total_bytes >> 20);
+    let _ = writeln!(t, "disque.nvme={}", m.nvme_present as u8);
+    let _ = writeln!(t, "disque.lu_mo={}", m.nvme_read_bytes >> 20);
+    let _ = writeln!(t, "disque.ecrit_mo={}", m.nvme_write_bytes >> 20);
+    let _ = writeln!(t, "ecran.trames={}", m.desktop_frames);
+    let _ = writeln!(t, "processus.nombre={}", crate::kernel::process::count());
+}
+
+fn reseau(t: &mut String) {
+    use crate::drivers::{bluetooth, iwx::pilote as wifi};
+    let ip = crate::net::our_ip();
+    let _ = writeln!(t, "reseau.bail={}", crate::net::bail_obtenu() as u8);
+    if crate::net::bail_obtenu() {
+        let _ = writeln!(t, "reseau.adresse={}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3]);
+    }
+    let _ = writeln!(t, "reseau.par_wifi={}", crate::drivers::e1000::wifi_porte_le_trafic() as u8);
+    let _ = writeln!(t, "reseau.cable_recus={}", crate::drivers::rtl8168::releve().rx_paquets);
+    let _ = writeln!(t, "wifi.etat={}", wifi::etat_court());
+    let _ = writeln!(t, "wifi.connecte={}", wifi::wifi_connecte() as u8);
+    let (emises, recues) = crate::drivers::e1000::compteurs_wifi();
+    let _ = writeln!(t, "wifi.trames_emises={}", emises);
+    let _ = writeln!(t, "wifi.trames_recues={}", recues);
+    let _ = writeln!(t, "bluetooth.etat={}", bluetooth::pilote::etat_court());
+}
+
+/// La recherche Wi-Fi (3) ou Bluetooth (7) en cours et son dernier resultat.
+/// Les autres actions ne publient pas leur texte.
+fn radio(t: &mut String) {
+    use crate::drivers::radio_pilotage;
+    let _ = writeln!(t, "radio.en_cours={}", radio_pilotage::en_cours());
+    let _ = writeln!(t, "radio.terminees={}", radio_pilotage::terminees());
+    let Some((action, reussie, texte)) = radio_pilotage::dernier() else { return };
+    let _ = writeln!(t, "radio.action={}", action);
+    let _ = writeln!(t, "radio.reussie={}", reussie as u8);
+    if action == 3 || action == 7 {
+        for l in texte.lines().take(40) {
+            let _ = writeln!(t, "radio.ligne={}", l);
+        }
+    }
+}
+
+fn son_et_ecran(t: &mut String) {
+    use crate::drivers::ac97;
+    use crate::gui::atelier::{reglages, theme::Apparence};
+    let _ = writeln!(t, "son.pret={}", ac97::pret() as u8);
+    if ac97::pret() {
+        let _ = writeln!(t, "son.volume={}", ac97::volume());
+        let _ = writeln!(t, "son.muet={}", ac97::muet() as u8);
+    }
+    let _ = writeln!(t, "ecran.largeur={}", crate::gui::framebuffer::width());
+    let _ = writeln!(t, "ecran.hauteur={}", crate::gui::framebuffer::height());
+    let _ = writeln!(t, "ecran.sombre={}", (reglages::apparence() == Apparence::Sombre) as u8);
+    let _ = writeln!(t, "ecran.luminosite={}", reglages::luminosite());
+}
+
+fn usb(t: &mut String) {
+    for (nom, valeur) in crate::drivers::xhci_active::releve_entrees() {
+        let _ = writeln!(t, "usb.{}={}", nom, valeur);
+    }
+    let (trouves, prets, ..) = crate::drivers::xhci_active::stockage_stats();
+    let _ = writeln!(t, "usb.stockages={}", trouves);
+    let _ = writeln!(t, "usb.stockages_prets={}", prets);
+}
+
+fn materiel(t: &mut String) {
+    crate::arch::x86_64::pci::parcours(&mut |d| {
+        let _ = writeln!(t, "pci={:04x}:{:04x}\t{:02x}\t{:02x}", d.vendor, d.device, d.class, d.subclass);
+        true
+    });
+}
+
+fn services(t: &mut String) {
+    crate::kernel::services::publie_les_indicateurs();
+    crate::gui::services::releve_si_du();
+    crate::kernel::services::avec_atelier(|atelier| {
+        for e in atelier.entrees[..atelier.connues].iter() {
+            let _ = writeln!(
+                t, "service={}\t{}\t{}\t{}\t{}",
+                e.id.texte(), e.genre.nom(), e.etat.nom(), e.raison.texte(),
+                e.kpi.rss_octets.map_or(0, |o| o >> 20),
+            );
+        }
+    });
+}

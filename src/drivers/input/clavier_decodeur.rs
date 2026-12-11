@@ -28,9 +28,9 @@ fn ascii_letter(ch: u8, shift: bool) -> char {
 /// au shell ( | < > { } [ ] \ @ # ~ ` ^ ), utile notamment sur les claviers
 /// portables depourvus de la touche ISO `<>` (ex. Dell a pave numerique).
 ///
-/// Les caracteres accentues sont translitteres tant que l'affichage reste en
-/// ASCII pur (ex. la touche `é` produit `e`).
-fn scancode_to_char(sc: u8, shift: bool, altgr: bool) -> Option<char> {
+/// `verr_maj` agit sur les lettres et sur la rangee des chiffres, comme sur un
+/// clavier francais : Verr.Maj donne les chiffres, Maj les inverse.
+fn scancode_to_char(sc: u8, shift: bool, altgr: bool, verr_maj: bool) -> Option<char> {
     if altgr {
         // Couche AltGr (FR) + raccourcis Bouchaud OS pour < et > sans touche ISO.
         return match sc {
@@ -45,11 +45,17 @@ fn scancode_to_char(sc: u8, shift: bool, altgr: bool) -> Option<char> {
             0x0b => Some('@'),   // AltGr+0
             0x0c => Some(']'),   // AltGr+)
             0x0d => Some('}'),   // AltGr+=
+            0x12 => Some('€'),   // AltGr+E
+            0x1b => Some('¤'),   // AltGr+$
             0x32 => Some('<'),   // AltGr+, (touche virgule)
             0x33 => Some('>'),   // AltGr+; (touche point-virgule)
             _ => None,
         };
     }
+    let majuscule = shift ^ verr_maj;
+    let paire = |bas: char, haut: char| Some(if shift { haut } else { bas });
+    let chiffre = |bas: char, haut: char| Some(if majuscule { haut } else { bas });
+    let lettre = |c: u8| Some(ascii_letter(c, majuscule));
     match sc {
         0x01 => Some('\x1b'),
         0x0e => Some('\x08'),
@@ -57,60 +63,128 @@ fn scancode_to_char(sc: u8, shift: bool, altgr: bool) -> Option<char> {
         0x1c => Some('\n'),
         0x39 => Some(' '),
 
-        // Ligne numerique AZERTY. Les accents sont translitteres pour l'instant.
-        0x02 => Some(if shift { '1' } else { '&' }),
-        0x03 => Some(if shift { '2' } else { 'e' }),
-        0x04 => Some(if shift { '3' } else { '"' }),
-        0x05 => Some(if shift { '4' } else { '\'' }),
-        0x06 => Some(if shift { '5' } else { '(' }),
-        0x07 => Some(if shift { '6' } else { '-' }),
-        0x08 => Some(if shift { '7' } else { 'e' }),
-        0x09 => Some(if shift { '8' } else { '_' }),
-        0x0a => Some(if shift { '9' } else { 'c' }),
-        0x0b => Some(if shift { '0' } else { 'a' }),
-        0x0c => Some(if shift { ')' } else { ')' }),
-        0x0d => Some(if shift { '+' } else { '=' }),
+        // Ligne numerique AZERTY.
+        0x29 => if shift { None } else { Some('²') },
+        0x02 => chiffre('&', '1'),
+        0x03 => chiffre('é', '2'),
+        0x04 => chiffre('"', '3'),
+        0x05 => chiffre('\'', '4'),
+        0x06 => chiffre('(', '5'),
+        0x07 => chiffre('-', '6'),
+        0x08 => chiffre('è', '7'),
+        0x09 => chiffre('_', '8'),
+        0x0a => chiffre('ç', '9'),
+        0x0b => chiffre('à', '0'),
+        0x0c => paire(')', '°'),
+        0x0d => paire('=', '+'),
 
         // AZERTY lettres principales
-        0x10 => Some(ascii_letter(b'a', shift)),
-        0x11 => Some(ascii_letter(b'z', shift)),
-        0x12 => Some(ascii_letter(b'e', shift)),
-        0x13 => Some(ascii_letter(b'r', shift)),
-        0x14 => Some(ascii_letter(b't', shift)),
-        0x15 => Some(ascii_letter(b'y', shift)),
-        0x16 => Some(ascii_letter(b'u', shift)),
-        0x17 => Some(ascii_letter(b'i', shift)),
-        0x18 => Some(ascii_letter(b'o', shift)),
-        0x19 => Some(ascii_letter(b'p', shift)),
-        0x1a => Some(if shift { '^' } else { '^' }),
-        0x1b => Some(if shift { '*' } else { '$' }),
+        0x10 => lettre(b'a'),
+        0x11 => lettre(b'z'),
+        0x12 => lettre(b'e'),
+        0x13 => lettre(b'r'),
+        0x14 => lettre(b't'),
+        0x15 => lettre(b'y'),
+        0x16 => lettre(b'u'),
+        0x17 => lettre(b'i'),
+        0x18 => lettre(b'o'),
+        0x19 => lettre(b'p'),
+        // 0x1a : touche morte, traitee avant d'arriver ici.
+        0x1b => paire('$', '£'),
 
-        0x1e => Some(ascii_letter(b'q', shift)),
-        0x1f => Some(ascii_letter(b's', shift)),
-        0x20 => Some(ascii_letter(b'd', shift)),
-        0x21 => Some(ascii_letter(b'f', shift)),
-        0x22 => Some(ascii_letter(b'g', shift)),
-        0x23 => Some(ascii_letter(b'h', shift)),
-        0x24 => Some(ascii_letter(b'j', shift)),
-        0x25 => Some(ascii_letter(b'k', shift)),
-        0x26 => Some(ascii_letter(b'l', shift)),
-        0x27 => Some(ascii_letter(b'm', shift)),
-        0x28 => Some(if shift { '%' } else { 'u' }),
-        0x2b => Some(if shift { '|' } else { '*' }),
+        0x1e => lettre(b'q'),
+        0x1f => lettre(b's'),
+        0x20 => lettre(b'd'),
+        0x21 => lettre(b'f'),
+        0x22 => lettre(b'g'),
+        0x23 => lettre(b'h'),
+        0x24 => lettre(b'j'),
+        0x25 => lettre(b'k'),
+        0x26 => lettre(b'l'),
+        0x27 => lettre(b'm'),
+        0x28 => paire('ù', '%'),
+        0x2b => paire('*', 'µ'),
 
-        0x2c => Some(ascii_letter(b'w', shift)),
-        0x2d => Some(ascii_letter(b'x', shift)),
-        0x2e => Some(ascii_letter(b'c', shift)),
-        0x2f => Some(ascii_letter(b'v', shift)),
-        0x30 => Some(ascii_letter(b'b', shift)),
-        0x31 => Some(ascii_letter(b'n', shift)),
-        0x32 => Some(if shift { '?' } else { ',' }),
-        0x33 => Some(if shift { '.' } else { ';' }),
-        0x34 => Some(if shift { '/' } else { ':' }),
-        0x35 => Some(if shift { '/' } else { '!' }),
+        0x2c => lettre(b'w'),
+        0x2d => lettre(b'x'),
+        0x2e => lettre(b'c'),
+        0x2f => lettre(b'v'),
+        0x30 => lettre(b'b'),
+        0x31 => lettre(b'n'),
+        0x32 => paire(',', '?'),
+        0x33 => paire(';', '.'),
+        0x34 => paire(':', '/'),
+        0x35 => paire('!', '§'),
 
         // Touche ISO "<>" (a gauche de W) presente sur la plupart des AZERTY.
-        0x56 => Some(if shift { '>' } else { '<' }),
+        0x56 => paire('<', '>'),
+        _ => None,
+    }
+}
+
+/// La touche morte (^ ou ¨) appliquee a la lettre qui la suit. Une lettre qui
+/// ne se compose pas sort telle quelle ; l'espace rend l'accent seul.
+fn compose(accent: char, c: char) -> char {
+    const BASES: &str = "aeiouyAEIOUY";
+    let formes = if accent == '^' { "âêîôûyÂÊÎÔÛY" } else { "äëïöüÿÄËÏÖÜŸ" };
+    if c == ' ' {
+        return accent;
+    }
+    match BASES.chars().position(|b| b == c) {
+        Some(rang) => formes.chars().nth(rang).unwrap_or(c),
+        None => c,
+    }
+}
+
+/// La lettre ASCII que recoivent les applications du noyau, qui n'affichent pas
+/// encore les accents. Le caractere exact voyage dans `unicode`.
+fn repli_ascii(c: char) -> u8 {
+    match c {
+        c if c.is_ascii() => c as u8,
+        'é' | 'è' | 'ê' | 'ë' => b'e',
+        'à' | 'â' | 'ä' => b'a',
+        'ù' | 'û' | 'ü' => b'u',
+        'î' | 'ï' => b'i',
+        'ô' | 'ö' => b'o',
+        'ç' => b'c',
+        'ÿ' => b'y',
+        'Ê' | 'Ë' => b'E',
+        'Â' | 'Ä' => b'A',
+        'Û' | 'Ü' => b'U',
+        'Î' | 'Ï' => b'I',
+        'Ô' | 'Ö' => b'O',
+        'Ÿ' => b'Y',
+        '€' => b'E',
+        '°' => b')',
+        '£' | '¤' => b'$',
+        'µ' => b'|',
+        '§' => b'/',
+        '²' => b'2',
+        '¨' => b'"',
+        _ => b'?',
+    }
+}
+
+/// Le pave numerique (scancodes SANS prefixe 0xE0). Avec Verr.Num et sans Maj,
+/// des chiffres ; sinon la navigation gravee sous les chiffres.
+fn pave_numerique(sc: u8, chiffres: bool) -> Option<(Key, u32)> {
+    let car = |c: u8| Some((Key::Char(c), c as u32));
+    let nav = |k: Key| Some((k, 0));
+    match sc {
+        0x37 => car(b'*'),
+        0x4a => car(b'-'),
+        0x4e => car(b'+'),
+        0x47 => if chiffres { car(b'7') } else { nav(Key::Home) },
+        0x48 => if chiffres { car(b'8') } else { nav(Key::Up) },
+        0x49 => if chiffres { car(b'9') } else { nav(Key::PageUp) },
+        0x4b => if chiffres { car(b'4') } else { nav(Key::Left) },
+        0x4c => if chiffres { car(b'5') } else { None },
+        0x4d => if chiffres { car(b'6') } else { nav(Key::Right) },
+        0x4f => if chiffres { car(b'1') } else { nav(Key::End) },
+        0x50 => if chiffres { car(b'2') } else { nav(Key::Down) },
+        0x51 => if chiffres { car(b'3') } else { nav(Key::PageDown) },
+        0x52 => if chiffres { car(b'0') } else { nav(Key::Insert) },
+        0x53 => if chiffres { car(b'.') } else { nav(Key::Delete) },
         _ => None,
     }
 }
@@ -225,6 +299,11 @@ pub struct EtatClavier {
     ctrl: bool,
     alt: bool,
     altgr: bool,
+    verr_maj: bool,
+    /// Verr.Num est ALLUME au demarrage : on note donc l'extinction.
+    verr_num_eteint: bool,
+    /// Accent d'une touche morte, en attente de sa lettre.
+    accent: Option<char>,
     /// Prefixe 0xE0 recu, second octet attendu.
     etendu_en_attente: bool,
     /// Touches physiquement enfoncees : 128 codes de base + 128 etendus.
@@ -238,9 +317,17 @@ impl EtatClavier {
             ctrl: false,
             alt: false,
             altgr: false,
+            verr_maj: false,
+            verr_num_eteint: false,
+            accent: None,
             etendu_en_attente: false,
             enfoncees: [0; 4],
         }
+    }
+
+    /// (Verr.Maj, Verr.Num), pour les voyants.
+    pub fn verrous(&self) -> (bool, bool) {
+        (self.verr_maj, !self.verr_num_eteint)
     }
 
     pub fn modificateurs(&self) -> Modificateurs {
@@ -306,13 +393,13 @@ impl EtatClavier {
 
         let repeat = self.marque(base, etendue, appui);
 
+        if !etendue && self.verrou_ou_touche_morte(base, appui, repeat) {
+            return None;
+        }
+
         let (logique, unicode) = if etendue {
-            // Le pave de navigation d'un clavier 104 touches. Le pave numerique
-            // porte les MEMES scancodes sans le prefixe 0xE0, mais sa
-            // signification depend de Verr.Num, que ce decodeur ne suit pas :
-            // le traiter ici ferait taper « 7 » a qui appuie sur Origine, ou
-            // l'inverse, une fois sur deux. Le bloc etendu, lui, ne veut dire
-            // qu'une chose.
+            // Le pave de navigation d'un clavier 104 touches : il ne veut dire
+            // qu'une chose, quel que soit Verr.Num.
             match base {
                 0x47 => (Key::Home, 0),
                 0x48 => (Key::Up, 0),
@@ -325,19 +412,31 @@ impl EtatClavier {
                 0x52 => (Key::Insert, 0),
                 // Suppr, et non Retour arriere : voir [`Key::Delete`].
                 0x53 => (Key::Delete, 0),
-                // Entree du pave numerique.
+                // Entree et « / » du pave numerique.
                 0x1c => (Key::Enter, 0),
+                0x35 => (Key::Char(b'/'), b'/' as u32),
                 _ => return None,
             }
         } else if let Some(numero) = touche_de_fonction(base) {
             (Key::Fonction(numero), numero as u32)
+        } else if let Some(touche) = pave_numerique(base, !self.verr_num_eteint && !self.shift) {
+            touche
         } else {
-            match scancode_to_char(base, self.shift, self.altgr)? {
+            match scancode_to_char(base, self.shift, self.altgr, self.verr_maj)? {
                 '\n' => (Key::Enter, 0),
                 '\x08' => (Key::Backspace, 0),
                 '\t' => (Key::Tab, 0),
                 '\x1b' => (Key::Other, 0),
-                c => (Key::Char(c as u8), c as u32),
+                c => {
+                    let c = match self.accent {
+                        Some(accent) if appui => {
+                            self.accent = None;
+                            compose(accent, c)
+                        }
+                        _ => c,
+                    };
+                    (Key::Char(repli_ascii(c)), c as u32)
+                }
             }
         };
 
@@ -350,5 +449,24 @@ impl EtatClavier {
             appui,
             repeat,
         })
+    }
+
+    /// Les touches qui ne changent qu'un etat : Verr.Maj, Verr.Num et la touche
+    /// morte. Rend vrai si la touche s'arrete ici.
+    fn verrou_ou_touche_morte(&mut self, base: u8, appui: bool, repeat: bool) -> bool {
+        // Les verrous basculent a l'appui, jamais sur une repetition.
+        let bascule = appui && !repeat;
+        match base {
+            0x3a => self.verr_maj ^= bascule,
+            0x45 => self.verr_num_eteint ^= bascule,
+            // La touche morte ne produit rien : elle modifie la suivante.
+            0x1a if !self.altgr => {
+                if appui {
+                    self.accent = Some(if self.shift { '¨' } else { '^' });
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 }

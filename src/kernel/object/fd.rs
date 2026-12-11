@@ -579,7 +579,8 @@ impl FileDesc {
     /// Le droit du nœud et le mode porte par le descripteur sont deux choses
     /// distinctes. Une projection partagee en ecriture exige les deux ; ce
     /// constructeur rend impossible l'oubli du second sur les surfaces et les
-    /// tampons anonymes crees par Bouchaud.
+    /// tampons anonymes crees par Bouchaud. La prise de reference peut
+    /// attendre une eviction. Construire le descripteur hors du verrou FdTable.
     pub fn fichier_partage_inscriptible(node: usize) -> Self {
         let mut desc = Self::new(FdKind::File(node));
         desc.flags = ACCES_LECTURE_ECRITURE;
@@ -867,6 +868,7 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
             // BOUCHAUD_OTA_ANNEAU3_V1 : l'etat d'autorite des mises a jour, pour
             // l'agent OTA en anneau 3 (lecture seule, regenere a chaque ouverture).
             "bouchaud/ota" => crate::kernel::update::ota::instantane(),
+            "bouchaud/systeme" => crate::kernel::etat_systeme::texte(),
             "self/maps" | "self/smaps" => carte_memoire(),
             // BOUCHAUD_VFS_MONTAGES_V1 : servis VIVANTS. L'instantane RAMFS
             // ecrit au demarrage annoncait la memoire libre du boot.
@@ -922,6 +924,7 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
             "bouchaud" => alloc::vec![
                 Entree::fichier("memoire"), Entree::fichier("ota"), Entree::fichier("appels"),
                 Entree::fichier("journal"), Entree::fichier("journal_octets"),
+                Entree::fichier("systeme"),
             ],
             pid if !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()) => {
                 let pid = pid.parse::<u32>().ok()?;
@@ -939,7 +942,7 @@ fn proc_meminfo() -> Vec<u8> {
     let (total_kb, libre_kb) = (total * 4, libres * 4);
     alloc::format!(
         "MemTotal:       {:>8} kB\nMemFree:        {:>8} kB\nMemAvailable:   {:>8} kB\nSwapTotal:             0 kB\nSwapFree:              0 kB\n",
-        total_kb, libre_kb, libre_kb
+        total_kb, libre_kb, libre_kb + crate::kernel::clean_page_cache::indice_recuperables() as u64 * 4
     ).into_bytes()
 }
 

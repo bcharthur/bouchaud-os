@@ -90,7 +90,7 @@ fn privileged_device(path: &str) -> bool {
 /// le noyau par l'application Journal ; servie a l'anneau 3, elle se reserve
 /// a qui porte `DEBUG` (le profil Systeme), comme `ptrace`.
 fn kernel_trace(path: &str) -> bool {
-    path == "/proc/bouchaud/journal"
+    path == "/proc/bouchaud/journal" || path == "/proc/bouchaud/systeme"
 }
 
 fn wants_write(flags: u32) -> bool {

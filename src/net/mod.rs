@@ -16,6 +16,8 @@
 
 // Couches OSI.
 /// Choix du resolveur DNS remis au navigateur, pur : voir `resolveur.rs`.
+pub mod wifi;
+pub mod bascule;
 pub mod resolveur;
 pub mod link;
 pub mod internet;
@@ -246,6 +248,15 @@ static BAIL_OBTENU: core::sync::atomic::AtomicBool =
 /// d'usine, puisque les deux peuvent porter les memes octets.
 pub fn bail_obtenu() -> bool {
     BAIL_OBTENU.load(core::sync::atomic::Ordering::Acquire)
+}
+
+/// BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : abandonne un bail expire -- l'adresse
+/// n'est plus a nous ; ni la pile normale ni le debugger ne doivent la garder.
+pub fn oublie_bail() {
+    unsafe { OUR_IP = [0, 0, 0, 0]; GW_IP = [0, 0, 0, 0]; DNS_IP = [0, 0, 0, 0]; GW_MAC = None; }
+    BAIL_OBTENU.store(false, core::sync::atomic::Ordering::Release);
+    oublie_identite_reseau();
+    oublie_voisins();
 }
 
 /// Applique une configuration reseau (ex. obtenue par DHCP). Invalide le cache ARP.
@@ -495,6 +506,9 @@ static mut NOM_RESEAU: [u8; NOM_RESEAU_MAX] = [0; NOM_RESEAU_MAX];
 static mut NOM_RESEAU_LEN: usize = 0;
 static mut MASQUE: Ipv4Addr = [0, 0, 0, 0];
 
+/// Le masque du bail courant (`0.0.0.0` inconnu).
+pub fn masque() -> Ipv4Addr { unsafe { MASQUE } }
+
 /// Retient ce que le bail DHCP a appris sur l'identite du reseau.
 pub fn pose_identite_reseau(domaine: &[u8], masque: Ipv4Addr) {
     unsafe {
@@ -739,10 +753,17 @@ fn veilleur_de_lien() -> ! {
     let mut attente_dhcp_ms = PERIODE_DHCP_MS;
     let mut prochaine_negociation_ms = 0u64;
     let mut prochain_fallback_ms = 0u64;
+    let mut prochain_renouvellement_ms = 0u64;
     loop {
         crate::kernel::task::sleep_ticks(
             crate::kernel::timer::ms_to_ticks(PERIODE_LIEN_MS),
         );
+        crate::drivers::iwx::pilote::entretien();
+        crate::drivers::radio_pilotage::surveille_la_liaison();
+        bascule::surveille();
+        if bascule::en_negociation() {
+            continue;
+        }
         let lien = e1000::link_up();
         verifie_la_reception();
         let etat = etat_demarrage();
@@ -826,6 +847,34 @@ fn veilleur_de_lien() -> ! {
         // Un vrai bail reste terminal. Le secours LAB, lui, continue a
         // demander DHCP toutes les 30 s : DHCP garde toujours la priorite.
         if matches!(etat, Demarrage::Pret) && !lab_ics_fallback_active() {
+            // BOUCHAUD_LAB_RESEAU_AUTONOME_V1 -- un bail n'est terminal que
+            // jusqu'a son echeance. Sur une box domestique, il expire (souvent
+            // 24 h) : passe T1, on le renouvelle (au plus une tentative par
+            // minute) ; a l'expiration sans renouvellement, la configuration
+            // est abandonnee et la decouverte reprend -- une adresse qui n'est
+            // plus a nous ne doit plus servir.
+            let (obtenu_ms, duree_s) = dhcp::bail_horodatage();
+            let Some((t1_ms, expiration_ms)) = dhcp::echeances_bail(duree_s) else { continue };
+            let maintenant = crate::kernel::timer::monotonic_ms();
+            let age = maintenant.saturating_sub(obtenu_ms);
+            if age < t1_ms || maintenant < prochain_renouvellement_ms {
+                continue;
+            }
+            prochain_renouvellement_ms = maintenant.saturating_add(60_000);
+            if dhcp::negocie_avant(BUDGET_DHCP_VEILLEUR_MS).is_some() {
+                crate::serial_println!("BOUCHAUD_DHCP_RENOUVELE age_s={} duree_s={}", age / 1000, duree_s);
+                crate::kernel::sysroot::refresh_resolver();
+                continue;
+            }
+            crate::serial_println!("BOUCHAUD_DHCP_RENOUVELLEMENT_ECHOUE age_s={} duree_s={}", age / 1000, duree_s);
+            if age >= expiration_ms {
+                crate::serial_println!("BOUCHAUD_DHCP_EXPIRE age_s={} duree_s={} consequence=decouverte", age / 1000, duree_s);
+                pose_le_verdict(Demarrage::SansBail);
+                oublie_bail();
+                crate::kernel::sysroot::refresh_resolver();
+                prochain_dhcp_ms = 0;
+                attente_dhcp_ms = PERIODE_DHCP_MS;
+            }
             continue;
         }
         let maintenant = crate::kernel::timer::monotonic_ms();
@@ -1859,6 +1908,12 @@ fn draine_verrouille() -> usize {
         DRAIN_TRAMES.fetch_add(1, OrdreCompteur::Relaxed);
         crate::net::chronologie::note(&crate::net::chronologie::RX_TRAMES);
         TRAMES_ROUTEES.fetch_add(1, OrdreCompteur::Relaxed);
+        // BOUCHAUD_NET_BASCULE_V1 : Internet est sur le Wi-Fi ; une trame du
+        // cable va au debugger seulement, jamais a la pile normale.
+        if e1000::derniere_trame_est_du_pilotage() {
+            let _ = crate::net::diag_distant::trie(&buf[..n]);
+            continue;
+        }
         route_trame(&buf[..n]);
     }
     if crate::net::rx_recuperation::verdict_du() {

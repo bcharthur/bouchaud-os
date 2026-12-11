@@ -26,3 +26,9 @@ pub const PAUSE_HID_OISIF_TICKS: u64 = 25;
 pub const fn ticks_apres_tour_hid(hid_servi: bool) -> u64 {
     if hid_servi { 1 } else { PAUSE_HID_OISIF_TICKS }
 }
+
+/// Codes d'achevement qui laissent un point de terminaison ARRETE (xHCI 1.2,
+/// section 4.8.3) : babble (3), erreur de transaction (4), refus STALL (6).
+pub const fn arrete_le_point(code: u32) -> bool {
+    matches!(code, 3 | 4 | 6)
+}

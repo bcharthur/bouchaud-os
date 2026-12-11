@@ -17,7 +17,7 @@
 //! le melange est fait par segment (`blend_rect_rgb`). L'interieur d'une
 //! fenetre opaque passe par `fill_rect_rgb`.
 
-use super::jetons as j;
+use alloc::vec::Vec;
 use crate::gui::framebuffer as fb;
 use crate::gui::windowing::Rect;
 
@@ -31,6 +31,7 @@ fn decoupe() -> Rect {
 /// contact) au plus leger. Decroissance quadratique : l'oeil lit une ombre
 /// lineaire comme un trait.
 pub fn ombre_douce(cadre: Rect, rayon: u32, etendue: u32, opacite_max: u8) {
+    let teinte = super::reglages::palette().ombre;
     let clip = decoupe();
     let opacite = |e: u32| -> u8 {
         let reste = etendue + 1 - e;
@@ -55,7 +56,7 @@ pub fn ombre_douce(cadre: Rect, rayon: u32, etendue: u32, opacite_max: u8) {
         .then(|| (cadre.y + rayon as i32, cadre.bottom() - rayon as i32))
         .filter(|(debut, fin)| fin > debut);
     let Some((bande_debut, bande_fin)) = bande else {
-        anneaux(cadre, rayon, etendue, &opacite, clip);
+        anneaux(cadre, rayon, etendue, &opacite, clip, teinte);
         return;
     };
     let lignes = |y0: i32, y1: i32| {
@@ -64,10 +65,10 @@ pub fn ombre_douce(cadre: Rect, rayon: u32, etendue: u32, opacite_max: u8) {
         (y1 > y0).then(|| Rect::new(clip.x, y0, clip.width, (y1 - y0) as u32))
     };
     if let Some(haut) = lignes(i32::MIN / 2, bande_debut) {
-        anneaux(cadre, rayon, etendue, &opacite, haut);
+        anneaux(cadre, rayon, etendue, &opacite, haut, teinte);
     }
     if let Some(bas) = lignes(bande_fin, i32::MAX / 2) {
-        anneaux(cadre, rayon, etendue, &opacite, bas);
+        anneaux(cadre, rayon, etendue, &opacite, bas, teinte);
     }
     let n = etendue as usize;
     let mut gauche = [0u8; RAMPE_MAX];
@@ -82,17 +83,18 @@ pub fn ombre_douce(cadre: Rect, rayon: u32, etendue: u32, opacite_max: u8) {
     let x_droite = cadre.right();
     for y in bande_debut.max(clip.y)..bande_fin.min(clip.bottom()) {
         if saut < n {
-            fb::melange_rampe((x_gauche + saut as i32) as usize, y as usize, j::OMBRE,
+            fb::melange_rampe((x_gauche + saut as i32) as usize, y as usize, teinte,
                 &gauche[saut..n]);
         }
         if x_droite >= 0 {
-            fb::melange_rampe(x_droite as usize, y as usize, j::OMBRE, &droite[..n]);
+            fb::melange_rampe(x_droite as usize, y as usize, teinte, &droite[..n]);
         }
     }
 }
 
 /// Les anneaux de l'ombre, un par un, bornes a `clip`.
-fn anneaux(cadre: Rect, rayon: u32, etendue: u32, opacite: &impl Fn(u32) -> u8, clip: Rect) {
+fn anneaux(cadre: Rect, rayon: u32, etendue: u32, opacite: &impl Fn(u32) -> u8, clip: Rect,
+    teinte: u32) {
     for e in 1..=etendue {
         let a = opacite(e);
         if a == 0 {
@@ -102,7 +104,7 @@ fn anneaux(cadre: Rect, rayon: u32, etendue: u32, opacite: &impl Fn(u32) -> u8, 
         crate::gui::graphics::spans_stroke_rounded_rect(anneau, rayon + e, 1, clip,
             |x, y, largeur| {
                 fb::blend_rect_rgb(x.max(0) as usize, y.max(0) as usize, largeur as usize,
-                    j::OMBRE, a)
+                    teinte, a)
             });
     }
 }
@@ -129,42 +131,206 @@ pub fn filet(cadre: Rect, rayon: u32, couleur: u32, opacite: u8) {
         });
 }
 
-/// Plaque de verre flottante (dock, menu) : ombre, verre, liseré, filet.
+// BOUCHAUD_ATELIER2_FLOU_V1
+//
+// FLOU D'ARRIERE-PLAN. Le verre ne se contente plus de teinter ce qui est
+// dessous : il le FLOUTE. Le compositeur repeint les calques inferieurs dans
+// la decoupe courante, puis le verre lit ces pixels dans le tampon arriere.
+// Pour que le resultat ne depende pas du decoupage, le gestionnaire de
+// fenetres etend tout degat qui touche une plaque de verre a la plaque entiere
+// (`Degats::etend_aux`) : la lecture reste ainsi dans la decoupe, et le flou ne
+// se melange jamais a la trame precedente.
+//
+// Deux passes de flou de boite par axe (somme glissante, O(1) par pixel et
+// par passe), sur trois canaux empaquetes. Tampon de travail reutilise.
+
+static TAMPON_FLOU: crate::kernel::sync::SpinLock<Vec<u32>> = crate::kernel::sync::SpinLock::new(Vec::new());
+/// Cache du flou (BOUCHAUD_ATELIER2_FLOU_CACHE_V1) : arriere-plan inchange => pas de recalcul.
+static CACHE_FLOU: crate::kernel::sync::SpinLock<super::flou::CacheFlou> = crate::kernel::sync::SpinLock::new(super::flou::CacheFlou::neuf());
+
+/// (succes, echecs) du cache du flou, pour la mesure.
+pub fn stats_cache_flou() -> (u64, u64) {
+    let c = CACHE_FLOU.lock();
+    (c.succes, c.echecs)
+}
+
+/// Floute l'arriere-plan de `cadre` (forme arrondie de rayon `rayon`), dans la
+/// decoupe courante, avec un flou de `flou` pixels.
+pub fn flou_arriere(cadre: Rect, rayon: u32, flou: usize) {
+    let (cx0, cy0, cx1, cy1) = fb::clip_rect();
+    let x0 = (cadre.x.max(0) as usize).max(cx0);
+    let y0 = (cadre.y.max(0) as usize).max(cy0);
+    let x1 = ((cadre.x as i64 + cadre.width as i64).max(0) as usize).min(cx1);
+    let y1 = ((cadre.y as i64 + cadre.height as i64).max(0) as usize).min(cy1);
+    if x1 <= x0 || y1 <= y0 { return; }
+    let (l, h) = (x1 - x0, y1 - y0);
+    let mut tampon = TAMPON_FLOU.lock();
+    tampon.clear();
+    tampon.resize(l * h, 0);
+    for y in 0..h {
+        let ligne = fb::ligne_mut(x0, y0 + y, l);
+        if ligne.len() < l { return; }
+        tampon[y * l..(y + 1) * l].copy_from_slice(&ligne[..l]);
+    }
+    CACHE_FLOU.lock().floute((x0, y0, l, h), &mut tampon, 4, (flou / 3).max(1));
+    let (bx0, by0) = (cadre.x as i64, cadre.y as i64);
+    let (bw, bh) = (cadre.width as i32, cadre.height as i32);
+    let r = (rayon as i32).min(bw / 2).min(bh / 2);
+    for y in 0..h {
+        let dy = (y0 + y) as i64 - by0;
+        let ligne_haut = dy as i32;
+        let ligne_bas = bh - 1 - dy as i32;
+        let retrait = super::flou::retrait_coin(r, ligne_haut.min(ligne_bas)) as i64;
+        let gauche = (bx0 + retrait).max(x0 as i64) as usize;
+        let droite = ((bx0 + bw as i64 - retrait).min(x1 as i64)).max(0) as usize;
+        if droite <= gauche { continue; }
+        let ligne = fb::ligne_mut(gauche, y0 + y, droite - gauche);
+        let n = ligne.len();
+        ligne.copy_from_slice(&tampon[y * l + (gauche - x0)..y * l + (gauche - x0) + n]);
+    }
+    fb::note_pixels_dessines((l * h) as u64);
+}
+
+/// Plaque de verre flottante (dock, menu, centre) : ombre, verre, liseré,
+/// filet -- aux couleurs de l'apparence courante.
 pub fn plaque_verre(cadre: Rect, rayon: u32, opacite: u8) {
-    ombre_douce(cadre, rayon, 8, j::OMBRE_FLOTTANT);
-    pave(cadre, rayon, j::VERRE, opacite);
+    let p = super::reglages::palette();
+    flou_arriere(cadre, rayon, 7);
+    ombre_douce(cadre, rayon, 8, p.ombre_flottant);
+    pave(cadre, rayon, p.verre, opacite);
     // Le liseré : la lumiere accroche le bord superieur. Une ligne, en retrait
     // des coins pour ne pas les deborder.
     let r = rayon as i32;
     let largeur = (cadre.width as i32 - 2 * r).max(0) as usize;
     fb::blend_rect_rgb((cadre.x + r).max(0) as usize, (cadre.y + 1).max(0) as usize,
-        largeur, j::VERRE, j::VERRE_LISERE);
-    filet(cadre, rayon, j::FILET, j::FILET_OPACITE);
+        largeur, p.lisere, p.lisere_opacite);
+    filet(cadre, rayon, p.filet, p.filet_opacite);
+}
+
+// BOUCHAUD_WACOS_VERRE_V1
+//
+// Portage de `rust-teste/comum/src/vidro.rs::borda` de WacOS (renzyxx), verre
+// « clair » en apparence sombre : un fil blanc faible tout autour (0,24), un
+// eclat sur le coin haut gauche et un plus faible sur le coin oppose, chacun
+// en degrade (1 a 0, 0,28 a 45 %, 0 au bout), sur deux anneaux d'un pixel
+// (0,85 puis 0,10). Direct2D est remplace par un contour peint segment par
+// segment.
+const ECLAT_AVANT: f32 = 0.42 * 0.75;
+const ECLAT_ARRIERE: f32 = 0.20 * 0.75;
+const FIL_AMBIANT: f32 = 0.24;
+
+fn degrade_eclat(t: f32) -> f32 {
+    if t <= 0.0 { 1.0 }
+    else if t < 0.45 { 1.0 - t / 0.45 * 0.72 }
+    else if t < 1.0 { 0.28 * (1.0 - (t - 0.45) / 0.55) }
+    else { 0.0 }
+}
+
+/// Le contour du verre WacOS sur la plaque `cadre`.
+pub fn lisere_wacos(cadre: Rect, rayon: u32) {
+    if cadre.width < 4 || cadre.height < 4 {
+        return;
+    }
+    let (w, h) = (cadre.width as f32, cadre.height as f32);
+    // `span` : jusqu'ou porte l'eclat de chaque coin ; `d = span / √2`.
+    let portee = (w.min(h) * 0.5 + w.max(h) * 0.18) * core::f32::consts::FRAC_1_SQRT_2;
+    let (gauche, haut) = (cadre.x as f32, cadre.y as f32);
+    let clip = decoupe();
+    for (anneau, force) in [(1u32, 0.85f32), (2, 0.10)] {
+        let interieur = Rect::new(cadre.x + anneau as i32, cadre.y + anneau as i32,
+            cadre.width.saturating_sub(2 * anneau), cadre.height.saturating_sub(2 * anneau));
+        crate::gui::graphics::spans_stroke_rounded_rect_aa(interieur,
+            rayon.saturating_sub(anneau), 1, clip, |x, y, largeur, couverture| {
+                for px in x..x + largeur as i32 {
+                    let (dx, dy) = (px as f32 - gauche, y as f32 - haut);
+                    let diagonale = core::f32::consts::FRAC_1_SQRT_2 / portee;
+                    let avant = degrade_eclat((dx + dy) * diagonale);
+                    let arriere = degrade_eclat((w - dx + h - dy) * diagonale);
+                    let ambiant = if anneau == 1 { FIL_AMBIANT } else { 0.0 };
+                    let a = 1.0 - (1.0 - ambiant)
+                        * (1.0 - force * ECLAT_AVANT * avant)
+                        * (1.0 - force * ECLAT_ARRIERE * arriere);
+                    let a = (a * couverture as f32) as u8;
+                    fb::blend_rect_rgb(px.max(0) as usize, y.max(0) as usize, 1, 0xffffff, a);
+                }
+            });
+    }
+}
+
+/// La plaque du Dock : flou, ombre, teinte et contour de WacOS.
+pub fn plaque_dock(cadre: Rect, rayon: u32) {
+    let p = super::reglages::palette();
+    flou_arriere(cadre, rayon, 12);
+    ombre_douce(cadre, rayon, 8, p.ombre_flottant);
+    pave(cadre, rayon, p.verre, p.verre_dock);
+    lisere_wacos(cadre, rayon);
+}
+
+/// BOUCHAUD_WACOS_BARRE_V1 : la barre du haut Tahoe de WacOS
+/// (`shell/src/menubar.rs`) -- un voile presque transparent sur le fond
+/// floute (0,06 0,06 0,07 a 18 % x 0,35 en sombre, blanc 26 % x 0,35 en
+/// clair) et un seul fil clair en bas (8 % ou 18 %).
+pub fn barre_wacos(largeur: usize, hauteur: usize) {
+    let sombre = super::reglages::apparence() == super::theme::Apparence::Sombre;
+    let (voile, a, fil) = if sombre { (0x0f0f12, 16, 20) } else { (0xffffff, 23, 46) };
+    flou_arriere(Rect::new(0, 0, largeur as u32, hauteur as u32), 0, 6);
+    for ligne in 0..hauteur {
+        fb::blend_rect_rgb(0, ligne, largeur, voile, a);
+    }
+    fb::blend_rect_rgb(0, hauteur.saturating_sub(1), largeur, 0xffffff, fil);
+}
+
+/// L'element ouvert de la barre : la capsule de verre de WacOS, en retrait de
+/// 2 px en haut et en bas (blanc 24 % et contour 18 % en sombre, 55 % et 45 %
+/// en clair).
+pub fn capsule_wacos(x: i32, largeur: i32, hauteur_barre: usize) {
+    let sombre = super::reglages::apparence() == super::theme::Apparence::Sombre;
+    let (fond, contour) = if sombre { (61, 46) } else { (140, 115) };
+    let h = (hauteur_barre as u32).saturating_sub(4);
+    let cadre = Rect::new(x + 1, 2, (largeur - 2).max(0) as u32, h);
+    pave(cadre, h / 2, 0xffffff, fond);
+    filet(cadre, h / 2, 0xffffff, contour);
 }
 
 /// Bande de verre pleine largeur (barre du haut) : verre + filet bas.
 pub fn bande_verre(x: usize, y: usize, largeur: usize, hauteur: usize, opacite: u8) {
+    let p = super::reglages::palette();
+    flou_arriere(Rect::new(x as i32, y as i32, largeur as u32, hauteur as u32), 0, 6);
     for ligne in 0..hauteur {
-        fb::blend_rect_rgb(x, y + ligne, largeur, j::VERRE, opacite);
+        fb::blend_rect_rgb(x, y + ligne, largeur, p.verre, opacite);
     }
-    fb::blend_rect_rgb(x, y + hauteur.saturating_sub(1), largeur, j::FILET, j::FILET_OPACITE);
+    fb::blend_rect_rgb(x, y + hauteur.saturating_sub(1), largeur, p.filet, p.filet_opacite);
 }
 
+/// BOUCHAUD_ATELIER2_OMBRE_PORTEE_V1 : decalage vertical de l'ombre « cle » des
+/// fenetres -- la lumiere vient du haut. Avec son etendue, elle reste dans le
+/// debord de `SHADOW_EXTENT` : bas = decalage + etendue = 8.
+const DECALAGE_OMBRE: i32 = 3;
+const ETENDUE_OMBRE_CLE: u32 = 5;
+
 /// Le corps d'une fenetre Atelier : ombre douce, surface, bordure.
+///
+/// L'ombre a deux couches : une ombre AMBIANTE legere sur `etendue` pixels
+/// tout autour, et une ombre CLE plus dense, decalee vers le bas. Les deux
+/// restent dans le debord annonce (`painted_bounds`) : rien de nouveau a
+/// invalider.
 ///
 /// `surface` est la couleur du CORPS : les applications natives peignent
 /// encore leur contenu pour une surface sombre, donc le corps garde
 /// `theme::COLOR_SURFACE` tant qu'elles ne sont pas passees a Atelier ; la
-/// barre de titre, peinte par-dessus, porte la matiere claire.
+/// barre de titre, peinte par-dessus, porte la matiere de l'apparence.
 ///
 /// `opaque` : zone que l'appelant repeindra opaque plus tard dans la trame
 /// (client ring 3) ; la surface ne l'ecrit pas, comme dans
 /// `paint_window_shape_spans` (BOUCHAUD_C13_PAS_DEUX_FOIS_LE_MEME_PIXEL_V1).
 pub fn fenetre(cadre: Rect, rayon: u32, etendue: u32, active: bool, surface: u32,
     opaque: Option<Rect>) {
+    let p = super::reglages::palette();
     let clip = decoupe();
-    ombre_douce(cadre, rayon, etendue,
-        if active { j::OMBRE_FENETRE_ACTIVE } else { j::OMBRE_FENETRE_INACTIVE });
+    let dense = if active { p.ombre_active } else { p.ombre_inactive };
+    ombre_douce(cadre, rayon, etendue, dense / 3);
+    let cle = Rect::new(cadre.x, cadre.y + DECALAGE_OMBRE, cadre.width, cadre.height);
+    ombre_douce(cle, rayon, ETENDUE_OMBRE_CLE.min(etendue), dense);
     crate::gui::graphics::spans_rounded_rect_aa_sauf(cadre, rayon, clip,
         opaque.unwrap_or(Rect::new(0, 0, 0, 0)),
         |x, y, largeur, couverture| {
@@ -174,6 +340,6 @@ pub fn fenetre(cadre: Rect, rayon: u32, etendue: u32, active: bool, surface: u32
     crate::gui::graphics::spans_stroke_rounded_rect_aa(cadre, rayon, 1, clip,
         |x, y, largeur, couverture| {
             fb::blend_rect_rgb(x.max(0) as usize, y.max(0) as usize, largeur as usize,
-                j::BORDURE_FENETRE, couverture)
+                p.bordure_fenetre, couverture)
         });
 }

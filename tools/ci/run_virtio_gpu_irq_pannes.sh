@@ -33,7 +33,12 @@ BOOT=${1:?usage: run_virtio_gpu_irq_pannes.sh BOOTIMAGE}
 SORTIE=${PANNES_SORTIE:-$PWD/virtio-irq-pannes}
 rm -rf "$SORTIE"
 mkdir -p "$SORTIE/scenario"
-printf 'gpu-irq on\ndesktop\n' > "$SORTIE/scenario/autorun"
+# Ce banc a besoin d'une CADENCE de presentations (les injections se declenchent
+# au fil des presents). Le bureau immobile ne recompose plus rien entre deux
+# minutes (BOUCHAUD_ATELIER2_REPOS_V1) : le banc demande donc le compteur de
+# trames a la seconde (BO_ATELIER_DIAGNOSTIC), c'est-a-dire la charge a 1 Hz
+# pour laquelle il est ecrit. Aucune assertion n'est changee.
+printf 'gpu-irq on\nexport BO_ATELIER_DIAGNOSTIC=1\ndesktop\n' > "$SORTIE/scenario/autorun"
 (cd tools/userland && IMAGE="$SORTIE/bureau.img" ./mkdisk.sh "$SORTIE/scenario" >/dev/null)
 LOG="$SORTIE/serie.log"
 : > "$LOG"

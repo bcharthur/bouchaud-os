@@ -159,6 +159,51 @@ pub enum Commande {
     /// (meme effet que `bo-update verifier`). N'installe rien par elle-meme :
     /// la politique, la signature et le consentement restent ceux de l'image.
     OtaVerifier,
+    /// BOUCHAUD_BRDP_PCI_V1 : l'inventaire PCI deja releve au demarrage
+    /// (identite, classe), en LECTURE : aucun acces de configuration de plus.
+    PciListe,
+    /// BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : le Trigkey prouve SON identite au
+    /// client (HMAC du jeton sur le nonce du client) -- un faux Trigkey peut
+    /// accepter un `hello`, pas produire cette preuve.
+    LabProuve { nonce: [u8; 32] },
+    /// BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : la source OTA de laboratoire (le
+    /// miroir du PC, qui change d'adresse). Reseau prive seulement ; la
+    /// signature, l'anti-retour et le A/B decident toujours de tout.
+    OtaSource { url: [u8; URL_SOURCE_MAX], len: u8 },
+    /// BOUCHAUD_NAVIGATEUR_URL_DISTANTE_V1 : relancer le navigateur sur une
+    /// URL (http, https, ou une page locale de /usr/share/ladybird). LAB
+    /// seulement (BRDP n'existe que dans une image construite avec le jeton
+    /// LAB), apres authentification. Une session navigateur ouverte n'est
+    /// JAMAIS remplacee sans `remplace=1` explicite.
+    NavigateurOuvre { url: [u8; URL_SOURCE_MAX], len: u8, remplace: bool },
+
+    // BOUCHAUD_RADIO_PILOTAGE_V1
+    /// Etat des radios et releve de la derniere action. Lecture seule.
+    RadioStatus,
+    /// Une action radio d'une liste FERMEE (`radio_pilotage::ACTIONS`), 1..=8.
+    RadioAction { n: u8 },
+    /// Reseau Wi-Fi a joindre. La PMK arrive voilee (`voile`), jamais le mot de passe.
+    WifiProvision { ssid: [u8; 32], longueur: u8, pmk_voilee: [u8; 32] },
+
+    // BOUCHAUD_LAB_OBSERVATION_V1
+    /// Capture le bureau, reduit `echelle` fois (1 a 4).
+    EcranCapture { echelle: u8 },
+    /// La capture prete : numero, dimensions, taille ; et l'etat du pointeur.
+    EcranEtat,
+    /// Une tranche de la capture (QOI).
+    EcranLit { start: u32, combien: u16 },
+    /// Pointeur synthetique : position, boutons, molette (128 = immobile).
+    Souris { x: u16, y: u16, boutons: u8, molette: u8 },
+    /// Un octet de scancode clavier synthetique.
+    Touche { code: u8 },
+    /// La chaine audio telle que le materiel la voit.
+    AudioEtat,
+    /// Registres du moteur d'affichage, en lecture.
+    DcnLit { segment: u8, offset: u32, combien: u8 },
+    /// Un registre AUDIO (liste bornee cote pilote).
+    DcnEcrit { segment: u8, offset: u32, valeur: u32 },
+    /// Un verbe au codec audio actif.
+    HdaVerbe { nid: u8, verbe: u32 },
 
     Quit,
 }
@@ -201,6 +246,7 @@ impl Commande {
             Commande::BrowserStart => 110,
             Commande::BrowserStop => 111,
             Commande::BrowserRestart => 112,
+            Commande::NavigateurOuvre { .. } => 113,
             Commande::ProcessKill { .. } => 120,
             Commande::ProcessKillTree { .. } => 121,
             // BOUCHAUD_LAB_PHYSIQUE_V1
@@ -208,6 +254,21 @@ impl Commande {
             Commande::UsbStatus => 96,
             Commande::BlackboxRelue => 97,
             Commande::OtaVerifier => 130,
+            Commande::RadioStatus => 140,
+            Commande::RadioAction { .. } => 141,
+            Commande::WifiProvision { .. } => 142,
+            Commande::LabProuve { .. } => 131,
+            Commande::OtaSource { .. } => 132,
+            Commande::PciListe => 133,
+            Commande::EcranCapture { .. } => 150,
+            Commande::EcranEtat => 151,
+            Commande::EcranLit { .. } => 152,
+            Commande::Souris { .. } => 153,
+            Commande::Touche { .. } => 154,
+            Commande::AudioEtat => 155,
+            Commande::DcnLit { .. } => 156,
+            Commande::DcnEcrit { .. } => 157,
+            Commande::HdaVerbe { .. } => 158,
         }
     }
 
@@ -215,13 +276,19 @@ impl Commande {
         matches!(self,
             Commande::SystemReboot | Commande::SystemShutdown |
             Commande::BrowserStart | Commande::BrowserStop | Commande::BrowserRestart |
+            Commande::NavigateurOuvre { .. } |
             Commande::ProcessKill { .. } | Commande::ProcessKillTree { .. } |
-            Commande::OtaVerifier)
+            Commande::OtaVerifier | Commande::OtaSource { .. } |
+            Commande::RadioAction { .. } | Commande::WifiProvision { .. } |
+            // Une capture et une entree synthetique sont des actes : audites.
+            Commande::EcranCapture { .. } | Commande::Souris { .. } | Commande::Touche { .. } |
+            Commande::DcnEcrit { .. } | Commande::HdaVerbe { .. })
     }
 
     pub fn cible_controle(&self) -> u64 {
         match self {
             Commande::ProcessKill { pid } | Commande::ProcessKillTree { pid } => *pid as u64,
+            Commande::RadioAction { n } => *n as u64,
             _ => 0,
         }
     }
@@ -233,6 +300,92 @@ impl Commande {
     pub fn avant_auth(&self) -> bool {
         matches!(self, Commande::Hello { .. })
     }
+}
+
+/// Nombre d'actions radio ; `radio_pilotage::ACTIONS` en a autant.
+pub const ACTIONS_RADIO: u8 = 11;
+
+/// Voile (ou devoile) une PMK : ou-exclusif avec HMAC(jeton, etiquette | nonce).
+/// La cle ne circule pas en clair sur le segment, et le voile change a chaque
+/// connexion. Le canal n'est pas chiffre par ailleurs.
+pub fn voile(jeton: &[u8], nonce: &[u8], pmk: &[u8; 32]) -> [u8; 32] {
+    const ETIQUETTE: &[u8] = b"bouchaud-wifi-pmk";
+    let mut m = [0u8; 17 + NONCE_LEN];
+    m[..17].copy_from_slice(ETIQUETTE);
+    let n = nonce.len().min(NONCE_LEN);
+    m[17..17 + n].copy_from_slice(&nonce[..n]);
+    let flux = sha256::hmac(jeton, &m[..17 + n]);
+    let mut r = *pmk;
+    for (o, f) in r.iter_mut().zip(flux.iter()) {
+        *o ^= f;
+    }
+    r
+}
+
+/// BOUCHAUD_NAVIGATEUR_URL_DISTANTE_V1 -- une URL que `browser open` peut
+/// faire ouvrir : `http://hote...` ou `https://hote...` (hote non vide), ou une
+/// page locale sous `file:///usr/share/ladybird/` sans `..`. Caracteres
+/// imprimables, sans espace, guillemet ni barre inverse ; au plus
+/// URL_SOURCE_MAX octets. Ni `javascript:`, ni `data:`, ni un autre fichier
+/// local. Pure.
+pub fn url_navigation_admise(url: &[u8]) -> bool {
+    if url.is_empty() || url.len() > URL_SOURCE_MAX
+        || !url.iter().all(|&b| b > 0x20 && b < 0x7F && b != b'"' && b != b'\\')
+    {
+        return false;
+    }
+    if let Some(local) = url.strip_prefix(b"file:///usr/share/ladybird/") {
+        return !local.is_empty() && !local.windows(2).any(|w| w == b"..");
+    }
+    let reste = if let Some(r) = url.strip_prefix(b"http://") { r }
+        else if let Some(r) = url.strip_prefix(b"https://") { r } else { return false };
+    matches!(reste.first(), Some(b) if b.is_ascii_alphanumeric())
+}
+
+/// Longueur maximale d'une source OTA de laboratoire.
+pub const URL_SOURCE_MAX: usize = 96;
+
+/// BOUCHAUD_LAB_RESEAU_AUTONOME_V1 -- une source de laboratoire admise :
+/// `http://` ou `https://`, puis une adresse IPv4 LITTERALE d'un reseau prive
+/// (10/8, 172.16/12, 192.168/16, 169.254/16), un port optionnel, un chemin
+/// optionnel ; caracteres imprimables, sans espace ni guillemet. Jamais un
+/// nom (pas de DNS a empoisonner), jamais une adresse publique. Pure.
+pub fn source_lab_admise(url: &[u8]) -> bool {
+    if url.is_empty() || url.len() > URL_SOURCE_MAX {
+        return false;
+    }
+    if !url.iter().all(|&b| b > 0x20 && b < 0x7F && b != b'"' && b != b'\\') {
+        return false;
+    }
+    let reste = if let Some(r) = url.strip_prefix(b"http://") { r }
+        else if let Some(r) = url.strip_prefix(b"https://") { r } else { return false };
+    let fin_hote = reste.iter().position(|&b| b == b':' || b == b'/').unwrap_or(reste.len());
+    let hote = &reste[..fin_hote];
+    let mut octets = [0u16; 4];
+    let mut n = 0;
+    for part in hote.split(|&b| b == b'.') {
+        if n == 4 || part.is_empty() || part.len() > 3 || !part.iter().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        octets[n] = part.iter().fold(0u16, |a, &b| a * 10 + (b - b'0') as u16);
+        if octets[n] > 255 {
+            return false;
+        }
+        n += 1;
+    }
+    if n != 4 {
+        return false;
+    }
+    let apres = &reste[fin_hote..];
+    if let Some(p) = apres.strip_prefix(b":") {
+        let fin_port = p.iter().position(|&b| b == b'/').unwrap_or(p.len());
+        let port = &p[..fin_port];
+        if port.is_empty() || port.len() > 5 || !port.iter().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+    }
+    let [a, b, _, _] = octets;
+    a == 10 || (a == 172 && (16..=31).contains(&b)) || (a == 192 && b == 168) || (a == 169 && b == 254)
 }
 
 /// Bornes du descripteur demandable. La carte en a soixante-quatre.
@@ -711,6 +864,22 @@ pub fn analyse(ligne: &[u8]) -> Result<Commande, Erreur> {
         b"browser start" => Ok(Commande::BrowserStart),
         b"browser stop" => Ok(Commande::BrowserStop),
         b"browser restart" => Ok(Commande::BrowserRestart),
+        b"browser open" => {
+            let Some(url) = champ_texte(ligne, "url") else {
+                return Err(Erreur::ArgumentManquant);
+            };
+            if !url_navigation_admise(url) {
+                return Err(Erreur::ArgumentInvalide);
+            }
+            let remplace = match lit_entier(ligne, "remplace") {
+                LectureEntier::Absent | LectureEntier::Valeur(0) => false,
+                LectureEntier::Valeur(1) => true,
+                _ => return Err(Erreur::ArgumentInvalide),
+            };
+            let mut copie = [0u8; URL_SOURCE_MAX];
+            copie[..url.len()].copy_from_slice(url);
+            Ok(Commande::NavigateurOuvre { url: copie, len: url.len() as u8, remplace })
+        }
         b"process kill" => {
             let pid = match lit_entier(ligne, "pid") {
                 LectureEntier::Absent => return Err(Erreur::ArgumentManquant),
@@ -734,10 +903,91 @@ pub fn analyse(ligne: &[u8]) -> Result<Commande, Erreur> {
         b"usb status" => Ok(Commande::UsbStatus),
         b"blackbox relue" => Ok(Commande::BlackboxRelue),
         b"ota verifier" => Ok(Commande::OtaVerifier),
+        // BOUCHAUD_RADIO_PILOTAGE_V1
+        b"radio status" => Ok(Commande::RadioStatus),
+        b"radio action" => match lit_entier(ligne, "n") {
+            LectureEntier::Absent => Err(Erreur::ArgumentManquant),
+            LectureEntier::Valeur(n) if (1..=ACTIONS_RADIO as u64).contains(&n) => Ok(Commande::RadioAction { n: n as u8 }),
+            _ => Err(Erreur::ArgumentInvalide),
+        },
+        b"wifi provision" => {
+            let (Some(s), Some(k)) = (champ_texte(ligne, "ssid"), champ_texte(ligne, "pmk")) else {
+                return Err(Erreur::ArgumentManquant);
+            };
+            let longueur = s.len() / 2;
+            let (mut ssid, mut pmk_voilee) = ([0u8; 32], [0u8; 32]);
+            if s.len() % 2 != 0 || !(1..=32).contains(&longueur)
+                || !hex_decode(s, &mut ssid[..longueur]) || !hex_decode(k, &mut pmk_voilee)
+            {
+                return Err(Erreur::ArgumentInvalide);
+            }
+            Ok(Commande::WifiProvision { ssid, longueur: longueur as u8, pmk_voilee })
+        }
+        b"pci list" => Ok(Commande::PciListe),
+        b"ecran capture" => Ok(Commande::EcranCapture {
+            echelle: entier_borne(ligne, "echelle", 1, 4)? as u8,
+        }),
+        b"ecran etat" => Ok(Commande::EcranEtat),
+        b"ecran lit" => Ok(Commande::EcranLit {
+            start: entier_borne(ligne, "start", 0, u32::MAX as u64)? as u32,
+            combien: entier_borne(ligne, "n", 1, SERIAL_READ_MAX as u64)? as u16,
+        }),
+        b"souris" => Ok(Commande::Souris {
+            x: entier_borne(ligne, "x", 0, 16383)? as u16,
+            y: entier_borne(ligne, "y", 0, 16383)? as u16,
+            boutons: entier_borne(ligne, "boutons", 0, 7)? as u8,
+            molette: entier_borne(ligne, "molette", 1, 255)? as u8,
+        }),
+        b"touche" => Ok(Commande::Touche { code: entier_borne(ligne, "code", 1, 255)? as u8 }),
+        b"audio etat" => Ok(Commande::AudioEtat),
+        b"dcn lit" => Ok(Commande::DcnLit {
+            segment: entier_borne(ligne, "segment", 1, 2)? as u8,
+            offset: entier_borne(ligne, "offset", 0, 0xffff)? as u32,
+            combien: entier_borne(ligne, "n", 1, 64)? as u8,
+        }),
+        b"dcn ecrit" => Ok(Commande::DcnEcrit {
+            segment: entier_borne(ligne, "segment", 1, 2)? as u8,
+            offset: entier_borne(ligne, "offset", 0, 0xffff)? as u32,
+            valeur: entier_borne(ligne, "valeur", 0, u32::MAX as u64)? as u32,
+        }),
+        b"hda verbe" => Ok(Commande::HdaVerbe {
+            nid: entier_borne(ligne, "nid", 0, 127)? as u8,
+            verbe: entier_borne(ligne, "verbe", 0, 0xf_ffff)? as u32,
+        }),
+        b"lab prouve" => {
+            let Some(hex) = champ_texte(ligne, "nonce") else {
+                return Err(Erreur::ArgumentManquant);
+            };
+            let mut nonce = [0u8; 32];
+            if !hex_decode(hex, &mut nonce) {
+                return Err(Erreur::ArgumentInvalide);
+            }
+            Ok(Commande::LabProuve { nonce })
+        }
+        b"ota source" => {
+            let Some(url) = champ_texte(ligne, "url") else {
+                return Err(Erreur::ArgumentManquant);
+            };
+            if !source_lab_admise(url) {
+                return Err(Erreur::ArgumentInvalide);
+            }
+            let mut copie = [0u8; URL_SOURCE_MAX];
+            copie[..url.len()].copy_from_slice(url);
+            Ok(Commande::OtaSource { url: copie, len: url.len() as u8 })
+        }
         b"quit" => Ok(Commande::Quit),
         // PAS DE REPLI SUR UN SHELL. Une commande inconnue est refusee, et
         // c'est tout : il n'y a rien derriere la liste blanche.
         _ => Err(Erreur::CommandeInconnue),
+    }
+}
+
+/// Un champ entier obligatoire, dans `min..=max`.
+fn entier_borne(ligne: &[u8], cle: &str, min: u64, max: u64) -> Result<u64, Erreur> {
+    match lit_entier(ligne, cle) {
+        LectureEntier::Absent => Err(Erreur::ArgumentManquant),
+        LectureEntier::Valeur(n) if (min..=max).contains(&n) => Ok(n),
+        _ => Err(Erreur::ArgumentInvalide),
     }
 }
 

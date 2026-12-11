@@ -1,7 +1,12 @@
 use super::{Point, Rect, WindowId};
 
 pub const TITLEBAR_HEIGHT: u32 = 32;
-pub const WINDOW_BUTTON_WIDTH: u32 = 40;
+/// BOUCHAUD_WACOS_FEUX_V1 : trois boutons a GAUCHE -- fermer, reduire,
+/// agrandir. WacOS, theme Tahoe (`janelas/src/mj1.rs::lights_layout`) : centres
+/// a 16, 39 et 62 px, rayon 7.
+pub const WINDOW_BUTTON_WIDTH: u32 = 23;
+/// Retrait de la premiere case : son centre tombe a 16 px du bord.
+pub const WINDOW_BUTTON_INSET: u32 = 5;
 pub const RESIZE_BORDER: u32 = 5;
 
 pub const WINDOW_CHROME: ChromeMetrics = ChromeMetrics {
@@ -27,21 +32,21 @@ pub fn titlebar_rect(window: Rect, metrics: ChromeMetrics) -> Rect {
     Rect::new(window.x, window.y, window.width, metrics.titlebar_height)
 }
 
-fn button_rect(window: Rect, metrics: ChromeMetrics, from_right: u32) -> Rect {
-    Rect::new(window.right() - (metrics.button_width * from_right) as i32,
+fn button_rect(window: Rect, metrics: ChromeMetrics, rang: u32) -> Rect {
+    Rect::new(window.x + (WINDOW_BUTTON_INSET + metrics.button_width * rang) as i32,
         window.y, metrics.button_width, metrics.titlebar_height)
 }
 
 pub fn close_button_rect(window: Rect, metrics: ChromeMetrics) -> Rect {
+    button_rect(window, metrics, 0)
+}
+
+pub fn minimize_button_rect(window: Rect, metrics: ChromeMetrics) -> Rect {
     button_rect(window, metrics, 1)
 }
 
 pub fn maximize_button_rect(window: Rect, metrics: ChromeMetrics) -> Rect {
     button_rect(window, metrics, 2)
-}
-
-pub fn minimize_button_rect(window: Rect, metrics: ChromeMetrics) -> Rect {
-    button_rect(window, metrics, 3)
 }
 
 /// Controls have priority over resize borders. A fixed-surface window passes
@@ -75,6 +80,13 @@ pub fn hit_test(window: Rect, point: Point, metrics: ChromeMetrics,
     }
     if titlebar_rect(window, metrics).contains(point) { HitRegion::Titlebar }
     else { HitRegion::Client }
+}
+
+/// BOUCHAUD_TITRE_CLIC_V1 : l'appui sur une barre de titre est-il devenu un
+/// glissement ? En dessous du seuil du double-clic, c'est un clic : une fenetre
+/// agrandie reste agrandie, et le bord de l'ecran n'aimante rien.
+pub fn tire_assez(depart: (i32, i32), actuel: (i32, i32)) -> bool {
+    (actuel.0 - depart.0).abs().max((actuel.1 - depart.1).abs()) > DoubleClickDetector::MAX_DISTANCE
 }
 
 /// Monotonic-time double click recognizer, independent from frame scheduling.

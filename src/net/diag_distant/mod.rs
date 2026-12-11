@@ -30,6 +30,8 @@
 
 pub mod adresse;
 pub mod brdp;
+pub mod observation;
+pub mod qoi;
 pub mod politique;
 pub mod reponses;
 pub mod serveur;
@@ -156,10 +158,91 @@ pub fn mac() -> [u8; 6] {
     ]
 }
 
+/// `(prefixe, passerelle)` du bail, pour que le debugger joigne le PC
+/// (meme sous-reseau, ou au-dela de la passerelle). `None` sans bail ;
+/// masque inconnu : /32 et la passerelle, jamais un prefixe suppose.
+pub fn reseau_bail() -> Option<(u8, [u8; 4])> {
+    if ip_bail() == [0, 0, 0, 0] {
+        return None;
+    }
+    let (masque, passerelle) = if BAIL_FIGE.load(Ordering::Acquire) != 0 {
+        let m = MASQUE_PASSERELLE_FIGES.load(Ordering::Relaxed);
+        (((m >> 32) as u32).to_be_bytes(), (m as u32).to_be_bytes())
+    } else {
+        (crate::net::masque(), crate::net::gateway())
+    };
+    let prefixe = crate::net::dhcp::options::longueur_prefixe(masque).unwrap_or(32);
+    Some((prefixe as u8, passerelle))
+}
+
+static BAIL_FIGE: AtomicU64 = AtomicU64::new(0);
+static MASQUE_PASSERELLE_FIGES: AtomicU64 = AtomicU64::new(0);
+
+/// BOUCHAUD_NET_BASCULE_V1 : la pile normale part sur le Wi-Fi et va changer
+/// d'adresse ; le pilotage garde le bail filaire.
+pub fn fige_bail(ip: [u8; 4], masque: [u8; 4], passerelle: [u8; 4]) {
+    let m = (u32::from_be_bytes(masque) as u64) << 32 | u32::from_be_bytes(passerelle) as u64;
+    MASQUE_PASSERELLE_FIGES.store(m, Ordering::Relaxed);
+    BAIL_FIGE.store(u32::from_be_bytes(ip) as u64, Ordering::Release);
+}
+
+pub fn libere_bail() {
+    BAIL_FIGE.store(0, Ordering::Release);
+}
+
+/// BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : l'adresse du bail DHCP en cours, ou
+/// `[0; 4]`. Jamais une adresse de repli compilee : un bail reel seulement.
+pub fn ip_bail() -> [u8; 4] {
+    let fige = BAIL_FIGE.load(Ordering::Acquire);
+    if fige != 0 {
+        return (fige as u32).to_be_bytes();
+    }
+    if crate::net::bail_obtenu() { crate::net::our_ip() } else { [0, 0, 0, 0] }
+}
+
+const PAIRS: usize = 4;
+#[allow(clippy::declare_interior_mutable_const)]
+const ZERO: AtomicU64 = AtomicU64::new(0);
+static PAIR_MAC: [AtomicU64; PAIRS] = [ZERO; PAIRS];
+static PAIR_IP: [AtomicU64; PAIRS] = [ZERO; PAIRS];
+static PAIR_DST: [AtomicU64; PAIRS] = [ZERO; PAIRS];
+static PAIR_SUIVANT: AtomicU64 = AtomicU64::new(0);
+static CLIENT_MAC: AtomicU64 = AtomicU64::new(0);
+static CLIENT_IP: AtomicU64 = AtomicU64::new(0);
+static CLIENT_DST: AtomicU64 = AtomicU64::new(0);
+
+/// Le pair `ip` de la connexion courante vient de prouver le jeton.
+pub fn note_client_authentifie(ip: [u8; 4]) {
+    let ip = u32::from_be_bytes(ip) as u64;
+    if ip == 0 {
+        return;
+    }
+    let Some(i) = (0..PAIRS).find(|&i| PAIR_IP[i].load(Ordering::Acquire) == ip) else { return };
+    CLIENT_MAC.store(PAIR_MAC[i].load(Ordering::Relaxed), Ordering::Relaxed);
+    CLIENT_DST.store(PAIR_DST[i].load(Ordering::Relaxed), Ordering::Relaxed);
+    CLIENT_IP.store(ip, Ordering::Release);
+}
+
+/// `(mac, ip du client, notre adresse qu'il a visee)` du dernier client
+/// authentifie, si la machine l'a encore (adresse visee toujours a nous).
+pub fn client_authentifie() -> Option<([u8; 6], [u8; 4], [u8; 4])> {
+    let client = CLIENT_IP.load(Ordering::Acquire) as u32;
+    if client == 0 {
+        return None;
+    }
+    let dst = (CLIENT_DST.load(Ordering::Relaxed) as u32).to_be_bytes();
+    if dst != ip() && dst != ip_bail() {
+        return None;
+    }
+    let m = CLIENT_MAC.load(Ordering::Relaxed).to_le_bytes();
+    Some(([m[0], m[1], m[2], m[3], m[4], m[5]], client.to_be_bytes(), dst))
+}
+
 /// La configuration du tri, telle qu'elle est en ce moment.
 pub fn config() -> tri::Config {
     tri::Config {
         ip_diagnostic: ip(),
+        ip_bail: ip_bail(),
         mac: mac(),
         port_brdp: PORT_BRDP,
         port_telemetrie: PORT_TELEMETRIE,
@@ -191,7 +274,23 @@ pub fn trie(trame: &[u8]) -> tri::Verdict {
             JETEES.fetch_add(1, Ordering::Relaxed);
         }
     }
-    if verdict.pour_diagnostic() {
+    // BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : qui parle au debugger, et par quelle
+    // MAC. Une petite table (ip -> mac, adresse visee) apprise des trames TCP
+    // 2222 ; a l'authentification, le serveur designe SON pair (point de
+    // connexion smoltcp) : une trame d'un tiers ne peut pas detourner les
+    // evenements. La telemetrie lui ecrit ensuite en unicast, SANS ARP.
+    if verdict.motif == tri::Motif::TcpBrdp && trame.len() >= 34 {
+        let mut mac = [0u8; 8];
+        mac[..6].copy_from_slice(&trame[6..12]);
+        let ip = u32::from_be_bytes([trame[26], trame[27], trame[28], trame[29]]) as u64;
+        let dst = u32::from_be_bytes([trame[30], trame[31], trame[32], trame[33]]) as u64;
+        let i = (0..PAIRS).find(|&i| PAIR_IP[i].load(Ordering::Relaxed) == ip)
+            .unwrap_or_else(|| (PAIR_SUIVANT.fetch_add(1, Ordering::Relaxed) as usize) % PAIRS);
+        PAIR_MAC[i].store(u64::from_le_bytes(mac), Ordering::Relaxed);
+        PAIR_DST[i].store(dst, Ordering::Relaxed);
+        PAIR_IP[i].store(ip, Ordering::Release);
+    }
+    if verdict.a_mettre_en_file(serveur::arme()) {
         match verdict.motif {
             tri::Motif::ArpDiagnostic => { ARP_LAB.fetch_add(1, Ordering::Relaxed); }
             tri::Motif::IcmpDiagnostic => { ICMP_LAB.fetch_add(1, Ordering::Relaxed); }

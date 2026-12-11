@@ -5,7 +5,7 @@
 //! Chaque icone est une tuile Atelier -- carre arrondi en degrade, glyphe
 //! Lucide (ISC) -- ecrite en SVG dans `assets/atelier/sources/apps/` par
 //! `tools/assets/fabrique-atelier.py`, puis RENDUE par resvg a chaque taille
-//! posee (18, 40, 56 px). Rien n'est dessine ici : ce module choisit le PNG de
+//! posee (18, 48, 56, 72 px). Rien n'est dessine ici : ce module choisit le PNG de
 //! la bonne taille, le decode une fois, et le recopie.
 //!
 //! Les anciennes icones (disques et rectangles, puis PNG reduits a la volee,
@@ -30,17 +30,22 @@ pub const TAILLE_BUREAU: usize = 56;
 /// Cote d'une icone dans une barre ou un menu.
 pub const TAILLE_PETITE: usize = 18;
 /// Cote d'une icone dans le dock Atelier (`atelier::dock::ICONE`).
-pub const TAILLE_DOCK: usize = 40;
+pub const TAILLE_DOCK: usize = 64;
+/// Cote d'une icone du dock agrandie au maximum (`atelier::dock::ICONE_MAX`).
+pub const TAILLE_DOCK_MAX: usize = 104;
 
 /// Tailles fabriquees, dans l'ordre des colonnes de `SOURCES`.
-const TAILLES: [usize; 3] = [TAILLE_PETITE, TAILLE_DOCK, TAILLE_BUREAU];
+const TAILLES: [usize; 6] = [TAILLE_PETITE, 48, TAILLE_BUREAU, TAILLE_DOCK, 72, TAILLE_DOCK_MAX];
 
 macro_rules! tuile {
     ($nom:literal) => {
         [
             include_bytes!(concat!("../assets/atelier/apps/", $nom, "-18.png")).as_slice(),
-            include_bytes!(concat!("../assets/atelier/apps/", $nom, "-40.png")).as_slice(),
+            include_bytes!(concat!("../assets/atelier/apps/", $nom, "-48.png")).as_slice(),
             include_bytes!(concat!("../assets/atelier/apps/", $nom, "-56.png")).as_slice(),
+            include_bytes!(concat!("../assets/atelier/apps/", $nom, "-64.png")).as_slice(),
+            include_bytes!(concat!("../assets/atelier/apps/", $nom, "-72.png")).as_slice(),
+            include_bytes!(concat!("../assets/atelier/apps/", $nom, "-104.png")).as_slice(),
         ]
     };
 }
@@ -48,7 +53,7 @@ macro_rules! tuile {
 /// Les tuiles dans leur ordre propre (INDEPENDANT de `window::ICONS`).
 /// Le bureau comme le dock doivent utiliser `pour_kind` / `pour_app`, jamais
 /// le rang d'une icone de bureau : l'index 8 est Moniteur, 11 est DOOM.
-const SOURCES: [[&[u8]; 3]; 12] = [
+const SOURCES: [[&[u8]; 6]; 13] = [
     tuile!("navigateur"),
     tuile!("calculatrice"),
     tuile!("terminal"),
@@ -61,12 +66,15 @@ const SOURCES: [[&[u8]; 3]; 12] = [
     tuile!("journal"),
     tuile!("parametres"),
     tuile!("doom"),
+    tuile!("lanceur"),
 ];
 
 pub const NOMBRE: usize = SOURCES.len();
 
 /// Indice de la tuile Parametres (pas encore d'application).
 pub const PARAMETRES: usize = 10;
+/// Indice de la tuile du lanceur d'applications (cellule du Dock).
+pub const LANCEUR: usize = 12;
 
 /// Une icone prete a poser : `cote x cote` pixels `0xAARRGGBB`.
 struct Prete {
@@ -93,22 +101,34 @@ fn prepare(index: usize, cote: usize) -> Option<&'static Prete> {
         if let Some(i) = cache.iter().position(|p| p.index == index && p.cote == cote) {
             return cache.get(i);
         }
-        let pixels = match octets(index, cote) {
+        let pixels = match depuis_disque(index, cote).or_else(|| octets(index, cote).map(|o| o.to_vec())) {
             Some(png) => {
-                let image = crate::gui::png::decode(png)?;
+                let image = crate::gui::png::decode(&png)?;
                 if image.largeur != cote || image.hauteur != cote {
                     return None;
                 }
                 image.pixels
             }
             None => {
-                let grande = crate::gui::png::decode(SOURCES[index][TAILLES.len() - 1])?;
+                let grande = match depuis_disque(index, TAILLE_DOCK_MAX) {
+                    Some(png) => crate::gui::png::decode(&png)?,
+                    None => crate::gui::png::decode(SOURCES[index][TAILLES.len() - 1])?,
+                };
                 reduit(&grande, cote)
             }
         };
         cache.push(Prete { index, cote, pixels });
         cache.last()
     }
+}
+
+/// BOUCHAUD_WACOS_ICONES_V1 : l'icone d'origine de WacOS, si le systeme la
+/// porte (`userland/apps/wacos/prepare_icones.sh`) ; sinon la tuile d'Atelier.
+fn depuis_disque(index: usize, cote: usize) -> Option<Vec<u8>> {
+    let chemin = alloc::format!("/usr/share/wacos/icones/dock/{}-{}.png", index, cote);
+    let fs = crate::fs::ramfs::fs();
+    let noeud = fs.resolve(&chemin, 0)?;
+    Some(fs.nodes[noeud].content.clone())
 }
 
 /// Moyenne par blocs, sur l'alpha premultiplie (taille non fabriquee).
@@ -204,6 +224,9 @@ pub fn pour_app(app: &crate::gui::window::App) -> Option<usize> {
         App::Application { client } => match client.image.as_str() {
             crate::gui::window_manager::CHEMIN_NOTES => 6,
             crate::gui::window_manager::CHEMIN_JOURNAL => 9,
+            crate::gui::window_manager::CHEMIN_CALCULATRICE => 1,
+            crate::gui::window_manager::CHEMIN_MONITEUR => 8,
+            crate::gui::window_manager::CHEMIN_REGLAGES => 5,
             _ => return None,
         },
         App::Navigateur { .. } => 0,

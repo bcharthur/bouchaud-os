@@ -1,0 +1,1 @@
+https://github.com/sammycage/plutovg commit 557a81886f082cd57532cab0a9880e8393ecf52c (MIT ; FTL.TXT pour le rasteriseur issu de FreeType)

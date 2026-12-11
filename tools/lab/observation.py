@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Les yeux et les mains du laboratoire : ecran, souris, clavier, audio du
+Trigkey, par BRDP authentifie. S'emploie par `bplab.py ecran|clic|glisse|
+touche|texte|audio`, ou en bibliotheque pour ecrire un scenario.
+
+Les entrees sont SYNTHETIQUES : elles prouvent le bureau et les applications,
+pas les peripheriques USB. La vraie souris de l'utilisateur les coupe (10 s).
+"""
+
+from __future__ import annotations
+
+import binascii
+import struct
+import time
+import zlib
+from pathlib import Path
+
+TRANCHE = 1536
+
+
+class UtilisateurActif(RuntimeError):
+    """L'utilisateur se sert de la machine : le pilotage lui laisse la main."""
+
+
+def ordre(client, nom: str, **champs) -> dict:
+    client._envoie({"cmd": nom, **champs})
+    r = client._lecteur.objet()
+    if not r.get("ok"):
+        raise RuntimeError(f"{nom} : {r.get('error')}")
+    return r
+
+
+# --- Ecran -------------------------------------------------------------------
+
+def decode_qoi(d: bytes) -> tuple[int, int, bytearray]:
+    """(largeur, hauteur, pixels RVB)."""
+    if d[:4] != b"qoif":
+        raise ValueError("pas une image QOI")
+    l, h = struct.unpack(">II", d[4:12])
+    total = l * h * 3
+    sortie = bytearray(total)
+    vus = [(0, 0, 0, 0)] * 64
+    r = v = b = 0
+    i, o = 14, 0
+    while o < total:
+        c = d[i]
+        i += 1
+        serie = 1
+        if c == 0xFE:
+            r, v, b = d[i], d[i + 1], d[i + 2]
+            i += 3
+        elif c >> 6 == 0:
+            r, v, b, _ = vus[c]
+        elif c >> 6 == 1:
+            r = (r + ((c >> 4) & 3) - 2) & 255
+            v = (v + ((c >> 2) & 3) - 2) & 255
+            b = (b + (c & 3) - 2) & 255
+        elif c >> 6 == 2:
+            dv = (c & 63) - 32
+            e = d[i]
+            i += 1
+            r = (r + dv + (e >> 4) - 8) & 255
+            v = (v + dv) & 255
+            b = (b + dv + (e & 15) - 8) & 255
+        else:
+            serie = (c & 63) + 1
+        vus[(r * 3 + v * 5 + b * 7 + 255 * 11) % 64] = (r, v, b, 255)
+        sortie[o:o + 3 * serie] = bytes((r, v, b)) * serie
+        o += 3 * serie
+    return l, h, sortie
+
+
+def ecrit_png(chemin: Path, l: int, h: int, rvb: bytes) -> None:
+    def bloc(nom: bytes, donnees: bytes) -> bytes:
+        return struct.pack(">I", len(donnees)) + nom + donnees + struct.pack(">I", zlib.crc32(nom + donnees))
+
+    lignes = b"".join(b"\x00" + bytes(rvb[y * l * 3:(y + 1) * l * 3]) for y in range(h))
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    chemin.write_bytes(b"\x89PNG\r\n\x1a\n" + bloc(b"IHDR", struct.pack(">IIBBBBB", l, h, 8, 2, 0, 0, 0))
+                       + bloc(b"IDAT", zlib.compress(lignes, 6)) + bloc(b"IEND", b""))
+
+
+def capture(client, chemin: Path, echelle: int = 2) -> dict:
+    """Une capture du bureau en PNG ; rend ses mesures."""
+    t0 = time.monotonic()
+    voulue = ordre(client, "ecran capture", echelle=echelle)["sequence"]
+    while True:
+        etat = ordre(client, "ecran etat")
+        if etat["sequence"] >= voulue:
+            break
+        if time.monotonic() - t0 > 15:
+            raise RuntimeError("capture jamais prete (bureau fige ?)")
+        time.sleep(0.05)
+    donnees = bytearray()
+    while len(donnees) < etat["octets"]:
+        r = ordre(client, "ecran lit", start=len(donnees), n=TRANCHE)
+        morceau = binascii.unhexlify(r["data_hex"])
+        if not morceau:
+            raise RuntimeError("capture tronquee")
+        donnees += morceau
+    l, h, rvb = decode_qoi(bytes(donnees))
+    ecrit_png(chemin, l, h, rvb)
+    return {**etat, "fichier": str(chemin), "transfert_s": round(time.monotonic() - t0, 2)}
+
+
+# --- Souris et clavier -------------------------------------------------------
+
+def pointeur(client, x: int, y: int, boutons: int = 0, molette: int = 0) -> None:
+    if not ordre(client, "souris", x=x, y=y, boutons=boutons, molette=128 + molette)["accepted"]:
+        raise UtilisateurActif("la souris reelle a bouge il y a moins de 10 s")
+
+
+def clic(client, x: int, y: int, bouton: int = 1, fois: int = 1) -> None:
+    pointeur(client, x, y)
+    time.sleep(0.15)
+    for _ in range(fois):
+        pointeur(client, x, y, bouton)
+        time.sleep(0.08)
+        pointeur(client, x, y)
+        time.sleep(0.08)
+
+
+def glisse(client, x1: int, y1: int, x2: int, y2: int, pas: int = 20, duree: float = 0.5) -> None:
+    pointeur(client, x1, y1)
+    time.sleep(0.1)
+    for i in range(pas + 1):
+        pointeur(client, x1 + (x2 - x1) * i // pas, y1 + (y2 - y1) * i // pas, 1)
+        time.sleep(duree / pas)
+    pointeur(client, x2, y2)
+
+
+TOUCHES = {
+    "echap": [0x01], "retour": [0x0E], "tab": [0x0F], "entree": [0x1C], "ctrl": [0x1D],
+    "maj": [0x2A], "alt": [0x38], "espace": [0x39], "super": [0xE0, 0x5B],
+    "haut": [0xE0, 0x48], "bas": [0xE0, 0x50], "gauche": [0xE0, 0x4B], "droite": [0xE0, 0x4D],
+    "f5": [0x3F], "f11": [0x57],
+}
+# Disposition AZERTY : (scancode, avec Maj).
+LETTRES = dict(zip("azertyuiop", range(0x10, 0x1A)))
+LETTRES.update(zip("qsdfghjklm", range(0x1E, 0x28)))
+LETTRES.update(zip("wxcvbn,;:", range(0x2C, 0x35)))
+CARACTERES = {c: (sc, False) for c, sc in LETTRES.items()}
+CARACTERES.update({c.upper(): (sc, True) for c, sc in LETTRES.items() if c.isalpha()})
+CARACTERES.update({c: (sc, True) for c, sc in zip("1234567890", range(0x02, 0x0C))})
+CARACTERES.update({" ": (0x39, False), "-": (0x07, False), "_": (0x09, False),
+                   ".": (0x33, True), "/": (0x34, True), "\n": (0x1C, False)})
+
+
+def _octets(client, codes: list[int], relache: bool) -> None:
+    for c in codes:
+        code = c | 0x80 if relache and c != 0xE0 else c
+        if not ordre(client, "touche", code=code)["accepted"]:
+            raise UtilisateurActif("la souris reelle a bouge il y a moins de 10 s")
+
+
+def combinaison(client, noms: str) -> None:
+    """« ctrl+espace », « entree », « a »."""
+    suite = []
+    for nom in noms.split("+"):
+        if nom in TOUCHES:
+            suite.append(TOUCHES[nom])
+        elif nom in CARACTERES:
+            suite.append([CARACTERES[nom][0]])
+        else:
+            raise ValueError(f"touche inconnue : {nom}")
+    try:
+        for codes in suite:
+            _octets(client, codes, False)
+            time.sleep(0.03)
+    finally:
+        for codes in reversed(suite):
+            _octets(client, codes, True)
+
+
+def texte(client, chaine: str) -> None:
+    for c in chaine:
+        if c not in CARACTERES:
+            raise ValueError(f"caractere non saisissable : {c!r}")
+        sc, maj = CARACTERES[c]
+        if maj:
+            _octets(client, [0x2A], False)
+        _octets(client, [sc], False)
+        _octets(client, [sc], True)
+        if maj:
+            _octets(client, [0x2A], True)
+        time.sleep(0.03)
