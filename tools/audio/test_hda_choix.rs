@@ -15,10 +15,23 @@ const DETECTE: u32 = 1 << 2;
 const HDMI: u32 = 1 << 7;
 
 #[test]
-fn une_broche_hdmi_n_est_jamais_choisie() {
-    let hdmi = broche(0, 5, SORTIE | DETECTE | HDMI, true);
-    assert_eq!(genre(hdmi), Genre::Numerique);
-    assert_eq!(note(hdmi), None);
+fn une_broche_hdmi_sans_ecran_audio_n_est_jamais_choisie() {
+    // Tant que l'affichage n'a pas ouvert sa voie audio, la broche ne signale
+    // rien : y envoyer le son le ferait disparaitre.
+    let muette = broche(0, 5, SORTIE | DETECTE | HDMI, false);
+    assert_eq!(genre(muette), Genre::Numerique);
+    assert_eq!(note(muette), None);
+    assert_eq!(note(broche(0, 5, SORTIE | HDMI, true)), None);
+}
+
+#[test]
+fn l_ecran_passe_apres_une_prise_occupee_et_avant_une_prise_vide() {
+    let ecran = note(broche(0, 5, SORTIE | DETECTE | HDMI, true)).unwrap();
+    let casque_branche = note(broche(0, 2, SORTIE | DETECTE, true)).unwrap();
+    let casque_vide = note(broche(0, 2, SORTIE | DETECTE, false)).unwrap();
+    let ligne_muette = note(broche(0, 0, SORTIE, false)).unwrap();
+    assert!(casque_branche < ecran);
+    assert!(ecran < casque_vide && ecran < ligne_muette);
 }
 
 #[test]

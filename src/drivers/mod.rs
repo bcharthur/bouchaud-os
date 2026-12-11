@@ -13,8 +13,8 @@ pub mod hda;
 pub mod son_test;
 #[path = "audio/hda_choix.rs"]
 pub mod hda_choix;
-#[path = "display/dcn_audio_sonde.rs"]
-pub mod dcn_audio_sonde;
+#[path = "display/dcn_audio.rs"]
+pub mod dcn_audio;
 pub mod bluetooth;
 #[path = "audio/ac97_position.rs"]
 pub mod ac97_position;

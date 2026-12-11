@@ -72,6 +72,8 @@ const V_POWER: u32 = 0x705;
 const V_STREAM: u32 = 0x706;
 const V_PIN_CTL: u32 = 0x707;
 const V_EAPD: u32 = 0x70C;
+/// Convertisseur numerique : bit 0, emission activee.
+const V_NUMERIQUE: u32 = 0x70D;
 const V_PIN_CONFIG: u32 = 0xF1C;
 const V_PIN_SENSE: u32 = 0xF09;
 // Verbes a 4 bits et charge de 16 bits.
@@ -467,7 +469,7 @@ impl Hda {
             self.ferme_commandes();
         }
         let Some((_, rang, mmio, codec, broche)) = meilleur else {
-            dmesg::log("hda: aucune sortie analogique reliee a un DAC");
+            dmesg::log("hda: aucune sortie utilisable reliee a un DAC");
             return false;
         };
         let dev = controleurs[rang];
@@ -517,6 +519,10 @@ impl Hda {
             }
         }
         self.applique_volume();
+        // Sortie numerique : le convertisseur doit etre mis en mode numerique.
+        if self.param(broche, P_CAPS_BROCHE) & ((1 << 7) | (1 << 24)) != 0 {
+            self.v12(dac, V_NUMERIQUE, 0x01);
+        }
         // Broche : sortie active (casque : amplificateur actif), EAPD si present.
         let ctl = if peripherique == 2 { 0xC0 } else { 0x40 };
         self.v12(broche, V_PIN_CTL, ctl);
@@ -689,7 +695,13 @@ impl Hda {
             if t >= trames_source {
                 break;
             }
-            let (g, d) = self.lit_trame(donnees, t * par_trame);
+            let (mut g, mut d) = self.lit_trame(donnees, t * par_trame);
+            // Sans amplificateur dans le codec (HDMI), le volume se regle ici.
+            if self.pas_volume == 0 {
+                let v = if self.muet { 0 } else { self.volume as i32 };
+                g = (g as i32 * v / 100) as i16;
+                d = (d as i32 * v / 100) as i16;
+            }
             let off = ((self.ecrit_abs % OCTETS_ANNEAU as u64) as usize) + ecrites * OCTETS_PAR_TRAME;
             let off = off % OCTETS_ANNEAU;
             write_volatile(self.anneau.add(off) as *mut i16, g);
@@ -700,6 +712,13 @@ impl Hda {
         if ecrites == 0 {
             return 0;
         }
+        // Le controleur HDMI d'AMD lit la memoire sans consulter les caches du
+        // processeur : les echantillons doivent y etre avant la lecture.
+        let debut = (self.ecrit_abs % OCTETS_ANNEAU as u64) as usize;
+        for pos in (0..ecrites * OCTETS_PAR_TRAME + 64).step_by(64) {
+            core::arch::x86_64::_mm_clflush(self.anneau.add((debut + pos) % OCTETS_ANNEAU));
+        }
+        core::arch::x86_64::_mm_mfence();
         self.ecrit_abs += (ecrites * OCTETS_PAR_TRAME) as u64;
         if !self.en_lecture {
             let sd = self.sd;
@@ -725,6 +744,21 @@ pub fn present() -> bool {
 pub fn init() -> bool {
     let mut e = ETAT.lock();
     unsafe { e.init() }
+}
+
+/// Choisit de nouveau la sortie (apres l'ouverture ou la fermeture du son
+/// HDMI). Les reglages de volume et de format sont conserves.
+pub fn reinit() -> bool {
+    let mut e = ETAT.lock();
+    unsafe {
+        if e.pret {
+            e.arrete_flux();
+            e.pret = false;
+        }
+        e.pas_volume = 0;
+        e.noeud_volume = 0;
+        e.init()
+    }
 }
 
 pub fn configure(frequence: Option<u32>, voies: Option<u8>, bits: Option<u8>) -> (u32, u8, u8) {

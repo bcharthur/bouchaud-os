@@ -175,6 +175,17 @@ fn hda_actif() -> bool {
 /// Appele a la demande et non au boot : une machine sans carte son doit demarrer
 /// exactement comme avant. Deux premiers appels simultanes n'initialisent
 /// qu'une fois : le second attend le verrou et trouve `pret`.
+/// La sortie doit etre choisie de nouveau (son HDMI ouvert ou ferme).
+pub fn reinit() -> bool {
+    HDA.store(false, core::sync::atomic::Ordering::Release);
+    if crate::drivers::hda::present() {
+        let ok = crate::drivers::hda::reinit();
+        HDA.store(ok, core::sync::atomic::Ordering::Release);
+        return ok;
+    }
+    init()
+}
+
 pub fn init() -> bool {
     if hda_actif() {
         return true;

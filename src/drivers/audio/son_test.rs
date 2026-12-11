@@ -1,18 +1,54 @@
 //! BOUCHAUD_SON_TEST_V1 : le bouton « Tester le son » du centre de controle.
 //! Trois notes montantes (0,6 s), par le meme chemin que `/dev/dsp`, sans
 //! bloquer le bureau : tout tient dans l'anneau du pilote en une ecriture.
+//!
+//! BOUCHAUD_HDMI_ESSAI_V1 : le premier clic ouvre aussi le son par l'ecran
+//! (HDMI). L'image peut ne pas suivre : sans un second clic pour confirmer,
+//! l'ancien reglage revient tout seul.
 
-use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
-use crate::drivers::ac97;
+use crate::drivers::{ac97, dcn_audio};
 
 static EN_COURS: AtomicBool = AtomicBool::new(false);
+/// Echeance de l'essai HDMI (horloge monotone, ns) ; 0 : aucun essai.
+static ESSAI_FIN: AtomicU64 = AtomicU64::new(0);
+const DUREE_ESSAI_NS: u64 = 30_000_000_000;
+
+pub fn libelle() -> &'static str {
+    if ESSAI_FIN.load(Relaxed) != 0 {
+        "Image OK ? Cliquer pour garder"
+    } else {
+        "\u{266a}  Tester le son"
+    }
+}
+
+pub fn clic() {
+    if ESSAI_FIN.swap(0, Relaxed) != 0 {
+        crate::serial_println!("BOUCHAUD_HDMI_CONFIRME");
+    } else {
+        match dcn_audio::active() {
+            Ok(true) => {
+                // L'ecran met un instant a annoncer sa voie audio au codec.
+                let fin = crate::kernel::timer::monotonic_ns() + 200_000_000;
+                while crate::kernel::timer::monotonic_ns() < fin {
+                    core::hint::spin_loop();
+                }
+                ac97::reinit();
+                ESSAI_FIN.store(crate::kernel::timer::monotonic_ns() + DUREE_ESSAI_NS, Relaxed);
+            }
+            Ok(false) => {}
+            Err(raison) => crate::serial_println!("BOUCHAUD_HDMI_INDISPONIBLE {}", raison),
+        }
+    }
+    joue();
+}
 
 /// 200 ms par note a 48 kHz.
 const TRAMES_PAR_NOTE: usize = 9600;
 const NOTES: [u64; 3] = [523, 659, 784];
 
-pub fn joue() {
+fn joue() {
     if !ac97::pret() && !ac97::init() {
         crate::serial_println!("BOUCHAUD_SON_TEST aucune carte son");
         return;
@@ -38,10 +74,20 @@ pub fn joue() {
 }
 
 /// Appele a chaque tour du bureau : releve ce qui a ete joue, pour que
-/// l'anneau cyclique s'arrete au lieu de repeter les notes.
-pub fn pompe() {
+/// l'anneau cyclique s'arrete au lieu de repeter les notes. Rend vrai quand
+/// le libelle du bouton a change.
+pub fn pompe() -> bool {
     if EN_COURS.load(Relaxed) && ac97::vide() {
         EN_COURS.store(false, Relaxed);
         crate::serial_println!("BOUCHAUD_SON_TEST_FIN joue");
     }
+    let fin = ESSAI_FIN.load(Relaxed);
+    if fin != 0 && crate::kernel::timer::monotonic_ns() >= fin {
+        ESSAI_FIN.store(0, Relaxed);
+        crate::serial_println!("BOUCHAUD_HDMI_NON_CONFIRME");
+        dcn_audio::retablit();
+        ac97::reinit();
+        return true;
+    }
+    false
 }

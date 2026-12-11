@@ -19,8 +19,8 @@ pub enum Genre {
     Ligne,
     HautParleur,
     Casque,
-    /// HDMI, DisplayPort, S/PDIF : demande une configuration cote affichage que
-    /// ce systeme ne fait pas encore.
+    /// HDMI, DisplayPort, S/PDIF : utilisable seulement quand l'affichage a
+    /// ouvert sa voie audio, ce que la broche signale par une presence.
     Numerique,
     /// Entree, ou broche non cablee.
     Aucune,
@@ -56,6 +56,11 @@ pub fn branchee(b: Broche) -> Option<bool> {
 
 /// Note d'une sortie utilisable (plus petite = meilleure), `None` sinon.
 pub fn note(b: Broche) -> Option<u32> {
+    // BOUCHAUD_HDMI_SORTIE_V1 : un casque ou une ligne REELLEMENT branche (0 a
+    // 2) passe devant l'ecran ; l'ecran passe devant toute prise vide.
+    if genre(b) == Genre::Numerique {
+        return (branchee(b) == Some(true)).then_some(5);
+    }
     let rang = match genre(b) {
         Genre::Casque => 0,
         Genre::HautParleur => 1,
