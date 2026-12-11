@@ -985,6 +985,23 @@ fn boucle() {
                 sale = true;
                 continue;
             }
+            // BOUCHAUD_ALT_TAB_V1 : Alt+Tab passe a la fenetre visible juste sous
+            // celle du dessus ; repete, il alterne entre les deux dernieres
+            // (ordre d'usage). Les fenetres reduites sont sautees : le Dock
+            // sert a les rappeler.
+            if evenement.modificateurs.alt && k == Key::Tab && !menu_open && !centre_ouvert {
+                TOUCHES_VERS_BUREAU.fetch_add(1, Ordering::Relaxed);
+                if let Some(i) = (0..wins.len().saturating_sub(1)).rev().find(|&i| !wins[i].min) {
+                    let cadre_perdu = widgets::indice_focus(&wins).map(|p| cadre_fenetre(&wins[p]));
+                    let index = remonte_fenetre(&mut wins, i);
+                    for (rect, cible) in transition::focus_transfere(
+                        cadre_perdu, cadre_fenetre(&wins[index]), barre_taches_rect()).iter() {
+                        degats.ajoute(origine_de(cible), rect);
+                    }
+                    sale = true;
+                }
+                continue;
+            }
             if menu_open && window::recherche_ouverte() && k != Key::Other {
                 TOUCHES_VERS_BUREAU.fetch_add(1, Ordering::Relaxed);
                 let mut ouvrir = None;
