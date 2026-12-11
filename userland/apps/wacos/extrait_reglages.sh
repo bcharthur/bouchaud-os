@@ -12,7 +12,10 @@ for h in simbolos idioma semaforo vidro leopard fonte_cjk ajustes_arquivo; do
 done
 printf '#include <set>\n#include <mutex>\n#include <atomic>\n'
 echo 'namespace { void RenderLeopard() {} }'
-b 34 186; b 296 412; b 485 1314; b 1678 1893
+b 34 186; b 296 412; b 485 1127
+# Sans leurs trois boutons : la fenetre de Bouchaud porte deja les siens.
+echo 'void DrawLights(aj::Ctx&) {}'
+b 1148 1314; b 1678 1893
 echo '}'
 # Leur verre : capsule, coin continu, panneau flottant, contour de fenetre.
 F=third_party/wacos/src/finder/tahoe.cpp

@@ -1109,3 +1109,65 @@ fn le_menu_fenetre_designe_chaque_commande_dans_son_panneau() {
     assert_eq!(menu_fenetre::ligne_sous(120, 28, p.x - 5, p.y + 10), None);
     assert_eq!(menu_fenetre::libelle(menu_fenetre::Action::Agrandir, true), "Restaurer");
 }
+
+#[test]
+fn le_genie_part_de_la_fenetre_et_finit_dans_le_dock() {
+    use animations::{genie, opacite_genie};
+    use dock::Boite;
+    let f = Boite { x: 200, y: 60, w: 800, h: 560 };
+    let d = Boite { x: 900, y: 650, w: 48, h: 48 };
+    // Au depart : exactement la fenetre.
+    assert_eq!(genie(f, d, 0, 0), (60, 200, 1000));
+    assert_eq!(genie(f, d, 0, 1000), (620, 200, 1000));
+    // A l'arrivee : exactement la place.
+    assert_eq!(genie(f, d, 1000, 0), (650, 900, 948));
+    assert_eq!(genie(f, d, 1000, 1000), (698, 900, 948));
+    // En route : le pied est plus etroit que le haut (l'entonnoir).
+    let (_, hg, hd) = genie(f, d, 350, 0);
+    let (_, bg, bd) = genie(f, d, 350, 1000);
+    assert!(bd - bg < hd - hg);
+    assert_eq!((opacite_genie(0), opacite_genie(1000)), (255, 0));
+}
+
+#[test]
+fn les_lignes_du_genie_ne_se_croisent_jamais() {
+    use animations::genie;
+    use dock::Boite;
+    let f = Boite { x: 0, y: 28, w: 1280, h: 620 };
+    let d = Boite { x: 600, y: 660, w: 40, h: 40 };
+    for p in (0..=1000).step_by(25) {
+        let mut avant = i32::MIN;
+        for v in (0..=1000).step_by(10) {
+            let (y, g, dr) = genie(f, d, p, v);
+            assert!(y >= avant, "p={p} v={v}");
+            assert!(dr >= g);
+            avant = y;
+        }
+    }
+}
+
+#[test]
+fn le_zoom_glisse_puis_se_fond() {
+    use animations::{zoom, ZOOM_DEPLACEMENT};
+    use dock::Boite;
+    let a = Boite { x: 100, y: 100, w: 400, h: 300 };
+    let b = Boite { x: 0, y: 28, w: 1280, h: 620 };
+    assert_eq!(zoom(a, b, 0), (a, 255));
+    assert_eq!(zoom(a, b, ZOOM_DEPLACEMENT), (b, 255));
+    assert_eq!(zoom(a, b, 1000), (b, 0));
+}
+
+#[test]
+fn la_courbe_mac_va_de_zero_a_un_sans_reculer() {
+    use mouvement::{applique, Courbe};
+    assert_eq!(applique(Courbe::Mac, 0), 0);
+    assert!(applique(Courbe::Mac, 1000) >= 997);
+    let mut avant = 0;
+    for p in 0..=1000 {
+        let v = applique(Courbe::Mac, p);
+        assert!(v >= avant, "p={p}");
+        avant = v;
+    }
+    // Le milieu de cubic-bezier(0.25, 0.1, 0.25, 1) vaut environ 0,80.
+    assert!((780..=830).contains(&applique(Courbe::Mac, 500)));
+}

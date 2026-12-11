@@ -29,6 +29,13 @@
 //! libere quand l'animation finit, quand elle est evincee, ou a la fermeture
 //! du bureau.
 //!
+//! # Reduire et agrandir
+//!
+//! La reduction (effet genie), le retour depuis le dock et le zoom
+//! d'agrandissement suivent la meme regle que la fermeture : ils n'animent
+//! qu'un instantane. La fenetre reelle, elle, est deja dans son etat final ;
+//! `masquee` dit quand ne pas encore la peindre.
+//!
 //! # Ce qui ne s'anime pas
 //!
 //! * en mode `Aucun` : rien n'est lance, la boucle du bureau est celle d'avant ;
@@ -52,6 +59,10 @@ struct Instantane {
     cadre: Boite,
     rayon: u32,
     pixels: Vec<u32>,
+    /// La fenetre dont c'est l'image (0 pour une fermeture : elle n'est plus).
+    fenetre: u64,
+    /// La place dans le dock, ou le cadre d'arrivee d'un zoom.
+    autre: Boite,
 }
 
 static mut REGISTRE: Registre = Registre::neuf();
@@ -153,7 +164,7 @@ fn composition_directe() -> bool {
 /// sa derniere zone sera recomposee, son instantane libere.
 fn retire(a: Animation) {
     a_recomposer().push(a.bornes);
-    if a.nature == Nature::Fermeture {
+    if a.cle & CLE_INSTANTANE != 0 {
         let liberes: usize = instantanes().iter().filter(|i| i.cle == a.cle)
             .map(|i| i.pixels.capacity() * 4).sum();
         instantanes().retain(|i| i.cle != a.cle);
@@ -211,6 +222,57 @@ pub fn ferme(cle_fenetre: u64, cadre: Boite, rayon: u32, dessine: impl FnOnce())
     if duree == 0 || composition_directe() || !unsafe { BUREAU_POSE } {
         return;
     }
+    photographie(cadre, rayon, Nature::Fermeture, duree, depart, 0, cadre, dessine);
+}
+
+/// La fenetre `fenetre` part vers le dock, en revient, ou change de taille.
+/// `cadre` : le rectangle que `dessine` peint maintenant ; `autre` : la place
+/// dans le dock (`Reduction`, `Retour`) ou le cadre d'arrivee (`Zoom`).
+pub fn deplace(fenetre: u64, nature: Nature, cadre: Boite, autre: Boite, rayon: u32,
+    dessine: impl FnOnce()) {
+    if !fil_ok() {
+        return;
+    }
+    // Un geste en remplace un autre : l'image precedente de cette fenetre s'en va.
+    let anciennes: Vec<u64> = instantanes().iter().filter(|i| i.fenetre == fenetre)
+        .map(|i| i.cle).collect();
+    for cle in anciennes {
+        for n in [Nature::Reduction, Nature::Retour, Nature::Zoom] {
+            if let Some(a) = registre().annule(cle, n) {
+                retire(a);
+            }
+        }
+    }
+    if let Some(o) = registre().annule(fenetre, Nature::Ouverture) {
+        retire(o);
+    }
+    let duree = an::duree_ms(mode(), nature);
+    if duree == 0 || composition_directe() || !unsafe { BUREAU_POSE } {
+        return;
+    }
+    photographie(cadre, rayon, nature, duree, 255, fenetre, autre, dessine);
+}
+
+/// Faut-il ne pas encore peindre la fenetre `fenetre` ? Oui tant que son
+/// image est en route.
+pub fn masquee(fenetre: u64) -> bool {
+    if !lecture_ok() {
+        return false;
+    }
+    instantanes().iter().filter(|i| i.fenetre == fenetre && fenetre != 0).any(|i| {
+        registre().par_cle(i.cle).is_some_and(|a| match a.nature {
+            Nature::Retour => true,
+            Nature::Zoom => a.avancement(unsafe { HORLOGE_TRAME }) < an::ZOOM_DEPLACEMENT,
+            _ => false,
+        })
+    })
+}
+
+/// Prend l'instantane de ce que `dessine` peint dans `cadre`, et lance son
+/// animation.
+#[allow(clippy::too_many_arguments)]
+fn photographie(cadre: Boite, rayon: u32, nature: Nature, duree: u32, depart: u8,
+    fenetre: u64, autre: Boite, dessine: impl FnOnce()) {
     let (l, h) = (fb::width() as i32, fb::height() as i32);
     let x0 = cadre.x.max(0);
     let y0 = cadre.y.max(0);
@@ -253,10 +315,10 @@ pub fn ferme(cle_fenetre: u64, cadre: Boite, rayon: u32, dessine: impl FnOnce())
         INSTANTANES_OCTETS += pixels.capacity() * 4;
         INSTANTANES_PIC = INSTANTANES_PIC.max(INSTANTANES_OCTETS);
     }
-    instantanes().push(Instantane { cle, cadre: visible, rayon, pixels });
-    let bornes = agrandit(visible, crate::gui::disposition::DEBORD_OMBRE as i32);
+    instantanes().push(Instantane { cle, cadre: visible, rayon, pixels, fenetre, autre });
+    let bornes = agrandit(an::union(visible, autre), crate::gui::disposition::DEBORD_OMBRE as i32);
     if let Some(e) = registre().lance(Animation {
-        cle, nature: Nature::Fermeture, debut_ms: an::EN_ATTENTE,
+        cle, nature, debut_ms: an::EN_ATTENTE,
         duree_ms: duree, depart, bornes,
     }) {
         retire(e);
@@ -302,7 +364,8 @@ pub fn tour(maintenant: u64, peinte: impl Fn(u64) -> Option<Boite>, mut ajoute_z
                     n += 1;
                 }
             },
-            Nature::Fermeture | Nature::Survol | Nature::Rebond => {
+            Nature::Fermeture | Nature::Survol | Nature::Rebond
+            | Nature::Reduction | Nature::Retour | Nature::Zoom => {
                 if let Some(a) = registre().cherche(cle, nature) {
                     ajoute(a.bornes);
                 }
@@ -536,7 +599,7 @@ pub fn bornes_instantane(rang: usize) -> Option<Boite> {
         return None;
     }
     let i = instantanes().get(rang)?;
-    Some(agrandit(i.cadre, crate::gui::disposition::DEBORD_OMBRE as i32))
+    Some(agrandit(an::union(i.cadre, i.autre), crate::gui::disposition::DEBORD_OMBRE as i32))
 }
 
 /// Libere tout (le bureau s'en va).
@@ -667,21 +730,32 @@ pub fn dessine_instantane(rang: usize) {
         return;
     }
     let Some(i) = instantanes().get(rang) else { return };
-    let Some(a) = registre().cherche(i.cle, Nature::Fermeture) else { return };
+    let Some(a) = registre().par_cle(i.cle) else { return };
     let t = unsafe { HORLOGE_TRAME };
     let p = a.progression(t);
-    let alpha = an::opacite(Nature::Fermeture, a.depart, p);
+    match a.nature {
+        Nature::Reduction => return dessine_genie(i, p),
+        Nature::Retour => return dessine_genie(i, 1000 - p.min(1000)),
+        _ => {}
+    }
+    let (cible, alpha) = if a.nature == Nature::Zoom {
+        an::zoom(i.cadre, i.autre, p)
+    } else {
+        // Reduction autour du centre.
+        let e = an::echelle(mode(), p).max(1);
+        let w = (i.cadre.w as u32 * e / 1000) as i32;
+        let h = (i.cadre.h as u32 * e / 1000) as i32;
+        (Boite { x: i.cadre.x + (i.cadre.w - w) / 2, y: i.cadre.y + (i.cadre.h - h) / 2, w, h },
+            an::opacite(Nature::Fermeture, a.depart, p))
+    };
     if alpha == 0 {
         return;
     }
     unsafe { ANIME_CETTE_TRAME = true; }
-    // Reduction autour du centre, en virgule fixe 16.16 (aucun flottant par
-    // pixel : sous TCG, il couterait des secondes).
-    let e = an::echelle(mode(), p).max(1);
+    // Mise a l'echelle en virgule fixe 16.16 (aucun flottant par pixel : sous
+    // TCG, il couterait des secondes).
     let (cw, ch) = (i.cadre.w, i.cadre.h);
-    let w = (cw as u32 * e / 1000) as i32;
-    let h = (ch as u32 * e / 1000) as i32;
-    let cible = Boite { x: i.cadre.x + (cw - w) / 2, y: i.cadre.y + (ch - h) / 2, w, h };
+    let (w, h) = (cible.w, cible.h);
     // L'ombre s'efface avec la fenetre, au lieu de disparaitre d'un coup.
     let ombre = (crate::gui::atelier::jetons::OMBRE_FENETRE_ACTIVE as u32 * alpha as u32 / 255) as u8;
     super::matiere::ombre_douce(
@@ -705,6 +779,52 @@ pub fn dessine_instantane(rang: usize) {
             }
             *px = melange(i.pixels[sy * cw as usize + sx], *px, a32);
             touches += 1;
+        }
+    }
+    fb::note_pixels_dessines(touches);
+}
+
+/// L'image `i` ecoulee en entonnoir, a la progression `p` (0 = fenetre,
+/// 1000 = dock) : des bandes horizontales, chacune a sa place et a sa largeur.
+fn dessine_genie(i: &Instantane, p: u32) {
+    const BANDES: u32 = 120;
+    let alpha = an::opacite_genie(p) as u32;
+    if alpha == 0 {
+        return;
+    }
+    unsafe { ANIME_CETTE_TRAME = true; }
+    let (cw, ch) = (i.cadre.w, i.cadre.h);
+    let c = decoupe();
+    let mut touches = 0u64;
+    for b in 0..BANDES {
+        let (v0, v1) = (b * 1000 / BANDES, (b + 1) * 1000 / BANDES);
+        let (ya, _, _) = an::genie(i.cadre, i.autre, p, v0);
+        let (yb, _, _) = an::genie(i.cadre, i.autre, p, v1);
+        for y in ya.max(c.y)..yb.min(c.y + c.h) {
+            // La ligne de l'image et la largeur sont interpolees dans la
+            // bande : le bord de l'entonnoir sort lisse, sans escalier.
+            let v = v0 + ((y - ya) as u32 * (v1 - v0)) / (yb - ya) as u32;
+            let (_, gauche, droite) = an::genie(i.cadre, i.autre, p, v);
+            let large = droite - gauche;
+            if large < 1 {
+                continue;
+            }
+            let x0 = gauche.max(c.x);
+            let x1 = droite.min(c.x + c.w);
+            if x1 <= x0 {
+                continue;
+            }
+            let sy = ((v as i64 * ch as i64 / 1000) as i32).min(ch - 1);
+            let pas = ((cw as u64) << 16) / large as u64;
+            let ligne = fb::ligne_mut(x0 as usize, y as usize, (x1 - x0) as usize);
+            for (k, px) in ligne.iter_mut().enumerate() {
+                let sx = ((((x0 + k as i32 - gauche) as u64) * pas) >> 16).min(cw as u64 - 1) as i32;
+                if !dans_arrondi(sx, sy, cw, ch, i.rayon as i32) {
+                    continue;
+                }
+                *px = melange(i.pixels[(sy * cw + sx) as usize], *px, alpha);
+                touches += 1;
+            }
         }
     }
     fb::note_pixels_dessines(touches);

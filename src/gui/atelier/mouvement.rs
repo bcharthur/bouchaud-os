@@ -27,6 +27,15 @@ pub enum Courbe {
     SortieCubique,
     /// Symetrique : deplacements d'un etat stable a un autre.
     EntreeSortieCubique,
+    /// La courbe par defaut de macOS, `cubic-bezier(0.25, 0.1, 0.25, 1)`
+    /// (celle de `third_party/wacos/src/shell/anim.cpp`).
+    Mac,
+}
+
+/// Une composante de la bezier (0, a, b, 1) au parametre `u`, en milliemes.
+const fn bezier(u: u64, a: u64, b: u64) -> u64 {
+    let v = 1000 - u;
+    (3 * v * v * u * a + 3 * v * u * u * b + u * u * u * 1000) / 1_000_000_000
 }
 
 /// Applique la courbe a une progression `p` en milliemes.
@@ -35,6 +44,15 @@ pub const fn applique(courbe: Courbe, p: u32) -> u32 {
     let n = PLEIN as u64;
     let v = match courbe {
         Courbe::Lineaire => p,
+        // Le parametre dont l'abscisse vaut p (bissection), puis l'ordonnee.
+        Courbe::Mac => {
+            let (mut bas, mut haut) = (0u64, n);
+            while haut - bas > 1 {
+                let milieu = (bas + haut) / 2;
+                if bezier(milieu, 250, 250) < p { bas = milieu; } else { haut = milieu; }
+            }
+            if p == 0 { 0 } else { bezier(haut, 100, 1000) }
+        }
         // 1 - (1 - p)^3
         Courbe::SortieCubique => {
             let q = n - p;

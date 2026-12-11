@@ -420,8 +420,9 @@ void TextField::Draw(ID2D1DeviceContext*, IDWriteTextFormat*, D2D1_RECT_F, ID2D1
 
 // ================= La fenetre
 namespace {
-const int LARGEUR = 800, HAUTEUR = 540;  // partage avec window_manager.rs
+int LARGEUR = 800, HAUTEUR = 540;  // au lancement (window_manager.rs), puis la fenetre
 plutovg_surface_t* g_toile;
+plutovg_surface_t* g_ecran;
 }
 namespace gfx {
 IDWriteFactory* dw = new IDWriteFactory;
@@ -500,6 +501,19 @@ bool clic(float x, float y) {
     return false;
 }
 
+// La fenetre change de taille (agrandie, restauree, tiree par un bord) :
+// leur mise en page suit.
+void taille(int l, int h) {
+    if (g_toile) plutovg_surface_destroy(g_toile);
+    if (g_ecran) plutovg_surface_destroy(g_ecran);
+    LARGEUR = l;
+    HAUTEUR = h;
+    bouchaud_fenetre_largeur = l;
+    bouchaud_fenetre_hauteur = h;
+    g_toile = plutovg_surface_create(l, h);
+    g_ecran = plutovg_surface_create(l, h);
+}
+
 void prepare() {
     idioma::SetCode(L"fr");
     const char* icones = getenv("WACOS_ICONES");
@@ -507,28 +521,26 @@ void prepare() {
     simbolo::Dir() = std::wstring(dossier.begin(), dossier.end());
     g_tahoe = true;
     SIDE_W = 215; SIDE_ROW = 32; ROW_H = 42;
+    SEARCH_Y = 18; ACCOUNT_Y = 56;  // sans les boutons au-dessus, la liste remonte
     lit_etat();
     retient_recherches();
     g_dark = nombre("ecran.sombre") != 0 || !g_etat.count("ecran.sombre");
     CreateFormats();
-    g_toile = plutovg_surface_create(LARGEUR, HAUTEUR);
+    taille(LARGEUR, HAUTEUR);
     UpdateSideVisible();
 }
 }  // namespace
 
 int main(int argc, char** argv) {
     if (!polices::charge()) { fprintf(stderr, "WACOS_REGLAGES polices illisibles\n"); return 1; }
-    bouchaud_fenetre_largeur = LARGEUR;
-    bouchaud_fenetre_hauteur = HAUTEUR;
     prepare();
     const char* depart = getenv("WACOS_PAGE");
     int page = depart ? SidebarIndexFor(large(depart)) : -1;
     montre(page < 0 ? SidebarIndexFor(L"systeme") : page);
 
-    plutovg_surface_t* ecran = plutovg_surface_create(LARGEUR, HAUTEUR);
     if (argc == 3 && !strcmp(argv[1], "--image")) {
-        dessine(ecran);
-        return plutovg_surface_write_to_png(ecran, argv[2]) ? 0 : 1;
+        dessine(g_ecran);
+        return plutovg_surface_write_to_png(g_ecran, argv[2]) ? 0 : 1;
     }
     auto env = [](const char* n) { const char* v = getenv(n); return v ? atoi(v) : 0; };
     int canal = env("BO_GUI_FD"), sfd = env("BO_SURFACE_FD");
@@ -537,11 +549,11 @@ int main(int argc, char** argv) {
     void* m = mmap(nullptr, (size_t)pas * ah, PROT_READ | PROT_WRITE, MAP_SHARED, sfd, 0);
     if (m == MAP_FAILED) { perror("WACOS_REGLAGES mmap"); return 1; }
     auto presente = [&] {
-        dessine(ecran);
-        const unsigned char* src = plutovg_surface_get_data(ecran);
+        dessine(g_ecran);
+        const unsigned char* src = plutovg_surface_get_data(g_ecran);
         for (int y = 0; y < HAUTEUR; y++)
-            memcpy((char*)m + (size_t)y * pas, src + y * plutovg_surface_get_stride(ecran), LARGEUR * 4);
-        uint32_t t[6] = { 1, 0, 0, 0, LARGEUR, HAUTEUR };
+            memcpy((char*)m + (size_t)y * pas, src + y * plutovg_surface_get_stride(g_ecran), LARGEUR * 4);
+        uint32_t t[6] = { 1, 0, 0, 0, (uint32_t)LARGEUR, (uint32_t)HAUTEUR };
         envoie(canal, 6, t, 24);
     };
     g_canal = canal;
@@ -572,11 +584,11 @@ int main(int argc, char** argv) {
             else recu.insert(recu.end(), tampon, tampon + n);
         }
         while (recu.size() >= 16) {
-            uint16_t genre; uint32_t taille;
-            memcpy(&genre, &recu[6], 2); memcpy(&taille, &recu[8], 4);
-            if (taille > 65536) { recu.clear(); break; }
-            if (recu.size() < 16 + taille) break;
-            if (genre == 0x104 && taille >= 16) {
+            uint16_t genre; uint32_t taille_msg;
+            memcpy(&genre, &recu[6], 2); memcpy(&taille_msg, &recu[8], 4);
+            if (taille_msg > 65536) { recu.clear(); break; }
+            if (recu.size() < 16 + taille_msg) break;
+            if (genre == 0x104 && taille_msg >= 16) {
                 int32_t x, y; uint32_t boutons;
                 memcpy(&x, &recu[20], 4); memcpy(&y, &recu[24], 4); memcpy(&boutons, &recu[28], 4);
                 bool bas = (boutons & 1) != 0;
@@ -584,16 +596,25 @@ int main(int argc, char** argv) {
                 else if (bas && g_glissant) { SliderTo(g_glisse, (float)x); redessine = true; }
                 if (!bas) g_glissant = false;
                 appuye = bas;
-            } else if (genre == 0x105 && taille >= 16) {
+            } else if (genre == 0x105 && taille_msg >= 16) {
                 int32_t delta, x;
                 memcpy(&delta, &recu[20], 4); memcpy(&x, &recu[24], 4);
                 float pas_molette = delta > 0 ? -60.f : 60.f;
                 if (x > SIDE_W) g_scroll = g_scrollTarget = std::clamp(g_scroll + pas_molette, 0.f, MaxScroll());
                 redessine = true;
+            } else if (genre == 0x101 && taille_msg >= 12) {
+                uint32_t l, h;
+                memcpy(&l, &recu[20], 4); memcpy(&h, &recu[24], 4);
+                l = std::min(l, (uint32_t)aw); h = std::min(h, (uint32_t)ah);
+                if (l >= 400 && h >= 300 && ((int)l != LARGEUR || (int)h != HAUTEUR)) {
+                    taille((int)l, (int)h);
+                    g_scroll = g_scrollTarget = std::clamp(g_scroll, 0.f, MaxScroll());
+                    redessine = true;
+                }
             } else if (genre == 0x106) {
                 return 0;
             }
-            recu.erase(recu.begin(), recu.begin() + 16 + taille);
+            recu.erase(recu.begin(), recu.begin() + 16 + taille_msg);
         }
         if (redessine) presente();
     }
