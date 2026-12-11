@@ -76,6 +76,8 @@ const V_EAPD: u32 = 0x70C;
 const V_NUMERIQUE: u32 = 0x70D;
 const V_PIN_CONFIG: u32 = 0xF1C;
 const V_PIN_SENSE: u32 = 0xF09;
+/// Demande a la broche de mesurer sa prise.
+const V_PIN_SENSE_LANCE: u32 = 0x709;
 // Verbes a 4 bits et charge de 16 bits.
 const V_FORMAT: u32 = 0x2;
 const V_AMP: u32 = 0x3;
@@ -452,6 +454,15 @@ impl Hda {
                 let Some((fg, widgets)) = self.enumere() else { continue };
                 self.v12(fg, V_POWER, 0);
                 attend_us(1000);
+                // Toutes les mesures de prise d'abord, une seule attente ensuite.
+                for w in widgets.iter().filter(|w| w.typ == W_BROCHE) {
+                    if crate::drivers::hda_choix::detection_sur_demande(
+                        self.param(w.nid, P_CAPS_BROCHE))
+                    {
+                        self.v12(w.nid, V_PIN_SENSE_LANCE, 0);
+                    }
+                }
+                attend_us(100_000);
                 for w in widgets.iter().filter(|w| w.typ == W_BROCHE) {
                     let b = crate::drivers::hda_choix::Broche {
                         config: self.verbe(w.nid, V_PIN_CONFIG << 8).unwrap_or(0),
