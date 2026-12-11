@@ -139,16 +139,10 @@ fn avec_ombre_fenetre(cadre: Rect) -> Rect {
     )
 }
 
-/// Ce qu'un MENU occupe : `draw_menu` peint une copie du cadre translatee vers
-/// le bas et la droite, donc le debord n'existe que de ces deux cotes.
-/// C'est `disposition::empreinte_avec_ombre`.
+/// Ce qu'un MENU occupe : la meme ombre sur quatre cotes qu'une fenetre.
+/// C'est `disposition::empreinte_fenetre_peinte`.
 fn avec_ombre_menu(cadre: Rect) -> Rect {
-    Rect::neuf(
-        cadre.x,
-        cadre.y,
-        cadre.largeur + DEBORD_OMBRE,
-        cadre.hauteur + DEBORD_OMBRE,
-    )
+    avec_ombre_fenetre(cadre)
 }
 
 /// Le degat qu'un deplacement de fenetre doit produire : l'union des deux

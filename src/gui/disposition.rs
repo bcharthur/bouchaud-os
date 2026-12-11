@@ -88,33 +88,15 @@ pub const fn curseur(x: i32, y: i32) -> Rect {
     Rect::neuf(x, y, LARGEUR_CURSEUR, HAUTEUR_CURSEUR)
 }
 
-/// Ce qu'un cadre a ombre DECALEE occupe : lui-meme plus le debord bas-droite.
-///
-/// C'est la forme du menu Demarrer : `draw_menu` peint une copie du cadre
-/// translatee de `DEBORD_OMBRE` vers le bas et la droite. Un degat limite au
-/// cadre laisse donc une bande sombre derriere lui.
-///
-/// Les FENETRES n'ont plus cette ombre : voir [`empreinte_fenetre_peinte`].
-pub fn empreinte_avec_ombre(cadre: Rect) -> Rect {
-    if cadre.vide() {
-        return cadre;
-    }
-    Rect::neuf(
-        cadre.x,
-        cadre.y,
-        cadre.largeur.saturating_add(DEBORD_OMBRE),
-        cadre.hauteur.saturating_add(DEBORD_OMBRE),
-    )
-}
-
 /// Ce qu'une FENETRE occupe : son cadre dilate de `DEBORD_OMBRE` de tous les
 /// cotes.
 ///
 /// `paint_window_shape` peint `SHADOW_EXTENT` anneaux d'ombre AUTOUR du cadre,
 /// pas une copie decalee : l'ombre deborde donc aussi a gauche et en haut.
 /// Une invalidation qui n'ajouterait le debord qu'en bas et a droite laisserait
-/// deux bandes sombres derriere chaque fenetre deplacee -- exactement la
-/// regression que `empreinte_avec_ombre` avait ete ecrite pour empecher.
+/// deux bandes sombres derriere chaque fenetre deplacee. Le menu, l'infobulle
+/// et les panneaux de verre ont la meme ombre sur quatre cotes : ils passent
+/// par ici aussi (le menu fermait en laissant sa bande gauche a l'ecran).
 ///
 /// Doit rendre le meme rectangle que
 /// `windowing::window_render_geometry(..).painted_bounds` ; un test d'hote les

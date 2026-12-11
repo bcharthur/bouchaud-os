@@ -479,7 +479,7 @@ fn plan(etat: &Etat) -> alloc::vec::Vec<Calque> {
     if etat.menu_ouvert {
         calques.push(Calque::avec_ombre(
             Element::Menu,
-            disposition::empreinte_avec_ombre(menu()),
+            disposition::empreinte_fenetre_peinte(menu()),
             menu(),
         ));
     }

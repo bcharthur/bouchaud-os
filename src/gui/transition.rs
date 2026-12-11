@@ -235,7 +235,7 @@ pub fn survol_menu_change(menu: Rect, avant: Option<usize>, apres: Option<usize>
 ///   meme rectangle, il n'y en a donc qu'un a annoncer.
 pub fn menu_bascule(menu: Rect, barre_taches: Rect) -> Rects {
     let mut rects = Rects::vide();
-    rects.pousse(disposition::empreinte_avec_ombre(menu), Cible::Menu);
+    rects.pousse(disposition::empreinte_fenetre_peinte(menu), Cible::Menu);
     // Le bouton Demarrer change de couleur avec l'ouverture du menu : c'est la
     // BARRE DES TACHES qui est repeinte, et la trace doit le dire.
     rects.pousse(barre_taches, Cible::BarreTaches);

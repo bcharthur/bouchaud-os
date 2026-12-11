@@ -237,6 +237,14 @@ impl Agencement {
         }
     }
 
+    /// Tout ce qui decide des pixels du dock, resume en valeurs : deux
+    /// agencements qui rendent les memes valeurs se peignent pareil.
+    pub fn traits(&self) -> impl Iterator<Item = i32> + '_ {
+        [self.cadre.x, self.cadre.w, self.n as i32, self.separateur.unwrap_or(-1)]
+            .into_iter()
+            .chain((0..self.n).flat_map(|r| [self.x[r], self.w[r], self.cote[r]]))
+    }
+
     /// La cellule sous `(px, py)`.
     pub fn cible_sous(&self, px: i32, py: i32) -> Option<Cible> {
         (0..self.n).find(|&r| self.cellule(r).contient(px, py))
