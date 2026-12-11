@@ -165,29 +165,32 @@ inline constexpr size_t onglets_max = 12;
 inline constexpr int page_origin_y() { return toolbar_height + onglets_hauteur; }
 
 // Couleurs XRGB8888 (l'octet de poids fort est ignore par le compositeur).
-inline constexpr u32 color_toolbar = 0x00'23'27'2b;
-inline constexpr u32 color_toolbar_edge = 0x00'11'13'15;
-inline constexpr u32 color_button = 0x00'3a'40'46;
-inline constexpr u32 color_button_off = 0x00'2b'2f'34;
-inline constexpr u32 color_field = 0x00'ff'ff'ff;
-inline constexpr u32 color_field_idle = 0x00'e3'e6'ea;
-inline constexpr u32 color_field_text = 0x00'16'1a'1e;
-// Selection du champ d'adresse : bleu pale, texte inchange. C'est la convention
-// des champs clairs, et cela evite de dependre de la couleur du texte -- que
-// `tools/ladybird/chrome/modernise-v15.py` reecrit pour passer au rendu Skia.
-inline constexpr u32 color_field_selection = 0x00'ac'ce'f7;
-inline constexpr u32 color_glyph = 0x00'e8'ea'ed;
-inline constexpr u32 color_glyph_off = 0x00'6b'71'78;
-inline constexpr u32 color_secure = 0x00'1e'8e'3e;
-inline constexpr u32 color_insecure = 0x00'c5'39'29;
+//
+// BOUCHAUD_CHROME_WACOS_V1 : la palette sombre de WacOS, celle de la fenetre
+// Reglages -- barre d'outils, capsules de verre, champ d'adresse en pilule.
+inline constexpr u32 color_toolbar = 0x00'2b'2a'2e;
+inline constexpr u32 color_toolbar_edge = 0x00'16'15'18;
+inline constexpr u32 color_button = 0x00'45'44'4a;
+inline constexpr u32 color_button_off = 0x00'35'34'39;
+inline constexpr u32 color_field = 0x00'1c'1c'1f;
+inline constexpr u32 color_field_idle = 0x00'3b'3a'40;
+inline constexpr u32 color_field_text = 0x00'ec'ec'ee;
+// Selection du champ d'adresse : bleu sombre, texte inchange.
+inline constexpr u32 color_field_selection = 0x00'2f'5b'99;
+/// Anneau du champ quand il a le clavier (bleu d'accent).
+inline constexpr u32 color_focus = 0x00'0a'6c'd0;
+inline constexpr u32 color_glyph = 0x00'ec'ec'ee;
+inline constexpr u32 color_glyph_off = 0x00'98'98'9d;
+inline constexpr u32 color_secure = 0x00'30'd1'58;
+inline constexpr u32 color_insecure = 0x00'ff'45'3a;
 inline constexpr u32 color_page_backdrop = 0x00'ff'ff'ff;
 /// Etoile des favoris : doree quand l'adresse est mise de cote.
 inline constexpr u32 color_favori = 0x00'f5'a6'23;
 
 // BOUCHAUD_CHROME_V19_CALQUES : les surfaces flottantes.
-inline constexpr u32 color_calque_fond = 0x00'23'27'2b;
-inline constexpr u32 color_calque_bord = 0x00'11'13'15;
-inline constexpr u32 color_calque_texte = 0x00'e8'ea'ed;
+inline constexpr u32 color_calque_fond = 0x00'2c'2c'31;
+inline constexpr u32 color_calque_bord = 0x00'4a'4a'50;
+inline constexpr u32 color_calque_texte = 0x00'ec'ec'ee;
 
 /// Hauteur d'une ligne de texte d'interface, celle que Skia recoit en V15.
 inline constexpr int ui_text_height = 22;
@@ -1325,6 +1328,50 @@ inline void fill_rect(Canvas const& canvas, int x, int y, int w, int h, u32 colo
     }
 }
 
+/// Rectangle aux coins arrondis, bords lisses. Les pixels du coin se melangent
+/// a ce qui est deja peint : le fond se peint donc toujours avant la forme.
+inline void fill_arrondi(Canvas const& canvas, int x, int y, int w, int h, int rayon, u32 color)
+{
+    auto const r = max(0, min(rayon, min(w, h) / 2));
+    fill_rect(canvas, x, y + r, w, h - 2 * r, color);
+    for (int j = 0; j < r; ++j) {
+        fill_rect(canvas, x + r, y + j, w - 2 * r, 1, color);
+        fill_rect(canvas, x + r, y + h - 1 - j, w - 2 * r, 1, color);
+        for (int i = 0; i < r; ++i) {
+            // Couverture du pixel par le quart de disque, sur 4 x 4 points.
+            int dedans = 0;
+            for (int sy = 0; sy < 4; ++sy) {
+                for (int sx = 0; sx < 4; ++sx) {
+                    auto const dx = 8 * (r - i) - 2 * sx - 1;
+                    auto const dy = 8 * (r - j) - 2 * sy - 1;
+                    if (dx * dx + dy * dy <= 64 * r * r)
+                        ++dedans;
+                }
+            }
+            if (dedans == 0)
+                continue;
+            int const xs[2] = { x + i, x + w - 1 - i };
+            int const ys[2] = { y + j, y + h - 1 - j };
+            for (auto py : ys) {
+                if (py < 0 || py >= canvas.height)
+                    continue;
+                for (auto px : xs) {
+                    if (px < 0 || px >= canvas.width)
+                        continue;
+                    auto& pixel = canvas.row(py)[px];
+                    u32 melange = 0;
+                    for (int decalage = 0; decalage <= 16; decalage += 8) {
+                        auto const dessus = (color >> decalage) & 0xff;
+                        auto const dessous = (pixel >> decalage) & 0xff;
+                        melange |= ((dessus * dedans + dessous * (16 - dedans)) / 16) << decalage;
+                    }
+                    pixel = melange;
+                }
+            }
+        }
+    }
+}
+
 // BOUCHAUD_CHROME_ATLAS_V1
 //
 // # Ce que le texte du chrome etait
@@ -1791,14 +1838,9 @@ inline void draw_onglets(Canvas const& canvas)
             continue;
 
         auto const est_actif = rang == actif;
-        fill_rect(canvas, boite.x, boite.y + 2, boite.w - 2, boite.h - 2,
-            est_actif ? color_button : color_button_off);
-        if (est_actif) {
-            // Un trait clair sur l'arete haute : c'est ce qui distingue
-            // l'onglet actif au premier coup d'oeil, meme en vision
-            // peripherique, la ou deux gris proches ne se distinguent pas.
-            fill_rect(canvas, boite.x + 1, boite.y + 7, 2, boite.h - 12, color_glyph); // onglet actif, PAS une seconde barre de chargement
-        }
+        // Une pilule par onglet ; l'active est nettement plus claire.
+        fill_arrondi(canvas, boite.x + 2, boite.y + 3, boite.w - 4, boite.h - 7,
+            (boite.h - 7) / 2, est_actif ? color_button : color_button_off);
 
         auto const fermeture = boite_fermeture_onglet(static_cast<int>(rang));
         auto const reserve = fermeture.vide() ? calque_marge : (fermeture.w + 2 * calque_marge);
@@ -1833,7 +1875,8 @@ inline void draw_onglets(Canvas const& canvas)
 
     auto const plus = boite_nouvel_onglet();
     if (!plus.vide()) {
-        fill_rect(canvas, plus.x, plus.y + 2, plus.w, plus.h - 2, color_button_off);
+        fill_arrondi(canvas, plus.x + 2, plus.y + 3, plus.w - 4, plus.h - 7,
+            (plus.h - 7) / 2, color_button_off);
         auto const centre_x = plus.x + plus.w / 2;
         auto const centre_y = plus.y + onglets_hauteur / 2;
         fill_rect(canvas, centre_x - 5, centre_y, 11, 1, color_glyph);
@@ -1878,9 +1921,16 @@ inline void draw_toolbar(Canvas const& canvas)
     fill_rect(canvas, 0, 0, canvas.width, toolbar_height, color_toolbar);
     fill_rect(canvas, 0, toolbar_height - 1, canvas.width, 1, color_toolbar_edge);
 
+    // Reculer et avancer partagent une capsule ; recharger a la sienne.
+    auto const gauche = back_button();
+    auto const droite = forward_button();
+    fill_arrondi(canvas, gauche.x, button_top, droite.x + droite.width - gauche.x, button_height,
+        button_height / 2, color_button_off);
+    fill_rect(canvas, droite.x - button_gap / 2, button_top + 6, 1, button_height - 12, color_button);
+    fill_arrondi(canvas, reload_button().x, button_top, reload_button().width, button_height,
+        button_height / 2, color_button_off);
+
     auto draw_button = [&](Button const& button, bool active) {
-        fill_rect(canvas, button.x, button_top, button.width, button_height,
-            active ? color_button : color_button_off);
         auto icon_x = button.x + (button.width - BouchaudChromeV15Assets::ICON_SIZE) / 2;
         auto icon_y = button_top + (button_height - BouchaudChromeV15Assets::ICON_SIZE) / 2;
         auto const* icon = BouchaudChromeV15Assets::BACK;
@@ -1900,17 +1950,20 @@ inline void draw_toolbar(Canvas const& canvas)
 
     auto field_x = address_field_x();
     auto field_w = address_field_width();
-    fill_rect(canvas, field_x, button_top, field_w, button_height,
+    if (s.address_focused)
+        fill_arrondi(canvas, field_x - 2, button_top - 2, field_w + 4, button_height + 4,
+            button_height / 2 + 2, color_focus);
+    fill_arrondi(canvas, field_x, button_top, field_w, button_height, button_height / 2,
         s.address_focused ? color_field : color_field_idle);
 
     // Pastille de securite : verte pour https, rouge sinon. Elle ne prouve rien
     // de plus que le schema — la chaine, elle, est verifiee par RequestServer.
-    fill_rect(canvas, field_x + 4, button_top + 6, 4, button_height - 12,
+    fill_arrondi(canvas, field_x + 7, button_top + button_height / 2 - 3, 6, 6, 3,
         s.secure ? color_secure : color_insecure);
 
-    auto text_x = field_x + 14;
+    auto text_x = field_x + 19;
     auto text_y = button_top + 3;
-    auto available = field_w - 20;
+    auto available = field_w - 32;
 
     StringBuilder builder;
     for (auto byte : s.address.texte)
