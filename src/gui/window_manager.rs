@@ -247,8 +247,12 @@ fn plan_de_scene(
     }
 
     calques.push(Calque::transparent(Element::BarreTaches, barre_taches_rect()));
-    if let Some((_, b)) = widgets::infobulle_dock(wins, souris.0 as i32, souris.1 as i32) {
-        calques.push(Calque::transparent(Element::Infobulle, depuis_boite(b)));
+    // Aucune infobulle par-dessus un panneau ouvert : elle masquait le bas du
+    // menu Applications, ouvert justement depuis la cellule survolee.
+    if !menu_open && !centre_ouvert {
+        if let Some((_, b)) = widgets::infobulle_dock(wins, souris.0 as i32, souris.1 as i32) {
+            calques.push(Calque::transparent(Element::Infobulle, depuis_boite(b)));
+        }
     }
     // BOUCHAUD_ATELIER2_REGLAGES_V1 : le voile de luminosite couvre tout sauf le
     // curseur ; il n'existe que s'il attenue quelque chose.
