@@ -1687,28 +1687,21 @@ fn boucle() {
             degats.ajoute(Origine::Menu, empreinte_centre());
             sale = true;
         }
-        match reglage {
-            Some(crate::gui::wacos_centre::Reglage::Volume(v)) => {
-                crate::drivers::ac97::regle_muet(false);
-                crate::drivers::ac97::regle_volume(v);
-                crate::serial_println!("BOUCHAUD_WACOS_REGLAGE volume={}", crate::drivers::ac97::volume());
+        // Les Reglages (fenetre ordinaire) demandent les memes reglages.
+        let des_reglages = wins.iter_mut().find_map(|w| {
+            let client = w.app.client_mut()?;
+            if client.image != CHEMIN_REGLAGES {
+                return None;
             }
-            Some(crate::gui::wacos_centre::Reglage::Luminosite(v)) => {
-                if crate::gui::atelier::reglages::regle_luminosite(v) {
-                    crate::serial_println!("BOUCHAUD_WACOS_REGLAGE luminosite={}", v);
-                    degats.tout();
-                    sale = true;
-                }
+            let r = crate::gui::wacos_centre::lit_reglage(&client.titre)?;
+            client.titre.clear();
+            Some(r)
+        });
+        for r in [reglage, des_reglages].into_iter().flatten() {
+            if applique_reglage(r) {
+                sale = true;
+                degats.tout();
             }
-            Some(crate::gui::wacos_centre::Reglage::Sombre(s)) => {
-                use crate::gui::atelier::theme::Apparence;
-                if crate::gui::atelier::reglages::regle_apparence(if s { Apparence::Sombre } else { Apparence::Claire }) {
-                    crate::serial_println!("BOUCHAUD_WACOS_REGLAGE sombre={}", s as u8);
-                    degats.tout();
-                    sale = true;
-                }
-            }
-            None => {}
         }
 
         // BOUCHAUD_NOTES_OUVRIR_V1 : une application a demande d'ouvrir un
@@ -2936,6 +2929,35 @@ fn lance_calculatrice(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats) {
 /// binaire est absent de l'image.
 pub(crate) const CHEMIN_NOTES: &str = "/bin/notes-gui";
 const ZONE_NOTES: (i32, i32) = (660, 470);
+
+/// Applique un reglage demande par une application WacOS. Vrai s'il faut
+/// tout redessiner.
+fn applique_reglage(reglage: crate::gui::wacos_centre::Reglage) -> bool {
+    use crate::gui::atelier::{reglages, theme::Apparence};
+    use crate::gui::wacos_centre::Reglage;
+    match reglage {
+        Reglage::Volume(v) => {
+            crate::drivers::ac97::regle_muet(false);
+            crate::drivers::ac97::regle_volume(v);
+            crate::serial_println!("BOUCHAUD_WACOS_REGLAGE volume={}", crate::drivers::ac97::volume());
+            false
+        }
+        Reglage::Luminosite(v) => {
+            let change = reglages::regle_luminosite(v);
+            if change {
+                crate::serial_println!("BOUCHAUD_WACOS_REGLAGE luminosite={}", v);
+            }
+            change
+        }
+        Reglage::Sombre(s) => {
+            let change = reglages::regle_apparence(if s { Apparence::Sombre } else { Apparence::Claire });
+            if change {
+                crate::serial_println!("BOUCHAUD_WACOS_REGLAGE sombre={}", s as u8);
+            }
+            change
+        }
+    }
+}
 
 /// BOUCHAUD_JOURNAL_RING3_V1 : le Journal ne capture, ne filtre ni ne dessine
 /// plus la trace dans le noyau ; c'est l'application ring 3

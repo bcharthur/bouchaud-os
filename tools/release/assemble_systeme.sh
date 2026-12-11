@@ -81,6 +81,8 @@ musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/journal-g
 userland/apps/wacos/construit.sh "$SORTIE/bin/wacos-widgets"
 userland/apps/wacos/construit_centre.sh "$SORTIE/bin/wacos-centre"
 userland/apps/wacos/construit_reglages.sh "$SORTIE/bin/wacos-reglages"
+mkdir -p "$SORTIE/usr/share/wacos/polices"
+cp assets/wacos/polices/*.ttf "$SORTIE/usr/share/wacos/polices/"
 userland/apps/wacos/prepare_icones.sh "$SORTIE/usr/share/wacos/icones"
 
 # --- Qualification physique (BOUCHAUD_QUALIFICATION_PHYSIQUE_V1) -----------------------------

@@ -1,16 +1,7 @@
 #include "polices.h"
 
-// Les quatre graisses, incluses dans le binaire (assets/wacos/polices, OFL).
-#define POLICE(nom, fichier) \
-    asm(".section .rodata\n.global " #nom "\n" #nom ":\n.incbin \"" fichier "\"\n.global " #nom "_fin\n" #nom "_fin:\n.previous\n"); \
-    extern "C" const unsigned char nom[], nom##_fin[];
-POLICE(lato_regular, "assets/wacos/polices/Lato-Regular.ttf")
-POLICE(lato_medium, "assets/wacos/polices/Lato-Medium.ttf")
-POLICE(lato_semibold, "assets/wacos/polices/Lato-Semibold.ttf")
-POLICE(lato_bold, "assets/wacos/polices/Lato-Bold.ttf")
-// Les icones : WacOS demande les SF Symbols (Apple) ou, a defaut, Segoe Fluent
-// (Microsoft). Aucun des deux n'est redistribuable : Material Icons (Apache 2.0).
-POLICE(icones_ttf, "assets/wacos/polices/MaterialIcons-Regular.ttf")
+#include <cstdlib>
+#include <string>
 
 namespace polices {
 namespace {
@@ -36,11 +27,17 @@ std::wstring lisible(std::wstring s) {
 }
 int rang(int graisse) { return graisse >= 700 ? 3 : graisse >= 600 ? 2 : graisse >= 500 ? 1 : 0; }
 }
+// Les polices sont sur le disque, une fois pour tous les programmes WacOS
+// (assets/wacos/polices : Lato, OFL). Les icones : WacOS demande les SF Symbols
+// (Apple) ou Segoe Fluent (Microsoft), qui ne se redistribuent pas ; Material
+// Icons (Apache 2.0) les remplace.
 bool charge() {
-    const unsigned char* debut[4] = { lato_regular, lato_medium, lato_semibold, lato_bold };
-    const unsigned char* fin[4] = { lato_regular_fin, lato_medium_fin, lato_semibold_fin, lato_bold_fin };
-    for (int i = 0; i < 4; i++) g_face[i] = plutovg_font_face_load_from_data(debut[i], (unsigned)(fin[i] - debut[i]), 0, nullptr, nullptr);
-    g_icones = plutovg_font_face_load_from_data(icones_ttf, (unsigned)(icones_ttf_fin - icones_ttf), 0, nullptr, nullptr);
+    const char* env = getenv("WACOS_POLICES");
+    const std::string dossier = std::string(env ? env : "/usr/share/wacos/polices") + "/";
+    auto lit = [&](const char* fichier) { return plutovg_font_face_load_from_file((dossier + fichier).c_str(), 0); };
+    const char* noms[4] = { "Lato-Regular.ttf", "Lato-Medium.ttf", "Lato-Semibold.ttf", "Lato-Bold.ttf" };
+    for (int i = 0; i < 4; i++) g_face[i] = lit(noms[i]);
+    g_icones = lit("MaterialIcons-Regular.ttf");
     return g_face[0] != nullptr;
 }
 plutovg_font_face_t* face(int graisse) { auto* f = g_face[rang(graisse)]; return f ? f : g_face[0]; }

@@ -118,17 +118,22 @@ pub fn pompe() -> (bool, Option<Reglage>) {
     let mut reglage = None;
     if p.client.titre != p.titre {
         p.titre = p.client.titre.clone();
-        if let Some((cle, valeur)) = p.titre.strip_prefix("wacos:").and_then(|s| s.split_once('=')) {
-            let v = valeur.parse::<u8>().unwrap_or(0).min(100);
-            reglage = match cle {
-                "volume" => Some(Reglage::Volume(v)),
-                "luminosite" => Some(Reglage::Luminosite(20 + (v as u32 * 80 / 100) as u8)),
-                "sombre" => Some(Reglage::Sombre(v != 0)),
-                _ => None,
-            };
-        }
+        reglage = lit_reglage(&p.titre);
     }
     (trame, reglage)
+}
+
+/// « wacos:cle=valeur », envoye par le panneau ou par les Reglages dans un
+/// message de titre. La valeur va de 0 a 100.
+pub fn lit_reglage(titre: &str) -> Option<Reglage> {
+    let (cle, valeur) = titre.strip_prefix("wacos:")?.split_once('=')?;
+    let v = valeur.parse::<u8>().unwrap_or(0).min(100);
+    match cle {
+        "volume" => Some(Reglage::Volume(v)),
+        "luminosite" => Some(Reglage::Luminosite(20 + (v as u32 * 80 / 100) as u8)),
+        "sombre" => Some(Reglage::Sombre(v != 0)),
+        _ => None,
+    }
 }
 
 pub fn dessine() {

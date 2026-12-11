@@ -90,6 +90,29 @@ std::wstring duree(long s) {
     return entier(s / 3600, L" h ") + entier(s / 60 % 60, L" min");
 }
 
+// ================= Les reglages
+int g_canal = -1;
+void envoie(int fd, uint16_t genre, const void* charge, uint32_t n);
+// Demande au bureau, et note la valeur sans attendre la prochaine lecture.
+void regle(const char* cle_bureau, int valeur, const char* cle_etat, int valeur_etat) {
+    auto it = g_etat.find(cle_etat);
+    if (it != g_etat.end()) it->second = std::to_string(valeur_etat);
+    if (g_canal < 0) return;
+    char t[48];
+    int n = snprintf(t, sizeof t, "wacos:%s=%d", cle_bureau, valeur);
+    envoie(g_canal, 3, t, n);
+}
+aj::Row curseur(const std::wstring& libelle, std::function<float()> lire, std::function<void(float)> ecrire) {
+    aj::Row r;
+    r.kind = aj::Kind::Slider;
+    r.label = libelle;
+    r.min = 0;
+    r.max = 100;
+    r.getF = std::move(lire);
+    r.setF = std::move(ecrire);
+    return r;
+}
+
 // ================= Les pages
 aj::Page page_systeme() {
     aj::Page p;
@@ -143,7 +166,10 @@ aj::Page page_son() {
     aj::Page p;
     std::vector<aj::Row> l = { ligne(L"Sortie son", oui_non("son.pret", L"Détectée", L"Absente")) };
     if (g_etat.count("son.volume")) {
-        l.push_back(ligne(L"Volume", entier(nombre("son.volume"), L" %")));
+        l.push_back(curseur(L"Volume", [] { return (float)nombre("son.volume"); }, [](float v) {
+            int n = (int)std::lround(v);
+            regle("volume", n, "son.volume", n);
+        }));
         l.push_back(ligne(L"Muet", oui_non("son.muet", L"Oui", L"Non")));
     }
     p.groups.push_back(groupe(L"Son", l));
@@ -154,9 +180,21 @@ aj::Page page_ecran() {
     aj::Page p;
     p.groups.push_back(groupe(L"Écran", {
         ligne(L"Résolution", entier(nombre("ecran.largeur"), L" × ") + entier(nombre("ecran.hauteur"))),
-        ligne(L"Luminosité", entier(nombre("ecran.luminosite"), L" %")),
-        ligne(L"Apparence", oui_non("ecran.sombre", L"Sombre", L"Claire")),
     }));
+    // La luminosite du bureau va de 20 a 100 ; le curseur de 0 a 100.
+    aj::Row lum = curseur(L"Luminosité", [] { return std::max(0.f, (nombre("ecran.luminosite") - 20) * 100 / 80.f); }, [](float v) {
+        int n = (int)std::lround(v);
+        regle("luminosite", n, "ecran.luminosite", 20 + n * 80 / 100);
+    });
+    aj::Row sombre;
+    sombre.kind = aj::Kind::Toggle;
+    sombre.label = L"Mode sombre";
+    sombre.get = [] { return nombre("ecran.sombre") != 0; };
+    sombre.set = [](bool s) {
+        regle("sombre", s, "ecran.sombre", s);
+        g_dark = s;
+    };
+    p.groups.push_back(groupe(L"Affichage", { lum, sombre }));
     return p;
 }
 
@@ -362,11 +400,21 @@ void envoie(int fd, uint16_t genre, const void* charge, uint32_t n) {
     (void)!write(fd, d, 16 + n);
 }
 
+Hit g_glisse;  // le curseur tenu par le bouton
+bool g_glissant = false;
+
 bool clic(float x, float y) {
     const Hit* h = HitAt({ x, y });
     if (!h) return false;
     if (h->kind == H_LIGHT && h->a == 0) exit(0);  // le bouton rouge ferme
     if (h->kind == H_SIDE) { SelectSide(h->a); return true; }
+    if (h->kind == H_SLIDER) { g_glisse = *h; g_glissant = true; SliderTo(g_glisse, x); return true; }
+    if (h->kind == H_TOGGLE) {
+        aj::Row* r = RowOf(*h);
+        if (!r || !r->set || !r->get) return false;
+        r->set(!r->get());
+        return true;
+    }
     if (h->kind == H_BACK) { Go(-1); return true; }
     if (h->kind == H_FWD) { Go(1); return true; }
     return false;
@@ -415,6 +463,7 @@ int main(int argc, char** argv) {
         uint32_t t[6] = { 1, 0, 0, 0, LARGEUR, HAUTEUR };
         envoie(canal, 6, t, 24);
     };
+    g_canal = canal;
     uint32_t bonjour[2] = { 1, (uint32_t)getpid() };
     envoie(canal, 1, bonjour, 8);
     presente();
@@ -450,6 +499,8 @@ int main(int argc, char** argv) {
                 memcpy(&x, &recu[20], 4); memcpy(&y, &recu[24], 4); memcpy(&boutons, &recu[28], 4);
                 bool bas = (boutons & 1) != 0;
                 if (bas && !appuye) redessine |= clic((float)x, (float)y);
+                else if (bas && g_glissant) { SliderTo(g_glisse, (float)x); redessine = true; }
+                if (!bas) g_glissant = false;
                 appuye = bas;
             } else if (genre == 0x105 && taille >= 16) {
                 int32_t delta, x;
