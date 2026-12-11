@@ -16,6 +16,17 @@ Le logo est **PROVISOIRE** : le dépôt ne contenait aucun logo officiel de Bouc
 
 Les icônes MacTahoe restent sous GPL-3.0 : elles sont embarquées comme données dans l'image du système, avec leur licence, et se remplacent sans toucher au code (MIT ou Apache-2.0). Plusieurs reprennent le dessin d'icônes d'Apple (Finder, boussole Safari) : la licence GPL couvre le travail de leur auteur, pas les marques d'Apple. À revoir avant toute diffusion commerciale.
 
+## Avant une version officielle
+
+Vérifié le 11/12/2026 sur le dépôt d'origine des icônes.
+
+| Élément | Constat | Publiable tel quel ? |
+|---|---|---|
+| Fond « Soie » | calculé par `tools/assets/fond-soie.py`, aucune image d'un tiers | oui |
+| Icônes MacTahoe : licence | GPL-3.0 déclarée par le dépôt (`COPYING`) ; ni le README ni la page ne disent « only » ou « or later » | redistribuables avec leur licence et un lien vers leurs sources |
+| Icônes MacTahoe : dessin | le dépôt se présente comme « MacOS Tahoe like » et ne dit rien de l'origine des dessins ni des marques ; le sourire du Finder, la boussole de Safari et le « A » de l'App Store sont des dessins d'Apple | **non établi** : à remplacer par des dessins originaux (au moins Fichiers et Navigateur) avant une diffusion officielle |
+| Code porté de WacOS | autorisation déclarée par Arthur Bouchaud, `third_party/wacos/AUTORISATION.md` ; le README de l'auteur ne la mentionne pas en entier | garder une trace écrite de l'accord de l'auteur |
+
 Écarté :
 - **Papirus / Tela** (GPL-3.0) : style éloigné de la direction WacOS.
 - Les jeux `sequoia`, `simbolos`, `menubar`, `extra` et `tahoe-macosicons` de l'archive WacOS : dessins d'Apple ou d'auteurs dont aucune licence n'est établie.

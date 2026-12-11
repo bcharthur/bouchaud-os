@@ -115,6 +115,7 @@ pub mod widgets;
 pub mod window;
 pub mod window_manager;
 pub mod recherche;
+pub mod verif_rendu;
 pub mod windowing;
 pub mod theme;
 /// Bouchaud OS Experience 2.0 -- design system Atelier.

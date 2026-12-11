@@ -547,7 +547,7 @@ fn ouvre_resultat(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n
 
 /// Idem pour le menu deroulant.
 fn empreinte_menu() -> Rect {
-    disposition::empreinte_avec_ombre(depuis_widget(menu_rect()))
+    disposition::empreinte_fenetre_peinte(depuis_widget(menu_rect()))
 }
 
 /// Rectangle ecran d'une fenetre, cadre et barre de titre compris.
@@ -702,6 +702,9 @@ fn boucle() {
     let home = ramfs::fs().resolve(users::session().home(), 0).unwrap_or(0);
     let mut wins: Vec<Win> = Vec::new();
     let mut menu_open = false;
+    let mut suivi_dock = crate::gui::degats::Suivi::default();
+    let mut suivi_infobulle = crate::gui::degats::Suivi::default();
+    let mut banc_rendu = crate::gui::verif_rendu::Banc::depuis_env();
     // BOUCHAUD_ATELIER_CENTRE_V1 : le centre de controle, ouvert depuis la
     // barre du haut. Exclusif avec le menu Applications.
     let mut centre_ouvert = false;
@@ -1039,11 +1042,15 @@ fn boucle() {
         }
 
         // ---- Souris ----
-        let (mxu, myu) = mouse::pos();
+        let (mut mxu, mut myu) = mouse::pos();
+        let wheel = mouse::take_wheel();
+        let mut left = mouse::left_down();
+        // BOUCHAUD_RENDU_VERIF_V1 : le banc de composition conduit le pointeur.
+        if let Some((x, y, appui)) = banc_rendu.as_mut().and_then(|b| b.etape(&wins)) {
+            (mxu, myu, left) = (x, y, appui);
+        }
         let mx = mxu as i32;
         let my = myu as i32;
-        let wheel = mouse::take_wheel();
-        let left = mouse::left_down();
         if (mx, my) != DERNIERE_POSITION.swap_pair(mx, my) || wheel != 0 || left {
             note_activite();
         }
@@ -1741,6 +1748,22 @@ fn boucle() {
                 degats.ajoute(origine_de(cible), rect);
             }
 
+            // BOUCHAUD_RENDU_SUIVI_V1 : le Dock et son infobulle suivent le
+            // pointeur. Ce qui va etre peint est compare a ce qui l'a ete.
+            {
+                let (etat, emp) = widgets::etat_dock(&wins, menu_open, mx, my);
+                suivi_dock.observe(Origine::BarreTaches, Some((etat, depuis_boite(emp))), &mut degats);
+                let bulle = (!menu_open && !centre_ouvert)
+                    .then(|| widgets::infobulle_dock(&wins, mx, my))
+                    .flatten()
+                    .map(|(_, b)| {
+                        let r = depuis_boite(b);
+                        (crate::gui::degats::mele(r.x as u64, r.largeur as i64),
+                            disposition::empreinte_fenetre_peinte(r))
+                    });
+                suivi_infobulle.observe(Origine::BarreTaches, bulle, &mut degats);
+            }
+
             // Le verre floute ce qu'il y a dessous : un degat qui le touche le
             // recompose en entier (voir `Degats::etend_aux`).
             {
@@ -1835,6 +1858,19 @@ fn boucle() {
                             present.largeur as u64 * present.hauteur as u64);
                     }
                     crate::gui::degats::note_presentation(present);
+                }
+                if let Some(banc) = banc_rendu.as_mut() {
+                    banc.controle(
+                        || {
+                            for calque in &calques {
+                                dessine_calque(calque, &wins, menu_open, centre_ouvert, (mxu, myu), mx, my);
+                            }
+                        },
+                        || {
+                            let dt = crate::arch::x86_64::rtc::maintenant_lisse();
+                            (dt.minute, dt.hour) == (signature_horloge.0, signature_horloge.1)
+                        },
+                    );
                 }
                 let t_presentation = crate::kernel::timer::monotonic_ns();
                 repli_cpu_du = ferme_trame(&mut wins, plan_gpu, &mut plan_gpu_precedent, &mut degats,

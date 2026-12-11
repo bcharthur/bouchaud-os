@@ -625,6 +625,13 @@ fn dispi_read(index: u16) -> u16 {
 }
 
 // Programme la carte en mode lineaire 32 bits a la resolution voulue.
+/// Resolution d'un banc de rendu, choisie a la construction
+/// (`BOUCHAUD_BANC_ECRAN=1920x1080`). Absente de toute image livree.
+fn ecran_de_banc() -> Option<(usize, usize)> {
+    let (l, h) = option_env!("BOUCHAUD_BANC_ECRAN")?.split_once('x')?;
+    Some((l.parse().ok()?, h.parse().ok()?))
+}
+
 fn bga_set_mode(w: u16, h: u16) {
     dispi_write(DISPI_INDEX_ENABLE, DISPI_DISABLED);
     dispi_write(DISPI_INDEX_XRES, w);
@@ -831,7 +838,8 @@ fn enter_verrouille() {
         return;
     }
 
-    set_canvas_size(WIDTH, HEIGHT);
+    let (largeur, hauteur) = ecran_de_banc().unwrap_or((WIDTH, HEIGHT));
+    set_canvas_size(largeur, hauteur);
     let id = dispi_read(DISPI_INDEX_ID);
     let lfb = locate_lfb();
     unsafe {
@@ -843,7 +851,7 @@ fn enter_verrouille() {
                 LFB = p;
                 HD_ACTIVE.store(true, Ordering::Release);
                 crate::drivers::gpu::activate_bga(width(), height(), 32, LFB_PHYS.load(Ordering::Acquire));
-                crate::serial_println!("[gfx] BGA HD actif (1280x720x32, id={:#x})", id);
+                crate::serial_println!("[gfx] BGA HD actif ({}x{}x32, id={:#x})", width(), height(), id);
             }
             _ => {
                 // BOUCHAUD_VIRTIO_GPU_2D_V1 : sans BGA, le scanout 2D

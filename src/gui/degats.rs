@@ -163,21 +163,27 @@ impl Degats {
     }
 
     /// BOUCHAUD_ATELIER2_FLOU_V1 : tout degat qui TOUCHE une zone de verre
-    /// (sans la couvrir) recompose aussi la zone entiere, parce que le flou lit
-    /// l'arriere-plan dans son voisinage. Sans cela, un flou calcule sur une
-    /// decoupe partielle depend de la decoupe et se melange a la trame
-    /// precedente. Hors du verre : aucun effet.
+    /// (sans la couvrir) est elargi a la zone entiere, parce que le flou lit
+    /// l'arriere-plan dans son voisinage. Hors du verre : aucun effet.
+    ///
+    /// Au retour, AUCUNE region ne coupe une zone de verre : elle la couvre ou
+    /// elle l'evite. Ajouter la zone en laissant le petit rectangle en place ne
+    /// suffisait pas : il repeignait ensuite un flou partiel par-dessus le bon.
     pub fn etend_aux(&mut self, zones: &[Rect]) {
-        let avant = self.regions;
-        let n = self.nombre;
-        for region in &avant[..n] {
-            for z in zones {
-                let z = z.intersecte(&self.ecran);
-                if z.vide() || region.intersecte(&z).vide() || recouvre_rect(region, &z) {
-                    continue;
+        'encore: loop {
+            for i in 0..self.nombre {
+                let region = self.regions[i];
+                for z in zones {
+                    let z = z.intersecte(&self.ecran);
+                    if z.vide() || region.intersecte(&z).vide() || recouvre_rect(&region, &z) {
+                        continue;
+                    }
+                    self.retire_index(i);
+                    self.insere(region.union(&z));
+                    continue 'encore;
                 }
-                self.insere(z);
             }
+            return;
         }
     }
 
@@ -298,4 +304,32 @@ pub fn degats_plein_ecran() -> u64 {
 fn recouvre_rect(contenant: &Rect, zone: &Rect) -> bool {
     contenant.x as i64 <= zone.x as i64 && contenant.y as i64 <= zone.y as i64
         && contenant.droite() >= zone.droite() && contenant.bas() >= zone.bas()
+}
+
+/// BOUCHAUD_RENDU_SUIVI_V1 : un calque dont l'apparence depend d'autre chose
+/// que de ses propres evenements (le Dock suit le pointeur, les fenetres, le
+/// rebond). On retient CE QUI A ETE PEINT -- une empreinte de son etat et son
+/// rectangle -- et tout changement degrade l'ancien rectangle ET le nouveau.
+/// Aucune cause ne peut etre oubliee : c'est le resultat qui est compare.
+#[derive(Default)]
+pub struct Suivi {
+    dernier: Option<(u64, Rect)>,
+}
+
+impl Suivi {
+    /// `etat` : ce que le calque va peindre maintenant, `None` s'il n'existe pas.
+    pub fn observe(&mut self, origine: Origine, etat: Option<(u64, Rect)>, degats: &mut Degats) {
+        if etat == self.dernier {
+            return;
+        }
+        for (_, rect) in self.dernier.into_iter().chain(etat) {
+            degats.ajoute(origine, rect);
+        }
+        self.dernier = etat;
+    }
+}
+
+/// Melange une valeur dans une empreinte d'etat (FNV-1a).
+pub fn mele(empreinte: u64, valeur: i64) -> u64 {
+    (empreinte ^ valeur as u64).wrapping_mul(0x0000_0100_0000_01b3)
 }

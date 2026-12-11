@@ -1579,6 +1579,37 @@ pub(crate) fn draw_infobulle(wins: &[Win], mx: i32, my: i32) {
     }
 }
 
+/// BOUCHAUD_RENDU_SUIVI_V1 : l'etat que `draw_taskbar` va peindre -- geometrie
+/// agrandie, rebonds, fenetres ouvertes ou rangees -- et son rectangle.
+pub(crate) fn etat_dock(wins: &[Win], menu_open: bool, mx: i32, my: i32)
+    -> (u64, crate::gui::atelier::dock::Boite) {
+    use crate::gui::atelier::dock::Cible;
+    use crate::gui::degats::mele;
+    let h = fb::height() as u32;
+    let a = window::agencement_dock(wins, mx, my);
+    let mut e = mele(0xcbf2_9ce4_8422_2325, menu_open as i64);
+    for v in a.traits() {
+        e = mele(e, v as i64);
+    }
+    for r in 0..a.n {
+        match crate::gui::atelier::dock::cible_de_rang(a.contenu, r) {
+            Cible::Applications => {}
+            Cible::Epingle(k) => {
+                e = mele(e, crate::gui::atelier::effets::levee_rebond(k) as i64);
+                for w in wins.iter().filter(|w| window::epingle_de(w) == Some(k)) {
+                    e = mele(e, 1 + w.min as i64);
+                }
+            }
+            Cible::Fenetre(i) => {
+                if let Some(w) = fenetre_autre(wins, i).map(|i| &wins[i]) {
+                    e = mele(mele(e, w.id.get() as i64), w.min as i64);
+                }
+            }
+        }
+    }
+    (e, a.empreinte(h))
+}
+
 pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
     use crate::gui::atelier::{dock, dock::Cible, jetons as j, matiere};
     let p = crate::gui::atelier::reglages::palette();
