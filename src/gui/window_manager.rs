@@ -469,6 +469,46 @@ fn bascule_centre(centre_ouvert: &mut bool, ouvert: bool, degats: &mut Degats) {
     degats.ajoute(Origine::BarreHaute, barre_haute_rect());
 }
 
+/// Referme le menu quel qu'il soit (liste, Launchpad, Spotlight) : ce qu'il
+/// couvrait redevient bureau.
+fn ferme_menu(menu_open: &mut bool, degats: &mut Degats) {
+    *menu_open = false;
+    for (rect, cible) in transition::menu_bascule(window::menu_proto(), barre_taches_rect()).iter() {
+        degats.ajoute(origine_de(cible), rect);
+    }
+    degats.ajoute(Origine::BarreHaute, barre_haute_rect());
+    window::regle_recherche(false);
+}
+
+fn ouvre_recherche(menu_open: &mut bool, degats: &mut Degats) {
+    crate::gui::recherche::ouvre();
+    window::regle_recherche(true);
+    *menu_open = true;
+    degats.ajoute(Origine::Menu, empreinte_menu());
+    degats.ajoute(Origine::BarreHaute, barre_haute_rect());
+}
+
+/// Ouvre ce que Spotlight a trouve : une application, un dossier dans
+/// Fichiers, ou un fichier dans Notes.
+fn ouvre_resultat(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n: &mut i32,
+    entree: crate::gui::recherche::Entree) {
+    use crate::gui::recherche::Quoi;
+    match entree.quoi {
+        Quoi::Application(kind) => lance_par_kind(wins, home, degats, spawn_n, kind),
+        Quoi::Dossier(noeud) => {
+            let mut fenetre = make_app(1, home, spawn_n);
+            if let App::Files { cur, .. } = &mut fenetre.app {
+                *cur = noeud;
+            }
+            ouvre_fenetre(wins, fenetre, degats);
+        }
+        Quoi::Fichier(chemin) => {
+            let fenetre = window::fenetre_notes(home, &chemin, spawn_n);
+            ouvre_fenetre(wins, fenetre, degats);
+        }
+    }
+}
+
 /// Idem pour le menu deroulant.
 fn empreinte_menu() -> Rect {
     disposition::empreinte_avec_ombre(depuis_widget(menu_rect()))
@@ -870,6 +910,42 @@ fn boucle() {
             if !evenement.appui {
                 continue;
             }
+            // BOUCHAUD_WACOS_RECHERCHE_V1 : Ctrl+Espace ouvre ou ferme
+            // Spotlight ; ouvert, il prend le clavier.
+            if evenement.modificateurs.ctrl && matches!(k, Key::Char(b' ')) {
+                TOUCHES_VERS_BUREAU.fetch_add(1, Ordering::Relaxed);
+                bascule_centre(&mut centre_ouvert, false, &mut degats);
+                let ouvrir = !(menu_open && window::recherche_ouverte());
+                if menu_open {
+                    ferme_menu(&mut menu_open, &mut degats);
+                }
+                if ouvrir {
+                    ouvre_recherche(&mut menu_open, &mut degats);
+                }
+                sale = true;
+                continue;
+            }
+            if menu_open && window::recherche_ouverte() && k != Key::Other {
+                TOUCHES_VERS_BUREAU.fetch_add(1, Ordering::Relaxed);
+                let mut ouvrir = None;
+                if let Some(etat) = crate::gui::recherche::etat() {
+                    match k {
+                        Key::Char(c) => etat.tape(c as char),
+                        Key::Backspace => etat.efface(),
+                        Key::Up => etat.monte(),
+                        Key::Down => etat.descend(),
+                        Key::Enter => ouvrir = etat.resultats.get(etat.choix).cloned(),
+                        _ => {}
+                    }
+                }
+                degats.ajoute(Origine::Menu, empreinte_menu());
+                if let Some(entree) = ouvrir {
+                    ferme_menu(&mut menu_open, &mut degats);
+                    ouvre_resultat(&mut wins, home, &mut degats, &mut spawn_n, entree);
+                }
+                sale = true;
+                continue;
+            }
             if k == Key::Other && centre_ouvert {
                 // Echap ferme d'abord le centre de controle, et rien d'autre.
                 bascule_centre(&mut centre_ouvert, false, &mut degats);
@@ -886,10 +962,7 @@ fn boucle() {
                     !window::est_client(&wins[i]) && apps::app_echap(&mut wins[i])
                 });
                 if menu_open {
-                    menu_open = false;
-                    for (rect, cible) in transition::menu_bascule(window::menu_proto(), barre_taches_rect()).iter() {
-                        degats.ajoute(origine_de(cible), rect);
-                    }
+                    ferme_menu(&mut menu_open, &mut degats);
                 } else {
                     use crate::gui::atelier::session::{action_echap, EchapSansMenu};
                     match action_echap(prise, !wins.is_empty()) {
@@ -1207,7 +1280,7 @@ fn boucle() {
             None
         };
         if nouveau_survol != survol_menu {
-            if window::lanceur() {
+            if window::lanceur() || window::recherche_ouverte() {
                 for case in [survol_menu, nouveau_survol].into_iter().flatten() {
                     degats.ajoute(Origine::Menu, window::rect_ligne_menu(case));
                 }
@@ -3086,6 +3159,24 @@ fn handle_click(
         // BOUCHAUD_ATELIER_VERSION_V1 : l'indicateur ouvre le centre, dont le
         // bloc Systeme est le panneau detaille.
         bascule_centre(centre_ouvert, true, degats);
+        return;
+    }
+    if *menu_open && window::recherche_ouverte() {
+        let choix = window::ligne_menu_survolee(mx, my)
+            .and_then(|i| crate::gui::recherche::etat().and_then(|e| e.resultats.get(i).cloned()));
+        // Un clic dans la barre de saisie la garde ouverte.
+        if choix.is_none() && window::menu_rect().hit(mx, my) {
+            return;
+        }
+        ferme_menu(menu_open, degats);
+        if let Some(entree) = choix {
+            ouvre_resultat(wins, home, degats, spawn_n, entree);
+        }
+        return;
+    }
+    if !*menu_open && widgets::bouton_recherche().hit(mx, my) {
+        bascule_centre(centre_ouvert, false, degats);
+        ouvre_recherche(menu_open, degats);
         return;
     }
     if *menu_open {

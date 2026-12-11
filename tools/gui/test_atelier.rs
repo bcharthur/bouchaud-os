@@ -19,6 +19,8 @@ mod dock;
 mod centre;
 #[path = "../../src/gui/atelier/lanceur.rs"]
 mod lanceur;
+#[path = "../../src/gui/atelier/recherche.rs"]
+mod recherche;
 #[path = "../../src/gui/atelier/animations.rs"]
 mod animations;
 #[path = "../../src/gui/atelier/fichiers.rs"]
@@ -1064,5 +1066,31 @@ fn le_lanceur_range_ses_applications_sans_chevauchement_et_le_clic_les_designe()
             }
         }
         assert_eq!(lanceur::case_sous(zone, n, zone.x + 2, zone.y + 2), None);
+    }
+}
+
+#[test]
+fn la_recherche_ignore_accents_et_majuscules_et_classe_les_debuts_de_nom() {
+    let noms = ["Terminal", "Notes", "Téléchargements", "mes notes.txt", "Insights", "annotes"];
+    assert_eq!(recherche::meilleurs("tele", noms.iter().copied()), vec![2]);
+    // Debut du nom, puis debut d'un mot, puis milieu.
+    assert_eq!(recherche::meilleurs("NOTE", noms.iter().copied()), vec![1, 3, 5]);
+    assert!(recherche::meilleurs("", noms.iter().copied()).is_empty());
+    assert!(recherche::meilleurs("zzz", noms.iter().copied()).is_empty());
+    let beaucoup: Vec<String> = (0..30).map(|i| format!("note {i}")).collect();
+    assert_eq!(recherche::meilleurs("note", beaucoup.iter().map(|s| s.as_str())).len(),
+        recherche::MAX_RESULTATS);
+}
+
+#[test]
+fn les_resultats_tiennent_au_dessus_du_dock_et_le_clic_les_designe() {
+    for (l, h) in [(1280, 720), (1920, 1080), (2560, 1440)] {
+        let p = recherche::panneau(l, h, recherche::MAX_RESULTATS);
+        assert!(p.y + p.h < h - dock::HAUTEUR_ZONE as i32, "{l}x{h}");
+        for i in 0..recherche::MAX_RESULTATS {
+            let c = recherche::ligne(l, h, i);
+            assert!(dans(c, p));
+            assert_eq!(recherche::ligne_sous(l, h, recherche::MAX_RESULTATS, c.x + 3, c.y + 3), Some(i));
+        }
     }
 }

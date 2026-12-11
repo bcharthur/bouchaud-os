@@ -493,7 +493,12 @@ fn draw_topbar(centre_ouvert: bool, survol_bouton: bool, wins: &[Win], menu_barr
         droite, (BAR_H - GLYPHE_BARRE) / 2, p.encre, 0xff);
     droite = droite.saturating_sub(ECART_GLYPHE);
     dessine_reseau(droite, ligne);
-    droite = bouton.x.max(0) as usize;
+    let r = bouton_recherche();
+    if window::recherche_ouverte() {
+        crate::gui::atelier::matiere::capsule_wacos(r.x, r.w, BAR_H);
+    }
+    loupe(r.x + r.w / 2 - 2, BAR_H as i32 / 2 - 2, 6, p.encre);
+    droite = r.x.max(0) as usize;
     droite = droite.saturating_sub(ECART_ELEMENTS);
 
     // Le compteur de trames : une MESURE, montree a qui la demande (mode
@@ -1689,8 +1694,73 @@ fn draw_lanceur(mx: i32, my: i32) {
     }
 }
 
+/// Une loupe : un anneau et son manche.
+fn loupe(cx: i32, cy: i32, r: i32, couleur: u32) {
+    disque_lisse(cx, cy, r, r - 2, couleur, 255);
+    for pas in 0..r {
+        let d = r * 7 / 10 + pas;
+        disque_lisse(cx + d, cy + d, 1, 0, couleur, 255);
+    }
+}
+
+/// BOUCHAUD_WACOS_RECHERCHE_V1 : la barre Spotlight et ses resultats.
+fn draw_recherche(mx: i32, my: i32) {
+    use crate::gui::atelier::{matiere, recherche as r};
+    let p = crate::gui::atelier::reglages::palette();
+    let Some(etat) = crate::gui::recherche::etat() else { return };
+    let (l, h) = (fb::width() as i32, fb::height() as i32);
+    let n = etat.resultats.len();
+    let cadre = r::panneau(l, h, n);
+    matiere::plaque_verre(rect_de(cadre), (r::BARRE / 2) as u32, p.verre_panneau);
+    loupe(cadre.x + 30, cadre.y + r::BARRE / 2 - 2, 9, p.encre_douce);
+    let (texte, couleur) = if etat.requete.is_empty() {
+        ("Recherche Spotlight", p.encre_tenue)
+    } else {
+        (etat.requete.as_str(), p.encre)
+    };
+    fb::draw_text_prop((cadre.x + 54) as usize, (cadre.y + 15) as usize, texte, couleur, 22.0, false);
+    if !etat.requete.is_empty() {
+        let w = fb::text_width(texte, 22.0, false) as i32;
+        matiere::pave(crate::gui::windowing::Rect::new(cadre.x + 56 + w, cadre.y + 15, 2, 26), 1,
+            p.accent, 0xff);
+    }
+    let survol = window::ligne_menu_survolee(mx, my);
+    for (i, e) in etat.resultats.iter().enumerate() {
+        let c = r::ligne(l, h, i);
+        let choisi = i == etat.choix;
+        if choisi || survol == Some(i) {
+            matiere::pave(rect_de(c), 12, p.accent, if choisi { 0xff } else { 0x60 });
+        }
+        let encre = if choisi { 0xffffff } else { p.encre };
+        let (icone, genre) = match &e.quoi {
+            crate::gui::recherche::Quoi::Application(kind) =>
+                (crate::gui::icones::pour_kind(*kind), "Application"),
+            crate::gui::recherche::Quoi::Dossier(_) => (Some(3), "Dossier"),
+            crate::gui::recherche::Quoi::Fichier(_) => (Some(4), "Fichier"),
+        };
+        if let Some(icone) = icone {
+            crate::gui::icones::dessine(icone, (c.x + 10) as usize, (c.y + 6) as usize, 28);
+        }
+        fb::draw_text_prop((c.x + 50) as usize, (c.y + 11) as usize,
+            &tronque_a_la_largeur(&e.nom, (c.w - 170).max(0) as usize, 15.0, false), encre, 15.0, false);
+        let w = fb::text_width(genre, 12.0, false) as i32;
+        fb::draw_text_prop((c.x + c.w - w - 14) as usize, (c.y + 13) as usize, genre,
+            if choisi { 0xffffff } else { p.encre_tenue }, 12.0, false);
+    }
+}
+
+/// Le bouton loupe de la barre, juste avant le centre de controle.
+pub(crate) fn bouton_recherche() -> window::Rect {
+    let c = bouton_centre();
+    window::Rect { x: c.x - 34, y: c.y, w: 30, h: c.h }
+}
+
 pub(crate) fn draw_menu(mx: i32, my: i32) {
     use crate::gui::atelier::{jetons as j, matiere};
+    if window::recherche_ouverte() {
+        draw_recherche(mx, my);
+        return;
+    }
     if window::lanceur() {
         draw_lanceur(mx, my);
         return;

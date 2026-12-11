@@ -320,7 +320,26 @@ pub(crate) fn menu_depuis_barre() -> bool {
     MENU_DEPUIS_BARRE.load(core::sync::atomic::Ordering::Relaxed)
 }
 
+/// Le « menu » ouvert est-il Spotlight ? Il passe par la meme couche, les
+/// memes degats et la meme fermeture que les deux autres formes.
+static RECHERCHE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn recherche_ouverte() -> bool {
+    RECHERCHE.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn regle_recherche(ouverte: bool) {
+    RECHERCHE.store(ouverte, core::sync::atomic::Ordering::Relaxed);
+}
+
 pub(crate) fn menu_rect() -> Rect {
+    if recherche_ouverte() {
+        // La hauteur maximale : les degats couvrent aussi les resultats qui
+        // disparaissent quand la requete se precise.
+        let p = crate::gui::atelier::recherche::panneau(crate::gui::framebuffer::width() as i32,
+            height() as i32, crate::gui::atelier::recherche::MAX_RESULTATS);
+        return Rect { x: p.x, y: p.y, w: p.w, h: p.h };
+    }
     // BOUCHAUD_WACOS_LANCEUR_V1 : ouvert depuis le Dock, le menu est le
     // lanceur plein ecran ; depuis la marque, la liste sous la barre.
     if lanceur() {
@@ -335,7 +354,7 @@ pub(crate) fn menu_rect() -> Rect {
 
 /// Le menu ouvert (ou sur le point de l'etre) est-il le lanceur ?
 pub(crate) fn lanceur() -> bool {
-    !MENU_DEPUIS_BARRE.load(core::sync::atomic::Ordering::Relaxed)
+    !recherche_ouverte() && !MENU_DEPUIS_BARRE.load(core::sync::atomic::Ordering::Relaxed)
 }
 
 /// Entre la barre du haut et la bande du Dock.
@@ -370,6 +389,11 @@ pub(crate) fn menu_proto() -> crate::gui::protocole::Rect {
 
 /// Ligne du menu sous le pointeur, ou `None` si le menu n'est pas survole.
 pub(crate) fn ligne_menu_survolee(mx: i32, my: i32) -> Option<usize> {
+    if recherche_ouverte() {
+        let n = crate::gui::recherche::etat().map_or(0, |e| e.resultats.len());
+        return crate::gui::atelier::recherche::ligne_sous(
+            crate::gui::framebuffer::width() as i32, height() as i32, n, mx, my);
+    }
     if lanceur() {
         return crate::gui::atelier::lanceur::case_sous(zone_lanceur(), applications(), mx, my);
     }
@@ -378,6 +402,11 @@ pub(crate) fn ligne_menu_survolee(mx: i32, my: i32) -> Option<usize> {
 
 /// Rectangle repeint quand la ligne `index` prend ou perd le survol.
 pub(crate) fn rect_ligne_menu(index: usize) -> crate::gui::protocole::Rect {
+    if recherche_ouverte() {
+        let c = crate::gui::atelier::recherche::ligne(
+            crate::gui::framebuffer::width() as i32, height() as i32, index);
+        return crate::gui::protocole::Rect::neuf(c.x, c.y, c.w as u32, c.h as u32);
+    }
     if lanceur() {
         let c = crate::gui::atelier::lanceur::cellule(zone_lanceur(), applications(), index);
         return crate::gui::protocole::Rect::neuf(c.x, c.y, c.w as u32, c.h as u32);

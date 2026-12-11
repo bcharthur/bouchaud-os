@@ -39,6 +39,7 @@ pub mod mouvement;
 pub mod dock;
 pub mod fond;
 pub mod lanceur;
+pub mod recherche;
 pub mod matiere;
 pub mod assets;
 pub mod echelle;
