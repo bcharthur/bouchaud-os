@@ -33,9 +33,10 @@ jobs:
           $mapping = Get-Content 'src/gui/icones.rs' -Raw
           if (-not $mapping.Contains('crate::gui::window::KIND_DOOM => Some(11)')) { throw 'DOOM app icon mapping absent' }
           $icons = @{
-            '18' = '8fb1d710d809c40e6e5b02fd48097470396aaa6ab0c824a482774aa9d44d7753'
-            '40' = '8b79014c79c017670431911719e11bee91605d6e4fa602574dfea305e472f5d1'
-            '56' = '4dcd49b039a67dff8dcee7dfe0993c8b3e1023f0d9ebcef63ef3da87c735668d'
+            '18' = '21e74c0ec96195d5d9dc5a975fa8a5a5158469750166addfd4d7a896ebd1c78a'
+            '48' = '0094bce3d9fba62f6065f92ed7b668b8a141644c88a330b92e385cc8b9b7b10c'
+            '56' = 'd3aa13640d0c2a0902ab5344db581bec441d9d6fd2ba876923018ad3e9534fea'
+            '72' = 'd8c53165b9ec9579c7ff8121d2054fa35b7316614f750c5e51a2ab0b8b578100'
           }
           foreach ($n in $icons.Keys) {
             $hash = (Get-FileHash "src/assets/atelier/apps/doom-$n.png" -Algorithm SHA256).Hash.ToLowerInvariant()
