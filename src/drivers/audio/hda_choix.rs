@@ -1,0 +1,71 @@
+//! BOUCHAUD_HDA_CHOIX_V1 : quelle broche d'un codec HDA doit recevoir le son.
+//! Decision PURE, testee sur l'hote (`tools/audio/test_hda_choix.rs`).
+//!
+//! Une machine a souvent DEUX controleurs HDA : celui du GPU (HDMI) vient en
+//! premier sur le bus, celui de la prise casque apres. Prendre « le premier »
+//! revenait a ne jamais essayer la prise.
+
+/// Ce qu'une broche dit d'elle-meme : sa configuration par defaut (verbe
+/// F1Ch), ses capacites (parametre 0Ch) et la detection de prise (F09h).
+#[derive(Clone, Copy)]
+pub struct Broche {
+    pub config: u32,
+    pub capacites: u32,
+    pub detection: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Genre {
+    Ligne,
+    HautParleur,
+    Casque,
+    /// HDMI, DisplayPort, S/PDIF : demande une configuration cote affichage que
+    /// ce systeme ne fait pas encore.
+    Numerique,
+    /// Entree, ou broche non cablee.
+    Aucune,
+}
+
+pub fn genre(b: Broche) -> Genre {
+    // Non cablee (bits 31:30 = 01), ou incapable de sortir (bit 4).
+    if b.config >> 30 == 1 || b.capacites & (1 << 4) == 0 {
+        return Genre::Aucune;
+    }
+    // HDMI (bit 7) ou DisplayPort (bit 24).
+    if b.capacites & ((1 << 7) | (1 << 24)) != 0 {
+        return Genre::Numerique;
+    }
+    match (b.config >> 20) & 0xF {
+        0 => Genre::Ligne,
+        1 => Genre::HautParleur,
+        2 => Genre::Casque,
+        4 | 5 => Genre::Numerique,
+        _ => Genre::Aucune,
+    }
+}
+
+/// Quelque chose est-il branche ? `None` si la broche ne sait pas le dire.
+pub fn branchee(b: Broche) -> Option<bool> {
+    // Capacite de detection (bit 2) ; un composant soude (connectivite 10) est
+    // toujours la.
+    if b.config >> 30 == 2 {
+        return Some(true);
+    }
+    (b.capacites & (1 << 2) != 0).then_some(b.detection & (1 << 31) != 0)
+}
+
+/// Note d'une sortie utilisable (plus petite = meilleure), `None` sinon.
+pub fn note(b: Broche) -> Option<u32> {
+    let rang = match genre(b) {
+        Genre::Casque => 0,
+        Genre::HautParleur => 1,
+        Genre::Ligne => 2,
+        Genre::Numerique | Genre::Aucune => return None,
+    };
+    let presence = match branchee(b) {
+        Some(true) => 0,
+        None => 10,
+        Some(false) => 20,
+    };
+    Some(presence + rang)
+}
