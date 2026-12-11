@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 use crate::gui::framebuffer as fb;
 use crate::gui::window::{self, Win};
 
-pub const PAS: u32 = 600;
+pub const PAS: u32 = 720;
 
 pub struct Banc {
     pas: u32,
@@ -64,6 +64,10 @@ impl Banc {
         let centre = crate::gui::widgets::bouton_centre();
         let centre = (centre.x + centre.w / 2, centre.y + centre.h / 2);
         let bureau = (l / 3, h / 2);
+        let loupe = crate::gui::widgets::bouton_recherche();
+        let loupe = (loupe.x + loupe.w / 2, loupe.y + loupe.h / 2);
+        let fenetre = crate::gui::widgets::bouton_menu_fenetre(wins)
+            .map_or(bureau, |b| (b.x + b.w / 2, b.y + b.h / 2));
         let (x, y, appui) = match n {
             // Balayages rapides le long du Dock.
             0..=99 => (va(n, 34, l / 5, l * 4 / 5), h - 40, false),
@@ -106,6 +110,17 @@ impl Banc {
                 let bas = n % 3 != 0;
                 (a % l, if bas { h - 1 - b % 160 } else { b % h }, false)
             }
+            570..=599 => (bureau.0, bureau.1 + (n % 2) as i32, false),
+            // Spotlight : ouvert, survole, referme par un clic a cote.
+            600..=611 => (loupe.0, loupe.1, false),
+            612..=613 => (loupe.0, loupe.1, true),
+            614..=635 => (va(n, 14, l / 3, l * 2 / 3), va(n, 18, h / 5, h / 2), false),
+            636..=637 => (l / 8, h * 3 / 4, true),
+            // Menu « Fenetre » : ses lignes survolees, puis referme.
+            638..=651 => (fenetre.0, fenetre.1, false),
+            652..=653 => (fenetre.0, fenetre.1, true),
+            654..=689 => (fenetre.0 + va(n, 10, -20, 120), va(n, 24, 40, 210), false),
+            690..=691 => (l / 8, h * 3 / 4, true),
             // Retour au repos.
             _ => (bureau.0, bureau.1 + (n % 2) as i32, false),
         };
