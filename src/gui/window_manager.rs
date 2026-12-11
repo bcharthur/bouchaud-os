@@ -1180,7 +1180,21 @@ fn boucle() {
                 let avant = wins.last().map(cadre_fenetre).unwrap_or_default();
                 if let Some(w) = wins.last_mut() {
                     match d {
-                        Drag::Move(ox, oy) => { w.x = mx - ox; w.y = my - oy; }
+                        Drag::Move(ox, oy) => {
+                            // BOUCHAUD_TITRE_CLIC_V1 : une fenetre agrandie ou aimantee ne
+                            // se rend qu'une fois TIREE, jamais sur un simple clic.
+                            let mut ox = ox;
+                            if w.placement != crate::gui::windowing::WindowPlacement::Normal
+                                && crate::gui::windowing::tire_assez(depart_glissement, (mx, my))
+                            {
+                                let id = w.id;
+                                if route_window_command(w, crate::gui::windowing::WindowCommand::Restore(id)) {
+                                    ox = w.w / 2; // la fenetre rendue se tient par son milieu
+                                    drag = Some(Drag::Move(ox, oy));
+                                }
+                            }
+                            w.x = mx - ox; w.y = my - oy;
+                        }
                         Drag::Resize(edge) => {
                             use crate::gui::windowing::ResizeEdge::*;
                             if matches!(edge, Left | NorthWest | SouthWest) {
@@ -1228,7 +1242,9 @@ fn boucle() {
                         title_clicks.oublie();
                     }
                 }
-                if matches!(ended_drag, Some(Drag::Move(..))) {
+                if matches!(ended_drag, Some(Drag::Move(..)))
+                    && crate::gui::windowing::tire_assez(depart_glissement, (mx, my))
+                {
                     if let Some(window) = wins.last_mut() {
                         let before = cadre_fenetre(window);
                         if mx <= crate::gui::windowing::SNAP_THRESHOLD && window.flags.snappable {
@@ -3650,14 +3666,6 @@ fn handle_click(
                     }
                 }
                 return;
-            }
-            if top.placement != crate::gui::windowing::WindowPlacement::Normal {
-                let id = top.id;
-                if route_window_command(top, crate::gui::windowing::WindowCommand::Restore(id)) {
-                    for (rect, cible) in transition::fenetre_bougee(cadre_avant, cadre_fenetre(top)).iter() {
-                        degats.ajoute(origine_de(cible), rect);
-                    }
-                }
             }
             *drag = Some(Drag::Move(mx - top.x, my - top.y));
         } else {
