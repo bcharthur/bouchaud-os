@@ -3,7 +3,7 @@
 use core::arch::{asm, naked_asm};
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use crate::arch::x86_64::{cpu_local, gdt, smp};
+use crate::arch::x86_64::{cpu_local, etat_vectoriel, gdt, smp};
 
 const MSR_EFER: u32 = 0xC000_0080;
 const MSR_STAR: u32 = 0xC000_0081;
@@ -312,12 +312,47 @@ unsafe fn enable_sse() {
     cr4.insert(Cr4Flags::OSXMMEXCPT_ENABLE);
     Cr4::write(cr4);
     asm!("fninit", options(nomem, nostack));
+    enable_avx();
+}
+
+/// BOUCHAUD_AVX_V1 : vrai des que le premier coeur a active XSAVE. Tous les
+/// coeurs d'une machine annoncent les memes instructions.
+static XSAVE_ACTIF: AtomicBool = AtomicBool::new(false);
+
+/// Le noyau a-t-il active AVX (donc XSAVE) ?
+pub fn avx_actif() -> bool { XSAVE_ACTIF.load(Ordering::Relaxed) }
+
+unsafe fn enable_avx() {
+    use x86_64::registers::control::{Cr4, Cr4Flags};
+    if !etat_vectoriel::avx_possible(core::arch::x86_64::__cpuid(1).ecx) {
+        return;
+    }
+    let mut cr4 = Cr4::read();
+    cr4.insert(Cr4Flags::OSXSAVE);
+    Cr4::write(cr4);
+    asm!("xsetbv", in("ecx") 0u32, in("eax") etat_vectoriel::COMPOSANTES as u32, in("edx") 0u32, options(nostack));
+    if !XSAVE_ACTIF.swap(true, Ordering::AcqRel) {
+        crate::serial_println!("BOUCHAUD_AVX_ACTIF composantes={:#x} zone={}", etat_vectoriel::COMPOSANTES, etat_vectoriel::OCTETS);
+    }
 }
 
 pub fn set_fs_base(base: u64) { unsafe { write_msr(MSR_FS_BASE, base) }; }
 pub fn fs_base() -> u64 { read_msr(MSR_FS_BASE) }
-pub unsafe fn fxsave(area: *mut u8) { asm!("fxsave64 [{}]", in(reg) area, options(nostack)); }
-pub unsafe fn fxrstor(area: *const u8) { asm!("fxrstor64 [{}]", in(reg) area, options(nostack)); }
+/// Sauve les registres de calcul du fil dans sa zone (voir `etat_vectoriel`).
+pub unsafe fn sauve_vecteurs(area: *mut u8) {
+    if XSAVE_ACTIF.load(Ordering::Relaxed) {
+        asm!("xsave64 [{}]", in(reg) area, in("eax") etat_vectoriel::COMPOSANTES as u32, in("edx") 0u32, options(nostack));
+    } else {
+        asm!("fxsave64 [{}]", in(reg) area, options(nostack));
+    }
+}
+pub unsafe fn restaure_vecteurs(area: *const u8) {
+    if XSAVE_ACTIF.load(Ordering::Relaxed) {
+        asm!("xrstor64 [{}]", in(reg) area, in("eax") etat_vectoriel::COMPOSANTES as u32, in("edx") 0u32, options(nostack));
+    } else {
+        asm!("fxrstor64 [{}]", in(reg) area, options(nostack));
+    }
+}
 pub unsafe fn swapgs() { asm!("swapgs", options(nomem, nostack, preserves_flags)); }
 
 #[unsafe(naked)]

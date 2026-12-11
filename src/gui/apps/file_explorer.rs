@@ -364,6 +364,9 @@ pub(crate) fn draw(cur: usize, scroll: i32, selected: Option<usize>, history: &H
                     f::Action::Proprietes => a::SYMBOLE_DOCUMENTS_16,
                     f::Action::VueGrille => a::SYMBOLE_GRILLE_16,
                     f::Action::VueListe => a::SYMBOLE_LISTE_16,
+                    f::Action::NouveauDossier => a::SYMBOLE_DOSSIER_16,
+                    f::Action::NouveauFichier => a::SYMBOLE_DOCUMENTS_16,
+                    f::Action::Supprimer => a::SYMBOLE_ALERTE_16,
                 };
                 a::pose_masque(glyphe, (e.x + 10) as usize, (e.y + 7) as usize, encre, 0xff);
                 texte(e.x + 34, e.y + 7, f::libelle_action(*act, m.element.is_some()), encre, CORPS, false);
@@ -512,6 +515,39 @@ fn agit(cur: &mut usize, scroll: &mut i32, selected: &mut Option<usize>, history
                     entree.nom, f::libelle(genre),
                     if entree.dossier { String::new() } else { format!(", {}", f::taille_lisible(entree.octets)) },
                     mode, crate::users::name_of_uid(uid)));
+            }
+        }
+        f::Action::NouveauDossier | f::Action::NouveauFichier => {
+            let dossier = matches!(action, f::Action::NouveauDossier);
+            let base = if dossier { "Nouveau dossier" } else { "Nouveau fichier" };
+            let noms: Vec<&str> = e.iter().map(|x| x.nom.as_str()).collect();
+            let nom = f::nom_libre(base, &noms);
+            let mut fs = ramfs::fs();
+            ui.message = Some(if !fs.can(*cur, ramfs::PERM_W) {
+                format!("Permission refus\u{e9}e dans ce dossier")
+            } else {
+                let r = if dossier { fs.mkdir_at(*cur, &nom) } else { fs.touch_at(*cur, &nom) };
+                match r {
+                    Ok(_) => format!("\u{ab} {} \u{bb} cr\u{e9}\u{e9}", nom),
+                    Err(err) => format!("Cr\u{e9}ation impossible : {}", err),
+                }
+            });
+        }
+        f::Action::Supprimer => {
+            if let Some(entree) = menu.element.and_then(|i| e.get(i)) {
+                let mut fs = ramfs::fs();
+                let idx = entree.noeud;
+                ui.message = Some(if idx == 0 {
+                    String::from("La racine ne se supprime pas")
+                } else if entree.dossier && !fs.is_empty_dir(idx) {
+                    format!("\u{ab} {} \u{bb} n'est pas vide", entree.nom)
+                } else if !fs.can(fs.nodes[idx].parent, ramfs::PERM_W) {
+                    String::from("Permission refus\u{e9}e")
+                } else {
+                    fs.libere_noeud(idx);
+                    *selected = None;
+                    format!("\u{ab} {} \u{bb} supprim\u{e9}", entree.nom)
+                });
             }
         }
         f::Action::VueGrille => { ui.vue = f::Vue::Grille; *scroll = 0; }

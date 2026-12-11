@@ -44,6 +44,14 @@ pub fn genre(b: Broche) -> Genre {
     }
 }
 
+/// La broche ne mesure-t-elle sa prise que sur demande (capacites, bit 1) ?
+/// Sans le verbe 709h, elle repond « vide » quoi qu'il y ait de branche : sur
+/// le Trigkey (ALC897), les ecouteurs restaient invisibles et le son partait
+/// vers une prise vide.
+pub fn detection_sur_demande(capacites: u32) -> bool {
+    capacites & (1 << 2) != 0 && capacites & (1 << 1) != 0
+}
+
 /// Quelque chose est-il branche ? `None` si la broche ne sait pas le dire.
 pub fn branchee(b: Broche) -> Option<bool> {
     // Capacite de detection (bit 2) ; un composant soude (connectivite 10) est

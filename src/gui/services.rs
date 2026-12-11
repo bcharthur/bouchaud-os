@@ -1011,6 +1011,8 @@ fn fil_mesures_processus() -> ! {
         // fonction se borne elle-meme et rend la main immediatement sans
         // support.
         crate::kernel::blackbox::checkpoint_si_du();
+        // Un lecteur ferme de force ne doit pas laisser le son tourner en boucle.
+        crate::drivers::hda::entretien();
         // La fonction elle-meme borne la vraie mesure a une fois / 5 s.
         // 100 ms ne sert qu'a ne pas retarder le premier echantillon.
         crate::kernel::task::sleep_ticks(100);

@@ -215,6 +215,10 @@ fn plan_de_scene(
         // One canonical contract: painted bounds include the full eight-pixel
         // shadow; opacity is only the rounded shape's guaranteed central strip.
         let geometry = render_geometry(w);
+        // Son image est encore en route (genie, zoom) : ne pas la declarer.
+        if crate::gui::atelier::effets::masquee(w.id.get()) {
+            continue;
+        }
         // BOUCHAUD_ATELIER_EFFETS_V1 : une fenetre qui s'ouvre est
         // TRANSLUCIDE et DECALEE. Declaree opaque, elle ferait sauter le fond
         // qu'elle laisse voir ; bornee a sa position finale, la decoupe
@@ -981,6 +985,23 @@ fn boucle() {
                 sale = true;
                 continue;
             }
+            // BOUCHAUD_ALT_TAB_V1 : Alt+Tab passe a la fenetre visible juste sous
+            // celle du dessus ; repete, il alterne entre les deux dernieres
+            // (ordre d'usage). Les fenetres reduites sont sautees : le Dock
+            // sert a les rappeler.
+            if evenement.modificateurs.alt && k == Key::Tab && !menu_open && !centre_ouvert {
+                TOUCHES_VERS_BUREAU.fetch_add(1, Ordering::Relaxed);
+                if let Some(i) = (0..wins.len().saturating_sub(1)).rev().find(|&i| !wins[i].min) {
+                    let cadre_perdu = widgets::indice_focus(&wins).map(|p| cadre_fenetre(&wins[p]));
+                    let index = remonte_fenetre(&mut wins, i);
+                    for (rect, cible) in transition::focus_transfere(
+                        cadre_perdu, cadre_fenetre(&wins[index]), barre_taches_rect()).iter() {
+                        degats.ajoute(origine_de(cible), rect);
+                    }
+                    sale = true;
+                }
+                continue;
+            }
             if menu_open && window::recherche_ouverte() && k != Key::Other {
                 TOUCHES_VERS_BUREAU.fetch_add(1, Ordering::Relaxed);
                 let mut ouvrir = None;
@@ -1052,6 +1073,12 @@ fn boucle() {
                 sale = true;
                 degats.ajoute(Origine::Fenetre, empreinte_fenetre(&wins[index]));
                 TOUCHES_VERS_BUREAU.fetch_add(1, Ordering::Relaxed);
+                // Ctrl+S enregistre dans Notes, comme F2 (Notes ne voit que la
+                // touche, pas les modificateurs).
+                let k = if evenement.modificateurs.ctrl
+                    && matches!(k, Key::Char(b's') | Key::Char(b'S'))
+                    && matches!(wins[index].app, App::Notes { .. })
+                { Key::Fonction(2) } else { k };
                 if apps::key_to_app(&mut wins[index], k, home) {
                     ferme_fenetre(&mut wins, index, &mut degats);
                 }
@@ -1176,7 +1203,21 @@ fn boucle() {
                 let avant = wins.last().map(cadre_fenetre).unwrap_or_default();
                 if let Some(w) = wins.last_mut() {
                     match d {
-                        Drag::Move(ox, oy) => { w.x = mx - ox; w.y = my - oy; }
+                        Drag::Move(ox, oy) => {
+                            // BOUCHAUD_TITRE_CLIC_V1 : une fenetre agrandie ou aimantee ne
+                            // se rend qu'une fois TIREE, jamais sur un simple clic.
+                            let mut ox = ox;
+                            if w.placement != crate::gui::windowing::WindowPlacement::Normal
+                                && crate::gui::windowing::tire_assez(depart_glissement, (mx, my))
+                            {
+                                let id = w.id;
+                                if route_window_command(w, crate::gui::windowing::WindowCommand::Restore(id)) {
+                                    ox = w.w / 2; // la fenetre rendue se tient par son milieu
+                                    drag = Some(Drag::Move(ox, oy));
+                                }
+                            }
+                            w.x = mx - ox; w.y = my - oy;
+                        }
                         Drag::Resize(edge) => {
                             use crate::gui::windowing::ResizeEdge::*;
                             if matches!(edge, Left | NorthWest | SouthWest) {
@@ -1224,7 +1265,9 @@ fn boucle() {
                         title_clicks.oublie();
                     }
                 }
-                if matches!(ended_drag, Some(Drag::Move(..))) {
+                if matches!(ended_drag, Some(Drag::Move(..)))
+                    && crate::gui::windowing::tire_assez(depart_glissement, (mx, my))
+                {
                     if let Some(window) = wins.last_mut() {
                         let before = cadre_fenetre(window);
                         if mx <= crate::gui::windowing::SNAP_THRESHOLD && window.flags.snappable {
@@ -3500,6 +3543,7 @@ fn handle_click(
         if widgets::indice_focus(wins) == Some(i) && !wins[i].min && wins[i].flags.minimizable
         {
             let id = wins[i].id;
+            anime_dock(wins, i, crate::gui::atelier::animations::Nature::Reduction);
             route_window_command(&mut wins[i], crate::gui::windowing::WindowCommand::Minimize(id));
             let m = wins.remove(i);
             wins.insert(0, m);
@@ -3526,6 +3570,9 @@ fn handle_click(
             }
             // Remonter n'est pas apparaitre : on reordonne, on ne cree rien.
             let index = remonte_fenetre(wins, i);
+            if etait_minimisee {
+                anime_dock(wins, index, crate::gui::atelier::animations::Nature::Retour);
+            }
             let bascule = transition::focus_transfere(
                 cadre_focus_perdu, cadre_fenetre(&wins[index]), barre_taches_rect(),
             );
@@ -3622,6 +3669,8 @@ fn handle_click(
                 }
             }
         } else if region == crate::gui::windowing::HitRegion::Minimize && top.flags.minimizable {
+            anime_dock(wins, index, crate::gui::atelier::animations::Nature::Reduction);
+            let top = &mut wins[index];
             route_window_command(top, crate::gui::windowing::WindowCommand::Minimize(top.id));
             let m = wins.pop().unwrap();
             wins.insert(0, m);
@@ -3640,14 +3689,6 @@ fn handle_click(
                     }
                 }
                 return;
-            }
-            if top.placement != crate::gui::windowing::WindowPlacement::Normal {
-                let id = top.id;
-                if route_window_command(top, crate::gui::windowing::WindowCommand::Restore(id)) {
-                    for (rect, cible) in transition::fenetre_bougee(cadre_avant, cadre_fenetre(top)).iter() {
-                        degats.ajoute(origine_de(cible), rect);
-                    }
-                }
             }
             *drag = Some(Drag::Move(mx - top.x, my - top.y));
         } else {
@@ -3694,10 +3735,47 @@ fn hovered_button_rect(wins: &[Win], mx: i32, my: i32) -> Option<Rect> {
     Some(Rect::neuf(rect.x, rect.y, rect.width, rect.height))
 }
 
+/// Lance l'effet genie entre la fenetre `i` et sa cellule du dock.
+fn anime_dock(wins: &mut [Win], i: usize, nature: crate::gui::atelier::animations::Nature) {
+    use crate::gui::atelier::dock;
+    let Some(w) = wins.get(i) else { return };
+    let cible = match window::epingle_de(w) {
+        Some(k) => dock::Cible::Epingle(k),
+        None => dock::Cible::Fenetre(window::fenetres_autres(wins).position(|j| j == i).unwrap_or(0)),
+    };
+    let agencement = window::agencement_dock(wins, -1, -1);
+    let place = dock::rang(window::contenu_dock(wins), cible)
+        .map(|r| agencement.icone(r, 0, fb::height() as u32))
+        .unwrap_or_else(|| agencement.cellule(0));
+    // La photo se prend fenetre visible, meme au retour (elle est deja restauree).
+    let reduite = wins[i].min;
+    wins[i].min = false;
+    let w = &wins[i];
+    crate::gui::atelier::effets::deplace(w.id.get(), nature, vers_boite(cadre_fenetre(w)),
+        place, crate::gui::theme::RADIUS_WINDOW, || widgets::draw_fenetre(w, true));
+    wins[i].min = reduite;
+}
+
 /// Runtime adapter: the legacy event loop now emits the same explicit command
 /// model as the policy tests while `Win::window` remains the sole state owner.
 fn route_window_command(window: &mut Win, command: crate::gui::windowing::WindowCommand) -> bool {
     use crate::gui::windowing::{SnapZone, WindowCommand, WindowPlacement};
+    // Un changement de taille s'anime : l'image d'avant glisse vers le cadre
+    // d'apres (la photo doit etre prise AVANT de changer la fenetre).
+    let arrivee = match command {
+        WindowCommand::Maximize(id) if id == window.id && window.flags.maximizable
+            && !window.min => Some(window::rect_maximise()),
+        WindowCommand::Restore(id) if id == window.id && !window.min => window.restore_rect,
+        _ => None,
+    };
+    if let Some(r) = arrivee {
+        let vers = crate::gui::atelier::dock::Boite {
+            x: r.x, y: r.y, w: r.width as i32, h: r.height as i32,
+        };
+        crate::gui::atelier::effets::deplace(window.id.get(),
+            crate::gui::atelier::animations::Nature::Zoom, vers_boite(cadre_fenetre(window)),
+            vers, crate::gui::theme::RADIUS_WINDOW, || widgets::draw_fenetre(window, true));
+    }
     match command {
         WindowCommand::Close(id) if id == window.id => window.flags.closable,
         WindowCommand::Minimize(id) if id == window.id && window.flags.minimizable => {

@@ -467,3 +467,13 @@ fn une_exclusion_qui_couvre_tout_ne_peint_aucun_fond() {
         |_, _, _| panic!("aucun segment ne doit sortir"));
     assert_eq!(couverts, 0);
 }
+
+#[test]
+fn un_clic_sur_la_barre_de_titre_n_est_pas_un_glissement() {
+    use crate::windowing::tire_assez;
+    assert!(!tire_assez((900, 40), (900, 40)));
+    assert!(!tire_assez((900, 40), (905, 44)));
+    assert!(!tire_assez((900, 40), (894, 34)));
+    assert!(tire_assez((900, 40), (907, 40)));
+    assert!(tire_assez((900, 40), (900, 47)));
+}

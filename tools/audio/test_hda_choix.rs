@@ -58,3 +58,17 @@ fn a_presence_egale_le_casque_passe_avant_la_ligne() {
     // Un haut-parleur soude est toujours present.
     assert_eq!(branchee(broche(2, 1, SORTIE, false)), Some(true));
 }
+
+#[test]
+fn les_ecouteurs_du_trigkey_sont_trouves_une_fois_la_prise_mesuree() {
+    // Valeurs relevees sur la machine (ALC897) : la sortie ligne arriere
+    // (broche 0x14) porte les ecouteurs, la prise casque avant est vide.
+    let ligne = Broche { config: 0x0101_4020, capacites: 0x1_003e, detection: 0x8000_0000 };
+    let casque = Broche { config: 0x0221_4010, capacites: 0x1_373e, detection: 0 };
+    assert!(detection_sur_demande(ligne.capacites));
+    assert!(detection_sur_demande(casque.capacites));
+    assert!(note(ligne) < note(casque));
+    // Sans la mesure, la broche repond « vide » et la prise vide l'emportait.
+    let sans_mesure = Broche { detection: 0, ..ligne };
+    assert!(note(casque) < note(sans_mesure));
+}

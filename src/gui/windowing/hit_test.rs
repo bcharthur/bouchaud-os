@@ -82,6 +82,13 @@ pub fn hit_test(window: Rect, point: Point, metrics: ChromeMetrics,
     else { HitRegion::Client }
 }
 
+/// BOUCHAUD_TITRE_CLIC_V1 : l'appui sur une barre de titre est-il devenu un
+/// glissement ? En dessous du seuil du double-clic, c'est un clic : une fenetre
+/// agrandie reste agrandie, et le bord de l'ecran n'aimante rien.
+pub fn tire_assez(depart: (i32, i32), actuel: (i32, i32)) -> bool {
+    (actuel.0 - depart.0).abs().max((actuel.1 - depart.1).abs()) > DoubleClickDetector::MAX_DISTANCE
+}
+
 /// Monotonic-time double click recognizer, independent from frame scheduling.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DoubleClickDetector { last: Option<(WindowId, u8, Point, u64)> }
