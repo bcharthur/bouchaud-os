@@ -197,7 +197,10 @@ fn plan_de_scene(
 
     // BOUCHAUD_ATELIER2_WIDGET_V1 : le widget horloge, sous les fenetres.
     let (wx, wy, ww, wh) = widgets::widget_rect();
-    calques.push(Calque::transparent(Element::Widget, Rect::neuf(wx as i32, wy as i32, ww as u32, wh as u32)));
+    if !centre_ouvert {
+        calques.push(Calque::transparent(Element::Widget,
+            Rect::neuf(wx as i32, wy as i32, ww as u32, wh as u32)));
+    }
 
     // BOUCHAUD_ATELIER_VERRE_V1 : la barre du haut et le dock sont du VERRE.
     // Declares opaques, ils masqueraient le fond que leur translucidite montre :
@@ -459,6 +462,10 @@ fn bascule_centre(centre_ouvert: &mut bool, ouvert: bool, degats: &mut Degats) {
     }
     *centre_ouvert = ouvert;
     degats.ajoute(Origine::Menu, empreinte_centre());
+    // Les widgets du bureau s'effacent tant que le centre est ouvert : ils
+    // transparaitraient entre ses tuiles.
+    let (wx, wy, ww, wh) = widgets::widget_rect();
+    degats.ajoute(Origine::Menu, Rect::neuf(wx as i32, wy as i32, ww as u32, wh as u32));
     degats.ajoute(Origine::BarreHaute, barre_haute_rect());
 }
 
@@ -1627,7 +1634,7 @@ fn boucle() {
                 zones[0] = barre_haute_rect();
                 let dock = window::agencement_dock(&wins, mx, my).cadre;
                 zones[1] = depuis_boite(dock);
-                {
+                if !centre_ouvert {
                     let (wx, wy, ww, wh) = widgets::widget_rect();
                     zones[4] = Rect::neuf(wx as i32 + 10, wy as i32 + 2, ww as u32 - 20, wh as u32 - 20);
                 }

@@ -55,6 +55,19 @@ Autorisation et provenance : `third_party/wacos/AUTORISATION.md`.
 
 ![Bureau avec Fichiers ouvert](wacos/04-bureau.png)
 
+## Jalon 5 — Centre de contrôle
+
+| | |
+|---|---|
+| Origine | `rust-teste/shell/src/central.rs` (grille Tahoe `T_W`, `T_G`, `T_CAP`) ; `docs/screenshots/control-center.png` |
+| Bouchaud OS | `src/gui/atelier/centre.rs`, `src/gui/widgets.rs` (`draw_centre`, `tuile_verre`) |
+| Repris | tuiles de verre sans panneau de fond, quatre colonnes, pilules, ronds, grands curseurs |
+| Fonctionnel (QEMU) | thème clair/sombre, animations ; réseau et Bluetooth affichés d'après les pilotes ; FPS, luminosité, volume, alimentation, vérification des mises à jour câblés sur les mêmes actions qu'avant |
+| Différences restantes | pas de réfraction ; Bluetooth non commutable ; ni AirDrop, ni Focus, ni lecteur (aucun service derrière) ; pas d'animation d'ouverture ; pas de mode « modifier les commandes » |
+| Performances | QEMU émulé : environ 9 ms par trame en moyenne pour le centre |
+
+![Centre de contrôle](wacos/05-centre.png)
+
 ## État par composant
 
 | Composant | État |
@@ -63,7 +76,8 @@ Autorisation et provenance : `third_party/wacos/AUTORISATION.md`.
 | Dock | PARTIELLEMENT PORTÉ (manquent Corbeille, menus contextuels, Génie) |
 | Boutons de fenêtre | PARTIELLEMENT PORTÉ |
 | Barre du haut | PARTIELLEMENT PORTÉ (aucun menu) |
-| Centre de contrôle, Spotlight, Launchpad, Mission Control, notifications, bureaux virtuels, applications | NON PORTÉ |
+| Centre de contrôle | PARTIELLEMENT PORTÉ, fonctionnel en QEMU |
+| Spotlight, Launchpad, Mission Control, notifications, bureaux virtuels, applications | NON PORTÉ |
 
 ## Prochain
-Centre de contrôle en tuiles de verre (`central.rs`), menus de la barre, Launchpad, Spotlight.
+Menus de la barre, Launchpad, Spotlight.

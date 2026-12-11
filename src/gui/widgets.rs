@@ -781,171 +781,167 @@ fn ipv4_lisible(a: [u8; 4]) -> String {
     format!("{}.{}.{}.{}", a[0], a[1], a[2], a[3])
 }
 
-/// Peint le centre de controle. Le survol vient de `centre::action_sous`, la
-/// meme fonction que le clic et l'invalidation.
+/// Une tuile de verre du centre : flou du bureau, voile, lisere.
+fn tuile_verre(boite: crate::gui::atelier::dock::Boite, survolee: bool) {
+    use crate::gui::atelier::{centre as c, matiere};
+    let p = crate::gui::atelier::reglages::palette();
+    let rayon = (boite.h.min(boite.w) as u32 / 2).min(c::RAYON + 10);
+    let rayon = if boite.h > c::RANGEE { c::RAYON } else { rayon };
+    matiere::plaque_dock(rect_de(boite), rayon);
+    matiere::pave(rect_de(boite), rayon, p.verre, 0x50);
+    if survolee {
+        matiere::pave(rect_de(boite), rayon, 0xffffff, 0x20);
+    }
+}
+
+fn texte_centre(boite: crate::gui::atelier::dock::Boite, y: i32, texte: &str, couleur: u32, corps: f32) {
+    let w = fb::text_width(texte, corps, true) as i32;
+    fb::draw_text_prop((boite.x + (boite.w - w) / 2).max(0) as usize, y.max(0) as usize, texte,
+        couleur, corps, true);
+}
+
+/// Peint le centre de controle (BOUCHAUD_WACOS_CENTRE_V1). Le survol vient de
+/// `centre::action_sous`, la meme fonction que le clic et l'invalidation.
 pub(crate) fn draw_centre(mx: i32, my: i32) {
     use crate::gui::atelier::{assets as a, centre as c, jetons as j, matiere};
+    use crate::gui::windowing::Rect;
     let p = crate::gui::atelier::reglages::palette();
     let l = fb::width() as u32;
     let b = BAR_H as u32;
     let survol = c::action_sous(l, b, mx, my);
-    matiere::plaque_verre(rect_de(c::cadre(l, b)), c::RAYON, p.verre_panneau);
     let corps = j::CORPS_BARRE;
     let petit = CORPS_BARRE - 1.0;
 
-    // Titre.
-    let t = c::bloc(l, b, c::Bloc::Titre);
-    fb::draw_text_prop(t.x as usize + 2, t.y as usize + 4, "Centre Atelier", p.encre, corps, true);
-
-    let carte = |bloc: c::Bloc, survole: bool| {
-        let boite = c::bloc(l, b, bloc);
-        matiere::pave(rect_de(boite), c::RAYON_BLOC, p.carte, p.carte_opacite);
-        if survole {
-            matiere::pave(rect_de(boite), c::RAYON_BLOC, p.survol, p.survol_opacite);
-        }
-        boite
+    // Pilule : un rond d'etat a gauche, un titre et une ligne dessous.
+    let pilule = |bloc: c::Bloc, allume: bool, titre: &str, detail: &str| {
+        let t = c::bloc(l, b, bloc);
+        tuile_verre(t, false);
+        disque_lisse(t.x + 30, t.y + t.h / 2, 21, 0,
+            if allume { 0xffffff } else { 0x8e8e93 }, if allume { 255 } else { 150 });
+        fb::draw_text_prop((t.x + 58) as usize, (t.y + 15) as usize, titre, p.encre, corps, true);
+        let detail = tronque_a_la_largeur(detail, (t.w - 66).max(0) as usize, petit - 1.0, false);
+        fb::draw_text_prop((t.x + 58) as usize, (t.y + 35) as usize, &detail, p.encre_douce,
+            petit - 1.0, false);
+        t
     };
+
+    // Reseau : le chemin reel du trafic.
+    let etat = etat_reseau();
+    let connecte = matches!(etat, EtatReseau::Connecte);
+    let radio = connecte && crate::drivers::e1000::wifi_porte_le_trafic();
+    let detail = match etat {
+        EtatReseau::Connecte => ipv4_lisible(crate::net::our_ip()),
+        EtatReseau::SansAdresse => String::from("Sans adresse"),
+        EtatReseau::Deconnecte => String::from("D\u{e9}connect\u{e9}"),
+        EtatReseau::SansCarte => String::from("Pas de carte"),
+    };
+    let t = pilule(c::Bloc::Reseau, connecte, if radio { "Wi-Fi" } else { "Ethernet" }, &detail);
+    a::pose_masque(glyphe_reseau(etat, true), (t.x + 21) as usize, (t.y + t.h / 2 - 9) as usize,
+        if connecte { p.accent } else { 0xffffff }, 0xff);
+
+    // Bluetooth : l'etat du pilote, jamais plus optimiste que le journal.
+    let bt = alloc::format!("{}", crate::drivers::bluetooth::pilote::etat_court());
+    let allume = !bt.starts_with("non");
+    let t = pilule(c::Bloc::SansFil, allume, "Bluetooth", &bt);
+    let w = fb::text_width("BT", petit, true) as i32;
+    fb::draw_text_prop((t.x + 30 - w / 2) as usize, (t.y + t.h / 2 - 8) as usize, "BT",
+        if allume { p.accent } else { 0xffffff }, petit, true);
 
     dessine_bloc_systeme(l, b, survol);
 
-    // Reseau : l'etat courant, lu comme la barre le lit.
-    let r = carte(c::Bloc::Reseau, false);
-    let etat = etat_reseau();
-    let (teinte, _) = teintes_reseau(etat);
-    a::pose_masque(glyphe_reseau(etat, true), r.x as usize + 12, r.y as usize + 12, teinte, 0xff);
-    let mut libelle = libelle_reseau(etat);
-    // Par quel chemin passe le trafic : le cable, ou la radio.
-    if matches!(etat, EtatReseau::Connecte) {
-        libelle.push_str(if crate::drivers::e1000::wifi_porte_le_trafic() {
-            "  \u{b7}  par le Wi-Fi"
-        } else {
-            "  \u{b7}  par le c\u{e2}ble"
-        });
-    }
-    fb::draw_text_prop(r.x as usize + 40, r.y as usize + 10, &libelle, p.encre, corps, true);
-    let detail = match etat {
-        EtatReseau::Connecte => format!("IPv4 {}  \u{b7}  passerelle {}",
-            ipv4_lisible(crate::net::our_ip()), ipv4_lisible(crate::net::gateway())),
-        EtatReseau::SansAdresse => String::from("Le lien porte, aucun serveur DHCP n'a r\u{e9}pondu"),
-        EtatReseau::Deconnecte => String::from("Aucun c\u{e2}ble ou aucun lien en face"),
-        EtatReseau::SansCarte => String::from("Aucune carte r\u{e9}seau pilot\u{e9}e"),
-    };
-    fb::draw_text_prop(r.x as usize + 40, r.y as usize + 32, &detail, p.encre_douce, petit, false);
-
-    // Mode diagnostic : un vrai reglage, un vrai interrupteur.
-    let actif = crate::gui::atelier::reglages::diagnostic();
-    let g = carte(c::Bloc::Diagnostic, survol == Some(c::Action::Diagnostic));
-    a::pose_masque(a::SYMBOLE_DIAGNOSTIC_18, g.x as usize + 12, g.y as usize + 13, p.encre_douce, 0xff);
-    fb::draw_text_prop(g.x as usize + 40, g.y as usize + 14, "Compteur de trames (FPS)",
-        p.encre, petit, false);
-    let interrupteur = crate::gui::windowing::Rect::new(g.x + g.w as i32 - 48, g.y + 12, 36, 20);
-    matiere::pave(interrupteur, 10, if actif { p.accent } else { p.encre_tenue }, 0xff);
-    let bouton_x = if actif { interrupteur.x + 18 } else { interrupteur.x + 2 };
-    matiere::pave(crate::gui::windowing::Rect::new(bouton_x, interrupteur.y + 2, 16, 16), 8,
-        0xffffff, 0xff);
-
-    // Volume et luminosite : sourdine + curseur, reglages reels.
-    {
-        let curseur = |bloc: c::Bloc, piste: c::Action, valeur: u8, etiquette: &str, couleur: u32| {
-            let m = carte(bloc, false);
-            fb::draw_text_prop(m.x as usize + 10, m.y as usize + 15, etiquette, couleur, petit, true);
-            let t = c::boite_action(l, b, piste);
-            let rail = crate::gui::windowing::Rect::new(t.x + c::POIGNEE, t.y + t.h / 2 - 2,
-                (t.w - 2 * c::POIGNEE).max(0) as u32, 4);
-            matiere::pave(rail, 2, p.encre_tenue, 0x70);
-            let px = c::x_poignee(t, valeur);
-            let rempli = crate::gui::windowing::Rect::new(rail.x, rail.y, (px - rail.x).max(0) as u32, 4);
-            matiere::pave(rempli, 2, p.accent, 0xff);
-            matiere::pave(crate::gui::windowing::Rect::new(px - 8, t.y + t.h / 2 - 8, 16, 16), 8,
-                0xffffff, 0xff);
-            matiere::filet(crate::gui::windowing::Rect::new(px - 8, t.y + t.h / 2 - 8, 16, 16), 8,
-                p.filet, 0x50);
-        };
-        let volume = crate::drivers::ac97::volume();
-        let muet = crate::drivers::ac97::muet();
-        curseur(c::Bloc::Volume, c::Action::VolumePiste, if muet { 0 } else { volume },
-            if muet { "Muet" } else { "Son" }, if muet { p.danger } else { p.encre_douce });
-        curseur(c::Bloc::Luminosite, c::Action::LuminositePiste,
-            ((crate::gui::atelier::reglages::luminosite() as u32 - 20) * 100 / 80) as u8,
-            "Lum.", p.encre_douce);
-    }
-
-    // Apparence : deux segments, un reglage reel (`reglages::apparence`, lu par
-    // tous les peintres du chrome et par le fond).
+    // Apparence : un rond par theme, le courant en blanc plein.
     {
         use crate::gui::atelier::theme::Apparence;
-        let m = carte(c::Bloc::Apparence, false);
-        fb::draw_text_prop(m.x as usize + 12, m.y as usize + 14, "Apparence", p.encre, petit, false);
         let courante = crate::gui::atelier::reglages::apparence();
         for (action, libelle, apparence) in [
-            (c::Action::ApparenceClaire, "Claire", Apparence::Claire),
+            (c::Action::ApparenceClaire, "Clair", Apparence::Claire),
             (c::Action::ApparenceSombre, "Sombre", Apparence::Sombre),
         ] {
             let s = c::boite_action(l, b, action);
             let choisi = courante == apparence;
+            tuile_verre(s, survol == Some(action));
             if choisi {
-                matiere::pave(rect_de(s), 8, p.accent, 0xff);
-            } else if survol == Some(action) {
-                matiere::pave(rect_de(s), 8, p.survol, p.survol_opacite);
+                disque_lisse(s.x + s.w / 2, s.y + s.h / 2, s.w / 2 - 2, 0, 0xffffff, 255);
             }
-            let lw = fb::text_width(libelle, petit, false) as i32;
-            fb::draw_text_prop((s.x + (s.w - lw) / 2).max(0) as usize, s.y as usize + 6, libelle,
-                if choisi { 0xffffff } else { p.encre_douce }, petit, false);
+            let encre = if choisi { 0x1c1c1e } else { p.encre };
+            disque_lisse(s.x + s.w / 2, s.y + 23, 9,
+                if apparence == Apparence::Claire { 6 } else { 0 }, encre, 255);
+            texte_centre(s, s.y + 37, libelle, encre, petit - 2.0);
         }
     }
 
-    // Mouvement des fenetres : trois segments, un reglage reel
-    // (`atelier::reglages::animations`, lu par `atelier::effets`).
-    let m = carte(c::Bloc::Animations, false);
-    fb::draw_text_prop(m.x as usize + 12, m.y as usize + 14, "Animations", p.encre, petit, false);
+    // Mouvement des fenetres : trois segments dans une pilule.
+    let m = c::bloc(l, b, c::Bloc::Animations);
+    tuile_verre(m, false);
+    texte_centre(m, m.y + 10, "Animations", p.encre, petit);
     let courant = crate::gui::atelier::reglages::animations();
     for (action, libelle, mode) in [
-        (c::Action::AnimationsNormales, "Normales", crate::gui::atelier::animations::Mode::Normal),
-        (c::Action::AnimationsReduites, "R\u{e9}duites", crate::gui::atelier::animations::Mode::Reduit),
-        (c::Action::AnimationsAucune, "Aucune", crate::gui::atelier::animations::Mode::Aucun),
+        (c::Action::AnimationsNormales, "Oui", crate::gui::atelier::animations::Mode::Normal),
+        (c::Action::AnimationsReduites, "Peu", crate::gui::atelier::animations::Mode::Reduit),
+        (c::Action::AnimationsAucune, "Non", crate::gui::atelier::animations::Mode::Aucun),
     ] {
         let s = c::boite_action(l, b, action);
         let choisi = courant == mode;
         if choisi {
-            matiere::pave(rect_de(s), 8, p.accent, 0xff);
+            matiere::pave(rect_de(s), 13, 0xffffff, 0xff);
         } else if survol == Some(action) {
-            matiere::pave(rect_de(s), 8, p.survol, p.survol_opacite);
+            matiere::pave(rect_de(s), 13, 0xffffff, 0x28);
         }
-        let lw = fb::text_width(libelle, petit, false) as i32;
-        fb::draw_text_prop((s.x + (s.w - lw) / 2).max(0) as usize, s.y as usize + 6, libelle,
-            if choisi { 0xffffff } else { p.encre_douce }, petit, false);
+        texte_centre(s, s.y + 6, libelle, if choisi { 0x1c1c1e } else { p.encre }, petit - 1.0);
     }
 
-    // Ce qui n'existe pas : dit, pas simule.
-    let n = c::bloc(l, b, c::Bloc::Indisponibles);
-    // Sans fil : l'etat REEL des deux pilotes, jamais plus optimiste que le journal.
-    let wifi = alloc::format!("Wi-Fi : {}", crate::drivers::iwx::pilote::etat_court());
-    let bt = alloc::format!("Bluetooth : {}", crate::drivers::bluetooth::pilote::etat_court());
-    fb::draw_text_prop(n.x as usize + 4, n.y as usize + 4, &wifi, p.encre_tenue, petit, false);
-    fb::draw_text_prop(n.x as usize + 4, n.y as usize + 19, &bt, p.encre_tenue, petit, false);
-
-    // Alimentation : les memes chemins que le menu Applications.
-    for action in c::ALIMENTATION {
-        let boite = c::boite_action(l, b, action);
+    // Les ronds du bas : compteur de trames, puis l'alimentation.
+    let actif = crate::gui::atelier::reglages::diagnostic();
+    for action in [c::Action::Diagnostic, c::Action::Redemarrer, c::Action::Eteindre,
+        c::Action::QuitterBureau]
+    {
+        let s = c::boite_action(l, b, action);
         let survole = survol == Some(action);
-        matiere::pave(rect_de(boite), c::RAYON_BLOC, p.carte, p.carte_opacite);
-        if survole {
-            let teinte = if action == c::Action::Eteindre { p.danger } else { p.survol };
-            matiere::pave(rect_de(boite), c::RAYON_BLOC, teinte,
-                if action == c::Action::Eteindre { 0x2a } else { p.survol_opacite });
+        let allume = action == c::Action::Diagnostic && actif;
+        tuile_verre(s, survole);
+        if allume {
+            disque_lisse(s.x + s.w / 2, s.y + s.h / 2, s.w / 2 - 2, 0, 0xffffff, 255);
+        }
+        if survole && action == c::Action::Eteindre {
+            disque_lisse(s.x + s.w / 2, s.y + s.h / 2, s.w / 2 - 2, 0, p.danger, 190);
         }
         let (glyphe, libelle) = match action {
-            c::Action::Redemarrer => (a::SYMBOLE_REDEMARRER_18, "Red\u{e9}marrer"),
+            c::Action::Diagnostic => (a::SYMBOLE_DIAGNOSTIC_18, "FPS"),
+            c::Action::Redemarrer => (a::SYMBOLE_REDEMARRER_18, "Relancer"),
             c::Action::Eteindre => (a::SYMBOLE_ETEINDRE_18, "\u{c9}teindre"),
             _ => (a::SYMBOLE_QUITTER_18, "Quitter"),
         };
-        let teinte = if survole && action == c::Action::Eteindre { p.danger } else { p.encre };
-        a::pose_masque(glyphe, (boite.x + boite.w as i32 / 2 - 9) as usize, boite.y as usize + 10,
-            teinte, 0xff);
-        let lw = fb::text_width(libelle, petit, false) as i32;
-        fb::draw_text_prop((boite.x + (boite.w as i32 - lw) / 2).max(0) as usize,
-            boite.y as usize + 36, libelle, p.encre, petit, false);
+        let encre = if allume { p.accent } else { p.encre };
+        a::pose_masque(glyphe, (s.x + s.w / 2 - 9) as usize, (s.y + 15) as usize, encre, 0xff);
+        texte_centre(s, s.y + 37, libelle, encre, petit - 3.0);
     }
+
+    // Les deux grands curseurs, reglages reels.
+    let curseur = |bloc: c::Bloc, piste: c::Action, valeur: u8, titre: &str| {
+        let t = c::bloc(l, b, bloc);
+        tuile_verre(t, false);
+        fb::draw_text_prop((t.x + 18) as usize, (t.y + 11) as usize, titre, p.encre, corps, true);
+        let z = c::boite_action(l, b, piste);
+        let rail = Rect::new(z.x + c::POIGNEE, z.y + z.h / 2 - 3,
+            (z.w - 2 * c::POIGNEE).max(0) as u32, 6);
+        matiere::pave(rail, 3, 0x000000, 0x70);
+        let px = c::x_poignee(z, valeur);
+        matiere::pave(Rect::new(rail.x, rail.y, (px - rail.x).max(0) as u32, 6), 3, 0xffffff, 0xff);
+        matiere::pave(Rect::new(px - 8, z.y + z.h / 2 - 8, 16, 16), 8, 0xffffff, 0xff);
+        t
+    };
+    let t = curseur(c::Bloc::Luminosite, c::Action::LuminositePiste,
+        ((crate::gui::atelier::reglages::luminosite() as u32 - 20) * 100 / 80) as u8, "Affichage");
+    a::pose_masque(a::SYMBOLE_ECRAN_18, (t.x + 18) as usize, (t.y + 35) as usize, p.encre, 0xff);
+    let muet = crate::drivers::ac97::muet();
+    curseur(c::Bloc::Volume, c::Action::VolumePiste,
+        if muet { 0 } else { crate::drivers::ac97::volume() }, "Son");
+    let s = c::boite_action(l, b, c::Action::VolumeMuet);
+    if muet || survol == Some(c::Action::VolumeMuet) {
+        matiere::pave(rect_de(s), 9, if muet { p.danger } else { 0xffffff },
+            if muet { 0xd0 } else { 0x28 });
+    }
+    texte_centre(s, s.y + 6, if muet { "\u{d7}" } else { "\u{266a}" }, p.encre, corps + 2.0);
 }
 
 #[allow(dead_code)]
@@ -1967,47 +1963,42 @@ fn dessine_indicateur_version() {
 
 /// Le bloc « Systeme et mises a jour » du centre (le panneau detaille).
 fn dessine_bloc_systeme(l: u32, b: u32, survol: Option<crate::gui::atelier::centre::Action>) {
-    use crate::gui::atelier::{centre as c, jetons as j, matiere};
+    use crate::gui::atelier::{centre as c, jetons as j, matiere, version as v};
     let p = crate::gui::atelier::reglages::palette();
     let r = releve_version();
     let s = c::bloc(l, b, c::Bloc::Systeme);
-    matiere::pave(rect_de(s), c::RAYON_BLOC, p.carte, p.carte_opacite);
-    pastille_etat(r.etat, s.x + 12, s.y + 12);
+    tuile_verre(s, false);
+    pastille_etat(r.etat, s.x + 14, s.y + 13);
     let corps = j::CORPS_BARRE;
     let petit = corps - 1.0;
-    let titre = format!("Bouchaud OS \u{b7} {}", r.etat.libelle());
-    let v_l = crate::gui::atelier::centre::BOUTON_VERIFIER_L as usize;
-    let titre = tronque_a_la_largeur(&titre, (s.w as usize).saturating_sub(36 + 16 + v_l), corps, true);
-    fb::draw_text_prop((s.x + 36) as usize, (s.y + 11) as usize, &titre, p.encre, corps, true);
-    // Verifier : demande non bloquante a l'agent OTA.
-    let v = c::boite_action(l, b, c::Action::VerifierMisesAJour);
-    matiere::pave(rect_de(v), 8, if survol == Some(c::Action::VerifierMisesAJour) { p.survol } else { p.encre_tenue },
-        if survol == Some(c::Action::VerifierMisesAJour) { p.survol_opacite } else { 0x30 });
-    let lw = fb::text_width("V\u{e9}rifier", petit, false) as i32;
-    fb::draw_text_prop((v.x + (v.w - lw) / 2).max(0) as usize, (v.y + 6) as usize, "V\u{e9}rifier", p.encre, petit, false);
-    use crate::gui::atelier::version as v;
-    let court: String = r.commit.chars().take(12).collect();
-    let slot = match r.slot { Some(c) => format!("emplacement {}", c), None => String::from("sans A/B") };
+    fb::draw_text_prop((s.x + 38) as usize, (s.y + 12) as usize, "Syst\u{e8}me", p.encre, corps, true);
+    let court: String = r.commit.chars().take(7).collect();
+    let slot = match r.slot { Some(c) => format!("slot {}", c), None => String::from("sans A/B") };
     let lignes = [
-        format!("Version {} \u{b7} canal {} \u{b7} {}",
-            if court.is_empty() { String::from("?") } else { court }, v::canal_humain(&r.canal), slot),
-        if r.sante { String::from("Sant\u{e9} confirm\u{e9}e, version d\u{e9}finitive (META)") }
-        else if r.slot.is_some() { String::from("Sant\u{e9} pas encore confirm\u{e9}e") }
-        else { String::from("Pas de mise \u{e0} jour A/B sur ce syst\u{e8}me") },
+        String::from(r.etat.libelle()),
+        format!("{} \u{b7} {}", if court.is_empty() { String::from("?") } else { court }, slot),
+        if r.sante { String::from("Sant\u{e9} confirm\u{e9}e") }
+        else if r.slot.is_some() { String::from("Sant\u{e9} \u{e0} confirmer") }
+        else { format!("Canal {}", v::canal_humain(&r.canal)) },
         match (&r.derniere_verification, &r.resultat_verification) {
-            (Some(d), Some(res)) => format!("V\u{e9}rifi\u{e9} le {} : {}", d, v::resultat_humain(res)),
+            (_, Some(res)) => String::from(v::resultat_humain(res)),
             (Some(d), None) => format!("V\u{e9}rifi\u{e9} le {}", d),
             _ => String::from("Jamais v\u{e9}rifi\u{e9}"),
         },
     ];
-    // Largeur utile du bloc : jamais de texte hors du panneau.
+    // Largeur utile de la carte : jamais de texte hors de la tuile.
     let largeur = (s.w - 24).max(0) as usize;
     let corps_ligne = petit - 1.0;
     for (k, t) in lignes.iter().enumerate() {
         let t = tronque_a_la_largeur(t, largeur, corps_ligne, false);
-        fb::draw_text_prop((s.x + 12) as usize, (s.y + 38 + 15 * k as i32) as usize, &t,
-            if k == 1 { p.encre } else { p.encre_douce }, corps_ligne, false);
+        fb::draw_text_prop((s.x + 14) as usize, (s.y + 36 + 15 * k as i32) as usize, &t,
+            if k == 0 { p.encre } else { p.encre_douce }, corps_ligne, false);
     }
+    // Verifier : demande non bloquante a l'agent OTA.
+    let bouton = c::boite_action(l, b, c::Action::VerifierMisesAJour);
+    matiere::pave(rect_de(bouton), 13, 0xffffff,
+        if survol == Some(c::Action::VerifierMisesAJour) { 0x50 } else { 0x28 });
+    texte_centre(bouton, bouton.y + 6, "V\u{e9}rifier", p.encre, petit - 1.0);
 }
 
 /// Coupe `texte` pour qu'il tienne dans `largeur` pixels, avec « … ».

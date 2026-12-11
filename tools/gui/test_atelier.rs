@@ -312,16 +312,21 @@ fn le_survol_et_le_clic_designent_la_boite_peinte() {
 }
 
 #[test]
-fn les_blocs_se_suivent_sans_se_chevaucher() {
+fn les_tuiles_tiennent_dans_le_panneau_sans_se_chevaucher() {
     let c = centre::cadre(1280, 30);
+    let boites: Vec<_> = centre::BLOCS.iter()
+        .map(|(bloc, ..)| (*bloc, centre::bloc(1280, 30, *bloc))).collect();
     let mut bas = c.y;
-    for (bloc, h) in centre::BLOCS {
-        let b = centre::bloc(1280, 30, bloc);
-        assert_eq!(b.h, h as i32);
-        assert!(b.y >= bas, "{bloc:?}");
-        bas = b.y + b.h;
+    for (i, (bloc, b)) in boites.iter().enumerate() {
+        assert!(b.w > 0 && b.h > 0 && dans(*b, c), "{bloc:?}");
+        for (autre, o) in boites.iter().skip(i + 1) {
+            let chevauche = b.x < o.x + o.w && o.x < b.x + b.w
+                && b.y < o.y + o.h && o.y < b.y + b.h;
+            assert!(!chevauche, "{bloc:?} et {autre:?}");
+        }
+        bas = bas.max(b.y + b.h);
     }
-    assert_eq!(bas + centre::REMBOURRAGE, c.y + c.h, "le dernier bloc ferme le panneau");
+    assert_eq!(bas + centre::REMBOURRAGE, c.y + c.h, "la derniere rangee ferme le panneau");
 }
 
 #[test]
