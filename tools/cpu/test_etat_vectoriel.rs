@@ -2,6 +2,7 @@
 #[path = "../../src/arch/x86_64/etat_vectoriel.rs"]
 mod etat_vectoriel;
 use etat_vectoriel::*;
+use std::fmt::Write as _;
 
 #[test]
 fn avx_demande_les_deux_bits() {
@@ -33,4 +34,17 @@ fn un_fil_neuf_a_un_entete_xsave_nul_et_mxcsr_masque() {
     assert_eq!(u16::from_le_bytes([zone[0], zone[1]]), 0x37F);
     assert_eq!(u32::from_le_bytes(zone[24..28].try_into().unwrap()), 0x1F80);
     assert!(zone[512..576].iter().all(|&o| o == 0));
+}
+
+#[test]
+fn les_drapeaux_avx_ne_sont_annonces_que_si_le_noyau_les_active() {
+    let (ecx, ebx) = (1 << 26 | 1 << 28 | 1 << 12 | 1 << 9, 1 << 5 | 1 << 3);
+    let mut a = String::new();
+    drapeaux(ecx, ebx, true, &mut a).unwrap();
+    assert!(a.contains(" avx ") || a.ends_with(" avx") || a.contains(" avx"), "{a}");
+    assert!(a.contains("avx2") && a.contains("fma") && a.contains("xsave"));
+    let mut b = String::new();
+    drapeaux(ecx, ebx, false, &mut b).unwrap();
+    assert!(!b.contains("avx") && !b.contains("fma") && !b.contains("xsave"), "{b}");
+    assert!(b.contains("ssse3") && b.contains("bmi1") && b.starts_with("fpu tsc"));
 }

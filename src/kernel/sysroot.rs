@@ -244,11 +244,18 @@ fn install_proc() {
     let vendor = crate::arch::x86_64::cpu::vendor();
     let vendor = core::str::from_utf8(&vendor).unwrap_or("unknown");
     let mut cpuinfo = String::new();
+    let marque = crate::arch::x86_64::cpu::marque();
+    let (ecx1, ebx7) = unsafe {
+        (core::arch::x86_64::__cpuid(1).ecx, core::arch::x86_64::__cpuid_count(7, 0).ebx)
+    };
+    let mut drapeaux = String::new();
+    let _ = crate::arch::x86_64::etat_vectoriel::drapeaux(
+        ecx1, ebx7, crate::arch::x86_64::usermode::avx_actif(), &mut drapeaux);
     let mut index = 0usize;
     while let Some(bloc) = crate::kernel::cpu_topologie::bloc(logiques, fils, index) {
         cpuinfo.push_str(&format!(
-            "processor\t: {}\nvendor_id\t: {}\ncpu family\t: 6\nmodel name\t: Bouchaud OS virtual CPU\ncpu MHz\t\t: 1000.000\ncache size\t: 0 KB\nphysical id\t: 0\nsiblings\t: {}\ncore id\t\t: {}\ncpu cores\t: {}\nflags\t\t: fpu tsc msr pae cx8 sep cmov pat mmx fxsr sse sse2\n\n",
-            bloc.processeur, vendor, bloc.siblings, bloc.core_id, bloc.coeurs,
+            "processor\t: {}\nvendor_id\t: {}\ncpu family\t: 6\nmodel name\t: {}\ncpu MHz\t\t: 1000.000\ncache size\t: 0 KB\nphysical id\t: 0\nsiblings\t: {}\ncore id\t\t: {}\ncpu cores\t: {}\nflags\t\t: {}\n\n",
+            bloc.processeur, vendor, marque, bloc.siblings, bloc.core_id, bloc.coeurs, drapeaux,
         ));
         index += 1;
     }

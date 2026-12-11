@@ -35,3 +35,33 @@ pub fn prepare(zone: &mut [u8]) {
     zone[24..28].copy_from_slice(&0x1F80u32.to_le_bytes()); // MXCSR
     zone[28..32].copy_from_slice(&0x0000_FFBFu32.to_le_bytes()); // masque MXCSR
 }
+
+/// Drapeaux de `/proc/cpuinfo`, a la maniere de Linux. Ce qui exige AVX
+/// (avx, avx2, fma, f16c, xsave) n'est annonce que si le noyau l'a vraiment
+/// active : les programmes qui lisent ce fichier ne doivent pas promettre
+/// plus que ce que le ring 3 peut executer.
+pub fn drapeaux(ecx1: u32, ebx7: u32, avx_actif: bool, sortie: &mut impl core::fmt::Write) -> core::fmt::Result {
+    sortie.write_str("fpu tsc msr pae cx8 sep cmov pat mmx fxsr sse sse2")?;
+    let table: [(u32, u32, &str, bool); 14] = [
+        (ecx1, 0, "pni", false),
+        (ecx1, 1, "pclmulqdq", false),
+        (ecx1, 9, "ssse3", false),
+        (ecx1, 12, "fma", true),
+        (ecx1, 19, "sse4_1", false),
+        (ecx1, 20, "sse4_2", false),
+        (ecx1, 23, "popcnt", false),
+        (ecx1, 25, "aes", false),
+        (ecx1, 26, "xsave", true),
+        (ecx1, 28, "avx", true),
+        (ecx1, 29, "f16c", true),
+        (ebx7, 3, "bmi1", false),
+        (ebx7, 5, "avx2", true),
+        (ebx7, 8, "bmi2", false),
+    ];
+    for (mots, bit, nom, exige_avx) in table {
+        if mots & (1 << bit) != 0 && (!exige_avx || avx_actif) {
+            write!(sortie, " {}", nom)?;
+        }
+    }
+    Ok(())
+}

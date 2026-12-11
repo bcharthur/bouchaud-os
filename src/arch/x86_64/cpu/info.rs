@@ -11,6 +11,24 @@ pub fn vendor() -> [u8; 12] {
     vendor
 }
 
+/// Nom commercial du processeur (CPUID 0x80000002..4), tel que Linux l'affiche.
+#[cfg(target_arch = "x86_64")]
+pub fn marque() -> alloc::string::String {
+    use core::arch::x86_64::__cpuid;
+    let mut octets = [0u8; 48];
+    if unsafe { __cpuid(0x8000_0000) }.eax < 0x8000_0004 {
+        return alloc::string::String::from("x86-64 CPU");
+    }
+    for (i, feuille) in (0x8000_0002u32..=0x8000_0004).enumerate() {
+        let r = unsafe { __cpuid(feuille) };
+        for (j, mot) in [r.eax, r.ebx, r.ecx, r.edx].iter().enumerate() {
+            octets[i * 16 + j * 4..i * 16 + j * 4 + 4].copy_from_slice(&mot.to_le_bytes());
+        }
+    }
+    let texte = core::str::from_utf8(&octets).unwrap_or("x86-64 CPU");
+    alloc::string::String::from(texte.trim_matches(|c: char| c == '\0' || c == ' '))
+}
+
 fn bit(value: u32, index: u32) -> &'static str {
     if value & (1u32 << index) != 0 {
         "yes"

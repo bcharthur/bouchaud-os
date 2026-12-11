@@ -319,6 +319,9 @@ unsafe fn enable_sse() {
 /// coeurs d'une machine annoncent les memes instructions.
 static XSAVE_ACTIF: AtomicBool = AtomicBool::new(false);
 
+/// Le noyau a-t-il active AVX (donc XSAVE) ?
+pub fn avx_actif() -> bool { XSAVE_ACTIF.load(Ordering::Relaxed) }
+
 unsafe fn enable_avx() {
     use x86_64::registers::control::{Cr4, Cr4Flags};
     if !etat_vectoriel::avx_possible(core::arch::x86_64::__cpuid(1).ecx) {
