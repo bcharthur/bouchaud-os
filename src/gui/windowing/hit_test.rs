@@ -1,7 +1,11 @@
 use super::{Point, Rect, WindowId};
 
 pub const TITLEBAR_HEIGHT: u32 = 32;
-pub const WINDOW_BUTTON_WIDTH: u32 = 40;
+/// BOUCHAUD_ATELIER3_PASTILLES_V1 : trois pastilles a GAUCHE de la barre de
+/// titre -- fermer, reduire, agrandir.
+pub const WINDOW_BUTTON_WIDTH: u32 = 20;
+/// Retrait de la premiere pastille depuis le bord gauche.
+pub const WINDOW_BUTTON_INSET: u32 = 8;
 pub const RESIZE_BORDER: u32 = 5;
 
 pub const WINDOW_CHROME: ChromeMetrics = ChromeMetrics {
@@ -27,21 +31,21 @@ pub fn titlebar_rect(window: Rect, metrics: ChromeMetrics) -> Rect {
     Rect::new(window.x, window.y, window.width, metrics.titlebar_height)
 }
 
-fn button_rect(window: Rect, metrics: ChromeMetrics, from_right: u32) -> Rect {
-    Rect::new(window.right() - (metrics.button_width * from_right) as i32,
+fn button_rect(window: Rect, metrics: ChromeMetrics, rang: u32) -> Rect {
+    Rect::new(window.x + (WINDOW_BUTTON_INSET + metrics.button_width * rang) as i32,
         window.y, metrics.button_width, metrics.titlebar_height)
 }
 
 pub fn close_button_rect(window: Rect, metrics: ChromeMetrics) -> Rect {
+    button_rect(window, metrics, 0)
+}
+
+pub fn minimize_button_rect(window: Rect, metrics: ChromeMetrics) -> Rect {
     button_rect(window, metrics, 1)
 }
 
 pub fn maximize_button_rect(window: Rect, metrics: ChromeMetrics) -> Rect {
     button_rect(window, metrics, 2)
-}
-
-pub fn minimize_button_rect(window: Rect, metrics: ChromeMetrics) -> Rect {
-    button_rect(window, metrics, 3)
 }
 
 /// Controls have priority over resize borders. A fixed-surface window passes

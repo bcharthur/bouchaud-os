@@ -55,6 +55,10 @@ pub struct Palette {
     pub bordure_fenetre: u32,
     /// Separateur entre barre de titre et contenu.
     pub separateur: u32,
+    /// Fond du contenu d'une application, de sa barre laterale, d'un champ.
+    pub contenu: u32,
+    pub lateral: u32,
+    pub champ: u32,
     /// Pastille de repos des boutons de fenetre.
     pub pastille: u32,
     /// Voile de survol.
@@ -79,44 +83,47 @@ pub struct Palette {
 
 /// Apparence claire : verre blanc laiteux, encre ardoise.
 pub const CLAIRE: Palette = Palette {
-    encre: 0x1b1e2b,
-    encre_douce: 0x515871,
-    encre_tenue: 0x8a90a6,
-    verre: 0xffffff,
+    encre: 0x1d1d1f,
+    encre_douce: 0x55555a,
+    encre_tenue: 0x8e8e93,
+    verre: 0xf6f6f8,
     verre_barre: 0xa8,
     verre_dock: 0x9c,
     verre_panneau: 0xd8,
     lisere: 0xffffff,
     lisere_opacite: 0xe0,
-    filet: 0x1b1e2b,
+    filet: 0x000000,
     filet_opacite: 0x1e,
     carte: 0xffffff,
     carte_opacite: 0xb0,
-    titre_actif: 0xeceef4,
-    titre_inactif: 0xf4f5f8,
-    bordure_fenetre: 0xc9ccd8,
-    separateur: 0xdfe1e9,
-    pastille: 0xd9dce6,
-    survol: 0x1b1e2b,
+    titre_actif: 0xececee,
+    titre_inactif: 0xf6f6f7,
+    bordure_fenetre: 0xc6c6ca,
+    separateur: 0xdcdce0,
+    contenu: 0xffffff,
+    lateral: 0xf2f2f5,
+    champ: 0xffffff,
+    pastille: 0xd1d1d6,
+    survol: 0x000000,
     survol_opacite: 0x16,
-    accent: 0x5a55e0,
+    accent: 0x007aff,
     danger: 0xe5484d,
-    ombre: 0x12152e,
+    ombre: 0x000000,
     ombre_active: 0x3a,
     ombre_inactive: 0x1e,
     ombre_flottant: 0x2c,
-    infobulle: 0x1b1e2b,
+    infobulle: 0x2c2c2e,
     infobulle_opacite: 0xe8,
     infobulle_encre: 0xffffff,
-    indicateur: 0x1b1e2b,
+    indicateur: 0x1d1d1f,
 };
 
 /// Apparence sombre : verre fume, encre claire, accent plus lumineux.
 pub const SOMBRE: Palette = Palette {
-    encre: 0xf1f2f7,
-    encre_douce: 0xb4b8c9,
-    encre_tenue: 0x7d8297,
-    verre: 0x1a1c27,
+    encre: 0xf5f5f7,
+    encre_douce: 0xb4b4ba,
+    encre_tenue: 0x7c7c82,
+    verre: 0x1e1e20,
     verre_barre: 0xa4,
     verre_dock: 0xa0,
     verre_panneau: 0xd8,
@@ -124,26 +131,36 @@ pub const SOMBRE: Palette = Palette {
     lisere_opacite: 0x30,
     filet: 0x000000,
     filet_opacite: 0x60,
-    carte: 0x2a2d3c,
+    carte: 0x323235,
     carte_opacite: 0xc8,
-    titre_actif: 0x2a2c38,
-    titre_inactif: 0x22242e,
-    bordure_fenetre: 0x3b3e4e,
-    separateur: 0x1a1b23,
-    pastille: 0x3d4050,
+    titre_actif: 0x2c2c2e,
+    titre_inactif: 0x242426,
+    bordure_fenetre: 0x48484b,
+    separateur: 0x161618,
+    contenu: 0x1e1e1f,
+    lateral: 0x28282a,
+    champ: 0x39393c,
+    pastille: 0x4a4a4d,
     survol: 0xffffff,
     survol_opacite: 0x1a,
-    accent: 0x7c78ff,
+    accent: 0x0a84ff,
     danger: 0xf2555a,
     ombre: 0x000000,
     ombre_active: 0x6a,
     ombre_inactive: 0x40,
     ombre_flottant: 0x50,
-    infobulle: 0xf1f2f7,
+    infobulle: 0xf5f5f7,
     infobulle_opacite: 0xec,
-    infobulle_encre: 0x16171f,
-    indicateur: 0xf1f2f7,
+    infobulle_encre: 0x1c1c1e,
+    indicateur: 0xf5f5f7,
 };
+
+/// Les trois pastilles de fenetre, identiques dans les deux apparences.
+pub const FEU_ROUGE: u32 = 0xff5f57;
+pub const FEU_JAUNE: u32 = 0xfebc2e;
+pub const FEU_VERT: u32 = 0x28c840;
+/// Le signe qui apparait dans la pastille survolee.
+pub const FEU_SIGNE: u32 = 0x3a1a12;
 
 /// La palette d'une apparence.
 pub const fn de(apparence: Apparence) -> &'static Palette {

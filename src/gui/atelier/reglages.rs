@@ -16,7 +16,7 @@
 //!   fenetres (`atelier::animations::Mode`). « reduites » garde le fondu et
 //!   retire tout deplacement ; « aucune » ne lance rien.
 //! * `BO_ATELIER_THEME=clair|sombre` : l'apparence d'Atelier 2
-//!   (`atelier::theme`). Claire par defaut ; se change dans le centre.
+//!   (`atelier::theme`). Sombre par defaut ; se change dans le centre.
 
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use super::animations::Mode;
@@ -26,7 +26,7 @@ static DIAGNOSTIC: AtomicBool = AtomicBool::new(false);
 static PERF_TRAME: AtomicBool = AtomicBool::new(false);
 static ANIMATIONS: AtomicU8 = AtomicU8::new(0);
 /// BOUCHAUD_ATELIER2_THEME_V1 : 0 claire, 1 sombre.
-static THEME: AtomicU8 = AtomicU8::new(0);
+static THEME: AtomicU8 = AtomicU8::new(1);
 /// BOUCHAUD_ATELIER2_REGLAGES_V1 : luminosite logicielle 20..=100 (100 = aucune
 /// attenuation). Un voile noir translucide pose par le compositeur ; sans
 /// retroeclairage commandable (ecran externe), c'est le seul reglage reel.

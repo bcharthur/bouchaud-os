@@ -83,26 +83,28 @@ const AUBE: Scene = Scene {
     lumiere: 0xffffff,
 };
 
+/// BOUCHAUD_ATELIER3_CREPUSCULE_V1 : soleil couchant sur la mer -- ciel bleu
+/// profond, horizon orange, puis trois reliefs sombres au premier plan.
 const NUIT: Scene = Scene {
-    nom: "ondes-nuit",
-    degrade: [(0.0, 0x05061a), (0.45, 0x0e1136), (0.82, 0x1b1345), (1.0, 0x29103f)],
+    nom: "ondes-crepuscule",
+    degrade: [(0.0, 0x1d2c52), (0.42, 0x8a6478), (0.68, 0xe8924c), (1.0, 0x1a1422)],
     halos: [
-        Halo { x: 0.86, y: 0.12, r: 0.60, rgb: 0x2f5cff, a: 0xa8 },
-        Halo { x: 0.10, y: 0.92, r: 0.58, rgb: 0xc23aa8, a: 0x98 },
-        Halo { x: 0.52, y: 0.60, r: 0.42, rgb: 0x5a30d6, a: 0x80 },
-        Halo { x: 0.98, y: 0.98, r: 0.40, rgb: 0x10b6cc, a: 0x78 },
+        Halo { x: 0.20, y: 0.62, r: 0.55, rgb: 0xffb347, a: 0xd8 },
+        Halo { x: 0.86, y: 0.06, r: 0.62, rgb: 0x20407a, a: 0xb0 },
+        Halo { x: 0.22, y: 0.60, r: 0.14, rgb: 0xffe9b0, a: 0xe8 },
+        Halo { x: 0.72, y: 0.58, r: 0.40, rgb: 0xc0586a, a: 0x68 },
     ],
     rubans: [
-        Ruban { centre: 0.62, epaisseur: 0.18, amplitude: 0.070, frequence: 0.80, phase: 0.10,
-            torsion: 0.35, pente: -0.20, rgb: 0x9f8cff, a: 0x28, filet: 0x80 },
-        Ruban { centre: 0.71, epaisseur: 0.10, amplitude: 0.080, frequence: 1.10, phase: 0.42,
-            torsion: 0.22, pente: -0.16, rgb: 0x5ad2ff, a: 0x20, filet: 0x68 },
-        Ruban { centre: 0.86, epaisseur: 0.22, amplitude: 0.050, frequence: 0.70, phase: 0.63,
-            torsion: 0.50, pente: -0.10, rgb: 0x000010, a: 0x50, filet: 0x00 },
-        Ruban { centre: 0.52, epaisseur: 0.05, amplitude: 0.100, frequence: 0.55, phase: 0.85,
-            torsion: 0.10, pente: -0.24, rgb: 0xc9c2ff, a: 0x12, filet: 0x48 },
+        Ruban { centre: 0.76, epaisseur: 0.15, amplitude: 0.035, frequence: 1.30, phase: 0.18,
+            torsion: 0.30, pente: -0.04, rgb: 0x5a2a30, a: 0xb0, filet: 0x60 },
+        Ruban { centre: 0.87, epaisseur: 0.17, amplitude: 0.045, frequence: 0.95, phase: 0.55,
+            torsion: 0.28, pente: -0.08, rgb: 0x2c1826, a: 0xd0, filet: 0x40 },
+        Ruban { centre: 0.98, epaisseur: 0.22, amplitude: 0.040, frequence: 0.75, phase: 0.80,
+            torsion: 0.40, pente: -0.06, rgb: 0x0c0a14, a: 0xe0, filet: 0x00 },
+        Ruban { centre: 0.40, epaisseur: 0.04, amplitude: 0.060, frequence: 0.60, phase: 0.85,
+            torsion: 0.10, pente: -0.14, rgb: 0xffd0a8, a: 0x20, filet: 0x38 },
     ],
-    lumiere: 0xd8d2ff,
+    lumiere: 0xffd9a8,
 };
 
 const fn scene(apparence: Apparence) -> &'static Scene {

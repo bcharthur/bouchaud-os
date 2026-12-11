@@ -421,24 +421,16 @@ fn draw_topbar(centre_ouvert: bool, survol_bouton: bool, wins: &[Win], menu_barr
             j::RAYON_PASTILLE, teinte, opacite);
     }
     let mut droite = (bouton.x + bouton.w) as usize - crate::gui::atelier::centre::BOUTON_REMBOURRAGE as usize;
-    droite = droite.saturating_sub(GLYPHE_BARRE);
+    let horloge = texte_horloge();
+    droite = droite.saturating_sub(largeur_horloge());
+    fb::draw_text_prop(droite, ligne, &horloge, p.encre, corps, false);
+    droite = droite.saturating_sub(ECART_ELEMENTS + GLYPHE_BARRE);
     crate::gui::atelier::assets::pose_masque(crate::gui::atelier::assets::SYMBOLE_REGLAGES_16,
         droite, (BAR_H - GLYPHE_BARRE) / 2, p.encre, 0xff);
     droite = droite.saturating_sub(ECART_GLYPHE);
     dessine_reseau(droite, ligne);
     droite = bouton.x.max(0) as usize;
     droite = droite.saturating_sub(ECART_ELEMENTS);
-
-    // Date et heure. BOUCHAUD_RTC_LISSE_V1 : heure d'affichage, CMOS relu au
-    // plus 1 fois/s.
-    let dt = rtc::maintenant_lisse();
-    let date = format!("{} {} {}", JOURS[jour_semaine(dt.year, dt.month, dt.day)], dt.day,
-        MOIS[(dt.month.clamp(1, 12) - 1) as usize]);
-    let heure = format!("{:02}:{:02}", dt.hour, dt.minute);
-    droite = droite.saturating_sub(fb::text_width(&heure, corps, true));
-    fb::draw_text_prop(droite, ligne, &heure, p.encre, corps, true);
-    droite = droite.saturating_sub(8 + fb::text_width(&date, corps, false));
-    fb::draw_text_prop(droite, ligne, &date, p.encre_douce, corps, false);
 
     // Le compteur de trames : une MESURE, montree a qui la demande (mode
     // diagnostic). Toujours dans la meme mise en page, jamais par-dessus.
@@ -510,7 +502,20 @@ const ECART_LIBELLE: usize = 5;
 
 /// Largeur de la grappe d'etat : indicateur reseau, ecart, glyphe du centre.
 fn largeur_grappe() -> usize {
-    largeur_reseau() + ECART_GLYPHE + GLYPHE_BARRE
+    largeur_reseau() + ECART_GLYPHE + GLYPHE_BARRE + ECART_ELEMENTS + largeur_horloge()
+}
+
+/// BOUCHAUD_ATELIER3_HORLOGE_V1 : date et heure d'affichage. Elles terminent
+/// la barre, tout a droite, dans le bouton du centre de controle.
+/// BOUCHAUD_RTC_LISSE_V1 : CMOS relu au plus 1 fois/s.
+fn texte_horloge() -> alloc::string::String {
+    let dt = rtc::maintenant_lisse();
+    format!("{} {} {}  {:02}:{:02}", JOURS[jour_semaine(dt.year, dt.month, dt.day)], dt.day,
+        MOIS[(dt.month.clamp(1, 12) - 1) as usize], dt.hour, dt.minute)
+}
+
+fn largeur_horloge() -> usize {
+    fb::text_width(&texte_horloge(), crate::gui::atelier::jetons::CORPS_BARRE, false)
 }
 
 /// Le bouton de la barre qui ouvre le centre de controle. Peintre ET test de
@@ -1059,16 +1064,19 @@ fn draw_window(w: &Win, focused: bool) {
     let petite = crate::gui::icones::TAILLE_PETITE;
     let icone = crate::gui::icones::pour_app(&w.app);
     let avec_icone = if icone.is_some() { petite + 8 } else { 0 };
-    let premier_bouton = crate::gui::windowing::minimize_button_rect(outer,
-        crate::gui::windowing::WINDOW_CHROME).x.max(0) as usize;
-    let gauche = x + 12;
-    let place = premier_bouton.saturating_sub(gauche + 6 + avec_icone);
+    // Les pastilles occupent la gauche : le titre vit entre la derniere et le
+    // bord droit.
+    let dernier = crate::gui::windowing::maximize_button_rect(outer,
+        crate::gui::windowing::WINDOW_CHROME);
+    let gauche = dernier.right().max(0) as usize + 8;
+    let fin = (x + ww).saturating_sub(12);
+    let place = fin.saturating_sub(gauche + avec_icone);
     let title_clipped = tronque_a_largeur(&w.title, place, 12.0);
     let largeur_titre = fb::text_width(title_clipped, 12.0, focused);
     // Centre sur la fenetre si le groupe y tient, sinon cale a gauche.
     let groupe = avec_icone + largeur_titre;
     let centre = (x + ww / 2).saturating_sub(groupe / 2);
-    let debut = centre.max(gauche).min(premier_bouton.saturating_sub(6 + groupe).max(gauche));
+    let debut = centre.max(gauche).min(fin.saturating_sub(groupe).max(gauche));
     let mut origine_titre = debut;
     // L'icone de l'application dans sa barre de titre, comme dans le dock :
     // c'est ce qui permet de reconnaitre une fenetre au coin de l'oeil.
@@ -1085,7 +1093,7 @@ fn draw_window(w: &Win, focused: bool) {
     if matches!(&w.app, App::Navigateur { client }
         if client.etat == crate::gui::client::Etat::Demarrage) {
         dessine_duree_chargement(w, origine_titre, fb::text_width(title_clipped, 12.0, false),
-            premier_bouton, y + (title_h - 11) / 2);
+            fin, y + (title_h - 11) / 2);
     }
 
     let mouse = crate::gui::mouse::pos();
@@ -1101,42 +1109,36 @@ fn draw_window(w: &Win, focused: bool) {
 
 fn draw_window_controls(outer: crate::gui::windowing::Rect,
     hover: crate::gui::windowing::HitRegion, focused: bool) {
-    use crate::gui::atelier::jetons as j;
-    let p = crate::gui::atelier::reglages::palette();
     use crate::gui::windowing::{close_button_rect, maximize_button_rect,
         minimize_button_rect, HitRegion, WINDOW_CHROME};
-    let buttons = [(minimize_button_rect(outer, WINDOW_CHROME), HitRegion::Minimize),
-        (maximize_button_rect(outer, WINDOW_CHROME), HitRegion::Maximize),
-        (close_button_rect(outer, WINDOW_CHROME), HitRegion::Close)];
-    for (rect, region) in buttons {
+    use crate::gui::atelier::theme as t;
+    let p = crate::gui::atelier::reglages::palette();
+    let buttons = [
+        (close_button_rect(outer, WINDOW_CHROME), HitRegion::Close, t::FEU_ROUGE),
+        (minimize_button_rect(outer, WINDOW_CHROME), HitRegion::Minimize, t::FEU_JAUNE),
+        (maximize_button_rect(outer, WINDOW_CHROME), HitRegion::Maximize, t::FEU_VERT)];
+    for (rect, region, vive) in buttons {
         let survole = hover == region;
-        // BOUCHAUD_ATELIER_BOUTONS_V1 : une pastille arrondie au survol, en
-        // retrait du rectangle d'impact -- le bouton reste aussi grand a viser,
-        // il parait juste plus calme.
-        if survole {
-            let pastille = crate::gui::windowing::Rect::new(rect.x + 8, rect.y + 5,
-                rect.width.saturating_sub(16), rect.height.saturating_sub(10));
-            if region == HitRegion::Close {
-                crate::gui::atelier::matiere::pave(pastille, j::RAYON_PASTILLE, p.danger, 255);
-            } else {
-                crate::gui::atelier::matiere::pave(pastille, j::RAYON_PASTILLE, p.survol, 0x1c);
-            }
-        }
-        let color = if survole && region == HitRegion::Close { 0xffffff }
-            else if focused { p.encre_douce } else { p.encre_tenue };
         let cx = rect.x + rect.width as i32 / 2;
         let cy = rect.y + rect.height as i32 / 2;
+        // Une fenetre inactive eteint ses pastilles, sauf celle qu'on vise.
+        let teinte = if focused || survole { vive } else { p.pastille };
+        crate::gui::atelier::matiere::pave(
+            crate::gui::windowing::Rect::new(cx - 6, cy - 6, 12, 12), 6, teinte, 255);
+        if !survole {
+            continue;
+        }
+        let signe = t::FEU_SIGNE;
         match region {
-            HitRegion::Minimize => fb::fill_rect_rgb((cx - 5) as usize, cy as usize, 10, 1, color),
+            HitRegion::Minimize => fb::fill_rect_rgb((cx - 3) as usize, cy as usize, 6, 1, signe),
             HitRegion::Maximize => {
-                let carre = crate::gui::windowing::Rect::new(cx - 5, cy - 5, 10, 10);
-                crate::gui::atelier::matiere::filet(carre, 2, color, 255);
+                fb::fill_rect_rgb((cx - 3) as usize, cy as usize, 7, 1, signe);
+                fb::fill_rect_rgb(cx as usize, (cy - 3) as usize, 1, 7, signe);
             }
-            HitRegion::Close => for offset in -4..=4 {
-                fb::pixel_rgb((cx + offset) as usize, (cy + offset) as usize, color);
-                fb::pixel_rgb((cx + offset) as usize, (cy - offset) as usize, color);
-            },
-            _ => {}
+            _ => for offset in -3..=3 {
+                fb::fill_rect_rgb((cx + offset) as usize, (cy + offset) as usize, 1, 1, signe);
+                fb::fill_rect_rgb((cx + offset) as usize, (cy - offset) as usize, 1, 1, signe);
+            }
         }
     }
 }

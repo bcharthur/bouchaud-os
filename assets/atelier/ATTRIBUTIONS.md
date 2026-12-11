@@ -17,3 +17,13 @@ Le logo est **PROVISOIRE** : le dépôt ne contenait aucun logo officiel de Bouc
 - **Papirus / Tela** (GPL-3.0) : la licence pèse sur des icônes embarquées, et leur style ne se marie pas aux glyphes Lucide. Les tuiles maison gardent un seul langage.
 - La photo par défaut d'elementary OS : sa licence individuelle n'est pas documentée dans le dépôt (projet GPL-3.0+, photo probablement Unsplash).
 - Les fonds polygonaux (KDE Altai).
+
+## Style « Atelier 3 » : inspiration WacOS
+
+L'apparence (pastilles de fenêtre à gauche, horloge à droite, gris neutres et
+accent bleu, fond de crépuscule) s'inspire de **WacOS**, de **renzyxx**
+(https://github.com/renzyxx/WacOS), avec son autorisation par contrat déclarée
+par Arthur Bouchaud (décembre 2026).
+
+Tout est dessiné par le code de Bouchaud OS : aucun fichier de WacOS n'est
+repris, et aucun élément d'Apple (icônes, polices, sons, fonds d'écran).
