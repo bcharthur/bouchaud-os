@@ -529,6 +529,7 @@ impl Hda {
         // Sortie numerique : le convertisseur doit etre mis en mode numerique.
         if self.param(broche, P_CAPS_BROCHE) & ((1 << 7) | (1 << 24)) != 0 {
             self.v12(dac, V_NUMERIQUE, 0x01);
+            self.branche_voies_amd(broche, dac);
         }
         // Broche : sortie active (casque : amplificateur actif), EAPD si present.
         let ctl = if peripherique == 2 { 0xC0 } else { 0x40 };
@@ -565,6 +566,33 @@ impl Hda {
         );
         dmesg::log("hda: sortie audio prete (48 kHz, 16 bits, stereo)");
         true
+    }
+
+    /// BOUCHAUD_HDMI_VOIES_AMD_V1 : le codec HDMI d'AMD (1002:aa01) part avec
+    /// toutes ses voies COUPEES ; sans ces verbes propres au constructeur, le
+    /// flux est lu en entier et rien n'arrive a l'ecran. Numeros de verbes de
+    /// la specification AMD, tels que les documente le pilote Linux.
+    unsafe fn branche_voies_amd(&mut self, broche: u8, dac: u8) {
+        if self.verbe(0, 0xF0000).unwrap_or(0) != 0x1002_aa01 {
+            return;
+        }
+        let revision = self.verbe(0, 0xF0002).unwrap_or(0);
+        // Ni mixage reducteur, ni disposition autre que stereo.
+        self.v12(broche, 0x772, 0);
+        self.v12(broche, 0x771, 0);
+        // Chaque voie : bits 7:4 = voie du flux, bit 0 = active.
+        if revision & 0xff00 >= 0x0300 {
+            self.v12(broche, 0x789, 1); // une commande par voie
+            self.v12(broche, 0x777, 0x01); // sortie 0 <- voie gauche
+            self.v12(broche, 0x785, 0x11); // sortie 1 <- voie droite
+            self.v12(dac, 0x770, 180); // montee du volume, valeur d'AMD
+        } else {
+            self.v12(broche, 0x777, 0x01); // la paire 0/1 d'un coup
+        }
+        let gauche = self.verbe(broche, 0xF77 << 8).unwrap_or(0);
+        let droite = self.verbe(broche, 0xF85 << 8).unwrap_or(0);
+        crate::serial_println!("BOUCHAUD_HDMI_VOIES revision={:#x} gauche={:#x} droite={:#x}",
+            revision, gauche, droite);
     }
 
     /// Ecrit le volume sur l'amplificateur de sortie du chemin : gain
