@@ -1668,7 +1668,7 @@ pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
 fn draw_lanceur(mx: i32, my: i32) {
     use crate::gui::atelier::{lanceur, matiere};
     let zone = window::zone_lanceur();
-    crate::gui::atelier::fond::dessine_floute(zone.y as usize, (zone.y + zone.h) as usize);
+    crate::gui::atelier::fond::dessine_floute(zone.y as usize, fb::height());
     let n = window::applications();
     let survol = window::ligne_menu_survolee(mx, my);
     let cote = lanceur::icone(zone);

@@ -17,6 +17,8 @@ mod mouvement;
 mod dock;
 #[path = "../../src/gui/atelier/centre.rs"]
 mod centre;
+#[path = "../../src/gui/atelier/lanceur.rs"]
+mod lanceur;
 #[path = "../../src/gui/atelier/animations.rs"]
 mod animations;
 #[path = "../../src/gui/atelier/fichiers.rs"]
@@ -1043,5 +1045,24 @@ fn le_dock_suit_les_proportions_et_la_courbe_de_wacos() {
         let d = dock::RAYON_INFLUENCE * pas / 20;
         let k = (d as f32 / dock::RAYON_INFLUENCE as f32 * std::f32::consts::FRAC_PI_2).cos();
         assert!((dock::influence(d) as f32 - k * k * 256.0).abs() <= 1.5, "d={d}");
+    }
+}
+
+#[test]
+fn le_lanceur_range_ses_applications_sans_chevauchement_et_le_clic_les_designe() {
+    for (l, h) in [(1280, 720), (1920, 1080), (2560, 1440)] {
+        let zone = dock::Boite { x: 0, y: 30, w: l, h: h - 30 - dock::HAUTEUR_ZONE as i32 };
+        let n = 11;
+        for i in 0..n {
+            let c = lanceur::cellule(zone, n, i);
+            assert!(dans(c, zone), "{l}x{h} : case {i} hors de la zone");
+            assert_eq!(lanceur::case_sous(zone, n, c.x + c.w / 2, c.y + c.h / 2), Some(i));
+            for k in i + 1..n {
+                let o = lanceur::cellule(zone, n, k);
+                assert!(c.x + c.w <= o.x || o.x + o.w <= c.x || c.y + c.h <= o.y || o.y + o.h <= c.y,
+                    "{l}x{h} : cases {i} et {k}");
+            }
+        }
+        assert_eq!(lanceur::case_sous(zone, n, zone.x + 2, zone.y + 2), None);
     }
 }

@@ -324,8 +324,10 @@ pub(crate) fn menu_rect() -> Rect {
     // BOUCHAUD_WACOS_LANCEUR_V1 : ouvert depuis le Dock, le menu est le
     // lanceur plein ecran ; depuis la marque, la liste sous la barre.
     if lanceur() {
+        // Le flou descend jusqu'en bas, derriere le Dock ; la grille, elle,
+        // se range dans `zone_lanceur`.
         let z = zone_lanceur();
-        return Rect { x: z.x, y: z.y, w: z.w, h: z.h };
+        return Rect { x: z.x, y: z.y, w: z.w, h: height() as i32 - z.y };
     }
     let h = MENU.len() as i32 * MENU_ITEM_H + MENU_HEADER_H + 8;
     Rect { x: 8, y: BAR_H as i32 + 6, w: MENU_W, h }
