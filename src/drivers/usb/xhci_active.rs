@@ -2217,11 +2217,30 @@ fn control_transfer_interne(
             device.slot_id, cc, setup, data_len, event.status
         );
         DERNIER_CODE_CONTROLE.store(cc as usize, Ordering::Relaxed);
+        if politique_xhci::arrete_le_point(cc as u32) {
+            relance_ep0(controller, device);
+        }
         return Err("control-transfer-error");
     }
     CONTROL_OK.fetch_add(1, Ordering::Relaxed);
     let residual = (event.status & 0x00ff_ffff) as usize;
     Ok(data_len.saturating_sub(residual.min(data_len)))
+}
+
+/// BOUCHAUD_EP0_RELANCE_V1 : apres un refus (STALL) ou une erreur de bus, le
+/// controleur ARRETE le point de controle ; il faut Reset Endpoint puis Set TR
+/// Dequeue, sinon plus aucun transfert de controle ne passe. Le recepteur
+/// Logitech refuse SET_IDLE a chaque branchement : son EP0 restait mort, et la
+/// reprise des points HID (qui commence par un CLEAR_FEATURE sur EP0) echouait
+/// toujours -- souris perdue jusqu'au redemarrage.
+fn relance_ep0(controller: &mut Controller, device: &mut Device) {
+    let slot = (device.slot_id as u32) << 24;
+    let pointeur = device.ep0.phys + (device.ep0.index * TRB_SIZE) as u64 | device.ep0.cycle as u64;
+    let ok = command_raw_budget(controller, 0,
+            (CMD_RESET_ENDPOINT << 10) | (1 << 16) | slot, BUDGET_REPRISE_NS).is_ok()
+        && command_raw_budget(controller, pointeur,
+            (CMD_SET_TR_DEQUEUE << 10) | (1 << 16) | slot, BUDGET_REPRISE_NS).is_ok();
+    crate::serial_println!("BOUCHAUD_USB_EP0_RELANCE slot={} ok={}", device.slot_id, ok as u8);
 }
 
 fn get_descriptor(

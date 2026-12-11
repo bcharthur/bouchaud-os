@@ -28,3 +28,14 @@ fn le_fil_hid_garde_la_milliseconde_seulement_quand_un_hid_est_servi() {
     // des branchements (200 ms), et reste bien au-dessus du tick.
     assert!(politique::PAUSE_HID_OISIF_TICKS > 1 && politique::PAUSE_HID_OISIF_TICKS * 8 <= 200);
 }
+
+#[test]
+fn seuls_les_codes_qui_arretent_le_point_demandent_une_relance() {
+    for code in [3, 4, 6] {
+        assert!(politique::arrete_le_point(code));
+    }
+    // Succes, paquet court, erreur de TRB : le point continue de tourner.
+    for code in [0, 1, 5, 13] {
+        assert!(!politique::arrete_le_point(code));
+    }
+}
