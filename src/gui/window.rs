@@ -332,7 +332,25 @@ pub(crate) fn regle_recherche(ouverte: bool) {
     RECHERCHE.store(ouverte, core::sync::atomic::Ordering::Relaxed);
 }
 
+/// Le menu « Fenetre » ouvert : abscisse de son titre (bit 0 : la fenetre
+/// visee est agrandie), ou -1 s'il est ferme.
+static MENU_FENETRE: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(-1);
+
+pub(crate) fn menu_fenetre() -> Option<(i32, bool)> {
+    let v = MENU_FENETRE.load(core::sync::atomic::Ordering::Relaxed);
+    (v >= 0).then_some((v >> 1, v & 1 == 1))
+}
+
+pub(crate) fn regle_menu_fenetre(ouvert: Option<(i32, bool)>) {
+    let v = ouvert.map_or(-1, |(x, agrandie)| (x.max(0) << 1) | agrandie as i32);
+    MENU_FENETRE.store(v, core::sync::atomic::Ordering::Relaxed);
+}
+
 pub(crate) fn menu_rect() -> Rect {
+    if let Some((x, _)) = menu_fenetre() {
+        let p = crate::gui::atelier::menu_fenetre::panneau(x, BAR_H as i32);
+        return Rect { x: p.x, y: p.y, w: p.w, h: p.h };
+    }
     if recherche_ouverte() {
         // La hauteur maximale : les degats couvrent aussi les resultats qui
         // disparaissent quand la requete se precise.
@@ -354,7 +372,7 @@ pub(crate) fn menu_rect() -> Rect {
 
 /// Le menu ouvert (ou sur le point de l'etre) est-il le lanceur ?
 pub(crate) fn lanceur() -> bool {
-    !recherche_ouverte() && !MENU_DEPUIS_BARRE.load(core::sync::atomic::Ordering::Relaxed)
+    !recherche_ouverte() && menu_fenetre().is_none() && !MENU_DEPUIS_BARRE.load(core::sync::atomic::Ordering::Relaxed)
 }
 
 /// Entre la barre du haut et la bande du Dock.
@@ -389,6 +407,9 @@ pub(crate) fn menu_proto() -> crate::gui::protocole::Rect {
 
 /// Ligne du menu sous le pointeur, ou `None` si le menu n'est pas survole.
 pub(crate) fn ligne_menu_survolee(mx: i32, my: i32) -> Option<usize> {
+    if let Some((x, _)) = menu_fenetre() {
+        return crate::gui::atelier::menu_fenetre::ligne_sous(x, BAR_H as i32, mx, my);
+    }
     if recherche_ouverte() {
         let n = crate::gui::recherche::etat().map_or(0, |e| e.resultats.len());
         return crate::gui::atelier::recherche::ligne_sous(
@@ -402,6 +423,10 @@ pub(crate) fn ligne_menu_survolee(mx: i32, my: i32) -> Option<usize> {
 
 /// Rectangle repeint quand la ligne `index` prend ou perd le survol.
 pub(crate) fn rect_ligne_menu(index: usize) -> crate::gui::protocole::Rect {
+    if let Some((x, _)) = menu_fenetre() {
+        let c = crate::gui::atelier::menu_fenetre::ligne(x, BAR_H as i32, index);
+        return crate::gui::protocole::Rect::neuf(c.x, c.y, c.w as u32, c.h as u32);
+    }
     if recherche_ouverte() {
         let c = crate::gui::atelier::recherche::ligne(
             crate::gui::framebuffer::width() as i32, height() as i32, index);

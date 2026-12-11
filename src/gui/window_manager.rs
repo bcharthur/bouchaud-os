@@ -478,6 +478,42 @@ fn ferme_menu(menu_open: &mut bool, degats: &mut Degats) {
     }
     degats.ajoute(Origine::BarreHaute, barre_haute_rect());
     window::regle_recherche(false);
+    window::regle_menu_fenetre(None);
+}
+
+/// Applique a la fenetre active la commande choisie dans le menu « Fenetre ».
+fn applique_menu_fenetre(wins: &mut Vec<Win>, degats: &mut Degats,
+    action: crate::gui::atelier::menu_fenetre::Action) {
+    use crate::gui::atelier::menu_fenetre::Action;
+    use crate::gui::windowing::{SnapZone, WindowCommand, WindowPlacement};
+    let Some(index) = widgets::indice_focus(wins) else { return };
+    if action == Action::Fermer {
+        // Meme chemin que le bouton rouge : un client est prevenu.
+        if let Some(client) = wins[index].app.client_mut() {
+            client.demande_fermeture();
+        } else {
+            ferme_fenetre(wins, index, degats);
+        }
+        return;
+    }
+    let w = &mut wins[index];
+    let id = w.id;
+    let commande = match action {
+        Action::Reduire => WindowCommand::Minimize(id),
+        Action::Agrandir if w.placement == WindowPlacement::Maximized => WindowCommand::Restore(id),
+        Action::Agrandir => WindowCommand::Maximize(id),
+        Action::MoitieGauche => WindowCommand::Snap(id, SnapZone::Left),
+        _ => WindowCommand::Snap(id, SnapZone::Right),
+    };
+    if route_window_command(w, commande) {
+        if action == Action::Reduire {
+            let m = wins.remove(index);
+            wins.insert(0, m);
+        } else {
+            journalise_geometrie(&wins[index]);
+        }
+        degats.tout();
+    }
 }
 
 fn ouvre_recherche(menu_open: &mut bool, degats: &mut Degats) {
@@ -1280,7 +1316,7 @@ fn boucle() {
             None
         };
         if nouveau_survol != survol_menu {
-            if window::lanceur() || window::recherche_ouverte() {
+            if window::lanceur() || window::recherche_ouverte() || window::menu_fenetre().is_some() {
                 for case in [survol_menu, nouveau_survol].into_iter().flatten() {
                     degats.ajoute(Origine::Menu, window::rect_ligne_menu(case));
                 }
@@ -3173,6 +3209,26 @@ fn handle_click(
             ouvre_resultat(wins, home, degats, spawn_n, entree);
         }
         return;
+    }
+    if *menu_open && window::menu_fenetre().is_some() {
+        let choix = window::ligne_menu_survolee(mx, my);
+        ferme_menu(menu_open, degats);
+        if let Some(i) = choix {
+            applique_menu_fenetre(wins, degats, crate::gui::atelier::menu_fenetre::ACTIONS[i]);
+        }
+        return;
+    }
+    if !*menu_open {
+        if let Some(b) = widgets::bouton_menu_fenetre(wins).filter(|b| b.hit(mx, my)) {
+            let agrandie = widgets::indice_focus(wins).map_or(false, |i|
+                wins[i].placement == crate::gui::windowing::WindowPlacement::Maximized);
+            bascule_centre(centre_ouvert, false, degats);
+            window::regle_menu_fenetre(Some((b.x, agrandie)));
+            *menu_open = true;
+            degats.ajoute(Origine::Menu, empreinte_menu());
+            degats.ajoute(Origine::BarreHaute, barre_haute_rect());
+            return;
+        }
     }
     if !*menu_open && widgets::bouton_recherche().hit(mx, my) {
         bascule_centre(centre_ouvert, false, degats);

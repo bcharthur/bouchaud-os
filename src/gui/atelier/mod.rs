@@ -40,6 +40,7 @@ pub mod dock;
 pub mod fond;
 pub mod lanceur;
 pub mod recherche;
+pub mod menu_fenetre;
 pub mod matiere;
 pub mod assets;
 pub mod echelle;

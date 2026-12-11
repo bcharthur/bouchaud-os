@@ -476,6 +476,13 @@ fn draw_topbar(centre_ouvert: bool, survol_bouton: bool, wins: &[Win], menu_barr
     let nom = application_active(wins);
     fb::draw_text_prop(x, ligne, nom, p.encre, corps, true);
     x += fb::text_width(nom, corps, true) + 14;
+    if let Some(b) = bouton_menu_fenetre(wins) {
+        if window::menu_fenetre().is_some() {
+            crate::gui::atelier::matiere::capsule_wacos(b.x, b.w, BAR_H);
+        }
+        fb::draw_text_prop((b.x + 8) as usize, ligne, "Fenêtre", p.encre, corps, false);
+        x = (b.x + b.w) as usize + 12;
+    }
 
     // Zone d'etat, remplie de la DROITE vers la gauche
     // (BOUCHAUD_GUI_BARRE_HAUTE_UNE_SEULE_MISE_EN_PAGE_V1) : chaque element
@@ -1755,8 +1762,40 @@ pub(crate) fn bouton_recherche() -> window::Rect {
     window::Rect { x: c.x - 34, y: c.y, w: 30, h: c.h }
 }
 
+/// Le titre « Fenetre » de la barre, apres le nom de l'application. Absent
+/// quand aucune fenetre n'a le focus : il n'aurait rien a commander.
+pub(crate) fn bouton_menu_fenetre(wins: &[Win]) -> Option<window::Rect> {
+    indice_focus(wins)?;
+    let corps = crate::gui::atelier::jetons::CORPS_BARRE;
+    let marque = bouton_marque();
+    let x = marque.x + marque.w + 8
+        + fb::text_width(application_active(wins), corps, true) as i32 + 6;
+    let w = fb::text_width("Fenêtre", corps, false) as i32 + 16;
+    Some(window::Rect { x, y: 3, w, h: BAR_H as i32 - 6 })
+}
+
+fn draw_menu_fenetre(x: i32, agrandie: bool, mx: i32, my: i32) {
+    use crate::gui::atelier::{matiere, menu_fenetre as m};
+    let p = crate::gui::atelier::reglages::palette();
+    matiere::plaque_verre(rect_de(m::panneau(x, BAR_H as i32)), 10, p.verre_panneau);
+    let survol = window::ligne_menu_survolee(mx, my);
+    for (i, &action) in m::ACTIONS.iter().enumerate() {
+        let c = m::ligne(x, BAR_H as i32, i);
+        let choisi = survol == Some(i);
+        if choisi {
+            matiere::pave(rect_de(c), 6, p.accent, 0xff);
+        }
+        fb::draw_text_prop((c.x + 10) as usize, (c.y + 7) as usize, m::libelle(action, agrandie),
+            if choisi { 0xffffff } else { p.encre }, 14.0, false);
+    }
+}
+
 pub(crate) fn draw_menu(mx: i32, my: i32) {
     use crate::gui::atelier::{jetons as j, matiere};
+    if let Some((x, agrandie)) = window::menu_fenetre() {
+        draw_menu_fenetre(x, agrandie, mx, my);
+        return;
+    }
     if window::recherche_ouverte() {
         draw_recherche(mx, my);
         return;

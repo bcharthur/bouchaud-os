@@ -21,6 +21,8 @@ mod centre;
 mod lanceur;
 #[path = "../../src/gui/atelier/recherche.rs"]
 mod recherche;
+#[path = "../../src/gui/atelier/menu_fenetre.rs"]
+mod menu_fenetre;
 #[path = "../../src/gui/atelier/animations.rs"]
 mod animations;
 #[path = "../../src/gui/atelier/fichiers.rs"]
@@ -1093,4 +1095,17 @@ fn les_resultats_tiennent_au_dessus_du_dock_et_le_clic_les_designe() {
             assert_eq!(recherche::ligne_sous(l, h, recherche::MAX_RESULTATS, c.x + 3, c.y + 3), Some(i));
         }
     }
+}
+
+#[test]
+fn le_menu_fenetre_designe_chaque_commande_dans_son_panneau() {
+    let p = menu_fenetre::panneau(120, 28);
+    for (i, &action) in menu_fenetre::ACTIONS.iter().enumerate() {
+        let c = menu_fenetre::ligne(120, 28, i);
+        assert!(dans(c, p));
+        assert_eq!(menu_fenetre::ligne_sous(120, 28, c.x + 2, c.y + 2), Some(i));
+        assert!(!menu_fenetre::libelle(action, false).is_empty());
+    }
+    assert_eq!(menu_fenetre::ligne_sous(120, 28, p.x - 5, p.y + 10), None);
+    assert_eq!(menu_fenetre::libelle(menu_fenetre::Action::Agrandir, true), "Restaurer");
 }
