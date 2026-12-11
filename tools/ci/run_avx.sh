@@ -13,7 +13,8 @@ timeout 240 qemu-system-x86_64 -drive format=raw,file="$BOOT" -drive format=raw,
   -m 2048 -smp "$SMP" -accel kvm -cpu host -display none -no-reboot -serial file:"$T/serie.log" &
 Q=$!
 for _ in $(seq 1 220); do
-  grep -aq AVX_FIN "$T/serie.log" 2>/dev/null && break
+  # Le shell rejoue la commande (`+ ... echo AVX_FIN`) : attendre le VERDICT, pas ce mot.
+  grep -aqE 'AVX_PROBE_(OK|KO|ABSENT)' "$T/serie.log" 2>/dev/null && break
   kill -0 $Q 2>/dev/null || break
   sleep 1
 done
