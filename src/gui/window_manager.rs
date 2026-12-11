@@ -1073,6 +1073,12 @@ fn boucle() {
                 sale = true;
                 degats.ajoute(Origine::Fenetre, empreinte_fenetre(&wins[index]));
                 TOUCHES_VERS_BUREAU.fetch_add(1, Ordering::Relaxed);
+                // Ctrl+S enregistre dans Notes, comme F2 (Notes ne voit que la
+                // touche, pas les modificateurs).
+                let k = if evenement.modificateurs.ctrl
+                    && matches!(k, Key::Char(b's') | Key::Char(b'S'))
+                    && matches!(wins[index].app, App::Notes { .. })
+                { Key::Fonction(2) } else { k };
                 if apps::key_to_app(&mut wins[index], k, home) {
                     ferme_fenetre(&mut wins, index, &mut degats);
                 }
