@@ -71,6 +71,7 @@ pub fn releve() {
 // Activation du son HDMI
 // ---------------------------------------------------------------------------
 
+const DIO_MEM_PWR_CTRL: usize = 0x1ede; // SEG2
 const DTO_SOURCE: usize = 0x00ab; // SEG1
 const DTO0_PHASE: usize = 0x00ac;
 const DTO0_MODULE: usize = 0x00ad;
@@ -191,6 +192,11 @@ pub fn active() -> Result<bool, &'static str> {
         branchement: az_lis(r, IX_BRANCHEMENT),
     };
     let mut m = |seg: usize, off: usize, masque: u32, valeur: u32| maj(r, &mut s, seg, off, masque, valeur);
+
+    // 0. Les memoires audio HDMI sont laissees EN VEILLE par le micrologiciel :
+    // horloge, flux et paquets sont alors corrects et l'ecran ne recoit que du
+    // silence. Le pilote d'AMD remet ce registre a zero a son initialisation.
+    m(SEG2, DIO_MEM_PWR_CTRL, u32::MAX, 0);
 
     // 1. La liaison passe en HDMI.
     m(SEG2, 0x20af + liaison * PAS_DIG, 7 << 16, MODE_HDMI << 16);
