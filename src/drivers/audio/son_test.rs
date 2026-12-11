@@ -34,13 +34,15 @@ pub fn clic() {
                 while crate::kernel::timer::monotonic_ns() < fin {
                     core::hint::spin_loop();
                 }
-                ac97::reinit();
                 ESSAI_FIN.store(crate::kernel::timer::monotonic_ns() + DUREE_ESSAI_NS, Relaxed);
             }
             Ok(false) => {}
             Err(raison) => crate::serial_println!("BOUCHAUD_HDMI_INDISPONIBLE {}", raison),
         }
     }
+    // La sortie est rechoisie a CHAQUE essai : un casque branche depuis le
+    // demarrage passe devant l'ecran (`hda_choix`).
+    ac97::reinit();
     joue();
 }
 
