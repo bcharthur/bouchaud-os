@@ -31,5 +31,17 @@ Autorisation et provenance : `third_party/wacos/AUTORISATION.md`.
 
 ![Boutons : WacOS et Atelier](wacos/02-boutons.png)
 
+## Jalon 3 — Barre du haut
+
+| | |
+|---|---|
+| Origine | `rust-teste/shell/src/menubar.rs` (voile, fil bas, `highlight`) |
+| Bouchaud OS | `src/gui/atelier/matiere.rs` (`barre_wacos`, `capsule_wacos`), `src/gui/widgets.rs` |
+| Repris | hauteur 30 (déjà la nôtre) ; voile Tahoe ; fil bas 8 % / 18 % ; capsule en retrait de 2 px, blanc 24 % et contour 18 % |
+| Différences restantes | une seule capsule couvre réseau, réglages et horloge (WacOS : un élément chacun) ; libellé réseau en texte ; pas de menus d'application (`menus.rs`), ni de recherche ; couleur du texte selon l'apparence et non selon le fond d'écran |
+| Preuves | QEMU |
+
+![Barre : WacOS et Atelier](wacos/03-barre.png)
+
 ## À porter
-Barre supérieure et menus, reste des décorations (barre unifiée, ombres, squircle), centre de contrôle (`central.rs`), puis Spotlight, Launchpad, Mission Control, notifications, widgets, Quick Look, Genie, applications.
+Menus de la barre, reste des décorations (barre unifiée, ombres, squircle), centre de contrôle (`central.rs`), puis Spotlight, Launchpad, Mission Control, notifications, widgets, Quick Look, Genie, applications.

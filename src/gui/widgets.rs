@@ -389,17 +389,14 @@ fn draw_topbar(centre_ouvert: bool, survol_bouton: bool, wins: &[Win], menu_barr
     survol_marque: bool) {
     use crate::gui::atelier::jetons as j;
     let p = crate::gui::atelier::reglages::palette();
-    crate::gui::atelier::matiere::bande_verre(0, 0, fb::width(), BAR_H, p.verre_barre);
+    crate::gui::atelier::matiere::barre_wacos(fb::width(), BAR_H);
     let corps = j::CORPS_BARRE;
     let ligne = ligne_texte_barre(0);
 
     // La marque, bouton du menu Applications.
     let marque = bouton_marque();
     if menu_barre || survol_marque {
-        let (teinte, opacite) = if menu_barre { (p.accent, 0x34) } else { (p.survol, p.survol_opacite) };
-        crate::gui::atelier::matiere::pave(
-            crate::gui::windowing::Rect::new(marque.x, marque.y, marque.w as u32, marque.h as u32),
-            j::RAYON_PASTILLE, teinte, opacite);
+        crate::gui::atelier::matiere::capsule_wacos(marque.x, marque.w, BAR_H);
     }
     dessine_marque((marque.x + (marque.w - COTE_MARQUE as i32) / 2) as usize,
         (BAR_H - COTE_MARQUE) / 2);
@@ -415,10 +412,7 @@ fn draw_topbar(centre_ouvert: bool, survol_bouton: bool, wins: &[Win], menu_barr
     // prend sa largeur reelle et le suivant commence ou il s'arrete.
     let bouton = bouton_centre();
     if centre_ouvert || survol_bouton {
-        let (teinte, opacite) = if centre_ouvert { (p.accent, 0x34) } else { (p.survol, p.survol_opacite) };
-        crate::gui::atelier::matiere::pave(
-            crate::gui::windowing::Rect::new(bouton.x, bouton.y, bouton.w as u32, bouton.h as u32),
-            j::RAYON_PASTILLE, teinte, opacite);
+        crate::gui::atelier::matiere::capsule_wacos(bouton.x, bouton.w, BAR_H);
     }
     let mut droite = (bouton.x + bouton.w) as usize - crate::gui::atelier::centre::BOUTON_REMBOURRAGE as usize;
     let horloge = texte_horloge();
