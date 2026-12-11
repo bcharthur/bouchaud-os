@@ -58,7 +58,6 @@ C22 porte sur la mémoire bornée de WebContent et la fin effective des phases m
 - [reliability-v3.yml](../../.github/workflows/reliability-v3.yml)
 - [security-runtime.yml](../../.github/workflows/security-runtime.yml)
 - [soak.yml](../../.github/workflows/soak.yml)
-- [temoin-battement-smp1.yml](../../.github/workflows/temoin-battement-smp1.yml)
 - [trigkey-ab-preflight.yml](../../.github/workflows/trigkey-ab-preflight.yml)
 - [unix-fs-reliability.yml](../../.github/workflows/unix-fs-reliability.yml)
 - [userland.yml](../../.github/workflows/userland.yml)
@@ -230,7 +229,6 @@ Aucune assertion ni aucun seuil n'a été modifié. Aucune suite n'a été retir
 - `reliability-v3.yml`
 - `security-runtime.yml`
 - `soak.yml`
-- `temoin-battement-smp1.yml`
 - `trigkey-ab-preflight.yml`
 - `unix-fs-reliability.yml`
 - `userland.yml`
