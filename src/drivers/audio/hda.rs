@@ -902,6 +902,16 @@ pub fn position_echantillons() -> u64 {
 }
 
 /// Abandonne ce qui n'est pas joue.
+/// BOUCHAUD_HDA_ENTRETIEN_V1 : constate periodiquement ce qui a ete joue, et
+/// arrete le flux quand tout l'a ete. L'anneau est circulaire : si plus
+/// personne n'ecrit ni n'interroge (lecteur ferme de force, plante ou fige),
+/// la carte rejoue sans fin la derniere demi-seconde. A appeler plus souvent
+/// que la duree de l'anneau (0,68 s a 48 kHz).
+pub fn entretien() {
+    let mut e = ETAT.lock();
+    unsafe { e.recolte(); }
+}
+
 pub fn arrete() {
     let mut e = ETAT.lock();
     if e.pret {
