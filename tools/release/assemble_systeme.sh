@@ -77,6 +77,9 @@ musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/notes-gui
 musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/journal-gui" \
   userland/apps/journal/journal-gui.c
 
+# BOUCHAUD_WACOS_WIDGETS_V2 : les widgets du bureau, le code C++ de WacOS tel quel.
+userland/apps/wacos/construit.sh "$SORTIE/bin/wacos-widgets"
+
 # --- Qualification physique (BOUCHAUD_QUALIFICATION_PHYSIQUE_V1) -----------------------------
 # Les sondes utilisateur du partage de CPU et de la pression memoire, et le script qui les enchaine
 # avec les commandes wifi / bluetooth : `source /etc/bouchaud/qualification-physique.sh`.

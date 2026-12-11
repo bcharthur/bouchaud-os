@@ -145,6 +145,10 @@ const MOIS_LONGS: [&str; 12] = ["JANVIER", "F\u{c9}VRIER", "MARS", "AVRIL", "MAI
 /// Bornes du widget : peintre, calque et degats, une seule definition. Elles
 /// majorent ce qu'il peint, ombre comprise.
 pub(crate) fn widget_rect() -> (usize, usize, usize, usize) {
+    if crate::gui::wacos_widgets::prets() {
+        use crate::gui::wacos_widgets::{HAUTEUR, LARGEUR};
+        return (fb::width().saturating_sub(LARGEUR + WIDGET_MARGE), BAR_H + WIDGET_MARGE, LARGEUR, HAUTEUR);
+    }
     let x = fb::width().saturating_sub(WIDGET_L + WIDGET_MARGE);
     (x.saturating_sub(10), BAR_H + WIDGET_MARGE - 2, WIDGET_L + 20, WIDGET_H + 20)
 }
@@ -155,6 +159,11 @@ pub(crate) fn widget_rect() -> (usize, usize, usize, usize) {
 pub(crate) fn draw_widget() {
     use crate::gui::atelier::matiere;
     use crate::gui::windowing::Rect;
+    if crate::gui::wacos_widgets::prets() {
+        let (x, y, _, _) = widget_rect();
+        crate::gui::wacos_widgets::dessine(x, y);
+        return;
+    }
     let dt = rtc::maintenant_lisse();
     let x = fb::width().saturating_sub(WIDGET_L + WIDGET_MARGE) as i32;
     let y = (BAR_H + WIDGET_MARGE) as i32;
@@ -1280,7 +1289,7 @@ pub(crate) fn pixels_client_copies_par_le_processeur() -> u64 {
 }
 
 // Un SEUL site de lecture de la face (P10+.3c).
-fn copie_face_client(
+pub(crate) fn copie_face_client(
     client: &crate::gui::client::Client, y: usize, zy: usize,
     colonne: usize, destination: &mut [u32],
 ) {

@@ -700,6 +700,8 @@ fn boucle() {
     );
 
     let home = ramfs::fs().resolve(users::session().home(), 0).unwrap_or(0);
+    let mut widgets_wacos: Option<Client> = None;
+    let mut widgets_wacos_tente = false;
     let mut wins: Vec<Win> = Vec::new();
     let mut menu_open = false;
     let mut suivi_dock = crate::gui::degats::Suivi::default();
@@ -1648,6 +1650,21 @@ fn boucle() {
             });
             crate::platform::pc::ecran_faute::amorcage_clos();
             sale = true;
+        }
+
+        // BOUCHAUD_WACOS_WIDGETS_V2 : lance une fois, puis releve ses trames.
+        if !widgets_wacos_tente {
+            widgets_wacos_tente = true;
+            widgets_wacos = crate::gui::wacos_widgets::lance(home);
+        }
+        if let Some(client) = widgets_wacos.as_mut() {
+            let avant = widgets::widget_rect();
+            if crate::gui::wacos_widgets::pompe(client) {
+                for (x, y, l, h) in [avant, widgets::widget_rect()] {
+                    degats.ajoute(Origine::Icone, Rect::neuf(x as i32, y as i32, l as u32, h as u32));
+                }
+                sale = true;
+            }
         }
 
         // BOUCHAUD_NOTES_OUVRIR_V1 : une application a demande d'ouvrir un
