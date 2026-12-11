@@ -1171,3 +1171,25 @@ fn la_courbe_mac_va_de_zero_a_un_sans_reculer() {
     // Le milieu de cubic-bezier(0.25, 0.1, 0.25, 1) vaut environ 0,80.
     assert!((780..=830).contains(&applique(Courbe::Mac, 500)));
 }
+
+#[test]
+fn un_nom_libre_ne_prend_jamais_un_nom_existant() {
+    use fichiers::nom_libre;
+    assert_eq!(nom_libre("Nouveau dossier", &[]), "Nouveau dossier");
+    assert_eq!(nom_libre("Nouveau dossier", &["Nouveau dossier"]), "Nouveau dossier 2");
+    assert_eq!(nom_libre("Nouveau dossier", &["Nouveau dossier", "Nouveau dossier 2"]), "Nouveau dossier 3");
+    assert_eq!(nom_libre("Nouveau dossier", &["Nouveau dossier 2"]), "Nouveau dossier");
+}
+
+#[test]
+fn le_menu_des_fichiers_propose_creer_dans_le_vide_et_supprimer_sur_un_element() {
+    use fichiers::{actions, Action};
+    let vide = actions(false, false, false);
+    assert!(vide.contains(&Action::NouveauDossier) && vide.contains(&Action::NouveauFichier));
+    assert!(!vide.contains(&Action::Supprimer));
+    for (dossier, texte) in [(true, false), (false, true), (false, false)] {
+        let a = actions(true, dossier, texte);
+        assert!(a.contains(&Action::Supprimer), "{a:?}");
+        assert!(!a.contains(&Action::NouveauDossier));
+    }
+}
