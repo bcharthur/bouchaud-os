@@ -25,3 +25,7 @@ that includes it. Thank you to everyone who made it possible.
 ```
 
 Non couverts et NON repris : icônes, polices, sons, fonds d'écran d'Apple ou de tiers ; tools/authux et docs/windhawk (GPL-3.0).
+
+## Sources C++ reprises telles quelles (2026-12-11)
+
+`src/` : archive reçue d'Arthur (SHA-256 e3c5e72433b4b9c1a7031790a749160494c01e043cbd9911e70f0aae27861848), à sa demande de l'exécuter littéralement. Ces fichiers ne sont **jamais modifiés** (`SHA256SUMS`) ; ce qui manque de Windows est fourni par `userland/apps/wacos/compat/`.
