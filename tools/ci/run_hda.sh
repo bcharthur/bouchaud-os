@@ -9,6 +9,10 @@
 # bonne (passages par zero) -- un son qui joue la moitie de la vitesse ou
 # a l'envers ne passe pas.
 #
+# BOUCHAUD_HDA_CHOIX_V1 : un premier controleur SANS sortie precede le bon,
+# comme le HDMI precede la prise casque sur le Trigkey. Un pilote qui prend le
+# premier controleur echoue ici.
+#
 # Usage : run_hda.sh BOOTIMAGE [REPERTOIRE]
 set -uo pipefail
 cd "$(dirname "$0")/../.."
@@ -32,7 +36,8 @@ timeout 240 qemu-system-x86_64 \
   -drive format=raw,file="$BOOT" -drive format=raw,file="$SORTIE/scenario.img" \
   -m 2048 -smp 2 -display none -no-reboot \
   -audiodev wav,id=snd0,path="$SORTIE/sortie.wav" \
-  -device intel-hda -device hda-output,audiodev=snd0 \
+  -device intel-hda,id=leurre \
+  -device intel-hda,id=prise -device hda-output,bus=prise.0,audiodev=snd0 \
   -serial file:"$SORTIE/serie.log"
 sed -E -e 's/\x1b\[[0-9;]*m//g' -e 's/\r//g' "$SORTIE/serie.log" > "$SORTIE/serie.propre.log"
 

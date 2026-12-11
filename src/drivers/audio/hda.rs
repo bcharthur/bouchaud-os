@@ -23,7 +23,8 @@
 //! silence est ecrit dans ce qui a ete joue, de sorte qu'une panne du
 //! producteur ne rejoue pas de son perime plus d'un tour d'anneau.
 //! Il ne fait pas : entree (micro), interruptions (la position se lit par
-//! `LPIB`), plusieurs codecs, detection de branchement des broches, volume.
+//! `LPIB`), le son numerique (HDMI/DisplayPort), le changement de sortie quand
+//! on branche une prise apres l'initialisation.
 
 use core::ptr::{read_volatile, write_volatile};
 
@@ -72,6 +73,7 @@ const V_STREAM: u32 = 0x706;
 const V_PIN_CTL: u32 = 0x707;
 const V_EAPD: u32 = 0x70C;
 const V_PIN_CONFIG: u32 = 0xF1C;
+const V_PIN_SENSE: u32 = 0xF09;
 // Verbes a 4 bits et charge de 16 bits.
 const V_FORMAT: u32 = 0x2;
 const V_AMP: u32 = 0x3;
@@ -331,75 +333,43 @@ fn chemin(widgets: &[Widget], nid: u8, profondeur: u8) -> Option<Vec<(u8, usize)
 }
 
 impl Hda {
-    unsafe fn init(&mut self) -> bool {
-        if self.pret {
-            return true;
-        }
-        let Some(dev) = pci::find_audio().filter(|d| d.subclass == 0x03) else {
-            dmesg::log("hda: aucun controleur Intel HDA");
-            return false;
-        };
-        pci::enable_bus_master(&dev);
-        let bar = match pci::bar_decode(&dev, 0) {
-            Bar::Memoire32 { adresse, .. } => adresse as u64,
-            Bar::Memoire64 { adresse, .. } => adresse,
-            _ => {
-                dmesg::log("hda: BAR0 memoire absent");
-                return false;
-            }
-        };
-        self.mmio = match memory::mappe_mmio(bar, 0x4000) {
-            Ok(p) => p,
-            Err(e) => {
-                crate::serial_println!("[kernel] hda: mappe_mmio refuse : {}", e);
-                return false;
-            }
-        };
-
+    /// Reset du controleur dont les registres sont en `mmio`, puis anneaux de
+    /// commandes dans la page DMA `phys`/`virt`. Rend le masque des codecs.
+    unsafe fn ouvre(&mut self, mmio: *mut u8, phys: u64, virt: *mut u8) -> Option<u16> {
+        self.mmio = mmio;
         // Reset du controleur : CRST a 0, puis a 1.
         self.w32(GCTL, self.r32(GCTL) & !1);
         if !self.attend_bit(GCTL, 1, 0) {
             dmesg::log("hda: reset (CRST=0) sans effet");
-            return false;
+            return None;
         }
         attend_us(200);
         self.w32(GCTL, self.r32(GCTL) | 1);
         if !self.attend_bit(GCTL, 1, 1) {
             dmesg::log("hda: sortie de reset (CRST=1) sans effet");
-            return false;
+            return None;
         }
         // Les codecs signalent leur presence au plus tard 521 us apres.
         attend_us(2000);
         let presents = self.r16(STATESTS) & 0x7FFF;
-        if presents == 0 {
-            dmesg::log("hda: aucun codec");
-            return false;
-        }
-        self.codec = presents.trailing_zeros() as u8;
 
         let gcap = self.r16(GCAP);
         let iss = ((gcap >> 8) & 0xF) as usize;
         let oss = ((gcap >> 12) & 0xF) as usize;
         if oss == 0 {
             dmesg::log("hda: aucun flux de sortie");
-            return false;
+            return None;
         }
         self.sd = SD_BASE + iss * SD_TAILLE;
-        let adressage_64 = gcap & 1 != 0;
-
-        // CORB (1 Kio) + RIRB (2 Kio) + BDL (512 o) dans une page DMA.
-        let (phys, virt) = match memory::alloc_dma(4096) {
-            Some(v) => v,
-            None => return false,
-        };
-        if !adressage_64 && phys >= (1 << 32) {
+        if gcap & 1 == 0 && phys >= (1 << 32) {
             dmesg::log("hda: controleur 32 bits, DMA au-dessus de 4 Gio");
-            return false;
+            return None;
         }
+        // CORB (1 Kio) + RIRB (2 Kio) + BDL (512 o) dans une page DMA.
         self.corb = virt as *mut u32;
         self.rirb = virt.add(1024) as *mut u64;
         self.bdl = virt.add(3072) as *mut u32;
-        let (corb_p, rirb_p, bdl_p) = (phys, phys + 1024, phys + 3072);
+        let (corb_p, rirb_p) = (phys, phys + 1024);
 
         // Arret des moteurs, 256 entrees chacun, bases.
         self.w8(CORBCTL, 0);
@@ -424,38 +394,96 @@ impl Hda {
         self.rirb_rp = 0;
         self.w8(CORBCTL, 0x02);
         self.w8(RIRBCTL, 0x02);
+        Some(presents)
+    }
 
-        // Enumeration et choix du chemin de sortie.
+    /// Arrete les moteurs de commandes : la page DMA va servir a un autre.
+    unsafe fn ferme_commandes(&mut self) {
+        self.w8(CORBCTL, 0);
+        self.w8(RIRBCTL, 0);
+        self.attend_bit(CORBCTL, 2, 0);
+    }
+
+    unsafe fn init(&mut self) -> bool {
+        if self.pret {
+            return true;
+        }
+        let controleurs = pci::liste_hda();
+        if controleurs.is_empty() {
+            dmesg::log("hda: aucun controleur Intel HDA");
+            return false;
+        }
+        let (phys, virt) = match memory::alloc_dma(4096) {
+            Some(v) => v,
+            None => return false,
+        };
+        let bdl_p = phys + 3072;
+
+        // BOUCHAUD_HDA_CHOIX_V1 : inventaire de TOUS les controleurs et codecs,
+        // ecrit au journal ; la meilleure sortie analogique l'emporte.
+        // (note, controleur, mmio, codec, broche)
+        let mut meilleur: Option<(u32, usize, *mut u8, u8, u8)> = None;
+        for (rang, dev) in controleurs.iter().enumerate() {
+            pci::enable_bus_master(dev);
+            let bar = match pci::bar_decode(dev, 0) {
+                Bar::Memoire32 { adresse, .. } => adresse as u64,
+                Bar::Memoire64 { adresse, .. } => adresse,
+                _ => continue,
+            };
+            let mmio = match memory::mappe_mmio(bar, 0x4000) {
+                Ok(p) => p,
+                Err(e) => {
+                    crate::serial_println!("[kernel] hda: mappe_mmio refuse : {}", e);
+                    continue;
+                }
+            };
+            let Some(presents) = self.ouvre(mmio, phys, virt) else { continue };
+            crate::serial_println!("BOUCHAUD_HDA_CONTROLEUR rang={} pci={:04x}:{:04x} codecs={:#06x}",
+                rang, dev.vendor, dev.device, presents);
+            for codec in (0..15u8).filter(|c| presents & (1 << c) != 0) {
+                self.codec = codec;
+                let Some((fg, widgets)) = self.enumere() else { continue };
+                self.v12(fg, V_POWER, 0);
+                attend_us(1000);
+                for w in widgets.iter().filter(|w| w.typ == W_BROCHE) {
+                    let b = crate::drivers::hda_choix::Broche {
+                        config: self.verbe(w.nid, V_PIN_CONFIG << 8).unwrap_or(0),
+                        capacites: self.param(w.nid, P_CAPS_BROCHE),
+                        detection: self.verbe(w.nid, V_PIN_SENSE << 8).unwrap_or(0),
+                    };
+                    let relie = chemin(&widgets, w.nid, 4).is_some();
+                    let note = crate::drivers::hda_choix::note(b).filter(|_| relie);
+                    crate::serial_println!(
+                        "BOUCHAUD_HDA_BROCHE rang={} codec={} nid={} genre={:?} branchee={:?} dac={} note={:?}",
+                        rang, codec, w.nid, crate::drivers::hda_choix::genre(b),
+                        crate::drivers::hda_choix::branchee(b), relie as u8, note);
+                    if let Some(n) = note {
+                        if meilleur.map_or(true, |m| n < m.0) {
+                            meilleur = Some((n, rang, mmio, codec, w.nid));
+                        }
+                    }
+                }
+            }
+            self.ferme_commandes();
+        }
+        let Some((_, rang, mmio, codec, broche)) = meilleur else {
+            dmesg::log("hda: aucune sortie analogique reliee a un DAC");
+            return false;
+        };
+        let dev = controleurs[rang];
+        if self.ouvre(mmio, phys, virt).is_none() {
+            return false;
+        }
+        self.codec = codec;
         let Some((fg, widgets)) = self.enumere() else {
             dmesg::log("hda: aucun groupe de fonction audio");
             return false;
         };
         self.v12(fg, V_POWER, 0);
         attend_us(1000);
-
-        // Broches de sortie utilisables : connectees, ligne/haut-parleur/casque.
-        let mut meilleur: Option<(u32, u8, Vec<(u8, usize)>, u32)> = None;
-        for w in widgets.iter().filter(|w| w.typ == W_BROCHE) {
-            let config = self.verbe(w.nid, V_PIN_CONFIG << 8).unwrap_or(0);
-            let connectivite = config >> 30;
-            let peripherique = (config >> 20) & 0xF;
-            let broche_caps = self.param(w.nid, P_CAPS_BROCHE);
-            if connectivite == 1 || broche_caps & (1 << 4) == 0 || peripherique > 2 {
-                continue;
-            }
-            // Preference : haut-parleur, casque, ligne.
-            let rang = match peripherique { 1 => 0, 2 => 1, _ => 2 };
-            if let Some(c) = chemin(&widgets, w.nid, 4) {
-                let mieux = meilleur.as_ref().map_or(true, |m| rang < m.0);
-                if mieux {
-                    meilleur = Some((rang, w.nid, c, peripherique));
-                }
-            }
-        }
-        let Some((_, broche, c, peripherique)) = meilleur else {
-            dmesg::log("hda: aucune broche de sortie reliee a un DAC");
-            return false;
-        };
+        let Some(c) = chemin(&widgets, broche, 4) else { return false };
+        let config = self.verbe(broche, V_PIN_CONFIG << 8).unwrap_or(0);
+        let peripherique = (config >> 20) & 0xF;
         let dac = c.last().map(|x| x.0).unwrap_or(0);
         self.dac = dac;
 
@@ -691,7 +719,7 @@ pub fn pret() -> bool {
 
 /// Present dans la machine ? (controleur Intel HDA, sous-classe 0x03)
 pub fn present() -> bool {
-    pci::find_audio().map_or(false, |d| d.subclass == 0x03)
+    !pci::liste_hda().is_empty()
 }
 
 pub fn init() -> bool {

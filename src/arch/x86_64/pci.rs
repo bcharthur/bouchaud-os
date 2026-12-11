@@ -439,6 +439,18 @@ pub fn find_audio() -> Option<PciDevice> {
     trouve
 }
 
+/// Tous les controleurs Intel HDA : il y en a souvent deux (HDMI et prise).
+pub fn liste_hda() -> alloc::vec::Vec<PciDevice> {
+    let mut trouves = alloc::vec::Vec::new();
+    parcours(&mut |d| {
+        if d.class == 0x04 && d.subclass == 0x03 {
+            trouves.push(*d);
+        }
+        true
+    });
+    trouves
+}
+
 /// Ligne d'interruption affectee au peripherique (registre 0x3C).
 pub fn interrupt_line(d: &PciDevice) -> u8 {
     (config_read32(d.bus, d.slot, d.func, 0x3C) & 0xFF) as u8
