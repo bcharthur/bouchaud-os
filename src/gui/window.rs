@@ -19,6 +19,8 @@ use alloc::vec::Vec;
 pub(crate) const BAR_H: usize = 30;        // hauteur de la barre du haut
 
 /// Bande du bas reservee au dock Atelier : dock, marge et ombre.
+/// BOUCHAUD_WACOS_BUREAU_V1 : titre central et raccourcis de l'ancien bureau.
+pub(crate) const RACCOURCIS_BUREAU: bool = false;
 pub(crate) const DOCK_H: usize = crate::gui::atelier::dock::HAUTEUR_ZONE as usize;
 
 /// Marge verticale d'un bouton dans une barre, en haut comme en bas.

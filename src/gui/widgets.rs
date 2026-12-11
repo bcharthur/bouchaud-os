@@ -133,10 +133,14 @@ pub(crate) fn filigrane_rect() -> (usize, usize, usize, usize) {
 // Il ne change qu'a la minute : il respecte la politique de repos du bureau
 // (aucune recomposition tant que la minute ne change pas).
 
-/// Largeur et hauteur du widget, marge au bord et a la barre.
-const WIDGET_L: usize = 196;
-const WIDGET_H: usize = 92;
+/// Deux cartes carrees cote a cote : leur cote, leur ecart, la marge au bord
+/// et a la barre.
+const WIDGET_H: usize = 164;
+const WIDGET_ECART: i32 = 12;
+const WIDGET_L: usize = 2 * WIDGET_H + WIDGET_ECART as usize;
 const WIDGET_MARGE: usize = 24;
+const MOIS_LONGS: [&str; 12] = ["JANVIER", "F\u{c9}VRIER", "MARS", "AVRIL", "MAI", "JUIN",
+    "JUILLET", "AO\u{db}T", "SEPTEMBRE", "OCTOBRE", "NOVEMBRE", "D\u{c9}CEMBRE"];
 
 /// Bornes du widget : peintre, calque et degats, une seule definition. Elles
 /// majorent ce qu'il peint, ombre comprise.
@@ -145,24 +149,90 @@ pub(crate) fn widget_rect() -> (usize, usize, usize, usize) {
     (x.saturating_sub(10), BAR_H + WIDGET_MARGE - 2, WIDGET_L + 20, WIDGET_H + 20)
 }
 
-/// Peint le widget horloge.
+/// BOUCHAUD_WACOS_WIDGETS_V1 : les deux petits widgets du bureau WacOS
+/// (`shell/src/widgets.rs`) -- horloge a aiguilles et calendrier du mois, a
+/// l'heure et a la date reelles de la machine.
 pub(crate) fn draw_widget() {
-    use crate::gui::atelier::{jetons as j, matiere};
-    let p = crate::gui::atelier::reglages::palette();
-    let x = fb::width().saturating_sub(WIDGET_L + WIDGET_MARGE);
-    let y = BAR_H + WIDGET_MARGE;
-    matiere::plaque_verre(crate::gui::windowing::Rect::new(x as i32, y as i32, WIDGET_L as u32,
-        WIDGET_H as u32), 18, p.verre_dock);
+    use crate::gui::atelier::matiere;
+    use crate::gui::windowing::Rect;
     let dt = rtc::maintenant_lisse();
-    let heure = format!("{:02}:{:02}", dt.hour, dt.minute);
-    let corps = 40.0;
-    let largeur = fb::text_width(&heure, corps, true);
-    fb::draw_text_prop(x + (WIDGET_L.saturating_sub(largeur)) / 2, y + 8, &heure, p.encre, corps, true);
-    let date = format!("{} {} {}", JOURS[jour_semaine(dt.year, dt.month, dt.day)], dt.day,
-        MOIS[(dt.month.clamp(1, 12) - 1) as usize]);
-    let lw = fb::text_width(&date, j::CORPS_BARRE, false);
-    fb::draw_text_prop(x + (WIDGET_L.saturating_sub(lw)) / 2, y + 64, &date, p.encre_douce,
-        j::CORPS_BARRE, false);
+    let x = fb::width().saturating_sub(WIDGET_L + WIDGET_MARGE) as i32;
+    let y = (BAR_H + WIDGET_MARGE) as i32;
+    let cote = WIDGET_H as i32;
+    for k in 0..2 {
+        let carte = Rect::new(x + k * (cote + WIDGET_ECART), y, cote as u32, cote as u32);
+        matiere::plaque_dock(carte, 26);
+    }
+    // Horloge : cadran sombre, douze chiffres, aiguilles.
+    let (cx, cy) = (x + cote / 2, y + cote / 2);
+    let r = cote / 2 - 10;
+    disque_lisse(cx, cy, r, 0, 0x141416, 235);
+    const CHIFFRES: [(&str, i32, i32); 12] = [
+        ("12", 0, -1000), ("1", 500, -866), ("2", 866, -500), ("3", 1000, 0),
+        ("4", 866, 500), ("5", 500, 866), ("6", 0, 1000), ("7", -500, 866),
+        ("8", -866, 500), ("9", -1000, 0), ("10", -866, -500), ("11", -500, -866)];
+    for (texte, ux, uy) in CHIFFRES {
+        let rr = r - 13;
+        let w = fb::text_width(texte, 14.0, true) as i32;
+        fb::draw_text_prop((cx + ux * rr / 1000 - w / 2).max(0) as usize,
+            (cy + uy * rr / 1000 - 8).max(0) as usize, texte, 0xffffff, 14.0, true);
+    }
+    // Direction d'une aiguille en soixantiemes de tour, en milliemes.
+    let direction = |soixantieme: u32| -> (i32, i32) {
+        const SINUS: [i32; 16] = [0, 105, 208, 309, 407, 500, 588, 669, 743, 809, 866, 914,
+            951, 978, 995, 1000];
+        let s = (soixantieme % 60) as usize;
+        let sin = |a: usize| -> i32 {
+            let a = a % 60;
+            match a {
+                0..=15 => SINUS[a],
+                16..=30 => SINUS[30 - a],
+                31..=45 => -SINUS[a - 30],
+                _ => -SINUS[60 - a],
+            }
+        };
+        (sin(s), -sin(s + 15))
+    };
+    let aiguille = |dir: (i32, i32), longueur: i32, rayon: i32, couleur: u32| {
+        for pas in 0..=longueur {
+            disque_lisse(cx + dir.0 * pas / 1000, cy + dir.1 * pas / 1000, rayon, 0, couleur, 255);
+        }
+    };
+    let heures = (dt.hour as u32 % 12) * 5 + dt.minute as u32 / 12;
+    aiguille(direction(heures), r * 52 / 100, 3, 0xffffff);
+    aiguille(direction(dt.minute as u32), r * 78 / 100, 2, 0xffffff);
+    disque_lisse(cx, cy, 4, 0, 0xff9f0a, 255);
+
+    // Calendrier : mois en rouge, grille, jour entoure.
+    let gx = x + cote + WIDGET_ECART;
+    let mois = MOIS_LONGS[(dt.month.clamp(1, 12) - 1) as usize];
+    fb::draw_text_prop((gx + 16) as usize, (y + 12) as usize, mois, 0xff6961, 13.0, true);
+    let pas = (cote - 24) / 7;
+    for (i, lettre) in ["L", "M", "M", "J", "V", "S", "D"].iter().enumerate() {
+        let w = fb::text_width(lettre, 11.0, true) as i32;
+        fb::draw_text_prop((gx + 12 + i as i32 * pas + (pas - w) / 2) as usize,
+            (y + 34) as usize, lettre, 0xc8ccf0, 11.0, true);
+    }
+    // `jour_semaine` : 0 = dimanche. La grille commence le lundi.
+    let premier = (jour_semaine(dt.year, dt.month, 1) + 6) % 7;
+    let longueur = match dt.month {
+        4 | 6 | 9 | 11 => 30,
+        2 => if dt.year % 4 == 0 && (dt.year % 100 != 0 || dt.year % 400 == 0) { 29 } else { 28 },
+        _ => 31,
+    };
+    for jour in 1..=longueur {
+        let case = premier as i32 + jour as i32 - 1;
+        let (col, lig) = (case % 7, case / 7);
+        let (jx, jy) = (gx + 12 + col * pas + pas / 2, y + 52 + lig * 18);
+        if jour == dt.day as u32 {
+            disque_lisse(jx, jy + 7, 9, 0, 0xff453a, 255);
+        }
+        let texte = format!("{}", jour);
+        let w = fb::text_width(&texte, 11.0, true) as i32;
+        let couleur = if col >= 5 && jour != dt.day as u32 { 0xb4b8e0 } else { 0xffffff };
+        fb::draw_text_prop((jx - w / 2).max(0) as usize, jy.max(0) as usize, &texte, couleur,
+            11.0, true);
+    }
 }
 
 /// BOUCHAUD_ATELIER2_REGLAGES_V1 : voile de luminosite, sur toute la decoupe.
@@ -666,11 +736,12 @@ fn glyphe_reseau(etat: EtatReseau, grand: bool) -> &'static [u8] {
 /// liaison gigabit parfaite serait une information fausse.
 fn dessine_reseau(droite: usize, ligne: usize) {
     let etat = etat_reseau();
-    let libelle = libelle_reseau(etat);
+    let libelle = libelle_barre(etat);
     let (couleur, couleur_texte) = teintes_reseau(etat);
     let largeur_texte = fb::text_width(&libelle, CORPS_BARRE - 1.0, false);
     let x_texte = droite.saturating_sub(largeur_texte);
-    let x_glyphe = x_texte.saturating_sub(GLYPHE_BARRE + ECART_LIBELLE);
+    let ecart = if libelle.is_empty() { 0 } else { ECART_LIBELLE };
+    let x_glyphe = x_texte.saturating_sub(GLYPHE_BARRE + ecart);
     crate::gui::atelier::assets::pose_masque(glyphe_reseau(etat, false), x_glyphe,
         (BAR_H - GLYPHE_BARRE) / 2, couleur, 0xff);
     fb::draw_text_prop(x_texte, ligne, &libelle, couleur_texte, CORPS_BARRE - 1.0, false);
@@ -682,8 +753,18 @@ fn dessine_reseau(droite: usize, ligne: usize) {
 /// change de largeur quand le nom du reseau change, et n'invalider que la
 /// largeur courante laisserait la trainee de l'ancien nom a l'ecran.
 pub fn largeur_reseau() -> usize {
-    let libelle = libelle_reseau(etat_reseau());
+    let libelle = libelle_barre(etat_reseau());
+    if libelle.is_empty() {
+        return GLYPHE_BARRE;
+    }
     fb::text_width(&libelle, CORPS_BARRE - 1.0, false) + GLYPHE_BARRE + ECART_LIBELLE
+}
+
+/// BOUCHAUD_WACOS_BARRE_DISCRETE_V1 : un lien qui marche se dit par son seul
+/// glyphe (nom, adresse et debit sont dans le centre de controle) ; une panne
+/// se dit en toutes lettres.
+fn libelle_barre(etat: EtatReseau) -> String {
+    if etat == EtatReseau::Connecte { String::new() } else { libelle_reseau(etat) }
 }
 
 // ─── Centre de controle ────────────────────────────────────────────────────
@@ -1398,22 +1479,9 @@ fn tronque_a_largeur(s: &str, largeur: usize, px: f32) -> &str {
 
 /// La cellule Applications : une tuile d'accent et une grille de quatre
 /// carres, tracees au cote `ic.w` (elle grandit avec les autres icones).
-fn tuile_applications(ic: crate::gui::atelier::dock::Boite, ouvert: bool) {
-    use crate::gui::atelier::matiere;
-    let p = crate::gui::atelier::reglages::palette();
-    let r = crate::gui::windowing::Rect::new(ic.x, ic.y, ic.w as u32, ic.h as u32);
-    matiere::pave(r, (ic.w * 26 / 100) as u32, if ouvert { p.accent } else { 0x3b3f58 }, 0xff);
-    matiere::pave(crate::gui::windowing::Rect::new(ic.x, ic.y, ic.w as u32, (ic.h / 2) as u32),
-        (ic.w * 26 / 100) as u32, 0xffffff, 0x18);
-    let cote = ic.w * 18 / 100;
-    let ecart = ic.w * 8 / 100;
-    let x0 = ic.x + (ic.w - 2 * cote - ecart) / 2;
-    let y0 = ic.y + (ic.h - 2 * cote - ecart) / 2;
-    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-        let c = crate::gui::windowing::Rect::new(x0 + dx * (cote + ecart), y0 + dy * (cote + ecart),
-            cote as u32, cote as u32);
-        matiere::pave(c, (cote / 3).max(1) as u32, 0xffffff, 0xf0);
-    }
+fn tuile_applications(ic: crate::gui::atelier::dock::Boite, _ouvert: bool) {
+    crate::gui::icones::dessine(crate::gui::icones::LANCEUR, ic.x.max(0) as usize,
+        ic.y.max(0) as usize, ic.w as usize);
 }
 
 /// Pastille a l'initiale, pour une application sans image : une cellule vide
@@ -1510,10 +1578,6 @@ pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
     let a = window::agencement_dock(wins, mx, my);
     // BOUCHAUD_ATELIER_VERSION_V1 : l'indicateur, sauf s'il chevaucherait le
     // dock (beaucoup de fenetres sur un petit ecran : le dock a la priorite).
-    let i = indicateur_version();
-    if a.cadre.x + a.cadre.w + dock::OMBRE < i.x {
-        dessine_indicateur_version();
-    }
     let e = a.empreinte(h);
     // BOUCHAUD_GFX_CULLING_AMONT_V1 : un degat dans la bande qui ne touche pas
     // le dock (ses cotes) n'a rien a peindre ici -- le fond l'a deja fait.
@@ -1541,11 +1605,12 @@ pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
             _ => 0,
         };
         let ic = a.icone(r, levee, h);
-        // Les icones de WacOS portent leur marge dans l'image : le dessin
-        // occupe environ 82 % de la case (grille d'icones macOS, 824/1024).
-        let marge = ic.w * 9 / 100;
-        let ic = dock::Boite { x: ic.x + marge, y: ic.y + marge,
-            w: ic.w - 2 * marge, h: ic.h - 2 * marge };
+        // Les icones MacTahoe portent leur marge dans l'image. Tailles
+        // quantifiees a 4 px : l'agrandissement reste lisse et le cache
+        // d'icones reduites reste petit.
+        let cote = ((ic.w + 2) / 4) * 4;
+        let ic = dock::Boite { x: ic.x + (ic.w - cote) / 2, y: ic.y + (ic.h - cote),
+            w: cote, h: cote };
         let c = a.cellule(r);
         let haut = ic.y.min(c.y);
         if !fb::decoupe_touche(c.x.max(0) as usize, haut.max(0) as usize, c.w.max(0) as usize,

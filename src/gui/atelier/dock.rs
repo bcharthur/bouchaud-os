@@ -38,34 +38,35 @@
 //! en rebond : aucune n'en sort (verifie par le test d'hote).
 
 /// Case au repos : `slot = tile × 1,0625` (WacOS).
-pub const CELLULE: i32 = 51;
-/// Cote de l'icone au repos : `tile` (48 par defaut dans WacOS). Egal a
+pub const CELLULE: i32 = 68;
+/// Cote de l'icone au repos : `tile` (48 pt dans WacOS, soit 64 px sur un
+/// ecran 1080p a l'echelle 4/3). Egal a
 /// `icones::TAILLE_DOCK`.
-pub const ICONE: i32 = 48;
-/// Cote de l'icone au sommet de l'agrandissement. WacOS monte a 128 par
-/// defaut ; ici 72, ce que la bande du dock peut montrer en entier.
-pub const ICONE_MAX: i32 = 72;
+pub const ICONE: i32 = 64;
+/// Cote de l'icone au sommet de l'agrandissement. WacOS monte a 128 pt par
+/// defaut ; ici 104, ce que la bande du dock montre en entier.
+pub const ICONE_MAX: i32 = 104;
 /// Ecart entre deux cases : nul, `slot` le contient deja.
 pub const ECART: i32 = 0;
 /// Marge laterale interieure : `pad_x = tile × 0,125`.
-pub const REMBOURRAGE: i32 = 6;
+pub const REMBOURRAGE: i32 = 8;
 /// Marge au-dessus des icones : `pad_top = tile × 0,156`.
-pub const REMBOURRAGE_HAUT: i32 = 7;
+pub const REMBOURRAGE_HAUT: i32 = 10;
 /// Marge sous les icones : `pad_bottom = tile × 0,148`.
-pub const REMBOURRAGE_BAS: i32 = 7;
+pub const REMBOURRAGE_BAS: i32 = 9;
 /// Place du separateur : `sep_w = tile × 0,484`.
-pub const SEPARATEUR: i32 = 23;
+pub const SEPARATEUR: i32 = 31;
 /// Hauteur du dock lui-meme.
 pub const HAUTEUR: i32 = REMBOURRAGE_HAUT + ICONE + REMBOURRAGE_BAS;
 /// Ecart entre le dock et le bas de l'ecran : `margin = tile × 0,10`.
-pub const MARGE_BAS: i32 = 5;
+pub const MARGE_BAS: i32 = 6;
 /// Rayon des coins : `dock_radius = tile × 0,40`.
-pub const RAYON: u32 = 19;
+pub const RAYON: u32 = 26;
 /// Debord de l'ombre du dock (egal a `disposition::DEBORD_OMBRE`).
 pub const OMBRE: i32 = 8;
 /// Bande du bas reservee au dock : marge + marge basse + icone agrandie.
 /// Egale a `disposition::HAUTEUR_ZONE_DOCK`.
-pub const HAUTEUR_ZONE: u32 = 84;
+pub const HAUTEUR_ZONE: u32 = 120;
 /// Marge laterale minimale entre le dock et les bords de l'ecran.
 pub const MARGE_LATERALE: i32 = 24;
 /// Portee de l'agrandissement : 3,5 cases.

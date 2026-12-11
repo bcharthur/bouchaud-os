@@ -178,20 +178,21 @@ fn plan_de_scene(
     calques.clear();
     calques.push(Calque::plein(Element::Fond, plein_ecran()));
 
-    let (fx, fy, fw, fh) = widgets::filigrane_rect();
-    calques.push(Calque::transparent(
-        Element::Filigrane,
-        Rect::neuf(fx as i32, fy as i32, fw as u32, fh as u32),
-    ));
-
-    for index in 0..window::ICONS.len() {
-        // Bornes elargies de 6 pixels : l'icone porte une ombre portee et un
-        // libelle. Un calque qui deborde ses bornes laisse des trainees ;
-        // l'inverse ne coute qu'un peu de travail.
+    // BOUCHAUD_WACOS_BUREAU_V1 : le bureau de WacOS est nu -- ni titre
+    // central, ni raccourcis. Les applications s'ouvrent depuis le Dock.
+    if window::RACCOURCIS_BUREAU {
+        let (fx, fy, fw, fh) = widgets::filigrane_rect();
         calques.push(Calque::transparent(
-            Element::Icone(index),
-            widgets::empreinte_icone(index),
+            Element::Filigrane,
+            Rect::neuf(fx as i32, fy as i32, fw as u32, fh as u32),
         ));
+        for index in 0..window::ICONS.len() {
+            // Bornes elargies : l'icone porte une ombre portee et un libelle.
+            calques.push(Calque::transparent(
+                Element::Icone(index),
+                widgets::empreinte_icone(index),
+            ));
+        }
     }
 
     // BOUCHAUD_ATELIER2_WIDGET_V1 : le widget horloge, sous les fenetres.
@@ -3229,7 +3230,7 @@ fn handle_click(
             break;
         }
     }
-    if hit.is_none() {
+    if hit.is_none() && window::RACCOURCIS_BUREAU {
         // Clic sur le bureau : commence le drag d'icone (ouverture sur double-clic).
         for j in 0..ICONS.len() {
             if icon_rect(j).hit(mx, my) {

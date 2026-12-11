@@ -17,8 +17,15 @@
       "statut": "PROVISOIRE",
       "source": "assets/atelier/sources/logo/bouchaud-os-provisoire.svg"
     },
-    "tuiles-apps": {
-      "licence": "projet Bouchaud OS (tuiles) + ISC (glyphes Lucide)"
+    "mactahoe-icones": {
+      "licence": "GPL-3.0",
+      "auteur": "vinceliuice",
+      "source": "https://github.com/vinceliuice/MacTahoe-icon-theme",
+      "texte": "third_party/mactahoe-icons/LICENSE"
+    },
+    "fond-soie": {
+      "licence": "projet Bouchaud OS",
+      "source": "tools/assets/fond-soie.py (image calculee, originale)"
     },
     "logo-doom": {
       "licence": "PD-textlogo (Wikimedia Commons), marque deposee",
@@ -33,400 +40,580 @@
   },
   "fichiers": {
     "src/assets/atelier/apps/navigateur-18.png": {
-      "sha256": "2cd689d6d8d1c3af5c3843bacaf7216c86e87e957e904df0cd4a686c8ba245ad",
-      "octets": 666,
+      "sha256": "e031f3cd74acbf024f70501ca7b683130f0035bf6fb9680c8474d3c7444f5337",
+      "octets": 838,
       "largeur": 18,
       "hauteur": 18,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "compass"
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/navigateur-48.png": {
-      "sha256": "d73997abe3920f5b340ad1e88d36acccb3941b37d1f89092c212df78a1da6099",
-      "octets": 1881,
+      "sha256": "b508cf7cb7b19bc8f055e383a06c98780643b2207f09ebdc046548f4f9e9d6e1",
+      "octets": 3547,
       "largeur": 48,
       "hauteur": 48,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "compass"
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/navigateur-56.png": {
-      "sha256": "1113c7b21fd0052a00f445c5c7515bc64c185031808eaf5f38f9435cd484e4f2",
-      "octets": 2210,
+      "sha256": "e37909d027d4cb56140b10ffcf5540df4e5239ad8e08c828ab93ffb22d72b6d3",
+      "octets": 4358,
       "largeur": 56,
       "hauteur": 56,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "compass"
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/navigateur-64.png": {
+      "sha256": "941761e981b7d196cffa6aaac11eefafb57df1e78fb1db0a09ce646448ae60e5",
+      "octets": 5366,
+      "largeur": 64,
+      "hauteur": 64,
+      "alpha": true,
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/navigateur-72.png": {
-      "sha256": "768dc7df9878e27e4f6b113c78144971dd40ccd8c79fed08f2d476b05f089000",
-      "octets": 2771,
+      "sha256": "108680c089527113604eed80935412008bb1f81309d7b1fc5492da03d524cd3c",
+      "octets": 6531,
       "largeur": 72,
       "hauteur": 72,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "compass"
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/navigateur-104.png": {
+      "sha256": "a5668dc594a3620b377a5654ca006341e7f3ee909b870cf00f8330e6138023fb",
+      "octets": 11214,
+      "largeur": 104,
+      "hauteur": 104,
+      "alpha": true,
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/calculatrice-18.png": {
-      "sha256": "2d66861ea953afa6bcbf9e6a3ced069eea48da9017099828ecaf302c12dcfe59",
-      "octets": 637,
+      "sha256": "3507bd7697bd66583c76ab7158784d98194308407257f61c1d45b55ebe6768b3",
+      "octets": 811,
       "largeur": 18,
       "hauteur": 18,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "calculator"
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/calculatrice-48.png": {
-      "sha256": "8537c83ba526d684f2b7c3229ad73bf8a306c43753f75beb9c33a1e707ab0010",
-      "octets": 1299,
+      "sha256": "a4bbe1bc07956b1de12412f0bb9025661e2ab1d24d27a3d419a150cc319ab22d",
+      "octets": 2846,
       "largeur": 48,
       "hauteur": 48,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "calculator"
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/calculatrice-56.png": {
-      "sha256": "016e65fd048be482d20a3c8e09b19d58382abbf96c3425ad32a6279439f73789",
-      "octets": 1796,
+      "sha256": "6e68dcf3eb189e5391372e1aac997a8863ed707908be6b615f14322d86fadf7c",
+      "octets": 3416,
       "largeur": 56,
       "hauteur": 56,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "calculator"
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/calculatrice-64.png": {
+      "sha256": "85b4423464f0cdb215b5ce8ce282dd0ba0cf54b2fa386ade22852b286c75cf3e",
+      "octets": 4027,
+      "largeur": 64,
+      "hauteur": 64,
+      "alpha": true,
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/calculatrice-72.png": {
-      "sha256": "3c3ab2992ac5b924205c3adc42a978056c7131c565a366a08618c35d7bd880e4",
-      "octets": 1987,
+      "sha256": "bf475a778b71dd9e417b124d44d4350216ff4186c54df895896a525365aa2ea5",
+      "octets": 4747,
       "largeur": 72,
       "hauteur": 72,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "calculator"
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/calculatrice-104.png": {
+      "sha256": "62cd2c9788127336ff2099aab0506609ad9e9a82b0ecbbefefd15e69b7adcea8",
+      "octets": 7745,
+      "largeur": 104,
+      "hauteur": 104,
+      "alpha": true,
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/terminal-18.png": {
-      "sha256": "09178fa8707c77dd42b4a2101dfe3fd36038a429f6703928d8a98b347bc25ebd",
-      "octets": 513,
+      "sha256": "4a386c97d2a33871c8f9160e524e32bfafaa19b86f91a9f152b0f93197e2e4da",
+      "octets": 714,
       "largeur": 18,
       "hauteur": 18,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "terminal"
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/terminal-48.png": {
-      "sha256": "f3de8e64a73e8d360c47a7e7f9c8884e8afe0e29f9612d5dc939aa786cdc7901",
-      "octets": 1163,
+      "sha256": "451a99a1663e1599ca993e48eddfe54f87dae754c5d8a4bd30e3dae3b33123d5",
+      "octets": 2079,
       "largeur": 48,
       "hauteur": 48,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "terminal"
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/terminal-56.png": {
-      "sha256": "226423559f9404e1a4071864ac9ad46035bcc197938a08c13382a3d823c652c2",
-      "octets": 1484,
+      "sha256": "fc0e52e3d979f146be5dd007c2c6dc23f239c6e7641b7d4c96b7223d037c997d",
+      "octets": 2317,
       "largeur": 56,
       "hauteur": 56,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "terminal"
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/terminal-64.png": {
+      "sha256": "b985ca31df2162b4f47f2960b1a3cac2b0713ebb0fcc93a7fb285777a5daea13",
+      "octets": 2614,
+      "largeur": 64,
+      "hauteur": 64,
+      "alpha": true,
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/terminal-72.png": {
-      "sha256": "26a56a609deb4a33c8a031fd1cf08b4208de0d5cbcd10d363d5397d66b981121",
-      "octets": 1768,
+      "sha256": "3e121ea0a9637cfa45a5a7cde4292d9b5a12ea09d0e6edc254453ce1416ccee0",
+      "octets": 3005,
       "largeur": 72,
       "hauteur": 72,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "terminal"
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/terminal-104.png": {
+      "sha256": "e8a24284d6227fbee38a01873b135aa5faebd11d8640f5d0f3ec802f1bc895fd",
+      "octets": 4486,
+      "largeur": 104,
+      "hauteur": 104,
+      "alpha": true,
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/fichiers-18.png": {
-      "sha256": "0f595ab68dc136f2ab7eea98f03cbfd99afb6c2b5488fdf859a67737d1a06496",
-      "octets": 569,
+      "sha256": "f3e1b8f40b48877441a5b54a41c5d6c22271b6ccc51b6daa9e788774f1ee7063",
+      "octets": 868,
       "largeur": 18,
       "hauteur": 18,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "folder"
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/fichiers-48.png": {
-      "sha256": "1a259e612854e26327b57e26c806e19b2b191babe5ee6e4347e1256112ced53c",
-      "octets": 1215,
+      "sha256": "eaaf2327310c6955ff247d2563de5164d406669dcae7ff3a4ab73f2cdc4011d2",
+      "octets": 2971,
       "largeur": 48,
       "hauteur": 48,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "folder"
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/fichiers-56.png": {
-      "sha256": "4524d3650d16359c60fb2a2a002009fbf36771d4851a1b2d200047cf37f7d9f5",
-      "octets": 1491,
+      "sha256": "d3a3b12e5d6ba9886fcf147e696612593f38bf0a7a699df3bceb0e04ec31e136",
+      "octets": 3394,
       "largeur": 56,
       "hauteur": 56,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "folder"
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/fichiers-64.png": {
+      "sha256": "8df103d50f620465cb622ecebd814d710c9d787aa256f489ca8787dfbc122512",
+      "octets": 3974,
+      "largeur": 64,
+      "hauteur": 64,
+      "alpha": true,
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/fichiers-72.png": {
-      "sha256": "4ace3108899cd36f443e4e5f942089eca028a3ec45eb1053ec4898ef7cbc2a7e",
-      "octets": 1797,
+      "sha256": "f4c1730edd7e2dd43d5a78a828411556054f2e57eddbfefa2680f3efe3b4d85a",
+      "octets": 4553,
       "largeur": 72,
       "hauteur": 72,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "folder"
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/fichiers-104.png": {
+      "sha256": "c5b41b86f6c3fa69985f7735cfbf060982d50490333fd6587874cd75ee60ee22",
+      "octets": 6951,
+      "largeur": 104,
+      "hauteur": 104,
+      "alpha": true,
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/edition-18.png": {
-      "sha256": "21618baaffb8ca7384de069e4666cdbfb2145d73818b4da23e7643960efb1e20",
-      "octets": 624,
+      "sha256": "1d17b751afce5d509eb2de8ac11a1b00b5f0b3148e083efb1086476a7506b82f",
+      "octets": 583,
       "largeur": 18,
       "hauteur": 18,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "file-pen-line"
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/edition-48.png": {
-      "sha256": "6716ad0785124335bf2f9772dfa24241246f971915256155d9a73ceb67932514",
-      "octets": 1482,
+      "sha256": "c2c4ad6405a843789a402632d93d493a7eaf4ddea22c0c5f681e3ad98a4bd65d",
+      "octets": 1355,
       "largeur": 48,
       "hauteur": 48,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "file-pen-line"
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/edition-56.png": {
-      "sha256": "7ae7b448a57081a9aa3a9fcaf91d1b28582b14358deba54dad87dcd229c3619f",
-      "octets": 1764,
+      "sha256": "1a7226b960d93d080d654aa2b58249e7ea77429e6e7d61acec93e41a579c9486",
+      "octets": 1507,
       "largeur": 56,
       "hauteur": 56,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "file-pen-line"
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/edition-64.png": {
+      "sha256": "e73a535e69f9c0a7ed6fa4ee7f8d5b66ae07ad5620b0157ced76fa901f014e82",
+      "octets": 1647,
+      "largeur": 64,
+      "hauteur": 64,
+      "alpha": true,
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/edition-72.png": {
-      "sha256": "1a97a0434c89463c9f059d2ceb9104ba8059f3e5750ce1f32ffca166094a128b",
-      "octets": 2096,
+      "sha256": "0542b9f30d19d552100a6376471f478c3329aa15c3a4b16f1eaf3ae1a427ea18",
+      "octets": 1974,
       "largeur": 72,
       "hauteur": 72,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "file-pen-line"
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/edition-104.png": {
+      "sha256": "c02a0c04d95ca2fbf17dc415212ce67309cb437bd1525e28ad451a46d3cb5b4f",
+      "octets": 2717,
+      "largeur": 104,
+      "hauteur": 104,
+      "alpha": true,
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/services-18.png": {
-      "sha256": "22138add858f3ff59bb9ccb9f77235704955b928e57af0a0ef15d1251cb57c8a",
-      "octets": 683,
+      "sha256": "4587c7f7f5d85466775f1cccc0df5ff7bcc4d154fbb6d57e8818fde56571b7f3",
+      "octets": 970,
       "largeur": 18,
       "hauteur": 18,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "server-cog"
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/services-48.png": {
-      "sha256": "82e4ce94a39384ef4f1efbdb4e54ebf394ea6545df86f84fddfb40b64b0fa298",
-      "octets": 1737,
+      "sha256": "26cdab25077835255d8585f2e96dc611950f06938c695426f6cedbb3c3e37806",
+      "octets": 4453,
       "largeur": 48,
       "hauteur": 48,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "server-cog"
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/services-56.png": {
-      "sha256": "bfabf8098a3efb5209f2a3f05f708f131349e28b6d5b114760854655a0cdb782",
-      "octets": 2235,
+      "sha256": "ef2eaea53160694fa04b43318cc51e3839fe092fa37c100d3cec68c7a9c8a34d",
+      "octets": 5495,
       "largeur": 56,
       "hauteur": 56,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "server-cog"
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/services-64.png": {
+      "sha256": "8fc64f6fe9ac92d2f2ef4d1b45a7d9b88ab5e2abc36a7e6053bd15a6816b3c4d",
+      "octets": 6642,
+      "largeur": 64,
+      "hauteur": 64,
+      "alpha": true,
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/services-72.png": {
-      "sha256": "7fad16da41d3baa9eb6f7326c76afad0a2cedda9a0d86fdf105bac0755bf609a",
-      "octets": 2627,
+      "sha256": "5d78dfe00e11a13a623338721cb99be53d45c9dc521bafbd054d43d0eb062d7f",
+      "octets": 8201,
       "largeur": 72,
       "hauteur": 72,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "server-cog"
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/services-104.png": {
+      "sha256": "d754dbab5d752625b4c183610029630e667c0648678427aa747a5e935cfb42e4",
+      "octets": 13800,
+      "largeur": 104,
+      "hauteur": 104,
+      "alpha": true,
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/notes-18.png": {
-      "sha256": "0a08dadc00579b872ac13ee22842b26c7d10b004c8fdb1ca60f754075af07e37",
-      "octets": 697,
+      "sha256": "c889f2b1d2d65f66b2b8e80524fa7be0e84aa10060edd4ba88f8522a0a63e47f",
+      "octets": 547,
       "largeur": 18,
       "hauteur": 18,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "notebook-pen"
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/notes-48.png": {
-      "sha256": "8ed7f35836bf1dc694932c3bc75c2a9e1c99652354d6e2d6aa4f42f4d1b915dd",
-      "octets": 1756,
+      "sha256": "afaeb4151399ebb5d486ba3f3e669d20f8d66305425f625b68e4ead586c07d91",
+      "octets": 1486,
       "largeur": 48,
       "hauteur": 48,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "notebook-pen"
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/notes-56.png": {
-      "sha256": "2f3b1f93d20b405ee6f54612129b021fc81abdeb1324bb85b18a77a3a421c8bb",
-      "octets": 2073,
+      "sha256": "22b3c7c7acc2d4a479e09bdd7b96bd38fb68e48ab407364e26f5704dd063a3b3",
+      "octets": 1674,
       "largeur": 56,
       "hauteur": 56,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "notebook-pen"
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/notes-64.png": {
+      "sha256": "85936261567340345ef7b3f05632f94049b470384f5b17161fcbb089cf8dedfe",
+      "octets": 1881,
+      "largeur": 64,
+      "hauteur": 64,
+      "alpha": true,
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/notes-72.png": {
-      "sha256": "28a769bdd1cdcf883f6be8e7bb3fcc00a0ec7a2f209719dbfa40deab4a3338f7",
-      "octets": 2561,
+      "sha256": "ed4ae2ad7de79df1606f286d72249d3fe1367bd56c22d56048711874a263b77c",
+      "octets": 2319,
       "largeur": 72,
       "hauteur": 72,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "notebook-pen"
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/notes-104.png": {
+      "sha256": "614e53811733f3c1cef7d78765856637ae9593dc832d60c6f3ec2c547b03faa6",
+      "octets": 3344,
+      "largeur": 104,
+      "hauteur": 104,
+      "alpha": true,
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/insights-18.png": {
-      "sha256": "7e9b165a55ef6629b365a43d6419138a054bd458b90ed2abae1766e4d2bda830",
-      "octets": 582,
+      "sha256": "16e6acd6ab417945301e1784fe123ac9f9c87749490effed5c54fba0645e851b",
+      "octets": 897,
       "largeur": 18,
       "hauteur": 18,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "chart-no-axes-combined"
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/insights-48.png": {
-      "sha256": "d98337f60bdcad7ca56f4c4bd9c68453b8e1861ebfa4dc217e6896de2cde5379",
-      "octets": 1404,
+      "sha256": "a5cf1c252c6889caa327cefbc1ab7d0d821e8a70c165c3c872967ab03be08ffe",
+      "octets": 3632,
       "largeur": 48,
       "hauteur": 48,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "chart-no-axes-combined"
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/insights-56.png": {
-      "sha256": "3852fb4cdcad981bd69d92a08f8d139b2c26b0f79a59cb6b3be3872652d8a083",
-      "octets": 1873,
+      "sha256": "40132e4f469ff7170ec025687124ceecfa545419d4534330600b84735fa11056",
+      "octets": 4397,
       "largeur": 56,
       "hauteur": 56,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "chart-no-axes-combined"
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/insights-64.png": {
+      "sha256": "f782e17cc76395fe7788706929cbba59d770cc824dc1ed8dbdbc067f6ce9fcd8",
+      "octets": 5359,
+      "largeur": 64,
+      "hauteur": 64,
+      "alpha": true,
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/insights-72.png": {
-      "sha256": "69accb6edfb9dfb6eb172d39de4c3e9d34cac170d3498a0900b6fd776c242c70",
-      "octets": 2081,
+      "sha256": "eee609bcb835a83e9c779fc5679cceb6330b3c34d74a8e6658966d0629e8e9a0",
+      "octets": 6407,
       "largeur": 72,
       "hauteur": 72,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "chart-no-axes-combined"
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/insights-104.png": {
+      "sha256": "a46c5c192d783bee75636db1b0e17bf2bd130ffd1817362941bf036d3d79c388",
+      "octets": 10162,
+      "largeur": 104,
+      "hauteur": 104,
+      "alpha": true,
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/moniteur-18.png": {
-      "sha256": "d6cb326e071ba5d60f9dd868b6270ceb42520349d3a9c04e1c5533683464d0ce",
-      "octets": 573,
+      "sha256": "22f34c03230364af0cc512972d5cb2b01625eff23cf0ef73c1bc7e4e375c199a",
+      "octets": 819,
       "largeur": 18,
       "hauteur": 18,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "activity"
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/moniteur-48.png": {
-      "sha256": "e8de3762a5f3a2c49163e62ac3681a88cee29c704ebff0b73745b9a138ffec8c",
-      "octets": 1392,
+      "sha256": "3950b07c7094d5d86f8860819ee03a9cfeed0764f565ea8222d4262347d6c915",
+      "octets": 3158,
       "largeur": 48,
       "hauteur": 48,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "activity"
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/moniteur-56.png": {
-      "sha256": "61708ffc19dec6e3993d259113ab1b17d8f3a5457d6a88825566277f766be1bf",
-      "octets": 1717,
+      "sha256": "8f43327623b13201856535dec00834dc606bfaac9bf11d73e0405fcf3f61f70d",
+      "octets": 3717,
       "largeur": 56,
       "hauteur": 56,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "activity"
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/moniteur-64.png": {
+      "sha256": "482e59ca08a2cefe547bbd7fd32c085914ebb606d7c29e8c17a34320195b8549",
+      "octets": 4235,
+      "largeur": 64,
+      "hauteur": 64,
+      "alpha": true,
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/moniteur-72.png": {
-      "sha256": "daca87c383b2916d1bebb5be9426fba3aa41bba3f3a0ad827d73a7b96982c654",
-      "octets": 2128,
+      "sha256": "f610faf09d3c0afd9b9ad57e5c59f8a3f4b8ae61fa5aba0466ab2ccfd5fb38ca",
+      "octets": 4803,
       "largeur": 72,
       "hauteur": 72,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "activity"
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/moniteur-104.png": {
+      "sha256": "30c1472ceef6afa347914c49eb345ed7dda5e8ece64223b9f140b4e56ed6ed47",
+      "octets": 7395,
+      "largeur": 104,
+      "hauteur": 104,
+      "alpha": true,
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/journal-18.png": {
-      "sha256": "f4be0fd8d17cbd5ab5973605ce81f0154c3db9f06e5e9f631ac66e4de1dc9cf5",
-      "octets": 617,
+      "sha256": "a67054e5cb3acd664403090e83ef2dad384e751d2469e25475abe2d685b3fafd",
+      "octets": 718,
       "largeur": 18,
       "hauteur": 18,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "scroll-text"
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/journal-48.png": {
-      "sha256": "9180833c3665c2e917ba50138c1c43781f0975a4a892a5ee983b280a033e6eba",
-      "octets": 1391,
+      "sha256": "77a3250205a9b6318a39148b68409287d5158c5a49de7d04e6d57a766a7bdb4e",
+      "octets": 1593,
       "largeur": 48,
       "hauteur": 48,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "scroll-text"
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/journal-56.png": {
-      "sha256": "9e0ee8714eba38a44231423cacac7d59e04ab5d54c484fee48ee5929db7dc589",
-      "octets": 1783,
+      "sha256": "cdaafdac4bd31084193790f0097f0db39d756f526082dc00c2ccc6a94fb3ac1e",
+      "octets": 1865,
       "largeur": 56,
       "hauteur": 56,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "scroll-text"
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/journal-64.png": {
+      "sha256": "76ecdf33344cd3ad9c1b48de3937bee412b61337f8195ecc5cee2c802fe8f7e2",
+      "octets": 2108,
+      "largeur": 64,
+      "hauteur": 64,
+      "alpha": true,
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/journal-72.png": {
-      "sha256": "a14f9813aad80e721f37b6e76049c437f703207c23cf980fccc0fa985b322298",
-      "octets": 2137,
+      "sha256": "4e7328287b9fb685d74001f134fc84bcea9c5d706a97fb13d59903e0e787a5ca",
+      "octets": 2266,
       "largeur": 72,
       "hauteur": 72,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "scroll-text"
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/journal-104.png": {
+      "sha256": "d966d69c53663c8d3b7fe79b92c4261dc3bb48d7f459fc92f467d721a34f51ef",
+      "octets": 3323,
+      "largeur": 104,
+      "hauteur": 104,
+      "alpha": true,
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/parametres-18.png": {
-      "sha256": "72f90545e612e0f257d52a060efdfe7679a2f18ca2471decd7d3e70d6762164f",
-      "octets": 630,
+      "sha256": "4587c7f7f5d85466775f1cccc0df5ff7bcc4d154fbb6d57e8818fde56571b7f3",
+      "octets": 970,
       "largeur": 18,
       "hauteur": 18,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "settings"
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/parametres-48.png": {
-      "sha256": "c498552e27779a5b00addf438ff14060f6164fbff2bf0b34cfb26bee99ec59d4",
-      "octets": 1885,
+      "sha256": "26cdab25077835255d8585f2e96dc611950f06938c695426f6cedbb3c3e37806",
+      "octets": 4453,
       "largeur": 48,
       "hauteur": 48,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "settings"
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/parametres-56.png": {
-      "sha256": "5e774b50e5b749e73c02a7147dc1b4c323e8ef85de2f96bd8dc53239404cde03",
-      "octets": 2323,
+      "sha256": "ef2eaea53160694fa04b43318cc51e3839fe092fa37c100d3cec68c7a9c8a34d",
+      "octets": 5495,
       "largeur": 56,
       "hauteur": 56,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "settings"
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/parametres-64.png": {
+      "sha256": "8fc64f6fe9ac92d2f2ef4d1b45a7d9b88ab5e2abc36a7e6053bd15a6816b3c4d",
+      "octets": 6642,
+      "largeur": 64,
+      "hauteur": 64,
+      "alpha": true,
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/parametres-72.png": {
-      "sha256": "84035b14aed1e88e797cb69cf2f9358e9465b43c311f8acc2ef5669b9dcaf97b",
-      "octets": 2877,
+      "sha256": "5d78dfe00e11a13a623338721cb99be53d45c9dc521bafbd054d43d0eb062d7f",
+      "octets": 8201,
       "largeur": 72,
       "hauteur": 72,
       "alpha": true,
-      "licence": "tuiles-apps",
-      "glyphe": "settings"
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/parametres-104.png": {
+      "sha256": "d754dbab5d752625b4c183610029630e667c0648678427aa747a5e935cfb42e4",
+      "octets": 13800,
+      "largeur": 104,
+      "hauteur": 104,
+      "alpha": true,
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/lanceur-18.png": {
+      "sha256": "a7daeff349c3182bee7b1d615f841fb85db18853878c60659aa59418e9436059",
+      "octets": 790,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/lanceur-48.png": {
+      "sha256": "7e1d374d4a6b333737b2247454cf714ca53c3fac34ee715bea8620d74151d3ea",
+      "octets": 2808,
+      "largeur": 48,
+      "hauteur": 48,
+      "alpha": true,
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/lanceur-56.png": {
+      "sha256": "1eeda45e5d3db34030cbd556c68853d72ab9b50b2e8c71084c1e219d10f9641a",
+      "octets": 3456,
+      "largeur": 56,
+      "hauteur": 56,
+      "alpha": true,
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/lanceur-64.png": {
+      "sha256": "ca4be0eb8129111e5bfda6b2cd70e263cd89fdbda41a354512e0357e5a144122",
+      "octets": 4172,
+      "largeur": 64,
+      "hauteur": 64,
+      "alpha": true,
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/lanceur-72.png": {
+      "sha256": "679b582f1ca6dad07434a41d5ea93322351e2498f25bd54b3171ae81b5ee675d",
+      "octets": 5144,
+      "largeur": 72,
+      "hauteur": 72,
+      "alpha": true,
+      "licence": "mactahoe-icones"
+    },
+    "src/assets/atelier/apps/lanceur-104.png": {
+      "sha256": "abd5d5cd54316ec2741d17f4ebc3ea14a58aeee9865c27dd34e28313a5bec6e6",
+      "octets": 8856,
+      "largeur": 104,
+      "hauteur": 104,
+      "alpha": true,
+      "licence": "mactahoe-icones"
     },
     "src/assets/atelier/apps/doom-18.png": {
       "sha256": "21e74c0ec96195d5d9dc5a975fa8a5a5158469750166addfd4d7a896ebd1c78a",
@@ -455,11 +642,29 @@
       "licence": "logo-doom",
       "glyphe": "lettrage officiel DOOM"
     },
+    "src/assets/atelier/apps/doom-64.png": {
+      "sha256": "19e64e3181e58b12a4142c7dfe8fbf6fa32a965c0e40ad3e3f5240fde66b6e2d",
+      "octets": 2555,
+      "largeur": 64,
+      "hauteur": 64,
+      "alpha": true,
+      "licence": "logo-doom",
+      "glyphe": "lettrage officiel DOOM"
+    },
     "src/assets/atelier/apps/doom-72.png": {
       "sha256": "d8c53165b9ec9579c7ff8121d2054fa35b7316614f750c5e51a2ab0b8b578100",
       "octets": 2921,
       "largeur": 72,
       "hauteur": 72,
+      "alpha": true,
+      "licence": "logo-doom",
+      "glyphe": "lettrage officiel DOOM"
+    },
+    "src/assets/atelier/apps/doom-104.png": {
+      "sha256": "3332839ba6ec119529d4b592f0922a29218205844e2302e0ee4255ef79ba8502",
+      "octets": 4174,
+      "largeur": 104,
+      "hauteur": 104,
       "alpha": true,
       "licence": "logo-doom",
       "glyphe": "lettrage officiel DOOM"
@@ -821,6 +1026,14 @@
       "hauteur": 1080,
       "alpha": false,
       "licence": "fond-summer_1am"
+    },
+    "src/assets/atelier/fond/soie-1920x1080.png": {
+      "sha256": "b7908d807d1c681b414afb695ecb021ef1e5f63c3123f3e786535737fea8e5bf",
+      "octets": 470969,
+      "largeur": 1920,
+      "hauteur": 1080,
+      "alpha": false,
+      "licence": "fond-soie"
     }
   }
 }

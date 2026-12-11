@@ -26,9 +26,9 @@ pub const MARGE_DROITE: i32 = 8;
 /// Ecart entre la barre du haut et le panneau.
 pub const ECART_BARRE: i32 = 6;
 /// Rembourrage interieur.
-pub const REMBOURRAGE: i32 = 14;
+pub const REMBOURRAGE: i32 = 10;
 /// Ecart vertical entre deux blocs.
-pub const ECART: i32 = 8;
+pub const ECART: i32 = 6;
 /// Rayon du panneau.
 pub const RAYON: u32 = 14;
 /// Rayon des blocs interieurs.
@@ -57,7 +57,7 @@ pub enum Bloc {
 
 /// Hauteur de chaque bloc, dans l'ordre d'affichage.
 pub const BLOCS: [(Bloc, u32); 10] = [
-    (Bloc::Titre, 24),
+    (Bloc::Titre, 20),
     (Bloc::Systeme, 84),
     (Bloc::Reseau, 58),
     (Bloc::Diagnostic, 44),

@@ -43,5 +43,27 @@ Autorisation et provenance : `third_party/wacos/AUTORISATION.md`.
 
 ![Barre : WacOS et Atelier](wacos/03-barre.png)
 
-## À porter
-Menus de la barre, reste des décorations (barre unifiée, ombres, squircle), centre de contrôle (`central.rs`), puis Spotlight, Launchpad, Mission Control, notifications, widgets, Quick Look, Genie, applications.
+## Jalon 4 — Le bureau
+
+| | |
+|---|---|
+| Référence | `docs/screenshots/desktop.png`, `dock-icon-styles.png` de WacOS |
+| Fait | fond HD original « Soie » (`tools/assets/fond-soie.py`) ; titre central, raccourcis, ancien widget et badge de version retirés ; widgets horloge et calendrier (date réelle) ; icônes MacTahoe (GPL-3.0, `third_party/mactahoe-icons/`) ; Dock à l'échelle 4/3 pour le 1080p (64 px, 104 px agrandi) ; lien réseau réduit à son glyphe, adresse dans le centre de contrôle |
+| Différences restantes | widgets météo, fuseaux et soleil absents (aucun service derrière) ; pas de menus d'application ; icônes inspirées d'Apple, pas identiques à la référence |
+| Preuves | HOST, gardes, QEMU 1280×720 |
+| Performances | fond préparé une fois au démarrage : 555 ms en QEMU émulé à 1280×720 (27 ms pour l'ancien fond calculé) |
+
+![Bureau avec Fichiers ouvert](wacos/04-bureau.png)
+
+## État par composant
+
+| Composant | État |
+|---|---|
+| Bureau (fond, widgets) | PARTIELLEMENT PORTÉ |
+| Dock | PARTIELLEMENT PORTÉ (manquent Corbeille, menus contextuels, Génie) |
+| Boutons de fenêtre | PARTIELLEMENT PORTÉ |
+| Barre du haut | PARTIELLEMENT PORTÉ (aucun menu) |
+| Centre de contrôle, Spotlight, Launchpad, Mission Control, notifications, bureaux virtuels, applications | NON PORTÉ |
+
+## Prochain
+Centre de contrôle en tuiles de verre (`central.rs`), menus de la barre, Launchpad, Spotlight.

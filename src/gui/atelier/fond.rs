@@ -1,29 +1,18 @@
-//! Fond d'ecran Atelier 2 : « Ondes », genere par le code
-//! (BOUCHAUD_ATELIER2_FOND_PROCEDURAL_V1).
+//! Fond d'ecran (BOUCHAUD_WACOS_FOND_V1).
 //!
-//! Aucun asset : un champ de couleur (degrade et halos flous), puis des rubans
-//! translucides et des filets de lumiere traces par vibe-gfx. Deux variantes,
-//! une par apparence : « Aube » (claire) et « Nuit » (sombre). Identite
-//! Bouchaud originale ; la photographie « summer 1am » n'est plus embarquee.
+//! « Soie » : une image 1920x1080 originale (`tools/assets/fond-soie.py`),
+//! decodee une fois puis recadree « cover » a l'ecran. Si le decodage echoue,
+//! le fond calcule (`ondes`) prend le relais.
 //!
-//! # Calcule une fois, recopie ensuite
-//!
-//! A la premiere trame (et a chaque changement d'apparence ou de resolution) :
-//!   1. champ de couleur au 1/16 de l'ecran : degrade vertical + halos, flou de
-//!      boite entier (trois passes, presque gaussien) ;
-//!   2. demi-resolution : champ agrandi en bilineaire, rubans et filets
-//!      anticrenels (chemins vibe-gfx) ;
-//!   3. pleine resolution : agrandissement bilineaire, grain d'un niveau pour
-//!      casser les bandes du degrade, alpha retire.
-//! Une trame ne fait ensuite que recopier les lignes de sa decoupe, comme
-//! avant. Le journal publie la variante, la duree et la memoire retenue
-//! (`BOUCHAUD_ATELIER_FOND`).
+//! Une trame ne fait que recopier les lignes de sa decoupe.
 
 extern crate alloc;
 
 use alloc::vec::Vec;
 use crate::gui::framebuffer as fb;
 use super::theme::Apparence;
+
+const SOIE: &[u8] = include_bytes!("../../assets/atelier/fond/soie-1920x1080.png");
 
 /// (largeur, hauteur, apparence, pixels) du fond pret a l'ecran.
 static mut CACHE: Option<(usize, usize, Apparence, Vec<u32>)> = None;
@@ -71,10 +60,23 @@ pub fn dessine() {
 
 fn prepare(largeur: usize, hauteur: usize, apparence: Apparence) -> Vec<u32> {
     let debut = crate::kernel::timer::monotonic_ms();
-    let (pixels, nom) = super::ondes::genere(largeur, hauteur, apparence);
+    let (pixels, source, nom) = match crate::gui::png::decode(SOIE) {
+        Some(image) => {
+            let pixels = if image.largeur == largeur && image.hauteur == hauteur {
+                image.pixels.iter().map(|p| p & 0x00ff_ffff).collect()
+            } else {
+                super::echelle::couvre(&image.pixels, image.largeur, image.hauteur, largeur, hauteur)
+            };
+            (pixels, "image", "soie")
+        }
+        None => {
+            let (pixels, nom) = super::ondes::genere(largeur, hauteur, apparence);
+            (pixels, "procedural", nom)
+        }
+    };
     crate::serial_println!(
-        "BOUCHAUD_ATELIER_FOND source=procedural variante={} ecran={}x{} ms={} ram_kio={}",
-        nom, largeur, hauteur,
+        "BOUCHAUD_ATELIER_FOND source={} variante={} ecran={}x{} ms={} ram_kio={}",
+        source, nom, largeur, hauteur,
         crate::kernel::timer::monotonic_ms().saturating_sub(debut),
         pixels.len() * 4 / 1024);
     pixels

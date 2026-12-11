@@ -34,7 +34,7 @@ pub const HAUTEUR_BARRE: u32 = 30;
 
 /// Hauteur de la BANDE du bas : le dock flottant Atelier, sa marge et son
 /// ombre (`atelier::dock::HAUTEUR_ZONE`). Doit rester egale a `window::DOCK_H`.
-pub const HAUTEUR_ZONE_DOCK: u32 = 84;
+pub const HAUTEUR_ZONE_DOCK: u32 = 120;
 
 /// Debord de l'ombre portee, en pixels.
 ///

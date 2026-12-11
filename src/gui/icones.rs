@@ -30,12 +30,12 @@ pub const TAILLE_BUREAU: usize = 56;
 /// Cote d'une icone dans une barre ou un menu.
 pub const TAILLE_PETITE: usize = 18;
 /// Cote d'une icone dans le dock Atelier (`atelier::dock::ICONE`).
-pub const TAILLE_DOCK: usize = 48;
+pub const TAILLE_DOCK: usize = 64;
 /// Cote d'une icone du dock agrandie au maximum (`atelier::dock::ICONE_MAX`).
-pub const TAILLE_DOCK_MAX: usize = 72;
+pub const TAILLE_DOCK_MAX: usize = 104;
 
 /// Tailles fabriquees, dans l'ordre des colonnes de `SOURCES`.
-const TAILLES: [usize; 4] = [TAILLE_PETITE, TAILLE_DOCK, TAILLE_BUREAU, TAILLE_DOCK_MAX];
+const TAILLES: [usize; 6] = [TAILLE_PETITE, 48, TAILLE_BUREAU, TAILLE_DOCK, 72, TAILLE_DOCK_MAX];
 
 macro_rules! tuile {
     ($nom:literal) => {
@@ -43,7 +43,9 @@ macro_rules! tuile {
             include_bytes!(concat!("../assets/atelier/apps/", $nom, "-18.png")).as_slice(),
             include_bytes!(concat!("../assets/atelier/apps/", $nom, "-48.png")).as_slice(),
             include_bytes!(concat!("../assets/atelier/apps/", $nom, "-56.png")).as_slice(),
+            include_bytes!(concat!("../assets/atelier/apps/", $nom, "-64.png")).as_slice(),
             include_bytes!(concat!("../assets/atelier/apps/", $nom, "-72.png")).as_slice(),
+            include_bytes!(concat!("../assets/atelier/apps/", $nom, "-104.png")).as_slice(),
         ]
     };
 }
@@ -51,7 +53,7 @@ macro_rules! tuile {
 /// Les tuiles dans leur ordre propre (INDEPENDANT de `window::ICONS`).
 /// Le bureau comme le dock doivent utiliser `pour_kind` / `pour_app`, jamais
 /// le rang d'une icone de bureau : l'index 8 est Moniteur, 11 est DOOM.
-const SOURCES: [[&[u8]; 4]; 12] = [
+const SOURCES: [[&[u8]; 6]; 13] = [
     tuile!("navigateur"),
     tuile!("calculatrice"),
     tuile!("terminal"),
@@ -64,12 +66,15 @@ const SOURCES: [[&[u8]; 4]; 12] = [
     tuile!("journal"),
     tuile!("parametres"),
     tuile!("doom"),
+    tuile!("lanceur"),
 ];
 
 pub const NOMBRE: usize = SOURCES.len();
 
 /// Indice de la tuile Parametres (pas encore d'application).
 pub const PARAMETRES: usize = 10;
+/// Indice de la tuile du lanceur d'applications (cellule du Dock).
+pub const LANCEUR: usize = 12;
 
 /// Une icone prete a poser : `cote x cote` pixels `0xAARRGGBB`.
 struct Prete {
