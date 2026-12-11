@@ -22,6 +22,9 @@ GitHub (`bcharthur/bouchaud-os`) est la Golden Source : têtes, PR et checks fon
 - Physical Lab est un outil : déposer un candidat (`bplab file ajoute <commit>`, travailleur permanent) et continuer ; lire le verdict plus tard.
 - Pas de nouveau rapport général sur un sujet déjà documenté : maximiser les modifications fonctionnelles utiles par token.
 
+## Branches et PR
+- `main` est la production. Chaque changement : une branche `features/…`, `fix/…`, `docs/…` ou `chore/…` partie de `main`, puis une PR courte vers `main` (jamais empilée sur une autre branche). Détail : `CONTRIBUTING.md`.
+
 ## Interdits
 - Ne jamais fusionner sur `main` sans autorisation explicite d'Arthur. Travailler sur branche + PR.
 - Ne jamais force-push, `reset --hard` partagé, `clean -fdx`, ni supprimer des branches ou artefacts d'autrui.

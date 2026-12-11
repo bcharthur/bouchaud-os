@@ -1,4 +1,14 @@
-# Feuille de route · quatre jalons
+# Feuille de route
+
+Au 11 décembre 2026, dans l'ordre :
+
+1. **Réglages complets** ([audit](REGLAGES.md)) : Wi-Fi avec mot de passe à l'écran, appairage Bluetooth, clavier et souris, date et langue, mises à jour et redémarrage depuis l'interface.
+2. **Son** : trouver pourquoi rien ne sort (HDMI et jack), détecter la prise.
+3. **Navigateur au quotidien** : vidéo fluide mesurée, onglets multiples, téléchargements.
+4. **Matériel** : capteurs, nom des ports USB, GPU AMD.
+5. **Se développer lui-même** : écrire une demande dans Bouchaud OS, faire modifier et construire le code, installer la mise à jour et redémarrer depuis la machine.
+
+## Jalons de fond
 
 Les objectifs se ferment sur des comportements mesurés. Une qualification concerne l’image et le matériel du banc. Le [registre Fabric](FABRIC_STATUS.md) et le [journal des campagnes](TRIGKEY_CAMPAIGN.md) donnent les références actuelles.
 

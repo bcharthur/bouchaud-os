@@ -1,10 +1,11 @@
 # Documentation courante de Bouchaud OS
 
-**4 décembre 2026.** Commencer par le document qui répond à la question posée.
+**11 décembre 2026.** Commencer par le document qui répond à la question posée.
 
 | Question | Référence |
 |---|---|
-| Qu’est-ce qui est livré, en revue ou uniquement en essai ? | [État courant](STATUS_CURRENT.md), [instantané structuré](status.json), [registre des PR](PR_EVIDENCE_REGISTER.md) |
+| Qu’est-ce qui marche ou non ? | [État courant](STATUS_CURRENT.md), [limites](KNOWN_LIMITATIONS.md), [feuille de route](ROADMAP_CURRENT.md) |
+| Comment contribuer ? | [Branches et pull requests](../../CONTRIBUTING.md) |
 | Comment démarrer et suivre le code ? | [Construire et démarrer](../../README.md#construire-et-démarrer), [architecture](ARCHITECTURE_CURRENT.md), [concordance](CODE_DOC_CONCORDANCE.md) |
 | Qu’a-t-on réellement mesuré ? | [Performances](PERF_LADYBIRD.md), [campagnes Trigkey](TRIGKEY_CAMPAIGN.md), [CI et preuves](CI_AND_PROOFS.md) |
 | Où reprendre le travail ? | [Passation Claude et Codex](../../BOUCHAUD_AI_CONTEXT.md), [Fabric](FABRIC_STATUS.md), [limites](KNOWN_LIMITATIONS.md), [jalons](ROADMAP_CURRENT.md) |
@@ -14,6 +15,7 @@
 
 - **Architecture et ABI** : [ARCHITECTURE_CURRENT.md](ARCHITECTURE_CURRENT.md), [ARCHITECTURE_PRODUCT_TRUTH.md](ARCHITECTURE_PRODUCT_TRUTH.md), [NATIVE_ABI.md](NATIVE_ABI.md), [KERNEL_RUNTIME.md](KERNEL_RUNTIME.md), [SECURITY_MODEL.md](SECURITY_MODEL.md).
 - **Mises à jour** : [UPDATE_RECOVERY.md](UPDATE_RECOVERY.md), [TRIGKEY_INSTALL_UPDATE.md](TRIGKEY_INSTALL_UPDATE.md).
+- **Réglages et WacOS** : [REGLAGES.md](REGLAGES.md), [PORTAGE_WACOS.md](PORTAGE_WACOS.md), [WIFI_BT_QUALIFICATION.md](WIFI_BT_QUALIFICATION.md), [PHYSICAL_LAB.md](PHYSICAL_LAB.md).
 - **Atelier** : [ATELIER_DESIGN_SYSTEM.md](ATELIER_DESIGN_SYSTEM.md), [ATELIER_HANDOFF.md](ATELIER_HANDOFF.md), [ATELIER_AUDIT_ABC.md](ATELIER_AUDIT_ABC.md), [FENETRES_RING3_PLAN.md](FENETRES_RING3_PLAN.md).
 - **Navigateur et graphique** :
   - [BOUCHAUD_NAVIGATEUR.md](BOUCHAUD_NAVIGATEUR.md), [E2E_LADYBIRD.md](E2E_LADYBIRD.md), [PERF_LADYBIRD.md](PERF_LADYBIRD.md) ;
@@ -37,7 +39,7 @@ Niveaux de preuve distincts : STATIC, HOST, TCG, KVM, WHPX, PHYSICAL. Un workflo
 
 ## Suivre les branches
 
-- [Registre des PR et documents sources](PR_EVIDENCE_REGISTER.md) : les huit PR ouvertes au relevé, leurs bases et les quinze anciennes branches consolidées.
+- [Registre des PR d’avant le 11 décembre](PR_EVIDENCE_REGISTER.md) (historique).
 - [Noyau](KERNEL_RUNTIME.md), [sécurité](SECURITY_MODEL.md), [graphisme](GRAPHICS_AUDIO_INPUT.md), [réseau et stockage](NETWORK_STORAGE.md), [fiabilité](OBSERVABILITY_RELIABILITY.md), [ABI](NATIVE_ABI.md).
 
 ## Concordance avec les sources
