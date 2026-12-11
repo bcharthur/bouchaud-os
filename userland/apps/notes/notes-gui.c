@@ -13,7 +13,7 @@
  * `fsync` : pour un fichier de /persist, c'est la transaction disque.
  *
  * Clavier : caracteres, Entree, Tab, Retour arriere, Suppr, fleches, Debut,
- * Fin, Page haut/bas ; F2 enregistrer, F3 recharger (seulement si propre).
+ * Fin, Page haut/bas ; F2 ou Ctrl+S enregistrer, F3 recharger (seulement si propre).
  * Souris : boutons « F2 Sauver » et « F3 Recharger » ; clic dans le texte :
  * place le curseur.
  *
@@ -378,7 +378,11 @@ static int pompe(void)
             _exit(0);
         }
         if (genre == BO_GUI_KEY && len >= 20 && get32(c + 16)) {
-            touche(get32(c + 4), get32(c + 12));
+            /* Ctrl+S enregistre, comme F2 (modificateurs : bit 1 = controle ;
+             * code de touche Linux KEY_S = 31). Sans ce test la frappe etait
+             * lue comme une lettre et ignoree. */
+            if ((get32(c + 8) & 2) && get32(c + 4) == 31) sauve();
+            else touche(get32(c + 4), get32(c + 12));
             redessine = 1;
         }
         if (genre == BO_GUI_POINTER && len >= 16) {
