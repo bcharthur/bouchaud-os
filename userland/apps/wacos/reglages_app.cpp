@@ -113,6 +113,72 @@ aj::Row curseur(const std::wstring& libelle, std::function<float()> lire, std::f
     return r;
 }
 
+// ================= Wi-Fi et Bluetooth
+// Le noyau ne garde que le dernier resultat : on garde ici celui de chaque
+// recherche.
+std::vector<std::string> g_reseaux, g_appareils;
+bool g_wifi_cherche = false, g_bt_cherche = false;
+
+void retient_recherches() {
+    long action = nombre("radio.action");
+    if (nombre("radio.en_cours") || (action != 3 && action != 7)) return;
+    auto& liste = action == 3 ? g_reseaux : g_appareils;
+    (action == 3 ? g_wifi_cherche : g_bt_cherche) = true;
+    liste.clear();
+    auto plage = g_etat.equal_range("radio.ligne");
+    for (auto it = plage.first; it != plage.second; ++it) liste.push_back(it->second);
+}
+
+aj::Row bouton(const std::wstring& libelle, const wchar_t* texte_bouton, int action) {
+    aj::Row r;
+    r.kind = aj::Kind::Button;
+    r.label = libelle;
+    long en_cours = nombre("radio.en_cours");
+    r.button = en_cours == action ? L"En cours…" : texte_bouton;
+    r.enabled = en_cours == 0;
+    r.click = [action] {
+        if (nombre("radio.en_cours")) return;
+        regle("radio", action, "radio.en_cours", action);
+    };
+    return r;
+}
+
+std::wstring force(int rssi) {
+    return rssi >= -55 ? L"Signal excellent" : rssi >= -67 ? L"Signal bon" : rssi >= -78 ? L"Signal moyen" : L"Signal faible";
+}
+
+// « nom canal=36 rssi=-60 Wpa2 »
+aj::Group groupe_reseaux() {
+    std::vector<aj::Row> l;
+    for (auto& s : g_reseaux) {
+        size_t c = s.rfind(" canal="), r = s.rfind(" rssi=");
+        if (c == std::string::npos || r == std::string::npos || r < c) continue;
+        std::string nom = s.substr(0, c);
+        int rssi = atoi(s.c_str() + r + 6);
+        size_t espace = s.find(' ', r + 6);
+        std::string securite = espace == std::string::npos ? "" : s.substr(espace + 1);
+        l.push_back(ligne(nom.empty() ? std::wstring(L"Réseau masqué") : large(nom), force(rssi),
+                          securite.find("Ouvert") != std::string::npos ? L"Réseau ouvert" : L"Protégé par mot de passe"));
+    }
+    if (l.empty()) l.push_back(ligne(g_wifi_cherche ? L"Aucun réseau trouvé" : L"Lance une recherche", L""));
+    return groupe(L"Réseaux à proximité", l);
+}
+
+// « aa:bb:cc:dd:ee:ff rssi=-60 nom »
+aj::Group groupe_appareils() {
+    std::vector<aj::Row> l;
+    for (auto& s : g_appareils) {
+        size_t r = s.find(" rssi=");
+        if (r != 17) continue;
+        int rssi = atoi(s.c_str() + r + 6);
+        size_t espace = s.find(' ', r + 6);
+        std::string nom = espace == std::string::npos ? "" : s.substr(espace + 1);
+        l.push_back(ligne(nom.empty() ? std::wstring(L"Appareil sans nom") : large(nom), force(rssi), large(s.substr(0, 17))));
+    }
+    if (l.empty()) l.push_back(ligne(g_bt_cherche ? L"Aucun appareil trouvé" : L"Lance une recherche", L""));
+    return groupe(L"Appareils à proximité", l);
+}
+
 // ================= Les pages
 aj::Page page_systeme() {
     aj::Page p;
@@ -142,12 +208,19 @@ aj::Page page_wifi() {
         ligne(L"Trames envoyées", entier(nombre("wifi.trames_emises"))),
         ligne(L"Trames reçues", entier(nombre("wifi.trames_recues"))),
     }));
+    p.groups.push_back(groupe(L"", { bouton(L"Radio Wi‑Fi", L"Allumer", 1), bouton(L"Réseaux", L"Rechercher", 3) }));
+    p.groups.push_back(groupe_reseaux());
     return p;
 }
 
 aj::Page page_bluetooth() {
     aj::Page p;
-    p.groups.push_back(groupe(L"Bluetooth", { ligne(L"État", texte("bluetooth.etat")) }));
+    p.groups.push_back(groupe(L"Bluetooth", {
+        ligne(L"État", texte("bluetooth.etat")),
+        bouton(L"Radio Bluetooth", L"Allumer", 6),
+        bouton(L"Appareils", L"Rechercher", 7),
+    }));
+    p.groups.push_back(groupe_appareils());
     return p;
 }
 
@@ -415,6 +488,13 @@ bool clic(float x, float y) {
         r->set(!r->get());
         return true;
     }
+    if (h->kind == H_BUTTON) {
+        aj::Row* r = RowOf(*h);
+        if (!r || !r->enabled || !r->click) return false;
+        r->click();
+        ShowPage();
+        return true;
+    }
     if (h->kind == H_BACK) { Go(-1); return true; }
     if (h->kind == H_FWD) { Go(1); return true; }
     return false;
@@ -428,6 +508,7 @@ void prepare() {
     g_tahoe = true;
     SIDE_W = 215; SIDE_ROW = 32; ROW_H = 42;
     lit_etat();
+    retient_recherches();
     g_dark = nombre("ecran.sombre") != 0 || !g_etat.count("ecran.sombre");
     CreateFormats();
     g_toile = plutovg_surface_create(LARGEUR, HAUTEUR);
@@ -478,6 +559,7 @@ int main(int argc, char** argv) {
         if (time(nullptr) - relu >= 2) {
             relu = time(nullptr);
             if (lit_etat()) {
+                retient_recherches();
                 g_dark = nombre("ecran.sombre") != 0;
                 ShowPage();
                 redessine = true;

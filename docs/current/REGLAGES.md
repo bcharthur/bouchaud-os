@@ -40,6 +40,7 @@ Méthode : l'interface est celle de `third_party/wacos/src/ajustes` (barre laté
   reprend la fenetre de WacOS et lit `/proc/bouchaud/systeme`
   (`src/kernel/etat_systeme.rs`, reserve a `DEBUG`). Pages : Wi-Fi, Bluetooth,
   Reseau, Systeme, Services, Ecran, Son, USB, Materiel. Volume, luminosite
-  et mode sombre se reglent (TCG) ; le reste est en lecture seule, et la
+  et mode sombre se reglent (TCG), les pages Wi-Fi et Bluetooth allument la
+  radio et cherchent (TCG sans radio) ; la connexion avec mot de passe et la
   recherche n'est pas branchee. L'icone du dock l'ouvre ; la vue Services reste
   le repli sans le binaire.

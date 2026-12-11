@@ -14,6 +14,7 @@ pub fn texte() -> Vec<u8> {
     systeme(&mut t);
     reseau(&mut t);
     son_et_ecran(&mut t);
+    radio(&mut t);
     usb(&mut t);
     materiel(&mut t);
     services(&mut t);
@@ -58,6 +59,22 @@ fn reseau(t: &mut String) {
     let _ = writeln!(t, "wifi.trames_emises={}", emises);
     let _ = writeln!(t, "wifi.trames_recues={}", recues);
     let _ = writeln!(t, "bluetooth.etat={}", bluetooth::pilote::etat_court());
+}
+
+/// La recherche Wi-Fi (3) ou Bluetooth (7) en cours et son dernier resultat.
+/// Les autres actions ne publient pas leur texte.
+fn radio(t: &mut String) {
+    use crate::drivers::radio_pilotage;
+    let _ = writeln!(t, "radio.en_cours={}", radio_pilotage::en_cours());
+    let _ = writeln!(t, "radio.terminees={}", radio_pilotage::terminees());
+    let Some((action, reussie, texte)) = radio_pilotage::dernier() else { return };
+    let _ = writeln!(t, "radio.action={}", action);
+    let _ = writeln!(t, "radio.reussie={}", reussie as u8);
+    if action == 3 || action == 7 {
+        for l in texte.lines().take(40) {
+            let _ = writeln!(t, "radio.ligne={}", l);
+        }
+    }
 }
 
 fn son_et_ecran(t: &mut String) {

@@ -2942,6 +2942,11 @@ fn applique_reglage(reglage: crate::gui::wacos_centre::Reglage) -> bool {
             crate::serial_println!("BOUCHAUD_WACOS_REGLAGE volume={}", crate::drivers::ac97::volume());
             false
         }
+        Reglage::Radio(n) => {
+            let lancee = crate::drivers::radio_pilotage::lance(n);
+            crate::serial_println!("BOUCHAUD_WACOS_REGLAGE radio={} lancee={}", n, lancee as u8);
+            false
+        }
         Reglage::Luminosite(v) => {
             let change = reglages::regle_luminosite(v);
             if change {
