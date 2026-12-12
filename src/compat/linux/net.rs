@@ -83,6 +83,45 @@ pub struct SocketState {
     /// chaque boucle d'evenements : un compteur qu'on ne peut pas lire ne
     /// mesure rien.
     pub interroge_dns: bool,
+    /// Nom `AF_UNIX` pose par `bind` (chemin, ou nom abstrait precede d'un 0).
+    pub unix_nom: Option<Vec<u8>>,
+    /// Present quand le socket `AF_UNIX` ecoute (`listen`).
+    pub unix_ecoute: Option<Arc<SpinLock<EcouteUnix>>>,
+}
+
+/// File d'attente d'un socket `AF_UNIX` en ecoute : les extremites serveur des
+/// connexions deja etablies par `connect` et pas encore prises par `accept`.
+pub struct EcouteUnix {
+    attente: alloc::collections::VecDeque<FileDesc>,
+    cle: usize,
+}
+
+/// Ecouteurs `AF_UNIX` par nom. Une entree dont l'`Arc` n'est plus tenu que par
+/// ce registre appartient a un socket ferme : elle est ignoree puis remplacee.
+static ECOUTEURS_UNIX: SpinLock<Vec<(Vec<u8>, Arc<SpinLock<EcouteUnix>>)>> = SpinLock::new(Vec::new());
+
+fn ecouteur_vivant(nom: &[u8]) -> Option<Arc<SpinLock<EcouteUnix>>> {
+    let registre = ECOUTEURS_UNIX.lock();
+    registre.iter()
+        .find(|(n, e)| n.as_slice() == nom && Arc::strong_count(e) > 1)
+        .map(|(_, e)| e.clone())
+}
+
+/// Nom d'une `sockaddr_un`, ou `None` si l'adresse n'est pas `AF_UNIX`.
+fn lit_nom_unix(addr: u64, len: usize) -> Option<Vec<u8>> {
+    if addr == 0 || len < 3 {
+        return None;
+    }
+    let bytes = user_read(addr, core::cmp::min(len, 110))?;
+    if u16::from_le_bytes([bytes[0], bytes[1]]) as u32 != AF_UNIX {
+        return None;
+    }
+    let corps = &bytes[2..];
+    if corps[0] == 0 {
+        return Some(corps.to_vec());          // abstrait : tous les octets comptent
+    }
+    let fin = corps.iter().position(|&b| b == 0).unwrap_or(corps.len());
+    Some(corps[..fin].to_vec())
 }
 
 impl SocketState {
@@ -96,6 +135,8 @@ impl SocketState {
             nonblocking: false,
             eof: false,
             interroge_dns: false,
+            unix_nom: None,
+            unix_ecoute: None,
         }
     }
 }
@@ -231,6 +272,9 @@ pub fn sys_connect(fd: i32, addr: u64, len: usize) -> i64 {
         Ok(state) => state,
         Err(code) => return code,
     };
+    if let Some(nom) = lit_nom_unix(addr, len) {
+        return connecte_unix(fd, &nom);
+    }
     let (ip, port) = match read_sockaddr(addr, len) {
         Some(value) => value,
         None => return -errno::EAFNOSUPPORT,
@@ -342,6 +386,13 @@ pub fn sys_bind(fd: i32, addr: u64, len: usize) -> i64 {
         Ok(state) => state,
         Err(code) => return code,
     };
+    if let Some(nom) = lit_nom_unix(addr, len) {
+        if ecouteur_vivant(&nom).is_some() {
+            return -errno::EADDRINUSE;
+        }
+        state.lock().unix_nom = Some(nom);
+        return 0;
+    }
     let port = read_sockaddr(addr, len).map(|(_, port)| port).unwrap_or(0);
     let mut borrowed = state.lock();
     borrowed.local_port = if port == 0 { ephemeral_port() } else { port };
@@ -1387,9 +1438,102 @@ pub fn sys_socketpair(_domain: u32, kind: u32, _protocol: u32, out: u64) -> i64 
     0
 }
 
-/// `listen` / `accept` : voir la note d'en-tete du module.
+/// `listen` / `accept` sur TCP : voir la note d'en-tete du module.
 pub fn sys_listen_unsupported() -> i64 {
     -errno::ENOSYS
+}
+
+/// `connect` vers un socket `AF_UNIX` en ecoute : deux canaux croises, comme
+/// `socketpair`. Le client prend une extremite, l'autre attend dans la file de
+/// l'ecouteur jusqu'au `accept`.
+fn connecte_unix(fd: i32, nom: &[u8]) -> i64 {
+    let ecoute = match ecouteur_vivant(nom) {
+        Some(e) => e,
+        None => return -errno::ECONNREFUSED,
+    };
+    let a_vers_b = crate::kernel::fd::Canal::neuf();
+    let b_vers_a = crate::kernel::fd::Canal::neuf();
+    let serveur = FileDesc::new(FdKind::SocketPair(a_vers_b.clone(), b_vers_a.clone()));
+    let mut client = FileDesc::new(FdKind::SocketPair(b_vers_a, a_vers_b));
+    let process = task::current_process();
+    let ancien = {
+        let mut table = process.files.lock();
+        match table.get_mut(fd) {
+            Some(d) => {
+                client.cloexec = d.cloexec;
+                client.flags = d.flags;
+                core::mem::replace(d, client)
+            }
+            None => return -errno::EBADF,
+        }
+    };
+    crate::kernel::fd::ferme_hors_verrou([ancien]);
+    let cle = {
+        let mut e = ecoute.lock();
+        e.attente.push_back(serveur);
+        e.cle
+    };
+    crate::kernel::fd::notifie_cle(cle);
+    crate::kernel::fd::notify_readiness();
+    0
+}
+
+/// `listen` : publie le nom pose par `bind`.
+pub fn sys_listen(fd: i32, _backlog: i32) -> i64 {
+    let state = match socket_of(fd) {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let nom = match state.lock().unix_nom.clone() {
+        Some(n) => n,
+        None => return -errno::ENOTSUP,
+    };
+    let ecoute = Arc::new(SpinLock::new(EcouteUnix {
+        attente: alloc::collections::VecDeque::new(),
+        cle: crate::kernel::fd::cle_de(&state),
+    }));
+    {
+        let mut registre = ECOUTEURS_UNIX.lock();
+        registre.retain(|(n, e)| !(n.as_slice() == nom.as_slice() && Arc::strong_count(e) <= 1));
+        registre.push((nom, ecoute.clone()));
+    }
+    state.lock().unix_ecoute = Some(ecoute);
+    0
+}
+
+/// `accept` / `accept4` sur un socket `AF_UNIX` en ecoute.
+pub fn sys_accept(fd: i32, addr: u64, len_addr: u64, flags: u32) -> i64 {
+    let state = match socket_of(fd) {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let ecoute = match state.lock().unix_ecoute.clone() {
+        Some(e) => e,
+        None => return -errno::EINVAL,
+    };
+    loop {
+        let ticket = crate::kernel::fd::readiness_ticket();
+        let pris = ecoute.lock().attente.pop_front();
+        if let Some(mut desc) = pris {
+            desc.cloexec = flags & SOCK_CLOEXEC != 0;
+            if flags & SOCK_NONBLOCK != 0 {
+                desc.flags |= O_NONBLOCK;
+            }
+            let nouveau = task::current_process().files.lock().insert(desc);
+            if addr != 0 {
+                user_write(addr, &(AF_UNIX as u16).to_le_bytes());
+            }
+            if len_addr != 0 {
+                user_write(len_addr, &2u32.to_le_bytes());
+            }
+            return nouveau as i64;
+        }
+        if state.lock().nonblocking || fd_non_bloquant(fd) {
+            return -errno::EAGAIN;
+        }
+        let echeance = crate::kernel::timer::monotonic_ns().saturating_add(20_000_000);
+        crate::kernel::fd::wait_readiness(ticket, Some(echeance));
+    }
 }
 
 /// Un socket a-t-il des donnees a lire ? (pour `poll`/`select`)
@@ -1398,6 +1542,9 @@ pub fn socket_readable(state: &Arc<SpinLock<SocketState>>) -> bool {
     match kind {
         SocketKind::Tcp => {
             let mut borrowed = state.lock();
+            if let Some(ecoute) = borrowed.unix_ecoute.as_ref() {
+                return !ecoute.lock().attente.is_empty();
+            }
             match borrowed.conn.as_mut() {
                 Some(conn) => {
                     if conn.rx.is_empty() && !conn.peer_fin && !conn.closed {
