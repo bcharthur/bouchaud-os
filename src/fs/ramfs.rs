@@ -15,7 +15,7 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 
 /// Nombre d'inodes. Une distribution minimale (libc, `ld.so`, quelques
 /// bibliotheques, des polices) depasse largement le millier de fichiers.
-pub const MAX_NODES: usize = 4096;
+pub const MAX_NODES: usize = 16384;
 /// Longueur maximale d'un composant de chemin, en octets.
 ///
 /// C'est `NAME_MAX`, et sa valeur n'est pas libre : Linux la fixe a 255 sur
