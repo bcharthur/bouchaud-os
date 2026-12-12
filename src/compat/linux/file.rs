@@ -2077,8 +2077,8 @@ pub fn sys_getdents64(fd: i32, buffer: u64, size: usize) -> i64 {
     // loin serait faux deux fois : `user_write` ci-dessous peut declencher une
     // faute de demande, donc rentrer a nouveau dans le RAMFS, et le report de
     // l'offset prend `FdTable`, de rang inferieur a `Vfs`.
-    let children: Vec<(u64, String, bool)> = match source {
-        Err(entrees) => entrees.as_ref().clone(),
+    let (children, ramfs_count, mount_base) = match source {
+        Err(entrees) => (entrees.as_ref().clone(), 0, 0),
         Ok(node) => {
             let (mut children, chemin) = {
                 let fs = ramfs::fs();
@@ -2100,6 +2100,7 @@ pub fn sys_getdents64(fd: i32, buffer: u64, size: usize) -> i64 {
             // monte y sert -- les pids vivants, les peripheriques. Releve
             // hors du garde RAMFS (procfs prend la table des processus).
             let chemin = if chemin.is_empty() { String::from("/") } else { chemin };
+            let count = children.len();
             if let Some(montees) = crate::kernel::fd::montages().liste(&chemin) {
                 crate::fs::vfs::ajoute_absents(
                     &mut children,
@@ -2107,25 +2108,39 @@ pub fn sys_getdents64(fd: i32, buffer: u64, size: usize) -> i64 {
                     |e| e.1.as_str(),
                 );
             }
-            children
+            (children, count, ramfs::MAX_NODES)
         }
     };
 
     let mut out: Vec<u8> = Vec::new();
     let mut consumed = start;
-    for &(inode, ref name, is_dir) in children.iter().skip(start) {
+    // Un nettoyage de cache Cargo supprime chaque fichier juste après
+    // readdir. Le rang des suivants change, leur indice RAMFS reste stable.
+    // Les entrées virtuelles ajoutées commencent après les indices RAMFS.
+    for (rang, &(inode, ref name, is_dir)) in children.iter().enumerate() {
+        let position = if rang < ramfs_count {
+            inode as usize
+        } else {
+            mount_base + (rang - ramfs_count)
+        };
+        if position < start {
+            continue;
+        }
         let record = (19 + name.len() + 1 + 7) & !7; // aligne sur 8 octets
         if out.len() + record > size {
+            if out.is_empty() {
+                return -errno::EINVAL;
+            }
             break;
         }
+        consumed = position + 1;
         let mut entry = alloc::vec![0u8; record];
         entry[0..8].copy_from_slice(&inode.to_le_bytes()); // d_ino
-        entry[8..16].copy_from_slice(&((consumed + 1) as u64).to_le_bytes()); // d_off
+        entry[8..16].copy_from_slice(&(consumed as u64).to_le_bytes()); // d_off
         entry[16..18].copy_from_slice(&(record as u16).to_le_bytes()); // d_reclen
         entry[18] = if is_dir { 4 } else { 8 }; // DT_DIR / DT_REG
         entry[19..19 + name.len()].copy_from_slice(name.as_bytes());
         out.extend_from_slice(&entry);
-        consumed += 1;
     }
 
     if out.is_empty() {

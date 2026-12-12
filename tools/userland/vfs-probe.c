@@ -35,6 +35,7 @@
 #include <dirent.h>
 #include <signal.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -144,6 +145,49 @@ static int trace_noyau(void)
     return 0;
 }
 
+/* Cargo retire les unités de compilation entre deux appels getdents64.
+ * Un tampon court impose plusieurs appels même avec la glibc. */
+static int nettoyage_cache(void)
+{
+    char nom[64];
+    if (mkdir("/tmp/cache-rust", 0700)) return echec("cache_mkdir", errno);
+    for (int i = 0; i < 128; i++) {
+        snprintf(nom, sizeof nom, "/tmp/cache-rust/unite-%03d", i);
+        int f = open(nom, O_CREAT | O_EXCL | O_WRONLY, 0600);
+        if (f < 0 || close(f)) return echec("cache_creat", errno);
+    }
+    int fd = open("/tmp/cache-rust", O_RDONLY | O_DIRECTORY);
+    if (fd < 0) return echec("cache_open", errno);
+    struct entree64 {
+        unsigned long ino, off;
+        unsigned short longueur;
+        unsigned char type;
+        char nom[];
+    };
+    _Alignas(struct entree64) char bloc[128];
+    int total = 0;
+    for (;;) {
+        long n = syscall(SYS_getdents64, fd, bloc, sizeof bloc);
+        if (n < 0) return echec("cache_getdents", errno);
+        if (!n) break;
+        for (long pos = 0; pos < n;) {
+            if (n - pos < 24) return echec("cache_entree", pos);
+            struct entree64 *e = (struct entree64 *)(bloc + pos);
+            if (e->longueur < 24 || e->longueur % 8 || pos + e->longueur > n ||
+                !memchr(e->nom, 0, e->longueur - 19)) return echec("cache_entree", pos);
+            if (e->nom[0] != '.') {
+                if (unlinkat(fd, e->nom, 0)) return echec("cache_unlink", errno);
+                total++;
+            }
+            pos += e->longueur;
+        }
+    }
+    close(fd);
+    if (total != 128 || unlinkat(AT_FDCWD, "/tmp/cache-rust", AT_REMOVEDIR)) return echec("cache_residus", total);
+    printf("VFS_PROBE_ETAPE nettoyage_cache=%d\n", total);
+    return 0;
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -190,6 +234,7 @@ int main(void)
     if (open("/proc/nexiste-pas", O_RDONLY) >= 0 || errno != ENOENT) return echec("inconnu", errno);
     printf("VFS_PROBE_ETAPE inconnu=ok\n");
     if (dossiers_montes()) return 1;
+    if (nettoyage_cache()) return 1;
     if (trace_noyau()) return 1;
     printf("VFS_PROBE_OK\n");
     return 0;
