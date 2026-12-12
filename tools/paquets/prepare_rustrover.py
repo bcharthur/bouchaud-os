@@ -2,7 +2,7 @@
 """Prépare le lancement Java de RustRover à partir d'une distribution Linux de confiance.
 
 La commande de xbridge se limite à /usr/lib/jvm/java25/bin/java @/rustrover.args.
-Le classpath seul dépasse la taille maximale d'une chaîne d'execve.
+Le lanceur Java développe le classpath avant de se relancer par execve.
 """
 import argparse
 import json
