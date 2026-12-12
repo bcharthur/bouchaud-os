@@ -23,3 +23,17 @@ f348d99e10b5267566afe6f80861661b08cb5aa43a6d4d1c8f1792b5001d0995  libgcc-13.2.1_
 475260d29922e9de90cfc31a2dff36b43d89d54adf6328d8d445bedf362a71e7  jansson-2.14-r4.apk
 69793fd27f1b83c4ab1b31e02bc3f8b5a6d4f9c3508aece8a259f475e196c475  zstd-libs-1.5.6-r0.apk
 SOMMES
+
+# libstdc++/libgcc recentes (Alpine edge) : Node 26 utilise des symboles de
+# libstdc++ 15 (std::filesystem). Extraites APRES les precedentes, elles les
+# remplacent. Les archives d'edge disparaissent a la mise a jour : le cache les garde.
+B=https://dl-cdn.alpinelinux.org/alpine/edge/main/x86_64
+while read -r somme fichier; do
+  [ -f "$CACHE/$fichier" ] || curl -sSL -o "$CACHE/$fichier" "$B/$fichier"
+  echo "$somme  $CACHE/$fichier" | sha256sum -c --quiet - || { echo "SOMME_INCORRECTE $fichier" >&2; exit 1; }
+  tar -xzf "$CACHE/$fichier" -C "$OUT" --exclude='.PKGINFO' --exclude='.SIGN*' --exclude='.post-*' --exclude='.pre-*' 2>/dev/null || true
+  echo "OK $fichier"
+done <<'SOMMES'
+adfebfc0c4b80c293be8cc802a7fb73d7f5854f01b47ff1f40282d18f255b357  libstdc++-15.2.0-r9.apk
+01c9609197de10519ceb204a09d1efa54baad145f65bf00ba0908086692ca3fe  libgcc-15.2.0-r9.apk
+SOMMES

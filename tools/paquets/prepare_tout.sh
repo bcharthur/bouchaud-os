@@ -8,3 +8,4 @@ ICI=$(cd "$(dirname "$0")" && pwd)
 "$ICI/prepare_java.sh" "$OUT"
 "$ICI/prepare_rust.sh" "$OUT"
 "$ICI/prepare_claude.sh" "$OUT"
+"$ICI/materialise_liens.sh" "$OUT"
