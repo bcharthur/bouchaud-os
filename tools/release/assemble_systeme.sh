@@ -73,6 +73,17 @@ musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/calculatr
 # BOUCHAUD_NOTES_RING3_V1 : Bouchaud Notes est elle aussi une application ring 3.
 musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/notes-gui" \
   userland/apps/notes/notes-gui.c
+# Logiciels non natifs : la fenetre Logiciels, le pont X11 (xbridge) et l'installeur
+# (bopkg). bopkg a besoin d'une libz.a musl : BOUCHAUD_LIBZ_A, sinon il est omis et
+# la fenetre Logiciels ne pourra pas telecharger.
+musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/logiciels-gui" \
+  userland/apps/logiciels/logiciels-gui.c
+musl-gcc -O2 -static-pie -fPIE -o "$SORTIE/bin/xbridge" userland/apps/xbridge/xbridge.c
+if [ -n "${BOUCHAUD_LIBZ_A:-}" ] && [ -f "$BOUCHAUD_LIBZ_A" ]; then
+  musl-gcc -O2 -static-pie -fPIE -o "$SORTIE/bin/bopkg" userland/apps/bopkg/bopkg.c "$BOUCHAUD_LIBZ_A"
+else
+  echo "SYSTEME_AVERTISSEMENT BOUCHAUD_LIBZ_A absent : bopkg omis" >&2
+fi
 # BOUCHAUD_JOURNAL_RING3_V1 : le Journal aussi (trace lue dans /proc/bouchaud).
 musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/journal-gui" \
   userland/apps/journal/journal-gui.c

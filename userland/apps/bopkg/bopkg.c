@@ -324,7 +324,14 @@ static int resout(int i) {
     ordre[nordre++] = i; return 0;
 }
 
-static void chemin_apk(const entree *e, char *out, size_t n) { snprintf(out, n, "%s/%s-%s.apk", telechargements, e->nom, e->ver); }
+/* Le paquet demande va dans Telechargements ; ses dependances dans
+ * Telechargements/dependances, pour que l'utilisateur ne voie que ce qu'il a choisi. */
+static const char *principal;
+static void chemin_apk(const entree *e, char *out, size_t n) {
+    if (principal && strcmp(principal, e->nom))
+        snprintf(out, n, "%s/dependances/%s-%s.apk", telechargements, e->nom, e->ver);
+    else snprintf(out, n, "%s/%s-%s.apk", telechargements, e->nom, e->ver);
+}
 
 static int cmd_update(void) {
     for (int r = 0; r < nmiroirs; r++) {
@@ -350,7 +357,7 @@ static int telecharge(const entree *e) {
     if (access(fic, F_OK) == 0) return 0;
     char url[1400]; snprintf(url, sizeof url, "%s/%s-%s.apk", miroirs[e->depot], e->nom, e->ver);
     tampon t; if (http_get(url, &t)) return -1;
-    mkdirs(telechargements, 0755);
+    { char dd[1100]; snprintf(dd, sizeof dd, "%s/dependances", telechargements); mkdirs(dd, 0755); }
     if (ecrit_fichier(fic, t.d, t.n, 0644)) return -1;
     printf("BOPKG_TELECHARGE %s octets=%zu\n", fic, t.n); free(t.d); return 0;
 }
@@ -383,6 +390,7 @@ static void declencheur_polices(void) {
 static int cmd_get_ou_install(const char *nom, int installer) {
     if (charge_index()) return 1;
     int i = trouve(nom); if (i < 0) { fprintf(stderr, "bopkg: paquet inconnu %s\n", nom); return 1; }
+    principal = idx[i].nom;
     nordre = 0; memset(vu, 0, sizeof vu);
     if (resout(i)) return 1;
     for (int k = 0; k < nordre; k++) {
