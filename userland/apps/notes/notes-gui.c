@@ -379,9 +379,10 @@ static int pompe(void)
         }
         if (genre == BO_GUI_KEY && len >= 20 && get32(c + 16)) {
             /* Ctrl+S enregistre, comme F2 (modificateurs : bit 1 = controle ;
-             * code de touche Linux KEY_S = 31). Sans ce test la frappe etait
+             * caractere 's' dans le champ unicode : le bureau envoie
+             * CARACTERE + point de code, pas un code Linux). Sans ce test la frappe etait
              * lue comme une lettre et ignoree. */
-            if ((get32(c + 8) & 2) && get32(c + 4) == 31) sauve();
+            if ((get32(c + 8) & 2) && (get32(c + 12) == 's' || get32(c + 12) == 'S')) sauve();
             else touche(get32(c + 4), get32(c + 12));
             redessine = 1;
         }

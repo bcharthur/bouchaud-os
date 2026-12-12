@@ -958,9 +958,6 @@ fn boucle() {
         while let Some(evenement) = keyboard::try_key_event() {
             note_activite();
             let k = evenement.logique;
-            if evenement.modificateurs.ctrl && evenement.appui {
-                crate::serial_println!("BOUCHAUD_CTRL_ENTREE logique={:?}", k);
-            }
             // Echap ferme le menu, puis la fenetre du dessus, puis le bureau —
             // sauf quand un client a le focus. Un navigateur a besoin d'Echap
             // (arreter un chargement, fermer une boite de dialogue) et le lui
@@ -1111,10 +1108,6 @@ fn boucle() {
                 sale = true;
                 degats.ajoute(Origine::Fenetre, empreinte_fenetre(&wins[index]));
                 TOUCHES_VERS_BUREAU.fetch_add(1, Ordering::Relaxed);
-                if evenement.modificateurs.ctrl {
-                    crate::serial_println!("BOUCHAUD_CTRL_TOUCHE logique={:?} ctrl=1 notes={}", k,
-                        matches!(wins[index].app, App::Notes { .. }) as u8);
-                }
                 // Ctrl+S enregistre dans Notes, comme F2 (Notes ne voit que la
                 // touche, pas les modificateurs).
                 let k = if evenement.modificateurs.ctrl
