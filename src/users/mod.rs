@@ -4,11 +4,13 @@
 //! et modifier des comptes a l'execution (`useradd`, `userdel`, `passwd`...).
 //! Par defaut deux comptes existent : `root` (uid 0) et `guest` (uid 1000).
 
+pub mod identifiants;
 pub mod motdepasse;
+pub mod verrou;
 
 use motdepasse::{Empreinte, ITERATIONS_DEFAUT, LONGUEUR_SEL};
 
-const MAX_USERS: usize = 16;
+pub const MAX_USERS: usize = 16;
 const NAME_LEN: usize = 32;
 const HOME_LEN: usize = 48;
 
@@ -19,6 +21,10 @@ struct UserRec {
     name_len: usize,
     /// L'empreinte du mot de passe, JAMAIS le mot de passe.
     empreinte: Empreinte,
+    /// Code PIN et schema : deux autres facteurs, deux autres empreintes
+    /// (sels propres, domaines separes), jamais le secret.
+    pin: Empreinte,
+    schema: Empreinte,
     home: [u8; HOME_LEN],
     home_len: usize,
     uid: u16,
@@ -31,6 +37,8 @@ impl UserRec {
             used: false,
             name: [0; NAME_LEN], name_len: 0,
             empreinte: Empreinte::verrouille(),
+            pin: Empreinte::verrouille(),
+            schema: Empreinte::verrouille(),
             home: [0; HOME_LEN], home_len: 0,
             uid: 0, gid: 0,
         }
@@ -229,6 +237,106 @@ pub fn aucun_mot_de_passe_defini() -> bool {
         }
     }
     true
+}
+
+// --- Facteurs d'ouverture --------------------------------------------------
+
+use verrou::Facteur;
+
+fn empreinte_du(slot: usize, f: Facteur) -> &'static mut Empreinte {
+    unsafe {
+        match f {
+            Facteur::MotDePasse => &mut USERS[slot].empreinte,
+            Facteur::Pin => &mut USERS[slot].pin,
+            Facteur::Schema => &mut USERS[slot].schema,
+        }
+    }
+}
+
+/// Masque des facteurs que ce compte sait verifier (bits de `Facteur::bit`).
+pub fn facteurs_disponibles(name: &str) -> u8 {
+    let Some(slot) = slot_by_name(name) else { return 0 };
+    let mut m = 0;
+    for f in [Facteur::MotDePasse, Facteur::Pin, Facteur::Schema] {
+        if !empreinte_du(slot, f).est_verrouille() {
+            m |= f.bit();
+        }
+    }
+    m
+}
+
+/// Union des facteurs de tous les comptes : y a-t-il quelque chose a demander ?
+pub fn une_session_est_protegee() -> bool {
+    unsafe {
+        for i in 0..MAX_USERS {
+            if USERS[i].used && facteurs_disponibles(USERS[i].name_str()) != 0 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Les uid des comptes qui protegent la session (au moins un facteur), dans
+/// l'ordre de la table. Rend leur nombre.
+pub fn comptes_proteges(sortie: &mut [u16; MAX_USERS]) -> usize {
+    let mut n = 0;
+    unsafe {
+        for i in 0..MAX_USERS {
+            if USERS[i].used && facteurs_disponibles(USERS[i].name_str()) != 0 {
+                sortie[n] = USERS[i].uid;
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+/// Verifie un facteur. `saisie` est le texte presente ; pour un schema, sa forme
+/// canonique (`"14789"`). Un facteur non pose refuse toujours.
+pub fn verifie_facteur(name: &str, f: Facteur, saisie: &str) -> bool {
+    let Some(slot) = slot_by_name(name) else { return false };
+    let texte = alloc::format!("{}{}", f.domaine(), saisie);
+    empreinte_du(slot, f).verifie(&texte)
+}
+
+/// Pose (ou remplace) un facteur apres controle de sa force. Sel neuf a chaque
+/// pose. Ne persiste pas : voir `identifiants::persiste`.
+pub fn pose_facteur(name: &str, f: Facteur, secret: &str) -> Result<(), &'static str> {
+    let slot = slot_by_name(name).ok_or("utilisateur inconnu")?;
+    match f {
+        Facteur::MotDePasse => verrou::mot_de_passe_valide(secret)?,
+        Facteur::Pin => verrou::pin_valide(secret)?,
+        Facteur::Schema => {
+            let mut points = [0u8; verrou::SCHEMA_MAX];
+            let n = verrou::schema_depuis_texte(secret, &mut points).ok_or("schema illisible")?;
+            verrou::schema_valide(&points[..n])?;
+        }
+    }
+    let texte = alloc::format!("{}{}", f.domaine(), secret);
+    *empreinte_du(slot, f) = Empreinte::nouvelle(&texte, sel_neuf(), ITERATIONS_DEFAUT);
+    Ok(())
+}
+
+/// Retire un facteur. On ne retire jamais le DERNIER facteur d'un compte qui
+/// protege la session : ce serait l'ouvrir sans le dire.
+pub fn retire_facteur(name: &str, f: Facteur) -> Result<(), &'static str> {
+    let slot = slot_by_name(name).ok_or("utilisateur inconnu")?;
+    let reste = facteurs_disponibles(name) & !f.bit();
+    if reste == 0 && facteurs_disponibles(name) != 0 {
+        return Err("c'est le dernier facteur : utilisez `session retire-tout`");
+    }
+    *empreinte_du(slot, f) = Empreinte::verrouille();
+    Ok(())
+}
+
+/// Retire tous les facteurs d'un compte (la session n'est plus protegee).
+pub fn retire_tous_facteurs(name: &str) -> Result<(), &'static str> {
+    let slot = slot_by_name(name).ok_or("utilisateur inconnu")?;
+    for f in [Facteur::MotDePasse, Facteur::Pin, Facteur::Schema] {
+        *empreinte_du(slot, f) = Empreinte::verrouille();
+    }
+    Ok(())
 }
 
 /// Un sel tire de la source d'aleas du noyau.

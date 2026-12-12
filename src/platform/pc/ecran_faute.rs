@@ -199,6 +199,81 @@ const DEMARRAGE_ETAPES: u32 = 16;
 static DEMARRAGE_ACTIF: AtomicBool = AtomicBool::new(false);
 static DEMARRAGE_ETAPE: AtomicU32 = AtomicU32::new(0);
 
+// BOUCHAUD_DEMARRAGE_VISUELS_V1 : le style BouchaudVisuels au demarrage.
+//
+// Fond en degrade crepusculaire (et non un aplat), mot-symbole espace, piste
+// arrondie dont le remplissage avance au PIXEL pres selon une courbe douce
+// (et non par segments), temps ecoule discret. Meme contrainte qu'avant : aucun
+// appel allouant, des ecritures volatiles, des entiers. La sortie vers le
+// bureau n'est plus une coupure : voir `gui::verrou::revele_bureau`, qui leve
+// le meme voile sur le fond du bureau.
+
+/// Couleur du fond a la ligne `y` : le fond du prechargeur (`FOND_DEMARRAGE`,
+/// meme teinte, pour que le passage de relais ne clignote pas) sur le haut de
+/// l'ecran, puis un crepuscule violet qui monte doucement vers le bas.
+const FOND_DEMARRAGE: u32 = 0x000D_1117;
+const FOND_BAS: u32 = 0x0017_142C;
+
+fn fond_a(y: u32, hauteur: u32) -> u32 {
+    let h = hauteur.max(1);
+    let debut = h * 2 / 5;
+    if y <= debut {
+        return FOND_DEMARRAGE;
+    }
+    melange(FOND_DEMARRAGE, FOND_BAS, (y - debut).min(h - debut) * 255 / (h - debut).max(1))
+}
+
+/// Repeint une zone du fond en degrade.
+unsafe fn remplit_fond(x: u32, y: u32, l: u32, h: u32, hauteur: u32) {
+    for ligne in y..y + h {
+        remplit(x, ligne, l, 1, fond_a(ligne, hauteur));
+    }
+}
+
+/// Melange deux couleurs, `t` sur 255.
+fn melange(a: u32, b: u32, t: u32) -> u32 {
+    let c = |sh: u32| (((a >> sh) & 255) * (255 - t) + ((b >> sh) & 255) * t) / 255;
+    (c(16) << 16) | (c(8) << 8) | c(0)
+}
+
+/// Demi-largeur d'une capsule de rayon `r` a la ligne `dy` (entiers seuls).
+fn corde(r: u32, dy: u32) -> u32 {
+    let d2 = {
+        let d = (2 * dy as i64 + 1 - 2 * r as i64).unsigned_abs() as u64; // 2*(dy+0.5-r)
+        d * d
+    };
+    let r2 = (2 * r as u64) * (2 * r as u64);
+    let reste = r2.saturating_sub(d2); // 4*(r^2 - d^2)
+    let mut racine = 0u32;
+    while ((racine as u64 + 1) * (racine as u64 + 1)) <= reste {
+        racine += 1;
+    }
+    racine / 2
+}
+
+/// Capsule pleine de `l` x `h`, couleur plus claire vers le haut.
+unsafe fn capsule(x: u32, y: u32, l: u32, h: u32, bas: u32, haut: u32) {
+    let r = h / 2;
+    for dy in 0..h {
+        let c = r.saturating_sub(corde(r, dy));
+        let largeur = l.saturating_sub(2 * c);
+        if largeur > 0 {
+            remplit(x + c, y + dy, largeur, 1, melange(haut, bas, dy * 255 / h.max(1)));
+        }
+    }
+}
+
+/// Progression affichee, sur 0..=65535 : monte vite puis se pose, ne depasse
+/// jamais 96 % tant que le bureau n'est pas la.
+fn progression(etape: u32) -> u32 {
+    let t = (etape.min(DEMARRAGE_ETAPES) * 65536 / DEMARRAGE_ETAPES) as u64;
+    let inv = 65536 - t;
+    let douce = 65536 - (inv * inv >> 16); // 1-(1-t)^2
+    (douce * 62914 >> 16) as u32 // plafond 0.96
+}
+
+static DEMARRAGE_AFFICHE: AtomicU32 = AtomicU32::new(0);
+
 /// Ouvre l'ecran de demarrage. Le framebuffer doit deja etre installe.
 pub fn demarrage_ouvre() {
     if FB_ADRESSE.load(Ordering::Acquire) == 0 {
@@ -206,20 +281,28 @@ pub fn demarrage_ouvre() {
     }
     DEMARRAGE_ACTIF.store(true, Ordering::Release);
     DEMARRAGE_ETAPE.store(0, Ordering::Release);
+    DEMARRAGE_AFFICHE.store(0, Ordering::Release);
     let largeur = FB_LARGEUR.load(Ordering::Relaxed);
     let hauteur = FB_HAUTEUR.load(Ordering::Relaxed);
     let echelle = echelle_pour(largeur);
     unsafe {
-        remplit(0, 0, largeur, hauteur, FOND_DEMARRAGE);
+        remplit_fond(0, 0, largeur, hauteur, hauteur);
+        // Mot-symbole espace : une lettre apres l'autre, deux fois la taille
+        // du texte courant, avec un demi-caractere de respiration.
         let titre = "BOUCHAUD OS";
-        let largeur_titre = titre.len() as u32 * 8 * echelle * 2;
-        texte(
-            largeur.saturating_sub(largeur_titre) / 2,
-            hauteur / 2 - 96,
-            titre,
-            echelle * 2,
-            TEXTE,
-        );
+        let taille = echelle * 3;
+        let pas = 8 * taille + 4 * echelle;
+        let total = titre.len() as u32 * pas - 4 * echelle;
+        let mut x = largeur.saturating_sub(total) / 2;
+        let y = hauteur / 2 - 110 * echelle / 2 - 24 * echelle;
+        for i in 0..titre.len() {
+            texte(x, y, &titre[i..i + 1], taille, TEXTE);
+            x += pas;
+        }
+        // Piste vide, deja la : l'oeil sait ou ca va.
+        let zone = DEMARRAGE_LARGEUR * echelle / 2;
+        let xb = largeur.saturating_sub(zone) / 2;
+        capsule(xb, hauteur / 2 + 30 * echelle, zone, 5 * echelle, BARRE_DEMARRAGE, BARRE_DEMARRAGE);
     }
 }
 
@@ -227,6 +310,8 @@ pub fn demarrage_ouvre() {
 ///
 /// Sans cela, un point de controle tardif -- il en reste apres l'arrivee au
 /// bureau -- repeindrait une barre de progression par-dessus les fenetres.
+/// L'ecran n'est PAS efface ici : il reste affiche jusqu'a ce que le bureau
+/// le recouvre en fondu (`gui::verrou::revele_bureau`), au lieu d'une coupure.
 pub fn demarrage_ferme() {
     DEMARRAGE_ACTIF.store(false, Ordering::Release);
 }
@@ -253,40 +338,38 @@ pub fn demarrage_etape(libelle: &str, maintenant_ms: u64) {
     unsafe {
         // Effacer AVANT d'ecrire : une etape au nom court laisserait sinon
         // trainer la fin de la precedente, et l'ecran mentirait par
-        // superposition.
-        remplit(x, y, zone, 24 * echelle, FOND_DEMARRAGE);
+        // superposition. On repeint le DEGRADE, pas un aplat.
+        remplit_fond(x, y, zone, 20 * echelle, hauteur);
 
         let mut nom = [0u8; 48];
         let n = libelle.len().min(nom.len());
         nom[..n].copy_from_slice(&libelle.as_bytes()[..n]);
         let Ok(libelle) = core::str::from_utf8(&nom[..n]) else { return };
         let largeur_libelle = n as u32 * 8 * echelle;
-        texte(
-            x + zone.saturating_sub(largeur_libelle) / 2,
-            y,
-            libelle,
-            echelle,
-            ETIQUETTE,
-        );
+        texte(x + zone.saturating_sub(largeur_libelle) / 2, y, libelle, echelle, ETIQUETTE);
 
-        let atteints = etape.min(DEMARRAGE_ETAPES) * DEMARRAGE_SEGMENTS / DEMARRAGE_ETAPES;
-        let pas = zone / DEMARRAGE_SEGMENTS;
-        let plein = pas.saturating_sub(4 * echelle).max(1);
-        for i in 0..DEMARRAGE_SEGMENTS {
-            let couleur = if i < atteints { ACCENT_DEMARRAGE } else { BARRE_DEMARRAGE };
-            remplit(x + i * pas, y + 16 * echelle, plein, 2 * echelle, couleur);
+        // Barre : le remplissage ne recule jamais, et avance pixel par pixel.
+        let cible = progression(etape).max(DEMARRAGE_AFFICHE.load(Ordering::Relaxed));
+        DEMARRAGE_AFFICHE.store(cible, Ordering::Relaxed);
+        let h = 5 * echelle;
+        let yb = hauteur / 2 + 30 * echelle;
+        capsule(x, yb, zone, h, BARRE_DEMARRAGE, BARRE_DEMARRAGE);
+        let plein = ((zone as u64 * cible as u64) >> 16) as u32;
+        if plein >= h {
+            capsule(x, yb, plein, h, ACCENT_DEMARRAGE, 0x0099_D2FF);
         }
 
         // LE TEMPS ECOULE, EN BAS, COMME A L'EXTINCTION.
         //
         // Il transforme « c'est long » en un nombre, et il le fait pendant
         // l'attente plutot qu'apres coup dans un journal.
-        let bas = FB_HAUTEUR.load(Ordering::Relaxed).saturating_sub(24 * echelle);
-        remplit(0, bas, FB_LARGEUR.load(Ordering::Relaxed), 12 * echelle, FOND_DEMARRAGE);
+        let bas = hauteur.saturating_sub(24 * echelle);
+        remplit_fond(0, bas, largeur, 12 * echelle, hauteur);
         let mut tampon = [0u8; 24];
         let n = ecris_secondes(&mut tampon, maintenant_ms);
         if let Ok(duree) = core::str::from_utf8(&tampon[..n]) {
-            texte(x, bas, duree, echelle, BARRE_TEXTE);
+            let l = n as u32 * 8 * echelle;
+            texte(largeur.saturating_sub(l) / 2, bas, duree, echelle, BARRE_TEXTE);
         }
     }
 }
@@ -335,7 +418,6 @@ fn echelle_pour(largeur: u32) -> u32 {
 }
 
 /// Palette de l'ecran de demarrage : celle du bureau, pas celle des fautes.
-const FOND_DEMARRAGE: u32 = 0x000D_1117;
 const ACCENT_DEMARRAGE: u32 = 0x0044_A8FF;
 const BARRE_DEMARRAGE: u32 = 0x002B_323F;
 const BARRE_TEXTE: u32 = 0x006B_7686;

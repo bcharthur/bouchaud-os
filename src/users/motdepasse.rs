@@ -111,6 +111,40 @@ impl Empreinte {
         !self.defini
     }
 
+    /// Taille d'une empreinte serialisee : defini, iterations, sel, condensat.
+    pub const OCTETS_SERIALISES: usize = 1 + 4 + LONGUEUR_SEL + LONGUEUR_EMPREINTE;
+
+    /// Forme stockable : jamais le secret, seulement de quoi le re-verifier.
+    pub fn serialise(&self) -> [u8; Self::OCTETS_SERIALISES] {
+        let mut o = [0u8; Self::OCTETS_SERIALISES];
+        o[0] = self.defini as u8;
+        o[1..5].copy_from_slice(&self.iterations.to_be_bytes());
+        o[5..5 + LONGUEUR_SEL].copy_from_slice(&self.sel);
+        o[5 + LONGUEUR_SEL..].copy_from_slice(&self.empreinte);
+        o
+    }
+
+    /// Relit une empreinte. Un enregistrement mal forme -- longueur, drapeau,
+    /// iterations nulles ou demesurees -- rend `None`, jamais une empreinte
+    /// acceptant n'importe quoi.
+    pub fn deserialise(o: &[u8]) -> Option<Self> {
+        if o.len() != Self::OCTETS_SERIALISES || o[0] > 1 {
+            return None;
+        }
+        if o[0] == 0 {
+            return Some(Self::verrouille());
+        }
+        let iterations = u32::from_be_bytes([o[1], o[2], o[3], o[4]]);
+        if iterations == 0 || iterations > 10_000_000 {
+            return None;
+        }
+        let mut sel = [0u8; LONGUEUR_SEL];
+        sel.copy_from_slice(&o[5..5 + LONGUEUR_SEL]);
+        let mut empreinte = [0u8; LONGUEUR_EMPREINTE];
+        empreinte.copy_from_slice(&o[5 + LONGUEUR_SEL..]);
+        Some(Self { defini: true, iterations, sel, empreinte })
+    }
+
     pub fn iterations(&self) -> u32 {
         self.iterations
     }

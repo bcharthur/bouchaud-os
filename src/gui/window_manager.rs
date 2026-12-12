@@ -606,6 +606,7 @@ fn fil_bureau() -> ! {
 
     #[cfg(feature = "installateur")]
     crate::gui::installateur::avant_le_bureau();
+    crate::gui::verrou::avant_le_bureau();
     boucle();
     task::exit_current(0)
 }
@@ -841,6 +842,9 @@ fn boucle() {
     // Derniere entree transmise a un client, et derniere recomposition
     // « aveugle » : ensemble, ils donnent sa cadence a un client muet.
     let mut derniere_entree = 0u64;
+    // Derniere activite de l'utilisateur (clavier ou souris), pour le verrou automatique.
+    let mut derniere_activite = crate::kernel::timer::monotonic_ms();
+    let mut souris_vue = (0usize, 0usize, false);
     let mut dernier_aveugle = 0u64;
     let mut derniere_jauge = 0u64;
     // BOUCHAUD_GUI_CHAINE_ENTREE_LFB_V1 : voir `gui::chaine`.
@@ -917,6 +921,25 @@ fn boucle() {
         }
         let maintenant = crate::kernel::timer::monotonic_ms();
 
+        // ---- Verrou automatique (inactivite) ----
+        {
+            let (sx, sy) = mouse::pos();
+            let vue = (sx, sy, mouse::left_down());
+            if vue != souris_vue {
+                souris_vue = vue;
+                derniere_activite = maintenant;
+            }
+            let delai = crate::users::identifiants::inactivite_s() as u64 * 1000;
+            if crate::users::verrou::doit_verrouiller(maintenant.wrapping_sub(derniere_activite), delai)
+                && crate::gui::verrou::verrouille(crate::gui::verrou::Raison::Inactivite)
+            {
+                degats.tout();
+                sale = true;
+                derniere_activite = crate::kernel::timer::monotonic_ms();
+                continue;
+            }
+        }
+
         // ---- Clavier (non bloquant) ----
         //
         // BOUCHAUD_UX_KEY_DAMAGE_V1
@@ -981,6 +1004,18 @@ fn boucle() {
                 }
                 if ouvrir {
                     ouvre_recherche(&mut menu_open, &mut degats);
+                }
+                sale = true;
+                continue;
+            }
+            derniere_activite = maintenant;
+            // Ctrl+Alt+L : verrouille la session (sans effet si aucun facteur n'est pose).
+            if evenement.modificateurs.ctrl && evenement.modificateurs.alt
+                && matches!(k, Key::Char(b'l') | Key::Char(b'L'))
+            {
+                if crate::gui::verrou::verrouille(crate::gui::verrou::Raison::Verrouillage) {
+                    degats.tout();
+                    derniere_activite = crate::kernel::timer::monotonic_ms();
                 }
                 sale = true;
                 continue;
