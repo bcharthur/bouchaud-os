@@ -304,22 +304,28 @@ pub fn fork_stats() -> (u64, u64, u64, u64, u64) {
 }
 
 /// Lit un tableau de chaines C termine par un pointeur nul (`argv`, `envp`).
-fn read_string_array(addr: u64) -> Option<Vec<String>> {
+fn read_string_array(addr: u64, budget: &mut usize) -> Result<Vec<String>, i64> {
     let mut out = Vec::new();
     if addr == 0 {
-        return Some(out);
+        return Ok(out);
     }
-    for index in 0..1024u64 {
-        let pointer = user_read_u64(addr + index * 8)?;
+    for index in 0..=1024u64 {
+        let slot = addr.checked_add(index * 8).ok_or(-errno::EFAULT)?;
+        let pointer = user_read_u64(slot).ok_or(-errno::EFAULT)?;
         if pointer == 0 {
-            break;
+            return Ok(out);
         }
-        // La chaine peut vivre dans une page file-backed encore non
-        // residente (typiquement .rodata du programme qui appelle execve).
-        // `user_string` sait materialiser ces pages avant copyin.
-        out.push(super::user_string(pointer)?);
+        if index == 1024 {
+            return Err(-errno::E2BIG);
+        }
+        // MAX_ARG_STRLEN de Linux, NUL compris. Budget commun argv + envp,
+        // y compris les pointeurs et l'expansion éventuelle en UTF-8.
+        let valeur = super::user_string_limitee(pointer, (*budget).min(32 * 4096))?;
+        *budget = budget.checked_sub(valeur.len() + 1 + 8).ok_or(-errno::E2BIG)?;
+        out.try_reserve(1).map_err(|_| -errno::ENOMEM)?;
+        out.push(valeur);
     }
-    Some(out)
+    Err(-errno::E2BIG)
 }
 
 /// Tout le travail d'`execve`, jusqu'a la trame de la nouvelle image comprise.
@@ -357,14 +363,9 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
         ).unwrap_or(path),
         None => return Err(-errno::EFAULT),
     };
-    let argv = match read_string_array(argv_addr) {
-        Some(list) => list,
-        None => return Err(-errno::EFAULT),
-    };
-    let envp = match read_string_array(envp_addr) {
-        Some(list) => list,
-        None => return Err(-errno::EFAULT),
-    };
+    let mut budget = 2 * 1024 * 1024;
+    let argv = read_string_array(argv_addr, &mut budget)?;
+    let envp = read_string_array(envp_addr, &mut budget)?;
 
     let mut path = path;
     let mut argv = argv;

@@ -422,31 +422,40 @@ fn fault_in_user_range(addr: u64, len: usize, write: bool) -> bool {
 /// rejetterait une chaine parfaitement valide terminee juste avant une page
 /// non mappee.
 pub(crate) fn user_string(addr: u64) -> Option<String> {
+    user_string_limitee(addr, 4096).ok()
+}
+
+// Les chemins gardent leur limite. execve transporte aussi des arguments
+// longs, notamment le classpath développé par le lanceur Java.
+fn user_string_limitee(addr: u64, limite: usize) -> Result<String, i64> {
     if addr == 0 {
-        return None;
+        return Err(-errno::EFAULT);
     }
 
-    const MAX: usize = 4096;
     let page_size = crate::kernel::vmm::PAGE_SIZE as usize;
     let mut bytes = Vec::new();
     let mut cursor = addr;
 
-    while bytes.len() < MAX {
+    while bytes.len() < limite {
         let in_page = (cursor as usize) & (page_size - 1);
         let room = page_size - in_page;
-        let wanted = core::cmp::min(room, MAX - bytes.len());
+        let wanted = core::cmp::min(room, limite - bytes.len());
 
-        let chunk = user_read(cursor, wanted)?;
+        let chunk = user_read(cursor, wanted).ok_or(-errno::EFAULT)?;
         if let Some(end) = chunk.iter().position(|&byte| byte == 0) {
+            bytes.try_reserve(end).map_err(|_| -errno::ENOMEM)?;
             bytes.extend_from_slice(&chunk[..end]);
-            return Some(String::from_utf8_lossy(&bytes).into_owned());
+            return Ok(String::from_utf8(bytes).unwrap_or_else(|e| {
+                String::from_utf8_lossy(e.as_bytes()).into_owned()
+            }));
         }
 
+        bytes.try_reserve(wanted).map_err(|_| -errno::ENOMEM)?;
         bytes.extend_from_slice(&chunk);
-        cursor = cursor.checked_add(wanted as u64)?;
+        cursor = cursor.checked_add(wanted as u64).ok_or(-errno::EFAULT)?;
     }
 
-    None
+    Err(-errno::E2BIG)
 }
 
 /// Copie un tampon depuis l'espace utilisateur.

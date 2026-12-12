@@ -86,8 +86,11 @@ static int enfant(const char *valeur, const char *ferme)
 int main(int argc, char **argv)
 {
     const char *herite = getenv("BOUCHAUD_TAKEOVER_FD");
-    if (herite && *herite)
+    if (herite && *herite) {
+        if (argc != 2 || strlen(argv[1]) != 16384 || strspn(argv[1], "x") != 16384)
+            return 16;
         return enfant(herite, getenv("BOUCHAUD_TAKEOVER_MORT"));
+    }
 
     printf("Sonde heritage de descripteur a travers execve (SOCKET_TAKEOVER)\n\n");
 
@@ -140,7 +143,14 @@ int main(int argc, char **argv)
         snprintf(var, sizeof(var), "BOUCHAUD_TAKEOVER_FD=%s", passe);
         snprintf(var_mort, sizeof(var_mort), "BOUCHAUD_TAKEOVER_MORT=%s", mort);
         char *env[] = { var, var_mort, NULL };
-        char *args[] = { (char *)moi, NULL };
+        /* Le lanceur Java repasse son classpath développé à execve.
+         * Vérifier à la fois la limite de 32 pages et un argument valide
+         * de plusieurs pages, sans troncature. */
+        static char chemin[131073];
+        memset(chemin, 'x', sizeof chemin - 1);
+        char *args[] = { (char *)moi, chemin, NULL };
+        if (execve(moi, args, env) != -1 || errno != E2BIG) _exit(32);
+        chemin[16384] = 0;
         execve(moi, args, env);
         _exit(127);
     }
@@ -160,6 +170,8 @@ int main(int argc, char **argv)
 
     verifie("execve() a charge le programme (pas 127)",
         WIFEXITED(statut) && WEXITSTATUS(statut) != 127);
+    verifie("execve refuse 128 Kio et transmet 16 Kio intacts",
+        WIFEXITED(statut) && WEXITSTATUS(statut) == 0);
     printf("      code enfant = %d (1=fstat, 2=pas S_IFSOCK, 4=CLOEXEC survit, 8=write)\n",
         WIFEXITED(statut) ? WEXITSTATUS(statut) : -1);
     verifie("le descripteur a survecu a execve et reste une socket",
