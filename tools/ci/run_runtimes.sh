@@ -37,11 +37,15 @@ printf 'console.log("NODE_OK " + (6 * 7));\n' > "$S/node-ok.js"
 cat > "$S/hello.rs" <<'RUST'
 fn main() { let v: Vec<u64> = (1..=10).collect(); println!("RUST_OK somme={}", v.iter().sum::<u64>()); }
 RUST
-GC="-Xshare:off -XX:+UseSerialGC"
+# Les accès manquants de la table déclenchent des contrôles de nullité
+# implicites. Rejouer le cas C1 niveau 2, puis le même code sans réglage JVM.
+cp tools/ci/Jit.java "$S/"
 {
   echo 'echo RT_DEBUT'
-  echo "/usr/lib/jvm/java21/bin/java $GC -version"
-  echo "/usr/lib/jvm/java21/bin/java $GC /Hello.java"
+  echo '/usr/lib/jvm/java21/bin/java -version'
+  echo '/usr/lib/jvm/java21/bin/java /Hello.java'
+  echo '/usr/lib/jvm/java21/bin/java -XX:TieredStopAtLevel=2 /Jit.java'
+  echo '/usr/lib/jvm/java21/bin/java /Jit.java'
   echo '/usr/lib/rust/bin/rustc --version'
   echo '/usr/lib/rust/bin/rustc /hello.rs -o /hello-rs -C linker-flavor=ld -C linker=/usr/bin/ld -C link-self-contained=yes'
   echo '/hello-rs'
@@ -70,5 +74,5 @@ done
 arrete_qemu
 trap - EXIT
 P="$SORTIE/serie.propre"; sed 's/\x1b\[[0-9;]*m//g' "$LOG" | tr -d '\r' > "$P"
-grep -aE 'RT_|openjdk version|JAVA_OK|^.*rustc [0-9]|RUST_OK|NODE_OK|Claude Code|error|KERNEL PANIC' "$P" | grep -av 'PERF-RIP\|SMP-TASK' | sed 's/^\[[^]]*\]\[[^]]*\]\[[^]]*\] //' | awk 'NR<=30' || true
+grep -aE 'RT_DEBUT|RT_FIN|JIT_OK|openjdk version|JAVA_OK|^.*rustc [0-9]|RUST_OK|NODE_OK|Claude Code|error|KERNEL PANIC' "$P" | grep -av 'PERF-RIP\|SMP-TASK' | sed 's/^\[[^]]*\]\[[^]]*\]\[[^]]*\] //' | awk 'NR<=30' || true
 python3 tools/ci/verifie_runtimes.py "$LOG"

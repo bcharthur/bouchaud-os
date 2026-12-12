@@ -11,6 +11,8 @@ TRACE = [
     "+ echo RT_DEBUT", "RT_DEBUT",
     'openjdk version "21.0.13.1" 2026-11-17 LTS', sortie(JAVA),
     "JAVA_OK somme=500500 proc=2", sortie(JAVA),
+    "JIT_OK somme=2100000", sortie(JAVA),
+    "JIT_OK somme=2100000", sortie(JAVA),
     "rustc 1.100.1 (20ddd0171 2026-11-25)", sortie(RUSTC), sortie(RUSTC),
     "RUST_OK somme=55", sortie("/hello-rs"),
     "NODE_OK 42", sortie(NODE),

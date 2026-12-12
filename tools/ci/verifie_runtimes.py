@@ -14,6 +14,8 @@ NODE = "/usr/lib/node/bin/node"
 ETAPES = (
     ("java_version", JAVA, r'openjdk version "21(?:\.[^"]+)?"(?: .*)?'),
     ("java_programme", JAVA, r"JAVA_OK somme=500500 proc=[1-9]\d*"),
+    ("java_niveau_2", JAVA, r"JIT_OK somme=2100000"),
+    ("java_defaut", JAVA, r"JIT_OK somme=2100000"),
     ("rustc_version", RUSTC, r"rustc 1\.\d+\.\d+(?: .*)?"),
     ("rust_compilation", RUSTC, None),
     ("rust_programme", "/hello-rs", r"RUST_OK somme=55"),
