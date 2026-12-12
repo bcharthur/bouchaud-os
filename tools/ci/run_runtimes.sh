@@ -49,7 +49,7 @@ while kill -0 "$QEMU" 2>/dev/null; do
 done
 kill "$QEMU" 2>/dev/null || true; wait "$QEMU" 2>/dev/null || true
 P="$SORTIE/serie.propre"; sed 's/\x1b\[[0-9;]*m//g' "$LOG" | tr -d '\r' > "$P"
-grep -aE 'RT_|openjdk version|JAVA_OK|^.*rustc [0-9]|RUST_OK|NODE_OK|Claude Code|error|KERNEL PANIC' "$P" | grep -av 'PERF-RIP\|SMP-TASK' | sed 's/^\[[^]]*\]\[[^]]*\]\[[^]]*\] //' | head -30
+grep -aE 'RT_|openjdk version|JAVA_OK|^.*rustc [0-9]|RUST_OK|NODE_OK|Claude Code|error|KERNEL PANIC' "$P" | grep -av 'PERF-RIP\|SMP-TASK' | sed 's/^\[[^]]*\]\[[^]]*\]\[[^]]*\] //' | awk 'NR<=30' || true
 echecs=()
 grep -aq 'KERNEL PANIC' "$P" && echecs+=(panique)
 grep -aq 'openjdk version' "$P" || echecs+=(java_version)
