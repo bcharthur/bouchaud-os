@@ -41,11 +41,14 @@ fn main() {
             println!("cargo:rustc-env=BOUCHAUD_BUILD_COMMIT={commit}");
         }
     }
-    // Le tampon suit le HEAD : sans cela, deux commits d'affilee donneraient
-    // la meme valeur.
-    for chemin in [".git/HEAD", ".git/refs/heads"] {
-        if std::path::Path::new(chemin).exists() {
-            println!("cargo:rerun-if-changed={chemin}");
+    // Dans un worktree, .git est un fichier. HEAD change au changement
+    // de branche, mais seul le fichier de la référence change au commit.
+    let reference = git(&["symbolic-ref", "-q", "HEAD"]);
+    for nom in [Some("HEAD"), reference.as_deref(), Some("packed-refs")].into_iter().flatten() {
+        if let Some(chemin) = git(&["rev-parse", "--git-path", nom]) {
+            if std::path::Path::new(&chemin).is_file() {
+                println!("cargo:rerun-if-changed={chemin}");
+            }
         }
     }
 
@@ -89,8 +92,12 @@ fn main() {
 /// Rend `None` hors d'un depot : une archive sans tampon vaut mieux qu'un
 /// tampon faux.
 fn commit_git() -> Option<String> {
+    git(&["rev-parse", "--short=12", "HEAD"])
+}
+
+fn git(args: &[&str]) -> Option<String> {
     let sortie = std::process::Command::new("git")
-        .args(["rev-parse", "--short=12", "HEAD"])
+        .args(args)
         .output()
         .ok()?;
     if !sortie.status.success() {
