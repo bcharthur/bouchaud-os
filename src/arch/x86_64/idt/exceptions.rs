@@ -601,6 +601,15 @@ fn livre_sigsegv_faute(regs: &mut crate::arch::x86_64::usermode::TrapFrame, addr
         return false;
     }
     const SEGV_MAPERR: u64 = 1;
+    {
+        static LIVRES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+        if LIVRES.fetch_add(1, core::sync::atomic::Ordering::Relaxed) < 24 {
+            crate::serial_println!(
+                "[signal] SIGSEGV_LIVRE pid={} addr={:#x} rip={:#x} rsp={:#x} gestionnaire={:#x}",
+                process.pid, addr, regs.rip, regs.rsp, action.handler
+            );
+        }
+    }
     if !sig::deliver_avec_info(regs, sig::SIGSEGV, &action, bloques, SEGV_MAPERR, addr) {
         return false;
     }
