@@ -68,6 +68,7 @@ echecs=()
 exige() { local quoi=$1; shift; if "$@"; then echo "  ok      $quoi"; else echo "  ECHEC   $quoi"; echecs+=("$quoi"); fi; }
 exige "aucune panique noyau" bash -c "! grep -aqE 'KERNEL PANIC|panicked at' '$LOG'"
 exige "reprise apres SIGSEGV" grep -aq 'CONTEXTE_SIGNAL livre=1 rcx=1234 r11=5678 xmm=1234' "$LOG"
+exige "reprise apres SIGILL" grep -aq 'CONTEXTE_SIGILL livre=1' "$LOG"
 exige "retour normal de la sonde" grep -aq 'PROCESS_EXIT .*image=/bin/sigctx code=0 ' "$LOG"
 exige "chaque fils fautif tue par un signal (FAUTE_MULTIFIL_OK)" grep -aqE "FAUTE_MULTIFIL_OK essais=$((TOURS * 8))" "$LOG"
 exige "le noyau a vu des fautes ring 3 (PROCESS_FAULT)" grep -aq 'PROCESS_FAULT pid=' "$LOG"
