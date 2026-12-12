@@ -13,7 +13,9 @@ import tempfile
 BLOC = 8 << 20
 MAX = 2 << 30
 PREFIXES = ("opt/rustrover/", "usr/lib/", "usr/share/", "etc/fonts/")
-FICHIERS = {"bin/sh", "bin/busybox", "lib/libc.musl-x86_64.so.1", "usr/bin/Xvfb",
+# Le chargeur musl du système fournit déjà libc. Une seconde copie
+# matérialisée sous /lib peut être chargée par le compositeur de Ladybird.
+FICHIERS = {"bin/sh", "bin/busybox", "usr/bin/Xvfb",
             "usr/bin/xkbcomp", "usr/bin/fc-cache", "rustrover.args"}
 JAVA = "usr/lib/jvm/java-25-openjdk/"
 
