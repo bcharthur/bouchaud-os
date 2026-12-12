@@ -43,10 +43,10 @@ M "sendkey ret"
 W 'LOGICIELS_INSTALLE nom=xcalc rc=0' 400 || ok=0; CAP 2-installe
 G 'va 400 159' 'attente 0.5' 'clic' 'attente 0.5' 'va 505 406' 'attente 0.5' 'bouge 2 0' 'attente 0.3' 'clic'
 W 'XBRIDGE_PRET' 60 || ok=0; sleep 8; CAP 3-ouvert
-G 'va 390 358' 'attente 0.4' 'clic' 'attente 0.6' 'va 522 358' 'attente 0.4' 'clic' 'attente 0.6' \
-  'va 478 388' 'attente 0.4' 'clic' 'attente 0.6' 'va 522 448' 'attente 0.4' 'clic' 'attente 2'
+G 'va 310 346' 'attente 0.4' 'clic' 'attente 0.6' 'va 442 346' 'attente 0.4' 'clic' 'attente 0.6' \
+  'va 398 376' 'attente 0.4' 'clic' 'attente 0.6' 'va 442 436' 'attente 0.4' 'clic' 'attente 2'
 CAP 4-utilise
-G 'va 335 54' 'attente 0.4' 'clic' 'attente 4'
+G 'va 254 42' 'attente 0.4' 'bouge 1 0' 'attente 0.3' 'clic' 'attente 4'
 W 'XBRIDGE_FERMEE' 20 || ok=0; CAP 5-ferme
 G 'va 635 406' 'attente 0.5' 'bouge 2 0' 'attente 0.3' 'clic' 'attente 4'
 W 'LOGICIELS_DESINSTALLE nom=xcalc rc=0' 40 || ok=0; CAP 6-desinstalle
