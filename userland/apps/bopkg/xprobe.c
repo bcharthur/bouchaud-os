@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -17,6 +19,11 @@ static pid_t lance(char *const argv[]) {
     if (p == 0) { setenv("DISPLAY", ":0", 1); execv(argv[0], argv); fprintf(stderr, "XPROBE_EXEC_ECHEC %s\n", argv[0]); _exit(127); }
     return p;
 }
+static int prise_ouverte(void) {
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0); if (fd < 0) return 0;
+    struct sockaddr_un a = { .sun_family = AF_UNIX }; strcpy(a.sun_path, "/tmp/.X11-unix/X0");
+    int ok = connect(fd, (struct sockaddr *)&a, sizeof a) == 0; close(fd); return ok;
+}
 static void dort(int ms) { struct timespec t = {ms / 1000, (ms % 1000) * 1000000L}; nanosleep(&t, 0); }
 
 int main(void) {
@@ -24,7 +31,7 @@ int main(void) {
     char *xvfb[] = { "/usr/bin/Xvfb", ":0", "-screen", "0", "640x480x24", "-fbdir", "/tmp/xfb", "-nolisten", "tcp", "-ac", "-nolock", NULL };
     pid_t sx = lance(xvfb);
     int pret = 0;
-    for (int i = 0; i < 300 && !pret; i++) { dort(100); pret = access("/tmp/.X11-unix/X0", F_OK) == 0; int st; if (waitpid(sx, &st, WNOHANG) > 0) { printf("XPROBE_XVFB_MORT status=%d\n", st); return 1; } }
+    for (int i = 0; i < 300 && !pret; i++) { dort(100); pret = prise_ouverte(); int st; if (waitpid(sx, &st, WNOHANG) > 0) { printf("XPROBE_XVFB_MORT status=%d\n", st); return 1; } }
     printf("XPROBE_PRISE %s\n", pret ? "ok" : "absente");
     if (!pret) { kill(sx, SIGKILL); return 1; }
     dort(1500);

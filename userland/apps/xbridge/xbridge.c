@@ -1,0 +1,318 @@
+/*
+ * XBRIDGE -- affichage des logiciels non natifs (X11) dans une fenetre du bureau.
+ *
+ * Client ordinaire du protocole GUI (comme Notes). Il lance un serveur X
+ * invisible (Xvfb, paquet Alpine installe par bopkg), puis le logiciel demande,
+ * et recopie l'ecran virtuel dans la surface de la fenetre. Clavier et souris
+ * de la fenetre sont rejoues dans le serveur X par l'extension XTEST (protocole
+ * X ecrit ici a la main : aucune bibliotheque X cote pont).
+ *
+ * Environnement : BO_XBRIDGE_CMD = commande du logiciel (separee par des espaces).
+ * Journal (sortie d'erreur) :
+ *   XBRIDGE_PRET largeur= hauteur= serveur_pid= client_pid=
+ *   XBRIDGE_TRAME n= non_nuls=
+ *   XBRIDGE_CLIENT_FINI statut=
+ *   XBRIDGE_FERMEE
+ */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#define BO_MAGIC 0x55474F42u
+#define BO_VERSION 1u
+#define BO_GUI_HELLO 1u
+#define BO_GUI_TITLE 3u
+#define BO_GUI_FRAME 6u
+#define BO_GUI_CONFIGURE 0x101u
+#define BO_GUI_KEY 0x103u
+#define BO_GUI_POINTER 0x104u
+#define BO_GUI_CLOSE 0x106u
+
+enum { T_CAR = 0, T_ENTREE, T_RETOUR, T_TAB, T_HAUT, T_BAS, T_GAUCHE, T_DROITE,
+       T_ECHAP, T_DEBUT, T_FIN, T_PAGE_HAUT, T_PAGE_BAS, T_SUPPR, T_INSERER, T_FONCTION };
+
+static int gui_fd = -1, xfd = -1, xtest = 0;
+static uint32_t seq = 1, *surf, aw, ah, stride, vw, vh;
+static pid_t pid_x, pid_c;
+
+static void put16(uint8_t *p, uint16_t n) { p[0] = n; p[1] = n >> 8; }
+static void put32(uint8_t *p, uint32_t n) { p[0] = n; p[1] = n >> 8; p[2] = n >> 16; p[3] = n >> 24; }
+static uint32_t get32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
+static uint32_t env(const char *s) { const char *v = getenv(s); return v ? (uint32_t)strtoul(v, 0, 10) : 0; }
+static void dort(int ms) { struct timespec t = { ms / 1000, (ms % 1000) * 1000000L }; nanosleep(&t, 0); }
+
+static void envoie(uint16_t genre, const void *charge, uint32_t n)
+{
+    uint8_t d[16 + 600];
+    if (n > 600) n = 600;
+    put32(d, BO_MAGIC); put16(d + 4, BO_VERSION); put16(d + 6, genre);
+    put32(d + 8, n); put32(d + 12, seq++);
+    memcpy(d + 16, charge, n);
+    (void)write(gui_fd, d, 16 + n);
+}
+
+/* ---- protocole X minimal ---- */
+static int lit_plein(int fd, uint8_t *b, size_t n)
+{
+    size_t o = 0;
+    while (o < n) {
+        ssize_t k = read(fd, b + o, n - o);
+        if (k <= 0) { if (k < 0 && errno == EAGAIN) { dort(5); continue; } return -1; }
+        o += (size_t)k;
+    }
+    return 0;
+}
+
+static int x_connecte(void)
+{
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    struct sockaddr_un a = { .sun_family = AF_UNIX };
+    strcpy(a.sun_path, "/tmp/.X11-unix/X0");
+    if (connect(fd, (struct sockaddr *)&a, sizeof a)) { close(fd); return -1; }
+    uint8_t s[12] = { 'l', 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    if (write(fd, s, 12) != 12) { close(fd); return -1; }
+    uint8_t r[8];
+    if (lit_plein(fd, r, 8)) { close(fd); return -1; }
+    size_t reste = (size_t)(r[6] | (r[7] << 8)) * 4;
+    uint8_t *tmp = malloc(reste ? reste : 1);
+    int ok = r[0] == 1 && lit_plein(fd, tmp, reste) == 0;
+    free(tmp);
+    if (!ok) { close(fd); return -1; }
+    return fd;
+}
+
+static int x_extension(const char *nom)
+{
+    size_t n = strlen(nom), pad = (n + 3) & ~3u;
+    uint8_t q[8 + 32] = { 98, 0 };
+    put16(q + 2, (uint16_t)(2 + pad / 4)); put16(q + 4, (uint16_t)n);
+    memcpy(q + 8, nom, n);
+    if (write(xfd, q, 8 + pad) < 0) return 0;
+    uint8_t r[32];
+    if (lit_plein(xfd, r, 32)) return 0;
+    return r[8] ? r[9] : 0;                       /* present, opcode majeur */
+}
+
+static void x_fake(uint8_t type, uint8_t detail, int x, int y)
+{
+    if (!xtest) return;
+    uint8_t q[36] = { (uint8_t)xtest, 2 };
+    put16(q + 2, 9);
+    q[4] = type; q[5] = detail;
+    put16(q + 20, (uint16_t)x); put16(q + 22, (uint16_t)y);
+    (void)write(xfd, q, 36);
+}
+
+static void x_vide(void)                          /* evenements et erreurs : on les lit pour ne pas bloquer le serveur */
+{
+    uint8_t b[512];
+    int fl = fcntl(xfd, F_GETFL); fcntl(xfd, F_SETFL, fl | O_NONBLOCK);
+    while (read(xfd, b, sizeof b) > 0) {}
+    fcntl(xfd, F_SETFL, fl);
+}
+
+/* ---- clavier : caractere -> touche X (disposition US, code Linux + 8) ---- */
+static int code_x(uint32_t c, int *maj)
+{
+    static const char *bas = "1234567890-=qwertyuiop[]asdfghjkl;'`\\zxcvbnm,./";
+    static const char *haut = "!@#$%^&*()_+QWERTYUIOP{}ASDFGHJKL:\"~|ZXCVBNM<>?";
+    static const uint8_t lin[] = { 2,3,4,5,6,7,8,9,10,11,12,13, 16,17,18,19,20,21,22,23,24,25,26,27,
+                                   30,31,32,33,34,35,36,37,38,39,40,41,43, 44,45,46,47,48,49,50,51,52,53 };
+    *maj = 0;
+    if (c == ' ') return 57 + 8;
+    for (size_t i = 0; i < sizeof lin; i++) {
+        if (bas[i] == (char)c) return lin[i] + 8;
+        if (haut[i] == (char)c) { *maj = 1; return lin[i] + 8; }
+    }
+    return 0;
+}
+static void touche_x(int k, int maj, int ctrl)
+{
+    if (maj) x_fake(2, 50, 0, 0);
+    if (ctrl) x_fake(2, 37, 0, 0);
+    x_fake(2, (uint8_t)k, 0, 0); x_fake(3, (uint8_t)k, 0, 0);
+    if (ctrl) x_fake(3, 37, 0, 0);
+    if (maj) x_fake(3, 50, 0, 0);
+}
+static void clavier(uint32_t code, uint32_t unicode, uint32_t mods)
+{
+    int ctrl = (mods & 2) != 0, k = 0, maj = 0;
+    switch (code) {
+    case T_ENTREE: k = 36; break;   case T_RETOUR: k = 22; break;   case T_TAB: k = 23; break;
+    case T_ECHAP: k = 9; break;     case T_HAUT: k = 111; break;    case T_BAS: k = 116; break;
+    case T_GAUCHE: k = 113; break;  case T_DROITE: k = 114; break;  case T_SUPPR: k = 119; break;
+    case T_DEBUT: k = 110; break;   case T_FIN: k = 115; break;
+    case T_PAGE_HAUT: k = 112; break; case T_PAGE_BAS: k = 117; break;
+    case T_CAR: k = code_x(unicode, &maj); break;
+    }
+    if (k) { touche_x(k, maj, ctrl); x_vide(); }
+}
+
+/* ---- ecran virtuel : fichier XWD de Xvfb ---- */
+static int fb = -1;
+static off_t fb_debut;
+static uint32_t fb_l, fb_h, fb_pas;
+
+static int ouvre_fb(void)
+{
+    fb = open("/tmp/xfb/Xvfb_screen0", O_RDONLY);
+    if (fb < 0) return -1;
+    uint8_t h[100];
+    if (pread(fb, h, sizeof h, 0) != (ssize_t)sizeof h) return -1;
+    uint32_t tete = (h[0] << 24) | (h[1] << 16) | (h[2] << 8) | h[3];
+    fb_l = (h[16] << 24) | (h[17] << 16) | (h[18] << 8) | h[19];
+    fb_h = (h[20] << 24) | (h[21] << 16) | (h[22] << 8) | h[23];
+    fb_pas = (h[48] << 24) | (h[49] << 16) | (h[50] << 8) | h[51];
+    uint32_t nc = (h[76] << 24) | (h[77] << 16) | (h[78] << 8) | h[79];
+    fb_debut = tete + (off_t)nc * 12;
+    return fb_l && fb_h && fb_pas >= fb_l * 4 ? 0 : -1;
+}
+
+static long non_nuls;
+static int recopie(void)
+{
+    uint32_t l = fb_l < vw ? fb_l : vw, h = fb_h < vh ? fb_h : vh;
+    static uint8_t *tampon;
+    if (!tampon) tampon = malloc((size_t)fb_pas * fb_h);
+    if (pread(fb, tampon, (size_t)fb_pas * h, fb_debut) <= 0) return 0;
+    int change = 0;
+    long nn = 0;
+    for (uint32_t y = 0; y < h; y++) {
+        uint32_t *src = (uint32_t *)(tampon + (size_t)y * fb_pas);
+        uint32_t *dst = (uint32_t *)((uint8_t *)surf + (size_t)y * stride);
+        for (uint32_t x = 0; x < l; x++) {
+            uint32_t v = src[x] | 0xFF000000u;
+            if (dst[x] != v) { dst[x] = v; change = 1; }
+            if (src[x] & 0xFFFFFF) nn++;
+        }
+    }
+    non_nuls = nn;
+    return change;
+}
+
+static void trame(void)
+{
+    uint8_t t[24];
+    put32(t, 1); put32(t + 4, 0); put32(t + 8, 0); put32(t + 12, 0);
+    put32(t + 16, vw); put32(t + 20, vh);
+    envoie(BO_GUI_FRAME, t, 24);
+}
+
+static void arrete(void)
+{
+    if (pid_c > 0) kill(pid_c, SIGTERM);
+    if (pid_x > 0) kill(pid_x, SIGTERM);
+    dort(300);
+    if (pid_c > 0) kill(pid_c, SIGKILL);
+    if (pid_x > 0) kill(pid_x, SIGKILL);
+    waitpid(-1, 0, WNOHANG);
+}
+
+static uint32_t boutons_prec;
+static int pompe(void)
+{
+    static uint8_t rx[8192];
+    static size_t plein;
+    ssize_t lu = read(gui_fd, rx + plein, sizeof rx - plein);
+    if (lu <= 0) { arrete(); _exit(0); }
+    plein += (size_t)lu;
+    size_t o = 0;
+    for (; o + 16 <= plein;) {
+        uint32_t len = get32(rx + o + 8);
+        uint16_t genre = rx[o + 6] | (rx[o + 7] << 8);
+        const uint8_t *c = rx + o + 16;
+        if (len > sizeof rx - 16) { plein = 0; return 0; }
+        if (o + 16 + len > plein) break;
+        if (genre == BO_GUI_CLOSE) { fprintf(stderr, "XBRIDGE_FERMEE\n"); arrete(); _exit(0); }
+        if (genre == BO_GUI_KEY && len >= 20 && get32(c + 16)) clavier(get32(c + 4), get32(c + 12), get32(c + 8));
+        if (genre == BO_GUI_POINTER && len >= 16) {
+            int x = (int32_t)get32(c + 4), y = (int32_t)get32(c + 8);
+            uint32_t b = get32(c + 12);
+            if (x >= 0 && y >= 0) x_fake(6, 0, x, y);
+            static const struct { uint32_t bit; uint8_t bouton; } m[] = { {1, 1}, {2, 3}, {4, 2} };
+            for (int i = 0; i < 3; i++)
+                if ((b ^ boutons_prec) & m[i].bit) x_fake((b & m[i].bit) ? 4 : 5, m[i].bouton, 0, 0);
+            boutons_prec = b;
+            x_vide();
+        }
+        o += 16 + len;
+    }
+    memmove(rx, rx + o, plein - o);
+    plein -= o;
+    return 0;
+}
+
+static pid_t lance(char *const argv[])
+{
+    pid_t p = fork();
+    if (p == 0) {
+        setenv("DISPLAY", ":0", 1);
+        if (!getenv("HOME")) setenv("HOME", "/tmp", 1);
+        execv(argv[0], argv);
+        fprintf(stderr, "XBRIDGE_EXEC_ECHEC %s\n", argv[0]);
+        _exit(127);
+    }
+    return p;
+}
+
+int main(void)
+{
+    gui_fd = (int)env("BO_GUI_FD");
+    int sfd = (int)env("BO_SURFACE_FD");
+    aw = env("BO_SURFACE_WIDTH"); ah = env("BO_SURFACE_HEIGHT"); stride = env("BO_SURFACE_STRIDE");
+    const char *cmd = getenv("BO_XBRIDGE_CMD");
+    if (!gui_fd || !aw || !ah || stride < aw * 4 || !cmd) { fprintf(stderr, "XBRIDGE environnement absent\n"); return 1; }
+    surf = mmap(0, (size_t)stride * ah, PROT_READ | PROT_WRITE, MAP_SHARED, sfd, 0);
+    if (surf == MAP_FAILED) { perror("XBRIDGE mmap"); return 1; }
+    vw = aw < 800 ? aw : 800; vh = ah < 540 ? ah : 540;
+    uint8_t hello[8]; put32(hello, BO_VERSION); put32(hello + 4, (uint32_t)getpid());
+    envoie(BO_GUI_HELLO, hello, 8);
+    char titre[256]; const char *nom = strrchr(cmd, '/'); nom = nom ? nom + 1 : cmd;
+    snprintf(titre, sizeof titre, "%.*s", (int)strcspn(nom, " "), nom);
+    envoie(BO_GUI_TITLE, titre, (uint32_t)strlen(titre));
+    struct pollfd f = { gui_fd, POLLIN, 0 };
+    if (poll(&f, 1, 200) > 0) pompe();
+
+    mkdir("/tmp", 0777); mkdir("/tmp/.X11-unix", 01777); mkdir("/tmp/xfb", 0777);
+    char geo[32]; snprintf(geo, sizeof geo, "%ux%ux24", vw & ~3u, vh);
+    char *xvfb[] = { "/usr/bin/Xvfb", ":0", "-screen", "0", geo, "-fbdir", "/tmp/xfb", "-nolisten", "tcp", "-ac", "-nolock", NULL };
+    pid_x = lance(xvfb);
+    for (int i = 0; i < 300 && xfd < 0; i++) { dort(100); xfd = x_connecte(); int st; if (waitpid(pid_x, &st, WNOHANG) > 0) { fprintf(stderr, "XBRIDGE_XVFB_MORT\n"); return 1; } }
+    if (xfd < 0) { fprintf(stderr, "XBRIDGE_PAS_DE_SERVEUR\n"); arrete(); return 1; }
+    xtest = x_extension("XTEST");
+    if (ouvre_fb()) { fprintf(stderr, "XBRIDGE_PAS_D_ECRAN\n"); arrete(); return 1; }
+
+    char *copie = strdup(cmd), *argv[32]; int n = 0;
+    for (char *t = strtok(copie, " "); t && n < 31; t = strtok(NULL, " ")) argv[n++] = t;
+    argv[n] = NULL;
+    pid_c = lance(argv);
+    fprintf(stderr, "XBRIDGE_PRET largeur=%u hauteur=%u serveur_pid=%d client_pid=%d xtest=%d\n", fb_l, fb_h, (int)pid_x, (int)pid_c, xtest);
+
+    int nb = 0;
+    for (;;) {
+        f.revents = 0;
+        if (poll(&f, 1, 33) > 0 && (f.revents & POLLIN)) pompe();
+        int st;
+        if (pid_c > 0 && waitpid(pid_c, &st, WNOHANG) > 0) {
+            fprintf(stderr, "XBRIDGE_CLIENT_FINI statut=%d\n", st);
+            pid_c = 0;
+            if (recopie()) trame();
+            arrete(); return 0;
+        }
+        if (recopie()) { trame(); if (++nb % 30 == 1) fprintf(stderr, "XBRIDGE_TRAME n=%d non_nuls=%ld\n", nb, non_nuls); }
+    }
+}

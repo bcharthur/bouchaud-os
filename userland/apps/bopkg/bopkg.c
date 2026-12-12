@@ -32,6 +32,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <zlib.h>
 
@@ -301,7 +302,7 @@ static int trouve(const char *nom) {
 }
 /* Fournis par le systeme lui-meme : ne jamais les ecraser. */
 static int du_systeme(const char *nom) {
-    static const char *base[] = { "musl", "busybox", "busybox-binsh", "alpine-baselayout", "alpine-baselayout-data", "musl-utils", 0 };
+    static const char *base[] = { "musl", "alpine-baselayout", "alpine-baselayout-data", "musl-utils", 0 };
     for (int i = 0; base[i]; i++) if (!strcmp(nom, base[i])) return 1;
     return 0;
 }
@@ -354,6 +355,31 @@ static int telecharge(const entree *e) {
     printf("BOPKG_TELECHARGE %s octets=%zu\n", fic, t.n); free(t.d); return 0;
 }
 
+/* Declencheur « polices » d'Alpine : apres une installation, chaque dossier de
+ * /usr/share/fonts doit avoir son index fonts.dir (sans lui le serveur X ne voit
+ * aucune police). */
+static void lance_outil(const char *a, const char *b, const char *c) {
+    pid_t p = fork();
+    if (p == 0) { execl(a, a, b, c, (char *)NULL); _exit(127); }
+    if (p > 0) { int st; waitpid(p, &st, 0); }
+}
+static void declencheur_polices(void) {
+    char base[1024]; snprintf(base, sizeof base, "%s/usr/share/fonts", racine);
+    DIR *d = opendir(base); if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        char dir[1400], idx[1500]; snprintf(dir, sizeof dir, "%s/%s", base, e->d_name);
+        snprintf(idx, sizeof idx, "%s/fonts.dir", dir);
+        if (access(idx, F_OK) == 0) continue;
+        char outil[1100];
+        snprintf(outil, sizeof outil, "%s/usr/bin/mkfontscale", racine); lance_outil(outil, dir, NULL);
+        snprintf(outil, sizeof outil, "%s/usr/bin/mkfontdir", racine); lance_outil(outil, dir, NULL);
+        printf("BOPKG_POLICES %s %s\n", dir, access(idx, F_OK) == 0 ? "indexe" : "sans_index");
+    }
+    closedir(d);
+}
+
 static int cmd_get_ou_install(const char *nom, int installer) {
     if (charge_index()) return 1;
     int i = trouve(nom); if (i < 0) { fprintf(stderr, "bopkg: paquet inconnu %s\n", nom); return 1; }
@@ -373,6 +399,7 @@ static int cmd_get_ou_install(const char *nom, int installer) {
         if (installe_apk(fic, &t, e->somme ? e->somme : "")) return 1;
         free(t.d);
     }
+    declencheur_polices();
     return 0;
 }
 
