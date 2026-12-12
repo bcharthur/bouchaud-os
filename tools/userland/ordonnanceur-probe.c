@@ -1061,8 +1061,17 @@ int main(int argc, char **argv)
     enum verdict v = NON_QUALIFIANT;
     int k;
     for (k = 1; k <= tentatives; k++) {
-        printf("  tentative %d/%d\n", k, tentatives);
-        v = tentative(calculs, grain, &b);
+        // BOUCHAUD_SONDE_CHARGE_CROISSANTE_V1 : seul un NON_QUALIFIANT est
+        // remesure, et il vient d'une charge qui ne retarde pas assez
+        // l'election (porte d'election). Refaire la meme mesure avec la meme
+        // charge rendrait le meme verdict : chaque nouvelle tentative double le
+        // nombre de processus de calcul (plafond CALCULS_MAX). Les criteres de
+        // jugement et le minimum de reveils retardes sont INCHANGES.
+        int charge = calculs;
+        for (int j = 1; j < k && charge < CALCULS_MAX; j++)
+            charge = charge * 2 > CALCULS_MAX ? CALCULS_MAX : charge * 2;
+        printf("  tentative %d/%d (%d processus de calcul)\n", k, tentatives, charge);
+        v = tentative(charge, grain, &b);
         printf("  tentative %d/%d : %s%s%s\n", k, tentatives, nom_verdict(v),
                b.raison[0] && v == NON_QUALIFIANT ? " : " : "", v == NON_QUALIFIANT ? b.raison : "");
         // Un verdict qualifie, reussite ou echec, est definitif : seul un
