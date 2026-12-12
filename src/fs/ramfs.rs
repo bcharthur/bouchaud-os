@@ -1,7 +1,7 @@
 //! RAMFS : systeme de fichiers en memoire a inodes fixes.
 //!
-//! La table d'inodes reste un tableau statique de `Node`, mais le contenu des
-//! fichiers est desormais dynamique (`Vec<u8>` sur le tas) : necessaire pour
+//! La table d'inodes est allouee au montage, avec des indices fixes. Le
+//! contenu des fichiers est dynamique (`Vec<u8>` sur le tas) : necessaire pour
 //! les scripts Python, les paquets installes par `pip` et tout fichier
 //! depassant les ~768 octets de l'ancien tampon fixe. Supporte fichiers et
 //! dossiers, permissions simples, uid/gid, et une resolution de chemin de
@@ -26,9 +26,7 @@ pub const MAX_NODES: usize = 16384;
 /// 64, `preuve-bouchaud.bin` donnait 67 octets et la creation echouait, donc
 /// AUCUN telechargement n'aboutissait (run 32427953935).
 ///
-/// Le cout est un tableau de 255 octets par inode au lieu de 64, soit environ
-/// 1 Mio pour les 4096 inodes : sans commune mesure avec les centaines de Mio
-/// du tas noyau.
+/// Les noms occupent environ 4 Mio pour 16384 inodes.
 pub const NAME_LEN: usize = 255;
 
 /// Noeud de `/persist` une fois la zone montee (`usize::MAX` avant, ou sans
@@ -168,7 +166,7 @@ impl Node {
 pub const ETC_PASSWD: &str = "root:x:0:0:root:/:/bin/sh\nguest:x:1000:1000:guest:/home/guest:/bin/sh\n";
 
 pub struct FileSystem {
-    pub nodes: [Node; MAX_NODES],
+    pub nodes: Vec<Node>,
 }
 
 // BOUCHAUD_C1_RAMFS_VERROU_PROPRE_V1
@@ -193,7 +191,7 @@ static FS: crate::kernel::sync::RankedSpinLock<FileSystem> =
     crate::kernel::sync::RankedSpinLock::new(
         crate::kernel::sync::lockdep::LockClass::Vfs,
         FileSystem {
-            nodes: [const { Node::empty() }; MAX_NODES],
+            nodes: Vec::new(),
         },
     );
 /// Lock-free mirror used by interrupt/panic-safe journal prefixes.
@@ -221,9 +219,12 @@ pub fn fs() -> crate::kernel::sync::RankedSpinLockGuard<'static, FileSystem> {
 impl FileSystem {
     /// Monte le RAMFS et cree l'arborescence de base.
     pub fn init(&mut self) {
-        for n in self.nodes.iter_mut() {
-            *n = Node::empty();
-        }
+        // Le tas est pret sur les deux chemins de demarrage. Construire les
+        // noeuds un a un evite 5 Mio de donnees initialisees dans chaque
+        // noyau A/B et un tableau temporaire sur la pile du processeur.
+        // Apres le montage, la longueur et les indices restent fixes.
+        self.nodes.clear();
+        self.nodes.resize_with(MAX_NODES, Node::empty);
 
         self.nodes[0].used = true;
         self.nodes[0].kind = NodeKind::Dir;
