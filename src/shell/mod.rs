@@ -223,7 +223,7 @@ pub const INTERNES: &[&str] = &[
     "roadmap", "route", "run", "rust-selftest", "rustc", "safe-mode", "sched-latence",
     "serial-test", "serie-banc-attend", "serie-detenteur-suspendu", "serie-dormeur-masque",
     "serie-lente", "serie-minuteur-perdu", "serie-rafale-masquee", "serie-verrou-suspendu",
-    "services", "shutdown", "smoltest", "smpstat", "sonde-ecriture-interne", "source", "stat",
+    "services", "session", "shutdown", "smoltest", "smpstat", "sonde-ecriture-interne", "source", "stat",
     "strace", "su", "sync", "syscalls", "sysinfo", "tail", "tasks", "ticks", "tls", "tls-selftest",
     "touch", "tree", "true", "type", "uname", "unset", "uptime", "usbetat", "usbfault", "usbvolume",
     "useradd", "userdel", "usermode", "users", "version", "vmstat", "volume", "wasm", "wasm-selftest", "wc",
@@ -2060,6 +2060,7 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
         "useradd" => { c::useradd(argc, &argv); 0 }
         "userdel" => { c::userdel(argc, &argv); 0 }
         "passwd" => { c::passwd(argc, &argv); 0 }
+        "session" => { c::session(argc, &argv); 0 }
         "su" => { c::su(argc, &argv, cwd); 0 }
 
         // Fichiers

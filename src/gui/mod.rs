@@ -32,6 +32,7 @@ pub mod geometrie;
 pub mod demarrage_navigateur;
 pub mod services;
 pub mod power_screen;
+pub mod verrou;
 pub mod client;
 pub mod key_queue;
 pub mod chaine;

@@ -439,6 +439,72 @@ pub fn passwd(argc: usize, argv: &[&str; 12]) {
     }
 }
 
+/// `session` : gerer la protection de la session (mot de passe, PIN, schema).
+pub fn session(argc: usize, argv: &[&str; 12]) {
+    use crate::users::verrou::Facteur;
+    let moi = users::session().username();
+    let sous = if argc >= 2 { argv[1] } else { "etat" };
+    let facteur = |n: &str| match n {
+        "mdp" => Some(Facteur::MotDePasse),
+        "pin" => Some(Facteur::Pin),
+        "schema" => Some(Facteur::Schema),
+        _ => None,
+    };
+    match sous {
+        "etat" => {
+            let m = users::facteurs_disponibles(moi);
+            println!("session: compte {}", moi);
+            for f in [Facteur::MotDePasse, Facteur::Pin, Facteur::Schema] {
+                println!("  {:<13} {}", f.nom(), if m & f.bit() != 0 { "pose" } else { "non pose" });
+            }
+            let s = users::identifiants::inactivite_s();
+            if s == 0 { println!("  verrou auto   jamais"); } else { println!("  verrou auto   {} s", s); }
+            if m == 0 { println!("  la session n'est protegee par rien : aucun ecran de connexion"); }
+        }
+        "pose" if argc >= 3 => {
+            let Some(f) = facteur(argv[2]) else { println!("session: facteur inconnu (mdp, pin, schema)"); return };
+            let mut buf = [0u8; 64];
+            let secret = match f {
+                Facteur::Schema => read_pass("Schema (points 1-9, ex 1-4-7-8-9): ", &mut buf),
+                _ => read_pass("Nouveau secret: ", &mut buf),
+            };
+            let mut conf = [0u8; 64];
+            let encore = read_pass("Confirmez: ", &mut conf);
+            if secret != encore { println!("session: les deux saisies different"); return; }
+            if let Err(e) = users::pose_facteur(moi, f, secret) { println!("session: {}", e); return; }
+            match users::identifiants::persiste() {
+                Ok(()) => println!("session: {} pose et enregistre. Verrouillage : Ctrl+Alt+L. Ne l'oubliez pas : aucune porte de secours.", f.nom()),
+                Err(e) => println!("session: {} pose en memoire seulement ({})", f.nom(), e),
+            }
+        }
+        "retire" if argc >= 3 => {
+            let Some(f) = facteur(argv[2]) else { println!("session: facteur inconnu (mdp, pin, schema)"); return };
+            match users::retire_facteur(moi, f) {
+                Ok(()) => { let _ = users::identifiants::persiste(); println!("session: {} retire", f.nom()); }
+                Err(e) => println!("session: {}", e),
+            }
+        }
+        "retire-tout" => {
+            let _ = users::retire_tous_facteurs(moi);
+            let _ = users::identifiants::persiste();
+            println!("session: plus aucune protection");
+        }
+        "delai" if argc >= 3 => match argv[2].parse::<u32>() {
+            Ok(n) => match users::identifiants::regle_inactivite_s(n) {
+                Ok(()) => { let _ = users::identifiants::persiste(); println!("session: verrou auto {} s", n); }
+                Err(e) => println!("session: {}", e),
+            },
+            Err(_) => println!("session: delai en secondes"),
+        },
+        "verrouille" => {
+            if !crate::gui::verrou::verrouille(crate::gui::verrou::Raison::Verrouillage) {
+                println!("session: rien ne protege la session, pose d'abord un facteur");
+            }
+        }
+        _ => println!("usage: session [etat | pose mdp|pin|schema | retire mdp|pin|schema | retire-tout | delai <s> | verrouille]"),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Fichiers
 // ---------------------------------------------------------------------------
