@@ -9,12 +9,10 @@
  *   bopkg list                       paquets installes
  *   bopkg files NOM                  fichiers d'un paquet installe
  *
- * Format : paquets .apk (Alpine, musl). Chaque archive est verifiee contre la
- * somme de l'index (SHA-1 du segment de controle, champ C:) avant tout
- * depliage. Limite assumee : l'index est telecharge en HTTP et n'est pas
- * verifie par signature RSA -- la somme ne prouve donc que la coherence
- * index/archive, pas l'origine. Tant que ce n'est pas corrige, l'index vient
- * d'un miroir de confiance configure dans BOPKG_MIROIR.
+ * APK v2 : signature RSA Alpine obligatoire sur l'index ET le controle
+ * (y compris install-file), Q1 pour la liaison index/controle, SHA-256
+ * datahash pour le segment de donnees. Seules les donnees sont installees.
+ * HTTP reste lisible et permet le rejeu d'anciens index signes.
  *
  * Etat : $BOPKG_ETAT (defaut /var/lib/bopkg), un manifeste par paquet :
  *   NOM.files  un chemin par ligne (ordre d'extraction)
@@ -35,6 +33,11 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <zlib.h>
+
+#define MIO (1024u * 1024u)
+#define MAX_BRUT (256u * MIO)
+extern _Bool apk_rsa(const uint8_t signature[512], const uint8_t condensat[20]);
+extern void apk_sha256(const uint8_t *d, size_t n, uint8_t resultat[32]);
 
 #define MAXPAQ 28000
 
@@ -102,11 +105,15 @@ static void b64(const uint8_t *p, size_t n, char *out) {
 typedef struct { uint8_t *d; size_t n; } tampon;
 static int lit_fichier(const char *chemin, tampon *t) {
     int fd = open(chemin, O_RDONLY); if (fd < 0) return -1;
-    struct stat st; fstat(fd, &st);
+    struct stat st;
+    if (fstat(fd, &st) || st.st_size < 0 || st.st_size > MAX_BRUT) { close(fd); return -1; }
     t->d = malloc(st.st_size + 1); t->n = 0;
+    if (!t->d) { close(fd); return -1; }
     ssize_t r;
     while ((r = read(fd, t->d + t->n, st.st_size - t->n)) > 0) t->n += r;
-    close(fd); t->d[t->n] = 0; return 0;
+    close(fd);
+    if (r < 0 || t->n != (size_t)st.st_size) { free(t->d); return -1; }
+    t->d[t->n] = 0; return 0;
 }
 static int ecrit_fichier(const char *chemin, const uint8_t *d, size_t n, mode_t mode) {
     int fd = open(chemin, O_WRONLY | O_CREAT | O_TRUNC, mode); if (fd < 0) return -1;
@@ -129,94 +136,184 @@ static int http_get(const char *url, tampon *t) {
     char req[1400]; int rl = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: bopkg\r\nConnection: close\r\n\r\n", chemin, hote);
     if (write(fd, req, rl) != rl) { close(fd); return -1; }
     size_t cap = 1 << 20; uint8_t *b = malloc(cap); size_t n = 0; ssize_t k;
-    while ((k = read(fd, b + n, cap - n)) > 0) { n += k; if (n == cap) { cap *= 2; b = realloc(b, cap); } }
+    if (!b) { close(fd); return -1; }
+    while ((k = read(fd, b + n, cap - n)) > 0) {
+        n += k;
+        if (n == cap) {
+            uint8_t *tmp = cap < MAX_BRUT ? realloc(b, cap * 2) : NULL;
+            if (!tmp) { close(fd); free(b); return -1; }
+            b = tmp; cap *= 2;
+        }
+    }
     close(fd);
-    b = realloc(b, n + 1); b[n] = 0;
+    if (k < 0) { free(b); return -1; }
+    b[n] = 0;
     char *fin = memmem(b, n, "\r\n\r\n", 4);
     if (!fin || n < 12 || memcmp(b, "HTTP/", 5) || strncmp((char *)b + 8, " 200", 4)) { fprintf(stderr, "bopkg: reponse HTTP refusee pour %s : %.40s\n", url, b); free(b); return -1; }
     size_t ent = (uint8_t *)fin + 4 - b;
-    t->n = n - ent; t->d = malloc(t->n + 1); memcpy(t->d, b + ent, t->n); t->d[t->n] = 0; free(b);
+    t->n = n - ent; t->d = b; memmove(b, b + ent, t->n); b[t->n] = 0;
     return 0;
 }
 
-/* ---- gzip multi-segments : rend le contenu et les bornes des segments ---- */
-typedef struct { size_t debut, fin; } segment;
-static int gunzip_multi(const uint8_t *in, size_t n, tampon *out, segment *seg, int *nseg) {
-    size_t cap = n * 4 + 65536; out->d = malloc(cap); out->n = 0; *nseg = 0;
-    size_t pos = 0;
-    while (pos < n) {
-        z_stream z = {0};
-        if (inflateInit2(&z, 31) != Z_OK) return -1;
-        z.next_in = (Bytef *)in + pos; z.avail_in = n - pos;
-        int rc;
-        do {
-            if (out->n == cap) { cap *= 2; out->d = realloc(out->d, cap); }
-            z.next_out = out->d + out->n; z.avail_out = cap - out->n;
-            rc = inflate(&z, Z_NO_FLUSH);
-            out->n = cap - z.avail_out;
-        } while (rc == Z_OK);
-        if (rc != Z_STREAM_END) { inflateEnd(&z); return -1; }
-        size_t pris = z.total_in; inflateEnd(&z);
-        if (*nseg < 8) { seg[*nseg].debut = pos; seg[*nseg].fin = pos + pris; (*nseg)++; }
-        pos += pris;
-    }
+/* Ne decompresse qu'un membre gzip borne. Le membre suivant commence
+ * exactement apres la fin indiquee par zlib, sans recherche de magic. */
+static int membre(tampon *reste, tampon *sortie, size_t max) {
+    z_stream z = {0};
+    if (!reste->n || inflateInit2(&z, 31) != Z_OK) return -1;
+    z.next_in = reste->d; z.avail_in = reste->n;
+    size_t cap = 4096;
+    uint8_t *d = NULL;
+    int rc;
+    do {
+        if (cap > max) cap = max;
+        uint8_t *tmp = realloc(d, cap + 1);
+        if (!tmp) { rc = Z_MEM_ERROR; break; }
+        d = tmp;
+        z.next_out = d + z.total_out; z.avail_out = cap - z.total_out;
+        rc = inflate(&z, Z_NO_FLUSH);
+        if (cap == max) break;
+        cap *= 2;
+    } while (rc == Z_OK);
+    inflateEnd(&z);
+    if (rc != Z_STREAM_END) { free(d); return -1; }
+    reste->d += z.total_in; reste->n -= z.total_in;
+    d[z.total_out] = 0;
+    *sortie = (tampon){d, z.total_out};
     return 0;
 }
 
 /* ---- tar ---- */
 static uint64_t octal(const char *p, int n) { uint64_t v = 0; for (int i = 0; i < n && p[i] >= '0' && p[i] <= '7'; i++) v = v * 8 + (p[i] - '0'); return v; }
 
-typedef struct { char nom[256]; char version[64]; char depend[2048]; char fournit[1024]; } info_t;
+/* APK v2 : RSA PKCS#1 v1.5 signe le deuxieme membre gzip brut.
+ * Ne jamais interpreter le premier membre comme un tar a installer. */
+static int controle_signe(tampon *reste, tampon *controle, size_t max, const char *q1) {
+    static const char cle[] = ".SIGN.RSA.alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub";
+    tampon sig;
+    if (membre(reste, &sig, 2048)) return -1;
+    uint8_t *debut = reste->d;
+    if (sig.n != 1024 || memcmp(sig.d, cle, sizeof cle) ||
+        octal((char *)sig.d + 124, 12) != 512 || membre(reste, controle, max)) {
+        free(sig.d); return -1;
+    }
+    sha1_t s; uint8_t h[20]; char somme[32] = "Q1";
+    sha1_init(&s); sha1_add(&s, debut, reste->d - debut); sha1_fin(&s, h);
+    b64(h, 20, somme + 2);
+    int ok = (!q1 || !strcmp(q1, somme)) && apk_rsa(sig.d + 512, h);
+    free(sig.d);
+    if (!ok) { free(controle->d); return -1; }
+    return 0;
+}
 
-static void lit_pkginfo(const char *txt, info_t *i) {
-    memset(i, 0, sizeof *i);
-    for (const char *l = txt; *l;) {
-        const char *e = strchr(l, '\n'); size_t len = e ? (size_t)(e - l) : strlen(l);
-        char ligne[512]; snprintf(ligne, sizeof ligne, "%.*s", (int)(len < 511 ? len : 511), l);
-        if (!strncmp(ligne, "pkgname = ", 10)) snprintf(i->nom, sizeof i->nom, "%s", ligne + 10);
-        else if (!strncmp(ligne, "pkgver = ", 9)) snprintf(i->version, sizeof i->version, "%s", ligne + 9);
-        else if (!strncmp(ligne, "depend = ", 9)) { strncat(i->depend, ligne + 9, sizeof i->depend - strlen(i->depend) - 2); strcat(i->depend, " "); }
-        l = e ? e + 1 : l + len;
+/* Extrait un fichier du tar signe sans traverser les frontieres du membre. */
+static int champ_tar(tampon tar, const char *nom, tampon *champ) {
+    while (tar.n >= 512 && tar.d[0]) {
+        const char *h = (char *)tar.d;
+        size_t n = octal(h + 124, 12), pas = 512 + ((n + 511) & ~511ULL);
+        if (pas > tar.n) return -1;
+        if ((h[156] == '0' || !h[156]) && !strncmp(h, nom, 100)) {
+            *champ = (tampon){tar.d + 512, n};
+            return 0;
+        }
+        tar.d += pas; tar.n -= pas;
+    }
+    return -1;
+}
+
+static int index_signe(tampon brut, tampon *texte) {
+    tampon tar, description, index;
+    if (controle_signe(&brut, &tar, 32 * MIO, NULL)) return -1;
+    if (brut.n || champ_tar(tar, "DESCRIPTION", &description) ||
+        description.n < 6 || memcmp(description.d, "v3.20.", 6) ||
+        champ_tar(tar, "APKINDEX", &index) || !index.n) {
+        free(tar.d); return -1;
+    }
+    memmove(tar.d, index.d, index.n);
+    tar.d[index.n] = 0;
+    *texte = (tampon){tar.d, index.n};
+    return 0;
+}
+
+typedef struct { char nom[256]; char version[64]; char depend[2048]; } info_t;
+typedef struct { char *nom, *ver, *somme, *depend, *fournit; int depot; } entree;
+
+static int nom_sur(const char *nom) {
+    return nom && *nom && nom[0] != '.' && !strpbrk(nom, "/ \t\r\n");
+}
+
+static int verifie_apk(tampon *reste, const entree *attendu, info_t *info) {
+    tampon tar, meta;
+    if (attendu && !attendu->somme) return -1;
+    if (controle_signe(reste, &tar, MIO, attendu ? attendu->somme : NULL)) return -1;
+    int ok = 0;
+    if (!reste->n || champ_tar(tar, ".PKGINFO", &meta)) goto fin;
+    meta.d[meta.n] = 0;
+    char *suite, *empreinte = NULL;
+    memset(info, 0, sizeof *info);
+    for (char *l = strtok_r((char *)meta.d, "\n", &suite); l; l = strtok_r(NULL, "\n", &suite)) {
+        if (!strncmp(l, "pkgname = ", 10)) {
+            if (strlen(l + 10) >= sizeof info->nom) goto fin;
+            strcpy(info->nom, l + 10);
+        } else if (!strncmp(l, "pkgver = ", 9)) {
+            if (strlen(l + 9) >= sizeof info->version) goto fin;
+            strcpy(info->version, l + 9);
+        } else if (!strncmp(l, "depend = ", 9)) {
+            size_t n = strlen(info->depend);
+            if (n + strlen(l + 9) + 2 <= sizeof info->depend) {
+                strcpy(info->depend + n, l + 9); strcat(info->depend, " ");
+            }
+        } else if (!strncmp(l, "datahash = ", 11)) empreinte = l + 11;
+    }
+    if (!nom_sur(info->nom) || !*info->version || !empreinte || strlen(empreinte) != 64) goto fin;
+    if (attendu && (strcmp(info->nom, attendu->nom) || strcmp(info->version, attendu->ver))) goto fin;
+    uint8_t empreinte_bin[32]; char hex[65];
+    apk_sha256(reste->d, reste->n, empreinte_bin);
+    for (int i = 0; i < 32; i++) snprintf(hex + i * 2, 3, "%02x", empreinte_bin[i]);
+    ok = !strcmp(hex, empreinte);
+fin:
+    free(tar.d);
+    return ok ? 0 : -1;
+}
+
+static int chemin_sur(const char *c) {
+    if (!*c || strpbrk(c, "\r\n")) return 0;
+    for (;;) {
+        size_t n = strcspn(c, "/");
+        if (!n || (n == 1 && *c == '.') || (n == 2 && !strncmp(c, "..", 2))) return 0;
+        if (!c[n]) return 1;
+        c += n + 1;
     }
 }
 
-static int chemin_sur(const char *c) { return c[0] && c[0] != '/' && !strstr(c, "../") && strncmp(c, "..", 2); }
-
 /* Installe depuis un .apk en memoire. */
-static int installe_apk(const char *fichier, const tampon *brut, const char *somme_attendue) {
-    segment seg[8]; int ns = 0; tampon tar;
-    if (gunzip_multi(brut->d, brut->n, &tar, seg, &ns) || ns < 2) { fprintf(stderr, "bopkg: archive illisible\n"); return -1; }
-    if (somme_attendue && *somme_attendue) {
-        sha1_t s; uint8_t h[20]; char b[64];
-        sha1_init(&s); sha1_add(&s, brut->d + seg[1].debut, seg[1].fin - seg[1].debut); sha1_fin(&s, h);
-        b64(h, 20, b);
-        char voulu[64]; snprintf(voulu, sizeof voulu, "%s", somme_attendue + 2);
-        if (strncmp(somme_attendue, "Q1", 2) || strcmp(b, voulu)) { fprintf(stderr, "bopkg: SOMME_INCORRECTE %s\n", fichier); return -1; }
+static int installe_apk(const char *fichier, tampon brut, const entree *attendu) {
+    info_t info;
+    if (verifie_apk(&brut, attendu, &info)) {
+        fprintf(stderr, "bopkg: AUTHENTIFICATION_REFUSEE %s\n", fichier); return -1;
     }
-    info_t info = {0}; char manif[1024], infop[1024];
-    FILE *mf = NULL;
+    tampon tar;
+    if (membre(&brut, &tar, 512 * MIO)) return -1;
+    if (brut.n) { free(tar.d); return -1; }
+    char manif[1024], infop[1024];
+    mkdirs(etat, 0755);
+    snprintf(manif, sizeof manif, "%s/%s.files", etat, info.nom);
+    snprintf(infop, sizeof infop, "%s/%s.info", etat, info.nom);
+    FILE *mf = fopen(manif, "w");
+    if (!mf) { free(tar.d); return -1; }
     size_t o = 0; int ok = 1, nfic = 0;
     struct { char dest[1400], cible[400], nom[512]; } *liens = calloc(256, sizeof *liens); int nl = 0;
+    if (!liens) { fclose(mf); free(tar.d); return -1; }
     while (o + 512 <= tar.n) {
         const char *h = (const char *)tar.d + o;
         if (!h[0]) break;
         char nom[512]; size_t pl = strnlen(h + 345, 155);
         if (pl) snprintf(nom, sizeof nom, "%.*s/%.100s", (int)pl, h + 345, h); else snprintf(nom, sizeof nom, "%.100s", h);
-        uint64_t taille = octal(h + 124, 12); mode_t mode = octal(h + 100, 8) & 07777; char type = h[156];
+        uint64_t taille = octal(h + 124, 12); mode_t mode = octal(h + 100, 8) & 0777; char type = h[156];
         const uint8_t *data = tar.d + o + 512;
         o += 512 + ((taille + 511) & ~511ULL);
+        if (o > tar.n) { ok = 0; break; }
         if (type == 'x' || type == 'g') continue;
-        if (!strcmp(nom, ".PKGINFO")) {
-            char *t = malloc(taille + 1); memcpy(t, data, taille); t[taille] = 0; lit_pkginfo(t, &info); free(t);
-            if (!info.nom[0]) { fprintf(stderr, "bopkg: .PKGINFO sans nom\n"); return -1; }
-            mkdirs(etat, 0755);
-            snprintf(manif, sizeof manif, "%s/%s.files", etat, info.nom);
-            snprintf(infop, sizeof infop, "%s/%s.info", etat, info.nom);
-            mf = fopen(manif, "w");
-            continue;
-        }
-        if (nom[0] == '.') continue;                  /* .SIGN.*, .post-install... */
-        if (!mf) { fprintf(stderr, "bopkg: donnees avant .PKGINFO\n"); return -1; }
+        if (nom[0] == '.') continue;
         size_t ln = strlen(nom); while (ln && nom[ln - 1] == '/') nom[--ln] = 0;
         if (!chemin_sur(nom)) { fprintf(stderr, "bopkg: chemin refuse %s\n", nom); ok = 0; continue; }
         char dest[1400]; snprintf(dest, sizeof dest, "%s/%s", racine, nom);
@@ -233,6 +330,7 @@ static int installe_apk(const char *fichier, const tampon *brut, const char *som
         }
         if (type == '1') {                                  /* lien dur : copie */
             char cible[1400]; snprintf(cible, sizeof cible, "%s/%.100s", racine, h + 157);
+            if (!chemin_sur(cible + strlen(racine) + 1)) { ok = 0; continue; }
             tampon c; if (lit_fichier(cible, &c) == 0) { ecrit_fichier(dest, c.d, c.n, mode ? mode : 0644); free(c.d); fprintf(mf, "%s\n", nom); nfic++; }
             continue;
         }
@@ -249,15 +347,15 @@ static int installe_apk(const char *fichier, const tampon *brut, const char *som
             else { char dir[1400]; snprintf(dir, sizeof dir, "%s", liens[k].dest); char *sl = strrchr(dir, '/'); if (sl) *sl = 0; snprintf(src, sizeof src, "%s/%s", dir, liens[k].cible); }
             tampon c; struct stat st;
             if (stat(src, &st) == 0 && S_ISREG(st.st_mode) && lit_fichier(src, &c) == 0) {
-                ecrit_fichier(liens[k].dest, c.d, c.n, st.st_mode & 07777 ? st.st_mode & 07777 : 0644); free(c.d);
+                ecrit_fichier(liens[k].dest, c.d, c.n, st.st_mode & 0777 ? st.st_mode & 0777 : 0644); free(c.d);
                 if (mf) { fprintf(mf, "%s\n", liens[k].nom); nfic++; }
                 liens[k].dest[0] = 0;
             }
         }
     for (int k = 0; k < nl; k++) if (liens[k].dest[0]) { fprintf(stderr, "bopkg: lien sans cible %s -> %s\n", liens[k].nom, liens[k].cible); }
     free(liens);
-    if (mf) fclose(mf);
-    if (!info.nom[0]) { fprintf(stderr, "bopkg: pas de .PKGINFO\n"); return -1; }
+    if (ferror(mf)) ok = 0;
+    if (fclose(mf)) ok = 0;
     FILE *fi = fopen(infop, "w"); if (fi) { fprintf(fi, "version=%s\ndepend=%s\n", info.version, info.depend); fclose(fi); }
     printf("BOPKG_INSTALLE %s %s fichiers=%d%s\n", info.nom, info.version, nfic, ok ? "" : " AVEC_ERREURS");
     free(tar.d);
@@ -265,18 +363,21 @@ static int installe_apk(const char *fichier, const tampon *brut, const char *som
 }
 
 /* ---- index ---- */
-typedef struct { char *nom, *ver, *somme, *depend, *fournit; int depot; } entree;
 static entree *idx; static int nidx;
 
 static int charge_index(void) {
     idx = calloc(MAXPAQ, sizeof *idx); nidx = 0;
+    if (!idx) return -1;
     for (int r = 0; r < nmiroirs; r++) {
         char chemin[1024]; snprintf(chemin, sizeof chemin, "%s/APKINDEX.%d", etat, r);
-        tampon t; if (lit_fichier(chemin, &t)) { fprintf(stderr, "bopkg: index absent, lancer `bopkg update`\n"); return -1; }
+        tampon brut, t; if (lit_fichier(chemin, &brut)) { fprintf(stderr, "bopkg: index absent, lancer `bopkg update`\n"); return -1; }
+        int rc = index_signe(brut, &t);
+        free(brut.d);
+        if (rc) { fprintf(stderr, "bopkg: INDEX_REFUSE depot=%d, lancer bopkg update\n", r); return -1; }
         entree cur; memset(&cur, 0, sizeof cur); cur.depot = r;
         for (char *l = (char *)t.d; *l;) {
             char *e = strchr(l, '\n'); if (e) *e = 0;
-            if (!*l) { if (cur.nom && nidx < MAXPAQ) idx[nidx++] = cur; memset(&cur, 0, sizeof cur); cur.depot = r; }
+            if (!*l) { if (cur.nom && nidx < MAXPAQ && nom_sur(cur.nom) && nom_sur(cur.ver) && cur.somme) idx[nidx++] = cur; memset(&cur, 0, sizeof cur); cur.depot = r; }
             else if (!strncmp(l, "P:", 2)) cur.nom = strdup(l + 2);
             else if (!strncmp(l, "V:", 2)) cur.ver = strdup(l + 2);
             else if (!strncmp(l, "C:", 2)) cur.somme = strdup(l + 2);
@@ -337,28 +438,36 @@ static int cmd_update(void) {
     for (int r = 0; r < nmiroirs; r++) {
         char url[1024]; snprintf(url, sizeof url, "%s/APKINDEX.tar.gz", miroirs[r]);
         tampon t; if (http_get(url, &t)) return 1;
-        tampon tar; segment seg[8]; int ns;
-        if (gunzip_multi(t.d, t.n, &tar, seg, &ns)) { fprintf(stderr, "bopkg: index illisible\n"); return 1; }
-        int trouve_ = 0;
-        for (size_t o = 0; o + 512 <= tar.n;) {
-            const char *h = (const char *)tar.d + o; if (!h[0]) break;
-            uint64_t taille = octal(h + 124, 12);
-            if (!strcmp(h, "APKINDEX")) { mkdirs(etat, 0755); char c[1024]; snprintf(c, sizeof c, "%s/APKINDEX.%d", etat, r); ecrit_fichier(c, tar.d + o + 512, taille, 0644); printf("BOPKG_INDEX depot=%d octets=%lu\n", r, (unsigned long)taille); trouve_ = 1; break; }
-            o += 512 + ((taille + 511) & ~511ULL);
-        }
-        free(t.d); free(tar.d);
-        if (!trouve_) { fprintf(stderr, "bopkg: APKINDEX absent de l'archive\n"); return 1; }
+        tampon texte;
+        if (index_signe(t, &texte)) { fprintf(stderr, "bopkg: INDEX_REFUSE depot=%d\n", r); free(t.d); return 1; }
+        mkdirs(etat, 0755);
+        char c[1024]; snprintf(c, sizeof c, "%s/APKINDEX.%d", etat, r);
+        int rc = ecrit_fichier(c, t.d, t.n, 0644);
+        free(t.d); free(texte.d);
+        if (rc) return 1;
+        printf("BOPKG_INDEX depot=%d octets=%zu signature=OK\n", r, texte.n);
     }
     return 0;
 }
 
 static int telecharge(const entree *e) {
     char fic[1024]; chemin_apk(e, fic, sizeof fic);
-    if (access(fic, F_OK) == 0) return 0;
+    tampon t; info_t info;
+    if (lit_fichier(fic, &t) == 0) {
+        tampon reste = t;
+        int rc = verifie_apk(&reste, e, &info);
+        free(t.d);
+        if (!rc) return 0;
+        fprintf(stderr, "bopkg: CACHE_REFUSE %s\n", fic);
+    }
     char url[1400]; snprintf(url, sizeof url, "%s/%s-%s.apk", miroirs[e->depot], e->nom, e->ver);
-    tampon t; if (http_get(url, &t)) return -1;
+    if (http_get(url, &t)) return -1;
+    tampon reste = t;
+    if (verifie_apk(&reste, e, &info)) {
+        fprintf(stderr, "bopkg: AUTHENTIFICATION_REFUSEE %s\n", fic); free(t.d); return -1;
+    }
     { char dd[1100]; snprintf(dd, sizeof dd, "%s/dependances", telechargements); mkdirs(dd, 0755); }
-    if (ecrit_fichier(fic, t.d, t.n, 0644)) return -1;
+    if (ecrit_fichier(fic, t.d, t.n, 0644)) { free(t.d); return -1; }
     printf("BOPKG_TELECHARGE %s octets=%zu\n", fic, t.n); free(t.d); return 0;
 }
 
@@ -404,8 +513,9 @@ static int cmd_get_ou_install(const char *nom, int installer) {
         if (installe_deja(e->nom)) continue;
         char fic[1024]; chemin_apk(e, fic, sizeof fic);
         tampon t; if (lit_fichier(fic, &t)) return 1;
-        if (installe_apk(fic, &t, e->somme ? e->somme : "")) return 1;
+        int rc = installe_apk(fic, t, e);
         free(t.d);
+        if (rc) return 1;
     }
     declencheur_polices();
     return 0;
@@ -415,7 +525,17 @@ static int cmd_remove(const char *nom) {
     char man[1024]; snprintf(man, sizeof man, "%s/%s.files", etat, nom);
     FILE *f = fopen(man, "r"); if (!f) { fprintf(stderr, "bopkg: %s n'est pas installe\n", nom); return 1; }
     char (*l)[512] = malloc(65536 * sizeof *l); int n = 0;
-    while (n < 65536 && fgets(l[n], 512, f)) { l[n][strcspn(l[n], "\n")] = 0; n++; }
+    if (!l) { fclose(f); return 1; }
+    while (n < 65536 && fgets(l[n], 512, f)) {
+        char *fin = strchr(l[n], '\n');
+        if (fin) *fin = 0;
+        if (!fin || !chemin_sur(l[n])) {
+            fprintf(stderr, "bopkg: MANIFESTE_REFUSE %s\n", nom);
+            fclose(f); free(l); return 1;
+        }
+        n++;
+    }
+    if (ferror(f) || (n == 65536 && fgetc(f) != EOF)) { fclose(f); free(l); return 1; }
     fclose(f);
     int ret = 0, sup = 0;
     for (int i = n - 1; i >= 0; i--) {
@@ -449,7 +569,14 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "update")) return cmd_update();
     if (!strcmp(argv[1], "get") && argc > 2) return cmd_get_ou_install(argv[2], 0);
     if (!strcmp(argv[1], "install") && argc > 2) return cmd_get_ou_install(argv[2], 1);
-    if (!strcmp(argv[1], "install-file") && argc > 2) { tampon t; if (lit_fichier(argv[2], &t)) { perror(argv[2]); return 1; } return installe_apk(argv[2], &t, NULL) ? 1 : 0; }
+    if (!strcmp(argv[1], "install-file") && argc > 2) {
+        tampon t;
+        if (lit_fichier(argv[2], &t)) { perror(argv[2]); return 1; }
+        int rc = installe_apk(argv[2], t, NULL);
+        free(t.d);
+        return rc ? 1 : 0;
+    }
+    if (argc > 2 && !nom_sur(argv[2])) return 2;
     if (!strcmp(argv[1], "remove") && argc > 2) return cmd_remove(argv[2]);
     if (!strcmp(argv[1], "list")) return cmd_list();
     if (!strcmp(argv[1], "files") && argc > 2) { char c[1024]; snprintf(c, sizeof c, "%s/%s.files", etat, argv[2]); tampon t; if (lit_fichier(c, &t)) return 1; fwrite(t.d, 1, t.n, stdout); return 0; }
