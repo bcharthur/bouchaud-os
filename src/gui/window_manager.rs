@@ -3131,7 +3131,14 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
 /// du protocole GUI dans une fenetre standard (`BO_AUTOSTART_APP=/chemin`).
 fn lance_application(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, chemin: &str) {
     let titre = chemin.rsplit('/').next().unwrap_or(chemin);
-    lance_application_zone(wins, cwd, degats, chemin, titre, (640, 400));
+    // Les dialogues de premier lancement de l'IDE depassent 640 x 400.
+    let zone = if chemin == CHEMIN_XBRIDGE {
+        let (w, h) = window::zone_maximale();
+        (w.min(1280) as i32, h.min(900) as i32)
+    } else {
+        (640, 400)
+    };
+    lance_application_zone(wins, cwd, degats, chemin, titre, zone);
 }
 
 fn lance_application_zone(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, chemin: &str,

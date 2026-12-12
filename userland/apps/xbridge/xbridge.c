@@ -223,6 +223,7 @@ static void arrete(void)
 }
 
 static uint32_t boutons_prec;
+static int configure;
 static int pompe(void)
 {
     static uint8_t rx[8192];
@@ -238,7 +239,12 @@ static int pompe(void)
         if (len > sizeof rx - 16) { plein = 0; return 0; }
         if (o + 16 + len > plein) break;
         if (genre == BO_GUI_CLOSE) { fprintf(stderr, "XBRIDGE_FERMEE\n"); arrete(); _exit(0); }
-        if (genre == BO_GUI_KEY && len >= 20 && get32(c + 16)) fprintf(stderr, "XBRIDGE_TOUCHE code=%u unicode=%u mods=%u\n", get32(c + 4), get32(c + 12), get32(c + 8));
+        /* Xvfb fixe sa geometrie au lancement. Utiliser la zone visible
+           initiale, sans confondre allocation maximale et taille utile. */
+        if (genre == BO_GUI_CONFIGURE && len >= 16 && !pid_x) {
+            uint32_t w = get32(c + 4), h = get32(c + 8);
+            if (w >= 4 && w <= aw && h && h <= ah) { vw = w & ~3u; vh = h; configure = 1; }
+        }
         if (genre == BO_GUI_KEY && len >= 20 && get32(c + 16)) clavier(get32(c + 4), get32(c + 12), get32(c + 8));
         if (genre == BO_GUI_POINTER && len >= 16) {
             int x = (int32_t)get32(c + 4), y = (int32_t)get32(c + 8);
@@ -288,7 +294,9 @@ int main(void)
     snprintf(titre, sizeof titre, "%.*s", (int)strcspn(nom, " "), nom);
     envoie(BO_GUI_TITLE, titre, (uint32_t)strlen(titre));
     struct pollfd f = { gui_fd, POLLIN, 0 };
-    if (poll(&f, 1, 200) > 0) pompe();
+    /* Surface et Configure peuvent arriver dans deux lectures distinctes. */
+    for (int i = 0; i < 10 && !configure; i++)
+        if (poll(&f, 1, 50) > 0 && (f.revents & POLLIN)) pompe();
 
     mkdir("/tmp", 0777); mkdir("/tmp/.X11-unix", 01777); mkdir("/tmp/xfb", 0777);
     char geo[32]; snprintf(geo, sizeof geo, "%ux%ux24", vw & ~3u, vh);
