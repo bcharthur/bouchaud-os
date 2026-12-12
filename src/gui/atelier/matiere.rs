@@ -207,9 +207,9 @@ pub fn plaque_verre(cadre: Rect, rayon: u32, opacite: u8) {
     filet(cadre, rayon, p.filet, p.filet_opacite);
 }
 
-// BOUCHAUD_WACOS_VERRE_V1
+// BOUCHAUD_VISUELS_VERRE_V1
 //
-// Portage de `rust-teste/comum/src/vidro.rs::borda` de WacOS (renzyxx), verre
+// Portage de `rust-teste/comum/src/vidro.rs::borda` de BouchaudVisuels (l auteur), verre
 // « clair » en apparence sombre : un fil blanc faible tout autour (0,24), un
 // eclat sur le coin haut gauche et un plus faible sur le coin oppose, chacun
 // en degrade (1 a 0, 0,28 a 45 %, 0 au bout), sur deux anneaux d'un pixel
@@ -226,8 +226,8 @@ fn degrade_eclat(t: f32) -> f32 {
     else { 0.0 }
 }
 
-/// Le contour du verre WacOS sur la plaque `cadre`.
-pub fn lisere_wacos(cadre: Rect, rayon: u32) {
+/// Le contour du verre BouchaudVisuels sur la plaque `cadre`.
+pub fn lisere_visuels(cadre: Rect, rayon: u32) {
     if cadre.width < 4 || cadre.height < 4 {
         return;
     }
@@ -257,20 +257,20 @@ pub fn lisere_wacos(cadre: Rect, rayon: u32) {
     }
 }
 
-/// La plaque du Dock : flou, ombre, teinte et contour de WacOS.
+/// La plaque du Dock : flou, ombre, teinte et contour de BouchaudVisuels.
 pub fn plaque_dock(cadre: Rect, rayon: u32) {
     let p = super::reglages::palette();
     flou_arriere(cadre, rayon, 12);
     ombre_douce(cadre, rayon, 8, p.ombre_flottant);
     pave(cadre, rayon, p.verre, p.verre_dock);
-    lisere_wacos(cadre, rayon);
+    lisere_visuels(cadre, rayon);
 }
 
-/// BOUCHAUD_WACOS_BARRE_V1 : la barre du haut Tahoe de WacOS
+/// BOUCHAUD_VISUELS_BARRE_V1 : la barre du haut Tahoe de BouchaudVisuels
 /// (`shell/src/menubar.rs`) -- un voile presque transparent sur le fond
 /// floute (0,06 0,06 0,07 a 18 % x 0,35 en sombre, blanc 26 % x 0,35 en
 /// clair) et un seul fil clair en bas (8 % ou 18 %).
-pub fn barre_wacos(largeur: usize, hauteur: usize) {
+pub fn barre_visuels(largeur: usize, hauteur: usize) {
     let sombre = super::reglages::apparence() == super::theme::Apparence::Sombre;
     let (voile, a, fil) = if sombre { (0x0f0f12, 16, 20) } else { (0xffffff, 23, 46) };
     flou_arriere(Rect::new(0, 0, largeur as u32, hauteur as u32), 0, 6);
@@ -280,10 +280,10 @@ pub fn barre_wacos(largeur: usize, hauteur: usize) {
     fb::blend_rect_rgb(0, hauteur.saturating_sub(1), largeur, 0xffffff, fil);
 }
 
-/// L'element ouvert de la barre : la capsule de verre de WacOS, en retrait de
+/// L'element ouvert de la barre : la capsule de verre de BouchaudVisuels, en retrait de
 /// 2 px en haut et en bas (blanc 24 % et contour 18 % en sombre, 55 % et 45 %
 /// en clair).
-pub fn capsule_wacos(x: i32, largeur: i32, hauteur_barre: usize) {
+pub fn capsule_visuels(x: i32, largeur: i32, hauteur_barre: usize) {
     let sombre = super::reglages::apparence() == super::theme::Apparence::Sombre;
     let (fond, contour) = if sombre { (61, 46) } else { (140, 115) };
     let h = (hauteur_barre as u32).saturating_sub(4);

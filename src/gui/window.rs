@@ -19,7 +19,7 @@ use alloc::vec::Vec;
 pub(crate) const BAR_H: usize = 30;        // hauteur de la barre du haut
 
 /// Bande du bas reservee au dock Atelier : dock, marge et ombre.
-/// BOUCHAUD_WACOS_BUREAU_V1 : titre central et raccourcis de l'ancien bureau.
+/// BOUCHAUD_VISUELS_BUREAU_V1 : titre central et raccourcis de l'ancien bureau.
 pub(crate) const RACCOURCIS_BUREAU: bool = false;
 pub(crate) const DOCK_H: usize = crate::gui::atelier::dock::HAUTEUR_ZONE as usize;
 
@@ -358,7 +358,7 @@ pub(crate) fn menu_rect() -> Rect {
             height() as i32, crate::gui::atelier::recherche::MAX_RESULTATS);
         return Rect { x: p.x, y: p.y, w: p.w, h: p.h };
     }
-    // BOUCHAUD_WACOS_LANCEUR_V1 : ouvert depuis le Dock, le menu est le
+    // BOUCHAUD_VISUELS_LANCEUR_V1 : ouvert depuis le Dock, le menu est le
     // lanceur plein ecran ; depuis la marque, la liste sous la barre.
     if lanceur() {
         // Le flou descend jusqu'en bas, derriere le Dock ; la grille, elle,

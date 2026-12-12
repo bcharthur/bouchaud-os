@@ -166,7 +166,7 @@ inline constexpr int page_origin_y() { return toolbar_height + onglets_hauteur; 
 
 // Couleurs XRGB8888 (l'octet de poids fort est ignore par le compositeur).
 //
-// BOUCHAUD_CHROME_WACOS_V1 : la palette sombre de WacOS, celle de la fenetre
+// BOUCHAUD_CHROME_VISUELS_V1 : la palette sombre de BouchaudVisuels, celle de la fenetre
 // Reglages -- barre d'outils, capsules de verre, champ d'adresse en pilule.
 inline constexpr u32 color_toolbar = 0x00'2b'2a'2e;
 inline constexpr u32 color_toolbar_edge = 0x00'16'15'18;

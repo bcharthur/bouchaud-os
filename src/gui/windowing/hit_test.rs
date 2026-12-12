@@ -1,8 +1,8 @@
 use super::{Point, Rect, WindowId};
 
 pub const TITLEBAR_HEIGHT: u32 = 32;
-/// BOUCHAUD_WACOS_FEUX_V1 : trois boutons a GAUCHE -- fermer, reduire,
-/// agrandir. WacOS, theme Tahoe (`janelas/src/mj1.rs::lights_layout`) : centres
+/// BOUCHAUD_VISUELS_FEUX_V1 : trois boutons a GAUCHE -- fermer, reduire,
+/// agrandir. BouchaudVisuels, theme Tahoe (`janelas/src/mj1.rs::lights_layout`) : centres
 /// a 16, 39 et 62 px, rayon 7.
 pub const WINDOW_BUTTON_WIDTH: u32 = 23;
 /// Retrait de la premiere case : son centre tombe a 16 px du bord.

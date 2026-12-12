@@ -75,7 +75,7 @@ pub enum Nature {
     /// BOUCHAUD_ATELIER2_REBOND_V1 : l'icone d'une application lancee depuis
     /// le dock saute deux fois (un grand bond, un petit), dans sa bande.
     Rebond,
-    /// Effet « genie » de WacOS : la fenetre s'ecoule en entonnoir vers sa
+    /// Effet « genie » de BouchaudVisuels : la fenetre s'ecoule en entonnoir vers sa
     /// place dans le dock.
     Reduction,
     /// Le meme entonnoir a l'envers : la fenetre ressort du dock.

@@ -145,23 +145,23 @@ const MOIS_LONGS: [&str; 12] = ["JANVIER", "F\u{c9}VRIER", "MARS", "AVRIL", "MAI
 /// Bornes du widget : peintre, calque et degats, une seule definition. Elles
 /// majorent ce qu'il peint, ombre comprise.
 pub(crate) fn widget_rect() -> (usize, usize, usize, usize) {
-    if crate::gui::wacos_widgets::prets() {
-        use crate::gui::wacos_widgets::{HAUTEUR, LARGEUR};
+    if crate::gui::visuels_widgets::prets() {
+        use crate::gui::visuels_widgets::{HAUTEUR, LARGEUR};
         return (fb::width().saturating_sub(LARGEUR + WIDGET_MARGE), BAR_H + WIDGET_MARGE, LARGEUR, HAUTEUR);
     }
     let x = fb::width().saturating_sub(WIDGET_L + WIDGET_MARGE);
     (x.saturating_sub(10), BAR_H + WIDGET_MARGE - 2, WIDGET_L + 20, WIDGET_H + 20)
 }
 
-/// BOUCHAUD_WACOS_WIDGETS_V1 : les deux petits widgets du bureau WacOS
+/// BOUCHAUD_VISUELS_WIDGETS_V1 : les deux petits widgets du bureau BouchaudVisuels
 /// (`shell/src/widgets.rs`) -- horloge a aiguilles et calendrier du mois, a
 /// l'heure et a la date reelles de la machine.
 pub(crate) fn draw_widget() {
     use crate::gui::atelier::matiere;
     use crate::gui::windowing::Rect;
-    if crate::gui::wacos_widgets::prets() {
+    if crate::gui::visuels_widgets::prets() {
         let (x, y, _, _) = widget_rect();
-        crate::gui::wacos_widgets::dessine(x, y);
+        crate::gui::visuels_widgets::dessine(x, y);
         return;
     }
     let dt = rtc::maintenant_lisse();
@@ -468,14 +468,14 @@ fn draw_topbar(centre_ouvert: bool, survol_bouton: bool, wins: &[Win], menu_barr
     survol_marque: bool) {
     use crate::gui::atelier::jetons as j;
     let p = crate::gui::atelier::reglages::palette();
-    crate::gui::atelier::matiere::barre_wacos(fb::width(), BAR_H);
+    crate::gui::atelier::matiere::barre_visuels(fb::width(), BAR_H);
     let corps = j::CORPS_BARRE;
     let ligne = ligne_texte_barre(0);
 
     // La marque, bouton du menu Applications.
     let marque = bouton_marque();
     if menu_barre || survol_marque {
-        crate::gui::atelier::matiere::capsule_wacos(marque.x, marque.w, BAR_H);
+        crate::gui::atelier::matiere::capsule_visuels(marque.x, marque.w, BAR_H);
     }
     dessine_marque((marque.x + (marque.w - COTE_MARQUE as i32) / 2) as usize,
         (BAR_H - COTE_MARQUE) / 2);
@@ -487,7 +487,7 @@ fn draw_topbar(centre_ouvert: bool, survol_bouton: bool, wins: &[Win], menu_barr
     x += fb::text_width(nom, corps, true) + 14;
     if let Some(b) = bouton_menu_fenetre(wins) {
         if window::menu_fenetre().is_some() {
-            crate::gui::atelier::matiere::capsule_wacos(b.x, b.w, BAR_H);
+            crate::gui::atelier::matiere::capsule_visuels(b.x, b.w, BAR_H);
         }
         fb::draw_text_prop((b.x + 8) as usize, ligne, "Fenêtre", p.encre, corps, false);
         x = (b.x + b.w) as usize + 12;
@@ -498,7 +498,7 @@ fn draw_topbar(centre_ouvert: bool, survol_bouton: bool, wins: &[Win], menu_barr
     // prend sa largeur reelle et le suivant commence ou il s'arrete.
     let bouton = bouton_centre();
     if centre_ouvert || survol_bouton {
-        crate::gui::atelier::matiere::capsule_wacos(bouton.x, bouton.w, BAR_H);
+        crate::gui::atelier::matiere::capsule_visuels(bouton.x, bouton.w, BAR_H);
     }
     let mut droite = (bouton.x + bouton.w) as usize - crate::gui::atelier::centre::BOUTON_REMBOURRAGE as usize;
     let horloge = texte_horloge();
@@ -511,7 +511,7 @@ fn draw_topbar(centre_ouvert: bool, survol_bouton: bool, wins: &[Win], menu_barr
     dessine_reseau(droite, ligne);
     let r = bouton_recherche();
     if window::recherche_ouverte() {
-        crate::gui::atelier::matiere::capsule_wacos(r.x, r.w, BAR_H);
+        crate::gui::atelier::matiere::capsule_visuels(r.x, r.w, BAR_H);
     }
     loupe(r.x + r.w / 2 - 2, BAR_H as i32 / 2 - 2, 6, p.encre);
     droite = r.x.max(0) as usize;
@@ -781,7 +781,7 @@ pub fn largeur_reseau() -> usize {
     fb::text_width(&libelle, CORPS_BARRE - 1.0, false) + GLYPHE_BARRE + ECART_LIBELLE
 }
 
-/// BOUCHAUD_WACOS_BARRE_DISCRETE_V1 : un lien qui marche se dit par son seul
+/// BOUCHAUD_VISUELS_BARRE_DISCRETE_V1 : un lien qui marche se dit par son seul
 /// glyphe (nom, adresse et debit sont dans le centre de controle) ; une panne
 /// se dit en toutes lettres.
 fn libelle_barre(etat: EtatReseau) -> String {
@@ -821,7 +821,7 @@ fn texte_centre(boite: crate::gui::atelier::dock::Boite, y: i32, texte: &str, co
         couleur, corps, true);
 }
 
-/// Peint le centre de controle (BOUCHAUD_WACOS_CENTRE_V1). Le survol vient de
+/// Peint le centre de controle (BOUCHAUD_VISUELS_CENTRE_V1). Le survol vient de
 /// `centre::action_sous`, la meme fonction que le clic et l'invalidation.
 pub(crate) fn draw_centre(mx: i32, my: i32) {
     use crate::gui::atelier::{assets as a, centre as c, jetons as j, matiere};
@@ -1234,7 +1234,7 @@ fn draw_window_controls(outer: crate::gui::windowing::Rect,
         (close_button_rect(outer, WINDOW_CHROME), HitRegion::Close, t::FEU_ROUGE),
         (minimize_button_rect(outer, WINDOW_CHROME), HitRegion::Minimize, t::FEU_JAUNE),
         (maximize_button_rect(outer, WINDOW_CHROME), HitRegion::Maximize, t::FEU_VERT)];
-    // BOUCHAUD_WACOS_FEUX_V1 : portage de `janelas/src/mj1.rs` (theme Tahoe) --
+    // BOUCHAUD_VISUELS_FEUX_V1 : portage de `janelas/src/mj1.rs` (theme Tahoe) --
     // disque de 14 px, cerclage noir a 12 %, symbole noir a 55 % au survol,
     // fleches diagonales pour l'agrandissement. Fenetre inactive en apparence
     // sombre : blanc a 22 % ; claire : noir a 18 %.
@@ -1699,7 +1699,7 @@ pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
             }
         };
         if ouvertes > 0 {
-            // Un point rond sous l'icone, comme dans WacOS ; plus pale quand
+            // Un point rond sous l'icone, comme dans BouchaudVisuels ; plus pale quand
             // toutes les fenetres sont rangees.
             let _ = active;
             let (largeur, couleur, opacite) = if rangees { (4, p.indicateur, 0x70) }
@@ -1718,7 +1718,7 @@ pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
 /// BOUCHAUD_ATELIER2_MENU_V1 : un panneau de VERRE aux couleurs de
 /// l'apparence, comme le dock et le centre ; ombre douce sur les quatre cotes
 /// (le calque le declare transparent, bornes `disposition::empreinte_fenetre_peinte`).
-/// BOUCHAUD_WACOS_LANCEUR_V1 : le bureau floute, puis la grille des
+/// BOUCHAUD_VISUELS_LANCEUR_V1 : le bureau floute, puis la grille des
 /// applications.
 fn draw_lanceur(mx: i32, my: i32) {
     use crate::gui::atelier::{lanceur, matiere};
@@ -1753,7 +1753,7 @@ fn loupe(cx: i32, cy: i32, r: i32, couleur: u32) {
     }
 }
 
-/// BOUCHAUD_WACOS_RECHERCHE_V1 : la barre Spotlight et ses resultats.
+/// BOUCHAUD_VISUELS_RECHERCHE_V1 : la barre Spotlight et ses resultats.
 fn draw_recherche(mx: i32, my: i32) {
     use crate::gui::atelier::{matiere, recherche as r};
     let p = crate::gui::atelier::reglages::palette();

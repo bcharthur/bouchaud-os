@@ -25,19 +25,18 @@ Vérifié le 11/12/2026 sur le dépôt d'origine des icônes.
 | Fond « Soie » | calculé par `tools/assets/fond-soie.py`, aucune image d'un tiers | oui |
 | Icônes MacTahoe : licence | GPL-3.0 déclarée par le dépôt (`COPYING`) ; ni le README ni la page ne disent « only » ou « or later » | redistribuables avec leur licence et un lien vers leurs sources |
 | Icônes MacTahoe : dessin | le dépôt se présente comme « MacOS Tahoe like » et ne dit rien de l'origine des dessins ni des marques ; le sourire du Finder, la boussole de Safari et le « A » de l'App Store sont des dessins d'Apple | **non établi** : à remplacer par des dessins originaux (au moins Fichiers et Navigateur) avant une diffusion officielle |
-| Code porté de BouchaudVisuels | autorisation déclarée par Arthur Bouchaud, `third_party/wacos/AUTORISATION.md` ; le README de l'auteur ne la mentionne pas en entier | garder une trace écrite de l'accord de l'auteur |
+| Code repris pour BouchaudVisuels | autorisation écrite de son auteur, conservée hors dépôt (voir `third_party/visuels/PROVENANCE.md`) | garder la trace écrite de l'accord |
 
 Écarté :
 - **Papirus / Tela** (GPL-3.0) : style éloigné de la direction BouchaudVisuels.
-- Les jeux `sequoia`, `simbolos`, `menubar`, `extra` et `tahoe-macosicons` de l'archive WacOS : dessins d'Apple ou d'auteurs dont aucune licence n'est établie.
+- Les jeux `sequoia`, `simbolos`, `menubar`, `extra` et `tahoe-macosicons` de l'archive d'origine : dessins d'Apple ou d'auteurs dont aucune licence n'est établie.
 - La photo par défaut d'elementary OS : sa licence individuelle n'est pas documentée dans le dépôt (projet GPL-3.0+, photo probablement Unsplash).
 - Les fonds polygonaux (KDE Altai).
 
 ## Style « Atelier 3 » : inspiration BouchaudVisuels
 
 L'apparence (pastilles de fenêtre à gauche, horloge à droite, gris neutres et
-accent bleu, fond de crépuscule) s'inspire de **BouchaudVisuels**, de **renzyxx**
-(https://github.com/renzyxx/WacOS), avec son autorisation par contrat déclarée
-par Arthur Bouchaud (décembre 2026).
+accent bleu, fond de crépuscule) définit l'identité **BouchaudVisuels**. Le code repris l'est avec l'autorisation
+écrite de son auteur (décembre 2026).
 
-Les images de l'archive WacOS appartenant à Apple ou sans licence établie (icônes, polices, sons, fonds d'écran) ne sont pas reprises. Voir `docs/current/PORTAGE_WACOS.md`.
+Les images de l'archive d'origine appartenant à Apple ou sans licence établie (icônes, polices, sons, fonds d'écran) ne sont pas reprises. Voir `docs/current/PORTAGE_VISUELS.md`.

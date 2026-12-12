@@ -19,7 +19,7 @@
 
 use super::dock::Boite;
 
-// BOUCHAUD_WACOS_CENTRE_V1 : la grille Tahoe de WacOS (`shell/src/central.rs`,
+// BOUCHAUD_VISUELS_CENTRE_V1 : la grille Tahoe de BouchaudVisuels (`shell/src/central.rs`,
 // `T_W`, `T_G`, `T_CAP`) -- des pilules et des ronds de verre poses
 // directement sur le bureau, quatre colonnes.
 

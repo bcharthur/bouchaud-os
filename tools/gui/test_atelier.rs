@@ -1032,10 +1032,10 @@ fn le_badge_distingue_deux_builds() {
     assert_eq!(d, "production \u{b7} sans A/B \u{b7} canal inconnu");
 }
 
-/// BOUCHAUD_WACOS_DOCK_V1 : les proportions et la courbe sont celles de
-/// `shell/src/dock.rs` de WacOS (theme Tahoe), appliquees a `tile = 48`.
+/// BOUCHAUD_VISUELS_DOCK_V1 : les proportions et la courbe sont celles de
+/// `shell/src/dock.rs` de BouchaudVisuels (theme Tahoe), appliquees a `tile = 48`.
 #[test]
-fn le_dock_suit_les_proportions_et_la_courbe_de_wacos() {
+fn le_dock_suit_les_proportions_et_la_courbe_de_visuels() {
     let t = dock::ICONE as f32;
     for (nom, obtenu, facteur) in [
         ("slot", dock::CELLULE, 1.0625), ("pad_x", dock::REMBOURRAGE, 0.125),

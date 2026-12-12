@@ -47,7 +47,7 @@ SHA = révision étudiée (clone local) ; « — » = pas encore cloné ni étud
 | Iced | https://github.com/iced-rs/iced | — | MIT | — | candidat ADAPTER pour Atelier |
 | Zen / Floorp | github.com/zen-browser/desktop, github.com/Floorp-Projects/Floorp | — | MPL-2.0 | — | ergonomie du navigateur (onglets verticaux, espaces) |
 | Aster (navigateur) | https://github.com/aryan-madan/Aster | — | « other » (code fermé) | — | INSPIRATION uniquement |
-| WacOS | https://gitlab.com/renzyx/WacOS | — | « WacOS Source-Available License », explicitement non open source | — | INSPIRATION visuelle uniquement ; aucun code, aucun asset |
+| BouchaudVisuels | https://gitlab.com/renzyx/BouchaudVisuels | — | « BouchaudVisuels Source-Available License », explicitement non open source | — | INSPIRATION visuelle uniquement ; aucun code, aucun asset |
 
 | Haiku | https://github.com/haiku/haiku | — | MIT (très majoritaire) ; exceptions GPL par fichier (glibc…) | — | voir la sélection : HDA, paquets `hpkg`, Installer, Tracker |
 | SerenityOS | https://github.com/SerenityOS/serenity | — | BSD-2-Clause | — | voir la sélection : gestionnaire de fichiers, éditeur |
