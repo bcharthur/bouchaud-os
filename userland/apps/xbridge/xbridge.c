@@ -113,7 +113,7 @@ static void x_fake(uint8_t type, uint8_t detail, int x, int y)
     uint8_t q[36] = { (uint8_t)xtest, 2 };
     put16(q + 2, 9);
     q[4] = type; q[5] = detail;
-    put16(q + 20, (uint16_t)x); put16(q + 22, (uint16_t)y);
+    put16(q + 24, (uint16_t)x); put16(q + 26, (uint16_t)y);
     (void)write(xfd, q, 36);
 }
 
@@ -238,10 +238,13 @@ static int pompe(void)
         if (len > sizeof rx - 16) { plein = 0; return 0; }
         if (o + 16 + len > plein) break;
         if (genre == BO_GUI_CLOSE) { fprintf(stderr, "XBRIDGE_FERMEE\n"); arrete(); _exit(0); }
+        if (genre == BO_GUI_KEY && len >= 20 && get32(c + 16)) fprintf(stderr, "XBRIDGE_TOUCHE code=%u unicode=%u mods=%u\n", get32(c + 4), get32(c + 12), get32(c + 8));
         if (genre == BO_GUI_KEY && len >= 20 && get32(c + 16)) clavier(get32(c + 4), get32(c + 12), get32(c + 8));
         if (genre == BO_GUI_POINTER && len >= 16) {
             int x = (int32_t)get32(c + 4), y = (int32_t)get32(c + 8);
             uint32_t b = get32(c + 12);
+            static int vus;
+            if (vus < 40 && (b != boutons_prec || vus < 6)) { vus++; fprintf(stderr, "XBRIDGE_POINTEUR x=%d y=%d boutons=%u\n", x, y, b); }
             if (x >= 0 && y >= 0) x_fake(6, 0, x, y);
             static const struct { uint32_t bit; uint8_t bouton; } m[] = { {1, 1}, {2, 3}, {4, 2} };
             for (int i = 0; i < 3; i++)
