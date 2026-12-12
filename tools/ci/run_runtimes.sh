@@ -7,11 +7,23 @@
 # aucun gcc) puis execute ; node ; Claude Code (--version).
 #
 #   tools/ci/run_runtimes.sh BOOTIMAGE STAGE [SORTIE]
+# BO_QEMU_KVM=1 pour KVM, sinon TCG. SORTIE doit etre vide.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 BOOT=${1:?BOOTIMAGE} STAGE=${2:?STAGE}
 SORTIE=${3:-target/runtimes}
-rm -rf "$SORTIE"; mkdir -p "$SORTIE/scen"; SORTIE=$(cd "$SORTIE" && pwd); S="$SORTIE/scen"
+[[ -f "$BOOT" && -d "$STAGE" ]] || { echo "BOOTIMAGE ou STAGE absent" >&2; exit 2; }
+[[ ${BO_RT_S:-1500} =~ ^[1-9][0-9]*$ ]] || { echo "BO_RT_S invalide" >&2; exit 2; }
+ACCEL=(-accel tcg)
+if [[ ${BO_QEMU_KVM:-0} == 1 ]]; then ACCEL=(-accel kvm -cpu host); fi
+mkdir -p "$SORTIE"
+SORTIE=$(cd "$SORTIE" && pwd -P)
+if [[ -n $(ls -A "$SORTIE") || "$SORTIE/" == "$(cd "$STAGE" && pwd -P)/"* ]]; then
+  echo "SORTIE doit etre vide et hors du stage : $SORTIE" >&2
+  exit 2
+fi
+S="$SORTIE/scen"
+mkdir "$S"
 cp -a "$STAGE"/. "$S/"
 cat > "$S/Hello.java" <<'JAVA'
 public class Hello {
@@ -37,27 +49,26 @@ GC="-Xshare:off -XX:+UseSerialGC"
   echo '/usr/lib/node/bin/node --jitless /usr/lib/claude-code/cli.js --version'
   echo 'echo RT_FIN'
 } > "$S/autorun"
-(cd tools/userland && IMAGE="$SORTIE/disque.img" ./mkdisk.sh "$S" >/dev/null)
+# L'assemblage du disque peut exceder le tmpfs de l'hote.
+(cd tools/userland && TMPDIR="$SORTIE" IMAGE="$SORTIE/disque.img" ./mkdisk.sh "$S" >/dev/null)
 LOG="$SORTIE/serie.log"; : > "$LOG"
-qemu-system-x86_64 -drive format=raw,file="$BOOT" -drive format=raw,file="$SORTIE/disque.img" \
-  -m ${BO_RT_MEM:-3072} -smp ${BO_RT_SMP:-2} -display none -no-reboot -serial file:"$LOG" &
+echo "RUNTIMES accel=${ACCEL[1]} boot=$(sha256sum "$BOOT" | cut -d' ' -f1) sortie=$SORTIE"
+qemu-system-x86_64 "${ACCEL[@]}" -drive format=raw,snapshot=on,file="$BOOT" -drive format=raw,file="$SORTIE/disque.img" \
+  -m "${BO_RT_MEM:-3072}" -smp "${BO_RT_SMP:-2}" -display none -no-reboot -serial file:"$LOG" &
 QEMU=$!
+arrete_qemu() {
+  kill "$QEMU" 2>/dev/null || true
+  wait "$QEMU" 2>/dev/null || true
+}
+trap arrete_qemu EXIT
 LIMITE=$((SECONDS + ${BO_RT_S:-1500}))
 while kill -0 "$QEMU" 2>/dev/null; do
-  grep -aq 'RT_FIN\|KERNEL PANIC' "$LOG" && { sleep 1; break; }
+  grep -aEq $'(^|] )(\033\\[[0-9;]*m)*RT_FIN\r?$|KERNEL PANIC' "$LOG" && { sleep 1; break; }
   (( SECONDS >= LIMITE )) && break
   sleep 3
 done
-kill "$QEMU" 2>/dev/null || true; wait "$QEMU" 2>/dev/null || true
+arrete_qemu
+trap - EXIT
 P="$SORTIE/serie.propre"; sed 's/\x1b\[[0-9;]*m//g' "$LOG" | tr -d '\r' > "$P"
 grep -aE 'RT_|openjdk version|JAVA_OK|^.*rustc [0-9]|RUST_OK|NODE_OK|Claude Code|error|KERNEL PANIC' "$P" | grep -av 'PERF-RIP\|SMP-TASK' | sed 's/^\[[^]]*\]\[[^]]*\]\[[^]]*\] //' | awk 'NR<=30' || true
-echecs=()
-grep -aq 'KERNEL PANIC' "$P" && echecs+=(panique)
-grep -aq 'openjdk version' "$P" || echecs+=(java_version)
-grep -aq 'JAVA_OK somme=500500' "$P" || echecs+=(java_programme)
-grep -aqE 'rustc 1\.[0-9]+' "$P" || echecs+=(rustc_version)
-grep -aq 'RUST_OK somme=55' "$P" || echecs+=(rust_programme)
-grep -aq 'NODE_OK 42' "$P" || echecs+=(node)
-grep -aqE '[0-9]+\.[0-9]+\.[0-9]+ \(Claude Code\)' "$P" || echecs+=(claude_version)
-if [ ${#echecs[@]} -ne 0 ]; then echo "RUNTIMES_ECHEC ${echecs[*]}"; exit 1; fi
-echo RUNTIMES_OK
+python3 tools/ci/verifie_runtimes.py "$LOG"
