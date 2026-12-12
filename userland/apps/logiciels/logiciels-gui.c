@@ -39,7 +39,7 @@
 #define BO_GUI_CLOSE 0x106u
 enum { T_CAR = 0, T_ENTREE, T_RETOUR, T_TAB, T_HAUT, T_BAS };
 
-#define DOSSIER "/Downloads"
+#define DOSSIER (access("/persist", W_OK) == 0 ? "/persist/Downloads" : "/Downloads")
 #define ETAT "/var/lib/bopkg"
 #define MAXF 64
 
@@ -131,7 +131,7 @@ static void dessine(void)
 {
     boite(0, 0, vw, vh, 0x111827);
     ecrit(&p14, 12, 10, "Logiciels non natifs", 0xe2e8f0, (int)vw - 12);
-    ecrit(&p12, 12, 32, "Telechargements : " DOSSIER, 0x71849d, (int)vw - 12);
+    ecrit(&p12, 12, 32, "Telechargements", 0x71849d, (int)vw - 12);
     for (int i = 0; i < n && i < 12; i++) {
         uint32_t y = 56 + (uint32_t)i * 24;
         if (i == choix) boite(8, y - 2, vw - 16, 22, 0x1c2a3d);
@@ -168,7 +168,7 @@ static void telecharge(const char *nom)
     char *g[] = { "/bin/bopkg", "get", (char *)nom, NULL };
     int rc = lance(g);
     fprintf(stderr, "LOGICIELS_TELECHARGE nom=%s rc=%d\n", nom, rc);
-    snprintf(statut, sizeof statut, rc ? "Echec du telechargement de %s" : "%s telecharge dans " DOSSIER, nom);
+    snprintf(statut, sizeof statut, rc ? "Echec du telechargement de %s" : "%s telecharge", nom);
     scanne();
 }
 

@@ -441,7 +441,7 @@ static int cmd_list(void) {
 int main(int argc, char **argv) {
     racine = getenv("BOPKG_RACINE") ? getenv("BOPKG_RACINE") : "";
     etat = getenv("BOPKG_ETAT") ? getenv("BOPKG_ETAT") : "/var/lib/bopkg";
-    telechargements = getenv("BOPKG_TELECHARGEMENTS") ? getenv("BOPKG_TELECHARGEMENTS") : "/Downloads";
+    telechargements = getenv("BOPKG_TELECHARGEMENTS") ? getenv("BOPKG_TELECHARGEMENTS") : (access("/persist", W_OK) == 0 ? "/persist/Downloads" : "/Downloads");
     char *m = strdup(getenv("BOPKG_MIROIR") ? getenv("BOPKG_MIROIR") :
         "http://dl-cdn.alpinelinux.org/alpine/v3.20/main/x86_64 http://dl-cdn.alpinelinux.org/alpine/v3.20/community/x86_64");
     for (char *t = strtok(m, " "); t && nmiroirs < 8; t = strtok(NULL, " ")) miroirs[nmiroirs++] = t;
