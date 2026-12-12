@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Banc du volume RAM sous KVM. Inspecter le PNG pour juger la fenêtre.
+
+    run_rustrover_volume.py STAGE INDEX MIROIR SORTIE_NEUVE [--alterer]
+
+STAGE contient le chargeur musl du système. INDEX et MIROIR sont les
+sorties de volume_rustrover.py. Les fichiers sources restent en lecture seule.
+"""
+import argparse
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
+from pathlib import Path
+import socket
+import struct
+import subprocess
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def verifie(index, miroir):
+    _, _, taille = struct.unpack(">4sHI", index[:10])
+    if not 1024 <= taille <= (2 << 30) or taille % 512:
+        raise ValueError("taille invalide")
+    if len(index) != 10 + 36 * ((taille + (8 << 20) - 1) // (8 << 20)):
+        raise ValueError("index incomplet")
+    fichiers = {}
+    for n, h in struct.iter_unpack(">I32s", index[10:]):
+        p = miroir / (h.hex() + ".gz")
+        if not 0 < n <= (8 << 20) + 65536 or p.is_symlink() or p.stat().st_size != n:
+            raise ValueError(f"bloc invalide {p.name}")
+        if hashlib.sha256(p.read_bytes()).digest() != h:
+            raise ValueError(f"empreinte incorrecte {p.name}")
+        fichiers["/rr/" + p.name] = p
+    return fichiers
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for nom in ("stage", "index", "miroir", "sortie"):
+        parser.add_argument(nom, type=Path)
+    parser.add_argument("--alterer", action="store_true")
+    args = parser.parse_args()
+    index = args.index.read_bytes()
+    fichiers = verifie(index, args.miroir)
+    out = args.sortie.resolve()
+    out.mkdir()
+
+    class Serveur(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path not in fichiers:
+                return self.send_error(404)
+            data = fichiers[self.path].read_bytes()
+            if args.alterer:
+                data = data[:-1] + bytes([data[-1] ^ 1])
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *_):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Serveur) as serveur:
+        local = out / "kvm.index"
+        local.write_bytes(struct.pack(">4sH", socket.inet_aton("10.0.2.2"),
+                                      serveur.server_port) + index[6:])
+        subprocess.run(["cargo", "bootimage"], cwd=ROOT, check=True,
+                       env=dict(os.environ, BO_RR_INDEX=str(local)))
+        boot = ROOT / "target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin"
+        scen = out / "scen"
+        (scen / "bin").mkdir(parents=True)
+        (scen / "lib").mkdir()
+        chargeur = Path("lib/ld-musl-x86_64.so.1")
+        (scen / chargeur).write_bytes((args.stage / chargeur).read_bytes())
+        (scen / chargeur).chmod(0o755)
+        subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-o",
+                        scen / "bin/xbridge", ROOT / "userland/apps/xbridge/xbridge.c"], check=True)
+        (scen / "autorun").write_text("console-async off\nifup\nrustrover\ndesktop\n")
+        disque = out / "hdb.img"
+        subprocess.run([ROOT / "tools/userland/mkdisk.sh", scen], check=True,
+                       env=dict(os.environ, TMPDIR=str(out), IMAGE=str(disque)))
+        threading.Thread(target=serveur.serve_forever, daemon=True).start()
+        serie = out / "serie.log"
+        with subprocess.Popen([
+            "qemu-system-x86_64", "-accel", "kvm", "-cpu", "host", "-smp", "2",
+            "-m", "9216", "-display", "none", "-nic", "user,model=e1000", "-no-reboot",
+            "-monitor", "unix:mon.sock,server=on,wait=off", "-serial", "file:serie.log",
+            "-drive", f"format=raw,snapshot=on,file={boot}",
+            "-drive", f"format=raw,file={disque}"], cwd=out) as vm:
+            try:
+                attend = None
+                fin = time.monotonic() + (60 if args.alterer else 900)
+                with serie.open("a+b") as trace:
+                    trace.seek(0)
+                    while vm.poll() is None and time.monotonic() < fin:
+                        for ligne in trace:
+                            if any(s in ligne for s in (b"KERNEL PANIC", b"panicked at",
+                                   b"PROCESS_FAULT pid=", b"XBRIDGE_CLIENT_FINI", b"Start Failed")):
+                                raise SystemExit("défaillance, voir " + str(serie))
+                            if b"VOLUME_RR refus=" in ligne:
+                                if args.alterer and b"refus=sha256" in ligne:
+                                    print("VOLUME_RR_ALTERATION_REFUSEE")
+                                    return
+                                raise SystemExit("volume refusé, voir " + str(serie))
+                            if b"XBRIDGE_PRET " in ligne:
+                                if args.alterer:
+                                    raise SystemExit("volume altéré lancé")
+                                attend = time.monotonic() + 25
+                        if attend and time.monotonic() >= attend:
+                            subprocess.run(["python3", ROOT / "tools/ci/qemu_moniteur.py",
+                                            "mon.sock", "screendump fenetre.png -f png"],
+                                           cwd=out, check=True)
+                            if not (out / "fenetre.png").is_file():
+                                raise SystemExit("capture absente")
+                            print("VOLUME_RR_CAPTURE_A_INSPECTER", out / "fenetre.png")
+                            return
+                        time.sleep(0.5)
+                raise SystemExit("arrêt prématuré ou délai dépassé")
+            finally:
+                if vm.poll() is None:
+                    vm.terminate()
+                    try:
+                        vm.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        vm.kill()
+                serveur.shutdown()
+
+
+if __name__ == "__main__":
+    main()
