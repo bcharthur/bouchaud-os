@@ -65,3 +65,14 @@ pub fn drapeaux(ecx1: u32, ebx7: u32, avx_actif: bool, sortie: &mut impl core::f
     }
     Ok(())
 }
+
+/// Seul le format XSAVE standard produit par le noyau est accepte. Les bits
+/// reserves de MXCSR ou de l'en-tete provoqueraient une faute dans XRSTOR.
+pub fn trame_valide(zone: &[u8; OCTETS], masque_cpu: u32) -> bool {
+    let masque = if masque_cpu == 0 { 0xffbf } else { masque_cpu };
+    let mxcsr = u32::from_le_bytes(zone[24..28].try_into().unwrap());
+    let composantes = u64::from_le_bytes(zone[512..520].try_into().unwrap());
+    mxcsr & !masque == 0
+        && composantes & !COMPOSANTES == 0
+        && zone[520..576].iter().all(|&octet| octet == 0)
+}

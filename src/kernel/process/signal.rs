@@ -19,6 +19,7 @@
 //!   rsp ->  pretcode   (adresse de retour = sa_restorer)
 //!   +8      ucontext   (dont uc_mcontext : les registres sauvegardes)
 //!   +944    siginfo
+//!   puis    etat x87/SSE/AVX aligne sur 64 octets
 //! ```
 //!
 //! ## Ou la livraison a lieu
@@ -32,7 +33,7 @@
 
 use alloc::vec::Vec;
 
-use crate::arch::x86_64::usermode::TrapFrame;
+use crate::arch::x86_64::{etat_vectoriel, usermode::{self, TrapFrame}};
 use crate::kernel::abi::{user_read, user_write};
 
 // --- Numeros de signaux ------------------------------------------------------
@@ -242,6 +243,33 @@ const SC_RSP: u64 = 120;
 const SC_RIP: u64 = 128;
 const SC_EFLAGS: u64 = 136;
 const SC_CS: u64 = 144;
+const SC_FPSTATE: u64 = 184;
+
+#[repr(align(64))]
+struct Vecteurs([u8; etat_vectoriel::OCTETS]);
+
+impl Vecteurs {
+    fn capture() -> Self {
+        let mut v = Self([0; etat_vectoriel::OCTETS]);
+        // SAFETY : tampon noyau entier, aligne, entete XSAVE initialement nul.
+        unsafe { usermode::sauve_vecteurs(v.0.as_mut_ptr()) };
+        v
+    }
+
+    fn restaure(adresse: u64) -> Option<()> {
+        // Ne jamais passer une adresse utilisateur ni un en-tete non valide
+        // a XRSTOR. Le masque MXCSR vient du CPU, pas de la trame modifiable.
+        let mut v = Self::capture();
+        let masque = u32::from_le_bytes(v.0[28..32].try_into().ok()?);
+        v.0.copy_from_slice(&user_read(adresse, etat_vectoriel::OCTETS)?);
+        if !etat_vectoriel::trame_valide(&v.0, masque) {
+            return None;
+        }
+        // SAFETY : copie privee, alignee et validee, sans course avec le fil.
+        unsafe { usermode::restaure_vecteurs(v.0.as_ptr()) };
+        Some(())
+    }
+}
 
 /// Ecrit la trame de signal sur la pile utilisateur et detourne la tache vers
 /// son gestionnaire.
@@ -264,12 +292,15 @@ pub fn deliver_avec_info(
 ) -> bool {
     // Zone rouge de l'ABI System V : 128 octets sous rsp qu'une fonction feuille
     // peut utiliser sans les reserver. Les ecraser corromprait le programme.
-    let mut sp = frame.rsp - 128;
-    sp -= SIGFRAME_SIZE;
+    let Some(base) = frame.rsp.checked_sub(128 + etat_vectoriel::OCTETS as u64) else {
+        return false;
+    };
+    let fp = base & !(etat_vectoriel::ALIGNEMENT as u64 - 1);
+    let Some(mut sp) = fp.checked_sub(SIGFRAME_SIZE + 8) else { return false };
     // A l'entree d'une fonction, rsp+8 doit etre aligne sur 16. Le noyau simule
     // un `call` en deposant l'adresse de retour : rsp doit donc valoir 8 modulo
     // 16, exactement comme apres un vrai `call`.
-    sp = (sp & !0xF) - 8;
+    sp = ((sp + 8) & !0xF) - 8;
 
     let uc = sp + 8;
     let mcontext = uc + UC_MCONTEXT;
@@ -307,6 +338,8 @@ pub fn deliver_avec_info(
     ok &= put(mcontext + SC_RIP, frame.rip);
     ok &= put(mcontext + SC_EFLAGS, frame.rflags);
     ok &= put(mcontext + SC_CS, frame.cs);
+    ok &= put(mcontext + SC_FPSTATE, fp);
+    ok &= user_write(fp, &Vecteurs::capture().0);
 
     // uc_sigmask : le masque a restaurer au retour du gestionnaire.
     ok &= put(uc + UC_SIGMASK, old_mask);
@@ -340,6 +373,7 @@ pub fn deliver_avec_info(
 pub fn restore(frame: &mut TrapFrame) -> Option<u64> {
     // Le trampoline a depile l'adresse de retour : rsp designe `ucontext`.
     let uc = frame.rsp;
+    if uc >= 1 << 47 { return None; }
     let mcontext = uc + UC_MCONTEXT;
 
     let read = |offset: u64| -> Option<u64> {
@@ -372,7 +406,15 @@ pub fn restore(frame: &mut TrapFrame) -> Option<u64> {
     let flags = read(mcontext + SC_EFLAGS)?;
     frame.rflags = (flags & 0x0000_08D5) | 0x202;
 
-    read(uc + UC_SIGMASK)
+    if frame.rip >= 1 << 47 || frame.rsp >= 1 << 47 {
+        return None;
+    }
+    let mask = read(uc + UC_SIGMASK)?;
+    let fp = read(mcontext + SC_FPSTATE)?;
+    if fp != 0 {
+        Vecteurs::restaure(fp)?;
+    }
+    Some(mask)
 }
 
 /// Lit une `struct sigaction` (disposition noyau) depuis l'espace utilisateur.

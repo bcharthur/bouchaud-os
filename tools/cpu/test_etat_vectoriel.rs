@@ -48,3 +48,19 @@ fn les_drapeaux_avx_ne_sont_annonces_que_si_le_noyau_les_active() {
     assert!(!b.contains("avx") && !b.contains("fma") && !b.contains("xsave"), "{b}");
     assert!(b.contains("ssse3") && b.contains("bmi1") && b.starts_with("fpu tsc"));
 }
+
+#[test]
+fn retour_signal_refuse_composantes_et_bits_reserves() {
+    let mut zone = [0; OCTETS];
+    prepare(&mut zone);
+    zone[512] = COMPOSANTES as u8;
+    assert!(trame_valide(&zone, 0));
+    for octet in [27, 513, 520, 527, 575] {
+        zone[octet] = 0x80;
+        assert!(!trame_valide(&zone, 0xffff));
+        zone[octet] = 0;
+    }
+    zone[24] |= 0x40;
+    assert!(!trame_valide(&zone, 0));
+    assert!(trame_valide(&zone, 0xffff));
+}

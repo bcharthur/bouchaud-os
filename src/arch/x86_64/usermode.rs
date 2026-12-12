@@ -363,10 +363,13 @@ unsafe extern "C" fn syscall_entry() {
         "push rax", "push rbx", "push rcx", "push rdx", "push rsi", "push rdi", "push rbp",
         "push r8", "push r9", "push r10", "push r11", "push r12", "push r13", "push r14", "push r15",
         "sti", "mov rdi, rsp", "call {dispatch}", "cli",
+        // SYSRET consomme RCX et R11. Apres un signal synchrone ces deux
+        // registres appartiennent a l'instruction interrompue.
+        "test al, al", "jz 2f", "mov rdi, rsp", "jmp {reprise}", "2:",
         "pop r15", "pop r14", "pop r13", "pop r12", "pop r11", "pop r10", "pop r9", "pop r8",
         "pop rbp", "pop rdi", "pop rsi", "pop rdx", "pop rcx", "pop rbx", "pop rax", "pop rcx",
         "add rsp, 8", "pop r11", "pop rsp", "swapgs", "sysretq",
-        dispatch = sym syscall_dispatch, user_cs = const USER_CS, user_ss = const USER_SS,
+        dispatch = sym syscall_dispatch, reprise = sym resume_usermode, user_cs = const USER_CS, user_ss = const USER_SS,
     )
 }
 
@@ -423,7 +426,7 @@ unsafe fn execute_syscall(frame: *mut TrapFrame, native: bool) {
     crate::kernel::task::retire_current_if_zombie();
 }
 
-unsafe extern "C" fn syscall_dispatch(frame: *mut TrapFrame) {
+unsafe extern "C" fn syscall_dispatch(frame: *mut TrapFrame) -> bool {
     let number = (*frame).rax;
     crate::kernel::task::stall_syscall_enter(number);
     // BOUCHAUD_P15_BROWSER_HANG_FORENSICS
@@ -461,6 +464,7 @@ unsafe extern "C" fn syscall_dispatch(frame: *mut TrapFrame) {
 
     let _ = crate::kernel::scheduler::preempt::safe_point();
     crate::kernel::task::stall_syscall_exit();
+    number == crate::kernel::abi::nr::RT_SIGRETURN
 }
 
 #[unsafe(naked)]

@@ -26,7 +26,9 @@ rm -rf "$SCENARIO" "$IMAGE" "$LOG" tools/userland/out-faute-multifil
 (cd tools/userland && OUT=out-faute-multifil ./build.sh musl >/dev/null)
 mkdir -p "$SCENARIO/bin"
 cp tools/userland/out-faute-multifil/faute-multifil-probe "$SCENARIO/bin/"
-printf '/bin/faute-multifil-probe %s\necho FAUTE_MULTIFIL_FIN\n' "$TOURS" > "$SCENARIO/autorun"
+# Une faute prise en charge doit rendre les registres de l'instruction interrompue.
+musl-gcc -O2 -Wall -Wextra -Werror -static-pie -fPIE tools/userland/signal-context-probe.c -o "$SCENARIO/bin/sigctx"
+printf '/bin/sigctx\n/bin/faute-multifil-probe %s\necho FAUTE_MULTIFIL_FIN\n' "$TOURS" > "$SCENARIO/autorun"
 (cd tools/userland && IMAGE="$PWD/../../$IMAGE" ./mkdisk.sh "$PWD/../../$SCENARIO" >/dev/null)
 
 ACCEL="-cpu max"
@@ -65,6 +67,8 @@ propre | grep -aA6 'panicked at' | head -12 || true
 echecs=()
 exige() { local quoi=$1; shift; if "$@"; then echo "  ok      $quoi"; else echo "  ECHEC   $quoi"; echecs+=("$quoi"); fi; }
 exige "aucune panique noyau" bash -c "! grep -aqE 'KERNEL PANIC|panicked at' '$LOG'"
+exige "reprise apres SIGSEGV" grep -aq 'CONTEXTE_SIGNAL livre=1 rcx=1234 r11=5678 xmm=1234' "$LOG"
+exige "retour normal de la sonde" grep -aq 'PROCESS_EXIT .*image=/bin/sigctx code=0 ' "$LOG"
 exige "chaque fils fautif tue par un signal (FAUTE_MULTIFIL_OK)" grep -aqE "FAUTE_MULTIFIL_OK essais=$((TOURS * 8))" "$LOG"
 exige "le noyau a vu des fautes ring 3 (PROCESS_FAULT)" grep -aq 'PROCESS_FAULT pid=' "$LOG"
 exige "l'autorun continue apres la sonde" grep -aq 'FAUTE_MULTIFIL_FIN' "$LOG"
