@@ -1575,7 +1575,19 @@ pub fn sys_fcntl(fd: i32, command: u32, arg: u64) -> i64 {
             None => -errno::EBADF,
         },
         F_GETFL => match borrowed.get(fd) {
-            Some(desc) => desc.flags as i64,
+            // Le mode d'acces (O_ACCMODE) fait partie de la reponse sous Linux. libuv
+            // (Node) lit O_RDONLY sur un terminal et en conclut que le flux n'est pas
+            // inscriptible : toute ecriture rendait EPIPE.
+            Some(desc) => {
+                let acces: u32 = match &desc.kind {
+                    FdKind::Console => 2,
+                    FdKind::Socket(_) | FdKind::SocketPair(_, _) => 2,
+                    FdKind::Pipe(_, true) => 0,
+                    FdKind::Pipe(_, false) => 1,
+                    _ => 0,
+                };
+                ((desc.flags & !3) | acces) as i64
+            }
             None => -errno::EBADF,
         },
         F_SETFL => match borrowed.get_mut(fd) {

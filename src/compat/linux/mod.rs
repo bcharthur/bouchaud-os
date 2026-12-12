@@ -1288,9 +1288,14 @@ fn sys_futex(args: [u64; 6]) -> i64 {
         }
         FUTEX_WAKE | FUTEX_WAKE_BITSET => task::futex_wake(uaddr, expected) as i64,
         FUTEX_REQUEUE | FUTEX_CMP_REQUEUE => {
-            // Sans file d'attente par adresse cible, on se contente de reveiller :
-            // correct fonctionnellement, juste moins efficace.
-            task::futex_wake(uaddr, expected) as i64
+            // Sans file d'attente par adresse cible, les attendeurs a « rediriger »
+            // (val2) sont reveilles aussi : ils relisent leur mot et se rendorment
+            // au besoin. Ne reveiller que `val` (0 pour pthread_cond_broadcast de
+            // musl) perdait tous les attendeurs : Node ne terminait jamais.
+            let val2 = (args[3] as u32).min(i32::MAX as u32);
+            let reveilles = task::futex_wake(uaddr, expected) as i64
+                + task::futex_wake(uaddr, val2) as i64;
+            reveilles
         }
         _ => -errno::ENOSYS,
     }
