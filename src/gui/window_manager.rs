@@ -1782,6 +1782,30 @@ fn boucle() {
             }
         }
 
+        // Logiciels non natifs : la fenetre « Logiciels » (et elle seule) demande
+        // d'ouvrir un logiciel installe par le titre « x11:COMMANDE ». La commande
+        // doit etre un fichier de /usr/bin sans espace ni « .. » : le pont X11 la
+        // lance telle quelle.
+        let demande_x11 = wins.iter_mut().find_map(|w| {
+            let client = w.app.client_mut()?;
+            if client.image != CHEMIN_LOGICIELS {
+                return None;
+            }
+            let cmd = client.titre.strip_prefix("x11:").map(alloc::string::String::from)?;
+            client.titre = String::from("Logiciels");
+            Some(cmd)
+        });
+        if let Some(cmd) = demande_x11 {
+            if cmd.starts_with("/usr/bin/") && !cmd.contains("..") && !cmd.contains(' ') {
+                let nom = alloc::string::String::from(cmd.rsplit('/').next().unwrap_or("logiciel"));
+                let env = [alloc::format!("BO_XBRIDGE_CMD={}", cmd)];
+                lance_application_zone_env(&mut wins, home, &mut degats, CHEMIN_XBRIDGE, &nom, (800, 540), &env);
+                sale = true;
+            } else {
+                crate::serial_println!("LOGICIELS_DEMANDE_REFUSEE commande={}", cmd);
+            }
+        }
+
         // BOUCHAUD_NOTES_OUVRIR_V1 : une application a demande d'ouvrir un
         // fichier dans Notes.
         if let Some(chemin) = apps::prends_demande_notes() {
@@ -3006,6 +3030,9 @@ fn lance_calculatrice(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats) {
 /// (`gui::atlas_police`). `gui/apps/notes.rs` ne reste qu'en repli si le
 /// binaire est absent de l'image.
 pub(crate) const CHEMIN_NOTES: &str = "/bin/notes-gui";
+/// Logiciels non natifs (ring 3) et le pont X11 qui les affiche.
+pub(crate) const CHEMIN_LOGICIELS: &str = "/bin/logiciels-gui";
+pub(crate) const CHEMIN_XBRIDGE: &str = "/bin/xbridge";
 const ZONE_NOTES: (i32, i32) = (660, 470);
 
 /// Applique un reglage demande par une application BouchaudVisuels. Vrai s'il faut
@@ -3072,6 +3099,11 @@ fn lance_par_kind(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n
 fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind: usize, spawn_n: &mut i32) {
     if kind == window::KIND_SERVICES
         && lance_application_zone(wins, cwd, degats, CHEMIN_REGLAGES, "Reglages", ZONE_REGLAGES)
+    {
+        return;
+    }
+    if kind == window::KIND_LOGICIELS
+        && lance_application_zone(wins, cwd, degats, CHEMIN_LOGICIELS, "Logiciels", (640, 440))
     {
         return;
     }

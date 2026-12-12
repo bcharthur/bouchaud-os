@@ -1,0 +1,299 @@
+/*
+ * LOGICIELS-GUI -- telecharger, installer, ouvrir et desinstaller des logiciels
+ * non natifs (paquets .apk), en application ring 3.
+ *
+ * Les paquets telecharges vivent dans /Downloads. Une ligne = un fichier .apk.
+ *   Telecharger : tape le nom d'un paquet puis Entree (`bopkg get`).
+ *   Installer / Ouvrir / Desinstaller : boutons ou I / O / U sur la ligne choisie.
+ * Ouvrir demande au bureau de lancer le logiciel dans une fenetre X11
+ * (/bin/xbridge) : la demande passe par le titre « x11:COMMANDE ».
+ *
+ * Journal (sortie d'erreur) :
+ *   LOGICIELS_PRET / LOGICIELS_TELECHARGE nom= rc= / LOGICIELS_INSTALLE nom= rc=
+ *   LOGICIELS_OUVRE nom= commande= / LOGICIELS_DESINSTALLE nom= rc=
+ */
+#define _GNU_SOURCE
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "atelier.h"
+
+#define BO_MAGIC 0x55474F42u
+#define BO_VERSION 1u
+#define BO_GUI_HELLO 1u
+#define BO_GUI_TITLE 3u
+#define BO_GUI_FRAME 6u
+#define BO_GUI_CONFIGURE 0x101u
+#define BO_GUI_KEY 0x103u
+#define BO_GUI_POINTER 0x104u
+#define BO_GUI_CLOSE 0x106u
+enum { T_CAR = 0, T_ENTREE, T_RETOUR, T_TAB, T_HAUT, T_BAS };
+
+#define DOSSIER (access("/persist", W_OK) == 0 ? "/persist/Downloads" : "/Downloads")
+#define ETAT "/var/lib/bopkg"
+#define MAXF 64
+
+static int gui_fd = -1;
+static uint32_t seq = 1, *surf, aw, ah, stride, vw, vh;
+static struct atelier_police p12, p14;
+
+struct ent { char fichier[200], nom[100]; int installe; };
+static struct ent liste[MAXF];
+static int n, choix;
+static char saisie[96], statut[300] = "Tape un nom de paquet (ex. xcalc) puis Entree pour le telecharger.";
+
+static void put16(uint8_t *p, uint16_t v) { p[0] = v; p[1] = v >> 8; }
+static void put32(uint8_t *p, uint32_t v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
+static uint32_t get32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
+static uint32_t env(const char *s) { const char *v = getenv(s); return v ? (uint32_t)strtoul(v, 0, 10) : 0; }
+
+static void envoie(uint16_t genre, const void *charge, uint32_t len)
+{
+    uint8_t d[16 + 400];
+    if (len > 400) len = 400;
+    put32(d, BO_MAGIC); put16(d + 4, BO_VERSION); put16(d + 6, genre);
+    put32(d + 8, len); put32(d + 12, seq++);
+    memcpy(d + 16, charge, len);
+    (void)write(gui_fd, d, 16 + len);
+}
+
+static void boite(uint32_t x, uint32_t y, uint32_t l, uint32_t h, uint32_t c)
+{
+    for (uint32_t j = y; j < y + h && j < vh; j++)
+        for (uint32_t i = x; i < x + l && i < vw; i++)
+            surf[(size_t)j * (stride / 4) + i] = 0xFF000000u | c;
+}
+static void ecrit(const struct atelier_police *p, int x, int y, const char *s, uint32_t c, int xmax)
+{
+    atelier_texte_n(p, surf, stride, vw, vh, x, y, s, strlen(s), c, 0, xmax);
+}
+
+/* « xcalc-1.1.2-r0.apk » -> « xcalc » : on retire les deux derniers segments. */
+static void nom_depuis_fichier(const char *f, char *nom, size_t cap)
+{
+    snprintf(nom, cap, "%s", f);
+    char *p = strstr(nom, ".apk"); if (p) *p = 0;
+    for (int k = 0; k < 2; k++) { char *t = strrchr(nom, '-'); if (t) *t = 0; }
+}
+
+static int est_installe(const char *nom)
+{
+    char c[300]; snprintf(c, sizeof c, ETAT "/%s.files", nom);
+    return access(c, F_OK) == 0;
+}
+
+static int cmp(const void *a, const void *b) { return strcmp(((const struct ent *)a)->fichier, ((const struct ent *)b)->fichier); }
+static void scanne(void)
+{
+    n = 0;
+    DIR *d = opendir(DOSSIER);
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d)) && n < MAXF) {
+            size_t l = strlen(e->d_name);
+            if (l < 5 || strcmp(e->d_name + l - 4, ".apk")) continue;
+            snprintf(liste[n].fichier, sizeof liste[n].fichier, "%s", e->d_name);
+            nom_depuis_fichier(e->d_name, liste[n].nom, sizeof liste[n].nom);
+            liste[n].installe = est_installe(liste[n].nom);
+            n++;
+        }
+        closedir(d);
+    }
+    qsort(liste, n, sizeof liste[0], cmp);
+    if (choix >= n) choix = n ? n - 1 : 0;
+}
+
+static int lance(char *const argv[])
+{
+    pid_t p = fork();
+    if (p == 0) { execv(argv[0], argv); _exit(127); }
+    if (p < 0) return -1;
+    int st = 0;
+    waitpid(p, &st, 0);
+    return (st >> 8) & 0xFF;
+}
+
+/* ---- dessin ---- */
+static struct { uint32_t x, w; const char *t; } bt[4] = { {10, 110, "Installer"}, {130, 110, "Ouvrir"}, {250, 130, "Desinstaller"}, {390, 120, "Actualiser"} };
+#define BY (vh - 78)
+
+static void dessine(void)
+{
+    boite(0, 0, vw, vh, 0x111827);
+    ecrit(&p14, 12, 10, "Logiciels non natifs", 0xe2e8f0, (int)vw - 12);
+    ecrit(&p12, 12, 32, "Telechargements", 0x71849d, (int)vw - 12);
+    for (int i = 0; i < n && i < 12; i++) {
+        uint32_t y = 56 + (uint32_t)i * 24;
+        if (i == choix) boite(8, y - 2, vw - 16, 22, 0x1c2a3d);
+        char l[320]; snprintf(l, sizeof l, "%.300s", liste[i].fichier);
+        ecrit(&p14, 16, (int)y, l, 0xe2e8f0, (int)vw - 150);
+        ecrit(&p12, (int)vw - 130, (int)y + 2, liste[i].installe ? "installe" : "telecharge",
+              liste[i].installe ? 0x4ade80 : 0xf7c569, (int)vw - 8);
+    }
+    if (!n) ecrit(&p12, 16, 60, "Aucun paquet telecharge.", 0x71849d, (int)vw - 20);
+    for (int i = 0; i < 4; i++) {
+        boite(bt[i].x, BY, bt[i].w, 26, 0x2a3b55);
+        ecrit(&p12, (int)bt[i].x + 10, (int)BY + 6, bt[i].t, 0xe2e8f0, (int)(bt[i].x + bt[i].w));
+    }
+    boite(10, vh - 44, vw - 20, 22, 0x0b1220);
+    char s[140]; snprintf(s, sizeof s, "Paquet a telecharger : %s_", saisie);
+    ecrit(&p12, 16, (int)vh - 40, s, 0x67e8f9, (int)vw - 24);
+    ecrit(&p12, 12, (int)vh - 18, statut, 0xf7c569, (int)vw - 16);
+    uint8_t t[24];
+    put32(t, 1); put32(t + 4, 0); put32(t + 8, 0); put32(t + 12, 0); put32(t + 16, vw); put32(t + 20, vh);
+    envoie(BO_GUI_FRAME, t, 24);
+}
+
+/* ---- actions ---- */
+static void occupe(const char *m) { snprintf(statut, sizeof statut, "%s", m); dessine(); }
+
+static void telecharge(const char *nom)
+{
+    if (!nom[0]) return;
+    mkdir(DOSSIER, 0755);
+    occupe("Telechargement en cours...");
+    char a[2][8] = {0};
+    (void)a;
+    if (access(ETAT "/APKINDEX.0", F_OK)) { char *u[] = { "/bin/bopkg", "update", NULL }; lance(u); }
+    char *g[] = { "/bin/bopkg", "get", (char *)nom, NULL };
+    int rc = lance(g);
+    fprintf(stderr, "LOGICIELS_TELECHARGE nom=%s rc=%d\n", nom, rc);
+    snprintf(statut, sizeof statut, rc ? "Echec du telechargement de %s" : "%s telecharge", nom);
+    scanne();
+}
+
+static void installe(void)
+{
+    if (!n) return;
+    const char *nom = liste[choix].nom;
+    occupe("Installation en cours...");
+    if (access(ETAT "/APKINDEX.0", F_OK)) { char *u[] = { "/bin/bopkg", "update", NULL }; lance(u); }
+    static const char *base[] = { "busybox-binsh", "xvfb", "xkbcomp", "xkeyboard-config", "font-misc-misc", "font-cursor-misc", 0 };
+    if (access("/usr/bin/Xvfb", F_OK))
+        for (int i = 0; base[i]; i++) { char *b[] = { "/bin/bopkg", "install", (char *)base[i], NULL }; lance(b); }
+    char *g[] = { "/bin/bopkg", "install", (char *)nom, NULL };
+    int rc = lance(g);
+    fprintf(stderr, "LOGICIELS_INSTALLE nom=%s rc=%d\n", nom, rc);
+    snprintf(statut, sizeof statut, rc ? "Echec de l'installation de %s" : "%s installe", nom);
+    scanne();
+}
+
+static void desinstalle(void)
+{
+    if (!n) return;
+    const char *nom = liste[choix].nom;
+    char *g[] = { "/bin/bopkg", "remove", (char *)nom, NULL };
+    int rc = lance(g);
+    fprintf(stderr, "LOGICIELS_DESINSTALLE nom=%s rc=%d\n", nom, rc);
+    snprintf(statut, sizeof statut, rc ? "%s n'est pas installe" : "%s desinstalle", nom);
+    scanne();
+}
+
+static void ouvre(void)
+{
+    if (!n) return;
+    const char *nom = liste[choix].nom;
+    char man[300], l[300], cmd[320] = "";
+    snprintf(man, sizeof man, ETAT "/%s.files", nom);
+    FILE *f = fopen(man, "r");
+    if (f) {
+        while (fgets(l, sizeof l, f))
+            if (!strncmp(l, "usr/bin/", 8)) { l[strcspn(l, "\n")] = 0; snprintf(cmd, sizeof cmd, "/%s", l); break; }
+        fclose(f);
+    }
+    if (!cmd[0]) { snprintf(statut, sizeof statut, "%s n'est pas installe", nom); return; }
+    char t[400]; int k = snprintf(t, sizeof t, "x11:%s", cmd);
+    fprintf(stderr, "LOGICIELS_OUVRE nom=%s commande=%s\n", nom, cmd);
+    envoie(BO_GUI_TITLE, t, (uint32_t)k);
+    snprintf(statut, sizeof statut, "%s ouvert", nom);
+}
+
+static void clic(int x, int y)
+{
+    if (y >= 56 && y < 56 + 12 * 24 && y < (int)BY) { int i = (y - 56) / 24; if (i < n) choix = i; return; }
+    if (y >= (int)BY && y < (int)BY + 26) {
+        for (int i = 0; i < 4; i++)
+            if (x >= (int)bt[i].x && x < (int)(bt[i].x + bt[i].w)) {
+                if (i == 0) installe(); else if (i == 1) ouvre(); else if (i == 2) desinstalle(); else scanne();
+            }
+    }
+}
+
+static int pompe(void)
+{
+    static uint8_t rx[8192];
+    static size_t plein;
+    static uint32_t prec;
+    int redessine = 0;
+    ssize_t lu = read(gui_fd, rx + plein, sizeof rx - plein);
+    if (lu <= 0) _exit(0);
+    plein += (size_t)lu;
+    size_t o = 0;
+    for (; o + 16 <= plein;) {
+        uint32_t len = get32(rx + o + 8);
+        uint16_t genre = rx[o + 6] | (rx[o + 7] << 8);
+        const uint8_t *c = rx + o + 16;
+        if (len > sizeof rx - 16) { plein = 0; return redessine; }
+        if (o + 16 + len > plein) break;
+        if (genre == BO_GUI_CLOSE) _exit(0);
+        if (genre == BO_GUI_KEY && len >= 20 && get32(c + 16)) {
+            uint32_t code = get32(c + 4), u = get32(c + 12);
+            size_t sl = strlen(saisie);
+            if (code == T_HAUT && choix > 0) choix--;
+            else if (code == T_BAS && choix + 1 < n) choix++;
+            else if (code == T_RETOUR && sl) saisie[sl - 1] = 0;
+            else if (code == T_ENTREE) { if (sl) { telecharge(saisie); saisie[0] = 0; } else installe(); }
+            else if (code == T_CAR && u >= 32 && u < 127 && sl + 1 < sizeof saisie) { saisie[sl] = (char)u; saisie[sl + 1] = 0; }
+            redessine = 1;
+        }
+        if (genre == BO_GUI_POINTER && len >= 16) {
+            int32_t x = (int32_t)get32(c + 4), y = (int32_t)get32(c + 8);
+            uint32_t b = get32(c + 12);
+            if ((b & 1) && !(prec & 1) && x >= 0 && y >= 0) { clic(x, y); redessine = 1; }
+            prec = b;
+        }
+        if (genre == BO_GUI_CONFIGURE && len >= 16) {
+            uint32_t w = get32(c + 4), h = get32(c + 8);
+            if (w && h && w <= aw && h <= ah && (w != vw || h != vh)) { vw = w; vh = h; redessine = 1; }
+        }
+        o += 16 + len;
+    }
+    memmove(rx, rx + o, plein - o);
+    plein -= o;
+    return redessine;
+}
+
+int main(void)
+{
+    gui_fd = (int)env("BO_GUI_FD");
+    int sfd = (int)env("BO_SURFACE_FD");
+    aw = env("BO_SURFACE_WIDTH"); ah = env("BO_SURFACE_HEIGHT"); stride = env("BO_SURFACE_STRIDE");
+    if (!gui_fd || !aw || !ah || stride < aw * 4) { fprintf(stderr, "LOGICIELS environnement absent\n"); return 1; }
+    surf = mmap(0, (size_t)stride * ah, PROT_READ | PROT_WRITE, MAP_SHARED, sfd, 0);
+    if (surf == MAP_FAILED) return 1;
+    (void)atelier_police_charge(&p12, 12); (void)atelier_police_charge(&p14, 14);
+    vw = aw < 640 ? aw : 640; vh = ah < 440 ? ah : 440;
+    uint8_t hello[8]; put32(hello, BO_VERSION); put32(hello + 4, (uint32_t)getpid());
+    envoie(BO_GUI_HELLO, hello, 8);
+    envoie(BO_GUI_TITLE, "Logiciels", 9);
+    scanne();
+    struct pollfd f = { gui_fd, POLLIN, 0 };
+    if (poll(&f, 1, 200) > 0) pompe();
+    dessine();
+    fprintf(stderr, "LOGICIELS_PRET fichiers=%d\n", n);
+    for (;;) {
+        f.revents = 0;
+        if (poll(&f, 1, -1) <= 0) continue;
+        if (pompe()) dessine();
+    }
+}

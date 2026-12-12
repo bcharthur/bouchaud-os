@@ -32,7 +32,7 @@ pub fn init() {
         IDT.double_fault
             .set_handler_fn(double_fault_handler)
             .set_stack_index(gdt::DOUBLE_FAULT_IST_INDEX);
-        IDT.page_fault.set_handler_fn(page_fault_handler);
+        IDT.page_fault.set_handler_addr(x86_64::VirtAddr::new(bo_pf_entree as usize as u64));
         // BOUCHAUD_RELEVE_NMI_V1 : releve du cadre interrompu, rien d'autre.
         IDT.non_maskable_interrupt
             .set_handler_fn(nmi_handler)

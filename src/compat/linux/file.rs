@@ -1575,7 +1575,19 @@ pub fn sys_fcntl(fd: i32, command: u32, arg: u64) -> i64 {
             None => -errno::EBADF,
         },
         F_GETFL => match borrowed.get(fd) {
-            Some(desc) => desc.flags as i64,
+            // Le mode d'acces (O_ACCMODE) fait partie de la reponse sous Linux. libuv
+            // (Node) lit O_RDONLY sur un terminal et en conclut que le flux n'est pas
+            // inscriptible : toute ecriture rendait EPIPE.
+            Some(desc) => {
+                let acces: u32 = match &desc.kind {
+                    FdKind::Console => 2,
+                    FdKind::Socket(_) | FdKind::SocketPair(_, _) => 2,
+                    FdKind::Pipe(_, true) => 0,
+                    FdKind::Pipe(_, false) => 1,
+                    _ => 0,
+                };
+                ((desc.flags & !3) | acces) as i64
+            }
             None => -errno::EBADF,
         },
         F_SETFL => match borrowed.get_mut(fd) {
@@ -1998,6 +2010,28 @@ pub fn sys_access(path_addr: u64, _mode: u32) -> i64 {
         0
     } else {
         -errno::ENOENT
+    }
+}
+
+/// `chmod` : change les bits de permission d'un fichier du systeme de fichiers.
+pub fn sys_chmod(path_addr: u64, mode: u32) -> i64 {
+    let path = match crate::kernel::abi::resolve_user_path(path_addr) {
+        Some(path) => absolute(&path),
+        None => return -errno::EFAULT,
+    };
+    match resolve(&path) {
+        Some(node) => { ramfs::fs().nodes[node].mode = (mode & 0o7777) as u16; 0 }
+        None => -errno::ENOENT,
+    }
+}
+
+/// `fchmod` : idem sur un descripteur de fichier (l'editeur de liens GNU s'en sert
+/// pour rendre son executable executable).
+pub fn sys_fchmod(fd: i32, mode: u32) -> i64 {
+    match genre_du_fd(fd) {
+        Some(FdKind::File(node)) => { ramfs::fs().nodes[node].mode = (mode & 0o7777) as u16; 0 }
+        Some(_) => 0,
+        None => -errno::EBADF,
     }
 }
 

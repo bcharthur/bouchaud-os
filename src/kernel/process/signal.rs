@@ -249,6 +249,19 @@ const SC_CS: u64 = 144;
 /// Renvoie `false` si la pile utilisateur n'est pas accessible en ecriture —
 /// auquel cas le processus est irrecuperable et doit etre tue.
 pub fn deliver(frame: &mut TrapFrame, signal: u32, action: &SigAction, old_mask: u64) -> bool {
+    deliver_avec_info(frame, signal, action, old_mask, 0, 0)
+}
+
+/// Comme [`deliver`], avec `si_code` et `si_addr` : une faute de page livre
+/// SIGSEGV avec l'adresse fautive (la JVM y lit si une adresse est nulle).
+pub fn deliver_avec_info(
+    frame: &mut TrapFrame,
+    signal: u32,
+    action: &SigAction,
+    old_mask: u64,
+    si_code: u64,
+    si_addr: u64,
+) -> bool {
     // Zone rouge de l'ABI System V : 128 octets sous rsp qu'une fonction feuille
     // peut utiliser sans les reserver. Les ecraser corromprait le programme.
     let mut sp = frame.rsp - 128;
@@ -300,7 +313,8 @@ pub fn deliver(frame: &mut TrapFrame, signal: u32, action: &SigAction, old_mask:
 
     // siginfo : le minimum exploitable (numero, code SI_USER).
     ok &= put(siginfo, signal as u64);
-    ok &= put(siginfo + 8, 0);
+    ok &= put(siginfo + 8, si_code);
+    ok &= put(siginfo + 16, si_addr);
 
     if !ok {
         return false;

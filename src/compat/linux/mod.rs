@@ -646,7 +646,13 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
             if crate::fs::persistance::synchronise() < 0 { -5 } else { 0 }
         }
         UMASK => 0o022,
-        FCHMOD | FCHOWN | CHMOD | CHOWN => 0,
+        CHMOD => file::sys_chmod(args[0], args[1] as u32),
+        FCHMOD => file::sys_fchmod(args[0] as i32, args[1] as u32),
+        FCHOWN | CHOWN => 0,
+        // capget / capset : aucune capacite Linux n'est modelisee ; Node et libuv
+        // les interrogent au demarrage. On repond « aucune » plutot que ENOSYS.
+        125 => { if args[1] != 0 { crate::kernel::abi::user_write(args[1], &[0u8; 24]); } 0 }
+        126 => 0,
 
         // --- Memoire ---
         BRK => mem::sys_brk(args[0]),
@@ -832,7 +838,9 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
         SOCKET => net::sys_socket(args[0] as u32, args[1] as u32, args[2] as u32),
         CONNECT => net::sys_connect(args[0] as i32, args[1], args[2] as usize),
         BIND => net::sys_bind(args[0] as i32, args[1], args[2] as usize),
-        LISTEN | ACCEPT | ACCEPT4 => net::sys_listen_unsupported(),
+        LISTEN => net::sys_listen(args[0] as i32, args[1] as i32),
+        ACCEPT => net::sys_accept(args[0] as i32, args[1], args[2], 0),
+        ACCEPT4 => net::sys_accept(args[0] as i32, args[1], args[2], args[3] as u32),
         SENDTO => net::sys_sendto(args[0] as i32, args[1], args[2] as usize, args[3] as u32, args[4], args[5] as usize),
         RECVFROM => net::sys_recvfrom(args[0] as i32, args[1], args[2] as usize, args[3] as u32, args[4], args[5]),
         SHUTDOWN => net::sys_shutdown(args[0] as i32, args[1] as u32),
@@ -1280,9 +1288,14 @@ fn sys_futex(args: [u64; 6]) -> i64 {
         }
         FUTEX_WAKE | FUTEX_WAKE_BITSET => task::futex_wake(uaddr, expected) as i64,
         FUTEX_REQUEUE | FUTEX_CMP_REQUEUE => {
-            // Sans file d'attente par adresse cible, on se contente de reveiller :
-            // correct fonctionnellement, juste moins efficace.
-            task::futex_wake(uaddr, expected) as i64
+            // Sans file d'attente par adresse cible, les attendeurs a « rediriger »
+            // (val2) sont reveilles aussi : ils relisent leur mot et se rendorment
+            // au besoin. Ne reveiller que `val` (0 pour pthread_cond_broadcast de
+            // musl) perdait tous les attendeurs : Node ne terminait jamais.
+            let val2 = (args[3] as u32).min(i32::MAX as u32);
+            let reveilles = task::futex_wake(uaddr, expected) as i64
+                + task::futex_wake(uaddr, val2) as i64;
+            reveilles
         }
         _ => -errno::ENOSYS,
     }

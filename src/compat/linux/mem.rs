@@ -770,10 +770,25 @@ pub fn sys_mremap(
     old_addr: u64,
     old_size: u64,
     new_size: u64,
-    _flags: u32,
+    flags: u32,
 ) -> i64 {
+    const MREMAP_MAYMOVE: u32 = 1;
     if old_size == 0 || new_size == 0 {
         return -errno::EINVAL;
+    }
+    // Linux : l'ancienne zone doit etre entierement mappee, sinon EFAULT. La libc
+    // musl sonde ainsi la pile page par page (pthread_getattr_np) et s'arrete a la
+    // premiere erreur : reussir sur une zone vide la faisait deborder de la pile.
+    {
+        let fin = old_addr.saturating_add((old_size + PAGE_SIZE - 1) & !(PAGE_SIZE - 1));
+        let process = super::processus_courant();
+        let borrowed = process.mm.lock();
+        if old_addr & (PAGE_SIZE - 1) != 0 {
+            return -errno::EINVAL;
+        }
+        if !vma::couvre(&borrowed.promesses, old_addr, fin) {
+            return -errno::EFAULT;
+        }
     }
 
     if new_size <= old_size {
@@ -795,6 +810,30 @@ pub fn sys_mremap(
     #[cfg(feature = "banc-gpu-venus")]
     if croise_gem(&task::current_process().mm.lock().promesses, old_addr, old_addr.saturating_add(old_size)) {
         return -errno::EINVAL;
+    }
+
+    // Comme Linux : on essaie d'abord d'agrandir SUR PLACE (l'espace qui suit est
+    // libre) ; sans MREMAP_MAYMOVE, l'echec est ENOMEM. Ignorer ce drapeau faisait
+    // DEPLACER une page de pile que la libc (musl, pthread_getattr_np) sondait.
+    if old_addr & (PAGE_SIZE - 1) == 0 {
+        let ancienne_fin = old_addr + ((old_size + PAGE_SIZE - 1) & !(PAGE_SIZE - 1));
+        let nouvelle_fin = old_addr + ((new_size + PAGE_SIZE - 1) & !(PAGE_SIZE - 1));
+        if nouvelle_fin > ancienne_fin {
+            let ajout = sys_mmap(
+                ancienne_fin,
+                nouvelle_fin - ancienne_fin,
+                PROT_READ | PROT_WRITE,
+                MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE,
+                -1,
+                0,
+            );
+            if ajout >= 0 {
+                return old_addr as i64;
+            }
+        }
+    }
+    if flags & MREMAP_MAYMOVE == 0 {
+        return -errno::ENOMEM;
     }
 
     let new_addr = sys_mmap(

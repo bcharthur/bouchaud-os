@@ -366,6 +366,8 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
         None => return Err(-errno::EFAULT),
     };
 
+    let mut path = path;
+    let mut argv = argv;
     let process = task::current_process();
     let cwd = process.metadata.lock().cwd;
     // BOUCHAUD_P23_ETAPES_DE_L_EXECVE
@@ -381,7 +383,7 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
     // espace ne se corrigent pas au meme endroit.
     let debut_ns = crate::kernel::timer::monotonic_ns();
 
-    let node = {
+    let mut node = {
         let fs = crate::fs::ramfs::fs();
         match fs.resolve(&path, cwd) {
             Some(node) if fs.nodes[node].kind == crate::fs::ramfs::NodeKind::File => node,
@@ -398,6 +400,44 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
             }
         }
     };
+    // Script `#!interpreteur [argument]` : comme Linux, l'interpreteur est lance
+    // avec (interpreteur, argument, chemin du script, arguments d'origine...).
+    // Quatre niveaux au plus (un script dont l'interpreteur est un script).
+    for _ in 0..4 {
+        let mut tete = [0u8; 160];
+        let lu = crate::fs::backing::read_at(node, 0, &mut tete);
+        if lu < 3 || &tete[0..2] != b"#!" {
+            break;
+        }
+        let fin = tete[..lu].iter().position(|&b| b == b'\n').unwrap_or(lu);
+        let ligne = match core::str::from_utf8(&tete[2..fin]) {
+            Ok(texte) => texte.trim(),
+            Err(_) => return Err(-errno::ENOEXEC),
+        };
+        let (interp, arg) = match ligne.split_once(|c: char| c == ' ' || c == '\t') {
+            Some((i, a)) => (i, a.trim()),
+            None => (ligne, ""),
+        };
+        if interp.is_empty() {
+            return Err(-errno::ENOEXEC);
+        }
+        let mut nouveau: Vec<String> = Vec::new();
+        nouveau.push(String::from(interp));
+        if !arg.is_empty() {
+            nouveau.push(String::from(arg));
+        }
+        nouveau.push(path.clone());
+        nouveau.extend(argv.iter().skip(1).cloned());
+        argv = nouveau;
+        path = String::from(interp);
+        node = {
+            let fs = crate::fs::ramfs::fs();
+            match fs.resolve(&path, cwd) {
+                Some(n) if fs.nodes[n].kind == crate::fs::ramfs::NodeKind::File => n,
+                _ => return Err(-errno::ENOENT),
+            }
+        };
+    }
     let apres_ouverture_ns = crate::kernel::timer::monotonic_ns();
     if elf::parse_node(node).is_err() {
         return Err(-errno::ENOEXEC);
