@@ -84,6 +84,14 @@ if [ -n "${BOUCHAUD_LIBZ_A:-}" ] && [ -f "$BOUCHAUD_LIBZ_A" ]; then
 else
   echo "SYSTEME_AVERTISSEMENT BOUCHAUD_LIBZ_A absent : bopkg omis" >&2
 fi
+# Chargeur dynamique musl : les logiciels installes par bopkg (paquets Alpine) sont
+# lies dynamiquement et demandent /lib/ld-musl-x86_64.so.1.
+LDMUSL=$(readlink -f /lib/ld-musl-x86_64.so.1 2>/dev/null || true)
+if [ -n "$LDMUSL" ] && [ -f "$LDMUSL" ]; then
+  mkdir -p "$SORTIE/lib"; cp "$LDMUSL" "$SORTIE/lib/ld-musl-x86_64.so.1"
+else
+  echo "SYSTEME_AVERTISSEMENT ld-musl absent de l'hote : les logiciels installes ne demarreront pas" >&2
+fi
 # BOUCHAUD_JOURNAL_RING3_V1 : le Journal aussi (trace lue dans /proc/bouchaud).
 musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/journal-gui" \
   userland/apps/journal/journal-gui.c
