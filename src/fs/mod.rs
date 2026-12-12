@@ -11,6 +11,8 @@
 //! blocs — est documentee dans `docs/ROADMAP.md`.
 
 pub mod backing;
+#[cfg(volume_rr)]
+pub mod volume_rr;
 pub mod backing_attrib;
 pub mod fat32;
 pub mod cache_jetable;

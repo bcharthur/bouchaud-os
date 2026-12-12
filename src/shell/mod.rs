@@ -1824,6 +1824,8 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
 
     use commands as c;
     match argv[0] {
+        #[cfg(volume_rr)]
+        "rustrover" => crate::fs::volume_rr::commande(),
         "true" => 0,
         "false" => 1,
         "logout" | "exit" => 0,

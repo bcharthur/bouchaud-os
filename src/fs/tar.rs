@@ -544,7 +544,13 @@ fn index_boot_ramdisk(address: u64, byte_len: usize) -> Option<Unpacked> {
     // mapping virtuel apres ExitBootServices. `byte_len` vient du meme BootInfo.
     let archive = unsafe { core::slice::from_raw_parts(address as *const u8, byte_len) };
     crate::fs::backing::reset();
+    index_memoire(archive, false)
+}
 
+/// L'archive additionnelle est authentifiee par l'index du noyau LAB.
+/// Aucun remplacement de l'archive de demarrage ni de fichiers existants.
+pub(super) fn index_memoire(archive: &'static [u8], ajout: bool) -> Option<Unpacked> {
+    let address = archive.as_ptr() as u64;
     let mut result = Unpacked {
         files: 0,
         directories: 0,
@@ -571,6 +577,15 @@ fn index_boot_ramdisk(address: u64, byte_len: usize) -> Option<Unpacked> {
         } else {
             alloc::format!("{}/{}", prefix, name)
         };
+        if ajout && (header[TYPEFLAG] != TYPE_FILE
+            || path.split('/').any(|p| p.is_empty() || p == ".." || p == ".")
+            || !(path.starts_with("opt/rustrover/") || path.starts_with("usr/lib/")
+                || path.starts_with("etc/fonts/") || path.starts_with("usr/share/")
+                || matches!(path.as_str(), "rustrover.args" | "bin/sh" | "bin/busybox"
+                    | "lib/libc.musl-x86_64.so.1" | "usr/bin/Xvfb" | "usr/bin/xkbcomp"
+                    | "usr/bin/fc-cache"))) {
+            return None;
+        }
         let path = path.trim_start_matches("./").trim_start_matches('/');
         let size = octal(header, SIZE, 12) as usize;
         let mode = octal(header, MODE, 8) as u16 & 0o7777;
@@ -598,8 +613,13 @@ fn index_boot_ramdisk(address: u64, byte_len: usize) -> Option<Unpacked> {
                         None => ("", path),
                     };
                     let parent = if parent_path.is_empty() { 0 } else { mkdir_path(parent_path) };
+                    if ajout && parent == 0 && !parent_path.is_empty() { return None; }
                     let mut fs = ramfs::fs();
                     let node = match fs.find_child(parent, file_name) {
+                        Some(_) if ajout => {
+                            crate::serial_println!("VOLUME_RR conflit={}", path);
+                            return None;
+                        }
                         Some(existing) => existing,
                         None => match fs.touch_at(parent, file_name) {
                             Ok(created) => created,

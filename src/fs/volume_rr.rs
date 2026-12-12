@@ -1,0 +1,163 @@
+//! Volume RustRover optionnel du LAB. L'index de confiance est incorpore
+//! au noyau, jamais telecharge. Aucune ecriture sur le support de boot.
+use crate::{
+    kernel::task,
+    net::{tcp::TcpConn, tls::sha256::sha256},
+};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering::*};
+
+static INDEX: &[u8] = include_bytes!(env!("BO_RR_EMBARQUE"));
+const BLOC: usize = 8 << 20;
+static OCCUPE: AtomicBool = AtomicBool::new(false);
+static MONTE: AtomicBool = AtomicBool::new(false);
+static OUVRE: AtomicBool = AtomicBool::new(false);
+static PROGRES: AtomicUsize = AtomicUsize::new(0);
+static REPRISE: crate::kernel::sync::SpinLock<Option<&'static mut [u8]>> =
+    crate::kernel::sync::SpinLock::new(None);
+static REFUS: AtomicBool = AtomicBool::new(false);
+
+pub fn taille() -> usize {
+    u32::from_be_bytes(INDEX[6..10].try_into().unwrap()) as usize
+}
+
+pub fn ouverture() -> bool {
+    OUVRE.swap(false, AcqRel)
+}
+
+pub fn commande() -> i32 {
+    if crate::users::session().uid() != 0 {
+        return 1;
+    }
+    if REFUS.load(Acquire) {
+        crate::println!("Volume refuse. Consulter le journal VOLUME_RR.");
+        return 1;
+    }
+    if MONTE.load(Acquire) {
+        OUVRE.store(true, Release);
+        return 0;
+    }
+    if !OCCUPE.swap(true, AcqRel) && !task::spawn_noyau(travailleur, "volume-rr") {
+        OCCUPE.store(false, Release);
+        return 1;
+    }
+    crate::println!(
+        "RustRover {} / {} blocs",
+        PROGRES.load(Acquire),
+        taille().div_ceil(BLOC)
+    );
+    0
+}
+
+fn recupere(entree: &[u8], dest: &mut [u8]) -> Result<(), &'static str> {
+    use core::fmt::Write;
+    let ip: [u8; 4] = INDEX[..4].try_into().unwrap();
+    let port = u16::from_be_bytes([INDEX[4], INDEX[5]]);
+    let longueur = u32::from_be_bytes(entree[..4].try_into().unwrap()) as usize;
+    if longueur == 0 || longueur > BLOC + 65536 {
+        return Err("taille");
+    }
+    let mut nom = alloc::string::String::new();
+    for b in &entree[4..] {
+        let _ = write!(nom, "{b:02x}");
+    }
+    let requete = alloc::format!(
+        "GET /rr/{}.gz HTTP/1.0\r\nHost: {}.{}.{}.{}:{}\r\nConnection: close\r\n\r\n",
+        nom,
+        ip[0],
+        ip[1],
+        ip[2],
+        ip[3],
+        port
+    );
+    let mut c = TcpConn::connect(ip, port).ok_or("connexion")?;
+    // Une reponse HTTP ne doit pas determiner la taille d'allocation.
+    // Limiter aussi le temps total et le nombre de segments par pompe.
+    let fin = crate::kernel::timer::monotonic_ms() + 30000;
+    if c.send(requete.as_bytes()) {
+        while !c.peer_fin
+            && !c.closed
+            && c.rx.len() < longueur + 4096
+            && crate::kernel::timer::monotonic_ms() < fin
+        {
+            let avant = c.rx.len();
+            c.pump(128);
+            if avant == c.rx.len() {
+                crate::net::attente_cedante();
+            }
+        }
+    }
+    let debut =
+        c.rx.windows(4)
+            .take(4096)
+            .position(|w| w == b"\r\n\r\n")
+            .map(|i| i + 4);
+    let complet = debut.is_some_and(|p| p + longueur == c.rx.len());
+    c.close();
+    if !complet || !(c.rx.starts_with(b"HTTP/1.0 200 ") || c.rx.starts_with(b"HTTP/1.1 200 ")) {
+        return Err("reponse");
+    }
+    let p = debut.ok_or("entete")?;
+    let comp = &c.rx[p..p + longueur];
+    if sha256(comp) != entree[4..] {
+        return Err("sha256");
+    }
+    crate::net::inflate::gzip_decode_dans(comp, dest)?;
+    Ok(())
+}
+
+fn charge() -> Result<(), &'static str> {
+    let volume = REPRISE
+        .lock()
+        .take()
+        .or_else(crate::kernel::memory::prends_volume_rr)
+        .ok_or("memoire")?;
+    for (i, dest) in volume
+        .chunks_mut(BLOC)
+        .enumerate()
+        .skip(PROGRES.load(Acquire))
+    {
+        let p = 10 + i * 36;
+        for essai in 1..=4 {
+            match recupere(&INDEX[p..p + 36], dest) {
+                Ok(()) => break,
+                Err(e) => {
+                    crate::serial_println!("VOLUME_RR bloc={} essai={} erreur={}", i, essai, e);
+                    if essai == 4 || e == "sha256" {
+                        *REPRISE.lock() = Some(volume);
+                        return Err(e);
+                    }
+                    task::sleep_ticks(500);
+                }
+            }
+        }
+        PROGRES.store(i + 1, Release);
+        if i % 16 == 0 {
+            crate::serial_println!("VOLUME_RR recus={}", i + 1);
+        }
+        task::sleep_ticks(1);
+    }
+    let bilan = super::tar::index_memoire(volume, true).ok_or("indexation")?;
+    if bilan.truncated || bilan.skipped != 0 || bilan.files == 0 {
+        return Err("archive");
+    }
+    crate::serial_println!("VOLUME_RR monte fichiers={}", bilan.files);
+    MONTE.store(true, Release);
+    OUVRE.store(true, Release);
+    Ok(())
+}
+
+fn travailleur() -> ! {
+    let code = match charge() {
+        Ok(()) => 0,
+        Err(e) => {
+            crate::serial_println!("VOLUME_RR refus={}", e);
+            if REPRISE.lock().is_none() {
+                REFUS.store(true, Release);
+            } else {
+                OCCUPE.store(false, Release);
+            }
+            1
+        }
+    };
+    task::exit_current(code)
+}

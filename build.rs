@@ -8,6 +8,23 @@
 use std::{env, fs, path::PathBuf};
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(volume_rr)");
+    println!("cargo:rerun-if-env-changed=BO_RR_INDEX");
+    if let Some(path) = env::var_os("BO_RR_INDEX") {
+        assert!(env::var_os("CARGO_FEATURE_LAB_NVME").is_some()
+            || env::var_os("CARGO_CFG_TARGET_OS").as_deref() == Some("none".as_ref())
+                && env::var_os("CARGO_FEATURE_REFERENCE_DESKTOP").is_none()
+                && env::var("TARGET").unwrap() == "x86_64-bouchaud_os",
+            "volume applicatif réservé au LAB NVMe et au banc BIOS");
+        let path = PathBuf::from(path).canonicalize().unwrap();
+        let index = fs::read(&path).unwrap();
+        let n = u32::from_be_bytes(index[6..10].try_into().unwrap()) as usize;
+        assert!((1024..=2 << 30).contains(&n) && n % 512 == 0);
+        assert_eq!(index.len(), 10 + n.div_ceil(8 << 20) * 36);
+        println!("cargo:rerun-if-changed={}", path.display());
+        println!("cargo:rustc-env=BO_RR_EMBARQUE={}", path.display());
+        println!("cargo:rustc-cfg=volume_rr");
+    }
     const FONT_PATH: &str = "src/assets/fonts/DejaVuSans.ttf";
     println!("cargo:rerun-if-changed={FONT_PATH}");
 
