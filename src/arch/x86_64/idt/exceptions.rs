@@ -537,9 +537,88 @@ extern "x86-interrupt" fn stack_segment_handler(stack: InterruptStackFrame, code
     panic!("EXCEPTION: faute de segment de pile (code {})", code);
 }
 
-extern "x86-interrupt" fn page_fault_handler(
+/// Faute de page venue du NOYAU : le gestionnaire d'origine, inchange.
+pub extern "x86-interrupt" fn page_fault_handler(
     stack: InterruptStackFrame,
     code: PageFaultErrorCode,
+) {
+    page_fault_corps(stack, code, None)
+}
+
+// BOUCHAUD_SIGSEGV_FAUTE_V1 : point d'entree du #PF. Une faute du noyau (CS ring 0)
+// part telle quelle vers `page_fault_handler`. Une faute utilisateur sauvegarde les
+// 15 registres generaux sous la forme d'une `TrapFrame` (le code d'erreur est
+// echange avec rax : la trame est alors contigue avec celle du CPU), pour que le
+// noyau puisse livrer SIGSEGV a un gestionnaire avec l'etat complet.
+core::arch::global_asm!(
+    ".global bo_pf_entree",
+    "bo_pf_entree:",
+    "test qword ptr [rsp + 16], 3",
+    "jz 2f",
+    "xchg rax, [rsp]",
+    "push rbx", "push rcx", "push rdx", "push rsi", "push rdi", "push rbp",
+    "push r8", "push r9", "push r10", "push r11",
+    "push r12", "push r13", "push r14", "push r15",
+    "mov rsi, rax",
+    "mov rdi, rsp",
+    "cld",
+    "call {core}",
+    "pop r15", "pop r14", "pop r13", "pop r12",
+    "pop r11", "pop r10", "pop r9", "pop r8",
+    "pop rbp", "pop rdi", "pop rsi", "pop rdx", "pop rcx", "pop rbx",
+    "pop rax",
+    "iretq",
+    "2:",
+    "jmp {ancien}",
+    core = sym page_fault_utilisateur,
+    ancien = sym page_fault_handler,
+);
+
+extern "C" {
+    pub fn bo_pf_entree();
+}
+
+extern "C" fn page_fault_utilisateur(regs: &mut crate::arch::x86_64::usermode::TrapFrame, erreur: u64) {
+    // SAFETY: `rip..ss` se suivent dans `TrapFrame` (repr(C)) comme dans la trame du
+    // CPU ; `InterruptStackFrame` en est la copie de ces cinq mots.
+    let stack: InterruptStackFrame =
+        unsafe { core::ptr::read(&regs.rip as *const u64 as *const InterruptStackFrame) };
+    page_fault_corps(stack, PageFaultErrorCode::from_bits_truncate(erreur), Some(regs))
+}
+
+/// Livre SIGSEGV au gestionnaire du processus si un existe et n'est pas masque
+/// (comme Linux : sinon la faute est mortelle). `true` : la tache reprendra dans
+/// le gestionnaire.
+fn livre_sigsegv_faute(regs: &mut crate::arch::x86_64::usermode::TrapFrame, addr: u64) -> bool {
+    use crate::kernel::signal as sig;
+    let process = crate::kernel::task::current_process();
+    let fil = crate::kernel::task::current();
+    let bloques = fil.masque_signaux.charge();
+    let action = process.signals.lock().actions[sig::SIGSEGV as usize - 1];
+    if action.handler == sig::SIG_DFL || action.handler == sig::SIG_IGN
+        || bloques & (1 << (sig::SIGSEGV - 1)) != 0
+    {
+        return false;
+    }
+    const SEGV_MAPERR: u64 = 1;
+    if !sig::deliver_avec_info(regs, sig::SIGSEGV, &action, bloques, SEGV_MAPERR, addr) {
+        return false;
+    }
+    let mut masque = bloques | action.mask;
+    if action.flags & sig::SA_NODEFER == 0 {
+        masque |= 1 << (sig::SIGSEGV - 1);
+    }
+    fil.masque_signaux.range(sig::SignalState::masque_permis(masque));
+    if action.flags & sig::SA_RESETHAND != 0 {
+        process.signals.lock().actions[sig::SIGSEGV as usize - 1] = Default::default();
+    }
+    true
+}
+
+fn page_fault_corps(
+    stack: InterruptStackFrame,
+    code: PageFaultErrorCode,
+    mut regs: Option<&mut crate::arch::x86_64::usermode::TrapFrame>,
 ) {
     let mut _gs = GsGuard::enter(&stack);
     // BOUCHAUD_C66 : tout ce qui suit est du temps NOYAU. Sans cette
@@ -624,6 +703,18 @@ extern "x86-interrupt" fn page_fault_handler(
 
         if outcome == crate::kernel::task::FaultOutcome::Retired {
             crate::kernel::task::retire_current_if_zombie();
+        }
+
+        // Faute fatale mais le programme a un gestionnaire SIGSEGV (JVM : detection des
+        // references nulles) : on le lui livre et on reprend dans son gestionnaire.
+        if let Some(r) = regs.as_deref_mut() {
+            if outcome != crate::kernel::task::FaultOutcome::Retired && livre_sigsegv_faute(r, addr) {
+                crate::kernel::task::stall_pf_done(addr);
+                crate::kernel::task::retire_current_if_zombie();
+                crate::platform::pc::ecran_faute::sort_exception_resolue();
+                crate::kernel::task::account_fault_exit(mur_avant_faute);
+                return;
+            }
         }
 
         // Le peuplement est fini et cette continuation ne revient jamais
