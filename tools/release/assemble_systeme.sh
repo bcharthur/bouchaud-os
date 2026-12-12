@@ -80,7 +80,7 @@ musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/logiciels
   userland/apps/logiciels/logiciels-gui.c
 musl-gcc -O2 -static-pie -fPIE -o "$SORTIE/bin/xbridge" userland/apps/xbridge/xbridge.c
 if [ -n "${BOUCHAUD_LIBZ_A:-}" ] && [ -f "$BOUCHAUD_LIBZ_A" ]; then
-  musl-gcc -O2 -static-pie -fPIE -o "$SORTIE/bin/bopkg" userland/apps/bopkg/bopkg.c "$BOUCHAUD_LIBZ_A"
+  musl-gcc -O2 -static-pie -fPIE -I "$(dirname "$BOUCHAUD_LIBZ_A")/../usr/include" -o "$SORTIE/bin/bopkg" userland/apps/bopkg/bopkg.c "$BOUCHAUD_LIBZ_A"
 else
   echo "SYSTEME_AVERTISSEMENT BOUCHAUD_LIBZ_A absent : bopkg omis" >&2
 fi
