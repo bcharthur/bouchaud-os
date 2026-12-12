@@ -1,10 +1,10 @@
-//! Geometrie du dock (BOUCHAUD_ATELIER2_DOCK_V1, BOUCHAUD_WACOS_DOCK_V1).
+//! Geometrie du dock (BOUCHAUD_ATELIER2_DOCK_V1, BOUCHAUD_VISUELS_DOCK_V1).
 //!
-//! # Portage WacOS
+//! # Portage BouchaudVisuels
 //!
 //! Les proportions et l'agrandissement viennent de
-//! `rust-teste/shell/src/dock.rs` de WacOS (renzyxx), theme Tahoe : voir
-//! `third_party/wacos/` et `docs/current/PORTAGE_WACOS.md`. Chaque constante
+//! `rust-teste/shell/src/dock.rs` de BouchaudVisuels (l auteur), theme Tahoe : voir
+//! `third_party/visuels/` et `docs/current/PORTAGE_VISUELS.md`. Chaque constante
 //! ci-dessous donne le facteur d'origine, applique a une icone de 48 px.
 //!
 //! Pur : prend les dimensions de l'ecran, ce que le dock contient et la
@@ -25,7 +25,7 @@
 //!
 //! # L'agrandissement
 //!
-//! Celui de WacOS : une icone dont le centre AU REPOS est a moins de 3,5 cases
+//! Celui de BouchaudVisuels : une icone dont le centre AU REPOS est a moins de 3,5 cases
 //! du pointeur grandit selon `cos²(d / portee × π/2)`, de `ICONE` a
 //! `ICONE_MAX`, et sa case s'elargit d'autant ; le separateur grandit aussi
 //! (40/31). Le test d'impact lit l'agencement AGRANDI calcule pour le meme
@@ -37,13 +37,13 @@
 //! contient le dock, sa marge, son ombre et le debord des icones agrandies ou
 //! en rebond : aucune n'en sort (verifie par le test d'hote).
 
-/// Case au repos : `slot = tile × 1,0625` (WacOS).
+/// Case au repos : `slot = tile × 1,0625` (BouchaudVisuels).
 pub const CELLULE: i32 = 68;
-/// Cote de l'icone au repos : `tile` (48 pt dans WacOS, soit 64 px sur un
+/// Cote de l'icone au repos : `tile` (48 pt dans BouchaudVisuels, soit 64 px sur un
 /// ecran 1080p a l'echelle 4/3). Egal a
 /// `icones::TAILLE_DOCK`.
 pub const ICONE: i32 = 64;
-/// Cote de l'icone au sommet de l'agrandissement. WacOS monte a 128 pt par
+/// Cote de l'icone au sommet de l'agrandissement. BouchaudVisuels monte a 128 pt par
 /// defaut ; ici 104, ce que la bande du dock montre en entier.
 pub const ICONE_MAX: i32 = 104;
 /// Ecart entre deux cases : nul, `slot` le contient deja.
@@ -265,7 +265,7 @@ fn cosinus_quart(x: f32) -> f32 {
 }
 
 /// Agrandissement (0..=256) d'une icone a `d` pixels du pointeur : `cos²` de
-/// WacOS (`k = cos(d / portee × π/2)`, `s = 1 + (m − 1) k²`).
+/// BouchaudVisuels (`k = cos(d / portee × π/2)`, `s = 1 + (m − 1) k²`).
 pub fn influence(d: i32) -> i32 {
     let d = if d < 0 { -d } else { d };
     if d >= RAYON_INFLUENCE {
@@ -326,7 +326,7 @@ pub fn agence(largeur: u32, hauteur: u32, contenu: Contenu, pointeur: Option<(i3
     for r in 0..n {
         centres[r] = a.x[r] + CELLULE / 2;
     }
-    // Comme `fit_tile` de WacOS : quand le dock agrandi ne tiendrait pas dans
+    // Comme `fit_tile` de BouchaudVisuels : quand le dock agrandi ne tiendrait pas dans
     // l'ecran, c'est l'agrandissement qui se reduit, jusqu'a ce qu'il tienne.
     let place = (largeur as i32 - 2 * OMBRE - w).max(0);
     let separateur = a.separateur;

@@ -2,7 +2,7 @@
 
 Demande (2026-12-11) : tout voir et tout configurer, dans la direction artistique de BouchaudVisuels.
 
-Méthode : l'interface est celle de `third_party/wacos/src/ajustes` (barre latérale, lignes, interrupteurs, curseurs), exécutée hors du noyau ; les pages et leurs données sont celles de Bouchaud.
+Méthode : l'interface est celle de `third_party/visuels/src/ajustes` (barre latérale, lignes, interrupteurs, curseurs), exécutée hors du noyau ; les pages et leurs données sont celles de Bouchaud.
 
 ## Ce qui existe dans le système
 
@@ -36,7 +36,7 @@ Méthode : l'interface est celle de `third_party/wacos/src/ajustes` (barre laté
 
 ## Etat
 
-- Etape 1 faite (TCG) : `/bin/wacos-reglages` (`userland/apps/wacos/reglages_app.cpp`)
+- Etape 1 faite (TCG) : `/bin/visuels-reglages` (`userland/apps/visuels/reglages_app.cpp`)
   reprend la fenetre de BouchaudVisuels et lit `/proc/bouchaud/systeme`
   (`src/kernel/etat_systeme.rs`, reserve a `DEBUG`). Pages : Wi-Fi, Bluetooth,
   Reseau, Systeme, Services, Ecran, Son, USB, Materiel. Volume, luminosite

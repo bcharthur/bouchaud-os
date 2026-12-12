@@ -1,4 +1,4 @@
-//! Fond d'ecran (BOUCHAUD_WACOS_FOND_V1).
+//! Fond d'ecran (BOUCHAUD_VISUELS_FOND_V1).
 //!
 //! « Soie » : une image 1920x1080 originale (`tools/assets/fond-soie.py`),
 //! decodee une fois puis recadree « cover » a l'ecran. Si le decodage echoue,

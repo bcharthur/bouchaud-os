@@ -1,5 +1,5 @@
-//! Spotlight : correspondance et geometrie PURES (BOUCHAUD_WACOS_RECHERCHE_V1),
-//! d'apres `shell/src/spotlight.rs` de WacOS : une barre arrondie au tiers haut
+//! Spotlight : correspondance et geometrie PURES (BOUCHAUD_VISUELS_RECHERCHE_V1),
+//! d'apres `shell/src/spotlight.rs` de BouchaudVisuels : une barre arrondie au tiers haut
 //! de l'ecran, les resultats dessous.
 
 extern crate alloc;

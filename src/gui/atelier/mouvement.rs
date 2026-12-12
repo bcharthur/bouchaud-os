@@ -28,7 +28,7 @@ pub enum Courbe {
     /// Symetrique : deplacements d'un etat stable a un autre.
     EntreeSortieCubique,
     /// La courbe par defaut de macOS, `cubic-bezier(0.25, 0.1, 0.25, 1)`
-    /// (celle de `third_party/wacos/src/shell/anim.cpp`).
+    /// (celle de `third_party/visuels/src/shell/anim.cpp`).
     Mac,
 }
 

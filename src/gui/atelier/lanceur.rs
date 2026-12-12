@@ -1,5 +1,5 @@
 //! Lanceur d'applications plein ecran : geometrie PURE
-//! (BOUCHAUD_WACOS_LANCEUR_V1), d'apres `shell/src/launchpad.rs` de WacOS --
+//! (BOUCHAUD_VISUELS_LANCEUR_V1), d'apres `shell/src/launchpad.rs` de BouchaudVisuels --
 //! une grille de sept colonnes, centree, entre la barre du haut et le Dock.
 
 use super::dock::Boite;

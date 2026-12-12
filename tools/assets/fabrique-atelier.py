@@ -48,7 +48,7 @@ APPS = [
     ("parametres",   "settings",               "#bcc2d0", "#666d82", "#ffffff"),
 ]
 TAILLES_APPS = (18, 48, 56, 64, 72, 104)
-# BOUCHAUD_WACOS_ICONES_V1 : les icones d'application viennent du theme
+# BOUCHAUD_VISUELS_ICONES_V1 : les icones d'application viennent du theme
 # MacTahoe (GPL-3.0), reduites ici depuis leurs rendus 512 px.
 MACTAHOE = RACINE / "third_party/mactahoe-icons"
 

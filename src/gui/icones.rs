@@ -122,10 +122,10 @@ fn prepare(index: usize, cote: usize) -> Option<&'static Prete> {
     }
 }
 
-/// BOUCHAUD_WACOS_ICONES_V1 : l'icone d'origine de WacOS, si le systeme la
-/// porte (`userland/apps/wacos/prepare_icones.sh`) ; sinon la tuile d'Atelier.
+/// BOUCHAUD_VISUELS_ICONES_V1 : l'icone d'origine de BouchaudVisuels, si le systeme la
+/// porte (`userland/apps/visuels/prepare_icones.sh`) ; sinon la tuile d'Atelier.
 fn depuis_disque(index: usize, cote: usize) -> Option<Vec<u8>> {
-    let chemin = alloc::format!("/usr/share/wacos/icones/dock/{}-{}.png", index, cote);
+    let chemin = alloc::format!("/usr/share/visuels/icones/dock/{}-{}.png", index, cote);
     let fs = crate::fs::ramfs::fs();
     let noeud = fs.resolve(&chemin, 0)?;
     Some(fs.nodes[noeud].content.clone())

@@ -1,4 +1,4 @@
-//! Le menu « Fenetre » de la barre (BOUCHAUD_WACOS_MENU_FENETRE_V1) :
+//! Le menu « Fenetre » de la barre (BOUCHAUD_VISUELS_MENU_FENETRE_V1) :
 //! geometrie PURE. Chaque ligne est une commande reelle sur la fenetre active.
 
 use super::dock::Boite;

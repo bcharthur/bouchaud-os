@@ -178,7 +178,7 @@ fn plan_de_scene(
     calques.clear();
     calques.push(Calque::plein(Element::Fond, plein_ecran()));
 
-    // BOUCHAUD_WACOS_BUREAU_V1 : le bureau de WacOS est nu -- ni titre
+    // BOUCHAUD_VISUELS_BUREAU_V1 : le bureau de BouchaudVisuels est nu -- ni titre
     // central, ni raccourcis. Les applications s'ouvrent depuis le Dock.
     if window::RACCOURCIS_BUREAU {
         let (fx, fy, fw, fh) = widgets::filigrane_rect();
@@ -312,8 +312,8 @@ fn dessine_calque(
         }
         Element::Fantome(rang) => crate::gui::atelier::effets::dessine_instantane(rang),
         Element::Menu => widgets::draw_menu(mx, my),
-        Element::Centre => if crate::gui::wacos_centre::actif() {
-            crate::gui::wacos_centre::dessine()
+        Element::Centre => if crate::gui::visuels_centre::actif() {
+            crate::gui::visuels_centre::dessine()
         } else {
             widgets::draw_centre(mx, my)
         },
@@ -446,8 +446,8 @@ fn proto_from_window_rect(rect: crate::gui::windowing::Rect) -> Rect {
 /// Ce que le centre de controle peut peindre, ombre comprise.
 /// (BOUCHAUD_ATELIER_CENTRE_V1 : bornes du calque ET de chaque degat.)
 fn empreinte_centre() -> Rect {
-    if crate::gui::wacos_centre::actif() {
-        let r = crate::gui::wacos_centre::rect();
+    if crate::gui::visuels_centre::actif() {
+        let r = crate::gui::visuels_centre::rect();
         return Rect::neuf(r.x, r.y, r.width, r.height);
     }
     depuis_boite(crate::gui::atelier::centre::empreinte(fb::width() as u32, BAR_H as u32))
@@ -475,7 +475,7 @@ fn bascule_centre(centre_ouvert: &mut bool, ouvert: bool, degats: &mut Degats) {
     *centre_ouvert = ouvert;
     degats.ajoute(Origine::Menu, empreinte_centre());
     if !ouvert {
-        crate::gui::wacos_centre::ferme();
+        crate::gui::visuels_centre::ferme();
     }
     // Les widgets du bureau s'effacent tant que le centre est ouvert : ils
     // transparaitraient entre ses tuiles.
@@ -715,8 +715,8 @@ fn boucle() {
     );
 
     let home = ramfs::fs().resolve(users::session().home(), 0).unwrap_or(0);
-    let mut widgets_wacos: Option<Client> = None;
-    let mut widgets_wacos_tente = false;
+    let mut widgets_visuels: Option<Client> = None;
+    let mut widgets_visuels_tente = false;
     let mut wins: Vec<Win> = Vec::new();
     let mut menu_open = false;
     let mut suivi_dock = crate::gui::degats::Suivi::default();
@@ -970,7 +970,7 @@ fn boucle() {
             if !evenement.appui {
                 continue;
             }
-            // BOUCHAUD_WACOS_RECHERCHE_V1 : Ctrl+Espace ouvre ou ferme
+            // BOUCHAUD_VISUELS_RECHERCHE_V1 : Ctrl+Espace ouvre ou ferme
             // Spotlight ; ouvert, il prend le clavier.
             if evenement.modificateurs.ctrl && matches!(k, Key::Char(b' ')) {
                 TOUCHES_VERS_BUREAU.fetch_add(1, Ordering::Relaxed);
@@ -1147,7 +1147,7 @@ fn boucle() {
         let boutons = crate::drivers::mouse::buttons() as u32;
         if (mxu, myu) != derniere_souris || boutons != derniers_boutons {
             if centre_ouvert {
-                crate::gui::wacos_centre::pointeur(mxu as i32, myu as i32, boutons);
+                crate::gui::visuels_centre::pointeur(mxu as i32, myu as i32, boutons);
             }
             let avant = if derniere_souris.0 == usize::MAX {
                 None // premier tour : rien n'a encore ete dessine
@@ -1709,14 +1709,14 @@ fn boucle() {
             sale = true;
         }
 
-        // BOUCHAUD_WACOS_WIDGETS_V2 : lance une fois, puis releve ses trames.
-        if !widgets_wacos_tente {
-            widgets_wacos_tente = true;
-            widgets_wacos = crate::gui::wacos_widgets::lance(home);
+        // BOUCHAUD_VISUELS_WIDGETS_V2 : lance une fois, puis releve ses trames.
+        if !widgets_visuels_tente {
+            widgets_visuels_tente = true;
+            widgets_visuels = crate::gui::visuels_widgets::lance(home);
         }
-        if let Some(client) = widgets_wacos.as_mut() {
+        if let Some(client) = widgets_visuels.as_mut() {
             let avant = widgets::widget_rect();
-            if crate::gui::wacos_widgets::pompe(client) {
+            if crate::gui::visuels_widgets::pompe(client) {
                 for (x, y, l, h) in [avant, widgets::widget_rect()] {
                     degats.ajoute(Origine::Icone, Rect::neuf(x as i32, y as i32, l as u32, h as u32));
                 }
@@ -1724,8 +1724,8 @@ fn boucle() {
             }
         }
 
-        // BOUCHAUD_WACOS_CENTRE_V2 : l'image du panneau et ses reglages.
-        let (trame, reglage) = crate::gui::wacos_centre::pompe();
+        // BOUCHAUD_VISUELS_CENTRE_V2 : l'image du panneau et ses reglages.
+        let (trame, reglage) = crate::gui::visuels_centre::pompe();
         if trame {
             degats.ajoute(Origine::Menu, empreinte_centre());
             sale = true;
@@ -1736,7 +1736,7 @@ fn boucle() {
             if client.image != CHEMIN_REGLAGES {
                 return None;
             }
-            let r = crate::gui::wacos_centre::lit_reglage(&client.titre)?;
+            let r = crate::gui::visuels_centre::lit_reglage(&client.titre)?;
             client.titre.clear();
             Some(r)
         });
@@ -2973,34 +2973,34 @@ fn lance_calculatrice(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats) {
 pub(crate) const CHEMIN_NOTES: &str = "/bin/notes-gui";
 const ZONE_NOTES: (i32, i32) = (660, 470);
 
-/// Applique un reglage demande par une application WacOS. Vrai s'il faut
+/// Applique un reglage demande par une application BouchaudVisuels. Vrai s'il faut
 /// tout redessiner.
-fn applique_reglage(reglage: crate::gui::wacos_centre::Reglage) -> bool {
+fn applique_reglage(reglage: crate::gui::visuels_centre::Reglage) -> bool {
     use crate::gui::atelier::{reglages, theme::Apparence};
-    use crate::gui::wacos_centre::Reglage;
+    use crate::gui::visuels_centre::Reglage;
     match reglage {
         Reglage::Volume(v) => {
             crate::drivers::ac97::regle_muet(false);
             crate::drivers::ac97::regle_volume(v);
-            crate::serial_println!("BOUCHAUD_WACOS_REGLAGE volume={}", crate::drivers::ac97::volume());
+            crate::serial_println!("BOUCHAUD_VISUELS_REGLAGE volume={}", crate::drivers::ac97::volume());
             false
         }
         Reglage::Radio(n) => {
             let lancee = crate::drivers::radio_pilotage::lance(n);
-            crate::serial_println!("BOUCHAUD_WACOS_REGLAGE radio={} lancee={}", n, lancee as u8);
+            crate::serial_println!("BOUCHAUD_VISUELS_REGLAGE radio={} lancee={}", n, lancee as u8);
             false
         }
         Reglage::Luminosite(v) => {
             let change = reglages::regle_luminosite(v);
             if change {
-                crate::serial_println!("BOUCHAUD_WACOS_REGLAGE luminosite={}", v);
+                crate::serial_println!("BOUCHAUD_VISUELS_REGLAGE luminosite={}", v);
             }
             change
         }
         Reglage::Sombre(s) => {
             let change = reglages::regle_apparence(if s { Apparence::Sombre } else { Apparence::Claire });
             if change {
-                crate::serial_println!("BOUCHAUD_WACOS_REGLAGE sombre={}", s as u8);
+                crate::serial_println!("BOUCHAUD_VISUELS_REGLAGE sombre={}", s as u8);
             }
             change
         }
@@ -3016,9 +3016,9 @@ pub(crate) const CHEMIN_JOURNAL: &str = "/bin/journal-gui";
 /// Le Moniteur ring 3, lance seulement sous `BO_MONITEUR_RING3=1`.
 pub(crate) const CHEMIN_MONITEUR: &str = "/bin/moniteur-gui";
 const ZONE_JOURNAL: (i32, i32) = (758, 426);
-/// BOUCHAUD_WACOS_REGLAGES_V1 : les Reglages (interface de WacOS, anneau 3)
+/// BOUCHAUD_VISUELS_REGLAGES_V1 : les Reglages (interface de BouchaudVisuels, anneau 3)
 /// prennent la place de la vue Services, qui reste le repli sans le binaire.
-pub(crate) const CHEMIN_REGLAGES: &str = "/bin/wacos-reglages";
+pub(crate) const CHEMIN_REGLAGES: &str = "/bin/visuels-reglages";
 const ZONE_REGLAGES: (i32, i32) = (800, 540);
 
 /// Lance l'application de `kind` : meme dispatch que le menu Applications.
@@ -3279,10 +3279,10 @@ fn handle_click(
     // Centre ouvert : un clic sur une action la declenche ; un clic dans le
     // panneau hors action ne fait rien ; un clic AILLEURS ferme le centre et
     // s'arrete la -- comme le menu, il ne traverse pas vers ce qui est dessous.
-    if *centre_ouvert && crate::gui::wacos_centre::actif() {
-        // Le panneau WacOS recoit le pointeur par la boucle ; un clic ailleurs
+    if *centre_ouvert && crate::gui::visuels_centre::actif() {
+        // Le panneau BouchaudVisuels recoit le pointeur par la boucle ; un clic ailleurs
         // le ferme.
-        if !crate::gui::wacos_centre::dans_panneau(mx, my) {
+        if !crate::gui::visuels_centre::dans_panneau(mx, my) {
             bascule_centre(centre_ouvert, false, degats);
         }
         return;
@@ -3390,11 +3390,11 @@ fn handle_click(
     {
         // BOUCHAUD_ATELIER_VERSION_V1 : l'indicateur ouvre le centre, dont le
         // bloc Systeme est le panneau detaille.
-        // BOUCHAUD_WACOS_CENTRE_V2 : le bouton ouvre le panneau WacOS ;
+        // BOUCHAUD_VISUELS_CENTRE_V2 : le bouton ouvre le panneau BouchaudVisuels ;
         // l'indicateur de version garde celui d'Atelier (mises a jour,
         // alimentation).
         if widgets::bouton_centre().hit(mx, my) {
-            crate::gui::wacos_centre::ouvre(home);
+            crate::gui::visuels_centre::ouvre(home);
         }
         bascule_centre(centre_ouvert, true, degats);
         return;

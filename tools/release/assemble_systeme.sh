@@ -77,13 +77,13 @@ musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/notes-gui
 musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/journal-gui" \
   userland/apps/journal/journal-gui.c
 
-# BOUCHAUD_WACOS_WIDGETS_V2 : les widgets du bureau, le code C++ de WacOS tel quel.
-userland/apps/wacos/construit.sh "$SORTIE/bin/wacos-widgets"
-userland/apps/wacos/construit_centre.sh "$SORTIE/bin/wacos-centre"
-userland/apps/wacos/construit_reglages.sh "$SORTIE/bin/wacos-reglages"
-mkdir -p "$SORTIE/usr/share/wacos/polices"
-cp assets/wacos/polices/*.ttf "$SORTIE/usr/share/wacos/polices/"
-userland/apps/wacos/prepare_icones.sh "$SORTIE/usr/share/wacos/icones"
+# BOUCHAUD_VISUELS_WIDGETS_V2 : les widgets du bureau, le code C++ de BouchaudVisuels tel quel.
+userland/apps/visuels/construit.sh "$SORTIE/bin/visuels-widgets"
+userland/apps/visuels/construit_centre.sh "$SORTIE/bin/visuels-centre"
+userland/apps/visuels/construit_reglages.sh "$SORTIE/bin/visuels-reglages"
+mkdir -p "$SORTIE/usr/share/visuels/polices"
+cp assets/visuels/polices/*.ttf "$SORTIE/usr/share/visuels/polices/"
+userland/apps/visuels/prepare_icones.sh "$SORTIE/usr/share/visuels/icones"
 
 # --- Qualification physique (BOUCHAUD_QUALIFICATION_PHYSIQUE_V1) -----------------------------
 # Les sondes utilisateur du partage de CPU et de la pression memoire, et le script qui les enchaine
