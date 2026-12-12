@@ -21,6 +21,7 @@ public class Hello {
     }
 }
 JAVA
+printf 'console.log("NODE_OK " + (6 * 7));\n' > "$S/node-ok.js"
 cat > "$S/hello.rs" <<'RUST'
 fn main() { let v: Vec<u64> = (1..=10).collect(); println!("RUST_OK somme={}", v.iter().sum::<u64>()); }
 RUST
@@ -32,7 +33,7 @@ GC="-Xshare:off -XX:+UseSerialGC"
   echo '/usr/lib/rust/bin/rustc --version'
   echo '/usr/lib/rust/bin/rustc /hello.rs -o /hello-rs -C linker-flavor=ld -C linker=/usr/bin/ld -C link-self-contained=yes'
   echo '/hello-rs'
-  echo '/usr/lib/node/bin/node --jitless -p "\"NODE_OK \"+(6*7)"'
+  echo '/usr/lib/node/bin/node --jitless /node-ok.js'
   echo '/usr/lib/node/bin/node --jitless /usr/lib/claude-code/cli.js --version'
   echo 'echo RT_FIN'
 } > "$S/autorun"
