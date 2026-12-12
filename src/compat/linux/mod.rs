@@ -646,7 +646,13 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
             if crate::fs::persistance::synchronise() < 0 { -5 } else { 0 }
         }
         UMASK => 0o022,
-        FCHMOD | FCHOWN | CHMOD | CHOWN => 0,
+        CHMOD => file::sys_chmod(args[0], args[1] as u32),
+        FCHMOD => file::sys_fchmod(args[0] as i32, args[1] as u32),
+        FCHOWN | CHOWN => 0,
+        // capget / capset : aucune capacite Linux n'est modelisee ; Node et libuv
+        // les interrogent au demarrage. On repond « aucune » plutot que ENOSYS.
+        125 => { if args[1] != 0 { crate::kernel::abi::user_write(args[1], &[0u8; 24]); } 0 }
+        126 => 0,
 
         // --- Memoire ---
         BRK => mem::sys_brk(args[0]),

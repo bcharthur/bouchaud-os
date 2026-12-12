@@ -2001,6 +2001,28 @@ pub fn sys_access(path_addr: u64, _mode: u32) -> i64 {
     }
 }
 
+/// `chmod` : change les bits de permission d'un fichier du systeme de fichiers.
+pub fn sys_chmod(path_addr: u64, mode: u32) -> i64 {
+    let path = match crate::kernel::abi::resolve_user_path(path_addr) {
+        Some(path) => absolute(&path),
+        None => return -errno::EFAULT,
+    };
+    match resolve(&path) {
+        Some(node) => { ramfs::fs().nodes[node].mode = (mode & 0o7777) as u16; 0 }
+        None => -errno::ENOENT,
+    }
+}
+
+/// `fchmod` : idem sur un descripteur de fichier (l'editeur de liens GNU s'en sert
+/// pour rendre son executable executable).
+pub fn sys_fchmod(fd: i32, mode: u32) -> i64 {
+    match genre_du_fd(fd) {
+        Some(FdKind::File(node)) => { ramfs::fs().nodes[node].mode = (mode & 0o7777) as u16; 0 }
+        Some(_) => 0,
+        None => -errno::EBADF,
+    }
+}
+
 /// `readlink` pour les liens fournis par les vues /proc et /sys.
 pub fn sys_readlink(path_addr: u64, buffer: u64, size: usize) -> i64 {
     let path = match crate::kernel::abi::resolve_user_path(path_addr) {
