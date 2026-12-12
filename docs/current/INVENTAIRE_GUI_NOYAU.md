@@ -11,7 +11,7 @@ Ce document est un inventaire mesuré au 18 novembre 2026, branche de la PR « b
 | Pièce ring 3 | Ce qu'elle prouve |
 |---|---|
 | `composited` (`userland/services/composited`) | Compose, présente, route souris et clavier, gère le foyer, déplace, redimensionne, ferme, rouvre ; dock ; il est relancé par le noyau s'il meurt (`banc_bureau_utilisable.py`, 23 contrôles). |
-| Applications du protocole GUI (BOGU) : Ladybird, DOOM, `mire-gpu` | Une application = un processus, avec sa surface partagée et son canal. Elle tourne indifféremment sous le bureau noyau ou sous `composited`. |
+| Applications du protocole GUI (BOGU) : Navigateur, DOOM, `mire-gpu` | Une application = un processus, avec sa surface partagée et son canal. Elle tourne indifféremment sous le bureau noyau ou sous `composited`. |
 | **`calculatrice-gui`** (nouvelle) | **Première application du bureau noyau sortie du noyau** : `src/gui/apps/calculator.rs` est supprimé. |
 
 ## Inventaire

@@ -35,7 +35,7 @@ visibles des anciens rectangles au pixel.
 
 ## Validation matérielle attendue
 
-1. Construire Ladybird localement puis l'USB avec `build-ladybird-local.ps1 -BuildUsb`.
+1. Construire Navigateur localement puis l'USB avec `build-ladybird-local.ps1 -BuildUsb`.
 2. Vérifier que le logo apparaît puis que le bureau s'ouvre sans écran de faute.
 3. Ouvrir Explorateur, Rustpad, Terminal, Moniteur, Services et Calculatrice.
 4. Vérifier les contours de glyphes et d'icônes aux tailles normale et petite.

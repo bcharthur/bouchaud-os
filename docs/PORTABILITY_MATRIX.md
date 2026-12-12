@@ -58,11 +58,11 @@ mais que sa conformite n'a pas ete confrontee a ce qu'attend le consommateur.
 
 Classees par ce qu'elles bloquent, pas par difficulte :
 
-1. **Chaine C++23 pour la cible** — bloque tout le chantier Ladybird. A mesurer
+1. **Chaine C++23 pour la cible** — bloque tout le chantier Navigateur. A mesurer
    avant toute autre chose (`LIBJS_PORT.md` etape 0).
 2. **Bornes de pile de fil** — bloque un GC correct. Se manifeste tard et mal.
 3. **`/proc/self/maps`** — meme sujet, autre chemin.
-4. **`poll` a grande echelle** — la boucle Ladybird surveille bien plus de
+4. **`poll` a grande echelle** — la boucle Navigateur surveille bien plus de
    descripteurs que notre navigateur.
 5. **`clone3`** — cout d'un appel inutile par thread aujourd'hui, correction
    simple.

@@ -1,4 +1,4 @@
-# Performances de Ladybird et de son noyau hôte
+# Performances du Navigateur et de son noyau hôte
 
 ## Wikipédia Paris · Memory Fabric, 4 décembre
 
@@ -36,18 +36,18 @@ Le fichier `build.txt` de `vdso-cumul` identifie `cdb228a4ba70`. Le lot, déjà 
 
 | Environnement et image | Scénario et observation | Limite de la comparaison |
 |---|---|---|
-| PHYSICAL `8b67d10b`, 5800H | GitHub dépôt Ladybird sans fin à 75 s, Paris 38,9 s, YouTube sans fin en 60–75 s. Sept ouvertures du site bcharthur, dont trois après YouTube, et quatre de YouTube sans faute processus. | Un onglet à la fois, binaire différent du crash initial. La cause du SIGSEGV LibJS en multi-onglets reste ouverte. |
+| PHYSICAL `8b67d10b`, 5800H | GitHub dépôt Navigateur sans fin à 75 s, Paris 38,9 s, YouTube sans fin en 60–75 s. Sept ouvertures du site bcharthur, dont trois après YouTube, et quatre de YouTube sans faute processus. | Un onglet à la fois, binaire différent du crash initial. La cause du SIGSEGV LibJS en multi-onglets reste ouverte. |
 | PHYSICAL `0d1be736`, même machine | GitHub 2/2 en 3,7–5,3 s. YouTube sans fin de chargement à 150 s, exception JavaScript au démarrage de WebContent. | Aucun ratio valide contre un chargement antérieur inachevé. La cause de l’objet indéfini reste à isoler. |
 | PHYSICAL `8b67d10b`, #400 | Compilateur Cranelift exécuté, sortie 0, résultat 60824992. WebAssembly 6/6/6 ms contre 191 ms pour le calcul JS (−185 ms, −97 %). | Microbenchmark du calcul. Le comparatif JIT/interpréteur QEMU est distinct. |
 | KVM SMP4 périodique forcé, branche #407, politique de `3ad7ae6e` | 10 passes off/on par bras sur la même image. Moyenne des P95 interactifs 1594 → 607 µs (−987 µs, −62 %), P99 1757 → 827 µs. Chaque bras a 9 OK et 1 ÉCHEC. | Off atteint 6,4 ms au pire. On échoue à améliorer la queue sur une passe (2367 contre 2325 µs). Diagnostic `e92f66a8` écarte deux hypothèses. PHYSICAL non joué. |
-| Binaire Linux natif (Ladybird `cdfe5f8`) / Bouchaud KVM SMP16 (`86454f201507`), même PC Ryzen 7 7800X3D | Ladybird, Paris, 27,2 / 27,6 s (+0,4 s, +1,5 %). Une paire du 3 décembre, fichiers `linux-essai-rip2.json` et `kvm-wiki/propre.log` du scratchpad Claude. | Linux mesure jusqu’à la sortie du processus, Bouchaud entre les marqueurs start et finish. Les répétitions ne sont pas appariées et les métriques diffèrent. Aucune parité établie. |
-| Linux natif, essai CSS local, épingle Ladybird `cdfe5f8` | `ab-workspace/avant-{1,2,3}.txt` 40,0 / 31,4 / 69,1 s. Après 66,9 / 64,2 / 33,4 s. Médianes 40,0 → 64,2 s (+24,2 s, +61 %). | Durée jusqu’à la sortie du processus, variation élevée. Aucun gain du patch de workspace CSS démontré. |
+| Binaire Linux natif (Navigateur `cdfe5f8`) / Bouchaud KVM SMP16 (`86454f201507`), même PC Ryzen 7 7800X3D | Navigateur, Paris, 27,2 / 27,6 s (+0,4 s, +1,5 %). Une paire du 3 décembre, fichiers `linux-essai-rip2.json` et `kvm-wiki/propre.log` du scratchpad Claude. | Linux mesure jusqu’à la sortie du processus, Bouchaud entre les marqueurs start et finish. Les répétitions ne sont pas appariées et les métriques diffèrent. Aucune parité établie. |
+| Linux natif, essai CSS local, épingle Navigateur `cdfe5f8` | `ab-workspace/avant-{1,2,3}.txt` 40,0 / 31,4 / 69,1 s. Après 66,9 / 64,2 / 33,4 s. Médianes 40,0 → 64,2 s (+24,2 s, +61 %). | Durée jusqu’à la sortie du processus, variation élevée. Aucun gain du patch de workspace CSS démontré. |
 
 [Navigation du lot 3](https://github.com/bcharthur/bouchaud-os/pull/397#issuecomment-7380175784) · [Navigation et mimalloc du 4 décembre](https://github.com/bcharthur/bouchaud-os/pull/397#issuecomment-7397214332) · [Cranelift](https://github.com/bcharthur/bouchaud-os/pull/400) · [Réveils et résidu](https://github.com/bcharthur/bouchaud-os/pull/407#issuecomment-7395793904)
 
 ## Archives des campagnes antérieures
 
-### Ladybird : campagne de performance (`BOUCHAUD_PERF_V1`)
+### Navigateur : campagne de performance (`BOUCHAUD_PERF_V1`)
 
 Ce document ne contient que des **mesures** (QEMU TCG, CI).
 
@@ -57,7 +57,7 @@ Ce document ne contient que des **mesures** (QEMU TCG, CI).
 ## Environnement des mesures
 
 - **Plateforme** : QEMU **TCG**, runner GitHub `ubuntu-24.04`, `-smp 4 -m 8192`, image BIOS (`cargo bootimage`).
-- **Scénario** : le smoke BrowserHost réel (`tools/ci/run_ladybird_browser_host.sh`), même artefact Ladybird pour tous les bras.
+- **Scénario** : le smoke BrowserHost réel (`tools/ci/run_ladybird_browser_host.sh`), même artefact Navigateur pour tous les bras.
 - **Bras du banc** (job `perf-surface`, bilan `tools/ci/bench_ladybird_ab.py`) :
   - `avant-simple` : noyau de `main`, un tampon ;
   - `apres-simple` : noyau de la PR, un tampon ;
@@ -95,10 +95,10 @@ Dans les trois passages, après-simple est plus lent au démarrage et au lanceme
 ## Conclusions
 
 - **Bruit.** Sous TCG, les écarts de démarrage d'environ 1 s sont du bruit de runner : le même noyau varie de 1,3 s.
-- **CR3 (`BOUCHAUD_CR3_MEME_ESPACE_V1`).** Environ 17 % des rechargements de CR3 sont évités dans Ladybird réel. Aucun gain visible n'est démontré au-delà du bruit en 6 démarrages par bras :
+- **CR3 (`BOUCHAUD_CR3_MEME_ESPACE_V1`).** Environ 17 % des rechargements de CR3 sont évités dans Navigateur réel. Aucun gain visible n'est démontré au-delà du bruit en 6 démarrages par bras :
   - présentation moyenne meilleure au passage 1, égale au passage 2 ;
   - pire cas meilleur au passage 1, moins bon au passage 2.
-  - Le correctif est sûr : `mm-ng6` vert, P13 vert. Il réduit les vidages de TLB. Il ne suffit pas, seul, à rendre Ladybird fluide.
+  - Le correctif est sûr : `mm-ng6` vert, P13 vert. Il réduit les vidages de TLB. Il ne suffit pas, seul, à rendre Navigateur fluide.
 - **Double tampon : pas de gain net.** Il supprime la déchirure (banc de déchirure : 51–75 compositions mixtes en simple, 0 en double). Mais il coûte :
   - présentation moyenne : +21 % à +52 % ;
   - pire cas : jusqu'à 134 ms au P95.
@@ -113,7 +113,7 @@ Dans les trois passages, après-simple est plus lent au démarrage et au lanceme
 
 | Sujet | État |
 |---|---|
-| WHPX SMP1, SMP2, SMP4 | Voir « WHPX sous Windows » ci-dessous : SMP **observé** sur 3 démarrages par configuration, **non qualifié** par le banc (faux rouge corrigé, à relancer) ; Ladybird sous le banc : **NOT_RUN**. |
+| WHPX SMP1, SMP2, SMP4 | Voir « WHPX sous Windows » ci-dessous : SMP **observé** sur 3 démarrages par configuration, **non qualifié** par le banc (faux rouge corrigé, à relancer) ; Navigateur sous le banc : **NOT_RUN**. |
 | Latence entrée → présentation, défilement, onglets, redimensionnement | non instrumentés dans le smoke |
 | KVM, Trigkey | non mesurés par ce banc |
 
@@ -141,7 +141,7 @@ Machine de l'utilisateur : Windows, QEMU 11.0.50, Ryzen 7 7800X3D. Rien de cette
 Observé hors banc, avec `run.ps1 -Doom -Accel whpx -CpuCount 2` (deux démarrages, navigateur ouvert à la main) :
 
 - 2 CPU en ligne, bureau 4,3 et 4,5 s après `kernel-main` (horloge du noyau) ;
-- Ladybird : première trame, `document_charge url=https://example.com/` ;
+- Navigateur : première trame, `document_charge url=https://example.com/` ;
 - aucune panique, aucun SIGILL.
 
 ### Corrigé dans le banc
@@ -150,10 +150,10 @@ Le banc rend deux qualifications indépendantes :
 
 - **A, WHPX/SMP** : accélérateur réel, CPU découverts, CPU en ligne, chaque cœur bat, ordonnanceur, aucune panique, aucune sortie de VP.
   - En SMP1, le noyau mesure désormais aussi le battement : `BOUCHAUD_SMP_BATTEMENT cpu=0`. Avant, la preuve monocœur n'existait pas.
-- **B, Ladybird** : lancé sur une **copie de banc** du disque dont l'autorun exporte `BO_AUTOSTART_BROWSER=1`. Le disque d'origine et `scenario-m9` ne sont pas touchés.
+- **B, Navigateur** : lancé sur une **copie de banc** du disque dont l'autorun exporte `BO_AUTOSTART_BROWSER=1`. Le disque d'origine et `scenario-m9` ne sont pas touchés.
   - Le banc relève la première trame, puis, séparément, le document HTTPS chargé.
   - Statuts : `OK`, `ECHEC` (avec cause), `NOT_RUN`, `NON_MESURABLE` (avec cause).
-- `run.ps1 -Accel auto` ne choisit WHPX pour Ladybird en SMP que si B est qualifié (`ladybird_smp_max_qualifie`).
+- `run.ps1 -Accel auto` ne choisit WHPX pour Navigateur en SMP que si B est qualifié (`ladybird_smp_max_qualifie`).
 
 ### Démarrage : 17 à 19 s (WHPX) contre 12 à 15 s (TCG), ce que cela dit et ne dit pas
 
@@ -215,7 +215,7 @@ Ce que ce relevé établit et n'établit pas :
 - La ligne permanente `BOUCHAUD_POLICE_ANALYSEE glyphes= duree_ms=` le mesurera dans les journaux WHPX et matériel. On n'optimisera que si elle y pèse.
 - Le DHCP ne retarde pas le bureau. La première découverte reste sans réponse (700 ms, aucune trame), la seconde part 1,74 s plus tard et réussit en 1 ms. Le bail (3,6 à 3,8 s) arrive avant la première trame.
 
-## HTTPS de Ladybird (`BOUCHAUD_CA_COMPLET_V2`)
+## HTTPS du Navigateur (`BOUCHAUD_CA_COMPLET_V2`)
 
 Banc `tools/ci/run_ladybird_https_confiance.sh`, dans le job « Sites réels » :
 
@@ -223,7 +223,7 @@ Banc `tools/ci/run_ladybird_https_confiance.sh`, dans le job « Sites réels » 
 - **CA inconnue** : refus curl `code=60`, **0 requête** reçue par le serveur ;
 - **nom non couvert** : refus curl `code=60`, **0 requête** reçue par le serveur.
 
-Dans les deux refus, Ladybird affiche sa page d'erreur. Le critère n'est donc pas « aucun document chargé » mais « aucune requête servie ».
+Dans les deux refus, Navigateur affiche sa page d'erreur. Le critère n'est donc pas « aucun document chargé » mais « aucune requête servie ».
 
 Sous Windows, `code=60 verify=20` venait d'un bundle tiré du magasin racine **local**, que Windows ne remplit qu'à la demande. `fabrique-bundle.ps1` ajoute la liste Windows Update et le magasin Mozilla de WSL. `diagnostic-https.ps1` distingue une racine absente d'une interception TLS.
 
@@ -256,7 +256,7 @@ Ce que la campagne établit :
 - **Variabilité.** La même image (cdb228a4) mesurée deux fois donne 84,8 puis
   61,5 s à froid et 44,4 puis 51,9 s à chaud. Le temps CPU utilisateur varie
   de ±30 % d'une ouverture à l'autre (25 à 35 s) : le coût dominant, le
-  planificateur d'invalidation de style de Ladybird, se paie par transaction
+  planificateur d'invalidation de style du Navigateur, se paie par transaction
   de style, et le découpage des mutations DOM en transactions dépend du
   rythme d'arrivée des ressources. Une contribution inférieure à ~20 % n'est
   donc pas démontrée par trois ouvertures.
@@ -280,9 +280,9 @@ Ce que la campagne établit :
 - **Préchauffage** : NOT_RUN (absent de `stage2`, divergence documentée par
   `tools/verifie-chemins-amorcage.py`).
 
-### Part de Bouchaud, part de Ladybird
+### Part de Bouchaud, part du Navigateur
 
-Même révision Ladybird (cdfe5f858eb5), même page, même PC (Ryzen 7 7800X3D) :
+Même révision Navigateur (cdfe5f858eb5), même page, même PC (Ryzen 7 7800X3D) :
 Linux amont 27,2 s, Bouchaud sous KVM 27,6 s ; CPU utilisateur 25,2 contre
 25,5 s, noyau 1,1 contre 3,6 s. Niveau KVM pour Bouchaud, une page : pas une
 égalité générale. Des piles complètes (gdb, 80 échantillons pendant le
@@ -291,7 +291,7 @@ chargement) montrent que **sous Linux aussi** le temps part dans
 `drop_in_place<ImpactPlanningWorkspace>` et `Option::default` (un ancien
 échantillonneur RIP attribuait mal les adresses de la bibliothèque partagée
 et désignait `candidate_changes`). Le coût utilisateur appartient à
-Ladybird ; la part propre à Bouchaud est le temps noyau, que la purge 10 ms
+Navigateur ; la part propre à Bouchaud est le temps noyau, que la purge 10 ms
 ramène au niveau de Linux.
 
 Piste algorithmique (HYPOTHÈSE, non démontrée) : `StyleEngine::add_narrowed_region`

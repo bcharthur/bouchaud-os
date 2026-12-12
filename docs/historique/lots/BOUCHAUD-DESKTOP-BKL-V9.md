@@ -136,7 +136,7 @@ git diff --check
 
 Tester :
 1. bureau + souris/clavier 30 s ;
-2. lancer Ladybird ;
+2. lancer Navigateur ;
 3. Google + scroll pendant 2 à 5 minutes.
 
 Puis :

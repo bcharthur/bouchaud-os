@@ -2,7 +2,7 @@
 
 ## Pourquoi
 
-Le run Google V9.1 valide les safe points du desktop, mais sous charge Ladybird
+Le run Google V9.1 valide les safe points du desktop, mais sous charge Navigateur
 le BKL subit encore une tempête de contention : beaucoup de parkings, d'IPI de
 réveil et de réveils qui ne mènent à aucune acquisition.
 

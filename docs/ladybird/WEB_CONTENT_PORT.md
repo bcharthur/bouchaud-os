@@ -6,11 +6,11 @@ Bouchaud a deja un renderer separe : `moteur/superviseur.py` forke un processus,
 communique par `socketpair`, partage une surface, applique `RLIMIT_AS`. La forme
 est la bonne ; le contenu est notre moteur Python.
 
-`Services/WebContent` d'upstream est le processus equivalent chez Ladybird.
+`Services/WebContent` d'upstream est le processus equivalent chez Navigateur.
 
 ## Correspondance
 
-| Ladybird | Bouchaud actuel | Etat |
+| Navigateur | Bouchaud actuel | Etat |
 |---|---|---|
 | Processus `WebContent` | renderer forke | forme identique |
 | Transport `LibIPC` | protocole maison | a remplacer (M5) |

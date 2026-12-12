@@ -1,11 +1,11 @@
-# Correctif Ladybird — descripteurs partages inscriptibles
+# Correctif Navigateur — descripteurs partages inscriptibles
 
 Base attendue : commit `e8cea0f`.
 
 ## Panne corrigee
 
 Bouchaud creait bien les nœuds RAMFS anonymes utilises par les tampons de
-Ladybird, mais les descripteurs correspondants conservaient le mode par defaut
+Navigateur, mais les descripteurs correspondants conservaient le mode par defaut
 en lecture seule. Le controle de securite refusait donc, a juste titre, leur
 projection partagee en ecriture et journalisait :
 
@@ -42,7 +42,7 @@ Puis, dans PowerShell :
 .\run.ps1
 ```
 
-Ouvrir Ladybird et verifier que `BROWSER_HOST_INITIALIZED` n'est plus suivi de
+Ouvrir Navigateur et verifier que `BROWSER_HOST_INITIALIZED` n'est plus suivi de
 `mmap-file-access detail=0x8`, de `BROWSER_HOST_EXIT erreur` ou de l'erreur 13
 fatale.
 

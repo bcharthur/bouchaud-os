@@ -1,18 +1,18 @@
 # P10 — GPU : audit, verdict BLOCKED, premiers composants
 
-> État au 2026-10-08, HEAD `c63a328e` (section 4 bis : 2026-10-14, `05b542bf`), Ladybird épinglé
+> État au 2026-10-08, HEAD `c63a328e` (section 4 bis : 2026-10-14, `05b542bf`), Navigateur épinglé
 > `cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6`. Niveau de preuve de chaque
 > constat entre crochets : **[STATIQUE]** (lu dans le code), **[QEMU-TCG]**
 > (vu sur un noyau qui tourne).
 
 ## Verdict
 
-**P10 = BLOCKED.** Bouchaud OS n'a aucun backend GPU ; Ladybird y peint en
+**P10 = BLOCKED.** Bouchaud OS n'a aucun backend GPU ; Navigateur y peint en
 CPU (Skia raster, `--force-cpu-painting`) et le gestionnaire de fenêtres
 présente par copie dans un framebuffer linéaire (BGA sous QEMU, GOP sur la
 Trigkey). Aucun faux backend n'est installé pour faire passer P10 en vert :
 un Vulkan logiciel (lavapipe) dans l'invité exercerait le code GPU de
-Ladybird sans rien accélérer, et serait plus lent que le raster Skia
+Navigateur sans rien accélérer, et serait plus lent que le raster Skia
 d'aujourd'hui.
 
 Le premier composant à écrire est **le transport virtio-PCI moderne du noyau**
@@ -29,10 +29,10 @@ qu'il s'agisse du GPU, du réseau ou du disque.
 | Énumération PCI | parcours derrière les ponts, capacités (`capacites_de`), BAR 64 bits (`bar_decode`), MSI-X déjà programmé par RTL8168 et xHCI | [STATIQUE] |
 | virtio | **aucun** pilote ; `pci.rs` ne connaît que le nom du vendeur `0x1AF4` | [STATIQUE] |
 | `-device virtio-gpu-pci` sous QEMU | au 2026-10-08 : énuméré, aucun pilote. Depuis : transport (section 4) puis scanout 2D (section 4 bis) ; avec BGA, le bureau reste sur BGA | [QEMU-TCG] |
-| Ladybird, Compositor | `initialize_gpu_backend()` n'est appelé que sans `--force-cpu-painting` ; sous Bouchaud l'option est toujours passée | [STATIQUE] `Services/Compositor/main.cpp` |
-| Ladybird, build | `browser-vcpkg.sh` retire `vulkan`, `vulkan-headers` et `vulkan-memory-allocator` du manifeste, et la construction échoue s'ils y réapparaissent | [STATIQUE] |
+| Navigateur, Compositor | `initialize_gpu_backend()` n'est appelé que sans `--force-cpu-painting` ; sous Bouchaud l'option est toujours passée | [STATIQUE] `Services/Compositor/main.cpp` |
+| Navigateur, build | `browser-vcpkg.sh` retire `vulkan`, `vulkan-headers` et `vulkan-memory-allocator` du manifeste, et la construction échoue s'ils y réapparaissent | [STATIQUE] |
 
-## 2. Ce que Ladybird demande pour peindre sur GPU
+## 2. Ce que Navigateur demande pour peindre sur GPU
 
 Sur Linux, l'arbre épinglé n'a **qu'un** chemin GPU : Vulkan.
 
@@ -70,7 +70,7 @@ Chaîne complète, de bas en haut :
    dma-buf, les *sync files* et le sysfs que libdrm parcourt.
 5. **Mesa Venus** (pilote Vulkan invité) et libdrm, construits pour la couche
    Linux de Bouchaud.
-6. **Ladybird** reconstruit avec `USE_VULKAN`. Le Compositor est alors lancé
+6. **Navigateur** reconstruit avec `USE_VULKAN`. Le Compositor est alors lancé
    sans `--force-cpu-painting`, et le gestionnaire de fenêtres doit importer
    le dma-buf, ou accepter une relecture par cadre.
 7. **Hôte** : QEMU avec `virtio-gpu-gl,venus=on,blob=on,hostmem=…`,
@@ -130,7 +130,7 @@ QEMU-KVM vient de l'étape os-primitives.
 ## 4 bis. Deuxième composant : scanout virtio-gpu 2D (sans accélération)
 
 `BOUCHAUD_VIRTIO_GPU_2D_V1`, au-dessus du transport (inchangé). Il **remplace
-BGA** quand BGA manque. Il n'accélère rien : le bureau et Ladybird restent
+BGA** quand BGA manque. Il n'accélère rien : le bureau et Navigateur restent
 peints par le processeur, aucune commande 3D, aucun VIRGL, aucun contexte.
 **P10 reste BLOCKED.**
 
@@ -168,7 +168,7 @@ aucune accélération, aucune 3D, aucun GPU AMD.
 
 Ce qui manque encore pour dire « le bureau sur virtio-gpu » au-delà :
 
-- ~~Ladybird sous `-vga none -device virtio-gpu-pci`~~ : **montré** par le
+- ~~Navigateur sous `-vga none -device virtio-gpu-pci`~~ : **montré** par le
   travail `browser-host smoke sur virtio-gpu` (`a0e7bdd3`, run 38536498356,
   job 115761496106, TCG) : scanout virtio actif, 204 présentations, 0 échec,
   38,4 Mpixels transférés (861 µs par présentation), mire du navigateur
@@ -232,7 +232,7 @@ tenu pendant toute la commande, réponse comprise. L'attente était bornée à
 - **Ordonnanceur.** Un `SpinLock` marque son cœur non préemptible
   (`verrous_simples`) : le tic refuse d'y commuter. Chaque présentation
   immobilisait donc son cœur pendant ses deux commandes, 182 µs (KVM) à
-  861 µs (TCG, Ladybird). Avec un périphérique muet, l'immobilisation durait
+  861 µs (TCG, Navigateur). Avec un périphérique muet, l'immobilisation durait
   **1 s par commande**. En SMP1, c'était tout le système qui se figeait. Un
   second demandeur sur un autre cœur tournait lui aussi, non préemptible :
   deux cœurs perdus.

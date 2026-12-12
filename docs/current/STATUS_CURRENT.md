@@ -8,7 +8,7 @@
 
 ## Vérifié sur la machine réelle
 - Installation sur le SSD, démarrage sans clé, mise à jour A/B (A→B et B→A).
-- Bureau, widgets WacOS, icônes du dock, ouverture du centre de contrôle, ouverture des Réglages (page Système).
+- Bureau, widgets BouchaudVisuels, icônes du dock, ouverture du centre de contrôle, ouverture des Réglages (page Système).
 - Ethernet, HTTPS ; Wi-Fi WPA2 avec navigation ; recherche Bluetooth ([détail](WIFI_BT_QUALIFICATION.md)).
 - Capture d'écran à distance et souris synthétique du laboratoire.
 

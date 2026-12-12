@@ -1,4 +1,4 @@
-# Parcours E2E de Ladybird (`BOUCHAUD_E2E_LADYBIRD_V1`)
+# Parcours E2E du Navigateur (`BOUCHAUD_E2E_LADYBIRD_V1`)
 
 Un seul jeu de parcours décrit ce que fait un utilisateur : `tools/e2e/ladybird/scenarios.json`. Il est joué tel quel par chaque environnement.
 
@@ -20,7 +20,7 @@ Souris PS/2 et clavier passent par le moniteur QEMU, en TCP local, aussi portabl
 - les pilotes du noyau ;
 - le gestionnaire de fenêtres ;
 - Atelier ;
-- Ladybird.
+- Navigateur.
 
 Le navigateur est ouvert **par le menu Démarrer**, à partir de la géométrie que l'Atelier publie. Les raccourcis sont ceux du chrome (Ctrl+L, Ctrl+T, Ctrl+W, Ctrl+Tab, Alt+←/→), traduits en touches physiques AZERTY : Ctrl+W se tape sur la touche Z.
 
@@ -43,7 +43,7 @@ Ce que chaque preuve établit, et ce qu'elle n'établit pas :
 | E2E-04G | Recherche Google réelle | implémenté, **jamais bloquant** ; consentement, CAPTCHA ou indisponibilité donnent `BLOCKED_EXTERNAL`, jamais un succès |
 | E2E-05 | Onglets : ouverture, navigation par onglet, bascule **sans rechargement**, fermeture | implémenté |
 | E2E-06 | Interactions de fenêtre | `NOT_RUN` : la zone utile du navigateur est publiée (`BOUCHAUD_ATELIER_FENETRE_CLIENT`), il reste le scénario de déplacement et de redimensionnement |
-| E2E-07 | DOOM et Ladybird simultanés | `NOT_RUN` : non écrit |
+| E2E-07 | DOOM et Navigateur simultanés | `NOT_RUN` : non écrit |
 | E2E-08 | Endurance | `NOT_RUN` : non écrit (les endurances existantes restent en CI) |
 | E2E-09 | Persistance | `NOT_RUN` : non écrit |
 | E2E-10 | Résilience à l'arrêt d'un WebContent | `NOT_RUN` : non écrit (couvert par `crash-rendu`) |
@@ -101,7 +101,7 @@ Sous TCG SMP2, en local, sur un disque sans navigateur :
 
 Le temps d'**avant** le noyau domine donc déjà sous TCG.
 
-## Premier passage réel sous KVM (CI, 14/11, `a403de4`, SMP4, vrai Ladybird)
+## Premier passage réel sous KVM (CI, 14/11, `a403de4`, SMP4, vrai Navigateur)
 
 | Parcours | Verdict |
 |---|---|
@@ -115,7 +115,7 @@ Le temps d'**avant** le noyau domine donc déjà sous TCG.
 Deux défauts du **banc**, corrigés :
 
 1. **Zone persistante absente.** Le disque n'avait pas la zone de 128 Mio que `mkdisk.sh` ajoute. Sans `/persist`, le BrowserHost sortait avec le code 1, quatre fois de suite.
-2. **E2E-04 : Entrée sur le lien qui avait le foyer.** La page de résultats est chargée et visible, mais Entrée ne navigue pas. Le banc **clique** désormais au milieu de la page, comme un humain, grâce à la zone utile que publie le gestionnaire de fenêtres. Il reste à établir si l'activation d'un lien au clavier manque dans Ladybird.
+2. **E2E-04 : Entrée sur le lien qui avait le foyer.** La page de résultats est chargée et visible, mais Entrée ne navigue pas. Le banc **clique** désormais au milieu de la page, comme un humain, grâce à la zone utile que publie le gestionnaire de fenêtres. Il reste à établir si l'activation d'un lien au clavier manque dans Navigateur.
 
 ### E2E-03 rendu déterministe (14/11)
 

@@ -89,7 +89,7 @@ Contrat unique code↔doc ; « pure libraries never make syscalls: OS glue feeds
 | Ramasse-cycles des canaux + destruction itérative (`channel/gc.rs`, `channel.rs:380-425`) | **ADAPTER** | cycle inter-canaux et chaîne imbriquée non traités (`ipc/channel.rs:45-53,121`) ; d'abord la destruction itérative (petit), puis la suppression d'essai | `src/kernel/native/ipc/channel.rs`, `message.rs` |
 | Pas de timer sur CPU au repos ou à tâche unique (`sched/mod.rs:549`, `slice_check` l.845) | **ADAPTER** | Trigkey Zen 3 sans TSC-deadline ⇒ LAPIC périodique 4 ms sur 16 cœurs, y compris en `hlt` (`smp.rs:776-834,944`) ; one-shot LAPIC déjà utilisé (`smp.rs:857-863`) | `src/arch/x86_64/smp.rs`, `cpu/idle/scheduler.rs:133-137` |
 | vruntime + bonus de sommeil borné | **ÉTUDE** | incompatible tel quel avec les bitmaps sans verrou (`runqueue.rs:1-80`) ; un modèle hôte d'équité doit précéder tout changement | `src/kernel/scheduler/runqueue.rs` |
-| Placement wake-affine (`balance.rs:63-71`) | **ÉTUDE** | IPC composited↔clients et Ladybird multi-processus ; gain à mesurer en PHYSICAL (xAPIC non couvert par KVM) | `src/kernel/scheduler/reveil.rs:246` |
+| Placement wake-affine (`balance.rs:63-71`) | **ÉTUDE** | IPC composited↔clients et Navigateur multi-processus ; gain à mesurer en PHYSICAL (xAPIC non couvert par KVM) | `src/kernel/scheduler/reveil.rs:246` |
 | Poussée à l'expiration de tranche (`balance.rs:90`) | **ÉTUDE** | Bouchaud ne fait que voler au repos (`ordonnancement.rs:299-330`) : 3 vs 1 tâches jamais rééquilibré | `process/thread/ordonnancement.rs` |
 | Contrat « moteur pur » du compositeur (`libs/wm/src/lib.rs:14-60`) | **ADAPTER** (patron) | condition pour sortir `window_manager::boucle` du ring 0 (priorité CLAUDE.md) et pour un oracle monkey ; commencer par injecter `maintenant_ms` | `src/gui/window_manager.rs`, `userland/services/composited/` |
 | Test « état stable = zéro allocation » (`libs/ui/tests/alloc.rs`) | **ADAPTER** | `magasin.rs:14` admet un compositeur qui alloue un tampon par trame ; aucun test ne le mesure | `tools/gui/test_rendu.rs`, `test_scene.rs` |
@@ -98,7 +98,7 @@ Contrat unique code↔doc ; « pure libraries never make syscalls: OS glue feeds
 | Politique d'approbation de l'agent (`libs/agent/src/tool.rs:45-300`) | **ÉTUDE** (RÉUTILISER possible avec notice MIT) | pur, `no_std`, 0 dépendance hors vibe-json/http/crypto ; à brancher sur des droits de handle (`NATIVE_ABI.md:72`) quand le service IA existera | futur `userland/services/` |
 | `keystore` origine-liée + `Resource SECRETS` jamais impliqué par `MANAGE` | **ÉTUDE** | modèle à reprendre pour les secrets d'un service IA (cf. interdits CLAUDE.md sur les secrets) | `docs/current/SECURITY_MODEL.md` |
 | Handles à génération et droits | **REJETER** | déjà fait (`native/handle/`, `NATIVE_ABI.md:70-74`) | — |
-| VM/VMO (`mm/vm.rs`, `object/vmo.rs`) | **REJETER** | carte VMA triée Bouchaud plus avancée (`memory/carte_vma.rs:1-30`, ~4 000 VMA Ladybird) | — |
+| VM/VMO (`mm/vm.rs`, `object/vmo.rs`) | **REJETER** | carte VMA triée Bouchaud plus avancée (`memory/carte_vma.rs:1-30`, ~4 000 VMA Navigateur) | — |
 | `vibe-gfx` police TrueType, `Region` | **REJETER** | `fontdue` + repli + région sparse déjà en place | — |
 | `vibe-ui` thème Lagoon | **REJETER** | identité Atelier ; seule la méthode de test est retenue | — |
 | `vibe-net`, `vibe-fs` (code) | **REJETER** | `smoltcp` + persistance/FAT32 en place ; ne garder que les modèles de test | — |
@@ -128,7 +128,7 @@ Contrat unique code↔doc ; « pure libraries never make syscalls: OS glue feeds
 - **Invariant à tester** : cycle A↔B fermé ⇒ après collecte, `Weak::upgrade` des deux états = `None` ; extrémité atteignable depuis une file vivante survit ; chaîne de 100 000 niveaux détruite dans un fil à pile de 64 Kio sans débordement.
 
 ### 4. Tas noyau : rendre les dalles vides (C9.2) avec hystérésis — effort M, risque moyen-haut
-- **Problème mesurable** : `heap.rs:42-55` : les blocs qui débordent du dépôt vont en réserve par classe, jamais au compagnon ; la mémoire retenue = pic historique par classe (`[MEM-NG-RESERVE]`). Une rafale Ladybird fige ce pic pour toute la session. Classes 32..1024 en puissances de 2 (`heap.rs:67`).
+- **Problème mesurable** : `heap.rs:42-55` : les blocs qui débordent du dépôt vont en réserve par classe, jamais au compagnon ; la mémoire retenue = pic historique par classe (`[MEM-NG-RESERVE]`). Une rafale Navigateur fige ce pic pour toute la session. Classes 32..1024 en puissances de 2 (`heap.rs:67`).
 - **Source vibeOS** : `kernel/src/mm/heap.rs:266-480` (`put_verdict`, `push_partial`, `keep_or_release`, `SPARE_SLABS=8` l.218), descripteur `kpage::PageDesc` (classe, objets vivants, liste libre de la dalle), contrôles de double free l.519.
 - **Cible Bouchaud** : `src/kernel/memory/dalles_tas.rs` (registre déjà compté par dalle), `heap.rs`, `pages_tas.rs`, `magasin.rs` ; tests `tools/smp/test_tas_pages.rs`, `test_magasin_depot.rs`.
 - **Risque** : allocateur global, libérations en IRQ, registre `dalles_tas` borné et fail-open (une dalle non suivie ne doit jamais être rendue).

@@ -33,7 +33,7 @@ Sous WSL et QEMU 10.2.1 TCG SMP4, 2 Gio invités, affinité hôte 4–11, l’or
 | Séquentiel, 4 passages par bras | 88 → 6 157,5 | 354,5 → 24 632,5 | 13,36 → 0,51 | 416,69 → 3,67 | 755,71 → 11,48 |
 | Permuté, 2 passages par bras | 103,5 → 7 304 | 415 → 29 217,5 | 14,08 → 0,48 | 350,77 → 4,02 | 548,22 → 9,09 |
 
-Les douze passages ont rendu leurs quatre emplacements et vérifié chaque secteur. Un essai NBD distinct retient exactement une lecture jusqu’au signal d’expiration du pilote. Il exige la restitution tardive du même identifiant, 3 071 lectures intactes et deux passages complets après l’erreur. Le profil de production conserve sa sonde historique à quatre lecteurs. Ces débits caractérisent le pilote sous contention sur un contrôleur virtuel, avec un fichier image en cache hôte. Le SSD physique, les écritures NVMe et la navigation Ladybird demandent leurs propres mesures.
+Les douze passages ont rendu leurs quatre emplacements et vérifié chaque secteur. Un essai NBD distinct retient exactement une lecture jusqu’au signal d’expiration du pilote. Il exige la restitution tardive du même identifiant, 3 071 lectures intactes et deux passages complets après l’erreur. Le profil de production conserve sa sonde historique à quatre lecteurs. Ces débits caractérisent le pilote sous contention sur un contrôleur virtuel, avec un fichier image en cache hôte. Le SSD physique, les écritures NVMe et la navigation Navigateur demandent leurs propres mesures.
 
 ```bash
 cargo bootimage --locked --features banc-nvme-lectures

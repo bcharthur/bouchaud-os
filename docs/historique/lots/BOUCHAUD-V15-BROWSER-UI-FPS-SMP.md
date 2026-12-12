@@ -9,7 +9,7 @@ V15 est incremental sur V14.1.
 - pendant un chargement, le bouton reload devient Stop, un point bleu et une ligne bleue apparaissent sous le champ URL;
 - page stabilisee: point vert, aucune fausse progression en pourcentage.
 
-Le patch navigateur est applique à l'arbre Ladybird jetable par `modernise-v15.py`, via le hook existant `verifie-chrome.sh`, juste avant le build CMake. Il faut donc reconstruire/rafraichir l'artefact Ladybird pour voir ces changements.
+Le patch navigateur est applique à l'arbre Navigateur jetable par `modernise-v15.py`, via le hook existant `verifie-chrome.sh`, juste avant le build CMake. Il faut donc reconstruire/rafraichir l'artefact Navigateur pour voir ces changements.
 
 ## FPS
 
@@ -51,7 +51,7 @@ Extraire le ZIP a la racine du depot, sans script d'application.
     cargo check
     cargo bootimage
 
-Pour la nouvelle UI Ladybird, pousser les fichiers du patch, attendre le workflow `ladybird-native-browser.yml`, puis:
+Pour la nouvelle UI Navigateur, pousser les fichiers du patch, attendre le workflow `ladybird-native-browser.yml`, puis:
 
     .\tools\perf\run-ladybird-v15.ps1 -CpuCount 4 -Accel tcg -RefreshLadybird
 

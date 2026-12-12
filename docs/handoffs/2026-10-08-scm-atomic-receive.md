@@ -64,7 +64,7 @@ UI precede les traces EOF et la sortie du Compositor. Ce constat attribue la
 sortie normale a la fermeture du transport de controle.
 
 Le lien avec SCM_RIGHTS repose sur la reproduction syscall independante et
-le chemin de code : le journal Ladybird ne contient pas les valeurs brutes
+le chemin de code : le journal Navigateur ne contient pas les valeurs brutes
 octets/droits de chaque recvmsg. Ne pas le presenter comme une capture de
 ces valeurs sur le fd 21. L'incident KVM historique non instrumente reste
 non attribuable retrospectivement a son premier appel fautif.
@@ -85,7 +85,7 @@ envoi ne precede le second recvmsg. Le temoin Linux passe 10000/10000.
 `sendmsg` publiait deja octets et droits sous le verrou du canal. `recvmsg`
 retirait les droits, relachait le verrou puis lisait les octets : une arrivee
 entre les deux donnait un octet sans son droit. L'appel suivant installait
-le droit et convertissait EAGAIN en zero. Ladybird traite ce zero comme EOF
+le droit et convertissait EAGAIN en zero. Navigateur traite ce zero comme EOF
 avant d'examiner SCM_RIGHTS, puis ferme le transport.
 
 Commit produit `c78be28b22c2185f0c053c0845728197b071bbd3` : un seul fichier,
@@ -123,7 +123,7 @@ CI Fast `37814193752`, Reliability V3 `37814193896` et Integration
 ont ete annulees automatiquement par le commit de sonde suivant ; elles
 ne sont pas presentees comme des validations de ce HEAD.
 
-Replay Ladybird : run `37813732807`,
+Replay Navigateur : run `37813732807`,
 HEAD technique `c78be28`. Les deux commits ont exactement le meme code noyau
-et les memes preparateurs Ladybird ; seul l'emetteur de la sonde differe.
+et les memes preparateurs Navigateur ; seul l'emetteur de la sonde differe.
 Les resultats doivent etre completes apres lecture des jobs et artefacts.

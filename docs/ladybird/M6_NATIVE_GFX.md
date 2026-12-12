@@ -3,13 +3,13 @@
 # M6 — LibGfx / Skia CPU natif dans Bouchaud OS
 
 Ce jalon fait volontairement une chose mesurable : construire **le vrai
-`Libraries/LibGfx` du SHA Ladybird epingle** et executer son `PainterSkia` dans
+`Libraries/LibGfx` du SHA Navigateur epingle** et executer son `PainterSkia` dans
 un ELF `static-pie` sous Bouchaud OS.
 
 ## Ce qui est upstream
 
 La source de verite reste `third_party/UPSTREAM.md`. `fetch.sh` recupere l'arbre
-Ladybird correspondant ; aucune copie de LibGfx n'est versionnee dans Bouchaud.
+Navigateur correspondant ; aucune copie de LibGfx n'est versionnee dans Bouchaud.
 
 Le graphe utilise est celui de `Libraries/LibGfx/CMakeLists.txt` :
 
@@ -30,7 +30,7 @@ Skia change l'echelle du probleme : son port vcpkg encode une fermeture de
 dependances et des choix de compilation qu'il serait dangereux de recopier a la
 main.
 
-`build-vcpkg-gfx.sh` epingle donc le **meme builtin-baseline** que Ladybird, mais
+`build-vcpkg-gfx.sh` epingle donc le **meme builtin-baseline** que Navigateur, mais
 ne lui demande qu'un backend CPU :
 
 - Skia + FreeType + Fontconfig

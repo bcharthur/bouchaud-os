@@ -56,7 +56,7 @@ Référence qualifiée `8bf4f6eaa49559d6051bbb7883b23a49d20c1d51`. Neuf workflow
 | Transitions noyau sur 200 000 lectures par libc | 0 | 0 | 0 |
 | Réveils en phase calcul / retard max µs | 3 000 / 613 | 3 000 / 75 | 3 000 / 508 |
 
-La cohorte SMP4 passe de 104 à 190 Mio libres avant waitpid. Le vfork forcé passe sur les trois configurations. OOM et témoin de quarantaine passent, le job vérifie la chaîne réserve, attente et rendu pour la même victime. Le workflow Ladybird contenant C22 et l'endurance est vert. Ces conclusions concernent le SHA de référence. [Ladybird](https://github.com/bcharthur/bouchaud-os/actions/runs/45782161156)
+La cohorte SMP4 passe de 104 à 190 Mio libres avant waitpid. Le vfork forcé passe sur les trois configurations. OOM et témoin de quarantaine passent, le job vérifie la chaîne réserve, attente et rendu pour la même victime. Le workflow Navigateur contenant C22 et l'endurance est vert. Ces conclusions concernent le SHA de référence. [Ladybird](https://github.com/bcharthur/bouchaud-os/actions/runs/45782161156)
 
 ## Dernière passe ciblée
 
@@ -79,7 +79,7 @@ TCG SMP4, sonde COW passée avec écritures père/fils/noyau, MAP_SHARED, sortie
 
 GitHub confirme huit workflows sur neuf réussis au SHA
 `086e1dfa25ccb7487752c630a8c102912a97a456`. À ce SHA, la tempête Integration
-sous KVM passe en SMP1/2/4, de même que Ladybird C22, l'endurance et
+sous KVM passe en SMP1/2/4, de même que Navigateur C22, l'endurance et
 Non-regression Gate. Le verdict P13 reste rouge.
 [Integration KVM](https://github.com/bcharthur/bouchaud-os/actions/runs/45805113324/job/139865885448) ·
 [Ladybird](https://github.com/bcharthur/bouchaud-os/actions/runs/45805113523) ·
@@ -214,7 +214,7 @@ horaire. Les trois démarrages et les seuils du verdict sont conservés.
 Les journaux série `20261126-152921-serie.log` (SMP1) et
 `20261126-153441-serie.log` (SMP4) portent la bannière `b7cd529b7986`,
 la signature invitée `MicrosoftHv` et respectivement 1 et 4 cœurs en ligne.
-Ils montrent l’activité réseau et les images Ladybird, puis la séquence
+Ils montrent l’activité réseau et les images Navigateur, puis la séquence
 d’extinction invitée. L’utilisation de WHPX et les deux codes de sortie
 QEMU à 0 sont également attestés par le testeur côté hôte. Le code 16 du
 marqueur invité avant les ports d’arrêt est distinct du code du processus
@@ -233,7 +233,7 @@ QEMU.
 
 Aucune panique ni double faute n’apparaît dans ces journaux. Sur les
 deux configurations, le bureau a des absences temporaires de heartbeat,
-Ladybird génère de nombreuses fautes de pages, et le démarrage continue
+Navigateur génère de nombreuses fautes de pages, et le démarrage continue
 après un timeout de calibration PIT. Le rendu du bureau est en mode CPU.
 Ces observations restent à suivre. Les deux sessions ne comportent
 aucun témoin WHPX apparié sur `main` permettant de les attribuer à une

@@ -34,9 +34,9 @@ Le rejeu de ce seul job rapporte 8/8 en SMP1 et SMP4.
 | `governance-audit.yml` | workflow_dispatch | 1 | gouvernance / audit manuel |
 | `gpu-composition.yml` | pull_request, push, workflow_dispatch | 3 | GPU / migré dans Bouchaud CI |
 | `integration.yml` | pull_request, push, workflow_dispatch | 23 | système / integration-gate |
-| `ladybird-native-browser.yml` | pull_request, push, workflow_dispatch | 31 | produit Ladybird et producteur canonique |
+| `ladybird-native-browser.yml` | pull_request, push, workflow_dispatch | 31 | produit Navigateur et producteur canonique |
 | `ladybird-run-selector-v7.yml` | pull_request | 3 | plateforme Windows / sélection et préparation |
-| `ladybird-sync.yml` | pull_request, push, schedule, workflow_dispatch | 2 | épinglage amont Ladybird |
+| `ladybird-sync.yml` | pull_request, push, schedule, workflow_dispatch | 2 | épinglage amont Navigateur |
 | `ladybird-vulkan-experimental.yml` | push | 2 | produit / Vulkan expérimental |
 | `native-ipc-runtime.yml` | pull_request, push, workflow_dispatch | 4 | IPC / agrège System Update pendant la transition |
 | `nightly.yml` | schedule, workflow_dispatch | 7 | FULL / qualification nocturne |
@@ -69,7 +69,7 @@ leurs qualifications.
 |---|---|---|---|---|
 | GPU.L3.PIXEL_BLIT | GPU | L3 | TCG et témoins du banc de composition | Journaux, captures, verdicts pixel |
 | GPU.L6.COMPOSITION | GPU | L6 | TCG/KVM, DOOM et composition | Artefacts des bras et verdicts des scripts |
-| GPU.L7.LADYBIRD_VIRGL | GPU | L7 | Artefact Ladybird vérifié, smoke produit | Provenance native et journaux de composition |
+| GPU.L7.LADYBIRD_VIRGL | GPU | L7 | Artefact Navigateur vérifié, smoke produit | Provenance native et journaux de composition |
 | SYSTEM.L5.SECURITY_RING3 | Sécurité | L5 | Garde statique, tests hôte, TCG | Preuve ring 3 exigée |
 | STORAGE.L6.USB_WRITE_ISOLATION | Sécurité | L6 | Standard, clé autorisée et témoin, TCG/KVM | Garde de mutation, journaux et identité des médias |
 | STORAGE.L6.UNIX_FS | Stockage | L6 | TCG/KVM, témoin de persistance et tests hôte | Verdict Unix/FS et journaux |
@@ -89,7 +89,7 @@ dépôt.
 manifeste lie l’image au commit testé, à l’arbre, au verrou Cargo, à la
 configuration, à la cible et à la toolchain. Chaque consommateur vérifie
 les empreintes avant QEMU. Les deux variantes USB de sécurité restent
-construites à part et la provenance Ladybird suit son mécanisme existant.
+construites à part et la provenance Navigateur suit son mécanisme existant.
 Les trois campagnes migrées partageaient six constructions BIOS
 standard lorsqu’elles étaient toutes sélectionnées. Le plan commun en
 prévoit une, en plus des variantes. Ce comptage est structurel. Les
@@ -183,7 +183,7 @@ appel strict, ainsi que le workflow manuel des primitives, restent en place.
 Les seuils et les recettes des bancs de ce workflow restent identiques.
 Les suites IPC et A/B sont désormais lancées par le même orchestrateur.
 Leur verdict exige les deux résultats. C22 et la provenance relèvent
-toujours du workflow Ladybird.
+toujours du workflow Navigateur.
 
 Les jobs P13 et IPC démarrent après le plan, en parallèle des constructions
 BIOS communes aux autres domaines. Le résultat central est limité au
@@ -205,7 +205,7 @@ git status --porcelain=v1 --untracked-files=all
 ```
 
 Relever l'identité du noyau, les cœurs en ligne, la signature invitée,
-le choix WHPX sur l'hôte, la première trame et la navigation Ladybird,
+le choix WHPX sur l'hôte, la première trame et la navigation Navigateur,
 puis le code QEMU et la propreté Git. Conserver les journaux sous
 `target/journaux-qemu/`.
 
@@ -253,10 +253,10 @@ hors des remplacements déclarés. Ce contrôle structurel doit être
 complété par les preuves de déclenchement, de matrice, de provenance
 et d’exécution sur GitHub.
 
-Le workflow de qualification Ladybird mutualise aussi le BIOS standard
+Le workflow de qualification Navigateur mutualise aussi le BIOS standard
 pour ses 18 recettes QEMU compatibles. Le BIOS se construit pendant la
 résolution de provenance du navigateur. Les consommateurs vérifient
-l’image du run puis la provenance Ladybird selon le contrat existant.
+l’image du run puis la provenance Navigateur selon le contrat existant.
 La production seule de l’artefact natif et les constructions des bras
 instrumentés conservent leurs chemins.
 
@@ -265,7 +265,7 @@ instrumentés conservent leurs chemins.
 Le lancement manuel de Bouchaud CI accepte quatre profils. FAST contrôle
 les jobs CI Fast exhaustifs et le contrôle de non-régression. FABRIC
 exécute le périmètre commun complet. FULL exige en plus les campagnes
-indépendantes Integration, Reliability V3, Ladybird strict, Nightly,
+indépendantes Integration, Reliability V3, Navigateur strict, Nightly,
 endurance, Userland et Windows. CERTIFICATION exige également le verdict
 P13 final sur le même commit, avec ses runners dédiés.
 
@@ -306,7 +306,7 @@ les déclencheurs autonomes historiques.
 
 FULL et CERTIFICATION appellent le sélecteur Windows dans leur propre
 run. Le même workflow garde son déclencheur PR autonome. Ce mode
-contrôle la provenance de Ladybird et la préparation du scénario avec
+contrôle la provenance du Navigateur et la préparation du scénario avec
 Git propre. La preuve d'un démarrage et arrêt réels reste distincte.
 
 ### Verdict automatique de la PR
@@ -330,7 +330,7 @@ Un tag FULL ou CERTIFICATION demande aussi les campagnes indépendantes
 manquantes via le jeton Actions du run, limité à ce job et à ce
 déclencheur. Il vérifie d'abord la tête distante. Si une campagne est
 encore en cours, le verdict refuse la qualification et peut être
-rejoué après la fin des preuves. CERTIFICATION attend Ladybird strict
+rejoué après la fin des preuves. CERTIFICATION attend Navigateur strict
 et Nightly avant de demander le P13 dédié.
 
 ### Réévaluer le verdict de fusion
@@ -354,7 +354,7 @@ GitHub. La relance réutilise les dépendances déjà terminées.
 gh run rerun --repo bcharthur/bouchaud-os RUN_ID --job INTEGRATION_GATE_JOB_ID
 ```
 
-CERTIFICATION attend les résultats indépendants stricts de Ladybird et
+CERTIFICATION attend les résultats indépendants stricts du Navigateur et
 Nightly avant de déclencher le P13 dédié. Une expiration, une annulation
 ou un échec des prérequis bloque cette demande. L'attente est réservée
 au profil CERTIFICATION et ne retarde pas FAST ni FABRIC.
@@ -391,7 +391,7 @@ ne constituent pas une mesure du fonctionnement nominal.
 
 Sur les trois échecs APT d’eda7fcee, les journaux indiquent le même
 HTTP 403 sur le dépôt Microsoft du runner. Les jobs Nightly QEMU,
-Ladybird perf-surface et rollback A/B sélectionnent désormais les
+Navigateur perf-surface et rollback A/B sélectionnent désormais les
 sources Ubuntu du runner pour les paquets de distribution. La clé
 et les options de signature de ces sources restent appliquées. Un
 échec des sources Ubuntu continue à rendre le job rouge.
@@ -431,9 +431,9 @@ pour les témoins. La construction locale du BIOS de ce job prenait
 le temps de transfert. Le banc conserve ses constructions de témoins.
 
 Le premier correctif APT modifiait un fichier de l'empreinte de
-production Ladybird. La recette des trois consommateurs affectés
+production Navigateur. La recette des trois consommateurs affectés
 appelle donc un script Ubuntu distinct. La recette du producteur
-reste identique. La recherche d'une qualification Ladybird ignore
+reste identique. La recherche d'une qualification Navigateur ignore
 les campagnes `ladybird-artefact`, y compris quand elles partagent
 le SHA et le fichier workflow de la qualification stricte.
 

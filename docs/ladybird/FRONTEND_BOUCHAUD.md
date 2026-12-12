@@ -1,4 +1,4 @@
-# Frontend Ladybird natif Bouchaud
+# Frontend Navigateur natif Bouchaud
 
 > **Réalisé** : BOUCHAUD_UI_V1, voir `UI_BOUCHAUD.md`. Ce document reste le
 > plan d'origine et sa justification.

@@ -11,7 +11,7 @@ exécution réelle (`tools/ci/run_matrice_roles.sh`).
 
 ## Rôles
 
-| Processus Ladybird | Profil noyau | Sandboxé | Capacités |
+| Processus Navigateur | Profil noyau | Sandboxé | Capacités |
 |---|---|---|---|
 | `BouchaudBrowserHost` (UI/Bouchaud) | `BrowserBroker` | non | exec, JIT, périphériques, IPC, réseau |
 | `WebContent` | `BrowserContent` | oui (`no_new_privs`) | JIT, IPC |
@@ -63,7 +63,7 @@ modes. `/tmp/ladybird-runtime` (sockets) n'en fait pas partie.
 
 ### Exception documentée : `/dev/dsp` pour le rendu
 
-LibMedia joue le son **dans WebContent** (`PlaybackStream`). Ladybird n'a pas
+LibMedia joue le son **dans WebContent** (`PlaybackStream`). Navigateur n'a pas
 de serveur audio séparé ; sous Linux, WebContent parle à PulseAudio par une
 socket. Le droit accordé est le strict nécessaire : ouvrir `/dev/dsp` en
 écriture et régler le format (ioctls OSS). Les limites :
@@ -122,7 +122,7 @@ nouveau WebContent, page d'erreur, au plus 5 plantages rapprochés).
 | SIGCHLD interrompt le `poll` d'un navigateur au repos | `BOUCHAUD_SIGNAL_INTERROMPT_POLL_V1` | QEMU : `sigchld-multifil-probe`, cas `attente` (EINTR) |
 | le signal va au fil principal, pas à un fil de travail | `BOUCHAUD_SIGNAL_FIL_PRINCIPAL_V1` | QEMU : même sonde, cas `boucle` |
 | LibCore réveille la boucle qui a enregistré le gestionnaire | `BOUCHAUD_SIGNAL_BOUCLE_V1` | compilation seulement |
-| reprise réelle d'un WebContent planté dans Ladybird | — | **NON PROUVÉE** : banc `run_ladybird_crash_rendu.sh` (job robustesse) en attente |
+| reprise réelle d'un WebContent planté dans Navigateur | — | **NON PROUVÉE** : banc `run_ladybird_crash_rendu.sh` (job robustesse) en attente |
 
 Tant que la dernière ligne n'est pas verte, la reprise après plantage d'un
 rendu n'est pas une garantie de sécurité de ce document.

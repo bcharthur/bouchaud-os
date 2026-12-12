@@ -77,7 +77,7 @@ Relever aussi : RAM utilisable, liste PCI (NVMe, RTL8168 `10ec:8168`, xHCI, HDA 
 | 12–14 | DHCP / DNS / TCP | bail obtenu, résolution d'un nom, connexion TCP | timeout |
 | 15 | TLS | page HTTPS chargée (certificat validé) | erreur TLS |
 | 16 | Desktop | bureau interactif 5 min sans gel | gel > 1 s |
-| 17 | Ladybird | `BOUCHAUD_STAGE2_LADYBIRD_RUNTIME_OK`, fenêtre navigateur | crash au lancement |
+| 17 | Navigateur | `BOUCHAUD_STAGE2_LADYBIRD_RUNTIME_OK`, fenêtre navigateur | crash au lancement |
 | 18 | Example Domain | `https://example.com` rendu | page blanche |
 | 19 | Wikipedia | page article rendue, images | blocage |
 | 20–21 | Scroll / clic | défilement molette, lien suivi | saccade > 1 s, clic perdu |
@@ -97,7 +97,7 @@ Relever aussi : RAM utilisable, liste PCI (NVMe, RTL8168 `10ec:8168`, xHCI, HDA 
 
 Le constructeur de référence pour cette série est `tools/release/build_trigkey_ab_image.sh`. Le lot LAB contient les services de santé et de mise à jour. AB2, AB6 et AB8 ont chacun leurs propres critères. Le verdict général du laboratoire ne suffit pas à les cocher.
 
-Image : un disque GPT A/B construit par `uefi-image-builder --disque-ab OUT shim.efi meta.img SLOT_A SLOT_B RECOVERY` (même chaîne que `tools/ci/run_ab_rollback.sh`), les ramdisks des slots contenant `serviced`, `healthd`, `updated`, `logd` **en plus** de l'archive Ladybird. Flash sur **clé USB** ; jamais le NVMe interne pour cette campagne.
+Image : un disque GPT A/B construit par `uefi-image-builder --disque-ab OUT shim.efi meta.img SLOT_A SLOT_B RECOVERY` (même chaîne que `tools/ci/run_ab_rollback.sh`), les ramdisks des slots contenant `serviced`, `healthd`, `updated`, `logd` **en plus** de l'archive Navigateur. Flash sur **clé USB** ; jamais le NVMe interne pour cette campagne.
 
 | # | Étape | Preuve exigée | Échec si |
 |---|---|---|---|

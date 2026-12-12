@@ -2,7 +2,7 @@
 
 Branche `claude/beta-next-20261210`. Niveaux : **implémenté → compilé → HOST (simulation) → PHYSICAL**. Chaque section dit son niveau.
 
-## 2026-12-10 (nuit) : Internet et Ladybird par le Wi-Fi (PHYSICAL, `302b324c`)
+## 2026-12-10 (nuit) : Internet et Navigateur par le Wi-Fi (PHYSICAL, `302b324c`)
 
 | Étape | Résultat |
 |---|---|
@@ -10,7 +10,7 @@ Branche `claude/beta-next-20261210`. Niveaux : **implémenté → compilé → H
 | Connexion WPA2, 5 GHz | PHYSICAL `PASS` |
 | Coupure provoquée (`wifi-coupe`), reconnexion automatique | PHYSICAL `PASS` (moins de 10 s) |
 | Internet par la radio : ARP, DNS (9 ms), TCP 80/443, TLS certificat vérifié, HTTP 200 | PHYSICAL `PASS` |
-| Ladybird charge Wikipédia en HTTPS par la radio (trames radio 30 → 1424 émises, 42 → 1489 reçues), pilotage resté sur Ethernet | PHYSICAL `PASS` |
+| Navigateur charge Wikipédia en HTTPS par la radio (trames radio 30 → 1424 émises, 42 → 1489 reçues), pilotage resté sur Ethernet | PHYSICAL `PASS` |
 | Redémarrage piloté, retour en 40 s | PHYSICAL `PASS` |
 | Reconnexion après redémarrage | `NOT_RUN` : un démarrage sur clé USB n'a pas de partition d'état montée ; la persistance n'existe que sur un système installé |
 | Appairage Bluetooth, HID | `NOT_RUN` : aucun périphérique à nous disponible |
@@ -78,7 +78,7 @@ Le profil production n'a ni BRDP ni télémétrie : le diagnostic se lit à l'é
 
 ## Ce qui N'existe PAS (limites réelles)
 
-- **Wi-Fi** : écrits mais jamais exécutés sur la carte : balayage (`wifi scan`), connexion ouverte ou WPA2-PSK (`wifi connecte SSID [mot-de-passe]`), clés CCMP, données Ethernet <-> 802.11 branchées à la pile réseau via la façade `e1000`. Non écrits : WPA3/SAE, 802.11n/ac/ax (débits historiques uniquement, pas de TLC), économie d’énergie, itinérance, reconnexion automatique. Ladybird sur Wi-Fi dépend de DHCP/DNS via cette façade : non vérifié.
+- **Wi-Fi** : écrits mais jamais exécutés sur la carte : balayage (`wifi scan`), connexion ouverte ou WPA2-PSK (`wifi connecte SSID [mot-de-passe]`), clés CCMP, données Ethernet <-> 802.11 branchées à la pile réseau via la façade `e1000`. Non écrits : WPA3/SAE, 802.11n/ac/ax (débits historiques uniquement, pas de TLC), économie d’énergie, itinérance, reconnexion automatique. Navigateur sur Wi-Fi dépend de DHCP/DNS via cette façade : non vérifié.
 - **Bluetooth** : jamais exécuté sur un contrôleur réel (aucun Bluetooth sous QEMU 8.2). Pas de LE Secure Connections (seulement legacy Just Works), pas de reconnexion avec LTK mémorisée, pas d'autre profil que HOGP clavier/souris d'amorçage. Le clavier/souris à appairer doit accepter l'appairage legacy.
 - **Atelier** : pas de sélection de réseau, de mot de passe ni d'état de connexion. Le centre de contrôle affiche l’état réel des deux pilotes (une ligne chacun).
 - Protocole Intel Bluetooth : le code de référence (Linux `btintel`, GPL-2.0) n'est pas repris ; la séquence suit le format observé du fichier et la documentation.
@@ -116,7 +116,7 @@ Bluetooth (terminal d'Atelier), à lancer dans l'ordre :
 | 3. Appairage + HID | `bluetooth connecte AA:BB:CC:DD:EE:FF 60` | `etat=Actif evenements_d_entree=N` ; les touches/mouvements arrivent dans Atelier | message d'échec (appairage refusé, chiffrement refusé, HOGP) |
 | 4. État | `bluetooth etat` | étape et pertes d'événements | |
 
-Étapes **non qualifiables aujourd'hui** (code absent) : recherche des réseaux Wi-Fi, connexion Wi-Fi, navigation Ladybird sans Ethernet, reconnexion Bluetooth.
+Étapes **non qualifiables aujourd'hui** (code absent) : recherche des réseaux Wi-Fi, connexion Wi-Fi, navigation Navigateur sans Ethernet, reconnexion Bluetooth.
 
 ## Commandes de contrôle côté hôte (sans matériel)
 
@@ -157,7 +157,7 @@ Après une connexion réussie, le Trigkey écrit le nom du réseau et la clé d�
 
 ### Internet par le Wi-Fi
 
-`bplab radio wifi-internet` fait passer la pile réseau (DHCP, DNS, TCP, TLS, HTTP, Ladybird) sur la radio ; le pilotage reste sur Ethernet. Retour automatique à Ethernet après 15 minutes, si le Wi-Fi tombe, ou au redémarrage. `bplab radio ethernet-internet` y revient tout de suite ; `bplab radio wifi-coupe` provoque une coupure et mesure la reconnexion.
+`bplab radio wifi-internet` fait passer la pile réseau (DHCP, DNS, TCP, TLS, HTTP, Navigateur) sur la radio ; le pilotage reste sur Ethernet. Retour automatique à Ethernet après 15 minutes, si le Wi-Fi tombe, ou au redémarrage. `bplab radio ethernet-internet` y revient tout de suite ; `bplab radio wifi-coupe` provoque une coupure et mesure la reconnexion.
 
 ### Identifiants Wi-Fi
 

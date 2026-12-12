@@ -10,9 +10,9 @@ Script unique : `tools\windows\Banc-Candidat.ps1` (PowerShell 5.1 ou 7).
 
 Ce que fait le banc :
 
-* Il utilise le meme disque Ladybird pour les deux bras. C'est une copie de banc dont l'autorun lance le navigateur ; elle est montee en `snapshot=on`, et `ladybird-browser.img` n'est jamais modifie.
+* Il utilise le meme disque Navigateur pour les deux bras. C'est une copie de banc dont l'autorun lance le navigateur ; elle est montee en `snapshot=on`, et `ladybird-browser.img` n'est jamais modifie.
 * Les bras alternent par paire (M C, C M, ...).
-* Il prend les jalons sur l'horloge de l'hote : QEMU -> noyau, QEMU -> bureau, ouverture de Ladybird (lancement -> premiere trame) et premiere page (lancement -> document charge).
+* Il prend les jalons sur l'horloge de l'hote : QEMU -> noyau, QEMU -> bureau, ouverture du Navigateur (lancement -> premiere trame) et premiere page (lancement -> document charge).
 * Une fois la page chargee, il injecte la molette pendant `-DefilementS` secondes par le moniteur QEMU (`mouse_move 0 0 dz`).
 * Il releve ensuite, sur l'horloge de l'invite :
   * dans `[GPU-TRAMES]` : dessin et presentation p50, p95 et p99 ;

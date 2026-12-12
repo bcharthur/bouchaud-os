@@ -7,9 +7,9 @@ session (fusion, création de PR, push).
 
 | PR | SHA fusionné | CI au SHA de la PR | CI de main après fusion |
 |---|---|---|---|
-| #329 Nightly provenance Ladybird | `6d94bcf` | `dbbe3bc` : 167 contrôles verts/sautés | tout vert (Ladybird annulé par le push suivant, voulu) ; **Nightly Full planifié vert sur `427fa15`** |
-| #330 processus jamais détruits | `1f97b4b` | `13a83b3` : 147 contrôles verts/sautés (SMP8 relancé une fois : action `download-artifact` injoignable, aucun code exécuté) | tout vert (Ladybird annulé par le push suivant) |
-| #331 gel #283 (registre + fenêtre de migration) | `427fa15` | `619da3c` : 17 runs push + PR verts au premier essai | tout vert, Ladybird compris ; Nightly Full et ladybird-sync planifiés verts |
+| #329 Nightly provenance Navigateur | `6d94bcf` | `dbbe3bc` : 167 contrôles verts/sautés | tout vert (Navigateur annulé par le push suivant, voulu) ; **Nightly Full planifié vert sur `427fa15`** |
+| #330 processus jamais détruits | `1f97b4b` | `13a83b3` : 147 contrôles verts/sautés (SMP8 relancé une fois : action `download-artifact` injoignable, aucun code exécuté) | tout vert (Navigateur annulé par le push suivant) |
+| #331 gel #283 (registre + fenêtre de migration) | `427fa15` | `619da3c` : 17 runs push + PR verts au premier essai | tout vert, Navigateur compris ; Nightly Full et ladybird-sync planifiés verts |
 | #328 relevé NMI + rapport de gel | `504fdf1` | `4dda074` : 12 runs verts au premier essai | tout vert |
 | #319 signaux, fil principal | `0243643` | `e9e0ce5` (main `504fdf1` fusionné) : 15 runs verts, dont une relance (voir §4) | 10/10 verts |
 | #332 oracle QEMU du banc souffrance | `5471368` | `48972d5` : 10 runs verts, Native IPC après une relance (bureau B3, voir §3) | à vérifier |
@@ -80,11 +80,11 @@ et les deux entrées du gate.
 
 ## 5. #283 : NE PAS FERMER
 
-Correctifs fusionnés, preuve TCG locale + CI. Manque : une campagne Ladybird
+Correctifs fusionnés, preuve TCG locale + CI. Manque : une campagne Navigateur
 sur main (endurance KVM, batterie de workers, perf avant/après) au SHA
 `427fa15` ou suivant, puis WHPX / matériel.
 
-## 6. Ladybird / performances (priorité suivante)
+## 6. Navigateur / performances (priorité suivante)
 
 Piste mesurée : chaque processus du navigateur coûte 11–18 ms de copie
 d'espace (`fork`) + 7–10 ms de libération à l'`execve` qui suit.

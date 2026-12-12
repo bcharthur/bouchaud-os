@@ -96,7 +96,7 @@ fenetres ne devra pas etre reecrit pour ce changement.
 [resource-selftest] OK
 ```
 
-et la CI Ladybird est relancee des qu'un fichier CPU/PMM/GPU/Resource Core
+et la CI Navigateur est relancee des qu'un fichier CPU/PMM/GPU/Resource Core
 change.
 
 ## Invariants v1
@@ -109,7 +109,7 @@ change.
 5. Une frame DMA active est visible dans l'accounting.
 6. Un GPU inactif ne pretend pas avoir de scanout.
 7. Le backend BGA reste le fallback fonctionnel de reference.
-8. Ladybird M8 reste une barriere de regression obligatoire.
+8. Navigateur M8 reste une barriere de regression obligatoire.
 
 ## Hors v1, sans dette d'interface
 

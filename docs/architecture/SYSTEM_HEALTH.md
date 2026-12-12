@@ -23,7 +23,7 @@ sur le runner et est joignable par l'hote SLIRP QEMU `10.0.2.2`.
 
 ## Applications
 
-Ladybird reste fonctionnellement teste dans `ladybird-native-browser.yml` parce
+Navigateur reste fonctionnellement teste dans `ladybird-native-browser.yml` parce
 que son build est lourd et possede son propre cache. Les futures applications
 peuvent publier un workflow `app-<nom>` ou rejoindre `system-health` si leur
 sonde est legere.

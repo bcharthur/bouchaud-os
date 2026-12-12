@@ -1,4 +1,4 @@
-# Ladybird sur Bouchaud OS — ce qui est prouve, et ce qui ne l'est pas
+# Navigateur sur Bouchaud OS — ce qui est prouve, et ce qui ne l'est pas
 
 Ce document separe strictement trois choses : ce qu'une execution reelle a
 montre, ce qui existe dans le code sans avoir jamais tourne, et ce qui manque.
@@ -7,7 +7,7 @@ Un point n'entre dans la premiere liste qu'avec le journal qui l'atteste.
 ## 1. Prouve par execution
 
 Run `32476709016`, `ladybird-platform-smp4`, **vert**. QEMU `-smp 4` (emulation
-TCG, pas de KVM), noyau construit depuis la branche, artefact Ladybird du run
+TCG, pas de KVM), noyau construit depuis la branche, artefact Navigateur du run
 `32473543012`. DEUX demarrages sur la MEME image, 99 s puis 93 s.
 
     [kernel] SMP4_DISCOVERED count=4
@@ -43,7 +43,7 @@ IndexedDB, navigation entre documents, historique arriere/avant, rechargement.
 Le test d'image qui compte n'est pas l'evenement `load` mais `drawImage` suivi
 de `getImageData` : il verifie la chaine RequestServer -> ImageDecoder -> Skia.
 Le test HTTPS ne se contente pas d'un code 200 : il relit la reponse de
-`raw.githubusercontent.com` pour y retrouver le SHA Ladybird epingle.
+`raw.githubusercontent.com` pour y retrouver le SHA Navigateur epingle.
 
 La liste des marqueurs exiges par la CI est LUE dans la fixture
 (`tools/health/marqueurs_fixture.py`) : deux listes tenues a la main avaient
@@ -57,7 +57,7 @@ sont tous actifs.
 ### Ce que le second demarrage etablit en propre
 
 - **Le profil du navigateur survit a un redemarrage** : `localStorage` et le
-  temoin de connexion sont retrouves, via les magasins SQL de Ladybird, donc
+  temoin de connexion sont retrouves, via les magasins SQL du Navigateur, donc
   via un vrai fichier sur le disque de Bouchaud.
 - **Un telechargement atteint `/persist/Downloads`** et son contenu exact est
   relu par le shell de l'OS apres extinction et redemarrage.
@@ -102,7 +102,7 @@ sonde derriere lui.
 | --- | --- |
 | `sys_fcntl` rendait 0 a `F_SETLK` sans rien verrouiller | SQLite croyait tenir un verrou |
 | Attentes ATA bornees en tours de boucle, pas en temps | `ata::write` rendait 0 secteur, `fsync` rendait EIO, SQLite disait « disk I/O error » |
-| `NAME_LEN` valait 64, Linux garantit 255 | AUCUN telechargement ne pouvait aboutir : le nom temporaire de Ladybird fait 67 octets |
+| `NAME_LEN` valait 64, Linux garantit 255 | AUCUN telechargement ne pouvait aboutir : le nom temporaire du Navigateur fait 67 octets |
 | Toute erreur de creation rendait `ENOSPC` | un nom trop long se presentait comme un disque plein |
 | Le nom etait valide APRES l'allocation d'un inode | chaque refus perdait un inode pour de bon |
 | `task::run` ne rendait la main que si PLUS AUCUNE tache n'etait prete | l'invite ne revenait jamais apres le navigateur, donc `/persist` n'etait jamais ecrit a l'extinction |
@@ -164,7 +164,7 @@ zone entiere au passage.
   du navigateur ne meurent pas avec leur pere par eux-memes ; c'est
   `task::exit_current` qui termine la session cote noyau. Le comportement
   observable est le bon, mais l'appel manque.
-- **Persistance d'IndexedDB** : manque chez Ladybird au SHA epingle, pas chez
+- **Persistance d'IndexedDB** : manque chez Navigateur au SHA epingle, pas chez
   Bouchaud. La lui ajouter serait reimplementer une fonctionnalite du moteur.
 - **Geolocalisation, notifications, permissions** : aucun service OS. La
   reponse correcte reste « refuse / indisponible » ; ne jamais rendre de
@@ -173,7 +173,7 @@ zone entiere au passage.
   n'est pas encore exerce.
 - **Ordonnanceur SMP utilisateur** : les quatre vCPU demarrent reellement
   (`SMP4_AP_STARTED count=3`), mais `kernel::task` reste mono-CPU et l'annonce
-  (`mode=UP-pending-refactor`). Les processus Ladybird tournent donc tous sur
+  (`mode=UP-pending-refactor`). Les processus Navigateur tournent donc tous sur
   le BSP. Un vrai ordonnanceur SMP demande pile, GDT, TSS et GS par CPU, timer
   LAPIC, files par CPU, verrous noyau, invalidation TLB inter-processeurs, et
   la suppression des `static mut` et `Rc<RefCell>` non partageables.

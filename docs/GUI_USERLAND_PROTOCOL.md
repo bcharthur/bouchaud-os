@@ -104,7 +104,7 @@ envoyes : un client qui ne veut que les frappes filtre lui-meme.
 `modificateurs` est un masque : `1` Shift, `2` Ctrl, `4` Alt, `8` AltGr. Les
 valeurs sont nommees dans les trois implementations
 (`window_manager::modificateur`, `enum Modificateur` cote hote Qt et cote chrome
-Ladybird) et `tools/verifie-protocole-gui.py` refuse un desaccord.
+Navigateur) et `tools/verifie-protocole-gui.py` refuse un desaccord.
 | `Pointer` | 0x104 | `fenetre`, `x:i32`, `y:i32`, `boutons` |
 | `Wheel` | 0x105 | `fenetre`, `delta:i32`, `x:i32`, `y:i32` (coordonnées client) |
 | `CloseRequest` | 0x106 | `fenetre:u32` |
@@ -283,7 +283,7 @@ ni le reseau.
 
 - **Pas de redimensionnement cote hote Qt.** La surface est allouee une fois, a
   la plus grande zone utile possible, et Qt dimensionne son ecran dessus au
-  demarrage : il ne suit pas `Configure`. Le chrome Ladybird, lui, le suit --
+  demarrage : il ne suit pas `Configure`. Le chrome Navigateur, lui, le suit --
   il adopte la nouvelle taille, recompose et transmet le viewport au moteur --,
   donc le bouton maximiser agit sur la fenetre du navigateur et pas sur celle
   de l'hote Qt.

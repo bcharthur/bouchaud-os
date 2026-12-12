@@ -30,16 +30,16 @@ croyait acquis — et c'est exactement pour cela qu'elle est tenue.
 | Gestionnaire de fenetres, seul proprietaire du tampon d'ecran | acquis | `src/gui/` |
 | Pile TCP/IP, e1000 | acquis | `M9_FIXTURE_HTTP_OK` |
 
-Le chargement paresseux n'est pas theorique. Au demarrage du disque Ladybird :
+Le chargement paresseux n'est pas theorique. Au demarrage du disque Navigateur :
 
     tar: hdb deplie -> 41 fichiers, 17 repertoires, 332402 Kio
          (2 fichiers paresseux, 328509 Kio non copies)
 
-Autrement dit : 320 Mio de binaires Ladybird sont **montes sans etre copies**.
+Autrement dit : 320 Mio de binaires Navigateur sont **montes sans etre copies**.
 Sans cela, le plafond d'archive de 192 Mio interdisait purement et simplement
 d'embarquer WebContent.
 
-## 2. Le portage Ladybird
+## 2. Le portage Navigateur
 
 SHA epingle : `cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6`. Jamais suivi par une
 branche mouvante.
@@ -71,7 +71,7 @@ case porte sa preuve ou sa cause.
 ### Ce que M8 prouve exactement
 
     Window Manager -> surface partagee -> /bo-navigateur -> webcontent-bootstrap
-      -> WebContent (Ladybird) -> PageHost/PageClient -> DOM -> layout -> paint
+      -> WebContent (Navigateur) -> PageHost/PageClient -> DOM -> layout -> paint
       -> Skia CPU -> bitmap BGRA -> conversion XRGB -> surface -> FrameReady -> ecran
 
 Pas Chromium. Pas Qt. Pas une WebView. Le vrai moteur d'upstream, compile pour
@@ -104,7 +104,7 @@ d'adresse, les boutons d'historique, le routage des entrees du gestionnaire de
 fenetres vers le document, et un repeint cadence au lieu d'une capture unique.
 
 **Ce qui est verifie hors QEMU** : l'en-tete du chrome compile en C++23 contre
-l'arbre Ladybird epingle ; les quatre scripts de preparation s'appliquent au SHA
+l'arbre Navigateur epingle ; les quatre scripts de preparation s'appliquent au SHA
 epingle et sont idempotents ; les trois implementations du protocole GUI —
 noyau, hote Qt, chrome — s'accordent (`tools/verifie-protocole-gui.py`).
 
@@ -115,7 +115,7 @@ jusqu'a ce qu'une execution QEMU l'efface.
 
 ## 3 quater. M13 — la couche UDP reparee, et ce qui reste a montrer
 
-Le defaut n'etait pas dans Ladybird. `pump_udp`, dans le noyau, jetait tout
+Le defaut n'etait pas dans Navigateur. `pump_udp`, dans le noyau, jetait tout
 datagramme dont le port de destination n'etait pas celui du socket qu'elle
 regardait — alors que la trame etait deja hors de l'anneau, donc perdue. Un
 resolveur qui emet deux requetes en parallele voyait donc la premiere reponse
@@ -129,7 +129,7 @@ elle arrive et le processeur retombe a 0 %. Le test
 (`tools/net/verifie-dns.sh`, job CI bloquant `DNS-UDP-ring3`) a ete verifie dans
 les deux sens : rouge sur le noyau non corrige, vert sur le corrige.
 
-**Ce qui ne l'est pas** : que Ladybird charge effectivement un site public par
+**Ce qui ne l'est pas** : que Navigateur charge effectivement un site public par
 son nom. La sonde s'arrete a la couche UDP ; elle ne dit rien de TLS, de HTTP ni
 du moteur. Cette ligne restera jusqu'a ce que le scenario Internet le montre.
 
@@ -159,9 +159,9 @@ deux secondes. La barre d'adresse accepte donc enfin des noms.
 
 ## 4. Ce qui n'est pas fait, et qu'il ne faut pas croire fait
 
-- **Ladybird est desormais le chemin par defaut de `run.ps1`** ; le navigateur
+- **Navigateur est desormais le chemin par defaut de `run.ps1`** ; le navigateur
   historique (Python + QuickJS + Qt) se demande par `-Legacy`. Ce n'est pas la
-  meme chose que « le frontend Ladybird complet est porte » : WebContent et les
+  meme chose que « le frontend Navigateur complet est porte » : WebContent et les
   services integres ouvrent une fenetre et chargent une page publique par son
   nom, mais les limites ci-dessous restent applicables.
 - **Aucune isolation.** Le sandbox d'upstream est volontairement remplace par
@@ -194,7 +194,7 @@ deux secondes. La barre d'adresse accepte donc enfin des noms.
 
 ## 5. Les trois defauts que ce chantier a revele dans Bouchaud
 
-Ils valent d'etre notes parce qu'aucun n'etait specifique a Ladybird — chacun
+Ils valent d'etre notes parce qu'aucun n'etait specifique a Navigateur — chacun
 etait un defaut generique que seul un vrai programme pouvait faire sortir.
 
 1. **`sys_poll` se rendormait sans regarder.** Apres une commutation reelle,
@@ -202,7 +202,7 @@ etait un defaut generique que seul un vrai programme pouvait faire sortir.
    fil par un tube etait perdu jusqu'a la prochaine interruption materielle.
    Corrige pour `poll` **et** `select`.
 2. **Le plafond d'archive de 192 Mio** interdisait d'embarquer un binaire
-   Ladybird. Resolu par le chargement paresseux du Memory Fabric, pas par un
+   Navigateur. Resolu par le chargement paresseux du Memory Fabric, pas par un
    contournement.
 3. **La CI jetait son travail a chaque echec.** `actions/cache` n'enregistre
    qu'a la fin d'un travail reussi ; trente minutes de vcpkg partaient a la

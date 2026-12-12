@@ -8,7 +8,7 @@
 
 | Pièce | Où elle tourne | Preuve |
 |---|---|---|
-| Ladybird (BrowserHost, WebContent, RequestServer, ImageDecoder, Compositor) | **ring 3** | smoke produit, CI |
+| Navigateur (BrowserHost, WebContent, RequestServer, ImageDecoder, Compositor) | **ring 3** | smoke produit, CI |
 | DOOM, Calculatrice, toute application du protocole GUI | **ring 3** (`App::Application` générique depuis le 10/11) | `BO_AUTOSTART_APP`, banc GPU |
 | Politique de fenêtres `windowd` (#261) | **ring 3**, testée par IPC | `WINDOWD_RING3_IPC_OK` ; **pas** reliée aux fenêtres réelles |
 | Composition du contenu des fenêtres | **GPU de l'hôte** sous VIRGL (`BOUCHAUD_GPU_COMPOSITION_V2`) ; CPU noyau sinon | [P10_GPU_COMPOSITEUR.md](P10_GPU_COMPOSITEUR.md) |
@@ -17,7 +17,7 @@
 Conséquence directe de la session du 10/11 : le gestionnaire de fenêtres ne
 traite plus aucune application comme « le navigateur ». Le titre, l'écran de
 démarrage et la composition sont les mêmes pour toutes ; seule l'icône
-distingue Ladybird et DOOM.
+distingue Navigateur et DOOM.
 
 ## 2. Pourquoi la composition GPU prépare la sortie du noyau
 
@@ -50,7 +50,7 @@ serveur ne manipulerait que des **identifiants de surface** et des
 2. **`compositord` ring 3** : reçoit les surfaces des clients (déjà partagées par
    nœud), possède le fond, le chrome, le dock et le curseur dans **sa** surface,
    et présente par l'appel 1. Le fil noyau du bureau ne fait plus que relayer.
-   Preuve : A/B de captures contre le bureau noyau, DOOM + Ladybird.
+   Preuve : A/B de captures contre le bureau noyau, DOOM + Navigateur.
    - **2A — une vraie fenêtre (`BOUCHAUD_BUREAU_RING3_2A`, ABI 1.4), preuve TCG
      locale.** Une image qui porte `/bureau-ring3` fait lancer par le noyau un
      client BOGU **inchangé** (`mire-gpu`, son propre processus), puis
@@ -65,7 +65,7 @@ serveur ne manipulerait que des **identifiants de surface** et des
      59 trames/s, copie 81 µs + présentation 599 µs par trame ; bureau noyau
      58 trames/s, dessin 202 µs + présentation 16 µs. Coût mesuré à résorber :
      la relecture d'empreinte de chaque présentation. Pas encore : DOOM et
-     Ladybird, plusieurs fenêtres, déplacement, entrées.
+     Navigateur, plusieurs fenêtres, déplacement, entrées.
    - **2B — plusieurs fenêtres, déplacement, empilement, cycle de vie** : bras
      B2 à B4 du même banc (deux clients, déplacement scripté, remontée,
      minimisation, redimensionnement, fermeture polie, relance, mort d'un
@@ -138,11 +138,11 @@ serveur ne manipulerait que des **identifiants de surface** et des
    `serie.log` de chaque passage ; l'accélérateur réel est relu sur la liaison
    série (`BOUCHAUD_CPU_ISA`), jamais déduit de l'option.
    Pas encore : routage selon `windowd`, curseur matériel, USB HID sous ce
-   chemin, DOOM et Ladybird sous `composited`.
+   chemin, DOOM et Navigateur sous `composited`.
 4. **Applications natives** (Fichiers, Notes, Terminal, Calculatrice) en
    processus ring 3 sur le même protocole GUI.
 5. **Retrait** du fil noyau `window_manager::boucle` ; le noyau ne garde que le
    pilote d'affichage, le partage de surfaces et la capacité de présentation.
 
 Chaque tranche se qualifie comme les autres (CI TCG + KVM, bancs au pixel,
-non-régression DOOM et Ladybird) avant la suivante.
+non-régression DOOM et Navigateur) avant la suivante.

@@ -2,7 +2,7 @@
 
 ## Pourquoi
 
-Le V6 a reproduit le freeze sans Ladybird tout en montrant, juste avant l'arrêt,
+Le V6 a reproduit le freeze sans Navigateur tout en montrant, juste avant l'arrêt,
 un BSP vivant : `bsp_safe=1`, IF actif, PIT actif et reprise BKL courte.
 
 Le premier mouvement de souris est alors devenu le déclencheur reproductible.
@@ -114,7 +114,7 @@ git diff --check
     Tee-Object -FilePath mouse-v7-desktop.log
 ```
 
-Premier test : ne pas ouvrir Ladybird. Attendre le bureau puis bouger la souris
+Premier test : ne pas ouvrir Navigateur. Attendre le bureau puis bouger la souris
 pendant 30 à 60 secondes, ouvrir le terminal, déplacer la fenêtre et cliquer.
 
 Puis :

@@ -4,7 +4,7 @@
 
 Produit navigateur de Bouchaud OS.
 
-Moteur dérivé de Ladybird :
+Moteur dérivé du Navigateur :
 `cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6`
 
 ## Processus

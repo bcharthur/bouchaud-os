@@ -13,7 +13,7 @@ Cote userland, le navigateur a un courtier reseau asynchrone (`moteur/transport.
 
 `Services/RequestServer` s'appuie sur **curl** (`vcpkg.json` : curl 8.21 avec
 brotli, http2, http3, openssl, websockets, zstd). C'est un fait structurant :
-Ladybird ne parle pas HTTP lui-meme, il delegue.
+Navigateur ne parle pas HTTP lui-meme, il delegue.
 
 Deux voies s'offrent, et le choix n'est pas encore tranche :
 
@@ -32,7 +32,7 @@ porter OpenSSL ?** Elle est deja sur le chemin critique de LibJS.
 
 ## Correspondance
 
-| Ladybird | Bouchaud | Etat |
+| Navigateur | Bouchaud | Etat |
 |---|---|---|
 | `socket`/`connect` | pile TCP noyau | supporte |
 | DNS | resolveur noyau + `/etc/resolv.conf` | supporte |

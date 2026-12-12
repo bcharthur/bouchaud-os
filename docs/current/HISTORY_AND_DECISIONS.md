@@ -14,7 +14,7 @@
 - preuve avant DONE ;
 - QEMU ≠ physique ;
 - pas de faux GPU ;
-- upstream Ladybird épinglé ;
+- upstream Navigateur épinglé ;
 - TCG pour stabilité, KVM pour cadence ;
 - barrières stockage explicites ;
 - historique conservé mais non autoritatif.

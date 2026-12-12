@@ -1,4 +1,4 @@
-# Audit du workflow Ladybird-fast-build
+# Audit du workflow Navigateur-fast-build
 
 Le workflow restaure séparément source, cache binaire vcpkg, build Ninja et
 ccache. Une modification de `BouchaudChrome.h` ne change pas la clé vcpkg, mais

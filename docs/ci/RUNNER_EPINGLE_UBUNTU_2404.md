@@ -46,7 +46,7 @@ Tant que ce support manque :
   ne tourne sous Bouchaud, même sur un CPU qui sait faire AVX2 (Ryzen
   7800X3D sous WHPX compris) ;
 - les bibliothèques qui choisissent leur code à l'exécution (glibc, Skia
-  dans Ladybird) restent sur leurs chemins SSE, faute d'`OSXSAVE`.
+  dans Navigateur) restent sur leurs chemins SSE, faute d'`OSXSAVE`.
 
 ## Résolution définitive (chantier à ouvrir)
 

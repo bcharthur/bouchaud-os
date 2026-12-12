@@ -15,7 +15,7 @@
 | HEAD de départ (remote) | `0a83f1822d3d4f1701dbfbefc943ca264e5efacb` (docs P19) |
 | Checkout local au départ | `9e086175`, 41 commits en retard, arbre propre → avance rapide (`--ff-only`), aucune modification perdue |
 | `origin/main` | `788c5446b85a7fe131538eb37c37ba839ac42748` (ancêtre de la branche) |
-| Ladybird épinglé | `cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6` (`third_party/UPSTREAM.md`) |
+| Navigateur épinglé | `cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6` (`third_party/UPSTREAM.md`) |
 | Worktrees | principal ; `scratchpad/wt-origin` (détaché, ancien) ; `scratchpad/wt-neg` (contrôle négatif, jetable) |
 
 ## 2. CI au point de départ — rouges examinés
@@ -29,7 +29,7 @@
 | Reliability V3 38217842305 | `788c544` (main) | FAIL hosted soak, cycle 6/6 | `KERNEL PANIC cpu=1 courant.rs:276:5` = `lockdep::before_acquire(SchedulerTransition)` : une transition d'ordonnanceur ouverte avec un verrou rangé tenu sur ce cœur (message lockdep complet non lisible : artefact inaccessible) | HOST | **OUVERT** — non reproduit : 11/11 cycles locaux sur `0a83f182` (TCG SMP4). Reliability V3 du 13 oct (même SHA main) : SUCCESS |
 | CI Fast 38302132898 | `0a83f18` (docs) | SUCCESS, jobs code `skipped` | ne revalide rien | — | — |
 
-Ladybird P19 `6e881bae` (run 38301361986) : **16/16 jobs verts, verdict de
+Navigateur P19 `6e881bae` (run 38301361986) : **16/16 jobs verts, verdict de
 convergence vert**, mémoire `MEMOIRE_BORNEE` (WebContent phase 2 −856 Kio,
 20/20 swaps, Compositor 2/2/4623 Kio). Mais CI Fast et Reliability étaient
 rouges sur ce SHA : la campagne **n'est pas** une campagne same-HEAD complète.
@@ -55,11 +55,11 @@ SMP1/SMP8/KVM dédiée).
 | RMDIR | P1 | `rmdir()` → ENOSYS ; `unlink` retirait un répertoire | appel 84 non aiguillé ; `AT_REMOVEDIR` ignoré | sonde : errno 38 → OK | `c9963ae1` |
 | SIG-FAUTE | P2 | toute faute ring 3 tuait par SIGSEGV | `exit_group(139)` fixe | ud2 4, div 8, cli 11, nul 11 (TCG) | `7518bec0` |
 | ENDURANCE | P1 | endurance hebdo rouge | `ordonnanceur-probe` « n'aggrave pas le pire cas » : comparaison de deux maxima isolés (CI SMP1 : p99 2,5× meilleur, pire +1,3 ms) | marge = pire au repos du même run ; la vérification de queue (p99) reste stricte | `de64dbf9` |
-| WCYCLE | à qualifier | robustesse : « processus Ladybird sortis 8/9 » | INCONNU (le banc ne nommait pas le PID) | le banc nomme désormais l'absent | `018da229` |
+| WCYCLE | à qualifier | robustesse : « processus Navigateur sortis 8/9 » | INCONNU (le banc ne nommait pas le PID) | le banc nomme désormais l'absent | `018da229` |
 
 Campagne `4401bcec` (lue) : CI Fast, Integration, Native IPC, SCM_RIGHTS,
 Security Runtime **verts** ; Reliability V3 matrice SMP1/2/4/8 **verte** ;
-Ladybird : build, smoke, cache/SQL, WPT, sites, crash des services, ordre
+Navigateur : build, smoke, cache/SQL, WPT, sites, crash des services, ordre
 worker, piège Compositor, endurance TCG 10 min, endurance KVM A/B
 (stabilité + performance), performance, **mémoire `MEMOIRE_BORNEE`** (WebContent
 phase 2 −772 Kio, Compositor 2/2/4623 Kio, 20/20 swaps) **verts** ; rouges :
@@ -75,7 +75,7 @@ CI, 0/17 en local) ; **endurance 20 min sous KVM verte** (38442948204, job
 
 | BUG | Sévérité | Symptôme | Cause | Preuve avant → après | Commit |
 |---|---|---|---|---|---|
-| NAV-TRACE | P1 (build) | build Ladybird `7ffedd2b` rouge, `BrowserWindow.cpp:463` | `bytes()` sur une `String` temporaire (code de session) | arbre préparé jetable + clang `-fsyntax-only` : erreur CI reproduite → rc=0 ; build CI `d466c9ff` vert | `d466c9ff` |
+| NAV-TRACE | P1 (build) | build Navigateur `7ffedd2b` rouge, `BrowserWindow.cpp:463` | `bytes()` sur une `String` temporaire (code de session) | arbre préparé jetable + clang `-fsyntax-only` : erreur CI reproduite → rc=0 ; build CI `d466c9ff` vert | `d466c9ff` |
 | EXTINCTION-SANS-TACHE | P0 | KERNEL PANIC à l'extinction après `AUTORUN FIN` (sites réels `d466c9ff`, run 38475302676) : `blocage.rs:105 « parking demande hors de toute tache »` | l'autorun s'éteint depuis le contexte d'amorçage (`NO_TASK`) ; `persistance::synchronise` attend un verrou dormant (`TRANSACTION`, contrôleur ATA) tenu par un processus encore vivant | `extinction-contention-probe` : SMP1 3/3 panique → SMP1 3/3 + SMP4 2/2 propres ; banc `run_extinction_contention.sh` (contrôle négatif : 5 rouges) | `cd65aa45` |
 | WCYCLE (qualifié) | à instruire | robustesse 8/9, **déterministe** (`4401bcec`, `d466c9ff`, `cd65aa45`) | **nommé** : `SORTIE_ABSENTE pid=17 image=Compositor` ; le Compositor reçoit la fermeture du pair et programme sa mort (`COMPOSITOR_DIE_REASON`), puis plus rien. Piste mesurée : quand la racine de premier plan meurt, le noyau **condamne** sa descendance (fin de session) et ces tâches meurent sans `PROCESS_EXIT` — invisible au banc (sonde orphelin : `1 tache(s) de sa session arretees avec lui`, aucune ligne nominative) | fenêtre **non** élargie ; `SESSION_EMPORTE` nomme désormais chaque condamnation (`19864d65`) : le prochain run dira si le Compositor est emporté par la session ou réellement bloqué | `19864d65` (diagnostic) |
 
@@ -113,7 +113,7 @@ Noyau identique à `c2b17a36` (`cd65aa45` + journal `SESSION_EMPORTE`).
 
 | Verdict | Détail |
 |---|---|
-| **Verts** | CI Fast ; Reliability V3 **avec soak 20 min** (5ᵉ soak vert d'affilée, panique `courant.rs:276` jamais revue) ; Native IPC ; SCM_RIGHTS ; Security ; Ladybird : build, smoke, cache/SQL, WPT, **sites réels**, **robustesse (9/9, première fois)**, mémoire, ordre worker, piège Compositor, performance, endurance 10 min TCG, **endurance KVM A/B**, endurance 20 min KVM |
+| **Verts** | CI Fast ; Reliability V3 **avec soak 20 min** (5ᵉ soak vert d'affilée, panique `courant.rs:276` jamais revue) ; Native IPC ; SCM_RIGHTS ; Security ; Navigateur : build, smoke, cache/SQL, WPT, **sites réels**, **robustesse (9/9, première fois)**, mémoire, ordre worker, piège Compositor, performance, endurance 10 min TCG, **endurance KVM A/B**, endurance 20 min KVM |
 | **Rouge — Integration, os-primitives** | `persist-course-probe` (racine, 3 fils) : `PROCESS_FAULT` ×3 au même `rip` (`printf_core+0`, un `push`) avec `cr2=0x45` → `PROCESS_DEATH code=139`. Vert sur `7ffedd2b`, `d466c9ff`, `cd65aa45` ; **non reproduit en local** (12/12, TCG SMP4). Une faute de `push` en `0x45` est incohérente : soupçon d'attribution de faute (`cr2`/`rip`) ou d'état de fil (base FS) — **candidat P0, ouvert** |
 | **Rouge — primitives / audio OSS** | H3a « ODELAY honnête par écritures de 256 trames » : `pire_exces_odelay=7` trames une fois (AC'97 émulé, TCG) ; H1, H2, H3b, H4, H5 verts. Vert sur les SHA précédents ; **ouvert** |
 | **Rouge — crash des services** | 3 vérifications ImageDecoder « pid ? » : la ligne `SERVICE_CRASH_REQUEST ... pid=1<ESC>6...` a été coupée par l'entrelacement série. Le noyau a vu mourir le pid 16 (`PROCESS_DEATH`), le navigateur l'a récolté et relancé (pid 20). **Défaut d'analyse du banc** (même classe que `HOST_ENDURANCE_FIN`) |
@@ -129,7 +129,7 @@ Noyau identique à `c2b17a36` (`cd65aa45` + journal `SESSION_EMPORTE`).
 
 **Second passage, même SHA `585fc0a0` (attempt 2)** : CI Fast, Integration,
 Reliability V3, os-primitives (TCG+KVM), endurance 20 min KVM verts ;
-Ladybird **14/16** : **robustesse rouge** (et donc le verdict de convergence) (cycle des workers 8/9 : le Compositor, qui avait annoncé
+Navigateur **14/16** : **robustesse rouge** (et donc le verdict de convergence) (cycle des workers 8/9 : le Compositor, qui avait annoncé
 `COMPOSITOR_EXIT` à 31,414 s, est emporté par la fin de session à 31,417 s
 — `SESSION_EMPORTE`, état `Ready`). Cause : le BrowserHost, racine de la
 session, sortait sans attendre ses services. Correctif `9a7602e4` : attente

@@ -1,7 +1,7 @@
-# Audit des préparateurs Ladybird (`tools/ladybird/prepare-*.py`)
+# Audit des préparateurs Navigateur (`tools/ladybird/prepare-*.py`)
 
 > État au 2026-10-08, HEAD de la branche `claude/ladybird-observability-performance`,
-> Ladybird épinglé `cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6`.
+> Navigateur épinglé `cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6`.
 
 ## Comment ces préparateurs s'appliquent
 
@@ -17,7 +17,7 @@
 ## Légende des colonnes
 
 - **Nécessaire** : le défaut ou l'écart qu'il compense existe-t-il encore ?
-- **Upstream** : un patch équivalent aurait-il sa place chez Ladybird ?
+- **Upstream** : un patch équivalent aurait-il sa place chez Navigateur ?
 - **Bouchaud** : le patch est-il propre à ce portage ?
 - **Couvert par** : le banc ou le marqueur CI qui casserait si le patch
   disparaissait ou régressait.

@@ -1,4 +1,4 @@
-# Browser Host Ladybird — consolidation
+# Browser Host Navigateur — consolidation
 
 Cette version consolide les patches Browser Host précédents. Le point important
 est que `prepare-full-browser-host.py` conserve désormais **en même temps** :

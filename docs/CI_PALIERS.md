@@ -1,4 +1,4 @@
-# Paliers CI et provenance de l'artefact Ladybird (BOUCHAUD_CI_PALIERS_V2)
+# Paliers CI et provenance de l'artefact Navigateur (BOUCHAUD_CI_PALIERS_V2)
 
 > Archive · conception des paliers. Pour le périmètre du 4 décembre 2026, consulter la [référence courante](current/CI_AND_PROOFS.md).
 
@@ -12,8 +12,8 @@ dans `docs/CI_PALIERS_MESURE.md`.
 |---|---|---|
 | Toolchain C/C++ | 3 min 51 s | — |
 | Dépendances navigateur (vcpkg, cache manqué) | 35 min 50 s | — |
-| Construire Ladybird | 99 min 06 s | ccache : **0 succès sur 2710 compilations** |
-| Publier Ladybird natif | **18 s** | 58 fichiers, 1,1 Gio bruts, **433 774 222 octets** compressés (niveau 1), 52 blocs de 8 Mio sans reprise |
+| Construire Navigateur | 99 min 06 s | ccache : **0 succès sur 2710 compilations** |
+| Publier Navigateur natif | **18 s** | 58 fichiers, 1,1 Gio bruts, **433 774 222 octets** compressés (niveau 1), 52 blocs de 8 Mio sans reprise |
 | Publier le corpus WPT | 3 s | 290 fichiers, 415 Ko |
 | Sauvegardes de cache (Ninja, ccache, Cargo) | 19 s | 1 030 Mo + 137 Mo + 41 Mo |
 | **Job complet** | **2 h 20** | |
@@ -22,7 +22,7 @@ La publication n'était pas bloquée : elle a duré 18 s. Le job paraissait
 figé sur elle parce que c'est la dernière étape visible d'un job de 2 h 20.
 Les vrais coûts étaient ailleurs :
 
-1. **Ladybird est reconstruit à chaque push noyau.** L'artefact ne dépend pas
+1. **Navigateur est reconstruit à chaque push noyau.** L'artefact ne dépend pas
    du noyau, mais le workflow se déclenche sur les chemins noyau et le
    manifeste liait l'artefact au HEAD Bouchaud. Sur les 60 derniers runs
    (13→27/10), il n'y a eu que **4 jeux d'entrées de build distincts**. Pour le
@@ -69,8 +69,8 @@ doit être `skipped` (toute autre conclusion signale un câblage divergent).
 | performance, memoire-onglets, ordre-worker, crash-services, compositor-piege, endurance-longue, browser-host-smoke, cache, wpt, endurance, endurance-kvm, sites, crash-rendu | requis | requis |
 | verdict | « ladybird / verdict de convergence », `CONVERGENCE_OK` | « ladybird / verdict integration developpement », `INTEGRATION_OK` + `CONVERGENCE_NON_QUALIFIANTE` |
 
-Il n'y a pas de palier « provenance seule » : sans épreuve Ladybird jouée, il
-n'y a pas de verdict Ladybird à rendre.
+Il n'y a pas de palier « provenance seule » : sans épreuve Navigateur jouée, il
+n'y a pas de verdict Navigateur à rendre.
 
 `verdict_convergence.py` juge avec ce contrat. `tools/verifie-ci-paliers.py`
 vérifie que le workflow le câble à l'identique (chaque `R_X: ${{ needs.<job>.result }}`,
@@ -121,7 +121,7 @@ Chaque job consommateur revérifie avec la liaison publiée par le rendez-vous
 
 ### Caches
 
-- Délai d'étape de 150 min sur « Construire Ladybird » (job : 180 min) : un
+- Délai d'étape de 150 min sur « Construire Navigateur » (job : 180 min) : un
   build trop long échoue l'étape au lieu d'annuler le job, et les
   sauvegardes passent.
 - Sauvegardes Ninja et ccache déplacées **avant** les publications.
@@ -136,7 +136,7 @@ gagnerait ; voir la mesure.
 
 ## Ce qui ne change pas
 
-Aucun seuil, aucune épreuve, aucune assertion. Les jobs Ladybird jouent les
+Aucun seuil, aucune épreuve, aucune assertion. Les jobs Navigateur jouent les
 mêmes scripts avec les mêmes budgets. `os-primitives.yml` est intact et
 reste manuel/réutilisable. La qualification construit toujours l'artefact
 dans le run et le lie à son HEAD.

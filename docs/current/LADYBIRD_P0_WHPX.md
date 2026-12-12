@@ -87,11 +87,11 @@ avec musl-gcc -O2 -static-pie, l’installer comme bin/probe dans un
 scénario mkdisk.sh et mettre /bin/probe dans autorun. Démarrer avec ce
 scénario en second disque snapshot et exiger PERSIST_REPETITION_OK.
 Pour les coupures, utiliser tools/ci/run_coupure_persistance.sh BOOTIMAGE 8.
-La charge synthétique ne mesure pas la fluidité de Ladybird.
+La charge synthétique ne mesure pas la fluidité du Navigateur.
 
 ## Navigation et WebContent
 
-Le code épinglé de Ladybird (cdfe5f858eb5) associe la phase 3 à
+Le code épinglé du Navigateur (cdfe5f858eb5) associe la phase 3 à
 WaitingForLoadEventDelay. Le timeout est une ligne de diagnostic.
 Le chrome journalise document_charge dans on_load_finish. L’absence de
 ce marqueur peut donc coexister avec une page déjà partiellement peinte.

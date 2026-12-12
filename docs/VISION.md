@@ -19,7 +19,7 @@ plutot que par raisonnement :
 3. **l'inference locale est un service systeme** — au meme titre que le reseau
    ou le systeme de fichiers, pas une application qui s'en arrange.
 
-Le portage Ladybird n'est pas un but en soi : c'est le **banc d'essai** qui
+Le portage Navigateur n'est pas un but en soi : c'est le **banc d'essai** qui
 rend ces trois affirmations verifiables. Un navigateur moderne est le programme
 le plus exigeant qu'on puisse faire tourner — memoire, processus, reseau,
 graphisme, temps reel souple. Ce qu'il revele est vrai pour tout le reste.
@@ -35,7 +35,7 @@ pas par introspection.
 ### Ce qui existe
 
 `Memory Fabric` et le moteur `VMA` savent deja mapper un fichier
-paresseusement : au demarrage du disque Ladybird, 320 Mio de binaires sont
+paresseusement : au demarrage du disque Navigateur, 320 Mio de binaires sont
 montes **sans etre copies**. C'est ce qui a rendu WebContent embarquable alors
 que le plafond d'archive etait de 192 Mio.
 
@@ -59,7 +59,7 @@ Critere mesurable : le temps de transfert d'un tampon de 64 Mio entre deux
 processus ne doit pas dependre de sa taille.
 
 **c. Deduplication par contenu.** C'est la reponse structurelle a la dette ICU.
-Aujourd'hui chaque binaire Ladybird embarque ~40 Mio de donnees ICU
+Aujourd'hui chaque binaire Navigateur embarque ~40 Mio de donnees ICU
 **identiques**. Un cache de pages adresse par contenu (hachage de page) les
 fusionne en une seule copie physique, automatiquement, sans que les programmes
 en sachent rien.
@@ -181,7 +181,7 @@ Ce n'est pas un argument de facade : **le Memory Fabric est exactement ce dont
 un moteur d'inference a besoin**. Les poids d'un modele sont un gros fichier en
 lecture seule dont on ne touche qu'une fraction a chaque passe. Un mapping
 paresseux avec eviction par pression memoire est la bonne structure — et elle
-existe deja, prouvee sur 320 Mio de binaires Ladybird.
+existe deja, prouvee sur 320 Mio de binaires Navigateur.
 
 La deduplication par contenu (section 1c) s'y applique aussi : deux modeles
 partageant un tokeniseur ou des couches quantifiees identiques ne les paient
@@ -249,7 +249,7 @@ apres les onglets et l'IA, pas avant.
 
 ## 6. Ce que ce document promet — et ne promet pas
 
-Il ne promet **aucune date**. Le chantier Ladybird a montre ce que valent les
+Il ne promet **aucune date**. Le chantier Navigateur a montre ce que valent les
 estimations : trois causes annoncees pour un seul defaut M9, refutees l'une
 apres l'autre par la mesure.
 

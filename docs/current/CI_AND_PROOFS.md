@@ -28,7 +28,7 @@ Le registre `tools/ci/fabric_contracts.json`, l’orchestrateur `bouchaud-ci.yml
 |---|---|
 | FAST | CI rapide, non-régression et leurs archives. |
 | FABRIC | Plan et verdict du périmètre migré, bancs choisis pour le domaine. Pour le gate de profil complet, le périmètre doit être `all`. |
-| FULL | Fabric, FAST, non-régression, userland, sélecteur Windows et campagnes Integration, Reliability, Ladybird, Nightly, Endurance, DOOM Windows. Preuve locale `bouchaud-local/reveils-smp8-kvm` exigée, SHA et empreinte de l’image d’endurance CI contrôlés, `independante: false`. |
+| FULL | Fabric, FAST, non-régression, userland, sélecteur Windows et campagnes Integration, Reliability, Navigateur, Nightly, Endurance, DOOM Windows. Preuve locale `bouchaud-local/reveils-smp8-kvm` exigée, SHA et empreinte de l’image d’endurance CI contrôlés, `independante: false`. |
 | CERTIFICATION | Mêmes familles de jobs et archives, avec campagne P13 finale supplémentaire. À cette tête la liste `local_proofs` est définie pour FULL. |
 
 C22 porte sur la mémoire bornée de WebContent et la fin effective des phases multi-onglets. Le diagnostic mimalloc 6/6 et la campagne renforcée en préparation ont des objectifs distincts. P13 distingue mesures qualifiées, non qualifiantes et échecs. Une endurance valide la stabilité pendant ses cycles et dans sa configuration. Le gate Integration du candidat #397 a refusé `25f7fae2` car la preuve FULL par tag manquait pour ce SHA. [Preuve du refus](https://github.com/bcharthur/bouchaud-os/actions/runs/47239985733/job/144755810271)
@@ -111,7 +111,7 @@ Les quatre checks requis sont `fast-gate`, `integration-gate`, `reliability-gate
 
 > **Protection effective observée le 30/11/2026** : l'API GitHub `branches/main` indique `protected: true` et quatre contextes requis. Le fichier ruleset historique n'en définit que trois. Ne pas modifier la protection pour résoudre un délai de propagation des checks. Le [bilan de migration CI/CD Fabric](CI_CD_FABRIC.md) décrit les contrôles à préserver.
 
-Une **PR ouverte depuis un fork** ne reçoit pas `fast-gate`, puisque le push a lieu dans le fork. Elle reste donc bloquée : c'est un refus, pas un faux vert. Le dépôt n'a qu'un contributeur. Pour qu'une telle PR soit testée, sa branche est poussée dans ce dépôt, comme le fait déjà la production Ladybird, qui refuse les forks.
+Une **PR ouverte depuis un fork** ne reçoit pas `fast-gate`, puisque le push a lieu dans le fork. Elle reste donc bloquée : c'est un refus, pas un faux vert. Le dépôt n'a qu'un contributeur. Pour qu'une telle PR soit testée, sa branche est poussée dans ce dépôt, comme le fait déjà la production Navigateur, qui refuse les forks.
 
 CI Fast classe **le delta cumulé de la branche** depuis sa bifurcation de `main`, jamais le seul dernier push (`BOUCHAUD_CI_DELTA_CUMULE_V1`). Sinon, un push documentaire après un push noyau rouge sauterait les contrôles du noyau sur la tête de la PR.
 
@@ -144,12 +144,12 @@ Correction de classement (`BOUCHAUD_CI_BASE_PREMIER_PUSH_V1`) : au premier push 
 - **Integration** exécute ses suites sur **chaque** PR. Avant ce découpage, son run PR n'en lançait aucune sans le libellé `ci:integration`, et `integration-gate` y était vert sans rien avoir exécuté. Seule une PR classée `docs_only` par `tools/ci/classify_changes.py` n’en lance aucune : `INTEGRATION_GATE_DOCS_ONLY`. Ce classificateur accepte `docs/`, `.github/ISSUE_TEMPLATE/`, `README.md` et `STATUS.md`, mais pas `BOUCHAUD_AI_CONTEXT.md` à la racine. Une PR de contenu documentaire comme #394 peut donc lancer des bancs QEMU (28 checks réussis, 12 ignorés). Ne pas élargir le filtre pour obtenir un vert.
 - **Reliability V3** n'a plus le job `reliability / host`. Il rejouait exactement les scripts de CI Fast sur le même SHA, ce qui faisait quatre exécutions des tests hôte par commit. Restent la propriété (64 graines), le bootimage et la matrice SMP1/2/4/8.
 - **Workflows filtrés par chemins** : Ladybird, Native IPC, P13 primitives, GPU, sécurité, Unix et FS, Trigkey, DOOM et sélecteur Windows ne tournent que si leurs chemins changent.
-  - Le job `dedoublonne` de Ladybird, Native IPC et P13 décide « aucun run push sur la tête », puis exécute ses tests.
+  - Le job `dedoublonne` du Navigateur, Native IPC et P13 décide « aucun run push sur la tête », puis exécute ses tests.
   - Il ne reflète plus rien, puisque ces workflows ne tournent plus sur les branches.
 
 ### C — qualification
 
-- `nightly.yml` (02:30) : suites QEMU noyau, DNS, produit Ladybird, dette Windows.
+- `nightly.yml` (02:30) : suites QEMU noyau, DNS, produit Navigateur, dette Windows.
 - `reliability-v3.yml` planifié (01:20) : matrice complète et soak hébergé de 20 min.
 - `endurance.yml` : chaque dimanche.
 - Manuels :

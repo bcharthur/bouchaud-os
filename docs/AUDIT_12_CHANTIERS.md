@@ -75,7 +75,7 @@ octets, pire chaine de 119 888 octets, pile utilisable de 61 440.
 
 Ce defaut est reel et sa correction etait necessaire. Il aurait produit un
 double fault des le premier telechargement, donc des le premier chargement de
-page dans Ladybird.
+page dans Navigateur.
 
 ### Ce qui n'est PAS prouve
 
@@ -156,7 +156,7 @@ code qui passait deja toutes ses barrieres :
 | 5 | FS / E-S moderne | IMPLEMENTATION PARTIELLE | EXECUTE QEMU (`NVME_GPT_OK` i440fx + q35 ; `NVME_PARALLELE_SCENARIO_OK` profondeur 4, ce lot) |
 | 6 | Architecture de securite | IMPLEMENTATION PARTIELLE | EXECUTE QEMU (`SECURITY_RUNTIME_OK`, refus en anneau 3) |
 | 7 | ABI Bouchaud + IPC natif | IMPLEMENTATION PARTIELLE | EXECUTE QEMU (`NATIVE_IPC_RUNTIME_OK`, ce lot) |
-| 8 | Ladybird reellement utilisable | IMPLEMENTATION PARTIELLE | EXECUTE EN HOTE (campagne native non reproduite ici) |
+| 8 | Navigateur reellement utilisable | IMPLEMENTATION PARTIELLE | EXECUTE EN HOTE (campagne native non reproduite ici) |
 | 9 | Reseau NG | IMPLEMENTATION PARTIELLE | EXECUTE EN HOTE (retransmission, RTO) |
 | 10 | Plateforme materielle de reference | IMPLEMENTATION PARTIELLE | EXECUTE QEMU aux deux topologies + USB Bulk (`USB_STOCKAGE_OK`, ce lot) ; TRIGKEY en attente |
 | 11 | Fiabilite / CI / release | IMPLEMENTATION PARTIELLE | EXECUTE QEMU (79 garde-fous, 67 suites, 3 workflows verts) |
@@ -263,7 +263,7 @@ branche : le materiel n'a pas ete sollicite depuis le checkpoint.
   servies par un bloc de 32.
 * **Ce qui manque** : la fragmentation ci-dessus n'est pas mesuree SOUS
   CHARGE, avec plusieurs dizaines de connexions simultanees ouvertes par
-  Ladybird. `LockedHeap` reste le fond de secours ; pas de slab, pas de
+  Navigateur. `LockedHeap` reste le fond de secours ; pas de slab, pas de
   recuperation sous pression memoire mesuree.
 
 ### 4 — Compositeur ring 3 reel
@@ -361,12 +361,12 @@ branche : le materiel n'a pas ete sollicite depuis le checkpoint.
 * **Ce qui manque** : Linux reste la personnalite dominante du systeme. Un
   seul composant produit parle l'ABI native.
 
-### 8 — Ladybird reellement utilisable
+### 8 — Navigateur reellement utilisable
 
 * **Statut reel** : IMPLEMENTATION PARTIELLE.
 * **Code modifie ce lot** : aucun.
 * **Preuve d'execution** : EXECUTE EN HOTE uniquement. La campagne
-  `run_ladybird_browser_host.sh` exige un repertoire de binaires Ladybird
+  `run_ladybird_browser_host.sh` exige un repertoire de binaires Navigateur
   natifs prealablement construits ; cette session ne les a pas produits et ne
   peut donc pas rapporter de verdict. **Ce n'est pas un echec constate, c'est
   une absence de mesure**, et le tableau le dit.
@@ -385,7 +385,7 @@ branche : le materiel n'a pas ete sollicite depuis le checkpoint.
 * **Test** : `test_tcp_retransmission`, `test_rendezvous`.
 * **Mesure** : trame `tcp::fetch` **99 320 → 4 120 octets** ; pire chaine
   compositeur **119 888 → 39 912** pour 61 440 utilisables.
-* **Ce qui manque** : aucune charge reelle sous Ladybird. Pas d'IPv6, pas de
+* **Ce qui manque** : aucune charge reelle sous Navigateur. Pas d'IPv6, pas de
   zero-copie. Les sockets restent sous le gros verrou.
 
 ### 10 — Plateforme materielle de reference
@@ -475,7 +475,7 @@ emulee, et la machine emulee n'a jamais double-faute.
 | 5 | Systeme de fichiers + E/S moderne | 🟡 | Commit A/B et barriere reelle ; pas d'extents, pas d'E/S asynchrone. |
 | 6 | Architecture de securite | 🟡 | Mots de passe sales et haches, profils separes, **W^X applique** (`security/wx.rs`, refuse au chargement ELF et dans `mmap`/`mprotect`) ; pas d'ASLR, pas de sandbox M14. |
 | 7 | ABI Bouchaud + IPC natif | 🟡 | Les primitives existent ; Linux reste la personnalite dominante. |
-| 8 | Ladybird comme produit | 🔵 | Un renderer, pas de sandbox, pas de WPT. |
+| 8 | Navigateur comme produit | 🔵 | Un renderer, pas de sandbox, pas de WPT. |
 | 9 | Reseau NG | 🔵 | Retransmission et RTO prouves ; pas d'IPv6, pas de zero-copie. |
 | 10 | Plateforme materielle de reference | 🟡 | **Le plus avance de tous** : UEFI, xHCI (concentrateurs traverses), NVMe, installation. Pas d'audio HDA, pas de Wi-Fi, pas de suspend. |
 | 11 | Fiabilite / CI / release | 🔵 | **`main` n'est pas protege** ; fuzzing sur un seul objet ; budgets non tenus faute de campagne. |
@@ -491,7 +491,7 @@ releves `[BKL-*]`, les portees de domaine qui attribuaient ses prises et les
 portees `desktop_bkl` ont ete supprimes (BOUCHAUD_BKL_SUPPRIME_V1). Chaque appel
 systeme a son audit ecrit (docs/AUDIT_VERROUILLAGE_SYSCALLS.md). Mesures avant
 suppression : 57 321 acquisitions par cycle d'endurance avant le lot B2, 0
-apres B10 (SMP1/4/4/8) ; session Ladybird complete #378 : 1 acquisition, tenue
+apres B10 (SMP1/4/4/8) ; session Navigateur complete #378 : 1 acquisition, tenue
 max 0,74 ms. *Preuves executables :* `tools/verifie-bkl-supprime.py` (le module
 et toute acquisition sont interdits), budget `sites_acquisition_gros_verrou = 0`
 de `check_budgets.py`. L'historique ci-dessous est conserve tel quel.
@@ -663,7 +663,7 @@ pas ecrite au-dessus des primitives natives, elle definit encore implicitement
 le systeme. Les erreurs ne sont pas versionnees. Les surfaces graphiques ne
 sont pas des objets natifs.
 
-## 8 — Ladybird comme vrai produit navigateur 🔵
+## 8 — Navigateur comme vrai produit navigateur 🔵
 
 **Ce qui existe.** WebContent reel, HTTP/HTTPS, chrome complet (onglets,
 Ctrl+F, menu contextuel, telechargements, historique, favoris, presse-papiers,

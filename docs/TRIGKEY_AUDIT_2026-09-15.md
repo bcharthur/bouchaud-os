@@ -237,7 +237,7 @@ desktop      cpu_pct=5
 `WebContent` a 76 % avec **quatre** commutations de contexte est la signature
 d'une attente active : le processus ne travaille pas, il tourne en rond sur
 quelque chose qui n'arrive jamais. C'est la premiere piste a suivre pour la
-lenteur de Ladybird, avant toute optimisation de rendu.
+lenteur du Navigateur, avant toute optimisation de rendu.
 
 Ce n'est pas la premiere fois. La note de `sys_clock_gettime` raconte une
 correction precedente sur exactement la meme signature -- `cpu_pct=21

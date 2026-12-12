@@ -1,8 +1,8 @@
-# La couche plateforme Bouchaud pour Ladybird
+# La couche plateforme Bouchaud pour Navigateur
 
 ## Principe
 
-Ladybird ne doit pas apprendre l'existence de Bouchaud OS par des `#ifdef`
+Navigateur ne doit pas apprendre l'existence de Bouchaud OS par des `#ifdef`
 disperses. Le depot montre qu'upstream traite deja la portabilite par
 **substitution de fichier** : `SocketWindows.cpp` face au `Socket.cpp` Unix,
 `EventLoopImplementationWindows.cpp` face a `EventLoopImplementationUnix.cpp`.
@@ -33,7 +33,7 @@ precaution.
 ## Matrice LibCore -> Bouchaud
 
 Etat verifie dans `src/kernel/`. « partiel » signifie que la primitive existe
-mais que son comportement n'a pas ete confronte a ce qu'attend Ladybird.
+mais que son comportement n'a pas ete confronte a ce qu'attend Navigateur.
 
 | Interface LibCore | Primitive Bouchaud | Etat |
 |---|---|---|
@@ -56,13 +56,13 @@ mais que son comportement n'a pas ete confronte a ce qu'attend Ladybird.
 
 ## Ce qui manque cote noyau
 
-Etabli en croisant la surface POSIX mesuree de Ladybird avec le dispatch reel :
+Etabli en croisant la surface POSIX mesuree du Navigateur avec le dispatch reel :
 
 1. **`clone3`** — ENOSYS aujourd'hui. musl recent l'essaie puis retombe sur
    `clone` ; non bloquant, mais a implementer avant de multiplier les fils.
 2. **`renameat`** — absent. LibCore/LibFileSystem s'en sert pour l'ecriture
    atomique (fichier temporaire puis renommage).
-3. **Semantique de `poll` a grande echelle** — la boucle d'evenements de Ladybird
+3. **Semantique de `poll` a grande echelle** — la boucle d'evenements du Navigateur
    surveille beaucoup plus de descripteurs que notre navigateur actuel. Notre
    `sys_poll` est un balayage lineaire avec attente active bornee ; correct, mais
    son cout croit avec le nombre de descripteurs.

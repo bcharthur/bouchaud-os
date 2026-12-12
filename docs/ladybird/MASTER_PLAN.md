@@ -1,11 +1,11 @@
 > **HISTORIQUE.** Relevé ou jalon daté, conservé pour mémoire : il n'est pas réévalué à chaque passe et ne décrit pas forcément le HEAD courant. État vivant : section 1 du [README](../../README.md).
 
-# Ladybird comme moteur Web natif de Bouchaud OS — plan directeur
+# Navigateur comme moteur Web natif de Bouchaud OS — plan directeur
 
 > **Plan d'origine (août 2026), conservé tel quel pour ses décisions.** Les
 > jalons M1–M16 ci-dessous sont faits ; le travail se suit désormais par lots
 > **P1–P13** dont l'état, le niveau de preuve et ce qui manque sont dans la
-> section 1 du [README](../../README.md). Le SHA Ladybird épinglé n'a pas
+> section 1 du [README](../../README.md). Le SHA Navigateur épinglé n'a pas
 > changé : `cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6`.
 
 *Document de conception. Aucune ligne de code de portage n'a encore ete ecrite au
@@ -17,11 +17,11 @@ depots, pas d'une intention.*
 | Element | Valeur verifiee |
 |---|---|
 | Bouchaud OS `main` | `ae7a0d5d4ccc5f9c97ed485c553bac5c2d7a0325` (2026-08-15, merge PR #158) |
-| Ladybird upstream etudie | `cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6` (2026-08-14) |
+| Navigateur upstream etudie | `cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6` (2026-08-14) |
 | Licence Ladybird | BSD 2-Clause, copiee dans `THIRD_PARTY_LICENSES/ladybird-BSD-2-Clause.txt` |
 | Licence Bouchaud OS | MIT OR Apache-2.0 (`Cargo.toml`) |
 
-Le SHA Ladybird est **epingle**. Il n'est jamais suivi par une branche mouvante :
+Le SHA Navigateur est **epingle**. Il n'est jamais suivi par une branche mouvante :
 voir la section 6.
 
 ## 1. Ce que l'inspection change par rapport a l'intuition
@@ -59,21 +59,21 @@ Bouchaud doit s'inserer — pas dans des `#ifdef` disperses.
 Actee. La raison n'est pas que QuickJS soit mauvais, c'est que LibWeb et LibJS
 sont co-concus : GC partage (LibGC), bindings WebIDL generes, boucle
 d'evenements, microtaches, promesses, workers. Conserver QuickJS obligerait a
-ecrire et a maintenir la couche de traduction que Ladybird n'a pas besoin
+ecrire et a maintenir la couche de traduction que Navigateur n'a pas besoin
 d'ecrire.
 
 **Le navigateur actuel n'est pas supprime.** Il reste le chemin par defaut
-jusqu'a ce que le port Ladybird atteigne le premier affichage (M5). Le choix se
+jusqu'a ce que le port Navigateur atteigne le premier affichage (M5). Le choix se
 fait par variable d'environnement, lue par le lanceur :
 
     BO_WEB_ENGINE=legacy    (defaut) moteur Python/QuickJS actuel
-    BO_WEB_ENGINE=ladybird  port Ladybird
+    BO_WEB_ENGINE=ladybird  port Navigateur
 
 Aucune suppression de code du moteur actuel n'est autorisee avant M5.
 
 ## 3. Regle de non-reinvention
 
-> Ne reimplemente pas une brique Ladybird qui peut raisonnablement etre portee.
+> Ne reimplemente pas une brique Navigateur qui peut raisonnablement etre portee.
 
 Corollaire operationnel : quand une fonction manque, la question n'est jamais
 « comment l'ecrire ? » mais « quelle primitive systeme Bouchaud lui manque ? ».
@@ -103,7 +103,7 @@ compatibilite Linux, optimisations Bouchaud.
 
 Chaque onglet a son renderer isole. Le reseau et le decodage d'images vivent hors
 du processus qui execute du contenu distant — c'est la raison d'etre de
-l'architecture de Ladybird, et nous la conservons telle quelle.
+l'architecture du Navigateur, et nous la conservons telle quelle.
 
 ## 5. Jalons
 

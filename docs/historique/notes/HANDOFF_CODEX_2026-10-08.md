@@ -5,7 +5,7 @@
 > La campagne instrumentee `37807102697` est terminee et analysee.
 > Le correctif noyau minimal `c78be28` est publie ; la sonde renforcee
 > `1a47387` passe 10000/10000 sous Bouchaud KVM (run `37814193790`).
-> Le replay Ladybird `37813732807` reste en cours : ne pas le declarer valide.
+> Le replay Navigateur `37813732807` reste en cours : ne pas le declarer valide.
 > P13 et P2/P9 restent ouverts. Aucun changement P10, aucun test PHYSICAL.
 > La suite de ce fichier decrit l'etat historique a `3658af0`.
 
@@ -14,7 +14,7 @@
 Branche unique : `claude/ladybird-observability-performance`.
 HEAD technique de cette reprise : `3658af04f05e04edf732cc086ddc890faaf88c52`.
 Le commit qui ajoute ce handoff est documentaire ; il ne constitue pas une nouvelle preuve runtime.
-Ladybird épinglé : `cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6`.
+Navigateur épinglé : `cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6`.
 
 ## Audit initial et travaux préservés
 
@@ -83,7 +83,7 @@ Premier replay au HEAD `fd06001`, run [37796070396](https://github.com/bcharthur
   Cela a motivé le journal cumulatif des swaps, sans baisser l'exigence.
 
 CI Fast `37796070161`, Reliability `37796070373`, Integration `37796070093` : success.
-Dans le run Ladybird, tous les autres jobs étaient success ; A/B et convergence failure.
+Dans le run Navigateur, tous les autres jobs étaient success ; A/B et convergence failure.
 L'ancien job mémoire était affiché success mais constituait un faux vert :
 18/20 marqueurs acceptés, +11 MiB WebContent acceptés, et une valeur tronquée « 16 KiB » interprétée comme une baisse.
 Cette ancienne couleur verte ne prouve pas P2/P9.
@@ -194,7 +194,7 @@ Stabilité/performance OK dans ces deux runs.
 Verdict final : `BOUCHAUD_LADYBIRD_CONVERGENCE_FAIL causes=primitives=failure,memoire=failure,endurance_kvm=failure`.
 
 Le verdict P13 exige désormais les 15 jobs, y compris les anciens diagnostics.
-Un échec, un skip ou une annulation le rend rouge. Les artefacts Ladybird restent liés au même HEAD par leur manifeste.
+Un échec, un skip ou une annulation le rend rouge. Les artefacts Navigateur restent liés au même HEAD par leur manifeste.
 
 ## Vérifications réalisées
 
@@ -240,7 +240,7 @@ GitHub restait accessible ; aucune nouvelle modification produit non vérifiable
    PageClient finalisée, GC et RSS résiduel. Exiger encore 20/20 swaps et une baseline/plateau reproductible.
 5. Rejouer la campagne complète au même HEAD, puis seulement envisager P10.
 
-Commandes des bancs (après construction et vérification de l'artefact Ladybird du même HEAD) :
+Commandes des bancs (après construction et vérification de l'artefact Navigateur du même HEAD) :
 
 ```sh
 BO_QEMU_KVM=1 BO_AB_EXIGE_PERF=1 tools/ci/run_ab_profil.sh target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin native-browser 300

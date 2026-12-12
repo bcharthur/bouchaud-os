@@ -2,7 +2,7 @@
 
 La série suivante mesure les lectures et dépôts Canvas2D, la réutilisation des textures GPU et la recopie des zones de défilement qui se chevauchent. [Résultats et reproduction](transferts-canvas.md)
 
-Le 29 novembre 2026, le banc a tourné sur Ubuntu 26.04 sous WSL2, avec Clang 20.1.8, le loader Vulkan 1.4.350, le pilote logiciel Lavapipe et le port Ladybird épinglé à `cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6`.
+Le 29 novembre 2026, le banc a tourné sur Ubuntu 26.04 sous WSL2, avec Clang 20.1.8, le loader Vulkan 1.4.350, le pilote logiciel Lavapipe et le port Navigateur épinglé à `cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6`.
 
 ## Lectures des tampons du compositeur
 
@@ -71,7 +71,7 @@ Un dernier démarrage utilise une copie du compositeur, rééditée avec un tém
 
 ### Non-régression
 
-Les 218 garde-fous d’architecture ont réussi. Le banc hôte du chrome a comparé les pixels de 200 séquences de trames, y compris des annonces abandonnées. Les 59 tests de dommages, 78 tests des interfaces d’affichage et des tampons, et 81 tests des analyseurs Ladybird ont réussi.
+Les 218 garde-fous d’architecture ont réussi. Le banc hôte du chrome a comparé les pixels de 200 séquences de trames, y compris des annonces abandonnées. Les 59 tests de dommages, 78 tests des interfaces d’affichage et des tampons, et 81 tests des analyseurs Navigateur ont réussi.
 
 ## Rejouer le contrôle de surfaces
 

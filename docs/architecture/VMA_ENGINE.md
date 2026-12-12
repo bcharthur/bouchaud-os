@@ -4,7 +4,7 @@
 
 ## Conception et essais antérieurs
 
-Le premier patch file-backed a reduit le montage Ladybird d'environ trois
+Le premier patch file-backed a reduit le montage Navigateur d'environ trois
 minutes a environ deux secondes, mais `promesses` restait une liste append-only.
 Une operation partielle pouvait supprimer la metadata d'une arene entiere.
 

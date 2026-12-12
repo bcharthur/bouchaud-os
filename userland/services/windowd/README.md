@@ -4,7 +4,7 @@
 `userland/libs/bouchaud-sdk/build-program.sh`, lancé par
 `bo_process_spawn` et piloté par **un canal IPC atténué**. Sa politique
 géométrique se trouve dans `window_policy.h` et n'utilise **aucun** accès
-au noyau, au framebuffer, à Ladybird ou à DOOM.
+au noyau, au framebuffer, au Navigateur ou à DOOM.
 
 ## Ce qui fonctionne dans cette tranche
 
@@ -50,7 +50,7 @@ Pour le faire devenir le gestionnaire de fenêtres **par défaut** :
 2. Relier `windowd` à `composited` : ID de fenêtre, PID, surface accordée,
    z-order, clip de dégâts, focus, buffers libérés.
 3. Construire un `appd` ring 3 à partir des manifestes ; séparer le
-   processus de l'application (Ladybird, DOOM...) du gestionnaire de fenêtre.
+   processus de l'application (Navigateur, DOOM...) du gestionnaire de fenêtre.
 4. Déporter le menu, dock, thèmes et les applications
    `src/gui/apps/{terminal,file_explorer,calculator,notes,rustpad,...}`
    dans l'espace utilisateur. Faire tourner ces applications **comme

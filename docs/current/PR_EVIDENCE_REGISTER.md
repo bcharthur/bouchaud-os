@@ -9,7 +9,7 @@ Le relevé GitHub précède la publication documentaire. Les têtes sont celles 
 | [#397](https://github.com/bcharthur/bouchaud-os/pull/397) Intégration Fabric et PR ouvertes (en cours) | `claude/integration-fabric-20261201` → `main` | `25f7fae2a2fc` | [integration-gate FAILURE](https://github.com/bcharthur/bouchaud-os/actions/runs/47239985733/job/144755810271) |
 | [#398](https://github.com/bcharthur/bouchaud-os/pull/398) Physical Lab : autonomie réseau sans ICS (découverte signée, BRDP sur bail, OTA dynamique) | `claude/lab-reseau-autonome` → `claude/integration-fabric-20261201` | `cec67be460dc` | [integration-gate FAILURE](https://github.com/bcharthur/bouchaud-os/actions/runs/47199844312/job/144619849552) |
 | [#399](https://github.com/bcharthur/bouchaud-os/pull/399) Atelier : indicateur de version et de mise à jour | `claude/atelier-version` → `claude/integration-fabric-20261201` | `f8b59a134642` | [integration-gate FAILURE](https://github.com/bcharthur/bouchaud-os/actions/runs/47079595976/job/144215761075), [integration-gate FAILURE](https://github.com/bcharthur/bouchaud-os/actions/runs/47115327667/job/144317099230) |
-| [#400](https://github.com/bcharthur/bouchaud-os/pull/400) Ladybird : JIT WebAssembly Cranelift (compilateur statique, exec exact, cohérence MAP_SHARED) | `claude/cranelift-jit` → `claude/integration-fabric-20261201` | `682119314678` | [integration-gate FAILURE](https://github.com/bcharthur/bouchaud-os/actions/runs/47079600771/job/144215451853), [integration-gate FAILURE](https://github.com/bcharthur/bouchaud-os/actions/runs/47115316618/job/144333688781) |
+| [#400](https://github.com/bcharthur/bouchaud-os/pull/400) Navigateur : JIT WebAssembly Cranelift (compilateur statique, exec exact, cohérence MAP_SHARED) | `claude/cranelift-jit` → `claude/integration-fabric-20261201` | `682119314678` | [integration-gate FAILURE](https://github.com/bcharthur/bouchaud-os/actions/runs/47079600771/job/144215451853), [integration-gate FAILURE](https://github.com/bcharthur/bouchaud-os/actions/runs/47115316618/job/144333688781) |
 | [#401](https://github.com/bcharthur/bouchaud-os/pull/401) Correctif UEFI : lancer le fil services-metrics sur le Trigkey (profil, gardien, checkpoint) | `claude/uefi-fil-mesures` → `claude/integration-fabric-20261201` | `86454f201507` | [integration-gate FAILURE](https://github.com/bcharthur/bouchaud-os/actions/runs/47119957871/job/144342603825) |
 | [#402](https://github.com/bcharthur/bouchaud-os/pull/402) perf(vm): parcours des promesses divisés sur le chemin de faute (Ladybird/Wikipédia, Trigkey) | `claude/perf-ladybird-trigkey` → `claude/uefi-fil-mesures` | `e8dcd54e173f` | [integration-gate FAILURE](https://github.com/bcharthur/bouchaud-os/actions/runs/47171220700/job/144538144451) |
 | [#405](https://github.com/bcharthur/bouchaud-os/pull/405) Console Fabric : aucune perte silencieuse — marqueur [CONSOLE-PERTE] ordonné, compte exact | `claude/console-fabric` → `main` | `427638b26150` | 4 réussis |
@@ -32,7 +32,7 @@ Le relevé GitHub précède la publication documentaire. Les têtes sont celles 
 |---|---|---|
 | Réactivité, pages et diagnostic | #375, #379, #363, #345 | Suppression d’un double montage, portage de #379 en `c56611de`, sonde et bancs réconciliés. |
 | Stockage | #390, #354 | Barrières et attente NVMe, réutilisation des contenus confirmés. Une partie de #354 était déjà reprise. |
-| Graphique et Ladybird | #369 (inclut #365), #366, #357, #361, #391 | Fusion des traces de lectures et du banc Vulkan, préservation du chrome et travail du parseur. |
+| Graphique et Navigateur | #369 (inclut #365), #366, #357, #361, #391 | Fusion des traces de lectures et du banc Vulkan, préservation du chrome et travail du parseur. |
 | Console, plateformes et CI | #389, #341, #386 | Drainage et télémétrie, exception JIT bornée pour Java, orchestration et contrats Fabric. |
 
 Les quinze PR ont été fermées. Le registre historique plus bas conserve les têtes d’origine et leurs campagnes propres. La fermeture ne donne aucune qualification de l’ensemble sur main. [Décisions par branche](https://github.com/bcharthur/bouchaud-os/pull/397) · [Clôture des branches redondantes](https://github.com/bcharthur/bouchaud-os/pull/397#issuecomment-7379360640)
@@ -122,7 +122,7 @@ Derniers commits :
 
 - 348446ab Raccourcir la section critique des producteurs et grouper les sorties UART
 - 7acfbc5f Console Fabric: count deferred and partial drain progress
-- 02ce6e12 Mesurer les producteurs série Ladybird sur les journaux utilisateur
+- 02ce6e12 Mesurer les producteurs série Navigateur sur les journaux utilisateur
 - ebf0e9e8 Publier les résultats console appariés et leurs limites
 - e7f0b719 Valider l’arrêt sur des copies privées du BIOS et du disque
 
@@ -138,7 +138,7 @@ Derniers commits :
 
 - 38d5cb10 reliability: nommer la faute fatale du soak SMP4 sans sonde
 - 9c585448 ci: lier le gate aux archives nommées et à la tentative effective
-- ae8148f6 Qualifier SMP8 sur hôte natif et sécuriser la collecte E2E Ladybird
+- ae8148f6 Qualifier SMP8 sur hôte natif et sécuriser la collecte E2E Navigateur
 - ee311e02 Intégrer main après #387 et isoler la concurrence Nightly
 - eb8ac15c Généraliser les sources Ubuntu signées aux bancs Fabric
 
@@ -190,7 +190,7 @@ Derniers commits :
 
 - 27c75985 Register the test finalizer and assert post-GC callback ordering
 - cd3e9387 Add a pinned LibGC post-collection lifetime test
-- c13af6e3 Gate Windows Ladybird download on the canonical artifact producer
+- c13af6e3 Gate Windows Navigateur download on the canonical artifact producer
 - 97461151 Keep Performance out of strict WHPX A/B runs
 - fa84136b Qualify parser lifetime fix from #365
 
@@ -220,8 +220,8 @@ Tête : [`c43d00cf95f904e01eee83ec3f9d23e9e00c780f`](https://github.com/bcharthu
 
 Derniers commits :
 
-- c43d00cf Require the parser GC preparation in the audited Ladybird build chain
-- c8adea69 Defer Ladybird parser wakeups requested during garbage collection
+- c43d00cf Require the parser GC preparation in the audited Navigateur build chain
+- c8adea69 Defer Navigateur parser wakeups requested during garbage collection
 
 Documents modifiés :
 
@@ -251,9 +251,9 @@ Derniers commits :
 
 - dac3981b Merge remote-tracking branch 'origin/main' into codex/skia-vulkan-device-20261121
 - 3b5efb77 Alternate full and partial Vulkan readbacks on identical inputs
-- c1f29846 Trace complete Ladybird Vulkan readbacks on demand
+- c1f29846 Trace complete Navigateur Vulkan readbacks on demand
 - 2d157c1e Require the exact Venus renderer name in the guest
-- fcbcd1a4 Select and verify the host Vulkan renderer in the Ladybird smoke
+- fcbcd1a4 Select and verify the host Vulkan renderer in the Navigateur smoke
 
 Documents modifiés :
 
@@ -269,7 +269,7 @@ Derniers commits :
 - 2eccb6c9 Lire les trames WHPX ligne par ligne
 - 77aa1d89 Préparer des paires WHPX séparées pour profil RIP et réveils IPC
 - 537fb0de Mémoriser une initialisation EGL CPU indisponible dans le Compositor
-- c0cefc6b Distinguer un arrêt volontaire du courtier Ladybird d’un crash
+- c0cefc6b Distinguer un arrêt volontaire du courtier Navigateur d’un crash
 
 Documents modifiés :
 
@@ -298,7 +298,7 @@ Tête : [`6a214d093593fe19f0b2ad027e65ad380f6c4dae`](https://github.com/bcharthu
 Derniers commits :
 
 - 6a214d09 Perf : documenter les deux sessions WHPX et le banc persistance
-- f20f06b1 Ladybird : correler les traces et repeter les essais WHPX
+- f20f06b1 Navigateur : correler les traces et repeter les essais WHPX
 - 14aca8a3 Persistance : reutiliser les contenus confirmes par demi-zone
 - 7849961a Perf : consigner les mesures A/B sous TCG et leurs limites
 - 8b420265 Memoire : publier les pages allouees sans second parcours des tables

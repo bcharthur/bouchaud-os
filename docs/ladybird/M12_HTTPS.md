@@ -74,9 +74,9 @@ Ce qui distingue M12 tient a trois lignes du verdict :
     M12_FIXTURE_HTTPS_OK path=/m12.html
     ! M9_FIXTURE_HTTP_OK          (preuve negative : rien n'a transite en clair)
 
-## DNS : Ladybird n'utilise pas `getaddrinfo`
+## DNS : Navigateur n'utilise pas `getaddrinfo`
 
-Point important, et contre-intuitif : **Ladybird embarque son propre
+Point important, et contre-intuitif : **Navigateur embarque son propre
 resolveur**. `Services/RequestServer/Resolver.cpp` s'appuie sur `LibDNS`, et
 `DNSInfo::use_dns_over_tls` y vaut **`true` par defaut**.
 

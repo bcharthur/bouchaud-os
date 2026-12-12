@@ -52,7 +52,7 @@ Critere de succes : jalon M5.
 Le protocole GUI v1 **n'est pas remplace** par LibIPC. Il relie le noyau au
 userland ; LibIPC relie des processus userland entre eux. Les deux coexistent :
 
-    WM (noyau) --protocole GUI v1--> UI Ladybird --LibIPC--> WebContent
+    WM (noyau) --protocole GUI v1--> UI Navigateur --LibIPC--> WebContent
 
 Remplacer le protocole GUI v1 par LibIPC supposerait de faire entrer LibIPC dans
 le noyau Rust. Ce n'est pas souhaitable et ce n'est pas prevu.

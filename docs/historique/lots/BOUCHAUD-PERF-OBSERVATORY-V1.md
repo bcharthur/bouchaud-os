@@ -25,10 +25,10 @@ confondre BKL, page faults, BrowserHost, WebContent et GUI.
 
 ## Ce que ce V1 ne prétend pas mesurer
 
-Les phases internes *upstream Ladybird* (`JavaScript`, style, layout, paint,
+Les phases internes *upstream Navigateur* (`JavaScript`, style, layout, paint,
 raster) ne sont pas accessibles depuis le noyau. Ce V1 isole déjà le domaine
 `browser-renderer` par exclusion instrumentée. Instrumenter JS/style/layout
-nécessitera ensuite de reconstruire l'artefact natif Ladybird avec des sondes
+nécessitera ensuite de reconstruire l'artefact natif Navigateur avec des sondes
 dans LibWeb/WebContent.
 
 ## Fichiers suivis remplacés

@@ -11,10 +11,10 @@ Le gestionnaire de fenetres est seul proprietaire du framebuffer physique ; le
 client recoit un `/dev/fb0` redirige vers la surface de sa fenetre. Protocole GUI
 v1 documente dans `../GUI_USERLAND_PROTOCOL.md`.
 
-**Cette integration ne doit pas etre jetee** tant que Ladybird ne sait pas
+**Cette integration ne doit pas etre jetee** tant que Navigateur ne sait pas
 presenter ses propres pixels.
 
-## Ce que Ladybird demande
+## Ce que Navigateur demande
 
 C'est la partie la plus lourde du portage, et de loin :
 

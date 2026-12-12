@@ -1,6 +1,6 @@
 # Réglages de Bouchaud OS — audit et feuille de route
 
-Demande (2026-12-11) : tout voir et tout configurer, dans la direction artistique de WacOS.
+Demande (2026-12-11) : tout voir et tout configurer, dans la direction artistique de BouchaudVisuels.
 
 Méthode : l'interface est celle de `third_party/wacos/src/ajustes` (barre latérale, lignes, interrupteurs, curseurs), exécutée hors du noyau ; les pages et leurs données sont celles de Bouchaud.
 
@@ -37,7 +37,7 @@ Méthode : l'interface est celle de `third_party/wacos/src/ajustes` (barre laté
 ## Etat
 
 - Etape 1 faite (TCG) : `/bin/wacos-reglages` (`userland/apps/wacos/reglages_app.cpp`)
-  reprend la fenetre de WacOS et lit `/proc/bouchaud/systeme`
+  reprend la fenetre de BouchaudVisuels et lit `/proc/bouchaud/systeme`
   (`src/kernel/etat_systeme.rs`, reserve a `DEBUG`). Pages : Wi-Fi, Bluetooth,
   Reseau, Systeme, Services, Ecran, Son, USB, Materiel. Volume, luminosite
   et mode sombre se reglent (TCG), les pages Wi-Fi et Bluetooth allument la

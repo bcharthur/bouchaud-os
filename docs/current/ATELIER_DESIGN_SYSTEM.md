@@ -19,7 +19,7 @@ Tout le bureau est un **fil noyau** (`gui::window_manager`) qui compose par **d�
 | Peintres | `gui/widgets.rs` | fond, barre haute, icônes, fenêtres, dock, menu, curseur | `verifie-lien-reseau`, `verifie-chargement-unique`, `verifie-surface-tampons`, `tools/dev/verifie-v15.py` |
 | Applications natives | `gui/apps/*` | terminal, fichiers, calculatrice, rustpad, notes, services… peignent leur contenu **pour une surface sombre** | `verifie-rendu-professionnel`, `verifie-fenetre-services` |
 | Thème historique | `gui/theme/tokens.rs` | palette sombre (`COLOR_*`) utilisée par les applications | — |
-| Clients ring 3 | `gui/client.rs`, `surface*.rs`, `protocole.rs` | navigateur Ladybird, surfaces partagées | `verifie-surface-tampons`, `verifie-protocole-gui` |
+| Clients ring 3 | `gui/client.rs`, `surface*.rs`, `protocole.rs` | navigateur Navigateur, surfaces partagées | `verifie-surface-tampons`, `verifie-protocole-gui` |
 
 Ce qui contraint le design :
 - **Pas de flou réel** : tout est CPU, sous TCG le flottant est émulé. Le « verre » est un mélange translucide sur un fond doux, ce qui donne visuellement le même résultat sans coût.
@@ -463,7 +463,7 @@ La fenêtre est 2,9 fois plus grande pour un coût moindre. Les icônes sont des
 
 - **Contenu des applications encore sombre** : Fichiers, Notes, Calculatrice et les autres peignent pour `theme::COLOR_SURFACE`. Le chrome est Atelier, le contenu ne l'est pas encore (prochain incrément). Le Terminal reste sombre volontairement.
 - **Pas de mise à l'échelle HiDPI** : en 2560×1600, l'interface garde ses tailles en pixels et paraît minuscule.
-- **Icône du navigateur provisoire** (tuile « boussole ») : l'identité de Bouchaud Navigateur et son chrome restent à faire, sans toucher au moteur Ladybird.
+- **Icône du navigateur provisoire** (tuile « boussole ») : l'identité de Bouchaud Navigateur et son chrome restent à faire, sans toucher au moteur Navigateur.
 - **Le verre n'est pas flouté** : c'est une matière translucide légère. Aucun flou d'arrière-plan n'est implémenté, et rien ne le prétend.
 - ~~Pas encore de transitions animées~~ : ouverture et fermeture animées depuis l'incrément B ; la réduction vers le dock et la maximisation restent à faire.
 - ~~Pas de survol sur le dock~~ : livré par l'incrément C (voile, levée, infobulle, invalidation de l'ancienne et de la nouvelle cellule).

@@ -8,7 +8,7 @@ Journal et matrice de qualification : [SESSION_2026-11-10.md](SESSION_2026-11-10
 
 - Lire le résultat de la **qualification au SHA final** (ladybird-native-browser `palier=qualification`, `p13-primitives-noyau`, `reliability-v3` avec soak SMP4 de 20 min, `GPU composition`) ; ne rien pousser pendant qu'elle tourne.
 - #264 : correctif poussé (passation sous IF coupé). Fermer l'issue **seulement** avec le soak de 20 min vert au SHA final ; sinon, lire la panique publiée et rouvrir l'analyse.
-- Ensuite : tranche 1 du compositeur ring 3 (appel de présentation sous capacité, [FENETRES_RING3_PLAN.md](../../current/FENETRES_RING3_PLAN.md)) et banc de performance Ladybird multi-pages.
+- Ensuite : tranche 1 du compositeur ring 3 (appel de présentation sous capacité, [FENETRES_RING3_PLAN.md](../../current/FENETRES_RING3_PLAN.md)) et banc de performance Navigateur multi-pages.
 - PR #281 et #280 : remplacées par la branche ; à fermer par une décision humaine une fois la branche fusionnée (pas de nettoyage destructif). #279 (preuves locales VIRGL du 9/11) : historique utile, décrit un chemin remplacé par le compositeur V2 ; fusion ou fermeture par décision humaine.
 
 ## 1. Avant tout nouveau chantier

@@ -1,4 +1,4 @@
-# Performance Ladybird
+# Performance Navigateur
 
 Le noyau émet des timestamps monotones en nanosecondes pour le clic/autostart,
 chaque début d'exec et la première trame composée. Chaque marqueur donne aussi

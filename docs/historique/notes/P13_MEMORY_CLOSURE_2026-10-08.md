@@ -1,4 +1,4 @@
-# P13 — fermeture mémoire Ladybird — 2026-10-08
+# P13 — fermeture mémoire Navigateur — 2026-10-08
 
 ## Base exacte
 
@@ -6,16 +6,16 @@ Ce lot est figé pour le commit Bouchaud OS :
 
 `36a55cdf6c38e697aa5b0697110decb9f06e9283`
 
-Ladybird amont reste épinglé par `third_party/UPSTREAM.md` à :
+Navigateur amont reste épinglé par `third_party/UPSTREAM.md` à :
 
 `cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6`
 
-Aucun changement de SHA Ladybird n'est inclus.
+Aucun changement de SHA Navigateur n'est inclus.
 
 ## Ce qui est déjà prouvé avant ce lot
 
 La campagne `37830173252` du commit `36a55cdf` a rendu verts les primitives,
-le build Ladybird, cache/SQL, endurance TCG 10 min, endurance KVM A/B,
+le build Navigateur, cache/SQL, endurance TCG 10 min, endurance KVM A/B,
 endurance KVM 20 min, WPT, sites réels, robustesse, BrowserHost smoke,
 politique de crash des services, ordre worker, piège Compositor et performance.
 Le job mémoire reste rouge, donc le verdict de convergence P13 reste rouge.
@@ -76,7 +76,7 @@ que la preuve GC est complète.
 
 ## Upstream
 
-Le Ladybird actuel a profondément déplacé la propriété des traversables et de
+le Navigateur actuel a profondément déplacé la propriété des traversables et de
 l'historique vers le processus UI depuis le SHA épinglé. Ces changements ne
 sont pas rétroportés en bloc ici : ils couvrent de nombreuses évolutions de
 site isolation et d'histoire de navigation et seraient une source de

@@ -84,7 +84,7 @@ Les verdicts ci-dessous sont ceux des bancs à leur date. Les procédures d’in
 | 1 | Disposition ESP / META / SYS-A / SYS-B / RECOVERY | **FAIT** (image) | QEMU TCG/OVMF (`trigkey-ab-preflight`, `run_ab_rollback.sh`) |
 | 1 | Partition STATE | **FAIT** (image) | QEMU TCG/OVMF (`run_state_ab.sh`) |
 | 2 | Installateur SSD dédié (hôte Linux) | **FAIT**, jamais lancé sur un vrai disque | HOST (13 tests) + QEMU TCG/OVMF (`run_installe_ssd_qemu.sh`) |
-| 3 | Image de livraison unique (A/B + STATE, services, compositeur, DOOM, Ladybird, /etc, OTA stable) | **FAIT** ; Ladybird prouvé seulement dans le job CI qui a l'artefact | QEMU TCG/OVMF, image exacte, gestes réels (`test_livraison_qemu.py`) |
+| 3 | Image de livraison unique (A/B + STATE, services, compositeur, DOOM, Navigateur, /etc, OTA stable) | **FAIT** ; Navigateur prouvé seulement dans le job CI qui a l'artefact | QEMU TCG/OVMF, image exacte, gestes réels (`test_livraison_qemu.py`) |
 | 4 | Release signée, canaux, promotion | **FAIT (outillage)**, bloqué par la clé | HOST (31 tests, dont témoins négatifs) + QEMU TCG (banc A/B) |
 | 5 | Agent OTA : vérification signée périodique | **TRANCHE 1 FAITE** (vérifie, n'installe pas) | HOST (`test_ota.rs`) + QEMU TCG (`run_ab_rollback.sh ota-verifie`, serveur HTTP hôte) |
 | 5 | Agent OTA : téléchargement HTTPS, reprise, installation, redémarrage consenti, santé, rollback | Scénarios de panne en QEMU. Installation OTA LAB observée sur USB réel | QEMU TCG (`run_ab_rollback.sh ota-complet` et `ota-rollback`) |
@@ -135,18 +135,18 @@ Détail des lignes marquées « voir ci-dessous » :
     - `serviced`, `healthd`, `updated`, `logd` ;
     - `composited` ;
     - DOOM (doomgeneric épinglé, Freedoom 0.13.0 vérifié) ;
-    - Ladybird et ses processus (artefact natif de la CI), avec ses certificats, ses polices et sa page d'accueil ;
+    - Navigateur et ses processus (artefact natif de la CI), avec ses certificats, ses polices et sa page d'accueil ;
     - `/etc/bouchaud/version` (version, commit, séquence, canal) ;
     - `/etc/bouchaud/ota.conf` : canal **stable**, téléchargement automatique, redémarrage **sur consentement** ;
-    - `/etc/bouchaud/composants` : ce qui est embarqué et ce qui manque. Sans Ladybird, l'image est marquée `livrable=non`.
+    - `/etc/bouchaud/composants` : ce qui est embarqué et ce qui manque. Sans Navigateur, l'image est marquée `livrable=non`.
   - **Image de release.** Avec `BO_SEQUENCE > 0`, elle porte aussi son registre anti-retour (slot A = N, plancher N) : un système fraîchement installé ne se repropose pas sa propre release.
   - **Test sur l'image exacte** (`test_livraison_qemu.py`).
     - Il démarre une copie jetable sous QEMU/OVMF (NVMe, e1000) et utilise la **souris de QEMU**. La géométrie du bouton Démarrer et des lignes du menu est journalisée par l'Atelier lui-même.
-    - Il ouvre le Terminal, DOOM puis Ladybird par le menu Démarrer, et exige pour chacun la fenêtre, le processus ring 3 et la **première trame livrée**. Pour Ladybird, il exige aussi la première trame de son interface.
+    - Il ouvre le Terminal, DOOM puis Navigateur par le menu Démarrer, et exige pour chacun la fenêtre, le processus ring 3 et la **première trame livrée**. Pour Navigateur, il exige aussi la première trame de son interface.
     - Il exige enfin la santé des services, STATE montée, l'agent OTA actif, aucune panique, et l'image inchangée.
-    - Verdicts : `LIVRAISON_QEMU_OK` (livrable) ou `PARTIEL` (Ladybird absent, dit).
-    - Le job CI `ladybird / image Trigkey de livraison` le lance avec `--exige-ladybird`. Le workflow de release aussi : **une release sans Ladybird est refusée**.
-  - **Preuve locale** (sans l'artefact Ladybird) : bureau, Terminal (invite `root:/$`), DOOM (écran titre Freedoom), STATE, OTA, aucune panique. Verdict `LIVRAISON_QEMU_PARTIEL` honnête.
+    - Verdicts : `LIVRAISON_QEMU_OK` (livrable) ou `PARTIEL` (Navigateur absent, dit).
+    - Le job CI `ladybird / image Trigkey de livraison` le lance avec `--exige-ladybird`. Le workflow de release aussi : **une release sans Navigateur est refusée**.
+  - **Preuve locale** (sans l'artefact Navigateur) : bureau, Terminal (invite `root:/$`), DOOM (écran titre Freedoom), STATE, OTA, aucune panique. Verdict `LIVRAISON_QEMU_PARTIEL` honnête.
 
 ## OTA actif sur l'image livrée (`BOUCHAUD_OTA_V1`)
 
@@ -286,7 +286,7 @@ Changements de comportement apportés par cette campagne :
   - HOST : `tools/update/test_ota.rs`. Il couvre les cas « disponible », « à jour » et « installation neuve », plus des témoins de refus : aucune clé, autre clé, octet ou bit altéré, rétrogradation signée, autre matériel, v1, non canonique, registre illisible.
   - QEMU TCG : `run_ab_rollback.sh ota-verifie`, avec une carte e1000 et le réseau utilisateur de QEMU. L'hôte sert six sources. Le banc exige exactement six verdicts : `ok` disponible (1001), `egal` à jour (1000), `vieux` rétrograde, `arm` matériel incompatible, `autre` signature non fiable, `absent` injoignable. Il exige aussi qu'**aucune** installation ne démarre et que le serveur ait réellement été sollicité.
   - **Défaut trouvé par ce banc et corrigé** : un 404 était lu comme un corps de manifeste.
-- **Non qualifié** : la mise à jour de production par le canal stable doit être éprouvée avec sa clé et son image. Les visites de GitHub par Ladybird et les installations OTA du canal LAB ont des preuves physiques séparées.
+- **Non qualifié** : la mise à jour de production par le canal stable doit être éprouvée avec sa clé et son image. Les visites de GitHub par Navigateur et les installations OTA du canal LAB ont des preuves physiques séparées.
 
 ## Ce qui est en place
 

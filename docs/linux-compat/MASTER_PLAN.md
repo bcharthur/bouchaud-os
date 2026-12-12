@@ -56,7 +56,7 @@ reclame.
 | `curl-musl` | reseau + TLS | a tester |
 | Python | deja embarque, sert de reference | acquis |
 | `git`, CMake, Ninja | chaine de developpement | plus tard |
-| Ladybird | l'objectif | chantier 1 |
+| Navigateur | l'objectif | chantier 1 |
 
 ## Registre de formats binaires
 

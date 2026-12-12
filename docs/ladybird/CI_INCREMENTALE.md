@@ -1,4 +1,4 @@
-# CI Ladybird : iterations incrementales
+# CI Navigateur : iterations incrementales
 
 La branche `feat/trigkey-interactive-latency` conserve le producteur canonique
 `ladybird-native-browser` et son artefact `bouchaud-ladybird-native-browser`.
@@ -39,7 +39,7 @@ peut encore empecher la sauvegarde; les checkpoints deja termines persistent.
 
 Le premier run doit produire le nouveau cache Release et le cache Ninja.
 Il peut encore etre long. Le gain principal concerne les runs suivants sur la
-meme PR, avec une modification localisee de Ladybird. Aucun facteur x5/x10 ni
+meme PR, avec une modification localisee du Navigateur. Aucun facteur x5/x10 ni
 budget en minutes n'est mesure a ce stade. Comparer le temps des dependances,
 de compilation et de sauvegarde entre le premier et le second run; consulter
 les statistiques ccache et le nombre de commandes Ninja reellement executees.

@@ -77,7 +77,7 @@ Etat global sans verrou : trois branches en touchent, et elles prennent
         le gros verrou elles-memes, au plus court -- clavier et souris
         (`static mut` de `kernel::input`), et socket inet (l'anneau e1000,
         entierement en `static mut`). Voir `file.rs`.
-Pourquoi le liberer : mesure. Sur un vrai Ladybird chargeant Google,
+Pourquoi le liberer : mesure. Sur un vrai Navigateur chargeant Google,
         `[BKL-SYSCALL]` a donne `poll` a 23-38 % de detention du verrou
         sur des fenetres de 5 s, pour 100 000 acquisitions -- de loin le
         premier consommateur une fois `madvise` corrige. Un `poll` de
@@ -672,7 +672,7 @@ une seule prise, la memoire utilisateur etant lue avant et ecrite apres.
 
 B7 -- le reseau (BOUCHAUD_RESEAU_SANS_BKL_V1).
 
-Mesure (smoke Ladybird #373) : [BKL-MAX-HOLD] 25 611 ms sur connect(42)
+Mesure (smoke Navigateur #373) : [BKL-MAX-HOLD] 25 611 ms sur connect(42)
 -- la poignee TCP attendait le SYN-ACK en boucle active, gros verrou
 tenu, pendant que `sendto` et `rt_sigprocmask` d'autres taches
 attendaient derriere.

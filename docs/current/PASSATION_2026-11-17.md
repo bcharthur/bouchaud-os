@@ -81,13 +81,13 @@ Témoin négatif, mêmes conditions : main / #330 non corrigés, **4 gels totaux
 sur 12 runs** (dont 2 relevés vCPU complets).
 
 Niveau de preuve : **QEMU TCG local**. Ni KVM, ni WHPX, ni matériel. #283
-ne doit pas être fermée avant la CI au SHA et une campagne Ladybird.
+ne doit pas être fermée avant la CI au SHA et une campagne Navigateur.
 
 ## 2. État des PR et branches (à pousser)
 
 | branche | SHA local | contenu | état |
 |---|---|---|---|
-| `claude/nightly-provenance` (#329) | `dbbe3bc` (= distant) | Nightly : source Ladybird retrouvée, production déclenchée | **119 contrôles verts**, 49/49 tests ; fusion refusée (403) |
+| `claude/nightly-provenance` (#329) | `dbbe3bc` (= distant) | Nightly : source Navigateur retrouvée, production déclenchée | **119 contrôles verts**, 49/49 tests ; fusion refusée (403) |
 | `claude/fuite-processus` (#330) | `c148fec` (+1) | fuite de processus + tempête : silence déclaré, vCPU relevés, journal dans la sortie du job | push en attente |
 | `claude/gel-283-nmi` (#328) | `19a7bc8` (+2) | relevé QEMU des vCPU (ex-`gel-283-qemu-cpus`) ; NMI sur pile IST dédiée ; pile lue seulement en RAM noyau ; verdict `indetermine` sans preuve (retours Codex P1/P2) | push en attente ; témoin local `SOUFFRANCE_VERROU_OK` |
 | `claude/fenetre-migration-283` (nouvelle) | voir `git log` | §1.1 + §1.2, témoin, job CI, gardes | push + PR |
@@ -138,7 +138,7 @@ Aucun gel ni échec attribuable à #319. Fusion possible après #330 et la PR
 
 ## 5. Rien n'a été fait pour
 
-Ladybird (profilage/optimisations), E2E-06 à E2E-10, ring 3 (windowd /
+Navigateur (profilage/optimisations), E2E-06 à E2E-10, ring 3 (windowd /
 composited), P10, stockage, Trigkey, Insights : non commencés dans cette
 session. Piste de performance mesurée et non implémentée : `fork` du
 navigateur copie 2 000–2 500 pages (11–18 ms) que l'`execve` qui suit libère

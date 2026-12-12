@@ -1,4 +1,4 @@
-# C1.2 — fluidite Ladybird par RSS incremental et faults groupes
+# C1.2 — fluidite Navigateur par RSS incremental et faults groupes
 
 Base attendue : `d780b8f` (correctif des descripteurs partages inclus).
 
@@ -67,7 +67,7 @@ desormais `mm_locks`; sur une charge sequentielle, `mapped/mm_locks` doit etre
 superieur a 1. Le validateur runtime refuse une attente `Mm` superieure a
 250 ms par defaut.
 
-## Correctif CI Ladybird
+## Correctif CI Navigateur
 
 Le job GitHub `ladybird / build once` de la PR 214 arrivait a 2714/2720, puis
 les deux objets qui incluent `BouchaudChrome.h` echouaient sur
