@@ -83,6 +83,8 @@ pub struct SocketState {
     /// chaque boucle d'evenements : un compteur qu'on ne peut pas lire ne
     /// mesure rien.
     pub interroge_dns: bool,
+    /// Conserver la famille meme avant bind (adresse UNIX anonyme).
+    unix: bool,
     /// Nom `AF_UNIX` pose par `bind` (chemin, ou nom abstrait precede d'un 0).
     pub unix_nom: Option<Vec<u8>>,
     /// Present quand le socket `AF_UNIX` ecoute (`listen`).
@@ -125,9 +127,10 @@ fn lit_nom_unix(addr: u64, len: usize) -> Option<Vec<u8>> {
 }
 
 impl SocketState {
-    fn new(kind: SocketKind) -> Self {
+    fn new(kind: SocketKind, unix: bool) -> Self {
         SocketState {
             kind,
+            unix,
             conn: None,
             local_port: 0,
             peer: None,
@@ -257,7 +260,7 @@ pub fn sys_socket(domain: u32, kind: u32, _protocol: u32) -> i64 {
         _ => return -errno::EPROTONOSUPPORT,
     };
 
-    let mut state = SocketState::new(socket_kind);
+    let mut state = SocketState::new(socket_kind, domain == AF_UNIX);
     state.nonblocking = nonblocking;
     let mut desc = FileDesc::new(FdKind::Socket(Arc::new(SpinLock::new(state))));
     desc.cloexec = cloexec;
@@ -1333,26 +1336,49 @@ pub fn sys_shutdown(fd: i32, _how: u32) -> i64 {
     0
 }
 
+/// Linux rend la longueur complete meme quand le tampon est trop court.
+/// Seul un chemin est termine par NUL. Un nom abstrait est binaire.
+fn ecrit_nom_unix(addr: u64, len_addr: u64, nom: &[u8]) -> i64 {
+    let Some(taille) = user_read(len_addr, 4) else { return -errno::EFAULT };
+    let capacite = i32::from_ne_bytes([taille[0], taille[1], taille[2], taille[3]]);
+    if capacite < 0 || nom.len() > 108 {
+        return -errno::EINVAL;
+    }
+    // Un chemin occupant tout sun_path peut exiger un octet de plus au retour.
+    let mut buf = [0u8; 2 + 108 + 1];
+    buf[..2].copy_from_slice(&(AF_UNIX as u16).to_ne_bytes());
+    buf[2..2 + nom.len()].copy_from_slice(nom);
+    let n = 2 + nom.len() + usize::from(!nom.is_empty() && nom[0] != 0);
+    let copie = n.min(capacite as usize);
+    if !user_write(len_addr, &(n as u32).to_ne_bytes())
+        || (copie != 0 && !user_write(addr, &buf[..copie]))
+    {
+        return -errno::EFAULT;
+    }
+    0
+}
+
 /// `getsockname` / `getpeername`.
 pub fn sys_getsockname(fd: i32, addr: u64, len_addr: u64, peer: bool) -> i64 {
     // Une paire est anonyme : Linux rend une `sockaddr_un` reduite a sa
     // famille, longueur deux. Rendre `ENOTSOCK` ferait croire a l'appelant
     // qu'il ne tient pas un socket, ce qui est faux et le fait renoncer.
     if est_paire(fd) {
-        let _ = peer;
-        if addr != 0 && !user_write(addr, &(AF_UNIX as u16).to_le_bytes()) {
-            return -errno::EFAULT;
-        }
-        if len_addr != 0 && !user_write(len_addr, &2u32.to_le_bytes()) {
-            return -errno::EFAULT;
-        }
-        return 0;
+        return ecrit_nom_unix(addr, len_addr, &[]);
     }
     let state = match socket_of(fd) {
         Ok(state) => state,
         Err(code) => return code,
     };
     let borrowed = state.lock();
+    if borrowed.unix {
+        if peer {
+            return -errno::ENOTCONN;
+        }
+        let nom = borrowed.unix_nom.clone().unwrap_or_default();
+        drop(borrowed);
+        return ecrit_nom_unix(addr, len_addr, &nom);
+    }
     let (ip, port) = if peer {
         match borrowed.peer {
             Some(value) => value,
