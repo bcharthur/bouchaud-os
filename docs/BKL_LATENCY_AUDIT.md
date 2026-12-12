@@ -1,7 +1,7 @@
 # BKL_LATENCY_AUDIT
 
 *Ou le gros verrou est pris, combien de temps, et pourquoi. Audit de `249a005`,
-declenche par un runtime Ladybird ou le BKL etait detenu 99,96 % d'une fenetre
+declenche par un runtime Navigateur ou le BKL etait detenu 99,96 % d'une fenetre
 de 5,2 s pour 77 acquisitions seulement.*
 
 ## Le verdict, d'abord
@@ -20,7 +20,7 @@ d'un travail lineaire en un etat global, pas d'un verrou trop souvent pris.
 | 3 | `clean_page_cache::release` | `O(K x C)` prises de verrou | Recherche par balayage, puis `reclaim_excess` recomptait tout le cache **en prenant le verrou de chaque entree**, a chaque page rendue. |
 
 Les trois se rejoignent dans `sys_madvise(MADV_DONTNEED)` — celui que le
-ramasse-miettes de Ladybird emet en rafale au defilement. D'ou `max_hold_ns =
+ramasse-miettes du Navigateur emet en rafale au defilement. D'ou `max_hold_ns =
 15,09 s` attribue a `madvise(28)`, origine `resume_after_schedule` : c'est
 exactement le point ou reprend la deuxieme moitie du travail, apres le
 shootdown TLB.

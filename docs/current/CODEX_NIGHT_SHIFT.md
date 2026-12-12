@@ -96,7 +96,7 @@ BO_VENUS_DEMAPPE=1 tools/ci/run_virtgpu_venus.sh target/x86_64-bouchaud_os/debug
 
 ## `3ef811ca31a13d7f12235ded4da9a42ae3401c71` — jalon relecture, puis premiers objets GEM
 
-- Non-regression Gate 44699161137 vert. CI GPU 44699161026 en attente lors du premier contrôle. Trois bancs de lecture verts en TCG. Les neuf démontages du blob de réponse observés sur QEMU 11.1.3 rendent OK entre 0,558 et 11,029 ms lors de ce passage. Avant, la première commande expirait à environ 1 s. Ces durées ne mesurent pas Ladybird.
+- Non-regression Gate 44699161137 vert. CI GPU 44699161026 en attente lors du premier contrôle. Trois bancs de lecture verts en TCG. Les neuf démontages du blob de réponse observés sur QEMU 11.1.3 rendent OK entre 0,558 et 11,029 ms lors de ce passage. Avant, la première commande expirait à environ 1 s. Ces durées ne mesurent pas Navigateur.
 - Les commandes DRM standard CREATE_BLOB, RESOURCE_INFO et GEM_CLOSE associent un handle logiciel monotone à une vraie ressource HOST3D. Huit slots bornés, libérés après UNREF clôturé, contrôle par ouverture et récupération des objets après la mort du propriétaire. QEMU 11.2 RC valide quota et réutilisation. QEMU 11.1.3 valide en plus le rejet de l'accès au GEM de l'enfant et la récupération du quota complet après SIGKILL.
 - Suite. Étendre le backing de périphérique du sous-système VMA aux mappings GEM, en liant leur référence au retrait confirmé des pages et aux clones après fork. Les indicateurs DRM HOST_VISIBLE et RESOURCE_BLOB restent à zéro avant le chemin MAP/mmap. Mesa demande aussi plusieurs anneaux et la synchronisation DRM.
 
@@ -152,12 +152,12 @@ BO_VENUS_DEMAPPE=1 tools/ci/run_virtgpu_venus.sh target/x86_64-bouchaud_os/debug
 
 - Le vrai Loader/Mesa a confirmé les deux motifs avec le binaire de sonde exécuté sous l'identité sandboxée du Compositor. Cette vérification couvre l'accès DRM et le transport, indépendamment de Skia.
 - Le profil de build Vulkan sépare les binaires dynamiques et maintient un profil CPU dans le même artefact. Le chemin Skia vérifie le succès de readPixels avant de marquer une relecture. Le repli à l'allocation dessine dans le bitmap partagé. Le smoke exige la relecture Vulkan et les preuves visuelles existantes.
-- Préparateurs testés deux fois sur Ladybird cdfe5f858eb5, diff stable, scripts Bash vérifiés, 22/22 contrats Ladybird, mauvais mode du smoke refusé. Le build complet ne peut pas encore fournir un binaire, car ANGLE n'a pas accès à la source zlib Chromium épinglée. Skia séparé en cours via archives dont les empreintes vcpkg sont conservées et le miroir Git FreType épinglé.
+- Préparateurs testés deux fois sur Navigateur cdfe5f858eb5, diff stable, scripts Bash vérifiés, 22/22 contrats Navigateur, mauvais mode du smoke refusé. Le build complet ne peut pas encore fournir un binaire, car ANGLE n'a pas accès à la source zlib Chromium épinglée. Skia séparé en cours via archives dont les empreintes vcpkg sont conservées et le miroir Git FreType épinglé.
 - Suite. Finir le build Skia, résoudre le téléchargement ANGLE, puis lancer les deux bras du smoke avec le même artefact et relever `[LB:SKIA]`. L'échec RC de l'anneau Mesa et le rendu Vulkan de pages restent à qualifier.
 
 ## `1054aed329f9d7aecc4071484e006eb92629ec1a` — Loader explicite et répétitions
 
-- Le profil Vulkan installe explicitement `vulkan-loader`. L'overlay upstream `vulkan` est vide. Le profil CPU continue d'exclure le Loader, les headers et VMA. Les deux manifestes ont été vérifiés sur le vrai arbre Ladybird épinglé.
+- Le profil Vulkan installe explicitement `vulkan-loader`. L'overlay upstream `vulkan` est vide. Le profil CPU continue d'exclure le Loader, les headers et VMA. Les deux manifestes ont été vérifiés sur le vrai arbre Navigateur épinglé.
 - La campagne locale finale a réussi trois lancements sur trois pour chaque QEMU 11.1.3 et 11.2 RC, avec deux motifs exacts par lancement. Les échecs RC de la première série restent recensés. Non-regression Gate 44704736289 vert.
 - Skia isolé. Après Automake/bzip2 avec empreintes d'origine, le miroir FreType et une variante sans Fontconfig ont passé les dépendances concernées. La récupération de GN via CIPD est bloquée. Une tentative avec le vrai GN Debian 487f835 est lancée dans un overlay local, sans changer les outils épinglés du dépôt.
 
@@ -172,19 +172,19 @@ BO_VENUS_DEMAPPE=1 tools/ci/run_virtgpu_venus.sh target/x86_64-bouchaud_os/debug
 - Les bancs TCG d'attache DMA sans réponse et de clôture étrangère passent. Le premier conserve 3 686 400 octets en état Inconnue. Le second abandonne le scanout au premier échec (clôture 19 au lieu de 20) puis publie deux relevés du compositeur.
 - Correctif QEMU proposé dans `docs/current/patches/qemu-virtio-gpu-fenced-unmap.patch`. `git apply --check` passe sur les deux versions étudiées. La compilation et le rejeu hôte de cette proposition restent ouverts. La solution côté invité a déjà été qualifiée avec les binaires QEMU distribués.
 - Non-regression Gate 44705582786 et ladybird-sync 44705582800 verts au premier contrôle. GPU composition 44705582767 et Security Runtime 44705582731 étaient en cours.
-- Skia de contrôle compile sous GN Debian avec l'overlay local sans PIEX ni Fontconfig. Commande de syntaxe réussie pour la sonde `/workspace/work/p10/skia-vulkan-probe.cpp`. Attendre libskia, compiler la sonde et lancer une comparaison de pixels dans l'invité. Le build Ladybird reste bloqué sur ANGLE.
+- Skia de contrôle compile sous GN Debian avec l'overlay local sans PIEX ni Fontconfig. Commande de syntaxe réussie pour la sonde `/workspace/work/p10/skia-vulkan-probe.cpp`. Attendre libskia, compiler la sonde et lancer une comparaison de pixels dans l'invité. Le build Navigateur reste bloqué sur ANGLE.
 
 ## `abeef5367d45965ce90507e8a800fe67e5931ae2` — Venus SMP4
 
 - `BO_VIRTGPU_SMP=4` exécute le même verdict du transport et du Loader. Le test complet avec isolation, mmap et relecture passe sur QEMU 11.1.3. Les deux motifs via les fonctions publiques passent sur 11.1.3 et 11.2 RC en SMP4. Les valeurs hors 2/4 sont refusées avant le lancement.
-- À reprendre pour le premier rendu Skia isolé, utiliser `bash /workspace/work/p10/run-skia-vulkan-probe.sh /workspace/work/p10/skia-essai-neuf` après apparition de `/workspace/work/p10/skia-installed/x64-linux/lib/libskia.a`. La sonde attend 1 024 pixels exacts. Le build complet de Ladybird requiert toujours les sources protégées par le pin ANGLE et un rootfs Vulkan compatible.
+- À reprendre pour le premier rendu Skia isolé, utiliser `bash /workspace/work/p10/run-skia-vulkan-probe.sh /workspace/work/p10/skia-essai-neuf` après apparition de `/workspace/work/p10/skia-installed/x64-linux/lib/libskia.a`. La sonde attend 1 024 pixels exacts. Le build complet du Navigateur requiert toujours les sources protégées par le pin ANGLE et un rootfs Vulkan compatible.
 
 ## `a0aea00ecf4a76e9c2187acabbc5b3d41a015f2f` — première scène Skia Vulkan
 
 - Skia 148 Ganesh a compilé en contrôle isolé avec GN Debian et les codecs PIEX/Fontconfig hors de ce contrôle. Le Loader vcpkg 1.4.350 a aussi compilé.
-- La sonde réelle `tools/userland/skia-vulkan-probe` dessine puis relit les 1 024 pixels RGBA d'une surface Vulkan. Avec le Loader 1.4.350 et Mesa Venus elle passe sur QEMU 11.1.3 et 11.2 RC. Elle ne dépend pas de Ladybird ni d'un chemin de rendu CPU dans l'invité.
+- La sonde réelle `tools/userland/skia-vulkan-probe` dessine puis relit les 1 024 pixels RGBA d'une surface Vulkan. Avec le Loader 1.4.350 et Mesa Venus elle passe sur QEMU 11.1.3 et 11.2 RC. Elle ne dépend pas du Navigateur ni d'un chemin de rendu CPU dans l'invité.
 - Commandes. `cmake -S tools/userland/skia-vulkan-probe -B /tmp/skia-probe -DCMAKE_PREFIX_PATH=SKIA_PREFIX` puis `cmake --build /tmp/skia-probe`. Placer la sonde dans le rootfs Venus et lancer `BO_VENUS_SKIA_PROBE=1 BO_VENUS_LOADER_SYSROOT=ROOTFS DISPLAY=:N tools/ci/run_virtgpu_venus.sh BOOTIMAGE SORTIE_NEUVE`.
-- Les 216 garde-fous passent à la tête SMP4. Le rendu HTML par le Compositor Ladybird reste bloqué sur la construction ANGLE complète.
+- Les 216 garde-fous passent à la tête SMP4. Le rendu HTML par le Compositor Navigateur reste bloqué sur la construction ANGLE complète.
 
 ## `0dee5691` — scène Skia Vulkan dans une fenêtre native
 
@@ -198,9 +198,9 @@ BO_VENUS_DEMAPPE=1 tools/ci/run_virtgpu_venus.sh target/x86_64-bouchaud_os/debug
 - Le banc Venus passe sous QEMU 11.1.3 et 11.2 RC avec TCG/Lavapipe. Il vérifie `poll`, `FD_CLOEXEC`, les métadonnées, `EFAULT`, le refus de l’import et la relecture des motifs après clôture.
 - Reprise. Reconstituer le rootfs du banc Loader à partir de `docs/current/P10_GPU_RING3.md`. Rejouer ensuite `BOUCHAUD_P10_GPU_VULKAN=1 bash tools/ladybird/browser-vcpkg.sh` sur un environnement pouvant télécharger le zlib Chromium épinglé par ANGLE, SHA `4028ebf8710ee39d2286cb0f847f9b95c59f84d8`. Le proxy Cloud a refusé ce téléchargement trois fois par HTTP 403. Une fois l’artefact produit, comparer les bras Skia CPU et Vulkan avec la même page et vérifier le chemin de repli.
 
-## `8143fedd` — construction Ladybird Vulkan sur runner GitHub
+## `8143fedd` — construction Navigateur Vulkan sur runner GitHub
 
-- Le workflow `Ladybird Vulkan experimental` lance le build natif avec `BOUCHAUD_P10_GPU_VULKAN=1` lors d'un changement Ladybird sur la branche P10. Il exige `libvulkan.so.1` dans les dépendances ELF du Compositor et publie sous un nom distinct. `actionlint` et la syntaxe Bash de chaque étape passent. Le premier lancement GitHub doit encore donner son verdict sur ANGLE, la compilation et l'artefact.
+- Le workflow `Ladybird Vulkan experimental` lance le build natif avec `BOUCHAUD_P10_GPU_VULKAN=1` lors d'un changement Navigateur sur la branche P10. Il exige `libvulkan.so.1` dans les dépendances ELF du Compositor et publie sous un nom distinct. `actionlint` et la syntaxe Bash de chaque étape passent. Le premier lancement GitHub doit encore donner son verdict sur ANGLE, la compilation et l'artefact.
 - Les 216 garde-fous repassent sur `8143fedd` après reconstruction du binaire noyau. Non-regression Gate 44708810238 et ladybird-sync 44708810263 ont réussi. GPU composition 44708810522 et ladybird-native-browser 44708810511 s'exécutaient au dernier relevé.
 - Prochaine commande après obtention de l'artefact. `BO_SMOKE_AFFICHAGE=venus BO_SMOKE_SKIA_BACKEND=vulkan BO_SMOKE_VENUS_SYSROOT=ROOTFS_VENUS tools/ci/run_ladybird_browser_host.sh ...` en suivant `docs/current/P10_GPU_RING3.md`.
 
@@ -208,7 +208,7 @@ BO_VENUS_DEMAPPE=1 tools/ci/run_virtgpu_venus.sh target/x86_64-bouchaud_os/debug
 
 - Compilé deux binaires QEMU 11.1.3 à partir du même paquet source Debian et avec la même configuration SDL/OpenGL, TCG SMP2, virglrenderer 1.1.0 et Lavapipe. L'image invitée de test force le démappage clôturé dans les deux bras. Le témoin expire après le premier motif exact, état 0. Le binaire patché complète 17 passages 0 → 2 et les 17 clôtures, puis réussit le banc complet. Les dix démappages du blob de réponse mesurés durent 9,370 à 29,570 ms.
 - Commande de rejeu local. `bash /workspace/work/p10/qemu-host-patch-build/rejoue.sh /workspace/work/p10/qemu-host-patch-build/qemu-11.1.3-fenced-patched /workspace/work/p10/NOUVEAU`. Remplacer `patched` par `control` pour le témoin. Les journaux comparables sont dans `/workspace/work/p10/qemu-identique-fence-{control,patched}`.
-- GitHub Actions 44710130988 confirme le démarrage effectif de la construction Ladybird Vulkan et l'installation de la chaîne. Le build est en cours. Récupérer `bouchaud-ladybird-vulkan-experimental` à la réussite ou ouvrir `ladybird-vulkan-build-log` en cas d'échec. Puis exécuter le smoke HTML CPU et Vulkan avec le même artefact et rootfs.
+- GitHub Actions 44710130988 confirme le démarrage effectif de la construction Navigateur Vulkan et l'installation de la chaîne. Le build est en cours. Récupérer `bouchaud-ladybird-vulkan-experimental` à la réussite ou ouvrir `ladybird-vulkan-build-log` en cas d'échec. Puis exécuter le smoke HTML CPU et Vulkan avec le même artefact et rootfs.
 
 ## `49fc371c` — même correctif hôte validé sur QEMU 11.2 RC
 
@@ -219,7 +219,7 @@ BO_VENUS_DEMAPPE=1 tools/ci/run_virtgpu_venus.sh target/x86_64-bouchaud_os/debug
 ## `5acc2e7f` — campagne Skia CPU/Vulkan à partir du même navigateur
 
 - `tools/ci/run_ladybird_skia_ab.sh` enchaîne au moins trois paires de démarrages froids sous le même transport Venus, en alternant l'ordre. Chaque bras reçoit une copie du noyau et le même artefact, le même rootfs et le même scénario HTML du smoke. Le banc vérifie les empreintes et conserve les journaux, captures et échecs par bras.
-- Syntaxe Bash et six démarrages simulés validés. Trois échecs Vulkan restent dans le rapport, un changement de rootfs invalide la campagne, deux répétitions sont refusées. Les simulations vérifient le lanceur. La campagne réelle attend le premier artefact Ladybird Vulkan.
+- Syntaxe Bash et six démarrages simulés validés. Trois échecs Vulkan restent dans le rapport, un changement de rootfs invalide la campagne, deux répétitions sont refusées. Les simulations vérifient le lanceur. La campagne réelle attend le premier artefact Navigateur Vulkan.
 - Commande suivante. `DISPLAY=:77 tools/ci/run_ladybird_skia_ab.sh BOOTIMAGE NATIVE_DIR ROOTFS_VENUS SORTIE_NEUVE 3`. Le run GitHub 44710130988 compile toujours l'artefact dont dépendent les mesures de navigation.
 
 ## `907a506b` — deux contextes Mesa Venus indépendants
@@ -238,7 +238,7 @@ BO_VENUS_DEMAPPE=1 tools/ci/run_virtgpu_venus.sh target/x86_64-bouchaud_os/debug
 ## Qualification avant fusion sur `36535d8ef77747401646415951955c099dcdc0bb`
 
 - Décision **NE PAS MERGER**. Les onze workflows de PR remontés par GitHub réussissent à ce SHA. Le workflow séparé 44710130988 compile encore l'artefact Vulkan. GitHub ne sert pas de journal à mi-exécution. La tentative locale échoue de façon reproductible sur le zlib Chromium épinglé `4028ebf8710ee39d2286cb0f847f9b95c59f84d8` avec HTTP 403. Aucune version de remplacement utilisée.
-- Audit de la séparation CPU/Venus. `banc-gpu-venus` est absent de `default`. L'ouverture de rendu, les VMA GEM, les baux, les branches de faute et le contournement de démappage sont conditionnés par ce profil. La construction Ladybird Vulkan requiert également `BOUCHAUD_P10_GPU_VULKAN=1`. Le chemin de compilation CPU garde son contrôle ELF statique. Le smoke CPU de la CI du SHA audité a réussi.
+- Audit de la séparation CPU/Venus. `banc-gpu-venus` est absent de `default`. L'ouverture de rendu, les VMA GEM, les baux, les branches de faute et le contournement de démappage sont conditionnés par ce profil. La construction Navigateur Vulkan requiert également `BOUCHAUD_P10_GPU_VULKAN=1`. Le chemin de compilation CPU garde son contrôle ELF statique. Le smoke CPU de la CI du SHA audité a réussi.
 - Audit mémoire et transport. Les clones d'espace conservent le bail GEM. Le retrait de VMA conserve une référence jusqu'à l'acquittement du TLB. Une fermeture GEM retire le handle avant de recycler le slot. Un résultat matériel incertain conserve la ressource en quarantaine. L'export sync_file intervient après acquittement VirtIO. Les bancs précédents couvrent fermeture, fork, remplacement et mmap partiels, deux propriétaires, fences étrangères et pannes de file. La fermeture pendant une vraie commande en vol et le repli du binaire dynamique restent à qualifier.
 - Les simulations `git merge-tree --write-tree` avec les têtes #344 `8440efd7` et #345 `6a214d09` passent. L'intégration comportementale avec des têtes combinées reste ouverte. La PR complète touche aussi le chemin VirtIO de production. Pour livrer un socle stable indépendamment, préparer une série distincte et faire repasser la CI CPU, DMA, composition et repli sur le diff réduit.
 - Le lanceur A/B fixe maintenant l'accélérateur explicitement, TCG par défaut. `BO_SMOKE_ACCEL=kvm` requiert `/dev/kvm` accessible et n'a pas de repli automatique. Six bras simulés par mode confirment l'alternance et la propagation. La VM de qualification n'expose ni `/dev/kvm` ni `/dev/dri`. Aucun résultat HTML ou A/B mesuré dans ce passage.

@@ -96,7 +96,7 @@ src/net/socket/
 ### P1 — mémoire / demand paging
 
 Isoler registry de faults, clean cache, backing I/O, readahead, partage et
-diagnostic. Ladybird produit une forte charge de page faults au démarrage.
+diagnostic. Navigateur produit une forte charge de page faults au démarrage.
 
 ### P1 — persistance
 

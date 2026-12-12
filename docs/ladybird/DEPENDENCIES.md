@@ -1,4 +1,4 @@
-# Graphe de dependances Ladybird — mesure, pas supposition
+# Graphe de dependances Navigateur — mesure, pas supposition
 
 Upstream analyse : `cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6`.
 
@@ -24,7 +24,7 @@ Nombre d'inclusions depuis chaque bibliotheque vers les autres :
 | `LibJS` | 556 | AK(630), LibGC(84), LibUnicode(54), LibCrypto(22), LibCore(11), LibTextCodec(3), LibGfx(1), LibSyntax(1), LibWasm(1), LibFileSystem(1), LibRegex(1) |
 
 Lecture : **AK ne depend de rien**. C'est la premiere brique portable, et donc la
-premiere PR. `LibUnicode` ne depend d'aucune autre bibliotheque Ladybird — mais
+premiere PR. `LibUnicode` ne depend d'aucune autre bibliotheque Navigateur — mais
 voir la section 3.
 
 ## 2. Cloture de liaison reelle (CMake)

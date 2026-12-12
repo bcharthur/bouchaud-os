@@ -19,7 +19,7 @@ produit comme correction.
 
 **Ces zeros ne disent pas que tout allait bien.** Ils disent qu'a 7,047 s tout
 allait *encore* bien. L'enregistrement s'arrete a l'instant precis ou les
-services Ladybird demarrent.
+services Navigateur demarrent.
 
 ## Les constats, et ce qu'ils ont produit
 
@@ -34,7 +34,7 @@ aussi la cible de l'enregistreur. Le systeme de fichiers tient donc le verrou
 presque en continu.
 
 D'ou, le meme jour : « le clavier est deconnecte des que je tape dans
-Ladybird » **et** l'archive tronquee. Ni panne ni deconnexion : une famine.
+Navigateur » **et** l'archive tronquee. Ni panne ni deconnexion : une famine.
 Corrige par `drivers::equite_pilote` — cession bornee du systeme de fichiers.
 
 ### 2. Le navigateur partait sans resolveur
@@ -71,7 +71,7 @@ distingue un coeur en ligne d'un coeur qui participe.
 
 ## Ce que l'archive ne permet PAS de conclure
 
-- **La repartition reelle de Ladybird sur les coeurs.** La fenetre
+- **La repartition reelle du Navigateur sur les coeurs.** La fenetre
   enregistree couvre 0,5 s d'activite du navigateur ; c'est trop court, et le
   seul compteur par coeur qu'elle portait etait celui decrit au point 4.
 - **La cause du ralentissement general.** Aucune mesure au-dela de 7,3 s.

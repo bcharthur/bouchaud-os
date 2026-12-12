@@ -14,7 +14,7 @@ Un système d'exploitation natif expérimental, écrit principalement en Rust, a
 
 </div>
 
-Bouchaud OS démarre sur x86_64 avec son propre noyau Rust, son ordonnanceur et ses pilotes. Il est **installé sur le disque d'un mini-PC réel** (Trigkey, Ryzen 7 5800H), y démarre sans clé USB et se met à jour tout seul, avec retour à la version précédente prévu en cas d'échec. Son bureau accueille des applications natives, le navigateur Ladybird, et des éléments d'interface de [WacOS](third_party/wacos/AUTORISATION.md) exécutés depuis leur code d'origine.
+Bouchaud OS démarre sur x86_64 avec son propre noyau Rust, son ordonnanceur et ses pilotes. Il est **installé sur le disque d'un mini-PC réel** (Trigkey, Ryzen 7 5800H), y démarre sans clé USB et se met à jour tout seul, avec retour à la version précédente prévu en cas d'échec. Son bureau accueille des applications natives, le navigateur Navigateur, et des éléments d'interface de [WacOS](third_party/wacos/AUTORISATION.md) exécutés depuis leur code d'origine.
 
 **État au 11 décembre 2026.** [Détail et niveaux de preuve](docs/current/STATUS_CURRENT.md) · [Ce qui manque](docs/current/KNOWN_LIMITATIONS.md) · [Feuille de route](docs/current/ROADMAP_CURRENT.md)
 
@@ -59,8 +59,8 @@ Bouchaud OS démarre sur x86_64 avec son propre noyau Rust, son ordonnanceur et 
 | Mise à jour A/B à distance, santé confirmée | ✅ | Machine réelle |
 | Retour arrière sur une mise à jour cassée | ⚠️ pas rejoué depuis l'installation sur SSD | Émulateur |
 | Bureau, fenêtres, dock, clavier, souris | ✅ (la souris n'a parfois pas été détectée au démarrage) | Machine réelle |
-| Widgets WacOS (horloge, calendrier, fuseaux) | ✅ | Machine réelle |
-| Centre de contrôle WacOS | ✅ ouverture · curseurs testés sous émulateur | Machine réelle / Émulateur |
+| Widgets BouchaudVisuels (horloge, calendrier, fuseaux) | ✅ | Machine réelle |
+| Centre de contrôle BouchaudVisuels | ✅ ouverture · curseurs testés sous émulateur | Machine réelle / Émulateur |
 | Réglages : état du système en direct | ✅ | Machine réelle (page Système) |
 | Réglages : volume, luminosité, mode sombre | ✅ | Émulateur |
 | Réglages : recherche Wi-Fi et Bluetooth | ✅ lancement de la recherche | Émulateur (sans radio) |
@@ -69,7 +69,7 @@ Bouchaud OS démarre sur x86_64 avec son propre noyau Rust, son ordonnanceur et 
 | Wi-Fi : choisir un réseau et taper le mot de passe à l'écran | ❌ | — |
 | Bluetooth : recherche d'appareils | ✅ | Machine réelle |
 | Bluetooth : appairage, casque, clavier | ❌ | — |
-| Navigateur Ladybird (GitHub, Wikipédia) | ✅ | Machine réelle |
+| Navigateur (GitHub, Wikipédia) | ✅ | Machine réelle |
 | Vidéo YouTube | ⚠️ plutôt fluide selon l'utilisateur ; dernier correctif non mesuré | Machine réelle |
 | Son (HDMI et prise jack) | ❌ aucun son entendu | — |
 | Capteurs (température, ventilateurs) | ❌ pas de pilote | — |
@@ -81,7 +81,7 @@ Bouchaud OS démarre sur x86_64 avec son propre noyau Rust, son ordonnanceur et 
 | Couche | Contenu |
 |---|---|
 | Noyau | Rust bare-metal, x86_64, SMP (16 cœurs logiques sur le Trigkey), préemption, mémoire virtuelle par processus, fork/COW. |
-| Applications | SDK natif (handles à droits, IPC, waitsets) et compatibilité Linux pour des programmes ELF, dont Ladybird. |
+| Applications | SDK natif (handles à droits, IPC, waitsets) et compatibilité Linux pour des programmes ELF, dont Navigateur. |
 | Graphique | Compositeur « Atelier » sur le framebuffer UEFI ; composition GPU VIRGL sous QEMU ; Vulkan expérimental. |
 | Réseau et stockage | Ethernet RTL8168, Wi-Fi Intel AX200, TCP/TLS, NVMe, USB. Pas encore de système de fichiers disque généraliste. |
 | Mise à jour | Deux emplacements A/B, manifeste signé, anti-retour, confirmation de santé. |
@@ -108,7 +108,7 @@ qemu-system-x86_64 -m 2048 -smp 2 -serial stdio \
 
 Le noyau démarre jusqu'à l'écran de connexion, puis jusqu'au shell. La commande `desktop` lance le bureau. Le journal du noyau sort sur la console série (`-serial stdio`, ou `-serial file:serie.log`).
 
-Sous Windows, `run.ps1` construit et lance une configuration complète, avec le bureau et le runtime Ladybird :
+Sous Windows, `run.ps1` construit et lance une configuration complète, avec le bureau et le runtime Navigateur :
 
 ```powershell
 .\run.ps1
@@ -141,7 +141,7 @@ identique est acceptée. `-Accel whpx` interdit la relance TCG même si le
 profil sélectionne WHPX. Les options indépendantes comme `-Fullscreen`,
 `-Audio` et `-LadybirdUrl` restent utilisables. Pour les bancs A/B, omettre
 `-Performance` et fixer les paramètres comme auparavant. Le contrôle
-d’intégrité et de provenance Ladybird s’applique dans tous les modes.
+d’intégrité et de provenance Navigateur s’applique dans tous les modes.
 
 ### Démarrer avec la composition GPU (VIRGL)
 

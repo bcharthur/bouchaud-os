@@ -35,16 +35,16 @@
 - `tools/ladybird/prepare-m9-diagnostics.py`
 - `tools/ladybird/ui-bouchaud/BrowserWindow.cpp`
 
-Vérifier précisément dans le diff que ces changements incluent : Crash Guard du noyau, correctifs P19 mémoire, instrumentation, adaptation locale de la chaîne Ladybird, nouveau chrome et machine à états par onglet.
+Vérifier précisément dans le diff que ces changements incluent : Crash Guard du noyau, correctifs P19 mémoire, instrumentation, adaptation locale de la chaîne Navigateur, nouveau chrome et machine à états par onglet.
 **Important** : le patch Rust ONE-LOADER a été **appliqué localement et vérifié sur les sources** le 12 octobre à 20:54 (`P19_UNIQUE_LOADING_PATCH_APPLIED_OK=2`, `P19_UNIQUE_LOADING_SOURCE_VERIFY_OK`) ; ses deux fichiers sont **présents dans le commit** `8e1bdf9`. **Aucune campagne QEMU du noyau recompilé avec ce patch n'est attestée** : ne pas déclarer le doublon résolu avant ce test.
 
 ## 3. Preuves et limites observées
 
 - P19 `Candidate` QEMU TCG : `MM-ZERO-CLUSTER max_batch=8` confirmé, mais performances variables ; ne pas déployer sur TRIGKEY.
-- Correctif Crash Guard sur `src/arch/x86_64/idt/exceptions.rs` : un crash utilisateur WebContent a été récupéré sans `KERNEL PANIC` pendant la campagne observée, avec relance d'un WebContent par Ladybird.
+- Correctif Crash Guard sur `src/arch/x86_64/idt/exceptions.rs` : un crash utilisateur WebContent a été récupéré sans `KERNEL PANIC` pendant la campagne observée, avec relance d'un WebContent par Navigateur.
 - Assertion LibJS toujours ouverte : `LibJS/Runtime/Value.cpp:484`, dans `JS::Value::to_utf16_string`, sur le commit upstream `cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6`. Ne pas supprimer l'assertion.
-- Refonte UI P19 V3 : tests C++ machine à états PASS, compilation Ladybird `2788/2788` PASS, nouveau `BouchaudBrowserHost` exporté dans `native-browser-m9`.
-- QEMU Baseline de la nouvelle UI : Google s'affiche et fonctionne visuellement ; YouTube reste partiel (skeleton). Captures utilisateur : deux barres visibles, une dans le noyau et l'autre dans Ladybird.
+- Refonte UI P19 V3 : tests C++ machine à états PASS, compilation Navigateur `2788/2788` PASS, nouveau `BouchaudBrowserHost` exporté dans `native-browser-m9`.
+- QEMU Baseline de la nouvelle UI : Google s'affiche et fonctionne visuellement ; YouTube reste partiel (skeleton). Captures utilisateur : deux barres visibles, une dans le noyau et l'autre dans Navigateur.
 - Log `baseline-20261012-202709` examiné hors dépôt : 13 événements `[LB:LOAD]`, dont des `start_duplicate`, sans `KERNEL PANIC`, `PROCESS_FAULT` ni `VERIFICATION FAILED` dans cette capture de campagne. La fin du fichier ne montre pas d'arrêt propre ; cela ne prouve pas une longue endurance.
 - Collecteur P19 : `navigation_requests=3`, `browser_crashes=0`, `short_restart_flags=[]`, trois onglets avec des `start_duplicate` et un seul `finish` rapporté. Les `start_duplicate` signalent des callbacks répétés ; ils ne **prouvent pas** une vraie boucle de navigation du document.
 - CPU élevé et FPS relativement bas sous QEMU TCG ; ne pas extrapoler aux performances matérielles TRIGKEY.

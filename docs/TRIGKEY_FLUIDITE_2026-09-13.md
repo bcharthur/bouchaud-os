@@ -50,7 +50,7 @@ preuves d'execution n'ont pas la meme portee.
 | 5. Stockage | NVMe lu sur machine, USB pour blackbox ; GPT et commit A/B dans le code | Installation/persistance et resistance aux coupures sur cible |
 | 6. Securite | W^X, canaris, droits et sandbox dans le code et les tests | Validation d'ensemble, durcissement et separation du chrome navigateur |
 | 7. ABI / IPC | Processus ring 3, canaux GUI et ABI native | Couverture et stabilisation produit ; compatibilite ne signifie pas dependance a Linux |
-| 8. Ladybird | Portage, chrome, onglets et services presents | Premiere navigation et interactivite non prouvees par CE run |
+| 8. Navigateur | Portage, chrome, onglets et services presents | Premiere navigation et interactivite non prouvees par CE run |
 | 9. Reseau | Pilote Ethernet et configuration physique observes | DNS/HTTPS repetes, debits et latences sur cible |
 | 10. Materiel | UEFI, GOP, SMP, Ethernet, NVMe et enumeration USB passent plusieurs etapes physiques | Reception souris fiable, hotplug, veille, audio/Wi-Fi selon peripheriques |
 | 11. Fiabilite | Suites hote, garde-fous et campagnes QEMU automatisees | Endurance physique et correlation fiable image/ELF/logs |
@@ -100,14 +100,14 @@ Reference du decodage xHCI : [specification Intel, sections 5.3.4 et 4.6.8](http
   fiabilite. Quatre tests de symbolisation sautes avant construction d'un ELF.
 - Compilation complete pour `targets/x86_64-bouchaud_os_uefi.json`, options
   `uefi-boot,reference-bringup,reference-desktop` ; verification ELF ET_DYN.
-- La compilation complete Ladybird et les scenarios physiques restent des
+- La compilation complete Navigateur et les scenarios physiques restent des
   validations distinctes : un test C++ de la file ne compile pas LibWeb entier.
 - Aucune mesure apres patch sur le Trigkey disponible pendant cette passe.
 
 ## Essai et reconstruction
 
 Le noyau seul ne met pas a jour WebContent. `-ForceLadybird` reconstruit le
-ramdisk depuis les binaires presents ; il ne recompile pas Ladybird.
+ramdisk depuis les binaires presents ; il ne recompile pas Navigateur.
 Il faut d'abord recuperer l'artefact du workflow `ladybird-native-browser`
 construit pour cette branche/PR, puis reconstruire l'image USB.
 

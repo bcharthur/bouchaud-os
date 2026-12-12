@@ -9,7 +9,7 @@ Turn the current performance/concurrency foundation into three real P0 architect
 
 ### P0.1 — BKL -> genuinely concurrent kernel
 
-The final goal is not a faster BKL. The normal Ladybird path must progressively stop depending on the global BKL.
+The final goal is not a faster BKL. The normal Navigateur path must progressively stop depending on the global BKL.
 
 Audit and migrate, in small measurable steps:
 
@@ -31,7 +31,7 @@ Rules:
 - every migration must expose BKL acquisitions, wait time and max hold time.
 
 Known runtime failure from the experimental NG1.1 work:
-- SMP4 Ladybird eventually panicked with `smp_lock: release par un CPU non proprietaire`;
+- SMP4 Navigateur eventually panicked with `smp_lock: release par un CPU non proprietaire`;
 - flight recorder observed a same-CPU `REENTER` while local BKL depth was 0;
 - CPU ownership alone is therefore not a sufficient reentrancy identity across scheduler suspend/resume paths.
 
@@ -55,7 +55,7 @@ Target, progressively:
 - migration throttling to preserve cache locality;
 - later: deadline/tickless timer design.
 
-Do not claim scheduler NG complete until runtime metrics prove requests, safe-points and actual switches under Ladybird.
+Do not claim scheduler NG complete until runtime metrics prove requests, safe-points and actual switches under Navigateur.
 
 ### P0.3 — Memory NG
 
@@ -120,4 +120,4 @@ Keep the long stress workload outside the normal PR Gate0.
 
 ## Merge policy
 
-This branch is experimental. Do not merge to `main` merely because it compiles. The P0 work is accepted only after the runtime gates above pass and the normal Ladybird path demonstrates decreasing BKL dependence.
+This branch is experimental. Do not merge to `main` merely because it compiles. The P0 work is accepted only after the runtime gates above pass and the normal Navigateur path demonstrates decreasing BKL dependence.

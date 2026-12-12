@@ -7,7 +7,7 @@ Checkpoint branch: $branch
 - P0 targeted scheduler IPI enabled.
 - P0 BKL resume liveness v1.3 enabled.
 - P0 scheduler idle/wake handshake v1.4 enabled.
-- Ladybird reached and rendered https://example.com/.
+- Navigateur reached and rendered https://example.com/.
 - P1 kernel-concurrency source patch has **not** been applied yet.
 - Corrected P1 PowerShell apply/verify scripts are included for the next session.
 
@@ -36,5 +36,5 @@ ative-browser-m9/
 - BOUCHAUD-SMP4-KNOWN-GOOD/
 
 They are build/debug/runtime artifacts or historical recovery material. If the
-second workstation needs a generated Ladybird image, rebuild it there from the
+second workstation needs a generated Navigateur image, rebuild it there from the
 project tooling rather than committing the 1.4 GB image.

@@ -80,9 +80,9 @@ entree :
 
 Le cout du repos est divise par douze.
 
-## 3. Un seul nom : Ladybird
+## 3. Un seul nom : Navigateur
 
-Le moteur execute est Ladybird. L'interface disait trois choses differentes :
+Le moteur execute est Navigateur. L'interface disait trois choses differentes :
 `Navigateur` sur l'icone du bureau et dans le menu Demarrer, `Nautile` dans le
 registre d'applications, `Bouchaud Navigateur` dans la barre de titre — et le
 logo etait une coquille de nautile, dessinee du temps ou le moteur etait maison.

@@ -4,7 +4,7 @@
 
 Capture examinee : blackbox-extract-20260914-002442.zip, session 00:19:51–00:20:03.
 Le journal fatal est vide. Le dernier extrait serie montre seulement le debut
-du bureau, sans lancement Ladybird ni marque de fin. Il ne permet donc pas de
+du bureau, sans lancement Navigateur ni marque de fin. Il ne permet donc pas de
 mesurer un crash du moteur, la latence de frappe dans une page ou le temps
 complet d'extinction. Le reseau passe lien UP a 00:19:56 mais reste
 sans-configuration a 00:20:00. Le clavier utilise le secours GET_REPORT;
@@ -13,8 +13,8 @@ la souris produit des rapports acceptes. Le prechargement speculatif remplit
 
 ## Corrections
 
-- Session Ladybird unique lancee apres le premier rendu du bureau, minimisee,
-  avec ses vrais canaux GUI et ses enfants natifs. Ouvrir Ladybird restaure
+- Session Navigateur unique lancee apres le premier rendu du bureau, minimisee,
+  avec ses vrais canaux GUI et ses enfants natifs. Ouvrir Navigateur restaure
   cette session. Pas de relance automatique en boucle apres un crash.
 - Application Services sur le bureau et dans le menu : demarrage/arret de
   l'arbre, PID des moteurs vivants et etat reseau. Les moteurs crees a la
@@ -45,7 +45,7 @@ la souris produit des rapports acceptes. Le prechargement speculatif remplit
 
 ## Validation et limites
 
-Les contrats de preparation Ladybird et l'application repetee du patch reseau
+Les contrats de preparation Navigateur et l'application repetee du patch reseau
 sont testes sur des fixtures issues des sources. Les controles d'architecture
 restent obligatoires, adaptes au nouveau choix explicite de demarrage graphique.
 CI Fast compile maintenant aussi la cible UEFI reference-desktop; ses tests hote
@@ -59,7 +59,7 @@ reste a compiler localement et les comportements physiques restent a mesurer. Pa
 ressources parfaitement utilisees sans nouvelle mesure physique.
 
 Test attendu : bureau sans terminal automatique, Services affiche les PID,
-ouvrir Ladybird reutilise le PID hote; Ctrl+L puis recherche apres DHCP, saisie
+ouvrir Navigateur reutilise le PID hote; Ctrl+L puis recherche apres DHCP, saisie
 continue et touches maintenues, changement de foyer, arret/demarrage des services,
 puis Eteindre et extraction de la session portant FIN. Mesurer lancement ->
 premiere trame, DNS, CPU/RSS par processus et delai d'arret dans le nouveau ZIP.

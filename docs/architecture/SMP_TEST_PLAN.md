@@ -9,7 +9,7 @@ cargo bootimage
 
 ## Windows/QEMU
 
-Pour chaque 1, 2, 4 puis 8 CPU, booter, attendre le bureau, lancer Ladybird et
+Pour chaque 1, 2, 4 puis 8 CPU, booter, attendre le bureau, lancer Navigateur et
 conserver le log série:
 
 ```powershell

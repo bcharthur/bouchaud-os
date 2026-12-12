@@ -28,7 +28,7 @@ Explication complete, verifiee dans le code :
   c'est l'ecran fige ;
 * les travailleurs migrables continuent sur les AP : c'est la telemetrie vivante.
 
-Les erreurs Ladybird `RequestServer is currently unavailable` suivent cette
+Les erreurs Navigateur `RequestServer is currently unavailable` suivent cette
 destruction ; elles en sont la consequence.
 
 ## 2. Audit (lecture seule, code de `b6d0f21b`)

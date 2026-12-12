@@ -38,7 +38,7 @@ GPU pendant la charge via les outils Windows/NVIDIA. Une RTX détectée
 dans l’hôte ou un périphérique VirtIO négocié ne suffit pas.
 
 La campagne est reproductible avec les deux profils Stage 2 déjà
-construits et le même disque Ladybird. Dans PowerShell :
+construits et le même disque Navigateur. Dans PowerShell :
 
 ~~~powershell
 .\tools\reference\build-reference-stage2.ps1
@@ -47,18 +47,18 @@ construits et le même disque Ladybird. Dans PowerShell :
 ~~~
 
 Le banc alterne l’ordre CPU/VIRGL et vérifie les empreintes des deux
-images Stage 2 et de Ladybird entre les essais. Les interactions sont
+images Stage 2 et du Navigateur entre les essais. Les interactions sont
 affichées pour être répétées à l’identique. Chaque rapport JSON
 référence la série, les diagnostics QEMU et le fichier de mesures,
 et distingue un contexte GL refusé d’un périphérique 3D refusé.
 Il s’arrête sur un échec et conserve les rapports déjà produits.
 
 Pour qualifier la session, conserver le même exécutable QEMU, la même
-image Ladybird, un instantané disque par lancement, la même résolution,
+image Navigateur, un instantané disque par lancement, la même résolution,
 le même nombre de vCPU et la même séquence d’actions. Alterner les
 profils avec et sans `-Virgl`, trois essais minimum par profil.
 Enregistrer la série et le renderer hôte pour chaque essai. Ouvrir
-Ladybird, charger la même URL, fermer puis rouvrir la fenêtre, répéter
+Navigateur, charger la même URL, fermer puis rouvrir la fenêtre, répéter
 l’action, et éteindre l’invité. Comparer les trames présentées, le P95
 de présentation et le temps de dessin. Vérifier séparément le repli
 vers le GOP primaire lors d’une perte du périphérique, avec capture
@@ -172,7 +172,7 @@ du noyau, exprimées en µs.
 | Présentation P50 / P95 / P99 | 8 192 / 16 384 / 16 384 | 4 096 / 8 192 / 16 384 |
 
 Cette paire mesure un déplacement du travail de composition vers
-VIRGL. L’activité CPU hôte, le rendu de page Ladybird et la latence
+VIRGL. L’activité CPU hôte, le rendu de page Navigateur et la latence
 utilisateur sous WHPX n’ont pas été mesurés par ce banc.
 
 ## Vulkan, Skia et GPU physique
@@ -253,7 +253,7 @@ l’hôte Linux avec Lavapipe et --allow-cpu. Sans cette option elle
 logicielle sur l’hôte. La sonde reste à exécuter dans Bouchaud OS
 avec un loader et un ICD appropriés.
 
-Dans Ladybird épinglé à cdfe5f858eb5, Services/Compositor/main.cpp
+Dans Navigateur épinglé à cdfe5f858eb5, Services/Compositor/main.cpp
 conditionne la création du backend à force_cpu_painting.
 LibGfx/SkiaBackendContext.cpp contient USE_VULKAN et
 USE_VULKAN_DMABUF_IMAGES. Le build Bouchaud garde la peinture CPU.
@@ -411,7 +411,7 @@ L'analyseur vérifie chaque transition et chaque clôture. Les journaux
 locaux sont sous `/workspace/work/p10/qemu-identique-fence-*` et
 `/workspace/work/p10/qemu112-identique-fence-*`.
 
-### Qualifier le renderer hôte de Ladybird
+### Qualifier le renderer hôte du Navigateur
 
 Sous Windows, `run.ps1 -Accel whpx -P10GPU` sélectionne `virtio-gpu-gl-pci`
 avec une sortie OpenGL. Ce profil expose VIRGL. WHPX accélère les vCPU.

@@ -5,7 +5,7 @@ V16 est incremental sur V15.1 + V14.
 ## Pourquoi le chrome V15 semblait ne rien changer
 
 Le run V15 indique explicitement `native-browser-m9` deja present. Le code C++
-modernise vit dans l'artefact Ladybird, pas dans le kernel : reutiliser un
+modernise vit dans l'artefact Navigateur, pas dans le kernel : reutiliser un
 binaire M9 ancien garde donc la barre URL bitmap et les glyphes historiques.
 V16 rend ce cas impossible : le runner exige `V16_UI_CAPABLE`.
 

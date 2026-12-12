@@ -2,7 +2,7 @@
 
 ## Pourquoi ce patch
 
-Le freeze du 28/08 à 23:26 apparaît **sans Ladybird**. Juste avant l'arrêt des
+Le freeze du 28/08 à 23:26 apparaît **sans Navigateur**. Juste avant l'arrêt des
 logs, le BKL est libre et `resume_after_schedule()` est sain. Le prochain domaine
 à isoler est donc le sommeil BSP : scheduler idle, lock park, HLT et livraison
 des interruptions.
@@ -75,7 +75,7 @@ Le compteur `safe` doit monter fortement sur CPU0. C'est normal.
 
 ## Test recommandé
 
-D'abord **sans ouvrir Ladybird** :
+D'abord **sans ouvrir Navigateur** :
 
 ```powershell
 .\run.ps1 -Ladybird -LadybirdUrl "https://www.google.com/" |

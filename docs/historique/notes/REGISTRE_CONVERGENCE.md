@@ -575,7 +575,7 @@ donne 4/4, 600/600 lignes, `secours=1 relogees=1`, CPU 3 → 1
 (run `40133365331`), mais le secours atteint 1495 ms. Un replay du run
 `40132770698` avait échoué avec le même code noyau ; son journal inaccessible
 ne permet pas d'en attribuer la cause. La qualification stricte et la
-convergence Ladybird restent ouvertes.
+convergence Navigateur restent ouvertes.
 
 ### Candidat `44080fab` : résultats KVM et corrections suivantes
 
@@ -600,7 +600,7 @@ Sur ce SHA, CI Fast, Reliability V3, Integration, Native IPC et Console
 Sync Proof passent. La console CI donne 4/4, 600/600 lignes par cas et
 `secours=1 relogees=1`, CPU 1 → 0, secours maximal 84 ms
 (run `40134718158`). C6 utilisateur KVM SMP1/4 et C6a passent aussi.
-La compilation Ladybird n'était pas terminée ; aucun nouveau résultat
+La compilation Navigateur n'était pas terminée ; aucun nouveau résultat
 Compositor ne peut être déduit de ces succès.
 
 Les mesures TCG ne ferment pas la latence : l'A/B SMP1 du code
@@ -716,7 +716,7 @@ ce dernier essai comme preuve de profondeur concurrente). Le garde NVMe
 refuse quatre mutations qui retirent parking, ticket, exclusion ou reveil.
 Ce correctif local n'attribue pas sans journal detaille le rouge CI exact.
 Les changements bloc declenchent desormais aussi la chaine canonique
-Ladybird ; Integration publie les comptes NVMe sans modifier son verdict.
+Navigateur ; Integration publie les comptes NVMe sans modifier son verdict.
 
 ### Reprise du 25 octobre : cout des scans et correction du diagnostic IPI
 
@@ -774,7 +774,7 @@ perdues ; le secours on reloge bien (secours=1, relogees=1), sans perte.
 Le candidat est retire par commit inverse, en conservant ses preuves et
 le correctif NVMe de reference. Aucune causalite individuelle des changements
 n'est pretendue. Restent le commentaire IPI corrige, p13_strict=true sur
-la branche et la concurrence canonique par SHA qui conserve Ladybird.
+la branche et la concurrence canonique par SHA qui conserve Navigateur.
 
 Le profilage KVM separe observe 47100 ecritures deadline sous on contre
 4295 sous off en SMP1, environ 5 us par ecriture. P4 tour3 SMP4 du candidat

@@ -1,4 +1,4 @@
-# P13 — Ladybird convergence gate
+# P13 — Navigateur convergence gate
 
 Ce lot ne remplace pas les mecanismes deja presents au HEAD `0500fc80`.
 Il les relie et les rend difficiles a regresser.
@@ -7,16 +7,16 @@ Il les relie et les rend difficiles a regresser.
 
 - **CI Fast / Reliability** : la table de contrat du faux serveur BRDP connait
   maintenant `services-page`, capture serie, internet proof et Remote Control.
-- **Vrai artefact Ladybird** : le workflow canonique tourne aussi sur
+- **Vrai artefact Navigateur** : le workflow canonique tourne aussi sur
   `claude/**` et `feat/**`, genere un manifeste SHA-256 lie au HEAD Bouchaud et
-  au SHA Ladybird epingle, puis le reverifie apres telechargement.
+  au SHA Navigateur epingle, puis le reverifie apres telechargement.
 - **WebWorker / codecs / JS / rendu** : un verdict unique exige HTTP worker,
   blob worker, 11/11 codecs, JS, handshake GUI et surface presentee.
 - **P4** : le sampler reste hors de xHCI et le recyclage des instances
   `browser.*.<pid>` reste obligatoire et teste.
 - **P18** : `/proc/stat`, `/proc/self/stat` et `/proc/<pid>/stat` dynamiques sont
   verrouilles par un garde-fou source.
-- **startup / IPC** : les marqueurs de demarrage Ladybird sont relies au smoke,
+- **startup / IPC** : les marqueurs de demarrage Navigateur sont relies au smoke,
   et le tranchant IPC ring3 existant reste une preuve separee obligatoire.
 - **stockage / cache** : le page-cache publie maintenant son activite et son
   pire temps d'acquisition dans Services, sans ajouter de verrou d'observation.
@@ -60,7 +60,7 @@ Le verdict `BOUCHAUD_LADYBIRD_CONVERGENCE_OK` n'est **pas** atteint. Sur
 
 Cause du cycle des workers trouvée et corrigée dans le noyau (`eea4b8a7`,
 masque des signaux par fil) : le navigateur ne voyait que la première mort
-d'un fils. Preuve locale (TCG) ; preuve Ladybird attendue au run suivant.
+d'un fils. Preuve locale (TCG) ; preuve Navigateur attendue au run suivant.
 Sous KVM, l'horloge monotone avançait 4,5 fois trop vite (`b94542b7`) et le
 disque écrivait en PIO (`fe049123`) : les mesures KVM antérieures à ces
 commits ne sont pas comparables.

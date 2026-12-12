@@ -4,7 +4,7 @@ Les familles de workflows, et ce que chacune établit : [README principal](../..
 
 ## Contrat de preuve
 
-STATIC → HOST → TCG → KVM → PHYSICAL. Pas d'inférence entre niveaux. `NON_QUALIFIANT`, `INCONCLUSIF`, `cancelled`, `skipped` et une preuve absente **ne sont pas PASS**. Une CI de développement Ladybird n'est pas le palier `qualification` du workflow.
+STATIC → HOST → TCG → KVM → PHYSICAL. Pas d'inférence entre niveaux. `NON_QUALIFIANT`, `INCONCLUSIF`, `cancelled`, `skipped` et une preuve absente **ne sont pas PASS**. Une CI de développement Navigateur n'est pas le palier `qualification` du workflow.
 
 Relevé historique du 2026-11-02 :
 
@@ -24,7 +24,7 @@ Relevé historique du 2026-11-02 :
 | p13-primitives-noyau | 41530447865 | `5c3cd43a7a2a` | push main | in_progress | Ne confondre avec gate strict final |
 | userland-legacy | 41530447851 | `5c3cd43a7a2a` | push main | in_progress | Fabrique legacy, distinct des services ring3 canoniques |
 | ladybird-native-browser | 41518023294 | head `5c3cd43a7a2a`; checkout `84105df8bf1c` | pull_request | success | C22 6/6 KVM ; le job a testé le merge SHA synthétique, **pas** une convergence P13 ni une preuve main same-SHA |
-| Nightly Full | 41424125876 | 788c5446 | schedule | failure | Artefact Ladybird absent ; ancien SHA |
+| Nightly Full | 41424125876 | 788c5446 | schedule | failure | Artefact Navigateur absent ; ancien SHA |
 | Nightly Full | 41475434027 | 47d96f0c | workflow_dispatch | success | Autre SHA V26 : ne qualifie pas main |
 | Endurance hebdomadaire | UNKNOWN | UNKNOWN | schedule/manual | UNKNOWN | Aucune preuve actuelle récupérée sur ce HEAD |
 | P13 dedicated KVM | UNKNOWN | UNKNOWN | dispatch | UNKNOWN | Rien de concluant sur ce SHA |
@@ -55,7 +55,7 @@ LIMITES    : pas de preuve PHYSICAL ; pas de preuve que toute fuite générale e
 
 ## Points de surveillance des faux verts
 
-- `pull_request` peut exécuter un SHA de merge synthétique ; noter HEAD de branche, `github.sha`, parent testé et manifeste Ladybird.
+- `pull_request` peut exécuter un SHA de merge synthétique ; noter HEAD de branche, `github.sha`, parent testé et manifeste Navigateur.
 - `workflow_dispatch` sur `main` vs ancien SHA : même nom de workflow ne prouve pas identité.
 - `if: always()`, `skipped` et déduplication : vérifier le job de convergence et sa sortie, pas la couleur générale seule.
 - Des `|| true` peuvent être nécessaires pour **collecter des logs**, jamais pour convertir une erreur en succès. Auditer leur placement avant toute modification.

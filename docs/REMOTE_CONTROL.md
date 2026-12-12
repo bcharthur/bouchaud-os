@@ -93,7 +93,7 @@ python .\tools\remote\bouchaud-lab.py serial-capture `
 La capture n'est possible que tant que BRDP répond. Pour une panne RX, la
 console `telemetry --watch` reste donc la trace prioritaire.
 
-## Contrôler Ladybird
+## Contrôler Navigateur
 
 ```powershell
 python .\tools\remote\bouchaud-control.py browser stop
@@ -103,9 +103,9 @@ python .\tools\remote\bouchaud-control.py browser restart
 
 Depuis P0 Remote Control V1.2, `browser restart` est **deux phases** :
 
-1. un tour du Window Manager arrête et détache l'ancien arbre Ladybird ;
+1. un tour du Window Manager arrête et détache l'ancien arbre Navigateur ;
 2. le Window Manager rend la main au scheduler et programme `DEMARRER` ;
-3. le tour suivant lance le nouveau Ladybird.
+3. le tour suivant lance le nouveau Navigateur.
 
 Le stop et le start ne sont donc plus exécutés dans le même tour GUI. C'est le
 comportement qui a été validé séparément sur le TRIGKEY.

@@ -23,14 +23,14 @@
 Séquence rapportée localement : V10 (logo et immersion), V11/V11.1 (fenêtrage, URL Google), V12 (chrome Ladybird/onglets), V13 (tentative de baisse des traces), V14 (tentative d'optimisation).
 
 - Branche distante V12 : `feat/atelier-ladybird-v12-20261108-020817@e82ad93f` ; trois fichiers C++ touchés : `BouchaudChrome.h`, `BrowserWindow.cpp`, `main.cpp`. CI Fast, Integration et Reliability sont vertes au SHA `e82ad93f` ; le workflow natif 42432926721 était **encore en cours au moment du contrôle**. Ne pas affirmer l'artefact produit avant verdict.
-- Des builds Ladybird WSL ont été testés en local ; des traces et captures montrent Google affiché. Le temps de chargement observé reste d'environ une minute et le défilement est saccadé. **Objectif 3 secondes = cible, pas mesure atteinte**.
+- Des builds Navigateur WSL ont été testés en local ; des traces et captures montrent Google affiché. Le temps de chargement observé reste d'environ une minute et le défilement est saccadé. **Objectif 3 secondes = cible, pas mesure atteinte**.
 - Le 8 novembre, les commandes fournies montrent encore `make_app(0, home, &mut spawn_n)` dans `src/gui/window_manager.rs:639`, aucune occurrence de `PROFIL_INTERACTIF_RAPIDE` dans `services.rs`, aucune de `BO_INTERACTIVE_PERF` dans `stage2.rs`, et marqueur `native-browser-m9/V14_PERF_CAPABLE` absent. Donc **V14 n'est PAS démontrée installée**.
 - Les logs transmis montrent des inventaires `C22:VMA` massifs, des coûts de page faults/IPC, des synchronisations `PERSIST-SLOW` et beaucoup de rafraîchissements du chrome. Ne pas les masquer ou supprimer les gardes de tests pour obtenir un faux gain.
-- Le noyau porte encore le gestionnaire de fenêtres Atelier (`src/gui/window_manager.rs`, fil noyau). Les moteurs Ladybird **sont déjà en ring 3** (`/bo-navigateur`, `RequestServer`, `WebContent`, `ImageDecoder`, `Compositor`), donc « sortir Ladybird du noyau » est une formulation incorrecte. `windowd` #261 constitue une première tranche, pas un remplacement du gestionnaire existant.
+- Le noyau porte encore le gestionnaire de fenêtres Atelier (`src/gui/window_manager.rs`, fil noyau). Les moteurs Navigateur **sont déjà en ring 3** (`/bo-navigateur`, `RequestServer`, `WebContent`, `ImageDecoder`, `Compositor`), donc « sortir Navigateur du noyau » est une formulation incorrecte. `windowd` #261 constitue une première tranche, pas un remplacement du gestionnaire existant.
 
 ## CI et anomalies ouvertes
 
-- `Nightly Full` #42358478852 sur `main@26b74d5d` : **rouge**, le job « resolve Ladybird » ne trouve aucun artefact canonique non expiré ; le smoke navigateur est alors `skipped` et `nightly-gate` refuse le faux vert, conformément au contrat. L'absence d'artefact ne prouve pas une panique noyau.
+- `Nightly Full` #42358478852 sur `main@26b74d5d` : **rouge**, le job « resolve Navigateur » ne trouve aucun artefact canonique non expiré ; le smoke navigateur est alors `skipped` et `nightly-gate` refuse le faux vert, conformément au contrat. L'absence d'artefact ne prouve pas une panique noyau.
 - Les jobs Fast, Integration, Reliability et Native IPC de `main@26b74d5d` étaient verts. Leur statut **ne couvre pas** le nouveau commit #270.
 - Issue [#264](https://github.com/bcharthur/bouchaud-os/issues/264), panique intermittente SMP4, **à conserver ouverte** jusqu'au soak et qualification KVM dédiée ; #267 propose un correctif mais demande des preuves supplémentaires.
 - Les CI de chaque branche candidate ne prouvent pas les interactions entre PR. Exiger CI au **SHA de main après chaque fusion** ; ne pas changer budgets, conditions ou `continue-on-error` pour verdir.
@@ -38,7 +38,7 @@ Séquence rapportée localement : V10 (logo et immersion), V11/V11.1 (fenêtrage
 ## Ordre de consolidation suggéré (conditionnel, NON permission de forcer)
 
 1. **Socle** : #270 non-régression (intégrée). Attendre CI sur son commit.
-2. **Petits correctifs indépendants** : #271 (IPv4), #268 (observabilité), #274 (sélecteur Ladybird), #256 (VFS) — un à un, avec vérification exacte de SHA.
+2. **Petits correctifs indépendants** : #271 (IPv4), #268 (observabilité), #274 (sélecteur Navigateur), #256 (VFS) — un à un, avec vérification exacte de SHA.
 3. **Infrastructure et ring 3** : #261 (`windowd` prototype), #257 (préparation Trigkey) — qualification croisée, sans inventer une preuve physique.
 4. **Fenêtres et produit** : #260 (lancement externe unifié), #273 (chrome fenêtres), #272 (modes d'usage) — résoudre les chevauchements de `src/gui/window_manager.rs`, `src/gui/widgets.rs` et conserver l'UX DOOM.
 5. **SMP** : #267 — garder en draft jusqu'au soak SMP4 et banc KVM4/KVM8 requis, issue #264 non résolue.
@@ -51,11 +51,11 @@ Séquence rapportée localement : V10 (logo et immersion), V11/V11.1 (fenêtrage
 - PR fermée ou fusionnée ≠ branche supprimable sans test `git cherry` / équivalence de patch / absence d'utilisation par un worktree.
 - Les issues fermées représentent un historique de diagnostic ; ne pas les supprimer. Conserver #264.
 - Actualiser les docs seulement avec des tests, versions et captures datés, sans confondre preuves HOST/TCG/KVM/PHYSICAL.
-- Après la prochaine session, lancer une vraie qualification : terminal absent au boot, Google interactif mesuré, défilement chronométré, p95 entrée→présentation, P13 SMP4, non-régression DOOM et Ladybird, Nightly avec artefact compatible.
+- Après la prochaine session, lancer une vraie qualification : terminal absent au boot, Google interactif mesuré, défilement chronométré, p95 entrée→présentation, P13 SMP4, non-régression DOOM et Navigateur, Nightly avec artefact compatible.
 
 ## Sources de contrôle
 
 - [Pull requests](https://github.com/bcharthur/bouchaud-os/pulls), [Actions](https://github.com/bcharthur/bouchaud-os/actions), [branches](https://github.com/bcharthur/bouchaud-os/branches).
 - [Issue SMP4 #264](https://github.com/bcharthur/bouchaud-os/issues/264).
 - [Nightly fail-closed #42358478852](https://github.com/bcharthur/bouchaud-os/actions/runs/42358478852).
-- [Build Ladybird V12 #42432926721](https://github.com/bcharthur/bouchaud-os/actions/runs/42432926721).
+- [Build Navigateur V12 #42432926721](https://github.com/bcharthur/bouchaud-os/actions/runs/42432926721).

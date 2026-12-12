@@ -1,7 +1,7 @@
 # Tester le navigateur localement
 
 Toutes les commandes ci-dessous se lancent depuis la racine du dépôt, sur la
-machine de développement Windows. Elles ne compilent pas Ladybird : la
+machine de développement Windows. Elles ne compilent pas Navigateur : la
 construction se fait sur GitHub Actions, et `run.ps1` récupère l'artefact.
 
 ---
@@ -33,7 +33,7 @@ C'est voulu. Sans ce service, la première image d'un vrai site fait tomber
 
 ## 2. Naviguer
 
-Le chemin par défaut lance le bureau graphique. L'icône **Ladybird** est sur le
+Le chemin par défaut lance le bureau graphique. L'icône **Navigateur** est sur le
 bureau ; la fenêtre porte une barre d'adresse, les boutons précédent / suivant /
 recharger / arrêter, et un libellé d'état.
 
@@ -102,7 +102,7 @@ Le journal série est le seul endroit où le portage parle. Les marqueurs utiles
 | `M11_FIRST_FRAME pixels=…` | une trame est arrivée à l'écran |
 | `JS_CONSOLE …` | la console JavaScript de la page |
 | `JS_CONSOLE_ERREUR …` | une exception non rattrapée dans un script |
-| `[syscall] non implemente : N (nom) appelant=… offset=0x…` | Ladybird demande quelque chose que Bouchaud n'a pas |
+| `[syscall] non implemente : N (nom) appelant=… offset=0x…` | Navigateur demande quelque chose que Bouchaud n'a pas |
 | `[cpu] faute de page en ring 3 : rip=… cr2=…` | un processus est mort, et où |
 
 Le `[ps]` périodique donne la charge par processus. **Au repos, le navigateur ne
@@ -154,7 +154,7 @@ code d'erreur.
 
 ## 7. Vérifier une modification des scripts de préparation
 
-Les divergences avec Ladybird vivent dans `tools/ladybird/prepare-*.py`, jamais
+Les divergences avec Navigateur vivent dans `tools/ladybird/prepare-*.py`, jamais
 en modifications directes de l'arbre épinglé. Pour vérifier qu'une modification
 s'applique encore, sans lancer la compilation complète :
 

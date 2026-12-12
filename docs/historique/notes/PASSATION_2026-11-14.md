@@ -32,7 +32,7 @@ Après les retours de revue : 20 passages sur 20.
 - Un `fast-gate` rouge à `c1c32ca` venait d'un garde-fou d'architecture (`verifie-cycle-vie.py`) qui exigeait une chaîne littérale. La règle est adaptée en `24a1419` **sans affaiblissement** : elle exige en plus que l'échéance dérive de `deadline`. Mutation vérifiée.
 - #311 reste **ouverte** jusqu'à la qualification en CI.
 
-### #320 — parcours E2E de Ladybird
+### #320 — parcours E2E du Navigateur
 
 Une seule définition, `tools/e2e/ladybird/scenarios.json`. Premier passage réel (TCG SMP4, job 132240489021) :
 
@@ -41,7 +41,7 @@ Une seule définition, `tools/e2e/ladybird/scenarios.json`. Premier passage rée
 
 Reproduit en local avec un faux `/bo-navigateur` PIE : le clic réel dans le menu lance bien l'exécutable. Corrigé en `13a567f` : le marqueur est désormais publié par le noyau livré. Un échec imprime aussi un extrait du journal série (`E2E_EXTRAIT`) dans le journal du job.
 
-Un test qui compte les consommateurs de l'artefact Ladybird passe de 17 à 18, avec `e2e-parcours`.
+Un test qui compte les consommateurs de l'artefact Navigateur passe de 17 à 18, avec `e2e-parcours`.
 
 ### #321 — démarrage
 
@@ -75,7 +75,7 @@ Mécanisme : la PR n'agit que sur un processus multi-fil qui reçoit un signal d
 
 1. Le marqueur de lancement n'existait que sous `reference-desktop`.
 2. Le disque n'avait pas de zone persistante : le BrowserHost sortait avec le code 1.
-3. Entrée sur un lien ne navigue pas : le banc clique désormais dans la page, avec la zone utile publiée par le gestionnaire de fenêtres. E2E-04 passe ; l'activation d'un lien au clavier dans Ladybird reste à vérifier.
+3. Entrée sur un lien ne navigue pas : le banc clique désormais dans la page, avec la zone utile publiée par le gestionnaire de fenêtres. E2E-04 passe ; l'activation d'un lien au clavier dans Navigateur reste à vérifier.
 4. Course entre capture et extinction dans le banc native IPC.
 5. Lignes de cause prises dans la fenêtre du parcours en échec.
 
@@ -92,11 +92,11 @@ Intermittent sans lien avec la PR : `CONSOLE_PANIQUE_ECHEC 1999/2000`, vert au n
 | ab-rollback ota-reseau | 3/3 verts | 3/3 verts |
 | ab-rollback mise-a-jour-morts | 3/3 verts | 3/3 verts |
 | BRDP + télémétrie | 3/3 verts | 4/4 verts |
-| Ladybird `perf` (démarrages) | 1 gel / ~81 | 2 gels / 45 |
-| Ladybird `robustesse` (runs) | 0 / 15 | 1 / 5 |
+| Navigateur `perf` (démarrages) | 1 gel / ~81 | 2 gels / 45 |
+| Navigateur `robustesse` (runs) | 0 / 15 | 1 / 5 |
 | Piège du Compositor (runs) | 2 / 14 | 1 / 5 |
 
-Les trois échecs qui bloquaient #319 ne se reproduisent pas. Les gels Ladybird relèvent de #283 et existent sur `main` sous les mêmes formes. L'écart vu à `2e61a6b` (2 gels `perf`) ne tient pas sur la série suivante (0/9 de chaque côté). Détail et décision : commentaires de #319.
+Les trois échecs qui bloquaient #319 ne se reproduisent pas. Les gels Navigateur relèvent de #283 et existent sur `main` sous les mêmes formes. L'écart vu à `2e61a6b` (2 gels `perf`) ne tient pas sur la série suivante (0/9 de chaque côté). Détail et décision : commentaires de #319.
 
 ### #283 : ce que le noyau figé dit désormais
 
@@ -131,7 +131,7 @@ Issues gardées ouvertes : #283, #293, #303, #311.
 | KVM | uniquement en CI ; pas de `/dev/kvm` en local |
 | Trigkey physique | `NOT_RUN`. Aucun flash, aucune écriture sur le NVMe interne. |
 | E2E-06 à E2E-10 | `NOT_RUN`, chaque raison écrite dans `scenarios.json` |
-| Optimisations Ladybird (CPU, IPC, fautes de page) | le profilage exige l'artefact Ladybird, absent en local ; à faire depuis la CI ou WHPX |
+| Optimisations Navigateur (CPU, IPC, fautes de page) | le profilage exige l'artefact Navigateur, absent en local ; à faire depuis la CI ou WHPX |
 | Lots 4 à 6 (compositeur ring 3 A–F, stockage durable, image Trigkey A/B, P10 GPU) | non avancés pendant cette nuit |
 
 ## 5. Commandes (Windows, PowerShell, depuis la racine du dépôt)
@@ -142,7 +142,7 @@ Reconstruire et valider (parcours E2E sous WHPX, SMP4, une fois #320 fusionnée)
 git pull; .\tools\windows\Verifier-Ladybird.ps1 -Profil complet -Accel whpx -CpuCount 4
 ```
 
-Lancer WHPX SMP4 avec Ladybird, DOOM et Atelier :
+Lancer WHPX SMP4 avec Navigateur, DOOM et Atelier :
 
 ```powershell
 .\run.ps1 -Ladybird -Doom -Accel whpx -CpuCount 4 -RamMiB 8192

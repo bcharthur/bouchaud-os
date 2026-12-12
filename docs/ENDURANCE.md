@@ -55,8 +55,8 @@ consommateur : un renommage d'un seul cote rend le test rouge.
 
 ### Ce que le banc NE couvre PAS
 
-Ladybird ne tourne pas dans ce scenario : `ladybird_relances_refusees` est
-annoncee absente. Les relances et la stabilite sous charge Ladybird relevent
+Navigateur ne tourne pas dans ce scenario : `ladybird_relances_refusees` est
+annoncee absente. Les relances et la stabilite sous charge Navigateur relevent
 de `ladybird-native-browser.yml`.
 
 ## 2. Premiere campagne CI (run 36716086323, commit 1909e792, tranches de 30 min)
@@ -173,7 +173,7 @@ ce sont des commutations en plus. Un reveil cible du ticket suivant demande
 une primitive que `WaitQueue` n'offre pas sans risque de reveil perdu.
 Ouvert ; budget non relache.
 
-## 6. Endurance Ladybird : stabilité sous TCG, cadence sous KVM
+## 6. Endurance Navigateur : stabilité sous TCG, cadence sous KVM
 
 `BOUCHAUD_PORTE_PERF_SOUS_KVM_V1`, 2026-10-08.
 

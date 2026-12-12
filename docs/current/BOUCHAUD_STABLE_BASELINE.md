@@ -32,7 +32,7 @@ Les deux runners :
 - label `bouchaud-kvm4` : ≥ 4 cœurs dédiés, pour `dedicated-three-campaigns` ;
 - label `bouchaud-kvm8` : ≥ 8 cœurs dédiés, pour `dedicated-smp8` (qualification + 30 min).
 
-Puis : `workflow_dispatch` de `p13-final-candidate.yml` sur le candidat, après un Ladybird `palier=qualification` et un Nightly réussis sur ce même SHA (`tools/ci/p13_final_gate.py`).
+Puis : `workflow_dispatch` de `p13-final-candidate.yml` sur le candidat, après un Navigateur `palier=qualification` et un Nightly réussis sur ce même SHA (`tools/ci/p13_final_gate.py`).
 
 ## Protection de `main` (action humaine)
 

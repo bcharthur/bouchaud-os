@@ -16,7 +16,7 @@ Le Trigkey du laboratoire est déjà équipé. Pour consulter son état, commenc
 
 | Étape | Commande Windows (PowerShell, à la racine du dépôt) | Résultat attendu |
 |---|---|---|
-| Construire l'image de livraison | `.\tools\windows\Build-BouchaudOS.ps1` | `BOUCHAUD_BUILD_WINDOWS_OK … livrable=oui` (avec Ladybird récupéré de la CI) |
+| Construire l'image de livraison | `.\tools\windows\Build-BouchaudOS.ps1` | `BOUCHAUD_BUILD_WINDOWS_OK … livrable=oui` (avec Navigateur récupéré de la CI) |
 | La tester comme un utilisateur (WSL) | `.\tools\windows\Test-BouchaudOS.ps1 -Mode Livraison -ExigeLadybird` | `LIVRAISON_QEMU_OK` |
 | Ouvrir son bureau dans une fenêtre | `.\tools\windows\Test-BouchaudOS.ps1 -Mode Bureau` | bureau Atelier, souris et clavier, sur une copie de l'image |
 | Lister les disques | `.\tools\windows\Prepare-TrigkeyUSB.ps1 -Mode Liste` | identités `Modèle|Série|Octets` |

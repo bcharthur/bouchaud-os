@@ -62,12 +62,12 @@ compteurs de durée, sans changement de la barrière livrée.
 ### Session manuelle WHPX et fermeture forcee
 
 Sur `9f1014ca`, WHPX materiel confirme, SMP1, 8 192 Mio, le test utilisateur
-a atteint le bureau en 2 642 ms depuis le noyau. Ladybird a presente sa
+a atteint le bureau en 2 642 ms depuis le noyau. Navigateur a presente sa
 fenetre 17,33 ms apres le clic. Example.com a pris 873 ms et le delai depuis
 le lancement du navigateur etait de 2 981 ms. Sept forks ont partage
 16 346 pages COW sans copie immediate ni echec d'allocation. Les medianes
 etaient de 3,957 ms pour fork et 1,176 ms pour execve. Le Mm du WebWorker
-(20 105 pages) a ete rendu en 2 030 us. Aucun panic ni crash Ladybird
+(20 105 pages) a ete rendu en 2 030 us. Aucun panic ni crash Navigateur
 detecte, extinction QEMU avec le code 0.
 
 Apres la fermeture forcee, le dernier releve WHPX indiquait 82 taches
@@ -174,7 +174,7 @@ charge en environ 30 s.
 - **État** : intégré ; `gui/apps/notes.rs` et `gui/apps/journal.rs` ne restent qu'en repli si le binaire manque.
 - **Prochaine tranche** : retirer les replis quand toutes les images embarquent les binaires ; migrer Fichiers (consommateur du VFS : `opendir`/`stat`) — demande de publier les icônes d'Atelier comme l'atlas de police.
 
-### I — Ladybird
+### I — Navigateur
 - Exclu par la demande. Bénéficie sans modification de vfork/COW/page zéro.
 
 ### J — Stockage, VFS

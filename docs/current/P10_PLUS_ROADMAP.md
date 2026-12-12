@@ -38,8 +38,8 @@ ne peut plus la tenir (`virtio_gpu_dma`), repli BGA/GOP (`politique_scanout`).
 | **P10+.1** achèvement par interruption | **VERIFIED_AT_KVM (QEMU), reproduit** (`f23a1247`, `77e0e5de`) ; politique par défaut : **interruption** | A/B KVM CONVAINCANT deux fois (inactif plein 201,5 puis 136 ‰ contre 0 ; 0 achèvement perdu sur 3 840) ; pannes TCG+KVM (injection déterministe `9519547b`) | rejouée à chaque campagne |
 | **P10+.2** double tampon, copies réduites | **VERIFIED_AT_KVM (QEMU), reproduit** (`77e0e5de`, `b6c99032` : plein 176 → 113,5 µs) ; politique par défaut : **composition directe** (`2a7ce3ed`) | [38704459647](https://github.com/bcharthur/bouchaud-os/actions/runs/38704459647) job gpu-tampon : pixels TCG 918 494 / KVM 921 336 sur 921 600, 0 octet copié, 0 accès pendant un transfert ; A/B KVM **CONVAINCANT** 6/6 (p50 plein 428 → 232,5 µs, bande 116 → 110, tuile 72 → 70), TCG CONVAINCANT ; pannes vertes en local avec ce défaut | reproduire l'A/B KVM ; double tampon à deux ressources seulement si une soumission asynchrone le justifie |
 | **P10+.3b** une trame, une soumission | **VERIFIED_AT_KVM (QEMU), une campagne** ; défaut **on** (`ada19b78`) | [38732049308](https://github.com/bcharthur/bouchaud-os/actions/runs/38732049308) job gpu-tampon : A/B KVM CONVAINCANT 6/6 (16 → 5 commandes, p50 474 → 177,5 µs, p95 550 → 237,5) ; pixels TCG 921 272 / KVM 921 362 | reproduire l'A/B KVM ; un NON_CONVAINCANT rend le défaut à off |
-| **P10+.3c/d** surface client à deux tampons (WM ↔ chrome Ladybird) | **GELÉ** pendant la stabilisation ; OFF par défaut (`617b5383`, `d2b80a9a`, `d378ce42`) | local TCG SMP2 : banc de déchirure CONVAINCANT (v1 51–75 compositions mixtes, v2 0) ; tests hôte et clang | banc KVM (non bloquant) ; smoke Ladybird réel sous `gui-surface double` ; aucune extension avant la fin de la stabilisation |
-| **P10+.4** capacités 3D (virgl) : composition GPU des fenêtres | **VERIFIED_AT_KVM** (QEMU VIRGL, run 42784689821, Ladybird réel compris) — voir [P10_GPU_COMPOSITEUR.md](P10_GPU_COMPOSITEUR.md) | VIRGL négocié s'il est proposé ; autotest de BLIT relu au pixel ; mire 254 934/254 934 exacts ; A/B DOOM CONVAINCANT (dessin CPU ÷15,7) | relire la CI TCG+KVM ; raster GPU (Venus) non commencé |
+| **P10+.3c/d** surface client à deux tampons (WM ↔ chrome Navigateur) | **GELÉ** pendant la stabilisation ; OFF par défaut (`617b5383`, `d2b80a9a`, `d378ce42`) | local TCG SMP2 : banc de déchirure CONVAINCANT (v1 51–75 compositions mixtes, v2 0) ; tests hôte et clang | banc KVM (non bloquant) ; smoke Navigateur réel sous `gui-surface double` ; aucune extension avant la fin de la stabilisation |
+| **P10+.4** capacités 3D (virgl) : composition GPU des fenêtres | **VERIFIED_AT_KVM** (QEMU VIRGL, run 42784689821, Navigateur réel compris) — voir [P10_GPU_COMPOSITEUR.md](P10_GPU_COMPOSITEUR.md) | VIRGL négocié s'il est proposé ; autotest de BLIT relu au pixel ; mire 254 934/254 934 exacts ; A/B DOOM CONVAINCANT (dessin CPU ÷15,7) | relire la CI TCG+KVM ; raster GPU (Venus) non commencé |
 | **P10+.5** WebGL/Skia accéléré | NOT_STARTED, **BLOCKED** par P10+.4 | — | contrat CPU/GPU avec `HeadlessWebView`, processus GPU, perte de périphérique |
 | **P10+.6** GPU physique Trigkey/AMD | PHYSICAL_PENDING (documentation seule) | — | aucune écriture disque, aucun flash, aucun démarrage physique sans Arthur |
 
@@ -85,7 +85,7 @@ ne peut plus la tenir (`virtio_gpu_dma`), repli BGA/GOP (`politique_scanout`).
   n'apportent rien tant que la soumission n'est pas asynchrone — et coûtent
   le rejeu des dommages (une copie, comptée par `octets_copies`).
 - Pas encore : soumission asynchrone (composer la trame suivante pendant le
-  transfert), double tampon à deux ressources, Ladybird (le scanout virtio
+  transfert), double tampon à deux ressources, Navigateur (le scanout virtio
   refuse le passage de l'écran au ring 3).
 
 ## Conception P10+.2 (historique de la conception)

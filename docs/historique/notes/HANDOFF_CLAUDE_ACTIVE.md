@@ -58,7 +58,7 @@ Commits de la session (au-dessus de `c7018e56`) :
 | `ada19b78` | **P13+ / P10+.3b : défauts sur preuve KVM** — réveil précis on (TSC-deadline **sous hyperviseur** ; matériel nu OFF), une trame/une soumission on | **CI KVM** b6c99032 (38732049308) : A/B réveil précis SMP1 CONVAINCANT, A/B trame CONVAINCANT ; TCG local : pixels défaut 921 303, trame off 921 320 |
 | `65fb83ab` | diag : l'A/B réveil précis recopie la ventilation des réveils au repos | tests hôte |
 | `617b5383` | P10+.3c surface client à deux tampons (**offre OFF, GELÉ**) | TCG local : banc de déchirure CONVAINCANT ; tests hôte |
-| `d2b80a9a` | P10+.3d chrome Ladybird à deux tampons (**actif seulement sous l'offre, GELÉ**) | tests C++ hôte, clang ; aucune preuve Ladybird réelle |
+| `d2b80a9a` | P10+.3d chrome Navigateur à deux tampons (**actif seulement sous l'offre, GELÉ**) | tests C++ hôte, clang ; aucune preuve Navigateur réelle |
 | `ef83b830` | **diag banc P10+.1 pannes** : compte strict sur des parasites hors vol — cause du rouge `probes` de b6c99032 | TCG local 6/6 ; KVM sur 0c1e9e5c |
 | `d378ce42` | fix P10+.3d (désactivé) : une annonce ratée ne fait plus écraser la trame peinte | test hôte rouge avant, vert après ; clang |
 | `0c1e9e5c` | ci : banc de déchirure P10+.3c non bloquant tant que le lot est gelé | — |
@@ -77,13 +77,13 @@ Commits de la session (au-dessus de `c7018e56`) :
 
 ### Campagne `b6c99032` (lue) — détail : audit §9
 
-- verts : CI Fast, Integration, Reliability ; les 15 jobs Ladybird ; `gpu-tampon` (P10+.2 reproduit, P10+.3b CONVAINCANT KVM) ; `ordonnanceur-ab` (réveil précis KVM SMP1 CONVAINCANT) ; endurance SMP1/2/4 ;
+- verts : CI Fast, Integration, Reliability ; les 15 jobs Navigateur ; `gpu-tampon` (P10+.2 reproduit, P10+.3b CONVAINCANT KVM) ; `ordonnanceur-ab` (réveil précis KVM SMP1 CONVAINCANT) ; endurance SMP1/2/4 ;
 - **rouge** : `primitives / probes`, pas « pannes P10+.1 », bras KVM : critère des parasites dépendant de l'instant (fusion IRR, 38 = 30 + 9 − 1) → banc corrigé `ef83b830`, TCG local vert, **KVM à lire sur 0c1e9e5c** ;
 - SMP8 NON_QUALIFIANT (fatals=0), comme avant.
 
 ### Campagne `0c1e9e5c` (en cours, ne rien pousser avant sa fin)
 
-Integration 38740053963, CI Fast 38740053796, Reliability 38740053781, ladybird-native-browser 38740053894 (`cancel-in-progress` : un push l'annule), endurance 30 min/tranche 38740096534 (`workflow_dispatch`). À lire : pannes P10+.1 KVM (nouveau critère), A/B réveil précis KVM SMP1 **et SMP4** sous le nouveau défaut + ventilation au repos (`diag tour …`), A/B trame et copie/direct (défauts on/direct), P13 KVM SMP1/2/4/8 avec réveil précis par défaut, A/B IPI et cession, endurance SMP1/2/4 et SMP8 ; P10+.3c (banc de déchirure, non bloquant) et P10+.3d (smoke Ladybird `BO_SMOKE_SURFACE=double`, diagnostic) : **gelés**, lus comme preuves seulement.
+Integration 38740053963, CI Fast 38740053796, Reliability 38740053781, ladybird-native-browser 38740053894 (`cancel-in-progress` : un push l'annule), endurance 30 min/tranche 38740096534 (`workflow_dispatch`). À lire : pannes P10+.1 KVM (nouveau critère), A/B réveil précis KVM SMP1 **et SMP4** sous le nouveau défaut + ventilation au repos (`diag tour …`), A/B trame et copie/direct (défauts on/direct), P13 KVM SMP1/2/4/8 avec réveil précis par défaut, A/B IPI et cession, endurance SMP1/2/4 et SMP8 ; P10+.3c (banc de déchirure, non bloquant) et P10+.3d (smoke Navigateur `BO_SMOKE_SURFACE=double`, diagnostic) : **gelés**, lus comme preuves seulement.
 
 ### Ouverts, par priorité
 
@@ -145,10 +145,10 @@ Commits de la session, dans l'ordre :
 | `585fc0a0` | docs P10 (P10 reste BLOCKED) |
 | `3a4a31e5` | P10 : file virtio cassée après une commande sans réponse ; DMA rendue seulement si sûre |
 | `37edd525` | docs : campagne `585fc0a0` |
-| `bc8cbf83` | P10 : smoke Ladybird sur écran virtio-gpu (travail diagnostic) |
+| `bc8cbf83` | P10 : smoke Navigateur sur écran virtio-gpu (travail diagnostic) |
 | `9a7602e4` | BrowserHost : attente bornée de ses services avant de sortir (robustesse 8/9) |
 | `6335178b` | diagnostic : durée des émissions série interruptions masquées |
-| `a0e7bdd3` | docs : smoke Ladybird sur écran virtio-gpu |
+| `a0e7bdd3` | docs : smoke Navigateur sur écran virtio-gpu |
 | `d1f6aae6` | **P10** : mémoire DMA jamais rendue après une commande sans réponse (état `Inconnue`, banc de panne injectée) ; verrou dormant du périphérique |
 | `e31f7f71` | docs P10 : DMA après timeout, audit du verrou |
 | `85952681` | ordonnanceur : attribution des retards de réveil (`/proc/self/reveil`, tics perdus, sections masquées) |
@@ -187,7 +187,7 @@ Commits de la session, dans l'ordre :
 | ladybird-native-browser | 38530194699 | **16/16 verts**, dont verdict de convergence, crash des services (rouge 2/2 avant), endurance 20 min KVM (rouge avant), os-primitives TCG+KVM (rouge avant) |
 | Native IPC, SCM_RIGHTS, Security | 38533251632, 38533254763, 38533257831 (relancés à la main) | verts |
 
-**Second passage, même SHA (attempt 2)** : Ladybird 14/16 — tout vert sauf
+**Second passage, même SHA (attempt 2)** : Navigateur 14/16 — tout vert sauf
 robustesse (et le verdict de convergence qui en dépend) (cycle des workers 8/9 : Compositor emporté par la fin de session
 3 ms après son `COMPOSITOR_EXIT`). Corrigé dans `9a7602e4` (le BrowserHost
 attend ses services, borné). **Baseline : verte 1 fois sur 2** — pas encore
@@ -203,7 +203,7 @@ SMP1 (voir AUDIT 3 quinquies). Ouvert.
 |---|---|---|
 | DMA après `ATTACH_BACKING` sans réponse | état `NonAttachee/Attachee/Inconnue`, `free_dma` seulement si sûr | test d'hôte 7 cas ; **banc de panne injectée** (la requête part vers QEMU, l'attente est déclarée échue) vert TCG + KVM, `e31f7f71` run 38560386118 ; mutation rouge |
 | `GPU.lock()` tenu pendant une commande (≤ 1 s) | `SleepMutex` ; céder seulement si `cession_volontaire_sure` ; attente qui cède après 50 µs | banc scanout TCG + KVM avec « aucune sautée », « aucune attente non cédable en tâche » (`e31f7f71`) ; audit P10 §4 quater |
-| Robustesse Ladybird répétée | — | **9 passages verts consécutifs** (`a0e7bdd3` ×6, `e31f7f71`, `1ad75bfc`, `e9f94b3e`) |
+| Robustesse Navigateur répétée | — | **9 passages verts consécutifs** (`a0e7bdd3` ×6, `e31f7f71`, `1ad75bfc`, `e9f94b3e`) |
 | Endurance `ordonnanceur-probe` | attribution ; fils noyau coopératifs | `1ad75bfc` (38566147193) : SMP1 **46/46**, SMP2, SMP4 **verts** (rouges sur `585fc0a0`) ; **SMP8 rouge** — tics perdus hors de l'invité + attente d'élection (audit §3 sexies) |
 | BGA contre virtio-gpu | `banc-present` ; transfert + flush groupés | local TCG : virtio 1,9× (plein écran) à 6,1× (tuile) BGA ; groupement −16 à −39 % ; CI TCG + KVM à lire |
 
@@ -267,7 +267,7 @@ gh api "repos/bcharthur/bouchaud-os/actions/runs?branch=claude/ladybird-observab
 
 Règle CI apprise : ne jamais relancer `os-primitives.yml` à la main pendant un
 run `ladybird-native-browser` (même groupe de concurrence). Un push qui touche
-`src/**` annule les runs Reliability et Ladybird en cours de la branche.
+`src/**` annule les runs Reliability et Navigateur en cours de la branche.
 
 Reproductions locales (TCG) :
 

@@ -84,11 +84,11 @@ par fichier** avant toute copie (règles ci-dessus). « — » au catalogue sign
 | GPU AMD | Linux `amdgpu` → en-têtes de registres MIT ; Mesa RADV → cible Vulkan à long terme | RÉUTILISER / ÉTUDE | logique GPL de `amdgpu` | `gpud` en lecture seule (identité, IP discovery), rendu CPU de secours conservé |
 | Graphisme 2D | **vibe-gfx** (`no_std`, sans dépendance : tracés anticrénelés, dégradés, ombres, régions) ; tiny-skia en secours | RÉUTILISER | Skia (C++), Vello (exige un GPU) | rastériseur d'Atelier sur vibe-gfx, fenêtres arrondies et ombres |
 | Widgets | **vibe-ui** (mode retenu, repeint des seules régions modifiées, animations) ; taffy si besoin ; Iced → architecture « Elm » | RÉUTILISER / ÉTUDE | Iced complet (`std`, wgpu) | boîte à outils native des applications |
-| Compositeur, bureau | **vibe-wm** (scène, focus, aimantation, décorations côté serveur, composition par dommages, claviers) ; Fuchsia Scenic → isolation des clients | ADAPTER / ÉTUDE | cosmic-comp (GPL-3.0) | Atelier 2 : Dock animé, barre supérieure, centre de contrôle, bureaux virtuels, recherche universelle ; identité **originale**, WacOS et Aster en inspiration seulement |
+| Compositeur, bureau | **vibe-wm** (scène, focus, aimantation, décorations côté serveur, composition par dommages, claviers) ; Fuchsia Scenic → isolation des clients | ADAPTER / ÉTUDE | cosmic-comp (GPL-3.0) | Atelier 2 : Dock animé, barre supérieure, centre de contrôle, bureaux virtuels, recherche universelle ; identité **originale**, BouchaudVisuels et Aster en inspiration seulement |
 | Terminal | **vibe-term** (parseur xterm, historique, sélection, rendu par dommages) | RÉUTILISER | portage du terminal SerenityOS | application Terminal |
 | Éditeur de texte | vibe-ui `edit.rs`, vibe-text ; Haiku StyledEdit → ergonomie | RÉUTILISER / ÉTUDE | — | éditeur de documents enregistrés sur le SSD |
 | Gestionnaire de fichiers | SerenityOS FileManager (BSD-2) → modèle et actions ; Haiku Tracker → requêtes par attributs | ADAPTER / ÉTUDE | — | copier, déplacer, rechercher sur vibe-fs |
-| Navigateur | Ladybird (moteur, déjà intégré) ; Zen → onglets verticaux, espaces ; Aster → ergonomie | intégré / INSPIRATION | code Zen (moteur Firefox, MPL) | interface Ladybird modernisée |
+| Navigateur | Navigateur (moteur, déjà intégré) ; Zen → onglets verticaux, espaces ; Aster → ergonomie | intégré / INSPIRATION | code Zen (moteur Firefox, MPL) | interface Navigateur modernisée |
 | Audio | Haiku `hda` (MIT) → contrôleur et énumération des codecs ; FreeBSD `snd_hda` (BSD-2) → particularités des codecs | ADAPTER | pilote Linux (GPL) | sortie HDA sur le Trigkey (seul l'AC'97 de QEMU existe aujourd'hui) |
 | Vidéo | dav1d (AV1), libvpx (VP9) en ring 3 ; FFmpeg en LGPL seulement si nécessaire | RÉUTILISER | FFmpeg compilé avec `--enable-gpl` | lecture YouTube décodée par le CPU, puis accélération VCN plus tard |
 | Réseau | smoltcp (déjà intégré) ; Wi-Fi : OpenBSD `iwx`/`iwm` + `net80211` (ISC/BSD) si la puce est Intel | RÉUTILISER / ADAPTER | pilotes Wi-Fi Linux (GPL) | identifier la puce Wi-Fi du Trigkey en lecture seule, puis choisir le pilote |
@@ -99,7 +99,7 @@ par fichier** avant toute copie (règles ci-dessus). « — » au catalogue sign
 | Intelligence | **vibe-agent** (`no_std` : fournisseurs, outils, coffre à clés, sessions) | ADAPTER | — | assistant natif ; clés locales, aucune donnée envoyée sans consentement |
 | Applications | Haiku `hpkg`/packagefs → activation atomique, paquets en lecture seule ; Redox `pkgar` → archive signée ed25519 | ADAPTER | — | installation et désinstallation dans STATE, signatures vérifiées comme l'OTA |
 | Typographie | fontdue et ttf-parser (déjà intégrés) ; **rustybuzz** pour la mise en forme | RÉUTILISER | FreeType (inutile tant que fontdue suffit) | ligatures, crénage, texte bidirectionnel |
-| Icônes | **Lucide** (ISC), Tabler en complément ; rastérisées à la construction, côté hôte | RÉUTILISER | icônes Apple, assets WacOS | jeu d'icônes cohérent d'Atelier 2 |
+| Icônes | **Lucide** (ISC), Tabler en complément ; rastérisées à la construction, côté hôte | RÉUTILISER | icônes Apple, assets BouchaudVisuels | jeu d'icônes cohérent d'Atelier 2 |
 
 Ordre imposé par l'objectif : **installation SSD autonome** → stockage persistant (vibe-fs) →
 Atelier 2 (gfx/ui/wm/term) → audio HDA et vidéo → Wi-Fi → énergie → applications → assistant.
@@ -118,11 +118,11 @@ Atelier 2 (gfx/ui/wm/term) → audio HDA et vidéo → Wi-Fi → énergie → ap
    mécanismes ciblés (destruction itérative des canaux, retour des dalles vides). Rejeté : handles,
    VM, pile réseau, ABI, xtask (équivalent ou mieux déjà présent, ou spécifique arm64).
 
-## Ladybird : événements reçus par les écouteurs de `window`
+## Navigateur : événements reçus par les écouteurs de `window`
 
 Symptôme : YouTube lève `TypeError: Cannot access property "indexOf" on undefined object "Q"`
 (`_onCaptureFocus`, iron-overlay Polymer). Reproduit à l'identique sous Linux avec le même
-Ladybird `cdfe5f858eb5` : défaut du **moteur**, pas de Bouchaud OS.
+Navigateur `cdfe5f858eb5` : défaut du **moteur**, pas de Bouchaud OS.
 
 Cause : `invoke_event_listener` / `invoke_event_handler` (`Libraries/LibWeb/DOM/EventTarget.cpp`)
 enveloppent l'événement dans le royaume de `this_value`. Pour une cible `Window`, `this_value` est

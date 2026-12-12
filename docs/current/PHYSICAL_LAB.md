@@ -163,4 +163,4 @@ Le chargeur ne revient au slot sain qu'**au démarrage suivant**. Un noyau figé
 - La source OTA poussée vit en RAM : un redémarrage l'oublie, `bplab deployer` la repousse.
 - WSL2 en NAT : le Trigkey ne joint pas le miroir et la télémétrie (diffusion) n'arrive pas. Il faut le mode réseau `mirrored` de WSL, ou un relais de port Windows.
 - Une vérification OTA refusée (signature, plancher, réseau) n'est visible qu'au bout de `installation_s` (`NON_INSTALLE`) ; la raison est dans le journal série capturé.
-- Images sans Ladybird tant que l'artefact natif CI n'est pas fourni (`livrable=non`, sans effet pour le labo).
+- Images sans Navigateur tant que l'artefact natif CI n'est pas fourni (`livrable=non`, sans effet pour le labo).

@@ -1,7 +1,7 @@
 # P10 — compositeur GPU des fenêtres (`BOUCHAUD_GPU_COMPOSITION_V2`)
 
 > Mis à jour le 10 novembre 2026, branche `claude/c22-p13-p10-gpu-kernel-0y2ucg` (§5.1–5.2 au SHA `540fdfb` ; §5.3–5.4 ajoutés ensuite).
-> **État : VERIFIED_AT_KVM (QEMU VIRGL, CI hébergée), Ladybird réel compris.**
+> **État : VERIFIED_AT_KVM (QEMU VIRGL, CI hébergée), Navigateur réel compris.**
 > Ce document distingue ce qui est **prouvé** (avec son niveau : HOST, TCG,
 > KVM) de ce qui ne l'est pas. Il remplace, pour la composition, le chemin
 > « présent universel » de la PR #281.
@@ -9,7 +9,7 @@
 ## 1. Ce qui est fait, en une phrase
 
 Quand l'hôte propose VIRGL (QEMU `virtio-gpu-gl-pci`), **le contenu de toutes
-les fenêtres ring 3 (Ladybird, DOOM, toute application du protocole GUI) est
+les fenêtres ring 3 (Navigateur, DOOM, toute application du protocole GUI) est
 composé par le GPU de l'hôte** : chaque surface cliente devient une texture
 adossée à ses propres pages, l'hôte y monte le seul rectangle abîmé, et un
 `BLIT` GPU la pose dans le scanout. Le processeur invité ne recopie plus un
@@ -37,7 +37,7 @@ applications.
 | Pilote | `src/drivers/display/virtio_gpu.rs` | négociation VIRGL (si proposé), sonde 3D, **autotest de convention** (`BOUCHAUD_GPU_COMPOSITION_AUTOTEST_OK`), textures par surface (`texture_pour`, liste de pages par descripteur chaîné), `presente_trame_gpu`, `oublie_surface` |
 | Quelles fenêtres, quels pixels | `src/gui/composition.rs` | plan de la trame tiré du plan de scène : tout calque dessiné après une fenêtre la recouvre ; routage des dommages clients (`route_degat`) ; relevé `[GPU-COMPOSITION]` |
 | Bureau | `src/gui/window_manager.rs`, `src/gui/widgets.rs` | `ferme_trame` (fin de trame GPU ou CPU), `compose_client` ne recopie que hors des morceaux GPU, transitions GPU↔CPU, texture rendue à la fermeture d'une fenêtre |
-| Client générique | `src/gui/window.rs` (`App::Application`), `src/gui/client.rs` | tout programme ring 3 s'ouvre dans une fenêtre standard (`BO_AUTOSTART_APP=/chemin` pour les bancs) ; plus d'écran « Ladybird » pour les autres applications |
+| Client générique | `src/gui/window.rs` (`App::Application`), `src/gui/client.rs` | tout programme ring 3 s'ouvre dans une fenêtre standard (`BO_AUTOSTART_APP=/chemin` pour les bancs) ; plus d'écran « Navigateur » pour les autres applications |
 | Banc | `tools/ci/run_gpu_composition.sh`, `tools/ci/analyse_gpu_composition.py`, `tools/userland/mire-gpu.c`, `.github/workflows/gpu-composition.yml` | mire au pixel, A/B DOOM, repli 2D ; TCG et KVM en CI |
 
 Activation : **toujours compilé**, actif seulement si l'hôte propose VIRGL et que
@@ -153,7 +153,7 @@ matériel disponible)**.
 
 Constat vérifié le 10/11, sans simuler de GPU :
 
-1. **Ladybird n'a qu'un chemin GPU sous Linux : Vulkan** (Skia Ganesh/Graphite
+1. **Navigateur n'a qu'un chemin GPU sous Linux : Vulkan** (Skia Ganesh/Graphite
    Vulkan ; pas de backend GL pour la peinture) — [audit P10](../ladybird/P10_GPU_AUDIT.md) §2,
    `SkiaBackendContext::create_independent_gpu_backend()`.
 2. Dans l'invité, Vulkan accéléré sous QEMU = **Venus** (Mesa `vulkan_virtio`)
@@ -175,14 +175,14 @@ Constat vérifié le 10/11, sans simuler de GPU :
 Le plus grand palier **réel** atteignable sans cela est fait : la surface que
 Skia rastérise sur le CPU (ring 3) est composée **sans copie CPU** par le GPU
 (texture adossée à ses pages, transfert du seul rectangle abîmé). Lancer
-Ladybird sans `--force-cpu-painting` avec un lavapipe invité exercerait le
+Navigateur sans `--force-cpu-painting` avec un lavapipe invité exercerait le
 code GPU sans rien accélérer : refusé (ce serait une simulation).
 
 Ordre des travaux quand un hôte Venus existe : (a) uAPI `virtgpu` minimale sur
 le pilote existant (contexte, blob, execbuffer, fence) avec test QEMU ;
-(b) Mesa Venus statique dans l'image Ladybird ; (c) dma-buf de l'image du
+(b) Mesa Venus statique dans l'image Navigateur ; (c) dma-buf de l'image du
 Compositor → texture du compositeur (zéro copie) ; (d) A/B `--force-cpu-painting`
-on/off sur le banc de performance Ladybird.
+on/off sur le banc de performance Navigateur.
 
 ## 8. Trigkey (GPU AMD réel, étape D) — architecture, aucun essai PHYSICAL dans cette session
 

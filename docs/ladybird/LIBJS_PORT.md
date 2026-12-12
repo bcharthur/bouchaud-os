@@ -33,7 +33,7 @@ la place donc en premier.
 
 ## Etapes
 
-### Etape 0 — chaine de compilation (prerequis, aucun code Ladybird)
+### Etape 0 — chaine de compilation (prerequis, aucun code Navigateur)
 
 Avant AK, il faut prouver qu'on sait produire un binaire **C++23** statique-PIE
 pour Bouchaud.
@@ -136,10 +136,10 @@ d'execution le permet.
         |
         +-- BO_WEB_ENGINE=legacy (defaut) --> Python + QuickJS
         |
-        +-- BO_WEB_ENGINE=ladybird --------> port Ladybird
+        +-- BO_WEB_ENGINE=ladybird --------> port Navigateur
 
 Le drapeau est lu au demarrage, journalise, et le repli sur `legacy` est
-automatique si le binaire Ladybird est absent. Aucune suppression du moteur
+automatique si le binaire Navigateur est absent. Aucune suppression du moteur
 actuel avant M5.
 
 ## Risques
@@ -215,7 +215,7 @@ depuis LibJS. On construit donc trois sources au lieu de vingt-neuf, et OpenSSL
 redevient necessaire avec **LibTLS et RequestServer** — c'est-a-dire avec le
 reseau, pas avec le moteur JavaScript.
 
-### Ladybird est un projet a deux chaines de compilation
+### Navigateur est un projet a deux chaines de compilation
 
 Ce n'est pas un detail d'organisation, et cela se decouvre tard si on ne le
 cherche pas : `Cargo.toml` a la racine declare un espace de travail de dix
@@ -226,8 +226,8 @@ Deux pieges y sont documentes parce qu'ils coutent tous les deux une heure :
 
 - Bouchaud epingle sa cible noyau dans `.cargo/config.toml` a la racine ; toute
   invocation de cargo depuis l'arbre en herite. Sans `CARGO_BUILD_TARGET`
-  explicite, cargo construit les caisses de Ladybird pour le noyau et echoue sur
-  un message qui ne parle ni de Ladybird ni de cible.
+  explicite, cargo construit les caisses du Navigateur pour le noyau et echoue sur
+  un message qui ne parle ni du Navigateur ni de cible.
 - Une invocation de cargo **par caisse**, jamais une seule pour toutes.
   `libunicode_rust` est a la fois `staticlib` et `rlib`, donc dependance de
   `libregex_rust` ; dans une invocation unique, cargo unifie les fonctionnalites
@@ -262,14 +262,14 @@ passaient sur l'hote depuis le premier essai ; sous QEMU, la sonde mourait —
 quatre fois de suite, pour quatre raisons distinctes, aucune visible a la
 compilation.
 
-### 1. `/proc/self/maps` — sans quoi rien de Ladybird ne demarre
+### 1. `/proc/self/maps` — sans quoi rien du Navigateur ne demarre
 
 `AK::StackInfo` appelle `pthread_getattr_np()`, qui pour le **thread principal**
 lit `/proc/self/maps` : c'est le noyau qui a pose cette pile, et rien dans l'ABI
 ne la lui communique autrement. Le fichier n'existait pas ; la glibc rendait
 `ENOENT` et AK faisait `VERIFY_NOT_REACHED()`.
 
-Cela arretait **toute** brique de Ladybird — AK, LibGC, LibJS. Et pour LibGC ce
+Cela arretait **toute** brique du Navigateur — AK, LibGC, LibJS. Et pour LibGC ce
 n'est pas qu'une question de demarrage : son ramasse-miettes est
 **conservateur** et balaie la pile a la recherche de racines. Des bornes fausses
 ne le feraient pas planter, elles lui feraient recolter des objets vivants.
@@ -291,7 +291,7 @@ fois moins que la premiere de ces deux reservations. Il en compte desormais 64,
 soit 32 Tio, et la pile est remontee au sommet — laissee au milieu, elle aurait
 coupe les reservations en deux.
 
-Ce n'est pas propre a Ladybird : la compression de pointeurs par cage est la
+Ce n'est pas propre a Navigateur : la compression de pointeurs par cage est la
 technique courante des moteurs JavaScript modernes.
 
 ### 3. Reserver n'est pas allouer
@@ -305,7 +305,7 @@ liberation une operation sans effet.
 ### 4. La pagination a la demande
 
 Le dernier obstacle, et le plus instructif. mimalloc — l'allocateur d'AK, donc
-de tout Ladybird — prend ses arenes **par gibioctet**, en lecture-ecriture, avec
+de tout Navigateur — prend ses arenes **par gibioctet**, en lecture-ecriture, avec
 `MAP_NORESERVE`, et n'en touche qu'une fraction. Les peupler a l'appel epuisait
 les 2 Gio de la machine en deux arenes ; les refuser aurait fait echouer
 l'allocateur.
@@ -349,7 +349,7 @@ chaque montee de SHA.
 Ces trois bibliotheques existent maintenant, donc le graphe reel est atteignable.
 `libCore.a` porte desormais les **quarante-deux** sources que le CMake d'upstream
 retient pour une cible POSIX/Linux. **Aucune n'a demande la moindre modification
-de source Ladybird** — la selection de plateforme se fait dans notre script, `if()`
+de source Navigateur** — la selection de plateforme se fait dans notre script, `if()`
 par `if()`, en nommant la capacite Bouchaud qui la motive :
 
 | Choix d'upstream | Ce que Bouchaud offre | Source retenue |
@@ -375,7 +375,7 @@ leurs deux dispositions. Au passage, cinq `Export.h` que nos scripts
 fabriquaient — `LibURL`, `LibUnicode`, `LibThreading`, `LibFileSystem`,
 `LibSyntax` — se sont reveles **inventes** : ces bibliotheques ne declarent pas
 d'export explicite, aucune de leurs sources n'inclut d'`Export.h`, et les macros
-correspondantes n'apparaissent nulle part dans Ladybird.
+correspondantes n'apparaissent nulle part dans Navigateur.
 
 **Le graphe est circulaire, et l'ordre de construction le reconnait.** LibCore
 reference LibUnicode/LibURL/LibTextCodec, construites avec LibJS, qui a besoin de

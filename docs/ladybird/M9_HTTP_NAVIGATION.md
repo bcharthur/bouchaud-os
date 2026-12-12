@@ -1,6 +1,6 @@
 > **HISTORIQUE.** Relevé ou jalon daté, conservé pour mémoire : il n'est pas réévalué à chaque passe et ne décrit pas forcément le HEAD courant. État vivant : section 1 du [README](../../README.md).
 
-# M9 — HTTP distant via Ladybird RequestServer
+# M9 — HTTP distant via Navigateur RequestServer
 
 ## Base
 
@@ -15,7 +15,7 @@ Ladybird reste epingle au commit declare dans `third_party/UPSTREAM.md`.
 
 ## But
 
-M9 ne remplace pas Ladybird par le client HTTP Rust de Bouchaud.
+M9 ne remplace pas Navigateur par le client HTTP Rust de Bouchaud.
 
 Le chemin valide est :
 
@@ -67,7 +67,7 @@ bo-navigateur
 ```
 
 Le fd 100 est conserve pour ne pas reecrire tout le protocole Browser de
-Ladybird en M9. Les rares decisions synchrones necessaires a une page HTTP
+Navigateur en M9. Les rares decisions synchrones necessaires a une page HTTP
 statique sont traitees localement dans `PageClient` :
 
 - navigation process = `Local` ;
@@ -193,7 +193,7 @@ M9_WEBCONTENT_STILL_ALIVE
 
 ## Build
 
-Le patch Ladybird est applique uniquement au worktree jetable :
+Le patch Navigateur est applique uniquement au worktree jetable :
 
 ```text
 prepare-browser-source.py

@@ -96,7 +96,7 @@ personne d'autre n'etait pret et le `hlt` est legitime.
 ## Ce qu'il faut en retenir
 
 Le correctif est **du cote de Bouchaud**, generique, et ne touche pas une ligne
-de Ladybird. C'etait la bonne lecture des le depart : ce qui manquait n'etait
+du Navigateur. C'etait la bonne lecture des le depart : ce qui manquait n'etait
 pas une brique de Ladybird mais une primitive de Bouchaud — le reveil d'un fil
 par un tube. Toute application POSIX qui reveille un `poll` depuis un autre fil
 en beneficie, pas seulement LibIPC.

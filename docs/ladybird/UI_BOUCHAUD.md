@@ -1,4 +1,4 @@
-# UI/Bouchaud — le frontend natif de Ladybird (BOUCHAUD_UI_V1)
+# UI/Bouchaud — le frontend natif du Navigateur (BOUCHAUD_UI_V1)
 
 Réalise le plan de `FRONTEND_BOUCHAUD.md` (T1 à T4). Ce document dit ce qui
 existe, comment c'est construit, ce qui est prouvé et à quel niveau — et ce qui
@@ -169,7 +169,7 @@ WebContent. Tests négatifs : `tools/security/test_bac_a_sable_navigateur.rs`
 | Les TU de `UI/Bouchaud`, les sandbox, et les `.cpp` patchés compilent (`-fsyntax-only`, en-têtes générés par `genere-entetes-locaux.py`) | hôte, syntaxe/sémantique C++ (hors Skia réel, curl, OpenSSL ≥ 3.2) |
 | Gardes d'architecture (UI, chaîne, onglets, presse-papiers, téléchargements, menus, clavier, calques, repeinture) avec tests négatifs | statique |
 | Bac à sable : prédicats de chemins et classification des rôles | hôte (tests Rust) |
-| Build Ladybird complet, lien statique | **CI** (`ladybird-native-browser`, `LADYBIRD_ARTIFACT_MANIFEST_OK`) — constaté à chaque run de la branche |
+| Build Navigateur complet, lien statique | **CI** (`ladybird-native-browser`, `LADYBIRD_ARTIFACT_MANIFEST_OK`) — constaté à chaque run de la branche |
 | Fenêtre, trame Compositor, entrée, onglets, sandbox à l'exécution | **QEMU** (smoke `run_ladybird_browser_host.sh` : `BOUCHAUD_UI_V1_READY`, `BOUCHAUD_UI_FIRST_FRAME`, `[LB:SANDBOX] service=WebContent role=rendu`) — constaté (run 37627107473, 2026-10-07) |
 | Un rendu qui meurt : les autres onglets et le Compositor vivent | **QEMU** (`LADYBIRD_CRASH_RENDU_OK`) |
 | Trigkey physique | **non validé** (NOT TESTED sur le HEAD courant) |

@@ -1,8 +1,8 @@
 > **HISTORIQUE.** Relevé ou jalon daté, conservé pour mémoire : il n'est pas réévalué à chaque passe et ne décrit pas forcément le HEAD courant. État vivant : section 1 du [README](../../README.md).
 
-# Ladybird M8 — HTML local dans une fenetre Bouchaud
+# Navigateur M8 — HTML local dans une fenetre Bouchaud
 
-M8 ferme la boucle entre le vrai `WebContent` Ladybird et le gestionnaire de
+M8 ferme la boucle entre le vrai `WebContent` Navigateur et le gestionnaire de
 fenetres Bouchaud. Le critere reste celui du plan directeur : **un document HTML
 local est rendu par LibWeb puis visible dans une vraie fenetre Bouchaud, avec une
 capture comparee**.
@@ -30,14 +30,14 @@ Le bootstrap de M7 est conserve. M8 n'est active que lorsque
 `BOUCHAUD_M8=1` est present dans l'environnement. Le bureau normal et le test M7
 ne changent donc pas de comportement.
 
-## Pourquoi la capture ne depend pas encore du Compositor Ladybird
+## Pourquoi la capture ne depend pas encore du Compositor Navigateur
 
 Le jalon M8 porte sur **LibWeb -> pixels -> fenetre Bouchaud**. Le chemin de
-screenshot de Ladybird sait deja construire un `Gfx::Bitmap` CPU a partir du
+screenshot du Navigateur sait deja construire un `Gfx::Bitmap` CPU a partir du
 document et de son arbre de peinture. On reutilise ce chemin au lieu d'introduire
 le processus `Compositor` avant d'en avoir besoin.
 
-Le processus `Compositor` Ladybird, RequestServer et ImageDecoder restent des
+Le processus `Compositor` Navigateur, RequestServer et ImageDecoder restent des
 jalons ulterieurs. M8 n'implemente donc ni HTTP, ni HTTPS, ni images distantes,
 ni GPU.
 
@@ -45,14 +45,14 @@ ni GPU.
 
 La validation se fait en deux etapes independantes.
 
-D'abord, la capture Ladybird doit verifier un invariant de contenu. La zone utile
+D'abord, la capture Navigateur doit verifier un invariant de contenu. La zone utile
 doit faire au moins 320x200 pixels, contenir au moins 256 pixels differents du
 pixel de reference du coin superieur gauche et presenter une plage de luminance
 d'au moins 48. Ces seuils sont volontairement larges : ils tolerent des variations
 de police et d'antialiasing, mais empechent une capture blanche, noire ou uniforme
 de faire passer M8 simplement parce qu'elle a ete copiee sans erreur.
 
-Ensuite, la capture Ladybird produite en BGRA8888 est normalisee vers le
+Ensuite, la capture Navigateur produite en BGRA8888 est normalisee vers le
 XRGB8888 attendu par Bouchaud. Pour chaque pixel, M8 conserve les composantes
 B/G/R et force l'octet haut a zero. Un FNV-1a 64 bits est calcule sur les pixels
 normalises avant et apres la copie dans la surface partagee. Cette empreinte ne

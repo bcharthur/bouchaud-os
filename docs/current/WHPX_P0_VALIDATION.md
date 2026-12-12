@@ -1,4 +1,4 @@
-# Validation WHPX du rendu Ladybird
+# Validation WHPX du rendu Navigateur
 
 Le bras de référence utilise `621a84a8b44061f891e372c70b6fe2531819a6b8`.
 Le bras de rendu utilise la tête de #366 à qualifier. Les deux arbres ont
@@ -17,7 +17,7 @@ Depuis chaque checkout, confirmer le SHA de la tête et le comparer au SHA
 prévu pour le bras. Passer le run producteur du **bras courant**.
 `45009297744` est le run de référence. Le producteur initial du correctif de
 rendu est `45044774669`. Attendre la publication et l’état success avant
-l’essai. Recalculer l’empreinte si le code Ladybird change.
+l’essai. Recalculer l’empreinte si le code Navigateur change.
 
 ```powershell
 git rev-parse HEAD

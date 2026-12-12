@@ -60,7 +60,7 @@ complet, sandbox complète, multi-onglet ou GPU.
   Wi-Fi, HDA, batterie, suspend/resume et tous GPU ;
 - AArch64, QEMU `virt` ou Raspberry Pi comme exigence ; Bouchaud One final ;
 - exécution PE/Windows — parseur et `PreparedImage` ne suffisent pas ;
-- frontend Ladybird complet, tout le Web, sandbox complète, GPU ou capabilities
+- frontend Navigateur complet, tout le Web, sandbox complète, GPU ou capabilities
   achevées ;
 - microkernel pur ou migration forcée de toute politique avant la release.
 

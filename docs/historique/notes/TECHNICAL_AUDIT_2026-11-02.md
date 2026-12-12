@@ -39,7 +39,7 @@ Le code existe dans `src/drivers/display/virtio_gpu.rs`, `virtio_gpu_dma.rs`, `v
 
 Banc de 2D ciblé : `tools/ci/run_virtio_gpu_scanout.sh` et analyse `tools/ci/analyse_scanout.py`. Exiger une trace resource/backing/scanout/transfer/flush/réponse, y compris interruption vs polling et résultat de rollback. Virgl, Venus, Vulkan, WebGPU et GPU AMD : preuve PHYSICAL actuelle **UNKNOWN**.
 
-## Ladybird — inventaire de risques
+## Navigateur — inventaire de risques
 
 **25** fichiers `tools/ladybird/prepare-*.py` vérifiés dans le tree actuel. Gros scripts :
 - `prepare-compositor-lien.py` (34 647 octets) : intégration/composition, ancres upstream à inventorier.

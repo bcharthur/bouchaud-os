@@ -116,7 +116,7 @@ croisée, comme un firmware.
 ```
 
 Bouchaud OS démarre sur son bureau. **Double-clic sur l'icône « Navigateur »**
-— ou menu Démarrer — et Ladybird s'ouvre dans une fenêtre du bureau. Fermer la
+— ou menu Démarrer — et Navigateur s'ouvre dans une fenêtre du bureau. Fermer la
 fenêtre rend la main au bureau ; double-cliquer à nouveau relance le navigateur.
 Une seule instance à la fois : deux moteurs Web sur un cœur unique ne rendraient
 service à personne.
@@ -159,10 +159,10 @@ vCPU en allumerait sept qui resteraient éteints — `run.ps1` prévient au lieu
 laisser croire à une accélération. Détail dans `docs/ladybird/M13_DNS.md`.
 
 **Résolution de noms.** Elle marche depuis M13. Elle ne marchait pas avant, et
-la raison n'était pas dans Ladybird : la couche UDP du noyau jetait les
+la raison n'était pas dans Navigateur : la couche UDP du noyau jetait les
 datagrammes destinés à un autre socket que celui qu'elle regardait, et attendait
 en brûlant un cœur. `tools/net/verifie-dns.sh` le vérifie en quelques minutes,
-sans construire Ladybird.
+sans construire Navigateur.
 
 **Jamais un userland d'un autre commit sans le dire.** Une image d'un autre jour
 ne se signale pas : elle démarre, et elle se comporte comme le système d'alors.
@@ -238,7 +238,7 @@ ce qui était vrai à leur date, pas ce qui est vrai aujourd'hui.
 |---|---|
 | `docs/ETAT_DES_LIEUX.md` | **ce qui est acquis, et la preuve pour chaque ligne** |
 | `docs/VISION.md` | **où va le système : mémoire, processeur, graphisme, IA** |
-| `docs/ladybird/MASTER_PLAN.md` | le portage Ladybird et son échelle de jalons |
+| `docs/ladybird/MASTER_PLAN.md` | le portage Navigateur et son échelle de jalons |
 | `docs/ladybird/M13_DNS.md` | **résolution de noms : la cause, la preuve, la mesure mémoire/CPU** |
 | `docs/ladybird/M11_NAVIGATEUR.md` | **le chrome du navigateur natif : barre d'adresse, entrées, trames** |
 | `docs/ladybird/M12_HTTPS.md` | HTTPS, autorités racine, résolution de noms |

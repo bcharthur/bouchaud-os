@@ -78,4 +78,4 @@ Création de tâches :
 - pas encore d'accélération GPU.
 
 La priorité de NG2 est le gain qui manque au navigateur : exploiter réellement
-plusieurs CPU pour les pthreads Ladybird tout en gardant le MM correct.
+plusieurs CPU pour les pthreads Navigateur tout en gardant le MM correct.

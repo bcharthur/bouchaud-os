@@ -13,7 +13,7 @@ Le cœur (`src/kernel`) est regroupé par domaines : mémoire, processus,
 ordonnanceur, objets, synchronisation, temps et diagnostic. L'ABI Linux est
 physiquement sortie du cœur vers `src/compat/linux` : elle reste pour l'instant
 exposée sous `kernel::abi` via une façade de compatibilité afin de ne pas casser
-le chemin Ladybird existant.
+le chemin Navigateur existant.
 
 ## Règles
 

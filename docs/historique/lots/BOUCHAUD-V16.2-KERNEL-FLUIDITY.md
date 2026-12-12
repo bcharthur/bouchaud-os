@@ -1,6 +1,6 @@
 # Bouchaud OS — V16.2 Kernel Fluidity / Zombie Retirement
 
-Ce hotfix est **kernel-side** et peut être testé avec l'ancien artefact Ladybird pendant que la CI V16 continue.
+Ce hotfix est **kernel-side** et peut être testé avec l'ancien artefact Navigateur pendant que la CI V16 continue.
 
 ## Pourquoi
 
@@ -44,4 +44,4 @@ python .\tools\perf\analyse-v16.2.py .\v16.2-kernel-old-browser-smp4.log
 - disparition des tenues BKL multi-seconde causées par le reporting ;
 - `frame_gap_max_ms` et `browser silence` doivent fortement baisser une fois le chargement initial stabilisé.
 
-V16.2 ne modifie pas le binaire Ladybird : la nouvelle typographie / le chrome SVG V16 attend toujours le nouvel artefact CI.
+V16.2 ne modifie pas le binaire Navigateur : la nouvelle typographie / le chrome SVG V16 attend toujours le nouvel artefact CI.

@@ -6,7 +6,7 @@ extraire le ZIP à la racine du dépôt en remplaçant les fichiers.
 Nouveautés :
 
 - `[FPS: XXX]` et `[Hz: XXX]` dans chaque préfixe série ;
-- mesure globale finale au niveau du compositeur, pas seulement Ladybird ;
+- mesure globale finale au niveau du compositeur, pas seulement Navigateur ;
 - hot path sans verrou et sans allocation ;
 - ligne périodique `[FRAME-CLOCK]` avec valeurs décimales et cible théorique ;
 - analyseur `tools/perf/analyse-fps-hz.py`.

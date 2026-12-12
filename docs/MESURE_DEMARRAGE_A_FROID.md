@@ -57,12 +57,12 @@ qui est la bonne grandeur, mais pas une mesure d'entrees-sorties.
 
 De meme, « le premier paie le disque » devient : « le premier paie un cout
 associe au chemin FichierPrive FROID ; sa composition se mesure, et pour
-Ladybird elle ne l'est pas encore. »
+Navigateur elle ne l'est pas encore. »
 
 ## 2 ter. Une inference invalide, et pourquoi
 
 J'ai sonde une image de scenario, trouve tous les fichiers `disk_backed=0`, et
-failli en conclure que les ELF de Ladybird ne sont pas adosses au disque.
+failli en conclure que les ELF du Navigateur ne sont pas adosses au disque.
 C'etait faux, pour une raison de seuil :
 
     tar.rs   INLINE_BOOT_FILE_SIZE = 4 Mio
@@ -71,7 +71,7 @@ C'etait faux, pour une raison de seuil :
              >  4 Mio  -> register_memory(adresse)      sur la Trigkey UEFI
 
 Les fichiers de mon scenario faisaient treize kilooctets : inline PAR
-CONSTRUCTION. Les ELF de Ladybird depassent tous quatre mebioctets. Verifie
+CONSTRUCTION. Les ELF du Navigateur depassent tous quatre mebioctets. Verifie
 avec un temoin de six mebioctets :
 
     BACKING_PROBE path=/gros-temoin size=6291456 source=ata-disk generation=1
@@ -119,10 +119,10 @@ poste cent fois plus petit que celui qui domine.
 Zero fichier, zero page. Le sous-systeme est present, il se declare termine,
 et il n'a rien charge.
 
-## 5 bis. MESURE CAUSALE LOCALE : le contraste reproduit sans Ladybird
+## 5 bis. MESURE CAUSALE LOCALE : le contraste reproduit sans Navigateur
 
 Un ELF de 5,01 Mio -- au-dessus du seuil, donc `ata-disk`, donc le meme chemin
-que les binaires de Ladybird -- lance quatre fois, toutes pages touchees :
+que les binaires du Navigateur -- lance quatre fois, toutes pages touchees :
 
       #  pid  fautes  total_ms  attente  acquire  cc_miss  cc_lect  cc_att   map  residu  ata_n   ata_ms
       1   10      77      73.2      0.0     61.5   1159.1   1114.9     0.0   1.9     9.5     81   1108.3
@@ -131,7 +131,7 @@ que les binaires de Ladybird -- lance quatre fois, toutes pages touchees :
       4   13      77       2.6      0.0      0.3      0.0      0.0     0.0   0.7     1.6      0      0.0
 
 Le contraste est reproduit : **73,2 ms a froid contre 2,6 ms a chaud**, pour un
-nombre de fautes IDENTIQUE (77). Meme forme que 8 s contre 54 ms chez Ladybird.
+nombre de fautes IDENTIQUE (77). Meme forme que 8 s contre 54 ms chez Navigateur.
 
 Et il est decompose :
 
@@ -153,14 +153,14 @@ CAUSE CONFIRMEE, pour CETTE charge, sous QEMU, source `ata-disk` :
 le surcout du premier lancement est de la lecture ATA faite dans
 `clean_page_cache::acquire`, et la contention n'y est pour rien.
 
-NON ETABLI pour Ladybird. Deux raisons de ne pas extrapoler :
+NON ETABLI pour Navigateur. Deux raisons de ne pas extrapoler :
 
 1. Ici le processus ne paie que 73 ms sur 1,16 s de chargement systeme :
    l'essentiel est paye par la lecture anticipee et l'image d'`execve`, hors
-   des fautes comptees. Chez Ladybird, WebWorker #1 paie 8 s DANS ses propres
+   des fautes comptees. Chez Navigateur, WebWorker #1 paie 8 s DANS ses propres
    fautes. Ce n'est pas la meme repartition.
 2. `ata_n=81` pour 5,25 Mio, soit environ 64 Kio par lecture : la lecture
-   anticipee groupe bien. Si les fautes de Ladybird tombent hors de sa
+   anticipee groupe bien. Si les fautes du Navigateur tombent hors de sa
    fenetre, elles feraient des lectures de quatre kilooctets -- seize fois
    plus d'operations. C'est une hypothese testable, pas une conclusion.
 
@@ -173,12 +173,12 @@ que les deux ne soient jamais melanges dans une meme conclusion.
 ## 6. La prochaine optimisation, UNE SEULE
 
 SUSPENDUE. Avant de prechauffer quoi que ce soit, il faut la meme
-decomposition sur un vrai run Ladybird -- l'instrumentation existe desormais,
+decomposition sur un vrai run Navigateur -- l'instrumentation existe desormais,
 il manque le run. Prechauffer maintenant reviendrait a corriger une cause
 etablie sur une charge synthetique et supposee sur la vraie.
 
 L'idee, quand elle reviendra :
-faire lire au prechauffage les binaires et bibliotheques de Ladybird avant que
+faire lire au prechauffage les binaires et bibliotheques du Navigateur avant que
 le premier service ne les touche.
 
 - **Hypothese** : les 41 s de fautes fichier sont des lectures de disque
@@ -199,7 +199,7 @@ le premier service ne les touche.
   fork -> exec 8 ms, execve 22 ms.
 - `first_user_instruction_ms` et `spawn_request_ms` ne sont pas instrumentes.
 - `unexplained_ms` vaut 78 % sur la decomposition du premier worker.
-- `HOST_IMAGES_OK codecs=11/11` n'est jamais atteint sous Ladybird alors qu'il
+- `HOST_IMAGES_OK codecs=11/11` n'est jamais atteint sous Navigateur alors qu'il
   l'est sous Chromium headless. Un codec echoue, ou la fenetre de mesure se
   ferme avant.
 
@@ -240,7 +240,7 @@ pas change de valeur. **Rien n'est devenu plus rapide.**
 
 ### Ce que cela ne dit pas
 
-Cela ne dit PAS ou va le temps du segment `exec_fin -> main` de Ladybird. Cela
+Cela ne dit PAS ou va le temps du segment `exec_fin -> main` du Navigateur. Cela
 dit que la mesure qui servait a le trancher ne le tranchait pas. Le partage
 honnete demande un nouveau run.
 
@@ -300,7 +300,7 @@ utilisateur/noyau honnete de la section 8 : tant qu'il n'est pas remesure,
 rien ne dit que le cout est en espace utilisateur.
 
 Garde-fou : `tools/ci/verifie-bascule-relr.py` verifie la bascule sur un arbre
-Ladybird factice portant les motifs d'ancrage amont -- la boucle courte qui
+Navigateur factice portant les motifs d'ancrage amont -- la boucle courte qui
 manquait au run 35920701144, ou une experience entiere a ete perdue sur un
 chemin de source suppose au lieu d'etre verifie.
 
@@ -360,12 +360,12 @@ Deux candidats poses puis **REFUTES** sur banc local, en quelques minutes :
 Candidat restant : le **corps des appels systeme**. `SYSCALL_TEMPS` le decoupe
 desormais par numero. Le banc local ne peut PAS trancher -- `gros-elf` est lie
 en `-nostdlib` et n'emet que quatre appels systeme en tout. Seul un run
-Ladybird le dira.
+Navigateur le dira.
 
 Limite a garder en tete : sur le banc local, `CPU_CUMUL` est cumulatif depuis
 l'amorcage et les fautes des processus qui ne meurent pas (shell, init) ne
 sont dans aucune somme. L'ecart local n'est donc pas comparable a l'ecart
-Ladybird, qui est per-process des deux cotes.
+Navigateur, qui est per-process des deux cotes.
 
 ## 11. Deux defauts de sonde, trouves par le run #356 (BOUCHAUD_C69)
 
@@ -389,7 +389,7 @@ La refutation de la section 10 tient sur deux runs independants.
 emis depuis `PROCESS_EXIT`. Le bloc de preuves du run #356 a rendu pour les
 quatre : « une famille absente n'a pas ete emise par ce noyau ».
 
-La raison : sous Ladybird, AUCUN service ne meurt pendant la fenetre mesuree.
+La raison : sous Navigateur, AUCUN service ne meurt pendant la fenetre mesuree.
 Une sonde accrochee a la mort ne mesure rien d'un processus vivant -- et c'est
 exactement le processus qu'on cherche a expliquer. Le banc local les faisait
 sortir, parce que `gros-elf` meurt quatre fois ; il validait donc le code sans
@@ -438,7 +438,7 @@ binaire de 5 Mio, soit 1 280 pages, quand `MAX_RECLAIMABLE_PAGES` vaut 16 384
 pages (64 Mio) : **il n'atteignait jamais ce chemin**. Un zero obtenu sur un
 banc qui ne passe pas par le code ne refute rien.
 
-Sous Ladybird :
+Sous Navigateur :
 
     CACHE_BALAYAGE scope=global t=370309 appels=22773
                    entrees_parcourues=632406210 total_us=277127871 pire_us=45328
@@ -461,7 +461,7 @@ Le modele « un balayage par defaut de cache une fois la table pleine » predit
 | charge | `miss` | attendu | observe | ecart |
 |---|---:|---:|---:|---:|
 | banc local 80 Mio | 20 480 | 4 096 | 4 096 | **0,0 %** |
-| Ladybird #357 | 52 534 | 36 150 | 35 495 | 1,8 % |
+| Navigateur #357 | 52 534 | 36 150 | 35 495 | 1,8 % |
 
 ### La correction, et pourquoi elle est sure
 
@@ -498,7 +498,7 @@ retiree, garde neutralisee, temoins retires).
 ### Ce qui n'est PAS encore etabli
 
 Que les 277 s se retrouvent dans le demarrage du premier WebWorker. Le gain
-est mesure sur le banc ; sur Ladybird il reste a REMESURER. Le budget de
+est mesure sur le banc ; sur Navigateur il reste a REMESURER. Le budget de
 30 000 ms ne bouge pas tant que la mesure n'a pas parle.
 
 ### En passant : `SYSCALL_TEMPS` mesure de l'ECOULE, pas du CPU
@@ -522,7 +522,7 @@ que le budget ait bouge.
 | `HOST_WORKER_BLOB_PERF_FIRST` | 113 115 | 112 289 | 126 670 | **8 996** | 30 000 |
 
 **-117 674 ms**, soit un facteur **14**. Le banc local annoncait -62 % de temps
-noyau ; sous Ladybird le gain est bien plus grand, parce que la table y restait
+noyau ; sous Navigateur le gain est bien plus grand, parce que la table y restait
 pleine bien plus longtemps.
 
 ### Les temoins, qui disent que rien n'a ete casse
@@ -724,18 +724,18 @@ deux fois. Apres correction : hors verrou 5 ms, `ata_acquires` 5 071 ->
 1 214. **Pas de gain de latence** : l'attente s'est reportee sur le verrou de
 transfert (37,8 s), le controleur restant la ressource serie.
 
-### Ce qu'il reste a etablir sous Ladybird
+### Ce qu'il reste a etablir sous Navigateur
 
-Le run Ladybird qui porte la sonde dira, par service et par fichier :
+Le run Navigateur qui porte la sonde dira, par service et par fichier :
 occupation reelle du controleur, file d'attente, pages relues (plafond de
 64 Mio du cache contre des binaires de 60 a 196 Mio), taille des lectures.
 Hors CI, sur la TRIGKEY, les binaires viennent du ramdisk (`BACKING_MEMORY`),
 pas d'ATA : ce cout est d'abord un cout QEMU/PIO, a ne pas confondre avec le
 materiel.
 
-### 17.1 L'attribution sous Ladybird (run 36719113456, noyau 6fc08087)
+### 17.1 L'attribution sous Navigateur (run 36719113456, noyau 6fc08087)
 
-Premier run Ladybird vert au build depuis b16a6fd6 (patchers p15/p17/p18
+Premier run Navigateur vert au build depuis b16a6fd6 (patchers p15/p17/p18
 retires, 373e268a). Smoke : tous les jalons sauf `HOST_JS_OK` -- 16/17, seul
 `fetch-json` echoue (« Unable to connect » apres 48 s, alors que
 `fetch-texte` et `fetch-404` vers la meme fixture passent) ; ouvert.
@@ -874,7 +874,7 @@ baseline fonctionnelle PIO :
 L'ecart de service 66,0 s -> 46,7 s entre #367 et #371 n'est PAS un effet du
 DMA ; il n'est pas explique ici.
 
-### 18.7 Pourquoi le DMA se desactivait sous Ladybird : l'arene au-dessus de 4 Gio
+### 18.7 Pourquoi le DMA se desactivait sous Navigateur : l'arene au-dessus de 4 Gio
 
 Le smoke BrowserHost donne `-m 8192` a QEMU ; tous les autres lanceurs,
 4 Gio. Sur i440fx, 8 Gio se repartissent en ~3 Gio sous 4 Gio et 5 Gio
@@ -951,7 +951,7 @@ captures (deux `static mut`, deja ecrits sans BKL par les fils noyau ->
 SpinLockIrq a prise bornee), drapeaux gfx (atomiques). Sonde
 `audio-concurrence-probe` : 12/12.
 
-**Regression B8 vue par la CI et pas en local.** Le smoke Ladybird #377 a
+**Regression B8 vue par la CI et pas en local.** Le smoke Navigateur #377 a
 panique au premier `execve` du navigateur : le chemin no-return verifiait
 qu'il tenait le gros verrou (`abandoned_depth > 0`), invariant inverse par B8.
 Aucune sonde locale n'appelait `execve` -- l'autorun lance ses programmes par
@@ -1002,7 +1002,7 @@ au chantier : une tache interactive utilisateur est reveillee par demande
 differee sur son coeur precedent, sans IPI ; la priorite n'agit qu'a
 l'election. Ouvert.
 
-**Ladybird en CI pendant les lots : de la variance, pas un gain.** Valeurs
+**Navigateur en CI pendant les lots : de la variance, pas un gain.** Valeurs
 lues dans les journaux du job `browser-host smoke` (HOST_WORKER_*_PERF_FIRST ;
 « worker » = WORKER_COLD_START_BREAKDOWN des quatre WebWorker) :
 
@@ -1084,7 +1084,7 @@ mutations (marge 1, sans certification, `>=`) font rougir le banc.
 
 ### 18.11 Banc d'ordre des workers : une sortie sur un marqueur intermediaire
 
-Ladybird #382 (821b0a1a) : smoke, surface (`seq_ancre=10`, capture certifiee
+Navigateur #382 (821b0a1a) : smoke, surface (`seq_ancre=10`, capture certifiee
 12 `ok`), performance, Integration, Reliability, CI Fast et Native IPC verts ;
 seul `ordre worker (diagnostic)` rouge. Les quatre rangs des deux bras etaient
 mesures (blob : 1964/1753/1632/2169 ms ; http : 2171/1431/1841/1873 ms) et

@@ -1,7 +1,7 @@
 # Product M1.2 / ARCH P1 — qualification sans faux verts
 
 Ce document est un **contrat de test**, pas une preuve de reussite. Le patch
-modifie quatre fichiers Rust et fournit des outils. Il ne remplace pas Ladybird,
+modifie quatre fichiers Rust et fournit des outils. Il ne remplace pas Navigateur,
 le GPU, le pilote xHCI, le VFS, le scheduler ou le stockage.
 
 ## P0 — Souris et diagnostic scheduler
@@ -55,6 +55,6 @@ le GPU, le pilote xHCI, le VFS, le scheduler ou le stockage.
 ## Chantiers ouverts (aucun vert invente)
 
 VFS/page-cache coherent, volume durable, IRQ xHCI root-cause, base de temps SMP
-fiable, GPU/Compositor zero-copy et damage, Ladybird logs dupliques a la
+fiable, GPU/Compositor zero-copy et damage, Navigateur logs dupliques a la
 source, negative IPC runtime, preuve electrique S5 Trigkey. Cette archive ne
 prouve aucun de ces chantiers par elle-meme.

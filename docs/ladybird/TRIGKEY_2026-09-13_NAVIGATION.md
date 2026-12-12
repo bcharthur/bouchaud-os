@@ -15,7 +15,7 @@ Le retour utilisateur valide la fluidite clavier/souris sur cette image.
   L'environnement du processus deja lance ne peut pas suivre ce changement.
 - 23:17:34 : WebContent utilise 99 % d'un coeur; le WM rapporte encore
   0 trames et 0 octet recu du navigateur. Les FPS du bureau ne mesurent pas
-  le debit de rendu de Ladybird.
+  le debit de rendu du Navigateur.
 - 23:17:36-41 : acces aux informations CPU, aux polices, puis creation d'un
   thread supplementaire WebContent. Le processus progresse, mais tres lentement.
 - fatal.log est vide; aucun panic noyau ni evenement OOM dans les traces lues.
@@ -56,7 +56,7 @@ Le patch s'applique deux fois sans duplication aux fichiers upstream epingles.
 Syntaxe Python et Bash validees; garde-fou Stage 2 valide.
 91/92 gardes d'architecture passent : le dernier refuse le binaire noyau
 precedent car les sources ont change. Rust n'est pas disponible dans cette
-session; compilation noyau, compilation complete Ladybird et boot restent a
+session; compilation noyau, compilation complete Navigateur et boot restent a
 valider par CI et sur la machine. Aucun gain de temps physique n'est encore
 mesure pour ce lot.
 

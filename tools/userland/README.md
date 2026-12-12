@@ -4,7 +4,7 @@
 > CPython, Qt, QuickJS, FFmpeg et l'ancien navigateur (Qt + CPython + QuickJS),
 > que `run.ps1 -Legacy` réactive. Il reste exercé par `tools/test.sh` et le
 > workflow `userland-legacy`. Le navigateur actuel est Bouchaud Navigateur
-> (Ladybird) ; les services natifs ring 3 sont dans [`userland/`](../../userland/README.md).
+> (Navigateur) ; les services natifs ring 3 sont dans [`userland/`](../../userland/README.md).
 > Les chemins du noyau cités plus bas ont été mis à jour ; le reste du document
 > décrit l'état de ce userland à sa rédaction.
 

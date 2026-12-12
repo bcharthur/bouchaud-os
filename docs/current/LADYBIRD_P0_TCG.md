@@ -79,7 +79,7 @@ lente dans la deuxième. Les six démarrages initiaux face au noyau de
 référence restent dans le JSON, avec des variations entre démarrages.
 La mesure noyau est une durée écoulée par faute. Le chronométrage de
 la sonde inclut la boucle et les accès. Le temps CPU et l’effet sur
-Ladybird restent à mesurer.
+Navigateur restent à mesurer.
 
 ## Reproduction
 
@@ -125,7 +125,7 @@ et 8b420265 peuvent être révoqués indépendamment.
   sonde P13 de fautes multifils SMP4 (16 cas et reprise de l’autorun).
 - **BLOCKED_EXTERNAL** pour le transfert à la VM de l’artefact
   bouchaud-ladybird-native-browser du run 44509281279. Le proxy a refusé
-  le téléchargement. Les parcours Ladybird, le RSS, les pauses
+  le téléchargement. Les parcours Navigateur, le RSS, les pauses
   d’ordonnancement, le délai jusqu’à la première image utile, les repaints
   du moteur et les variantes mimalloc restent à mesurer. Le FAIL
   historique E2E-02 reste ouvert à vérification. Atelier utilise
@@ -134,7 +134,7 @@ et 8b420265 peuvent être révoqués indépendamment.
   journal interactif privé n’était pas joint. Les pauses de persistance
   sont suivies en #346 et les sorties WebContent en #347.
 
-Sur Windows, utiliser le même artefact Ladybird, la même variante
+Sur Windows, utiliser le même artefact Navigateur, la même variante
 mimalloc et une image disque fraîche identique pour chaque noyau.
 
 ~~~powershell

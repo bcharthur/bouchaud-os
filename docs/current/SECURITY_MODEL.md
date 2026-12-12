@@ -11,7 +11,7 @@ bornée.
 
 ## Frontières et limites
 
-Le noyau, les pilotes, le bureau et la pile réseau ne constituent pas des compartiments ring 3 indépendants. Les processus Ladybird et services natifs utilisent des espaces d’adressage séparés ; la seule présence d’un processus ne démontre pas son confinement complet. Les droits des handles natifs et les transferts atténués sont décrits dans [NATIVE_ABI.md](NATIVE_ABI.md). Les refus de copie utilisateur, la gestion des références, W^X et les tests négatifs font partie du contrat à vérifier sur le SHA exact.
+Le noyau, les pilotes, le bureau et la pile réseau ne constituent pas des compartiments ring 3 indépendants. Les processus Navigateur et services natifs utilisent des espaces d’adressage séparés ; la seule présence d’un processus ne démontre pas son confinement complet. Les droits des handles natifs et les transferts atténués sont décrits dans [NATIVE_ABI.md](NATIVE_ABI.md). Les refus de copie utilisateur, la gestion des références, W^X et les tests négatifs font partie du contrat à vérifier sur le SHA exact.
 
 La PR #397 reprend de #341 une exception JIT_RWX bornée pour HotSpot ; elle n’est pas intégrée par cette documentation. Ne pas généraliser cette exception à tous les processus. La signature Ed25519 du mécanisme A/B et la relecture disque ont des preuves historiques HOST/TCG ; elles ne constituent pas un Secure Boot de production. Le plancher anti-retour est implémenté et les clés de production ont un circuit distinct du LAB, documenté dans [UPDATE_RECOVERY.md](UPDATE_RECOVERY.md). Aucun changement de politique ou de protection ici.
 

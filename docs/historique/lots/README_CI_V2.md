@@ -125,7 +125,7 @@ observation, puis devenir obligatoire sur les PR sensibles si souhaite.
 1. Extraire le ZIP a la racine et accepter les remplacements.
 2. `git diff -- .github tools/ci`
 3. Committer sur une branche `ci/v2`.
-4. Ouvrir une PR : seul `CI Fast` doit partir automatiquement, plus Ladybird si
+4. Ouvrir une PR : seul `CI Fast` doit partir automatiquement, plus Navigateur si
    cette PR modifie effectivement `tools/ladybird/**`.
 5. Ajouter le label `ci:integration` pour tester le second niveau.
 6. Une fois vert, merger sur `main` : Integration part automatiquement.

@@ -15,7 +15,7 @@
 
 **Branche :** `claude/ladybird-observability-performance`  
 **HEAD technique testé :** `3658af04f05e04edf732cc086ddc890faaf88c52`  
-**Ladybird upstream :** `cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6`  
+**Navigateur upstream :** `cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6`  
 **Référence physique :** TRIGKEY Speed S5  
 **Date :** 2026-10-08
 

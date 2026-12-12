@@ -23,7 +23,7 @@ L'option `--fixture exemple.json` fournit un jeu de données indépendant des ap
 
 ## Limitations conservées et visibles
 - CI Fast/Integration/Reliability/Native IPC verts sur un même SHA : **nécessaire, non suffisant**.
-- Ladybird native, Nightly, P13 Final Strict, protection `main`, Trigkey PHYSICAL : exigés séparément.
+- Navigateur native, Nightly, P13 Final Strict, protection `main`, Trigkey PHYSICAL : exigés séparément.
 - Le rapport ne télécharge pas les journaux de QEMU pour faire de l'attribution causale ; cela relève d'un diagnostic distinct.
 - Les éventuels runs absents ou pages de résultats tronquées ne sont jamais considérés verts.
 - Aucune issue #262 (USB/BOT) ou #264 (SMP) ne doit disparaître de l'acceptation sans preuve documentée.

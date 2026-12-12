@@ -19,7 +19,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\doom\build-windows.p
 
 Le lanceur `run.ps1 -Doom` n'utilise pas un binaire `doom.exe` Windows. Il copie l'ELF Linux/musl sous `/doom`, le WAD sous `/freedoom1.wad` et transmet les entrees au processus ring 3 via `BO_GUI_FD` et la surface via `BO_SURFACE_FD`. Le bureau et le gestionnaire de fenetres restent independants du moteur de jeu.
 
-Si Ladybird n'est pas disponible dans le depot local, `run.ps1` peut necessiter un artefact Ladybird GitHub Actions ou une construction native existante. Ce prerequis est **distinct** du portage DOOM. Exemple de qualification du 6 novembre :
+Si Navigateur n'est pas disponible dans le depot local, `run.ps1` peut necessiter un artefact Navigateur GitHub Actions ou une construction native existante. Ce prerequis est **distinct** du portage DOOM. Exemple de qualification du 6 novembre :
 
 ```powershell
 .\run.ps1 -Doom -LadybirdRunId 41920504209 -RamMiB 8192 -Audio none

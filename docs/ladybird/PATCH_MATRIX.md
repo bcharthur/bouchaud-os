@@ -1,4 +1,4 @@
-# Matrice de la pile de patchs Ladybird (générée)
+# Matrice de la pile de patchs Navigateur (générée)
 
 **Source :** `python3 tools/ladybird/inventaire_patchs.py --verifie --md …` — ce tableau est **généré** depuis `tools/ladybird/prepare-*.py`, `tools/ladybird/browser-upstream.sh` et `tools/ci/`. Le régénérer plutôt que l'éditer. Détail par script (fichiers upstream exacts, marqueurs vérifiés) : [PATCH_MATRIX.json](PATCH_MATRIX.json). Upstream épinglé : `cdfe5f858eb5fc64a8d9d3fcc247d71b03fbd1f6`.
 

@@ -39,16 +39,16 @@ Le segment de 43,4 s longtemps attribué à l'ordonnanceur n'existait pas : il
 À chaque défaut de cache, dès que la table atteint son plafond de 16 384
 pages, le noyau parcourait **toute** la table en prenant le verrou d'état de
 chaque entrée, sous le verrou global — pour n'y rien trouver. Mesuré sous
-Ladybird : 22 773 balayages, 632 millions d'entrées parcourues, **277 s**,
+Navigateur : 22 773 balayages, 632 millions d'entrées parcourues, **277 s**,
 soit 57 % du temps noyau du run. Le modèle « un balayage par défaut de cache
 une fois la table pleine » se vérifie à 0,0 % près sur banc local et 1,8 % sur
-Ladybird. La correction sort quand le compteur d'entrées récupérables vaut
+Navigateur. La correction sort quand le compteur d'entrées récupérables vaut
 zéro — le balayage est alors garanti de ne rien trouver. Banc à 80 Mio, trois
 exécutions par bras : durée **−58 %**, temps noyau **−62 %**, avec des témoins
 identiques (`entrees=20480`, `recuperees=0`) qui prouvent qu'aucune
 récupération n'a été perdue.
 
-**Remesuré sous Ladybird (run #358), et le gain dépasse le banc.**
+**Remesuré sous Navigateur (run #358), et le gain dépasse le banc.**
 `HOST_WORKER_BLOB_PERF_FIRST` passe de **126 670 ms à 8 996 ms** — un facteur
 14, sous un budget de 30 000 ms qui n'a pas bougé. Le temps noyau du run tombe
 de 490 240 ms à 103 500 ms ; le premier WebWorker, de ~113 s à 8,985 s de
