@@ -27,7 +27,12 @@ tests_ab() {
     rustc --edition 2021 --test tools/update/test_ab.rs -C opt-level=1 \
         -C linker-flavor=ld -C linker=/usr/bin/ld -C link-self-contained=yes \
         -o target/test_ab
-    ./target/test_ab --test-threads=1
+    # libtest fragmente la ligne de bilan. La réémettre en une fois
+    # empêche les traces disque du noyau de couper la preuve sur COM1.
+    statut=0
+    bilan=$(./target/test_ab --test-threads=1) || statut=$?
+    printf '%s\n' "$bilan"
+    return "$statut"
 }
 
 noyau() {

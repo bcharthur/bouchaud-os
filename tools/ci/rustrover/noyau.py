@@ -188,7 +188,7 @@ def main():
             or re.search(rb"KERNEL PANIC|panicked at|PROCESS_FAULT pid=|UTIMENS_ECHEC|UMASK_ECHEC", trace)
             or not re.search(rb"test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored", trace)
             or not all(m in trace for m in (b"UTIMENS_CARGO_OK", b"UMASK_CARGO_OK", b"RAMFS_ATELIER_OK",
-                       b"=== AUTORUN FIN === statut=0",
+                       b"=== AUTORUN FIN === statut=0", b"image=/os/target/test_ab code=0 ",
                        b"image=/usr/lib/rust/bin/cargo code=0 ", b"image=/usr/bin/ld code=0 ",
                        b"image=/usr/lib/rust/bin/rustc code=0 "))):
         raise SystemExit(f"Échec du banc KVM, consulter {serie}")
