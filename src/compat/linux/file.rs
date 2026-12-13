@@ -1312,7 +1312,10 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
             if flags & O_CREAT == 0 {
                 return -errno::ENOENT;
             }
-            let cwd = process.metadata.lock().cwd;
+            let (cwd, umask) = {
+                let metadata = process.metadata.lock();
+                (metadata.cwd, metadata.umask)
+            };
             let mut fs = ramfs::fs();
             let (parent, name) = match fs.resolve_parent_name(&path, cwd) {
                 Some(value) => value,
@@ -1333,7 +1336,7 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
                     // SECURITY_OWNER_OPEN
                     let (owner_uid, owner_gid) =
                         crate::kernel::security::policy::filesystem_owner();
-                    fs.nodes[node].mode = (mode & 0o777) as u16;
+                    fs.nodes[node].mode = (mode & 0o777) as u16 & !umask;
                     fs.nodes[node].uid = owner_uid;
                     fs.nodes[node].gid = owner_gid;
                     node
@@ -2341,6 +2344,7 @@ pub fn sys_mkdirat(dirfd: i32, path_addr: u64, mode: u32) -> i64 {
         return code;
     }
 
+    let umask = task::current_process().metadata.lock().umask;
     let mut fs = ramfs::fs();
     let (parent, name) = match fs.resolve_parent_name(&path, 0) {
         Some(value) => value,
@@ -2354,7 +2358,7 @@ pub fn sys_mkdirat(dirfd: i32, path_addr: u64, mode: u32) -> i64 {
             // SECURITY_OWNER_MKDIR
             let (owner_uid, owner_gid) =
                 crate::kernel::security::policy::filesystem_owner();
-            fs.nodes[node].mode = (mode & 0o777) as u16;
+            fs.nodes[node].mode = (mode & 0o777) as u16 & !umask;
             fs.nodes[node].uid = owner_uid;
             fs.nodes[node].gid = owner_gid;
             0

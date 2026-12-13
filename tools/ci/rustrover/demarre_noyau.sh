@@ -26,8 +26,8 @@ llvm="$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin"
     "$CARGO_TARGET_DIR/x86_64-bootloader/release/bootloader" "$d/boot.bin"
 truncate -s %512 "$d/boot.bin"
 mkdir "$d/scen"
-cp "$source_noyau/invité/utimens" "$d/scen/"
-printf 'console-async off\n/utimens\n' >"$d/scen/autorun"
+cp "$source_noyau/invité/"{utimens,umask}-probe "$d/scen/"
+printf 'console-async off\n/utimens-probe\n/umask-probe\n' >"$d/scen/autorun"
 IMAGE="$d/dev.img" tools/userland/mkdisk.sh "$d/scen" >"$d/image.log"
 cd "$d"
 rc=0
@@ -35,11 +35,11 @@ timeout 90 qemu-system-x86_64 -accel kvm -cpu host -smp 4 -m 4096 -display none 
     -no-reboot -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
     -drive format=raw,snapshot=on,file=boot.bin -drive format=raw,file=dev.img \
     -serial file:serie.log || rc=$?
-if [[ "$rc" != 33 ]] || grep -aEq 'KERNEL PANIC|panicked at|PROCESS_FAULT pid=|UTIMENS_ECHEC' serie.log; then
+if [[ "$rc" != 33 ]] || grep -aEq 'KERNEL PANIC|panicked at|PROCESS_FAULT pid=|UTIMENS_ECHEC|UMASK_ECHEC' serie.log; then
     echo "Échec du démarrage ($rc), consulter $d/serie.log" >&2
     exit 1
 fi
-for marque in "BOUCHAUD_BUILD commit=$commit " UTIMENS_CARGO_OK '=== AUTORUN FIN === statut=0'; do
+for marque in "BOUCHAUD_BUILD commit=$commit " UTIMENS_CARGO_OK UMASK_CARGO_OK '=== AUTORUN FIN === statut=0'; do
     grep -aFq "$marque" serie.log || { echo "Absent : $marque" >&2; exit 1; }
 done
 echo "NOYAU_NATIF_BOOT_KVM_OK $commit $empreinte"

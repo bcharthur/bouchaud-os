@@ -134,10 +134,11 @@ def prepare(args, out, env):
         copie(args.binutils / fichier, g / fichier)
     chaine(g, args.archives)
     registre(g)
-    subprocess.run(["musl-gcc", "-O2", "-Wall", "-Werror", "-static-pie", "-fPIE",
-                    ROOT / "tools/userland/utimens-probe.c", "-o", g / "utimens"], check=True, env=env)
+    for sonde in ("utimens-probe", "umask-probe"):
+        subprocess.run(["musl-gcc", "-O2", "-Wall", "-Werror", "-static-pie", "-fPIE",
+                        ROOT / f"tools/userland/{sonde}.c", "-o", g / sonde], check=True, env=env)
     (g / "os.sh").write_text(f"export BOUCHAUD_BUILD_COMMIT={commit[:12]}\n" + JOB)
-    (g / "autorun").write_text("console-async off\n/utimens\n/bin/sh /os.sh\nsync\n")
+    (g / "autorun").write_text("console-async off\n/utimens-probe\n/umask-probe\n/bin/sh /os.sh\nsync\n")
     subprocess.run([ROOT / "tools/userland/mkdisk.sh", g], env=env, check=True,
                    stdout=(out / "image.log").open("wb"))
 
@@ -185,8 +186,8 @@ def main():
     trace = serie.read_bytes()
     preuve = re.search(rb"([0-9a-f]{64})  /persist/noyau\r?\n", trace)
     if (vm.returncode != 33 or not preuve
-            or re.search(rb"KERNEL PANIC|panicked at|PROCESS_FAULT pid=|UTIMENS_ECHEC", trace)
-            or not all(m in trace for m in (b"UTIMENS_CARGO_OK", b"=== AUTORUN FIN === statut=0",
+            or re.search(rb"KERNEL PANIC|panicked at|PROCESS_FAULT pid=|UTIMENS_ECHEC|UMASK_ECHEC", trace)
+            or not all(m in trace for m in (b"UTIMENS_CARGO_OK", b"UMASK_CARGO_OK", b"=== AUTORUN FIN === statut=0",
                        b"image=/usr/lib/rust/bin/cargo code=0 ", b"image=/usr/bin/ld code=0 ",
                        b"image=/usr/lib/rust/bin/rustc code=0 "))):
         raise SystemExit(f"Échec du banc KVM, consulter {serie}")

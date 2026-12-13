@@ -112,6 +112,8 @@ impl FileTable {
 pub struct ProcessMetadata {
     pub name: String,
     pub cwd: usize,
+    /// Partage entre threads, copie au fork et conserve par execve.
+    pub umask: u16,
     pub uid: u32,
     pub gid: u32,
     pub ecran: Option<EcranVirtuel>,

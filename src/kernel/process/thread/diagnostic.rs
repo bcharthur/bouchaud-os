@@ -63,7 +63,7 @@ pub fn new_process_avec(name: &str, cwd: usize, parent: u32, uid: u32, gid: u32)
             limite_as: 0, promesses: crate::kernel::vma::Carte::new(), clean_pages: crate::kernel::task::PagesPropres::new() }))),
         vfork: SpinLock::new(None),
         files: Arc::new(FileTable::new(FdTable::new())),
-        metadata: SpinLock::new(ProcessMetadata { name: name.to_string(), cwd,
+        metadata: SpinLock::new(ProcessMetadata { name: name.to_string(), cwd, umask: 0o022,
             uid,
             gid, ecran: None, image_java_sure }),
         espace_rendu: core::sync::atomic::AtomicBool::new(false),

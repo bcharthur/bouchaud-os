@@ -213,9 +213,9 @@ fn construit_fils(
     demande: &DemandeClone,
 ) -> (u32, String) {
     let files = parent.files.lock().clone();
-    let (cwd, uid, gid, name, ecran, image_java_sure) = {
+    let (cwd, umask, uid, gid, name, ecran, image_java_sure) = {
         let metadata = parent.metadata.lock();
-        (metadata.cwd, metadata.uid, metadata.gid, metadata.name.clone(), metadata.ecran,
+        (metadata.cwd, metadata.umask, metadata.uid, metadata.gid, metadata.name.clone(), metadata.ecran,
          metadata.image_java_sure)
     };
     let signals = parent.signals.lock().clone();
@@ -238,7 +238,7 @@ fn construit_fils(
         mm: task::MmCourant::new(mm),
         vfork: SpinLock::new(vfork),
         files: Arc::new(FileTable::new(files)),
-        metadata: SpinLock::new(ProcessMetadata { name, cwd, uid, gid, ecran, image_java_sure }),
+        metadata: SpinLock::new(ProcessMetadata { name, cwd, umask, uid, gid, ecran, image_java_sure }),
         espace_rendu: core::sync::atomic::AtomicBool::new(false),
         lifecycle: SpinLock::new(ProcessLifecycle { exit_code: 0, par_signal: false, zombie: false, threads: 1, groupe_en_sortie: false }),
         signals: SpinLock::new(child_signals),

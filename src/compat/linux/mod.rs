@@ -664,7 +664,11 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
         SYNC => {
             if crate::fs::persistance::synchronise() < 0 { -5 } else { 0 }
         }
-        UMASK => 0o022,
+        UMASK => {
+            let process = task::current_process();
+            let mut metadata = process.metadata.lock();
+            core::mem::replace(&mut metadata.umask, args[0] as u16 & 0o777) as i64
+        }
         CHMOD => file::sys_chmod(args[0], args[1] as u32),
         UTIMENSAT => file::sys_utimensat(args[0] as i32, args[1], args[2], args[3] as u32),
         FCHMOD => file::sys_fchmod(args[0] as i32, args[1] as u32),
