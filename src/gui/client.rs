@@ -89,6 +89,8 @@ pub struct Client {
     pub octets_recus: u64,
     pub evenements_envoyes: u64,
     pub evenements_perdus: u64,
+    #[cfg(volume_rr)]
+    dernier_rr: Option<[u32; 3]>,
     pub derniere_trame: u64,
     debut: u64,
     /// Lancement du client, sur l'horloge monotone.
@@ -374,6 +376,8 @@ impl Client {
             octets_recus: 0,
             evenements_envoyes: 0,
             evenements_perdus: 0,
+            #[cfg(volume_rr)]
+            dernier_rr: None,
             derniere_trame: 0,
             naissance_ms: naissance,
             jauge: Jauge::neuve(naissance),
@@ -429,6 +433,20 @@ impl Client {
         }
         .encode();
         self.envoie(Genre::Surface, &charge);
+    }
+
+    #[cfg(volume_rr)]
+    pub fn etat_rustrover(&mut self, etat: [u32; 3]) {
+        if self.dernier_rr == Some(etat) {
+            return;
+        }
+        let mut charge = [0; 12];
+        for (c, n) in charge.chunks_exact_mut(4).zip(etat) {
+            c.copy_from_slice(&n.to_le_bytes());
+        }
+        if self.envoie(Genre::EtatRustRover, &charge) {
+            self.dernier_rr = Some(etat);
+        }
     }
 
     pub fn envoie_configuration(&mut self, focus: bool) {

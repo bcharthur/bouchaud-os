@@ -14,6 +14,7 @@ static OUVRE: AtomicBool = AtomicBool::new(false);
 static PROGRES: AtomicUsize = AtomicUsize::new(0);
 static REPRISE: crate::kernel::sync::SpinLock<Option<&'static mut [u8]>> =
     crate::kernel::sync::SpinLock::new(None);
+static INTERROMPU: AtomicBool = AtomicBool::new(false);
 static REFUS: AtomicBool = AtomicBool::new(false);
 
 pub fn taille() -> usize {
@@ -24,12 +25,49 @@ pub fn ouverture() -> bool {
     OUVRE.swap(false, AcqRel)
 }
 
+/// Etats du lanceur Logiciels. La présence d'un pont ne prouve pas que
+/// la JVM a fini son démarrage.
+pub fn etat(fenetre: bool) -> [u32; 3] {
+    let code = if crate::users::session().uid() != 0 || REFUS.load(Acquire) {
+        5
+    } else if fenetre {
+        4
+    } else if MONTE.load(Acquire) {
+        3
+    } else if OCCUPE.load(Acquire) {
+        2
+    } else if INTERROMPU.load(Acquire) {
+        6
+    } else {
+        1
+    };
+    [
+        code,
+        PROGRES.load(Acquire) as u32,
+        taille().div_ceil(BLOC) as u32,
+    ]
+}
+
 pub fn commande() -> i32 {
+    let code = demande();
+    if code != 0 && REFUS.load(Acquire) {
+        crate::println!("Volume refuse. Consulter le journal VOLUME_RR.");
+    }
+    if code == 0 && !MONTE.load(Acquire) {
+        crate::println!(
+            "RustRover {} / {} blocs",
+            PROGRES.load(Acquire),
+            taille().div_ceil(BLOC)
+        );
+    }
+    code
+}
+
+pub fn demande() -> i32 {
     if crate::users::session().uid() != 0 {
         return 1;
     }
     if REFUS.load(Acquire) {
-        crate::println!("Volume refuse. Consulter le journal VOLUME_RR.");
         return 1;
     }
     if MONTE.load(Acquire) {
@@ -37,14 +75,10 @@ pub fn commande() -> i32 {
         return 0;
     }
     if !OCCUPE.swap(true, AcqRel) && !task::spawn_noyau(travailleur, "volume-rr") {
+        INTERROMPU.store(true, Release);
         OCCUPE.store(false, Release);
         return 1;
     }
-    crate::println!(
-        "RustRover {} / {} blocs",
-        PROGRES.load(Acquire),
-        taille().div_ceil(BLOC)
-    );
     0
 }
 
@@ -154,6 +188,7 @@ fn travailleur() -> ! {
             if REPRISE.lock().is_none() {
                 REFUS.store(true, Release);
             } else {
+                INTERROMPU.store(true, Release);
                 OCCUPE.store(false, Release);
             }
             1

@@ -275,6 +275,7 @@ enum Genre : u16 {
     /// `src/gui/surface_tampons.rs`). Recu seulement si `Hello` annonce la
     /// capacite ; le chrome ne l'annonce pas encore.
     Liberation = 0x108,
+    EtatRustRover = 0x109, // LAB, uniquement vers Logiciels
 };
 
 // Bits du champ `modificateurs` d'un message `Key`. Definis cote noyau dans

@@ -304,6 +304,7 @@ enum Genre : uint16_t {
     // Contrat a deux tampons seulement : cet hote n'annonce pas la capacite
     // dans `Hello`, il ne recoit donc jamais ce message.
     Liberation = 0x108,
+    EtatRustRover = 0x109, // LAB, uniquement vers Logiciels
 };
 
 /// Bits du champ `modificateurs` d'un message `Key`. Definis cote noyau dans

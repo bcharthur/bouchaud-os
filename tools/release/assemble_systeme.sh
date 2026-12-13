@@ -76,8 +76,7 @@ musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/notes-gui
 # Logiciels non natifs : la fenetre Logiciels, le pont X11 (xbridge) et l'installeur
 # (bopkg). bopkg a besoin d'une libz.a musl : BOUCHAUD_LIBZ_A, sinon il est omis et
 # la fenetre Logiciels ne pourra pas telecharger.
-musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/logiciels-gui" \
-  userland/apps/logiciels/logiciels-gui.c
+userland/apps/logiciels/build.sh "$SORTIE/bin/logiciels-gui"
 musl-gcc -O2 -static-pie -fPIE -o "$SORTIE/bin/xbridge" userland/apps/xbridge/xbridge.c
 if [ -n "${BOUCHAUD_LIBZ_A:-}" ] && [ -f "$BOUCHAUD_LIBZ_A" ]; then
   userland/apps/bopkg/build.sh "$SORTIE/bin/bopkg" "$BOUCHAUD_LIBZ_A"

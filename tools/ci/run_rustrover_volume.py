@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Banc du volume RAM sous KVM. Inspecter le PNG pour juger la fenêtre.
 
-    run_rustrover_volume.py STAGE INDEX MIROIR SORTIE_NEUVE [--alterer]
+    run_rustrover_volume.py STAGE INDEX MIROIR SORTIE_NEUVE [--alterer] [--logiciels PNG]
 
 STAGE contient le chargeur musl du système. INDEX et MIROIR sont les
 sorties de volume_rustrover.py. Les fichiers sources restent en lecture seule.
@@ -42,6 +42,8 @@ def main():
     for nom in ("stage", "index", "miroir", "sortie"):
         parser.add_argument(nom, type=Path)
     parser.add_argument("--alterer", action="store_true")
+    parser.add_argument("--logiciels", type=Path, metavar="PNG",
+                        help="Ouvrir Logiciels et cliquer sur le logo fourni par le stage")
     args = parser.parse_args()
     index = args.index.read_bytes()
     fichiers = verifie(index, args.miroir)
@@ -78,7 +80,13 @@ def main():
         (scen / chargeur).chmod(0o755)
         subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-o",
                         scen / "bin/xbridge", ROOT / "userland/apps/xbridge/xbridge.c"], check=True)
-        (scen / "autorun").write_text("console-async off\nifup\nrustrover\ndesktop\n")
+        depart = "rustrover"
+        if args.logiciels:
+            subprocess.run([ROOT / "userland/apps/logiciels/build.sh", scen / "bin/logiciels-gui"],
+                           cwd=ROOT, check=True, env=dict(os.environ, BO_RR_INDEX=str(local),
+                                                        BO_RR_LOGO=str(args.logiciels.resolve())))
+            depart = "export BO_ATELIER_OUVRE=12"
+        (scen / "autorun").write_text(f"console-async off\nifup\n{depart}\ndesktop\n")
         disque = out / "hdb.img"
         subprocess.run([ROOT / "tools/userland/mkdisk.sh", scen], check=True,
                        env=dict(os.environ, TMPDIR=str(out), IMAGE=str(disque)))
@@ -92,6 +100,7 @@ def main():
             "-drive", f"format=raw,file={disque}"], cwd=out) as vm:
             try:
                 attend = None
+                clic = False
                 fin = time.monotonic() + (60 if args.alterer else 900)
                 with serie.open("a+b") as trace:
                     trace.seek(0)
@@ -100,6 +109,20 @@ def main():
                             if any(s in ligne for s in (b"KERNEL PANIC", b"panicked at",
                                    b"PROCESS_FAULT pid=", b"XBRIDGE_CLIENT_FINI", b"Start Failed")):
                                 raise SystemExit("défaillance, voir " + str(serie))
+                            if args.logiciels and b"LOGICIELS_PRET" in ligne:
+                                # Bureau BIOS 1280x720. Logo à (36,58) dans le client 640x440.
+                                subprocess.run(["python3", ROOT / "tools/ci/qemu_gestes.py",
+                                                "mon.sock", "."], cwd=out, check=True, text=True,
+                                               input="attente 1\nscreendump logiciels.png -f png\n"
+                                                     "va 356 120\nattente 0.3\nclic\nattente 1\n"
+                                                     "screendump progression.png -f png\n")
+                                fin = time.monotonic() + 15
+                            if args.logiciels and b"LOGICIELS_OUVRE nom=RustRover" in ligne:
+                                clic = True
+                                fin = time.monotonic() + (60 if args.alterer else 900)
+                            if b"VOLUME_RR refus=" in ligne or b"XBRIDGE_PRET " in ligne:
+                                if args.logiciels and not clic:
+                                    raise SystemExit("Pas de clic dans Logiciels")
                             if b"VOLUME_RR refus=" in ligne:
                                 if args.alterer and b"refus=sha256" in ligne:
                                     print("VOLUME_RR_ALTERATION_REFUSEE")

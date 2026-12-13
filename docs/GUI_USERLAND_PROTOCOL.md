@@ -109,6 +109,10 @@ Navigateur) et `tools/verifie-protocole-gui.py` refuse un desaccord.
 | `Wheel` | 0x105 | `fenetre`, `delta:i32`, `x:i32`, `y:i32` (coordonnées client) |
 | `CloseRequest` | 0x106 | `fenetre:u32` |
 | `PressePapiers` | 0x107 | les octets du contenu courant |
+| `Liberation` | 0x108 | `fenetre:u32 tampon:u32` |
+| `EtatRustRover` | 0x109 | `etat:u32 verifies:u32 total:u32` (LAB, vers Logiciels uniquement) |
+
+Sur les images LAB équipées du volume RustRover, le bureau publie l’état au démarrage de Logiciels et à chaque changement. Les états sont 1 (disponible), 2 (chargement), 3 (monté), 4 (fenêtre du pont présente), 5 (refus) et 6 (transfert à reprendre). Le compteur ne progresse qu’après vérification et décompression. La présence du pont ne garantit pas la disponibilité de l’IDE.
 
 `Rect` fait 16 octets : `x:i32`, `y:i32`, `largeur:u32`, `hauteur:u32`, exprime
 dans le repere de la **surface** (origine en haut a gauche de la zone utile).

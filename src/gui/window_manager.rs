@@ -719,6 +719,8 @@ fn boucle() {
     let mut widgets_visuels: Option<Client> = None;
     let mut widgets_visuels_tente = false;
     let mut wins: Vec<Win> = Vec::new();
+    #[cfg(volume_rr)]
+    let mut pont_rr = None;
     let mut menu_open = false;
     let mut suivi_dock = crate::gui::degats::Suivi::default();
     let mut suivi_infobulle = crate::gui::degats::Suivi::default();
@@ -1796,13 +1798,46 @@ fn boucle() {
             Some(cmd)
         });
         #[cfg(volume_rr)]
-        if crate::fs::volume_rr::ouverture() {
-            let (w, h) = window::zone_maximale();
-            let env = [String::from("HOME=/tmp"), String::from("BO_XBRIDGE_CMD=/usr/lib/jvm/java-25-openjdk/bin/java -Xshare:off -Xmx1g -Djava.awt.headless=false -Dsun.java2d.opengl=false @/rustrover.args")];
-            lance_application_zone_env(&mut wins, home, &mut degats, CHEMIN_XBRIDGE,
-                                       "RustRover", (w.min(1280) as i32, h.min(900) as i32), &env);
-            sale = true;
-        }
+        let demande_x11 = {
+            use crate::fs::volume_rr;
+            let clic = demande_x11.as_deref() == Some("rustrover");
+            if clic {
+                volume_rr::demande();
+            }
+            // Identifier la fenêtre par le PID lancé ici, jamais par son titre.
+            let index = wins.iter().position(|w| w.app.client().is_some_and(|c|
+                c.image == CHEMIN_XBRIDGE && Some(c.pid) == pont_rr));
+            if index.is_none() {
+                pont_rr = None;
+            }
+            if volume_rr::ouverture() {
+                if let Some(i) = index {
+                    if wins[i].min {
+                        let id = wins[i].id;
+                        route_window_command(&mut wins[i], crate::gui::windowing::WindowCommand::Restore(id));
+                    }
+                    if let Some(c) = wins[i].app.client_mut() {
+                        c.abime_tout();
+                    }
+                    remonte_fenetre(&mut wins, i);
+                    degats.tout();
+                } else {
+                    let (w, h) = window::zone_maximale();
+                    let env = [String::from("HOME=/tmp"), String::from("BO_XBRIDGE_CMD=/usr/lib/jvm/java-25-openjdk/bin/java -Xshare:off -Xmx1g -Djava.awt.headless=false -Dsun.java2d.opengl=false @/rustrover.args")];
+                    if lance_application_zone_env(&mut wins, home, &mut degats, CHEMIN_XBRIDGE,
+                            "RustRover", (w.min(1280) as i32, h.min(900) as i32), &env) {
+                        pont_rr = wins.last().and_then(|w| w.app.client()).map(|c| c.pid);
+                    }
+                }
+                sale = true;
+            }
+            for c in wins.iter_mut().filter_map(|w| w.app.client_mut()) {
+                if c.image == CHEMIN_LOGICIELS {
+                    c.etat_rustrover(volume_rr::etat(pont_rr.is_some()));
+                }
+            }
+            if clic { None } else { demande_x11 }
+        };
         if let Some(cmd) = demande_x11 {
             if cmd.starts_with("/usr/bin/") && !cmd.contains("..") && !cmd.contains(' ') {
                 let nom = alloc::string::String::from(cmd.rsplit('/').next().unwrap_or("logiciel"));

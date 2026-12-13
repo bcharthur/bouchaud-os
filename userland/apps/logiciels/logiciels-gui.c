@@ -37,6 +37,7 @@
 #define BO_GUI_KEY 0x103u
 #define BO_GUI_POINTER 0x104u
 #define BO_GUI_CLOSE 0x106u
+#define BO_GUI_ETAT_RR 0x109u
 enum { T_CAR = 0, T_ENTREE, T_RETOUR, T_TAB, T_HAUT, T_BAS };
 
 #define DOSSIER (access("/persist", W_OK) == 0 ? "/persist/Downloads" : "/Downloads")
@@ -125,22 +126,65 @@ static int lance(char *const argv[])
 
 /* ---- dessin ---- */
 static struct { uint32_t x, w; const char *t; } bt[4] = { {10, 110, "Installer"}, {130, 110, "Ouvrir"}, {250, 130, "Desinstaller"}, {390, 120, "Actualiser"} };
-#define BY (vh - 78)
+#define BY (vh > 78 ? vh - 78 : 0)
+enum { ABSENT, DISPONIBLE, CHARGEMENT, MONTE, FENETRE, REFUS, INTERROMPU };
+static uint32_t rr, blocs, total;
+static int premier;
+
+static int carte(void) { return rr && vw >= 300 && vh >= 240; }
+static int debut(void) { return carte() ? 116 : 56; }
+static int lignes(void) { return (int)BY > debut() ? ((int)BY - debut()) / 24 : 0; }
+
+static void dessine_rr(void)
+{
+    char detail[100] = "Environnement de developpement Rust";
+    const char *action = "Ouvrir";
+    if (rr == CHARGEMENT) {
+        snprintf(detail, sizeof detail, "Chargement  %u / %u blocs verifies", blocs, total);
+        action = "En cours";
+    } else if (rr == INTERROMPU) {
+        snprintf(detail, sizeof detail, "Transfert interrompu apres %u blocs", blocs);
+        action = "Reprendre";
+    } else if (rr == REFUS) {
+        snprintf(detail, sizeof detail, "Acces refuse ou volume invalide");
+        action = "Indisponible";
+    } else if (rr == FENETRE) action = "Afficher";
+    else if (rr == MONTE) snprintf(detail, sizeof detail, "Environnement charge en memoire");
+    boite(10, 32, vw - 20, 52, 0x1c2a3d);
+#ifdef BO_RR_LOGO
+    for (unsigned j = 0; j < 32; ++j)
+        memcpy(surf + (42 + j) * (stride / 4) + 20, logo_rr + j * 32, 32 * 4);
+#else
+    ecrit(&p14, 23, 50, "RR", 0xf7c569, 55);
+#endif
+    ecrit(&p14, 66, 39, "RustRover", 0xf8fafc, (int)vw - 150);
+    ecrit(&p12, 66, 61, detail, 0xbdcce2, (int)vw - 150);
+    boite(vw - 138, 44, 116, 28, rr == REFUS || rr == CHARGEMENT ? 0x334155 : 0x2353ad);
+    ecrit(&p12, (int)vw - 123, 51, action, 0xffffff, (int)vw - 24);
+    if (rr == CHARGEMENT && total)
+        boite(10, 81, (vw - 20) * blocs / total, 3, 0x67e8f9);
+}
 
 static void dessine(void)
 {
     boite(0, 0, vw, vh, 0x111827);
     ecrit(&p14, 12, 10, "Logiciels non natifs", 0xe2e8f0, (int)vw - 12);
-    ecrit(&p12, 12, 32, "Telechargements", 0x71849d, (int)vw - 12);
-    for (int i = 0; i < n && i < 12; i++) {
-        uint32_t y = 56 + (uint32_t)i * 24;
+    if (carte()) dessine_rr();
+    ecrit(&p12, 12, debut() - 24, "Telechargements", 0x95abc4, (int)vw - 12);
+    int visibles = lignes();
+    if (premier > n - visibles) premier = n - visibles;
+    if (premier < 0) premier = 0;
+    if (choix < premier) premier = choix;
+    if (visibles && choix >= premier + visibles) premier = choix - visibles + 1;
+    for (int i = premier; i < n && i < premier + visibles; i++) {
+        uint32_t y = debut() + (uint32_t)(i - premier) * 24;
         if (i == choix) boite(8, y - 2, vw - 16, 22, 0x1c2a3d);
         char l[320]; snprintf(l, sizeof l, "%.300s", liste[i].fichier);
         ecrit(&p14, 16, (int)y, l, 0xe2e8f0, (int)vw - 150);
         ecrit(&p12, (int)vw - 130, (int)y + 2, liste[i].installe ? "installe" : "telecharge",
               liste[i].installe ? 0x4ade80 : 0xf7c569, (int)vw - 8);
     }
-    if (!n) ecrit(&p12, 16, 60, "Aucun paquet telecharge.", 0x71849d, (int)vw - 20);
+    if (!n && visibles) ecrit(&p12, 16, debut() + 4, "Aucun paquet telecharge.", 0x71849d, (int)vw - 20);
     for (int i = 0; i < 4; i++) {
         boite(bt[i].x, BY, bt[i].w, 26, 0x2a3b55);
         ecrit(&p12, (int)bt[i].x + 10, (int)BY + 6, bt[i].t, 0xe2e8f0, (int)(bt[i].x + bt[i].w));
@@ -220,7 +264,19 @@ static void ouvre(void)
 
 static void clic(int x, int y)
 {
-    if (y >= 56 && y < 56 + 12 * 24 && y < (int)BY) { int i = (y - 56) / 24; if (i < n) choix = i; return; }
+    if (carte() && x >= 10 && x < (int)vw - 10 && y >= 32 && y < 84) {
+        if (rr != REFUS && rr != CHARGEMENT) {
+            static const char demande[] = "x11:rustrover";
+            envoie(BO_GUI_TITLE, demande, sizeof demande - 1);
+            fprintf(stderr, "LOGICIELS_OUVRE nom=RustRover\n");
+        }
+        return;
+    }
+    if (y >= debut() && y < debut() + lignes() * 24) {
+        int i = premier + (y - debut()) / 24;
+        if (i < n) choix = i;
+        return;
+    }
     if (y >= (int)BY && y < (int)BY + 26) {
         for (int i = 0; i < 4; i++)
             if (x >= (int)bt[i].x && x < (int)(bt[i].x + bt[i].w)) {
@@ -245,6 +301,10 @@ static int pompe(void)
         const uint8_t *c = rx + o + 16;
         if (len > sizeof rx - 16) { plein = 0; return redessine; }
         if (o + 16 + len > plein) break;
+        if (genre == BO_GUI_ETAT_RR && len == 12 && get32(c) <= INTERROMPU) {
+            rr = get32(c); blocs = get32(c + 4); total = get32(c + 8);
+            redessine = 1;
+        }
         if (genre == BO_GUI_CLOSE) _exit(0);
         if (genre == BO_GUI_KEY && len >= 20 && get32(c + 16)) {
             uint32_t code = get32(c + 4), u = get32(c + 12);
