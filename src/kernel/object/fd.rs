@@ -275,6 +275,8 @@ impl DerefMut for OctetsCanal {
 
 #[derive(Default)]
 pub struct Canal {
+    /// Dans un flux IPv4 local, ports source et destination du canal.
+    pub ports_boucle: Option<(u16, u16)>,
     pub octets: OctetsCanal,
     pub descripteurs: Vec<FileDesc>,
     /// Descripteurs qui lisent dans ce canal.

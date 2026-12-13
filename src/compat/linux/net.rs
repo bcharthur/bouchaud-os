@@ -15,14 +15,8 @@
 //! - **`socketpair`** : deux tubes croises, ce que reclament plusieurs
 //!   bibliotheques pour leur reveil interne.
 //!
-//! ## Ce qui ne l'est pas, et pourquoi
-//!
-//! `listen`/`accept` demanderaient un demi-TCP supplementaire (file de
-//! connexions en attente, poignee de main cote serveur, demultiplexage par
-//! port). La pile est aujourd'hui pilotee par interrogation depuis le contexte
-//! appelant : rien ne recoit de paquet quand aucun socket ne lit. Un serveur
-//! d'ecoute reclamerait d'abord une reception en tache de fond. C'est signale
-//! par `ENOSYS` plutot que simule.
+//! Les serveurs locaux AF_UNIX et 127.0.0.1 utilisent des canaux croises.
+//! Aucune ecoute TCP sur une interface reseau, meme avec INADDR_ANY.
 
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
@@ -67,6 +61,7 @@ pub struct SocketState {
     pub conn: Option<TcpConn>,
     /// Port local (choisi a la volee ou impose par `bind`).
     pub local_port: u16,
+    boucle: bool,
     /// Pair courant : destination par defaut d'un `send` sans adresse.
     pub peer: Option<(Ipv4Addr, u16)>,
     /// Datagrammes UDP recus et non encore lus : (source, port, donnees).
@@ -88,23 +83,33 @@ pub struct SocketState {
     /// Nom `AF_UNIX` pose par `bind` (chemin, ou nom abstrait precede d'un 0).
     pub unix_nom: Option<Vec<u8>>,
     /// Present quand le socket `AF_UNIX` ecoute (`listen`).
-    pub unix_ecoute: Option<Arc<SpinLock<EcouteUnix>>>,
+    pub ecoute_locale: Option<Arc<SpinLock<EcouteLocale>>>,
 }
 
 /// File d'attente d'un socket `AF_UNIX` en ecoute : les extremites serveur des
 /// connexions deja etablies par `connect` et pas encore prises par `accept`.
-pub struct EcouteUnix {
+pub struct EcouteLocale {
+    capacite: usize,
+    reservations: usize,
     generation: u64,
     attente: alloc::collections::VecDeque<FileDesc>,
     cle: usize,
 }
 
-/// Le registre ne doit garder en vie ni l'écouteur ni ses connexions en attente.
-static ECOUTEURS_UNIX: SpinLock<Vec<(Vec<u8>, Weak<SpinLock<EcouteUnix>>)>> = SpinLock::new(Vec::new());
+const BOUCLE: Ipv4Addr = [127, 0, 0, 1];
 
-fn ecouteur_vivant(nom: &[u8]) -> Option<Arc<SpinLock<EcouteUnix>>> {
-    ECOUTEURS_UNIX.lock().iter()
-        .find(|(n, _)| n.as_slice() == nom)
+#[derive(PartialEq)]
+enum AdresseLocale {
+    Unix(Vec<u8>),
+    Boucle(u16),
+}
+
+/// Le registre ne doit garder en vie ni l'écouteur ni ses connexions en attente.
+static ECOUTEURS_LOCAUX: SpinLock<Vec<(AdresseLocale, Weak<SpinLock<EcouteLocale>>)>> = SpinLock::new(Vec::new());
+
+fn ecouteur_vivant(nom: &AdresseLocale) -> Option<Arc<SpinLock<EcouteLocale>>> {
+    ECOUTEURS_LOCAUX.lock().iter()
+        .find(|(n, _)| n == nom)
         .and_then(|(_, e)| e.upgrade())
 }
 
@@ -132,13 +137,14 @@ impl SocketState {
             unix,
             conn: None,
             local_port: 0,
+            boucle: false,
             peer: None,
             datagrams: Vec::new(),
             nonblocking: false,
             eof: false,
             interroge_dns: false,
             unix_nom: None,
-            unix_ecoute: None,
+            ecoute_locale: None,
         }
     }
 }
@@ -178,7 +184,11 @@ fn write_sockaddr(addr: u64, len_addr: u64, ip: Ipv4Addr, port: u16) -> bool {
     buffer[0..2].copy_from_slice(&(AF_INET as u16).to_le_bytes());
     buffer[2..4].copy_from_slice(&port.to_be_bytes());
     buffer[4..8].copy_from_slice(&ip);
-    if !user_write(addr, &buffer) {
+    let n = if len_addr == 0 { 16 } else {
+        let Some(taille) = crate::kernel::abi::user_read_u32(len_addr) else { return false };
+        (taille as usize).min(16)
+    };
+    if n > 0 && !user_write(addr, &buffer[..n]) {
         return false;
     }
     if len_addr != 0 {
@@ -275,7 +285,8 @@ pub fn sys_connect(fd: i32, addr: u64, len: usize) -> i64 {
         Err(code) => return code,
     };
     if let Some(nom) = lit_nom_unix(addr, len) {
-        return connecte_unix(fd, &nom);
+        if !state.lock().unix { return -errno::EAFNOSUPPORT; }
+        return connecte_local(fd, &state, AdresseLocale::Unix(nom));
     }
     let (ip, port) = match read_sockaddr(addr, len) {
         Some(value) => value,
@@ -296,6 +307,10 @@ pub fn sys_connect(fd: i32, addr: u64, len: usize) -> i64 {
         SocketKind::Tcp => {
             if state.lock().conn.is_some() {
                 return -errno::EISCONN;
+            }
+            if ip[0] == 127 {
+                if ip != BOUCLE || state.lock().unix { return -errno::ECONNREFUSED; }
+                return connecte_local(fd, &state, AdresseLocale::Boucle(port));
             }
             // LE SEUL ENDROIT OU LE NOYAU VOIT NAVIGUER LE NAVIGATEUR.
             //
@@ -389,14 +404,21 @@ pub fn sys_bind(fd: i32, addr: u64, len: usize) -> i64 {
         Err(code) => return code,
     };
     if let Some(nom) = lit_nom_unix(addr, len) {
-        if ecouteur_vivant(&nom).is_some() {
+        if !state.lock().unix { return -errno::EAFNOSUPPORT; }
+        if ecouteur_vivant(&AdresseLocale::Unix(nom.clone())).is_some() {
             return -errno::EADDRINUSE;
         }
         state.lock().unix_nom = Some(nom);
         return 0;
     }
-    let port = read_sockaddr(addr, len).map(|(_, port)| port).unwrap_or(0);
+    let Some((ip, port)) = read_sockaddr(addr, len) else { return -errno::EINVAL };
     let mut borrowed = state.lock();
+    if borrowed.unix || borrowed.ecoute_locale.is_some() { return -errno::EINVAL; }
+    borrowed.boucle = ip == BOUCLE;
+    if borrowed.boucle && port != 0 && borrowed.kind == SocketKind::Tcp
+        && ecouteur_vivant(&AdresseLocale::Boucle(port)).is_some() {
+        return -errno::EADDRINUSE;
+    }
     borrowed.local_port = if port == 0 { ephemeral_port() } else { port };
     0
 }
@@ -1362,7 +1384,21 @@ pub fn sys_getsockname(fd: i32, addr: u64, len_addr: u64, peer: bool) -> i64 {
     // Une paire est anonyme : Linux rend une `sockaddr_un` reduite a sa
     // famille, longueur deux. Rendre `ENOTSOCK` ferait croire a l'appelant
     // qu'il ne tient pas un socket, ce qui est faux et le fait renoncer.
-    if est_paire(fd) {
+    let paire = {
+        let process = task::current_process();
+        let table = process.files.lock();
+        match table.get(fd).map(|d| &d.kind) {
+            Some(FdKind::SocketPair(_, sortie)) => Some(sortie.clone()),
+            _ => None,
+        }
+    };
+    if let Some(sortie) = paire {
+        let ports = sortie.lock().ports_boucle;
+        if let Some((local, distant)) = ports {
+            return if write_sockaddr(addr, len_addr, BOUCLE, if peer { distant } else { local }) {
+                0
+            } else { -errno::EFAULT };
+        }
         return ecrit_nom_unix(addr, len_addr, &[]);
     }
     let state = match socket_of(fd) {
@@ -1384,7 +1420,7 @@ pub fn sys_getsockname(fd: i32, addr: u64, len_addr: u64, peer: bool) -> i64 {
             None => return -errno::ENOTCONN,
         }
     } else {
-        (crate::net::our_ip(), borrowed.local_port)
+        (if borrowed.boucle { BOUCLE } else { crate::net::our_ip() }, borrowed.local_port)
     };
     if write_sockaddr(addr, len_addr, ip, port) { 0 } else { -errno::EFAULT }
 }
@@ -1463,38 +1499,46 @@ pub fn sys_socketpair(_domain: u32, kind: u32, _protocol: u32, out: u64) -> i64 
     0
 }
 
-/// `listen` / `accept` sur TCP : voir la note d'en-tete du module.
-pub fn sys_listen_unsupported() -> i64 {
-    -errno::ENOSYS
-}
-
-/// `connect` vers un socket `AF_UNIX` en ecoute : deux canaux croises, comme
-/// `socketpair`. Le client prend une extremite, l'autre attend dans la file de
-/// l'ecouteur jusqu'au `accept`.
-fn connecte_unix(fd: i32, nom: &[u8]) -> i64 {
-    let ecoute = match ecouteur_vivant(nom) {
-        Some(e) => e,
-        None => return -errno::ECONNREFUSED,
-    };
+/// Chaque reservation compte dans le backlog, sans prendre le verrou
+/// de la table des descripteurs sous celui de l'ecouteur.
+fn connecte_local(fd: i32, state: &Arc<SpinLock<SocketState>>, nom: AdresseLocale) -> i64 {
+    let Some(ecoute) = ecouteur_vivant(&nom) else { return -errno::ECONNREFUSED };
+    {
+        let mut e = ecoute.lock();
+        if e.attente.len() + e.reservations >= e.capacite { return -errno::ECONNREFUSED; }
+        e.reservations += 1;
+    }
     let a_vers_b = crate::kernel::fd::Canal::neuf();
     let b_vers_a = crate::kernel::fd::Canal::neuf();
+    let non_bloquant = state.lock().nonblocking;
+    if let AdresseLocale::Boucle(port) = nom {
+        let local = state.lock().local_port;
+        let local = if local == 0 { ephemeral_port() } else { local };
+        a_vers_b.lock().ports_boucle = Some((local, port));
+        b_vers_a.lock().ports_boucle = Some((port, local));
+    }
     let serveur = FileDesc::new(FdKind::SocketPair(a_vers_b.clone(), b_vers_a.clone()));
     let mut client = FileDesc::new(FdKind::SocketPair(b_vers_a, a_vers_b));
     let process = task::current_process();
     let ancien = {
         let mut table = process.files.lock();
-        match table.get_mut(fd) {
-            Some(d) => {
-                client.cloexec = d.cloexec;
-                client.flags = d.flags;
-                core::mem::replace(d, client)
+        table.get_mut(fd).and_then(|d| {
+            if !matches!(&d.kind, FdKind::Socket(s) if Arc::ptr_eq(s, state)) {
+                return None;
             }
-            None => return -errno::EBADF,
-        }
+            client.cloexec = d.cloexec;
+            client.flags = d.flags | if non_bloquant { O_NONBLOCK } else { 0 };
+            Some(core::mem::replace(d, client))
+        })
+    };
+    let Some(ancien) = ancien else {
+        ecoute.lock().reservations -= 1;
+        return -errno::EBADF;
     };
     crate::kernel::fd::ferme_hors_verrou([ancien]);
     let cle = {
         let mut e = ecoute.lock();
+        e.reservations -= 1;
         e.attente.push_back(serveur);
         e.cle
     };
@@ -1504,35 +1548,40 @@ fn connecte_unix(fd: i32, nom: &[u8]) -> i64 {
 }
 
 /// `listen` : publie le nom pose par `bind`.
-pub fn sys_listen(fd: i32, _backlog: i32) -> i64 {
+pub fn sys_listen(fd: i32, backlog: i32) -> i64 {
     let state = match socket_of(fd) {
         Ok(s) => s,
         Err(code) => return code,
     };
-    let nom = match state.lock().unix_nom.clone() {
-        Some(n) => n,
-        None => return -errno::ENOTSUP,
-    };
     use core::sync::atomic::{AtomicU64, Ordering};
     static GENERATION: AtomicU64 = AtomicU64::new(1);
     let mut socket = state.lock();
-    if socket.unix_ecoute.is_some() {
+    if socket.ecoute_locale.is_some() {
         return 0;
     }
-    let ecoute = Arc::new(SpinLock::new(EcouteUnix {
+    let nom = if let Some(n) = socket.unix_nom.clone() {
+        AdresseLocale::Unix(n)
+    } else if socket.boucle && socket.kind == SocketKind::Tcp && socket.local_port != 0 {
+        AdresseLocale::Boucle(socket.local_port)
+    } else {
+        return -errno::ENOTSUP;
+    };
+    let ecoute = Arc::new(SpinLock::new(EcouteLocale {
+        capacite: if socket.unix { usize::MAX } else { backlog.clamp(1, 128) as usize },
+        reservations: 0,
         generation: GENERATION.fetch_add(1, Ordering::Relaxed),
         attente: alloc::collections::VecDeque::new(),
         cle: crate::kernel::fd::cle_de(&state),
     }));
     {
-        let mut registre = ECOUTEURS_UNIX.lock();
+        let mut registre = ECOUTEURS_LOCAUX.lock();
         registre.retain(|(_, e)| e.strong_count() != 0);
         if registre.iter().any(|(n, _)| *n == nom) {
             return -errno::EADDRINUSE;
         }
         registre.push((nom, Arc::downgrade(&ecoute)));
     }
-    socket.unix_ecoute = Some(ecoute);
+    socket.ecoute_locale = Some(ecoute);
     0
 }
 
@@ -1548,7 +1597,7 @@ pub fn sys_accept(fd: i32, addr: u64, len_addr: u64, flags: u32) -> i64 {
             Ok(s) => s,
             Err(code) => return code,
         };
-        let ecoute = match state.lock().unix_ecoute.clone() {
+        let ecoute = match state.lock().ecoute_locale.clone() {
             Some(e) => e,
             None => return -errno::EINVAL,
         };
@@ -1564,14 +1613,20 @@ pub fn sys_accept(fd: i32, addr: u64, len_addr: u64, flags: u32) -> i64 {
             if flags & SOCK_NONBLOCK != 0 {
                 desc.flags |= O_NONBLOCK;
             }
-            let nouveau = task::current_process().files.lock().insert(desc);
             if addr != 0 {
-                user_write(addr, &(AF_UNIX as u16).to_le_bytes());
+                let ports = match &desc.kind {
+                    FdKind::SocketPair(entree, _) => entree.lock().ports_boucle,
+                    _ => None,
+                };
+                if let Some((source, _)) = ports {
+                    if len_addr == 0 || !write_sockaddr(addr, len_addr, BOUCLE, source) {
+                        return -errno::EFAULT;
+                    }
+                } else if ecrit_nom_unix(addr, len_addr, &[]) != 0 {
+                    return -errno::EFAULT;
+                }
             }
-            if len_addr != 0 {
-                user_write(len_addr, &2u32.to_le_bytes());
-            }
-            return nouveau as i64;
+            return task::current_process().files.lock().insert(desc) as i64;
         }
         if state.lock().nonblocking || fd_non_bloquant(fd) {
             return -errno::EAGAIN;
@@ -1589,7 +1644,7 @@ pub fn socket_readable(state: &Arc<SpinLock<SocketState>>) -> bool {
     match kind {
         SocketKind::Tcp => {
             let mut borrowed = state.lock();
-            if let Some(ecoute) = borrowed.unix_ecoute.as_ref() {
+            if let Some(ecoute) = borrowed.ecoute_locale.as_ref() {
                 return !ecoute.lock().attente.is_empty();
             }
             match borrowed.conn.as_mut() {
