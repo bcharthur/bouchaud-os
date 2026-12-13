@@ -549,6 +549,8 @@ fn arg_pid(valeur: u64) -> i64 {
 fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
     use nr::*;
     match number {
+        #[cfg(volume_rr_rust)]
+        0x424f01 => crate::gui::connexion::demande(args[0], args[1] as usize),
         // --- Entrees / sorties ---
         READ => file::sys_read(args[0] as i32, args[1], args[2] as usize),
         WRITE => file::sys_write(args[0] as i32, args[1], args[2] as usize),

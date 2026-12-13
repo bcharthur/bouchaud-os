@@ -222,8 +222,13 @@ impl Client {
                 path.insert_str(5, "/usr/lib/rust/bin:");
             }
         }
+        let connexion = chemin == CHEMIN_NAVIGATEUR &&
+            env_sup.iter().any(|e| e.starts_with("BOUCHAUD_M9_URL="));
+        if connexion {
+            base.retain(|e| !e.starts_with("BOUCHAUD_M9_URL="));
+        }
         base.extend(env_sup.iter().cloned());
-        if chemin == CHEMIN_NAVIGATEUR {
+        if chemin == CHEMIN_NAVIGATEUR && !connexion {
             applique_url_distante(&mut base);
         }
         if chemin == CHEMIN_NAVIGATEUR
@@ -249,6 +254,15 @@ impl Client {
             let gui = FileDesc::new(FdKind::SocketPair(canal_client.clone(), canal_wm.clone()));
             let (fd_surface, fd_gui) = {
                 let mut files = processus.files.lock();
+                // Le binaire Ladybird de référence imprime les URL complètes.
+                // Éviter la fuite des paramètres de connexion sur COM1.
+                if connexion {
+                    for fd in [1, 2] {
+                        if let Some(d) = files.get_mut(fd) {
+                            *d = FileDesc::new(FdKind::Null);
+                        }
+                    }
+                }
                 (files.insert(surface), files.insert(gui))
             };
             alloc::vec![

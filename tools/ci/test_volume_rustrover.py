@@ -12,7 +12,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "paquets"))
-from volume_rustrover import CACHE_PLUGINS, CARGO, JAVA, MODULES, OUTILS, REQUIS, construit, construit_rust
+from volume_rustrover import CACHE_PLUGINS, CARGO, CONNEXION, JAVA, MODULES, OUTILS, REQUIS, construit, construit_rust
 from run_rustrover_volume import verifie
 
 
@@ -101,6 +101,23 @@ class Volume(unittest.TestCase):
                     self.index()
                 for jar in jars:
                     jar.touch()
+
+    def test_connexions_sans_profils(self):
+        github = "opt/rustrover/plugins/vcs-github/lib/"
+        requis = [*OUTILS, *CONNEXION, github + "intellij.vcs.github.jar",
+                  "usr/lib/rust/bin/cargo", "usr/lib/rust/bin/rustc", CARGO + "config.toml"]
+        for chemin in [*requis, github + "profil.json", "usr/lib/claude-code/.credentials.json",
+                       "home/atelier/.codex/auth.json", "usr/bin/xdg-open-local", "root/.gitconfig"]:
+            f = self.stage / chemin
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(b"test")
+        p = self.stage.parent / "clients.index"
+        with contextlib.redirect_stdout(io.StringIO()):
+            construit_rust(self.stage, self.miroir, p, ipaddress.ip_address("127.0.0.1"), 8765)
+        blocs = verifie(p.read_bytes(), self.miroir)
+        archive = b"".join(gzip.decompress(p.read_bytes()) for p in blocs.values())
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            self.assertEqual(sorted(requis), sorted(tar.getnames()))
 
     def test_complement_rust(self):
         requis = [*OUTILS, "usr/lib/rust/bin/cargo", "usr/lib/rust/bin/rustc", CARGO + "config.toml"]

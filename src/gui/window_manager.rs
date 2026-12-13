@@ -1655,6 +1655,30 @@ fn boucle() {
                 services_initialises = true;
             }
         }
+        #[cfg(volume_rr_rust)]
+        if let Some((nom, url)) = crate::gui::connexion::prend() {
+            // Le navigateur du bureau garde sa supervision et sa session.
+            // Chaque connexion a sa propre fenêtre et son propre arbre.
+            let comptes = wins.iter().filter(|w| matches!(&w.app, App::Application { client }
+                if client.image == client::CHEMIN_NAVIGATEUR)).count();
+            let titre = alloc::format!("{} · Ladybird", nom);
+            let env = [alloc::format!("BOUCHAUD_M9_URL={}", url),
+                String::from("BOUCHAUD_LADYBIRD_EPHEMERAL=1"),
+                String::from("BOUCHAUD_DISABLE_DISK_CACHE=1"),
+                String::from("BOUCHAUD_DISABLE_SQL=1")];
+            if comptes < 3 && lance_application_zone_env(&mut wins, home, &mut degats,
+                client::CHEMIN_NAVIGATEUR, &titre, (NAV_LARGEUR, NAV_HAUTEUR), &env) {
+                if let Some(w) = wins.last_mut() {
+                    w.x += (comptes as i32 - 1) * 128;
+                    w.y += comptes as i32 * 60;
+                    clamp_win(w);
+                }
+                degats.tout();
+                sale = true;
+            } else {
+                crate::serial_println!("CONNEXION_REFUSEE fournisseur={}", nom);
+            }
+        }
         let commande_lue = crate::gui::services::prend_commande();
         let vue = match commande_lue {
             0 => crate::gui::demarrage_navigateur::Commande::Aucune,
@@ -1834,6 +1858,8 @@ fn boucle() {
                     let env = [
                         #[cfg(volume_rr_rust)]
                         String::from("CARGO_HOME=/usr/lib/rust/cargo-home"),
+                        #[cfg(volume_rr_rust)]
+                        String::from("BROWSER=/usr/bin/xdg-open"),
                         #[cfg(volume_rr_rust)]
                         String::from("CARGO_PROFILE_DEV_DEBUG=0"),
                         #[cfg(volume_rr_rust)]

@@ -84,6 +84,9 @@ def construit(stage, miroir, index, ip, port):
 OUTILS = {"usr/bin/ld", "usr/lib/libbfd-2.42.so", "usr/lib/libctf.so.0",
           "usr/lib/libsframe.so.1", "usr/lib/libjansson.so.4", "usr/lib/libgcc_s.so"}
 CARGO = "usr/lib/rust/cargo-home/"
+CONNEXION = {"usr/bin/xdg-open", "usr/bin/claude", "usr/lib/node/bin/node",
+             "usr/lib/claude-code/cli.js", "usr/lib/claude-code/package.json",
+             "usr/lib/claude-code/LICENSE.md"}
 
 
 def construit_rust(stage, miroir, index, ip, port):
@@ -96,7 +99,8 @@ def construit_rust(stage, miroir, index, ip, port):
     def selection(nom):
         if nom.startswith(CARGO):
             return nom == CARGO + "config.toml" or nom.startswith(CARGO + "registry/")
-        return nom in OUTILS or nom.startswith("usr/lib/rust/")
+        return (nom in OUTILS or nom in CONNEXION or nom.startswith("usr/lib/rust/")
+                or nom.startswith("opt/rustrover/plugins/vcs-github/lib/") and nom.endswith(".jar"))
 
     archive(stage, miroir, index, ip, port, 1 << 30, selection)
 
