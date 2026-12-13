@@ -273,3 +273,74 @@ uniquement à ce dépôt vérifié.
 - Avertissements de l’IDE concernant le serveur HTTP interne, le suivi
   des modifications externes et le JRE Alpine. Cargo et rustc ne sont
   pas disponibles dans ce volume. Clone et configuration vivent en RAM.
+
+## Compiler Bouchaud OS dans Bouchaud OS
+
+**QEMU/KVM** · Un premier programme Cargo a exécuté dans l'invité les
+transitions A → candidat B → retour A du vrai module `system/update-core`.
+Puis construction du noyau complet avec `cargo build --offline --locked -j2`.
+Aucune dépendance précompilée du projet ni cache de build hôte dans l'image.
+
+- `61198463` ajoute utimensat et futimens. L'extraction du premier fichier
+  de la crate aead échouait avec ENOSYS. Le test utimens-probe couvre aussi
+  les nanosecondes, une date invalide et UTIME_OMIT. La politique est celle du
+  propriétaire et de l'administration des métadonnées. Le RAMFS ne met pas
+  automatiquement atime à jour à chaque lecture. Le format persistant n'a
+  pas changé.
+- La nightly musl du 1er juin 2026 contient un rust-lld ET_EXEC lié à
+  0x400000, hors de l'espace utilisateur. Le banc utilise GNU ld PIE Alpine.
+  Les outils compilés pour l'hôte Cargo et le noyau ont des options de lien
+  distinctes. Les macros procédurales paste et rustversion chargeaient une
+  seconde libc statique dans rustc, avec la même instruction fautive de
+  libc.a dans les deux processus. Le script de lien libc.so sélectionne
+  musl dynamique pour ces objets partagés. La construction reprend sans
+  désactiver les macros ni les optimisations de la cible.
+- Premier essai abouti dans `target/physique/os16/test-u8MY`. ELF de SHA-256
+  `9e3bcc3944ee30cd9dc8529bfcc5930ba23268547952e3ef94edf0bb89e2a327`
+  retrouvé après extinction dans le disque virtuel. Assemblage du chargeur
+  BIOS sur le PC, second démarrage sous KVM et UTIMENS_CARGO_OK. Cette
+  première archive était sans tampon Git. Ne pas l'utiliser comme candidate.
+
+### Rejouer depuis un commit
+
+Le PC doit disposer de la nightly épinglée, de rust-src, des outils LLVM et
+du cache public Cargo du build. Les quatre archives officielles musl `rustc`,
+`cargo`, `rust-std` et `rust-src` sont nommées `<composant>.tar.xz` dans
+`nightly`. Le script indique l'URL en cas d'absence et contrôle chaque
+SHA-256 sur le manifeste de rustup installé. Le stage graphique fournit
+BusyBox, libgcc_s, zlib et zstd. Le chargeur musl vient du système cible.
+Utiliser deux répertoires de résultat neufs, hors de /tmp sur ce poste.
+
+```bash
+d=$PWD/target/physique
+export TMPDIR="$d"
+env -u BO_RR_INDEX cargo bootimage
+boot=$PWD/target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin
+python3 tools/ci/rustrover/noyau.py "$boot" "$d/dev16" "$d/chargeur" \
+    "$HOME/.local/share/bouchaud-lab/runtimes/stage-tout2" "$d/nightly" "$d/compilation"
+tools/ci/rustrover/demarre_noyau.sh "$d/compilation" "$d/redemarrage"
+```
+
+Le noyau compilé est la cible BIOS de développement, optimisation du
+dépôt conservée, informations de débogage et compilation incrémentale
+désactivées pour tenir dans le RAMFS. Le PC prépare les sources du commit
+HEAD et l'image de données. Le premier invité compile et écrit l'ELF dans
+/persist. Le PC recoupe l'empreinte invitée avec le contenu du disque et
+assemble le chargeur vendored autour de cet ELF. Le second invité doit
+annoncer le commit attendu et exécuter la sonde sur un disque vierge.
+Aucune clé de signature et aucun disque physique ne sont exposés aux VM.
+
+**QEMU/KVM, 02 h 59** · Rejeu depuis les sources Git `61198463dfab`.
+Cargo termine en 3 min 09 s. ELF de 10 287 808 octets, même empreinte
+dans l'invité et sur le PC. Les sorties privées sont `target/physique/natif17`
+et `target/physique/demarrage17`. Le second démarrage identifie la révision
+et termine la sonde avec le statut 0.
+
+```text
+NOYAU_NATIF_KVM_OK 4950c0534897ff961c90672d81f559e1afa9eb9072bba6c581e5da20fcb5a002
+NOYAU_NATIF_BOOT_KVM_OK 61198463dfab 4950c0534897ff961c90672d81f559e1afa9eb9072bba6c581e5da20fcb5a002
+```
+
+**PHYSICAL** · Le Trigkey reste sur le slot B `da5cc71ebd80` avec le projet
+ouvert. Ce test n'installe aucune mise à jour et ne qualifie ni l'UEFI ni
+la publication GitHub depuis l'invité. La porte FULL reste inchangée.
