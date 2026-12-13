@@ -24,7 +24,7 @@
 //! d'ecoute reclamerait d'abord une reception en tache de fond. C'est signale
 //! par `ENOSYS` plutot que simule.
 
-use alloc::sync::Arc;
+use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use crate::kernel::sync::SpinLock;
 
@@ -94,19 +94,18 @@ pub struct SocketState {
 /// File d'attente d'un socket `AF_UNIX` en ecoute : les extremites serveur des
 /// connexions deja etablies par `connect` et pas encore prises par `accept`.
 pub struct EcouteUnix {
+    generation: u64,
     attente: alloc::collections::VecDeque<FileDesc>,
     cle: usize,
 }
 
-/// Ecouteurs `AF_UNIX` par nom. Une entree dont l'`Arc` n'est plus tenu que par
-/// ce registre appartient a un socket ferme : elle est ignoree puis remplacee.
-static ECOUTEURS_UNIX: SpinLock<Vec<(Vec<u8>, Arc<SpinLock<EcouteUnix>>)>> = SpinLock::new(Vec::new());
+/// Le registre ne doit garder en vie ni l'écouteur ni ses connexions en attente.
+static ECOUTEURS_UNIX: SpinLock<Vec<(Vec<u8>, Weak<SpinLock<EcouteUnix>>)>> = SpinLock::new(Vec::new());
 
 fn ecouteur_vivant(nom: &[u8]) -> Option<Arc<SpinLock<EcouteUnix>>> {
-    let registre = ECOUTEURS_UNIX.lock();
-    registre.iter()
-        .find(|(n, e)| n.as_slice() == nom && Arc::strong_count(e) > 1)
-        .map(|(_, e)| e.clone())
+    ECOUTEURS_UNIX.lock().iter()
+        .find(|(n, _)| n.as_slice() == nom)
+        .and_then(|(_, e)| e.upgrade())
 }
 
 /// Nom d'une `sockaddr_un`, ou `None` si l'adresse n'est pas `AF_UNIX`.
@@ -1514,32 +1513,52 @@ pub fn sys_listen(fd: i32, _backlog: i32) -> i64 {
         Some(n) => n,
         None => return -errno::ENOTSUP,
     };
+    use core::sync::atomic::{AtomicU64, Ordering};
+    static GENERATION: AtomicU64 = AtomicU64::new(1);
+    let mut socket = state.lock();
+    if socket.unix_ecoute.is_some() {
+        return 0;
+    }
     let ecoute = Arc::new(SpinLock::new(EcouteUnix {
+        generation: GENERATION.fetch_add(1, Ordering::Relaxed),
         attente: alloc::collections::VecDeque::new(),
         cle: crate::kernel::fd::cle_de(&state),
     }));
     {
         let mut registre = ECOUTEURS_UNIX.lock();
-        registre.retain(|(n, e)| !(n.as_slice() == nom.as_slice() && Arc::strong_count(e) <= 1));
-        registre.push((nom, ecoute.clone()));
+        registre.retain(|(_, e)| e.strong_count() != 0);
+        if registre.iter().any(|(n, _)| *n == nom) {
+            return -errno::EADDRINUSE;
+        }
+        registre.push((nom, Arc::downgrade(&ecoute)));
     }
-    state.lock().unix_ecoute = Some(ecoute);
+    socket.unix_ecoute = Some(ecoute);
     0
 }
 
 /// `accept` / `accept4` sur un socket `AF_UNIX` en ecoute.
 pub fn sys_accept(fd: i32, addr: u64, len_addr: u64, flags: u32) -> i64 {
-    let state = match socket_of(fd) {
-        Ok(s) => s,
-        Err(code) => return code,
-    };
-    let ecoute = match state.lock().unix_ecoute.clone() {
-        Some(e) => e,
-        None => return -errno::EINVAL,
-    };
+    // Un exit_group peut abandonner la pile du fil endormi. Aucune
+    // référence forte au socket ne doit traverser cette attente. Refuser
+    // aussi un autre écouteur qui aurait repris le même numéro de fd.
+    let mut generation = None;
     loop {
         let ticket = crate::kernel::fd::readiness_ticket();
-        let pris = ecoute.lock().attente.pop_front();
+        let state = match socket_of(fd) {
+            Ok(s) => s,
+            Err(code) => return code,
+        };
+        let ecoute = match state.lock().unix_ecoute.clone() {
+            Some(e) => e,
+            None => return -errno::EINVAL,
+        };
+        let pris = {
+            let mut e = ecoute.lock();
+            if *generation.get_or_insert(e.generation) != e.generation {
+                return -errno::EBADF;
+            }
+            e.attente.pop_front()
+        };
         if let Some(mut desc) = pris {
             desc.cloexec = flags & SOCK_CLOEXEC != 0;
             if flags & SOCK_NONBLOCK != 0 {
@@ -1557,6 +1576,8 @@ pub fn sys_accept(fd: i32, addr: u64, len_addr: u64, flags: u32) -> i64 {
         if state.lock().nonblocking || fd_non_bloquant(fd) {
             return -errno::EAGAIN;
         }
+        drop(ecoute);
+        drop(state);
         let echeance = crate::kernel::timer::monotonic_ns().saturating_add(20_000_000);
         crate::kernel::fd::wait_readiness(ticket, Some(echeance));
     }

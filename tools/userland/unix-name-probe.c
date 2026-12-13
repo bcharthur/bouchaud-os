@@ -1,6 +1,9 @@
 /* Le verrou de repertoire de RustRover relit le nom local juste apres bind.
  * Comparer les octets et la longueur, y compris si le tampon est tronque. */
 #include <assert.h>
+#include <errno.h>
+#include <pthread.h>
+#include <sys/wait.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -24,6 +27,40 @@ static void verifie(int fd, const struct sockaddr_un *attendu, socklen_t taille)
     }
 }
 
+static void *attend(void *arg)
+{
+    accept(*(int *)arg, NULL, NULL);
+    _exit(3);
+}
+
+/* Le processus disparaît pendant que son second fil attend dans accept.
+ * Le nom abstrait doit redevenir disponible dès le dernier close. */
+static void relance(void)
+{
+    struct sockaddr_un a = {.sun_family = AF_UNIX};
+    int n = snprintf(a.sun_path + 1, sizeof a.sun_path - 1, "rr-%ld", (long)getpid());
+    socklen_t len = offsetof(struct sockaddr_un, sun_path) + n + 1;
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    assert(fd >= 0 && !bind(fd, (struct sockaddr *)&a, len) && !listen(fd, 1));
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (!pid) {
+        pthread_t fil;
+        assert(!pthread_create(&fil, NULL, attend, &fd));
+        usleep(100000);
+        _exit(0);
+    }
+    int autre = socket(AF_UNIX, SOCK_STREAM, 0);
+    assert(autre >= 0);
+    assert(bind(autre, (struct sockaddr *)&a, len) == -1 && errno == EADDRINUSE);
+    close(fd);
+    int st;
+    assert(waitpid(pid, &st, 0) == pid && WIFEXITED(st) && !WEXITSTATUS(st));
+    assert(!bind(autre, (struct sockaddr *)&a, len));
+    close(autre);
+    puts("UNIX_RELANCE_OK");
+}
+
 int main(void)
 {
     struct sockaddr_un a = {.sun_family = AF_UNIX};
@@ -42,5 +79,6 @@ int main(void)
         if (!abstrait) unlink(a.sun_path);
     }
     puts("UNIX_GETSOCKNAME_OK");
+    relance();
     return 0;
 }
