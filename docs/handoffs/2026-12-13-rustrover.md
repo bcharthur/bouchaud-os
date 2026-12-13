@@ -193,3 +193,83 @@ Pour la construction physique, vérifier aussi les deux points suivants.
   archive musl, le script d’assemblage peut omettre le gestionnaire.
 - Utiliser un `TMPDIR` privé hors dépôt sur le disque du PC avec plusieurs
   Gio libres. Le tmpfs /tmp partagé ne dispose pas toujours de cette place.
+
+## Trigkey sur le slot B et test du shell
+
+**PHYSICAL** · Slot B sur `da5cc71ebd80`, séquence 1797123769, démarrage
+`12730269117243991104`, santé confirmée, hors récupération. Le run
+`20261213-020249-da5cc71ebd80` a rendu `CANDIDAT_SAIN` et
+`QUALIFIE_PHYSIQUE` (9/9, 120 s). Le laboratoire a enregistré ce commit
+comme dernier sain. Le slot A précédent reste disponible. Les deux premières
+constructions de ce commit ont été abandonnées avant déploiement, l’une
+sans libz.a pour bopkg et l’autre faute d’espace dans le tmpfs. Dans l’image
+publiée, contrôle de l’index rr6 dans le noyau et de la présence de bopkg,
+logiciels-gui, xbridge, musl et du certificat racine collectif dans le ramdisk
+recherché octet pour octet dans system-slot.img.
+
+**HOST et QEMU/KVM** · Pour isoler le crash, deux passes en huit fils sur
+469 JAR du répertoire lib, 162 912 entrées vérifiées par CRC par passe.
+Les quatre passes de lecture par projection mémoire et lecture directe ont
+concordé. Aucun de ces essais ne reproduit le code 139 de Java. Les scripts
+expérimentaux restent avec les mesures locales dans `target/physique`
+(`archives15.sh`, `projection15.sh`, `rendu15.sh`).
+
+**QEMU/KVM** · Le test Swing sous Xvfb (12 familles de polices, 2 000
+rendus, dix dialogues, deux lectures des archives) a révélé une autre
+panne. Java puis Xvfb se terminaient avec le code 0 mais le shell restait
+bloqué sur `wait` jusqu’à expiration à 210 s. Avec le noyau initial,
+`sigsuspend-shell-probe.c` passe sur HOST puis échoue en invité dès le
+premier tour, zéro signal reçu. `sigsuspend` rendait le masque initial
+avant de livrer SIGCHLD. Le shell rebloquait ainsi le signal attendu.
+
+`66cb2b61` garde le masque temporaire jusqu’à la livraison et place le
+masque initial dans la trame restaurée par sigreturn. Le choix et le retrait
+du signal se font sous le même verrou. Avec le même disque de test, Java,
+Xvfb et le shell terminent tous à 0 en 23,4 s (`rendu-olGPQX/apres.log`).
+Les sondes SIGMASQUE_FIL, SIGCHLD_MULTIFIL, CONTEXTE_SIGNAL, CONTEXTE_SIGILL
+et SIGSUSPEND_SHELL passent avec et sans l’index RR. Le banc
+`bancpty-021837` valide aussi SHELL_JOB_OK et le parcours Git/Codex.
+Ce correctif de signaux est postérieur au slot B et reste à qualifier sur
+matériel. La faute de musl après le contrat reste distincte.
+
+## Premier projet ouvert et premier Codex dans le terminal de RustRover
+
+**PHYSICAL** · Le démarrage sur B a franchi le contrat JetBrains 2.0 avec
+autorisation explicite. Statistiques facultatives refusées. Le premier clic
+de ce démarrage à 02 h 11 dans Logiciels a entraîné le chargement de 251
+blocs. À 02 h 23, la JVM de l’IDE était lancée. Dans le Terminal Bouchaud,
+le banc pty4j a réellement cloné le dépôt par HTTPS et exercé Codex jusqu’à
+`PTYJ_FIN 0`. Git a confirmé `45c8d2c6` et un état propre. Le clone
+initialement nommé `projet` a été renommé `/home/atelier/bouchaud-os`
+pour l’ouverture depuis le bouton Open. La confiance a été accordée
+uniquement à ce dépôt vérifié.
+
+- L’IDE échouait à créer `PerformancePluginInitProjectActivity`.
+  La capture `erreur15.png` montre ClassNotFoundException. Le sous-ensemble
+  de plugins omettait performanceTesting, pourtant déclaré dans les
+  métadonnées de la distribution. Après fermeture, création de
+  `/.config/JetBrains/RustRover2026.3/disabled_plugins.txt` contenant
+  `com.jetbrains.performancePlugin` dans le profil neuf de cette session.
+- La JVM a ensuite reproduit le code 139 à `0x400040050db9` à 02 h 31
+  (PID 68, TID 609). Le relevé `diag-1213-023137` contient cette fois
+  les offsets de fichier libjvm.so `5fe88f 686998 687bf5 60e6d1 1060051
+  f83b1f ba5a0a c01d9b c01cb0`. Build ID
+  `65c4ccb83fa40018f88badfa9647bd6e5cb9bebd`. Les symboles de débogage
+  sont absents. Ne pas déduire le nom des méthodes du seul symbole
+  dynamique le plus proche.
+- Le Terminal de Bouchaud permet de lancer la session avec
+  `export JAVA_TOOL_OPTIONS=-XX:TieredStopAtLevel=1` puis `rustrover`.
+  Contournement temporaire de session. Le niveau fautif et la première
+  écriture invalide ne sont pas démontrés.
+- À 02 h 34, ouverture du clone et sélection du Cargo.toml racine.
+  L’arbre Project reste sur Loading. Ctrl+Maj+N et le chemin absolu
+  `/home/atelier/bouchaud-os/src/main.rs` permettent d’ouvrir le fichier
+  Rust dans l’éditeur. Le terminal intégré a affiché le bon répertoire,
+  confirmé le SHA avec Git et lancé `/usr/bin/codex`. Flèches bas et haut
+  sur le vrai menu puis Ctrl+C et retour au shell. Aucune authentification
+  ni requête au modèle. Utiliser `git --no-pager log -1 --oneline` car less
+  manque. Les captures BRDP privées `ide-codex15.png`, `ide-codex-bas15.png`
+  et `projet-ide15.png` montrent ces étapes.
+- Avertissements de l’IDE concernant le serveur HTTP interne, le suivi
+  des modifications externes et le JRE Alpine. Cargo et rustc ne sont
+  pas disponibles dans ce volume. Clone et configuration vivent en RAM.
