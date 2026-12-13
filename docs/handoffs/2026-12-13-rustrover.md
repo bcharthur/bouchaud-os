@@ -426,3 +426,39 @@ Le redémarrage avec le chargeur assemblé sur le PC a confirmé ce commit
 et les deux sondes. Voir natif20 et demarrage20 sous target/physique.
 Les sources du premier noyau constructeur incluaient les modifications
 locales ensuite commitées dans 0c629be7.
+
+## IDE et compilateur dans la même image de laboratoire
+
+`700c04ed71c6` ajoute un deuxième index facultatif BO_RR_RUST_INDEX,
+lié comme BO_RR_INDEX à la construction du noyau. Aucun secret du HOME
+du PC n'est nécessaire. Conserver les deux index, le logo et les blocs
+hors Git. L'index de la chaîne Rust ne se substitue pas à celui de l'IDE.
+Les deux archives sont vérifiées avant montage. Le volume est en RAM et
+le cache Cargo est alimenté par les archives dont les sommes ont été
+vérifiées pendant la préparation du banc. Le terminal reçoit CARGO_HOME,
+CARGO_PROFILE_DEV_DEBUG=0 et CARGO_INCREMENTAL=0.
+
+Reproduction avec le résultat de noyau.py dans natif20 et l'arborescence
+RustRover préparée avec --jit-c1 dans dev19. Garder rr19.index et ses blocs
+dans le même jeu de données. Le banc local utilise 127.0.0.1. Pour le LAB,
+générer les deux index avec l'adresse du miroir du laboratoire.
+
+```sh
+d="$PWD/target/physique"
+tools/ci/rustrover/prepare_rust.sh "$d/natif20" "$d/rust21"
+python3 tools/paquets/volume_rustrover.py "$d/rust21" "$d/rr-gz16" "$d/rust21.index" 127.0.0.1 --rust
+python3 tools/ci/run_rustrover_volume.py "$d/chargeur" "$d/rr19.index" "$d/rr-gz16" "$d/gui21" \
+    --logiciels "$d/dev19/opt/rustrover/bin/rustrover.png" \
+    --atelier "$d/natif20" --rust-index "$d/rust21.index" --interactif
+```
+
+**HOST** · Les neuf tests de test_volume_rustrover.py passent.
+
+**QEMU/KVM** · 256 blocs pour l'IDE, 83 pour les outils (693 555 200
+octets). La corruption du premier bloc Rust a déclenché le refus SHA
+avant montage dans alter21b. En positif, 5 776 fichiers montés dans gui21.
+Le terminal de RustRover a exécuté le programme de test avec
+`cargo run --offline` en 2,76 s, sortie ATELIER_AB_OK, code 0.
+La synchronisation automatique dans Build rencontre une erreur de format
+d'exécutable sur intellij-rust-native-helper. Le terminal utilise Cargo
+directement. Cette preuve ne qualifie ni la synchronisation ni FULL.
