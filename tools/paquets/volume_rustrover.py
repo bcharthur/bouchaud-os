@@ -5,6 +5,7 @@ import concurrent.futures
 import gzip
 import hashlib
 import ipaddress
+import json
 from pathlib import Path
 import struct
 import tarfile
@@ -21,6 +22,46 @@ FICHIERS = {"bin/sh", "bin/busybox", "usr/bin/Xvfb",
 JAVA = "usr/lib/jvm/java-25-openjdk/"
 
 
+CACHE_PLUGINS = "opt/rustrover/plugins/plugin-classpath.txt"
+REQUIS = {"com.intellij.modules.jcef", "com.intellij.nativeDebug", "Git4Idea",
+          "org.jetbrains.plugins.terminal", "com.jetbrains.rust", "com.intellij.rustrover.customization"}
+# product-info ne liste pas les modules secondaires du descripteur.
+# Sans ui.jcef, WhatsNew empêche le chargement de RustRover Customization.
+MODULES = ("jcef-plugin/lib/modules/intellij.platform.ui.jcef.jar",
+           "jcef-plugin/lib/modules/intellij.libraries.jcef.jar",
+           "intellij-rust/lib/modules/intellij.rustrover.core.jar",
+           "terminal/lib/modules/intellij.terminal.backend.jar")
+
+
+def cache_plugins_valide(stage):
+    """Le cache JetBrains décrit la distribution entière, y compris les JAR retirés."""
+    ide = stage / "opt/rustrover"
+    produit = json.loads((ide / "product-info.json").read_text())
+    presents = set()
+    absent = False
+    for plugin in produit["layout"]:
+        if plugin["kind"] != "plugin":
+            continue
+        nom = plugin["name"]
+        chemins = plugin["classPath"]
+        if not chemins or any(Path(c).is_absolute() or ".." in Path(c).parts for c in chemins):
+            raise ValueError(f"classpath invalide pour {nom}")
+        nombre = sum((ide / c).is_file() for c in chemins)
+        if nombre == len(chemins):
+            presents.add(nom)
+        elif nombre:
+            raise ValueError(f"plugin incomplet {nom}")
+        else:
+            absent = True
+    manquants = REQUIS - presents
+    if manquants:
+        raise ValueError(f"plugins requis absents {sorted(manquants)}")
+    for chemin in MODULES:
+        if not (ide / "plugins" / chemin).is_file():
+            raise ValueError(f"module requis absent {chemin}")
+    return not absent
+
+
 def construit(stage, miroir, index, ip, port):
     if not 0 < port <= 65535:
         raise ValueError("port invalide")
@@ -29,6 +70,7 @@ def construit(stage, miroir, index, ip, port):
                    "opt/rustrover/product-info.json"):
         if not (stage / chemin).is_file():
             raise ValueError("fichier absent " + chemin)
+    garder_cache = cache_plugins_valide(stage)
     miroir.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryFile(dir=index.parent) as tmp:
         with tarfile.open(fileobj=tmp, mode="w", format=tarfile.USTAR_FORMAT) as tar:
@@ -36,6 +78,10 @@ def construit(stage, miroir, index, ip, port):
                 nom = src.relative_to(stage).as_posix()
                 if src.is_symlink():
                     raise ValueError("matérialiser le lien " + nom)
+                # Pas de modification des préférences du poste. L'IDE doit
+                # découvrir uniquement les plugins réellement livrés.
+                if nom == CACHE_PLUGINS and not garder_cache:
+                    continue
                 if not (nom.startswith(PREFIXES) or nom in FICHIERS):
                     continue
                 if not src.is_file():

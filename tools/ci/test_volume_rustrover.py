@@ -3,6 +3,7 @@ import contextlib
 import gzip
 import io
 import ipaddress
+import json
 from pathlib import Path
 import struct
 import sys
@@ -11,7 +12,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "paquets"))
-from volume_rustrover import construit, JAVA
+from volume_rustrover import CACHE_PLUGINS, JAVA, MODULES, REQUIS, construit
 from run_rustrover_volume import verifie
 
 
@@ -31,6 +32,21 @@ class Volume(unittest.TestCase):
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_bytes(b"test")
 
+        self.ide = self.stage / "opt/rustrover"
+        (self.stage / CACHE_PLUGINS).parent.mkdir()
+        (self.stage / CACHE_PLUGINS).write_bytes(b"cache")
+        for chemin in MODULES:
+            module = self.ide / "plugins" / chemin
+            module.parent.mkdir(parents=True, exist_ok=True)
+            module.touch()
+        layout = []
+        for nom in sorted(REQUIS | {"com.jetbrains.performancePlugin"}):
+            chemins = [f"plugins/{nom}-{i}.jar" for i in range(2)]
+            for chemin in chemins:
+                (self.ide / chemin).touch()
+            layout.append(dict(kind="plugin", name=nom, classPath=chemins))
+        (self.ide / "product-info.json").write_text(json.dumps(dict(layout=layout)))
+
     def index(self, nom="index"):
         p = self.stage.parent / nom
         with contextlib.redirect_stdout(io.StringIO()):
@@ -48,11 +64,43 @@ class Volume(unittest.TestCase):
         self.assertEqual(len(archive), struct.unpack(">I", index[6:10])[0])
         with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
             self.assertIn("opt/rustrover/test", tar.getnames())
+            self.assertIn(CACHE_PLUGINS, tar.getnames())
             for requis in ("usr/bin/git", "usr/bin/codex", "usr/libexec/git-core/git-remote-https"):
                 self.assertIn(requis, tar.getnames())
             for interdit in ("usr/bin/git-faux", "usr/libexec/git-core/git-extra", "autorun", "persist/prive", "bin/xbridge",
                              "lib/ld-musl-x86_64.so.1", "lib/libc.musl-x86_64.so.1"):
                 self.assertNotIn(interdit, tar.getnames())
+
+    def test_cache_distribution_reduite(self):
+        for jar in self.ide.glob("plugins/com.jetbrains.performancePlugin-*.jar"):
+            jar.unlink()
+        archives = verifie(self.index(), self.miroir)
+        archive = b"".join(gzip.decompress(p.read_bytes()) for p in archives.values())
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            self.assertNotIn(CACHE_PLUGINS, tar.getnames())
+            self.assertIn("opt/rustrover/plugins/com.jetbrains.rust-0.jar", tar.getnames())
+        self.assertEqual((self.stage / CACHE_PLUGINS).read_bytes(), b"cache")
+
+    def test_module_indirect(self):
+        (self.ide / "plugins/jcef-plugin/lib/modules/intellij.platform.ui.jcef.jar").unlink()
+        with self.assertRaisesRegex(ValueError, "ui.jcef"):
+            self.index()
+
+    def test_plugin_partiel(self):
+        (self.ide / "plugins/com.jetbrains.performancePlugin-0.jar").unlink()
+        with self.assertRaisesRegex(ValueError, "incomplet"):
+            self.index()
+
+    def test_plugins_obligatoires(self):
+        for nom in ("org.jetbrains.plugins.terminal", "com.intellij.modules.jcef", "com.intellij.nativeDebug"):
+            with self.subTest(nom=nom):
+                jars = list(self.ide.glob(f"plugins/{nom}-*.jar"))
+                for jar in jars:
+                    jar.unlink()
+                with self.assertRaisesRegex(ValueError, nom):
+                    self.index()
+                for jar in jars:
+                    jar.touch()
 
     def test_corruption(self):
         index = self.index()

@@ -344,3 +344,66 @@ NOYAU_NATIF_BOOT_KVM_OK 61198463dfab 4950c0534897ff961c90672d81f559e1afa9eb9072b
 **PHYSICAL** · Le Trigkey reste sur le slot B `da5cc71ebd80` avec le projet
 ouvert. Ce test n'installe aucune mise à jour et ne qualifie ni l'UEFI ni
 la publication GitHub depuis l'invité. La porte FULL reste inchangée.
+
+## Arborescence et terminal de RustRover
+
+**PHYSICAL** · Le journal du profil temporaire contient des
+ClassNotFoundException pour les plugins de bases de données, JavaScript,
+débogage et d'autres modules retirés. À 03 h 04, le shell et le fichier
+Rust restent accessibles. Project indique encore Loading. Les fichiers de
+diagnostic temporaires créés dans /tmp ont été retirés. La configuration
+du profil n'a pas été modifiée pendant ce diagnostic.
+
+**HOST** · Le générateur contrôle les JAR déclarés et les modules requis.
+Quand le stage omet un plugin, le cache plugin-classpath.txt de la distribution
+complète est exclu de l'archive. Les préférences du poste et l'original de
+JetBrains restent inchangés. Le paramètre explicite `--jit-c1` limite le JIT
+pour le processus de l'IDE uniquement et demeure un contournement de LAB.
+
+**QEMU/KVM** · La première suppression du cache a révélé l'absence de
+nativeDebug, requis par le plugin Rust. Après son ajout, la trace de
+RustRover Customization remontait à WhatsNew puis à intellij.platform.ui.jcef.
+L'assemblage suivant rétablit les JAR Java de JCEF, avec le navigateur
+Chromium embarqué désactivé sur le JRE Alpine. Il ouvre le projet, déplie
+src et détecte /usr/lib/rust/bin/cargo. Le profil KVM neuf n'a pas eu
+besoin de disabled_plugins.txt. Le runtime Alpine, le serveur HTTP intégré,
+le suivi de fichiers et le module facultatif Debugger MCP Toolset soulèvent
+encore des avertissements. Le démarrage de l'IDE ne qualifie pas le débogueur.
+
+### Reproduire le volume graphique du banc
+
+Utiliser des chemins neufs dans un espace privé du PC. `dev14` est le
+stage du volume physique. `rr` doit correspondre à la même distribution
+Linux 2026.3.2. Conserver les anciens index et blocs signés.
+
+```bash
+d=$PWD/target/physique
+export TMPDIR="$d"
+rr=$HOME/.local/share/bouchaud-lab/runtimes/rustrover-dl/ex/RustRover-2026.3.2
+s=$d/stage-atelier
+cmp "$rr/product-info.json" "$d/dev14/opt/rustrover/product-info.json"
+mkdir "$s"
+cp -a "$d/dev14"/{usr,bin,opt,etc} "$s/"
+cp -rL "$rr/plugins/nativeDebug-plugin" "$s/opt/rustrover/plugins/"
+mkdir "$s/opt/rustrover/plugins/jcef-plugin"
+cp -rL "$rr/plugins/jcef-plugin/lib" "$s/opt/rustrover/plugins/jcef-plugin/"
+python3 tools/paquets/prepare_rustrover.py "$s" --jit-c1
+python3 tools/paquets/volume_rustrover.py "$s" "$d/blocs-atelier" "$d/atelier.index" 127.0.0.1
+python3 tools/ci/test_volume_rustrover.py
+python3 tools/ci/run_rustrover_volume.py "$d/chargeur" "$d/atelier.index" "$d/blocs-atelier" \
+    "$d/bureau-atelier" --logiciels "$s/opt/rustrover/bin/rustrover.png" \
+    --atelier "$d/compilation" --interactif
+```
+
+Le volume d'essai rr19 fait 2 139 453 440 octets, en 256 blocs. Le banc
+ajoute les outils, les sources et le cache Cargo au disque virtuel séparé.
+L'option interactive laisse le moniteur local mon.sock disponible après la
+capture. La navigation depuis Welcome et les confirmations restent manuelles.
+Ouvrir /home/atelier/bouchaud-os et son terminal. Le dossier voisin
+/home/atelier/projet exerce le module update-core avec `cargo run --offline`.
+
+Le premier essai depuis le terminal a compilé le programme puis le contrôle
+exec-world-writable a refusé le lancement du binaire en 0777. Le noyau
+retournait toujours 022 à umask sans l'appliquer à la création. `0c629be7`
+conserve le masque par processus, le copie au fork, l'applique à openat
+et mkdirat et teste son héritage. La règle d'exécution reste en place.

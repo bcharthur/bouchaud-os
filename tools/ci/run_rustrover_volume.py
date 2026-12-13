@@ -11,6 +11,7 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
+import shutil
 import socket
 import struct
 import subprocess
@@ -37,16 +38,53 @@ def verifie(index, miroir):
     return fichiers
 
 
+def ajoute_atelier(scen, compilation):
+    """Outils de noyau.py dans le hdb KVM, sans toucher au volume signé."""
+    invite = compilation / "invité"
+    for chemin in ("usr/bin/ld", "usr/lib/libbfd-2.42.so", "usr/lib/libctf.so.0",
+                   "usr/lib/libjansson.so.4", "usr/lib/libsframe.so.1", "usr/lib/libgcc_s.so"):
+        (scen / chemin).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(invite / chemin, scen / chemin)
+    shutil.copytree(invite / "usr/lib/rust", scen / "usr/lib/rust")
+    shutil.copytree(invite / "os", scen / "home/atelier/bouchaud-os")
+    shutil.copytree(invite / "cargo", scen / "cargo")
+    # Petit projet indépendant de la cible bare metal et des options
+    # build-std. Le code teste le retour A/B de la même révision.
+    projet = scen / "home/atelier/projet"
+    (projet / "src").mkdir(parents=True)
+    (projet / ".cargo").mkdir()
+    (projet / ".cargo/config.toml").write_text(
+        '[build]\nrustflags=["-C","linker=/usr/bin/ld","-C","linker-flavor=ld","-C","link-self-contained=yes"]\n')
+    (projet / "Cargo.toml").write_text(
+        '[package]\nname="atelier"\nversion="0.1.0"\nedition="2024"\n[dependencies]\n'
+        'bouchaud-update-core = { path = "../bouchaud-os/system/update-core" }\n[workspace]\n')
+    (projet / "src/main.rs").write_text("""use bouchaud_update_core::{Enregistrement, Slot};
+fn main() {
+    let a = Enregistrement::initial(Slot::A, [1; 32]);
+    let candidat = a.marque_candidat(Slot::B, [2; 32], [2; 32], 1).unwrap();
+    let (choix, apres) = candidat.choisit_boot();
+    assert_eq!(choix, Slot::B);
+    assert_eq!(apres.choisit_boot().0, Slot::A);
+    println!("ATELIER_AB_OK");
+}
+""")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for nom in ("stage", "index", "miroir", "sortie"):
         parser.add_argument(nom, type=Path)
+    parser.add_argument("--atelier", type=Path, help="Répertoire du banc noyau.py")
+    parser.add_argument("--interactif", action="store_true",
+                        help="Laisser la VM disponible sur mon.sock après la capture")
     parser.add_argument("--alterer", action="store_true")
     parser.add_argument("--logiciels", type=Path, metavar="PNG",
                         help="Ouvrir Logiciels et cliquer sur le logo fourni par le stage")
     parser.add_argument("--relancer", action="store_true",
                         help="Réduire, restaurer puis fermer et rouvrir depuis Logiciels")
     args = parser.parse_args()
+    if args.interactif and args.alterer:
+        parser.error("--interactif incompatible avec --alterer")
     if args.relancer and (not args.logiciels or args.alterer):
         parser.error("--relancer exige --logiciels sans --alterer")
     index = args.index.read_bytes()
@@ -90,6 +128,10 @@ def main():
                            cwd=ROOT, check=True, env=dict(os.environ, BO_RR_INDEX=str(local),
                                                         BO_RR_LOGO=str(args.logiciels.resolve())))
             depart = "export BO_ATELIER_OUVRE=12"
+        if args.atelier:
+            ajoute_atelier(scen, args.atelier)
+            depart = ("export PATH=/usr/lib/rust/bin:/usr/bin:/bin\nexport CARGO_HOME=/cargo\n"
+                      "export CARGO_INCREMENTAL=0\nexport CARGO_PROFILE_DEV_DEBUG=0\n" + depart)
         (scen / "autorun").write_text(f"console-async off\nifup\n{depart}\ndesktop\n")
         disque = out / "hdb.img"
         subprocess.run([ROOT / "tools/userland/mkdisk.sh", scen], check=True,
@@ -173,6 +215,9 @@ def main():
                                 continue
                             if args.relancer and (montages, clics, ponts, ferme) != (1, 3, 2, True):
                                 raise SystemExit("séquence de relance incomplète")
+                            if args.interactif:
+                                print("Session manuelle KVM", out / "mon.sock", flush=True)
+                                vm.wait()
                             return
                         time.sleep(0.5)
                 raise SystemExit("arrêt prématuré ou délai dépassé")
