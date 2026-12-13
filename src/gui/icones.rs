@@ -204,6 +204,7 @@ pub fn pour_kind(kind: usize) -> Option<usize> {
         crate::gui::window::KIND_SERVICES => Some(5),
         crate::gui::window::KIND_NOTES => Some(6),
         crate::gui::window::KIND_INSIGHTS => Some(7),
+        crate::gui::window::KIND_LOGICIELS => Some(12),
         3 => Some(8), // Moniteur
         crate::gui::window::KIND_JOURNAL => Some(9),
         _ => None,
@@ -223,6 +224,7 @@ pub fn pour_app(app: &crate::gui::window::App) -> Option<usize> {
         // le programme lance, pas par le titre que le client choisit.
         App::Application { client } => match client.image.as_str() {
             crate::gui::window_manager::CHEMIN_NOTES => 6,
+            crate::gui::window_manager::CHEMIN_LOGICIELS => 12,
             crate::gui::window_manager::CHEMIN_JOURNAL => 9,
             crate::gui::window_manager::CHEMIN_CALCULATRICE => 1,
             crate::gui::window_manager::CHEMIN_MONITEUR => 8,

@@ -1823,7 +1823,10 @@ fn boucle() {
                     degats.tout();
                 } else {
                     let (w, h) = window::zone_maximale();
-                    let env = [String::from("HOME=/tmp"), String::from("BO_XBRIDGE_CMD=/usr/lib/jvm/java-25-openjdk/bin/java -Xshare:off -Xmx1g -Djava.awt.headless=false -Dsun.java2d.opengl=false @/rustrover.args")];
+                    let env = [
+                        String::from("GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt"),
+                        String::from("BO_XBRIDGE_CMD=/usr/lib/jvm/java-25-openjdk/bin/java -Xshare:off -Xmx1g -Djava.awt.headless=false -Dsun.java2d.opengl=false @/rustrover.args"),
+                    ];
                     if lance_application_zone_env(&mut wins, home, &mut degats, CHEMIN_XBRIDGE,
                             "RustRover", (w.min(1280) as i32, h.min(900) as i32), &env) {
                         pont_rr = wins.last().and_then(|w| w.app.client()).map(|c| c.pid);
