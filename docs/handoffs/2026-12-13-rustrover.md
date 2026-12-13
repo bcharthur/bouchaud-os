@@ -11,7 +11,11 @@ Ne pas confondre la santé du démarrage avec la qualification de l’IDE.
   à `0x400040050db9` et les octets `f4ebcd0f1f4000f4e92dffffff662e0f`.
   La comparaison du chargeur du slot avec `objdump` situe le `hlt` à
   `0x50db9` dans la validation des métadonnées de musl. La pile contient
-  le retour à `0x511d0`. La première écriture fautive reste inconnue.
+  le retour à `0x511d0`. Dans le chargeur du slot, les deux chemins qui
+  aboutissent à ce même arrêt sont le dépassement de la borne supérieure
+  du bloc à `0x50d87` et une classe de taille inattendue à `0x50db7`.
+  La trace ne tranche pas entre les deux. La première écriture fautive reste
+  inconnue.
   Xbridge a constaté le signal 11 puis Xvfb a quitté. Aucune preuve
   n’attribue ce plantage à un niveau de compilation JIT.
 - **PHYSICAL** · À 01 h 09, la relance par BRDP a produit
@@ -96,7 +100,7 @@ env -u BO_RR_INDEX cargo bootimage
 tools/ci/rustrover/run.sh target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
   "$d/dev14" "$sha" "$d/rejeu-pty"
 python3 tools/ci/run_rustrover_volume.py "$d/chargeur" "$d/rr6.index" "$d/rr-gz6" \
-  "$d/rejeu-icone" --logiciels "$d/dev14/opt/rustrover/bin/rustrover.png"
+  "$d/rejeu-icone" --relancer --logiciels "$d/dev14/opt/rustrover/bin/rustrover.png"
 ```
 
 Pour un nouveau stage, lancer `tools/ci/rustrover/prepare.sh STAGE SHA` une
@@ -108,3 +112,63 @@ L’index `rr6.index` de 251 blocs couvre 2 100 695 040 octets et porte le SHA-2
 `fe1253e90470b88ae21339e2318b0a7a7425821dc46172d84a4683e4599737af`.
 Le build physique prend `BO_RR_INDEX` et `BO_RR_LOGO` absolus. Conserver les
 blocs des versions antérieures pour le retour arrière.
+
+## Deuxième OTA et essai de réouverture
+
+**PHYSICAL** · OTA signée de B vers A, `3293cefe7fcf`, séquence 1797121840,
+run `20261213-013039-3293cefe7fcf`. Le processus de déploiement sur le PC
+s’est interrompu après le redémarrage (143). La vérification BRDP a retrouvé
+le nouveau noyau sur A, démarrage `12730269134413830336`, santé confirmée,
+hors récupération. La qualification indépendante `20261213-013644-qualif`
+a rendu `QUALIFIE_PHYSIQUE` avec neuf contrôles réussis et 120 s de stabilité.
+Le pointeur `dernier_sain` du laboratoire référence toujours `1a1123ff991c`
+sur B. Aucun changement manuel des pointeurs. FULL non jouée.
+
+**QEMU/KVM** · `187fdffc` rejoue la réduction, la restauration, la fermeture
+et la réouverture avec `--relancer`. Dans `target/physique/preuve-014453`,
+un seul montage de 3 031 fichiers, trois clics et deux JVM (23 puis 28).
+Le banc vérifie les marqueurs série et laisse les images à contrôler.
+Les captures montrent le bouton Afficher après réduction et le contrat
+JetBrains après réouverture. Le contrat reste décoché. Le premier essai
+automatisé a manqué la fermeture. Un appui PS/2 de 250 ms permet de
+rejouer le parcours sur le bureau au repos sans changer les contrôles.
+
+**PHYSICAL** · Sur A, BRDP 1920 × 1080. Applications → Logiciels → clic
+sur le logo à (674, 128). Première demande à 01 h 39 min 53, dernière à
+01 h 51 min 25. Le contrat JetBrains 2.0 s’affiche à 01 h 51 min 33.
+Réduction, bouton Afficher, deuxième clic sur le logo, retour de la fenêtre.
+Après fermeture par le bouton rouge du cadre, la carte indique que
+l’environnement reste en mémoire. Un troisième clic à 01 h 57 min 35
+relance la JVM (PID 37). Même contrat sans erreur de verrou au contrôle
+à 01 h 58. Le fragment série `diag-1213-015801` contient ce dernier
+lancement et une sortie non nulle de jspawnhelper. BRDP compte trois sorties
+anormales depuis le démarrage et zéro mort de service. La fenêtre est restée
+sur le contrat. Le plantage observé après cette étape reste à reproduire.
+
+## Terminal graphique du LAB
+
+Sur `3293cefe`, le Terminal du bureau refuse un `exec` synchrone avant
+même le démarrage de Java. Le chemin texte décrit plus haut fonctionne dans
+l’autorun du banc BIOS. Sur UEFI, quitter le bureau immobilise le système.
+
+`da5cc71e` traite `exec /chemin arguments` dans le terminal graphique du
+profil avec volume RR et session root. Le processus démarre via
+`lance_detache` et les contrôles d’exécution existants. Entrée standard
+sur /dev/null, sorties vers un tube drainé par le bureau. La fermeture
+du Terminal termine l’arbre. Le journal de commande omet les arguments.
+Ce chemin non interactif sert à lancer la sonde, qui ouvre son propre
+pseudo-terminal interactif sous Java. Une fois le volume monté, agrandir le
+Terminal et, si /home/atelier est absent, saisir la première commande. Une
+fois le code 0 affiché, vérifier le dépôt avec la seconde.
+
+```text
+exec /bin/sh /usr/share/bouchaud/pty/test.sh
+exec /usr/bin/git -C /home/atelier/projet rev-parse HEAD
+```
+
+**QEMU/KVM** · `target/physique/guipty-6ZyG/git.png` montre les cinq
+marqueurs du scénario, `PTYJ_FIN 0` et le même SHA complet renvoyé par Git
+depuis le bureau. Les deux commandes sortent avec le code 0. Le premier
+essai `guipty-5tSk/erreurs.png` montre aussi la sortie d’erreur de Git,
+le code 1, le refus d’un fichier absent et le retour à l’invite.
+Les images BIOS avec et sans l’index RR compilent sur HOST.
