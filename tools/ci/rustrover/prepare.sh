@@ -18,3 +18,12 @@ exec /usr/lib/jvm/java-25-openjdk/bin/java -Xshare:off -Xmx1g \
  -Dpty4j.preferred.native.folder=$rr/plugins/pty4j-plugin/lib/pty4j --enable-native-access=ALL-UNNAMED \
  -cp $d:$cp:$rr/lib/util-8.jar:$rr/lib/util.jar:$rr/lib/intellij.libraries.jetbrains.annotations.jar PtyRR $sha
 FIN
+
+# Le volume ne matérialise pas les liens du paquet Git. Le transport local
+# lance git-receive-pack par son nom, même quand Git intègre cette commande.
+receveur="$s/usr/libexec/git-core/git-receive-pack"
+if [[ ! -e "$receveur" && ! -L "$receveur" ]]; then
+    mkdir -p "$(dirname "$receveur")"
+    printf '%s\n' '#!/bin/sh' 'exec /usr/bin/git receive-pack "$@"' > "$receveur"
+    chmod 755 "$receveur"
+fi

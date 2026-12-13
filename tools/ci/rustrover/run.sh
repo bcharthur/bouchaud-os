@@ -32,11 +32,26 @@ cat > "$s/job.sh" <<'JOB'
 pid=$!
 wait "$pid" && echo SHELL_JOB_OK
 JOB
+cat > "$s/push.sh" <<'PUSH'
+set -eu
+export PATH=/usr/bin:/bin
+git init -q --bare /temoin.git
+git init -q /editeur
+cd /editeur
+echo atelier > exemple
+git add exemple
+git -c user.name=Atelier -c user.email=atelier@example.invalid commit -q -m Essai
+git push -q /temoin.git HEAD:refs/heads/codex/test
+source=$(git rev-parse HEAD)
+cible=$(git -C /temoin.git rev-parse refs/heads/codex/test)
+test -n "$source" && test "$source" = "$cible" && echo GIT_PUSH_LOCAL_OK
+PUSH
 cat > "$s/autorun" <<'GUEST'
 console-async off
 /unix-name
 /sigsuspend
 /bin/sh /job.sh
+/bin/sh /push.sh
 /pty-probe
 ifup
 /bin/sh /usr/share/bouchaud/pty/test.sh
@@ -53,7 +68,7 @@ if [[ "$rc" != 33 ]] || grep -aEq 'KERNEL PANIC|panicked at|PROCESS_FAULT pid=|P
     exit 1
 fi
 for marque in UNIX_GETSOCKNAME_OK UNIX_RELANCE_OK SIGSUSPEND_SHELL_OK SHELL_JOB_OK \
-    PTY_INTERACTIF_OK PTYJ_SHELL_OK \
+    GIT_PUSH_LOCAL_OK PTY_INTERACTIF_OK PTYJ_SHELL_OK \
     "PTYJ_CLONE_OK $sha" PTYJ_CODEX_ACCUEIL PTYJ_CODEX_BAS PTYJ_CODEX_HAUT 'PTYJ_FIN 0'; do
     grep -aFq "$marque" "$log" || { echo "Absent : $marque ($log)" >&2; exit 1; }
     echo "$marque"

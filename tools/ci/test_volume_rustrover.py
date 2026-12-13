@@ -26,6 +26,7 @@ class Volume(unittest.TestCase):
                     JAVA + "lib/security/cacerts", JAVA + "lib/libawt_xawt.so",
                     "opt/rustrover/product-info.json", "autorun", "persist/prive",
                     "usr/bin/git", "usr/bin/codex", "usr/libexec/git-core/git-remote-https",
+                    "usr/libexec/git-core/git-receive-pack",
                     "usr/bin/git-faux", "usr/libexec/git-core/git-extra",
                     "bin/xbridge", "lib/ld-musl-x86_64.so.1", "lib/libc.musl-x86_64.so.1"):
             f = self.stage / nom
@@ -65,7 +66,8 @@ class Volume(unittest.TestCase):
         with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
             self.assertIn("opt/rustrover/test", tar.getnames())
             self.assertIn(CACHE_PLUGINS, tar.getnames())
-            for requis in ("usr/bin/git", "usr/bin/codex", "usr/libexec/git-core/git-remote-https"):
+            for requis in ("usr/bin/git", "usr/bin/codex", "usr/libexec/git-core/git-remote-https",
+                           "usr/libexec/git-core/git-receive-pack"):
                 self.assertIn(requis, tar.getnames())
             for interdit in ("usr/bin/git-faux", "usr/libexec/git-core/git-extra", "autorun", "persist/prive", "bin/xbridge",
                              "lib/ld-musl-x86_64.so.1", "lib/libc.musl-x86_64.so.1"):
