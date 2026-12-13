@@ -73,6 +73,10 @@ pub struct Node {
     /// creation, puis ecriture (fichier) ou ajout/retrait d'entree
     /// (repertoire). `stat` la rend telle quelle.
     pub mtime: u64,
+    pub mtime_ns: u32,
+    pub atime: u64,
+    pub atime_ns: u32,
+    pub ctime: u64,
 }
 
 impl Node {
@@ -88,6 +92,10 @@ impl Node {
             uid: 0,
             gid: 0,
             mtime: 0,
+            mtime_ns: 0,
+            atime: 0,
+            atime_ns: 0,
+            ctime: 0,
         }
     }
 
@@ -246,6 +254,8 @@ impl FileSystem {
         self.nodes[0].uid = 0;
         self.nodes[0].gid = 0;
         self.nodes[0].mtime = crate::kernel::abi::unix_time();
+        self.nodes[0].atime = self.nodes[0].mtime;
+        self.nodes[0].ctime = self.nodes[0].mtime;
         USED_NODES_RELAXED.store(1, Ordering::Relaxed);
 
         let home = self.mkdir_at(0, "home").unwrap_or(0);
@@ -313,6 +323,8 @@ impl FileSystem {
                 self.nodes[i] = Node::empty();
                 self.nodes[i].used = true;
                 self.nodes[i].mtime = crate::kernel::abi::unix_time();
+                self.nodes[i].atime = self.nodes[i].mtime;
+                self.nodes[i].ctime = self.nodes[i].mtime;
                 let old = USED_NODES_RELAXED.fetch_add(1, Ordering::Relaxed);
                 assert!(old < MAX_NODES, "ramfs: used-node accounting overflow");
                 return Some(i);
@@ -336,6 +348,8 @@ impl FileSystem {
     pub fn touche(&mut self, idx: usize) {
         if idx < MAX_NODES {
             self.nodes[idx].mtime = crate::kernel::abi::unix_time();
+            self.nodes[idx].mtime_ns = 0;
+            self.nodes[idx].ctime = self.nodes[idx].mtime;
             // BOUCHAUD_ECRITURE_DIFFEREE_V1 : toute modification sous
             // `/persist` passe par ici (ecritures, troncatures, creations dans
             // un dossier). L'ecriture differee la rendra durable.

@@ -31,6 +31,7 @@ const UNLINK: u64 = 87;
 const SYMLINK: u64 = 88;
 const CHMOD: u64 = 90;
 const FCHMOD: u64 = 91;
+const UTIMENSAT: u64 = 280;
 const CHOWN: u64 = 92;
 const FCHOWN: u64 = 93;
 const LCHOWN: u64 = 94;
@@ -437,6 +438,10 @@ pub fn gate(number: u64, args: [u64; 6], native: bool) -> GateDecision {
         ),
         CHOWN | LCHOWN => check_mutation(
             filesystem::AT_FDCWD, args[0], filesystem::Mutation::Chown, "fs-chown"
+        ),
+        UTIMENSAT if args[1] == 0 => check_fd_metadata(args[0] as i32, false, "fs-futimens"),
+        UTIMENSAT => check_mutation(
+            args[0] as i32, args[1], filesystem::Mutation::Chmod, "fs-utimensat"
         ),
         FCHMOD => check_fd_metadata(args[0] as i32, false, "fs-fchmod"),
         // BOUCHAUD_FCHOWN_SANS_EFFET_V1 : un `fchown` qui ne change rien est

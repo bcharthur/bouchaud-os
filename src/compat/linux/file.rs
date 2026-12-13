@@ -1813,7 +1813,12 @@ fn fill_stat(node: usize) -> [u8; 144] {
     } else {
         backing::disk_len(node).unwrap_or(entry.content.len()) as u64
     };
-    stat_bytes_date(node as u64, mode, entry.uid as u32, entry.gid as u32, size, entry.mtime)
+    let mut buffer = stat_bytes_date(node as u64, mode, entry.uid as u32, entry.gid as u32, size, entry.mtime);
+    buffer[72..80].copy_from_slice(&entry.atime.to_le_bytes());
+    buffer[80..84].copy_from_slice(&entry.atime_ns.to_le_bytes());
+    buffer[96..100].copy_from_slice(&entry.mtime_ns.to_le_bytes());
+    buffer[104..112].copy_from_slice(&entry.ctime.to_le_bytes());
+    buffer
 }
 
 /// Compose les 144 octets d'un `struct stat`.
@@ -1967,7 +1972,7 @@ pub fn sys_statx(dirfd: i32, path_addr: u64, _flags: u32, _mask: u32, out: u64) 
         resolve(&absolute(&path))
     };
 
-    let (mode, size, uid, gid, inode, date) = match node {
+    let (mode, size, uid, gid, inode, dates) = match node {
         Some(node) => {
             let fs = ramfs::fs();
             let entry = &fs.nodes[node];
@@ -1982,16 +1987,17 @@ pub fn sys_statx(dirfd: i32, path_addr: u64, _flags: u32, _mask: u32, out: u64) 
             } else {
                 backing::disk_len(node).unwrap_or(entry.content.len()) as u64
             };
-            (mode, size, entry.uid as u32, entry.gid as u32, node as u64, entry.mtime)
+            (mode, size, entry.uid as u32, entry.gid as u32, node as u64,
+                [(entry.atime, entry.atime_ns), (0, 0), (entry.ctime, 0), (entry.mtime, entry.mtime_ns)])
         }
         None if !path.is_empty() && device_for_path(&absolute(&path)).is_some() => {
             let maintenant = crate::kernel::abi::unix_time();
             match device_for_path(&absolute(&path)) {
                 Some(FdKind::Instantane(contenu)) => {
-                    (S_IFREG | 0o444, contenu.len() as u64, 0, 0, 1, maintenant)
+                    (S_IFREG | 0o444, contenu.len() as u64, 0, 0, 1, [(maintenant, 0); 4])
                 }
-                Some(FdKind::DossierMonte(_)) => (S_IFDIR | 0o555, 0, 0, 0, 1, maintenant),
-                _ => (S_IFCHR | 0o666, 0, 0, 0, 1, maintenant),
+                Some(FdKind::DossierMonte(_)) => (S_IFDIR | 0o555, 0, 0, 0, 1, [(maintenant, 0); 4]),
+                _ => (S_IFCHR | 0o666, 0, 0, 0, 1, [(maintenant, 0); 4]),
             }
         }
         None => return -errno::ENOENT,
@@ -2010,8 +2016,9 @@ pub fn sys_statx(dirfd: i32, path_addr: u64, _flags: u32, _mask: u32, out: u64) 
     buffer[48..56].copy_from_slice(&size.div_ceil(512).to_le_bytes());
     // stx_atime, stx_btime, stx_ctime, stx_mtime : { i64 tv_sec; u32 tv_nsec; i32 }.
     // Ils restaient a zero alors que le masque les annonce.
-    for offset in [64usize, 80, 96, 112] {
-        buffer[offset..offset + 8].copy_from_slice(&date.to_le_bytes());
+    for (offset, (sec, ns)) in [64usize, 80, 96, 112].into_iter().zip(dates) {
+        buffer[offset..offset + 8].copy_from_slice(&sec.to_le_bytes());
+        buffer[offset + 8..offset + 12].copy_from_slice(&ns.to_le_bytes());
     }
     if user_write(out, &buffer) {
         0
@@ -2031,6 +2038,84 @@ pub fn sys_access(path_addr: u64, _mode: u32) -> i64 {
     } else {
         -errno::ENOENT
     }
+}
+
+/// Cargo restaure les dates des fichiers extraits. musl utilise aussi
+/// utimensat(fd, NULL, ...) pour futimens. Lire les deux dates avant toute
+/// mutation et conserver la politique de changement de metadonnees.
+pub fn sys_utimensat(dirfd: i32, path_addr: u64, times: u64, flags: u32) -> i64 {
+    use crate::kernel::security::{filesystem::Mutation, policy, Capabilities};
+    const AT_EMPTY_PATH: u32 = 0x1000;
+    const AT_SYMLINK_NOFOLLOW: u32 = 0x100;
+    const NOW: u64 = (1 << 30) - 1;
+    const OMIT: u64 = NOW - 1;
+    if flags & !(AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW) != 0 || (path_addr == 0 && flags != 0) {
+        return -errno::EINVAL;
+    }
+    let now = crate::kernel::abi::unix_time();
+    let mut dates = [Some((now, 0u32)); 2];
+    if times != 0 {
+        let Some(raw) = user_read(times, 32) else { return -errno::EFAULT };
+        for (date, ts) in dates.iter_mut().zip(raw.chunks_exact(16)) {
+            let sec = u64::from_le_bytes(ts[..8].try_into().unwrap());
+            *date = match u64::from_le_bytes(ts[8..].try_into().unwrap()) {
+                NOW => Some((now, 0)),
+                OMIT => None,
+                ns @ 0..=999_999_999 => Some((sec, ns as u32)),
+                _ => return -errno::EINVAL,
+            };
+        }
+        if dates == [None, None] {
+            return 0;
+        }
+    }
+    let path = if path_addr == 0 {
+        String::new()
+    } else {
+        let Some(raw) = crate::kernel::abi::resolve_user_path(path_addr) else { return -errno::EFAULT };
+        if raw.is_empty() && flags & AT_EMPTY_PATH == 0 {
+            return -errno::ENOENT;
+        }
+        raw
+    };
+    let (path, expected) = if path.is_empty() {
+        let node = match genre_du_fd(dirfd) {
+            Some(FdKind::File(node) | FdKind::Dir(node)) => node,
+            Some(_) => return -errno::EINVAL,
+            None => return -errno::EBADF,
+        };
+        (ramfs::path_string(&ramfs::fs(), node), Some(node))
+    } else {
+        match absolute_at(dirfd, &path) {
+            Ok(p) => (p, None),
+            Err(e) => return e,
+        }
+    };
+    if let Err(e) = security_recheck_mutation(&path, Mutation::Chmod, "utimensat-backend") {
+        return e;
+    }
+    let security = policy::current();
+    let mut fs = ramfs::fs();
+    let Some(node) = fs.resolve(&path, 0) else { return -errno::ENOENT };
+    if expected.is_some_and(|fd_node| node != fd_node) {
+        return -errno::EBADF;
+    }
+    let entry = &mut fs.nodes[node];
+    if security.credentials.euid != entry.uid as u32
+        && !security.capabilities.contains(Capabilities::FS_ADMIN)
+    {
+        return -errno::EACCES;
+    }
+    if let Some((sec, ns)) = dates[0] {
+        entry.atime = sec;
+        entry.atime_ns = ns;
+    }
+    if let Some((sec, ns)) = dates[1] {
+        entry.mtime = sec;
+        entry.mtime_ns = ns;
+    }
+    entry.ctime = now;
+    0
 }
 
 /// `chmod` : change les bits de permission d'un fichier du systeme de fichiers.
