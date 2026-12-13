@@ -216,6 +216,12 @@ impl Client {
         // Le temoin historique est INTACT : son export desactive la purge.
         // Les valeurs exportees explicitement conservent la priorite.
         let mut base = crate::kernel::exec::shell_environment();
+        #[cfg(volume_rr_rust)]
+        if env_sup.iter().any(|e| e == "CARGO_HOME=/usr/lib/rust/cargo-home") {
+            if let Some(path) = base.iter_mut().find(|e| e.starts_with("PATH=")) {
+                path.insert_str(5, "/usr/lib/rust/bin:");
+            }
+        }
         base.extend(env_sup.iter().cloned());
         if chemin == CHEMIN_NAVIGATEUR {
             applique_url_distante(&mut base);

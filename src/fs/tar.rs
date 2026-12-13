@@ -544,12 +544,16 @@ fn index_boot_ramdisk(address: u64, byte_len: usize) -> Option<Unpacked> {
     // mapping virtuel apres ExitBootServices. `byte_len` vient du meme BootInfo.
     let archive = unsafe { core::slice::from_raw_parts(address as *const u8, byte_len) };
     crate::fs::backing::reset();
-    index_memoire(archive, false)
+    index_memoire(archive, false, false)
 }
 
 /// L'archive additionnelle est authentifiee par l'index du noyau LAB.
 /// Aucun remplacement de l'archive de demarrage ni de fichiers existants.
-pub(super) fn index_memoire(archive: &'static [u8], ajout: bool) -> Option<Unpacked> {
+pub(super) fn index_application(archive: &'static [u8], rust: bool) -> Option<Unpacked> {
+    index_memoire(archive, true, rust)
+}
+
+fn index_memoire(archive: &'static [u8], ajout: bool, rust: bool) -> Option<Unpacked> {
     let address = archive.as_ptr() as u64;
     let mut result = Unpacked {
         files: 0,
@@ -578,13 +582,21 @@ pub(super) fn index_memoire(archive: &'static [u8], ajout: bool) -> Option<Unpac
             alloc::format!("{}/{}", prefix, name)
         };
         if ajout && (header[TYPEFLAG] != TYPE_FILE
-            || path.split('/').any(|p| p.is_empty() || p == ".." || p == ".")
-            || !(path.starts_with("opt/rustrover/") || path.starts_with("usr/lib/")
+            || path.split('/').any(|p| p.is_empty() || p == ".." || p == ".")) {
+            return None;
+        }
+        if rust {
+            if !(path.starts_with("usr/lib/rust/") || matches!(path.as_str(),
+                "usr/bin/ld" | "usr/lib/libbfd-2.42.so" | "usr/lib/libctf.so.0"
+                | "usr/lib/libsframe.so.1" | "usr/lib/libjansson.so.4" | "usr/lib/libgcc_s.so")) {
+                return None;
+            }
+        } else if ajout && !(path.starts_with("opt/rustrover/") || path.starts_with("usr/lib/")
                 || path.starts_with("etc/fonts/") || path.starts_with("usr/share/")
                 || matches!(path.as_str(), "rustrover.args" | "bin/sh" | "bin/busybox"
                     | "lib/libc.musl-x86_64.so.1" | "usr/bin/Xvfb" | "usr/bin/xkbcomp"
                     | "usr/bin/git" | "usr/bin/codex" | "usr/libexec/git-core/git-remote-https"
-                    | "usr/bin/fc-cache"))) {
+                    | "usr/bin/fc-cache")) {
             return None;
         }
         let path = path.trim_start_matches("./").trim_start_matches('/');

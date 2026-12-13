@@ -1832,6 +1832,12 @@ fn boucle() {
                 } else {
                     let (w, h) = window::zone_maximale();
                     let env = [
+                        #[cfg(volume_rr_rust)]
+                        String::from("CARGO_HOME=/usr/lib/rust/cargo-home"),
+                        #[cfg(volume_rr_rust)]
+                        String::from("CARGO_PROFILE_DEV_DEBUG=0"),
+                        #[cfg(volume_rr_rust)]
+                        String::from("CARGO_INCREMENTAL=0"),
                         String::from("GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt"),
                         String::from("BO_XBRIDGE_CMD=/usr/lib/jvm/java-25-openjdk/bin/java -Xshare:off -Xmx1g -Djava.awt.headless=false -Dsun.java2d.opengl=false @/rustrover.args"),
                     ];

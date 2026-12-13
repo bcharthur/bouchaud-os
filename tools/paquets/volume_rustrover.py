@@ -71,6 +71,37 @@ def construit(stage, miroir, index, ip, port):
         if not (stage / chemin).is_file():
             raise ValueError("fichier absent " + chemin)
     garder_cache = cache_plugins_valide(stage)
+    def selection(nom):
+        if nom.startswith("usr/lib/rust/"):
+            return False
+        if nom == CACHE_PLUGINS and not garder_cache:
+            return False
+        return nom.startswith(PREFIXES) or nom in FICHIERS
+
+    archive(stage, miroir, index, ip, port, MAX, selection)
+
+
+OUTILS = {"usr/bin/ld", "usr/lib/libbfd-2.42.so", "usr/lib/libctf.so.0",
+          "usr/lib/libsframe.so.1", "usr/lib/libjansson.so.4", "usr/lib/libgcc_s.so"}
+CARGO = "usr/lib/rust/cargo-home/"
+
+
+def construit_rust(stage, miroir, index, ip, port):
+    if not 0 < port <= 65535:
+        raise ValueError("port invalide")
+    for nom in (*OUTILS, "usr/lib/rust/bin/cargo", "usr/lib/rust/bin/rustc", CARGO + "config.toml"):
+        if not (stage / nom).is_file():
+            raise ValueError("fichier absent " + nom)
+
+    def selection(nom):
+        if nom.startswith(CARGO):
+            return nom == CARGO + "config.toml" or nom.startswith(CARGO + "registry/")
+        return nom in OUTILS or nom.startswith("usr/lib/rust/")
+
+    archive(stage, miroir, index, ip, port, 1 << 30, selection)
+
+
+def archive(stage, miroir, index, ip, port, plafond, selection):
     miroir.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryFile(dir=index.parent) as tmp:
         with tarfile.open(fileobj=tmp, mode="w", format=tarfile.USTAR_FORMAT) as tar:
@@ -78,11 +109,7 @@ def construit(stage, miroir, index, ip, port):
                 nom = src.relative_to(stage).as_posix()
                 if src.is_symlink():
                     raise ValueError("matérialiser le lien " + nom)
-                # Pas de modification des préférences du poste. L'IDE doit
-                # découvrir uniquement les plugins réellement livrés.
-                if nom == CACHE_PLUGINS and not garder_cache:
-                    continue
-                if not (nom.startswith(PREFIXES) or nom in FICHIERS):
+                if not selection(nom):
                     continue
                 if not src.is_file():
                     continue
@@ -92,7 +119,7 @@ def construit(stage, miroir, index, ip, port):
                 with src.open("rb") as f:
                     tar.addfile(info, f)
         taille = tmp.tell()
-        if not 0 < taille <= MAX:
+        if not 0 < taille <= plafond:
             raise ValueError(f"volume hors limites {taille}")
         tmp.seek(0)
 
@@ -124,4 +151,7 @@ if __name__ == "__main__":
         p.add_argument(nom, type=Path)
     p.add_argument("ip", type=ipaddress.IPv4Address)
     p.add_argument("--port", type=int, default=8765)
-    construit(**vars(p.parse_args()))
+    p.add_argument("--rust", action="store_true", help="Complément de la chaîne Rust")
+    args = vars(p.parse_args())
+    fonction = construit_rust if args.pop("rust") else construit
+    fonction(**args)

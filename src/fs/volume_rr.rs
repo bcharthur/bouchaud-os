@@ -7,6 +7,13 @@ use crate::{
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering::*};
 
 static INDEX: &[u8] = include_bytes!(env!("BO_RR_EMBARQUE"));
+// Les deux USTAR ont chacun leur dernier bloc, souvent incomplet.
+// L'adresse et le port sont verifies identiques par build.rs.
+static VOLUMES: &[&[u8]] = &[
+    INDEX,
+    #[cfg(volume_rr_rust)]
+    include_bytes!(env!("BO_RR_RUST_EMBARQUE")),
+];
 const BLOC: usize = 8 << 20;
 static OCCUPE: AtomicBool = AtomicBool::new(false);
 static MONTE: AtomicBool = AtomicBool::new(false);
@@ -17,8 +24,16 @@ static REPRISE: crate::kernel::sync::SpinLock<Option<&'static mut [u8]>> =
 static INTERROMPU: AtomicBool = AtomicBool::new(false);
 static REFUS: AtomicBool = AtomicBool::new(false);
 
+fn octets(index: &[u8]) -> usize {
+    u32::from_be_bytes(index[6..10].try_into().unwrap()) as usize
+}
+
 pub fn taille() -> usize {
-    u32::from_be_bytes(INDEX[6..10].try_into().unwrap()) as usize
+    VOLUMES.iter().map(|index| octets(index)).sum()
+}
+
+fn blocs() -> usize {
+    VOLUMES.iter().map(|index| octets(index).div_ceil(BLOC)).sum()
 }
 
 pub fn ouverture() -> bool {
@@ -44,7 +59,7 @@ pub fn etat(fenetre: bool) -> [u32; 3] {
     [
         code,
         PROGRES.load(Acquire) as u32,
-        taille().div_ceil(BLOC) as u32,
+        blocs() as u32,
     ]
 }
 
@@ -57,7 +72,7 @@ pub fn commande() -> i32 {
         crate::println!(
             "RustRover {} / {} blocs",
             PROGRES.load(Acquire),
-            taille().div_ceil(BLOC)
+            blocs()
         );
     }
     code
@@ -145,36 +160,24 @@ fn charge() -> Result<(), &'static str> {
         .take()
         .or_else(crate::kernel::memory::prends_volume_rr)
         .ok_or("memoire")?;
-    for (i, dest) in volume
-        .chunks_mut(BLOC)
-        .enumerate()
-        .skip(PROGRES.load(Acquire))
-    {
-        let p = 10 + i * 36;
-        for essai in 1..=4 {
-            match recupere(&INDEX[p..p + 36], dest) {
-                Ok(()) => break,
-                Err(e) => {
-                    crate::serial_println!("VOLUME_RR bloc={} essai={} erreur={}", i, essai, e);
-                    if essai == 4 || e == "sha256" {
-                        *REPRISE.lock() = Some(volume);
-                        return Err(e);
-                    }
-                    task::sleep_ticks(500);
-                }
-            }
-        }
-        PROGRES.store(i + 1, Release);
-        if i % 16 == 0 {
-            crate::serial_println!("VOLUME_RR recus={}", i + 1);
-        }
-        task::sleep_ticks(1);
+    if let Err(e) = telecharge(volume) {
+        *REPRISE.lock() = Some(volume);
+        return Err(e);
     }
-    let bilan = super::tar::index_memoire(volume, true).ok_or("indexation")?;
-    if bilan.truncated || bilan.skipped != 0 || bilan.files == 0 {
-        return Err("archive");
+    // Ne jamais publier un fichier (meme de l'IDE) avant validation de
+    // toutes les empreintes des deux archives.
+    let mut reste: &'static [u8] = volume;
+    let mut fichiers = 0;
+    for (numero, index) in VOLUMES.iter().enumerate() {
+        let (archive, suite) = reste.split_at(octets(index));
+        reste = suite;
+        let bilan = super::tar::index_application(archive, numero != 0).ok_or("indexation")?;
+        if bilan.truncated || bilan.skipped != 0 || bilan.files == 0 {
+            return Err("archive");
+        }
+        fichiers += bilan.files;
     }
-    crate::serial_println!("VOLUME_RR monte fichiers={}", bilan.files);
+    crate::serial_println!("VOLUME_RR monte fichiers={}", fichiers);
     MONTE.store(true, Release);
     OUVRE.store(true, Release);
     Ok(())
@@ -195,4 +198,36 @@ fn travailleur() -> ! {
         }
     };
     task::exit_current(code)
+}
+
+fn telecharge(mut reste: &mut [u8]) -> Result<(), &'static str> {
+    let reprise = PROGRES.load(Acquire);
+    let mut base = 0;
+    for index in VOLUMES {
+        let (archive, suite) = reste.split_at_mut(octets(index));
+        reste = suite;
+        let blocs = archive.chunks_mut(BLOC).zip(index[10..].chunks_exact(36));
+        for (i, (dest, entree)) in blocs.enumerate().skip(reprise.saturating_sub(base)) {
+            let numero = base + i;
+            for essai in 1..=4 {
+                match recupere(entree, dest) {
+                    Ok(()) => break,
+                    Err(e) => {
+                        crate::serial_println!("VOLUME_RR bloc={} essai={} erreur={}", numero, essai, e);
+                        if essai == 4 || e == "sha256" {
+                            return Err(e);
+                        }
+                        task::sleep_ticks(500);
+                    }
+                }
+            }
+            PROGRES.store(numero + 1, Release);
+            if numero % 16 == 0 {
+                crate::serial_println!("VOLUME_RR recus={}", numero + 1);
+            }
+            task::sleep_ticks(1);
+        }
+        base += octets(index).div_ceil(BLOC);
+    }
+    Ok(())
 }

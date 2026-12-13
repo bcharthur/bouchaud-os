@@ -12,7 +12,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "paquets"))
-from volume_rustrover import CACHE_PLUGINS, JAVA, MODULES, REQUIS, construit
+from volume_rustrover import CACHE_PLUGINS, CARGO, JAVA, MODULES, OUTILS, REQUIS, construit, construit_rust
 from run_rustrover_volume import verifie
 
 
@@ -101,6 +101,23 @@ class Volume(unittest.TestCase):
                     self.index()
                 for jar in jars:
                     jar.touch()
+
+    def test_complement_rust(self):
+        requis = [*OUTILS, "usr/lib/rust/bin/cargo", "usr/lib/rust/bin/rustc", CARGO + "config.toml"]
+        for chemin in [*requis, CARGO + "credentials.toml", "usr/lib/autre.so", "usr/bin/ld-faux"]:
+            f = self.stage / chemin
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(b"test")
+        p = self.stage.parent / "rust.index"
+        with contextlib.redirect_stdout(io.StringIO()):
+            construit_rust(self.stage, self.miroir, p, ipaddress.ip_address("127.0.0.1"), 8765)
+        blocs = verifie(p.read_bytes(), self.miroir)
+        archive = b"".join(gzip.decompress(f.read_bytes()) for f in blocs.values())
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            self.assertEqual(sorted(requis), sorted(tar.getnames()))
+        (self.stage / "usr/bin/ld").unlink()
+        with self.assertRaisesRegex(ValueError, "usr/bin/ld"):
+            construit_rust(self.stage, self.miroir, p, ipaddress.ip_address("127.0.0.1"), 8765)
 
     def test_corruption(self):
         index = self.index()
