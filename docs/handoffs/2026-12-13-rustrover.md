@@ -1,0 +1,110 @@
+# RustRover sur le Trigkey · 13 décembre 2026
+
+Branche `codex/consolidation-runtimes`, suivi [#417](https://github.com/bcharthur/bouchaud-os/issues/417).
+La [passation du 12 décembre](2026-12-12-auto-developpement.md) décrit le montage RAM, les signatures et le banc initial.
+Ne pas confondre la santé du démarrage avec la qualification de l’IDE.
+
+## Deux incidents distincts sur le slot A d’origine
+
+- **PHYSICAL** · À 01 h 03 min 42, sur `bba60080f950`, Java 25 (PID 31, TID 130)
+  a quitté avec le code 139. Le journal indique une faute de protection générale
+  à `0x400040050db9` et les octets `f4ebcd0f1f4000f4e92dffffff662e0f`.
+  La comparaison du chargeur du slot avec `objdump` situe le `hlt` à
+  `0x50db9` dans la validation des métadonnées de musl. La pile contient
+  le retour à `0x511d0`. La première écriture fautive reste inconnue.
+  Xbridge a constaté le signal 11 puis Xvfb a quitté. Aucune preuve
+  n’attribue ce plantage à un niveau de compilation JIT.
+- **PHYSICAL** · À 01 h 09, la relance par BRDP a produit
+  `java.net.BindException: Address in use` dans
+  `DirectoryLock.lockOrActivate`. Journaux privés dans
+  `target/physique/diag-1213-010559` et `diag-1213-011004`.
+  Ne publier ni capture brute de la série ni configuration du laboratoire.
+- **HOST et QEMU/KVM** · La sonde `unix-name-probe.c` échouait avant
+  `0dec0181` avec le code 134 après la mort d’un processus bloqué dans
+  `accept`. Le nouveau registre faible et la libération des références avant
+  le sommeil permettent le second `bind`. La génération de l’écouteur protège
+  contre le recyclage du descripteur. La nouvelle sonde passe aussi sur Linux.
+  `1a1123ff` ajoute au diagnostic LAB les offsets de fichiers exécutables
+  connus au-delà du premier Gio. Chercher `PROCESS_FAULT_LIBS` au prochain crash.
+
+## Chemin de lancement
+
+- **PHYSICAL** · `1a1123ff991c` déployé depuis A vers B par OTA signée,
+  run `20261213-011957-1a1123ff991c`, séquence 1797121198,
+  `CANDIDAT_SAIN`, puis `QUALIFIE_PHYSIQUE`, neuf contrôles, stabilisation 120 s.
+  Ouverture de Logiciels par BRDP, vérification du logo et du bouton Ouvrir
+  dans `target/physique/logiciels13.png`.
+- **QEMU/KVM** · Le clic sur le logo de la distribution dans Logiciels lance
+  le chargement, puis la fenêtre de contrat JetBrains. Voir
+  `target/physique/preuve-011701/{logiciels,progression,fenetre}.png`.
+  Le banc négatif `preuve-013104` rejette le premier bloc modifié au contrôle
+  SHA-256. **HOST** · Les quatre tests de volume et les 36 tests du protocole
+  GUI passent. Les 17 genres de messages concordent côté Rust et C++.
+- `e0f25f66` réactive le pont par PID et limite le lancement au programme
+  Logiciels, au volume LAB et au compte autorisé. Le bouton Afficher indique
+  qu’une fenêtre de pont existe. Une boîte de dialogue de l’IDE peut y être
+  ouverte. L’icône provient de `bin/rustrover.png` dans l’archive locale,
+  sans dépôt de l’image dans Git.
+
+## Terminal et clonage
+
+`12c3b2bb` apporte un premier pseudo-terminal pour pty4j. Un processus peut
+ouvrir l’esclave associé à un descripteur hérité. La connaissance du seul
+numéro ne suffit pas. Les files sont bornées et les changements réveillent
+les abonnés à poll. Prise en charge partielle de termios, du mode canonique,
+du mode brut et des dimensions. Les signaux de contrôle de travaux, les
+temporisations VMIN/VTIME et les changements de session restent incomplets.
+
+`3293cefe` ajoute une sonde Java sans identifiant. Elle charge le JRE 25,
+JNA et pty4j de la distribution, demande un shell interactif, vérifie un calcul,
+clone le dépôt public en profondeur 1 par HTTPS, vérifie Cargo.toml et le SHA,
+puis lance le vrai Codex. Les flèches bas et haut doivent changer le choix de
+connexion affiché. Ctrl+C doit terminer le programme avec le code 0. La sonde
+n’accepte aucun contrat, ne valide aucun mode de connexion et ne pousse rien.
+
+**QEMU/KVM** · `target/physique/bancpty-013231/serie.log` contient
+`UNIX_GETSOCKNAME_OK`, `UNIX_RELANCE_OK`, `PTY_INTERACTIF_OK`,
+`PTYJ_SHELL_OK`, `PTYJ_CLONE_OK 45c8d2c6e6fb8a9bb51b43f8e984bb83cc1a5766`,
+`PTYJ_CODEX_ACCUEIL`, `PTYJ_CODEX_BAS`, `PTYJ_CODEX_HAUT` et `PTYJ_FIN 0`.
+Le banc exerce les bibliothèques du terminal hors de la fenêtre RustRover.
+Un essai préliminaire a envoyé la flèche pendant le premier rendu et expiré.
+Deux reprises avec attente du rendu ont abouti. Certaines commandes auxiliaires
+de détection de l’environnement échouent encore (127). FULL non jouée.
+
+## Reproduire sur le PC de secours
+
+Les artefacts locaux restent hors du dépôt. Le stage `dev14` reprend
+`graph/scen` sans les extensions DatabaseTools, chromeConnect, performanceTesting,
+mcpserver-plugin, searchEverywhereMl, angular-plugin et javascript-debugger,
+ni le cache `intellij-rust/caches/crates-local-index.zip`. La limite de 2 Gio
+reste inchangée. Git 2.52.1-r0, son transport HTTPS, ses modèles et les
+bibliothèques de leurs SONAME, dont libnghttp2.so.14, viennent du root Alpine
+v3.23 vérifié avec apk.static sans scripts. Le binaire Codex est la version
+static PIE x86_64 musl du paquet local. Le chargeur musl reste celui du slot.
+
+Depuis la racine du worktree, avec un JDK 21 ou compatible sur l’hôte,
+un répertoire de résultats neuf et le miroir LAB déjà préparé, utiliser
+les commandes suivantes. Le banc PTY reconstruit sa propre image sans monter
+le répertoire de travail dans l’invité.
+
+```bash
+d="$PWD/target/physique"
+export JAVAC="$HOME/.local/share/bouchaud-lab/runtimes/jdk/bin/javac"
+export BO_MUSL="$d/chargeur/lib/ld-musl-x86_64.so.1"
+sha=$(git ls-remote origin refs/heads/main | cut -f1)
+env -u BO_RR_INDEX cargo bootimage
+tools/ci/rustrover/run.sh target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+  "$d/dev14" "$sha" "$d/rejeu-pty"
+python3 tools/ci/run_rustrover_volume.py "$d/chargeur" "$d/rr6.index" "$d/rr-gz6" \
+  "$d/rejeu-icone" --logiciels "$d/dev14/opt/rustrover/bin/rustrover.png"
+```
+
+Pour un nouveau stage, lancer `tools/ci/rustrover/prepare.sh STAGE SHA` une
+fois avant `volume_rustrover.py`. Le banc physique se lance explicitement
+avec `/bin/sh /usr/share/bouchaud/pty/test.sh` une fois le volume monté.
+Il exige un dossier `/home/atelier` inexistant. Ne pas supprimer un projet
+pour le rejouer. Les fichiers de ce volume et le clone vivent en RAM.
+L’index `rr6.index` de 251 blocs couvre 2 100 695 040 octets et porte le SHA-256
+`fe1253e90470b88ae21339e2318b0a7a7425821dc46172d84a4683e4599737af`.
+Le build physique prend `BO_RR_INDEX` et `BO_RR_LOGO` absolus. Conserver les
+blocs des versions antérieures pour le retour arrière.

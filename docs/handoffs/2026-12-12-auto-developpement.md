@@ -1,5 +1,7 @@
 # Auto-développement de Bouchaud OS · 12 décembre 2026
 
+Suite du chantier dans la [passation du 13 décembre](2026-12-13-rustrover.md).
+
 Branche `codex/consolidation-runtimes`, issue [#417](https://github.com/bcharthur/bouchaud-os/issues/417).
 Base de Claude conservée à `4a567bc9`. La PR #429 reste en brouillon. Les
 déploiements LAB se font par OTA signée, sans toucher à la géométrie du NVMe.
