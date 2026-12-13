@@ -1784,6 +1784,14 @@ fn boucle() {
             }
         }
 
+        #[cfg(volume_rr)]
+        for w in &mut wins {
+            if crate::gui::apps::terminal_exec::pompe(&mut w.app) && !w.min {
+                sale = true;
+                degats.tout();
+            }
+        }
+
         // Logiciels non natifs : la fenetre « Logiciels » (et elle seule) demande
         // d'ouvrir un logiciel installe par le titre « x11:COMMANDE ». La commande
         // doit etre un fichier de /usr/bin sans espace ni « .. » : le pont X11 la
