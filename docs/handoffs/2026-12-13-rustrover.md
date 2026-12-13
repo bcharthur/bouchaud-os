@@ -172,3 +172,24 @@ depuis le bureau. Les deux commandes sortent avec le code 0. Le premier
 essai `guipty-5tSk/erreurs.png` montre aussi la sortie d’erreur de Git,
 le code 1, le refus d’un fichier absent et le retour à l’invite.
 Les images BIOS avec et sans l’index RR compilent sur HOST.
+
+Rejouer les frappes du Terminal avec le stage du banc `run.sh` ci-dessus et
+une image LAB. Le script recopie le stage dans une nouvelle image. Il vérifie
+trois codes successifs 0, 0, 1 et l’absence de faute. Le dernier est attendu
+car le banc envoie une commande Git invalide. Inspecter le SHA et les marqueurs
+dans les captures. Rejeu réussi dans `target/physique/rejeu-020300`.
+
+```bash
+BO_RR_INDEX="$d/rr6.index" cargo bootimage
+python3 tools/ci/rustrover/terminal.py \
+  target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+  "$d/rejeu-pty/scen" "$d/rejeu-terminal"
+```
+
+Pour la construction physique, vérifier aussi les deux points suivants.
+
+- Fournir `BOUCHAUD_LIBZ_A` (ici `$PWD/target/bopkg-essais/lib/libz.a`)
+  et contrôler `bin/bopkg` dans le ramdisk du slot. En l’absence de cette
+  archive musl, le script d’assemblage peut omettre le gestionnaire.
+- Utiliser un `TMPDIR` privé hors dépôt sur le disque du PC avec plusieurs
+  Gio libres. Le tmpfs /tmp partagé ne dispose pas toujours de cette place.
