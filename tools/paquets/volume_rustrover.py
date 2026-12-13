@@ -16,6 +16,7 @@ PREFIXES = ("opt/rustrover/", "usr/lib/", "usr/share/", "etc/fonts/")
 # Le chargeur musl du système fournit déjà libc. Une seconde copie
 # matérialisée sous /lib peut être chargée par le compositeur de Ladybird.
 FICHIERS = {"bin/sh", "bin/busybox", "usr/bin/Xvfb",
+            "usr/bin/git", "usr/bin/codex", "usr/libexec/git-core/git-remote-https",
             "usr/bin/xkbcomp", "usr/bin/fc-cache", "rustrover.args"}
 JAVA = "usr/lib/jvm/java-25-openjdk/"
 

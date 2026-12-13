@@ -583,6 +583,7 @@ pub(super) fn index_memoire(archive: &'static [u8], ajout: bool) -> Option<Unpac
                 || path.starts_with("etc/fonts/") || path.starts_with("usr/share/")
                 || matches!(path.as_str(), "rustrover.args" | "bin/sh" | "bin/busybox"
                     | "lib/libc.musl-x86_64.so.1" | "usr/bin/Xvfb" | "usr/bin/xkbcomp"
+                    | "usr/bin/git" | "usr/bin/codex" | "usr/libexec/git-core/git-remote-https"
                     | "usr/bin/fc-cache"))) {
             return None;
         }

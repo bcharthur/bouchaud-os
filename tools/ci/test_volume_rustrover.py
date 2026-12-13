@@ -24,6 +24,8 @@ class Volume(unittest.TestCase):
         for nom in ("rustrover.args", "usr/bin/Xvfb", JAVA + "bin/java",
                     JAVA + "lib/security/cacerts", JAVA + "lib/libawt_xawt.so",
                     "opt/rustrover/product-info.json", "autorun", "persist/prive",
+                    "usr/bin/git", "usr/bin/codex", "usr/libexec/git-core/git-remote-https",
+                    "usr/bin/git-faux", "usr/libexec/git-core/git-extra",
                     "bin/xbridge", "lib/ld-musl-x86_64.so.1", "lib/libc.musl-x86_64.so.1"):
             f = self.stage / nom
             f.parent.mkdir(parents=True, exist_ok=True)
@@ -46,7 +48,9 @@ class Volume(unittest.TestCase):
         self.assertEqual(len(archive), struct.unpack(">I", index[6:10])[0])
         with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
             self.assertIn("opt/rustrover/test", tar.getnames())
-            for interdit in ("autorun", "persist/prive", "bin/xbridge",
+            for requis in ("usr/bin/git", "usr/bin/codex", "usr/libexec/git-core/git-remote-https"):
+                self.assertIn(requis, tar.getnames())
+            for interdit in ("usr/bin/git-faux", "usr/libexec/git-core/git-extra", "autorun", "persist/prive", "bin/xbridge",
                              "lib/ld-musl-x86_64.so.1", "lib/libc.musl-x86_64.so.1"):
                 self.assertNotIn(interdit, tar.getnames())
 
