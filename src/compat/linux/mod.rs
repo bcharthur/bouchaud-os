@@ -217,7 +217,10 @@ pub fn handle(frame: &mut TrapFrame) {
     }
     // `rt_sigreturn` a deja reecrit toute la trame : y remettre une valeur de
     // retour ecraserait le rax restaure.
-    if number != nr::RT_SIGRETURN {
+    // sigsuspend a déjà construit la trame du gestionnaire en y sauvant
+    // -EINTR. Garder son rax et ne pas empiler un second signal ici.
+    let suspendu = matches!(number, nr::RT_SIGSUSPEND | nr::PAUSE) && result == -errno::EINTR;
+    if number != nr::RT_SIGRETURN && !suspendu {
         frame.rax = result as u64;
     }
 
@@ -228,19 +231,21 @@ pub fn handle(frame: &mut TrapFrame) {
 
     // Dernier moment ou la trame ring 3 est modifiable : c'est ici que se
     // livrent les signaux en attente.
-    proc::deliver_pending(frame);
+    if !suspendu {
+        proc::deliver_pending(frame);
+    }
 }
 
 /// `rt_sigsuspend` / `pause` : attend qu'un signal arrive.
-fn sys_sigsuspend(set: u64) -> i64 {
+fn sys_sigsuspend(frame: &mut TrapFrame, set: Option<u64>) -> i64 {
     // BOUCHAUD_SIGMASQUE_PAR_FIL_V1 : masque du fil appelant.
     let fil = task::current();
     let saved = fil.masque_signaux.charge();
-    if set != 0 {
-        if let Some(mask) = user_read_u64(set) {
-            fil.masque_signaux.range(crate::kernel::signal::SignalState::masque_permis(mask));
-        }
+    if let Some(set) = set {
+        let Some(mask) = user_read_u64(set) else { return -errno::EFAULT };
+        fil.masque_signaux.range(crate::kernel::signal::SignalState::masque_permis(mask));
     }
+    frame.rax = (-errno::EINTR) as u64;
     // BOUCHAUD_SIGSUSPEND_CONDAMNE_V1 : une tache condamnee (exit_group d'un
     // frere, kill du processus) reste PRETE ici -- elle cede et attend, elle
     // ne se bloque pas -- et le tueur la laisse donc mourir « a la frontiere »
@@ -249,12 +254,16 @@ fn sys_sigsuspend(set: u64) -> i64 {
     // ce fil indefiniment (faute-multifil-probe : faute d'un frere, fil
     // principal en pause(), processus vivant 30 s jusqu'au SIGKILL du banc).
     // Condamnee, elle sort : la sortie d'appel systeme la retire.
-    while !task::signal_pending() && !task::condamnee_courante() {
+    while !task::condamnee_courante() {
+        if task::signal_pending() && proc::deliver_with_mask(frame, Some(saved)) {
+            // Le retour de signal restaurera le masque initial. Le restaurer
+            // ici rebloquait SIGCHLD avant sa livraison au shell.
+            return -errno::EINTR;
+        }
         task::yield_now();
         task::attends_interruption();
     }
     fil.masque_signaux.range(saved);
-    // POSIX impose ce retour : l'attente s'est terminee par un signal.
     -errno::EINTR
 }
 
@@ -827,7 +836,8 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
         RT_SIGACTION => proc::sys_rt_sigaction(args[0] as u32, args[1], args[2]),
         RT_SIGPROCMASK => proc::sys_rt_sigprocmask(args[0] as i32, args[1], args[2]),
         RT_SIGRETURN => proc::sys_rt_sigreturn(frame),
-        RT_SIGSUSPEND => sys_sigsuspend(args[0]),
+        RT_SIGSUSPEND if args[1] != 8 => -errno::EINVAL,
+        RT_SIGSUSPEND => sys_sigsuspend(frame, Some(args[0])),
         // Pas de pile de signal alternative : la trame est ecrite sur la pile
         // courante, sous la zone rouge.
         SIGALTSTACK => 0,
@@ -839,7 +849,7 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
                 0
             }
         }
-        PAUSE => sys_sigsuspend(0),
+        PAUSE => sys_sigsuspend(frame, None),
         ALARM => sys_alarm(args[0] as u32),
         SETITIMER => sys_setitimer(args[0] as u32, args[1], args[2]),
         GETITIMER => sys_getitimer(args[0] as u32, args[1]),

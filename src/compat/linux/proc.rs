@@ -1018,8 +1018,15 @@ pub fn sys_tkill(tid: u32, signal: u32) -> i64 {
 /// Appele depuis le dispatch d'appel systeme, seul endroit ou la trame ring 3
 /// est a la fois accessible et modifiable.
 pub fn deliver_pending(frame: &mut TrapFrame) {
+    deliver_with_mask(frame, None);
+}
+
+/// Sélectionner le signal et calculer le masque du gestionnaire avec le
+/// masque COURANT. Lors de sigsuspend, seul le masque du retour diffère.
+/// Si un autre fil a pris le signal, l'attente doit continuer.
+pub(super) fn deliver_with_mask(frame: &mut TrapFrame, retour: Option<u64>) -> bool {
     if !task::in_user_task() {
-        return;
+        return false;
     }
     loop {
         // `deliver_pending` s'execute a la fin de CHAQUE appel systeme, et
@@ -1040,19 +1047,21 @@ pub fn deliver_pending(frame: &mut TrapFrame) {
         // Un signal IGNORE n'a rien a attendre : n'importe quel fil le
         // consomme. Seul celui qui fera quelque chose est laisse.
         if task::signal_a_effet_en_attente() && task::laisse_le_signal_au_fil_principal() {
-            return;
+            return false;
         }
         // BOUCHAUD_SIGMASQUE_PAR_FIL_V1 : le masque du fil qui livre.
         let fil = task::current();
         let blocked = fil.masque_signaux.charge();
         let (signal, action) = {
-            let signals = process.signals.lock();
+            let mut signals = process.signals.lock();
             match signals.next_deliverable(blocked) {
-                None => return,
-                Some(signal) => (signal, signals.actions[signal as usize - 1]),
+                None => return false,
+                Some(signal) => {
+                    signals.clear(signal);
+                    (signal, signals.actions[signal as usize - 1])
+                }
             }
         };
-        process.signals.lock().clear(signal);
 
         if action.handler == SIG_IGN {
             continue;
@@ -1080,7 +1089,7 @@ pub fn deliver_pending(frame: &mut TrapFrame) {
             task::exit_group_par_signal(signal as i32);
         }
 
-        if !signal::deliver(frame, signal, &action, blocked) {
+        if !signal::deliver(frame, signal, &action, retour.unwrap_or(blocked)) {
             crate::serial_println!("[signal] pile utilisateur inaccessible : processus termine");
             drop(process);
             task::exit_group_par_signal(signal::SIGSEGV as i32);
@@ -1102,6 +1111,6 @@ pub fn deliver_pending(frame: &mut TrapFrame) {
         }
         // Un seul signal par retour : le suivant sera livre au retour du
         // gestionnaire courant.
-        return;
+        return true;
     }
 }

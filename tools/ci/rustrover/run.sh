@@ -26,9 +26,17 @@ cp "$stage/$rr"/lib/{util-8.jar,util.jar,intellij.libraries.jetbrains.annotation
 tools/ci/rustrover/prepare.sh "$s" "$sha"
 musl-gcc -O2 -Wall -Werror -static-pie -fPIE tools/userland/pty-probe.c -o "$s/pty-probe"
 musl-gcc -O2 -Wall -Werror -static-pie -fPIE -pthread tools/userland/unix-name-probe.c -o "$s/unix-name"
+musl-gcc -O2 -Wall -Werror -static-pie -fPIE tools/userland/sigsuspend-shell-probe.c -o "$s/sigsuspend"
+cat > "$s/job.sh" <<'JOB'
+/bin/busybox sleep 1 &
+pid=$!
+wait "$pid" && echo SHELL_JOB_OK
+JOB
 cat > "$s/autorun" <<'GUEST'
 console-async off
 /unix-name
+/sigsuspend
+/bin/sh /job.sh
 /pty-probe
 ifup
 /bin/sh /usr/share/bouchaud/pty/test.sh
@@ -44,7 +52,8 @@ if [[ "$rc" != 33 ]] || grep -aEq 'KERNEL PANIC|panicked at|PROCESS_FAULT pid=|P
     echo "Echec KVM ($rc), consulter $log" >&2
     exit 1
 fi
-for marque in UNIX_GETSOCKNAME_OK UNIX_RELANCE_OK PTY_INTERACTIF_OK PTYJ_SHELL_OK \
+for marque in UNIX_GETSOCKNAME_OK UNIX_RELANCE_OK SIGSUSPEND_SHELL_OK SHELL_JOB_OK \
+    PTY_INTERACTIF_OK PTYJ_SHELL_OK \
     "PTYJ_CLONE_OK $sha" PTYJ_CODEX_ACCUEIL PTYJ_CODEX_BAS PTYJ_CODEX_HAUT 'PTYJ_FIN 0'; do
     grep -aFq "$marque" "$log" || { echo "Absent : $marque ($log)" >&2; exit 1; }
     echo "$marque"
