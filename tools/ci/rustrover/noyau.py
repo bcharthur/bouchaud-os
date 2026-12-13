@@ -21,7 +21,7 @@ MUSL = "x86_64-unknown-linux-musl"
 REGISTRE = "index.crates.io-1949cf8c6b5b557f"
 SOURCES = ("src", ".cargo/config.toml", "Cargo.lock", "Cargo.toml", "rust-toolchain.toml",
            "third_party/bootloader-0.9.34", "third_party/vibeos/gfx", "targets", "system/update-core",
-           "build.rs")
+           "build.rs", "tools/update/test_ab.rs", "tools/ci/rustrover/atelier.sh")
 CONFIG = """target-applies-to-host = false
 [unstable]
 host-config = true
@@ -32,10 +32,9 @@ rustflags = ["-C", "linker-flavor=ld", "-C", "linker=/usr/bin/ld", "-C", "link-s
 linker = "/usr/bin/ld"
 """
 JOB = """set -eu
-export PATH=/usr/lib/rust/bin:/usr/bin:/bin
-export CARGO_HOME=/cargo CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 CARGO_TERM_COLOR=never
+export CARGO_HOME=/cargo
 cd /os
-cargo build --offline --locked -j2
+/bin/sh tools/ci/rustrover/atelier.sh
 /bin/busybox cp target/x86_64-bouchaud_os/debug/bouchaud-os /persist/noyau
 /bin/busybox sha256sum /persist/noyau
 """
@@ -187,6 +186,7 @@ def main():
     preuve = re.search(rb"([0-9a-f]{64})  /persist/noyau\r?\n", trace)
     if (vm.returncode != 33 or not preuve
             or re.search(rb"KERNEL PANIC|panicked at|PROCESS_FAULT pid=|UTIMENS_ECHEC|UMASK_ECHEC", trace)
+            or not re.search(rb"test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored", trace)
             or not all(m in trace for m in (b"UTIMENS_CARGO_OK", b"UMASK_CARGO_OK", b"=== AUTORUN FIN === statut=0",
                        b"image=/usr/lib/rust/bin/cargo code=0 ", b"image=/usr/bin/ld code=0 ",
                        b"image=/usr/lib/rust/bin/rustc code=0 "))):
