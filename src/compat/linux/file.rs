@@ -2191,15 +2191,13 @@ pub fn sys_getdents64(fd: i32, buffer: u64, size: usize) -> i64 {
             let (mut children, chemin) = {
                 let fs = ramfs::fs();
                 let mut children = Vec::new();
-                for index in 0..ramfs::MAX_NODES {
-                    if fs.nodes[index].used && fs.nodes[index].parent == node && index != node {
-                        let entry = &fs.nodes[index];
-                        children.push((
-                            index as u64,
-                            entry.name_str().to_string(),
-                            entry.kind == NodeKind::Dir,
-                        ));
-                    }
+                for index in fs.enfants(node) {
+                    let entry = &fs.nodes[index];
+                    children.push((
+                        index as u64,
+                        entry.name_str().to_string(),
+                        entry.kind == NodeKind::Dir,
+                    ));
                 }
                 (children, ramfs::path_string(&fs, node))
             };
@@ -2546,7 +2544,7 @@ pub fn sys_renameat2(olddirfd: i32, from_addr: u64, newdirfd: i32, to_addr: u64,
             let ancien_parent = fs.nodes[s].parent;
             fs.touche(ancien_parent);
             fs.touche(p);
-            fs.nodes[s].parent = p;
+            fs.change_parent(s, p);
             if !fs.nodes[s].set_name(nom) {
                 return -errno::ENAMETOOLONG;
             }
@@ -2555,10 +2553,11 @@ pub fn sys_renameat2(olddirfd: i32, from_addr: u64, newdirfd: i32, to_addr: u64,
         Action::Echanger => {
             let Some(c) = cible else { return -errno::ENOENT };
             let (parent_s, nom_s, long_s) = (fs.nodes[s].parent, fs.nodes[s].name, fs.nodes[s].name_len);
-            fs.nodes[s].parent = fs.nodes[c].parent;
+            let parent_c = fs.nodes[c].parent;
+            fs.change_parent(s, parent_c);
             fs.nodes[s].name = fs.nodes[c].name;
             fs.nodes[s].name_len = fs.nodes[c].name_len;
-            fs.nodes[c].parent = parent_s;
+            fs.change_parent(c, parent_s);
             fs.nodes[c].name = nom_s;
             fs.nodes[c].name_len = long_s;
             let (pa, pb) = (fs.nodes[s].parent, fs.nodes[c].parent);

@@ -1,11 +1,5 @@
-//! RAMFS : systeme de fichiers en memoire a inodes fixes.
-//!
-//! La table d'inodes est allouee au montage, avec des indices fixes. Le
-//! contenu des fichiers est dynamique (`Vec<u8>` sur le tas) : necessaire pour
-//! les scripts Python, les paquets installes par `pip` et tout fichier
-//! depassant les ~768 octets de l'ancien tampon fixe. Supporte fichiers et
-//! dossiers, permissions simples, uid/gid, et une resolution de chemin de
-//! style Unix (`/`, `.`, `..`).
+//! RAMFS : inodes stables alloues par tranches, contenus dynamiques.
+//! L'indice 0 est la racine et termine les listes d'enfants et d'inodes libres.
 
 use crate::drivers::vga::{self, COLOR_CYAN, COLOR_DEFAULT};
 use crate::users;
@@ -13,9 +7,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-/// Nombre d'inodes. Une distribution minimale (libc, `ld.so`, quelques
-/// bibliotheques, des polices) depasse largement le millier de fichiers.
-pub const MAX_NODES: usize = 16384;
+/// Plafond de ressources et base des cookies des montages virtuels de
+/// getdents64. Seules les tranches demandees occupent de la memoire.
+pub const MAX_NODES: usize = 65_536;
+const TRANCHE: usize = 512;
 /// Longueur maximale d'un composant de chemin, en octets.
 ///
 /// C'est `NAME_MAX`, et sa valeur n'est pas libre : Linux la fixe a 255 sur
@@ -25,8 +20,6 @@ pub const MAX_NODES: usize = 16384;
 /// lui seul fait 36 octets, le suffixe complet 48. Avec l'ancienne limite de
 /// 64, `preuve-bouchaud.bin` donnait 67 octets et la creation echouait, donc
 /// AUCUN telechargement n'aboutissait (run 32427953935).
-///
-/// Les noms occupent environ 4 Mio pour 16384 inodes.
 pub const NAME_LEN: usize = 255;
 
 /// Noeud de `/persist` une fois la zone montee (`usize::MAX` avant, ou sans
@@ -63,6 +56,9 @@ pub struct Node {
     pub used: bool,
     pub kind: NodeKind,
     pub parent: usize,
+    premier: usize,
+    // Frere suivant si utilise, sinon prochain inode libre.
+    suivant: usize,
     pub name: [u8; NAME_LEN],
     pub name_len: usize,
     pub content: Vec<u8>,
@@ -85,6 +81,8 @@ impl Node {
             used: false,
             kind: NodeKind::File,
             parent: 0,
+            premier: 0,
+            suivant: 0,
             name: [0; NAME_LEN],
             name_len: 0,
             content: Vec::new(),
@@ -173,8 +171,53 @@ impl Node {
 /// noyau, et `type sh` le dit (aucun faux binaire n'est depose).
 pub const ETC_PASSWD: &str = "root:x:0:0:root:/:/bin/sh\nguest:x:1000:1000:guest:/home/guest:/bin/sh\n";
 
+/// Une croissance ne deplace ni les inodes ni leurs contenus. Un refus
+/// d'allocation laisse les tranches precedentes accessibles.
+pub struct Inodes {
+    tranches: Vec<Vec<Node>>,
+    longueur: usize,
+}
+
+impl Inodes {
+    const fn new() -> Self {
+        Self { tranches: Vec::new(), longueur: 0 }
+    }
+
+    pub fn len(&self) -> usize { self.longueur }
+
+    pub fn get(&self, i: usize) -> Option<&Node> {
+        self.tranches.get(i / TRANCHE)?.get(i % TRANCHE)
+    }
+
+    fn ajoute(&mut self) -> Option<usize> {
+        let i = self.longueur;
+        if i >= MAX_NODES {
+            return None;
+        }
+        if i % TRANCHE == 0 {
+            self.tranches.try_reserve(1).ok()?;
+            let mut tranche = Vec::new();
+            tranche.try_reserve_exact(TRANCHE).ok()?;
+            self.tranches.push(tranche);
+        }
+        self.tranches[i / TRANCHE].push(Node::empty());
+        self.longueur += 1;
+        Some(i)
+    }
+}
+
+impl core::ops::Index<usize> for Inodes {
+    type Output = Node;
+    fn index(&self, i: usize) -> &Node { &self.tranches[i / TRANCHE][i % TRANCHE] }
+}
+
+impl core::ops::IndexMut<usize> for Inodes {
+    fn index_mut(&mut self, i: usize) -> &mut Node { &mut self.tranches[i / TRANCHE][i % TRANCHE] }
+}
+
 pub struct FileSystem {
-    pub nodes: Vec<Node>,
+    pub nodes: Inodes,
+    libre: usize,
 }
 
 // BOUCHAUD_C1_RAMFS_VERROU_PROPRE_V1
@@ -199,7 +242,8 @@ static FS: crate::kernel::sync::RankedSpinLock<FileSystem> =
     crate::kernel::sync::RankedSpinLock::new(
         crate::kernel::sync::lockdep::LockClass::Vfs,
         FileSystem {
-            nodes: Vec::new(),
+            nodes: Inodes::new(),
+            libre: 0,
         },
     );
 /// Lock-free mirror used by interrupt/panic-safe journal prefixes.
@@ -240,13 +284,9 @@ pub(crate) fn bibliotheque_rr(node: usize) -> Option<&'static str> {
 impl FileSystem {
     /// Monte le RAMFS et cree l'arborescence de base.
     pub fn init(&mut self) {
-        // Le tas est pret sur les deux chemins de demarrage. Construire les
-        // noeuds un a un evite 5 Mio de donnees initialisees dans chaque
-        // noyau A/B et un tableau temporaire sur la pile du processeur.
-        // Apres le montage, la longueur et les indices restent fixes.
-        self.nodes.clear();
-        self.nodes.resize_with(MAX_NODES, Node::empty);
-
+        self.nodes = Inodes::new();
+        self.libre = 0;
+        self.nodes.ajoute().expect("racine RAMFS");
         self.nodes[0].used = true;
         self.nodes[0].kind = NodeKind::Dir;
         self.nodes[0].parent = 0;
@@ -318,19 +358,95 @@ impl FileSystem {
     }
 
     fn alloc_node(&mut self) -> Option<usize> {
-        for i in 1..MAX_NODES {
-            if !self.nodes[i].used {
-                self.nodes[i] = Node::empty();
-                self.nodes[i].used = true;
-                self.nodes[i].mtime = crate::kernel::abi::unix_time();
-                self.nodes[i].atime = self.nodes[i].mtime;
-                self.nodes[i].ctime = self.nodes[i].mtime;
-                let old = USED_NODES_RELAXED.fetch_add(1, Ordering::Relaxed);
-                assert!(old < MAX_NODES, "ramfs: used-node accounting overflow");
-                return Some(i);
-            }
+        let i = if self.libre == 0 {
+            self.nodes.ajoute()?
+        } else {
+            let i = self.libre;
+            self.libre = self.nodes[i].suivant;
+            self.nodes[i] = Node::empty();
+            i
+        };
+        let n = &mut self.nodes[i];
+        n.used = true;
+        n.mtime = crate::kernel::abi::unix_time();
+        n.atime = n.mtime;
+        n.ctime = n.mtime;
+        let old = USED_NODES_RELAXED.fetch_add(1, Ordering::Relaxed);
+        assert!(old < MAX_NODES, "ramfs: used-node accounting overflow");
+        Some(i)
+    }
+
+    fn recycle(&mut self, i: usize) {
+        self.nodes[i] = Node::empty();
+        self.nodes[i].suivant = self.libre;
+        self.libre = i;
+        let old = USED_NODES_RELAXED.fetch_sub(1, Ordering::Relaxed);
+        assert!(old != 0, "ramfs: used-node accounting underflow");
+    }
+
+    /// Ordre croissant des indices requis par les curseurs de getdents64.
+    pub fn enfants(&self, parent: usize) -> impl Iterator<Item = usize> + '_ {
+        let mut i = self.nodes.get(parent).map_or(0, |n| n.premier);
+        core::iter::from_fn(move || {
+            if i == 0 { return None; }
+            let enfant = i;
+            i = self.nodes[i].suivant;
+            Some(enfant)
+        })
+    }
+
+    fn rattache(&mut self, i: usize, parent: usize) {
+        self.nodes[i].parent = parent;
+        let mut avant = 0;
+        let mut apres = self.nodes[parent].premier;
+        while apres != 0 && apres < i {
+            avant = apres;
+            apres = self.nodes[apres].suivant;
         }
-        None
+        self.nodes[i].suivant = apres;
+        if avant == 0 {
+            self.nodes[parent].premier = i;
+        } else {
+            self.nodes[avant].suivant = i;
+        }
+    }
+
+    fn detache(&mut self, i: usize) {
+        let parent = self.nodes[i].parent;
+        let mut courant = self.nodes[parent].premier;
+        if courant == i {
+            self.nodes[parent].premier = self.nodes[i].suivant;
+        } else {
+            while courant != 0 && self.nodes[courant].suivant != i {
+                courant = self.nodes[courant].suivant;
+            }
+            assert!(courant != 0, "inode RAMFS sans parent");
+            self.nodes[courant].suivant = self.nodes[i].suivant;
+        }
+        self.nodes[i].suivant = 0;
+    }
+
+    /// Le shell et WASI n'ont pas le moteur de decision de renameat2.
+    pub fn parent_possible(&self, i: usize, mut parent: usize) -> bool {
+        if i == 0 || !self.nodes.get(i).is_some_and(|n| n.used && n.parent != i) {
+            return false;
+        }
+        for _ in 0..self.nodes.len() {
+            if parent == i || !self.nodes.get(parent).is_some_and(|n| n.used && n.kind == NodeKind::Dir) {
+                return false;
+            }
+            if parent == 0 { return true; }
+            parent = self.nodes[parent].parent;
+        }
+        false
+    }
+
+    /// Les appelants valident les droits et la destination sous le verrou VFS.
+    pub fn change_parent(&mut self, i: usize, parent: usize) {
+        if self.nodes[i].parent != parent {
+            self.detache(i);
+            self.rattache(i, parent);
+        }
     }
 
     /// BOUCHAUD_MTIME_STABLE_V1 -- le noeud vient d'etre modifie.
@@ -346,7 +462,7 @@ impl FileSystem {
     /// en faute dans `FcValueCanonicalize`, cr2=0xffff413f021ee480 (WPT,
     /// runs 37585729384, 37518121906, 37622716750).
     pub fn touche(&mut self, idx: usize) {
-        if idx < MAX_NODES {
+        if idx < self.nodes.len() {
             self.nodes[idx].mtime = crate::kernel::abi::unix_time();
             self.nodes[idx].mtime_ns = 0;
             self.nodes[idx].ctime = self.nodes[idx].mtime;
@@ -370,7 +486,7 @@ impl FileSystem {
             if idx == racine {
                 return true;
             }
-            if idx == 0 || idx >= MAX_NODES {
+            if idx == 0 || idx >= self.nodes.len() {
                 return false;
             }
             idx = self.nodes[idx].parent;
@@ -379,16 +495,11 @@ impl FileSystem {
     }
 
     pub fn find_child(&self, parent: usize, name: &str) -> Option<usize> {
-        for i in 0..MAX_NODES {
-            if self.nodes[i].used && self.nodes[i].parent == parent && self.nodes[i].name_eq(name) {
-                return Some(i);
-            }
-        }
-        None
+        self.enfants(parent).find(|&i| self.nodes[i].name_eq(name))
     }
 
     pub fn mkdir_at(&mut self, parent: usize, name: &str) -> Result<usize, &'static str> {
-        if self.nodes[parent].kind != NodeKind::Dir {
+        if !self.nodes.get(parent).is_some_and(|n| n.used && n.kind == NodeKind::Dir) {
             return Err("parent not a directory");
         }
         if self.find_child(parent, name).is_some() {
@@ -404,7 +515,7 @@ impl FileSystem {
         }
         let idx = self.alloc_node().ok_or("no free inode")?;
         self.nodes[idx].kind = NodeKind::Dir;
-        self.nodes[idx].parent = parent;
+        self.rattache(idx, parent);
         self.nodes[idx].mode = 0o755;
         self.nodes[idx].uid = users::session().uid();
         self.nodes[idx].gid = users::session().gid();
@@ -446,7 +557,7 @@ impl FileSystem {
     /// evite qu'un futur nœud auto-parent soit detruit par surprise.
     pub fn est_anonyme(&self, idx: usize) -> bool {
         idx != 0
-            && idx < MAX_NODES
+            && idx < self.nodes.len()
             && self.nodes[idx].used
             && self.nodes[idx].parent == idx
             && self.nodes[idx].name_starts_with(b"memfd:")
@@ -461,9 +572,7 @@ impl FileSystem {
         if !self.est_anonyme(idx) {
             return false;
         }
-        self.nodes[idx] = Node::empty();
-        let old = USED_NODES_RELAXED.fetch_sub(1, Ordering::Relaxed);
-        assert!(old != 0, "ramfs: used-node accounting underflow");
+        self.recycle(idx);
         true
     }
 
@@ -477,21 +586,23 @@ impl FileSystem {
     /// accounting overflow » apres ~4 096 creations cumulees, table pourtant a
     /// moitie vide (os-primitives 38442948204, persist-course-probe, TCG).
     pub fn libere_noeud(&mut self, idx: usize) {
-        if idx == 0 || idx >= MAX_NODES || !self.nodes[idx].used {
+        if idx == 0 || idx >= self.nodes.len() || !self.nodes[idx].used {
+            return;
+        }
+        if self.nodes[idx].parent == idx || !self.is_empty_dir(idx) {
             return;
         }
         // Une suppression sous `/persist` est une modification a ecrire.
         if self.sous_persistant(idx) {
             crate::fs::ecriture_differee::note_modification();
         }
-        self.nodes[idx].used = false;
-        self.nodes[idx].content = Vec::new();
-        let old = USED_NODES_RELAXED.fetch_sub(1, Ordering::Relaxed);
-        assert!(old != 0, "ramfs: used-node accounting underflow");
+        crate::fs::backing::unregister(idx);
+        self.detache(idx);
+        self.recycle(idx);
     }
 
     pub fn touch_at(&mut self, parent: usize, name: &str) -> Result<usize, &'static str> {
-        if self.nodes[parent].kind != NodeKind::Dir {
+        if !self.nodes.get(parent).is_some_and(|n| n.used && n.kind == NodeKind::Dir) {
             return Err("parent not a directory");
         }
         if let Some(existing) = self.find_child(parent, name) {
@@ -503,7 +614,7 @@ impl FileSystem {
         }
         let idx = self.alloc_node().ok_or("no free inode")?;
         self.nodes[idx].kind = NodeKind::File;
-        self.nodes[idx].parent = parent;
+        self.rattache(idx, parent);
         self.nodes[idx].mode = 0o644;
         self.nodes[idx].uid = users::session().uid();
         self.nodes[idx].gid = users::session().gid();
@@ -710,7 +821,7 @@ impl FileSystem {
     /// et par l'application Fichiers : memes entrees, meme regle de droits
     /// (avant : Fichiers listait un dossier sans le droit de lecture).
     pub fn enfants_lisibles(&self, idx: usize) -> Result<Vec<usize>, &'static str> {
-        if idx >= MAX_NODES || !self.nodes[idx].used {
+        if idx >= self.nodes.len() || !self.nodes[idx].used {
             return Err("introuvable");
         }
         if self.nodes[idx].kind != NodeKind::Dir {
@@ -719,21 +830,16 @@ impl FileSystem {
         if !self.can(idx, PERM_R) {
             return Err("permission denied");
         }
-        Ok((0..MAX_NODES).filter(|&i| self.nodes[i].used && i != idx && self.nodes[i].parent == idx).collect())
+        Ok(self.enfants(idx).collect())
     }
 
     pub fn is_empty_dir(&self, idx: usize) -> bool {
-        for i in 0..MAX_NODES {
-            if self.nodes[i].used && i != idx && self.nodes[i].parent == idx {
-                return false;
-            }
-        }
-        true
+        self.enfants(idx).next().is_none()
     }
 
     pub fn used_nodes(&self) -> usize {
         let mut n = 0;
-        for i in 0..MAX_NODES {
+        for i in 0..self.nodes.len() {
             if self.nodes[i].used {
                 n += 1;
             }
@@ -749,7 +855,7 @@ impl FileSystem {
 /// BOUCHAUD_FIND_PARCOURS_V1 : le RAMFS vu par le parcours pur, sous le verrou
 /// que l'appelant tient deja (jamais repris ici).
 impl crate::fs::parcours::Arbre for FileSystem {
-    fn taille(&self) -> usize { MAX_NODES }
+    fn taille(&self) -> usize { self.nodes.len() }
     fn utilise(&self, i: usize) -> bool { self.nodes[i].used }
     fn parent(&self, i: usize) -> usize { self.nodes[i].parent }
     fn dossier(&self, i: usize) -> bool { self.nodes[i].kind == NodeKind::Dir }

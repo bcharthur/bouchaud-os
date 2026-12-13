@@ -505,7 +505,7 @@ fn path_candidates(prefix: &str, cwd: usize, out: &mut Vec<String>) {
     };
     let dir = match dir { Some(d) => d, None => return };
     let fs = ramfs::fs();
-    for i in 0..ramfs::MAX_NODES {
+    for i in fs.enfants(dir) {
         if fs.nodes[i].used && i != dir && fs.nodes[i].parent == dir {
             let name = fs.nodes[i].name_str();
             if name.starts_with(base) {

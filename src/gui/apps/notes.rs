@@ -91,7 +91,7 @@ impl NotesState {
             let fs = ramfs::fs();
             let (dossier, nom, d) = self.emplacement(&fs)?;
             durable = d;
-            if dossier >= ramfs::MAX_NODES || !fs.nodes[dossier].used
+            if dossier >= fs.nodes.len() || !fs.nodes[dossier].used
                 || fs.nodes[dossier].kind != NodeKind::Dir { return Err("dossier invalide"); }
             if !fs.can(dossier, PERM_X) { return Err("traversee interdite"); }
             let Some(idx) = fs.find_child(dossier, &nom) else { return Ok(None); };
@@ -134,7 +134,7 @@ impl NotesState {
             let mut fs = ramfs::fs();
             let (dossier, nom, d) = self.emplacement(&fs)?;
             durable = d;
-            if dossier >= ramfs::MAX_NODES || !fs.nodes[dossier].used
+            if dossier >= fs.nodes.len() || !fs.nodes[dossier].used
                 || fs.nodes[dossier].kind != NodeKind::Dir { return Err("dossier invalide"); }
             if !fs.can(dossier, PERM_X) { return Err("traversee interdite"); }
             let idx = match fs.find_child(dossier, &nom) {

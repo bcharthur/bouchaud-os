@@ -167,7 +167,7 @@ fn already_installed(norm: &str) -> bool {
         p.push('-');
         p
     };
-    for i in 0..ramfs::MAX_NODES {
+    for i in fs.enfants(site) {
         if fs.nodes[i].used && fs.nodes[i].parent == site && fs.nodes[i].kind == NodeKind::Dir {
             let name = fs.nodes[i].name_str();
             if name.ends_with(".dist-info") && name.to_ascii_lowercase().starts_with(&prefix) {
@@ -230,7 +230,7 @@ fn list() -> i32 {
     println!("Package            Version");
     println!("------------------ -------");
     let mut none = true;
-    for i in 0..ramfs::MAX_NODES {
+    for i in fs.enfants(site) {
         if fs.nodes[i].used && fs.nodes[i].parent == site && fs.nodes[i].kind == NodeKind::Dir {
             let name = fs.nodes[i].name_str();
             if let Some(base) = name.strip_suffix(".dist-info") {

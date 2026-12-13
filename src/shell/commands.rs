@@ -981,11 +981,11 @@ pub fn mv(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
         println!("mv: destination existe deja");
         return 1;
     }
-    fs.nodes[src].parent = parent;
-    if !fs.nodes[src].set_name(name) {
+    if !fs.parent_possible(src, parent) || !fs.nodes[src].set_name(name) {
         println!("mv: nom invalide");
         return 1;
     }
+    fs.change_parent(src, parent);
     0
 }
 
