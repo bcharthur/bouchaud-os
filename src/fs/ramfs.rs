@@ -216,6 +216,19 @@ pub fn fs() -> crate::kernel::sync::RankedSpinLockGuard<'static, FileSystem> {
     FS.lock()
 }
 
+/// Diagnostic borné du LAB. Ne pas attendre le VFS ni journaliser de nom
+/// de fichier fourni par l'utilisateur dans le chemin de faute.
+#[cfg(volume_rr)]
+pub(crate) fn bibliotheque_rr(node: usize) -> Option<&'static str> {
+    let fs = FS.try_lock()?;
+    let nom = fs.nodes.get(node)?.name_str();
+    ["libjvm.so", "libjava.so", "libnio.so", "libnet.so", "libawt.so",
+     "libawt_xawt.so", "libfontmanager.so", "libfreetype.so.6", "libX11.so.6",
+     "libjnidispatch.so", "libpty.so", "libzip.so", "libjimage.so", "libjli.so",
+     "libstdc++.so.6", "libskiko-linux-x64.so", "libfontconfig.so.1"]
+        .into_iter().find(|&lib| lib == nom)
+}
+
 impl FileSystem {
     /// Monte le RAMFS et cree l'arborescence de base.
     pub fn init(&mut self) {

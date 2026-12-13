@@ -412,6 +412,8 @@ fn pile_de_faute(pid: u32, rsp: u64, base: u64) {
     const MAX: usize = 32;
     let Some(tache) = crate::kernel::task::try_current() else { return };
     let mut adresses = alloc::string::String::new();
+    #[cfg(volume_rr)]
+    let mut bibliotheques = alloc::string::String::new();
     let mut n = 0usize;
     let mut tampon = [0u8; 512];
     let mut adr = rsp & !7;
@@ -424,6 +426,26 @@ fn pile_de_faute(pid: u32, rsp: u64, base: u64) {
         }
         for mot in tampon[..longueur].chunks_exact(8) {
             let v = u64::from_le_bytes([mot[0], mot[1], mot[2], mot[3], mot[4], mot[5], mot[6], mot[7]]);
+            // Le premier Gio ne couvre pas les bibliothèques chargées par
+            // musl. Résoudre seulement les projections exécutables connues.
+            #[cfg(volume_rr)]
+            if v >= base.saturating_add(0x4000_0000) && v < 0x0000_8000_0000_0000
+                && bibliotheques.len() < 384
+            {
+                use crate::kernel::{vma, vmm};
+                let zone = vma::trouve(&tache.process.mm.lock().promesses, v);
+                if let Some(vma::Vma {
+                    drapeaux, backing: vma::Backing::File { node, file_offset, mapping_start, .. }, ..
+                }) = zone {
+                    if drapeaux & (vmm::PTE_NO_EXEC | vmm::PTE_USER) == vmm::PTE_USER {
+                        if let Some(nom) = crate::fs::ramfs::bibliotheque_rr(node) {
+                            let off = file_offset.saturating_add(v.saturating_sub(mapping_start));
+                            let _ = core::fmt::Write::write_fmt(&mut bibliotheques,
+                                format_args!(" {}+{:#x}", nom, off));
+                        }
+                    }
+                }
+            }
             if v > base && v < base + 0x4000_0000 {
                 if n > 0 {
                     adresses.push(',');
@@ -436,6 +458,11 @@ fn pile_de_faute(pid: u32, rsp: u64, base: u64) {
             }
         }
         adr = fin_page;
+    }
+    #[cfg(volume_rr)]
+    if !bibliotheques.is_empty() {
+        crate::kernel::dmesg::log_fmt(format_args!(
+            "PROCESS_FAULT_LIBS pid={} offsets_fichier={}", pid, bibliotheques));
     }
     // L'image : un fils de `fork` n'a pas de PERF_EXEC_PRET a lui, mais il
     // porte le nom de l'image de son pere. `try_lock` : un chemin de faute ne
