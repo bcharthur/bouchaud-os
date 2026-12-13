@@ -462,3 +462,34 @@ Le terminal de RustRover a exécuté le programme de test avec
 La synchronisation automatique dans Build rencontre une erreur de format
 d'exécutable sur intellij-rust-native-helper. Le terminal utilise Cargo
 directement. Cette preuve ne qualifie ni la synchronisation ni FULL.
+
+## Trigkey et commande commune de compilation
+
+**PHYSICAL** · Le Physical Lab a déployé `700c04ed71c6` par OTA signée
+(séquence 1797128595, slot B vers A). Le Trigkey a confirmé sa santé,
+recovery=false, sans cycle d'alimentation. Rapport du run
+`20261213-032315-700c04ed71c6` avec QUALIFIE_PHYSIQUE et 9 contrôles PASS.
+Le slot B de retour contient da5cc71ebd80. Voir le
+[jalon de déploiement](https://github.com/bcharthur/bouchaud-os/issues/417#issuecomment-7664447087).
+Le clic BRDP sur le logo de Logiciels lance le chargement des deux volumes.
+Le retour au bureau après l'OTA demande un nouveau chargement et un nouveau
+clone. Ne jamais redémarrer sans avoir sauvegardé les modifications.
+
+**QEMU/KVM** · `c6a12f45c22a` est le commit des sources compilées dans
+natif22. Il ajoute une commande utilisable dans le terminal intégré,
+depuis la racine du dépôt. Le banc noyau.py utilise cette même commande
+dans une VM hors réseau. Les options tests et noyau exécutent une seule
+des deux étapes. Sans option, un échec des tests arrête la construction.
+
+```sh
+/bin/sh tools/ci/rustrover/atelier.sh
+```
+
+Huit tests de tools/update/test_ab.rs passés et aucun ignoré, puis
+`cargo build --offline --locked -j2` en 3 min 02 s. Empreinte SHA-256
+du noyau produit et relu sur le disque virtuel par le PC
+`7436544e0b0ee619d4ff3440eab3d9686edc2c60f066ed98c3f82745fbeb88ed`.
+Après assemblage BIOS sur le PC, le deuxième invité (demarrage22) a
+annoncé le bon commit, UTIMENS_CARGO_OK et UMASK_CARGO_OK, code 0.
+Ces tests simulent les coupures en mémoire. La commande ne génère ni
+n'installe de mise à jour UEFI et ne modifie aucun slot A/B.
