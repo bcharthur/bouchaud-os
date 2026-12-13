@@ -493,3 +493,116 @@ Après assemblage BIOS sur le PC, le deuxième invité (demarrage22) a
 annoncé le bon commit, UTIMENS_CARGO_OK et UMASK_CARGO_OK, code 0.
 Ces tests simulent les coupures en mémoire. La commande ne génère ni
 n'installe de mise à jour UEFI et ne modifie aucun slot A/B.
+
+## Saturation physique et correctif du RAMFS
+
+**PHYSICAL · slot A, 700c04ed71c6** · Le Trigkey a cloné main en HTTPS
+depuis le pseudo-terminal de la sonde, puis récupéré la branche de travail
+au commit c6a12f45. Le projet ouvert dans RustRover a rempli les 16 384
+entrées de la table. Le terminal intégré a signalé ENOSPC dès mkdir target.
+Le retrait de la copie temporaire de la bibliothèque standard dans le cache
+intellij-rust de cette session a libéré 1 900 entrées. Après cette intervention,
+les 8 tests A/B ont été compilés et exécutés dans le terminal intégré. État
+Git propre avant l'OTA suivante. Voir [le relevé de #417](https://github.com/bcharthur/bouchaud-os/issues/417#issuecomment-7664787123).
+
+**Correctif 6302e6eb** · La table grandit par tranches de 512 inodes sans
+déplacer les précédents. Le plafond de ressources est de 65 536, distinct
+de la longueur allouée. Une liste libre permet la réutilisation. Les enfants
+sont chaînés par dossier, dans l'ordre des indices utilisé par getdents64.
+Une lecture de répertoire ou une recherche de nom ne parcourt plus tous les
+inodes. Création, unlink, déplacement, échange et remplacement entretiennent
+ces listes. La limite du stockage persistant reste indépendante.
+
+**QEMU/KVM** · La sonde ramfs-atelier-probe du banc natif a créé 16 896
+fichiers dans 132 sous-dossiers, échangé et remplacé des entrées entre
+dossiers, supprimé les fichiers pendant readdir et retrouvé exactement
+le compte libre initial. Le premier processus du banc a été interrompu sur
+le PC. Le rejeu natif23b a construit l'ELF mais la console série a intercalé
+des traces disque dans le bilan libtest. Le banc a refusé la preuve.
+`f55f3cac42d0` réémet le bilan en une fois, contrôle aussi le code de sortie
+du processus et conserve la vérification des résultats.
+
+Rejeu natif23c avec noyau constructeur 6302e6eb et sources f55f3cac.
+RAMFS_ATELIER_OK, 8 tests A/B réussis sans exclusion, construction en
+2 min 56 s. SHA-256 de l'ELF vérifié dans l'invité et sur le PC
+`3c0b77702d19b6713b555fffe6de2a7f1ae6d5181f10205573bc6b36badf0e3b`.
+Démarrage KVM demarrage23c du noyau après assemblage BIOS sur le PC.
+Commit f55f3cac42d0, UTIMENS_CARGO_OK, UMASK_CARGO_OK, sortie 0.
+
+**PHYSICAL · slot B, f55f3cac42d0** · Première construction interrompue
+avant publication. Déploiement signé réussi au rejeu du Physical Lab
+`20261213-040741-f55f3cac42d0`, séquence 1797131261. Le Trigkey a
+confirmé sa santé sans cycle d'alimentation, recovery=false, verdict
+QUALIFIE_PHYSIQUE avec 9 contrôles PASS. Le slot A sain reste accessible
+au mécanisme de retour. Cette image UEFI du LAB est construite sur le PC.
+
+## Bouchaud OS ouvert dans RustRover sur le Trigkey
+
+**PHYSICAL · session du 13 décembre, 04 h 49, f55f3cac42d0** · Laisser la
+machine allumée. Le volume, les caches, les réglages, les sources et le
+binaire produit restent en RAM. Ne pas redémarrer sans sauvegarde du travail.
+La session est root, sans secrets de GitHub ni de fournisseur d'IA transférés.
+Aucun abonnement souscrit. RustRover a affiché un essai de 30 jours.
+
+Après un démarrage à froid du profil LAB, garder le miroir des blocs
+accessible. Applications → Logiciels → logo RustRover. Environ quinze
+minutes pour cette session, jusqu'à la fin des 339 blocs. Le contrat
+JetBrains 2.0 a été accepté avec autorisation et les statistiques
+facultatives refusées. Pour le clone initial, vérifier que /home/atelier
+n'existe pas. Les commandes suivantes sont à saisir une par une dans le
+Terminal du bureau, en vérifiant chaque sortie. La sonde attend le commit
+45c8d2c6 sur main. Si main avance, vérifier la nouvelle référence sur
+GitHub avant de reconstruire la sonde. Ne pas réexécuter sur un clone existant.
+
+```text
+exec /bin/sh /usr/share/bouchaud/pty/test.sh
+exec /usr/bin/git -C /home/atelier/projet remote set-branches --add origin codex/consolidation-runtimes
+exec /usr/bin/git -C /home/atelier/projet fetch --depth=1 origin codex/consolidation-runtimes
+exec /usr/bin/git -C /home/atelier/projet switch --track origin/codex/consolidation-runtimes
+exec /usr/bin/git -C /home/atelier/projet rev-parse HEAD
+exec /bin/busybox mv /home/atelier/projet /home/atelier/bouchaud-os
+```
+
+La branche était à f55f3cac42d009257ade0833ab1f7b1a3c0177ba au moment
+de l'essai. Le commit de passation suivant ne figure donc pas dans ce
+clone de profondeur 1. Le clonage est passé par Git dans un pseudo-terminal
+Java du Trigkey. Dans RustRover, Open → /home/atelier/bouchaud-os.
+Confiance donnée à ce seul projet. Sélection du manifeste Cargo proposé.
+Ctrl+Maj+N trouve ramfs.rs par nom ou src/main.rs par chemin. Le panneau
+Structure donne accès aux modules et symboles. Après un changement de fenêtre,
+laisser le temps au terminal de prendre le focus avant la saisie par BRDP.
+
+Depuis le terminal intégré dans le dépôt, sans vider aucun cache de l'IDE,
+`/bin/sh tools/ci/rustrover/atelier.sh tests` a compilé et exécuté les huit
+tests A/B, aucun ignoré. Puis `/bin/sh tools/ci/rustrover/atelier.sh noyau`
+a construit le noyau BIOS de développement hors ligne en environ trois
+minutes avec avertissements. Le fichier est
+`target/x86_64-bouchaud_os/debug/bouchaud-os`. SHA-256 physique
+`3cd1d9b1bbffe4d1b559c5349cfdf8b3d226b719ced32c6a885d07291e2c467c`.
+Le contrôle local sha256sum -c a signalé un caractère mal transcrit dans
+la première lecture de la capture. Après comparaison par cmp et correction
+du relevé, le contrôle du même fichier a réussi. Le résultat diffère de
+l'ELF KVM construit dans une autre arborescence. La reproductibilité
+binaire et le démarrage de cet ELF physique ne sont pas établis. Le système
+UEFI actif est toujours le candidat signé. df -i a mesuré 19 043 entrées
+occupées et 46 493 disponibles après la construction.
+
+Le même terminal a lancé Codex et navigué entre les modes de connexion
+avec les flèches. Sortie par Ctrl+C, sans authentification. Puis
+`cargo new --vcs none demonstration` depuis /home/atelier, suivi de
+`cargo run --offline` dans demonstration. Ouverture de son src/main.rs
+dans l'éditeur par chemin absolu, autorisation d'édition de ce seul fichier,
+modification du println, Ctrl+S et nouvelle exécution. Le programme affiche
+« Hello, world! depuis Bouchaud OS sur le Trigkey ». Retour au dépôt,
+état Git propre, relance de target/test_ab réussie, src/main.rs au premier
+plan et src/fs/ramfs.rs dans le second onglet.
+
+La vue Project reste sur Loading. Build → Sync signale Exec format error
+sur intellij-rust-native-helper, binaire statique à adresse fixe hors du
+créneau utilisateur. Le journal de l'IDE signale aussi des exceptions
+JBCefApp. Leur lien avec Loading reste indéterminé. La démonstration porte
+sur l'éditeur et le terminal intégré. Les boutons Run/Debug, le navigateur
+intégré, les agents authentifiés, Claude Code dans l'IDE, le push depuis
+le Trigkey, la persistance du clone et FULL restent non qualifiés.
+Captures BRDP privées sous target/physique, dont final-hd23.png, tests23.png,
+noyau23.png, verification23.png, modifie23.png et codex-bas23.png.
