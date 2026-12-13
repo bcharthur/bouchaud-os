@@ -294,6 +294,7 @@ pub fn lit_octets(fd: i32, buffer: u64, count: usize, non_bloquant: bool) -> i64
     };
 
     match kind {
+        FdKind::Pty(p, c) => super::pty::lit(&p, c, buffer, count, non_bloquant),
         FdKind::Console => {
             let data = console_read(count);
             if !user_write(buffer, &data) {
@@ -635,6 +636,7 @@ pub fn ecrit_octets(fd: i32, data: &[u8]) -> i64 {
     };
 
     match kind {
+        FdKind::Pty(p, c) => super::pty::ecrit(&p, c, data, fd_flags(fd) & O_NONBLOCK != 0),
         FdKind::Console => {
             // LE SEUL CANAL PAR OU UN REFUS DE NAVIGATION SORT DE L'ANNEAU 3.
             //
@@ -1116,7 +1118,7 @@ pub fn sys_pread(fd: i32, buffer: u64, count: usize, offset: i64) -> i64 {
             (fin - offset) as i64
         }
         FdKind::Dir(_) | FdKind::DossierMonte(_) => -errno::EISDIR,
-        FdKind::Pipe(..) | FdKind::Socket(_) | FdKind::SocketPair(..) => -errno::ESPIPE,
+        FdKind::Pty(..) | FdKind::Pipe(..) | FdKind::Socket(_) | FdKind::SocketPair(..) => -errno::ESPIPE,
         // Peripheriques sans position (null, zero, random...) : le decalage
         // n'a pas de sens, la lecture est la lecture ordinaire.
         _ => sys_read(fd, buffer, count),
@@ -1160,7 +1162,7 @@ pub fn sys_pwrite(fd: i32, buffer: u64, count: usize, offset: i64) -> i64 {
             data.len() as i64
         }
         FdKind::Dir(_) | FdKind::DossierMonte(_) => -errno::EISDIR,
-        FdKind::Pipe(..) | FdKind::Socket(_) | FdKind::SocketPair(..) => -errno::ESPIPE,
+        FdKind::Pty(..) | FdKind::Pipe(..) | FdKind::Socket(_) | FdKind::SocketPair(..) => -errno::ESPIPE,
         _ => sys_write(fd, buffer, count),
     }
 }
@@ -1237,6 +1239,20 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
     }
 
     let process = task::current_process();
+
+    if let Some(resultat) = super::pty::ouvre(&path) {
+        if flags & O_ACCMODE != O_RDWR { return -errno::EACCES; }
+        if flags & O_DIRECTORY != 0 { return -errno::ENOTDIR; }
+        let kind = match resultat {
+            Ok(k) => k,
+            Err(e) => return e,
+        };
+        let mut desc = FileDesc::new(kind);
+        desc.flags = flags;
+        desc.cloexec = flags & O_CLOEXEC != 0;
+        let fd = process.files.lock().insert(desc);
+        return fd as i64;
+    }
 
     // Peripheriques synthetiques d'abord : ils n'existent pas dans le RAMFS.
     if let Some(kind) = device_for_path(&path) {
@@ -1424,7 +1440,7 @@ pub fn sys_lseek(fd: i32, offset: i64, whence: u32) -> i64 {
         FdKind::File(node) => backing::logical_len(node) as i64,
         FdKind::Dir(_) => 0,
         FdKind::Instantane(ref contenu) => contenu.len() as i64,
-        FdKind::Console | FdKind::Pipe(_, _) => return -errno::ESPIPE,
+        FdKind::Console | FdKind::Pty(..) | FdKind::Pipe(_, _) => return -errno::ESPIPE,
         _ => 0,
     };
     let base = match whence {
@@ -1580,7 +1596,7 @@ pub fn sys_fcntl(fd: i32, command: u32, arg: u64) -> i64 {
             // inscriptible : toute ecriture rendait EPIPE.
             Some(desc) => {
                 let acces: u32 = match &desc.kind {
-                    FdKind::Console => 2,
+                    FdKind::Console | FdKind::Pty(..) => 2,
                     FdKind::Socket(_) | FdKind::SocketPair(_, _) => 2,
                     FdKind::Pipe(_, true) => 0,
                     FdKind::Pipe(_, false) => 1,
@@ -1838,6 +1854,10 @@ pub fn sys_stat_path(path_addr: u64, out: u64, _no_follow: bool) -> i64 {
         Some(path) => absolute(&path),
         None => return -errno::EFAULT,
     };
+    if super::pty::existe(&path) {
+        let buffer = stat_bytes(1, S_IFCHR | 0o620, 0, 0, 0);
+        return if user_write(out, &buffer) { 0 } else { -errno::EFAULT };
+    }
     if let Some(kind) = device_for_path(&path) {
         // Un instantane est un fichier ordinaire, pas un peripherique : c'est
         // ce que `stat` doit dire, et avec sa taille. La glibc dimensionne le
@@ -1885,7 +1905,7 @@ pub fn sys_fstat(fd: i32, out: u64) -> i64 {
     let buffer = match kind {
         FdKind::GpuRender(_) => stat_gpu_render(),
         FdKind::File(node) | FdKind::Dir(node) => fill_stat(node),
-        FdKind::Console => stat_bytes(0, S_IFCHR | 0o620, 0, 0, 0),
+        FdKind::Console | FdKind::Pty(..) => stat_bytes(0, S_IFCHR | 0o620, 0, 0, 0),
         FdKind::Pipe(_, _) => stat_bytes(0, S_IFIFO | 0o600, 0, 0, 0),
         // Les deux sortes de sockets. Sans ce cas, elles tombaient dans le
         // fourre-tout `S_IFCHR` ci-dessous et `S_ISSOCK` etait faux : le
@@ -2006,7 +2026,7 @@ pub fn sys_access(path_addr: u64, _mode: u32) -> i64 {
         Some(path) => absolute(&path),
         None => return -errno::EFAULT,
     };
-    if device_for_path(&path).is_some() || resolve(&path).is_some() {
+    if super::pty::existe(&path) || device_for_path(&path).is_some() || resolve(&path).is_some() {
         0
     } else {
         -errno::ENOENT
@@ -2581,6 +2601,14 @@ pub fn sys_ioctl(fd: i32, request: u64, arg: u64) -> i64 {
     };
 
     match kind {
+        FdKind::Pty(p, c) => {
+            if request == FIONBIO {
+                let Some(v) = user_read(arg, 4) else { return -errno::EFAULT };
+                set_nonblocking(fd, v.iter().any(|&b| b != 0));
+                return 0;
+            }
+            super::pty::ioctl(&p, c, request, arg)
+        }
         FdKind::GpuRender(session) => super::virtgpu::ioctl(&session, request as u32, arg),
         #[cfg(feature = "banc-gpu-venus")]
         FdKind::GpuFence(instant) => super::virtgpu::ioctl_fence(instant, request as u32, arg),
@@ -3187,6 +3215,7 @@ fn cles_du_fd(fd: i32, cles: &mut Vec<usize>) {
     match genre_du_fd(fd) {
         // Ferme ou invalide : `poll` le rend tout de suite (POLLNVAL/EBADF).
         None => {}
+        Some(FdKind::Pty(p, _)) => cles.push(cle_de(&p)),
         Some(FdKind::Pipe(etat, _)) => cles.push(cle_de(&etat)),
         // Lisible par le canal entrant, inscriptible par le canal sortant.
         Some(FdKind::SocketPair(entree, sortie)) => {
@@ -3227,6 +3256,7 @@ fn writable(fd: i32) -> bool {
             state.readers == 0 || state.place() >= crate::kernel::fd::PIPE_BUF
         }
         FdKind::Pipe(_, true) => false,
+        FdKind::Pty(p, c) => p.lock().inscriptible(c),
         FdKind::SocketPair(_, outbox) => {
             let canal = outbox.lock();
             canal.lecteurs == 0 || canal.place() >= crate::kernel::fd::PIPE_BUF
@@ -3250,6 +3280,7 @@ fn writable(fd: i32) -> bool {
 fn etat_pair(fd: i32) -> u32 {
     let Some(kind) = genre_du_fd(fd) else { return 0 };
     match kind {
+        FdKind::Pty(p, c) if p.lock().perdu(c) => POLLHUP,
         FdKind::Pipe(state, true) if state.lock().writers == 0 => POLLHUP,
         FdKind::Pipe(state, false) if state.lock().readers == 0 => POLLHUP | POLLERR,
         FdKind::SocketPair(_, outbox) if outbox.lock().lecteurs == 0 => POLLHUP | POLLERR,
@@ -3261,6 +3292,7 @@ fn etat_pair(fd: i32) -> u32 {
 fn readable(fd: i32) -> bool {
     let Some(kind) = genre_du_fd(fd) else { return false };
     match kind {
+        FdKind::Pty(p, c) => p.lock().lisible(c),
         FdKind::Console => keyboard::has_pending(),
         FdKind::File(_)
         | FdKind::Dir(_)

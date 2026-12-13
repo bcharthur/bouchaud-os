@@ -25,6 +25,7 @@ pub mod net;
 pub mod nr;
 pub mod proc;
 pub mod profil;
+pub mod pty;
 pub mod verrous;
 mod virtgpu;
 

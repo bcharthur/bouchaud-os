@@ -34,6 +34,8 @@ const ACCES_LECTURE_ECRITURE: u32 = 2;
 pub enum FdKind {
     /// Console : lecture clavier, ecriture ecran/serie.
     Console,
+    /// Terminal intégré. 0 pour le maître, 1 pour l’esclave.
+    Pty(Arc<SpinLock<crate::kernel::abi::pty::Pty>>, usize),
     /// Fichier RAMFS (index de nœud).
     File(usize),
     /// Repertoire RAMFS parcouru par `getdents64`.
@@ -159,6 +161,7 @@ impl FdKind {
             // Le nœud d'un fichier compte ses descripteurs : c'est la moitie du
             // critere qui autorise a evincer ses pages partagees.
             FdKind::File(node) => crate::kernel::partage::ouvre(*node),
+            FdKind::Pty(p, c) => p.lock().ouvre(*c),
             // Une extremite de socketpair lit son inbox et ecrit son outbox.
             // `dup`, `fork` et `SCM_RIGHTS` dupliquent donc ces deux capacites :
             // les compter ici garantit que l'EOF n'arrive qu'apres la fermeture
@@ -182,6 +185,7 @@ impl FdKind {
                 *compteur = compteur.saturating_sub(1);
             }
             FdKind::File(node) => crate::kernel::partage::ferme(*node),
+            FdKind::Pty(p, c) => p.lock().ferme(*c),
             FdKind::SocketPair(inbox, outbox) => {
                 {
                     let mut canal = inbox.lock();
@@ -570,6 +574,9 @@ impl FileDesc {
         // s'occupent des suivantes.
         if let FdKind::File(node) = kind {
             crate::kernel::partage::ouvre(node);
+        }
+        if let FdKind::Pty(p, c) = &kind {
+            p.lock().ouvre(*c);
         }
         FileDesc { kind, offset: 0, flags: 0, cloexec: false }
     }
