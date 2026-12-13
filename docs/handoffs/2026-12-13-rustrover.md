@@ -407,3 +407,22 @@ exec-world-writable a refusé le lancement du binaire en 0777. Le noyau
 retournait toujours 022 à umask sans l'appliquer à la création. `0c629be7`
 conserve le masque par processus, le copie au fork, l'applique à openat
 et mkdirat et teste son héritage. La règle d'exécution reste en place.
+
+**QEMU/KVM, 03 h 13** · Le noyau corrigé a chargé les 3 161 fichiers du
+volume rr19. Avec le projet de test ouvert, le terminal intégré a lancé
+`cargo run --offline`. La première exécution a affiché `ATELIER_AB_OK`.
+Ouverture de src/main.rs dans l'arbre, édition du println, Ctrl+S puis
+nouvelle exécution. Sortie `ATELIER_AB_OK depuis rustrover`. Les PID 49 et
+61 ont terminé avec le code 0. Le script de test n'a pas modifié le mode du
+binaire. La même session a démarré Codex et changé la sélection au clavier
+puis quitté par Ctrl+C. Aucune connexion au service. Captures privées dans
+`target/physique/gui20`, dont resultat.png, modifie.png et codex-bas.png.
+
+**QEMU/KVM, banc indépendant** · La seconde compilation avec les sondes
+utimens et umask a construit le noyau `0c629be742bf` en 3 min 09 s.
+L'ELF de 10 288 496 octets a le SHA-256
+`22fa9596aeaa54be9e8e222839c7cde4f55823ce16bcea72ba07d1b66834b7c5`.
+Le redémarrage avec le chargeur assemblé sur le PC a confirmé ce commit
+et les deux sondes. Voir natif20 et demarrage20 sous target/physique.
+Les sources du premier noyau constructeur incluaient les modifications
+locales ensuite commitées dans 0c629be7.
