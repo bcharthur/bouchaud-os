@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Banc du volume RAM sous KVM. Inspecter le PNG pour juger la fenêtre.
 
-    run_rustrover_volume.py STAGE INDEX MIROIR SORTIE_NEUVE [--alterer] [--logiciels PNG]
+    run_rustrover_volume.py STAGE INDEX MIROIR SORTIE_NEUVE [--alterer] [--logiciels PNG [--relancer]]
 
 STAGE contient le chargeur musl du système. INDEX et MIROIR sont les
 sorties de volume_rustrover.py. Les fichiers sources restent en lecture seule.
@@ -44,7 +44,11 @@ def main():
     parser.add_argument("--alterer", action="store_true")
     parser.add_argument("--logiciels", type=Path, metavar="PNG",
                         help="Ouvrir Logiciels et cliquer sur le logo fourni par le stage")
+    parser.add_argument("--relancer", action="store_true",
+                        help="Réduire, restaurer puis fermer et rouvrir depuis Logiciels")
     args = parser.parse_args()
+    if args.relancer and (not args.logiciels or args.alterer):
+        parser.error("--relancer exige --logiciels sans --alterer")
     index = args.index.read_bytes()
     fichiers = verifie(index, args.miroir)
     out = args.sortie.resolve()
@@ -100,14 +104,16 @@ def main():
             "-drive", f"format=raw,file={disque}"], cwd=out) as vm:
             try:
                 attend = None
-                clic = False
+                clics = ponts = montages = 0
+                relance = ferme = False
                 fin = time.monotonic() + (60 if args.alterer else 900)
                 with serie.open("a+b") as trace:
                     trace.seek(0)
                     while vm.poll() is None and time.monotonic() < fin:
                         for ligne in trace:
                             if any(s in ligne for s in (b"KERNEL PANIC", b"panicked at",
-                                   b"PROCESS_FAULT pid=", b"XBRIDGE_CLIENT_FINI", b"Start Failed")):
+                                   b"PROCESS_FAULT pid=", b"XBRIDGE_CLIENT_FINI", b"Start Failed",
+                                   b"java.net.BindException", b"XBRIDGE_XVFB_MORT")):
                                 raise SystemExit("défaillance, voir " + str(serie))
                             if args.logiciels and b"LOGICIELS_PRET" in ligne:
                                 # Bureau BIOS 1280x720. Logo à (36,58) dans le client 640x440.
@@ -118,27 +124,55 @@ def main():
                                                      "screendump progression.png -f png\n")
                                 fin = time.monotonic() + 15
                             if args.logiciels and b"LOGICIELS_OUVRE nom=RustRover" in ligne:
-                                clic = True
-                                fin = time.monotonic() + (60 if args.alterer else 900)
+                                clics += 1
+                                if clics == 1:
+                                    fin = time.monotonic() + (60 if args.alterer else 900)
                             if b"VOLUME_RR refus=" in ligne or b"XBRIDGE_PRET " in ligne:
-                                if args.logiciels and not clic:
+                                if args.logiciels and not clics:
                                     raise SystemExit("Pas de clic dans Logiciels")
                             if b"VOLUME_RR refus=" in ligne:
                                 if args.alterer and b"refus=sha256" in ligne:
                                     print("VOLUME_RR_ALTERATION_REFUSEE")
                                     return
                                 raise SystemExit("volume refusé, voir " + str(serie))
+                            if b"VOLUME_RR monte " in ligne:
+                                montages += 1
+                            if b"XBRIDGE_FERMEE" in ligne:
+                                ferme = True
                             if b"XBRIDGE_PRET " in ligne:
+                                ponts += 1
+                                if ponts > 1 and not (relance and ferme and clics == 3 and ponts == 2):
+                                    raise SystemExit("pont X11 lancé en double")
                                 if args.alterer:
                                     raise SystemExit("volume altéré lancé")
                                 attend = time.monotonic() + 25
                         if attend and time.monotonic() >= attend:
+                            nom = "relance.png" if relance else "fenetre.png"
                             subprocess.run(["python3", ROOT / "tools/ci/qemu_moniteur.py",
-                                            "mon.sock", "screendump fenetre.png -f png"],
+                                            "mon.sock", f"screendump {nom} -f png"],
                                            cwd=out, check=True)
-                            if not (out / "fenetre.png").is_file():
+                            if not (out / nom).is_file():
                                 raise SystemExit("capture absente")
-                            print("VOLUME_RR_CAPTURE_A_INSPECTER", out / "fenetre.png")
+                            print("VOLUME_RR_CAPTURE_A_INSPECTER", out / nom, flush=True)
+                            if args.relancer and not relance:
+                                # Le bureau au repos peut ne pas voir un appui PS/2 de 40 ms.
+                                # Seuls le cadre et le logo sont ciblés, jamais le contrat.
+                                clic = "attente 0.4\nmouse_button 1\nattente 0.25\nmouse_button 0\n"
+                                subprocess.run(["python3", ROOT / "tools/ci/qemu_gestes.py",
+                                                "mon.sock", "."], cwd=out, check=True, text=True,
+                                               input=f"va 39 45\n{clic}attente 2\n"
+                                                     "screendump reduite.png -f png\n"
+                                                     f"va 356 127\n{clic}attente 3\n"
+                                                     "screendump restauree.png -f png\n"
+                                                     f"va 16 45\n{clic}attente 4\n"
+                                                     "screendump fermee.png -f png\n"
+                                                     f"va 356 127\n{clic}")
+                                relance = True
+                                attend = None
+                                fin = time.monotonic() + 60
+                                continue
+                            if args.relancer and (montages, clics, ponts, ferme) != (1, 3, 2, True):
+                                raise SystemExit("séquence de relance incomplète")
                             return
                         time.sleep(0.5)
                 raise SystemExit("arrêt prématuré ou délai dépassé")
