@@ -55,3 +55,4 @@ pub mod ondes;
 pub mod toile;
 pub mod flou;
 pub mod version;
+pub mod pulse;

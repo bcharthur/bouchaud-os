@@ -532,8 +532,29 @@ fn draw_topbar(centre_ouvert: bool, survol_bouton: bool, wins: &[Win], menu_barr
         fb::draw_text_prop(droite, ligne + 1, &fps, p.encre_tenue, corps_fps, false);
     }
 
-    // Le titre de la fenetre, s'il reste de la place entre le nom et l'etat.
-    if let Some(titre) = titre_fenetre_active(wins) {
+    // Atelier Pulse : la vraie fenetre active, dans une capsule centree.
+    // Aucun minuteur supplementaire : le cycle de rendu existant suffit.
+    // Pas de bouton ni d'action factice dans ce premier increment.
+    let titre = titre_fenetre_active(wins);
+    let texte = titre.unwrap_or(if nom == "Bouchaud OS" { "Bureau" } else { nom });
+    let corps_pulse = corps - 1.0;
+    let largeur_texte = fb::text_width(texte, corps_pulse, false);
+    if let Some((px, pw)) = crate::gui::atelier::pulse::capsule(
+        fb::width(), x, droite, largeur_texte,
+    ) {
+        let disponible = pw - 2 * crate::gui::atelier::pulse::REMBOURRAGE;
+        let texte = tronque_a_largeur(texte, disponible, corps_pulse);
+        let tw = fb::text_width(texte, corps_pulse, false);
+        if !texte.is_empty() && tw <= disponible {
+            crate::gui::atelier::matiere::capsule_visuels(px as i32, pw as i32, BAR_H);
+            fb::draw_text_prop(px + (pw - tw) / 2, ligne + 1,
+                texte, p.encre, corps_pulse, false);
+            return;
+        }
+    }
+
+    // Repli : disposition existante lorsque la capsule ne tient pas.
+    if let Some(titre) = titre {
         let place = droite.saturating_sub(x + 24);
         if place > 40 {
             let t = tronque_a_largeur(titre, place, corps - 1.0);
