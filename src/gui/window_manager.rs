@@ -865,6 +865,11 @@ fn boucle() {
     // Sur le TAS : la pile du bureau est comptee (verifie-pile-noyau-profondeur).
     let mut plan_gpu_precedent = alloc::boxed::Box::new(crate::gui::composition::Plan::vide());
 
+    // BOUCHAUD_ATELIER_SOIE_ANIMEE_V1 : opt-in, sans changer le repos normal.
+    let soie_active = crate::shell::exported().iter().any(|e| e == "BO_ATELIER_FOND_ANIME=1");
+    let mut soie = crate::gui::atelier::fond_anime::Etat::default();
+    crate::gui::atelier::fond::regle_phase(None);
+
     while !quit {
         tours = tours.saturating_add(1);
         // Le bureau est peint depuis deux tours : la persistance peut etre
@@ -1810,9 +1815,25 @@ fn boucle() {
             sale = true;
         }
 
+        // Animation seulement sur le bureau libre. Le changement de mode
+        // restaure une fois la zone statique, puis supprime son echeance.
+        let anime_soie = soie_active && !quit && !menu_open && !centre_ouvert
+            && !wins.iter().any(|w| !w.min)
+            && !crate::gui::atelier::effets::actif()
+            && !fb::userland_owns_display()
+            && crate::gui::atelier::reglages::animations()
+                == crate::gui::atelier::animations::Mode::Normal;
+        if soie.tour(anime_soie, maintenant) {
+            crate::gui::atelier::fond::regle_phase(soie.phase());
+            let z = crate::gui::atelier::fond_anime::zone(fb::width(), fb::height());
+            // Origine fond existante ; rectangle borne, PAS degats.tout().
+            degats.ajoute(Origine::PleinEcran, Rect::neuf(z.x as i32, z.y as i32, z.l as u32, z.h as u32));
+            sale = true;
+        }
+
         // ---- Rendu ----
-        // L'horloge est la SEULE animation permanente du bureau : elle change
-        // sans que rien puisse l'annoncer. Voir `politique::PERIODE_HORLOGE_MS`.
+        // L'horloge change sans evenement externe ; le reflet optionnel a
+        // sa propre echeance. Voir `politique::PERIODE_HORLOGE_MS`.
         // On note si le degat de ce tour ne vient QUE d'elle, pour que la mesure
         // d'inactivite puisse distinguer « le bureau dort » de « le bureau se
         // reveille pour rien ».
@@ -2155,8 +2176,12 @@ fn boucle() {
         // doit suivre le curseur ». Ce serait une attente active : sans paquet
         // PS/2, le curseur n'a pas bouge, et il n'y a donc rien a suivre. Le
         // moindre mouvement produit un paquet, donc un signal, donc un reveil.
+        let echeance = match (politique::prochaine_echeance(&etat), soie.prochaine()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         match politique::avec_scrutation_usb(
-            politique::prochaine_echeance(&etat), maintenant,
+            echeance, maintenant,
             crate::drivers::xhci_active::fil_hid_actif(),
             crate::drivers::xhci_active::hid_polling(),
             crate::drivers::xhci_active::surveille_branchements(),
@@ -2193,6 +2218,7 @@ fn boucle() {
         }
     }
 
+    crate::gui::atelier::fond::regle_phase(None);
     ferme_tous_les_clients(&mut wins);
     crate::gui::atelier::effets::oublie_tout();
     fb::leave();

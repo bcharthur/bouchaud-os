@@ -9,6 +9,8 @@
 extern crate alloc;
 
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU32, Ordering};
+use super::fond_anime;
 use crate::gui::framebuffer as fb;
 use super::theme::Apparence;
 
@@ -16,6 +18,12 @@ const SOIE: &[u8] = include_bytes!("../../assets/atelier/fond/soie-1920x1080.png
 
 /// (largeur, hauteur, apparence, pixels) du fond pret a l'ecran.
 static mut CACHE: Option<(usize, usize, Apparence, Vec<u32>)> = None;
+
+// Phase stable pour toutes les decoupes d'une meme trame.
+static PHASE: AtomicU32 = AtomicU32::new(u32::MAX);
+pub fn regle_phase(phase: Option<u32>) {
+    PHASE.store(phase.unwrap_or(u32::MAX), Ordering::Relaxed);
+}
 
 /// Peint le fond sous la decoupe courante.
 pub fn dessine() {
@@ -44,6 +52,8 @@ pub fn dessine() {
     if cx1 <= cx0 {
         return;
     }
+    let phase = PHASE.load(Ordering::Relaxed);
+    let zone = fond_anime::zone(largeur, hauteur);
     let mut ecrits = 0u64;
     for y in cy0..cy1.min(hauteur) {
         let destination = fb::ligne_mut(cx0, y, cx1 - cx0);
@@ -53,6 +63,9 @@ pub fn dessine() {
         }
         let debut = y * largeur + cx0;
         destination.copy_from_slice(&pixels[debut..debut + n]);
+        if phase != u32::MAX {
+            fond_anime::applique_ligne(zone, phase, cx0, y, destination);
+        }
         ecrits += n as u64;
     }
     fb::note_pixels_dessines(ecrits);

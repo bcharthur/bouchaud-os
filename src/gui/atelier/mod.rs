@@ -38,6 +38,7 @@ pub mod jetons;
 pub mod mouvement;
 pub mod dock;
 pub mod fond;
+pub mod fond_anime;
 pub mod lanceur;
 pub mod recherche;
 pub mod menu_fenetre;
