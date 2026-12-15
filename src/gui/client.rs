@@ -106,6 +106,7 @@ pub struct Client {
     /// ni le recevoir -- voir `gui::presse_papiers` pour ce que cette regle
     /// ferme.
     a_le_focus: bool,
+    demande_copie: Option<crate::gui::presse_papiers::DemandeCopie>,
     /// La generation du presse-papiers que ce client possede deja.
     generation_presse_papiers: u64,
     /// Ce client a annonce `CAPACITE_ONGLETS`.
@@ -411,6 +412,7 @@ impl Client {
             jauge: Jauge::neuve(naissance),
             debut: crate::kernel::timer::ticks(),
             a_le_focus: false,
+            demande_copie: None,
             generation_presse_papiers: 0,
             onglets: false,
             tampons: Tampons::simple(),
@@ -599,6 +601,15 @@ impl Client {
         modificateurs: u32,
         appui: bool,
     ) {
+        const CTRL: u32 = 2; // `window_manager::modificateur::CTRL`
+        if appui && modificateurs & CTRL != 0
+            && char::from_u32(unicode).is_some_and(|c| matches!(c.to_ascii_lowercase(), 'c' | 'x'))
+        {
+            self.demande_copie = Some(crate::gui::presse_papiers::DemandeCopie {
+                ms: crate::kernel::timer::monotonic_ms(),
+                generation: crate::gui::presse_papiers::generation(),
+            });
+        }
         let charge = proto::Touche {
             fenetre: proto::FENETRE_PRINCIPALE,
             code,
@@ -878,7 +889,10 @@ impl Client {
                 // ne le montrerait. C'est la moitie ecriture de la regle que
                 // `gui::presse_papiers` explique ; la moitie lecture n'a pas
                 // de code, parce qu'il n'existe aucun message de lecture.
-                if self.a_le_focus {
+                let demande = self.demande_copie.take();
+                if self.a_le_focus || crate::gui::presse_papiers::livraison_tardive(
+                    demande, crate::kernel::timer::monotonic_ms(), crate::gui::presse_papiers::generation(),
+                ) {
                     self.generation_presse_papiers =
                         crate::gui::presse_papiers::ecrit(charge);
                 } else {
