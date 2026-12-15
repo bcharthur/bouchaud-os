@@ -382,7 +382,14 @@ static void trame(void)
 
 static void arrete(void)
 {
-    if (pid_c > 0) kill(pid_c, SIGTERM);
+    /* L'application d'abord, serveur X vivant : elle enregistre en fermant. */
+    if (pid_c > 0) {
+        kill(pid_c, SIGTERM);
+        for (int i = 0; i < 100; i++) {
+            if (waitpid(pid_c, 0, WNOHANG) > 0) { fprintf(stderr, "XBRIDGE_CLIENT_FERME ms=%d\n", i * 100); pid_c = 0; break; }
+            dort(100);
+        }
+    }
     if (pid_x > 0) kill(pid_x, SIGTERM);
     dort(300);
     if (pid_c > 0) kill(pid_c, SIGKILL);
@@ -439,10 +446,14 @@ static int pompe(void)
     return 0;
 }
 
+static volatile sig_atomic_t fin_demandee;
+static void sur_terme(int s) { (void)s; fin_demandee = 1; }
+
 static pid_t lance(char *const argv[])
 {
     pid_t p = fork();
     if (p == 0) {
+        signal(SIGTERM, SIG_DFL);
         setenv("DISPLAY", ":0", 1);
         if (!getenv("HOME")) setenv("HOME", "/tmp", 1);
         execv(argv[0], argv);
@@ -475,6 +486,9 @@ int main(void)
     mkdir("/tmp", 0777); mkdir("/tmp/.X11-unix", 01777); mkdir("/tmp/xfb", 0777);
     char geo[32]; snprintf(geo, sizeof geo, "%ux%ux24", vw & ~3u, vh);
     char *xvfb[] = { "/usr/bin/Xvfb", ":0", "-screen", "0", geo, "-fbdir", "/tmp/xfb", "-nolisten", "tcp", "-ac", "-nolock", NULL };
+    /* Une instance precedente finit peut-etre d'enregistrer. */
+    for (int i = 0, fd; i < 120 && (fd = x_connecte()) >= 0; i++) { close(fd); dort(100); }
+    signal(SIGTERM, sur_terme);
     pid_x = lance(xvfb);
     for (int i = 0; i < 300 && xfd < 0; i++) { dort(100); xfd = x_connecte(); int st; if (waitpid(pid_x, &st, WNOHANG) > 0) { fprintf(stderr, "XBRIDGE_XVFB_MORT\n"); return 1; } }
     if (xfd < 0) { fprintf(stderr, "XBRIDGE_PAS_DE_SERVEUR\n"); arrete(); return 1; }
@@ -491,6 +505,7 @@ int main(void)
 
     int nb = 0;
     for (;;) {
+        if (fin_demandee) { fprintf(stderr, "XBRIDGE_FERMEE\n"); arrete(); return 0; }
         struct pollfd p[2] = { { gui_fd, POLLIN, 0 }, { xfd, POLLIN, 0 } };
         if (poll(p, 2, 33) > 0) {
             if (p[1].revents & POLLIN) x_vide();

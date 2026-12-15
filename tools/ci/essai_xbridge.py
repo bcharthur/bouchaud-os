@@ -22,7 +22,7 @@ def exterieur(pont, racine, musl):
     script = f"""set -e
 mount -t overlay o -o lowerdir={racine},upperdir={d}/h,workdir={d}/t {d}/r
 mkdir -p {d}/r/tmp {d}/r/proc {d}/r/dev; cp {pont} {d}/r/xbridge; cp {musl} {d}/r/lib/ld-musl-x86_64.so.1
-printf 'int pause(void);int main(void){{for(;;)pause();}}' | gcc -w -static -x c - -o {d}/r/dort; : > {d}/r/dev/null
+printf '#include <signal.h>\\n#include <stdio.h>\\n#include <unistd.h>\\nstatic void f(int s){{sleep(1);fclose(fopen("/tmp/reglages","w"));_exit(0);}}int main(void){{signal(SIGTERM,f);for(;;)pause();}}' | gcc -w -static -x c - -o {d}/r/dort; : > {d}/r/dev/null
 mount -t tmpfs t {d}/r/tmp; mount --rbind /dev {d}/r/dev
 exec python3 {os.path.abspath(__file__)} --dedans {d}/r"""
     return subprocess.call(["unshare", "-rmn", "sh", "-c", script])
@@ -172,7 +172,9 @@ def dedans(racine):
             assert x.attend(4)[1] == bouton
     print("PASS molette")
     envoie(0x106, b"")
-    p.wait(5)
+    p.wait(8)
+    assert os.path.exists(f"{racine}/tmp/reglages"), "application tuee avant d'avoir enregistre"
+    print("PASS fermeture enregistree")
     print("XBRIDGE_VERT")
 
 

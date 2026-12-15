@@ -1141,14 +1141,12 @@ impl Client {
             return;
         }
         self.etat = Etat::Termine;
-        if crate::gui::services::racine() == self.pid { crate::gui::services::enregistre(0); }
-        let arbre = task::arbre_de(self.pid);
-        for pid in &arbre {
-            task::tue_processus(*pid, 0);
-        }
-        task::nettoie_zombies();
-        for pid in arbre {
-            task::collect_child(pid);
+        // Le navigateur a une seule instance et son propre arret : immediat.
+        if crate::gui::services::racine() == self.pid {
+            crate::gui::services::enregistre(0);
+            crate::kernel::fermeture::arrete_arbre(self.pid);
+        } else {
+            crate::kernel::fermeture::client(self.pid);
         }
     }
 }
