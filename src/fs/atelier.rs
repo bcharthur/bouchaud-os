@@ -7,7 +7,7 @@
 //! plus qu'a fournir un bloc jamais vu. Format et preuves : `atelier_format.rs`.
 //!
 //! Hors du disque : les arbres `CACHEDIR.TAG` (le `target` de Cargo) et
-//! `.cache`, regenerables. Aucune ecriture hors du volume STATE, aucune si la
+//! `.cache`, regenerables, et le verrou d'instance de l'IDE. Aucune ecriture hors du volume STATE, aucune si la
 //! relecture n'a pas ete complete.
 
 use super::atelier_format::{self as format, Entree, Etendue, Superbloc, SECTEUR};
@@ -176,7 +176,11 @@ fn releve(systeme: &FileSystem, racine: usize) -> Releve {
                     || systeme.find_child(i, super::cache_jetable::NOM_ETIQUETTE).is_some_and(|e| {
                         super::cache_jetable::est_etiquette(systeme.nodes[e].name_str(), &systeme.nodes[e].content)
                     }));
-            if jetable || nom.len() + prefixe.len() > 4000 || super::backing::is_disk_backed(i) {
+            // Le verrou d'instance de JetBrains nomme un PID du demarrage
+            // courant. Relu plus tard, ce PID est celui d'un autre processus
+            // vivant, et l'IDE refuse de s'ouvrir.
+            let verrou = nom == ".lock" && prefixe.starts_with(".config/JetBrains/");
+            if jetable || verrou || nom.len() + prefixe.len() > 4000 || super::backing::is_disk_backed(i) {
                 r.ignores += 1;
                 continue;
             }
