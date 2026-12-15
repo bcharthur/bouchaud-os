@@ -13,6 +13,10 @@
  *   XBRIDGE_TRAME n= non_nuls=
  *   XBRIDGE_CLIENT_FINI statut=
  *   XBRIDGE_FERMEE
+ *
+ * Presse-papiers : CLIPBOARD de X et celui du bureau se suivent dans les deux
+ * sens. La regle du bureau reste la sienne : il ne donne le contenu, et
+ * n'accepte le notre, que si cette fenetre a le foyer.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -36,10 +40,14 @@
 #define BO_GUI_HELLO 1u
 #define BO_GUI_TITLE 3u
 #define BO_GUI_FRAME 6u
+#define BO_GUI_PRESSE_ECRIT 7u
 #define BO_GUI_CONFIGURE 0x101u
 #define BO_GUI_KEY 0x103u
 #define BO_GUI_POINTER 0x104u
+#define BO_GUI_WHEEL 0x105u
 #define BO_GUI_CLOSE 0x106u
+#define BO_GUI_PRESSE 0x107u
+#define CHARGE_MAX 4096u
 
 enum { T_CAR = 0, T_ENTREE, T_RETOUR, T_TAB, T_HAUT, T_BAS, T_GAUCHE, T_DROITE,
        T_ECHAP, T_DEBUT, T_FIN, T_PAGE_HAUT, T_PAGE_BAS, T_SUPPR, T_INSERER, T_FONCTION };
@@ -56,12 +64,17 @@ static void dort(int ms) { struct timespec t = { ms / 1000, (ms % 1000) * 100000
 
 static void envoie(uint16_t genre, const void *charge, uint32_t n)
 {
-    uint8_t d[16 + 600];
-    if (n > 600) n = 600;
+    uint8_t d[16 + CHARGE_MAX];
+    if (n > CHARGE_MAX) n = CHARGE_MAX;
     put32(d, BO_MAGIC); put16(d + 4, BO_VERSION); put16(d + 6, genre);
     put32(d + 8, n); put32(d + 12, seq++);
     memcpy(d + 16, charge, n);
-    (void)write(gui_fd, d, 16 + n);
+    for (uint32_t o = 0; o < 16 + n;) {
+        ssize_t k = write(gui_fd, d + o, 16 + n - o);
+        if (k > 0) o += (uint32_t)k;
+        else if (k < 0 && (errno == EAGAIN || errno == EINTR)) dort(2);
+        else return;
+    }
 }
 
 /* ---- protocole X minimal ---- */
@@ -76,6 +89,7 @@ static int lit_plein(int fd, uint8_t *b, size_t n)
     return 0;
 }
 
+static uint32_t racine, fenetre_x;              /* fenetre invisible qui tient la selection */
 static int x_connecte(void)
 {
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
@@ -89,13 +103,25 @@ static int x_connecte(void)
     if (lit_plein(fd, r, 8)) { close(fd); return -1; }
     size_t reste = (size_t)(r[6] | (r[7] << 8)) * 4;
     uint8_t *tmp = malloc(reste ? reste : 1);
-    int ok = r[0] == 1 && lit_plein(fd, tmp, reste) == 0;
+    int ok = r[0] == 1 && lit_plein(fd, tmp, reste) == 0 && reste >= 32;
+    if (ok) {
+        size_t ecran = 32 + (((size_t)(tmp[16] | (tmp[17] << 8)) + 3) & ~(size_t)3) + (size_t)tmp[21] * 8;
+        ok = ecran + 4 <= reste;
+        if (ok) { racine = get32(tmp + ecran); fenetre_x = get32(tmp + 4); }
+    }
     free(tmp);
     if (!ok) { close(fd); return -1; }
     return fd;
 }
 
-static int x_extension(const char *nom)
+/* Une reponse attendue ; les evenements intercales ne nous concernent pas encore. */
+static int x_reponse(uint8_t r[32])
+{
+    do { if (lit_plein(xfd, r, 32)) return -1; } while (r[0] > 1);
+    return r[0] == 1 ? 0 : -1;
+}
+
+static int x_extension(const char *nom, int *evenement)
 {
     size_t n = strlen(nom), pad = (n + 3) & ~3u;
     uint8_t q[8 + 32] = { 98, 0 };
@@ -103,8 +129,19 @@ static int x_extension(const char *nom)
     memcpy(q + 8, nom, n);
     if (write(xfd, q, 8 + pad) < 0) return 0;
     uint8_t r[32];
-    if (lit_plein(xfd, r, 32)) return 0;
+    if (x_reponse(r)) return 0;
+    if (evenement) *evenement = r[10];
     return r[8] ? r[9] : 0;                       /* present, opcode majeur */
+}
+
+static uint32_t x_atome(const char *nom)
+{
+    size_t n = strlen(nom), pad = (n + 3) & ~3u;
+    uint8_t q[8 + 32] = { 16, 0 }, r[32];
+    put16(q + 2, (uint16_t)(2 + pad / 4)); put16(q + 4, (uint16_t)n);
+    memcpy(q + 8, nom, n);
+    if (write(xfd, q, 8 + pad) < 0 || x_reponse(r)) return 0;
+    return get32(r + 8);
 }
 
 static void x_fake(uint8_t type, uint8_t detail, int x, int y)
@@ -117,15 +154,141 @@ static void x_fake(uint8_t type, uint8_t detail, int x, int y)
     (void)write(xfd, q, 36);
 }
 
-static void x_vide(void)                          /* evenements et erreurs : on les lit pour ne pas bloquer le serveur */
+/* ---- presse-papiers ---- */
+enum { A_ATOME = 4, A_CHAINE = 31 };
+static uint32_t a_presse, a_utf8, a_cibles, a_depot;
+static int ev_selection = -1;
+static uint8_t presse[CHARGE_MAX];
+static uint32_t presse_n;
+
+static void presse_prepare(void)
 {
-    uint8_t b[512];
-    int fl = fcntl(xfd, F_GETFL); fcntl(xfd, F_SETFL, fl | O_NONBLOCK);
-    while (read(xfd, b, sizeof b) > 0) {}
-    fcntl(xfd, F_SETFL, fl);
+    int premier = 0, xfixes = x_extension("XFIXES", &premier);
+    a_presse = x_atome("CLIPBOARD"); a_utf8 = x_atome("UTF8_STRING");
+    a_cibles = x_atome("TARGETS"); a_depot = x_atome("BO_PRESSE_PAPIERS");
+    uint8_t w[32] = { 1, 0 };                     /* CreateWindow, InputOnly */
+    put16(w + 2, 8); put32(w + 4, fenetre_x); put32(w + 8, racine);
+    put16(w + 16, 1); put16(w + 18, 1); put16(w + 22, 2);
+    (void)write(xfd, w, 32);
+    if (!xfixes || !a_presse || !a_utf8) { fprintf(stderr, "XBRIDGE_PRESSE_PAPIERS absent\n"); return; }
+    uint8_t v[12] = { (uint8_t)xfixes, 0 }, r[32];
+    put16(v + 2, 3); put32(v + 4, 5);
+    if (write(xfd, v, 12) != 12 || x_reponse(r)) return;
+    uint8_t s[16] = { (uint8_t)xfixes, 2 };       /* prevenir a chaque nouveau proprietaire */
+    put16(s + 2, 4); put32(s + 4, fenetre_x); put32(s + 8, a_presse); put32(s + 12, 1);
+    (void)write(xfd, s, 16);
+    ev_selection = premier;
+}
+
+/* Le bureau donne son contenu : nous en devenons proprietaire cote X. */
+static void presse_recoit(const uint8_t *c, uint32_t n)
+{
+    if (ev_selection < 0) return;
+    presse_n = n < CHARGE_MAX ? n : CHARGE_MAX;
+    memcpy(presse, c, presse_n);
+    uint8_t q[16] = { 22, 0 };
+    put16(q + 2, 4); put32(q + 4, fenetre_x); put32(q + 8, a_presse);
+    (void)write(xfd, q, 16);
+}
+
+/* Un logiciel X colle : lui remettre notre contenu. */
+static void presse_sert(const uint8_t *e)
+{
+    uint32_t demandeur = get32(e + 12), cible = get32(e + 20), prop = get32(e + 24);
+    if (!prop) prop = cible;
+    static uint8_t q[24 + CHARGE_MAX + 4];
+    uint32_t n = 0, unites = 0, type = cible;
+    memset(q, 0, sizeof q);
+    if (cible == a_cibles) {
+        put32(q + 24, a_cibles); put32(q + 28, a_utf8); put32(q + 32, A_CHAINE);
+        n = 12; unites = 3; type = A_ATOME; q[16] = 32;
+    } else if (cible == a_utf8 || cible == A_CHAINE) {
+        memcpy(q + 24, presse, presse_n);
+        n = unites = presse_n; q[16] = 8;
+    } else prop = 0;
+    if (prop) {
+        uint32_t pad = (n + 3) & ~3u;
+        q[0] = 18; put16(q + 2, (uint16_t)(6 + pad / 4));
+        put32(q + 4, demandeur); put32(q + 8, prop); put32(q + 12, type); put32(q + 20, unites);
+        (void)write(xfd, q, 24 + pad);
+    }
+    uint8_t r[44] = { 25, 0 };                    /* SendEvent(SelectionNotify) */
+    put16(r + 2, 11); put32(r + 4, demandeur);
+    r[12] = 31; put32(r + 16, get32(e + 4)); put32(r + 20, demandeur);
+    put32(r + 24, get32(e + 16)); put32(r + 28, cible); put32(r + 32, prop);
+    (void)write(xfd, r, 44);
+}
+
+static void presse_envoie(const uint8_t *r, uint32_t n)
+{
+    if (get32(r + 8) != a_utf8 || r[1] != 8) return;   /* type, format */
+    uint32_t total = get32(r + 16);
+    if (total > n) return;
+    const uint8_t *t = r + 32;
+    if (get32(r + 12) || total > CHARGE_MAX) {     /* couper entre deux caracteres */
+        if (total > CHARGE_MAX) total = CHARGE_MAX;
+        uint32_t d = total;
+        while (d && (t[d - 1] & 0xC0) == 0x80) d--;
+        uint8_t tete = d ? t[d - 1] : 0;
+        uint32_t attendu = tete >= 0xF0 ? 4 : tete >= 0xE0 ? 3 : tete >= 0xC0 ? 2 : 1;
+        if (d && total - (d - 1) < attendu) total = d - 1;
+        fprintf(stderr, "XBRIDGE_PRESSE_PAPIERS coupe a %u octets\n", total);
+    }
+    if (total) envoie(BO_GUI_PRESSE_ECRIT, t, total);
+}
+
+static void x_evenement(const uint8_t *e)
+{
+    int type = e[0] & 0x7f;
+    if (type == ev_selection) {
+        uint32_t maitre = get32(e + 8);
+        if (!maitre || maitre == fenetre_x) return;
+        uint8_t q[24] = { 24, 0 };                /* ConvertSelection vers notre fenetre */
+        put16(q + 2, 6); put32(q + 4, fenetre_x); put32(q + 8, a_presse);
+        put32(q + 12, a_utf8); put32(q + 16, a_depot); put32(q + 20, get32(e + 16));
+        (void)write(xfd, q, 24);
+    } else if (type == 30) presse_sert(e);
+    else if (type == 31 && get32(e + 20)) {
+        uint8_t q[24] = { 20, 1 };                /* GetProperty, puis effacer */
+        put16(q + 2, 6); put32(q + 4, fenetre_x); put32(q + 8, a_depot); put32(q + 20, CHARGE_MAX / 4);
+        (void)write(xfd, q, 24);
+    }
+}
+
+/* Tout ce que le serveur X a a dire ; la seule reponse attendue ici est GetProperty. */
+static void x_vide(void)
+{
+    static uint8_t b[32 + CHARGE_MAX + 4096];
+    static size_t plein;
+    for (;;) {
+        ssize_t k = recv(xfd, b + plein, sizeof b - plein, MSG_DONTWAIT);
+        if (k <= 0) return;
+        plein += (size_t)k;
+        size_t o = 0;
+        while (o + 32 <= plein) {
+            size_t n = 32 + (b[o] == 1 ? (size_t)get32(b + o + 4) * 4 : 0);
+            if (n > sizeof b) { plein = 0; return; }
+            if (o + n > plein) break;
+            if (b[o] == 1) presse_envoie(b + o, (uint32_t)(n - 32));
+            else if (b[o]) x_evenement(b + o);
+            o += n;
+        }
+        memmove(b, b + o, plein - o);
+        plein -= o;
+    }
 }
 
 /* ---- clavier : caractere -> touche X (disposition US, code Linux + 8) ---- */
+/* Les caracteres Latin-1 (accents) n'ont pas de touche en disposition US : ils
+   recoivent les codes 160 a 255, reserves la aux touches multimedia. */
+#define ACCENTS 160
+static void clavier_prepare(void)
+{
+    uint8_t q[8 + 96 * 4] = { 100, 96 };           /* ChangeKeyboardMapping */
+    put16(q + 2, 2 + 96); q[4] = ACCENTS; q[5] = 1;
+    for (uint32_t i = 0; i < 96; i++) put32(q + 8 + i * 4, 0xA0 + i);
+    (void)write(xfd, q, sizeof q);
+}
 static int code_x(uint32_t c, int *maj)
 {
     static const char *bas = "1234567890-=qwertyuiop[]asdfghjkl;'`\\zxcvbnm,./";
@@ -133,6 +296,7 @@ static int code_x(uint32_t c, int *maj)
     static const uint8_t lin[] = { 2,3,4,5,6,7,8,9,10,11,12,13, 16,17,18,19,20,21,22,23,24,25,26,27,
                                    30,31,32,33,34,35,36,37,38,39,40,41,43, 44,45,46,47,48,49,50,51,52,53 };
     *maj = 0;
+    if (c >= 0xA0 && c <= 0xFF) return ACCENTS + (int)(c - 0xA0);
     if (c == ' ') return 57 + 8;
     for (size_t i = 0; i < sizeof lin; i++) {
         if (bas[i] == (char)c) return lin[i] + 8;
@@ -140,26 +304,30 @@ static int code_x(uint32_t c, int *maj)
     }
     return 0;
 }
-static void touche_x(int k, int maj, int ctrl)
+static void touche_x(int k, int maj, int ctrl, int alt)
 {
+    if (alt) x_fake(2, 64, 0, 0);
     if (maj) x_fake(2, 50, 0, 0);
     if (ctrl) x_fake(2, 37, 0, 0);
     x_fake(2, (uint8_t)k, 0, 0); x_fake(3, (uint8_t)k, 0, 0);
     if (ctrl) x_fake(3, 37, 0, 0);
     if (maj) x_fake(3, 50, 0, 0);
+    if (alt) x_fake(3, 64, 0, 0);
 }
 static void clavier(uint32_t code, uint32_t unicode, uint32_t mods)
 {
-    int ctrl = (mods & 2) != 0, k = 0, maj = 0;
+    int ctrl = (mods & 2) != 0, alt = (mods & 4) != 0, k = 0, maj = mods & 1;
     switch (code) {
     case T_ENTREE: k = 36; break;   case T_RETOUR: k = 22; break;   case T_TAB: k = 23; break;
     case T_ECHAP: k = 9; break;     case T_HAUT: k = 111; break;    case T_BAS: k = 116; break;
     case T_GAUCHE: k = 113; break;  case T_DROITE: k = 114; break;  case T_SUPPR: k = 119; break;
     case T_DEBUT: k = 110; break;   case T_FIN: k = 115; break;
     case T_PAGE_HAUT: k = 112; break; case T_PAGE_BAS: k = 117; break;
+    case T_INSERER: k = 118; break;
+    case T_FONCTION: k = unicode >= 1 && unicode <= 10 ? 66 + (int)unicode : unicode == 11 ? 95 : unicode == 12 ? 96 : 0; break;
     case T_CAR: k = code_x(unicode, &maj); break;
     }
-    if (k) { touche_x(k, maj, ctrl); x_vide(); }
+    if (k) { touche_x(k, maj, ctrl, alt); x_vide(); }
 }
 
 /* ---- ecran virtuel : fichier XWD de Xvfb ---- */
@@ -246,6 +414,12 @@ static int pompe(void)
             if (w >= 4 && w <= aw && h && h <= ah) { vw = w & ~3u; vh = h; configure = 1; }
         }
         if (genre == BO_GUI_KEY && len >= 20 && get32(c + 16)) clavier(get32(c + 4), get32(c + 12), get32(c + 8));
+        if (genre == BO_GUI_PRESSE && xfd >= 0) presse_recoit(c, len);
+        if (genre == BO_GUI_WHEEL && len >= 8) {
+            int delta = (int32_t)get32(c + 4), crans = abs(delta) < 10 ? abs(delta) : 10;
+            for (int i = 0; i < crans; i++) { x_fake(4, delta > 0 ? 4 : 5, 0, 0); x_fake(5, delta > 0 ? 4 : 5, 0, 0); }
+            x_vide();
+        }
         if (genre == BO_GUI_POINTER && len >= 16) {
             int x = (int32_t)get32(c + 4), y = (int32_t)get32(c + 8);
             uint32_t b = get32(c + 12);
@@ -304,7 +478,9 @@ int main(void)
     pid_x = lance(xvfb);
     for (int i = 0; i < 300 && xfd < 0; i++) { dort(100); xfd = x_connecte(); int st; if (waitpid(pid_x, &st, WNOHANG) > 0) { fprintf(stderr, "XBRIDGE_XVFB_MORT\n"); return 1; } }
     if (xfd < 0) { fprintf(stderr, "XBRIDGE_PAS_DE_SERVEUR\n"); arrete(); return 1; }
-    xtest = x_extension("XTEST");
+    xtest = x_extension("XTEST", NULL);
+    clavier_prepare();
+    presse_prepare();
     if (ouvre_fb()) { fprintf(stderr, "XBRIDGE_PAS_D_ECRAN\n"); arrete(); return 1; }
 
     char *copie = strdup(cmd), *argv[32]; int n = 0;
@@ -315,8 +491,11 @@ int main(void)
 
     int nb = 0;
     for (;;) {
-        f.revents = 0;
-        if (poll(&f, 1, 33) > 0 && (f.revents & POLLIN)) pompe();
+        struct pollfd p[2] = { { gui_fd, POLLIN, 0 }, { xfd, POLLIN, 0 } };
+        if (poll(p, 2, 33) > 0) {
+            if (p[1].revents & POLLIN) x_vide();
+            if (p[0].revents & POLLIN) pompe();
+        }
         int st;
         if (pid_c > 0 && waitpid(pid_c, &st, WNOHANG) > 0) {
             fprintf(stderr, "XBRIDGE_CLIENT_FINI statut=%d\n", st);
