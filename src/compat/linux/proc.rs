@@ -213,9 +213,9 @@ fn construit_fils(
     demande: &DemandeClone,
 ) -> (u32, String) {
     let files = parent.files.lock().clone();
-    let (cwd, umask, uid, gid, name, ecran, image_java_sure) = {
+    let (cwd, umask, uid, gid, name, arguments, ecran, image_java_sure) = {
         let metadata = parent.metadata.lock();
-        (metadata.cwd, metadata.umask, metadata.uid, metadata.gid, metadata.name.clone(), metadata.ecran,
+        (metadata.cwd, metadata.umask, metadata.uid, metadata.gid, metadata.name.clone(), metadata.arguments.clone(), metadata.ecran,
          metadata.image_java_sure)
     };
     let signals = parent.signals.lock().clone();
@@ -238,7 +238,7 @@ fn construit_fils(
         mm: task::MmCourant::new(mm),
         vfork: SpinLock::new(vfork),
         files: Arc::new(FileTable::new(files)),
-        metadata: SpinLock::new(ProcessMetadata { name, cwd, umask, uid, gid, ecran, image_java_sure }),
+        metadata: SpinLock::new(ProcessMetadata { name, arguments, cwd, umask, uid, gid, ecran, image_java_sure }),
         espace_rendu: core::sync::atomic::AtomicBool::new(false),
         lifecycle: SpinLock::new(ProcessLifecycle { exit_code: 0, par_signal: false, zombie: false, threads: 1, groupe_en_sortie: false }),
         signals: SpinLock::new(child_signals),
@@ -553,6 +553,7 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
         );
     }
     let nom_journal = path.clone();
+    let arguments = task::ligne_de_commande(&argv);
     // Releve TOT : `process` n'est plus empruntable au point no-return.
     let pid_journal = process.pid;
     // BOUCHAUD_JIT_RWX_V1 : verifie ICI, avant de reprendre le verrou du
@@ -561,6 +562,7 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
     {
         let mut metadata = process.metadata.lock();
         metadata.name = path;
+        metadata.arguments = arguments;
         metadata.image_java_sure = image_java_sure;
     }
     // BOUCHAUD_EOF_HORS_CLOSE_V1 : le pere de `posix_spawn` attend la fin de

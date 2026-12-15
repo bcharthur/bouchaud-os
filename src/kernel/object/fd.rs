@@ -913,6 +913,10 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
                 crate::drivers::serial::trace_capacite(),
             ).into_bytes(),
             "self/status" => proc_status(crate::kernel::task::current_process().pid)?,
+            // La JVM n'annonce son executable (`ProcessHandle.info`) que si ce
+            // fichier s'ouvre ; `ps` en tire ses lignes.
+            _ if relatif.ends_with("/cmdline") =>
+                processus_de(relatif.strip_suffix("/cmdline")?)?.metadata.lock().arguments.clone(),
             _ => {
                 if let Some(pid) = proc_pid_stat_depuis_chemin(path) {
                     proc_stat_processus(pid)?
@@ -931,7 +935,7 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
     /// repertoire liste ce que `ouvre` sait y servir.
     fn liste(&self, relatif: &str) -> Option<Vec<crate::fs::vfs::Entree>> {
         use crate::fs::vfs::Entree;
-        const PAR_PID: [&str; 2] = ["stat", "status"];
+        const PAR_PID: [&str; 3] = ["stat", "status", "cmdline"];
         Some(match relatif {
             "" => {
                 let mut e: Vec<Entree> = ["meminfo", "uptime", "mounts", "stat"]
@@ -943,7 +947,7 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
                 }
                 e
             }
-            "self" => ["stat", "status", "maps", "smaps", "mounts", "reveil", "fil"]
+            "self" => ["stat", "status", "cmdline", "maps", "smaps", "mounts", "reveil", "fil"]
                 .iter().map(|n| Entree::fichier(n)).collect(),
             "bouchaud" => alloc::vec![
                 Entree::fichier("memoire"), Entree::fichier("ota"), Entree::fichier("appels"),
@@ -958,6 +962,32 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
             _ => return None,
         })
     }
+}
+
+/// Le processus que nomme `self` ou un pid dans `/proc`.
+fn processus_de(nom: &str) -> Option<Arc<crate::kernel::task::Process>> {
+    if nom == "self" {
+        return Some(crate::kernel::task::current_process());
+    }
+    if nom.is_empty() || !nom.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    crate::kernel::task::process_by_pid(nom.parse().ok()?)
+}
+
+/// Cible de `/proc/<pid|self>/exe` et `/cwd`.
+pub fn lien_proc(path: &str) -> Option<String> {
+    let (nom, lien) = path.strip_prefix("/proc/")?.split_once('/')?;
+    if !matches!(lien, "exe" | "cwd") {
+        return None;
+    }
+    let process = processus_de(nom)?;
+    let (image, cwd) = { let m = process.metadata.lock(); (m.name.clone(), m.cwd) };
+    if lien == "exe" {
+        return Some(image);
+    }
+    let chemin = crate::fs::ramfs::path_string(&crate::fs::ramfs::fs(), cwd);
+    Some(if chemin.is_empty() { String::from("/") } else { chemin })
 }
 
 /// `/proc/meminfo`, au moment de l'ouverture (meme format que l'instantane).

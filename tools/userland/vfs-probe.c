@@ -7,6 +7,7 @@
  *              lui, ne bougeait pas)
  *   uptime     /proc/uptime avance
  *   status     /proc/self/status porte le pid de l'appelant
+ *   identite   /proc/<pid>/cmdline, exe et cwd nomment ce qu'il execute et ou
  *   devfs      /dev/null s'ouvre et avale, /dev/zero rend des zeros
  *   union      /proc/cpuinfo (instantane RAMFS) reste lisible sous le montage
  *   inconnu    /proc/nexiste-pas : ENOENT
@@ -228,6 +229,17 @@ int main(void)
     close(fd);
     printf("VFS_PROBE_ETAPE devfs=ok\n");
 
+    {   /* La JVM et `ps` : un processus nomme par son pid dit ce qu'il execute. */
+        char chemin[64], exe[256] = {0}, cwd[256] = {0};
+        snprintf(chemin, sizeof chemin, "/proc/%d/cmdline", (int)getpid());
+        if (lit(chemin) <= 0 || !strstr(tampon, "vfs-probe")) return echec("cmdline", errno);
+        snprintf(chemin, sizeof chemin, "/proc/%d/exe", (int)getpid());
+        if (readlink(chemin, exe, sizeof exe - 1) <= 0 || strcmp(exe, "/bin/vfs-probe")) return echec("exe", errno);
+        if (chdir("/proc") && chdir("/bin")) return echec("chdir", errno);
+        if (readlink("/proc/self/cwd", cwd, sizeof cwd - 1) <= 0 || cwd[0] != '/' || !cwd[1]) return echec("cwd", errno);
+        if (readlink("/proc/self/fd-absent", cwd, sizeof cwd) >= 0) return echec("lien_absent", 0);
+        chdir("/");
+    }
     if (lit("/proc/cpuinfo") <= 0 || !strstr(tampon, "processor")) return echec("union_cpuinfo", 0);
     printf("VFS_PROBE_ETAPE union=ok\n");
 

@@ -2149,9 +2149,14 @@ pub fn sys_readlink(path_addr: u64, buffer: u64, size: usize) -> i64 {
         Some(path) => absolute(&path),
         None => return -errno::EFAULT,
     };
-    if path == "/proc/self/exe" {
-        let name = task::current_process().metadata.lock().name.clone();
-        let bytes = name.as_bytes();
+    if let Some(cible) = crate::kernel::fd::lien_proc(&path) {
+        // Un autre processus : memes droits que pour ouvrir ses fichiers.
+        if !path.starts_with("/proc/self/") {
+            if let Err(code) = security_recheck_open(&path, 0) {
+                return code;
+            }
+        }
+        let bytes = cible.as_bytes();
         let len = bytes.len().min(size);
         if !user_write(buffer, &bytes[..len]) {
             return -errno::EFAULT;
