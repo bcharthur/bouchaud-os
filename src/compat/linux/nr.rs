@@ -86,6 +86,7 @@ pub const GETPPID: u64 = 110;
 pub const GETPGRP: u64 = 111;
 pub const SETSID: u64 = 112;
 pub const SCHED_SETPARAM: u64 = 142;
+pub const SCHED_GETPARAM: u64 = 143;
 pub const SCHED_SETSCHEDULER: u64 = 144;
 pub const SCHED_GETSCHEDULER: u64 = 145;
 pub const SCHED_GET_PRIORITY_MAX: u64 = 146;
@@ -351,6 +352,7 @@ pub fn name(number: u64) -> &'static str {
         GETPGRP => "getpgrp",
         SETSID => "setsid",
         SCHED_SETPARAM => "sched_setparam",
+        SCHED_GETPARAM => "sched_getparam",
         SCHED_SETSCHEDULER => "sched_setscheduler",
         SCHED_GETSCHEDULER => "sched_getscheduler",
         SCHED_GET_PRIORITY_MAX => "sched_get_priority_max",

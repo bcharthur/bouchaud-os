@@ -834,6 +834,15 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
             // musl la remet en place. On rend donc `20 - nice`.
             20 - task::gentillesse_courante() as i64
         }
+        SCHED_GETPARAM => {
+            if args[1] == 0 {
+                return -errno::EINVAL;
+            }
+            if !user_write(args[1], &0u32.to_le_bytes()) {
+                return -errno::EFAULT;
+            }
+            0
+        }
         SCHED_GETSCHEDULER => 0,
         SCHED_GET_PRIORITY_MAX | SCHED_GET_PRIORITY_MIN => 0,
         PRCTL => 0,
