@@ -216,6 +216,14 @@ fn charge() -> Result<(), &'static str> {
 }
 
 fn travailleur() -> ! {
+    // Les blocs gardes sur STATE d'abord : ne pas aller au reseau parce que
+    // l'icone a ete cliquee avant la fin du montage.
+    for _ in 0..600 {
+        if !crate::platform::pc::installation::montage_en_cours() {
+            break;
+        }
+        task::sleep_ticks((crate::kernel::timer::TICKS_PER_SECOND / 10).max(1));
+    }
     let code = match charge() {
         Ok(()) => 0,
         Err(e) => {

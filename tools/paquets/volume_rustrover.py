@@ -89,7 +89,7 @@ OUTILS = {"usr/bin/ld", "usr/lib/libbfd-2.42.so", "usr/lib/libctf.so.0",
 CARGO = "usr/lib/rust/cargo-home/"
 CONNEXION = {"usr/bin/xdg-open", "usr/bin/claude", "usr/lib/node/bin/node",
              "usr/lib/claude-code/cli.js", "usr/lib/claude-code/package.json",
-             "usr/lib/claude-code/LICENSE.md"} | ATELIER
+             "usr/lib/claude-code/LICENSE.md", "usr/lib/node/sans-wasm.js"} | ATELIER
 
 
 def construit_rust(stage, miroir, index, ip, port):

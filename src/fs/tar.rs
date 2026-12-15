@@ -591,7 +591,8 @@ fn index_memoire(archive: &'static [u8], ajout: bool, rust: bool) -> Option<Unpa
                 || matches!(path.as_str(),
                 "usr/bin/xdg-open" | "usr/bin/claude" | "usr/lib/node/bin/node"
                 | "usr/lib/claude-code/cli.js" | "usr/lib/claude-code/package.json"
-                | "usr/lib/claude-code/LICENSE.md" |
+                | "usr/lib/claude-code/LICENSE.md" | "usr/lib/node/sans-wasm.js"
+                | "usr/bin/gh" | "usr/bin/rg" | "usr/bin/less" | "usr/bin/jq" |
                 "usr/bin/ld" | "usr/lib/libbfd-2.42.so" | "usr/lib/libctf.so.0"
                 | "usr/lib/libsframe.so.1" | "usr/lib/libjansson.so.4" | "usr/lib/libgcc_s.so")) {
                 return None;

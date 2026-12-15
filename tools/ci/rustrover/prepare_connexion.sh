@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # Ajouter les clients du laboratoire au stage issu de prepare_rust.sh.
 # Utiliser un stage neuf et la même distribution que le volume de l'IDE.
+# SANS_WASM : sortie de tools/paquets/llhttp_sans_wasm.py.
+# ALPINE    : racine vérifiée de prepare_atelier_ide.sh (gh, rg, less, jq).
 set -euo pipefail
 stage=${1:?stage Rust}
 clients=${2:?stage-claude du banc runtimes}
 ide=${3:?distribution RustRover}
+sans_wasm=${4:?sans-wasm.js}
+alpine=${5:?racine Alpine}
 test -f "$stage/usr/lib/rust/cargo-home/config.toml"
 test -f "$ide/plugins/vcs-github/lib/intellij.vcs.github.jar"
 test ! -e "$stage/usr/bin/xdg-open"
@@ -13,6 +17,10 @@ racine=$(cd "$(dirname "$0")/../../.." && pwd)
 install -D -m 755 "$clients/usr/lib/node/bin/node" "$stage/usr/lib/node/bin/node"
 for f in cli.js package.json LICENSE.md; do
     install -D -m 644 "$clients/usr/lib/claude-code/$f" "$stage/usr/lib/claude-code/$f"
+done
+install -D -m 644 "$sans_wasm" "$stage/usr/lib/node/sans-wasm.js"
+for b in gh rg less jq; do
+    install -D -m 755 "$alpine/usr/bin/$b" "$stage/usr/bin/$b"
 done
 mkdir -p "$stage/opt/rustrover/plugins"
 cp -r "$ide/plugins/vcs-github" "$stage/opt/rustrover/plugins/"

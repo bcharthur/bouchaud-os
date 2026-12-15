@@ -794,6 +794,16 @@ static MONTAGE_DEMANDE: core::sync::atomic::AtomicBool =
 static MONTAGE_TENTE: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
 
+static MONTAGE_FINI: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
+/// Le fil de montage est-il encore attendu ? Qui prefere STATE au reseau
+/// patiente, avec sa propre borne.
+pub fn montage_en_cours() -> bool {
+    use core::sync::atomic::Ordering::Acquire;
+    MONTAGE_DEMANDE.load(Acquire) && !MONTAGE_FINI.load(Acquire)
+}
+
 /// Demande le montage du systeme installe SANS le faire maintenant.
 ///
 /// # Pourquoi la persistance ne peut plus etre une etape d'amorcage
@@ -897,6 +907,7 @@ pub fn montages_refuses() -> u64 {
 /// Le corps du fil de montage.
 fn fil_de_montage() -> ! {
     execute_le_montage_differe();
+    MONTAGE_FINI.store(true, core::sync::atomic::Ordering::Release);
     crate::kernel::task::exit_current(0)
 }
 

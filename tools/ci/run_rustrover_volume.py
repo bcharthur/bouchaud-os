@@ -2,12 +2,14 @@
 """Banc du volume RAM sous KVM. Inspecter le PNG pour juger la fenêtre.
 
     run_rustrover_volume.py STAGE INDEX MIROIR SORTIE_NEUVE [--alterer] [--logiciels PNG [--relancer]]
+                           [--nvme IMAGE [--sans-miroir]]
 
 STAGE contient le chargeur musl du système. INDEX et MIROIR sont les
 sorties de volume_rustrover.py. Les fichiers sources restent en lecture seule.
 """
 import argparse
 import hashlib
+import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
@@ -85,7 +87,13 @@ def main():
                         help="Ouvrir Logiciels et cliquer sur le logo fourni par le stage")
     parser.add_argument("--relancer", action="store_true",
                         help="Réduire, restaurer puis fermer et rouvrir depuis Logiciels")
+    parser.add_argument("--nvme", type=Path,
+                        help="Disque STATE de run_atelier_durable.py, créé s'il est absent")
+    parser.add_argument("--sans-miroir", action="store_true",
+                        help="Exiger le chargement depuis le cache de --nvme, sans aucune requête")
     args = parser.parse_args()
+    if args.sans_miroir and not (args.nvme and args.nvme.is_file()):
+        parser.error("--sans-miroir exige le --nvme d'un premier passage")
     if args.interactif and args.alterer:
         parser.error("--interactif incompatible avec --alterer")
     if args.relancer and (not args.logiciels or args.alterer):
@@ -103,9 +111,13 @@ def main():
     out.mkdir()
 
     corruption = threading.Event()
+    requetes = []
 
     class Serveur(BaseHTTPRequestHandler):
         def do_GET(self):
+            requetes.append(self.path)
+            if args.sans_miroir:
+                return self.send_error(503)
             if self.path not in fichiers:
                 return self.send_error(404)
             data = fichiers[self.path].read_bytes()
@@ -157,12 +169,19 @@ def main():
                        env=dict(os.environ, TMPDIR=str(out), IMAGE=str(disque)))
         threading.Thread(target=serveur.serve_forever, daemon=True).start()
         serie = out / "serie.log"
+        nvme = []
+        if args.nvme:
+            if not args.nvme.exists():
+                from run_atelier_durable import disque as disque_state
+                disque_state(args.nvme)
+            nvme = ["-drive", f"format=raw,if=none,id=n,file={args.nvme.resolve()}",
+                    "-device", "nvme,drive=n,serial=ATELIER"]
         with subprocess.Popen([
             "qemu-system-x86_64", "-accel", "kvm", "-cpu", "host", "-smp", "2",
             "-m", "10240" if rust else "9216", "-display", "none", "-nic", "user,model=e1000", "-no-reboot",
             "-monitor", "unix:mon.sock,server=on,wait=off", "-serial", "file:serie.log",
             "-drive", f"format=raw,snapshot=on,file={boot}",
-            "-drive", f"format=raw,file={disque}"], cwd=out) as vm:
+            "-drive", f"format=raw,file={disque}", *nvme], cwd=out) as vm:
             try:
                 attend = None
                 clics = ponts = montages = 0
@@ -240,6 +259,13 @@ def main():
                                 continue
                             if args.relancer and (montages, clics, ponts, ferme) != (1, 3, 2, True):
                                 raise SystemExit("séquence de relance incomplète")
+                            if args.nvme:
+                                texte = serie.read_text(errors="replace")
+                                complet = "VOLUME_RR cache_complet=1" in texte
+                                print(f"VOLUME_RR_REQUETES {len(requetes)} cache_complet={complet:d}",
+                                      *re.findall(r"ATELIER_CACHE bandes=\S+", texte))
+                                if args.sans_miroir and (requetes or not complet):
+                                    raise SystemExit("le miroir reste nécessaire")
                             if args.interactif:
                                 print("Session manuelle KVM", out / "mon.sock", flush=True)
                                 vm.wait()
