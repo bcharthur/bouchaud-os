@@ -19,8 +19,14 @@ for f in cli.js package.json LICENSE.md; do
     install -D -m 644 "$clients/usr/lib/claude-code/$f" "$stage/usr/lib/claude-code/$f"
 done
 install -D -m 644 "$sans_wasm" "$stage/usr/lib/node/sans-wasm.js"
+install -D -m 755 "$alpine/bin/bash" "$stage/usr/bin/bash"
+install -D -m 755 "$alpine/usr/lib/libreadline.so.8" "$stage/usr/lib/libreadline.so.8"
 for b in gh rg less jq; do
     install -D -m 755 "$alpine/usr/bin/$b" "$stage/usr/bin/$b"
+done
+# RustRover clone avec --recurse-submodules.
+for b in git-submodule git-sh-setup git-sh-i18n git-sh-i18n--envsubst; do
+    install -D -m 755 "$alpine/usr/libexec/git-core/$b" "$stage/usr/libexec/git-core/$b"
 done
 mkdir -p "$stage/opt/rustrover/plugins"
 cp -r "$ide/plugins/vcs-github" "$stage/opt/rustrover/plugins/"

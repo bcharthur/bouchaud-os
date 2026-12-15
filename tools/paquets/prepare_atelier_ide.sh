@@ -32,7 +32,7 @@ if [ ! -d alpine/usr/lib/jvm ]; then
     --root "$travail/alpine" --initdb --usermode --no-scripts --no-chown add \
     openjdk25-jre xvfb xkbcomp xkeyboard-config font-misc-misc font-cursor-misc font-dejavu \
     fontconfig libxtst libxi libxrender busybox-binsh ca-certificates-bundle \
-    git less ripgrep github-cli jq
+    git less ripgrep github-cli jq bash
 fi
 (cd alpine && tar --exclude=./etc/apk --exclude=./lib/apk --exclude=./var --exclude=./proc --exclude=./dev -cf - .) | tar -xf - -C "$out"
 

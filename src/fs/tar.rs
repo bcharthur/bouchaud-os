@@ -581,6 +581,21 @@ fn index_memoire(archive: &'static [u8], ajout: bool, rust: bool) -> Option<Unpa
         } else {
             alloc::format!("{}/{}", prefix, name)
         };
+        // Les commandes Unix du terminal : des noms de plus pour l'unique
+        // BusyBox du premier volume. Aucun autre lien n'est admis.
+        if rust && header[TYPEFLAG] == TYPE_LINK {
+            let nom = path.strip_prefix("usr/bin/").unwrap_or("");
+            if nom.is_empty() || nom.contains('/') || nom.contains("..")
+                || field(header, LINKNAME, 100) != "bin/busybox"
+                || octal(header, SIZE, 12) != 0
+                || ramfs::fs().resolve(&alloc::format!("/{}", path), 0).is_some()
+                || !lie(&path, header, 0o755) {
+                return None;
+            }
+            result.files += 1;
+            offset += BLOCK;
+            continue;
+        }
         if ajout && (header[TYPEFLAG] != TYPE_FILE
             || path.split('/').any(|p| p.is_empty() || p == ".." || p == ".")) {
             return None;
@@ -592,6 +607,9 @@ fn index_memoire(archive: &'static [u8], ajout: bool, rust: bool) -> Option<Unpa
                 "usr/bin/xdg-open" | "usr/bin/claude" | "usr/lib/node/bin/node"
                 | "usr/lib/claude-code/cli.js" | "usr/lib/claude-code/package.json"
                 | "usr/lib/claude-code/LICENSE.md" | "usr/lib/node/sans-wasm.js"
+                | "usr/libexec/git-core/git-submodule" | "usr/libexec/git-core/git-sh-setup"
+                | "usr/libexec/git-core/git-sh-i18n" | "usr/libexec/git-core/git-sh-i18n--envsubst"
+                | "usr/bin/bash" | "usr/lib/libreadline.so.8"
                 | "usr/bin/gh" | "usr/bin/rg" | "usr/bin/less" | "usr/bin/jq" |
                 "usr/bin/ld" | "usr/lib/libbfd-2.42.so" | "usr/lib/libctf.so.0"
                 | "usr/lib/libsframe.so.1" | "usr/lib/libjansson.so.4" | "usr/lib/libgcc_s.so")) {

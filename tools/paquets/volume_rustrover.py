@@ -21,7 +21,18 @@ FICHIERS = {"bin/sh", "bin/busybox", "usr/bin/Xvfb",
             "usr/libexec/git-core/git-receive-pack",
             "usr/bin/xkbcomp", "usr/bin/fc-cache", "rustrover.args"}
 # Outils du terminal de l'atelier : places dans le second volume, moins rempli.
-ATELIER = {"usr/bin/gh", "usr/bin/rg", "usr/bin/less", "usr/bin/jq"}
+ATELIER = {"usr/bin/bash", "usr/lib/libreadline.so.8", "usr/bin/gh", "usr/bin/rg", "usr/bin/less", "usr/bin/jq",
+           "usr/libexec/git-core/git-submodule", "usr/libexec/git-core/git-sh-setup",
+           "usr/libexec/git-core/git-sh-i18n", "usr/libexec/git-core/git-sh-i18n--envsubst"}
+# Commandes Unix : liens vers le BusyBox du premier volume (`ls`, `sed`...).
+APPLETS = """[ [[ ash awk base64 basename bc bunzip2 bzcat bzip2 cal cat chmod chown cksum clear cmp comm
+cp cut date dd df diff dirname dos2unix du echo egrep env expand expr factor false fgrep find flock fold
+free fuser getopt grep groups gunzip gzip head hexdump hostname id install kill killall link ln ls lsof
+md5sum mkdir mkfifo mktemp more mv nc nice nl nohup nproc nslookup od paste pgrep pidof ping pkill
+printenv printf ps pstree pwd readlink realpath rev rm rmdir sed seq setsid sha1sum sha256sum sha512sum
+shred shuf sleep sort split stat strings stty sum sync tac tail tar tee test time timeout top touch tr
+tree true truncate tty uname unexpand uniq unix2dos unlink unxz unzip uptime usleep vi watch wc wget which
+who whoami xargs xxd xzcat yes zcat""".split()
 JAVA = "usr/lib/jvm/java-25-openjdk/"
 
 
@@ -105,10 +116,10 @@ def construit_rust(stage, miroir, index, ip, port):
         return (nom in OUTILS or nom in CONNEXION or nom.startswith("usr/lib/rust/")
                 or nom.startswith("opt/rustrover/plugins/vcs-github/lib/") and nom.endswith(".jar"))
 
-    archive(stage, miroir, index, ip, port, 1 << 30, selection)
+    archive(stage, miroir, index, ip, port, 1 << 30, selection, APPLETS)
 
 
-def archive(stage, miroir, index, ip, port, plafond, selection):
+def archive(stage, miroir, index, ip, port, plafond, selection, applets=()):
     miroir.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryFile(dir=index.parent) as tmp:
         with tarfile.open(fileobj=tmp, mode="w", format=tarfile.USTAR_FORMAT) as tar:
@@ -125,6 +136,10 @@ def archive(stage, miroir, index, ip, port, plafond, selection):
                 info.mode = 0o755 if src.stat().st_mode & 0o111 else 0o644
                 with src.open("rb") as f:
                     tar.addfile(info, f)
+            for applet in applets:
+                info = tarfile.TarInfo("usr/bin/" + applet)
+                info.type, info.linkname, info.mode = tarfile.LNKTYPE, "bin/busybox", 0o755
+                tar.addfile(info)
         taille = tmp.tell()
         if not 0 < taille <= plafond:
             raise ValueError(f"volume hors limites {taille}")

@@ -143,7 +143,9 @@ CARACTERES = {c: (sc, False) for c, sc in LETTRES.items()}
 CARACTERES.update({c.upper(): (sc, True) for c, sc in LETTRES.items() if c.isalpha()})
 CARACTERES.update({c: (sc, True) for c, sc in zip("1234567890", range(0x02, 0x0C))})
 CARACTERES.update({" ": (0x39, False), "-": (0x07, False), "_": (0x09, False),
-                   ".": (0x33, True), "/": (0x34, True), "\n": (0x1C, False)})
+                   ".": (0x33, True), "/": (0x34, True), "\n": (0x1C, False),
+                   "&": (0x02, False), '"': (0x04, False), "'": (0x05, False), "(": (0x06, False),
+                   ")": (0x0C, False), "=": (0x0D, False), "+": (0x0D, True), "!": (0x35, False)})
 
 
 def _octets(client, codes: list[int], relache: bool) -> None:

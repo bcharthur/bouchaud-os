@@ -26,6 +26,9 @@ const RESERVE_PERSIST: u64 = 262_144;
 /// La table entiere est reecrite a chaque commit : plus de calme que `/persist`.
 const CALME_MS: u64 = 3_000;
 const PLAFOND_MS: u64 = 30_000;
+/// Reste copie en memoire SOUS le verrou du RAMFS (quelques millisecondes) :
+/// la transaction aboutit meme si des fichiers changent sans arret.
+const COPIE_SOUS_VERROU: usize = 32 << 20;
 
 const ABSENT: u8 = 0;
 const PRET: u8 = 1;
@@ -236,6 +239,22 @@ pub fn synchronise() -> i64 {
     }
 }
 
+fn copie(contenu: &[u8]) -> Result<Vec<u8>, &'static str> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(contenu.len()).map_err(|_| "memoire")?;
+    v.extend_from_slice(contenu);
+    Ok(v)
+}
+
+/// Ecrit un contenu dans l'espace libre de la transaction.
+fn depose(libre: &mut format::Allocateur, c: &[u8]) -> Result<Etendue, &'static str> {
+    let lba = libre.alloue(format::secteurs(c.len())).ok_or("zone_pleine")?;
+    if !ecrit(format::ZONE_DEBUT + lba, c) {
+        return Err("ecriture");
+    }
+    Ok(Etendue { lba, octets: c.len() as u64, somme: format::somme(c) })
+}
+
 fn transaction(disque: &mut Disque) -> Result<(usize, usize, usize), &'static str> {
     let racine = racine_noeud();
     let mut libre = format::Allocateur::depuis(disque.occupees.clone()).ok_or("etendues")?;
@@ -243,14 +262,30 @@ fn transaction(disque: &mut Disque) -> Result<(usize, usize, usize), &'static st
     let mut neufs: BTreeMap<u64, Etendue> = BTreeMap::new();
     let mut octets = 0;
     let mut tour = 0;
-    // Les contenus partent sans le verrou du RAMFS ; on recommence jusqu'a ce
-    // qu'UN releve ne cite que des contenus deja ecrits. Une reference Git ne
-    // precede donc jamais l'objet qu'elle nomme.
+    // Les gros contenus partent sans le verrou du RAMFS ; on recommence
+    // jusqu'a ce que le reste tienne dans une copie prise avec le releve. Une
+    // reference Git ne precede donc jamais l'objet qu'elle nomme.
     let mut entrees = loop {
-        let mut r = releve(&fs(), racine);
+        let systeme = fs();
+        let mut r = releve(&systeme, racine);
         let manquants: Vec<_> = r.fichiers.iter().copied()
             .filter(|f| !disque.connus.contains_key(&f.2) && !neufs.contains_key(&f.2)).collect();
-        if manquants.is_empty() {
+        let reste: usize = manquants.iter().map(|f| systeme.nodes[f.1].content.len()).sum();
+        // Assez peu : releve et contenus viennent du MEME instant.
+        let mut copies = Vec::new();
+        let dernier = reste <= COPIE_SOUS_VERROU;
+        if dernier {
+            for &(_, noeud, version) in &manquants {
+                copies.push((version, copie(&systeme.nodes[noeud].content)?));
+            }
+        }
+        drop(systeme);
+        if dernier {
+            for (version, c) in copies {
+                octets += c.len();
+                let e = depose(&mut libre, &c)?;
+                neufs.insert(version, e);
+            }
             for &(e, _, version) in &r.fichiers {
                 r.entrees[e].contenu = *neufs.get(&version).or_else(|| disque.connus.get(&version)).ok_or("version")?;
             }
@@ -263,24 +298,16 @@ fn transaction(disque: &mut Disque) -> Result<(usize, usize, usize), &'static st
             return Err("modifications_continues");
         }
         for (_, noeud, version) in manquants {
-            let copie = {
+            let c = {
                 let systeme = fs();
                 match systeme.nodes.get(noeud) {
-                    Some(n) if n.used && n.version == version => {
-                        let mut v = Vec::new();
-                        v.try_reserve_exact(n.content.len()).map_err(|_| "memoire")?;
-                        v.extend_from_slice(&n.content);
-                        v
-                    }
+                    Some(n) if n.used && n.version == version => copie(&n.content)?,
                     _ => continue,
                 }
             };
-            let lba = libre.alloue(format::secteurs(copie.len())).ok_or("zone_pleine")?;
-            if !ecrit(format::ZONE_DEBUT + lba, &copie) {
-                return Err("ecriture");
-            }
-            octets += copie.len();
-            neufs.insert(version, Etendue { lba, octets: copie.len() as u64, somme: format::somme(&copie) });
+            octets += c.len();
+            let e = depose(&mut libre, &c)?;
+            neufs.insert(version, e);
         }
     };
     let (releve, vivantes) = (&mut entrees.0, &entrees.1);

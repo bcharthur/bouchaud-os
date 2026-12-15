@@ -1860,6 +1860,9 @@ fn boucle() {
                         String::from("CARGO_HOME=/usr/lib/rust/cargo-home"),
                         #[cfg(volume_rr_rust)]
                         String::from("BROWSER=/usr/bin/xdg-open"),
+                        // Terminal de l'IDE et outil Bash de Claude Code.
+                        #[cfg(volume_rr_rust)]
+                        String::from("SHELL=/usr/bin/bash"),
                         #[cfg(volume_rr_rust)]
                         String::from("CARGO_PROFILE_DEV_DEBUG=0"),
                         #[cfg(volume_rr_rust)]
