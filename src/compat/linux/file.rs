@@ -335,7 +335,7 @@ pub fn lit_octets(fd: i32, buffer: u64, count: usize, non_bloquant: bool) -> i64
             let offset = process
                 .files.lock()
                 .get(fd)
-                .map(|d| d.offset)
+                .map(|d| d.position())
                 .unwrap_or(0);
             let total = backing::logical_len(node);
             if offset >= total {
@@ -347,7 +347,7 @@ pub fn lit_octets(fd: i32, buffer: u64, count: usize, non_bloquant: bool) -> i64
                 Err(code) => return code,
             };
             if let Some(desc) = process.files.lock().get_mut(fd) {
-                desc.offset = offset + got;
+                desc.place_position(offset + got);
             }
             got as i64
         }
@@ -359,7 +359,7 @@ pub fn lit_octets(fd: i32, buffer: u64, count: usize, non_bloquant: bool) -> i64
             let offset = process
                 .files.lock()
                 .get(fd)
-                .map(|d| d.offset)
+                .map(|d| d.position())
                 .unwrap_or(0);
             if offset >= contenu.len() {
                 return 0;
@@ -369,7 +369,7 @@ pub fn lit_octets(fd: i32, buffer: u64, count: usize, non_bloquant: bool) -> i64
                 return -errno::EFAULT;
             }
             if let Some(desc) = process.files.lock().get_mut(fd) {
-                desc.offset = fin;
+                desc.place_position(fin);
             }
             (fin - offset) as i64
         }
@@ -719,15 +719,15 @@ pub fn ecrit_octets(fd: i32, data: &[u8]) -> i64 {
             //
             // L'ajout en fin de fichier reste atomique : `start` se lit et
             // s'ecrit sous le meme garde `fs`.
-            let (offset, append) = {
+            let (position, append) = {
                 let borrowed = process.files.lock();
                 let desc = borrowed.get(fd).unwrap();
-                (desc.offset, desc.flags & O_APPEND != 0)
+                (desc.position_partagee(), desc.flags & O_APPEND != 0)
             };
             let end = {
                 let mut fs = ramfs::fs();
                 let content = &mut fs.nodes[node].content;
-                let start = if append { content.len() } else { offset };
+                let start = if append { content.len() } else { position.load(core::sync::atomic::Ordering::Acquire) };
                 if start + data.len() > ramfs::MAX_FILE_SIZE {
                     return -errno::EFBIG;
                 }
@@ -740,12 +740,12 @@ pub fn ecrit_octets(fd: i32, data: &[u8]) -> i64 {
                 }
                 content[start..end].copy_from_slice(&data);
                 fs.touche(node); // BOUCHAUD_MTIME_STABLE_V1
+                // Sous le meme garde : deux processus qui partagent la
+                // position n'ecrivent jamais au meme endroit.
+                position.store(end, core::sync::atomic::Ordering::Release);
                 end
             };
             crate::kernel::partage::coherence_apres_ecriture(node, end - data.len(), &data);
-            if let Some(desc) = process.files.lock().get_mut(fd) {
-                desc.offset = end;
-            }
             data.len() as i64
         }
         FdKind::Dir(_) | FdKind::DossierMonte(_) => -errno::EISDIR,
@@ -1002,7 +1002,7 @@ pub fn sys_sendfile(out_fd: i32, in_fd: i32, offset_ptr: u64, count: usize) -> i
     let (source, position_courante) = {
         let borrowed = process.files.lock();
         match borrowed.get(in_fd) {
-            Some(desc) => (desc.kind.clone(), desc.offset),
+            Some(desc) => (desc.kind.clone(), desc.position()),
             None => return -errno::EBADF,
         }
     };
@@ -1069,7 +1069,7 @@ pub fn sys_sendfile(out_fd: i32, in_fd: i32, offset_ptr: u64, count: usize) -> i
             return -errno::EFAULT;
         }
     } else if let Some(desc) = process.files.lock().get_mut(in_fd) {
-        desc.offset = depart + envoyes;
+        desc.place_position(depart + envoyes);
     }
 
     envoyes as i64
@@ -1382,7 +1382,7 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
     desc.flags = flags;
     desc.cloexec = flags & O_CLOEXEC != 0;
     if flags & O_APPEND != 0 {
-        desc.offset = backing::disk_len(node).unwrap_or(longueur);
+        desc.place_position(backing::disk_len(node).unwrap_or(longueur));
     }
     let fd = process.files.lock().insert(desc);
     fd as i64
@@ -1448,7 +1448,7 @@ pub fn sys_lseek(fd: i32, offset: i64, whence: u32) -> i64 {
     };
     let base = match whence {
         SEEK_SET => 0,
-        SEEK_CUR => desc.offset as i64,
+        SEEK_CUR => desc.position() as i64,
         SEEK_END => size,
         _ => return -errno::EINVAL,
     };
@@ -1456,7 +1456,7 @@ pub fn sys_lseek(fd: i32, offset: i64, whence: u32) -> i64 {
     if target < 0 {
         return -errno::EINVAL;
     }
-    desc.offset = target as usize;
+    desc.place_position(target as usize);
     target
 }
 
@@ -1678,7 +1678,7 @@ fn fcntl_verrou(fd: i32, command: u32, arg: u64) -> i64 {
         };
         (
             noeud,
-            desc.offset as i64,
+            desc.position() as i64,
             backing::logical_len(noeud) as i64,
             process.pid,
         )
@@ -2128,7 +2128,7 @@ pub fn sys_chmod(path_addr: u64, mode: u32) -> i64 {
         None => return -errno::EFAULT,
     };
     match resolve(&path) {
-        Some(node) => { ramfs::fs().nodes[node].mode = (mode & 0o7777) as u16; 0 }
+        Some(node) => { let mut fs = ramfs::fs(); fs.nodes[node].mode = (mode & 0o7777) as u16; fs.note_durable(node); 0 }
         None => -errno::ENOENT,
     }
 }
@@ -2137,7 +2137,7 @@ pub fn sys_chmod(path_addr: u64, mode: u32) -> i64 {
 /// pour rendre son executable executable).
 pub fn sys_fchmod(fd: i32, mode: u32) -> i64 {
     match genre_du_fd(fd) {
-        Some(FdKind::File(node)) => { ramfs::fs().nodes[node].mode = (mode & 0o7777) as u16; 0 }
+        Some(FdKind::File(node)) => { let mut fs = ramfs::fs(); fs.nodes[node].mode = (mode & 0o7777) as u16; fs.note_durable(node); 0 }
         Some(_) => 0,
         None => -errno::EBADF,
     }
@@ -2174,8 +2174,8 @@ pub fn sys_getdents64(fd: i32, buffer: u64, size: usize) -> i64 {
     let process = task::current_process();
     let (source, start) = match process.files.lock().get(fd) {
         Some(desc) => match desc.kind {
-            FdKind::Dir(node) => (Ok(node), desc.offset),
-            FdKind::DossierMonte(ref entrees) => (Err(entrees.clone()), desc.offset),
+            FdKind::Dir(node) => (Ok(node), desc.position()),
+            FdKind::DossierMonte(ref entrees) => (Err(entrees.clone()), desc.position()),
             _ => return -errno::ENOTDIR,
         },
         None => return -errno::EBADF,
@@ -2256,7 +2256,7 @@ pub fn sys_getdents64(fd: i32, buffer: u64, size: usize) -> i64 {
         return -errno::EFAULT;
     }
     if let Some(desc) = process.files.lock().get_mut(fd) {
-        desc.offset = consumed;
+        desc.place_position(consumed);
     }
     out.len() as i64
 }

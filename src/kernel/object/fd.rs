@@ -559,8 +559,9 @@ impl Canal {
 
 pub struct FileDesc {
     pub kind: FdKind,
-    /// Position de lecture/ecriture.
-    pub offset: usize,
+    /// Position de lecture/ecriture, PARTAGEE par `dup` et `fork` (POSIX) :
+    /// sans cela `(a; b) > f` et `cmd > f 2>&1` s'ecrasent l'un l'autre.
+    position: Arc<core::sync::atomic::AtomicUsize>,
     /// Drapeaux d'ouverture (`O_*`).
     pub flags: u32,
     /// Descripteur ferme automatiquement par `execve` (FD_CLOEXEC).
@@ -580,7 +581,21 @@ impl FileDesc {
         if let FdKind::Pty(p, c) = &kind {
             p.lock().ouvre(*c);
         }
-        FileDesc { kind, offset: 0, flags: 0, cloexec: false }
+        FileDesc { kind, position: Arc::default(), flags: 0, cloexec: false }
+    }
+
+    pub fn position(&self) -> usize {
+        self.position.load(core::sync::atomic::Ordering::Acquire)
+    }
+
+    pub fn place_position(&self, position: usize) {
+        self.position.store(position, core::sync::atomic::Ordering::Release);
+    }
+
+    /// La position elle-meme, pour la lire et l'avancer sous le verrou du
+    /// systeme de fichiers sans reprendre celui de la table.
+    pub fn position_partagee(&self) -> Arc<core::sync::atomic::AtomicUsize> {
+        self.position.clone()
     }
 
     /// Descripteur d'un fichier destine a une projection partagee inscriptible.
@@ -602,7 +617,7 @@ impl Clone for FileDesc {
         self.kind.retain();
         FileDesc {
             kind: self.kind.clone(),
-            offset: self.offset,
+            position: self.position.clone(),
             flags: self.flags,
             cloexec: self.cloexec,
         }
