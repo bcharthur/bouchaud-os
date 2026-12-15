@@ -220,7 +220,7 @@ pub const INTERNES: &[&str] = &[
     "ordo-rejet-injecte", "ordo-variante", "panic-test", "passwd", "persist-test", "ping", "pip",
     "pip3", "poll-selftest", "poweroff", "profil-rip", "ps", "pwd", "pybrowser", "python",
     "python-selftest", "python3", "resource-selftest", "resstat", "reveil-precis", "rm", "rmdir",
-    "roadmap", "route", "run", "rust-selftest", "rustc", "safe-mode", "sched-latence",
+    "roadmap", "route", "run", "rust-selftest", "rustc", #[cfg(volume_rr)] "rustrover", "safe-mode", "sched-latence",
     "serial-test", "serie-banc-attend", "serie-detenteur-suspendu", "serie-dormeur-masque",
     "serie-lente", "serie-minuteur-perdu", "serie-rafale-masquee", "serie-verrou-suspendu",
     "services", "session", "shutdown", "smoltest", "smpstat", "sonde-ecriture-interne", "source", "stat",

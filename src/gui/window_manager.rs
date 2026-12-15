@@ -1667,8 +1667,7 @@ fn boucle() {
             });
             if let Some(i) = onglet {
                 wins[i].min = false;
-                let w = wins.remove(i);
-                wins.push(w);
+                remonte_fenetre(&mut wins, i);
                 degats.tout();
                 sale = true;
                 crate::serial_println!("CONNEXION_ONGLET fournisseur={}", nom);
