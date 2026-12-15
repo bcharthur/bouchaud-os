@@ -135,7 +135,7 @@ def secret(nom: str) -> str:
     p = CONF / nom
     if not p.is_file():
         raise Refus(f"secret_absent {p} (bplab.py init)")
-    if p.stat().st_mode & 0o077:
+    if os.name != "nt" and p.stat().st_mode & 0o077:
         raise Refus(f"secret_trop_ouvert {p} (chmod 600)")
     return p.read_text(encoding="utf-8").strip()
 
