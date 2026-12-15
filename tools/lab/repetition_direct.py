@@ -5,7 +5,7 @@ Demarre l'image Stage 2 UEFI (chemin d'affichage du Trigkey : GOP) et joue le
 relais de `bplab.py direct` contre elle. Echoue si une seule epreuve echoue.
 
   BO_ELF=noyau.elf python3 tools/lab/repetition_direct.py SORTIE
-BOUCHAUD_DEBUG_TOKEN : le meme, ephemere, qu'a la construction du noyau.
+Le jeton ephemere de la construction du noyau doit etre dans l'environnement.
 """
 import importlib.util
 import os
