@@ -89,11 +89,11 @@ static RESERVE_RAMDISK_PRISE: core::sync::atomic::AtomicBool = core::sync::atomi
 static VOLUME_RR: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 #[cfg(volume_rr)]
-pub fn prends_volume_rr() -> Option<&'static mut [u8]> {
+pub fn prends_volume_rr() -> Option<*mut u8> {
     let debut = VOLUME_RR.swap(0, core::sync::atomic::Ordering::AcqRel);
     if debut == 0 { return None; }
-    // SAFETY: espace retire avant switch_arena, remis une seule fois.
-    Some(unsafe { core::slice::from_raw_parts_mut(phys_to_virt(debut), crate::fs::volume_rr::taille()) })
+    // `volume_rr::RESERVE` octets retires avant switch_arena, remis une fois.
+    Some(phys_to_virt(debut))
 }
 
 fn taille_ramdisk_clair(boot: &BootInfo) -> u64 {
@@ -154,12 +154,12 @@ pub fn init(boot: &'static BootInfo) {
         }
     }
 
-    // LAB uniquement. Retirer le volume en haut de la region principale
+    // LAB uniquement. Retirer les cases du volume en haut de la region principale
     // AVANT tout partage entre les allocateurs. Au moins 4 Gio restent
     // disponibles. La boucle des regions secondaires exclut best_start.
     #[cfg(volume_rr)]
     {
-        let reserve = (crate::fs::volume_rr::taille() as u64 + 4095) & !4095;
+        let reserve = crate::fs::volume_rr::RESERVE as u64;
         if best_len >= reserve + (4u64 << 30) {
             best_len = (best_len - reserve) & !4095;
             VOLUME_RR.store(best_start + best_len, core::sync::atomic::Ordering::Release);

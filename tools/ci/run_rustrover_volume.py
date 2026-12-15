@@ -89,6 +89,7 @@ def main():
                         help="Réduire, restaurer puis fermer et rouvrir depuis Logiciels")
     parser.add_argument("--nvme", type=Path,
                         help="Disque STATE de run_atelier_durable.py, créé s'il est absent")
+    parser.add_argument("--memoire", type=int, default=8192, help="Mio de la VM (8192 : le Trigkey)")
     parser.add_argument("--sans-miroir", action="store_true",
                         help="Exiger le chargement depuis le cache de --nvme, sans aucune requête")
     args = parser.parse_args()
@@ -178,7 +179,7 @@ def main():
                     "-device", "nvme,drive=n,serial=ATELIER"]
         with subprocess.Popen([
             "qemu-system-x86_64", "-accel", "kvm", "-cpu", "host", "-smp", "2",
-            "-m", "10240" if rust else "9216", "-display", "none", "-nic", "user,model=e1000", "-no-reboot",
+            "-m", str(args.memoire), "-display", "none", "-nic", "user,model=e1000", "-no-reboot",
             "-monitor", "unix:mon.sock,server=on,wait=off", "-serial", "file:serie.log",
             "-drive", f"format=raw,snapshot=on,file={boot}",
             "-drive", f"format=raw,file={disque}", *nvme], cwd=out) as vm:

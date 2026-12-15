@@ -113,7 +113,7 @@ def construit_rust(stage, miroir, index, ip, port):
     def selection(nom):
         if nom.startswith(CARGO):
             return nom == CARGO + "config.toml" or nom.startswith(CARGO + "registry/")
-        return (nom in OUTILS or nom in CONNEXION or nom.startswith("usr/lib/rust/")
+        return (nom in OUTILS or nom in CONNEXION or nom.startswith(("usr/lib/rust/", "etc/terminfo/"))
                 or nom.startswith("opt/rustrover/plugins/vcs-github/lib/") and nom.endswith(".jar"))
 
     archive(stage, miroir, index, ip, port, 1 << 30, selection, APPLETS)

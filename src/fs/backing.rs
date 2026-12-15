@@ -11,6 +11,7 @@
 use crate::drivers::ata::{Drive, SECTOR_SIZE};
 use crate::drivers::block;
 use crate::kernel::sync::SpinLock;
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -19,6 +20,9 @@ enum BackingSource {
     Disk { drive: Drive, data_lba: u64 },
     /// Adresse VIRTUELLE stable d'un fichier dans le ramdisk UEFI.
     Memory { address: u64 },
+    /// Position dans le volume signe du LAB, lu par blocs depuis STATE.
+    #[cfg(volume_rr)]
+    Volume { position: usize },
 }
 
 #[derive(Clone, Copy)]
@@ -33,7 +37,9 @@ struct BackingExtent {
     canonique: usize,
 }
 
-static EXTENTS: SpinLock<Vec<BackingExtent>> = SpinLock::new(Vec::new());
+/// Par noeud : le volume RustRover en compte des milliers, et chaque faute de
+/// page en cherche un.
+static EXTENTS: SpinLock<BTreeMap<usize, BackingExtent>> = SpinLock::new(BTreeMap::new());
 static DISK_READ_OPS: AtomicU64 = AtomicU64::new(0);
 static DISK_READ_BYTES: AtomicU64 = AtomicU64::new(0);
 
@@ -97,45 +103,44 @@ pub fn reset() {
     READAHEAD_PAGES.store(0, Ordering::Relaxed);
 }
 
-pub fn register_disk(node: usize, drive: Drive, data_lba: u64, size: usize) {
+fn enregistre(node: usize, source: BackingSource, size: usize) {
     unregister(node);
-    EXTENTS.lock().push(BackingExtent {
-        node,
-        source: BackingSource::Disk { drive, data_lba },
-        size,
-        generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
-        canonique: node,
-    });
+    let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
+    EXTENTS.lock().insert(node, BackingExtent { node, source, size, generation, canonique: node });
+}
+
+pub fn register_disk(node: usize, drive: Drive, data_lba: u64, size: usize) {
+    enregistre(node, BackingSource::Disk { drive, data_lba }, size);
 }
 
 /// Enregistre une etendue immutable situee dans le ramdisk UEFI deja mappe.
 /// L'adresse est virtuelle et reste valide pendant toute la vie du noyau.
 pub fn register_memory(node: usize, address: u64, size: usize) {
-    unregister(node);
-    EXTENTS.lock().push(BackingExtent {
-        node,
-        source: BackingSource::Memory { address },
-        size,
-        generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
-        canonique: node,
-    });
+    enregistre(node, BackingSource::Memory { address }, size);
+}
+
+#[cfg(volume_rr)]
+pub fn register_volume(node: usize, position: usize, size: usize) {
+    enregistre(node, BackingSource::Volume { position }, size);
+}
+
+fn etendue(node: usize) -> Option<BackingExtent> {
+    EXTENTS.lock().get(&node).copied()
 }
 
 pub fn is_memory_backed(node: usize) -> bool {
-    EXTENTS.lock().iter().any(|extent| {
-        extent.node == node && matches!(extent.source, BackingSource::Memory { .. })
-    })
+    etendue(node).is_some_and(|e| matches!(e.source, BackingSource::Memory { .. }))
 }
 
 pub fn unregister(node: usize) {
     {
         let mut extents = EXTENTS.lock();
-        extents.retain(|extent| extent.node != node);
+        if extents.remove(&node).is_none() { return; }
         // Les alias de ce noeud gardent leur contenu : le premier restant
         // devient le canonique des autres. Les pages deja en cache sous
         // l'ancien noeud ne sont plus atteintes (autre generation).
-        if let Some(heritier) = extents.iter().find(|e| e.canonique == node).map(|e| e.node) {
-            for extent in extents.iter_mut().filter(|e| e.canonique == node) {
+        if let Some(heritier) = extents.values().find(|e| e.canonique == node).map(|e| e.node) {
+            for extent in extents.values_mut().filter(|e| e.canonique == node) {
                 extent.canonique = heritier;
             }
         }
@@ -173,6 +178,8 @@ pub enum BackingKind {
     Disk,
     /// Recopie depuis le ramdisk mappe par le chargeur UEFI.
     Memory,
+    /// Blocs compresses et signes, relus de STATE a la demande.
+    Volume,
 }
 
 impl BackingKind {
@@ -182,17 +189,20 @@ impl BackingKind {
             BackingKind::Inline => "inline",
             BackingKind::Disk => "ata-disk",
             BackingKind::Memory => "uefi-memory",
+            BackingKind::Volume => "volume",
         }
     }
 }
 
 /// La source reelle du contenu de `node`.
 pub fn kind(node: usize) -> BackingKind {
-    match EXTENTS.lock().iter().find(|extent| extent.node == node) {
+    match etendue(node) {
         None => BackingKind::Inline,
         Some(extent) => match extent.source {
             BackingSource::Disk { .. } => BackingKind::Disk,
             BackingSource::Memory { .. } => BackingKind::Memory,
+            #[cfg(volume_rr)]
+            BackingSource::Volume { .. } => BackingKind::Volume,
         },
     }
 }
@@ -202,10 +212,7 @@ pub fn is_disk_backed(node: usize) -> bool {
 }
 
 pub fn disk_len(node: usize) -> Option<usize> {
-    EXTENTS.lock()
-        .iter()
-        .find(|extent| extent.node == node)
-        .map(|extent| extent.size)
+    etendue(node).map(|extent| extent.size)
 }
 
 /// BOUCHAUD_SERVICES_UNIQUES_V1 -- LIEN PHYSIQUE : UN CONTENU, UN JEU DE PAGES.
@@ -218,17 +225,10 @@ pub fn disk_len(node: usize) -> Option<usize> {
 /// d'etendue (contenu en ligne : l'appelant le recopie).
 pub fn alias(node: usize, cible: usize) -> bool {
     let mut extents = EXTENTS.lock();
-    let Some(source) = extents.iter().find(|e| e.node == cible).copied() else {
+    let Some(source) = extents.get(&cible).copied() else {
         return false;
     };
-    extents.retain(|e| e.node != node);
-    extents.push(BackingExtent {
-        node,
-        source: source.source,
-        size: source.size,
-        generation: source.generation,
-        canonique: source.canonique,
-    });
+    extents.insert(node, BackingExtent { node, ..source });
     drop(extents);
     ALIAS.fetch_add(1, Ordering::Relaxed);
     true
@@ -238,11 +238,7 @@ static ALIAS: AtomicU64 = AtomicU64::new(0);
 
 /// Le noeud dont les pages servent `node` (lui-meme hors lien physique).
 pub fn canonique(node: usize) -> usize {
-    EXTENTS.lock()
-        .iter()
-        .find(|extent| extent.node == node)
-        .map(|extent| extent.canonique)
-        .unwrap_or(node)
+    etendue(node).map_or(node, |extent| extent.canonique)
 }
 
 /// Liens physiques enregistres depuis le demarrage.
@@ -251,10 +247,7 @@ pub fn alias_enregistres() -> u64 {
 }
 
 pub fn generation(node: usize) -> Option<u64> {
-    EXTENTS.lock()
-        .iter()
-        .find(|extent| extent.node == node)
-        .map(|extent| extent.generation)
+    etendue(node).map(|extent| extent.generation)
 }
 
 pub fn logical_len(node: usize) -> usize {
@@ -279,7 +272,7 @@ fn read_at_uncached(node: usize, offset: usize, out: &mut [u8]) -> usize {
     // deja le BKL demandait `EXTENTS` par `disk_len`. Les deux s'attendaient
     // pour toujours. En `let`, le garde tombe au point-virgule, avant meme que
     // l'on sache s'il y a une etendue.
-    let extent = EXTENTS.lock().iter().find(|extent| extent.node == node).copied();
+    let extent = etendue(node);
 
     let Some(extent) = extent else {
         let fs = crate::fs::ramfs::fs();
@@ -318,10 +311,12 @@ fn read_at_uncached(node: usize, offset: usize, out: &mut [u8]) -> usize {
         return wanted;
     }
 
-    let (drive, data_lba) = match extent.source {
-        BackingSource::Disk { drive, data_lba } => (drive, data_lba),
-        BackingSource::Memory { .. } => unreachable!(),
-    };
+    #[cfg(volume_rr)]
+    if let BackingSource::Volume { position } = extent.source {
+        return crate::fs::volume_rr::lit(position + offset, &mut out[..wanted]);
+    }
+
+    let BackingSource::Disk { drive, data_lba } = extent.source else { unreachable!() };
     let mut done = 0usize;
     let mut absolute = offset;
     // Attribution (`fs::backing_attrib`) : duree totale des trois commandes
@@ -451,8 +446,8 @@ pub fn read_at(node: usize, offset: usize, out: &mut [u8]) -> usize {
     // Un ramdisk est deja de la memoire: inutile d'allouer un cache read-ahead
     // pour recopier une zone qui se lit directement. Le page-cache du MM prend
     // ensuite le relais pour partager les pages ELF propres entre processus.
-    if out.is_empty() || !is_disk_backed(node) || is_memory_backed(node)
-        || out.len() > READAHEAD_MAX
+    // Un volume a son propre cache de blocs.
+    if out.is_empty() || kind(node) != BackingKind::Disk || out.len() > READAHEAD_MAX
     {
         return read_at_uncached(node, offset, out);
     }
@@ -546,7 +541,7 @@ pub fn readahead_pages() -> u64 {
 pub fn stats() -> (usize, u64, u64, u64) {
     let extents = EXTENTS.lock();
     let files = extents.len();
-    let logical = extents.iter().map(|extent| extent.size as u64).sum();
+    let logical = extents.values().map(|extent| extent.size as u64).sum();
     (
         files,
         logical,

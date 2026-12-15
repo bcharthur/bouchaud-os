@@ -12,11 +12,18 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "paquets"))
-from volume_rustrover import CACHE_PLUGINS, CARGO, CONNEXION, JAVA, MODULES, OUTILS, REQUIS, construit, construit_rust
+from volume_rustrover import APPLETS, CACHE_PLUGINS, CARGO, CONNEXION, JAVA, MODULES, OUTILS, REQUIS, construit, construit_rust
 from run_rustrover_volume import verifie
 
 
 class Volume(unittest.TestCase):
+    def fichiers_et_applets(self, requis, tar):
+        """Ces fichiers et les liens BusyBox, rien d'autre."""
+        self.assertEqual(sorted(requis), sorted(m.name for m in tar if m.isreg()))
+        liens = [m for m in tar if not m.isreg()]
+        self.assertEqual(sorted("usr/bin/" + a for a in APPLETS), sorted(m.name for m in liens))
+        self.assertTrue(all(m.islnk() and m.linkname == "bin/busybox" for m in liens))
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -107,8 +114,9 @@ class Volume(unittest.TestCase):
     def test_connexions_sans_profils(self):
         github = "opt/rustrover/plugins/vcs-github/lib/"
         requis = [*OUTILS, *CONNEXION, github + "intellij.vcs.github.jar",
+                  "etc/terminfo/x/xterm-256color",
                   "usr/lib/rust/bin/cargo", "usr/lib/rust/bin/rustc", CARGO + "config.toml"]
-        for chemin in [*requis, github + "profil.json", "usr/lib/claude-code/.credentials.json",
+        for chemin in [*requis, "etc/passwd", github + "profil.json", "usr/lib/claude-code/.credentials.json",
                        "home/atelier/.codex/auth.json", "usr/bin/xdg-open-local", "root/.gitconfig"]:
             f = self.stage / chemin
             f.parent.mkdir(parents=True, exist_ok=True)
@@ -119,7 +127,7 @@ class Volume(unittest.TestCase):
         blocs = verifie(p.read_bytes(), self.miroir)
         archive = b"".join(gzip.decompress(p.read_bytes()) for p in blocs.values())
         with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-            self.assertEqual(sorted(requis), sorted(tar.getnames()))
+            self.fichiers_et_applets(requis, tar)
 
     def test_complement_rust(self):
         requis = [*OUTILS, "usr/lib/rust/bin/cargo", "usr/lib/rust/bin/rustc", CARGO + "config.toml"]
@@ -133,7 +141,7 @@ class Volume(unittest.TestCase):
         blocs = verifie(p.read_bytes(), self.miroir)
         archive = b"".join(gzip.decompress(f.read_bytes()) for f in blocs.values())
         with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-            self.assertEqual(sorted(requis), sorted(tar.getnames()))
+            self.fichiers_et_applets(requis, tar)
         (self.stage / "usr/bin/ld").unlink()
         with self.assertRaisesRegex(ValueError, "usr/bin/ld"):
             construit_rust(self.stage, self.miroir, p, ipaddress.ip_address("127.0.0.1"), 8765)

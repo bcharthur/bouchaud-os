@@ -21,6 +21,10 @@ done
 install -D -m 644 "$sans_wasm" "$stage/usr/lib/node/sans-wasm.js"
 install -D -m 755 "$alpine/bin/bash" "$stage/usr/bin/bash"
 install -D -m 755 "$alpine/usr/lib/libreadline.so.8" "$stage/usr/lib/libreadline.so.8"
+# Descriptions de terminal : sans elles, less et git refusent d'afficher.
+for t in x/xterm x/xterm-256color l/linux s/screen-256color t/tmux-256color d/dumb; do
+  install -D -m 644 "$alpine/etc/terminfo/$t" "$stage/etc/terminfo/$t"
+done
 for b in gh rg less jq; do
     install -D -m 755 "$alpine/usr/bin/$b" "$stage/usr/bin/$b"
 done
