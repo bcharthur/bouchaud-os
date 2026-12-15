@@ -220,17 +220,7 @@ impl Client {
         // Les valeurs exportees explicitement conservent la priorite.
         let mut base = crate::kernel::exec::shell_environment();
         #[cfg(volume_rr_rust)]
-        if env_sup.iter().any(|e| e == "CARGO_HOME=/usr/lib/rust/cargo-home") {
-            if let Some(path) = base.iter_mut().find(|e| e.starts_with("PATH=")) {
-                path.insert_str(5, "/usr/lib/rust/bin:");
-            }
-            // BOUCHAUD_ATELIER_DURABLE_V1 : reglages et sessions des outils
-            // vivent avec les projets, sur STATE.
-            if crate::fs::atelier::pret() {
-                base.retain(|e| !e.starts_with("HOME="));
-                base.push(alloc::format!("HOME={}", crate::fs::atelier::RACINE));
-            }
-        }
+        applique_atelier(&mut base, env_sup);
         let connexion = chemin == CHEMIN_NAVIGATEUR &&
             env_sup.iter().any(|e| e.starts_with("BOUCHAUD_M9_URL="));
         if connexion {
@@ -1179,6 +1169,22 @@ impl Drop for Client {
             );
         }
         self.termine();
+    }
+}
+
+/// BOUCHAUD_ATELIER_DURABLE_V1 : l'IDE trouve Cargo, et les reglages et
+/// sessions des outils vivent avec les projets, sur STATE.
+#[cfg(volume_rr_rust)]
+fn applique_atelier(base: &mut Vec<String>, env_sup: &[String]) {
+    if !env_sup.iter().any(|e| e == "CARGO_HOME=/usr/lib/rust/cargo-home") {
+        return;
+    }
+    if let Some(path) = base.iter_mut().find(|e| e.starts_with("PATH=")) {
+        path.insert_str(5, "/usr/lib/rust/bin:");
+    }
+    if crate::fs::atelier::pret() {
+        base.retain(|e| !e.starts_with("HOME="));
+        base.push(alloc::format!("HOME={}", crate::fs::atelier::RACINE));
     }
 }
 
