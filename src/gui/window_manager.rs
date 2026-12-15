@@ -1657,8 +1657,22 @@ fn boucle() {
         }
         #[cfg(volume_rr_rust)]
         if let Some((nom, url)) = crate::gui::connexion::prend() {
-            // Le navigateur du bureau garde sa supervision et sa session.
-            // Chaque connexion a sa propre fenêtre et son propre arbre.
+            // D'abord un onglet du navigateur du bureau : l'utilisateur y est
+            // deja connecte. Sinon (navigateur ferme ou plus ancien), une
+            // fenêtre a part, avec son propre arbre et un profil jetable :
+            // deux navigateurs ne partagent jamais une base de cookies.
+            let onglet = wins.iter_mut().position(|w| match &mut w.app {
+                App::Navigateur { client } => client.ouvre_onglet(&url),
+                _ => false,
+            });
+            if let Some(i) = onglet {
+                wins[i].min = false;
+                let w = wins.remove(i);
+                wins.push(w);
+                degats.tout();
+                sale = true;
+                crate::serial_println!("CONNEXION_ONGLET fournisseur={}", nom);
+            }
             let comptes = wins.iter().filter(|w| matches!(&w.app, App::Application { client }
                 if client.image == client::CHEMIN_NAVIGATEUR)).count();
             let titre = alloc::format!("{} · Ladybird", nom);
@@ -1666,7 +1680,9 @@ fn boucle() {
                 String::from("BOUCHAUD_LADYBIRD_EPHEMERAL=1"),
                 String::from("BOUCHAUD_DISABLE_DISK_CACHE=1"),
                 String::from("BOUCHAUD_DISABLE_SQL=1")];
-            if comptes < 3 && lance_application_zone_env(&mut wins, home, &mut degats,
+            if onglet.is_some() {
+                // Rien d'autre a ouvrir.
+            } else if comptes < 3 && lance_application_zone_env(&mut wins, home, &mut degats,
                 client::CHEMIN_NAVIGATEUR, &titre, (NAV_LARGEUR, NAV_HAUTEUR), &env) {
                 if let Some(w) = wins.last_mut() {
                     w.x += (comptes as i32 - 1) * 128;

@@ -305,6 +305,7 @@ enum Genre : uint16_t {
     // dans `Hello`, il ne recoit donc jamais ce message.
     Liberation = 0x108,
     EtatRustRover = 0x109, // LAB, uniquement vers Logiciels
+    OuvreOnglet = 0x10A,
 };
 
 /// Bits du champ `modificateurs` d'un message `Key`. Definis cote noyau dans

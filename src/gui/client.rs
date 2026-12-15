@@ -108,6 +108,8 @@ pub struct Client {
     a_le_focus: bool,
     /// La generation du presse-papiers que ce client possede deja.
     generation_presse_papiers: u64,
+    /// Ce client a annonce `CAPACITE_ONGLETS`.
+    onglets: bool,
     /// Le contrat de tampons retenu (V1 tant que `Hello` n'a pas annonce
     /// mieux). Voir `gui::surface_tampons`.
     tampons: Tampons,
@@ -410,6 +412,7 @@ impl Client {
             debut: crate::kernel::timer::ticks(),
             a_le_focus: false,
             generation_presse_papiers: 0,
+            onglets: false,
             tampons: Tampons::simple(),
             bilan: BilanSurface::default(),
             dechirure: Cell::new((false, 0, false)),
@@ -758,6 +761,7 @@ impl Client {
                 // La poignee de main fixe le contrat de tampons, une fois.
                 let capacites = tampons::capacites_hello(charge);
                 self.tampons = Tampons::negocie(self.surface.tampons, capacites);
+                self.onglets = capacites & tampons::CAPACITE_ONGLETS != 0;
                 crate::serial_println!(
                     "GUI_SURFACE_CONTRAT pid={} offerts={} capacites={:#x} tampons={}",
                     self.pid, self.surface.tampons, capacites, self.tampons.nombre()
@@ -1065,6 +1069,13 @@ impl Client {
             // perime sans que rien ne le rattrape.
             self.generation_presse_papiers = generation;
         }
+    }
+
+    /// Demande un onglet sur `url`. Faux si ce navigateur ne sait pas le faire
+    /// ou si la demande n'est pas partie : l'appelant ouvre alors une fenetre.
+    pub fn ouvre_onglet(&mut self, url: &str) -> bool {
+        self.onglets && url.len() <= proto::CHARGE_MAX as usize
+            && self.envoie(Genre::OuvreOnglet, url.as_bytes())
     }
 
     /// BOUCHAUD_BUREAU_RING3_2A : le canal client -> compositeur, pour qu'un
