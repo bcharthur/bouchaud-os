@@ -285,6 +285,7 @@ fn shutdown_interne(code: u8) -> ! {
     // message qui a fait chercher la cause de « disk I/O error » ailleurs
     // pendant plusieurs runs. La ligne dit maintenant ce qui s'est passe ; la
     // raison precise, elle, est deja journalisee par `synchronise`.
+    crate::fs::atelier::synchronise();
     let persisted = crate::fs::persistance::synchronise();
     match persisted {
         crate::fs::persistance::SANS_ZONE => crate::serial_println!(
@@ -386,6 +387,7 @@ pub fn reboot() -> ! {
     crate::gui::services::arrete();
     let _ = crate::kernel::blackbox::vide_avant_extinction("redemarrage");
     crate::gui::power_screen::progress("Enregistrement des fichiers", 4);
+    crate::fs::atelier::synchronise();
     let persisted = crate::fs::persistance::synchronise();
     match persisted {
         crate::fs::persistance::SANS_ZONE => crate::serial_println!(

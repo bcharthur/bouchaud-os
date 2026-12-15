@@ -10,6 +10,8 @@
 //! La suite — pilote de bloc generique, virtio-blk, systeme de fichiers a
 //! blocs — est documentee dans `docs/ROADMAP.md`.
 
+pub mod atelier;
+pub mod atelier_format;
 pub mod backing;
 #[cfg(volume_rr)]
 pub mod volume_rr;

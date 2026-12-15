@@ -659,12 +659,17 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
                 Some(idx) if crate::fs::persistance::sous_racine(idx) => {
                     if crate::fs::persistance::synchronise() < 0 { -5 } else { 0 }
                 }
+                Some(idx) if crate::fs::atelier::sous_racine(idx) => {
+                    if crate::fs::atelier::synchronise() < 0 { -5 } else { 0 }
+                }
                 _ => 0,
             }
         }
         // `sync` ecrit tout ce qui doit survivre a l'extinction.
         SYNC => {
-            if crate::fs::persistance::synchronise() < 0 { -5 } else { 0 }
+            let atelier = crate::fs::atelier::synchronise();
+            let atelier_ok = atelier >= 0 || atelier == crate::fs::persistance::SANS_ZONE;
+            if crate::fs::persistance::synchronise() < 0 || !atelier_ok { -5 } else { 0 }
         }
         UMASK => {
             let process = task::current_process();

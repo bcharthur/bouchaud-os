@@ -67,7 +67,7 @@ impl NotesState {
                     .map_err(|_| "chemin absolu invalide")?;
                 let (parent, nom) = fs.resolve_parent_name(&absolu, 0)
                     .ok_or("chemin invalide")?;
-                Ok((parent, String::from(nom), fs.sous_persistant(parent)))
+                Ok((parent, String::from(nom), fs.racine_durable(parent) == Some(crate::fs::ramfs::Durable::Persist)))
             }
             None => {
                 let durable = persistance::zone_disponible();

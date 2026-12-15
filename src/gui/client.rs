@@ -221,6 +221,12 @@ impl Client {
             if let Some(path) = base.iter_mut().find(|e| e.starts_with("PATH=")) {
                 path.insert_str(5, "/usr/lib/rust/bin:");
             }
+            // BOUCHAUD_ATELIER_DURABLE_V1 : reglages et sessions des outils
+            // vivent avec les projets, sur STATE.
+            if crate::fs::atelier::pret() {
+                base.retain(|e| !e.starts_with("HOME="));
+                base.push(alloc::format!("HOME={}", crate::fs::atelier::RACINE));
+            }
         }
         let connexion = chemin == CHEMIN_NAVIGATEUR &&
             env_sup.iter().any(|e| e.starts_with("BOUCHAUD_M9_URL="));

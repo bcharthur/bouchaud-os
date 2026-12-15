@@ -31,6 +31,18 @@ static RACINE_PERSISTANTE: core::sync::atomic::AtomicUsize =
 pub fn note_racine_persistante(idx: usize) {
     RACINE_PERSISTANTE.store(idx, core::sync::atomic::Ordering::Relaxed);
 }
+/// Arborescences relues au demarrage et ecrites sur le disque.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Durable {
+    Persist,
+    Atelier,
+}
+
+static VERSIONS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+fn version_neuve() -> u64 {
+    VERSIONS.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Taille maximale d'un fichier (garde-fou du tas noyau).
 ///
 /// L'ancienne limite de 4 Mio suffisait aux scripts Python mais rendait
@@ -70,6 +82,9 @@ pub struct Node {
     /// (repertoire). `stat` la rend telle quelle.
     pub mtime: u64,
     pub mtime_ns: u32,
+    /// Unique pour chaque etat du contenu, jamais reutilisee : dit si le
+    /// disque porte deja ce contenu (BOUCHAUD_ATELIER_DURABLE_V1).
+    pub version: u64,
     pub atime: u64,
     pub atime_ns: u32,
     pub ctime: u64,
@@ -91,6 +106,7 @@ impl Node {
             gid: 0,
             mtime: 0,
             mtime_ns: 0,
+            version: 0,
             atime: 0,
             atime_ns: 0,
             ctime: 0,
@@ -368,6 +384,7 @@ impl FileSystem {
         };
         let n = &mut self.nodes[i];
         n.used = true;
+        n.version = version_neuve();
         n.mtime = crate::kernel::abi::unix_time();
         n.atime = n.mtime;
         n.ctime = n.mtime;
@@ -465,33 +482,46 @@ impl FileSystem {
         if idx < self.nodes.len() {
             self.nodes[idx].mtime = crate::kernel::abi::unix_time();
             self.nodes[idx].mtime_ns = 0;
+            self.nodes[idx].version = version_neuve();
             self.nodes[idx].ctime = self.nodes[idx].mtime;
             // BOUCHAUD_ECRITURE_DIFFEREE_V1 : toute modification sous
             // `/persist` passe par ici (ecritures, troncatures, creations dans
             // un dossier). L'ecriture differee la rendra durable.
-            if self.sous_persistant(idx) {
-                crate::fs::ecriture_differee::note_modification();
-            }
+            self.note_durable(idx);
         }
     }
 
-    /// Le noeud est-il sous la racine persistante (elle comprise) ? Borne :
+    /// Une modification (contenu, nom, droits) de `idx` est a ecrire si le
+    /// noeud vit sous une racine durable.
+    pub fn note_durable(&self, idx: usize) {
+        match self.racine_durable(idx) {
+            Some(Durable::Persist) => crate::fs::ecriture_differee::note_modification(),
+            Some(Durable::Atelier) => crate::fs::atelier::note_modification(),
+            None => {}
+        }
+    }
+
+    /// Sous quelle racine durable (elle comprise) vit ce noeud ? Borne :
     /// un cycle dans les parents ne fait pas boucler le noyau.
-    pub fn sous_persistant(&self, mut idx: usize) -> bool {
-        let racine = RACINE_PERSISTANTE.load(Ordering::Relaxed);
-        if racine == usize::MAX {
-            return false;
+    pub fn racine_durable(&self, mut idx: usize) -> Option<Durable> {
+        let persist = RACINE_PERSISTANTE.load(Ordering::Relaxed);
+        let atelier = crate::fs::atelier::racine_noeud();
+        if persist == usize::MAX && atelier == usize::MAX {
+            return None;
         }
         for _ in 0..64 {
-            if idx == racine {
-                return true;
+            if idx == persist {
+                return Some(Durable::Persist);
+            }
+            if idx == atelier {
+                return Some(Durable::Atelier);
             }
             if idx == 0 || idx >= self.nodes.len() {
-                return false;
+                return None;
             }
             idx = self.nodes[idx].parent;
         }
-        false
+        None
     }
 
     pub fn find_child(&self, parent: usize, name: &str) -> Option<usize> {
@@ -593,9 +623,7 @@ impl FileSystem {
             return;
         }
         // Une suppression sous `/persist` est une modification a ecrire.
-        if self.sous_persistant(idx) {
-            crate::fs::ecriture_differee::note_modification();
-        }
+        self.note_durable(idx);
         crate::fs::backing::unregister(idx);
         self.detache(idx);
         self.recycle(idx);

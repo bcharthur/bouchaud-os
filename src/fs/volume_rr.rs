@@ -18,6 +18,7 @@ const BLOC: usize = 8 << 20;
 static OCCUPE: AtomicBool = AtomicBool::new(false);
 static MONTE: AtomicBool = AtomicBool::new(false);
 static OUVRE: AtomicBool = AtomicBool::new(false);
+static DISCRET: AtomicBool = AtomicBool::new(false);
 static PROGRES: AtomicUsize = AtomicUsize::new(0);
 static REPRISE: crate::kernel::sync::SpinLock<Option<&'static mut [u8]>> =
     crate::kernel::sync::SpinLock::new(None);
@@ -89,6 +90,8 @@ pub fn demande() -> i32 {
         OUVRE.store(true, Release);
         return 0;
     }
+    // Une demande pendant le chargement du demarrage ouvrira la fenetre.
+    DISCRET.store(false, Release);
     if !OCCUPE.swap(true, AcqRel) && !task::spawn_noyau(travailleur, "volume-rr") {
         INTERROMPU.store(true, Release);
         OCCUPE.store(false, Release);
@@ -151,7 +154,36 @@ fn recupere(entree: &[u8], dest: &mut [u8]) -> Result<(), &'static str> {
         return Err("sha256");
     }
     crate::net::inflate::gzip_decode_dans(comp, dest)?;
+    super::atelier::cache_ecrit(&entree[4..], comp);
     Ok(())
+}
+
+/// Au demarrage : si STATE garde deja TOUS les blocs de l'index signe, monter
+/// les volumes sans reseau, sans PC et sans ouvrir de fenetre.
+pub fn charge_depuis_le_cache() {
+    let complet = VOLUMES.iter().all(|index| {
+        index[10..].chunks_exact(36).all(|e| super::atelier::cache_contient(&e[4..]))
+    });
+    crate::serial_println!("VOLUME_RR cache_complet={}", complet as u8);
+    if complet && crate::users::session().uid() == 0 && !OCCUPE.swap(true, AcqRel) {
+        DISCRET.store(true, Release);
+        if !task::spawn_noyau(travailleur, "volume-rr") {
+            OCCUPE.store(false, Release);
+        }
+    }
+}
+
+/// Le bloc garde sur STATE, sinon le miroir. L'empreinte signee tranche
+/// dans les deux cas ; un bloc telecharge est garde pour le prochain demarrage.
+fn obtient(entree: &[u8], dest: &mut [u8]) -> Result<(), &'static str> {
+    let octets = u32::from_be_bytes(entree[..4].try_into().unwrap()) as usize;
+    if let Some(comp) = super::atelier::cache_lit(&entree[4..], octets) {
+        if sha256(&comp) == entree[4..] && crate::net::inflate::gzip_decode_dans(&comp, dest).is_ok() {
+            return Ok(());
+        }
+        crate::serial_println!("VOLUME_RR cache_altere");
+    }
+    recupere(entree, dest)
 }
 
 fn charge() -> Result<(), &'static str> {
@@ -179,7 +211,7 @@ fn charge() -> Result<(), &'static str> {
     }
     crate::serial_println!("VOLUME_RR monte fichiers={}", fichiers);
     MONTE.store(true, Release);
-    OUVRE.store(true, Release);
+    OUVRE.store(!DISCRET.swap(false, AcqRel), Release);
     Ok(())
 }
 
@@ -210,7 +242,7 @@ fn telecharge(mut reste: &mut [u8]) -> Result<(), &'static str> {
         for (i, (dest, entree)) in blocs.enumerate().skip(reprise.saturating_sub(base)) {
             let numero = base + i;
             for essai in 1..=4 {
-                match recupere(entree, dest) {
+                match obtient(entree, dest) {
                     Ok(()) => break,
                     Err(e) => {
                         crate::serial_println!("VOLUME_RR bloc={} essai={} erreur={}", numero, essai, e);

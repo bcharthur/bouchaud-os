@@ -954,6 +954,7 @@ pub fn execute_le_montage_differe() -> bool {
         autre => crate::serial_println!("BOUCHAUD_PERSIST_MONTAGE etat={:?} compteur=non", autre),
     }
     crate::fs::ecriture_differee::demarre();
+    crate::fs::atelier::demarre();
     true
 }
 
