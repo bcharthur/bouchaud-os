@@ -20,6 +20,8 @@ FICHIERS = {"bin/sh", "bin/busybox", "usr/bin/Xvfb",
             "usr/bin/git", "usr/bin/codex", "usr/libexec/git-core/git-remote-https",
             "usr/libexec/git-core/git-receive-pack",
             "usr/bin/xkbcomp", "usr/bin/fc-cache", "rustrover.args"}
+# Outils du terminal de l'atelier : places dans le second volume, moins rempli.
+ATELIER = {"usr/bin/gh", "usr/bin/rg", "usr/bin/less", "usr/bin/jq"}
 JAVA = "usr/lib/jvm/java-25-openjdk/"
 
 
@@ -87,7 +89,7 @@ OUTILS = {"usr/bin/ld", "usr/lib/libbfd-2.42.so", "usr/lib/libctf.so.0",
 CARGO = "usr/lib/rust/cargo-home/"
 CONNEXION = {"usr/bin/xdg-open", "usr/bin/claude", "usr/lib/node/bin/node",
              "usr/lib/claude-code/cli.js", "usr/lib/claude-code/package.json",
-             "usr/lib/claude-code/LICENSE.md"}
+             "usr/lib/claude-code/LICENSE.md"} | ATELIER
 
 
 def construit_rust(stage, miroir, index, ip, port):
