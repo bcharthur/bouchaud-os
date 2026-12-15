@@ -106,6 +106,8 @@ pub struct Config {
     pub mac: [u8; 6],
     /// Port TCP du debugger.
     pub port_brdp: u16,
+    /// Port TCP du bureau en direct (BOUCHAUD_LAB_VUE_DIRECTE_V1).
+    pub port_vue: u16,
     /// Port UDP de la telemetrie.
     pub port_telemetrie: u16,
     /// BOUCHAUD_LAB_RESEAU_AUTONOME_V1 : l'adresse du bail DHCP de la pile
@@ -218,9 +220,10 @@ fn ipv4(cfg: &Config, charge: &[u8]) -> Verdict {
     if cfg.ip_bail != [0, 0, 0, 0] && dst == cfg.ip_bail && dst != cfg.ip_diagnostic {
         let entete_transport = &charge[ihl..];
         if proto == PROTO_TCP && entete_transport.len() >= 4
-            && u16_be(&entete_transport[2..4]) == cfg.port_brdp
+            && [cfg.port_brdp, cfg.port_vue].contains(&u16_be(&entete_transport[2..4]))
         {
-            return Verdict { pile: Pile::Diagnostic, motif: Motif::TcpBrdp, port: cfg.port_brdp };
+            let port = u16_be(&entete_transport[2..4]);
+            return Verdict { pile: Pile::Diagnostic, motif: Motif::TcpBrdp, port };
         }
         return Verdict { pile: Pile::Normale, motif: Motif::IpNormale, port: 0 };
     }
@@ -244,7 +247,7 @@ fn ipv4(cfg: &Config, charge: &[u8]) -> Verdict {
             let port = u16_be(&entete_transport[2..4]);
             Verdict {
                 pile: Pile::Diagnostic,
-                motif: if port == cfg.port_brdp { Motif::TcpBrdp } else { Motif::IpDiagnostic },
+                motif: if [cfg.port_brdp, cfg.port_vue].contains(&port) { Motif::TcpBrdp } else { Motif::IpDiagnostic },
                 port,
             }
         }

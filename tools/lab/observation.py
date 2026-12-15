@@ -23,8 +23,11 @@ class UtilisateurActif(RuntimeError):
 
 
 def ordre(client, nom: str, **champs) -> dict:
-    client._envoie({"cmd": nom, **champs})
-    r = client._lecteur.objet()
+    if hasattr(client, "ordre"):  # le relais du direct (direct.py)
+        r = client.ordre({"cmd": nom, **champs})
+    else:
+        client._envoie({"cmd": nom, **champs})
+        r = client._lecteur.objet()
     if not r.get("ok"):
         raise RuntimeError(f"{nom} : {r.get('error')}")
     return r
@@ -145,7 +148,11 @@ CARACTERES.update({c: (sc, True) for c, sc in zip("1234567890", range(0x02, 0x0C
 CARACTERES.update({" ": (0x39, False), "-": (0x07, False), "_": (0x09, False),
                    ".": (0x33, True), "/": (0x34, True), "\n": (0x1C, False),
                    "&": (0x02, False), '"': (0x04, False), "'": (0x05, False), "(": (0x06, False),
-                   ")": (0x0C, False), "=": (0x0D, False), "+": (0x0D, True), "!": (0x35, False)})
+                   ")": (0x0C, False), "=": (0x0D, False), "+": (0x0D, True), "!": (0x35, False),
+                   "?": (0x32, True), "%": (0x28, True), "$": (0x1B, False), "*": (0x2B, False),
+                   "<": (0x56, False), ">": (0x56, True)})
+# Avec AltGr (0xE0 0x38).
+ALTGR = dict(zip("~#{[|`\\^@]}", range(0x03, 0x0E)))
 
 
 def _octets(client, codes: list[int], relache: bool) -> None:
@@ -175,14 +182,17 @@ def combinaison(client, noms: str) -> None:
 
 
 def texte(client, chaine: str) -> None:
+    # Verifier avant de taper : une ligne tronquee pourrait etre executee.
     for c in chaine:
-        if c not in CARACTERES:
+        if c not in CARACTERES and c not in ALTGR:
             raise ValueError(f"caractere non saisissable : {c!r}")
-        sc, maj = CARACTERES[c]
-        if maj:
-            _octets(client, [0x2A], False)
+    for c in chaine:
+        sc, maj = CARACTERES.get(c) or (ALTGR[c], False)
+        modificateur = [0xE0, 0x38] if c in ALTGR else [0x2A] if maj else None
+        if modificateur:
+            _octets(client, modificateur, False)
         _octets(client, [sc], False)
         _octets(client, [sc], True)
-        if maj:
-            _octets(client, [0x2A], True)
+        if modificateur:
+            _octets(client, modificateur, True)
         time.sleep(0.03)

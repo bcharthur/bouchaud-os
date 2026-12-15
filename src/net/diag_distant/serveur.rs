@@ -191,6 +191,10 @@ struct Session {
     /// Une commande a ete refusee faute de place : il faut le dire au client.
     file_debordee: bool,
     fermer: bool,
+    /// Les boutons du dernier ordre `souris` : un simple deplacement ne
+    /// s'ecrit pas sur la console, des centaines par seconde en chasseraient
+    /// tout le reste. Les clics, la molette et les touches, si.
+    boutons: u8,
     /// L'adresse du pair de CETTE connexion (BOUCHAUD_LAB_RESEAU_AUTONOME_V1).
     pair: [u8; 4],
 }
@@ -207,6 +211,7 @@ impl Session {
             commandes: 0,
             file_debordee: false,
             fermer: false,
+            boutons: 0,
             pair: [0; 4],
         }
     }
@@ -228,6 +233,7 @@ impl Session {
         self.commandes = 0;
         self.file_debordee = false;
         self.fermer = false;
+        self.boutons = 0;
         self.pair = [0; 4];
     }
 
@@ -378,10 +384,17 @@ fn traite(session: &mut Session, ligne: &[u8], sortie: &mut Reponse) {
             crate::kernel::lab::id::BRDP_CONTROLE,
             [commande.code() as u64, commande.cible_controle(), 1, 0],
         );
-        crate::serial_println!(
-            "BOUCHAUD_REMOTE_CONTROL cmd={} cible={} t={}",
-            commande.code(), commande.cible_controle(), crate::kernel::timer::monotonic_ms(),
-        );
+        let deplacement = match commande {
+            Commande::Souris { boutons, molette, .. } =>
+                core::mem::replace(&mut session.boutons, boutons) == boutons && molette == 128,
+            _ => false,
+        };
+        if !deplacement {
+            crate::serial_println!(
+                "BOUCHAUD_REMOTE_CONTROL cmd={} cible={} t={}",
+                commande.code(), commande.cible_controle(), crate::kernel::timer::monotonic_ms(),
+            );
+        }
     }
 
     if !continuer {
@@ -447,6 +460,8 @@ fn fil_brdp() -> ! {
         tcp::SocketBuffer::new(vec![0u8; 16384]),
     ));
 
+    let mut direct = Direct::neuf(&mut chaussettes);
+
     let mut session = Session::neuve();
     let mut adresse_bail_posee = [0u8; 4];
     let mut ouverte = false;
@@ -501,6 +516,7 @@ fn fil_brdp() -> ! {
                 bail[0], bail[1], bail[2], bail[3], reseau.map(|r| r.0).unwrap_or(0), super::PORT_BRDP);
         }
         iface.poll(maintenant(), &mut peripherique, &mut chaussettes);
+        let pause_ms = direct.tour(chaussettes.get_mut::<tcp::Socket>(direct.poignee));
         let sock = chaussettes.get_mut::<tcp::Socket>(poignee);
 
         // Un FIN/RST distant peut laisser l'unique socket BRDP encore ouverte
@@ -674,8 +690,154 @@ fn fil_brdp() -> ! {
 
         // DIX MILLISECONDES. Assez pour que `events watch` soit vivant, assez
         // peu pour qu'un fil de diagnostic ne pese pas sur l'ordonnanceur
-        // qu'on mesure par ailleurs.
-        crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(10));
+        // qu'on mesure par ailleurs. Deux quand le bureau est regarde en
+        // direct : la file d'emission se vide a chaque tour.
+        crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(pause_ms));
+    }
+}
+
+/// BOUCHAUD_LAB_VUE_DIRECTE_V1 : le bureau en direct, sur sa propre
+/// connexion. Meme preuve que BRDP (nonce, HMAC) ; ensuite, des blocs
+/// binaires (`vue`) dans un sens, souris et clavier dans l'autre.
+struct Direct {
+    poignee: smoltcp::iface::SocketHandle,
+    session: alloc::boxed::Box<Session>,
+    ouverte: bool,
+    file: Vec<u8>,
+    envoye: usize,
+    tuile: usize,
+    serie: usize,
+}
+
+impl Direct {
+    /// Au-dela, plus rien n'est encode : ce qui change entre-temps partira
+    /// une fois, dans son dernier etat.
+    const FILE_PLEINE: usize = 64 * 1024;
+    /// Moins que l'anneau d'emission de la carte (64 trames).
+    const EMISSION: usize = 60 * 1024;
+    const HISTORIQUE: usize = 32 * 1024;
+
+    fn neuf(chaussettes: &mut SocketSet) -> Self {
+        let poignee = chaussettes.add(tcp::Socket::new(
+            tcp::SocketBuffer::new(vec![0u8; 8192]),
+            tcp::SocketBuffer::new(vec![0u8; Self::EMISSION]),
+        ));
+        Self { poignee, session: alloc::boxed::Box::new(Session::neuve()), ouverte: false,
+            file: Vec::new(), envoye: 0, tuile: 0, serie: 0 }
+    }
+
+    /// Un tour de boucle ; rend la pause qui suit, en millisecondes.
+    fn tour(&mut self, sock: &mut tcp::Socket) -> u64 {
+        if self.ouverte && (!sock.is_active() || !sock.may_recv() || self.session.fermer && self.file.is_empty()) {
+            self.ouverte = false;
+            super::VUE.arrete();
+            sock.abort();
+        }
+        if !sock.is_open() {
+            self.session.recommence();
+            self.file.clear();
+            self.envoye = 0;
+            let _ = sock.listen(super::PORT_VUE);
+            return 10;
+        }
+        if !self.ouverte {
+            if !sock.is_active() || !sock.may_send() {
+                return 10;
+            }
+            self.ouverte = true;
+            sock.set_nagle_enabled(false);
+            // Un client disparu sans fermer ne garde pas le canal.
+            sock.set_timeout(Some(smoltcp::time::Duration::from_secs(10)));
+            sock.set_keep_alive(Some(smoltcp::time::Duration::from_secs(3)));
+            self.session.tire_un_nonce(CONNEXIONS.fetch_add(1, Ordering::Relaxed) + 1);
+            let mut r = Reponse::neuf();
+            annonce(&mut r, &self.session.nonce);
+            self.file.extend_from_slice(r.octets());
+        }
+        while sock.can_recv() {
+            let mut entree = [0u8; 1024];
+            match sock.recv_slice(&mut entree) {
+                Ok(n) if n > 0 => self.session.avale(&entree[..n]),
+                _ => break,
+            }
+            self.commandes();
+        }
+        self.remplit();
+        if self.envoye < self.file.len() {
+            self.envoye += verse(sock, &self.file[self.envoye..]);
+        }
+        if self.envoye >= Self::FILE_PLEINE || self.envoye == self.file.len() {
+            self.file.drain(..self.envoye);
+            self.envoye = 0;
+        }
+        if super::VUE.active() { 2 } else { 10 }
+    }
+
+    fn commandes(&mut self) {
+        let mut ligne = [0u8; brdp::LIGNE_MAX];
+        let mut r = Reponse::neuf();
+        while let Some(n) = self.session.en_attente.retire(&mut ligne) {
+            let hello = match brdp::analyse(&ligne[..n]) {
+                Ok(Commande::Hello { .. }) if !self.session.authentifiee => true,
+                Ok(Commande::Souris { .. } | Commande::Touche { .. } | Commande::Quit) => false,
+                // Ce canal montre et pilote le bureau, rien d'autre.
+                _ => {
+                    self.session.fermer = true;
+                    return;
+                }
+            };
+            r.vide();
+            traite(&mut self.session, &ligne[..n], &mut r);
+            if !hello {
+                super::vue::bloc(&mut self.file, super::vue::BLOC_REPONSE, &[r.octets()]);
+                continue;
+            }
+            self.file.extend_from_slice(r.octets());
+            if self.session.authentifiee {
+                self.commence();
+            }
+        }
+    }
+
+    fn commence(&mut self) {
+        let (l, h) = (crate::drivers::gfx::width(), crate::drivers::gfx::height());
+        if !super::VUE.commence(l, h, crate::drivers::gfx::get_pixel_rgb) {
+            crate::serial_println!("BOUCHAUD_LAB_VUE refusee largeur={} hauteur={}", l, h);
+            self.session.fermer = true;
+            return;
+        }
+        let (ancien, fin) = crate::drivers::serial::trace_bornes();
+        self.serie = fin.saturating_sub(Self::HISTORIQUE).max(ancien);
+        self.tuile = 0;
+        super::vue::bloc(&mut self.file, super::vue::BLOC_DIMENSIONS,
+            &[&(l as u16).to_le_bytes(), &(h as u16).to_le_bytes()]);
+        crate::serial_println!("BOUCHAUD_LAB_VUE ouverte largeur={} hauteur={}", l, h);
+    }
+
+    fn remplit(&mut self) {
+        if !super::VUE.active() || self.file.len() - self.envoye >= Self::FILE_PLEINE {
+            return;
+        }
+        let avant = self.file.len();
+        while self.file.len() - self.envoye < Self::FILE_PLEINE {
+            let Some(i) = super::VUE.prochaine(self.tuile) else { break };
+            if !super::VUE.encode(i, &mut self.file) {
+                break;
+            }
+            self.tuile = i + 1;
+        }
+        if self.file.len() != avant {
+            let t = crate::kernel::timer::monotonic_ms() as u32;
+            super::vue::bloc(&mut self.file, super::vue::BLOC_FIN, &[&t.to_le_bytes()]);
+        }
+        let (ancien, fin) = crate::drivers::serial::trace_bornes();
+        let debut = self.serie.max(ancien);
+        let n = fin.saturating_sub(debut).min(4096);
+        if n != 0 {
+            let texte: Vec<u8> = (debut..debut + n).map(crate::drivers::serial::trace_octet).collect();
+            super::vue::bloc(&mut self.file, super::vue::BLOC_SERIE, &[&texte]);
+            self.serie = debut + n;
+        }
     }
 }
 

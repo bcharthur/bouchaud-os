@@ -54,6 +54,7 @@ import subprocess
 import re
 import sys
 import tarfile
+import threading
 import time
 from pathlib import Path
 
@@ -1419,9 +1420,17 @@ def fait_telemetrie(_args) -> int:
 def fait_pilotage(args) -> int:
     """Voir et manipuler le Trigkey (BOUCHAUD_LAB_OBSERVATION_V1)."""
     obs = module(Path(__file__).with_name("observation.py"), "observation")
-    with client_brdp(30.0) as client:
+    relais = direct().Relais()
+    en_direct = args.cmd != "audio" and relais.present()
+    with contextlib.nullcontext(relais) if en_direct else client_brdp(30.0) as client:
         try:
-            if args.cmd == "ecran":
+            if args.cmd == "ecran" and en_direct:
+                # L'image courante du flux, une fois le bureau calme.
+                sortie = Path(args.sortie or DONNEES / "captures" / "direct.png")
+                l, h, rvb = relais.image(args.zone, args.calme)
+                obs.ecrit_png(sortie, l, h, rvb)
+                print(json.dumps({"fichier": str(sortie), "largeur": l, "hauteur": h, "direct": True}))
+            elif args.cmd == "ecran":
                 sortie = Path(args.sortie or DONNEES / "captures" / f"ecran-{dt.datetime.now():%Y%m%d-%H%M%S}.png")
                 print(json.dumps(obs.capture(client, sortie, args.echelle), ensure_ascii=False))
             elif args.cmd == "clic":
@@ -1437,6 +1446,34 @@ def fait_pilotage(args) -> int:
         except obs.UtilisateurActif as e:
             print(f"PILOTAGE_REFUSE : {e}")
             return 4
+    return 0
+
+
+def direct():
+    return module(Path(__file__).with_name("direct.py"), "direct")
+
+
+def fait_direct(args) -> int:
+    """Le bureau en direct sur http://127.0.0.1 (BOUCHAUD_LAB_VUE_DIRECTE_V1)."""
+    vue, lab = direct(), brdp()
+    obs = module(Path(__file__).with_name("observation.py"), "observation")
+
+    def connecte():
+        # L'adresse est celle d'une cible qui vient de PROUVER son identite.
+        with client_brdp() as c:
+            hote, source = c.hote, c.source_ip
+        client = lab.ClientBrdp(hote, secret("jeton-brdp"), port=vue.PORT_VUE, delai=5.0, source_ip=source)
+        client.ouvre()
+        return client
+
+    bureau = vue.Bureau()
+    serveur = vue.page(bureau, obs, args.port)
+    threading.Thread(target=vue.suit, args=(connecte, bureau), daemon=True).start()
+    print(f"DIRECT http://127.0.0.1:{args.port}/", flush=True)
+    try:
+        serveur.serve_forever()
+    except KeyboardInterrupt:
+        pass
     return 0
 
 
@@ -1490,7 +1527,12 @@ def parseur() -> argparse.ArgumentParser:
     x = sp.add_parser("ecran", help="capturer le bureau du Trigkey en PNG")
     x.add_argument("sortie", nargs="?")
     x.add_argument("--echelle", type=int, default=2, choices=(1, 2, 4))
+    x.add_argument("--zone", type=lambda v: tuple(map(int, v.split(","))), help="x,y,largeur,hauteur (direct)")
+    x.add_argument("--calme", type=float, default=0.4, help="secondes sans changement avant de rendre l'image (direct)")
     x.set_defaults(f=fait_pilotage)
+    x = sp.add_parser("direct", help="le bureau en direct, pilotable, dans le navigateur de ce PC")
+    x.add_argument("--port", type=int, default=8770)
+    x.set_defaults(f=fait_direct)
     x = sp.add_parser("clic", help="clic synthetique en pixels ecran")
     x.add_argument("x", type=int)
     x.add_argument("y", type=int)

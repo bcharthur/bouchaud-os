@@ -164,3 +164,7 @@ Le chargeur ne revient au slot sain qu'**au démarrage suivant**. Un noyau figé
 - WSL2 en NAT : le Trigkey ne joint pas le miroir et la télémétrie (diffusion) n'arrive pas. Il faut le mode réseau `mirrored` de WSL, ou un relais de port Windows.
 - Une vérification OTA refusée (signature, plancher, réseau) n'est visible qu'au bout de `installation_s` (`NON_INSTALLE`) ; la raison est dans le journal série capturé.
 - Images sans Navigateur tant que l'artefact natif CI n'est pas fourni (`livrable=non`, sans effet pour le labo).
+
+## Bureau en direct
+
+`bplab.py direct` ouvre le bureau du Trigkey en direct sur `http://127.0.0.1:8770/` : image, console série, et souris et clavier après « Prendre la main ». Le noyau pousse sur le port TCP 2224 les seules tuiles de 64 pixels qui changent (`src/net/diag_distant/vue.rs`), après la même preuve que BRDP (nonce et HMAC). Un client à la fois ; la souris réelle garde la priorité 10 s. Tant que ce relais tourne, `clic`, `touche`, `texte` et `ecran` passent par lui. Comme BRDP, le flux est authentifié mais non chiffré : réseau local de confiance uniquement. Banc : `tools/lab/repetition_direct.py`.
