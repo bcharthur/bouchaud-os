@@ -56,6 +56,7 @@ import sys
 import tarfile
 import threading
 import time
+import urllib.error
 from pathlib import Path
 
 RACINE = Path(__file__).resolve().parents[2]
@@ -1453,6 +1454,35 @@ def direct():
     return module(Path(__file__).with_name("direct.py"), "direct")
 
 
+def fait_suivi(args) -> int:
+    """Regarder et agir par le direct, en texte (BOUCHAUD_LAB_LECTURE_V1)."""
+    relais = direct().Relais()
+    try:
+        if args.cmd == "agit":
+            corps = json.dumps({"gestes": args.gestes, "attend": args.attend, "delai": args.delai}).encode()
+            r = json.loads(relais.demande("/agit", corps, args.delai + 120))
+            print("\n".join(r["changements"]) or "(aucun texte n'a change)")
+            if r["attendu"] is False:
+                print(f"PAS_VU {args.attend}")
+                return 3
+            return 0
+        r = json.loads(relais.demande("/texte"))
+        print("\n".join(r["lignes"]), flush=True)
+        while args.suivre:
+            r = json.loads(relais.demande(f"/changements?depuis={r['numero']}"))
+            if r["lignes"]:
+                print("\n".join(r["lignes"]), flush=True)
+    except urllib.error.HTTPError as e:
+        print(f"DIRECT_REFUSE {e.read().decode(errors='replace')}", file=sys.stderr)
+        return 4
+    except OSError as e:
+        print(f"DIRECT_ABSENT {e} ; lancer : bplab.py direct", file=sys.stderr)
+        return 4
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
 def fait_direct(args) -> int:
     """Le bureau en direct sur http://127.0.0.1 (BOUCHAUD_LAB_VUE_DIRECTE_V1)."""
     vue, lab = direct(), brdp()
@@ -1467,7 +1497,9 @@ def fait_direct(args) -> int:
         return client
 
     bureau = vue.Bureau()
-    serveur = vue.page(bureau, obs, args.port)
+    lecteur = module(Path(__file__).with_name("lecture.py"), "lecture").Lecteur(bureau, obs)
+    serveur = vue.page(bureau, obs, args.port, lecteur)
+    threading.Thread(target=lecteur.suit, daemon=True).start()
     threading.Thread(target=vue.suit, args=(connecte, bureau), daemon=True).start()
     print(f"DIRECT http://127.0.0.1:{args.port}/", flush=True)
     try:
@@ -1533,6 +1565,16 @@ def parseur() -> argparse.ArgumentParser:
     x = sp.add_parser("direct", help="le bureau en direct, pilotable, dans le navigateur de ce PC")
     x.add_argument("--port", type=int, default=8770)
     x.set_defaults(f=fait_direct)
+    x = sp.add_parser("voir", help="ce qui est affiche, en texte avec positions (direct)")
+    x.add_argument("--suivre", action="store_true", help="puis chaque changement, en continu")
+    x.set_defaults(f=fait_suivi)
+    x = sp.add_parser("agit", help="gestes par le direct, et ce qu'ils ont change a l'ecran",
+                      epilog="gestes : clic:X,Y ou clic:LIBELLE, double:, droit:, molette:X,Y,CRANS, "
+                             "glisse:X1,Y1,X2,Y2, touche:ctrl+s, texte:..., pause:S")
+    x.add_argument("gestes", nargs="+")
+    x.add_argument("--attend", default="", help="expression reguliere a voir apparaitre")
+    x.add_argument("--delai", type=float, default=10)
+    x.set_defaults(f=fait_suivi)
     x = sp.add_parser("clic", help="clic synthetique en pixels ecran")
     x.add_argument("x", type=int)
     x.add_argument("y", type=int)

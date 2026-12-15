@@ -46,6 +46,7 @@ class Bureau:
         self.spectateurs: list[queue.Queue] = []
         self.en_ligne = False
         self.change = time.monotonic()
+        self.sales: set[tuple[int, int]] = set()
         self.envoie = None
         self.reponses: queue.Queue = queue.Queue()
 
@@ -57,8 +58,10 @@ class Bureau:
             if nature == b"D":
                 self.dimensions, self.en_ligne = charge, True
                 self.tuiles.clear()
+                self.sales.clear()
             elif nature == b"T":
                 self.tuiles[charge[:2]] = charge
+                self.sales.add((charge[0], charge[1]))
                 self.change = time.monotonic()
             elif nature == b"S":
                 self.console += charge
@@ -122,6 +125,18 @@ class Bureau:
                     return True
                 self.verrou.wait(min(max(reste, 0.02), 0.2))
         return False
+
+    def prend_sales(self, calme: float, patience: float) -> set[tuple[int, int]]:
+        """Les tuiles changees depuis l'appel precedent. Attend la fin du
+        mouvement, au plus `patience` secondes apres son debut."""
+        with self.verrou:
+            while not (self.en_ligne and self.sales):
+                self.verrou.wait(1)
+            debut = time.monotonic()
+            while time.monotonic() - debut < patience and time.monotonic() - self.change < calme:
+                self.verrou.wait(0.05)
+            sales, self.sales = self.sales, set()
+            return sales
 
     def image(self, decode, zone=None) -> tuple[int, int, bytes]:
         """(largeur, hauteur, RVB) de l'instant, entier ou `zone` x,y,l,h."""
@@ -189,7 +204,7 @@ def suit(connecte, bureau: Bureau) -> None:
         time.sleep(1)
 
 
-def page(bureau: Bureau, obs, port: int = PORT_PAGE) -> ThreadingHTTPServer:
+def page(bureau: Bureau, obs, port: int = PORT_PAGE, lecteur=None) -> ThreadingHTTPServer:
     html = Path(__file__).with_name("direct.html").read_bytes()
     hotes = {f"127.0.0.1:{port}", f"localhost:{port}"}
 
@@ -230,6 +245,11 @@ def page(bureau: Bureau, obs, port: int = PORT_PAGE) -> ThreadingHTTPServer:
                     zone = tuple(map(int, arguments["zone"].split(","))) if "zone" in arguments else None
                     l, h, rvb = bureau.image(obs.decode_qoi, zone)
                     self.rend(200, "application/octet-stream", struct.pack("<HH", l, h) + rvb)
+                elif chemin == "/texte" and lecteur:
+                    self.rend(200, "application/json", json.dumps({"numero": lecteur.numero, "lignes": lecteur.ecran()}).encode())
+                elif chemin == "/changements" and lecteur:
+                    n, lignes = lecteur.depuis(int(arguments.get("depuis", lecteur.numero)), 20)
+                    self.rend(200, "application/json", json.dumps({"numero": n, "lignes": lignes}).encode())
                 elif chemin == "/console":
                     with bureau.verrou:
                         corps = bytes(bureau.console[-int(arguments.get("octets", "65536")):])
@@ -265,10 +285,15 @@ def page(bureau: Bureau, obs, port: int = PORT_PAGE) -> ThreadingHTTPServer:
             if not self.permis():
                 return
             n = int(self.headers.get("Content-Length") or 0)
-            if self.path != "/entree" or not 0 < n <= 65536:
+            if self.path not in ("/entree", "/agit") or not 0 < n <= 65536:
                 self.rend(404, "text/plain", b"inconnu")
                 return
             try:
+                if self.path == "/agit":
+                    d = json.loads(self.rfile.read(n))
+                    r = lecteur.agit(d["gestes"], d.get("attend", ""), min(float(d.get("delai", 10)), 300))
+                    self.rend(200, "application/json", json.dumps(r).encode())
+                    return
                 r = {"accepted": True}
                 for champs in json.loads(self.rfile.read(n)):
                     if champs.get("cmd") not in ("souris", "touche"):
@@ -279,7 +304,9 @@ def page(bureau: Bureau, obs, port: int = PORT_PAGE) -> ThreadingHTTPServer:
                 self.rend(200, "application/json", json.dumps(r).encode())
             except (ConnectionError, TimeoutError, OSError) as e:
                 self.rend(503, "text/plain; charset=utf-8", str(e).encode())
-            except (ValueError, AttributeError, TypeError) as e:
+            except obs.UtilisateurActif as e:
+                self.rend(409, "text/plain; charset=utf-8", str(e).encode())
+            except (ValueError, AttributeError, TypeError, KeyError) as e:
                 self.rend(400, "text/plain; charset=utf-8", str(e).encode())
 
     class Serveur(ThreadingHTTPServer):
