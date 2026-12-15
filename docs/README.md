@@ -45,6 +45,7 @@ Le classement porte sur l’usage du fichier à cette date. **Actuel et exact** 
 | [docs/current/ATELIER_AUDIT_ABC.md](current/ATELIER_AUDIT_ABC.md) | Historique à préserver |
 | [docs/current/ATELIER_DESIGN_SYSTEM.md](current/ATELIER_DESIGN_SYSTEM.md) | Actuel mais incomplet |
 | [docs/current/ATELIER_HANDOFF.md](current/ATELIER_HANDOFF.md) | Historique à préserver |
+| [docs/current/AUTO_DEVELOPPEMENT.md](current/AUTO_DEVELOPPEMENT.md) | Actuel et exact |
 | [docs/current/AUDIT_2026-11-25_SUIVI.md](current/AUDIT_2026-11-25_SUIVI.md) | Historique à préserver |
 | [docs/current/BANC_ATELIER.md](current/BANC_ATELIER.md) | Preuve expérimentale |
 | [docs/current/BANC_CANDIDAT_WINDOWS.md](current/BANC_CANDIDAT_WINDOWS.md) | Preuve expérimentale |
