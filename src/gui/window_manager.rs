@@ -1883,7 +1883,12 @@ fn boucle() {
                         #[cfg(volume_rr_rust)]
                         String::from("CARGO_INCREMENTAL=0"),
                         String::from("GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt"),
-                        String::from("BO_XBRIDGE_CMD=/usr/lib/jvm/java-25-openjdk/bin/java -Xshare:off -Xmx1g -Djava.awt.headless=false -Dsun.java2d.opengl=false @/rustrover.args"),
+                        // `fsnotifier` de JetBrains est lie a glibc : il ne peut pas
+                        // s'executer sur ce systeme musl (et `inotify` n'existe pas).
+                        // Le desactiver explicitement evite l'avertissement de l'IDE
+                        // sans rien promettre : les fichiers modifies hors de l'IDE
+                        // sont relus au retour sur la fenetre.
+                        String::from("BO_XBRIDGE_CMD=/usr/lib/jvm/java-25-openjdk/bin/java -Xshare:off -Xmx1g -Djava.awt.headless=false -Dsun.java2d.opengl=false -Didea.filewatcher.disabled=true @/rustrover.args"),
                     ];
                     if lance_application_zone_env(&mut wins, home, &mut degats, CHEMIN_XBRIDGE,
                             "RustRover", (w.min(1280) as i32, h.min(900) as i32), &env) {

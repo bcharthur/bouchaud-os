@@ -6,9 +6,12 @@
 //! Les blocs des volumes RustRover / Rust y sont gardes : le PC miroir ne sert
 //! plus qu'a fournir un bloc jamais vu. Format et preuves : `atelier_format.rs`.
 //!
-//! Hors du disque : les arbres `CACHEDIR.TAG` (le `target` de Cargo) et
-//! `.cache`, regenerables, et le verrou d'instance de l'IDE. Aucune ecriture hors du volume STATE, aucune si la
-//! relecture n'a pas ete complete.
+//! Les arbres `CACHEDIR.TAG` (le `target` de Cargo) sont gardes tant que
+//! l'ensemble tient dans `BUDGET_CACHES_ATELIER`, un arbre entier ou rien : un
+//! redemarrage ne refait pas toute la compilation. Hors du disque : `.cache`,
+//! les arbres etiquetes au-dela du plafond, et le verrou d'instance de l'IDE.
+//! Aucune ecriture hors du volume STATE, aucune si la relecture n'a pas ete
+//! complete.
 
 use super::atelier_format::{self as format, Entree, Etendue, Superbloc, SECTEUR};
 use super::ramfs::{fs, FileSystem, NodeKind};
@@ -167,18 +170,44 @@ struct Releve {
     ignores: usize,
 }
 
+/// Octets de contenu d'un sous-arbre.
+fn octets_arbre(systeme: &FileSystem, dossier: usize) -> u64 {
+    let mut total = 0u64;
+    let mut pile = vec![dossier];
+    while let Some(d) = pile.pop() {
+        for i in systeme.enfants(d) {
+            let n = &systeme.nodes[i];
+            if n.kind == NodeKind::Dir {
+                pile.push(i);
+            } else {
+                total += n.content.len() as u64;
+            }
+        }
+    }
+    total
+}
+
 fn releve(systeme: &FileSystem, racine: usize) -> Releve {
     let mut r = Releve { entrees: Vec::new(), fichiers: Vec::new(), ignores: 0 };
     let mut pile = vec![(racine, String::new())];
+    let mut caches_gardes = 0u64;
     while let Some((dossier, prefixe)) = pile.pop() {
         for i in systeme.enfants(dossier) {
             let n = &systeme.nodes[i];
             let nom = n.name_str();
-            let jetable = n.kind == NodeKind::Dir
-                && (prefixe.is_empty() && nom == ".cache"
-                    || systeme.find_child(i, super::cache_jetable::NOM_ETIQUETTE).is_some_and(|e| {
-                        super::cache_jetable::est_etiquette(systeme.nodes[e].name_str(), &systeme.nodes[e].content)
-                    }));
+            let mut jetable = n.kind == NodeKind::Dir && prefixe.is_empty() && nom == ".cache";
+            if n.kind == NodeKind::Dir && !jetable
+                && systeme.find_child(i, super::cache_jetable::NOM_ETIQUETTE).is_some_and(|e| {
+                    super::cache_jetable::est_etiquette(systeme.nodes[e].name_str(), &systeme.nodes[e].content)
+                })
+            {
+                let taille = octets_arbre(systeme, i);
+                if super::cache_jetable::garde_arbre_atelier(caches_gardes, taille) {
+                    caches_gardes += taille;
+                } else {
+                    jetable = true;
+                }
+            }
             // Le verrou d'instance de JetBrains nomme un PID du demarrage
             // courant. Relu plus tard, ce PID est celui d'un autre processus
             // vivant, et l'IDE refuse de s'ouvrir.
@@ -193,14 +222,19 @@ fn releve(systeme: &FileSystem, racine: usize) -> Releve {
                 chemin.push('/');
             }
             chemin.push_str(nom);
+            if format::copie_refusee(&chemin) {
+                r.ignores += 1;
+                continue;
+            }
             let dossier = n.kind == NodeKind::Dir;
+            let mode = format::mode_identifiant(&chemin, dossier, n.mode);
             if dossier {
                 pile.push((i, chemin.clone()));
             } else if !n.content.is_empty() {
                 r.fichiers.push((r.entrees.len(), i, n.version));
             }
             r.entrees.push(Entree {
-                chemin, dossier, mode: n.mode, uid: n.uid, gid: n.gid,
+                chemin, dossier, mode, uid: n.uid, gid: n.gid,
                 mtime: n.mtime, mtime_ns: n.mtime_ns, contenu: Etendue::default(),
             });
         }
