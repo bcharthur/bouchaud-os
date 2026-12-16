@@ -124,6 +124,10 @@ pub struct ProcessMetadata {
     /// hors de tout verrou de processus. La politique lit ce drapeau ; elle
     /// ne reprend pas le verrou du systeme de fichiers.
     pub image_java_sure: bool,
+    /// Groupe de processus et session (BOUCHAUD_GROUPES_PROCESSUS_V1) : herites
+    /// au fork, conserves par execve, changes par `setpgid` / `setsid`.
+    pub pgid: u32,
+    pub sid: u32,
 }
 
 /// `groupe_en_sortie` (BOUCHAUD_GROUPE_RECLAME_V1) : un fil du processus a

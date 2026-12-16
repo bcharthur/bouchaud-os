@@ -775,8 +775,13 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
             Some(identite) => identite.process.metadata.lock().gid as i64,
             None => task::current_process().metadata.lock().gid as i64,
         },
-        SETUID | SETGID | SETPGID | SETSID => 0,
-        GETPGRP | GETPGID | GETSID => 1,
+        SETUID | SETGID => 0,
+        // BOUCHAUD_GROUPES_PROCESSUS_V1 : vrais groupes et sessions.
+        SETPGID => proc::sys_setpgid(arg_pid(args[0]), arg_pid(args[1])),
+        SETSID => proc::sys_setsid(),
+        GETPGRP => proc::sys_getpgid(0),
+        GETPGID => proc::sys_getpgid(arg_pid(args[0])),
+        GETSID => proc::sys_getsid(arg_pid(args[0])),
         SCHED_GETAFFINITY => {
             // BOUCHAUD_AFFINITE_VISIBLE_V1 : le vrai masque de la tache, borne
             // aux coeurs en ligne. Rendait 1 en dur : musl en deduisait UN
