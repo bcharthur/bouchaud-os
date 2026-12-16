@@ -109,6 +109,18 @@ fn cppc() -> String {
     )
 }
 
+/// Boost materiel et P-state courant (AMD, lecture seule) : HWCR.CpbDis
+/// (MSR 0xC001_0015 bit 25) et PStateStat (0xC001_0063).
+fn boost_et_pstate() -> String {
+    let v = unsafe { __cpuid(0) };
+    if !(v.ebx == 0x6874_7541 && v.edx == 0x6974_6e65 && v.ecx == 0x444d_4163) {
+        return String::new();
+    }
+    let hwcr = lit_msr(0xC001_0015);
+    let stat = lit_msr(0xC001_0063);
+    format!(" boost={} pstate={}", if hwcr & (1 << 25) == 0 { "actif" } else { "coupe" }, stat & 7)
+}
+
 /// La ligne de journal : frequence par coeur ayant travaille, et etat CPPC.
 pub fn ligne() -> Option<String> {
     if !aperf_mperf_disponibles() {
@@ -131,5 +143,5 @@ pub fn ligne() -> Option<String> {
             vus += 1;
         }
     }
-    Some(format!("CPU_FREQ ref_mhz={} coeurs_mesures={} max_mhz={} mhz=[{}] {}", hz / 1_000_000, vus, maxi, mhz, cppc()))
+    Some(format!("CPU_FREQ ref_mhz={} coeurs_mesures={} max_mhz={} mhz=[{}] {}{}", hz / 1_000_000, vus, maxi, mhz, cppc(), boost_et_pstate()))
 }
