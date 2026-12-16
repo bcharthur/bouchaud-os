@@ -7,7 +7,8 @@
 //! plus qu'a fournir un bloc jamais vu. Format et preuves : `atelier_format.rs`.
 //!
 //! Les arbres `CACHEDIR.TAG` (le `target` de Cargo) sont gardes tant que
-//! l'ensemble tient dans `BUDGET_CACHES_ATELIER`, un arbre entier ou rien : un
+//! l'ensemble tient dans `budget_caches_atelier` (un huitieme de la RAM, 1 Gio
+//! au plus), un arbre entier ou rien : un
 //! redemarrage ne refait pas toute la compilation. Hors du disque : `.cache`,
 //! les arbres etiquetes au-dela du plafond, et le verrou d'instance de l'IDE.
 //! Aucune ecriture hors du volume STATE, aucune si la relecture n'a pas ete
@@ -191,6 +192,8 @@ fn releve(systeme: &FileSystem, racine: usize) -> Releve {
     let mut r = Releve { entrees: Vec::new(), fichiers: Vec::new(), ignores: 0 };
     let mut pile = vec![(racine, String::new())];
     let mut caches_gardes = 0u64;
+    let (_, _, trames) = crate::kernel::vmm::frame_stats();
+    let budget = super::cache_jetable::budget_caches_atelier(trames as u64 * 4096);
     while let Some((dossier, prefixe)) = pile.pop() {
         for i in systeme.enfants(dossier) {
             let n = &systeme.nodes[i];
@@ -202,7 +205,7 @@ fn releve(systeme: &FileSystem, racine: usize) -> Releve {
                 })
             {
                 let taille = octets_arbre(systeme, i);
-                if super::cache_jetable::garde_arbre_atelier(caches_gardes, taille) {
+                if super::cache_jetable::garde_arbre_atelier(caches_gardes, taille, budget) {
                     caches_gardes += taille;
                 } else {
                     jetable = true;

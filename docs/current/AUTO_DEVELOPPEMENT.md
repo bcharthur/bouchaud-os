@@ -14,7 +14,7 @@ RustRover, Rust, Cargo, Git, Node.js, Claude Code et Codex tournent sur le Trigk
 | Connexions | `xdg-open` n'ouvre que les fournisseurs connus, dans un onglet du navigateur déjà connecté s'il sait le faire, sinon dans une fenêtre séparée. | `src/gui/connexion.rs` |
 | Bureau en direct | Voir et piloter le Trigkey depuis le PC. | [PHYSICAL_LAB.md](PHYSICAL_LAB.md#bureau-en-direct) |
 
-Le `target` de Cargo (arbre `CACHEDIR.TAG`) est gardé sur STATE dans la limite de 1 Gio pour l'ensemble des arbres étiquetés ; au-delà, l'arbre entier reste hors du disque. Hors du disque, donc perdus au redémarrage : `.cache` et la session du navigateur du bureau.
+Le `target` de Cargo (arbre `CACHEDIR.TAG`) est gardé sur STATE dans la limite d'un huitième de la RAM (1 Gio au plus) pour l'ensemble des arbres étiquetés, car tout l'atelier est relu en mémoire au montage ; au-delà, l'arbre entier reste hors du disque. Hors du disque, donc perdus au redémarrage : `.cache` et la session du navigateur du bureau.
 
 ## Utiliser
 
@@ -52,7 +52,9 @@ Mesuré sur le Trigkey, build LAB, sauf mention contraire.
 | Retour arrière A/B provoqué | `NOT_RUN` dans cette campagne | |
 | Cycle complet sans PC (construction signée, OTA depuis GitHub) | `NOT_RUN` | aujourd'hui, le PC construit, signe et sert l'OTA |
 
-Corrigé depuis, niveau **compilé + HOST + CI**, `NOT_RUN` sur le Trigkey : groupes de processus et sessions réels (`kill(-pgid)` signalait l'appelant : cause probable des blocages de Claude Code après Ctrl+C), `^C` d'un pty qui signale le premier plan (`groupes-probe`, CI `integration`), `fsnotifier` désactivé explicitement (binaire glibc sur un système musl, sans `inotify`), cache `target` persistant.
+Corrigé depuis, niveau **compilé + HOST + CI**, `NOT_RUN` sur le Trigkey : groupes de processus et sessions réels (`kill(-pgid)` signalait l'appelant : cause probable des blocages de Claude Code après Ctrl+C), `^C` d'un pty qui signale le premier plan (`groupes-probe`, CI `integration`), `inotify` natif (`src/fs/inotify*.rs` : `inotify_init`/`init1`/`add_watch`/`rm_watch`, lecture bloquante, `poll`, `FIONREAD` ; sonde `inotify-probe`), cache `target` persistant.
+
+`fsnotifier` reste **désactivé** (`-Didea.filewatcher.disabled=true`) : le binaire de JetBrains est lié à glibc et le volume est musl. Le réactiver demande un `fsnotifier` statique musl dans le prochain volume signé (reconstruction sur le PC) ; le noyau est prêt pour lui.
 
 Limites connues : `ps` n'affiche aucun processus dans le terminal de l'IDE ; l'IDE relit le disque au lieu de recevoir les notifications de fichiers (pas d'`inotify`) ; les aperçus web intégrés (JCEF) sont absents ; Node tourne sans JIT (`--jitless`) pour ne pas affaiblir W^X.
 
@@ -60,6 +62,12 @@ Limites connues : `ps` n'affiche aucun processus dans le terminal de l'IDE ; l'I
 
 Chaîne existante, inchangée : `release-trigkey.yml` (manuel, environnement protégé, clé Ed25519 jamais hors du job de signature) produit `manifest`, `manifest.sig`, les parties et `SHA256SUMS`. L'agent `bo-ota` vérifie la signature contre les clés de confiance du noyau, l'anti-retour et chaque partie ; le transport n'est pas de confiance.
 
-Pour récupérer une release **privée** sans PC : `tools/lab/relais_ota_github.sh release <étiquette>` (ou `run <n°> <artefact>`) télécharge avec le `gh` déjà connecté, contrôle `SHA256SUMS`, et sert en lecture seule `127.0.0.1:8099/rel/`. Il faut une image construite avec `BO_OTA_SOURCE="http://<miroir PC> http://127.0.0.1:8099/rel"` (le PC reste servi en premier). Puis `bo-update verifier`. **`NOT_RUN`** : aucune image avec cette source n'existe encore, aucune release signée non plus ; le dépôt n'engage aucune clé de production.
+Pour récupérer une release **privée** sans PC (l'artefact `release-trigkey-signee` du workflow, conservé 7 jours, ou une étiquette) : `tools/lab/relais_ota_github.sh release <étiquette>` (ou `run <n°> <artefact>`) télécharge avec le `gh` déjà connecté, contrôle `SHA256SUMS`, et sert en lecture seule `127.0.0.1:8099/rel/`. Il faut une image construite avec `BO_OTA_SOURCE="http://<miroir PC> http://127.0.0.1:8099/rel"` (le PC reste servi en premier). Puis `bo-update verifier`. **`NOT_RUN`** : aucune image avec cette source n'existe encore, aucune release signée non plus ; le dépôt n'engage aucune clé de production.
 
 **Décision d'Arthur requise** : créer l'environnement protégé `trigkey-testing` avec le secret `BOUCHAUD_RELEASE_ED25519_PEM` et engager la moitié publique dans `src/kernel/update/cles_production.rs`, ou autoriser une clé LAB dans un environnement protégé. Tant que ce n'est pas fait, `release-trigkey.yml` refuse (fail closed).
+
+## Stockage des identifiants : état et conception
+
+Fait : modes 0600/0700 persistés, copies `.netrc` et `.git-credentials` refusées, `oublie_connexions.sh`. Le disque n'est pas chiffré.
+
+Un coffre ne protège que si sa clé n'est pas sur le disque. Conception retenue, **non branchée** (décision d'Arthur, risque de perdre les connexions) : clé d'enveloppe dérivée du mot de passe de session par le PBKDF2 existant (`users::motdepasse::derive`), scellement par le ChaCha20-Poly1305 existant (`net::security::tls::chacha`, vecteur RFC 8439), nonce aléatoire par fichier, nom de fichier en données authentifiées ; ouverture au déverrouillage de la session. Sans mot de passe (PIN ou schéma seuls, 4 chiffres : cassable hors ligne), le comportement actuel est conservé, jamais un faux coffre. Aucune primitive nouvelle.

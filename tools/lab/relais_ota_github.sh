@@ -21,6 +21,8 @@ set -eu
 DEPOT=bcharthur/bouchaud-os
 PORT=${BO_RELAIS_PORT:-8099}
 DIR=${BO_RELAIS_DIR:-/tmp/relais-ota}
+NODE=${BO_NODE:-/usr/lib/node/bin/node}
+SHA=${BO_SHA256SUM:-/bin/busybox sha256sum}
 cas=${1:-}
 rm -rf "$DIR"
 mkdir -p "$DIR/rel"
@@ -36,10 +38,9 @@ esac
 cd "$DIR/rel"
 [ -f SHA256SUMS ] && [ -f manifest ] && [ -f manifest.sig ] || { echo "RELAIS_REFUS release incomplete (SHA256SUMS, manifest, manifest.sig)" >&2; exit 1; }
 # Controle de transport (l'integrite reelle est la signature, verifiee plus loin).
-/bin/busybox sha256sum -c SHA256SUMS >/dev/null || { echo "RELAIS_REFUS SHA256SUMS ne correspond pas" >&2; exit 1; }
-echo "RELAIS_PRET $(/bin/busybox wc -l < SHA256SUMS) fichiers ; ecoute sur 127.0.0.1:$PORT/rel/"
+$SHA -c SHA256SUMS >/dev/null || { echo "RELAIS_REFUS SHA256SUMS ne correspond pas" >&2; exit 1; }
 # Serveur de fichiers en lecture seule : GET sur un nom listé dans SHA256SUMS, rien d'autre.
-exec /usr/lib/node/bin/node --jitless -e '
+exec "$NODE" --jitless -e '
 const http = require("http"), fs = require("fs");
 const noms = new Set(fs.readFileSync("SHA256SUMS", "utf8").split("\n")
   .map(l => l.trim().split(/\s+/).pop().replace(/^\*/, "")).filter(Boolean));
@@ -50,5 +51,5 @@ http.createServer((rq, rs) => {
   const taille = fs.statSync(m[1]).size;
   rs.writeHead(200, {"Content-Length": taille, "Content-Type": "application/octet-stream"});
   fs.createReadStream(m[1]).pipe(rs);
-}).listen(Number(process.argv[1]), "127.0.0.1");
+}).listen(Number(process.argv[1]), "127.0.0.1", () => console.log("RELAIS_PRET " + noms.size + " fichiers ; ecoute sur 127.0.0.1:" + process.argv[1] + "/rel/"));
 ' "$PORT"

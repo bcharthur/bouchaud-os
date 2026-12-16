@@ -53,14 +53,22 @@ pub fn est_etiquette(nom: &str, contenu: &[u8]) -> bool {
 }
 
 // Atelier durable : un arbre etiquete (le `target` de Cargo) est GARDE tant que
-// l'ensemble des arbres gardes tient dans ce plafond ; au-dela, l'arbre entier
+// l'ensemble des arbres gardes tient dans le budget ; au-dela, l'arbre entier
 // reste hors du disque, comme avant. Jamais une partie d'arbre : un `target`
 // tronque ferait recompiler autrement, pas plus vite.
-pub const BUDGET_CACHES_ATELIER: u64 = 1 << 30;
+//
+// Le budget borne la RAM que le prochain demarrage rendra aux caches : tout
+// l'atelier est relu en memoire au montage. Un huitieme de la RAM, plafonne a
+// 1 Gio -- une machine de 4 Gio garde 512 Mio de caches, pas plus.
+pub const PLAFOND_CACHES_ATELIER: u64 = 1 << 30;
+
+pub fn budget_caches_atelier(ram_totale: u64) -> u64 {
+    core::cmp::min(PLAFOND_CACHES_ATELIER, ram_totale / 8)
+}
 
 // `deja` : octets des arbres deja gardes ; `taille` : octets de celui-ci.
-pub fn garde_arbre_atelier(deja: u64, taille: u64) -> bool {
-    deja.checked_add(taille).is_some_and(|t| t <= BUDGET_CACHES_ATELIER)
+pub fn garde_arbre_atelier(deja: u64, taille: u64, budget: u64) -> bool {
+    deja.checked_add(taille).is_some_and(|t| t <= budget)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

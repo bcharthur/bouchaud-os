@@ -86,7 +86,7 @@ qu'il reste a instrumenter.
 | Frontend UI/Bouchaud (chrome hors WebContent) *(infra)* | **OK** | `STATIC_CONTRACT` | `garde:verifie-ui-bouchaud` | garde verte |
 | Chaine de preparation Ladybird *(infra)* | **OK** | `STATIC_CONTRACT` | `garde:verifie-chain-ladybird` | garde verte |
 | Renommage POSIX (rename/renameat/renameat2) *(infra)* | **OK** | `HOST_RUNTIME` | `hote:test_renommage` | test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out |
-| Cache jetable de la persistance (decision) *(infra)* | **OK** | `HOST_RUNTIME` | `hote:test_cache_jetable` | test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out |
+| Cache jetable de la persistance (decision) *(infra)* | **OK** | `HOST_RUNTIME` | `hote:test_cache_jetable` | test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out |
 | Cache jetable de la persistance (deux demarrages) *(infra)* | **OK** | `QEMU_RUNTIME` | `qemu:tools/ci/run_persist_cache.sh:PERSIST_CACHE_OK` | banc tools/ci/run_persist_cache.sh (marqueur PERSIST_CACHE_OK) |
 | Horloge audio OSS (AC'97, ODELAY/SYNC) *(infra)* | **OK** | `QEMU_RUNTIME` | `qemu:tools/ci/run_oss_horloge.sh:OSS_HORLOGE_CHAINE_OK` | banc tools/ci/run_oss_horloge.sh (marqueur OSS_HORLOGE_CHAINE_OK) |
 | Faute non canonique : programme tue, noyau vivant *(infra)* | **OK** | `QEMU_RUNTIME` | `qemu:tools/ci/verdict_os_primitives.sh:FAUTE_NONCANONIQUE_OK` | banc tools/ci/verdict_os_primitives.sh (marqueur FAUTE_NONCANONIQUE_OK) |
