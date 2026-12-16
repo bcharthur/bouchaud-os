@@ -47,9 +47,9 @@ type Key = u32;
 enum State { Present { frame: u64, mappings: usize } }
 struct Entry { state: Mutex<State> }
 struct Cache { entrees: BTreeMap<Key, Entry> }
-struct Shared { node: usize, mappages: usize, evicting: bool }
+struct Shared { mappages: usize, evicting: bool }
 static CACHE: Mutex<Cache> = Mutex::new(Cache { entrees: BTreeMap::new() });
-static SHARED: Mutex<Vec<Shared>> = Mutex::new(Vec::new());
+static SHARED: Mutex<BTreeMap<usize, Shared>> = Mutex::new(BTreeMap::new());
 fn cesse_d_etre_recuperable() {}
 fn remplit(key: Key, frame: u64, mappings: usize) {
     CACHE.lock().unwrap().entrees.insert(key, Entry {
@@ -84,16 +84,16 @@ fn main() {
     assert!(retain_frame(2, 0x3000));
     assert_eq!(compte(2), 2);
     assert!(!retient_mappage(7));
-    SHARED.lock().unwrap().push(Shared { node: 7, mappages: 0, evicting: true });
+    SHARED.lock().unwrap().insert(7, Shared { mappages: 0, evicting: true });
     assert!(!retient_mappage(7));
     {
         let mut shared = SHARED.lock().unwrap();
-        shared[0].evicting = false;
-        assert_eq!(shared[0].mappages, 0);
-        shared[0].mappages = 1;
+        shared.get_mut(&7).unwrap().evicting = false;
+        assert_eq!(shared[&7].mappages, 0);
+        shared.get_mut(&7).unwrap().mappages = 1;
     }
     assert!(retient_mappage(7));
-    assert_eq!(SHARED.lock().unwrap()[0].mappages, 2);
+    assert_eq!(SHARED.lock().unwrap()[&7].mappages, 2);
 }
 '''
     def fixture_avec(prise_cache):
