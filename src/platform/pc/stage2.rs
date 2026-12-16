@@ -663,6 +663,9 @@ pub fn run(boot: &'static BootInfo) -> ! {
     // BOUCHAUD_FENETRE_MIGRATION_V1 (#283) : temoin, jamais livre.
     #[cfg(feature = "banc-fenetre-migration")]
     crate::platform::pc::banc_fenetre::demarre();
+    // BOUCHAUD_INVALIDATION_MIGREE_V1 : temoin, jamais livre.
+    #[cfg(feature = "banc-fork-migration")]
+    crate::platform::pc::banc_migration_fork::demarre();
 
     // Le navigateur est lance sur demande. Le prechauffage automatique reste
     // desactive pour preserver les ressources du bureau et du diagnostic LAB.

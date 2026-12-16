@@ -401,6 +401,9 @@ fn kernel_main(boot_info: &'static boot::BootInfo) -> ! {
     // BOUCHAUD_FENETRE_MIGRATION_V1 (#283) : temoin, jamais livre.
     #[cfg(feature = "banc-fenetre-migration")]
     platform::pc::banc_fenetre::demarre();
+    // BOUCHAUD_INVALIDATION_MIGREE_V1 : temoin, jamais livre.
+    #[cfg(feature = "banc-fork-migration")]
+    platform::pc::banc_migration_fork::demarre();
 
     // PRECHAUFFER LE NAVIGATEUR, SANS LE LANCER.
     //
