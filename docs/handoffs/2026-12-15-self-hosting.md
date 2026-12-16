@@ -47,4 +47,15 @@ Qualification sur le Trigkey, dans cet ordre :
 
 Retour arrière : `bplab.py deployer --banc-ab-panique`, ou `bplab retablir` (séquence neuve). Annulation fonctionnelle isolée : `git revert 7dee453` (groupes/PTY), `dcfaaff` (atelier), `b1729e6` (inotify).
 
+Echecs CI traites sur #431 (causes racines, aucun seuil touche) :
+
+| Job | Cause | Correction |
+|---|---|---|
+| `ladybird-artefact` build | util-linux 404 sur `mirrors.edge.kernel.org` (libmount) | overlay vcpkg, source `cdn.kernel.org`, SHA-512 inchange (`13d8d3f`) |
+| `unix-fs` | `df` attendait 4096 inodes, le RAMFS en a 65 536 | lecture de `MAX_NODES` dans la source (`13d8d3f`) |
+| sondes groupes et inotify (KVM) | marque prefixee par l'horodatage serie | prefixe retire avant analyse (`ddad554`) ; les deux sondes passent sous KVM |
+| smoke « deux tampons », `perf apres-double` | `ddbf3353` (#430) ajoute le bit onglets : `capacites=0x3`, test fige sur `0x1` | on exige le bit 0 et `tampons=2` (`9f84ef8`) |
+| `bureau ring 3` | `0dc48b1` (#430) deduisait le mode connexion de `BOUCHAUD_M9_URL` : console coupee et URL retiree pour tout navigateur lance avec une URL | marqueur explicite `BO_CONNEXION=1` (`f59de62`) |
+| `robustesse` (crash d'un rendu) | `907ef72f` livre la faute au gestionnaire : `SIGSEGV_LIVRE`, plus de `PROCESS_FAULT` | le test reconnait les deux traces du meme pid (`f59de62`) |
+
 Non fait : `fsnotifier` musl natif (volume signé à reconstruire sur le PC), coffre des identifiants (conception seule, décision d'Arthur), image avec `BO_OTA_SOURCE` incluant le relais `tools/lab/relais_ota_github.sh`, clé de signature OTA de production (décision d'Arthur).
