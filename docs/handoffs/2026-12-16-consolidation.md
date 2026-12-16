@@ -51,7 +51,7 @@ Essais fonctionnels (terminal de RustRover, pilotage en texte du direct) :
 | RustRover | ouvre seul le projet `bouchaud-os`, branche `features/self-hosting-physique`, sans nouvelle approbation : **PHYSICAL PASS** |
 | Git, `gh auth status` | clone à `90353fd`, `gh` connecté `bcharthur` après redémarrage : **PASS** |
 | Ctrl+C sur `sleep 100` et `sleep 100 \| cat` | prompt rendu en < 7 s : **PASS** |
-| Claude Code 2.1.100 | binaire présent ; **assistant de première configuration au lancement, connexion NON conservée** : **FAIL** (à diagnostiquer : `.claude.json` et `.claude/.credentials.json` figurent bien dans `FICHIERS_SECRETS`) |
+| Claude Code 2.1.100 | binaire présent ; lancement sur l'assistant de première configuration (thème, puis choix de connexion). **Non établi** si une connexion existait avant le redémarrage : **NOT_RUN** pour la persistance (`.claude.json` et `.claude/.credentials.json` figurent dans `FICHIERS_SECRETS`) ; la connexion demande Arthur (compte, navigateur) |
 | Codex, inotify, compilation du noyau et incrémentale après redémarrage, presse-papiers dans les deux sens, stabilité du navigateur, retour A/B après sauvegarde | `NOT_RUN` |
 
 Laissé ouvert sur le Trigkey : l'assistant de connexion de Claude Code dans le terminal de l'IDE et une fenêtre Ladybird sur la page de connexion Claude (Ctrl+C dans le terminal, fermer la fenêtre). Une note du Trigkey porte un état « NON SAUVE » sans modification de contenu. Arthur a repris la souris pendant l'essai ; le pilotage s'est arrêté.
