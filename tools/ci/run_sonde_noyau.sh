@@ -37,7 +37,8 @@ timeout 600 qemu-system-x86_64 \
   -serial file:"$T/serie.log"
 code=$?
 set -e
-sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$T/serie.log" > "$T/emis.log"
+# Le noyau prefixe chaque ligne serie de "[hh:mm:ss][=][FPS: --] " : on le retire.
+sed -e 's/\x1b\[[0-9;]*[A-Za-z]//g' -e 's/^\[[0-9:]*\]\[[^]]*\]\[FPS: [^]]*\] //' "$T/serie.log" > "$T/emis.log"
 if [ -n "${SONDE_JOURNAL:-}" ]; then cp "$T/emis.log" "$SONDE_JOURNAL"; fi
 grep -aE '^  (ok|ECHEC) |[A-Z]+_PROBE_(OK|FAIL).*' "$T/emis.log" || true
 [ "$code" -ne 124 ] || { echo 'QEMU : delai depasse' >&2; exit 1; }
