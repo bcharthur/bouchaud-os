@@ -28,3 +28,23 @@ Branche `features/self-hosting-physique`. Usage, état et limites : [AUTO_DEVELO
 3. Intégrer le Ladybird qui annonce les onglets, puis rendre la session du navigateur persistante.
 4. ~~`fsnotifier`~~ désactivé explicitement (glibc sur musl, pas d'`inotify`) ; à requalifier sur le Trigkey (plus d'avertissement attendu).
 5. ~~Claude Code bloqué après Ctrl+C~~ : cause probable corrigée (groupes de processus), à requalifier sur le Trigkey.
+
+## Candidat du soir (#431, base #430) : état et essai physique
+
+Niveau atteint à `e26dc65` : compilé et HOST (`test_inotify` 9, `test_cache_jetable` 10, `test_atelier_format`, `test_relais_ota` 5, sondes `groupes-probe` et `inotify-probe` sur Linux hôte). TCG/KVM : sondes jouées par `Integration` (étape « Groupes de processus… »), verdict à lire sur le SHA exact. PHYSICAL : `NOT_RUN` pour tout. Preuve FULL : tag `ci-fabric/FULL/<sha>/claude/friendly-ramanujan-yj5rna` sur la tête finale uniquement (le Merge Gate la réclame ; voir [CI_CD_FABRIC.md](../current/CI_CD_FABRIC.md)).
+
+Déploiement minimal (PC allumé, noyau seul, aucun volume à reconstruire) :
+
+1. `git fetch && git switch --detach <sha>` ; arbre propre.
+2. `python3 tools/lab/bplab.py file ajoute <sha>` puis lire `bplab etat` plus tard.
+
+Qualification sur le Trigkey, dans cet ordre :
+
+1. RustRover : plus d'avertissement fsnotifier.
+2. `claude`, deux Ctrl+C : le terminal reste utilisable. Ctrl+C sur `sleep 100` : retour au prompt.
+3. `atelier.sh noyau` deux fois autour d'un redémarrage : seconde compilation incrémentale ; relever la RAM.
+4. `claude` et `gh auth status` encore connectés après redémarrage.
+
+Retour arrière : `bplab.py deployer --banc-ab-panique`, ou `bplab retablir` (séquence neuve). Annulation fonctionnelle isolée : `git revert 7dee453` (groupes/PTY), `dcfaaff` (atelier), `b1729e6` (inotify).
+
+Non fait : `fsnotifier` musl natif (volume signé à reconstruire sur le PC), coffre des identifiants (conception seule, décision d'Arthur), image avec `BO_OTA_SOURCE` incluant le relais `tools/lab/relais_ota_github.sh`, clé de signature OTA de production (décision d'Arthur).
