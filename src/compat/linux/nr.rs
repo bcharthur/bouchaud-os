@@ -160,6 +160,9 @@ pub const SYMLINK: u64 = 88;
 pub const LINK: u64 = 86;
 /// `inotify_init1` : surveillance de fichiers. Voir `nr::name`.
 pub const INOTIFY_INIT1: u64 = 294;
+pub const INOTIFY_INIT: u64 = 253;
+pub const INOTIFY_ADD_WATCH: u64 = 254;
+pub const INOTIFY_RM_WATCH: u64 = 255;
 pub const SETRLIMIT: u64 = 160;
 pub const SIGALTSTACK: u64 = 131;
 pub const RT_SIGSUSPEND: u64 = 130;
@@ -332,6 +335,9 @@ pub fn name(number: u64) -> &'static str {
         SYMLINK => "symlink",
         LINK => "link",
         INOTIFY_INIT1 => "inotify_init1",
+        INOTIFY_INIT => "inotify_init",
+        INOTIFY_ADD_WATCH => "inotify_add_watch",
+        INOTIFY_RM_WATCH => "inotify_rm_watch",
                 SENDFILE => "sendfile",
         GETDENTS => "getdents",
         FCHDIR => "fchdir",

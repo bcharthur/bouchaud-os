@@ -442,6 +442,24 @@ pub fn lit_octets(fd: i32, buffer: u64, count: usize, non_bloquant: bool) -> i64
                 -errno::EFAULT
             }
         }
+        FdKind::Inotify(etat) => loop {
+            let ticket = crate::kernel::fd::readiness_ticket();
+            let lu = etat.lock().instance.lit(count);
+            match lu {
+                Err(code) => return code,
+                Ok(octets) if !octets.is_empty() => {
+                    return if user_write(buffer, &octets) { octets.len() as i64 } else { -errno::EFAULT };
+                }
+                Ok(_) => {}
+            }
+            if non_bloquant {
+                return -errno::EAGAIN;
+            }
+            if task::signal_interrompt_attente() {
+                return -errno::EINTR;
+            }
+            crate::kernel::fd::wait_readiness(ticket, None);
+        },
         FdKind::TimerFd(state) => {
             if count < 8 {
                 return -errno::EINVAL;
@@ -800,7 +818,7 @@ pub fn ecrit_octets(fd: i32, data: &[u8]) -> i64 {
             crate::kernel::fd::notifie_cle(crate::kernel::fd::cle_de(&state));
             8
         }
-        FdKind::TimerFd(_) => -errno::EINVAL,
+        FdKind::TimerFd(_) | FdKind::Inotify(_) => -errno::EINVAL,
         FdKind::Socket(_) => {
             // Lot B7 (BOUCHAUD_RESEAU_SANS_BKL_V1) : SocketState et anneaux
             // reseau sous leurs verrous propres, dans `envoie_octets`.
@@ -2547,11 +2565,19 @@ pub fn sys_renameat2(olddirfd: i32, from_addr: u64, newdirfd: i32, to_addr: u64,
             }
             // BOUCHAUD_MTIME_STABLE_V1 : les deux repertoires changent.
             let ancien_parent = fs.nodes[s].parent;
+            let ancien_nom: Vec<u8> = if crate::fs::inotify::actif() {
+                fs.nodes[s].name_str().as_bytes().to_vec()
+            } else {
+                Vec::new()
+            };
             fs.touche(ancien_parent);
             fs.touche(p);
             fs.change_parent(s, p);
             if !fs.nodes[s].set_name(nom) {
                 return -errno::ENAMETOOLONG;
+            }
+            if crate::fs::inotify::actif() {
+                crate::fs::inotify::renomme(&fs, s, ancien_parent, &ancien_nom);
             }
             0
         }
@@ -2910,6 +2936,14 @@ pub fn sys_ioctl(fd: i32, request: u64, arg: u64) -> i64 {
         FdKind::InputMouse => evdev_ioctl(request, arg, input::Device::Mouse),
         FdKind::TimerFd(_) | FdKind::EventFd(_) => match request {
             FIONBIO | FIONREAD => 0,
+            _ => -errno::ENOTTY,
+        },
+        FdKind::Inotify(etat) => match request {
+            FIONBIO => 0,
+            FIONREAD => {
+                let n = etat.lock().instance.octets_disponibles() as u32;
+                if user_write(arg, &n.to_le_bytes()) { 0 } else { -errno::EFAULT }
+            }
             _ => -errno::ENOTTY,
         },
         // `FIONBIO` bascule un descripteur en mode non bloquant. C'est par la
@@ -3316,6 +3350,7 @@ fn cles_du_fd(fd: i32, cles: &mut Vec<usize>) {
             cles.push(cle_de(&sortie));
         }
         Some(FdKind::EventFd(etat)) => cles.push(cle_de(&etat)),
+        Some(FdKind::Inotify(etat)) => cles.push(cle_de(&etat)),
         // Le temps decide (echeance de l'attente) ; une cle propre evite
         // l'abonnement universel.
         Some(FdKind::TimerFd(etat)) => cles.push(cle_de(&etat)),
@@ -3419,6 +3454,7 @@ fn readable(fd: i32) -> bool {
             input::mouse_pending()
         }
         FdKind::EventFd(state) => state.lock().counter > 0,
+        FdKind::Inotify(etat) => etat.lock().instance.lisible(),
         #[cfg(feature = "banc-gpu-venus")]
         FdKind::GpuFence(_) => true,
         FdKind::TimerFd(state) => {
@@ -3769,6 +3805,80 @@ pub fn sys_eventfd(initial: u32, flags: u32) -> i64 {
     let process = task::current_process();
     let fd = process.files.lock().insert(desc);
     fd as i64
+}
+
+/// `inotify_init1` (BOUCHAUD_INOTIFY_V1).
+pub fn sys_inotify_init(flags: u32) -> i64 {
+    const IN_NONBLOCK: u32 = 0o4000;
+    const IN_CLOEXEC: u32 = 0o2000000;
+    if flags & !(IN_NONBLOCK | IN_CLOEXEC) != 0 {
+        return -errno::EINVAL;
+    }
+    let Some(etat) = crate::fs::inotify::cree() else { return -errno::EMFILE };
+    let mut desc = FileDesc::new(FdKind::Inotify(etat));
+    desc.cloexec = flags & IN_CLOEXEC != 0;
+    if flags & IN_NONBLOCK != 0 {
+        desc.flags |= O_NONBLOCK;
+    }
+    let process = task::current_process();
+    let fd = process.files.lock().insert(desc);
+    fd as i64
+}
+
+fn etat_inotify(fd: i32) -> Result<alloc::sync::Arc<crate::kernel::sync::SpinLock<crate::fs::inotify::Etat>>, i64> {
+    match genre_du_fd(fd) {
+        Some(FdKind::Inotify(e)) => Ok(e),
+        Some(_) => Err(-errno::EINVAL),
+        None => Err(-errno::EBADF),
+    }
+}
+
+/// `inotify_add_watch`. La montre est posee SOUS le verrou VFS : le noeud ne
+/// peut pas etre supprime puis recycle entre la resolution et la pose.
+pub fn sys_inotify_add_watch(fd: i32, path_addr: u64, mask: u32) -> i64 {
+    use crate::fs::inotify_core::IN_ONLYDIR;
+    let etat = match etat_inotify(fd) {
+        Ok(e) => e,
+        Err(code) => return code,
+    };
+    let raw = match crate::kernel::abi::resolve_user_path(path_addr) {
+        Some(path) => path,
+        None => return -errno::EFAULT,
+    };
+    let path = match absolute_at(AT_FDCWD, raw.as_str()) {
+        Ok(path) => path,
+        Err(code) => return code,
+    };
+    // Le bac a sable juge la LECTURE du chemin, comme pour `open`.
+    if let Err(code) = security_recheck_open(path.as_str(), 0) {
+        return code;
+    }
+    let fs = ramfs::fs();
+    let Some(node) = fs.resolve(path.as_str(), 0) else { return -errno::ENOENT };
+    if node >= fs.nodes.len() || !fs.nodes[node].used {
+        return -errno::ENOENT;
+    }
+    if mask & IN_ONLYDIR != 0 && fs.nodes[node].kind != NodeKind::Dir {
+        return -errno::ENOTDIR;
+    }
+    if !fs.can(node, ramfs::PERM_R) {
+        return -errno::EACCES;
+    }
+    let resultat = etat.lock().instance.ajoute(node, mask);
+    match resultat {
+        Ok(wd) => wd as i64,
+        Err(code) => code,
+    }
+}
+
+/// `inotify_rm_watch`.
+pub fn sys_inotify_rm_watch(fd: i32, wd: i32) -> i64 {
+    let etat = match etat_inotify(fd) {
+        Ok(e) => e,
+        Err(code) => return code,
+    };
+    let retiree = etat.lock().instance.retire(wd);
+    if retiree { 0 } else { -errno::EINVAL }
 }
 
 /// `timerfd_create`.

@@ -425,8 +425,11 @@ jobs:
         run: |
           python3 tools/verifie-fork-references.py
           BO_QEMU_KVM=1 COW_JOURNAL="$PWD/fork-references-kvm.log" tools/ci/run_cow.sh image/bootimage-bouchaud-os.bin 20 4
-      - name: Groupes de processus, sessions et ^C d'un pty, KVM SMP2
-        run: BO_QEMU_KVM=1 GROUPES_JOURNAL="$PWD/groupes-kvm.log" tools/ci/run_groupes.sh image/bootimage-bouchaud-os.bin 2
+      - name: Groupes de processus, sessions, ^C d'un pty et inotify, KVM SMP2
+        run: |
+          set -e
+          BO_QEMU_KVM=1 SONDE_JOURNAL="$PWD/groupes-kvm.log" tools/ci/run_sonde_noyau.sh image/bootimage-bouchaud-os.bin tools/userland/groupes-probe.c GROUPES_PROBE_OK 2
+          BO_QEMU_KVM=1 SONDE_JOURNAL="$PWD/inotify-kvm.log" tools/ci/run_sonde_noyau.sh image/bootimage-bouchaud-os.bin tools/userland/inotify-probe.c INOTIFY_PROBE_OK 2
       - name: CPU Fabric, RSS concurrent, waitpid et repli getcpu KVM
         run: |
           set -e
