@@ -213,10 +213,10 @@ fn construit_fils(
     demande: &DemandeClone,
 ) -> (u32, String) {
     let files = parent.files.lock().clone();
-    let (cwd, umask, uid, gid, name, arguments, ecran, image_java_sure) = {
+    let (cwd, umask, uid, gid, name, arguments, ecran, image_java_sure, pgid, sid) = {
         let metadata = parent.metadata.lock();
         (metadata.cwd, metadata.umask, metadata.uid, metadata.gid, metadata.name.clone(), metadata.arguments.clone(), metadata.ecran,
-         metadata.image_java_sure)
+         metadata.image_java_sure, metadata.pgid, metadata.sid)
     };
     let signals = parent.signals.lock().clone();
     let parent_pid = parent.pid;
@@ -238,7 +238,7 @@ fn construit_fils(
         mm: task::MmCourant::new(mm),
         vfork: SpinLock::new(vfork),
         files: Arc::new(FileTable::new(files)),
-        metadata: SpinLock::new(ProcessMetadata { name, arguments, cwd, umask, uid, gid, ecran, image_java_sure }),
+        metadata: SpinLock::new(ProcessMetadata { name, arguments, cwd, umask, uid, gid, ecran, image_java_sure, pgid, sid }),
         espace_rendu: core::sync::atomic::AtomicBool::new(false),
         lifecycle: SpinLock::new(ProcessLifecycle { exit_code: 0, par_signal: false, zombie: false, threads: 1, groupe_en_sortie: false }),
         signals: SpinLock::new(child_signals),
@@ -988,14 +988,117 @@ pub fn send_signal(pid: u32, signal: u32) -> i64 {
     }
 }
 
-/// `kill(pid, sig)`.
-pub fn sys_kill(pid: i64, signal: u32) -> i64 {
-    if pid <= 0 {
-        // Groupes de processus : on traite comme « moi-meme ».
-        let self_pid = task::current_process().pid;
-        return send_signal(self_pid, signal);
+/// Signale chaque processus vivant du groupe `pgid`. `ESRCH` s'il n'y en a aucun.
+///
+/// BOUCHAUD_GROUPES_PROCESSUS_V1 -- `kill(-pgid, sig)` etait traite comme
+/// « moi-meme » : Claude Code, qui tue le groupe de son shell enfant au Ctrl+C,
+/// se signalait lui-meme.
+pub fn signale_groupe(pgid: u32, signal: u32) -> i64 {
+    let membres: alloc::vec::Vec<u32> = task::processes()
+        .iter()
+        .filter(|p| p.metadata.lock().pgid == pgid && !p.lifecycle.lock().zombie)
+        .map(|p| p.pid)
+        .collect();
+    if membres.is_empty() {
+        return -errno::ESRCH;
     }
-    send_signal(pid as u32, signal)
+    let mut resultat = 0;
+    for pid in membres {
+        let r = send_signal(pid, signal);
+        if r < 0 && r != -errno::ESRCH {
+            resultat = r;
+        }
+    }
+    resultat
+}
+
+/// `kill(pid, sig)` : `pid > 0` un processus, `0` le groupe de l'appelant,
+/// `< -1` le groupe `-pid`. `-1` (diffusion) n'est pas offert.
+pub fn sys_kill(pid: i64, signal: u32) -> i64 {
+    match pid {
+        0 => {
+            // Le verrou de metadonnees est rendu avant de parcourir les groupes.
+            let pgid = task::current_process().metadata.lock().pgid;
+            signale_groupe(pgid, signal)
+        }
+        -1 => -errno::ESRCH,
+        p if p < -1 => signale_groupe(p.unsigned_abs() as u32, signal),
+        p => send_signal(p as u32, signal),
+    }
+}
+
+fn processus_ou_soi(pid: i64) -> Option<alloc::sync::Arc<Process>> {
+    if pid == 0 {
+        Some(task::current_process())
+    } else {
+        task::process_by_pid(pid as u32)
+    }
+}
+
+/// `getpgid(pid)` (`pid == 0` : l'appelant).
+pub fn sys_getpgid(pid: i64) -> i64 {
+    match processus_ou_soi(pid) {
+        Some(p) => p.metadata.lock().pgid as i64,
+        None => -errno::ESRCH,
+    }
+}
+
+/// `getsid(pid)`.
+pub fn sys_getsid(pid: i64) -> i64 {
+    match processus_ou_soi(pid) {
+        Some(p) => p.metadata.lock().sid as i64,
+        None => -errno::ESRCH,
+    }
+}
+
+/// `setpgid(pid, pgid)` : l'appelant ou l'un de ses fils, dans sa session ; le
+/// groupe vise est le pid de la cible ou un groupe existant de la session.
+pub fn sys_setpgid(pid: i64, pgid: i64) -> i64 {
+    if pgid < 0 || pid < 0 {
+        return -errno::EINVAL;
+    }
+    let moi = task::current_process();
+    let Some(cible) = processus_ou_soi(pid) else { return -errno::ESRCH };
+    if cible.pid != moi.pid && cible.parent != moi.pid {
+        return -errno::ESRCH;
+    }
+    let visee = if pgid == 0 { cible.pid } else { pgid as u32 };
+    let (session, actuel) = {
+        let m = cible.metadata.lock();
+        (m.sid, m.pgid)
+    };
+    if visee == actuel {
+        return 0;
+    }
+    // Un chef de session ne change pas de groupe.
+    let session_moi = moi.metadata.lock().sid;
+    if session == cible.pid || session != session_moi {
+        return -errno::EPERM;
+    }
+    if visee != cible.pid
+        && !task::processes().iter().any(|p| {
+            let m = p.metadata.lock();
+            m.pgid == visee && m.sid == session && !p.lifecycle.lock().zombie
+        })
+    {
+        return -errno::EPERM;
+    }
+    cible.metadata.lock().pgid = visee;
+    0
+}
+
+/// `setsid()` : nouvelle session et nouveau groupe, tous deux egaux au pid.
+pub fn sys_setsid() -> i64 {
+    let moi = task::current_process();
+    let pid = moi.pid;
+    // Un chef de groupe ne peut pas devenir chef de session.
+    if task::processes().iter().any(|p| p.pid != pid && p.metadata.lock().pgid == pid && !p.lifecycle.lock().zombie) {
+        return -errno::EPERM;
+    }
+    let mut m = moi.metadata.lock();
+    m.pgid = pid;
+    m.sid = pid;
+    pid as i64
 }
 
 /// `tkill(tid, sig)` : le premier argument est un **identifiant de thread**,

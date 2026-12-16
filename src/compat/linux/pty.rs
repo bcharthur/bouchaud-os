@@ -24,7 +24,10 @@ pub struct Pty {
     files: [VecDeque<u8>; 2],
     ligne: Vec<u8>,
     eof: bool,
+    /// Groupe au premier plan ; 0 tant que personne ne l'a designe ni demande.
     groupe: u32,
+    /// Signaux a envoyer au groupe, une fois le verrou du pty rendu.
+    signaux: Vec<(u32, u32)>,
 }
 
 type Paire = Arc<SpinLock<Pty>>;
@@ -46,7 +49,8 @@ impl Pty {
             files: Default::default(),
             ligne: Vec::new(),
             eof: false,
-            groupe: 1,
+            groupe: 0,
+            signaux: Vec::new(),
         }
     }
     pub fn ouvre(&mut self, c: usize) {
@@ -80,6 +84,32 @@ impl Pty {
     }
     fn entree(&mut self, mut b: u8) {
         let echo = self.modes[12] & 8 != 0;
+        // ISIG : INTR et QUIT ne sont pas des donnees, ils signalent le premier plan
+        // (BOUCHAUD_GROUPES_PROCESSUS_V1). Sans groupe designe : rien, comme
+        // un terminal sans premier plan.
+        if self.modes[12] & 1 != 0 && b != 0 {
+            let signal = if b == self.modes[17] {
+                Some(2) // SIGINT
+            } else if b == self.modes[18] {
+                Some(3) // SIGQUIT
+            } else {
+                None
+            };
+            if let Some(signal) = signal {
+                if self.modes[12] & 0x80 == 0 {
+                    self.ligne.clear();
+                    self.files[ESCLAVE].clear();
+                }
+                if echo {
+                    self.files[MAITRE].extend(b"^");
+                    self.files[MAITRE].push_back(if signal == 2 { b'C' } else { b'\\' });
+                }
+                if self.groupe > 1 {
+                    self.signaux.push((self.groupe, signal));
+                }
+                return;
+            }
+        }
         if b == b'\r' && self.modes[1] & 1 != 0 {
             b = b'\n';
         }
@@ -204,7 +234,11 @@ pub fn ecrit(p: &Paire, c: usize, data: &[u8], non_bloquant: bool) -> i64 {
             }
             n += 1;
         }
+        let signaux = core::mem::take(&mut t.signaux);
         drop(t);
+        for (groupe, signal) in signaux {
+            super::proc::signale_groupe(groupe, signal);
+        }
         if n > 0 {
             fd::notifie_cle(fd::cle_de(p));
             return n;
@@ -249,7 +283,14 @@ pub fn ioctl(p: &Paire, c: usize, req: u64, arg: u64) -> i64 {
         fd::notifie_cle(fd::cle_de(p));
         return 0;
     }
-    let t = p.lock();
+    // Le groupe de l'appelant, lu AVANT le verrou du pty (ordre des verrous).
+    let appelant = if req == 0x540f { super::proc::sys_getpgid(0) as u32 } else { 0 };
+    let mut t = p.lock();
+    if req == 0x540f && t.groupe == 0 {
+        // Pas de terminal de controle suivi : le premier qui interroge, le
+        // shell, est le premier plan.
+        t.groupe = appelant;
+    }
     let buf = match req {
         0x80045430 if c == MAITRE => t.id.to_le_bytes().to_vec(), // TIOCGPTN
         0x80045439 if c == MAITRE => (t.verrouille as u32).to_le_bytes().to_vec(),

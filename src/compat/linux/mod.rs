@@ -590,11 +590,11 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
         // de son modele. Retourner succes ou copier le contenu serait un faux
         // hardlink et casserait les garanties POSIX.
         LINK => -errno::ENOTSUP,
-        // La surveillance de fichiers n'est pas encore un service noyau
-        // Bouchaud. ENOSYS est intentionnel : les bibliotheques retombent sur
-        // leur chemin sans surveillance (ex. timezone) au lieu de croire que
-        // l'abonnement existe.
-        INOTIFY_INIT1 => -errno::ENOSYS,
+        // BOUCHAUD_INOTIFY_V1 : surveillance de fichiers (fs/inotify.rs).
+        INOTIFY_INIT1 => file::sys_inotify_init(args[0] as u32),
+        INOTIFY_INIT => file::sys_inotify_init(0),
+        INOTIFY_ADD_WATCH => file::sys_inotify_add_watch(args[0] as i32, args[1], args[2] as u32),
+        INOTIFY_RM_WATCH => file::sys_inotify_rm_watch(args[0] as i32, args[1] as i32),
         STATFS => file::sys_statfs(args[0], args[1]),
         FSTATFS => file::sys_fstatfs(args[0] as i32, args[1]),
         TRUNCATE => file::sys_truncate(args[0], args[1]),
@@ -775,8 +775,13 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
             Some(identite) => identite.process.metadata.lock().gid as i64,
             None => task::current_process().metadata.lock().gid as i64,
         },
-        SETUID | SETGID | SETPGID | SETSID => 0,
-        GETPGRP | GETPGID | GETSID => 1,
+        SETUID | SETGID => 0,
+        // BOUCHAUD_GROUPES_PROCESSUS_V1 : vrais groupes et sessions.
+        SETPGID => proc::sys_setpgid(arg_pid(args[0]), arg_pid(args[1])),
+        SETSID => proc::sys_setsid(),
+        GETPGRP => proc::sys_getpgid(0),
+        GETPGID => proc::sys_getpgid(arg_pid(args[0])),
+        GETSID => proc::sys_getsid(arg_pid(args[0])),
         SCHED_GETAFFINITY => {
             // BOUCHAUD_AFFINITE_VISIBLE_V1 : le vrai masque de la tache, borne
             // aux coeurs en ligne. Rendait 1 en dur : musl en deduisait UN

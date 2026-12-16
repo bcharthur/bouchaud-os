@@ -65,6 +65,8 @@ pub enum FdKind {
     Epoll(Arc<SpinLock<Vec<(i32, u32, u64)>>>),
     /// `eventfd` : compteur 64 bits partage entre threads.
     EventFd(Arc<SpinLock<EventFdState>>),
+    /// `inotify` : surveillance de fichiers (BOUCHAUD_INOTIFY_V1).
+    Inotify(Arc<SpinLock<crate::fs::inotify::Etat>>),
     /// `timerfd` : echeance et periode, en ticks du timer noyau.
     TimerFd(Arc<SpinLock<TimerFdState>>),
     /// Socket reseau (TCP ou UDP).

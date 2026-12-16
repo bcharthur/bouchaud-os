@@ -151,6 +151,34 @@ pub struct Etendue {
     pub somme: u32,
 }
 
+// BOUCHAUD_IDENTIFIANTS_ATELIER_V1 -- jetons de connexion gardes sur STATE.
+//
+// Claude Code, `gh` et Codex rangent leur jeton en clair sous la racine de
+// l'atelier. Le disque n'est pas chiffre : on ne peut pas les y rendre
+// illisibles, mais on peut (1) ne jamais les ecrire avec un mode plus large que
+// 0600 / 0700 pour leurs dossiers, quel que soit celui que l'outil a laisse, et
+// (2) ne pas persister les copies que personne n'a demandees (`.git-credentials`,
+// `.netrc` : `gh auth git-credential` suffit). Fonctions pures, testees sur hote.
+pub const FICHIERS_SECRETS: &[&str] = &[".claude/.credentials.json", ".claude.json", ".config/gh/hosts.yml", ".codex/auth.json"];
+pub const DOSSIERS_SECRETS: &[&str] = &[".claude", ".config/gh", ".codex"];
+pub const COPIES_REFUSEES: &[&str] = &[".git-credentials", ".netrc"];
+
+/// Mode a ecrire pour `chemin` (relatif a la racine) : jamais plus large que
+/// 0600 pour un fichier secret ni 0700 pour son dossier.
+pub fn mode_identifiant(chemin: &str, dossier: bool, mode: u16) -> u16 {
+    let liste = if dossier { DOSSIERS_SECRETS } else { FICHIERS_SECRETS };
+    if liste.contains(&chemin) {
+        mode & if dossier { 0o700 } else { 0o600 }
+    } else {
+        mode
+    }
+}
+
+/// Copie en clair d'un identifiant que la persistance n'ecrit pas.
+pub fn copie_refusee(chemin: &str) -> bool {
+    COPIES_REFUSEES.contains(&chemin)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entree {
     /// Relatif a la racine, jamais vide, sans `.` ni `..`.

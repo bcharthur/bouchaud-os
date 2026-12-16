@@ -185,3 +185,23 @@ fn cache_et_disposition() {
     assert!(!tient(ZONE_DEBUT + ZONE_SECTEURS + 262_143, 262_144));
     assert_eq!(somme(b"123456789"), 0xCBF4_3926);
 }
+
+#[test]
+fn identifiants_jamais_plus_larges_que_600() {
+    assert_eq!(mode_identifiant(".claude/.credentials.json", false, 0o644), 0o600);
+    assert_eq!(mode_identifiant(".config/gh/hosts.yml", false, 0o666), 0o600);
+    assert_eq!(mode_identifiant(".claude", true, 0o755), 0o700);
+    assert_eq!(mode_identifiant(".config/gh", true, 0o775), 0o700);
+    // Un mode deja plus strict est conserve ; le reste n'est pas touche.
+    assert_eq!(mode_identifiant(".codex/auth.json", false, 0o400), 0o400);
+    assert_eq!(mode_identifiant("bouchaud-os/README.md", false, 0o644), 0o644);
+    assert_eq!(mode_identifiant("projet/.claude", true, 0o755), 0o755);
+}
+
+#[test]
+fn copies_en_clair_non_persistees() {
+    assert!(copie_refusee(".git-credentials"));
+    assert!(copie_refusee(".netrc"));
+    assert!(!copie_refusee("projet/.netrc"));
+    assert!(!copie_refusee(".config/gh/hosts.yml"));
+}

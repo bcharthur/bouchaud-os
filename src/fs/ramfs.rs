@@ -480,6 +480,11 @@ impl FileSystem {
     /// runs 37585729384, 37518121906, 37622716750).
     pub fn touche(&mut self, idx: usize) {
         if idx < self.nodes.len() {
+            // BOUCHAUD_INOTIFY_V1 : un fichier modifie. Les repertoires qui
+            // changent de date parce qu'on y cree un nom ne sont pas signales.
+            if crate::fs::inotify::actif() && self.nodes[idx].used && self.nodes[idx].kind == NodeKind::File {
+                crate::fs::inotify::modifie(self, idx, crate::fs::inotify_core::IN_MODIFY);
+            }
             self.nodes[idx].mtime = crate::kernel::abi::unix_time();
             self.nodes[idx].mtime_ns = 0;
             self.nodes[idx].version = version_neuve();
@@ -553,6 +558,9 @@ impl FileSystem {
             return Err("invalid name");
         }
         self.touche(parent);
+        if crate::fs::inotify::actif() {
+            crate::fs::inotify::cree_noeud(self, idx);
+        }
         Ok(idx)
     }
 
@@ -624,6 +632,9 @@ impl FileSystem {
         }
         // Une suppression sous `/persist` est une modification a ecrire.
         self.note_durable(idx);
+        if crate::fs::inotify::actif() {
+            crate::fs::inotify::supprime(self, idx);
+        }
         crate::fs::backing::unregister(idx);
         self.detache(idx);
         self.recycle(idx);
@@ -650,6 +661,9 @@ impl FileSystem {
             return Err("invalid name");
         }
         self.touche(parent);
+        if crate::fs::inotify::actif() {
+            crate::fs::inotify::cree_noeud(self, idx);
+        }
         Ok(idx)
     }
 

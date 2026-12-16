@@ -18,6 +18,8 @@ pub mod volume_rr;
 pub mod backing_attrib;
 pub mod fat32;
 pub mod cache_jetable;
+pub mod inotify;
+pub mod inotify_core;
 pub mod dossiers;
 pub mod dossiers_politique;
 pub mod ecriture_differee;
