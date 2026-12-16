@@ -70,3 +70,15 @@ Constats qui orientent le choix :
 **Recommandation (GO à donner par Arthur)** : option A, une seule PR. Avant fusion : preuve KVM sur Linux natif (ci-dessus), fin des campagnes en cours sur `9de1a4ac`, relance d'`integration-gate`. Si les rouges P13 hébergés persistent, la décision de politique est la vôtre : exécuter P13 et l'endurance sur un runner auto-hébergé Linux natif plutôt que d'abaisser une exigence. Option B (PR séparées) seulement si l'option A reste bloquée après la preuve native : documentation (FAST), puis noyau/compat, puis ordonnanceur avec sa preuve, puis le reste.
 
 Aucune fusion, aucun contournement, aucun seuil modifié.
+
+## Lenteur de la page de connexion Claude sur le Trigkey (journaux physiques, build `9de1a4ac`)
+
+Mesures sur le Trigkey (PHYSICAL), enregistreur de console continu pendant la session.
+
+- **Pas le noyau.** Fil principal de WebContent : 99,9 % de ses échantillons en espace utilisateur pendant le défi anti-robot de claude.ai ; CPU global 2 à 7 %, écran à 0–4 images/s (le fil principal ne repeint plus), délai clic→image jusqu'à 943 ms.
+- **Interpréteur WebAssembly.** 90 % des échantillons nommés sont dans `Wasm::BytecodeInterpreter` (opérations entières i32 : hachage / preuve de travail). Le défi réel finit par « Couldn't verify your browser » après ~7 min.
+- **Le JIT Cranelift fonctionne** : module d'essai à boucle, 5·10^7 itérations en 48 ms, `EXEC_AUXILIAIRE_RENDU` vu. Pour le module du défi, **aucun lancement de `cranelift-compiler`**, alors que des fils de pool ont travaillé quelques centaines de ms : le module est très probablement non éligible (`Validator.cpp` : fonctions avec locaux/résultats `v128` ou référence, mémoire 64 bits, appels à retours multiples → restent interprétées). **HYPOTHÈSE non démontrée** ; elle se tranche en extrayant le module du défi.
+- **Registre MAP_SHARED** (PR #434) : 1 171 nœuds et 86 395 pages parcourus linéairement sous un verrou global ; corrigé, mais sans effet sur ce défi (noyau ≈ 0 %).
+- **Bruit à traiter** : ~510 `SECURITY-DENY` `/dev/input` en 20 min (scan SDL manette dans WebContent) et 5 × 32 `fs-remove` de `.uuid` de fontconfig refusés.
+- **Contournement de connexion** : se connecter à Claude Code depuis le PC (URL de connexion ouverte sur un autre appareil, code collé dans le terminal du Trigkey), sans passer par Ladybird.
+- Niveaux : mesures PHYSICAL ; correctif #434 compilé et gardes HOST, gain NOT_RUN.
