@@ -82,3 +82,9 @@ Mesures sur le Trigkey (PHYSICAL), enregistreur de console continu pendant la se
 - **Bruit à traiter** : ~510 `SECURITY-DENY` `/dev/input` en 20 min (scan SDL manette dans WebContent) et 5 × 32 `fs-remove` de `.uuid` de fontconfig refusés.
 - **Contournement de connexion** : se connecter à Claude Code depuis le PC (URL de connexion ouverte sur un autre appareil, code collé dans le terminal du Trigkey), sans passer par Ladybird.
 - Niveaux : mesures PHYSICAL ; correctif #434 compilé et gardes HOST, gain NOT_RUN.
+
+## Fréquence CPU et module Wasm du défi (suite, build `3cbbb4718ac7` = #430 + #434 + mesure de fréquence)
+
+- **Fréquence (PHYSICAL, branche `features/frequence-effective`, lecture seule)** : APERF/MPERF relevés par cœur (tic du BSP, IPI de quantum des autres), ligne série `CPU_FREQ`. Le Ryzen 7 5800H repose à ~1,9 GHz (P-state 1), monte à 3,4–3,8 GHz sous charge (référence TSC 3,19 GHz) ; boost matériel actif (`HWCR.CpbDis=0`) ; CPPC désactivé (`enable=0x0`), le micrologiciel pilote. Aucun défaut noyau démontré : **aucun MSR n'est écrit**. Forcer P0 resterait à justifier par une mesure de gain (`NOT_RUN`).
+- **Module du défi** : `claude.ai/login` (et la page d'autorisation OAuth) charge un seul module Wasm de 123 602 octets (+ deux de 8 octets hCaptcha). Sans SIMD, référence, multi-valeur ni mémoire 64 bits : **l'hypothèse d'inéligibilité est fausse**. Sur le Trigkey, `cranelift-compiler` est bien lancé pour ce module et le régime établi est rapide (~0,1 ms par appel d'essai, imports neutres). La page de connexion elle-même charge vite (CPU 1 %).
+- **Reste ouvert** : la lenteur observée n'apparaît qu'après la saisie de l'e-mail (preuve de travail avec arguments réels), que je n'ai pas rejouée (aucun identifiant saisi à la place d'Arthur). Prochaine étape : rejouer avec la session d'Arthur et suivre `EXEC_AUXILIAIRE_RENDU` + `[PERF-RIP]` pendant le défi.
