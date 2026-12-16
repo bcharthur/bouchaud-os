@@ -14,7 +14,7 @@ RustRover, Rust, Cargo, Git, Node.js, Claude Code et Codex tournent sur le Trigk
 | Connexions | `xdg-open` n'ouvre que les fournisseurs connus, dans un onglet du navigateur déjà connecté s'il sait le faire, sinon dans une fenêtre séparée. | `src/gui/connexion.rs` |
 | Bureau en direct | Voir et piloter le Trigkey depuis le PC. | [PHYSICAL_LAB.md](PHYSICAL_LAB.md#bureau-en-direct) |
 
-Hors du disque, donc perdus au redémarrage : les arbres `CACHEDIR.TAG` (le `target` de Cargo), `.cache` et la session du navigateur du bureau.
+Le `target` de Cargo (arbre `CACHEDIR.TAG`) est gardé sur STATE dans la limite de 1 Gio pour l'ensemble des arbres étiquetés ; au-delà, l'arbre entier reste hors du disque. Hors du disque, donc perdus au redémarrage : `.cache` et la session du navigateur du bureau.
 
 ## Utiliser
 
@@ -26,7 +26,7 @@ claude                                  # ou codex
 git push origin HEAD                    # branche de travail, jamais main
 ```
 
-Connexions, une fois par machine : `claude auth login`, `gh auth login`. Les jetons sont rangés en clair dans `/home/atelier`, sur le disque interne : quiconque a la machine y a accès.
+Connexions, une fois par machine : `claude auth login`, `gh auth login`. Les jetons sont rangés en clair dans `/home/atelier`, sur le disque interne (non chiffré) : quiconque a la machine y a accès. La persistance écrit ces fichiers en 0600 (dossiers 0700) quel que soit leur mode, et n'écrit jamais `.git-credentials` ni `.netrc`. Avant de confier la machine : `sh tools/ci/rustrover/oublie_connexions.sh`.
 
 ## Reconstruire les volumes
 
@@ -52,4 +52,14 @@ Mesuré sur le Trigkey, build LAB, sauf mention contraire.
 | Retour arrière A/B provoqué | `NOT_RUN` dans cette campagne | |
 | Cycle complet sans PC (construction signée, OTA depuis GitHub) | `NOT_RUN` | aujourd'hui, le PC construit, signe et sert l'OTA |
 
-Limites connues : `ps` n'affiche aucun processus dans le terminal de l'IDE ; l'IDE ne reçoit pas les notifications de changement de fichiers (`fsnotifier` ne s'exécute pas) et relit donc le disque ; les aperçus web intégrés (JCEF) sont absents ; Node tourne sans JIT (`--jitless`) pour ne pas affaiblir W^X.
+Corrigé depuis, niveau **compilé + HOST + CI**, `NOT_RUN` sur le Trigkey : groupes de processus et sessions réels (`kill(-pgid)` signalait l'appelant : cause probable des blocages de Claude Code après Ctrl+C), `^C` d'un pty qui signale le premier plan (`groupes-probe`, CI `integration`), `fsnotifier` désactivé explicitement (binaire glibc sur un système musl, sans `inotify`), cache `target` persistant.
+
+Limites connues : `ps` n'affiche aucun processus dans le terminal de l'IDE ; l'IDE relit le disque au lieu de recevoir les notifications de fichiers (pas d'`inotify`) ; les aperçus web intégrés (JCEF) sont absents ; Node tourne sans JIT (`--jitless`) pour ne pas affaiblir W^X.
+
+## OTA sans le PC
+
+Chaîne existante, inchangée : `release-trigkey.yml` (manuel, environnement protégé, clé Ed25519 jamais hors du job de signature) produit `manifest`, `manifest.sig`, les parties et `SHA256SUMS`. L'agent `bo-ota` vérifie la signature contre les clés de confiance du noyau, l'anti-retour et chaque partie ; le transport n'est pas de confiance.
+
+Pour récupérer une release **privée** sans PC : `tools/lab/relais_ota_github.sh release <étiquette>` (ou `run <n°> <artefact>`) télécharge avec le `gh` déjà connecté, contrôle `SHA256SUMS`, et sert en lecture seule `127.0.0.1:8099/rel/`. Il faut une image construite avec `BO_OTA_SOURCE="http://<miroir PC> http://127.0.0.1:8099/rel"` (le PC reste servi en premier). Puis `bo-update verifier`. **`NOT_RUN`** : aucune image avec cette source n'existe encore, aucune release signée non plus ; le dépôt n'engage aucune clé de production.
+
+**Décision d'Arthur requise** : créer l'environnement protégé `trigkey-testing` avec le secret `BOUCHAUD_RELEASE_ED25519_PEM` et engager la moitié publique dans `src/kernel/update/cles_production.rs`, ou autoriser une clé LAB dans un environnement protégé. Tant que ce n'est pas fait, `release-trigkey.yml` refuse (fail closed).

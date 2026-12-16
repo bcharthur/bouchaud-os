@@ -26,5 +26,5 @@ Branche `features/self-hosting-physique`. Usage, état et limites : [AUTO_DEVELO
 1. Cycle sans PC : construction et signature en CI, puis OTA depuis GitHub. La clé LAB devrait devenir un secret d'environnement protégé : **décision d'Arthur**. Une image LAB contient le jeton BRDP et le numéro de série du NVMe ; ne jamais en publier une dans ce dépôt public.
 2. Retour arrière démontré : `bplab.py deployer --banc-ab-panique`.
 3. Intégrer le Ladybird qui annonce les onglets, puis rendre la session du navigateur persistante.
-4. `fsnotifier` ne s'exécute pas (format d'exécutable refusé), d'où l'avertissement de l'IDE.
-5. Claude Code reste parfois bloqué après un double Ctrl+C.
+4. ~~`fsnotifier`~~ désactivé explicitement (glibc sur musl, pas d'`inotify`) ; à requalifier sur le Trigkey (plus d'avertissement attendu).
+5. ~~Claude Code bloqué après Ctrl+C~~ : cause probable corrigée (groupes de processus), à requalifier sur le Trigkey.
