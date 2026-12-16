@@ -20,6 +20,9 @@ use crate::kernel::fd::{Canal, FdKind, FileDesc, CAPACITE_CANAL};
 use crate::kernel::sync::SpinLock;
 use crate::kernel::task::{self, EcranVirtuel, Priorite};
 
+/// Variable que la fenetre de connexion ajoute au lancement du navigateur : console
+/// coupee (l'URL porte des parametres de connexion) et URL propre a cette page.
+pub const ENV_CONNEXION: &str = "BO_CONNEXION=1";
 pub const CHEMIN_NAVIGATEUR: &str = "/bo-navigateur";
 
 // BOUCHAUD_GUI_SURFACE_DEUX_TAMPONS_V1 (P10+.3c) -- le contrat a deux tampons
@@ -221,8 +224,11 @@ impl Client {
         let mut base = crate::kernel::exec::shell_environment();
         #[cfg(volume_rr_rust)]
         applique_atelier(&mut base, env_sup);
-        let connexion = chemin == CHEMIN_NAVIGATEUR &&
-            env_sup.iter().any(|e| e.starts_with("BOUCHAUD_M9_URL="));
+        // Une page de connexion est DEMANDEE explicitement (`ENV_CONNEXION`). Deduire le
+        // mode de la seule presence de `BOUCHAUD_M9_URL` y rangeait aussi tout navigateur
+        // lance avec une URL (le scenario `bureau ring 3` de la CI) : sa console etait
+        // coupee et son URL retiree, il restait muet.
+        let connexion = chemin == CHEMIN_NAVIGATEUR && env_sup.iter().any(|e| e == ENV_CONNEXION);
         if connexion {
             base.retain(|e| !e.starts_with("BOUCHAUD_M9_URL="));
         }

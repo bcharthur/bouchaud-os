@@ -1676,6 +1676,7 @@ fn boucle() {
                 if client.image == client::CHEMIN_NAVIGATEUR)).count();
             let titre = alloc::format!("{} · Ladybird", nom);
             let env = [alloc::format!("BOUCHAUD_M9_URL={}", url),
+                String::from(client::ENV_CONNEXION),
                 String::from("BOUCHAUD_LADYBIRD_EPHEMERAL=1"),
                 String::from("BOUCHAUD_DISABLE_DISK_CACHE=1"),
                 String::from("BOUCHAUD_DISABLE_SQL=1")];
