@@ -52,6 +52,17 @@ pub fn est_etiquette(nom: &str, contenu: &[u8]) -> bool {
     nom == NOM_ETIQUETTE && contenu.starts_with(SIGNATURE)
 }
 
+// Atelier durable : un arbre etiquete (le `target` de Cargo) est GARDE tant que
+// l'ensemble des arbres gardes tient dans ce plafond ; au-dela, l'arbre entier
+// reste hors du disque, comme avant. Jamais une partie d'arbre : un `target`
+// tronque ferait recompiler autrement, pas plus vite.
+pub const BUDGET_CACHES_ATELIER: u64 = 1 << 30;
+
+// `deja` : octets des arbres deja gardes ; `taille` : octets de celui-ci.
+pub fn garde_arbre_atelier(deja: u64, taille: u64) -> bool {
+    deja.checked_add(taille).is_some_and(|t| t <= BUDGET_CACHES_ATELIER)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fichier {
     pub octets: usize,

@@ -184,3 +184,16 @@ fn verifie_invariants(fichiers: &[Fichier], l: &Limites) {
         }
     }
 }
+
+#[test]
+fn atelier_garde_un_arbre_entier_ou_rien() {
+    let b = BUDGET_CACHES_ATELIER;
+    assert!(garde_arbre_atelier(0, 0));
+    assert!(garde_arbre_atelier(0, b));
+    assert!(!garde_arbre_atelier(0, b + 1));
+    // Le cumul compte : un second arbre qui depasse est ecarte entier.
+    assert!(garde_arbre_atelier(b / 2, b / 2));
+    assert!(!garde_arbre_atelier(b / 2, b / 2 + 1));
+    // Pas de debordement arithmetique.
+    assert!(!garde_arbre_atelier(u64::MAX, 1));
+}
