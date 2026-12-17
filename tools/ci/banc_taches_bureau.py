@@ -90,9 +90,13 @@ class Banc(BancUtilisable):
         a = self.attend(r"TACHES_ACTION kill pid=(\d+) signal=9 resultat=(-?\d+)", 20, avant)
         self.exige(a is not None and a.group(1) == cible and a.group(2) == "0",
                    f"SIGKILL envoye depuis le ring 3 au PID {cible}")
-        r2 = self.attend(r"TACHES_RELEVE processus=(\d+) fenetres=(\d+)", 20, avant)
-        self.exige(r2 is not None and int(r2.group(2)) < int(rel.group(2)),
-                   f"la fenetre du Moniteur disparait apres l'arret force ({rel.group(2)} -> {r2.group(2) if r2 else '?'} fenetres)")
+        # Le releve a lieu chaque seconde : un releve pris avant la mort du
+        # client montre encore l'ancien total. On attend donc un releve qui
+        # affiche strictement moins de fenetres, sans accepter le premier venu.
+        moins = "|".join(str(n) for n in range(int(rel.group(2))))
+        r2 = self.attend(rf"TACHES_RELEVE processus=(\d+) fenetres=({moins}) ", 30, avant)
+        self.exige(r2 is not None,
+                   f"la fenetre du Moniteur disparait apres l'arret force (releve a moins de {rel.group(2)} fenetres)")
         self.exige(not FATAL.search(self.texte()), "aucune panique noyau")
 
     def bilan(self) -> int:
