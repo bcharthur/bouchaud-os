@@ -244,7 +244,9 @@ class MergeGate(unittest.TestCase):
 
         for paths, profile in (
             (b"docs/current/CI_CD_FABRIC.md\x00", "FAST"),
-            (b"src/kernel/memory/vmm.rs\x00", "FABRIC"),
+            (b"src/drivers/storage/nvme.rs\x00", "FABRIC"),
+            # BOUCHAUD_QUALIFICATION_PROPORTIONNEE_V1 : la memoire est une zone critique.
+            (b"src/kernel/memory/vmm.rs\x00", "FULL"),
             (b".github/workflows/bouchaud-ci.yml\x00", "FULL"),
             (b"src/kernel/memory/vmm.rs\x00docs/tool.py\x00", "FULL"),
             (b"unmapped.bin\x00", "FULL"),
