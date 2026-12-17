@@ -16,7 +16,9 @@ Un système d'exploitation natif expérimental, écrit principalement en Rust, a
 
 Bouchaud OS démarre sur x86_64 avec son propre noyau Rust, son ordonnanceur et ses pilotes. Il est **installé sur le disque d'un mini-PC réel** (Trigkey, Ryzen 7 5800H), y démarre sans clé USB et se met à jour tout seul, avec retour à la version précédente prévu en cas d'échec. Son bureau accueille des applications natives, le navigateur Navigateur, et des éléments d'interface de [BouchaudVisuels](third_party/visuels/AUTORISATION.md) exécutés depuis leur code d'origine.
 
-**État au 11 décembre 2026.** [Détail et niveaux de preuve](docs/current/STATUS_CURRENT.md) · [Ce qui manque](docs/current/KNOWN_LIMITATIONS.md) · [Feuille de route](docs/current/ROADMAP_CURRENT.md)
+**État au 17 décembre 2026.** [Détail et niveaux de preuve](docs/current/STATUS_CURRENT.md) · [Ce qui manque](docs/current/KNOWN_LIMITATIONS.md) · [Feuille de route](docs/current/ROADMAP_CURRENT.md)
+
+**En qualification (17 décembre 2026).** Plusieurs PR sont ouvertes, regroupées dans un candidat de livraison pour le Trigkey : socle self-hosting et ordonnancement équitable (#430), fork concurrent (#437), magasins de frames par CPU et présentation GOP par lignes (#438), cache de pages fragmenté (#439), sonde AMD du scanout (#440) et correctif des cookies du navigateur (#441). Niveau de preuve atteint à ce jour : compilé et CI hébergée ; PHYSICAL (Trigkey) : `NOT_RUN`. Les gains de rapidité, fluidité et mémoire ne sont pas annoncés tant qu'ils ne sont pas mesurés sur la machine réelle.
 
 ## À quoi ça ressemble
 
