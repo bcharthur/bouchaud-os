@@ -49,6 +49,11 @@
 
 static atomic_long cycles, corruptions, echecs_fork, echecs_enfant, tours_ecrivains, lectures;
 static atomic_int fin;
+/* Diagnostic d'arret : ce que chaque lanceur attend (pid) et quels fils ont fini.
+ * Un lanceur bloque dans waitpid est un enfant jamais termine OU un reveil perdu. */
+static atomic_long lanc_pid[64];
+static atomic_int lanc_etat[64]; /* 0 hors cycle, 1 fork, 2 waitpid, 3 termine */
+static atomic_int fil_fini[64];
 static const char *mode_enfant = "touche";
 static int tube[2];
 static char *regions[MAX_ECRIVAINS];
@@ -268,8 +273,9 @@ static void *churn_fils(void *arg) {
 /* ---- lanceurs ----------------------------------------------------------- */
 
 static void *lanceur(void *arg) {
-    (void)arg;
+    int idx = (int)(intptr_t)arg;
     while (!atomic_load(&fin)) {
+        atomic_store(&lanc_etat[idx], 1);
         pid_t p = fork();
         if (p == 0) {
             if (strcmp(mode_enfant, "touche") == 0 || strcmp(mode_enfant, "fork") == 0) enfant_touche();
@@ -285,11 +291,15 @@ static void *lanceur(void *arg) {
             continue;
         }
         int statut = 0;
+        atomic_store(&lanc_pid[idx], p);
+        atomic_store(&lanc_etat[idx], 2);
         if (waitpid(p, &statut, 0) != p || !WIFEXITED(statut) || WEXITSTATUS(statut) != 0) {
             atomic_fetch_add(&echecs_enfant, 1);
         }
+        atomic_store(&lanc_etat[idx], 0);
         atomic_fetch_add(&cycles, 1);
     }
+    atomic_store(&lanc_etat[idx], 3);
     return NULL;
 }
 
@@ -341,7 +351,7 @@ int main(int argc, char **argv) {
     pthread_create(&r2, NULL, lecteur, (void *)1);
     pthread_create(&w, NULL, emetteur, NULL);
     for (int i = 0; i < nb_ecrivains; i++) pthread_create(&e[i], NULL, ecrivain, (void *)(intptr_t)i);
-    for (int i = 0; i < nb_lanceurs; i++) pthread_create(&l[i], NULL, lanceur, NULL);
+    for (int i = 0; i < nb_lanceurs; i++) pthread_create(&l[i], NULL, lanceur, (void *)(intptr_t)i);
     pthread_t ch[4];
     for (int i = 0; i < nb_churn; i++) pthread_create(&ch[i], NULL, i % 2 == 0 ? churn_gros : churn_fils, (void *)(intptr_t)i);
     double debut = maintenant(), prochain = debut + 5;
@@ -356,6 +366,24 @@ int main(int argc, char **argv) {
         }
     }
     atomic_store(&fin, 1);
+    {
+        /* Les lanceurs finissent en une fraction de seconde si le noyau
+         * reveille waitpid. Au-dela de 20 s : on dit qui attend quoi. */
+        double limite = maintenant() + 20;
+        for (;;) {
+            int restants = 0;
+            for (int i = 0; i < nb_lanceurs; i++) if (atomic_load(&lanc_etat[i]) != 3) restants++;
+            if (!restants) break;
+            if (maintenant() > limite) {
+                for (int i = 0; i < nb_lanceurs; i++)
+                    if (atomic_load(&lanc_etat[i]) != 3)
+                        printf("FORK_CONC_BLOQUE lanceur=%d etat=%d pid=%ld\n", i, atomic_load(&lanc_etat[i]), atomic_load(&lanc_pid[i]));
+                fflush(stdout);
+                break;
+            }
+            usleep(100000);
+        }
+    }
     for (int i = 0; i < nb_lanceurs; i++) pthread_join(l[i], NULL);
     for (int i = 0; i < nb_ecrivains; i++) pthread_join(e[i], NULL);
     for (int i = 0; i < nb_churn; i++) pthread_join(ch[i], NULL);
