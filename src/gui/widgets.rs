@@ -1724,20 +1724,31 @@ fn draw_lanceur(mx: i32, my: i32) {
     use crate::gui::atelier::{lanceur, matiere};
     let zone = window::zone_lanceur();
     crate::gui::atelier::fond::dessine_floute(zone.y as usize, fb::height());
-    let n = window::applications();
+    let integrees = window::applications();
+    let installees = crate::gui::bibliotheque::liste();
+    let n = integrees + installees.len();
     let survol = window::ligne_menu_survolee(mx, my);
     let cote = lanceur::icone(zone);
-    for (i, (nom, kind)) in MENU.iter().take(n).enumerate() {
+    for i in 0..n {
         let c = lanceur::cellule(zone, n, i);
         if survol == Some(i) {
             matiere::pave(crate::gui::windowing::Rect::new(c.x + 6, c.y, (c.w - 12) as u32,
                 (c.h - 6) as u32), 22, 0xffffff, 0x2a);
         }
         let x = c.x + (c.w - cote) / 2;
-        if let Some(icone) = crate::gui::icones::pour_kind(*kind) {
-            crate::gui::icones::dessine(icone, x.max(0) as usize, (c.y + 8).max(0) as usize,
-                cote as usize);
-        }
+        let nom: &str = if i < integrees {
+            let (nom, kind) = &MENU[i];
+            if let Some(icone) = crate::gui::icones::pour_kind(*kind) {
+                crate::gui::icones::dessine(icone, x.max(0) as usize, (c.y + 8).max(0) as usize,
+                    cote as usize);
+            }
+            nom
+        } else {
+            // L'icone officielle du paquet (`Installee::icone`) est posee par
+            // `icones::dessine_externe` (PR des icones PNG) ; sans elle, la case
+            // reste sans image : jamais d'icone inventee pour une application tierce.
+            &installees[i - integrees].nom
+        };
         let w = fb::text_width(nom, 14.0, false) as i32;
         fb::draw_text_prop((c.x + (c.w - w) / 2).max(0) as usize, (c.y + cote + 20) as usize,
             nom, 0xffffff, 14.0, false);

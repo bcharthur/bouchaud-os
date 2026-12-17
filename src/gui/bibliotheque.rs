@@ -1,0 +1,66 @@
+//! Les applications INSTALLEES depuis la bibliotheque (BOUCHAUD_PAQUETS_V1),
+//! telles que le lanceur les montre.
+//!
+//! L'installation est faite par `/bin/bo-pkg` (anneau 3) : il ecrit
+//! `/persist/apps/<id>/` et valide l'etat dans `/persist/.bouchaud/paquets`
+//! (renommage atomique). Ce module ne fait que LIRE -- il ne verifie aucune
+//! signature : elle l'a ete a l'installation, et `/persist` n'est ecrit que par
+//! ce gestionnaire. Il suit la meme regle que `bo-pkg recupere` : l'etat fait
+//! foi ; un dossier absent de l'etat, ou d'une autre version, est ignore.
+//!
+//! L'icone affichee est celle que l'editeur a livree DANS le paquet signe
+//! (`icone=` du manifeste) ; sans elle, le lanceur laisse la case sans image
+//! plutot que d'en inventer une.
+use alloc::string::String;
+use alloc::vec::Vec;
+use bouchaud_pkg_core::etat::Etat;
+use bouchaud_pkg_core::manifeste;
+
+const RACINE: &str = "/persist/apps";
+const ETAT: &str = "/persist/.bouchaud/paquets";
+/// Une icone plus grosse n'est pas decodee a chaque ouverture du lanceur.
+const ICONE_MAX: usize = 512 * 1024;
+/// Plafond d'applications montrees (le lanceur est une grille d'ecran).
+const MAX: usize = 56;
+
+pub struct Installee {
+    pub id: String,
+    pub nom: String,
+    /// Chemin absolu de l'executable.
+    pub exec: String,
+    pub icone: Option<Vec<u8>>,
+}
+
+static mut LISTE: Vec<Installee> = Vec::new();
+
+/// SAFETY : fil unique du gestionnaire de fenetres, comme `icones::CACHE`.
+pub fn liste() -> &'static [Installee] {
+    unsafe { &*core::ptr::addr_of!(LISTE) }
+}
+
+fn lit(chemin: &str) -> Option<Vec<u8>> {
+    let fs = crate::fs::ramfs::fs();
+    let noeud = fs.resolve(chemin, 0)?;
+    Some(fs.nodes[noeud].content.clone())
+}
+
+/// Relit l'etat et les manifestes ; appelee a l'ouverture du lanceur.
+pub fn rafraichit() {
+    let mut v: Vec<Installee> = Vec::new();
+    if let Some(etat) = lit(ETAT).and_then(|b| core::str::from_utf8(&b).ok().and_then(Etat::analyse)) {
+        for i in etat.tous() {
+            if v.len() >= MAX {
+                break;
+            }
+            let dir = alloc::format!("{}/{}", RACINE, i.id);
+            let Some(p) = lit(&alloc::format!("{dir}/.manifeste")).and_then(|m| manifeste::analyse(&m).ok()) else { continue };
+            if p.id != i.id || p.version != i.version {
+                continue;
+            }
+            let Some(lance) = p.lance.as_ref() else { continue };
+            let icone = p.icone.as_ref().and_then(|c| lit(&alloc::format!("{dir}/{c}"))).filter(|b| b.len() <= ICONE_MAX);
+            v.push(Installee { id: p.id.clone(), nom: p.nom.clone(), exec: alloc::format!("{dir}/{lance}"), icone });
+        }
+    }
+    unsafe { *core::ptr::addr_of_mut!(LISTE) = v };
+}

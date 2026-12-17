@@ -3488,7 +3488,13 @@ fn handle_click(
         //
         // Ce qui est surligne doit etre ce qui s'ouvre. Une seule definition.
         if let Some(row) = window::ligne_menu_survolee(mx, my) {
-            if let Some(&(_, kind)) = MENU.get(row) {
+            if window::lanceur() && row >= window::applications() {
+                // Une application de la bibliotheque (BOUCHAUD_PAQUETS_V1).
+                if let Some(app) = crate::gui::bibliotheque::liste().get(row - window::applications()) {
+                    crate::serial_println!("BOUCHAUD_PKG_LANCE id={} exec={}", app.id, app.exec);
+                    fenetre_ouverte = lance_application_zone(wins, home, degats, &app.exec, &app.nom, (700, 480));
+                }
+            } else if let Some(&(_, kind)) = MENU.get(row) {
                 if kind == usize::MAX {
                     crate::serial_println!("BOUCHAUD_BUREAU_FIN raison=menu_quitter");
                     *quit = true;
@@ -3543,6 +3549,7 @@ fn handle_click(
     let depuis_marque = widgets::bouton_marque().hit(mx, my);
     if depuis_marque || cible_dock == Some(crate::gui::atelier::dock::Cible::Applications) {
         window::ancre_menu_barre(depuis_marque);
+        crate::gui::bibliotheque::rafraichit();
         *menu_open = true;
         journalise_menu();
         for (rect, cible) in transition::menu_bascule(window::menu_proto(), barre_taches_rect()).iter() {
