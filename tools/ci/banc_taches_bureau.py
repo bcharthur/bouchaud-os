@@ -5,7 +5,7 @@
   2. le noyau lance /bin/taches-gui et /bin/moniteur-gui (BOUCHAUD_APP_LAUNCH),
      qui chargent la police d'Atelier et lisent /proc (TACHES_RELEVE) ;
   3. Tab (vue Processus), fleches : la selection atteint le processus
-     `attends` ; Maj+Suppr puis Entree -> SIGKILL envoye depuis le ring 3
+     `moniteur-gui` (application de test non critique) ; Maj+Suppr puis Entree -> SIGKILL envoye depuis le ring 3
      (TACHES_ACTION ... signal=9 resultat=0) ;
   4. le releve suivant compte un processus de moins ; aucune panique ;
      captures d'ecran.
@@ -36,15 +36,13 @@ class Banc(BancUtilisable):
               "-I", str(RACINE / "userland/libs/mesures")]
         subprocess.run(cc + ["-o", str(b / "taches-gui"), str(RACINE / "userland/apps/taches/taches-gui.c")], check=True)
         subprocess.run(cc + ["-o", str(b / "moniteur-gui"), str(RACINE / "userland/apps/moniteur/moniteur-gui.c")], check=True)
-        subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-o", str(b / "attends"),
-                        str(RACINE / "tools/userland/attends.c")], check=True)
         scen = self.sortie / "scen"
         (scen / "bin").mkdir(parents=True)
-        for nom in ("taches-gui", "moniteur-gui", "attends"):
+        for nom in ("taches-gui", "moniteur-gui"):
             shutil.copy(b / nom, scen / "bin" / nom)
             (scen / "bin" / nom).chmod(0o755)
         (scen / "garde-vm-vivante").write_text("")
-        (scen / "autorun").write_text("export BO_ATELIER_OUVRE=3,12\ndesktop\n/bin/attends 600\n")
+        (scen / "autorun").write_text("export BO_ATELIER_OUVRE=3,12\ndesktop\n")
         self.disque = self.sortie / "disque.img"
         subprocess.run(["./mkdisk.sh", str(scen)], cwd=RACINE / "tools/userland",
                        env=dict(os.environ, IMAGE=str(self.disque)), check=True, stdout=subprocess.DEVNULL)
@@ -74,10 +72,10 @@ class Banc(BancUtilisable):
             self.mon.cmd("sendkey down")
             time.sleep(0.3)
             s = self.attend(r"TACHES_SELECTION vue=1 pid=(\d+) nom=(\S+)", 3, avant)
-            if s and s.group(2) == "attends":
+            if s and s.group(2) == "moniteur-gui":
                 cible = s.group(1)
                 break
-        self.exige(cible is not None, "la selection clavier atteint le processus attends")
+        self.exige(cible is not None, "la selection clavier atteint le processus moniteur-gui (application de test non critique)")
         if not cible:
             for ligne in self.texte().splitlines():
                 if "TACHES_" in ligne or "APP_GUI" in ligne:
@@ -92,8 +90,9 @@ class Banc(BancUtilisable):
         a = self.attend(r"TACHES_ACTION kill pid=(\d+) signal=9 resultat=(-?\d+)", 20, avant)
         self.exige(a is not None and a.group(1) == cible and a.group(2) == "0",
                    f"SIGKILL envoye depuis le ring 3 au PID {cible}")
-        r2 = self.attend(r"TACHES_RELEVE processus=(\d+)", 20, avant)
-        self.exige(r2 is not None, "le releve suivant change : le processus tue n'est plus liste")
+        r2 = self.attend(r"TACHES_RELEVE processus=(\d+) fenetres=(\d+)", 20, avant)
+        self.exige(r2 is not None and int(r2.group(2)) < int(rel.group(2)),
+                   f"la fenetre du Moniteur disparait apres l'arret force ({rel.group(2)} -> {r2.group(2) if r2 else '?'} fenetres)")
         self.exige(not FATAL.search(self.texte()), "aucune panique noyau")
 
     def bilan(self) -> int:

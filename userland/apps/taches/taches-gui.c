@@ -106,9 +106,33 @@ static const struct ligne *cherche(const struct ligne *t, int n, int pid)
     return 0;
 }
 
+/* La selection suit son PID (ou l'identifiant de la fenetre), pas sa ligne :
+ * le tri par CPU reordonne la liste a chaque releve, et la ligne choisie ne
+ * doit pas sauter sous le curseur. */
+static int cle_pid;
+static uint64_t cle_fen;
+
+static void memorise_selection(void)
+{
+    cle_pid = vue == VUE_PROC && selection >= 0 && selection < n_procs ? procs[selection].p.pid : 0;
+    cle_fen = vue == VUE_APPS && selection >= 0 && selection < n_fen ? fenetres[selection].id : 0;
+}
+
+static void restaure_selection(void)
+{
+    if (cle_pid) {
+        selection = -1;
+        for (int i = 0; i < n_procs; i++) if (procs[i].p.pid == cle_pid) selection = i;
+    } else if (cle_fen) {
+        selection = -1;
+        for (int i = 0; i < n_fen; i++) if (fenetres[i].id == cle_fen) selection = i;
+    }
+}
+
 /* Un releve : processus, fenetres, nombre de coeurs. */
 static void releve(void)
 {
+    memorise_selection();
     uint64_t t = maintenant_ns();
     uint64_t dt = t_precedent_ns ? t - t_precedent_ns : 0;
     memcpy(precedent, procs, sizeof procs);
@@ -154,6 +178,7 @@ static void releve(void)
             s += l + (s[l] == '\n');
         }
     }
+    restaure_selection();
     if (n_procs != dernier_p || n_fen != dernier_f) {
         fprintf(stderr, "TACHES_RELEVE processus=%d fenetres=%d coeurs=%u\n", n_procs, n_fen, coeurs);
         dernier_p = n_procs; dernier_f = n_fen;
@@ -356,7 +381,9 @@ static void clic(int x, int y)
         if (vue != VUE_PROC) return;
         if (x < 66) tri = TRI_PID; else if (x < W - 340) tri = TRI_NOM;
         else if (x < W - 160) tri = TRI_CPU; else tri = TRI_MEM;
+        memorise_selection();
         qsort(procs, (size_t)n_procs, sizeof procs[0], cmp_proc);
+        restaure_selection();
         return;
     }
     int by = H - 78;
