@@ -30,3 +30,31 @@ resté à 0 : le correctif TLB de #430 n'agit pas sur ce défaut.
 - La branche de cette PR part de `main` : compilée, gardes HOST ; KVM et
   PHYSICAL NOT_RUN à ce SHA. Les mesures portent sur `3bdfaa49`.
 - Latence des casses COW sous charge (P13) : NOT_RUN.
+
+## Second défaut, masqué par le premier : fausse fin de fichier sur un tube
+`read()` testait « vide » sous un verrou, puis prenait les octets sous un
+second. Deux lecteurs d'un même tube : le perdant rendait 0 alors que des
+écrivains existaient. `cargo` : « early EOF on jobserver pipe », sans
+`PROCESS_FAULT`. Les 6 réussites ci-dessus ne suffisaient pas à l'exclure.
+
+Correctif `12c9c877` (BOUCHAUD_TUBE_LECTEURS_V1) : test et prise sous le même
+verrou. `tube-atomicite-probe` a une phase à 8 lecteurs pour 3 jetons.
+
+| PHYSICAL (Trigkey) | `2679ea60` sans correctif | `366a21c8` avec |
+|---|---|---|
+| Lecteurs recevant une fausse fin | 8 / 8 | 0 / 8, trois passes |
+| `cargo check` complet, 16 jobs | 2 échecs sur 11 | 25 réussites sur 25 |
+| `cow-perimee-probe 40 10` | PASS | PASS |
+
+## Train d'intégration `chore/train-apres-430`
+#430 + #433 #434 #435 #437 #438 #439 #440 #441 #444 #445 #446 #448 #450 #451.
+Hors train : #447 (brouillon), #449 (règles de CI, qualifiées à part).
+Corrigé à l'intégration : « Taches » et « Logiciels » portaient le même `kind` ;
+icônes des paquets branchées dans le lanceur. Vu sur le Trigkey à `366a21c8`,
+QUALIFIE_PHYSIQUE. Ladybird et fluidité sur le train : NOT_RUN.
+
+## Connu, non traité
+`storage / unix-fs`, cas « retard » de `run_nvme_parallele.sh` : rouge une fois
+à `3bdfaa49` (quatre lectures bloquées derrière celle que nbdkit retient). Les
+réponses reviennent dans l'ordre 30, 31, 32, 33 : le blocage est côté hôte du
+banc, pas dans le pilote. Vert sur les deux SHA précédents.
