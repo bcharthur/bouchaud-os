@@ -19,6 +19,8 @@
  * Souris : onglets, en-tetes de colonnes (tri), lignes, boutons, molette.
  *
  * Journal (sortie d'erreur, lue par les bancs) :
+ *   TACHES_RELEVE processus= fenetres= coeurs=
+ *   TACHES_SELECTION vue= pid= nom=
  *   TACHES_ACTION kill pid= signal= resultat=
  */
 #include <dirent.h>
@@ -138,6 +140,7 @@ static void releve(void)
     qsort(procs, (size_t)n_procs, sizeof procs[0], cmp_proc);
     t_precedent_ns = t;
 
+    static int dernier_p = -1, dernier_f = -1;
     n_fen = 0;
     static char fen[8192];
     if (lis("/proc/bouchaud/fenetres", fen, sizeof fen) >= 0) {
@@ -149,6 +152,10 @@ static void releve(void)
             if (mes_parse_fenetre(ligne, &fenetres[n_fen]) == 0) n_fen++;
             s += l + (s[l] == '\n');
         }
+    }
+    if (n_procs != dernier_p || n_fen != dernier_f) {
+        fprintf(stderr, "TACHES_RELEVE processus=%d fenetres=%d coeurs=%u\n", n_procs, n_fen, coeurs);
+        dernier_p = n_procs; dernier_f = n_fen;
     }
 }
 
@@ -363,6 +370,14 @@ static void clic(int x, int y)
     }
 }
 
+static void journal_selection(void)
+{
+    const char *nom = "";
+    int pid = pid_selectionne(&nom);
+    if (selection >= 0)
+        fprintf(stderr, "TACHES_SELECTION vue=%d pid=%d nom=%s\n", vue, pid, nom);
+}
+
 static void touche(uint32_t code, uint32_t unicode, uint32_t mods)
 {
     (void)unicode;
@@ -383,6 +398,9 @@ static void touche(uint32_t code, uint32_t unicode, uint32_t mods)
     case CG_T_SUPPR: if (mods & 1) demande_force(); else ferme(); break;
     default: break;
     }
+    if (code == CG_T_TAB || code == CG_T_HAUT || code == CG_T_BAS || code == CG_T_PAGE_HAUT
+        || code == CG_T_PAGE_BAS || code == CG_T_DEBUT || code == CG_T_FIN)
+        journal_selection();
 }
 
 static void molette(int delta, int x, int y)

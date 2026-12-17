@@ -206,8 +206,7 @@ static void dessine(uint32_t l, uint32_t h)
     int y2 = y + h1 + m, h2 = 130;
     carte(x2, y2, colw, h2, "Stockage");
     courbe(x2 + 10, y2 + 32, colw - 20, 40, &h_disque, VERT);
-    debit(s, sizeof s, nvme_r_s, nvme_r_ok);
-    snprintf(a, sizeof a, "%s", s);
+    debit(a, sizeof a, nvme_r_s, nvme_r_ok);
     debit(b, sizeof b, nvme_w_s, nvme_w_ok);
     snprintf(s, sizeof s, "NVMe  lecture %s · écriture %s", a, b);
     cg_texte(&cg_p12, x2 + 10, y2 + 80, s, ENCRE, 0, x2 + colw - 10);

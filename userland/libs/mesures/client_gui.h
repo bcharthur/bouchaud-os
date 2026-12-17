@@ -190,7 +190,7 @@ static inline int cg_lance(const struct cg_app *a)
     struct pollfd f = { cg_fd, POLLIN, 0 };
     if (poll(&f, 1, 200) > 0) cg__pompe(a);
     cg__present(a);
-    fprintf(stderr, "%s_PRETE pid=%d police=%d\n", a->titre, (int)getpid(), police);
+    fprintf(stderr, "APP_GUI_PRETE titre=%s pid=%d police=%d\n", a->titre, (int)getpid(), police);
     for (;;) {
         f.revents = 0;
         int r = poll(&f, 1, a->periode_ms);

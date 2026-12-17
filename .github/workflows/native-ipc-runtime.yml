@@ -106,6 +106,15 @@ jobs:
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/journal-bureau
 
+      # Gestionnaire de taches et Moniteur systeme : deux applications ring 3
+      # qui lisent /proc ; selection clavier d'un processus, arret force
+      # confirme (SIGKILL depuis le ring 3), captures PNG.
+      - name: Bureau noyau -- Gestionnaire de taches et Moniteur systeme ring 3 (TCG)
+        run: |
+          python3 tools/ci/banc_taches_bureau.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/taches-bureau
+
       # BOUCHAUD_NATIVE_SERVICES_V1 : service ring 3 supervise (spawn natif,
       # crash injecte, hang, budget, arret, fuite de handles) et refus des
       # cycles d'objets natifs. SMP1 et SMP4 sur le MEME noyau.
@@ -140,6 +149,8 @@ jobs:
             target/calculatrice-bureau-noyau/*.png
             target/notes-bureau/serie.log
             target/notes-bureau/*.png
+            target/taches-bureau/serie.log
+            target/taches-bureau/*.png
             target/journal-bureau/serie.log
           if-no-files-found: error
           retention-days: 14
