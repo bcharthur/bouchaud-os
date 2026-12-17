@@ -1137,6 +1137,21 @@ static P13_PUBLIE_PAR_CPU: crate::kernel::sync::SpinLockIrq<P13PubState> =
         anomalies: 0,
     });
 
+/// Cumuls par coeur logique `(user_ns, system_ns, idle_ns)`, tels que publies
+/// par `proc_cpu_publie` : seulement des points coherents et causaux de CE coeur.
+/// Un coeur sans point valide est omis (jamais rempli de zeros inventes).
+/// Appeler `proc_cpu_publie` juste avant pour rafraichir les points.
+pub fn proc_cpu_par_coeur() -> Vec<(usize, u64, u64, u64)> {
+    let state = P13_PUBLIE_PAR_CPU.lock();
+    let mut coeurs = Vec::new();
+    for (indice, cpu) in state.per_cpu.iter().enumerate().take(state.online) {
+        if cpu.valid {
+            coeurs.push((indice, cpu.user_ns, cpu.system_ns, cpu.idle_ns));
+        }
+    }
+    coeurs
+}
+
 /// Vue /proc/stat construite depuis les derniers triplets entiers et causaux
 /// par CPU. La vue brute `proc_cpu_cumul` demeure distincte et instrumentee.
 /// Une violation physique n'est JAMAIS requalifiee en succes par ce cache.

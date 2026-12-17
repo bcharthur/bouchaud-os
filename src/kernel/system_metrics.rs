@@ -54,6 +54,11 @@ pub(crate) struct Sample {
     pub virgl_ready: bool,
     pub virgl_frames: u64,
     pub virgl_uploaded_pixels: u64,
+    pub net_present: bool,
+    pub net_rx_bytes: u64,
+    pub net_tx_bytes: u64,
+    pub net_rx_bytes_per_sec: Option<u64>,
+    pub net_tx_bytes_per_sec: Option<u64>,
 }
 
 static LAST: SpinLock<Option<Sample>> = SpinLock::new(None);
@@ -75,8 +80,19 @@ fn collect(time_ns: u64, old: Option<Sample>) -> Sample {
     let (barrier_ns, barrier_max_ns) = crate::fs::persistance::barrier_timing();
     let (_, scheduler_wait_max_ns, _) = task::compteurs_veille();
     let (desktop_frames, desktop_present_buckets_us) = crate::gui::composition::presentation_stats();
+    // Carte reseau : octets cumules depuis le releve en LECTURE SEULE du pilote
+    // (`releve` ne touche a aucun registre d'etat). Un `chip_cmd` nul est une
+    // carte non initialisee : `releve` rend alors un releve vide, pas des
+    // compteurs a zero -- on declare la carte absente plutot que de mesurer 0.
+    let net = {
+        let r = crate::drivers::rtl8168::releve();
+        (r.chip_cmd != 0).then_some((r.rx_octets, r.tx_octets))
+    };
     let mut new = Sample {
         time_ns,
+        net_present: net.is_some(),
+        net_rx_bytes: net.map_or(0, |n| n.0),
+        net_tx_bytes: net.map_or(0, |n| n.1),
         cpu_online: cpu.online,
         cpu_user_ns: cpu.user_ns,
         cpu_system_ns: cpu.system_ns,
@@ -136,6 +152,10 @@ fn collect(time_ns: u64, old: Option<Sample>) -> Sample {
         if old.nvme_present && new.nvme_present {
             new.nvme_read_bytes_per_sec = rate(new.nvme_read_bytes, old.nvme_read_bytes);
             new.nvme_write_bytes_per_sec = rate(new.nvme_write_bytes, old.nvme_write_bytes);
+        }
+        if old.net_present && new.net_present {
+            new.net_rx_bytes_per_sec = rate(new.net_rx_bytes, old.net_rx_bytes);
+            new.net_tx_bytes_per_sec = rate(new.net_tx_bytes, old.net_tx_bytes);
         }
         if old.persist_available && new.persist_available {
             new.persist_payload_bytes_per_sec = rate(new.persist_payload_bytes, old.persist_payload_bytes);
@@ -204,7 +224,8 @@ fn records(s: Sample, scheduler: bool) -> alloc::string::String {
     let mut out = format!(
         "SYSTEM_METRICS version=1 monotonic_ns={} cpu_online={} cpu_busy_pct={} cpu_user_ns={} cpu_system_ns={} cpu_idle_ns={} ram_used_bytes={} ram_free_bytes={} ram_total_bytes={} ram_used_pct={}\n\
          DISK_METRICS monotonic_ns={} ata_present={} ata_backing_read_ops={} ata_backing_read_bytes={} ata_backing_read_ns={} ata_backing_read_max_ns={} ata_backing_read_bytes_per_sec={} nvme_present={} nvme_reads={} nvme_writes={} nvme_flushes={} persist_barrier_ns={} persist_barrier_max_ns={} nvme_read_bytes_per_sec={} nvme_write_bytes_per_sec={} persist_payload_bytes_per_sec={} persist_commits={} persist_barriers={} persist_barriers_unavailable={}\n\
-         GPU_METRICS monotonic_ns={} desktop_backend={} vulkan_render=N/A utilization_pct=N/A virgl_ready={} virgl_frames={} virgl_uploaded_pixels={} virtio_presents={} virtio_errors={} virtio_present_ns={} virtio_present_mean_us={} desktop_frames={} desktop_present_p50_bucket_us={} desktop_present_p95_bucket_us={} desktop_present_p99_bucket_us={}\n",
+         GPU_METRICS monotonic_ns={} desktop_backend={} vulkan_render=N/A utilization_pct=N/A virgl_ready={} virgl_frames={} virgl_uploaded_pixels={} virtio_presents={} virtio_errors={} virtio_present_ns={} virtio_present_mean_us={} desktop_frames={} desktop_present_p50_bucket_us={} desktop_present_p95_bucket_us={} desktop_present_p99_bucket_us={}\n\
+         NET_METRICS monotonic_ns={} nic_present={} rx_bytes={} tx_bytes={} rx_bytes_per_sec={} tx_bytes_per_sec={}\n",
         s.time_ns, s.cpu_online, value(s.cpu_busy_pct), s.cpu_user_ns, s.cpu_system_ns,
         s.cpu_idle_ns, s.ram_used_bytes, s.ram_total_bytes - s.ram_used_bytes, s.ram_total_bytes, Available(s.ram_used_pct()),
         s.time_ns, u8::from(s.ata_present), s.ata_read_ops, s.ata_read_bytes, s.ata_read_ns, s.ata_read_max_ns,
@@ -217,6 +238,9 @@ fn records(s: Sample, scheduler: bool) -> alloc::string::String {
         s.virtio_presents, s.virtio_errors, s.virtio_present_ns, value(s.virtio_present_us), s.desktop_frames,
         value(s.desktop_present_buckets_us[0]), value(s.desktop_present_buckets_us[1]),
         value(s.desktop_present_buckets_us[2]),
+        s.time_ns, u8::from(s.net_present), Available(s.net_present.then_some(s.net_rx_bytes)),
+        Available(s.net_present.then_some(s.net_tx_bytes)),
+        Available(s.net_rx_bytes_per_sec), Available(s.net_tx_bytes_per_sec),
     );
     if scheduler {
         let _ = writeln!(out, "SCHED_METRICS max_observed_runnable_wait_ns={}", s.scheduler_wait_max_ns);

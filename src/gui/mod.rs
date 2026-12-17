@@ -84,6 +84,7 @@ pub mod surface_tampons;
 pub mod visuels_widgets;
 pub mod visuels_centre;
 pub mod desktop;
+pub(crate) mod fenetres_publiees;
 #[cfg(feature = "installateur")]
 pub mod installateur;
 pub mod stage2_preview;

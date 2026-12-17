@@ -116,9 +116,10 @@ pub(crate) const NAV_HAUTEUR: i32 = 604;
 ///
 /// Le `kind` est explicite et non deduit de la position : retirer une entree ne
 /// doit pas decaler silencieusement les autres vers la mauvaise application.
-pub(crate) const MENU: [(&str, usize); 14] = [
+pub(crate) const MENU: [(&str, usize); 15] = [
     ("Ladybird", KIND_NAVIGATEUR), ("DOOM", KIND_DOOM),
-    ("Terminal", 0), ("Fichiers", 1), ("Moniteur", KIND_MONITEUR), ("Reglages", KIND_SERVICES),
+    ("Terminal", 0), ("Fichiers", 1), ("Moniteur", KIND_MONITEUR), ("Taches", KIND_TACHES),
+    ("Reglages", KIND_SERVICES),
     ("Calculatrice", 4), ("Rustpad", 5), ("Journal", KIND_JOURNAL),
     ("Notes", KIND_NOTES), ("Insights", KIND_INSIGHTS),
     ("Quitter", usize::MAX),
@@ -165,6 +166,9 @@ pub(crate) const KIND_DOOM: usize = 11;
 /// La Calculatrice : application ring 3 (`/bin/calculatrice-gui`), ouverte par
 /// `window_manager::lance_calculatrice`, jamais par `make_app`.
 pub(crate) const KIND_MONITEUR: usize = 3;
+/// Le Gestionnaire de taches : application ring 3 (`/bin/taches-gui`),
+/// distincte du Moniteur systeme. Lancee par `ouvre_app_integree`.
+pub(crate) const KIND_TACHES: usize = 12;
 pub(crate) const KIND_CALCULATRICE: usize = 4;
 
 pub(crate) enum App {

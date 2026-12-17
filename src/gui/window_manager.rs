@@ -1782,6 +1782,10 @@ fn boucle() {
             }
         }
 
+        // BOUCHAUD_TACHES_FENETRES_V1 : la liste des fenetres, pour le
+        // Gestionnaire de taches (`/proc/bouchaud/fenetres`).
+        crate::gui::fenetres_publiees::publie(&wins);
+
         // BOUCHAUD_NOTES_OUVRIR_V1 : une application a demande d'ouvrir un
         // fichier dans Notes.
         if let Some(chemin) = apps::prends_demande_notes() {
@@ -3048,7 +3052,10 @@ fn applique_reglage(reglage: crate::gui::visuels_centre::Reglage) -> bool {
 /// capacite DEBUG). Meme fenetre que l'ancienne : 760x460, soit cette zone
 /// utile. `gui/apps/journal.rs` ne reste qu'en repli si le binaire manque.
 pub(crate) const CHEMIN_JOURNAL: &str = "/bin/journal-gui";
-/// Le Moniteur ring 3, lance seulement sous `BO_MONITEUR_RING3=1`.
+/// Le Gestionnaire de taches (ring 3) : applications ouvertes, processus,
+/// fermeture normale ou forcee. Lit `/proc` et `/proc/bouchaud/fenetres`.
+pub(crate) const CHEMIN_TACHES: &str = "/bin/taches-gui";
+/// Le Moniteur systeme (ring 3). Repli : le Moniteur integre au bureau.
 pub(crate) const CHEMIN_MONITEUR: &str = "/bin/moniteur-gui";
 const ZONE_JOURNAL: (i32, i32) = (758, 426);
 /// BOUCHAUD_VISUELS_REGLAGES_V1 : les Reglages (interface de BouchaudVisuels, anneau 3)
@@ -3085,9 +3092,15 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
     {
         return;
     }
+    if kind == window::KIND_TACHES
+        && lance_application_zone(wins, cwd, degats, CHEMIN_TACHES, "Gestionnaire de taches", (760, 480))
+    {
+        return;
+    }
+    // Le Moniteur systeme est une application ring 3 ; le Moniteur integre
+    // ne sert plus que de repli si `/bin/moniteur-gui` manque a l'image.
     if kind == window::KIND_MONITEUR
-        && crate::shell::exported().iter().any(|e| e == "BO_MONITEUR_RING3=1")
-        && lance_application_zone(wins, cwd, degats, CHEMIN_MONITEUR, "Moniteur", (420, 180))
+        && lance_application_zone(wins, cwd, degats, CHEMIN_MONITEUR, "Moniteur systeme", (760, 540))
     {
         return;
     }

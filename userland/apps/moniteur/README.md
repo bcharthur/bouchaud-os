@@ -20,30 +20,32 @@ un code non nul si le processus suivi disparaît ou devient illisible.
 
 Ce binaire s’utilise à la demande. Le bureau conserve son Moniteur intégré.
 
-## Fenêtre Moniteur en espace utilisateur
+## Moniteur système et Gestionnaire de tâches (ring 3)
 
-Construire le client graphique et placer `moniteur-gui` dans le répertoire
-`bin` de l’image userland.
+Deux applications distinctes, clientes du protocole GUI, qui partagent
+`userland/libs/mesures` (analyse de `/proc`, calculs, historique ; testés par
+`tools/native/test_mesures.cpp`) et `client_gui.h` (surface, trame, entrées).
 
 ```sh
-gcc -O2 -Wall -Wextra -static-pie -I userland/libs/police \
+gcc -O2 -Wall -Wextra -static-pie -I userland/libs/police -I userland/libs/mesures \
     userland/apps/moniteur/moniteur-gui.c -o moniteur-gui
+gcc -O2 -Wall -Wextra -static-pie -I userland/libs/police -I userland/libs/mesures \
+    userland/apps/taches/taches-gui.c -o taches-gui
 ```
 
-Ajouter ces lignes à l’autorun de cette image, ou les saisir avant d’ouvrir
-le bureau depuis le shell de Bouchaud OS.
+`tools/release/assemble_systeme.sh` les place dans `/bin`. Le bureau les
+ouvre depuis **Démarrer → Moniteur** et **Démarrer → Taches** ; sans le
+binaire, **Moniteur** retombe sur le Moniteur intégré.
 
-```sh
-export BO_AUTOSTART_APP=/bin/moniteur-gui
-desktop
-```
+**Moniteur système** : charge globale et par cœur logique (`/proc/stat`,
+lignes `cpuN`), mémoire utilisée et disponible, stockage (ATA, NVMe,
+persistance), réseau (`NET_METRICS`), affichage, avec deux minutes d'historique.
+Fréquence effective, températures et utilisation GPU affichent `N/A` : le
+noyau ne les mesure pas.
 
-Le Moniteur est un client BOGU. Il lit l’instantané par `/proc`, dessine son
-contenu dans la surface héritée et publie ses trames via le canal hérité.
-Le gestionnaire de fenêtres continue de fournir la géométrie et les
-décorations. Cette fenêtre indépendante est optionnelle.
-
-Pour ouvrir ce client depuis **Démarrer → Moniteur**, exporter
-`BO_MONITEUR_RING3=1` avant `desktop`. Le bureau ouvre son Moniteur intégré
-si le lancement du programme échoue. Le même réglage s’applique à
-`BO_ATELIER_OUVRE=3` pour les démarrages automatisés.
+**Gestionnaire de tâches** : onglet Applications (fenêtres de
+`/proc/bouchaud/fenetres`, avec CPU et mémoire du processus qui les porte) et
+onglet Processus (PID, état, CPU, mémoire résidente, fils, tri par colonne).
+« Fermer » envoie SIGTERM ; « Arrêt forcé » envoie SIGKILL après
+confirmation. Une fenêtre intégrée au bureau n'a pas de processus : elle se
+ferme par sa barre de titre.

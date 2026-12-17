@@ -76,6 +76,12 @@ musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/notes-gui
 # BOUCHAUD_JOURNAL_RING3_V1 : le Journal aussi (trace lue dans /proc/bouchaud).
 musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/journal-gui" \
   userland/apps/journal/journal-gui.c
+# Moniteur systeme et Gestionnaire de taches : deux applications ring 3 distinctes,
+# qui lisent /proc (userland/libs/mesures).
+for app in moniteur/moniteur-gui taches/taches-gui; do
+  musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -I userland/libs/mesures \
+    -o "$SORTIE/bin/$(basename "$app")" "userland/apps/$app.c"
+done
 
 # BOUCHAUD_VISUELS_WIDGETS_V2 : les widgets du bureau, le code C++ de BouchaudVisuels tel quel.
 userland/apps/visuels/construit.sh "$SORTIE/bin/visuels-widgets"
