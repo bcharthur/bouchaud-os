@@ -1,0 +1,29 @@
+[package]
+name = "bo-pkg"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "BOUCHAUD_PAQUETS_V1 : gestionnaire de paquets en anneau 3 (telechargement strict, verification signee, installation transactionnelle)"
+
+[[bin]]
+name = "bo-pkg"
+path = "src/main.rs"
+
+[dependencies]
+bouchaud-tls = { path = "../../../system/tls-core" }
+bouchaud-update-core = { path = "../../../system/update-core" }
+bouchaud-pkg-core = { path = "../../../system/pkg-core" }
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+debug = false
+strip = true
+codegen-units = 1
+lto = true
+
+[profile.dev]
+panic = "abort"
+opt-level = 2
+
+[workspace]
