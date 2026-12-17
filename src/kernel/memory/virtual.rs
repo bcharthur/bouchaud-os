@@ -296,35 +296,149 @@ struct FrameAllocator {
     /// ce qui interdit toute allocation de tas dans `free_frame`.
     freed_head: Option<u64>,
     total: u64,
-    used: u64,
-    allocations: u64,
-    frees: u64,
-    failures: u64,
-    high_watermark: u64,
-    // BOUCHAUD_P2_FREE_FRAME_O1_V1
-    //
-    // Quelles frames sont DANS la liste libre, un bit chacune. La liste
-    // chainee reste la structure d'allocation ; ce bitmap n'est que le test
-    // d'appartenance, qui etait auparavant un parcours integral. Voir
-    // `kernel::frames_libres`.
-    libres: crate::kernel::frames_libres::FramesLibres,
 }
 
 static FRAMES: SpinLockIrq<FrameAllocator> = SpinLockIrq::new(FrameAllocator {
     regions: Vec::new(),
-    libres: crate::kernel::frames_libres::FramesLibres::neuf(),
     freed_head: None,
     total: 0,
-    used: 0,
-    allocations: 0,
-    frees: 0,
-    failures: 0,
-    high_watermark: 0,
 });
-// Eventually-consistent mirrors for interrupt/panic-safe telemetry. Allocator
-// ownership and detailed accounting remain protected exclusively by FRAMES.
+
+// BOUCHAUD_P2_FREE_FRAME_O1_V1 / BOUCHAUD_MAGASINS_FRAMES_V1
+//
+// Quelles frames appartiennent a l'allocateur (liste globale OU magasin d'un
+// coeur), un bit chacune. Hors de `FRAMES` : allouer et liberer depuis un
+// magasin par CPU ne prennent plus le verrou global, et le bitmap atomique
+// tient seul la detection exacte du double `free` (voir `frames_libres`).
+//
+// `couvre` exige `&mut` : il n'est appele que par `add_region`, sous `FRAMES`,
+// tant que `MAGASINS_ACTIFS` est faux -- donc tant que TOUT acces au bitmap
+// passe encore par `FRAMES`. `add_region` le verifie.
+struct BitmapFrames(core::cell::UnsafeCell<crate::kernel::frames_libres::FramesLibres>);
+// SAFETY: mutation exclusive a l'amorcage sous `FRAMES` (voir ci-dessus) ;
+// ensuite uniquement des operations atomiques via `&FramesLibres`.
+unsafe impl Sync for BitmapFrames {}
+static LIBRES: BitmapFrames =
+    BitmapFrames(core::cell::UnsafeCell::new(crate::kernel::frames_libres::FramesLibres::neuf()));
+static MAGASINS_ACTIFS: AtomicBool = AtomicBool::new(false);
+
+#[inline]
+fn libres() -> &'static crate::kernel::frames_libres::FramesLibres {
+    unsafe { &*LIBRES.0.get() }
+}
+
+// Comptabilite exacte, hors verrou. `used` = frames remises a un appelant ;
+// une frame dans un magasin par CPU est LIBRE (elle appartient a
+// l'allocateur). Les deux premiers restent lisibles sans verrou pour la
+// telemetrie d'interruption et de panique.
 static FRAME_TOTAL_RELAXED: AtomicU64 = AtomicU64::new(0);
 static FRAME_USED_RELAXED: AtomicU64 = AtomicU64::new(0);
+static FRAME_ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
+static FRAME_FREES: AtomicU64 = AtomicU64::new(0);
+static FRAME_FAILURES: AtomicU64 = AtomicU64::new(0);
+static FRAME_HIGH_WATERMARK: AtomicU64 = AtomicU64::new(0);
+
+/// Ouvre les magasins de frames par CPU. Appele une fois, a la fin de
+/// l'initialisation memoire : au-dela, `add_region` est refuse.
+pub fn active_magasins_frames() {
+    MAGASINS_ACTIFS.store(true, Ordering::Release);
+}
+
+#[inline]
+pub(crate) fn magasins_frames_actifs() -> bool {
+    MAGASINS_ACTIFS.load(Ordering::Acquire)
+}
+
+/// Retire une frame de la liste globale, ou d'une region vierge. Appelant :
+/// `FRAMES` tenu. Au retour, le bit de la frame est POSE : elle appartient
+/// toujours a l'allocateur, ce n'est qu'un deplacement (vers un appelant qui
+/// la marquera occupee, ou vers un magasin).
+fn prend_globale(f: &mut FrameAllocator) -> Option<u64> {
+    if let Some(p) = f.freed_head {
+        let next = unsafe { *(memory::phys_to_virt(p) as *const u64) };
+        f.freed_head = if next == FREE_LIST_END { None } else { Some(next) };
+        assert!(
+            libres().est_libre(p),
+            "vmm: frame {p:#x} en tete de liste libre mais absente du bitmap",
+        );
+        return Some(p);
+    }
+    for region in f.regions.iter_mut() {
+        if region.0 + PAGE_SIZE <= region.1 {
+            let p = region.0;
+            region.0 += PAGE_SIZE;
+            // Frame vierge : elle entre dans l'ensemble des frames de
+            // l'allocateur au moment ou elle quitte sa region.
+            assert!(libres().marque_libre(p), "vmm: frame vierge {p:#x} deja libre");
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Chaine une frame deja marquee libre dans la liste globale. `FRAMES` tenu.
+fn rend_globale(f: &mut FrameAllocator, phys: u64) {
+    unsafe {
+        *(memory::phys_to_virt(phys) as *mut u64) = f.freed_head.unwrap_or(FREE_LIST_END);
+    }
+    f.freed_head = Some(phys);
+}
+
+/// Recharge un magasin : jusqu'a `sortie.len()` frames sous UNE prise du
+/// verrou global. Rend le nombre obtenu. Les bits restent poses.
+pub(crate) fn recharge_magasin(sortie: &mut [u64]) -> usize {
+    let mut f = frames();
+    let mut n = 0;
+    while n < sortie.len() {
+        match prend_globale(&mut f) {
+            Some(p) => {
+                sortie[n] = p;
+                n += 1;
+            }
+            None => break,
+        }
+    }
+    n
+}
+
+/// Vide une partie d'un magasin dans la liste globale, sous UNE prise.
+pub(crate) fn vide_magasin(frames_rendues: &[u64]) {
+    let mut f = frames();
+    for &p in frames_rendues {
+        rend_globale(&mut f, p);
+    }
+}
+
+/// La frame quitte l'allocateur pour un appelant : bit retire, comptes.
+#[inline]
+fn remet_a_l_appelant(p: u64) -> u64 {
+    assert!(
+        libres().marque_occupee(p),
+        "vmm: frame {p:#x} distribuee mais absente du bitmap",
+    );
+    let used = FRAME_USED_RELAXED.fetch_add(1, Ordering::Relaxed) + 1;
+    FRAME_ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+    FRAME_HIGH_WATERMARK.fetch_max(used, Ordering::Relaxed);
+    p
+}
+
+/// La frame revient a l'allocateur : memes assertions qu'avant les magasins
+/// (frame etrangere, sous-comptage, double `free`), sans verrou global.
+#[inline]
+fn reprend_de_l_appelant(phys: u64) {
+    assert!(
+        libres().couverte(phys),
+        "vmm: free d'une frame {phys:#x} hors des regions de l'allocateur",
+    );
+    assert!(
+        FRAME_USED_RELAXED
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |u| u.checked_sub(1))
+            .is_ok(),
+        "vmm: frame accounting underflow for {phys:#x}",
+    );
+    assert!(libres().marque_libre(phys), "vmm: double free frame {phys:#x}");
+    FRAME_FREES.fetch_add(1, Ordering::Relaxed);
+}
 
 fn frames() -> SpinLockIrqGuard<'static, FrameAllocator> {
     FRAMES.lock()
@@ -341,12 +455,14 @@ pub fn add_region(start: u64, end: u64) {
         return;
     }
     let mut f = frames();
+    assert!(!magasins_frames_actifs(), "vmm: add_region apres l'ouverture des magasins de frames");
     f.total = f
         .total
         .checked_add((end - start) / PAGE_SIZE)
         .expect("vmm: total frame accounting overflow");
     f.regions.push((start, end));
-    f.libres.couvre(start, end);
+    // SAFETY: `FRAMES` tenu et magasins fermes : aucun autre acces au bitmap.
+    unsafe { (*LIBRES.0.get()).couvre(start, end) };
     FRAME_TOTAL_RELAXED.store(f.total, Ordering::Relaxed);
 }
 
@@ -385,45 +501,21 @@ pub fn add_region(start: u64, end: u64) {
 /// `tools/ci/run_cout_fork.sh` verifie le contrat octet par octet, et le
 /// verifie en le mettant en echec.
 pub fn alloc_frame_a_recouvrir() -> Option<u64> {
-    let mut f = frames();
-    let candidate = if let Some(p) = f.freed_head {
-        let next = unsafe { *(memory::phys_to_virt(p) as *const u64) };
-        f.freed_head = if next == FREE_LIST_END { None } else { Some(next) };
-        // La frame quitte la liste libre : le bit tombe AVANT qu'elle ne
-        // soit rendue a un appelant, sinon un `free` immediat passerait
-        // pour un double `free`.
-        assert!(
-            f.libres.marque_occupee(p),
-            "vmm: frame {p:#x} en tete de liste libre mais absente du bitmap",
-        );
-        Some(p)
+    // BOUCHAUD_MAGASINS_FRAMES_V1 : le magasin du coeur d'abord ; le verrou
+    // global n'est pris qu'une fois par recharge de `frame_cache::LOT` frames.
+    let candidate = if magasins_frames_actifs() {
+        crate::kernel::frame_cache::prend()
     } else {
-        let mut found = None;
-        for region in f.regions.iter_mut() {
-            if region.0 + PAGE_SIZE <= region.1 {
-                found = Some(region.0);
-                region.0 += PAGE_SIZE;
-                break;
-            }
-        }
-        found
+        let mut f = frames();
+        prend_globale(&mut f)
     };
-
-    let phys = match candidate {
-        Some(phys) => phys,
+    match candidate {
+        Some(p) => Some(remet_a_l_appelant(p)),
         None => {
-            f.failures = f.failures.wrapping_add(1);
-            return None;
+            FRAME_FAILURES.fetch_add(1, Ordering::Relaxed);
+            None
         }
-    };
-    f.used = f
-        .used
-        .checked_add(1)
-        .expect("vmm: used frame accounting overflow");
-    f.allocations = f.allocations.wrapping_add(1);
-    f.high_watermark = f.high_watermark.max(f.used);
-    FRAME_USED_RELAXED.store(f.used, Ordering::Relaxed);
-    Some(phys)
+    }
 }
 
 /// Une frame mise a zero. C'est l'allocation par defaut, et elle doit le rester.
@@ -469,24 +561,23 @@ fn attente_banc_c5() {
 // `free` d'une frame etrangere aux regions est desormais detecte lui aussi,
 // ce que le parcours ne voyait pas.
 pub fn free_frame(phys: u64) {
-    let mut f = frames();
     let phys = phys & !(PAGE_SIZE - 1);
-    assert!(
-        f.libres.couverte(phys),
-        "vmm: free d'une frame {phys:#x} hors des regions de l'allocateur",
-    );
-    assert!(f.used != 0, "vmm: frame accounting underflow for {phys:#x}");
-    assert!(
-        f.libres.marque_libre(phys),
-        "vmm: double free frame {phys:#x}",
-    );
-    f.used -= 1;
-    f.frees = f.frees.wrapping_add(1);
-    unsafe {
-        *(memory::phys_to_virt(phys) as *mut u64) = f.freed_head.unwrap_or(FREE_LIST_END);
+    reprend_de_l_appelant(phys);
+    if magasins_frames_actifs() {
+        crate::kernel::frame_cache::depose(phys);
+    } else {
+        let mut f = frames();
+        rend_globale(&mut f, phys);
     }
-    f.freed_head = Some(phys);
-    FRAME_USED_RELAXED.store(f.used, Ordering::Relaxed);
+}
+
+/// Rend une frame directement a la liste globale (reclamation sous pression :
+/// la RAM doit redevenir visible de tous les coeurs, pas d'un seul magasin).
+pub fn free_frame_hors_magasin(phys: u64) {
+    let phys = phys & !(PAGE_SIZE - 1);
+    reprend_de_l_appelant(phys);
+    let mut f = frames();
+    rend_globale(&mut f, phys);
 }
 
 /// Rend un LOT de frames en prenant le verrou par tranches.
@@ -644,29 +735,18 @@ fn free_tranche(tranche: &[u64]) {
     // Les confondre ferait passer la contention d'un voisin pour une section
     // critique trop longue -- et conduirait a reduire la tranche alors que le
     // probleme serait ailleurs.
+    // Les assertions (bitmap atomique) se font HORS du verrou : seule la
+    // mise en chaine reste dans la section critique.
+    for &brute in tranche {
+        reprend_de_l_appelant(brute & !(PAGE_SIZE - 1));
+    }
     let avant_verrou = crate::kernel::timer::monotonic_ns();
     let mut f = frames();
     let apres_verrou = crate::kernel::timer::monotonic_ns();
     let attente = apres_verrou.saturating_sub(avant_verrou);
     for &brute in tranche {
-        let phys = brute & !(PAGE_SIZE - 1);
-        assert!(
-            f.libres.couverte(phys),
-            "vmm: free d'une frame {phys:#x} hors des regions de l'allocateur",
-        );
-        assert!(f.used != 0, "vmm: frame accounting underflow for {phys:#x}");
-        assert!(
-            f.libres.marque_libre(phys),
-            "vmm: double free frame {phys:#x}",
-        );
-        f.used -= 1;
-        f.frees = f.frees.wrapping_add(1);
-        unsafe {
-            *(memory::phys_to_virt(phys) as *mut u64) = f.freed_head.unwrap_or(FREE_LIST_END);
-        }
-        f.freed_head = Some(phys);
+        rend_globale(&mut f, brute & !(PAGE_SIZE - 1));
     }
-    FRAME_USED_RELAXED.store(f.used, Ordering::Relaxed);
     drop(f);
 
     let tenue = crate::kernel::timer::monotonic_ns().saturating_sub(apres_verrou);
@@ -695,8 +775,9 @@ pub fn frame_stats_relaxed() -> (u64, u64) {
 
 /// (frames utilisees, frames libres, frames totales).
 pub fn frame_stats() -> (u64, u64, u64) {
-    let f = frames();
-    (f.used, f.total.saturating_sub(f.used), f.total)
+    let used = FRAME_USED_RELAXED.load(Ordering::Relaxed);
+    let total = FRAME_TOTAL_RELAXED.load(Ordering::Relaxed);
+    (used, total.saturating_sub(used), total)
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -711,15 +792,15 @@ pub struct FrameStatsDetailed {
 }
 
 pub fn frame_stats_detailed() -> FrameStatsDetailed {
-    let f = frames();
+    let (used, free, total) = frame_stats();
     FrameStatsDetailed {
-        used: f.used,
-        free: f.total.saturating_sub(f.used),
-        total: f.total,
-        allocations: f.allocations,
-        frees: f.frees,
-        failures: f.failures,
-        high_watermark: f.high_watermark,
+        used,
+        free,
+        total,
+        allocations: FRAME_ALLOCATIONS.load(Ordering::Relaxed),
+        frees: FRAME_FREES.load(Ordering::Relaxed),
+        failures: FRAME_FAILURES.load(Ordering::Relaxed),
+        high_watermark: FRAME_HIGH_WATERMARK.load(Ordering::Relaxed),
     }
 }
 

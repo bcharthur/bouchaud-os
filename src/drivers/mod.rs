@@ -71,6 +71,10 @@ pub mod virtio_gpu_trame;
 pub mod virtio_gpu_curseur;
 #[path = "display/politique_scanout.rs"]
 pub mod politique_scanout;
+/// BOUCHAUD_GOP_PRESENT_LIGNES_V1 : encodage tampon arriere -> LFB GOP par
+/// lignes (pur, teste sur l'hote).
+#[path = "display/encodage_gop.rs"]
+pub mod encodage_gop;
 /// Discipline de l'anneau de reception RTL8168, PURE : voir
 /// `network/anneau_rx.rs`. Aucun acces materiel, donc verifiable par un test
 /// hote sans demarrer la machine.
@@ -115,6 +119,9 @@ pub mod chrono_hid;
 pub mod xhci_active;
 #[path = "display/bochs.rs"]
 pub mod gfx;
+/// BOUCHAUD_AMDGPU_SONDE_SCANOUT_V1 : premiere etape AMD, lecture seule.
+#[path = "display/amdgpu_sonde.rs"]
+pub mod amdgpu_sonde;
 #[path = "api/gpu.rs"]
 pub mod gpu;
 #[path = "input/ps2_keyboard.rs"]

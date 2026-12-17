@@ -1334,14 +1334,48 @@ fn sys_futex(args: [u64; 6]) -> i64 {
         }
         FUTEX_WAKE | FUTEX_WAKE_BITSET => task::futex_wake(uaddr, expected) as i64,
         FUTEX_REQUEUE | FUTEX_CMP_REQUEUE => {
-            // Sans file d'attente par adresse cible, les attendeurs a « rediriger »
-            // (val2) sont reveilles aussi : ils relisent leur mot et se rendorment
-            // au besoin. Ne reveiller que `val` (0 pour pthread_cond_broadcast de
-            // musl) perdait tous les attendeurs : Node ne terminait jamais.
-            let val2 = (args[3] as u32).min(i32::MAX as u32);
-            let reveilles = task::futex_wake(uaddr, expected) as i64
-                + task::futex_wake(uaddr, val2) as i64;
-            reveilles
+            // BOUCHAUD_FUTEX_REQUEUE_REVEILLE_V1
+            //
+            // `futex(uaddr, REQUEUE, nr_wake, nr_requeue, uaddr2[, val3])` :
+            // `nr_requeue` arrive dans l'emplacement du delai (args[3]).
+            // L'ancien code ne reveillait que `nr_wake` fils et n'en DEPLACAIT
+            // aucun. Or musl (`pthread_cond_*`, `unlock_requeue`) appelle
+            // `REQUEUE` avec nr_wake = 0, nr_requeue = 1 : le waiter suivant,
+            // endormi SANS delai sur sa barriere, n'etait plus jamais reveille
+            // -- reveil perdu definitif du deuxieme waiter d'un broadcast, selon
+            // une course (intermittent).
+            //
+            // Sans file par adresse cible, « deplacer » devient « reveiller
+            // maintenant » : un reveil anticipe est admis par le contrat futex
+            // (chaque attente revérifie son mot ; musl reprend `lock()` sur la
+            // barriere deja rendue, puis le mutex). Correct, au prix d'un
+            // troupeau borne par `nr_requeue`.
+            // Compatibilite Linux (futex_requeue) :
+            //  * nr_wake / nr_requeue negatifs -> EINVAL ;
+            //  * CMP_REQUEUE : *uaddr != val3 -> EAGAIN, rien n'est fait.
+            //    Linux compare sous le verrou du seau pour qu'aucun attendant
+            //    entre avec une valeur perimee pendant l'operation. Ici, un
+            //    tel croisement ne peut produire qu'un reveil EN TROP (jamais
+            //    un reveil manque) : on reveille au moins tous ceux que Linux
+            //    reveillerait ou deplacerait, et tout attendant revérifie son
+            //    mot. Les consommateurs reels (musl `unlock_requeue` : REQUEUE
+            //    0/1 ; ancienne glibc `pthread_cond_broadcast` : CMP_REQUEUE
+            //    1/INT_MAX avec repli FUTEX_WAKE sur EAGAIN) n'exigent pas le
+            //    deplacement : il n'evite qu'un troupeau sur le mutex cible.
+            //  * valeur rendue : reveilles + deplaces chez Linux ; ici les
+            //    reveilles, qui couvrent les deux.
+            if (expected as i32) < 0 || (args[3] as u32 as i32) < 0 {
+                return -errno::EINVAL;
+            }
+            if operation == FUTEX_CMP_REQUEUE {
+                match crate::kernel::sync::wait_word_value(uaddr) {
+                    None => return -errno::EFAULT,
+                    Some(valeur) if valeur != args[5] as u32 => return -errno::EAGAIN,
+                    Some(_) => {}
+                }
+            }
+            let nr_requeue = (args[3] as u32).min(i32::MAX as u32);
+            task::futex_wake(uaddr, expected.min(i32::MAX as u32).saturating_add(nr_requeue)) as i64
         }
         _ => -errno::ENOSYS,
     }

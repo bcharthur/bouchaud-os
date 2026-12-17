@@ -25,6 +25,8 @@ extern "x86-interrupt" fn reschedule_interrupt_handler(stack: InterruptStackFram
         return;
     }
     let interrupted_user = from_user(&stack);
+    // BOUCHAUD_FREQUENCE_EFFECTIVE_V1 : les coeurs secondaires n'ont pas IRQ0.
+    crate::arch::x86_64::frequence::echantillonne(cpu_mesure, entree_tsc);
     crate::kernel::task::stall_ipi_observe(
         stack.instruction_pointer.as_u64(),
         interrupted_user,
