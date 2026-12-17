@@ -54,7 +54,7 @@ class Banc(BancUtilisable):
         m = self.attend(r"BOUCHAUD_APP_LAUNCH chemin=/bin/moniteur-gui pid=(\d+)", 60)
         self.exige(t is not None, "le bureau ouvre le Gestionnaire de taches : /bin/taches-gui ring 3")
         self.exige(m is not None, "le bureau ouvre le Moniteur systeme : /bin/moniteur-gui ring 3")
-        prete = self.attend(r"APP_GUI_PRETE titre=Gestionnaire \S+ pid=(\d+) police=(\d)", 60)
+        prete = self.attend(r"APP_GUI_PRETE titre=Gestionnaire de \S+ pid=(\d+) police=(\d)", 60)
         self.exige(prete is not None and prete.group(2) == "1", "le Gestionnaire dessine avec la police d'Atelier")
         rel = self.attend(r"TACHES_RELEVE processus=(\d+) fenetres=(\d+) coeurs=(\d+)", 30)
         self.exige(rel is not None and int(rel.group(1)) >= 3, "le releve /proc liste des processus")
@@ -78,6 +78,10 @@ class Banc(BancUtilisable):
                 cible = s.group(1)
                 break
         self.exige(cible is not None, "la selection clavier atteint le processus attends")
+        if not cible:
+            for ligne in self.texte().splitlines():
+                if "TACHES_" in ligne or "APP_GUI" in ligne:
+                    print("  diag:", ligne.strip()[:200])
         if not cible:
             return
         avant = self.taille()

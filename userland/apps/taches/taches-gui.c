@@ -20,6 +20,7 @@
  *
  * Journal (sortie d'erreur, lue par les bancs) :
  *   TACHES_RELEVE processus= fenetres= coeurs=
+ *   TACHES_TOUCHE code= mods= vue= selection=
  *   TACHES_SELECTION vue= pid= nom=
  *   TACHES_ACTION kill pid= signal= resultat=
  */
@@ -381,6 +382,7 @@ static void journal_selection(void)
 static void touche(uint32_t code, uint32_t unicode, uint32_t mods)
 {
     (void)unicode;
+    fprintf(stderr, "TACHES_TOUCHE code=%u mods=%u vue=%d selection=%d\n", code, mods, vue, selection);
     if (confirme_pid) {
         if (code == CG_T_ENTREE) confirme_reponse(1);
         else if (code == CG_T_ECHAP) confirme_reponse(0);
