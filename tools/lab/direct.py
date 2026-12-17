@@ -13,6 +13,7 @@ navigateur peut viser 127.0.0.1 : l'hote et l'origine sont donc verifies.
 from __future__ import annotations
 
 import json
+import os
 import queue
 import socket
 import struct
@@ -207,6 +208,11 @@ def suit(connecte, bureau: Bureau) -> None:
 def page(bureau: Bureau, obs, port: int = PORT_PAGE, lecteur=None) -> ThreadingHTTPServer:
     html = Path(__file__).with_name("direct.html").read_bytes()
     hotes = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    # BO_DIRECT_HOTES : adresses IP LITTERALES supplementaires (« 192.168.1.57:8771 »),
+    # pour un telephone du reseau local derriere un relais. Un nom de domaine
+    # qui designerait cette machine n'y figure pas : la parade reste entiere.
+    hotes |= {h for h in os.environ.get("BO_DIRECT_HOTES", "").split(",")
+              if h and h.rsplit(":", 1)[0].replace(".", "").isdigit()}
 
     class Poignee(BaseHTTPRequestHandler):
         def log_message(self, *_):
