@@ -572,10 +572,13 @@ pub fn sys_write(fd: i32, buffer: u64, count: usize) -> i64 {
     // plus d'une tranche pouvaient s'entrelacer (revue #340). La copie y reste
     // bornee : jamais plus que la taille maximale d'un fichier RAMFS, au-dela
     // de laquelle l'ecriture serait refusee de toute facon.
-    let est_fichier = matches!(
-        task::current_process().files.lock().get(fd).map(|d| &d.kind),
-        Some(FdKind::File(_))
-    );
+    // Un `memfd` creux (BOUCHAUD_MEMFD_CREUX_V1) passe par tranches : il peut
+    // etre plus grand que ce que le tas noyau sait porter d'un bloc.
+    let fichier = match task::current_process().files.lock().get(fd).map(|d| &d.kind) {
+        Some(FdKind::File(node)) => Some(*node),
+        _ => None,
+    };
+    let est_fichier = fichier.is_some_and(|node| !crate::kernel::partage::est_creux(node));
     if est_fichier {
         let n = count.min(crate::fs::ramfs::MAX_FILE_SIZE);
         return match user_read(buffer, n) {
@@ -634,6 +637,23 @@ fn lit_fichier_par_tranches(node: usize, offset: usize, buffer: u64, wanted: usi
         // dans `lib/modules` (ClassFormatError). Seul `got == 0` est la fin.
     }
     Ok(copies)
+}
+
+/// Ecrit dans un `memfd` creux et l'agrandit au besoin. Les pages recoivent
+/// les octets AVANT que la taille ne les rende visibles.
+fn ecrit_memfd_creux(node: usize, debut: usize, data: &[u8]) -> i64 {
+    let Some(fin) = debut.checked_add(data.len()).filter(|fin| *fin <= ramfs::MAX_CREUX) else {
+        return -errno::EFBIG;
+    };
+    let ecrits = crate::kernel::partage::ecrit_creux(node, debut, data);
+    if ecrits == 0 && fin > debut {
+        return -errno::ENOSPC;
+    }
+    let mut fs = ramfs::fs();
+    let creux = &mut fs.nodes[node].creux;
+    *creux = (*creux).max(debut + ecrits);
+    fs.touche(node);
+    ecrits as i64
 }
 
 /// `write`, une fois les octets deja en memoire noyau.
@@ -746,6 +766,15 @@ pub fn ecrit_octets(fd: i32, data: &[u8]) -> i64 {
             };
             let end = {
                 let mut fs = ramfs::fs();
+                if fs.nodes[node].creux != 0 {
+                    let start = if append { fs.nodes[node].creux } else { position.load(core::sync::atomic::Ordering::Acquire) };
+                    drop(fs);
+                    let ecrits = ecrit_memfd_creux(node, start, data);
+                    if ecrits > 0 {
+                        position.store(start + ecrits as usize, core::sync::atomic::Ordering::Release);
+                    }
+                    return ecrits;
+                }
                 let content = &mut fs.nodes[node].content;
                 let start = if append { content.len() } else { position.load(core::sync::atomic::Ordering::Acquire) };
                 if start + data.len() > ramfs::MAX_FILE_SIZE {
@@ -1160,6 +1189,21 @@ pub fn sys_pwrite(fd: i32, buffer: u64, count: usize, offset: i64) -> i64 {
             if backing::is_disk_backed(node) {
                 return -errno::EROFS;
             }
+            if crate::kernel::partage::est_creux(node) {
+                let mut ecrits = 0usize;
+                while ecrits < count {
+                    let n = (count - ecrits).min(TRANCHE_COPIE);
+                    let r = match user_read(buffer + ecrits as u64, n) {
+                        Some(data) => ecrit_memfd_creux(node, offset + ecrits, &data),
+                        None => -errno::EFAULT,
+                    };
+                    if r <= 0 {
+                        return if ecrits > 0 { ecrits as i64 } else { r };
+                    }
+                    ecrits += r as usize;
+                }
+                return ecrits as i64;
+            }
             let data = match user_read(buffer, count) {
                 Some(data) => data,
                 None => return -errno::EFAULT,
@@ -1391,7 +1435,7 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
             fs.nodes[node].content.clear();
             fs.touche(node); // BOUCHAUD_MTIME_STABLE_V1
         }
-        (is_dir, fs.nodes[node].content.len())
+        (is_dir, fs.nodes[node].taille_logique())
     };
 
     let mut desc = FileDesc::new(if is_dir {
@@ -1834,7 +1878,7 @@ fn fill_stat(node: usize) -> [u8; 144] {
     let size = if entry.kind == NodeKind::Dir {
         0
     } else {
-        backing::disk_len(node).unwrap_or(entry.content.len()) as u64
+        backing::disk_len(node).unwrap_or(entry.taille_logique()) as u64
     };
     let mut buffer = stat_bytes_date(node as u64, mode, entry.uid as u32, entry.gid as u32, size, entry.mtime);
     buffer[72..80].copy_from_slice(&entry.atime.to_le_bytes());
@@ -2008,7 +2052,7 @@ pub fn sys_statx(dirfd: i32, path_addr: u64, _flags: u32, _mask: u32, out: u64) 
             let size = if entry.kind == NodeKind::Dir {
                 0
             } else {
-                backing::disk_len(node).unwrap_or(entry.content.len()) as u64
+                backing::disk_len(node).unwrap_or(entry.taille_logique()) as u64
             };
             (mode, size, entry.uid as u32, entry.gid as u32, node as u64,
                 [(entry.atime, entry.atime_ns), (0, 0), (entry.ctime, 0), (entry.mtime, entry.mtime_ns)])
@@ -2650,10 +2694,21 @@ pub fn sys_ftruncate(fd: i32, length: usize) -> i64 {
     if backing::is_disk_backed(node) {
         return -errno::EROFS;
     }
+    let mut fs = ramfs::fs();
+    match fs.retaille_creux(node, length) {
+        Some(Ok(ancienne)) => {
+            drop(fs);
+            if length < ancienne {
+                crate::kernel::partage::efface_creux_apres(node, length);
+            }
+            return 0;
+        }
+        Some(Err(())) => return -errno::EFBIG,
+        None => {}
+    }
     if length > ramfs::MAX_FILE_SIZE {
         return -errno::EFBIG;
     }
-    let mut fs = ramfs::fs();
     fs.nodes[node].content.resize(length, 0);
     fs.touche(node); // BOUCHAUD_MTIME_STABLE_V1
     0

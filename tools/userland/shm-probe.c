@@ -296,6 +296,78 @@ static void verifie_eviction(void)
     }
 }
 
+// BOUCHAUD_MEMFD_CREUX_V1 -- l'echange de LibWasm avec `cranelift-compiler`
+// pour un gros module : une zone de plus de 64 Mio dimensionnee par
+// `ftruncate`, remplie par projection, relue par le fils en `pread`, puis
+// rendue par UN `pwrite` de plus de 64 Mio. `ftruncate` rendait EFBIG.
+#define GRAND (80UL * 1024 * 1024)
+#define RENDU (68UL * 1024 * 1024)
+
+static void verifie_grand_memfd(void)
+{
+    unsigned long avant = libre_kb();
+    int fd = (int)syscall(SYS_memfd_create, "grand", 0);
+    verifie("un memfd de 80 Mio se dimensionne", fd >= 0 && ftruncate(fd, GRAND) == 0, NULL);
+    struct stat etat;
+    verifie("fstat rend les 80 Mio", fstat(fd, &etat) == 0 && etat.st_size == (off_t)GRAND, NULL);
+    unsigned char *zone = mmap(NULL, GRAND, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    verifie("il se projette en entier", zone != MAP_FAILED, NULL);
+    if (zone == MAP_FAILED) {
+        close(fd);
+        return;
+    }
+    unsigned long reserve = libre_kb();
+    verifie("sa memoire n'est pas reservee d'avance",
+            avant < reserve || avant - reserve < GRAND / 1024 / 4, NULL);
+    zone[5] = 42;
+    zone[GRAND - 3] = 43;
+
+    pid_t enfant = fork();
+    if (enfant == 0) {
+        // A cheval sur deux pages, puis dans un trou jamais touche.
+        unsigned char lu[8192];
+        if (pread(fd, lu, sizeof lu, 0) != (ssize_t)sizeof lu || lu[5] != 42 || lu[4096] != 0)
+            _exit(2);
+        if (pread(fd, lu, sizeof lu, GRAND - 100) != 100 || lu[97] != 43 || lu[0] != 0)
+            _exit(3);
+        if (pread(fd, lu, sizeof lu, GRAND / 2) != (ssize_t)sizeof lu || lu[17] != 0)
+            _exit(4);
+        unsigned char *sortie = mmap(NULL, RENDU, PROT_READ | PROT_WRITE,
+                                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (sortie == MAP_FAILED)
+            _exit(5);
+        for (unsigned long i = 0; i < RENDU; i += 4096)
+            sortie[i] = (unsigned char)(i >> 12) | 1;
+        if (pwrite(fd, sortie, RENDU, 4096 + 7) != (ssize_t)RENDU)
+            _exit(6);
+        _exit(0);
+    }
+    int statut = 0;
+    waitpid(enfant, &statut, 0);
+    char detail[64];
+    snprintf(detail, sizeof detail, "code %d", WIFEXITED(statut) ? WEXITSTATUS(statut) : -1);
+    verifie("le fils relit la zone et rend 68 Mio en un pwrite",
+            WIFEXITED(statut) && WEXITSTATUS(statut) == 0, detail);
+    unsigned long faux = 0;
+    for (unsigned long i = 0; i < RENDU; i += 4096)
+        faux += zone[4096 + 7 + i] != ((unsigned char)(i >> 12) | 1);
+    verifie("le pere voit tout le rendu par sa projection", faux == 0, NULL);
+    verifie("et le reste intact", zone[5] == 42 && zone[GRAND - 3] == 43, NULL);
+
+    // Reduire puis agrandir : ce qui a ete coupe se relit a zero.
+    unsigned char octet = 9;
+    verifie("reduction puis agrandissement",
+            ftruncate(fd, 4096) == 0 && pread(fd, &octet, 1, 4096 + 7) == 0
+                && ftruncate(fd, GRAND) == 0 && pread(fd, &octet, 1, 4096 + 7) == 1 && octet == 0
+                && zone[5] == 42, NULL);
+    munmap(zone, GRAND);
+    close(fd);
+    unsigned long apres = libre_kb();
+    snprintf(detail, sizeof detail, "%lu KiB avant, %lu apres", avant, apres);
+    verifie("la memoire du grand memfd revient",
+            apres >= avant || avant - apres < GRAND / 1024 / 10, detail);
+}
+
 int main(void)
 {
     printf("shm-probe: memoire partagee entre processus\n");
@@ -399,6 +471,7 @@ int main(void)
 
     // 7. Le cycle de vie : partager ne suffit pas, il faut aussi rendre.
     verifie_eviction();
+    verifie_grand_memfd();
 
     printf("RESULTAT : %d verification(s) en echec (%d passees)\n",
            echecs, reussites);
