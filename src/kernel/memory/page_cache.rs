@@ -38,9 +38,49 @@ impl Cache {
     }
 }
 
-static CACHE: SpinLock<Cache> = SpinLock::new(Cache {
-    entrees: BTreeMap::new(), candidats: VecDeque::new(),
-});
+// BOUCHAUD_CACHE_PAGES_FRAGMENTE_V1
+//
+// Le cache tenait UN verrou global devant UN arbre : chaque defaut sur une
+// page de fichier (16 `rustc` qui demarrent, les processus du navigateur qui
+// projettent les memes bibliotheques) se serialisait sur la meme ligne de
+// cache. La table est decoupee en `FRAGMENTS` independants, choisis par un
+// hachage de la cle ; chaque fragment a son verrou (sur sa propre ligne), son
+// arbre, sa file de candidats et son compte de recuperables. Une cle vit dans
+// un seul fragment : l'ordre CACHE[f] -> Entry::state est inchange, et deux
+// fragments ne sont JAMAIS tenus ensemble.
+//
+// Le plafond `MAX_RECLAIMABLE_PAGES` se repartit : `PLAFOND_FRAGMENT` chacun.
+// Le raccourci « rien a balayer » (C70) devient exact PAR FRAGMENT : un
+// fragment sans recuperable n'est jamais parcouru, meme si un autre en a.
+const FRAGMENTS: usize = 16;
+const PLAFOND_FRAGMENT: usize = MAX_RECLAIMABLE_PAGES / FRAGMENTS;
+
+#[repr(align(64))]
+struct Fragment {
+    verrou: SpinLock<Cache>,
+    recuperables: AtomicUsize,
+}
+impl core::ops::Deref for Fragment {
+    type Target = SpinLock<Cache>;
+    fn deref(&self) -> &SpinLock<Cache> { &self.verrou }
+}
+
+static CACHE: [Fragment; FRAGMENTS] = [const {
+    Fragment {
+        verrou: SpinLock::new(Cache { entrees: BTreeMap::new(), candidats: VecDeque::new() }),
+        recuperables: AtomicUsize::new(0),
+    }
+}; FRAGMENTS];
+
+#[inline]
+fn fragment(key: &Key) -> usize {
+    let h = (key.node as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (key.offset / PAGE_SIZE).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+        ^ key.generation;
+    ((h ^ (h >> 29)) as usize) % FRAGMENTS
+}
+/// Point de depart tournant des recuperations sans cle.
+static TOUR_RECUPERATION: AtomicUsize = AtomicUsize::new(0);
 static RECUPERABLES: AtomicUsize = AtomicUsize::new(0);
 
 // BOUCHAUD_C70_UNE_SONDE_NE_PREND_PAS_DE_VERROU
@@ -64,10 +104,15 @@ static SHARED_MAPS: AtomicU64 = AtomicU64::new(0);
 static RECLAIMED: AtomicU64 = AtomicU64::new(0);
 
 #[inline]
-fn devient_recuperable() { RECUPERABLES.fetch_add(1, Ordering::Relaxed); }
+fn devient_recuperable(key: &Key) {
+    RECUPERABLES.fetch_add(1, Ordering::Relaxed);
+    CACHE[fragment(key)].recuperables.fetch_add(1, Ordering::Relaxed);
+}
 #[inline]
-fn cesse_d_etre_recuperable() {
-    let _ = RECUPERABLES.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| Some(v.saturating_sub(1)));
+fn cesse_d_etre_recuperable(key: &Key) {
+    let moins_un = |v: usize| Some(v.saturating_sub(1));
+    let _ = RECUPERABLES.fetch_update(Ordering::Relaxed, Ordering::Relaxed, moins_un);
+    let _ = CACHE[fragment(key)].recuperables.fetch_update(Ordering::Relaxed, Ordering::Relaxed, moins_un);
 }
 fn recuperable(etat: &State) -> bool {
     matches!(etat, State::Present { mappings: 0, .. } | State::Failed)
@@ -189,7 +234,8 @@ pub fn acquire_mesure(key: Key) -> MesureAcquire {
     }
 
     let (entry, loader, evicted) = {
-        let mut cache = CACHE.lock();
+        let f = fragment(&key);
+        let mut cache = CACHE[f].lock();
         if let Some(entry) = cache.entrees.get(&key) {
             let entry = Arc::clone(entry);
             let mut state = entry.state.lock();
@@ -200,7 +246,7 @@ pub fn acquire_mesure(key: Key) -> MesureAcquire {
                         mappings: mappings.checked_add(1).expect("clean cache ref overflow"),
                     };
                     HITS.fetch_add(1, Ordering::Relaxed);
-                    if mappings == 0 { cesse_d_etre_recuperable(); }
+                    if mappings == 0 { cesse_d_etre_recuperable(&key); }
                     else { SHARED_MAPS.fetch_add(1, Ordering::Relaxed); }
                     note_duree(&HIT_NS, debut_acquire_ns);
                     return rends(Some(frame), IssueAcquire::Hit,
@@ -212,14 +258,14 @@ pub fn acquire_mesure(key: Key) -> MesureAcquire {
                 State::Loading => { drop(state); (entry, false, None) }
             }
         } else {
-            let evicted = if cache.entrees.len() >= MAX_RECLAIMABLE_PAGES {
-                retire_un_candidat(&mut cache)
+            let evicted = if cache.entrees.len() >= PLAFOND_FRAGMENT {
+                retire_un_candidat(f, &mut cache)
             } else { None };
             let entry = Arc::new(Entry {
                 key, state: SpinLock::new(State::Loading), waiters: WaitQueue::new(),
             });
             cache.entrees.insert(key, Arc::clone(&entry));
-            EN_TABLE.store(cache.entrees.len(), Ordering::Relaxed);
+            EN_TABLE.fetch_add(1, Ordering::Relaxed);
             (entry, true, evicted)
         }
     };
@@ -268,8 +314,8 @@ pub fn acquire_mesure(key: Key) -> MesureAcquire {
         };
         drop(etat);
         if result.is_none() {
-            devient_recuperable();
-            CACHE.lock().propose(key);
+            devient_recuperable(&key);
+            CACHE[fragment(&key)].lock().propose(key);
         }
         entry.waiters.wake_all();
         note_duree(&MISS_NS, debut_acquire_ns);
@@ -287,7 +333,7 @@ pub fn acquire_mesure(key: Key) -> MesureAcquire {
                     mappings: mappings.checked_add(1).expect("clean cache ref overflow"),
                 };
                 HITS.fetch_add(1, Ordering::Relaxed);
-                if mappings == 0 { cesse_d_etre_recuperable(); }
+                if mappings == 0 { cesse_d_etre_recuperable(&key); }
                 else { SHARED_MAPS.fetch_add(1, Ordering::Relaxed); }
                 note_duree(&WAIT_NS, debut_acquire_ns);
                 return rends(Some(frame), issue, debut_acquire_ns, backing_ns);
@@ -305,7 +351,7 @@ pub fn acquire_mesure(key: Key) -> MesureAcquire {
 }
 
 pub fn retain_frame(key: Key, attendue: u64) -> bool {
-    let cache = CACHE.lock();
+    let cache = CACHE[fragment(&key)].lock();
     let Some(entry) = cache.entrees.get(&key) else { return false; };
     let mut state = entry.state.lock();
     if let State::Present { frame, mappings } = *state {
@@ -314,13 +360,13 @@ pub fn retain_frame(key: Key, attendue: u64) -> bool {
             frame,
             mappings: mappings.checked_add(1).expect("clean cache ref overflow"),
         };
-        if mappings == 0 { cesse_d_etre_recuperable(); }
+        if mappings == 0 { cesse_d_etre_recuperable(&key); }
         true
     } else { false }
 }
 
 pub fn release(key: Key) {
-    let entry = CACHE.lock().entrees.get(&key).cloned();
+    let entry = CACHE[fragment(&key)].lock().entrees.get(&key).cloned();
     let Some(entry) = entry else { panic!("clean page cache: release of unregistered key"); };
     let mut etat = entry.state.lock();
     let devenue_libre = if let State::Present { frame, mappings } = *etat {
@@ -331,8 +377,8 @@ pub fn release(key: Key) {
     drop(etat);
     drop(entry);
     if devenue_libre {
-        devient_recuperable();
-        CACHE.lock().propose(key);
+        devient_recuperable(&key);
+        CACHE[fragment(&key)].lock().propose(key);
     }
     reclaim_excess();
 }
@@ -388,17 +434,17 @@ pub fn balayage_temoins() -> (u64, usize, u64) {
     )
 }
 
-fn retire_un_candidat(cache: &mut Cache) -> Option<Arc<Entry>> {
+fn retire_un_candidat(f: usize, cache: &mut Cache) -> Option<Arc<Entry>> {
     while let Some(key) = cache.candidats.pop_front() {
         let sortable = match cache.entrees.get(&key) {
             Some(entry) => recuperable(&entry.state.lock()),
             None => false,
         };
         if sortable {
-            cesse_d_etre_recuperable();
+            cesse_d_etre_recuperable(&key);
             CANDIDATS_SUFFISANTS.fetch_add(1, Ordering::Relaxed);
             let sorti = cache.entrees.remove(&key);
-            EN_TABLE.store(cache.entrees.len(), Ordering::Relaxed);
+            EN_TABLE.fetch_sub(1, Ordering::Relaxed);
             return sorti;
         }
     }
@@ -433,7 +479,9 @@ fn retire_un_candidat(cache: &mut Cache) -> Option<Arc<Entry>> {
     // connu d'avance. Si le compteur etait errone en MOINS, une eviction
     // legitime serait sautee et la table depasserait son plafond ; c'est
     // pourquoi le banc verifie aussi `entrees` et `RECLAIMED`.
-    if RECUPERABLES.load(Ordering::Relaxed) == 0 {
+    // BOUCHAUD_CACHE_PAGES_FRAGMENTE_V1 : le compte DU FRAGMENT, tenu aux
+    // memes endroits que le compte global.
+    if CACHE[f].recuperables.load(Ordering::Relaxed) == 0 {
         BALAYAGE_EVITES.fetch_add(1, Ordering::Relaxed);
         return None;
     }
@@ -449,9 +497,9 @@ fn retire_un_candidat(cache: &mut Cache) -> Option<Arc<Entry>> {
     BALAYAGE_NS.fetch_add(ecoule, Ordering::Relaxed);
     BALAYAGE_PIRE_NS.fetch_max(ecoule, Ordering::Relaxed);
     let victime = victime?;
-    cesse_d_etre_recuperable();
+    cesse_d_etre_recuperable(&victime);
     let sorti = cache.entrees.remove(&victime);
-    EN_TABLE.store(cache.entrees.len(), Ordering::Relaxed);
+    EN_TABLE.fetch_sub(1, Ordering::Relaxed);
     sorti
 }
 
@@ -464,10 +512,16 @@ fn pressure_target() -> usize {
 }
 
 fn take_reclaimable() -> Option<Option<u64>> {
-    let entry = {
-        let mut cache = CACHE.lock();
-        retire_un_candidat(&mut cache)?
-    };
+    // Sans cle : premier fragment qui a un recuperable, depuis un depart
+    // tournant (pas toujours le fragment 0 en premier).
+    let depart = TOUR_RECUPERATION.fetch_add(1, Ordering::Relaxed);
+    let entry = (0..FRAGMENTS)
+        .map(|i| (depart + i) % FRAGMENTS)
+        .filter(|&f| CACHE[f].recuperables.load(Ordering::Relaxed) != 0)
+        .find_map(|f| {
+            let mut cache = CACHE[f].lock();
+            retire_un_candidat(f, &mut cache)
+        })?;
     let mut state = entry.state.lock();
     match *state {
         State::Present { frame, mappings: 0 } => {
@@ -517,9 +571,13 @@ pub fn stats() -> (u64, u64, u64, u64) {
 }
 
 pub fn lifetime_stats() -> (usize, usize) {
-    let cache = CACHE.lock();
-    let reclaimable = cache.entrees.values().filter(|entry| recuperable(&entry.state.lock())).count();
-    (cache.entrees.len(), reclaimable)
+    let (mut entrees, mut reclaimable) = (0usize, 0usize);
+    for f in CACHE.iter() {
+        let cache = f.lock();
+        entrees += cache.entrees.len();
+        reclaimable += cache.entrees.values().filter(|entry| recuperable(&entry.state.lock())).count();
+    }
+    (entrees, reclaimable)
 }
 
 pub fn indice_recuperables() -> usize { RECUPERABLES.load(Ordering::Relaxed) }
