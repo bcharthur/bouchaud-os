@@ -5,7 +5,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 BIN=${1:-$(mktemp -d)/bo-pkg}
-[ -x "$BIN" ] || tools/release/build_bo_pkg.sh "$BIN" >/dev/null
+[ -x "$BIN" ] || tools/release/build_bo_pkg.sh "$BIN" --banc >/dev/null
 V=system/pkg-core/tests/vecteurs
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export BO_PKG_RACINE=$T/apps BO_PKG_ETAT=$T/etat/paquets BO_PKG_CLES=$T/cles

@@ -98,10 +98,13 @@ impl Stockage for Disque {
     }
 }
 
-/// Cles de confiance. `BO_PKG_CLES` (fichier) remplace le chemin du systeme :
-/// banc et tests hote uniquement -- le noyau ne transmet jamais cette variable.
+/// Cles de confiance : celles de l'image signee. La feature `banc` (jamais
+/// livree) les lit ailleurs, pour les tests.
 fn cles() -> Vec<CleDeConfiance> {
-    let chemin = std::env::var("BO_PKG_CLES").unwrap_or_else(|_| CLES.into());
+    #[cfg(feature = "banc")]
+    let chemin = std::env::var("BO_PKG_CLES").unwrap_or_else(|_| "/bin/paquets.cles".into());
+    #[cfg(not(feature = "banc"))]
+    let chemin = String::from(CLES);
     let texte = fs::read_to_string(chemin).unwrap_or_default();
     texte
         .lines()
@@ -114,11 +117,31 @@ fn cles() -> Vec<CleDeConfiance> {
         .collect()
 }
 
+#[cfg(feature = "banc")]
 fn emplacements() -> (String, String) {
     (
         std::env::var("BO_PKG_RACINE").unwrap_or_else(|_| RACINE.into()),
         std::env::var("BO_PKG_ETAT").unwrap_or_else(|_| ETAT.into()),
     )
+}
+
+#[cfg(not(feature = "banc"))]
+fn emplacements() -> (String, String) {
+    (RACINE.into(), ETAT.into())
+}
+
+/// `/persist` est monte tot, mais pas forcement avant nous : on l'attend (60 s)
+/// plutot que d'installer dans une memoire que le montage va ecraser.
+fn attend_persist(racine: &str) {
+    if !racine.starts_with("/persist") {
+        return;
+    }
+    for _ in 0..600 {
+        if Path::new("/persist").is_dir() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }
 
 fn recupere_octets(source: &str) -> Result<Vec<u8>, String> {
@@ -141,6 +164,7 @@ fn refus(raison: impl std::fmt::Display) -> i32 {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let (racine, etat) = emplacements();
+    attend_persist(&racine);
     let e = Emplacements { racine: &racine, etat: &etat };
     let mut d = Disque;
     let code = match args.get(1).map(String::as_str) {

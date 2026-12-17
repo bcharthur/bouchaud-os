@@ -9,6 +9,13 @@ description = "BOUCHAUD_PAQUETS_V1 : gestionnaire de paquets en anneau 3 (telech
 name = "bo-pkg"
 path = "src/main.rs"
 
+[features]
+# Banc : cles de confiance lues dans /bin/paquets.cles (ou BO_PKG_CLES), racine
+# et etat deplacables (BO_PKG_RACINE / BO_PKG_ETAT). JAMAIS livre : l'image
+# signee ne porte que /etc/bouchaud/paquets.cles (tools/release/assemble_systeme.sh
+# refuse un binaire construit avec cette feature).
+banc = []
+
 [dependencies]
 bouchaud-tls = { path = "../../../system/tls-core" }
 bouchaud-update-core = { path = "../../../system/update-core" }

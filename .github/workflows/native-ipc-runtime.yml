@@ -115,6 +115,12 @@ jobs:
           OUT=target/native-services-ci bash tools/ci/run_native_services.sh "$B" 4
           OUT=target/native-services-ci bash tools/ci/run_native_services.sh "$B" 1
 
+      # BOUCHAUD_PAQUETS_V1 : un paquet signe est installe par /bin/bo-pkg,
+      # lance depuis /persist, retrouve apres redemarrage, puis desinstalle.
+      - name: Bibliotheque d'applications (installation, redemarrage, desinstallation)
+        run: |
+          bash tools/ci/run_paquets.sh target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin
+
       # BOUCHAUD_PERSIST_COUPURE_V1 : coupures SIGKILL pendant ecrire/fsync/
       # rename/fsync(rep) ; ancienne OU nouvelle version, jamais un melange,
       # jamais plus ancienne que la derniere version acquittee.
