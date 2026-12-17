@@ -1255,6 +1255,19 @@ impl AddressSpaceIdentity {
     }
 }
 
+/// Invalidations executees sur un autre coeur que celui ou les PTE ont ete
+/// modifiees (BOUCHAUD_INVALIDATION_MIGREE_V1), dont celles ou le coeur
+/// d'arrivee tenait l'espace (son TLB aurait manque l'invalidation).
+static INVALIDATIONS_MIGREES: AtomicU64 = AtomicU64::new(0);
+static INVALIDATIONS_MIGREES_EXPOSEES: AtomicU64 = AtomicU64::new(0);
+
+pub fn invalidations_migrees() -> (u64, u64) {
+    (
+        INVALIDATIONS_MIGREES.load(Ordering::Relaxed),
+        INVALIDATIONS_MIGREES_EXPOSEES.load(Ordering::Relaxed),
+    )
+}
+
 /// Retraits sans aucune PTE presente : shootdown evite
 /// (BOUCHAUD_INVALIDATION_UTILE_V1).
 static INVALIDATIONS_EVITEES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
@@ -1270,6 +1283,11 @@ pub struct TlbInvalidation {
     active_cpus: u64,
     start: u64,
     len: u64,
+    /// BOUCHAUD_INVALIDATION_MIGREE_V1 : coeur sur lequel les PTE ont ete
+    /// modifiees (et ou le TLB local a ete vide). `execute` tourne apres le
+    /// relachement de `Mm`, ou une preemption ciblee peut avoir deplace le fil
+    /// ailleurs.
+    origine: usize,
     /// L'espace dont `invalidations_en_vol` compte cette invalidation ;
     /// rendu (decompte) quand elle est executee, ou abandonnee.
     en_vol: Option<Arc<AddressSpaceIdentity>>,
@@ -1279,6 +1297,31 @@ impl TlbInvalidation {
     /// Attend les acquittements de tous les coeurs vises ; le decompte « en
     /// vol » est rendu ensuite (`Drop`), jamais avant.
     pub fn execute(self) {
+        // BOUCHAUD_INVALIDATION_MIGREE_V1 -- `shootdown_tlb` exclut le coeur
+        // COURANT : il suppose que c'est celui ou les PTE viennent d'etre
+        // modifiees, et dont le TLB a ete vide sous `Mm`. Or `execute` s'execute
+        // apres le relachement de `Mm` : une preemption ciblee (IRQ de reveil
+        // d'une tache sensible a la latence) peut avoir fait reprendre le fil
+        // sur un AUTRE coeur B. Si un fil du meme espace tournait sur B, son
+        // bit est dans `active_cpus` : l'ancien coeur A est bien vise, mais B
+        // est exclu comme « moi » -- son TLB, jamais vide, garde des
+        // traductions perimees (inscriptibles apres un `fork`, ou vers
+        // l'ancienne frame apres une casse COW) tandis que les autres fils
+        // voient la frame neuve : deux fils d'un meme processus ne voient plus
+        // la meme memoire (cargo en parallele : assertion de mallocng,
+        // `index > last_idx`, sur un pointeur libere par un autre fil).
+        let courant = smp::cpu_index();
+        if courant != self.origine {
+            INVALIDATIONS_MIGREES.fetch_add(1, Ordering::Relaxed);
+            if courant < 64 && self.active_cpus & (1u64 << courant) != 0 {
+                INVALIDATIONS_MIGREES_EXPOSEES.fetch_add(1, Ordering::Relaxed);
+            }
+            // Ce coeur-ci n'a pas ete vide sous `Mm` : le faire maintenant,
+            // avant d'attendre les acquittements des autres. (Le temoin
+            // negatif `banc-fork-migration-sans-correctif` retire ce vidage.)
+            #[cfg(not(feature = "banc-fork-migration-sans-correctif"))]
+            flush_local_range(self.start, self.len);
+        }
         smp::shootdown_tlb(self.pml4, self.active_cpus, self.start, self.len);
     }
 
@@ -1502,6 +1545,7 @@ impl AddressSpace {
             active_cpus: self.active_cpus(),
             start,
             len,
+            origine: smp::cpu_index(),
             en_vol: Some(Arc::clone(&self.identity)),
         }
     }
@@ -1803,7 +1847,7 @@ impl AddressSpace {
             // BOUCHAUD_INVALIDATION_UTILE_V1 : ni traduction presente, ni
             // structure detachee, ni autre retrait en attente d'ACK.
             INVALIDATIONS_EVITEES.fetch_add(1, Ordering::Relaxed);
-            TlbInvalidation { pml4: self.pml4, active_cpus: 0, start, len, en_vol: None }
+            TlbInvalidation { pml4: self.pml4, active_cpus: 0, start, len, origine: smp::cpu_index(), en_vol: None }
         } else {
             self.invalidation(start, len)
         };
