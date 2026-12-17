@@ -98,8 +98,8 @@ impl Champ {
         self.temps_ms += ecoule;
         let (cx, cy) = ((souris.0 as i64) << 8, (souris.1 as i64) << 8);
         let pas = ecoule as i64;
-        self.px += (cx - self.px) * pas / (pas + 160);
-        self.py += (cy - self.py) * pas / (pas + 160);
+        self.px += (cx - self.px) * pas / (pas + 280);
+        self.py += (cy - self.py) * pas / (pas + 280);
         let vif = (cx - self.px).abs() + (cy - self.py).abs() > 4 << 8;
         let periode = if vif {
             PERIODE_VIVE_NS.max(cout_ns.saturating_mul(3))
@@ -130,7 +130,7 @@ impl Champ {
             } else { 0 };
             let bord = palier(y as i32 - MARGE_HAUT as i32 - MAILLE as i32, FONDU)
                 * palier(self.hauteur as i32 - MARGE_BAS as i32 - MAILLE as i32 - y as i32, FONDU) / 256;
-            let brut = a * 11 + b * 6 + proche * 20;
+            let brut = a * 11 + b * 6 + proche * 12;
             noeud.d = brut * bord / 256;
             noeud.g = GAIN_NEUTRE + (GAIN_MAX - GAIN_NEUTRE) * proche * bord / 65536;
         }
@@ -162,26 +162,56 @@ impl Champ {
             } else {
                 let fx = (x % MAILLE) as i32;
                 // Q8 * 32 * 32 : les pas d'une colonne a l'autre sont exacts.
-                let mut d = d0 * (m - fx) + d1 * fx;
-                let mut g = g0 * (m - fx) + g1 * fx;
-                for (k, p) in segment.iter_mut().enumerate() {
-                    let pos = ((y as i32) << 8) + (d >> 10);
-                    let r = (pos >> 8).clamp(0, h as i32 - 2) as usize;
-                    let f = (pos & 255) as u32;
-                    let gain = (g >> 10) as u32;
-                    let wb = gain * f >> 8;
-                    let wa = gain - wb;
-                    let i = r * l + x + k;
-                    let (a, b) = (image[i], image[i + l]);
-                    let rb = ((a & 0xff00ff) * wa + (b & 0xff00ff) * wb) >> 8 & 0xff00ff;
-                    let v = ((a & 0x00ff00) * wa + (b & 0x00ff00) * wb) >> 8 & 0x00ff00;
-                    *p = rb | v;
-                    d += d1 - d0;
-                    g += g1 - g0;
+                let d = d0 * (m - fx) + d1 * fx;
+                let g = g0 * (m - fx) + g1 * fx;
+                let base = ((y as i32) << 8) as i64;
+                // Les lignes lues par tout le segment : bornees une fois.
+                let bas = (base + (d0.min(d1) >> 10) as i64) >> 8;
+                let haut = (base + (d0.max(d1) >> 10) as i64) >> 8;
+                if bas >= 0 && haut + 1 < h as i64 {
+                    // SAFETY : `r` reste dans [bas, haut], donc `i + l` dans
+                    // l'image ; `x + k < l` puisque le segment est dans la ligne.
+                    unsafe { segment_borne(image, l, x, y, d, d1 - d0, g, g1 - g0, segment) };
+                } else {
+                    let (mut d, mut g) = (d, g);
+                    for (k, p) in segment.iter_mut().enumerate() {
+                        let pos = ((y as i32) << 8) + (d >> 10);
+                        let r = (pos >> 8).clamp(0, h as i32 - 2) as usize;
+                        let i = r * l + x + k;
+                        *p = melange(image[i], image[i + l], (pos & 255) as u32, (g >> 10) as u32);
+                        d += d1 - d0;
+                        g += g1 - g0;
+                    }
                 }
             }
             fait += fin - x;
         }
+    }
+}
+
+/// Deux points voisins verticalement, `f`/256 du second, puis le gain.
+#[inline(always)]
+fn melange(a: u32, b: u32, f: u32, gain: u32) -> u32 {
+    let wb = gain * f >> 8;
+    let wa = gain - wb;
+    let rb = ((a & 0xff00ff) * wa + (b & 0xff00ff) * wb) >> 8 & 0xff00ff;
+    let v = ((a & 0x00ff00) * wa + (b & 0x00ff00) * wb) >> 8 & 0x00ff00;
+    rb | v
+}
+
+/// Le segment courant, sans controle de bornes : l'appelant les a prouvees.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+unsafe fn segment_borne(image: &[u32], l: usize, x: usize, y: usize,
+                        mut d: i32, pas_d: i32, mut g: i32, pas_g: i32, sortie: &mut [u32]) {
+    let source = image.as_ptr().add(x);
+    let ligne = (y as i32) << 8;
+    for (k, p) in sortie.iter_mut().enumerate() {
+        let pos = ligne + (d >> 10);
+        let a = source.add((pos >> 8) as usize * l + k);
+        *p = melange(*a, *a.add(l), (pos & 255) as u32, (g >> 10) as u32);
+        d += pas_d;
+        g += pas_g;
     }
 }
 

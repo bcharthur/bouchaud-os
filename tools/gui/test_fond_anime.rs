@@ -90,3 +90,33 @@ fn seul_le_fond_visible_est_repeint() {
     let damier = (0..40).map(|i| (i % 8 * 12, i / 8 * 20, i % 8 * 12 + 5, i / 8 * 20 + 9));
     assert!(visibles((0, 0, 100, 100), damier).is_none());
 }
+
+#[test]
+fn chemin_borne_et_chemin_controle_donnent_les_memes_pixels() {
+    // Le pointeur pres du bord : des segments passent par le chemin controle.
+    let img = image();
+    let mut c = Champ::neuf(L, H);
+    for i in 1..80 { c.avance(i * 40_000_000, (5, 690), 0); }
+    let a = trame(&c, &img);
+    for y in [0, 100, 600, 610, 615, H - 1] {
+        let mut s = vec![0; L];
+        for x0 in (0..L).step_by(7) {
+            let n = 7.min(L - x0);
+            c.ligne(&img, x0, y, &mut s[x0..x0 + n]);
+        }
+        assert_eq!(s, a[y * L..(y + 1) * L]);
+    }
+}
+
+#[test]
+#[ignore]
+fn banc() {
+    let img: Vec<u32> = (0..1920 * 1080).map(|i| (i as u32 * 2654435761) & 0xf0f0f0).collect();
+    let mut c = Champ::neuf(1920, 1080);
+    c.avance(1_000_000_000, (900, 500), 0);
+    let mut s = vec![0; 1920];
+    let t = std::time::Instant::now();
+    for _ in 0..20 { for y in 48..1080 - 104 { c.ligne(&img, 0, y, &mut s); } }
+    let ns = t.elapsed().as_nanos() as f64 / 20.0 / (1920.0 * 928.0);
+    println!("BANC ns_par_point={ns:.2}");
+}
