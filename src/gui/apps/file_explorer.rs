@@ -45,6 +45,11 @@ pub(crate) struct Ui {
     /// Message de la barre d'etat (resultat d'une action), efface a la
     /// navigation.
     pub message: Option<String>,
+    /// BOUCHAUD_FICHIERS_PRESSE_PAPIERS_V1 : l'element copie ou coupe, et si
+    /// c'est une coupe (retiree de son dossier au `Coller`).
+    pub presse: Option<(usize, bool)>,
+    /// Renommage en cours : l'element et le nom en cours de saisie.
+    pub renomme: Option<(usize, String)>,
 }
 
 #[derive(Clone, Copy)]
@@ -54,12 +59,15 @@ pub(crate) struct Menu {
     pub element: Option<usize>,
     pub dossier: bool,
     pub texte: bool,
+    /// Le dossier affiche est la corbeille.
+    pub corbeille: bool,
     pub survol: Option<usize>,
 }
 
 impl Ui {
     pub(crate) fn new() -> Self {
-        Self { vue: f::Vue::Grille, dernier_clic: None, survol: f::Cible::Rien, menu: None, message: None }
+        Self { vue: f::Vue::Grille, dernier_clic: None, survol: f::Cible::Rien, menu: None, message: None,
+            presse: None, renomme: None }
     }
 }
 
@@ -84,6 +92,9 @@ pub(crate) fn liste(cur: usize) -> Vec<f::Entree> {
         let Ok(enfants) = fs.enfants_lisibles(cur) else { return v };
         for i in enfants {
             let n = &fs.nodes[i];
+            // Le fichier des origines est du ressort de la corbeille, pas un
+            // document a montrer.
+            if n.name_eq(f::NOM_ORIGINES) { continue; }
             v.push(f::Entree { nom: n.name_str().into(), dossier: n.kind == ramfs::NodeKind::Dir,
                 octets: 0, noeud: i });
         }
@@ -275,7 +286,7 @@ pub(crate) fn draw(cur: usize, scroll: i32, selected: Option<usize>, history: &H
                 matiere::pave(rect(b), 8, pal().survol, pal().survol_opacite);
             }
             let glyphe = [a::SYMBOLE_ACCUEIL_16, a::SYMBOLE_DOCUMENTS_16, a::SYMBOLE_IMAGES_16,
-                a::SYMBOLE_TELECHARGEMENTS_16, a::SYMBOLE_RACINE_16, a::SYMBOLE_GRILLE_16,
+                a::SYMBOLE_TELECHARGEMENTS_16, a::SYMBOLE_DOSSIER_16, a::SYMBOLE_RACINE_16, a::SYMBOLE_GRILLE_16,
                 a::SYMBOLE_DOSSIER_16][i];
             let (encre, glyphe_encre) = match (dest.is_some(), courant) {
                 (false, _) => (pal().encre_tenue, pal().encre_tenue),
@@ -320,7 +331,9 @@ pub(crate) fn draw(cur: usize, scroll: i32, selected: Option<usize>, history: &H
         fb::fill_rect_rgb(etat.x as usize, etat.y as usize, etat.w as usize, 1, pal().separateur);
         let e = match entrees.take() { Some(e) => e, None => liste(cur) };
         let nombre = e.len();
-        let gauche = if let Some(m) = &ui.message {
+        let gauche = if let Some((_, saisie)) = &ui.renomme {
+            format!("Renommer en : {}_  (Entr\u{e9}e valide, \u{c9}chap annule)", saisie)
+        } else if let Some(m) = &ui.message {
             m.clone()
         } else if let Some(s) = selected.and_then(|s| e.get(s)) {
             let genre = f::genre(&s.nom, s.dossier);
@@ -345,7 +358,7 @@ pub(crate) fn draw(cur: usize, scroll: i32, selected: Option<usize>, history: &H
 
     // ── Menu contextuel, par-dessus le reste ──
     if let Some(m) = &ui.menu {
-        let actions = f::actions(m.element.is_some(), m.dossier, m.texte);
+        let actions = f::actions_dans(m.element.is_some(), m.dossier, m.texte, m.corbeille);
         let boite = abs(g.menu(m.x, m.y, actions.len()), bx, by);
         if { let (x, y, l, h) = u(Boite { x: boite.x - 6, y: boite.y - 6, w: boite.w + 12, h: boite.h + 12 }); fb::decoupe_touche(x, y, l, h) } {
             matiere::ombre_douce(rect(boite), 10, 6, j::OMBRE_FLOTTANT);
@@ -366,7 +379,10 @@ pub(crate) fn draw(cur: usize, scroll: i32, selected: Option<usize>, history: &H
                     f::Action::VueListe => a::SYMBOLE_LISTE_16,
                     f::Action::NouveauDossier => a::SYMBOLE_DOSSIER_16,
                     f::Action::NouveauFichier => a::SYMBOLE_DOCUMENTS_16,
-                    f::Action::Supprimer => a::SYMBOLE_ALERTE_16,
+                    f::Action::Supprimer | f::Action::ViderCorbeille => a::SYMBOLE_ALERTE_16,
+                    f::Action::Copier | f::Action::Couper | f::Action::Coller => a::SYMBOLE_COPIER_16,
+                    f::Action::Renommer => a::SYMBOLE_DOCUMENTS_16,
+                    f::Action::Corbeille | f::Action::Restaurer => a::SYMBOLE_DOSSIER_16,
                 };
                 a::pose_masque(glyphe, (e.x + 10) as usize, (e.y + 7) as usize, encre, 0xff);
                 texte(e.x + 34, e.y + 7, f::libelle_action(*act, m.element.is_some()), encre, CORPS, false);
@@ -492,6 +508,190 @@ fn ouvre(cur: &mut usize, scroll: &mut i32, selected: &mut Option<usize>, histor
     }
 }
 
+// ─── Presse-papiers, renommage, corbeille ────────────────────────────────
+//
+// BOUCHAUD_FICHIERS_OPERATIONS_V1 : les operations sont celles du RAMFS
+// (`fs::operations`), donc durables des qu'elles touchent `/persist`. La
+// corbeille est un dossier `.corbeille` du dossier personnel ; le fichier
+// `.origines` y retient d'ou vient chaque element, pour le restaurer.
+
+/// La corbeille du compte. `creer` la cree (mode prive) si elle manque.
+fn corbeille_noeud(creer: bool) -> Option<usize> {
+    let accueil = crate::fs::dossiers::dossier_personnel();
+    let mut fs = ramfs::fs();
+    let home = fs.resolve(&accueil, 0)?;
+    if let Some(i) = fs.find_child(home, f::NOM_CORBEILLE) {
+        return (fs.nodes[i].kind == ramfs::NodeKind::Dir).then_some(i);
+    }
+    if !creer || !fs.can(home, ramfs::PERM_W) {
+        return None;
+    }
+    let i = fs.mkdir_at(home, f::NOM_CORBEILLE).ok()?;
+    fs.nodes[i].mode = 0o700;
+    Some(i)
+}
+
+fn dans_corbeille(cur: usize) -> bool {
+    corbeille_noeud(false) == Some(cur)
+}
+
+/// Le texte du fichier des origines de la corbeille `trash`.
+fn lis_origines(fs: &ramfs::FileSystem, trash: usize) -> String {
+    fs.find_child(trash, f::NOM_ORIGINES)
+        .map(|i| String::from_utf8_lossy(&fs.nodes[i].content).into_owned())
+        .unwrap_or_default()
+}
+
+fn ecris_origines(fs: &mut ramfs::FileSystem, trash: usize, texte: &str) {
+    if let Ok(i) = fs.touch_at(trash, f::NOM_ORIGINES) {
+        fs.write_node(i, texte);
+    }
+}
+
+fn noms_dans(fs: &ramfs::FileSystem, dossier: usize) -> Vec<String> {
+    (0..ramfs::MAX_NODES)
+        .filter(|&i| fs.nodes[i].used && i != dossier && fs.nodes[i].parent == dossier)
+        .map(|i| String::from(fs.nodes[i].name_str()))
+        .collect()
+}
+
+fn copie_ou_coupe(ui: &mut Ui, e: &[f::Entree], menu: Menu, couper: bool) {
+    let Some(entree) = menu.element.and_then(|i| e.get(i)) else { return };
+    ui.presse = Some((entree.noeud, couper));
+    ui.message = Some(format!("\u{ab} {} \u{bb} {}", entree.nom,
+        if couper { "coup\u{e9} : collez-le dans un dossier" } else { "copi\u{e9} : collez-le dans un dossier" }));
+}
+
+fn colle(cur: usize, ui: &mut Ui) {
+    let Some((src, couper)) = ui.presse else {
+        ui.message = Some(String::from("Rien \u{e0} coller : copiez ou coupez d'abord un \u{e9}l\u{e9}ment"));
+        return;
+    };
+    let mut fs = ramfs::fs();
+    if src >= ramfs::MAX_NODES || !fs.nodes[src].used {
+        ui.presse = None;
+        ui.message = Some(String::from("L'\u{e9}l\u{e9}ment copi\u{e9} n'existe plus"));
+        return;
+    }
+    let nom = String::from(fs.nodes[src].name_str());
+    if couper && fs.nodes[src].parent == cur {
+        ui.presse = None;
+        ui.message = Some(format!("\u{ab} {} \u{bb} est d\u{e9}j\u{e0} dans ce dossier", nom));
+        return;
+    }
+    let existants = noms_dans(&fs, cur);
+    let refs: Vec<&str> = existants.iter().map(|s| s.as_str()).collect();
+    let cible = f::nom_copie(&nom, &refs);
+    let resultat = if couper { fs.deplace(src, cur, &cible).map(|_| ()) } else { fs.copie(src, cur, &cible).map(|_| ()) };
+    ui.message = Some(match resultat {
+        Ok(()) => {
+            if couper { ui.presse = None; }
+            format!("\u{ab} {} \u{bb} {}", cible, if couper { "d\u{e9}plac\u{e9}" } else { "coll\u{e9}" })
+        }
+        Err(raison) => format!("Impossible de coller : {}", raison),
+    });
+}
+
+fn commence_renommage(ui: &mut Ui, e: &[f::Entree], menu: Menu) {
+    if let Some(entree) = menu.element.and_then(|i| e.get(i)) {
+        ui.renomme = Some((entree.noeud, entree.nom.clone()));
+        ui.message = None;
+    }
+}
+
+fn valide_renommage(ui: &mut Ui) {
+    let Some((noeud, saisie)) = ui.renomme.take() else { return };
+    let nom = saisie.trim();
+    let mut fs = ramfs::fs();
+    ui.message = Some(if noeud >= ramfs::MAX_NODES || !fs.nodes[noeud].used {
+        String::from("L'\u{e9}l\u{e9}ment n'existe plus")
+    } else if nom.is_empty() || nom.contains('/') {
+        String::from("Nom invalide")
+    } else {
+        let parent = fs.nodes[noeud].parent;
+        match fs.deplace(noeud, parent, nom) {
+            Ok(()) => format!("Renomm\u{e9} en \u{ab} {} \u{bb}", nom),
+            Err(raison) => format!("Renommage impossible : {}", raison),
+        }
+    });
+}
+
+fn met_a_la_corbeille(selected: &mut Option<usize>, ui: &mut Ui, e: &[f::Entree], menu: Menu) {
+    let Some(entree) = menu.element.and_then(|i| e.get(i)) else { return };
+    let origine = chemin(entree.noeud);
+    let Some(trash) = corbeille_noeud(true) else {
+        ui.message = Some(String::from("Corbeille indisponible (dossier personnel introuvable)"));
+        return;
+    };
+    let mut fs = ramfs::fs();
+    let existants = noms_dans(&fs, trash);
+    let refs: Vec<&str> = existants.iter().map(|s| s.as_str()).collect();
+    let nom = f::nom_copie(&entree.nom, &refs);
+    ui.message = Some(match fs.deplace(entree.noeud, trash, &nom) {
+        Ok(()) => {
+            let origines = f::origines_note(&lis_origines(&fs, trash), &nom, &origine);
+            ecris_origines(&mut fs, trash, &origines);
+            *selected = None;
+            format!("\u{ab} {} \u{bb} mis \u{e0} la corbeille", entree.nom)
+        }
+        Err(raison) => format!("Corbeille impossible : {}", raison),
+    });
+}
+
+fn restaure(selected: &mut Option<usize>, ui: &mut Ui, e: &[f::Entree], menu: Menu) {
+    let Some(entree) = menu.element.and_then(|i| e.get(i)) else { return };
+    let Some(trash) = corbeille_noeud(false) else { return };
+    let accueil = crate::fs::dossiers::dossier_personnel();
+    let mut fs = ramfs::fs();
+    let origines = lis_origines(&fs, trash);
+    let origine = f::origine_de(&origines, &entree.nom).map(String::from);
+    let (dossier, nom_origine) = match &origine {
+        Some(o) => { let (d, n) = f::dossier_et_nom(o); (String::from(d), String::from(n)) }
+        None => (accueil.clone(), entree.nom.clone()),
+    };
+    // Le dossier d'origine a pu disparaitre : l'element revient alors a l'accueil.
+    let (dest, repli) = match fs.resolve(&dossier, 0).filter(|&d| fs.nodes[d].kind == ramfs::NodeKind::Dir) {
+        Some(d) => (d, false),
+        None => match fs.resolve(&accueil, 0) { Some(h) => (h, true), None => {
+            ui.message = Some(String::from("Restauration impossible : dossier d'origine introuvable"));
+            return;
+        } },
+    };
+    let existants = noms_dans(&fs, dest);
+    let refs: Vec<&str> = existants.iter().map(|s| s.as_str()).collect();
+    let cible = f::nom_copie(&nom_origine, &refs);
+    ui.message = Some(match fs.deplace(entree.noeud, dest, &cible) {
+        Ok(()) => {
+            let reste = f::origines_oublie(&origines, &entree.nom);
+            ecris_origines(&mut fs, trash, &reste);
+            *selected = None;
+            if repli { format!("\u{ab} {} \u{bb} restaur\u{e9} dans l'accueil (origine disparue)", cible) }
+            else { format!("\u{ab} {} \u{bb} restaur\u{e9}", cible) }
+        }
+        Err(raison) => format!("Restauration impossible : {}", raison),
+    });
+}
+
+fn vide_corbeille(selected: &mut Option<usize>, ui: &mut Ui) {
+    let Some(trash) = corbeille_noeud(false) else { return };
+    let mut fs = ramfs::fs();
+    let contenu: Vec<usize> = (0..ramfs::MAX_NODES)
+        .filter(|&i| fs.nodes[i].used && i != trash && fs.nodes[i].parent == trash
+            && !fs.nodes[i].name_eq(f::NOM_ORIGINES))
+        .collect();
+    let (mut supprimes, mut refuses) = (0usize, 0usize);
+    for i in contenu {
+        match fs.supprime_arbre(i) { Ok(_) => supprimes += 1, Err(_) => refuses += 1 }
+    }
+    ecris_origines(&mut fs, trash, "");
+    *selected = None;
+    ui.message = Some(if refuses == 0 {
+        format!("Corbeille vid\u{e9}e ({} \u{e9}l\u{e9}ment{})", supprimes, if supprimes > 1 { "s" } else { "" })
+    } else {
+        format!("{} \u{e9}l\u{e9}ment(s) supprim\u{e9}(s), {} refus\u{e9}(s)", supprimes, refuses)
+    });
+}
+
 fn agit(cur: &mut usize, scroll: &mut i32, selected: &mut Option<usize>, history: &mut History,
         ui: &mut Ui, e: &[f::Entree], menu: Menu, action: f::Action) {
     match action {
@@ -552,6 +752,13 @@ fn agit(cur: &mut usize, scroll: &mut i32, selected: &mut Option<usize>, history
         }
         f::Action::VueGrille => { ui.vue = f::Vue::Grille; *scroll = 0; }
         f::Action::VueListe => { ui.vue = f::Vue::Liste; *scroll = 0; }
+        f::Action::Copier => copie_ou_coupe(ui, e, menu, false),
+        f::Action::Couper => copie_ou_coupe(ui, e, menu, true),
+        f::Action::Coller => colle(*cur, ui),
+        f::Action::Renommer => commence_renommage(ui, e, menu),
+        f::Action::Corbeille => met_a_la_corbeille(selected, ui, e, menu),
+        f::Action::Restaurer => restaure(selected, ui, e, menu),
+        f::Action::ViderCorbeille => vide_corbeille(selected, ui),
     }
 }
 
@@ -562,7 +769,7 @@ pub(crate) fn clic(cur: &mut usize, scroll: &mut i32, selected: &mut Option<usiz
     let e = liste(*cur);
     // Un menu ouvert prend le clic : une entree s'execute, ailleurs il se ferme.
     if let Some(m) = ui.menu.take() {
-        let actions = f::actions(m.element.is_some(), m.dossier, m.texte);
+        let actions = f::actions_dans(m.element.is_some(), m.dossier, m.texte, m.corbeille);
         let boite = g.menu(m.x, m.y, actions.len());
         if let Some(k) = f::Geometrie::entree_sous(boite, actions.len(), x, y) {
             agit(cur, scroll, selected, history, ui, &e, m, actions[k]);
@@ -641,7 +848,7 @@ pub(crate) fn clic_droit(cur: usize, scroll: i32, selected: &mut Option<usize>, 
     let dossier = element.and_then(|i| e.get(i)).map_or(false, |x| x.dossier);
     let texte = element.and_then(|i| e.get(i))
         .map_or(false, |x| !x.dossier && f::editable_dans_notes(f::genre(&x.nom, false), x.octets));
-    ui.menu = Some(Menu { x, y, element, dossier, texte, survol: None });
+    ui.menu = Some(Menu { x, y, element, dossier, texte, corbeille: dans_corbeille(cur), survol: None });
     ui.message = None;
 }
 
@@ -659,9 +866,43 @@ pub(crate) fn touche_clavier(cur: &mut usize, scroll: &mut i32, selected: &mut O
                              history: &mut History, ui: &mut Ui, bw: i32, bh: i32,
                              k: crate::gui::event::Key) -> bool {
     use crate::gui::event::Key;
+    // Renommage en cours : le clavier est a la saisie.
+    if ui.renomme.is_some() {
+        match k {
+            Key::Enter => valide_renommage(ui),
+            Key::Backspace => { if let Some((_, s)) = ui.renomme.as_mut() { s.pop(); } }
+            Key::Char(c) if (32..127).contains(&c) && c != b'/' => {
+                if let Some((_, s)) = ui.renomme.as_mut() { if s.len() < 120 { s.push(c as char); } }
+            }
+            _ => {}
+        }
+        return true;
+    }
     let g = f::Geometrie::new(bw, bh);
     let e = liste(*cur);
     let cols = if ui.vue == f::Vue::Grille { g.colonnes() } else { 1 };
+    // Raccourcis : F2 renomme, Suppr met a la corbeille, et Ctrl+C / X / V
+    // (traduits en Fonction(32..34) par le bureau, qui voit les modificateurs).
+    let menu = Menu { x: 0, y: 0, element: *selected, dossier: false, texte: false,
+        corbeille: dans_corbeille(*cur), survol: None };
+    let action = match k {
+        Key::Fonction(2) if !menu.corbeille => Some(f::Action::Renommer),
+        Key::Delete if menu.corbeille => Some(f::Action::Supprimer),
+        Key::Delete => Some(f::Action::Corbeille),
+        Key::Fonction(32) => Some(f::Action::Copier),
+        Key::Fonction(33) => Some(f::Action::Couper),
+        Key::Fonction(34) => Some(f::Action::Coller),
+        _ => None,
+    };
+    if let Some(action) = action {
+        let besoin_element = !matches!(action, f::Action::Coller);
+        if besoin_element && selected.is_none() {
+            ui.message = Some(String::from("S\u{e9}lectionnez d'abord un \u{e9}l\u{e9}ment"));
+        } else {
+            agit(cur, scroll, selected, history, ui, &e, menu, action);
+        }
+        return true;
+    }
     let delta = match k {
         Key::Left if ui.vue == f::Vue::Grille => Some((-1, 1)),
         Key::Right if ui.vue == f::Vue::Grille => Some((1, 1)),
@@ -697,6 +938,10 @@ pub(crate) fn touche_clavier(cur: &mut usize, scroll: &mut i32, selected: &mut O
 /// Echap : ferme le menu contextuel s'il est ouvert. Rend `true` si elle a
 /// servi (la fenetre ne doit alors PAS se fermer).
 pub(crate) fn echap(ui: &mut Ui) -> bool {
+    if ui.renomme.take().is_some() {
+        ui.message = Some(String::from("Renommage annul\u{e9}"));
+        return true;
+    }
     ui.menu.take().is_some()
 }
 
@@ -707,7 +952,7 @@ pub(crate) fn survol(cur: usize, scroll: i32, ui: &mut Ui, bw: i32, bh: i32, x: 
 {
     let g = f::Geometrie::new(bw, bh);
     if let Some(m) = ui.menu.as_mut() {
-        let n = f::actions(m.element.is_some(), m.dossier, m.texte).len();
+        let n = f::actions_dans(m.element.is_some(), m.dossier, m.texte, m.corbeille).len();
         let boite = g.menu(m.x, m.y, n);
         let nouveau = f::Geometrie::entree_sous(boite, n, x, y);
         if nouveau == m.survol {

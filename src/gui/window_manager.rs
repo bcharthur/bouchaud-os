@@ -1139,6 +1139,17 @@ fn boucle() {
                     && matches!(k, Key::Char(b's') | Key::Char(b'S'))
                     && matches!(wins[index].app, App::Notes { .. })
                 { Key::Fonction(2) } else { k };
+                // BOUCHAUD_FICHIERS_PRESSE_PAPIERS_V1 : Ctrl+C / X / V dans
+                // Fichiers (l'application ne voit que la touche).
+                let k = match k {
+                    Key::Char(b'c') | Key::Char(b'C') if evenement.modificateurs.ctrl
+                        && matches!(wins[index].app, App::Files { .. }) => Key::Fonction(32),
+                    Key::Char(b'x') | Key::Char(b'X') if evenement.modificateurs.ctrl
+                        && matches!(wins[index].app, App::Files { .. }) => Key::Fonction(33),
+                    Key::Char(b'v') | Key::Char(b'V') if evenement.modificateurs.ctrl
+                        && matches!(wins[index].app, App::Files { .. }) => Key::Fonction(34),
+                    other => other,
+                };
                 if apps::key_to_app(&mut wins[index], k, home) {
                     ferme_fenetre(&mut wins, index, &mut degats);
                 }
