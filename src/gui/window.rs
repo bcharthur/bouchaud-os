@@ -118,7 +118,7 @@ pub(crate) const NAV_HAUTEUR: i32 = 604;
 ///
 /// Le `kind` est explicite et non deduit de la position : retirer une entree ne
 /// doit pas decaler silencieusement les autres vers la mauvaise application.
-pub(crate) const MENU: [(&str, usize); 15] = [
+pub(crate) const MENU: [(&str, usize); 16] = [
     ("Ladybird", KIND_NAVIGATEUR), ("DOOM", KIND_DOOM),
     ("Terminal", 0), ("Fichiers", 1), ("Moniteur", KIND_MONITEUR), ("Taches", KIND_TACHES),
     ("Reglages", KIND_SERVICES),
