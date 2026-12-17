@@ -39,6 +39,14 @@
 // Les descripteurs
 // ---------------------------------------------------------------------------
 
+/// Anneau d'emission plein sans le moindre descripteur rendu depuis ce delai :
+/// la carte n'emet plus. A cent megabits, 64 trames partent en 8 ms.
+pub const EMISSION_BLOQUEE_NS: u64 = 250_000_000;
+
+pub fn emission_bloquee(plein_depuis_ns: u64, maintenant_ns: u64) -> bool {
+    plein_depuis_ns != 0 && maintenant_ns.saturating_sub(plein_depuis_ns) >= EMISSION_BLOQUEE_NS
+}
+
 /// Descripteurs de l'anneau de reception.
 pub const DESCRIPTEURS: usize = 64;
 

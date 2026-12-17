@@ -1366,3 +1366,11 @@ fn hotfix9_nouvelle_epoque_de_lien_efface_la_serie_d_echecs() {
     assert_eq!(suivi.sans_effet(), 0);
     assert!(!suivi.en_attente());
 }
+
+#[test]
+fn un_anneau_d_emission_plein_est_bloque_apres_un_quart_de_seconde() {
+    assert!(!anneau::emission_bloquee(0, u64::MAX));
+    assert!(!anneau::emission_bloquee(1_000, 1_000 + anneau::EMISSION_BLOQUEE_NS - 1));
+    assert!(anneau::emission_bloquee(1_000, 1_000 + anneau::EMISSION_BLOQUEE_NS));
+    assert!(!anneau::emission_bloquee(5_000, 1_000));
+}

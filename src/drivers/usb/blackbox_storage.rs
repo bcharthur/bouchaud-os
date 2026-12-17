@@ -10,7 +10,7 @@
 use stockage as stockage_blackbox;
 
 const BLACKBOX_PARTITION_NAME: &[u8] = b"BOUCHAUD-BLACKBOX";
-const BLACKBOX_RECORD_BYTES: usize = 4096;
+pub const BLACKBOX_RECORD_BYTES: usize = 4096;
 const BLACKBOX_HEADER_BYTES: usize = 64;
 const BLACKBOX_PAYLOAD_MAX: usize = BLACKBOX_RECORD_BYTES - BLACKBOX_HEADER_BYTES;
 const BLACKBOX_RECORD_MAGIC: &[u8; 8] = b"BOUBBX01";
@@ -888,6 +888,28 @@ unsafe fn avec_le_volume_bb<R>(action: impl FnOnce(&mut Controller, &mut Device,
 /// controleur etant rendu entre deux lots. `visite(place, emplacement)` recoit
 /// chaque emplacement de 4 Kio tel qu'il est sur le support. Rend
 /// (emplacements lus, lots illisibles).
+/// Un seul enregistrement, par sa place. Meme chemin de lecture que la relue.
+pub fn blackbox_lis_place(place: u64, zone: &mut [u8]) -> Result<(), &'static str> {
+    if !volume_bb_pret() && !nvme_bb_pret() {
+        return Err("volume_absent");
+    }
+    let record_blocks = BLACKBOX_RECORD_BYTES / 512;
+    let (interne, premier, blocs) = volume_bb_support();
+    if place >= blocs / record_blocks as u64 || zone.len() != BLACKBOX_RECORD_BYTES {
+        return Err("hors_volume");
+    }
+    let lba = premier + place * record_blocks as u64;
+    let ok = if interne {
+        crate::drivers::bloc::lit(crate::drivers::nvme::VOLUME_INTERNE, lba, record_blocks, zone).blocs() == record_blocks
+    } else {
+        let lu = unsafe {
+            avec_le_volume_bb(|c, d, i| stockage_transfere(c, d, i, false, lba, record_blocks, zone, None) == record_blocks)
+        };
+        lu == Some(true)
+    };
+    if ok { Ok(()) } else { Err("lecture") }
+}
+
 pub fn blackbox_relis_volume(mut visite: impl FnMut(u64, &[u8])) -> Result<(u64, u64), &'static str> {
     if !volume_bb_pret() && !nvme_bb_pret() {
         return Err("volume_absent");

@@ -252,7 +252,9 @@ const DESC_LS: u32 = anneau::LS;
 const TRAME_MIN: usize = 60;
 
 const N_RX: usize = anneau::DESCRIPTEURS;
-const N_TX: usize = 16;
+/// Seize descripteurs se remplissaient en une seule rafale d'images BRDP
+/// (`tx_anneau_plein=277` en six minutes, TRIGKEY, 17 decembre).
+const N_TX: usize = 64;
 const BUF_SIZE: usize = anneau::TAILLE_TAMPON as usize;
 const DESC_SIZE: usize = 16;
 const RESET_SPINS: usize = 1_000_000;
@@ -274,6 +276,10 @@ static mut TX_BUFFER_P: u64 = 0;
 static mut RX_CUR: usize = 0;
 static mut TX_CUR: usize = 0;
 static mut TX_RING_FULL: u64 = 0;
+/// Depuis quand l'anneau refuse toute emission (0 : il accepte).
+static mut TX_PLEIN_DEPUIS_NS: u64 = 0;
+/// Pose par `send`, consomme par `repare_si_demande`.
+static TX_BLOQUE: AtomicBool = AtomicBool::new(false);
 /// Trames jetees parce que le controleur les a marquees en erreur.
 static mut RX_ABIMEES: u64 = 0;
 
@@ -1282,8 +1288,22 @@ pub fn send(frame: &[u8]) -> bool {
         let previous = desc_read32(TX_RING, index, 0);
         if previous & DESC_OWN != 0 {
             TX_RING_FULL = TX_RING_FULL.saturating_add(1);
+            // BOUCHAUD_RTL8168_TX_VIVANT_V1 : la puce PERD une demande
+            // `TxPoll` posee pendant qu'elle acheve une trame (« TxPoll
+            // requests are lost when the Tx packets are too close »,
+            // r8169_main.c, rtl_tx). Anneau plein, plus aucun envoi ne la
+            // reposait : l'emission etait morte jusqu'au redemarrage.
+            write8(REG_TX_POLL, TX_POLL_NPQ);
+            let maintenant = crate::kernel::timer::monotonic_ns();
+            if TX_PLEIN_DEPUIS_NS == 0 {
+                TX_PLEIN_DEPUIS_NS = maintenant;
+            } else if anneau::emission_bloquee(TX_PLEIN_DEPUIS_NS, maintenant) {
+                TX_BLOQUE.store(true, Ordering::Release);
+            }
             return false;
         }
+
+        TX_PLEIN_DEPUIS_NS = 0;
 
         let destination = TX_BUFFER_V.add(index * BUF_SIZE);
         core::ptr::copy_nonoverlapping(frame.as_ptr(), destination, frame.len());
@@ -1984,6 +2004,11 @@ pub fn repare_si_demande() -> bool {
             return false;
         }
 
+        let emission_bloquee = TX_BLOQUE.swap(false, Ordering::AcqRel);
+        if emission_bloquee && link_up() {
+            return remet_l_emission_en_route();
+        }
+
         if !link_up() {
             SUIVI_VERDICT.reinitialise();
             VERDICT_EN_ATTENTE.store(false, Ordering::Release);
@@ -2073,6 +2098,28 @@ pub fn repare_si_demande() -> bool {
             }
         }
     }
+}
+
+/// L'anneau d'emission est plein et la carte ne rend plus rien : remise a zero
+/// du MAC avec les anneaux deja alloues (Linux : `rtl8169_tx_timeout`). Le PHY
+/// n'est pas touche, donc ni le lien ni le bail DHCP ne tombent.
+unsafe fn remet_l_emission_en_route() -> bool {
+    let possedes = tx_descripteurs_possedes();
+    let cur = TX_CUR;
+    let ok = {
+        let _anneau = super::e1000::ANNEAU_TX.lock();
+        TX_PLEIN_DEPUIS_NS = 0;
+        programme_le_materiel()
+    };
+    REINITIALISATIONS.fetch_add(1, Ordering::Relaxed);
+    if ok {
+        REINITIALISATIONS_OK.fetch_add(1, Ordering::Relaxed);
+    }
+    crate::serial_println!(
+        "BOUCHAUD_NET_RTL8168_EMISSION_BLOQUEE remise_en_service={} tx_cur={} possedes={} pleins={}",
+        ok as u8, cur, possedes, TX_RING_FULL,
+    );
+    ok
 }
 
 /// Trace un verdict rendu, et republie le compteur que la boite noire lit.
@@ -2252,7 +2299,10 @@ unsafe fn repare_reception() -> Option<bool> {
         // negociation, et on garde l'identite PCI quoi qu'il arrive.
         REINITIALISATIONS.fetch_add(1, Ordering::Relaxed);
         pose_etat(crate::drivers::etat_pilote::Etat::Reprise);
-        let remise_en_service = programme_le_materiel();
+        let remise_en_service = {
+            let _anneau = super::e1000::ANNEAU_TX.lock();
+            programme_le_materiel()
+        };
         if remise_en_service {
             relance_autonegociation();
             REINITIALISATIONS_OK.fetch_add(1, Ordering::Relaxed);
