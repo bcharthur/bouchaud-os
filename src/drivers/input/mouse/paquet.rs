@@ -124,6 +124,12 @@ pub fn left_down() -> bool {
     BTN.load(Ordering::Acquire) & 0x01 != 0
 }
 
+/// BOUCHAUD_CLIC_PERDU_V1 : nombre de fronts montants du bouton gauche depuis
+/// le demarrage. Voir `politique::appui_a_rejouer`.
+pub fn appuis_gauche() -> u64 {
+    APPUIS_GAUCHE.load(Ordering::Acquire)
+}
+
 /// Date monotone (ns) du dernier changement d'etat des boutons, 0 si aucun.
 pub fn dernier_bouton_ns() -> u64 {
     LAST_BUTTON_NS.load(Ordering::Acquire)
@@ -160,7 +166,15 @@ fn recompose_boutons(source: usize, boutons: u8) -> u8 {
     for etat in BOUTONS_PAR_SOURCE.iter() {
         union |= etat.load(Ordering::Acquire);
     }
-    union & 0x07
+    let union = union & 0x07;
+    // BOUCHAUD_CLIC_PERDU_V1 : `swap` atomique, un front n'est compte qu'une
+    // fois meme si deux sources publient en meme temps.
+    if union & 0x01 != 0 && DERNIERE_UNION.swap(union, Ordering::AcqRel) & 0x01 == 0 {
+        APPUIS_GAUCHE.fetch_add(1, Ordering::AcqRel);
+    } else {
+        DERNIERE_UNION.store(union, Ordering::Release);
+    }
+    union
 }
 
 /// Reserve une source de boutons pour un nouveau point de terminaison souris.

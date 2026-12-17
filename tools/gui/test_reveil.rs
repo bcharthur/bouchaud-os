@@ -653,3 +653,21 @@ fn la_periode_de_l_horloge_se_relache_quand_rien_ne_change_a_la_seconde() {
     assert!(politique::doit_rafraichir_horloge(&politique::Etat {
         maintenant_ms: 1000 + politique::PERIODE_LIEN_MS, ..repos }));
 }
+
+/// BOUCHAUD_CLIC_PERDU_V1 : un clic entier entre deux tours est rejoue une
+/// fois ; un appui vu, maintenu ou en cours de relachement ne l'est jamais.
+#[test]
+fn un_clic_entre_deux_tours_n_est_pas_perdu() {
+    // Enfonce puis relache pendant une trame longue : rien n'est vu enfonce.
+    assert!(politique::appui_a_rejouer(1, 0, false, false));
+    // Le bureau a vu le front montant lui-meme : pas de second clic.
+    assert!(!politique::appui_a_rejouer(1, 0, true, false));
+    // Bouton maintenu : jamais de clic rejoue.
+    assert!(!politique::appui_a_rejouer(1, 0, true, true));
+    // Relachement observe ce tour : le clic suivant (s'il y en a un) sera
+    // rejoue au tour d'apres, pas pendant le relachement.
+    assert!(!politique::appui_a_rejouer(2, 1, false, true));
+    assert!(politique::appui_a_rejouer(2, 1, false, false));
+    // Aucun nouvel appui : rien.
+    assert!(!politique::appui_a_rejouer(3, 3, false, false));
+}

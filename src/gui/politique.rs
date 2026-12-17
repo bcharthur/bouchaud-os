@@ -215,3 +215,18 @@ pub fn avec_scrutation_usb(
         None => date,
     }
 }
+
+/// BOUCHAUD_CLIC_PERDU_V1 : un appui gauche entier (enfonce PUIS relache)
+/// tombe-t-il entre deux tours du bureau ?
+///
+/// Le bureau lit l'ETAT du bouton a chaque tour : un clic de 40 ms qui
+/// commence et finit pendant une trame longue (600 ms sous TCG charge) n'y
+/// apparaissait jamais. Le pilote compte desormais les fronts montants
+/// (`mouse::appuis_gauche`) ; si le compteur a avance alors que le bouton
+/// n'est vu enfonce ni maintenant ni au tour precedent, l'appui est rejoue
+/// pour un tour, au point courant. Le tour suivant voit le bouton relache :
+/// le clic est complet. Un appui deja vu (front observe, ou bouton maintenu)
+/// n'est jamais rejoue.
+pub fn appui_a_rejouer(appuis: u64, appuis_vus: u64, gauche: bool, gauche_avant: bool) -> bool {
+    appuis != appuis_vus && !gauche && !gauche_avant
+}
