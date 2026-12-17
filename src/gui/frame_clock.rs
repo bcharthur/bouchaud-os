@@ -131,10 +131,43 @@ pub fn snapshot() -> Snapshot {
     }
 }
 
+// BOUCHAUD_ATELIER_CADENCE_PHASE_V1 : le bilan de `gui::cadence`, publie par
+// le seul fil compositeur, lu par le releve. Trames PRODUITES, EN RETARD
+// (plus d'une demi-periode apres leur creneau alors qu'elles l'attendaient)
+// et creneaux MANQUES. Ce n'est pas la frequence de l'ecran.
+static CADENCE_PERIODE_NS: AtomicU64 = AtomicU64::new(0);
+static CADENCE_TRAMES: AtomicU64 = AtomicU64::new(0);
+static CADENCE_EN_RETARD: AtomicU64 = AtomicU64::new(0);
+static CADENCE_MANQUES: AtomicU64 = AtomicU64::new(0);
+static CADENCE_RETARD_MAX_NS: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+pub fn note_cadence(periode_ns: u64, bilan: crate::gui::cadence::Bilan) {
+    CADENCE_PERIODE_NS.store(periode_ns, Ordering::Relaxed);
+    CADENCE_TRAMES.store(bilan.trames, Ordering::Relaxed);
+    CADENCE_EN_RETARD.store(bilan.en_retard, Ordering::Relaxed);
+    CADENCE_MANQUES.store(bilan.creneaux_manques, Ordering::Relaxed);
+    CADENCE_RETARD_MAX_NS.store(bilan.retard_max_ns, Ordering::Relaxed);
+}
+
+fn publie_cadence() {
+    let periode = CADENCE_PERIODE_NS.load(Ordering::Relaxed);
+    let mhz = if periode == 0 { 0 } else { 1_000_000_000_000 / periode };
+    crate::serial_println!(
+        "[FRAME-CADENCE] cible_hz={}.{:03} trames_produites={} en_retard={} creneaux_manques={} retard_max_us={} source=compositor-grille",
+        mhz / 1000, mhz % 1000,
+        CADENCE_TRAMES.load(Ordering::Relaxed),
+        CADENCE_EN_RETARD.load(Ordering::Relaxed),
+        CADENCE_MANQUES.load(Ordering::Relaxed),
+        CADENCE_RETARD_MAX_NS.load(Ordering::Relaxed) / 1000,
+    );
+}
+
 /// Ligne periodique de fluidite. A rapprocher de `[PERF-BROWSER]` :
 /// - FRAME-PERF = ce que le compositeur Bouchaud sort ;
 /// - PERF-BROWSER = ce que Ladybird produit et la latence entree -> trame.
 pub fn publie() {
+    publie_cadence();
     let s = snapshot();
     if !s.active {
         crate::serial_println!(

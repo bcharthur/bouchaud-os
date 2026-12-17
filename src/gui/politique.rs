@@ -32,6 +32,17 @@ pub const PERIODE_TRAME_MS: u64 = 16;
 #[cfg(not(feature = "reference-desktop"))]
 pub const PERIODE_TRAME_MS: u64 = 8;
 
+/// BOUCHAUD_ATELIER_CADENCE_PHASE_V1 : la cadence de composition EXACTE, en
+/// millihertz, que `gui::cadence` tient sur une grille en nanosecondes.
+/// `PERIODE_TRAME_MS` (16 ms entieres) donnait 62,5 Hz, et non 60 : sur un
+/// ecran a 60 Hz, deux trames et demie par seconde n'etaient jamais vues.
+/// La frequence de l'ecran n'est pas lue sur le GOP : 60 Hz est l'hypothese
+/// sure ; `BO_ATELIER_HZ=<30..240>` la remplace sur un ecran plus rapide.
+#[cfg(feature = "reference-desktop")]
+pub const FREQUENCE_TRAME_MHZ: u64 = 60_000;
+#[cfg(not(feature = "reference-desktop"))]
+pub const FREQUENCE_TRAME_MHZ: u64 = 120_000;
+
 /// Rafraîchissement de l'horloge/indicateurs visibles quand quelque chose
 /// change à la seconde (compteur de trames, moniteur).
 pub const PERIODE_HORLOGE_MS: u64 = 1000;

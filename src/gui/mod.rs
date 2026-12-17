@@ -90,6 +90,7 @@ pub mod stage2_preview;
 pub mod event;
 
 // V15: FPS utile + frame-gap, atomique et sans verrou.
+pub mod cadence;
 pub mod frame_clock;
 
 // V9: wrappers de compatibilite. Les anciens fichiers restent intacts dans le

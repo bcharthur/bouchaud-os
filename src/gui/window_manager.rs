@@ -21,7 +21,7 @@
 //! processeur le permettait — le PIT bat a 1 kHz. Tant que rien d'autre ne
 //! tournait, cela ne se voyait pas. Face a un navigateur qui a besoin du meme
 //! processeur, c'est une famine. On ne redessine donc que sur evenement, et au
-//! plus [`PERIODE_TRAME_MS`] fois par seconde.
+//! plus souvent que la cadence de [`crate::gui::cadence`].
 
 use crate::gui::apps;
 use crate::gui::client::{self, Client};
@@ -62,11 +62,6 @@ fn diagnostic_mode_name() -> &'static str {
         3 => "full-no-occlusion", _ => "normal" }
 }
 
-/// Periode minimale entre deux trames composees, en millisecondes.
-///
-/// 16 ms, soit environ 60 par seconde. Ce n'est pas une cadence a tenir, c'est
-/// un plafond : sans changement a l'ecran, aucune trame n'est produite.
-use politique::PERIODE_TRAME_MS;
 
 /// Periode de rafraichissement des indicateurs systeme (heure, CPU, memoire).
 ///
@@ -763,6 +758,21 @@ fn boucle() {
 
 
     let mut quit = false;
+    // BOUCHAUD_ATELIER_CADENCE_PHASE_V1 : grille de creneaux en nanosecondes.
+    let (mut cadence, source_cadence) = {
+        let reglee = crate::shell::exported().iter()
+            .find_map(|e| crate::gui::cadence::hz_depuis_texte(e));
+        let mhz = reglee.map(|hz| hz as u64 * 1000).unwrap_or(politique::FREQUENCE_TRAME_MHZ);
+        (crate::gui::cadence::Cadence::neuve(crate::gui::cadence::periode_ns_mhz(mhz)),
+            if reglee.is_some() { "BO_ATELIER_HZ" } else { "defaut" })
+    };
+    crate::serial_println!(
+        "BOUCHAUD_ATELIER_CADENCE_PHASE_V1 periode_ns={} source={} ecran_hz=inconnu",
+        cadence.periode_ns(), source_cadence,
+    );
+    crate::gui::frame_clock::note_cadence(cadence.periode_ns(), cadence.bilan());
+    // Du travail attendait le creneau : un retard sera un vrai retard.
+    let mut trame_differee = false;
     // Tout est sale au premier tour : il n'y a encore rien a l'ecran.
     let mut sale = true;
     let mut degats = Degats::neuf(plein_ecran());
@@ -919,7 +929,8 @@ fn boucle() {
         if crate::drivers::son_test::pompe() {
             degats.tout();
         }
-        let maintenant = crate::kernel::timer::monotonic_ms();
+        let maintenant_ns = crate::kernel::timer::monotonic_ns();
+        let maintenant = maintenant_ns / 1_000_000;
 
         // ---- Verrou automatique (inactivite) ----
         {
@@ -1866,10 +1877,11 @@ fn boucle() {
                 }
             }
         }
-        if sale && maintenant.wrapping_sub(derniere_trame) < PERIODE_TRAME_MS {
+        if sale && !cadence.due(maintenant_ns) {
             reveil::note_trame_differee();
+            trame_differee = true;
         }
-        if sale && maintenant.wrapping_sub(derniere_trame) >= PERIODE_TRAME_MS {
+        if sale && cadence.due(maintenant_ns) {
             // BOUCHAUD_GUI_DAMAGE_REGION_V2
             //
             // Une trame peut maintenant porter plusieurs rectangles eloignes.
@@ -1923,6 +1935,8 @@ fn boucle() {
             if matches!(GUI_RENDER_DIAGNOSTIC_MODE, 1 | 3) { degats.tout(); }
             if !degats.vide() || trame_gpu_due {
                 trame_gpu_due = false;
+                cadence.note_trame(maintenant_ns, core::mem::take(&mut trame_differee));
+                crate::gui::frame_clock::note_cadence(cadence.periode_ns(), cadence.bilan());
                 crate::kernel::timer::frame_start();
                 crate::gui::degats::note_trame(&degats);
 
@@ -2137,7 +2151,9 @@ fn boucle() {
             // due, meme si celle-ci vient d'etre composee. Sans cela, le bureau
             // dormait jusqu'au prochain evenement et une ouverture ne montrait
             // qu'une image. Registre vide : `sale` seul, comme avant.
-            sale: sale || crate::gui::atelier::effets::actif(),
+            // BOUCHAUD_ATELIER_CADENCE_PHASE_V1 : l'echeance de trame vient
+            // de `cadence`, en nanosecondes ; la politique garde les autres.
+            sale: false,
             client_muet_visible,
             horloge_visible: true,
             derniere_trame_ms: derniere_trame,
@@ -2155,21 +2171,25 @@ fn boucle() {
         // doit suivre le curseur ». Ce serait une attente active : sans paquet
         // PS/2, le curseur n'a pas bouge, et il n'y a donc rien a suivre. Le
         // moindre mouvement produit un paquet, donc un signal, donc un reveil.
-        match politique::avec_scrutation_usb(
+        let autres_ns = politique::avec_scrutation_usb(
             politique::prochaine_echeance(&etat), maintenant,
             crate::drivers::xhci_active::fil_hid_actif(),
             crate::drivers::xhci_active::hid_polling(),
             crate::drivers::xhci_active::surveille_branchements(),
-        ) {
+        ).map(|date| date.saturating_mul(1_000_000));
+        // Une trame due (degat en attente ou animation) se reveille sur son
+        // creneau exact ; due maintenant : reboucler.
+        let trame_ns = (sale || crate::gui::atelier::effets::actif())
+            .then(|| cadence.echeance_ns(crate::kernel::timer::monotonic_ns()).unwrap_or(0));
+        let echeance = match (autres_ns, trame_ns) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        match echeance {
             // Echeance deja atteinte : reboucler tout de suite plutot que de
             // payer deux changements de contexte pour un sommeil nul.
-            Some(date) if date <= maintenant => {}
-            Some(date) => {
-                let attente_ns = date
-                    .saturating_sub(maintenant)
-                    .saturating_mul(1_000_000);
-                let echeance_ns = crate::kernel::timer::monotonic_ns()
-                    .saturating_add(attente_ns);
+            Some(echeance_ns) if echeance_ns <= crate::kernel::timer::monotonic_ns() => {}
+            Some(echeance_ns) => {
                 let _ = INTERFACE.attends(billet, echeance_ns);
             }
             None => {
