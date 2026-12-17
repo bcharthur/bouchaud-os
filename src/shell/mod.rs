@@ -1266,6 +1266,18 @@ fn fil_dormeur_masqueur() -> ! {
         EPINGLE_TOURS.load(Ordering::Acquire).saturating_sub(epingle_avant)
     );
     observe.publie();
+    // DIAGNOSTIC (aucun critere n'en depend) : le temoin epingle reprend-il
+    // TARD, ou jamais ? Tours cumules a 50 (valeur du verdict), 250 et 1050 ms
+    // apres le masquage, publies APRES la ligne de verdict.
+    let tours_a_50 = EPINGLE_TOURS.load(Ordering::Acquire).saturating_sub(epingle_avant);
+    crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(200));
+    let tours_a_250 = EPINGLE_TOURS.load(Ordering::Acquire).saturating_sub(epingle_avant);
+    crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(800));
+    let tours_a_1050 = EPINGLE_TOURS.load(Ordering::Acquire).saturating_sub(epingle_avant);
+    crate::serial_println!(
+        "SERIE_DORMEUR_EPINGLE_APRES coeur={} t50={} t250={} t1050={}",
+        ici, tours_a_50, tours_a_250, tours_a_1050
+    );
     DORMEUR_RESULTAT.store(1, Ordering::Release);
     loop {
         crate::kernel::task::sleep_ticks(1000);
