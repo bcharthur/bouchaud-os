@@ -120,3 +120,29 @@ fn banc() {
     let ns = t.elapsed().as_nanos() as f64 / 20.0 / (1920.0 * 928.0);
     println!("BANC ns_par_point={ns:.2}");
 }
+
+#[test]
+fn pas_de_couture_aux_rangees_de_la_grille() {
+    // L'etirement vertical (pente du deplacement) ne doit pas sauter d'une
+    // ligne a la suivante : un saut se voit comme une couture sur un degrade.
+    let mut c = Champ::neuf(L, H);
+    for i in 1..120 { c.avance(i * 40_000_000, (320, 300), 0); }
+    let mut pire = (0, 0, 0);
+    for x in (0..L).step_by(16) {
+        for y in 1..H - 1 {
+            let d2 = (c.deplacement(x, y + 1) - 2 * c.deplacement(x, y) + c.deplacement(x, y - 1)).abs();
+            if d2 > pire.0 { pire = (d2, x, y); }
+        }
+    }
+    // En 1/1024 de point. Mesure : 24 en Catmull-Rom, 85 en lineaire.
+    assert!(pire.0 <= 40, "saut d'etirement {pire:?}");
+}
+
+#[test]
+fn les_poids_catmull_rom_somment_a_un() {
+    for f in 0..32 {
+        let s: i32 = catmull_rom_pub(f).iter().sum();
+        assert_eq!(s, 1024);
+    }
+    assert_eq!(catmull_rom_pub(0), [0, 1024, 0, 0]);
+}

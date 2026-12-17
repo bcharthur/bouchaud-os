@@ -68,7 +68,9 @@ pub struct Champ {
 impl Champ {
     pub fn neuf(largeur: usize, hauteur: usize) -> Self {
         let colonnes = largeur / MAILLE + 2;
-        let lignes = hauteur / MAILLE + 2;
+        // Une rangee de plus au-dessus et en dessous : l'interpolation
+        // cubique lit quatre rangees.
+        let lignes = hauteur / MAILLE + 4;
         let repos = Noeud { d: 0, g: GAIN_NEUTRE };
         Champ {
             largeur, hauteur, colonnes,
@@ -119,7 +121,7 @@ impl Champ {
         let derive = (px - l / 2) * 5000 / l.max(1);
         for (i, noeud) in self.noeuds.iter_mut().enumerate() {
             let x = (i % self.colonnes * MAILLE) as i64;
-            let y = (i / self.colonnes * MAILLE) as i64;
+            let y = (i / self.colonnes) as i64 * MAILLE as i64 - MAILLE as i64;
             let a = sinus(x * 62000 / l + y * 21000 / h + t * 65536 / 17_000 + derive);
             let b = sinus(x * 127_000 / l - y * 48000 / h - t * 65536 / 11_000 + derive * 2);
             let (dx, dy) = (x - px, y - py);
@@ -128,12 +130,37 @@ impl Champ {
                 let p = 256 - r2 * 256 / (RAYON * RAYON);
                 (p * p / 256) as i32
             } else { 0 };
-            let bord = palier(y as i32 - MARGE_HAUT as i32 - MAILLE as i32, FONDU)
-                * palier(self.hauteur as i32 - MARGE_BAS as i32 - MAILLE as i32 - y as i32, FONDU) / 256;
+            let bord = palier(y as i32 - MARGE_HAUT as i32 - 2 * MAILLE as i32, FONDU)
+                * palier(self.hauteur as i32 - MARGE_BAS as i32 - 2 * MAILLE as i32 - y as i32, FONDU) / 256;
             let brut = a * 11 + b * 6 + proche * 12;
             noeud.d = brut * bord / 256;
             noeud.g = GAIN_NEUTRE + (GAIN_MAX - GAIN_NEUTRE) * proche * bord / 65536;
         }
+    }
+
+    /// Deplacement (1/256 de point, fois 32) et gain de la colonne de grille
+    /// `c` a la ligne `y`.
+    fn noeud(&self, y: usize, c: usize) -> (i32, i32) {
+        let rang = y / MAILLE * self.colonnes;
+        // Catmull-Rom vertical : l'etirement de l'image reste continu d'une
+        // maille a l'autre. En lineaire, il sautait a chaque rangee de la
+        // grille et dessinait une couture horizontale sur les degrades.
+        let poids = catmull_rom((y % MAILLE) as i32);
+        let (mut d, mut g) = (0i32, 0i32);
+        for (k, w) in poids.iter().enumerate() {
+            let n = self.noeuds[rang + k * self.colonnes + c];
+            d += n.d * w;
+            g += n.g * w;
+        }
+        // Poids en 1/1024 ; le reste du code attend du 1/32.
+        (d / 32, g / 32)
+    }
+
+    /// Le deplacement vertical au point `(x, y)`, en 1/1024 de point.
+    pub fn deplacement(&self, x: usize, y: usize) -> i32 {
+        let m = MAILLE as i32;
+        let (c, fx) = (x / MAILLE, (x % MAILLE) as i32);
+        (self.noeud(y, c).0 * (m - fx) + self.noeud(y, c + 1).0 * fx) / 256
     }
 
     /// Peint la ligne `y`, a partir de la colonne `x0`.
@@ -143,13 +170,8 @@ impl Champ {
         if y >= h || h < 2 || n == 0 || image.len() < l * h {
             return;
         }
-        let rang = y / MAILLE * self.colonnes;
-        let fy = (y % MAILLE) as i32;
         let m = MAILLE as i32;
-        let noeud = |c: usize| {
-            let (a, b) = (self.noeuds[rang + c], self.noeuds[rang + self.colonnes + c]);
-            (a.d * (m - fy) + b.d * fy, a.g * (m - fy) + b.g * fy)
-        };
+        let noeud = |c: usize| self.noeud(y, c);
         let mut fait = 0;
         while fait < n {
             let x = x0 + fait;
@@ -187,6 +209,21 @@ impl Champ {
             fait += fin - x;
         }
     }
+}
+
+/// Poids Catmull-Rom des rangees -1, 0, 1, 2 pour `f`/32, en 1/1024.
+pub fn catmull_rom_pub(f: i32) -> [i32; 4] { catmull_rom(f) }
+
+fn catmull_rom(f: i32) -> [i32; 4] {
+    let t = f as i64;
+    let (t2, t3) = (t * t, t * t * t);
+    // 0,5 * (-t^3 + 2t^2 - t), (3t^3 - 5t^2 + 2), (-3t^3 + 4t^2 + t), (t^3 - t^2)
+    // avec t en 1/32 : on ramene a 1/1024 en divisant par 32.
+    let a = (-t3 + 64 * t2 - 1024 * t) / 64;
+    let b = (3 * t3 - 160 * t2 + 65536) / 64;
+    let c = (-3 * t3 + 128 * t2 + 1024 * t) / 64;
+    let d = 1024 - a - b - c;
+    [a as i32, b as i32, c as i32, d as i32]
 }
 
 /// Deux points voisins verticalement, `f`/256 du second, puis le gain.
