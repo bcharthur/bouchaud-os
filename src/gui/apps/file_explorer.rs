@@ -549,8 +549,7 @@ fn ecris_origines(fs: &mut ramfs::FileSystem, trash: usize, texte: &str) {
 }
 
 fn noms_dans(fs: &ramfs::FileSystem, dossier: usize) -> Vec<String> {
-    (0..ramfs::MAX_NODES)
-        .filter(|&i| fs.nodes[i].used && i != dossier && fs.nodes[i].parent == dossier)
+    fs.enfants(dossier)
         .map(|i| String::from(fs.nodes[i].name_str()))
         .collect()
 }
@@ -568,7 +567,7 @@ fn colle(cur: usize, ui: &mut Ui) {
         return;
     };
     let mut fs = ramfs::fs();
-    if src >= ramfs::MAX_NODES || !fs.nodes[src].used {
+    if !fs.nodes.get(src).is_some_and(|n| n.used) {
         ui.presse = None;
         ui.message = Some(String::from("L'\u{e9}l\u{e9}ment copi\u{e9} n'existe plus"));
         return;
@@ -603,7 +602,7 @@ fn valide_renommage(ui: &mut Ui) {
     let Some((noeud, saisie)) = ui.renomme.take() else { return };
     let nom = saisie.trim();
     let mut fs = ramfs::fs();
-    ui.message = Some(if noeud >= ramfs::MAX_NODES || !fs.nodes[noeud].used {
+    ui.message = Some(if !fs.nodes.get(noeud).is_some_and(|n| n.used) {
         String::from("L'\u{e9}l\u{e9}ment n'existe plus")
     } else if nom.is_empty() || nom.contains('/') {
         String::from("Nom invalide")
@@ -675,9 +674,8 @@ fn restaure(selected: &mut Option<usize>, ui: &mut Ui, e: &[f::Entree], menu: Me
 fn vide_corbeille(selected: &mut Option<usize>, ui: &mut Ui) {
     let Some(trash) = corbeille_noeud(false) else { return };
     let mut fs = ramfs::fs();
-    let contenu: Vec<usize> = (0..ramfs::MAX_NODES)
-        .filter(|&i| fs.nodes[i].used && i != trash && fs.nodes[i].parent == trash
-            && !fs.nodes[i].name_eq(f::NOM_ORIGINES))
+    let contenu: Vec<usize> = fs.enfants(trash)
+        .filter(|&i| !fs.nodes[i].name_eq(f::NOM_ORIGINES))
         .collect();
     let (mut supprimes, mut refuses) = (0usize, 0usize);
     for i in contenu {

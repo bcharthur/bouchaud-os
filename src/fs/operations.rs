@@ -34,7 +34,7 @@ impl FileSystem {
             if idx == ancetre {
                 return true;
             }
-            if idx == 0 || idx >= MAX_NODES {
+            if idx == 0 || idx >= self.nodes.len() {
                 return false;
             }
             idx = self.nodes[idx].parent;
@@ -43,11 +43,11 @@ impl FileSystem {
     }
 
     fn noeud_valide(&self, idx: usize) -> bool {
-        idx != 0 && idx < MAX_NODES && self.nodes[idx].used
+        idx != 0 && self.nodes.get(idx).is_some_and(|n| n.used)
     }
 
     fn dossier_valide(&self, idx: usize) -> bool {
-        idx < MAX_NODES && self.nodes[idx].used && self.nodes[idx].kind == NodeKind::Dir
+        self.nodes.get(idx).is_some_and(|n| n.used && n.kind == NodeKind::Dir)
     }
 
     /// Deplace `src` sous `parent`, avec le nom `nom`.
@@ -76,11 +76,11 @@ impl FileSystem {
             Some(_) => return Err("un \u{e9}l\u{e9}ment de ce nom existe d\u{e9}j\u{e0}"),
             None => {}
         }
-        self.nodes[src].parent = parent;
+        // Les listes d'enfants suivent : jamais d'ecriture directe de `parent`.
         if !self.nodes[src].set_name(nom) {
-            self.nodes[src].parent = ancien_parent;
             return Err("nom invalide");
         }
+        self.change_parent(src, parent);
         self.touche(ancien_parent);
         self.touche(parent);
         Ok(())
@@ -94,14 +94,7 @@ impl FileSystem {
             let courant = vus[i];
             i += 1;
             if self.nodes[courant].kind == NodeKind::Dir {
-                for enfant in 0..MAX_NODES {
-                    if self.nodes[enfant].used && enfant != courant && self.nodes[enfant].parent == courant {
-                        if vus.len() >= MAX_NODES {
-                            return Err("arbre trop grand");
-                        }
-                        vus.push(enfant);
-                    }
-                }
+                vus.extend(self.enfants(courant));
             }
             if vus.len() > MAX_NODES / 2 {
                 return Err("arbre trop grand");
