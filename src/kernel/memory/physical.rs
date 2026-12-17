@@ -312,6 +312,9 @@ pub fn init(boot: &'static BootInfo) {
             }
         }
     }
+    // Toutes les regions sont declarees : les magasins de frames par CPU
+    // peuvent s'ouvrir (le bitmap ne sera plus jamais redimensionne).
+    crate::kernel::vmm::active_magasins_frames();
 }
 
 /// Offset de la memoire physique mappee (virtuel = offset + physique).

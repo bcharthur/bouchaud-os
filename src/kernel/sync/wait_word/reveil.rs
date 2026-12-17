@@ -30,3 +30,8 @@ pub fn wait_word_wake(uaddr: u64, count: u32) -> u32 {
     prune_wait_word(&entry);
     logical
 }
+
+/// Valeur du mot `uaddr` du processus courant, si lisible (`FUTEX_CMP_REQUEUE`).
+pub fn wait_word_value(uaddr: u64) -> Option<u32> {
+    wait_word_read(uaddr)
+}
