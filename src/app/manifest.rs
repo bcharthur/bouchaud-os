@@ -6,7 +6,13 @@
 //! exec=terminal
 //! type=gui
 //! permission=normal
+//! icon=/apps/icones/rustrover.png
+//! version=2026.1
 //! ```
+//!
+//! `icon` : le PNG OFFICIEL livre par le paquet (jamais une icone redessinee) ;
+//! absent ou illisible, l'application n'a pas d'icone plutot qu'une fausse.
+//! Il est lu par `gui::icones::dessine_externe`.
 
 use alloc::string::{String, ToString};
 
@@ -16,6 +22,8 @@ pub struct Manifest {
     pub exec: String,
     pub kind: String,       // "gui" | "cli"
     pub permission: String, // "normal" | "root"
+    pub icon: String,       // chemin du PNG du paquet (vide : aucune)
+    pub version: String,
 }
 
 /// Analyse le contenu d'un fichier `.bapp`.
@@ -32,6 +40,8 @@ pub fn parse(content: &str) -> Manifest {
                 "exec" => m.exec = val,
                 "type" => m.kind = val,
                 "permission" => m.permission = val,
+                "icon" => m.icon = val,
+                "version" => m.version = val,
                 _ => {}
             }
         }

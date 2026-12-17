@@ -45,6 +45,7 @@ pub mod composited;
 
 // C13 : « au bout de combien de temps la page est-elle affichee ? »
 pub mod jauge;
+pub mod icone_image;
 
 // BOUCHAUD_C12_ECHELLE_V1
 //
