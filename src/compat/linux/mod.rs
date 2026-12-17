@@ -1296,6 +1296,23 @@ fn sys_futex(args: [u64; 6]) -> i64 {
             // (chaque attente revérifie son mot ; musl reprend `lock()` sur la
             // barriere deja rendue, puis le mutex). Correct, au prix d'un
             // troupeau borne par `nr_requeue`.
+            // Compatibilite Linux (futex_requeue) :
+            //  * nr_wake / nr_requeue negatifs -> EINVAL ;
+            //  * CMP_REQUEUE : *uaddr != val3 -> EAGAIN, rien n'est fait.
+            //    Linux compare sous le verrou du seau pour qu'aucun attendant
+            //    entre avec une valeur perimee pendant l'operation. Ici, un
+            //    tel croisement ne peut produire qu'un reveil EN TROP (jamais
+            //    un reveil manque) : on reveille au moins tous ceux que Linux
+            //    reveillerait ou deplacerait, et tout attendant revérifie son
+            //    mot. Les consommateurs reels (musl `unlock_requeue` : REQUEUE
+            //    0/1 ; ancienne glibc `pthread_cond_broadcast` : CMP_REQUEUE
+            //    1/INT_MAX avec repli FUTEX_WAKE sur EAGAIN) n'exigent pas le
+            //    deplacement : il n'evite qu'un troupeau sur le mutex cible.
+            //  * valeur rendue : reveilles + deplaces chez Linux ; ici les
+            //    reveilles, qui couvrent les deux.
+            if (expected as i32) < 0 || (args[3] as u32 as i32) < 0 {
+                return -errno::EINVAL;
+            }
             if operation == FUTEX_CMP_REQUEUE {
                 match crate::kernel::sync::wait_word_value(uaddr) {
                     None => return -errno::EFAULT,

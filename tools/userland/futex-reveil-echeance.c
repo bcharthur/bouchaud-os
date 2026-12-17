@@ -339,6 +339,9 @@ static int niveau3(int tours)
         long r = syscall(SYS_futex, &barriere3, FUTEX_CMP_REQUEUE_PRIVATE, 0, (void *)1L, &mutex3, 7);
         if (!(r == -1 && errno == EAGAIN))
             eagain_manque++;
+        r = syscall(SYS_futex, &barriere3, FUTEX_REQUEUE_PRIVATE, 0, (void *)-1L, &mutex3, 0);
+        if (!(r == -1 && errno == EINVAL))
+            eagain_manque++; /* nr_requeue negatif : EINVAL comme Linux */
         atomic_store(&barriere3, 0);
         syscall(SYS_futex, &barriere3, FUTEX_REQUEUE_PRIVATE, 0, (void *)1L, &mutex3, 0);
         syscall(SYS_futex, &mutex3, FUTEX_WAKE_PRIVATE, 1, 0, 0, 0);
