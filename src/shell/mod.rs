@@ -990,6 +990,9 @@ static EPINGLE_COEUR: core::sync::atomic::AtomicUsize = core::sync::atomic::Atom
 static EPINGLE_HORS_COEUR: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 static EPINGLE_TOURS_MASQUE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 static EPINGLE_TOURS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+// DIAGNOSTIC : instants (ns) de fin de masquage et du premier tour du temoin epingle apres.
+static DIAG_FIN_MASQUE_NS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static DIAG_PREMIER_APRES_NS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 fn serie_dormeur_masque(argc: usize, argv: &[&str; 12]) -> i32 {
     use core::sync::atomic::Ordering;
@@ -1126,6 +1129,10 @@ fn fil_dormeur_epingle() -> ! {
         if DORMEUR_MASQUE.load(Ordering::Acquire) {
             EPINGLE_TOURS_MASQUE.fetch_add(1, Ordering::AcqRel);
         }
+        let fin = DIAG_FIN_MASQUE_NS.load(Ordering::Acquire);
+        if fin != 0 && DIAG_PREMIER_APRES_NS.load(Ordering::Acquire) == 0 {
+            let _ = DIAG_PREMIER_APRES_NS.compare_exchange(0, crate::kernel::timer::monotonic_ns(), Ordering::AcqRel, Ordering::Acquire);
+        }
     }
 }
 
@@ -1244,8 +1251,11 @@ fn fil_dormeur_masqueur() -> ! {
             core::hint::spin_loop();
         }
         DORMEUR_MASQUE.store(false, Ordering::Release);
+        DIAG_FIN_MASQUE_NS.store(crate::kernel::timer::monotonic_ns().max(1), Ordering::Release);
     });
+    let diag_avant_println = crate::kernel::timer::monotonic_ns();
     crate::serial_println!("SERIE_DORMEUR_ACK_CR3 coeur={} acquittements={}", ici, ack_cr3);
+    let diag_println_us = crate::kernel::timer::monotonic_ns().saturating_sub(diag_avant_println) / 1_000;
     let tours = DORMEUR_TOURS.load(Ordering::Acquire).saturating_sub(tours_avant);
     // L'ecart compte aussi le silence EN COURS a la fin du masquage : un
     // dormeur bloque tout du long n'a jamais mesure son propre ecart.
@@ -1275,8 +1285,10 @@ fn fil_dormeur_masqueur() -> ! {
     crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(800));
     let tours_a_1050 = EPINGLE_TOURS.load(Ordering::Acquire).saturating_sub(epingle_avant);
     crate::serial_println!(
-        "SERIE_DORMEUR_EPINGLE_APRES coeur={} t50={} t250={} t1050={}",
-        ici, tours_a_50, tours_a_250, tours_a_1050
+        "SERIE_DORMEUR_EPINGLE_APRES coeur={} t50={} t250={} t1050={} reprise_us={} println_us={}",
+        ici, tours_a_50, tours_a_250, tours_a_1050,
+        DIAG_PREMIER_APRES_NS.load(Ordering::Acquire).saturating_sub(DIAG_FIN_MASQUE_NS.load(Ordering::Acquire)) / 1_000,
+        diag_println_us
     );
     DORMEUR_RESULTAT.store(1, Ordering::Release);
     loop {
