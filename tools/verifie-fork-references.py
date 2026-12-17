@@ -48,16 +48,18 @@ enum State { Present { frame: u64, mappings: usize } }
 struct Entry { state: Mutex<State> }
 struct Cache { entrees: BTreeMap<Key, Entry> }
 struct Shared { node: usize, mappages: usize, evicting: bool }
-static CACHE: Mutex<Cache> = Mutex::new(Cache { entrees: BTreeMap::new() });
+// BOUCHAUD_CACHE_PAGES_FRAGMENTE_V1 : un seul fragment suffit au temoin.
+static CACHE: [Mutex<Cache>; 1] = [Mutex::new(Cache { entrees: BTreeMap::new() })];
+fn fragment(_: &Key) -> usize { 0 }
 static SHARED: Mutex<Vec<Shared>> = Mutex::new(Vec::new());
-fn cesse_d_etre_recuperable() {}
+fn cesse_d_etre_recuperable(_: &Key) {}
 fn remplit(key: Key, frame: u64, mappings: usize) {
-    CACHE.lock().unwrap().entrees.insert(key, Entry {
+    CACHE[0].lock().unwrap().entrees.insert(key, Entry {
         state: Mutex::new(State::Present {frame, mappings})
     });
 }
 fn compte(key: Key) -> usize {
-    let cache = CACHE.lock().unwrap();
+    let cache = CACHE[0].lock().unwrap();
     let State::Present { mappings, .. } = *cache.entrees[&key].state.lock().unwrap();
     mappings
 }
@@ -67,7 +69,7 @@ fn main() {
     // Le fils a copie deux PTE. L'ancienne entree n'a plus de reference,
     // est evincee, puis la cle est rechargee sur une autre frame.
     remplit(2, 0x2000, 0);
-    CACHE.lock().unwrap().entrees.remove(&2);
+    CACHE[0].lock().unwrap().entrees.remove(&2);
     remplit(2, 0x3000, 1);
     let lot = [(1, 0x1000), (2, 0x2000)];
     let prises = lot.iter().take_while(|&&(key, frame)| retain_frame(key, frame)).count();
@@ -75,7 +77,7 @@ fn main() {
     assert_eq!(compte(2), 1);
     // Compense uniquement le prefixe acquis, comme le chemin ENOMEM.
     for &(key, _) in &lot[..prises] {
-        let cache = CACHE.lock().unwrap();
+        let cache = CACHE[0].lock().unwrap();
         let mut state = cache.entrees[&key].state.lock().unwrap();
         let State::Present { frame, mappings } = *state;
         *state = State::Present {frame, mappings: mappings - 1};
