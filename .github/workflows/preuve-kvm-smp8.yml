@@ -1,0 +1,77 @@
+name: Preuve KVM SMP8 (runner dedie)
+
+# BOUCHAUD_PREUVE_KVM_RUNNER_DEDIE_V1 : execute la preuve LOCALE existante
+# (tools/ci/reliability/preuve_reveils_locale.py, criteres et seuils INCHANGES)
+# sur un serveur x86 dedie, auto-heberge, independant du PC de developpement.
+#
+# Securite : le depot est public. Ce workflow n'a AUCUN declencheur pull_request
+# ni push : manuel uniquement, et refuse tout ref autre que main ou une branche
+# du depot. Le runner doit etre ephemere, dans un groupe de runners restreint a
+# ce depot, sur une machine sans secret (voir tools/ci/runner-kvm/installe.sh).
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: 'SHA complet (40 hex) a prouver ; doit etre le SHA du ref dispatche'
+        required: true
+        type: string
+      smp:
+        description: 'Coeurs invites'
+        required: false
+        default: '8'
+        type: string
+      passes:
+        description: 'Passes'
+        required: false
+        default: '10'
+        type: string
+      publie:
+        description: 'Deposer le statut bouchaud-local/reveils-smp8-kvm (succes OU echec)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write   # release de preuve dediee au SHA
+  statuses: write   # statut de commit bouchaud-local/reveils-smp8-kvm
+  actions: read     # artefact endurance-bootimage du SHA
+
+concurrency:
+  group: preuve-kvm-smp8
+  cancel-in-progress: false
+
+jobs:
+  preuve:
+    name: preuve KVM SMP8 sur runner dedie
+    runs-on: [self-hosted, linux, x64, bouchaud-kvm-smp8]
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ inputs.sha }}
+    steps:
+      - name: Entrees valides
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "SHA_INVALIDE" >&2; exit 1; }
+          [[ "${{ inputs.smp }}" =~ ^[0-9]+$ && "${{ inputs.passes }}" =~ ^[0-9]+$ ]] || { echo "ENTREE_INVALIDE" >&2; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - name: Conditions materielles (refus si non remplies)
+        run: |
+          test -w /dev/kvm || { echo "KVM_INACCESSIBLE" >&2; exit 1; }
+          grep -qi microsoft /proc/version && { echo "WSL_REFUSE" >&2; exit 1; }
+          cpus="${BO_CPUS_HOTE:?BO_CPUS_HOTE (fils hote dedies, un par coeur physique) absent du runner}"
+          lscpu | sed -n '1,25p'
+          echo "CPUS_HOTE=$cpus" >> "$GITHUB_ENV"
+      - name: Preuve (tools/ci/reliability/preuve_reveils_locale.py)
+        run: |
+          args=("$SHA" --smp "${{ inputs.smp }}" --passes "${{ inputs.passes }}" --cpus-hote "$CPUS_HOTE")
+          [ "${{ inputs.publie }}" = true ] && args+=(--publie)
+          python3 tools/ci/reliability/preuve_reveils_locale.py "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: preuve-kvm-smp8-${{ inputs.sha }}
+          path: ~/.local/share/bouchaud-lab/preuves-locales/
+          if-no-files-found: warn
