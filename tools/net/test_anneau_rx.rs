@@ -1374,3 +1374,11 @@ fn un_anneau_d_emission_plein_est_bloque_apres_un_quart_de_seconde() {
     assert!(anneau::emission_bloquee(1_000, 1_000 + anneau::EMISSION_BLOQUEE_NS));
     assert!(!anneau::emission_bloquee(5_000, 1_000));
 }
+
+#[test]
+fn le_8168h_du_trigkey_est_reconnu_et_lui_seul() {
+    assert!(anneau::est_8168h(0x541));
+    for autre in [0x540, 0x4c0, 0x502, 0x609, 0x6c0] {
+        assert!(!anneau::est_8168h(autre), "{autre:#x}");
+    }
+}

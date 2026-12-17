@@ -39,7 +39,12 @@
 // Les descripteurs
 // ---------------------------------------------------------------------------
 
-/// Anneau d'emission plein sans le moindre descripteur rendu depuis ce delai :
+/// RTL8168h/8111h (`RTL_GIGA_MAC_VER_46` : masque 0x7cf, valeur 0x541).
+pub fn est_8168h(xid: u32) -> bool {
+    xid & 0x7cf == 0x541
+}
+
+/// Trames en attente sans le moindre descripteur rendu depuis ce delai :
 /// la carte n'emet plus. A cent megabits, 64 trames partent en 8 ms.
 pub const EMISSION_BLOQUEE_NS: u64 = 250_000_000;
 
