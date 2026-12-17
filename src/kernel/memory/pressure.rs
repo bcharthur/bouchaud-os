@@ -1,8 +1,9 @@
 //! Memory-pressure policy for P0-NG1.
 //!
 //! The policy is intentionally deterministic: it uses free-frame ratios,
-//! drains bounded per-CPU page caches first, then asks the clean page cache to
-//! reclaim reusable pages. It never kills a process while holding a kernel
+//! returns per-CPU frame magazines to the global list (already-free frames,
+//! not counted as reclaim), then asks the clean page cache to reclaim reusable
+//! pages. It never kills a process while holding a kernel
 //! lock. OOM is reported as a final event after reclaim was attempted.
 
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -42,11 +43,13 @@ pub fn reclaim_now(limit: usize) -> usize {
     if limit == 0 { return 0; }
     debug_assert_eq!(crate::kernel::sync::lockdep::depth(), 0);
     RECLAIM_RUNS.fetch_add(1, Ordering::Relaxed);
-    let from_local = crate::kernel::frame_cache::drain(limit);
-    let remaining = limit.saturating_sub(from_local);
-    let from_clean = if remaining == 0 { 0 }
-        else { crate::kernel::clean_page_cache::reclaim_pages(remaining) };
-    let total = from_local + from_clean;
+    // BOUCHAUD_MAGASINS_FRAMES_V1 : les frames des magasins par CPU sont
+    // DEJA libres (comptees libres, volables par tout coeur a l'epuisement).
+    // Les rendre a la liste globale ne libere rien : ce vidage ne doit pas
+    // entamer le budget, sinon il remplacerait la seule recuperation reelle,
+    // celle du cache de pages propres, et l'allocation echouerait en OOM.
+    let _ = crate::kernel::frame_cache::drain(limit);
+    let total = crate::kernel::clean_page_cache::reclaim_pages(limit);
     RECLAIMED_PAGES.fetch_add(total as u64, Ordering::Relaxed);
     total
 }

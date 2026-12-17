@@ -26,6 +26,8 @@
  *   l'echeance de X, puis 5 ms de calcul. Si X rend ETIMEDOUT, le signal appartient a W : W doit se reveiller.
  *   Reveil perdu = W toujours bloque 2 s plus tard.
  *
+ * Niveau 3 (REQUEUE) : voir niveau3() -- l'appel de musl pthread_cond_*.
+ *
  * Sortie : FUTEX_REVEIL niveau=1 tours=N ... reveils_perdus=V
  *          FUTEX_REVEIL niveau=2 tours=N x_expire=E pertes=P
  *          FUTEX_REVEIL_OK (V = 0 et P = 0) ou FUTEX_REVEIL_KO ; un gel du
@@ -302,6 +304,64 @@ static int niveau2(int tours)
     return pertes;
 }
 
+/* --- Niveau 3 : FUTEX_REQUEUE / FUTEX_CMP_REQUEUE (BOUCHAUD_FUTEX_REQUEUE_REVEILLE_V1)
+ *
+ * Exactement l'appel de musl (`unlock_requeue`, pthread_cond_*) :
+ * futex(barriere, REQUEUE, nr_wake=0, nr_requeue=1, mutex). Deux attendants
+ * SANS borne sur la barriere ; la barriere passe a 0 ; REQUEUE(0, 1) puis
+ * FUTEX_WAKE(mutex, 1). Sous Linux, l'un est deplace puis reveille par le
+ * mutex ; sous Bouchaud, il est reveille par le REQUEUE. Dans les deux cas
+ * UN attendant doit revenir en moins d'une seconde. Avant le correctif :
+ * aucun (reveil perdu definitif). CMP_REQUEUE avec une valeur fausse doit
+ * rendre EAGAIN. */
+
+static _Atomic int barriere3, mutex3, sortis3;
+
+static void *attendant3(void *arg)
+{
+    (void)arg;
+    while (atomic_load(&barriere3) == 2)
+        syscall(SYS_futex, &barriere3, FUTEX_WAIT_PRIVATE, 2, 0, 0, 0);
+    atomic_fetch_add(&sortis3, 1);
+    return 0;
+}
+
+static int niveau3(int tours)
+{
+    int pertes = 0, eagain_manque = 0;
+    for (int t = 0; t < tours; t++) {
+        atomic_store(&barriere3, 2);
+        atomic_store(&sortis3, 0);
+        pthread_t a, b;
+        pthread_create(&a, 0, attendant3, 0);
+        pthread_create(&b, 0, attendant3, 0);
+        dors_ms(5); /* les deux sont gares */
+        long r = syscall(SYS_futex, &barriere3, FUTEX_CMP_REQUEUE_PRIVATE, 0, (void *)1L, &mutex3, 7);
+        if (!(r == -1 && errno == EAGAIN))
+            eagain_manque++;
+        r = syscall(SYS_futex, &barriere3, FUTEX_REQUEUE_PRIVATE, 0, (void *)-1L, &mutex3, 0);
+        if (!(r == -1 && errno == EINVAL))
+            eagain_manque++; /* nr_requeue negatif : EINVAL comme Linux */
+        atomic_store(&barriere3, 0);
+        syscall(SYS_futex, &barriere3, FUTEX_REQUEUE_PRIVATE, 0, (void *)1L, &mutex3, 0);
+        syscall(SYS_futex, &mutex3, FUTEX_WAKE_PRIVATE, 1, 0, 0, 0);
+        uint64_t limite = ns_mono() + 1000000000ull;
+        while (atomic_load(&sortis3) < 1 && ns_mono() < limite)
+            dors_ms(1);
+        if (atomic_load(&sortis3) < 1)
+            pertes++;
+        while (atomic_load(&sortis3) < 2) {
+            syscall(SYS_futex, &barriere3, FUTEX_WAKE_PRIVATE, 2, 0, 0, 0);
+            syscall(SYS_futex, &mutex3, FUTEX_WAKE_PRIVATE, 2, 0, 0, 0);
+            dors_ms(1);
+        }
+        pthread_join(a, 0);
+        pthread_join(b, 0);
+    }
+    printf("FUTEX_REVEIL niveau=3 tours=%d requeue_perdus=%d eagain_manque=%d\n", tours, pertes, eagain_manque);
+    return pertes + eagain_manque;
+}
+
 int main(int argc, char **argv)
 {
     int tours = argc > 1 ? atoi(argv[1]) : 40;
@@ -309,6 +369,7 @@ int main(int argc, char **argv)
     epingle_cpu0();
     int v = niveau1(tours);
     int p = niveau2(tours);
-    printf(v == 0 && p == 0 ? "FUTEX_REVEIL_OK\n" : "FUTEX_REVEIL_KO reveils_perdus=%d pertes=%d\n", v, p);
-    return v == 0 && p == 0 ? 0 : 1;
+    int q = niveau3(tours < 20 ? tours : 20);
+    printf(v == 0 && p == 0 && q == 0 ? "FUTEX_REVEIL_OK\n" : "FUTEX_REVEIL_KO reveils_perdus=%d pertes=%d requeue=%d\n", v, p, q);
+    return v == 0 && p == 0 && q == 0 ? 0 : 1;
 }
