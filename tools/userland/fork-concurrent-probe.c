@@ -54,6 +54,24 @@ static atomic_int fin;
 static atomic_long lanc_pid[64];
 static atomic_int lanc_etat[64]; /* 0 hors cycle, 1 fork, 2 waitpid, 3 termine */
 static atomic_int fil_fini[64];
+static atomic_int etape_main; /* 1 usleep, 2 printf, 3 attente lanceurs, 4 join */
+static atomic_int battement_actif;
+
+/* Fil de battement : ecrit avec write(2) (aucun verrou stdio) apres l'arret, pour
+ * dire si la console vit et OU est le fil principal. */
+static void *battement(void *arg) {
+    (void)arg;
+    for (int i = 0; i < 40 && !atomic_load(&fil_fini[63]); i++) {
+        usleep(500000);
+        if (!atomic_load(&battement_actif)) continue;
+        char tampon[160];
+        int restants = 0;
+        for (int k = 0; k < 64; k++) if (atomic_load(&lanc_etat[k]) == 1 || atomic_load(&lanc_etat[k]) == 2) restants++;
+        int n = snprintf(tampon, sizeof tampon, "FORK_CONC_HB etape_main=%d lanceurs_actifs=%d\n", atomic_load(&etape_main), restants);
+        if (n > 0) (void)!write(1, tampon, (size_t)n);
+    }
+    return NULL;
+}
 static const char *mode_enfant = "touche";
 static int tube[2];
 static char *regions[MAX_ECRIVAINS];
@@ -354,9 +372,13 @@ int main(int argc, char **argv) {
     for (int i = 0; i < nb_lanceurs; i++) pthread_create(&l[i], NULL, lanceur, (void *)(intptr_t)i);
     pthread_t ch[4];
     for (int i = 0; i < nb_churn; i++) pthread_create(&ch[i], NULL, i % 2 == 0 ? churn_gros : churn_fils, (void *)(intptr_t)i);
+    pthread_t hb;
+    pthread_create(&hb, NULL, battement, NULL);
     double debut = maintenant(), prochain = debut + 5;
     while (maintenant() - debut < secondes) {
+        atomic_store(&etape_main, 1);
         usleep(200000);
+        atomic_store(&etape_main, 2);
         if (maintenant() >= prochain) {
             printf("FORK_CONC t=%d cycles=%ld tours=%ld lectures=%ld churn=%ld reg=%ld corruptions=%ld\n", (int)(maintenant() - debut),
                    atomic_load(&cycles), atomic_load(&tours_ecrivains), atomic_load(&lectures), atomic_load(&churn_tours), atomic_load(&reg_ops),
@@ -366,6 +388,8 @@ int main(int argc, char **argv) {
         }
     }
     atomic_store(&fin, 1);
+    atomic_store(&battement_actif, 1);
+    atomic_store(&etape_main, 3);
     {
         /* Les lanceurs finissent en une fraction de seconde si le noyau
          * reveille waitpid. Au-dela de 20 s : on dit qui attend quoi. */
@@ -384,12 +408,14 @@ int main(int argc, char **argv) {
             usleep(100000);
         }
     }
+    atomic_store(&etape_main, 4);
     for (int i = 0; i < nb_lanceurs; i++) pthread_join(l[i], NULL);
     for (int i = 0; i < nb_ecrivains; i++) pthread_join(e[i], NULL);
     for (int i = 0; i < nb_churn; i++) pthread_join(ch[i], NULL);
     pthread_join(w, NULL);
     pthread_join(r1, NULL);
     pthread_join(r2, NULL);
+    atomic_store(&fil_fini[63], 1);
     printf("FORK_CONC_FIN mode=%s cycles=%ld corruptions=%ld echecs_fork=%ld echecs_enfant=%ld\n", mode_enfant,
            atomic_load(&cycles), atomic_load(&corruptions), atomic_load(&echecs_fork), atomic_load(&echecs_enfant));
     return atomic_load(&corruptions) == 0 && atomic_load(&echecs_enfant) == 0 ? 0 : 1;
