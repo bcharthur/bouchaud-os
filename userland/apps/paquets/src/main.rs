@@ -31,7 +31,7 @@
 //!   BOUCHAUD_PKG_REPRISE ok
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 use bouchaud_pkg_core::catalogue::{self, Catalogue, ICONE_OCTETS_MAX};
@@ -67,9 +67,12 @@ impl Stockage for Disque {
         if let Some(p) = Path::new(chemin).parent() {
             fs::create_dir_all(p).map_err(|_| ())?;
         }
-        let mut f = fs::File::create(chemin).map_err(|_| ())?;
+        // Le mode se donne A LA CREATION : `chmod`/`fchmod` sont sans effet dans
+        // la couche Linux de Bouchaud, seul `open(O_CREAT, mode)` pose les bits.
+        let mode = if executable { 0o755 } else { 0o644 };
+        let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(chemin).map_err(|_| ())?;
         f.write_all(octets).map_err(|_| ())?;
-        let _ = f.set_permissions(fs::Permissions::from_mode(if executable { 0o755 } else { 0o644 }));
+        let _ = f.set_permissions(fs::Permissions::from_mode(mode));
         f.sync_all().map_err(|_| ())
     }
     fn lit(&self, chemin: &str) -> Option<Vec<u8>> {
