@@ -248,6 +248,22 @@ def arbre_a(commit: str) -> Path:
     return arbre
 
 
+def volumes_rustrover_requis(p: str, env) -> None:
+    """Un candidat `lab-nvme` embarque les index des volumes RustRover et Rust
+    (BO_RR_INDEX, BO_RR_RUST_INDEX, BO_RR_LOGO) : sans eux le noyau signe n'a ni
+    la carte RustRover de Logiciels ni l'atelier. Le contrat des composants ne
+    les voit pas ; un build lance sans `volumes.sh` a donc ete qualifie
+    PHYSIQUE sans RustRover (16 decembre 2026). BO_LAB_SANS_RUSTROVER=1 le
+    permet explicitement."""
+    if p != "lab-nvme" or env.get("BO_LAB_SANS_RUSTROVER") == "1":
+        return
+    manque = [v for v in ("BO_RR_INDEX", "BO_RR_RUST_INDEX", "BO_RR_LOGO")
+              if not env.get(v) or not Path(env[v]).expanduser().is_file()]
+    if manque:
+        raise Refus("contrat_produit perdu:rustrover " + " ".join(f"{v}_absent" for v in manque)
+                    + " (charger volumes.sh, ou BO_LAB_SANS_RUSTROVER=1)")
+
+
 def construit(commit: str, sequence: int, nom: str, diag: bool = False, produit: bool = True) -> Path:
     """Image A/B de profil lab pour `commit`, avec la sequence anti-retour `sequence`.
 
@@ -256,6 +272,8 @@ def construit(commit: str, sequence: int, nom: str, diag: bool = False, produit:
     if produit and os.environ.get("BO_LAB_MINIMAL") == "1":
         raise Refus("BO_LAB_MINIMAL_interdit_pour_un_deploiement_physique")
     c = config()
+    if produit:
+        volumes_rustrover_requis(profil(c), os.environ)
     arbre = arbre_a(commit)
     sortie = DONNEES / "constructions" / nom
     if sortie.exists():
