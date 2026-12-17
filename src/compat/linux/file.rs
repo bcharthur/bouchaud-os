@@ -1667,6 +1667,7 @@ pub fn sys_fcntl(fd: i32, command: u32, arg: u64) -> i64 {
                     FdKind::Socket(_) | FdKind::SocketPair(_, _) => 2,
                     FdKind::Pipe(_, true) => 0,
                     FdKind::Pipe(_, false) => 1,
+                    FdKind::File(_) => desc.flags & 3,
                     _ => 0,
                 };
                 ((desc.flags & !3) | acces) as i64
@@ -1675,7 +1676,8 @@ pub fn sys_fcntl(fd: i32, command: u32, arg: u64) -> i64 {
         },
         F_SETFL => match borrowed.get_mut(fd) {
             Some(desc) => {
-                desc.flags = arg as u32;
+                // Le mode d'acces est fixe a l'ouverture : Linux l'ignore ici.
+                desc.flags = (desc.flags & 3) | (arg as u32 & !3);
                 0
             }
             None => -errno::EBADF,
