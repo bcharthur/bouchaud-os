@@ -1030,6 +1030,35 @@ fn draw_icons() {
     }
 }
 
+/// L'image d'une fenetre : une tuile du systeme, ou le logo de l'editeur.
+enum Icone {
+    Tuile(usize),
+    Officielle(&'static [u8]),
+}
+
+impl Icone {
+    fn dessine(&self, x: usize, y: usize, cote: usize) {
+        match *self {
+            Icone::Tuile(i) => crate::gui::icones::dessine(i, x, y, cote),
+            Icone::Officielle(png) => crate::gui::icones::dessine_externe(png, x, y, cote),
+        }
+    }
+}
+
+/// Une seule traduction pour le dock et la barre de titre.
+fn icone_fenetre(w: &Win) -> Option<Icone> {
+    if let App::Application { client } = &w.app {
+        if client.image == crate::gui::client::CHEMIN_NAVIGATEUR {
+            return Some(Icone::Tuile(0));
+        }
+        #[cfg(volume_rr)]
+        if client.image == crate::gui::window_manager::CHEMIN_XBRIDGE && w.title == "RustRover" {
+            return crate::gui::icones::logo_officiel("rustrover").map(Icone::Officielle);
+        }
+    }
+    crate::gui::icones::pour_app(&w.app).map(Icone::Tuile)
+}
+
 /// Origine de l'image d'une icone, dans son rectangle.
 fn image_icone(index: usize) -> (i32, i32) {
     let r = icon_rect(index);
@@ -1157,7 +1186,7 @@ fn draw_window(w: &Win, focused: bool) {
     // titre etroit comme « Fichiers » laissait un vide pendant qu'un titre
     // large passait sous les boutons.
     let petite = crate::gui::icones::TAILLE_PETITE;
-    let icone = crate::gui::icones::pour_app(&w.app);
+    let icone = icone_fenetre(w);
     let avec_icone = if icone.is_some() { petite + 8 } else { 0 };
     // Les pastilles occupent la gauche : le titre vit entre la derniere et le
     // bord droit.
@@ -1176,7 +1205,7 @@ fn draw_window(w: &Win, focused: bool) {
     // L'icone de l'application dans sa barre de titre, comme dans le dock :
     // c'est ce qui permet de reconnaitre une fenetre au coin de l'oeil.
     if let Some(icone) = icone {
-        crate::gui::icones::dessine(icone, debut, y + (title_h - petite) / 2, petite);
+        icone.dessine(debut, y + (title_h - petite) / 2, petite);
         origine_titre = debut + avec_icone;
     }
     let encre_titre = if focused { p.encre } else { p.encre_douce };
@@ -1689,17 +1718,9 @@ pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
             Cible::Fenetre(i) => {
                 let Some(wi) = fenetre_autre(wins, i) else { continue };
                 let w = &wins[wi];
-                let icone = match &w.app {
-                    App::Application { client } if client.image == crate::gui::client::CHEMIN_NAVIGATEUR =>
-                        Some(0),
-                    #[cfg(volume_rr)]
-                    App::Application { client } if client.image == "/bin/xbridge" && w.title == "RustRover" =>
-                        Some(crate::gui::icones::DOCK_RUSTROVER),
-                    _ => crate::gui::icones::pour_app(&w.app),
-                };
-                match icone {
-                    Some(icone) => crate::gui::icones::dessine(icone, ic.x.max(0) as usize,
-                        ic.y.max(0) as usize, ic.w as usize),
+                let (x, y, cote) = (ic.x.max(0) as usize, ic.y.max(0) as usize, ic.w as usize);
+                match icone_fenetre(w) {
+                    Some(icone) => icone.dessine(x, y, cote),
                     None => tuile_initiale(ic, &w.title),
                 }
                 (1, focus == Some(wi), w.min)

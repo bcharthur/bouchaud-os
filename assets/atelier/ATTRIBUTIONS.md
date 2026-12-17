@@ -9,7 +9,7 @@ Fabriqués par `tools/assets/fabrique-atelier.py`. Empreintes dans `src/assets/a
 | Icônes d'application, du lanceur, de la corbeille et des images | Projet Bouchaud OS, dessins vectoriels originaux écrits par `tools/assets/icones.py` | projet | `sources/apps/*.svg`, `apps/*.png`, `fichiers/{corbeille,image}-*.png` (lettrage DOOM : ligne dédiée) |
 | Fond **« Soie »** | Projet Bouchaud OS, image calculée par `tools/assets/fond-soie.py` | projet | `sources/fond/soie.png`, `fond/soie-1920x1080.png` |
 | Icônes de types de fichiers | Projet Bouchaud OS (dossier, page, badge) + glyphe Lucide (ISC) | projet + ISC | `sources/fichiers/*.svg`, `fichiers/*.png` |
-| Lettrage **DOOM** officiel (version 2016), intégré dans une tuile Atelier | id Software / Bethesda Softworks ; [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Doom_%E2%80%93_Game%E2%80%99s_logo.svg) | **PD-textlogo** selon Commons ; **marque déposée**, aucune affiliation ou validation officielle du projet Bouchaud OS | `sources/apps/doom-logo-officiel.svg` (vecteur), `sources/apps/doom.svg` (tuile), `apps/doom-*.png` |
+| Lettrage **DOOM** officiel (version 2016), intégré dans une tuile Atelier | id Software / Bethesda Softworks ; [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Doom_%E2%80%93_Game%E2%80%99s_logo.svg) | **PD-textlogo** selon Commons ; **marque déposée**, aucune affiliation ou validation officielle du projet Bouchaud OS | `sources/apps/doom-logo-officiel.svg` (vecteur, ni recoloré ni retouché), `sources/apps/doom.svg` (tuile), `apps/doom-*.png` |
 | Marque **Bouchaud OS** | Projet Bouchaud OS, d'après la maquette Atelier | projet — **PROVISOIRE** | `sources/logo/bouchaud-os-provisoire.svg`, `logo/*.png` |
 
 Le logo est **PROVISOIRE** : le dépôt ne contenait aucun logo officiel de Bouchaud OS, et l'ancien logo nautile du navigateur, dessiné en code, avait été retiré. Il ne doit pas être présenté comme l'identité définitive avant validation.
@@ -39,3 +39,7 @@ accent bleu, fond de crépuscule) définit l'identité **BouchaudVisuels**. Le c
 écrite de son auteur (décembre 2026).
 
 Les images de l'archive d'origine appartenant à Apple ou sans licence établie (icônes, polices, sons, fonds d'écran) ne sont pas reprises. Voir `docs/current/PORTAGE_VISUELS.md`.
+
+## Logiciels extérieurs
+
+Un logiciel extérieur (DOOM, RustRover) porte le logo de son éditeur, jamais une icône redessinée. Celui de **RustRover** (marque de JetBrains) n'est pas dans le dépôt : il est copié de l'IDE installé à la construction de l'image (`BO_RR_LOGO`).

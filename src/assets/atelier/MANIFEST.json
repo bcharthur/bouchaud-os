@@ -31,10 +31,6 @@
     "icones-fichiers": {
       "licence": "projet Bouchaud OS (formes) + ISC (glyphes Lucide)"
     },
-    "pictogrammes-dock": {
-      "licence": "projet Bouchaud OS",
-      "source": "assets/atelier/sources/dock/ (vectoriels originaux)"
-    },
     "icones-bouchaud": {
       "licence": "projet Bouchaud OS",
       "source": "tools/assets/icones.py (dessins vectoriels originaux)"
@@ -404,22 +400,6 @@
       "hauteur": 1080,
       "alpha": false,
       "licence": "fond-soie"
-    },
-    "src/assets/atelier/dock/rustrover-104.png": {
-      "sha256": "f15517664dd710c4a900be0728ac1acde18caa0243ccc9e4daf4f34a51345dc4",
-      "octets": 3332,
-      "largeur": 104,
-      "hauteur": 104,
-      "alpha": true,
-      "licence": "pictogrammes-dock"
-    },
-    "src/assets/atelier/dock/rustrover-64.png": {
-      "sha256": "1065ba01a06d352f54281f5472a4d7d96071db2bc57a592bce86c37c919356bf",
-      "octets": 2396,
-      "largeur": 64,
-      "hauteur": 64,
-      "alpha": true,
-      "licence": "pictogrammes-dock"
     },
     "src/assets/atelier/apps/navigateur-18.png": {
       "sha256": "6619b04ee4f6e77b67683b9849877d6a3c1d5bbb9bcebcbd977d520d5e357ae4",
@@ -902,48 +882,48 @@
       "licence": "icones-bouchaud"
     },
     "src/assets/atelier/apps/doom-18.png": {
-      "sha256": "70604dc0fad7489e674dbf6f78ae10372e8419b189af4d464b4bce92ce484a15",
-      "octets": 697,
+      "sha256": "970427a93586d329014b3bb458b4dc9e40e24dc078fed34d66aa2c1da21a203d",
+      "octets": 638,
       "largeur": 18,
       "hauteur": 18,
       "alpha": true,
       "licence": "logo-doom"
     },
     "src/assets/atelier/apps/doom-48.png": {
-      "sha256": "00e5c0f838b95e8a8c7b8e89b73bde36a1b1396cbddda3682825df0cbb29598c",
-      "octets": 2213,
+      "sha256": "ab2e19e3f8d6000f2e41c89b66a04693153d7d14998950a21903372066b88ce6",
+      "octets": 1766,
       "largeur": 48,
       "hauteur": 48,
       "alpha": true,
       "licence": "logo-doom"
     },
     "src/assets/atelier/apps/doom-56.png": {
-      "sha256": "aa8d6bd41d730530d7220cd03a7f34a047da2b1a2960f7a86686e1a06793ca6a",
-      "octets": 2628,
+      "sha256": "264dfb327dd8f15e831a6c2ab7ddce2cda47c3729a38e0cd08a3423e6805d34f",
+      "octets": 2072,
       "largeur": 56,
       "hauteur": 56,
       "alpha": true,
       "licence": "logo-doom"
     },
     "src/assets/atelier/apps/doom-64.png": {
-      "sha256": "2f67e266ea6914fb8f08f3dba45d12bd5b86eee859728a472f2e9d64fb4ea345",
-      "octets": 3079,
+      "sha256": "d831d98d5edc6ad56864a556200e94251454e4eb91952377c7cd3edbb7eaaa63",
+      "octets": 2367,
       "largeur": 64,
       "hauteur": 64,
       "alpha": true,
       "licence": "logo-doom"
     },
     "src/assets/atelier/apps/doom-72.png": {
-      "sha256": "d9b8b7e9ee5c9c946dca3cc752ad355b2a4dab6a00eae88a361869ad7d6b14b5",
-      "octets": 3584,
+      "sha256": "70ba3628f8f971f26d778e77aef7f698a1303abff40fed219845e41a3ffd37b1",
+      "octets": 2770,
       "largeur": 72,
       "hauteur": 72,
       "alpha": true,
       "licence": "logo-doom"
     },
     "src/assets/atelier/apps/doom-104.png": {
-      "sha256": "1c9577e6bf726d6bc0b72839093d748b2e7f7a1259a5c799d851320d172db97d",
-      "octets": 5305,
+      "sha256": "02b5d96c38628a7edfd068338872c43796532de622825db3fff7e140edcf72ff",
+      "octets": 3951,
       "largeur": 104,
       "hauteur": 104,
       "alpha": true,

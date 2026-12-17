@@ -7,7 +7,6 @@ Sources (versionnees) -> ressources pretes pour le noyau (versionnees aussi) :
   assets/atelier/sources/logo/*.svg     marque Bouchaud OS (provisoire)
   assets/atelier/sources/fond/*.jpg     photographie du fond (LGPLv3, KDE)
   tools/assets/icones.py                tuiles applicatives « matiere douce »
-  sources/dock/rustrover.svg            pictogramme RustRover du dock
 
   src/assets/atelier/apps/<id>-<taille>.png       tuiles, RGBA
   src/assets/atelier/symboles/<nom>-<taille>.png  glyphes blancs + alpha (masques teintables)
@@ -175,8 +174,6 @@ def main() -> int:
                 "original": "assets/atelier/sources/apps/doom-logo-officiel.svg",
                 "tuile": "assets/atelier/sources/apps/doom.svg"
             },
-            "pictogrammes-dock": {"licence": "projet Bouchaud OS",
-                                  "source": "assets/atelier/sources/dock/ (vectoriels originaux)"},
             "icones-fichiers": {"licence": "projet Bouchaud OS (formes) + ISC (glyphes Lucide)"},
         },
         "fichiers": {},
@@ -207,10 +204,6 @@ def main() -> int:
                   manifeste, largeur=l, hauteur=h, alpha=False, licence=f"fond-{nom}")
     ecrit(SORTIE / "fond" / "soie-1920x1080.png", (SOURCES / "fond" / "soie.png").read_bytes(),
           manifeste, largeur=1920, hauteur=1080, alpha=False, licence="fond-soie")
-    rustrover = (SOURCES / "dock/rustrover.svg").read_text(encoding="utf-8")
-    for t in (64, 104):
-        ecrit(SORTIE / "dock" / f"rustrover-{t}.png", rend(rustrover, t), manifeste,
-              largeur=t, hauteur=t, alpha=True, licence="pictogrammes-dock")
     icones.fabrique(manifeste)
     (SORTIE / "MANIFEST.json").write_text(json.dumps(manifeste, indent=2, ensure_ascii=False) + "\n",
                                           encoding="utf-8")

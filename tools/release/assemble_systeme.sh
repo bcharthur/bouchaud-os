@@ -82,6 +82,11 @@ musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/notes-gui
 # (bopkg). bopkg a besoin d'une libz.a musl : BOUCHAUD_LIBZ_A, sinon il est omis et
 # la fenetre Logiciels ne pourra pas telecharger.
 userland/apps/logiciels/build.sh "$SORTIE/bin/logiciels-gui"
+# Logo officiel de RustRover, tel que l'IDE le livre (dock et barre de titre).
+if [ -n "${BO_RR_LOGO:-}" ]; then
+  mkdir -p "$SORTIE/usr/share/logos"; cp "$BO_RR_LOGO" "$SORTIE/usr/share/logos/rustrover.png"
+  chmod 644 "$SORTIE/usr/share/logos/rustrover.png"
+fi
 musl-gcc -O2 -static-pie -fPIE -o "$SORTIE/bin/xbridge" userland/apps/xbridge/xbridge.c
 if [ -n "${BOUCHAUD_LIBZ_A:-}" ] && [ -f "$BOUCHAUD_LIBZ_A" ]; then
   userland/apps/bopkg/build.sh "$SORTIE/bin/bopkg" "$BOUCHAUD_LIBZ_A"

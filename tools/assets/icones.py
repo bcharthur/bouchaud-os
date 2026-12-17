@@ -41,7 +41,6 @@ TEINTES = {
     "ambre":    ("#ffc24a", "#e8930f"),
     "foret":    ("#2c5f66", "#0f3b44"),
     "vert":     ("#62c79a", "#117063"),
-    "brique":   ("#9c4148", "#5c2028"),
     "papier":   ("#ffffff", "#dfe5ef"),
 }
 
@@ -250,13 +249,13 @@ def lanceur(p):
 
 
 def doom(p):
-    # Le lettrage officiel reste intact ; seule la tuile prend la matiere commune.
-    texte = (SOURCES / "apps/doom-lettrage.svg").read_text(encoding="utf-8")
-    lettres = texte[texte.index("<g"):texte.rindex("</svg>")]
-    lettres = lettres.replace("url(#gold)", "#f6e2bd")
-    if p:
-        lettres = f'<g transform="translate(-8 -8) scale(1.06)">{lettres}</g>'
-    return tuile("brique", pose(lettres, p), p, arete=.4)
+    # Logiciel exterieur : le logo officiel, ni recolore ni ombre, sur tuile claire.
+    texte = (SOURCES / "apps/doom-logo-officiel.svg").read_text(encoding="utf-8")
+    trace = texte[texte.index("<g"):texte.rindex("</svg>")]
+    largeur = 224 if p else 196
+    e = largeur / 1680
+    logo = f'<g transform="translate({128 - largeur / 2} {(128 if p else 126) - 869.2 * e / 2:.1f}) scale({e:.5f})">{trace}</g>'
+    return tuile("blanc", logo, p)
 
 
 def corbeille(p):

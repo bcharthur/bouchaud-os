@@ -1947,7 +1947,10 @@ fn boucle() {
             }
             if clic { None } else { demande_x11 }
         };
-        if let Some(cmd) = demande_x11 {
+        if demande_x11.as_deref() == Some("doom") {
+            lance_doom(&mut wins, home, &mut degats);
+            sale = true;
+        } else if let Some(cmd) = demande_x11 {
             if cmd.starts_with("/usr/bin/") && !cmd.contains("..") && !cmd.contains(' ') {
                 let nom = alloc::string::String::from(cmd.rsplit('/').next().unwrap_or("logiciel"));
                 let env = [alloc::format!("BO_XBRIDGE_CMD={}", cmd)];

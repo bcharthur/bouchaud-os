@@ -76,13 +76,23 @@ const SOURCES: [[&[u8]; 6]; 14] = [
 
 pub const NOMBRE: usize = SOURCES.len();
 
-/// RustRover n'a de pictogramme que dans le dock (64 et 104 px) : ailleurs, son
-/// icone est celle que livre son paquet (`dessine_externe`).
-pub const DOCK_RUSTROVER: usize = NOMBRE;
-const RUSTROVER: [&[u8]; 2] = [
-    include_bytes!("../assets/atelier/dock/rustrover-64.png"),
-    include_bytes!("../assets/atelier/dock/rustrover-104.png"),
-];
+/// Logos OFFICIELS des logiciels exterieurs, deposes tels quels dans l'image
+/// systeme par `tools/release/assemble_systeme.sh`. Jamais une icone redessinee :
+/// sans le fichier de l'editeur, l'appelant montre l'initiale du nom.
+/// Lu une fois : le bureau le redemande a chaque trame.
+pub fn logo_officiel(nom: &'static str) -> Option<&'static [u8]> {
+    static mut LOGOS: Vec<(&'static str, &'static [u8])> = Vec::new();
+    // SAFETY : fil unique du gestionnaire de fenetres (voir l'en-tete).
+    let logos = unsafe { &mut *core::ptr::addr_of_mut!(LOGOS) };
+    if let Some(&(_, png)) = logos.iter().find(|l| l.0 == nom) {
+        return Some(png);
+    }
+    let fs = crate::fs::ramfs::fs();
+    let noeud = fs.resolve(&alloc::format!("/usr/share/logos/{nom}.png"), 0)?;
+    let png: &'static [u8] = fs.nodes[noeud].content.clone().leak();
+    logos.push((nom, png));
+    Some(png)
+}
 
 /// Indice de la tuile du gestionnaire de taches.
 pub const TACHES: usize = 10;
@@ -111,7 +121,7 @@ pub fn octets(index: usize, cote: usize) -> Option<&'static [u8]> {
 }
 
 fn prepare(index: usize, cote: usize) -> Option<&'static Prete> {
-    if index > DOCK_RUSTROVER || cote == 0 {
+    if index >= NOMBRE || cote == 0 {
         return None;
     }
     // SAFETY : fil unique du gestionnaire de fenetres (voir l'en-tete).
@@ -122,11 +132,7 @@ fn prepare(index: usize, cote: usize) -> Option<&'static Prete> {
         }
         // Une taille non fabriquee se reduit depuis la plus petite qui la
         // couvre (net), jamais depuis une plus petite.
-        let png = if index == DOCK_RUSTROVER {
-            RUSTROVER[usize::from(cote > TAILLE_DOCK)]
-        } else {
-            octets(index, icone_image::source_proche(&TAILLES, cote)?)?
-        };
+        let png = octets(index, icone_image::source_proche(&TAILLES, cote)?)?;
         let image = crate::gui::png::decode(png)?;
         let pixels = if image.largeur == cote && image.hauteur == cote {
             image.pixels
