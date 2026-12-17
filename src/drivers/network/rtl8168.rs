@@ -356,6 +356,9 @@ static mut TX_CUR: usize = 0;
 static mut TX_RING_FULL: u64 = 0;
 /// Depuis quand des trames attendent sans qu'aucune ne parte (0 : tout part).
 static mut TX_PLEIN_DEPUIS_NS: u64 = 0;
+/// Trames recues au premier `RxFIFOOver` de la serie en cours, et sa date.
+static mut FIFO_REFERENCE: u64 = 0;
+static mut FIFO_DEPUIS_NS: u64 = 0;
 /// Pose par `send`, consomme par `repare_si_demande`.
 static TX_BLOQUE: AtomicBool = AtomicBool::new(false);
 /// Trames jetees parce que le controleur les a marquees en erreur.
@@ -1491,7 +1494,20 @@ unsafe fn maintenance_isr() -> u16 {
     if status & anneau::isr::RX_OK != 0 { ISR_RX_OK.fetch_add(1, Ordering::Relaxed); }
     if status & anneau::isr::RX_ERR != 0 { ISR_RX_ERR.fetch_add(1, Ordering::Relaxed); }
     if status & anneau::isr::RX_OVERFLOW != 0 { ISR_RX_OVERFLOW.fetch_add(1, Ordering::Relaxed); }
-    if status & anneau::isr::RX_FIFO_OVER != 0 { ISR_RX_FIFO_OVER.fetch_add(1, Ordering::Relaxed); }
+    if status & anneau::isr::RX_FIFO_OVER != 0 {
+        ISR_RX_FIFO_OVER.fetch_add(1, Ordering::Relaxed);
+        // La FIFO deborde et plus aucune trame n'arrive en memoire : le DMA
+        // de reception est fige. Sans trafic sortant, rien d'autre ne le
+        // verrait (aucune trame n'attend d'etre emise).
+        let recues = RX_PAQUETS.load(Ordering::Relaxed);
+        let maintenant = crate::kernel::timer::monotonic_ns();
+        if recues != FIFO_REFERENCE || FIFO_DEPUIS_NS == 0 {
+            FIFO_REFERENCE = recues;
+            FIFO_DEPUIS_NS = maintenant;
+        } else if anneau::emission_bloquee(FIFO_DEPUIS_NS, maintenant) {
+            TX_BLOQUE.store(true, Ordering::Release);
+        }
+    }
     if status & anneau::isr::TX_OK != 0 { ISR_TX_OK.fetch_add(1, Ordering::Relaxed); }
     if status & anneau::isr::TX_ERR != 0 { ISR_TX_ERR.fetch_add(1, Ordering::Relaxed); }
     if status & anneau::isr::LINK_CHG != 0 { ISR_LINK_CHG.fetch_add(1, Ordering::Relaxed); }
@@ -2227,6 +2243,7 @@ unsafe fn remet_l_emission_en_route() -> bool {
     let cur = TX_CUR;
     let ok = programme_le_mac();
     TX_PLEIN_DEPUIS_NS = 0;
+    FIFO_DEPUIS_NS = 0;
     REINITIALISATIONS.fetch_add(1, Ordering::Relaxed);
     if ok {
         REINITIALISATIONS_OK.fetch_add(1, Ordering::Relaxed);
