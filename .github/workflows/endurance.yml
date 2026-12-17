@@ -108,10 +108,18 @@ jobs:
         # precision SMP8 se prouve sous KVM local sur le SHA exact
         # (`tools/ci/reliability/preuve_reveils_locale.py`), preuve LOCALE
         # exigee a part par le Merge Gate. Seuils et criteres inchanges.
+        #
+        # BOUCHAUD_ENDURANCE_PRECISION_HEBERGE_V1 (decision d'Arthur du
+        # 2026-12-17) : meme constat et meme traitement pour SMP1, SMP2 et
+        # SMP4. Endurance 49842379315 (9de1a4ac) : SMP2 158/162 et SMP4
+        # 159/163 cycles sains, noyau OK, zero faute ; SMP1 41/101 -- le reste
+        # NON_QUALIFIANT parce que le runner ne retarde pas l'election assez
+        # pour que la porte puisse juger. Un `QUALIFIE_ECHEC` mesure reste un
+        # ECHEC dans les quatre tranches.
         include:
-          - { tranche: 1, cpus: 1, precision: exigee }
-          - { tranche: 2, cpus: 2, precision: exigee }
-          - { tranche: 3, cpus: 4, precision: exigee }
+          - { tranche: 1, cpus: 1, precision: non-jouee }
+          - { tranche: 2, cpus: 2, precision: non-jouee }
+          - { tranche: 3, cpus: 4, precision: non-jouee }
           - { tranche: 4, cpus: 8, precision: non-jouee }
     steps:
       - uses: actions/checkout@v4
