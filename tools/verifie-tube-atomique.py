@@ -24,7 +24,10 @@ enregistrements de 100 / 512 / 4096 octets melanges.
      ecriture tout-ou-rien qui rend EAGAIN, fait tourner une boucle
      d'evenements non bloquante entre POLLOUT et EAGAIN (defaut introduit
      par la regle 1, corrige ensuite) ;
-  5. la sonde tourne dans os-primitives.
+  5. la sonde tourne dans os-primitives ;
+  6. LECTURE d'un tube (BOUCHAUD_TUBE_LECTEURS_V1) : « vide » se juge et les
+     octets se prennent sous un seul verrou. Sinon le perdant de deux lecteurs
+     rend 0, une fausse fin de fichier (jobserver de cargo -j16).
 
 Fail-closed ; tests negatifs.
 """
@@ -100,6 +103,13 @@ def verifie(racine: Path) -> list[str]:
         if "extend_from_slice" in apres:
             fautes.append(f"ecriture {nom} : une ecriture hors de la fermeture (place relue hors verrou)")
 
+    # La premiere branche `Pipe(shared, readable)` du fichier est la lecture.
+    lecture = corps(fichier, "FdKind::Pipe(shared, readable) =>")
+    if lecture is None or "state.buffer.drain(" not in lecture:
+        fautes.append("lecture tube : branche introuvable")
+    elif lecture.count("shared.lock()") != 1:
+        fautes.append("lecture tube : « vide » et la prise des octets ne sont plus sous un seul verrou")
+
     writev = corps(fichier, "pub fn sys_writev(")
     rassemble = corps(fichier, "fn rassemble_court(")
     if writev is None or "rassemble_court(iov, count)" not in writev or "ecrit_octets(fd, &data)" not in writev:
@@ -161,6 +171,8 @@ def main() -> int:
         (FICHIER, "canal.lecteurs == 0 || canal.place() >= crate::kernel::fd::PIPE_BUF",
          "canal.lecteurs == 0 || canal.place() > 0"),
         (PRIMITIVES, "/bin/tube-atomicite-probe", "/bin/true"),
+        (FICHIER, "                        break state.buffer.drain(..len).collect();",
+         "                        drop(state);\n                        break shared.lock().buffer.drain(..len).collect();"),
     ]
     for n, (f, a, b) in enumerate(negatifs, 1):
         if not mutation(f, a, b):

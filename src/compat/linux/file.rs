@@ -384,17 +384,23 @@ pub fn lit_octets(fd: i32, buffer: u64, count: usize, non_bloquant: bool) -> i64
                 return -errno::EBADF;
             }
             let non_bloquant = fd_flags(fd) & O_NONBLOCK != 0;
-            loop {
+            let data: Vec<u8> = loop {
                 let ticket = crate::kernel::fd::readiness_ticket();
-                // Le guard du tampon ne doit jamais survivre a l'attente :
-                // l'ecrivain qu'on attend a besoin du meme SpinLock.
-                let (vide, plus_d_ecrivain) = {
-                    let state = shared.lock();
-                    (state.buffer.is_empty(), state.writers == 0)
+                // BOUCHAUD_TUBE_LECTEURS_V1 : les octets se prennent sous le
+                // MEME verrou que le test « vide ». Relu a part, un autre
+                // lecteur prenait le dernier octet entre les deux, et celui-ci
+                // rendait 0 -- une fin de fichier -- alors que des ecrivains
+                // existaient (cargo -j16 : « early EOF on jobserver pipe »).
+                // Le guard ne survit jamais a l'attente : l'ecrivain qu'on
+                // attend a besoin du meme SpinLock.
+                let plus_d_ecrivain = {
+                    let mut state = shared.lock();
+                    if !state.buffer.is_empty() {
+                        let len = core::cmp::min(count, state.buffer.len());
+                        break state.buffer.drain(..len).collect();
+                    }
+                    state.writers == 0
                 };
-                if !vide {
-                    break;
-                }
                 // Tube vide et plus personne pour ecrire : c'est la fin de
                 // fichier, pas une attente.
                 if plus_d_ecrivain {
@@ -410,15 +416,11 @@ pub fn lit_octets(fd: i32, buffer: u64, count: usize, non_bloquant: bool) -> i64
                 // marquer la tache Blocked afin que schedule() libere le BKL global
                 // pendant que le producteur/consommateur progresse sur un autre CPU.
                 crate::kernel::fd::wait_readiness(ticket, None);
-            }
-            let mut state = shared.lock();
-            let len = core::cmp::min(count, state.buffer.len());
-            let data: Vec<u8> = state.buffer.drain(..len).collect();
-            drop(state);
+            };
             // BOUCHAUD_REVEIL_CIBLE_V1 : les ecrivains de CE tube seulement.
             crate::kernel::fd::notifie_cle(crate::kernel::fd::cle_de(&shared)); // le tube redevient inscriptible
             if user_write(buffer, &data) {
-                len as i64
+                data.len() as i64
             } else {
                 -errno::EFAULT
             }
