@@ -1,0 +1,233 @@
+//! Fond vivant (BOUCHAUD_FOND_VIVANT_V1) : la soie ondule et suit la souris.
+//!
+//! ENTREE : l'image du fond, le temps, la position du pointeur.
+//! SORTIE : les memes pixels, deplaces verticalement de quelques points.
+//!
+//! Un CHAMP de deplacement est calcule sur une grille de 32 points (deux vagues
+//! lentes, plus un soulevement sous le pointeur), puis interpole. Chaque point
+//! de l'ecran lit l'image un peu plus haut ou plus bas : couleurs, plis et
+//! ombres restent ceux de l'original. Tout est en entiers, sans allocation par
+//! trame. Le deplacement est nul sous la barre du haut et sous le dock : leur
+//! verre n'a pas a etre recalcule.
+
+extern crate alloc;
+use alloc::vec::Vec;
+
+/// Cote d'une maille de la grille.
+pub const MAILLE: usize = 32;
+/// Bandes immobiles, en haut et en bas.
+pub const MARGE_HAUT: usize = 48;
+pub const MARGE_BAS: usize = 104;
+/// Hauteur sur laquelle le mouvement monte de zero a son plein.
+const FONDU: i32 = 180;
+/// Rayon d'influence du pointeur.
+const RAYON: i64 = 430;
+/// Une trame toutes les 33 ms au repos, 16 ms quand la souris bouge.
+pub const PERIODE_CALME_NS: u64 = 33_000_000;
+pub const PERIODE_VIVE_NS: u64 = 16_000_000;
+/// Au-dessus, un canal multiplie par `GAIN_MAX` deborderait de seize bits.
+pub const CANAL_MAX: u32 = 242;
+const GAIN_NEUTRE: i32 = 256;
+const GAIN_MAX: i32 = 270;
+
+/// Sinus en Q8 ; `angle` : 65536 par tour. Approximation de Bhaskara.
+pub fn sinus(angle: i64) -> i32 {
+    let a = angle.rem_euclid(65536);
+    let (t, signe) = if a < 32768 { (a, 1) } else { (a - 32768, -1) };
+    let p = t * (32768 - t);
+    (signe * (256 * 4 * p / (5 * 32768 * 32768 / 4 - p))) as i32
+}
+
+/// Palier doux de 0 a 256.
+fn palier(v: i32, largeur: i32) -> i32 {
+    let t = (v.clamp(0, largeur) * 256 / largeur) as i64;
+    ((t * t * (768 - 2 * t)) >> 16) as i32
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+struct Noeud {
+    /// Deplacement vertical, en 1/256 de point.
+    d: i32,
+    /// Luminosite, 256 = neutre.
+    g: i32,
+}
+
+pub struct Champ {
+    largeur: usize,
+    hauteur: usize,
+    colonnes: usize,
+    noeuds: Vec<Noeud>,
+    temps_ms: u64,
+    dernier_ns: u64,
+    prochaine_ns: u64,
+    /// Pointeur lisse, en 1/256 de point.
+    px: i64,
+    py: i64,
+}
+
+impl Champ {
+    pub fn neuf(largeur: usize, hauteur: usize) -> Self {
+        let colonnes = largeur / MAILLE + 2;
+        let lignes = hauteur / MAILLE + 2;
+        let repos = Noeud { d: 0, g: GAIN_NEUTRE };
+        Champ {
+            largeur, hauteur, colonnes,
+            noeuds: alloc::vec![repos; colonnes * lignes],
+            temps_ms: 0, dernier_ns: 0, prochaine_ns: 0,
+            px: (largeur as i64 / 2) << 8,
+            py: (hauteur as i64 / 2) << 8,
+        }
+    }
+
+    pub fn est_pour(&self, largeur: usize, hauteur: usize) -> bool {
+        self.largeur == largeur && self.hauteur == hauteur
+    }
+
+    pub fn prochaine_ns(&self) -> u64 { self.prochaine_ns }
+
+    /// Avance le champ si sa trame est due. `cout_ns` : prix de la derniere
+    /// trame de fond ; le fond ne prend jamais plus d'un cinquieme de coeur au
+    /// repos, d'un tiers quand la souris bouge.
+    pub fn avance(&mut self, maintenant_ns: u64, souris: (usize, usize), cout_ns: u64) -> bool {
+        if maintenant_ns < self.prochaine_ns {
+            return false;
+        }
+        // Une pause ne fait pas sauter la vague : elle reprend ou elle etait.
+        let ecoule = maintenant_ns.saturating_sub(self.dernier_ns).min(60_000_000) / 1_000_000;
+        self.dernier_ns = maintenant_ns;
+        self.temps_ms += ecoule;
+        let (cx, cy) = ((souris.0 as i64) << 8, (souris.1 as i64) << 8);
+        let pas = ecoule as i64;
+        self.px += (cx - self.px) * pas / (pas + 160);
+        self.py += (cy - self.py) * pas / (pas + 160);
+        let vif = (cx - self.px).abs() + (cy - self.py).abs() > 4 << 8;
+        let periode = if vif {
+            PERIODE_VIVE_NS.max(cout_ns.saturating_mul(3))
+        } else {
+            PERIODE_CALME_NS.max(cout_ns.saturating_mul(5))
+        };
+        self.prochaine_ns = maintenant_ns.saturating_add(periode);
+        self.calcule();
+        true
+    }
+
+    fn calcule(&mut self) {
+        let t = self.temps_ms as i64;
+        let (l, h) = (self.largeur as i64, self.hauteur as i64);
+        let (px, py) = (self.px >> 8, self.py >> 8);
+        // Parallaxe : le pointeur decale lentement les deux vagues.
+        let derive = (px - l / 2) * 5000 / l.max(1);
+        for (i, noeud) in self.noeuds.iter_mut().enumerate() {
+            let x = (i % self.colonnes * MAILLE) as i64;
+            let y = (i / self.colonnes * MAILLE) as i64;
+            let a = sinus(x * 62000 / l + y * 21000 / h + t * 65536 / 17_000 + derive);
+            let b = sinus(x * 127_000 / l - y * 48000 / h - t * 65536 / 11_000 + derive * 2);
+            let (dx, dy) = (x - px, y - py);
+            let r2 = dx * dx + dy * dy;
+            let proche = if r2 < RAYON * RAYON {
+                let p = 256 - r2 * 256 / (RAYON * RAYON);
+                (p * p / 256) as i32
+            } else { 0 };
+            let bord = palier(y as i32 - MARGE_HAUT as i32 - MAILLE as i32, FONDU)
+                * palier(self.hauteur as i32 - MARGE_BAS as i32 - MAILLE as i32 - y as i32, FONDU) / 256;
+            let brut = a * 11 + b * 6 + proche * 20;
+            noeud.d = brut * bord / 256;
+            noeud.g = GAIN_NEUTRE + (GAIN_MAX - GAIN_NEUTRE) * proche * bord / 65536;
+        }
+    }
+
+    /// Peint la ligne `y`, a partir de la colonne `x0`.
+    pub fn ligne(&self, image: &[u32], x0: usize, y: usize, sortie: &mut [u32]) {
+        let (l, h) = (self.largeur, self.hauteur);
+        let n = sortie.len().min(l.saturating_sub(x0));
+        if y >= h || h < 2 || n == 0 || image.len() < l * h {
+            return;
+        }
+        let rang = y / MAILLE * self.colonnes;
+        let fy = (y % MAILLE) as i32;
+        let m = MAILLE as i32;
+        let noeud = |c: usize| {
+            let (a, b) = (self.noeuds[rang + c], self.noeuds[rang + self.colonnes + c]);
+            (a.d * (m - fy) + b.d * fy, a.g * (m - fy) + b.g * fy)
+        };
+        let mut fait = 0;
+        while fait < n {
+            let x = x0 + fait;
+            let c = x / MAILLE;
+            let fin = ((c + 1) * MAILLE).min(x0 + n);
+            let ((d0, g0), (d1, g1)) = (noeud(c), noeud(c + 1));
+            let segment = &mut sortie[fait..fait + fin - x];
+            if (d0, d1) == (0, 0) && g0 == GAIN_NEUTRE * m && g1 == g0 {
+                segment.copy_from_slice(&image[y * l + x..y * l + fin]);
+            } else {
+                let fx = (x % MAILLE) as i32;
+                // Q8 * 32 * 32 : les pas d'une colonne a l'autre sont exacts.
+                let mut d = d0 * (m - fx) + d1 * fx;
+                let mut g = g0 * (m - fx) + g1 * fx;
+                for (k, p) in segment.iter_mut().enumerate() {
+                    let pos = ((y as i32) << 8) + (d >> 10);
+                    let r = (pos >> 8).clamp(0, h as i32 - 2) as usize;
+                    let f = (pos & 255) as u32;
+                    let gain = (g >> 10) as u32;
+                    let wb = gain * f >> 8;
+                    let wa = gain - wb;
+                    let i = r * l + x + k;
+                    let (a, b) = (image[i], image[i + l]);
+                    let rb = ((a & 0xff00ff) * wa + (b & 0xff00ff) * wb) >> 8 & 0xff00ff;
+                    let v = ((a & 0x00ff00) * wa + (b & 0x00ff00) * wb) >> 8 & 0x00ff00;
+                    *p = rb | v;
+                    d += d1 - d0;
+                    g += g1 - g0;
+                }
+            }
+            fait += fin - x;
+        }
+    }
+}
+
+/// Plafonne chaque canal a `CANAL_MAX`.
+pub fn prepare(image: &mut [u32]) {
+    for p in image {
+        let c = |d: u32| (*p >> d & 255).min(CANAL_MAX) << d;
+        *p = c(16) | c(8) | c(0);
+    }
+}
+
+/// Un rectangle `(x0, y0, x1, y1)`, bornes hautes exclues.
+pub type Zone = (i32, i32, i32, i32);
+pub const ZONES_MAX: usize = 24;
+
+/// Les morceaux du fond encore visibles quand `caches` les recouvrent.
+/// `None` : trop morcele, le fond attend.
+pub fn visibles(zone: Zone, caches: impl Iterator<Item = Zone>) -> Option<([Zone; ZONES_MAX], usize)> {
+    let mut liste = [(0, 0, 0, 0); ZONES_MAX];
+    let mut n = 0;
+    if zone.0 < zone.2 && zone.1 < zone.3 {
+        liste[0] = zone;
+        n = 1;
+    }
+    for c in caches {
+        let avant = liste;
+        let combien = n;
+        n = 0;
+        for z in &avant[..combien] {
+            let (x0, y0) = (z.0.max(c.0), z.1.max(c.1));
+            let (x1, y1) = (z.2.min(c.2), z.3.min(c.3));
+            let restes = if x0 >= x1 || y0 >= y1 {
+                [*z, (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0)]
+            } else {
+                [(z.0, z.1, z.2, y0), (z.0, y1, z.2, z.3), (z.0, y0, x0, y1), (x1, y0, z.2, y1)]
+            };
+            for r in restes {
+                if r.0 < r.2 && r.1 < r.3 {
+                    if n == ZONES_MAX {
+                        return None;
+                    }
+                    liste[n] = r;
+                    n += 1;
+                }
+            }
+        }
+    }
+    Some((liste, n))
+}
