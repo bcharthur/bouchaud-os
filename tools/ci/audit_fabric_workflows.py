@@ -39,6 +39,10 @@ REPLACEMENTS = {
         "build-kernel.yml, variant banc-gpu-composition-panne et manifeste",
     ("ladybird-native-browser.yml", "Bootimage"):
         "BIOS attesté du run, distinct de l'artefact natif Ladybird",
+    ("integration.yml", "Atelier sous KVM, SMP2"):
+        "même banc ; chemin de l'image BIOS résolu par l'étape « Image du noyau » (run Fabric ou integration.yml)",
+    ("integration.yml", "Atelier sous TCG, SMP2"):
+        "même banc ; chemin de l'image BIOS résolu par l'étape « Image du noyau » (run Fabric ou integration.yml)",
     ("native-ipc-runtime.yml", "decision"):
         "déclenchement unique dans bouchaud-ci.yml",
     ("native-ipc-runtime.yml", "Verdict reflete du run push du meme arbre"):

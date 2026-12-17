@@ -298,6 +298,42 @@ FULL et CERTIFICATION vérifient en plus les campagnes indépendantes
 indiquées dans le registre de preuves. Un déclenchement par tag ne
 confère aucun droit supplémentaire pour lancer ces campagnes.
 
+### Profil exigé par PR : qualification proportionnée
+
+`integration-gate` calcule le profil exigé avec `fabric_pr_gate.profile_for`
+à partir des chemins modifiés. Avant `BOUCHAUD_QUALIFICATION_PROPORTIONNEE_V1`,
+la règle était inversée par rapport au risque : un seul chemin non classé
+(`tools/gui/test_*.rs`, `tools/gfx/`, `tools/verifie-*.py`, `assets/atelier/`)
+imposait FULL, donc endurance, campagnes indépendantes et preuve KVM SMP8
+locale, pour un changement d'icône ou de cadence d'affichage. À l'inverse,
+une PR qui ne touchait que `src/kernel/scheduler/` ou
+`src/kernel/memory/virtual.rs` obtenait FABRIC, parce que `src/**` désigne
+le domaine migré `storage`.
+
+| Profil | Quand |
+|---|---|
+| FAST | Seulement de la documentation textuelle. |
+| FULL | Zone critique (`CRITICAL` dans `fabric_plan.py` : ordonnanceur, processus, mémoire et tables de pages, synchronisation, temps, syscalls, `src/arch/`, `src/boot/`, `src/compat/linux/`, `Cargo.*`, `rust-toolchain.toml`, `build.rs`, `third_party/`), règles de qualification (`.github/`, `tools/ci/`, `targets/`, `.cargo/`), chemin non classé, ou aucun domaine migré touché. |
+| FABRIC | Tout le reste, dont le noyau hors zones critiques, les applications ring 3, les ressources graphiques et l'interface. |
+
+Le domaine `atelier` est migré : `src/app/`, `tools/gui/` et
+`assets/atelier/` le désignent, `tools/gui/` et `tools/gfx/` désignent aussi
+`gpu`. Son banc, `ATELIER.L6.RESPONSIVENESS` (déclaré FABRIC dans le
+registre mais jusque-là exécuté seulement par `integration.yml`, donc sous
+FULL), tourne dans Bouchaud CI sur l'image du run (job `atelier`, artefact
+`integration-atelier-reactivite`). Un changement d'interface est ainsi
+qualifié par la composition GPU, le bureau ring 3 (IPC) et la réactivité
+Atelier, sans endurance ni preuve locale. Les gardes `tools/verifie-*.py`
+ne rendent plus une PR « inclassable » : elles sont exécutées par le
+`fast-gate` requis, et le reste du diff décide.
+
+Aucun gate n'est supprimé : FULL garde exactement ses exigences. Restent
+FULL, faute de domaine migré, les PR d'outillage hôte seul (`tools/lab/`,
+gardes seules) : une classe « outillage hôte → FAST » reste à étudier
+séparément. Niveau de preuve : HOST (`test_fabric_plan.py`,
+`verifie-ci-paliers.py`) ; le câblage du job `atelier` n'est pas encore
+exercé sur Actions.
+
 Le profil FAST exécute CI Fast en mode exhaustif et le contrôle
 de non-régression dans le même run. FULL et CERTIFICATION exécutent
 aussi Userland dans leur run. Il produit le même disque et joue le
