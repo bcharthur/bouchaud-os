@@ -7,7 +7,8 @@ set -eu
 RACINE=$(cd "$(dirname "$0")/../.." && pwd)
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
-mkdir -p "$T/system"
+mkdir -p "$T/system" "$T/src/net/security/tls"
+cp "$RACINE/src/net/security/tls/sha256.rs" "$T/src/net/security/tls/"
 cp -r "$RACINE/system/update-core" "$RACINE/system/pkg-core" "$T/system/"
 rm -rf "$T/system/pkg-core/target" "$T/system/update-core/target"
 cd "$T/system/pkg-core"

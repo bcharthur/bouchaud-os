@@ -12,6 +12,7 @@
 //!   charge_sha256=<64 hex minuscules>
 //!   charge_octets=<decimal, > 0>
 //!   icone=<chemin relatif dans la charge, ou `-`>
+//!   lance=<chemin relatif de l'executable a lancer, ou `-` (bibliotheque)>
 //!   depend=<id> | depend=<id>>=<version>     (repetable)
 use crate::version::Version;
 use crate::CleDeConfiance;
@@ -36,6 +37,8 @@ pub struct Paquet {
     pub charge_octets: u64,
     /// Chemin de l'icone OFFICIELLE dans la charge, si le paquet en porte une.
     pub icone: Option<String>,
+    /// Executable a lancer (chemin dans la charge), absent pour une bibliotheque.
+    pub lance: Option<String>,
     pub dependances: Vec<Dependance>,
 }
 
@@ -53,6 +56,14 @@ pub fn id_valide(s: &str) -> bool {
     let b = s.as_bytes();
     !b.is_empty() && b.len() <= 48 && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
         && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'-' | b'_'))
+}
+
+/// Chemin relatif sur et portable : segments non vides, ni `.` ni `..`,
+/// ASCII imprimable sans espace, `|` ni `\\`, 96 octets au plus.
+pub fn chemin_valide(c: &str) -> bool {
+    !c.is_empty() && c.len() <= 96 && !c.starts_with('/')
+        && c.split('/').all(|s| !s.is_empty() && s != "." && s != "..")
+        && c.bytes().all(|b| (0x21..0x7f).contains(&b) && b != b'|' && b != b'\\')
 }
 
 fn hex32(h: &str) -> Option<[u8; 32]> {
@@ -94,16 +105,13 @@ pub fn analyse(octets: &[u8]) -> Result<Paquet, Refus> {
     let taille = decimal(champ("taille")?).ok_or(Refus::Champ("taille"))?;
     let charge_sha256 = hex32(champ("charge_sha256")?).ok_or(Refus::Champ("charge_sha256"))?;
     let charge_octets = decimal(champ("charge_octets")?).ok_or(Refus::Champ("charge_octets"))?;
-    let ic = champ("icone")?;
-    let icone = if ic == "-" {
-        None
-    } else if ic.is_empty() || ic.len() > 96 || ic.starts_with('/') || ic.split('/').any(|s| s.is_empty() || s == "..")
-        || !ic.bytes().all(|b| (0x21..0x7f).contains(&b) && b != b'|')
-    {
-        return Err(Refus::Champ("icone"));
-    } else {
-        Some(ic.to_string())
+    let mut chemin_optionnel = |nom: &'static str| -> Result<Option<String>, Refus> {
+        let c = champ(nom)?;
+        if c == "-" { return Ok(None); }
+        if chemin_valide(c) { Ok(Some(c.to_string())) } else { Err(Refus::Champ(nom)) }
     };
+    let icone = chemin_optionnel("icone")?;
+    let lance = chemin_optionnel("lance")?;
     let mut dependances: Vec<Dependance> = Vec::new();
     for l in lignes {
         let d = l.strip_prefix("depend=").ok_or(Refus::Champ("depend"))?;
@@ -116,7 +124,7 @@ pub fn analyse(octets: &[u8]) -> Result<Paquet, Refus> {
         dependances.push(Dependance { id: did.to_string(), minimum: min });
     }
     Ok(Paquet { id: id.to_string(), nom: nom.to_string(), version, version_texte: vt.to_string(), taille,
-        charge_sha256, charge_octets, icone, dependances })
+        charge_sha256, charge_octets, icone, lance, dependances })
 }
 
 /// SIGNATURE FIABLE : la premiere cle de confiance qui verifie ces octets exacts.

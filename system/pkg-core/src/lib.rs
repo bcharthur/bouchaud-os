@@ -17,9 +17,17 @@
 #![no_std]
 extern crate alloc;
 
+pub mod charge;
 pub mod depot;
 pub mod etat;
+pub mod installateur;
 pub mod manifeste;
+pub mod paquet;
 pub mod version;
+
+/// SHA-256 du noyau (une seule implementation dans le depot, verifiee par ses
+/// vecteurs de reference).
+#[path = "../../../src/net/security/tls/sha256.rs"]
+pub mod sha256;
 
 pub use bouchaud_update_core::manifeste::CleDeConfiance;

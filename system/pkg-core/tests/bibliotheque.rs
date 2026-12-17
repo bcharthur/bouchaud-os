@@ -6,7 +6,7 @@ use bouchaud_pkg_core::version::Version;
 use bouchaud_pkg_core::CleDeConfiance;
 
 fn man(id: &str, nom: &str, v: &str, deps: &[&str]) -> Vec<u8> {
-    let mut s = format!("bouchaud-paquet-v1\nid={id}\nnom={nom}\nversion={v}\ntaille=1000\ncharge_sha256={}\ncharge_octets=42\nicone=icones/{id}.png\n", "ab".repeat(32));
+    let mut s = format!("bouchaud-paquet-v1\nid={id}\nnom={nom}\nversion={v}\ntaille=1000\ncharge_sha256={}\ncharge_octets=42\nicone=icones/{id}.png\nlance=-\n", "ab".repeat(32));
     for d in deps { s += &format!("depend={d}\n"); }
     s.into_bytes()
 }
