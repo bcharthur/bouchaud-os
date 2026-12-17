@@ -47,11 +47,19 @@ verrou. `tube-atomicite-probe` a une phase à 8 lecteurs pour 3 jetons.
 | `cow-perimee-probe 40 10` | PASS | PASS |
 
 ## Train d'intégration `chore/train-apres-430`
-#430 + #433 #434 #435 #437 #438 #439 #440 #441 #444 #445 #446 #448 #450 #451.
-Hors train : #447 (brouillon), #449 (règles de CI, qualifiées à part).
-Corrigé à l'intégration : « Taches » et « Logiciels » portaient le même `kind` ;
-icônes des paquets branchées dans le lanceur. Vu sur le Trigkey à `366a21c8`,
-QUALIFIE_PHYSIQUE. Ladybird et fluidité sur le train : NOT_RUN.
+#430 + #433 #434 #435 #437 #438 #439 #440 #441 #444 #445 #446 #447 #448 #450 #451.
+Hors train : #449 (règles de CI, qualifiées à part).
+
+Défauts d'intégration, invisibles à la fusion git, vus sur le Trigkey :
+- « Taches » et « Logiciels » portaient le même `kind` ; la compilation le refuse désormais.
+- #447 parcourait `0..MAX_NODES` alors que #430 a rendu la table du RAMFS
+  dynamique : coller un dossier redémarrait la machine (`d94cda9d`). Corrigé
+  dans `b8b1cf2a`, garde étendue.
+
+PHYSICAL à `b8b1cf2a`, QUALIFIE_PHYSIQUE : Fichiers (copier, coller, renommer,
+corbeille, restaurer), Tâches, Ladybird sur Wikipédia, `cargo check` à 16 jobs.
+Cadence relevée à `1592b49e` : 0 image en retard sur 311, bureau peu chargé.
+Fluidité sous charge : NOT_RUN.
 
 ## Connu, non traité
 `storage / unix-fs`, cas « retard » de `run_nvme_parallele.sh` : rouge une fois

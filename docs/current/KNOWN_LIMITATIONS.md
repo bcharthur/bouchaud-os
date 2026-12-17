@@ -2,7 +2,7 @@
 
 | Domaine | Limite |
 |---|---|
-| Son | Aucun son entendu, ni en HDMI (écran sans haut-parleurs probable) ni sur la prise jack, dont la présence n'est pas détectée. |
+| Son | Entendu sur la prise jack du Trigkey le 11 décembre (`1246a866`). Aucun son en HDMI (écran sans haut-parleurs probable). |
 | Wi-Fi | Pas de saisie du mot de passe à l'écran : le réseau se configure depuis le laboratoire. |
 | Bluetooth | Recherche seulement, aucun appairage qualifié. |
 | Souris | Parfois non détectée au démarrage. |
