@@ -9,7 +9,9 @@
 #   1. FORK_CONC_FIN ... corruptions=0 echecs_enfant=0 ;
 #   2. aucune panique, aucune faute de processus (PROCESS_FAULT), aucune ligne
 #      [DIAG-EN-SOUFFRANCE] ;
-#   3. au moins un cycle fork+execve.
+#   3. au moins un cycle fork+execve ;
+#   4. COW_PERIMEE_VERDICT PASS : aucune lecture de l'ancienne frame apres une
+#      casse COW (cow-perimee-probe, BOUCHAUD_COW_SANS_DOUBLE_VUE_V1).
 #
 # BO_SMP : coeurs (4). BO_QEMU_KVM=1 : sous KVM. OUT : dossier de sortie.
 set -euo pipefail
@@ -29,7 +31,7 @@ IMAGE="$OUT/disque.img"
 LOG="$OUT/serie.log"
 SILENCE_S=${SILENCE_S:-120}
 (cd tools/userland && OUT=out-fork-concurrent ./build.sh musl >/dev/null)
-cp tools/userland/out-fork-concurrent/fork-concurrent-probe "$SCENARIO/bin/"
+cp tools/userland/out-fork-concurrent/{fork-concurrent-probe,cow-perimee-probe} "$SCENARIO/bin/"
 # SONDE=rust : le motif de cargo en Rust musl (std::process::Command + pre_exec,
 # blocs passes entre fils). Les enfants restent ceux de la sonde C.
 COMMANDE="/bin/fork-concurrent-probe ${SECONDES} ${ECRIVAINS} ${LANCEURS} ${MODE} ${BALLAST_MIB:-0} ${CHURN:-0}"
@@ -41,6 +43,7 @@ if [ "${SONDE:-c}" = rust ]; then
 fi
 cat > "$SCENARIO/autorun" <<EOS
 echo FORK_CONC_BANC_DEBUT
+/bin/cow-perimee-probe 4 2
 ${COMMANDE}
 echo FORK_CONC_BANC_FIN
 EOS
@@ -96,6 +99,8 @@ elif [[ "$ligne" =~ ^RUST_CONC_FIN\ cycles=([0-9]+)\ corruptions=0\ echecs=0$ ]]
 else
   echec "bilan : ${ligne:-aucune fin}"
 fi
+perimee=$(grep -aoE 'COW_PERIMEE_VERDICT (PASS|FAIL)' <<<"$texte" | tail -1 || true)
+[ "$perimee" = "COW_PERIMEE_VERDICT PASS" ] && ok "$perimee" || echec "lectures perimees : ${perimee:-aucun verdict}"
 fautes=$(grep -acE 'PROCESS_FAULT' <<<"$texte" || true)
 [ "$fautes" = 0 ] && ok "aucune PROCESS_FAULT" || echec "${fautes} PROCESS_FAULT"
 if (( echecs > 0 )); then
