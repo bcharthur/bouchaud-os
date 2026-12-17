@@ -53,6 +53,7 @@ ORDRE = [
     "prepare-skia-init.py",
     "prepare-video-rapide.py",
     "prepare-echange-processus.py",
+    "prepare-cookie-apres-transfert.py",
     "prepare-c22-partitions.py",
     "prepare-gc-retention-proof.py",
     "prepare-parser-resume-after-gc.py",
