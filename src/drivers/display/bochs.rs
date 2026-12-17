@@ -400,6 +400,11 @@ fn firmware_fb() -> Option<FirmwareFramebuffer> {
     unsafe { FIRMWARE_FB }
 }
 
+/// (largeur, hauteur) du mode GOP, si le framebuffer du micrologiciel sert.
+pub fn dimensions_gop() -> Option<(usize, usize)> {
+    firmware_fb().map(|fb| (fb.width, fb.height))
+}
+
 fn firmware_backend_installed() -> bool {
     firmware_fb().is_some()
 }
