@@ -45,7 +45,8 @@ LIAISON = re.compile(r"\blet\s+(?:mut\s+)?(\w+)\s*=\s*[\w.]*\bstate\.lock\(\)")
 LIBERATION = re.compile(r"\bdrop\s*\(\s*(\w+)\s*\)")
 # `*entry.state.lock() = ...` : garde temporaire qui mute, interdit.
 TEMPORAIRE_MUTANT = re.compile(r"\*\s*[\w.]*\bstate\.lock\(\)\s*=")
-PRISE_CACHE = re.compile(r"\bCACHE\s*\.\s*lock\s*\(\)")
+# `CACHE.lock()` ou, fragmente, `CACHE[fragment(&key)].lock()` / `CACHE[f].lock()`.
+PRISE_CACHE = re.compile(r"\bCACHE\s*(?:\[[^\]]*\]\s*)?\.\s*lock\s*\(\)")
 
 
 def sans_commentaires(ligne: str) -> str:
