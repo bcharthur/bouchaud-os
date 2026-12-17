@@ -28,6 +28,10 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+/// Espace que les applications installees peuvent occuper (de la zone
+/// persistante, qui porte aussi les donnees de l'utilisateur).
+pub const QUOTA_OCTETS: u64 = 48 * 1024 * 1024;
+
 pub trait Stockage {
     /// Ecrit un fichier (parents crees).
     fn ecrit(&mut self, chemin: &str, octets: &[u8], executable: bool) -> Result<(), ()>;
@@ -53,6 +57,8 @@ pub struct Emplacements<'a> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Echec {
+    /// Pas assez de place dans le quota des applications (`QUOTA_OCTETS`).
+    Espace { requis: u64, libre: u64 },
     Paquet(Refus),
     Charge(&'static str),
     Plan(Erreur),
@@ -124,6 +130,9 @@ pub fn installe<S: Stockage>(st: &mut S, e: &Emplacements, octets: &[u8], cles: 
         if p.version < i.version { return Err(Erreur::Retour(p.id.clone()).into()); }
         if p.version == i.version { return Err(Erreur::DejaAJour(p.id.clone()).into()); }
     }
+    let requis = p.taille.saturating_sub(etat.get(&p.id).map_or(0, |i| i.taille));
+    let libre = QUOTA_OCTETS.saturating_sub(etat.taille_totale());
+    if requis > libre { return Err(Echec::Espace { requis, libre }); }
     for d in &p.dependances {
         let ok = etat.get(&d.id).map_or(false, |i| d.minimum.as_ref().map_or(true, |m| i.version >= *m));
         if !ok { return Err(Erreur::Absent(d.id.clone()).into()); }

@@ -5,6 +5,15 @@
 //!   bo-pkg liste
 //!   bo-pkg recupere
 //!
+//! Magasin (catalogue signe d'un depot, `.bidx`) :
+//!   bo-pkg actualise <fichier.bidx | url>   verifie et retient le catalogue
+//!   bo-pkg catalogue [requete]              id|nom|version|taille|statut|resume
+//!   bo-pkg fiche <id>                       la fiche d'une application
+//!   bo-pkg installe-id <id>                 telecharge, verifie, installe (+ dependances du catalogue)
+//!   bo-pkg mises-a-jour                     id|installee|disponible
+//!   bo-pkg espace                           quota, utilise, libre
+//!   bo-pkg icone <id>                       telecharge l'icone du catalogue (hash verifie)
+//!
 //! Toute la politique est dans `bouchaud-pkg-core` (testee sur l'hote, pannes
 //! injectees) ; ce binaire n'y ajoute que le systeme de fichiers reel et le
 //! telechargement STRICT (meme pile TLS que `bo-ota`, jamais de repli http
@@ -25,7 +34,10 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use bouchaud_pkg_core::installateur::{self as inst, Echec, Emplacements, Stockage};
+use bouchaud_pkg_core::catalogue::{self, Catalogue, ICONE_OCTETS_MAX};
+use bouchaud_pkg_core::depot::Statut;
+use bouchaud_pkg_core::installateur::{self as inst, Echec, Emplacements, Stockage, QUOTA_OCTETS};
+use bouchaud_pkg_core::sha256::sha256;
 use bouchaud_pkg_core::CleDeConfiance;
 
 #[allow(dead_code)]
@@ -38,6 +50,13 @@ mod web;
 const RACINE: &str = "/persist/apps";
 const ETAT: &str = "/persist/.bouchaud/paquets";
 const CLES: &str = "/etc/bouchaud/paquets.cles";
+/// Le catalogue retenu (le `.bidx` signe tel quel, reverifie a chaque lecture)
+/// et l'adresse dont il vient (pour resoudre les URL relatives).
+fn dossier_etat(nom: &str) -> String {
+    let (_, etat) = emplacements();
+    let parent = Path::new(&etat).parent().map_or("/persist/.bouchaud".to_string(), |p| p.display().to_string());
+    format!("{parent}/{nom}")
+}
 /// Un paquet de plus de 256 Mio n'est pas telecharge.
 const TAILLE_MAX: usize = 256 * 1024 * 1024;
 
@@ -206,8 +225,46 @@ fn main() {
             }
             Err(x) => refus(decrit(&x)),
         },
+        Some("actualise") if args.len() == 3 => actualise(&args[2]),
+        Some("catalogue") if args.len() <= 3 => with_catalogue(&mut d, &e, |c, etat| {
+            for en in c.cherche(args.get(2).map_or("", String::as_str)) {
+                let f = c.fiche(etat, &en.id, QUOTA_OCTETS).unwrap();
+                println!("{}|{}|{}|{}|{}|{}", en.id, en.nom, en.version_texte, en.taille, statut(f.statut), en.resume);
+            }
+            println!("BOUCHAUD_PKG_CATALOGUE sequence={} n={}", c.sequence, c.entrees.len());
+            0
+        }),
+        Some("fiche") if args.len() == 3 => with_catalogue(&mut d, &e, |c, etat| match c.fiche(etat, &args[2], QUOTA_OCTETS) {
+            None => refus("Inconnu"),
+            Some(f) => {
+                println!(
+                    "BOUCHAUD_PKG_FICHE id={} nom={} version={} statut={} installee={} taille={} octets={} espace_requis={} assez_de_place={} icone={} resume={}",
+                    f.entree.id, f.entree.nom.replace(' ', "_"), f.entree.version_texte, statut(f.statut),
+                    f.installee.as_deref().unwrap_or("-"), f.entree.taille, f.entree.octets, f.espace_requis,
+                    f.assez_de_place as u8, f.entree.icone.is_some() as u8, f.entree.resume.replace(' ', "_")
+                );
+                0
+            }
+        }),
+        Some("mises-a-jour") => with_catalogue(&mut d, &e, |c, etat| {
+            for (id, a, b) in c.mises_a_jour(etat) {
+                println!("{id}|{a}|{b}");
+            }
+            println!("BOUCHAUD_PKG_MAJ n={}", c.mises_a_jour(etat).len());
+            0
+        }),
+        Some("espace") => match inst::recupere(&mut d, &e).and_then(|_| inst::lit_etat(&d, &e)) {
+            Ok(etat) => {
+                let u = etat.taille_totale();
+                println!("BOUCHAUD_PKG_ESPACE quota={} utilise={} libre={}", QUOTA_OCTETS, u, QUOTA_OCTETS.saturating_sub(u));
+                0
+            }
+            Err(x) => refus(decrit(&x)),
+        },
+        Some("installe-id") if args.len() == 3 => installe_id(&mut d, &e, &args[2]),
+        Some("icone") if args.len() == 3 => icone(&mut d, &e, &args[2]),
         _ => {
-            eprintln!("usage: bo-pkg installe <fichier|url> | retire <id> | liste | recupere");
+            eprintln!("usage: bo-pkg installe <fichier|url> | retire <id> | liste | recupere | actualise <idx> | catalogue [q] | fiche <id> | installe-id <id> | mises-a-jour | espace | icone <id>");
             2
         }
     };
@@ -216,4 +273,138 @@ fn main() {
 
 fn decrit(e: &Echec) -> String {
     format!("{e:?}").replace(' ', "_")
+}
+
+fn statut(s: Statut) -> &'static str {
+    match s {
+        Statut::NonInstalle => "non-installe",
+        Statut::Installe => "installe",
+        Statut::MiseAJourDisponible => "mise-a-jour",
+    }
+}
+
+/// Le catalogue retenu, reverifie (signature) a chaque lecture : un fichier
+/// modifie apres coup sur le disque n'est jamais cru.
+fn catalogue_retenu() -> Result<Catalogue, String> {
+    let octets = fs::read(dossier_etat("catalogue")).map_err(|_| "aucun_catalogue(bo-pkg_actualise)".to_string())?;
+    catalogue::ouvre(&octets, &cles()).map_err(|e| format!("catalogue_{e:?}"))
+}
+
+fn with_catalogue(d: &mut Disque, e: &Emplacements, f: impl FnOnce(&Catalogue, &bouchaud_pkg_core::etat::Etat) -> i32) -> i32 {
+    let c = match catalogue_retenu() {
+        Ok(c) => c,
+        Err(m) => return refus(m),
+    };
+    match inst::recupere(d, e).and_then(|_| inst::lit_etat(d, e)) {
+        Ok(etat) => f(&c, &etat),
+        Err(x) => refus(decrit(&x)),
+    }
+}
+
+fn actualise(source: &str) -> i32 {
+    let octets = match recupere_octets(source) {
+        Ok(o) => o,
+        Err(m) => return refus(m),
+    };
+    let nouveau = match catalogue::ouvre(&octets, &cles()) {
+        Ok(c) => c,
+        Err(e) => return refus(format!("catalogue_{e:?}")),
+    };
+    // La sequence ne recule jamais : un depot ne peut pas nous ramener a une liste plus ancienne.
+    if let Ok(c) = catalogue_retenu() {
+        if nouveau.sequence < c.sequence {
+            return refus(format!("catalogue_recule(sequence {} < {})", nouveau.sequence, c.sequence));
+        }
+    }
+    let _ = fs::create_dir_all(dossier_etat("."));
+    let ecrit = |chemin: &str, o: &[u8]| -> bool {
+        let tmp = format!("{chemin}.tmp");
+        fs::write(&tmp, o).and_then(|_| fs::rename(&tmp, chemin)).is_ok()
+    };
+    if !ecrit(&dossier_etat("catalogue"), &octets) || !ecrit(&dossier_etat("catalogue.source"), source.as_bytes()) {
+        return refus("ecriture_du_catalogue");
+    }
+    println!("BOUCHAUD_PKG_ACTUALISE sequence={} n={} signature=fiable", nouveau.sequence, nouveau.entrees.len());
+    0
+}
+
+/// URL d'une entree : absolue telle quelle, sinon relative au dossier de la source du catalogue.
+fn resout(url: &str) -> String {
+    if url.contains("://") || url.starts_with('/') {
+        return url.to_string();
+    }
+    let source = fs::read_to_string(dossier_etat("catalogue.source")).unwrap_or_default();
+    match source.rfind('/') {
+        Some(i) => format!("{}/{}", &source[..i], url),
+        None => url.to_string(),
+    }
+}
+
+fn progres(phase: &str, id: &str, pct: u32) {
+    println!("BOUCHAUD_PKG_PROGRES id={id} phase={phase} pct={pct}");
+}
+
+/// Telecharge, verifie l'empreinte annoncee par le catalogue, puis installe ;
+/// une dependance absente et presente au catalogue est installee d'abord.
+fn installe_id(d: &mut Disque, e: &Emplacements, id: &str) -> i32 {
+    let c = match catalogue_retenu() {
+        Ok(c) => c,
+        Err(m) => return refus(m),
+    };
+    let mut pile = vec![id.to_string()];
+    let mut tentatives = 0;
+    while let Some(courant) = pile.last().cloned() {
+        tentatives += 1;
+        if tentatives > 16 {
+            return refus("dependances_trop_profondes");
+        }
+        let Some(en) = c.get(&courant) else { return refus(format!("Inconnu({courant})")) };
+        progres("telechargement", &courant, 0);
+        let octets = match recupere_octets(&resout(&en.url)) {
+            Ok(o) => o,
+            Err(m) => return refus(m),
+        };
+        progres("telechargement", &courant, 100);
+        progres("verification", &courant, 0);
+        if octets.len() as u64 != en.octets || sha256(&octets) != en.sha256 {
+            return refus("empreinte_du_catalogue_differente");
+        }
+        progres("installation", &courant, 0);
+        match inst::installe(d, e, &octets, &cles()) {
+            Ok(p) => {
+                progres("installation", &courant, 100);
+                println!("BOUCHAUD_PKG_INSTALLE id={} version={} octets={} signature=fiable charge=valide", p.id, p.version_texte, octets.len());
+                pile.pop();
+            }
+            Err(Echec::Plan(bouchaud_pkg_core::depot::Erreur::Absent(dep))) if c.get(&dep).is_some() && !pile.contains(&dep) => {
+                pile.push(dep);
+            }
+            Err(x) => return refus(decrit(&x)),
+        }
+    }
+    0
+}
+
+fn icone(_d: &mut Disque, _e: &Emplacements, id: &str) -> i32 {
+    let c = match catalogue_retenu() {
+        Ok(c) => c,
+        Err(m) => return refus(m),
+    };
+    let Some((url, h)) = c.get(id).and_then(|e| e.icone.clone()) else { return refus("pas_d_icone") };
+    let octets = match recupere_octets(&resout(&url)) {
+        Ok(o) => o,
+        Err(m) => return refus(m),
+    };
+    if octets.len() as u64 > ICONE_OCTETS_MAX || sha256(&octets) != h {
+        return refus("icone_empreinte_differente");
+    }
+    let dossier = dossier_etat("icones");
+    let _ = fs::create_dir_all(&dossier);
+    let chemin = format!("{dossier}/{id}.png");
+    let tmp = format!("{chemin}.tmp");
+    if fs::write(&tmp, &octets).and_then(|_| fs::rename(&tmp, &chemin)).is_err() {
+        return refus("ecriture_de_l_icone");
+    }
+    println!("BOUCHAUD_PKG_ICONE id={id} octets={} chemin={chemin}", octets.len());
+    0
 }

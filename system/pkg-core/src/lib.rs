@@ -17,6 +17,7 @@
 #![no_std]
 extern crate alloc;
 
+pub mod catalogue;
 pub mod charge;
 pub mod depot;
 pub mod etat;

@@ -41,4 +41,31 @@ pkg retire demo | grep -q "BOUCHAUD_PKG_RETIRE ids=demo" || non "retire demo"
 pkg liste | grep -q "n=1" || non "liste apres retrait"
 pkg recupere | grep -q "REPRISE ok" || non "reprise"
 ok "desinstallation et reprise"
+
+# --- magasin : catalogue signe, fiche, installation par id, mises a jour, espace ---
+S=$T/depot; mkdir -p $S; cp $V/demo-1.0.bpkg $V/demo-2.0.bpkg $V/libx-1.5.bpkg $S/
+printf 'PNGDATA' > $S/demo.png
+python3 tools/paquets/fabrique-index.py --graine-test --sequence 5 -o $S/index.bidx \
+  --paquet $S/demo-2.0.bpkg demo-2.0.bpkg "Application de demonstration" $S/demo.png demo.png \
+  --paquet $S/libx-1.5.bpkg libx-1.5.bpkg "Bibliotheque partagee"
+pkg retire libx >/dev/null
+pkg catalogue | grep -q "AUCUN\|REFUS" || non "catalogue sans index"
+pkg actualise $S/index.bidx | grep -q "BOUCHAUD_PKG_ACTUALISE sequence=5 n=2 signature=fiable" || non "actualise"
+pkg catalogue dem | grep -q "^demo|Demo|2.0|13|non-installe|Application de demonstration$" || non "catalogue / recherche"
+pkg fiche demo | grep -q "statut=non-installe .*espace_requis=13 assez_de_place=1 icone=1" || non "fiche"
+pkg installe-id demo > $T/prog.txt
+grep -q "phase=telechargement pct=100" $T/prog.txt && grep -q "phase=verification" $T/prog.txt && grep -q "id=demo version=2.0" $T/prog.txt || non "installe-id"
+grep -q "BOUCHAUD_PKG_INSTALLE id=libx" $T/prog.txt || non "dependance du catalogue installee d'abord"
+pkg icone demo | grep -q "BOUCHAUD_PKG_ICONE id=demo octets=7" || non "icone"
+[ "$(cat $T/etat/icones/demo.png)" = PNGDATA ] || non "contenu de l'icone"
+pkg mises-a-jour | grep -q "BOUCHAUD_PKG_MAJ n=0" || non "maj a jour"
+pkg espace | grep -q "BOUCHAUD_PKG_ESPACE quota=50331648 utilise=.* libre=" || non "espace"
+# Catalogue plus ancien : refuse ; index altere : refuse ; fichier retenu altere : jamais cru.
+python3 tools/paquets/fabrique-index.py --graine-test --sequence 4 -o $S/vieux.bidx --paquet $S/libx-1.5.bpkg libx-1.5.bpkg "x"
+pkg actualise $S/vieux.bidx | grep -q "catalogue_recule" || non "retour de sequence accepte"
+python3 - "$T/etat/catalogue" <<'PY'
+import sys; p=sys.argv[1]; b=bytearray(open(p,'rb').read()); b[20]^=1; open(p,'wb').write(b)
+PY
+pkg catalogue | grep -q "SignatureNonFiable" || non "catalogue retenu altere cru"
+ok "magasin : catalogue signe, fiche, installation par id, icone, espace, sequence"
 echo "bo-pkg host : PASS"
