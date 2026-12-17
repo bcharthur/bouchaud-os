@@ -18,7 +18,7 @@ Bouchaud OS démarre sur x86_64 avec son propre noyau Rust, son ordonnanceur et 
 
 **État au 17 décembre 2026.** [Détail et niveaux de preuve](docs/current/STATUS_CURRENT.md) · [Ce qui manque](docs/current/KNOWN_LIMITATIONS.md) · [Feuille de route](docs/current/ROADMAP_CURRENT.md)
 
-**En qualification (17 décembre 2026).** Dix PR sont ouvertes, regroupées dans un candidat de livraison pour le Trigkey : précision des réveils jugée localement sous KVM (#436), fork concurrent (#437), magasins de frames par CPU et présentation GOP par lignes (#438), cache de pages fragmenté (#439), sonde AMD du scanout (#440) et correctif des cookies du navigateur (#441). Niveau de preuve atteint à ce jour : compilé et CI hébergée ; PHYSICAL (Trigkey) : `NOT_RUN`. Les gains de rapidité, fluidité et mémoire ne sont pas annoncés tant qu'ils ne sont pas mesurés sur la machine réelle.
+**En qualification (17 décembre 2026).** Plusieurs PR sont ouvertes, regroupées dans un candidat de livraison pour le Trigkey : socle self-hosting et ordonnancement équitable (#430), fork concurrent (#437), magasins de frames par CPU et présentation GOP par lignes (#438), cache de pages fragmenté (#439), sonde AMD du scanout (#440) et correctif des cookies du navigateur (#441). Niveau de preuve atteint à ce jour : compilé et CI hébergée ; PHYSICAL (Trigkey) : `NOT_RUN`. Les gains de rapidité, fluidité et mémoire ne sont pas annoncés tant qu'ils ne sont pas mesurés sur la machine réelle.
 
 ## À quoi ça ressemble
 
