@@ -895,6 +895,9 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
             // l'agent OTA en anneau 3 (lecture seule, regenere a chaque ouverture).
             "bouchaud/ota" => crate::kernel::update::ota::instantane(),
             "bouchaud/systeme" => crate::kernel::etat_systeme::texte(),
+            // BOUCHAUD_TACHES_FENETRES_V1 : les fenetres ouvertes, publiees
+            // par le gestionnaire de fenetres, pour le Gestionnaire de taches.
+            "bouchaud/fenetres" => crate::gui::fenetres_publiees::instantane(),
             "self/maps" | "self/smaps" => carte_memoire(),
             // BOUCHAUD_VFS_MONTAGES_V1 : servis VIVANTS. L'instantane RAMFS
             // ecrit au demarrage annoncait la memoire libre du boot.
@@ -954,7 +957,8 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
             "bouchaud" => alloc::vec![
                 Entree::fichier("memoire"), Entree::fichier("ota"), Entree::fichier("appels"),
                 Entree::fichier("journal"), Entree::fichier("journal_octets"),
-                Entree::fichier("systeme"),
+                Entree::fichier("systeme"), Entree::fichier("fenetres"),
+                Entree::fichier("metrics"),
             ],
             pid if !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()) => {
                 let pid = pid.parse::<u32>().ok()?;
@@ -1219,12 +1223,21 @@ fn proc_stat_global() -> Vec<u8> {
     // V16: l'agregation est faite a partir de points coherents PAR CPU.
     // La fonction raw proc_cpu_cumul() conserve tous ses diagnostics physiques.
     let c = crate::kernel::task::proc_cpu_publie();
-    format!(
+    let mut texte = format!(
         "cpu  {} 0 {} {} 0 0 0 0 0 0\n",
         proc_ticks(c.user_ns),
         proc_ticks(c.system_ns),
         proc_ticks(c.idle_ns),
-    ).into_bytes()
+    );
+    // Une ligne par coeur logique, au format de Linux : `cpuN user nice
+    // system idle ...`. Les points viennent de `proc_cpu_publie` ci-dessus.
+    for (coeur, user, system, idle) in crate::kernel::task::proc_cpu_par_coeur() {
+        texte.push_str(&format!(
+            "cpu{} {} 0 {} {} 0 0 0 0 0 0\n",
+            coeur, proc_ticks(user), proc_ticks(system), proc_ticks(idle),
+        ));
+    }
+    texte.into_bytes()
 }
 
 fn proc_stat_processus(pid: u32) -> Option<Vec<u8>> {

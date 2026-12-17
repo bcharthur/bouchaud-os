@@ -1,0 +1,63 @@
+//! La liste des fenetres ouvertes, publiee pour les applications ring 3.
+//!
+//! Le gestionnaire de fenetres est le seul a connaitre les fenetres. Le
+//! Gestionnaire de taches (ring 3) les lit dans `/proc/bouchaud/fenetres` :
+//! un instantane texte, refait au plus deux fois par seconde par le fil du
+//! bureau, relu tel quel a l'ouverture du fichier. Aucun verrou du bureau
+//! n'est tenu par le lecteur.
+//!
+//! Format, une ligne par fenetre, de bas en haut de la pile :
+//! `FENETRE id=<n> pid=<pid|-> etat=<ouverte|reduite> titre=<texte>`
+//! `pid=-` : fenetre integree au bureau (ring 0), sans processus propre.
+
+use crate::gui::window::Win;
+use crate::kernel::sync::SpinLock;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt::Write;
+
+const PERIODE_NS: u64 = 500_000_000;
+
+static INSTANTANE: SpinLock<Vec<u8>> = SpinLock::new(Vec::new());
+static DERNIERE_NS: SpinLock<u64> = SpinLock::new(0);
+
+/// Une ligne par fenetre. Le titre vient d'un client : retours a la ligne et
+/// tabulations deviennent des espaces, pour qu'il ne puisse pas forger une
+/// seconde ligne.
+fn formate<'a>(fenetres: impl Iterator<Item = (u64, Option<u32>, bool, &'a str)>) -> String {
+    let mut sortie = String::new();
+    for (id, pid, reduite, titre) in fenetres {
+        let _ = write!(sortie, "FENETRE id={id} pid=");
+        match pid {
+            Some(pid) => { let _ = write!(sortie, "{pid}"); }
+            None => sortie.push('-'),
+        }
+        let _ = write!(sortie, " etat={} titre=", if reduite { "reduite" } else { "ouverte" });
+        for c in titre.chars() {
+            sortie.push(if c.is_control() { ' ' } else { c });
+        }
+        sortie.push('\n');
+    }
+    sortie
+}
+
+/// Rafraichit l'instantane si le dernier a plus d'une demi-seconde.
+pub(crate) fn publie(wins: &[Win]) {
+    let maintenant = crate::kernel::timer::monotonic_ns();
+    {
+        let mut derniere = DERNIERE_NS.lock();
+        if maintenant.saturating_sub(*derniere) < PERIODE_NS {
+            return;
+        }
+        *derniere = maintenant;
+    }
+    let texte = formate(wins.iter().map(|w| {
+        (w.window.id.get(), w.app.client().map(|c| c.pid), w.min, w.window.title.as_str())
+    }));
+    *INSTANTANE.lock() = texte.into_bytes();
+}
+
+/// Le contenu de `/proc/bouchaud/fenetres`.
+pub(crate) fn instantane() -> Vec<u8> {
+    INSTANTANE.lock().clone()
+}
