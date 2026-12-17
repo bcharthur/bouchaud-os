@@ -62,7 +62,7 @@ icones = (ROOT / "src/gui/icones.rs").read_text(encoding="utf-8")
 for taille in ("18", "48", "56", "72"):
     if not (ROOT / f"src/assets/atelier/apps/services-{taille}.png").is_file():
         erreurs.append(f"assets: tuile Services {taille} px absente")
-if 'tuile!("services")' not in icones or "fn reduit" not in icones:
+if 'tuile!("services")' not in icones or "icone_image::rend" not in icones:
     erreurs.append("icones.rs: Services n'est plus une tuile rendue, ou plus de repli par reduction")
 # Icones de l'explorateur (BOUCHAUD_ATELIER_FICHIERS_V1) : elles etaient
 # dessinees au runtime avec une couverture sur-echantillonnee

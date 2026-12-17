@@ -21,7 +21,8 @@ pub fn list() {
             let mut content = String::new();
             content.push_str(&fs.nodes[i].content_str());
             let m = manifest::parse(&content);
-            crate::println!("  {:<16} exec={:<10} [{}]", m.name, m.exec, m.kind);
+            crate::println!("  {:<16} exec={:<10} [{}] {}{}", m.name, m.exec, m.kind, m.version,
+                if m.icon.is_empty() { "" } else { " (icone)" });
             found = true;
         }
     }
