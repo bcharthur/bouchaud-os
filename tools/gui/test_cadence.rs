@@ -118,3 +118,18 @@ fn frequence_configuree_bornee() {
     assert_eq!(hz_depuis_texte("BO_ATELIER_HZ=abc"), None);
     assert_eq!(hz_depuis_texte("AUTRE=60"), None);
 }
+
+#[test]
+fn periode_reglee_sur_l_ecran_mesure() {
+    // 59,951 Hz mesures : la grille garde son creneau, puis suit la mesure.
+    let mut c = Cadence::neuve(P60);
+    c.note_trame(1, true);
+    let p = periode_ns_mhz(59_951);
+    assert_eq!(p, 16_680_289);
+    c.regle_periode(p);
+    assert_eq!(c.echeance_ns(2), Some(1 + P60));
+    c.note_trame(1 + P60, true);
+    assert_eq!(c.echeance_ns(2 + P60), Some(1 + P60 + p));
+    c.regle_periode(0);
+    assert_eq!(c.periode_ns(), p, "une periode nulle est refusee");
+}

@@ -80,6 +80,14 @@ impl Cadence {
 
     pub const fn periode_ns(&self) -> u64 { self.periode_ns }
 
+    /// Change la periode (frequence d'ecran mesuree). La grille garde son
+    /// prochain creneau ; les suivants suivent la nouvelle periode.
+    pub fn regle_periode(&mut self, periode_ns: u64) {
+        if periode_ns != 0 {
+            self.periode_ns = periode_ns;
+        }
+    }
+
     pub const fn bilan(&self) -> Bilan { self.bilan }
 
     /// Une trame peut-elle partir a `t` ?

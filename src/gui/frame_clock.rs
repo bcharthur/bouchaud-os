@@ -150,12 +150,25 @@ pub fn note_cadence(periode_ns: u64, bilan: crate::gui::cadence::Bilan) {
     CADENCE_RETARD_MAX_NS.store(bilan.retard_max_ns, Ordering::Relaxed);
 }
 
+struct EcranHz(Option<u64>);
+
+impl core::fmt::Display for EcranHz {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.0 {
+            Some(mhz) => write!(f, "{}.{:03}", mhz / 1000, mhz % 1000),
+            None => f.write_str("inconnu"),
+        }
+    }
+}
+
 fn publie_cadence() {
     let periode = CADENCE_PERIODE_NS.load(Ordering::Relaxed);
     let mhz = if periode == 0 { 0 } else { 1_000_000_000_000 / periode };
     crate::serial_println!(
-        "[FRAME-CADENCE] cible_hz={}.{:03} trames_produites={} en_retard={} creneaux_manques={} retard_max_us={} source=compositor-grille",
+        "[FRAME-CADENCE] cible_hz={}.{:03} ecran_hz={} trames_produites={} en_retard={} creneaux_manques={} retard_max_us={} source=compositor-grille",
         mhz / 1000, mhz % 1000,
+        // BOUCHAUD_DCN_CADENCE_V1 : mesuree sur l'OTG AMD, sinon inconnue.
+        EcranHz(crate::drivers::dcn_cadence::frequence_mhz_mesuree()),
         CADENCE_TRAMES.load(Ordering::Relaxed),
         CADENCE_EN_RETARD.load(Ordering::Relaxed),
         CADENCE_MANQUES.load(Ordering::Relaxed),

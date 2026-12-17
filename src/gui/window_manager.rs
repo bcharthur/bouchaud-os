@@ -759,7 +759,7 @@ fn boucle() {
 
     let mut quit = false;
     // BOUCHAUD_ATELIER_CADENCE_PHASE_V1 : grille de creneaux en nanosecondes.
-    let (mut cadence, source_cadence) = {
+    let (mut cadence, mut source_cadence) = {
         let reglee = crate::shell::exported().iter()
             .find_map(|e| crate::gui::cadence::hz_depuis_texte(e));
         let mhz = reglee.map(|hz| hz as u64 * 1000).unwrap_or(politique::FREQUENCE_TRAME_MHZ);
@@ -771,6 +771,11 @@ fn boucle() {
         cadence.periode_ns(), source_cadence,
     );
     crate::gui::frame_clock::note_cadence(cadence.periode_ns(), cadence.bilan());
+    // BOUCHAUD_DCN_CADENCE_V1 : sans reglage explicite, premier repere de la
+    // frequence reelle de l'ecran (AMD DCN 2.1, lecture seule ; rien ailleurs).
+    if source_cadence == "defaut" {
+        crate::drivers::dcn_cadence::amorce();
+    }
     // Du travail attendait le creneau : un retard sera un vrai retard.
     let mut trame_differee = false;
     // Tout est sale au premier tour : il n'y a encore rien a l'ecran.
@@ -2177,6 +2182,23 @@ fn boucle() {
             crate::drivers::xhci_active::hid_polling(),
             crate::drivers::xhci_active::surveille_branchements(),
         ).map(|date| date.saturating_mul(1_000_000));
+        // BOUCHAUD_DCN_CADENCE_V1 : second repere, une fois, au repos (jamais
+        // pendant une trame due) : la cadence prend la frequence de l'ecran.
+        if !sale && source_cadence == "defaut" {
+            if let Some(mhz) = crate::drivers::dcn_cadence::mesure_si_prete(maintenant_ns) {
+                let (min, max) = (crate::gui::cadence::HZ_MIN as u64 * 1000,
+                    crate::gui::cadence::HZ_MAX as u64 * 1000);
+                if (min..=max).contains(&mhz) {
+                    cadence.regle_periode(crate::gui::cadence::periode_ns_mhz(mhz));
+                    source_cadence = "dcn-otg";
+                    crate::gui::frame_clock::note_cadence(cadence.periode_ns(), cadence.bilan());
+                    crate::serial_println!(
+                        "BOUCHAUD_ATELIER_CADENCE_PHASE_V1 periode_ns={} source={} ecran_hz={}.{:03}",
+                        cadence.periode_ns(), source_cadence, mhz / 1000, mhz % 1000,
+                    );
+                }
+            }
+        }
         // Une trame due (degat en attente ou animation) se reveille sur son
         // creneau exact ; due maintenant : reboucler.
         let trame_ns = (sale || crate::gui::atelier::effets::actif())
