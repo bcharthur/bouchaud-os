@@ -248,6 +248,7 @@ jobs:
             # ECHEC n'est jamais rejoue (BANC_TENTATIVES, run 40595084969).
             BANC_TENTATIVES=3 BO_SMP=$smp BO_QEMU_KVM=1 tools/ci/run_reveil_coeur_muet.sh boot-livree.bin 3000 || r=1
             cp reveil-coeur-muet.log production-reveil-kvm-smp$smp-$i.log
+            sed -E 's/\x1b\[[0-9;]*m//g' reveil-coeur-muet.log | tr -d '\r' | grep -aoE 'SERIE_DORMEUR_EPINGLE_APRES .*|epingle_tours_apres=[0-9]+' | sed "s/^/DIAG smp=$smp i=$i /" || true
             for e in reveil-coeur-muet-t*.log; do [ -f "$e" ] && mv "$e" "production-reveil-kvm-smp$smp-$i-${e#reveil-coeur-muet-}"; done
           done; done
           exit $r
