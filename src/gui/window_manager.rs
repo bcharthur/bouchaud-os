@@ -751,6 +751,8 @@ fn boucle() {
     // effets (voir `effets::fil_ok`).
     crate::gui::atelier::effets::adopte_fil();
     let mut prev_left = false;
+    // BOUCHAUD_CLIC_PERDU_V1 : fronts montants deja vus (`mouse::appuis_gauche`).
+    let mut appuis_vus = mouse::appuis_gauche();
     // Bouton DROIT : menu contextuel des applications natives (Fichiers).
     let mut prev_droit = false;
     let mut drag: Option<Drag> = None;
@@ -1131,6 +1133,14 @@ fn boucle() {
         let (mut mxu, mut myu) = mouse::pos();
         let wheel = mouse::take_wheel();
         let mut left = mouse::left_down();
+        // BOUCHAUD_CLIC_PERDU_V1 : un clic entier tombe entre deux tours (trame
+        // longue) ; il est rejoue ici pour un tour, relache au tour suivant.
+        let appuis = mouse::appuis_gauche();
+        let appui_rejoue = politique::appui_a_rejouer(appuis, appuis_vus, left, prev_left);
+        if appui_rejoue || (left && !prev_left) {
+            appuis_vus = appuis;
+        }
+        left |= appui_rejoue;
         // BOUCHAUD_RENDU_VERIF_V1 : le banc de composition conduit le pointeur.
         if let Some((x, y, appui)) = banc_rendu.as_mut().and_then(|b| b.etape(&wins)) {
             (mxu, myu, left) = (x, y, appui);
@@ -1186,7 +1196,7 @@ fn boucle() {
         // l'appui et le relachement, aucun message ne portait le relachement, et
         // le clic suivant n'avait plus de front montant a montrer. Un seul clic
         // fonctionnait, puis plus aucun.
-        let boutons = crate::drivers::mouse::buttons() as u32;
+        let boutons = crate::drivers::mouse::buttons() as u32 | appui_rejoue as u32;
         if (mxu, myu) != derniere_souris || boutons != derniers_boutons {
             if centre_ouvert {
                 crate::gui::visuels_centre::pointeur(mxu as i32, myu as i32, boutons);
@@ -2294,6 +2304,11 @@ fn boucle() {
         // doit suivre le curseur ». Ce serait une attente active : sans paquet
         // PS/2, le curseur n'a pas bouge, et il n'y a donc rien a suivre. Le
         // moindre mouvement produit un paquet, donc un signal, donc un reveil.
+        // BOUCHAUD_CLIC_PERDU_V1 : un appui rejoue se relache au tour suivant,
+        // tout de suite, sans attendre un autre evenement.
+        if appui_rejoue {
+            continue;
+        }
         match politique::avec_scrutation_usb(
             politique::prochaine_echeance(&etat), maintenant,
             crate::drivers::xhci_active::fil_hid_actif(),
