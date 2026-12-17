@@ -867,6 +867,11 @@ fn boucle() {
 
     while !quit {
         tours = tours.saturating_add(1);
+        // BOUCHAUD_PAQUETS_V1 : la Bibliotheque demande de lancer une application installee.
+        if let Some((id, nom, exec)) = crate::gui::bibliotheque::prend_demande() {
+            crate::serial_println!("BOUCHAUD_PKG_LANCE id={} exec={}", id, exec);
+            lance_application_zone(&mut wins, home, &mut degats, &exec, &nom, (700, 480));
+        }
         // Le bureau est peint depuis deux tours : la persistance peut etre
         // tentee. Dans SON PROPRE FIL -- ce qui suit ne doit rien attendre du
         // disque, et une faute dans le chemin de stockage ne doit pas emporter

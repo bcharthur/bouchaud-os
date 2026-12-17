@@ -28,6 +28,14 @@ python3 - "$OUT/demo.bpkg" "$OUT/altere.bpkg" <<'PY'
 import sys; b=bytearray(open(sys.argv[1],'rb').read()); b[-1]^=1; open(sys.argv[2],'wb').write(b)
 PY
 python3 "$FAB" --graine-test --publique > "$OUT/paquets.cles"
+# Le catalogue signe du depot de banc (les URL sont relatives a la source).
+printf 'PNGDATA' > "$OUT/icone.png"
+python3 tools/paquets/fabrique-index.py --graine-test --sequence 1 -o "$OUT/depot.bidx" \
+  --paquet "$OUT/demo.bpkg" demo.bpkg "Application de demonstration" "$OUT/icone.png" icone.png
+# La Bibliotheque (client GUI ring 3) doit se construire comme dans l'image.
+musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$OUT/bibliotheque-gui" \
+  userland/apps/bibliotheque/bibliotheque-gui.c
+[ "$(readelf -lW "$OUT/bibliotheque-gui" | grep -c INTERP || true)" = 0 ] || { echo "PAQUETS_FAIL bibliotheque dynamique" >&2; exit 1; }
 
 img() { # img NOM AUTORUN...
   local nom=$1; shift
@@ -35,18 +43,24 @@ img() { # img NOM AUTORUN...
   for l in "$@"; do args+=(--autorun "$l"); done
   python3 tools/native/make_native_image.py --image "$OUT/$nom.img" \
     --bin bo-pkg="$OUT/bo-pkg" --bin demo.bpkg="$OUT/demo.bpkg" --bin altere.bpkg="$OUT/altere.bpkg" \
-    --bin paquets.cles="$OUT/paquets.cles" "${args[@]}" >/dev/null
+    --bin paquets.cles="$OUT/paquets.cles" --bin depot.bidx="$OUT/depot.bidx" --bin icone.png="$OUT/icone.png" "${args[@]}" >/dev/null
 }
 A1=(
   "echo PAQUETS_BOOT1"
   "/bin/bo-pkg installe /bin/altere.bpkg"
-  "/bin/bo-pkg installe /bin/demo.bpkg"
+  "/bin/bo-pkg actualise /bin/depot.bidx"
+  "/bin/bo-pkg catalogue demo"
+  "/bin/bo-pkg fiche paquet-demo"
+  "/bin/bo-pkg installe-id paquet-demo"
+  "/bin/bo-pkg icone paquet-demo"
   "/bin/bo-pkg liste"
+  "/bin/bo-pkg espace"
   "/persist/apps/paquet-demo/bin/paquet-demo"
   "echo PAQUETS_FIN1"
 )
 A2=(
   "echo PAQUETS_BOOT2"
+  "/bin/bo-pkg catalogue"
   "/bin/bo-pkg liste"
   "/persist/apps/paquet-demo/bin/paquet-demo"
   "/bin/bo-pkg retire paquet-demo"
@@ -102,7 +116,14 @@ need() {
   grep -aEq "$2" "$1.propre" || { echo "PAQUETS_FAIL manque($1): $2" >&2; ok=0; }
 }
 need "$OUT/boot1.log" 'BOUCHAUD_PKG_REFUS raison=Paquet\(SignatureNonFiable\)|BOUCHAUD_PKG_REFUS raison=Paquet\(ChargeEmpreinte\)'
+need "$OUT/boot1.log" 'BOUCHAUD_PKG_ACTUALISE sequence=1 n=1 signature=fiable'
+need "$OUT/boot1.log" '^paquet-demo\|Paquet de demonstration\|1.0\|.*\|non-installe\|Application de demonstration'
+need "$OUT/boot1.log" 'BOUCHAUD_PKG_FICHE id=paquet-demo .*statut=non-installe .*assez_de_place=1 icone=1'
+need "$OUT/boot1.log" 'BOUCHAUD_PKG_PROGRES id=paquet-demo phase=verification'
 need "$OUT/boot1.log" 'BOUCHAUD_PKG_INSTALLE id=paquet-demo version=1.0 .*signature=fiable charge=valide'
+need "$OUT/boot1.log" 'BOUCHAUD_PKG_ICONE id=paquet-demo octets=7'
+need "$OUT/boot1.log" 'BOUCHAUD_PKG_ESPACE quota=50331648 utilise=[1-9]'
+need "$OUT/boot2.log" 'BOUCHAUD_PKG_CATALOGUE sequence=1 n=1'
 need "$OUT/boot1.log" 'BOUCHAUD_PKG_LISTE n=1'
 need "$OUT/boot1.log" '^PAQUET_DEMO_OK'
 need "$OUT/boot2.log" '^paquet-demo\|1.0\|.*\|1\|/persist/apps/paquet-demo/bin/paquet-demo'

@@ -16,6 +16,7 @@ use alloc::vec::Vec;
 use bouchaud_pkg_core::etat::Etat;
 use bouchaud_pkg_core::manifeste;
 
+pub const CHEMIN_BIBLIOTHEQUE: &str = "/bin/bibliotheque-gui";
 const RACINE: &str = "/persist/apps";
 const ETAT: &str = "/persist/.bouchaud/paquets";
 /// Une icone plus grosse n'est pas decodee a chaque ouverture du lanceur.
@@ -47,6 +48,13 @@ fn lit(chemin: &str) -> Option<Vec<u8>> {
 /// Relit l'etat et les manifestes ; appelee a l'ouverture du lanceur.
 pub fn rafraichit() {
     let mut v: Vec<Installee> = Vec::new();
+    // La Bibliotheque elle-meme (application du systeme, si l'image la porte),
+    // en tete : c'est par elle qu'on installe les autres. Sans icone tant que
+    // l'identite visuelle definitive n'est pas livree.
+    if crate::fs::ramfs::fs().resolve(CHEMIN_BIBLIOTHEQUE, 0).is_some() {
+        v.push(Installee { id: String::from("bibliotheque"), nom: String::from("Bibliotheque"),
+            exec: String::from(CHEMIN_BIBLIOTHEQUE), icone: None });
+    }
     if let Some(etat) = lit(ETAT).and_then(|b| core::str::from_utf8(&b).ok().and_then(Etat::analyse)) {
         for i in etat.tous() {
             if v.len() >= MAX {
@@ -63,4 +71,23 @@ pub fn rafraichit() {
         }
     }
     unsafe { *core::ptr::addr_of_mut!(LISTE) = v };
+}
+
+static mut DEMANDE: Option<String> = None;
+
+/// Enregistre une demande de lancement (identifiant bien forme seulement).
+pub fn demande(id: &str) {
+    if bouchaud_pkg_core::manifeste::id_valide(id) {
+        // SAFETY : fil unique du gestionnaire de fenetres (le client est pompe par lui).
+        unsafe { *core::ptr::addr_of_mut!(DEMANDE) = Some(String::from(id)) };
+    }
+}
+
+/// Le lancement demande, resolu contre l'etat persistant ACTUEL : un
+/// identifiant que `bo-pkg` ne declare pas installe ne lance rien.
+pub fn prend_demande() -> Option<(String, String, String)> {
+    // SAFETY : voir `demande`.
+    let id = unsafe { (*core::ptr::addr_of_mut!(DEMANDE)).take()? };
+    rafraichit();
+    liste().iter().find(|a| a.id == id).map(|a| (a.id.clone(), a.nom.clone(), a.exec.clone()))
 }

@@ -70,6 +70,9 @@ cp "$TRAVAIL/composited/composited-slice" "$SORTIE/bin/composited"
 
 # --- Calculatrice (application ring 3, BOUCHAUD_CALCULATRICE_RING3_V1) -----------
 # Le bureau noyau ne dessine plus de calculatrice : il lance celle-ci.
+# BOUCHAUD_PAQUETS_V1 : la Bibliotheque d'applications (client GUI ring 3).
+musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/bibliotheque-gui" \
+  userland/apps/bibliotheque/bibliotheque-gui.c
 musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/calculatrice-gui" \
   userland/apps/calculatrice/calculatrice-gui.c
 # BOUCHAUD_NOTES_RING3_V1 : Bouchaud Notes est elle aussi une application ring 3.
