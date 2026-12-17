@@ -1280,9 +1280,31 @@ fn sys_futex(args: [u64; 6]) -> i64 {
         }
         FUTEX_WAKE | FUTEX_WAKE_BITSET => task::futex_wake(uaddr, expected) as i64,
         FUTEX_REQUEUE | FUTEX_CMP_REQUEUE => {
-            // Sans file d'attente par adresse cible, on se contente de reveiller :
-            // correct fonctionnellement, juste moins efficace.
-            task::futex_wake(uaddr, expected) as i64
+            // BOUCHAUD_FUTEX_REQUEUE_REVEILLE_V1
+            //
+            // `futex(uaddr, REQUEUE, nr_wake, nr_requeue, uaddr2[, val3])` :
+            // `nr_requeue` arrive dans l'emplacement du delai (args[3]).
+            // L'ancien code ne reveillait que `nr_wake` fils et n'en DEPLACAIT
+            // aucun. Or musl (`pthread_cond_*`, `unlock_requeue`) appelle
+            // `REQUEUE` avec nr_wake = 0, nr_requeue = 1 : le waiter suivant,
+            // endormi SANS delai sur sa barriere, n'etait plus jamais reveille
+            // -- reveil perdu definitif du deuxieme waiter d'un broadcast, selon
+            // une course (intermittent).
+            //
+            // Sans file par adresse cible, « deplacer » devient « reveiller
+            // maintenant » : un reveil anticipe est admis par le contrat futex
+            // (chaque attente revérifie son mot ; musl reprend `lock()` sur la
+            // barriere deja rendue, puis le mutex). Correct, au prix d'un
+            // troupeau borne par `nr_requeue`.
+            if operation == FUTEX_CMP_REQUEUE {
+                match crate::kernel::sync::wait_word_value(uaddr) {
+                    None => return -errno::EFAULT,
+                    Some(valeur) if valeur != args[5] as u32 => return -errno::EAGAIN,
+                    Some(_) => {}
+                }
+            }
+            let nr_requeue = (args[3] as u32).min(i32::MAX as u32);
+            task::futex_wake(uaddr, expected.min(i32::MAX as u32).saturating_add(nr_requeue)) as i64
         }
         _ => -errno::ENOSYS,
     }
