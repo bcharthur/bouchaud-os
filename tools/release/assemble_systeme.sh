@@ -61,6 +61,8 @@ if [ -n "${BOUCHAUD_CA_BANC_DEV:-}" ]; then
   echo "SYSTEME_REFUS BOUCHAUD_CA_BANC_DEV pose : un systeme livre ne porte aucune CA de banc" >&2; exit 2
 fi
 tools/release/build_bo_ota.sh "$SORTIE/bin/bo-ota" >/dev/null
+# BOUCHAUD_PAQUETS_V1 : le gestionnaire de paquets (sans la feature `banc`).
+tools/release/build_bo_pkg.sh "$SORTIE/bin/bo-pkg" >/dev/null
 
 # --- compositeur ring 3 ---------------------------------------------------------
 (cd userland/services/composited && OUT="$TRAVAIL/composited" bash ./build.sh >/dev/null)
@@ -68,6 +70,9 @@ cp "$TRAVAIL/composited/composited-slice" "$SORTIE/bin/composited"
 
 # --- Calculatrice (application ring 3, BOUCHAUD_CALCULATRICE_RING3_V1) -----------
 # Le bureau noyau ne dessine plus de calculatrice : il lance celle-ci.
+# BOUCHAUD_PAQUETS_V1 : la Bibliotheque d'applications (client GUI ring 3).
+musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/bibliotheque-gui" \
+  userland/apps/bibliotheque/bibliotheque-gui.c
 musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/calculatrice-gui" \
   userland/apps/calculatrice/calculatrice-gui.c
 # BOUCHAUD_NOTES_RING3_V1 : Bouchaud Notes est elle aussi une application ring 3.
@@ -179,6 +184,10 @@ chmod 755 "$SORTIE/bin/"* "$SORTIE/doom"
 # --- identite et OTA -----------------------------------------------------------------
 printf 'version=%s\ncommit=%s\nsequence=%s\ncanal=%s\nmateriel=x86_64-uefi\n' \
   "$VERSION" "$COMMIT" "$SEQUENCE" "$CANAL" > "$SORTIE/etc/bouchaud/version"
+# BOUCHAUD_PAQUETS_V1 : cles de confiance de la bibliotheque (une cle publique
+# Ed25519 par ligne, 64 hex). Aucune cle livree par defaut : tant qu'un depot
+# n'est pas provisionne, tout paquet est refuse.
+printf '# cles publiques de depot (Ed25519, 64 hex par ligne)\n' > "$SORTIE/etc/bouchaud/paquets.cles"
 cat > "$SORTIE/etc/bouchaud/ota.conf" <<EOF
 # BOUCHAUD_OTA_V1 -- agent de mise a jour (/bin/bo-ota, anneau 3 ; le noyau
 # garde l'autorite et le redemarrage : src/kernel/update/ota.rs).

@@ -88,6 +88,7 @@ Tout est en petit-boutiste explicite. En-tete de 16 octets devant chaque charge 
 | `Close` | 5 | `fenetre:u32` |
 | `FrameReady` | 6 | `fenetre:u32`, `tampon:u32`, `Rect` |
 | `PressePapiersEcrit` | 7 | les octets du nouveau contenu |
+| `LanceApplication` | 8 | identifiant d'un paquet installe ; accepte du seul client `/bin/bibliotheque-gui` ayant le foyer |
 
 ### Gestionnaire de fenetres -> client
 

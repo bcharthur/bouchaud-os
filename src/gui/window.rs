@@ -389,6 +389,12 @@ pub(crate) fn applications() -> usize {
     MENU.iter().position(|(libelle, _)| *libelle == "Quitter").unwrap_or(MENU.len())
 }
 
+/// Cases du lanceur : les applications du systeme, puis celles que la
+/// bibliotheque a installees (`gui::bibliotheque`).
+pub(crate) fn cases_lanceur() -> usize {
+    applications() + crate::gui::bibliotheque::liste().len()
+}
+
 /// Le menu, dans le systeme de coordonnees du compositeur.
 pub(crate) fn menu_proto() -> crate::gui::protocole::Rect {
     let r = menu_rect();
@@ -419,7 +425,7 @@ pub(crate) fn ligne_menu_survolee(mx: i32, my: i32) -> Option<usize> {
             crate::gui::framebuffer::width() as i32, height() as i32, n, mx, my);
     }
     if lanceur() {
-        return crate::gui::atelier::lanceur::case_sous(zone_lanceur(), applications(), mx, my);
+        return crate::gui::atelier::lanceur::case_sous(zone_lanceur(), cases_lanceur(), mx, my);
     }
     crate::gui::disposition::ligne_menu_survolee(menu_proto(), mx, my)
 }
@@ -436,7 +442,7 @@ pub(crate) fn rect_ligne_menu(index: usize) -> crate::gui::protocole::Rect {
         return crate::gui::protocole::Rect::neuf(c.x, c.y, c.w as u32, c.h as u32);
     }
     if lanceur() {
-        let c = crate::gui::atelier::lanceur::cellule(zone_lanceur(), applications(), index);
+        let c = crate::gui::atelier::lanceur::cellule(zone_lanceur(), cases_lanceur(), index);
         return crate::gui::protocole::Rect::neuf(c.x, c.y, c.w as u32, c.h as u32);
     }
     crate::gui::disposition::rect_ligne_menu(menu_proto(), index)

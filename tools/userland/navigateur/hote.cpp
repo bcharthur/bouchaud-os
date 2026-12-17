@@ -293,6 +293,7 @@ enum Genre : uint16_t {
     // un numero absent d'un cote est exactement ce que
     // `tools/verifie-protocole-gui.py` existe pour attraper.
     PressePapiersEcrit = 7,
+    LanceApplication = 8,
     Surface = 0x100,
     Configure = 0x101,
     Focus = 0x102,

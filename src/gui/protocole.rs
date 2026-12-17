@@ -60,6 +60,12 @@ pub enum Genre {
     /// l'utilisateur copie --, ici il n'y a pas de chemin de lecture a garder,
     /// puisqu'il n'y en a pas. Voir `gui::presse_papiers`.
     PressePapiersEcrit = 7,
+    /// BOUCHAUD_PAQUETS_V1 : la Bibliotheque demande au bureau de lancer une
+    /// application INSTALLEE. Charge : l'identifiant du paquet (ASCII). Le
+    /// bureau n'obeit qu'au client `/bin/bibliotheque-gui`, qui a le foyer, et
+    /// seulement pour un identifiant que l'etat persistant de `bo-pkg` declare
+    /// installe : ce n'est pas un moyen de lancer un chemin quelconque.
+    LanceApplication = 8,
     // --- gestionnaire de fenetres -> client ---
     Surface = 0x100,
     Configure = 0x101,
@@ -95,6 +101,7 @@ impl Genre {
             5 => Genre::Close,
             6 => Genre::FrameReady,
             7 => Genre::PressePapiersEcrit,
+            8 => Genre::LanceApplication,
             0x100 => Genre::Surface,
             0x101 => Genre::Configure,
             0x102 => Genre::Focus,

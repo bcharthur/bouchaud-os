@@ -877,6 +877,17 @@ impl Client {
                 self.jauge.note_trame(crate::kernel::timer::monotonic_ms());
                 true
             }
+            Genre::LanceApplication => {
+                if self.a_le_focus && self.image == crate::gui::bibliotheque::CHEMIN_BIBLIOTHEQUE {
+                    if let Ok(id) = core::str::from_utf8(charge) {
+                        crate::gui::bibliotheque::demande(id);
+                    }
+                } else {
+                    crate::kernel::dmesg::log_fmt(format_args!(
+                        "gui: demande de lancement refusee au client pid={} ({})", self.pid, self.image));
+                }
+                false
+            }
             Genre::PressePapiersEcrit => {
                 // Seul le client qui a le FOYER peut ecrire. Un client
                 // d'arriere-plan qui le pourrait remplacerait silencieusement
