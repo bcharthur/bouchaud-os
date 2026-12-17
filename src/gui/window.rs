@@ -46,6 +46,18 @@ const _: () = {
     assert!(crate::gui::atelier::dock::OMBRE as u32 == crate::gui::disposition::DEBORD_OMBRE);
     assert!(MENU_ITEM_H == crate::gui::disposition::HAUTEUR_LIGNE_MENU);
     assert!(MENU_HEADER_H == crate::gui::disposition::ENTETE_MENU);
+    // Deux entrees du menu ne partagent jamais un `kind` : la seconde ouvrirait
+    // l'application de la premiere (KIND_TACHES et KIND_LOGICIELS valaient 12,
+    // chacun unique dans sa branche).
+    let mut i = 0;
+    while i < MENU.len() {
+        let mut j = i + 1;
+        while j < MENU.len() {
+            assert!(MENU[i].1 != MENU[j].1);
+            j += 1;
+        }
+        i += 1;
+    }
     // Le debord d'ombre pilote DEUX choses qui doivent coincider : ce que
     // `paint_window_shape` peint (SHADOW_EXTENT anneaux) et ce que
     // `disposition::empreinte_fenetre_peinte` declare occupe. Quand elles ont
@@ -170,7 +182,7 @@ pub(crate) const KIND_DOOM: usize = 11;
 pub(crate) const KIND_MONITEUR: usize = 3;
 /// Le Gestionnaire de taches : application ring 3 (`/bin/taches-gui`),
 /// distincte du Moniteur systeme. Lancee par `ouvre_app_integree`.
-pub(crate) const KIND_TACHES: usize = 12;
+pub(crate) const KIND_TACHES: usize = 13;
 pub(crate) const KIND_CALCULATRICE: usize = 4;
 
 pub(crate) enum App {

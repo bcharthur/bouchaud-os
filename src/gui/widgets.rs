@@ -1753,10 +1753,19 @@ fn draw_lanceur(mx: i32, my: i32) {
             }
             nom
         } else {
-            // L'icone officielle du paquet (`Installee::icone`) est posee par
-            // `icones::dessine_externe` (PR des icones PNG) ; sans elle, la case
-            // reste sans image : jamais d'icone inventee pour une application tierce.
-            &installees[i - integrees].nom
+            // L'icone officielle du paquet. Sans elle, la case d'une application
+            // tierce reste sans image : jamais d'icone inventee. La Bibliotheque,
+            // application du systeme, prend en attendant celle de Logiciels.
+            let app = &installees[i - integrees];
+            let (px, py) = (x.max(0) as usize, (c.y + 8).max(0) as usize);
+            if let Some(png) = &app.icone {
+                crate::gui::icones::dessine_externe(png, px, py, cote as usize);
+            } else if app.exec == crate::gui::bibliotheque::CHEMIN_BIBLIOTHEQUE {
+                if let Some(icone) = crate::gui::icones::pour_kind(window::KIND_LOGICIELS) {
+                    crate::gui::icones::dessine(icone, px, py, cote as usize);
+                }
+            }
+            &app.nom
         };
         let w = fb::text_width(nom, 14.0, false) as i32;
         fb::draw_text_prop((c.x + (c.w - w) / 2).max(0) as usize, (c.y + cote + 20) as usize,
