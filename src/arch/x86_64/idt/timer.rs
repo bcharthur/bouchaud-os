@@ -108,6 +108,8 @@ extern "x86-interrupt" fn timer_interrupt_handler(stack: InterruptStackFrame) {
         return;
     }
 
+    // BOUCHAUD_FREQUENCE_EFFECTIVE_V1 : APERF/MPERF du coeur, une fois par seconde.
+    crate::arch::x86_64::frequence::echantillonne(blackbox_cpu, entree_tsc);
     crate::kernel::task::note_rip_timer(
         stack.instruction_pointer.as_u64(),
         interrupted_user,

@@ -244,5 +244,8 @@ pub(crate) fn publish_serial() {
         for line in records(sample, false).lines() {
             crate::serial_println!("{}", line);
         }
+        if let Some(ligne) = crate::arch::x86_64::frequence::ligne() {
+            crate::serial_println!("{}", ligne);
+        }
     }
 }
