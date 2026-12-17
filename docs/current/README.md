@@ -6,6 +6,7 @@
 |---|---|
 | Qu’est-ce qui marche ou non ? | [État courant](STATUS_CURRENT.md), [limites](KNOWN_LIMITATIONS.md), [feuille de route](ROADMAP_CURRENT.md) |
 | Comment contribuer ? | [Branches et pull requests](../../CONTRIBUTING.md) |
+| Comment fonctionne chaque couche (OSI, pilotes, services, entrées et sorties) ? | [Fonctionnement](FONCTIONNEMENT.md) |
 | Comment démarrer et suivre le code ? | [Construire et démarrer](../../README.md#construire-et-démarrer), [architecture](ARCHITECTURE_CURRENT.md), [concordance](CODE_DOC_CONCORDANCE.md) |
 | Qu’a-t-on réellement mesuré ? | [Performances](PERF_LADYBIRD.md), [campagnes Trigkey](TRIGKEY_CAMPAIGN.md), [CI et preuves](CI_AND_PROOFS.md) |
 | Où reprendre le travail ? | [Passation Claude et Codex](../../BOUCHAUD_AI_CONTEXT.md), [Fabric](FABRIC_STATUS.md), [limites](KNOWN_LIMITATIONS.md), [jalons](ROADMAP_CURRENT.md) |
