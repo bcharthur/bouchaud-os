@@ -1,19 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#68b6ff"/><stop offset="1" stop-color="#2c78f2"/>
+  <!-- Bouchaud OS, dessin original. Fabrique par tools/assets/icones.py. -->
+  <defs><linearGradient id="blanc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbf9f7"/><stop offset="1" stop-color="#ced6e5"/></linearGradient><linearGradient id="creme" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fdf7ee"/><stop offset="1" stop-color="#eaddcc"/></linearGradient><linearGradient id="ardoise" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#474d5a"/><stop offset="1" stop-color="#1f242e"/></linearGradient><linearGradient id="touche" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5d6675"/><stop offset="1" stop-color="#434a57"/></linearGradient><linearGradient id="encre" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#525967"/><stop offset="1" stop-color="#353b47"/></linearGradient><linearGradient id="bleu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b9fea"/><stop offset="1" stop-color="#1b59b4"/></linearGradient><linearGradient id="bleuvif" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4b95f0"/><stop offset="1" stop-color="#1f62d0"/></linearGradient><linearGradient id="bleuclair" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8fd2ff"/><stop offset="1" stop-color="#3f8fe6"/></linearGradient><linearGradient id="bleunuit" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f568f"/><stop offset="1" stop-color="#14294f"/></linearGradient><linearGradient id="marine" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a64b0"/><stop offset="1" stop-color="#12376f"/></linearGradient><linearGradient id="ambre" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffc24a"/><stop offset="1" stop-color="#e8930f"/></linearGradient><linearGradient id="foret" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c5f66"/><stop offset="1" stop-color="#0f3b44"/></linearGradient><linearGradient id="vert" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#62c79a"/><stop offset="1" stop-color="#117063"/></linearGradient><linearGradient id="brique" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9c4148"/><stop offset="1" stop-color="#5c2028"/></linearGradient><linearGradient id="papier" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#dfe5ef"/></linearGradient>
+    <linearGradient id="arete" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".75"/><stop offset=".3" stop-color="#fff" stop-opacity=".12"/>
+      <stop offset=".75" stop-color="#0b1222" stop-opacity=".04"/><stop offset="1" stop-color="#0b1222" stop-opacity=".30"/>
     </linearGradient>
-    <linearGradient id="h" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.30"/>
-      <stop offset="0.55" stop-color="#ffffff" stop-opacity="0"/>
-    </linearGradient>
-  </defs>
-  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#g)"/>
-  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#h)"/>
-  <rect x="8.75" y="8.75" width="238.5" height="238.5" rx="55.25" fill="none"
-        stroke="#1d2130" stroke-opacity="0.10" stroke-width="1.5"/>
-  <g transform="translate(64 64) scale(5.3333)" fill="none" stroke="#ffffff"
-     stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
-  </g>
+    <filter id="portee" x="-20%" y="-20%" width="140%" height="150%"><feGaussianBlur stdDeviation="4"/></filter>
+    <filter id="relief" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#0b1222" flood-opacity=".30"/></filter>
+    <clipPath id="tuile"><rect x="12" y="8" width="232" height="232" rx="58"/></clipPath></defs>
+  <rect x="15" y="15" width="226" height="229" rx="58" fill="#0b1222" opacity=".34" filter="url(#portee)"/><rect x="12" y="8" width="232" height="232" rx="58" fill="url(#blanc)"/>
+  <g clip-path="url(#tuile)"><g filter="url(#relief)"><path d="M36 72q0-22 22-22h42q12 0 18 10l6 10h74q22 0 22 22v60H36z" fill="url(#bleu)"/></g><rect x="58" y="86" width="140" height="40" rx="12" fill="url(#papier)" /><g filter="url(#relief)"><path d="M36 122q0-20 20-20h144q20 0 20 20v58q0 22-22 22H58q-22 0-22-22z" fill="url(#bleuvif)"/><path d="M72 202c50-8 54-72 110-74 18-1 30 2 38 5v47q0 22-22 22z" fill="#0d3f8e" opacity=".42"/></g><path d="M37.500 121q1-17.500 18.500-17.500h144q17.500 0 18.500 17.500" fill="none" stroke="#bfe0ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity=".55"/></g>
+  <rect x="13.5" y="9.5" width="229" height="229" rx="56.5" fill="none"
+        stroke="url(#arete)" stroke-width="3" opacity="0.5"/>
+  
 </svg>

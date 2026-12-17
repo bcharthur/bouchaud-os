@@ -42,17 +42,18 @@ macro_rules! tuiles {
     };
 }
 
-fn tuiles() -> [(&'static str, usize, &'static [u8]); 78] {
+fn tuiles() -> [(&'static str, usize, &'static [u8]); 84] {
     tuiles!("navigateur", "calculatrice", "terminal", "fichiers", "edition", "services",
-        "notes", "insights", "moniteur", "journal", "parametres", "doom", "lanceur")
+        "notes", "insights", "moniteur", "journal", "taches", "doom", "lanceur", "logiciels")
 }
 
 /// Budgets : ce que le bureau garde en memoire une fois les images decodees.
 const BUDGET_FOND_1080_OCTETS: usize = 1920 * 1080 * 4;
-/// Mesure : 13 icones x (18^2+48^2+56^2+64^2+72^2+104^2) x 4 = 1 344 720
+/// Mesure : 14 icones x (18^2+48^2+56^2+64^2+72^2+104^2) x 4 = 1 448 160
 /// octets si TOUTES les tailles sont decodees (le bureau ne decode que celles
-/// qu'il pose). Releve avec les grandes icones du Dock en 1080p.
-const BUDGET_TUILES_OCTETS: usize = 1344 * 1024;
+/// qu'il pose). Le dock n'a plus de jeu a part : ses 15 pictogrammes en 64 et
+/// 104 px (894 720 octets) sortaient de ce compte.
+const BUDGET_TUILES_OCTETS: usize = 1415 * 1024;
 const SOIE: &[u8] = include_bytes!("../../src/assets/atelier/fond/soie-1920x1080.png");
 
 #[test]

@@ -1499,7 +1499,7 @@ fn tronque_a_largeur(s: &str, largeur: usize, px: f32) -> &str {
 
 /// Pictogramme du lanceur dans sa cellule.
 fn tuile_applications(ic: crate::gui::atelier::dock::Boite, _ouvert: bool) {
-    crate::gui::icones::dessine_dock(crate::gui::icones::LANCEUR, ic.x.max(0) as usize,
+    crate::gui::icones::dessine(crate::gui::icones::LANCEUR, ic.x.max(0) as usize,
         ic.y.max(0) as usize, ic.w as usize);
 }
 
@@ -1655,7 +1655,7 @@ pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
             _ => 0,
         };
         let ic = a.icone(r, levee, h);
-        // Les icones MacTahoe portent leur marge dans l'image. Tailles
+        // Les tuiles portent leur marge dans l'image. Tailles
         // quantifiees a 4 px : l'agrandissement reste lisse et le cache
         // d'icones reduites reste petit.
         let cote = ((ic.w + 2) / 4) * 4;
@@ -1675,7 +1675,7 @@ pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
             }
             Cible::Epingle(k) => {
                 if let Some(icone) = crate::gui::icones::pour_kind(window::EPINGLES[k].1) {
-                    crate::gui::icones::dessine_dock(icone, ic.x.max(0) as usize, ic.y.max(0) as usize,
+                    crate::gui::icones::dessine(icone, ic.x.max(0) as usize, ic.y.max(0) as usize,
                         ic.w as usize);
                 }
                 let mut n = 0;
@@ -1690,8 +1690,6 @@ pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
                 let Some(wi) = fenetre_autre(wins, i) else { continue };
                 let w = &wins[wi];
                 let icone = match &w.app {
-                    App::Application { client } if client.image == crate::gui::window_manager::CHEMIN_LOGICIELS =>
-                        Some(crate::gui::icones::DOCK_LOGICIELS),
                     App::Application { client } if client.image == crate::gui::client::CHEMIN_NAVIGATEUR =>
                         Some(0),
                     #[cfg(volume_rr)]
@@ -1700,7 +1698,7 @@ pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
                     _ => crate::gui::icones::pour_app(&w.app),
                 };
                 match icone {
-                    Some(icone) => crate::gui::icones::dessine_dock(icone, ic.x.max(0) as usize,
+                    Some(icone) => crate::gui::icones::dessine(icone, ic.x.max(0) as usize,
                         ic.y.max(0) as usize, ic.w as usize),
                     None => tuile_initiale(ic, &w.title),
                 }
@@ -1755,7 +1753,7 @@ fn draw_lanceur(mx: i32, my: i32) {
         } else {
             // L'icone officielle du paquet. Sans elle, la case d'une application
             // tierce reste sans image : jamais d'icone inventee. La Bibliotheque,
-            // application du systeme, prend en attendant celle de Logiciels.
+            // application du systeme, partage celle de Logiciels.
             let app = &installees[i - integrees];
             let (px, py) = (x.max(0) as usize, (c.y + 8).max(0) as usize);
             if let Some(png) = &app.icone {

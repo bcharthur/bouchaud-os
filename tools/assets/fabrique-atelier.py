@@ -6,8 +6,8 @@ Sources (versionnees) -> ressources pretes pour le noyau (versionnees aussi) :
   assets/atelier/sources/lucide/*.svg   sous-ensemble Lucide (ISC), tel quel
   assets/atelier/sources/logo/*.svg     marque Bouchaud OS (provisoire)
   assets/atelier/sources/fond/*.jpg     photographie du fond (LGPLv3, KDE)
-  APPS (ci-dessous)                     tuiles applicatives : degrade + glyphe Lucide
-  sources/apps/doom.svg                 logo officiel DOOM + tuile Atelier
+  tools/assets/icones.py                tuiles applicatives « matiere douce »
+  sources/dock/rustrover.svg            pictogramme RustRover du dock
 
   src/assets/atelier/apps/<id>-<taille>.png       tuiles, RGBA
   src/assets/atelier/symboles/<nom>-<taille>.png  glyphes blancs + alpha (masques teintables)
@@ -29,36 +29,12 @@ import re
 import sys
 from pathlib import Path
 
+import icones
+
 RACINE = Path(__file__).resolve().parents[2]
 SOURCES = RACINE / "assets/atelier/sources"
 SORTIE = RACINE / "src/assets/atelier"
 
-# Une tuile : (identifiant, glyphe Lucide, degrade haut, degrade bas, encre du glyphe)
-APPS = [
-    ("navigateur",   "compass",                "#6f93ff", "#5546dc", "#ffffff"),
-    ("calculatrice", "calculator",             "#a3abc0", "#5d6580", "#ffffff"),
-    ("terminal",     "terminal",               "#3c425d", "#161927", "#ffffff"),
-    ("fichiers",     "folder",                 "#68b6ff", "#2c78f2", "#ffffff"),
-    ("edition",      "file-pen-line",          "#ffffff", "#e6e9f3", "#4b57d6"),
-    ("services",     "server-cog",             "#62d6a0", "#1c9a5e", "#ffffff"),
-    ("notes",        "notebook-pen",           "#ffd96e", "#f3a21f", "#5b3b00"),
-    ("insights",     "chart-no-axes-combined", "#a091ff", "#6950dd", "#ffffff"),
-    ("moniteur",     "activity",               "#ff9c7c", "#e5534a", "#ffffff"),
-    ("journal",      "scroll-text",            "#7fd5ea", "#2b97bd", "#ffffff"),
-    ("parametres",   "settings",               "#bcc2d0", "#666d82", "#ffffff"),
-]
-TAILLES_APPS = (18, 48, 56, 64, 72, 104)
-# BOUCHAUD_VISUELS_ICONES_V1 : les icones d'application viennent du theme
-# MacTahoe (GPL-3.0), reduites ici depuis leurs rendus 512 px.
-MACTAHOE = RACINE / "third_party/mactahoe-icons"
-
-
-def icone_mactahoe(ident: str, taille: int) -> bytes:
-    from PIL import Image
-    im = Image.open(MACTAHOE / f"{ident}.png").convert("RGBA").resize((taille, taille), Image.LANCZOS)
-    sortie = io.BytesIO()
-    im.save(sortie, format="PNG", optimize=True)
-    return sortie.getvalue()
 SYMBOLES = [
     ("layout-grid", (22,)),
     # Barre haute (16 px) et centre de controle (18 px). L'etat du reseau se
@@ -79,7 +55,6 @@ SYMBOLES = [
 TYPES_FICHIERS = [
     ("fichier",    "file",      "#8b90a3"),
     ("texte",      "file-text", "#4b7bec"),
-    ("image",      "image",     "#22a06b"),
     ("code",       "code",      "#7c5cff"),
     ("archive",    "archive",   "#e08a12"),
     ("executable", "binary",    "#3c425d"),
@@ -94,30 +69,6 @@ def glyphe(nom: str) -> str:
     texte = (SOURCES / "lucide" / f"{nom}.svg").read_text(encoding="utf-8")
     corps = re.search(r"<svg[^>]*>(.*)</svg>", texte, re.S).group(1)
     return re.sub(r"<!--.*?-->", "", corps, flags=re.S).strip()
-
-
-def tuile(nom_glyphe: str, haut: str, bas: str, encre: str) -> str:
-    # Grille 256 : carre arrondi de 240 (rayon 56, ~23 %), glyphe dans le carre
-    # central de 128 (echelle 128/24), trait 1.75 en unites Lucide.
-    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="{haut}"/><stop offset="1" stop-color="{bas}"/>
-    </linearGradient>
-    <linearGradient id="h" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.30"/>
-      <stop offset="0.55" stop-color="#ffffff" stop-opacity="0"/>
-    </linearGradient>
-  </defs>
-  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#g)"/>
-  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#h)"/>
-  <rect x="8.75" y="8.75" width="238.5" height="238.5" rx="55.25" fill="none"
-        stroke="#1d2130" stroke-opacity="0.10" stroke-width="1.5"/>
-  <g transform="translate(64 64) scale(5.3333)" fill="none" stroke="{encre}"
-     stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-    {glyphe(nom_glyphe)}
-  </g>
-</svg>"""
 
 
 def symbole(nom: str) -> str:
@@ -215,9 +166,6 @@ def main() -> int:
                                 "metadata": "assets/atelier/sources/fond/metadata.json"},
             "logo-bouchaud-os": {"licence": "projet Bouchaud OS", "statut": "PROVISOIRE",
                                  "source": "assets/atelier/sources/logo/bouchaud-os-provisoire.svg"},
-            "mactahoe-icones": {"licence": "GPL-3.0", "auteur": "vinceliuice",
-                                "source": "https://github.com/vinceliuice/MacTahoe-icon-theme",
-                                "texte": "third_party/mactahoe-icons/LICENSE"},
             "fond-soie": {"licence": "projet Bouchaud OS",
                           "source": "tools/assets/fond-soie.py (image calculee, originale)"},
             "logo-doom": {
@@ -227,21 +175,12 @@ def main() -> int:
                 "original": "assets/atelier/sources/apps/doom-logo-officiel.svg",
                 "tuile": "assets/atelier/sources/apps/doom.svg"
             },
+            "pictogrammes-dock": {"licence": "projet Bouchaud OS",
+                                  "source": "assets/atelier/sources/dock/ (vectoriels originaux)"},
             "icones-fichiers": {"licence": "projet Bouchaud OS (formes) + ISC (glyphes Lucide)"},
         },
         "fichiers": {},
     }
-    for ident in [a[0] for a in APPS] + ["lanceur"]:
-        for t in TAILLES_APPS:
-            ecrit(SORTIE / "apps" / f"{ident}-{t}.png", icone_mactahoe(ident, t), manifeste,
-                  largeur=t, hauteur=t, alpha=True, licence="mactahoe-icones")
-    # DOOM : veritable silhouette du logo officiel, pas un glyphe de substitution.
-    # La tuile vectorielle a une source accompagnee de son attribution.
-    doom_svg = (SOURCES / "apps" / "doom.svg").read_text(encoding="utf-8")
-    for taille in TAILLES_APPS:
-        ecrit(SORTIE / "apps" / f"doom-{taille}.png", rend(doom_svg, taille), manifeste,
-              largeur=taille, hauteur=taille, alpha=True,
-              licence="logo-doom", glyphe="lettrage officiel DOOM")
     (SOURCES / "fichiers").mkdir(parents=True, exist_ok=True)
     # En 48 px : page + badge. En 20 px, un badge serait illisible : c'est le
     # glyphe Lucide du type, trace dans sa teinte, qui porte l'information.
@@ -268,6 +207,11 @@ def main() -> int:
                   manifeste, largeur=l, hauteur=h, alpha=False, licence=f"fond-{nom}")
     ecrit(SORTIE / "fond" / "soie-1920x1080.png", (SOURCES / "fond" / "soie.png").read_bytes(),
           manifeste, largeur=1920, hauteur=1080, alpha=False, licence="fond-soie")
+    rustrover = (SOURCES / "dock/rustrover.svg").read_text(encoding="utf-8")
+    for t in (64, 104):
+        ecrit(SORTIE / "dock" / f"rustrover-{t}.png", rend(rustrover, t), manifeste,
+              largeur=t, hauteur=t, alpha=True, licence="pictogrammes-dock")
+    icones.fabrique(manifeste)
     (SORTIE / "MANIFEST.json").write_text(json.dumps(manifeste, indent=2, ensure_ascii=False) + "\n",
                                           encoding="utf-8")
     total = sum(f["octets"] for f in manifeste["fichiers"].values())
