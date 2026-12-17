@@ -7,11 +7,11 @@
 //     native), avant toute ecriture du noyau vers l'utilisateur ;
 //   * la sortie d'un fil (`clear_child_tid`).
 //
-// L'ordre est celui que `CasseCow::Copiee` impose : PTE neuve, verrou `Mm`
-// rendu, shootdown de la page sur les coeurs de cet espace, PUIS la part de
-// l'ancienne frame rendue. L'autre proprietaire ne peut donc promouvoir
-// l'ancienne frame (et y ecrire) qu'une fois qu'aucun coeur de cet espace ne
-// peut plus la lire.
+// `prepare_casse_cow` rend la page une fois l'ancienne traduction retiree de
+// tous les coeurs de cet espace (BOUCHAUD_COW_SANS_DOUBLE_VUE_V1) ; la part de
+// l'ancienne frame n'est rendue qu'apres. L'autre proprietaire ne peut donc
+// promouvoir l'ancienne frame (et y ecrire) qu'une fois qu'aucun coeur de cet
+// espace ne peut plus la lire.
 
 /// Issue de `casse_cow_courant`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -32,8 +32,7 @@ pub fn casse_cow_courant(adresse: u64) -> IssueCow {
         let issue = process.mm.lock().space.prepare_casse_cow(page, true);
         match issue {
             crate::kernel::vmm::CasseCow::Promue => return IssueCow::Resolue,
-            crate::kernel::vmm::CasseCow::Copiee { invalidation, ancienne } => {
-                invalidation.execute();
+            crate::kernel::vmm::CasseCow::Copiee { ancienne } => {
                 crate::kernel::vmm::rend_frame_possedee(ancienne);
                 return IssueCow::Resolue;
             }

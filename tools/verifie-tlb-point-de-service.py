@@ -18,12 +18,16 @@ panique, toutes les phases passent.
 
   * `write_lot` (uart16550.rs) appelle `sert_shootdowns_en_attente()` dans sa
     boucle d'emission, sous la condition « interruptions masquees » ;
+  * l'attente de `SpinLock::lock` fait de meme : le detenteur de `Mm` peut
+    attendre un acquittement (casse COW, BOUCHAUD_COW_SANS_DOUBLE_VUE_V1) ;
+  * `prepare_casse_cow` n'ouvre l'ecriture sur la frame neuve qu'APRES
+    l'invalidation de tous les coeurs, sous le meme `Mm` ;
   * `handle_tlb_shootdown` delegue a `sert_shootdowns` (un seul traitement,
     celui du gestionnaire) ;
   * ni `sert_shootdowns_en_attente` ni `sert_shootdowns` n'emettent d'EOI :
     hors IPI, aucun vecteur n'est en service.
 
-Fail-closed : une fonction introuvable est une faute. Trois tests negatifs.
+Fail-closed : une fonction introuvable est une faute. Cinq tests negatifs.
 """
 
 import re
@@ -34,6 +38,8 @@ from pathlib import Path
 RACINE = Path(__file__).resolve().parent.parent
 UART = "src/drivers/serial/uart16550.rs"
 SMP = "src/arch/x86_64/smp.rs"
+VERROU = "src/kernel/sync/spinlock.rs"
+VIRTUEL = "src/kernel/memory/virtual.rs"
 
 
 def sans_commentaires(texte: str) -> str:
@@ -61,6 +67,8 @@ def verifie(racine: Path) -> list[str]:
     try:
         uart = sans_commentaires((racine / UART).read_text(encoding="utf-8"))
         smp = sans_commentaires((racine / SMP).read_text(encoding="utf-8"))
+        verrou = sans_commentaires((racine / VERROU).read_text(encoding="utf-8"))
+        virtuel = sans_commentaires((racine / VIRTUEL).read_text(encoding="utf-8"))
     except OSError as e:
         return [f"lecture impossible : {e}"]
 
@@ -73,6 +81,19 @@ def verifie(racine: Path) -> list[str]:
             fautes.append(f"{UART} : write_lot ne teste plus l'etat des interruptions")
         if "sert_shootdowns_en_attente" not in boucle:
             fautes.append(f"{UART} : write_lot ne sert plus les shootdowns dans sa boucle d'emission")
+
+    attente = corps(corps(verrou, "impl<T: ?Sized> SpinLock<T>") or "", "while self.locked.load(") or ""
+    if not re.search(r"if masquees \{\s*smp::sert_shootdowns_en_attente\(\);", attente):
+        fautes.append(f"{VERROU} : l'attente du verrou ne sert plus les shootdowns")
+
+    casse = corps(virtuel, "pub fn prepare_casse_cow(") or ""
+    etapes = [casse.find(e) for e in (
+        "*entree = neuve | (drapeaux & !PTE_WRITE);",
+        "self.invalidation(page, PAGE_SIZE).execute();",
+        "*entree = neuve | drapeaux;",
+    )]
+    if -1 in etapes or etapes != sorted(etapes):
+        fautes.append(f"{VIRTUEL} : la frame neuve est inscriptible avant l'invalidation des autres coeurs")
 
     gestionnaire = corps(smp, "pub fn handle_tlb_shootdown(")
     if gestionnaire is None:
@@ -98,7 +119,7 @@ def verifie(racine: Path) -> list[str]:
 def copie_mutee(remplacements: list[tuple[str, str, str]]) -> bool:
     with tempfile.TemporaryDirectory() as tmp:
         copie = Path(tmp)
-        for fichier in (UART, SMP):
+        for fichier in (UART, SMP, VERROU, VIRTUEL):
             dest = copie / fichier
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text((RACINE / fichier).read_text(encoding="utf-8"), encoding="utf-8")
@@ -121,6 +142,8 @@ def main() -> int:
         [(UART, "crate::arch::x86_64::smp::sert_shootdowns_en_attente();", "")],
         [(SMP, "fn sert_shootdowns(cpu: usize) -> usize {\n", "fn sert_shootdowns(cpu: usize) -> usize {\n    eoi_local();\n")],
         [(SMP, "if attend_sortie_cr3 {\n                    continue;", "if attend_sortie_cr3 {")],
+        [(VERROU, "smp::sert_shootdowns_en_attente();", "")],
+        [(VIRTUEL, "*entree = neuve | (drapeaux & !PTE_WRITE);", "*entree = neuve | drapeaux;")],
     ]
     for n, mutation in enumerate(negatifs, 1):
         if not copie_mutee(mutation):

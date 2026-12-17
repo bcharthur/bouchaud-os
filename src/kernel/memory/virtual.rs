@@ -276,12 +276,11 @@ pub enum CasseCow {
     DejaInscriptible,
     /// Seul proprietaire : la PTE est devenue inscriptible, sans copie.
     Promue,
-    /// Copiee dans une frame neuve. L'appelant DOIT executer `invalidation`
-    /// (hors du verrou `Mm` si possible) PUIS `rend_frame_possedee(ancienne)`
-    /// -- dans cet ordre : tant qu'un coeur de cet espace peut encore lire
-    /// l'ancienne frame, l'autre proprietaire ne doit pas pouvoir la
-    /// promouvoir et y ecrire.
-    Copiee { invalidation: TlbInvalidation, ancienne: u64 },
+    /// Copiee dans une frame neuve, l'ancienne traduction deja retiree de tous
+    /// les coeurs de cet espace (BOUCHAUD_COW_SANS_DOUBLE_VUE_V1). L'appelant
+    /// DOIT `rend_frame_possedee(ancienne)` : l'autre proprietaire pourra alors
+    /// la promouvoir et y ecrire.
+    Copiee { ancienne: u64 },
     /// Plus de frame : rien n'a change.
     SansMemoire,
 }
@@ -2035,6 +2034,25 @@ impl AddressSpace {
         }
         // Le contenu precede la PTE (P13_PAGE_REMPLIE_AVANT_PUBLICATION_V1).
         core::sync::atomic::fence(Ordering::Release);
+        // BOUCHAUD_COW_SANS_DOUBLE_VUE_V1 -- la frame neuve n'est ouverte a
+        // l'ecriture qu'une fois l'ancienne traduction retiree de TOUS les
+        // coeurs. Avant, la PTE inscriptible etait publiee puis l'invalidation
+        // executee hors de `Mm` : un fil C ecrivait dans la frame neuve et
+        // rendait un verrou, un fil B le prenait et lisait encore l'ancienne
+        // frame par son TLB (Trigkey, cow-perimee-probe : 51 163 lectures
+        // perimees sur 122 880 ; cargo -j16 : asserts de mallocng).
+        //
+        // Premier temps, en lecture seule : les deux frames ont le meme
+        // contenu et personne ne peut ecrire ni dans l'une (notre part la
+        // garde partagee) ni dans l'autre ; lire l'une ou l'autre est
+        // indifferent. La PTE reste presente : aucun lecteur ne faute.
+        // Meme effet que `ptep_clear_flush` avant la PTE neuve sous Linux.
+        *entree = neuve | (drapeaux & !PTE_WRITE);
+        flush(page);
+        self.invalidation(page, PAGE_SIZE).execute();
+        // Second temps : elargir un droit ne laisse au pire qu'une faute de
+        // plus ailleurs (`DejaInscriptible`).
+        let Some(entree) = self.entry_mut(page, false) else { unreachable!("PTE tenue sous Mm") };
         *entree = neuve | drapeaux;
         flush(page);
         if depuis_zero {
@@ -2048,7 +2066,7 @@ impl AddressSpace {
             COW_COPIES.fetch_add(1, Ordering::Relaxed);
         }
         self.pages.insert(neuve);
-        CasseCow::Copiee { invalidation: self.invalidation(page, PAGE_SIZE), ancienne }
+        CasseCow::Copiee { ancienne }
     }
 
     /// BOUCHAUD_PAGE_ZERO_V1 : projette `page` (absente) sur la page zero,
@@ -2417,10 +2435,7 @@ impl AddressSpace {
         let mut page = virt & !(PAGE_SIZE - 1);
         while page < fin {
             match self.prepare_casse_cow(page, false) {
-                CasseCow::Copiee { invalidation, ancienne } => {
-                    invalidation.execute();
-                    rend_frame_possedee(ancienne);
-                }
+                CasseCow::Copiee { ancienne } => rend_frame_possedee(ancienne),
                 CasseCow::SansMemoire => return false,
                 CasseCow::PasCow | CasseCow::Promue | CasseCow::DejaInscriptible => {}
             }
@@ -2464,10 +2479,7 @@ impl AddressSpace {
         let mut page = virt & !(PAGE_SIZE - 1);
         while page < fin {
             match self.prepare_casse_cow(page, true) {
-                CasseCow::Copiee { invalidation, ancienne } => {
-                    invalidation.execute();
-                    rend_frame_possedee(ancienne);
-                }
+                CasseCow::Copiee { ancienne } => rend_frame_possedee(ancienne),
                 CasseCow::SansMemoire => return false,
                 CasseCow::PasCow | CasseCow::Promue | CasseCow::DejaInscriptible => {}
             }
