@@ -194,7 +194,7 @@ fn cmd_status(cwd: usize) -> i32 {
     // Fichiers non suivis dans le répertoire courant
     let fs = ramfs::fs();
     let mut untracked = Vec::new();
-    for i in 0..ramfs::MAX_NODES {
+    for i in fs.enfants(cwd) {
         if fs.nodes[i].used && fs.nodes[i].parent == cwd && fs.nodes[i].kind == NodeKind::File {
             let n = fs.nodes[i].name_str().to_string();
             if !staged.contains(&n.as_str()) { untracked.push(n); }
@@ -223,7 +223,7 @@ fn cmd_add(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
 
     if all {
         let fs = ramfs::fs();
-        for i in 0..ramfs::MAX_NODES {
+        for i in fs.enfants(cwd) {
             if fs.nodes[i].used && fs.nodes[i].parent == cwd && fs.nodes[i].kind == NodeKind::File {
                 let n = fs.nodes[i].name_str().to_string();
                 if !index.lines().any(|l| l == n) {
@@ -237,7 +237,7 @@ fn cmd_add(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
     } else {
         // Vérifie que le fichier existe dans cwd
         let fs = ramfs::fs();
-        let found = (0..ramfs::MAX_NODES).any(|i| {
+        let found = fs.enfants(cwd).any(|i| {
             fs.nodes[i].used && fs.nodes[i].parent == cwd && fs.nodes[i].kind == NodeKind::File
             && fs.nodes[i].name_eq(target)
         });
@@ -323,7 +323,7 @@ fn cmd_diff(cwd: usize) -> i32 {
     println!("Fichiers dans le repertoire courant :");
     let fs = ramfs::fs();
     let mut any = false;
-    for i in 0..ramfs::MAX_NODES {
+    for i in fs.enfants(cwd) {
         if fs.nodes[i].used && fs.nodes[i].parent == cwd && fs.nodes[i].kind == NodeKind::File {
             vga::set_color(COLOR_GREEN);
             println!("  {}", fs.nodes[i].name_str());

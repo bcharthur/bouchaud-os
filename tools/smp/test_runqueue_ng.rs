@@ -673,7 +673,10 @@ fn la_courante_normale_garde_le_coeur_tant_qu_elle_n_a_pas_depasse_sa_part() {
     let file = FileCpu::neuve();
     for (e, id) in [(670usize, 6700u64), (671, 6710)] { runqueue::publie_identite(e, id); }
     file.enfile(671, Bande::Normale);          // en attente, temps virtuel 0
-    // La courante (670) a un temps virtuel egal : pas strictement en retard sur 671 -> garde.
+    // A POIDS EGAUX la retenue est rendue au tourniquet : la courante passe son tour.
+    assert!(!file.courante_a_la_main(670));
+    // Poids differents (la courante est nice 0, 671 nice 5) : pas strictement en retard -> garde.
+    runqueue::pose_gentillesse(671, 5);
     assert!(file.courante_a_la_main(670));
     runqueue::facture(670, 5_000_000);          // elle a consomme : 671 est maintenant plus ancien
     assert!(!file.courante_a_la_main(670));
@@ -713,4 +716,145 @@ fn le_poids_en_attente_suit_les_mises_en_file_les_elections_et_les_vols() {
     assert_eq!(file.poids_en_attente(), 110);
     file.defile();
     for e in 680..=683 { runqueue::oublie(e); }
+}
+
+// ─── Poids egaux : tourniquet ; dormeurs : avantage borne ───
+
+/// Simule `ticks` tranches de 4 ms de `hogs` calculs de meme poids ; la tache `facturee_lourde`
+/// est facturee 40 ms une seule fois (un tic en retard cote hote). Rend l'attente maximale, en
+/// tranches, entre une mise en file et l'election suivante.
+fn attente_max_poids_egaux(hogs: usize, base: usize, id: u64, ticks: usize, facturee_lourde: Option<usize>) -> usize {
+    let file = FileCpu::neuve();
+    for i in 0..hogs {
+        runqueue::publie_identite(base + i, id + i as u64);
+        file.enfile(base + i, Bande::Normale);
+    }
+    let mut pret_depuis = vec![0usize; hogs];
+    let mut pire = 0usize;
+    let mut lourde_faite = false;
+    for t in 0..ticks {
+        let e = file.defile().expect("file non vide");
+        let i = e - base;
+        pire = pire.max(t - pret_depuis[i]);
+        let ns = if Some(i) == facturee_lourde && !lourde_faite && t > 2 * hogs { lourde_faite = true; 40_000_000 } else { 4_000_000 };
+        runqueue::facture(e, ns);
+        file.enfile(e, Bande::Normale);
+        pret_depuis[i] = t + 1;
+    }
+    for i in 0..hogs { runqueue::oublie(base + i); }
+    pire
+}
+
+#[test]
+fn a_poids_egaux_l_attente_est_celle_du_tourniquet() {
+    let p = attente_max_poids_egaux(16, 400, 40_000, 2000, None);
+    assert!(p <= 16, "attente maximale {p} tranches pour 16 calculs");
+}
+
+/// LE DEFAUT MESURE EN ENDURANCE : une tranche facturee 40 ms (tic en retard) ne doit pas faire
+/// attendre cette tache -- ni les autres -- N tranches de plus que le tourniquet.
+#[test]
+fn une_facturation_gonflee_ne_cree_pas_de_queue_a_poids_egaux() {
+    let p = attente_max_poids_egaux(16, 420, 41_000, 2000, Some(5));
+    assert!(p <= 16, "attente maximale {p} tranches apres une tranche facturee 40 ms");
+}
+
+/// Un dormeur passe devant d'un calcul de meme poids, mais jamais plus de
+/// `DORMEURS_CONSECUTIFS_MAX` fois de suite, et sans dette de temps virtuel.
+#[test]
+fn un_dormeur_passe_devant_sans_affamer_les_calculs() {
+    let file = FileCpu::neuve();
+    let base = 440usize;
+    let d = base + 4;
+    for i in 0..5 {
+        runqueue::publie_identite(base + i, 44_000 + i as u64);
+        file.enfile(base + i, Bande::Normale);
+    }
+    // Chacun court une fois (il devient « de cette file »), puis le dormeur s'endort.
+    for _ in 0..5 {
+        let e = file.defile().unwrap();
+        runqueue::facture(e, 4_000_000);
+        if e != d { file.enfile(e, Bande::Normale); }
+    }
+    // Les quatre calculs tournent longtemps : le minimum avance, le dormeur prend du retard.
+    for _ in 0..400 {
+        let e = file.defile().unwrap();
+        runqueue::facture(e, 4_000_000);
+        file.enfile(e, Bande::Normale);
+    }
+    // Reveil apres un long sommeil : il passe devant des le premier tour.
+    file.enfile(d, Bande::Normale);
+    assert_eq!(file.defile(), Some(d), "un dormeur doit passer devant un calcul de meme poids");
+    runqueue::facture(d, 100_000);
+
+    // Un faux dormeur qui se reveille sans cesse apres 100 us de calcul : il ne prive personne.
+    let (mut d_de_suite, mut d_max, mut calculs) = (0usize, 0usize, 0usize);
+    for _ in 0..600 {
+        file.enfile(d, Bande::Normale);
+        let e = file.defile().unwrap();
+        if e == d {
+            d_de_suite += 1;
+            d_max = d_max.max(d_de_suite);
+            runqueue::facture(d, 100_000);
+        } else {
+            d_de_suite = 0;
+            calculs += 1;
+            runqueue::facture(e, 4_000_000);
+            file.enfile(e, Bande::Normale);
+            // le dormeur etait en file : on le laisse y rester, il redormira apres son tour
+        }
+    }
+    assert!(d_max <= runqueue::equite::DORMEURS_CONSECUTIFS_MAX as usize,
+        "{d_max} tours de dormeur d'affilee (borne {})", runqueue::equite::DORMEURS_CONSECUTIFS_MAX);
+    assert!(calculs >= 100, "les calculs ont faim : {calculs} tours sur 600");
+    // Aucune dette : jamais plus avance que le minimum de plus que ce que ses tranches ont coute.
+    let avance = runqueue::temps_virtuel(d).wrapping_sub(file.minimum_virtuel()) as i64;
+    assert!(avance < 10_000_000, "dette de temps virtuel : {avance} ns");
+    for i in 0..5 { runqueue::oublie(base + i); }
+}
+
+/// Poids differents : le temps virtuel reste le juge (parts de nice) -- couvert par
+/// `la_part_de_cpu_suit_le_poids_de_la_gentillesse` ; ici, un melange 0/0/0/10 garde la
+/// petite part sans famine.
+#[test]
+fn un_poids_different_dans_un_lot_de_poids_egaux_garde_sa_part() {
+    let c = part_de_cpu(&[(460, 0), (461, 0), (462, 0), (463, 10)], 20_000);
+    let somme: f64 = c.iter().sum::<u64>() as f64;
+    let attendu = 110.0 / (3.0 * 1024.0 + 110.0);
+    let obtenu = c[3] as f64 / somme;
+    assert!((obtenu - attendu).abs() < 0.01, "attendu {attendu:.4} obtenu {obtenu:.4}");
+}
+
+/// FAMINE MESUREE EN ENDURANCE (1 a 6 s) : un dormeur periodique situe sur un emplacement BAS
+/// ne doit pas ramener le curseur du tourniquet et priver les calculs situes plus haut.
+#[test]
+fn un_dormeur_periodique_ne_prive_aucun_calcul() {
+    let file = FileCpu::neuve();
+    let d = 470usize;
+    let hogs: Vec<usize> = (471..487).collect();
+    runqueue::publie_identite(d, 47_000);
+    for (i, &h) in hogs.iter().enumerate() { runqueue::publie_identite(h, 47_100 + i as u64); file.enfile(h, Bande::Normale); }
+    file.enfile(d, Bande::Normale);
+    let mut dernier = vec![0usize; hogs.len()];
+    let mut pire = 0usize;
+    let mut en_file_d = true;
+    for t in 1..=4000usize {
+        // le dormeur se reveille toutes les 16 tranches et ne court que 100 us
+        if t % 16 == 0 && !en_file_d { file.enfile(d, Bande::Normale); en_file_d = true; }
+        let e = file.defile().unwrap();
+        if e == d {
+            runqueue::facture(d, 100_000);
+            en_file_d = false; // il se rendort aussitot
+            continue;
+        }
+        let i = e - 471;
+        pire = pire.max(t - dernier[i]);
+        dernier[i] = t;
+        runqueue::facture(e, 1_000_000);
+        file.enfile(e, Bande::Normale);
+    }
+    for i in 0..hogs.len() { assert!(dernier[i] > 3900, "le calcul {i} est affame (dernier tour {})", dernier[i]); }
+    assert!(pire <= 24, "attente maximale {pire} tranches pour 16 calculs et un dormeur periodique");
+    runqueue::oublie(d);
+    for &h in &hogs { runqueue::oublie(h); }
 }

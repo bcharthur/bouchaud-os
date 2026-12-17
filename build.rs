@@ -8,6 +8,27 @@
 use std::{env, fs, path::PathBuf};
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(volume_rr)");
+    println!("cargo:rerun-if-env-changed=BO_RR_INDEX");
+    println!("cargo:rustc-check-cfg=cfg(volume_rr_rust)");
+    println!("cargo:rerun-if-env-changed=BO_RR_RUST_INDEX");
+    let rust = env::var_os("BO_RR_RUST_INDEX");
+    assert!(rust.is_none() || env::var_os("BO_RR_INDEX").is_some(),
+        "le complement Rust necessite le volume de l'IDE");
+    if let Some(path) = env::var_os("BO_RR_INDEX") {
+        assert!(env::var_os("CARGO_FEATURE_LAB_NVME").is_some()
+            || env::var_os("CARGO_CFG_TARGET_OS").as_deref() == Some("none".as_ref())
+                && env::var_os("CARGO_FEATURE_REFERENCE_DESKTOP").is_none()
+                && env::var("TARGET").unwrap() == "x86_64-bouchaud_os",
+            "volume applicatif réservé au LAB NVMe et au banc BIOS");
+        let serveur = indice_lab(path.into(), 2 << 30, "BO_RR_EMBARQUE");
+        println!("cargo:rustc-cfg=volume_rr");
+        if let Some(rust) = rust {
+            assert_eq!(serveur, indice_lab(rust.into(), 1 << 30, "BO_RR_RUST_EMBARQUE"),
+                "miroirs de volumes differents");
+            println!("cargo:rustc-cfg=volume_rr_rust");
+        }
+    }
     const FONT_PATH: &str = "src/assets/fonts/DejaVuSans.ttf";
     println!("cargo:rerun-if-changed={FONT_PATH}");
 
@@ -41,11 +62,14 @@ fn main() {
             println!("cargo:rustc-env=BOUCHAUD_BUILD_COMMIT={commit}");
         }
     }
-    // Le tampon suit le HEAD : sans cela, deux commits d'affilee donneraient
-    // la meme valeur.
-    for chemin in [".git/HEAD", ".git/refs/heads"] {
-        if std::path::Path::new(chemin).exists() {
-            println!("cargo:rerun-if-changed={chemin}");
+    // Dans un worktree, .git est un fichier. HEAD change au changement
+    // de branche, mais seul le fichier de la référence change au commit.
+    let reference = git(&["symbolic-ref", "-q", "HEAD"]);
+    for nom in [Some("HEAD"), reference.as_deref(), Some("packed-refs")].into_iter().flatten() {
+        if let Some(chemin) = git(&["rev-parse", "--git-path", nom]) {
+            if std::path::Path::new(&chemin).is_file() {
+                println!("cargo:rerun-if-changed={chemin}");
+            }
         }
     }
 
@@ -89,8 +113,12 @@ fn main() {
 /// Rend `None` hors d'un depot : une archive sans tampon vaut mieux qu'un
 /// tampon faux.
 fn commit_git() -> Option<String> {
+    git(&["rev-parse", "--short=12", "HEAD"])
+}
+
+fn git(args: &[&str]) -> Option<String> {
     let sortie = std::process::Command::new("git")
-        .args(["rev-parse", "--short=12", "HEAD"])
+        .args(args)
         .output()
         .ok()?;
     if !sortie.status.success() {
@@ -103,4 +131,16 @@ fn commit_git() -> Option<String> {
     } else {
         Some(texte)
     }
+}
+
+fn indice_lab(path: PathBuf, max: usize, variable: &str) -> [u8; 6] {
+    let path = path.canonicalize().unwrap();
+    let index = fs::read(&path).unwrap();
+    assert!(index.len() >= 10, "index LAB tronque");
+    let n = u32::from_be_bytes(index[6..10].try_into().unwrap()) as usize;
+    assert!((1024..=max).contains(&n) && n % 512 == 0);
+    assert_eq!(index.len(), 10 + n.div_ceil(8 << 20) * 36);
+    println!("cargo:rerun-if-changed={}", path.display());
+    println!("cargo:rustc-env={variable}={}", path.display());
+    index[..6].try_into().unwrap()
 }

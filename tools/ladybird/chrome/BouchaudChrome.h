@@ -275,6 +275,10 @@ enum Genre : u16 {
     /// `src/gui/surface_tampons.rs`). Recu seulement si `Hello` annonce la
     /// capacite ; le chrome ne l'annonce pas encore.
     Liberation = 0x108,
+    EtatRustRover = 0x109, // LAB, uniquement vers Logiciels
+    /// Une application demande une page (connexion de l'IDE) : nouvel onglet,
+    /// dans la session de l'utilisateur. Charge : l'URL.
+    OuvreOnglet = 0x10A,
 };
 
 // Bits du champ `modificateurs` d'un message `Key`. Definis cote noyau dans
@@ -1095,7 +1099,7 @@ inline void send_handshake()
     // Le troisieme mot : les capacites. La regle du noyau retient deux
     // tampons si et seulement si il les a offerts ET si ce mot les annonce --
     // la meme regle que `BouchaudTampons::Client::negocie`.
-    put32(hello + 8, s.tampons.nombre == 2 ? BouchaudTampons::CAPACITE_DEUX_TAMPONS : 0u);
+    put32(hello + 8, (s.tampons.nombre == 2 ? BouchaudTampons::CAPACITE_DEUX_TAMPONS : 0u) | BouchaudTampons::CAPACITE_ONGLETS);
     if (!send_message(Genre::Hello, hello, sizeof(hello))) {
         warnln("[ladybird-bouchaud] M11_GUI_HELLO_FAILED errno={}", errno);
         return;
@@ -3176,6 +3180,19 @@ inline void nouvel_onglet()
     focus_address_bar();
 }
 
+/// Un onglet neuf sur `url`. Au maximum d'onglets, l'onglet actif la charge :
+/// une connexion demandee ne se perd pas.
+inline void ouvre_dans_un_onglet(ByteString url)
+{
+    auto& s = state();
+    if (s.on_nouvel_onglet && s.onglets.size() < onglets_max) {
+        if (auto const page_id = s.on_nouvel_onglet(); page_id != 0)
+            ajoute_onglet(page_id, url, true);
+    }
+    if (s.on_navigate)
+        s.on_navigate(move(url));
+}
+
 inline void ferme_onglet(size_t rang)
 {
     auto& s = state();
@@ -4693,6 +4710,11 @@ inline void handle_message(u16 kind, u8 const* payload, u32 size)
         // (V1, face, deja libre) ne change rien : `libere` la refuse.
         if (size >= 8 && s.tampons.libere(static_cast<int>(read_u32(payload, 4))))
             ++s.tampons_liberations;
+        break;
+    case Genre::OuvreOnglet:
+        // L'adresse n'est pas journalisee : elle peut porter un code OAuth.
+        outln("[ladybird-bouchaud] M11_OUVRE_ONGLET octets={}", size);
+        ouvre_dans_un_onglet(ByteString { reinterpret_cast<char const*>(payload), size });
         break;
     case Genre::CloseRequest:
         outln("[ladybird-bouchaud] M11_CLOSE_REQUEST");

@@ -213,10 +213,10 @@ fn construit_fils(
     demande: &DemandeClone,
 ) -> (u32, String) {
     let files = parent.files.lock().clone();
-    let (cwd, uid, gid, name, ecran, image_java_sure) = {
+    let (cwd, umask, uid, gid, name, arguments, ecran, image_java_sure, pgid, sid) = {
         let metadata = parent.metadata.lock();
-        (metadata.cwd, metadata.uid, metadata.gid, metadata.name.clone(), metadata.ecran,
-         metadata.image_java_sure)
+        (metadata.cwd, metadata.umask, metadata.uid, metadata.gid, metadata.name.clone(), metadata.arguments.clone(), metadata.ecran,
+         metadata.image_java_sure, metadata.pgid, metadata.sid)
     };
     let signals = parent.signals.lock().clone();
     let parent_pid = parent.pid;
@@ -238,7 +238,7 @@ fn construit_fils(
         mm: task::MmCourant::new(mm),
         vfork: SpinLock::new(vfork),
         files: Arc::new(FileTable::new(files)),
-        metadata: SpinLock::new(ProcessMetadata { name, cwd, uid, gid, ecran, image_java_sure }),
+        metadata: SpinLock::new(ProcessMetadata { name, arguments, cwd, umask, uid, gid, ecran, image_java_sure, pgid, sid }),
         espace_rendu: core::sync::atomic::AtomicBool::new(false),
         lifecycle: SpinLock::new(ProcessLifecycle { exit_code: 0, par_signal: false, zombie: false, threads: 1, groupe_en_sortie: false }),
         signals: SpinLock::new(child_signals),
@@ -304,22 +304,28 @@ pub fn fork_stats() -> (u64, u64, u64, u64, u64) {
 }
 
 /// Lit un tableau de chaines C termine par un pointeur nul (`argv`, `envp`).
-fn read_string_array(addr: u64) -> Option<Vec<String>> {
+fn read_string_array(addr: u64, budget: &mut usize) -> Result<Vec<String>, i64> {
     let mut out = Vec::new();
     if addr == 0 {
-        return Some(out);
+        return Ok(out);
     }
-    for index in 0..1024u64 {
-        let pointer = user_read_u64(addr + index * 8)?;
+    for index in 0..=1024u64 {
+        let slot = addr.checked_add(index * 8).ok_or(-errno::EFAULT)?;
+        let pointer = user_read_u64(slot).ok_or(-errno::EFAULT)?;
         if pointer == 0 {
-            break;
+            return Ok(out);
         }
-        // La chaine peut vivre dans une page file-backed encore non
-        // residente (typiquement .rodata du programme qui appelle execve).
-        // `user_string` sait materialiser ces pages avant copyin.
-        out.push(super::user_string(pointer)?);
+        if index == 1024 {
+            return Err(-errno::E2BIG);
+        }
+        // MAX_ARG_STRLEN de Linux, NUL compris. Budget commun argv + envp,
+        // y compris les pointeurs et l'expansion éventuelle en UTF-8.
+        let valeur = super::user_string_limitee(pointer, (*budget).min(32 * 4096))?;
+        *budget = budget.checked_sub(valeur.len() + 1 + 8).ok_or(-errno::E2BIG)?;
+        out.try_reserve(1).map_err(|_| -errno::ENOMEM)?;
+        out.push(valeur);
     }
-    Some(out)
+    Err(-errno::E2BIG)
 }
 
 /// Tout le travail d'`execve`, jusqu'a la trame de la nouvelle image comprise.
@@ -357,15 +363,12 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
         ).unwrap_or(path),
         None => return Err(-errno::EFAULT),
     };
-    let argv = match read_string_array(argv_addr) {
-        Some(list) => list,
-        None => return Err(-errno::EFAULT),
-    };
-    let envp = match read_string_array(envp_addr) {
-        Some(list) => list,
-        None => return Err(-errno::EFAULT),
-    };
+    let mut budget = 2 * 1024 * 1024;
+    let argv = read_string_array(argv_addr, &mut budget)?;
+    let envp = read_string_array(envp_addr, &mut budget)?;
 
+    let mut path = path;
+    let mut argv = argv;
     let process = task::current_process();
     let cwd = process.metadata.lock().cwd;
     // BOUCHAUD_P23_ETAPES_DE_L_EXECVE
@@ -381,7 +384,7 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
     // espace ne se corrigent pas au meme endroit.
     let debut_ns = crate::kernel::timer::monotonic_ns();
 
-    let node = {
+    let mut node = {
         let fs = crate::fs::ramfs::fs();
         match fs.resolve(&path, cwd) {
             Some(node) if fs.nodes[node].kind == crate::fs::ramfs::NodeKind::File => node,
@@ -398,6 +401,44 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
             }
         }
     };
+    // Script `#!interpreteur [argument]` : comme Linux, l'interpreteur est lance
+    // avec (interpreteur, argument, chemin du script, arguments d'origine...).
+    // Quatre niveaux au plus (un script dont l'interpreteur est un script).
+    for _ in 0..4 {
+        let mut tete = [0u8; 160];
+        let lu = crate::fs::backing::read_at(node, 0, &mut tete);
+        if lu < 3 || &tete[0..2] != b"#!" {
+            break;
+        }
+        let fin = tete[..lu].iter().position(|&b| b == b'\n').unwrap_or(lu);
+        let ligne = match core::str::from_utf8(&tete[2..fin]) {
+            Ok(texte) => texte.trim(),
+            Err(_) => return Err(-errno::ENOEXEC),
+        };
+        let (interp, arg) = match ligne.split_once(|c: char| c == ' ' || c == '\t') {
+            Some((i, a)) => (i, a.trim()),
+            None => (ligne, ""),
+        };
+        if interp.is_empty() {
+            return Err(-errno::ENOEXEC);
+        }
+        let mut nouveau: Vec<String> = Vec::new();
+        nouveau.push(String::from(interp));
+        if !arg.is_empty() {
+            nouveau.push(String::from(arg));
+        }
+        nouveau.push(path.clone());
+        nouveau.extend(argv.iter().skip(1).cloned());
+        argv = nouveau;
+        path = String::from(interp);
+        node = {
+            let fs = crate::fs::ramfs::fs();
+            match fs.resolve(&path, cwd) {
+                Some(n) if fs.nodes[n].kind == crate::fs::ramfs::NodeKind::File => n,
+                _ => return Err(-errno::ENOENT),
+            }
+        };
+    }
     let apres_ouverture_ns = crate::kernel::timer::monotonic_ns();
     if elf::parse_node(node).is_err() {
         return Err(-errno::ENOEXEC);
@@ -512,6 +553,7 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
         );
     }
     let nom_journal = path.clone();
+    let arguments = task::ligne_de_commande(&argv);
     // Releve TOT : `process` n'est plus empruntable au point no-return.
     let pid_journal = process.pid;
     // BOUCHAUD_JIT_RWX_V1 : verifie ICI, avant de reprendre le verrou du
@@ -520,6 +562,7 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
     {
         let mut metadata = process.metadata.lock();
         metadata.name = path;
+        metadata.arguments = arguments;
         metadata.image_java_sure = image_java_sure;
     }
     // BOUCHAUD_EOF_HORS_CLOSE_V1 : le pere de `posix_spawn` attend la fin de
@@ -945,14 +988,117 @@ pub fn send_signal(pid: u32, signal: u32) -> i64 {
     }
 }
 
-/// `kill(pid, sig)`.
-pub fn sys_kill(pid: i64, signal: u32) -> i64 {
-    if pid <= 0 {
-        // Groupes de processus : on traite comme « moi-meme ».
-        let self_pid = task::current_process().pid;
-        return send_signal(self_pid, signal);
+/// Signale chaque processus vivant du groupe `pgid`. `ESRCH` s'il n'y en a aucun.
+///
+/// BOUCHAUD_GROUPES_PROCESSUS_V1 -- `kill(-pgid, sig)` etait traite comme
+/// « moi-meme » : Claude Code, qui tue le groupe de son shell enfant au Ctrl+C,
+/// se signalait lui-meme.
+pub fn signale_groupe(pgid: u32, signal: u32) -> i64 {
+    let membres: alloc::vec::Vec<u32> = task::processes()
+        .iter()
+        .filter(|p| p.metadata.lock().pgid == pgid && !p.lifecycle.lock().zombie)
+        .map(|p| p.pid)
+        .collect();
+    if membres.is_empty() {
+        return -errno::ESRCH;
     }
-    send_signal(pid as u32, signal)
+    let mut resultat = 0;
+    for pid in membres {
+        let r = send_signal(pid, signal);
+        if r < 0 && r != -errno::ESRCH {
+            resultat = r;
+        }
+    }
+    resultat
+}
+
+/// `kill(pid, sig)` : `pid > 0` un processus, `0` le groupe de l'appelant,
+/// `< -1` le groupe `-pid`. `-1` (diffusion) n'est pas offert.
+pub fn sys_kill(pid: i64, signal: u32) -> i64 {
+    match pid {
+        0 => {
+            // Le verrou de metadonnees est rendu avant de parcourir les groupes.
+            let pgid = task::current_process().metadata.lock().pgid;
+            signale_groupe(pgid, signal)
+        }
+        -1 => -errno::ESRCH,
+        p if p < -1 => signale_groupe(p.unsigned_abs() as u32, signal),
+        p => send_signal(p as u32, signal),
+    }
+}
+
+fn processus_ou_soi(pid: i64) -> Option<alloc::sync::Arc<Process>> {
+    if pid == 0 {
+        Some(task::current_process())
+    } else {
+        task::process_by_pid(pid as u32)
+    }
+}
+
+/// `getpgid(pid)` (`pid == 0` : l'appelant).
+pub fn sys_getpgid(pid: i64) -> i64 {
+    match processus_ou_soi(pid) {
+        Some(p) => p.metadata.lock().pgid as i64,
+        None => -errno::ESRCH,
+    }
+}
+
+/// `getsid(pid)`.
+pub fn sys_getsid(pid: i64) -> i64 {
+    match processus_ou_soi(pid) {
+        Some(p) => p.metadata.lock().sid as i64,
+        None => -errno::ESRCH,
+    }
+}
+
+/// `setpgid(pid, pgid)` : l'appelant ou l'un de ses fils, dans sa session ; le
+/// groupe vise est le pid de la cible ou un groupe existant de la session.
+pub fn sys_setpgid(pid: i64, pgid: i64) -> i64 {
+    if pgid < 0 || pid < 0 {
+        return -errno::EINVAL;
+    }
+    let moi = task::current_process();
+    let Some(cible) = processus_ou_soi(pid) else { return -errno::ESRCH };
+    if cible.pid != moi.pid && cible.parent != moi.pid {
+        return -errno::ESRCH;
+    }
+    let visee = if pgid == 0 { cible.pid } else { pgid as u32 };
+    let (session, actuel) = {
+        let m = cible.metadata.lock();
+        (m.sid, m.pgid)
+    };
+    if visee == actuel {
+        return 0;
+    }
+    // Un chef de session ne change pas de groupe.
+    let session_moi = moi.metadata.lock().sid;
+    if session == cible.pid || session != session_moi {
+        return -errno::EPERM;
+    }
+    if visee != cible.pid
+        && !task::processes().iter().any(|p| {
+            let m = p.metadata.lock();
+            m.pgid == visee && m.sid == session && !p.lifecycle.lock().zombie
+        })
+    {
+        return -errno::EPERM;
+    }
+    cible.metadata.lock().pgid = visee;
+    0
+}
+
+/// `setsid()` : nouvelle session et nouveau groupe, tous deux egaux au pid.
+pub fn sys_setsid() -> i64 {
+    let moi = task::current_process();
+    let pid = moi.pid;
+    // Un chef de groupe ne peut pas devenir chef de session.
+    if task::processes().iter().any(|p| p.pid != pid && p.metadata.lock().pgid == pid && !p.lifecycle.lock().zombie) {
+        return -errno::EPERM;
+    }
+    let mut m = moi.metadata.lock();
+    m.pgid = pid;
+    m.sid = pid;
+    pid as i64
 }
 
 /// `tkill(tid, sig)` : le premier argument est un **identifiant de thread**,
@@ -977,8 +1123,15 @@ pub fn sys_tkill(tid: u32, signal: u32) -> i64 {
 /// Appele depuis le dispatch d'appel systeme, seul endroit ou la trame ring 3
 /// est a la fois accessible et modifiable.
 pub fn deliver_pending(frame: &mut TrapFrame) {
+    deliver_with_mask(frame, None);
+}
+
+/// Sélectionner le signal et calculer le masque du gestionnaire avec le
+/// masque COURANT. Lors de sigsuspend, seul le masque du retour diffère.
+/// Si un autre fil a pris le signal, l'attente doit continuer.
+pub(super) fn deliver_with_mask(frame: &mut TrapFrame, retour: Option<u64>) -> bool {
     if !task::in_user_task() {
-        return;
+        return false;
     }
     loop {
         // `deliver_pending` s'execute a la fin de CHAQUE appel systeme, et
@@ -999,19 +1152,21 @@ pub fn deliver_pending(frame: &mut TrapFrame) {
         // Un signal IGNORE n'a rien a attendre : n'importe quel fil le
         // consomme. Seul celui qui fera quelque chose est laisse.
         if task::signal_a_effet_en_attente() && task::laisse_le_signal_au_fil_principal() {
-            return;
+            return false;
         }
         // BOUCHAUD_SIGMASQUE_PAR_FIL_V1 : le masque du fil qui livre.
         let fil = task::current();
         let blocked = fil.masque_signaux.charge();
         let (signal, action) = {
-            let signals = process.signals.lock();
+            let mut signals = process.signals.lock();
             match signals.next_deliverable(blocked) {
-                None => return,
-                Some(signal) => (signal, signals.actions[signal as usize - 1]),
+                None => return false,
+                Some(signal) => {
+                    signals.clear(signal);
+                    (signal, signals.actions[signal as usize - 1])
+                }
             }
         };
-        process.signals.lock().clear(signal);
 
         if action.handler == SIG_IGN {
             continue;
@@ -1039,7 +1194,7 @@ pub fn deliver_pending(frame: &mut TrapFrame) {
             task::exit_group_par_signal(signal as i32);
         }
 
-        if !signal::deliver(frame, signal, &action, blocked) {
+        if !signal::deliver(frame, signal, &action, retour.unwrap_or(blocked)) {
             crate::serial_println!("[signal] pile utilisateur inaccessible : processus termine");
             drop(process);
             task::exit_group_par_signal(signal::SIGSEGV as i32);
@@ -1061,6 +1216,6 @@ pub fn deliver_pending(frame: &mut TrapFrame) {
         }
         // Un seul signal par retour : le suivant sera livre au retour du
         // gestionnaire courant.
-        return;
+        return true;
     }
 }

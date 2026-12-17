@@ -67,6 +67,8 @@ pub(crate) const KIND_NAVIGATEUR: usize = 6;
 /// diagnostic, pas une application qu'on lance tous les jours, et le menu
 /// Demarrer est exactement l'endroit ou on va le chercher quand on en a besoin.
 pub(crate) const KIND_JOURNAL: usize = 7;
+/// Logiciels non natifs : telechargement, installation, ouverture (ring 3).
+pub(crate) const KIND_LOGICIELS: usize = 12;
 
 /// Taille de la zone utile du navigateur, en pixels.
 ///
@@ -116,11 +118,11 @@ pub(crate) const NAV_HAUTEUR: i32 = 604;
 ///
 /// Le `kind` est explicite et non deduit de la position : retirer une entree ne
 /// doit pas decaler silencieusement les autres vers la mauvaise application.
-pub(crate) const MENU: [(&str, usize); 14] = [
+pub(crate) const MENU: [(&str, usize); 15] = [
     ("Ladybird", KIND_NAVIGATEUR), ("DOOM", KIND_DOOM),
     ("Terminal", 0), ("Fichiers", 1), ("Moniteur", KIND_MONITEUR), ("Reglages", KIND_SERVICES),
     ("Calculatrice", 4), ("Rustpad", 5), ("Journal", KIND_JOURNAL),
-    ("Notes", KIND_NOTES), ("Insights", KIND_INSIGHTS),
+    ("Notes", KIND_NOTES), ("Insights", KIND_INSIGHTS), ("Logiciels", KIND_LOGICIELS),
     ("Quitter", usize::MAX),
     ("Redemarrer", KIND_REDEMARRER),
     ("Eteindre", KIND_ETEINDRE),
@@ -169,7 +171,8 @@ pub(crate) const KIND_CALCULATRICE: usize = 4;
 
 pub(crate) enum App {
     Services,
-    Terminal { sb: Vec<String>, input: String, cwd: usize },
+    Terminal { sb: Vec<String>, input: String, cwd: usize,
+        #[cfg(volume_rr)] commande: Option<crate::gui::apps::terminal_exec::Commande> },
     Files { cur: usize, scroll: i32, selected: Option<usize>, history: crate::gui::apps::file_explorer::History,
         ui: crate::gui::apps::file_explorer::Ui },
     Monitor,
@@ -621,7 +624,7 @@ pub(crate) fn make_app(kind: usize, home: usize, spawn_n: &mut i32) -> Win {
     match kind {
         0 => Win::new("Terminal".to_string(), x, y, 380, 280,
             crate::gui::windowing::WindowFlags::STANDARD,
-            App::Terminal { sb: { let mut v = Vec::new(); v.push("Bouchaud OS terminal".to_string()); v }, input: String::new(), cwd: home }),
+            App::Terminal { sb: { let mut v = Vec::new(); v.push("Bouchaud OS terminal".to_string()); v }, input: String::new(), cwd: home, #[cfg(volume_rr)] commande: None }),
         // BOUCHAUD_ATELIER_FICHIERS_V1 : assez large pour la barre laterale
         // (`fichiers::LARGEUR_MIN_LATERALE`) et quatre colonnes de grille.
         1 => Win::new("Fichiers".to_string(), x, y, 780, 470,

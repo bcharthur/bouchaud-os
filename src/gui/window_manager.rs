@@ -719,6 +719,8 @@ fn boucle() {
     let mut widgets_visuels: Option<Client> = None;
     let mut widgets_visuels_tente = false;
     let mut wins: Vec<Win> = Vec::new();
+    #[cfg(volume_rr)]
+    let mut pont_rr = None;
     let mut menu_open = false;
     let mut suivi_dock = crate::gui::degats::Suivi::default();
     let mut suivi_infobulle = crate::gui::degats::Suivi::default();
@@ -1653,6 +1655,46 @@ fn boucle() {
                 services_initialises = true;
             }
         }
+        #[cfg(volume_rr_rust)]
+        if let Some((nom, url)) = crate::gui::connexion::prend() {
+            // D'abord un onglet du navigateur du bureau : l'utilisateur y est
+            // deja connecte. Sinon (navigateur ferme ou plus ancien), une
+            // fenêtre a part, avec son propre arbre et un profil jetable :
+            // deux navigateurs ne partagent jamais une base de cookies.
+            let onglet = wins.iter_mut().position(|w| match &mut w.app {
+                App::Navigateur { client } => client.ouvre_onglet(&url),
+                _ => false,
+            });
+            if let Some(i) = onglet {
+                wins[i].min = false;
+                remonte_fenetre(&mut wins, i);
+                degats.tout();
+                sale = true;
+                crate::serial_println!("CONNEXION_ONGLET fournisseur={}", nom);
+            }
+            let comptes = wins.iter().filter(|w| matches!(&w.app, App::Application { client }
+                if client.image == client::CHEMIN_NAVIGATEUR)).count();
+            let titre = alloc::format!("{} · Ladybird", nom);
+            let env = [alloc::format!("BOUCHAUD_M9_URL={}", url),
+                String::from(client::ENV_CONNEXION),
+                String::from("BOUCHAUD_LADYBIRD_EPHEMERAL=1"),
+                String::from("BOUCHAUD_DISABLE_DISK_CACHE=1"),
+                String::from("BOUCHAUD_DISABLE_SQL=1")];
+            if onglet.is_some() {
+                // Rien d'autre a ouvrir.
+            } else if comptes < 3 && lance_application_zone_env(&mut wins, home, &mut degats,
+                client::CHEMIN_NAVIGATEUR, &titre, (NAV_LARGEUR, NAV_HAUTEUR), &env) {
+                if let Some(w) = wins.last_mut() {
+                    w.x += (comptes as i32 - 1) * 128;
+                    w.y += comptes as i32 * 60;
+                    clamp_win(w);
+                }
+                degats.tout();
+                sale = true;
+            } else {
+                crate::serial_println!("CONNEXION_REFUSEE fournisseur={}", nom);
+            }
+        }
         let commande_lue = crate::gui::services::prend_commande();
         let vue = match commande_lue {
             0 => crate::gui::demarrage_navigateur::Commande::Aucune,
@@ -1779,6 +1821,98 @@ fn boucle() {
             if applique_reglage(r) {
                 sale = true;
                 degats.tout();
+            }
+        }
+
+        #[cfg(volume_rr)]
+        for w in &mut wins {
+            if crate::gui::apps::terminal_exec::pompe(&mut w.app) && !w.min {
+                sale = true;
+                degats.tout();
+            }
+        }
+
+        // Logiciels non natifs : la fenetre « Logiciels » (et elle seule) demande
+        // d'ouvrir un logiciel installe par le titre « x11:COMMANDE ». La commande
+        // doit etre un fichier de /usr/bin sans espace ni « .. » : le pont X11 la
+        // lance telle quelle.
+        let demande_x11 = wins.iter_mut().find_map(|w| {
+            let client = w.app.client_mut()?;
+            if client.image != CHEMIN_LOGICIELS {
+                return None;
+            }
+            let cmd = client.titre.strip_prefix("x11:").map(alloc::string::String::from)?;
+            client.titre = String::from("Logiciels");
+            Some(cmd)
+        });
+        #[cfg(volume_rr)]
+        let demande_x11 = {
+            use crate::fs::volume_rr;
+            let clic = demande_x11.as_deref() == Some("rustrover");
+            if clic {
+                volume_rr::demande();
+            }
+            // Identifier la fenêtre par le PID lancé ici, jamais par son titre.
+            let index = wins.iter().position(|w| w.app.client().is_some_and(|c|
+                c.image == CHEMIN_XBRIDGE && Some(c.pid) == pont_rr));
+            if index.is_none() {
+                pont_rr = None;
+            }
+            if volume_rr::ouverture() {
+                if let Some(i) = index {
+                    if wins[i].min {
+                        let id = wins[i].id;
+                        route_window_command(&mut wins[i], crate::gui::windowing::WindowCommand::Restore(id));
+                    }
+                    if let Some(c) = wins[i].app.client_mut() {
+                        c.abime_tout();
+                    }
+                    remonte_fenetre(&mut wins, i);
+                    degats.tout();
+                } else {
+                    let (w, h) = window::zone_maximale();
+                    let env = [
+                        #[cfg(volume_rr_rust)]
+                        String::from("CARGO_HOME=/usr/lib/rust/cargo-home"),
+                        #[cfg(volume_rr_rust)]
+                        String::from("BROWSER=/usr/bin/xdg-open"),
+                        // Terminal de l'IDE et outil Bash de Claude Code.
+                        #[cfg(volume_rr_rust)]
+                        String::from("SHELL=/usr/bin/bash"),
+                        #[cfg(volume_rr_rust)]
+                        String::from("CARGO_PROFILE_DEV_DEBUG=0"),
+                        #[cfg(volume_rr_rust)]
+                        String::from("CARGO_INCREMENTAL=0"),
+                        String::from("GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt"),
+                        // `fsnotifier` de JetBrains est lie a glibc : il ne peut pas
+                        // s'executer sur ce systeme musl (et `inotify` n'existe pas).
+                        // Le desactiver explicitement evite l'avertissement de l'IDE
+                        // sans rien promettre : les fichiers modifies hors de l'IDE
+                        // sont relus au retour sur la fenetre.
+                        String::from("BO_XBRIDGE_CMD=/usr/lib/jvm/java-25-openjdk/bin/java -Xshare:off -Xmx1g -Djava.awt.headless=false -Dsun.java2d.opengl=false -Didea.filewatcher.disabled=true @/rustrover.args"),
+                    ];
+                    if lance_application_zone_env(&mut wins, home, &mut degats, CHEMIN_XBRIDGE,
+                            "RustRover", (w.min(1280) as i32, h.min(900) as i32), &env) {
+                        pont_rr = wins.last().and_then(|w| w.app.client()).map(|c| c.pid);
+                    }
+                }
+                sale = true;
+            }
+            for c in wins.iter_mut().filter_map(|w| w.app.client_mut()) {
+                if c.image == CHEMIN_LOGICIELS {
+                    c.etat_rustrover(volume_rr::etat(pont_rr.is_some()));
+                }
+            }
+            if clic { None } else { demande_x11 }
+        };
+        if let Some(cmd) = demande_x11 {
+            if cmd.starts_with("/usr/bin/") && !cmd.contains("..") && !cmd.contains(' ') {
+                let nom = alloc::string::String::from(cmd.rsplit('/').next().unwrap_or("logiciel"));
+                let env = [alloc::format!("BO_XBRIDGE_CMD={}", cmd)];
+                lance_application_zone_env(&mut wins, home, &mut degats, CHEMIN_XBRIDGE, &nom, (800, 540), &env);
+                sale = true;
+            } else {
+                crate::serial_println!("LOGICIELS_DEMANDE_REFUSEE commande={}", cmd);
             }
         }
 
@@ -3006,6 +3140,9 @@ fn lance_calculatrice(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats) {
 /// (`gui::atlas_police`). `gui/apps/notes.rs` ne reste qu'en repli si le
 /// binaire est absent de l'image.
 pub(crate) const CHEMIN_NOTES: &str = "/bin/notes-gui";
+/// Logiciels non natifs (ring 3) et le pont X11 qui les affiche.
+pub(crate) const CHEMIN_LOGICIELS: &str = "/bin/logiciels-gui";
+pub(crate) const CHEMIN_XBRIDGE: &str = "/bin/xbridge";
 const ZONE_NOTES: (i32, i32) = (660, 470);
 
 /// Applique un reglage demande par une application BouchaudVisuels. Vrai s'il faut
@@ -3075,6 +3212,11 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
     {
         return;
     }
+    if kind == window::KIND_LOGICIELS
+        && lance_application_zone(wins, cwd, degats, CHEMIN_LOGICIELS, "Logiciels", (640, 440))
+    {
+        return;
+    }
     if kind == window::KIND_NOTES
         && lance_application_zone(wins, cwd, degats, CHEMIN_NOTES, "Bouchaud Notes", ZONE_NOTES)
     {
@@ -3099,7 +3241,14 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
 /// du protocole GUI dans une fenetre standard (`BO_AUTOSTART_APP=/chemin`).
 fn lance_application(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, chemin: &str) {
     let titre = chemin.rsplit('/').next().unwrap_or(chemin);
-    lance_application_zone(wins, cwd, degats, chemin, titre, (640, 400));
+    // Les dialogues de premier lancement de l'IDE depassent 640 x 400.
+    let zone = if chemin == CHEMIN_XBRIDGE {
+        let (w, h) = window::zone_maximale();
+        (w.min(1280) as i32, h.min(900) as i32)
+    } else {
+        (640, 400)
+    };
+    lance_application_zone(wins, cwd, degats, chemin, titre, zone);
 }
 
 fn lance_application_zone(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, chemin: &str,

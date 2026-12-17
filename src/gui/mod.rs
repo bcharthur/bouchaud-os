@@ -31,6 +31,8 @@ pub mod geometrie;
 /// `demarrage_navigateur.rs`.
 pub mod demarrage_navigateur;
 pub mod services;
+#[cfg(volume_rr_rust)]
+pub(crate) mod connexion;
 pub mod power_screen;
 pub mod verrou;
 pub mod client;

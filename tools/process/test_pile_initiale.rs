@@ -26,26 +26,18 @@ use pile_initiale::{ecriture_dans_la_fenetre, fenetre, octets_bruts, tient_dans,
 const PILE: u64 = 8 * 1024 * 1024;
 const SOMMET: u64 = 0x7fff_0000_0000;
 
-/// Ce que `build_stack` consomme reellement, simule ici avec la MEME regle
-/// que `push_bytes` : reculer de la longueur, puis aligner vers le bas sur
-/// huit octets.
-///
-/// C'est le coeur du banc : si cette simulation et `octets_bruts` divergent,
-/// la fenetre est fausse. Elle est ecrite a partir du code de `build_stack`
-/// et non a partir de `octets_bruts`, sans quoi le banc ne verifierait que sa
-/// propre coherence.
+/// Consommation de build_stack, independante de la borne conservative
+/// octets_bruts. Les chaines argv et envp sont contigues. Les objets
+/// de l'auxv sont alignes sur huit octets.
 fn consomme_reellement(argv: &[usize], envp: &[usize], auxv_entrees: u64) -> u64 {
     let mut curseur: u64 = SOMMET - 16;
-    let mut pousse = |longueur: u64, curseur: &mut u64| {
+    let pousse = |longueur: u64, curseur: &mut u64| {
         *curseur -= longueur;
         *curseur &= !0x7;
     };
 
-    for longueur in argv.iter() {
-        pousse(*longueur as u64 + 1, &mut curseur);
-    }
-    for longueur in envp.iter() {
-        pousse(*longueur as u64 + 1, &mut curseur);
+    for longueur in envp.iter().rev().chain(argv.iter().rev()) {
+        curseur -= *longueur as u64 + 1;
     }
     pousse(16, &mut curseur); // AT_RANDOM
     pousse(7, &mut curseur); // "x86_64\0"

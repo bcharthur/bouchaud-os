@@ -78,6 +78,11 @@ pub enum Genre {
     /// a annonce deux tampons dans `Hello` (BOUCHAUD_GUI_SURFACE_DEUX_TAMPONS_V1,
     /// voir `gui::surface_tampons`) : un client V1 ne le recoit jamais.
     Liberation = 0x108,
+    /// LAB, vers Logiciels seulement. Etat, blocs vérifiés et total (3 u32 LE).
+    EtatRustRover = 0x109,
+    /// Ouvrir cette adresse dans un nouvel onglet. Charge : l'URL en UTF-8.
+    /// Envoye au seul navigateur qui l'annonce dans `Hello` (`CAPACITE_ONGLETS`).
+    OuvreOnglet = 0x10A,
 }
 
 impl Genre {
@@ -99,6 +104,8 @@ impl Genre {
             0x106 => Genre::CloseRequest,
             0x107 => Genre::PressePapiers,
             0x108 => Genre::Liberation,
+            0x109 => Genre::EtatRustRover,
+            0x10A => Genre::OuvreOnglet,
             _ => return None,
         })
     }

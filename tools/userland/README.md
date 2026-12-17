@@ -707,20 +707,43 @@ déplie du disque au démarrage et l'y réécrit sur `sync`.
 
 ```
 disque de données (hdb)
-├── archive tar          lue au démarrage, depuis le début
-└── zone persistante     8 Mio, écrite depuis la fin
+├── archive USTAR       2 Gio au plus, fichiers > 4 Mio lus à la demande
+└── zone /persist       128 Mio, deux générations de moins de 64 Mio chacune
 ```
 
-Les deux ne se rencontrent jamais tant que l'image porte les deux, ce dont
-`mkdisk.sh` se charge. La zone est réécrite en entier à chaque `sync` — ni
-allocateur de blocs ni table d'inodes, ce qui convient à quelques mégaoctets
-écrits rarement. L'en-tête part **en dernier** : jusque-là la zone porte encore
-l'ancienne magie, donc l'ancien contenu, et une coupure laisse la version
-précédente plutôt qu'un mélange des deux.
+`mkdisk.sh` crée une image **neuve**. Pour actualiser les logiciels d'une VM
+arrêtée en conservant ses données, préparer une image candidate distincte
+avec l'ensemble des logiciels et fichiers de démarrage souhaités. Depuis
+`tools/userland/`, utiliser par exemple les commandes suivantes.
 
-`sync` écrit tout ; `fsync` n'écrit que si le descripteur désigne un fichier de
-`/persist` — un programme en émet sans compter, et chacun coûterait sinon une
-réécriture complète.
+```sh
+IMAGE="$PWD/candidate.img" TMPDIR="$PWD" ./mkdisk.sh "$PWD/out"
+python3 actualise_disque.py userland.img candidate.img
+```
+
+L'outil remplace l'archive entière. Il vérifie le format des deux images,
+exige une zone vierge dans la candidate et recopie les 128 Mio de l'ancienne
+image, superblocs et demi-zones compris. Il relit les deux empreintes SHA-256
+après `fsync`, remplace le fichier par renommage atomique puis synchronise le
+répertoire. Prévoir la place d'une copie supplémentaire de la candidate.
+L'outil est réservé aux images ordinaires issues de `mkdisk.sh` sous Linux.
+Employer uniquement des sources de confiance. Les empreintes vérifient la copie.
+
+Les logiciels de l'archive sont ainsi disponibles à chaque démarrage.
+Une installation faite en RAM dans l'invité reste temporaire. Ce mécanisme
+hors ligne ne modifie ni la capacité inscriptible de `/persist`, ni les
+partitions des machines installées. Pour le stockage inscriptible, le noyau
+écrit la demi-zone inactive, demande la vidange du volume, publie le superbloc
+de génération suivante et redemande une vidange avant de confirmer `fsync`.
+
+Depuis la racine du dépôt, ces commandes testent la conservation des données
+sur l'hôte puis sur trois démarrages, avec une sonde au-delà du premier Gio.
+
+```sh
+python3 tools/ci/stockage/test_actualise_disque.py
+python3 tools/ci/stockage/test_actualise_disque.py \
+  target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin target/reprise-hdb --accel kvm
+```
 
 Le navigateur y range ses témoins, son cache HTTP et son `localStorage`
 (`moteur/stockage.py`). Sans zone persistante — sur la machine de

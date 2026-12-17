@@ -97,7 +97,7 @@ pub(crate) fn liste(cur: usize) -> Vec<f::Entree> {
 
 /// Dossier traversable ?
 fn dossier_ouvrable(fs: &ramfs::FileSystem, idx: usize) -> bool {
-    idx < ramfs::MAX_NODES && fs.nodes[idx].used && fs.nodes[idx].kind == ramfs::NodeKind::Dir
+    idx < fs.nodes.len() && fs.nodes[idx].used && fs.nodes[idx].kind == ramfs::NodeKind::Dir
         && fs.can(idx, ramfs::PERM_X)
 }
 
@@ -107,7 +107,7 @@ fn ancetres(cur: usize) -> Vec<(usize, String)> {
     let mut v = Vec::new();
     let mut i = cur;
     for _ in 0..64 {
-        if i == 0 || i >= ramfs::MAX_NODES { break; }
+        if i == 0 || i >= fs.nodes.len() { break; }
         v.push((i, String::from(fs.nodes[i].name_str())));
         i = fs.nodes[i].parent;
     }
@@ -337,7 +337,7 @@ pub(crate) fn draw(cur: usize, scroll: i32, selected: Option<usize>, history: &H
         // Le stockage dit ce qu'il est, dossier par dossier : sous `/persist`,
         // le disque (ecriture differee, BOUCHAUD_ECRITURE_DIFFEREE_V1) ;
         // ailleurs, le RAMFS, qui ne survit pas au redemarrage.
-        let persistant = ramfs::fs().sous_persistant(cur);
+        let persistant = ramfs::fs().racine_durable(cur).is_some();
         let droite = if persistant { "Sur le disque \u{b7} persistant" } else { "RAMFS \u{b7} non persistant" };
         let w = fb::text_width(droite, CORPS_PETIT, false) as i32;
         texte(etat.x + etat.w - w - 14, etat.y + 6, droite, pal().encre_tenue, CORPS_PETIT, false);

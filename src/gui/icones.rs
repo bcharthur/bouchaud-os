@@ -71,6 +71,32 @@ const SOURCES: [[&[u8]; 6]; 13] = [
 
 pub const NOMBRE: usize = SOURCES.len();
 
+// Le dock a ses propres sources. Les menus, le bureau et la grille
+// conservent leurs icones, y compris les ressources du profil local.
+macro_rules! pictogramme {
+    ($nom:literal) => {
+        [
+            include_bytes!(concat!("../assets/atelier/dock/", $nom, "-64.png")).as_slice(),
+            include_bytes!(concat!("../assets/atelier/dock/", $nom, "-104.png")).as_slice(),
+        ]
+    };
+}
+pub const DOCK_LOGICIELS: usize = NOMBRE;
+pub const DOCK_RUSTROVER: usize = NOMBRE + 1;
+const DOCK: [[&[u8]; 2]; NOMBRE + 2] = [
+    pictogramme!("navigateur"), pictogramme!("calculatrice"), pictogramme!("terminal"),
+    pictogramme!("fichiers"), pictogramme!("edition"), pictogramme!("services"),
+    pictogramme!("notes"), pictogramme!("insights"), pictogramme!("moniteur"),
+    pictogramme!("journal"), pictogramme!("services"), pictogramme!("doom"),
+    pictogramme!("lanceur"), pictogramme!("logiciels"), pictogramme!("rustrover"),
+];
+
+pub fn dessine_dock(index: usize, x: usize, y: usize, cote: usize) {
+    if index < DOCK.len() {
+        dessine(NOMBRE + index, x, y, cote);
+    }
+}
+
 /// Indice de la tuile Parametres (pas encore d'application).
 pub const PARAMETRES: usize = 10;
 /// Indice de la tuile du lanceur d'applications (cellule du Dock).
@@ -92,7 +118,7 @@ pub fn octets(index: usize, cote: usize) -> Option<&'static [u8]> {
 }
 
 fn prepare(index: usize, cote: usize) -> Option<&'static Prete> {
-    if index >= NOMBRE || cote == 0 {
+    if index >= NOMBRE + DOCK.len() || cote == 0 {
         return None;
     }
     // SAFETY : fil unique du gestionnaire de fenetres (voir l'en-tete).
@@ -101,20 +127,30 @@ fn prepare(index: usize, cote: usize) -> Option<&'static Prete> {
         if let Some(i) = cache.iter().position(|p| p.index == index && p.cote == cote) {
             return cache.get(i);
         }
-        let pixels = match depuis_disque(index, cote).or_else(|| octets(index, cote).map(|o| o.to_vec())) {
-            Some(png) => {
-                let image = crate::gui::png::decode(&png)?;
-                if image.largeur != cote || image.hauteur != cote {
-                    return None;
-                }
+        let pixels = if index >= NOMBRE {
+            let pictos = DOCK.get(index - NOMBRE)?;
+            let image = crate::gui::png::decode(pictos[usize::from(cote != TAILLE_DOCK)])?;
+            if image.largeur == cote && image.hauteur == cote {
                 image.pixels
+            } else {
+                reduit(&image, cote)
             }
-            None => {
-                let grande = match depuis_disque(index, TAILLE_DOCK_MAX) {
-                    Some(png) => crate::gui::png::decode(&png)?,
-                    None => crate::gui::png::decode(SOURCES[index][TAILLES.len() - 1])?,
-                };
-                reduit(&grande, cote)
+        } else {
+            match depuis_disque(index, cote).or_else(|| octets(index, cote).map(|o| o.to_vec())) {
+                Some(png) => {
+                    let image = crate::gui::png::decode(&png)?;
+                    if image.largeur != cote || image.hauteur != cote {
+                        return None;
+                    }
+                    image.pixels
+                }
+                None => {
+                    let grande = match depuis_disque(index, TAILLE_DOCK_MAX) {
+                        Some(png) => crate::gui::png::decode(&png)?,
+                        None => crate::gui::png::decode(SOURCES[index][TAILLES.len() - 1])?,
+                    };
+                    reduit(&grande, cote)
+                }
             }
         };
         cache.push(Prete { index, cote, pixels });
@@ -204,6 +240,7 @@ pub fn pour_kind(kind: usize) -> Option<usize> {
         crate::gui::window::KIND_SERVICES => Some(5),
         crate::gui::window::KIND_NOTES => Some(6),
         crate::gui::window::KIND_INSIGHTS => Some(7),
+        crate::gui::window::KIND_LOGICIELS => Some(12),
         3 => Some(8), // Moniteur
         crate::gui::window::KIND_JOURNAL => Some(9),
         _ => None,
@@ -223,6 +260,7 @@ pub fn pour_app(app: &crate::gui::window::App) -> Option<usize> {
         // le programme lance, pas par le titre que le client choisit.
         App::Application { client } => match client.image.as_str() {
             crate::gui::window_manager::CHEMIN_NOTES => 6,
+            crate::gui::window_manager::CHEMIN_LOGICIELS => 12,
             crate::gui::window_manager::CHEMIN_JOURNAL => 9,
             crate::gui::window_manager::CHEMIN_CALCULATRICE => 1,
             crate::gui::window_manager::CHEMIN_MONITEUR => 8,

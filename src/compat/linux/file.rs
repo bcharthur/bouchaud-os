@@ -294,6 +294,7 @@ pub fn lit_octets(fd: i32, buffer: u64, count: usize, non_bloquant: bool) -> i64
     };
 
     match kind {
+        FdKind::Pty(p, c) => super::pty::lit(&p, c, buffer, count, non_bloquant),
         FdKind::Console => {
             let data = console_read(count);
             if !user_write(buffer, &data) {
@@ -334,7 +335,7 @@ pub fn lit_octets(fd: i32, buffer: u64, count: usize, non_bloquant: bool) -> i64
             let offset = process
                 .files.lock()
                 .get(fd)
-                .map(|d| d.offset)
+                .map(|d| d.position())
                 .unwrap_or(0);
             let total = backing::logical_len(node);
             if offset >= total {
@@ -346,7 +347,7 @@ pub fn lit_octets(fd: i32, buffer: u64, count: usize, non_bloquant: bool) -> i64
                 Err(code) => return code,
             };
             if let Some(desc) = process.files.lock().get_mut(fd) {
-                desc.offset = offset + got;
+                desc.place_position(offset + got);
             }
             got as i64
         }
@@ -358,7 +359,7 @@ pub fn lit_octets(fd: i32, buffer: u64, count: usize, non_bloquant: bool) -> i64
             let offset = process
                 .files.lock()
                 .get(fd)
-                .map(|d| d.offset)
+                .map(|d| d.position())
                 .unwrap_or(0);
             if offset >= contenu.len() {
                 return 0;
@@ -368,7 +369,7 @@ pub fn lit_octets(fd: i32, buffer: u64, count: usize, non_bloquant: bool) -> i64
                 return -errno::EFAULT;
             }
             if let Some(desc) = process.files.lock().get_mut(fd) {
-                desc.offset = fin;
+                desc.place_position(fin);
             }
             (fin - offset) as i64
         }
@@ -441,6 +442,24 @@ pub fn lit_octets(fd: i32, buffer: u64, count: usize, non_bloquant: bool) -> i64
                 -errno::EFAULT
             }
         }
+        FdKind::Inotify(etat) => loop {
+            let ticket = crate::kernel::fd::readiness_ticket();
+            let lu = etat.lock().instance.lit(count);
+            match lu {
+                Err(code) => return code,
+                Ok(octets) if !octets.is_empty() => {
+                    return if user_write(buffer, &octets) { octets.len() as i64 } else { -errno::EFAULT };
+                }
+                Ok(_) => {}
+            }
+            if non_bloquant {
+                return -errno::EAGAIN;
+            }
+            if task::signal_interrompt_attente() {
+                return -errno::EINTR;
+            }
+            crate::kernel::fd::wait_readiness(ticket, None);
+        },
         FdKind::TimerFd(state) => {
             if count < 8 {
                 return -errno::EINVAL;
@@ -635,6 +654,7 @@ pub fn ecrit_octets(fd: i32, data: &[u8]) -> i64 {
     };
 
     match kind {
+        FdKind::Pty(p, c) => super::pty::ecrit(&p, c, data, fd_flags(fd) & O_NONBLOCK != 0),
         FdKind::Console => {
             // LE SEUL CANAL PAR OU UN REFUS DE NAVIGATION SORT DE L'ANNEAU 3.
             //
@@ -717,15 +737,15 @@ pub fn ecrit_octets(fd: i32, data: &[u8]) -> i64 {
             //
             // L'ajout en fin de fichier reste atomique : `start` se lit et
             // s'ecrit sous le meme garde `fs`.
-            let (offset, append) = {
+            let (position, append) = {
                 let borrowed = process.files.lock();
                 let desc = borrowed.get(fd).unwrap();
-                (desc.offset, desc.flags & O_APPEND != 0)
+                (desc.position_partagee(), desc.flags & O_APPEND != 0)
             };
             let end = {
                 let mut fs = ramfs::fs();
                 let content = &mut fs.nodes[node].content;
-                let start = if append { content.len() } else { offset };
+                let start = if append { content.len() } else { position.load(core::sync::atomic::Ordering::Acquire) };
                 if start + data.len() > ramfs::MAX_FILE_SIZE {
                     return -errno::EFBIG;
                 }
@@ -738,12 +758,12 @@ pub fn ecrit_octets(fd: i32, data: &[u8]) -> i64 {
                 }
                 content[start..end].copy_from_slice(&data);
                 fs.touche(node); // BOUCHAUD_MTIME_STABLE_V1
+                // Sous le meme garde : deux processus qui partagent la
+                // position n'ecrivent jamais au meme endroit.
+                position.store(end, core::sync::atomic::Ordering::Release);
                 end
             };
             crate::kernel::partage::coherence_apres_ecriture(node, end - data.len(), &data);
-            if let Some(desc) = process.files.lock().get_mut(fd) {
-                desc.offset = end;
-            }
             data.len() as i64
         }
         FdKind::Dir(_) | FdKind::DossierMonte(_) => -errno::EISDIR,
@@ -798,7 +818,7 @@ pub fn ecrit_octets(fd: i32, data: &[u8]) -> i64 {
             crate::kernel::fd::notifie_cle(crate::kernel::fd::cle_de(&state));
             8
         }
-        FdKind::TimerFd(_) => -errno::EINVAL,
+        FdKind::TimerFd(_) | FdKind::Inotify(_) => -errno::EINVAL,
         FdKind::Socket(_) => {
             // Lot B7 (BOUCHAUD_RESEAU_SANS_BKL_V1) : SocketState et anneaux
             // reseau sous leurs verrous propres, dans `envoie_octets`.
@@ -1000,7 +1020,7 @@ pub fn sys_sendfile(out_fd: i32, in_fd: i32, offset_ptr: u64, count: usize) -> i
     let (source, position_courante) = {
         let borrowed = process.files.lock();
         match borrowed.get(in_fd) {
-            Some(desc) => (desc.kind.clone(), desc.offset),
+            Some(desc) => (desc.kind.clone(), desc.position()),
             None => return -errno::EBADF,
         }
     };
@@ -1067,7 +1087,7 @@ pub fn sys_sendfile(out_fd: i32, in_fd: i32, offset_ptr: u64, count: usize) -> i
             return -errno::EFAULT;
         }
     } else if let Some(desc) = process.files.lock().get_mut(in_fd) {
-        desc.offset = depart + envoyes;
+        desc.place_position(depart + envoyes);
     }
 
     envoyes as i64
@@ -1116,7 +1136,7 @@ pub fn sys_pread(fd: i32, buffer: u64, count: usize, offset: i64) -> i64 {
             (fin - offset) as i64
         }
         FdKind::Dir(_) | FdKind::DossierMonte(_) => -errno::EISDIR,
-        FdKind::Pipe(..) | FdKind::Socket(_) | FdKind::SocketPair(..) => -errno::ESPIPE,
+        FdKind::Pty(..) | FdKind::Pipe(..) | FdKind::Socket(_) | FdKind::SocketPair(..) => -errno::ESPIPE,
         // Peripheriques sans position (null, zero, random...) : le decalage
         // n'a pas de sens, la lecture est la lecture ordinaire.
         _ => sys_read(fd, buffer, count),
@@ -1160,7 +1180,7 @@ pub fn sys_pwrite(fd: i32, buffer: u64, count: usize, offset: i64) -> i64 {
             data.len() as i64
         }
         FdKind::Dir(_) | FdKind::DossierMonte(_) => -errno::EISDIR,
-        FdKind::Pipe(..) | FdKind::Socket(_) | FdKind::SocketPair(..) => -errno::ESPIPE,
+        FdKind::Pty(..) | FdKind::Pipe(..) | FdKind::Socket(_) | FdKind::SocketPair(..) => -errno::ESPIPE,
         _ => sys_write(fd, buffer, count),
     }
 }
@@ -1238,6 +1258,20 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
 
     let process = task::current_process();
 
+    if let Some(resultat) = super::pty::ouvre(&path) {
+        if flags & O_ACCMODE != O_RDWR { return -errno::EACCES; }
+        if flags & O_DIRECTORY != 0 { return -errno::ENOTDIR; }
+        let kind = match resultat {
+            Ok(k) => k,
+            Err(e) => return e,
+        };
+        let mut desc = FileDesc::new(kind);
+        desc.flags = flags;
+        desc.cloexec = flags & O_CLOEXEC != 0;
+        let fd = process.files.lock().insert(desc);
+        return fd as i64;
+    }
+
     // Peripheriques synthetiques d'abord : ils n'existent pas dans le RAMFS.
     if let Some(kind) = device_for_path(&path) {
         // Ouvrir le framebuffer, c'est demander un ecran : on bascule la carte
@@ -1296,7 +1330,10 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
             if flags & O_CREAT == 0 {
                 return -errno::ENOENT;
             }
-            let cwd = process.metadata.lock().cwd;
+            let (cwd, umask) = {
+                let metadata = process.metadata.lock();
+                (metadata.cwd, metadata.umask)
+            };
             let mut fs = ramfs::fs();
             let (parent, name) = match fs.resolve_parent_name(&path, cwd) {
                 Some(value) => value,
@@ -1317,7 +1354,7 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
                     // SECURITY_OWNER_OPEN
                     let (owner_uid, owner_gid) =
                         crate::kernel::security::policy::filesystem_owner();
-                    fs.nodes[node].mode = (mode & 0o777) as u16;
+                    fs.nodes[node].mode = (mode & 0o777) as u16 & !umask;
                     fs.nodes[node].uid = owner_uid;
                     fs.nodes[node].gid = owner_gid;
                     node
@@ -1363,7 +1400,7 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
     desc.flags = flags;
     desc.cloexec = flags & O_CLOEXEC != 0;
     if flags & O_APPEND != 0 {
-        desc.offset = backing::disk_len(node).unwrap_or(longueur);
+        desc.place_position(backing::disk_len(node).unwrap_or(longueur));
     }
     let fd = process.files.lock().insert(desc);
     fd as i64
@@ -1424,12 +1461,12 @@ pub fn sys_lseek(fd: i32, offset: i64, whence: u32) -> i64 {
         FdKind::File(node) => backing::logical_len(node) as i64,
         FdKind::Dir(_) => 0,
         FdKind::Instantane(ref contenu) => contenu.len() as i64,
-        FdKind::Console | FdKind::Pipe(_, _) => return -errno::ESPIPE,
+        FdKind::Console | FdKind::Pty(..) | FdKind::Pipe(_, _) => return -errno::ESPIPE,
         _ => 0,
     };
     let base = match whence {
         SEEK_SET => 0,
-        SEEK_CUR => desc.offset as i64,
+        SEEK_CUR => desc.position() as i64,
         SEEK_END => size,
         _ => return -errno::EINVAL,
     };
@@ -1437,7 +1474,7 @@ pub fn sys_lseek(fd: i32, offset: i64, whence: u32) -> i64 {
     if target < 0 {
         return -errno::EINVAL;
     }
-    desc.offset = target as usize;
+    desc.place_position(target as usize);
     target
 }
 
@@ -1575,7 +1612,19 @@ pub fn sys_fcntl(fd: i32, command: u32, arg: u64) -> i64 {
             None => -errno::EBADF,
         },
         F_GETFL => match borrowed.get(fd) {
-            Some(desc) => desc.flags as i64,
+            // Le mode d'acces (O_ACCMODE) fait partie de la reponse sous Linux. libuv
+            // (Node) lit O_RDONLY sur un terminal et en conclut que le flux n'est pas
+            // inscriptible : toute ecriture rendait EPIPE.
+            Some(desc) => {
+                let acces: u32 = match &desc.kind {
+                    FdKind::Console | FdKind::Pty(..) => 2,
+                    FdKind::Socket(_) | FdKind::SocketPair(_, _) => 2,
+                    FdKind::Pipe(_, true) => 0,
+                    FdKind::Pipe(_, false) => 1,
+                    _ => 0,
+                };
+                ((desc.flags & !3) | acces) as i64
+            }
             None => -errno::EBADF,
         },
         F_SETFL => match borrowed.get_mut(fd) {
@@ -1647,7 +1696,7 @@ fn fcntl_verrou(fd: i32, command: u32, arg: u64) -> i64 {
         };
         (
             noeud,
-            desc.offset as i64,
+            desc.position() as i64,
             backing::logical_len(noeud) as i64,
             process.pid,
         )
@@ -1785,7 +1834,12 @@ fn fill_stat(node: usize) -> [u8; 144] {
     } else {
         backing::disk_len(node).unwrap_or(entry.content.len()) as u64
     };
-    stat_bytes_date(node as u64, mode, entry.uid as u32, entry.gid as u32, size, entry.mtime)
+    let mut buffer = stat_bytes_date(node as u64, mode, entry.uid as u32, entry.gid as u32, size, entry.mtime);
+    buffer[72..80].copy_from_slice(&entry.atime.to_le_bytes());
+    buffer[80..84].copy_from_slice(&entry.atime_ns.to_le_bytes());
+    buffer[96..100].copy_from_slice(&entry.mtime_ns.to_le_bytes());
+    buffer[104..112].copy_from_slice(&entry.ctime.to_le_bytes());
+    buffer
 }
 
 /// Compose les 144 octets d'un `struct stat`.
@@ -1826,6 +1880,10 @@ pub fn sys_stat_path(path_addr: u64, out: u64, _no_follow: bool) -> i64 {
         Some(path) => absolute(&path),
         None => return -errno::EFAULT,
     };
+    if super::pty::existe(&path) {
+        let buffer = stat_bytes(1, S_IFCHR | 0o620, 0, 0, 0);
+        return if user_write(out, &buffer) { 0 } else { -errno::EFAULT };
+    }
     if let Some(kind) = device_for_path(&path) {
         // Un instantane est un fichier ordinaire, pas un peripherique : c'est
         // ce que `stat` doit dire, et avec sa taille. La glibc dimensionne le
@@ -1873,7 +1931,7 @@ pub fn sys_fstat(fd: i32, out: u64) -> i64 {
     let buffer = match kind {
         FdKind::GpuRender(_) => stat_gpu_render(),
         FdKind::File(node) | FdKind::Dir(node) => fill_stat(node),
-        FdKind::Console => stat_bytes(0, S_IFCHR | 0o620, 0, 0, 0),
+        FdKind::Console | FdKind::Pty(..) => stat_bytes(0, S_IFCHR | 0o620, 0, 0, 0),
         FdKind::Pipe(_, _) => stat_bytes(0, S_IFIFO | 0o600, 0, 0, 0),
         // Les deux sortes de sockets. Sans ce cas, elles tombaient dans le
         // fourre-tout `S_IFCHR` ci-dessous et `S_ISSOCK` etait faux : le
@@ -1935,7 +1993,7 @@ pub fn sys_statx(dirfd: i32, path_addr: u64, _flags: u32, _mask: u32, out: u64) 
         resolve(&absolute(&path))
     };
 
-    let (mode, size, uid, gid, inode, date) = match node {
+    let (mode, size, uid, gid, inode, dates) = match node {
         Some(node) => {
             let fs = ramfs::fs();
             let entry = &fs.nodes[node];
@@ -1950,16 +2008,17 @@ pub fn sys_statx(dirfd: i32, path_addr: u64, _flags: u32, _mask: u32, out: u64) 
             } else {
                 backing::disk_len(node).unwrap_or(entry.content.len()) as u64
             };
-            (mode, size, entry.uid as u32, entry.gid as u32, node as u64, entry.mtime)
+            (mode, size, entry.uid as u32, entry.gid as u32, node as u64,
+                [(entry.atime, entry.atime_ns), (0, 0), (entry.ctime, 0), (entry.mtime, entry.mtime_ns)])
         }
         None if !path.is_empty() && device_for_path(&absolute(&path)).is_some() => {
             let maintenant = crate::kernel::abi::unix_time();
             match device_for_path(&absolute(&path)) {
                 Some(FdKind::Instantane(contenu)) => {
-                    (S_IFREG | 0o444, contenu.len() as u64, 0, 0, 1, maintenant)
+                    (S_IFREG | 0o444, contenu.len() as u64, 0, 0, 1, [(maintenant, 0); 4])
                 }
-                Some(FdKind::DossierMonte(_)) => (S_IFDIR | 0o555, 0, 0, 0, 1, maintenant),
-                _ => (S_IFCHR | 0o666, 0, 0, 0, 1, maintenant),
+                Some(FdKind::DossierMonte(_)) => (S_IFDIR | 0o555, 0, 0, 0, 1, [(maintenant, 0); 4]),
+                _ => (S_IFCHR | 0o666, 0, 0, 0, 1, [(maintenant, 0); 4]),
             }
         }
         None => return -errno::ENOENT,
@@ -1978,8 +2037,9 @@ pub fn sys_statx(dirfd: i32, path_addr: u64, _flags: u32, _mask: u32, out: u64) 
     buffer[48..56].copy_from_slice(&size.div_ceil(512).to_le_bytes());
     // stx_atime, stx_btime, stx_ctime, stx_mtime : { i64 tv_sec; u32 tv_nsec; i32 }.
     // Ils restaient a zero alors que le masque les annonce.
-    for offset in [64usize, 80, 96, 112] {
-        buffer[offset..offset + 8].copy_from_slice(&date.to_le_bytes());
+    for (offset, (sec, ns)) in [64usize, 80, 96, 112].into_iter().zip(dates) {
+        buffer[offset..offset + 8].copy_from_slice(&sec.to_le_bytes());
+        buffer[offset + 8..offset + 12].copy_from_slice(&ns.to_le_bytes());
     }
     if user_write(out, &buffer) {
         0
@@ -1994,10 +2054,110 @@ pub fn sys_access(path_addr: u64, _mode: u32) -> i64 {
         Some(path) => absolute(&path),
         None => return -errno::EFAULT,
     };
-    if device_for_path(&path).is_some() || resolve(&path).is_some() {
+    if super::pty::existe(&path) || device_for_path(&path).is_some() || resolve(&path).is_some() {
         0
     } else {
         -errno::ENOENT
+    }
+}
+
+/// Cargo restaure les dates des fichiers extraits. musl utilise aussi
+/// utimensat(fd, NULL, ...) pour futimens. Lire les deux dates avant toute
+/// mutation et conserver la politique de changement de metadonnees.
+pub fn sys_utimensat(dirfd: i32, path_addr: u64, times: u64, flags: u32) -> i64 {
+    use crate::kernel::security::{filesystem::Mutation, policy, Capabilities};
+    const AT_EMPTY_PATH: u32 = 0x1000;
+    const AT_SYMLINK_NOFOLLOW: u32 = 0x100;
+    const NOW: u64 = (1 << 30) - 1;
+    const OMIT: u64 = NOW - 1;
+    if flags & !(AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW) != 0 || (path_addr == 0 && flags != 0) {
+        return -errno::EINVAL;
+    }
+    let now = crate::kernel::abi::unix_time();
+    let mut dates = [Some((now, 0u32)); 2];
+    if times != 0 {
+        let Some(raw) = user_read(times, 32) else { return -errno::EFAULT };
+        for (date, ts) in dates.iter_mut().zip(raw.chunks_exact(16)) {
+            let sec = u64::from_le_bytes(ts[..8].try_into().unwrap());
+            *date = match u64::from_le_bytes(ts[8..].try_into().unwrap()) {
+                NOW => Some((now, 0)),
+                OMIT => None,
+                ns @ 0..=999_999_999 => Some((sec, ns as u32)),
+                _ => return -errno::EINVAL,
+            };
+        }
+        if dates == [None, None] {
+            return 0;
+        }
+    }
+    let path = if path_addr == 0 {
+        String::new()
+    } else {
+        let Some(raw) = crate::kernel::abi::resolve_user_path(path_addr) else { return -errno::EFAULT };
+        if raw.is_empty() && flags & AT_EMPTY_PATH == 0 {
+            return -errno::ENOENT;
+        }
+        raw
+    };
+    let (path, expected) = if path.is_empty() {
+        let node = match genre_du_fd(dirfd) {
+            Some(FdKind::File(node) | FdKind::Dir(node)) => node,
+            Some(_) => return -errno::EINVAL,
+            None => return -errno::EBADF,
+        };
+        (ramfs::path_string(&ramfs::fs(), node), Some(node))
+    } else {
+        match absolute_at(dirfd, &path) {
+            Ok(p) => (p, None),
+            Err(e) => return e,
+        }
+    };
+    if let Err(e) = security_recheck_mutation(&path, Mutation::Chmod, "utimensat-backend") {
+        return e;
+    }
+    let security = policy::current();
+    let mut fs = ramfs::fs();
+    let Some(node) = fs.resolve(&path, 0) else { return -errno::ENOENT };
+    if expected.is_some_and(|fd_node| node != fd_node) {
+        return -errno::EBADF;
+    }
+    let entry = &mut fs.nodes[node];
+    if security.credentials.euid != entry.uid as u32
+        && !security.capabilities.contains(Capabilities::FS_ADMIN)
+    {
+        return -errno::EACCES;
+    }
+    if let Some((sec, ns)) = dates[0] {
+        entry.atime = sec;
+        entry.atime_ns = ns;
+    }
+    if let Some((sec, ns)) = dates[1] {
+        entry.mtime = sec;
+        entry.mtime_ns = ns;
+    }
+    entry.ctime = now;
+    0
+}
+
+/// `chmod` : change les bits de permission d'un fichier du systeme de fichiers.
+pub fn sys_chmod(path_addr: u64, mode: u32) -> i64 {
+    let path = match crate::kernel::abi::resolve_user_path(path_addr) {
+        Some(path) => absolute(&path),
+        None => return -errno::EFAULT,
+    };
+    match resolve(&path) {
+        Some(node) => { let mut fs = ramfs::fs(); fs.nodes[node].mode = (mode & 0o7777) as u16; fs.note_durable(node); 0 }
+        None => -errno::ENOENT,
+    }
+}
+
+/// `fchmod` : idem sur un descripteur de fichier (l'editeur de liens GNU s'en sert
+/// pour rendre son executable executable).
+pub fn sys_fchmod(fd: i32, mode: u32) -> i64 {
+    match genre_du_fd(fd) {
+        Some(FdKind::File(node)) => { let mut fs = ramfs::fs(); fs.nodes[node].mode = (mode & 0o7777) as u16; fs.note_durable(node); 0 }
+        Some(_) => 0,
+        None => -errno::EBADF,
     }
 }
 
@@ -2007,9 +2167,14 @@ pub fn sys_readlink(path_addr: u64, buffer: u64, size: usize) -> i64 {
         Some(path) => absolute(&path),
         None => return -errno::EFAULT,
     };
-    if path == "/proc/self/exe" {
-        let name = task::current_process().metadata.lock().name.clone();
-        let bytes = name.as_bytes();
+    if let Some(cible) = crate::kernel::fd::lien_proc(&path) {
+        // Un autre processus : memes droits que pour ouvrir ses fichiers.
+        if !path.starts_with("/proc/self/") {
+            if let Err(code) = security_recheck_open(&path, 0) {
+                return code;
+            }
+        }
+        let bytes = cible.as_bytes();
         let len = bytes.len().min(size);
         if !user_write(buffer, &bytes[..len]) {
             return -errno::EFAULT;
@@ -2032,8 +2197,8 @@ pub fn sys_getdents64(fd: i32, buffer: u64, size: usize) -> i64 {
     let process = task::current_process();
     let (source, start) = match process.files.lock().get(fd) {
         Some(desc) => match desc.kind {
-            FdKind::Dir(node) => (Ok(node), desc.offset),
-            FdKind::DossierMonte(ref entrees) => (Err(entrees.clone()), desc.offset),
+            FdKind::Dir(node) => (Ok(node), desc.position()),
+            FdKind::DossierMonte(ref entrees) => (Err(entrees.clone()), desc.position()),
             _ => return -errno::ENOTDIR,
         },
         None => return -errno::EBADF,
@@ -2043,21 +2208,19 @@ pub fn sys_getdents64(fd: i32, buffer: u64, size: usize) -> i64 {
     // loin serait faux deux fois : `user_write` ci-dessous peut declencher une
     // faute de demande, donc rentrer a nouveau dans le RAMFS, et le report de
     // l'offset prend `FdTable`, de rang inferieur a `Vfs`.
-    let children: Vec<(u64, String, bool)> = match source {
-        Err(entrees) => entrees.as_ref().clone(),
+    let (children, ramfs_count, mount_base) = match source {
+        Err(entrees) => (entrees.as_ref().clone(), 0, 0),
         Ok(node) => {
             let (mut children, chemin) = {
                 let fs = ramfs::fs();
                 let mut children = Vec::new();
-                for index in 0..ramfs::MAX_NODES {
-                    if fs.nodes[index].used && fs.nodes[index].parent == node && index != node {
-                        let entry = &fs.nodes[index];
-                        children.push((
-                            index as u64,
-                            entry.name_str().to_string(),
-                            entry.kind == NodeKind::Dir,
-                        ));
-                    }
+                for index in fs.enfants(node) {
+                    let entry = &fs.nodes[index];
+                    children.push((
+                        index as u64,
+                        entry.name_str().to_string(),
+                        entry.kind == NodeKind::Dir,
+                    ));
                 }
                 (children, ramfs::path_string(&fs, node))
             };
@@ -2066,6 +2229,7 @@ pub fn sys_getdents64(fd: i32, buffer: u64, size: usize) -> i64 {
             // monte y sert -- les pids vivants, les peripheriques. Releve
             // hors du garde RAMFS (procfs prend la table des processus).
             let chemin = if chemin.is_empty() { String::from("/") } else { chemin };
+            let count = children.len();
             if let Some(montees) = crate::kernel::fd::montages().liste(&chemin) {
                 crate::fs::vfs::ajoute_absents(
                     &mut children,
@@ -2073,25 +2237,39 @@ pub fn sys_getdents64(fd: i32, buffer: u64, size: usize) -> i64 {
                     |e| e.1.as_str(),
                 );
             }
-            children
+            (children, count, ramfs::MAX_NODES)
         }
     };
 
     let mut out: Vec<u8> = Vec::new();
     let mut consumed = start;
-    for &(inode, ref name, is_dir) in children.iter().skip(start) {
+    // Un nettoyage de cache Cargo supprime chaque fichier juste après
+    // readdir. Le rang des suivants change, leur indice RAMFS reste stable.
+    // Les entrées virtuelles ajoutées commencent après les indices RAMFS.
+    for (rang, &(inode, ref name, is_dir)) in children.iter().enumerate() {
+        let position = if rang < ramfs_count {
+            inode as usize
+        } else {
+            mount_base + (rang - ramfs_count)
+        };
+        if position < start {
+            continue;
+        }
         let record = (19 + name.len() + 1 + 7) & !7; // aligne sur 8 octets
         if out.len() + record > size {
+            if out.is_empty() {
+                return -errno::EINVAL;
+            }
             break;
         }
+        consumed = position + 1;
         let mut entry = alloc::vec![0u8; record];
         entry[0..8].copy_from_slice(&inode.to_le_bytes()); // d_ino
-        entry[8..16].copy_from_slice(&((consumed + 1) as u64).to_le_bytes()); // d_off
+        entry[8..16].copy_from_slice(&(consumed as u64).to_le_bytes()); // d_off
         entry[16..18].copy_from_slice(&(record as u16).to_le_bytes()); // d_reclen
         entry[18] = if is_dir { 4 } else { 8 }; // DT_DIR / DT_REG
         entry[19..19 + name.len()].copy_from_slice(name.as_bytes());
         out.extend_from_slice(&entry);
-        consumed += 1;
     }
 
     if out.is_empty() {
@@ -2101,7 +2279,7 @@ pub fn sys_getdents64(fd: i32, buffer: u64, size: usize) -> i64 {
         return -errno::EFAULT;
     }
     if let Some(desc) = process.files.lock().get_mut(fd) {
-        desc.offset = consumed;
+        desc.place_position(consumed);
     }
     out.len() as i64
 }
@@ -2187,6 +2365,7 @@ pub fn sys_mkdirat(dirfd: i32, path_addr: u64, mode: u32) -> i64 {
         return code;
     }
 
+    let umask = task::current_process().metadata.lock().umask;
     let mut fs = ramfs::fs();
     let (parent, name) = match fs.resolve_parent_name(&path, 0) {
         Some(value) => value,
@@ -2200,7 +2379,7 @@ pub fn sys_mkdirat(dirfd: i32, path_addr: u64, mode: u32) -> i64 {
             // SECURITY_OWNER_MKDIR
             let (owner_uid, owner_gid) =
                 crate::kernel::security::policy::filesystem_owner();
-            fs.nodes[node].mode = (mode & 0o777) as u16;
+            fs.nodes[node].mode = (mode & 0o777) as u16 & !umask;
             fs.nodes[node].uid = owner_uid;
             fs.nodes[node].gid = owner_gid;
             0
@@ -2386,21 +2565,30 @@ pub fn sys_renameat2(olddirfd: i32, from_addr: u64, newdirfd: i32, to_addr: u64,
             }
             // BOUCHAUD_MTIME_STABLE_V1 : les deux repertoires changent.
             let ancien_parent = fs.nodes[s].parent;
+            let ancien_nom: Vec<u8> = if crate::fs::inotify::actif() {
+                fs.nodes[s].name_str().as_bytes().to_vec()
+            } else {
+                Vec::new()
+            };
             fs.touche(ancien_parent);
             fs.touche(p);
-            fs.nodes[s].parent = p;
+            fs.change_parent(s, p);
             if !fs.nodes[s].set_name(nom) {
                 return -errno::ENAMETOOLONG;
+            }
+            if crate::fs::inotify::actif() {
+                crate::fs::inotify::renomme(&fs, s, ancien_parent, &ancien_nom);
             }
             0
         }
         Action::Echanger => {
             let Some(c) = cible else { return -errno::ENOENT };
             let (parent_s, nom_s, long_s) = (fs.nodes[s].parent, fs.nodes[s].name, fs.nodes[s].name_len);
-            fs.nodes[s].parent = fs.nodes[c].parent;
+            let parent_c = fs.nodes[c].parent;
+            fs.change_parent(s, parent_c);
             fs.nodes[s].name = fs.nodes[c].name;
             fs.nodes[s].name_len = fs.nodes[c].name_len;
-            fs.nodes[c].parent = parent_s;
+            fs.change_parent(c, parent_s);
             fs.nodes[c].name = nom_s;
             fs.nodes[c].name_len = long_s;
             let (pa, pb) = (fs.nodes[s].parent, fs.nodes[c].parent);
@@ -2532,6 +2720,14 @@ pub fn sys_ioctl(fd: i32, request: u64, arg: u64) -> i64 {
     };
 
     match kind {
+        FdKind::Pty(p, c) => {
+            if request == FIONBIO {
+                let Some(v) = user_read(arg, 4) else { return -errno::EFAULT };
+                set_nonblocking(fd, v.iter().any(|&b| b != 0));
+                return 0;
+            }
+            super::pty::ioctl(&p, c, request, arg)
+        }
         FdKind::GpuRender(session) => super::virtgpu::ioctl(&session, request as u32, arg),
         #[cfg(feature = "banc-gpu-venus")]
         FdKind::GpuFence(instant) => super::virtgpu::ioctl_fence(instant, request as u32, arg),
@@ -2740,6 +2936,14 @@ pub fn sys_ioctl(fd: i32, request: u64, arg: u64) -> i64 {
         FdKind::InputMouse => evdev_ioctl(request, arg, input::Device::Mouse),
         FdKind::TimerFd(_) | FdKind::EventFd(_) => match request {
             FIONBIO | FIONREAD => 0,
+            _ => -errno::ENOTTY,
+        },
+        FdKind::Inotify(etat) => match request {
+            FIONBIO => 0,
+            FIONREAD => {
+                let n = etat.lock().instance.octets_disponibles() as u32;
+                if user_write(arg, &n.to_le_bytes()) { 0 } else { -errno::EFAULT }
+            }
             _ => -errno::ENOTTY,
         },
         // `FIONBIO` bascule un descripteur en mode non bloquant. C'est par la
@@ -3138,6 +3342,7 @@ fn cles_du_fd(fd: i32, cles: &mut Vec<usize>) {
     match genre_du_fd(fd) {
         // Ferme ou invalide : `poll` le rend tout de suite (POLLNVAL/EBADF).
         None => {}
+        Some(FdKind::Pty(p, _)) => cles.push(cle_de(&p)),
         Some(FdKind::Pipe(etat, _)) => cles.push(cle_de(&etat)),
         // Lisible par le canal entrant, inscriptible par le canal sortant.
         Some(FdKind::SocketPair(entree, sortie)) => {
@@ -3145,6 +3350,7 @@ fn cles_du_fd(fd: i32, cles: &mut Vec<usize>) {
             cles.push(cle_de(&sortie));
         }
         Some(FdKind::EventFd(etat)) => cles.push(cle_de(&etat)),
+        Some(FdKind::Inotify(etat)) => cles.push(cle_de(&etat)),
         // Le temps decide (echeance de l'attente) ; une cle propre evite
         // l'abonnement universel.
         Some(FdKind::TimerFd(etat)) => cles.push(cle_de(&etat)),
@@ -3178,6 +3384,7 @@ fn writable(fd: i32) -> bool {
             state.readers == 0 || state.place() >= crate::kernel::fd::PIPE_BUF
         }
         FdKind::Pipe(_, true) => false,
+        FdKind::Pty(p, c) => p.lock().inscriptible(c),
         FdKind::SocketPair(_, outbox) => {
             let canal = outbox.lock();
             canal.lecteurs == 0 || canal.place() >= crate::kernel::fd::PIPE_BUF
@@ -3201,6 +3408,7 @@ fn writable(fd: i32) -> bool {
 fn etat_pair(fd: i32) -> u32 {
     let Some(kind) = genre_du_fd(fd) else { return 0 };
     match kind {
+        FdKind::Pty(p, c) if p.lock().perdu(c) => POLLHUP,
         FdKind::Pipe(state, true) if state.lock().writers == 0 => POLLHUP,
         FdKind::Pipe(state, false) if state.lock().readers == 0 => POLLHUP | POLLERR,
         FdKind::SocketPair(_, outbox) if outbox.lock().lecteurs == 0 => POLLHUP | POLLERR,
@@ -3212,6 +3420,7 @@ fn etat_pair(fd: i32) -> u32 {
 fn readable(fd: i32) -> bool {
     let Some(kind) = genre_du_fd(fd) else { return false };
     match kind {
+        FdKind::Pty(p, c) => p.lock().lisible(c),
         FdKind::Console => keyboard::has_pending(),
         FdKind::File(_)
         | FdKind::Dir(_)
@@ -3245,6 +3454,7 @@ fn readable(fd: i32) -> bool {
             input::mouse_pending()
         }
         FdKind::EventFd(state) => state.lock().counter > 0,
+        FdKind::Inotify(etat) => etat.lock().instance.lisible(),
         #[cfg(feature = "banc-gpu-venus")]
         FdKind::GpuFence(_) => true,
         FdKind::TimerFd(state) => {
@@ -3595,6 +3805,80 @@ pub fn sys_eventfd(initial: u32, flags: u32) -> i64 {
     let process = task::current_process();
     let fd = process.files.lock().insert(desc);
     fd as i64
+}
+
+/// `inotify_init1` (BOUCHAUD_INOTIFY_V1).
+pub fn sys_inotify_init(flags: u32) -> i64 {
+    const IN_NONBLOCK: u32 = 0o4000;
+    const IN_CLOEXEC: u32 = 0o2000000;
+    if flags & !(IN_NONBLOCK | IN_CLOEXEC) != 0 {
+        return -errno::EINVAL;
+    }
+    let Some(etat) = crate::fs::inotify::cree() else { return -errno::EMFILE };
+    let mut desc = FileDesc::new(FdKind::Inotify(etat));
+    desc.cloexec = flags & IN_CLOEXEC != 0;
+    if flags & IN_NONBLOCK != 0 {
+        desc.flags |= O_NONBLOCK;
+    }
+    let process = task::current_process();
+    let fd = process.files.lock().insert(desc);
+    fd as i64
+}
+
+fn etat_inotify(fd: i32) -> Result<alloc::sync::Arc<crate::kernel::sync::SpinLock<crate::fs::inotify::Etat>>, i64> {
+    match genre_du_fd(fd) {
+        Some(FdKind::Inotify(e)) => Ok(e),
+        Some(_) => Err(-errno::EINVAL),
+        None => Err(-errno::EBADF),
+    }
+}
+
+/// `inotify_add_watch`. La montre est posee SOUS le verrou VFS : le noeud ne
+/// peut pas etre supprime puis recycle entre la resolution et la pose.
+pub fn sys_inotify_add_watch(fd: i32, path_addr: u64, mask: u32) -> i64 {
+    use crate::fs::inotify_core::IN_ONLYDIR;
+    let etat = match etat_inotify(fd) {
+        Ok(e) => e,
+        Err(code) => return code,
+    };
+    let raw = match crate::kernel::abi::resolve_user_path(path_addr) {
+        Some(path) => path,
+        None => return -errno::EFAULT,
+    };
+    let path = match absolute_at(AT_FDCWD, raw.as_str()) {
+        Ok(path) => path,
+        Err(code) => return code,
+    };
+    // Le bac a sable juge la LECTURE du chemin, comme pour `open`.
+    if let Err(code) = security_recheck_open(path.as_str(), 0) {
+        return code;
+    }
+    let fs = ramfs::fs();
+    let Some(node) = fs.resolve(path.as_str(), 0) else { return -errno::ENOENT };
+    if node >= fs.nodes.len() || !fs.nodes[node].used {
+        return -errno::ENOENT;
+    }
+    if mask & IN_ONLYDIR != 0 && fs.nodes[node].kind != NodeKind::Dir {
+        return -errno::ENOTDIR;
+    }
+    if !fs.can(node, ramfs::PERM_R) {
+        return -errno::EACCES;
+    }
+    let resultat = etat.lock().instance.ajoute(node, mask);
+    match resultat {
+        Ok(wd) => wd as i64,
+        Err(code) => code,
+    }
+}
+
+/// `inotify_rm_watch`.
+pub fn sys_inotify_rm_watch(fd: i32, wd: i32) -> i64 {
+    let etat = match etat_inotify(fd) {
+        Ok(e) => e,
+        Err(code) => return code,
+    };
+    let retiree = etat.lock().instance.retire(wd);
+    if retiree { 0 } else { -errno::EINVAL }
 }
 
 /// `timerfd_create`.

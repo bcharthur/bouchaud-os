@@ -1355,6 +1355,7 @@ pub fn rect(x: usize, y: usize, w: usize, h: usize, color: u8) {
 /// Copie le double-buffer vers le framebuffer lineaire (sans effet si BGA off).
 pub fn present() {
     if userland_owns_display() { return; }
+    crate::net::diag_distant::VUE.presente(back(), 0, 0, width(), height());
     if firmware_backend_installed() && !VIRTIO_SCANOUT.load(Ordering::Acquire) {
         present_firmware_full();
         return;
@@ -1507,6 +1508,9 @@ pub fn ligne_affichee(x: usize, y: usize, dst: &mut [u32]) -> bool {
 fn presente_rect_juge(x: usize, y: usize, rect_width: usize, rect_height: usize, differable: bool)
     -> Result<(), &'static str> {
     PRESENTS_DEMANDES.fetch_add(1, Ordering::Relaxed);
+    if !userland_owns_display() {
+        crate::net::diag_distant::VUE.presente(back(), x, y, rect_width, rect_height);
+    }
     if firmware_backend_installed() && !VIRTIO_SCANOUT.load(Ordering::Acquire) {
         present_firmware_rect(x, y, rect_width, rect_height);
         return Ok(());

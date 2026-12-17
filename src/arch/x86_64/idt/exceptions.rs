@@ -412,6 +412,8 @@ fn pile_de_faute(pid: u32, rsp: u64, base: u64) {
     const MAX: usize = 32;
     let Some(tache) = crate::kernel::task::try_current() else { return };
     let mut adresses = alloc::string::String::new();
+    #[cfg(volume_rr)]
+    let mut bibliotheques = alloc::string::String::new();
     let mut n = 0usize;
     let mut tampon = [0u8; 512];
     let mut adr = rsp & !7;
@@ -424,6 +426,26 @@ fn pile_de_faute(pid: u32, rsp: u64, base: u64) {
         }
         for mot in tampon[..longueur].chunks_exact(8) {
             let v = u64::from_le_bytes([mot[0], mot[1], mot[2], mot[3], mot[4], mot[5], mot[6], mot[7]]);
+            // Le premier Gio ne couvre pas les bibliothèques chargées par
+            // musl. Résoudre seulement les projections exécutables connues.
+            #[cfg(volume_rr)]
+            if v >= base.saturating_add(0x4000_0000) && v < 0x0000_8000_0000_0000
+                && bibliotheques.len() < 384
+            {
+                use crate::kernel::{vma, vmm};
+                let zone = vma::trouve(&tache.process.mm.lock().promesses, v);
+                if let Some(vma::Vma {
+                    drapeaux, backing: vma::Backing::File { node, file_offset, mapping_start, .. }, ..
+                }) = zone {
+                    if drapeaux & (vmm::PTE_NO_EXEC | vmm::PTE_USER) == vmm::PTE_USER {
+                        if let Some(nom) = crate::fs::ramfs::bibliotheque_rr(node) {
+                            let off = file_offset.saturating_add(v.saturating_sub(mapping_start));
+                            let _ = core::fmt::Write::write_fmt(&mut bibliotheques,
+                                format_args!(" {}+{:#x}", nom, off));
+                        }
+                    }
+                }
+            }
             if v > base && v < base + 0x4000_0000 {
                 if n > 0 {
                     adresses.push(',');
@@ -436,6 +458,11 @@ fn pile_de_faute(pid: u32, rsp: u64, base: u64) {
             }
         }
         adr = fin_page;
+    }
+    #[cfg(volume_rr)]
+    if !bibliotheques.is_empty() {
+        crate::kernel::dmesg::log_fmt(format_args!(
+            "PROCESS_FAULT_LIBS pid={} offsets_fichier={}", pid, bibliotheques));
     }
     // L'image : un fils de `fork` n'a pas de PERF_EXEC_PRET a lui, mais il
     // porte le nom de l'image de son pere. `try_lock` : un chemin de faute ne
@@ -477,20 +504,57 @@ extern "x86-interrupt" fn general_protection_handler(stack: InterruptStackFrame,
     panic!("EXCEPTION: general protection fault (code {})\n{:#?}", code, stack);
 }
 
+// #UD ne pousse pas de code d'erreur. Le CS est a +8, et le premier
+// registre sauvegarde complete directement la TrapFrame utilisateur.
+core::arch::global_asm!(
+    ".global bo_ud_entree",
+    "bo_ud_entree:",
+    "test qword ptr [rsp + 8], 3",
+    "jz 2f",
+    "push rax", "push rbx", "push rcx", "push rdx", "push rsi", "push rdi", "push rbp",
+    "push r8", "push r9", "push r10", "push r11",
+    "push r12", "push r13", "push r14", "push r15",
+    "mov rdi, rsp",
+    "cld",
+    "call {core}",
+    "pop r15", "pop r14", "pop r13", "pop r12",
+    "pop r11", "pop r10", "pop r9", "pop r8",
+    "pop rbp", "pop rdi", "pop rsi", "pop rdx", "pop rcx", "pop rbx", "pop rax",
+    "iretq",
+    "2:",
+    "jmp {ancien}",
+    core = sym opcode_utilisateur,
+    ancien = sym invalid_opcode_handler,
+);
+
+extern "C" {
+    pub fn bo_ud_entree();
+}
+
+extern "C" fn opcode_utilisateur(regs: &mut crate::arch::x86_64::usermode::TrapFrame) {
+    // SAFETY: les cinq mots a partir de RIP sont la trame empilee par le CPU.
+    let stack = unsafe { core::ptr::read(&regs.rip as *const u64 as *const InterruptStackFrame) };
+    opcode_invalide(stack, Some(regs));
+}
+
 extern "x86-interrupt" fn invalid_opcode_handler(stack: InterruptStackFrame) {
+    opcode_invalide(stack, None);
+}
+
+fn opcode_invalide(stack: InterruptStackFrame, regs: Option<&mut crate::arch::x86_64::usermode::TrapFrame>) {
     crate::platform::pc::ecran_faute::entre_exception(
         6, stack.instruction_pointer.as_u64(), 0, None,
     );
     let _gs = GsGuard::enter(&stack);
-    // Chemin de faute FATALE : ce gestionnaire tue la tache fautive ou
-    // panique. BOUCHAUD_FAUTE_SANS_BKL_V1 : il prenait le gros verrou « pour
-    // la coherence du diagnostic ». Ce verrou ne gelait plus rien -- aucun
-    // appel systeme ne le prend depuis le lot B9 -- et il avait un cout reel :
-    // un coeur en faute pendant qu'un autre le tenait attendait avant meme de
-    // pouvoir publier sa panique. Ce qu'il faut ici a ses propres gardes :
-    // `exit_group` (lifecycle, lot B8), la console (son verrou borne), la
-    // panique (`PANIC_GLOBAL`).
     if from_user(&stack) && crate::kernel::task::in_user_task() {
+        if let Some(r) = regs {
+            const ILL_ILLOPN: u64 = 2;
+            let rip = r.rip;
+            if livre_faute(r, crate::kernel::signal::SIGILL, ILL_ILLOPN, rip) {
+                crate::platform::pc::ecran_faute::sort_exception_resolue();
+                return;
+            }
+        }
         kill_faulting_task("instruction illegale", crate::kernel::signal::SIGILL, &stack);
     }
     releve_faute_fatale("INVALID OPCODE", &stack, 0);
@@ -537,9 +601,96 @@ extern "x86-interrupt" fn stack_segment_handler(stack: InterruptStackFrame, code
     panic!("EXCEPTION: faute de segment de pile (code {})", code);
 }
 
-extern "x86-interrupt" fn page_fault_handler(
+/// Faute de page venue du NOYAU : le gestionnaire d'origine, inchange.
+pub extern "x86-interrupt" fn page_fault_handler(
     stack: InterruptStackFrame,
     code: PageFaultErrorCode,
+) {
+    page_fault_corps(stack, code, None)
+}
+
+// BOUCHAUD_SIGSEGV_FAUTE_V1 : point d'entree du #PF. Une faute du noyau (CS ring 0)
+// part telle quelle vers `page_fault_handler`. Une faute utilisateur sauvegarde les
+// 15 registres generaux sous la forme d'une `TrapFrame` (le code d'erreur est
+// echange avec rax : la trame est alors contigue avec celle du CPU), pour que le
+// noyau puisse livrer SIGSEGV a un gestionnaire avec l'etat complet.
+core::arch::global_asm!(
+    ".global bo_pf_entree",
+    "bo_pf_entree:",
+    "test qword ptr [rsp + 16], 3",
+    "jz 2f",
+    "xchg rax, [rsp]",
+    "push rbx", "push rcx", "push rdx", "push rsi", "push rdi", "push rbp",
+    "push r8", "push r9", "push r10", "push r11",
+    "push r12", "push r13", "push r14", "push r15",
+    "mov rsi, rax",
+    "mov rdi, rsp",
+    "cld",
+    "call {core}",
+    "pop r15", "pop r14", "pop r13", "pop r12",
+    "pop r11", "pop r10", "pop r9", "pop r8",
+    "pop rbp", "pop rdi", "pop rsi", "pop rdx", "pop rcx", "pop rbx",
+    "pop rax",
+    "iretq",
+    "2:",
+    "jmp {ancien}",
+    core = sym page_fault_utilisateur,
+    ancien = sym page_fault_handler,
+);
+
+extern "C" {
+    pub fn bo_pf_entree();
+}
+
+extern "C" fn page_fault_utilisateur(regs: &mut crate::arch::x86_64::usermode::TrapFrame, erreur: u64) {
+    // SAFETY: `rip..ss` se suivent dans `TrapFrame` (repr(C)) comme dans la trame du
+    // CPU ; `InterruptStackFrame` en est la copie de ces cinq mots.
+    let stack: InterruptStackFrame =
+        unsafe { core::ptr::read(&regs.rip as *const u64 as *const InterruptStackFrame) };
+    page_fault_corps(stack, PageFaultErrorCode::from_bits_truncate(erreur), Some(regs))
+}
+
+/// Livre une faute synchrone au gestionnaire du processus si un existe et n'est pas masque
+/// (comme Linux : sinon la faute est mortelle). `true` : la tache reprendra dans
+/// le gestionnaire.
+fn livre_faute(regs: &mut crate::arch::x86_64::usermode::TrapFrame, signal: u32, code: u64, addr: u64) -> bool {
+    use crate::kernel::signal as sig;
+    let process = crate::kernel::task::current_process();
+    let fil = crate::kernel::task::current();
+    let bloques = fil.masque_signaux.charge();
+    let action = process.signals.lock().actions[signal as usize - 1];
+    if action.handler == sig::SIG_DFL || action.handler == sig::SIG_IGN
+        || bloques & (1 << (signal - 1)) != 0
+    {
+        return false;
+    }
+    if signal == sig::SIGSEGV {
+        static LIVRES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+        if LIVRES.fetch_add(1, core::sync::atomic::Ordering::Relaxed) < 24 {
+            crate::serial_println!(
+                "[signal] SIGSEGV_LIVRE pid={} addr={:#x} rip={:#x} rsp={:#x} gestionnaire={:#x}",
+                process.pid, addr, regs.rip, regs.rsp, action.handler
+            );
+        }
+    }
+    if !sig::deliver_avec_info(regs, signal, &action, bloques, code, addr) {
+        return false;
+    }
+    let mut masque = bloques | action.mask;
+    if action.flags & sig::SA_NODEFER == 0 {
+        masque |= 1 << (signal - 1);
+    }
+    fil.masque_signaux.range(sig::SignalState::masque_permis(masque));
+    if action.flags & sig::SA_RESETHAND != 0 {
+        process.signals.lock().actions[signal as usize - 1] = Default::default();
+    }
+    true
+}
+
+fn page_fault_corps(
+    stack: InterruptStackFrame,
+    code: PageFaultErrorCode,
+    mut regs: Option<&mut crate::arch::x86_64::usermode::TrapFrame>,
 ) {
     let mut _gs = GsGuard::enter(&stack);
     // BOUCHAUD_C66 : tout ce qui suit est du temps NOYAU. Sans cette
@@ -624,6 +775,21 @@ extern "x86-interrupt" fn page_fault_handler(
 
         if outcome == crate::kernel::task::FaultOutcome::Retired {
             crate::kernel::task::retire_current_if_zombie();
+        }
+
+        // Faute fatale mais le programme a un gestionnaire SIGSEGV (JVM : detection des
+        // references nulles) : on le lui livre et on reprend dans son gestionnaire.
+        if let Some(r) = regs.as_deref_mut() {
+            const SEGV_MAPERR: u64 = 1;
+            if outcome != crate::kernel::task::FaultOutcome::Retired
+                && livre_faute(r, crate::kernel::signal::SIGSEGV, SEGV_MAPERR, addr)
+            {
+                crate::kernel::task::stall_pf_done(addr);
+                crate::kernel::task::retire_current_if_zombie();
+                crate::platform::pc::ecran_faute::sort_exception_resolue();
+                crate::kernel::task::account_fault_exit(mur_avant_faute);
+                return;
+            }
         }
 
         // Le peuplement est fini et cette continuation ne revient jamais

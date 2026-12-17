@@ -24,6 +24,9 @@ pub mod banc_souffrance;
 /// Temoin de la fenetre de migration (#283) : voir `banc_fenetre.rs`.
 #[cfg(feature = "banc-fenetre-migration")]
 pub mod banc_fenetre;
+/// Temoin de migration d'un fil noyau entre PTE et shootdown : voir `banc_migration_fork.rs`.
+#[cfg(feature = "banc-fork-migration")]
+pub mod banc_migration_fork;
 /// BOUCHAUD_CLE_USB_TEST_V1 : sonde d'ecriture du banc, QEMU uniquement.
 #[cfg(feature = "banc-ecriture-interne")]
 pub mod sonde_ecriture_interne;

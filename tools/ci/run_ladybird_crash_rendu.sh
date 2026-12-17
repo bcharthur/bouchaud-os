@@ -122,7 +122,11 @@ l_demande=$(ligne_de '\[LB\] RENDERER_CRASH_REQUEST')
 reprise=$(grep -aoE "\[LB:CRASH\] onglet=${onglet_b:-x} webcontent=mort nouveau_pid=[0-9]+" "$P" | head -1 || true)
 pid_b2=$(echo "$reprise" | grep -oE 'nouveau_pid=[0-9]+' | cut -d= -f2 || true)
 l_reprise=$(ligne_de "\[LB:CRASH\] onglet=${onglet_b:-x} ")
-faute=$(grep -aoE "PROCESS_FAULT pid=${pid_b:-x} reason=[^ ]+" "$P" | head -1 || true)
+# La faute est vue par le noyau de deux facons : `PROCESS_FAULT` quand rien ne la
+# traite (mort immediate), `SIGSEGV_LIVRE` depuis 907ef72f quand le processus a un
+# gestionnaire (le crash handler de Ladybird, qui affiche sa pile puis sort en
+# 139). Dans les deux cas c'est une vraie faute materielle de CE pid, pas un kill.
+faute=$(grep -aoE "PROCESS_FAULT pid=${pid_b:-x} reason=[^ ]+|SIGSEGV_LIVRE pid=${pid_b:-x} addr=[^ ]+" "$P" | head -1 || true)
 # Qui execute quoi : le prefixe `WebContent(PID): (js log)` des consoles.
 pid_js() { grep -aoE "WebContent\(([0-9]+)\): \(js log\) \"$1" "$P" | ${2:-head} -1 | grep -oE '[0-9]+' | head -1 || true; }
 pid_a=$(pid_js 'HOST_CRASH_A t_s=')

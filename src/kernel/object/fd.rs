@@ -34,6 +34,8 @@ const ACCES_LECTURE_ECRITURE: u32 = 2;
 pub enum FdKind {
     /// Console : lecture clavier, ecriture ecran/serie.
     Console,
+    /// Terminal intégré. 0 pour le maître, 1 pour l’esclave.
+    Pty(Arc<SpinLock<crate::kernel::abi::pty::Pty>>, usize),
     /// Fichier RAMFS (index de nœud).
     File(usize),
     /// Repertoire RAMFS parcouru par `getdents64`.
@@ -63,6 +65,8 @@ pub enum FdKind {
     Epoll(Arc<SpinLock<Vec<(i32, u32, u64)>>>),
     /// `eventfd` : compteur 64 bits partage entre threads.
     EventFd(Arc<SpinLock<EventFdState>>),
+    /// `inotify` : surveillance de fichiers (BOUCHAUD_INOTIFY_V1).
+    Inotify(Arc<SpinLock<crate::fs::inotify::Etat>>),
     /// `timerfd` : echeance et periode, en ticks du timer noyau.
     TimerFd(Arc<SpinLock<TimerFdState>>),
     /// Socket reseau (TCP ou UDP).
@@ -159,6 +163,7 @@ impl FdKind {
             // Le nœud d'un fichier compte ses descripteurs : c'est la moitie du
             // critere qui autorise a evincer ses pages partagees.
             FdKind::File(node) => crate::kernel::partage::ouvre(*node),
+            FdKind::Pty(p, c) => p.lock().ouvre(*c),
             // Une extremite de socketpair lit son inbox et ecrit son outbox.
             // `dup`, `fork` et `SCM_RIGHTS` dupliquent donc ces deux capacites :
             // les compter ici garantit que l'EOF n'arrive qu'apres la fermeture
@@ -182,6 +187,7 @@ impl FdKind {
                 *compteur = compteur.saturating_sub(1);
             }
             FdKind::File(node) => crate::kernel::partage::ferme(*node),
+            FdKind::Pty(p, c) => p.lock().ferme(*c),
             FdKind::SocketPair(inbox, outbox) => {
                 {
                     let mut canal = inbox.lock();
@@ -271,6 +277,8 @@ impl DerefMut for OctetsCanal {
 
 #[derive(Default)]
 pub struct Canal {
+    /// Dans un flux IPv4 local, ports source et destination du canal.
+    pub ports_boucle: Option<(u16, u16)>,
     pub octets: OctetsCanal,
     pub descripteurs: Vec<FileDesc>,
     /// Descripteurs qui lisent dans ce canal.
@@ -553,8 +561,9 @@ impl Canal {
 
 pub struct FileDesc {
     pub kind: FdKind,
-    /// Position de lecture/ecriture.
-    pub offset: usize,
+    /// Position de lecture/ecriture, PARTAGEE par `dup` et `fork` (POSIX) :
+    /// sans cela `(a; b) > f` et `cmd > f 2>&1` s'ecrasent l'un l'autre.
+    position: Arc<core::sync::atomic::AtomicUsize>,
     /// Drapeaux d'ouverture (`O_*`).
     pub flags: u32,
     /// Descripteur ferme automatiquement par `execve` (FD_CLOEXEC).
@@ -571,7 +580,24 @@ impl FileDesc {
         if let FdKind::File(node) = kind {
             crate::kernel::partage::ouvre(node);
         }
-        FileDesc { kind, offset: 0, flags: 0, cloexec: false }
+        if let FdKind::Pty(p, c) = &kind {
+            p.lock().ouvre(*c);
+        }
+        FileDesc { kind, position: Arc::default(), flags: 0, cloexec: false }
+    }
+
+    pub fn position(&self) -> usize {
+        self.position.load(core::sync::atomic::Ordering::Acquire)
+    }
+
+    pub fn place_position(&self, position: usize) {
+        self.position.store(position, core::sync::atomic::Ordering::Release);
+    }
+
+    /// La position elle-meme, pour la lire et l'avancer sous le verrou du
+    /// systeme de fichiers sans reprendre celui de la table.
+    pub fn position_partagee(&self) -> Arc<core::sync::atomic::AtomicUsize> {
+        self.position.clone()
     }
 
     /// Descripteur d'un fichier destine a une projection partagee inscriptible.
@@ -593,7 +619,7 @@ impl Clone for FileDesc {
         self.kind.retain();
         FileDesc {
             kind: self.kind.clone(),
-            offset: self.offset,
+            position: self.position.clone(),
             flags: self.flags,
             cloexec: self.cloexec,
         }
@@ -889,6 +915,10 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
                 crate::drivers::serial::trace_capacite(),
             ).into_bytes(),
             "self/status" => proc_status(crate::kernel::task::current_process().pid)?,
+            // La JVM n'annonce son executable (`ProcessHandle.info`) que si ce
+            // fichier s'ouvre ; `ps` en tire ses lignes.
+            _ if relatif.ends_with("/cmdline") =>
+                processus_de(relatif.strip_suffix("/cmdline")?)?.metadata.lock().arguments.clone(),
             _ => {
                 if let Some(pid) = proc_pid_stat_depuis_chemin(path) {
                     proc_stat_processus(pid)?
@@ -907,7 +937,7 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
     /// repertoire liste ce que `ouvre` sait y servir.
     fn liste(&self, relatif: &str) -> Option<Vec<crate::fs::vfs::Entree>> {
         use crate::fs::vfs::Entree;
-        const PAR_PID: [&str; 2] = ["stat", "status"];
+        const PAR_PID: [&str; 3] = ["stat", "status", "cmdline"];
         Some(match relatif {
             "" => {
                 let mut e: Vec<Entree> = ["meminfo", "uptime", "mounts", "stat"]
@@ -919,7 +949,7 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
                 }
                 e
             }
-            "self" => ["stat", "status", "maps", "smaps", "mounts", "reveil", "fil"]
+            "self" => ["stat", "status", "cmdline", "maps", "smaps", "mounts", "reveil", "fil"]
                 .iter().map(|n| Entree::fichier(n)).collect(),
             "bouchaud" => alloc::vec![
                 Entree::fichier("memoire"), Entree::fichier("ota"), Entree::fichier("appels"),
@@ -934,6 +964,32 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
             _ => return None,
         })
     }
+}
+
+/// Le processus que nomme `self` ou un pid dans `/proc`.
+fn processus_de(nom: &str) -> Option<Arc<crate::kernel::task::Process>> {
+    if nom == "self" {
+        return Some(crate::kernel::task::current_process());
+    }
+    if nom.is_empty() || !nom.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    crate::kernel::task::process_by_pid(nom.parse().ok()?)
+}
+
+/// Cible de `/proc/<pid|self>/exe` et `/cwd`.
+pub fn lien_proc(path: &str) -> Option<String> {
+    let (nom, lien) = path.strip_prefix("/proc/")?.split_once('/')?;
+    if !matches!(lien, "exe" | "cwd") {
+        return None;
+    }
+    let process = processus_de(nom)?;
+    let (image, cwd) = { let m = process.metadata.lock(); (m.name.clone(), m.cwd) };
+    if lien == "exe" {
+        return Some(image);
+    }
+    let chemin = crate::fs::ramfs::path_string(&crate::fs::ramfs::fs(), cwd);
+    Some(if chemin.is_empty() { String::from("/") } else { chemin })
 }
 
 /// `/proc/meminfo`, au moment de l'ouverture (meme format que l'instantane).

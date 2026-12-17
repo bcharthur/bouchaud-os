@@ -1497,10 +1497,9 @@ fn tronque_a_largeur(s: &str, largeur: usize, px: f32) -> &str {
 // rangee ; une application lancee depuis le dock rebondit
 // (`effets::levee_rebond`).
 
-/// La cellule Applications : une tuile d'accent et une grille de quatre
-/// carres, tracees au cote `ic.w` (elle grandit avec les autres icones).
+/// Pictogramme du lanceur dans sa cellule.
 fn tuile_applications(ic: crate::gui::atelier::dock::Boite, _ouvert: bool) {
-    crate::gui::icones::dessine(crate::gui::icones::LANCEUR, ic.x.max(0) as usize,
+    crate::gui::icones::dessine_dock(crate::gui::icones::LANCEUR, ic.x.max(0) as usize,
         ic.y.max(0) as usize, ic.w as usize);
 }
 
@@ -1676,7 +1675,7 @@ pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
             }
             Cible::Epingle(k) => {
                 if let Some(icone) = crate::gui::icones::pour_kind(window::EPINGLES[k].1) {
-                    crate::gui::icones::dessine(icone, ic.x.max(0) as usize, ic.y.max(0) as usize,
+                    crate::gui::icones::dessine_dock(icone, ic.x.max(0) as usize, ic.y.max(0) as usize,
                         ic.w as usize);
                 }
                 let mut n = 0;
@@ -1690,8 +1689,18 @@ pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
             Cible::Fenetre(i) => {
                 let Some(wi) = fenetre_autre(wins, i) else { continue };
                 let w = &wins[wi];
-                match crate::gui::icones::pour_app(&w.app) {
-                    Some(icone) => crate::gui::icones::dessine(icone, ic.x.max(0) as usize,
+                let icone = match &w.app {
+                    App::Application { client } if client.image == crate::gui::window_manager::CHEMIN_LOGICIELS =>
+                        Some(crate::gui::icones::DOCK_LOGICIELS),
+                    App::Application { client } if client.image == crate::gui::client::CHEMIN_NAVIGATEUR =>
+                        Some(0),
+                    #[cfg(volume_rr)]
+                    App::Application { client } if client.image == "/bin/xbridge" && w.title == "RustRover" =>
+                        Some(crate::gui::icones::DOCK_RUSTROVER),
+                    _ => crate::gui::icones::pour_app(&w.app),
+                };
+                match icone {
+                    Some(icone) => crate::gui::icones::dessine_dock(icone, ic.x.max(0) as usize,
                         ic.y.max(0) as usize, ic.w as usize),
                     None => tuile_initiale(ic, &w.title),
                 }

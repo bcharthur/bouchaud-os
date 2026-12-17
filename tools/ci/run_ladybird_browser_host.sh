@@ -1353,7 +1353,9 @@ if [ "${BO_SMOKE_SURFACE:-}" = double ]; then
     echo "== contrat de surface a deux tampons =="
     propre=$(sed -E 's/\x1b\[[0-9;]*m//g' "$LOG")
     grep -aE 'GUI_SURFACE_CONTRAT|\[LB:UI\] tampons|M11_RENDER_STATS' <<< "$propre" | tail -4 | sed 's/^/  /' || true
-    if ! grep -aqE 'GUI_SURFACE_CONTRAT pid=[0-9]+ offerts=2 capacites=0x1 tampons=2' <<< "$propre"; then
+    # Le bit 0 de `capacites` (tampons multiples) doit etre annonce ; les autres bits
+    # (0x2 : onglets, depuis ddbf3353) sont d'autres capacites, sans rapport avec ce contrat.
+    if ! grep -aqE 'GUI_SURFACE_CONTRAT pid=[0-9]+ offerts=2 capacites=0x[0-9a-f]*[13579bdf] tampons=2' <<< "$propre"; then
         echo "LADYBIRD_SURFACE_ECHEC le noyau n'a pas retenu deux tampons" >&2
         exit 1
     fi

@@ -34,6 +34,7 @@ pub mod oom;
 pub mod cow;
 #[path = "debug/dmesg.rs"]
 pub mod dmesg;
+pub mod fermeture;
 /// L'observatoire : UNE source de verite pour le demarrage, l'interface et la
 /// boite noire. Voir `services/mod.rs`.
 #[path = "services/mod.rs"]

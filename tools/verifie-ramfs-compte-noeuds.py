@@ -65,7 +65,8 @@ def verifie(racine: Path) -> list[str]:
     if "USED_NODES_RELAXED.fetch_add(1" not in corps(r, "alloc_node"):
         fautes.append(f"{RAMFS} : alloc_node ne compte plus le nœud alloue")
     for f in ("libere_noeud", "libere_anonyme"):
-        if "USED_NODES_RELAXED.fetch_sub(1" not in corps(r, f):
+        # Le decompte vit dans `recycle`, que les deux appellent.
+        if "self.recycle(idx);" not in corps(r, f) or "USED_NODES_RELAXED.fetch_sub(1" not in corps(r, "recycle"):
             fautes.append(f"{RAMFS} : {f} ne decompte plus le nœud rendu")
     return fautes
 
@@ -94,8 +95,8 @@ def main() -> int:
     negatifs = [
         ("src/compat/linux/file.rs", "            fs.libere_noeud(node);\n",
          "            fs.nodes[node].used = false;\n"),
-        (RAMFS, "        let old = USED_NODES_RELAXED.fetch_sub(1, Ordering::Relaxed);\n        assert!(old != 0, \"ramfs: used-node accounting underflow\");\n    }\n\n    pub fn touch_at",
-         "    }\n\n    pub fn touch_at"),
+        (RAMFS, "        let old = USED_NODES_RELAXED.fetch_sub(1, Ordering::Relaxed);\n", "        let old = 1;\n"),
+        (RAMFS, "        self.detache(idx);\n        self.recycle(idx);\n", "        self.detache(idx);\n"),
         (RAMFS, "    pub fn touche(&mut self, idx: usize) {\n",
          "    pub fn touche(&mut self, idx: usize) {\n        self.nodes[idx].used = false;\n"),
     ]
