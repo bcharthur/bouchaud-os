@@ -119,6 +119,9 @@ pub mod chrono_hid;
 pub mod xhci_active;
 #[path = "display/bochs.rs"]
 pub mod gfx;
+/// BOUCHAUD_AMDGPU_SONDE_SCANOUT_V1 : premiere etape AMD, lecture seule.
+#[path = "display/amdgpu_sonde.rs"]
+pub mod amdgpu_sonde;
 #[path = "api/gpu.rs"]
 pub mod gpu;
 #[path = "input/ps2_keyboard.rs"]
