@@ -3530,10 +3530,7 @@ fn genre_et_identite(fd: i32) -> Option<(FdKind, crate::kernel::fd::Identite)> {
 }
 
 fn writable(fd: i32) -> bool {
-    genre_du_fd(fd).is_some_and(inscriptible)
-}
-
-fn inscriptible(kind: FdKind) -> bool {
+    let Some(kind) = genre_du_fd(fd) else { return false };
     match kind {
         // Un tube dont plus personne ne lit est « pret » : l'ecriture doit
         // echouer tout de suite en EPIPE, pas attendre une place qui ne
@@ -3571,10 +3568,7 @@ fn inscriptible(kind: FdKind) -> bool {
 /// l'annonce — sans quoi un producteur verrait `POLLOUT` (la place est libre,
 /// puisque personne ne consomme) et croirait pouvoir continuer.
 fn etat_pair(fd: i32) -> u32 {
-    genre_du_fd(fd).map_or(0, pair_disparu)
-}
-
-fn pair_disparu(kind: FdKind) -> u32 {
+    let Some(kind) = genre_du_fd(fd) else { return 0 };
     match kind {
         FdKind::Pty(p, c) if p.lock().perdu(c) => POLLHUP,
         FdKind::Pipe(state, true) if state.lock().writers == 0 => POLLHUP,
@@ -3586,10 +3580,7 @@ fn pair_disparu(kind: FdKind) -> u32 {
 
 /// Un descripteur est-il pret en lecture ?
 fn readable(fd: i32) -> bool {
-    genre_du_fd(fd).is_some_and(lisible)
-}
-
-fn lisible(kind: FdKind) -> bool {
+    let Some(kind) = genre_du_fd(fd) else { return false };
     match kind {
         FdKind::Pty(p, c) => p.lock().lisible(c),
         FdKind::Console => keyboard::has_pending(),
@@ -3844,7 +3835,9 @@ fn empreinte(kind: &FdKind) -> crate::kernel::fd::epoll_core::Empreinte {
         FdKind::Pty(p, _) => commune(generation(cle_de(p))),
         FdKind::Pipe(etat, _) => commune(generation(cle_de(etat))),
         FdKind::SocketPair(entree, sortie) => {
-            Empreinte { entree: generation(cle_de(entree)), sortie: generation(cle_de(sortie)) }
+            // Le canal compte aussi : un `connect` local vient de le poser.
+            let canal = |c| generation(cle_de(c)).wrapping_add((cle_de(c) as u64) << 20);
+            Empreinte { entree: canal(entree), sortie: canal(sortie) }
         }
         FdKind::EventFd(etat) => commune(generation(cle_de(etat))),
         FdKind::Inotify(etat) => commune(generation(cle_de(etat))),
@@ -3937,7 +3930,7 @@ pub fn sys_epoll_wait(epfd: i32, events: u64, max: i32, timeout_ms: i32) -> i64 
         // qu'un descripteur ajoute pendant l'attente soit vu.
         //
         // BOUCHAUD_EPOLL_SANS_VERROU_TENU_V1 : la liste est COPIEE, puis le
-        // verrou rendu, avant d'evaluer. `lisible` peut prendre le verrou
+        // verrou rendu, avant d'evaluer. `readable` peut prendre le verrou
         // d'un objet -- et, pour un socket, se garer -- et `user_write` peut
         // faire une faute de page : ni l'un ni l'autre sous un SpinLock.
         //
@@ -3972,11 +3965,11 @@ pub fn sys_epoll_wait(epfd: i32, events: u64, max: i32, timeout_ms: i32) -> i64 
             let Some((kind, _)) = genre_et_identite(v.fd).filter(|(_, i)| *i == v.identite) else { continue };
             attente_ns = plus_proche(attente_ns, readiness_deadline_ns(v.fd));
             let empreinte = empreinte(&kind);
-            let mut prets = pair_disparu(kind.clone());
-            if v.voulu & POLLIN != 0 && lisible(kind.clone()) {
+            let mut prets = etat_pair(v.fd);
+            if v.voulu & POLLIN != 0 && readable(v.fd) {
                 prets |= POLLIN;
             }
-            if v.voulu & POLLOUT != 0 && inscriptible(kind.clone()) {
+            if v.voulu & POLLOUT != 0 && writable(v.fd) {
                 prets |= POLLOUT;
             }
             if v.voulu & crate::kernel::fd::epoll_core::EPOLLRDHUP != 0 && flux_termine(&kind) {

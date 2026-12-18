@@ -51,13 +51,16 @@ class Api(BaseHTTPRequestHandler):
             "id": "msg_1", "type": "message", "role": "assistant", "model": d.get("model"), "content": [],
             "stop_reason": None, "stop_sequence": None, "usage": usage}})]
         if d.get("tools") and not resultats:
-            bloc = {"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {}}
+            self.server.appels += 1
+            bloc = {"type": "tool_use", "id": f"toolu_{self.server.appels}", "name": "Bash", "input": {}}
             delta = {"type": "input_json_delta",
                      "partial_json": json.dumps({"command": COMMANDE, "description": "essai"})}
             fin = "tool_use"
         else:
-            # L'historique revient a chaque tour : ne noter que le resultat neuf.
-            if "tool_result" in json.dumps(d["messages"][-1:]):
+            # L'historique revient a chaque tour : ne noter qu'un resultat neuf.
+            neufs = {r["tool_use_id"] for r in resultats} - self.server.notes
+            if neufs:
+                self.server.notes |= neufs
                 self.server.note("OUTIL " + json.dumps(resultats, ensure_ascii=False))
             bloc = {"type": "text", "text": ""}
             # Le second echange du mode interactif, apres le repos (terminal-probe).
@@ -77,5 +80,6 @@ class Api(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     serveur = ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Api)
     journal = open(sys.argv[2], "a", encoding="utf-8", buffering=1)
+    serveur.appels, serveur.notes = 0, set()
     serveur.note = lambda texte: journal.write(texte + "\n")
     serveur.serve_forever()
