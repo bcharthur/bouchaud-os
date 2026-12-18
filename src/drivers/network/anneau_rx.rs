@@ -892,6 +892,30 @@ pub fn peut_reinitialiser(maintenant_ns: u64, derniere_ns: u64, reinit_sans_effe
         || maintenant_ns.saturating_sub(derniere_ns) >= attente_avant_reinit_ns(reinit_sans_effet)
 }
 
+/// Ce qu'une remise a zero du DMA laisse derriere elle, pour juger son effet.
+///
+/// Les trames en attente sont perdues et leurs descripteurs rendus : le compte
+/// des emissions achevees saute donc jusqu'a `enfiles` sans que rien ne soit
+/// parti. Seule une trame enfilee APRES prouve que l'emission remarche.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TemoinDma {
+    pub pose_ns: u64,
+    pub rx_paquets: u64,
+    pub tx_enfiles: u64,
+}
+
+/// La serie de pannes du DMA est-elle close ?
+///
+/// La reception a repris, l'emission n'attend pas (rien enfile depuis, ou au
+/// moins une trame partie), et cela tient depuis `fenetre_ns` : quelques
+/// trames entre deux blocages ne remettent pas l'attente a zero.
+pub fn dma_reparti(t: TemoinDma, maintenant_ns: u64, fenetre_ns: u64,
+                   rx_paquets: u64, tx_enfiles: u64, tx_termines: u64) -> bool {
+    maintenant_ns.saturating_sub(t.pose_ns) >= fenetre_ns
+        && rx_paquets > t.rx_paquets
+        && (tx_enfiles == t.tx_enfiles || tx_termines > t.tx_enfiles)
+}
+
 // ---------------------------------------------------------------------------
 // BOUCHAUD_B3_UNE_REPARATION_INVOQUEE N'EST PAS UNE RECEPTION RESTAUREE
 // ---------------------------------------------------------------------------

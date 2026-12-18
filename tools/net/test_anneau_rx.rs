@@ -1504,3 +1504,53 @@ fn une_reinitialisation_trop_proche_de_la_precedente_est_differee() {
     // Horloge qui recule : ni panique ni blocage definitif.
     assert!(!peut(1_000, 9_000_000_000, 1));
 }
+
+// --- La panne du DMA passe par le meme suivi que la carte entiere -----------
+
+const TEMOIN: anneau::TemoinDma = anneau::TemoinDma { pose_ns: 1_000, rx_paquets: 50, tx_enfiles: 80 };
+const FENETRE: u64 = 2_000;
+
+#[test]
+fn le_dma_reste_en_panne_tant_que_rien_n_est_recu() {
+    assert!(!anneau::dma_reparti(TEMOIN, 900_000, FENETRE, 50, 80, 80));
+    assert!(!anneau::dma_reparti(TEMOIN, 900_000, FENETRE, 50, 90, 90), "emettre ne suffit pas");
+}
+
+#[test]
+fn les_descripteurs_rendus_par_la_remise_a_zero_ne_prouvent_pas_l_emission() {
+    // `termines` a saute jusqu'a `enfiles` sans qu'une trame soit partie.
+    assert!(!anneau::dma_reparti(TEMOIN, 900_000, FENETRE, 60, 85, 80));
+    assert!(anneau::dma_reparti(TEMOIN, 900_000, FENETRE, 60, 85, 81));
+}
+
+#[test]
+fn un_poste_qui_n_emet_rien_n_est_pas_en_panne() {
+    assert!(anneau::dma_reparti(TEMOIN, 900_000, FENETRE, 60, 80, 80));
+}
+
+#[test]
+fn quelques_trames_entre_deux_blocages_ne_closent_pas_la_serie() {
+    assert!(!anneau::dma_reparti(TEMOIN, 1_000 + FENETRE - 1, FENETRE, 60, 85, 85));
+    assert!(anneau::dma_reparti(TEMOIN, 1_000 + FENETRE, FENETRE, 60, 85, 85));
+}
+
+/// Le scenario de la revue Codex : `RxFIFOOver` en continu, rien ne revient.
+/// Interroge toutes les 250 ms pendant dix minutes, le blocage ne doit plus
+/// remettre la carte a zero 2400 fois sur le meme profil.
+#[test]
+fn un_dma_fige_pour_de_bon_ralentit_et_passe_au_repli() {
+    let (mut derniere, mut sans_effet, mut repli) = (0u64, 0u32, false);
+    let mut profils = Vec::new();
+    for pas in 1..=2_400u64 {
+        let t = pas * 250_000_000;
+        if anneau::peut_reinitialiser(t, derniere, sans_effet) {
+            repli = anneau::profil_pour(sans_effet, repli) == anneau::Profil::Repli;
+            profils.push(repli);
+            sans_effet += 1;
+            derniere = t;
+        }
+    }
+    assert_eq!(&profils[..3], &[false, false, true]);
+    assert!(profils[2..].iter().all(|r| *r), "le repli est collant");
+    assert!((5..=9).contains(&profils.len()), "{} remises a zero", profils.len());
+}

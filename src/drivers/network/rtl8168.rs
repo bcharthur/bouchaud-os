@@ -554,6 +554,11 @@ static REPRISES_DIFFEREES: AtomicU64 = AtomicU64::new(0);
 static REPLI: AtomicBool = AtomicBool::new(false);
 static REINIT_SANS_EFFET: AtomicU32 = AtomicU32::new(0);
 static REINIT_DERNIERE_NS: AtomicU64 = AtomicU64::new(0);
+/// La derniere remise a zero du DMA dont l'effet n'est pas encore prouve.
+/// Touche seulement depuis `repare_si_demande`, comme `SUIVI_VERDICT`.
+static mut TEMOIN_DMA: Option<anneau::TemoinDma> = None;
+/// L'attente en cours a deja ete dite : une ligne par serie, pas mille par seconde.
+static DMA_DIFFERE_DIT: AtomicBool = AtomicBool::new(false);
 /// Fenetre laissee a une reprise pour faire ses preuves.
 const FENETRE_VERDICT_NS: u64 = 3_000_000_000;
 
@@ -2161,8 +2166,9 @@ pub fn repare_si_demande() -> bool {
             return false;
         }
 
+        juge_le_dma();
         let emission_bloquee = TX_BLOQUE.swap(false, Ordering::AcqRel);
-        if emission_bloquee && link_up() {
+        if emission_bloquee && link_up() && dma_a_reinitialiser() {
             return remet_l_emission_en_route();
         }
 
@@ -2192,7 +2198,11 @@ pub fn repare_si_demande() -> bool {
         if issue_effective == Some(true) {
             // La reception repart : la serie de pannes est close. Le repli,
             // lui, reste (voir `anneau::profil_pour`).
-            REINIT_SANS_EFFET.store(0, Ordering::Relaxed);
+            // Une panne du DMA en cours se clot sur sa propre preuve : la
+            // reception peut vivre pendant que l'emission reste figee.
+            if TEMOIN_DMA.is_none() {
+                REINIT_SANS_EFFET.store(0, Ordering::Relaxed);
+            }
             REPARATION_DIFFEREE_EN_ATTENTE.store(false, Ordering::Release);
             REPARATION_DEMANDEE.store(false, Ordering::Release);
         } else if let Some(verdict) = issue {
@@ -2260,13 +2270,95 @@ pub fn repare_si_demande() -> bool {
     }
 }
 
+/// Clot la serie de pannes du DMA quand les deux sens ont vraiment repris.
+unsafe fn juge_le_dma() {
+    let Some(temoin) = TEMOIN_DMA else { return };
+    moissonne_les_emissions();
+    if anneau::dma_reparti(
+        temoin,
+        crate::kernel::timer::monotonic_ns(),
+        FENETRE_VERDICT_NS,
+        RX_PAQUETS.load(Ordering::Relaxed),
+        TX_ENFILES.load(Ordering::Relaxed),
+        TX_TERMINES.load(Ordering::Relaxed),
+    ) {
+        TEMOIN_DMA = None;
+        REINIT_SANS_EFFET.store(0, Ordering::Relaxed);
+        DMA_DIFFERE_DIT.store(false, Ordering::Relaxed);
+    }
+}
+
+/// Le DMA fige suit la meme attente croissante que la carte entiere. Refuse,
+/// le blocage reste vu : les detecteurs reposent `TX_BLOQUE`.
+fn dma_a_reinitialiser() -> bool {
+    let sans_effet = REINIT_SANS_EFFET.load(Ordering::Relaxed);
+    if anneau::peut_reinitialiser(
+        crate::kernel::timer::monotonic_ns(),
+        REINIT_DERNIERE_NS.load(Ordering::Relaxed),
+        sans_effet,
+    ) {
+        return true;
+    }
+    if !DMA_DIFFERE_DIT.swap(true, Ordering::Relaxed) {
+        crate::serial_println!(
+            "BOUCHAUD_NET_RTL8168_DMA_DIFFERE sans_effet={} attente_ns={}",
+            sans_effet,
+            anneau::attente_avant_reinit_ns(sans_effet),
+        );
+    }
+    false
+}
+
+/// BOUCHAUD_RTL8168_REPLI_V1 : compte une reinitialisation (carte ou DMA),
+/// choisit son profil et le dit AVANT l'action -- si elle fige la machine, la
+/// boite noire sait deja quel profil elle allait poser. `true` : la carte
+/// entre en repli maintenant.
+fn ouvre_une_reinitialisation(maintenant: u64) -> bool {
+    let sans_effet = REINIT_SANS_EFFET.fetch_add(1, Ordering::Relaxed);
+    REINIT_DERNIERE_NS.store(maintenant, Ordering::Relaxed);
+    let profil = anneau::profil_pour(sans_effet, REPLI.load(Ordering::Relaxed));
+    let entre_en_repli = profil == anneau::Profil::Repli && !REPLI.swap(true, Ordering::AcqRel);
+    lab::emets(
+        lab::Categorie::Rtl8168,
+        lab::id::RX_REPLI,
+        [
+            (profil == anneau::Profil::Repli) as u64,
+            sans_effet as u64 + 1,
+            anneau::attente_avant_reinit_ns(sans_effet + 1),
+            (profil == anneau::Profil::Normal) as u64,
+        ],
+    );
+    // Le releve survit a une machine qui se fige ou qu'on coupe ensuite
+    // (meme mecanisme que BOUCHAUD_NET_RELEVE_PERSISTANT_V2, sans I/O ici).
+    crate::kernel::blackbox::checkpoint_force_echeance();
+    if entre_en_repli {
+        crate::serial_println!(
+            "BOUCHAUD_NET_RTL8168_REPLI entree sans_effet={} gigabit=non reglages_8168h=usine",
+            sans_effet + 1,
+        );
+    }
+    entre_en_repli
+}
+
 /// Le DMA de la carte est fige, elle ne rend plus rien : remise a zero
 /// du MAC avec les anneaux deja alloues (Linux : `rtl8169_tx_timeout`). Le PHY
-/// n'est pas touche, donc ni le lien ni le bail DHCP ne tombent.
+/// n'est pas touche, donc ni le lien ni le bail DHCP ne tombent -- sauf a
+/// l'entree en repli, qui retire le gigabit de l'annonce et renegocie.
 unsafe fn remet_l_emission_en_route() -> bool {
+    let maintenant = crate::kernel::timer::monotonic_ns();
     let possedes = tx_descripteurs_possedes();
     let cur = TX_CUR;
+    let entre_en_repli = ouvre_une_reinitialisation(maintenant);
     let ok = programme_le_mac();
+    if ok && entre_en_repli {
+        relance_autonegociation();
+    }
+    TEMOIN_DMA = Some(anneau::TemoinDma {
+        pose_ns: maintenant,
+        rx_paquets: RX_PAQUETS.load(Ordering::Relaxed),
+        tx_enfiles: TX_ENFILES.load(Ordering::Relaxed),
+    });
+    DMA_DIFFERE_DIT.store(false, Ordering::Relaxed);
     TX_PLEIN_DEPUIS_NS = 0;
     FIFO_DEPUIS_NS = 0;
     REINITIALISATIONS.fetch_add(1, Ordering::Relaxed);
@@ -2481,32 +2573,7 @@ unsafe fn repare_reception() -> Option<bool> {
         REINITIALISATIONS.fetch_add(1, Ordering::Relaxed);
         pose_etat(crate::drivers::etat_pilote::Etat::Reprise);
 
-        // BOUCHAUD_RTL8168_REPLI_V1 : l'evenement part AVANT l'action, comme
-        // `RX_RECOVERY_BEGIN` -- si la reinitialisation fige la machine, la
-        // boite noire sait deja quel profil elle allait poser.
-        let sans_effet = REINIT_SANS_EFFET.fetch_add(1, Ordering::Relaxed);
-        REINIT_DERNIERE_NS.store(maintenant, Ordering::Relaxed);
-        let profil = anneau::profil_pour(sans_effet, REPLI.load(Ordering::Relaxed));
-        let entre_en_repli = profil == anneau::Profil::Repli && !REPLI.swap(true, Ordering::AcqRel);
-        lab::emets(
-            lab::Categorie::Rtl8168,
-            lab::id::RX_REPLI,
-            [
-                (profil == anneau::Profil::Repli) as u64,
-                sans_effet as u64 + 1,
-                anneau::attente_avant_reinit_ns(sans_effet + 1),
-                (profil == anneau::Profil::Normal) as u64,
-            ],
-        );
-        // Le releve survit a une machine qui se fige ou qu'on coupe ensuite
-        // (meme mecanisme que BOUCHAUD_NET_RELEVE_PERSISTANT_V2, sans I/O ici).
-        crate::kernel::blackbox::checkpoint_force_echeance();
-        if entre_en_repli {
-            crate::serial_println!(
-                "BOUCHAUD_NET_RTL8168_REPLI entree sans_effet={} gigabit=non reglages_8168h=usine",
-                sans_effet + 1,
-            );
-        }
+        ouvre_une_reinitialisation(maintenant);
         let remise_en_service = programme_le_materiel();
         if remise_en_service {
             relance_autonegociation();
