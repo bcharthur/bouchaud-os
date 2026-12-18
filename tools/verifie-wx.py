@@ -274,13 +274,13 @@ def regle_exception_jit_bornee(wx, mem, capacites, profil, politique, memoire, f
     if eligible is None:
         fautes.append("profile.rs : eligible_jit_rwx introuvable.")
     else:
-        if "RuntimeJava" not in eligible or "!no_new_privs" not in eligible:
+        if "RuntimeJit" not in eligible or "!no_new_privs" not in eligible:
             fautes.append(
                 "profile.rs : eligible_jit_rwx ne se limite plus au profil "
-                "RuntimeJava hors no_new_privs."
+                "RuntimeJit hors no_new_privs."
             )
         profils = re.findall(r"SecurityProfile::(\w+)", eligible)
-        if set(profils) != {"RuntimeJava"}:
+        if set(profils) != {"RuntimeJit"}:
             fautes.append(
                 "profile.rs : eligible_jit_rwx nomme d'autres profils : %s"
                 % ", ".join(sorted(set(profils)))
@@ -290,7 +290,7 @@ def regle_exception_jit_bornee(wx, mem, capacites, profil, politique, memoire, f
     if accorde is None:
         fautes.append("policy.rs : accorde_jit_rwx introuvable.")
     else:
-        if "eligible_jit_rwx(" not in accorde or "image_java_sure" not in accorde:
+        if "eligible_jit_rwx(" not in accorde or "image_jit_sure" not in accorde:
             fautes.append(
                 "policy.rs : accorde_jit_rwx n'exige plus le profil eligible ET "
                 "une image verifiee (proprietaire root, non inscriptible)."
@@ -301,16 +301,42 @@ def regle_exception_jit_bornee(wx, mem, capacites, profil, politique, memoire, f
             fautes.append(
                 "policy.rs : JIT_RWX est accorde ailleurs que dans accorde_jit_rwx."
             )
-    lanceur = corps(politique, "pub fn lanceur_java_de_confiance(")
+    lanceur = corps(politique, "pub fn lanceur_jit_de_confiance(")
     if lanceur is None:
-        fautes.append("policy.rs : lanceur_java_de_confiance introuvable.")
+        fautes.append("policy.rs : lanceur_jit_de_confiance introuvable.")
     else:
-        for condition in ("runtime_java_image(", "uid == 0", "0o022"):
+        for condition in ("runtime_jit_image(", "uid == 0", "0o022"):
             if condition not in lanceur:
                 fautes.append(
-                    "policy.rs : la verification du lanceur Java ne regarde plus "
+                    "policy.rs : la verification du moteur JIT ne regarde plus "
                     "« %s »." % condition
                 )
+
+    # BOUCHAUD_JIT_NODE_V1 : la liste des moteurs JIT est FERMEE -- la JVM et
+    # LE Node du systeme, par un chemin exact. Un troisieme moteur, ou un
+    # chemin Node elargi (prefixe, suffixe, nom), passe par cette garde.
+    jit = corps(profil, "pub fn runtime_jit_image(")
+    if jit is None:
+        fautes.append("profile.rs : runtime_jit_image introuvable.")
+    else:
+        appels = sorted(set(re.findall(r"(\w+)\(image\)", jit)))
+        if appels != ["runtime_java_image", "runtime_node_image"]:
+            fautes.append(
+                "profile.rs : runtime_jit_image admet d'autres moteurs que la JVM "
+                "et Node : %s" % ", ".join(appels)
+            )
+    node = corps(profil, "pub fn runtime_node_image(")
+    if node is None:
+        fautes.append("profile.rs : runtime_node_image introuvable.")
+    else:
+        code = "\n".join(l for l in node.splitlines() if not l.strip().startswith("//"))
+        if 'image == "/usr/lib/node/bin/node"' not in code or re.search(
+            r"starts_with|ends_with|contains|strip_prefix|strip_suffix|split", code
+        ):
+            fautes.append(
+                "profile.rs : runtime_node_image n'est plus l'egalite exacte avec "
+                "/usr/lib/node/bin/node."
+            )
 
     controle = corps(memoire, "pub fn check_protection(")
     if controle is None or "exception_jit_rwx(" not in controle:
@@ -369,7 +395,7 @@ def main():
     print(
         "W^X : les trois portes -- mmap, mprotect, chargement ELF -- refusent "
         "une page a la fois inscriptible et executable, et le refus se compte ; "
-        "seule exception : memoire anonyme privee d'un lanceur Java root (JIT_RWX)"
+        "seule exception : memoire anonyme privee d'un moteur JIT root, JVM ou Node (JIT_RWX)"
     )
     return 0
 

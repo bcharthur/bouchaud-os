@@ -33,11 +33,13 @@ impl Capabilities {
     /// BOUCHAUD_JIT_RWX_V1 : la seule exception a W^X. HotSpot (la JVM
     /// d'OpenJDK) exige des pages RWX -- son controle `check_pax` au
     /// demarrage, puis son cache de code JIT -- et ne sait pas basculer RW/RX
-    /// comme le fait un JIT ecrit pour W^X (`JIT`).
+    /// comme le fait un JIT ecrit pour W^X (`JIT`). V8 (Node 26) non plus
+    /// (BOUCHAUD_JIT_NODE_V1) : sans elle, Node ne tourne qu'en `--jitless`,
+    /// sans WebAssembly et plusieurs fois plus lent.
     ///
     /// Elle n'est PAS dans `ALL` : root lui-meme ne l'a pas. Seul le profil
-    /// `RuntimeJava` la recoit, a l'exec d'un lanceur `java` installe sous
-    /// `/usr/lib/jvm` et appartenant a root (`policy::accorde_jit_rwx`).
+    /// `RuntimeJit` la recoit, a l'exec de `java` sous `/usr/lib/jvm` ou de
+    /// `/usr/lib/node/bin/node`, appartenant a root (`policy::accorde_jit_rwx`).
     pub const JIT_RWX: Self = Self(1 << 12);
 
     pub const ALL: Self = Self(

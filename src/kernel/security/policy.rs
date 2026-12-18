@@ -32,12 +32,12 @@ static CONTEXTS: SpinLock<Vec<Entry>> = SpinLock::new(Vec::new());
 static CHECKS: AtomicU64 = AtomicU64::new(0);
 
 // ---------------------------------------------------------------------------
-// BOUCHAUD_JIT_RWX_V1 -- l'exception W^X du lanceur Java.
+// BOUCHAUD_JIT_RWX_V1 -- l'exception W^X des moteurs JIT (JVM, Node).
 // ---------------------------------------------------------------------------
 
-/// `image` est-il un lanceur Java installe par root ?
+/// `image` est-il un moteur JIT (JVM, Node) installe par root ?
 ///
-/// Le CHEMIN (`profile::runtime_java_image`) et la PROPRIETE : le fichier et
+/// Le CHEMIN (`profile::runtime_jit_image`) et la PROPRIETE : le fichier et
 /// chacun de ses repertoires, depuis `/`, appartiennent a root et ne sont
 /// inscriptibles ni par le groupe ni par les autres. Sinon, n'importe quel
 /// utilisateur capable d'ecrire un repertoire du chemin pourrait y deposer un
@@ -46,8 +46,8 @@ static CHECKS: AtomicU64 = AtomicU64::new(0);
 ///
 /// Prend le verrou du systeme de fichiers : a appeler hors de tout verrou de
 /// processus et de politique (exec, creation de processus).
-pub fn lanceur_java_de_confiance(image: &str) -> bool {
-    if !profile::runtime_java_image(image) {
+pub fn lanceur_jit_de_confiance(image: &str) -> bool {
+    if !profile::runtime_jit_image(image) {
         return false;
     }
     let fs = crate::fs::ramfs::fs();
@@ -80,23 +80,23 @@ pub fn jit_rwx_accordes() -> u64 {
     JIT_RWX_ACCORDES.load(Ordering::Relaxed)
 }
 
-/// Ajoute `JIT_RWX` si -- et seulement si -- le profil y est eligible (Java,
+/// Ajoute `JIT_RWX` si -- et seulement si -- le profil y est eligible (JVM ou Node,
 /// hors `no_new_privs`) ET l'image a ete verifiee a l'exec.
 fn accorde_jit_rwx(
     capacites: Capabilities,
     profile: profile::SecurityProfile,
     no_new_privs: bool,
-    image_java_sure: bool,
+    image_jit_sure: bool,
     pid: u32,
     image: &str,
 ) -> Capabilities {
-    if !(profile::eligible_jit_rwx(profile, no_new_privs) && image_java_sure) {
+    if !(profile::eligible_jit_rwx(profile, no_new_privs) && image_jit_sure) {
         return capacites.without(Capabilities::JIT_RWX);
     }
     if !capacites.contains(Capabilities::JIT_RWX) {
         JIT_RWX_ACCORDES.fetch_add(1, Ordering::Relaxed);
         crate::kernel::dmesg::log_fmt(format_args!(
-            "[SECURITY-JIT-RWX] pid={} image={} accorde=1 raison=lanceur-java-racine",
+            "[SECURITY-JIT-RWX] pid={} image={} accorde=1 raison=runtime-jit-racine",
             pid, image,
         ));
     }
@@ -108,7 +108,7 @@ fn accorde_jit_rwx(
     capacites.union(Capabilities::JIT_RWX).union(Capabilities::JIT)
 }
 
-fn make_entry(pid: u32, image: &str, uid: u32, gid: u32, image_java_sure: bool) -> Entry {
+fn make_entry(pid: u32, image: &str, uid: u32, gid: u32, image_jit_sure: bool) -> Entry {
     let profile = profile::classify(image, uid);
     let nnp = profile::sandboxe(profile);
     Entry {
@@ -119,7 +119,7 @@ fn make_entry(pid: u32, image: &str, uid: u32, gid: u32, image_java_sure: bool) 
             profile::initial_capabilities(image, uid),
             profile,
             nnp,
-            image_java_sure,
+            image_jit_sure,
             pid,
             image,
         ),
@@ -150,12 +150,12 @@ fn ensure_entry<'a>(
     image: &str,
     uid: u32,
     gid: u32,
-    image_java_sure: bool,
+    image_jit_sure: bool,
 ) -> &'a mut Entry {
     let index = match contexts.iter().position(|entry| entry.pid == pid) {
         Some(index) => index,
         None => {
-            contexts.push(make_entry(pid, image, uid, gid, image_java_sure));
+            contexts.push(make_entry(pid, image, uid, gid, image_jit_sure));
             contexts.len() - 1
         }
     };
@@ -171,7 +171,7 @@ fn ensure_entry<'a>(
             profile::transition_capabilities(entry.capabilities, new_profile),
             new_profile,
             entry.no_new_privs,
-            image_java_sure,
+            image_jit_sure,
             pid,
             image,
         );
@@ -191,7 +191,7 @@ fn ensure_entry<'a>(
             entry.credentials.euid,
         );
         entry.capabilities =
-            accorde_jit_rwx(capacites, new_profile, nnp, image_java_sure, pid, image);
+            accorde_jit_rwx(capacites, new_profile, nnp, image_jit_sure, pid, image);
         entry.profile = new_profile;
         entry.no_new_privs = nnp;
         entry.image.clear();
@@ -219,7 +219,7 @@ pub fn current() -> Snapshot {
     let uid = metadata.uid;
     let gid = metadata.gid;
     let image = metadata.name.clone();
-    let image_java_sure = metadata.image_java_sure;
+    let image_jit_sure = metadata.image_jit_sure;
 
     let out = {
         let mut contexts = CONTEXTS.lock();
@@ -229,7 +229,7 @@ pub fn current() -> Snapshot {
             image.as_str(),
             uid,
             gid,
-            image_java_sure,
+            image_jit_sure,
         ))
     };
     drop(metadata);
@@ -277,7 +277,7 @@ pub fn set_uid_current(target: u32) -> Result<Snapshot, CredentialError> {
             image.as_str(),
             metadata.uid,
             metadata.gid,
-            metadata.image_java_sure,
+            metadata.image_jit_sure,
         );
         entry.credentials.set_uid(target, entry.capabilities)?;
 
@@ -306,7 +306,7 @@ pub fn set_gid_current(target: u32) -> Result<Snapshot, CredentialError> {
             image.as_str(),
             metadata.uid,
             metadata.gid,
-            metadata.image_java_sure,
+            metadata.image_jit_sure,
         );
         entry.credentials.set_gid(target, entry.capabilities)?;
 
@@ -327,7 +327,7 @@ pub fn set_no_new_privs_current() {
         metadata.name.as_str(),
         metadata.uid,
         metadata.gid,
-        metadata.image_java_sure,
+        metadata.image_jit_sure,
     );
     entry.no_new_privs = true;
 }
@@ -361,7 +361,7 @@ pub fn apply_profile(pid: u32, wanted: SecurityProfile) -> bool {
         metadata.name.as_str(),
         metadata.uid,
         metadata.gid,
-        metadata.image_java_sure,
+        metadata.image_jit_sure,
     );
     entry.capabilities =
         profile::transition_capabilities(entry.capabilities, wanted);
@@ -388,14 +388,14 @@ pub fn inherit(parent_pid: u32, child_pid: u32) {
     let parent_image = parent_metadata.name.clone();
     let parent_uid = parent_metadata.uid;
     let parent_gid = parent_metadata.gid;
-    let parent_java_sure = parent_metadata.image_java_sure;
+    let parent_jit_sure = parent_metadata.image_jit_sure;
     drop(parent_metadata);
 
     let child_metadata = child.metadata.lock();
     let child_image = child_metadata.name.clone();
     let child_uid = child_metadata.uid;
     let child_gid = child_metadata.gid;
-    let child_java_sure = child_metadata.image_java_sure;
+    let child_jit_sure = child_metadata.image_jit_sure;
     drop(child_metadata);
 
     let mut contexts = CONTEXTS.lock();
@@ -406,7 +406,7 @@ pub fn inherit(parent_pid: u32, child_pid: u32) {
             parent_image.as_str(),
             parent_uid,
             parent_gid,
-            parent_java_sure,
+            parent_jit_sure,
         );
         parent_entry.clone()
     };
@@ -434,7 +434,7 @@ pub fn inherit(parent_pid: u32, child_pid: u32) {
     let mut child_entry = inherited;
     child_entry.pid = child_pid;
     contexts.push(child_entry);
-    let entree = ensure_entry(&mut contexts, child_pid, child_image.as_str(), child_uid, child_gid, child_java_sure);
+    let entree = ensure_entry(&mut contexts, child_pid, child_image.as_str(), child_uid, child_gid, child_jit_sure);
     entree.no_new_privs |= deja_confine;
 }
 

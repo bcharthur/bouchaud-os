@@ -56,7 +56,7 @@ Corrigé depuis, niveau **compilé + HOST + CI**, `NOT_RUN` sur le Trigkey : gro
 
 `fsnotifier` reste **désactivé** (`-Didea.filewatcher.disabled=true`) : le binaire de JetBrains est lié à glibc et le volume est musl. Le réactiver demande un `fsnotifier` statique musl dans le prochain volume signé (reconstruction sur le PC) ; le noyau est prêt pour lui.
 
-Limites connues : `ps` n'affiche aucun processus dans le terminal de l'IDE ; l'IDE relit le disque au lieu de recevoir les notifications de fichiers (pas d'`inotify`) ; les aperçus web intégrés (JCEF) sont absents ; Node tourne sans JIT (`--jitless`) pour ne pas affaiblir W^X.
+Limites connues : `ps` n'affiche aucun processus dans le terminal de l'IDE ; l'IDE relit le disque au lieu de recevoir les notifications de fichiers (pas d'`inotify`) ; les aperçus web intégrés (JCEF) sont absents ; Node tourne avec son JIT depuis BOUCHAUD_JIT_NODE_V1 : `/usr/lib/node/bin/node`, installé par root, reçoit `JIT_RWX` comme la JVM (exception W^X bornée à ces deux moteurs, garde `verifie-wx.py`) ; le lanceur `claude` se replie sur `--jitless` si l'installation n'est pas conforme ou avec `BO_NODE_JITLESS=1`.
 
 ## OTA sans le PC
 

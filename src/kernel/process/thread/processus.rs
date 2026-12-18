@@ -119,11 +119,11 @@ pub struct ProcessMetadata {
     pub uid: u32,
     pub gid: u32,
     pub ecran: Option<EcranVirtuel>,
-    /// BOUCHAUD_JIT_RWX_V1 : l'image est un lanceur Java installe par root
-    /// (`security::policy::lanceur_java_de_confiance`), verifie a l'exec,
+    /// BOUCHAUD_JIT_RWX_V1 : l'image est un moteur JIT (JVM, Node) installe par root
+    /// (`security::policy::lanceur_jit_de_confiance`), verifie a l'exec,
     /// hors de tout verrou de processus. La politique lit ce drapeau ; elle
     /// ne reprend pas le verrou du systeme de fichiers.
-    pub image_java_sure: bool,
+    pub image_jit_sure: bool,
     /// Groupe de processus et session (BOUCHAUD_GROUPES_PROCESSUS_V1) : herites
     /// au fork, conserves par execve, changes par `setpgid` / `setsid`.
     pub pgid: u32,

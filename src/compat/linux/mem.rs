@@ -156,7 +156,7 @@ pub fn prot_to_flags_verifie(prot: u32) -> Option<u64> {
 /// Une demande inscriptible ET executable n'est acceptee que si les trois
 /// conditions tiennent ensemble : la memoire est anonyme et privee (aucun
 /// fichier, aucun autre processus ne la voit), et le processus porte
-/// `JIT_RWX` -- que seul un lanceur Java installe par root recoit
+/// `JIT_RWX` -- que seul un moteur JIT (JVM, Node) installe par root recoit
 /// (`policy::accorde_jit_rwx`). Tout le reste passe par
 /// [`prot_to_flags_verifie`], qui refuse.
 ///
@@ -178,7 +178,7 @@ pub fn prot_to_flags_verifie_jit(prot: u32, anonyme_prive: bool, capacite_jit_rw
 }
 
 /// Pages RWX accordees au titre de `JIT_RWX` : un compteur qui ne bouge que
-/// pour un lanceur Java de confiance.
+/// pour un moteur JIT de confiance.
 pub static WX_JIT_ACCORDES: AtomicU64 = AtomicU64::new(0);
 
 /// Le processus courant porte-t-il `JIT_RWX` ? Lu AVANT tout verrou `mm` :

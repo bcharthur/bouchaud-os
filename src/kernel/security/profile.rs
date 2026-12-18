@@ -21,8 +21,9 @@ pub enum SecurityProfile {
     /// le reseau l'aurait casse, le lui laisser l'aurait donne au moteur de
     /// rendu. Les separer est ce qui rend la regle exprimable.
     BrowserNetwork,
-    /// BOUCHAUD_JIT_RWX_V1 : un lanceur Java installe par root.
-    RuntimeJava,
+    /// BOUCHAUD_JIT_RWX_V1 : un moteur a compilation a la volee installe par
+    /// root -- la JVM (`java`), Node (V8). Voir `runtime_jit_image`.
+    RuntimeJit,
     Untrusted,
 }
 
@@ -63,6 +64,22 @@ pub fn runtime_java_image(image: &str) -> bool {
     let suite: [Option<&str>; 4] = [morceaux.next(), morceaux.next(), morceaux.next(), morceaux.next()];
     matches!(suite, [Some("bin"), Some("java"), None, None])
         || matches!(suite, [Some("jre"), Some("bin"), Some("java"), None])
+}
+
+/// BOUCHAUD_JIT_NODE_V1 : `image` est-il LE Node du systeme ?
+///
+/// Forme EXACTE, un seul chemin : `/usr/lib/node/bin/node`, celui que
+/// `prepare_claude.sh` installe et que lance `/usr/bin/claude`. Un `node`
+/// copie ailleurs ou renomme reste un programme ordinaire, sans JIT. Comme
+/// pour Java, le chemin ne suffit pas : `policy::lanceur_jit_de_confiance`
+/// exige que le fichier et ses repertoires appartiennent a root.
+pub fn runtime_node_image(image: &str) -> bool {
+    image == "/usr/lib/node/bin/node"
+}
+
+/// Les moteurs JIT admis a l'exception W^X : la JVM et Node, rien d'autre.
+pub fn runtime_jit_image(image: &str) -> bool {
+    runtime_java_image(image) || runtime_node_image(image)
 }
 
 fn browser_network_image(image: &str) -> bool {
@@ -140,8 +157,8 @@ pub fn classify(image: &str, uid: u32) -> SecurityProfile {
         return SecurityProfile::BrowserBroker;
     }
 
-    if runtime_java_image(image) {
-        return SecurityProfile::RuntimeJava;
+    if runtime_jit_image(image) {
+        return SecurityProfile::RuntimeJit;
     }
 
     if uid == 0 {
@@ -189,7 +206,7 @@ pub const fn capabilities(profile: SecurityProfile) -> Capabilities {
         // le reseau, le JIT. `JIT_RWX` n'est PAS ici : il ne passe pas par
         // l'intersection des capacites, il est accorde a part, apres
         // verification du proprietaire (`policy::accorde_jit_rwx`).
-        SecurityProfile::RuntimeJava => Capabilities(
+        SecurityProfile::RuntimeJit => Capabilities(
             Capabilities::EXEC.0
                 | Capabilities::JIT.0
                 | Capabilities::IPC_TRANSFER.0
@@ -202,7 +219,7 @@ pub const fn capabilities(profile: SecurityProfile) -> Capabilities {
 /// Ce profil peut-il recevoir `JIT_RWX` ? Jamais sous `no_new_privs` : un
 /// processus sandboxe ne gagne aucune autorite en executant `java`.
 pub const fn eligible_jit_rwx(profile: SecurityProfile, no_new_privs: bool) -> bool {
-    matches!(profile, SecurityProfile::RuntimeJava) && !no_new_privs
+    matches!(profile, SecurityProfile::RuntimeJit) && !no_new_privs
 }
 
 /// Authority available to a brand-new process from its login identity.  A

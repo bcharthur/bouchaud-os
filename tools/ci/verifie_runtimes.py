@@ -19,7 +19,10 @@ ETAPES = (
     ("rustc_version", RUSTC, r"rustc 1\.\d+\.\d+(?: .*)?"),
     ("rust_compilation", RUSTC, None),
     ("rust_programme", "/hello-rs", r"RUST_OK somme=55"),
-    ("node", NODE, r"NODE_OK 42"),
+    # BOUCHAUD_JIT_NODE_V1 : Node avec son JIT (JIT_RWX), puis le repli
+    # `--jitless` du lanceur `claude`.
+    ("node_jit", NODE, r"NODE_OK 42 wasm=1"),
+    ("node_jitless", NODE, r"NODE_OK 42 wasm=0"),
     ("claude_version", NODE, r"\d+\.\d+\.\d+ \(Claude Code\)"),
 )
 IMAGES = {image for _, image, _ in ETAPES}

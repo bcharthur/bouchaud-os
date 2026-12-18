@@ -21,6 +21,7 @@ use capability::Capabilities;
 use credentials::{CredentialError, Credentials};
 use profile::{
     capabilities, classify, eligible_jit_rwx, initial_capabilities, runtime_java_image,
+    runtime_jit_image, runtime_node_image,
     transition_capabilities, transition_exec, SecurityProfile,
 };
 
@@ -212,7 +213,7 @@ fn seul_le_lanceur_java_d_un_jdk_installe_est_reconnu() {
         "/usr/lib/jvm/jre8/jre/bin/java",
     ] {
         assert!(runtime_java_image(image), "{image}");
-        assert_eq!(classify(image, 1000), SecurityProfile::RuntimeJava, "{image}");
+        assert_eq!(classify(image, 1000), SecurityProfile::RuntimeJit, "{image}");
     }
     for image in [
         "/tmp/usr/lib/jvm/x/bin/java",
@@ -228,8 +229,58 @@ fn seul_le_lanceur_java_d_un_jdk_installe_est_reconnu() {
         "usr/lib/jvm/x/bin/java",
     ] {
         assert!(!runtime_java_image(image), "{image}");
-        assert_ne!(classify(image, 1000), SecurityProfile::RuntimeJava, "{image}");
+        assert_ne!(classify(image, 1000), SecurityProfile::RuntimeJit, "{image}");
     }
+}
+
+// BOUCHAUD_JIT_NODE_V1
+
+#[test]
+fn seul_le_node_du_systeme_est_un_moteur_jit() {
+    let node = "/usr/lib/node/bin/node";
+    assert!(runtime_node_image(node));
+    assert!(runtime_jit_image(node));
+    assert_eq!(classify(node, 1000), SecurityProfile::RuntimeJit);
+    assert_eq!(classify(node, 0), SecurityProfile::RuntimeJit);
+    // Les droits d'un utilisateur, sans plus : JIT et JIT_RWX n'arrivent que
+    // par la politique, image verifiee (`policy::accorde_jit_rwx`), comme
+    // pour Java.
+    let droits = initial_capabilities(node, 1000);
+    assert!(!droits.contains(Capabilities::JIT));
+    assert!(droits.contains(Capabilities::NET_CONNECT));
+    assert!(droits.contains(Capabilities::EXEC));
+    assert!(!droits.contains(Capabilities::JIT_RWX));
+    assert!(!droits.contains(Capabilities::DEVICE_IO));
+    for image in [
+        "/usr/lib/node/bin/node2",
+        "/usr/lib/node/bin/nodejs",
+        "/usr/lib/node/bin/node/x",
+        "/usr/lib/node//bin/node",
+        "/usr/lib/node/../node/bin/node",
+        "/usr/local/lib/node/bin/node",
+        "/tmp/usr/lib/node/bin/node",
+        "/home/user/node/bin/node",
+        "/usr/bin/node",
+        "/tmp/node",
+        "usr/lib/node/bin/node",
+        "/usr/lib/node/bin/node ",
+    ] {
+        assert!(!runtime_node_image(image), "{image:?}");
+        assert!(!runtime_jit_image(image), "{image:?}");
+        assert_ne!(classify(image, 1000), SecurityProfile::RuntimeJit, "{image:?}");
+    }
+}
+
+#[test]
+fn node_sous_no_new_privs_reste_sans_jit_rwx() {
+    // Un rendu web sandboxe qui lancerait node ne gagne rien.
+    let (profil, droits, nnp) = transition_exec(
+        capabilities(SecurityProfile::BrowserContent), true, "/usr/lib/node/bin/node", 1000);
+    assert_eq!(profil, SecurityProfile::RuntimeJit);
+    assert!(nnp);
+    assert!(!eligible_jit_rwx(profil, nnp));
+    assert!(!droits.contains(Capabilities::JIT_RWX));
+    assert!(!droits.contains(Capabilities::NET_CONNECT));
 }
 
 #[test]
@@ -246,8 +297,8 @@ fn seul_runtime_java_hors_no_new_privs_est_eligible_a_jit_rwx() {
         assert!(!eligible_jit_rwx(profil, true), "{profil:?}");
         assert!(!capabilities(profil).contains(Capabilities::JIT_RWX), "{profil:?}");
     }
-    assert!(eligible_jit_rwx(SecurityProfile::RuntimeJava, false));
-    assert!(!eligible_jit_rwx(SecurityProfile::RuntimeJava, true));
+    assert!(eligible_jit_rwx(SecurityProfile::RuntimeJit, false));
+    assert!(!eligible_jit_rwx(SecurityProfile::RuntimeJit, true));
     assert!(!Capabilities::ALL.contains(Capabilities::JIT_RWX));
 }
 
@@ -255,11 +306,11 @@ fn seul_runtime_java_hors_no_new_privs_est_eligible_a_jit_rwx() {
 fn jit_rwx_ne_traverse_pas_l_intersection_des_droits() {
     // Meme un processus qui la porterait la perd a l'exec : seule la
     // politique (proprietaire root verifie) peut la rendre.
-    let porte = capabilities(SecurityProfile::RuntimeJava).union(Capabilities::JIT_RWX);
-    assert!(!transition_capabilities(porte, SecurityProfile::RuntimeJava).contains(Capabilities::JIT_RWX));
+    let porte = capabilities(SecurityProfile::RuntimeJit).union(Capabilities::JIT_RWX);
+    assert!(!transition_capabilities(porte, SecurityProfile::RuntimeJit).contains(Capabilities::JIT_RWX));
     let (profil, droits, nnp) =
         transition_exec(porte, false, "/usr/lib/jvm/jdk/bin/java", 0);
-    assert_eq!(profil, SecurityProfile::RuntimeJava);
+    assert_eq!(profil, SecurityProfile::RuntimeJit);
     assert!(!droits.contains(Capabilities::JIT_RWX));
     assert!(!nnp);
     assert!(!initial_capabilities("/usr/lib/jvm/jdk/bin/java", 0).contains(Capabilities::JIT_RWX));

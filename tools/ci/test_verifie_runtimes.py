@@ -15,7 +15,8 @@ TRACE = [
     "JIT_OK somme=2100000", sortie(JAVA),
     "rustc 1.100.1 (20ddd0171 2026-11-25)", sortie(RUSTC), sortie(RUSTC),
     "RUST_OK somme=55", sortie("/hello-rs"),
-    "NODE_OK 42", sortie(NODE),
+    "NODE_OK 42 wasm=1", sortie(NODE),
+    "NODE_OK 42 wasm=0", sortie(NODE),
     "2.1.100 (Claude Code)", sortie(NODE),
     "+ echo RT_FIN", "RT_FIN",
 ]
@@ -40,6 +41,7 @@ class Verdict(unittest.TestCase):
         for trace in (
             TRACE + ["*** KERNEL PANIC ***"], TRACE + TRACE,
             [s.replace("NODE_OK 42", "+ echo NODE_OK 42") for s in TRACE],
+            [s.replace("wasm=1", "wasm=0") for s in TRACE],
             [s.replace("somme=55", "somme=550") for s in TRACE],
             [s for s in TRACE if s != "RT_DEBUT"],
             [s for s in TRACE if s != sortie(RUSTC)],
