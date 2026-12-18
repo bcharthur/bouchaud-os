@@ -293,6 +293,7 @@ enum Genre : uint16_t {
     // un numero absent d'un cote est exactement ce que
     // `tools/verifie-protocole-gui.py` existe pour attraper.
     PressePapiersEcrit = 7,
+    LanceApplication = 8,
     Surface = 0x100,
     Configure = 0x101,
     Focus = 0x102,
@@ -304,6 +305,8 @@ enum Genre : uint16_t {
     // Contrat a deux tampons seulement : cet hote n'annonce pas la capacite
     // dans `Hello`, il ne recoit donc jamais ce message.
     Liberation = 0x108,
+    EtatRustRover = 0x109, // LAB, uniquement vers Logiciels
+    OuvreOnglet = 0x10A,
 };
 
 /// Bits du champ `modificateurs` d'un message `Key`. Definis cote noyau dans

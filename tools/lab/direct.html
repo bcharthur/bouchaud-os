@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="fr">
+<meta charset="utf-8">
+<title>Trigkey en direct</title>
+<style>
+:root { color-scheme: dark; --fond: #0d1017; --bord: #262c38; --texte: #d5dae3; --doux: #8d96a5; --vif: #6ea8ff; }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--fond);
+  color: var(--texte); font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
+header { display: flex; align-items: center; gap: 14px; padding: 7px 12px; border-bottom: 1px solid var(--bord); }
+header b { font-weight: 600; }
+#etat::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+  margin-right: 7px; background: #e5604d; }
+#etat.ok::before { background: #4cc38a; }
+#mesure { color: var(--doux); font-variant-numeric: tabular-nums; margin-right: auto; }
+button { background: none; color: var(--texte); border: 1px solid var(--bord); border-radius: 6px;
+  padding: 4px 10px; font: inherit; cursor: pointer; }
+button:hover { border-color: var(--doux); }
+button:focus-visible { outline: 2px solid var(--vif); outline-offset: 1px; }
+button[aria-pressed=true] { border-color: var(--vif); color: var(--vif); }
+main { flex: 1; min-height: 0; display: flex; }
+#scene { flex: 1; min-width: 0; display: grid; place-items: center; background: #000; outline: none; }
+canvas { max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; display: block; }
+#scene.main canvas { cursor: none; }
+#console { width: 40%; margin: 0; padding: 8px 10px; overflow: auto; border-left: 1px solid var(--bord);
+  font: 11px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+#console[hidden] { display: none; }
+</style>
+<header>
+  <b>Trigkey en direct</b><span id="etat">Connexion…</span><span id="mesure"></span>
+  <button id="piloter" aria-pressed="false">Prendre la main</button>
+  <button id="voir" aria-pressed="false">Console</button>
+  <button id="plein">Plein écran</button>
+</header>
+<main><div id="scene" tabindex="0"><canvas id="ecran" width="1920" height="1080"></canvas></div><pre id="console" hidden></pre></main>
+<script>
+const $ = id => document.getElementById(id), ecran = $('ecran'), dessin = ecran.getContext('2d', { alpha: false });
+const TETE = { 'X-Bouchaud-Direct': '1' };
+let images = 0, octets = 0, pilote = false;
+const etat = (texte, ok) => { $('etat').textContent = texte; $('etat').className = ok ? 'ok' : ''; };
+
+function tuile(d) {
+  const v = new DataView(d.buffer, d.byteOffset), l = v.getUint32(6), h = v.getUint32(10);
+  const image = new ImageData(l, h), s = new Uint32Array(image.data.buffer), vus = new Uint32Array(64);
+  let r = 0, g = 0, b = 0, p = 0xff000000, i = 16;
+  for (let o = 0; o < s.length;) {
+    const c = d[i++]; let n = 1;
+    if (c === 0xfe) { r = d[i++]; g = d[i++]; b = d[i++]; }
+    else if (c < 64) { p = vus[c]; r = p & 255; g = p >> 8 & 255; b = p >> 16 & 255; }
+    else if (c < 128) { r = r + (c >> 4 & 3) - 2 & 255; g = g + (c >> 2 & 3) - 2 & 255; b = b + (c & 3) - 2 & 255; }
+    else if (c < 192) { const e = d[i++], q = (c & 63) - 32; r = r + q + (e >> 4) - 8 & 255; g = g + q & 255; b = b + q + (e & 15) - 8 & 255; }
+    else n = (c & 63) + 1;
+    p = (0xff000000 | b << 16 | g << 8 | r) >>> 0;
+    vus[(r * 3 + g * 5 + b * 7 + 2805) % 64] = p;
+    s.fill(p, o, o += n);
+  }
+  dessin.putImageData(image, d[0] * 64, d[1] * 64);
+}
+
+const texte = new TextDecoder();
+let file = '';
+function console_(d) {
+  file += texte.decode(d, { stream: true }).replace(/\x1b\[[0-9;]*m/g, '');
+  if (file.length > 400000) file = file.slice(-300000);
+}
+setInterval(() => {
+  const c = $('console');
+  if (c.hidden || c.textContent.length === file.length) return;
+  const bas = c.scrollTop + c.clientHeight > c.scrollHeight - 40;
+  c.textContent = file;
+  if (bas) c.scrollTop = c.scrollHeight;
+}, 250);
+
+async function suit() {
+  const r = await fetch('/flux', { headers: TETE });
+  if (!r.ok) throw new Error('relais ' + r.status);
+  const lecteur = r.body.getReader();
+  let t = new Uint8Array(1 << 20), n = 0;
+  for (;;) {
+    const { done, value } = await lecteur.read();
+    if (done) throw new Error('flux fermé');
+    octets += value.length;
+    if (n + value.length > t.length) { const g = new Uint8Array((n + value.length) * 2); g.set(t.subarray(0, n)); t = g; }
+    t.set(value, n); n += value.length;
+    let o = 0;
+    while (n - o >= 5) {
+      const k = new DataView(t.buffer, o).getUint32(1, true);
+      if (n - o < 5 + k) break;
+      const d = t.subarray(o + 5, o + 5 + k);
+      switch (String.fromCharCode(t[o])) {
+        case 'D': { const l = d[0] | d[1] << 8, h = d[2] | d[3] << 8;
+          if (ecran.width !== l || ecran.height !== h) { ecran.width = l; ecran.height = h; }
+          etat('En direct', true); break; }
+        case 'T': tuile(d); break;
+        case 'F': images++; break;
+        case 'S': console_(d); break;
+        case 'X': etat('Trigkey hors ligne, nouvelle tentative…', false); break;
+      }
+      o += 5 + k;
+    }
+    t.copyWithin(0, o, n); n -= o;
+  }
+}
+(async () => { for (;;) { try { await suit(); } catch { etat('Relais arrêté : bplab.py direct', false); } await new Promise(f => setTimeout(f, 1000)); } })();
+setInterval(() => {
+  $('mesure').textContent = `${images} images/s · ${(octets / 1048576).toFixed(2)} Mo/s`; images = octets = 0;
+}, 1000);
+
+/* Un seul envoi a la fois ; les deplacements en attente se remplacent. */
+let attente = [], occupe = false;
+async function pousse(ordre) {
+  const d = attente[attente.length - 1];
+  if (ordre.cmd === 'souris' && d && d.cmd === 'souris' && d.boutons === ordre.boutons && d.molette === 128 && ordre.molette === 128) attente.pop();
+  attente.push(ordre);
+  if (occupe) return;
+  occupe = true;
+  while (attente.length) {
+    const lot = attente.splice(0, 64);
+    try {
+      const r = await fetch('/entree', { method: 'POST', headers: TETE, body: JSON.stringify(lot) });
+      if (r.ok && !(await r.json()).accepted) etat('La souris du Trigkey est utilisée : elle garde la main 10 s', true);
+      else if (r.ok) etat('En direct', true);
+    } catch { attente = []; }
+  }
+  occupe = false;
+}
+const boutons = e => (e.buttons & 1) | (e.buttons & 2) | (e.buttons & 4);
+function souris(e, molette = 0) {
+  if (!pilote) return;
+  const c = ecran.getBoundingClientRect();
+  const borne = (v, m) => Math.max(0, Math.min(m - 1, Math.floor(v)));
+  pousse({ cmd: 'souris', x: borne((e.clientX - c.left) * ecran.width / c.width, ecran.width),
+    y: borne((e.clientY - c.top) * ecran.height / c.height, ecran.height), boutons: boutons(e), molette: 128 + molette });
+}
+const scene = $('scene');
+scene.addEventListener('pointermove', e => souris(e));
+scene.addEventListener('pointerdown', e => { if (pilote) { scene.focus(); scene.setPointerCapture(e.pointerId); e.preventDefault(); souris(e); } });
+scene.addEventListener('pointerup', e => souris(e));
+scene.addEventListener('contextmenu', e => pilote && e.preventDefault());
+scene.addEventListener('wheel', e => { if (pilote) { e.preventDefault(); souris(e, e.deltaY > 0 ? -1 : 1); } }, { passive: false });
+
+/* Positions physiques, jeu 1 : la disposition est celle du Trigkey. */
+const CODES = {};
+'Escape Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9 Digit0 Minus Equal Backspace Tab KeyQ KeyW KeyE KeyR KeyT KeyY KeyU KeyI KeyO KeyP BracketLeft BracketRight Enter ControlLeft KeyA KeyS KeyD KeyF KeyG KeyH KeyJ KeyK KeyL Semicolon Quote Backquote ShiftLeft Backslash KeyZ KeyX KeyC KeyV KeyB KeyN KeyM Comma Period Slash ShiftRight NumpadMultiply AltLeft Space CapsLock F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 NumLock ScrollLock Numpad7 Numpad8 Numpad9 NumpadSubtract Numpad4 Numpad5 Numpad6 NumpadAdd Numpad1 Numpad2 Numpad3 Numpad0 NumpadDecimal'
+  .split(' ').forEach((c, i) => CODES[c] = [i + 1]);
+Object.assign(CODES, { IntlBackslash: [0x56], F11: [0x57], F12: [0x58], NumpadEnter: [0xe0, 0x1c], ControlRight: [0xe0, 0x1d],
+  NumpadDivide: [0xe0, 0x35], AltRight: [0xe0, 0x38], Home: [0xe0, 0x47], ArrowUp: [0xe0, 0x48], PageUp: [0xe0, 0x49],
+  ArrowLeft: [0xe0, 0x4b], ArrowRight: [0xe0, 0x4d], End: [0xe0, 0x4f], ArrowDown: [0xe0, 0x50], PageDown: [0xe0, 0x51],
+  Insert: [0xe0, 0x52], Delete: [0xe0, 0x53], MetaLeft: [0xe0, 0x5b], MetaRight: [0xe0, 0x5c] });
+const tenues = new Set();
+function touche(code, bas) {
+  const c = CODES[code];
+  if (!c) return;
+  bas ? tenues.add(code) : tenues.delete(code);
+  c.forEach(o => pousse({ cmd: 'touche', code: bas || o === 0xe0 ? o : o | 0x80 }));
+}
+scene.addEventListener('keydown', e => { if (pilote) { e.preventDefault(); touche(e.code, true); } });
+scene.addEventListener('keyup', e => { if (pilote) { e.preventDefault(); touche(e.code, false); } });
+/* Windows simule Ctrl gauche avec AltGr, et une touche tenue survit au changement de fenetre. */
+const relache = () => [...tenues].forEach(c => touche(c, false));
+scene.addEventListener('blur', relache);
+
+$('piloter').onclick = () => {
+  if (pilote) relache();
+  pilote = !pilote;
+  $('piloter').setAttribute('aria-pressed', pilote);
+  $('piloter').textContent = pilote ? 'Rendre la main' : 'Prendre la main';
+  scene.classList.toggle('main', pilote);
+  if (pilote) scene.focus();
+};
+$('voir').onclick = () => { const c = $('console'); c.hidden = !c.hidden; $('voir').setAttribute('aria-pressed', !c.hidden); c.scrollTop = c.scrollHeight; };
+$('plein').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+</script>
+</html>

@@ -10,7 +10,7 @@
 //! convention est encore une troisieme, et il fait sa propre conversion depuis
 //! le brut du pilote.
 
-pub use crate::drivers::mouse::{init, left_down, pos};
+pub use crate::drivers::mouse::{appuis_gauche, init, left_down, pos};
 
 /// Delta de molette accumule depuis le dernier appel, **dans la convention du
 /// protocole GUI** : positif vers le haut.

@@ -23,12 +23,12 @@ const ENCODEURS: usize = 5;
 
 /// Les registres du moteur d'affichage.
 #[derive(Clone, Copy)]
-struct Registres(usize);
+pub(crate) struct Registres(usize);
 
 impl Registres {
     /// Puces graphiques de la famille Renoir / Lucienne / Cezanne seulement :
     /// ces offsets n'ont aucun sens ailleurs.
-    fn ouvre() -> Option<Registres> {
+    pub(crate) fn ouvre() -> Option<Registres> {
         let gpu = pci::find_display().filter(|d| d.vendor == 0x1002)?;
         if !matches!(gpu.device, 0x1636 | 0x1638 | 0x164c | 0x15e7) {
             return None;
@@ -45,6 +45,12 @@ impl Registres {
     // constantes sous les 256 Kio projetes, alignees sur quatre octets.
     fn lis(self, segment: usize, offset: usize) -> u32 {
         unsafe { core::ptr::read_volatile((self.0 + (segment + offset) * 4) as *const u32) }
+    }
+
+    /// BOUCHAUD_DCN_CADENCE_V1 : lecture seule d'un registre de l'OTG `otg`
+    /// (segment 2, ecart 0x80 entre deux OTG).
+    pub(crate) fn lis_otg(self, otg: usize, registre: usize) -> u32 {
+        self.lis(SEG2, registre + (otg & 3) * 0x80)
     }
 
     fn ecris(self, segment: usize, offset: usize, valeur: u32) {
@@ -129,6 +135,13 @@ fn encodeur_actif(r: Registres) -> Option<(usize, usize, u32)> {
         let flux = if sources == 0 { i } else { sources.trailing_zeros() as usize };
         (flux < ENCODEURS).then_some((flux, i, (be >> 16) & 7))
     })
+}
+
+/// BOUCHAUD_DCN_CADENCE_V1 : l'OTG qui alimente la sortie numerique active
+/// (meme lecture que `active`, sans rien ecrire).
+pub(crate) fn otg_affichant(r: Registres) -> Option<usize> {
+    let (flux, _, _) = encodeur_actif(r)?;
+    Some((r.lis(SEG2, 0x2068 + flux * PAS_DIG) & 7) as usize).filter(|&otg| otg < 4)
 }
 
 /// Horloge pixel en kHz, mesuree : taille totale de l'image x images par

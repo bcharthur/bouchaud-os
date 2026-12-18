@@ -184,3 +184,25 @@ fn verifie_invariants(fichiers: &[Fichier], l: &Limites) {
         }
     }
 }
+
+#[test]
+fn atelier_garde_un_arbre_entier_ou_rien() {
+    let b = PLAFOND_CACHES_ATELIER;
+    assert!(garde_arbre_atelier(0, 0, b));
+    assert!(garde_arbre_atelier(0, b, b));
+    assert!(!garde_arbre_atelier(0, b + 1, b));
+    // Le cumul compte : un second arbre qui depasse est ecarte entier.
+    assert!(garde_arbre_atelier(b / 2, b / 2, b));
+    assert!(!garde_arbre_atelier(b / 2, b / 2 + 1, b));
+    // Pas de debordement arithmetique.
+    assert!(!garde_arbre_atelier(u64::MAX, 1, b));
+}
+
+#[test]
+fn atelier_budget_suit_la_ram_et_reste_plafonne() {
+    let gio = 1u64 << 30;
+    assert_eq!(budget_caches_atelier(4 * gio), gio / 2);
+    assert_eq!(budget_caches_atelier(8 * gio), gio);
+    assert_eq!(budget_caches_atelier(64 * gio), gio);
+    assert_eq!(budget_caches_atelier(0), 0);
+}

@@ -20,6 +20,9 @@ use crate::kernel::fd::{Canal, FdKind, FileDesc, CAPACITE_CANAL};
 use crate::kernel::sync::SpinLock;
 use crate::kernel::task::{self, EcranVirtuel, Priorite};
 
+/// Variable que la fenetre de connexion ajoute au lancement du navigateur : console
+/// coupee (l'URL porte des parametres de connexion) et URL propre a cette page.
+pub const ENV_CONNEXION: &str = "BO_CONNEXION=1";
 pub const CHEMIN_NAVIGATEUR: &str = "/bo-navigateur";
 
 // BOUCHAUD_GUI_SURFACE_DEUX_TAMPONS_V1 (P10+.3c) -- le contrat a deux tampons
@@ -89,6 +92,8 @@ pub struct Client {
     pub octets_recus: u64,
     pub evenements_envoyes: u64,
     pub evenements_perdus: u64,
+    #[cfg(volume_rr)]
+    dernier_rr: Option<[u32; 3]>,
     pub derniere_trame: u64,
     debut: u64,
     /// Lancement du client, sur l'horloge monotone.
@@ -104,8 +109,11 @@ pub struct Client {
     /// ni le recevoir -- voir `gui::presse_papiers` pour ce que cette regle
     /// ferme.
     a_le_focus: bool,
+    demande_copie: Option<crate::gui::presse_papiers::DemandeCopie>,
     /// La generation du presse-papiers que ce client possede deja.
     generation_presse_papiers: u64,
+    /// Ce client a annonce `CAPACITE_ONGLETS`.
+    onglets: bool,
     /// Le contrat de tampons retenu (V1 tant que `Hello` n'a pas annonce
     /// mieux). Voir `gui::surface_tampons`.
     tampons: Tampons,
@@ -214,8 +222,18 @@ impl Client {
         // Le temoin historique est INTACT : son export desactive la purge.
         // Les valeurs exportees explicitement conservent la priorite.
         let mut base = crate::kernel::exec::shell_environment();
+        #[cfg(volume_rr_rust)]
+        applique_atelier(&mut base, env_sup);
+        // Une page de connexion est DEMANDEE explicitement (`ENV_CONNEXION`). Deduire le
+        // mode de la seule presence de `BOUCHAUD_M9_URL` y rangeait aussi tout navigateur
+        // lance avec une URL (le scenario `bureau ring 3` de la CI) : sa console etait
+        // coupee et son URL retiree, il restait muet.
+        let connexion = chemin == CHEMIN_NAVIGATEUR && env_sup.iter().any(|e| e == ENV_CONNEXION);
+        if connexion {
+            base.retain(|e| !e.starts_with("BOUCHAUD_M9_URL="));
+        }
         base.extend(env_sup.iter().cloned());
-        if chemin == CHEMIN_NAVIGATEUR {
+        if chemin == CHEMIN_NAVIGATEUR && !connexion {
             applique_url_distante(&mut base);
         }
         if chemin == CHEMIN_NAVIGATEUR
@@ -241,6 +259,15 @@ impl Client {
             let gui = FileDesc::new(FdKind::SocketPair(canal_client.clone(), canal_wm.clone()));
             let (fd_surface, fd_gui) = {
                 let mut files = processus.files.lock();
+                // Le binaire Ladybird de référence imprime les URL complètes.
+                // Éviter la fuite des paramètres de connexion sur COM1.
+                if connexion {
+                    for fd in [1, 2] {
+                        if let Some(d) = files.get_mut(fd) {
+                            *d = FileDesc::new(FdKind::Null);
+                        }
+                    }
+                }
                 (files.insert(surface), files.insert(gui))
             };
             alloc::vec![
@@ -374,12 +401,16 @@ impl Client {
             octets_recus: 0,
             evenements_envoyes: 0,
             evenements_perdus: 0,
+            #[cfg(volume_rr)]
+            dernier_rr: None,
             derniere_trame: 0,
             naissance_ms: naissance,
             jauge: Jauge::neuve(naissance),
             debut: crate::kernel::timer::ticks(),
             a_le_focus: false,
+            demande_copie: None,
             generation_presse_papiers: 0,
+            onglets: false,
             tampons: Tampons::simple(),
             bilan: BilanSurface::default(),
             dechirure: Cell::new((false, 0, false)),
@@ -429,6 +460,20 @@ impl Client {
         }
         .encode();
         self.envoie(Genre::Surface, &charge);
+    }
+
+    #[cfg(volume_rr)]
+    pub fn etat_rustrover(&mut self, etat: [u32; 3]) {
+        if self.dernier_rr == Some(etat) {
+            return;
+        }
+        let mut charge = [0; 12];
+        for (c, n) in charge.chunks_exact_mut(4).zip(etat) {
+            c.copy_from_slice(&n.to_le_bytes());
+        }
+        if self.envoie(Genre::EtatRustRover, &charge) {
+            self.dernier_rr = Some(etat);
+        }
     }
 
     pub fn envoie_configuration(&mut self, focus: bool) {
@@ -552,6 +597,15 @@ impl Client {
         modificateurs: u32,
         appui: bool,
     ) {
+        const CTRL: u32 = 2; // `window_manager::modificateur::CTRL`
+        if appui && modificateurs & CTRL != 0
+            && char::from_u32(unicode).is_some_and(|c| matches!(c.to_ascii_lowercase(), 'c' | 'x'))
+        {
+            self.demande_copie = Some(crate::gui::presse_papiers::DemandeCopie {
+                ms: crate::kernel::timer::monotonic_ms(),
+                generation: crate::gui::presse_papiers::generation(),
+            });
+        }
         let charge = proto::Touche {
             fenetre: proto::FENETRE_PRINCIPALE,
             code,
@@ -714,6 +768,7 @@ impl Client {
                 // La poignee de main fixe le contrat de tampons, une fois.
                 let capacites = tampons::capacites_hello(charge);
                 self.tampons = Tampons::negocie(self.surface.tampons, capacites);
+                self.onglets = capacites & tampons::CAPACITE_ONGLETS != 0;
                 crate::serial_println!(
                     "GUI_SURFACE_CONTRAT pid={} offerts={} capacites={:#x} tampons={}",
                     self.pid, self.surface.tampons, capacites, self.tampons.nombre()
@@ -822,6 +877,17 @@ impl Client {
                 self.jauge.note_trame(crate::kernel::timer::monotonic_ms());
                 true
             }
+            Genre::LanceApplication => {
+                if self.a_le_focus && self.image == crate::gui::bibliotheque::CHEMIN_BIBLIOTHEQUE {
+                    if let Ok(id) = core::str::from_utf8(charge) {
+                        crate::gui::bibliotheque::demande(id);
+                    }
+                } else {
+                    crate::kernel::dmesg::log_fmt(format_args!(
+                        "gui: demande de lancement refusee au client pid={} ({})", self.pid, self.image));
+                }
+                false
+            }
             Genre::PressePapiersEcrit => {
                 // Seul le client qui a le FOYER peut ecrire. Un client
                 // d'arriere-plan qui le pourrait remplacerait silencieusement
@@ -830,7 +896,10 @@ impl Client {
                 // ne le montrerait. C'est la moitie ecriture de la regle que
                 // `gui::presse_papiers` explique ; la moitie lecture n'a pas
                 // de code, parce qu'il n'existe aucun message de lecture.
-                if self.a_le_focus {
+                let demande = self.demande_copie.take();
+                if self.a_le_focus || crate::gui::presse_papiers::livraison_tardive(
+                    demande, crate::kernel::timer::monotonic_ms(), crate::gui::presse_papiers::generation(),
+                ) {
                     self.generation_presse_papiers =
                         crate::gui::presse_papiers::ecrit(charge);
                 } else {
@@ -1023,6 +1092,13 @@ impl Client {
         }
     }
 
+    /// Demande un onglet sur `url`. Faux si ce navigateur ne sait pas le faire
+    /// ou si la demande n'est pas partie : l'appelant ouvre alors une fenetre.
+    pub fn ouvre_onglet(&mut self, url: &str) -> bool {
+        self.onglets && url.len() <= proto::CHARGE_MAX as usize
+            && self.envoie(Genre::OuvreOnglet, url.as_bytes())
+    }
+
     /// BOUCHAUD_BUREAU_RING3_2A : le canal client -> compositeur, pour qu'un
     /// compositeur ring 3 sache, sans prendre le client, s'il a a lire. Une
     /// ecriture du client y publie l'activite native (`reveille_natif`).
@@ -1086,14 +1162,12 @@ impl Client {
             return;
         }
         self.etat = Etat::Termine;
-        if crate::gui::services::racine() == self.pid { crate::gui::services::enregistre(0); }
-        let arbre = task::arbre_de(self.pid);
-        for pid in &arbre {
-            task::tue_processus(*pid, 0);
-        }
-        task::nettoie_zombies();
-        for pid in arbre {
-            task::collect_child(pid);
+        // Le navigateur a une seule instance et son propre arret : immediat.
+        if crate::gui::services::racine() == self.pid {
+            crate::gui::services::enregistre(0);
+            crate::kernel::fermeture::arrete_arbre(self.pid);
+        } else {
+            crate::kernel::fermeture::client(self.pid);
         }
     }
 }
@@ -1112,6 +1186,22 @@ impl Drop for Client {
             );
         }
         self.termine();
+    }
+}
+
+/// BOUCHAUD_ATELIER_DURABLE_V1 : l'IDE trouve Cargo, et les reglages et
+/// sessions des outils vivent avec les projets, sur STATE.
+#[cfg(volume_rr_rust)]
+fn applique_atelier(base: &mut Vec<String>, env_sup: &[String]) {
+    if !env_sup.iter().any(|e| e == "CARGO_HOME=/usr/lib/rust/cargo-home") {
+        return;
+    }
+    if let Some(path) = base.iter_mut().find(|e| e.starts_with("PATH=")) {
+        path.insert_str(5, "/usr/lib/rust/bin:");
+    }
+    if crate::fs::atelier::pret() {
+        base.retain(|e| !e.starts_with("HOME="));
+        base.push(alloc::format!("HOME={}", crate::fs::atelier::RACINE));
     }
 }
 

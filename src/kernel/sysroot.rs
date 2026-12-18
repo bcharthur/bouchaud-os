@@ -291,6 +291,13 @@ fn install_proc() {
         write_file(vm, "overcommit_memory", "0\n", 0o444);
         write_file(vm, "max_map_count", "65530\n", 0o444);
     }
+    // BOUCHAUD_INOTIFY_V1 : les limites que `fsnotifier` lit avant de poser ses montres.
+    let inotify = mkdir_path("/proc/sys/fs/inotify");
+    if inotify != 0 {
+        write_file(inotify, "max_user_watches", "65536\n", 0o444);
+        write_file(inotify, "max_user_instances", "128\n", 0o444);
+        write_file(inotify, "max_queued_events", "16384\n", 0o444);
+    }
     let kernel = mkdir_path("/proc/sys/kernel");
     if kernel != 0 {
         write_file(kernel, "osrelease", "6.1.0-bouchaud\n", 0o444);

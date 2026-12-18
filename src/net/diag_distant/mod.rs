@@ -39,6 +39,7 @@ pub mod session;
 pub mod tampon;
 pub mod telemetrie;
 pub mod tri;
+pub mod vue;
 
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
@@ -48,6 +49,10 @@ use crate::net::file_trames::FileTrames;
 pub const PORT_BRDP: u16 = 2222;
 /// Port UDP de la telemetrie best-effort.
 pub const PORT_TELEMETRIE: u16 = 2223;
+/// Port TCP du bureau en direct.
+pub const PORT_VUE: u16 = 2224;
+/// Ce que le bureau vient d'afficher, pour le client du port 2224.
+pub static VUE: vue::Vue = vue::Vue::neuve();
 
 static ACTIF: AtomicBool = AtomicBool::new(false);
 static IP: AtomicU64 = AtomicU64::new(0);
@@ -245,6 +250,7 @@ pub fn config() -> tri::Config {
         ip_bail: ip_bail(),
         mac: mac(),
         port_brdp: PORT_BRDP,
+        port_vue: PORT_VUE,
         port_telemetrie: PORT_TELEMETRIE,
         lab_actif: actif(),
     }

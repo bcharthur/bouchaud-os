@@ -24,7 +24,7 @@ pub use sleep_mutex::{SleepMutex, SleepMutexGuard};
 pub use wait_queue::{WaitQueue, WaitTicket};
 pub use wait_queue::detached_stats as waitq_detached_stats;
 pub use wait_queue::wake_sans_verrou as waitq_wake_sans_verrou;
-pub use wait_word::{wait_word_wait, wait_word_wake, wait_word_stats, log_wait_word_stats, WaitWordStats, WaitWordWake};
+pub use wait_word::{wait_word_wait, wait_word_wake, wait_word_value, wait_word_stats, log_wait_word_stats, WaitWordStats, WaitWordWake};
 pub use wait_source::{WaitSource, WaitSourceStats, WaitSourceTicket, WaitSourceWake};
 pub use reveil::{signale_interface, Source as SourceReveil};
 

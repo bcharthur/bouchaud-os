@@ -25,6 +25,7 @@ pub mod net;
 pub mod nr;
 pub mod proc;
 pub mod profil;
+pub mod pty;
 pub mod verrous;
 mod virtgpu;
 
@@ -216,7 +217,10 @@ pub fn handle(frame: &mut TrapFrame) {
     }
     // `rt_sigreturn` a deja reecrit toute la trame : y remettre une valeur de
     // retour ecraserait le rax restaure.
-    if number != nr::RT_SIGRETURN {
+    // sigsuspend a déjà construit la trame du gestionnaire en y sauvant
+    // -EINTR. Garder son rax et ne pas empiler un second signal ici.
+    let suspendu = matches!(number, nr::RT_SIGSUSPEND | nr::PAUSE) && result == -errno::EINTR;
+    if number != nr::RT_SIGRETURN && !suspendu {
         frame.rax = result as u64;
     }
 
@@ -227,19 +231,21 @@ pub fn handle(frame: &mut TrapFrame) {
 
     // Dernier moment ou la trame ring 3 est modifiable : c'est ici que se
     // livrent les signaux en attente.
-    proc::deliver_pending(frame);
+    if !suspendu {
+        proc::deliver_pending(frame);
+    }
 }
 
 /// `rt_sigsuspend` / `pause` : attend qu'un signal arrive.
-fn sys_sigsuspend(set: u64) -> i64 {
+fn sys_sigsuspend(frame: &mut TrapFrame, set: Option<u64>) -> i64 {
     // BOUCHAUD_SIGMASQUE_PAR_FIL_V1 : masque du fil appelant.
     let fil = task::current();
     let saved = fil.masque_signaux.charge();
-    if set != 0 {
-        if let Some(mask) = user_read_u64(set) {
-            fil.masque_signaux.range(crate::kernel::signal::SignalState::masque_permis(mask));
-        }
+    if let Some(set) = set {
+        let Some(mask) = user_read_u64(set) else { return -errno::EFAULT };
+        fil.masque_signaux.range(crate::kernel::signal::SignalState::masque_permis(mask));
     }
+    frame.rax = (-errno::EINTR) as u64;
     // BOUCHAUD_SIGSUSPEND_CONDAMNE_V1 : une tache condamnee (exit_group d'un
     // frere, kill du processus) reste PRETE ici -- elle cede et attend, elle
     // ne se bloque pas -- et le tueur la laisse donc mourir « a la frontiere »
@@ -248,12 +254,16 @@ fn sys_sigsuspend(set: u64) -> i64 {
     // ce fil indefiniment (faute-multifil-probe : faute d'un frere, fil
     // principal en pause(), processus vivant 30 s jusqu'au SIGKILL du banc).
     // Condamnee, elle sort : la sortie d'appel systeme la retire.
-    while !task::signal_pending() && !task::condamnee_courante() {
+    while !task::condamnee_courante() {
+        if task::signal_pending() && proc::deliver_with_mask(frame, Some(saved)) {
+            // Le retour de signal restaurera le masque initial. Le restaurer
+            // ici rebloquait SIGCHLD avant sa livraison au shell.
+            return -errno::EINTR;
+        }
         task::yield_now();
         task::attends_interruption();
     }
     fil.masque_signaux.range(saved);
-    // POSIX impose ce retour : l'attente s'est terminee par un signal.
     -errno::EINTR
 }
 
@@ -422,31 +432,40 @@ fn fault_in_user_range(addr: u64, len: usize, write: bool) -> bool {
 /// rejetterait une chaine parfaitement valide terminee juste avant une page
 /// non mappee.
 pub(crate) fn user_string(addr: u64) -> Option<String> {
+    user_string_limitee(addr, 4096).ok()
+}
+
+// Les chemins gardent leur limite. execve transporte aussi des arguments
+// longs, notamment le classpath développé par le lanceur Java.
+fn user_string_limitee(addr: u64, limite: usize) -> Result<String, i64> {
     if addr == 0 {
-        return None;
+        return Err(-errno::EFAULT);
     }
 
-    const MAX: usize = 4096;
     let page_size = crate::kernel::vmm::PAGE_SIZE as usize;
     let mut bytes = Vec::new();
     let mut cursor = addr;
 
-    while bytes.len() < MAX {
+    while bytes.len() < limite {
         let in_page = (cursor as usize) & (page_size - 1);
         let room = page_size - in_page;
-        let wanted = core::cmp::min(room, MAX - bytes.len());
+        let wanted = core::cmp::min(room, limite - bytes.len());
 
-        let chunk = user_read(cursor, wanted)?;
+        let chunk = user_read(cursor, wanted).ok_or(-errno::EFAULT)?;
         if let Some(end) = chunk.iter().position(|&byte| byte == 0) {
+            bytes.try_reserve(end).map_err(|_| -errno::ENOMEM)?;
             bytes.extend_from_slice(&chunk[..end]);
-            return Some(String::from_utf8_lossy(&bytes).into_owned());
+            return Ok(String::from_utf8(bytes).unwrap_or_else(|e| {
+                String::from_utf8_lossy(e.as_bytes()).into_owned()
+            }));
         }
 
+        bytes.try_reserve(wanted).map_err(|_| -errno::ENOMEM)?;
         bytes.extend_from_slice(&chunk);
-        cursor = cursor.checked_add(wanted as u64)?;
+        cursor = cursor.checked_add(wanted as u64).ok_or(-errno::EFAULT)?;
     }
 
-    None
+    Err(-errno::E2BIG)
 }
 
 /// Copie un tampon depuis l'espace utilisateur.
@@ -530,6 +549,8 @@ fn arg_pid(valeur: u64) -> i64 {
 fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
     use nr::*;
     match number {
+        #[cfg(volume_rr_rust)]
+        0x424f01 => crate::gui::connexion::demande(args[0], args[1] as usize),
         // --- Entrees / sorties ---
         READ => file::sys_read(args[0] as i32, args[1], args[2] as usize),
         WRITE => file::sys_write(args[0] as i32, args[1], args[2] as usize),
@@ -569,11 +590,11 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
         // de son modele. Retourner succes ou copier le contenu serait un faux
         // hardlink et casserait les garanties POSIX.
         LINK => -errno::ENOTSUP,
-        // La surveillance de fichiers n'est pas encore un service noyau
-        // Bouchaud. ENOSYS est intentionnel : les bibliotheques retombent sur
-        // leur chemin sans surveillance (ex. timezone) au lieu de croire que
-        // l'abonnement existe.
-        INOTIFY_INIT1 => -errno::ENOSYS,
+        // BOUCHAUD_INOTIFY_V1 : surveillance de fichiers (fs/inotify.rs).
+        INOTIFY_INIT1 => file::sys_inotify_init(args[0] as u32),
+        INOTIFY_INIT => file::sys_inotify_init(0),
+        INOTIFY_ADD_WATCH => file::sys_inotify_add_watch(args[0] as i32, args[1], args[2] as u32),
+        INOTIFY_RM_WATCH => file::sys_inotify_rm_watch(args[0] as i32, args[1] as i32),
         STATFS => file::sys_statfs(args[0], args[1]),
         FSTATFS => file::sys_fstatfs(args[0] as i32, args[1]),
         TRUNCATE => file::sys_truncate(args[0], args[1]),
@@ -638,15 +659,31 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
                 Some(idx) if crate::fs::persistance::sous_racine(idx) => {
                     if crate::fs::persistance::synchronise() < 0 { -5 } else { 0 }
                 }
+                Some(idx) if crate::fs::atelier::sous_racine(idx) => {
+                    if crate::fs::atelier::synchronise() < 0 { -5 } else { 0 }
+                }
                 _ => 0,
             }
         }
         // `sync` ecrit tout ce qui doit survivre a l'extinction.
         SYNC => {
-            if crate::fs::persistance::synchronise() < 0 { -5 } else { 0 }
+            let atelier = crate::fs::atelier::synchronise();
+            let atelier_ok = atelier >= 0 || atelier == crate::fs::persistance::SANS_ZONE;
+            if crate::fs::persistance::synchronise() < 0 || !atelier_ok { -5 } else { 0 }
         }
-        UMASK => 0o022,
-        FCHMOD | FCHOWN | CHMOD | CHOWN => 0,
+        UMASK => {
+            let process = task::current_process();
+            let mut metadata = process.metadata.lock();
+            core::mem::replace(&mut metadata.umask, args[0] as u16 & 0o777) as i64
+        }
+        CHMOD => file::sys_chmod(args[0], args[1] as u32),
+        UTIMENSAT => file::sys_utimensat(args[0] as i32, args[1], args[2], args[3] as u32),
+        FCHMOD => file::sys_fchmod(args[0] as i32, args[1] as u32),
+        FCHOWN | CHOWN => 0,
+        // capget / capset : aucune capacite Linux n'est modelisee ; Node et libuv
+        // les interrogent au demarrage. On repond « aucune » plutot que ENOSYS.
+        125 => { if args[1] != 0 { crate::kernel::abi::user_write(args[1], &[0u8; 24]); } 0 }
+        126 => 0,
 
         // --- Memoire ---
         BRK => mem::sys_brk(args[0]),
@@ -738,8 +775,13 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
             Some(identite) => identite.process.metadata.lock().gid as i64,
             None => task::current_process().metadata.lock().gid as i64,
         },
-        SETUID | SETGID | SETPGID | SETSID => 0,
-        GETPGRP | GETPGID | GETSID => 1,
+        SETUID | SETGID => 0,
+        // BOUCHAUD_GROUPES_PROCESSUS_V1 : vrais groupes et sessions.
+        SETPGID => proc::sys_setpgid(arg_pid(args[0]), arg_pid(args[1])),
+        SETSID => proc::sys_setsid(),
+        GETPGRP => proc::sys_getpgid(0),
+        GETPGID => proc::sys_getpgid(arg_pid(args[0])),
+        GETSID => proc::sys_getsid(arg_pid(args[0])),
         SCHED_GETAFFINITY => {
             // BOUCHAUD_AFFINITE_VISIBLE_V1 : le vrai masque de la tache, borne
             // aux coeurs en ligne. Rendait 1 en dur : musl en deduisait UN
@@ -797,6 +839,15 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
             // musl la remet en place. On rend donc `20 - nice`.
             20 - task::gentillesse_courante() as i64
         }
+        SCHED_GETPARAM => {
+            if args[1] == 0 {
+                return -errno::EINVAL;
+            }
+            if !user_write(args[1], &0u32.to_le_bytes()) {
+                return -errno::EFAULT;
+            }
+            0
+        }
         SCHED_GETSCHEDULER => 0,
         SCHED_GET_PRIORITY_MAX | SCHED_GET_PRIORITY_MIN => 0,
         PRCTL => 0,
@@ -811,7 +862,8 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
         RT_SIGACTION => proc::sys_rt_sigaction(args[0] as u32, args[1], args[2]),
         RT_SIGPROCMASK => proc::sys_rt_sigprocmask(args[0] as i32, args[1], args[2]),
         RT_SIGRETURN => proc::sys_rt_sigreturn(frame),
-        RT_SIGSUSPEND => sys_sigsuspend(args[0]),
+        RT_SIGSUSPEND if args[1] != 8 => -errno::EINVAL,
+        RT_SIGSUSPEND => sys_sigsuspend(frame, Some(args[0])),
         // Pas de pile de signal alternative : la trame est ecrite sur la pile
         // courante, sous la zone rouge.
         SIGALTSTACK => 0,
@@ -823,7 +875,7 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
                 0
             }
         }
-        PAUSE => sys_sigsuspend(0),
+        PAUSE => sys_sigsuspend(frame, None),
         ALARM => sys_alarm(args[0] as u32),
         SETITIMER => sys_setitimer(args[0] as u32, args[1], args[2]),
         GETITIMER => sys_getitimer(args[0] as u32, args[1]),
@@ -832,7 +884,9 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
         SOCKET => net::sys_socket(args[0] as u32, args[1] as u32, args[2] as u32),
         CONNECT => net::sys_connect(args[0] as i32, args[1], args[2] as usize),
         BIND => net::sys_bind(args[0] as i32, args[1], args[2] as usize),
-        LISTEN | ACCEPT | ACCEPT4 => net::sys_listen_unsupported(),
+        LISTEN => net::sys_listen(args[0] as i32, args[1] as i32),
+        ACCEPT => net::sys_accept(args[0] as i32, args[1], args[2], 0),
+        ACCEPT4 => net::sys_accept(args[0] as i32, args[1], args[2], args[3] as u32),
         SENDTO => net::sys_sendto(args[0] as i32, args[1], args[2] as usize, args[3] as u32, args[4], args[5] as usize),
         RECVFROM => net::sys_recvfrom(args[0] as i32, args[1], args[2] as usize, args[3] as u32, args[4], args[5]),
         SHUTDOWN => net::sys_shutdown(args[0] as i32, args[1] as u32),
@@ -1280,9 +1334,48 @@ fn sys_futex(args: [u64; 6]) -> i64 {
         }
         FUTEX_WAKE | FUTEX_WAKE_BITSET => task::futex_wake(uaddr, expected) as i64,
         FUTEX_REQUEUE | FUTEX_CMP_REQUEUE => {
-            // Sans file d'attente par adresse cible, on se contente de reveiller :
-            // correct fonctionnellement, juste moins efficace.
-            task::futex_wake(uaddr, expected) as i64
+            // BOUCHAUD_FUTEX_REQUEUE_REVEILLE_V1
+            //
+            // `futex(uaddr, REQUEUE, nr_wake, nr_requeue, uaddr2[, val3])` :
+            // `nr_requeue` arrive dans l'emplacement du delai (args[3]).
+            // L'ancien code ne reveillait que `nr_wake` fils et n'en DEPLACAIT
+            // aucun. Or musl (`pthread_cond_*`, `unlock_requeue`) appelle
+            // `REQUEUE` avec nr_wake = 0, nr_requeue = 1 : le waiter suivant,
+            // endormi SANS delai sur sa barriere, n'etait plus jamais reveille
+            // -- reveil perdu definitif du deuxieme waiter d'un broadcast, selon
+            // une course (intermittent).
+            //
+            // Sans file par adresse cible, « deplacer » devient « reveiller
+            // maintenant » : un reveil anticipe est admis par le contrat futex
+            // (chaque attente revérifie son mot ; musl reprend `lock()` sur la
+            // barriere deja rendue, puis le mutex). Correct, au prix d'un
+            // troupeau borne par `nr_requeue`.
+            // Compatibilite Linux (futex_requeue) :
+            //  * nr_wake / nr_requeue negatifs -> EINVAL ;
+            //  * CMP_REQUEUE : *uaddr != val3 -> EAGAIN, rien n'est fait.
+            //    Linux compare sous le verrou du seau pour qu'aucun attendant
+            //    entre avec une valeur perimee pendant l'operation. Ici, un
+            //    tel croisement ne peut produire qu'un reveil EN TROP (jamais
+            //    un reveil manque) : on reveille au moins tous ceux que Linux
+            //    reveillerait ou deplacerait, et tout attendant revérifie son
+            //    mot. Les consommateurs reels (musl `unlock_requeue` : REQUEUE
+            //    0/1 ; ancienne glibc `pthread_cond_broadcast` : CMP_REQUEUE
+            //    1/INT_MAX avec repli FUTEX_WAKE sur EAGAIN) n'exigent pas le
+            //    deplacement : il n'evite qu'un troupeau sur le mutex cible.
+            //  * valeur rendue : reveilles + deplaces chez Linux ; ici les
+            //    reveilles, qui couvrent les deux.
+            if (expected as i32) < 0 || (args[3] as u32 as i32) < 0 {
+                return -errno::EINVAL;
+            }
+            if operation == FUTEX_CMP_REQUEUE {
+                match crate::kernel::sync::wait_word_value(uaddr) {
+                    None => return -errno::EFAULT,
+                    Some(valeur) if valeur != args[5] as u32 => return -errno::EAGAIN,
+                    Some(_) => {}
+                }
+            }
+            let nr_requeue = (args[3] as u32).min(i32::MAX as u32);
+            task::futex_wake(uaddr, expected.min(i32::MAX as u32).saturating_add(nr_requeue)) as i64
         }
         _ => -errno::ENOSYS,
     }

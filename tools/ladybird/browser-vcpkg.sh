@@ -138,6 +138,29 @@ if source.count(upstream) != 1:
 port.write_text(source.replace(upstream, f'{upstream} {mirror}'))
 PYLIBEDIT
 
+# libmount 2.41.3#1 : le miroir mirrors.edge.kernel.org repond 404 sur
+# util-linux-2.41.3.tar.xz alors que cdn.kernel.org (meme arbre pub/) le sert.
+# Meme port, meme SHA-512 : on ajoute seulement une URL de repli, la verification
+# d'empreinte de vcpkg reste entiere.
+LIBMOUNT_OVERLAY="$LOCAL_OVERLAY_PORTS/libmount"
+rm -rf "$LIBMOUNT_OVERLAY"
+mkdir -p "$LIBMOUNT_OVERLAY"
+git -C "$VCPKG" archive 57fea6e580958cd9cd7a0834aa38a03e6a22f930 | tar -x -C "$LIBMOUNT_OVERLAY"
+python3 - "$LIBMOUNT_OVERLAY/portfile.cmake" <<'PYLIBMOUNT'
+from pathlib import Path
+import sys
+
+port = Path(sys.argv[1])
+source = port.read_text()
+upstream = '"https://mirrors.edge.kernel.org/pub/linux/utils/util-linux/v${VERSION_SHORT}/util-linux-${VERSION}.tar.xz"'
+cdn = '"https://cdn.kernel.org/pub/linux/utils/util-linux/v${VERSION_SHORT}/util-linux-${VERSION}.tar.xz"'
+if source.count(upstream) != 1:
+    raise SystemExit("port libmount inattendu")
+port.write_text(source.replace(upstream, f'{cdn} {upstream}'))
+PYLIBMOUNT
+grep -Fq '"version": "2.41.3"' "$LIBMOUNT_OVERLAY/vcpkg.json"
+grep -Fq '"port-version": 1' "$LIBMOUNT_OVERLAY/vcpkg.json"
+
 # L'install root est réutilisable uniquement si le manifeste transformé, les
 # overlays réellement consommés et la baseline sont identiques. Le stamp ferme
 # la régression historique où un cache ancien conservait dbus[systemd] après sa

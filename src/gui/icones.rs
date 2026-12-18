@@ -19,11 +19,19 @@
 //! premultiplie), pour ne jamais montrer un trou -- mais aucun appelant du
 //! bureau ne la demande : dock 40, bureau 56, barres et menu 18.
 //!
+//! # Icones tierces, HiDPI, formes
+//!
+//! `icone_image` (pur, teste sur l'hote) porte l'echelle sur alpha premultiplie,
+//! le cadrage sans deformation (carre, rectangle, disque) et le cache borne ;
+//! `dessine_externe` l'applique aux icones livrees par les paquets. Les tailles
+//! physiques d'un ecran a fort facteur d'echelle se calculent par
+//! `icone_image::physique`.
+//!
 //! `static mut` sur le meme regime que le reste du bureau : le gestionnaire de
 //! fenetres est un fil unique, et c'est lui seul qui dessine.
 
-use alloc::vec;
 use alloc::vec::Vec;
+use crate::gui::icone_image;
 
 /// Cote d'une icone du bureau, en pixels.
 pub const TAILLE_BUREAU: usize = 56;
@@ -71,6 +79,32 @@ const SOURCES: [[&[u8]; 6]; 13] = [
 
 pub const NOMBRE: usize = SOURCES.len();
 
+// Le dock a ses propres sources. Les menus, le bureau et la grille
+// conservent leurs icones, y compris les ressources du profil local.
+macro_rules! pictogramme {
+    ($nom:literal) => {
+        [
+            include_bytes!(concat!("../assets/atelier/dock/", $nom, "-64.png")).as_slice(),
+            include_bytes!(concat!("../assets/atelier/dock/", $nom, "-104.png")).as_slice(),
+        ]
+    };
+}
+pub const DOCK_LOGICIELS: usize = NOMBRE;
+pub const DOCK_RUSTROVER: usize = NOMBRE + 1;
+const DOCK: [[&[u8]; 2]; NOMBRE + 2] = [
+    pictogramme!("navigateur"), pictogramme!("calculatrice"), pictogramme!("terminal"),
+    pictogramme!("fichiers"), pictogramme!("edition"), pictogramme!("services"),
+    pictogramme!("notes"), pictogramme!("insights"), pictogramme!("moniteur"),
+    pictogramme!("journal"), pictogramme!("services"), pictogramme!("doom"),
+    pictogramme!("lanceur"), pictogramme!("logiciels"), pictogramme!("rustrover"),
+];
+
+pub fn dessine_dock(index: usize, x: usize, y: usize, cote: usize) {
+    if index < DOCK.len() {
+        dessine(NOMBRE + index, x, y, cote);
+    }
+}
+
 /// Indice de la tuile Parametres (pas encore d'application).
 pub const PARAMETRES: usize = 10;
 /// Indice de la tuile du lanceur d'applications (cellule du Dock).
@@ -85,6 +119,10 @@ struct Prete {
 
 static mut CACHE: Vec<Prete> = Vec::new();
 
+/// Icones tierces preparees : ~4 Mpixels (16 Mo) au plus, quel que soit le
+/// nombre d'applications installees.
+static mut EXTERNES: icone_image::Cache = icone_image::Cache::neuf(4 * 1024 * 1024);
+
 /// Octets d'une icone a la taille exacte, si elle est fabriquee.
 pub fn octets(index: usize, cote: usize) -> Option<&'static [u8]> {
     let colonne = TAILLES.iter().position(|&t| t == cote)?;
@@ -92,7 +130,7 @@ pub fn octets(index: usize, cote: usize) -> Option<&'static [u8]> {
 }
 
 fn prepare(index: usize, cote: usize) -> Option<&'static Prete> {
-    if index >= NOMBRE || cote == 0 {
+    if index >= NOMBRE + DOCK.len() || cote == 0 {
         return None;
     }
     // SAFETY : fil unique du gestionnaire de fenetres (voir l'en-tete).
@@ -101,20 +139,34 @@ fn prepare(index: usize, cote: usize) -> Option<&'static Prete> {
         if let Some(i) = cache.iter().position(|p| p.index == index && p.cote == cote) {
             return cache.get(i);
         }
-        let pixels = match depuis_disque(index, cote).or_else(|| octets(index, cote).map(|o| o.to_vec())) {
-            Some(png) => {
-                let image = crate::gui::png::decode(&png)?;
-                if image.largeur != cote || image.hauteur != cote {
-                    return None;
-                }
+        let pixels = if index >= NOMBRE {
+            let pictos = DOCK.get(index - NOMBRE)?;
+            let image = crate::gui::png::decode(pictos[usize::from(cote != TAILLE_DOCK)])?;
+            if image.largeur == cote && image.hauteur == cote {
                 image.pixels
+            } else {
+                icone_image::rend(&image.pixels, image.largeur, image.hauteur, cote, None)
             }
-            None => {
-                let grande = match depuis_disque(index, TAILLE_DOCK_MAX) {
-                    Some(png) => crate::gui::png::decode(&png)?,
-                    None => crate::gui::png::decode(SOURCES[index][TAILLES.len() - 1])?,
-                };
-                reduit(&grande, cote)
+        } else {
+            match depuis_disque(index, cote).or_else(|| octets(index, cote).map(|o| o.to_vec())) {
+                Some(png) => {
+                    let image = crate::gui::png::decode(&png)?;
+                    if image.largeur != cote || image.hauteur != cote {
+                        return None;
+                    }
+                    image.pixels
+                }
+                None => {
+                    // Taille non fabriquee : on reduit depuis la plus petite taille
+                    // fabriquee qui la couvre (net), jamais depuis une plus petite.
+                    let source = icone_image::source_proche(&TAILLES, cote)?;
+                    let grande = match depuis_disque(index, source) {
+                        Some(png) => crate::gui::png::decode(&png)?,
+                        None => crate::gui::png::decode(octets(index, source)?)?,
+                    };
+                    icone_image::rend(&grande.pixels, grande.largeur, grande.hauteur, cote,
+                        Some(icone_image::Forme::Carree))
+                }
             }
         };
         cache.push(Prete { index, cote, pixels });
@@ -129,41 +181,6 @@ fn depuis_disque(index: usize, cote: usize) -> Option<Vec<u8>> {
     let fs = crate::fs::ramfs::fs();
     let noeud = fs.resolve(&chemin, 0)?;
     Some(fs.nodes[noeud].content.clone())
-}
-
-/// Moyenne par blocs, sur l'alpha premultiplie (taille non fabriquee).
-fn reduit(image: &crate::gui::png::Image, cote: usize) -> Vec<u32> {
-    let mut sortie = vec![0u32; cote * cote];
-    for y in 0..cote {
-        let y0 = y * image.hauteur / cote;
-        let y1 = (((y + 1) * image.hauteur) / cote).max(y0 + 1).min(image.hauteur);
-        for x in 0..cote {
-            let x0 = x * image.largeur / cote;
-            let x1 = (((x + 1) * image.largeur) / cote).max(x0 + 1).min(image.largeur);
-            let (mut sr, mut sv, mut sb, mut sa, mut compte) = (0u64, 0u64, 0u64, 0u64, 0u64);
-            for yy in y0..y1 {
-                for xx in x0..x1 {
-                    let pixel = image.pixel(xx, yy);
-                    let a = (pixel >> 24) as u64;
-                    sr += ((pixel >> 16) & 0xff) as u64 * a;
-                    sv += ((pixel >> 8) & 0xff) as u64 * a;
-                    sb += (pixel & 0xff) as u64 * a;
-                    sa += a;
-                    compte += 1;
-                }
-            }
-            if sa == 0 || compte == 0 {
-                continue;
-            }
-            let r = (sr / sa).min(255);
-            let v = (sv / sa).min(255);
-            let b = (sb / sa).min(255);
-            let a = (sa / compte).min(255);
-            sortie[y * cote + x] =
-                ((a as u32) << 24) | ((r as u32) << 16) | ((v as u32) << 8) | b as u32;
-        }
-    }
-    sortie
 }
 
 /// Pose l'icone `index`, coin superieur gauche en `(x, y)`.
@@ -187,6 +204,30 @@ pub fn dessine(index: usize, x: usize, y: usize, cote: usize) {
     }
 }
 
+/// Icone d'une application TIERCE (celle de son paquet, voir `app::manifest`).
+///
+/// `png` est le fichier tel que l'editeur l'a livre : taille, forme et
+/// transparence quelconques. Il est decode, cadre sans deformation dans une
+/// cellule de `cote` pixels PHYSIQUES (taille logique x echelle, voir
+/// `icone_image::physique`), puis garde dans un cache borne. Un fichier
+/// illisible ne dessine rien : jamais d'icone de remplacement qui ferait
+/// passer l'application pour une autre.
+pub fn dessine_externe(png: &[u8], x: usize, y: usize, cote: usize) {
+    if cote == 0 || !crate::gui::framebuffer::decoupe_touche(x, y, cote, cote) {
+        return;
+    }
+    let cle = icone_image::Cle::neuve(icone_image::empreinte(png), cote, None);
+    // SAFETY : fil unique du gestionnaire de fenetres (voir l'en-tete).
+    let cache = unsafe { &mut *core::ptr::addr_of_mut!(EXTERNES) };
+    let Some(pixels) = cache.obtient(cle, || {
+        let image = crate::gui::png::decode(png)?;
+        Some(icone_image::rend(&image.pixels, image.largeur, image.hauteur, cote, None))
+    }) else { return };
+    for ligne in 0..cote {
+        crate::gui::framebuffer::blit_argb_span(x, y + ligne, &pixels[ligne * cote..(ligne + 1) * cote]);
+    }
+}
+
 /// L'icone associee a un `kind` d'application, s'il en a une.
 ///
 /// Le `kind` est ce que portent les fenetres et les entrees de menu ; l'indice
@@ -204,7 +245,10 @@ pub fn pour_kind(kind: usize) -> Option<usize> {
         crate::gui::window::KIND_SERVICES => Some(5),
         crate::gui::window::KIND_NOTES => Some(6),
         crate::gui::window::KIND_INSIGHTS => Some(7),
+        crate::gui::window::KIND_LOGICIELS => Some(12),
         3 => Some(8), // Moniteur
+        // Icone provisoire : celle du Moniteur, en attendant l'image definitive.
+        crate::gui::window::KIND_TACHES => Some(8),
         crate::gui::window::KIND_JOURNAL => Some(9),
         _ => None,
     }
@@ -223,9 +267,11 @@ pub fn pour_app(app: &crate::gui::window::App) -> Option<usize> {
         // le programme lance, pas par le titre que le client choisit.
         App::Application { client } => match client.image.as_str() {
             crate::gui::window_manager::CHEMIN_NOTES => 6,
+            crate::gui::window_manager::CHEMIN_LOGICIELS => 12,
             crate::gui::window_manager::CHEMIN_JOURNAL => 9,
             crate::gui::window_manager::CHEMIN_CALCULATRICE => 1,
             crate::gui::window_manager::CHEMIN_MONITEUR => 8,
+            crate::gui::window_manager::CHEMIN_TACHES => 8,
             crate::gui::window_manager::CHEMIN_REGLAGES => 5,
             _ => return None,
         },

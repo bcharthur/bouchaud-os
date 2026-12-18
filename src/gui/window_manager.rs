@@ -21,7 +21,7 @@
 //! processeur le permettait — le PIT bat a 1 kHz. Tant que rien d'autre ne
 //! tournait, cela ne se voyait pas. Face a un navigateur qui a besoin du meme
 //! processeur, c'est une famine. On ne redessine donc que sur evenement, et au
-//! plus [`PERIODE_TRAME_MS`] fois par seconde.
+//! plus souvent que la cadence de [`crate::gui::cadence`].
 
 use crate::gui::apps;
 use crate::gui::client::{self, Client};
@@ -62,11 +62,6 @@ fn diagnostic_mode_name() -> &'static str {
         3 => "full-no-occlusion", _ => "normal" }
 }
 
-/// Periode minimale entre deux trames composees, en millisecondes.
-///
-/// 16 ms, soit environ 60 par seconde. Ce n'est pas une cadence a tenir, c'est
-/// un plafond : sans changement a l'ecran, aucune trame n'est produite.
-use politique::PERIODE_TRAME_MS;
 
 /// Periode de rafraichissement des indicateurs systeme (heure, CPU, memoire).
 ///
@@ -719,6 +714,8 @@ fn boucle() {
     let mut widgets_visuels: Option<Client> = None;
     let mut widgets_visuels_tente = false;
     let mut wins: Vec<Win> = Vec::new();
+    #[cfg(volume_rr)]
+    let mut pont_rr = None;
     let mut menu_open = false;
     let mut suivi_dock = crate::gui::degats::Suivi::default();
     let mut suivi_infobulle = crate::gui::degats::Suivi::default();
@@ -749,6 +746,8 @@ fn boucle() {
     // effets (voir `effets::fil_ok`).
     crate::gui::atelier::effets::adopte_fil();
     let mut prev_left = false;
+    // BOUCHAUD_CLIC_PERDU_V1 : fronts montants deja vus (`mouse::appuis_gauche`).
+    let mut appuis_vus = mouse::appuis_gauche();
     // Bouton DROIT : menu contextuel des applications natives (Fichiers).
     let mut prev_droit = false;
     let mut drag: Option<Drag> = None;
@@ -763,6 +762,26 @@ fn boucle() {
 
 
     let mut quit = false;
+    // BOUCHAUD_ATELIER_CADENCE_PHASE_V1 : grille de creneaux en nanosecondes.
+    let (mut cadence, mut source_cadence) = {
+        let reglee = crate::shell::exported().iter()
+            .find_map(|e| crate::gui::cadence::hz_depuis_texte(e));
+        let mhz = reglee.map(|hz| hz as u64 * 1000).unwrap_or(politique::FREQUENCE_TRAME_MHZ);
+        (crate::gui::cadence::Cadence::neuve(crate::gui::cadence::periode_ns_mhz(mhz)),
+            if reglee.is_some() { "BO_ATELIER_HZ" } else { "defaut" })
+    };
+    crate::serial_println!(
+        "BOUCHAUD_ATELIER_CADENCE_PHASE_V1 periode_ns={} source={} ecran_hz=inconnu",
+        cadence.periode_ns(), source_cadence,
+    );
+    crate::gui::frame_clock::note_cadence(cadence.periode_ns(), cadence.bilan());
+    // BOUCHAUD_DCN_CADENCE_V1 : sans reglage explicite, premier repere de la
+    // frequence reelle de l'ecran (AMD DCN 2.1, lecture seule ; rien ailleurs).
+    if source_cadence == "defaut" {
+        crate::drivers::dcn_cadence::amorce();
+    }
+    // Du travail attendait le creneau : un retard sera un vrai retard.
+    let mut trame_differee = false;
     // Tout est sale au premier tour : il n'y a encore rien a l'ecran.
     let mut sale = true;
     let mut degats = Degats::neuf(plein_ecran());
@@ -867,6 +886,11 @@ fn boucle() {
 
     while !quit {
         tours = tours.saturating_add(1);
+        // BOUCHAUD_PAQUETS_V1 : la Bibliotheque demande de lancer une application installee.
+        if let Some((id, nom, exec)) = crate::gui::bibliotheque::prend_demande() {
+            crate::serial_println!("BOUCHAUD_PKG_LANCE id={} exec={}", id, exec);
+            lance_application_zone(&mut wins, home, &mut degats, &exec, &nom, (700, 480));
+        }
         // Le bureau est peint depuis deux tours : la persistance peut etre
         // tentee. Dans SON PROPRE FIL -- ce qui suit ne doit rien attendre du
         // disque, et une faute dans le chemin de stockage ne doit pas emporter
@@ -919,7 +943,8 @@ fn boucle() {
         if crate::drivers::son_test::pompe() {
             degats.tout();
         }
-        let maintenant = crate::kernel::timer::monotonic_ms();
+        let maintenant_ns = crate::kernel::timer::monotonic_ns();
+        let maintenant = maintenant_ns / 1_000_000;
 
         // ---- Verrou automatique (inactivite) ----
         {
@@ -1114,6 +1139,17 @@ fn boucle() {
                     && matches!(k, Key::Char(b's') | Key::Char(b'S'))
                     && matches!(wins[index].app, App::Notes { .. })
                 { Key::Fonction(2) } else { k };
+                // BOUCHAUD_FICHIERS_PRESSE_PAPIERS_V1 : Ctrl+C / X / V dans
+                // Fichiers (l'application ne voit que la touche).
+                let k = match k {
+                    Key::Char(b'c') | Key::Char(b'C') if evenement.modificateurs.ctrl
+                        && matches!(wins[index].app, App::Files { .. }) => Key::Fonction(32),
+                    Key::Char(b'x') | Key::Char(b'X') if evenement.modificateurs.ctrl
+                        && matches!(wins[index].app, App::Files { .. }) => Key::Fonction(33),
+                    Key::Char(b'v') | Key::Char(b'V') if evenement.modificateurs.ctrl
+                        && matches!(wins[index].app, App::Files { .. }) => Key::Fonction(34),
+                    other => other,
+                };
                 if apps::key_to_app(&mut wins[index], k, home) {
                     ferme_fenetre(&mut wins, index, &mut degats);
                 }
@@ -1124,6 +1160,14 @@ fn boucle() {
         let (mut mxu, mut myu) = mouse::pos();
         let wheel = mouse::take_wheel();
         let mut left = mouse::left_down();
+        // BOUCHAUD_CLIC_PERDU_V1 : un clic entier tombe entre deux tours (trame
+        // longue) ; il est rejoue ici pour un tour, relache au tour suivant.
+        let appuis = mouse::appuis_gauche();
+        let appui_rejoue = politique::appui_a_rejouer(appuis, appuis_vus, left, prev_left);
+        if appui_rejoue || (left && !prev_left) {
+            appuis_vus = appuis;
+        }
+        left |= appui_rejoue;
         // BOUCHAUD_RENDU_VERIF_V1 : le banc de composition conduit le pointeur.
         if let Some((x, y, appui)) = banc_rendu.as_mut().and_then(|b| b.etape(&wins)) {
             (mxu, myu, left) = (x, y, appui);
@@ -1179,7 +1223,7 @@ fn boucle() {
         // l'appui et le relachement, aucun message ne portait le relachement, et
         // le clic suivant n'avait plus de front montant a montrer. Un seul clic
         // fonctionnait, puis plus aucun.
-        let boutons = crate::drivers::mouse::buttons() as u32;
+        let boutons = crate::drivers::mouse::buttons() as u32 | appui_rejoue as u32;
         if (mxu, myu) != derniere_souris || boutons != derniers_boutons {
             if centre_ouvert {
                 crate::gui::visuels_centre::pointeur(mxu as i32, myu as i32, boutons);
@@ -1653,6 +1697,46 @@ fn boucle() {
                 services_initialises = true;
             }
         }
+        #[cfg(volume_rr_rust)]
+        if let Some((nom, url)) = crate::gui::connexion::prend() {
+            // D'abord un onglet du navigateur du bureau : l'utilisateur y est
+            // deja connecte. Sinon (navigateur ferme ou plus ancien), une
+            // fenêtre a part, avec son propre arbre et un profil jetable :
+            // deux navigateurs ne partagent jamais une base de cookies.
+            let onglet = wins.iter_mut().position(|w| match &mut w.app {
+                App::Navigateur { client } => client.ouvre_onglet(&url),
+                _ => false,
+            });
+            if let Some(i) = onglet {
+                wins[i].min = false;
+                remonte_fenetre(&mut wins, i);
+                degats.tout();
+                sale = true;
+                crate::serial_println!("CONNEXION_ONGLET fournisseur={}", nom);
+            }
+            let comptes = wins.iter().filter(|w| matches!(&w.app, App::Application { client }
+                if client.image == client::CHEMIN_NAVIGATEUR)).count();
+            let titre = alloc::format!("{} · Ladybird", nom);
+            let env = [alloc::format!("BOUCHAUD_M9_URL={}", url),
+                String::from(client::ENV_CONNEXION),
+                String::from("BOUCHAUD_LADYBIRD_EPHEMERAL=1"),
+                String::from("BOUCHAUD_DISABLE_DISK_CACHE=1"),
+                String::from("BOUCHAUD_DISABLE_SQL=1")];
+            if onglet.is_some() {
+                // Rien d'autre a ouvrir.
+            } else if comptes < 3 && lance_application_zone_env(&mut wins, home, &mut degats,
+                client::CHEMIN_NAVIGATEUR, &titre, (NAV_LARGEUR, NAV_HAUTEUR), &env) {
+                if let Some(w) = wins.last_mut() {
+                    w.x += (comptes as i32 - 1) * 128;
+                    w.y += comptes as i32 * 60;
+                    clamp_win(w);
+                }
+                degats.tout();
+                sale = true;
+            } else {
+                crate::serial_println!("CONNEXION_REFUSEE fournisseur={}", nom);
+            }
+        }
         let commande_lue = crate::gui::services::prend_commande();
         let vue = match commande_lue {
             0 => crate::gui::demarrage_navigateur::Commande::Aucune,
@@ -1782,6 +1866,101 @@ fn boucle() {
             }
         }
 
+        #[cfg(volume_rr)]
+        for w in &mut wins {
+            if crate::gui::apps::terminal_exec::pompe(&mut w.app) && !w.min {
+                sale = true;
+                degats.tout();
+            }
+        }
+
+        // Logiciels non natifs : la fenetre « Logiciels » (et elle seule) demande
+        // d'ouvrir un logiciel installe par le titre « x11:COMMANDE ». La commande
+        // doit etre un fichier de /usr/bin sans espace ni « .. » : le pont X11 la
+        // lance telle quelle.
+        let demande_x11 = wins.iter_mut().find_map(|w| {
+            let client = w.app.client_mut()?;
+            if client.image != CHEMIN_LOGICIELS {
+                return None;
+            }
+            let cmd = client.titre.strip_prefix("x11:").map(alloc::string::String::from)?;
+            client.titre = String::from("Logiciels");
+            Some(cmd)
+        });
+        #[cfg(volume_rr)]
+        let demande_x11 = {
+            use crate::fs::volume_rr;
+            let clic = demande_x11.as_deref() == Some("rustrover");
+            if clic {
+                volume_rr::demande();
+            }
+            // Identifier la fenêtre par le PID lancé ici, jamais par son titre.
+            let index = wins.iter().position(|w| w.app.client().is_some_and(|c|
+                c.image == CHEMIN_XBRIDGE && Some(c.pid) == pont_rr));
+            if index.is_none() {
+                pont_rr = None;
+            }
+            if volume_rr::ouverture() {
+                if let Some(i) = index {
+                    if wins[i].min {
+                        let id = wins[i].id;
+                        route_window_command(&mut wins[i], crate::gui::windowing::WindowCommand::Restore(id));
+                    }
+                    if let Some(c) = wins[i].app.client_mut() {
+                        c.abime_tout();
+                    }
+                    remonte_fenetre(&mut wins, i);
+                    degats.tout();
+                } else {
+                    let (w, h) = window::zone_maximale();
+                    let env = [
+                        #[cfg(volume_rr_rust)]
+                        String::from("CARGO_HOME=/usr/lib/rust/cargo-home"),
+                        #[cfg(volume_rr_rust)]
+                        String::from("BROWSER=/usr/bin/xdg-open"),
+                        // Terminal de l'IDE et outil Bash de Claude Code.
+                        #[cfg(volume_rr_rust)]
+                        String::from("SHELL=/usr/bin/bash"),
+                        #[cfg(volume_rr_rust)]
+                        String::from("CARGO_PROFILE_DEV_DEBUG=0"),
+                        #[cfg(volume_rr_rust)]
+                        String::from("CARGO_INCREMENTAL=0"),
+                        String::from("GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt"),
+                        // `fsnotifier` de JetBrains est lie a glibc : il ne peut pas
+                        // s'executer sur ce systeme musl (et `inotify` n'existe pas).
+                        // Le desactiver explicitement evite l'avertissement de l'IDE
+                        // sans rien promettre : les fichiers modifies hors de l'IDE
+                        // sont relus au retour sur la fenetre.
+                        String::from("BO_XBRIDGE_CMD=/usr/lib/jvm/java-25-openjdk/bin/java -Xshare:off -Xmx1g -Djava.awt.headless=false -Dsun.java2d.opengl=false -Didea.filewatcher.disabled=true @/rustrover.args"),
+                    ];
+                    if lance_application_zone_env(&mut wins, home, &mut degats, CHEMIN_XBRIDGE,
+                            "RustRover", (w.min(1280) as i32, h.min(900) as i32), &env) {
+                        pont_rr = wins.last().and_then(|w| w.app.client()).map(|c| c.pid);
+                    }
+                }
+                sale = true;
+            }
+            for c in wins.iter_mut().filter_map(|w| w.app.client_mut()) {
+                if c.image == CHEMIN_LOGICIELS {
+                    c.etat_rustrover(volume_rr::etat(pont_rr.is_some()));
+                }
+            }
+            if clic { None } else { demande_x11 }
+        };
+        if let Some(cmd) = demande_x11 {
+            if cmd.starts_with("/usr/bin/") && !cmd.contains("..") && !cmd.contains(' ') {
+                let nom = alloc::string::String::from(cmd.rsplit('/').next().unwrap_or("logiciel"));
+                let env = [alloc::format!("BO_XBRIDGE_CMD={}", cmd)];
+                lance_application_zone_env(&mut wins, home, &mut degats, CHEMIN_XBRIDGE, &nom, (800, 540), &env);
+                sale = true;
+            } else {
+                crate::serial_println!("LOGICIELS_DEMANDE_REFUSEE commande={}", cmd);
+            }
+        }
+        // BOUCHAUD_TACHES_FENETRES_V1 : la liste des fenetres, pour le
+        // Gestionnaire de taches (`/proc/bouchaud/fenetres`).
+        crate::gui::fenetres_publiees::publie(&wins);
+
         // BOUCHAUD_NOTES_OUVRIR_V1 : une application a demande d'ouvrir un
         // fichier dans Notes.
         if let Some(chemin) = apps::prends_demande_notes() {
@@ -1866,10 +2045,11 @@ fn boucle() {
                 }
             }
         }
-        if sale && maintenant.wrapping_sub(derniere_trame) < PERIODE_TRAME_MS {
+        if sale && !cadence.due(maintenant_ns) {
             reveil::note_trame_differee();
+            trame_differee = true;
         }
-        if sale && maintenant.wrapping_sub(derniere_trame) >= PERIODE_TRAME_MS {
+        if sale && cadence.due(maintenant_ns) {
             // BOUCHAUD_GUI_DAMAGE_REGION_V2
             //
             // Une trame peut maintenant porter plusieurs rectangles eloignes.
@@ -1923,6 +2103,8 @@ fn boucle() {
             if matches!(GUI_RENDER_DIAGNOSTIC_MODE, 1 | 3) { degats.tout(); }
             if !degats.vide() || trame_gpu_due {
                 trame_gpu_due = false;
+                cadence.note_trame(maintenant_ns, core::mem::take(&mut trame_differee));
+                crate::gui::frame_clock::note_cadence(cadence.periode_ns(), cadence.bilan());
                 crate::kernel::timer::frame_start();
                 crate::gui::degats::note_trame(&degats);
 
@@ -2137,7 +2319,9 @@ fn boucle() {
             // due, meme si celle-ci vient d'etre composee. Sans cela, le bureau
             // dormait jusqu'au prochain evenement et une ouverture ne montrait
             // qu'une image. Registre vide : `sale` seul, comme avant.
-            sale: sale || crate::gui::atelier::effets::actif(),
+            // BOUCHAUD_ATELIER_CADENCE_PHASE_V1 : l'echeance de trame vient
+            // de `cadence`, en nanosecondes ; la politique garde les autres.
+            sale: false,
             client_muet_visible,
             horloge_visible: true,
             derniere_trame_ms: derniere_trame,
@@ -2155,21 +2339,47 @@ fn boucle() {
         // doit suivre le curseur ». Ce serait une attente active : sans paquet
         // PS/2, le curseur n'a pas bouge, et il n'y a donc rien a suivre. Le
         // moindre mouvement produit un paquet, donc un signal, donc un reveil.
-        match politique::avec_scrutation_usb(
+        // BOUCHAUD_CLIC_PERDU_V1 : un appui rejoue se relache au tour suivant,
+        // tout de suite, sans attendre un autre evenement.
+        if appui_rejoue {
+            continue;
+        }
+        let autres_ns = politique::avec_scrutation_usb(
             politique::prochaine_echeance(&etat), maintenant,
             crate::drivers::xhci_active::fil_hid_actif(),
             crate::drivers::xhci_active::hid_polling(),
             crate::drivers::xhci_active::surveille_branchements(),
-        ) {
+        ).map(|date| date.saturating_mul(1_000_000));
+        // BOUCHAUD_DCN_CADENCE_V1 : second repere, une fois, au repos (jamais
+        // pendant une trame due) : la cadence prend la frequence de l'ecran.
+        if !sale && source_cadence == "defaut" {
+            if let Some(mhz) = crate::drivers::dcn_cadence::mesure_si_prete(maintenant_ns) {
+                let (min, max) = (crate::gui::cadence::HZ_MIN as u64 * 1000,
+                    crate::gui::cadence::HZ_MAX as u64 * 1000);
+                if (min..=max).contains(&mhz) {
+                    cadence.regle_periode(crate::gui::cadence::periode_ns_mhz(mhz));
+                    source_cadence = "dcn-otg";
+                    crate::gui::frame_clock::note_cadence(cadence.periode_ns(), cadence.bilan());
+                    crate::serial_println!(
+                        "BOUCHAUD_ATELIER_CADENCE_PHASE_V1 periode_ns={} source={} ecran_hz={}.{:03}",
+                        cadence.periode_ns(), source_cadence, mhz / 1000, mhz % 1000,
+                    );
+                }
+            }
+        }
+        // Une trame due (degat en attente ou animation) se reveille sur son
+        // creneau exact ; due maintenant : reboucler.
+        let trame_ns = (sale || crate::gui::atelier::effets::actif())
+            .then(|| cadence.echeance_ns(crate::kernel::timer::monotonic_ns()).unwrap_or(0));
+        let echeance = match (autres_ns, trame_ns) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        match echeance {
             // Echeance deja atteinte : reboucler tout de suite plutot que de
             // payer deux changements de contexte pour un sommeil nul.
-            Some(date) if date <= maintenant => {}
-            Some(date) => {
-                let attente_ns = date
-                    .saturating_sub(maintenant)
-                    .saturating_mul(1_000_000);
-                let echeance_ns = crate::kernel::timer::monotonic_ns()
-                    .saturating_add(attente_ns);
+            Some(echeance_ns) if echeance_ns <= crate::kernel::timer::monotonic_ns() => {}
+            Some(echeance_ns) => {
                 let _ = INTERFACE.attends(billet, echeance_ns);
             }
             None => {
@@ -3006,6 +3216,9 @@ fn lance_calculatrice(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats) {
 /// (`gui::atlas_police`). `gui/apps/notes.rs` ne reste qu'en repli si le
 /// binaire est absent de l'image.
 pub(crate) const CHEMIN_NOTES: &str = "/bin/notes-gui";
+/// Logiciels non natifs (ring 3) et le pont X11 qui les affiche.
+pub(crate) const CHEMIN_LOGICIELS: &str = "/bin/logiciels-gui";
+pub(crate) const CHEMIN_XBRIDGE: &str = "/bin/xbridge";
 const ZONE_NOTES: (i32, i32) = (660, 470);
 
 /// Applique un reglage demande par une application BouchaudVisuels. Vrai s'il faut
@@ -3048,7 +3261,10 @@ fn applique_reglage(reglage: crate::gui::visuels_centre::Reglage) -> bool {
 /// capacite DEBUG). Meme fenetre que l'ancienne : 760x460, soit cette zone
 /// utile. `gui/apps/journal.rs` ne reste qu'en repli si le binaire manque.
 pub(crate) const CHEMIN_JOURNAL: &str = "/bin/journal-gui";
-/// Le Moniteur ring 3, lance seulement sous `BO_MONITEUR_RING3=1`.
+/// Le Gestionnaire de taches (ring 3) : applications ouvertes, processus,
+/// fermeture normale ou forcee. Lit `/proc` et `/proc/bouchaud/fenetres`.
+pub(crate) const CHEMIN_TACHES: &str = "/bin/taches-gui";
+/// Le Moniteur systeme (ring 3). Repli : le Moniteur integre au bureau.
 pub(crate) const CHEMIN_MONITEUR: &str = "/bin/moniteur-gui";
 const ZONE_JOURNAL: (i32, i32) = (758, 426);
 /// BOUCHAUD_VISUELS_REGLAGES_V1 : les Reglages (interface de BouchaudVisuels, anneau 3)
@@ -3075,6 +3291,11 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
     {
         return;
     }
+    if kind == window::KIND_LOGICIELS
+        && lance_application_zone(wins, cwd, degats, CHEMIN_LOGICIELS, "Logiciels", (640, 440))
+    {
+        return;
+    }
     if kind == window::KIND_NOTES
         && lance_application_zone(wins, cwd, degats, CHEMIN_NOTES, "Bouchaud Notes", ZONE_NOTES)
     {
@@ -3085,9 +3306,15 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
     {
         return;
     }
+    if kind == window::KIND_TACHES
+        && lance_application_zone(wins, cwd, degats, CHEMIN_TACHES, "Gestionnaire de taches", (760, 480))
+    {
+        return;
+    }
+    // Le Moniteur systeme est une application ring 3 ; le Moniteur integre
+    // ne sert plus que de repli si `/bin/moniteur-gui` manque a l'image.
     if kind == window::KIND_MONITEUR
-        && crate::shell::exported().iter().any(|e| e == "BO_MONITEUR_RING3=1")
-        && lance_application_zone(wins, cwd, degats, CHEMIN_MONITEUR, "Moniteur", (420, 180))
+        && lance_application_zone(wins, cwd, degats, CHEMIN_MONITEUR, "Moniteur systeme", (760, 540))
     {
         return;
     }
@@ -3099,7 +3326,14 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
 /// du protocole GUI dans une fenetre standard (`BO_AUTOSTART_APP=/chemin`).
 fn lance_application(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, chemin: &str) {
     let titre = chemin.rsplit('/').next().unwrap_or(chemin);
-    lance_application_zone(wins, cwd, degats, chemin, titre, (640, 400));
+    // Les dialogues de premier lancement de l'IDE depassent 640 x 400.
+    let zone = if chemin == CHEMIN_XBRIDGE {
+        let (w, h) = window::zone_maximale();
+        (w.min(1280) as i32, h.min(900) as i32)
+    } else {
+        (640, 400)
+    };
+    lance_application_zone(wins, cwd, degats, chemin, titre, zone);
 }
 
 fn lance_application_zone(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, chemin: &str,
@@ -3488,7 +3722,13 @@ fn handle_click(
         //
         // Ce qui est surligne doit etre ce qui s'ouvre. Une seule definition.
         if let Some(row) = window::ligne_menu_survolee(mx, my) {
-            if let Some(&(_, kind)) = MENU.get(row) {
+            if window::lanceur() && row >= window::applications() {
+                // Une application de la bibliotheque (BOUCHAUD_PAQUETS_V1).
+                if let Some(app) = crate::gui::bibliotheque::liste().get(row - window::applications()) {
+                    crate::serial_println!("BOUCHAUD_PKG_LANCE id={} exec={}", app.id, app.exec);
+                    fenetre_ouverte = lance_application_zone(wins, home, degats, &app.exec, &app.nom, (700, 480));
+                }
+            } else if let Some(&(_, kind)) = MENU.get(row) {
                 if kind == usize::MAX {
                     crate::serial_println!("BOUCHAUD_BUREAU_FIN raison=menu_quitter");
                     *quit = true;
@@ -3543,6 +3783,7 @@ fn handle_click(
     let depuis_marque = widgets::bouton_marque().hit(mx, my);
     if depuis_marque || cible_dock == Some(crate::gui::atelier::dock::Cible::Applications) {
         window::ancre_menu_barre(depuis_marque);
+        crate::gui::bibliotheque::rafraichit();
         *menu_open = true;
         journalise_menu();
         for (rect, cible) in transition::menu_bascule(window::menu_proto(), barre_taches_rect()).iter() {

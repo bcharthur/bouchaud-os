@@ -70,6 +70,15 @@ banc-souffrance-verrou = []
 # coeur. Voir `platform/pc/banc_fenetre.rs` et
 # `tools/ci/run_fenetre_migration.sh`. Jamais dans une image livree.
 banc-fenetre-migration = []
+# BOUCHAUD_INVALIDATION_MIGREE_V1 -- TEMOIN DE MIGRATION ENTRE PTE ET SHOOTDOWN.
+# Un fil noyau provoque des preemptions ciblees sur tous les coeurs pendant que
+# `fork-concurrent-probe` fork/casse des COW. `banc-fork-migration-sans-correctif`
+# retire le vidage du coeur d'arrivee (temoin negatif). Jamais dans une image livree.
+banc-fork-migration = []
+# BOUCHAUD_TLB_FAUTE_INJECTEE_V1 -- temoin negatif de la sonde fork-concurrent :
+# un shootdown TLB sur seize est acquitte sans invalidation. Jamais livre.
+banc-tlb-faute = []
+banc-fork-migration-sans-correctif = ["banc-fork-migration"]
 # BOUCHAUD_CLE_USB_TEST_V1 -- IMAGE D'ESSAI SUR CLE USB.
 #
 # Aucune commande d'ecriture, de vidange, de formatage, d'effacement ni de
@@ -197,6 +206,7 @@ aes-kw = { version = "0.2", default-features = false }
 # BOUCHAUD_UPDATE_CORE_V1 : la politique A/B (no_std, sans allocation), la meme
 # que celle du chargeur. Le noyau n'en porte que le MECANISME (kernel::update).
 bouchaud-update-core = { path = "system/update-core" }
+bouchaud-pkg-core = { path = "system/pkg-core" }
 # Allocateur de tas pour activer `alloc` (Vec/String/BTreeMap).
 linked_list_allocator = "0.10"
 

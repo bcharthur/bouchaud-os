@@ -80,6 +80,7 @@ dependencies = [
  "aes-kw",
  "bootloader",
  "bootloader_api",
+ "bouchaud-pkg-core",
  "bouchaud-update-core",
  "ccm",
  "fontdue",
@@ -90,6 +91,13 @@ dependencies = [
  "vibe-gfx",
  "wasmi",
  "x86_64",
+]
+
+[[package]]
+name = "bouchaud-pkg-core"
+version = "0.1.0"
+dependencies = [
+ "bouchaud-update-core",
 ]
 
 [[package]]

@@ -389,6 +389,7 @@ fn construit_tache(
     // qu'elle tient : une `Fenetre` y gardait son client vivant, orphelin.
     // Tout echec apres ce point rend la table ; seul le succes la garde.
     let mut avortee = TablePoigneesAvortee { pid: process.pid, armee: true };
+    process.metadata.lock().arguments = task::ligne_de_commande(argv);
     let apres_espace_ns = crate::kernel::timer::monotonic_ns();
 
     // Les descripteurs herites sont poses avant la construction de la pile :

@@ -4,6 +4,7 @@
 //! allocation, backing reads, writeback, and frame release always happen after
 //! that lock has been dropped.
 
+use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicUsize, Ordering};
@@ -59,40 +60,41 @@ impl SharedPageLease {
 }
 
 struct Partagee {
-    node: usize,
     ouverts: usize,
     mappages: usize,
-    pages: Vec<Arc<SharedPage>>,
+    /// Par numero de page : une faute retrouve sa page en O(log n) sous le
+    /// verrou global, et non par un parcours de toutes les pages du noeud.
+    pages: BTreeMap<u64, Arc<SharedPage>>,
     evicting: bool,
     lifecycle: Arc<WaitQueue>,
 }
 
-static CACHE: SpinLock<Vec<Partagee>> = SpinLock::new(Vec::new());
+/// Par noeud. Le registre d'une Trigkey avec RustRover ouvert tient plus de
+/// mille noeuds et quatre-vingt mille pages (`shared_cache_nodes=1171
+/// shared_cache_pages=86395`, journal physique du 16 decembre) : un parcours
+/// lineaire a chaque ouverture, fermeture ou faute, sous ce verrou unique,
+/// faisait tourner tous les coeurs sur lui.
+static CACHE: SpinLock<BTreeMap<usize, Partagee>> = SpinLock::new(BTreeMap::new());
 
-fn entree_locked(cache: &mut Vec<Partagee>, node: usize) -> usize {
-    if let Some(index) = cache.iter().position(|entry| entry.node == node) {
-        return index;
-    }
-    cache.push(Partagee {
-        node,
+fn entree_locked(cache: &mut BTreeMap<usize, Partagee>, node: usize) -> &mut Partagee {
+    cache.entry(node).or_insert_with(|| Partagee {
         ouverts: 0,
         mappages: 0,
-        pages: Vec::new(),
+        pages: BTreeMap::new(),
         evicting: false,
         lifecycle: Arc::new(WaitQueue::new()),
-    });
-    cache.len() - 1
+    })
 }
 
 pub fn ouvre(node: usize) {
     loop {
         let wait = {
             let mut cache = CACHE.lock();
-            let index = entree_locked(&mut cache, node);
-            if cache[index].evicting {
-                Some((Arc::clone(&cache[index].lifecycle), cache[index].lifecycle.ticket()))
+            let entry = entree_locked(&mut cache, node);
+            if entry.evicting {
+                Some((Arc::clone(&entry.lifecycle), entry.lifecycle.ticket()))
             } else {
-                cache[index].ouverts += 1;
+                entry.ouverts += 1;
                 None
             }
         };
@@ -103,7 +105,7 @@ pub fn ouvre(node: usize) {
 pub fn ferme(node: usize) {
     {
         let mut cache = CACHE.lock();
-        let entry = cache.iter_mut().find(|entry| entry.node == node)
+        let entry = cache.get_mut(&node)
             .expect("shared cache: close of unknown node");
         assert!(entry.ouverts != 0, "shared cache: descriptor ref underflow");
         entry.ouverts -= 1;
@@ -115,11 +117,11 @@ pub fn mappe(node: usize) {
     loop {
         let wait = {
             let mut cache = CACHE.lock();
-            let index = entree_locked(&mut cache, node);
-            if cache[index].evicting {
-                Some((Arc::clone(&cache[index].lifecycle), cache[index].lifecycle.ticket()))
+            let entry = entree_locked(&mut cache, node);
+            if entry.evicting {
+                Some((Arc::clone(&entry.lifecycle), entry.lifecycle.ticket()))
             } else {
-                cache[index].mappages += 1;
+                entry.mappages += 1;
                 None
             }
         };
@@ -130,7 +132,7 @@ pub fn mappe(node: usize) {
 /// Duplique une reference deja detenue par le Mm parent en cours de fork.
 pub fn retient_mappage(node: usize) -> bool {
     let mut cache = CACHE.lock();
-    let Some(entry) = cache.iter_mut().find(|entry| entry.node == node) else {
+    let Some(entry) = cache.get_mut(&node) else {
         return false;
     };
     if entry.evicting || entry.mappages == 0 {
@@ -144,7 +146,7 @@ pub fn retient_mappage(node: usize) -> bool {
 pub fn demappe(node: usize) {
     {
         let mut cache = CACHE.lock();
-        let entry = cache.iter_mut().find(|entry| entry.node == node)
+        let entry = cache.get_mut(&node)
             .expect("shared cache: unmap of unknown node");
         assert!(entry.mappages != 0, "shared cache: mapping ref underflow");
         entry.mappages -= 1;
@@ -160,12 +162,10 @@ pub fn page(node: usize, numero: u64) -> Option<SharedPageLease> {
     let (page, loader) = loop {
         let result = {
             let mut cache = CACHE.lock();
-            let index = entree_locked(&mut cache, node);
-            if cache[index].evicting {
-                Err((Arc::clone(&cache[index].lifecycle), cache[index].lifecycle.ticket()))
-            } else if let Some(page) = cache[index]
-                .pages.iter().find(|page| page.numero == numero)
-            {
+            let entry = entree_locked(&mut cache, node);
+            if entry.evicting {
+                Err((Arc::clone(&entry.lifecycle), entry.lifecycle.ticket()))
+            } else if let Some(page) = entry.pages.get(&numero) {
                 pin_page(page);
                 Ok((Arc::clone(page), false))
             } else {
@@ -175,7 +175,7 @@ pub fn page(node: usize, numero: u64) -> Option<SharedPageLease> {
                     waiters: WaitQueue::new(),
                     pins: AtomicUsize::new(1),
                 });
-                cache[index].pages.push(Arc::clone(&page));
+                entry.pages.insert(numero, Arc::clone(&page));
                 Ok((page, true))
             }
         };
@@ -233,16 +233,25 @@ pub fn page(node: usize, numero: u64) -> Option<SharedPageLease> {
 }
 
 fn present_pages(node: usize) -> Vec<(u64, u64)> {
+    present_pages_dans(node, 0, u64::MAX)
+}
+
+/// Les pages presentes dont le numero est dans `[debut, fin)`. Une ecriture de
+/// quelques octets ne parcourt que les pages qu'elle touche.
+fn present_pages_dans(node: usize, debut: u64, fin: u64) -> Vec<(u64, u64)> {
+    if debut >= fin {
+        return Vec::new();
+    }
     loop {
         let snapshot = {
             let cache = CACHE.lock();
-            let Some(entry) = cache.iter().find(|entry| entry.node == node) else {
+            let Some(entry) = cache.get(&node) else {
                 return Vec::new();
             };
             if entry.evicting {
                 Err((Arc::clone(&entry.lifecycle), entry.lifecycle.ticket()))
             } else {
-                Ok(entry.pages.clone())
+                Ok(entry.pages.range(debut..fin).map(|(_, page)| Arc::clone(page)).collect::<Vec<_>>())
             }
         };
         match snapshot {
@@ -293,7 +302,7 @@ pub fn writeback(node: usize) {
 }
 
 pub fn writeback_tout() {
-    let nodes: Vec<usize> = CACHE.lock().iter().map(|entry| entry.node).collect();
+    let nodes: Vec<usize> = CACHE.lock().keys().copied().collect();
     for node in nodes {
         writeback(node);
     }
@@ -302,25 +311,25 @@ pub fn writeback_tout() {
 fn evince_si_orphelin(node: usize) {
     let (lifecycle, pages) = {
         let mut cache = CACHE.lock();
-        let Some(index) = cache.iter().position(|entry| entry.node == node) else {
+        let Some(entry) = cache.get_mut(&node) else {
             return;
         };
-        if cache[index].evicting || cache[index].ouverts != 0 || cache[index].mappages != 0 {
+        if entry.evicting || entry.ouverts != 0 || entry.mappages != 0 {
             return;
         }
-        if cache[index].pages.iter().any(|page| page.pins.load(Ordering::Acquire) != 0) {
+        if entry.pages.values().any(|page| page.pins.load(Ordering::Acquire) != 0) {
             return;
         }
         // A caller still materialising a page will retry eviction when its
         // descriptor/mapping reference is eventually released.
-        if cache[index].pages.iter().any(|page| {
+        if entry.pages.values().any(|page| {
             matches!(*page.state.lock(), SharedPageState::Loading)
         }) {
             return;
         }
-        cache[index].evicting = true;
-        let lifecycle = Arc::clone(&cache[index].lifecycle);
-        let pages = core::mem::take(&mut cache[index].pages);
+        entry.evicting = true;
+        let lifecycle = Arc::clone(&entry.lifecycle);
+        let pages = core::mem::take(&mut entry.pages);
         (lifecycle, pages)
     };
 
@@ -328,7 +337,7 @@ fn evince_si_orphelin(node: usize) {
         crate::fs::ramfs::fs().est_anonyme(node)
     };
     let pages: Vec<(u64, u64)> = pages
-        .iter()
+        .values()
         .filter_map(|page| match *page.state.lock() {
             SharedPageState::Present(frame) => Some((page.numero, frame)),
             _ => None,
@@ -346,11 +355,9 @@ fn evince_si_orphelin(node: usize) {
     let mut fs = anonyme.then(crate::fs::ramfs::fs);
     {
         let mut cache = CACHE.lock();
-        if let Some(index) = cache.iter().position(|entry| {
-            entry.node == node && Arc::ptr_eq(&entry.lifecycle, &lifecycle)
-        }) {
-            debug_assert!(cache[index].evicting);
-            cache.swap_remove(index);
+        if cache.get(&node).is_some_and(|entry| Arc::ptr_eq(&entry.lifecycle, &lifecycle)) {
+            debug_assert!(cache[&node].evicting);
+            cache.remove(&node);
         }
     }
     if let Some(fs) = fs.as_mut() {
@@ -362,14 +369,14 @@ fn evince_si_orphelin(node: usize) {
 
 pub fn statistiques() -> (usize, usize) {
     let cache = CACHE.lock();
-    (cache.len(), cache.iter().map(|entry| entry.pages.len()).sum())
+    (cache.len(), cache.values().map(|entry| entry.pages.len()).sum())
 }
 
 /// (nodes, pages, nodes without durable refs that await a loader/pin).
 pub fn lifetime_stats() -> (usize, usize, usize) {
     let cache = CACHE.lock();
-    let pages = cache.iter().map(|entry| entry.pages.len()).sum();
-    let orphans = cache.iter().filter(|entry| {
+    let pages = cache.values().map(|entry| entry.pages.len()).sum();
+    let orphans = cache.values().filter(|entry| {
         entry.ouverts == 0 && entry.mappages == 0 && !entry.evicting
     }).count();
     (cache.len(), pages, orphans)
@@ -378,8 +385,7 @@ pub fn lifetime_stats() -> (usize, usize, usize) {
 pub fn etat(node: usize) -> Option<(usize, usize, usize)> {
     CACHE
         .lock()
-        .iter()
-        .find(|entry| entry.node == node)
+        .get(&node)
         .map(|entry| (entry.ouverts, entry.mappages, entry.pages.len()))
 }
 
@@ -432,7 +438,9 @@ pub fn coherence_apres_ecriture(node: usize, decalage: usize, donnees: &[u8]) {
     }
     ouvre(node);
     let fin = decalage + donnees.len();
-    for (numero, frame) in present_pages(node) {
+    let premiere = (decalage as u64) / PAGE_SIZE;
+    let derniere = (fin as u64).div_ceil(PAGE_SIZE);
+    for (numero, frame) in present_pages_dans(node, premiere, derniere) {
         let debut_page = (numero * PAGE_SIZE) as usize;
         let fin_page = debut_page + PAGE_SIZE as usize;
         let a = core::cmp::max(debut_page, decalage);

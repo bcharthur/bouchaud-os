@@ -43,6 +43,13 @@
  * puis vide par tranches de 700 : chaque fois que POLLOUT est annonce, une
  * ecriture de PIPE_BUF octets doit passer entiere ; tube vide, POLLOUT est du.
  *
+ * LECTEURS CONCURRENTS (BOUCHAUD_TUBE_LECTEURS_V1)
+ *
+ * Le jobserver de cargo et de make : moins de jetons que de lecteurs, chacun
+ * lit UN octet puis le rend. L'ecrivain existe toujours, donc `read` ne doit
+ * jamais rendre 0. Le noyau testait « vide » puis lisait sous un second
+ * verrou : le perdant de la course recevait une fausse fin de fichier.
+ *
  * Verdict : `TUBE_ATOMICITE_OK tailles=3 ecrivains=N tours=T modes=2` ; sinon
  * `TUBE_ATOMICITE_FAIL` et code 1. Tourne aussi sur Linux (reference).
  */
@@ -230,6 +237,54 @@ static void coherence_poll(void)
         echecs++;
 }
 
+#define LECTEURS 8
+#define JETONS 3
+
+static void lecteurs_concurrents(int tours)
+{
+    int c[2];
+    if (pipe(c) != 0 || write(c[1], "jjj", JETONS) != JETONS) {
+        printf("TUBE_LECTEURS preparation errno=%d ECHEC\n", errno);
+        echecs++;
+        return;
+    }
+    pid_t fils[LECTEURS];
+    for (int i = 0; i < LECTEURS; i++) {
+        fils[i] = fork();
+        if (fils[i] == 0) {
+            int fausses_fins = 0, erreurs = 0;
+            for (int t = 0; t < tours; t++) {
+                char j;
+                ssize_t n = read(c[0], &j, 1);
+                if (n == 0)
+                    fausses_fins++;
+                else if (n != 1 || j != 'j' || write(c[1], &j, 1) != 1)
+                    erreurs++;
+            }
+            _exit(erreurs ? 2 : fausses_fins ? 1 : 0);
+        }
+    }
+    int fausses = 0, autres = 0;
+    for (int i = 0; i < LECTEURS; i++) {
+        int st = 0;
+        waitpid(fils[i], &st, 0);
+        if (WIFEXITED(st) && WEXITSTATUS(st) == 1)
+            fausses++;
+        else if (!WIFEXITED(st) || WEXITSTATUS(st) != 0)
+            autres++;
+    }
+    fcntl(c[0], F_SETFL, O_NONBLOCK);
+    char reste[16];
+    ssize_t jetons = read(c[0], reste, sizeof reste);
+    close(c[0]);
+    close(c[1]);
+    int bon = fausses == 0 && autres == 0 && jetons == JETONS;
+    printf("TUBE_LECTEURS lecteurs=%d tours=%d avec_fausse_fin=%d en_erreur=%d jetons=%zd/%d %s\n",
+           LECTEURS, tours, fausses, autres, jetons, JETONS, bon ? "ok" : "ECHEC");
+    if (!bon)
+        echecs++;
+}
+
 int main(int argc, char **argv)
 {
     int tours = argc > 1 ? atoi(argv[1]) : 300;
@@ -243,6 +298,7 @@ int main(int argc, char **argv)
         for (int i = 0; i < 3; i++)
             une_taille(tailles[i], tours, vecteurs);
     coherence_poll();
+    lecteurs_concurrents(tours * 20);
     if (echecs) {
         printf("TUBE_ATOMICITE_FAIL echecs=%d\n", echecs);
         return 1;

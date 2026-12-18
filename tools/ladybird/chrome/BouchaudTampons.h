@@ -31,6 +31,8 @@ namespace BouchaudTampons {
 
 /// Bit du troisieme mot de `Hello` : le client sait travailler a deux tampons.
 static constexpr unsigned CAPACITE_DEUX_TAMPONS = 1;
+/// Le client ouvre un onglet sur `OuvreOnglet`.
+static constexpr unsigned CAPACITE_ONGLETS = 2;
 
 using Rect = BouchaudDegat::Rect;
 

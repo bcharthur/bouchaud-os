@@ -10,10 +10,16 @@
 //! La suite — pilote de bloc generique, virtio-blk, systeme de fichiers a
 //! blocs — est documentee dans `docs/ROADMAP.md`.
 
+pub mod atelier;
+pub mod atelier_format;
 pub mod backing;
+#[cfg(volume_rr)]
+pub mod volume_rr;
 pub mod backing_attrib;
 pub mod fat32;
 pub mod cache_jetable;
+pub mod inotify;
+pub mod inotify_core;
 pub mod dossiers;
 pub mod dossiers_politique;
 pub mod ecriture_differee;
@@ -22,6 +28,7 @@ pub mod gpt;
 /// BOUCHAUD_FIND_PARCOURS_V1 : parcours pur et borne (find).
 pub mod parcours;
 pub mod persistance;
+pub mod operations;
 pub mod ramfs;
 pub mod renommage;
 pub mod vfs_chemins;

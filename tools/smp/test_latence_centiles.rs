@@ -11,9 +11,10 @@
 //!
 //! # Le sens de l'erreur
 //!
-//! Une classe de l'histogramme couvre un facteur deux. Un centile lu est donc
-//! une BORNE SUPERIEURE de la vraie valeur, jamais une sous-estimation -- le
-//! bon sens de l'erreur quand on s'en sert comme budget.
+//! Une case de l'histogramme couvre au plus 12,5 % de sa valeur (huit cases par
+//! octave). Un centile lu est donc une BORNE SUPERIEURE SERREE de la vraie
+//! valeur, jamais une sous-estimation -- le bon sens de l'erreur quand on s'en
+//! sert comme budget.
 
 /// Le module de production journalise sur le port serie. Sur l'hote, la trace
 /// n'a pas de destination : la macro est reduite a la verification du format,
@@ -26,7 +27,7 @@ macro_rules! serial_println {
 #[path = "../../src/kernel/scheduler/latency.rs"]
 mod latency;
 
-use latency::{borne_superieure, centile_depuis, classe, CLASSES};
+use latency::{borne_superieure, centile_depuis, classe, CLASSES, SOUS};
 
 fn histogramme(echantillons: &[u64]) -> ([u64; CLASSES], u64) {
     let mut h = [0u64; CLASSES];
@@ -37,13 +38,66 @@ fn histogramme(echantillons: &[u64]) -> ([u64; CLASSES], u64) {
 }
 
 #[test]
-fn la_classe_est_la_puissance_de_deux() {
-    assert_eq!(classe(0), 0);
-    assert_eq!(classe(1), 1);
-    assert_eq!(classe(2), 2);
-    assert_eq!(classe(3), 2);
-    assert_eq!(classe(4), 3);
+fn les_petites_durees_ont_une_case_exacte() {
+    for ns in 0..SOUS as u64 {
+        assert_eq!(classe(ns), ns as usize);
+    }
+    assert_eq!(borne_superieure(classe(0)), 1, "0 ns : au plus 1 ns");
     assert_eq!(classe(u64::MAX), CLASSES - 1, "rien ne deborde de l'histogramme");
+}
+
+/// La case est croissante avec la duree : sinon un centile pourrait decroitre.
+#[test]
+fn la_case_est_croissante() {
+    let mut precedent = 0usize;
+    let mut ns = 1u64;
+    while ns < (1u64 << 49) {
+        let c = classe(ns);
+        assert!(c >= precedent, "classe({ns})={c} < {precedent}");
+        precedent = c;
+        ns = ns + ns / 16 + 1;
+    }
+}
+
+/// LE DEFAUT DE L'INSTRUMENT. Avec une case par octave, tout p99 reel entre
+/// 134,2 et 268,4 ms etait rapporte 268,4 ms -- donc au-dessus du budget de
+/// 250 ms -- meme quand il valait 140 ou 170 ms ; et la « REGRESSION
+/// STRUCTURELLE p99=268.4 » des campagnes d'endurance n'etait que cela. La
+/// borne lue doit rester proche de la valeur reelle.
+#[test]
+fn le_p99_reel_de_170_ms_n_est_plus_rapporte_268_ms() {
+    let mut echantillons = vec![300_000u64; 980];
+    echantillons.extend(std::iter::repeat(170_000_000u64).take(20));
+    let (h, total) = histogramme(&echantillons);
+    let p99 = centile_depuis(&h, total, 99);
+    assert!(p99 >= 170_000_000, "borne superieure : {p99}");
+    assert!(p99 <= 170_000_000 + 170_000_000 / 8, "borne serree a 12,5 % : {p99}");
+    assert!(p99 < 250_000_000, "un p99 reel de 170 ms tient dans un budget de 250 ms : {p99}");
+}
+
+/// Mais un p99 reel qui depasse le budget le depasse toujours : l'instrument
+/// plus fin ne masque aucune regression.
+#[test]
+fn un_p99_reel_de_260_ms_depasse_toujours_250_ms() {
+    let mut echantillons = vec![300_000u64; 980];
+    echantillons.extend(std::iter::repeat(260_000_000u64).take(20));
+    let (h, total) = histogramme(&echantillons);
+    let p99 = centile_depuis(&h, total, 99);
+    assert!(p99 >= 260_000_000, "{p99}");
+    assert!(p99 > 250_000_000);
+}
+
+/// La surestimation d'une case ne depasse jamais 12,5 % (une case exacte
+/// en dessous de `SOUS` ns).
+#[test]
+fn la_surestimation_est_bornee() {
+    let mut ns = SOUS as u64;
+    while ns < (1u64 << 47) {
+        let borne = borne_superieure(classe(ns));
+        assert!(borne >= ns, "{ns} > {borne}");
+        assert!(borne - ns <= ns / 8 + 1, "{ns} -> {borne} : plus de 12,5 %");
+        ns = ns + ns / 7 + 1;
+    }
 }
 
 #[test]

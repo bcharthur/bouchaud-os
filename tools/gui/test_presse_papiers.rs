@@ -153,6 +153,17 @@ mod essais {
     }
 
     #[test]
+    fn une_copie_tardive_repond_au_geste_de_l_utilisateur() {
+        use presse_papiers::{livraison_tardive, DemandeCopie};
+        let d = Some(DemandeCopie { ms: 1_000, generation: 7 });
+        assert!(livraison_tardive(d, 2_500, 7));
+        assert!(livraison_tardive(d, 6_000, 7));
+        assert!(!livraison_tardive(d, 6_001, 7), "trop tard");
+        assert!(!livraison_tardive(d, 2_500, 8), "autre chose a ete copie depuis");
+        assert!(!livraison_tardive(None, 2_500, 7), "ecriture sans geste");
+    }
+
+    #[test]
     fn la_capacite_est_celle_du_protocole() {
         // Deux bornes independantes pour une seule contrainte finissent par
         // diverger, et c'est alors le message qui est refuse -- ou pire,

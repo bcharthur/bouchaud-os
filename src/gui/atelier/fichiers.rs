@@ -59,11 +59,12 @@ pub enum Vue {
 
 /// Un raccourci de la barre laterale : libelle, chemin (`~` = accueil),
 /// section (0 Favoris, 1 Emplacements).
-pub const RACCOURCIS: [(&str, &str, u8); 7] = [
+pub const RACCOURCIS: [(&str, &str, u8); 8] = [
     ("Accueil", "~", 0),
     ("Documents", "~/Documents", 0),
     ("Images", "~/Images", 0),
     ("T\u{e9}l\u{e9}chargements", "~/T\u{e9}l\u{e9}chargements", 0),
+    ("Corbeille", "~/.corbeille", 0),
     ("Racine", "/", 1),
     ("Applications", "/apps", 1),
     ("Temporaire", "/tmp", 1),
@@ -478,7 +479,20 @@ pub enum Action {
     /// l'element vise (un dossier doit etre vide).
     NouveauDossier,
     NouveauFichier,
+    /// Supprime pour de bon (un dossier doit etre vide).
     Supprimer,
+    /// BOUCHAUD_FICHIERS_PRESSE_PAPIERS_V1 : l'element vise va au presse-papiers
+    /// des fichiers ; `Couper` ne le retire de son dossier qu'au `Coller`.
+    Copier,
+    Couper,
+    Coller,
+    Renommer,
+    /// BOUCHAUD_FICHIERS_CORBEILLE_V1 : deplace vers la corbeille du compte,
+    /// restaurable ; `Restaurer` le remet ou il etait ; `ViderCorbeille`
+    /// supprime tout ce qu'elle contient.
+    Corbeille,
+    Restaurer,
+    ViderCorbeille,
 }
 
 /// Premier nom libre : « base », puis « base 2 », « base 3 »... La casse
@@ -501,12 +515,85 @@ pub fn nom_libre(base: &str, existants: &[&str]) -> String {
 /// Les entrees du menu, selon ce qui est sous le pointeur. `texte` : le
 /// fichier vise s'edite dans Notes ([`editable_dans_notes`]).
 pub fn actions(sur_element: bool, dossier: bool, texte: bool) -> &'static [Action] {
-    match (sur_element, dossier, texte) {
-        (true, true, _) => &[Action::Ouvrir, Action::CopierChemin, Action::Proprietes, Action::Supprimer],
-        (true, false, true) => &[Action::OuvrirNotes, Action::CopierChemin, Action::Proprietes, Action::Supprimer],
-        (true, false, false) => &[Action::CopierChemin, Action::Proprietes, Action::Supprimer],
-        (false, _, _) => &[Action::NouveauDossier, Action::NouveauFichier, Action::VueGrille,
-                           Action::VueListe, Action::CopierChemin],
+    actions_dans(sur_element, dossier, texte, false)
+}
+
+/// Les entrees du menu, selon que le dossier affiche est la corbeille.
+pub fn actions_dans(sur_element: bool, dossier: bool, texte: bool, corbeille: bool) -> &'static [Action] {
+    use Action::*;
+    match (corbeille, sur_element, dossier, texte) {
+        (true, true, _, _) => &[Restaurer, Proprietes, Supprimer],
+        (true, false, _, _) => &[ViderCorbeille, VueGrille, VueListe],
+        (false, true, true, _) => &[Ouvrir, Copier, Couper, Renommer, Corbeille, CopierChemin, Proprietes, Supprimer],
+        (false, true, false, true) => &[OuvrirNotes, Copier, Couper, Renommer, Corbeille, CopierChemin, Proprietes, Supprimer],
+        (false, true, false, false) => &[Copier, Couper, Renommer, Corbeille, CopierChemin, Proprietes, Supprimer],
+        (false, false, _, _) => &[NouveauDossier, NouveauFichier, Coller, VueGrille, VueListe, CopierChemin],
+    }
+}
+
+/// Nom d'une copie : « x » devient « x (copie) », puis « x (copie 2) »...,
+/// le premier qui n'existe pas dans le dossier de destination.
+pub fn nom_copie(nom: &str, existants: &[&str]) -> String {
+    if !existants.contains(&nom) {
+        return nom.into();
+    }
+    let base = alloc::format!("{} (copie)", nom);
+    if !existants.contains(&base.as_str()) {
+        return base;
+    }
+    let mut n = 2usize;
+    loop {
+        let candidat = alloc::format!("{} (copie {})", nom, n);
+        if !existants.contains(&candidat.as_str()) {
+            return candidat;
+        }
+        n += 1;
+    }
+}
+
+/// Nom de la corbeille, dans le dossier personnel.
+pub const NOM_CORBEILLE: &str = ".corbeille";
+/// Fichier de la corbeille qui retient d'ou vient chaque element : une ligne
+/// `nom-dans-la-corbeille<TAB>chemin-d-origine`.
+pub const NOM_ORIGINES: &str = ".origines";
+
+/// Ajoute (ou remplace) l'origine d'un element dans le texte des origines.
+pub fn origines_note(texte: &str, nom: &str, chemin: &str) -> String {
+    let mut sortie = String::new();
+    for ligne in texte.lines() {
+        if ligne.split('\t').next() != Some(nom) {
+            sortie.push_str(ligne);
+            sortie.push('\n');
+        }
+    }
+    sortie.push_str(&alloc::format!("{}\t{}\n", nom, chemin));
+    sortie
+}
+
+/// L'origine retenue pour `nom`, s'il y en a une.
+pub fn origine_de<'a>(texte: &'a str, nom: &str) -> Option<&'a str> {
+    texte.lines().find_map(|l| {
+        let (n, chemin) = l.split_once('\t')?;
+        (n == nom).then_some(chemin)
+    })
+}
+
+/// Retire `nom` du texte des origines.
+pub fn origines_oublie(texte: &str, nom: &str) -> String {
+    let mut sortie = String::new();
+    for ligne in texte.lines().filter(|l| l.split('\t').next() != Some(nom)) {
+        sortie.push_str(ligne);
+        sortie.push('\n');
+    }
+    sortie
+}
+
+/// Separe « /a/b/c » en (« /a/b », « c »). La racine a pour parent « / ».
+pub fn dossier_et_nom(chemin: &str) -> (&str, &str) {
+    match chemin.rsplit_once('/') {
+        Some(("", nom)) => ("/", nom),
+        Some((dossier, nom)) => (dossier, nom),
+        None => ("/", chemin),
     }
 }
 
@@ -531,7 +618,14 @@ pub const fn libelle_action(a: Action, sur_element: bool) -> &'static str {
         Action::VueListe => "Afficher en liste",
         Action::NouveauDossier => "Nouveau dossier",
         Action::NouveauFichier => "Nouveau fichier",
-        Action::Supprimer => "Supprimer",
+        Action::Supprimer => "Supprimer d\u{e9}finitivement",
+        Action::Copier => "Copier",
+        Action::Couper => "Couper",
+        Action::Coller => "Coller",
+        Action::Renommer => "Renommer",
+        Action::Corbeille => "Mettre \u{e0} la corbeille",
+        Action::Restaurer => "Restaurer",
+        Action::ViderCorbeille => "Vider la corbeille",
     }
 }
 

@@ -111,7 +111,11 @@ impl FileTable {
 
 pub struct ProcessMetadata {
     pub name: String,
+    /// `argv`, chaque argument suivi d'un NUL : `/proc/<pid>/cmdline`.
+    pub arguments: Vec<u8>,
     pub cwd: usize,
+    /// Partage entre threads, copie au fork et conserve par execve.
+    pub umask: u16,
     pub uid: u32,
     pub gid: u32,
     pub ecran: Option<EcranVirtuel>,
@@ -120,6 +124,10 @@ pub struct ProcessMetadata {
     /// hors de tout verrou de processus. La politique lit ce drapeau ; elle
     /// ne reprend pas le verrou du systeme de fichiers.
     pub image_java_sure: bool,
+    /// Groupe de processus et session (BOUCHAUD_GROUPES_PROCESSUS_V1) : herites
+    /// au fork, conserves par execve, changes par `setpgid` / `setsid`.
+    pub pgid: u32,
+    pub sid: u32,
 }
 
 /// `groupe_en_sortie` (BOUCHAUD_GROUPE_RECLAME_V1) : un fil du processus a
@@ -132,6 +140,22 @@ pub struct ProcessMetadata {
 /// gardee pour les journaux). Pose sous ce verrou AVEC `exit_code` : `wait4`
 /// ne devine plus une mort par signal d'un code >= 128, qu'un `exit(130)`
 /// produit aussi.
+/// `argv` au format de `/proc/<pid>/cmdline`, borne a une page comme l'etait
+/// Linux : un argument geant ne doit pas doubler dans le noyau.
+pub fn ligne_de_commande(argv: &[String]) -> Vec<u8> {
+    let mut v = Vec::new();
+    for a in argv {
+        v.extend_from_slice(a.as_bytes());
+        v.push(0);
+        if v.len() >= 4096 {
+            v.truncate(4095);
+            v.push(0);
+            break;
+        }
+    }
+    v
+}
+
 pub struct ProcessLifecycle { pub exit_code: i32, pub par_signal: bool, pub zombie: bool, pub threads: usize, pub groupe_en_sortie: bool }
 
 pub struct Process {

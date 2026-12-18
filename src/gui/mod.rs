@@ -31,6 +31,8 @@ pub mod geometrie;
 /// `demarrage_navigateur.rs`.
 pub mod demarrage_navigateur;
 pub mod services;
+#[cfg(volume_rr_rust)]
+pub(crate) mod connexion;
 pub mod power_screen;
 pub mod verrou;
 pub mod client;
@@ -45,6 +47,8 @@ pub mod composited;
 
 // C13 : « au bout de combien de temps la page est-elle affichee ? »
 pub mod jauge;
+pub mod bibliotheque;
+pub mod icone_image;
 
 // BOUCHAUD_C12_ECHELLE_V1
 //
@@ -84,12 +88,14 @@ pub mod surface_tampons;
 pub mod visuels_widgets;
 pub mod visuels_centre;
 pub mod desktop;
+pub(crate) mod fenetres_publiees;
 #[cfg(feature = "installateur")]
 pub mod installateur;
 pub mod stage2_preview;
 pub mod event;
 
 // V15: FPS utile + frame-gap, atomique et sans verrou.
+pub mod cadence;
 pub mod frame_clock;
 
 // V9: wrappers de compatibilite. Les anciens fichiers restent intacts dans le

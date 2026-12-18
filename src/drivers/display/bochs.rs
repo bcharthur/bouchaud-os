@@ -400,6 +400,11 @@ fn firmware_fb() -> Option<FirmwareFramebuffer> {
     unsafe { FIRMWARE_FB }
 }
 
+/// (largeur, hauteur) du mode GOP, si le framebuffer du micrologiciel sert.
+pub fn dimensions_gop() -> Option<(usize, usize)> {
+    firmware_fb().map(|fb| (fb.width, fb.height))
+}
+
 fn firmware_backend_installed() -> bool {
     firmware_fb().is_some()
 }
@@ -466,21 +471,6 @@ fn firmware_read_pixel(fb: FirmwareFramebuffer, x: usize, y: usize) -> Option<u3
     Some(((r as u32) << 16) | ((g as u32) << 8) | b as u32)
 }
 
-fn firmware_encode_pixel(fb: FirmwareFramebuffer, rgb: u32) -> Option<u32> {
-    let r = ((rgb >> 16) & 0xff) as u8;
-    let g = ((rgb >> 8) & 0xff) as u8;
-    let b = (rgb & 0xff) as u8;
-    match fb.format {
-        // 0x00RRGGBB en u32 little-endian donne [B,G,R,0] en memoire.
-        crate::boot::FramebufferPixelFormat::Bgr => Some(rgb & 0x00ff_ffff),
-        // GOP RGB attend [R,G,B,0] : on inverse R/B dans la valeur u32.
-        crate::boot::FramebufferPixelFormat::Rgb => {
-            Some(((b as u32) << 16) | ((g as u32) << 8) | r as u32)
-        }
-        _ => None,
-    }
-}
-
 fn present_firmware_rect(x: usize, y: usize, rect_width: usize, rect_height: usize) {
     let _blackbox_present = crate::kernel::blackbox::gfx_present(
         x, y, rect_width, rect_height,
@@ -514,34 +504,34 @@ fn present_firmware_rect(x: usize, y: usize, rect_width: usize, rect_height: usi
         return;
     }
 
-    let base = fb.address as *mut u8;
+    let base = fb.address as *mut u32;
     let count = x1 - x;
     let rows = y1 - y;
 
+    // BOUCHAUD_GOP_PRESENT_LIGNES_V1 : format et bornes decides UNE fois par
+    // rectangle (avant : un appel d'encodage, une multiplication verifiee et
+    // un test de bornes par pixel). Un refus n'ecrit desormais plus rien.
+    use crate::drivers::encodage_gop::{encode_ligne, rectangle_dans_lfb, FormatGop};
+    let format = match fb.format {
+        crate::boot::FramebufferPixelFormat::Bgr => FormatGop::Bgr,
+        crate::boot::FramebufferPixelFormat::Rgb => FormatGop::Rgb,
+        _ => {
+            FIRMWARE_PRESENT_OK.store(0, Ordering::Release);
+            REFUS_LFB.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+    };
+    if fb.stride < canvas_width || !rectangle_dans_lfb(x1, y1, fb.stride, fb.byte_len) {
+        FIRMWARE_PRESENT_OK.store(0, Ordering::Release);
+        REFUS_LFB.fetch_add(1, Ordering::Relaxed);
+        return;
+    }
     for row in y..y1 {
-        let src_row = row.saturating_mul(canvas_width);
-        let dst_row = row.saturating_mul(fb.stride);
-        for col in x..x1 {
-            let rgb = buf[src_row + col] & 0x00ff_ffff;
-            let Some(encoded) = firmware_encode_pixel(fb, rgb) else {
-                FIRMWARE_PRESENT_OK.store(0, Ordering::Release);
-                REFUS_LFB.fetch_add(1, Ordering::Relaxed);
-                return;
-            };
-            let pixel_index = dst_row + col;
-            let Some(byte_offset) = pixel_index.checked_mul(4) else {
-                FIRMWARE_PRESENT_OK.store(0, Ordering::Release);
-                REFUS_LFB.fetch_add(1, Ordering::Relaxed);
-                return;
-            };
-            if byte_offset.saturating_add(4) > fb.byte_len {
-                FIRMWARE_PRESENT_OK.store(0, Ordering::Release);
-                REFUS_LFB.fetch_add(1, Ordering::Relaxed);
-                return;
-            }
-            unsafe {
-                core::ptr::write_volatile(base.add(byte_offset) as *mut u32, encoded);
-            }
+        let src_row = row * canvas_width;
+        // SAFETY: `rectangle_dans_lfb` borne le dernier pixel ecrit ; le LFB
+        // est aligne sur la page.
+        unsafe {
+            encode_ligne(format, &buf[src_row + x..src_row + x1], base.add(row * fb.stride + x));
         }
     }
 
@@ -1355,6 +1345,7 @@ pub fn rect(x: usize, y: usize, w: usize, h: usize, color: u8) {
 /// Copie le double-buffer vers le framebuffer lineaire (sans effet si BGA off).
 pub fn present() {
     if userland_owns_display() { return; }
+    crate::net::diag_distant::VUE.presente(back(), 0, 0, width(), height());
     if firmware_backend_installed() && !VIRTIO_SCANOUT.load(Ordering::Acquire) {
         present_firmware_full();
         return;
@@ -1507,6 +1498,9 @@ pub fn ligne_affichee(x: usize, y: usize, dst: &mut [u32]) -> bool {
 fn presente_rect_juge(x: usize, y: usize, rect_width: usize, rect_height: usize, differable: bool)
     -> Result<(), &'static str> {
     PRESENTS_DEMANDES.fetch_add(1, Ordering::Relaxed);
+    if !userland_owns_display() {
+        crate::net::diag_distant::VUE.presente(back(), x, y, rect_width, rect_height);
+    }
     if firmware_backend_installed() && !VIRTIO_SCANOUT.load(Ordering::Acquire) {
         present_firmware_rect(x, y, rect_width, rect_height);
         return Ok(());

@@ -1806,10 +1806,23 @@ fn sert_shootdowns(cpu: usize) -> usize {
                 if attend_sortie_cr3 {
                     continue;
                 }
-                vmm::flush_local_range(
-                    slot.start.load(Ordering::Relaxed),
-                    slot.len.load(Ordering::Relaxed),
-                );
+                // BOUCHAUD_TLB_FAUTE_INJECTEE_V1 : temoin negatif de
+                // `tools/ci/run_fork_concurrent.sh`, jamais livre. Un
+                // shootdown sur seize est acquitte SANS vider le TLB : la sonde
+                // doit alors voir des ecritures perdues ou des vues divergentes.
+                #[cfg(feature = "banc-tlb-faute")]
+                let saute = {
+                    static N: AtomicU64 = AtomicU64::new(0);
+                    N.fetch_add(1, Ordering::Relaxed) % 16 == 0
+                };
+                #[cfg(not(feature = "banc-tlb-faute"))]
+                let saute = false;
+                if !saute {
+                    vmm::flush_local_range(
+                        slot.start.load(Ordering::Relaxed),
+                        slot.len.load(Ordering::Relaxed),
+                    );
+                }
 
                 if let Some(id) = cpu_local::CpuId::from_index(cpu) {
                     cpu_local::local(id).note_tlb_shootdown();

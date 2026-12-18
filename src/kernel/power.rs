@@ -254,6 +254,7 @@ fn shutdown_interne(code: u8) -> ! {
     // le courant ne dependent d'aucun fil.
     crate::drivers::serial::arrete_console_asynchrone();
     crate::serial_println!("[kernel] extinction demandee (code {})", code);
+    crate::kernel::fermeture::applications();
 
     // L'ENREGISTREUR DE VOL EN PREMIER, ET AVANT LA PERSISTANCE.
     //
@@ -285,6 +286,7 @@ fn shutdown_interne(code: u8) -> ! {
     // message qui a fait chercher la cause de « disk I/O error » ailleurs
     // pendant plusieurs runs. La ligne dit maintenant ce qui s'est passe ; la
     // raison precise, elle, est deja journalisee par `synchronise`.
+    crate::fs::atelier::synchronise();
     let persisted = crate::fs::persistance::synchronise();
     match persisted {
         crate::fs::persistance::SANS_ZONE => crate::serial_println!(
@@ -383,9 +385,11 @@ pub fn reboot() -> ! {
     // BOUCHAUD_GARDE_REDEMARRAGE_V1 : le chemin ordonne est borne.
     crate::kernel::garde_redemarrage::arme();
     crate::serial_println!("[kernel] redemarrage demande");
+    crate::kernel::fermeture::applications();
     crate::gui::services::arrete();
     let _ = crate::kernel::blackbox::vide_avant_extinction("redemarrage");
     crate::gui::power_screen::progress("Enregistrement des fichiers", 4);
+    crate::fs::atelier::synchronise();
     let persisted = crate::fs::persistance::synchronise();
     match persisted {
         crate::fs::persistance::SANS_ZONE => crate::serial_println!(

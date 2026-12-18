@@ -9,7 +9,7 @@ use alloc::format;
 use alloc::string::String;
 
 /// Dessine le terminal : historique defilant + ligne de saisie.
-pub(crate) fn draw(sb: &[String], input: &str, cwd: usize, bx: usize, by: usize, bw: usize, bh: usize) {
+pub(crate) fn draw(sb: &[String], input: &str, cwd: usize, occupe: bool, bx: usize, by: usize, bw: usize, bh: usize) {
     let cols = bw / 7;
     let rows = bh / 18;
     let shown = rows.saturating_sub(1);
@@ -18,6 +18,10 @@ pub(crate) fn draw(sb: &[String], input: &str, cwd: usize, bx: usize, by: usize,
     for line in &sb[start..] {
         fb::draw_text_prop(bx, yy, clip(line, cols), 0x5bda8b, 14.0, false);
         yy += 18;
+    }
+    if occupe {
+        fb::draw_text_prop(bx, yy, clip("Execution en cours (sans entree standard)...", cols), 0xeff3f8, 14.0, false);
+        return;
     }
     let prompt = format!("{}:{}$ ", users::session().username(), ramfs::path_string(&ramfs::fs(), cwd));
     let cur = format!("{}{}_", prompt, input);

@@ -544,7 +544,11 @@ fn index_boot_ramdisk(address: u64, byte_len: usize) -> Option<Unpacked> {
     // mapping virtuel apres ExitBootServices. `byte_len` vient du meme BootInfo.
     let archive = unsafe { core::slice::from_raw_parts(address as *const u8, byte_len) };
     crate::fs::backing::reset();
+    index_memoire(archive)
+}
 
+fn index_memoire(archive: &'static [u8]) -> Option<Unpacked> {
+    let address = archive.as_ptr() as u64;
     let mut result = Unpacked {
         files: 0,
         directories: 0,
@@ -658,6 +662,117 @@ fn index_boot_ramdisk(address: u64, byte_len: usize) -> Option<Unpacked> {
         };
     }
     Some(result)
+}
+
+/// Une entree d'un volume additionnel, avant publication.
+#[cfg(volume_rr)]
+pub(super) struct EntreeVolume {
+    chemin: String,
+    mode: u16,
+    octets: usize,
+    /// Position des donnees dans le volume ; `None` pour un nom de BusyBox.
+    position: Option<usize>,
+}
+
+/// Lit les en-tetes d'un volume additionnel (`lit` authentifie chaque bloc),
+/// sans rien publier. Aucun repertoire, aucun lien hors BusyBox, aucun chemin
+/// hors des listes : tout autre contenu refuse le volume entier.
+#[cfg(volume_rr)]
+pub(super) fn index_volume(
+    octets: usize,
+    rust: bool,
+    lit: &dyn Fn(usize, &mut [u8]) -> bool,
+) -> Option<alloc::vec::Vec<EntreeVolume>> {
+    let mut entrees = alloc::vec::Vec::new();
+    let mut offset = 0usize;
+    while offset + BLOCK <= octets {
+        let mut header = [0u8; BLOCK];
+        if !lit(offset, &mut header) { return None; }
+        if header.iter().all(|&byte| byte == 0) { break; }
+        if !is_ustar(&header) { return None; }
+        let prefix = field(&header, PREFIX, 155);
+        let name = field(&header, NAME, 100);
+        let path = if prefix.is_empty() { String::from(name) } else { alloc::format!("{}/{}", prefix, name) };
+        let size = octal(&header, SIZE, 12) as usize;
+        // Les commandes Unix du terminal : des noms de plus pour l'unique
+        // BusyBox du premier volume. Aucun autre lien n'est admis.
+        if rust && header[TYPEFLAG] == TYPE_LINK {
+            let nom = path.strip_prefix("usr/bin/").unwrap_or("");
+            if nom.is_empty() || nom.contains('/') || nom.contains("..")
+                || field(&header, LINKNAME, 100) != "bin/busybox" || size != 0 {
+                return None;
+            }
+            entrees.push(EntreeVolume { chemin: path, mode: 0o755, octets: 0, position: None });
+            offset += BLOCK;
+            continue;
+        }
+        if header[TYPEFLAG] != TYPE_FILE
+            || path.split('/').any(|p| p.is_empty() || p == ".." || p == ".")
+            || !chemin_admis(&path, rust) {
+            return None;
+        }
+        let position = offset + BLOCK;
+        if position.checked_add(size)? > octets { return None; }
+        let mode = octal(&header, MODE, 8) as u16 & 0o7777;
+        entrees.push(EntreeVolume {
+            chemin: path, mode: if mode == 0 { 0o644 } else { mode }, octets: size, position: Some(position),
+        });
+        offset = position + size.div_ceil(BLOCK) * BLOCK;
+    }
+    (!entrees.is_empty()).then_some(entrees)
+}
+
+#[cfg(volume_rr)]
+fn chemin_admis(path: &str, rust: bool) -> bool {
+    if rust {
+        path.starts_with("usr/lib/rust/")
+            || path.starts_with("opt/rustrover/plugins/vcs-github/lib/")
+            || path.starts_with("etc/terminfo/")
+            || matches!(path,
+                "usr/bin/xdg-open" | "usr/bin/claude" | "usr/lib/node/bin/node"
+                | "usr/lib/claude-code/cli.js" | "usr/lib/claude-code/package.json"
+                | "usr/lib/claude-code/LICENSE.md" | "usr/lib/node/sans-wasm.js"
+                | "usr/libexec/git-core/git-submodule" | "usr/libexec/git-core/git-sh-setup"
+                | "usr/libexec/git-core/git-sh-i18n" | "usr/libexec/git-core/git-sh-i18n--envsubst"
+                | "usr/bin/bash" | "usr/lib/libreadline.so.8"
+                | "usr/bin/gh" | "usr/bin/rg" | "usr/bin/less" | "usr/bin/jq"
+                | "usr/bin/ld" | "usr/lib/libbfd-2.42.so" | "usr/lib/libctf.so.0"
+                | "usr/lib/libsframe.so.1" | "usr/lib/libjansson.so.4" | "usr/lib/libgcc_s.so")
+    } else {
+        path.starts_with("opt/rustrover/") || path.starts_with("usr/lib/")
+            || path.starts_with("etc/fonts/") || path.starts_with("usr/share/")
+            || matches!(path, "rustrover.args" | "bin/sh" | "bin/busybox"
+                | "lib/libc.musl-x86_64.so.1" | "usr/bin/Xvfb" | "usr/bin/xkbcomp"
+                | "usr/bin/git" | "usr/bin/codex" | "usr/libexec/git-core/git-remote-https"
+                | "usr/libexec/git-core/git-receive-pack"
+                | "usr/bin/fc-cache")
+    }
+}
+
+/// Publie un volume entierement indexe. `base` : sa position parmi les volumes.
+/// Aucun fichier existant n'est remplace.
+#[cfg(volume_rr)]
+pub(super) fn publie_volume(entrees: &[EntreeVolume], base: usize) -> bool {
+    for e in entrees {
+        let (dossier, nom) = e.chemin.rsplit_once('/').unwrap_or(("", &e.chemin));
+        let parent = if dossier.is_empty() { 0 } else { mkdir_path(dossier) };
+        if parent == 0 && !dossier.is_empty() { return false; }
+        let mut fs = ramfs::fs();
+        if fs.find_child(parent, nom).is_some() {
+            crate::serial_println!("VOLUME_RR conflit={}", e.chemin);
+            return false;
+        }
+        let Ok(node) = fs.touch_at(parent, nom) else { return false };
+        fs.nodes[node].mode = e.mode;
+        match e.position {
+            Some(position) => crate::fs::backing::register_volume(node, base + position, e.octets),
+            None => {
+                let Some(busybox) = fs.resolve("/bin/busybox", 0) else { return false };
+                if !crate::fs::backing::alias(node, busybox) { return false; }
+            }
+        }
+    }
+    true
 }
 
 /// Monte le ramdisk UEFI comme source de userland Ladybird.
