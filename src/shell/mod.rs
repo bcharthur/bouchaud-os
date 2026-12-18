@@ -990,6 +990,12 @@ static EPINGLE_COEUR: core::sync::atomic::AtomicUsize = core::sync::atomic::Atom
 static EPINGLE_HORS_COEUR: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 static EPINGLE_TOURS_MASQUE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 static EPINGLE_TOURS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+// DIAGNOSTIC P13 : fin du masquage, premiere reprise du temoin, et ce que
+// l'ordonnanceur du coeur a elu entre les deux (lecture seule, hors verdict).
+static DIAG_FIN_MASQUE_NS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static DIAG_PREMIER_APRES_NS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static DIAG_EPINGLE_INDEX: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(usize::MAX);
+static DIAG_ELECTIONS: crate::kernel::sync::SleepMutex<String> = crate::kernel::sync::SleepMutex::new(String::new());
 
 fn serie_dormeur_masque(argc: usize, argv: &[&str; 12]) -> i32 {
     use core::sync::atomic::Ordering;
@@ -1117,9 +1123,19 @@ fn fil_dormeur() -> ! {
 /// Temoin epingle (`spawn_noyau_epingle`, non migrable) sur le coeur masque.
 fn fil_dormeur_epingle() -> ! {
     use core::sync::atomic::Ordering;
+    DIAG_EPINGLE_INDEX.store(crate::kernel::task::indice_tache_courante(), Ordering::Release);
     loop {
         crate::kernel::task::sleep_ticks(1);
         EPINGLE_TOURS.fetch_add(1, Ordering::AcqRel);
+        let fin = DIAG_FIN_MASQUE_NS.load(Ordering::Acquire);
+        if fin != 0 && DIAG_PREMIER_APRES_NS.load(Ordering::Acquire) == 0 {
+            let maintenant = crate::kernel::timer::monotonic_ns();
+            if DIAG_PREMIER_APRES_NS.compare_exchange(0, maintenant, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                let mut tenues = String::new();
+                crate::kernel::scheduler::elections::ecris(&mut tenues, crate::arch::x86_64::smp::cpu_index(), fin, maintenant);
+                *DIAG_ELECTIONS.lock() = tenues;
+            }
+        }
         if crate::arch::x86_64::smp::cpu_index() != EPINGLE_COEUR.load(Ordering::Acquire) {
             EPINGLE_HORS_COEUR.fetch_add(1, Ordering::AcqRel);
         }
@@ -1244,7 +1260,12 @@ fn fil_dormeur_masqueur() -> ! {
             core::hint::spin_loop();
         }
         DORMEUR_MASQUE.store(false, Ordering::Release);
+        DIAG_FIN_MASQUE_NS.store(crate::kernel::timer::monotonic_ns().max(1), Ordering::Release);
     });
+    let diag_apres = {
+        let idx = DIAG_EPINGLE_INDEX.load(Ordering::Acquire);
+        (crate::kernel::task::instantane_reveil(idx), crate::kernel::task::instantane_coeur(ici))
+    };
     crate::serial_println!("SERIE_DORMEUR_ACK_CR3 coeur={} acquittements={}", ici, ack_cr3);
     let tours = DORMEUR_TOURS.load(Ordering::Acquire).saturating_sub(tours_avant);
     // L'ecart compte aussi le silence EN COURS a la fin du masquage : un
@@ -1266,6 +1287,30 @@ fn fil_dormeur_masqueur() -> ! {
         EPINGLE_TOURS.load(Ordering::Acquire).saturating_sub(epingle_avant)
     );
     observe.publie();
+    // DIAGNOSTIC P13 : qui a tenu le coeur entre la fin du masquage et la
+    // premiere reprise du temoin epingle, et ce qui attendait dans la file.
+    {
+        let fin = DIAG_FIN_MASQUE_NS.load(Ordering::Acquire);
+        let premier = DIAG_PREMIER_APRES_NS.load(Ordering::Acquire);
+        let (d, (occ, repos, _, longueur)) = diag_apres;
+        crate::serial_println!(
+            "SERIE_DORMEUR_REPRISE coeur={} reprise_us={} apres_unmask: etat={} on_cpu={} file={} en_file={} echeance_dans_us={} occupant={} repos={} file_len={} elections:{}",
+            ici, premier.saturating_sub(fin) / 1_000, d.etat, d.on_cpu, d.file, d.en_file,
+            if d.echeance_ns == 0 { i64::MIN } else { (d.echeance_ns as i64).wrapping_sub(fin as i64) / 1_000 },
+            crate::kernel::task::decrit_tache(occ).replace(' ', "_"), repos as u8, longueur,
+            DIAG_ELECTIONS.lock().as_str()
+        );
+        let mut noms = String::new();
+        for i in 0..160usize {
+            let t = crate::kernel::task::decrit_tache(i);
+            if t == "?" { break; }
+            if t.contains("noyau=1") {
+                noms.push_str(&t.replace(' ', "_"));
+                noms.push(' ');
+            }
+        }
+        crate::serial_println!("SERIE_DORMEUR_NOMS {}", noms);
+    }
     DORMEUR_RESULTAT.store(1, Ordering::Release);
     loop {
         crate::kernel::task::sleep_ticks(1000);
