@@ -26,6 +26,7 @@ fn le_premier_tic_et_une_horloge_inconnue_ne_comptent_pas() {
 #[test]
 fn les_tics_perdus_se_mesurent_sur_l_ecart_avant_la_rafale() {
     assert_eq!(tics_perdus(1_000, 1_000 + 3000 * CPM, CPM), 2999);
-    assert_eq!(tics_perdus(1_000, 1_000 + 10 * CPM, CPM), 0);
+    assert_eq!(tics_perdus(1_000, 1_000 + 40 * CPM, CPM), 39);
+    assert_eq!(tics_perdus(1_000, 1_000 + CPM + CPM / 2, CPM), 0);
     assert_eq!(tics_perdus(0, 3000 * CPM, CPM), 0);
 }
