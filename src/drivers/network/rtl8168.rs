@@ -2498,6 +2498,9 @@ unsafe fn repare_reception() -> Option<bool> {
                 (profil == anneau::Profil::Normal) as u64,
             ],
         );
+        // Le releve survit a une machine qui se fige ou qu'on coupe ensuite
+        // (meme mecanisme que BOUCHAUD_NET_RELEVE_PERSISTANT_V2, sans I/O ici).
+        crate::kernel::blackbox::checkpoint_force_echeance();
         if entre_en_repli {
             crate::serial_println!(
                 "BOUCHAUD_NET_RTL8168_REPLI entree sans_effet={} gigabit=non reglages_8168h=usine",
