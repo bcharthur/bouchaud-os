@@ -116,6 +116,25 @@ int main(int argc, char **argv)
         && stat("/tmp/travers/f", &direct) && errno == ENOENT;
     cas("traverse_lien_fd", ok);
 
+    /* Executer par un lien juge la CIBLE : sans bit x, refuse comme en direct. */
+    int copie = open("/tmp/sans-x", O_RDWR | O_CREAT | O_TRUNC, 0600);
+    char bloc[4096];
+    lseek(soi, 0, SEEK_SET);
+    while ((n = read(soi, bloc, sizeof bloc)) > 0)
+        if (write(copie, bloc, n) != n)
+            break;
+    snprintf(lien, sizeof lien, "/proc/self/fd/%d", copie);
+    char *const relance[] = { lien, "relance", NULL }, *const vide[] = { NULL };
+    errno = 0;
+    pid_t interdit = fork();
+    if (!interdit) {
+        execve(lien, relance, vide);
+        _exit(errno == EACCES ? 42 : 43);
+    }
+    int fin_interdit = 0;
+    waitpid(interdit, &fin_interdit, 0);
+    cas("exec_lien_sans_x_refuse", copie >= 0 && WIFEXITED(fin_interdit) && WEXITSTATUS(fin_interdit) == 42);
+
     /* Un appel systeme ne lit ni n'ecrit a travers le noyau. */
     int nul = open("/dev/null", O_WRONLY), src = open("/dev/zero", O_RDONLY);
     errno = 0;

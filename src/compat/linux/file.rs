@@ -2271,9 +2271,11 @@ pub fn sys_fchmod(fd: i32, mode: u32) -> i64 {
     }
 }
 
-/// La cible si `path` est un lien de `/proc`, sinon `path`.
+/// La cible si `path` est un lien de `/proc/self`, sinon `path`. Ceux d'un autre
+/// processus diraient a `stat` ce qu'il a ouvert, sans controle : pas suivis.
 fn suit_lien_proc(path: String) -> String {
-    crate::kernel::fd::lien_proc(&path).unwrap_or(path)
+    let cible = if path.starts_with("/proc/self/") { crate::kernel::fd::lien_proc(&path) } else { None };
+    cible.unwrap_or(path)
 }
 
 /// `close_range(first, last, flags)` : sans effet sur les numeros libres.
