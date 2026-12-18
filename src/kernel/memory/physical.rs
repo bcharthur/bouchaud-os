@@ -85,6 +85,17 @@ static RESERVE_RAMDISK_DEBUT: core::sync::atomic::AtomicU64 = core::sync::atomic
 static RESERVE_RAMDISK_OCTETS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 static RESERVE_RAMDISK_PRISE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
+#[cfg(volume_rr)]
+static VOLUME_RR: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+#[cfg(volume_rr)]
+pub fn prends_volume_rr() -> Option<*mut u8> {
+    let debut = VOLUME_RR.swap(0, core::sync::atomic::Ordering::AcqRel);
+    if debut == 0 { return None; }
+    // `volume_rr::RESERVE` octets retires avant switch_arena, remis une fois.
+    Some(phys_to_virt(debut))
+}
+
 fn taille_ramdisk_clair(boot: &BootInfo) -> u64 {
     let Some(r) = boot.ramdisk else { return 0 };
     if r.address == 0 || r.byte_len < 18 {
@@ -143,6 +154,17 @@ pub fn init(boot: &'static BootInfo) {
         }
     }
 
+    // LAB uniquement. Retirer les cases du volume en haut de la region principale
+    // AVANT tout partage entre les allocateurs. Au moins 4 Gio restent
+    // disponibles. La boucle des regions secondaires exclut best_start.
+    #[cfg(volume_rr)]
+    {
+        let reserve = crate::fs::volume_rr::RESERVE as u64;
+        if best_len >= reserve + (4u64 << 30) {
+            best_len = (best_len - reserve) & !4095;
+            VOLUME_RR.store(best_start + best_len, core::sync::atomic::Ordering::Release);
+        }
+    }
     // Decoupe de la plus grande region :
     //   [debut .. u) -> tas noyau
     //   [u .. d)     -> frames physiques utilisateur (vmm)
@@ -290,6 +312,9 @@ pub fn init(boot: &'static BootInfo) {
             }
         }
     }
+    // Toutes les regions sont declarees : les magasins de frames par CPU
+    // peuvent s'ouvrir (le bitmap ne sera plus jamais redimensionne).
+    crate::kernel::vmm::active_magasins_frames();
 }
 
 /// Offset de la memoire physique mappee (virtuel = offset + physique).

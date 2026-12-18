@@ -49,8 +49,16 @@ def sans_commentaires(texte: str) -> str:
 
 
 def corps_du_gestionnaire(texte: str) -> str | None:
-    """Le corps de `page_fault_handler`, du prototype a son accolade finale."""
-    debut = texte.find('extern "x86-interrupt" fn page_fault_handler(')
+    """Le corps commun aux deux entrees du #PF, du prototype a son accolade.
+
+    Les fautes du noyau passent par `page_fault_handler`, celles du ring 3 par
+    `page_fault_utilisateur` ; toutes deux ne font qu'appeler `page_fault_corps`.
+    """
+    for entree in ('extern "x86-interrupt" fn page_fault_handler(', 'extern "C" fn page_fault_utilisateur('):
+        debut = texte.find(entree)
+        if debut < 0 or texte[debut:texte.find("\n}\n", debut)].count("page_fault_corps(") != 1:
+            return None
+    debut = texte.find("\nfn page_fault_corps(")
     if debut < 0:
         return None
     fin = texte.find("\n}\n", debut)
@@ -65,12 +73,12 @@ def controle(racine: Path) -> list:
     exc = (racine / EXCEPTIONS).read_text()
     corps = corps_du_gestionnaire(exc)
     if corps is None:
-        return ["page_fault_handler introuvable dans " + EXCEPTIONS]
+        return ["page_fault_corps introuvable ou contourne dans " + EXCEPTIONS]
 
     entrees = corps.count("account_fault_enter")
     if entrees != 1:
         erreurs.append(
-            f"page_fault_handler appelle account_fault_enter {entrees} fois, attendu 1"
+            f"page_fault_corps appelle account_fault_enter {entrees} fois, attendu 1"
         )
 
     # Chaque `return;` qui rend la main doit avoir rendu le mur d'abord. Les

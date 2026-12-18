@@ -46,6 +46,18 @@ const _: () = {
     assert!(crate::gui::atelier::dock::OMBRE as u32 == crate::gui::disposition::DEBORD_OMBRE);
     assert!(MENU_ITEM_H == crate::gui::disposition::HAUTEUR_LIGNE_MENU);
     assert!(MENU_HEADER_H == crate::gui::disposition::ENTETE_MENU);
+    // Deux entrees du menu ne partagent jamais un `kind` : la seconde ouvrirait
+    // l'application de la premiere (KIND_TACHES et KIND_LOGICIELS valaient 12,
+    // chacun unique dans sa branche).
+    let mut i = 0;
+    while i < MENU.len() {
+        let mut j = i + 1;
+        while j < MENU.len() {
+            assert!(MENU[i].1 != MENU[j].1);
+            j += 1;
+        }
+        i += 1;
+    }
     // Le debord d'ombre pilote DEUX choses qui doivent coincider : ce que
     // `paint_window_shape` peint (SHADOW_EXTENT anneaux) et ce que
     // `disposition::empreinte_fenetre_peinte` declare occupe. Quand elles ont
@@ -67,6 +79,8 @@ pub(crate) const KIND_NAVIGATEUR: usize = 6;
 /// diagnostic, pas une application qu'on lance tous les jours, et le menu
 /// Demarrer est exactement l'endroit ou on va le chercher quand on en a besoin.
 pub(crate) const KIND_JOURNAL: usize = 7;
+/// Logiciels non natifs : telechargement, installation, ouverture (ring 3).
+pub(crate) const KIND_LOGICIELS: usize = 12;
 
 /// Taille de la zone utile du navigateur, en pixels.
 ///
@@ -116,11 +130,12 @@ pub(crate) const NAV_HAUTEUR: i32 = 604;
 ///
 /// Le `kind` est explicite et non deduit de la position : retirer une entree ne
 /// doit pas decaler silencieusement les autres vers la mauvaise application.
-pub(crate) const MENU: [(&str, usize); 14] = [
+pub(crate) const MENU: [(&str, usize); 16] = [
     ("Ladybird", KIND_NAVIGATEUR), ("DOOM", KIND_DOOM),
-    ("Terminal", 0), ("Fichiers", 1), ("Moniteur", KIND_MONITEUR), ("Reglages", KIND_SERVICES),
+    ("Terminal", 0), ("Fichiers", 1), ("Moniteur", KIND_MONITEUR), ("Taches", KIND_TACHES),
+    ("Reglages", KIND_SERVICES),
     ("Calculatrice", 4), ("Rustpad", 5), ("Journal", KIND_JOURNAL),
-    ("Notes", KIND_NOTES), ("Insights", KIND_INSIGHTS),
+    ("Notes", KIND_NOTES), ("Insights", KIND_INSIGHTS), ("Logiciels", KIND_LOGICIELS),
     ("Quitter", usize::MAX),
     ("Redemarrer", KIND_REDEMARRER),
     ("Eteindre", KIND_ETEINDRE),
@@ -165,11 +180,15 @@ pub(crate) const KIND_DOOM: usize = 11;
 /// La Calculatrice : application ring 3 (`/bin/calculatrice-gui`), ouverte par
 /// `window_manager::lance_calculatrice`, jamais par `make_app`.
 pub(crate) const KIND_MONITEUR: usize = 3;
+/// Le Gestionnaire de taches : application ring 3 (`/bin/taches-gui`),
+/// distincte du Moniteur systeme. Lancee par `ouvre_app_integree`.
+pub(crate) const KIND_TACHES: usize = 13;
 pub(crate) const KIND_CALCULATRICE: usize = 4;
 
 pub(crate) enum App {
     Services,
-    Terminal { sb: Vec<String>, input: String, cwd: usize },
+    Terminal { sb: Vec<String>, input: String, cwd: usize,
+        #[cfg(volume_rr)] commande: Option<crate::gui::apps::terminal_exec::Commande> },
     Files { cur: usize, scroll: i32, selected: Option<usize>, history: crate::gui::apps::file_explorer::History,
         ui: crate::gui::apps::file_explorer::Ui },
     Monitor,
@@ -386,6 +405,12 @@ pub(crate) fn applications() -> usize {
     MENU.iter().position(|(libelle, _)| *libelle == "Quitter").unwrap_or(MENU.len())
 }
 
+/// Cases du lanceur : les applications du systeme, puis celles que la
+/// bibliotheque a installees (`gui::bibliotheque`).
+pub(crate) fn cases_lanceur() -> usize {
+    applications() + crate::gui::bibliotheque::liste().len()
+}
+
 /// Le menu, dans le systeme de coordonnees du compositeur.
 pub(crate) fn menu_proto() -> crate::gui::protocole::Rect {
     let r = menu_rect();
@@ -416,7 +441,7 @@ pub(crate) fn ligne_menu_survolee(mx: i32, my: i32) -> Option<usize> {
             crate::gui::framebuffer::width() as i32, height() as i32, n, mx, my);
     }
     if lanceur() {
-        return crate::gui::atelier::lanceur::case_sous(zone_lanceur(), applications(), mx, my);
+        return crate::gui::atelier::lanceur::case_sous(zone_lanceur(), cases_lanceur(), mx, my);
     }
     crate::gui::disposition::ligne_menu_survolee(menu_proto(), mx, my)
 }
@@ -433,7 +458,7 @@ pub(crate) fn rect_ligne_menu(index: usize) -> crate::gui::protocole::Rect {
         return crate::gui::protocole::Rect::neuf(c.x, c.y, c.w as u32, c.h as u32);
     }
     if lanceur() {
-        let c = crate::gui::atelier::lanceur::cellule(zone_lanceur(), applications(), index);
+        let c = crate::gui::atelier::lanceur::cellule(zone_lanceur(), cases_lanceur(), index);
         return crate::gui::protocole::Rect::neuf(c.x, c.y, c.w as u32, c.h as u32);
     }
     crate::gui::disposition::rect_ligne_menu(menu_proto(), index)
@@ -621,7 +646,7 @@ pub(crate) fn make_app(kind: usize, home: usize, spawn_n: &mut i32) -> Win {
     match kind {
         0 => Win::new("Terminal".to_string(), x, y, 380, 280,
             crate::gui::windowing::WindowFlags::STANDARD,
-            App::Terminal { sb: { let mut v = Vec::new(); v.push("Bouchaud OS terminal".to_string()); v }, input: String::new(), cwd: home }),
+            App::Terminal { sb: { let mut v = Vec::new(); v.push("Bouchaud OS terminal".to_string()); v }, input: String::new(), cwd: home, #[cfg(volume_rr)] commande: None }),
         // BOUCHAUD_ATELIER_FICHIERS_V1 : assez large pour la barre laterale
         // (`fichiers::LARGEUR_MIN_LATERALE`) et quatre colonnes de grille.
         1 => Win::new("Fichiers".to_string(), x, y, 780, 470,

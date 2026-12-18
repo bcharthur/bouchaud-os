@@ -78,7 +78,7 @@
 //!      `MOTS` -- seize, quel que soit le nombre de taches --, et la
 //!      correction ne depend donc jamais du protocole du resume.
 
-use core::sync::atomic::{AtomicI8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 /// Nombre d'emplacements du registre des taches couverts par les bitmaps.
 ///
@@ -129,6 +129,16 @@ pub mod equite {
     /// Avance maximale conservee par une tache qui migre depuis une file au temps
     /// virtuel plus avance.
     pub const AVANCE_MAX_NS: u64 = 400_000_000;
+    /// Elections de cette file survenues pendant l'absence d'une tache, a partir
+    /// desquelles elle est un DORMEUR (elle a laisse d'autres courir pendant son
+    /// sommeil). Une tache preemptee qui rentre aussitot en voit 2 (sa propre election et celle de
+    /// la tache qui l'a remplacee) : le seuil doit les depasser, sinon tous les calculs
+    /// passeraient pour des dormeurs.
+    pub const ELECTIONS_DORMEUR_MIN: u64 = 4;
+    /// Dormeurs servis d'affilee au plus, a poids egaux, avant de rendre un tour au
+    /// tourniquet : l'avantage de reveil est borne en nombre comme en temps virtuel
+    /// (`CREDIT_SOMMEIL_NS`), il ne peut ni affamer ni creer de dette.
+    pub const DORMEURS_CONSECUTIFS_MAX: u32 = 4;
 
     #[inline]
     pub const fn poids(gentillesse: i8) -> u32 {
@@ -180,6 +190,12 @@ static RETARD: [AtomicU64; EMPLACEMENTS] = [const { AtomicU64::new(0) }; EMPLACE
 /// Poids compte dans la file au moment de la mise en file (pour le retrancher exactement).
 static POIDS_COMPTE: [AtomicU32; EMPLACEMENTS] = [const { AtomicU32::new(0) }; EMPLACEMENTS];
 static PROPRIETAIRE: [AtomicU64; EMPLACEMENTS] = [const { AtomicU64::new(0) }; EMPLACEMENTS];
+/// L'emplacement vient de se reveiller avec un credit de sommeil : il a droit a UN tour
+/// prioritaire (a poids egaux). Efface a l'election.
+static DORMEUR: [AtomicBool; EMPLACEMENTS] = [const { AtomicBool::new(false) }; EMPLACEMENTS];
+/// Compteur d'elections de la file a l'election de l'emplacement : sa difference avec le compteur
+/// a la rentree dit combien de taches ont couru pendant son absence.
+static SORTIE_ELECTIONS: [AtomicU64; EMPLACEMENTS] = [const { AtomicU64::new(0) }; EMPLACEMENTS];
 
 /// Facture `ns` de CPU a l'emplacement : avance son temps virtuel selon son poids.
 #[inline]
@@ -214,6 +230,7 @@ pub fn oublie(emplacement: usize) {
         PROPRIETAIRE[emplacement].store(0, Ordering::Relaxed);
         HERITEE[emplacement].store(0, Ordering::Relaxed);
         DERNIERE_FILE[emplacement].store(0, Ordering::Relaxed);
+        DORMEUR[emplacement].store(false, Ordering::Relaxed);
     }
 }
 
@@ -363,37 +380,82 @@ impl BandeFile {
         self.sert(false)
     }
 
-    /// Sert l'emplacement de plus petit temps virtuel (bande normale equitable).
-    /// `None` seulement si la bande est vide ou apres `TENTATIVES_MAX` courses perdues.
-    pub fn retire_min_vr(&self) -> Option<usize> {
+    /// Elit dans la bande normale. `None` seulement si la bande est vide ou apres
+    /// `TENTATIVES_MAX` courses perdues.
+    ///
+    /// * Poids DIFFERENTS en attente : le plus petit temps virtuel gagne (partage
+    ///   proportionnel exact des gentillesses).
+    /// * Poids EGAUX : le tourniquet EST le partage proportionnel, et le tri strict par
+    ///   temps virtuel n'y ajoutait que les ecarts de facturation -- un tic en retard
+    ///   facture en entier a une tache la faisait ensuite attendre N tranches. Mesure
+    ///   (endurance SMP1, TCG, 16 calculs) : attente maximale ~110 ms au tourniquet,
+    ///   340-830 ms au tri strict. Seul avantage conserve : un DORMEUR (reveille avec
+    ///   un credit de sommeil, `DORMEUR`) passe d'abord, `DORMEURS_CONSECUTIFS_MAX`
+    ///   tours de suite au plus (`dormeur_autorise`), et sans aucune dette : son
+    ///   temps virtuel n'est pas touche, le credit est deja borne a `CREDIT_SOMMEIL_NS`.
+    pub fn retire_min_vr(&self, dormeur_autorise: bool) -> Option<usize> {
         for _ in 0..TENTATIVES_MAX {
             if self.est_vide() {
                 return None;
             }
-            let mut meilleur: Option<(usize, u64)> = None;
             let curseur = self.curseur_bas.load(Ordering::Relaxed) % EMPLACEMENTS;
             let distance = |e: usize| (e + EMPLACEMENTS - curseur) % EMPLACEMENTS;
             // Balayage integral : MOTS lectures, independant du resume.
+            let mut strict: Option<(usize, u64)> = None;
+            let mut tourniquet: Option<usize> = None;
+            let mut dormeur: Option<(usize, u64)> = None;
+            let mut poids_commun: Option<u32> = None;
+            let mut poids_egaux = true;
             for mot in 0..MOTS {
                 let mut v = self.mots[mot].load(Ordering::Acquire);
                 while v != 0 {
                     let emplacement = mot * 64 + v.trailing_zeros() as usize;
                     v &= v - 1;
                     let vr = VR[emplacement].load(Ordering::Relaxed);
+                    let poids = equite::poids(GENTILLESSE[emplacement].load(Ordering::Relaxed));
+                    match poids_commun {
+                        None => poids_commun = Some(poids),
+                        Some(p) if p != poids => poids_egaux = false,
+                        _ => {}
+                    }
                     // Le plus petit temps virtuel gagne ; a egalite, le tourniquet :
                     // le premier emplacement apres le dernier servi.
-                    match meilleur {
+                    match strict {
                         Some((e, m)) if equite::plus_ancien(m, vr) || (m == vr && distance(e) <= distance(emplacement)) => {}
-                        _ => meilleur = Some((emplacement, vr)),
+                        _ => strict = Some((emplacement, vr)),
+                    }
+                    match tourniquet {
+                        Some(e) if distance(e) <= distance(emplacement) => {}
+                        _ => tourniquet = Some(emplacement),
+                    }
+                    if DORMEUR[emplacement].load(Ordering::Relaxed) {
+                        match dormeur {
+                            Some((e, m)) if equite::plus_ancien(m, vr) || (m == vr && distance(e) <= distance(emplacement)) => {}
+                            _ => dormeur = Some((emplacement, vr)),
+                        }
                     }
                 }
             }
-            let Some((emplacement, _)) = meilleur else {
+            let mut tour_de_dormeur = false;
+            let choisi = if !poids_egaux {
+                strict.map(|(e, _)| e)
+            } else if dormeur_autorise && dormeur.is_some() {
+                tour_de_dormeur = true;
+                dormeur.map(|(e, _)| e)
+            } else {
+                tourniquet
+            };
+            let Some(emplacement) = choisi else {
                 core::hint::spin_loop();
                 continue;
             };
             if self.retire(emplacement) {
-                self.curseur_bas.store((emplacement + 1) % EMPLACEMENTS, Ordering::Relaxed);
+                // Le tour d'un dormeur NE DEPLACE PAS le curseur du tourniquet : un dormeur periodique
+                // le ramenerait sans cesse juste apres son emplacement, et les calculs situes plus
+                // haut n'y arriveraient jamais (famine mesuree : 1 a 6 s).
+                if !tour_de_dormeur {
+                    self.curseur_bas.store((emplacement + 1) % EMPLACEMENTS, Ordering::Relaxed);
+                }
                 return Some(emplacement);
             }
         }
@@ -585,6 +647,8 @@ pub struct FileCpu {
     volees: AtomicU64,
     /// Tours rendus a la bande normale par la borne anti-famine.
     anti_famine: AtomicU64,
+    /// Dormeurs servis d'affilee dans la bande normale (poids egaux).
+    tours_dormeur: AtomicU32,
     /// Plus petit temps virtuel servi dans la bande normale (monotone).
     min_vr: AtomicU64,
     /// Somme des poids des taches EN ATTENTE sur cette file (placement des reveils par charge ponderee).
@@ -601,6 +665,7 @@ impl FileCpu {
             defilees: AtomicU64::new(0),
             volees: AtomicU64::new(0),
             anti_famine: AtomicU64::new(0),
+            tours_dormeur: AtomicU32::new(0),
             min_vr: AtomicU64::new(0),
             poids_file: AtomicU32::new(0),
         }
@@ -647,6 +712,11 @@ impl FileCpu {
             let vr = VR[emplacement].load(Ordering::Relaxed);
             let moi = self as *const Self as usize;
             if DERNIERE_FILE[emplacement].load(Ordering::Relaxed) == moi {
+                // Dormeur : d'autres ont ete elus sur cette file pendant son absence. Il a droit a un
+                // tour prioritaire (a poids egaux) ; son temps virtuel reste borne par
+                // `place_meme_file` (jamais plus ancien que `min - CREDIT_SOMMEIL_NS`).
+                let absence = self.defilees.load(Ordering::Relaxed).wrapping_sub(SORTIE_ELECTIONS[emplacement].load(Ordering::Relaxed));
+                DORMEUR[emplacement].store(absence >= equite::ELECTIONS_DORMEUR_MIN, Ordering::Relaxed);
                 VR[emplacement].store(equite::place_meme_file(vr, min), Ordering::Relaxed);
             } else {
                 // Migration (vol, secours, premiere file) : on garde le retard sur le minimum de la
@@ -668,6 +738,8 @@ impl FileCpu {
             return false;
         }
         let vr = VR[emplacement].load(Ordering::Relaxed);
+        let poids = equite::poids(GENTILLESSE[emplacement].load(Ordering::Relaxed));
+        let mut poids_egaux = true;
         for mot in 0..MOTS {
             let mut v = self.bandes[1].mots[mot].load(Ordering::Acquire);
             while v != 0 {
@@ -676,9 +748,16 @@ impl FileCpu {
                 if equite::plus_ancien(VR[e].load(Ordering::Relaxed), vr) {
                     return false;
                 }
+                if equite::poids(GENTILLESSE[e].load(Ordering::Relaxed)) != poids {
+                    poids_egaux = false;
+                }
             }
         }
-        true
+        // A poids egaux, la retenue ne sert a aucune part proportionnelle : le tourniquet
+        // (`retire_min_vr`) la rend, et la tranche finie la courante passe son tour. Sans cela une
+        // courante en retard de temps virtuel gardait le coeur jusqu'a `GARDE_PARTAGE_MAX_TICS`
+        // tics, plafond de ~200 ms visible sur l'attente maximale des taches pretes.
+        !poids_egaux
     }
 
     fn plus_poids(&self, emplacement: usize) {
@@ -714,7 +793,9 @@ impl FileCpu {
         let ordre = if normale_dabord { [1usize, 0] } else { [0usize, 1] };
         for indice in ordre {
             let choisi = if indice == 1 {
-                self.bandes[1].retire_min_vr().or_else(|| self.bandes[1].retire_bas())
+                self.bandes[1]
+                    .retire_min_vr(self.tours_dormeur.load(Ordering::Relaxed) < equite::DORMEURS_CONSECUTIFS_MAX)
+                    .or_else(|| self.bandes[1].retire_bas())
             } else {
                 self.bandes[0].retire_bas()
             };
@@ -722,6 +803,12 @@ impl FileCpu {
                 continue;
             };
             if indice == 1 {
+                if DORMEUR[emplacement].swap(false, Ordering::Relaxed) {
+                    self.tours_dormeur.fetch_add(1, Ordering::Relaxed);
+                } else {
+                    self.tours_dormeur.store(0, Ordering::Relaxed);
+                }
+                SORTIE_ELECTIONS[emplacement].store(self.defilees.load(Ordering::Relaxed), Ordering::Relaxed);
                 let vr = VR[emplacement].load(Ordering::Relaxed);
                 if equite::plus_ancien(self.min_vr.load(Ordering::Relaxed), vr) {
                     self.min_vr.store(vr, Ordering::Relaxed);

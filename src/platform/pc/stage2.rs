@@ -237,6 +237,9 @@ pub fn run(boot: &'static BootInfo) -> ! {
     // proprement par le driver e1000.
     crate::arch::x86_64::pci::init();
     point_de_controle("pci");
+    // BOUCHAUD_AMDGPU_SONDE_SCANOUT_V1 : quel pipe DCN balaie le GOP
+    // (lecture seule ; rien si l'affichage n'est pas AMD).
+    crate::drivers::amdgpu_sonde::sonde();
     #[cfg(feature = "p10-virgl-experimental")]
     crate::drivers::virtio_gpu::sonde();
 
@@ -663,6 +666,9 @@ pub fn run(boot: &'static BootInfo) -> ! {
     // BOUCHAUD_FENETRE_MIGRATION_V1 (#283) : temoin, jamais livre.
     #[cfg(feature = "banc-fenetre-migration")]
     crate::platform::pc::banc_fenetre::demarre();
+    // BOUCHAUD_INVALIDATION_MIGREE_V1 : temoin, jamais livre.
+    #[cfg(feature = "banc-fork-migration")]
+    crate::platform::pc::banc_migration_fork::demarre();
 
     // Le navigateur est lance sur demande. Le prechauffage automatique reste
     // desactive pour preserver les ressources du bureau et du diagnostic LAB.

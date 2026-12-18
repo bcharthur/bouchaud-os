@@ -13,6 +13,11 @@ static HAS_WHEEL: AtomicBool = AtomicBool::new(false);
 /// repondu autre chose qu'une identite de souris, et donc qu'il n'y en a pas.
 static PRESENTE: AtomicBool = AtomicBool::new(false);
 static WHEEL_DELTA: AtomicI32 = AtomicI32::new(0);
+/// BOUCHAUD_CLIC_PERDU_V1 : fronts montants du bouton gauche (union des
+/// sources), et la derniere union vue pour les detecter. Le bureau lit un
+/// ETAT ; un clic plus court qu'un tour n'y laissait aucune trace.
+static APPUIS_GAUCHE: AtomicU64 = AtomicU64::new(0);
+static DERNIERE_UNION: AtomicU8 = AtomicU8::new(0);
 
 // BOUCHAUD_SOURIS_BOUTONS_PAR_SOURCE_V1
 //

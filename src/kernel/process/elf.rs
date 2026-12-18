@@ -616,18 +616,24 @@ pub fn build_stack(
         *cursor
     };
 
-    let mut argv_ptrs = Vec::new();
-    for arg in layout.argv.iter() {
-        let mut bytes = arg.as_bytes().to_vec();
-        bytes.push(0);
-        argv_ptrs.push(push_bytes(space, &bytes, &mut cursor, &mut plus_basse));
-    }
-    let mut envp_ptrs = Vec::new();
-    for env in layout.envp.iter() {
-        let mut bytes = env.as_bytes().to_vec();
-        bytes.push(0);
-        envp_ptrs.push(push_bytes(space, &bytes, &mut cursor, &mut plus_basse));
-    }
+    // Comme Linux, placer les chaines contigues par adresses croissantes :
+    // argv[0..argc], puis envp. libuv reecrit le titre du processus dans
+    // cette plage. Des pointeurs decroissants font deborder son memset.
+    // Les pointeurs restent alignes, seules les chaines perdent le bourrage.
+    let mut chaines = |liste: &[String]| {
+        let mut ptrs = Vec::with_capacity(liste.len());
+        for chaine in liste.iter().rev() {
+            cursor -= chaine.len() as u64 + 1;
+            space.write(cursor, chaine.as_bytes());
+            space.write(cursor + chaine.len() as u64, &[0]);
+            ptrs.push(cursor);
+        }
+        ptrs.reverse();
+        ptrs
+    };
+    let envp_ptrs = chaines(layout.envp);
+    let argv_ptrs = chaines(layout.argv);
+    plus_basse = plus_basse.min(cursor);
 
     // 16 octets aleatoires pour AT_RANDOM : la libc y puise son canari de pile
     // et la graine de son allocateur.

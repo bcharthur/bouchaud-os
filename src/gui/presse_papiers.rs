@@ -101,6 +101,27 @@ pub fn generation() -> u64 {
     CONTENU.lock().generation
 }
 
+/// Ctrl+C ou Ctrl+X transmis a un client : l'instant, et ce que contenait
+/// alors le presse-papiers.
+#[derive(Clone, Copy)]
+pub struct DemandeCopie {
+    pub ms: u64,
+    pub generation: u64,
+}
+
+const DELAI_COPIE_MS: u64 = 5_000;
+
+/// Un client sans foyer peut-il encore livrer cette copie ?
+///
+/// Java met plus d'une seconde a fournir un texte copie : l'utilisateur a
+/// deja change de fenetre, et la copie etait perdue. Elle est admise si elle
+/// repond a SON geste, vite, et si rien d'autre n'a ete copie depuis ;
+/// l'appelant consomme la demande, donc une seule fois.
+pub fn livraison_tardive(demande: Option<DemandeCopie>, maintenant_ms: u64, generation: u64) -> bool {
+    demande.is_some_and(|d| d.generation == generation
+        && maintenant_ms.saturating_sub(d.ms) <= DELAI_COPIE_MS)
+}
+
 /// Remet le presse-papiers a vide. Reservee aux tests.
 #[cfg(test)]
 pub fn reinitialise() {

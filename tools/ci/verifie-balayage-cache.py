@@ -58,7 +58,10 @@ def controle(racine: Path) -> list:
     if c is None:
         return ["retire_un_candidat introuvable dans " + CACHE]
 
-    garde = re.search(r"if\s+RECUPERABLES\.load\([^)]*\)\s*==\s*0\s*\{", c)
+    # BOUCHAUD_CACHE_PAGES_FRAGMENTE_V1 : le compte global, ou celui du
+    # fragment balaye (`CACHE[f].recuperables`) -- tenu aux memes endroits.
+    garde = re.search(
+        r"if\s+(?:RECUPERABLES|CACHE\[\s*\w+\s*\]\.recuperables)\.load\([^)]*\)\s*==\s*0\s*\{", c)
     if not garde:
         erreurs.append(
             "retire_un_candidat ne sort plus quand RECUPERABLES vaut zero : "
@@ -93,14 +96,19 @@ def controle(racine: Path) -> list:
 def test_negatif() -> list:
     """Le controle doit REFUSER chacune des trois regressions connues."""
     txt = (RACINE / CACHE).read_text()
-    mutations = [
-        ("garde retiree", lambda t: t.replace(
-            "    if RECUPERABLES.load(Ordering::Relaxed) == 0 {\n"
+    garde = re.search(r"if (?:RECUPERABLES|CACHE\[\w+\]\.recuperables)\.load\(Ordering::Relaxed\) == 0 \{", txt)
+    if not garde:
+        return ["test negatif impossible : garde RECUPERABLES == 0 introuvable a l'identique"]
+    ligne = garde.group(0)
+    bloc = ("    " + ligne + "\n"
             "        BALAYAGE_EVITES.fetch_add(1, Ordering::Relaxed);\n"
-            "        return None;\n    }\n", "", 1)),
+            "        return None;\n    }\n")
+    if bloc not in txt:
+        return ["test negatif impossible : bloc de garde introuvable a l'identique"]
+    mutations = [
+        ("garde retiree", lambda t: t.replace(bloc, "", 1)),
         ("garde neutralisee", lambda t: t.replace(
-            "if RECUPERABLES.load(Ordering::Relaxed) == 0 {",
-            "if false && RECUPERABLES.load(Ordering::Relaxed) == 0 {", 1)),
+            ligne, ligne.replace("if ", "if false && ", 1), 1)),
         ("temoins retires", lambda t: t.replace(
             "pub fn balayage_temoins", "fn _balayage_temoins_retire", 1)),
     ]

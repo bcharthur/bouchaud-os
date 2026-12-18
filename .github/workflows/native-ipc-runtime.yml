@@ -106,6 +106,15 @@ jobs:
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/journal-bureau
 
+      # Gestionnaire de taches et Moniteur systeme : deux applications ring 3
+      # qui lisent /proc ; selection clavier d'un processus, arret force
+      # confirme (SIGKILL depuis le ring 3), captures PNG.
+      - name: Bureau noyau -- Gestionnaire de taches et Moniteur systeme ring 3 (TCG)
+        run: |
+          python3 tools/ci/banc_taches_bureau.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/taches-bureau
+
       # BOUCHAUD_NATIVE_SERVICES_V1 : service ring 3 supervise (spawn natif,
       # crash injecte, hang, budget, arret, fuite de handles) et refus des
       # cycles d'objets natifs. SMP1 et SMP4 sur le MEME noyau.
@@ -114,6 +123,12 @@ jobs:
           B=target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin
           OUT=target/native-services-ci bash tools/ci/run_native_services.sh "$B" 4
           OUT=target/native-services-ci bash tools/ci/run_native_services.sh "$B" 1
+
+      # BOUCHAUD_PAQUETS_V1 : un paquet signe est installe par /bin/bo-pkg,
+      # lance depuis /persist, retrouve apres redemarrage, puis desinstalle.
+      - name: Bibliotheque d'applications (installation, redemarrage, desinstallation)
+        run: |
+          bash tools/ci/run_paquets.sh target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin
 
       # BOUCHAUD_PERSIST_COUPURE_V1 : coupures SIGKILL pendant ecrire/fsync/
       # rename/fsync(rep) ; ancienne OU nouvelle version, jamais un melange,
@@ -140,6 +155,8 @@ jobs:
             target/calculatrice-bureau-noyau/*.png
             target/notes-bureau/serie.log
             target/notes-bureau/*.png
+            target/taches-bureau/serie.log
+            target/taches-bureau/*.png
             target/journal-bureau/serie.log
           if-no-files-found: error
           retention-days: 14

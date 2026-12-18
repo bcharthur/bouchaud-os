@@ -932,8 +932,9 @@ orphelins_recoltes={} oom_victimes={} oom_abandons={} oom_attentes={} quarantain
         let (zero_projetees, zero_materialisees) = crate::kernel::vmm::page_zero_stats();
         crate::serial_println!(
             "[MEM-COW] frames_partagees={} partages={} redevenues_exclusives={} copies={} promotions={} \
-echecs_allocation={} zero_projetees={} zero_materialisees={}",
+echecs_allocation={} zero_projetees={} zero_materialisees={} invalidations_migrees={} invalidations_migrees_exposees={}",
             partagees, partages, exclusives, copies, promotions, echecs, zero_projetees, zero_materialisees,
+            crate::kernel::vmm::invalidations_migrees().0, crate::kernel::vmm::invalidations_migrees().1,
         );
     }
     let (fenetre_preempt, fenetre_verrou) = crate::kernel::scheduler::preempt::fenetres_migrees();

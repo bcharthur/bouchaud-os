@@ -1497,10 +1497,9 @@ fn tronque_a_largeur(s: &str, largeur: usize, px: f32) -> &str {
 // rangee ; une application lancee depuis le dock rebondit
 // (`effets::levee_rebond`).
 
-/// La cellule Applications : une tuile d'accent et une grille de quatre
-/// carres, tracees au cote `ic.w` (elle grandit avec les autres icones).
+/// Pictogramme du lanceur dans sa cellule.
 fn tuile_applications(ic: crate::gui::atelier::dock::Boite, _ouvert: bool) {
-    crate::gui::icones::dessine(crate::gui::icones::LANCEUR, ic.x.max(0) as usize,
+    crate::gui::icones::dessine_dock(crate::gui::icones::LANCEUR, ic.x.max(0) as usize,
         ic.y.max(0) as usize, ic.w as usize);
 }
 
@@ -1676,7 +1675,7 @@ pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
             }
             Cible::Epingle(k) => {
                 if let Some(icone) = crate::gui::icones::pour_kind(window::EPINGLES[k].1) {
-                    crate::gui::icones::dessine(icone, ic.x.max(0) as usize, ic.y.max(0) as usize,
+                    crate::gui::icones::dessine_dock(icone, ic.x.max(0) as usize, ic.y.max(0) as usize,
                         ic.w as usize);
                 }
                 let mut n = 0;
@@ -1690,8 +1689,18 @@ pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
             Cible::Fenetre(i) => {
                 let Some(wi) = fenetre_autre(wins, i) else { continue };
                 let w = &wins[wi];
-                match crate::gui::icones::pour_app(&w.app) {
-                    Some(icone) => crate::gui::icones::dessine(icone, ic.x.max(0) as usize,
+                let icone = match &w.app {
+                    App::Application { client } if client.image == crate::gui::window_manager::CHEMIN_LOGICIELS =>
+                        Some(crate::gui::icones::DOCK_LOGICIELS),
+                    App::Application { client } if client.image == crate::gui::client::CHEMIN_NAVIGATEUR =>
+                        Some(0),
+                    #[cfg(volume_rr)]
+                    App::Application { client } if client.image == "/bin/xbridge" && w.title == "RustRover" =>
+                        Some(crate::gui::icones::DOCK_RUSTROVER),
+                    _ => crate::gui::icones::pour_app(&w.app),
+                };
+                match icone {
+                    Some(icone) => crate::gui::icones::dessine_dock(icone, ic.x.max(0) as usize,
                         ic.y.max(0) as usize, ic.w as usize),
                     None => tuile_initiale(ic, &w.title),
                 }
@@ -1724,20 +1733,40 @@ fn draw_lanceur(mx: i32, my: i32) {
     use crate::gui::atelier::{lanceur, matiere};
     let zone = window::zone_lanceur();
     crate::gui::atelier::fond::dessine_floute(zone.y as usize, fb::height());
-    let n = window::applications();
+    let integrees = window::applications();
+    let installees = crate::gui::bibliotheque::liste();
+    let n = integrees + installees.len();
     let survol = window::ligne_menu_survolee(mx, my);
     let cote = lanceur::icone(zone);
-    for (i, (nom, kind)) in MENU.iter().take(n).enumerate() {
+    for i in 0..n {
         let c = lanceur::cellule(zone, n, i);
         if survol == Some(i) {
             matiere::pave(crate::gui::windowing::Rect::new(c.x + 6, c.y, (c.w - 12) as u32,
                 (c.h - 6) as u32), 22, 0xffffff, 0x2a);
         }
         let x = c.x + (c.w - cote) / 2;
-        if let Some(icone) = crate::gui::icones::pour_kind(*kind) {
-            crate::gui::icones::dessine(icone, x.max(0) as usize, (c.y + 8).max(0) as usize,
-                cote as usize);
-        }
+        let nom: &str = if i < integrees {
+            let (nom, kind) = &MENU[i];
+            if let Some(icone) = crate::gui::icones::pour_kind(*kind) {
+                crate::gui::icones::dessine(icone, x.max(0) as usize, (c.y + 8).max(0) as usize,
+                    cote as usize);
+            }
+            nom
+        } else {
+            // L'icone officielle du paquet. Sans elle, la case d'une application
+            // tierce reste sans image : jamais d'icone inventee. La Bibliotheque,
+            // application du systeme, prend en attendant celle de Logiciels.
+            let app = &installees[i - integrees];
+            let (px, py) = (x.max(0) as usize, (c.y + 8).max(0) as usize);
+            if let Some(png) = &app.icone {
+                crate::gui::icones::dessine_externe(png, px, py, cote as usize);
+            } else if app.exec == crate::gui::bibliotheque::CHEMIN_BIBLIOTHEQUE {
+                if let Some(icone) = crate::gui::icones::pour_kind(window::KIND_LOGICIELS) {
+                    crate::gui::icones::dessine(icone, px, py, cote as usize);
+                }
+            }
+            &app.nom
+        };
         let w = fb::text_width(nom, 14.0, false) as i32;
         fb::draw_text_prop((c.x + (c.w - w) / 2).max(0) as usize, (c.y + cote + 20) as usize,
             nom, 0xffffff, 14.0, false);

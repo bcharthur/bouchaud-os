@@ -32,6 +32,8 @@
 
 /// Bit de `Hello` (troisieme mot) : le client sait travailler a deux tampons.
 pub const CAPACITE_DEUX_TAMPONS: u32 = 1;
+/// Bit de `Hello` : le client ouvre un onglet sur `OuvreOnglet`.
+pub const CAPACITE_ONGLETS: u32 = 2;
 
 /// Nombre maximal de tampons d'une surface.
 pub const TAMPONS_MAX: usize = 2;

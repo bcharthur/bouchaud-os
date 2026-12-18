@@ -1193,3 +1193,49 @@ fn le_menu_des_fichiers_propose_creer_dans_le_vide_et_supprimer_sur_un_element()
         assert!(!a.contains(&Action::NouveauDossier));
     }
 }
+
+#[test]
+fn le_menu_des_fichiers_propose_presse_papiers_renommage_et_corbeille() {
+    use fichiers::{actions, actions_dans, Action};
+    for (dossier, texte) in [(true, false), (false, true), (false, false)] {
+        let a = actions(true, dossier, texte);
+        for voulue in [Action::Copier, Action::Couper, Action::Renommer, Action::Corbeille] {
+            assert!(a.contains(&voulue), "{voulue:?} manque : {a:?}");
+        }
+        assert!(!a.contains(&Action::Coller), "Coller se fait dans le vide : {a:?}");
+    }
+    assert!(actions(false, false, false).contains(&Action::Coller));
+    // Dans la corbeille : restaurer et vider, jamais renommer ni couper.
+    let sur_element = actions_dans(true, false, false, true);
+    assert!(sur_element.contains(&Action::Restaurer) && !sur_element.contains(&Action::Renommer));
+    assert!(!sur_element.contains(&Action::Corbeille), "pas de corbeille de la corbeille");
+    let vide = actions_dans(false, false, false, true);
+    assert!(vide.contains(&Action::ViderCorbeille) && !vide.contains(&Action::NouveauFichier));
+}
+
+#[test]
+fn une_copie_prend_un_nom_libre_sans_ecraser() {
+    use fichiers::nom_copie;
+    assert_eq!(nom_copie("a.txt", &["b"]), "a.txt", "pas de conflit : meme nom");
+    assert_eq!(nom_copie("a.txt", &["a.txt"]), "a.txt (copie)");
+    assert_eq!(nom_copie("a.txt", &["a.txt", "a.txt (copie)"]), "a.txt (copie 2)");
+    assert_eq!(nom_copie("a.txt", &["a.txt", "a.txt (copie)", "a.txt (copie 2)"]), "a.txt (copie 3)");
+}
+
+#[test]
+fn la_corbeille_retient_l_origine_de_chaque_element() {
+    use fichiers::{dossier_et_nom, origine_de, origines_note, origines_oublie};
+    let t = origines_note("", "rapport.txt", "/persist/home/arthur/Documents/rapport.txt");
+    let t = origines_note(&t, "photo.png", "/persist/home/arthur/Images/photo.png");
+    assert_eq!(origine_de(&t, "rapport.txt"), Some("/persist/home/arthur/Documents/rapport.txt"));
+    assert_eq!(origine_de(&t, "inconnu"), None);
+    // Une seconde suppression du meme nom remplace, ne duplique pas.
+    let t = origines_note(&t, "rapport.txt", "/tmp/rapport.txt");
+    assert_eq!(t.lines().filter(|l| l.starts_with("rapport.txt\t")).count(), 1);
+    assert_eq!(origine_de(&t, "rapport.txt"), Some("/tmp/rapport.txt"));
+    let t = origines_oublie(&t, "rapport.txt");
+    assert_eq!(origine_de(&t, "rapport.txt"), None);
+    assert_eq!(origine_de(&t, "photo.png"), Some("/persist/home/arthur/Images/photo.png"));
+    assert_eq!(dossier_et_nom("/a/b/c.txt"), ("/a/b", "c.txt"));
+    assert_eq!(dossier_et_nom("/c.txt"), ("/", "c.txt"));
+}

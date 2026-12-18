@@ -14,13 +14,24 @@
 //!
 //! `record` s'execute a chaque installation de tache sur un coeur, sur le
 //! chemin de commutation, interruptions potentiellement masquees. Il n'y a ni
-//! allocation ni verrou possibles. Un histogramme a classes fixes -- une classe
-//! par puissance de deux de nanosecondes -- se met a jour avec un
-//! `leading_zeros` et un `fetch_add`, et se lit a froid.
+//! allocation ni verrou possibles. Un histogramme a cases fixes -- `SOUS`
+//! cases par puissance de deux de nanosecondes -- se met a jour avec un
+//! `leading_zeros`, un decalage et un `fetch_add`, et se lit a froid.
 //!
-//! La resolution d'une classe est un facteur deux ; un centile lu ici est donc
-//! une BORNE SUPERIEURE de la vraie valeur, jamais une sous-estimation. C'est
-//! le bon sens de l'erreur pour un budget.
+//! # Resolution : pourquoi pas une case par puissance de deux
+//!
+//! Avec une case par octave, la resolution etait un facteur DEUX : tout p99
+//! reel entre 134,2 et 268,4 ms etait rapporte 268,4 ms. Un budget p99 de
+//! 250 ms n'etait alors representable que par « au plus 134,2 » ou « au moins
+//! 268,4 » -- jamais par une valeur voisine de 250 --, et chaque campagne dont
+//! le p99 reel valait, disons, 170 ms sortait « REGRESSION STRUCTURELLE
+//! p99=268.4 > 250 » : un defaut de l'INSTRUMENT, pas du noyau.
+//!
+//! Chaque octave est desormais coupee en `SOUS` = 8 cases : la surestimation
+//! d'un centile est au plus de 12,5 %. Un centile lu ici reste une BORNE
+//! SUPERIEURE de la vraie valeur, jamais une sous-estimation -- le bon sens de
+//! l'erreur pour un budget --, mais une borne serree. Les budgets ne changent
+//! pas.
 //!
 //! # Separees par classe
 //!
@@ -31,9 +42,15 @@
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
-/// Une classe par puissance de deux de nanosecondes. `CLASSES - 1` couvre
-/// jusqu'a 2^47 ns, soit environ 39 heures : rien ne deborde.
-pub const CLASSES: usize = 48;
+/// Cases par puissance de deux (2^`SOUS_BITS`). Un centile surestime au plus
+/// de `1 / SOUS`, soit 12,5 %.
+pub const SOUS_BITS: u32 = 3;
+pub const SOUS: usize = 1 << SOUS_BITS;
+
+/// Nombre de cases. Les octaves 2^3 .. 2^47 ns -- soit environ 39 heures --
+/// ont `SOUS` cases chacune ; les valeurs plus petites que `SOUS` ns ont une
+/// case exacte. Rien ne deborde : la derniere case absorbe le reste.
+pub const CLASSES: usize = SOUS * (47 - SOUS_BITS as usize + 1 + 1);
 
 /// Les deux classes d'ordonnancement observees separement.
 pub const INTERACTIVE: usize = 0;
@@ -78,26 +95,37 @@ pub struct Centiles {
     pub max_ns: u64,
 }
 
-/// La classe d'histogramme d'une duree : sa puissance de deux.
+/// La case d'histogramme d'une duree : son octave et ses `SOUS_BITS` bits
+/// suivants.
 ///
-/// `0 ns` tombe dans la classe 0, dont la borne superieure est 1 ns. Une
+/// `0 ns` tombe dans la case 0, dont la borne superieure est 1 ns. Une
 /// latence nulle est donc rapportee comme « au plus 1 ns », ce qui est vrai.
 #[inline]
 pub const fn classe(ns: u64) -> usize {
-    let bits = 64 - ns.leading_zeros() as usize;
-    if bits >= CLASSES { CLASSES - 1 } else { bits }
+    if ns < SOUS as u64 {
+        return ns as usize;
+    }
+    let octave = 63 - ns.leading_zeros(); // >= SOUS_BITS
+    let sous = ((ns >> (octave - SOUS_BITS)) as usize) & (SOUS - 1);
+    let indice = SOUS * (octave - SOUS_BITS + 1) as usize + sous;
+    if indice >= CLASSES { CLASSES - 1 } else { indice }
 }
 
-/// La borne SUPERIEURE d'une classe, en nanosecondes.
+/// La borne SUPERIEURE d'une case, en nanosecondes : toute duree rangee dans
+/// la case lui est inferieure ou egale.
 #[inline]
 pub const fn borne_superieure(classe: usize) -> u64 {
     if classe == 0 {
-        1
-    } else if classe >= 63 {
-        u64::MAX
-    } else {
-        1u64 << classe
+        return 1;
     }
+    if classe < SOUS {
+        return classe as u64;
+    }
+    let groupe = classe / SOUS; // >= 1
+    let sous = (classe % SOUS) as u64;
+    let decalage = (groupe - 1) as u32;
+    // Plafond de la case : la case contient [(SOUS + sous) << d, (SOUS + sous + 1) << d).
+    ((SOUS as u64) + sous + 1) << decalage
 }
 
 // QUI A ATTENDU, ET PAS SEULEMENT COMBIEN.

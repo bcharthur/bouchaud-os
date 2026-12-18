@@ -53,6 +53,15 @@ NOYAU = re.compile(r"^(\[[A-Za-z][^\]]*\]|[A-Z][A-Z0-9]*_[A-Z0-9_]+(\s|=|:|$))")
 STATUTS = ("PASS", "FAIL", "TIMEOUT", "KERNEL_PANIC", "DEADLOCK_SUSPECTED", "NOT_RUN")
 
 
+def _ramfs_max_nodes() -> int:
+    """MAX_NODES lu dans src/fs/ramfs.rs : `df` doit afficher la capacite reelle."""
+    src = Path(__file__).resolve().parents[2] / "src/fs/ramfs.rs"
+    m = re.search(r"pub const MAX_NODES: usize = ([0-9_]+);", src.read_text(encoding="utf-8"))
+    if not m:
+        raise SystemExit("MAX_NODES introuvable dans src/fs/ramfs.rs")
+    return int(m.group(1).replace("_", ""))
+
+
 @dataclass
 class Etape:
     id: str
@@ -157,7 +166,7 @@ def scenario_commandes() -> tuple[list[str], list[Etape]]:
         Etape("cat-inexistant", "cat /chemin/inexistant", attendus=[r"^cat: introuvable$"], lignes=1),
         Etape("cat-dossier", "cat /etc", attendus=[r"^cat: dossier$"], lignes=1),
         Etape("cat-hosts", "cat /etc/hosts", attendus=[r"^127\.0\.0\.1\s+localhost bouchaud$"], lignes=1),
-        Etape("df", "df", attendus=[r"^ramfs /\s+RAMFS\s+[0-9]+/4096"]),
+        Etape("df", "df", attendus=[r"^ramfs /\s+RAMFS\s+[0-9]+/" + str(_ramfs_max_nodes())]),
         Etape("ls-l-etc", "ls -l /etc", attendus=[r"hosts$", r"passwd$"]),
         Etape("stat-hosts", "stat /etc/hosts", attendus=[r"hosts"]),
         Etape("wc-hosts", "wc /etc/hosts"),

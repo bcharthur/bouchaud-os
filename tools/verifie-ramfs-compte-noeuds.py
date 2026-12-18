@@ -14,8 +14,12 @@ l'assertion d'allocation, apres ~4 096 creations cumulees. Reproduit
 Ce garde verifie :
   1. aucune ecriture `nodes[...].used = false` hors de `libere_noeud` ;
   2. `alloc_node` incremente, `libere_noeud` et `libere_anonyme` decrementent.
+  3. hors de ramfs.rs, aucun parcours `0..MAX_NODES` (la table grandit par
+     tranches : l'indice hors table panique, Trigkey 17/12, coller dans
+     Fichiers) ni ecriture directe de `nodes[...].parent` (les listes
+     d'enfants ne suivraient pas : `change_parent`).
 
-Fail-closed ; trois tests negatifs.
+Fail-closed ; tests negatifs.
 """
 import re
 import sys
@@ -25,6 +29,9 @@ from pathlib import Path
 RACINE = Path(__file__).resolve().parent.parent
 RAMFS = "src/fs/ramfs.rs"
 ECRITURE = re.compile(r"nodes\s*\[[^\]]*\]\s*\.\s*used\s*=\s*false")
+
+PARCOURS = re.compile(r"0\s*\.\.\s*(?:\w+::)*MAX_NODES")
+PARENT = re.compile(r"nodes\s*\[[^\]]*\]\s*\.\s*parent\s*=[^=]")
 
 
 def sans_commentaires(t: str) -> str:
@@ -54,6 +61,10 @@ def verifie(racine: Path) -> list[str]:
             continue
         if ECRITURE.search(t):
             fautes.append(f"{rel} : libere un nœud RAMFS sans `libere_noeud` (le miroir de comptage fuit)")
+        if PARCOURS.search(t):
+            fautes.append(f"{rel} : parcourt 0..MAX_NODES au lieu de la table reelle (indice hors table)")
+        if PARENT.search(t):
+            fautes.append(f"{rel} : ecrit `parent` sans `change_parent` (listes d'enfants incoherentes)")
     try:
         r = sans_commentaires((racine / RAMFS).read_text(encoding="utf-8"))
     except OSError as e:
@@ -65,7 +76,8 @@ def verifie(racine: Path) -> list[str]:
     if "USED_NODES_RELAXED.fetch_add(1" not in corps(r, "alloc_node"):
         fautes.append(f"{RAMFS} : alloc_node ne compte plus le nœud alloue")
     for f in ("libere_noeud", "libere_anonyme"):
-        if "USED_NODES_RELAXED.fetch_sub(1" not in corps(r, f):
+        # Le decompte vit dans `recycle`, que les deux appellent.
+        if "self.recycle(idx);" not in corps(r, f) or "USED_NODES_RELAXED.fetch_sub(1" not in corps(r, "recycle"):
             fautes.append(f"{RAMFS} : {f} ne decompte plus le nœud rendu")
     return fautes
 
@@ -94,10 +106,12 @@ def main() -> int:
     negatifs = [
         ("src/compat/linux/file.rs", "            fs.libere_noeud(node);\n",
          "            fs.nodes[node].used = false;\n"),
-        (RAMFS, "        let old = USED_NODES_RELAXED.fetch_sub(1, Ordering::Relaxed);\n        assert!(old != 0, \"ramfs: used-node accounting underflow\");\n    }\n\n    pub fn touch_at",
-         "    }\n\n    pub fn touch_at"),
+        (RAMFS, "        let old = USED_NODES_RELAXED.fetch_sub(1, Ordering::Relaxed);\n", "        let old = 1;\n"),
+        (RAMFS, "        self.detache(idx);\n        self.recycle(idx);\n", "        self.detache(idx);\n"),
         (RAMFS, "    pub fn touche(&mut self, idx: usize) {\n",
          "    pub fn touche(&mut self, idx: usize) {\n        self.nodes[idx].used = false;\n"),
+        ("src/fs/operations.rs", "        self.change_parent(src, parent);\n", "        self.nodes[src].parent = parent;\n"),
+        ("src/gui/apps/file_explorer.rs", "    fs.enfants(dossier)\n", "    (0..ramfs::MAX_NODES)\n"),
     ]
     for n, (f, a, b) in enumerate(negatifs, 1):
         if not mutation(f, a, b):

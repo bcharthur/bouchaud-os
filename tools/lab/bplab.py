@@ -54,7 +54,9 @@ import subprocess
 import re
 import sys
 import tarfile
+import threading
 import time
+import urllib.error
 from pathlib import Path
 
 RACINE = Path(__file__).resolve().parents[2]
@@ -135,7 +137,7 @@ def secret(nom: str) -> str:
     p = CONF / nom
     if not p.is_file():
         raise Refus(f"secret_absent {p} (bplab.py init)")
-    if p.stat().st_mode & 0o077:
+    if os.name != "nt" and p.stat().st_mode & 0o077:
         raise Refus(f"secret_trop_ouvert {p} (chmod 600)")
     return p.read_text(encoding="utf-8").strip()
 
@@ -246,6 +248,22 @@ def arbre_a(commit: str) -> Path:
     return arbre
 
 
+def volumes_rustrover_requis(p: str, env) -> None:
+    """Un candidat `lab-nvme` embarque les index des volumes RustRover et Rust
+    (BO_RR_INDEX, BO_RR_RUST_INDEX, BO_RR_LOGO) : sans eux le noyau signe n'a ni
+    la carte RustRover de Logiciels ni l'atelier. Le contrat des composants ne
+    les voit pas ; un build lance sans `volumes.sh` a donc ete qualifie
+    PHYSIQUE sans RustRover (16 decembre 2026). BO_LAB_SANS_RUSTROVER=1 le
+    permet explicitement."""
+    if p != "lab-nvme" or env.get("BO_LAB_SANS_RUSTROVER") == "1":
+        return
+    manque = [v for v in ("BO_RR_INDEX", "BO_RR_RUST_INDEX", "BO_RR_LOGO")
+              if not env.get(v) or not Path(env[v]).expanduser().is_file()]
+    if manque:
+        raise Refus("contrat_produit perdu:rustrover " + " ".join(f"{v}_absent" for v in manque)
+                    + " (charger volumes.sh, ou BO_LAB_SANS_RUSTROVER=1)")
+
+
 def construit(commit: str, sequence: int, nom: str, diag: bool = False, produit: bool = True) -> Path:
     """Image A/B de profil lab pour `commit`, avec la sequence anti-retour `sequence`.
 
@@ -254,6 +272,8 @@ def construit(commit: str, sequence: int, nom: str, diag: bool = False, produit:
     if produit and os.environ.get("BO_LAB_MINIMAL") == "1":
         raise Refus("BO_LAB_MINIMAL_interdit_pour_un_deploiement_physique")
     c = config()
+    if produit:
+        volumes_rustrover_requis(profil(c), os.environ)
     arbre = arbre_a(commit)
     sortie = DONNEES / "constructions" / nom
     if sortie.exists():
@@ -1419,9 +1439,17 @@ def fait_telemetrie(_args) -> int:
 def fait_pilotage(args) -> int:
     """Voir et manipuler le Trigkey (BOUCHAUD_LAB_OBSERVATION_V1)."""
     obs = module(Path(__file__).with_name("observation.py"), "observation")
-    with client_brdp(30.0) as client:
+    relais = direct().Relais()
+    en_direct = args.cmd != "audio" and relais.present()
+    with contextlib.nullcontext(relais) if en_direct else client_brdp(30.0) as client:
         try:
-            if args.cmd == "ecran":
+            if args.cmd == "ecran" and en_direct:
+                # L'image courante du flux, une fois le bureau calme.
+                sortie = Path(args.sortie or DONNEES / "captures" / "direct.png")
+                l, h, rvb = relais.image(args.zone, args.calme)
+                obs.ecrit_png(sortie, l, h, rvb)
+                print(json.dumps({"fichier": str(sortie), "largeur": l, "hauteur": h, "direct": True}))
+            elif args.cmd == "ecran":
                 sortie = Path(args.sortie or DONNEES / "captures" / f"ecran-{dt.datetime.now():%Y%m%d-%H%M%S}.png")
                 print(json.dumps(obs.capture(client, sortie, args.echelle), ensure_ascii=False))
             elif args.cmd == "clic":
@@ -1437,6 +1465,65 @@ def fait_pilotage(args) -> int:
         except obs.UtilisateurActif as e:
             print(f"PILOTAGE_REFUSE : {e}")
             return 4
+    return 0
+
+
+def direct():
+    return module(Path(__file__).with_name("direct.py"), "direct")
+
+
+def fait_suivi(args) -> int:
+    """Regarder et agir par le direct, en texte (BOUCHAUD_LAB_LECTURE_V1)."""
+    relais = direct().Relais()
+    try:
+        if args.cmd == "agit":
+            corps = json.dumps({"gestes": args.gestes, "attend": args.attend, "delai": args.delai}).encode()
+            r = json.loads(relais.demande("/agit", corps, args.delai + 120))
+            print("\n".join(r["changements"]) or "(aucun texte n'a change)")
+            if r["attendu"] is False:
+                print(f"PAS_VU {args.attend}")
+                return 3
+            return 0
+        r = json.loads(relais.demande("/texte"))
+        print("\n".join(r["lignes"]), flush=True)
+        while args.suivre:
+            r = json.loads(relais.demande(f"/changements?depuis={r['numero']}"))
+            if r["lignes"]:
+                print("\n".join(r["lignes"]), flush=True)
+    except urllib.error.HTTPError as e:
+        print(f"DIRECT_REFUSE {e.read().decode(errors='replace')}", file=sys.stderr)
+        return 4
+    except OSError as e:
+        print(f"DIRECT_ABSENT {e} ; lancer : bplab.py direct", file=sys.stderr)
+        return 4
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+def fait_direct(args) -> int:
+    """Le bureau en direct sur http://127.0.0.1 (BOUCHAUD_LAB_VUE_DIRECTE_V1)."""
+    vue, lab = direct(), brdp()
+    obs = module(Path(__file__).with_name("observation.py"), "observation")
+
+    def connecte():
+        # L'adresse est celle d'une cible qui vient de PROUVER son identite.
+        with client_brdp() as c:
+            hote, source = c.hote, c.source_ip
+        client = lab.ClientBrdp(hote, secret("jeton-brdp"), port=vue.PORT_VUE, delai=5.0, source_ip=source)
+        client.ouvre()
+        return client
+
+    bureau = vue.Bureau()
+    lecteur = module(Path(__file__).with_name("lecture.py"), "lecture").Lecteur(bureau, obs)
+    serveur = vue.page(bureau, obs, args.port, lecteur)
+    threading.Thread(target=lecteur.suit, daemon=True).start()
+    threading.Thread(target=vue.suit, args=(connecte, bureau), daemon=True).start()
+    print(f"DIRECT http://127.0.0.1:{args.port}/", flush=True)
+    try:
+        serveur.serve_forever()
+    except KeyboardInterrupt:
+        pass
     return 0
 
 
@@ -1490,7 +1577,22 @@ def parseur() -> argparse.ArgumentParser:
     x = sp.add_parser("ecran", help="capturer le bureau du Trigkey en PNG")
     x.add_argument("sortie", nargs="?")
     x.add_argument("--echelle", type=int, default=2, choices=(1, 2, 4))
+    x.add_argument("--zone", type=lambda v: tuple(map(int, v.split(","))), help="x,y,largeur,hauteur (direct)")
+    x.add_argument("--calme", type=float, default=0.4, help="secondes sans changement avant de rendre l'image (direct)")
     x.set_defaults(f=fait_pilotage)
+    x = sp.add_parser("direct", help="le bureau en direct, pilotable, dans le navigateur de ce PC")
+    x.add_argument("--port", type=int, default=8770)
+    x.set_defaults(f=fait_direct)
+    x = sp.add_parser("voir", help="ce qui est affiche, en texte avec positions (direct)")
+    x.add_argument("--suivre", action="store_true", help="puis chaque changement, en continu")
+    x.set_defaults(f=fait_suivi)
+    x = sp.add_parser("agit", help="gestes par le direct, et ce qu'ils ont change a l'ecran",
+                      epilog="gestes : clic:X,Y ou clic:LIBELLE, double:, droit:, molette:X,Y,CRANS, "
+                             "glisse:X1,Y1,X2,Y2, touche:ctrl+s, texte:..., pause:S")
+    x.add_argument("gestes", nargs="+")
+    x.add_argument("--attend", default="", help="expression reguliere a voir apparaitre")
+    x.add_argument("--delai", type=float, default=10)
+    x.set_defaults(f=fait_suivi)
     x = sp.add_parser("clic", help="clic synthetique en pixels ecran")
     x.add_argument("x", type=int)
     x.add_argument("y", type=int)

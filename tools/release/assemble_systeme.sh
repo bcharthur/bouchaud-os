@@ -61,6 +61,8 @@ if [ -n "${BOUCHAUD_CA_BANC_DEV:-}" ]; then
   echo "SYSTEME_REFUS BOUCHAUD_CA_BANC_DEV pose : un systeme livre ne porte aucune CA de banc" >&2; exit 2
 fi
 tools/release/build_bo_ota.sh "$SORTIE/bin/bo-ota" >/dev/null
+# BOUCHAUD_PAQUETS_V1 : le gestionnaire de paquets (sans la feature `banc`).
+tools/release/build_bo_pkg.sh "$SORTIE/bin/bo-pkg" >/dev/null
 
 # --- compositeur ring 3 ---------------------------------------------------------
 (cd userland/services/composited && OUT="$TRAVAIL/composited" bash ./build.sh >/dev/null)
@@ -68,14 +70,41 @@ cp "$TRAVAIL/composited/composited-slice" "$SORTIE/bin/composited"
 
 # --- Calculatrice (application ring 3, BOUCHAUD_CALCULATRICE_RING3_V1) -----------
 # Le bureau noyau ne dessine plus de calculatrice : il lance celle-ci.
+# BOUCHAUD_PAQUETS_V1 : la Bibliotheque d'applications (client GUI ring 3).
+musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/bibliotheque-gui" \
+  userland/apps/bibliotheque/bibliotheque-gui.c
 musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/calculatrice-gui" \
   userland/apps/calculatrice/calculatrice-gui.c
 # BOUCHAUD_NOTES_RING3_V1 : Bouchaud Notes est elle aussi une application ring 3.
 musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/notes-gui" \
   userland/apps/notes/notes-gui.c
+# Logiciels non natifs : la fenetre Logiciels, le pont X11 (xbridge) et l'installeur
+# (bopkg). bopkg a besoin d'une libz.a musl : BOUCHAUD_LIBZ_A, sinon il est omis et
+# la fenetre Logiciels ne pourra pas telecharger.
+userland/apps/logiciels/build.sh "$SORTIE/bin/logiciels-gui"
+musl-gcc -O2 -static-pie -fPIE -o "$SORTIE/bin/xbridge" userland/apps/xbridge/xbridge.c
+if [ -n "${BOUCHAUD_LIBZ_A:-}" ] && [ -f "$BOUCHAUD_LIBZ_A" ]; then
+  userland/apps/bopkg/build.sh "$SORTIE/bin/bopkg" "$BOUCHAUD_LIBZ_A"
+else
+  echo "SYSTEME_AVERTISSEMENT BOUCHAUD_LIBZ_A absent : bopkg omis" >&2
+fi
+# Chargeur dynamique musl : les logiciels installes par bopkg (paquets Alpine) sont
+# lies dynamiquement et demandent /lib/ld-musl-x86_64.so.1.
+LDMUSL=$(readlink -f /lib/ld-musl-x86_64.so.1 2>/dev/null || true)
+if [ -n "$LDMUSL" ] && [ -f "$LDMUSL" ]; then
+  mkdir -p "$SORTIE/lib"; cp "$LDMUSL" "$SORTIE/lib/ld-musl-x86_64.so.1"
+else
+  echo "SYSTEME_AVERTISSEMENT ld-musl absent de l'hote : les logiciels installes ne demarreront pas" >&2
+fi
 # BOUCHAUD_JOURNAL_RING3_V1 : le Journal aussi (trace lue dans /proc/bouchaud).
 musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/journal-gui" \
   userland/apps/journal/journal-gui.c
+# Moniteur systeme et Gestionnaire de taches : deux applications ring 3 distinctes,
+# qui lisent /proc (userland/libs/mesures).
+for app in moniteur/moniteur-gui taches/taches-gui; do
+  musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -I userland/libs/mesures \
+    -o "$SORTIE/bin/$(basename "$app")" "userland/apps/$app.c"
+done
 
 # BOUCHAUD_VISUELS_WIDGETS_V2 : les widgets du bureau, le code C++ de BouchaudVisuels tel quel.
 userland/apps/visuels/construit.sh "$SORTIE/bin/visuels-widgets"
@@ -161,6 +190,10 @@ chmod 755 "$SORTIE/bin/"* "$SORTIE/doom"
 # --- identite et OTA -----------------------------------------------------------------
 printf 'version=%s\ncommit=%s\nsequence=%s\ncanal=%s\nmateriel=x86_64-uefi\n' \
   "$VERSION" "$COMMIT" "$SEQUENCE" "$CANAL" > "$SORTIE/etc/bouchaud/version"
+# BOUCHAUD_PAQUETS_V1 : cles de confiance de la bibliotheque (une cle publique
+# Ed25519 par ligne, 64 hex). Aucune cle livree par defaut : tant qu'un depot
+# n'est pas provisionne, tout paquet est refuse.
+printf '# cles publiques de depot (Ed25519, 64 hex par ligne)\n' > "$SORTIE/etc/bouchaud/paquets.cles"
 cat > "$SORTIE/etc/bouchaud/ota.conf" <<EOF
 # BOUCHAUD_OTA_V1 -- agent de mise a jour (/bin/bo-ota, anneau 3 ; le noyau
 # garde l'autorite et le redemarrage : src/kernel/update/ota.rs).

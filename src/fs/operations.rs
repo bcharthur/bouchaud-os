@@ -1,0 +1,196 @@
+//! Deplacer et copier un noeud du RAMFS (BOUCHAUD_FICHIERS_OPERATIONS_V1).
+//!
+//! Les operations de l'application Fichiers : couper-coller, copier-coller,
+//! corbeille. Elles s'appliquent sous UNE prise du RAMFS (l'appelant tient le
+//! verrou) et rendent une raison lisible plutot qu'un errno.
+//!
+//! * `deplace` rattache le noeud a un autre parent, sous un autre nom. Un
+//!   dossier ne peut pas entrer dans lui-meme ni dans un de ses descendants,
+//!   la destination ne doit pas deja porter ce nom (rien n'est ecrase), et
+//!   les deux dossiers doivent etre inscriptibles.
+//! * `copie` duplique un fichier, ou un dossier et tout ce qu'il contient.
+//!   Elle verifie d'avance qu'il reste assez de noeuds pour tout l'arbre : une
+//!   copie ne s'arrete jamais a moitie.
+//!
+//! Un noeud adosse au disque ou a la memoire (image systeme, lecture seule)
+//! ne se deplace ni ne se copie ici : sa lecture passe par la couche `backing`,
+//! qui reprend le verrou du RAMFS -- la lire sous ce verrou se bloquerait.
+//!
+//! L'ecriture differee est avertie par `touche` des qu'un dossier sous
+//! `/persist` change : la corbeille et les documents restent durables.
+
+use super::backing;
+use super::ramfs::{FileSystem, Node, NodeKind, MAX_NODES, PERM_W};
+use alloc::vec::Vec;
+
+/// Profondeur maximale d'un arbre copie.
+const PROFONDEUR_MAX: usize = 32;
+
+impl FileSystem {
+    /// `idx` est-il `ancetre` ou l'un de ses descendants ? Borne : un cycle
+    /// dans les parents ne fait pas boucler le noyau.
+    pub fn est_sous(&self, mut idx: usize, ancetre: usize) -> bool {
+        for _ in 0..=PROFONDEUR_MAX * 2 {
+            if idx == ancetre {
+                return true;
+            }
+            if idx == 0 || idx >= self.nodes.len() {
+                return false;
+            }
+            idx = self.nodes[idx].parent;
+        }
+        false
+    }
+
+    fn noeud_valide(&self, idx: usize) -> bool {
+        idx != 0 && self.nodes.get(idx).is_some_and(|n| n.used)
+    }
+
+    fn dossier_valide(&self, idx: usize) -> bool {
+        self.nodes.get(idx).is_some_and(|n| n.used && n.kind == NodeKind::Dir)
+    }
+
+    /// Deplace `src` sous `parent`, avec le nom `nom`.
+    pub fn deplace(&mut self, src: usize, parent: usize, nom: &str) -> Result<(), &'static str> {
+        if !self.noeud_valide(src) {
+            return Err("element introuvable");
+        }
+        if !self.dossier_valide(parent) {
+            return Err("destination introuvable");
+        }
+        if backing::kind(src) != backing::BackingKind::Inline {
+            return Err("element en lecture seule (image syst\u{e8}me)");
+        }
+        if self.est_sous(parent, src) {
+            return Err("un dossier ne peut pas entrer dans lui-m\u{ea}me");
+        }
+        let ancien_parent = self.nodes[src].parent;
+        if !self.can(ancien_parent, PERM_W) || !self.can(parent, PERM_W) {
+            return Err("permission refus\u{e9}e");
+        }
+        if !Node::nom_acceptable(nom) {
+            return Err("nom invalide");
+        }
+        match self.find_child(parent, nom) {
+            Some(existant) if existant == src => return Ok(()),
+            Some(_) => return Err("un \u{e9}l\u{e9}ment de ce nom existe d\u{e9}j\u{e0}"),
+            None => {}
+        }
+        // Les listes d'enfants suivent : jamais d'ecriture directe de `parent`.
+        if !self.nodes[src].set_name(nom) {
+            return Err("nom invalide");
+        }
+        self.change_parent(src, parent);
+        self.touche(ancien_parent);
+        self.touche(parent);
+        Ok(())
+    }
+
+    /// Les noeuds de l'arbre de `src`, racine comprise, parents avant enfants.
+    fn arbre(&self, src: usize) -> Result<Vec<usize>, &'static str> {
+        let mut vus = alloc::vec![src];
+        let mut i = 0;
+        while i < vus.len() {
+            let courant = vus[i];
+            i += 1;
+            if self.nodes[courant].kind == NodeKind::Dir {
+                vus.extend(self.enfants(courant));
+            }
+            if vus.len() > MAX_NODES / 2 {
+                return Err("arbre trop grand");
+            }
+        }
+        Ok(vus)
+    }
+
+    /// Supprime `src` et tout ce qu'il contient. Rend le nombre de noeuds
+    /// liberes. Refuse sans rien liberer si le dossier parent n'est pas
+    /// inscriptible ou si l'arbre contient un noeud en lecture seule.
+    pub fn supprime_arbre(&mut self, src: usize) -> Result<usize, &'static str> {
+        if !self.noeud_valide(src) {
+            return Err("element introuvable");
+        }
+        let parent = self.nodes[src].parent;
+        if !self.can(parent, PERM_W) {
+            return Err("permission refus\u{e9}e");
+        }
+        let arbre = self.arbre(src)?;
+        if arbre.iter().any(|&n| backing::kind(n) != backing::BackingKind::Inline) {
+            return Err("contient un \u{e9}l\u{e9}ment en lecture seule (image syst\u{e8}me)");
+        }
+        // Les enfants avant leurs parents : l'arbre est parcouru parents d'abord.
+        for &n in arbre.iter().rev() {
+            self.libere_noeud(n);
+        }
+        self.touche(parent);
+        Ok(arbre.len())
+    }
+
+    /// Copie `src` (et tout ce qu'il contient) sous `parent`, nomme `nom`.
+    /// Rend le noeud de la copie.
+    pub fn copie(&mut self, src: usize, parent: usize, nom: &str) -> Result<usize, &'static str> {
+        if !self.noeud_valide(src) {
+            return Err("element introuvable");
+        }
+        if !self.dossier_valide(parent) {
+            return Err("destination introuvable");
+        }
+        if self.est_sous(parent, src) {
+            return Err("un dossier ne peut pas se copier dans lui-m\u{ea}me");
+        }
+        if !self.can(parent, PERM_W) {
+            return Err("permission refus\u{e9}e");
+        }
+        if !Node::nom_acceptable(nom) {
+            return Err("nom invalide");
+        }
+        if self.find_child(parent, nom).is_some() {
+            return Err("un \u{e9}l\u{e9}ment de ce nom existe d\u{e9}j\u{e0}");
+        }
+        let arbre = self.arbre(src)?;
+        if arbre.iter().any(|&n| backing::kind(n) != backing::BackingKind::Inline) {
+            return Err("contient un \u{e9}l\u{e9}ment en lecture seule (image syst\u{e8}me)");
+        }
+        if arbre.len() > self.free_nodes() {
+            return Err("pas assez d'espace dans le syst\u{e8}me de fichiers");
+        }
+        // Table : noeud d'origine -> noeud de la copie, parents d'abord.
+        let mut copies: Vec<(usize, usize)> = Vec::with_capacity(arbre.len());
+        for &n in &arbre {
+            let (cible_parent, cible_nom) = if n == src {
+                (parent, alloc::string::String::from(nom))
+            } else {
+                let p = copies.iter().find(|(o, _)| *o == self.nodes[n].parent).map(|(_, c)| *c);
+                match p {
+                    Some(p) => (p, alloc::string::String::from(self.nodes[n].name_str())),
+                    None => return Err("arbre incoh\u{e9}rent"),
+                }
+            };
+            let modele = self.nodes[n].clone();
+            let idx = if modele.kind == NodeKind::Dir {
+                self.mkdir_at(cible_parent, &cible_nom)
+            } else {
+                self.touch_at(cible_parent, &cible_nom)
+            };
+            let idx = match idx {
+                Ok(i) => i,
+                Err(raison) => {
+                    // Defait ce qui vient d'etre cree : pas de copie a moitie.
+                    for &(_, c) in copies.iter().rev() {
+                        self.libere_noeud(c);
+                    }
+                    return Err(raison);
+                }
+            };
+            self.nodes[idx].mode = modele.mode;
+            self.nodes[idx].uid = modele.uid;
+            self.nodes[idx].gid = modele.gid;
+            if modele.kind == NodeKind::File {
+                self.nodes[idx].content = modele.content;
+                self.touche(idx);
+            }
+            copies.push((n, idx));
+        }
+        Ok(copies[0].1)
+    }
+}

@@ -15,6 +15,8 @@ pub mod insights;
 pub mod system_info;
 pub mod services;
 pub mod terminal;
+#[cfg(volume_rr)]
+pub(crate) mod terminal_exec;
 
 use crate::gui::event::Key;
 use crate::gui::window::{App, Win, TITLE_H};
@@ -67,7 +69,9 @@ pub(crate) fn key_to_app(w: &mut Win, k: Key, _home: usize) -> bool {
     let (files_l, files_h) = zone_files(w.w, w.h);
 
     let close = match &mut w.app {
-        App::Terminal { sb, input, cwd } => match k {
+        #[cfg(volume_rr)]
+        App::Terminal { commande: Some(_), .. } => false,
+        App::Terminal { sb, input, cwd, #[cfg(volume_rr)] commande } => match k {
             Key::Enter => {
                 let prompt = format!("{}:{}$ ", users::session().username(),
                     ramfs::path_string(&ramfs::fs(), *cwd));
@@ -82,6 +86,23 @@ pub(crate) fn key_to_app(w: &mut Win, k: Key, _home: usize) -> bool {
                 if cmd == "clear" {
                     journal_gui_special(&cmd, *cwd, 0, Some("ecran efface"));
                     sb.clear();
+                    return false;
+                }
+                #[cfg(volume_rr)]
+                if first_word(&cmd) == "exec" && users::session().uid() == 0 {
+                    // Les arguments de Git peuvent contenir des identifiants.
+                    let chemin = ramfs::path_string(&ramfs::fs(), *cwd);
+                    crate::kernel::blackbox::terminal_commande("gui", &chemin, "exec");
+                    match terminal_exec::Commande::lance(&cmd, *cwd) {
+                        Ok(c) => {
+                            *commande = Some(c);
+                        }
+                        Err(e) => {
+                            crate::kernel::blackbox::terminal_resultat("gui", 126);
+                            sb.push(e);
+                        }
+                    }
+                    sb.drain(..sb.len().saturating_sub(300));
                     return false;
                 }
                 if is_blocked(&cmd) {
@@ -233,7 +254,13 @@ pub(crate) fn draw_app(w: &Win) {
         return;
     }
     match &w.app {
-        App::Terminal { sb, input, cwd }    => terminal::draw(sb, input, *cwd, bx, by, bw, bh),
+        App::Terminal { sb, input, cwd, #[cfg(volume_rr)] commande } => {
+            #[cfg(volume_rr)]
+            let occupe = commande.is_some();
+            #[cfg(not(volume_rr))]
+            let occupe = false;
+            terminal::draw(sb, input, *cwd, occupe, bx, by, bw, bh);
+        }
         App::Files { cur, scroll, selected, history, ui } =>
             file_explorer::draw(*cur, *scroll, *selected, history, ui, bx, by, bw, bh),
         App::Services                       => services::draw(bx, by, bw, bh),

@@ -517,7 +517,7 @@ fn dir_entries(node: usize) -> Vec<(String, u64, u8)> {
     let mut out: Vec<(String, u64, u8)> = Vec::new();
     out.push((".".to_string(), node as u64, ftype::DIRECTORY));
     out.push(("..".to_string(), fs.nodes[node].parent as u64, ftype::DIRECTORY));
-    for i in 0..ramfs::MAX_NODES {
+    for i in fs.enfants(node) {
         if fs.nodes[i].used && i != node && fs.nodes[i].parent == node {
             let ft = match fs.nodes[i].kind {
                 NodeKind::Dir => ftype::DIRECTORY,
@@ -1065,6 +1065,9 @@ fn build_linker(engine: &Engine) -> Linker<HostState> {
             if !fs.can(fs.nodes[node].parent, PERM_W) || !fs.can(new_parent, PERM_W) {
                 return errno::ACCES;
             }
+            if !fs.parent_possible(node, new_parent) {
+                return errno::INVAL;
+            }
             if let Some(dst) = fs.find_child(new_parent, new_name) {
                 if dst == node {
                     return errno::SUCCESS;
@@ -1075,10 +1078,10 @@ fn build_linker(engine: &Engine) -> Linker<HostState> {
                 // Ecrase le fichier destination, comme rename(2).
                 fs.libere_noeud(dst);
             }
-            fs.nodes[node].parent = new_parent;
             if !fs.nodes[node].set_name(new_name) {
                 return errno::NAMETOOLONG;
             }
+            fs.change_parent(node, new_parent);
             errno::SUCCESS
         },
     )

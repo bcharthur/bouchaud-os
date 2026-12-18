@@ -381,6 +381,37 @@ class ComposantsDuDernierSain(unittest.TestCase):
 
 
 
+class VolumesRustRover(unittest.TestCase):
+    """Un candidat lab-nvme sans les index des volumes n'est pas construit."""
+
+    def env(self, d, **plus):
+        e = {}
+        for v in ("BO_RR_INDEX", "BO_RR_RUST_INDEX", "BO_RR_LOGO"):
+            f = Path(d) / v
+            f.write_text("x")
+            e[v] = str(f)
+        e.update(plus)
+        return e
+
+    def test_complet_accepte(self):
+        with tempfile.TemporaryDirectory() as d:
+            bplab.volumes_rustrover_requis("lab-nvme", self.env(d))
+
+    def test_index_absent_refuse(self):
+        with tempfile.TemporaryDirectory() as d:
+            e = self.env(d)
+            del e["BO_RR_INDEX"]
+            with self.assertRaisesRegex(bplab.Refus, "BO_RR_INDEX_absent"):
+                bplab.volumes_rustrover_requis("lab-nvme", e)
+            e = self.env(d, BO_RR_RUST_INDEX=str(Path(d) / "inexistant"))
+            with self.assertRaisesRegex(bplab.Refus, "BO_RR_RUST_INDEX_absent"):
+                bplab.volumes_rustrover_requis("lab-nvme", e)
+
+    def test_profil_usb_et_derogation_explicite(self):
+        bplab.volumes_rustrover_requis("lab", {})
+        bplab.volumes_rustrover_requis("lab-nvme", {"BO_LAB_SANS_RUSTROVER": "1"})
+
+
 class HorlogeMurale(unittest.TestCase):
     """BOUCHAUD_HORLOGE_MURALE_OBSERVABLE_V1."""
 

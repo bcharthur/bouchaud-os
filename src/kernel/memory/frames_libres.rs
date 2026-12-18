@@ -41,8 +41,20 @@
 //!
 //! Module pur : ni verrou, ni allocateur de frames, ni MMU. Il se teste sur
 //! l'hote.
+//!
+//! # Bits atomiques (BOUCHAUD_MAGASINS_FRAMES_V1)
+//!
+//! Depuis les magasins de frames par CPU (`frame_cache`), un bit de `libres`
+//! signifie « la frame appartient a l'allocateur » : liste globale OU magasin
+//! d'un coeur. Allouer et liberer depuis un magasin ne prennent plus le verrou
+//! global ; les deux transitions sont donc des `fetch_and` / `fetch_or` dont
+//! l'ancienne valeur decide. Le double `free` reste detecte EXACTEMENT, y
+//! compris entre deux coeurs : deux `free` concurrents de la meme frame ne
+//! peuvent pas voir tous deux le bit a zero. `couvre` reste `&mut` : il ne
+//! sert qu'a l'amorcage, avant toute allocation concurrente.
 
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 /// Taille d'une page physique. Doit rester egale a `vmm::PAGE_SIZE`.
 pub const TAILLE_PAGE: u64 = 4096;
@@ -85,15 +97,19 @@ pub struct FramesLibres {
     base: u64,
     /// Frames qui EXISTENT : union exacte des regions declarees.
     valides: Vec<u64>,
-    /// Frames actuellement dans la liste libre. Sous-ensemble de `valides`.
-    libres: Vec<u64>,
+    /// Frames actuellement a l'allocateur. Sous-ensemble de `valides`.
+    libres: Vec<AtomicU64>,
     /// Nombre de bits a 1 dans `libres`. Evite de recompter pour un diagnostic.
-    compte: usize,
+    compte: AtomicUsize,
+}
+
+fn mots_atomiques(n: usize) -> Vec<AtomicU64> {
+    (0..n).map(|_| AtomicU64::new(0)).collect()
 }
 
 impl FramesLibres {
     pub const fn neuf() -> Self {
-        Self { base: 0, valides: Vec::new(), libres: Vec::new(), compte: 0 }
+        Self { base: 0, valides: Vec::new(), libres: Vec::new(), compte: AtomicUsize::new(0) }
     }
 
     /// Etend la couverture a `[debut, fin)`.
@@ -115,14 +131,14 @@ impl FramesLibres {
         if self.valides.is_empty() {
             self.base = debut;
             self.valides = alloc::vec![0u64; mots_pour(fin - debut)];
-            self.libres = alloc::vec![0u64; mots_pour(fin - debut)];
+            self.libres = mots_atomiques(mots_pour(fin - debut));
         } else if debut < self.base {
             // Rebasage : admis tant qu'aucune frame n'a ete liberee, ce qui
             // est le cas a l'amorcage. Verifie plutot que suppose.
             assert!(
-                self.compte == 0,
+                self.compte() == 0,
                 "frames_libres: rebasage avec {} frames deja libres",
-                self.compte,
+                self.compte(),
             );
             let ancienne_base = self.base;
             let anciennes = core::mem::take(&mut self.valides);
@@ -131,7 +147,7 @@ impl FramesLibres {
             self.base = debut;
             let taille = mots_pour(ancienne_fin.max(fin) - debut);
             self.valides = alloc::vec![0u64; taille];
-            self.libres = alloc::vec![0u64; taille];
+            self.libres = mots_atomiques(taille);
             // Reporter l'ancienne validite a la nouvelle base : un rebasage ne
             // doit pas faire disparaitre les regions deja declarees.
             for (mot, bits) in anciennes.iter().copied().enumerate() {
@@ -150,7 +166,7 @@ impl FramesLibres {
             let besoin = mots_pour(fin - self.base);
             if besoin > self.valides.len() {
                 self.valides.resize(besoin, 0);
-                self.libres.resize(besoin, 0);
+                self.libres.resize_with(besoin, || AtomicU64::new(0));
             }
         }
 
@@ -203,38 +219,38 @@ impl FramesLibres {
     /// Cette frame est-elle actuellement dans la liste libre ?
     pub fn est_libre(&self, phys: u64) -> bool {
         match self.position_valide(phys) {
-            Some((mot, bit)) => self.libres[mot] & bit != 0,
+            Some((mot, bit)) => self.libres[mot].load(Ordering::Acquire) & bit != 0,
             None => false,
         }
     }
 
     /// Marque la frame comme libre. Rend `false` si elle l'etait deja —
     /// c'est-a-dire un double `free`.
-    pub fn marque_libre(&mut self, phys: u64) -> bool {
+    pub fn marque_libre(&self, phys: u64) -> bool {
         let Some((mot, bit)) = self.position_valide(phys) else { return false };
-        if self.libres[mot] & bit != 0 {
+        // L'ancienne valeur decide : de deux `free` concurrents, un seul voit
+        // le bit a zero.
+        if self.libres[mot].fetch_or(bit, Ordering::AcqRel) & bit != 0 {
             return false;
         }
-        self.libres[mot] |= bit;
-        self.compte += 1;
+        self.compte.fetch_add(1, Ordering::Relaxed);
         true
     }
 
     /// Marque la frame comme occupee. Rend `false` si elle ne figurait pas
     /// dans la liste libre — c'est-a-dire une allocation incoherente.
-    pub fn marque_occupee(&mut self, phys: u64) -> bool {
+    pub fn marque_occupee(&self, phys: u64) -> bool {
         let Some((mot, bit)) = self.position_valide(phys) else { return false };
-        if self.libres[mot] & bit == 0 {
+        if self.libres[mot].fetch_and(!bit, Ordering::AcqRel) & bit == 0 {
             return false;
         }
-        self.libres[mot] &= !bit;
-        self.compte -= 1;
+        self.compte.fetch_sub(1, Ordering::Relaxed);
         true
     }
 
     /// Nombre de frames actuellement libres.
     pub fn compte(&self) -> usize {
-        self.compte
+        self.compte.load(Ordering::Relaxed)
     }
 
     /// Frames que l'ENVELOPPE peut indexer, trous compris.

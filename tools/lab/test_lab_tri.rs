@@ -35,6 +35,7 @@ fn cfg() -> Config {
         ip_bail: [0, 0, 0, 0],
         mac: MAC,
         port_brdp: 2222,
+        port_vue: 2224,
         port_telemetrie: 2223,
         lab_actif: true,
     }

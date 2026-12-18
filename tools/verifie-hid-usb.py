@@ -296,11 +296,13 @@ def regle_reveil_pendant_la_scrutation(wm, fautes):
     # presence du mot ailleurs dans le fichier : `hid_polling` peut y figurer
     # pour tout autre chose, et une regle par presence resterait verte.
     echeance = re.search(
-        r"match politique::avec_scrutation_usb\(\s*"
+        # BOUCHAUD_ATELIER_CADENCE_PHASE_V1 : `match` direct, ou echeance
+        # nommee puis combinee a celle de la trame -- memes trois arguments.
+        r"(?:match|let \w+ =) politique::avec_scrutation_usb\(\s*"
         r"politique::prochaine_echeance\(&etat\), maintenant,\s*"
         r"crate::drivers::xhci_active::fil_hid_actif\(\),\s*"
         r"crate::drivers::xhci_active::hid_polling\(\),\s*"
-        r"crate::drivers::xhci_active::surveille_branchements\(\),\s*\) \{",
+        r"crate::drivers::xhci_active::surveille_branchements\(\),\s*\)(?: \{|\s*\.map\()",
         wm,
     )
     if echeance is None:

@@ -59,6 +59,13 @@ FICHIERS = (PREEMPT, PUR, ORDO, METRIQUES, EXCEPTIONS, TIMER, SMPF, IDT, COMMUTA
 VECTEURS_IF = ("page_fault", "general_protection_fault", "invalid_opcode",
                "divide_error", "stack_segment_fault")
 
+# Gestionnaire -> (corps partage, seul appel admis).
+DELEGUES = {"page_fault_handler": ("page_fault_corps", "page_fault_corps(stack, code, None)"),
+            "invalid_opcode_handler": ("opcode_invalide", "opcode_invalide(stack, None);")}
+# Vecteur -> (entree en assembleur, gestionnaire des fautes du noyau).
+ENTREES = {"page_fault": ("bo_pf_entree", "page_fault_handler"),
+           "invalid_opcode": ("bo_ud_entree", "invalid_opcode_handler")}
+
 # Fichier -> pourquoi il peut rouvrir IF. Aucun n'est execute depuis un
 # gestionnaire d'interruption avec IF a rouvrir.
 IF_AUTORISES = {
@@ -174,7 +181,13 @@ def verifie(racine: Path) -> list[str]:
                     fautes.append(f"{f.name}:{nom} : la NMI doit se limiter a note_nmi")
                 continue
             if nom not in ("panic_stop_handler", "double_fault_handler"):
-                if "GsGuard::enter(&stack)" not in corps(texte, nom):
+                # Deux gestionnaires delegent a un corps partage avec l'entree
+                # utilisateur en assembleur : c'est lui qui tient le garde.
+                c = corps(texte, nom)
+                delegue, appel = DELEGUES.get(nom, ("", ""))
+                if delegue and c.strip("{} \n") == appel:
+                    c = corps(texte, delegue)
+                if "GsGuard::enter(&stack)" not in c:
                     fautes.append(f"{f.name}:{nom} : entree/sortie IRQ non suivie")
 
     e = src[EXCEPTIONS]
@@ -186,7 +199,7 @@ def verifie(racine: Path) -> list[str]:
         if not re.search(r"if from_user\(&?stack\) \{\s*(x86_64::instructions::)?$", avant):
             ligne = e.count("\n", 0, i) + 1
             fautes.append(f"{EXCEPTIONS}:{ligne} : IF rouvert dans un gestionnaire hors faute venue de l'espace utilisateur")
-    pf = corps(e, "page_fault_handler")
+    pf = corps(e, "page_fault_corps")
     passage = "x86_64::instructions::interrupts::without_interrupts(|| _gs.trappe_utilisateur());"
     fin_resolue = pf.find("return;", pf.find("FaultOutcome::Resolved"))
     if e.count("_gs.trappe_utilisateur()") != 1 or passage not in pf:
@@ -212,7 +225,16 @@ def verifie(racine: Path) -> list[str]:
             continue
         fautes.append(f"{IDT} : pile IST hors de la double faute et de la NMI ({instruction.strip()[:60]} -> {index})")
     for v in VECTEURS_IF:
-        if not re.search(r"IDT\." + v + r"\.set_handler_fn\(\w+\);", idt):
+        forme = r"\.set_handler_fn\(\w+\);"
+        if v in ENTREES:
+            # Entree en assembleur : CS ring 0 part au gestionnaire d'origine.
+            entree, saut = ENTREES[v]
+            forme = r"\.set_handler_addr\(x86_64::VirtAddr::new\(" + entree + r" as usize as u64\)\);"
+            asm = e[e.find(f'".global {entree}"'):]
+            asm = asm[:asm.find(");")]
+            if not re.search(r'"test qword ptr \[rsp \+ (8|16)\], 3",\s*"jz 2f"', asm) or f"ancien = sym {saut}," not in asm:
+                fautes.append(f"{EXCEPTIONS} : {entree} ne separe plus les fautes du noyau")
+        if not re.search(r"IDT\." + v + forme, idt):
             fautes.append(f"{IDT} : {v} n'est plus installe sans IST (forme attendue introuvable)")
     for f in sorted((racine / "src").rglob("*.rs")):
         rel = str(f.relative_to(racine))
@@ -262,6 +284,8 @@ def main() -> int:
         (EXCEPTIONS, "        crate::kernel::task::stall_pf_fail(addr);", "        _gs.trappe_utilisateur();\n        crate::kernel::task::stall_pf_fail(addr);"),
         (EXCEPTIONS, 'fn breakpoint_handler(stack: InterruptStackFrame) {\n    let _gs = GsGuard::enter(&stack);',
          'fn breakpoint_handler(stack: InterruptStackFrame) {'),
+        (EXCEPTIONS, "    let mut _gs = GsGuard::enter(&stack);\n", ""),
+        (EXCEPTIONS, '    "test qword ptr [rsp + 16], 3",\n', ""),
         (COMMUTATION, "if enabled { interrupts::enable(); }", "interrupts::enable();"),
         (COMMUTATION, "irq_context.restore(depth);", "irq_context.restore(0);"),
         (COMMUTATION, "irq_context.suspend();", "irq_context.depth();"),

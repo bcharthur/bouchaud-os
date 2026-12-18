@@ -321,3 +321,62 @@ fn les_frontieres_de_mot_sont_justes() {
     }
     assert_eq!(set.compte(), 6);
 }
+
+// ─── Magasins par CPU : transitions atomiques ──────────────────────────────
+
+/// Deux coeurs liberent la MEME frame en meme temps (double `free` entre
+/// magasins) : exactement un `marque_libre` doit reussir, a chaque essai.
+#[test]
+fn double_free_concurrent_detecte_exactement() {
+    use std::sync::{Arc, Barrier};
+    let set = Arc::new(couvrant(64));
+    for essai in 0..2_000u64 {
+        let f = frame(essai % 64);
+        let barriere = Arc::new(Barrier::new(4));
+        let fils: Vec<_> = (0..4)
+            .map(|_| {
+                let (set, barriere) = (set.clone(), barriere.clone());
+                std::thread::spawn(move || {
+                    barriere.wait();
+                    set.marque_libre(f)
+                })
+            })
+            .collect();
+        let reussis = fils.into_iter().map(|t| t.join().unwrap()).filter(|&ok| ok).count();
+        assert_eq!(reussis, 1, "essai {essai}: {reussis} free concurrents acceptes");
+        assert!(set.marque_occupee(f));
+    }
+    assert_eq!(set.compte(), 0);
+}
+
+/// Allocations et liberations concurrentes de frames DISTINCTES partageant un
+/// meme mot du bitmap : aucune transition ne doit en effacer une autre.
+#[test]
+fn bits_voisins_concurrents_sans_perte() {
+    use std::sync::Arc;
+    let set = Arc::new(couvrant(64));
+    let fils: Vec<_> = (0..8u64)
+        .map(|t| {
+            let set = set.clone();
+            std::thread::spawn(move || {
+                for _ in 0..20_000 {
+                    for k in 0..8u64 {
+                        let f = frame(t * 8 + k);
+                        assert!(set.marque_libre(f));
+                        assert!(set.marque_occupee(f));
+                    }
+                }
+                for k in 0..8u64 {
+                    assert!(set.marque_libre(frame(t * 8 + k)));
+                }
+            })
+        })
+        .collect();
+    for t in fils {
+        t.join().unwrap();
+    }
+    assert_eq!(set.compte(), 64);
+    for r in 0..64 {
+        assert!(set.est_libre(frame(r)));
+    }
+}

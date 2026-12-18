@@ -67,7 +67,8 @@ LECTURE_PONT = "c.surface.copie_ligne_de_octets(face, (d.y + r) as usize, d.x as
 CI = ("tools/ci/run_banc_dechirure.sh target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin",
       "BO_QEMU_KVM=1 tools/ci/run_banc_dechirure.sh")
 PREPARE = ("    if (!prepare_arriere()) {", "    auto canvas_or_error = mapped_surface();")
-CAPACITE = "put32(hello + 8, s.tampons.nombre == 2 ? BouchaudTampons::CAPACITE_DEUX_TAMPONS : 0u);"
+CAPACITE = ("put32(hello + 8, (s.tampons.nombre == 2 ? BouchaudTampons::CAPACITE_DEUX_TAMPONS : 0u)"
+            " | BouchaudTampons::CAPACITE_ONGLETS);")
 TAMPON_TRAME = "auto const tampon = s.tampons.nombre == 2 ? s.tampons.arriere : 0;"
 LIBERE = "if (size >= 8 && s.tampons.libere(static_cast<int>(read_u32(payload, 4))))"
 REJEU_UNIQUE = "    s.tampons.rejeu_fait(t);\n    if (r.vide())"

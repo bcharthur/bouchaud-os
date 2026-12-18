@@ -12,6 +12,7 @@ pub mod eoi_pv; // P13_EOI_PARAVIRTUALISE_V1
 pub mod irq_context;
 pub mod pat; // BOUCHAUD_PAT_ECRITURE_COMBINEE_V1
 pub mod etat_vectoriel;
+pub mod frequence; // BOUCHAUD_FREQUENCE_EFFECTIVE_V1
 pub mod gdt;
 pub mod idt;
 pub mod interrupts;

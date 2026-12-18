@@ -253,8 +253,16 @@ impl<T: ?Sized> SpinLock<T> {
                 return SpinLockGuard { lock: self };
             }
 
+            // BOUCHAUD_TLB_POINT_DE_SERVICE_V1 : le detenteur peut attendre
+            // l'acquittement d'un shootdown (casse COW sous `Mm`). Un coeur
+            // qui tourne ici interruptions masquees ne prend pas l'IPI : il
+            // sert les creneaux lui-meme, sinon les deux s'attendent.
+            let masquees = !x86_64::instructions::interrupts::are_enabled();
             while self.locked.load(Ordering::Relaxed) {
                 spin_loop();
+                if masquees {
+                    smp::sert_shootdowns_en_attente();
+                }
                 if signale_publie {
                     continue;
                 }
