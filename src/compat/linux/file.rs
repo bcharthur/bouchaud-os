@@ -586,6 +586,17 @@ pub fn sys_write(fd: i32, buffer: u64, count: usize) -> i64 {
             None => -errno::EFAULT,
         };
     }
+    // BOUCHAUD_MEMFD_CREUX_ATOMIQUE_V1 : un `write` volumineux dans un `memfd`
+    // creux traverse plusieurs tranches. Le verrou des ecritures creuses est
+    // tenu d'un bout a l'autre : deux `O_APPEND` de plus d'une tranche ne
+    // s'entrelacent plus (chacun reste un bloc contigu a la fin logique), et
+    // une troncature ne s'intercale pas entre deux tranches. Les copies
+    // utilisateur se font sous ce verrou dormant ; le defaut de page d'une
+    // projection du meme memfd ne le prend jamais.
+    let _ecriture_creuse = fichier
+        .filter(|node| crate::kernel::partage::est_creux(*node))
+        .map(|_| ECRITURES_CREUX.lock());
+    let verrou_tenu = _ecriture_creuse.is_some();
     let mut ecrits = 0usize;
     while ecrits < count {
         let n = (count - ecrits).min(TRANCHE_COPIE);
@@ -593,7 +604,7 @@ pub fn sys_write(fd: i32, buffer: u64, count: usize) -> i64 {
             Some(data) => data,
             None => return if ecrits > 0 { ecrits as i64 } else { -errno::EFAULT },
         };
-        let r = ecrit_octets(fd, &data);
+        let r = ecrit_octets_interne(fd, &data, verrou_tenu);
         if r < 0 {
             return if ecrits > 0 { ecrits as i64 } else { r };
         }
@@ -667,6 +678,12 @@ fn ecrit_memfd_creux(node: usize, debut: usize, data: &[u8]) -> i64 {
 /// source d'un `sendfile` est un fichier, sa destination est le plus souvent
 /// une socket ou un tube, et les deux bouts vivent dans le noyau.
 pub fn ecrit_octets(fd: i32, data: &[u8]) -> i64 {
+    ecrit_octets_interne(fd, data, false)
+}
+
+/// `verrou_tenu` : l'appelant tient deja `ECRITURES_CREUX` (ecriture par
+/// tranches d'un `memfd` creux) ; ce verrou dormant n'est pas reentrant.
+fn ecrit_octets_interne(fd: i32, data: &[u8], verrou_tenu: bool) -> i64 {
     let count = data.len();
     if count == 0 {
         return 0;
@@ -780,7 +797,7 @@ pub fn ecrit_octets(fd: i32, data: &[u8]) -> i64 {
                     // lisent le meme debut et s'ecrasent. Verrou dormant, pris
                     // `fs` rendu ; `fs` n'est repris qu'en dessous de lui.
                     drop(fs);
-                    let _ecriture = ECRITURES_CREUX.lock();
+                    let _ecriture = if verrou_tenu { None } else { Some(ECRITURES_CREUX.lock()) };
                     let start = if append { ramfs::fs().nodes[node].creux } else { position.load(core::sync::atomic::Ordering::Acquire) };
                     let ecrits = ecrit_memfd_creux(node, start, data);
                     if ecrits > 0 {
@@ -1203,6 +1220,7 @@ pub fn sys_pwrite(fd: i32, buffer: u64, count: usize, offset: i64) -> i64 {
                 return -errno::EROFS;
             }
             if crate::kernel::partage::est_creux(node) {
+                let _ecriture = ECRITURES_CREUX.lock(); // BOUCHAUD_MEMFD_CREUX_ATOMIQUE_V1
                 let mut ecrits = 0usize;
                 while ecrits < count {
                     let n = (count - ecrits).min(TRANCHE_COPIE);
