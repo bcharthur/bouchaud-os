@@ -723,6 +723,15 @@ impl FdTable {
         }
     }
 
+    /// Numeros ouverts dans `[premier, dernier]`.
+    pub fn numeros(&self, premier: u32, dernier: u32) -> Vec<i32> {
+        self.entries.iter().enumerate().skip(premier as usize)
+            .take_while(|(fd, _)| *fd <= dernier as usize)
+            .filter(|(_, slot)| slot.is_some())
+            .map(|(fd, _)| fd as i32)
+            .collect()
+    }
+
     /// Nombre de descripteurs ouverts.
     pub fn open_count(&self) -> usize {
         self.entries.iter().filter(|slot| slot.is_some()).count()
@@ -981,9 +990,38 @@ fn processus_de(nom: &str) -> Option<Arc<crate::kernel::task::Process>> {
     crate::kernel::task::process_by_pid(nom.parse().ok()?)
 }
 
-/// Cible de `/proc/<pid|self>/exe` et `/cwd`.
+/// `/proc/self/{fd/<n>,cwd}/<reste>` devient `<dossier>/<reste>`. Le lien seul
+/// n'est pas touche : `readlink` et `lstat` doivent le voir.
+pub fn traverse_lien_proc(path: &str) -> Option<String> {
+    let apres = path.strip_prefix("/proc/self/")?;
+    let long = if apres.starts_with("fd/") { 3 + apres[3..].find('/')? } else { apres.find('/')? };
+    let (lien, reste) = apres.split_at(long);
+    if lien == "exe" || reste.trim_matches('/').is_empty() {
+        return None;
+    }
+    let mut cible = lien_proc(&path[..path.len() - reste.len()])?;
+    if cible == "/" {
+        cible.clear();
+    }
+    cible.push_str(reste);
+    Some(cible)
+}
+
+/// Cible de `/proc/<pid|self>/exe`, `/cwd` et `/fd/<n>` (fichier ou dossier).
 pub fn lien_proc(path: &str) -> Option<String> {
     let (nom, lien) = path.strip_prefix("/proc/")?.split_once('/')?;
+    if let Some(numero) = lien.strip_prefix("fd/") {
+        // Bun resout ainsi un dossier : il l'ouvre, puis lit ce lien.
+        let process = processus_de(nom)?;
+        let node = match process.files.lock().get(numero.parse().ok()?)?.kind {
+            FdKind::File(node) | FdKind::Dir(node) => node,
+            _ => return None,
+        };
+        let fs = crate::fs::ramfs::fs();
+        let chemin = crate::fs::ramfs::path_string(&fs, node);
+        // Supprime depuis l'ouverture : son ancien nom peut en designer un autre.
+        return (fs.resolve(&chemin, 0) == Some(node)).then_some(chemin);
+    }
     if !matches!(lien, "exe" | "cwd") {
         return None;
     }
@@ -1317,7 +1355,10 @@ fn carte_memoire() -> Vec<u8> {
     // L'image chargee. On n'en connait pas le decoupage en segments ici : une
     // seule ligne couvrant du debut de l'image au debut du tas suffit aux
     // consommateurs, et vaut mieux qu'une ligne inventee par segment.
-    let base_image = crate::kernel::vmm::user_load_base();
+    // Un executable a adresse fixe commence a sa premiere promesse, sous la
+    // base des PIE (BOUCHAUD_FENETRE_BASSE_V1).
+    let base_pie = crate::kernel::vmm::user_load_base();
+    let base_image = p.promesses.iter().next().map_or(base_pie, |v| v.debut.min(base_pie));
     if p.brk_start > base_image {
         texte.push_str(&format!(
             "{:012x}-{:012x} r-xp 00000000 00:00 0                          /{}\n",

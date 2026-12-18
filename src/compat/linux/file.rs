@@ -1350,6 +1350,19 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
     if let Err(code) = security_recheck_open(path.as_str(), flags) {
         return code;
     }
+    // BOUCHAUD_PROC_EXE_SUIVI_V1 : `/proc/<pid>/exe` et `/cwd` sont des liens.
+    // Un executable qui porte ses donnees (Bun, donc Claude Code) se relit
+    // ainsi ; un pseudo-fichier vide lui faisait croire qu'il etait tronque.
+    // Les droits valent pour le lien ET pour sa cible.
+    let path = match crate::kernel::fd::lien_proc(&path) {
+        Some(cible) => {
+            if let Err(code) = security_recheck_open(cible.as_str(), flags) {
+                return code;
+            }
+            cible
+        }
+        None => path,
+    };
 
     let process = task::current_process();
 
@@ -1974,7 +1987,7 @@ fn stat_gpu_render() -> [u8; 144] {
 
 pub fn sys_stat_path(path_addr: u64, out: u64, _no_follow: bool) -> i64 {
     let path = match crate::kernel::abi::resolve_user_path(path_addr) {
-        Some(path) => absolute(&path),
+        Some(path) => suit_lien_proc(absolute(&path)),
         None => return -errno::EFAULT,
     };
     if super::pty::existe(&path) {
@@ -2087,7 +2100,7 @@ pub fn sys_statx(dirfd: i32, path_addr: u64, _flags: u32, _mask: u32, out: u64) 
             Err(()) => return -errno::EBADF,
         }
     } else {
-        resolve(&absolute(&path))
+        resolve(&suit_lien_proc(absolute(&path)))
     };
 
     let (mode, size, uid, gid, inode, dates) = match node {
@@ -2256,6 +2269,30 @@ pub fn sys_fchmod(fd: i32, mode: u32) -> i64 {
         Some(_) => 0,
         None => -errno::EBADF,
     }
+}
+
+/// La cible si `path` est un lien de `/proc`, sinon `path`.
+fn suit_lien_proc(path: String) -> String {
+    crate::kernel::fd::lien_proc(&path).unwrap_or(path)
+}
+
+/// `close_range(first, last, flags)` : sans effet sur les numeros libres.
+/// `CLOSE_RANGE_UNSHARE` n'est pas fourni et le dit (`EINVAL`).
+pub fn sys_close_range(first: u32, last: u32, flags: u32) -> i64 {
+    const CLOSE_RANGE_CLOEXEC: u32 = 4;
+    if first > last || flags & !CLOSE_RANGE_CLOEXEC != 0 {
+        return -errno::EINVAL;
+    }
+    let process = task::current_process();
+    let ouverts = process.files.lock().numeros(first, last);
+    for fd in ouverts {
+        if flags & CLOSE_RANGE_CLOEXEC == 0 {
+            sys_close(fd);
+        } else if let Some(desc) = process.files.lock().get_mut(fd) {
+            desc.cloexec = true;
+        }
+    }
+    0
 }
 
 /// `readlink` pour les liens fournis par les vues /proc et /sys.

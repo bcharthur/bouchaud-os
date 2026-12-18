@@ -367,7 +367,8 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
     let argv = read_string_array(argv_addr, &mut budget)?;
     let envp = read_string_array(envp_addr, &mut budget)?;
 
-    let mut path = path;
+    // `/proc/self/exe` est un lien : un programme se relance ainsi lui-meme.
+    let mut path = crate::kernel::fd::lien_proc(&path).unwrap_or(path);
     let mut argv = argv;
     let process = task::current_process();
     let cwd = process.metadata.lock().cwd;

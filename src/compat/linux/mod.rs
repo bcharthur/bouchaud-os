@@ -371,9 +371,7 @@ fn fault_in_user_range(addr: u64, len: usize, write: bool) -> bool {
         None => return false,
     };
 
-    if !crate::kernel::vmm::is_user_addr(addr)
-        || !crate::kernel::vmm::is_user_addr(last)
-    {
+    if !crate::kernel::vmm::is_user_range(addr, len as u64) {
         return false;
     }
 
@@ -852,6 +850,9 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
         SCHED_GET_PRIORITY_MAX | SCHED_GET_PRIORITY_MIN => 0,
         PRCTL => 0,
         ARCH_PRCTL => sys_arch_prctl(args[0] as i32, args[1]),
+        // Une seule personnalite : PER_LINUX (0). `0xffffffff` la lit.
+        PERSONALITY => if matches!(args[0] as u32, 0 | u32::MAX) { 0 } else { -errno::EINVAL },
+        CLOSE_RANGE => file::sys_close_range(args[0] as u32, args[1] as u32, args[2] as u32),
         // Le numero de signal n'est pas au meme rang selon l'appel :
         // kill(pid, sig), tkill(tid, sig), mais tgkill(tgid, tid, sig).
         KILL => proc::sys_kill(arg_pid(args[0]), args[1] as u32),
@@ -1681,9 +1682,12 @@ fn sys_getrandom(addr: u64, len: usize) -> i64 {
     }
 }
 
-/// Resout un chemin utilisateur en chaine noyau, en le rendant absolu.
+/// Lit un chemin utilisateur. Un lien de `/proc/self` traverse (`/proc/self/fd/
+/// 9/fichier`) est suivi ICI : la securite et l'appel systeme, qui passent tous
+/// deux par cette porte, jugent ainsi le meme chemin, le vrai.
 pub fn resolve_user_path(addr: u64) -> Option<String> {
-    user_string(addr)
+    let chemin = user_string(addr)?;
+    Some(crate::kernel::fd::traverse_lien_proc(&chemin).unwrap_or(chemin))
 }
 
 /// Affiche la table des appels systeme implementes (commande `syscalls`).
