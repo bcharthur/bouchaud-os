@@ -375,5 +375,35 @@ class Fixture(unittest.TestCase):
             self.assertEqual(json.loads(journal.read_text().splitlines()[0])["q"], "<script>")
 
 
+class ReseauEnVol(unittest.TestCase):
+    """BOUCHAUD_E2E_RESEAU_EN_VOL_V1 : le diagnostic de famine lit la machine a
+    etats RequestServer sans jamais changer un verdict."""
+
+    def test_requete_terminee_absente_requete_en_cours_presente(self):
+        texte = (
+            "M9_RS_STATE id=1 Init -> DNSLookup\n"
+            "M9_RS_STATE id=1 DNSLookup -> RetrieveCookie\n"
+            "M9_RS_STATE id=1 Fetch -> Complete\n"       # 1 terminee
+            "M9_RS_STATE id=2 Init -> DNSLookup\n"        # 2 encore en vol
+            "M9_RS_STATE id=3 Init -> DNSLookup\n"
+            "M9_RS_STATE id=3 DNSLookup -> Error\n"       # 3 en erreur (terminal)
+        )
+        self.assertEqual(e2e.requetes_en_vol(texte, len(texte)), ["2"])
+
+    def test_ordre_serie_l_offset_fait_foi(self):
+        # id=2 n'est en vol qu'une fois sa transition apparue dans le journal.
+        texte = (
+            "M9_RS_STATE id=1 Init -> DNSLookup\n"        # offset de E2E-05 ici
+        )
+        bord = len(texte)
+        suite = texte + "M9_RS_STATE id=2 Init -> DNSLookup\n"
+        self.assertEqual(e2e.requetes_en_vol(suite, bord), ["1"])      # a l'entree
+        self.assertEqual(e2e.requetes_en_vol(suite, len(suite)), ["1", "2"])  # a la sortie
+
+    def test_ids_tries_numeriquement(self):
+        texte = "".join(f"M9_RS_STATE id={i} Init -> DNSLookup\n" for i in (2, 10, 1))
+        self.assertEqual(e2e.requetes_en_vol(texte, len(texte)), ["1", "2", "10"])
+
+
 if __name__ == "__main__":
     unittest.main()
