@@ -1352,6 +1352,79 @@ fn hotfix9_un_lien_bas_ne_declenche_jamais_la_reprise_rx() {
     ));
 }
 
+// ===========================================================================
+// BOUCHAUD_RX_MOTEUR_BAS_PREUVE_V1
+//
+// La preuve « moteur tombe » (chip_cmd) etait admise par le module pur mais
+// jamais fournie par le pilote. Ces tests fixent le contrat que le cablage
+// doit honorer : un moteur que le MATERIEL declare tombe suffit a confirmer
+// l'arret meme sans RxOK sterile neuf, et -- garde anti-regression de HOTFIX9
+// -- un moteur sain ne confirme toujours RIEN sur le seul silence.
+// ===========================================================================
+
+/// Un etat de reception ARRETEE au sens de `reception_arretee` : lien haut,
+/// emission posterieure a la derniere trame recue, silence suffisant.
+fn sante_reception_arretee() -> anneau::Sante {
+    anneau::Sante {
+        lien: true,
+        rx_dernier_ns: 10_000_000_000,
+        tx_dernier_ns: 14_000_000_000,
+        tx_premier_ns: 1_000_000_000,
+        reprise_derniere_ns: 0,
+    }
+}
+
+#[test]
+fn moteur_bas_rxenb_efface_est_une_preuve_sans_rxok_neuf() {
+    // chip_cmd avec RxEnb a zero : le moteur RX est eteint.
+    let chip_cmd: u8 = anneau::cmd::TX_ENB; // TxEnb seul, RxEnb efface
+    assert!(anneau::moteur_rx_a_relancer(chip_cmd));
+    let sante = sante_reception_arretee();
+    assert!(anneau::reception_arretee(&sante, 15_000_000_000));
+    assert!(anneau::reception_arretee_confirmee(
+        &sante,
+        15_000_000_000,
+        anneau::PreuveArretRx {
+            moteur_a_relancer: anneau::moteur_rx_a_relancer(chip_cmd),
+            rx_ok_sans_progres_nouveau: false,
+        },
+    ));
+}
+
+#[test]
+fn moteur_bas_buf_empty_est_une_preuve_sans_rxok_neuf() {
+    // RxEnb present mais l'anneau est vide cote materiel : moteur a relancer.
+    let chip_cmd: u8 = anneau::cmd::TX_ENB | anneau::cmd::RX_ENB | anneau::cmd::RX_BUF_EMPTY;
+    assert!(anneau::moteur_rx_a_relancer(chip_cmd));
+    let sante = sante_reception_arretee();
+    assert!(anneau::reception_arretee_confirmee(
+        &sante,
+        15_000_000_000,
+        anneau::PreuveArretRx {
+            moteur_a_relancer: anneau::moteur_rx_a_relancer(chip_cmd),
+            rx_ok_sans_progres_nouveau: false,
+        },
+    ));
+}
+
+#[test]
+fn moteur_sain_sans_rxok_neuf_ne_confirme_toujours_rien() {
+    // GARDE HOTFIX9 : RxEnb present, anneau non vide, aucun RxOK sterile neuf.
+    // Le silence seul ne doit toujours declencher aucune reprise destructive.
+    let chip_cmd: u8 = anneau::cmd::TX_ENB | anneau::cmd::RX_ENB;
+    assert!(!anneau::moteur_rx_a_relancer(chip_cmd));
+    let sante = sante_reception_arretee();
+    assert!(anneau::reception_arretee(&sante, 15_000_000_000));
+    assert!(!anneau::reception_arretee_confirmee(
+        &sante,
+        15_000_000_000,
+        anneau::PreuveArretRx {
+            moteur_a_relancer: anneau::moteur_rx_a_relancer(chip_cmd),
+            rx_ok_sans_progres_nouveau: false,
+        },
+    ));
+}
+
 #[test]
 fn hotfix9_nouvelle_epoque_de_lien_efface_la_serie_d_echecs() {
     let mut suivi = anneau::SuiviVerdict::nouveau();
