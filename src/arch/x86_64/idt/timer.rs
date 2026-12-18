@@ -35,21 +35,38 @@ impl Drop for SortieIrqMesuree {
 /// Apres une longue section masquee du BSP (3 s au banc, un vCPU retire par
 /// l'hote), le PIT -- seul a battre sur le BSP -- livre les tics perdus les
 /// uns apres les autres : sous KVM (`kvm-pit`, politique `delay` par defaut)
-/// jusqu'a 3 000 interruptions CONSECUTIVES, chacune rejouant le chemin
-/// complet du gestionnaire. Le coeur zero y restait 2 a 100 ms en IRQ, et tout
-/// ce qui l'attendait derriere (fils noyau historiques, tous epingles au
-/// BSP) reprenait d'autant plus tard ; les AP, sans PIT, reprenaient en
-/// 20 us. Un tic arrive a moins du huitieme de son periode du precedent n'est
-/// pas un battement : c'est un tic du passe. Il n'avance que l'horloge (et
-/// l'accuse de reception) ; seul le dernier de la rafale, a cadence normale,
-/// porte le travail d'ordonnancement.
+/// plus de 3 000 interruptions CONSECUTIVES (mesure : `tics_rafale=3100..3300`
+/// sur 3 000 ms masquees). Meme court-circuite, chaque tic coute 5 a 25 us
+/// d'entree/sortie de VM : le coeur zero restait 5 a 100 ms en IRQ, et tout ce
+/// qui l'attendait derriere (fils noyau historiques, tous epingles au BSP)
+/// reprenait d'autant plus tard ; les AP, sans PIT, reprenaient en 20 us.
+///
+/// Un tic arrive a moins du huitieme de sa periode du precedent n'est pas un
+/// battement : c'est un tic du passe. Il n'avance que l'horloge. Des la
+/// `RAFALE_PURGE`-ieme, le noyau reprogramme le PIT -- ce qui jette les tics
+/// en retard de l'hote -- et ajoute lui-meme au compteur ceux qu'il n'a pas
+/// rejoues (l'ecart mesure avant la rafale), pour que `ticks()` reste juste.
 static DERNIERE_ENTREE_PIT_TSC: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static RAFALE_CONSECUTIVE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static TICS_PERDUS_AVANT_RAFALE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 pub static TICS_RAFALE_PIT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+pub static PURGES_PIT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+const RAFALE_PURGE: u64 = 8;
 
 /// `true` si l'entree a `entree_tsc` est un tic de rattrapage.
 #[inline]
 pub fn tic_de_rafale(precedente_tsc: u64, entree_tsc: u64, cycles_par_ms: u64) -> bool {
     precedente_tsc != 0 && cycles_par_ms >= 8 && entree_tsc.wrapping_sub(precedente_tsc) < cycles_par_ms / 8
+}
+
+/// Tics perdus entre deux entrees a cadence normale (`0` sous 50 ms d'ecart).
+#[inline]
+pub fn tics_perdus(precedente_tsc: u64, entree_tsc: u64, cycles_par_ms: u64) -> u64 {
+    if precedente_tsc == 0 || cycles_par_ms == 0 {
+        return 0;
+    }
+    let ecart = entree_tsc.wrapping_sub(precedente_tsc);
+    if ecart < cycles_par_ms.saturating_mul(50) { 0 } else { (ecart / cycles_par_ms).saturating_sub(1) }
 }
 
 extern "x86-interrupt" fn timer_interrupt_handler(stack: InterruptStackFrame) {
@@ -69,11 +86,21 @@ extern "x86-interrupt" fn timer_interrupt_handler(stack: InterruptStackFrame) {
     timer::tick();
     if blackbox_cpu == 0 {
         let precedente = DERNIERE_ENTREE_PIT_TSC.swap(entree_tsc, core::sync::atomic::Ordering::Relaxed);
-        if tic_de_rafale(precedente, entree_tsc, crate::kernel::timer::cycles_par_ms()) {
-            TICS_RAFALE_PIT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        let cpm = crate::kernel::timer::cycles_par_ms();
+        if tic_de_rafale(precedente, entree_tsc, cpm) {
+            use core::sync::atomic::Ordering::Relaxed;
+            TICS_RAFALE_PIT.fetch_add(1, Relaxed);
+            if RAFALE_CONSECUTIVE.fetch_add(1, Relaxed) + 1 == RAFALE_PURGE {
+                PURGES_PIT.fetch_add(1, Relaxed);
+                crate::kernel::timer::purge_pit_en_retard(
+                    TICS_PERDUS_AVANT_RAFALE.load(Relaxed).saturating_sub(RAFALE_PURGE + 1),
+                );
+            }
             notify_end_of_interrupt(InterruptIndex::Timer.as_u8());
             return;
         }
+        RAFALE_CONSECUTIVE.store(0, core::sync::atomic::Ordering::Relaxed);
+        TICS_PERDUS_AVANT_RAFALE.store(tics_perdus(precedente, entree_tsc, cpm), core::sync::atomic::Ordering::Relaxed);
     }
     // BOUCHAUD_GARDE_REDEMARRAGE_V1 : atomiques seulement (mode amorcage).
     crate::kernel::garde_redemarrage::surveille();

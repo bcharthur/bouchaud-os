@@ -1283,7 +1283,8 @@ fn fil_dormeur_masqueur() -> ! {
     {
         let f = DIAG_FIN_MASQUE_NS.load(Ordering::Acquire);
         crate::serial_println!(
-            "SERIE_DORMEUR_JALONS tics_rafale={} fermeture_us={} diag_us={} println_us={} calculs_us={}",
+            "SERIE_DORMEUR_JALONS purges={} tics_rafale={} fermeture_us={} diag_us={} println_us={} calculs_us={}",
+            crate::arch::x86_64::idt::PURGES_PIT.load(Ordering::Relaxed),
             crate::arch::x86_64::idt::TICS_RAFALE_PIT.load(Ordering::Relaxed),
             diag_t1.saturating_sub(f) / 1_000, diag_t2.saturating_sub(diag_t1) / 1_000,
             diag_t3.saturating_sub(diag_t2) / 1_000, diag_t4.saturating_sub(diag_t3) / 1_000
