@@ -247,6 +247,23 @@ class Metriques(unittest.TestCase):
         self.assertIsNone(r["metriques"]["m"])
         self.assertIsNotNone(r["metriques"]["boot"])
 
+    def test_e2e04g_joue_en_dernier_dans_l_onglet_actif(self):
+        # BOUCHAUD_E2E_04G_EN_DERNIER_V1 : Google reel, sous TCG, peut tenir
+        # le WebContent de l'onglet plusieurs minutes (ed0a8e78 : article-1
+        # jamais demarre apres 04G). Aucun parcours bloquant ne le suit, et le
+        # numero d'onglet est releve (Ladybird l'ecrit), pas suppose.
+        d = json.loads((ICI / "scenarios.json").read_text(encoding="utf-8"))
+        scenarios = d["scenarios"]
+        self.assertEqual(scenarios[-1]["id"], "E2E-04G")
+        self.assertFalse(scenarios[-1].get("bloquant", True))
+        etapes = scenarios[-1]["etapes"]
+        for e in etapes:
+            self.assertNotIn("onglet=1 ", e.get("attend", ""), e)
+        releve = [i for i, e in enumerate(etapes) if "(?P<onglet_g>" in e.get("attend", "")]
+        premiere_attente = next(i for i, e in enumerate(etapes) if "document_charge" in e.get("attend", ""))
+        self.assertEqual(len(releve), 1)
+        self.assertLess(releve[0], premiere_attente)
+
     def test_e2e05_ramene_l_onglet_1_avant_d_y_revenir(self):
         d = json.loads((ICI / "scenarios.json").read_text(encoding="utf-8"))
         etapes = [x for x in d["scenarios"] if x["id"] == "E2E-05"][0]["etapes"]
