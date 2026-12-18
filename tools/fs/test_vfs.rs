@@ -4,7 +4,19 @@ extern crate alloc;
 
 #[path = "../../src/fs/vfs/chemins.rs"]
 mod chemins;
-use chemins::{ajoute_absents, inode_de, sous_point};
+use chemins::{ajoute_absents, inode_de, sans_barre_finale, sous_point};
+
+#[test]
+fn une_barre_finale_designe_le_repertoire() {
+    // busybox `ps` : stat("/proc/42/") puis lecture de /proc/42/stat.
+    assert_eq!(sous_point("/proc", "/proc/42/").map(sans_barre_finale), Some(("42", true)));
+    assert_eq!(sans_barre_finale("42"), ("42", false));
+    assert_eq!(sans_barre_finale("self/"), ("self", true));
+    assert_eq!(sans_barre_finale("bouchaud//"), ("bouchaud", true));
+    // `/proc/` : la racine du montage, sans exigence nouvelle.
+    assert_eq!(sous_point("/proc", "/proc/").map(sans_barre_finale), Some(("", false)));
+    assert_eq!(sans_barre_finale(""), ("", false));
+}
 
 #[test]
 fn un_point_ne_prefixe_qu_a_une_frontiere_de_composant() {
