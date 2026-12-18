@@ -220,7 +220,7 @@ pub const INTERNES: &[&str] = &[
     "ordo-rejet-injecte", "ordo-variante", "panic-test", "passwd", "persist-test", "ping", "pip",
     "pip3", "poll-selftest", "poweroff", "profil-rip", "ps", "pwd", "pybrowser", "python",
     "python-selftest", "python3", "resource-selftest", "resstat", "reveil-precis", "rm", "rmdir",
-    "roadmap", "route", "run", "rust-selftest", "rustc", #[cfg(volume_rr)] "rustrover", "safe-mode", "sched-latence",
+    "roadmap", "route", "run", "rust-selftest", "rustc", "safe-mode", "sched-latence",
     "serial-test", "serie-banc-attend", "serie-detenteur-suspendu", "serie-dormeur-masque",
     "serie-lente", "serie-minuteur-perdu", "serie-rafale-masquee", "serie-verrou-suspendu",
     "services", "session", "shutdown", "smoltest", "smpstat", "sonde-ecriture-interne", "source", "stat",
@@ -505,7 +505,7 @@ fn path_candidates(prefix: &str, cwd: usize, out: &mut Vec<String>) {
     };
     let dir = match dir { Some(d) => d, None => return };
     let fs = ramfs::fs();
-    for i in fs.enfants(dir) {
+    for i in 0..ramfs::MAX_NODES {
         if fs.nodes[i].used && i != dir && fs.nodes[i].parent == dir {
             let name = fs.nodes[i].name_str();
             if name.starts_with(base) {
@@ -1824,8 +1824,6 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
 
     use commands as c;
     match argv[0] {
-        #[cfg(volume_rr)]
-        "rustrover" => crate::fs::volume_rr::commande(),
         "true" => 0,
         "false" => 1,
         "logout" | "exit" => 0,
