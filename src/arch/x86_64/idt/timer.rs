@@ -30,6 +30,29 @@ impl Drop for SortieIrqMesuree {
     }
 }
 
+/// P13_REVEIL_COEUR_MUET_V3 -- RAFALE DE TICS DE RATTRAPAGE DU PIT.
+///
+/// Apres une longue section masquee du BSP (3 s au banc, un vCPU retire par
+/// l'hote), le PIT -- seul a battre sur le BSP -- livre les tics perdus les
+/// uns apres les autres : sous KVM (`kvm-pit`, politique `delay` par defaut)
+/// plus de 3 000 interruptions CONSECUTIVES (mesure : `tics_rafale=3100..3300`
+/// sur 3 000 ms masquees). Meme court-circuite, chaque tic coute 5 a 25 us
+/// d'entree/sortie de VM : le coeur zero restait 5 a 100 ms en IRQ, et tout ce
+/// qui l'attendait derriere (fils noyau historiques, tous epingles au BSP)
+/// reprenait d'autant plus tard ; les AP, sans PIT, reprenaient en 20 us.
+///
+/// Un tic arrive a moins du huitieme de sa periode du precedent n'est pas un
+/// battement : c'est un tic du passe. Il n'avance que l'horloge. Des la
+/// `RAFALE_PURGE`-ieme, le noyau reprogramme le PIT -- ce qui jette les tics
+/// en retard de l'hote -- et ajoute lui-meme au compteur ceux qu'il n'a pas
+/// rejoues (l'ecart mesure avant la rafale), pour que `ticks()` reste juste.
+static DERNIERE_ENTREE_PIT_TSC: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static RAFALE_CONSECUTIVE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static TICS_PERDUS_AVANT_RAFALE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+pub static TICS_RAFALE_PIT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+pub static PURGES_PIT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+const RAFALE_PURGE: u64 = 8;
+
 extern "x86-interrupt" fn timer_interrupt_handler(stack: InterruptStackFrame) {
     let entree_tsc = crate::arch::x86_64::cpu::rdtsc();
     smp::note_premiere_irq(InterruptIndex::Timer.as_u8(), stack.instruction_pointer.as_u64(), stack.stack_pointer.as_u64());
@@ -45,6 +68,24 @@ extern "x86-interrupt" fn timer_interrupt_handler(stack: InterruptStackFrame) {
     );
 
     timer::tick();
+    if blackbox_cpu == 0 {
+        let precedente = DERNIERE_ENTREE_PIT_TSC.swap(entree_tsc, core::sync::atomic::Ordering::Relaxed);
+        let cpm = crate::kernel::timer::cycles_par_ms();
+        if crate::kernel::rafale_pit::tic_de_rafale(precedente, entree_tsc, cpm) {
+            use core::sync::atomic::Ordering::Relaxed;
+            TICS_RAFALE_PIT.fetch_add(1, Relaxed);
+            if RAFALE_CONSECUTIVE.fetch_add(1, Relaxed) + 1 == RAFALE_PURGE {
+                PURGES_PIT.fetch_add(1, Relaxed);
+                crate::kernel::timer::purge_pit_en_retard(
+                    TICS_PERDUS_AVANT_RAFALE.load(Relaxed).saturating_sub(RAFALE_PURGE + 1),
+                );
+            }
+            notify_end_of_interrupt(InterruptIndex::Timer.as_u8());
+            return;
+        }
+        RAFALE_CONSECUTIVE.store(0, core::sync::atomic::Ordering::Relaxed);
+        TICS_PERDUS_AVANT_RAFALE.store(crate::kernel::rafale_pit::tics_perdus(precedente, entree_tsc, cpm), core::sync::atomic::Ordering::Relaxed);
+    }
     // BOUCHAUD_GARDE_REDEMARRAGE_V1 : atomiques seulement (mode amorcage).
     crate::kernel::garde_redemarrage::surveille();
     // BOUCHAUD_ATTRIBUTION_REVEIL_V1 : un tic perdu, et ce qu'il interrompt.

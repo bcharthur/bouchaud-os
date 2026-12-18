@@ -207,6 +207,14 @@ fn program_pit(hz: u32) {
     }
 }
 
+/// P13_REVEIL_COEUR_MUET_V3 : jette les tics du PIT que l'hote tient en
+/// retard (reprogrammer le canal 0 remet son compte pendant a zero) et
+/// ajoute au compteur `tics_a_ajouter` tics que le noyau ne rejouera pas.
+pub fn purge_pit_en_retard(tics_a_ajouter: u64) {
+    program_pit(TICKS_PER_SECOND as u32);
+    TICKS.fetch_add(tics_a_ajouter, Ordering::Relaxed);
+}
+
 pub fn tick() {
     TICKS.fetch_add(1, Ordering::Relaxed);
 }
