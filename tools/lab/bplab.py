@@ -19,6 +19,8 @@ fusionner quoi que ce soit, declarer PHYSICAL ce qu'il n'a pas observe.
     bplab.py init                     cles LAB, jeton BRDP, GUID de la cle USB, lab.json
     bplab.py image [COMMIT]           image USB A/B initiale (fichier ; aucun flash)
     bplab.py candidat [COMMIT]        construit, signe et PUBLIE un candidat sur le canal lab
+    bplab.py outils [--version V]     Claude Code : verifie, essaie en VM, signe et PUBLIE ;
+                                      le Trigkey le prend seul, actif au redemarrage suivant
     bplab.py servir                   miroir HTTP du canal lab (a laisser tourner)
     bplab.py deployer [COMMIT]        candidat + declenchement + attente + qualification
     bplab.py qualifier                controles de sante materiels sur ce qui tourne
@@ -54,6 +56,7 @@ import subprocess
 import re
 import sys
 import tarfile
+import tempfile
 import threading
 import time
 import urllib.error
@@ -250,14 +253,15 @@ def arbre_a(commit: str) -> Path:
 
 def volumes_rustrover_requis(p: str, env) -> None:
     """Un candidat `lab-nvme` embarque les index des volumes RustRover et Rust
-    (BO_RR_INDEX, BO_RR_RUST_INDEX, BO_RR_LOGO) : sans eux le noyau signe n'a ni
+    (BO_RR_INDEX, BO_RR_RUST_INDEX, BO_RR_LOGO), et celui de Claude Code
+    (BO_OUTILS_INDEX, `bplab.py outils`) : sans eux le noyau signe n'a ni
     la carte RustRover de Logiciels ni l'atelier. Le contrat des composants ne
     les voit pas ; un build lance sans `volumes.sh` a donc ete qualifie
     PHYSIQUE sans RustRover (16 decembre 2026). BO_LAB_SANS_RUSTROVER=1 le
     permet explicitement."""
     if p != "lab-nvme" or env.get("BO_LAB_SANS_RUSTROVER") == "1":
         return
-    manque = [v for v in ("BO_RR_INDEX", "BO_RR_RUST_INDEX", "BO_RR_LOGO")
+    manque = [v for v in ("BO_RR_INDEX", "BO_RR_RUST_INDEX", "BO_OUTILS_INDEX", "BO_RR_LOGO")
               if not env.get(v) or not Path(env[v]).expanduser().is_file()]
     if manque:
         raise Refus("contrat_produit perdu:rustrover " + " ".join(f"{v}_absent" for v in manque)
@@ -582,6 +586,48 @@ def verifie_candidat_deja_publie(candidat: dict) -> None:
 
 def fait_candidat(args) -> int:
     fait_candidat_commit(resout_commit(args.commit))
+    return 0
+
+
+def fait_outils(args) -> int:
+    """BOUCHAUD_VOLUME_OUTILS_V1 : une version officielle de Claude Code, sans
+    refaire l'image. Rien n'est publie si la provenance, l'essai en VM ou la
+    signature echoue ; l'index n'apparait qu'une fois tous ses blocs en place."""
+    sys.path.insert(0, str(RACINE / "tools/paquets"))
+    from volume_rustrover import construit_outils
+    travail = DONNEES / "outils"
+    travail.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=travail) as d:
+        stage = Path(d) / "stage"
+        (stage / "usr/bin").mkdir(parents=True)
+        for commande in ([sys.executable, str(RACINE / "tools/paquets/claude_officiel.py"), str(stage), "--version", args.version],
+                         ["musl-gcc", "-static-pie", "-fPIE", "-O2", "-Wall", "-Wextra", "-Werror",
+                          str(RACINE / "tools/userland/claude.c"), "-o", str(stage / "usr/bin/claude")]):
+            if subprocess.run(commande).returncode:
+                raise Refus("preparation_refusee " + Path(commande[1]).name)
+        version = json.loads((stage / "usr/lib/claude-code/manifest.json").read_text())["version"]
+        if args.sans_essai:
+            journal("OUTILS_ESSAI", version, "NOT_RUN (--sans-essai)")
+        else:
+            if args.base is None:
+                raise Refus("base_absente : --base STAGE (musl, bash, git, rg) ou --sans-essai")
+            banc = Path(d) / "banc"
+            shutil.copytree(args.base, banc, ignore=shutil.ignore_patterns("claude", "claude-code"))
+            shutil.copytree(stage, banc, dirs_exist_ok=True)
+            if subprocess.run([str(RACINE / "tools/ci/run_claude_natif.sh"), str(banc), version, str(Path(d) / "essai")],
+                              cwd=RACINE).returncode:
+                raise Refus(f"essai_en_vm_refuse {version} : rien n'est publie")
+        sequence = int(time.time())
+        index = travail / f"claude-{version}-{sequence}.index"
+        rr = DONNEES / "canal" / "rr"
+        construit_outils(stage, rr, index, CONF / "lab-ed25519.pem", sequence)
+    if args.sans_publier:
+        journal("OUTILS_PRETS", version, f"BO_OUTILS_INDEX={index}")
+        return 0
+    tmp = rr / ".outils.index.tmp"
+    shutil.copy(index, tmp)
+    os.replace(tmp, rr / "outils.index")
+    journal("OUTILS_PUBLIES", version, f"sequence={sequence} index={index}")
     return 0
 
 
@@ -1549,6 +1595,12 @@ def parseur() -> argparse.ArgumentParser:
             x.add_argument("--banc-ab-panique", action="store_true",
                            help="candidat VOLONTAIREMENT defaillant (panique a chaque demarrage) : "
                                 "succes = retour du chargeur au slot sain (BOUCHAUD_LAB_CANDIDAT_DEFAILLANT_V1)")
+    x = sp.add_parser("outils", help="mettre a jour Claude Code sur le Trigkey, sans nouvelle image")
+    x.add_argument("--version", default="stable", help="stable, latest ou X.Y.Z")
+    x.add_argument("--base", type=Path, default=os.environ.get("BO_OUTILS_BASE"), help="stage de l'essai en VM")
+    x.add_argument("--sans-essai", action="store_true", help="publier sans essai en VM (consigne NOT_RUN)")
+    x.add_argument("--sans-publier", action="store_true", help="index signe pour BO_OUTILS_INDEX seulement")
+    x.set_defaults(f=fait_outils)
     sp.add_parser("servir").set_defaults(f=fait_servir)
     x = sp.add_parser("qualifier")
     x.add_argument("--commit")

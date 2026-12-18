@@ -386,7 +386,7 @@ class VolumesRustRover(unittest.TestCase):
 
     def env(self, d, **plus):
         e = {}
-        for v in ("BO_RR_INDEX", "BO_RR_RUST_INDEX", "BO_RR_LOGO"):
+        for v in ("BO_RR_INDEX", "BO_RR_RUST_INDEX", "BO_OUTILS_INDEX", "BO_RR_LOGO"):
             f = Path(d) / v
             f.write_text("x")
             e[v] = str(f)

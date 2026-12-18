@@ -6,13 +6,15 @@ import ipaddress
 import json
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "paquets"))
-from volume_rustrover import APPLETS, CACHE_PLUGINS, CARGO, CONNEXION, JAVA, MODULES, OUTILS, REQUIS, construit, construit_rust
+from volume_rustrover import (APPLETS, CACHE_PLUGINS, CARGO, CLAUDE, CONNEXION, JAVA, MODULES, OUTILS, REQUIS,
+                              construit, construit_outils, construit_rust)
 from run_rustrover_volume import verifie
 
 
@@ -116,7 +118,7 @@ class Volume(unittest.TestCase):
         requis = [*OUTILS, *CONNEXION, github + "intellij.vcs.github.jar",
                   "etc/terminfo/x/xterm-256color",
                   "usr/lib/rust/bin/cargo", "usr/lib/rust/bin/rustc", CARGO + "config.toml"]
-        for chemin in [*requis, "etc/passwd", github + "profil.json", "usr/lib/claude-code/.credentials.json",
+        for chemin in [*requis, "etc/passwd", github + "profil.json", "usr/lib/claude-code/.credentials.json", *CLAUDE,
                        "home/atelier/.codex/auth.json", "usr/bin/xdg-open-local", "root/.gitconfig"]:
             f = self.stage / chemin
             f.parent.mkdir(parents=True, exist_ok=True)
@@ -145,6 +147,34 @@ class Volume(unittest.TestCase):
         (self.stage / "usr/bin/ld").unlink()
         with self.assertRaisesRegex(ValueError, "usr/bin/ld"):
             construit_rust(self.stage, self.miroir, p, ipaddress.ip_address("127.0.0.1"), 8765)
+
+    def test_outils_signes(self):
+        for chemin in (*CLAUDE, "usr/lib/claude-code/.credentials.json", "usr/bin/rg"):
+            f = self.stage / chemin
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(chemin.encode())
+        d = self.stage.parent
+        subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", d / "cle.pem"], check=True)
+        subprocess.run(["openssl", "pkey", "-in", d / "cle.pem", "-pubout", "-out", d / "pub.pem"], check=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            construit_outils(self.stage, self.miroir, d / "outils.index", d / "cle.pem", 7)
+        index = (d / "outils.index").read_bytes()
+        magie, sequence, taille = struct.unpack(">8sQI", index[:20])
+        self.assertEqual((magie, sequence, len(index)), (b"BOOUTIL1", 7, 20 + 36 + 64))
+        (d / "msg").write_bytes(index[:-64])
+        (d / "sig").write_bytes(index[-64:])
+        self.assertEqual(0, subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-inkey", d / "pub.pem",
+                                            "-in", d / "msg", "-sigfile", d / "sig"], capture_output=True).returncode)
+        # Mêmes blocs que les autres volumes, donc même contrôle.
+        blocs = verifie(b"\0" * 6 + index[16:-64], self.miroir)
+        with tarfile.open(fileobj=io.BytesIO(b"".join(gzip.decompress(p.read_bytes()) for p in blocs.values()))) as tar:
+            self.assertEqual(sorted(CLAUDE), sorted(tar.getnames()))
+        with self.assertRaisesRegex(ValueError, "signature"):
+            construit_outils(self.stage, self.miroir, d / "autre.index", d / "absente.pem", 8)
+        self.assertFalse((d / "autre.index").exists())
+        (self.stage / "usr/bin/claude").unlink()
+        with self.assertRaisesRegex(ValueError, "usr/bin/claude"):
+            construit_outils(self.stage, self.miroir, d / "autre.index", d / "cle.pem", 8)
 
     def test_corruption(self):
         index = self.index()

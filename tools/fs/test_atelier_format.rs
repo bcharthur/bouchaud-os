@@ -177,8 +177,12 @@ fn cache_et_disposition() {
         x[i] ^= 4;
         assert_eq!(Bande::decode(&x), None);
     }
-    assert_eq!(bande_a_remplacer(&[Some(b), None, Some(b)]), 1);
-    assert_eq!(bande_a_remplacer(&[Some(b), Some(Bande { rang: 3, ..b })]), 1);
+    let vieille = Bande { empreinte: [8; 32], rang: 3, ..b };
+    assert_eq!(bande_a_remplacer(&[Some(b), None, Some(b)], &|_| true), 1);
+    assert_eq!(bande_a_remplacer(&[Some(b), Some(vieille)], &|_| false), 1);
+    // La plus ancienne sert encore : une plus recente, inutile, cede.
+    assert_eq!(bande_a_remplacer(&[Some(b), Some(vieille)], &|e| *e == [8; 32]), 0);
+    assert_eq!(bande_a_remplacer(&[Some(b), Some(vieille)], &|_| true), 1);
     assert!(bande_lba(CACHE_BANDES) <= ZONE_DEBUT);
     // Le STATE du Trigkey, et la zone /persist de l'autre slot intacte.
     assert!(tient(995_885_711, 262_144));
