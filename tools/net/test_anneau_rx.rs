@@ -1455,3 +1455,52 @@ fn le_8168h_du_trigkey_est_reconnu_et_lui_seul() {
         assert!(!anneau::est_8168h(autre), "{autre:#x}");
     }
 }
+
+// BOUCHAUD_RTL8168_REPLI_V1 -- le profil de repli et le rythme de reprise.
+
+#[test]
+fn le_repli_n_arrive_qu_apres_deux_reinitialisations_sans_effet() {
+    use anneau::{profil_pour, Profil};
+    assert_eq!(profil_pour(0, false), Profil::Normal);
+    assert_eq!(profil_pour(1, false), Profil::Normal);
+    assert_eq!(profil_pour(2, false), Profil::Repli);
+    assert_eq!(profil_pour(9, false), Profil::Repli);
+}
+
+#[test]
+fn le_repli_est_collant_meme_quand_la_serie_repart_a_zero() {
+    use anneau::{profil_pour, Profil};
+    // Reception revenue (serie remise a zero) : le profil reste celui qui a
+    // marche, jusqu'au prochain demarrage.
+    assert_eq!(profil_pour(0, true), Profil::Repli);
+}
+
+#[test]
+fn la_reprise_ralentit_puis_plafonne_sans_jamais_s_arreter() {
+    use anneau::attente_avant_reinit_ns as attente;
+    assert_eq!(attente(0), 0);
+    assert_eq!(attente(1), 5_000_000_000);
+    assert_eq!(attente(2), 10_000_000_000);
+    assert_eq!(attente(3), 20_000_000_000);
+    let mut precedente = 0;
+    for n in 0..200u32 {
+        let a = attente(n);
+        assert!(a >= precedente, "decroit a n={n}");
+        assert!(a <= 300_000_000_000, "depasse le plafond a n={n}");
+        precedente = a;
+    }
+    assert_eq!(attente(u32::MAX), 300_000_000_000);
+    assert!(attente(200) > 0, "plus aucune tentative : le reseau ne se reprendrait plus seul");
+}
+
+#[test]
+fn une_reinitialisation_trop_proche_de_la_precedente_est_differee() {
+    use anneau::peut_reinitialiser as peut;
+    assert!(peut(1, 0, 0), "premiere reinitialisation : jamais differee");
+    assert!(peut(100, 0, 5));
+    // Apres un echec, 5 s d'attente.
+    assert!(!peut(10_000_000_000, 6_000_000_000, 1));
+    assert!(peut(11_000_000_000, 6_000_000_000, 1));
+    // Horloge qui recule : ni panique ni blocage definitif.
+    assert!(!peut(1_000, 9_000_000_000, 1));
+}

@@ -1093,6 +1093,8 @@ fn network_sample(ts_ns: u64) {
             "rx_desc_rearmed_lap1={} rx_desc_reused_lap2={} rx_ok_without_progress={} ",
             // PRESENCE, ATTACHEMENT, SERVICE : trois faits, pas un booleen.
             "nic_present={} nic_bound={} nic_state={} nic_resets={} nic_resets_ok={} ",
+            // BOUCHAUD_RTL8168_REPLI_V1 : le profil de la carte et la serie en cours.
+            "nic_repli={} nic_reinit_sans_effet={} ",
             // L'ECHELLE DE LA REPONSE DNS. Le premier barreau nul dont le
             // predecesseur ne l'est pas nomme l'etage qui laisse tomber le
             // datagramme -- et `dns53_verdict` le dit en toutes lettres.
@@ -1142,6 +1144,7 @@ fn network_sample(ts_ns: u64) {
         crate::drivers::rtl8168::attache() as u8,
         crate::drivers::rtl8168::etat_pilote().nom(),
         nic.reinitialisations, nic.reinitialisations_ok,
+        nic.repli as u8, nic.reinit_sans_effet,
         dns53(crate::net::sonde_dns::Barreau::RxEthernet),
         dns53(crate::net::sonde_dns::Barreau::RxIpv4),
         dns53(crate::net::sonde_dns::Barreau::RxUdp),

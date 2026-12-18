@@ -225,7 +225,8 @@ unsafe fn relance_autonegociation() -> bool {
         let _ = mdio_ecrit(MII_BMCR, bmcr & !BMCR_VEILLE);
     }
     let _ = mdio_ecrit(MII_ANAR, ANAR_10_100);
-    let _ = mdio_ecrit(MII_GBCR, GBCR_1000);
+    // Repli : le gigabit n'est plus annonce, le lien monte a 100 Mb/s au plus.
+    let _ = mdio_ecrit(MII_GBCR, if REPLI.load(Ordering::Relaxed) { 0 } else { GBCR_1000 });
     let ok = mdio_ecrit(MII_BMCR, BMCR_AUTONEGOCIATION | BMCR_RELANCE);
     crate::serial_println!(
         "BOUCHAUD_TRIGKEY_RTL8168_AUTONEG bmcr_avant={:#06x} relance={}",
@@ -545,6 +546,14 @@ const FENETRE_PROGRES_NS: u64 = 1_000_000_000;
 static mut SUIVI_VERDICT: anneau::SuiviVerdict = anneau::SuiviVerdict::nouveau();
 /// Demandes de reprise repoussees parce qu'un verdict courait encore.
 static REPRISES_DIFFEREES: AtomicU64 = AtomicU64::new(0);
+
+// BOUCHAUD_RTL8168_REPLI_V1 -- le profil de repli (voir `anneau::Profil`).
+// `REPLI` est collant jusqu'au prochain demarrage ; `REINIT_SANS_EFFET` compte
+// les reinitialisations de la serie de pannes en cours et repart a zero quand
+// la reception reprend ; `REINIT_DERNIERE_NS` espace les tentatives.
+static REPLI: AtomicBool = AtomicBool::new(false);
+static REINIT_SANS_EFFET: AtomicU32 = AtomicU32::new(0);
+static REINIT_DERNIERE_NS: AtomicU64 = AtomicU64::new(0);
 /// Fenetre laissee a une reprise pour faire ses preuves.
 const FENETRE_VERDICT_NS: u64 = 3_000_000_000;
 
@@ -653,6 +662,10 @@ pub struct Releve {
     pub pilote: u8,
     pub reinitialisations: u64,
     pub reinitialisations_ok: u64,
+    /// BOUCHAUD_RTL8168_REPLI_V1 : la carte est programmee en profil de repli.
+    pub repli: bool,
+    /// Reinitialisations de la serie de pannes en cours, sans effet.
+    pub reinit_sans_effet: u32,
 }
 
 /// L'etat du pilote, en une lecture. Sans effet de bord sur le materiel.
@@ -731,6 +744,8 @@ pub fn releve() -> Releve {
             pilote: etat_pilote() as u8,
             reinitialisations: REINITIALISATIONS.load(Ordering::Relaxed),
             reinitialisations_ok: REINITIALISATIONS_OK.load(Ordering::Relaxed),
+            repli: REPLI.load(Ordering::Relaxed),
+            reinit_sans_effet: REINIT_SANS_EFFET.load(Ordering::Relaxed),
         }
     }
 }
@@ -1194,7 +1209,9 @@ unsafe fn programme_le_mac() -> bool {
             );
         }
 
-        if anneau::est_8168h(identifiant) {
+        // Repli : les reglages optionnels du 8168h sont laisses aux valeurs
+        // d'usine de la puce.
+        if anneau::est_8168h(identifiant) && !REPLI.load(Ordering::Relaxed) {
             regle_le_8168h();
         }
 
@@ -2173,6 +2190,9 @@ pub fn repare_si_demande() -> bool {
         publie_le_verdict(issue);
 
         if issue_effective == Some(true) {
+            // La reception repart : la serie de pannes est close. Le repli,
+            // lui, reste (voir `anneau::profil_pour`).
+            REINIT_SANS_EFFET.store(0, Ordering::Relaxed);
             REPARATION_DIFFEREE_EN_ATTENTE.store(false, Ordering::Release);
             REPARATION_DEMANDEE.store(false, Ordering::Release);
         } else if let Some(verdict) = issue {
@@ -2346,6 +2366,25 @@ unsafe fn reconstruit_anneau() {
     write8(REG_CHIP_CMD, CMD_TX_ENABLE | CMD_RX_ENABLE);
 }
 
+/// BOUCHAUD_RTL8168_REPLI_V1 : la reinitialisation coupe le lien. Si les
+/// precedentes n'ont rien rendu, on espace les suivantes -- sans jamais les
+/// abandonner, et sans jamais redemarrer la machine. `true` : pas encore.
+fn reinitialisation_differee(degre: anneau::Degre, maintenant: u64) -> bool {
+    if degre < anneau::Degre::ReinitialiseCarte {
+        return false;
+    }
+    let sans_effet = REINIT_SANS_EFFET.load(Ordering::Relaxed);
+    if anneau::peut_reinitialiser(maintenant, REINIT_DERNIERE_NS.load(Ordering::Relaxed), sans_effet) {
+        return false;
+    }
+    crate::serial_println!(
+        "BOUCHAUD_NET_RTL8168_REINIT_DIFFEREE sans_effet={} attente_ns={}",
+        sans_effet,
+        anneau::attente_avant_reinit_ns(sans_effet),
+    );
+    true
+}
+
 /// L'echelle de reprise, du moins invasif au plus invasif.
 ///
 /// # Ne pas couper le lien pour une anomalie de reception
@@ -2387,6 +2426,10 @@ unsafe fn repare_reception() -> Option<bool> {
         REPRISES_SANS_EFFET.load(Ordering::Relaxed),
     );
     REPARATION_DEGRE.store(degre as u64, Ordering::Relaxed);
+
+    if reinitialisation_differee(degre, maintenant) {
+        return None;
+    }
 
     // L'ETAT QUE LA REPRISE TROUVE, avant qu'elle n'agisse. Le releve serie
     // ci-dessous part dans un port absent sur la TRIGKEY : sans cet
@@ -2437,6 +2480,30 @@ unsafe fn repare_reception() -> Option<bool> {
         // negociation, et on garde l'identite PCI quoi qu'il arrive.
         REINITIALISATIONS.fetch_add(1, Ordering::Relaxed);
         pose_etat(crate::drivers::etat_pilote::Etat::Reprise);
+
+        // BOUCHAUD_RTL8168_REPLI_V1 : l'evenement part AVANT l'action, comme
+        // `RX_RECOVERY_BEGIN` -- si la reinitialisation fige la machine, la
+        // boite noire sait deja quel profil elle allait poser.
+        let sans_effet = REINIT_SANS_EFFET.fetch_add(1, Ordering::Relaxed);
+        REINIT_DERNIERE_NS.store(maintenant, Ordering::Relaxed);
+        let profil = anneau::profil_pour(sans_effet, REPLI.load(Ordering::Relaxed));
+        let entre_en_repli = profil == anneau::Profil::Repli && !REPLI.swap(true, Ordering::AcqRel);
+        lab::emets(
+            lab::Categorie::Rtl8168,
+            lab::id::RX_REPLI,
+            [
+                (profil == anneau::Profil::Repli) as u64,
+                sans_effet as u64 + 1,
+                anneau::attente_avant_reinit_ns(sans_effet + 1),
+                (profil == anneau::Profil::Normal) as u64,
+            ],
+        );
+        if entre_en_repli {
+            crate::serial_println!(
+                "BOUCHAUD_NET_RTL8168_REPLI entree sans_effet={} gigabit=non reglages_8168h=usine",
+                sans_effet + 1,
+            );
+        }
         let remise_en_service = programme_le_materiel();
         if remise_en_service {
             relance_autonegociation();
