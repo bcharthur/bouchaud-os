@@ -1,6 +1,12 @@
 name: Atelier
 on:
   workflow_call:
+    inputs:
+      # Image du run Bouchaud CI (profil FABRIC). Vide : integration.yml, qui
+      # publie `integration-bootimage` (profil FULL, inchange).
+      bootimage_artifact:
+        type: string
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -20,19 +26,36 @@ jobs:
       - name: QEMU
         run: |
           tools/ci/apt-installe-ubuntu.sh qemu-system-x86
-      - uses: actions/download-artifact@v4
+      - if: inputs.bootimage_artifact == ''
+        uses: actions/download-artifact@v4
         with:
           name: integration-bootimage
           path: image
+      - if: inputs.bootimage_artifact != ''
+        uses: ./.github/actions/fabric-bootimage
+        with:
+          artifact: ${{ inputs.bootimage_artifact }}
+      - name: Image du noyau
+        id: image
+        env:
+          BOOTIMAGE_ARTIFACT: ${{ inputs.bootimage_artifact }}
+        run: |
+          if [ -n "$BOOTIMAGE_ARTIFACT" ]; then
+            boot=target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin
+          else
+            boot=image/bootimage-bouchaud-os.bin
+          fi
+          test -s "$boot"
+          echo "boot=$boot" >> "$GITHUB_OUTPUT"
       - name: Acces a /dev/kvm
         run: |
           sudo chmod 666 /dev/kvm
           ls -l /dev/kvm
       - name: Atelier sous KVM, SMP2
-        run: python3 tools/ci/banc_atelier.py --boot image/bootimage-bouchaud-os.bin --sortie atelier-kvm-smp2 --accel kvm --smp 2 --exige-sans-es --etiquette kvm-smp2
+        run: python3 tools/ci/banc_atelier.py --boot ${{ steps.image.outputs.boot }} --sortie atelier-kvm-smp2 --accel kvm --smp 2 --exige-sans-es --etiquette kvm-smp2
       - name: Atelier sous TCG, SMP2
         if: ${{ !cancelled() }}
-        run: python3 tools/ci/banc_atelier.py --boot image/bootimage-bouchaud-os.bin --sortie atelier-tcg-smp2 --accel tcg --smp 2 --exige-sans-es --etiquette tcg-smp2
+        run: python3 tools/ci/banc_atelier.py --boot ${{ steps.image.outputs.boot }} --sortie atelier-tcg-smp2 --accel tcg --smp 2 --exige-sans-es --etiquette tcg-smp2
       - uses: actions/upload-artifact@v4
         if: always()
         with:

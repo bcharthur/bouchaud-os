@@ -15,7 +15,7 @@ on:
         description: Périmètre des bancs migrés
         type: choice
         default: all
-        options: [all, gpu, security, storage, p13, memory, ipc]
+        options: [all, gpu, security, storage, p13, memory, ipc, atelier]
 
 permissions:
   contents: read
@@ -35,6 +35,7 @@ jobs:
       p13: ${{ steps.plan.outputs.p13 }}
       ipc: ${{ steps.plan.outputs.ipc }}
       memory: ${{ steps.plan.outputs.memory }}
+      atelier: ${{ steps.plan.outputs.atelier }}
       any: ${{ steps.plan.outputs.any }}
       profile: ${{ steps.plan.outputs.profile }}
       proof_branch: ${{ steps.plan.outputs.proof_branch }}
@@ -117,7 +118,7 @@ jobs:
               print(f"proof_fabric={manual}", file=stream)
               for domain in sorted(domains):
                   print(f"{domain}={'true' if domain in selected else 'false'}", file=stream)
-              print(f"any={'true' if set(selected) & {'gpu', 'security', 'storage', 'p13', 'memory'} else 'false'}", file=stream)
+              print(f"any={'true' if set(selected) & {'gpu', 'security', 'storage', 'p13', 'memory', 'atelier'} else 'false'}", file=stream)
           PY
       - uses: actions/upload-artifact@v4
         with:
@@ -201,11 +202,21 @@ jobs:
     if: needs.plan.outputs.ipc == 'true'
     uses: ./.github/workflows/native-ipc-runtime.yml
 
+  # BOUCHAUD_QUALIFICATION_PROPORTIONNEE_V1 : le banc de reactivite du bureau
+  # Atelier (contrat ATELIER.L6.RESPONSIVENESS, declare FABRIC dans le registre)
+  # n'etait execute que par integration.yml, donc seulement sous FULL.
+  atelier:
+    needs: [plan, kernel]
+    if: needs.plan.outputs.atelier == 'true'
+    uses: ./.github/workflows/fabric-atelier.yml
+    with:
+      bootimage_artifact: ${{ needs.kernel.outputs.artifact }}
+
   verdict:
     outputs:
       attempt: ${{ steps.scope-attempt.outputs.attempt }}
     name: Bouchaud Fabric (périmètre migré)
-    needs: [plan, kernel, gpu-witness, gpu-refus, storage-nvme, gpu, security, storage, p13, memory, ipc]
+    needs: [plan, kernel, gpu-witness, gpu-refus, storage-nvme, gpu, security, storage, p13, memory, ipc, atelier]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
