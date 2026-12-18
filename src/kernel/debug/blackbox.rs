@@ -1152,7 +1152,33 @@ fn network_sample(ts_ns: u64) {
         crate::net::sonde_dns::verdict(),
     );
     let _ = append(KIND_NETWORK, out.as_bytes(), ts_ns, crate::drivers::serial::trace_total_bytes());
+    lab_sample(ts_ns);
     hid_points_sample(ts_ns);
+}
+
+/// LA PILE DE DIAGNOSTIC, A COTE DE LA CARTE.
+///
+/// Le 18/12, le Trigkey a cesse de repondre a l'ARP du PC pendant 8 h alors
+/// que la carte emettait et recevait encore : le releve `nic` ne pouvait pas
+/// dire si le fil BRDP tournait encore, ni si l'ARP du LAB lui arrivait.
+/// `brdp_age_ms` (depuis le dernier tour de boucle) et `lab_arp_rx` qui
+/// monte ou non tranchent entre un fil fige et une trame qui n'arrive pas.
+fn lab_sample(ts_ns: u64) {
+    use crate::net::diag_distant as d;
+    let (arp, icmp, tcp, posees, retirees, perdues, occupation) = d::etat_ingress();
+    let (tours, dernier_ms, rx, tx, tx_ok) = d::serveur::etat_boucle();
+    let maintenant_ms = crate::kernel::timer::monotonic_ms();
+    let age = |t: u64| if t == 0 { u64::MAX } else { maintenant_ms.saturating_sub(t) };
+    let ip = d::ip();
+    let bail = d::ip_bail();
+    let mut out = Text::new();
+    let _ = write!(out,
+        "lab ts_ns={} ip={}.{}.{}.{} bail={}.{}.{}.{} arme={} client={} brdp_age_ms={} brdp_tours={} brdp_rx_age_ms={} brdp_rx={} brdp_tx={} brdp_tx_ok={} lab_arp_rx={} lab_icmp_rx={} lab_tcp_rx={} lab_q_put={} lab_q_get={} lab_q_lost={} lab_q_depth={}\n",
+        ts_ns, ip[0], ip[1], ip[2], ip[3], bail[0], bail[1], bail[2], bail[3],
+        d::serveur::arme() as u8, d::client_authentifie().is_some() as u8,
+        age(d::serveur::dernier_tour_ms()), tours, age(dernier_ms), rx, tx, tx_ok,
+        arp, icmp, tcp, posees, retirees, perdues, occupation);
+    let _ = append(KIND_NETWORK, out.as_bytes(), ts_ns, crate::drivers::serial::trace_total_bytes());
 }
 
 // P18_SERVICE_GUARDIAN_V1: evenements rares poses dans le tambour RAM.
