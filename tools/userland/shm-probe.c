@@ -433,6 +433,83 @@ static void verifie_memfd_creux_concurrent(void)
     close(fd);
 }
 
+// BOUCHAUD_MEMFD_CREUX_SERIALISE_V1, 2e volet : une troncature concurrente a
+// une ecriture. Le pere ajoute des blocs 'P' (O_APPEND), le fils tronque le
+// memfd a zero en boucle. Chaque ecriture creuse et chaque troncature font,
+// l'une l'allocation et le remplissage de pages, l'autre leur effacement et
+// la republication de la taille logique. Sans serialisation, l'effacement
+// d'une troncature peut zeroter une page qu'une ecriture remplit au meme
+// instant : un bloc de la zone vivante se retrouve DECHIRE (moitie 'P',
+// moitie zero). Avec le verrou, un bloc est toujours ENTIER -- tout 'P' (une
+// ecriture complete) ou tout zero (un trou laisse par une troncature). Un
+// bloc dechire est la preuve de la course. C'est une GARDE : en TCG
+// mono-thread, les deux acteurs ne touchent jamais la meme page au meme
+// cycle, donc le dechirement ne se reproduit que sous vrai parallelisme
+// (KVM, materiel). Le test atteste surtout que le memfd survit a la tempete
+// et reste sain ; la correction tient par construction (serialisation, comme
+// le i_rwsem de Linux entre truncate et write).
+static int bloc_dechire(int fd, off_t taille)
+{
+    unsigned char b[BLOC];
+    for (off_t o = 0; o + BLOC <= taille; o += BLOC) {
+        if (pread(fd, b, BLOC, o) != BLOC)
+            return -1;
+        int p = 0, z = 0;
+        for (int k = 0; k < BLOC; k++) {
+            if (b[k] == 'P') p++;
+            else if (b[k] == 0) z++;
+        }
+        if (p != 0 && z != 0)
+            return 1; // moitie ecrite, moitie effacee : la course
+        if (p + z != BLOC)
+            return 2; // octet etranger : corruption de page
+    }
+    return 0;
+}
+
+static void verifie_troncature_vs_ecriture(void)
+{
+    enum { TOURS = 600 };
+    int fd = (int)syscall(SYS_memfd_create, "creux-troncature", 0);
+    verifie("memfd creux pour la troncature", fd >= 0 && ftruncate(fd, CREUX) == 0
+            && ftruncate(fd, 0) == 0 && fcntl(fd, F_SETFL, O_APPEND) == 0, NULL);
+    pid_t enfant = fork();
+    if (enfant == 0) {
+        // Le fils tronque sans relache : il efface puis republie la taille.
+        for (int i = 0; i < TOURS; i++) {
+            if (ftruncate(fd, 0) != 0) _exit(7);
+        }
+        _exit(0);
+    }
+    // Le pere ajoute des blocs pleins de 'P' pendant ce temps.
+    unsigned char b[BLOC];
+    memset(b, 'P', BLOC);
+    for (int i = 0; i < TOURS; i++) {
+        if (write(fd, b, BLOC) != BLOC) { /* course avec la troncature : toleree */ }
+    }
+    int statut = 0;
+    waitpid(enfant, &statut, 0);
+    struct stat etat;
+    int dechire = -2;
+    if (fstat(fd, &etat) == 0)
+        dechire = bloc_dechire(fd, etat.st_size);
+    char detail[96];
+    snprintf(detail, sizeof detail, "taille %ld, verdict %d",
+             fstat(fd, &etat) == 0 ? (long)etat.st_size : -1L, dechire);
+    verifie("troncature vs ecriture : aucun bloc dechire",
+            WIFEXITED(statut) && WEXITSTATUS(statut) == 0 && dechire == 0, detail);
+
+    // Le memfd reste utilisable apres la tempete : un cycle complet redonne
+    // une zone entierement a zero (une croissance depuis zero expose des trous).
+    unsigned char z[BLOC];
+    int propre = ftruncate(fd, 0) == 0 && ftruncate(fd, CREUX) == 0
+        && pread(fd, z, BLOC, CREUX - BLOC) == BLOC;
+    for (int k = 0; propre && k < BLOC; k++)
+        if (z[k] != 0) propre = 0;
+    verifie("memfd creux sain apres la tempete de troncatures", propre, NULL);
+    close(fd);
+}
+
 int main(void)
 {
     printf("shm-probe: memoire partagee entre processus\n");
@@ -538,6 +615,7 @@ int main(void)
     verifie_eviction();
     verifie_grand_memfd();
     verifie_memfd_creux_concurrent();
+    verifie_troncature_vs_ecriture();
 
     printf("RESULTAT : %d verification(s) en echec (%d passees)\n",
            echecs, reussites);

@@ -2709,6 +2709,14 @@ pub fn sys_ftruncate(fd: i32, length: usize) -> i64 {
     if backing::is_disk_backed(node) {
         return -errno::EROFS;
     }
+    // BOUCHAUD_MEMFD_CREUX_SERIALISE_V1 : une troncature d'un memfd creux
+    // choisit la taille logique, efface les pages au-dela, puis la publie ;
+    // une ecriture creuse fait les memes pas dans l'autre sens. Les deux
+    // doivent s'exclure : sinon une reduction efface le contenu d'une page
+    // qu'une ecriture concurrente vient de remplir (donnees perdues), ou la
+    // taille `creux` publiee ne designe plus les pages reellement remplies.
+    // Le meme verrou dormant que l'ecriture, pris AVANT `fs` comme elle.
+    let _ecriture = ECRITURES_CREUX.lock();
     let mut fs = ramfs::fs();
     match fs.retaille_creux(node, length) {
         Some(Ok(ancienne)) => {
