@@ -234,3 +234,21 @@ plus trois essais, jamais compte ; un ECHEC n'est jamais rejoue ; trois
 non-qualifiants de suite restent NON_QUALIFIANT (rouge). Chaque essai est
 archive. Utilise par p13-cible-kvm et os-primitives (production et temoin) ;
 `verifie-reveil-coeur-muet.py` le verrouille (19 mutations).
+
+## V3 -- rafale de tics de rattrapage du PIT (BSP)
+
+Cause du « témoin épinglé qui reprend 3 à 100 ms après le masquage » (KVM
+SMP2, cœur 0 = BSP). Après 3 s masquées, `kvm-pit` (politique `delay`) livre
+plus de 3 000 tics perdus à la suite sur le BSP, seul cœur à battre sur le PIT :
+5 à 100 ms d'IRQ (`fermeture_us`, run KVM 50303032191), pendant lesquelles
+tout fil épinglé au BSP attend ; les AP reprennent en ~20 µs. Même
+court-circuité, un tic coûte 5 à 25 µs de sortie de VM.
+
+Correctif (`idt/timer.rs`, décisions pures dans `time/rafale_pit.rs`, test
+hôte `tools/smp/test-rafale-pit.sh`) : un tic à moins de 1/8 de période du
+précédent n'avance que l'horloge ; au 8e, le noyau reprogramme le PIT (ce qui
+jette le retard de l'hôte) et ajoute lui-même au compteur les tics non
+rejoués. Aucun seuil de banc modifié. Preuve KVM (`p13-cible-kvm`, run
+50313081506) : `fermeture_us` 0,1–0,8 ms, 10/10 SMP2 et 5/5 SMP4 OK, témoin
+historique toujours en ECHEC attendu. PHYSICAL : NOT_RUN (le PIT physique ne
+met pas de tics en file).
