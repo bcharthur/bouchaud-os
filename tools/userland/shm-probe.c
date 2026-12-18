@@ -433,6 +433,100 @@ static void verifie_memfd_creux_concurrent(void)
     close(fd);
 }
 
+// BOUCHAUD_MEMFD_CREUX_ATOMIQUE_V1 -- (1) un `write` O_APPEND de plus d'une
+// tranche de copie du noyau (256 Kio) reste UN bloc contigu : deux ecrivains
+// ne s'entrelacent pas. (2) Une troncature ne s'intercale pas dans une
+// ecriture creuse volumineuse : un bloc relu apres coup est entier, jamais
+// moitie ecrit moitie efface.
+#define GRAND_BLOC (640UL * 1024) /* 2,5 tranches */
+#define GRANDS_BLOCS 6
+static unsigned char tampon_grand[GRAND_BLOC];
+
+static int bloc_uniforme(const unsigned char *b, unsigned long n, unsigned char *octet)
+{
+    for (unsigned long i = 1; i < n; i++)
+        if (b[i] != b[0])
+            return 0;
+    *octet = b[0];
+    return 1;
+}
+
+static void ecrit_grands_blocs(int fd, unsigned char tag)
+{
+    memset(tampon_grand, tag, GRAND_BLOC);
+    for (int i = 0; i < GRANDS_BLOCS; i++)
+        if (write(fd, tampon_grand, GRAND_BLOC) != (ssize_t)GRAND_BLOC)
+            _exit(7);
+}
+
+static void verifie_memfd_creux_gros_ajouts(void)
+{
+    int fd = (int)syscall(SYS_memfd_create, "creux-gros-ajouts", 0);
+    verifie("memfd creux pour gros ajouts", fd >= 0 && ftruncate(fd, CREUX) == 0
+            && fcntl(fd, F_SETFL, O_APPEND) == 0, NULL);
+    pid_t enfant = fork();
+    if (enfant == 0) {
+        ecrit_grands_blocs(fd, 'F');
+        _exit(0);
+    }
+    ecrit_grands_blocs(fd, 'P');
+    int statut = 0;
+    waitpid(enfant, &statut, 0);
+    int p = 0, f = 0, entiers = 1;
+    for (int i = 0; i < 2 * GRANDS_BLOCS; i++) {
+        unsigned char octet = 0;
+        if (pread(fd, tampon_grand, GRAND_BLOC, (off_t)(CREUX + i * GRAND_BLOC)) != (ssize_t)GRAND_BLOC
+            || !bloc_uniforme(tampon_grand, GRAND_BLOC, &octet)) {
+            entiers = 0;
+            break;
+        }
+        if (octet == 'P') p++;
+        else if (octet == 'F') f++;
+        else { entiers = 0; break; }
+    }
+    struct stat etat;
+    char detail[96];
+    snprintf(detail, sizeof detail, "pere %d, fils %d, entiers %d", p, f, entiers);
+    verifie("gros ajouts concurrents : chacun reste un bloc entier",
+            WIFEXITED(statut) && WEXITSTATUS(statut) == 0 && fstat(fd, &etat) == 0
+            && etat.st_size == (off_t)(CREUX + 2 * GRANDS_BLOCS * GRAND_BLOC)
+            && entiers && p == GRANDS_BLOCS && f == GRANDS_BLOCS, detail);
+    close(fd);
+}
+
+#define TRONC_BASE (6UL << 20)
+#define TRONC_TOURS 40
+
+static void verifie_memfd_creux_troncature(void)
+{
+    int fd = (int)syscall(SYS_memfd_create, "creux-troncature", 0);
+    verifie("memfd creux pour troncatures", fd >= 0 && ftruncate(fd, TRONC_BASE) == 0, NULL);
+    pid_t enfant = fork();
+    if (enfant == 0) {
+        memset(tampon_grand, 'W', GRAND_BLOC);
+        for (int i = 0; i < TRONC_TOURS; i++)
+            if (pwrite(fd, tampon_grand, GRAND_BLOC, (off_t)TRONC_BASE) != (ssize_t)GRAND_BLOC)
+                _exit(7);
+        _exit(0);
+    }
+    int statut = 0;
+    for (;;) {
+        ftruncate(fd, TRONC_BASE);
+        ftruncate(fd, TRONC_BASE + GRAND_BLOC);
+        if (waitpid(enfant, &statut, WNOHANG) == enfant)
+            break;
+    }
+    // Une derniere reduction/extension apres la fin de l'ecrivain : tout ce
+    // qui est au-dela de TRONC_BASE doit relire a zero.
+    int ok = WIFEXITED(statut) && WEXITSTATUS(statut) == 0
+        && ftruncate(fd, TRONC_BASE) == 0 && ftruncate(fd, TRONC_BASE + GRAND_BLOC) == 0
+        && pread(fd, tampon_grand, GRAND_BLOC, (off_t)TRONC_BASE) == (ssize_t)GRAND_BLOC;
+    unsigned char octet = 1;
+    verifie("apres troncature, l'au-dela relit a zero (aucune ecriture rendue apres l'effacement)",
+            ok && bloc_uniforme(tampon_grand, GRAND_BLOC, &octet) && octet == 0, NULL);
+    close(fd);
+}
+
 int main(void)
 {
     printf("shm-probe: memoire partagee entre processus\n");
@@ -538,6 +632,8 @@ int main(void)
     verifie_eviction();
     verifie_grand_memfd();
     verifie_memfd_creux_concurrent();
+    verifie_memfd_creux_gros_ajouts();
+    verifie_memfd_creux_troncature();
 
     printf("RESULTAT : %d verification(s) en echec (%d passees)\n",
            echecs, reussites);
