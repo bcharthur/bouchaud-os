@@ -94,7 +94,7 @@ echo "${ligne:-SERIE_DORMEUR_MASQUE absent}"
 # le masqueur (debut et fin de l'episode) -- dans la sortie du banc, donc dans
 # le job, sans l'artefact. N'entre dans aucun critere ci-dessous.
 sed -E 's/\x1b\[[0-9;]*m//g' "$LOG" | tr -d '\r' | grep -aoE 'SERIE_DORMEUR_SILENCE .*' | head -n 2 | cut -c1-900 || true
-sed -E 's/\x1b\[[0-9;]*m//g' "$LOG" | tr -d '\r' | grep -aoE 'SERIE_DORMEUR_(REPRISE|NOMS) .*' | cut -c1-1500 || true
+sed -E 's/\x1b\[[0-9;]*m//g' "$LOG" | tr -d '\r' | grep -aoE 'SERIE_DORMEUR_(REPRISE|JALONS) .*' | cut -c1-1500 || true
 
 # 1. Conditions de REPRODUCTION : sans elles le banc ne demontre rien.
 #    NON_QUALIFIANT (code 2), jamais vert.

@@ -1262,11 +1262,14 @@ fn fil_dormeur_masqueur() -> ! {
         DORMEUR_MASQUE.store(false, Ordering::Release);
         DIAG_FIN_MASQUE_NS.store(crate::kernel::timer::monotonic_ns().max(1), Ordering::Release);
     });
+    let diag_t1 = crate::kernel::timer::monotonic_ns();
     let diag_apres = {
         let idx = DIAG_EPINGLE_INDEX.load(Ordering::Acquire);
         (crate::kernel::task::instantane_reveil(idx), crate::kernel::task::instantane_coeur(ici))
     };
+    let diag_t2 = crate::kernel::timer::monotonic_ns();
     crate::serial_println!("SERIE_DORMEUR_ACK_CR3 coeur={} acquittements={}", ici, ack_cr3);
+    let diag_t3 = crate::kernel::timer::monotonic_ns();
     let tours = DORMEUR_TOURS.load(Ordering::Acquire).saturating_sub(tours_avant);
     // L'ecart compte aussi le silence EN COURS a la fin du masquage : un
     // dormeur bloque tout du long n'a jamais mesure son propre ecart.
@@ -1275,7 +1278,16 @@ fn fil_dormeur_masqueur() -> ! {
     let ecart_ms = DORMEUR_ECART_MAX_NS.load(Ordering::Acquire).max(silence) / 1_000_000;
     let (_, _, coeur_apres) = crate::kernel::task::etat_tache_brut(DORMEUR_TACHE.load(Ordering::Acquire));
     // Laisser le temoin epingle reprendre apres le masquage.
+    let diag_t4 = crate::kernel::timer::monotonic_ns();
     crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(50));
+    {
+        let f = DIAG_FIN_MASQUE_NS.load(Ordering::Acquire);
+        crate::serial_println!(
+            "SERIE_DORMEUR_JALONS fermeture_us={} diag_us={} println_us={} calculs_us={}",
+            diag_t1.saturating_sub(f) / 1_000, diag_t2.saturating_sub(diag_t1) / 1_000,
+            diag_t3.saturating_sub(diag_t2) / 1_000, diag_t4.saturating_sub(diag_t3) / 1_000
+        );
+    }
     crate::serial_println!(
         "SERIE_DORMEUR_MASQUE coeur={} masque_ms={} tours_pendant={} ecart_max_ms={} coeur_du_dormeur_apres={} \
          cible_atteinte=1 coeurs={} autres_coeurs_au_repos={} doubles={} incoherences={} \
