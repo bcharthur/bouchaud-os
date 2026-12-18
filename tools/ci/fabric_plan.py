@@ -27,8 +27,9 @@ OWNERS = {
     "cpu": ("src/kernel/scheduler/", "src/kernel/process/", "src/arch/", "src/kernel/timer/"),
     "memory": ("src/kernel/memory/",),
     "ipc": ("src/kernel/native/", "src/compat/linux/"),
-    "gpu": ("src/drivers/display/", "src/gui/", "tools/doom/"),
+    "gpu": ("src/drivers/display/", "src/gui/", "tools/doom/", "tools/gfx/", "tools/gui/"),
     "network": ("src/net/", "src/drivers/network/"),
+    "atelier": ("src/app/", "tools/gui/", "assets/atelier/"),
     "storage": ("src/fs/", "src/drivers/block/", "src/drivers/usb/", "tools/fs/"),
     "security": ("src/kernel/security/", "tools/security/", "tools/securite/"),
     "update": ("system/update-core/", "tools/update/", "tools/release/"),
@@ -37,9 +38,34 @@ OWNERS = {
     "windows": ("tools/windows/", "run.ps1"),
 }
 
-MIGRATED = frozenset(("gpu", "security", "storage", "p13", "memory", "ipc"))
+MIGRATED = frozenset(("gpu", "security", "storage", "p13", "memory", "ipc", "atelier"))
 COMPAT = json.loads((Path(__file__).parent / "fabric_compat_paths.json").read_text())
 CONFIG = (".github/", "tools/ci/", "targets/", ".cargo/")
+
+# BOUCHAUD_QUALIFICATION_PROPORTIONNEE_V1 : zones dont une regression n'est vue
+# par aucun banc de domaine -- ordonnancement, tables de pages, synchronisation,
+# temps, interruptions et SMP (`src/arch/`), amorcage, couche Linux, chaine de
+# compilation. Elles exigent FULL (campagnes independantes et preuve KVM SMP8
+# locale), meme si un domaine migre les possede aussi. Les regles de
+# qualification elles-memes (`CONFIG`) exigent FULL pour la meme raison.
+CRITICAL = (
+    "src/kernel/scheduler/", "src/kernel/process/", "src/kernel/memory/",
+    "src/kernel/sync/", "src/kernel/time/", "src/kernel/syscall/",
+    "src/arch/", "src/boot/", "src/compat/linux/",
+    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "build.rs", "third_party/",
+)
+# Gardes statiques `tools/verifie-*.py` : executees par le `fast-gate` requis de
+# toute PR. Elles ne designent aucun domaine, mais ne rendent plus la PR
+# « inclassable » : le reste du diff decide du profil.
+GUARDS = "tools/verifie-"
+
+
+def critical(path):
+    return not documentation(path) and path.startswith(CRITICAL)
+
+
+def guard(path):
+    return path.startswith(GUARDS) and path.endswith(".py")
 
 
 def documentation(path):
@@ -58,7 +84,7 @@ def plan(paths, exhaustive=False):
         owners = {domain for domain, prefixes in OWNERS.items()
                   if any(path.startswith(prefix) if prefix.endswith("/") else path == prefix
                          for prefix in prefixes)}
-        if not owners and not historical:
+        if not owners and not historical and not guard(path):
             uncategorized.append(path)
         selected.update(owners)
     if exhaustive or not paths or uncategorized or any(p.startswith(CONFIG) and not documentation(p) for p in paths):

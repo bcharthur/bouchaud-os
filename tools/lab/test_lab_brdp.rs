@@ -198,6 +198,7 @@ fn toutes_les_commandes_annoncees_sont_reconnues() {
         (br#"{"cmd":"update status"}"#, Commande::UpdateStatus),
         (br#"{"cmd":"usb status"}"#, Commande::UsbStatus),
         (br#"{"cmd":"blackbox relue"}"#, Commande::BlackboxRelue),
+        (br#"{"cmd":"blackbox lit","start":4096,"n":1536}"#, Commande::BlackboxLit { start: 4096, combien: 1536 }),
         (br#"{"cmd":"ota verifier"}"#, Commande::OtaVerifier),
         (br#"{"cmd":"quit"}"#, Commande::Quit),
     ];
@@ -329,6 +330,7 @@ fn chaque_commande_a_un_code_distinct() {
         Commande::UpdateStatus,
         Commande::UsbStatus,
         Commande::BlackboxRelue,
+        Commande::BlackboxLit { start: 0, combien: 1 },
         Commande::OtaVerifier,
         Commande::RadioStatus,
         Commande::RadioAction { n: 1 },

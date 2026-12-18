@@ -155,6 +155,8 @@ pub enum Commande {
     /// BOUCHAUD_BLACKBOX_RELECTURE_V1 : relit la partition BLACKBOX (lecture
     /// seule) et resume ce qu'elle garde, demarrage par demarrage.
     BlackboxRelue,
+    /// Une tranche brute du volume de boite noire, a l'octet `start`.
+    BlackboxLit { start: u64, combien: u16 },
     /// Demande a l'agent OTA de verifier ses sources sans attendre sa periode
     /// (meme effet que `bo-update verifier`). N'installe rien par elle-meme :
     /// la politique, la signature et le consentement restent ceux de l'image.
@@ -253,6 +255,7 @@ impl Commande {
             Commande::UpdateStatus => 95,
             Commande::UsbStatus => 96,
             Commande::BlackboxRelue => 97,
+            Commande::BlackboxLit { .. } => 98,
             Commande::OtaVerifier => 130,
             Commande::RadioStatus => 140,
             Commande::RadioAction { .. } => 141,
@@ -902,6 +905,13 @@ pub fn analyse(ligne: &[u8]) -> Result<Commande, Erreur> {
         b"update status" => Ok(Commande::UpdateStatus),
         b"usb status" => Ok(Commande::UsbStatus),
         b"blackbox relue" => Ok(Commande::BlackboxRelue),
+        b"blackbox lit" => match (lit_entier(ligne, "start"), lit_entier(ligne, "n")) {
+            (LectureEntier::Absent, _) | (_, LectureEntier::Absent) => Err(Erreur::ArgumentManquant),
+            (LectureEntier::Valeur(start), LectureEntier::Valeur(n))
+                if n != 0 && n <= SERIAL_READ_MAX as u64 =>
+                Ok(Commande::BlackboxLit { start, combien: n as u16 }),
+            _ => Err(Erreur::ArgumentInvalide),
+        },
         b"ota verifier" => Ok(Commande::OtaVerifier),
         // BOUCHAUD_RADIO_PILOTAGE_V1
         b"radio status" => Ok(Commande::RadioStatus),

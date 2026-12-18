@@ -5,6 +5,8 @@
  * Les paquets telecharges vivent dans /Downloads. Une ligne = un fichier .apk.
  *   Telecharger : tape le nom d'un paquet puis Entree (`bopkg get`).
  *   Installer / Ouvrir / Desinstaller : boutons ou I / O / U sur la ligne choisie.
+ * Les logiciels exterieurs livres avec le systeme (RustRover, DOOM) ont leur
+ * carte en tete, avec le logo de leur editeur.
  * Ouvrir demande au bureau de lancer le logiciel dans une fenetre X11
  * (/bin/xbridge) : la demande passe par le titre « x11:COMMANDE ».
  *
@@ -131,45 +133,75 @@ enum { ABSENT, DISPONIBLE, CHARGEMENT, MONTE, FENETRE, REFUS, INTERROMPU };
 static uint32_t rr, blocs, total;
 static int premier;
 
-static int carte(void) { return rr && vw >= 300 && vh >= 240; }
-static int debut(void) { return carte() ? 116 : 56; }
+/* Logiciels exterieurs fournis avec le systeme : une entree = une carte avec
+ * le logo OFFICIEL de l'editeur (build.sh). `demande` part au bureau, qui
+ * seul lance. Pour en ajouter un : son PNG dans build.sh, et une ligne ici. */
+enum { CARTE_H = 52, CARTE_PAS = 58, CARTE_Y = 32, LOGO = 40 };
+static int rr_present(void) { return rr != ABSENT; }
+static int doom_present(void) { return access("/doom", X_OK) == 0; }
+static const struct externe {
+    const char *nom, *detail, *demande;
+    const unsigned int *logo;
+    int (*present)(void);
+} externes[] = {
+#ifdef BO_RR_LOGO
+    { "RustRover", "Environnement de developpement Rust", "x11:rustrover", logo_rustrover, rr_present },
+#else
+    { "RustRover", "Environnement de developpement Rust", "x11:rustrover", 0, rr_present },
+#endif
+    { "DOOM", "Jeu de tir, avec les niveaux libres Freedoom", "x11:doom", logo_doom, doom_present },
+};
+#define NB_EXTERNES ((int)(sizeof externes / sizeof *externes))
+
+/* L'entree montree par la carte `k`, ou rien : seules celles qui tiennent. */
+static const struct externe *carte(int k)
+{
+    if (k < 0 || vw < 300 || (int)vh < 240 + k * CARTE_PAS) return 0;
+    for (int i = 0; i < NB_EXTERNES; i++)
+        if (externes[i].present() && k-- == 0) return &externes[i];
+    return 0;
+}
+static int debut(void) { int k = 0; while (carte(k)) k++; return k ? 58 + k * CARTE_PAS : 56; }
 static int lignes(void) { return (int)BY > debut() ? ((int)BY - debut()) / 24 : 0; }
 
-static void dessine_rr(void)
+static void dessine_carte(const struct externe *e, uint32_t y)
 {
-    char detail[100] = "Environnement de developpement Rust";
+    char detail[100];
+    snprintf(detail, sizeof detail, "%s", e->detail);
     const char *action = "Ouvrir";
-    if (rr == CHARGEMENT) {
-        snprintf(detail, sizeof detail, "Chargement  %u / %u blocs verifies", blocs, total);
-        action = "En cours";
-    } else if (rr == INTERROMPU) {
-        snprintf(detail, sizeof detail, "Transfert interrompu apres %u blocs", blocs);
-        action = "Reprendre";
-    } else if (rr == REFUS) {
-        snprintf(detail, sizeof detail, "Acces refuse ou volume invalide");
-        action = "Indisponible";
-    } else if (rr == FENETRE) action = "Afficher";
-    else if (rr == MONTE) snprintf(detail, sizeof detail, "Environnement charge en memoire");
-    boite(10, 32, vw - 20, 52, 0x1c2a3d);
-#ifdef BO_RR_LOGO
-    for (unsigned j = 0; j < 32; ++j)
-        memcpy(surf + (42 + j) * (stride / 4) + 20, logo_rr + j * 32, 32 * 4);
-#else
-    ecrit(&p14, 23, 50, "RR", 0xf7c569, 55);
-#endif
-    ecrit(&p14, 66, 39, "RustRover", 0xf8fafc, (int)vw - 150);
-    ecrit(&p12, 66, 61, detail, 0xbdcce2, (int)vw - 150);
-    boite(vw - 138, 44, 116, 28, rr == REFUS || rr == CHARGEMENT ? 0x334155 : 0x2353ad);
-    ecrit(&p12, (int)vw - 123, 51, action, 0xffffff, (int)vw - 24);
-    if (rr == CHARGEMENT && total)
-        boite(10, 81, (vw - 20) * blocs / total, 3, 0x67e8f9);
+    int inactif = 0, charge = 0;
+    if (e->present == rr_present) {
+        inactif = rr == REFUS || rr == CHARGEMENT;
+        charge = rr == CHARGEMENT && total;
+        if (rr == CHARGEMENT) {
+            snprintf(detail, sizeof detail, "Chargement  %u / %u blocs verifies", blocs, total);
+            action = "En cours";
+        } else if (rr == INTERROMPU) {
+            snprintf(detail, sizeof detail, "Transfert interrompu apres %u blocs", blocs);
+            action = "Reprendre";
+        } else if (rr == REFUS) {
+            snprintf(detail, sizeof detail, "Acces refuse ou volume invalide");
+            action = "Indisponible";
+        } else if (rr == FENETRE) action = "Afficher";
+        else if (rr == MONTE) snprintf(detail, sizeof detail, "Environnement charge en memoire");
+    }
+    boite(10, y, vw - 20, CARTE_H, 0x1c2a3d);
+    if (e->logo)
+        for (unsigned j = 0; j < LOGO; ++j)
+            memcpy(surf + (y + 6 + j) * (stride / 4) + 18, e->logo + j * LOGO, LOGO * 4);
+    ecrit(&p14, 70, (int)y + 7, e->nom, 0xf8fafc, (int)vw - 150);
+    ecrit(&p12, 70, (int)y + 29, detail, 0xbdcce2, (int)vw - 150);
+    boite(vw - 138, y + 12, 116, 28, inactif ? 0x334155 : 0x2353ad);
+    ecrit(&p12, (int)vw - 123, (int)y + 19, action, 0xffffff, (int)vw - 24);
+    if (charge)
+        boite(10, y + 49, (vw - 20) * blocs / total, 3, 0x67e8f9);
 }
 
 static void dessine(void)
 {
     boite(0, 0, vw, vh, 0x111827);
-    ecrit(&p14, 12, 10, "Logiciels non natifs", 0xe2e8f0, (int)vw - 12);
-    if (carte()) dessine_rr();
+    ecrit(&p14, 12, 10, "Logiciels exterieurs", 0xe2e8f0, (int)vw - 12);
+    for (int k = 0; carte(k); k++) dessine_carte(carte(k), CARTE_Y + (uint32_t)k * CARTE_PAS);
     ecrit(&p12, 12, debut() - 24, "Telechargements", 0x95abc4, (int)vw - 12);
     int visibles = lignes();
     if (premier > n - visibles) premier = n - visibles;
@@ -264,11 +296,13 @@ static void ouvre(void)
 
 static void clic(int x, int y)
 {
-    if (carte() && x >= 10 && x < (int)vw - 10 && y >= 32 && y < 84) {
-        if (rr != REFUS && rr != CHARGEMENT) {
-            static const char demande[] = "x11:rustrover";
-            envoie(BO_GUI_TITLE, demande, sizeof demande - 1);
-            fprintf(stderr, "LOGICIELS_OUVRE nom=RustRover\n");
+    for (int k = 0; carte(k); k++) {
+        const struct externe *e = carte(k);
+        int cy = CARTE_Y + k * CARTE_PAS;
+        if (x < 10 || x >= (int)vw - 10 || y < cy || y >= cy + CARTE_H) continue;
+        if (e->present != rr_present || (rr != REFUS && rr != CHARGEMENT)) {
+            envoie(BO_GUI_TITLE, e->demande, (uint32_t)strlen(e->demande));
+            fprintf(stderr, "LOGICIELS_OUVRE nom=%s\n", e->nom);
         }
         return;
     }

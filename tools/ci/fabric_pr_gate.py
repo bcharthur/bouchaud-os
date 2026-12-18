@@ -9,7 +9,7 @@ import subprocess
 import zipfile
 
 from fabric_merge_gate import PROFILES, QUALIFICATION, REGISTRY, api, latest_run, local_evidence, valid_artifact
-from fabric_plan import CONFIG, MIGRATED, documentation, plan
+from fabric_plan import CONFIG, MIGRATED, critical, documentation, plan
 
 
 class PendingProof(ValueError):
@@ -20,6 +20,10 @@ def required_profile(base):
     paths = subprocess.check_output(
         ["git", "diff", "--name-only", "--no-renames", "-z", base, "HEAD"],
     ).decode().split("\0")[:-1]
+    return profile_for(paths)
+
+
+def profile_for(paths):
     def textual_documentation(path):
         return documentation(path) and Path(path).suffix in {".md", ".rst", ".txt"}
 
@@ -28,6 +32,7 @@ def required_profile(base):
     planned = plan(paths)
     if (not paths or any(path.startswith(CONFIG) for path in paths if not textual_documentation(path))
             or any(documentation(path) and not textual_documentation(path) for path in paths)
+            or any(map(critical, paths))
             or planned["uncategorized"] or not MIGRATED.intersection(planned["domains"])):
         return "FULL"
     return "FABRIC"

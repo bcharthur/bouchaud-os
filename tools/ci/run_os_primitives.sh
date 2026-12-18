@@ -22,11 +22,12 @@ cd tools/userland/out-sondes
 ./eof-fermeture-probe 1
 ./tube-atomicite-probe 300
 ./statut-sortie-probe
+./memfd-mode-probe
 cd ../../..
 
 SCENARIO=scenario-primitives
 mkdir -p "$SCENARIO/bin"
-for f in verrous-probe exec-fd-probe wal-probe disque-probe nom-long-probe session-probe sendfile-probe renommage-probe faute-noncanonique-probe faute-multifil-probe noeuds-churn-probe sigchld-multifil-probe sigmasque-fil-probe compta-stress-probe mtime-probe persist-course-probe eof-fermeture-probe tube-atomicite-probe statut-sortie-probe; do
+for f in verrous-probe exec-fd-probe wal-probe disque-probe nom-long-probe session-probe sendfile-probe renommage-probe faute-noncanonique-probe faute-multifil-probe noeuds-churn-probe sigchld-multifil-probe sigmasque-fil-probe compta-stress-probe mtime-probe persist-course-probe eof-fermeture-probe tube-atomicite-probe statut-sortie-probe memfd-mode-probe; do
   cp "tools/userland/out-sondes/$f" "$SCENARIO/bin/"
 done
 python3 - <<'PY'
@@ -55,6 +56,7 @@ strace echecs
 /bin/eof-fermeture-probe 2
 /bin/tube-atomicite-probe 300
 /bin/statut-sortie-probe
+/bin/memfd-mode-probe
 /bin/session-probe 4
 echo SESSION_INVITE_REVENUE
 strace off

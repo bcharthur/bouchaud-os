@@ -52,6 +52,20 @@ fn version_neuve() -> u64 {
 /// fichier reste un garde-fou, pas une contrainte de conception.
 pub const MAX_FILE_SIZE: usize = 64 * 1024 * 1024;
 
+/// BOUCHAUD_MEMFD_CREUX_V1 -- au-dela de ce seuil, un `memfd` agrandi par
+/// `ftruncate` ne reserve plus son contenu d'un bloc sur le tas noyau : ses
+/// pages n'existent que dans le cache partage, allouees a leur premiere
+/// ecriture, et un trou se lit comme des zeros (semantique de Linux).
+///
+/// Quatre Mio est le plus grand bloc du compagnon du tas ; au-dessus, toute
+/// allocation contigue se dispute les 64 Mio de la reserve. LibWasm demande
+/// ~384 octets de `memfd` par instruction WebAssembly pour lancer Cranelift :
+/// un module de 1,2 Mo depasse 64 Mio, `ftruncate` rendait EFBIG et le module
+/// restait interprete -- la page du captcha gelait plusieurs minutes.
+pub const SEUIL_CREUX: usize = 4 * 1024 * 1024;
+/// Taille LOGIQUE maximale d'un `memfd` creux ; la memoire suit l'usage.
+pub const MAX_CREUX: usize = 1024 * 1024 * 1024;
+
 /// Droits, sur le modele Unix : lecture / ecriture / execution(-traversee).
 pub const PERM_R: u16 = 4;
 pub const PERM_W: u16 = 2;
@@ -74,6 +88,8 @@ pub struct Node {
     pub name: [u8; NAME_LEN],
     pub name_len: usize,
     pub content: Vec<u8>,
+    /// Taille logique d'un `memfd` creux (`content` reste vide) ; 0 sinon.
+    pub creux: usize,
     pub mode: u16,
     pub uid: u16,
     pub gid: u16,
@@ -101,6 +117,7 @@ impl Node {
             name: [0; NAME_LEN],
             name_len: 0,
             content: Vec::new(),
+            creux: 0,
             mode: 0o644,
             uid: 0,
             gid: 0,
@@ -116,6 +133,11 @@ impl Node {
     /// Taille du contenu en octets (remplace l'ancien champ `content_len`).
     pub fn content_len(&self) -> usize {
         self.content.len()
+    }
+
+    /// Taille vue par `stat`, `lseek`, `read` et `mmap`.
+    pub fn taille_logique(&self) -> usize {
+        if self.creux != 0 { self.creux } else { self.content.len() }
     }
 
     /// Contenu interprete octet par octet (latin-1), comme les anciens
@@ -599,6 +621,26 @@ impl FileSystem {
             && self.nodes[idx].used
             && self.nodes[idx].parent == idx
             && self.nodes[idx].name_starts_with(b"memfd:")
+    }
+
+    /// `ftruncate` d'un `memfd` par la forme creuse. `None` : ce nœud ne la
+    /// prend pas, l'appelant garde le chemin ordinaire. `Some(Err(()))` :
+    /// taille refusee. `Some(Ok(ancienne))` : fait ; en reduction, l'appelant
+    /// efface les pages au-dela de la nouvelle taille.
+    pub fn retaille_creux(&mut self, idx: usize, taille: usize) -> Option<Result<usize, ()>> {
+        if !self.est_anonyme(idx) {
+            return None;
+        }
+        let noeud = &mut self.nodes[idx];
+        if noeud.creux == 0 && (!noeud.content.is_empty() || taille <= SEUIL_CREUX) {
+            return None;
+        }
+        if taille > MAX_CREUX {
+            return Some(Err(()));
+        }
+        let ancienne = core::mem::replace(&mut noeud.creux, taille);
+        self.touche(idx);
+        Some(Ok(ancienne))
     }
 
     /// Rend l'inode d'un `memfd` dont plus aucun descripteur ni mappage ne

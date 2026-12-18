@@ -10,12 +10,43 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 use crate::gui::framebuffer as fb;
+use super::fond_anime::{self, Champ};
 use super::theme::Apparence;
 
 const SOIE: &[u8] = include_bytes!("../../assets/atelier/fond/soie-1920x1080.png");
 
 /// (largeur, hauteur, apparence, pixels) du fond pret a l'ecran.
 static mut CACHE: Option<(usize, usize, Apparence, Vec<u32>)> = None;
+
+/// Le champ de vagues ; absent, le fond est l'image telle quelle.
+static mut CHAMP: Option<Champ> = None;
+
+/// Le fond vit-il sur cette machine ? `BO_ATELIER_FOND_ANIME=0|1` tranche.
+/// Sinon : oui sur du materiel reel, non sous hyperviseur, ou chaque trame
+/// pleine est copiee par un processeur emule.
+pub fn anime_voulu() -> bool {
+    match crate::shell::exported().iter().find_map(|e| e.strip_prefix("BO_ATELIER_FOND_ANIME=")) {
+        Some(v) => v == "1",
+        // CPUID.1:ECX[31] : un hyperviseur est present.
+        None => core::arch::x86_64::__cpuid(1).ecx >> 31 == 0,
+    }
+}
+
+/// Avance le champ si sa trame est due ; vrai s'il faut repeindre le fond.
+pub fn anime(maintenant_ns: u64, souris: (usize, usize), cout_ns: u64) -> bool {
+    let (l, h) = (fb::width(), fb::height());
+    // SAFETY : fil unique du gestionnaire de fenetres, comme `CACHE`.
+    let champ = unsafe { &mut *core::ptr::addr_of_mut!(CHAMP) };
+    if !matches!(champ, Some(c) if c.est_pour(l, h)) {
+        *champ = Some(Champ::neuf(l, h));
+    }
+    champ.as_mut().is_some_and(|c| c.avance(maintenant_ns, souris, cout_ns))
+}
+
+pub fn prochaine_anime_ns() -> u64 {
+    // SAFETY : voir `anime`.
+    unsafe { (*core::ptr::addr_of!(CHAMP)).as_ref().map_or(0, |c| c.prochaine_ns()) }
+}
 
 /// Peint le fond sous la decoupe courante.
 pub fn dessine() {
@@ -32,7 +63,9 @@ pub fn dessine() {
         if perime {
             // L'ancien d'abord : deux fonds 2560x1600 pesent 32 Mio.
             *cache = None;
-            *cache = Some((largeur, hauteur, apparence, prepare(largeur, hauteur, apparence)));
+            let mut pixels = prepare(largeur, hauteur, apparence);
+            fond_anime::prepare(&mut pixels);
+            *cache = Some((largeur, hauteur, apparence, pixels));
         }
         match cache {
             Some((_, _, _, p)) => &*p,
@@ -44,6 +77,8 @@ pub fn dessine() {
     if cx1 <= cx0 {
         return;
     }
+    // SAFETY : voir `anime`.
+    let champ = unsafe { (*core::ptr::addr_of!(CHAMP)).as_ref().filter(|c| c.est_pour(largeur, hauteur)) };
     let mut ecrits = 0u64;
     for y in cy0..cy1.min(hauteur) {
         let destination = fb::ligne_mut(cx0, y, cx1 - cx0);
@@ -51,8 +86,13 @@ pub fn dessine() {
         if n == 0 {
             continue;
         }
-        let debut = y * largeur + cx0;
-        destination.copy_from_slice(&pixels[debut..debut + n]);
+        match champ {
+            Some(c) => c.ligne(pixels, cx0, y, destination),
+            None => {
+                let debut = y * largeur + cx0;
+                destination.copy_from_slice(&pixels[debut..debut + n]);
+            }
+        }
         ecrits += n as u64;
     }
     fb::note_pixels_dessines(ecrits);

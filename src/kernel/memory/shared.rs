@@ -196,7 +196,9 @@ pub fn page(node: usize, numero: u64) -> Option<SharedPageLease> {
             // alloc_frame() zeroes the complete page. A tail page therefore
             // has explicit zero-fill semantics, but a short read before EOF is
             // an I/O failure and must never be published as Present.
-            let logical = crate::fs::backing::logical_len(node);
+            // Une page neuve d'un `memfd` creux est un trou : des zeros, sans
+            // lecture (elle reviendrait chercher cette meme page).
+            let logical = if est_creux(node) { 0 } else { crate::fs::backing::logical_len(node) };
             let expected = logical.saturating_sub(debut).min(PAGE_SIZE as usize);
             let got = crate::fs::backing::read_at(node, debut, &mut bytes[..expected]);
             if got == expected {
@@ -389,6 +391,74 @@ pub fn etat(node: usize) -> Option<(usize, usize, usize)> {
         .map(|entry| (entry.ouverts, entry.mappages, entry.pages.len()))
 }
 
+// BOUCHAUD_MEMFD_CREUX_V1 -- un `memfd` creux n'a pas de contenu RAMFS : ses
+// pages vivent ICI et nulle part ailleurs, jusqu'a la disparition du nœud.
+// L'appelant tient un descripteur ou une projection : le nœud n'est donc
+// jamais en cours d'eviction pendant ces copies.
+
+pub fn est_creux(node: usize) -> bool {
+    crate::fs::ramfs::fs().nodes[node].creux != 0
+}
+
+/// Copie `[decalage, decalage + sortie.len())` ; un trou se lit a zero.
+pub fn lit_creux(node: usize, decalage: usize, sortie: &mut [u8]) {
+    sortie.fill(0);
+    if sortie.is_empty() {
+        return;
+    }
+    ouvre(node);
+    let fin = decalage + sortie.len();
+    let (premiere, derniere) = (decalage as u64 / PAGE_SIZE, (fin as u64).div_ceil(PAGE_SIZE));
+    for (numero, frame) in present_pages_dans(node, premiere, derniere) {
+        let debut_page = (numero * PAGE_SIZE) as usize;
+        let a = debut_page.max(decalage);
+        let b = (debut_page + PAGE_SIZE as usize).min(fin);
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                crate::kernel::memory::phys_to_virt(frame).add(a - debut_page),
+                sortie[a - decalage..b - decalage].as_mut_ptr(),
+                b - a,
+            );
+        }
+    }
+    ferme(node);
+}
+
+/// Ecrit `donnees` a `decalage`, en allouant les pages absentes. Rend le
+/// nombre d'octets ecrits : moins que demande si la memoire manque.
+pub fn ecrit_creux(node: usize, decalage: usize, donnees: &[u8]) -> usize {
+    let mut ecrits = 0;
+    while ecrits < donnees.len() {
+        let position = decalage + ecrits;
+        let dans_la_page = position % PAGE_SIZE as usize;
+        let n = (PAGE_SIZE as usize - dans_la_page).min(donnees.len() - ecrits);
+        let Some(bail) = page(node, position as u64 / PAGE_SIZE) else { break };
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                donnees[ecrits..].as_ptr(),
+                crate::kernel::memory::phys_to_virt(bail.frame()).add(dans_la_page),
+                n,
+            );
+        }
+        ecrits += n;
+    }
+    ecrits
+}
+
+/// Reduction : ce qui depasse `taille` doit se relire a zero si le fichier
+/// est agrandi de nouveau.
+pub fn efface_creux_apres(node: usize, taille: usize) {
+    ouvre(node);
+    for (numero, frame) in present_pages_dans(node, taille as u64 / PAGE_SIZE, u64::MAX) {
+        let debut = taille.saturating_sub((numero * PAGE_SIZE) as usize);
+        unsafe {
+            core::ptr::write_bytes(
+                crate::kernel::memory::phys_to_virt(frame).add(debut), 0, PAGE_SIZE as usize - debut);
+        }
+    }
+    ferme(node);
+}
+
 // BOUCHAUD_MAP_SHARED_COHERENCE_ES_V1 -- `read`/`pread` et `write`/`pwrite`
 // voient la meme memoire qu'un `mmap(MAP_SHARED)` du meme fichier.
 //
@@ -404,7 +474,7 @@ pub fn etat(node: usize) -> Option<(usize, usize, usize)> {
 /// Avant une lecture par descripteur : recopie les pages projetees presentes
 /// dans le contenu du noeud.
 pub fn coherence_avant_lecture(node: usize) {
-    if etat(node).is_none() {
+    if etat(node).is_none() || est_creux(node) {
         return;
     }
     ouvre(node);

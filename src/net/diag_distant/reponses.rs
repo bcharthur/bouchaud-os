@@ -179,6 +179,10 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
             usb_status(t);
             true
         }
+        Commande::BlackboxLit { start, combien } => {
+            blackbox_lit(t, start, combien);
+            true
+        }
         Commande::BlackboxRelue => {
             blackbox_relue(t);
             true
@@ -626,6 +630,24 @@ fn pci_liste(t: &mut Reponse) {
         true
     });
     let _ = write!(t, "],\"total\":{},\"tronque\":{}", n, n > MAX);
+}
+
+/// Le contenu d'un enregistrement, pour lire le demarrage PRECEDENT a distance
+/// quand la machine a perdu le reseau. Lecture seule, une tranche par demande.
+fn blackbox_lit(t: &mut Reponse, start: u64, combien: u16) {
+    let octets = crate::drivers::xhci_active::BLACKBOX_RECORD_BYTES;
+    let dans = (start % octets as u64) as usize;
+    let mut tampon = alloc::vec![0u8; octets];
+    if let Err(e) = crate::drivers::xhci_active::blackbox_lis_place(start / octets as u64, &mut tampon) {
+        let _ = write!(t, ",\"erreur\":\"{}\"", e);
+        return;
+    }
+    let fin = (dans + combien as usize).min(octets);
+    let _ = write!(t, ",\"start\":{},\"next\":{},\"data_hex\":\"", start, start + (fin - dans) as u64);
+    for o in &tampon[dans..fin] {
+        let _ = write!(t, "{:02x}", o);
+    }
+    let _ = t.write_char('"');
 }
 
 fn blackbox_relue(t: &mut Reponse) {
