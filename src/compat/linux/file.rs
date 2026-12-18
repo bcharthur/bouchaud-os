@@ -1219,8 +1219,16 @@ pub fn sys_pwrite(fd: i32, buffer: u64, count: usize, offset: i64) -> i64 {
             if backing::is_disk_backed(node) {
                 return -errno::EROFS;
             }
-            if crate::kernel::partage::est_creux(node) {
-                let _ecriture = ECRITURES_CREUX.lock(); // BOUCHAUD_MEMFD_CREUX_ATOMIQUE_V1
+            // BOUCHAUD_MEMFD_CREUX_ATOMIQUE_V1 : le mode creux se juge SOUS le
+            // verrou des ecritures creuses. Juge avant, il pouvait changer
+            // entre le test et la prise (troncature a zero, puis ecriture
+            // ordinaire) : l'ecriture creuse en retard aurait alors republie
+            // une taille logique qui masque les octets ecrits entre-temps.
+            // Seul un memfd (nœud anonyme) peut etre creux : un fichier nomme
+            // ne prend pas ce verrou global.
+            let ecriture = if ramfs::fs().est_anonyme(node) { Some(ECRITURES_CREUX.lock()) } else { None };
+            if ecriture.is_some() && crate::kernel::partage::est_creux(node) {
+                let _ecriture = ecriture;
                 let mut ecrits = 0usize;
                 while ecrits < count {
                     let n = (count - ecrits).min(TRANCHE_COPIE);
@@ -1235,6 +1243,7 @@ pub fn sys_pwrite(fd: i32, buffer: u64, count: usize, offset: i64) -> i64 {
                 }
                 return ecrits as i64;
             }
+            drop(ecriture);
             let data = match user_read(buffer, count) {
                 Some(data) => data,
                 None => return -errno::EFAULT,
