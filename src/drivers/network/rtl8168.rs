@@ -2271,6 +2271,11 @@ unsafe fn repare_reception() -> Option<bool> {
             // simplement plus de service. JAMAIS « absente ».
             pose_etat(crate::drivers::etat_pilote::Etat::Echec);
             RX_REPRISES_ECHOUEES.fetch_add(1, Ordering::Relaxed);
+            // BOUCHAUD_NET_RELEVE_PERSISTANT_V2 : une reinitialisation ratee
+            // laisse la carte muette. C'est l'etat qu'il faut relire apres
+            // coup. Checkpoint demande (sans I/O ici) pour que la trace NIC
+            // survive si la machine se fige ou est coupee ensuite.
+            crate::kernel::blackbox::checkpoint_force_echeance();
         }
         crate::serial_println!(
             "BOUCHAUD_NET_RTL8168_REPRISE degre=reinitialise remise_en_service={} \
@@ -2443,6 +2448,12 @@ pub fn demande_reparation_si_arretee() -> bool {
                     (chip_cmd & anneau::cmd::RX_ENB != 0) as u8,
                     (chip_cmd & anneau::cmd::RX_BUF_EMPTY != 0) as u8,
                 );
+                // BOUCHAUD_NET_RELEVE_PERSISTANT_V2 : un moteur RX tombe est une
+                // panne rare et grave. Demander un checkpoint (sans I/O ici,
+                // simple avance d'echeance) pour que l'etat NIC survive a une
+                // machine qui se fige ou qu'on coupe ensuite -- sans retablir
+                // aucune ecriture periodique (contrainte A/B de V3).
+                crate::kernel::blackbox::checkpoint_force_echeance();
             }
             crate::kernel::services::erreur(
                 "net.nic.rtl8168",
