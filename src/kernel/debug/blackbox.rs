@@ -1073,6 +1073,9 @@ fn network_sample(ts_ns: u64) {
             "recovery_effective={} recovery_ineffective={} ",
             // BOUCHAUD_HOTFIX9_RX_PROOF_GATE_V1
             "repair_reason={} repair_suppressed_no_proof={} repair_evidence_used={} ",
+            // BOUCHAUD_RX_MOTEUR_BAS_PREUVE_V1 : reprises armees sur la preuve
+            // « moteur RX tombe » (chip_cmd), et non sur un RxOK sterile.
+            "motor_down_confirmed={} ",
             "repair_deferred={} repair_verdict_pending={} repair_deferred_queued={} ",
             "repair_without_effect={} ",
             // L'EMISSION PROUVEE : enfile n'est pas parti.
@@ -1124,6 +1127,7 @@ fn network_sample(ts_ns: u64) {
         nic.reparation_raison,
         nic.reparations_refusees_sans_preuve,
         nic.preuves_rx_sans_progres_consommees,
+        nic.rx_moteur_bas_confirme,
         nic.reparation_differee_en_attente as u8,
         nic.verdict_en_attente as u8,
         nic.reprises_differees,

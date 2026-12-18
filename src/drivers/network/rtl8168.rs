@@ -475,6 +475,9 @@ static REPARATION_DIFFEREE_EN_ATTENTE: AtomicBool = AtomicBool::new(false);
 static RX_OK_SANS_PROGRES_CONSOMMES: AtomicU64 = AtomicU64::new(0);
 static RX_OK_SANS_PROGRES_DERNIER_NS: AtomicU64 = AtomicU64::new(0);
 static REPARATIONS_REFUSEES_SANS_PREUVE: AtomicU64 = AtomicU64::new(0);
+/// Reprises armees parce que le MOTEUR RX s'est declare tombe (chip_cmd), et
+/// non parce qu'un RxOK sterile a ete observe. Voir `demande_reparation_si_arretee`.
+static RX_MOTEUR_BAS_CONFIRME: AtomicU64 = AtomicU64::new(0);
 const PREUVE_RX_RECENTE_NS: u64 = 5_000_000_000;
 /// Identifiant de revision lu dans `TxConfig`, et la generation qui en decoule.
 static XID: AtomicU32 = AtomicU32::new(0);
@@ -533,6 +536,7 @@ pub struct Releve {
     pub rx_own_rendus: u64,
     pub rx_ok_sans_descripteur: u64,
     pub rx_arret_detecte: u64,
+    pub rx_moteur_bas_confirme: u64,
     pub reparations_demandees: u64,
     pub reparations_executees: u64,
     pub reparation_degre: u64,
@@ -611,6 +615,7 @@ pub fn releve() -> Releve {
             rx_own_rendus: RX_OWN_RENDUS.load(Ordering::Relaxed),
             rx_ok_sans_descripteur: RX_OK_SANS_DESCRIPTEUR.load(Ordering::Relaxed),
             rx_arret_detecte: RX_ARRET_DETECTE.load(Ordering::Relaxed),
+            rx_moteur_bas_confirme: RX_MOTEUR_BAS_CONFIRME.load(Ordering::Relaxed),
             reparations_demandees: REPARATIONS_DEMANDEES.load(Ordering::Relaxed),
             reparations_executees: REPARATIONS_EXECUTEES.load(Ordering::Relaxed),
             reparation_degre: REPARATION_DEGRE.load(Ordering::Relaxed),
@@ -2391,8 +2396,29 @@ pub fn demande_reparation_si_arretee() -> bool {
             && preuve_ns >= reference
             && maintenant.saturating_sub(preuve_ns) <= PREUVE_RX_RECENTE_NS;
 
+        // BOUCHAUD_RX_MOTEUR_BAS_PREUVE_V1 -- rendre vivante une preuve deja
+        // admise par HOTFIX9 mais que personne ne fournissait.
+        //
+        // `reception_arretee_confirmee` accepte DEUX preuves materielles : un
+        // RxOK sterile tout neuf, OU le controleur declarant lui-meme que son
+        // moteur de reception est tombe. Seule la premiere etait cablee ici :
+        // `moteur_a_relancer` restait fige a `false`, et la branche « moteur
+        // tombe » du module pur n'etait jamais atteinte en production.
+        //
+        // Consequence sur le Trigkey : une carte dont le moteur RX se desactive
+        // (RxEnb efface, ou RX_BUF_EMPTY) sans plus emettre un seul RxOK ne
+        // produit AUCUN RxOK sterile neuf -- donc aucune preuve, donc aucune
+        // reprise, donc hors ligne jusqu'au prochain redemarrage (et donc jusqu'a
+        // ce que le PC de developpement intervienne). Lire `chip_cmd` ici ferme
+        // ce trou sans toucher a la garde anti-faux-positif : on n'arrive la
+        // qu'apres `reception_arretee` (lien haut, emission vivante, silence
+        // >= 30 s, hors repos entre reprises). Le silence SEUL ne declenche
+        // toujours rien ; c'est le moteur tombe, constate par le materiel, qui
+        // le fait -- exactement ce que HOTFIX9 autorise.
+        let chip_cmd = read8(REG_CHIP_CMD);
+        let moteur_bas = anneau::moteur_rx_a_relancer(chip_cmd);
         let preuve = anneau::PreuveArretRx {
-            moteur_a_relancer: false,
+            moteur_a_relancer: moteur_bas,
             rx_ok_sans_progres_nouveau: preuve_nouvelle,
         };
 
@@ -2405,6 +2431,19 @@ pub fn demande_reparation_si_arretee() -> bool {
 
         let armee = demande_reparation(2, maintenant);
         if armee {
+            // La preuve par moteur tombe n'exige pas un RxOK neuf : sans elle
+            // la reprise serait restee muette. On la distingue dans le journal
+            // et dans les compteurs (boite noire) pour qu'un releve physique
+            // dise LAQUELLE des deux preuves a parle.
+            if moteur_bas && !preuve_nouvelle {
+                RX_MOTEUR_BAS_CONFIRME.fetch_add(1, Ordering::Relaxed);
+                crate::serial_println!(
+                    "BOUCHAUD_NET_RTL8168_MOTEUR_BAS chip_cmd={:#04x} rx_enb={} buf_empty={}",
+                    chip_cmd,
+                    (chip_cmd & anneau::cmd::RX_ENB != 0) as u8,
+                    (chip_cmd & anneau::cmd::RX_BUF_EMPTY != 0) as u8,
+                );
+            }
             crate::kernel::services::erreur(
                 "net.nic.rtl8168",
                 "rx-silencieux-confirme",
