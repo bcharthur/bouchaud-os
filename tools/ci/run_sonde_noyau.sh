@@ -4,7 +4,8 @@
 #   tools/ci/run_sonde_noyau.sh BOOTIMAGE SONDE.c MARQUE_OK [SMP]
 #
 # Sondes : groupes-probe.c (GROUPES_PROBE_OK : groupes, sessions, ^C d'un pty),
-# inotify-probe.c (INOTIFY_PROBE_OK : surveillance de fichiers).
+# inotify-probe.c (INOTIFY_PROBE_OK : surveillance de fichiers),
+# epoll-probe.c (EPOLL_PROBE_OK : fronts, une-fois, erreurs ; meme sonde sous Linux).
 # Code 0 si MARQUE_OK est emis sans faute noyau. BO_QEMU_KVM=1 impose KVM.
 # SONDE_JOURNAL=fichier conserve le journal serie.
 set -euo pipefail

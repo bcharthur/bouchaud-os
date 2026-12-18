@@ -7,7 +7,8 @@
 # usr/bin/{bash,git,rg} et leurs bibliotheques. Exige : sonde d'adresse fixe verte,
 # `claude --version` == VERSION, un tour d'agent complet contre une API LOCALE
 # factice (outil Bash, Git, ripgrep), le meme en mode interactif dans un vrai
-# pseudo-terminal (celui de RustRover), aucune demande W+X, aucune panique.
+# pseudo-terminal (celui de RustRover) avec un processeur AU REPOS entre deux
+# echanges, aucune demande W+X, aucune panique.
 #   BO_CN_ELF=noyau.elf BO_CN_ACCEL=kvm|tcg BO_CN_SMP=4 BO_CN_MEM=4096 BO_CN_S=600
 set -euo pipefail
 cd "$(dirname "$0")/../.."

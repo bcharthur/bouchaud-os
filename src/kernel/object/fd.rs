@@ -21,6 +21,9 @@ use crate::kernel::sync::SpinLock;
 use crate::kernel::sync::{WaitQueue, WaitTicket};
 use core::ops::{Deref, DerefMut};
 
+#[path = "epoll_core.rs"]
+pub mod epoll_core;
+
 /// Mode d'acces d'un descripteur ouvert en lecture et en ecriture.
 ///
 /// Ce nombre appartient au contrat de l'ABI utilisateur de Bouchaud. Le
@@ -61,8 +64,8 @@ pub enum FdKind {
     Audio,
     /// Extremite d'un tube : (etat partage, cote lecture ?).
     Pipe(Arc<SpinLock<PipeState>>, bool),
-    /// Instance `epoll` : liste de (fd surveille, evenements demandes, donnee).
-    Epoll(Arc<SpinLock<Vec<(i32, u32, u64)>>>),
+    /// Instance `epoll` : sa liste d'interet (BOUCHAUD_EPOLL_FRONT_V1).
+    Epoll(Arc<SpinLock<epoll_core::Liste<Identite>>>),
     /// `eventfd` : compteur 64 bits partage entre threads.
     EventFd(Arc<SpinLock<EventFdState>>),
     /// `inotify` : surveillance de fichiers (BOUCHAUD_INOTIFY_V1).
@@ -431,6 +434,7 @@ fn reveille_files(files: Vec<Arc<WaitQueue>>) {
 /// globale (lectures et ecritures bloquantes, qui n'y sont pas encore).
 pub fn notifie_cle(cle: usize) {
     NOTIFS_CIBLEES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    note_activite(cle);
     let files: Vec<Arc<WaitQueue>> = ABONNES
         .lock()
         .iter()
@@ -439,6 +443,43 @@ pub fn notifie_cle(cle: usize) {
         .collect();
     reveille_files(files);
     READINESS.wake_all();
+}
+
+/// Activite de chaque objet, par cle hachee (BOUCHAUD_EPOLL_FRONT_V1) : une
+/// ecriture entre deux `epoll_wait` doit donner un front, meme si l'objet
+/// etait deja pret. Deux objets dans la meme case : un front de trop, que
+/// EPOLLET autorise ; jamais un front perdu.
+static GENERATIONS: [core::sync::atomic::AtomicU64; 1024] = [const { core::sync::atomic::AtomicU64::new(0) }; 1024];
+
+fn case_generation(cle: usize) -> usize {
+    ((cle >> 4) ^ (cle >> 14)) % GENERATIONS.len()
+}
+
+/// Une activite de `cle` qui ne reveille personne.
+pub fn note_activite(cle: usize) {
+    GENERATIONS[case_generation(cle)].fetch_add(1, core::sync::atomic::Ordering::Release);
+}
+
+/// Compteur d'activite de `cle` ; `CLE_TOUT` : toute notification globale.
+pub fn generation(cle: usize) -> u64 {
+    use core::sync::atomic::Ordering;
+    if cle == CLE_TOUT {
+        NOTIFS_GLOBALES.load(Ordering::Acquire)
+    } else {
+        GENERATIONS[case_generation(cle)].load(Ordering::Acquire)
+    }
+}
+
+/// La DESCRIPTION OUVERTE derriere un descripteur, sans la garder en vie :
+/// commune a `dup` et `fork`, conservee quand `connect` change l'objet. Le
+/// `Weak` retient l'adresse, qui ne peut donc pas resservir a une autre.
+#[derive(Clone)]
+pub struct Identite(alloc::sync::Weak<core::sync::atomic::AtomicUsize>);
+
+impl PartialEq for Identite {
+    fn eq(&self, autre: &Self) -> bool {
+        self.0.ptr_eq(&autre.0)
+    }
 }
 
 /// La cle d'un etat partage : son adresse, stable tant que l'`Arc` vit.
@@ -571,6 +612,16 @@ pub struct FileDesc {
 }
 
 impl FileDesc {
+    pub fn identite(&self) -> Identite {
+        Identite(Arc::downgrade(&self.position))
+    }
+
+    /// `connect` local remplace l'objet, pas la description ouverte : une
+    /// inscription epoll faite AVANT le `connect` vaut toujours.
+    pub fn prolonge(&mut self, ancienne: &FileDesc) {
+        self.position = ancienne.position.clone();
+    }
+
     pub fn new(kind: FdKind) -> Self {
         // Les objets qui comptent leurs extremites le font des leur creation :
         // `PipeState::new` part a 1/1, `Canal::neuf` a un lecteur et un

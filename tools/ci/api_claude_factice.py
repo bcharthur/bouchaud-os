@@ -4,7 +4,7 @@
     api_claude_factice.py PORT JOURNAL
 
 Premier tour : demande l'outil Bash. Second tour : renvoie REPONSE_FACTICE_OK et
-journalise le resultat de l'outil. Ne juge pas la version du client : c'est
+journalise le resultat de l'outil ; `encore` obtient SECONDE_REPONSE_OK. Ne juge pas la version du client : c'est
 l'API reelle qui le fait, et seul un essai reel le prouve.
 """
 import json
@@ -56,10 +56,14 @@ class Api(BaseHTTPRequestHandler):
                      "partial_json": json.dumps({"command": COMMANDE, "description": "essai"})}
             fin = "tool_use"
         else:
-            if resultats:
+            # L'historique revient a chaque tour : ne noter que le resultat neuf.
+            if "tool_result" in json.dumps(d["messages"][-1:]):
                 self.server.note("OUTIL " + json.dumps(resultats, ensure_ascii=False))
             bloc = {"type": "text", "text": ""}
-            delta, fin = {"type": "text_delta", "text": "REPONSE_FACTICE_OK"}, "end_turn"
+            # Le second echange du mode interactif, apres le repos (terminal-probe).
+            derniere = json.dumps(d.get("messages", [])[-1:])
+            texte = "SECONDE_REPONSE_OK" if '"encore' in derniere else "REPONSE_FACTICE_OK"
+            delta, fin = {"type": "text_delta", "text": texte}, "end_turn"
         suite += [("content_block_start", {"index": 0, "content_block": bloc}),
                   ("content_block_delta", {"index": 0, "delta": delta}),
                   ("content_block_stop", {"index": 0}),

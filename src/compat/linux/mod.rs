@@ -623,10 +623,11 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
             file::sys_poll(args[0], args[1] as usize, timeout)
         }
         SELECT | PSELECT6 => file::sys_select(args[0] as i32, args[1], args[2], args[3], args[4]),
-        EPOLL_CREATE | EPOLL_CREATE1 => file::sys_epoll_create(),
+        EPOLL_CREATE => file::sys_epoll_create(0),
+        EPOLL_CREATE1 => file::sys_epoll_create(args[0] as u32),
         EPOLL_CTL => file::sys_epoll_ctl(args[0] as i32, args[1] as u32, args[2] as i32, args[3]),
         EPOLL_WAIT | EPOLL_PWAIT => {
-            file::sys_epoll_wait(args[0] as i32, args[1], args[2] as usize, args[3] as i32)
+            file::sys_epoll_wait(args[0] as i32, args[1], args[2] as i32, args[3] as i32)
         }
         EVENTFD => file::sys_eventfd(args[0] as u32, 0),
         EVENTFD2 => file::sys_eventfd(args[0] as u32, args[1] as u32),

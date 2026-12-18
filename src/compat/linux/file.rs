@@ -473,6 +473,7 @@ pub fn lit_octets(fd: i32, buffer: u64, count: usize, non_bloquant: bool) -> i64
                 state.expirations = 0;
                 value
             };
+            crate::kernel::fd::note_activite(crate::kernel::fd::cle_de(&state));
             if expired == 0 {
                 return -errno::EAGAIN;
             }
@@ -3522,8 +3523,17 @@ fn genre_du_fd(fd: i32) -> Option<FdKind> {
     task::avec_processus_courant(|process| process.files.lock().get(fd).map(|desc| desc.kind.clone())).flatten()
 }
 
+fn genre_et_identite(fd: i32) -> Option<(FdKind, crate::kernel::fd::Identite)> {
+    task::avec_processus_courant(|process| {
+        process.files.lock().get(fd).map(|desc| (desc.kind.clone(), desc.identite()))
+    }).flatten()
+}
+
 fn writable(fd: i32) -> bool {
-    let Some(kind) = genre_du_fd(fd) else { return false };
+    genre_du_fd(fd).is_some_and(inscriptible)
+}
+
+fn inscriptible(kind: FdKind) -> bool {
     match kind {
         // Un tube dont plus personne ne lit est « pret » : l'ecriture doit
         // echouer tout de suite en EPIPE, pas attendre une place qui ne
@@ -3561,7 +3571,10 @@ fn writable(fd: i32) -> bool {
 /// l'annonce — sans quoi un producteur verrait `POLLOUT` (la place est libre,
 /// puisque personne ne consomme) et croirait pouvoir continuer.
 fn etat_pair(fd: i32) -> u32 {
-    let Some(kind) = genre_du_fd(fd) else { return 0 };
+    genre_du_fd(fd).map_or(0, pair_disparu)
+}
+
+fn pair_disparu(kind: FdKind) -> u32 {
     match kind {
         FdKind::Pty(p, c) if p.lock().perdu(c) => POLLHUP,
         FdKind::Pipe(state, true) if state.lock().writers == 0 => POLLHUP,
@@ -3573,7 +3586,10 @@ fn etat_pair(fd: i32) -> u32 {
 
 /// Un descripteur est-il pret en lecture ?
 fn readable(fd: i32) -> bool {
-    let Some(kind) = genre_du_fd(fd) else { return false };
+    genre_du_fd(fd).is_some_and(lisible)
+}
+
+fn lisible(kind: FdKind) -> bool {
     match kind {
         FdKind::Pty(p, c) => p.lock().lisible(c),
         FdKind::Console => keyboard::has_pending(),
@@ -3819,10 +3835,37 @@ pub fn sys_select(
     }
 }
 
+/// Ce qui distingue, pour EPOLLET, « encore pret » de « pret de nouveau ».
+/// Se lit AVANT l'etat.
+fn empreinte(kind: &FdKind) -> crate::kernel::fd::epoll_core::Empreinte {
+    use crate::kernel::fd::{cle_de, epoll_core::Empreinte, generation, CLE_TOUT};
+    let commune = |g: u64| Empreinte { entree: g, sortie: g };
+    match kind {
+        FdKind::Pty(p, _) => commune(generation(cle_de(p))),
+        FdKind::Pipe(etat, _) => commune(generation(cle_de(etat))),
+        FdKind::SocketPair(entree, sortie) => {
+            Empreinte { entree: generation(cle_de(entree)), sortie: generation(cle_de(sortie)) }
+        }
+        FdKind::EventFd(etat) => commune(generation(cle_de(etat))),
+        FdKind::Inotify(etat) => commune(generation(cle_de(etat))),
+        // Linux ne rearme un timerfd qu'a sa relecture ou a `settime`.
+        FdKind::TimerFd(etat) => commune(generation(cle_de(etat))),
+        FdKind::Socket(etat) => crate::kernel::abi::net::socket_empreinte(etat),
+        _ => commune(generation(CLE_TOUT)),
+    }
+}
+
 /// `epoll_create` / `epoll_create1`.
-pub fn sys_epoll_create() -> i64 {
+pub fn sys_epoll_create(flags: u32) -> i64 {
+    const EPOLL_CLOEXEC: u32 = 0o2000000;
+    if flags & !EPOLL_CLOEXEC != 0 {
+        return -errno::EINVAL;
+    }
     let process = task::current_process();
-    let desc = FileDesc::new(FdKind::Epoll(alloc::sync::Arc::new(crate::kernel::sync::SpinLock::new(Vec::new()))));
+    let mut desc = FileDesc::new(FdKind::Epoll(alloc::sync::Arc::new(
+        crate::kernel::sync::SpinLock::new(crate::kernel::fd::epoll_core::Liste::new()),
+    )));
+    desc.cloexec = flags & EPOLL_CLOEXEC != 0;
     let fd = process.files.lock().insert(desc);
     fd as i64
 }
@@ -3833,50 +3876,53 @@ pub fn sys_epoll_ctl(epfd: i32, operation: u32, fd: i32, event: u64) -> i64 {
     const EPOLL_CTL_DEL: u32 = 2;
     const EPOLL_CTL_MOD: u32 = 3;
 
-    let process = task::current_process();
-    let list = match process.files.lock().get(epfd) {
-        Some(desc) => match &desc.kind {
-            FdKind::Epoll(list) => list.clone(),
-            _ => return -errno::EINVAL,
-        },
-        None => return -errno::EBADF,
+    let (list, kind, identite) = match (genre_du_fd(epfd), genre_et_identite(fd)) {
+        (Some(FdKind::Epoll(list)), Some((kind, identite))) if epfd != fd => (list, kind, identite),
+        (Some(_), Some(_)) => return -errno::EINVAL,
+        _ => return -errno::EBADF,
     };
+    // Un fichier ordinaire n'a pas d'attente : Linux le refuse, et les
+    // boucles d'evenements s'en servent pour le lire sans epoll.
+    if matches!(kind, FdKind::File(_) | FdKind::Dir(_) | FdKind::DossierMonte(_) | FdKind::Instantane(_)) {
+        return -errno::EPERM;
+    }
 
-    match operation {
-        EPOLL_CTL_ADD | EPOLL_CTL_MOD => {
-            // `struct epoll_event` est *packed* sur x86-64 : events (4) puis
-            // data (8) sans remplissage.
-            let events = match user_read(event, 4) {
-                Some(bytes) => u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
-                None => return -errno::EFAULT,
-            };
-            let data = user_read_u64(event + 4).unwrap_or(0);
-            {
-                let mut entrees = list.lock();
-                entrees.retain(|entry| entry.0 != fd);
-                entrees.push((fd, events, data));
-            }
+    let (events, data) = if matches!(operation, EPOLL_CTL_ADD | EPOLL_CTL_MOD) {
+        // `struct epoll_event` est *packed* sur x86-64 : events (4) puis
+        // data (8) sans remplissage.
+        match (user_read(event, 4), user_read_u64(event + 4)) {
+            (Some(b), Some(data)) => (u32::from_le_bytes([b[0], b[1], b[2], b[3]]), data),
+            _ => return -errno::EFAULT,
+        }
+    } else {
+        (0, 0)
+    };
+    let fait = match operation {
+        EPOLL_CTL_ADD => list.lock().ajoute(fd, events, data, identite),
+        EPOLL_CTL_MOD => list.lock().modifie(fd, events, data, identite),
+        EPOLL_CTL_DEL => list.lock().retire(fd, &identite),
+        _ => return -errno::EINVAL,
+    };
+    match fait {
+        Ok(()) => {
             crate::kernel::fd::notifie_cle(crate::kernel::fd::cle_de(&list));
             0
         }
-        EPOLL_CTL_DEL => {
-            list.lock().retain(|entry| entry.0 != fd);
-            0
-        }
-        _ => -errno::EINVAL,
+        Err(crate::kernel::fd::epoll_core::Refus::Existe) => -errno::EEXIST,
+        Err(crate::kernel::fd::epoll_core::Refus::Absent) => -errno::ENOENT,
     }
 }
 
 /// `epoll_wait` / `epoll_pwait`.
-pub fn sys_epoll_wait(epfd: i32, events: u64, max: usize, timeout_ms: i32) -> i64 {
-    let process = task::current_process();
-    let list = match process.files.lock().get(epfd) {
-        Some(desc) => match &desc.kind {
-            FdKind::Epoll(list) => list.clone(),
-            _ => return -errno::EINVAL,
-        },
+pub fn sys_epoll_wait(epfd: i32, events: u64, max: i32, timeout_ms: i32) -> i64 {
+    let list = match genre_du_fd(epfd) {
+        Some(FdKind::Epoll(list)) => list,
+        Some(_) => return -errno::EINVAL,
         None => return -errno::EBADF,
     };
+    if max <= 0 {
+        return -errno::EINVAL;
+    }
 
     let deadline_ns = if timeout_ms < 0 {
         None
@@ -3891,7 +3937,7 @@ pub fn sys_epoll_wait(epfd: i32, events: u64, max: usize, timeout_ms: i32) -> i6
         // qu'un descripteur ajoute pendant l'attente soit vu.
         //
         // BOUCHAUD_EPOLL_SANS_VERROU_TENU_V1 : la liste est COPIEE, puis le
-        // verrou rendu, avant d'evaluer. `readable` peut prendre le verrou
+        // verrou rendu, avant d'evaluer. `lisible` peut prendre le verrou
         // d'un objet -- et, pour un socket, se garer -- et `user_write` peut
         // faire une faute de page : ni l'un ni l'autre sous un SpinLock.
         //
@@ -3900,37 +3946,47 @@ pub fn sys_epoll_wait(epfd: i32, events: u64, max: usize, timeout_ms: i32) -> i6
         // trouvait aucun abonne, et le descripteur ajoute n'etait pas dans
         // l'abonnement : relire APRES l'inscription, et recommencer si la
         // liste a change. Apres l'inscription, tout `epoll_ctl` nous reveille.
-        let (abonnement, ticket, entrees) = loop {
-            let copie: Vec<(i32, u32, u64)> = list.lock().clone();
+        let (abonnement, ticket, veilles) = loop {
+            let (copie, version) = {
+                let liste = list.lock();
+                (liste.copie(), liste.version())
+            };
             let mut cles = alloc::vec![crate::kernel::fd::cle_de(&list)];
-            for &(fd, _, _) in copie.iter() {
-                cles_du_fd(fd, &mut cles);
+            for v in copie.iter().filter(|v| v.armee()) {
+                cles_du_fd(v.fd, &mut cles);
             }
             let abonnement = crate::kernel::fd::Abonnement::new(cles);
             let ticket = abonnement.ticket();
-            if *list.lock() == copie {
+            if list.lock().version() == version {
                 break (abonnement, ticket, copie);
             }
         };
         let mut attente_ns = deadline_ns;
         let mut written = 0usize;
-        for &(fd, wanted, data) in entrees.iter() {
-            if written >= max {
+        // Une inscription EPOLLONESHOT deja livree dort jusqu'a son MOD.
+        for v in veilles.iter().filter(|v| v.armee()) {
+            if written >= max as usize {
                 break;
             }
-            let mut prets = 0u32;
-            attente_ns = plus_proche(attente_ns, readiness_deadline_ns(fd));
-            if wanted & POLLIN != 0 && readable(fd) {
+            // Ferme, ou numero repris par un autre objet : plus surveille.
+            let Some((kind, _)) = genre_et_identite(v.fd).filter(|(_, i)| *i == v.identite) else { continue };
+            attente_ns = plus_proche(attente_ns, readiness_deadline_ns(v.fd));
+            let empreinte = empreinte(&kind);
+            let mut prets = pair_disparu(kind.clone());
+            if v.voulu & POLLIN != 0 && lisible(kind.clone()) {
                 prets |= POLLIN;
             }
-            if wanted & POLLOUT != 0 && writable(fd) {
+            if v.voulu & POLLOUT != 0 && inscriptible(kind.clone()) {
                 prets |= POLLOUT;
             }
-            prets |= etat_pair(fd);
+            if v.voulu & crate::kernel::fd::epoll_core::EPOLLRDHUP != 0 && flux_termine(&kind) {
+                prets |= crate::kernel::fd::epoll_core::EPOLLRDHUP;
+            }
+            let prets = list.lock().livre(v.fd, &v.identite, prets, empreinte);
             if prets != 0 {
                 let base = events + (written * 12) as u64;
                 user_write(base, &prets.to_le_bytes());
-                user_write(base + 4, &data.to_le_bytes());
+                user_write(base + 4, &v.donnee.to_le_bytes());
                 written += 1;
             }
         }
@@ -3942,6 +3998,15 @@ pub fn sys_epoll_wait(epfd: i32, events: u64, max: usize, timeout_ms: i32) -> i6
             return -errno::EINTR;
         }
         abonnement.attends(ticket, attente_ns);
+    }
+}
+
+/// Le pair n'enverra plus rien (`EPOLLRDHUP`).
+fn flux_termine(kind: &FdKind) -> bool {
+    match kind {
+        FdKind::Socket(etat) => crate::kernel::abi::net::socket_flux_termine(etat),
+        FdKind::SocketPair(entree, _) => entree.lock().ecrivains == 0,
+        _ => false,
     }
 }
 
@@ -4082,6 +4147,7 @@ pub fn sys_timerfd_settime(fd: i32, flags: u32, new_value: u64, old_value: u64) 
         None => return -errno::EFAULT,
     };
 
+    let cle = crate::kernel::fd::cle_de(&state);
     let mut state = state.lock();
     state.interval = crate::kernel::timer::ms_to_ticks(interval_ns / 1_000_000);
     state.expirations = 0;
@@ -4097,6 +4163,9 @@ pub fn sys_timerfd_settime(fd: i32, flags: u32, new_value: u64, old_value: u64) 
         crate::kernel::timer::ticks()
             + crate::kernel::timer::ms_to_ticks(value_ns / 1_000_000).max(1)
     };
+    drop(state);
+    // Une attente deja endormie doit recalculer son echeance.
+    crate::kernel::fd::notifie_cle(cle);
     0
 }
 

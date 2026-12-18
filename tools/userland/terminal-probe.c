@@ -4,8 +4,10 @@
  *
  *   terminal-probe SAISIE ATTENDU SECONDES COMMANDE [ARGUMENTS...]
  *
- * Attend que l'ecran se taise, tape SAISIE puis Entree, attend ATTENDU, puis
- * Ctrl+C deux fois et la fin du programme.
+ * Attend que l'ecran se taise, tape SAISIE puis Entree, attend ATTENDU, laisse
+ * le programme AU REPOS et mesure son processeur (une boucle d'evenements qui
+ * tourne a vide occupe un coeur entier), puis verifie qu'il repond encore
+ * (`encore` -> SECONDE_REPONSE_OK), enfin Ctrl+C deux fois et la fin.
  *   musl-gcc -O2 -static -Wall -Wextra -Werror
  */
 #define _GNU_SOURCE
@@ -79,6 +81,28 @@ static void montre(const char *titre)
     putchar('\n');
 }
 
+/* utime + stime du processus, en secondes ; -1 si illisible. */
+static double processeur(pid_t pid)
+{
+    char nom[64], l[1024];
+    snprintf(nom, sizeof nom, "/proc/%d/stat", pid);
+    int f = open(nom, O_RDONLY);
+    ssize_t r = f < 0 ? -1 : read(f, l, sizeof l - 1);
+    if (f >= 0)
+        close(f);
+    if (r <= 0)
+        return -1;
+    l[r] = 0;
+    unsigned long u, s;
+    char *p = strrchr(l, ')');
+    if (!p || sscanf(p + 1, " %*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu", &u, &s) != 2)
+        return -1;
+    return (double)(u + s) / sysconf(_SC_CLK_TCK);
+}
+
+#define REPOS_S 10.0
+#define REPOS_MAX 25.0 /* % d'un coeur ; l'emballement en prend 100 */
+
 int main(int argc, char **argv)
 {
     if (argc < 5)
@@ -115,6 +139,15 @@ int main(int argc, char **argv)
     memmove(vu, vu + debut, n - debut + 1);
     n -= debut;
     montre("reponse");
+    lis(maitre, "\001jamais", 0, 5); /* fin du dessin, taches de fin de tour */
+    double cpu = processeur(fils), depuis = maintenant();
+    lis(maitre, "\001jamais", 0, REPOS_S);
+    double cpu2 = processeur(fils), part = 100 * (cpu2 - cpu) / (maintenant() - depuis);
+    int repos = cpu >= 0 && cpu2 >= cpu && part < REPOS_MAX;
+    printf("TERMINAL_REPOS cpu_pct=%.1f max=%.0f\n", part, REPOS_MAX);
+    int encore = write(maitre, "encore", 6) == 6;
+    usleep(500000);
+    encore = encore && write(maitre, "\r", 1) == 1 && lis(maitre, "SECONDE_REPONSE_OK", 0, delai);
     for (int i = 0; i < 2; i++) {
         if (write(maitre, "\003", 1) < 0)
             break;
@@ -127,6 +160,7 @@ int main(int argc, char **argv)
     int sorti = statut != -1 && WIFEXITED(statut) && WEXITSTATUS(statut) == 0;
     if (statut == -1)
         kill(fils, SIGKILL);
-    printf("TERMINAL_%s pret=%d reponse=%d sortie_propre=%d\n", pret && saisie && sorti ? "OK" : "ECHEC", pret, saisie, sorti);
-    return !(pret && saisie && sorti);
+    int tout = pret && saisie && repos && encore && sorti;
+    printf("TERMINAL_%s pret=%d reponse=%d repos=%d encore=%d sortie_propre=%d\n", tout ? "OK" : "ECHEC", pret, saisie, repos, encore, sorti);
+    return !tout;
 }
