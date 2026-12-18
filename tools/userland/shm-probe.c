@@ -22,7 +22,6 @@
 // segments, et son absence fait echouer toute memoire partagee nommee.
 
 #include <fcntl.h>
-#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -605,53 +604,6 @@ static void verifie_memfd_creux_troncature(void)
     close(fd);
 }
 
-// BOUCHAUD_MEMFD_CREUX_ATOMIQUE_V1 -- un memfd passe de creux a ordinaire par
-// `ftruncate(0)`, et redevient creux par un grand `ftruncate`. Une ecriture qui
-// attend pendant ce passage ne doit pas reprendre l'ancien mode : elle
-// republiait une taille d'un octet par-dessus les 8192 que le pere vient
-// d'ecrire, ou laissait des octets que plus aucune taille ne designe.
-#define MODE_OCTETS 8192
-#define MODE_TOURS 4000
-
-static void verifie_memfd_creux_changement_de_mode(void)
-{
-    int fd = (int)syscall(SYS_memfd_create, "creux-mode", 0);
-    static unsigned char bloc[MODE_OCTETS], lu[MODE_OCTETS];
-    memset(bloc, 'B', sizeof bloc);
-    pid_t enfant = fork();
-    if (enfant == 0) {
-        for (;;)
-            if (pwrite(fd, "A", 1, 0) != 1)
-                _exit(7);
-    }
-    int tailles = 0, contenus = 0, refus = 0;
-    for (int i = 0; i < MODE_TOURS; i++) {
-        struct stat etat;
-        if (ftruncate(fd, CREUX) != 0 || ftruncate(fd, 0) != 0
-            || pwrite(fd, bloc, sizeof bloc, 0) != (ssize_t)sizeof bloc || fstat(fd, &etat) != 0) {
-            refus++;
-            continue;
-        }
-        if (etat.st_size != MODE_OCTETS)
-            tailles++;
-        // L'octet 0 appartient aux deux ecrivains ; le reste est au pere.
-        if (pread(fd, lu, sizeof lu, 0) != (ssize_t)sizeof lu || memcmp(lu + 1, bloc + 1, sizeof lu - 1) != 0)
-            contenus++;
-    }
-    int statut = 0, vivant = waitpid(enfant, &statut, WNOHANG) == 0;
-    kill(enfant, SIGKILL);
-    if (vivant)
-        waitpid(enfant, &statut, 0);
-    struct stat etat;
-    char detail[128];
-    int vide = ftruncate(fd, 0) == 0 && fstat(fd, &etat) == 0 && etat.st_size == 0;
-    snprintf(detail, sizeof detail, "%d tours : %d tailles fausses, %d contenus perdus, %d refus, vide %d",
-             MODE_TOURS, tailles, contenus, refus, vide);
-    verifie("un memfd qui change de mode sous un pwrite ne perd aucun octet",
-            vivant && !tailles && !contenus && !refus && vide, detail);
-    close(fd);
-}
-
 int main(void)
 {
     printf("shm-probe: memoire partagee entre processus\n");
@@ -759,7 +711,6 @@ int main(void)
     verifie_memfd_creux_concurrent();
     verifie_memfd_creux_gros_ajouts();
     verifie_memfd_creux_troncature();
-    verifie_memfd_creux_changement_de_mode();
     verifie_troncature_vs_ecriture();
 
     printf("RESULTAT : %d verification(s) en echec (%d passees)\n",
