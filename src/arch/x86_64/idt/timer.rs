@@ -30,6 +30,28 @@ impl Drop for SortieIrqMesuree {
     }
 }
 
+/// P13_REVEIL_COEUR_MUET_V3 -- RAFALE DE TICS DE RATTRAPAGE DU PIT.
+///
+/// Apres une longue section masquee du BSP (3 s au banc, un vCPU retire par
+/// l'hote), le PIT -- seul a battre sur le BSP -- livre les tics perdus les
+/// uns apres les autres : sous KVM (`kvm-pit`, politique `delay` par defaut)
+/// jusqu'a 3 000 interruptions CONSECUTIVES, chacune rejouant le chemin
+/// complet du gestionnaire. Le coeur zero y restait 2 a 100 ms en IRQ, et tout
+/// ce qui l'attendait derriere (fils noyau historiques, tous epingles au
+/// BSP) reprenait d'autant plus tard ; les AP, sans PIT, reprenaient en
+/// 20 us. Un tic arrive a moins du huitieme de son periode du precedent n'est
+/// pas un battement : c'est un tic du passe. Il n'avance que l'horloge (et
+/// l'accuse de reception) ; seul le dernier de la rafale, a cadence normale,
+/// porte le travail d'ordonnancement.
+static DERNIERE_ENTREE_PIT_TSC: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+pub static TICS_RAFALE_PIT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// `true` si l'entree a `entree_tsc` est un tic de rattrapage.
+#[inline]
+pub fn tic_de_rafale(precedente_tsc: u64, entree_tsc: u64, cycles_par_ms: u64) -> bool {
+    precedente_tsc != 0 && cycles_par_ms >= 8 && entree_tsc.wrapping_sub(precedente_tsc) < cycles_par_ms / 8
+}
+
 extern "x86-interrupt" fn timer_interrupt_handler(stack: InterruptStackFrame) {
     let entree_tsc = crate::arch::x86_64::cpu::rdtsc();
     smp::note_premiere_irq(InterruptIndex::Timer.as_u8(), stack.instruction_pointer.as_u64(), stack.stack_pointer.as_u64());
@@ -45,6 +67,14 @@ extern "x86-interrupt" fn timer_interrupt_handler(stack: InterruptStackFrame) {
     );
 
     timer::tick();
+    if blackbox_cpu == 0 {
+        let precedente = DERNIERE_ENTREE_PIT_TSC.swap(entree_tsc, core::sync::atomic::Ordering::Relaxed);
+        if tic_de_rafale(precedente, entree_tsc, crate::kernel::timer::cycles_par_ms()) {
+            TICS_RAFALE_PIT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            notify_end_of_interrupt(InterruptIndex::Timer.as_u8());
+            return;
+        }
+    }
     // BOUCHAUD_GARDE_REDEMARRAGE_V1 : atomiques seulement (mode amorcage).
     crate::kernel::garde_redemarrage::surveille();
     // BOUCHAUD_ATTRIBUTION_REVEIL_V1 : un tic perdu, et ce qu'il interrompt.
