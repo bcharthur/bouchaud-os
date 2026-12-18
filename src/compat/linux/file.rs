@@ -641,6 +641,10 @@ fn lit_fichier_par_tranches(node: usize, offset: usize, buffer: u64, wanted: usi
 
 /// Ecrit dans un `memfd` creux et l'agrandit au besoin. Les pages recoivent
 /// les octets AVANT que la taille ne les rende visibles.
+/// Serialise les ecritures par descripteur dans les `memfd` creux
+/// (BOUCHAUD_MEMFD_CREUX_SERIALISE_V1). Dormant : tenu pendant l'allocation.
+static ECRITURES_CREUX: crate::kernel::sync::SleepMutex<()> = crate::kernel::sync::SleepMutex::new(());
+
 fn ecrit_memfd_creux(node: usize, debut: usize, data: &[u8]) -> i64 {
     let Some(fin) = debut.checked_add(data.len()).filter(|fin| *fin <= ramfs::MAX_CREUX) else {
         return -errno::EFBIG;
@@ -767,8 +771,17 @@ pub fn ecrit_octets(fd: i32, data: &[u8]) -> i64 {
             let end = {
                 let mut fs = ramfs::fs();
                 if fs.nodes[node].creux != 0 {
-                    let start = if append { fs.nodes[node].creux } else { position.load(core::sync::atomic::Ordering::Acquire) };
+                    // BOUCHAUD_MEMFD_CREUX_SERIALISE_V1 : l'ecriture creuse
+                    // alloue des pages, donc ne peut pas garder `fs`. Le choix
+                    // de l'offset, l'ecriture et le report de la position
+                    // restent pourtant un seul pas, comme pour un fichier
+                    // ordinaire : sinon deux ecrivains qui partagent la
+                    // position (fils, `fork`) ou ajoutent en fin (`O_APPEND`)
+                    // lisent le meme debut et s'ecrasent. Verrou dormant, pris
+                    // `fs` rendu ; `fs` n'est repris qu'en dessous de lui.
                     drop(fs);
+                    let _ecriture = ECRITURES_CREUX.lock();
+                    let start = if append { ramfs::fs().nodes[node].creux } else { position.load(core::sync::atomic::Ordering::Acquire) };
                     let ecrits = ecrit_memfd_creux(node, start, data);
                     if ecrits > 0 {
                         position.store(start + ecrits as usize, core::sync::atomic::Ordering::Release);

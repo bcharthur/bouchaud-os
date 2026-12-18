@@ -368,6 +368,71 @@ static void verifie_grand_memfd(void)
             apres >= avant || avant - apres < GRAND / 1024 / 10, detail);
 }
 
+// BOUCHAUD_MEMFD_CREUX_SERIALISE_V1 -- deux ecrivains, pere et fils, qui
+// ajoutent en `O_APPEND` dans un memfd creux par le meme descripteur. Chaque
+// ajout doit prendre sa propre place a la fin logique : aucun bloc ecrase,
+// taille finale egale a la somme (garantie de Linux, verifiee sur l'hote).
+// La position partagee SANS `O_APPEND` n'est pas testee : Linux ne la
+// serialise pas pour un memfd (pas de FMODE_ATOMIC_POS).
+#define BLOC 512
+#define BLOCS 400
+#define CREUX (8UL << 20)
+
+static int compte_blocs(int fd, off_t base, unsigned long total, int *pere, int *fils)
+{
+    unsigned char b[BLOC];
+    *pere = *fils = 0;
+    for (unsigned long i = 0; i < total; i++) {
+        if (pread(fd, b, BLOC, base + (off_t)(i * BLOC)) != BLOC)
+            return 0;
+        for (int k = 1; k < BLOC; k++)
+            if (b[k] != b[0])
+                return 0; // bloc dechire
+        if (b[0] == 'P')
+            (*pere)++;
+        else if (b[0] == 'F')
+            (*fils)++;
+        else
+            return 0; // trou : un ajout en a ecrase un autre
+    }
+    return 1;
+}
+
+static void ecrit_blocs(int fd, unsigned char tag)
+{
+    unsigned char b[BLOC];
+    memset(b, tag, BLOC);
+    for (int i = 0; i < BLOCS; i++)
+        if (write(fd, b, BLOC) != BLOC)
+            _exit(7);
+}
+
+static void verifie_memfd_creux_concurrent(void)
+{
+    int fd = (int)syscall(SYS_memfd_create, "creux-concurrent", 0);
+    // Au-dela du seuil de 4 Mio : le memfd est creux (taille logique 8 Mio).
+    verifie("memfd creux en O_APPEND", fd >= 0 && ftruncate(fd, CREUX) == 0
+            && fcntl(fd, F_SETFL, O_APPEND) == 0, NULL);
+    pid_t enfant = fork();
+    if (enfant == 0) {
+        ecrit_blocs(fd, 'F');
+        _exit(0);
+    }
+    ecrit_blocs(fd, 'P');
+    int statut = 0;
+    waitpid(enfant, &statut, 0);
+    struct stat etat;
+    int p = 0, f = 0;
+    int ok = WIFEXITED(statut) && WEXITSTATUS(statut) == 0 && fstat(fd, &etat) == 0
+        && compte_blocs(fd, (off_t)CREUX, 2 * BLOCS, &p, &f);
+    char detail[96];
+    snprintf(detail, sizeof detail, "taille %ld, pere %d, fils %d",
+             fstat(fd, &etat) == 0 ? (long)etat.st_size : -1L, p, f);
+    verifie("ajouts concurrents : chacun a sa place",
+            ok && etat.st_size == (off_t)(CREUX + 2 * BLOCS * BLOC) && p == BLOCS && f == BLOCS, detail);
+    close(fd);
+}
+
 int main(void)
 {
     printf("shm-probe: memoire partagee entre processus\n");
@@ -472,6 +537,7 @@ int main(void)
     // 7. Le cycle de vie : partager ne suffit pas, il faut aussi rendre.
     verifie_eviction();
     verifie_grand_memfd();
+    verifie_memfd_creux_concurrent();
 
     printf("RESULTAT : %d verification(s) en echec (%d passees)\n",
            echecs, reussites);
