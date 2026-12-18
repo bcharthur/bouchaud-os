@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gestionnaire de taches et Moniteur systeme du BUREAU : applications ring 3.
 
-  1. `BO_ATELIER_OUVRE=3,12` ouvre les deux (le Gestionnaire en dernier : il a le focus) par le chemin du menu Demarrer ;
+  1. `BO_ATELIER_OUVRE=3,13` ouvre les deux (le Gestionnaire en dernier : il a le focus) par le chemin du menu Demarrer ;
   2. le noyau lance /bin/taches-gui et /bin/moniteur-gui (BOUCHAUD_APP_LAUNCH),
      qui chargent la police d'Atelier et lisent /proc (TACHES_RELEVE) ;
   3. Tab (vue Processus), fleches : la selection atteint le processus
@@ -42,7 +42,7 @@ class Banc(BancUtilisable):
             shutil.copy(b / nom, scen / "bin" / nom)
             (scen / "bin" / nom).chmod(0o755)
         (scen / "garde-vm-vivante").write_text("")
-        (scen / "autorun").write_text("export BO_ATELIER_OUVRE=3,12\ndesktop\n")
+        (scen / "autorun").write_text("export BO_ATELIER_OUVRE=3,13\ndesktop\n")
         self.disque = self.sortie / "disque.img"
         subprocess.run(["./mkdisk.sh", str(scen)], cwd=RACINE / "tools/userland",
                        env=dict(os.environ, IMAGE=str(self.disque)), check=True, stdout=subprocess.DEVNULL)
