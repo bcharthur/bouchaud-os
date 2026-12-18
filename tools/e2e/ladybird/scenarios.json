@@ -119,30 +119,10 @@
       ]
     },
     {
-      "id": "E2E-04G",
-      "titre": "Recherche Google reelle (reseau reel, jamais bloquante en CI)",
-      "requiert": ["E2E-02"],
-      "bloquant": false,
-      "externe": {"motif_blocage": "url=https://(consent\\.google\\.[a-z.]+|www\\.google\\.[a-z.]+/sorry)|M9_RS_STATE id=\\d+ DNSLookup -> Error|RS_ECHEC url=https://www\\.google\\.com/? code=(6|7|28)\\b", "raison": "Google indisponible, page de consentement ou CAPTCHA : probleme EXTERNE, jamais un succes"},
-      "etapes": [
-        {"touches": ["ctrl-l"]},
-        {"tape": "https://www.google.com", "entree": true, "nom": "saisie"},
-        {"attend": "\\[LB:NAV\\] onglet=1 document_charge url=https://www\\.google\\.[a-z.]+/", "delai_s": 180, "nom": "accueil_google"},
-        {"pause_s": 4},
-        {"tape": "bouchaud os navigateur", "entree": true, "nom": "requete"},
-        {"attend": "\\[LB:NAV\\] onglet=1 document_charge url=https://www\\.google\\.[a-z.]+/search\\?", "delai_s": 180, "nom": "resultats"},
-        {"pause_s": 3},
-        {"capture": "04g-google", "different_de": "02-navigateur"}
-      ],
-      "metriques": [
-        {"nom": "entree_jusqu_aux_resultats_google_ms", "de": "requete", "a": "resultats"}
-      ]
-    },
-    {
       "id": "E2E-05",
       "titre": "Onglets : ouverture, navigation par onglet, bascule sans rechargement, fermeture",
       "requiert": ["E2E-02"],
-      "note": "L'onglet 1 est d'abord ramene sur article-1 : E2E-04G (non bloquant) a pu le laisser sur Google, une page de consentement ou d'erreur, et ne doit pas pouvoir changer ce verdict.",
+      "note": "L'onglet 1 est d'abord ramene sur article-1 : E2E-04G (non bloquant) joue desormais en dernier ; l'onglet 1 est malgre tout ramene sur article-1, et aucun parcours externe ne doit pouvoir changer ce verdict.",
       "etapes": [
         {"touches": ["ctrl-l"]},
         {"tape": "${FIXTURE}/article-1.html", "entree": true},
@@ -226,6 +206,28 @@
         {"nom": "molette_1_jusqu_a_la_trame_ms", "de": "molette_1", "a": "trame_1"},
         {"nom": "molette_2_jusqu_a_la_trame_ms", "de": "molette_2", "a": "trame_2"},
         {"nom": "molette_3_jusqu_a_la_trame_ms", "de": "molette_3", "a": "trame_3"}
+      ]
+    },
+    {
+      "id": "E2E-04G",
+      "titre": "Recherche Google reelle (reseau reel, jamais bloquante en CI)",
+      "note": "BOUCHAUD_E2E_04G_EN_DERNIER_V1 -- joue APRES tous les parcours bloquants, dans l'onglet actif (son numero est releve, jamais suppose). Sous TCG, la page de resultats de Google tient le WebContent de l'onglet occupe pendant plusieurs minutes ; or, dans le journal ed0a8e78, la navigation suivante vers un autre site n'est pas demarree tant que ce processus ne reprend pas la main (observe, cause du retard non etablie). Joue avant E2E-05, un 04G lent privait ce parcours bloquant de son onglet 1 (ed0a8e78 : article-1 jamais demarre en 180 s, aucune requete cookie en attente).",
+      "requiert": ["E2E-02"],
+      "bloquant": false,
+      "externe": {"motif_blocage": "url=https://(consent\\.google\\.[a-z.]+|www\\.google\\.[a-z.]+/sorry)|M9_RS_STATE id=\\d+ DNSLookup -> Error|RS_ECHEC url=https://www\\.google\\.com/? code=(6|7|28)\\b", "raison": "Google indisponible, page de consentement ou CAPTCHA : probleme EXTERNE, jamais un succes"},
+      "etapes": [
+        {"touches": ["ctrl-l"]},
+        {"tape": "https://www.google.com", "entree": true, "nom": "saisie"},
+        {"attend": "\\[LB:NAV\\] onglet=(?P<onglet_g>\\d+) demande url=https://www\\.google\\.com/", "delai_s": 60, "nom": "demande_google"},
+        {"attend": "\\[LB:NAV\\] onglet=${onglet_g} document_charge url=https://www\\.google\\.[a-z.]+/", "delai_s": 180, "nom": "accueil_google"},
+        {"pause_s": 4},
+        {"tape": "bouchaud os navigateur", "entree": true, "nom": "requete"},
+        {"attend": "\\[LB:NAV\\] onglet=${onglet_g} document_charge url=https://www\\.google\\.[a-z.]+/search\\?", "delai_s": 180, "nom": "resultats"},
+        {"pause_s": 3},
+        {"capture": "04g-google", "different_de": "02-navigateur"}
+      ],
+      "metriques": [
+        {"nom": "entree_jusqu_aux_resultats_google_ms", "de": "requete", "a": "resultats"}
       ]
     }
   ]

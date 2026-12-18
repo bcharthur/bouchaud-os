@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fabric_bootimage
 from fabric_verdict import verdict
 from fabric_plan import COMPAT, CONSUMERS, MIGRATED, plan
+from fabric_pr_gate import profile_for
 
 
 class FabricPlan(unittest.TestCase):
@@ -47,10 +48,54 @@ class FabricPlan(unittest.TestCase):
             self.assertEqual(set(plan([path])["domains"]), set(CONSUMERS))
         self.assertEqual(set(plan(["README.md"], exhaustive=True)["domains"]), set(CONSUMERS))
 
+    def test_profil_proportionne_aux_risques(self):
+        """BOUCHAUD_QUALIFICATION_PROPORTIONNEE_V1 : FABRIC pour l'interface, FULL pour le coeur."""
+        fabric = {
+            "icones PNG (#444)": ["src/app/launcher.rs", "src/gui/icone_image.rs", "src/gui/mod.rs",
+                                  "tools/gui/test_icone_image.rs", "tools/verifie-rendu-professionnel.py"],
+            "cadence d'affichage (#448)": ["src/drivers/display/dcn_cadence.rs", "src/gui/frame_clock.rs",
+                                           "tools/gfx/test_dcn_cadence.rs", "tools/verifie-hid-usb.py"],
+            "ressource Atelier": ["assets/atelier/sources/dock/doom.svg", "src/gui/icones.rs"],
+            "application ring 3": ["userland/apps/notes/main.rs"],
+            "pilote d'affichage": ["src/drivers/display/bochs.rs"],
+        }
+        for nom, paths in fabric.items():
+            with self.subTest(nom):
+                self.assertEqual(profile_for(paths), "FABRIC")
+        full = {
+            "ordonnanceur": ["src/kernel/scheduler/mod.rs"],
+            "tables de pages": ["src/kernel/memory/virtual.rs", "src/gui/icones.rs"],
+            "SMP et interruptions": ["src/arch/x86_64/smp.rs"],
+            "synchronisation": ["src/kernel/sync/mod.rs"],
+            "couche Linux": ["src/compat/linux/mod.rs"],
+            "chaine de compilation": ["Cargo.toml", "src/gui/icones.rs"],
+            "regles de qualification": ["tools/ci/fabric_plan.py", "src/gui/icones.rs"],
+            "workflow": [".github/workflows/bouchaud-ci.yml"],
+            "chemin inconnu": ["src/gui/icones.rs", "outil_inconnu/script.py"],
+            "garde seule": ["tools/verifie-rendu-professionnel.py"],
+            "aucun chemin": [],
+        }
+        for nom, paths in full.items():
+            with self.subTest(nom):
+                self.assertEqual(profile_for(paths), "FULL")
+        self.assertEqual(profile_for(["README.md", "docs/current/CI_CD_FABRIC.md"]), "FAST")
+
+    def test_atelier_est_un_domaine_migre_et_exige_son_banc(self):
+        self.assertIn("atelier", MIGRATED)
+        self.assertIn("atelier", plan(["assets/atelier/sources/dock/doom.svg"])["domains"])
+        self.assertIn("atelier", plan(["tools/gui/test_atelier.rs"])["domains"])
+        contracts = json.loads((Path(__file__).resolve().parents[1] / "fabric_contracts.json").read_text())
+        self.assertEqual(contracts["contracts"]["ATELIER.L6.RESPONSIVENESS"]["profile"], "FABRIC")
+        for profil in ("FABRIC", "FULL", "CERTIFICATION"):
+            self.assertIn("integration-atelier-reactivite", contracts["qualification"]["profiles"][profil]["current_artifacts"])
+        workflow = yaml.safe_load((Path(__file__).resolve().parents[3] / ".github/workflows/bouchaud-ci.yml").read_text())
+        self.assertIn("atelier", workflow["jobs"])
+        self.assertIn("atelier", workflow["jobs"]["verdict"]["needs"])
+
     def test_verdict_fait_echouer_une_preuve_manquante(self):
         needs = {
             "plan": {"result": "success", "outputs": {
-                "gpu": "true", "security": "false", "storage": "false", "p13": "false", "memory": "false", "ipc": "false", "any": "true",
+                "gpu": "true", "security": "false", "storage": "false", "p13": "false", "memory": "false", "ipc": "false", "atelier": "false", "any": "true",
             }},
             "kernel": {"result": "success"},
             "gpu-witness": {"result": "success"},
