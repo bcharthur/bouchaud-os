@@ -17,7 +17,7 @@ Branche `fix/nuit-reseau-fond-vivant` (basée sur #452, PR vers `main` après sa
 
 ## Ouvert
 
-- Le Trigkey est devenu injoignable vers 00:05 sur `8fe27a41`, RustRover ouvert, pendant l'écriture de `~/.claude.json` dans le terminal de l'IDE. Cause inconnue : réseau seul ou système entier. Au retour, relire la boîte noire (`bouchaud-lab.py blackbox-relue`, puis `~/lab/q430/bbx.py`) et déployer `a7f2deb0`.
+- « Injoignable » depuis 00:05 : boîte noire relue au redémarrage de 08:27 (démarrage `20261217235626368`, 8 h 31, aucun fatal). Jusqu'à la dernière seconde, lien 1 Gb/s, RX et TX progressent (≈185 trames/s reçues, ≈370 émises, 16,8 Go émis depuis le boot), `isr_rx_fifo_over=0`, aucune réparation : la carte n'était pas figée. Le Trigkey ne répond pas au ping alors que BRDP répond (constaté le 18 à 08:30) : la veille par ping n'était pas une preuve. Ce qui a coupé l'accès de 00:05 reste à établir (veiller par connexion TCP 2222, pas par ping).
 - `~/.claude.json` : sauvegarde `~/.claude.json.avant-onboarding` ; l'ajout de `hasCompletedOnboarding` n'est pas vérifié.
 - Claude Code tourne en `--jitless` (W^X). Node 26 n'a pas de JIT compatible W^X. Accorder `JIT_RWX` à `/usr/lib/node/bin/node`, comme à Java, est une décision de sécurité laissée à Arthur (garde `verifie-wx.py`).
 - #452 : seul `reveil-precis` est rouge (connu) ; fusion admin à autoriser. Ensuite : supprimer les 19 branches intégrées, rebaser #449, ouvrir la PR de cette branche. Branches non intégrées archivées en tags `archive/*`.
