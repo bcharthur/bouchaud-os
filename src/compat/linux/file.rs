@@ -798,6 +798,12 @@ fn ecrit_octets_interne(fd: i32, data: &[u8], verrou_tenu: bool) -> i64 {
                     // `fs` rendu ; `fs` n'est repris qu'en dessous de lui.
                     drop(fs);
                     let _ecriture = if verrou_tenu { None } else { Some(ECRITURES_CREUX.lock()) };
+                    // Le mode a pu changer pendant l'attente du verrou
+                    // (troncature a zero, puis ecriture ordinaire). Verrou
+                    // tenu, il ne bouge plus : on rejuge, une seule fois.
+                    if !verrou_tenu && ramfs::fs().nodes[node].creux == 0 {
+                        return ecrit_octets_interne(fd, data, true);
+                    }
                     let start = if append { ramfs::fs().nodes[node].creux } else { position.load(core::sync::atomic::Ordering::Acquire) };
                     let ecrits = ecrit_memfd_creux(node, start, data);
                     if ecrits > 0 {
@@ -1243,7 +1249,10 @@ pub fn sys_pwrite(fd: i32, buffer: u64, count: usize, offset: i64) -> i64 {
                 }
                 return ecrits as i64;
             }
-            drop(ecriture);
+            // Garde jusqu'au bout pour un memfd : rendu ici, un `ftruncate`
+            // pouvait le rendre creux avant l'ecriture ordinaire, dont les
+            // octets seraient alors invisibles.
+            let _ecriture = ecriture;
             let data = match user_read(buffer, count) {
                 Some(data) => data,
                 None => return -errno::EFAULT,
