@@ -1352,6 +1352,79 @@ fn hotfix9_un_lien_bas_ne_declenche_jamais_la_reprise_rx() {
     ));
 }
 
+// ===========================================================================
+// BOUCHAUD_RX_MOTEUR_BAS_PREUVE_V1
+//
+// La preuve « moteur tombe » (chip_cmd) etait admise par le module pur mais
+// jamais fournie par le pilote. Ces tests fixent le contrat que le cablage
+// doit honorer : un moteur que le MATERIEL declare tombe suffit a confirmer
+// l'arret meme sans RxOK sterile neuf, et -- garde anti-regression de HOTFIX9
+// -- un moteur sain ne confirme toujours RIEN sur le seul silence.
+// ===========================================================================
+
+/// Un etat de reception ARRETEE au sens de `reception_arretee` : lien haut,
+/// emission posterieure a la derniere trame recue, silence suffisant.
+fn sante_reception_arretee() -> anneau::Sante {
+    anneau::Sante {
+        lien: true,
+        rx_dernier_ns: 10_000_000_000,
+        tx_dernier_ns: 14_000_000_000,
+        tx_premier_ns: 1_000_000_000,
+        reprise_derniere_ns: 0,
+    }
+}
+
+#[test]
+fn moteur_bas_rxenb_efface_est_une_preuve_sans_rxok_neuf() {
+    // chip_cmd avec RxEnb a zero : le moteur RX est eteint.
+    let chip_cmd: u8 = anneau::cmd::TX_ENB; // TxEnb seul, RxEnb efface
+    assert!(anneau::moteur_rx_a_relancer(chip_cmd));
+    let sante = sante_reception_arretee();
+    assert!(anneau::reception_arretee(&sante, 15_000_000_000));
+    assert!(anneau::reception_arretee_confirmee(
+        &sante,
+        15_000_000_000,
+        anneau::PreuveArretRx {
+            moteur_a_relancer: anneau::moteur_rx_a_relancer(chip_cmd),
+            rx_ok_sans_progres_nouveau: false,
+        },
+    ));
+}
+
+#[test]
+fn moteur_bas_buf_empty_est_une_preuve_sans_rxok_neuf() {
+    // RxEnb present mais l'anneau est vide cote materiel : moteur a relancer.
+    let chip_cmd: u8 = anneau::cmd::TX_ENB | anneau::cmd::RX_ENB | anneau::cmd::RX_BUF_EMPTY;
+    assert!(anneau::moteur_rx_a_relancer(chip_cmd));
+    let sante = sante_reception_arretee();
+    assert!(anneau::reception_arretee_confirmee(
+        &sante,
+        15_000_000_000,
+        anneau::PreuveArretRx {
+            moteur_a_relancer: anneau::moteur_rx_a_relancer(chip_cmd),
+            rx_ok_sans_progres_nouveau: false,
+        },
+    ));
+}
+
+#[test]
+fn moteur_sain_sans_rxok_neuf_ne_confirme_toujours_rien() {
+    // GARDE HOTFIX9 : RxEnb present, anneau non vide, aucun RxOK sterile neuf.
+    // Le silence seul ne doit toujours declencher aucune reprise destructive.
+    let chip_cmd: u8 = anneau::cmd::TX_ENB | anneau::cmd::RX_ENB;
+    assert!(!anneau::moteur_rx_a_relancer(chip_cmd));
+    let sante = sante_reception_arretee();
+    assert!(anneau::reception_arretee(&sante, 15_000_000_000));
+    assert!(!anneau::reception_arretee_confirmee(
+        &sante,
+        15_000_000_000,
+        anneau::PreuveArretRx {
+            moteur_a_relancer: anneau::moteur_rx_a_relancer(chip_cmd),
+            rx_ok_sans_progres_nouveau: false,
+        },
+    ));
+}
+
 #[test]
 fn hotfix9_nouvelle_epoque_de_lien_efface_la_serie_d_echecs() {
     let mut suivi = anneau::SuiviVerdict::nouveau();
@@ -1365,4 +1438,119 @@ fn hotfix9_nouvelle_epoque_de_lien_efface_la_serie_d_echecs() {
     suivi.reinitialise();
     assert_eq!(suivi.sans_effet(), 0);
     assert!(!suivi.en_attente());
+}
+
+#[test]
+fn un_anneau_d_emission_plein_est_bloque_apres_un_quart_de_seconde() {
+    assert!(!anneau::emission_bloquee(0, u64::MAX));
+    assert!(!anneau::emission_bloquee(1_000, 1_000 + anneau::EMISSION_BLOQUEE_NS - 1));
+    assert!(anneau::emission_bloquee(1_000, 1_000 + anneau::EMISSION_BLOQUEE_NS));
+    assert!(!anneau::emission_bloquee(5_000, 1_000));
+}
+
+#[test]
+fn le_8168h_du_trigkey_est_reconnu_et_lui_seul() {
+    assert!(anneau::est_8168h(0x541));
+    for autre in [0x540, 0x4c0, 0x502, 0x609, 0x6c0] {
+        assert!(!anneau::est_8168h(autre), "{autre:#x}");
+    }
+}
+
+// BOUCHAUD_RTL8168_REPLI_V1 -- le profil de repli et le rythme de reprise.
+
+#[test]
+fn le_repli_n_arrive_qu_apres_deux_reinitialisations_sans_effet() {
+    use anneau::{profil_pour, Profil};
+    assert_eq!(profil_pour(0, false), Profil::Normal);
+    assert_eq!(profil_pour(1, false), Profil::Normal);
+    assert_eq!(profil_pour(2, false), Profil::Repli);
+    assert_eq!(profil_pour(9, false), Profil::Repli);
+}
+
+#[test]
+fn le_repli_est_collant_meme_quand_la_serie_repart_a_zero() {
+    use anneau::{profil_pour, Profil};
+    // Reception revenue (serie remise a zero) : le profil reste celui qui a
+    // marche, jusqu'au prochain demarrage.
+    assert_eq!(profil_pour(0, true), Profil::Repli);
+}
+
+#[test]
+fn la_reprise_ralentit_puis_plafonne_sans_jamais_s_arreter() {
+    use anneau::attente_avant_reinit_ns as attente;
+    assert_eq!(attente(0), 0);
+    assert_eq!(attente(1), 5_000_000_000);
+    assert_eq!(attente(2), 10_000_000_000);
+    assert_eq!(attente(3), 20_000_000_000);
+    let mut precedente = 0;
+    for n in 0..200u32 {
+        let a = attente(n);
+        assert!(a >= precedente, "decroit a n={n}");
+        assert!(a <= 300_000_000_000, "depasse le plafond a n={n}");
+        precedente = a;
+    }
+    assert_eq!(attente(u32::MAX), 300_000_000_000);
+    assert!(attente(200) > 0, "plus aucune tentative : le reseau ne se reprendrait plus seul");
+}
+
+#[test]
+fn une_reinitialisation_trop_proche_de_la_precedente_est_differee() {
+    use anneau::peut_reinitialiser as peut;
+    assert!(peut(1, 0, 0), "premiere reinitialisation : jamais differee");
+    assert!(peut(100, 0, 5));
+    // Apres un echec, 5 s d'attente.
+    assert!(!peut(10_000_000_000, 6_000_000_000, 1));
+    assert!(peut(11_000_000_000, 6_000_000_000, 1));
+    // Horloge qui recule : ni panique ni blocage definitif.
+    assert!(!peut(1_000, 9_000_000_000, 1));
+}
+
+// --- La panne du DMA passe par le meme suivi que la carte entiere -----------
+
+const TEMOIN: anneau::TemoinDma = anneau::TemoinDma { pose_ns: 1_000, rx_paquets: 50, tx_enfiles: 80 };
+const FENETRE: u64 = 2_000;
+
+#[test]
+fn le_dma_reste_en_panne_tant_que_rien_n_est_recu() {
+    assert!(!anneau::dma_reparti(TEMOIN, 900_000, FENETRE, 50, 80, 80));
+    assert!(!anneau::dma_reparti(TEMOIN, 900_000, FENETRE, 50, 90, 90), "emettre ne suffit pas");
+}
+
+#[test]
+fn les_descripteurs_rendus_par_la_remise_a_zero_ne_prouvent_pas_l_emission() {
+    // `termines` a saute jusqu'a `enfiles` sans qu'une trame soit partie.
+    assert!(!anneau::dma_reparti(TEMOIN, 900_000, FENETRE, 60, 85, 80));
+    assert!(anneau::dma_reparti(TEMOIN, 900_000, FENETRE, 60, 85, 81));
+}
+
+#[test]
+fn un_poste_qui_n_emet_rien_n_est_pas_en_panne() {
+    assert!(anneau::dma_reparti(TEMOIN, 900_000, FENETRE, 60, 80, 80));
+}
+
+#[test]
+fn quelques_trames_entre_deux_blocages_ne_closent_pas_la_serie() {
+    assert!(!anneau::dma_reparti(TEMOIN, 1_000 + FENETRE - 1, FENETRE, 60, 85, 85));
+    assert!(anneau::dma_reparti(TEMOIN, 1_000 + FENETRE, FENETRE, 60, 85, 85));
+}
+
+/// Le scenario de la revue Codex : `RxFIFOOver` en continu, rien ne revient.
+/// Interroge toutes les 250 ms pendant dix minutes, le blocage ne doit plus
+/// remettre la carte a zero 2400 fois sur le meme profil.
+#[test]
+fn un_dma_fige_pour_de_bon_ralentit_et_passe_au_repli() {
+    let (mut derniere, mut sans_effet, mut repli) = (0u64, 0u32, false);
+    let mut profils = Vec::new();
+    for pas in 1..=2_400u64 {
+        let t = pas * 250_000_000;
+        if anneau::peut_reinitialiser(t, derniere, sans_effet) {
+            repli = anneau::profil_pour(sans_effet, repli) == anneau::Profil::Repli;
+            profils.push(repli);
+            sans_effet += 1;
+            derniere = t;
+        }
+    }
+    assert_eq!(&profils[..3], &[false, false, true]);
+    assert!(profils[2..].iter().all(|r| *r), "le repli est collant");
+    assert!((5..=9).contains(&profils.len()), "{} remises a zero", profils.len());
 }

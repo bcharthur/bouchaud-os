@@ -13,7 +13,7 @@ MARQUEURS = ["VERROUS_POSIX_OK", "EXEC_FD_OK", "WAL_PROBE_OK echecs=0", "DISQUE_
              "SENDFILE_OK echecs=0", "RENOMMAGE_OK cas=24", "FAUTE_NONCANONIQUE_OK", "FAUTE_MULTIFIL_OK essais=16",
              "NOEUDS_CHURN_OK cycles=8000", "SIGCHLD_MULTIFIL_OK", "SIGMASQUE_FIL_OK", "COMPTA_STRESS_OK", "MTIME_STABLE_OK",
              "PERSIST_COURSE_OK", "EOF_FERMETURE_OK cas=6 tours=2", "TUBE_ATOMICITE_OK tailles=3 ecrivains=4 tours=300 modes=2",
-             "STATUT_SORTIE_OK cas=11", "SESSION_PERE_SORT fils=4"]
+             "STATUT_SORTIE_OK cas=11", "MEMFD_MODE_OK", "SESSION_PERE_SORT fils=4"]
 DETAIL_UD2 = ("[kernel] PROCESS_FAULT_DETAIL pid=34 tid=130 cpu=2 fs_base=0x400000409698 "
               "fs_base_range=0x400000409698 insn=0f0b66662e0f1f8400000000000f1f00")
 DETAIL_AUTRE = ("[kernel] PROCESS_FAULT_DETAIL pid=31 tid=127 cpu=3 fs_base=0x400000409698 "

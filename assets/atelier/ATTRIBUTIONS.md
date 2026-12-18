@@ -6,15 +6,15 @@ Fabriqués par `tools/assets/fabrique-atelier.py`. Empreintes dans `src/assets/a
 |---|---|---|---|
 | Glyphes **Lucide** (sous-ensemble de 34 icônes : tuiles, barre haute, centre de contrôle, Fichiers ; liste dans `sources/lucide/`) | Lucide Icons et contributeurs, `lucide-static` 1.67.0 (npm) | **ISC** — texte dans `sources/lucide/LICENSE` ; chaque SVG garde son en-tête `@license` | `sources/lucide/*.svg`, glyphes des tuiles, `symboles/*` |
 | Fond **« summer 1am »** | **Risto Saukonpää**, dépôt KDE `plasma-workspace-wallpapers` (`summer_1am`, image 2560×1600) | **LGPL-3.0** (déclarée dans `sources/fond/metadata.json`) — texte dans `sources/fond/LICENSE-LGPL-3.0.txt` (+ GPL-3.0 référencée) | `sources/fond/summer_1am-2560x1600.jpg` (source), `fond/summer_1am-*.png` (recadrages « cover ») |
-| Icônes d'application et du lanceur | Thème **MacTahoe** de vinceliuice (https://github.com/vinceliuice/MacTahoe-icon-theme) | **GPL-3.0** — texte dans `third_party/mactahoe-icons/LICENSE` | `third_party/mactahoe-icons/*.png`, `apps/*.png` (sauf DOOM) |
+| Icônes d'application, du lanceur, de la corbeille et des images | Projet Bouchaud OS, dessins vectoriels originaux écrits par `tools/assets/icones.py` | projet | `sources/apps/*.svg`, `apps/*.png`, `fichiers/{corbeille,image}-*.png` (lettrage DOOM : ligne dédiée) |
 | Fond **« Soie »** | Projet Bouchaud OS, image calculée par `tools/assets/fond-soie.py` | projet | `sources/fond/soie.png`, `fond/soie-1920x1080.png` |
 | Icônes de types de fichiers | Projet Bouchaud OS (dossier, page, badge) + glyphe Lucide (ISC) | projet + ISC | `sources/fichiers/*.svg`, `fichiers/*.png` |
-| Lettrage **DOOM** officiel (version 2016), intégré dans une tuile Atelier | id Software / Bethesda Softworks ; [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Doom_%E2%80%93_Game%E2%80%99s_logo.svg) | **PD-textlogo** selon Commons ; **marque déposée**, aucune affiliation ou validation officielle du projet Bouchaud OS | `sources/apps/doom-logo-officiel.svg` (vecteur), `sources/apps/doom.svg` (tuile), `apps/doom-*.png` |
+| Lettrage **DOOM** officiel (version 2016), intégré dans une tuile Atelier | id Software / Bethesda Softworks ; [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Doom_%E2%80%93_Game%E2%80%99s_logo.svg) | **PD-textlogo** selon Commons ; **marque déposée**, aucune affiliation ou validation officielle du projet Bouchaud OS | `sources/apps/doom-logo-officiel.svg` (vecteur, ni recoloré ni retouché), `sources/apps/doom.svg` (tuile), `apps/doom-*.png` |
 | Marque **Bouchaud OS** | Projet Bouchaud OS, d'après la maquette Atelier | projet — **PROVISOIRE** | `sources/logo/bouchaud-os-provisoire.svg`, `logo/*.png` |
 
 Le logo est **PROVISOIRE** : le dépôt ne contenait aucun logo officiel de Bouchaud OS, et l'ancien logo nautile du navigateur, dessiné en code, avait été retiré. Il ne doit pas être présenté comme l'identité définitive avant validation.
 
-Les icônes MacTahoe restent sous GPL-3.0 : elles sont embarquées comme données dans l'image du système, avec leur licence, et se remplacent sans toucher au code (MIT ou Apache-2.0). Plusieurs reprennent le dessin d'icônes d'Apple (Finder, boussole Safari) : la licence GPL couvre le travail de leur auteur, pas les marques d'Apple. À revoir avant toute diffusion commerciale.
+Les icônes MacTahoe (GPL-3.0), dont plusieurs reprenaient des dessins d'Apple, ne sont plus dans le dépôt depuis le 17 décembre 2026.
 
 ## Avant une version officielle
 
@@ -23,8 +23,7 @@ Vérifié le 11/12/2026 sur le dépôt d'origine des icônes.
 | Élément | Constat | Publiable tel quel ? |
 |---|---|---|
 | Fond « Soie » | calculé par `tools/assets/fond-soie.py`, aucune image d'un tiers | oui |
-| Icônes MacTahoe : licence | GPL-3.0 déclarée par le dépôt (`COPYING`) ; ni le README ni la page ne disent « only » ou « or later » | redistribuables avec leur licence et un lien vers leurs sources |
-| Icônes MacTahoe : dessin | le dépôt se présente comme « MacOS Tahoe like » et ne dit rien de l'origine des dessins ni des marques ; le sourire du Finder, la boussole de Safari et le « A » de l'App Store sont des dessins d'Apple | **non établi** : à remplacer par des dessins originaux (au moins Fichiers et Navigateur) avant une diffusion officielle |
+| Icônes d'application | dessins originaux du projet, d'après une planche fournie par Arthur | oui |
 | Code repris pour BouchaudVisuels | autorisation écrite de son auteur, conservée hors dépôt (voir `third_party/visuels/PROVENANCE.md`) | garder la trace écrite de l'accord |
 
 Écarté :
@@ -40,3 +39,7 @@ accent bleu, fond de crépuscule) définit l'identité **BouchaudVisuels**. Le c
 écrite de son auteur (décembre 2026).
 
 Les images de l'archive d'origine appartenant à Apple ou sans licence établie (icônes, polices, sons, fonds d'écran) ne sont pas reprises. Voir `docs/current/PORTAGE_VISUELS.md`.
+
+## Logiciels extérieurs
+
+Un logiciel extérieur (DOOM, RustRover) porte le logo de son éditeur, jamais une icône redessinée. Celui de **RustRover** (marque de JetBrains) n'est pas dans le dépôt : il est copié de l'IDE installé à la construction de l'image (`BO_RR_LOGO`).

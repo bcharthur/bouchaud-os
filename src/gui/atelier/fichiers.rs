@@ -352,12 +352,13 @@ pub enum Genre {
     Code,
     Archive,
     Executable,
+    Corbeille,
 }
 
 /// Le genre d'apres le nom (extension) ; un dossier est un dossier.
 pub fn genre(nom: &str, dossier: bool) -> Genre {
     if dossier {
-        return Genre::Dossier;
+        return if nom == ".corbeille" { Genre::Corbeille } else { Genre::Dossier };
     }
     let ext = match nom.rfind('.') {
         Some(p) if p > 0 && p + 1 < nom.len() => &nom[p + 1..],
@@ -379,6 +380,7 @@ pub fn genre(nom: &str, dossier: bool) -> Genre {
 pub const fn libelle(g: Genre) -> &'static str {
     match g {
         Genre::Dossier => "Dossier",
+        Genre::Corbeille => "Corbeille",
         Genre::Fichier => "Fichier",
         Genre::Texte => "Texte",
         Genre::Image => "Image",

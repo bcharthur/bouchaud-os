@@ -298,6 +298,42 @@ FULL et CERTIFICATION vérifient en plus les campagnes indépendantes
 indiquées dans le registre de preuves. Un déclenchement par tag ne
 confère aucun droit supplémentaire pour lancer ces campagnes.
 
+### Profil exigé par PR : qualification proportionnée
+
+`integration-gate` calcule le profil exigé avec `fabric_pr_gate.profile_for`
+à partir des chemins modifiés. Avant `BOUCHAUD_QUALIFICATION_PROPORTIONNEE_V1`,
+la règle était inversée par rapport au risque : un seul chemin non classé
+(`tools/gui/test_*.rs`, `tools/gfx/`, `tools/verifie-*.py`, `assets/atelier/`)
+imposait FULL, donc endurance, campagnes indépendantes et preuve KVM SMP8
+locale, pour un changement d'icône ou de cadence d'affichage. À l'inverse,
+une PR qui ne touchait que `src/kernel/scheduler/` ou
+`src/kernel/memory/virtual.rs` obtenait FABRIC, parce que `src/**` désigne
+le domaine migré `storage`.
+
+| Profil | Quand |
+|---|---|
+| FAST | Seulement de la documentation textuelle. |
+| FULL | Zone critique (`CRITICAL` dans `fabric_plan.py` : ordonnanceur, processus, mémoire et tables de pages, synchronisation, temps, syscalls, `src/arch/`, `src/boot/`, `src/compat/linux/`, `Cargo.*`, `rust-toolchain.toml`, `build.rs`, `third_party/`), règles de qualification (`.github/`, `tools/ci/`, `targets/`, `.cargo/`), chemin non classé, ou aucun domaine migré touché. |
+| FABRIC | Tout le reste, dont le noyau hors zones critiques, les applications ring 3, les ressources graphiques et l'interface. |
+
+Le domaine `atelier` est migré : `src/app/`, `tools/gui/` et
+`assets/atelier/` le désignent, `tools/gui/` et `tools/gfx/` désignent aussi
+`gpu`. Son banc, `ATELIER.L6.RESPONSIVENESS` (déclaré FABRIC dans le
+registre mais jusque-là exécuté seulement par `integration.yml`, donc sous
+FULL), tourne dans Bouchaud CI sur l'image du run (job `atelier`, artefact
+`integration-atelier-reactivite`). Un changement d'interface est ainsi
+qualifié par la composition GPU, le bureau ring 3 (IPC) et la réactivité
+Atelier, sans endurance ni preuve locale. Les gardes `tools/verifie-*.py`
+ne rendent plus une PR « inclassable » : elles sont exécutées par le
+`fast-gate` requis, et le reste du diff décide.
+
+Aucun gate n'est supprimé : FULL garde exactement ses exigences. Restent
+FULL, faute de domaine migré, les PR d'outillage hôte seul (`tools/lab/`,
+gardes seules) : une classe « outillage hôte → FAST » reste à étudier
+séparément. Niveau de preuve : HOST (`test_fabric_plan.py`,
+`verifie-ci-paliers.py`) ; le câblage du job `atelier` n'est pas encore
+exercé sur Actions.
+
 Le profil FAST exécute CI Fast en mode exhaustif et le contrôle
 de non-régression dans le même run. FULL et CERTIFICATION exécutent
 aussi Userland dans leur run. Il produit le même disque et joue le
@@ -475,4 +511,4 @@ Le code invité est identique dans les deux lignes. Les longues sections « masq
 
 Proposer pour SMP4 la séparation déjà décidée pour SMP8 (stabilité hébergée, précision locale KVM) relève d'une **décision du mainteneur**. Elle n'est pas appliquée.
 
-Le job KVM SMP4 de #401 (job 144319542312) se lit autrement. Son échec « 9 237 contre 8 797 µs » est le **témoin console synchrone** (`CONSOLE_OFF_TEMOIN … (temoin, non compte)`), que le banc ne compte pas par conception. Dans ce témoin, le réveil interactif attend 8 157 µs derrière le fil noyau `diag-noyau`, qui écrit en synchrone (`console_synchrone_pire_us=17121`). C'est exactement ce que la console asynchrone corrige. La passe principale SMP4 KVM est `QUALIFIE_OK` 2/2. L'étape réellement rouge du job est autre : « fil noyau migrable derrière un cœur muet ». En KVM SMP2, le fil épinglé sur le BSP ne reprend pas dans les 50 ms qui suivent le démasquage (`epingle_tours_apres=0`). Le défaut existe déjà sur main ; sa cause reste ouverte (hypothèse : le BSP tenu par le shell de l'autorun).
+Le job KVM SMP4 de #401 (job 144319542312) se lit autrement. Son échec « 9 237 contre 8 797 µs » est le **témoin console synchrone** (`CONSOLE_OFF_TEMOIN … (temoin, non compte)`), que le banc ne compte pas par conception. Dans ce témoin, le réveil interactif attend 8 157 µs derrière le fil noyau `diag-noyau`, qui écrit en synchrone (`console_synchrone_pire_us=17121`). C'est exactement ce que la console asynchrone corrige. La passe principale SMP4 KVM est `QUALIFIE_OK` 2/2. L'étape réellement rouge du job est autre : « fil noyau migrable derrière un cœur muet ». En KVM SMP2, le fil épinglé sur le BSP ne reprend pas dans les 50 ms qui suivent le démasquage (`epingle_tours_apres=0`). Le défaut existe déjà sur main ; sa cause reste ouverte (hypothèse : le BSP tenu par le shell de l'autorun). Il revient en KVM SMP4 sur la cible cœur 0 (#449, `p13 / probes`) ; il n'est pas reproduit en TCG SMP4 cœur 0 imposé (6/6, 26 à 35 tours). Depuis #454, la ligne `SERIE_DORMEUR_EPINGLE` dit, au prochain échec, si le témoin a jamais été élu et où il attendait.

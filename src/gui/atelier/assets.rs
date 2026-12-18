@@ -88,7 +88,7 @@ macro_rules! type_fichier {
          include_bytes!(concat!("../../assets/atelier/fichiers/", $nom, "-48.png")) as &[u8]]
     };
 }
-pub const TYPES_FICHIERS: [[&[u8]; 2]; 7] = [
+pub const TYPES_FICHIERS: [[&[u8]; 2]; 8] = [
     type_fichier!("dossier"),
     type_fichier!("fichier"),
     type_fichier!("texte"),
@@ -96,6 +96,7 @@ pub const TYPES_FICHIERS: [[&[u8]; 2]; 7] = [
     type_fichier!("code"),
     type_fichier!("archive"),
     type_fichier!("executable"),
+    type_fichier!("corbeille"),
 ];
 
 /// Fond « summer 1am » (Risto Saukonpää, LGPLv3, KDE), recadre « cover ».

@@ -106,6 +106,84 @@ const GBCR_1000: u16 = 0x0300;
 /// qu'un controleur muet ne fige pas le demarrage.
 const MDIO_TOURS: usize = 20_000;
 
+const REG_ERIDR: u32 = 0x70;
+const REG_ERIAR: u32 = 0x74;
+const REG_OCPDR: u32 = 0xB0;
+const REG_CONFIG3: u32 = 0x54;
+const REG_INTR_MITIGATE: u32 = 0xE2;
+const REG_MAX_TX_PACKET: u32 = 0xEC;
+const TXCFG_AUTO_FIFO: u32 = 1 << 7;
+const RXDV_GATE: u32 = 1 << 19;
+
+/// Ecrit un registre ERI ; `octets` choisit les octets touches.
+unsafe fn eri_ecrit(adresse: u32, octets: u32, valeur: u32) {
+    write32(REG_ERIDR, valeur);
+    write32(REG_ERIAR, (1 << 31) | (octets << 12) | adresse);
+    for _ in 0..MDIO_TOURS {
+        if read32(REG_ERIAR) & (1 << 31) == 0 {
+            return;
+        }
+        core::hint::spin_loop();
+    }
+}
+
+/// `valeur & !efface | pose`. Ne touche a rien si la lecture n'aboutit pas.
+unsafe fn eri_modifie(adresse: u32, efface: u32, pose: u32) {
+    write32(REG_ERIAR, (0xf << 12) | adresse);
+    for _ in 0..MDIO_TOURS {
+        if read32(REG_ERIAR) & (1 << 31) != 0 {
+            let valeur = read32(REG_ERIDR);
+            eri_ecrit(adresse, 0xf, (valeur & !efface) | pose);
+            return;
+        }
+        core::hint::spin_loop();
+    }
+}
+
+unsafe fn ocp_ecrit(registre: u32, valeur: u32) {
+    write32(REG_OCPDR, (1 << 31) | (registre << 15) | valeur);
+}
+
+unsafe fn ocp_modifie(registre: u32, efface: u32, pose: u32) {
+    write32(REG_OCPDR, registre << 15);
+    let valeur = read32(REG_OCPDR) & 0xffff;
+    ocp_ecrit(registre, (valeur & !efface) | pose);
+}
+
+/// BOUCHAUD_RTL8168H_FIFO_V1 : les reglages de FIFO propres au 8168h/8111h
+/// (`rtl_hw_start_8168h_1` et `rtl_hw_start_8168`, r8169_main.c, Linux 6.12).
+/// Sans eux la puce garde les partages de FIFO d'apres reset, sans seuil de
+/// pause : elle deborde en debit soutenu.
+unsafe fn regle_le_8168h() {
+    write8(REG_MAX_TX_PACKET, 0x27);
+    // Taille des FIFO (statique, dynamique), puis seuils bas et haut de pause.
+    eri_ecrit(0xc8, 0xf, (0x08 << 16) | 0x02);
+    eri_ecrit(0xe8, 0xf, (0x10 << 16) | 0x06);
+    eri_ecrit(0xcc, 0x1, 0x38);
+    eri_ecrit(0xd0, 0x1, 0x48);
+    // Filtre de paquets remis a zero, puis les constantes de Linux.
+    eri_modifie(0xdc, 1, 0);
+    eri_modifie(0xdc, 0, 1);
+    eri_modifie(0xdc, 0, 0x1c);
+    eri_ecrit(0x5f0, 0x3, 0x4f87);
+    eri_ecrit(0xc0, 0x3, 0);
+    eri_ecrit(0xb8, 0x3, 0);
+    eri_modifie(0x1b0, 1 << 12, 0);
+    write8(REG_CONFIG3, read8(REG_CONFIG3) & !0x02);
+    ocp_modifie(0xe056, 0x00f0, 0x0070);
+    ocp_modifie(0xe052, 0x6000, 0x8008);
+    ocp_modifie(0xe0d6, 0x01ff, 0x017f);
+    ocp_modifie(0xd420, 0x0fff, 0x047f);
+    ocp_ecrit(0xe63e, 1);
+    ocp_ecrit(0xe63e, 0);
+    ocp_ecrit(0xc094, 0);
+    ocp_ecrit(0xc09e, 0);
+    // La puce ne descend plus d'elle-meme en L1.2.
+    ocp_modifie(0xe092, 0x00ff, 0);
+    write16(REG_INTR_MITIGATE, 0);
+    crate::serial_println!("BOUCHAUD_NET_RTL8168H_FIFO_REGLEES misc={:#010x}", read32(REG_MISC));
+}
+
 unsafe fn mdio_ecrit(registre: u32, valeur: u16) -> bool {
     write32(
         REG_PHYAR,
@@ -147,7 +225,8 @@ unsafe fn relance_autonegociation() -> bool {
         let _ = mdio_ecrit(MII_BMCR, bmcr & !BMCR_VEILLE);
     }
     let _ = mdio_ecrit(MII_ANAR, ANAR_10_100);
-    let _ = mdio_ecrit(MII_GBCR, GBCR_1000);
+    // Repli : le gigabit n'est plus annonce, le lien monte a 100 Mb/s au plus.
+    let _ = mdio_ecrit(MII_GBCR, if REPLI.load(Ordering::Relaxed) { 0 } else { GBCR_1000 });
     let ok = mdio_ecrit(MII_BMCR, BMCR_AUTONEGOCIATION | BMCR_RELANCE);
     crate::serial_println!(
         "BOUCHAUD_TRIGKEY_RTL8168_AUTONEG bmcr_avant={:#06x} relance={}",
@@ -252,7 +331,9 @@ const DESC_LS: u32 = anneau::LS;
 const TRAME_MIN: usize = 60;
 
 const N_RX: usize = anneau::DESCRIPTEURS;
-const N_TX: usize = 16;
+/// Seize descripteurs se remplissaient en une seule rafale d'images BRDP
+/// (`tx_anneau_plein=277` en six minutes, TRIGKEY, 17 decembre).
+const N_TX: usize = 64;
 const BUF_SIZE: usize = anneau::TAILLE_TAMPON as usize;
 const DESC_SIZE: usize = 16;
 const RESET_SPINS: usize = 1_000_000;
@@ -274,6 +355,13 @@ static mut TX_BUFFER_P: u64 = 0;
 static mut RX_CUR: usize = 0;
 static mut TX_CUR: usize = 0;
 static mut TX_RING_FULL: u64 = 0;
+/// Depuis quand des trames attendent sans qu'aucune ne parte (0 : tout part).
+static mut TX_PLEIN_DEPUIS_NS: u64 = 0;
+/// Trames recues au premier `RxFIFOOver` de la serie en cours, et sa date.
+static mut FIFO_REFERENCE: u64 = 0;
+static mut FIFO_DEPUIS_NS: u64 = 0;
+/// Pose par `send`, consomme par `repare_si_demande`.
+static TX_BLOQUE: AtomicBool = AtomicBool::new(false);
 /// Trames jetees parce que le controleur les a marquees en erreur.
 static mut RX_ABIMEES: u64 = 0;
 
@@ -458,6 +546,19 @@ const FENETRE_PROGRES_NS: u64 = 1_000_000_000;
 static mut SUIVI_VERDICT: anneau::SuiviVerdict = anneau::SuiviVerdict::nouveau();
 /// Demandes de reprise repoussees parce qu'un verdict courait encore.
 static REPRISES_DIFFEREES: AtomicU64 = AtomicU64::new(0);
+
+// BOUCHAUD_RTL8168_REPLI_V1 -- le profil de repli (voir `anneau::Profil`).
+// `REPLI` est collant jusqu'au prochain demarrage ; `REINIT_SANS_EFFET` compte
+// les reinitialisations de la serie de pannes en cours et repart a zero quand
+// la reception reprend ; `REINIT_DERNIERE_NS` espace les tentatives.
+static REPLI: AtomicBool = AtomicBool::new(false);
+static REINIT_SANS_EFFET: AtomicU32 = AtomicU32::new(0);
+static REINIT_DERNIERE_NS: AtomicU64 = AtomicU64::new(0);
+/// La derniere remise a zero du DMA dont l'effet n'est pas encore prouve.
+/// Touche seulement depuis `repare_si_demande`, comme `SUIVI_VERDICT`.
+static mut TEMOIN_DMA: Option<anneau::TemoinDma> = None;
+/// L'attente en cours a deja ete dite : une ligne par serie, pas mille par seconde.
+static DMA_DIFFERE_DIT: AtomicBool = AtomicBool::new(false);
 /// Fenetre laissee a une reprise pour faire ses preuves.
 const FENETRE_VERDICT_NS: u64 = 3_000_000_000;
 
@@ -475,6 +576,9 @@ static REPARATION_DIFFEREE_EN_ATTENTE: AtomicBool = AtomicBool::new(false);
 static RX_OK_SANS_PROGRES_CONSOMMES: AtomicU64 = AtomicU64::new(0);
 static RX_OK_SANS_PROGRES_DERNIER_NS: AtomicU64 = AtomicU64::new(0);
 static REPARATIONS_REFUSEES_SANS_PREUVE: AtomicU64 = AtomicU64::new(0);
+/// Reprises armees parce que le MOTEUR RX s'est declare tombe (chip_cmd), et
+/// non parce qu'un RxOK sterile a ete observe. Voir `demande_reparation_si_arretee`.
+static RX_MOTEUR_BAS_CONFIRME: AtomicU64 = AtomicU64::new(0);
 const PREUVE_RX_RECENTE_NS: u64 = 5_000_000_000;
 /// Identifiant de revision lu dans `TxConfig`, et la generation qui en decoule.
 static XID: AtomicU32 = AtomicU32::new(0);
@@ -533,6 +637,7 @@ pub struct Releve {
     pub rx_own_rendus: u64,
     pub rx_ok_sans_descripteur: u64,
     pub rx_arret_detecte: u64,
+    pub rx_moteur_bas_confirme: u64,
     pub reparations_demandees: u64,
     pub reparations_executees: u64,
     pub reparation_degre: u64,
@@ -562,6 +667,10 @@ pub struct Releve {
     pub pilote: u8,
     pub reinitialisations: u64,
     pub reinitialisations_ok: u64,
+    /// BOUCHAUD_RTL8168_REPLI_V1 : la carte est programmee en profil de repli.
+    pub repli: bool,
+    /// Reinitialisations de la serie de pannes en cours, sans effet.
+    pub reinit_sans_effet: u32,
 }
 
 /// L'etat du pilote, en une lecture. Sans effet de bord sur le materiel.
@@ -611,6 +720,7 @@ pub fn releve() -> Releve {
             rx_own_rendus: RX_OWN_RENDUS.load(Ordering::Relaxed),
             rx_ok_sans_descripteur: RX_OK_SANS_DESCRIPTEUR.load(Ordering::Relaxed),
             rx_arret_detecte: RX_ARRET_DETECTE.load(Ordering::Relaxed),
+            rx_moteur_bas_confirme: RX_MOTEUR_BAS_CONFIRME.load(Ordering::Relaxed),
             reparations_demandees: REPARATIONS_DEMANDEES.load(Ordering::Relaxed),
             reparations_executees: REPARATIONS_EXECUTEES.load(Ordering::Relaxed),
             reparation_degre: REPARATION_DEGRE.load(Ordering::Relaxed),
@@ -639,6 +749,8 @@ pub fn releve() -> Releve {
             pilote: etat_pilote() as u8,
             reinitialisations: REINITIALISATIONS.load(Ordering::Relaxed),
             reinitialisations_ok: REINITIALISATIONS_OK.load(Ordering::Relaxed),
+            repli: REPLI.load(Ordering::Relaxed),
+            reinit_sans_effet: REINIT_SANS_EFFET.load(Ordering::Relaxed),
         }
     }
 }
@@ -967,6 +1079,14 @@ pub fn init_with_device(device: &PciDevice) -> bool {
 /// deja alloues, et remet la puce en service. Elle peut echouer ; elle ne
 /// doit jamais faire disparaitre le materiel.
 unsafe fn programme_le_materiel() -> bool {
+    programme_le_mac() && negocie_le_lien()
+}
+
+/// Remise a zero et programmation du MAC, anneaux compris. Ne touche PAS au
+/// PHY : le lien reste monte. Tient le verrou d'emission : les anneaux et
+/// `TX_CUR` sont refaits sous les pieds de `send`.
+unsafe fn programme_le_mac() -> bool {
+    let _anneau = super::e1000::ANNEAU_TX.lock();
     if BAR_PHYSIQUE == 0 {
         return false;
     }
@@ -974,6 +1094,19 @@ unsafe fn programme_le_materiel() -> bool {
         return false;
     }
     MMIO = memory::phys_offset().wrapping_add(BAR_PHYSIQUE);
+
+    // Le 8168g et suivants : fermer l'entree et laisser 2 ms aux FIFO avant de
+    // remettre a zero (`rtl8169_cleanup`). Rouverte par `misc_chemin_rx_ouvert`.
+    if anneau::coupe_les_economies(GENERATION) {
+        write32(REG_MISC, read32(REG_MISC) | RXDV_GATE);
+        let fin = crate::kernel::timer::monotonic_ns().saturating_add(2_000_000);
+        for _ in 0..RESET_SPINS {
+            if crate::kernel::timer::monotonic_ns() >= fin {
+                break;
+            }
+            core::hint::spin_loop();
+        }
+    }
 
     // Arrete Rx/Tx, puis reinitialise le MAC.
     write8(REG_CHIP_CMD, 0);
@@ -1081,6 +1214,12 @@ unsafe fn programme_le_materiel() -> bool {
             );
         }
 
+        // Repli : les reglages optionnels du 8168h sont laisses aux valeurs
+        // d'usine de la puce.
+        if anneau::est_8168h(identifiant) && !REPLI.load(Ordering::Relaxed) {
+            regle_le_8168h();
+        }
+
         write16(REG_CPLUS_CMD, anneau::cplus_cmd(read16(REG_CPLUS_CMD)));
         // La taille MAXIMALE acceptee, et non la taille moins un : une trame
         // de exactement `BUF_SIZE` octets tient dans le tampon.
@@ -1099,7 +1238,8 @@ unsafe fn programme_le_materiel() -> bool {
         write32(REG_RX_DESC_HIGH, (RX_RING_P >> 32) as u32);
         write32(REG_RX_DESC_LOW, RX_RING_P as u32);
 
-        write32(REG_TX_CONFIG, TX_DMA_BURST | TX_INTERFRAME_GAP);
+        let file_auto = if anneau::est_8168h(identifiant) { TXCFG_AUTO_FIFO } else { 0 };
+        write32(REG_TX_CONFIG, TX_DMA_BURST | TX_INTERFRAME_GAP | file_auto);
         write32(REG_MAR0, 0xFFFF_FFFF);
         write32(REG_MAR0 + 4, 0xFFFF_FFFF);
         write32(REG_RX_MISSED, 0);
@@ -1142,7 +1282,11 @@ unsafe fn programme_le_materiel() -> bool {
             (read32(REG_RX_CONFIG) & !anneau::MASQUE_ACCEPTATION) | ACCEPTATION,
         );
         write8(REG_CFG9346, CFG9346_LOCK);
+    true
+}
 
+/// Publie la carte prete, puis negocie le lien avec une attente BORNEE.
+unsafe fn negocie_le_lien() -> bool {
     pose_etat(crate::drivers::etat_pilote::Etat::Pret);
 
     let m = mac();
@@ -1282,6 +1426,18 @@ pub fn send(frame: &[u8]) -> bool {
         let previous = desc_read32(TX_RING, index, 0);
         if previous & DESC_OWN != 0 {
             TX_RING_FULL = TX_RING_FULL.saturating_add(1);
+            // BOUCHAUD_RTL8168_TX_VIVANT_V1 : la puce PERD une demande
+            // `TxPoll` posee pendant qu'elle acheve une trame (« TxPoll
+            // requests are lost when the Tx packets are too close »,
+            // r8169_main.c, rtl_tx). Anneau plein, plus aucun envoi ne la
+            // reposait : l'emission etait morte jusqu'au redemarrage.
+            write8(REG_TX_POLL, TX_POLL_NPQ);
+            let maintenant = crate::kernel::timer::monotonic_ns();
+            if TX_PLEIN_DEPUIS_NS == 0 {
+                TX_PLEIN_DEPUIS_NS = maintenant;
+            } else if anneau::emission_bloquee(TX_PLEIN_DEPUIS_NS, maintenant) {
+                TX_BLOQUE.store(true, Ordering::Release);
+            }
             return false;
         }
 
@@ -1365,7 +1521,20 @@ unsafe fn maintenance_isr() -> u16 {
     if status & anneau::isr::RX_OK != 0 { ISR_RX_OK.fetch_add(1, Ordering::Relaxed); }
     if status & anneau::isr::RX_ERR != 0 { ISR_RX_ERR.fetch_add(1, Ordering::Relaxed); }
     if status & anneau::isr::RX_OVERFLOW != 0 { ISR_RX_OVERFLOW.fetch_add(1, Ordering::Relaxed); }
-    if status & anneau::isr::RX_FIFO_OVER != 0 { ISR_RX_FIFO_OVER.fetch_add(1, Ordering::Relaxed); }
+    if status & anneau::isr::RX_FIFO_OVER != 0 {
+        ISR_RX_FIFO_OVER.fetch_add(1, Ordering::Relaxed);
+        // La FIFO deborde et plus aucune trame n'arrive en memoire : le DMA
+        // de reception est fige. Sans trafic sortant, rien d'autre ne le
+        // verrait (aucune trame n'attend d'etre emise).
+        let recues = RX_PAQUETS.load(Ordering::Relaxed);
+        let maintenant = crate::kernel::timer::monotonic_ns();
+        if recues != FIFO_REFERENCE || FIFO_DEPUIS_NS == 0 {
+            FIFO_REFERENCE = recues;
+            FIFO_DEPUIS_NS = maintenant;
+        } else if anneau::emission_bloquee(FIFO_DEPUIS_NS, maintenant) {
+            TX_BLOQUE.store(true, Ordering::Release);
+        }
+    }
     if status & anneau::isr::TX_OK != 0 { ISR_TX_OK.fetch_add(1, Ordering::Relaxed); }
     if status & anneau::isr::TX_ERR != 0 { ISR_TX_ERR.fetch_add(1, Ordering::Relaxed); }
     if status & anneau::isr::LINK_CHG != 0 { ISR_LINK_CHG.fetch_add(1, Ordering::Relaxed); }
@@ -1414,6 +1583,19 @@ unsafe fn moissonne_les_emissions() {
             crate::kernel::timer::monotonic_ns(),
             Ordering::Relaxed,
         );
+    }
+    // Des trames attendent et aucune ne part : le DMA est fige. Releve
+    // physique du 17 decembre (xid 0x541) : emission et reception mortes au
+    // meme instant, `RxFIFOOver` en continu, 64 descripteurs libres.
+    if possedes == 0 || termines > connus {
+        TX_PLEIN_DEPUIS_NS = 0;
+    } else {
+        let maintenant = crate::kernel::timer::monotonic_ns();
+        if TX_PLEIN_DEPUIS_NS == 0 {
+            TX_PLEIN_DEPUIS_NS = maintenant;
+        } else if anneau::emission_bloquee(TX_PLEIN_DEPUIS_NS, maintenant) {
+            TX_BLOQUE.store(true, Ordering::Release);
+        }
     }
 }
 
@@ -1984,6 +2166,12 @@ pub fn repare_si_demande() -> bool {
             return false;
         }
 
+        juge_le_dma();
+        let emission_bloquee = TX_BLOQUE.swap(false, Ordering::AcqRel);
+        if emission_bloquee && link_up() && dma_a_reinitialiser() {
+            return remet_l_emission_en_route();
+        }
+
         if !link_up() {
             SUIVI_VERDICT.reinitialise();
             VERDICT_EN_ATTENTE.store(false, Ordering::Release);
@@ -2008,6 +2196,13 @@ pub fn repare_si_demande() -> bool {
         publie_le_verdict(issue);
 
         if issue_effective == Some(true) {
+            // La reception repart : la serie de pannes est close. Le repli,
+            // lui, reste (voir `anneau::profil_pour`).
+            // Une panne du DMA en cours se clot sur sa propre preuve : la
+            // reception peut vivre pendant que l'emission reste figee.
+            if TEMOIN_DMA.is_none() {
+                REINIT_SANS_EFFET.store(0, Ordering::Relaxed);
+            }
             REPARATION_DIFFEREE_EN_ATTENTE.store(false, Ordering::Release);
             REPARATION_DEMANDEE.store(false, Ordering::Release);
         } else if let Some(verdict) = issue {
@@ -2073,6 +2268,108 @@ pub fn repare_si_demande() -> bool {
             }
         }
     }
+}
+
+/// Clot la serie de pannes du DMA quand les deux sens ont vraiment repris.
+unsafe fn juge_le_dma() {
+    let Some(temoin) = TEMOIN_DMA else { return };
+    moissonne_les_emissions();
+    if anneau::dma_reparti(
+        temoin,
+        crate::kernel::timer::monotonic_ns(),
+        FENETRE_VERDICT_NS,
+        RX_PAQUETS.load(Ordering::Relaxed),
+        TX_ENFILES.load(Ordering::Relaxed),
+        TX_TERMINES.load(Ordering::Relaxed),
+    ) {
+        TEMOIN_DMA = None;
+        REINIT_SANS_EFFET.store(0, Ordering::Relaxed);
+        DMA_DIFFERE_DIT.store(false, Ordering::Relaxed);
+    }
+}
+
+/// Le DMA fige suit la meme attente croissante que la carte entiere. Refuse,
+/// le blocage reste vu : les detecteurs reposent `TX_BLOQUE`.
+fn dma_a_reinitialiser() -> bool {
+    let sans_effet = REINIT_SANS_EFFET.load(Ordering::Relaxed);
+    if anneau::peut_reinitialiser(
+        crate::kernel::timer::monotonic_ns(),
+        REINIT_DERNIERE_NS.load(Ordering::Relaxed),
+        sans_effet,
+    ) {
+        return true;
+    }
+    if !DMA_DIFFERE_DIT.swap(true, Ordering::Relaxed) {
+        crate::serial_println!(
+            "BOUCHAUD_NET_RTL8168_DMA_DIFFERE sans_effet={} attente_ns={}",
+            sans_effet,
+            anneau::attente_avant_reinit_ns(sans_effet),
+        );
+    }
+    false
+}
+
+/// BOUCHAUD_RTL8168_REPLI_V1 : compte une reinitialisation (carte ou DMA),
+/// choisit son profil et le dit AVANT l'action -- si elle fige la machine, la
+/// boite noire sait deja quel profil elle allait poser. `true` : la carte
+/// entre en repli maintenant.
+fn ouvre_une_reinitialisation(maintenant: u64) -> bool {
+    let sans_effet = REINIT_SANS_EFFET.fetch_add(1, Ordering::Relaxed);
+    REINIT_DERNIERE_NS.store(maintenant, Ordering::Relaxed);
+    let profil = anneau::profil_pour(sans_effet, REPLI.load(Ordering::Relaxed));
+    let entre_en_repli = profil == anneau::Profil::Repli && !REPLI.swap(true, Ordering::AcqRel);
+    lab::emets(
+        lab::Categorie::Rtl8168,
+        lab::id::RX_REPLI,
+        [
+            (profil == anneau::Profil::Repli) as u64,
+            sans_effet as u64 + 1,
+            anneau::attente_avant_reinit_ns(sans_effet + 1),
+            (profil == anneau::Profil::Normal) as u64,
+        ],
+    );
+    // Le releve survit a une machine qui se fige ou qu'on coupe ensuite
+    // (meme mecanisme que BOUCHAUD_NET_RELEVE_PERSISTANT_V2, sans I/O ici).
+    crate::kernel::blackbox::checkpoint_force_echeance();
+    if entre_en_repli {
+        crate::serial_println!(
+            "BOUCHAUD_NET_RTL8168_REPLI entree sans_effet={} gigabit=non reglages_8168h=usine",
+            sans_effet + 1,
+        );
+    }
+    entre_en_repli
+}
+
+/// Le DMA de la carte est fige, elle ne rend plus rien : remise a zero
+/// du MAC avec les anneaux deja alloues (Linux : `rtl8169_tx_timeout`). Le PHY
+/// n'est pas touche, donc ni le lien ni le bail DHCP ne tombent -- sauf a
+/// l'entree en repli, qui retire le gigabit de l'annonce et renegocie.
+unsafe fn remet_l_emission_en_route() -> bool {
+    let maintenant = crate::kernel::timer::monotonic_ns();
+    let possedes = tx_descripteurs_possedes();
+    let cur = TX_CUR;
+    let entre_en_repli = ouvre_une_reinitialisation(maintenant);
+    let ok = programme_le_mac();
+    if ok && entre_en_repli {
+        relance_autonegociation();
+    }
+    TEMOIN_DMA = Some(anneau::TemoinDma {
+        pose_ns: maintenant,
+        rx_paquets: RX_PAQUETS.load(Ordering::Relaxed),
+        tx_enfiles: TX_ENFILES.load(Ordering::Relaxed),
+    });
+    DMA_DIFFERE_DIT.store(false, Ordering::Relaxed);
+    TX_PLEIN_DEPUIS_NS = 0;
+    FIFO_DEPUIS_NS = 0;
+    REINITIALISATIONS.fetch_add(1, Ordering::Relaxed);
+    if ok {
+        REINITIALISATIONS_OK.fetch_add(1, Ordering::Relaxed);
+    }
+    crate::serial_println!(
+        "BOUCHAUD_NET_RTL8168_EMISSION_BLOQUEE remise_en_service={} tx_cur={} possedes={} pleins={}",
+        ok as u8, cur, possedes, TX_RING_FULL,
+    );
+    ok
 }
 
 /// Trace un verdict rendu, et republie le compteur que la boite noire lit.
@@ -2161,6 +2458,25 @@ unsafe fn reconstruit_anneau() {
     write8(REG_CHIP_CMD, CMD_TX_ENABLE | CMD_RX_ENABLE);
 }
 
+/// BOUCHAUD_RTL8168_REPLI_V1 : la reinitialisation coupe le lien. Si les
+/// precedentes n'ont rien rendu, on espace les suivantes -- sans jamais les
+/// abandonner, et sans jamais redemarrer la machine. `true` : pas encore.
+fn reinitialisation_differee(degre: anneau::Degre, maintenant: u64) -> bool {
+    if degre < anneau::Degre::ReinitialiseCarte {
+        return false;
+    }
+    let sans_effet = REINIT_SANS_EFFET.load(Ordering::Relaxed);
+    if anneau::peut_reinitialiser(maintenant, REINIT_DERNIERE_NS.load(Ordering::Relaxed), sans_effet) {
+        return false;
+    }
+    crate::serial_println!(
+        "BOUCHAUD_NET_RTL8168_REINIT_DIFFEREE sans_effet={} attente_ns={}",
+        sans_effet,
+        anneau::attente_avant_reinit_ns(sans_effet),
+    );
+    true
+}
+
 /// L'echelle de reprise, du moins invasif au plus invasif.
 ///
 /// # Ne pas couper le lien pour une anomalie de reception
@@ -2202,6 +2518,10 @@ unsafe fn repare_reception() -> Option<bool> {
         REPRISES_SANS_EFFET.load(Ordering::Relaxed),
     );
     REPARATION_DEGRE.store(degre as u64, Ordering::Relaxed);
+
+    if reinitialisation_differee(degre, maintenant) {
+        return None;
+    }
 
     // L'ETAT QUE LA REPRISE TROUVE, avant qu'elle n'agisse. Le releve serie
     // ci-dessous part dans un port absent sur la TRIGKEY : sans cet
@@ -2252,6 +2572,8 @@ unsafe fn repare_reception() -> Option<bool> {
         // negociation, et on garde l'identite PCI quoi qu'il arrive.
         REINITIALISATIONS.fetch_add(1, Ordering::Relaxed);
         pose_etat(crate::drivers::etat_pilote::Etat::Reprise);
+
+        ouvre_une_reinitialisation(maintenant);
         let remise_en_service = programme_le_materiel();
         if remise_en_service {
             relance_autonegociation();
@@ -2266,6 +2588,11 @@ unsafe fn repare_reception() -> Option<bool> {
             // simplement plus de service. JAMAIS « absente ».
             pose_etat(crate::drivers::etat_pilote::Etat::Echec);
             RX_REPRISES_ECHOUEES.fetch_add(1, Ordering::Relaxed);
+            // BOUCHAUD_NET_RELEVE_PERSISTANT_V2 : une reinitialisation ratee
+            // laisse la carte muette. C'est l'etat qu'il faut relire apres
+            // coup. Checkpoint demande (sans I/O ici) pour que la trace NIC
+            // survive si la machine se fige ou est coupee ensuite.
+            crate::kernel::blackbox::checkpoint_force_echeance();
         }
         crate::serial_println!(
             "BOUCHAUD_NET_RTL8168_REPRISE degre=reinitialise remise_en_service={} \
@@ -2391,8 +2718,29 @@ pub fn demande_reparation_si_arretee() -> bool {
             && preuve_ns >= reference
             && maintenant.saturating_sub(preuve_ns) <= PREUVE_RX_RECENTE_NS;
 
+        // BOUCHAUD_RX_MOTEUR_BAS_PREUVE_V1 -- rendre vivante une preuve deja
+        // admise par HOTFIX9 mais que personne ne fournissait.
+        //
+        // `reception_arretee_confirmee` accepte DEUX preuves materielles : un
+        // RxOK sterile tout neuf, OU le controleur declarant lui-meme que son
+        // moteur de reception est tombe. Seule la premiere etait cablee ici :
+        // `moteur_a_relancer` restait fige a `false`, et la branche « moteur
+        // tombe » du module pur n'etait jamais atteinte en production.
+        //
+        // Consequence sur le Trigkey : une carte dont le moteur RX se desactive
+        // (RxEnb efface, ou RX_BUF_EMPTY) sans plus emettre un seul RxOK ne
+        // produit AUCUN RxOK sterile neuf -- donc aucune preuve, donc aucune
+        // reprise, donc hors ligne jusqu'au prochain redemarrage (et donc jusqu'a
+        // ce que le PC de developpement intervienne). Lire `chip_cmd` ici ferme
+        // ce trou sans toucher a la garde anti-faux-positif : on n'arrive la
+        // qu'apres `reception_arretee` (lien haut, emission vivante, silence
+        // >= 30 s, hors repos entre reprises). Le silence SEUL ne declenche
+        // toujours rien ; c'est le moteur tombe, constate par le materiel, qui
+        // le fait -- exactement ce que HOTFIX9 autorise.
+        let chip_cmd = read8(REG_CHIP_CMD);
+        let moteur_bas = anneau::moteur_rx_a_relancer(chip_cmd);
         let preuve = anneau::PreuveArretRx {
-            moteur_a_relancer: false,
+            moteur_a_relancer: moteur_bas,
             rx_ok_sans_progres_nouveau: preuve_nouvelle,
         };
 
@@ -2405,6 +2753,25 @@ pub fn demande_reparation_si_arretee() -> bool {
 
         let armee = demande_reparation(2, maintenant);
         if armee {
+            // La preuve par moteur tombe n'exige pas un RxOK neuf : sans elle
+            // la reprise serait restee muette. On la distingue dans le journal
+            // et dans les compteurs (boite noire) pour qu'un releve physique
+            // dise LAQUELLE des deux preuves a parle.
+            if moteur_bas && !preuve_nouvelle {
+                RX_MOTEUR_BAS_CONFIRME.fetch_add(1, Ordering::Relaxed);
+                crate::serial_println!(
+                    "BOUCHAUD_NET_RTL8168_MOTEUR_BAS chip_cmd={:#04x} rx_enb={} buf_empty={}",
+                    chip_cmd,
+                    (chip_cmd & anneau::cmd::RX_ENB != 0) as u8,
+                    (chip_cmd & anneau::cmd::RX_BUF_EMPTY != 0) as u8,
+                );
+                // BOUCHAUD_NET_RELEVE_PERSISTANT_V2 : un moteur RX tombe est une
+                // panne rare et grave. Demander un checkpoint (sans I/O ici,
+                // simple avance d'echeance) pour que l'etat NIC survive a une
+                // machine qui se fige ou qu'on coupe ensuite -- sans retablir
+                // aucune ecriture periodique (contrainte A/B de V3).
+                crate::kernel::blackbox::checkpoint_force_echeance();
+            }
             crate::kernel::services::erreur(
                 "net.nic.rtl8168",
                 "rx-silencieux-confirme",

@@ -39,6 +39,19 @@
 // Les descripteurs
 // ---------------------------------------------------------------------------
 
+/// RTL8168h/8111h (`RTL_GIGA_MAC_VER_46` : masque 0x7cf, valeur 0x541).
+pub fn est_8168h(xid: u32) -> bool {
+    xid & 0x7cf == 0x541
+}
+
+/// Trames en attente sans le moindre descripteur rendu depuis ce delai :
+/// la carte n'emet plus. A cent megabits, 64 trames partent en 8 ms.
+pub const EMISSION_BLOQUEE_NS: u64 = 250_000_000;
+
+pub fn emission_bloquee(plein_depuis_ns: u64, maintenant_ns: u64) -> bool {
+    plein_depuis_ns != 0 && maintenant_ns.saturating_sub(plein_depuis_ns) >= EMISSION_BLOQUEE_NS
+}
+
 /// Descripteurs de l'anneau de reception.
 pub const DESCRIPTEURS: usize = 64;
 
@@ -818,6 +831,89 @@ pub fn degre(
         return Degre::Rearme;
     }
     Degre::Draine
+}
+
+// ---------------------------------------------------------------------------
+// BOUCHAUD_RTL8168_REPLI_V1 : un profil de repli, et une reprise qui ralentit
+// ---------------------------------------------------------------------------
+//
+// Une reinitialisation de la carte coupe le lien et refait DHCP. Si elle ne
+// rend pas la reception, la refaire a l'identique ne changera rien : on
+// change de PROFIL (reglages d'usine de la puce, pas de gigabit), et on
+// espace les tentatives. JAMAIS de redemarrage de la machine : le reseau se
+// reprend seul, sans boucle et sans quelqu'un derriere un autre ordinateur.
+
+/// Le jeu de reglages avec lequel la carte est programmee.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Profil {
+    /// Reglages complets : FIFO du 8168h comme Linux, autonegociation 1 Gb/s.
+    Normal,
+    /// Repli : ni reglages optionnels du 8168h (la puce garde ses valeurs
+    /// d'usine), ni annonce du gigabit (le lien monte a 100 Mb/s au plus).
+    Repli,
+}
+
+/// Reinitialisations de la carte sans effet avant de passer au repli.
+pub const REINIT_AVANT_REPLI: u32 = 2;
+
+/// Le profil a utiliser pour la prochaine programmation de la carte.
+///
+/// `reinit_sans_effet` : reinitialisations deja faites dans la serie de pannes
+/// en cours, sans que la reception reparte. Le repli est COLLANT : une carte
+/// qui n'a repris que grace a lui y reste jusqu'au prochain demarrage -- rien
+/// ne prouve que le profil complet tiendrait, et le perdre coute un lien
+/// plus lent, pas un lien mort.
+pub fn profil_pour(reinit_sans_effet: u32, deja_en_repli: bool) -> Profil {
+    if deja_en_repli || reinit_sans_effet >= REINIT_AVANT_REPLI {
+        Profil::Repli
+    } else {
+        Profil::Normal
+    }
+}
+
+/// Attente minimale avant la reinitialisation numero `reinit_sans_effet + 1`.
+///
+/// 0 pour la premiere ; ensuite 5 s, 10 s, 20 s... plafonnee a 5 minutes.
+/// Une carte qui ne repart pas ne doit ni saturer la trace ni garder le lien
+/// coupe en permanence : les tentatives continuent, a un rythme qui decroit.
+pub fn attente_avant_reinit_ns(reinit_sans_effet: u32) -> u64 {
+    const BASE_NS: u64 = 5_000_000_000;
+    const PLAFOND_NS: u64 = 300_000_000_000;
+    if reinit_sans_effet == 0 {
+        return 0;
+    }
+    let decalage = (reinit_sans_effet - 1).min(16);
+    (BASE_NS << decalage).min(PLAFOND_NS)
+}
+
+/// Peut-on reinitialiser maintenant ? `derniere_ns == 0` : jamais encore.
+pub fn peut_reinitialiser(maintenant_ns: u64, derniere_ns: u64, reinit_sans_effet: u32) -> bool {
+    derniere_ns == 0
+        || maintenant_ns.saturating_sub(derniere_ns) >= attente_avant_reinit_ns(reinit_sans_effet)
+}
+
+/// Ce qu'une remise a zero du DMA laisse derriere elle, pour juger son effet.
+///
+/// Les trames en attente sont perdues et leurs descripteurs rendus : le compte
+/// des emissions achevees saute donc jusqu'a `enfiles` sans que rien ne soit
+/// parti. Seule une trame enfilee APRES prouve que l'emission remarche.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TemoinDma {
+    pub pose_ns: u64,
+    pub rx_paquets: u64,
+    pub tx_enfiles: u64,
+}
+
+/// La serie de pannes du DMA est-elle close ?
+///
+/// La reception a repris, l'emission n'attend pas (rien enfile depuis, ou au
+/// moins une trame partie), et cela tient depuis `fenetre_ns` : quelques
+/// trames entre deux blocages ne remettent pas l'attente a zero.
+pub fn dma_reparti(t: TemoinDma, maintenant_ns: u64, fenetre_ns: u64,
+                   rx_paquets: u64, tx_enfiles: u64, tx_termines: u64) -> bool {
+    maintenant_ns.saturating_sub(t.pose_ns) >= fenetre_ns
+        && rx_paquets > t.rx_paquets
+        && (tx_enfiles == t.tx_enfiles || tx_termines > t.tx_enfiles)
 }
 
 // ---------------------------------------------------------------------------

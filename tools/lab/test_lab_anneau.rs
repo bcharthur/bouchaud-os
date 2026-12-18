@@ -347,6 +347,8 @@ fn les_evenements_que_les_phases_annoncent_existent() {
         "RX_HORS_ANNEAU",
         "RX_RECOVERY_BEGIN",
         "RX_RECOVERY_END",
+        // BOUCHAUD_RTL8168_REPLI_V1
+        "RX_REPLI",
     ] {
         assert!(
             DEFINITIONS.iter().any(|d| d.nom == attendu),

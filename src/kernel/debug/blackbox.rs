@@ -1073,6 +1073,9 @@ fn network_sample(ts_ns: u64) {
             "recovery_effective={} recovery_ineffective={} ",
             // BOUCHAUD_HOTFIX9_RX_PROOF_GATE_V1
             "repair_reason={} repair_suppressed_no_proof={} repair_evidence_used={} ",
+            // BOUCHAUD_RX_MOTEUR_BAS_PREUVE_V1 : reprises armees sur la preuve
+            // « moteur RX tombe » (chip_cmd), et non sur un RxOK sterile.
+            "motor_down_confirmed={} ",
             "repair_deferred={} repair_verdict_pending={} repair_deferred_queued={} ",
             "repair_without_effect={} ",
             // L'EMISSION PROUVEE : enfile n'est pas parti.
@@ -1090,6 +1093,8 @@ fn network_sample(ts_ns: u64) {
             "rx_desc_rearmed_lap1={} rx_desc_reused_lap2={} rx_ok_without_progress={} ",
             // PRESENCE, ATTACHEMENT, SERVICE : trois faits, pas un booleen.
             "nic_present={} nic_bound={} nic_state={} nic_resets={} nic_resets_ok={} ",
+            // BOUCHAUD_RTL8168_REPLI_V1 : le profil de la carte et la serie en cours.
+            "nic_repli={} nic_reinit_sans_effet={} ",
             // L'ECHELLE DE LA REPONSE DNS. Le premier barreau nul dont le
             // predecesseur ne l'est pas nomme l'etage qui laisse tomber le
             // datagramme -- et `dns53_verdict` le dit en toutes lettres.
@@ -1124,6 +1129,7 @@ fn network_sample(ts_ns: u64) {
         nic.reparation_raison,
         nic.reparations_refusees_sans_preuve,
         nic.preuves_rx_sans_progres_consommees,
+        nic.rx_moteur_bas_confirme,
         nic.reparation_differee_en_attente as u8,
         nic.verdict_en_attente as u8,
         nic.reprises_differees,
@@ -1138,6 +1144,7 @@ fn network_sample(ts_ns: u64) {
         crate::drivers::rtl8168::attache() as u8,
         crate::drivers::rtl8168::etat_pilote().nom(),
         nic.reinitialisations, nic.reinitialisations_ok,
+        nic.repli as u8, nic.reinit_sans_effet,
         dns53(crate::net::sonde_dns::Barreau::RxEthernet),
         dns53(crate::net::sonde_dns::Barreau::RxIpv4),
         dns53(crate::net::sonde_dns::Barreau::RxUdp),
@@ -1152,7 +1159,33 @@ fn network_sample(ts_ns: u64) {
         crate::net::sonde_dns::verdict(),
     );
     let _ = append(KIND_NETWORK, out.as_bytes(), ts_ns, crate::drivers::serial::trace_total_bytes());
+    lab_sample(ts_ns);
     hid_points_sample(ts_ns);
+}
+
+/// LA PILE DE DIAGNOSTIC, A COTE DE LA CARTE.
+///
+/// Le 18/12, le Trigkey a cesse de repondre a l'ARP du PC pendant 8 h alors
+/// que la carte emettait et recevait encore : le releve `nic` ne pouvait pas
+/// dire si le fil BRDP tournait encore, ni si l'ARP du LAB lui arrivait.
+/// `brdp_age_ms` (depuis le dernier tour de boucle) et `lab_arp_rx` qui
+/// monte ou non tranchent entre un fil fige et une trame qui n'arrive pas.
+fn lab_sample(ts_ns: u64) {
+    use crate::net::diag_distant as d;
+    let (arp, icmp, tcp, posees, retirees, perdues, occupation) = d::etat_ingress();
+    let (tours, dernier_ms, rx, tx, tx_ok) = d::serveur::etat_boucle();
+    let maintenant_ms = crate::kernel::timer::monotonic_ms();
+    let age = |t: u64| if t == 0 { u64::MAX } else { maintenant_ms.saturating_sub(t) };
+    let ip = d::ip();
+    let bail = d::ip_bail();
+    let mut out = Text::new();
+    let _ = write!(out,
+        "lab ts_ns={} ip={}.{}.{}.{} bail={}.{}.{}.{} arme={} client={} brdp_age_ms={} brdp_tours={} brdp_rx_age_ms={} brdp_rx={} brdp_tx={} brdp_tx_ok={} lab_arp_rx={} lab_icmp_rx={} lab_tcp_rx={} lab_q_put={} lab_q_get={} lab_q_lost={} lab_q_depth={}\n",
+        ts_ns, ip[0], ip[1], ip[2], ip[3], bail[0], bail[1], bail[2], bail[3],
+        d::serveur::arme() as u8, d::client_authentifie().is_some() as u8,
+        age(d::serveur::dernier_tour_ms()), tours, age(dernier_ms), rx, tx, tx_ok,
+        arp, icmp, tcp, posees, retirees, perdues, occupation);
+    let _ = append(KIND_NETWORK, out.as_bytes(), ts_ns, crate::drivers::serial::trace_total_bytes());
 }
 
 // P18_SERVICE_GUARDIAN_V1: evenements rares poses dans le tambour RAM.

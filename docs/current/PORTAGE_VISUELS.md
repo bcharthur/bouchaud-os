@@ -48,7 +48,7 @@ Autorisation et provenance : `third_party/visuels/AUTORISATION.md`.
 | | |
 |---|---|
 | Référence | `docs/screenshots/desktop.png`, `dock-icon-styles.png` de BouchaudVisuels |
-| Fait | fond HD original « Soie » (`tools/assets/fond-soie.py`) ; titre central, raccourcis, ancien widget et badge de version retirés ; widgets horloge et calendrier (date réelle) ; icônes MacTahoe (GPL-3.0, `third_party/mactahoe-icons/`) ; Dock à l'échelle 4/3 pour le 1080p (64 px, 104 px agrandi) ; lien réseau réduit à son glyphe, adresse dans le centre de contrôle |
+| Fait | fond HD original « Soie » (`tools/assets/fond-soie.py`) ; titre central, raccourcis, ancien widget et badge de version retirés ; widgets horloge et calendrier (date réelle) ; icônes originales (`tools/assets/icones.py`) ; Dock à l'échelle 4/3 pour le 1080p (64 px, 104 px agrandi) ; lien réseau réduit à son glyphe, adresse dans le centre de contrôle |
 | Différences restantes | widgets météo, fuseaux et soleil absents (aucun service derrière) ; pas de menus d'application ; icônes inspirées d'Apple, pas identiques à la référence |
 | Preuves | HOST, gardes, QEMU 1280×720 |
 | Performances | fond préparé une fois au démarrage : 555 ms en QEMU émulé à 1280×720 (27 ms pour l'ancien fond calculé) |

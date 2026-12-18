@@ -26,6 +26,7 @@
 use crate::gui::apps;
 use crate::gui::client::{self, Client};
 use crate::gui::event::{Key, KeyEvent};
+use crate::gui::atelier::fond_anime;
 use crate::gui::framebuffer as fb;
 use crate::gui::mouse;
 use crate::gui::degats::{Degats, Origine};
@@ -883,6 +884,12 @@ fn boucle() {
     let mut degats_routes: Vec<Rect> = Vec::new();
     // Sur le TAS : la pile du bureau est comptee (verifie-pile-noyau-profondeur).
     let mut plan_gpu_precedent = alloc::boxed::Box::new(crate::gui::composition::Plan::vide());
+
+    // BOUCHAUD_FOND_VIVANT_V1
+    let fond_voulu = crate::gui::atelier::fond::anime_voulu();
+    let mut fond_cout_ns = 0u64;
+    let mut fond_zones = [Rect::default(); fond_anime::ZONES_MAX + 1];
+    let mut fond_n = 0usize;
 
     while !quit {
         tours = tours.saturating_add(1);
@@ -1947,7 +1954,10 @@ fn boucle() {
             }
             if clic { None } else { demande_x11 }
         };
-        if let Some(cmd) = demande_x11 {
+        if demande_x11.as_deref() == Some("doom") {
+            lance_doom(&mut wins, home, &mut degats);
+            sale = true;
+        } else if let Some(cmd) = demande_x11 {
             if cmd.starts_with("/usr/bin/") && !cmd.contains("..") && !cmd.contains(' ') {
                 let nom = alloc::string::String::from(cmd.rsplit('/').next().unwrap_or("logiciel"));
                 let env = [alloc::format!("BO_XBRIDGE_CMD={}", cmd)];
@@ -1987,6 +1997,27 @@ fn boucle() {
             |b| degats.ajoute(Origine::Fenetre, depuis_boite(b)),
         ) {
             sale = true;
+        }
+
+        // ---- Fond vivant ----
+        // Le champ n'avance que si son fond est visible et que rien d'autre
+        // n'anime l'ecran ; sinon il se fige la ou il est, sans echeance.
+        let fond_actif = fond_voulu && !menu_open && !centre_ouvert
+            && crate::gui::atelier::reglages::animations() == crate::gui::atelier::animations::Mode::Normal
+            && !crate::gui::atelier::effets::actif()
+            && !fb::userland_owns_display()
+            && fond_visible(&wins, &mut fond_zones, &mut fond_n);
+        if fond_actif {
+            // Seulement quand la trame part a ce tour-ci : un champ avance
+            // sans etre peint laisserait deux moments du fond a l'ecran.
+            if cadence.due(maintenant_ns)
+                && crate::gui::atelier::fond::anime(maintenant_ns, (mxu, myu), fond_cout_ns) {
+                sale = true;
+            } else {
+                fond_n = 0;
+            }
+        } else {
+            fond_n = 0;
         }
 
         // ---- Rendu ----
@@ -2101,7 +2132,7 @@ fn boucle() {
                 degats.etend_aux(&zones);
             }
             if matches!(GUI_RENDER_DIAGNOSTIC_MODE, 1 | 3) { degats.tout(); }
-            if !degats.vide() || trame_gpu_due {
+            if !degats.vide() || trame_gpu_due || fond_n != 0 {
                 trame_gpu_due = false;
                 cadence.note_trame(maintenant_ns, core::mem::take(&mut trame_differee));
                 crate::gui::frame_clock::note_cadence(cadence.periode_ns(), cadence.bilan());
@@ -2131,8 +2162,13 @@ fn boucle() {
                 crate::gui::composition::publie(&plan_gpu);
                 // BOUCHAUD_VIRTIO_GPU_TRAME_V1 (P10+.3b) : sous `gpu-trame on`,
                 // les regions de la trame partent d'un bloc a `fin_trame`.
+                let mut t_fond = crate::kernel::timer::monotonic_ns();
+                let nombre_degats = degats.regions().len();
                 fb::debut_trame();
-                for region in degats.regions().iter().copied() {
+                for (rang, region) in degats.regions().iter().chain(&fond_zones[..fond_n]).copied().enumerate() {
+                    if rang == nombre_degats {
+                        t_fond = crate::kernel::timer::monotonic_ns();
+                    }
                     let present = proto_rect_ecran(region);
                     if present.vide() {
                         continue;
@@ -2179,6 +2215,10 @@ fn boucle() {
                             present.largeur as u64 * present.hauteur as u64);
                     }
                     crate::gui::degats::note_presentation(present);
+                }
+                if fond_n != 0 {
+                    fond_cout_ns = crate::kernel::timer::monotonic_ns().saturating_sub(t_fond);
+                    fond_n = 0;
                 }
                 if let Some(banc) = banc_rendu.as_mut() {
                     banc.controle(
@@ -2370,7 +2410,9 @@ fn boucle() {
         // Une trame due (degat en attente ou animation) se reveille sur son
         // creneau exact ; due maintenant : reboucler.
         let trame_ns = (sale || crate::gui::atelier::effets::actif())
-            .then(|| cadence.echeance_ns(crate::kernel::timer::monotonic_ns()).unwrap_or(0));
+            .then(|| cadence.echeance_ns(crate::kernel::timer::monotonic_ns()).unwrap_or(0))
+            .or_else(|| fond_actif.then(|| crate::gui::atelier::fond::prochaine_anime_ns()
+                .max(cadence.echeance_ns(crate::kernel::timer::monotonic_ns()).unwrap_or(0))));
         let echeance = match (autres_ns, trame_ns) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
@@ -2407,6 +2449,31 @@ fn boucle() {
     crate::gui::atelier::effets::oublie_tout();
     fb::leave();
     crate::serial_println!("[gui] window manager ferme");
+}
+
+/// Les morceaux du fond vivant a repeindre : sa bande mobile moins les
+/// fenetres, et le widget horloge entier (son verre floute ce qu'il couvre).
+fn fond_visible(wins: &[Win], zones: &mut [Rect; fond_anime::ZONES_MAX + 1], n: &mut usize) -> bool {
+    let coins = |r: Rect| (r.x, r.y, r.x + r.largeur as i32, r.y + r.hauteur as i32);
+    let (l, h) = (fb::width() as i32, fb::height() as i32);
+    let bande = (0, fond_anime::MARGE_HAUT as i32, l, h - fond_anime::MARGE_BAS as i32);
+    let (wx, wy, ww, wh) = widgets::widget_rect();
+    let widget = Rect::neuf(wx as i32, wy as i32, ww as u32, wh as u32);
+    let fenetres = || wins.iter().filter(|w| !w.min)
+        .map(|w| coins(proto_from_window_rect(render_geometry(w).opaque)));
+    *n = 0;
+    let Some((morceaux, combien)) = fond_anime::visibles(bande, fenetres().chain(core::iter::once(coins(widget)))) else {
+        return false;
+    };
+    for m in &morceaux[..combien] {
+        zones[*n] = Rect::neuf(m.0, m.1, (m.2 - m.0) as u32, (m.3 - m.1) as u32);
+        *n += 1;
+    }
+    if fond_anime::visibles(coins(widget), fenetres()).is_none_or(|(_, v)| v != 0) {
+        zones[*n] = widget;
+        *n += 1;
+    }
+    *n != 0
 }
 
 /// Ecrit dans le journal qui consomme le processeur et la memoire.

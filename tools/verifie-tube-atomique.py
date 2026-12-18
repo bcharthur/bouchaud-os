@@ -87,7 +87,7 @@ def verifie(racine: Path) -> list[str]:
     if admis is None or "longueur <= PIPE_BUF" not in admis or "if place >= longueur { longueur } else { 0 }" not in admis:
         fautes.append("octets_admis ne rend plus tout-ou-rien jusqu'a PIPE_BUF")
 
-    ecrit = corps(fichier, "pub fn ecrit_octets(")
+    ecrit = corps(fichier, "fn ecrit_octets_interne(")
     if ecrit is None:
         return fautes + [f"{FICHIER} : ecrit_octets introuvable"]
     for nom, entete, tampon in (("tube", "FdKind::Pipe(shared, readable) =>", "state.buffer.extend_from_slice"),

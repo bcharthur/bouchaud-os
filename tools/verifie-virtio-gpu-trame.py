@@ -44,7 +44,9 @@ TENUE = ("        pose_etat_tampon(en_vol);\n"
          "        let rendu = unsafe { transfert(&mut p.file, RESSOURCE_BUREAU, r, decalage) };")
 RELACHE = ("        (crate::drivers::virtio_gpu_trame::planifie(&trame.regions[..n], COUT_COMMANDE_PX), n)\n    };")
 PLEINE = "        trame.regions[TRAME_REGIONS_MAX - 1] = trame.regions[TRAME_REGIONS_MAX - 1].union(r);"
-WM = ("                fb::debut_trame();\n                for region in degats.regions().iter().copied() {",
+WM = ("                fb::debut_trame();\n                for (rang, region) in degats.regions().iter().chain(&fond_zones[..fond_n]).copied().enumerate() {",
+      # BOUCHAUD_FOND_VIVANT_V1 : les morceaux du fond vivant suivent les degats
+      # dans la MEME trame.
       # BOUCHAUD_GPU_COMPOSITION_V2 : la trame se ferme par `ferme_trame`, qui
       # rend la main a `fb::fin_trame` ou, avec des fenetres GPU, a
       # `fb::fin_trame_gpu` (meme plan de regions, puis les fenetres).
@@ -117,7 +119,7 @@ def negatifs(t: dict, src: str) -> list:
          "        pixels += u64::from(r.largeur) * u64::from(r.hauteur);\n        let _ = unsafe { vide(&mut p.file, RESSOURCE_BUREAU, r) };"),
         ("transfert sans tenue", "gpu", TENUE, "        let rendu = unsafe { transfert(&mut p.file, RESSOURCE_BUREAU, r, decalage) };"),
         ("region perdue", "gfx", PLEINE, "        let _ = r;"),
-        ("compositeur sans trame", "wm", WM[0], "                for region in degats.regions().iter().copied() {"),
+        ("compositeur sans trame", "wm", WM[0], "                for (rang, region) in degats.regions().iter().chain(&fond_zones[..fond_n]).copied().enumerate() {"),
         ("plan impur", "pur", "pub fn planifie(", "pub unsafe fn planifie("),
         ("test de couverture retire", "test", "fn chaque_pixel_endommage_est_transfere_quelle_que_soit_l_entree()", "fn x()"),
         ("pas KVM retire", "flux", CI[1], "true"),

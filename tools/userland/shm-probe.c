@@ -296,6 +296,314 @@ static void verifie_eviction(void)
     }
 }
 
+// BOUCHAUD_MEMFD_CREUX_V1 -- l'echange de LibWasm avec `cranelift-compiler`
+// pour un gros module : une zone de plus de 64 Mio dimensionnee par
+// `ftruncate`, remplie par projection, relue par le fils en `pread`, puis
+// rendue par UN `pwrite` de plus de 64 Mio. `ftruncate` rendait EFBIG.
+#define GRAND (80UL * 1024 * 1024)
+#define RENDU (68UL * 1024 * 1024)
+
+static void verifie_grand_memfd(void)
+{
+    unsigned long avant = libre_kb();
+    int fd = (int)syscall(SYS_memfd_create, "grand", 0);
+    verifie("un memfd de 80 Mio se dimensionne", fd >= 0 && ftruncate(fd, GRAND) == 0, NULL);
+    struct stat etat;
+    verifie("fstat rend les 80 Mio", fstat(fd, &etat) == 0 && etat.st_size == (off_t)GRAND, NULL);
+    unsigned char *zone = mmap(NULL, GRAND, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    verifie("il se projette en entier", zone != MAP_FAILED, NULL);
+    if (zone == MAP_FAILED) {
+        close(fd);
+        return;
+    }
+    unsigned long reserve = libre_kb();
+    verifie("sa memoire n'est pas reservee d'avance",
+            avant < reserve || avant - reserve < GRAND / 1024 / 4, NULL);
+    zone[5] = 42;
+    zone[GRAND - 3] = 43;
+
+    pid_t enfant = fork();
+    if (enfant == 0) {
+        // A cheval sur deux pages, puis dans un trou jamais touche.
+        unsigned char lu[8192];
+        if (pread(fd, lu, sizeof lu, 0) != (ssize_t)sizeof lu || lu[5] != 42 || lu[4096] != 0)
+            _exit(2);
+        if (pread(fd, lu, sizeof lu, GRAND - 100) != 100 || lu[97] != 43 || lu[0] != 0)
+            _exit(3);
+        if (pread(fd, lu, sizeof lu, GRAND / 2) != (ssize_t)sizeof lu || lu[17] != 0)
+            _exit(4);
+        unsigned char *sortie = mmap(NULL, RENDU, PROT_READ | PROT_WRITE,
+                                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (sortie == MAP_FAILED)
+            _exit(5);
+        for (unsigned long i = 0; i < RENDU; i += 4096)
+            sortie[i] = (unsigned char)(i >> 12) | 1;
+        if (pwrite(fd, sortie, RENDU, 4096 + 7) != (ssize_t)RENDU)
+            _exit(6);
+        _exit(0);
+    }
+    int statut = 0;
+    waitpid(enfant, &statut, 0);
+    char detail[64];
+    snprintf(detail, sizeof detail, "code %d", WIFEXITED(statut) ? WEXITSTATUS(statut) : -1);
+    verifie("le fils relit la zone et rend 68 Mio en un pwrite",
+            WIFEXITED(statut) && WEXITSTATUS(statut) == 0, detail);
+    unsigned long faux = 0;
+    for (unsigned long i = 0; i < RENDU; i += 4096)
+        faux += zone[4096 + 7 + i] != ((unsigned char)(i >> 12) | 1);
+    verifie("le pere voit tout le rendu par sa projection", faux == 0, NULL);
+    verifie("et le reste intact", zone[5] == 42 && zone[GRAND - 3] == 43, NULL);
+
+    // Reduire puis agrandir : ce qui a ete coupe se relit a zero.
+    unsigned char octet = 9;
+    verifie("reduction puis agrandissement",
+            ftruncate(fd, 4096) == 0 && pread(fd, &octet, 1, 4096 + 7) == 0
+                && ftruncate(fd, GRAND) == 0 && pread(fd, &octet, 1, 4096 + 7) == 1 && octet == 0
+                && zone[5] == 42, NULL);
+    munmap(zone, GRAND);
+    close(fd);
+    unsigned long apres = libre_kb();
+    snprintf(detail, sizeof detail, "%lu KiB avant, %lu apres", avant, apres);
+    verifie("la memoire du grand memfd revient",
+            apres >= avant || avant - apres < GRAND / 1024 / 10, detail);
+}
+
+// BOUCHAUD_MEMFD_CREUX_SERIALISE_V1 -- deux ecrivains, pere et fils, qui
+// ajoutent en `O_APPEND` dans un memfd creux par le meme descripteur. Chaque
+// ajout doit prendre sa propre place a la fin logique : aucun bloc ecrase,
+// taille finale egale a la somme (garantie de Linux, verifiee sur l'hote).
+// La position partagee SANS `O_APPEND` n'est pas testee : Linux ne la
+// serialise pas pour un memfd (pas de FMODE_ATOMIC_POS).
+#define BLOC 512
+#define BLOCS 400
+#define CREUX (8UL << 20)
+
+static int compte_blocs(int fd, off_t base, unsigned long total, int *pere, int *fils)
+{
+    unsigned char b[BLOC];
+    *pere = *fils = 0;
+    for (unsigned long i = 0; i < total; i++) {
+        if (pread(fd, b, BLOC, base + (off_t)(i * BLOC)) != BLOC)
+            return 0;
+        for (int k = 1; k < BLOC; k++)
+            if (b[k] != b[0])
+                return 0; // bloc dechire
+        if (b[0] == 'P')
+            (*pere)++;
+        else if (b[0] == 'F')
+            (*fils)++;
+        else
+            return 0; // trou : un ajout en a ecrase un autre
+    }
+    return 1;
+}
+
+static void ecrit_blocs(int fd, unsigned char tag)
+{
+    unsigned char b[BLOC];
+    memset(b, tag, BLOC);
+    for (int i = 0; i < BLOCS; i++)
+        if (write(fd, b, BLOC) != BLOC)
+            _exit(7);
+}
+
+static void verifie_memfd_creux_concurrent(void)
+{
+    int fd = (int)syscall(SYS_memfd_create, "creux-concurrent", 0);
+    // Au-dela du seuil de 4 Mio : le memfd est creux (taille logique 8 Mio).
+    verifie("memfd creux en O_APPEND", fd >= 0 && ftruncate(fd, CREUX) == 0
+            && fcntl(fd, F_SETFL, O_APPEND) == 0, NULL);
+    pid_t enfant = fork();
+    if (enfant == 0) {
+        ecrit_blocs(fd, 'F');
+        _exit(0);
+    }
+    ecrit_blocs(fd, 'P');
+    int statut = 0;
+    waitpid(enfant, &statut, 0);
+    struct stat etat;
+    int p = 0, f = 0;
+    int ok = WIFEXITED(statut) && WEXITSTATUS(statut) == 0 && fstat(fd, &etat) == 0
+        && compte_blocs(fd, (off_t)CREUX, 2 * BLOCS, &p, &f);
+    char detail[96];
+    snprintf(detail, sizeof detail, "taille %ld, pere %d, fils %d",
+             fstat(fd, &etat) == 0 ? (long)etat.st_size : -1L, p, f);
+    verifie("ajouts concurrents : chacun a sa place",
+            ok && etat.st_size == (off_t)(CREUX + 2 * BLOCS * BLOC) && p == BLOCS && f == BLOCS, detail);
+    close(fd);
+}
+
+// BOUCHAUD_MEMFD_CREUX_SERIALISE_V1, 2e volet : une troncature concurrente a
+// une ecriture. Le pere ajoute des blocs 'P' (O_APPEND), le fils tronque le
+// memfd a zero en boucle. Chaque ecriture creuse et chaque troncature font,
+// l'une l'allocation et le remplissage de pages, l'autre leur effacement et
+// la republication de la taille logique. Sans serialisation, l'effacement
+// d'une troncature peut zeroter une page qu'une ecriture remplit au meme
+// instant : un bloc de la zone vivante se retrouve DECHIRE (moitie 'P',
+// moitie zero). Avec le verrou, un bloc est toujours ENTIER -- tout 'P' (une
+// ecriture complete) ou tout zero (un trou laisse par une troncature). Un
+// bloc dechire est la preuve de la course. C'est une GARDE : en TCG
+// mono-thread, les deux acteurs ne touchent jamais la meme page au meme
+// cycle, donc le dechirement ne se reproduit que sous vrai parallelisme
+// (KVM, materiel). Le test atteste surtout que le memfd survit a la tempete
+// et reste sain ; la correction tient par construction (serialisation, comme
+// le i_rwsem de Linux entre truncate et write).
+static int bloc_dechire(int fd, off_t taille)
+{
+    unsigned char b[BLOC];
+    for (off_t o = 0; o + BLOC <= taille; o += BLOC) {
+        if (pread(fd, b, BLOC, o) != BLOC)
+            return -1;
+        int p = 0, z = 0;
+        for (int k = 0; k < BLOC; k++) {
+            if (b[k] == 'P') p++;
+            else if (b[k] == 0) z++;
+        }
+        if (p != 0 && z != 0)
+            return 1; // moitie ecrite, moitie effacee : la course
+        if (p + z != BLOC)
+            return 2; // octet etranger : corruption de page
+    }
+    return 0;
+}
+
+static void verifie_troncature_vs_ecriture(void)
+{
+    enum { TOURS = 600 };
+    int fd = (int)syscall(SYS_memfd_create, "creux-troncature", 0);
+    verifie("memfd creux pour la troncature", fd >= 0 && ftruncate(fd, CREUX) == 0
+            && ftruncate(fd, 0) == 0 && fcntl(fd, F_SETFL, O_APPEND) == 0, NULL);
+    pid_t enfant = fork();
+    if (enfant == 0) {
+        // Le fils tronque sans relache : il efface puis republie la taille.
+        for (int i = 0; i < TOURS; i++) {
+            if (ftruncate(fd, 0) != 0) _exit(7);
+        }
+        _exit(0);
+    }
+    // Le pere ajoute des blocs pleins de 'P' pendant ce temps.
+    unsigned char b[BLOC];
+    memset(b, 'P', BLOC);
+    for (int i = 0; i < TOURS; i++) {
+        if (write(fd, b, BLOC) != BLOC) { /* course avec la troncature : toleree */ }
+    }
+    int statut = 0;
+    waitpid(enfant, &statut, 0);
+    struct stat etat;
+    int dechire = -2;
+    if (fstat(fd, &etat) == 0)
+        dechire = bloc_dechire(fd, etat.st_size);
+    char detail[96];
+    snprintf(detail, sizeof detail, "taille %ld, verdict %d",
+             fstat(fd, &etat) == 0 ? (long)etat.st_size : -1L, dechire);
+    verifie("troncature vs ecriture : aucun bloc dechire",
+            WIFEXITED(statut) && WEXITSTATUS(statut) == 0 && dechire == 0, detail);
+
+    // Le memfd reste utilisable apres la tempete : un cycle complet redonne
+    // une zone entierement a zero (une croissance depuis zero expose des trous).
+    unsigned char z[BLOC];
+    int propre = ftruncate(fd, 0) == 0 && ftruncate(fd, CREUX) == 0
+        && pread(fd, z, BLOC, CREUX - BLOC) == BLOC;
+    for (int k = 0; propre && k < BLOC; k++)
+        if (z[k] != 0) propre = 0;
+    verifie("memfd creux sain apres la tempete de troncatures", propre, NULL);
+    close(fd);
+}
+
+// BOUCHAUD_MEMFD_CREUX_ATOMIQUE_V1 -- (1) un `write` O_APPEND de plus d'une
+// tranche de copie du noyau (256 Kio) reste UN bloc contigu : deux ecrivains
+// ne s'entrelacent pas. (2) Une troncature ne s'intercale pas dans une
+// ecriture creuse volumineuse : un bloc relu apres coup est entier, jamais
+// moitie ecrit moitie efface.
+#define GRAND_BLOC (640UL * 1024) /* 2,5 tranches */
+#define GRANDS_BLOCS 6
+static unsigned char tampon_grand[GRAND_BLOC];
+
+static int bloc_uniforme(const unsigned char *b, unsigned long n, unsigned char *octet)
+{
+    for (unsigned long i = 1; i < n; i++)
+        if (b[i] != b[0])
+            return 0;
+    *octet = b[0];
+    return 1;
+}
+
+static void ecrit_grands_blocs(int fd, unsigned char tag)
+{
+    memset(tampon_grand, tag, GRAND_BLOC);
+    for (int i = 0; i < GRANDS_BLOCS; i++)
+        if (write(fd, tampon_grand, GRAND_BLOC) != (ssize_t)GRAND_BLOC)
+            _exit(7);
+}
+
+static void verifie_memfd_creux_gros_ajouts(void)
+{
+    int fd = (int)syscall(SYS_memfd_create, "creux-gros-ajouts", 0);
+    verifie("memfd creux pour gros ajouts", fd >= 0 && ftruncate(fd, CREUX) == 0
+            && fcntl(fd, F_SETFL, O_APPEND) == 0, NULL);
+    pid_t enfant = fork();
+    if (enfant == 0) {
+        ecrit_grands_blocs(fd, 'F');
+        _exit(0);
+    }
+    ecrit_grands_blocs(fd, 'P');
+    int statut = 0;
+    waitpid(enfant, &statut, 0);
+    int p = 0, f = 0, entiers = 1;
+    for (int i = 0; i < 2 * GRANDS_BLOCS; i++) {
+        unsigned char octet = 0;
+        if (pread(fd, tampon_grand, GRAND_BLOC, (off_t)(CREUX + i * GRAND_BLOC)) != (ssize_t)GRAND_BLOC
+            || !bloc_uniforme(tampon_grand, GRAND_BLOC, &octet)) {
+            entiers = 0;
+            break;
+        }
+        if (octet == 'P') p++;
+        else if (octet == 'F') f++;
+        else { entiers = 0; break; }
+    }
+    struct stat etat;
+    char detail[96];
+    snprintf(detail, sizeof detail, "pere %d, fils %d, entiers %d", p, f, entiers);
+    verifie("gros ajouts concurrents : chacun reste un bloc entier",
+            WIFEXITED(statut) && WEXITSTATUS(statut) == 0 && fstat(fd, &etat) == 0
+            && etat.st_size == (off_t)(CREUX + 2 * GRANDS_BLOCS * GRAND_BLOC)
+            && entiers && p == GRANDS_BLOCS && f == GRANDS_BLOCS, detail);
+    close(fd);
+}
+
+#define TRONC_BASE (6UL << 20)
+#define TRONC_TOURS 40
+
+static void verifie_memfd_creux_troncature(void)
+{
+    int fd = (int)syscall(SYS_memfd_create, "creux-troncature", 0);
+    verifie("memfd creux pour troncatures", fd >= 0 && ftruncate(fd, TRONC_BASE) == 0, NULL);
+    pid_t enfant = fork();
+    if (enfant == 0) {
+        memset(tampon_grand, 'W', GRAND_BLOC);
+        for (int i = 0; i < TRONC_TOURS; i++)
+            if (pwrite(fd, tampon_grand, GRAND_BLOC, (off_t)TRONC_BASE) != (ssize_t)GRAND_BLOC)
+                _exit(7);
+        _exit(0);
+    }
+    int statut = 0;
+    for (;;) {
+        ftruncate(fd, TRONC_BASE);
+        ftruncate(fd, TRONC_BASE + GRAND_BLOC);
+        if (waitpid(enfant, &statut, WNOHANG) == enfant)
+            break;
+    }
+    // Une derniere reduction/extension apres la fin de l'ecrivain : tout ce
+    // qui est au-dela de TRONC_BASE doit relire a zero.
+    int ok = WIFEXITED(statut) && WEXITSTATUS(statut) == 0
+        && ftruncate(fd, TRONC_BASE) == 0 && ftruncate(fd, TRONC_BASE + GRAND_BLOC) == 0
+        && pread(fd, tampon_grand, GRAND_BLOC, (off_t)TRONC_BASE) == (ssize_t)GRAND_BLOC;
+    unsigned char octet = 1;
+    verifie("apres troncature, l'au-dela relit a zero (aucune ecriture rendue apres l'effacement)",
+            ok && bloc_uniforme(tampon_grand, GRAND_BLOC, &octet) && octet == 0, NULL);
+    close(fd);
+}
+
 int main(void)
 {
     printf("shm-probe: memoire partagee entre processus\n");
@@ -399,6 +707,11 @@ int main(void)
 
     // 7. Le cycle de vie : partager ne suffit pas, il faut aussi rendre.
     verifie_eviction();
+    verifie_grand_memfd();
+    verifie_memfd_creux_concurrent();
+    verifie_memfd_creux_gros_ajouts();
+    verifie_memfd_creux_troncature();
+    verifie_troncature_vs_ecriture();
 
     printf("RESULTAT : %d verification(s) en echec (%d passees)\n",
            echecs, reussites);

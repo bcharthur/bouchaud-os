@@ -1,5 +1,5 @@
-//! Compile le PNG local livré avec l'IDE pour la surface ARGB de Logiciels.
-//! Le dépôt ne contient pas l'image de l'éditeur.
+//! Compile les logos officiels des logiciels extérieurs pour la surface ARGB de
+//! Logiciels. Celui de RustRover vient de l'IDE installé : il n'est pas au dépôt.
 extern crate alloc;
 
 #[path = "../../src/net/encoding/inflate.rs"]
@@ -17,29 +17,29 @@ pub mod net {
 #[path = "../../src/gui/png.rs"]
 mod png;
 
+#[path = "../../src/gui/icone_image.rs"]
+mod icone_image;
+
+const COTE: usize = 40;
+/// Fond d'une carte de Logiciels : la surface du client n'a pas d'alpha.
+const FOND: u32 = 0x1c2a3d;
+
+/// Arguments : NOM PNG [NOM PNG...] ; ecrit un tableau `logo_NOM` par logo.
 fn main() {
-    let fichier = std::env::args_os().nth(1).expect("PNG RustRover");
-    let image = png::decode(&std::fs::read(fichier).unwrap()).expect("PNG invalide");
-    assert_eq!((image.largeur, image.hauteur), (128, 128));
-    println!("static const unsigned int logo_rr[32*32] = {{");
-    for y in 0..32 {
-        for x in 0..32 {
-            let mut couleur = [0u32; 3];
-            for dy in 0..4 {
-                for dx in 0..4 {
-                    let p = image.pixel(4 * x + dx, 4 * y + dy);
-                    let a = p >> 24;
-                    for (i, c) in couleur.iter_mut().enumerate() {
-                        let canal = (p >> (8 * i)) & 255;
-                        let fond = (0x1c2a3du32 >> (8 * i)) & 255;
-                        *c += a * canal + (255 - a) * fond;
-                    }
-                }
-            }
-            let [b, g, r] = couleur.map(|c| (c + 2040) / 4080);
-            print!("0x{:08x},", 0xff000000u32 | r << 16 | g << 8 | b);
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    for paire in args.chunks_exact(2) {
+        let (nom, fichier) = (&paire[0], &paire[1]);
+        let image = png::decode(&std::fs::read(fichier).expect(fichier)).expect("PNG invalide");
+        let logo = icone_image::rend(&image.pixels, image.largeur, image.hauteur, COTE,
+            Some(icone_image::Forme::Carree));
+        println!("static const unsigned int logo_{nom}[{COTE}*{COTE}] = {{");
+        for p in logo {
+            let a = p >> 24;
+            let c = [16, 8, 0].iter().fold(0, |c, d| {
+                c | (a * (p >> d & 255) + (255 - a) * (FOND >> d & 255) + 127) / 255 << d
+            });
+            print!("0x{:08x},", 0xff000000u32 | c);
         }
-        println!();
+        println!("}};");
     }
-    println!("}};");
 }

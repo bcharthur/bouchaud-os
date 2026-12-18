@@ -52,6 +52,39 @@ PAS_SOURIS = 120
 CPU_WHPX = "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt"  # tools/windows/BouchaudQemu.psm1
 PANIQUES = ("KERNEL PANIC", "DOUBLE FAULT", "TRIPLE FAULT", "panicked at")
 
+# BOUCHAUD_E2E_RESEAU_EN_VOL_V1 -- diagnostic, jamais un verdict.
+#
+# Les parcours partagent UNE session de navigateur, joues en sequence sans
+# remise a zero (voir `joue`). Un parcours lourd et externe (E2E-04G, Google
+# reel) precede un parcours local deterministe (E2E-05, onglets locaux). Si la
+# navigation suivante n'annule pas les requetes encore en vol du parcours
+# precedent, celles-ci occupent RequestServer et peuvent affamer la navigation
+# locale -- surtout en TCG mono-thread, ou l'unique vCPU est sature.
+#
+# `Request` est une machine a etats explicite (Init, ReadCache, WaitForCache,
+# DNSLookup, RetrieveCookie, Connect, Fetch, Complete, Error) dont chaque
+# passage emet `M9_RS_STATE id=N A -> B`. Une requete est « en vol » des sa
+# premiere transition et jusqu'a un etat terminal (Complete ou Error). Compter
+# les requetes en vol a l'ENTREE de chaque parcours transforme l'hypothese de
+# famine en fait mesure : E2E-05 avec `en_vol_entree` non vide, pointant des
+# ids google.com, prouve la famine ; vide, la refute. Aucune assertion, aucun
+# seuil touche.
+RX_RS_ETAT = re.compile(r"M9_RS_STATE\s+id=(\d+)\s+(\w+)\s+->\s+(\w+)")
+RS_ETATS_TERMINAUX = frozenset({"Complete", "Error"})
+
+
+def requetes_en_vol(texte: str, offset: int) -> list[str]:
+    """ids RequestServer encore en vol (ni Complete ni Error) au point `offset`
+    du journal serie. L'ordre serie fait foi : une transition compte si elle
+    apparait AVANT `offset`."""
+    dernier: dict[str, str] = {}
+    for m in RX_RS_ETAT.finditer(texte):
+        if m.start() >= offset:
+            break
+        dernier[m.group(1)] = m.group(3)
+    return sorted((rid for rid, etat in dernier.items() if etat not in RS_ETATS_TERMINAUX), key=int)
+
+
 sys.path.insert(0, str(ICI))
 import fixture as _fixture  # noqa: E402  (couleurs des pages de reference)
 sys.path.insert(0, str(RACINE / "tools" / "perf"))
@@ -536,6 +569,11 @@ def joue(banc: Banc, sc: dict, resultats: dict) -> dict:
         return r
     depart = len(banc.texte())
     debut = banc.maintenant_ms()
+    # BOUCHAUD_E2E_RESEAU_EN_VOL_V1 : requetes heritees du parcours precedent,
+    # encore en vol a l'entree de celui-ci. Diagnostic pur ; n'influe pas sur le
+    # statut. Non vide sur E2E-05 = famine par requetes non annulees a la
+    # navigation (typiquement les requetes google.com d'E2E-04G).
+    r["reseau_en_vol_entree"] = requetes_en_vol(banc.texte(), depart)
     # Instants LOCAUX au parcours : des noms comme `requete` ou `resultats`
     # reviennent d'un parcours a l'autre. Sans remise a zero, E2E-04G bloque
     # sur Google rapporterait la latence du site de reference d'E2E-04, ou une
@@ -564,6 +602,7 @@ def joue(banc: Banc, sc: dict, resultats: dict) -> dict:
             x = re.search(m["marqueur"], banc.texte())
             v = int(x.group(1)) if x else None
         r["metriques"][m["nom"]] = v
+    r["reseau_en_vol_sortie"] = requetes_en_vol(banc.texte(), len(banc.texte()))
     return r
 
 
@@ -670,6 +709,10 @@ def main(argv: list[str]) -> int:
             r = joue(banc, sc, resultats)
             resultats[sc["id"]] = r
             print(f"E2E {r['id']} {r['statut']} {r.get('cause', '')}".rstrip(), flush=True)
+            # BOUCHAUD_E2E_RESEAU_EN_VOL_V1 : diagnostic de famine (ne change pas le statut).
+            herite = r.get("reseau_en_vol_entree") or []
+            if herite:
+                print(f"E2E_RESEAU {r['id']} en_vol_a_l_entree={len(herite)} ids={','.join(herite)}", flush=True)
     except Exception as x:  # un incident du banc n'est jamais un PASS
         print(f"E2E_INCIDENT_BANC {type(x).__name__}: {x}", flush=True)
         for sc in choisis:

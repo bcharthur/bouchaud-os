@@ -153,6 +153,8 @@ pub mod id {
     pub const RX_COMPTEURS_MAT: u32 = 0x10C;
     pub const RX_ADRESSES_INIT: u32 = 0x10D;
     pub const RX_HORS_ANNEAU: u32 = 0x10E;
+    // BOUCHAUD_RTL8168_REPLI_V1
+    pub const RX_REPLI: u32 = 0x10F;
 
     // --- blackbox ----------------------------------------------------------
     pub const BB_STORAGE_READY: u32 = 0x200;
@@ -243,6 +245,10 @@ pub static DEFINITIONS: &[Definition] = &[
       ["rx_desc_avant", "tx_desc_avant", "rx_anneau", "tx_anneau"], [H64, H64, H64, H64]),
     d(id::RX_HORS_ANNEAU, "RX_HORS_ANNEAU",
       ["ombre", "ombre_modifies", "ombre_trames", "queue_modifies"], [H64, N, N, N]),
+    // Profil de programmation de la carte (0 normal, 1 repli) et ce qui l'a
+    // decide : reinitialisations sans effet, attente imposee avant la suivante.
+    d(id::RX_REPLI, "RX_REPLI",
+      ["repli", "reinit_sans_effet", "attente_ns", "gigabit"], [B, N, NS, B]),
 
     d(id::BB_STORAGE_READY, "BB_STORAGE_READY",
       ["pret", "depuis_ns", "", ""], [B, NS, A, A]),

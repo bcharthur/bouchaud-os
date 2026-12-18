@@ -990,6 +990,9 @@ static EPINGLE_COEUR: core::sync::atomic::AtomicUsize = core::sync::atomic::Atom
 static EPINGLE_HORS_COEUR: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 static EPINGLE_TOURS_MASQUE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 static EPINGLE_TOURS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+/// P13_REVEIL_EPINGLE_OBSERVE_V1 : l'indice du temoin epingle, publie a son
+/// premier tour d'execution (`usize::MAX` : jamais elu).
+static EPINGLE_TACHE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(usize::MAX);
 
 fn serie_dormeur_masque(argc: usize, argv: &[&str; 12]) -> i32 {
     use core::sync::atomic::Ordering;
@@ -1117,6 +1120,7 @@ fn fil_dormeur() -> ! {
 /// Temoin epingle (`spawn_noyau_epingle`, non migrable) sur le coeur masque.
 fn fil_dormeur_epingle() -> ! {
     use core::sync::atomic::Ordering;
+    EPINGLE_TACHE.store(crate::kernel::task::indice_tache_courante(), Ordering::Release);
     loop {
         crate::kernel::task::sleep_ticks(1);
         EPINGLE_TOURS.fetch_add(1, Ordering::AcqRel);
@@ -1255,6 +1259,17 @@ fn fil_dormeur_masqueur() -> ! {
     let (_, _, coeur_apres) = crate::kernel::task::etat_tache_brut(DORMEUR_TACHE.load(Ordering::Acquire));
     // Laisser le temoin epingle reprendre apres le masquage.
     crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(50));
+    // P13_REVEIL_EPINGLE_OBSERVE_V1 : KVM SMP4 (#449, job p13/probes), le
+    // temoin epingle sur le BSP n'a fait AUCUN tour dans ces 50 ms
+    // (`epingle_tours_apres=0`) ; non reproduit en TCG (6/6). Le verdict ne
+    // disait pas s'il avait jamais tourne, ni ou il attendait. Photographie
+    // en lecture seule, prise ici, avant la publication : le verdict n'en
+    // depend pas.
+    let epingle = EPINGLE_TACHE.load(Ordering::Acquire);
+    let vu = crate::kernel::task::instantane_reveil(epingle);
+    let (occupant, inactif, electeur, file_len) = crate::kernel::task::instantane_coeur(ici);
+    let maintenant = crate::kernel::timer::monotonic_ns();
+    let depuis_ms = |t: u64| if t == 0 { -1 } else { (maintenant.saturating_sub(t) / 1_000_000) as i64 };
     crate::serial_println!(
         "SERIE_DORMEUR_MASQUE coeur={} masque_ms={} tours_pendant={} ecart_max_ms={} coeur_du_dormeur_apres={} \
          cible_atteinte=1 coeurs={} autres_coeurs_au_repos={} doubles={} incoherences={} \
@@ -1264,6 +1279,13 @@ fn fil_dormeur_masqueur() -> ! {
         DORMEUR_DOUBLES.load(Ordering::Acquire), DORMEUR_INCOHERENCES.load(Ordering::Acquire),
         EPINGLE_TOURS_MASQUE.load(Ordering::Acquire), EPINGLE_HORS_COEUR.load(Ordering::Acquire),
         EPINGLE_TOURS.load(Ordering::Acquire).saturating_sub(epingle_avant)
+    );
+    crate::serial_println!(
+        "SERIE_DORMEUR_EPINGLE demarre={} tours_avant={} etat={} on_cpu={} file={} en_file={} commute={} attente={} \
+         echeance_depassee_ms={} pret_depuis_ms={} coeur={} occupant={} repos={} electeur={} longueur_file={}",
+        (epingle != usize::MAX) as u8, epingle_avant, vu.etat, vu.on_cpu, vu.file, vu.en_file, vu.commute, vu.attente,
+        depuis_ms(vu.echeance_ns), depuis_ms(vu.pret_depuis_ns),
+        ici, crate::kernel::task::decrit_tache(occupant).replace(' ', "_"), inactif as u8, electeur as u8, file_len
     );
     observe.publie();
     DORMEUR_RESULTAT.store(1, Ordering::Release);

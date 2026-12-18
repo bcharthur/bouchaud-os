@@ -48,7 +48,7 @@ use crate::kernel::{dmesg, memory};
 // premier appelant suivant sur le meme processeur tournerait pour toujours.
 
 /// Un seul emetteur a la fois sur l'anneau TX.
-static ANNEAU_TX: SpinLockIrq<()> = SpinLockIrq::new(());
+pub(super) static ANNEAU_TX: SpinLockIrq<()> = SpinLockIrq::new(());
 /// Un seul recepteur a la fois sur l'anneau RX.
 static ANNEAU_RX: SpinLockIrq<()> = SpinLockIrq::new(());
 

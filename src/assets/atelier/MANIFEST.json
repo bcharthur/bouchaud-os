@@ -17,12 +17,6 @@
       "statut": "PROVISOIRE",
       "source": "assets/atelier/sources/logo/bouchaud-os-provisoire.svg"
     },
-    "mactahoe-icones": {
-      "licence": "GPL-3.0",
-      "auteur": "vinceliuice",
-      "source": "https://github.com/vinceliuice/MacTahoe-icon-theme",
-      "texte": "third_party/mactahoe-icons/LICENSE"
-    },
     "fond-soie": {
       "licence": "projet Bouchaud OS",
       "source": "tools/assets/fond-soie.py (image calculee, originale)"
@@ -37,642 +31,12 @@
     "icones-fichiers": {
       "licence": "projet Bouchaud OS (formes) + ISC (glyphes Lucide)"
     },
-    "pictogrammes-dock": {
+    "icones-bouchaud": {
       "licence": "projet Bouchaud OS",
-      "source": "assets/atelier/sources/dock/ (vectoriels originaux)"
+      "source": "tools/assets/icones.py (dessins vectoriels originaux)"
     }
   },
   "fichiers": {
-    "src/assets/atelier/apps/navigateur-18.png": {
-      "sha256": "e031f3cd74acbf024f70501ca7b683130f0035bf6fb9680c8474d3c7444f5337",
-      "octets": 838,
-      "largeur": 18,
-      "hauteur": 18,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/navigateur-48.png": {
-      "sha256": "b508cf7cb7b19bc8f055e383a06c98780643b2207f09ebdc046548f4f9e9d6e1",
-      "octets": 3547,
-      "largeur": 48,
-      "hauteur": 48,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/navigateur-56.png": {
-      "sha256": "e37909d027d4cb56140b10ffcf5540df4e5239ad8e08c828ab93ffb22d72b6d3",
-      "octets": 4358,
-      "largeur": 56,
-      "hauteur": 56,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/navigateur-64.png": {
-      "sha256": "941761e981b7d196cffa6aaac11eefafb57df1e78fb1db0a09ce646448ae60e5",
-      "octets": 5366,
-      "largeur": 64,
-      "hauteur": 64,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/navigateur-72.png": {
-      "sha256": "108680c089527113604eed80935412008bb1f81309d7b1fc5492da03d524cd3c",
-      "octets": 6531,
-      "largeur": 72,
-      "hauteur": 72,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/navigateur-104.png": {
-      "sha256": "a5668dc594a3620b377a5654ca006341e7f3ee909b870cf00f8330e6138023fb",
-      "octets": 11214,
-      "largeur": 104,
-      "hauteur": 104,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/calculatrice-18.png": {
-      "sha256": "3507bd7697bd66583c76ab7158784d98194308407257f61c1d45b55ebe6768b3",
-      "octets": 811,
-      "largeur": 18,
-      "hauteur": 18,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/calculatrice-48.png": {
-      "sha256": "a4bbe1bc07956b1de12412f0bb9025661e2ab1d24d27a3d419a150cc319ab22d",
-      "octets": 2846,
-      "largeur": 48,
-      "hauteur": 48,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/calculatrice-56.png": {
-      "sha256": "6e68dcf3eb189e5391372e1aac997a8863ed707908be6b615f14322d86fadf7c",
-      "octets": 3416,
-      "largeur": 56,
-      "hauteur": 56,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/calculatrice-64.png": {
-      "sha256": "85b4423464f0cdb215b5ce8ce282dd0ba0cf54b2fa386ade22852b286c75cf3e",
-      "octets": 4027,
-      "largeur": 64,
-      "hauteur": 64,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/calculatrice-72.png": {
-      "sha256": "bf475a778b71dd9e417b124d44d4350216ff4186c54df895896a525365aa2ea5",
-      "octets": 4747,
-      "largeur": 72,
-      "hauteur": 72,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/calculatrice-104.png": {
-      "sha256": "62cd2c9788127336ff2099aab0506609ad9e9a82b0ecbbefefd15e69b7adcea8",
-      "octets": 7745,
-      "largeur": 104,
-      "hauteur": 104,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/terminal-18.png": {
-      "sha256": "4a386c97d2a33871c8f9160e524e32bfafaa19b86f91a9f152b0f93197e2e4da",
-      "octets": 714,
-      "largeur": 18,
-      "hauteur": 18,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/terminal-48.png": {
-      "sha256": "451a99a1663e1599ca993e48eddfe54f87dae754c5d8a4bd30e3dae3b33123d5",
-      "octets": 2079,
-      "largeur": 48,
-      "hauteur": 48,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/terminal-56.png": {
-      "sha256": "fc0e52e3d979f146be5dd007c2c6dc23f239c6e7641b7d4c96b7223d037c997d",
-      "octets": 2317,
-      "largeur": 56,
-      "hauteur": 56,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/terminal-64.png": {
-      "sha256": "b985ca31df2162b4f47f2960b1a3cac2b0713ebb0fcc93a7fb285777a5daea13",
-      "octets": 2614,
-      "largeur": 64,
-      "hauteur": 64,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/terminal-72.png": {
-      "sha256": "3e121ea0a9637cfa45a5a7cde4292d9b5a12ea09d0e6edc254453ce1416ccee0",
-      "octets": 3005,
-      "largeur": 72,
-      "hauteur": 72,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/terminal-104.png": {
-      "sha256": "e8a24284d6227fbee38a01873b135aa5faebd11d8640f5d0f3ec802f1bc895fd",
-      "octets": 4486,
-      "largeur": 104,
-      "hauteur": 104,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/fichiers-18.png": {
-      "sha256": "f3e1b8f40b48877441a5b54a41c5d6c22271b6ccc51b6daa9e788774f1ee7063",
-      "octets": 868,
-      "largeur": 18,
-      "hauteur": 18,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/fichiers-48.png": {
-      "sha256": "eaaf2327310c6955ff247d2563de5164d406669dcae7ff3a4ab73f2cdc4011d2",
-      "octets": 2971,
-      "largeur": 48,
-      "hauteur": 48,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/fichiers-56.png": {
-      "sha256": "d3a3b12e5d6ba9886fcf147e696612593f38bf0a7a699df3bceb0e04ec31e136",
-      "octets": 3394,
-      "largeur": 56,
-      "hauteur": 56,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/fichiers-64.png": {
-      "sha256": "8df103d50f620465cb622ecebd814d710c9d787aa256f489ca8787dfbc122512",
-      "octets": 3974,
-      "largeur": 64,
-      "hauteur": 64,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/fichiers-72.png": {
-      "sha256": "f4c1730edd7e2dd43d5a78a828411556054f2e57eddbfefa2680f3efe3b4d85a",
-      "octets": 4553,
-      "largeur": 72,
-      "hauteur": 72,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/fichiers-104.png": {
-      "sha256": "c5b41b86f6c3fa69985f7735cfbf060982d50490333fd6587874cd75ee60ee22",
-      "octets": 6951,
-      "largeur": 104,
-      "hauteur": 104,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/edition-18.png": {
-      "sha256": "1d17b751afce5d509eb2de8ac11a1b00b5f0b3148e083efb1086476a7506b82f",
-      "octets": 583,
-      "largeur": 18,
-      "hauteur": 18,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/edition-48.png": {
-      "sha256": "c2c4ad6405a843789a402632d93d493a7eaf4ddea22c0c5f681e3ad98a4bd65d",
-      "octets": 1355,
-      "largeur": 48,
-      "hauteur": 48,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/edition-56.png": {
-      "sha256": "1a7226b960d93d080d654aa2b58249e7ea77429e6e7d61acec93e41a579c9486",
-      "octets": 1507,
-      "largeur": 56,
-      "hauteur": 56,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/edition-64.png": {
-      "sha256": "e73a535e69f9c0a7ed6fa4ee7f8d5b66ae07ad5620b0157ced76fa901f014e82",
-      "octets": 1647,
-      "largeur": 64,
-      "hauteur": 64,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/edition-72.png": {
-      "sha256": "0542b9f30d19d552100a6376471f478c3329aa15c3a4b16f1eaf3ae1a427ea18",
-      "octets": 1974,
-      "largeur": 72,
-      "hauteur": 72,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/edition-104.png": {
-      "sha256": "c02a0c04d95ca2fbf17dc415212ce67309cb437bd1525e28ad451a46d3cb5b4f",
-      "octets": 2717,
-      "largeur": 104,
-      "hauteur": 104,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/services-18.png": {
-      "sha256": "4587c7f7f5d85466775f1cccc0df5ff7bcc4d154fbb6d57e8818fde56571b7f3",
-      "octets": 970,
-      "largeur": 18,
-      "hauteur": 18,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/services-48.png": {
-      "sha256": "26cdab25077835255d8585f2e96dc611950f06938c695426f6cedbb3c3e37806",
-      "octets": 4453,
-      "largeur": 48,
-      "hauteur": 48,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/services-56.png": {
-      "sha256": "ef2eaea53160694fa04b43318cc51e3839fe092fa37c100d3cec68c7a9c8a34d",
-      "octets": 5495,
-      "largeur": 56,
-      "hauteur": 56,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/services-64.png": {
-      "sha256": "8fc64f6fe9ac92d2f2ef4d1b45a7d9b88ab5e2abc36a7e6053bd15a6816b3c4d",
-      "octets": 6642,
-      "largeur": 64,
-      "hauteur": 64,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/services-72.png": {
-      "sha256": "5d78dfe00e11a13a623338721cb99be53d45c9dc521bafbd054d43d0eb062d7f",
-      "octets": 8201,
-      "largeur": 72,
-      "hauteur": 72,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/services-104.png": {
-      "sha256": "d754dbab5d752625b4c183610029630e667c0648678427aa747a5e935cfb42e4",
-      "octets": 13800,
-      "largeur": 104,
-      "hauteur": 104,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/notes-18.png": {
-      "sha256": "c889f2b1d2d65f66b2b8e80524fa7be0e84aa10060edd4ba88f8522a0a63e47f",
-      "octets": 547,
-      "largeur": 18,
-      "hauteur": 18,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/notes-48.png": {
-      "sha256": "afaeb4151399ebb5d486ba3f3e669d20f8d66305425f625b68e4ead586c07d91",
-      "octets": 1486,
-      "largeur": 48,
-      "hauteur": 48,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/notes-56.png": {
-      "sha256": "22b3c7c7acc2d4a479e09bdd7b96bd38fb68e48ab407364e26f5704dd063a3b3",
-      "octets": 1674,
-      "largeur": 56,
-      "hauteur": 56,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/notes-64.png": {
-      "sha256": "85936261567340345ef7b3f05632f94049b470384f5b17161fcbb089cf8dedfe",
-      "octets": 1881,
-      "largeur": 64,
-      "hauteur": 64,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/notes-72.png": {
-      "sha256": "ed4ae2ad7de79df1606f286d72249d3fe1367bd56c22d56048711874a263b77c",
-      "octets": 2319,
-      "largeur": 72,
-      "hauteur": 72,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/notes-104.png": {
-      "sha256": "614e53811733f3c1cef7d78765856637ae9593dc832d60c6f3ec2c547b03faa6",
-      "octets": 3344,
-      "largeur": 104,
-      "hauteur": 104,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/insights-18.png": {
-      "sha256": "16e6acd6ab417945301e1784fe123ac9f9c87749490effed5c54fba0645e851b",
-      "octets": 897,
-      "largeur": 18,
-      "hauteur": 18,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/insights-48.png": {
-      "sha256": "a5cf1c252c6889caa327cefbc1ab7d0d821e8a70c165c3c872967ab03be08ffe",
-      "octets": 3632,
-      "largeur": 48,
-      "hauteur": 48,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/insights-56.png": {
-      "sha256": "40132e4f469ff7170ec025687124ceecfa545419d4534330600b84735fa11056",
-      "octets": 4397,
-      "largeur": 56,
-      "hauteur": 56,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/insights-64.png": {
-      "sha256": "f782e17cc76395fe7788706929cbba59d770cc824dc1ed8dbdbc067f6ce9fcd8",
-      "octets": 5359,
-      "largeur": 64,
-      "hauteur": 64,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/insights-72.png": {
-      "sha256": "eee609bcb835a83e9c779fc5679cceb6330b3c34d74a8e6658966d0629e8e9a0",
-      "octets": 6407,
-      "largeur": 72,
-      "hauteur": 72,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/insights-104.png": {
-      "sha256": "a46c5c192d783bee75636db1b0e17bf2bd130ffd1817362941bf036d3d79c388",
-      "octets": 10162,
-      "largeur": 104,
-      "hauteur": 104,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/moniteur-18.png": {
-      "sha256": "22f34c03230364af0cc512972d5cb2b01625eff23cf0ef73c1bc7e4e375c199a",
-      "octets": 819,
-      "largeur": 18,
-      "hauteur": 18,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/moniteur-48.png": {
-      "sha256": "3950b07c7094d5d86f8860819ee03a9cfeed0764f565ea8222d4262347d6c915",
-      "octets": 3158,
-      "largeur": 48,
-      "hauteur": 48,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/moniteur-56.png": {
-      "sha256": "8f43327623b13201856535dec00834dc606bfaac9bf11d73e0405fcf3f61f70d",
-      "octets": 3717,
-      "largeur": 56,
-      "hauteur": 56,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/moniteur-64.png": {
-      "sha256": "482e59ca08a2cefe547bbd7fd32c085914ebb606d7c29e8c17a34320195b8549",
-      "octets": 4235,
-      "largeur": 64,
-      "hauteur": 64,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/moniteur-72.png": {
-      "sha256": "f610faf09d3c0afd9b9ad57e5c59f8a3f4b8ae61fa5aba0466ab2ccfd5fb38ca",
-      "octets": 4803,
-      "largeur": 72,
-      "hauteur": 72,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/moniteur-104.png": {
-      "sha256": "30c1472ceef6afa347914c49eb345ed7dda5e8ece64223b9f140b4e56ed6ed47",
-      "octets": 7395,
-      "largeur": 104,
-      "hauteur": 104,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/journal-18.png": {
-      "sha256": "a67054e5cb3acd664403090e83ef2dad384e751d2469e25475abe2d685b3fafd",
-      "octets": 718,
-      "largeur": 18,
-      "hauteur": 18,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/journal-48.png": {
-      "sha256": "77a3250205a9b6318a39148b68409287d5158c5a49de7d04e6d57a766a7bdb4e",
-      "octets": 1593,
-      "largeur": 48,
-      "hauteur": 48,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/journal-56.png": {
-      "sha256": "cdaafdac4bd31084193790f0097f0db39d756f526082dc00c2ccc6a94fb3ac1e",
-      "octets": 1865,
-      "largeur": 56,
-      "hauteur": 56,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/journal-64.png": {
-      "sha256": "76ecdf33344cd3ad9c1b48de3937bee412b61337f8195ecc5cee2c802fe8f7e2",
-      "octets": 2108,
-      "largeur": 64,
-      "hauteur": 64,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/journal-72.png": {
-      "sha256": "4e7328287b9fb685d74001f134fc84bcea9c5d706a97fb13d59903e0e787a5ca",
-      "octets": 2266,
-      "largeur": 72,
-      "hauteur": 72,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/journal-104.png": {
-      "sha256": "d966d69c53663c8d3b7fe79b92c4261dc3bb48d7f459fc92f467d721a34f51ef",
-      "octets": 3323,
-      "largeur": 104,
-      "hauteur": 104,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/parametres-18.png": {
-      "sha256": "4587c7f7f5d85466775f1cccc0df5ff7bcc4d154fbb6d57e8818fde56571b7f3",
-      "octets": 970,
-      "largeur": 18,
-      "hauteur": 18,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/parametres-48.png": {
-      "sha256": "26cdab25077835255d8585f2e96dc611950f06938c695426f6cedbb3c3e37806",
-      "octets": 4453,
-      "largeur": 48,
-      "hauteur": 48,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/parametres-56.png": {
-      "sha256": "ef2eaea53160694fa04b43318cc51e3839fe092fa37c100d3cec68c7a9c8a34d",
-      "octets": 5495,
-      "largeur": 56,
-      "hauteur": 56,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/parametres-64.png": {
-      "sha256": "8fc64f6fe9ac92d2f2ef4d1b45a7d9b88ab5e2abc36a7e6053bd15a6816b3c4d",
-      "octets": 6642,
-      "largeur": 64,
-      "hauteur": 64,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/parametres-72.png": {
-      "sha256": "5d78dfe00e11a13a623338721cb99be53d45c9dc521bafbd054d43d0eb062d7f",
-      "octets": 8201,
-      "largeur": 72,
-      "hauteur": 72,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/parametres-104.png": {
-      "sha256": "d754dbab5d752625b4c183610029630e667c0648678427aa747a5e935cfb42e4",
-      "octets": 13800,
-      "largeur": 104,
-      "hauteur": 104,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/lanceur-18.png": {
-      "sha256": "a7daeff349c3182bee7b1d615f841fb85db18853878c60659aa59418e9436059",
-      "octets": 790,
-      "largeur": 18,
-      "hauteur": 18,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/lanceur-48.png": {
-      "sha256": "7e1d374d4a6b333737b2247454cf714ca53c3fac34ee715bea8620d74151d3ea",
-      "octets": 2808,
-      "largeur": 48,
-      "hauteur": 48,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/lanceur-56.png": {
-      "sha256": "1eeda45e5d3db34030cbd556c68853d72ab9b50b2e8c71084c1e219d10f9641a",
-      "octets": 3456,
-      "largeur": 56,
-      "hauteur": 56,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/lanceur-64.png": {
-      "sha256": "ca4be0eb8129111e5bfda6b2cd70e263cd89fdbda41a354512e0357e5a144122",
-      "octets": 4172,
-      "largeur": 64,
-      "hauteur": 64,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/lanceur-72.png": {
-      "sha256": "679b582f1ca6dad07434a41d5ea93322351e2498f25bd54b3171ae81b5ee675d",
-      "octets": 5144,
-      "largeur": 72,
-      "hauteur": 72,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/lanceur-104.png": {
-      "sha256": "abd5d5cd54316ec2741d17f4ebc3ea14a58aeee9865c27dd34e28313a5bec6e6",
-      "octets": 8856,
-      "largeur": 104,
-      "hauteur": 104,
-      "alpha": true,
-      "licence": "mactahoe-icones"
-    },
-    "src/assets/atelier/apps/doom-18.png": {
-      "sha256": "21e74c0ec96195d5d9dc5a975fa8a5a5158469750166addfd4d7a896ebd1c78a",
-      "octets": 710,
-      "largeur": 18,
-      "hauteur": 18,
-      "alpha": true,
-      "licence": "logo-doom",
-      "glyphe": "lettrage officiel DOOM"
-    },
-    "src/assets/atelier/apps/doom-48.png": {
-      "sha256": "0094bce3d9fba62f6065f92ed7b668b8a141644c88a330b92e385cc8b9b7b10c",
-      "octets": 1983,
-      "largeur": 48,
-      "hauteur": 48,
-      "alpha": true,
-      "licence": "logo-doom",
-      "glyphe": "lettrage officiel DOOM"
-    },
-    "src/assets/atelier/apps/doom-56.png": {
-      "sha256": "d3aa13640d0c2a0902ab5344db581bec441d9d6fd2ba876923018ad3e9534fea",
-      "octets": 2334,
-      "largeur": 56,
-      "hauteur": 56,
-      "alpha": true,
-      "licence": "logo-doom",
-      "glyphe": "lettrage officiel DOOM"
-    },
-    "src/assets/atelier/apps/doom-64.png": {
-      "sha256": "19e64e3181e58b12a4142c7dfe8fbf6fa32a965c0e40ad3e3f5240fde66b6e2d",
-      "octets": 2555,
-      "largeur": 64,
-      "hauteur": 64,
-      "alpha": true,
-      "licence": "logo-doom",
-      "glyphe": "lettrage officiel DOOM"
-    },
-    "src/assets/atelier/apps/doom-72.png": {
-      "sha256": "d8c53165b9ec9579c7ff8121d2054fa35b7316614f750c5e51a2ab0b8b578100",
-      "octets": 2921,
-      "largeur": 72,
-      "hauteur": 72,
-      "alpha": true,
-      "licence": "logo-doom",
-      "glyphe": "lettrage officiel DOOM"
-    },
-    "src/assets/atelier/apps/doom-104.png": {
-      "sha256": "3332839ba6ec119529d4b592f0922a29218205844e2302e0ee4255ef79ba8502",
-      "octets": 4174,
-      "largeur": 104,
-      "hauteur": 104,
-      "alpha": true,
-      "licence": "logo-doom",
-      "glyphe": "lettrage officiel DOOM"
-    },
     "src/assets/atelier/fichiers/dossier-20.png": {
       "sha256": "7a75218690d230122f3f74689eee918aac56e9466c0be7c3e9bfaf95a10a147e",
       "octets": 365,
@@ -728,22 +92,20 @@
       "glyphe": "file-text"
     },
     "src/assets/atelier/fichiers/image-20.png": {
-      "sha256": "85a350b43319c86adfd0baef155a387ee52cd6e787f66807b3031387e1750103",
-      "octets": 430,
+      "sha256": "0067effa2aa7447189352a1379e6146fe2a18cd513568ff5ee9a5d6482450f93",
+      "octets": 760,
       "largeur": 20,
       "hauteur": 20,
       "alpha": true,
-      "licence": "icones-fichiers",
-      "glyphe": "image"
+      "licence": "icones-bouchaud"
     },
     "src/assets/atelier/fichiers/image-48.png": {
-      "sha256": "d7e82797c5699c9d5af1fb20909d90d4b8a30c10b1838f724c317407fe06f9ec",
-      "octets": 985,
+      "sha256": "3f99d5ef7fb1800a5735ada1245ab5f2d7e8e170eb23122a72d35693ea323bc4",
+      "octets": 2230,
       "largeur": 48,
       "hauteur": 48,
       "alpha": true,
-      "licence": "icones-fichiers",
-      "glyphe": "image"
+      "licence": "icones-bouchaud"
     },
     "src/assets/atelier/fichiers/code-20.png": {
       "sha256": "42b587e2c8541e8e0d8a598b5580a172465df6b2a494bb545af72d917e166e44",
@@ -1039,229 +401,693 @@
       "alpha": false,
       "licence": "fond-soie"
     },
-    "src/assets/atelier/dock/calculatrice-104.png": {
-      "sha256": "8d72e3b7bd306884bd4928865a4c22fd9df4dfa5da194436d40e667e7acbd942",
-      "octets": 2310,
-      "largeur": 104,
-      "hauteur": 104,
+    "src/assets/atelier/apps/navigateur-18.png": {
+      "sha256": "6619b04ee4f6e77b67683b9849877d6a3c1d5bbb9bcebcbd977d520d5e357ae4",
+      "octets": 787,
+      "largeur": 18,
+      "hauteur": 18,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/calculatrice-64.png": {
-      "sha256": "9a6330a50cd9306eed1e61abb589e8b7e208dface87703a8f55403dc9f5a2dff",
-      "octets": 1702,
+    "src/assets/atelier/apps/navigateur-48.png": {
+      "sha256": "82e96b10c3758df88201aa1a5d8a4c219a9c10d94606487f68aec1b7946f4dd5",
+      "octets": 2476,
+      "largeur": 48,
+      "hauteur": 48,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/navigateur-56.png": {
+      "sha256": "fce3830e46944bc25718803a67e10a08540a4904401f497af40f2e4a01917765",
+      "octets": 3015,
+      "largeur": 56,
+      "hauteur": 56,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/navigateur-64.png": {
+      "sha256": "bfd8304fb4f2fa3d1f3a75ecd391e7200215e46216246e1b06fb44ad2514b335",
+      "octets": 3339,
       "largeur": 64,
       "hauteur": 64,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/doom-104.png": {
-      "sha256": "d406fcd389dc80a420bda4550a450c94a60cad0e2c6654d7d73a7d8265826a2a",
-      "octets": 4307,
+    "src/assets/atelier/apps/navigateur-72.png": {
+      "sha256": "77be35efbe8f88a879c58806fcab370ff04364e91899a6ca2b6b6f7ea492c893",
+      "octets": 3943,
+      "largeur": 72,
+      "hauteur": 72,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/navigateur-104.png": {
+      "sha256": "df275d2471f16835001ebb36186974848ed1edb42e4859dbeca53a9ea811f0c8",
+      "octets": 6148,
       "largeur": 104,
       "hauteur": 104,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/doom-64.png": {
-      "sha256": "8b81ce6d2285302bf257ceb82865b7069a6136a90e11e861a982e573c337e37b",
-      "octets": 2389,
+    "src/assets/atelier/apps/calculatrice-18.png": {
+      "sha256": "200d7158dc817696e1221e3cd2db1352b67f67d8c27f4b6b753bdfae38a09593",
+      "octets": 878,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/calculatrice-48.png": {
+      "sha256": "f55635b204d6403853759dc09fb1ef8b53fefee238b3e86812b2b9c2ed8f8bf7",
+      "octets": 2557,
+      "largeur": 48,
+      "hauteur": 48,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/calculatrice-56.png": {
+      "sha256": "40e2df8e5393ab4d7634f80487c7ae5a30a0e0ec7338cb4c69662f7bc6dbbb97",
+      "octets": 3052,
+      "largeur": 56,
+      "hauteur": 56,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/calculatrice-64.png": {
+      "sha256": "8289f0043bc6d02aec94c3e4e3d0e1e4bac628c140136705853da588568b86ea",
+      "octets": 3208,
       "largeur": 64,
       "hauteur": 64,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/edition-104.png": {
-      "sha256": "9bf4ba79ca3d90a6ee3088831c0a517db903d3f4e0b9287f5b16151027406d7b",
-      "octets": 2104,
+    "src/assets/atelier/apps/calculatrice-72.png": {
+      "sha256": "8a553474881a94bdc1faae3667ad0a833ac0540054b09c3086b5554d0d6c1694",
+      "octets": 4163,
+      "largeur": 72,
+      "hauteur": 72,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/calculatrice-104.png": {
+      "sha256": "ff772a917a6504484a59084b22a77db1bae69a047ecc5586727f59af6b8757da",
+      "octets": 6180,
       "largeur": 104,
       "hauteur": 104,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/edition-64.png": {
-      "sha256": "759c93f603061b37f742b3c049a195252e8e0edb88e3a25d37ca5eac901c201c",
-      "octets": 1369,
+    "src/assets/atelier/apps/terminal-18.png": {
+      "sha256": "b67a46ec576999a09538248e2a3f79803a863697ebd2987dd0724ed205b08d07",
+      "octets": 615,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/terminal-48.png": {
+      "sha256": "ede6c9e03a541356c7be0ab179f6b5ee69fd05d1c9c4c702badd47a4be55e37e",
+      "octets": 1897,
+      "largeur": 48,
+      "hauteur": 48,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/terminal-56.png": {
+      "sha256": "2d2a035d5e6d53c3e0858b982b2bb79326787458c996688609ef5d85fd5a7ad2",
+      "octets": 2311,
+      "largeur": 56,
+      "hauteur": 56,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/terminal-64.png": {
+      "sha256": "19730bc75c78d3cb0c4481ac18af0df081e0c5f7f67ec6073ed8b9d731012479",
+      "octets": 2634,
       "largeur": 64,
       "hauteur": 64,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/fichiers-104.png": {
-      "sha256": "f41491dbf8ebbdb40e9fd7cc06253e33e9078e147d770c4985371d93a91cb519",
-      "octets": 2135,
+    "src/assets/atelier/apps/terminal-72.png": {
+      "sha256": "a76119a505077480fd38eb41a18419264e78d135344eb864fd0fc2cb26188eb3",
+      "octets": 3108,
+      "largeur": 72,
+      "hauteur": 72,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/terminal-104.png": {
+      "sha256": "9ecdbad81635a363eca1b76a4e110efbd1ecccb3ba9a750ae84967e5bd5c735e",
+      "octets": 4685,
       "largeur": 104,
       "hauteur": 104,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/fichiers-64.png": {
-      "sha256": "2395908c940f4bf40762daccbfe6f1ea83f5b8f7d4fb266aeddc5049bc612ac1",
-      "octets": 1523,
+    "src/assets/atelier/apps/fichiers-18.png": {
+      "sha256": "cec044b7dae0bdf2381249bcf62b69f07fb079f9ec22164fca57e1d1d25c503b",
+      "octets": 588,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/fichiers-48.png": {
+      "sha256": "ced103288a8bb32c33626438a74f123c3c4afbe2fd26606bbf3d872bb9d0ac35",
+      "octets": 1904,
+      "largeur": 48,
+      "hauteur": 48,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/fichiers-56.png": {
+      "sha256": "670191448bb8928f790192062f6484c00b56d94a79e2ddc63bb6d3ed7217415b",
+      "octets": 2299,
+      "largeur": 56,
+      "hauteur": 56,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/fichiers-64.png": {
+      "sha256": "ad0370f4baff1b081059957489b5a469e3fe98f35b89171f3f342792c9bfa627",
+      "octets": 2616,
       "largeur": 64,
       "hauteur": 64,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/insights-104.png": {
-      "sha256": "53aa264e68c3eeba23fbd81630a61afc4906e2c7dba6825fac7a54cc3b8cd728",
-      "octets": 2043,
+    "src/assets/atelier/apps/fichiers-72.png": {
+      "sha256": "60747278d78236f531c6638e527e362fa7116f3cefd812b96ae5647aab7349d1",
+      "octets": 3061,
+      "largeur": 72,
+      "hauteur": 72,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/fichiers-104.png": {
+      "sha256": "9ca69ceb12ba7a4d9360ac57f18eba749e79cf920fccad6e06e81ee3ca456521",
+      "octets": 4700,
       "largeur": 104,
       "hauteur": 104,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/insights-64.png": {
-      "sha256": "07adaad38f49797ad232e488a682bcc3f6ca25fdc90f026c2e5903babb3e7325",
-      "octets": 1352,
+    "src/assets/atelier/apps/edition-18.png": {
+      "sha256": "0964ee263b49e460234633113eff36730670e9d65e4113cd575e04150a3a27f0",
+      "octets": 685,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/edition-48.png": {
+      "sha256": "15e748d2ee94b60f5f8b1ec38e406242a804a9877ad22920fb672286f3918453",
+      "octets": 2341,
+      "largeur": 48,
+      "hauteur": 48,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/edition-56.png": {
+      "sha256": "0868fa0ad0dd8612ebbde730f5cfb9e4e714dada2a56c648176654beb1be254a",
+      "octets": 2722,
+      "largeur": 56,
+      "hauteur": 56,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/edition-64.png": {
+      "sha256": "2d3b65aba8c3cafd8ea387530ff404bbedd473433164ba74f14937f733c754fe",
+      "octets": 3142,
       "largeur": 64,
       "hauteur": 64,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/journal-104.png": {
-      "sha256": "184e0346d72b5136a2f583e07d6283f81416c5fc3e4f1110a8f95476ad93b67f",
-      "octets": 2374,
+    "src/assets/atelier/apps/edition-72.png": {
+      "sha256": "fc2b38b37cfa56ac6d486c75d951222906beb8645347db41c7f1c6f93ea97e00",
+      "octets": 3730,
+      "largeur": 72,
+      "hauteur": 72,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/edition-104.png": {
+      "sha256": "3f93a29eda0be9f94b7fe96030239e234e7194b57c6ae9ca02fab85eba62c2e1",
+      "octets": 5558,
       "largeur": 104,
       "hauteur": 104,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/journal-64.png": {
-      "sha256": "f603b9bdfbeafae08552cc14b7948deb5adab9563eebf215c5a1ad5e5c2523d1",
-      "octets": 1609,
+    "src/assets/atelier/apps/notes-18.png": {
+      "sha256": "6c0dc7246158b2c4dddfe8972583b986e94d6c80efa1c698f248b1eba1e08a0d",
+      "octets": 516,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/notes-48.png": {
+      "sha256": "04a23011e89e77a9fdee729591f6760060d63f8e2d1f54ca538a9d8a7cfaca6a",
+      "octets": 1957,
+      "largeur": 48,
+      "hauteur": 48,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/notes-56.png": {
+      "sha256": "0eade8d25bfe1dad66dd427f42dfb02b1430bc068347e641e98ead0357445607",
+      "octets": 2366,
+      "largeur": 56,
+      "hauteur": 56,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/notes-64.png": {
+      "sha256": "1a83f8f14a2a428511a21e2b217e0cdeb1af59199978bacced2afbfe1f2aa2fb",
+      "octets": 2607,
       "largeur": 64,
       "hauteur": 64,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/lanceur-104.png": {
-      "sha256": "ae9423a18a04d731c2b221bd2bc56e8e0ba3738792530168d47c0e463741836f",
-      "octets": 3504,
+    "src/assets/atelier/apps/notes-72.png": {
+      "sha256": "9fe58a1c5749bac47af7f9ae613316c23bdaea036a804feb8bf9e43767418386",
+      "octets": 3152,
+      "largeur": 72,
+      "hauteur": 72,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/notes-104.png": {
+      "sha256": "88d6cdaf3a3c5352957bdf244982a604c94afe69fa7d02b8275f2e8961848756",
+      "octets": 4784,
       "largeur": 104,
       "hauteur": 104,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/lanceur-64.png": {
-      "sha256": "0db7fe88f4d8dce63b4e1b6ff8e9fb5eece0f6bbf967d8360ce9889d86c81e1e",
-      "octets": 2267,
+    "src/assets/atelier/apps/insights-18.png": {
+      "sha256": "e8583bc07b8210902e01c6810f70fa1a5352b15aa970f909f16e192a35d2aa08",
+      "octets": 597,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/insights-48.png": {
+      "sha256": "9b448c11f4102bc80795b3d63a0e6135a8d98cd3772766c90dfa496a5e2ba8a3",
+      "octets": 1904,
+      "largeur": 48,
+      "hauteur": 48,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/insights-56.png": {
+      "sha256": "1c1b3c4ac4b906b048e1add2e149330fbf059f76a66a2219a5f312d1d816a422",
+      "octets": 2327,
+      "largeur": 56,
+      "hauteur": 56,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/insights-64.png": {
+      "sha256": "f5097e50aed5b06acb2b4de17ed2030f31abba2cdc795e21e8f22c5cc0006196",
+      "octets": 2554,
       "largeur": 64,
       "hauteur": 64,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/logiciels-104.png": {
-      "sha256": "f3f11738fe001032a90e1af8ccae7537dc3b24032fce6edb92d074df84b2fd63",
-      "octets": 4600,
+    "src/assets/atelier/apps/insights-72.png": {
+      "sha256": "b51c5c6d88bffbb74564dd594151b4b57db6c2b494c6a149d63d9e741357683c",
+      "octets": 3064,
+      "largeur": 72,
+      "hauteur": 72,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/insights-104.png": {
+      "sha256": "08d51e62fa43475857ace56ff7af95870675d63c0c60af678509daaf4d68d9ed",
+      "octets": 4424,
       "largeur": 104,
       "hauteur": 104,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/logiciels-64.png": {
-      "sha256": "2dea289dd9a0cff055cd3ebee3822215635463c00122a1ecf84606b2887b9886",
-      "octets": 2553,
+    "src/assets/atelier/apps/moniteur-18.png": {
+      "sha256": "dadc786d969f86dd4e61740910f1eacd47afd5bc3472df5820c067cd004083e5",
+      "octets": 617,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/moniteur-48.png": {
+      "sha256": "be38ac4f1a902114e0c9becb8a93e80892aa599d1bf4b223a58a77ed52493826",
+      "octets": 2262,
+      "largeur": 48,
+      "hauteur": 48,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/moniteur-56.png": {
+      "sha256": "0d0297b2e7dec2db4a5e5744fd2aad60a24269ee5a1a35b20b97fbca2e67036f",
+      "octets": 2751,
+      "largeur": 56,
+      "hauteur": 56,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/moniteur-64.png": {
+      "sha256": "945ceae83ce7211bc16887da355b06c3cb0dca2b08b3ee7338e03eef2844fae0",
+      "octets": 2795,
       "largeur": 64,
       "hauteur": 64,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/moniteur-104.png": {
-      "sha256": "ba7969454b0eec03af66f22e7578a2637887a85603a1bfa7d942da1475eac726",
-      "octets": 4029,
+    "src/assets/atelier/apps/moniteur-72.png": {
+      "sha256": "a0693b25afacdee8245343cd8e1e8d24179f787cc2e4f1383cc3c4855cec987d",
+      "octets": 3530,
+      "largeur": 72,
+      "hauteur": 72,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/moniteur-104.png": {
+      "sha256": "0251c2c49185a9abc741a9da1510189d0ca8dae5cb22d71fc7a340c47b5a72e7",
+      "octets": 5516,
       "largeur": 104,
       "hauteur": 104,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/moniteur-64.png": {
-      "sha256": "6cb87ba17527affa708a2c0fb8cb4b6be711f93fb53dd75d603d3b863047d6c8",
-      "octets": 2761,
+    "src/assets/atelier/apps/journal-18.png": {
+      "sha256": "aed329ffffd83a783f55447ef23aab6599b20991fd6a35b42a5e9af12b2fb363",
+      "octets": 624,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/journal-48.png": {
+      "sha256": "d201fde7d8ab22a146bf6654fba01d5edbb03b4950b3bd0684efd360a5e26eee",
+      "octets": 1878,
+      "largeur": 48,
+      "hauteur": 48,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/journal-56.png": {
+      "sha256": "06999bb07d07a033eb294049debfcd33c7afabf5d104d7cc0924b508dce27574",
+      "octets": 2253,
+      "largeur": 56,
+      "hauteur": 56,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/journal-64.png": {
+      "sha256": "fd8bca183cff1d17e1d714b3115b5af1d189a99eaa6a457d685f85a17435be01",
+      "octets": 2600,
       "largeur": 64,
       "hauteur": 64,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/navigateur-104.png": {
-      "sha256": "9e5c10072633c77fdb2f063994cc0b15c3906109357d794d2cc23e768a8620cf",
-      "octets": 4346,
+    "src/assets/atelier/apps/journal-72.png": {
+      "sha256": "370a0dac14a6f5a732f10dd171144636c3711f55a5984701da874b33dba6a644",
+      "octets": 3025,
+      "largeur": 72,
+      "hauteur": 72,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/journal-104.png": {
+      "sha256": "2933ddf9b9512b01debf2e7aca6d6ca94511ee4d90331073d76d605287bdce9e",
+      "octets": 4640,
       "largeur": 104,
       "hauteur": 104,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/navigateur-64.png": {
-      "sha256": "c63513267ccd6a68dfb96f02461ec4420c7323887b3360eb4157ce987df79dd7",
-      "octets": 2685,
+    "src/assets/atelier/apps/taches-18.png": {
+      "sha256": "1f2ad98e3bddd45729564b8ee6bba0611b429fc1747eefd0c2f7ec9dfcb3cf2d",
+      "octets": 697,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/taches-48.png": {
+      "sha256": "27ffdef3247812bd509de240eaf98fc7d315bb34820eff47ef21528f424e453d",
+      "octets": 1980,
+      "largeur": 48,
+      "hauteur": 48,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/taches-56.png": {
+      "sha256": "688c0388fe354d0e827712c6d8f834695f7bd36bc697310fc963cce6c3a146a3",
+      "octets": 2376,
+      "largeur": 56,
+      "hauteur": 56,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/taches-64.png": {
+      "sha256": "3615ead4a9bc1ea47a699d2d8ad94b24b1982043658bca4e3dbaa41785965211",
+      "octets": 2586,
       "largeur": 64,
       "hauteur": 64,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/notes-104.png": {
-      "sha256": "c40883f2a111878d4ddbd5cea0670ea7e11bd8afdf06223ab439be2fcfce4728",
-      "octets": 2339,
+    "src/assets/atelier/apps/taches-72.png": {
+      "sha256": "50ba62b1534708fc1efc61b86c73724d33840d426c8e7799455cc3a12d4df370",
+      "octets": 3073,
+      "largeur": 72,
+      "hauteur": 72,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/taches-104.png": {
+      "sha256": "fbfbae580fa401da0112805084242cf3a64787374baa45dc022ffbf88c3072f4",
+      "octets": 4596,
       "largeur": 104,
       "hauteur": 104,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/notes-64.png": {
-      "sha256": "7bca60bf6073f6848aaf7cfa6a2f4400674216005cb133024aff1856265dd0a2",
-      "octets": 1836,
+    "src/assets/atelier/apps/doom-18.png": {
+      "sha256": "970427a93586d329014b3bb458b4dc9e40e24dc078fed34d66aa2c1da21a203d",
+      "octets": 638,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "logo-doom"
+    },
+    "src/assets/atelier/apps/doom-48.png": {
+      "sha256": "ab2e19e3f8d6000f2e41c89b66a04693153d7d14998950a21903372066b88ce6",
+      "octets": 1766,
+      "largeur": 48,
+      "hauteur": 48,
+      "alpha": true,
+      "licence": "logo-doom"
+    },
+    "src/assets/atelier/apps/doom-56.png": {
+      "sha256": "264dfb327dd8f15e831a6c2ab7ddce2cda47c3729a38e0cd08a3423e6805d34f",
+      "octets": 2072,
+      "largeur": 56,
+      "hauteur": 56,
+      "alpha": true,
+      "licence": "logo-doom"
+    },
+    "src/assets/atelier/apps/doom-64.png": {
+      "sha256": "d831d98d5edc6ad56864a556200e94251454e4eb91952377c7cd3edbb7eaaa63",
+      "octets": 2367,
       "largeur": 64,
       "hauteur": 64,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "logo-doom"
     },
-    "src/assets/atelier/dock/rustrover-104.png": {
-      "sha256": "f15517664dd710c4a900be0728ac1acde18caa0243ccc9e4daf4f34a51345dc4",
-      "octets": 3332,
+    "src/assets/atelier/apps/doom-72.png": {
+      "sha256": "70ba3628f8f971f26d778e77aef7f698a1303abff40fed219845e41a3ffd37b1",
+      "octets": 2770,
+      "largeur": 72,
+      "hauteur": 72,
+      "alpha": true,
+      "licence": "logo-doom"
+    },
+    "src/assets/atelier/apps/doom-104.png": {
+      "sha256": "02b5d96c38628a7edfd068338872c43796532de622825db3fff7e140edcf72ff",
+      "octets": 3951,
       "largeur": 104,
       "hauteur": 104,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "logo-doom"
     },
-    "src/assets/atelier/dock/rustrover-64.png": {
-      "sha256": "1065ba01a06d352f54281f5472a4d7d96071db2bc57a592bce86c37c919356bf",
-      "octets": 2396,
+    "src/assets/atelier/apps/lanceur-18.png": {
+      "sha256": "797f84f49113d2532fae8effe1f8a8ff72348eb3808ab766c897be7daa633fa2",
+      "octets": 658,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/lanceur-48.png": {
+      "sha256": "c4eb92010491cbe13b8304a3b85ff5ede75fcdf5452456c940119ed389e4dd3f",
+      "octets": 2753,
+      "largeur": 48,
+      "hauteur": 48,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/lanceur-56.png": {
+      "sha256": "15b3b39557698823a035cc470ef794c56e8b3131fb1616e08715f97476b6381a",
+      "octets": 3584,
+      "largeur": 56,
+      "hauteur": 56,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/lanceur-64.png": {
+      "sha256": "5a74bf9b81b661afb3039013de90967bb5724f46e301cc80a35becc712af86bc",
+      "octets": 3573,
       "largeur": 64,
       "hauteur": 64,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/services-104.png": {
-      "sha256": "6c06be2c53c0f41d9e13d639cb196bdec7ba263fe0f1857336ac2e82589c70da",
-      "octets": 4391,
+    "src/assets/atelier/apps/lanceur-72.png": {
+      "sha256": "1544aefea205ca6e32c4896b16e29eef404d3272f8e1b27cd00d5ae57f6cad14",
+      "octets": 4835,
+      "largeur": 72,
+      "hauteur": 72,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/lanceur-104.png": {
+      "sha256": "a630d84000184b9900f4de22fe118fc330a2978ef9241699bd27232a5253aadd",
+      "octets": 7329,
       "largeur": 104,
       "hauteur": 104,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/services-64.png": {
-      "sha256": "f92edffddb1a0261627c59569b1150bf553763c388919269ee508ddee3304830",
-      "octets": 2931,
+    "src/assets/atelier/apps/logiciels-18.png": {
+      "sha256": "99d2350d5f9651be431b5e0c6a1833f2feca9e9a0f2ea05f307e60730a844599",
+      "octets": 596,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/logiciels-48.png": {
+      "sha256": "5a350b9eadf796bd8a20660edda59f6e734a7f88b0cc57565ffa7e25cd8c4c5f",
+      "octets": 1680,
+      "largeur": 48,
+      "hauteur": 48,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/logiciels-56.png": {
+      "sha256": "13d316c9e3eeee29c0d92622269d9bf810e90292fdfdf04469a38d35fb2df641",
+      "octets": 2127,
+      "largeur": 56,
+      "hauteur": 56,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/logiciels-64.png": {
+      "sha256": "c87b661708a321c3c0e54999ae788840198f927e75fdfb8e39a3bad2e010a8d0",
+      "octets": 2357,
       "largeur": 64,
       "hauteur": 64,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/terminal-104.png": {
-      "sha256": "1b5114610477eda0c8bdb8fb5ac1ec568da2c337d1f720d4aa06b153a4da9941",
-      "octets": 3176,
+    "src/assets/atelier/apps/logiciels-72.png": {
+      "sha256": "1eb1ea0b0ba0b547a3b8d029c60a24b7d68c0da1763756309f3f9bbd465852ca",
+      "octets": 2834,
+      "largeur": 72,
+      "hauteur": 72,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/logiciels-104.png": {
+      "sha256": "beb78fd944215b3d00f3cdf4efa3884bd7e53aaaefbc5dcc240a02fe821842c5",
+      "octets": 4296,
       "largeur": 104,
       "hauteur": 104,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/dock/terminal-64.png": {
-      "sha256": "f8d2a2c068413add1214017c38f68877c126c447f204c46df9d7ee759b3e4ea3",
-      "octets": 2054,
+    "src/assets/atelier/apps/services-18.png": {
+      "sha256": "710b1ec398e5ba3d71971f10903d5a65f02404e55f6c2bcb854750e7d3c4a3c4",
+      "octets": 893,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/services-48.png": {
+      "sha256": "d558c8227c73ccf94396ee9d10c95785a315d0453177d890fbb2dea36869433f",
+      "octets": 2629,
+      "largeur": 48,
+      "hauteur": 48,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/services-56.png": {
+      "sha256": "12b393a818e8018e2fbb5b44d1229d3abbfa7fad028895cb1e894b8085dc96e1",
+      "octets": 3208,
+      "largeur": 56,
+      "hauteur": 56,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/services-64.png": {
+      "sha256": "df4dfaa045060235954bf821ca687877719d0d3f816949136bc5876e9e333859",
+      "octets": 3711,
       "largeur": 64,
       "hauteur": 64,
       "alpha": true,
-      "licence": "pictogrammes-dock"
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/services-72.png": {
+      "sha256": "f8363030a294bd74ff0906f95ba87bc4510e6eca2844c736ad601b305b7eaa69",
+      "octets": 4245,
+      "largeur": 72,
+      "hauteur": 72,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/services-104.png": {
+      "sha256": "9f01f818c796616d349091c650094d926ea33c635c6af7a8d6e30564c78f2a94",
+      "octets": 6618,
+      "largeur": 104,
+      "hauteur": 104,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/fichiers/corbeille-20.png": {
+      "sha256": "d6ff02ce9c7388661cf1d4884285fb491d3fe6a85a17c1d2f6bc2a6c1bb4638a",
+      "octets": 678,
+      "largeur": 20,
+      "hauteur": 20,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/fichiers/corbeille-48.png": {
+      "sha256": "bbdbe657308b9bab85bf9a4db501aa88ce02af403d380aed3efb4e44490fc0d9",
+      "octets": 2130,
+      "largeur": 48,
+      "hauteur": 48,
+      "alpha": true,
+      "licence": "icones-bouchaud"
     }
   }
 }

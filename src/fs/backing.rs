@@ -254,7 +254,7 @@ pub fn logical_len(node: usize) -> usize {
     if let Some(size) = disk_len(node) {
         return size;
     }
-    crate::fs::ramfs::fs().nodes[node].content.len()
+    crate::fs::ramfs::fs().nodes[node].taille_logique()
 }
 
 /// Lit une plage sans materialiser le fichier complet.
@@ -276,6 +276,13 @@ fn read_at_uncached(node: usize, offset: usize, out: &mut [u8]) -> usize {
 
     let Some(extent) = extent else {
         let fs = crate::fs::ramfs::fs();
+        let creux = fs.nodes[node].creux;
+        if creux != 0 {
+            drop(fs);
+            let len = out.len().min(creux.saturating_sub(offset));
+            crate::kernel::partage::lit_creux(node, offset, &mut out[..len]);
+            return len;
+        }
         let content = &fs.nodes[node].content;
         if offset >= content.len() {
             return 0;
