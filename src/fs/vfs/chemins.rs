@@ -14,6 +14,16 @@ pub fn sous_point<'a>(point: &str, chemin: &'a str) -> Option<&'a str> {
     }
 }
 
+/// `relatif` sans ses `/` finaux, et s'il en portait. `/proc/42/` designe
+/// le repertoire `42` (POSIX : une barre finale ne se resout que vers un
+/// repertoire). busybox `ps`, `top` et `pgrep` font `stat("/proc/<pid>/")`
+/// avant de lire un processus : sans ce retrait, procfs recevait `42/`, ne
+/// le reconnaissait pas, et `ps` n'affichait aucun processus. Pur.
+pub fn sans_barre_finale(relatif: &str) -> (&str, bool) {
+    let nu = relatif.trim_end_matches('/');
+    (nu, nu.len() != relatif.len())
+}
+
 /// Inode stable d'un chemin relatif (FNV-1a) : le meme fichier a la meme
 /// identite d'une ouverture a l'autre, sans table a tenir.
 pub fn inode_de(relatif: &str) -> u64 {
@@ -37,4 +47,24 @@ pub fn ajoute_absents<T>(base: &mut alloc::vec::Vec<T>, montees: impl IntoIterat
             base.push(entree);
         }
     }
+}
+
+/// BOUCHAUD_DESCRIPTEUR_PAR_CHEMIN_V1 -- le numero de descripteur que designe
+/// un chemin canonique : `/dev/stdin|stdout|stderr`, `/dev/fd/N`,
+/// `/proc/self/fd/N`. L'ouvrir duplique ce descripteur du processus courant
+/// (ce que bash attend de `<(...)` et `cat /dev/stdin` d'un tube). Pur.
+pub fn descripteur_designe(chemin: &str) -> Option<i32> {
+    match chemin {
+        "/dev/stdin" => return Some(0),
+        "/dev/stdout" => return Some(1),
+        "/dev/stderr" => return Some(2),
+        _ => {}
+    }
+    let numero = chemin
+        .strip_prefix("/dev/fd/")
+        .or_else(|| chemin.strip_prefix("/proc/self/fd/"))?;
+    if numero.is_empty() || numero.len() > 9 || !numero.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    numero.parse::<i32>().ok()
 }

@@ -16,7 +16,6 @@ TRACE = [
     "rustc 1.100.1 (20ddd0171 2026-11-25)", sortie(RUSTC), sortie(RUSTC),
     "RUST_OK somme=55", sortie("/hello-rs"),
     "NODE_OK 42", sortie(NODE),
-    "2.1.100 (Claude Code)", sortie(NODE),
     "+ echo RT_FIN", "RT_FIN",
 ]
 

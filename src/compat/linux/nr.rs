@@ -105,7 +105,12 @@ pub const PRCTL: u64 = 157;
 pub const SETPRIORITY: u64 = 141;
 pub const GETPRIORITY: u64 = 140;
 pub const ARCH_PRCTL: u64 = 158;
+pub const PERSONALITY: u64 = 135;
+pub const CLOSE_RANGE: u64 = 436;
 pub const GETTID: u64 = 186;
+/// Attributs etendus : 188 `setxattr` a 199 `fremovexattr`, douze appels contigus.
+pub const SETXATTR: u64 = 188;
+pub const FREMOVEXATTR: u64 = 199;
 pub const FUTEX: u64 = 202;
 pub const SCHED_SETAFFINITY: u64 = 203;
 pub const SCHED_GETAFFINITY: u64 = 204;
@@ -261,6 +266,8 @@ pub fn name(number: u64) -> &'static str {
         SETPRIORITY => "setpriority",
         GETPRIORITY => "getpriority",
         ARCH_PRCTL => "arch_prctl",
+        PERSONALITY => "personality",
+        CLOSE_RANGE => "close_range",
         GETTID => "gettid",
         FUTEX => "futex",
         SCHED_GETAFFINITY => "sched_getaffinity",

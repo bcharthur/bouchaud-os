@@ -333,6 +333,7 @@ pub fn sys_connect(fd: i32, addr: u64, len: usize) -> i64 {
                     let mut borrowed = state.lock();
                     borrowed.conn = Some(conn);
                     borrowed.peer = Some((ip, port));
+                    crate::kernel::fd::note_activite(cle_sortie(&state));
                     if observe {
                         nav_tcp_ouvert(port);
                     }
@@ -714,14 +715,16 @@ fn section_reseau<R>(operation: impl FnOnce() -> R) -> R {
 }
 
 /// `recvfrom` / `recv` / `read` sur un socket.
-pub fn sys_recvfrom(
-    fd: i32,
-    buffer: u64,
-    len: usize,
-    flags: u32,
-    addr: u64,
-    addr_len: u64,
-) -> i64 {
+pub fn sys_recvfrom(fd: i32, buffer: u64, len: usize, flags: u32, addr: u64, addr_len: u64) -> i64 {
+    let lus = recoit_octets(fd, buffer, len, flags, addr, addr_len);
+    // Ce qui arrivera apres cette lecture est un front (EPOLLET).
+    if let Ok(state) = socket_of(fd) {
+        crate::kernel::fd::note_activite(crate::kernel::fd::cle_de(&state));
+    }
+    lus
+}
+
+fn recoit_octets(fd: i32, buffer: u64, len: usize, flags: u32, addr: u64, addr_len: u64) -> i64 {
     if len == 0 {
         return 0;
     }
@@ -1215,6 +1218,7 @@ fn ecrit_tcp(fd: i32, state: &Arc<SpinLock<SocketState>>, data: &[u8], flags: u3
             return if total > 0 { total as i64 } else { erreur };
         }
         if non_bloquant {
+            crate::kernel::fd::note_activite(cle_sortie(state));
             return if total > 0 { total as i64 } else { -errno::EAGAIN };
         }
         let maintenant = crate::kernel::timer::monotonic_ms();
@@ -1526,6 +1530,7 @@ fn connecte_local(fd: i32, state: &Arc<SpinLock<SocketState>>, nom: AdresseLocal
             if !matches!(&d.kind, FdKind::Socket(s) if Arc::ptr_eq(s, state)) {
                 return None;
             }
+            client.prolonge(d);
             client.cloexec = d.cloexec;
             client.flags = d.flags | if non_bloquant { O_NONBLOCK } else { 0 };
             Some(core::mem::replace(d, client))
@@ -1608,6 +1613,7 @@ pub fn sys_accept(fd: i32, addr: u64, len_addr: u64, flags: u32) -> i64 {
             }
             e.attente.pop_front()
         };
+        crate::kernel::fd::note_activite(crate::kernel::fd::cle_de(&state));
         if let Some(mut desc) = pris {
             desc.cloexec = flags & SOCK_CLOEXEC != 0;
             if flags & SOCK_NONBLOCK != 0 {
@@ -1677,6 +1683,38 @@ pub fn socket_readable(state: &Arc<SpinLock<SocketState>>) -> bool {
             pret
         }
     }
+}
+
+/// Cle du sens ECRITURE d'une prise : une adresse interieure a son etat.
+fn cle_sortie(state: &Arc<SpinLock<SocketState>>) -> usize {
+    crate::kernel::fd::cle_de(state) + 16
+}
+
+/// BOUCHAUD_EPOLL_FRONT_V1 : en entree, l'octet attendu et la fin du flux
+/// (TCP), la file (UDP, ecoute) et chaque lecture faite ; en sortie, chaque
+/// ecriture refusee ou partielle -- la place qui revient est alors un front,
+/// meme si aucun `epoll_wait` n'a vu la file pleine.
+pub fn socket_empreinte(state: &Arc<SpinLock<SocketState>>) -> crate::kernel::fd::epoll_core::Empreinte {
+    use crate::kernel::fd::{cle_de, epoll_core::Empreinte, generation};
+    let recu = {
+        let etat = state.lock();
+        if let Some(ecoute) = etat.ecoute_locale.as_ref() {
+            ecoute.lock().attente.len() as u64
+        } else if let Some(conn) = etat.conn.as_ref() {
+            conn.prochain_recu() as u64 | (conn.peer_fin as u64) << 32 | (conn.closed as u64) << 33
+        } else {
+            etat.datagrams.len() as u64
+        }
+    };
+    Empreinte {
+        entree: (generation(cle_de(state)) << 34).wrapping_add(recu),
+        sortie: generation(cle_sortie(state)),
+    }
+}
+
+/// Le pair a ferme son sens d'ecriture, ou la connexion est coupee.
+pub fn socket_flux_termine(state: &Arc<SpinLock<SocketState>>) -> bool {
+    state.lock().conn.as_ref().is_some_and(|conn| conn.peer_fin || conn.closed)
 }
 
 /// Octets immediatement lisibles sur une prise, pour `ioctl(FIONREAD)`.

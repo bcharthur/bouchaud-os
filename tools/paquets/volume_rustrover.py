@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""USTAR de développement en mémoire. Seul l'index entre dans le noyau LAB signé."""
+"""USTAR de développement. Seul l'index entre dans le noyau LAB signé.
+
+    volume_rustrover.py STAGE MIROIR INDEX IP [--port N]            IDE
+    volume_rustrover.py STAGE MIROIR INDEX IP --rust                Rust, Node, terminal
+    volume_rustrover.py STAGE MIROIR INDEX IP --outils --cle PEM    Claude Code
+
+Le volume « outils » porte un index SIGNÉ : publié sur le miroir, il se met à
+jour sans refaire l'image (src/fs/outils_index.rs, tools/lab/bplab.py outils).
+"""
 import argparse
 import concurrent.futures
 import gzip
@@ -8,8 +16,10 @@ import ipaddress
 import json
 from pathlib import Path
 import struct
+import subprocess
 import tarfile
 import tempfile
+import time
 
 BLOC = 8 << 20
 MAX = 2 << 30
@@ -85,22 +95,29 @@ def construit(stage, miroir, index, ip, port):
         if not (stage / chemin).is_file():
             raise ValueError("fichier absent " + chemin)
     garder_cache = cache_plugins_valide(stage)
-    def selection(nom):
-        if nom.startswith("usr/lib/rust/"):
-            return False
-        if nom == CACHE_PLUGINS and not garder_cache:
-            return False
-        return nom.startswith(PREFIXES) or nom in FICHIERS
+    archive(stage, miroir, index, ip, port, MAX,
+            lambda nom: selection_ide(nom) and (garder_cache or nom != CACHE_PLUGINS))
 
-    archive(stage, miroir, index, ip, port, MAX, selection)
+
+def selection_ide(nom):
+    return not nom.startswith("usr/lib/rust/") and (nom.startswith(PREFIXES) or nom in FICHIERS)
 
 
 OUTILS = {"usr/bin/ld", "usr/lib/libbfd-2.42.so", "usr/lib/libctf.so.0",
           "usr/lib/libsframe.so.1", "usr/lib/libjansson.so.4", "usr/lib/libgcc_s.so"}
 CARGO = "usr/lib/rust/cargo-home/"
-CONNEXION = {"usr/bin/xdg-open", "usr/bin/claude", "usr/lib/node/bin/node",
-             "usr/lib/claude-code/cli.js", "usr/lib/claude-code/package.json",
-             "usr/lib/claude-code/LICENSE.md", "usr/lib/node/sans-wasm.js"} | ATELIER
+CONNEXION = {"usr/bin/xdg-open", "usr/lib/node/bin/node"} | ATELIER
+CLAUDE = {"usr/bin/claude", "usr/lib/claude-code/claude", "usr/lib/claude-code/manifest.json"}
+# La meme liste que `chemin_admis` (src/fs/tar.rs) : un autre chemin ferait
+# refuser le volume entier par le noyau.
+OUTILS_PREFIXES = ("usr/bin/", "usr/lib/", "usr/libexec/gcc/", "usr/include/", "usr/x86_64-alpine-linux-musl/")
+OUTILS_FICHIERS = {"etc/ssl/cert.pem", "usr/share/misc/magic.mgc"}
+
+
+def outil_admis(nom):
+    if nom.startswith("usr/lib/claude-code/"):
+        return nom in CLAUDE
+    return nom.startswith(OUTILS_PREFIXES) or nom in OUTILS_FICHIERS
 
 
 def construit_rust(stage, miroir, index, ip, port):
@@ -110,18 +127,54 @@ def construit_rust(stage, miroir, index, ip, port):
         if not (stage / nom).is_file():
             raise ValueError("fichier absent " + nom)
 
-    def selection(nom):
-        if nom.startswith(CARGO):
-            return nom == CARGO + "config.toml" or nom.startswith(CARGO + "registry/")
-        return (nom in OUTILS or nom in CONNEXION or nom.startswith(("usr/lib/rust/", "etc/terminfo/"))
-                or nom.startswith("opt/rustrover/plugins/vcs-github/lib/") and nom.endswith(".jar"))
+    archive(stage, miroir, index, ip, port, 1 << 30, selection_rust, APPLETS)
 
-    archive(stage, miroir, index, ip, port, 1 << 30, selection, APPLETS)
+
+def selection_rust(nom):
+    if nom.startswith(CARGO):
+        return nom == CARGO + "config.toml" or nom.startswith(CARGO + "registry/")
+    return (nom in OUTILS or nom in CONNEXION or nom.startswith(("usr/lib/rust/", "etc/terminfo/"))
+            or nom.startswith("opt/rustrover/plugins/vcs-github/lib/") and nom.endswith(".jar"))
+
+
+def construit_outils(stage, miroir, index, cle, sequence=None):
+    """Claude Code et les outils du terminal. L'index ne nomme aucun serveur : le noyau garde le sien."""
+    for nom in CLAUDE:
+        if not (stage / nom).is_file():
+            raise ValueError("fichier absent " + nom)
+    taille, blocs = decoupe(stage, miroir, index.parent, 1 << 30, outil_admis)
+    sequence = int(time.time()) if sequence is None else sequence
+    message = struct.pack(">8sQI", b"BOOUTIL1", sequence, taille) + b"".join(blocs)
+    ecrit_index(index, message + signe(message, cle), taille, blocs, f" sequence={sequence}")
+
+
+def signe(message, cle):
+    """Ed25519 pur, par la clé privée PEM du laboratoire (jamais affichée)."""
+    with tempfile.NamedTemporaryFile() as f:
+        f.write(message)
+        f.flush()
+        r = subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", str(cle), "-in", f.name],
+                           capture_output=True)
+    if r.returncode or len(r.stdout) != 64:
+        raise ValueError("signature impossible")
+    return r.stdout
 
 
 def archive(stage, miroir, index, ip, port, plafond, selection, applets=()):
+    taille, blocs = decoupe(stage, miroir, index.parent, plafond, selection, applets)
+    ecrit_index(index, struct.pack(">4sHI", ip.packed, port, taille) + b"".join(blocs), taille, blocs)
+
+
+def ecrit_index(index, contenu, taille, blocs, suite=""):
+    with index.open("xb") as f:
+        f.write(contenu)
+    print(f"VOLUME_RR octets={taille} blocs={len(blocs)} index_sha256={hashlib.sha256(contenu).hexdigest()}{suite}")
+
+
+def decoupe(stage, miroir, travail, plafond, selection, applets=()):
+    """Archive les fichiers choisis et range ses blocs sur le miroir."""
     miroir.mkdir(exist_ok=True, parents=True)
-    with tempfile.TemporaryFile(dir=index.parent) as tmp:
+    with tempfile.TemporaryFile(dir=travail) as tmp:
         with tarfile.open(fileobj=tmp, mode="w", format=tarfile.USTAR_FORMAT) as tar:
             for src in sorted(stage.rglob("*")):
                 nom = src.relative_to(stage).as_posix()
@@ -156,15 +209,11 @@ def archive(stage, miroir, index, ip, port, plafond, selection, applets=()):
                 raise ValueError("conflit de contenu")
             return struct.pack(">I", len(comp)) + h
 
-        entete = struct.pack(">4sHI", ip.packed, port, taille)
         with concurrent.futures.ThreadPoolExecutor(5) as pool:
             blocs = []
             while lot := [data for _ in range(5) if (data := tmp.read(BLOC))]:
                 blocs.extend(pool.map(encode, lot))
-    contenu = entete + b"".join(blocs)
-    with index.open("xb") as f:
-        f.write(contenu)
-    print(f"VOLUME_RR octets={taille} blocs={len(blocs)} index_sha256={hashlib.sha256(contenu).hexdigest()}")
+    return taille, blocs
 
 
 if __name__ == "__main__":
@@ -174,6 +223,13 @@ if __name__ == "__main__":
     p.add_argument("ip", type=ipaddress.IPv4Address)
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--rust", action="store_true", help="Complément de la chaîne Rust")
+    p.add_argument("--outils", action="store_true", help="Claude Code, index signé")
+    p.add_argument("--cle", type=Path, help="Clé privée Ed25519 PEM (--outils)")
     args = vars(p.parse_args())
-    fonction = construit_rust if args.pop("rust") else construit
-    fonction(**args)
+    rust, outils, cle = args.pop("rust"), args.pop("outils"), args.pop("cle")
+    if outils:
+        if cle is None or rust:
+            p.error("--outils demande --cle et exclut --rust")
+        construit_outils(args["stage"], args["miroir"], args["index"], cle)
+    else:
+        (construit_rust if rust else construit)(**args)

@@ -121,16 +121,16 @@ pub fn cache_lit(empreinte: &[u8], octets: usize) -> Option<Vec<u8>> {
 }
 
 /// Garde un bloc DEJA verifie. Un echec ne coute qu'un telechargement futur.
-pub fn cache_ecrit(empreinte: &[u8], octets: &[u8]) {
+/// `sert` : les empreintes a ne chasser qu'en dernier.
+pub fn cache_ecrit(empreinte: &[u8], octets: &[u8], sert: &dyn Fn(&[u8; 32]) -> bool) {
     if octets.len() > format::CACHE_OCTETS_MAX {
         return;
     }
     let ok = avec_cache(|t| {
-        if t.iter().flatten().any(|b| b.empreinte == empreinte) {
-            // Meme empreinte, contenu illisible : reecrire la meme bande.
-            t.iter_mut().filter(|b| b.is_some_and(|b| b.empreinte == empreinte)).for_each(|b| *b = None);
-        }
-        let i = format::bande_a_remplacer(t);
+        // Meme empreinte, contenu a remplacer : la meme bande. Une autre
+        // laisserait deux versions sur le disque au prochain demarrage.
+        let i = t.iter().position(|b| b.is_some_and(|b| b.empreinte == empreinte))
+            .unwrap_or_else(|| format::bande_a_remplacer(t, sert));
         let lba = format::bande_lba(i);
         // L'en-tete precedent ne doit pas decrire le nouveau contenu.
         t[i] = None;
