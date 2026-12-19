@@ -608,23 +608,59 @@ static void calcule_jusqua(int tube, int secondes)
     _exit(0);
 }
 
+// A/B reveil precis KVM : le credit de sommeil place un dormeur
+// seul devant les calculs continus. Ajouter quatre travaux periodiques
+// normaux (1,5 ms toutes les 15 ms) pour que plusieurs dormeurs puissent
+// attendre la meme election. Ils ne contribuent pas au debit des calculs.
+#define PERIODIQUES 4
+static int reveils_concurrents;
+
+static void travail_periodique(void)
+{
+    long long prochain = maintenant_us();
+    long long fin = prochain + (long long)CALCUL_SECONDES * 1000000;
+    volatile unsigned long long accumulateur = 0;
+    while (maintenant_us() < fin) {
+        long long borne = maintenant_us() + 1500;
+        while (maintenant_us() < borne) {
+            for (int i = 0; i < 20000; i++)
+                accumulateur += i * 2654435761u;
+        }
+        // Sauter les periodes manquees, sans rafale de rattrapage.
+        long long maintenant = maintenant_us();
+        do {
+            prochain += 15000; // Decale la charge de 1 ms par rapport aux trames de 16 ms.
+        } while (prochain <= maintenant);
+        struct timespec attente = { 0, (prochain - maintenant) * 1000 };
+        while (nanosleep(&attente, &attente) != 0)
+            if (errno != EINTR)
+                _exit(1);
+    }
+    _exit(0);
+}
+
 // Lance `combien` calculs en fond, mesure l'interface pendant ce temps, et rend
 // le total des tours effectues — c'est lui qui dit si les calculs ont avance.
 static unsigned long long sous_charge(int interactif, int combien, struct phase *sortie)
 {
     int tube[2];
-    pid_t enfants[CALCULS_MAX];
+    pid_t enfants[CALCULS_MAX + PERIODIQUES];
+    int prevus = combien + (reveils_concurrents ? PERIODIQUES : 0);
     int nes = 0;
 
     if (pipe(tube) != 0)
         return 0;
 
-    for (int i = 0; i < combien && i < CALCULS_MAX; i++) {
+    for (int i = 0; i < prevus; i++) {
         pid_t enfant = fork();
         if (enfant < 0)
             break;
         if (enfant == 0) {
             close(tube[0]);
+            if (i >= combien) {
+                close(tube[1]);
+                travail_periodique();
+            }
             // Le calcul reste normal dans les deux cas : ce qu'on change est la
             // priorite de **l'interface**, pas la sienne. Le degrader serait
             // une autre experience, et une moins honnete.
@@ -645,15 +681,25 @@ static unsigned long long sous_charge(int interactif, int combien, struct phase 
         setpriority(PRIO_PROCESS, 0, 0);
 
     unsigned long long total = 0;
-    for (int i = 0; i < nes; i++) {
+    for (int i = 0; i < nes && i < combien; i++) {
         unsigned long long tours = 0;
         if (read(tube[0], &tours, sizeof tours) == (ssize_t)sizeof tours)
             total += tours;
     }
     close(tube[0]);
+    int complet = nes == prevus;
     for (int i = 0; i < nes; i++) {
         int statut = 0;
-        waitpid(enfants[i], &statut, 0);
+        pid_t fini;
+        do {
+            fini = waitpid(enfants[i], &statut, 0);
+        } while (fini < 0 && errno == EINTR);
+        if (fini != enfants[i] || !WIFEXITED(statut) || WEXITSTATUS(statut))
+            complet = 0;
+    }
+    if (reveils_concurrents && !complet) {
+        fprintf(stderr, "charge incomplete : %d/%d enfants lances ou sortie anormale\n", nes, prevus);
+        exit(1);
     }
     return total;
 }
@@ -1027,6 +1073,12 @@ static struct resolution_horloge mesure_resolution(double *cycles_par_us)
 
 int main(int argc, char **argv)
 {
+    if (argc > 3) {
+        if (argc != 4 || strcmp(argv[3], "reveils-concurrents") != 0)
+            return 1;
+        reveils_concurrents = 1;
+        printf("  reveils concurrents : %d travaux periodiques hors debit\n", PERIODIQUES);
+    }
     int calculs = argc > 1 ? atoi(argv[1]) : 8;
     if (calculs < 1)
         calculs = 1;
