@@ -21,10 +21,15 @@ TOURS=${2:-4}
 SMP=${3:-1}
 ACCEL="-cpu max"
 NOM=tcg
+CHARGE=""
 if [ "${BO_QEMU_KVM:-0}" = 1 ]; then
   [ -w /dev/kvm ] || { echo "BO_QEMU_KVM=1 mais /dev/kvm inaccessible" >&2; exit 1; }
   ACCEL="-enable-kvm -cpu host,kvm-steal-time=on"
   NOM=kvm
+  # Le seul dormeur passe normalement avant les huit calculs.
+  # Ajouter les memes reveils concurrents aux deux bras, des le premier
+  # tour. La phase au repos, les huit calculs et les seuils restent fixes.
+  CHARGE=" reveils-concurrents"
 fi
 SORTIE=${AB_SORTIE:-$PWD/ab-reveil-precis-$NOM-smp$SMP}
 rm -rf "$SORTIE"
@@ -40,7 +45,7 @@ cp "$SORTIE/sondes/ordonnanceur-probe" "$SORTIE/scenario/bin/"
     for v in $ordre; do
       echo "echo AB_PRECIS tour=$t reveil=$v"
       echo "reveil-precis $v"
-      echo "/bin/ordonnanceur-probe 8 1"
+      echo "/bin/ordonnanceur-probe 8 1$CHARGE"
       echo "reveil-precis"
       # Marqueur reel APRES le releve final du bras, AVANT la restauration globale.
       echo "echo AB_PRECIS_BRAS_FIN tour=$t reveil=$v"
