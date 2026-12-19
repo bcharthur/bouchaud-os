@@ -654,7 +654,7 @@ const fn decode_cles_production<const N: usize>(source: &[(&'static str, &'stati
 // production and from the throwaway bench key. Same two-intent rule: the
 // cargo feature `cle-lab` AND BOUCHAUD_CLE_LAB (64 hex, the PUBLIC half; the
 // private half lives in ~/.config/bouchaud-lab on the lab host, never here).
-// The variable alone fails the build. A lab image trusts ONLY this key, is
+// The variable alone fails the build. A lab image trusts this key (plus the optional atelier key on lab-nvme), is
 // never shipped (tools/verifie-cle-dev.py) and reports `laboratoire=1`.
 #[cfg(feature = "cle-lab")]
 const CLE_LAB: Option<[u8; 32]> = match option_env!("BOUCHAUD_CLE_LAB") {
@@ -679,16 +679,17 @@ compile_error!("cle-lab and banc-cle-dev are exclusive: one image, one non-produ
 ///
 /// BOUCHAUD_CANAL_ATELIER_V1 : the installed development system (`lab-nvme`)
 /// also trusts the key GitHub signs with, once committed (cle_atelier.rs).
-static CLES_LAB: [uc::manifeste::CleDeConfiance; 1 + CLE_ATELIER.is_some() as usize] = {
-    let mut t = [uc::manifeste::CleDeConfiance {
-        nom: "lab",
-        publique: match CLE_LAB { Some(k) => k, None => [0; 32] },
-        developpement: true,
-    }; 1 + CLE_ATELIER.is_some() as usize];
-    if let Some(publique) = CLE_ATELIER {
-        t[1] = uc::manifeste::CleDeConfiance { nom: "atelier", publique, developpement: true };
-    }
-    t
+const CONFIANCE_LAB: uc::manifeste::CleDeConfiance = uc::manifeste::CleDeConfiance {
+    nom: "lab",
+    publique: match CLE_LAB { Some(k) => k, None => [0; 32] },
+    developpement: true,
+};
+
+static CLES_LAB: &[uc::manifeste::CleDeConfiance] = match CLE_ATELIER {
+    None => &[CONFIANCE_LAB],
+    Some(publique) => &[CONFIANCE_LAB, uc::manifeste::CleDeConfiance {
+        nom: "atelier", publique, developpement: true,
+    }],
 };
 
 #[path = "cle_atelier.rs"]
@@ -702,10 +703,10 @@ const CLE_ATELIER: Option<[u8; 32]> = match cle_atelier::CLE_ATELIER {
 };
 
 /// The trusted keys: the production keys, or -- in a bench or lab build
-/// only -- that build's single non-production key. Neither ships
+/// only -- that build's non-production keys. Neither ships
 /// (verifie-cle-dev.py).
 pub fn cles_de_confiance() -> &'static [uc::manifeste::CleDeConfiance] {
-    if CLE_DEV.is_some() { &CLES_DEV } else if CLE_LAB.is_some() { &CLES_LAB } else { &CLES_PRODUCTION }
+    if CLE_DEV.is_some() { &CLES_DEV } else if CLE_LAB.is_some() { CLES_LAB } else { &CLES_PRODUCTION }
 }
 
 /// Printed once at boot: which release keys this system trusts.
