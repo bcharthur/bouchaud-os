@@ -209,6 +209,15 @@ static int descripteurs(void)
     unsigned char sx[256] = {0};
     if (syscall(SYS_statx, tube[0], "", 0x1000, 0x7ff, sx)) return echec("statx_tube", errno);
     if (!S_ISFIFO(sx[28] | sx[29] << 8)) return echec("statx_tube_mode", 0);
+    if (syscall(SYS_statx, AT_FDCWD, "/proc/self/status", 0, 0x7ff, sx)) return echec("statx_proc", errno);
+    if (!S_ISREG(sx[28] | sx[29] << 8)) return echec("statx_proc_mode", 0);
+    if (syscall(SYS_statx, AT_FDCWD, "/proc/self/inexistant-bouchaud", 0, 0x7ff, sx) != -1 || errno != ENOENT)
+        return echec("statx_absent", errno);
+    snprintf(chemin, sizeof chemin, "/tmp/../dev//./fd/%d", tube[0]);
+    if (stat(chemin, &s) || !S_ISFIFO(s.st_mode)) return echec("stat_fd_normalise", errno);
+    if (faccessat(AT_FDCWD, chemin, F_OK, 0)) return echec("acces_fd_normalise", errno);
+    snprintf(chemin, sizeof chemin, "/proc/self/fd/%d", tube[0]);
+    if (stat(chemin, &s) || !S_ISFIFO(s.st_mode)) return echec("stat_proc_fd", errno);
     close(tube[0]);
     close(tube[1]);
 

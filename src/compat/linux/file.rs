@@ -52,16 +52,16 @@ const S_IFSOCK: u32 = 0o140000;
 // --- Chemins ----------------------------------------------------------------
 
 /// Rend un chemin absolu a partir du repertoire courant du processus.
-fn absolute(path: &str) -> String {
+fn absolute(path: String) -> String {
     if path.starts_with('/') {
-        return path.to_string();
+        return path;
     }
     let cwd = task::current_process().metadata.lock().cwd;
     let mut base = ramfs::path_string(&ramfs::fs(), cwd);
     if !base.ends_with('/') {
         base.push('/');
     }
-    base.push_str(path);
+    base.push_str(&path);
     base
 }
 
@@ -69,8 +69,19 @@ fn absolute(path: &str) -> String {
 /// chemin (`/dev/fd/N`, `/dev/stdin`, `/proc/self/fd/N`), pour `stat`,
 /// `statx` et `access` ; `None` s'il n'en designe pas ou s'il est ferme.
 fn descripteur_ouvert(path: &str) -> Option<i32> {
-    let canonique = crate::kernel::security::path::normalize_absolute(&absolute(path));
-    let numero = crate::fs::vfs::descripteur_designe(&canonique)?;
+    // Les appels *at ont déjà résolu le répertoire. Une chaîne vide
+    // désigne le dirfd lui-même (statx), jamais le répertoire courant.
+    if path.is_empty() { return None; }
+    // Les chemins usuels sont déjà canoniques. Ne pas reconstruire leur
+    // chaîne ni le vecteur de composants à chaque stat/access.
+    let normalise;
+    let cible = if !crate::fs::vfs::deja_canonique(path) {
+        normalise = crate::kernel::security::path::normalize_absolute(path);
+        normalise.as_str()
+    } else {
+        path
+    };
+    let numero = crate::fs::vfs::descripteur_designe(cible)?;
     task::current_process().files.lock().get(numero).map(|_| numero)
 }
 
@@ -117,11 +128,11 @@ fn absolute_at(dirfd: i32, path: &str) -> Result<String, i64> {
 /// COURANT, et `shutil.rmtree` de Python, qui compare `fstatat(dirfd, nom)` a
 /// `fstat`, refusait de vider un dossier ou l'y croyait absent. Un chemin
 /// absolu ou relatif a `AT_FDCWD` garde la resolution de `stat`.
-fn chemin_at(dirfd: i32, path: &str) -> Result<String, i64> {
+fn chemin_at(dirfd: i32, path: String) -> Result<String, i64> {
     if dirfd == AT_FDCWD || path.starts_with('/') {
         Ok(absolute(path))
     } else {
-        absolute_at(dirfd, path)
+        absolute_at(dirfd, &path)
     }
 }
 
@@ -2032,7 +2043,7 @@ fn stat_gpu_render() -> [u8; 144] {
 
 pub fn sys_stat_path(path_addr: u64, out: u64, _no_follow: bool) -> i64 {
     match crate::kernel::abi::resolve_user_path(path_addr) {
-        Some(path) => stat_chemin(absolute(&path), out),
+        Some(path) => stat_chemin(absolute(path), out),
         None => -errno::EFAULT,
     }
 }
@@ -2172,7 +2183,7 @@ pub fn sys_newfstatat(dirfd: i32, path_addr: u64, out: u64, flags: u32) -> i64 {
     if path.is_empty() {
         return sys_fstat(dirfd, out);
     }
-    match chemin_at(dirfd, &path) {
+    match chemin_at(dirfd, path) {
         Ok(path) => stat_chemin(path, out),
         Err(code) => code,
     }
@@ -2184,7 +2195,7 @@ pub fn sys_statx(dirfd: i32, path_addr: u64, _flags: u32, _mask: u32, out: u64) 
     let path = if path.is_empty() {
         path
     } else {
-        match chemin_at(dirfd, &path) {
+        match chemin_at(dirfd, path) {
             Ok(path) => path,
             Err(code) => return code,
         }
@@ -2240,13 +2251,16 @@ pub fn sys_statx(dirfd: i32, path_addr: u64, _flags: u32, _mask: u32, out: u64) 
             (mode, size, entry.uid as u32, entry.gid as u32, node as u64,
                 [(entry.atime, entry.atime_ns), (0, 0), (entry.ctime, 0), (entry.mtime, entry.mtime_ns)])
         }
-        None if !path.is_empty() && device_for_path(&path).is_some() => {
+        None if !path.is_empty() => {
+            // Les fichiers de /proc sont produits à la demande. Garder le
+            // même instantané pour déterminer le type et la taille.
+            let Some(kind) = device_for_path(&path) else { return -errno::ENOENT };
             let maintenant = crate::kernel::abi::unix_time();
-            match device_for_path(&path) {
-                Some(FdKind::Instantane(contenu)) => {
+            match kind {
+                FdKind::Instantane(contenu) => {
                     (S_IFREG | 0o444, contenu.len() as u64, 0, 0, 1, [(maintenant, 0); 4])
                 }
-                Some(FdKind::DossierMonte(_)) => (S_IFDIR | 0o555, 0, 0, 0, 1, [(maintenant, 0); 4]),
+                FdKind::DossierMonte(_) => (S_IFDIR | 0o555, 0, 0, 0, 1, [(maintenant, 0); 4]),
                 _ => (S_IFCHR | 0o666, 0, 0, 0, 1, [(maintenant, 0); 4]),
             }
         }
@@ -2280,7 +2294,7 @@ pub fn sys_statx(dirfd: i32, path_addr: u64, _flags: u32, _mask: u32, out: u64) 
 /// `access` / `faccessat`.
 pub fn sys_faccessat(dirfd: i32, path_addr: u64, _mode: u32) -> i64 {
     let path = match crate::kernel::abi::resolve_user_path(path_addr) {
-        Some(path) => match chemin_at(dirfd, &path) {
+        Some(path) => match chemin_at(dirfd, path) {
             Ok(path) => path,
             Err(code) => return code,
         },
@@ -2376,7 +2390,7 @@ pub fn sys_utimensat(dirfd: i32, path_addr: u64, times: u64, flags: u32) -> i64 
 /// `chmod` : change les bits de permission d'un fichier du systeme de fichiers.
 pub fn sys_chmod(path_addr: u64, mode: u32) -> i64 {
     let path = match crate::kernel::abi::resolve_user_path(path_addr) {
-        Some(path) => absolute(&path),
+        Some(path) => absolute(path),
         None => return -errno::EFAULT,
     };
     match resolve(&path) {
@@ -2424,7 +2438,7 @@ pub fn sys_close_range(first: u32, last: u32, flags: u32) -> i64 {
 /// `readlink` pour les liens fournis par les vues /proc et /sys.
 pub fn sys_readlink(path_addr: u64, buffer: u64, size: usize) -> i64 {
     let path = match crate::kernel::abi::resolve_user_path(path_addr) {
-        Some(path) => absolute(&path),
+        Some(path) => absolute(path),
         None => return -errno::EFAULT,
     };
     if let Some(cible) = crate::kernel::fd::lien_proc(&path) {
@@ -2565,7 +2579,7 @@ pub fn sys_getcwd(buffer: u64, size: usize) -> i64 {
 /// `chdir`.
 pub fn sys_chdir(path_addr: u64) -> i64 {
     let path = match crate::kernel::abi::resolve_user_path(path_addr) {
-        Some(path) => absolute(&path),
+        Some(path) => absolute(path),
         None => return -errno::EFAULT,
     };
     match resolve(&path) {
@@ -4425,7 +4439,7 @@ fn statfs_bytes(zone: Option<(u64, u64, usize, usize)>) -> [u8; 120] {
 /// `statfs(chemin, buf)`.
 pub fn sys_statfs(path_addr: u64, out: u64) -> i64 {
     let path = match crate::kernel::abi::resolve_user_path(path_addr) {
-        Some(path) => absolute(&path),
+        Some(path) => absolute(path),
         None => return -errno::EFAULT,
     };
     // Le chemin doit exister : c'est la seule difference observable avec

@@ -823,7 +823,7 @@ pub fn device_for_path(path: &str) -> Option<FdKind> {
     // normalisation retire, est rendue : `Table::ouvre` exige alors un
     // repertoire, sans ouvrir le fichier.
     let canonique;
-    let path = if path.starts_with('/') {
+    let path = if path.starts_with('/') && !crate::fs::vfs::deja_canonique(path) {
         let mut c = crate::kernel::security::path::normalize_absolute(path);
         if path.ends_with('/') && c.len() > 1 { c.push('/'); }
         canonique = c;

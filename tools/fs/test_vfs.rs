@@ -72,3 +72,13 @@ fn un_chemin_de_descripteur_designe_son_numero() {
     assert_eq!(descripteur_designe("/proc/12/fd/0"), None);
     assert_eq!(descripteur_designe("/dev/null"), None);
 }
+
+#[test]
+fn seuls_les_chemins_absolus_deja_canoniques_evitent_la_normalisation() {
+    for chemin in ["/", "/dev/null", "/proc/self/fd/7", "/tmp/.git/..cache", "/été/…"] {
+        assert!(chemins::deja_canonique(chemin), "{chemin}");
+    }
+    for chemin in ["", "dev/null", "//", "/dev//fd/7", "/proc/42/", "/./dev", "/tmp/../dev", "/a/.", "/a/.."] {
+        assert!(!chemins::deja_canonique(chemin), "{chemin}");
+    }
+}

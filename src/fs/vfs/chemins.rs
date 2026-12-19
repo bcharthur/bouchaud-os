@@ -49,6 +49,14 @@ pub fn ajoute_absents<T>(base: &mut alloc::vec::Vec<T>, montees: impl IntoIterat
     }
 }
 
+/// Chemin déjà identique à sa normalisation lexicale, sans allocation.
+/// Une barre finale hors racine demande le traitement des répertoires.
+pub fn deja_canonique(chemin: &str) -> bool {
+    chemin == "/" || chemin.strip_prefix('/').is_some_and(|reste| {
+        reste.split('/').all(|c| !matches!(c, "" | "." | ".."))
+    })
+}
+
 /// BOUCHAUD_DESCRIPTEUR_PAR_CHEMIN_V1 -- le numero de descripteur que designe
 /// un chemin canonique : `/dev/stdin|stdout|stderr`, `/dev/fd/N`,
 /// `/proc/self/fd/N`. L'ouvrir duplique ce descripteur du processus courant
