@@ -65,7 +65,7 @@ def main():
     # GitHub recopie les jobs réussis dans la tentative suivante sans
     # republier leurs archives. Rejouer le verdict de périmètre et son
     # dépendant garantit que fabric-verdict-N et le profil portent le même N.
-    jobs = api(f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100", "jobs")
+    jobs = api(f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=20", "jobs")
     scope = [j for j in jobs if j["name"] == "Bouchaud Fabric (périmètre migré)"]
     if (len(scope) != 1 or scope[0]["head_sha"] != sha
             or scope[0]["run_attempt"] != run["run_attempt"]
