@@ -329,11 +329,13 @@ pub fn bande_lba(i: usize) -> u64 {
     CACHE_DEBUT + i as u64 * CACHE_BANDE
 }
 
-/// Bande a ecrire : une vide, sinon la plus ancienne.
-pub fn bande_a_remplacer(bandes: &[Option<Bande>]) -> usize {
+/// Bande a ecrire : une vide, sinon la plus ancienne dont rien ne se sert,
+/// sinon la plus ancienne. Sans `sert`, des mises a jour repetees du volume
+/// « outils » finissaient par chasser les blocs de l'IDE.
+pub fn bande_a_remplacer(bandes: &[Option<Bande>], sert: &dyn Fn(&[u8; 32]) -> bool) -> usize {
     bandes
         .iter()
         .enumerate()
-        .min_by_key(|(_, b)| b.map_or(0, |b| b.rang + 1))
+        .min_by_key(|(_, b)| b.map_or((false, 0), |b| (sert(&b.empreinte), b.rang + 1)))
         .map_or(0, |(i, _)| i)
 }

@@ -103,7 +103,7 @@ def main():
     scen = out / "scen"
     # Seuls le chargeur, le linker, les bibliothèques et Rust sont nécessaires.
     for chemin in ("lib", "usr/bin", "usr/lib"):
-        shutil.copytree(stage / chemin, scen / chemin, ignore=shutil.ignore_patterns("node", "jvm", "claude-code"))
+        shutil.copytree(stage / chemin, scen / chemin, ignore=shutil.ignore_patterns("node", "jvm", "claude-code", "claude"))
     for chemin in ("usr/bin/git", "usr/lib/libpcre2-8.so.0"):
         shutil.copy2(args.git / chemin, scen / chemin)
     image = out / "dev.img"

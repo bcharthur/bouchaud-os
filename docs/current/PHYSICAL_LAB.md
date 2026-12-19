@@ -119,6 +119,7 @@ avant toute opération sensible.
 | `COLLECTEUR_ARRETE` | `bplab telemetrie` ne tourne pas : rien ne permet de trancher |
 | `JAMAIS_ANNONCE` | aucune annonce reçue (Trigkey éteint, ailleurs, image antérieure) |
 | `ANNONCE_RECENTE_BRDP_MUET` | le noyau annonce (vivant), BRDP ne répond pas — **pas un gel** ; `attend_bascule` ne coupe pas l'alimentation |
+| `BRDP_OCCUPE` | BRDP ne sert **qu'une session à la fois** et un processus de ce PC la tient (`detenteurs` : PID et commande) ; toute autre connexion reçoit un refus TCP, comme si le service était absent. Fermer ce processus suffit, sans redéploiement. Pour suivre la console série en continu, utiliser `bplab direct` (port 2224), qui laisse BRDP libre |
 | `AUTH_REFUSEE` | jeton différent |
 | `IDENTITE_NON_PROUVEE` | une machine répond à l'adresse sans prouver l'identité (usurpation ou image antérieure hors câble direct) |
 | `ANNONCES_TUES` | plus d'annonce depuis plus de 60 s, collecteur actif : arrêt, redémarrage ou gel |

@@ -20,9 +20,10 @@
 //! Le noyau se reserve les creneaux PML4 bas ; l'espace utilisateur vit dans un
 //! creneau dedie (cf. `kernel::vmm`). Un binaire PIE (`ET_DYN`), le cas normal
 //! avec `musl-gcc -static-pie`, est charge a `USER_LOAD_BASE`. Un `ET_EXEC` est
-//! accepte seulement s'il a ete lie a l'interieur de ce creneau
-//! (`-Wl,-Ttext-segment=0x400000000000`), sinon ses adresses fixes tomberaient
-//! sur des tables de pages appartenant au noyau.
+//! accepte s'il a ete lie a l'interieur de ce creneau
+//! (`-Wl,-Ttext-segment=0x400000000000`) ou dans la fenetre basse, quand le
+//! demarrage l'a laissee au ring 3 (`memory::fenetre_basse`, UEFI). Ailleurs,
+//! ses adresses fixes tomberaient sur des tables appartenant au noyau.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -224,6 +225,30 @@ pub fn parse_node(node: usize) -> Result<ElfHeader, &'static str> {
     parse(&metadata)
 }
 
+/// Le segment `[start, start + memsz]` et les pages entieres qui le portent
+/// sont-ils utilisateur ? (La borne de fin est incluse : le `brk` la suit.)
+fn verifie_segment(start: u64, memsz: u64) -> Result<(), &'static str> {
+    let page = start & !(PAGE_SIZE - 1);
+    let octets = memsz.checked_add(start - page + 1).ok_or("segment overflow")?;
+    if !vmm::is_user_range(page, octets) {
+        return Err(if vmm::fenetre_basse_ouverte() {
+            "segment hors de l'espace utilisateur"
+        } else {
+            "segment hors du creneau utilisateur, fenetre basse fermee (relier en PIE ou avec -Ttext-segment=0x400000000000)"
+        });
+    }
+    Ok(())
+}
+
+/// Adresse des `Phdr` vue par le programme, sans `PT_PHDR` : celle du segment
+/// qui porte `phoff`. `base + phoff` n'est juste que pour une image liee a
+/// zero ; a adresse fixe, la libc lirait ses `Phdr` a 0x40.
+fn adresse_phdr(header: &ElfHeader, base: u64) -> u64 {
+    header.headers.iter()
+        .find(|p| p.kind == PT_LOAD && p.offset <= header.phoff && header.phoff - p.offset < p.filesz)
+        .map_or(base + header.phoff, |p| base + p.vaddr + (header.phoff - p.offset))
+}
+
 /// Transforme les PT_LOAD en promesses file-backed. Aucune frame n'est allouee.
 pub fn load_node_lazy(
     node: usize,
@@ -236,10 +261,7 @@ pub fn load_node_lazy(
 
     for ph in header.headers.iter().filter(|p| p.kind == PT_LOAD) {
         let start = base + ph.vaddr;
-        let end = start.checked_add(ph.memsz).ok_or("segment overflow")?;
-        if !vmm::is_user_addr(start) || !vmm::is_user_addr(end) {
-            return Err("segment hors du creneau utilisateur (relier en PIE ou avec -Ttext-segment=0x400000000000)");
-        }
+        verifie_segment(start, ph.memsz)?;
         if ph.filesz > ph.memsz || ph.offset.saturating_add(ph.filesz) > total {
             return Err("segment PT_LOAD hors du fichier");
         }
@@ -304,7 +326,7 @@ pub fn load_node_lazy(
         return Err("aucun segment PT_LOAD chargeable");
     }
     if phdr_addr == 0 {
-        phdr_addr = base + header.phoff;
+        phdr_addr = adresse_phdr(&header, base);
     }
 
     Ok(LoadedImage {
@@ -359,17 +381,13 @@ pub fn load(
     // pour Linux (0x400000) tomberait sinon dans les tables du noyau.
     for ph in header.headers.iter().filter(|p| p.kind == PT_LOAD) {
         let start = base + ph.vaddr;
-        let end = start + ph.memsz;
-        if !vmm::is_user_addr(start) || !vmm::is_user_addr(end) {
-            return Err("segment hors du creneau utilisateur (relier en PIE ou avec -Ttext-segment=0x400000000000)");
-        }
+        verifie_segment(start, ph.memsz)?;
     }
 
     let mut interp = None;
     let mut tls = None;
     let mut image_end = 0u64;
     let mut phdr_addr = 0u64;
-    let mut first_vaddr = u64::MAX;
 
     for ph in header.headers.iter() {
         match ph.kind {
@@ -393,7 +411,6 @@ pub fn load(
                 if ph.memsz == 0 {
                     continue;
                 }
-                first_vaddr = first_vaddr.min(ph.vaddr);
                 let vaddr = base + ph.vaddr;
                 let page_start = vaddr & !(PAGE_SIZE - 1);
                 let page_end = (vaddr + ph.memsz + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
@@ -472,11 +489,8 @@ pub fn load(
         return Err("aucun segment PT_LOAD chargeable");
     }
 
-    // Sans PT_PHDR, on retrouve les Phdr dans le premier segment charge : ils
-    // sont a `phoff` dans le fichier, donc a base + phoff si le segment couvre
-    // le debut du fichier (cas normal).
     if phdr_addr == 0 {
-        phdr_addr = base + header.phoff;
+        phdr_addr = adresse_phdr(&header, base);
     }
 
     Ok(LoadedImage {

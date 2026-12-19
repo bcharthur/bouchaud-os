@@ -36,6 +36,7 @@ use x86_64::structures::paging::PhysFrame;
 use x86_64::PhysAddr;
 
 use crate::arch::x86_64::smp;
+use crate::kernel::fenetre_basse;
 use crate::kernel::memory;
 use crate::kernel::sync::{SpinLockIrq, SpinLockIrqGuard};
 
@@ -48,7 +49,8 @@ pub const PAGE_SIZE: u64 = 4096;
 /// tres loin de l'image noyau (chargee vers 0x20_0000) et de la cartographie
 /// physique du bootloader (moitie haute). Les binaires PIE sont charges ici ;
 /// un ELF `ET_EXEC` doit avoir ete lie dans ce creneau
-/// (`-Wl,-Ttext-segment=0x400000000000`).
+/// (`-Wl,-Ttext-segment=0x400000000000`) ou, quand elle est ouverte, dans la
+/// [`fenetre_basse`].
 ///
 /// C'est la valeur *souhaitee* : si le bootloader occupait deja ce creneau,
 /// [`init`] en choisit un autre et [`user_slot_base`] fait foi.
@@ -818,6 +820,35 @@ pub fn current_pml4() -> u64 {
 
 static mut KERNEL_PML4: u64 = 0;
 static mut NEXT_USER_SLOT: usize = 0;
+/// BOUCHAUD_FENETRE_BASSE_V1 : l'entree PML4 zero appartient aux processus.
+/// Decide une fois par [`init`], avant le premier espace d'adressage.
+static FENETRE_BASSE: AtomicBool = AtomicBool::new(false);
+
+/// Les executables a adresse fixe (`ET_EXEC` sous 512 Gio) sont-ils admis ?
+#[inline]
+pub fn fenetre_basse_ouverte() -> bool { FENETRE_BASSE.load(Ordering::Relaxed) }
+
+/// Le noyau lui-meme n'habite-t-il pas l'entree zero ? Le parcours des tables
+/// le dit deja ; ceci nomme ce dont la perte arreterait la machine.
+fn noyau_hors_entree_zero() -> bool {
+    let pile = 0u8;
+    let tas = alloc::boxed::Box::new(0u8);
+    [
+        init as fn() as usize as u64,
+        &raw const NEXT_USER_SLOT as u64,
+        &raw const pile as u64,
+        &raw const *tas as u64,
+        memory::phys_offset(),
+    ]
+    .iter()
+    .all(|&adresse| pml4_index(adresse) != 0)
+}
+
+/// Les entrees PML4 d'un processus : la fenetre basse, puis le creneau.
+fn creneaux_utilisateur() -> impl Iterator<Item = usize> {
+    let basse = if fenetre_basse_ouverte() { 0..1 } else { 0..0 };
+    basse.chain(user_slot()..user_slot() + USER_SLOTS)
+}
 
 /// Index PML4 (bits 39..47) d'une adresse virtuelle.
 fn pml4_index(virt: u64) -> usize {
@@ -861,6 +892,12 @@ pub fn init() {
             }
             slot
         };
+        FENETRE_BASSE.store(
+            NEXT_USER_SLOT != 0
+                && noyau_hors_entree_zero()
+                && fenetre_basse::seulement_de_passage(kernel[0], &|phys| &*table_at(phys)),
+            Ordering::Relaxed,
+        );
     }
 
     let (_, _, total) = frame_stats();
@@ -871,6 +908,10 @@ pub fn init() {
         unsafe { NEXT_USER_SLOT },
         unsafe { NEXT_USER_SLOT } + USER_SLOTS - 1,
         USER_SPACE_SIZE / (1024 * 1024 * 1024 * 1024)
+    ));
+    crate::kernel::dmesg::log_fmt(format_args!(
+        "vmm: fenetre basse {} (executables a adresse fixe)",
+        if fenetre_basse_ouverte() { "ouverte" } else { "fermee" }
     ));
 }
 
@@ -987,6 +1028,9 @@ pub fn mappe_mmio(phys: u64, octets: u64) -> Result<u64, &'static str> {
     let creneau_fin = creneau + ((USER_SLOTS as u64) << 39);
     if v_debut < creneau_fin && v_fin > creneau {
         return Err("collision avec le creneau utilisateur");
+    }
+    if fenetre_basse_ouverte() && v_debut < fenetre_basse::FIN {
+        return Err("collision avec la fenetre basse");
     }
 
     let _garde = MMIO_VERROU.lock();
@@ -1137,10 +1181,18 @@ pub fn passe_en_ecriture_combinee(virt_base: u64, octets: u64) -> Result<usize, 
     Ok(changees)
 }
 
-/// Une adresse est-elle dans le creneau utilisateur ?
+/// Une adresse est-elle utilisateur (creneau principal ou fenetre basse) ?
 pub fn is_user_addr(virt: u64) -> bool {
+    is_user_range(virt, 1)
+}
+
+/// `[debut, debut + octets)` est-elle entierement utilisateur ? C'est LA
+/// question a poser d'une plage : ses deux bouts peuvent etre utilisateur alors
+/// que le noyau est au milieu, entre la fenetre basse et le creneau principal.
+pub fn is_user_range(debut: u64, octets: u64) -> bool {
     let base = user_slot_base();
-    virt >= base && virt < base + USER_SPACE_SIZE
+    fenetre_basse::plage_utilisateur(
+        debut, octets, fenetre_basse_ouverte(), (base, base + USER_SPACE_SIZE))
 }
 
 // --- Espace d'adressage ------------------------------------------------------
@@ -1561,8 +1613,8 @@ impl AddressSpace {
         // Le creneau utilisateur nous appartient : on repart de zero. Toutes
         // ses entrees, et pas seulement la premiere — l'espace utilisateur
         // s'etend sur `USER_SLOTS` entrees PML4 consecutives.
-        for i in 0..USER_SLOTS {
-            dst[user_slot() + i] = 0;
+        for i in creneaux_utilisateur() {
+            dst[i] = 0;
         }
         Some(AddressSpace {
             pml4,
@@ -2227,7 +2279,7 @@ impl AddressSpace {
     /// Parcourt les quatre niveaux du creneau utilisateur. Sert a `fork`, qui
     /// doit recopier tout ce que le parent a mappe, et au diagnostic.
     ///
-    /// Les `USER_SLOTS` entrees PML4 sont parcourues, pas seulement la
+    /// Toutes les entrees PML4 du processus sont parcourues, pas seulement la
     /// premiere. C'est le genre de detail qu'un elargissement du creneau rend
     /// soudain determinant : avec la pile deplacee en haut de l'espace, elle
     /// tombe dans la derniere entree, et n'en parcourir qu'une faisait rendre
@@ -2235,8 +2287,7 @@ impl AddressSpace {
     pub fn iter_user_pages(&self) -> Vec<(u64, u64)> {
         let mut out = Vec::new();
         let pml4 = table_at(self.pml4);
-        for creneau in 0..USER_SLOTS {
-            let slot = user_slot() + creneau;
+        for slot in creneaux_utilisateur() {
             let entry4 = pml4[slot];
             if entry4 & PTE_PRESENT == 0 {
                 continue;
@@ -2343,8 +2394,7 @@ impl AddressSpace {
         let mut cow_deja_retrogradee = false;
         let mut reussi = true;
         let pml4 = table_at(self.pml4);
-        'parcours: for creneau in 0..USER_SLOTS {
-            let slot = user_slot() + creneau;
+        'parcours: for slot in creneaux_utilisateur() {
             let entry4 = pml4[slot];
             if entry4 & PTE_PRESENT == 0 {
                 continue;

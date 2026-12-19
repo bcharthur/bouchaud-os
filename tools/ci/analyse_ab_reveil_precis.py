@@ -5,7 +5,8 @@
 
 Un seul demarrage, TOURS tours ; chaque tour passe `ordonnanceur-probe 8 1`
 sous `reveil-precis off` et `on`, ordre alterne (AB aux tours impairs, BA aux
-pairs). Ce qui est compare : le RETARD DE REVEIL AU REPOS (la phase ou le
+pairs). En KVM, quatre taches periodiques supplementaires se reveillent
+pendant les phases sous charge des deux bras. Ce qui est compare : le RETARD DE REVEIL AU REPOS (la phase ou le
 coeur dort et ou seul le minuteur peut reveiller), et que la charge n'en
 souffre pas.
 

@@ -12,21 +12,28 @@ fn main() {
     println!("cargo:rerun-if-env-changed=BO_RR_INDEX");
     println!("cargo:rustc-check-cfg=cfg(volume_rr_rust)");
     println!("cargo:rerun-if-env-changed=BO_RR_RUST_INDEX");
+    println!("cargo:rustc-check-cfg=cfg(volume_outils)");
+    println!("cargo:rerun-if-env-changed=BO_OUTILS_INDEX");
     let rust = env::var_os("BO_RR_RUST_INDEX");
+    let outils = env::var_os("BO_OUTILS_INDEX");
+    assert!(outils.is_none() || rust.is_some(), "le volume outils necessite celui de Rust");
     assert!(rust.is_none() || env::var_os("BO_RR_INDEX").is_some(),
         "le complement Rust necessite le volume de l'IDE");
     if let Some(path) = env::var_os("BO_RR_INDEX") {
         assert!(env::var_os("CARGO_FEATURE_LAB_NVME").is_some()
             || env::var_os("CARGO_CFG_TARGET_OS").as_deref() == Some("none".as_ref())
-                && env::var_os("CARGO_FEATURE_REFERENCE_DESKTOP").is_none()
-                && env::var("TARGET").unwrap() == "x86_64-bouchaud_os",
-            "volume applicatif réservé au LAB NVMe et au banc BIOS");
+                && env::var_os("CARGO_FEATURE_REFERENCE_DESKTOP").is_none(),
+            "volume applicatif réservé au LAB NVMe et aux bancs sans bureau de reference");
         let serveur = indice_lab(path.into(), 2 << 30, "BO_RR_EMBARQUE");
         println!("cargo:rustc-cfg=volume_rr");
         if let Some(rust) = rust {
             assert_eq!(serveur, indice_lab(rust.into(), 1 << 30, "BO_RR_RUST_EMBARQUE"),
                 "miroirs de volumes differents");
             println!("cargo:rustc-cfg=volume_rr_rust");
+        }
+        if let Some(outils) = outils {
+            index_outils(outils.into());
+            println!("cargo:rustc-cfg=volume_outils");
         }
     }
     const FONT_PATH: &str = "src/assets/fonts/DejaVuSans.ttf";
@@ -131,6 +138,19 @@ fn git(args: &[&str]) -> Option<String> {
     } else {
         Some(texte)
     }
+}
+
+/// Repli du volume « outils » (src/fs/outils_index.rs) : la forme seulement, la
+/// signature du noyau le couvre.
+fn index_outils(path: PathBuf) {
+    let path = path.canonicalize().unwrap();
+    let index = fs::read(&path).unwrap();
+    assert!(index.len() > 84 && index.starts_with(b"BOOUTIL1"), "index outils illisible");
+    let n = u32::from_be_bytes(index[16..20].try_into().unwrap()) as usize;
+    assert!((1024..=1 << 30).contains(&n) && n % 512 == 0);
+    assert_eq!(index.len(), 84 + n.div_ceil(8 << 20) * 36);
+    println!("cargo:rerun-if-changed={}", path.display());
+    println!("cargo:rustc-env=BO_OUTILS_EMBARQUE={}", path.display());
 }
 
 fn indice_lab(path: PathBuf, max: usize, variable: &str) -> [u8; 6] {

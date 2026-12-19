@@ -4,7 +4,8 @@
 # Boot QEMU, disque de donnees avec le STAGE (tools/paquets/prepare_tout.sh),
 # puis dans l'OS : java -version ; un source Java compile ET execute par la JVM ;
 # rustc --version ; un programme Rust compile par le rustc de l'OS (ld GNU PIE,
-# aucun gcc) puis execute ; node ; Claude Code (--version).
+# aucun gcc) puis execute ; node. Claude Code, natif, n'existe que sous UEFI :
+# tools/ci/run_claude_natif.sh.
 #
 #   tools/ci/run_runtimes.sh BOOTIMAGE STAGE [SORTIE]
 # BO_QEMU_KVM=1 pour KVM, sinon TCG. SORTIE doit etre vide.
@@ -50,7 +51,6 @@ cp tools/ci/Jit.java "$S/"
   echo '/usr/lib/rust/bin/rustc /hello.rs -o /hello-rs -C linker-flavor=ld -C linker=/usr/bin/ld -C link-self-contained=yes'
   echo '/hello-rs'
   echo '/usr/lib/node/bin/node --jitless /node-ok.js'
-  echo '/usr/lib/node/bin/node --jitless /usr/lib/claude-code/cli.js --version'
   echo 'echo RT_FIN'
 } > "$S/autorun"
 # L'assemblage du disque peut exceder le tmpfs de l'hote.

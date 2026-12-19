@@ -158,6 +158,8 @@ pub mod frames_libres;
 pub mod projection;
 #[path = "memory/vdso.rs"]
 pub mod vdso;
+#[path = "memory/fenetre_basse.rs"]
+pub mod fenetre_basse;
 #[path = "memory/virtual.rs"]
 pub mod vmm;
 

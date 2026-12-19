@@ -94,7 +94,9 @@ impl WaitQueue {
 
         // La relecture vient APRES la publication du parking : c'est ce qui
         // ferme la fenetre du reveil perdu.
-        if self.point.ticket() != ticket.0 {
+        // Un futex rend aussi la main pour un signal adresse a ce fil
+        // (BOUCHAUD_SIGNAL_CIBLE_V1) pose avant cette publication.
+        if self.point.ticket() != ticket.0 || crate::kernel::task::futex_interrompu() {
             crate::kernel::task::annule_park_courant();
             return true;
         }

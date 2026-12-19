@@ -191,7 +191,7 @@ impl VgaWriter {
             return;
         }
         self.chargee = true;
-        #[cfg(not(feature = "reference-desktop"))]
+        #[cfg(not(any(feature = "reference-desktop", feature = "uefi-boot")))]
         for (i, cellule) in self.cellules.iter_mut().enumerate() {
             // SAFETY : 0xB8000 + 2 * i est dans la memoire texte (80 x 25).
             *cellule = unsafe { core::ptr::read_volatile((VGA_BUFFER as *const u16).add(i)) };
@@ -302,9 +302,9 @@ pub fn clear() {
 fn publie_hors_verrou() {
     loop {
         let debut = crate::kernel::timer::monotonic_ns();
-        // BOUCHAUD_STAGE2_NO_LEGACY_VGA_MMIO : sous `reference-desktop`
-        // (UEFI/GOP), 0xB8000 n'est pas un backend valide.
-        #[cfg(not(feature = "reference-desktop"))]
+        // BOUCHAUD_STAGE2_NO_LEGACY_VGA_MMIO : demarre par UEFI (GOP), avec ou
+        // sans le bureau, 0xB8000 n'est pas un backend valide.
+        #[cfg(not(any(feature = "reference-desktop", feature = "uefi-boot")))]
         {
             // SAFETY : jeton tenu -- seul acces a `IMAGE`.
             let (cellules, mut sales) = unsafe { (&*IMAGE.cellules.get(), *IMAGE.lignes.get()) };
