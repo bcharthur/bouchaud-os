@@ -3403,6 +3403,8 @@ const POLLIN: u32 = 0x001;
 const POLLERR: u32 = 0x008;
 const POLLHUP: u32 = 0x010;
 const POLLOUT: u32 = 0x004;
+/// Borne de `nfds` pour `select` : Linux borne de meme a sa table.
+const SELECT_FD_MAX: i32 = 65_536;
 
 /// Ce qu'un canal repond quand on lui propose des octets.
 pub enum Capacite {
@@ -3757,64 +3759,90 @@ pub fn sys_poll(fds: u64, count: usize, timeout_ms: i32) -> i64 {
     }
 }
 
-/// `select` / `pselect6`, ramene a une attente de lisibilite.
+/// `select` / `pselect6` (BOUCHAUD_SELECT_TROIS_ENSEMBLES_V1).
+///
+/// L'ensemble d'ecriture etait ignore : qui attendait de pouvoir ecrire
+/// recevait 0 a l'echeance, jamais « pret ». `unite_ns` est celle du second
+/// champ du delai : microsecondes pour `select`, nanosecondes pour `pselect6`
+/// (lues comme des microsecondes, 100 ms y duraient 100 s).
 pub fn sys_select(
     nfds: i32,
     read_set: u64,
-    _write_set: u64,
-    _except_set: u64,
+    write_set: u64,
+    except_set: u64,
     timeout: u64,
+    unite_ns: u64,
 ) -> i64 {
+    if nfds < 0 {
+        return -errno::EINVAL;
+    }
     let deadline_ns = if timeout == 0 {
         None
     } else {
-        let seconds = user_read_u64(timeout).unwrap_or(0);
-        let micros = user_read_u64(timeout + 8).unwrap_or(0);
-        let ms = seconds * 1000 + micros / 1000;
-        Some(crate::kernel::timer::monotonic_ns().saturating_add(ms.saturating_mul(1_000_000)))
+        let (Some(secondes), Some(fraction)) = (user_read_u64(timeout), user_read_u64(timeout + 8)) else {
+            return -errno::EFAULT;
+        };
+        if secondes > i64::MAX as u64 || fraction > i64::MAX as u64 {
+            return -errno::EINVAL;
+        }
+        let duree = secondes.saturating_mul(1_000_000_000).saturating_add(fraction.saturating_mul(unite_ns));
+        Some(crate::kernel::timer::monotonic_ns().saturating_add(duree))
     };
 
     let _signalable = task::AttenteSignalable::entre();
-    // L'ensemble DEMANDE, lu une fois. Il etait reecrit avec le resultat a
-    // chaque tour, meme sans rien rendre : apres un reveil a vide, `select`
-    // n'attendait plus sur rien jusqu'a son echeance.
-    let words = if read_set != 0 { (nfds.max(0) as usize).div_ceil(64) } else { 0 };
-    let demandes: Vec<u64> = (0..words)
-        .map(|word| user_read_u64(read_set + (word * 8) as u64).unwrap_or(0))
-        .collect();
+    // Les ensembles DEMANDES, lus une fois : lecture, ecriture, exception.
+    // Ils ne sont reecrits qu'au retour, jamais entre deux attentes.
+    let nfds = nfds.min(SELECT_FD_MAX);
+    let mots = (nfds as usize).div_ceil(64);
+    let adresses = [read_set, write_set, except_set];
+    let mut demandes = [alloc::vec![0u64; mots], alloc::vec![0u64; mots], alloc::vec![0u64; mots]];
+    for (ensemble, adresse) in demandes.iter_mut().zip(adresses) {
+        if adresse == 0 { continue; }
+        for (mot, bits) in ensemble.iter_mut().enumerate() {
+            match user_read_u64(adresse + (mot * 8) as u64) {
+                Some(valeur) => *bits = valeur,
+                None => return -errno::EFAULT,
+            }
+        }
+    }
+    let demande = |ensemble: usize, fd: i32| demandes[ensemble][fd as usize / 64] & (1 << (fd % 64)) != 0;
+    let surveilles: Vec<i32> = (0..nfds).filter(|fd| (0..3).any(|e| demande(e, *fd))).collect();
     loop {
         let mut cles = Vec::new();
-        for (word, bits) in demandes.iter().enumerate() {
-            for bit in 0..64 {
-                let fd = (word * 64 + bit) as i32;
-                if fd < nfds && bits & (1 << bit) != 0 {
-                    cles_du_fd(fd, &mut cles);
-                }
-            }
+        for fd in &surveilles {
+            cles_du_fd(*fd, &mut cles);
         }
         let abonnement = crate::kernel::fd::Abonnement::new(cles);
         let ticket = abonnement.ticket();
         let mut attente_ns = deadline_ns;
         let mut ready = 0i64;
-        let mut resultats = alloc::vec![0u64; words];
-        for (word, bits) in demandes.iter().enumerate() {
-            for bit in 0..64 {
-                let fd = (word * 64 + bit) as i32;
-                if fd >= nfds {
-                    break;
-                }
-                if bits & (1 << bit) != 0 && readable(fd) {
-                    resultats[word] |= 1 << bit;
+        let mut resultats = [alloc::vec![0u64; mots], alloc::vec![0u64; mots], alloc::vec![0u64; mots]];
+        for &fd in &surveilles {
+            if genre_du_fd(fd).is_none() {
+                return -errno::EBADF;
+            }
+            attente_ns = plus_proche(attente_ns, readiness_deadline_ns(fd));
+            // Comme Linux : un pair disparu rend lisible, une erreur rend
+            // aussi inscriptible. Aucune donnee urgente n'existe ici :
+            // l'ensemble d'exception revient vide.
+            let pair = etat_pair(fd);
+            let prets = [
+                demande(0, fd) && (readable(fd) || pair & (POLLHUP | POLLERR) != 0),
+                demande(1, fd) && (writable(fd) || pair & POLLERR != 0),
+            ];
+            for (ensemble, pret) in prets.into_iter().enumerate() {
+                if pret {
+                    resultats[ensemble][fd as usize / 64] |= 1 << (fd % 64);
                     ready += 1;
-                }
-                if bits & (1 << bit) != 0 {
-                    attente_ns = plus_proche(attente_ns, readiness_deadline_ns(fd));
                 }
             }
         }
         if ready > 0 || deadline_ns.map_or(false, |d| crate::kernel::timer::monotonic_ns() >= d) {
-            for (word, resultat) in resultats.iter().enumerate() {
-                user_write(read_set + (word * 8) as u64, &resultat.to_le_bytes());
+            for (ensemble, adresse) in resultats.iter().zip(adresses) {
+                if adresse == 0 { continue; }
+                for (mot, bits) in ensemble.iter().enumerate() {
+                    user_write(adresse + (mot * 8) as u64, &bits.to_le_bytes());
+                }
             }
             return ready;
         }

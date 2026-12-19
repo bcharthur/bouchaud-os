@@ -1338,8 +1338,12 @@ fn proc_stat_processus(pid: u32) -> Option<Vec<u8>> {
     let mut nom = c.nom.rsplit('/').next().unwrap_or(&c.nom).replace(' ', "_");
     nom = nom.replace(')', "_");
     let rss_pages = c.rss_octets / crate::kernel::vmm::PAGE_SIZE;
+    // Les 52 champs de Linux (38 = exit_signal, SIGCHLD ; les inconnus a 0).
+    // busybox `ps`, `top` et `pgrep` avancent jusqu'au 39e sans regarder la
+    // fin de la ligne : avec 24 champs, ils lisaient au-dela de leur pile.
     Some(format!(
-        "{} ({}) {} {} 0 0 0 0 0 0 0 0 0 {} {} 0 0 0 0 {} 0 0 {} {}\n",
+        "{} ({}) {} {} 0 0 0 0 0 0 0 0 0 {} {} 0 0 0 0 {} 0 0 {} {} \
+         0 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n",
         c.pid,
         nom,
         c.etat as char,
