@@ -65,6 +65,15 @@ fn absolute(path: &str) -> String {
     base
 }
 
+/// BOUCHAUD_DESCRIPTEUR_PAR_CHEMIN_V1 : le descripteur OUVERT que designe un
+/// chemin (`/dev/fd/N`, `/dev/stdin`, `/proc/self/fd/N`), pour `stat`,
+/// `statx` et `access` ; `None` s'il n'en designe pas ou s'il est ferme.
+fn descripteur_ouvert(path: &str) -> Option<i32> {
+    let canonique = crate::kernel::security::path::normalize_absolute(&absolute(path));
+    let numero = crate::fs::vfs::descripteur_designe(&canonique)?;
+    task::current_process().files.lock().get(numero).map(|_| numero)
+}
+
 /// Resout un chemin utilisateur en index de nœud RAMFS.
 fn resolve(path: &str) -> Option<usize> {
     let cwd = task::current_process().metadata.lock().cwd;
@@ -1353,6 +1362,28 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
 
     let process = task::current_process();
 
+    // BOUCHAUD_DESCRIPTEUR_PAR_CHEMIN_V1 : `/dev/fd/N`, `/dev/stdin`...
+    // dupliquent le descripteur N. `/dev/stdin` ouvrait la CONSOLE : un
+    // `cat /dev/stdin` au bout d'un tube lisait le clavier, et `diff <(...)`
+    // de bash echouait sur `/dev/fd/63` introuvable. Sans descripteur N, les
+    // trois noms standard gardent la console ; `/dev/fd/N` rend ENOENT.
+    if let Some(numero) = crate::fs::vfs::descripteur_designe(&path) {
+        let mut table = process.files.lock();
+        match table.get(numero) {
+            Some(desc) => {
+                if flags & O_DIRECTORY != 0 && !matches!(desc.kind, FdKind::Dir(_) | FdKind::DossierMonte(_)) {
+                    return -errno::ENOTDIR;
+                }
+                let mut copie = desc.clone();
+                copie.cloexec = flags & O_CLOEXEC != 0;
+                let fd = table.insert(copie);
+                return if fd < 0 { -errno::EMFILE } else { fd as i64 };
+            }
+            None if !path.starts_with("/dev/std") => return -errno::ENOENT,
+            None => {}
+        }
+    }
+
     if let Some(resultat) = super::pty::ouvre(&path) {
         if flags & O_ACCMODE != O_RDWR { return -errno::EACCES; }
         if flags & O_DIRECTORY != 0 { return -errno::ENOTDIR; }
@@ -1977,6 +2008,9 @@ pub fn sys_stat_path(path_addr: u64, out: u64, _no_follow: bool) -> i64 {
         Some(path) => absolute(&path),
         None => return -errno::EFAULT,
     };
+    if let Some(numero) = descripteur_ouvert(&path) {
+        return sys_fstat(numero, out); // BOUCHAUD_DESCRIPTEUR_PAR_CHEMIN_V1
+    }
     if super::pty::existe(&path) {
         let buffer = stat_bytes(1, S_IFCHR | 0o620, 0, 0, 0);
         return if user_write(out, &buffer) { 0 } else { -errno::EFAULT };
@@ -2018,14 +2052,14 @@ pub fn sys_stat_path(path_addr: u64, out: u64, _no_follow: bool) -> i64 {
     }
 }
 
-/// `fstat`.
-pub fn sys_fstat(fd: i32, out: u64) -> i64 {
+/// `struct stat` du descripteur `fd` (`fstat`, et `statx` d'un objet hors RAMFS).
+fn stat_descripteur(fd: i32) -> Result<[u8; 144], i64> {
     let process = task::current_process();
     let kind = match process.files.lock().get(fd) {
         Some(desc) => desc.kind.clone(),
-        None => return -errno::EBADF,
+        None => return Err(-errno::EBADF),
     };
-    let buffer = match kind {
+    Ok(match kind {
         FdKind::GpuRender(_) => stat_gpu_render(),
         FdKind::File(node) | FdKind::Dir(node) => fill_stat(node),
         FdKind::Console | FdKind::Pty(..) => stat_bytes(0, S_IFCHR | 0o620, 0, 0, 0),
@@ -2049,12 +2083,49 @@ pub fn sys_fstat(fd: i32, out: u64) -> i64 {
             stat_bytes(1, S_IFCHR | 0o660, 0, 0, (pas * hauteur) as u64)
         }
         _ => stat_bytes(0, S_IFCHR | 0o666, 0, 0, 0),
+    })
+}
+
+/// `fstat`.
+pub fn sys_fstat(fd: i32, out: u64) -> i64 {
+    let buffer = match stat_descripteur(fd) {
+        Ok(buffer) => buffer,
+        Err(code) => return code,
     };
     if user_write(out, &buffer) {
         0
     } else {
         -errno::EFAULT
     }
+}
+
+/// BOUCHAUD_STATX_DESCRIPTEUR_V1 : `struct statx` deduite d'une `struct stat`
+/// (memes champs de base). Sert les descripteurs qui ne sont pas des noeuds
+/// du RAMFS -- tube, socket, console, instantane : `statx(fd, "",
+/// AT_EMPTY_PATH)`, que libuv emploie pour `fstat`, rendait ENOENT.
+fn statx_depuis_stat(stat: &[u8; 144]) -> [u8; 256] {
+    let u64_a = |o: usize| u64::from_le_bytes(stat[o..o + 8].try_into().unwrap());
+    let mut sx = [0u8; 256];
+    sx[0..4].copy_from_slice(&0x0000_07FFu32.to_le_bytes()); // stx_mask
+    sx[4..8].copy_from_slice(&(u64_a(56) as u32).to_le_bytes()); // stx_blksize
+    sx[16..20].copy_from_slice(&(u64_a(16) as u32).to_le_bytes()); // stx_nlink
+    sx[20..28].copy_from_slice(&stat[28..36]); // stx_uid, stx_gid
+    sx[28..30].copy_from_slice(&stat[24..26]); // stx_mode
+    sx[32..40].copy_from_slice(&stat[8..16]); // stx_ino
+    sx[40..48].copy_from_slice(&stat[48..56]); // stx_size
+    sx[48..56].copy_from_slice(&stat[64..72]); // stx_blocks
+    // stx_atime, stx_btime, stx_ctime, stx_mtime <- st_atime, st_mtime, st_ctime, st_mtime.
+    for (dest, src) in [(64usize, 72usize), (80, 88), (96, 104), (112, 88)] {
+        sx[dest..dest + 8].copy_from_slice(&stat[src..src + 8]);
+        sx[dest + 8..dest + 12].copy_from_slice(&stat[src + 8..src + 12]);
+    }
+    // stx_rdev_major/minor (128, 132) depuis st_rdev = (major << 8) | minor.
+    let rdev = u64_a(40);
+    sx[128..132].copy_from_slice(&((rdev >> 8) as u32).to_le_bytes());
+    sx[132..136].copy_from_slice(&((rdev & 0xff) as u32).to_le_bytes());
+    // stx_dev_major/minor (136, 140).
+    sx[140..144].copy_from_slice(&(u64_a(0) as u32).to_le_bytes());
+    sx
 }
 
 /// `newfstatat`.
@@ -2070,6 +2141,11 @@ pub fn sys_newfstatat(dirfd: i32, path_addr: u64, out: u64, flags: u32) -> i64 {
 /// `statx` : `struct statx` de 256 octets.
 pub fn sys_statx(dirfd: i32, path_addr: u64, _flags: u32, _mask: u32, out: u64) -> i64 {
     let path = crate::kernel::abi::resolve_user_path(path_addr).unwrap_or_default();
+    // BOUCHAUD_DESCRIPTEUR_PAR_CHEMIN_V1 : `/dev/fd/N` vaut `statx(N, "")`.
+    let (dirfd, path) = match descripteur_ouvert(&path) {
+        Some(numero) if !path.is_empty() => (numero, String::new()),
+        _ => (dirfd, path),
+    };
     let node = if path.is_empty() {
         let process = task::current_process();
         let found = {
@@ -2083,7 +2159,15 @@ pub fn sys_statx(dirfd: i32, path_addr: u64, _flags: u32, _mask: u32, out: u64) 
             }
         };
         match found {
-            Ok(node) => node,
+            Ok(Some(node)) => Some(node),
+            // BOUCHAUD_STATX_DESCRIPTEUR_V1 : tube, socket, console...
+            Ok(None) => {
+                let stat = match stat_descripteur(dirfd) {
+                    Ok(stat) => stat,
+                    Err(code) => return code,
+                };
+                return if user_write(out, &statx_depuis_stat(&stat)) { 0 } else { -errno::EFAULT };
+            }
             Err(()) => return -errno::EBADF,
         }
     } else {
@@ -2151,7 +2235,9 @@ pub fn sys_access(path_addr: u64, _mode: u32) -> i64 {
         Some(path) => absolute(&path),
         None => return -errno::EFAULT,
     };
-    if super::pty::existe(&path) || device_for_path(&path).is_some() || resolve(&path).is_some() {
+    if descripteur_ouvert(&path).is_some() || super::pty::existe(&path)
+        || device_for_path(&path).is_some() || resolve(&path).is_some()
+    {
         0
     } else {
         -errno::ENOENT

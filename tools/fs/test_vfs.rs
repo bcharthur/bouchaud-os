@@ -4,7 +4,7 @@ extern crate alloc;
 
 #[path = "../../src/fs/vfs/chemins.rs"]
 mod chemins;
-use chemins::{ajoute_absents, inode_de, sous_point};
+use chemins::{ajoute_absents, descripteur_designe, inode_de, sous_point};
 
 #[test]
 fn un_point_ne_prefixe_qu_a_une_frontiere_de_composant() {
@@ -43,4 +43,20 @@ fn l_union_d_un_repertoire_vide_est_le_systeme_monte() {
     let mut base: Vec<(&str, bool)> = Vec::new();
     ajoute_absents(&mut base, vec![("null", false), ("input", true)], |e| e.0);
     assert_eq!(base, vec![("null", false), ("input", true)]);
+}
+
+#[test]
+fn un_chemin_de_descripteur_designe_son_numero() {
+    assert_eq!(descripteur_designe("/dev/stdin"), Some(0));
+    assert_eq!(descripteur_designe("/dev/stdout"), Some(1));
+    assert_eq!(descripteur_designe("/dev/stderr"), Some(2));
+    assert_eq!(descripteur_designe("/dev/fd/63"), Some(63));
+    assert_eq!(descripteur_designe("/proc/self/fd/0"), Some(0));
+    assert_eq!(descripteur_designe("/dev/fd"), None);
+    assert_eq!(descripteur_designe("/dev/fd/"), None);
+    assert_eq!(descripteur_designe("/dev/fd/-1"), None);
+    assert_eq!(descripteur_designe("/dev/fd/3x"), None);
+    assert_eq!(descripteur_designe("/dev/fd/99999999999"), None);
+    assert_eq!(descripteur_designe("/proc/12/fd/0"), None);
+    assert_eq!(descripteur_designe("/dev/null"), None);
 }

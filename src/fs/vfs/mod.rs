@@ -38,7 +38,7 @@ use crate::kernel::sync::SpinLock;
 
 #[path = "chemins.rs"]
 mod chemins;
-pub use chemins::{ajoute_absents, inode_de, sous_point};
+pub use chemins::{ajoute_absents, descripteur_designe, inode_de, sous_point};
 
 /// Identite stable d'un fichier servi par un systeme monte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
