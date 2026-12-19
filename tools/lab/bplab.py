@@ -760,13 +760,53 @@ ETATS_RESEAU = {
     "COLLECTEUR_ARRETE": "le collecteur (bplab telemetrie) ne tourne pas : rien ne permet de distinguer",
     "JAMAIS_ANNONCE": "aucune annonce recue : Trigkey eteint, ailleurs, ou image sans annonce",
     "ANNONCE_RECENTE_BRDP_MUET": "le noyau annonce (vivant) mais BRDP ne repond pas : PAS un gel",
+    "BRDP_OCCUPE": "BRDP ne sert qu'UNE session, et un processus de ce PC la tient (voir `detenteurs`) : ni panne, ni image en cause",
     "AUTH_REFUSEE": "jeton different (image d'un autre labo ?)",
     "IDENTITE_NON_PROUVEE": "une machine repond a l'adresse mais ne prouve pas l'identite",
     "ANNONCES_TUES": "plus aucune annonce depuis plus de 60 s alors que le collecteur tourne : arret, redemarrage ou gel",
 }
 
 
-def diagnostique(piste: dict | None, maintenant: float, echecs: list, collecteur_actif: bool) -> str:
+def sessions_etablies(table: str, adresse: str, port: int) -> set[str]:
+    """PURE. Les inodes des connexions ETABLIES vers `adresse:port` dans un
+    `/proc/net/tcp` (adresses en hexadecimal petit-boutiste)."""
+    distant = f"{socket.inet_aton(adresse)[::-1].hex().upper()}:{port:04X}"
+    champs = (ligne.split() for ligne in table.splitlines()[1:])
+    return {c[9] for c in champs if len(c) > 9 and c[2] == distant and c[3] == "01"}
+
+
+def detenteurs_brdp(adresses: list[str], port: int) -> list[dict]:
+    """Qui, sur CE PC, tient deja une session BRDP vers ces adresses.
+
+    Le serveur n'a qu'une chaussette : pendant une session, plus rien
+    n'ecoute et toute autre connexion est REFUSEE (RST), exactement comme si
+    le service etait absent. Linux seulement ; ailleurs, liste vide."""
+    try:
+        table = Path("/proc/net/tcp").read_text()
+    except OSError:
+        return []
+    inodes = set()
+    for a in adresses:
+        try:
+            inodes |= sessions_etablies(table, a, port)
+        except OSError:  # pas une adresse IPv4
+            continue
+    vus = {}
+    for fd in Path("/proc").glob("[0-9]*/fd/*") if inodes else ():
+        try:
+            lien = os.readlink(fd)
+            if lien.startswith("socket:[") and lien[8:-1] in inodes:
+                proc = fd.parents[1]
+                # Le programme et son script, pas les arguments : `--token` y passe.
+                argv = (proc / "cmdline").read_bytes().decode(errors="replace").split("\0")
+                vus[int(proc.name)] = " ".join(argv[:2]).strip()
+        except OSError:  # processus fini, ou d'un autre utilisateur
+            continue
+    return [{"pid": p, "commande": c} for p, c in sorted(vus.items())]
+
+
+def diagnostique(piste: dict | None, maintenant: float, echecs: list, collecteur_actif: bool,
+                 detenteurs: list | None = None) -> str:
     """PURE. Un etat de ETATS_RESEAU, a partir de ce qu'on SAIT.
 
     Le « gel » n'est plus deduit d'un silence BRDP : un noyau qui annonce
@@ -778,6 +818,8 @@ def diagnostique(piste: dict | None, maintenant: float, echecs: list, collecteur
         return "AUTH_REFUSEE"
     if "identite_non_prouvee" in classes:
         return "IDENTITE_NON_PROUVEE"
+    if "port_ferme" in classes and detenteurs:
+        return "BRDP_OCCUPE"
     age = maintenant - piste.get("vu_epoch", 0) if piste else None
     if age is not None and age <= 60:
         return "ANNONCE_RECENTE_BRDP_MUET"
@@ -1343,7 +1385,11 @@ def etat_reseau_courant() -> dict:
     except (lab.ErreurLab, OSError) as e:
         echecs = [("?", "?", classe_echec(e, lab))]
         rendu["echecs"] = echecs
-    rendu["etat"] = diagnostique(piste, time.time(), echecs, rendu["collecteur"])
+    refusees = [a for a, _, classe in echecs if classe == "port_ferme"]
+    detenteurs = detenteurs_brdp(refusees, int(config()["port_brdp"])) if refusees else []
+    if detenteurs:
+        rendu["detenteurs"] = detenteurs
+    rendu["etat"] = diagnostique(piste, time.time(), echecs, rendu["collecteur"], detenteurs)
     rendu["explication"] = ETATS_RESEAU[rendu["etat"]]
     if rendu.get("adresse"):
         try:
