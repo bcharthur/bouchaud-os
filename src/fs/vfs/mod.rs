@@ -38,7 +38,7 @@ use crate::kernel::sync::SpinLock;
 
 #[path = "chemins.rs"]
 mod chemins;
-pub use chemins::{ajoute_absents, descripteur_designe, inode_de, sous_point};
+pub use chemins::{ajoute_absents, descripteur_designe, inode_de, sans_barre_finale, sous_point};
 
 /// Identite stable d'un fichier servi par un systeme monte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,8 +122,13 @@ impl<O: 'static> Table<O> {
 
     /// Ouvre `chemin` par le systeme monte qui le couvre, et son identite.
     pub fn ouvre(&self, chemin: &str) -> Option<(Ouverture<O>, Vnode)> {
-        let (systeme, id, relatif) = self.resout(chemin)?;
-        let ouverture = match systeme.ouvre(relatif) {
+        let (systeme, id, brut) = self.resout(chemin)?;
+        // `/proc/42/` : seulement le repertoire. `ouvre` n'est pas appele,
+        // car certaines ouvertures relevent et remettent a zero
+        // (`self/reveil`) : `stat("/proc/self/reveil/")` n'y touche pas.
+        let (relatif, dossier_exige) = sans_barre_finale(brut);
+        let fichier = if dossier_exige { None } else { systeme.ouvre(relatif) };
+        let ouverture = match fichier {
             Some(ouverture) => ouverture,
             None => Ouverture::Dossier(systeme.liste(relatif)?),
         };
@@ -133,7 +138,8 @@ impl<O: 'static> Table<O> {
     /// Les entrees que le systeme monte sur `chemin` y sert, avec leur inode
     /// stable ; `None` si aucun montage ne couvre ce repertoire.
     pub fn liste(&self, chemin: &str) -> Option<Vec<(u64, Entree)>> {
-        let (systeme, _, relatif) = self.resout(chemin)?;
+        let (systeme, _, brut) = self.resout(chemin)?;
+        let (relatif, _) = sans_barre_finale(brut);
         let entrees = systeme.liste(relatif)?;
         Some(entrees.into_iter().map(|e| {
             let inode = if relatif.is_empty() {

@@ -21,6 +21,9 @@ use crate::kernel::sync::SpinLock;
 use crate::kernel::sync::{WaitQueue, WaitTicket};
 use core::ops::{Deref, DerefMut};
 
+#[path = "epoll_core.rs"]
+pub mod epoll_core;
+
 /// Mode d'acces d'un descripteur ouvert en lecture et en ecriture.
 ///
 /// Ce nombre appartient au contrat de l'ABI utilisateur de Bouchaud. Le
@@ -61,8 +64,8 @@ pub enum FdKind {
     Audio,
     /// Extremite d'un tube : (etat partage, cote lecture ?).
     Pipe(Arc<SpinLock<PipeState>>, bool),
-    /// Instance `epoll` : liste de (fd surveille, evenements demandes, donnee).
-    Epoll(Arc<SpinLock<Vec<(i32, u32, u64)>>>),
+    /// Instance `epoll` : sa liste d'interet (BOUCHAUD_EPOLL_FRONT_V1).
+    Epoll(Arc<SpinLock<epoll_core::Liste<Identite>>>),
     /// `eventfd` : compteur 64 bits partage entre threads.
     EventFd(Arc<SpinLock<EventFdState>>),
     /// `inotify` : surveillance de fichiers (BOUCHAUD_INOTIFY_V1).
@@ -431,6 +434,7 @@ fn reveille_files(files: Vec<Arc<WaitQueue>>) {
 /// globale (lectures et ecritures bloquantes, qui n'y sont pas encore).
 pub fn notifie_cle(cle: usize) {
     NOTIFS_CIBLEES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    note_activite(cle);
     let files: Vec<Arc<WaitQueue>> = ABONNES
         .lock()
         .iter()
@@ -439,6 +443,43 @@ pub fn notifie_cle(cle: usize) {
         .collect();
     reveille_files(files);
     READINESS.wake_all();
+}
+
+/// Activite de chaque objet, par cle hachee (BOUCHAUD_EPOLL_FRONT_V1) : une
+/// ecriture entre deux `epoll_wait` doit donner un front, meme si l'objet
+/// etait deja pret. Deux objets dans la meme case : un front de trop, que
+/// EPOLLET autorise ; jamais un front perdu.
+static GENERATIONS: [core::sync::atomic::AtomicU64; 1024] = [const { core::sync::atomic::AtomicU64::new(0) }; 1024];
+
+fn case_generation(cle: usize) -> usize {
+    ((cle >> 4) ^ (cle >> 14)) % GENERATIONS.len()
+}
+
+/// Une activite de `cle` qui ne reveille personne.
+pub fn note_activite(cle: usize) {
+    GENERATIONS[case_generation(cle)].fetch_add(1, core::sync::atomic::Ordering::Release);
+}
+
+/// Compteur d'activite de `cle` ; `CLE_TOUT` : toute notification globale.
+pub fn generation(cle: usize) -> u64 {
+    use core::sync::atomic::Ordering;
+    if cle == CLE_TOUT {
+        NOTIFS_GLOBALES.load(Ordering::Acquire)
+    } else {
+        GENERATIONS[case_generation(cle)].load(Ordering::Acquire)
+    }
+}
+
+/// La DESCRIPTION OUVERTE derriere un descripteur, sans la garder en vie :
+/// commune a `dup` et `fork`, conservee quand `connect` change l'objet. Le
+/// `Weak` retient l'adresse, qui ne peut donc pas resservir a une autre.
+#[derive(Clone)]
+pub struct Identite(alloc::sync::Weak<core::sync::atomic::AtomicUsize>);
+
+impl PartialEq for Identite {
+    fn eq(&self, autre: &Self) -> bool {
+        self.0.ptr_eq(&autre.0)
+    }
 }
 
 /// La cle d'un etat partage : son adresse, stable tant que l'`Arc` vit.
@@ -571,6 +612,16 @@ pub struct FileDesc {
 }
 
 impl FileDesc {
+    pub fn identite(&self) -> Identite {
+        Identite(Arc::downgrade(&self.position))
+    }
+
+    /// `connect` local remplace l'objet, pas la description ouverte : une
+    /// inscription epoll faite AVANT le `connect` vaut toujours.
+    pub fn prolonge(&mut self, ancienne: &FileDesc) {
+        self.position = ancienne.position.clone();
+    }
+
     pub fn new(kind: FdKind) -> Self {
         // Les objets qui comptent leurs extremites le font des leur creation :
         // `PipeState::new` part a 1/1, `Canal::neuf` a un lecteur et un
@@ -701,14 +752,6 @@ impl FdTable {
         self.entries.iter().filter_map(|slot| slot.as_ref())
     }
 
-    /// Numeros des descripteurs ouverts, croissants (`/dev/fd`, `/proc/self/fd`).
-    pub fn numeros(&self) -> Vec<i32> {
-        self.entries.iter().enumerate()
-            .filter(|(_, slot)| slot.is_some())
-            .map(|(n, _)| n as i32)
-            .collect()
-    }
-
     /// Descripteur modifiable (avancee de l'offset, drapeaux).
     pub fn get_mut(&mut self, fd: i32) -> Option<&mut FileDesc> {
         if fd < 0 {
@@ -729,6 +772,15 @@ impl FdTable {
             }
             _ => false,
         }
+    }
+
+    /// Numeros ouverts dans `[premier, dernier]`.
+    pub fn numeros(&self, premier: u32, dernier: u32) -> Vec<i32> {
+        self.entries.iter().enumerate().skip(premier as usize)
+            .take_while(|(fd, _)| *fd <= dernier as usize)
+            .filter(|(_, slot)| slot.is_some())
+            .map(|(fd, _)| fd as i32)
+            .collect()
     }
 
     /// Nombre de descripteurs ouverts.
@@ -767,23 +819,20 @@ pub fn device_for_path(path: &str) -> Option<FdKind> {
     // resolus par la table de montages ; `None` : le RAMFS sert le chemin.
     //
     // BOUCHAUD_VFS_CHEMIN_CANONIQUE_V1 : la table compare des chemins
-    // canoniques. `"/proc/12/"` (BusyBox `ps` fait `stat("/proc/<pid>/")`),
-    // `"/proc/./12"` ou `"/dev//null"` designent le meme noeud ; sans cette
-    // normalisation, `ps` ne listait aucun processus. Une barre finale exige
-    // un repertoire : sur un fichier servi, le chemin retombe sur le RAMFS.
-    let dossier_exige = path.len() > 1 && path.ends_with('/');
+    // canoniques (`"/proc/./12"`, `"/dev//null"`). La barre finale, que la
+    // normalisation retire, est rendue : `Table::ouvre` exige alors un
+    // repertoire, sans ouvrir le fichier.
     let canonique;
     let path = if path.starts_with('/') {
-        canonique = crate::kernel::security::path::normalize_absolute(path);
+        let mut c = crate::kernel::security::path::normalize_absolute(path);
+        if path.ends_with('/') && c.len() > 1 { c.push('/'); }
+        canonique = c;
         canonique.as_str()
     } else {
         path
     };
     let (ouverture, _vnode) = montages().ouvre(path)?;
     Some(match ouverture {
-        crate::fs::vfs::Ouverture::Objet(_) | crate::fs::vfs::Ouverture::Contenu(_) if dossier_exige => {
-            return None;
-        }
         crate::fs::vfs::Ouverture::Objet(kind) => kind,
         crate::fs::vfs::Ouverture::Contenu(octets) => FdKind::Instantane(Arc::new(octets)),
         crate::fs::vfs::Ouverture::Dossier(_) => {
@@ -884,7 +933,7 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for DevFs {
 
 /// Les descripteurs ouverts du processus courant, un fichier par numero.
 fn descripteurs_ouverts() -> Vec<crate::fs::vfs::Entree> {
-    let numeros = crate::kernel::task::current_process().files.lock().numeros();
+    let numeros = crate::kernel::task::current_process().files.lock().numeros(0, u32::MAX);
     numeros.into_iter()
         .map(|n| crate::fs::vfs::Entree { nom: alloc::format!("{}", n), dossier: false })
         .collect()
@@ -1022,9 +1071,38 @@ fn processus_de(nom: &str) -> Option<Arc<crate::kernel::task::Process>> {
     crate::kernel::task::process_by_pid(nom.parse().ok()?)
 }
 
-/// Cible de `/proc/<pid|self>/exe` et `/cwd`.
+/// `/proc/self/{fd/<n>,cwd}/<reste>` devient `<dossier>/<reste>`. Le lien seul
+/// n'est pas touche : `readlink` et `lstat` doivent le voir.
+pub fn traverse_lien_proc(path: &str) -> Option<String> {
+    let apres = path.strip_prefix("/proc/self/")?;
+    let long = if apres.starts_with("fd/") { 3 + apres[3..].find('/')? } else { apres.find('/')? };
+    let (lien, reste) = apres.split_at(long);
+    if lien == "exe" || reste.trim_matches('/').is_empty() {
+        return None;
+    }
+    let mut cible = lien_proc(&path[..path.len() - reste.len()])?;
+    if cible == "/" {
+        cible.clear();
+    }
+    cible.push_str(reste);
+    Some(cible)
+}
+
+/// Cible de `/proc/<pid|self>/exe`, `/cwd` et `/fd/<n>` (fichier ou dossier).
 pub fn lien_proc(path: &str) -> Option<String> {
     let (nom, lien) = path.strip_prefix("/proc/")?.split_once('/')?;
+    if let Some(numero) = lien.strip_prefix("fd/") {
+        // Bun resout ainsi un dossier : il l'ouvre, puis lit ce lien.
+        let process = processus_de(nom)?;
+        let node = match process.files.lock().get(numero.parse().ok()?)?.kind {
+            FdKind::File(node) | FdKind::Dir(node) => node,
+            _ => return None,
+        };
+        let fs = crate::fs::ramfs::fs();
+        let chemin = crate::fs::ramfs::path_string(&fs, node);
+        // Supprime depuis l'ouverture : son ancien nom peut en designer un autre.
+        return (fs.resolve(&chemin, 0) == Some(node)).then_some(chemin);
+    }
     if !matches!(lien, "exe" | "cwd") {
         return None;
     }
@@ -1291,8 +1369,12 @@ fn proc_stat_processus(pid: u32) -> Option<Vec<u8>> {
     let mut nom = c.nom.rsplit('/').next().unwrap_or(&c.nom).replace(' ', "_");
     nom = nom.replace(')', "_");
     let rss_pages = c.rss_octets / crate::kernel::vmm::PAGE_SIZE;
+    // Les 52 champs de Linux (38 = exit_signal, SIGCHLD ; les inconnus a 0).
+    // busybox `ps`, `top` et `pgrep` avancent jusqu'au 39e sans regarder la
+    // fin de la ligne : avec 24 champs, ils lisaient au-dela de leur pile.
     Some(format!(
-        "{} ({}) {} {} 0 0 0 0 0 0 0 0 0 {} {} 0 0 0 0 {} 0 0 {} {}\n",
+        "{} ({}) {} {} 0 0 0 0 0 0 0 0 0 {} {} 0 0 0 0 {} 0 0 {} {} \
+         0 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n",
         c.pid,
         nom,
         c.etat as char,
@@ -1359,7 +1441,10 @@ fn carte_memoire() -> Vec<u8> {
     // L'image chargee. On n'en connait pas le decoupage en segments ici : une
     // seule ligne couvrant du debut de l'image au debut du tas suffit aux
     // consommateurs, et vaut mieux qu'une ligne inventee par segment.
-    let base_image = crate::kernel::vmm::user_load_base();
+    // Un executable a adresse fixe commence a sa premiere promesse, sous la
+    // base des PIE (BOUCHAUD_FENETRE_BASSE_V1).
+    let base_pie = crate::kernel::vmm::user_load_base();
+    let base_image = p.promesses.iter().next().map_or(base_pie, |v| v.debut.min(base_pie));
     if p.brk_start > base_image {
         texte.push_str(&format!(
             "{:012x}-{:012x} r-xp 00000000 00:00 0                          /{}\n",

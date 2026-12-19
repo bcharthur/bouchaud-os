@@ -334,7 +334,8 @@ pub fn signal_pending() -> bool {
             .signals
             .lock()
             .next_deliverable(task.masque_signaux.charge())
-            .is_some(),
+            .is_some()
+            || task.signaux_fil.load(Ordering::SeqCst) & !task.masque_signaux.charge() != 0,
         None => false,
     }
 }
@@ -359,6 +360,9 @@ pub fn signal_interrompt_attente() -> bool {
     // Le cas courant (aucun signal) reste un simple test de bits : cette
     // fonction est appelee a chaque reveil de `poll`. Le parcours du
     // registre n'a lieu que si un signal attend vraiment.
+    if signal_cible_a_effet() {
+        return true;
+    }
     if !signal_a_effet_en_attente() {
         return false;
     }
@@ -379,7 +383,18 @@ pub fn signal_a_effet_en_attente() -> bool {
 fn signaux_a_effet_pour_le_fil_courant() -> u64 {
     let Some(task) = try_current() else { return 0 };
     let signals = task.process.signals.lock();
-    let mut prets = signals.pending & !task.masque_signaux.charge();
+    signaux_a_effet(&signals, signals.pending & !task.masque_signaux.charge())
+}
+
+/// Un signal adresse au FIL COURANT, non bloque, et qui fera quelque chose.
+/// Aucun autre fil ne peut le prendre : rien a laisser au fil principal.
+pub fn signal_cible_a_effet() -> bool {
+    let Some(task) = try_current() else { return false };
+    let prets = task.signaux_fil.load(Ordering::SeqCst) & !task.masque_signaux.charge();
+    prets != 0 && signaux_a_effet(&task.process.signals.lock(), prets) != 0
+}
+
+fn signaux_a_effet(signals: &crate::kernel::signal::SignalState, mut prets: u64) -> u64 {
     let mut effet = 0u64;
     while prets != 0 {
         let signal = prets.trailing_zeros() + 1;
@@ -570,6 +585,33 @@ pub fn sort_appel_systeme() {
 pub fn reveille_pour_signal(pid: u32) {
     wake_for_signal(pid);
     crate::kernel::fd::notify_readiness();
+}
+
+/// BOUCHAUD_SIGNAL_CIBLE_V1 -- `tkill` / `tgkill` : pose `signal` sur le fil
+/// `tid` et ne reveille que lui. Faux s'il n'existe pas (dans `pid`).
+///
+/// Le signal etait pose sur le PROCESSUS : le premier fil en fin d'appel
+/// systeme le prenait, jamais celui qu'on visait s'il dormait dans un `futex`.
+/// JavaScriptCore suspend ainsi les fils qu'il balaie ; le ramasse-miettes de
+/// Claude Code attendait alors pour toujours (Trigkey, 19 decembre 2026).
+pub fn signale_fil(pid: Option<u32>, tid: u32, signal: u32) -> bool {
+    let registre = tasks();
+    for index in 0..registre.len() {
+        let tache = &registre[index];
+        if tache.tid != tid || tache.state == TaskState::Zombie || pid.is_some_and(|p| tache.process.pid != p) {
+            continue;
+        }
+        if signal != 0 {
+            // SeqCst, AVANT la transition : le parking publie `Blocked` puis
+            // relit ce mot, au moins l'un des deux voit l'autre.
+            tache.signaux_fil.fetch_or(1 << (signal - 1), Ordering::SeqCst);
+            if tache.state.reveille() {
+                publish_ready(index);
+            }
+        }
+        return true;
+    }
+    false
 }
 
 /// Termine de force toutes les taches (utilise apres une faute fatale).

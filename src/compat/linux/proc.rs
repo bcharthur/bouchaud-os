@@ -367,7 +367,15 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
     let argv = read_string_array(argv_addr, &mut budget)?;
     let envp = read_string_array(envp_addr, &mut budget)?;
 
-    let mut path = path;
+    // `/proc/self/exe` est un lien : un programme se relance ainsi lui-meme. La
+    // porte de securite n'a vu que le lien : la CIBLE est jugee ici.
+    let mut path = match crate::kernel::fd::lien_proc(&path) {
+        Some(cible) => {
+            crate::kernel::security::execution::authorize_user_path(&cible).map_err(|_| -errno::EACCES)?;
+            cible
+        }
+        None => path,
+    };
     let mut argv = argv;
     let process = task::current_process();
     let cwd = process.metadata.lock().cwd;
@@ -570,6 +578,7 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
     let fermes = process.files.lock().close_on_exec();
     crate::kernel::fd::ferme_hors_verrou(fermes);
     process.signals.lock().reset_for_exec();
+    task::current().signaux_fil.store(0, core::sync::atomic::Ordering::SeqCst);
     {
         // Nouvelle image, un seul fil : le groupe est rendu.
         let mut lifecycle = process.lifecycle.lock();
@@ -1109,13 +1118,36 @@ pub fn sys_setsid() -> i64 {
 /// tout `raise` en `ESRCH`, donc `abort()`, `assert()` et tout gestionnaire
 /// declenche depuis le programme lui-meme.
 pub fn sys_tkill(tid: u32, signal: u32) -> i64 {
-    match task::process_of_tid(tid) {
-        Some(process) => {
-            let pid = process.pid;
-            send_signal(pid, signal)
-        }
-        None => -errno::ESRCH,
+    signale_fil(None, tid, signal)
+}
+
+/// `tgkill(pid, tid, sig)` : comme `tkill`, le fil devant appartenir a `pid`.
+pub fn sys_tgkill(pid: i32, tid: i32, signal: u32) -> i64 {
+    if pid <= 0 || tid <= 0 {
+        return -errno::EINVAL;
     }
+    signale_fil(Some(pid as u32), tid as u32, signal)
+}
+
+fn signale_fil(pid: Option<u32>, tid: u32, signal: u32) -> i64 {
+    if signal as usize > signal::NSIG {
+        return -errno::EINVAL;
+    }
+    // SIGKILL tue le processus entier, quel que soit le fil vise.
+    if signal == signal::SIGKILL {
+        return match task::process_of_tid(tid) {
+            Some(p) if pid.map_or(true, |voulu| voulu == p.pid) => send_signal(p.pid, signal),
+            _ => -errno::ESRCH,
+        };
+    }
+    if !task::signale_fil(pid, tid, signal) {
+        return -errno::ESRCH;
+    }
+    if signal != 0 {
+        // Un `poll` entre son balayage et son parking doit le voir aussi.
+        crate::kernel::fd::notify_readiness();
+    }
+    0
 }
 
 /// Livre au plus un signal en attente avant le retour en ring 3.
@@ -1151,13 +1183,19 @@ pub(super) fn deliver_with_mask(frame: &mut TrapFrame, retour: Option<u64>) -> b
         // l'ordre est registre puis signals (`notify_parent_of_exit_for`).
         // Un signal IGNORE n'a rien a attendre : n'importe quel fil le
         // consomme. Seul celui qui fera quelque chose est laisse.
-        if task::signal_a_effet_en_attente() && task::laisse_le_signal_au_fil_principal() {
-            return false;
-        }
         // BOUCHAUD_SIGMASQUE_PAR_FIL_V1 : le masque du fil qui livre.
         let fil = task::current();
         let blocked = fil.masque_signaux.charge();
-        let (signal, action) = {
+        // BOUCHAUD_SIGNAL_CIBLE_V1 : d'abord ce qui est adresse a ce fil.
+        let cibles = fil.signaux_fil.load(core::sync::atomic::Ordering::SeqCst) & !blocked;
+        if cibles == 0 && task::signal_a_effet_en_attente() && task::laisse_le_signal_au_fil_principal() {
+            return false;
+        }
+        let (signal, action) = if cibles != 0 {
+            let signal = cibles.trailing_zeros() + 1;
+            fil.signaux_fil.fetch_and(!(1 << (signal - 1)), core::sync::atomic::Ordering::SeqCst);
+            (signal, process.signals.lock().actions[signal as usize - 1])
+        } else {
             let mut signals = process.signals.lock();
             match signals.next_deliverable(blocked) {
                 None => return false,

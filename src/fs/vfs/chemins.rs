@@ -14,6 +14,16 @@ pub fn sous_point<'a>(point: &str, chemin: &'a str) -> Option<&'a str> {
     }
 }
 
+/// `relatif` sans ses `/` finaux, et s'il en portait. `/proc/42/` designe
+/// le repertoire `42` (POSIX : une barre finale ne se resout que vers un
+/// repertoire). busybox `ps`, `top` et `pgrep` font `stat("/proc/<pid>/")`
+/// avant de lire un processus : sans ce retrait, procfs recevait `42/`, ne
+/// le reconnaissait pas, et `ps` n'affichait aucun processus. Pur.
+pub fn sans_barre_finale(relatif: &str) -> (&str, bool) {
+    let nu = relatif.trim_end_matches('/');
+    (nu, nu.len() != relatif.len())
+}
+
 /// Inode stable d'un chemin relatif (FNV-1a) : le meme fichier a la meme
 /// identite d'une ouverture a l'autre, sans table a tenir.
 pub fn inode_de(relatif: &str) -> u64 {

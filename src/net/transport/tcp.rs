@@ -662,6 +662,11 @@ impl TcpConn {
         self.pump(budget);
     }
 
+    /// Prochain octet attendu : avance a chaque donnee et au FIN du pair.
+    pub fn prochain_recu(&self) -> u32 {
+        self.ack
+    }
+
     /// Fait avancer la connexion : lit les segments disponibles, acquitte, et
     /// range les donnees dans `rx`.
     ///

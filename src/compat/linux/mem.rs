@@ -247,10 +247,17 @@ pub fn sys_brk(addr: u64) -> i64 {
         }
         if addr > current {
             let start = (current + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
-            let end = (addr + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
+            let Some(end) = addr.checked_add(PAGE_SIZE - 1).map(|fin| fin & !(PAGE_SIZE - 1)) else {
+                return current as i64;
+            };
             if end > start {
                 let growth = end - start;
-                if !borrowed.tient_sous_limite(growth) {
+                // BOUCHAUD_PLAGE_UTILISATEUR_V1 : comme Linux, le tas s'arrete
+                // a la premiere region qui le suit et ne sort jamais de
+                // l'espace utilisateur.
+                if !plage_user_valide(start, growth)
+                    || vma::chevauche(&borrowed.promesses, start, end)
+                    || !borrowed.tient_sous_limite(growth) {
                     return current as i64;
                 }
                 vma::remplace(
@@ -305,14 +312,7 @@ pub fn sys_brk(addr: u64) -> i64 {
 
 
 fn plage_user_valide(base: u64, length: u64) -> bool {
-    if length == 0 {
-        return false;
-    }
-    let fin = match base.checked_add(length) {
-        Some(fin) => fin,
-        None => return false,
-    };
-    vmm::is_user_addr(base) && vmm::is_user_addr(fin - 1)
+    vmm::is_user_range(base, length)
 }
 
 fn choisit_base_mmap(
@@ -631,7 +631,9 @@ pub fn sys_munmap(addr: u64, length: u64) -> i64 {
         Some(value) => value & !(PAGE_SIZE - 1),
         None => return -errno::EINVAL,
     };
-    if addr.checked_add(length).is_none() {
+    // BOUCHAUD_PLAGE_UTILISATEUR_V1 : sans cette garde, un programme retirait
+    // les pages du NOYAU, dont les tables sont partagees par tous les espaces.
+    if !plage_user_valide(addr, length) {
         return -errno::EINVAL;
     }
 
@@ -692,7 +694,18 @@ pub fn sys_mprotect(addr: u64, length: u64, prot: u32) -> i64 {
     // Clean cache frames are deliberately shared without COW. Never make one
     // writable in place: that would grant one process writes into every other
     // address space mapping the same ELF page.
-    if prot & PROT_WRITE != 0 && process.has_clean_pages(addr, length) {
+    //
+    // BOUCHAUD_PAGE_PROPRE_PRIVATISEE_V1 : une page de DONNEES est retiree plus
+    // bas ; l'acces suivant en fait une copie privee, comme sous Linux. Une
+    // page de CODE ne devient jamais inscriptible.
+    let propres = if prot & PROT_WRITE != 0 {
+        process.plages_propres(addr, length)
+    } else {
+        alloc::vec::Vec::new()
+    };
+    let code = |debut: u64, fin: u64| process.promesses.recouvrantes(debut, fin)
+        .any(|vma| vma.drapeaux & vmm::PTE_PRESENT != 0 && vma.drapeaux & vmm::PTE_NO_EXEC == 0);
+    if propres.iter().any(|&(debut, fin)| code(debut, fin)) {
         let count = CLEAN_WRITE_REJECTS.fetch_add(1, Ordering::Relaxed) + 1;
         crate::kernel::dmesg::log_fmt(format_args!(
             "[MM-CLEAN-WRITE-REJECT] pid={} addr={:#x} len={} count={}",
@@ -750,6 +763,9 @@ pub fn sys_mprotect(addr: u64, length: u64, prot: u32) -> i64 {
         );
     }
 
+    let retirees: alloc::vec::Vec<_> = propres.into_iter().map(|(debut, fin)| {
+        (process.retire_clean_pages(debut, fin - debut), process.space.prepare_unmap(debut, fin - debut))
+    }).collect();
     let invalidation = process
         .space
         .prepare_protect(addr, length, prot_to_flags(prot));
@@ -758,6 +774,10 @@ pub fn sys_mprotect(addr: u64, length: u64, prot: u32) -> i64 {
     task::retire_fault_range(pml4, addr, length);
     if let Some(invalidation) = invalidation {
         execute_process_invalidation(&process_rc, invalidation);
+    }
+    // Le cache ne reprend ses pages qu'apres l'invalidation de tous les coeurs.
+    for (cles, retirement) in retirees {
+        finish_mapping_replacement(&process_rc, Some(retirement), &[], &cles);
     }
     // A VMA may be split by mprotect without a new mmap. Keep this
     // diagnostic on the successful path, after releasing the MM lock.
@@ -773,7 +793,9 @@ pub fn sys_mremap(
     flags: u32,
 ) -> i64 {
     const MREMAP_MAYMOVE: u32 = 1;
-    if old_size == 0 || new_size == 0 {
+    // MREMAP_FIXED et MREMAP_DONTUNMAP ne sont pas fournis. Les ignorer rendait
+    // un succes SANS deplacer : l'appelant demappait ensuite son propre code.
+    if old_size == 0 || new_size == 0 || flags & !MREMAP_MAYMOVE != 0 {
         return -errno::EINVAL;
     }
     // Linux : l'ancienne zone doit etre entierement mappee, sinon EFAULT. La libc

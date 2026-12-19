@@ -40,6 +40,8 @@ jobs:
           target-hote/parcours
           rustc --edition 2021 --test tools/fs/test_ecrit_contenu.rs -o target-hote/ecrit-contenu
           target-hote/ecrit-contenu
+          rustc --edition 2021 --test tools/fs/test_vfs.rs -o target-hote/vfs
+          target-hote/vfs
 
       - name: QEMU
         run: tools/ci/apt-installe-ubuntu.sh qemu-system-x86 build-essential file musl-tools nbdkit nbdkit-plugin-python

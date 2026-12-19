@@ -13,6 +13,8 @@
 pub mod atelier;
 pub mod atelier_format;
 pub mod backing;
+#[cfg(volume_outils)]
+mod outils_index;
 #[cfg(volume_rr)]
 pub mod volume_rr;
 pub mod backing_attrib;
