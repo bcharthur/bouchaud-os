@@ -736,8 +736,14 @@ pub(super) enum GenreVolume {
 fn chemin_admis(path: &str, genre: GenreVolume) -> bool {
     #[cfg(volume_outils)]
     if genre == GenreVolume::Outils {
-        return matches!(path,
-            "usr/bin/claude" | "usr/lib/claude-code/claude" | "usr/lib/claude-code/manifest.json");
+        // Claude Code, et ce qu'il attend d'un terminal (Python, curl, cc).
+        // `publie_volume` ne remplace aucun fichier deja present.
+        if path.starts_with("usr/lib/claude-code/") {
+            return matches!(path, "usr/lib/claude-code/claude" | "usr/lib/claude-code/manifest.json");
+        }
+        return ["usr/bin/", "usr/lib/", "usr/libexec/gcc/", "usr/include/", "usr/x86_64-alpine-linux-musl/"]
+            .iter().any(|p| path.starts_with(p))
+            || matches!(path, "etc/ssl/cert.pem" | "usr/share/misc/magic.mgc");
     }
     if genre == GenreVolume::Rust {
         path.starts_with("usr/lib/rust/")

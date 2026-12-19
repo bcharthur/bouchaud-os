@@ -617,6 +617,9 @@ def fait_outils(args) -> int:
             if subprocess.run([str(RACINE / "tools/ci/run_claude_natif.sh"), str(banc), version, str(Path(d) / "essai")],
                               cwd=RACINE).returncode:
                 raise Refus(f"essai_en_vm_refuse {version} : rien n'est publie")
+        if args.complement:
+            # Les outils du terminal (prepare_outils_terminal.sh).
+            shutil.copytree(args.complement, stage, dirs_exist_ok=True)
         sequence = int(time.time())
         index = travail / f"claude-{version}-{sequence}.index"
         rr = DONNEES / "canal" / "rr"
@@ -1644,6 +1647,8 @@ def parseur() -> argparse.ArgumentParser:
     x = sp.add_parser("outils", help="mettre a jour Claude Code sur le Trigkey, sans nouvelle image")
     x.add_argument("--version", default="stable", help="stable, latest ou X.Y.Z")
     x.add_argument("--base", type=Path, default=os.environ.get("BO_OUTILS_BASE"), help="stage de l'essai en VM")
+    x.add_argument("--complement", type=Path, default=os.environ.get("BO_OUTILS_COMPLEMENT"),
+                   help="outils du terminal (prepare_outils_terminal.sh), joints a Claude Code")
     x.add_argument("--sans-essai", action="store_true", help="publier sans essai en VM (consigne NOT_RUN)")
     x.add_argument("--sans-publier", action="store_true", help="index signe pour BO_OUTILS_INDEX seulement")
     x.set_defaults(f=fait_outils)

@@ -149,15 +149,17 @@ class Volume(unittest.TestCase):
             construit_rust(self.stage, self.miroir, p, ipaddress.ip_address("127.0.0.1"), 8765)
 
     def test_outils_signes(self):
-        for chemin in (*CLAUDE, "usr/lib/claude-code/.credentials.json", "usr/bin/rg"):
-            f = self.stage / chemin
+        complement = ("usr/bin/python3", "usr/lib/python3.12/os.py", "etc/ssl/cert.pem")
+        stage = self.stage.parent / "outils"
+        for chemin in (*CLAUDE, *complement, "usr/lib/claude-code/.credentials.json", "etc/passwd", "home/x"):
+            f = stage / chemin
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_bytes(chemin.encode())
         d = self.stage.parent
         subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", d / "cle.pem"], check=True)
         subprocess.run(["openssl", "pkey", "-in", d / "cle.pem", "-pubout", "-out", d / "pub.pem"], check=True)
         with contextlib.redirect_stdout(io.StringIO()):
-            construit_outils(self.stage, self.miroir, d / "outils.index", d / "cle.pem", 7)
+            construit_outils(stage, self.miroir, d / "outils.index", d / "cle.pem", 7)
         index = (d / "outils.index").read_bytes()
         magie, sequence, taille = struct.unpack(">8sQI", index[:20])
         self.assertEqual((magie, sequence, len(index)), (b"BOOUTIL1", 7, 20 + 36 + 64))
@@ -168,13 +170,13 @@ class Volume(unittest.TestCase):
         # Mêmes blocs que les autres volumes, donc même contrôle.
         blocs = verifie(b"\0" * 6 + index[16:-64], self.miroir)
         with tarfile.open(fileobj=io.BytesIO(b"".join(gzip.decompress(p.read_bytes()) for p in blocs.values()))) as tar:
-            self.assertEqual(sorted(CLAUDE), sorted(tar.getnames()))
+            self.assertEqual(sorted((*CLAUDE, *complement)), sorted(tar.getnames()))
         with self.assertRaisesRegex(ValueError, "signature"):
-            construit_outils(self.stage, self.miroir, d / "autre.index", d / "absente.pem", 8)
+            construit_outils(stage, self.miroir, d / "autre.index", d / "absente.pem", 8)
         self.assertFalse((d / "autre.index").exists())
-        (self.stage / "usr/bin/claude").unlink()
+        (stage / "usr/bin/claude").unlink()
         with self.assertRaisesRegex(ValueError, "usr/bin/claude"):
-            construit_outils(self.stage, self.miroir, d / "autre.index", d / "cle.pem", 8)
+            construit_outils(stage, self.miroir, d / "autre.index", d / "cle.pem", 8)
 
     def test_corruption(self):
         index = self.index()

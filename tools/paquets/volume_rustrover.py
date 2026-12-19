@@ -95,14 +95,12 @@ def construit(stage, miroir, index, ip, port):
         if not (stage / chemin).is_file():
             raise ValueError("fichier absent " + chemin)
     garder_cache = cache_plugins_valide(stage)
-    def selection(nom):
-        if nom.startswith("usr/lib/rust/"):
-            return False
-        if nom == CACHE_PLUGINS and not garder_cache:
-            return False
-        return nom.startswith(PREFIXES) or nom in FICHIERS
+    archive(stage, miroir, index, ip, port, MAX,
+            lambda nom: selection_ide(nom) and (garder_cache or nom != CACHE_PLUGINS))
 
-    archive(stage, miroir, index, ip, port, MAX, selection)
+
+def selection_ide(nom):
+    return not nom.startswith("usr/lib/rust/") and (nom.startswith(PREFIXES) or nom in FICHIERS)
 
 
 OUTILS = {"usr/bin/ld", "usr/lib/libbfd-2.42.so", "usr/lib/libctf.so.0",
@@ -110,6 +108,16 @@ OUTILS = {"usr/bin/ld", "usr/lib/libbfd-2.42.so", "usr/lib/libctf.so.0",
 CARGO = "usr/lib/rust/cargo-home/"
 CONNEXION = {"usr/bin/xdg-open", "usr/lib/node/bin/node"} | ATELIER
 CLAUDE = {"usr/bin/claude", "usr/lib/claude-code/claude", "usr/lib/claude-code/manifest.json"}
+# La meme liste que `chemin_admis` (src/fs/tar.rs) : un autre chemin ferait
+# refuser le volume entier par le noyau.
+OUTILS_PREFIXES = ("usr/bin/", "usr/lib/", "usr/libexec/gcc/", "usr/include/", "usr/x86_64-alpine-linux-musl/")
+OUTILS_FICHIERS = {"etc/ssl/cert.pem", "usr/share/misc/magic.mgc"}
+
+
+def outil_admis(nom):
+    if nom.startswith("usr/lib/claude-code/"):
+        return nom in CLAUDE
+    return nom.startswith(OUTILS_PREFIXES) or nom in OUTILS_FICHIERS
 
 
 def construit_rust(stage, miroir, index, ip, port):
@@ -119,21 +127,22 @@ def construit_rust(stage, miroir, index, ip, port):
         if not (stage / nom).is_file():
             raise ValueError("fichier absent " + nom)
 
-    def selection(nom):
-        if nom.startswith(CARGO):
-            return nom == CARGO + "config.toml" or nom.startswith(CARGO + "registry/")
-        return (nom in OUTILS or nom in CONNEXION or nom.startswith(("usr/lib/rust/", "etc/terminfo/"))
-                or nom.startswith("opt/rustrover/plugins/vcs-github/lib/") and nom.endswith(".jar"))
+    archive(stage, miroir, index, ip, port, 1 << 30, selection_rust, APPLETS)
 
-    archive(stage, miroir, index, ip, port, 1 << 30, selection, APPLETS)
+
+def selection_rust(nom):
+    if nom.startswith(CARGO):
+        return nom == CARGO + "config.toml" or nom.startswith(CARGO + "registry/")
+    return (nom in OUTILS or nom in CONNEXION or nom.startswith(("usr/lib/rust/", "etc/terminfo/"))
+            or nom.startswith("opt/rustrover/plugins/vcs-github/lib/") and nom.endswith(".jar"))
 
 
 def construit_outils(stage, miroir, index, cle, sequence=None):
-    """Claude Code seul. L'index ne nomme aucun serveur : le noyau garde le sien."""
+    """Claude Code et les outils du terminal. L'index ne nomme aucun serveur : le noyau garde le sien."""
     for nom in CLAUDE:
         if not (stage / nom).is_file():
             raise ValueError("fichier absent " + nom)
-    taille, blocs = decoupe(stage, miroir, index.parent, 1 << 30, CLAUDE.__contains__)
+    taille, blocs = decoupe(stage, miroir, index.parent, 1 << 30, outil_admis)
     sequence = int(time.time()) if sequence is None else sequence
     message = struct.pack(">8sQI", b"BOOUTIL1", sequence, taille) + b"".join(blocs)
     ecrit_index(index, message + signe(message, cle), taille, blocs, f" sequence={sequence}")

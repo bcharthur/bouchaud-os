@@ -7,7 +7,7 @@ RustRover, Rust, Cargo, Git, Node.js, Claude Code et Codex tournent sur le Trigk
 | Élément | Rôle | Sources |
 |---|---|---|
 | Volumes signés | RustRover, puis Rust / Node / outils du terminal, puis Claude Code, en blocs de 8 Mio, lus sur le disque à la demande (768 Mio de RAM au plus). L'index SHA-256 est compilé dans le noyau signé : un bloc non conforme n'est jamais servi. | `src/fs/volume_rr.rs`, `tools/paquets/` |
-| Volume « outils » | Claude Code, seul volume qui se met à jour sans refaire l'image : son index est signé (Ed25519, clé que le système reconnaît déjà). | `src/fs/outils_index.rs`, `src/fs/volume_rr.rs` |
+| Volume « outils » | Claude Code et ses outils de terminal (Python, pip, curl, cc, make, patch, ssh : `tools/paquets/prepare_outils_terminal.sh`, banc `tools/ci/run_outils_terminal.sh`), seul volume qui se met à jour sans refaire l'image : son index est signé (Ed25519, clé que le système reconnaît déjà). | `src/fs/outils_index.rs`, `src/fs/volume_rr.rs` |
 | Atelier durable | `/home/atelier` (dépôts, réglages de l'IDE, sessions) en copie sur écriture sur la partition STATE. Une coupure laisse l'ancien état entier ou le nouveau. | `src/fs/atelier.rs`, `src/fs/atelier_format.rs` |
 | Cache de blocs | Les blocs des volumes restent sur STATE : RustRover s'ouvre après un redémarrage sans PC ni réseau. | `src/fs/atelier.rs` |
 | Pont X11 | Fenêtre de RustRover, clavier, souris, molette, presse-papiers partagé avec le bureau. | `userland/apps/xbridge/xbridge.c` |
