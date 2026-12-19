@@ -107,6 +107,7 @@ jobs:
       - name: Demarrage de CETTE image sous QEMU/OVMF
         env:
           BO_QEMU_NVME_SERIE: ${{ secrets.BOUCHAUD_NVME_SERIE }}
+          BO_QEMU_MEM: '4096' # ramdisk complet decompresse : 253 Mio d'un seul tenant
         run: bash tools/release/smoke_trigkey_ab_qemu.sh target/atelier
       - uses: actions/upload-artifact@v4
         with:

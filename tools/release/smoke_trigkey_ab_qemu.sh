@@ -27,7 +27,7 @@ cp "$OUT/disque-ab.img" "$JETABLE/disque-essai.img"
 cp "$OVMF/OVMF_VARS_4M.fd" "$JETABLE/vars-qemu.fd"
 LOG="$OUT/boot-qemu.log"
 : > "$LOG"
-qemu-system-x86_64 -machine q35 -m 2048 -smp 2 -cpu max \
+qemu-system-x86_64 -machine q35 -m "${BO_QEMU_MEM:-2048}" -smp 2 -cpu max \
   -drive if=pflash,format=raw,unit=0,readonly=on,file="$OVMF/OVMF_CODE_4M.fd" \
   -drive if=pflash,format=raw,unit=1,file="$JETABLE/vars-qemu.fd" \
   -drive if=none,id=disque,format=raw,file="$JETABLE/disque-essai.img" \

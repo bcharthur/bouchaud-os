@@ -47,7 +47,7 @@ case "$PROFIL" in
     # tous. Elle ne porte ni jeton BRDP (le canal de pilotage est alors ferme),
     # ni numero de serie en clair.
     if [ "${BO_IMAGE_PUBLIQUE:-0}" = 1 ]; then
-      [ "$PROFIL" = lab-nvme ] && [ -z "${BOUCHAUD_DEBUG_TOKEN:-}" ] && [ -z "${BO_FIRMWARE_WIFI_BT:-}" ] \
+      [ "$PROFIL" = lab-nvme ] && ! [ -v BOUCHAUD_DEBUG_TOKEN ] && [ -z "${BO_FIRMWARE_WIFI_BT:-}" ] \
         || { echo "TRIGKEY_AB_REFUSE image_publique : profil lab-nvme, sans jeton ni firmware" >&2; exit 2; }
     else
       [ "${#BOUCHAUD_DEBUG_TOKEN}" -ge 32 ] 2>/dev/null || { echo "TRIGKEY_AB_REFUSE lab_jeton_brdp_absent_ou_court" >&2; exit 2; }

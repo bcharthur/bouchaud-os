@@ -213,7 +213,8 @@ pub fn annonce() {
     if matches!(POLITIQUE, regle::Politique::NvmeInstalle) {
         crate::serial_println!(
             "BOUCHAUD_DISQUES_INTERNES lecture_seule=0 image=lab-nvme nvme_autorise={}",
-            if SERIE_AUTORISEE.is_some() { "numero-de-serie" } else { "aucun" },
+            if SERIE_AUTORISEE.is_some() { "numero-de-serie" }
+            else if SERIE_EMPREINTE.is_some() { "empreinte" } else { "aucun" },
         );
         return;
     }
