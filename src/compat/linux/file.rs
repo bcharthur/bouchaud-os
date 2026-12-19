@@ -112,6 +112,19 @@ fn absolute_at(dirfd: i32, path: &str) -> Result<String, i64> {
     ))
 }
 
+/// BOUCHAUD_STAT_DIRFD_V1 : la cible de `newfstatat`, `statx` et `faccessat`.
+/// `dirfd` etait ignore : un chemin relatif se resolvait depuis le repertoire
+/// COURANT, et `shutil.rmtree` de Python, qui compare `fstatat(dirfd, nom)` a
+/// `fstat`, refusait de vider un dossier ou l'y croyait absent. Un chemin
+/// absolu ou relatif a `AT_FDCWD` garde la resolution de `stat`.
+fn chemin_at(dirfd: i32, path: &str) -> Result<String, i64> {
+    if dirfd == AT_FDCWD || path.starts_with('/') {
+        Ok(absolute(path))
+    } else {
+        absolute_at(dirfd, path)
+    }
+}
+
 /// Recheck the RESOLVED backend target, not only the raw syscall arguments.
 /// This closes the dirfd close/reuse window between the architecture gate and
 /// the filesystem backend: if another thread changes the fd, the second check
@@ -2004,10 +2017,14 @@ fn stat_gpu_render() -> [u8; 144] {
 }
 
 pub fn sys_stat_path(path_addr: u64, out: u64, _no_follow: bool) -> i64 {
-    let path = match crate::kernel::abi::resolve_user_path(path_addr) {
-        Some(path) => absolute(&path),
-        None => return -errno::EFAULT,
-    };
+    match crate::kernel::abi::resolve_user_path(path_addr) {
+        Some(path) => stat_chemin(absolute(&path), out),
+        None => -errno::EFAULT,
+    }
+}
+
+/// `struct stat` d'un chemin deja absolu.
+fn stat_chemin(path: String, out: u64) -> i64 {
     if let Some(numero) = descripteur_ouvert(&path) {
         return sys_fstat(numero, out); // BOUCHAUD_DESCRIPTEUR_PAR_CHEMIN_V1
     }
@@ -2131,16 +2148,32 @@ fn statx_depuis_stat(stat: &[u8; 144]) -> [u8; 256] {
 /// `newfstatat`.
 pub fn sys_newfstatat(dirfd: i32, path_addr: u64, out: u64, flags: u32) -> i64 {
     const AT_EMPTY_PATH: u32 = 0x1000;
-    let path = crate::kernel::abi::resolve_user_path(path_addr).unwrap_or_default();
-    if path.is_empty() || flags & AT_EMPTY_PATH != 0 {
+    let path = match crate::kernel::abi::resolve_user_path(path_addr) {
+        Some(path) => path,
+        None if flags & AT_EMPTY_PATH != 0 => String::new(),
+        None => return -errno::EFAULT,
+    };
+    // AT_EMPTY_PATH AUTORISE un chemin vide ; un chemin fourni garde son sens.
+    if path.is_empty() {
         return sys_fstat(dirfd, out);
     }
-    sys_stat_path(path_addr, out, false)
+    match chemin_at(dirfd, &path) {
+        Ok(path) => stat_chemin(path, out),
+        Err(code) => code,
+    }
 }
 
 /// `statx` : `struct statx` de 256 octets.
 pub fn sys_statx(dirfd: i32, path_addr: u64, _flags: u32, _mask: u32, out: u64) -> i64 {
     let path = crate::kernel::abi::resolve_user_path(path_addr).unwrap_or_default();
+    let path = if path.is_empty() {
+        path
+    } else {
+        match chemin_at(dirfd, &path) {
+            Ok(path) => path,
+            Err(code) => return code,
+        }
+    };
     // BOUCHAUD_DESCRIPTEUR_PAR_CHEMIN_V1 : `/dev/fd/N` vaut `statx(N, "")`.
     let (dirfd, path) = match descripteur_ouvert(&path) {
         Some(numero) if !path.is_empty() => (numero, String::new()),
@@ -2171,7 +2204,7 @@ pub fn sys_statx(dirfd: i32, path_addr: u64, _flags: u32, _mask: u32, out: u64) 
             Err(()) => return -errno::EBADF,
         }
     } else {
-        resolve(&absolute(&path))
+        resolve(&path)
     };
 
     let (mode, size, uid, gid, inode, dates) = match node {
@@ -2192,9 +2225,9 @@ pub fn sys_statx(dirfd: i32, path_addr: u64, _flags: u32, _mask: u32, out: u64) 
             (mode, size, entry.uid as u32, entry.gid as u32, node as u64,
                 [(entry.atime, entry.atime_ns), (0, 0), (entry.ctime, 0), (entry.mtime, entry.mtime_ns)])
         }
-        None if !path.is_empty() && device_for_path(&absolute(&path)).is_some() => {
+        None if !path.is_empty() && device_for_path(&path).is_some() => {
             let maintenant = crate::kernel::abi::unix_time();
-            match device_for_path(&absolute(&path)) {
+            match device_for_path(&path) {
                 Some(FdKind::Instantane(contenu)) => {
                     (S_IFREG | 0o444, contenu.len() as u64, 0, 0, 1, [(maintenant, 0); 4])
                 }
@@ -2230,9 +2263,12 @@ pub fn sys_statx(dirfd: i32, path_addr: u64, _flags: u32, _mask: u32, out: u64) 
 }
 
 /// `access` / `faccessat`.
-pub fn sys_access(path_addr: u64, _mode: u32) -> i64 {
+pub fn sys_faccessat(dirfd: i32, path_addr: u64, _mode: u32) -> i64 {
     let path = match crate::kernel::abi::resolve_user_path(path_addr) {
-        Some(path) => absolute(&path),
+        Some(path) => match chemin_at(dirfd, &path) {
+            Ok(path) => path,
+            Err(code) => return code,
+        },
         None => return -errno::EFAULT,
     };
     if descripteur_ouvert(&path).is_some() || super::pty::existe(&path)

@@ -568,8 +568,8 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
         FSTAT => file::sys_fstat(args[0] as i32, args[1]),
         NEWFSTATAT => file::sys_newfstatat(args[0] as i32, args[1], args[2], args[3] as u32),
         STATX => file::sys_statx(args[0] as i32, args[1], args[2] as u32, args[3] as u32, args[4]),
-        ACCESS => file::sys_access(args[0], args[1] as u32),
-        FACCESSAT => file::sys_access(args[1], args[2] as u32),
+        ACCESS => file::sys_faccessat(file::AT_FDCWD, args[0], args[1] as u32),
+        FACCESSAT => file::sys_faccessat(args[0] as i32, args[1], args[2] as u32),
         READLINK => file::sys_readlink(args[0], args[1], args[2] as usize),
         READLINKAT => file::sys_readlink(args[1], args[2], args[3] as usize),
         GETDENTS64 => file::sys_getdents64(args[0] as i32, args[1], args[2] as usize),
@@ -590,6 +590,10 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
         // de son modele. Retourner succes ou copier le contenu serait un faux
         // hardlink et casserait les garanties POSIX.
         LINK => -errno::ENOTSUP,
+        // BOUCHAUD_XATTR_NON_PORTES_V1 : le RAMFS ne porte pas d'attributs
+        // etendus. ENOTSUP est la reponse d'un tel systeme de fichiers, que
+        // `cp -a` et `shutil.copy2` tolerent ; ENOSYS les faisait echouer.
+        SETXATTR..=FREMOVEXATTR => -errno::ENOTSUP,
         // BOUCHAUD_INOTIFY_V1 : surveillance de fichiers (fs/inotify.rs).
         INOTIFY_INIT1 => file::sys_inotify_init(args[0] as u32),
         INOTIFY_INIT => file::sys_inotify_init(0),
