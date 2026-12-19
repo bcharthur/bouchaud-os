@@ -286,6 +286,15 @@ Des tags uniques permettent de conserver une preuve par candidat. Les
 tags `v*` restent réservés à la publication et les checks de main
 continuent à s'appliquer à la PR.
 
+Pour une PR interne ouverte vers `main`, depuis la racine de la branche
+à qualifier, `python3 tools/ci/fabric_publie.py` affiche le plan sans écrire.
+Avec `--publier`, la commande pousse la tête et, si FULL est exigé, son tag
+dans une seule transaction Git. Elle accepte également une tête déjà poussée
+dont le tag manque. Un second appel sur une tête déjà qualifiée ne relance rien.
+La commande refuse les brouillons, les arbres sales, une base à intégrer et
+les PR empilées dont une autre tête ouverte est incluse dans le candidat.
+Les preuves locales SMP8 et le verdict Integration restent requis par FULL.
+
 Sur la tête à qualifier, pour lancer FABRIC sur la PR #386 :
 
 ```bash
