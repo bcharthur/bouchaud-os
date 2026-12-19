@@ -376,3 +376,23 @@ fn un_numero_grave_mal_forme_n_autorise_rien() {
     }
     assert_eq!(serie_autorisee(None), None);
 }
+
+/// Une image publique ne connait que l'empreinte du numero : meme verdict.
+#[test]
+fn le_numero_par_empreinte_rend_le_meme_verdict() {
+    // Empreinte de substitution, sensible a chaque octet et a la longueur.
+    fn h(o: &[u8]) -> [u8; 32] {
+        let mut e = [o.len() as u8; 32];
+        for (i, c) in o.iter().enumerate() { e[i] ^= *c; }
+        e
+    }
+    let a = h(b"BO_INTERNE");
+    for bon in ["BO_INTERNE", "   BO_INTERNE"] {
+        assert_eq!(identite_nvme_empreinte(&champ(bon), &a, h), Identite::Autorisee);
+    }
+    for autre in ["BO_INTERN", "BO_INTERNE2", "bo_interne", "TEMOIN"] {
+        assert_eq!(identite_nvme_empreinte(&champ(autre), &a, h), Identite::Etrangere, "{autre}");
+    }
+    assert_eq!(identite_nvme_empreinte(&champ(""), &h(b""), h), Identite::Inconnue);
+    assert_eq!(identite_nvme_empreinte(b"court", &h(b"court"), h), Identite::Inconnue);
+}

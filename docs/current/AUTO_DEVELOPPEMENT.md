@@ -78,7 +78,22 @@ Chaîne existante, inchangée : `release-trigkey.yml` (manuel, environnement pro
 
 Pour récupérer une release **privée** sans PC (l'artefact `release-trigkey-signee` du workflow, conservé 7 jours, ou une étiquette) : `tools/lab/relais_ota_github.sh release <étiquette>` (ou `run <n°> <artefact>`) télécharge avec le `gh` déjà connecté, contrôle `SHA256SUMS`, et sert en lecture seule `127.0.0.1:8099/rel/`. Il faut une image construite avec `BO_OTA_SOURCE="http://<miroir PC> http://127.0.0.1:8099/rel"` (le PC reste servi en premier). Puis `bo-update verifier`. **`NOT_RUN`** : aucune image avec cette source n'existe encore, aucune release signée non plus ; le dépôt n'engage aucune clé de production.
 
-**Décision d'Arthur requise** : créer l'environnement protégé `trigkey-testing` avec le secret `BOUCHAUD_RELEASE_ED25519_PEM` et engager la moitié publique dans `src/kernel/update/cles_production.rs`, ou autoriser une clé LAB dans un environnement protégé. Tant que ce n'est pas fait, `release-trigkey.yml` refuse (fail closed).
+### Canal atelier : le système de développement, construit et signé par GitHub
+
+`.github/workflows/trigkey-atelier.yml` (manuel, depuis `main` qualifié) construit l'image `lab-nvme`, la démarre sous QEMU, la signe dans l'environnement protégé `trigkey-testing` et la publie sous l'étiquette `trigkey-atelier`. `bo-ota` la prend en HTTPS, sans relais. Sa clé n'est ni celle de production ni celle du PC de labo ; seule une image `lab-nvme` la reconnaît (`src/kernel/update/cle_atelier.rs`).
+
+Le dépôt est public, donc l'image aussi : ni jeton BRDP (pilotage à distance fermé), ni firmware radio (Ethernet seulement), ni numéro de série en clair (son SHA-256). La clé du PC reste reconnue : un déploiement depuis le PC rétablit BRDP.
+
+Ouverture, une fois, par Arthur :
+
+1. `openssl genpkey -algorithm ed25519 -out atelier.pem`, puis `python3 tools/release/cle_publique.py atelier.pem --nom atelier` ;
+2. par une PR, `CLE_ATELIER: Option<&str> = Some("<64 hex>")` dans `src/kernel/update/cle_atelier.rs` ;
+3. GitHub → Settings → Environments → `trigkey-testing` → secret `BOUCHAUD_ATELIER_ED25519_PEM` = contenu de `atelier.pem` ;
+4. Settings → Secrets and variables → Actions : secret `BOUCHAUD_NVME_SERIE` (champ `nvme_serie` de `lab.json`) et variable `BOUCHAUD_CLE_LAB_PUBLIQUE` (contenu de `lab.pub`) ;
+5. un dernier déploiement depuis le PC (`bplab.py deployer`) : le système installé reconnaît alors la nouvelle clé ;
+6. Actions → « Trigkey atelier » → Run workflow, puis approuver la signature.
+
+Les index des volumes (`tools/paquets/index/`) doivent suivre ceux du Trigkey. Leurs blocs sont déjà sur STATE ; les reconstruire ou les rétablir après une perte de STATE demande encore le PC.
 
 ## Stockage des identifiants : état et conception
 

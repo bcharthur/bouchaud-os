@@ -46,6 +46,7 @@ from pathlib import Path
 
 RACINE = Path(__file__).resolve().parent.parent.parent
 CLES_PRODUCTION = RACINE / "src/kernel/update/cles_production.rs"
+CLE_ATELIER = RACINE / "src/kernel/update/cle_atelier.rs"
 MATERIEL_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 VERSION_RE = re.compile(r"^[A-Za-z0-9._+-]{1,64}$")
 # En-tete SPKI DER d'une cle publique Ed25519 (RFC 8410), suivi des 32 octets.
@@ -78,6 +79,13 @@ def cles_production(texte: str) -> list[tuple[str, str]]:
     """Les cles publiques ENGAGEES (hors commentaires)."""
     sans = "\n".join(l.split("//", 1)[0] for l in texte.splitlines())
     return re.findall(r'\(\s*"([^"]+)"\s*,\s*"([0-9a-f]{64})"\s*\)', sans)
+
+
+def cle_atelier(texte: str) -> str | None:
+    """BOUCHAUD_CANAL_ATELIER_V1 : la cle publique engagee du canal atelier."""
+    sans = "\n".join(l.split("//", 1)[0] for l in texte.splitlines())
+    m = re.search(r'CLE_ATELIER:\s*Option<&str>\s*=\s*Some\("([0-9a-f]{64})"\)', sans)
+    return m.group(1) if m else None
 
 
 def signe(cle_pem: Path, donnees: bytes) -> bytes:
@@ -121,13 +129,15 @@ def sha256_fichier(p: Path) -> str:
 def fabrique(a: argparse.Namespace) -> Path:
     if a.sequence_precedente is not None and a.sequence <= a.sequence_precedente:
         raise Refus(f"sequence_non_croissante precedente={a.sequence_precedente} demandee={a.sequence}")
-    if a.canal not in ("stable", "testing", "lab"):
+    if a.canal not in ("stable", "testing", "lab", "atelier"):
         raise Refus("canal_invalide")
     # BOUCHAUD_LAB_PHYSIQUE_V1 : le canal lab et la cle lab vont ensemble, et
     # seulement ensemble -- jamais une release publique signee LAB, jamais un
     # candidat LAB signe par une autre cle.
     if (a.canal == "lab") != bool(getattr(a, "cle_lab", None)):
         raise Refus("canal_lab_exige_cle_lab_et_reciproquement")
+    if (a.canal == "atelier") != bool(getattr(a, "cle_atelier", None)):
+        raise Refus("canal_atelier_exige_cle_atelier_et_reciproquement")
     if not re.fullmatch(r"[0-9a-f]{40}", a.commit):
         raise Refus("commit_invalide")
     sortie = Path(a.sortie)
@@ -158,6 +168,14 @@ def fabrique(a: argparse.Namespace) -> Path:
         if not verifie(publique_de(Path(a.cle_lab)), texte, signature):
             raise Refus("signature_lab_invalide")
         nom, developpement = "lab", True
+    elif getattr(a, "cle_atelier", None):
+        engagee = cle_atelier(CLE_ATELIER.read_text(encoding="utf-8"))
+        if not engagee:
+            raise Refus("aucune_cle_atelier_engagee (src/kernel/update/cle_atelier.rs)")
+        signature = signe(Path(a.cle_atelier), texte)
+        if not verifie(engagee, texte, signature):
+            raise Refus("signature_atelier_ne_verifie_pas_avec_la_cle_engagee")
+        nom, developpement = "atelier", True
     else:
         raise Refus("aucune_cle (--cle, --cle-dev ou --cle-lab)")
 
@@ -235,6 +253,7 @@ def main(argv: list[str]) -> int:
     g.add_argument("--cle")
     g.add_argument("--cle-dev")
     g.add_argument("--cle-lab", help="cle privee du laboratoire physique (canal lab seulement)")
+    g.add_argument("--cle-atelier", help="cle privee du canal atelier (canal atelier seulement)")
     a = p.parse_args(argv[1:])
     try:
         sortie = fabrique(a)

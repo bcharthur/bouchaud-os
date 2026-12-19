@@ -320,17 +320,30 @@ pub const fn serie_autorisee(texte: Option<&str>) -> Option<&str> {
 /// L'identite d'un disque NVMe d'apres son champ numero de serie, comparaison
 /// EXACTE apres retrait du bourrage (espaces et octets nuls).
 pub fn identite_nvme(champ: &[u8], autorisee: Option<&str>) -> Identite {
-    if champ.len() < SERIE_NVME_OCTETS {
-        return Identite::Inconnue;
+    match numero_nvme(champ) {
+        None => Identite::Inconnue,
+        Some(n) if autorisee.is_some_and(|a| a.as_bytes() == n) => Identite::Autorisee,
+        Some(_) => Identite::Etrangere,
     }
-    let champ = &champ[..SERIE_NVME_OCTETS];
+}
+
+/// BOUCHAUD_CANAL_ATELIER_V1 : la meme identite, quand l'image est publique et
+/// ne grave que le SHA-256 du numero autorise.
+pub fn identite_nvme_empreinte(champ: &[u8], autorisee: &[u8; 32], sha256: fn(&[u8]) -> [u8; 32]) -> Identite {
+    match numero_nvme(champ) {
+        None => Identite::Inconnue,
+        Some(n) if sha256(n) == *autorisee => Identite::Autorisee,
+        Some(_) => Identite::Etrangere,
+    }
+}
+
+/// Le numero de serie sans son bourrage ; `None` s'il est vide ou tronque.
+fn numero_nvme(champ: &[u8]) -> Option<&[u8]> {
+    let champ = champ.get(..SERIE_NVME_OCTETS)?;
     let bourrage = |c: &u8| *c == b' ' || *c == 0;
-    let Some(debut) = champ.iter().position(|c| !bourrage(c)) else { return Identite::Inconnue };
+    let debut = champ.iter().position(|c| !bourrage(c))?;
     let fin = champ.iter().rposition(|c| !bourrage(c)).unwrap_or(debut);
-    match autorisee {
-        Some(a) if a.as_bytes() == &champ[debut..=fin] => Identite::Autorisee,
-        _ => Identite::Etrangere,
-    }
+    Some(&champ[debut..=fin])
 }
 
 // --- L'identite du support autorise --------------------------------------------

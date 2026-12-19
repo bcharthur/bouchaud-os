@@ -1,0 +1,178 @@
+# BOUCHAUD_CANAL_ATELIER_V1 -- le systeme de DEVELOPPEMENT du Trigkey
+# (profil lab-nvme : RustRover, Claude Code), construit et signe sans le PC.
+#
+# Ce n'est pas une release de production (release-trigkey.yml). Sa cle est
+# distincte, et seule une image `lab-nvme` la reconnait.
+#   - demande MANUELLE, depuis main, sur un SHA qualifie ;
+#   - la construction ne voit jamais la cle privee ; la signature, seule dans
+#     l'environnement protege `trigkey-testing`, attend l'approbation humaine ;
+#   - le depot est public : l'image ne porte ni jeton BRDP, ni firmware radio,
+#     ni numero de serie en clair (BO_IMAGE_PUBLIQUE=1).
+# Le Trigkey la prend seul (bo-ota) : signature, anti-retour et retour A/B sont
+# verifies par le systeme, pas par ce transport.
+name: Trigkey atelier (manuel, signe)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trigkey-atelier
+  cancel-in-progress: false
+
+jobs:
+  garde:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sequence: ${{ steps.g.outputs.sequence }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: g
+        name: main, SHA qualifie, cle du canal engagee
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 tools/verifie-cle-dev.py
+          gh api -X GET "repos/${GITHUB_REPOSITORY}/actions/runs" -f head_sha="${GITHUB_SHA}" -f per_page=100 > "$RUNNER_TEMP/runs.json"
+          python3 tools/release/garde_release.py atelier --sha "$GITHUB_SHA" --ref "$GITHUB_REF" --runs "$RUNNER_TEMP/runs.json"
+          # Meme numerotation que le PC de labo : l'horloge, strictement croissante.
+          echo "sequence=$(date +%s)" >> "$GITHUB_OUTPUT"
+
+  ladybird-artefact:
+    needs: garde
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run_id: ${{ steps.lb.outputs.source_run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: lb
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPOT: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          GRACE_ATTENTE: '300'
+          DELAI_ATTENTE: '1200'
+        run: python3 tools/ci/ladybird_provenance.py attends
+
+  construit:
+    name: image + demarrage QEMU (sans cle privee)
+    needs: [garde, ladybird-artefact]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: tools/ci/apt-installe-ubuntu.sh qemu-system-x86 ovmf musl-tools build-essential binutils
+      - run: |
+          rustup show active-toolchain
+          rustup target add x86_64-unknown-uefi
+      - uses: actions/download-artifact@v4
+        with:
+          name: bouchaud-ladybird-native-browser
+          path: ${{ runner.temp }}/native-browser
+          run-id: ${{ needs.ladybird-artefact.outputs.run_id }}
+          github-token: ${{ github.token }}
+      - run: tools/ci/verifie_artefact_ladybird.sh entrees "$RUNNER_TEMP/native-browser"
+      - name: Image publique du systeme de developpement
+        env:
+          BO_NVME_SERIE: ${{ secrets.BOUCHAUD_NVME_SERIE }}
+          BOUCHAUD_CLE_LAB: ${{ vars.BOUCHAUD_CLE_LAB_PUBLIQUE }}
+          BO_SEQUENCE: ${{ needs.garde.outputs.sequence }}
+        run: |
+          set -euo pipefail
+          export BO_PROFIL=lab-nvme BO_IMAGE_PUBLIQUE=1 BO_LAB_COMPLET=1
+          export BO_VERSION="atelier-${GITHUB_SHA:0:12}-s$BO_SEQUENCE"
+          export BO_NATIF_LADYBIRD="$RUNNER_TEMP/native-browser"
+          export BO_OTA_SOURCE="https://github.com/${GITHUB_REPOSITORY}/releases/download/trigkey-atelier"
+          i=$PWD/tools/paquets/index
+          export BO_RR_INDEX=$i/rustrover.index BO_RR_RUST_INDEX=$i/rust.index BO_OUTILS_INDEX=$i/outils.index
+          bash tools/release/build_trigkey_ab_image.sh target/atelier
+      - name: Demarrage de CETTE image sous QEMU/OVMF
+        env:
+          BO_QEMU_NVME_SERIE: ${{ secrets.BOUCHAUD_NVME_SERIE }}
+        run: bash tools/release/smoke_trigkey_ab_qemu.sh target/atelier
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trigkey-atelier-non-signe
+          path: target/atelier/system-slot.img
+          if-no-files-found: error
+          retention-days: 7
+
+  signe:
+    name: signature (environnement protege)
+    needs: [garde, construit]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: trigkey-testing
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: trigkey-atelier-non-signe
+          path: entree
+      - name: Signer (la cle ne vit que dans ce job, en fichier 0600 efface)
+        env:
+          CLE: ${{ secrets.BOUCHAUD_ATELIER_ED25519_PEM }}
+          SEQUENCE: ${{ needs.garde.outputs.sequence }}
+        run: |
+          set -euo pipefail
+          [ -n "$CLE" ] || { echo "ATELIER_REFUSE raison=secret_absent (environnement trigkey-testing)" >&2; exit 2; }
+          umask 077
+          k="$RUNNER_TEMP/k.pem"
+          trap 'shred -u "$k" 2>/dev/null || rm -f "$k"' EXIT
+          printf '%s\n' "$CLE" > "$k"
+          python3 tools/release/fabrique_release.py --image entree/system-slot.img \
+            --version "atelier-${GITHUB_SHA:0:12}-s$SEQUENCE" --sequence "$SEQUENCE" --canal atelier \
+            --commit "$GITHUB_SHA" --sortie release --parties-mio 4 --cle-atelier "$k"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trigkey-atelier-signe
+          path: release
+          if-no-files-found: error
+          retention-days: 30
+
+  publie:
+    name: publication sur le canal atelier
+    needs: signe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: trigkey-atelier-signe
+          path: release
+      - name: Remplacer le contenu du canal, le manifeste en dernier
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          t=trigkey-atelier
+          gh release view "$t" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$t" -R "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --title "Trigkey : canal atelier" \
+            --notes "Systeme de developpement du Trigkey, remplace a chaque publication. Pas une release de production. PHYSICAL=NOT_RUN."
+          # Pendant l'envoi, parties et manifeste peuvent differer : l'agent
+          # refuse alors sur l'empreinte et reessaie a son passage suivant.
+          cd release
+          gh release upload "$t" -R "$GITHUB_REPOSITORY" --clobber system-slot.img.part* system-slot.parts release.json SHA256SUMS
+          gh release upload "$t" -R "$GITHUB_REPOSITORY" --clobber manifest.sig manifest

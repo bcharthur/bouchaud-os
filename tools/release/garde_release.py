@@ -31,7 +31,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fabrique_release import CLES_PRODUCTION, cles_production  # noqa: E402  (une seule lecture des cles)
+from fabrique_release import CLE_ATELIER, CLES_PRODUCTION, cle_atelier, cles_production  # noqa: E402  (une seule lecture des cles)
 
 QUALIFICATION_REQUISE = (
     "CI Fast",
@@ -93,6 +93,17 @@ def publier(sha: str, ref: str, version: str, sequence: int, runs: list[dict], t
     return etiquette, precedente
 
 
+def atelier(sha: str, ref: str, runs: list[dict], cle_texte: str) -> None:
+    """BOUCHAUD_CANAL_ATELIER_V1 : main, SHA qualifie, cle du canal engagee."""
+    if ref != "refs/heads/main":
+        raise Refus(f"ref_non_main ref={ref}")
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise Refus("sha_invalide")
+    if not cle_atelier(cle_texte):
+        raise Refus("aucune_cle_atelier_engagee")
+    qualification(runs, sha)
+
+
 def promouvoir(etiquette: str, tags: list[str], prerelease: str) -> None:
     if not ETIQUETTE_RE.match(etiquette):
         raise Refus("etiquette_invalide")
@@ -116,8 +127,18 @@ def main(argv: list[str]) -> int:
     b.add_argument("--etiquette", required=True)
     b.add_argument("--tags", required=True)
     b.add_argument("--prerelease", required=True)
+    c = sp.add_parser("atelier")
+    c.add_argument("--sha", required=True)
+    c.add_argument("--ref", required=True)
+    c.add_argument("--runs", required=True)
     x = p.parse_args(argv[1:])
     try:
+        if x.action == "atelier":
+            runs = json.loads(Path(x.runs).read_text())
+            runs = runs.get("workflow_runs", runs) if isinstance(runs, dict) else runs
+            atelier(x.sha, x.ref, runs, CLE_ATELIER.read_text(encoding="utf-8"))
+            print("GARDE_OK canal=atelier")
+            return 0
         tags = Path(x.tags).read_text().splitlines()
         if x.action == "publier":
             runs = json.loads(Path(x.runs).read_text())

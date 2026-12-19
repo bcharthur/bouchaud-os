@@ -53,6 +53,20 @@ compile_error!("cle-usb-test et lab-nvme sont deux profils exclusifs");
 /// (`BOUCHAUD_NVME_SERIE`, grave a la construction).
 pub const SERIE_AUTORISEE: Option<&str> = regle::serie_autorisee(option_env!("BOUCHAUD_NVME_SERIE"));
 
+/// BOUCHAUD_CANAL_ATELIER_V1 : une image construite et publiee par GitHub ne
+/// porte que le SHA-256 de ce numero (`BOUCHAUD_NVME_SERIE_SHA256`).
+const SERIE_EMPREINTE: Option<[u8; 32]> = match option_env!("BOUCHAUD_NVME_SERIE_SHA256") {
+    Some(h) => match bouchaud_update_core::manifeste::cle_hex(h) {
+        Some(e) => Some(e),
+        None => panic!("BOUCHAUD_NVME_SERIE_SHA256 : 64 chiffres hexadecimaux minuscules attendus"),
+    },
+    None => None,
+};
+const _: () = assert!(
+    SERIE_EMPREINTE.is_none() || option_env!("BOUCHAUD_NVME_SERIE").is_none(),
+    "un seul numero de serie autorise : en clair OU par empreinte"
+);
+
 /// L'identite du disque NVMe que le pilote est en train de mettre en service.
 static NVME_IDENTITE: AtomicU8 = AtomicU8::new(0);
 
@@ -67,7 +81,10 @@ fn identite_nvme_courante() -> Identite {
 /// Appelee par le pilote NVMe des qu'il a lu `Identify Controller`, avant toute
 /// entree-sortie sur ce disque.
 pub fn etablit_identite_nvme(champ_serie: &[u8]) -> Identite {
-    let id = regle::identite_nvme(champ_serie, SERIE_AUTORISEE);
+    let id = match &SERIE_EMPREINTE {
+        Some(e) => regle::identite_nvme_empreinte(champ_serie, e, crate::net::tls::sha256::sha256),
+        None => regle::identite_nvme(champ_serie, SERIE_AUTORISEE),
+    };
     NVME_IDENTITE.store(
         match id {
             Identite::Autorisee => 2,

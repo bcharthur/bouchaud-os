@@ -676,11 +676,30 @@ const CLE_LAB: Option<[u8; 32]> = {
 compile_error!("cle-lab and banc-cle-dev are exclusive: one image, one non-production key");
 /// The lab key is not a production key: `developpement` stays true so every
 /// release tool that refuses non-production signatures refuses it too.
-static CLES_LAB: [uc::manifeste::CleDeConfiance; 1] = [uc::manifeste::CleDeConfiance {
-    nom: "lab",
-    publique: match CLE_LAB { Some(k) => k, None => [0; 32] },
-    developpement: true,
-}];
+///
+/// BOUCHAUD_CANAL_ATELIER_V1 : the installed development system (`lab-nvme`)
+/// also trusts the key GitHub signs with, once committed (cle_atelier.rs).
+static CLES_LAB: [uc::manifeste::CleDeConfiance; 1 + CLE_ATELIER.is_some() as usize] = {
+    let mut t = [uc::manifeste::CleDeConfiance {
+        nom: "lab",
+        publique: match CLE_LAB { Some(k) => k, None => [0; 32] },
+        developpement: true,
+    }; 1 + CLE_ATELIER.is_some() as usize];
+    if let Some(publique) = CLE_ATELIER {
+        t[1] = uc::manifeste::CleDeConfiance { nom: "atelier", publique, developpement: true };
+    }
+    t
+};
+
+#[path = "cle_atelier.rs"]
+mod cle_atelier;
+const CLE_ATELIER: Option<[u8; 32]> = match cle_atelier::CLE_ATELIER {
+    Some(h) if cfg!(feature = "lab-nvme") => match uc::manifeste::cle_hex(h) {
+        Some(k) => Some(k),
+        None => panic!("cle_atelier.rs: 64 lowercase hex chars expected"),
+    },
+    _ => None,
+};
 
 /// The trusted keys: the production keys, or -- in a bench or lab build
 /// only -- that build's single non-production key. Neither ships
@@ -695,7 +714,7 @@ pub fn journalise_cles() {
     let dev = cles.iter().filter(|c| c.developpement).count();
     crate::serial_println!(
         "BOUCHAUD_UPDATE_CLES confiance={} production={} developpement={} laboratoire={}{}",
-        cles.len(), cles.len() - dev, dev - CLE_LAB.is_some() as usize, CLE_LAB.is_some() as u8,
+        cles.len(), cles.len() - dev, CLE_DEV.is_some() as u8, if CLE_LAB.is_some() { dev } else { 0 },
         if cles.is_empty() { " installation=refusee(aucune_cle_de_confiance)" } else { "" }
     );
 }

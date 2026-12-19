@@ -53,6 +53,7 @@ fn main() {
     // Sans invalidation, une image physique peut garder un noyau sans BRDP.
     // Ne jamais publier la VALEUR du jeton dans la sortie du build script.
     println!("cargo:rerun-if-env-changed=BOUCHAUD_DEBUG_TOKEN");
+    println!("cargo:rerun-if-env-changed=BOUCHAUD_NVME_SERIE_SHA256");
 
     // ET SI PERSONNE NE POSE LA VARIABLE, ON LA TROUVE SOI-MEME.
     //

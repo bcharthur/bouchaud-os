@@ -31,7 +31,7 @@ qemu-system-x86_64 -machine q35 -m 2048 -smp 2 -cpu max \
   -drive if=pflash,format=raw,unit=0,readonly=on,file="$OVMF/OVMF_CODE_4M.fd" \
   -drive if=pflash,format=raw,unit=1,file="$JETABLE/vars-qemu.fd" \
   -drive if=none,id=disque,format=raw,file="$JETABLE/disque-essai.img" \
-  -device nvme,drive=disque,serial=BOUCHAUD_AB_TEST \
+  -device nvme,drive=disque,serial="${BO_QEMU_NVME_SERIE:-BOUCHAUD_AB_TEST}" \
   -display none -no-reboot -serial file:"$LOG" >/dev/null 2>&1 &
 pid=$!
 cleanup() {

@@ -146,6 +146,21 @@ if ('cfg(not(feature = "cle-lab"))' not in mod or "BOUCHAUD_CLE_LAB is set but f
         or 'cfg(all(feature = "cle-lab", feature = "banc-cle-dev"))' not in mod):
     errors.append("src/kernel/update/mod.rs: garde de construction de la cle lab absent")
 
+# BOUCHAUD_CANAL_ATELIER_V1 : manuel ; la cle privee dans le seul job `signe`,
+# sous l'environnement protege ; image publique sans jeton ; cle inconnue hors
+# d'une image lab-nvme.
+wf = (ROOT / ".github/workflows/trigkey-atelier.yml").read_text(encoding="utf-8")
+corps_jobs = re.split(r"(?m)^  (?=[a-z-]+:$)", wf.split("\njobs:\n", 1)[1])
+porteurs = [j for j in corps_jobs if "BOUCHAUD_ATELIER_ED25519_PEM" in j]
+if re.findall(r"(?m)^  ([a-z_]+):", wf.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]) != ["workflow_dispatch"]:
+    errors.append("trigkey-atelier.yml: declencheur autre que workflow_dispatch")
+if len(porteurs) != 1 or not porteurs[0].startswith("signe:") or "    environment: trigkey-testing\n" not in porteurs[0]:
+    errors.append("trigkey-atelier.yml: cle privee hors du job signe protege")
+if "BO_IMAGE_PUBLIQUE=1" not in wf or "BOUCHAUD_DEBUG_TOKEN" in wf or "BOUCHAUD_RELEASE_ED25519_PEM" in wf or "self-hosted" in wf:
+    errors.append("trigkey-atelier.yml: image non publique, jeton BRDP, cle de production ou runner non maitrise")
+if 'Some(h) if cfg!(feature = "lab-nvme")' not in mod:
+    errors.append("src/kernel/update/mod.rs: cle atelier reconnue hors de lab-nvme")
+
 for e in errors:
     print("CLE_DEV_GARDE_ECHEC", e)
 if errors:

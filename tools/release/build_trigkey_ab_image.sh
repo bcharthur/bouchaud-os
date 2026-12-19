@@ -37,13 +37,21 @@ FEATURES=uefi-boot,reference-bringup,reference-desktop
 MEDIA=""
 case "$PROFIL" in
   production)
-    for v in BOUCHAUD_CLE_LAB BOUCHAUD_DEBUG_TOKEN BO_MEDIA_AUTORISE BO_NVME_SERIE BOUCHAUD_NVME_SERIE; do
+    for v in BOUCHAUD_CLE_LAB BOUCHAUD_DEBUG_TOKEN BO_MEDIA_AUTORISE BO_NVME_SERIE BOUCHAUD_NVME_SERIE BOUCHAUD_NVME_SERIE_SHA256 BO_IMAGE_PUBLIQUE; do
       [ -z "${!v:-}" ] || { echo "TRIGKEY_AB_REFUSE $v pose hors profil lab" >&2; exit 2; }
     done
     FEATURES="$FEATURES,installateur" ;;
   lab|lab-nvme)
     [[ "${BOUCHAUD_CLE_LAB:-}" =~ ^[0-9a-f]{64}$ ]] || { echo "TRIGKEY_AB_REFUSE lab_cle_publique_absente" >&2; exit 2; }
-    [ "${#BOUCHAUD_DEBUG_TOKEN}" -ge 32 ] 2>/dev/null || { echo "TRIGKEY_AB_REFUSE lab_jeton_brdp_absent_ou_court" >&2; exit 2; }
+    # BOUCHAUD_CANAL_ATELIER_V1 : une image que GitHub publie est lisible par
+    # tous. Elle ne porte ni jeton BRDP (le canal de pilotage est alors ferme),
+    # ni numero de serie en clair.
+    if [ "${BO_IMAGE_PUBLIQUE:-0}" = 1 ]; then
+      [ "$PROFIL" = lab-nvme ] && [ -z "${BOUCHAUD_DEBUG_TOKEN:-}" ] && [ -z "${BO_FIRMWARE_WIFI_BT:-}" ] \
+        || { echo "TRIGKEY_AB_REFUSE image_publique : profil lab-nvme, sans jeton ni firmware" >&2; exit 2; }
+    else
+      [ "${#BOUCHAUD_DEBUG_TOKEN}" -ge 32 ] 2>/dev/null || { echo "TRIGKEY_AB_REFUSE lab_jeton_brdp_absent_ou_court" >&2; exit 2; }
+    fi
     if [ "$PROFIL" = lab ]; then
       [[ "${BO_MEDIA_AUTORISE:-}" =~ ^[0-9a-f]{32}$ ]] || { echo "TRIGKEY_AB_REFUSE lab_guid_media_invalide" >&2; exit 2; }
       [ -z "${BO_NVME_SERIE:-}" ] || { echo "TRIGKEY_AB_REFUSE serie_nvme_hors_profil_lab_nvme" >&2; exit 2; }
@@ -55,7 +63,7 @@ case "$PROFIL" in
     # Une ou plusieurs sources (separees par des espaces) : l'agent essaie chaque `source=`.
     [ -n "${BO_OTA_SOURCE:-}" ] || { echo "TRIGKEY_AB_REFUSE lab_source_ota_absente" >&2; exit 2; }
     for s in $BO_OTA_SOURCE; do
-      [[ "$s" =~ ^http://[A-Za-z0-9.:-]+(/[A-Za-z0-9._/-]*)?$ ]] || { echo "TRIGKEY_AB_REFUSE lab_source_ota_invalide" >&2; exit 2; }
+      [[ "$s" =~ ^https?://[A-Za-z0-9.:-]+(/[A-Za-z0-9._/-]*)?$ ]] || { echo "TRIGKEY_AB_REFUSE lab_source_ota_invalide" >&2; exit 2; }
     done
     [ "${BO_SEQUENCE:-0}" -gt 0 ] || { echo "TRIGKEY_AB_REFUSE lab_sequence_absente" >&2; exit 2; }
     export BO_OTA_CANAL=lab BO_OTA_REDEMARRAGE=consenti
@@ -66,7 +74,12 @@ case "$PROFIL" in
       export BO_AB_BLACKBOX_MIO=${BO_AB_BLACKBOX_MIO:-32}
     else
       FEATURES="$FEATURES,installateur,cle-lab,lab-nvme"
-      export BOUCHAUD_NVME_SERIE=$BO_NVME_SERIE
+      if [ "${BO_IMAGE_PUBLIQUE:-0}" = 1 ]; then
+        BOUCHAUD_NVME_SERIE_SHA256=$(printf %s "$BO_NVME_SERIE" | sha256sum | cut -d' ' -f1)
+        export BOUCHAUD_NVME_SERIE_SHA256
+      else
+        export BOUCHAUD_NVME_SERIE=$BO_NVME_SERIE
+      fi
     fi
     # BOUCHAUD_SLOT_TAILLE_FIXE_V1 : les slots de la cle LAB en service
     # (107 Mio). Minimal comme complet : meme disposition, donc OTA possible.
@@ -185,6 +198,9 @@ if [ "$PROFIL" = lab ]; then
     || { echo "TRIGKEY_AB_REFUSE guid_relu_different" >&2; exit 1; }
   python3 -c "import sys; sys.exit(0 if bytes.fromhex(sys.argv[2]) in open(sys.argv[1],'rb').read() else 1)" \
     "$OUT/kernel.elf" "$MEDIA" || { echo "TRIGKEY_AB_REFUSE guid_absent_du_noyau" >&2; exit 1; }
+fi
+if [ "${BO_IMAGE_PUBLIQUE:-0}" = 1 ] && grep -qaF -- "$BO_NVME_SERIE" "$OUT/kernel.elf" "$OUT/slot-a/kernel-x86_64"; then
+  echo "TRIGKEY_AB_REFUSE image_publique_avec_numero_de_serie" >&2; exit 1
 fi
 BO_PROFIL=$PROFIL python3 tools/release/verify_trigkey_ab_image.py "$OUT" "$COMMIT"
 (cd "$OUT" && sha256sum disque-ab.img > disque-ab.img.sha256)

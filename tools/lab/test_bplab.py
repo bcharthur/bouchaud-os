@@ -15,6 +15,7 @@ import stat
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ICI = Path(__file__).resolve().parent
@@ -194,6 +195,33 @@ class CanalLab(unittest.TestCase):
                                                 "cle": "lab", "developpement": True})
             self.assertTrue(fr.verifie(fr.publique_de(cle), Path(d, "r-lab---cle-lab", "manifest").read_bytes(),
                                        Path(d, "r-lab---cle-lab", "manifest.sig").read_bytes()))
+
+    def test_la_cle_atelier_ne_signe_que_son_canal_et_doit_etre_engagee(self):
+        fr = bplab.fabrique()
+        with tempfile.TemporaryDirectory() as d:
+            cle, autre = Path(d, "k.pem"), Path(d, "autre.pem")
+            for k in (cle, autre):
+                subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", str(k)], check=True)
+            Path(d, "slot.img").write_bytes(b"\x01" * 4096)
+            source = fr.CLE_ATELIER
+            essais = ((None, "atelier", cle, "engagee"), (cle, "stable", cle, "canal_atelier"),
+                      (cle, "atelier", autre, "ne_verifie_pas"), (cle, "atelier", cle, None))
+            try:
+                for i, (engagee, canal, signataire, refus) in enumerate(essais):
+                    fr.CLE_ATELIER = Path(d, "cle.rs")
+                    valeur = f'Some("{fr.publique_de(engagee)}")' if engagee else "None"
+                    fr.CLE_ATELIER.write_text(f"pub const CLE_ATELIER: Option<&str> = {valeur};\n")
+                    a = mock.Mock(image=str(Path(d, "slot.img")), version="atelier-x", sequence=5, canal=canal,
+                                  commit=SHA, sortie=str(Path(d, f"r{i}")), sequence_precedente=None,
+                                  materiel="x86_64-uefi", essais=3, joint=None, parties_mio=1, cle=None,
+                                  cle_dev=None, cle_lab=None, cle_atelier=str(signataire))
+                    if refus:
+                        with self.assertRaisesRegex(fr.Refus, refus):
+                            fr.fabrique(a)
+                    else:
+                        self.assertIn('"cle": "atelier"', (fr.fabrique(a) / "release.json").read_text())
+            finally:
+                fr.CLE_ATELIER = source
 
     def test_publication_atomique(self):
         with tempfile.TemporaryDirectory() as d:
