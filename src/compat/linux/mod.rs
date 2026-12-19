@@ -858,7 +858,7 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
         // kill(pid, sig), tkill(tid, sig), mais tgkill(tgid, tid, sig).
         KILL => proc::sys_kill(arg_pid(args[0]), args[1] as u32),
         TKILL => proc::sys_tkill(args[0] as u32, args[1] as u32),
-        TGKILL => proc::sys_kill(arg_pid(args[0]), args[2] as u32),
+        TGKILL => proc::sys_tgkill(args[0] as i32, args[1] as i32, args[2] as u32),
 
         // --- Signaux ---
         RT_SIGACTION => proc::sys_rt_sigaction(args[0] as u32, args[1], args[2]),
@@ -870,7 +870,8 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
         // courante, sous la zone rouge.
         SIGALTSTACK => 0,
         RT_SIGPENDING => {
-            let pending = task::current_process().signals.lock().pending;
+            let pending = task::current_process().signals.lock().pending
+                | task::current().signaux_fil.load(Ordering::SeqCst);
             if args[0] != 0 && !user_write(args[0], &pending.to_le_bytes()) {
                 -errno::EFAULT
             } else {
