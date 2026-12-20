@@ -277,6 +277,34 @@ fn plan_de_scene(
 /// sans recomposition ni transfert.
 static CURSEUR_MATERIEL: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
+/// Un degat peut depasser de quelques pixels de chaque cote d'une
+/// fenetre opaque. Peindre seulement les morceaux de papier peint visibles,
+/// sans fragmenter la presentation ni les plaques de verre au-dessus.
+fn fond_decoupe(calques: &[Calque], zone: Rect) {
+    let coins = |r: Rect| (r.x,r.y,r.x+r.largeur as i32,r.y+r.hauteur as i32);
+    let caches = calques.iter().filter_map(|c| {
+        if !matches!(c.element,Element::Fenetre(_)) { return None; }
+        let r = c.opaque_sur?.intersecte(&zone);
+        if r.vide() { return None; }
+        // Un verre partiellement visible doit lire tout son arriere-plan.
+        for dessous in calques.iter().take_while(|d| d.element != c.element) {
+            if matches!(dessous.element,Element::Widget | Element::BarreHaute) {
+                let b = dessous.bornes_dessin.intersecte(&zone);
+                if scene::se_touchent(&b,&r) && !scene::recouvre(&r,&b) { return None; }
+            }
+        }
+        Some(coins(r))
+    });
+    let Some((zones,n)) = fond_anime::visibles(coins(zone),caches) else {
+        return widgets::draw_fond();
+    };
+    for &(x,y,d,b) in &zones[..n] {
+        fb::set_clip(x as usize,y as usize,(d-x) as usize,(b-y) as usize);
+        widgets::draw_fond();
+    }
+    fb::set_clip(zone.x as usize,zone.y as usize,zone.largeur as usize,zone.hauteur as usize);
+}
+
 /// Dessine un calque. Le seul endroit qui traduit un `Element` en pixels.
 fn dessine_calque(
     calque: &Calque,
@@ -2198,7 +2226,12 @@ fn boucle() {
                         }
                         let t_calque = crate::kernel::timer::monotonic_ns();
                         let px_calque = fb::pixels_dessines();
-                        dessine_calque(calque, &wins, menu_open, centre_ouvert, (mxu, myu), mx, my);
+                        if calque.element == Element::Fond && !matches!(GUI_RENDER_DIAGNOSTIC_MODE, 2 | 3)
+                            && present.largeur as u64 * present.hauteur as u64 >= 65536 {
+                            fond_decoupe(&calques,present);
+                        } else {
+                            dessine_calque(calque, &wins, menu_open, centre_ouvert, (mxu, myu), mx, my);
+                        }
                         if derniere_trame != 0 {
                             profil_trames::note(calque.element,
                                 crate::kernel::timer::monotonic_ns().saturating_sub(t_calque),
