@@ -1923,6 +1923,10 @@ fn boucle() {
                     let env = [
                         #[cfg(volume_rr_rust)]
                         String::from("CARGO_HOME=/usr/lib/rust/cargo-home"),
+                        // RustRover interroge la copie de std hors du projet et de
+                        // son .cargo/config.toml, avec --filter-platform cible.json.
+                        #[cfg(volume_rr_rust)]
+                        String::from("CARGO_UNSTABLE_JSON_TARGET_SPEC=true"),
                         #[cfg(volume_rr_rust)]
                         String::from("BROWSER=/usr/bin/xdg-open"),
                         // Terminal de l'IDE et outil Bash de Claude Code.
