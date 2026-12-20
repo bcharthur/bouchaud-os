@@ -20,6 +20,7 @@
  */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <emmintrin.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
@@ -237,9 +238,48 @@ static void presse_envoie(const uint8_t *r, uint32_t n)
     if (total) envoie(BO_GUI_PRESSE_ECRIT, t, total);
 }
 
+/* DAMAGE RawRectangles : Xvfb annonce les dessins sur la racine.
+   Regrouper les rectangles avant de lire les pixels. Sans l'extension
+   on conserve le balayage periodique. */
+static int ev_degat = -1;
+static uint32_t x0, y0, x1, y1;
+static void prepare_degats(void)
+{
+    int ev;
+    int op = x_extension("DAMAGE", &ev);
+    if (!op || ev <= 1) return;
+    uint8_t version[12] = { op, 0, 3, 0, 1, 0, 0, 0, 1 }, r[32];
+    if (write(xfd, version, 12) != 12 || x_reponse(r) || get32(r + 8) != 1) return;
+    uint8_t q[16] = { op, 1, 4 };
+    put32(q + 4, fenetre_x + 1);
+    put32(q + 8, racine);
+    if (write(xfd, q, 16) == 16) ev_degat = ev;
+}
+
+static void note_degat(const uint8_t *e)
+{
+    int x = (int16_t)(e[16] | e[17] << 8), y = (int16_t)(e[18] | e[19] << 8);
+    int fin_x = x + (e[20] | e[21] << 8), fin_y = y + (e[22] | e[23] << 8);
+    if (fin_x <= 0 || fin_y <= 0 || x >= (int)vw || y >= (int)vh) return;
+    uint32_t a = x < 0 ? 0 : (uint32_t)x & ~3u, b = y < 0 ? 0 : (uint32_t)y;
+    uint32_t c = ((uint32_t)fin_x + 3) & ~3u, d = (uint32_t)fin_y;
+    if (!x1 || a < x0) x0 = a;
+    if (!y1 || b < y0) y0 = b;
+    if (c > x1) x1 = c;
+    if (d > y1) y1 = d;
+}
+
+static uint64_t maintenant_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
 static void x_evenement(const uint8_t *e)
 {
     int type = e[0] & 0x7f;
+    if (type == ev_degat) { note_degat(e); return; }
     if (type == ev_selection) {
         uint32_t maitre = get32(e + 8);
         if (!maitre || maitre == fenetre_x) return;
@@ -260,7 +300,8 @@ static void x_vide(void)
 {
     static uint8_t b[32 + CHARGE_MAX + 4096];
     static size_t plein;
-    for (;;) {
+    /* Ne pas affamer les entrees GUI sous une rafale de dessins. */
+    for (int lot = 0; lot < 8; lot++) {
         ssize_t k = recv(xfd, b + plein, sizeof b - plein, MSG_DONTWAIT);
         if (k <= 0) return;
         plein += (size_t)k;
@@ -335,6 +376,7 @@ static int fb = -1;
 static off_t fb_debut;
 static uint32_t fb_l, fb_h, fb_pas;
 
+static const uint8_t *pixels;
 static int ouvre_fb(void)
 {
     fb = open("/tmp/xfb/Xvfb_screen0", O_RDONLY);
@@ -347,36 +389,71 @@ static int ouvre_fb(void)
     fb_pas = (h[48] << 24) | (h[49] << 16) | (h[50] << 8) | h[51];
     uint32_t nc = (h[76] << 24) | (h[77] << 16) | (h[78] << 8) | h[79];
     fb_debut = tete + (off_t)nc * 12;
-    return fb_l && fb_h && fb_pas >= fb_l * 4 ? 0 : -1;
+    if (!fb_l || (fb_l & 3) || !fb_h || fb_l > aw || fb_h > ah || fb_pas < 4ULL * fb_l ||
+        (fb_pas & 3) || (fb_debut & 3)) return -1;
+    struct stat st;
+    if (fstat(fb, &st) || st.st_size < fb_debut ||
+        (uint64_t)fb_pas * fb_h > (uint64_t)(st.st_size - fb_debut)) return -1;
+    /* Xvfb dessine dans ce fichier fixe. Le relire par pread a chaque
+       mouvement copie plusieurs Mo avant meme de chercher les changements. */
+    void *vue = mmap(NULL, st.st_size, PROT_READ, MAP_SHARED, fb, 0);
+    if (vue != MAP_FAILED) pixels = (const uint8_t *)vue + fb_debut;
+    return 0;
 }
 
-static long non_nuls;
-static int recopie(void)
+static uint32_t gauche, haut, droite, bas;
+static int recopie_zone(uint32_t debut_x, uint32_t debut_y, uint32_t fin_x, uint32_t fin_y)
 {
     uint32_t l = fb_l < vw ? fb_l : vw, h = fb_h < vh ? fb_h : vh;
+    if (fin_x < l) l = fin_x;
+    if (fin_y < h) h = fin_y;
+    if (debut_x >= l || debut_y >= h) return 0;
     static uint8_t *tampon;
-    if (!tampon) tampon = malloc((size_t)fb_pas * fb_h);
-    if (pread(fb, tampon, (size_t)fb_pas * h, fb_debut) <= 0) return 0;
-    int change = 0;
-    long nn = 0;
-    for (uint32_t y = 0; y < h; y++) {
-        uint32_t *src = (uint32_t *)(tampon + (size_t)y * fb_pas);
+    const uint8_t *image = pixels;
+    if (!image) {
+        if (!tampon) tampon = malloc((size_t)fb_pas * fb_h);
+        size_t n = (size_t)fb_pas * h;
+        if (!tampon || pread(fb, tampon, n, fb_debut) != (ssize_t)n) return 0;
+        image = tampon;
+    }
+    gauche = l; haut = h; droite = bas = 0;
+    const __m128i opaque = _mm_set1_epi32(0xff000000u);
+    for (uint32_t y = debut_y; y < h; y++) {
+        const uint32_t *src = (const uint32_t *)(image + (size_t)y * fb_pas);
         uint32_t *dst = (uint32_t *)((uint8_t *)surf + (size_t)y * stride);
-        for (uint32_t x = 0; x < l; x++) {
-            uint32_t v = src[x] | 0xFF000000u;
-            if (dst[x] != v) { dst[x] = v; change = 1; }
-            if (src[x] & 0xFFFFFF) nn++;
+        /* Xvfb et Configure arrondissent la largeur a quatre pixels. */
+        for (uint32_t x = debut_x; x < l; x += 4) {
+            __m128i v = _mm_or_si128(_mm_loadu_si128((const __m128i *)(src + x)), opaque);
+            __m128i ancien = _mm_loadu_si128((const __m128i *)(dst + x));
+            if (_mm_movemask_epi8(_mm_cmpeq_epi32(v, ancien)) == 0xffff) continue;
+            _mm_storeu_si128((__m128i *)(dst + x), v);
+            if (x < gauche) gauche = x;
+            if (x + 4 > droite) droite = x + 4;
+            if (y < haut) haut = y;
+            bas = y + 1;
         }
     }
-    non_nuls = nn;
-    return change;
+    return bas != 0;
+}
+
+static int recopie(void) { return recopie_zone(0, 0, vw, vh); }
+
+/* Le comptage diagnostique ne sert qu'une fois toutes les trente trames. */
+static long non_nuls(void)
+{
+    long n = 0;
+    for (uint32_t y = 0; y < vh && y < fb_h; y++) {
+        const uint32_t *ligne = (const uint32_t *)((uint8_t *)surf + (size_t)y * stride);
+        for (uint32_t x = 0; x < vw && x < fb_l; x++) n += !!(ligne[x] & 0xffffff);
+    }
+    return n;
 }
 
 static void trame(void)
 {
     uint8_t t[24];
-    put32(t, 1); put32(t + 4, 0); put32(t + 8, 0); put32(t + 12, 0);
-    put32(t + 16, vw); put32(t + 20, vh);
+    put32(t, 1); put32(t + 4, 0); put32(t + 8, gauche); put32(t + 12, haut);
+    put32(t + 16, droite - gauche); put32(t + 20, bas - haut);
     envoie(BO_GUI_FRAME, t, 24);
 }
 
@@ -503,11 +580,16 @@ int main(void)
     pid_c = lance(argv);
     fprintf(stderr, "XBRIDGE_PRET largeur=%u hauteur=%u serveur_pid=%d client_pid=%d xtest=%d\n", fb_l, fb_h, (int)pid_x, (int)pid_c, xtest);
 
+    prepare_degats();
+    uint64_t prochain = 0, complet = 0;
     int nb = 0;
     for (;;) {
         if (fin_demandee) { fprintf(stderr, "XBRIDGE_FERMEE\n"); arrete(); return 0; }
         struct pollfd p[2] = { { gui_fd, POLLIN, 0 }, { xfd, POLLIN, 0 } };
-        if (poll(p, 2, 33) > 0) {
+        uint64_t date = maintenant_ms();
+        uint64_t cible = x1 && prochain < complet ? prochain : complet;
+        int delai = date >= cible ? 0 : (int)(cible - date);
+        if (poll(p, 2, delai) > 0) {
             if (p[1].revents & POLLIN) x_vide();
             if (p[0].revents & POLLIN) pompe();
         }
@@ -518,6 +600,18 @@ int main(void)
             if (recopie()) trame();
             arrete(); return 0;
         }
-        if (recopie()) { trame(); if (++nb % 30 == 1) fprintf(stderr, "XBRIDGE_TRAME n=%d non_nuls=%ld\n", nb, non_nuls); }
+        /* Le curseur X et les ecritures directes ne produisent pas
+           toujours un evenement. Resynchroniser aussi au repos. */
+        date = maintenant_ms();
+        int change;
+        if (date >= complet) {
+            change = recopie();
+            complet = date + (ev_degat < 0 ? 33 : 250);
+        } else if (x1 && date >= prochain) {
+            change = recopie_zone(x0, y0, x1, y1);
+        } else continue;
+        x1 = y1 = 0;
+        prochain = date + 16;
+        if (change) { trame(); if (++nb % 30 == 1) fprintf(stderr, "XBRIDGE_TRAME n=%d non_nuls=%ld\n", nb, non_nuls()); }
     }
 }

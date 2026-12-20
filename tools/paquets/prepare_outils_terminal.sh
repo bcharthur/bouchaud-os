@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Outils que Claude Code attend d'un terminal : Python, curl, compilateur C,
-# make, patch, ssh, HTTPS pour le wget de BusyBox. Complement du volume
+# make, patch, ssh, FFmpeg et ffplay, HTTPS pour le wget de BusyBox. Complement du volume
 # « outils » (bplab.py outils --complement SORTIE).
 #   prepare_outils_terminal.sh TRAVAIL SORTIE_NEUVE STAGE_IDE STAGE_RUST
 # Paquets Alpine verifies par apk contre la cle officielle. TRAVAIL contient
@@ -15,7 +15,14 @@ mkdir "$out"; out=$(cd "$out" && pwd)
 "$travail/apk.static" --arch x86_64 -X "$alpine/main" -X "$alpine/community" --keys-dir "$travail/cles" \
   --root "$out" --initdb --usermode --no-scripts --no-chown add \
   python3 py3-pip py3-yaml curl gcc musl-dev make patch file openssh-client-default \
-  ca-certificates-bundle ssl_client >/dev/null
+  ca-certificates-bundle ssl_client ffmpeg ffplay >/dev/null
+# Le nom de la commande amont est ffplay. Accepter aussi ffmplay dans
+# le terminal, y compris sans prise en charge des liens symboliques.
+for programme in ffmpeg ffprobe ffplay; do
+  test -x "$out/usr/bin/$programme" || { echo "Absent : $programme" >&2; exit 1; }
+done
+printf '%s\n' '#!/bin/sh' 'exec /usr/bin/ffplay "$@"' > "$out/usr/bin/ffmplay"
+chmod 755 "$out/usr/bin/ffmplay"
 rm -rf "$out"/lib/apk "$out"/etc/apk "$out"/var "$out"/proc "$out"/dev
 # `pip install --user` ecrit dans le dossier personnel, pas dans le volume.
 rm -f "$out"/usr/lib/python3.*/EXTERNALLY-MANAGED

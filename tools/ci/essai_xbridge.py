@@ -141,6 +141,20 @@ def dedans(racine):
 
     x = X(racine + "/tmp/.X11-unix/X0")
     time.sleep(0.3)
+    # Deux dessins separes sur la vraie surface XWD. Verifier le rectangle
+    # GUI et les pixels, sans supposer la position initiale du curseur X.
+    gc = x.f + 1
+    x.s.sendall(struct.pack("<BxHIIII", 55, 5, gc, x.f, 4, 0x123456))
+    for px, py in ((52, 33), (213, 135)):
+        x.s.sendall(struct.pack("<BxHIIhhHH", 70, 5, x.f, gc, px, py, 3, 5))
+        for _ in range(10):
+            _, _, a, b, w, h = struct.unpack("<6I", recoit(6))
+            if (a, b, w, h) == (px & ~3, py, 4, 5):
+                break
+        else:
+            raise AssertionError("rectangle absent")
+        assert os.pread(surface, 4, (py * 800 + px) * 4) == bytes.fromhex("563412ff")
+    print("PASS rectangles Xvfb et pixels")
     texte = "https://exemple/?code=é€".encode()
     x.copie(texte)
     assert recoit(7) == texte
