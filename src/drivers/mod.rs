@@ -17,6 +17,8 @@ pub mod hda_choix;
 pub mod dcn_audio;
 #[path = "display/dcn_cadence.rs"]
 pub mod dcn_cadence;
+#[path = "display/dcn_edid.rs"]
+pub mod dcn_edid;
 pub mod bluetooth;
 #[path = "audio/ac97_position.rs"]
 pub mod ac97_position;

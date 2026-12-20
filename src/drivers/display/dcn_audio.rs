@@ -43,7 +43,7 @@ impl Registres {
 
     // SAFETY (les deux acces) : tous les offsets de ce module sont des
     // constantes sous les 256 Kio projetes, alignees sur quatre octets.
-    fn lis(self, segment: usize, offset: usize) -> u32 {
+    pub(super) fn lis(self, segment: usize, offset: usize) -> u32 {
         unsafe { core::ptr::read_volatile((self.0 + (segment + offset) * 4) as *const u32) }
     }
 
@@ -53,7 +53,7 @@ impl Registres {
         self.lis(SEG2, registre + (otg & 3) * 0x80)
     }
 
-    fn ecris(self, segment: usize, offset: usize, valeur: u32) {
+    pub(super) fn ecris(self, segment: usize, offset: usize, valeur: u32) {
         unsafe { core::ptr::write_volatile((self.0 + (segment + offset) * 4) as *mut u32, valeur) }
     }
 }
