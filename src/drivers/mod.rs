@@ -19,6 +19,8 @@ pub mod dcn_audio;
 pub mod dcn_cadence;
 #[path = "display/dcn_edid.rs"]
 pub mod dcn_edid;
+#[path = "display/dcn_couleur.rs"]
+pub mod dcn_couleur;
 pub mod bluetooth;
 #[path = "audio/ac97_position.rs"]
 pub mod ac97_position;

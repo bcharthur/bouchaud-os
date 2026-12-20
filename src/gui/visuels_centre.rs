@@ -223,6 +223,10 @@ pub fn dessine() {
     let texte = |u:i32,v:i32,s:&str,taille:f32,gras:bool| {
         fb::draw_text_prop((x+u) as usize,(y+v) as usize,s,palette.encre,taille,gras);
     };
+    if let Some(mhz) = crate::drivers::dcn_cadence::frequence_mhz_mesuree() {
+        let hz = (mhz + 500) / 1000;
+        texte(213, 321, &format!("{} Hz", hz), 13.0, true);
+    }
     let courant = p.sorties.actives.iter().find(|r| r.0 == p.sorties.courante);
     let label = courant.map(|r| nom(r.1)).unwrap_or("Aucune prise détectée");
     matiere::pave(Rect::new(x+8,y+498,292,52),22,palette.carte,200);

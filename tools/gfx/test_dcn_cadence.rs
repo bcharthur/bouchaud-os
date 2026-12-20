@@ -45,3 +45,10 @@ fn horloge_pixel_coherente() {
     // 1920x1080@60 CEA : total 2200x1125 (registres : total - 1), 148,5 MHz.
     assert_eq!(horloge_pixel_khz(60_000, 2199, 1124), 148_500);
 }
+
+#[test]
+fn cent_vingt_hz_progressif_et_100_hz() {
+    assert_eq!(frequence_mhz(r(100, 1), r(340, 2_000_000_001)), Some(120_000));
+    assert_eq!(horloge_pixel_khz(120_000, 2199, 1124), 297_000);
+    assert_eq!(horloge_pixel_khz(100_000, 2639, 1124), 297_000);
+}

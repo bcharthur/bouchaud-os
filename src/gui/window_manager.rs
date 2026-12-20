@@ -3345,11 +3345,12 @@ fn applique_reglage(reglage: crate::gui::visuels_centre::Reglage) -> bool {
             false
         }
         Reglage::Luminosite(v) => {
+            let ancien = reglages::opacite_voile();
             let change = reglages::regle_luminosite(v);
             if change {
                 crate::serial_println!("BOUCHAUD_VISUELS_REGLAGE luminosite={}", v);
             }
-            change
+            change && ancien != reglages::opacite_voile()
         }
         Reglage::Sombre(s) => {
             let change = reglages::regle_apparence(if s { Apparence::Sombre } else { Apparence::Claire });
