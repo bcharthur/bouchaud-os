@@ -1,0 +1,140 @@
+//! Tables de la ROM AMD embarquee dans ACPI VFCT. Lecture seule.
+//! Disposition publique AMD, atombios.h et atomfirmware.h (MIT).
+fn mot(b: &[u8], i: usize) -> Option<usize> {
+    Some(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?) as usize)
+}
+fn entier(b: &[u8], i: usize) -> Option<usize> {
+    Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?) as usize)
+}
+fn rom(v: &[u8], device: u16) -> Option<&[u8]> {
+    if v.get(..4)? != b"VFCT"
+        || entier(v, 4)? != v.len()
+        || v.iter().fold(0u8, |s, b| s.wrapping_add(*b)) != 0
+    {
+        return None;
+    }
+    let mut i = entier(v, 52)?;
+    if i < 76 {
+        return None;
+    }
+    while i < v.len() {
+        let n = entier(v, i + 24)?;
+        let b = v.get(i + 28..i + 28 + n)?;
+        if mot(v, i + 12)? == 0x1002
+            && mot(v, i + 14)? == device as usize
+            && b.starts_with(&[0x55, 0xaa])
+        {
+            return Some(b);
+        }
+        i += 28 + n;
+    }
+    None
+}
+fn table(b: &[u8], repertoire: usize, index: usize) -> Option<&[u8]> {
+    let h = mot(b, 0x48)?;
+    if b.get(h + 4..h + 8)? != b"ATOM" {
+        return None;
+    }
+    let r = mot(b, h + repertoire)?;
+    let taille = mot(b, r)?;
+    if r == 0 || index >= taille.checked_sub(4)? / 2 {
+        return None;
+    }
+    let d = mot(b, r + 4 + 2 * index)?;
+    let n = mot(b, d)?;
+    if d == 0 || n < 4 {
+        return None;
+    }
+    b.get(d..d + n)
+}
+#[cfg(not(test))]
+pub fn releve(acpi: &crate::platform::pc::acpi_probe::Summary) {
+    use crate::arch::x86_64::pci;
+    let Some(g) = pci::find_display().filter(|g| g.vendor == 0x1002 && g.device == 0x1638) else {
+        return;
+    };
+    if !acpi.root_checksum_ok || !acpi.rsdp_checksum_ok {
+        return;
+    }
+    let Some(t) = acpi
+        .tables
+        .iter()
+        .find(|t| t.signature == "VFCT" && t.checksum_ok && (76..=1048576).contains(&t.length))
+    else {
+        crate::serial_println!("BOUCHAUD_ATOM vfct=absente");
+        return;
+    };
+    // La sonde ACPI vient de parcourir et de valider cette plage physique.
+    let v = unsafe {
+        core::slice::from_raw_parts(
+            crate::kernel::memory::phys_to_virt(t.address),
+            t.length as usize,
+        )
+    };
+    let Some(b) = rom(v, g.device) else {
+        crate::serial_println!("BOUCHAUD_ATOM rom=absente");
+        return;
+    };
+    crate::serial_println!(
+        "BOUCHAUD_ATOM rom={} bar0={:x}:{:08x}",
+        b.len(),
+        pci::bar(&g, 1),
+        pci::bar(&g, 0)
+    );
+    for (index, nom) in [(4, "dig"), (12, "pixel"), (46, "dce"), (76, "phy")] {
+        if let Some(cmd) = table(b, 30, index).filter(|c| c.len() >= 6) {
+            crate::serial_println!(
+                "BOUCHAUD_ATOM commande={} version={}.{} octets={} espace={} param={}",
+                nom,
+                cmd[2],
+                cmd[3],
+                cmd.len(),
+                cmd[4],
+                cmd[5] & 127
+            );
+        }
+    }
+    if let Some(mem) = table(b, 32, 11).filter(|m| m.len() >= 12) {
+        crate::serial_println!(
+            "BOUCHAUD_ATOM vram={}.{} debut_kio={} reserve_kio={} pilote_kio={}",
+            mem[2],
+            mem[3],
+            entier(mem, 4).unwrap(),
+            mot(mem, 8).unwrap(),
+            mot(mem, 10).unwrap()
+        );
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn tables_bornees() {
+        let mut v = [0u8; 360];
+        v[..4].copy_from_slice(b"VFCT");
+        v[4..8].copy_from_slice(&360u32.to_le_bytes());
+        v[52] = 76;
+        v[88..92].copy_from_slice(&[2, 16, 56, 22]);
+        v[100..104].copy_from_slice(&256u32.to_le_bytes());
+        let b = &mut v[104..];
+        b[..2].copy_from_slice(&[85, 170]);
+        b[0x48] = 80;
+        b[84..88].copy_from_slice(b"ATOM");
+        b[110] = 128;
+        b[128] = 30;
+        b[156] = 200;
+        b[200] = 6;
+        v[9] = v.iter().fold(0u8, |s, x| s.wrapping_sub(*x));
+        let b = rom(&v, 0x1638).unwrap();
+        assert_eq!(table(b, 30, 12).unwrap().len(), 6);
+        assert!(table(b, 30, 13).is_none());
+        for i in 0..v.len() {
+            assert!(rom(&v[..i], 0x1638).is_none());
+        }
+        for i in 0..206 {
+            assert!(table(&b[..i], 30, 12).is_none());
+        }
+        v[120] ^= 1;
+        assert!(rom(&v, 0x1638).is_none());
+    }
+}
