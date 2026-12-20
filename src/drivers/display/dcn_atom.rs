@@ -84,7 +84,11 @@ pub fn releve(acpi: &crate::platform::pc::acpi_probe::Summary, gop: usize) {
         pci::bar(&g, 1),
         pci::bar(&g, 0)
     );
-    simulation::diagnostic(b);
+    if table(b, 30, 12).and_then(|t| t.get(2..4)) == Some(&[1, 7])
+        && table(b, 30, 76).and_then(|t| t.get(2..4)) == Some(&[1, 6])
+    {
+        *ROM.lock() = Some(b.to_vec());
+    }
     for (index, nom) in [(4, "dig"), (12, "pixel"), (46, "dce"), (76, "phy")] {
         if let Some(cmd) = table(b, 30, index).filter(|c| c.len() >= 6) {
             crate::serial_println!(
@@ -152,5 +156,16 @@ mod tests {
         }
         v[120] ^= 1;
         assert!(rom(&v, 0x1638).is_none());
+    }
+}
+
+#[cfg(not(test))]
+static ROM: crate::kernel::sync::SleepMutex<Option<alloc::vec::Vec<u8>>> =
+    crate::kernel::sync::SleepMutex::new(None);
+#[cfg(not(test))]
+pub fn simuler(khz: Option<u32>) {
+    let rom = ROM.lock().take();
+    if let (Some(b), Some(k)) = (rom, khz) {
+        simulation::diagnostic(&b, k);
     }
 }

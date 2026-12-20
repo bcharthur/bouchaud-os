@@ -4,8 +4,34 @@
 //! Aucun changement de timing. La capacite annoncee et la mesure OTG restent
 //! deux informations independantes.
 
+// Timings progressifs uniquement. Le premier front de synchro ouvre le cycle OTG.
+#[derive(Clone, Copy, Debug)]
+struct Timing {
+    khz: u32,
+    h: [u32; 3],
+    v: [u32; 3],
+    positif: [bool; 2],
+    dtd: bool,
+}
+impl Timing {
+    fn axe(actif: u32, [total, avant, sync]: [u32; 3]) -> Option<[u32; 3]> {
+        if avant == 0 || sync == 0 || total <= actif + avant + sync {
+            return None;
+        }
+        Some([
+            total - 1,
+            ((total - actif - avant) << 16) | (total - avant),
+            sync << 16,
+        ])
+    }
+    fn otg(self) -> Option<[[u32; 3]; 2]> {
+        Some([Self::axe(1920, self.h)?, Self::axe(1080, self.v)?])
+    }
+}
 #[derive(Default, Debug)]
 pub struct Modes {
+    cent: Option<Timing>,
+    tmds_mhz: u32,
     pub hz120_1080: bool,
     pub hz120_720: bool,
     pub meilleur_1080_mhz: u32,
@@ -45,6 +71,32 @@ impl Modes {
             return;
         }
         let mhz = (khz * 1_000_000 / (total(2) * total(5))) as u32;
+        if w == 1920
+            && (99_800..=100_200).contains(&mhz)
+            && d[17] & 0x78 == 0x18
+            && d[15] == 0
+            && d[16] == 0
+        {
+            let x = d[11] as u32;
+            let t = Timing {
+                khz: khz as u32,
+                h: [
+                    total(2) as u32,
+                    d[8] as u32 + ((x >> 6) << 8),
+                    d[9] as u32 + (((x >> 4) & 3) << 8),
+                ],
+                v: [
+                    total(5) as u32,
+                    (d[10] >> 4) as u32 + (((x >> 2) & 3) << 4),
+                    (d[10] & 15) as u32 + ((x & 3) << 4),
+                ],
+                positif: [d[17] & 2 != 0, d[17] & 4 != 0],
+                dtd: true,
+            };
+            if t.otg().is_some() {
+                self.cent = Some(t)
+            }
+        }
         let cible = (119_800..=120_200).contains(&mhz);
         if w == 1920 {
             self.meilleur_1080_mhz = self.meilleur_1080_mhz.max(mhz);
@@ -101,7 +153,16 @@ impl Modes {
                         32 => 24,
                         33 => 25,
                         34 => 30,
-                        64 => 100,
+                        64 => {
+                            m.cent = Some(Timing {
+                                khz: 297000,
+                                h: [2640, 528, 44],
+                                v: [1125, 4, 5],
+                                positif: [true, true],
+                                dtd: false,
+                            });
+                            100
+                        }
                         63 => {
                             m.hz120_1080 = true;
                             120
@@ -115,10 +176,22 @@ impl Modes {
                     m.meilleur_1080_mhz = m.meilleur_1080_mhz.max(hz * 1000);
                 }
             }
+            if entete >> 5 == 3 {
+                let p = &b[i..prochain];
+                let max = match p {
+                    [3, 12, 0, _, _, _, n, ..] | [216, 93, 196, _, n, ..] => *n as u32 * 5,
+                    _ => 0,
+                };
+                m.tmds_mhz = m.tmds_mhz.max(max);
+            }
             i = prochain;
         }
         for d in b[fin..127].chunks_exact(18) {
             m.detail(d);
+        }
+        self.tmds_mhz = self.tmds_mhz.max(m.tmds_mhz);
+        if !self.cent.is_some_and(|t| t.dtd) {
+            self.cent = m.cent.or(self.cent);
         }
         self.hz120_1080 |= m.hz120_1080;
         self.hz120_720 |= m.hz120_720;
@@ -203,6 +276,14 @@ pub fn sonde() {
     ecrire(TX + 1, b);
     ecrire(CTRL, ctrl);
     ecrire(ARB, arb | 1 << 21);
+    let cible=modes.as_ref().and_then(|m|{
+ let t=m.cent?;
+ let otg=t.otg()?;
+ let compatible=(m.limite_verticale==0||m.limite_verticale>=100)&&(m.tmds_mhz==0||t.khz<=1000*m.tmds_mhz);
+ crate::serial_println!("BOUCHAUD_DCN_100 simulation=1 dtd={} khz={} tmds_mhz={} positif={:?} otg={:x?} limites_connues_respectees={}",t.dtd,t.khz,m.tmds_mhz,t.positif,otg,compatible);
+ compatible.then_some(t.khz)
+ });
+    crate::drivers::dcn_atom::simuler(cible);
     match (base,modes) {
         (Ok(d),Some(m))=>crate::serial_println!("BOUCHAUD_DDC edid=ok extensions={} cta={} max_1080_millihz={} p1080_120={} p720_120={} limite_verticale_hz={}",d[126],extension,m.meilleur_1080_mhz,m.hz120_1080,m.hz120_720,m.limite_verticale),
         (Err(s),_)=>crate::serial_println!("BOUCHAUD_DDC erreur={:#x}",s),
@@ -216,6 +297,26 @@ mod tests {
     fn signe(b: &mut [u8; 128]) {
         b[127] = 0;
         b[127] = b.iter().fold(0u8, |s, v| s.wrapping_sub(*v));
+    }
+    #[test]
+    fn timings_cent() {
+        let mut b = [0; 128];
+        b[..14].copy_from_slice(&[2, 3, 14, 0, 0x41, 64, 0x67, 3, 12, 0, 0, 0, 0, 60]);
+        signe(&mut b);
+        let mut m = Modes::default();
+        assert!(m.cta(&b));
+        assert_eq!(m.tmds_mhz, 300);
+        let attendu = [[2639, 0xc00840, 44 << 16], [1124, 0x290461, 5 << 16]];
+        assert_eq!(m.cent.unwrap().otg(), Some(attendu));
+        let mut d = [
+            4, 116, 128, 208, 114, 56, 45, 64, 16, 44, 69, 128, 0, 0, 0, 0, 0, 30,
+        ];
+        let mut m = Modes::default();
+        m.detail(&d);
+        assert_eq!(m.cent.take().unwrap().otg(), Some(attendu));
+        d[9] = 220;
+        m.detail(&d);
+        assert!(m.cent.is_none());
     }
     #[test]
     fn modes_cta() {

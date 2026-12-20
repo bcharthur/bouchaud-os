@@ -9,6 +9,9 @@ use alloc::vec::Vec;
 #[derive(Default)]
 struct Machine {
     param: [u32; 32],
+    fenetre: u32,
+    attributs: u32,
+    tampon: Vec<u32>,
     quotient: u32,
     reste: u32,
     decalage: u32,
@@ -50,7 +53,7 @@ impl Flux<'_> {
     fn index(&mut self, genre: u8) -> Option<usize> {
         match genre {
             0 | 4 => self.court(),
-            1 | 2 => Some(self.octet()? as usize),
+            1..=3 => Some(self.octet()? as usize),
             _ => None,
         }
     }
@@ -61,6 +64,9 @@ fn extrait(v: u32, a: u8) -> u32 {
     (v >> DEC[a as usize]) & MASQUE[a as usize]
 }
 impl Machine {
+    fn position(&self, i: usize) -> Option<usize> {
+        (self.fenetre % 4 == 0).then_some(self.fenetre as usize / 4 + i)
+    }
     fn lit(&mut self, b: &[u8], ps: usize, ws: &[u32], g: u8, i: usize) -> Option<u32> {
         Some(match g {
             0 => {
@@ -82,9 +88,12 @@ impl Machine {
                 67 => self.decalage,
                 68 => 1u32.checked_shl(self.decalage)?,
                 69 => !1u32.checked_shl(self.decalage)?,
+                70 => self.fenetre,
+                71 => self.attributs,
                 72 => self.base,
                 _ => *ws.get(i)?,
             },
+            3 => *self.tampon.get(self.position(i)?)?,
             4 => entier(b, self.donnees + i)? as u32,
             _ => return None,
         })
@@ -101,7 +110,10 @@ impl Machine {
         if niveau >= 8 || ps >= 32 {
             return None;
         }
-        let c = table(b, 30, id)?;
+        if niveau == 0 {
+            self.tampon.resize(5120, 0);
+        }
+        let c = table(b, 30, id).filter(|c| c.len() >= 6)?;
         let mut f = Flux { b: c, i: 6 };
         let mut ws = alloc::vec![0u32;*c.get(4)? as usize];
         let avance = (c[5] & 127) as usize / 4;
@@ -122,6 +134,11 @@ impl Machine {
                 }
                 58 => {
                     self.base = f.court()? as u32;
+                    continue;
+                }
+                59 => {
+                    let a = f.octet()?;
+                    self.fenetre = self.source(b, ps, &ws, &mut f, a)?;
                     continue;
                 }
                 66 => {
@@ -255,12 +272,19 @@ impl Machine {
                     }
                     self.ecritures.push((self.base.checked_add(i as u32)?, v));
                 }
+                3 => {
+                    let pos = self.position(i)?;
+                    *self.tampon.get_mut(pos)? = v;
+                }
                 1 => *self.param.get_mut(ps + i)? = v,
                 2 => match i {
                     64 => self.quotient = v,
                     65 => self.reste = v,
                     66 => self.donnees = v as usize,
                     67 => self.decalage = v,
+                    68 | 69 => (),
+                    70 => self.fenetre = v,
+                    71 => self.attributs = v,
                     72 => self.base = v,
                     _ => *ws.get_mut(i)? = v,
                 },
@@ -270,10 +294,10 @@ impl Machine {
     }
 }
 #[cfg(not(test))]
-pub fn diagnostic(b: &[u8]) {
+pub fn diagnostic(b: &[u8], khz: u32) {
     for (id, p) in [
-        (12, [2970000u32, 0x02031e14, 0]),
-        (76, [0x04030100, 29700, 0x0c0101]),
+        (12, [khz * 10, 0x02031e14, 0]),
+        (76, [0x04030100, khz / 10, 0x0c0101]),
     ] {
         let mut m = Machine::default();
         m.param[..3].copy_from_slice(&p);
@@ -303,6 +327,15 @@ mod tests {
         let (m, ok) = essai(&[2, 5, 0, 1, 2, 3, 4, 2, 0x65, 0, 99, 1, 1, 12, 0, 0, 91]);
         assert!(ok);
         assert_eq!(m.ecritures, [(12, 0x04036301)]);
+    }
+    #[test]
+    fn fenetre_privee() {
+        let (m, ok) = essai(&[
+            86, 0, 71, 59, 5, 4, 0, 0, 0, 4, 5, 1, 7, 0, 0, 0, 3, 3, 71, 1, 91,
+        ]);
+        assert!(ok);
+        assert_eq!((m.attributs, m.tampon[2]), (7, 7));
+        assert!(!essai(&[59, 5, 0, 80, 0, 0, 4, 5, 0, 1, 0, 0, 0, 91]).1);
     }
     #[test]
     fn refus() {
