@@ -82,3 +82,12 @@ pub fn note(b: Broche) -> Option<u32> {
     };
     Some(presence + rang)
 }
+
+/// Choix local au codec. Une preference disparue rend la main au mode auto.
+pub fn cible(sorties: &[(u8, Broche)], preference: Option<u8>) -> Option<u8> {
+    sorties.iter().filter_map(|&(nid,b)| {
+        let n = note(b)?;
+        let force = preference == Some(nid) && branchee(b) != Some(false);
+        Some((!force, n, nid))
+    }).min().map(|(_,_,nid)| nid)
+}

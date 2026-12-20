@@ -72,3 +72,17 @@ fn les_ecouteurs_du_trigkey_sont_trouves_une_fois_la_prise_mesuree() {
     let sans_mesure = Broche { detection: 0, ..ligne };
     assert!(note(casque) < note(sans_mesure));
 }
+
+#[test]
+fn jack_trigkey_a_chaud() {
+    let mut prises = [(20, Broche{config:0x01014020,capacites:0x1003e,detection:0}),
+                      (27, Broche{config:0x02214010,capacites:0x1373e,detection:0})];
+    assert_eq!(cible(&prises,None),Some(27));
+    prises[0].1.detection=1<<31;
+    assert_eq!(cible(&prises,None),Some(20));
+    prises[1].1.detection=1<<31;
+    assert_eq!(cible(&prises,None),Some(27));
+    assert_eq!(cible(&prises,Some(20)),Some(20));
+    prises[0].1.detection=0;
+    assert_eq!(cible(&prises,Some(20)),Some(27));
+}
