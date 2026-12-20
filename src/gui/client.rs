@@ -1196,6 +1196,11 @@ fn applique_atelier(base: &mut Vec<String>, env_sup: &[String]) {
     if !env_sup.iter().any(|e| e == "CARGO_HOME=/usr/lib/rust/cargo-home") {
         return;
     }
+    // getenv retient la premiere occurrence. Dans Xvfb, ne pas laisser
+    // le pilote framebuffer du shell masquer le pilote SDL de l'IDE.
+    if env_sup.iter().any(|e| e.starts_with("SDL_VIDEODRIVER=")) {
+        base.retain(|e| !e.starts_with("SDL_VIDEODRIVER=") && !e.starts_with("SDL_FBDEV="));
+    }
     if let Some(path) = base.iter_mut().find(|e| e.starts_with("PATH=")) {
         path.insert_str(5, "/usr/lib/rust/bin:");
     }
