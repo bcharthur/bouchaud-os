@@ -25,6 +25,12 @@
  *               (profil User, sans DEBUG) recoit EACCES, mais lit toujours
  *               /proc/bouchaud/memoire (le refus est cible)
  *
+ * BOUCHAUD_DESCRIPTEUR_PAR_CHEMIN_V1, BOUCHAUD_STAT_DIRFD_V1 :
+ *   descripteurs  /dev/fd/N d'un tube se lit et se `stat` en FIFO ; statx
+ *                 d'un tube aussi ; /proc/<pid>/ (barre finale) existe ;
+ *                 fstatat et faccessat suivent dirfd, pas le repertoire
+ *                 courant ; listxattr rend ENOTSUP, pas ENOSYS
+ *
  *     VFS_PROBE_OK              VFS_PROBE_FAIL raison=...
  */
 #define _GNU_SOURCE
@@ -189,6 +195,59 @@ static int nettoyage_cache(void)
     return 0;
 }
 
+static int descripteurs(void)
+{
+    int tube[2];
+    char chemin[64], lu[4] = {0};
+    struct stat s;
+    if (pipe(tube) || write(tube[1], "abc", 3) != 3) return echec("tube", errno);
+    snprintf(chemin, sizeof chemin, "/dev/fd/%d", tube[0]);
+    if (stat(chemin, &s) || !S_ISFIFO(s.st_mode)) return echec("stat_dev_fd", errno);
+    int fd = open(chemin, O_RDONLY);
+    if (fd < 0 || read(fd, lu, 3) != 3 || strcmp(lu, "abc")) return echec("lit_dev_fd", errno);
+    close(fd);
+    unsigned char sx[256] = {0};
+    if (syscall(SYS_statx, tube[0], "", 0x1000, 0x7ff, sx)) return echec("statx_tube", errno);
+    if (!S_ISFIFO(sx[28] | sx[29] << 8)) return echec("statx_tube_mode", 0);
+    if (syscall(SYS_statx, AT_FDCWD, "/proc/self/status", 0, 0x7ff, sx)) return echec("statx_proc", errno);
+    if (!S_ISREG(sx[28] | sx[29] << 8)) return echec("statx_proc_mode", 0);
+    if (syscall(SYS_statx, AT_FDCWD, "/proc/self/inexistant-bouchaud", 0, 0x7ff, sx) != -1 || errno != ENOENT)
+        return echec("statx_absent", errno);
+    snprintf(chemin, sizeof chemin, "/tmp/../dev//./fd/%d", tube[0]);
+    if (stat(chemin, &s) || !S_ISFIFO(s.st_mode)) return echec("stat_fd_normalise", errno);
+    if (faccessat(AT_FDCWD, chemin, F_OK, 0)) return echec("acces_fd_normalise", errno);
+    snprintf(chemin, sizeof chemin, "/proc/self/fd/%d", tube[0]);
+    if (stat(chemin, &s) || !S_ISFIFO(s.st_mode)) return echec("stat_proc_fd", errno);
+    close(tube[0]);
+    close(tube[1]);
+
+    snprintf(chemin, sizeof chemin, "/proc/%d/", (int)getpid());
+    if (stat(chemin, &s) || !S_ISDIR(s.st_mode)) return echec("barre_finale", errno);
+
+    /* Meme nom sous dirfd et sous le repertoire courant : deux inodes. */
+    const char *nom = "sonde-dirfd";
+    struct stat ici, la;
+    if (mkdir("/tmp/sonde-a", 0700) || mkdir("/tmp/sonde-b", 0700)) return echec("mkdir", errno);
+    int a = open("/tmp/sonde-a", O_RDONLY | O_DIRECTORY);
+    int b = open("/tmp/sonde-b", O_RDONLY | O_DIRECTORY);
+    if (a < 0 || b < 0 || mkdirat(a, nom, 0700) || mkdirat(b, nom, 0700)) return echec("mkdirat", errno);
+    if (chdir("/tmp/sonde-a") || stat(nom, &ici)) return echec("stat_ici", errno);
+    if (fstatat(b, nom, &la, AT_SYMLINK_NOFOLLOW) || la.st_ino == ici.st_ino) return echec("fstatat_dirfd", errno);
+    if (unlinkat(b, nom, AT_REMOVEDIR)) return echec("unlinkat", errno);
+    if (!fstatat(b, nom, &la, 0) || errno != ENOENT) return echec("fstatat_absent", errno);
+    if (!faccessat(b, nom, F_OK, 0) || errno != ENOENT) return echec("faccessat_dirfd", errno);
+    chdir("/");
+    unlinkat(a, nom, AT_REMOVEDIR);
+    close(a);
+    close(b);
+    rmdir("/tmp/sonde-a");
+    rmdir("/tmp/sonde-b");
+
+    if (syscall(SYS_listxattr, "/", NULL, 0) >= 0 || errno != ENOTSUP) return echec("listxattr", errno);
+    printf("VFS_PROBE_ETAPE descripteurs=ok\n");
+    return 0;
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -246,6 +305,7 @@ int main(void)
     if (open("/proc/nexiste-pas", O_RDONLY) >= 0 || errno != ENOENT) return echec("inconnu", errno);
     printf("VFS_PROBE_ETAPE inconnu=ok\n");
     if (dossiers_montes()) return 1;
+    if (descripteurs()) return 1;
     if (nettoyage_cache()) return 1;
     if (trace_noyau()) return 1;
     printf("VFS_PROBE_OK\n");

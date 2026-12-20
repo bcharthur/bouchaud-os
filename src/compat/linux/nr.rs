@@ -108,6 +108,9 @@ pub const ARCH_PRCTL: u64 = 158;
 pub const PERSONALITY: u64 = 135;
 pub const CLOSE_RANGE: u64 = 436;
 pub const GETTID: u64 = 186;
+/// Attributs etendus : 188 `setxattr` a 199 `fremovexattr`, douze appels contigus.
+pub const SETXATTR: u64 = 188;
+pub const FREMOVEXATTR: u64 = 199;
 pub const FUTEX: u64 = 202;
 pub const SCHED_SETAFFINITY: u64 = 203;
 pub const SCHED_GETAFFINITY: u64 = 204;
