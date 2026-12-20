@@ -170,6 +170,7 @@ pub fn pompe() -> (bool, Option<Reglage>) {
         for (y, ligne) in p.image.chunks_mut(LARGEUR).enumerate() {
             crate::gui::widgets::copie_face_client(&p.client, y, 0, 0, ligne);
         }
+        crate::gui::visuels_widgets::redresse(&mut p.image);
         if premiere {
             crate::serial_println!("BOUCHAUD_VISUELS_CENTRE_AFFICHE");
         }
@@ -218,7 +219,7 @@ pub fn dessine() {
     let palette = reglages::palette();
     matiere::plaque_dock(rect(), 28);
     matiere::pave(rect(), 28, palette.verre, 105);
-    crate::gui::visuels_widgets::pose_premultiplie(x as usize, y as usize, LARGEUR, &p.image);
+    crate::gui::visuels_widgets::pose_argb(x as usize, y as usize, LARGEUR, &p.image);
     let texte = |u:i32,v:i32,s:&str,taille:f32,gras:bool| {
         fb::draw_text_prop((x+u) as usize,(y+v) as usize,s,palette.encre,taille,gras);
     };

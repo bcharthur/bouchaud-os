@@ -22,6 +22,7 @@ pub mod errno;
 pub mod file;
 pub mod mem;
 pub mod net;
+mod publicites;
 pub mod nr;
 pub mod proc;
 pub mod profil;

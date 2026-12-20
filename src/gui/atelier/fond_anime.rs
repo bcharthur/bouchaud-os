@@ -172,12 +172,15 @@ impl Champ {
         }
         let m = MAILLE as i32;
         let noeud = |c: usize| self.noeud(y, c);
+        let mut gauche = noeud(x0 / MAILLE);
         let mut fait = 0;
         while fait < n {
             let x = x0 + fait;
             let c = x / MAILLE;
             let fin = ((c + 1) * MAILLE).min(x0 + n);
-            let ((d0, g0), (d1, g1)) = (noeud(c), noeud(c + 1));
+            let (d0,g0) = gauche;
+            gauche = noeud(c+1);
+            let (d1,g1) = gauche;
             let segment = &mut sortie[fait..fait + fin - x];
             if (d0, d1) == (0, 0) && g0 == GAIN_NEUTRE * m && g1 == g0 {
                 segment.copy_from_slice(&image[y * l + x..y * l + fin]);
@@ -243,6 +246,23 @@ unsafe fn segment_borne(image: &[u32], l: usize, x: usize, y: usize,
                         mut d: i32, pas_d: i32, mut g: i32, pas_g: i32, sortie: &mut [u32]) {
     let source = image.as_ptr().add(x);
     let ligne = (y as i32) << 8;
+    // Hors du halo du pointeur le gain vaut 256. Interpoler les differences
+    // modulo 2^32, le resultat final tient dans les deux voies de 16 bits.
+    if pas_g == 0 && g == 256 << 10 {
+        for (k,p) in sortie.iter_mut().enumerate() {
+            let pos = ligne + (d >> 10);
+            let a = source.add((pos >> 8) as usize * l + k);
+            let (u,v) = (*a,*a.add(l));
+            let f = (pos & 255) as u32;
+            let interp = |m:u32| {
+                let x = u & m;
+                ((x << 8).wrapping_add(((v & m).wrapping_sub(x)).wrapping_mul(f)) >> 8) & m
+            };
+            *p = interp(0xff00ffu32) | interp(0x00ff00u32);
+            d += pas_d;
+        }
+        return;
+    }
     for (k, p) in sortie.iter_mut().enumerate() {
         let pos = ligne + (d >> 10);
         let a = source.add((pos >> 8) as usize * l + k);

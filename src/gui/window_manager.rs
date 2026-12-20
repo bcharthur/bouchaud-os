@@ -2013,7 +2013,7 @@ fn boucle() {
         if fond_actif {
             // Seulement quand la trame part a ce tour-ci : un champ avance
             // sans etre peint laisserait deux moments du fond a l'ecran.
-            if cadence.due(maintenant_ns)
+            if !sale && cadence.due(maintenant_ns)
                 && crate::gui::atelier::fond::anime(maintenant_ns, (mxu, myu), fond_cout_ns) {
                 sale = true;
             } else {
@@ -2131,7 +2131,9 @@ fn boucle() {
                 }
                 // Le lanceur floute un fond precalcule : rien a etendre.
                 if menu_open && !window::lanceur() { zones[2] = depuis_widget(menu_rect()); }
-                if centre_ouvert { zones[3] = depuis_boite(crate::gui::atelier::centre::cadre(l, b)); }
+                if centre_ouvert { zones[3] = if crate::gui::visuels_centre::actif() {
+                    empreinte_centre()
+                } else { depuis_boite(crate::gui::atelier::centre::cadre(l,b)) }; }
                 degats.etend_aux(&zones);
             }
             if matches!(GUI_RENDER_DIAGNOSTIC_MODE, 1 | 3) { degats.tout(); }
@@ -2250,7 +2252,8 @@ fn boucle() {
                 crate::kernel::timer::mark_frame();
                 profil_trames::ouverture_presentee();
                 if derniere_trame != 0 {
-                    profil_trames::fin_trame(crate::kernel::timer::monotonic_ns().saturating_sub(t_trame));
+                    profil_trames::fin_trame(crate::kernel::timer::monotonic_ns().saturating_sub(t_trame),
+                        cadence.periode_ns(), cadence.bilan().creneaux_manques);
                 }
                 reveil::note_trame(horloge_seule);
                 if wins.iter().any(|w| matches!(&w.app, App::Navigateur { .. })) {
@@ -4154,8 +4157,8 @@ fn route_window_command(window: &mut Win, command: crate::gui::windowing::Window
 mod profil_trames {
     use crate::gui::scene::Element;
     use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
-    static NS: [AtomicU64; 10] = [const { AtomicU64::new(0) }; 10];
-    static PX: [AtomicU64; 10] = [const { AtomicU64::new(0) }; 10];
+    static NS: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
+    static PX: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
     static PIXELS: AtomicU64 = AtomicU64::new(0);
     static TRAMES: AtomicU64 = AtomicU64::new(0);
     static TOTAL: AtomicU64 = AtomicU64::new(0);
@@ -4173,14 +4176,14 @@ mod profil_trames {
     // publication, pour p50/p95/p99 (une moyenne cache les trames lentes).
     // Ecrit par le seul fil du bureau.
     static DUREES: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64];
-    const NOMS: [&str; 10] = ["fond", "filigrane", "icones", "barre", "fenetres", "menu", "centre",
-        "dock", "curseur", "presentation"];
+    const NOMS: [&str; 11] = ["fond", "filigrane", "icones", "barre", "fenetres", "menu", "centre",
+        "dock", "curseur", "presentation", "widgets"];
     fn rang(e: Element) -> usize {
         match e {
             Element::Fond => 0,
             Element::Filigrane => 1,
             Element::Icone(_) => 2,
-            Element::Widget => 1,
+            Element::Widget => 10,
             Element::Voile => 8,
             Element::BarreHaute => 3,
             Element::Fenetre(_) | Element::Fantome(_) => 4,
@@ -4231,7 +4234,7 @@ mod profil_trames {
         PCI_DEBUT.store(crate::arch::x86_64::pci::acces_config(), Relaxed);
         CMOS_DEBUT.store(crate::arch::x86_64::rtc::lectures_cmos(), Relaxed);
     }
-    pub fn fin_trame(ns: u64) {
+    pub fn fin_trame(ns: u64, periode: u64, manques: u64) {
         TOTAL.fetch_add(ns, Relaxed);
         PIRE.fetch_max(ns, Relaxed);
         let pci = crate::arch::x86_64::pci::acces_config().saturating_sub(PCI_DEBUT.load(Relaxed));
@@ -4261,12 +4264,22 @@ mod profil_trames {
         let mut ligne = alloc::format!("BOUCHAUD_PERF_TRAMES n=64 moy_us={} pire_us={} p50_us={} p95_us={} p99_us={} pci_acces={} cmos_lectures={} kpix_presentes={}",
             total / 64 / 1000, PIRE.swap(0, Relaxed) / 1000, quantile(50), quantile(95), quantile(99),
             PCI.swap(0, Relaxed), CMOS.swap(0, Relaxed), PIXELS.swap(0, Relaxed) / 1000);
+        static DERNIERS: AtomicU64 = AtomicU64::new(0);
+        let pertes = manques.saturating_sub(DERNIERS.swap(manques,Relaxed));
+        let mut dominant = ("aucun",0);
         for (i, nom) in NOMS.iter().enumerate() {
-            ligne.push_str(&alloc::format!(" {}_us={}", nom, NS[i].swap(0, Relaxed) / 64 / 1000));
-            if i < 9 {
+            let cout = NS[i].swap(0, Relaxed) / 64 / 1000;
+            if cout > dominant.1 { dominant = (*nom,cout); }
+            ligne.push_str(&alloc::format!(" {}_us={}", nom, cout));
+            if i != 9 {
                 ligne.push_str(&alloc::format!("/{}kpx", PX[i].swap(0, Relaxed) / 64 / 1000));
             }
         }
         crate::serial_println!("{}", ligne);
+        crate::serial_println!("BOUCHAUD_GFX_64 t_ms={} ecran_millihz={} budget_us={} hors_budget={} au_dela_8333us={} creneaux_manques={} dominant={} cout_moy_us={}",
+            crate::kernel::timer::monotonic_ns()/1_000_000,
+            crate::drivers::dcn_cadence::frequence_mhz_mesuree().unwrap_or(0),
+            periode/1000,durees.iter().filter(|&&d| d>periode).count(),
+            durees.iter().filter(|&&d| d>8_333_333).count(),pertes,dominant.0,dominant.1);
     }
 }
