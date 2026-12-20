@@ -1,5 +1,8 @@
-//! Tables de la ROM AMD embarquee dans ACPI VFCT. Lecture seule.
-//! Disposition publique AMD, atombios.h et atomfirmware.h (MIT).
+extern crate alloc;
+#[path = "dcn_simulation.rs"]
+mod simulation;
+// Tables de la ROM AMD embarquee dans ACPI VFCT. Lecture seule.
+// Disposition publique AMD, atombios.h et atomfirmware.h (MIT).
 fn mot(b: &[u8], i: usize) -> Option<usize> {
     Some(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?) as usize)
 }
@@ -48,7 +51,7 @@ fn table(b: &[u8], repertoire: usize, index: usize) -> Option<&[u8]> {
     b.get(d..d + n)
 }
 #[cfg(not(test))]
-pub fn releve(acpi: &crate::platform::pc::acpi_probe::Summary) {
+pub fn releve(acpi: &crate::platform::pc::acpi_probe::Summary, gop: usize) {
     use crate::arch::x86_64::pci;
     let Some(g) = pci::find_display().filter(|g| g.vendor == 0x1002 && g.device == 0x1638) else {
         return;
@@ -81,6 +84,7 @@ pub fn releve(acpi: &crate::platform::pc::acpi_probe::Summary) {
         pci::bar(&g, 1),
         pci::bar(&g, 0)
     );
+    simulation::diagnostic(b);
     for (index, nom) in [(4, "dig"), (12, "pixel"), (46, "dce"), (76, "phy")] {
         if let Some(cmd) = table(b, 30, index).filter(|c| c.len() >= 6) {
             crate::serial_println!(
@@ -95,6 +99,18 @@ pub fn releve(acpi: &crate::platform::pc::acpi_probe::Summary) {
         }
     }
     if let Some(mem) = table(b, 32, 11).filter(|m| m.len() >= 12) {
+        // Sur la table 2.1, une reservation nulle place la limite en haut
+        // de la VRAM. Garder les 64 derniers Mio pour la plateforme.
+        if mem[2..4] == [2, 1] && mot(mem, 10) == Some(0) {
+            let limite = if mot(mem, 8) == Some(0) {
+                (3072 - 64) * 1024
+            } else {
+                entier(mem, 4).unwrap().min((3072 - 64) * 1024)
+            };
+            if crate::drivers::dcn_curseur::prepare(limite as u32, gop as u64).is_none() {
+                crate::serial_println!("BOUCHAUD_DCN_CURSEUR pret=0 repli=cpu");
+            }
+        }
         crate::serial_println!(
             "BOUCHAUD_ATOM vram={}.{} debut_kio={} reserve_kio={} pilote_kio={}",
             mem[2],

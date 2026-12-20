@@ -632,6 +632,7 @@ fn fil_bureau() -> ! {
     crate::gui::installateur::avant_le_bureau();
     crate::gui::verrou::avant_le_bureau();
     boucle();
+    crate::drivers::dcn_curseur::cache();
     task::exit_current(0)
 }
 
@@ -740,6 +741,7 @@ fn boucle() {
     );
 
     let home = ramfs::fs().resolve(users::session().home(), 0).unwrap_or(0);
+    let mut flux_brdp = false;
     let mut widgets_visuels: Option<Client> = None;
     let mut widgets_visuels_tente = false;
     let mut wins: Vec<Win> = Vec::new();
@@ -1259,7 +1261,9 @@ fn boucle() {
         // le clic suivant n'avait plus de front montant a montrer. Un seul clic
         // fonctionnait, puis plus aucun.
         let boutons = crate::drivers::mouse::buttons() as u32 | appui_rejoue as u32;
-        if (mxu, myu) != derniere_souris || boutons != derniers_boutons {
+        let flux = crate::net::diag_distant::VUE.active();
+        if (mxu, myu) != derniere_souris || boutons != derniers_boutons || flux != flux_brdp {
+            flux_brdp = flux;
             if centre_ouvert {
                 crate::gui::visuels_centre::pointeur(mxu as i32, myu as i32, boutons);
             }
@@ -1270,7 +1274,8 @@ fn boucle() {
             };
             // Curseur materiel : un message sur sa propre file, aucun degat. S'il cesse d'etre
             // disponible (scanout rendu), retour au curseur logiciel.
-            let materiel = crate::drivers::virtio_gpu::curseur_materiel_pose(mxu, myu);
+            let materiel = crate::drivers::virtio_gpu::curseur_materiel_pose(mxu, myu)
+                || crate::drivers::dcn_curseur::pose(mxu,myu);
             if materiel != CURSEUR_MATERIEL.swap(materiel, core::sync::atomic::Ordering::Relaxed) {
                 crate::serial_println!("BOUCHAUD_CURSEUR_MATERIEL actif={}", materiel as u8);
                 // Bascule (une fois) : le curseur logiciel deja peint, ou a repeindre, vaut tout l'ecran.

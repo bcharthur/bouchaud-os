@@ -21,6 +21,8 @@ pub mod dcn_cadence;
 pub mod dcn_edid;
 #[path = "display/dcn_atom.rs"]
 pub mod dcn_atom;
+#[path = "display/dcn_curseur.rs"]
+pub mod dcn_curseur;
 #[path = "display/dcn_couleur.rs"]
 pub mod dcn_couleur;
 pub mod bluetooth;
