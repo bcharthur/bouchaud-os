@@ -2067,7 +2067,7 @@ fn boucle() {
         // fenetres qui montrent des statistiques vivantes. Sans cela, la barre
         // (HH:MM, lien) ne change qu'a la minute ou quand le lien change.
         let besoin_seconde = crate::gui::atelier::reglages::diagnostic()
-            || wins.iter().any(|w| !w.min && matches!(w.app, App::Services | App::Monitor | App::Insights));
+            || wins.iter().any(|w| !w.min && matches!(w.app, App::Services | App::Monitor | App::Insights | App::Tableau { .. }));
         if besoin_seconde && periode_horloge != PERIODE_HORLOGE_MS {
             periode_horloge = PERIODE_HORLOGE_MS;
         }
@@ -2088,7 +2088,7 @@ fn boucle() {
                 avant_minute.clamp(PERIODE_HORLOGE_MS, politique::PERIODE_LIEN_MS)
             };
             if change {
-                for w in wins.iter().filter(|w| !w.min && matches!(w.app, App::Services | App::Monitor | App::Insights)) {
+                for w in wins.iter().filter(|w| !w.min && matches!(w.app, App::Services | App::Monitor | App::Insights | App::Tableau { .. })) {
                     degats.ajoute(Origine::Client, window::zone_utile(w));
                 }
                 horloge_seule = !sale;

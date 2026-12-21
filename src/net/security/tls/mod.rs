@@ -65,7 +65,14 @@ pub fn plateforme() -> handshake::Plateforme {
 
 /// Handshake client sur une connexion TCP du noyau.
 pub fn connecte(conn: crate::net::tcp::TcpConn, hostname: &str) -> Result<Session, &'static str> {
-    handshake::connect(conn, hostname, &plateforme())
+    use crate::net::tableau::Mesure::*;
+    let resultat = handshake::connect(conn, hostname, &plateforme());
+    if let Ok(s) = &resultat {
+        TlsOk.note();
+        if confiance_ok(&s.report) { Confiance.note(); }
+        if s.alpn == "h2" { H2.note(); }
+    } else { TlsErreur.note(); }
+    resultat
 }
 
 /// Versions TLS.
@@ -279,6 +286,15 @@ fn confiance_ok(r: &handshake::CertReport) -> bool {
 }
 
 fn https_fetch_once(hostname: &str, port: u16, path: &str, exige_confiance: bool) -> HttpsFetchResult {
+    use crate::net::tableau::Mesure::*;
+    let r = requete_https(hostname, port, path, exige_confiance);
+    Https.note();
+    if r.raw.is_empty() { VideHttps.note(); }
+    OctetsHttps.ajoute(r.raw.len() as u64);
+    r
+}
+
+fn requete_https(hostname: &str, port: u16, path: &str, exige_confiance: bool) -> HttpsFetchResult {
     use alloc::format;
     use alloc::string::ToString;
 
@@ -293,6 +309,7 @@ fn https_fetch_once(hostname: &str, port: u16, path: &str, exige_confiance: bool
             if sess.send_app(req.as_bytes()) {
                 let raw = sess.recv_http(8_000_000, crate::net::http::is_complete);
                 if !raw.is_empty() && crate::net::http::is_complete(&raw) {
+                    crate::net::tableau::Mesure::Reemploi.note();
                     crate::dlog!(crate::diag::Cat::Net, "keep-alive HIT {} ({}o)", hostname, raw.len());
                     if sess.is_alive() && !wants_close(&raw) { pool_put(hostname, port, sess); }
                     else { sess.close(); }

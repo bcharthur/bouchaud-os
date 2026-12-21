@@ -362,6 +362,12 @@ pub fn link_up() -> bool {
 
 /// Emet une trame Ethernet complete. Renvoie false si non prete/trop grande.
 pub fn send(frame: &[u8]) -> bool {
+    let ok = emet_trame(frame);
+    if ok { crate::net::tableau::TX.note(frame); }
+    ok
+}
+
+fn emet_trame(frame: &[u8]) -> bool {
     let _anneau = ANNEAU_TX.lock();
     if wifi_actif() {
         let parti = crate::drivers::iwx::pilote::wifi_envoie(frame);
@@ -428,7 +434,9 @@ pub fn send_filaire(frame: &[u8]) -> bool {
         return send(frame);
     }
     let _anneau = ANNEAU_TX.lock();
-    rtl8168::is_ready() && rtl8168::send(frame)
+    let ok = rtl8168::is_ready() && rtl8168::send(frame);
+    if ok { crate::net::tableau::TX.note(frame); }
+    ok
 }
 
 /// La derniere trame rendue par `receive` vient-elle du cable alors qu'Internet
@@ -438,6 +446,12 @@ pub fn derniere_trame_est_du_pilotage() -> bool { VOIE_PILOTAGE.load(Ordering::R
 
 /// Tente de recevoir une trame ; copie dans `out`, renvoie sa longueur.
 pub fn receive(out: &mut [u8]) -> Option<usize> {
+    let n = recoit_trame(out)?;
+    if let Some(t) = out.get(..n) { crate::net::tableau::RX.note(t); }
+    Some(n)
+}
+
+fn recoit_trame(out: &mut [u8]) -> Option<usize> {
     let _anneau = ANNEAU_RX.lock();
     // La radio d'abord ; puis la carte filaire, qui reste lue pour le pilotage.
     let wifi = wifi_actif();
