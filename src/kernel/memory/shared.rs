@@ -277,20 +277,36 @@ fn writeback_pages(node: usize, pages: &[(u64, u64)]) {
     // ce verrou, et non le gros verrou, qui ordonne cette recopie avec toute
     // lecture ou ecriture concurrente du fichier.
     let mut fs = crate::fs::ramfs::fs();
+    let durable = fs.racine_durable(node).is_some();
+    let mut modifie = false;
     for &(numero, frame) in pages {
         let debut = (numero * PAGE_SIZE) as usize;
         if debut >= fs.nodes[node].content.len() {
             continue;
         }
         let fin = core::cmp::min(fs.nodes[node].content.len(), debut + PAGE_SIZE as usize);
-        unsafe {
-            core::ptr::copy_nonoverlapping(
-                crate::kernel::memory::phys_to_virt(frame),
-                fs.nodes[node].content[debut..fin].as_mut_ptr(),
-                fin - debut,
-            );
+        let source = crate::kernel::memory::phys_to_virt(frame);
+        let cible = &mut fs.nodes[node].content[debut..fin];
+        if durable {
+            // Le volume Atelier identifie les contenus par version. Ne la
+            // changer que si des octets differents ont ete recopies. Comparer
+            // et publier la meme copie, meme si le processus continue a ecrire.
+            let mut tampon = [0u8; 256];
+            for (i, dst) in cible.chunks_mut(tampon.len()).enumerate() {
+                unsafe {
+                    core::ptr::copy_nonoverlapping(source.add(i * tampon.len()), tampon.as_mut_ptr(), dst.len());
+                }
+                let src = &tampon[..dst.len()];
+                if src != dst {
+                    dst.copy_from_slice(src);
+                    modifie = true;
+                }
+            }
+        } else {
+            unsafe { core::ptr::copy_nonoverlapping(source, cible.as_mut_ptr(), cible.len()); }
         }
     }
+    if modifie { fs.touche(node); }
 }
 
 pub fn writeback(node: usize) {
@@ -477,26 +493,9 @@ pub fn coherence_avant_lecture(node: usize) {
     if etat(node).is_none() || est_creux(node) {
         return;
     }
-    ouvre(node);
-    let pages = present_pages(node);
-    if !pages.is_empty() {
-        let mut fs = crate::fs::ramfs::fs();
-        for &(numero, frame) in &pages {
-            let debut = (numero * PAGE_SIZE) as usize;
-            if debut >= fs.nodes[node].content.len() {
-                continue;
-            }
-            let fin = core::cmp::min(fs.nodes[node].content.len(), debut + PAGE_SIZE as usize);
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    crate::kernel::memory::phys_to_virt(frame),
-                    fs.nodes[node].content[debut..fin].as_mut_ptr(),
-                    fin - debut,
-                );
-            }
-        }
-    }
-    ferme(node);
+    // Meme copie et meme suivi de version que msync. Une lecture entre
+    // l'ecriture mappee et msync ne doit pas masquer la modification.
+    writeback(node);
 }
 
 /// Apres une ecriture par descripteur de `donnees` a `decalage` : reporte les

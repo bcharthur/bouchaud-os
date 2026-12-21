@@ -1011,9 +1011,22 @@ pub fn sys_msync(addr: u64, length: u64, flags: u32) -> i64 {
         }
         vma::couvre(&mm.promesses, addr, fin)
     };
+    let (mut persist, mut atelier) = (false, false);
     for node in noeuds {
         partage::writeback(node);
+        if flags & SYNC != 0 {
+            use crate::fs::ramfs::{fs, Durable};
+            match fs().racine_durable(node) {
+                Some(Durable::Persist) => persist = true,
+                Some(Durable::Atelier) => atelier = true,
+                None => {}
+            }
+        }
         partage::ferme(node);
     }
+    // Une transaction par volume, une fois tous les verrous relaches.
+    let erreur_persist = persist && crate::fs::persistance::synchronise() < 0;
+    let erreur_atelier = atelier && crate::fs::atelier::synchronise() < 0;
+    if erreur_persist || erreur_atelier { return -errno::EIO; }
     if couvert { 0 } else { -errno::ENOMEM }
 }

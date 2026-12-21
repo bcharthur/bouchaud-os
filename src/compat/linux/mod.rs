@@ -662,9 +662,11 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
             };
             match noeud {
                 Some(idx) if crate::fs::persistance::sous_racine(idx) => {
+                    crate::kernel::partage::coherence_avant_lecture(idx);
                     if crate::fs::persistance::synchronise() < 0 { -5 } else { 0 }
                 }
                 Some(idx) if crate::fs::atelier::sous_racine(idx) => {
+                    crate::kernel::partage::coherence_avant_lecture(idx);
                     if crate::fs::atelier::synchronise() < 0 { -5 } else { 0 }
                 }
                 _ => 0,
