@@ -165,7 +165,7 @@ pub fn flou_arriere(cadre: Rect, rayon: u32, flou: usize) {
     if x1 <= x0 || y1 <= y0 { return; }
     let (l, h) = (x1 - x0, y1 - y0);
     let mut tampon = TAMPON_FLOU.lock();
-    tampon.clear();
+    // Chaque ligne est écrasée ci-dessous. Ne pas remettre le tampon à zéro.
     tampon.resize(l * h, 0);
     for y in 0..h {
         let ligne = fb::ligne_mut(x0, y0 + y, l);

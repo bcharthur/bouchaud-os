@@ -96,20 +96,32 @@ pub fn agrandit(petit: &[u32], w2: usize, h2: usize, px: &mut [u32], l: usize, h
         (i0, i1, (t & 0xff) as u32)
     };
     let cols: alloc::vec::Vec<(usize, usize, u32)> = (0..l).map(|x| pos(x, w2)).collect();
-    let mix = |a: u32, b: u32, t: u32| -> u32 {
-        let c = |s: u32| (((a >> s) & 0xff) * (256 - t) + ((b >> s) & 0xff) * t + 128) >> 8;
-        (c(16) << 16) | (c(8) << 8) | c(0)
+    // Interpoler rouge et bleu en parallèle. Le maximum par voie vaut
+    // 255*256+128, donc pas de retenue dans le canal suivant.
+    let mix = |a:u32,b:u32,t:u32| {
+        let rb = ((a & 0xff00ff)*(256-t)+(b & 0xff00ff)*t+0x800080)>>8 & 0xff00ff;
+        let v = ((a & 0xff00)*(256-t)+(b & 0xff00)*t+0x8000)>>8 & 0xff00;
+        rb | v
     };
-    let mut ligne = alloc::vec![0u32; l];
+    // Deux lignes sources consécutives suffisent. En réutilisant leur
+    // interpolation horizontale, on garde les deux arrondis dans le même ordre.
+    let mut lignes = [alloc::vec![0u32; l],alloc::vec![0u32; l]];
+    let mut indices = [usize::MAX; 2];
     for y in 0..h {
-        let (j0, j1, ty) = pos(y, h2);
-        for x in 0..l {
-            let (i0, i1, tx) = cols[x];
-            let haut = mix(petit[j0 * w2 + i0], petit[j0 * w2 + i1], tx);
-            let bas = mix(petit[j1 * w2 + i0], petit[j1 * w2 + i1], tx);
-            ligne[x] = mix(haut, bas, ty);
+        let (j0,j1,ty)=pos(y,h2);
+        for j in [j0,j1] {
+            if indices[j&1] == j { continue; }
+            let src=&petit[j*w2..(j+1)*w2];
+            for (p,&(i0,i1,t)) in lignes[j&1].iter_mut().zip(&cols) {
+                *p=mix(src[i0],src[i1],t);
+            }
+            indices[j&1]=j;
         }
-        px[y * l..(y + 1) * l].copy_from_slice(&ligne);
+        let haut=&lignes[j0&1];
+        let bas=&lignes[j1&1];
+        for ((p,&a),&b) in px[y*l..(y+1)*l].iter_mut().zip(haut).zip(bas) {
+            *p=mix(a,b,ty);
+        }
     }
 }
 
@@ -152,10 +164,13 @@ impl CacheFlou {
         }
         floute_pixels(&mut petit, w2, h2, rayon_reduit, 2);
         agrandit(&petit, w2, h2, px, l, h, f);
-        let pixels = px[..l * h].to_vec();
         match self.entrees.iter().position(|x| x.cle == cle) {
-            Some(i) => self.entrees[i] = EntreeCache { cle, empreinte: e, pixels },
+            Some(i) => {
+                self.entrees[i].pixels.copy_from_slice(&px[..l*h]);
+                self.entrees[i].empreinte = e;
+            }
             None => {
+                let pixels = px[..l*h].to_vec();
                 if self.entrees.len() >= Self::CAPACITE { self.entrees.remove(0); }
                 self.entrees.push(EntreeCache { cle, empreinte: e, pixels });
             }
@@ -257,5 +272,47 @@ mod tests {
         }
         assert_eq!(retrait_coin(14, 14), 0);
         assert!(retrait_coin(14, 0) >= 10);
+    }
+}
+
+#[test]
+fn interpolation_identique_aux_trois_canaux() {
+    fn reference(petit:&[u32],w2:usize,h2:usize,px:&mut [u32],l:usize,h:usize,f:usize) {
+    let fi = f as i32;
+    let pos = |x: usize, n: usize| -> (usize, usize, u32) {
+        let c = 2 * x as i32 + 1 - fi; // position * 2, relative au centre du bloc 0 (en 1/(2f))
+        let t = (c * 256) / (2 * fi);
+        let t = t.max(0);
+        let i0 = ((t >> 8) as usize).min(n - 1);
+        let i1 = (i0 + 1).min(n - 1);
+        (i0, i1, (t & 0xff) as u32)
+    };
+    let cols: alloc::vec::Vec<(usize, usize, u32)> = (0..l).map(|x| pos(x, w2)).collect();
+    let mix = |a: u32, b: u32, t: u32| -> u32 {
+        let c = |s: u32| (((a >> s) & 0xff) * (256 - t) + ((b >> s) & 0xff) * t + 128) >> 8;
+        (c(16) << 16) | (c(8) << 8) | c(0)
+    };
+    let mut ligne = alloc::vec![0u32; l];
+    for y in 0..h {
+        let (j0, j1, ty) = pos(y, h2);
+        for x in 0..l {
+            let (i0, i1, tx) = cols[x];
+            let haut = mix(petit[j0 * w2 + i0], petit[j0 * w2 + i1], tx);
+            let bas = mix(petit[j1 * w2 + i0], petit[j1 * w2 + i1], tx);
+            ligne[x] = mix(haut, bas, ty);
+        }
+        px[y * l..(y + 1) * l].copy_from_slice(&ligne);
+    }
+    }
+    for (l,h) in [(1usize,1usize),(2,9),(31,17),(173,131),(360,192)] {
+        for f in 1..=6 {
+            let (w2,h2)=(l.div_ceil(f),h.div_ceil(f));
+            let src:Vec<u32>=(0..w2*h2).map(|i|(i as u32).wrapping_mul(2654435761)).collect();
+            let mut a=vec![0;l*h];
+            let mut b=a.clone();
+            reference(&src,w2,h2,&mut a,l,h,f);
+            agrandit(&src,w2,h2,&mut b,l,h,f);
+            assert_eq!(a,b);
+        }
     }
 }

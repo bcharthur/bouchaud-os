@@ -306,6 +306,19 @@ unsafe fn segment_borne<P: Pixel>(image: &[P], l: usize, x: usize, y: usize,
     // Hors du halo du pointeur le gain vaut 256. Interpoler les differences
     // modulo 2^32, le resultat final tient dans les deux voies de 16 bits.
     if pas_g == 0 && g == 256 << 10 {
+        // Les deux extrémités bornent le déplacement affine. Si elles
+        // tombent sur la même rangée, les deux lectures sont contiguës.
+        let premier = d >> 18;
+        let dernier = (d + pas_d * (sortie.len() as i32 - 1)) >> 18;
+        if premier == dernier {
+            let a = source.add((y as i32 + premier) as usize * l);
+            let b = a.add(l);
+            for (k,p) in sortie.iter_mut().enumerate() {
+                *p = P::neutre(*a.add(k), *b.add(k), ((d>>10)&255) as u32);
+                d += pas_d;
+            }
+            return;
+        }
         for (k,p) in sortie.iter_mut().enumerate() {
             let pos = ligne + (d >> 10);
             let a = source.add((pos >> 8) as usize * l + k);
