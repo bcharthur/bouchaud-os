@@ -130,6 +130,8 @@ pub(crate) fn key_to_app(w: &mut Win, k: Key, _home: usize) -> bool {
         App::Notes { state } => notes::on_key(state, k),
         App::Tableau { etat } => {
             match k {
+                Key::PageDown => etat.defile(8,files_h),
+                Key::PageUp => etat.defile(-8,files_h),
                 Key::Up => etat.choisit(etat.couche.saturating_sub(1)),
                 Key::Down => etat.choisit(etat.couche+1),
                 Key::Char(c) if (b'1'..=b'7').contains(&(c as u8)) => etat.choisit(c as usize - 49),
@@ -222,8 +224,9 @@ pub(crate) fn app_survol(w: &mut Win, mx: i32, my: i32) -> Option<(crate::gui::p
 
 pub(crate) fn wheel_to_app(w: &mut Win, _mx: i32, _my: i32, delta: i32) {
     if delta == 0 { return; }
+    let win_h_tableau = w.h - TITLE_H - 4;
     if let App::Tableau { etat } = &mut w.app {
-        etat.defile(-delta.signum());
+        etat.defile(-delta.signum(), win_h_tableau);
         return;
     }
     let (win_w, win_h) = (w.w, w.h);

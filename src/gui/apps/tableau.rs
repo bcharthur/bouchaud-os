@@ -151,7 +151,12 @@ fn releve() -> Arc<Vue> {
             "Semi-duplex"
         }
     );
-    let (a, b) = nic::compteurs_reparation();
+    let carte = rtl.then(crate::drivers::rtl8168::releve);
+    let (a, b) = if let Some(ref k) = carte {
+        (k.reparations_demandees, k.reparations_executees)
+    } else {
+        nic::compteurs_reparation()
+    };
     l!(1, "Réparations demandées / exécutées", paire(a, b));
     if rtl {
         l!(1, "Trames perdues par la carte", q.trames_perdues);
@@ -285,6 +290,190 @@ fn releve() -> Arc<Vue> {
     let (dat, evt, o, ab) = net::diag_distant::telemetrie::compteurs();
     l!(7, "Télémétrie envois / abandons", paire(dat, ab));
     l!(7, "Événements / octets", paire(evt, o));
+    if let Some(k) = carte {
+        l!(1, "Génération RTL", k.generation);
+        l!(1, "Identifiant XID", format!("0x{:03x}", k.xid));
+        l!(1, "Profil de repli", if k.repli { "Oui" } else { "Non" });
+        l!(
+            1,
+            "Registres commande / IRQ",
+            format!("{:#04x} / {:#06x}", k.chip_cmd, k.intr_status)
+        );
+        l!(1, "Interruptions lues", k.isr_lectures);
+        l!(
+            1,
+            "IRQ RX valides / erreurs",
+            paire(k.isr_rx_ok, k.isr_rx_err)
+        );
+        l!(
+            1,
+            "Débordements RX / FIFO",
+            paire(k.isr_rx_overflow, k.isr_rx_fifo_over)
+        );
+        l!(
+            1,
+            "Erreurs TX / système",
+            paire(k.isr_tx_err, k.isr_system_error)
+        );
+        l!(1, "Changements de lien", k.isr_link_chg);
+        l!(1, "Carte absente en IRQ", k.isr_carte_absente);
+        l!(
+            1,
+            "Arrêts RX / moteur confirmé",
+            paire(k.rx_arret_detecte, k.rx_moteur_bas_confirme)
+        );
+        l!(
+            1,
+            "Reprises RX / échecs",
+            paire(k.rx_reprises, k.rx_reprises_echouees)
+        );
+        l!(
+            1,
+            "Reprises différées / sans effet",
+            paire(k.reprises_differees, k.reprises_sans_effet as u64)
+        );
+        l!(
+            1,
+            "Réinitialisations / réussites",
+            paire(k.reinitialisations, k.reinitialisations_ok)
+        );
+        l!(1, "Réinitialisations sans effet", k.reinit_sans_effet);
+        l!(
+            1,
+            "Réparations refusées",
+            k.reparations_refusees_sans_preuve
+        );
+        l!(
+            1,
+            "Réparation en attente",
+            if k.reparation_differee_en_attente {
+                "Oui"
+            } else {
+                "Non"
+            }
+        );
+        l!(
+            1,
+            "Motif / degré de réparation",
+            paire(k.reparation_raison, k.reparation_degre)
+        );
+        l!(
+            1,
+            "Preuves RX sans progression",
+            k.preuves_rx_sans_progres_consommees
+        );
+        l!(
+            1,
+            "Verdict en attente",
+            if k.verdict_en_attente { "Oui" } else { "Non" }
+        );
+        l!(
+            1,
+            "État de l’anneau",
+            k.invariant.unwrap_or("Aucune anomalie")
+        );
+        let age = |ns: u64| {
+            if ns == 0 {
+                "Aucune mesure".into()
+            } else {
+                format!("{} ms", ms.saturating_sub(ns / 1_000_000))
+            }
+        };
+        l!(2, "Depuis la dernière réception", age(k.rx_dernier_ns));
+        l!(2, "Depuis le dernier envoi", age(k.tx_dernier_ns));
+        l!(2, "Depuis la dernière fin TX", age(k.tx_dernier_termine_ns));
+        l!(2, "Dernier descripteur CPU", k.rx_dernier_desc_cpu);
+        l!(
+            2,
+            "État du descripteur RX",
+            format!("{:#010x}", k.rx_desc_courant)
+        );
+        l!(
+            2,
+            "Paquets carte RX / TX",
+            paire(k.rx_paquets, k.tx_paquets)
+        );
+        l!(2, "Octets carte RX / TX", paire(k.rx_octets, k.tx_octets));
+        l!(2, "Index RX / TX", paire(k.rx_cur as u64, k.tx_cur as u64));
+        l!(
+            2,
+            "Descripteurs RX carte / CPU",
+            paire(k.rx_desc_materiel as u64, k.rx_desc_processeur as u64)
+        );
+        l!(2, "Descripteurs TX occupés", k.tx_desc_possedes);
+        l!(
+            2,
+            "TX en file / terminés",
+            paire(k.tx_enfiles, k.tx_termines)
+        );
+        l!(2, "TX confirmés par IRQ", k.tx_ok_isr);
+        l!(2, "RX abandonnées", k.rx_abandonnees);
+        l!(
+            2,
+            "RX réarmements / restitutions",
+            paire(k.rx_rearmements, k.rx_own_rendus)
+        );
+        l!(
+            2,
+            "RX sans descripteur / progression",
+            paire(k.rx_ok_sans_descripteur, k.rx_ok_sans_progres)
+        );
+        l!(2, "Tours complets de l’anneau RX", k.rx_tours_cpu);
+        l!(
+            2,
+            "Restitutions premier / deuxième tour",
+            paire(k.rx_rendus_tour1, k.rx_rendus_tour2)
+        );
+        l!(
+            2,
+            "Réarmés puis réutilisés",
+            paire(k.rx_rearmes_tour1, k.rx_reutilises_tour2)
+        );
+    }
+    let (arp, icmp, tcp, poses, retires, perdus, occupation) = net::diag_distant::etat_ingress();
+    l!(3, "Diagnostic ARP / ICMP", paire(arp, icmp));
+    l!(
+        3,
+        "File diagnostic entrées / sorties",
+        paire(poses, retires)
+    );
+    l!(
+        3,
+        "File diagnostic en attente / perdus",
+        paire(occupation, perdus)
+    );
+    l!(4, "TCP vers le diagnostic", tcp);
+    l!(4, "Échantillons RTT", mesures);
+    let (tries, diag, normale, deux) = net::diag_distant::compteurs();
+    l!(
+        3,
+        "Paquets triés / rejetés",
+        paire(tries, net::diag_distant::jetees())
+    );
+    l!(3, "Pile standard / diagnostic", paire(normale, diag));
+    l!(3, "Diffusion aux deux piles", deux);
+    let (a, b) = net::rx_recuperation::compteurs();
+    l!(1, "Reprises efficaces / inefficaces", paire(a, b));
+    l!(7, "Tentatives DHCP", d.tentatives);
+    l!(7, "Dernière étape DHCP", d.derniere_etape.nom());
+    for (nom, n) in [
+        "DNS reçus Ethernet",
+        "DNS reçus IPv4",
+        "DNS reçus UDP",
+        "DNS mis en file",
+        "DNS sortis de file",
+        "DNS socket trouvé",
+        "DNS socket occupé",
+        "DNS livrés au socket",
+        "DNS disponibles en lecture",
+        "DNS lus",
+        "DNS lectures sans données",
+    ]
+    .into_iter()
+    .zip(net::sonde_dns::releve())
+    {
+        l!(7, nom, n);
+    }
     let titres = [
         vitesse,
         format!("{} trames RX", r.trames),
@@ -335,8 +524,16 @@ impl Etat {
         self.couche = c.min(6);
         self.decalage = 0;
     }
-    pub fn defile(&mut self, d: i32) {
-        self.decalage = self.decalage.saturating_add_signed(d as isize).min(10);
+    pub fn defile(&mut self, d: i32, h: i32) {
+        let v = releve();
+        let h = h.max(0) as usize;
+        let n = v.lignes[self.couche].len();
+        let max = n.saturating_sub(h.saturating_sub(haut(h) + 103) / 24);
+        self.decalage = self
+            .decalage
+            .min(max)
+            .saturating_add_signed(d as isize)
+            .min(max);
     }
     pub fn clic(&mut self, x: i32, y: i32, w: i32, h: i32) {
         let h = h.max(0) as usize;
@@ -388,12 +585,27 @@ pub fn draw(x: usize, y: usize, w: usize, h: usize, etat: &Etat) {
     let txt = |a, b, l, s: &str, c, p, g| texte(x + a, y + b, l, s, c, p, g);
     let actif = if v.lien { VERT } else { 0xffb875 };
     txt(18, 12, w - 150, "Réseau   /   OSI", BLANC, 20, true);
+    if w >= 620 {
+        txt(
+            229,
+            16,
+            w - 381,
+            "Cumuls depuis le démarrage    •    Actualisation 1 s",
+            GRIS,
+            13,
+            false,
+        );
+    }
     rect(w - 136, 22, 7, 7, actif);
     txt(
         w - 120,
         14,
         114,
-        &format!("{} s", v.ms / 1000),
+        &format!(
+            "{}  {} s",
+            if v.lien { "Actif" } else { "Arrêt" },
+            v.ms / 1000
+        ),
         actif,
         15,
         true,
@@ -486,9 +698,20 @@ pub fn draw(x: usize, y: usize, w: usize, h: usize, etat: &Etat) {
         let taille = (font::text_width(s, 14).max(0) as usize + 4).min(valeur - 12);
         txt(col + l - 14 - taille, b, taille, s, VERT, 14, true);
     }
+    if visibles < lignes.len() {
+        let longueur = hauteur * visibles;
+        rect(col + l - 6, debut + 61, 3, longueur, 0x26374d);
+        rect(
+            col + l - 6,
+            debut + 61 + longueur * pos / lignes.len(),
+            3,
+            longueur * visibles / lignes.len(),
+            BLEU,
+        );
+    }
     let aide = if visibles < lignes.len() {
         format!(
-            "{}–{} / {}    •    Molette pour défiler",
+            "{}–{} / {}    •    Molette ou Page haut / bas    •    Touches 1 à 7",
             pos + 1,
             pos + visibles,
             lignes.len()
