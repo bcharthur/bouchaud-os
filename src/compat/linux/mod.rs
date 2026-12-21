@@ -696,13 +696,7 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
         MUNMAP => mem::sys_munmap(args[0], args[1]),
         MPROTECT => mem::sys_mprotect(args[0], args[1], args[2] as u32),
         MREMAP => mem::sys_mremap(args[0], args[1], args[2], args[3] as u32),
-        MSYNC => {
-            // Recopie les pages partagees vers le fichier : sans cela, un
-            // MAP_SHARED ne serait visible que des autres mappings, pas d'un
-            // `read` ordinaire.
-            mem::sys_msync(args[0], args[1]);
-            0
-        }
+        MSYNC => mem::sys_msync(args[0], args[1], args[2] as u32),
         MADVISE => mem::sys_madvise(args[0], args[1], args[2] as i32),
         MLOCK | MUNLOCK | MLOCKALL | MUNLOCKALL => 0,
 
