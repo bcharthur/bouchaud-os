@@ -6,7 +6,7 @@ BOUCHAUD_FABRIC_VERDICT_EN_ATTENTE_V1 -- le job « Bouchaud profil » d'un tag
 de demander ; il peut donc tourner avant leur fin et rendre PENDING. A la fin
 de chaque campagne (workflow_run), ce script retrouve le run du tag pour le
 meme SHA et la meme branche, verifie que son dernier verdict publie est bien
-PENDING (jamais un NO-GO), et relance UNIQUEMENT ses jobs en echec. Le verdict
+PENDING (jamais un NO-GO), et rejoue les deux verdicts lies sans relancer les campagnes. Le verdict
 recalcule exige les memes preuves : rien n'est assoupli.
 """
 
@@ -62,7 +62,17 @@ def main():
     if decision != "PENDING" or verdict.get("sha") != sha:
         print(f"RELANCE_REFUSEE run={run['id']} decision={decision} (seul un verdict PENDING se relance)")
         return 0
-    gh("run", "rerun", str(run["id"]), "-R", repo, "--failed")
+    # GitHub recopie les jobs réussis dans la tentative suivante sans
+    # republier leurs archives. Rejouer le verdict de périmètre et son
+    # dépendant garantit que fabric-verdict-N et le profil portent le même N.
+    jobs = api(f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=20", "jobs")
+    scope = [j for j in jobs if j["name"] == "Bouchaud Fabric (périmètre migré)"]
+    if (len(scope) != 1 or scope[0]["head_sha"] != sha
+            or scope[0]["run_attempt"] != run["run_attempt"]
+            or scope[0]["status"] != "completed" or scope[0]["conclusion"] != "success"):
+        print(f"RELANCE_REFUSEE run={run['id']} périmètre absent, ambigu ou non validé")
+        return 1
+    gh("run", "rerun", "--job", str(scope[0]["id"]), "-R", repo)
     print(f"RELANCE_VERDICT run={run['id']} tentative_precedente={run['run_attempt']}")
     return 0
 
