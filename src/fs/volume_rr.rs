@@ -221,7 +221,7 @@ pub fn demande() -> i32 {
     }
     // Une demande pendant le chargement du demarrage ouvrira la fenetre.
     DISCRET.store(false, Release);
-    if !OCCUPE.swap(true, AcqRel) && !task::spawn_noyau(travailleur, "volume-rr") {
+    if !OCCUPE.swap(true, AcqRel) && !task::spawn_noyau_volume(travailleur, "volume-rr") {
         INTERROMPU.store(true, Release);
         OCCUPE.store(false, Release);
         return 1;
@@ -305,7 +305,7 @@ pub fn charge_depuis_le_cache() {
     crate::serial_println!("VOLUME_RR cache_complet={}", complet as u8);
     if complet && crate::users::session().uid() == 0 && !OCCUPE.swap(true, AcqRel) {
         DISCRET.store(true, Release);
-        if !task::spawn_noyau(travailleur, "volume-rr") {
+        if !task::spawn_noyau_volume(travailleur, "volume-rr") {
             OCCUPE.store(false, Release);
         }
     }
@@ -360,7 +360,7 @@ fn charge() -> Result<(), &'static str> {
     OUVRE.store(!DISCRET.swap(false, AcqRel), Release);
     // Apres, et a part : l'absence de Claude ne retient jamais l'IDE.
     #[cfg(volume_outils)]
-    if !task::spawn_noyau(outils::travailleur, "volume-outils") {
+    if !task::spawn_noyau_volume(outils::travailleur, "volume-outils") {
         crate::serial_println!("VOLUME_OUTILS refus=fil");
     }
     Ok(())

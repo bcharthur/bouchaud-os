@@ -803,6 +803,18 @@ pub fn spawn_noyau_epingle(entree: fn() -> !, nom: &str, cpu: usize) -> bool {
     true
 }
 
+/// Les gros montages de volumes peuvent monopoliser le coeur du bureau
+/// pendant un bloc gzip. Ils restent migrables entre les autres coeurs.
+pub fn spawn_noyau_volume(entree: fn() -> !, nom: &str) -> bool {
+    let Some(process) = new_process(nom, 0) else { return false; };
+    let mut task = Task::new_kernel(process, entree);
+    task.priorite.range(Priorite::Normale);
+    task.migrable = true;
+    task.affinity_mask = !1u64;
+    register(task);
+    true
+}
+
 fn spawn_noyau_interne(
     entree: fn() -> !,
     nom: &str,
@@ -848,6 +860,7 @@ fn spawn_noyau_interne(
     // zero : il n'a ni pile heritee, ni etat local de coeur, ni contexte
     // d'appelant. Il se declare donc migrable.
     task.migrable = true;
+    task.affinity_mask = u64::MAX;
     task.latency_sensitive.range(latency_sensitive);
     register_place(task, coeur_initial);
     true
