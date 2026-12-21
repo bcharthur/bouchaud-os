@@ -76,3 +76,24 @@ fn les_bords_et_le_cadrage_sont_justes() {
     assert!(v.commence(L, H, |_, _| 1), "une nouvelle session reprend l'ombre");
     assert!(!v.commence(L + 1, H, |_, _| 1));
 }
+
+#[test]
+fn paires_impaires_et_rectangles_partiels() {
+    for l in [1,2,3,63,64,65,129] {
+        let v=Vue::neuve();
+        let h=3;
+        let mut t=vec![0;l*h];
+        assert!(v.commence(l,h,|_,_|0));
+        tout(&v);
+        for x in 0..l {
+            for n in [1,2,5,64,129] {
+                let fin=(x+n).min(l);
+                for p in &mut t[l+x..l+fin] { *p+=1; }
+                v.presente(&t,x,1,n,1);
+                assert_eq!(tout(&v),(x/64..=(fin-1)/64).collect::<Vec<_>>());
+                v.presente(&t,0,0,l,h);
+                assert!(tout(&v).is_empty());
+            }
+        }
+    }
+}
