@@ -450,18 +450,18 @@ fn notify_parent_of_exit_for(parent_pid: u32) {
         if tasks()[index].state == TaskState::Zombie {
             continue;
         }
-        let matches = {
-            let process = &tasks()[index].process;
-            if process.pid == parent_pid {
-                process.signals.lock().raise(crate::kernel::signal::SIGCHLD);
-                true
-            } else {
-                false
-            }
-        };
-        parent_trouve |= matches;
-        if matches
-            && tasks()[index]
+        let process = &tasks()[index].process;
+        if process.pid != parent_pid {
+            continue;
+        }
+        // Le signal appartient au processus. Un autre coeur peut le consommer
+        // entre deux fils du parent : une seconde publication serait alors
+        // visible pour le meme deces. Les attentes wait4 restent individuelles.
+        if !parent_trouve {
+            process.signals.lock().raise(crate::kernel::signal::SIGCHLD);
+            parent_trouve = true;
+        }
+        if tasks()[index]
                 .waiting_for_child
                 .compare_exchange(true, false)
                 .is_ok()
