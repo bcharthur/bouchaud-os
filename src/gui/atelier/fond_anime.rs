@@ -164,7 +164,7 @@ impl Champ {
     }
 
     /// Peint la ligne `y`, a partir de la colonne `x0`.
-    pub fn ligne(&self, image: &[u32], x0: usize, y: usize, sortie: &mut [u32]) {
+    pub fn ligne<P: Pixel>(&self, image: &[P], x0: usize, y: usize, sortie: &mut [u32]) {
         let (l, h) = (self.largeur, self.hauteur);
         let n = sortie.len().min(l.saturating_sub(x0));
         if y >= h || h < 2 || n == 0 || image.len() < l * h {
@@ -183,7 +183,7 @@ impl Champ {
             let (d1,g1) = gauche;
             let segment = &mut sortie[fait..fait + fin - x];
             if (d0, d1) == (0, 0) && g0 == GAIN_NEUTRE * m && g1 == g0 {
-                segment.copy_from_slice(&image[y * l + x..y * l + fin]);
+                P::copie(&image[y * l + x..y * l + fin], segment);
             } else {
                 let fx = (x % MAILLE) as i32;
                 // Q8 * 32 * 32 : les pas d'une colonne a l'autre sont exacts.
@@ -203,7 +203,7 @@ impl Champ {
                         let pos = ((y as i32) << 8) + (d >> 10);
                         let r = (pos >> 8).clamp(0, h as i32 - 2) as usize;
                         let i = r * l + x + k;
-                        *p = melange(image[i], image[i + l], (pos & 255) as u32, (g >> 10) as u32);
+                        *p = P::compose(image[i], image[i + l], (pos & 255) as u32, (g >> 10) as u32);
                         d += d1 - d0;
                         g += g1 - g0;
                     }
@@ -239,10 +239,59 @@ fn melange(a: u32, b: u32, f: u32, gain: u32) -> u32 {
     rb | v
 }
 
+pub trait Pixel: Copy {
+    fn copie(src: &[Self], dst: &mut [u32]);
+    fn compose(a: Self, b: Self, f: u32, gain: u32) -> u32;
+    fn neutre(u: Self, v: Self, f: u32) -> u32;
+}
+
+impl Pixel for u32 {
+    fn copie(src: &[Self], dst: &mut [u32]) { dst.copy_from_slice(src); }
+    #[inline(always)]
+    fn compose(a: Self, b: Self, f: u32, gain: u32) -> u32 { melange(a,b,f,gain) }
+    #[inline(always)]
+    fn neutre(u: Self, v: Self, f: u32) -> u32 {
+        let interp = |m:u32| {
+            let x = u & m;
+            ((x << 8).wrapping_add(((v & m).wrapping_sub(x)).wrapping_mul(f)) >> 8) & m
+        };
+        interp(0xff00ffu32) | interp(0x00ff00u32)
+    }
+}
+
+// Trois voies de 16 bits. Le plafonnement garantit 242 * 270 < 65536.
+// Les bits du rouge et du bleu restent en place, le vert monte de 24 bits.
+#[derive(Clone, Copy)]
+pub struct Canaux(u64);
+impl Canaux {
+    pub fn de(v: u32) -> Self {
+        Self((v as u64 & 0xff00ff) | ((v as u64 & 0xff00) << 24))
+    }
+    #[inline(always)]
+    fn compacte(v: u64) -> u32 {
+        (v as u32 & 0xff00ff) | ((v >> 24) as u32 & 0xff00)
+    }
+}
+impl Pixel for Canaux {
+    fn copie(src: &[Self], dst: &mut [u32]) {
+        for (p, v) in dst.iter_mut().zip(src) { *p = Self::compacte(v.0); }
+    }
+    #[inline(always)]
+    fn compose(a: Self, b: Self, f: u32, gain: u32) -> u32 {
+        let wb = gain * f >> 8;
+        Self::compacte((a.0 * (gain - wb) as u64 + b.0 * wb as u64) >> 8)
+    }
+    #[inline(always)]
+    fn neutre(u: Self, v: Self, f: u32) -> u32 {
+        let delta = v.0.wrapping_sub(u.0).wrapping_mul(f as u64);
+        Self::compacte((u.0 << 8).wrapping_add(delta) >> 8)
+    }
+}
+
 /// Le segment courant, sans controle de bornes : l'appelant les a prouvees.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-unsafe fn segment_borne(image: &[u32], l: usize, x: usize, y: usize,
+unsafe fn segment_borne<P: Pixel>(image: &[P], l: usize, x: usize, y: usize,
                         mut d: i32, pas_d: i32, mut g: i32, pas_g: i32, sortie: &mut [u32]) {
     let source = image.as_ptr().add(x);
     let ligne = (y as i32) << 8;
@@ -254,11 +303,7 @@ unsafe fn segment_borne(image: &[u32], l: usize, x: usize, y: usize,
             let a = source.add((pos >> 8) as usize * l + k);
             let (u,v) = (*a,*a.add(l));
             let f = (pos & 255) as u32;
-            let interp = |m:u32| {
-                let x = u & m;
-                ((x << 8).wrapping_add(((v & m).wrapping_sub(x)).wrapping_mul(f)) >> 8) & m
-            };
-            *p = interp(0xff00ffu32) | interp(0x00ff00u32);
+            *p = P::neutre(u, v, f);
             d += pas_d;
         }
         return;
@@ -266,7 +311,7 @@ unsafe fn segment_borne(image: &[u32], l: usize, x: usize, y: usize,
     for (k, p) in sortie.iter_mut().enumerate() {
         let pos = ligne + (d >> 10);
         let a = source.add((pos >> 8) as usize * l + k);
-        *p = melange(*a, *a.add(l), (pos & 255) as u32, (g >> 10) as u32);
+        *p = P::compose(*a, *a.add(l), (pos & 255) as u32, (g >> 10) as u32);
         d += pas_d;
         g += pas_g;
     }

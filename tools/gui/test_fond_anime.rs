@@ -146,3 +146,20 @@ fn les_poids_catmull_rom_somment_a_un() {
     }
     assert_eq!(catmull_rom_pub(0), [0, 1024, 0, 0]);
 }
+
+#[test]
+fn canaux_separes_identiques_sur_toute_la_trame() {
+    let mut img: Vec<_> = (0..L*H).map(|i| (i as u32).wrapping_mul(2654435761)).collect();
+    prepare(&mut img);
+    let couleurs: Vec<_> = img.iter().copied().map(Canaux::de).collect();
+    let mut c = Champ::neuf(L,H);
+    let mut ligne = vec![0; L];
+    for i in 0..12 {
+        c.avance(i*50_000_000, if i<6 {(0,0)} else {(320,660)}, 0);
+        let attendu = trame(&c, &img);
+        for y in 0..H {
+            c.ligne(&couleurs, 0, y, &mut ligne);
+            assert_eq!(ligne, attendu[y*L..(y+1)*L]);
+        }
+    }
+}
