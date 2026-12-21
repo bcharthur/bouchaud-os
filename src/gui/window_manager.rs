@@ -1276,15 +1276,15 @@ fn boucle() {
             // disponible (scanout rendu), retour au curseur logiciel.
             let materiel = crate::drivers::virtio_gpu::curseur_materiel_pose(mxu, myu)
                 || crate::drivers::dcn_curseur::pose(mxu,myu);
-            if materiel != CURSEUR_MATERIEL.swap(materiel, core::sync::atomic::Ordering::Relaxed) {
+            let ancien_gpu = CURSEUR_MATERIEL.swap(materiel, core::sync::atomic::Ordering::Relaxed);
+            if materiel != ancien_gpu {
                 crate::serial_println!("BOUCHAUD_CURSEUR_MATERIEL actif={}", materiel as u8);
-                // Bascule (une fois) : le curseur logiciel deja peint, ou a repeindre, vaut tout l'ecran.
-                degats.ajoute(Origine::Fenetre, plein_ecran());
             }
-            if !materiel {
-                for (rect, cible) in transition::curseur_deplace(avant, (mx, my)).iter() {
-                    degats.ajoute(origine_de(cible), rect);
-                }
+            let traces = transition::empreintes_logicielles(
+                avant.filter(|_| !ancien_gpu), (!materiel).then_some((mx, my)),
+            );
+            for (rect, cible) in traces.iter() {
+                degats.ajoute(origine_de(cible), rect);
             }
             derniere_souris = (mxu, myu);
             derniers_boutons = boutons;
@@ -2130,9 +2130,11 @@ fn boucle() {
             // Tout degat qui repeint ce pixel change donc la fleche ENTIERE, y
             // compris les parties qu'il ne couvre pas. On l'ajoute une fois que
             // les degats de ce tour sont connus, jamais avant.
-            let recoloration = transition::recoloration_curseur(degats.regions(), (mx, my));
-            for (rect, cible) in recoloration.iter() {
-                degats.ajoute(origine_de(cible), rect);
+            if !CURSEUR_MATERIEL.load(core::sync::atomic::Ordering::Relaxed) {
+                let recoloration = transition::recoloration_curseur(degats.regions(), (mx, my));
+                for (rect, cible) in recoloration.iter() {
+                    degats.ajoute(origine_de(cible), rect);
+                }
             }
 
             // BOUCHAUD_RENDU_SUIVI_V1 : le Dock et son infobulle suivent le

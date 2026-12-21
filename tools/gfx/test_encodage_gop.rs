@@ -95,3 +95,38 @@ fn mesure_plein_ecran_1920x1080() {
         println!("GOP_PRESENT_HOTE {fmt:?} 1920x1080 avant_ms={a:.3} apres_ms={n:.3} gain={:.2}x", a / n);
     }
 }
+
+#[test]
+fn rejoue_les_degats_depuis_la_derniere_utilisation_du_tampon() {
+    // Une page reutilisee doit rattraper aussi les modifications des images
+    // intermediaires. Comparer au rendu integral, marge de ligne comprise.
+    let (w, h, stride) = (1919, 1080, 1928);
+    for pages in [2, 3] {
+        let mut src = image(w, h);
+        let mut reference = lfb(stride * h * 4);
+        let fmt = FormatGop::Bgr;
+        assert!(nouveau(fmt, &src, w, 0, 0, w, h, octets(&mut reference), stride));
+        let mut sorties = vec![reference.clone(); pages];
+        let mut historique = Vec::new();
+        let mut partiel = std::time::Duration::ZERO;
+        let mut plein = std::time::Duration::ZERO;
+        for i in 0..60 {
+            let (x, y) = (i * 331 % (w - 62), i * 127 % (h - 40));
+            for ligne in y..y + 41 {
+                src[ligne*w+x..ligne*w+x+63].fill(i as u32);
+            }
+            historique.push((x, y));
+            let sortie = &mut sorties[i % pages];
+            let t = std::time::Instant::now();
+            for &(a, b) in &historique[(i + 1).saturating_sub(pages)..] {
+                assert!(nouveau(fmt, &src, w, a, b, a+63, b+41, octets(sortie), stride));
+            }
+            partiel += t.elapsed();
+            let t = std::time::Instant::now();
+            assert!(nouveau(fmt, &src, w, 0, 0, w, h, octets(&mut reference), stride));
+            plein += t.elapsed();
+            assert!(*sortie == reference, "pages={pages} trame={i}");
+        }
+        println!("Hote {pages} pages, moyenne partiel={:?} plein={:?}", partiel/60, plein/60);
+    }
+}

@@ -1409,3 +1409,14 @@ fn chaque_etat_teste_change_reellement_des_pixels() {
         "le focus doit changer des pixels"
     );
 }
+
+#[test]
+fn bascule_brdp_ne_repeint_que_la_fleche_logicielle() {
+    use transition::empreintes_logicielles as traces;
+    let a = Some((11, 12));
+    let b = Some((700, 500));
+    assert_eq!(liste(traces(a, None)), vec![disposition::curseur(11, 12)]);
+    assert_eq!(liste(traces(None, b)), vec![disposition::curseur(700, 500)]);
+    assert!(liste(traces(None, None)).is_empty());
+    assert_eq!(liste(traces(a, b)), liste(transition::curseur_deplace(a, b.unwrap())));
+}

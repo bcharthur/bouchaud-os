@@ -157,11 +157,18 @@ fn ancien_puis_nouveau(ancien: Rect, nouveau: Rect, cible: Cible) -> Rects {
 ///
 /// `avant = None` au tout premier deplacement : rien n'a encore ete dessine.
 pub fn curseur_deplace(avant: Option<(i32, i32)>, apres: (i32, i32)) -> Rects {
+    empreintes_logicielles(avant, Some(apres))
+}
+
+/// Seules les fleches logicielles laissent des pixels dans le backbuffer.
+pub fn empreintes_logicielles(avant: Option<(i32, i32)>, apres: Option<(i32, i32)>) -> Rects {
     let mut rects = Rects::vide();
     if let Some((x, y)) = avant {
         rects.pousse(disposition::curseur(x, y), Cible::Curseur);
     }
-    rects.pousse(disposition::curseur(apres.0, apres.1), Cible::Curseur);
+    if let Some((x, y)) = apres {
+        rects.pousse(disposition::curseur(x, y), Cible::Curseur);
+    }
     rects
 }
 
