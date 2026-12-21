@@ -160,13 +160,27 @@ impl Vue {
     pub fn prochaine(&self, depuis: usize) -> Option<usize> {
         let (l, h) = self.dimensions();
         let n = l.div_ceil(TUILE) * h.div_ceil(TUILE);
-        (depuis..n).chain(0..depuis.min(n)).find(|i| self.sales[i / 64].load(Acquire) & (1 << (i % 64)) != 0)
+        // Un chargement par mot, meme lorsque le bureau entier est immobile.
+        for (mut i, fin) in [(depuis, n), (0, depuis.min(n))] {
+            while i < fin {
+                let base = i & !63;
+                let bits = self.sales[i / 64].load(Acquire) & (u64::MAX << (i - base));
+                if bits != 0 {
+                    let tuile = base + bits.trailing_zeros() as usize;
+                    if tuile < fin { return Some(tuile); }
+                    break;
+                }
+                i = base + 64;
+            }
+        }
+        None
     }
 
     /// Ajoute la tuile `i` a `sortie`. La marque tombe AVANT la lecture : un
     /// pixel ecrit pendant l'encodage la repose, la tuile repartira.
     pub fn encode(&self, i: usize, sortie: &mut Vec<u8>) -> bool {
         let (l, h) = self.dimensions();
+        if i >= l.div_ceil(TUILE) * h.div_ceil(TUILE) { return false; }
         let Some(ombre) = self.ombre() else { return false };
         self.sales[i / 64].fetch_and(!(1 << (i % 64)), AcqRel);
         let colonnes = l.div_ceil(TUILE);
@@ -176,13 +190,12 @@ impl Vue {
             let mot = ombre[(y0+y)*l.div_ceil(2)+(x0+x)/2].load(Relaxed);
             (mot >> (32*((x0+x)&1))) as u32
         });
-        match image {
-            Some(q) => bloc(sortie, BLOC_TUILE, &[&[c as u8, r as u8], &q]),
-            None => {
-                self.sales[i / 64].fetch_or(1 << (i % 64), Release);
-                false
-            }
+        let envoye = image.is_some_and(|q| bloc(sortie, BLOC_TUILE, &[&[c as u8, r as u8], &q]));
+        // Une allocation peut aussi echouer apres l'encodage, dans bloc().
+        if !envoye {
+            self.sales[i / 64].fetch_or(1 << (i % 64), Release);
         }
+        envoye
     }
 }
 

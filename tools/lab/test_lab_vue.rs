@@ -97,3 +97,24 @@ fn paires_impaires_et_rectangles_partiels() {
         }
     }
 }
+
+#[test]
+fn tourniquet_sur_plusieurs_mots_et_dernier_mot_partiel() {
+    let v = Vue::neuve();
+    let (l, h) = (13*TUILE, 11*TUILE);
+    assert!(v.commence(l, h, |_, _| 0));
+    assert_eq!(tout(&v).len(), 143);
+    let mut t = vec![0; l*h];
+    let indices = [0, 62, 63, 64, 128, 142];
+    for i in indices {
+        t[(i/13*l + i%13)*TUILE] = 1;
+    }
+    v.presente(&t, 0, 0, l, h);
+    for d in 0..=145 {
+        let attendu = indices.iter().copied().find(|&i| i >= d).unwrap_or(0);
+        assert_eq!(v.prochaine(d), Some(attendu));
+    }
+    assert!(!v.encode(usize::MAX, &mut Vec::new()));
+    assert_eq!(tout(&v), indices);
+    assert_eq!(v.prochaine(usize::MAX), None);
+}
