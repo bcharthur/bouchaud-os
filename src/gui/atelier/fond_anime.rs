@@ -197,12 +197,13 @@ impl Champ {
                 // Q8 * 32 * 32 : les pas d'une colonne a l'autre sont exacts.
                 let d = d0 * (m - fx) + d1 * fx;
                 let g = g0 * (m - fx) + g1 * fx;
-                let base = ((y as i32) << 8) as i64;
-                // Les lignes lues par tout le segment : bornees une fois.
-                let bas = (base + (d0.min(d1) >> 10) as i64) >> 8;
-                let haut = (base + (d0.max(d1) >> 10) as i64) >> 8;
-                if bas >= 0 && haut + 1 < h as i64 {
-                    // SAFETY : `r` reste dans [bas, haut], donc `i + l` dans
+                // d0 et d1 sont en Q8 multiplie par MAILLE. Le deplacement
+                // effectivement lu est en Q8 multiplie par MAILLE au carre.
+                // Borner les deux pixels extremes du segment affine, y compris
+                // pour un clip qui commence au milieu d'une maille.
+                let dernier = d + (d1 - d0) * (segment.len() as i32 - 1);
+                if lignes_valides(y, h, d, dernier) {
+                    // SAFETY : les deux rangees de chaque pixel sont dans
                     // l'image ; `x + k < l` puisque le segment est dans la ligne.
                     unsafe { segment_borne(image, l, x, y, d, d1 - d0, g, g1 - g0, segment) };
                 } else {
@@ -294,6 +295,24 @@ impl Pixel for Canaux {
         let delta = v.0.wrapping_sub(u.0).wrapping_mul(f as u64);
         Self::compacte((u.0 << 8).wrapping_add(delta) >> 8)
     }
+}
+
+#[inline]
+fn lignes_valides(y: usize, h: usize, premier: i32, dernier: i32) -> bool {
+    let bas = y as i64 + (premier.min(dernier) >> 18) as i64;
+    let haut = y as i64 + (premier.max(dernier) >> 18) as i64;
+    bas >= 0 && haut + 1 < h as i64
+}
+
+#[cfg(test)]
+#[test]
+fn bornes_interpolation_verticale() {
+    let pixel = 1 << 18;
+    assert!(lignes_valides(2, 6, -2 * pixel, 3 * pixel - 1));
+    assert!(!lignes_valides(2, 6, 3 * pixel, 0));
+    assert!(!lignes_valides(2, 6, 0, -2 * pixel - 1));
+    assert!(!lignes_valides(0, 6, -1, 0));
+    assert!(!lignes_valides(5, 6, 0, 0));
 }
 
 /// Le segment courant, sans controle de bornes : l'appelant les a prouvees.
