@@ -9,7 +9,7 @@ fn resident_range(addr: u64, len: usize, write: bool) -> bool {
         Some(last) => last,
         None => return false,
     };
-    if !crate::kernel::vmm::is_user_addr(addr) || !crate::kernel::vmm::is_user_addr(last) {
+    if !crate::kernel::vmm::is_user_range(addr, len as u64) {
         return false;
     }
 

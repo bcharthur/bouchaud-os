@@ -378,9 +378,18 @@ impl MmState {
         cles.into_iter().filter_map(|cle| self.clean_pages.pages.remove(&cle)).collect()
     }
 
-    pub fn has_clean_pages(&self, addr: u64, len: u64) -> bool {
+    /// Les pages propres de `[addr, addr+len)`, en plages contigues.
+    pub fn plages_propres(&self, addr: u64, len: u64) -> Vec<(u64, u64)> {
         let fin = addr.saturating_add(len);
-        self.clean_pages.plage(addr, fin).next().is_some()
+        let mut plages: Vec<(u64, u64)> = Vec::new();
+        for (&(virt, _), _) in self.clean_pages.plage(addr, fin) {
+            let apres = virt + crate::kernel::vmm::PAGE_SIZE;
+            match plages.last_mut() {
+                Some(derniere) if virt <= derniere.1 => derniere.1 = derniere.1.max(apres),
+                _ => plages.push((virt, apres)),
+            }
+        }
+        plages
     }
 
     pub fn release_clean_pages(&mut self) {

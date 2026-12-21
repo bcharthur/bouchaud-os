@@ -28,7 +28,9 @@ pub fn futex_wait(uaddr: u64, expected: u32, timeout_ms: u64) -> bool {
         uaddr,
         ((expected as u64) << 32) | (timeout_ms & 0xffff_ffff),
     );
+    if let Some(t) = try_current() { t.attente_futex.range(true); }
     let result = crate::kernel::sync::wait_word_wait(uaddr, expected, timeout_ms);
+    if let Some(t) = try_current() { t.attente_futex.range(false); }
     // BOUCHAUD_P15_BROWSER_HANG_FORENSICS
     forensic_wait_clear(WAIT_FUTEX);
     matches!(
@@ -41,4 +43,11 @@ pub fn futex_wait(uaddr: u64, expected: u32, timeout_ms: u64) -> bool {
 pub fn futex_wake(uaddr: u64, count: u32) -> u32 {
     FUTEX_REVEILS.fetch_add(1, OrdreFutex::Relaxed);
     crate::kernel::sync::wait_word_wake(uaddr, count)
+}
+
+/// Le fil courant attend un futex et un signal lui est adresse : il ne dort
+/// pas. Son appel rend 0, reveil anticipe que tout appelant de futex admet, et
+/// la fin d'appel systeme livre le signal.
+pub(crate) fn futex_interrompu() -> bool {
+    try_current().is_some_and(|t| t.attente_futex.charge()) && signal_cible_a_effet()
 }

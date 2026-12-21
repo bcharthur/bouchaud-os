@@ -55,6 +55,8 @@ impl Task {
             wait_queue_key: CleAtomique::neuf(0),
             wake_deadline_ns: EcheanceAtomique::neuf(0),
             masque_signaux: EcheanceAtomique::neuf(0),
+            signaux_fil: AtomicU64::new(0),
+            attente_futex: DrapeauAtomique::neuf(false),
             waiting_for_child: DrapeauAtomique::neuf(false),
             fresh: true,
             ticks_cpu: EcheanceAtomique::neuf(0),

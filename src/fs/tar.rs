@@ -680,7 +680,7 @@ pub(super) struct EntreeVolume {
 #[cfg(volume_rr)]
 pub(super) fn index_volume(
     octets: usize,
-    rust: bool,
+    genre: GenreVolume,
     lit: &dyn Fn(usize, &mut [u8]) -> bool,
 ) -> Option<alloc::vec::Vec<EntreeVolume>> {
     let mut entrees = alloc::vec::Vec::new();
@@ -696,7 +696,7 @@ pub(super) fn index_volume(
         let size = octal(&header, SIZE, 12) as usize;
         // Les commandes Unix du terminal : des noms de plus pour l'unique
         // BusyBox du premier volume. Aucun autre lien n'est admis.
-        if rust && header[TYPEFLAG] == TYPE_LINK {
+        if genre == GenreVolume::Rust && header[TYPEFLAG] == TYPE_LINK {
             let nom = path.strip_prefix("usr/bin/").unwrap_or("");
             if nom.is_empty() || nom.contains('/') || nom.contains("..")
                 || field(&header, LINKNAME, 100) != "bin/busybox" || size != 0 {
@@ -708,7 +708,7 @@ pub(super) fn index_volume(
         }
         if header[TYPEFLAG] != TYPE_FILE
             || path.split('/').any(|p| p.is_empty() || p == ".." || p == ".")
-            || !chemin_admis(&path, rust) {
+            || !chemin_admis(&path, genre) {
             return None;
         }
         let position = offset + BLOCK;
@@ -722,16 +722,35 @@ pub(super) fn index_volume(
     (!entrees.is_empty()).then_some(entrees)
 }
 
+/// Chaque volume a sa liste fermee de chemins.
 #[cfg(volume_rr)]
-fn chemin_admis(path: &str, rust: bool) -> bool {
-    if rust {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum GenreVolume {
+    Ide,
+    Rust,
+    #[cfg(volume_outils)]
+    Outils,
+}
+
+#[cfg(volume_rr)]
+fn chemin_admis(path: &str, genre: GenreVolume) -> bool {
+    #[cfg(volume_outils)]
+    if genre == GenreVolume::Outils {
+        // Claude Code, et ce qu'il attend d'un terminal (Python, curl, cc).
+        // `publie_volume` ne remplace aucun fichier deja present.
+        if path.starts_with("usr/lib/claude-code/") {
+            return matches!(path, "usr/lib/claude-code/claude" | "usr/lib/claude-code/manifest.json");
+        }
+        return ["usr/bin/", "usr/lib/", "usr/libexec/gcc/", "usr/include/", "usr/x86_64-alpine-linux-musl/"]
+            .iter().any(|p| path.starts_with(p))
+            || matches!(path, "etc/ssl/cert.pem" | "usr/share/misc/magic.mgc");
+    }
+    if genre == GenreVolume::Rust {
         path.starts_with("usr/lib/rust/")
             || path.starts_with("opt/rustrover/plugins/vcs-github/lib/")
             || path.starts_with("etc/terminfo/")
             || matches!(path,
-                "usr/bin/xdg-open" | "usr/bin/claude" | "usr/lib/node/bin/node"
-                | "usr/lib/claude-code/cli.js" | "usr/lib/claude-code/package.json"
-                | "usr/lib/claude-code/LICENSE.md" | "usr/lib/node/sans-wasm.js"
+                "usr/bin/xdg-open" | "usr/lib/node/bin/node"
                 | "usr/libexec/git-core/git-submodule" | "usr/libexec/git-core/git-sh-setup"
                 | "usr/libexec/git-core/git-sh-i18n" | "usr/libexec/git-core/git-sh-i18n--envsubst"
                 | "usr/bin/bash" | "usr/lib/libreadline.so.8"
@@ -753,6 +772,11 @@ fn chemin_admis(path: &str, rust: bool) -> bool {
 /// Aucun fichier existant n'est remplace.
 #[cfg(volume_rr)]
 pub(super) fn publie_volume(entrees: &[EntreeVolume], base: usize) -> bool {
+    // Tout ou rien : un conflit se voit avant la premiere publication.
+    if let Some(e) = entrees.iter().find(|e| ramfs::fs().resolve(&e.chemin, 0).is_some()) {
+        crate::serial_println!("VOLUME_RR conflit={}", e.chemin);
+        return false;
+    }
     for e in entrees {
         let (dossier, nom) = e.chemin.rsplit_once('/').unwrap_or(("", &e.chemin));
         let parent = if dossier.is_empty() { 0 } else { mkdir_path(dossier) };

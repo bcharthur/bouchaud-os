@@ -473,6 +473,7 @@ pub fn lit_octets(fd: i32, buffer: u64, count: usize, non_bloquant: bool) -> i64
                 state.expirations = 0;
                 value
             };
+            crate::kernel::fd::note_activite(crate::kernel::fd::cle_de(&state));
             if expired == 0 {
                 return -errno::EAGAIN;
             }
@@ -1350,6 +1351,19 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
     if let Err(code) = security_recheck_open(path.as_str(), flags) {
         return code;
     }
+    // BOUCHAUD_PROC_EXE_SUIVI_V1 : `/proc/<pid>/exe` et `/cwd` sont des liens.
+    // Un executable qui porte ses donnees (Bun, donc Claude Code) se relit
+    // ainsi ; un pseudo-fichier vide lui faisait croire qu'il etait tronque.
+    // Les droits valent pour le lien ET pour sa cible.
+    let path = match crate::kernel::fd::lien_proc(&path) {
+        Some(cible) => {
+            if let Err(code) = security_recheck_open(cible.as_str(), flags) {
+                return code;
+            }
+            cible
+        }
+        None => path,
+    };
 
     let process = task::current_process();
 
@@ -1974,7 +1988,7 @@ fn stat_gpu_render() -> [u8; 144] {
 
 pub fn sys_stat_path(path_addr: u64, out: u64, _no_follow: bool) -> i64 {
     let path = match crate::kernel::abi::resolve_user_path(path_addr) {
-        Some(path) => absolute(&path),
+        Some(path) => suit_lien_proc(absolute(&path)),
         None => return -errno::EFAULT,
     };
     if super::pty::existe(&path) {
@@ -2087,7 +2101,7 @@ pub fn sys_statx(dirfd: i32, path_addr: u64, _flags: u32, _mask: u32, out: u64) 
             Err(()) => return -errno::EBADF,
         }
     } else {
-        resolve(&absolute(&path))
+        resolve(&suit_lien_proc(absolute(&path)))
     };
 
     let (mode, size, uid, gid, inode, dates) = match node {
@@ -2256,6 +2270,32 @@ pub fn sys_fchmod(fd: i32, mode: u32) -> i64 {
         Some(_) => 0,
         None => -errno::EBADF,
     }
+}
+
+/// La cible si `path` est un lien de `/proc/self`, sinon `path`. Ceux d'un autre
+/// processus diraient a `stat` ce qu'il a ouvert, sans controle : pas suivis.
+fn suit_lien_proc(path: String) -> String {
+    let cible = if path.starts_with("/proc/self/") { crate::kernel::fd::lien_proc(&path) } else { None };
+    cible.unwrap_or(path)
+}
+
+/// `close_range(first, last, flags)` : sans effet sur les numeros libres.
+/// `CLOSE_RANGE_UNSHARE` n'est pas fourni et le dit (`EINVAL`).
+pub fn sys_close_range(first: u32, last: u32, flags: u32) -> i64 {
+    const CLOSE_RANGE_CLOEXEC: u32 = 4;
+    if first > last || flags & !CLOSE_RANGE_CLOEXEC != 0 {
+        return -errno::EINVAL;
+    }
+    let process = task::current_process();
+    let ouverts = process.files.lock().numeros(first, last);
+    for fd in ouverts {
+        if flags & CLOSE_RANGE_CLOEXEC == 0 {
+            sys_close(fd);
+        } else if let Some(desc) = process.files.lock().get_mut(fd) {
+            desc.cloexec = true;
+        }
+    }
+    0
 }
 
 /// `readlink` pour les liens fournis par les vues /proc et /sys.
@@ -3363,6 +3403,8 @@ const POLLIN: u32 = 0x001;
 const POLLERR: u32 = 0x008;
 const POLLHUP: u32 = 0x010;
 const POLLOUT: u32 = 0x004;
+/// Borne de `nfds` pour `select` : Linux borne de meme a sa table.
+const SELECT_FD_MAX: i32 = 65_536;
 
 /// Ce qu'un canal repond quand on lui propose des octets.
 pub enum Capacite {
@@ -3481,6 +3523,12 @@ fn cles_du_fd(fd: i32, cles: &mut Vec<usize>) {
 
 fn genre_du_fd(fd: i32) -> Option<FdKind> {
     task::avec_processus_courant(|process| process.files.lock().get(fd).map(|desc| desc.kind.clone())).flatten()
+}
+
+fn genre_et_identite(fd: i32) -> Option<(FdKind, crate::kernel::fd::Identite)> {
+    task::avec_processus_courant(|process| {
+        process.files.lock().get(fd).map(|desc| (desc.kind.clone(), desc.identite()))
+    }).flatten()
 }
 
 fn writable(fd: i32) -> bool {
@@ -3711,64 +3759,90 @@ pub fn sys_poll(fds: u64, count: usize, timeout_ms: i32) -> i64 {
     }
 }
 
-/// `select` / `pselect6`, ramene a une attente de lisibilite.
+/// `select` / `pselect6` (BOUCHAUD_SELECT_TROIS_ENSEMBLES_V1).
+///
+/// L'ensemble d'ecriture etait ignore : qui attendait de pouvoir ecrire
+/// recevait 0 a l'echeance, jamais « pret ». `unite_ns` est celle du second
+/// champ du delai : microsecondes pour `select`, nanosecondes pour `pselect6`
+/// (lues comme des microsecondes, 100 ms y duraient 100 s).
 pub fn sys_select(
     nfds: i32,
     read_set: u64,
-    _write_set: u64,
-    _except_set: u64,
+    write_set: u64,
+    except_set: u64,
     timeout: u64,
+    unite_ns: u64,
 ) -> i64 {
+    if nfds < 0 {
+        return -errno::EINVAL;
+    }
     let deadline_ns = if timeout == 0 {
         None
     } else {
-        let seconds = user_read_u64(timeout).unwrap_or(0);
-        let micros = user_read_u64(timeout + 8).unwrap_or(0);
-        let ms = seconds * 1000 + micros / 1000;
-        Some(crate::kernel::timer::monotonic_ns().saturating_add(ms.saturating_mul(1_000_000)))
+        let (Some(secondes), Some(fraction)) = (user_read_u64(timeout), user_read_u64(timeout + 8)) else {
+            return -errno::EFAULT;
+        };
+        if secondes > i64::MAX as u64 || fraction > i64::MAX as u64 {
+            return -errno::EINVAL;
+        }
+        let duree = secondes.saturating_mul(1_000_000_000).saturating_add(fraction.saturating_mul(unite_ns));
+        Some(crate::kernel::timer::monotonic_ns().saturating_add(duree))
     };
 
     let _signalable = task::AttenteSignalable::entre();
-    // L'ensemble DEMANDE, lu une fois. Il etait reecrit avec le resultat a
-    // chaque tour, meme sans rien rendre : apres un reveil a vide, `select`
-    // n'attendait plus sur rien jusqu'a son echeance.
-    let words = if read_set != 0 { (nfds.max(0) as usize).div_ceil(64) } else { 0 };
-    let demandes: Vec<u64> = (0..words)
-        .map(|word| user_read_u64(read_set + (word * 8) as u64).unwrap_or(0))
-        .collect();
+    // Les ensembles DEMANDES, lus une fois : lecture, ecriture, exception.
+    // Ils ne sont reecrits qu'au retour, jamais entre deux attentes.
+    let nfds = nfds.min(SELECT_FD_MAX);
+    let mots = (nfds as usize).div_ceil(64);
+    let adresses = [read_set, write_set, except_set];
+    let mut demandes = [alloc::vec![0u64; mots], alloc::vec![0u64; mots], alloc::vec![0u64; mots]];
+    for (ensemble, adresse) in demandes.iter_mut().zip(adresses) {
+        if adresse == 0 { continue; }
+        for (mot, bits) in ensemble.iter_mut().enumerate() {
+            match user_read_u64(adresse + (mot * 8) as u64) {
+                Some(valeur) => *bits = valeur,
+                None => return -errno::EFAULT,
+            }
+        }
+    }
+    let demande = |ensemble: usize, fd: i32| demandes[ensemble][fd as usize / 64] & (1 << (fd % 64)) != 0;
+    let surveilles: Vec<i32> = (0..nfds).filter(|fd| (0..3).any(|e| demande(e, *fd))).collect();
     loop {
         let mut cles = Vec::new();
-        for (word, bits) in demandes.iter().enumerate() {
-            for bit in 0..64 {
-                let fd = (word * 64 + bit) as i32;
-                if fd < nfds && bits & (1 << bit) != 0 {
-                    cles_du_fd(fd, &mut cles);
-                }
-            }
+        for fd in &surveilles {
+            cles_du_fd(*fd, &mut cles);
         }
         let abonnement = crate::kernel::fd::Abonnement::new(cles);
         let ticket = abonnement.ticket();
         let mut attente_ns = deadline_ns;
         let mut ready = 0i64;
-        let mut resultats = alloc::vec![0u64; words];
-        for (word, bits) in demandes.iter().enumerate() {
-            for bit in 0..64 {
-                let fd = (word * 64 + bit) as i32;
-                if fd >= nfds {
-                    break;
-                }
-                if bits & (1 << bit) != 0 && readable(fd) {
-                    resultats[word] |= 1 << bit;
+        let mut resultats = [alloc::vec![0u64; mots], alloc::vec![0u64; mots], alloc::vec![0u64; mots]];
+        for &fd in &surveilles {
+            if genre_du_fd(fd).is_none() {
+                return -errno::EBADF;
+            }
+            attente_ns = plus_proche(attente_ns, readiness_deadline_ns(fd));
+            // Comme Linux : un pair disparu rend lisible, une erreur rend
+            // aussi inscriptible. Aucune donnee urgente n'existe ici :
+            // l'ensemble d'exception revient vide.
+            let pair = etat_pair(fd);
+            let prets = [
+                demande(0, fd) && (readable(fd) || pair & (POLLHUP | POLLERR) != 0),
+                demande(1, fd) && (writable(fd) || pair & POLLERR != 0),
+            ];
+            for (ensemble, pret) in prets.into_iter().enumerate() {
+                if pret {
+                    resultats[ensemble][fd as usize / 64] |= 1 << (fd % 64);
                     ready += 1;
-                }
-                if bits & (1 << bit) != 0 {
-                    attente_ns = plus_proche(attente_ns, readiness_deadline_ns(fd));
                 }
             }
         }
         if ready > 0 || deadline_ns.map_or(false, |d| crate::kernel::timer::monotonic_ns() >= d) {
-            for (word, resultat) in resultats.iter().enumerate() {
-                user_write(read_set + (word * 8) as u64, &resultat.to_le_bytes());
+            for (ensemble, adresse) in resultats.iter().zip(adresses) {
+                if adresse == 0 { continue; }
+                for (mot, bits) in ensemble.iter().enumerate() {
+                    user_write(adresse + (mot * 8) as u64, &bits.to_le_bytes());
+                }
             }
             return ready;
         }
@@ -3780,10 +3854,39 @@ pub fn sys_select(
     }
 }
 
+/// Ce qui distingue, pour EPOLLET, « encore pret » de « pret de nouveau ».
+/// Se lit AVANT l'etat.
+fn empreinte(kind: &FdKind) -> crate::kernel::fd::epoll_core::Empreinte {
+    use crate::kernel::fd::{cle_de, epoll_core::Empreinte, generation, CLE_TOUT};
+    let commune = |g: u64| Empreinte { entree: g, sortie: g };
+    match kind {
+        FdKind::Pty(p, _) => commune(generation(cle_de(p))),
+        FdKind::Pipe(etat, _) => commune(generation(cle_de(etat))),
+        FdKind::SocketPair(entree, sortie) => {
+            // Le canal compte aussi : un `connect` local vient de le poser.
+            let canal = |c| generation(cle_de(c)).wrapping_add((cle_de(c) as u64) << 20);
+            Empreinte { entree: canal(entree), sortie: canal(sortie) }
+        }
+        FdKind::EventFd(etat) => commune(generation(cle_de(etat))),
+        FdKind::Inotify(etat) => commune(generation(cle_de(etat))),
+        // Linux ne rearme un timerfd qu'a sa relecture ou a `settime`.
+        FdKind::TimerFd(etat) => commune(generation(cle_de(etat))),
+        FdKind::Socket(etat) => crate::kernel::abi::net::socket_empreinte(etat),
+        _ => commune(generation(CLE_TOUT)),
+    }
+}
+
 /// `epoll_create` / `epoll_create1`.
-pub fn sys_epoll_create() -> i64 {
+pub fn sys_epoll_create(flags: u32) -> i64 {
+    const EPOLL_CLOEXEC: u32 = 0o2000000;
+    if flags & !EPOLL_CLOEXEC != 0 {
+        return -errno::EINVAL;
+    }
     let process = task::current_process();
-    let desc = FileDesc::new(FdKind::Epoll(alloc::sync::Arc::new(crate::kernel::sync::SpinLock::new(Vec::new()))));
+    let mut desc = FileDesc::new(FdKind::Epoll(alloc::sync::Arc::new(
+        crate::kernel::sync::SpinLock::new(crate::kernel::fd::epoll_core::Liste::new()),
+    )));
+    desc.cloexec = flags & EPOLL_CLOEXEC != 0;
     let fd = process.files.lock().insert(desc);
     fd as i64
 }
@@ -3794,50 +3897,53 @@ pub fn sys_epoll_ctl(epfd: i32, operation: u32, fd: i32, event: u64) -> i64 {
     const EPOLL_CTL_DEL: u32 = 2;
     const EPOLL_CTL_MOD: u32 = 3;
 
-    let process = task::current_process();
-    let list = match process.files.lock().get(epfd) {
-        Some(desc) => match &desc.kind {
-            FdKind::Epoll(list) => list.clone(),
-            _ => return -errno::EINVAL,
-        },
-        None => return -errno::EBADF,
+    let (list, kind, identite) = match (genre_du_fd(epfd), genre_et_identite(fd)) {
+        (Some(FdKind::Epoll(list)), Some((kind, identite))) if epfd != fd => (list, kind, identite),
+        (Some(_), Some(_)) => return -errno::EINVAL,
+        _ => return -errno::EBADF,
     };
+    // Un fichier ordinaire n'a pas d'attente : Linux le refuse, et les
+    // boucles d'evenements s'en servent pour le lire sans epoll.
+    if matches!(kind, FdKind::File(_) | FdKind::Dir(_) | FdKind::DossierMonte(_) | FdKind::Instantane(_)) {
+        return -errno::EPERM;
+    }
 
-    match operation {
-        EPOLL_CTL_ADD | EPOLL_CTL_MOD => {
-            // `struct epoll_event` est *packed* sur x86-64 : events (4) puis
-            // data (8) sans remplissage.
-            let events = match user_read(event, 4) {
-                Some(bytes) => u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
-                None => return -errno::EFAULT,
-            };
-            let data = user_read_u64(event + 4).unwrap_or(0);
-            {
-                let mut entrees = list.lock();
-                entrees.retain(|entry| entry.0 != fd);
-                entrees.push((fd, events, data));
-            }
+    let (events, data) = if matches!(operation, EPOLL_CTL_ADD | EPOLL_CTL_MOD) {
+        // `struct epoll_event` est *packed* sur x86-64 : events (4) puis
+        // data (8) sans remplissage.
+        match (user_read(event, 4), user_read_u64(event + 4)) {
+            (Some(b), Some(data)) => (u32::from_le_bytes([b[0], b[1], b[2], b[3]]), data),
+            _ => return -errno::EFAULT,
+        }
+    } else {
+        (0, 0)
+    };
+    let fait = match operation {
+        EPOLL_CTL_ADD => list.lock().ajoute(fd, events, data, identite),
+        EPOLL_CTL_MOD => list.lock().modifie(fd, events, data, identite),
+        EPOLL_CTL_DEL => list.lock().retire(fd, &identite),
+        _ => return -errno::EINVAL,
+    };
+    match fait {
+        Ok(()) => {
             crate::kernel::fd::notifie_cle(crate::kernel::fd::cle_de(&list));
             0
         }
-        EPOLL_CTL_DEL => {
-            list.lock().retain(|entry| entry.0 != fd);
-            0
-        }
-        _ => -errno::EINVAL,
+        Err(crate::kernel::fd::epoll_core::Refus::Existe) => -errno::EEXIST,
+        Err(crate::kernel::fd::epoll_core::Refus::Absent) => -errno::ENOENT,
     }
 }
 
 /// `epoll_wait` / `epoll_pwait`.
-pub fn sys_epoll_wait(epfd: i32, events: u64, max: usize, timeout_ms: i32) -> i64 {
-    let process = task::current_process();
-    let list = match process.files.lock().get(epfd) {
-        Some(desc) => match &desc.kind {
-            FdKind::Epoll(list) => list.clone(),
-            _ => return -errno::EINVAL,
-        },
+pub fn sys_epoll_wait(epfd: i32, events: u64, max: i32, timeout_ms: i32) -> i64 {
+    let list = match genre_du_fd(epfd) {
+        Some(FdKind::Epoll(list)) => list,
+        Some(_) => return -errno::EINVAL,
         None => return -errno::EBADF,
     };
+    if max <= 0 {
+        return -errno::EINVAL;
+    }
 
     let deadline_ns = if timeout_ms < 0 {
         None
@@ -3861,37 +3967,47 @@ pub fn sys_epoll_wait(epfd: i32, events: u64, max: usize, timeout_ms: i32) -> i6
         // trouvait aucun abonne, et le descripteur ajoute n'etait pas dans
         // l'abonnement : relire APRES l'inscription, et recommencer si la
         // liste a change. Apres l'inscription, tout `epoll_ctl` nous reveille.
-        let (abonnement, ticket, entrees) = loop {
-            let copie: Vec<(i32, u32, u64)> = list.lock().clone();
+        let (abonnement, ticket, veilles) = loop {
+            let (copie, version) = {
+                let liste = list.lock();
+                (liste.copie(), liste.version())
+            };
             let mut cles = alloc::vec![crate::kernel::fd::cle_de(&list)];
-            for &(fd, _, _) in copie.iter() {
-                cles_du_fd(fd, &mut cles);
+            for v in copie.iter().filter(|v| v.armee()) {
+                cles_du_fd(v.fd, &mut cles);
             }
             let abonnement = crate::kernel::fd::Abonnement::new(cles);
             let ticket = abonnement.ticket();
-            if *list.lock() == copie {
+            if list.lock().version() == version {
                 break (abonnement, ticket, copie);
             }
         };
         let mut attente_ns = deadline_ns;
         let mut written = 0usize;
-        for &(fd, wanted, data) in entrees.iter() {
-            if written >= max {
+        // Une inscription EPOLLONESHOT deja livree dort jusqu'a son MOD.
+        for v in veilles.iter().filter(|v| v.armee()) {
+            if written >= max as usize {
                 break;
             }
-            let mut prets = 0u32;
-            attente_ns = plus_proche(attente_ns, readiness_deadline_ns(fd));
-            if wanted & POLLIN != 0 && readable(fd) {
+            // Ferme, ou numero repris par un autre objet : plus surveille.
+            let Some((kind, _)) = genre_et_identite(v.fd).filter(|(_, i)| *i == v.identite) else { continue };
+            attente_ns = plus_proche(attente_ns, readiness_deadline_ns(v.fd));
+            let empreinte = empreinte(&kind);
+            let mut prets = etat_pair(v.fd);
+            if v.voulu & POLLIN != 0 && readable(v.fd) {
                 prets |= POLLIN;
             }
-            if wanted & POLLOUT != 0 && writable(fd) {
+            if v.voulu & POLLOUT != 0 && writable(v.fd) {
                 prets |= POLLOUT;
             }
-            prets |= etat_pair(fd);
+            if v.voulu & crate::kernel::fd::epoll_core::EPOLLRDHUP != 0 && flux_termine(&kind) {
+                prets |= crate::kernel::fd::epoll_core::EPOLLRDHUP;
+            }
+            let prets = list.lock().livre(v.fd, &v.identite, prets, empreinte);
             if prets != 0 {
                 let base = events + (written * 12) as u64;
                 user_write(base, &prets.to_le_bytes());
-                user_write(base + 4, &data.to_le_bytes());
+                user_write(base + 4, &v.donnee.to_le_bytes());
                 written += 1;
             }
         }
@@ -3903,6 +4019,15 @@ pub fn sys_epoll_wait(epfd: i32, events: u64, max: usize, timeout_ms: i32) -> i6
             return -errno::EINTR;
         }
         abonnement.attends(ticket, attente_ns);
+    }
+}
+
+/// Le pair n'enverra plus rien (`EPOLLRDHUP`).
+fn flux_termine(kind: &FdKind) -> bool {
+    match kind {
+        FdKind::Socket(etat) => crate::kernel::abi::net::socket_flux_termine(etat),
+        FdKind::SocketPair(entree, _) => entree.lock().ecrivains == 0,
+        _ => false,
     }
 }
 
@@ -4043,6 +4168,7 @@ pub fn sys_timerfd_settime(fd: i32, flags: u32, new_value: u64, old_value: u64) 
         None => return -errno::EFAULT,
     };
 
+    let cle = crate::kernel::fd::cle_de(&state);
     let mut state = state.lock();
     state.interval = crate::kernel::timer::ms_to_ticks(interval_ns / 1_000_000);
     state.expirations = 0;
@@ -4058,6 +4184,9 @@ pub fn sys_timerfd_settime(fd: i32, flags: u32, new_value: u64, old_value: u64) 
         crate::kernel::timer::ticks()
             + crate::kernel::timer::ms_to_ticks(value_ns / 1_000_000).max(1)
     };
+    drop(state);
+    // Une attente deja endormie doit recalculer son echeance.
+    crate::kernel::fd::notifie_cle(cle);
     0
 }
 

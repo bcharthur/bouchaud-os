@@ -6,7 +6,8 @@ RustRover, Rust, Cargo, Git, Node.js, Claude Code et Codex tournent sur le Trigk
 
 | Élément | Rôle | Sources |
 |---|---|---|
-| Volumes signés | RustRover d'un côté, Rust / Node / Claude Code / outils de l'autre, en blocs de 8 Mio, lus sur le disque à la demande (768 Mio de RAM au plus). L'index SHA-256 est compilé dans le noyau signé : un bloc non conforme n'est jamais servi. | `src/fs/volume_rr.rs`, `tools/paquets/` |
+| Volumes signés | RustRover, puis Rust / Node / outils du terminal, puis Claude Code, en blocs de 8 Mio, lus sur le disque à la demande (768 Mio de RAM au plus). L'index SHA-256 est compilé dans le noyau signé : un bloc non conforme n'est jamais servi. | `src/fs/volume_rr.rs`, `tools/paquets/` |
+| Volume « outils » | Claude Code et ses outils de terminal (Python, pip, curl, cc, make, patch, ssh : `tools/paquets/prepare_outils_terminal.sh`, banc `tools/ci/run_outils_terminal.sh`), seul volume qui se met à jour sans refaire l'image : son index est signé (Ed25519, clé que le système reconnaît déjà). | `src/fs/outils_index.rs`, `src/fs/volume_rr.rs` |
 | Atelier durable | `/home/atelier` (dépôts, réglages de l'IDE, sessions) en copie sur écriture sur la partition STATE. Une coupure laisse l'ancien état entier ou le nouveau. | `src/fs/atelier.rs`, `src/fs/atelier_format.rs` |
 | Cache de blocs | Les blocs des volumes restent sur STATE : RustRover s'ouvre après un redémarrage sans PC ni réseau. | `src/fs/atelier.rs` |
 | Pont X11 | Fenêtre de RustRover, clavier, souris, molette, presse-papiers partagé avec le bureau. | `userland/apps/xbridge/xbridge.c` |
@@ -28,9 +29,22 @@ git push origin HEAD                    # branche de travail, jamais main
 
 Connexions, une fois par machine : `claude auth login`, `gh auth login`. Les jetons sont rangés en clair dans `/home/atelier`, sur le disque interne (non chiffré) : quiconque a la machine y a accès. La persistance écrit ces fichiers en 0600 (dossiers 0700) quel que soit leur mode, et n'écrit jamais `.git-credentials` ni `.netrc`. Avant de confier la machine : `sh tools/ci/rustrover/oublie_connexions.sh`.
 
+## Mettre à jour Claude Code
+
+Sur le PC, sans nouvelle image ni redémarrage imposé :
+
+```sh
+python3 tools/lab/bplab.py outils --base STAGE            # la version stable d'Anthropic
+python3 tools/lab/bplab.py outils --base STAGE --version 2.1.352
+```
+
+La commande vérifie la signature du manifeste publié par Anthropic et l'empreinte du binaire (`tools/paquets/claude_officiel.py`), l'essaie dans une machine virtuelle (`tools/ci/run_claude_natif.sh`), signe l'index et le publie sur le miroir. Le Trigkey le consulte au démarrage puis toutes les heures, garde les blocs sur STATE, et sert la nouvelle version **au démarrage suivant**. PC éteint, il garde la sienne. Une signature inconnue, un octet changé ou une séquence plus ancienne sont refusés et la version en service reste. Revenir à une version précédente : la publier de nouveau (elle reçoit une séquence plus récente).
+
+Le binaire est celui d'Anthropic, non modifié : depuis la 2.1.113, Claude Code n'est plus un `cli.js` pour Node mais un exécutable à adresse fixe, que le noyau accepte sous UEFI (`src/kernel/memory/fenetre_basse.rs`). Son moteur JavaScript tourne sans JIT et W^X n'est pas assoupli. Les connexions, réglages et sessions sont dans `/home/atelier`, jamais dans le volume. Sa mise à jour intégrée est désactivée : le volume est en lecture seule.
+
 ## Reconstruire les volumes
 
-`tools/paquets/prepare_atelier_ide.sh`, puis `tools/ci/rustrover/prepare_connexion.sh`, assemblent le stage depuis les archives officielles vérifiées, `tools/paquets/volume_rustrover.py` produit les blocs et l'index. Le build lit `BO_RR_INDEX` et `BO_RR_RUST_INDEX`. Bancs : `tools/ci/run_rustrover_volume.py`, `tools/ci/run_atelier_durable.py`, `tools/ci/essai_xbridge.py`.
+`tools/paquets/prepare_atelier_ide.sh`, puis `tools/ci/rustrover/prepare_connexion.sh`, assemblent le stage depuis les archives officielles vérifiées, `tools/paquets/volume_rustrover.py` produit les blocs et l'index. Le build lit `BO_RR_INDEX`, `BO_RR_RUST_INDEX` et `BO_OUTILS_INDEX` (`bplab.py outils --sans-publier` : la version de repli, compilée dans le noyau). Bancs : `tools/ci/run_rustrover_volume.py`, `tools/ci/run_volume_outils.py`, `tools/ci/run_claude_natif.sh`, `tools/ci/run_atelier_durable.py`, `tools/ci/essai_xbridge.py`.
 
 ## État au 15 décembre 2026
 
@@ -56,7 +70,7 @@ Corrigé depuis, niveau **compilé + HOST + CI**, `NOT_RUN` sur le Trigkey : gro
 
 `fsnotifier` reste **désactivé** (`-Didea.filewatcher.disabled=true`) : le binaire de JetBrains est lié à glibc et le volume est musl. Le réactiver demande un `fsnotifier` statique musl dans le prochain volume signé (reconstruction sur le PC) ; le noyau est prêt pour lui.
 
-Limites connues : `ps` n'affiche aucun processus dans le terminal de l'IDE ; l'IDE relit le disque au lieu de recevoir les notifications de fichiers (pas d'`inotify`) ; les aperçus web intégrés (JCEF) sont absents ; Node tourne sans JIT (`--jitless`) pour ne pas affaiblir W^X.
+Limites connues : `ps` n'affiche aucun processus dans le terminal de l'IDE ; l'IDE relit le disque au lieu de recevoir les notifications de fichiers (pas d'`inotify`) ; les aperçus web intégrés (JCEF) sont absents ; Node et Claude Code tournent sans JIT pour ne pas affaiblir W^X.
 
 ## OTA sans le PC
 

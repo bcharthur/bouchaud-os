@@ -10,6 +10,7 @@ Lance par `tools/ci/run_host_tests.sh` (aucun materiel, aucun reseau).
 import importlib.util
 import json
 import os
+import socket
 import stat
 import subprocess
 import tempfile
@@ -23,6 +24,8 @@ RACINE = ICI.parents[1]
 def charge(conf: Path, donnees: Path):
     os.environ["BOUCHAUD_LAB_CONF"] = str(conf)
     os.environ["BOUCHAUD_LAB_DONNEES"] = str(donnees)
+    # Le shell du labo l'exporte : les epreuves liraient la vraie configuration.
+    os.environ.pop("BOUCHAUD_LAB_JSON", None)
     spec = importlib.util.spec_from_file_location("bplab_sous_test", ICI / "bplab.py")
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
@@ -284,6 +287,36 @@ class Diagnostic(unittest.TestCase):
             self.assertIn(etat, bplab.ETATS_RESEAU)
 
 
+    def test_brdp_occupe_n_est_pas_brdp_muet(self):
+        """Le 18/12 : un enregistreur oublie tenait l'unique session, et le
+        refus qui en decoule a ete pris pour un service absent."""
+        d, piste, tenu = bplab.diagnostique, {"vu_epoch": 1000}, [{"pid": 7, "commande": "python3 x.py"}]
+        refus = [("a", "lab.json", "port_ferme")]
+        self.assertEqual(d(piste, 1010, refus, True, tenu), "BRDP_OCCUPE")
+        self.assertEqual(d(piste, 1010, refus, True, []), "ANNONCE_RECENTE_BRDP_MUET", "personne ne la tient")
+        self.assertEqual(d(piste, 1010, [("a", "lab.json", "delai")], True, tenu), "ANNONCE_RECENTE_BRDP_MUET",
+                         "un silence n'est pas un refus")
+        self.assertEqual(d(piste, 1010, [("a", "lab.json", "auth_refusee")], True, tenu), "AUTH_REFUSEE")
+        self.assertIn("BRDP_OCCUPE", bplab.ETATS_RESEAU)
+
+    def test_sessions_etablies(self):
+        table = ("  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+                 "   0: 3901A8C0:D8CA 5F01A8C0:08AE 01 00000000:00000000 00:00000000 00000000  1000        0 892943 1\n"
+                 "   1: 3901A8C0:D406 5F01A8C0:08B0 01 00000000:00000000 00:00000000 00000000  1000        0 891958 1\n"
+                 "   2: 3901A8C0:D8CC 5F01A8C0:08AE 06 00000000:00000000 00:00000000 00000000  1000        0 5 1\n")
+        self.assertEqual(bplab.sessions_etablies(table, "192.168.1.95", 2222), {"892943"},
+                         "ni le direct (2224), ni une connexion en TIME_WAIT")
+        self.assertEqual(bplab.sessions_etablies(table, "192.168.1.96", 2222), set())
+
+    @unittest.skipUnless(os.path.exists("/proc/net/tcp"), "Linux")
+    def test_detenteur_trouve_sur_une_vraie_connexion(self):
+        with socket.create_server(("127.0.0.1", 0)) as srv:
+            port = srv.getsockname()[1]
+            self.assertEqual(bplab.detenteurs_brdp(["127.0.0.1"], port), [])
+            with socket.create_connection(("127.0.0.1", port)):
+                self.assertEqual([x["pid"] for x in bplab.detenteurs_brdp(["127.0.0.1"], port)], [os.getpid()])
+
+
 class Autonomie(unittest.TestCase):
     def r(self, pc, boot=1, t=0, sante=True):
         return {"pc_epoch": pc, "pc": str(pc), "boot_id": boot, "t_ns": int(t * 1e9), "sante": sante, "build": "x"}
@@ -386,7 +419,7 @@ class VolumesRustRover(unittest.TestCase):
 
     def env(self, d, **plus):
         e = {}
-        for v in ("BO_RR_INDEX", "BO_RR_RUST_INDEX", "BO_RR_LOGO"):
+        for v in ("BO_RR_INDEX", "BO_RR_RUST_INDEX", "BO_OUTILS_INDEX", "BO_RR_LOGO"):
             f = Path(d) / v
             f.write_text("x")
             e[v] = str(f)

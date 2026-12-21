@@ -529,6 +529,7 @@ jobs:
           ls -l /dev/kvm
       - name: P13+ -- A/B reveil a l'echeance exacte au repos, KVM SMP1 puis SMP4 (politique par defaut on depuis b6c99032)
         # BOUCHAUD_REVEIL_PRECIS_V1 : sous KVM le minuteur local est en mode
+        # En KVM, quatre dormeurs concurrents pendant les phases chargees.
         # TSC-deadline. Quatre tours AB/BA de `ordonnanceur-probe 8 1` sous
         # `reveil-precis off` et `on`. Criteres declares dans
         # analyse_ab_reveil_precis.py. Defaut `on` depuis l'A/B KVM SMP1

@@ -114,6 +114,13 @@ pub struct Task {
     /// choisir qui prend un signal de processus. Herite du createur
     /// (`clone`, `fork`), conserve par `execve`.
     pub masque_signaux: EcheanceAtomique,
+    /// BOUCHAUD_SIGNAL_CIBLE_V1 : signaux adresses a CE fil (`tkill`,
+    /// `tgkill`), bit n-1 pour le signal n. Lui seul les livre. Pose par
+    /// n'importe quel fil (`fetch_or`), retire par le sien (`fetch_and`).
+    pub signaux_fil: AtomicU64,
+    /// Attente `futex` en cours : le parking relit `signaux_fil` apres s'etre
+    /// publie. Ecrit par son seul fil.
+    pub attente_futex: DrapeauAtomique,
     pub waiting_for_child: DrapeauAtomique,
     pub fresh: bool,
     pub ticks_cpu: EcheanceAtomique,

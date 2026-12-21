@@ -107,7 +107,9 @@ def verify_archives(path, run, proof, required):
     if attempt > 1 and any("{attempt}" in name for name in required):
         # Une relance du seul profil réutilise le verdict du périmètre. Résoudre
         # sa dernière exécution sur GitHub avant de reconstruire le nom requis.
-        jobs = api(f"{path}/runs/{run['id']}/jobs?filter=all&per_page=100", "jobs")
+        # Les pages de 100 jobs détaillés ont provoqué des HTTP 502 sur
+        # le run 50516208874. api() parcourt toujours toutes les pages.
+        jobs = api(f"{path}/runs/{run['id']}/jobs?filter=all&per_page=20", "jobs")
         scope = [job for job in jobs if job["name"] == "Bouchaud Fabric (périmètre migré)"
                  and job["head_sha"] == run["head_sha"] and 1 <= job["run_attempt"] <= attempt]
         if not scope:

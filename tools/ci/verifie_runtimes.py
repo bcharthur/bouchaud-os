@@ -20,7 +20,6 @@ ETAPES = (
     ("rust_compilation", RUSTC, None),
     ("rust_programme", "/hello-rs", r"RUST_OK somme=55"),
     ("node", NODE, r"NODE_OK 42"),
-    ("claude_version", NODE, r"\d+\.\d+\.\d+ \(Claude Code\)"),
 )
 IMAGES = {image for _, image, _ in ETAPES}
 
