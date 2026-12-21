@@ -2290,7 +2290,12 @@ fn boucle() {
                         (!repli_cpu_du).then(|| plan_gpu_precedent.nombre() != 0));
                 }
 
-                if source_cadence=="dcn-otg" { crate::gui::frame_clock::presentation_dcn(); }
+                if source_cadence == "dcn-otg" {
+                    crate::gui::frame_clock::presentation_dcn();
+                    if let Some(front) = crate::drivers::dcn_cadence::front_recent(cadence.periode_ns()) {
+                        cadence.recale(front);
+                    }
+                }
                 crate::kernel::timer::mark_frame();
                 profil_trames::ouverture_presentee();
                 if derniere_trame != 0 {

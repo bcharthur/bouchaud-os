@@ -52,3 +52,12 @@ fn cent_vingt_hz_progressif_et_100_hz() {
     assert_eq!(horloge_pixel_khz(120_000, 2199, 1124), 297_000);
     assert_eq!(horloge_pixel_khz(100_000, 2639, 1124), 297_000);
 }
+
+#[test]
+fn phase_verticale_reelle_et_retour_a_zero() {
+    assert_eq!(phase_ligne_ns(1100, 1100, 1125, 16_875_000), Some(0));
+    assert_eq!(phase_ligne_ns(5, 1100, 1125, 16_875_000), Some(450_000));
+    assert_eq!(phase_ligne_ns(1125, 0, 1125, 1), None);
+    assert_eq!(phase_ligne_ns(1, 0, 0, 1), None);
+    assert_eq!(phase_ligne_ns(0, u32::MAX, 1125, 1), None);
+}

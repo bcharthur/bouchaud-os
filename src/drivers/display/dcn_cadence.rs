@@ -54,6 +54,15 @@ pub fn horloge_pixel_khz(mhz: u64, h_total_reg: u32, v_total_reg: u32) -> u64 {
     mhz * h * v / 1_000_000
 }
 
+/// Phase depuis la ligne observee au changement du compteur physique.
+pub fn phase_ligne_ns(ligne: u32, origine: u32, total: u32, periode: u64) -> Option<u64> {
+    if total < 2 || total > 32768 || ligne >= total || origine >= total || periode == 0 {
+        return None;
+    }
+    let distance = (ligne + total - origine) % total;
+    periode.checked_mul(distance as u64).map(|d| d / total as u64)
+}
+
 #[cfg(not(test))]
 mod materiel {
     use super::*;
@@ -69,6 +78,25 @@ mod materiel {
         let (r,otg)=(*SORTIE.lock())?;
         let n=r.lis_otg(otg,OTG_STATUS_FRAME_COUNT);
         (n!=u32::MAX).then_some(n & MASQUE_COMPTEUR)
+    }
+
+    // DCN 2.1, OTG_STATUS_POSITION.OTG_VERT_COUNT (bits 0..14).
+    const POSITION: usize = 0x1b4a;
+    static ORIGINE: AtomicU64 = AtomicU64::new(u64::MAX);
+    static LIGNES: AtomicU64 = AtomicU64::new(0);
+
+    /// Une lecture par presentation, sans attendre le vblank. Rejeter une
+    /// lecture interrompue, qui daterait la ligne au mauvais instant.
+    pub fn front_recent(periode: u64) -> Option<u64> {
+        let (r, otg) = (*SORTIE.lock())?;
+        let debut = crate::kernel::timer::monotonic_ns();
+        let pos = r.lis_otg(otg, POSITION);
+        let fin = crate::kernel::timer::monotonic_ns();
+        if pos == u32::MAX || fin.checked_sub(debut)? > 50_000 { return None; }
+        let total = LIGNES.load(Ordering::Acquire) as u32;
+        let origine = ORIGINE.load(Ordering::Relaxed) as u32;
+        let phase = phase_ligne_ns(pos & 0x7fff, origine, total, periode)?;
+        (debut + (fin - debut) / 2).checked_sub(phase)
     }
 
     static ETAT: AtomicU8 = AtomicU8::new(RIEN);
@@ -143,9 +171,17 @@ mod materiel {
         let r = Registres::ouvre()?;
         let otg = OTG.load(Ordering::Relaxed) as usize;
         let fin = front(r, otg)?;
+        let pos = r.lis_otg(otg, POSITION);
+        let delai = crate::kernel::timer::monotonic_ns().saturating_sub(fin.t_ns);
         let mhz = frequence_mhz(debut, fin)?;
         let (h, v) = (r.lis_otg(otg, OTG_H_TOTAL), r.lis_otg(otg, OTG_V_TOTAL));
         let retenue = plausible(mhz);
+        let total = (v & 0x7fff) + 1;
+        if retenue && v != u32::MAX && pos != u32::MAX && (pos & 0x7fff) < total && delai <= 50_000 {
+            ORIGINE.store((pos & 0x7fff) as u64, Ordering::Relaxed);
+            LIGNES.store(total as u64, Ordering::Release);
+            crate::serial_println!("BOUCHAUD_DCN_GRILLE origine={} lignes={} delai_ns={}", pos & 0x7fff, total, delai);
+        }
         crate::serial_println!(
             "BOUCHAUD_DCN_CADENCE otg={} images={} duree_us={} hz={}.{:03} total={}x{} pixel_khz={} verdict={}",
             otg, (fin.trame.wrapping_sub(debut.trame) & MASQUE_COMPTEUR),
@@ -163,4 +199,4 @@ mod materiel {
 }
 
 #[cfg(not(test))]
-pub use materiel::{dernier_front_ns,compteur, amorce, frequence_mhz_mesuree, mesure_si_prete};
+pub use materiel::{front_recent,dernier_front_ns,compteur, amorce, frequence_mhz_mesuree, mesure_si_prete};
