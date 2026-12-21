@@ -311,8 +311,16 @@ impl Client {
             ]
         };
 
-        let pid =
-            crate::kernel::exec::lance_detache(chemin, &argv, &base, cwd, &mut prepare)?;
+        // Les fautes de page de l'IDE decompressent des blocs de 8 Mio.
+        // Laisser le coeur du bureau libre sur les machines multicœurs.
+        let affinite = if cfg!(volume_rr) && chemin == super::window_manager::CHEMIN_XBRIDGE
+            && crate::arch::x86_64::smp::schedulable_cpus() > 2
+        {
+            !1u64
+        } else { 0 };
+        let pid = crate::kernel::exec::lance_detache_avec_affinite(
+            chemin, &argv, &base, cwd, &mut prepare, affinite,
+        )?;
         task::pose_priorite_de(pid, Priorite::Interactive);
         crate::kernel::perf::browser_client_start(pid);
 

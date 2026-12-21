@@ -53,6 +53,8 @@ static TABLE: SpinLock<[Case; CASES]> =
 static ATTENTE: WaitQueue = WaitQueue::new();
 static MEMOIRE: AtomicU64 = AtomicU64::new(0);
 static RANG: AtomicU64 = AtomicU64::new(0);
+static LECTURE_NS: AtomicU64 = AtomicU64::new(0);
+static DECOMPRESSION_NS: AtomicU64 = AtomicU64::new(0);
 static CHARGEMENTS: AtomicU64 = AtomicU64::new(0);
 /// Blocs compresses que STATE n'a pas pu garder.
 static EN_RAM: SpinLock<BTreeMap<usize, Arc<Vec<u8>>>> = SpinLock::new(BTreeMap::new());
@@ -110,14 +112,21 @@ fn tiens(n: usize) -> Option<usize> {
     let dest = unsafe { core::slice::from_raw_parts_mut((memoire as *mut u8).add(case * BLOC), longueur) };
     let mut resultat = Err("absent");
     for essai in 1..=4 {
-        resultat = obtiens(n, entree).and_then(|c| crate::net::inflate::gzip_decode_dans(&c, dest).map(|_| ()));
+        let horloge = crate::kernel::timer::monotonic_ns;
+        let debut = horloge();
+        let compresse = obtiens(n, entree);
+        let lu = horloge();
+        resultat = compresse.and_then(|c| crate::net::inflate::gzip_decode_dans(&c, dest).map(|_| ()));
+        DECOMPRESSION_NS.fetch_add(horloge().saturating_sub(lu), Relaxed);
+        LECTURE_NS.fetch_add(lu.saturating_sub(debut), Relaxed);
         let Err(e) = resultat else { break };
         crate::serial_println!("VOLUME_RR bloc={} essai={} erreur={}", n, essai, e);
         task::sleep_ticks(500);
     }
     let charges = CHARGEMENTS.fetch_add(1, Relaxed) + 1;
     if charges % 64 == 0 {
-        crate::serial_println!("VOLUME_RR blocs_charges={} cases={}", charges, CASES);
+        crate::serial_println!("VOLUME_RR blocs_charges={} cases={} lecture_verifiee_ms_cumul={} decompression_ms_cumul={}",
+            charges, CASES, LECTURE_NS.load(Relaxed) / 1_000_000, DECOMPRESSION_NS.load(Relaxed) / 1_000_000);
     }
     {
         let mut table = TABLE.lock();

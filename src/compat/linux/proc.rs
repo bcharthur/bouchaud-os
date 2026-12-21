@@ -274,6 +274,8 @@ fn construit_fils(
     // BOUCHAUD_SIGMASQUE_PAR_FIL_V1 : le fils herite du masque du fil qui
     // appelle `fork` (posix_spawn de la glibc : tout bloque, le fils le
     // restaure avant `execve`).
+    // Comme le masque de signaux, l'affinite suit le fil createur.
+    child_task.affinity_mask = task::current().affinity_mask;
     child_task.masque_signaux.range(task::current().masque_signaux.charge());
     // La base FS doit suivre : c'est le TLS, et la premiere chose que fait la
     // libc dans l'enfant est de lire `%fs:0` pour retrouver sa structure de

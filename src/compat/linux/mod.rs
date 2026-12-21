@@ -1539,6 +1539,8 @@ fn proc_clone(args: [u64; 6], frame: &TrapFrame) -> i64 {
     // BOUCHAUD_SIGMASQUE_PAR_FIL_V1 : un fil nait avec le masque de son
     // createur (la glibc y compte : elle cree le fil tout bloque, puis il
     // restaure le masque d'origine du createur).
+    // Comme le masque de signaux, l'affinite suit le fil createur.
+    child.affinity_mask = task::current().affinity_mask;
     child.masque_signaux.range(task::current().masque_signaux.charge());
     if flags & CLONE_SETTLS != 0 {
         child.fs_base = tls;
