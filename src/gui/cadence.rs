@@ -88,6 +88,13 @@ impl Cadence {
         }
     }
 
+    /// Premier créneau après le front effectivement observé par le DCN.
+    pub fn synchronise(&mut self, front_ns:u64, maintenant_ns:u64) {
+        if front_ns==0 || maintenant_ns<front_ns || self.periode_ns==0 { return }
+        let phase=(maintenant_ns-front_ns)%self.periode_ns;
+        self.prochain_ns=maintenant_ns.saturating_add(self.periode_ns-phase);
+    }
+
     pub const fn bilan(&self) -> Bilan { self.bilan }
 
     /// Une trame peut-elle partir a `t` ?

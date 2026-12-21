@@ -2288,6 +2288,7 @@ fn boucle() {
                         (!repli_cpu_du).then(|| plan_gpu_precedent.nombre() != 0));
                 }
 
+                if source_cadence=="dcn-otg" { crate::gui::frame_clock::presentation_dcn(); }
                 crate::kernel::timer::mark_frame();
                 profil_trames::ouverture_presentee();
                 if derniere_trame != 0 {
@@ -2443,6 +2444,8 @@ fn boucle() {
                     crate::gui::cadence::HZ_MAX as u64 * 1000);
                 if (min..=max).contains(&mhz) {
                     cadence.regle_periode(crate::gui::cadence::periode_ns_mhz(mhz));
+                    cadence.synchronise(crate::drivers::dcn_cadence::dernier_front_ns(),
+                        crate::kernel::timer::monotonic_ns());
                     source_cadence = "dcn-otg";
                     crate::gui::frame_clock::note_cadence(cadence.periode_ns(), cadence.bilan());
                     crate::serial_println!(
@@ -2467,7 +2470,9 @@ fn boucle() {
             // payer deux changements de contexte pour un sommeil nul.
             Some(echeance_ns) if echeance_ns <= crate::kernel::timer::monotonic_ns() => {}
             Some(echeance_ns) => {
-                let _ = INTERFACE.attends(billet, echeance_ns);
+                let cpu = crate::arch::x86_64::smp::cpu_index();
+                let fin=INTERFACE.attends(billet, echeance_ns);
+                if source_cadence=="dcn-otg" { crate::gui::frame_clock::reveil_dcn(cpu,echeance_ns,fin); }
             }
             None => {
                 // Rien ne changera tout seul : le sommeil n'a pas de fin, seul

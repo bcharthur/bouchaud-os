@@ -1,4 +1,5 @@
 extern crate alloc;
+#[cfg(test)]
 #[path = "dcn_simulation.rs"]
 mod simulation;
 // Tables de la ROM AMD embarquee dans ACPI VFCT. Lecture seule.
@@ -84,11 +85,12 @@ pub fn releve(acpi: &crate::platform::pc::acpi_probe::Summary, gop: usize) {
         pci::bar(&g, 1),
         pci::bar(&g, 0)
     );
-    if table(b, 30, 12).and_then(|t| t.get(2..4)) == Some(&[1, 7])
-        && table(b, 30, 76).and_then(|t| t.get(2..4)) == Some(&[1, 6])
-    {
-        *ROM.lock() = Some(b.to_vec());
-    }
+    let compatibles = [(4, [1, 5]), (12, [1, 7]), (46, [2, 2]), (76, [1, 6])]
+        .iter()
+        .all(|(id, version)| {
+            table(b, 30, *id).is_some_and(|t| t.len() >= 7 && &t[2..4] == version)
+        });
+    TABLES.store(compatibles, core::sync::atomic::Ordering::Release);
     for (index, nom) in [(4, "dig"), (12, "pixel"), (46, "dce"), (76, "phy")] {
         if let Some(cmd) = table(b, 30, index).filter(|c| c.len() >= 6) {
             crate::serial_println!(
@@ -160,12 +162,10 @@ mod tests {
 }
 
 #[cfg(not(test))]
-static ROM: crate::kernel::sync::SleepMutex<Option<alloc::vec::Vec<u8>>> =
-    crate::kernel::sync::SleepMutex::new(None);
+static TABLES: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+// La présence des tables n'atteste ni l'horloge ni le câblage.
 #[cfg(not(test))]
-pub fn simuler(khz: Option<u32>) {
-    let rom = ROM.lock().take();
-    if let (Some(b), Some(k)) = (rom, khz) {
-        simulation::diagnostic(&b, k);
-    }
+pub fn tables_connues() -> bool {
+    TABLES.load(core::sync::atomic::Ordering::Acquire)
 }

@@ -75,6 +75,8 @@ mod materiel {
     static OTG: AtomicU64 = AtomicU64::new(0);
     static DEBUT_TRAME: AtomicU64 = AtomicU64::new(0);
     static DEBUT_NS: AtomicU64 = AtomicU64::new(0);
+    static FRONT_NS: AtomicU64 = AtomicU64::new(0);
+    pub fn dernier_front_ns()->u64 {FRONT_NS.load(Ordering::Acquire)}
     static FREQUENCE_MHZ: AtomicU64 = AtomicU64::new(0);
 
     /// Attend le prochain changement d'image (au plus `ATTENTE_FRONT_NS`).
@@ -151,7 +153,7 @@ mod materiel {
             (h & 0x7fff) + 1, (v & 0x7fff) + 1, horloge_pixel_khz(mhz, h, v),
             if retenue { "mesuree" } else { "implausible" },
         );
-        retenue.then(|| { FREQUENCE_MHZ.store(mhz, Ordering::Relaxed); mhz })
+        retenue.then(|| { FRONT_NS.store(fin.t_ns, Ordering::Release); FREQUENCE_MHZ.store(mhz, Ordering::Relaxed); mhz })
     }
 
     /// Derniere frequence mesuree, en millihertz.
@@ -161,4 +163,4 @@ mod materiel {
 }
 
 #[cfg(not(test))]
-pub use materiel::{compteur, amorce, frequence_mhz_mesuree, mesure_si_prete};
+pub use materiel::{dernier_front_ns,compteur, amorce, frequence_mhz_mesuree, mesure_si_prete};

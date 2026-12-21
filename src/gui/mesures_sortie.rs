@@ -24,6 +24,7 @@ pub fn journal(n: u64, periode: u64, p95_us: u64, pertes: u64) {
         return;
     };
     let ns = timer::monotonic_ns();
+    crate::gui::frame_clock::journal_dcn(ns/1_000_000);
     let (copie, vue) = gfx::temps_sorties_ns();
     let pixels = gfx::trace_present().2;
     let utiles = crate::gui::frame_clock::snapshot().frames_useful;

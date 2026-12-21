@@ -32,6 +32,13 @@ impl Timing {
 pub struct Modes {
     cent: Option<Timing>,
     tmds_mhz: u32,
+    hdmi: bool,
+    numerique: bool,
+    profondeur: u8,
+    horloge_max_mhz: u32,
+    verticale_min: u16,
+    horizontale_min: u16,
+    horizontale_max: u16,
     pub hz120_1080: bool,
     pub hz120_720: bool,
     pub meilleur_1080_mhz: u32,
@@ -111,12 +118,23 @@ impl Modes {
             return None;
         }
         let mut m = Self::default();
+        m.numerique = b[20] & 0x80 != 0;
+        if m.numerique && b[18] == 1 && b[19] >= 4 {
+            m.profondeur = match (b[20] >> 4) & 7 {
+                n @ 1..=6 => 4 + 2 * n,
+                _ => 0,
+            };
+        }
         for p in b[38..54].chunks_exact(2) {
             m.standard(p);
         }
         for d in b[54..126].chunks_exact(18) {
             match &d[..4] {
                 [0, 0, 0, 0xfd] => {
+                    m.verticale_min = d[5] as u16 + if d[4] & 1 != 0 { 255 } else { 0 };
+                    m.horizontale_min = d[7] as u16 + if d[4] & 4 != 0 { 255 } else { 0 };
+                    m.horizontale_max = d[8] as u16 + if d[4] & 8 != 0 { 255 } else { 0 };
+                    m.horloge_max_mhz = d[9] as u32 * 10;
                     m.limite_verticale = d[6] as u16 + if d[4] & 2 != 0 { 255 } else { 0 }
                 }
                 [0, 0, 0, 0xfa] => {
@@ -178,6 +196,7 @@ impl Modes {
             }
             if entete >> 5 == 3 {
                 let p = &b[i..prochain];
+                m.hdmi |= matches!(p, [3, 12, 0, _, _, ..] | [216, 93, 196, _, _, _, _, ..]);
                 let max = match p {
                     [3, 12, 0, _, _, _, n, ..] | [216, 93, 196, _, n, ..] => *n as u32 * 5,
                     _ => 0,
@@ -189,6 +208,7 @@ impl Modes {
         for d in b[fin..127].chunks_exact(18) {
             m.detail(d);
         }
+        self.hdmi |= m.hdmi;
         self.tmds_mhz = self.tmds_mhz.max(m.tmds_mhz);
         if !self.cent.is_some_and(|t| t.dtd) {
             self.cent = m.cent.or(self.cent);
@@ -200,8 +220,70 @@ impl Modes {
     }
 }
 
-static MAX_1080:core::sync::atomic::AtomicU32=core::sync::atomic::AtomicU32::new(0);
-pub fn max_1080_mhz()->u32 { MAX_1080.load(core::sync::atomic::Ordering::Relaxed) }
+// DIG0, RGB 4:4:4 standard. Le flux DVI ne transporte pas de deep color.
+// HDMI_CONTROL et DIG_FE_CNTL : AMD dcn10_stream_encoder.c.
+fn bpc(mode: u32, hdmi: u32, fe: u32) -> u32 {
+    if fe & 0xf000_0000 != 0 || !matches!(mode, 2 | 3) || hdmi == u32::MAX {
+        return 0;
+    }
+    if hdmi & (1 << 24) == 0 {
+        return 8;
+    }
+    if mode != 3 {
+        return 0;
+    }
+    match hdmi >> 28 & 3 {
+        1 => 10,
+        2 => 12,
+        3 => 16,
+        _ => 0,
+    }
+}
+fn horloge_tmds(khz: u32, bpc: u32) -> Option<u32> {
+    if !matches!(bpc, 8 | 10 | 12 | 16) {
+        return None;
+    }
+    Some(khz.checked_mul(bpc)?.div_ceil(8))
+}
+impl Modes {
+    fn controle(&self, complet: bool, mode: u32, bpc: u32) -> &'static str {
+        let Some(t) = self.cent else {
+            return "timing-absent";
+        };
+        if !complet || !self.numerique || t.otg().is_none() {
+            return "edid-incomplet";
+        }
+        if self.verticale_min > 100
+            || (self.limite_verticale != 0 && self.limite_verticale < 100)
+            || t.khz < t.h[0] * self.horizontale_min as u32
+            || (self.horizontale_max != 0 && t.khz > t.h[0] * self.horizontale_max as u32)
+            || (self.horloge_max_mhz != 0 && t.khz > self.horloge_max_mhz * 1000)
+        {
+            return "hors-plage";
+        }
+        let Some(requis) = horloge_tmds(t.khz, bpc) else {
+            return "format-inconnu";
+        };
+        if mode != 3 {
+            return "sortie-non-hdmi";
+        }
+        if !self.hdmi || self.tmds_mhz == 0 {
+            return "tmds-non-atteste";
+        }
+        if requis > self.tmds_mhz * 1000 {
+            return "tmds-insuffisant";
+        }
+        if bpc != 8 || (self.profondeur != 0 && self.profondeur < 8) {
+            return "profondeur-non-validee";
+        }
+        "lien-a-qualifier"
+    }
+}
+
+static MAX_1080: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+pub fn max_1080_mhz() -> u32 {
+    MAX_1080.load(core::sync::atomic::Ordering::Relaxed)
+}
 
 #[cfg(not(test))]
 pub fn sonde() {
@@ -279,15 +361,27 @@ pub fn sonde() {
     ecrire(TX + 1, b);
     ecrire(CTRL, ctrl);
     ecrire(ARB, arb | 1 << 21);
-    MAX_1080.store(modes.as_ref().map_or(0, |m|m.meilleur_1080_mhz),core::sync::atomic::Ordering::Relaxed);
-    let cible=modes.as_ref().and_then(|m|{
- let t=m.cent?;
- let otg=t.otg()?;
- let compatible=(m.limite_verticale==0||m.limite_verticale>=100)&&(m.tmds_mhz==0||t.khz<=1000*m.tmds_mhz);
- crate::serial_println!("BOUCHAUD_DCN_100 simulation=1 dtd={} khz={} tmds_mhz={} positif={:?} otg={:x?} limites_connues_respectees={}",t.dtd,t.khz,m.tmds_mhz,t.positif,otg,compatible);
- compatible.then_some(t.khz)
- });
-    crate::drivers::dcn_atom::simuler(cible);
+    MAX_1080.store(
+        modes.as_ref().map_or(0, |m| m.meilleur_1080_mhz),
+        core::sync::atomic::Ordering::Relaxed,
+    );
+    if let (Ok(d), Some(m)) = (&base, &modes) {
+        let complet = d[126] == 0 || (d[126] == 1 && extension);
+        let be = lire(0x20af);
+        let fe = lire(0x2068);
+        let hdmi = lire(0x2071);
+        let mode = (be >> 16) & 7;
+        let profondeur = bpc(mode, hdmi, fe);
+        let cible = m.cent;
+        let khz = cible.map_or(0, |t| t.khz);
+        let tmds = horloge_tmds(khz, profondeur).unwrap_or(0);
+        let motif = m.controle(complet, mode, profondeur);
+        let tables = crate::drivers::dcn_atom::tables_connues();
+        crate::serial_println!("BOUCHAUD_DCN_LIEN dig=0 otg={} mode={} fe={:#x} hdmi={:#x} fmt0={:#x} bpc_lien={} bpc_edid={} hdmi_edid={} tmds_max_mhz={} pixel_max_mhz={} plage_h_khz={}-{} plage_v_hz={}-{} complet={} atom_connu={}",
+        fe&7,mode,fe,hdmi,lire(0x1841),profondeur,m.profondeur,m.hdmi,m.tmds_mhz,m.horloge_max_mhz,m.horizontale_min,m.horizontale_max,m.verticale_min,m.limite_verticale,complet,tables);
+        crate::serial_println!("BOUCHAUD_DCN_MODE demande=1080p100 dtd={} pixel_khz={} tmds_requis_khz={} h={:?} v={:?} polarites={:?} validation={} applique=0",
+        cible.is_some_and(|t|t.dtd),khz,tmds,cible.map(|t|t.h),cible.map(|t|t.v),cible.map(|t|t.positif),motif);
+    }
     match (base,modes) {
         (Ok(d),Some(m))=>crate::serial_println!("BOUCHAUD_DDC edid=ok extensions={} cta={} max_1080_millihz={} p1080_120={} p720_120={} limite_verticale_hz={}",d[126],extension,m.meilleur_1080_mhz,m.hz120_1080,m.hz120_720,m.limite_verticale),
         (Err(s),_)=>crate::serial_println!("BOUCHAUD_DDC erreur={:#x}",s),
@@ -301,6 +395,34 @@ mod tests {
     fn signe(b: &mut [u8; 128]) {
         b[127] = 0;
         b[127] = b.iter().fold(0u8, |s, v| s.wrapping_sub(*v));
+    }
+    #[test]
+    fn refus_lien_ambigu() {
+        assert_eq!(bpc(2, 0x10011, 0x01000000), 8);
+        assert_eq!(bpc(3, 0x11000000, 0), 10);
+        assert_eq!(horloge_tmds(228800, 10), Some(286000));
+        assert_eq!(bpc(3, 0, 1 << 28), 0);
+        let mut m = Modes {
+            cent: Some(Timing {
+                khz: 228800,
+                h: [2080, 48, 32],
+                v: [1100, 3, 5],
+                positif: [true, false],
+                dtd: true,
+            }),
+            numerique: true,
+            hdmi: true,
+            ..Default::default()
+        };
+        assert_eq!(m.controle(true, 2, 8), "sortie-non-hdmi");
+        assert_eq!(m.controle(true, 3, 8), "tmds-non-atteste");
+        m.tmds_mhz = 165;
+        assert_eq!(m.controle(true, 3, 8), "tmds-insuffisant");
+        m.tmds_mhz = 300;
+        assert_eq!(m.controle(true, 3, 8), "lien-a-qualifier");
+        assert_eq!(m.controle(false, 3, 8), "edid-incomplet");
+        m.horizontale_max = 109;
+        assert_eq!(m.controle(true, 3, 8), "hors-plage");
     }
     #[test]
     fn timings_cent() {
