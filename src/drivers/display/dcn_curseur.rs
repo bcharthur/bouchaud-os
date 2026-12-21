@@ -4,14 +4,26 @@
 //! Tout autre pipe, format, ecran ou fenetre memoire garde le rendu CPU.
 
 const OCTETS: u64 = 64 * 64 * 4;
+// Petit pool du pilote DCN dans le BAR0 connu, après le GOP et avant
+// la réserve de la plateforme. Une seule surface utilisée à la fois.
+const CASES: u64 = 16;
 const DEBUT: u64 = 16 * 1024 * 1024;
 const PLAN: usize = 0x678;
 const CONVERSION: usize = 0xce0;
 const FORMAT: u32 = (3 << 24) | (2 << 8); // 8 lignes, premultiplie, pas 64
 const SEG: usize = 0x34c0;
 
+#[cfg(test)]
 fn adresse(base: u64, taille_mio: u32, limite_kio: u32, gop: u64) -> Option<u64> {
-    let fin = DEBUT + OCTETS;
+    adresse_case(base, taille_mio, limite_kio, gop, 0)
+}
+
+fn adresse_case(base: u64, taille_mio: u32, limite_kio: u32, gop: u64, case: u64) -> Option<u64> {
+    if case >= CASES {
+        return None;
+    }
+    let decalage = DEBUT + case * OCTETS;
+    let fin = decalage + OCTETS;
     if taille_mio != 3072
         || base & 0xfffffff != 0
         || base == 0
@@ -21,7 +33,21 @@ fn adresse(base: u64, taille_mio: u32, limite_kio: u32, gop: u64) -> Option<u64>
     {
         return None;
     }
-    base.checked_add(DEBUT).filter(|v| *v < (1u64 << 48))
+    base.checked_add(decalage).filter(|v| *v < (1u64 << 48))
+}
+
+fn disponible(pixels: &[u32], mut lire: impl FnMut(usize) -> u32) -> bool {
+    let mut vierge = true;
+    let mut identique = true;
+    for (i, &pixel) in pixels.iter().enumerate() {
+        let v = lire(i);
+        vierge &= v == 0;
+        identique &= v == pixel;
+        if !vierge && !identique {
+            return false;
+        }
+    }
+    true
 }
 
 fn position(x: usize, y: usize) -> Option<u32> {
@@ -79,22 +105,26 @@ mod pilote {
         if mc != 0xf400000000 || lit(0x1b2a) & 0x7fff != 2199 || lit(0x1b2f) & 0x7fff != 1124 {
             return None;
         }
-        let surface = adresse(mc, mem, limite_kio, gop)?;
-        let cpu = adresse(bar, mem, limite_kio, gop)?;
-        let p = crate::kernel::memory::mappe_mmio(cpu, OCTETS).ok()? as *mut u32;
         let pixels = crate::drivers::virtio_gpu_curseur::image();
-        // La memoire initiale doit etre vierge ou deja occupee par notre fleche.
-        let mut vierge = true;
-        let mut identique = true;
-        for (i, &pixel) in pixels.iter().enumerate() {
-            let v = unsafe { core::ptr::read_volatile(p.add(i)) };
-            vierge &= v == 0;
-            identique &= v == pixel;
+        let mut choix = None;
+        for i in 0..CASES {
+            let Some(surface) = adresse_case(mc, mem, limite_kio, gop, i) else {
+                break;
+            };
+            let cpu = adresse_case(bar, mem, limite_kio, gop, i)?;
+            let p = crate::kernel::memory::mappe_mmio(cpu, OCTETS).ok()? as *mut u32;
+            // Une case non vierge et étrangère est toujours conservée.
+            let libre = || disponible(&pixels, |k| unsafe { core::ptr::read_volatile(p.add(k)) });
+            if libre() && libre() {
+                choix = Some((surface, p, i));
+                break;
+            }
         }
-        if !vierge && !identique {
-            crate::serial_println!("BOUCHAUD_DCN_CURSEUR memoire=occupee");
+        let Some((surface, p, indice)) = choix else {
+            crate::serial_println!("BOUCHAUD_DCN_CURSEUR memoire=occupee cases={}", CASES);
             return None;
-        }
+        };
+        crate::serial_println!("BOUCHAUD_DCN_CURSEUR case={} taille={}", indice, OCTETS);
         for (i, &pixel) in pixels.iter().enumerate() {
             unsafe {
                 core::ptr::write_volatile(p.add(i), pixel);
@@ -106,6 +136,13 @@ mod pilote {
                 return None;
             }
         }
+        let precedents = [
+            (PLAN + 2, lit(PLAN + 2)),
+            (PLAN + 1, lit(PLAN + 1)),
+            (PLAN + 3, lit(PLAN + 3)),
+            (PLAN + 5, lit(PLAN + 5)),
+            (0x65e, lit(0x65e)),
+        ];
         let controle = lit(PLAN);
         let conversion = lit(CONVERSION) & 255;
         r.ecris(SEG, PLAN + 2, (surface >> 32) as u32);
@@ -117,6 +154,9 @@ mod pilote {
             || lit(PLAN + 2) != (surface >> 32) as u32
             || lit(PLAN + 3) != 64 << 16 | 64
         {
+            for (reg, val) in precedents {
+                r.ecris(SEG, reg, val);
+            }
             return None;
         }
         *ETAT.lock() = Some(Plan {
@@ -188,6 +228,21 @@ mod tests {
         assert_eq!(adresse(base, 3072, 3000000, DEBUT + 1), None);
         assert_eq!(adresse(base, 0, 3000000, 8294400), None);
         assert_eq!(adresse(u64::MAX, 3072, 3000000, 8294400), None);
+    }
+    #[test]
+    fn pool_borne_et_non_destructif() {
+        let b = 0xf400000000;
+        assert_eq!(adresse_case(b, 3072, 16400, 8294400, 1), None);
+        assert_eq!(
+            adresse_case(b, 3072, 3000000, 8294400, 1),
+            Some(b + DEBUT + OCTETS)
+        );
+        assert_eq!(adresse_case(b, 3072, 3000000, 8294400, CASES), None);
+        let curseur = [0, 5, 12, 0];
+        assert!(disponible(&curseur, |_| 0));
+        assert!(disponible(&curseur, |i| curseur[i]));
+        assert!(!disponible(&curseur, |i| [0, 5, 0, 0][i]));
+        assert!(!disponible(&curseur, |_| u32::MAX));
     }
     #[test]
     fn bords() {
