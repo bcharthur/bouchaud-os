@@ -63,6 +63,14 @@ mod materiel {
     const RIEN: u8 = 0;
     const ARME: u8 = 1;
     const FINI: u8 = 2;
+    // Réutiliser la projection MMIO permanente, sans relire PCI dans la boucle.
+    static SORTIE:crate::kernel::sync::SpinLock<Option<(Registres,usize)>>=crate::kernel::sync::SpinLock::new(None);
+    pub fn compteur()->Option<u32>{
+        let (r,otg)=(*SORTIE.lock())?;
+        let n=r.lis_otg(otg,OTG_STATUS_FRAME_COUNT);
+        (n!=u32::MAX).then_some(n & MASQUE_COMPTEUR)
+    }
+
     static ETAT: AtomicU8 = AtomicU8::new(RIEN);
     static OTG: AtomicU64 = AtomicU64::new(0);
     static DEBUT_TRAME: AtomicU64 = AtomicU64::new(0);
@@ -109,6 +117,7 @@ mod materiel {
             ETAT.store(FINI, Ordering::Release);
             return;
         };
+        *SORTIE.lock()=Some((r,otg));
         OTG.store(otg as u64, Ordering::Relaxed);
         DEBUT_TRAME.store(d.trame as u64, Ordering::Relaxed);
         DEBUT_NS.store(d.t_ns, Ordering::Relaxed);
@@ -152,4 +161,4 @@ mod materiel {
 }
 
 #[cfg(not(test))]
-pub use materiel::{amorce, frequence_mhz_mesuree, mesure_si_prete};
+pub use materiel::{compteur, amorce, frequence_mhz_mesuree, mesure_si_prete};

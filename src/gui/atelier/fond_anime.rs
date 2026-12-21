@@ -91,6 +91,12 @@ impl Champ {
     /// trame de fond ; le fond ne prend jamais plus d'un cinquieme de coeur au
     /// repos, d'un tiers quand la souris bouge.
     pub fn avance(&mut self, maintenant_ns: u64, souris: (usize, usize), cout_ns: u64) -> bool {
+        self.avance_sur_grille(maintenant_ns, souris, cout_ns, None)
+    }
+
+    // Sur DCN, la grille du compositeur donne déjà les échéances. Ne pas
+    // réarmer une seconde horloge relative qui dérive à chaque réveil tardif.
+    pub fn avance_sur_grille(&mut self, maintenant_ns:u64, souris:(usize,usize), cout_ns:u64, grille:Option<u64>)->bool {
         if maintenant_ns < self.prochaine_ns {
             return false;
         }
@@ -103,7 +109,9 @@ impl Champ {
         self.px += (cx - self.px) * pas / (pas + 280);
         self.py += (cy - self.py) * pas / (pas + 280);
         let vif = (cx - self.px).abs() + (cy - self.py).abs() > 4 << 8;
-        let periode = if vif {
+        let periode = if grille.is_some_and(|p| p>0 && cout_ns < p) {
+            0 // Le prochain créneau reste imposé par Cadence::due.
+        } else if vif {
             PERIODE_VIVE_NS.max(cout_ns.saturating_mul(3))
         } else {
             PERIODE_CALME_NS.max(cout_ns.saturating_mul(5))

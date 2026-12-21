@@ -98,24 +98,28 @@ impl Vue {
         }
         let (x1, y1) = (x.saturating_add(lr).min(l), y.saturating_add(hr).min(h));
         let colonnes = l.div_ceil(TUILE);
-        for ligne in y..y1 {
-            let mut debut = x;
-            while debut < x1 {
-                let fin = ((debut / TUILE + 1) * TUILE).min(x1);
-                let (a, b) = (ligne * l + debut, ligne * l + fin);
+        // Publier une seule fois après la dernière ligne modifiée d’une
+        // tuile. Le lecteur ne prend plus 64 notifications pour la même zone.
+        if x >= x1 || y >= y1 { return; }
+        for ty in y/TUILE..=(y1-1)/TUILE {
+            for tx in x/TUILE..=(x1-1)/TUILE {
+                let debut = x.max(tx*TUILE);
+                let fin = x1.min((tx+1)*TUILE);
                 let mut change = false;
-                for (o, t) in ombre[a..b].iter().zip(&tampon[a..b]) {
-                    let p = t & 0x00ff_ffff;
-                    if o.load(Relaxed) != p {
-                        o.store(p, Relaxed);
-                        change = true;
+                for ligne in y.max(ty*TUILE)..y1.min((ty+1)*TUILE) {
+                    let (a,b) = (ligne*l+debut, ligne*l+fin);
+                    for (o,t) in ombre[a..b].iter().zip(&tampon[a..b]) {
+                        let p = t & 0x00ff_ffff;
+                        if o.load(Relaxed) != p {
+                            o.store(p, Relaxed);
+                            change = true;
+                        }
                     }
                 }
                 if change {
-                    let i = ligne / TUILE * colonnes + debut / TUILE;
-                    self.sales[i / 64].fetch_or(1 << (i % 64), Release);
+                    let i = ty*colonnes+tx;
+                    self.sales[i/64].fetch_or(1 << (i%64), Release);
                 }
-                debut = fin;
             }
         }
     }

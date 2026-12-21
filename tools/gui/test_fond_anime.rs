@@ -163,3 +163,14 @@ fn canaux_separes_identiques_sur_toute_la_trame() {
         }
     }
 }
+
+#[test]
+fn grille_de_lecran_et_repli_si_depassement() {
+    let mut c = Champ::neuf(640, 480);
+    let p = 10_000_000;
+    assert!(c.avance_sur_grille(p, (320,240), 0, Some(p)));
+    assert!(c.avance_sur_grille(2*p, (320,240), 9_000_000, Some(p)));
+    assert!(c.avance_sur_grille(3*p, (320,240), p, Some(p)));
+    assert!(!c.avance_sur_grille(4*p, (320,240), p, Some(p)));
+    assert!(c.avance_sur_grille(8*p, (320,240), 5_000_000, Some(p)));
+}

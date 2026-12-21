@@ -2047,7 +2047,8 @@ fn boucle() {
             // Seulement quand la trame part a ce tour-ci : un champ avance
             // sans etre peint laisserait deux moments du fond a l'ecran.
             if !sale && cadence.due(maintenant_ns)
-                && crate::gui::atelier::fond::anime(maintenant_ns, (mxu, myu), fond_cout_ns) {
+                && crate::gui::atelier::fond::anime(maintenant_ns, (mxu, myu), fond_cout_ns,
+                    (source_cadence == "dcn-otg").then_some(cadence.periode_ns())) {
                 sale = true;
             } else {
                 fond_n = 0;
@@ -4314,6 +4315,7 @@ mod profil_trames {
                 ligne.push_str(&alloc::format!("/{}kpx", PX[i].swap(0, Relaxed) / 64 / 1000));
             }
         }
+        crate::gui::mesures_sortie::journal(n, periode, quantile(95), pertes);
         crate::serial_println!("{}", ligne);
         crate::serial_println!("BOUCHAUD_GFX_64 t_ms={} ecran_millihz={} budget_us={} hors_budget={} au_dela_8333us={} creneaux_manques={} dominant={} cout_moy_us={}",
             crate::kernel::timer::monotonic_ns()/1_000_000,

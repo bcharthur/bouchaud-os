@@ -696,11 +696,8 @@ pub fn debit_framebuffer_mio_s() -> u64 {
     if ns == 0 {
         return 0;
     }
-    octets
-        .saturating_mul(1_000_000_000)
-        .checked_div(ns)
-        .unwrap_or(0)
-        / (1024 * 1024)
+    // En u64 le produit saturait après seulement 18,4 Go de présentation.
+    ((octets as u128 * 1_000_000_000) / ns as u128 / (1024 * 1024)) as u64
 }
 
 /// Nanosecondes passees DANS les copies vers le framebuffer.
@@ -1498,8 +1495,10 @@ pub fn ligne_affichee(x: usize, y: usize, dst: &mut [u32]) -> bool {
 fn presente_rect_juge(x: usize, y: usize, rect_width: usize, rect_height: usize, differable: bool)
     -> Result<(), &'static str> {
     PRESENTS_DEMANDES.fetch_add(1, Ordering::Relaxed);
-    if !userland_owns_display() {
+    if !userland_owns_display() && crate::net::diag_distant::VUE.active() {
+        let t = crate::kernel::timer::monotonic_ns();
         crate::net::diag_distant::VUE.presente(back(), x, y, rect_width, rect_height);
+        NS_VUE.fetch_add(crate::kernel::timer::monotonic_ns().saturating_sub(t), Ordering::Relaxed);
     }
     if firmware_backend_installed() && !VIRTIO_SCANOUT.load(Ordering::Acquire) {
         present_firmware_rect(x, y, rect_width, rect_height);
@@ -2117,4 +2116,9 @@ pub fn blit_rgb(x: usize, y: usize, iw: usize, ih: usize, pix: &[u32],
             }
         }
     }
+}
+
+static NS_VUE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+pub fn temps_sorties_ns() -> (u64, u64) {
+    (NANOS_DANS_PRESENT.load(Ordering::Relaxed), NS_VUE.load(Ordering::Relaxed))
 }

@@ -34,14 +34,14 @@ pub fn anime_voulu() -> bool {
 }
 
 /// Avance le champ si sa trame est due ; vrai s'il faut repeindre le fond.
-pub fn anime(maintenant_ns: u64, souris: (usize, usize), cout_ns: u64) -> bool {
+pub fn anime(maintenant_ns: u64, souris: (usize, usize), cout_ns: u64, grille: Option<u64>) -> bool {
     let (l, h) = (fb::width(), fb::height());
     // SAFETY : fil unique du gestionnaire de fenetres, comme `CACHE`.
     let champ = unsafe { &mut *core::ptr::addr_of_mut!(CHAMP) };
     if !matches!(champ, Some(c) if c.est_pour(l, h)) {
         *champ = Some(Champ::neuf(l, h));
     }
-    champ.as_mut().is_some_and(|c| c.avance(maintenant_ns, souris, cout_ns))
+    champ.as_mut().is_some_and(|c| c.avance_sur_grille(maintenant_ns, souris, cout_ns, grille))
 }
 
 pub fn prochaine_anime_ns() -> u64 {

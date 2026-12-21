@@ -200,6 +200,9 @@ impl Modes {
     }
 }
 
+static MAX_1080:core::sync::atomic::AtomicU32=core::sync::atomic::AtomicU32::new(0);
+pub fn max_1080_mhz()->u32 { MAX_1080.load(core::sync::atomic::Ordering::Relaxed) }
+
 #[cfg(not(test))]
 pub fn sonde() {
     use crate::drivers::dcn_audio::Registres;
@@ -276,6 +279,7 @@ pub fn sonde() {
     ecrire(TX + 1, b);
     ecrire(CTRL, ctrl);
     ecrire(ARB, arb | 1 << 21);
+    MAX_1080.store(modes.as_ref().map_or(0, |m|m.meilleur_1080_mhz),core::sync::atomic::Ordering::Relaxed);
     let cible=modes.as_ref().and_then(|m|{
  let t=m.cent?;
  let otg=t.otg()?;
