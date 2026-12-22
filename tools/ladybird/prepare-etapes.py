@@ -5,7 +5,7 @@
 meme ligne, une fois par seconde, et separe : style, mises en page completes et
 partielles (dont celles forcees par un script, avec la raison la plus chere),
 construction de l'arbre, suites de la mise en page, enregistrement de l'image,
-ramasse-miettes. Les durees sont en microsecondes sur la fenetre ecoulee.
+ramasse-miettes, arrivee des polices web. Les durees sont en microsecondes sur la fenetre ecoulee.
 Ce que ces etapes n'expliquent pas est du JavaScript ou de l'attente.
 
 Ancres strictes, fail-closed, idempotent.
@@ -35,7 +35,7 @@ struct Etape {
 };
 
 struct Releve {
-    Etape style, completes, partielles, forcees, arbre, moteur, suites, image, miettes;
+    Etape style, completes, partielles, forcees, arbre, moteur, suites, image, miettes, polices;
     i64 raisons_us[96] {};
 };
 
@@ -79,6 +79,11 @@ MODIFICATIONS = {
          "void Document::update_style()\n{\n    AK::Etapes::Chrono const chrono { AK::Etapes::releve.style };\n"),
         ("#include <AK/", INCLUSION + "#include <AK/"),
     ],
+    "Libraries/LibWeb/CSS/FontComputer.cpp": [
+        ("void FontComputer::clear_computed_font_cache(Utf16FlyString const& family_name)\n{\n",
+         "void FontComputer::clear_computed_font_cache(Utf16FlyString const& family_name)\n{\n    AK::Etapes::Chrono const chrono { AK::Etapes::releve.polices };\n"),
+        ("#include <AK/", INCLUSION + "#include <AK/"),
+    ],
     "Libraries/LibWeb/HTML/LocalNavigable.cpp": [
         ("        display_list = document->record_display_list(paint_config, m_display_list_resource_storage, Painting::PaintCommandCacheMode::ReadWrite);\n",
          "        {\n            AK::Etapes::Chrono const chrono { AK::Etapes::releve.image };\n"
@@ -114,10 +119,10 @@ MODIFICATIONS = {
          "            size_t chere = 0;\n"
          "            for (size_t i = 1; i < array_size(e.raisons_us); ++i)\n"
          "                chere = e.raisons_us[i] > e.raisons_us[chere] ? i : chere;\n"
-         "            warnln(\"[LB:ETAPES] style={}/{}/{} completes={}/{}/{} partielles={}/{}/{} forcees={}/{}/{} raison={}:{} arbre={}/{}/{} moteur={}/{}/{} suites={}/{}/{} image={}/{}/{} miettes={}/{}/{}\",\n"
+         "            warnln(\"[LB:ETAPES] style={}/{}/{} completes={}/{}/{} partielles={}/{}/{} forcees={}/{}/{} raison={}:{} arbre={}/{}/{} moteur={}/{}/{} suites={}/{}/{} image={}/{}/{} miettes={}/{}/{} polices={}/{}/{}\",\n"
          + "".join(f"                e.{n}.nombre, e.{n}.duree_us, e.{n}.pire_us,\n" for n in ("style", "completes", "partielles", "forcees"))
          + "                e.raisons_us[chere] ? DOM::to_string(static_cast<DOM::UpdateLayoutReason>(chere)) : u\"-\"sv, e.raisons_us[chere],\n"
-         + ",\n".join(f"                e.{n}.nombre, e.{n}.duree_us, e.{n}.pire_us" for n in ("arbre", "moteur", "suites", "image", "miettes"))
+         + ",\n".join(f"                e.{n}.nombre, e.{n}.duree_us, e.{n}.pire_us" for n in ("arbre", "moteur", "suites", "image", "miettes", "polices"))
          + ");\n            e = {};\n"
          "            depuis = fin;\n            rendus = total_us = pire_us = 0;\n"),
         ("#include <AK/Time.h>\n", "#include <AK/Time.h>\n" + INCLUSION),

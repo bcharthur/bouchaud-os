@@ -56,6 +56,7 @@ ORDRE = [
     "prepare-peinture-blocs.py",
     "prepare-langue-blocage.py",
     "prepare-etapes.py",
+    "prepare-mesures-gardees.py",
     "prepare-echange-processus.py",
     "prepare-cookie-apres-transfert.py",
     "prepare-c22-partitions.py",
