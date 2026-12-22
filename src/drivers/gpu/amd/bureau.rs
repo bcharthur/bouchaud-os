@@ -12,7 +12,7 @@
 
 use super::acces::{jusqua, pause, Gpu};
 use super::calcul;
-use super::memoire::{MC, ZONE};
+use super::memoire::{BUREAU, BUREAU_OCTETS, MC, ZONE};
 use super::programmes::{Fond, FOND};
 use crate::drivers::composition_gpu::R;
 use crate::kernel::sync::SpinLock;
@@ -24,10 +24,11 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
 pub const ZONES_MAX: usize = 24;
 const L: u32 = 1920;
 const H: u32 = 1080;
-// Dans la zone du pilote : l'image, puis deux tables (celle d'un travail en
+// Dans `memoire::BUREAU` : l'image, puis deux tables (celle d'un travail en
 // cours n'est jamais reecrite).
-const IMAGE: u64 = 10 << 20;
-const TABLES: [u64; 2] = [18 << 20, (18 << 20) + 0x1_0000];
+pub(super) const IMAGE: u64 = 0;
+pub(super) const TABLES: [u64; 2] = [8 << 20, (8 << 20) + 0x1_0000];
+const _: () = assert!(4 * (L * H) as u64 <= TABLES[0] && TABLES[0] + TABLES_OCTETS <= BUREAU_OCTETS);
 
 const TABLES_OCTETS: u64 = 0x2_0000;
 
@@ -82,16 +83,16 @@ pub(super) fn commence(g: Gpu) -> Result<&'static str, &'static str> {
         return Err("fond-autre-taille");
     }
     for (i, v) in image.iter().enumerate() {
-        g.pose(IMAGE + 4 * i as u64, *v);
+        g.pose_bureau(IMAGE + 4 * i as u64, *v);
     }
-    g.relit(IMAGE);
+    g.relit_bureau(IMAGE);
     g.vidange();
-    if image.iter().enumerate().step_by(61).any(|(i, v)| g.relit(IMAGE + 4 * i as u64) != *v) {
+    if image.iter().enumerate().step_by(61).any(|(i, v)| g.relit_bureau(IMAGE + 4 * i as u64) != *v) {
         return Err("fond-mal-monte");
     }
     // La table part a chaque avance du champ : mot par mot en memoire non
     // cachee, elle coutait 1,5 ms par trame, plus que le calcul evite.
-    crate::kernel::vmm::passe_en_ecriture_combinee(g.mem(TABLES[0]) as u64, TABLES_OCTETS)?;
+    crate::kernel::vmm::passe_en_ecriture_combinee(g.mem_bureau(TABLES[0]) as u64, TABLES_OCTETS)?;
     calcul::place(g, calcul::VIVANT, FOND);
     calcul::prouve(g)?;
     {
@@ -180,11 +181,11 @@ pub fn prepare(zones: &[R], champ: Option<(u32, impl Iterator<Item = i32>)>) {
     let mut dernier = ou;
     for (i, v) in table.enumerate() {
         dernier = ou + 4 * i as u64;
-        g.pose(dernier, v as u32);
+        g.pose_bureau(dernier, v as u32);
     }
     // Les ecritures combinees sortent du processeur avant la sonnette.
     unsafe { core::arch::asm!("sfence", options(nostack, preserves_flags)) };
-    g.relit(dernier);
+    g.relit_bureau(dernier);
     DEPOT_NS.fetch_add(monotonic_ns() - debut, Relaxed);
 }
 
@@ -200,7 +201,7 @@ pub(super) fn peint(vers: u64, morceaux: &[R]) -> Option<(u64, u32)> {
     let mut t = TRAME.lock();
     let g = t.g.filter(|_| en_service() && t.colonnes != 0)?;
     let debut = monotonic_ns();
-    let f = Fond { image: MC + ZONE + IMAGE, vers, table: MC + ZONE + TABLES[t.table], largeur: L, hauteur: H, colonnes: t.colonnes };
+    let f = Fond { image: MC + BUREAU + IMAGE, vers, table: MC + BUREAU + TABLES[t.table], largeur: L, hauteur: H, colonnes: t.colonnes };
     let mut mots = Vec::with_capacity(morceaux.len() * super::programmes::MOTS);
     for r in morceaux {
         mots.extend_from_slice(&f.commandes(MC + ZONE + calcul::VIVANT,

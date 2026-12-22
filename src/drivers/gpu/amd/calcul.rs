@@ -43,7 +43,7 @@ pub(super) use materiel::{arrete, bloque, adresse_borne, confie, confie_un_bloca
 mod materiel {
     use super::*;
     use super::super::acces::{jusqua, pause, Gpu};
-    use super::super::memoire::{HUB_GFX, LIBRE, MC, ZONE};
+    use super::super::memoire::{BUREAU, HUB_GFX, LIBRE, MC, ZONE};
     use super::super::programmes::{Boite, Echelle, Fond, Fondu, AGRANDIT, BOITE_COLONNE, BOITE_LIGNE, FOND, FONDU, REDUIT};
     use crate::arch::x86_64::pci;
     use crate::kernel::timer::monotonic_ns;
@@ -471,15 +471,15 @@ mod materiel {
         use crate::gui::atelier::fond_anime::{prepare, Champ};
         const L: usize = 1920;
         const H: usize = 1080;
-        // Apres les essais du moteur de copie (9 Mio), avant ceux des programmes.
-        const TABLE: u64 = 9 << 20;
-        const IMAGE: u64 = 10 << 20;
-        const SURFACE: u64 = 18 << 20;
+        // La place du bureau, libre tant qu'il n'emploie pas le GPU.
+        use super::super::bureau::{IMAGE, TABLES};
+        const TABLE: u64 = TABLES[0];
+        const SURFACE: u64 = 16 << 20;
         place(g, VIVANT, FOND);
         let mut image: alloc::vec::Vec<u32> = (0..(L * H) as u32).map(|i| i.wrapping_mul(0x9e37_79b1) >> 8).collect();
         prepare(&mut image);
         for (i, v) in image.iter().enumerate() {
-            g.pose(IMAGE + 4 * i as u64, *v);
+            g.pose_bureau(IMAGE + 4 * i as u64, *v);
         }
         let mut champ = Champ::neuf(L, H);
         let mut attendu = alloc::vec![0u32; L];
@@ -494,17 +494,17 @@ mod materiel {
                 champ.avance_sur_grille((ms + pas * 60) * 1_000_000, souris, 0, Some(1));
             }
             for (k, v) in champ.table().enumerate() {
-                g.pose(TABLE + 4 * k as u64, v as u32);
+                g.pose_bureau(TABLE + 4 * k as u64, v as u32);
             }
             let temoin = 0x0100_0000 | i as u32;
             for p in 0..(L * H) as u64 {
-                g.pose(SURFACE + 4 * p, temoin);
+                g.pose_bureau(SURFACE + 4 * p, temoin);
             }
-            g.relit(SURFACE);
+            g.relit_bureau(SURFACE);
             g.vidange();
-            let ou = MC + ZONE;
+            let ou = MC + BUREAU;
             let f = Fond { image: ou + IMAGE, vers: ou + SURFACE, table: ou + TABLE, largeur: L as u32, hauteur: H as u32, colonnes: champ.colonnes() as u32 };
-            let ns = soumet(g, &f.commandes(ou + VIVANT, zone).ok_or("fond")?, 500)?;
+            let ns = soumet(g, &f.commandes(MC + ZONE + VIVANT, zone).ok_or("fond")?, 500)?;
             if zone == tout {
                 meilleur = meilleur.min(ns);
             }
@@ -519,7 +519,7 @@ mod materiel {
                 let pas = if i == 1 { 1 } else { 13 };
                 for (x, v) in attendu.iter().enumerate().skip((y * L).next_multiple_of(pas) - y * L).step_by(pas) {
                     points += 1;
-                    let lu = g.relit(SURFACE + 4 * (y * L + x) as u64);
+                    let lu = g.relit_bureau(SURFACE + 4 * (y * L + x) as u64);
                     if lu != *v {
                         crate::serial_println!("BOUCHAUD_AMD_FOND faux={} x={} y={} lu={:#x} attendu={:#x}", i, x, y, lu, v);
                         return Err("fond-faux");
