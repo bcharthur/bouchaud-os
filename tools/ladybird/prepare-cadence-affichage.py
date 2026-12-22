@@ -37,7 +37,7 @@ REMPLACEMENTS = [
      "        auto const maintenant = MonotonicTime::now();\n"
      "        if (!m_echeance.has_value() || maintenant - *m_echeance >= periode)\n"
      "            m_echeance = maintenant + periode;\n"
-     "        else if (*m_echeance - maintenant < periode / 2)\n"
+     "        else if ((*m_echeance - maintenant).to_microseconds() * 2 < periode.to_microseconds())\n"
      "            m_echeance = *m_echeance + periode;\n"
      "        // Sinon l'echeance posee est encore devant nous : deux demandes dans le\n"
      "        // meme battement (video, puis image) visaient chacune une periode de\n"

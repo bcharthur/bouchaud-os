@@ -59,7 +59,7 @@ MODIFICATIONS = {
         ("    struct ReplayPaletteStorage {\n",
          "    // " + MARQUE + " : ce que contient le calque d'effet qui va s'ouvrir, en pixels\n"
          "    // de la surface. Vide : inconnu, le calque couvre toute la zone affichee.\n"
-         "    Optional<Gfx::FloatRect> m_limite_calque;\n\n"
+         "protected:\n    Optional<Gfx::FloatRect> m_limite_calque;\n\nprivate:\n"
          "    struct ReplayPaletteStorage {\n"),
     ],
     "Libraries/LibWeb/Painting/DisplayList.cpp": [
