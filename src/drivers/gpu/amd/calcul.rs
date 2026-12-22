@@ -188,9 +188,11 @@ mod materiel {
     /// Efface les registres de la file choisie (`gfx_v9_0_kiq_fini_register`) :
     /// sans cela elle se bloque a la reouverture. Et les positions des fins de
     /// commande, que cette sequence laisse la ou la file precedente etait.
+    /// L'erreur d'une faute (`CP_HQD_ERROR`) survit meme a la remise a zero du
+    /// bloc : tant qu'elle est posee, la file ne lit plus rien.
     fn ferme(g: Gpu) {
         for (reg, v) in [(0x125b, 0), (0x125a, 0), (0x1249, 0), (0x1254, 1 << 30), (0x1254, 0),
-                         (0x124f, 0), (0x127c, 0), (0x127b, 0), (0x126e, 1 << 15), (0x126d, 1 << 31)] {
+                         (0x124f, 0), (0x127c, 0), (0x127b, 0), (0x126e, 1 << 15), (0x126d, 1 << 31), (0x1278, 0)] {
             g.ecrit(G0 + reg, v);
         }
     }
