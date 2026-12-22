@@ -2206,6 +2206,7 @@ fn boucle() {
                 let mut t_fond = crate::kernel::timer::monotonic_ns();
                 let nombre_degats = degats.regions().len();
                 fb::debut_trame();
+                crate::net::diag_distant::VUE.debut_trame();
                 for (rang, region) in degats.regions().iter().chain(&fond_zones[..fond_n]).copied().enumerate() {
                     if rang == nombre_degats {
                         t_fond = crate::kernel::timer::monotonic_ns();
@@ -2282,6 +2283,7 @@ fn boucle() {
                 let t_presentation = crate::kernel::timer::monotonic_ns();
                 repli_cpu_du = ferme_trame(&mut wins, plan_gpu, &mut plan_gpu_precedent, &mut degats,
                     &mut trame_gpu_due);
+                crate::net::diag_distant::VUE.fin_trame();
                 crate::gui::atelier::effets::fin_trame();
                 {
                     let fin = crate::kernel::timer::monotonic_ns();

@@ -1235,6 +1235,12 @@ unsafe fn write_regs_text(crtc: &[u8; 25], gc: &[u8; 9], ac: &[u8; 21]) {
 
 // --- Dessin sur le double-buffer (32 bits) ----------------------------------
 
+/// Le tampon du bureau, en lecture, pour le flux distant. Le bureau peut y
+/// ecrire en meme temps : `Vue::encode` lit entre deux trames et verifie.
+pub fn tampon_bureau() -> &'static [u32] {
+    back()
+}
+
 fn back() -> &'static mut [u32] {
     if TAMPON_DIRECT.load(Ordering::Acquire) {
         if !crate::drivers::virtio_gpu::tampon_ecrivable() {
@@ -1342,7 +1348,7 @@ pub fn rect(x: usize, y: usize, w: usize, h: usize, color: u8) {
 /// Copie le double-buffer vers le framebuffer lineaire (sans effet si BGA off).
 pub fn present() {
     if userland_owns_display() { return; }
-    crate::net::diag_distant::VUE.presente(back(), 0, 0, width(), height());
+    crate::net::diag_distant::VUE.presente(0, 0, width(), height());
     if firmware_backend_installed() && !VIRTIO_SCANOUT.load(Ordering::Acquire) {
         present_firmware_full();
         return;
@@ -1497,7 +1503,7 @@ fn presente_rect_juge(x: usize, y: usize, rect_width: usize, rect_height: usize,
     PRESENTS_DEMANDES.fetch_add(1, Ordering::Relaxed);
     if !userland_owns_display() && crate::net::diag_distant::VUE.active() {
         let t = crate::kernel::timer::monotonic_ns();
-        crate::net::diag_distant::VUE.presente(back(), x, y, rect_width, rect_height);
+        crate::net::diag_distant::VUE.presente(x, y, rect_width, rect_height);
         NS_VUE.fetch_add(crate::kernel::timer::monotonic_ns().saturating_sub(t), Ordering::Relaxed);
     }
     if firmware_backend_installed() && !VIRTIO_SCANOUT.load(Ordering::Acquire) {
