@@ -33,6 +33,7 @@ import json
 import os
 import platform
 import re
+import statistics
 import subprocess
 import sys
 import tarfile
@@ -96,6 +97,27 @@ def hote(cpus_hote: str) -> dict:
     }
 
 
+def regime_hote(banc: str) -> dict:
+    """BOUCHAUD_REGIME_HOTE_V1 : les tics que l'invite n'a pas recus sous charge.
+
+    Un coeur virtuel qui calcule en ring 3, interruptions ouvertes, et ne voit
+    aucun tic pendant des millisecondes n'a pas ete execute. Sous WSL2, le temps
+    vole de KVM ne compte que ce que Linux retire a l'invite, pas ce que
+    Windows retire a Linux : ces arrets sortent « inexpliques ». Le releve dit
+    dans quel regime la mesure a eu lieu ; il n'entre dans AUCUN verdict.
+    """
+    entiers = lambda motif: [int(v) for v in re.findall(motif, banc)]
+    trous = entiers(r"attribution sous charge[^\n]*? tic_ecarts_gt_2ms=(\d+)")
+    return {
+        "phases_sous_charge": len(trous),
+        "trous_tic_gt_2ms_median": statistics.median(trous) if trous else None,
+        "trous_tic_gt_2ms_pire": max(trous, default=None),
+        "tic_ecart_pire_us": max(entiers(r"attribution sous charge[^\n]*? tic_ecart_pire_us=(\d+)"), default=None),
+        "vole_declare_us": sum(entiers(r"comptes sous charge[^\n]*? externe_us=(\d+)")),
+        "inexplique_us": sum(entiers(r"comptes sous charge[^\n]*? inexplique_us=(\d+)")),
+    }
+
+
 def main() -> int:
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("sha")
@@ -134,6 +156,7 @@ def main() -> int:
         "journal_sha256": hashlib.sha256(journal.read_bytes()).hexdigest() if journal.is_file() else None,
         "duree_s": round(time.time() - debut), "code_banc": banc.returncode, "bilan": bilan,
         "verdict": "PASS" if ok else "FAIL", "hote": conditions,
+        "regime_hote": regime_hote(banc.stdout),
     }
     (dossier / "preuve.json").write_text(json.dumps(preuve, ensure_ascii=False, indent=2) + "\n")
     empreinte = hashlib.sha256((dossier / "preuve.json").read_bytes()).hexdigest()
