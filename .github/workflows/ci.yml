@@ -120,6 +120,12 @@ jobs:
             rustc --edition 2021 --test "$source" -o "$fichier"
             "$fichier"
           done
+      - name: Reconnaissance des programmes telecharges
+        run: |
+          mkdir -p target
+          cc -g -Wall -Wextra -Werror -fsanitize=address,undefined -I userland/apps/executables \
+            tools/userland/test_format.c -o target/test_format
+          target/test_format /bin/ls
       - name: Compiler le noyau
         run: |
           cargo build
