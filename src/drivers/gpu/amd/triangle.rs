@@ -100,7 +100,7 @@ impl Dessin {
         pose(m, 0x2_8b94, &[0, 0]);
         let garde = f(30_000.0 / l.max(h) as f32);
         pose(m, 0x2_8bdc, &[0, 0, 1 | 2 << 1 | 5 << 3, garde, f(1.0), garde, f(1.0)]);
-        pose(m, 0x2_8c38, &[u32::MAX, u32::MAX, 0, 3 | 1 << 18, 1023 << 16 | 0xf, 1]);
+        pose(m, 0x2_8c38, &[u32::MAX, u32::MAX, 0, 3 | 1 << 18, 1023 << 16 | 0xf, 1 << 20]);
         pose(m, 0x2_8c58, &[14, 16]);
 
         // Programmes : position sur quatre nombres, un attribut, une couleur.
@@ -436,7 +436,7 @@ mod tests {
         let lit = |a: u32| r.iter().rev().find(|x| x.0 == a).unwrap().1;
         assert_eq!((lit(0x2_8c60), lit(0x2_8c64), lit(0x2_87a0)), (0xf400_0000, 0, 511));
         assert_eq!((lit(0xb020), lit(0xb120), lit(0xb130), lit(0xb134)), (0xf400_2001, 0xf400_2000, 0x10_0000, 0xf4));
-        assert_eq!((lit(0x2_8be4), lit(0x2_8c44), lit(0x2_8c4c)), (0x2d, 0x4_0003, 1));
+        assert_eq!((lit(0x2_8be4), lit(0x2_8c44), lit(0x2_8c4c)), (0x2d, 0x4_0003, 1 << 20));
         assert_eq!((lit(0x3_0908), lit(0x3_0960)), (4, 0x70_007f));
         assert_eq!(m[m.len() - 3..], [0xc001_2d00, 3, 2]);
         // L'essai tient dans une moitie d'anneau, borne comprise.
