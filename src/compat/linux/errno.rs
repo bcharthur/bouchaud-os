@@ -67,6 +67,7 @@ pub const ENOTCONN: i64 = 107;
 pub const ECONNREFUSED: i64 = 111;
 pub const EHOSTUNREACH: i64 = 113;
 pub const EINPROGRESS: i64 = 115;
+pub const EALREADY: i64 = 114;
 
 pub const ETIMEDOUT: i64 = 110;
 
@@ -132,6 +133,7 @@ pub fn name(code: i64) -> &'static str {
         ECONNREFUSED => "ECONNREFUSED",
         EHOSTUNREACH => "EHOSTUNREACH",
         EINPROGRESS => "EINPROGRESS",
+        EALREADY => "EALREADY",
         ETIMEDOUT => "ETIMEDOUT",
         _ => "E?",
     }

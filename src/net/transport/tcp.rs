@@ -432,6 +432,116 @@ pub fn fetch(dst: Ipv4Addr, port: u16, request: &[u8], out: &mut Vec<u8>) -> boo
     true
 }
 
+/// BOUCHAUD_TCP_CONNEXION_ASYNCHRONE_V1 : une connexion en train de s'ouvrir.
+///
+/// Rien n'attend ici : `poll`, `epoll` ou un `connect` bloquant la font avancer.
+/// Un socket non bloquant ne fige donc plus son programme jusqu'a la reponse du
+/// serveur (`wineserver`, et avec lui tout Wine, s'arretait 20 s).
+pub struct Poignee {
+    dst: Ipv4Addr,
+    sport: u16,
+    dport: u16,
+    isn: u32,
+    /// SYN deja partis.
+    envois: usize,
+    envoi_ms: u64,
+}
+
+pub enum Avancee {
+    EnCours,
+    Ouverte(TcpConn),
+    /// Un RST : personne n'ecoute sur ce port.
+    Refusee,
+    /// Aucune reponse a aucun SYN.
+    Expiree,
+}
+
+/// Attente apres chaque SYN. La premiere est courte : le premier paquet vers un
+/// hote inconnu part souvent avant que son adresse materielle soit resolue.
+const PATIENCE_SYN_MS: [u64; 6] = [250, 1_000, 2_000, 4_000, 8_000, 8_000];
+
+impl Poignee {
+    /// Envoie le premier SYN.
+    pub fn commence(dst: Ipv4Addr, port: u16) -> Poignee {
+        // BOUCHAUD_PORT_EPHEMERE_MONOTONE_V1 : voir `net::port_ephemere`.
+        let mut p = Poignee { dst, sport: crate::net::port_ephemere(), dport: port, isn: cpu::rdtsc() as u32, envois: 0, envoi_ms: 0 };
+        p.emet_syn();
+        p
+    }
+
+    fn emet_syn(&mut self) {
+        let mut seg = [0u8; 64];
+        let l = build(&mut seg, &self.dst, self.sport, self.dport, self.isn, 0, SYN, WINDOW, &[]);
+        // Horloge MONOTONE, jamais le tick PIT, qui retarde quand la machine peine.
+        self.envoi_ms = crate::kernel::timer::monotonic_ms();
+        self.envois += 1;
+        net::send_ip(self.dst, 6, &seg[..l]);
+    }
+
+    /// Lit ce qui est arrive, renvoie le SYN s'il est du. Ne bloque jamais.
+    /// Apres une issue, la poignee ne sert plus.
+    pub fn avance(&mut self) -> Avancee {
+        let mut rb = [0u8; 2048];
+        // Meme hote, autre connexion : rendus apres la boucle, comme `pump`.
+        let mut differes: Vec<Vec<u8>> = Vec::new();
+        let mut issue = Avancee::EnCours;
+        for _ in 0..20_000 {
+            let Some((_, n)) = net::poll_ip(6, Some(self.dst), &mut rb) else { break };
+            let Some(h) = parse(&rb[..n]) else { continue };
+            if h.dport != self.sport {
+                differes.push(rb[..n].to_vec());
+                continue;
+            }
+            // Une reponse a un autre SYN que les notres ne compte pas.
+            if h.flags & ACK == 0 || h.ack != self.isn.wrapping_add(1) {
+                continue;
+            }
+            if h.flags & RST != 0 {
+                issue = Avancee::Refusee;
+                break;
+            }
+            if h.flags & SYN != 0 {
+                issue = Avancee::Ouverte(self.ouvre(h.seq));
+                break;
+            }
+        }
+        for segment in differes {
+            net::depose_en_attente(6, self.dst, &segment);
+        }
+        let maintenant = crate::kernel::timer::monotonic_ms();
+        if matches!(issue, Avancee::EnCours) {
+            if maintenant.saturating_sub(self.envoi_ms) < PATIENCE_SYN_MS[self.envois - 1] {
+                return issue;
+            }
+            if self.envois < PATIENCE_SYN_MS.len() {
+                self.emet_syn();
+                return issue;
+            }
+            issue = Avancee::Expiree;
+        }
+        // BOUCHAUD_C13_RTT_DE_POIGNEE_V1 : SYN -> SYN-ACK est un aller-retour
+        // complet. Algorithme de Karn : apres un renvoi, on ne sait pas auquel
+        // des SYN on repond ; l'echantillon est ecarte, la perte est comptee.
+        let ouverte = matches!(issue, Avancee::Ouverte(_));
+        retransmission::note_poignee(
+            (ouverte && self.envois == 1).then(|| maintenant.saturating_sub(self.envoi_ms)),
+            self.envois as u64 - 1);
+        issue
+    }
+
+    fn ouvre(&self, leur_seq: u32) -> TcpConn {
+        let (seq, ack) = (self.isn.wrapping_add(1), leur_seq.wrapping_add(1));
+        let mut seg = [0u8; 64];
+        let a = build(&mut seg, &self.dst, self.sport, self.dport, seq, ack, ACK, WINDOW, &[]);
+        net::send_ip(self.dst, 6, &seg[..a]);
+        TcpConn {
+            dst: self.dst, sport: self.sport, dport: self.dport, seq, ack, rx: Vec::new(), ooo: Vec::new(),
+            peer_fin: false, closed: false, rst_seen: false, fin_seen: false,
+            emission: Emission::neuve(seq), abandonnee: false,
+        }
+    }
+}
+
 /// Connexion TCP avec etat (necessaire pour TLS : plusieurs envois/receptions).
 pub struct TcpConn {
     dst: Ipv4Addr,
@@ -463,95 +573,16 @@ const ATTENTE_FILE_PLEINE_MS: u64 = 5_000;
 
 impl TcpConn {
     /// Ouvre une connexion (poignee SYN/SYN-ACK/ACK).
+    /// Attend la fin de la poignee en rendant le processeur.
     pub fn connect(dst: Ipv4Addr, port: u16) -> Option<TcpConn> {
-        // BOUCHAUD_PORT_EPHEMERE_MONOTONE_V1 : voir `net::port_ephemere`.
-        let sport = crate::net::port_ephemere();
-        let isn = cpu::rdtsc() as u32;
-        let mut seg = [0u8; 64];
-        let mut rb = [0u8; 2048];
-
-        let mut their_seq = 0u32;
-        let mut ok = false;
-        let mut refuse = false;
-
-        // Le SYN est retransmis, comme dans tout TCP. Le premier paquet vers un
-        // hote encore inconnu part souvent alors que son adresse materielle
-        // n'est pas resolue : il se perd, et n'envoyer qu'un seul SYN faisait
-        // echouer toute premiere connexion. Le navigateur y echappait sans le
-        // savoir, parce qu'il commencait toujours par une requete DNS — laquelle
-        // resolvait l'ARP au passage.
-        // BOUCHAUD_C13_RTT_DE_POIGNEE_V1
-        //
-        // L'intervalle SYN -> SYN-ACK est un aller-retour complet sur le
-        // chemin reseau : c'est la definition du RTT, et c'est la seule mesure
-        // que ce chemin -- celui qu'empruntent les sockets ring 3 du
-        // navigateur -- puisse produire aujourd'hui.
-        //
-        // L'horloge est la MONOTONE, jamais le tick PIT. Sous TCG, IRQ0 est
-        // retardee quand un vCPU sature le traducteur ; un RTT mesure sur le
-        // tick sous-estimerait la latence exactement quand la machine peine.
-        let mut envoi_ms = 0u64;
-        let mut syn_retransmis = 0u64;
-
-        for tentative in 0..5u32 {
-            let l = build(&mut seg, &dst, sport, port, isn, 0, SYN, WINDOW, &[]);
-            envoi_ms = crate::kernel::timer::monotonic_ms();
-            if tentative != 0 { syn_retransmis += 1; }
-            net::send_ip(dst, 6, &seg[..l]);
-
-            // Attente croissante d'une tentative a l'autre, comme le veut la
-            // retransmission exponentielle.
-            let patience = 1_500_000u32.saturating_mul(tentative + 1);
-            for tour in 0..patience {
-                // Lot B7 : l'attente du SYN-ACK est une boucle active ; le noyau
-                // n'etant pas preemptible, elle monopolisait le coeur jusqu'a
-                // 25 s (et, sous le gros verrou, bloquait tout le systeme). Un
-                // point sur regulier rend la main si l'ordonnanceur le demande,
-                // sans changer ni la patience ni la sequence des SYN.
-                if tour % 4096 == 4095 {
-                    let _ = crate::kernel::scheduler::preempt::safe_point();
-                }
-                if let Some((_, n)) = net::poll_ip(6, Some(dst), &mut rb) {
-                    if let Some(h) = parse(&rb[..n]) {
-                        if h.dport == sport {
-                            // Un RST est une vraie fin de non-recevoir : inutile
-                            // d'insister, personne n'ecoute sur ce port.
-                            if h.flags & RST != 0 { refuse = true; break; }
-                            if h.flags & SYN != 0 && h.flags & ACK != 0 {
-                                their_seq = h.seq;
-                                ok = true;
-                                break;
-                            }
-                        }
-                    }
-                }
+        let mut p = Poignee::commence(dst, port);
+        loop {
+            match p.avance() {
+                Avancee::EnCours => net::attente_cedante(),
+                Avancee::Ouverte(conn) => return Some(conn),
+                Avancee::Refusee | Avancee::Expiree => return None,
             }
-            if ok || refuse { break; }
         }
-
-        // Algorithme de Karn : apres une retransmission, on ne sait pas AUQUEL
-        // des SYN le SYN-ACK repond. L'echantillon est ecarte -- mais la perte,
-        // elle, est comptee. C'est meme la mesure la plus parlante des deux :
-        // un SYN retransmis est une perte constatee, pas une estimation.
-        let echantillon = if ok && syn_retransmis == 0 {
-            Some(crate::kernel::timer::monotonic_ms().saturating_sub(envoi_ms))
-        } else {
-            None
-        };
-        retransmission::note_poignee(echantillon, syn_retransmis);
-
-        if !ok { return None; }
-
-        let seq = isn.wrapping_add(1);
-        let ack = their_seq.wrapping_add(1);
-        let a = build(&mut seg, &dst, sport, port, seq, ack, ACK, WINDOW, &[]);
-        net::send_ip(dst, 6, &seg[..a]);
-
-        Some(TcpConn {
-            dst, sport, dport: port, seq, ack, rx: Vec::new(), ooo: Vec::new(),
-            peer_fin: false, closed: false, rst_seen: false, fin_seen: false,
-            emission: Emission::neuve(seq), abandonnee: false,
-        })
     }
 
     /// Emet un segment de donnees deja enregistre dans la file. Rend `false`
