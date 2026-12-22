@@ -313,7 +313,7 @@ fn une_application_installee_n_est_jamais_le_systeme() {
         "/home/atelier/Applications/jeu/squashfs-root/AppRun",
         "/home/atelier/Applications/RequestServer",
         "/Applications/x/bo-navigateur",
-        "/usr/bin/wine",
+        "/usr/bin/wineserver",
         "/usr/bin/wine64-preloader",
     ] {
         assert_eq!(classify(image, 0), SecurityProfile::Installee, "{image}");
@@ -323,6 +323,9 @@ fn une_application_installee_n_est_jamais_le_systeme() {
         let (_, apres, _) = transition_exec(droits, false, "/bin/sh", 0);
         assert!(!apres.contains(Capabilities::DEVICE_IO), "{image}");
     }
+    // Le lanceur Wine a son profil, avec exactement les memes droits.
+    assert_eq!(capabilities(SecurityProfile::RuntimeJit), capabilities(SecurityProfile::Installee));
+    assert!(!initial_capabilities("/usr/bin/wine", 0).contains(Capabilities::DEVICE_IO));
     assert_eq!(classify("/home/atelier/projet/outil", 0), SecurityProfile::System);
     assert_eq!(classify("/tmp/Applications/x", 0), SecurityProfile::Untrusted);
 }
