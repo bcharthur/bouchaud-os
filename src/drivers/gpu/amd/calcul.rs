@@ -42,7 +42,7 @@ pub fn soumission(commandes: &[&[u32]]) -> Option<[u32; BLOC]> {
 }
 
 #[cfg(not(test))]
-pub(super) use materiel::{arrete, bloque, demarre, prouve, provoque_faute, soumissions};
+pub(super) use materiel::{arrete, bloque, demarre, etat, prouve, provoque_faute, soumissions};
 #[cfg(not(test))]
 mod materiel {
     use super::*;
@@ -210,6 +210,16 @@ mod materiel {
         }
     }
 
+    /// Registres qui disent ou en est le premier groupe, pour le journal.
+    pub(in super::super) fn etat(g: Gpu, quand: &str) {
+        g.ecrit(CHOIX, 1 << 2);
+        let l = |r: usize| g.lit(G0 + r);
+        crate::serial_println!("BOUCHAUD_AMD_CALCUL_ETAT {} pc={:#x} erreur={:#x} int={:#x} l1={:#x}/{:#x}/{:#x} l2={:#x} microcode={:#x}:{:#x}/{:#x} cpf={:#x}/{:#x}/{:#x} fins={:#x}/{:#x} grbm={:#x}/{:#x}/{:#x}",
+            quand, l(0x1a8), l(0x1278), l(0x10b5), l(0x11b5), l(0x11b6), l(0x105f), l(0x843), l(0x10ba), l(0x10b9), l(0x10bb),
+            l(0x87), l(0x88), l(0x89), l(0x126d), l(0x126e), l(4), l(2), l(5));
+        g.ecrit(CHOIX, 0);
+    }
+
     /// Donne une soumission au moteur et attend sa borne ; rend l'attente en ns.
     fn soumet(g: Gpu, commandes: &[u32], delai_ms: u64) -> Result<u64, &'static str> {
         let cloche = CLOCHE.load(Acquire);
@@ -234,6 +244,7 @@ mod materiel {
         if jusqua(delai_ms, || { g.relecture(); g.relit(BORNE) == numero }) {
             return Ok(monotonic_ns() - t);
         }
+        etat(g, "muette");
         g.ecrit(CHOIX, 1 << 2);
         crate::serial_println!("BOUCHAUD_AMD_CALCUL muette numero={} borne={} lu={:#x} ecrit={:#x} active={:#x} mec={:#x} cpc={:#x}/{:#x}/{:#x} pc={:#x} grbm={:#x} rlc={:#x}",
             numero, g.relit(BORNE), g.lit(G0 + 0x124f), g.lit(FILE_ECRIT), g.lit(FILE_ACTIVE), g.lit(MEC),

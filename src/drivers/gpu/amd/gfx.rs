@@ -11,6 +11,10 @@ const GC_SEG0: u32 = 0x0000_2000;
 /// `PPSMC_MSG_DisableGfxOff`, smu_v12_0_ppsmc.h.
 #[cfg(not(test))]
 const SMU_GFXOFF_SUSPENDU: u32 = 8;
+/// `PPSMC_MSG_GfxDeviceDriverReset`, mode 2 : le bloc graphique seul, comme
+/// `soc15_asic_reset` le choisit pour cette puce. La memoire est conservee.
+#[cfg(not(test))]
+const SMU_REMISE_A_ZERO: (u32, u32) = (0x1e, 2);
 /// `(nom, index absolu du registre, stable)` ; `stable` : doit etre identique
 /// d'un demarrage a l'autre. Sources MIT d'AMD dans Linux v6.12 :
 /// `gc_9_1_offset.h`, `renoir_ip_offset.h`, `nbio_7_0_offset.h`, `psp_v12_0.c`.
@@ -72,7 +76,7 @@ pub use materiel::{essaie, releve_json};
 mod materiel {
     use super::*;
     use crate::drivers::dcn_audio::Registres;
-    use super::super::acces::{ouvre, smu};
+    use super::super::acces::{jusqua, ouvre, smu};
     use super::super::calcul;
     use super::super::memoire::{decode_faute, HUB_GFX};
     use super::super::psp;
@@ -97,6 +101,7 @@ mod materiel {
     /// verifies par le PSP. 3 : puis une file de calcul et sa premiere commande.
     /// 4 : 100 000 soumissions relues. 5 : une page fermee, faute attendue.
     /// 6 : tout arreter. 7 : 20 blocages volontaires, chacun releve.
+    /// 8 : remise a zero du bloc graphique entier par le SMU.
     pub fn essaie(etape: u8) -> bool {
         if !chien_fch::arme(60) {
             *ETAPE.lock() = "sans-chien-de-garde";
@@ -112,6 +117,16 @@ mod materiel {
         if etape == 6 {
             calcul::arrete(ouvre()?);
             return Ok("arrete");
+        }
+        if etape == 8 {
+            let g = ouvre()?;
+            calcul::etat(g, "avant-remise");
+            calcul::arrete(g);
+            smu(g, SMU_REMISE_A_ZERO.0, SMU_REMISE_A_ZERO.1)?;
+            let revenu = jusqua(500, || !eteint(g.lit(GC_SEG0 as usize + 4)));
+            smu(g, SMU_GFXOFF_SUSPENDU, 0)?;
+            calcul::etat(g, "apres-remise");
+            return if revenu { Ok("bloc-remis-a-zero") } else { Err("bloc-perdu") };
         }
         if etape <= 3 {
             ouvre_hub()?;
@@ -139,6 +154,7 @@ mod materiel {
         }
         if etape == 4 {
             let r = calcul::soumissions(g, 100_000)?;
+            calcul::etat(g, "sain");
             crate::serial_println!("BOUCHAUD_AMD_CALCUL soumissions={} moyenne_ns={} pire_ns={}", r.0, r.1, r.2);
             return Ok("soumissions-justes");
         }
