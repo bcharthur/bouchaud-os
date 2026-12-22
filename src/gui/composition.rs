@@ -76,6 +76,8 @@ static DERNIER_BACKEND: core::sync::atomic::AtomicU8 =
 
 pub(crate) fn presentation_backend() -> &'static str {
     match DERNIER_BACKEND.load(core::sync::atomic::Ordering::Relaxed) {
+        // Dessin par le processeur, copie vers l'ecran par le moteur SDMA.
+        1 if crate::drivers::amd_sdma::en_service() => "CPU+SDMA",
         1 => "CPU",
         2 => "VIRGL",
         _ => "N/A",

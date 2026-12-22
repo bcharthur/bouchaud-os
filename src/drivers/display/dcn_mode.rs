@@ -597,6 +597,9 @@ mod materiel {
                 }
             }
         };
+        if demande != CONFIRME {
+            crate::drivers::dcn_echange::ecran_relance();
+        }
         LIMITE_NS.store(garde.as_ref().and_then(|b| b.limite_ns).unwrap_or(0), Ordering::Relaxed);
         *VERDICT.lock() = verdict;
         crate::serial_println!("BOUCHAUD_DCN_MODE_VERDICT demande={} verdict={}", demande, verdict);

@@ -588,8 +588,10 @@ pub struct Configure {
     pub focus: u32,
     /// Echelle en cent-vingtiemes (120 = 1,0).
     pub echelle: u32,
-    /// Reserve, zero.
-    pub reserve: u32,
+    /// Frequence de l'ecran en millihertz, 0 si elle n'est pas mesuree. Le
+    /// client cadence ses animations dessus ; elle change quand on bascule
+    /// l'ecran entre 60 et 100 Hz.
+    pub frequence_mhz: u32,
 }
 
 /// Taille de la charge `Configure` avant le chantier 12.
@@ -605,7 +607,7 @@ impl Default for Configure {
             hauteur: 0,
             focus: 0,
             echelle: ECHELLE_UNITE,
-            reserve: 0,
+            frequence_mhz: 0,
         }
     }
 }
@@ -618,7 +620,7 @@ impl Configure {
         o[8..12].copy_from_slice(&self.hauteur.to_le_bytes());
         o[12..16].copy_from_slice(&self.focus.to_le_bytes());
         o[16..20].copy_from_slice(&echelle_valide(self.echelle).to_le_bytes());
-        o[20..24].copy_from_slice(&self.reserve.to_le_bytes());
+        o[20..24].copy_from_slice(&self.frequence_mhz.to_le_bytes());
         o
     }
     pub fn decode(o: &[u8]) -> Option<Configure> {
@@ -635,7 +637,7 @@ impl Configure {
             } else {
                 ECHELLE_UNITE
             },
-            reserve: if o.len() >= TAILLE_CONFIGURE { lit_u32(o, 20) } else { 0 },
+            frequence_mhz: if o.len() >= TAILLE_CONFIGURE { lit_u32(o, 20) } else { 0 },
         })
     }
 
@@ -1248,7 +1250,7 @@ mod tests {
         let trame = Trame { fenetre: 1, tampon: 0, degat: Rect::neuf(10, 20, 30, 40) };
         assert_eq!(Trame::decode(&trame.encode()), Some(trame));
 
-        let configure = Configure { fenetre: 1, largeur: 1100, hauteur: 604, focus: 1, echelle: ECHELLE_UNITE, reserve: 0 };
+        let configure = Configure { fenetre: 1, largeur: 1100, hauteur: 604, focus: 1, echelle: ECHELLE_UNITE, frequence_mhz: 100_003 };
         assert_eq!(Configure::decode(&configure.encode()), Some(configure));
     }
 
@@ -1534,7 +1536,7 @@ mod tests {
     fn la_nouvelle_configure_commence_par_l_ancienne() {
         let conf = Configure {
             fenetre: 1, largeur: 1600, hauteur: 1200, focus: 1,
-            echelle: 240, reserve: 0,
+            echelle: 240, frequence_mhz: 0,
         };
         let encode = conf.encode();
         let vieux = Configure::decode(&encode[..TAILLE_CONFIGURE_V1]).unwrap();

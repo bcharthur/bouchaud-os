@@ -2,7 +2,7 @@
 
 | Périmètre | Constat |
 |---|---|
-| Machine réelle | Trigkey, système installé sur le SSD interne. Dernière image qualifiée : `ab8cb476`, santé confirmée, pilotage à distance et mise à jour A/B fonctionnels. |
+| Machine réelle | Trigkey, système installé sur le SSD interne. Dernière image qualifiée : `eccda5a2`, santé confirmée, pilotage à distance et mise à jour A/B fonctionnels. |
 | Méthode | `main` = production, une branche `features/` ou `fix/` par changement ([CONTRIBUTING.md](../../CONTRIBUTING.md)). |
 
 ## Vérifié sur la machine réelle
@@ -28,13 +28,28 @@ Le flux distant ne change pas ces chiffres (p95 4,57 ms avec, 4,64 ms sans, à 1
 
 La charge du bureau a changé pendant les 610 s de la dernière colonne (médiane tombée à 0,8 ms) : 12 images y ont été remplacées par une plus récente avant affichage, et le pire rendu vient de cette fenêtre. Ce n'est pas une comparaison à charge égale ; sur 15 s à charge égale, le p95 passe de 4,56 à 3,42 ms.
 
+## Ladybird sur YouTube, mesuré le 22 décembre
+
+Trigkey, même vidéo à 60 images/s, fenêtre agrandie, écran à 100 Hz. Compteur `[LB:CADENCE]` de la console.
+
+| Mesure | Avant (`ab8cb476`) | Après (`eccda5a2`) |
+|---|---|---|
+| Lecture : images/s, pire intervalle | 10,1 ; 149 ms | 60 à 78 (vidéo 60/60) ; 24 ms |
+| Molette continue : images/s, pire intervalle | non mesuré ainsi | 98 à 100 pendant 8 s ; 22 ms |
+| Peinture d'une image | 11 à 15 ms | 3 à 7 ms en moyenne |
+
+Le banc de molette a changé en cours de route : le premier (5 crans par seconde) donnait 19,6 images/s avant, 59 juste avant le dernier correctif. Avec 25 crans par seconde, cette même version tombait à environ 56 : quand vidéo et défilement demandaient chacun un battement, une peinture de plus de 5 ms faisait sauter un créneau (`chrome/CadenceGrille.h`, testé sur PC).
+
+Reste lent : les rendus de la page elle-même (60 à 90 ms sur YouTube, surtout le parcours de peinture de LibWeb). Ils retardent les nouveaux contenus et les vignettes, pas le mouvement. En bout de page, l'absence d'image est normale.
+
+Lire la console : `battements` proche de la fréquence d'écran et `bloques` proche de 0 signifient que Ladybird tient la cadence ; `[LB:PAGE] occupe_pct` donne la charge du fil principal. `[LB:FRAME]` n'écrit plus qu'une image sur 64 après un moment : ne pas mesurer la cadence avec.
+
 ## Vérifié dans l'émulateur seulement
 - Réglages : pages Services, Matériel, Écran, Wi-Fi ; volume affiché, luminosité et mode sombre actionnés ; recherche Wi-Fi et Bluetooth lancée sans radio.
 - Centre de contrôle : curseurs et mode sombre.
 
 ## Pas joué
 - Retour arrière automatique et coupure de courant sur le système installé.
-- Effet du dernier correctif de cadence sur la vidéo.
 - Appairage Bluetooth.
 
 ## Travail écarté, à reprendre

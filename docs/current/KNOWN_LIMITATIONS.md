@@ -6,7 +6,7 @@
 | Wi-Fi | Pas de saisie du mot de passe à l'écran : le réseau se configure depuis le laboratoire. |
 | Bluetooth | Recherche seulement, aucun appairage qualifié. |
 | Souris | Parfois non détectée au démarrage. |
-| Vidéo | Correctif de cadence installé, gain non mesuré. |
+| Navigateur | Pages lourdes : rendus de 60 à 90 ms sur YouTube, les vignettes arrivent en retard pendant un défilement rapide. Une page YouTube est restée à l'ébauche une fois (script illisible) ; cause probable corrigée (#466), pas démontrée. |
 | Réglages | La plupart des pages sont en lecture seule ; la recherche et plusieurs boutons du centre de contrôle sont sans effet. |
 | Widgets | Météo et soleil non affichés (pas de source de données). |
 | Récupération | Retour arrière et coupure de courant non rejoués depuis l'installation sur SSD. Plus de clé USB de secours. |

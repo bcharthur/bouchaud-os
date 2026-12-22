@@ -20,20 +20,20 @@ Bouchaud OS démarre avec son propre noyau Rust, son ordonnanceur et ses pilotes
 
 ## À quoi ça ressemble
 
-> Captures du 17 décembre 2026, prises sur le Trigkey en 1920×1080, sans retouche.
+> Captures du 22 décembre 2026 (RustRover : 17 décembre), prises sur le Trigkey en 1920×1080, sans retouche.
 
 <table>
 <tr>
-<td width="50%"><img src="docs/current/captures/2026-12-17/bureau.png" alt="Bureau avec horloge, calendrier, fuseaux et dock"><br><sub><b>Bureau</b> : widgets et dock.</sub></td>
-<td width="50%"><img src="docs/current/captures/2026-12-17/lanceur.png" alt="Lanceur d'applications"><br><sub><b>Lanceur</b> : toutes les applications.</sub></td>
+<td width="50%"><img src="docs/current/captures/2026-12-22/bureau.png" alt="Bureau avec horloge, calendrier, fuseaux et dock"><br><sub><b>Bureau</b> : widgets et dock.</sub></td>
+<td width="50%"><img src="docs/current/captures/2026-12-22/lanceur.png" alt="Lanceur d'applications"><br><sub><b>Lanceur</b> : toutes les applications.</sub></td>
 </tr>
 <tr>
-<td><img src="docs/current/captures/2026-12-17/rustrover.png" alt="RustRover ouvert sur le dépôt bouchaud-os"><br><sub><b>RustRover</b> : le projet Bouchaud OS, compilé sur place.</sub></td>
-<td><img src="docs/current/captures/2026-12-17/navigateur.png" alt="Wikipédia dans Ladybird"><br><sub><b>Ladybird</b> : Wikipédia en HTTPS.</sub></td>
+<td><img src="docs/current/captures/2026-12-22/rustrover.png" alt="RustRover ouvert sur le dépôt bouchaud-os"><br><sub><b>RustRover</b> : le projet Bouchaud OS, compilé sur place.</sub></td>
+<td><img src="docs/current/captures/2026-12-22/youtube.png" alt="YouTube dans Ladybird"><br><sub><b>Ladybird</b> : YouTube, écran à 100 Hz.</sub></td>
 </tr>
 <tr>
-<td><img src="docs/current/captures/2026-12-17/taches.png" alt="Gestionnaire de tâches"><br><sub><b>Gestionnaire de tâches</b> : applications et processus.</sub></td>
-<td><img src="docs/current/captures/2026-12-17/fichiers.png" alt="Explorateur de fichiers"><br><sub><b>Fichiers</b> : copier, coller, renommer, corbeille.</sub></td>
+<td><img src="docs/current/captures/2026-12-22/moniteur.png" alt="Moniteur système"><br><sub><b>Moniteur système</b> : 16 cœurs, mémoire, stockage, réseau.</sub></td>
+<td><img src="docs/current/captures/2026-12-22/fichiers.png" alt="Explorateur de fichiers"><br><sub><b>Fichiers</b> : copier, coller, renommer, corbeille.</sub></td>
 </tr>
 </table>
 

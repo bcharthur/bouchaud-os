@@ -907,6 +907,9 @@ struct State {
     /// La fenetre a change de taille : nouveau viewport de PAGE (largeur de la
     /// surface, hauteur sous la barre d'outils).
     Function<void(int, int)> on_resize;
+    /// L'ecran a change de frequence (hertz) : la page doit suivre.
+    Function<void(double)> on_frequence;
+    u32 frequence_mhz { 0 };
     /// Le zoom a change : nouveau facteur, en POURCENTS.
     Function<void(int)> on_zoom;
     /// Ouvrir un onglet vide. Rend l'identifiant de page cree, ou zero.
@@ -4642,6 +4645,16 @@ inline void handle_message(u16 kind, u8 const* payload, u32 size)
     auto& s = state();
     switch (kind) {
     case Genre::Configure:
+        // Avant la geometrie : une vue creee par `on_resize` part deja a la
+        // bonne cadence. Hors de 24..240 Hz, la mesure ne vaut rien.
+        if (size >= 24) {
+            auto mhz = read_u32(payload, 20);
+            if (mhz >= 24'000 && mhz <= 240'000 && mhz != s.frequence_mhz) {
+                s.frequence_mhz = mhz;
+                if (s.on_frequence)
+                    s.on_frequence(static_cast<double>(mhz) / 1000.0);
+            }
+        }
         if (size >= 16) {
             auto width = static_cast<int>(read_u32(payload, 4));
             auto height = static_cast<int>(read_u32(payload, 8));

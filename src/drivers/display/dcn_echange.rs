@@ -294,6 +294,15 @@ mod materiel {
         }
     }
 
+    /// L'ecran vient d'etre arrete puis relance par un changement de mode :
+    /// l'echange soumis juste avant n'a pas pu aboutir pendant l'arret. Son
+    /// delai repart d'ici ; s'il n'aboutit toujours pas, la panne est reelle.
+    pub fn ecran_relance() {
+        if let Some(e) = ETAT.lock().as_mut().filter(|e| e.actif && e.soumise_ns != 0) {
+            e.soumise_ns = monotonic_ns();
+        }
+    }
+
     /// Panique : l'ecran relit la surface du micrologiciel. Sans verrou.
     pub fn urgence() {
         crate::drivers::amd_sdma::urgence();
@@ -310,7 +319,7 @@ mod materiel {
     }
 }
 #[cfg(not(test))]
-pub use materiel::{actif, debut, demande, fin, note, prepare, releve_json, urgence};
+pub use materiel::{actif, debut, demande, ecran_relance, fin, note, prepare, releve_json, urgence};
 
 #[cfg(test)]
 mod tests {

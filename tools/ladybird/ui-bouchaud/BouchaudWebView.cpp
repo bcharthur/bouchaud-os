@@ -7,6 +7,9 @@
 #include <AK/Format.h>
 #include <LibGfx/Bitmap.h>
 #include <LibGfx/SharedImageBuffer.h>
+#include <LibWebView/Application.h>
+#include <LibWebView/WebContentClient.h>
+#include <UI/Bouchaud/BouchaudChrome.h>
 #include <UI/Bouchaud/BouchaudWebView.h>
 #include <UI/Bouchaud/BrowserWindow.h>
 
@@ -33,6 +36,9 @@ BouchaudWebView::BouchaudWebView(BrowserWindow& window, u64 onglet, Core::Anonym
     , m_window(window)
     , m_onglet(onglet)
 {
+    if (auto mhz = BouchaudChrome::state().frequence_mhz)
+        m_maximum_frames_per_second = static_cast<double>(mhz) / 1000.0;
+
     // `HeadlessWebView` fabrique d'autres `HeadlessWebView` pour les pages que
     // le document ouvre : elles n'auraient ni onglet ni fenetre. La fenetre en
     // fait des onglets.
@@ -42,6 +48,18 @@ BouchaudWebView::BouchaudWebView(BrowserWindow& window, u64 onglet, Core::Anonym
 }
 
 BouchaudWebView::~BouchaudWebView() = default;
+
+// Sans cet appel, Ladybird garde 60 images/s : seul le frontend Qt transmettait
+// la frequence de l'ecran.
+void BouchaudWebView::suit_frequence(double hertz)
+{
+    m_maximum_frames_per_second = hertz;
+    if (!m_client_state.client)
+        return;
+    client().async_set_maximum_frames_per_second(m_client_state.page_index, hertz);
+    WebView::Application::the().update_compositor_display_metadata(
+        client().compositor_context_id_for_page(m_client_state.page_index), display_id(), hertz);
+}
 
 // BOUCHAUD_UI_V1_PRESENTATION
 //

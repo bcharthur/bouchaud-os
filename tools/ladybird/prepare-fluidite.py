@@ -1,0 +1,556 @@
+#!/usr/bin/env python3
+"""BOUCHAUD_FLUIDITE_V1 -- une video ne repeint que la video, un flou coute peu.
+
+Releve sur le Trigkey le 2026-12-22, YouTube, fenetre agrandie, ecran a 100 Hz :
+30 images/s presentees, chacune repeignant 1918x830, 16 ms de Compositor par
+image dont la moitie dans `GaussianPass::blurSegment` (le `backdrop-filter` de la
+barre YouTube, refait a chaque image de la video).
+
+1. Cadence : la frequence de l'ecran part au Compositor des la creation de la
+   page (en amont, seule une reconnexion ou le frontend Qt l'envoyait).
+2. Degat : une nouvelle image de video repeint le rectangle de la video, et non
+   la page. Si un flou d'arriere-plan lit ces pixels, toute la zone qu'il lit est
+   repeinte aussi : le resultat reste celui d'un repeint complet.
+3. Flou d'arriere-plan : a partir d'un ecart-type de 10, calcul en taille
+   reduite (`chrome/FlouReduit.h`, fidelite prouvee par `test_flou_reduit.cpp`).
+4. Calques : une ombre de texte ou une opacite n'efface et ne recopie plus que
+   la surface qu'elle occupe.
+5. Dessin : la page est enregistree une fois puis dessinee par bandes sur
+   plusieurs coeurs (`chrome/DessinParallele.h`, `test_dessin_parallele.cpp`).
+6. Molette : un cran se repartit sur les battements du Compositor.
+7. Plantage LibJS « instruction invalide » : la console dit d'ou vient le code.
+8. Console : `[LB:CADENCE]` (Compositor) et `[LB:PAGE]` (WebContent), une ligne
+   par seconde d'activite : images, cause, surface repeinte, cout moyen et pire.
+
+Ancres strictes, fail-closed, idempotent.
+
+    prepare-fluidite.py <ladybird-worktree>
+"""
+from pathlib import Path
+import sys
+
+if len(sys.argv) != 2:
+    raise SystemExit("usage: prepare-fluidite.py <ladybird-worktree>")
+
+racine = Path(sys.argv[1])
+MARQUE = "BOUCHAUD_FLUIDITE_V1"
+
+MODIFICATIONS = {
+    "Libraries/LibWebView/ViewImplementation.cpp": [
+        ("    Application::the().update_compositor_viewport(compositor_context_id, viewport_size().to_type<int>());\n"
+         "    client().async_set_document_cookie_version_buffer(",
+         "    Application::the().update_compositor_viewport(compositor_context_id, viewport_size().to_type<int>());\n"
+         "    // " + MARQUE + "\n"
+         "    Application::the().update_compositor_display_metadata(compositor_context_id, m_display_id, m_maximum_frames_per_second);\n"
+         "    client().async_set_document_cookie_version_buffer("),
+    ],
+    "Libraries/LibWeb/Painting/DisplayListPlayerSkia.h": [
+        ("    void flush(Gfx::PaintingSurface&) override;\n",
+         "    // " + MARQUE + " : flous d'arriere-plan joues depuis la creation du lecteur.\n"
+         "    struct MesureFlou {\n"
+         "        u64 nombre { 0 };\n"
+         "        u64 exacts { 0 };\n"
+         "        i64 duree_us { 0 };\n"
+         "    };\n"
+         "    MesureFlou const& mesure_flou() const { return m_mesure_flou; }\n\n"
+         "    void flush(Gfx::PaintingSurface&) override;\n"),
+        ("    CompositedContextResolver const* m_composited_context_resolver { nullptr };\n",
+         "    CompositedContextResolver const* m_composited_context_resolver { nullptr };\n"
+         "    MesureFlou m_mesure_flou;\n"),
+    ],
+    "Libraries/LibWeb/Painting/DisplayList.h": [
+        ("    struct ReplayPaletteStorage {\n",
+         "    // " + MARQUE + " : ce que contient le calque d'effet qui va s'ouvrir, en pixels\n"
+         "    // de la surface. Vide : inconnu, le calque couvre toute la zone affichee.\n"
+         "protected:\n    Optional<Gfx::FloatRect> m_limite_calque;\n\nprivate:\n"
+         "    struct ReplayPaletteStorage {\n"),
+    ],
+    "Libraries/LibWeb/Painting/DisplayList.cpp": [
+        ("    // The palette entry the canvas matrix currently equals, if known; every Restore resets the\n",
+         """    // BOUCHAUD_FLUIDITE_V1
+    //
+    // Un calque d'opacite ou de filtre sans limite efface puis recopie toute la
+    // zone affichee, meme pour un bouton. Sa limite est l'union de ce qui s'y
+    // dessine ; une seule commande sans rectangle connu, et il reste entier.
+    struct LimiteCalque {
+        Gfx::FloatRect rect;
+        bool sous_effet { false };
+        bool inconnue { false };
+    };
+    Vector<LimiteCalque> limites;
+    bool a_des_effets = false;
+    for (auto const& node : nodes)
+        a_des_effets |= node.data.has<EffectsData>();
+    if (a_des_effets) {
+        limites.resize(nodes.size());
+        for (size_t i = 0; i < nodes.size(); ++i)
+            limites[i].sous_effet = nodes[i].data.has<EffectsData>() || (i != 0 && limites[nodes[i].parent_index.value()].sous_effet);
+        DisplayList::for_each_command_header(commands, [&](DisplayListCommandHeader const& header, ReadonlyBytes) {
+            auto& limite = limites[header.context_index.value()];
+            if (!limite.sous_effet || limite.inconnue || display_list_command_is_compositor_metadata(header.type) || header.is_clip
+                || first_is_one_of(header.type, DisplayListCommandType::Save, DisplayListCommandType::SaveLayer, DisplayListCommandType::Restore))
+                return;
+            if (!header.has_bounding_rect) {
+                limite.inconnue = true;
+                return;
+            }
+            if (header.bounding_rect.is_empty())
+                return;
+            // Les lettres depassent un peu de leur ligne : une demi-hauteur de marge.
+            auto const marge = header.bounding_rect.height() + 32;
+            auto const r = header.bounding_rect.inflated(marge, marge).to_type<float>();
+            auto const& m = transform_palette[header.context_index.value()];
+            float x0 = NumericLimits<float>::max(), y0 = x0, x1 = -x0, y1 = -x0;
+            for (auto coin : { r.top_left(), r.top_right(), r.bottom_left(), r.bottom_right() }) {
+                auto const p = m * Vector4<float>(coin.x(), coin.y(), 0, 1);
+                if (!(p.w() > 0.001f)) {
+                    limite.inconnue = true;
+                    return;
+                }
+                x0 = min(x0, p.x() / p.w()), x1 = max(x1, p.x() / p.w());
+                y0 = min(y0, p.y() / p.w()), y1 = max(y1, p.y() / p.w());
+            }
+            if (!isfinite(x0) || !isfinite(y0) || !isfinite(x1) || !isfinite(y1)) {
+                limite.inconnue = true;
+                return;
+            }
+            Gfx::FloatRect const ecran { x0, y0, x1 - x0, y1 - y0 };
+            limite.rect = limite.rect.is_empty() ? ecran : limite.rect.united(ecran);
+        });
+        // Un parent precede toujours ses enfants.
+        for (size_t i = nodes.size(); i-- > 1;) {
+            auto const& limite = limites[i];
+            auto& parent = limites[nodes[i].parent_index.value()];
+            parent.inconnue |= limite.inconnue;
+            // Un filtre deborde de son contenu, et ce debord n'est pas calcule ici.
+            if (auto const* effets = nodes[i].data.get_pointer<EffectsData>(); effets && effets->gfx_filter.has_value())
+                parent.inconnue = true;
+            if (!limite.rect.is_empty())
+                parent.rect = parent.rect.is_empty() ? limite.rect : parent.rect.united(limite.rect);
+        }
+    }
+
+    // The palette entry the canvas matrix currently equals, if known; every Restore resets the
+"""),
+        ("                ensure_ctm_space(frame_node_index);\n                play_command(ApplyEffects {\n                                 .opacity = effects->opacity,\n",
+         "                ensure_ctm_space(frame_node_index);\n"
+         "                if (auto const& limite = limites[frame_node_index.value()]; !limite.inconnue && !limite.rect.is_empty()\n"
+         "                    && effects->blend_mode == Gfx::CompositingAndBlendingOperator::Normal)\n"
+         "                    m_limite_calque = limite.rect;\n"
+         "                play_command(ApplyEffects {\n                                 .opacity = effects->opacity,\n"),
+        ("#include <LibWeb/Painting/DisplayList.h>\n", "#include <AK/Math.h>\n#include <AK/NumericLimits.h>\n#include <LibGfx/Vector4.h>\n#include <LibWeb/Painting/DisplayList.h>\n"),
+    ],
+    "Libraries/LibWeb/Painting/DisplayListPlayerSkia.cpp": [
+        ("    canvas.saveLayer(nullptr, &paint);\n}\n",
+         "    // " + MARQUE + "\n"
+         "    auto const limite = exchange(m_limite_calque, {});\n"
+         "    SkRect locale;\n"
+         "    SkMatrix inverse;\n"
+         "    bool const bornee = limite.has_value() && canvas.getTotalMatrix().invert(&inverse) && !inverse.hasPerspective();\n"
+         "    if (bornee)\n"
+         "        locale = inverse.mapRect(to_skia_rect(*limite));\n"
+         "    canvas.saveLayer(bornee ? &locale : nullptr, &paint);\n}\n"),
+        ("    canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, &blur_paint, nullptr, 0));\n",
+         "    // " + MARQUE + " : sans limite, quelques lettres floutaient toute la zone affichee.\n"
+         "    auto const ombre = command.bounding_rect();\n"
+         "    auto const lettres = to_skia_rect(ombre.inflated(ombre.height() + 32, ombre.height() + 32));\n"
+         "    canvas.saveLayer(SkCanvas::SaveLayerRec(&lettres, &blur_paint, nullptr, 0));\n"),
+        ("        canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, nullptr, image_filter.get(), 0));\n        canvas.restore();\n",
+         "        auto const debut = MonotonicTime::now(); // " + MARQUE + "\n"
+         "        if (!pose_flou_reduit(canvas, filter)) {\n"
+         "            canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, nullptr, image_filter.get(), 0));\n            canvas.restore();\n"
+         "            ++m_mesure_flou.exacts;\n"
+         "        }\n"
+         "        ++m_mesure_flou.nombre;\n"
+         "        m_mesure_flou.duree_us += (MonotonicTime::now() - debut).to_microseconds();\n"),
+        ("void DisplayListPlayerSkia::play_command(ApplyBackdropFilter const& command)\n{\n",
+         """// BOUCHAUD_FLUIDITE_V1
+//
+// Faux des que le cas n'est pas celui que le banc compare au flou exact : autre
+// filtre, flou fin, page tournee ou agrandie, surface sans pixels accessibles.
+static bool pose_flou_reduit(SkCanvas& canvas, Gfx::Filter const& filtre)
+{
+    auto const* flou = filtre.impl().operation.get_pointer<Gfx::FilterImpl::Blur>();
+    if (!flou || flou->input.has_value() || flou->radius_x != flou->radius_y || flou->radius_x < 10)
+        return false;
+    if (!canvas.getTotalMatrix().isTranslate())
+        return false;
+    SkImageInfo info;
+    size_t pas = 0;
+    SkIPoint origine {};
+    auto const* pixels = static_cast<u32 const*>(canvas.accessTopLayerPixels(&info, &pas, &origine));
+    if (!pixels || info.bytesPerPixel() != 4 || info.alphaType() == kUnpremul_SkAlphaType
+        || (info.colorType() != kBGRA_8888_SkColorType && info.colorType() != kRGBA_8888_SkColorType))
+        return false;
+    auto zone = canvas.getDeviceClipBounds().makeOffset(-origine.x(), -origine.y());
+    if (!zone.intersect(SkIRect::MakeWH(info.width(), info.height())))
+        return true;
+    auto const petit = FlouReduit::calcule(pixels, pas / 4, info.width(), info.height(),
+        zone.x(), zone.y(), zone.width(), zone.height(), flou->radius_x);
+    auto const grand = FlouReduit::agrandit(petit, zone.x(), zone.y(), zone.width(), zone.height());
+    auto image = SkImages::RasterFromPixmapCopy({ info.makeWH(zone.width(), zone.height()), grand.data(), static_cast<size_t>(zone.width()) * 4 });
+    canvas.save();
+    canvas.resetMatrix();
+    canvas.drawImage(image, zone.x() + origine.x(), zone.y() + origine.y());
+    canvas.restore();
+    return true;
+}
+
+void DisplayListPlayerSkia::play_command(ApplyBackdropFilter const& command)
+{
+"""),
+        ("#include <core/SkBlurTypes.h>\n", "#include <AK/Time.h>\n#include <LibGfx/FilterImpl.h>\n#include <LibGfx/FlouReduit.h>\n#include <core/SkBlurTypes.h>\n#include <core/SkPixmap.h>\n"),
+    ],
+    "Libraries/LibJS/Interpreter/SlowPaths.cpp": [
+        ("i64 asm_fallback_handler(VM*, u32, u8 const*)\n{\n    VERIFY_NOT_REACHED();\n",
+         """// BOUCHAUD_FLUIDITE_V1 : vu une fois sur YouTube le 2026-12-22, sans aucun moyen
+// de savoir si le code etait abime (pages nulles, cache sur disque) ou le
+// compteur faux. L'arret reste le meme ; la console dit desormais lequel.
+i64 asm_fallback_handler(VM* vm, u32 pc, u8 const* instruction)
+{
+    auto const& code = vm->current_executable().bytecode;
+    size_t nuls = 0;
+    for (auto octet : code.span())
+        nuls += octet == 0;
+    warnln("[LB:JS] instruction_invalide pc={} taille={} nuls={} source={} dans_le_flux={} fonction={}", pc, code.size(), nuls,
+        code.external_memory_size() == 0 ? "cache-disque"sv : "memoire"sv,
+        instruction == code.data() + pc, vm->current_executable().name);
+    if (pc < code.size())
+        warnln("[LB:JS] octets={:hex-dump}", code.span().slice(pc, min<size_t>(32, code.size() - pc)));
+    VERIFY_NOT_REACHED();
+"""),
+    ],
+    "Libraries/LibGfx/PaintingSurface.h": [
+        ("    SkCanvas& canvas() const;\n",
+         "    SkCanvas& canvas() const;\n"
+         "    // " + MARQUE + " : les commandes vont a cette toile (un enregistreur), nul = la surface.\n"
+         "    void detourne_vers(SkCanvas* toile) { m_toile_detournee = toile; }\n"),
+        ("    NonnullOwnPtr<Impl> m_impl;\n", "    NonnullOwnPtr<Impl> m_impl;\n    SkCanvas* m_toile_detournee { nullptr };\n"),
+    ],
+    "Libraries/LibGfx/PaintingSurface.cpp": [
+        ("SkCanvas& PaintingSurface::canvas() const\n{\n",
+         "SkCanvas& PaintingSurface::canvas() const\n{\n    if (m_toile_detournee) // " + MARQUE + "\n        return *m_toile_detournee;\n"),
+    ],
+    "Services/Compositor/ContextState.h": [
+        ("    Optional<Gfx::IntRect> video_present_rect() const;\n",
+         "    Optional<Gfx::IntRect> video_present_rect() const;\n"
+         "    // " + MARQUE + " : ce qu'une nouvelle image de cette video change a l'ecran.\n"
+         "    Gfx::IntRect video_damage_rect(Media::VideoSinkHandle, Gfx::IntRect viewport_rect) const;\n"),
+        ("    void paint_current_display_list(",
+         "    bool dessine_en_bandes(Web::Painting::DisplayListPlayerSkia&, Gfx::PaintingSurface&, Gfx::IntRect zone, u32 fond, Function<void(Gfx::PaintingSurface&)> const& page) const;\n"
+         "    void paint_current_display_list("),
+    ],
+    "Services/Compositor/ContextState.cpp": [
+        ("Optional<ContextState::PreparedFrame> ContextState::prepare_frame(",
+         """// BOUCHAUD_FLUIDITE_V1
+//
+// La page entiere des qu'un doute existe : video introuvable dans la liste de
+// premier niveau, transformation non finie, ou filtre applique a la video.
+Gfx::IntRect ContextState::video_damage_rect(Media::VideoSinkHandle handle, Gfx::IntRect viewport_rect) const
+{
+    using namespace Web::Painting;
+    Gfx::IntRect const page { {}, viewport_rect.size() };
+    if (!m_display_list || !presents_to_client())
+        return page;
+
+    auto const& arbre = visual_context_tree_for_compositing();
+    auto vers_ecran = [&](DisplayListCommandHeader const& entete) -> Optional<Gfx::IntRect> {
+        auto rect = arbre.transform_rect_to_viewport(entete.context_index, entete.bounding_rect.to_type<float>(), m_scroll_state_snapshot);
+        if (!isfinite(rect.x()) || !isfinite(rect.y()) || !isfinite(rect.width()) || !isfinite(rect.height()))
+            return {};
+        rect.intersect(page.to_type<float>().inflated(4096, 4096));
+        return Gfx::enclosing_int_rect(rect).inflated(2, 2);
+    };
+    auto est_filtree = [&](VisualContextIndex index) {
+        for (;; index = arbre.node_at(index).parent_index) {
+            auto const* effets = arbre.node_at(index).data.get_pointer<EffectsData>();
+            if (effets && effets->gfx_filter.has_value())
+                return true;
+            if (index == VISUAL_VIEWPORT_NODE_INDEX)
+                return false;
+        }
+    };
+
+    Optional<Gfx::IntRect> degat;
+    bool incertain = false;
+    // Zones lues par les flous d'arriere-plan.
+    Vector<Gfx::IntRect, 8> lectures;
+    m_display_list->for_each_command_header([&](DisplayListCommandHeader const& entete, ReadonlyBytes charge) {
+        if (incertain)
+            return;
+        if (entete.type == DisplayListCommandType::DrawVideoFrame) {
+            auto commande = read_display_list_object<DrawVideoFrame>(charge);
+            if (video_sink_handles().get(commande.video_sink_id.value()) != handle)
+                return;
+            auto rect = vers_ecran(entete);
+            if (!rect.has_value() || est_filtree(entete.context_index)) {
+                incertain = true;
+                return;
+            }
+            degat = degat.has_value() ? degat->united(*rect) : *rect;
+        } else if (entete.type == DisplayListCommandType::ApplyBackdropFilter) {
+            auto commande = read_display_list_object<ApplyBackdropFilter>(charge);
+            if (!commande.has_backdrop_filter)
+                return;
+            auto rect = vers_ecran(entete);
+            if (!rect.has_value()) {
+                incertain = true;
+                return;
+            }
+            auto filtre = Gfx::deserialize_filter(
+                charge.slice(commande.backdrop_filter_data.offset, commande.backdrop_filter_data.size),
+                [&](u64 image_id) { return m_display_list_resource_storage.image_frame(ImageFrameResourceId { image_id }); });
+            auto lu = Gfx::to_skia_image_filter(filtre)->filterBounds(
+                SkIRect::MakeXYWH(rect->x(), rect->y(), rect->width(), rect->height()),
+                SkMatrix::I(), SkImageFilter::kReverse_MapDirection);
+            // Le flou reduit lit par blocs entiers : deux blocs de plus par bord.
+            lectures.append(rect->united(Gfx::IntRect { lu.x(), lu.y(), lu.width(), lu.height() }.inflated(32, 32)));
+        }
+    });
+    if (incertain || !degat.has_value())
+        return page;
+
+    // Un flou touche par le degat est refait en entier ; il peut a son tour en
+    // toucher un autre.
+    for (bool change = true; change;) {
+        change = false;
+        for (auto const& lecture : lectures) {
+            if (degat->intersects(lecture) && !degat->contains(lecture)) {
+                degat->unite(lecture);
+                change = true;
+            }
+        }
+    }
+    degat->intersect(page);
+    return *degat;
+}
+
+Optional<ContextState::PreparedFrame> ContextState::prepare_frame("""),
+        ("#include <core/SkImage.h>\n", "#include <core/SkImage.h>\n#include <core/SkImageFilter.h>\n#include <core/SkBBHFactory.h>\n#include <core/SkPictureRecorder.h>\n#include <Compositor/DessinParallele.h>\n"),
+        ("void ContextState::paint_current_display_list(",
+         """// BOUCHAUD_FLUIDITE_V1
+//
+// Enregistre la page puis la dessine sur plusieurs coeurs. Faux : a dessiner
+// comme avant (petite zone, GPU, ou une commande qui relit l'ecran).
+bool ContextState::dessine_en_bandes(Web::Painting::DisplayListPlayerSkia& lecteur, Gfx::PaintingSurface& surface, Gfx::IntRect zone, u32 fond, Function<void(Gfx::PaintingSurface&)> const& page) const
+{
+    static DessinParallele moteur;
+    zone.intersect(surface.rect());
+    if (surface.skia_backend_context() || static_cast<i64>(zone.width()) * zone.height() < DessinParallele::PIXELS_MIN)
+        return false;
+    auto const relectures = lecteur.mesure_flou().nombre;
+    SkPictureRecorder enregistreur;
+    SkRTreeFactory arbre;
+    surface.detourne_vers(enregistreur.beginRecording(SkRect::MakeXYWH(zone.x(), zone.y(), zone.width(), zone.height()), &arbre));
+    page(surface);
+    surface.detourne_vers(nullptr);
+    auto const image = enregistreur.finishRecordingAsPicture();
+    if (lecteur.mesure_flou().nombre != relectures)
+        return false;
+    return moteur.dessine(surface.sk_surface(), *image, SkIRect::MakeXYWH(zone.x(), zone.y(), zone.width(), zone.height()), fond);
+}
+
+void ContextState::paint_current_display_list("""),
+        ("    auto& canvas = surface.canvas();\n    auto save_count = canvas.save();\n    if (damage_rect.has_value()) {\n",
+         "    // " + MARQUE + "\n"
+         "    if (damage_rect.has_value() && dessine_en_bandes(display_list_player, surface, *damage_rect, surface_clear_color, [&](Gfx::PaintingSurface& toile) { paint_display_list(toile); }))\n"
+         "        return;\n\n"
+         "    auto& canvas = surface.canvas();\n    auto save_count = canvas.save();\n    if (damage_rect.has_value()) {\n"),
+        ("#include <AK/Math.h>\n", "#include <AK/Math.h>\n#include <LibGfx/Filter.h>\n#include <LibWeb/Painting/DisplayListCommand.h>\n"),
+    ],
+    "Services/Compositor/CompositorState.h": [
+        ("    struct VideoSinkState {\n",
+         """    // BOUCHAUD_FLUIDITE_V1 : bilan d'une seconde d'activite, une ligne de console.
+    struct Cadence {
+        MonotonicTime depuis { MonotonicTime::now() };
+        u64 images { 0 };
+        u64 videos { 0 };
+        u64 defilements { 0 };
+        u64 refusees { 0 };
+        u64 battements { 0 };
+        u64 bloques { 0 };
+        u64 pixels { 0 };
+        u64 pixels_page { 0 };
+        i64 peinture_us { 0 };
+        i64 peinture_pire_us { 0 };
+        i64 ecart_pire_us { 0 };
+        Optional<MonotonicTime> derniere;
+        u64 flous { 0 };
+        u64 flous_exacts { 0 };
+        i64 flou_us { 0 };
+    };
+    Cadence m_cadence;
+
+    // Ce qu'il reste a parcourir des derniers crans de molette.
+    struct DefilementDoux {
+        Gfx::FloatPoint position;
+        Gfx::FloatPoint reste;
+        MonotonicTime dernier;
+    };
+    HashMap<Web::Compositor::CompositorContextId, DefilementDoux> m_defilements_doux;
+    bool avance_defilement_doux(Web::Compositor::CompositorContextId, ContextState&);
+    void note_image(ContextState const&, ContextState::PendingFrame const&, MonotonicTime debut);
+
+    struct VideoSinkState {
+"""),
+    ],
+    "Services/Compositor/CompositorState.cpp": [
+        ("                if (auto rect = context.video_present_rect(); rect.has_value())\n"
+         "                    schedule_present_frame(context_entry.key, context, *rect);\n",
+         "                if (auto rect = context.video_present_rect(); rect.has_value()) {\n"
+         "                    // " + MARQUE + "\n"
+         "                    ++m_cadence.videos;\n"
+         "                    // Video hors de l'ecran : rien a peindre, le battement continue seul.\n"
+         "                    if (auto degat = context.video_damage_rect(handle, *rect); !degat.is_empty())\n"
+         "                        schedule_present_frame(context_entry.key, context, ContextState::PendingFrame { *rect, degat });\n"
+         "                }\n"),
+        ("    auto composited_context_resolver = resolver_for(context_id);\n"
+         "    auto prepared_frame = context.prepare_frame(*m_display_list_player, pending_frame, &composited_context_resolver);\n"
+         "    if (!prepared_frame.has_value())\n        return;\n",
+         "    auto composited_context_resolver = resolver_for(context_id);\n"
+         "    auto const debut_peinture = MonotonicTime::now();\n"
+         "    auto prepared_frame = context.prepare_frame(*m_display_list_player, pending_frame, &composited_context_resolver);\n"
+         "    if (!prepared_frame.has_value()) {\n        ++m_cadence.refusees;\n        return;\n    }\n"
+         "    note_image(context, pending_frame, debut_peinture);\n"),
+        ("    m_contexts.remove(context_id);\n", "    m_contexts.remove(context_id);\n    m_defilements_doux.remove(context_id);\n"),
+        ("    return apply_context_update_result(context_id, *context, context->async_scroll_by(position, delta));\n}\n",
+         """    // BOUCHAUD_FLUIDITE_V1
+    auto const periode = AK::Duration::from_microseconds(static_cast<i64>(1'000'000.0 / display_refresh_rate_for_context(*context)));
+    auto& d = m_defilements_doux.ensure(context_id, [&] { return DefilementDoux { position, {}, MonotonicTime::now() - periode }; });
+    // Sens inverse : l'elan precedent s'arrete.
+    if (d.reste.y() * delta.y() < 0 || d.reste.x() * delta.x() < 0)
+        d.reste = {};
+    d.position = position;
+    d.reste.translate_by(delta);
+    return avance_defilement_doux(context_id, *context);
+}
+
+// Un cran deplace la page de 54 pixels. Applique d'un coup, il ne donne qu'une
+// position par cran, quelle que soit la frequence de l'ecran. Chaque battement
+// prend ici une part du reste : depart immediat, arret progressif, 95 % du
+// chemin en 120 ms, et la somme des parts est exactement le chemin demande.
+// Faux : la page veut traiter la molette elle-meme ; rien n'a bouge.
+bool CompositorState::avance_defilement_doux(Web::Compositor::CompositorContextId context_id, ContextState& context)
+{
+    auto entree = m_defilements_doux.find(context_id);
+    if (entree == m_defilements_doux.end())
+        return false;
+    auto& d = entree->value;
+    auto const maintenant = MonotonicTime::now();
+    auto const ecoule_ms = static_cast<double>((maintenant - d.dernier).to_microseconds()) / 1000.0;
+    d.dernier = maintenant;
+    auto const part = static_cast<float>(1.0 - AK::exp(-ecoule_ms / 40.0));
+    auto prend = [&](float reste) {
+        auto pas = AK::round(reste * part);
+        return pas != 0 || reste == 0 ? pas : (AK::fabs(reste) <= 1 ? reste : (reste > 0 ? 1.f : -1.f));
+    };
+    Gfx::FloatPoint const pas { prend(d.reste.x()), prend(d.reste.y()) };
+    auto const resultat = context.async_scroll_by(d.position, pas);
+    d.reste.translate_by(-pas.x(), -pas.y());
+    // Refuse, ou bout de page : il n'y a plus rien a parcourir.
+    if (!resultat.accepted || !resultat.frame_to_present.has_value() || d.reste.is_zero())
+        m_defilements_doux.remove(context_id);
+    if (resultat.frame_to_present.has_value())
+        ++m_cadence.defilements;
+    return apply_context_update_result(context_id, context, resultat);
+}
+"""),
+        ("        auto has_active_smooth_scroll_animation_on_display = context.has_active_smooth_scroll_animations() && display_id_for_context(context) == display_id;\n        if (!context.has_pending",
+         "        if (display_id_for_context(context) == display_id && m_defilements_doux.contains(context_id)) // " + MARQUE + "\n"
+         "            avance_defilement_doux(context_id, context);\n"
+         "        auto has_active_smooth_scroll_animation_on_display = context.has_active_smooth_scroll_animations() && display_id_for_context(context) == display_id;\n        if (!context.has_pending"),
+        ("    update_video_sinks_for_display(display_id);\n\n    auto now = MonotonicTime::now();\n",
+         "    update_video_sinks_for_display(display_id);\n    ++m_cadence.battements; // " + MARQUE + "\n\n    auto now = MonotonicTime::now();\n"),
+        ("        if (!pending_present_frame.has_value()) {\n",
+         "        if (!pending_present_frame.has_value()) {\n            ++m_cadence.bloques; // " + MARQUE + "\n"),
+        ("        if (auto animation_frame = context.advance_smooth_scroll_animations(now); animation_frame.has_value())\n"
+         "            context.queue_present_frame({\n"
+         "                .viewport_rect = *animation_frame,\n"
+         "                .damage_rect = { {}, animation_frame->size() },\n"
+         "            });\n",
+         "        if (auto animation_frame = context.advance_smooth_scroll_animations(now); animation_frame.has_value()) {\n"
+         "            ++m_cadence.defilements;\n"
+         "            context.queue_present_frame({\n"
+         "                .viewport_rect = *animation_frame,\n"
+         "                .damage_rect = { {}, animation_frame->size() },\n"
+         "            });\n"
+         "        }\n"),
+        ("void CompositorState::schedule_present_frame(Web::Compositor::CompositorContextId context_id, ContextState& context, ContextState::PendingFrame pending_frame)\n{\n",
+         """// BOUCHAUD_FLUIDITE_V1
+//
+//   images      trames peintes            video/defil  demandes de ces deux causes
+//   surface     part de la page repeinte  peinture_us  moyenne et pire d'une trame
+//   flou        flous d'arriere-plan, ceux restes en taille reelle, leur temps
+//   ecart_pire  plus long delai entre deux trames : au-dela de deux periodes
+//               d'ecran pendant une video ou un defilement, l'oeil le voit
+//   refusees    trames remises a plus tard, faute de tampon rendu
+//   battements  creneaux de l'ecran servis ; bloques : ceux ou une trame attendait
+//               encore un tampon. battements < ecran_hz : le fil a manque l'heure
+void CompositorState::note_image(ContextState const& context, ContextState::PendingFrame const& trame, MonotonicTime debut)
+{
+    auto const fin = MonotonicTime::now();
+    auto& c = m_cadence;
+    auto const duree = (fin - debut).to_microseconds();
+    ++c.images;
+    c.pixels += static_cast<u64>(trame.damage_rect.width()) * trame.damage_rect.height();
+    c.pixels_page += static_cast<u64>(trame.viewport_rect.width()) * trame.viewport_rect.height();
+    c.peinture_us += duree;
+    c.peinture_pire_us = max(c.peinture_pire_us, duree);
+    if (c.derniere.has_value())
+        c.ecart_pire_us = max(c.ecart_pire_us, (debut - *c.derniere).to_microseconds());
+    c.derniere = debut;
+    auto const ecoule_ms = (fin - c.depuis).to_milliseconds();
+    if (ecoule_ms < 1000)
+        return;
+    auto const& flou = m_display_list_player->mesure_flou();
+    warnln("[LB:CADENCE] ecran_hz={:.1f} duree_ms={} images={} video={} defil={} refusees={} battements={} bloques={} surface_pct={} peinture_us={}/{} ecart_pire_us={} flous={} exacts={} flou_us={}",
+        context.display_refresh_rate(), ecoule_ms, c.images, c.videos, c.defilements, c.refusees, c.battements, c.bloques,
+        c.pixels * 100 / max<u64>(1, c.pixels_page), c.peinture_us / static_cast<i64>(c.images), c.peinture_pire_us,
+        c.ecart_pire_us, flou.nombre - c.flous, flou.exacts - c.flous_exacts, flou.duree_us - c.flou_us);
+    Cadence suivante;
+    suivante.derniere = c.derniere;
+    suivante.flous = flou.nombre;
+    suivante.flous_exacts = flou.exacts;
+    suivante.flou_us = flou.duree_us;
+    c = suivante;
+}
+
+void CompositorState::schedule_present_frame(Web::Compositor::CompositorContextId context_id, ContextState& context, ContextState::PendingFrame pending_frame)
+{
+"""),
+    ],
+    "Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp": [
+        ("    m_running_rendering_task = true;\n    ScopeGuard const guard = [this] {\n        m_running_rendering_task = false;\n    };\n",
+         "    m_running_rendering_task = true;\n"
+         "    // " + MARQUE + " : temps du fil principal de la page par rendu.\n"
+         "    auto const debut_rendu = MonotonicTime::now();\n"
+         "    ScopeGuard const guard = [this, debut_rendu] {\n        m_running_rendering_task = false;\n"
+         "        static MonotonicTime depuis = debut_rendu;\n"
+         "        static i64 rendus = 0, total_us = 0, pire_us = 0;\n"
+         "        auto const fin = MonotonicTime::now();\n"
+         "        auto const duree = (fin - debut_rendu).to_microseconds();\n"
+         "        ++rendus;\n        total_us += duree;\n        pire_us = max(pire_us, duree);\n"
+         "        if (auto const ecoule_ms = (fin - depuis).to_milliseconds(); ecoule_ms >= 1000) {\n"
+         "            warnln(\"[LB:PAGE] duree_ms={} rendus={} rendu_us={}/{} occupe_pct={}\", ecoule_ms, rendus, total_us / rendus, pire_us, total_us / 10 / ecoule_ms);\n"
+         "            depuis = fin;\n            rendus = total_us = pire_us = 0;\n        }\n    };\n"),
+        ("#include <LibCore/EventLoop.h>\n", "#include <AK/Time.h>\n#include <LibCore/EventLoop.h>\n"),
+    ],
+}
+
+for nom, cible in (("FlouReduit.h", "Libraries/LibGfx"), ("DessinParallele.h", "Services/Compositor")):
+    (racine / cible / nom).write_text((Path(__file__).parent / "chrome" / nom).read_text(encoding="utf-8"), encoding="utf-8")
+
+for nom, remplacements in MODIFICATIONS.items():
+    fichier = racine / nom
+    texte = fichier.read_text(encoding="utf-8")
+    if MARQUE in texte:
+        continue
+    for ancien, nouveau in remplacements:
+        if texte.count(ancien) != 1:
+            raise SystemExit(f"fluidite : ancre absente ou multiple dans {nom} : {ancien.strip()[:90]!r}")
+        texte = texte.replace(ancien, nouveau)
+    if MARQUE not in texte:
+        raise SystemExit(f"fluidite : marque absente de {nom}")
+    fichier.write_text(texte, encoding="utf-8")
+
+print("Ladybird : cadence de l'ecran, degat video, flou reduit, console de fluidite")
