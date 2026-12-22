@@ -596,6 +596,13 @@ fn note_copie_lfb(debut_copie: u64, x: usize, y: usize, count: usize, rows: usiz
     crate::drivers::gpu::note_present(count * rows * core::mem::size_of::<u32>());
 }
 
+/// Le bureau compose, s'il est au format et a la taille de l'ecran natif :
+/// un moteur de copie peut alors le lire tel quel.
+pub fn image_bureau() -> Option<(*const u32, usize)> {
+    let buf = back();
+    (width() == 1920 && buf.len() >= 1920 * 1080).then(|| (buf.as_ptr(), buf.len()))
+}
+
 /// Copie les zones en retard vers la surface libre, puis demande l'echange.
 /// Le format et la geometrie sont ceux que `dcn_echange::prepare` a reconnus.
 fn presente_echange(format: crate::drivers::encodage_gop::FormatGop) {

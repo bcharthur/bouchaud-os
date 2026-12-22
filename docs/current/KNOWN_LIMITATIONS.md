@@ -1,4 +1,4 @@
-# Limites connues au 11 décembre 2026
+# Limites connues au 22 décembre 2026
 
 | Domaine | Limite |
 |---|---|
@@ -10,7 +10,9 @@
 | Réglages | La plupart des pages sont en lecture seule ; la recherche et plusieurs boutons du centre de contrôle sont sans effet. |
 | Widgets | Météo et soleil non affichés (pas de source de données). |
 | Récupération | Retour arrière et coupure de courant non rejoués depuis l'installation sur SSD. Plus de clé USB de secours. |
-| Matériel | Pas de pilote GPU AMD, de capteurs ni de gestion d'énergie. |
+| Matériel | Pas de moteur 3D AMD (copies SDMA seulement, à activer), de capteurs ni de gestion d'énergie. |
+| Affichage | Le 100 Hz et les copies par le GPU ne survivent pas au redémarrage et ne s'activent jamais seuls. |
+| CI navigateur | Un essai sur seize du « piège du Compositor » (`http-7`, PR #461) : le clic injecté reste sans effet, le son ne part pas. Le journal ne trace pas la réception du clic ; cause non établie. |
 | Stockage | Pas de système de fichiers disque généraliste. |
 
 ## Archive des anomalies et limites de novembre

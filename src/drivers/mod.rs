@@ -21,6 +21,8 @@ pub mod dcn_cadence;
 pub mod dcn_edid;
 #[path = "display/dcn_atom.rs"]
 pub mod dcn_atom;
+#[path = "display/amd_sdma.rs"]
+pub mod amd_sdma;
 #[path = "display/dcn_echange.rs"]
 pub mod dcn_echange;
 #[path = "display/dcn_mode.rs"]

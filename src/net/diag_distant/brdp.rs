@@ -208,6 +208,8 @@ pub enum Commande {
     /// 4 repeter a blanc, 5 remettre a zero la reference des trames,
     /// 6 et 7 allumer et eteindre l'echange de page.
     DcnMode { action: u8, delai_s: u16 },
+    /// Moteur de copie du GPU : 0 etat, sinon une etape de `amd_sdma::essaie`.
+    GpuSdma { etape: u8 },
     /// Un registre AUDIO (liste bornee cote pilote).
     DcnEcrit { segment: u8, offset: u32, valeur: u32 },
     /// Un verbe au codec audio actif.
@@ -280,6 +282,7 @@ impl Commande {
             Commande::HdaVerbe { .. } => 158,
             Commande::DcnRom { .. } => 159,
             Commande::DcnMode { .. } => 160,
+            Commande::GpuSdma { .. } => 161,
         }
     }
 
@@ -294,6 +297,7 @@ impl Commande {
             // Une capture et une entree synthetique sont des actes : audites.
             Commande::EcranCapture { .. } | Commande::Souris { .. } | Commande::Touche { .. } |
             Commande::DcnMode { action: 1..=4 | 6..=7, .. } |
+            Commande::GpuSdma { etape: 1..=7 } |
             Commande::DcnEcrit { .. } | Commande::HdaVerbe { .. })
     }
 
@@ -969,6 +973,7 @@ pub fn analyse(ligne: &[u8]) -> Result<Commande, Erreur> {
             start: entier_borne(ligne, "start", 0, 0xf_ffff)? as u32,
             combien: entier_borne(ligne, "n", 1, SERIAL_READ_MAX as u64)? as u16,
         }),
+        b"gpu sdma" => Ok(Commande::GpuSdma { etape: entier_borne(ligne, "etape", 0, 7)? as u8 }),
         b"dcn mode" => Ok(Commande::DcnMode {
             action: entier_borne(ligne, "action", 0, 7)? as u8,
             delai_s: entier_borne(ligne, "delai", 5, 3600)? as u16,

@@ -14,6 +14,7 @@ pub mod installation;
 // H10 : l'outillage de preuve de la machine de reference.
 pub mod trigkey;
 pub mod physical_diag;
+pub mod chien_fch;
 pub mod ecran_faute;
 /// Banc de charge d'entree-sortie, derriere son drapeau : voir `banc_io.rs`.
 #[cfg(feature = "banc-io")]

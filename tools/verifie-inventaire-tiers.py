@@ -5,7 +5,7 @@
  1. chaque chemin du depot cite dans le tableau existe ;
  2. chaque texte de licence cite (`THIRD_PARTY_LICENSES/...`) existe ;
  3. chaque fichier .rs d'un repertoire liste porte un `SPDX-License-Identifier` ;
- 4. aucun firmware binaire n'est versionne (`.ucode`, `.sfi`, `.ddc`, `.bin` iwlwifi).
+ 4. aucun firmware binaire n'est versionne (`.ucode`, `.sfi`, `.ddc`, `.bin` iwlwifi ou amdgpu).
 Une garde permanente encode un invariant, pas le perimetre d'un commit.
 """
 import re, subprocess, sys
@@ -44,7 +44,7 @@ for l in lignes:
 
 suivis = subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True).splitlines()
 for f in suivis:
-    if f.endswith((".ucode", ".sfi", ".ddc")) or re.search(r"iwlwifi.*\.bin$", f):
+    if f.endswith((".ucode", ".sfi", ".ddc")) or re.search(r"(iwlwifi|amdgpu|microcode|firmware|sardine).*\.bin$", f):
         erreurs.append(f"firmware binaire versionne : {f}")
 
 if erreurs:

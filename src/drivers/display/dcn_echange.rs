@@ -173,6 +173,20 @@ mod materiel {
         true
     }
 
+    /// Le moteur de copie a fini de lire le bureau. S'il a ete ecarte, l'etat
+    /// de sa derniere surface est inconnu : tout recopier.
+    fn attend_moteur(e: &mut Etat) {
+        if !crate::drivers::amd_sdma::attend() {
+            for t in &mut e.retards {
+                t.vide();
+                t.ajoute((0, 0, 1920, 1080));
+            }
+            // L'echange confie au moteur n'est peut-etre jamais parti.
+            e.soumise = surface(lit64(e.r, LUE)).unwrap_or(0);
+            e.soumise_ns = 0;
+        }
+    }
+
     pub fn actif() -> bool {
         ACTIF.load(Acquire)
     }
@@ -185,6 +199,10 @@ mod materiel {
         }
         let mut garde = ETAT.lock();
         let Some(e) = garde.as_mut() else { return };
+        attend_moteur(e);
+        if e.actif && e.retards[e.soumise].zones().is_empty() {
+            crate::drivers::amd_sdma::compare(MC + PLACES[e.soumise]);
+        }
         if voulu && !e.actif {
             for t in &mut e.retards[1..] {
                 t.vide();
@@ -219,6 +237,7 @@ mod materiel {
         let mut garde = ETAT.lock();
         let Some(e) = garde.as_mut().filter(|e| e.actif) else { return };
         e.ouverte = false;
+        attend_moteur(e);
         let arret = !VOULU.load(Acquire);
         let maintenant = monotonic_ns();
         let r = e.r;
@@ -234,6 +253,19 @@ mod materiel {
             let aire = |t: &Retard| t.zones().iter().map(|z| (z.2 - z.0) as u64 * (z.3 - z.1) as u64).sum();
             cible(lue.unwrap_or(0), e.soumise, [aire(&e.retards[0]), aire(&e.retards[1]), aire(&e.retards[2])])
         };
+        if !arret && !panne {
+            let a = MC + PLACES[i];
+            let reg = (SEG + ADRESSE) as u32;
+            if crate::drivers::amd_sdma::presente(a, e.retards[i].zones(), [(reg + 1, (a >> 32) as u32), (reg, a as u32)]) {
+                e.retards[i].zones().iter().for_each(|z| { PIXELS.fetch_add((z.2 - z.0) as u64 * (z.3 - z.1) as u64, Relaxed); });
+                e.retards[i].vide();
+                e.soumise = i;
+                e.soumise_ns = maintenant.max(1);
+                ECHANGES.fetch_add(1, Relaxed);
+                REMPLACES.fetch_add(en_vol as u64, Relaxed);
+                return;
+            }
+        }
         let p = e.cpu[i] as *mut u32;
         let mut derniere = 0;
         for &z in e.retards[i].zones() {
@@ -264,6 +296,7 @@ mod materiel {
 
     /// Panique : l'ecran relit la surface du micrologiciel. Sans verrou.
     pub fn urgence() {
+        crate::drivers::amd_sdma::urgence();
         if ACTIF.swap(false, AcqRel) {
             if let Some(r) = Registres::ouvre() {
                 soumet(r, 0);

@@ -208,6 +208,7 @@ COMMANDES = [
     Commande("dcn-lit", "dcn lit", 156),
     Commande("dcn-rom", "dcn rom", 159),
     Commande("dcn-mode", "dcn mode", 160),
+    Commande("gpu-sdma", "gpu sdma", 161),
 ]
 
 PAR_NOM = {c.cli: c for c in COMMANDES}

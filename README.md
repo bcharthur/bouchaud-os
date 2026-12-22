@@ -50,7 +50,9 @@ Bouchaud OS démarre avec son propre noyau Rust, son ordonnanceur et ses pilotes
 | Bluetooth | ⚠️ recherche seule, pas d'appairage | Machine réelle |
 | Vidéo YouTube | ⚠️ fluidité non mesurée | Machine réelle |
 | Son | ⚠️ entendu sur la prise jack, pas en HDMI | Machine réelle |
-| Accélération GPU AMD, capteurs | ❌ | — |
+| Écran en 1080p à 100 Hz natifs | ✅ à activer dans le centre de contrôle | Machine réelle |
+| Copies du bureau par le GPU AMD | ⚠️ à activer depuis le laboratoire | Machine réelle |
+| Dessin 3D par le GPU, capteurs | ❌ | — |
 
 ## Construire et démarrer
 
@@ -83,7 +85,7 @@ Un résultat vaut pour un commit et un niveau précis. [Politique CI](docs/curre
 
 ## En savoir plus
 
-[Architecture](docs/current/ARCHITECTURE_CURRENT.md) · [ABI native](docs/current/NATIVE_ABI.md) · [Mises à jour](docs/current/UPDATE_RECOVERY.md) · [Développer sur le Trigkey](docs/current/AUTO_DEVELOPPEMENT.md) · [Index de la documentation](docs/current/README.md) · [Contribuer](CONTRIBUTING.md)
+[Architecture](docs/current/ARCHITECTURE_CURRENT.md) · [ABI native](docs/current/NATIVE_ABI.md) · [Mises à jour](docs/current/UPDATE_RECOVERY.md) · [Développer sur le Trigkey](docs/current/AUTO_DEVELOPPEMENT.md) · [Index de la documentation](docs/current/README.md) · [Contribuer](CONTRIBUTING.md) · [Méthode de travail, pour une IA](BOUCHAUD_AI_CONTEXT.md)
 
 ## Licences et attributions
 
