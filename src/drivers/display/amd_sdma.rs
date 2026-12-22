@@ -705,7 +705,7 @@ mod materiel {
     }
 }
 #[cfg(not(test))]
-pub use materiel::{attend, compare, essaie, presente, releve_json, urgence};
+pub use materiel::{attend, compare, en_service, essaie, presente, releve_json, urgence};
 
 #[cfg(test)]
 mod tests {
