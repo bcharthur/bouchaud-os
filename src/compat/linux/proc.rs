@@ -285,6 +285,7 @@ fn construit_fils(
     } else {
         usermode::fs_base()
     };
+    child_task.gs_base = task::current().gs_base;
     // `pthread_join` et `fork` de la glibc : a la mort du fils, le noyau
     // remet ce mot a zero et reveille ses attendants.
     if demande.flags & CLONE_CHILD_CLEARTID != 0 {
@@ -725,6 +726,8 @@ duration_us={} lock_hold_us={} max_lock_hold_us={} attente_us={} contentions={}"
     task.fs_base = 0;
     task.clear_child_tid = 0;
     usermode::set_fs_base(0);
+    task.gs_base = 0;
+    x86_64::instructions::interrupts::without_interrupts(|| usermode::pose_gs_programme(0));
     usermode::set_kernel_stack(task.kstack_top);
     let frame = TrapFrame::new_user(entry, stack);
     task.frame = frame;

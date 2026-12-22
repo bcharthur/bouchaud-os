@@ -50,6 +50,7 @@ impl Task {
             fpu,
             fpu_area,
             fs_base: 0,
+            gs_base: 0,
             clear_child_tid: 0,
             futex_key: EcheanceAtomique::neuf(0),
             wait_queue_key: CleAtomique::neuf(0),
