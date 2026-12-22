@@ -52,7 +52,7 @@ pub fn rafraichit() {
     // en tete : c'est par elle qu'on installe les autres. Sans icone tant que
     // l'identite visuelle definitive n'est pas livree.
     if crate::fs::ramfs::fs().resolve(CHEMIN_BIBLIOTHEQUE, 0).is_some() {
-        v.push(Installee { id: String::from("bibliotheque"), nom: String::from("Bibliotheque"),
+        v.push(Installee { id: String::from("bibliotheque"), nom: String::from("Bibliothèque"),
             exec: String::from(CHEMIN_BIBLIOTHEQUE), icone: None });
     }
     if let Some(etat) = lit(ETAT).and_then(|b| core::str::from_utf8(&b).ok().and_then(Etat::analyse)) {

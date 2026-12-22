@@ -3437,7 +3437,7 @@ fn lance_par_kind(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n
 
 fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind: usize, spawn_n: &mut i32) {
     if kind == window::KIND_SERVICES
-        && lance_application_zone(wins, cwd, degats, CHEMIN_REGLAGES, "Reglages", ZONE_REGLAGES)
+        && lance_application_zone(wins, cwd, degats, CHEMIN_REGLAGES, "Réglages", ZONE_REGLAGES)
     {
         return;
     }
@@ -3457,7 +3457,7 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
         return;
     }
     if kind == window::KIND_TACHES
-        && lance_application_zone(wins, cwd, degats, CHEMIN_TACHES, "Gestionnaire de taches", (760, 480))
+        && lance_application_zone(wins, cwd, degats, CHEMIN_TACHES, "Gestionnaire de tâches", (760, 480))
     {
         return;
     }
@@ -3468,7 +3468,7 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
     // Le Moniteur systeme est une application ring 3 ; le Moniteur integre
     // ne sert plus que de repli si `/bin/moniteur-gui` manque a l'image.
     if kind == window::KIND_MONITEUR
-        && lance_application_zone(wins, cwd, degats, CHEMIN_MONITEUR, "Moniteur systeme", (760, 540))
+        && lance_application_zone(wins, cwd, degats, CHEMIN_MONITEUR, "Moniteur système", (760, 540))
     {
         return;
     }

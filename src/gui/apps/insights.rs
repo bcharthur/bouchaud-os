@@ -10,7 +10,7 @@ pub(crate) fn draw(bx: usize, by: usize, bw: usize, bh: usize) {
     fb::fill_rect_rgb(bx, by, bw, bh, 0x101827);
     fb::fill_rect_rgb(bx, by, bw, 56, 0x1c2a3d);
     fb::draw_text_prop(bx + 18, by + 12, "Bouchaud Insights", 0xf7c569, 23.0, true);
-    fb::draw_text_prop(bx + 18, by + 40, "Etat direct du noyau — mesures disponibles", 0x9db0c9, 12.0, false);
+    fb::draw_text_prop(bx + 18, by + 40, "État direct du noyau — mesures disponibles", 0x9db0c9, 12.0, false);
 
     // BOUCHAUD_RELEVE_SECONDE_V1 : releve a la seconde, pas a la trame (voir
     // `releve`). `pci::count()` a lui seul re-enumerait le bus a chaque trame.
@@ -31,7 +31,7 @@ pub(crate) fn draw(bx: usize, by: usize, bw: usize, bh: usize) {
         format!("Peripheriques PCI           {}", pci),
         format!("Touches vers client GUI     {}", user_keys),
         format!("Touches vers bureau         {}", desktop_keys),
-        format!("Invalidations plein ecran   {}", fullscreen),
+        format!("Invalidations plein écran   {}", fullscreen),
     ];
     let mut y = by + 75;
     for (i, line) in lines.iter().enumerate() {
