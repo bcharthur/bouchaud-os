@@ -210,6 +210,8 @@ pub enum Commande {
     DcnMode { action: u8, delai_s: u16 },
     /// Moteur de copie du GPU : 0 etat, sinon une etape de `amd::sdma::essaie`.
     GpuSdma { etape: u8 },
+    /// Etat du moteur graphique AMD, en lecture (`amd::gfx`).
+    GpuGfx,
     /// Un registre AUDIO (liste bornee cote pilote).
     DcnEcrit { segment: u8, offset: u32, valeur: u32 },
     /// Un verbe au codec audio actif.
@@ -283,6 +285,7 @@ impl Commande {
             Commande::DcnRom { .. } => 159,
             Commande::DcnMode { .. } => 160,
             Commande::GpuSdma { .. } => 161,
+            Commande::GpuGfx => 162,
         }
     }
 
@@ -974,6 +977,7 @@ pub fn analyse(ligne: &[u8]) -> Result<Commande, Erreur> {
             combien: entier_borne(ligne, "n", 1, SERIAL_READ_MAX as u64)? as u16,
         }),
         b"gpu sdma" => Ok(Commande::GpuSdma { etape: entier_borne(ligne, "etape", 0, 11)? as u8 }),
+        b"gpu gfx" => Ok(Commande::GpuGfx),
         b"dcn mode" => Ok(Commande::DcnMode {
             action: entier_borne(ligne, "action", 0, 7)? as u8,
             delai_s: entier_borne(ligne, "delai", 5, 3600)? as u16,

@@ -335,6 +335,10 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
             crate::drivers::amd::sdma::releve_json(t);
             true
         }
+        Commande::GpuGfx => {
+            crate::drivers::amd::gfx::releve_json(t);
+            true
+        }
         Commande::DcnMode { action, delai_s } => {
             if action == 5 {
                 crate::gui::mesures_sortie::reference::remet_a_zero();
