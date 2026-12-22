@@ -88,7 +88,7 @@ mod materiel {
     use crate::drivers::composition_gpu::{sources, R};
     use crate::drivers::virtio_gpu::CoucheGpu as Couche;
     use core::fmt::Write;
-    use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::*};
+    use core::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::*};
 
     const MICROCODE: &str = "/lib/firmware/amdgpu/green_sardine_sdma.bin";
 
@@ -389,8 +389,8 @@ mod materiel {
 
     /// Table GART a un niveau : `octets` de memoire ordinaire contigue, vus
     /// a `GART + decalage`.
-    fn projette(g: Gpu, decalage: u64, phys: u64, octets: u64) {
-        ecrit_table(g, decalage, (0..octets.div_ceil(4096)).map(|i| entree(phys + i * 4096)));
+    fn projette(g: Gpu, decalage: u64, phys: u64, octets: u64, page: fn(u64) -> u64) {
+        ecrit_table(g, decalage, (0..octets.div_ceil(4096)).map(|i| page(phys + i * 4096)));
     }
     fn ecrit_table(g: Gpu, decalage: u64, entrees: impl Iterator<Item = u64>) {
         for (i, v) in entrees.enumerate() {
@@ -422,6 +422,9 @@ mod materiel {
     }
     /// Oublie les traductions retenues (moteur d'invalidation 17, VMID 0).
     fn purge(g: Gpu) -> Result<(), &'static str> {
+        if injectee(2) {
+            return Err("purge-injectee");
+        }
         g.ecrit(MMHUB + 0x6f4, 1 | 0x7c_0000);
         if jusqua(50, || g.lit(MMHUB + 0x706) & 1 != 0) { Ok(()) } else { Err("purge-muette") }
     }
@@ -436,8 +439,8 @@ mod materiel {
         let octets = (IMAGE + 1024) * 4;
         let phys = |v: &alloc::vec::Vec<u32>| crate::kernel::heap::phys_dans_arene(v.as_ptr() as *const u8, octets).ok_or("tas-non-contigu");
         let (ps, pr) = (phys(&source)?, phys(&retour)?);
-        projette(g, 0, ps & !4095, octets as u64 + 4096);
-        projette(g, 8 << 20, pr & !4095, octets as u64 + 4096);
+        projette(g, 0, ps & !4095, octets as u64 + 4096, entree_lue);
+        projette(g, 8 << 20, pr & !4095, octets as u64 + 4096, entree);
         if !e.gart {
             ouvre_gart(g)?;
             e.gart = true;
@@ -451,8 +454,17 @@ mod materiel {
         let tout = (0, 0, 1920, 1080);
         soumet(g, e, &[&remplissage(vram, 4 << 20, 0), &remplissage(vram + (4 << 20), 4 << 20, 0)])?;
         e.rectangle_us = soumet(g, e, &[&rectangle(ms, vram, 1920, z)])?;
-        e.retour_us = soumet(g, e, &[&rectangle(vram, mr, 1920, tout)])?;
+        e.retour_us = match soumet(g, e, &[&rectangle(vram, mr, 1920, tout)]) {
+            Ok(us) => us,
+            Err(raison) => {
+                // Le moteur ecrit peut-etre encore : ne jamais rendre ce tampon.
+                core::mem::forget(retour);
+                return Err(raison);
+            }
+        };
         e.octets += 2 * IMAGE as u64 * 4;
+        // Les deux tampons vont etre rendus au tas.
+        ferme_essais(g)?;
         let faux = (0..IMAGE).filter(|&i| {
             let (x, y) = ((i % 1920) as u32, (i / 1920) as u32);
             let dedans = x >= z.0 && x < z.2 && y >= z.1 && y < z.3;
@@ -466,6 +478,12 @@ mod materiel {
         e.processeur_us = (monotonic_ns() - t) / 1000;
         crate::serial_println!("BOUCHAUD_SDMA gart points_faux={} rectangle_us={} retour_us={}", faux, e.rectangle_us, e.retour_us);
         if faux != 0 { Err("gart-faux") } else { Ok(()) }
+    }
+
+    /// Bureau et comparaison (16 Mio) hors d'atteinte du moteur.
+    fn ferme_essais(g: Gpu) -> Result<(), &'static str> {
+        ecrit_table(g, 0, core::iter::repeat_n(0, (APPLICATIONS / 4096) as usize));
+        purge(g)
     }
 
     /// Le moteur au travail pour le bureau.
@@ -492,7 +510,7 @@ mod materiel {
         let image = crate::drivers::gfx::image_bureau().ok_or("bureau-absent")?;
         let phys = crate::kernel::heap::phys_dans_arene(image.0 as *const u8, IMAGE * 4).ok_or("tas-non-contigu")?;
         let g = ouvre()?;
-        projette(g, 0, phys & !4095, IMAGE as u64 * 4 + 4096);
+        projette(g, 0, phys & !4095, IMAGE as u64 * 4 + 4096, entree_lue);
         // La VRAM garde n'importe quoi au demarrage : aucune page d'office.
         ecrit_table(g, APPLICATIONS, core::iter::repeat_n(0, PLACES * PAGES_PAR_PLACE));
         purge(g)?;
@@ -531,10 +549,21 @@ mod materiel {
     fn ecarte(garde: &mut Option<Service>) {
         if let Some(s) = garde.take() {
             arrete(s.g);
+            ferme_tout(s.g);
         }
+        A_RELANCER.store(true, Release);
         PANNES.fetch_add(1, Relaxed);
         EN_SERVICE.store(false, Release);
         crate::serial_println!("BOUCHAUD_SDMA panne=1 retour=processeur");
+    }
+    /// Le moteur a ete arrete : son anneau est a refaire avant tout essai.
+    static A_RELANCER: AtomicBool = AtomicBool::new(false);
+    /// Hors service, plus aucune page de memoire ordinaire n'est atteignable.
+    fn ferme_tout(g: Gpu) {
+        ecrit_table(g, 0, core::iter::repeat_n(0, PAGES as usize));
+        if purge(g).is_err() {
+            crate::serial_println!("BOUCHAUD_SDMA fermeture=purge-muette moteur=arrete");
+        }
     }
     /// Ecarte hors d'une trame : le prochain `attend` doit le dire.
     static PERDU: AtomicBool = AtomicBool::new(false);
@@ -655,6 +684,9 @@ mod materiel {
         for (r, v) in echange {
             mots.extend_from_slice(&registre(r, v));
         }
+        if injectee(1) {
+            s.g.maj(SDMA + 0x2a, 1, 1);
+        }
         s.anneau.pousse(s.g, core::iter::once(&mots[..]));
         s.depart_ns = monotonic_ns();
         TRAMES.fetch_add(1, Relaxed);
@@ -686,14 +718,19 @@ mod materiel {
         let Some(phys) = crate::kernel::heap::phys_dans_arene(relu.as_ptr() as *const u8, octets) else { return };
         let mut garde = SERVICE.lock();
         let Some(s) = garde.as_mut() else { return };
-        projette(s.g, 8 << 20, phys & !4095, octets as u64 + 4096);
+        projette(s.g, 8 << 20, phys & !4095, octets as u64 + 4096, entree);
         if purge(s.g).is_err() {
+            ecarte(&mut garde);
+            PERDU.store(true, Release);
+            core::mem::forget(relu);
             return;
         }
         let vers = GART + (8 << 20) + (phys & 4095);
         s.anneau.pousse(s.g, core::iter::once(&rectangle(mc, vers, 1920, (0, 0, 1920, 1080))[..]));
         if !jusqua(20, || s.anneau.fini(s.g)) {
             // Le moteur ecrit peut-etre encore : ne jamais rendre ce tampon.
+            ecarte(&mut garde);
+            PERDU.store(true, Release);
             core::mem::forget(relu);
             return;
         }
@@ -728,7 +765,14 @@ mod materiel {
 
     fn arrete(g: Gpu) {
         g.maj(SDMA + 0x80, 1, 0);
+        g.maj(SDMA + 0x8a, 1, 0);
         g.maj(SDMA + 0x2a, 1, 1);
+    }
+    /// Pannes provoquees par le labo : 0 aucune, 1 moteur arrete juste avant
+    /// la prochaine trame, 2 prochaine purge donnee pour muette.
+    static INJECTION: AtomicU8 = AtomicU8::new(0);
+    fn injectee(n: u8) -> bool {
+        INJECTION.compare_exchange(n, 0, AcqRel, Relaxed).is_ok()
     }
     /// Panique : plus aucune commande, sans verrou.
     pub fn urgence() {
@@ -741,10 +785,21 @@ mod materiel {
     /// Rend l'anneau aux essais ; le bureau reprend au processeur.
     fn retire(e: &mut Etat) {
         attend();
-        if let Some(s) = SERVICE.lock().take() {
+        let mut garde = SERVICE.lock();
+        // Une trame a pu partir depuis : le moteur au repos, ou ecarte.
+        if garde.as_ref().is_some_and(|s| !jusqua(8, || s.anneau.fini(s.g))) {
+            ecarte(&mut garde);
+            PERDU.store(true, Release);
+        }
+        if let Some(s) = garde.take() {
             e.anneau = s.anneau;
+            ferme_tout(s.g);
         }
         EN_SERVICE.store(false, Release);
+        drop(garde);
+        if A_RELANCER.swap(false, AcqRel) {
+            e.pret = false;
+        }
     }
 
     /// Remplissage puis copie de 8 Mio, relus au processeur.
@@ -811,13 +866,20 @@ mod materiel {
         if etape == 3 {
             return Ok("copie-prouvee");
         }
-        prouve_gart(g, e)?;
+        if let Err(raison) = prouve_gart(g, e) {
+            // Moteur dans un etat inconnu : arrete, pages fermees, a refaire.
+            arrete(g);
+            ferme_tout(g);
+            e.pret = false;
+            return Err(raison);
+        }
         if etape == 4 { Ok("gart-prouve") } else { met_en_service(e) }
     }
 
     /// Essai du labo. Etapes cumulees : 1 alimentation, 2 microcode, 3 anneau,
     /// remplissage et copie, 4 memoire ordinaire, 5 en service, 6 retire, 7 comparer l'image affichee,
-    /// 8 et 9 applications lues directement ou non. Le chien de garde redemarre une machine figee.
+    /// 8 et 9 applications lues directement ou non, 10 et 11 provoquer une
+    /// panne (moteur arrete en pleine trame, purge muette). Le chien de garde redemarre une machine figee.
     pub fn essaie(etape: u8) -> bool {
         if etape == 7 {
             VERIFIE.store(en_service(), Release);
@@ -826,6 +888,10 @@ mod materiel {
         if etape == 8 || etape == 9 {
             DIRECTE.store(etape == 8, Release);
             return true;
+        }
+        if etape == 10 || etape == 11 {
+            INJECTION.store(if en_service() { etape - 9 } else { 0 }, Release);
+            return en_service();
         }
         let mut garde = ETAT.lock();
         let e = garde.get_or_insert_with(Etat::default);

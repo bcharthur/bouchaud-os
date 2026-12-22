@@ -106,9 +106,19 @@ static void balance(void)
     assert(gp_balance(&t, l, 3, order, 0) == 1 && asked[78] == 1);
 }
 
+static void rearm(void)
+{
+    assert(!gp_may_rearm(0, 0, GP_REARM_AFTER));
+    assert(!gp_may_rearm(1, 0, GP_REARM_AFTER - 1));
+    assert(gp_may_rearm(1, 0, GP_REARM_AFTER));
+    assert(gp_may_rearm(9, GP_REARM_MAX - 1, GP_REARM_AFTER));
+    assert(!gp_may_rearm(9, GP_REARM_MAX, 100 * GP_REARM_AFTER));
+}
+
 int main(void)
 {
     guard();
+    rearm();
     native();
     balance();
     puts("GRAPHISMED_POLITIQUE_OK");

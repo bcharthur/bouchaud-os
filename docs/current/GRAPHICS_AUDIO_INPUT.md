@@ -23,6 +23,8 @@ Le micrologiciel laisse l'écran en 1080p60, le bureau compose au processeur et 
 
 **Composition directe.** Une fenêtre à deux tampons n'est plus recopiée dans l'image du bureau : le moteur lit ses pages, projetées en lecture seule, et pose à l'écran ses morceaux visibles. Le processeur ne dessine que ce qui passe devant (menus, ombres, Dock). Un tampon n'est rendu à l'application qu'une fois sa lecture finie, et ses pages quittent la table avant d'être libérées. Bornes : sept surfaces de 16 Mio. L'étape 7 compare l'écran à l'image attendue, point par point. C'est de la copie : ni mélange, ni mise à l'échelle, ni 3D.
 
+**Panne du moteur.** Un moteur muet, ou une purge de traductions sans réponse, l'arrête : toutes les pages quittent sa table, le bureau recopie tout au processeur. Vingt secondes plus tard, `graphismed` le remet en marche depuis zéro avec les mêmes preuves qu'au démarrage, trois fois au plus par démarrage. Hors service, le moteur n'atteint aucune page de mémoire ordinaire ; en service, il ne peut que la lire, sauf pendant une comparaison. Un tampon qu'il écrit peut-être encore n'est jamais rendu au tas. Le labo provoque les deux pannes : étape 10 (moteur réellement arrêté avant une trame), étape 11 (purge donnée pour muette).
+
 Trigkey, `522b493b`, vue distante fermée, même image avec le mode direct coupé puis en service :
 
 | Scène | Dessin du bureau par image, coupé | en service |
