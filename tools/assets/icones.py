@@ -231,6 +231,15 @@ def insights(p):
     return tuile("creme", pose(s, p), p)
 
 
+def reseau(p):
+    # Les couches du reseau, empilees ; celle du dessus en ambre.
+    lignes = ((150, "marine"), (104, "bleuvif"), (58, "ambre")) if p else (
+        (166, "marine"), (130, "bleuvif"), (94, "bleuclair"), (58, "ambre"))
+    ep = 38 if p else 28
+    s = "".join(bloc(50, y, 156, ep, 12, f"url(#{f})") for y, f in lignes)
+    return tuile("blanc", pose(s, p), p)
+
+
 def logiciels(p):
     # Un colis : couvercle, corps, ruban ambre.
     corps = '<path d="M52 108h152v70q0 22-22 22H74q-22 0-22-22z" fill="url(#bleuvif)"/>'
@@ -276,7 +285,7 @@ def image(p):
 
 
 APPS = {f.__name__: f for f in (navigateur, calculatrice, terminal, fichiers, edition, notes, insights,
-                                moniteur, journal, taches, doom, lanceur, logiciels)}
+                                moniteur, journal, taches, doom, lanceur, logiciels, reseau)}
 APPS["services"] = reglages
 # Types de fichiers qui partagent la matiere des tuiles (20 et 48 px).
 FICHIERS = {"corbeille": corbeille, "image": image}
