@@ -9,9 +9,9 @@
      (au moins autant de lignes), Fin / Page haut defilent ;
   4. capture d'ecran ; aucune panique.
 
-`--temoin` : la meme sequence SANS /bin/journal-gui dans l'image -- le bureau
-retombe sur l'ancien Journal dessine par le noyau (`gui/apps/journal.rs`). La
-capture du temoin sert de reference visuelle : la fenetre doit etre la meme.
+`--temoin` : la meme sequence SANS /bin/journal-gui dans l'image -- le noyau n'a
+plus de Journal a lui : il refuse le lancement, le dit, et le bureau continue
+de composer.
 
 Sortie : BANC_JOURNAL_OK, ou BANC_JOURNAL_ECHEC (code 1).
 """
@@ -57,8 +57,9 @@ class Banc(BancUtilisable):
     def joue(self):
         if self.o.temoin:
             echec = self.attend(r"BOUCHAUD_APP_LAUNCH_ERROR chemin=/bin/journal-gui", self.o.attente_boot)
-            self.exige(echec is not None, "temoin : journal-gui absent, le bureau retombe sur le Journal noyau")
-            time.sleep(4)
+            self.exige(echec is not None, "temoin : journal-gui absent, le lancement est refuse et dit")
+            avant = self.taille()
+            self.exige(self.attend(r"\[GPU-COMPOSITION\] .*trames_bureau=", 60, avant) is not None, "temoin : le bureau tourne toujours")
             self.capture("journal-temoin")
             self.exige(not FATAL.search(self.texte()), "aucune panique noyau")
             return

@@ -31,19 +31,13 @@ Chaque composant est décrit dans un tableau de propriétés, puis par ses primi
 - **Primitives nécessaires :** aucune.
 - **Supprimable :** **supprimé**.
 
-### `apps/notes.rs`, `apps/rustpad.rs` (710 lignes)
+### `apps/notes.rs`, `apps/rustpad.rs`
 
 | Propriété | Valeur |
 |---|---|
 | Responsabilité | Éditeurs de texte |
-| Dépendances | `ramfs`, `font`, `widgets` |
-| Pourquoi dans le noyau | Accès direct au ramfs et aux polices TrueType |
 | Cible | Ring 3, client BOGU |
-
-- **Primitives nécessaires :**
-  - accès fichiers (POSIX existe déjà : `open`, `read`, `write`) ;
-  - rendu de texte de qualité côté client.
-- **Supprimable :** `notes.rs` et `rustpad.rs` entiers, plus leurs aiguillages dans `apps/mod.rs`.
+| État | Notes : **fait** (`notes-gui`, aussi depuis la recherche et Fichiers), `notes.rs` **supprimé**. Rustpad (379 lignes) : à faire, il exécute son code par `lang/`. |
 
 ### `apps/file_explorer.rs`, `atelier/fichiers.rs` (1 311 lignes)
 
@@ -81,17 +75,13 @@ Chaque composant est décrit dans un tableau de propriétés, puis par ses primi
 - **Primitives nécessaires :** un appel natif « état des services » en lecture.
 - **Supprimable :** `apps/services.rs` (902 lignes).
 
-### `apps/journal.rs`, `insights.rs`, `system_info.rs`, `releve.rs` (464 lignes)
+### `apps/journal.rs`, `insights.rs`, `system_info.rs`, `releve.rs`
 
 | Propriété | Valeur |
 |---|---|
 | Responsabilité | Journal, mesures, informations système |
-| Dépendances | blackbox, compteurs `[PROC-STAT]` |
-| Pourquoi dans le noyau | Lisent des compteurs internes |
 | Cible | Ring 3 |
-
-- **Primitives nécessaires :** lecture des compteurs (un `/proc` minimal ou un appel natif).
-- **Supprimable :** les quatre fichiers.
+| État | Journal et Moniteur : **faits** (`journal-gui`, `moniteur-gui`), `journal.rs` et `system_info.rs` **supprimés**. Insights et `releve.rs` (110 lignes) restent : `banc_atelier.py` mesure le bureau avec cette fenêtre. |
 
 ### `window_manager.rs`, `window.rs`, `windowing/*` (4 319 lignes)
 
