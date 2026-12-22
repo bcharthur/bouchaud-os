@@ -32,6 +32,23 @@
 # tools/update/test_durabilite.rs (reordering, torn sectors). This harness
 # proves the guest side: the kernel's cache, fsync, rename and directory
 # fsync under abrupt death.
+# La coupure peut laisser un prefixe ANSI seul. Supprimer la ligne
+# incomplete AVANT le nettoyage, sinon on perd le dernier acquittement.
+nettoie_serie() {
+  sed -E 's/\x1b\[[0-9;]*m//g' | tr -d '\r' | grep -av '+ ' || [[ $? == 1 ]]
+}
+
+lignes_completes() {
+  if [[ $(tail -c 1 "$1" | wc -l) == 1 ]]; then
+    nettoie_serie < "$1"
+  else
+    sed '$d' "$1" | nettoie_serie
+  fi
+}
+
+# Permet aux tests de rejouer les journaux sans demarrer de VM.
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
+
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 BOOT=${1:?usage: run_coupure_persistance.sh BOOTIMAGE [CYCLES]}
@@ -55,9 +72,8 @@ for ((c = 1; c <= CYCLES; c++)); do
   qemu-system-x86_64 "${accel[@]}" -smp "$SMP" -m 2048 -display none -no-reboot \
     -drive "format=raw,file=$BOOT" -drive "format=raw,file=$OUT/disque.img" -serial "file:$log" >/dev/null 2>&1 &
   pid=$!
-  propre() { sed -E 's/\x1b\[[0-9;]*m//g' "$log" | tr -d '\r' | grep -av '+ ' || true; }
-  # Same, minus a last line the cut left unterminated.
-  complet() { if [ -n "$(tail -c 1 "$log")" ]; then propre | sed '$d'; else propre; fi; }
+  propre() { nettoie_serie < "$log"; }
+  complet() { lignes_completes "$log"; }
   fin=$((SECONDS + 240)); relu=""
   while (( SECONDS < fin )) && kill -0 "$pid" 2>/dev/null; do
     relu=$(propre | grep -aoE 'COUPURE_RELU version=[0-9]+ coherent=[01] raison=[a-z_]+' | head -n 1 || true)

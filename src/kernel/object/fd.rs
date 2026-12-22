@@ -817,6 +817,20 @@ impl FdTable {
 pub fn device_for_path(path: &str) -> Option<FdKind> {
     // BOUCHAUD_VFS_MONTAGES_V1 : `/dev` et `/proc` sont des systemes montes,
     // resolus par la table de montages ; `None` : le RAMFS sert le chemin.
+    //
+    // BOUCHAUD_VFS_CHEMIN_CANONIQUE_V1 : la table compare des chemins
+    // canoniques (`"/proc/./12"`, `"/dev//null"`). La barre finale, que la
+    // normalisation retire, est rendue : `Table::ouvre` exige alors un
+    // repertoire, sans ouvrir le fichier.
+    let canonique;
+    let path = if path.starts_with('/') && !crate::fs::vfs::deja_canonique(path) {
+        let mut c = crate::kernel::security::path::normalize_absolute(path);
+        if path.ends_with('/') && c.len() > 1 { c.push('/'); }
+        canonique = c;
+        canonique.as_str()
+    } else {
+        path
+    };
     let (ouverture, _vnode) = montages().ouvre(path)?;
     Some(match ouverture {
         crate::fs::vfs::Ouverture::Objet(kind) => kind,
@@ -898,12 +912,15 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for DevFs {
                     "null", "zero", "random", "urandom", "tty", "console", "stdin", "stdout",
                     "stderr", "tty0", "tty1", "tty2", "fb0", "fb", "dsp", "dsp0", "audio",
                 ].iter().map(|n| Entree::fichier(n)).collect();
-                for d in ["input", "vc", "graphics", "sound"] {
+                for d in ["input", "vc", "graphics", "sound", "fd"] {
                     e.push(Entree::dossier(d));
                 }
                 if gpu { e.push(Entree::dossier("dri")); }
                 e
             }
+            // BOUCHAUD_DESCRIPTEUR_PAR_CHEMIN_V1 : les descripteurs ouverts du
+            // processus courant ; les ouvrir est servi par `openat`.
+            "fd" => descripteurs_ouverts(),
             "input" => alloc::vec![Entree::fichier("event0"), Entree::fichier("event1")],
             "vc" => alloc::vec![Entree::fichier("0")],
             "graphics" => alloc::vec![Entree::fichier("fb0")],
@@ -912,6 +929,14 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for DevFs {
             _ => return None,
         })
     }
+}
+
+/// Les descripteurs ouverts du processus courant, un fichier par numero.
+fn descripteurs_ouverts() -> Vec<crate::fs::vfs::Entree> {
+    let numeros = crate::kernel::task::current_process().files.lock().numeros(0, u32::MAX);
+    numeros.into_iter()
+        .map(|n| crate::fs::vfs::Entree { nom: alloc::format!("{}", n), dossier: false })
+        .collect()
 }
 
 struct ProcFs;
@@ -1012,8 +1037,13 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
                 }
                 e
             }
-            "self" => ["stat", "status", "cmdline", "maps", "smaps", "mounts", "reveil", "fil"]
-                .iter().map(|n| Entree::fichier(n)).collect(),
+            "self" => {
+                let mut e: Vec<Entree> = ["stat", "status", "cmdline", "maps", "smaps", "mounts", "reveil", "fil"]
+                    .iter().map(|n| Entree::fichier(n)).collect();
+                e.push(Entree::dossier("fd"));
+                e
+            }
+            "self/fd" => descripteurs_ouverts(),
             "bouchaud" => alloc::vec![
                 Entree::fichier("memoire"), Entree::fichier("ota"), Entree::fichier("appels"),
                 Entree::fichier("journal"), Entree::fichier("journal_octets"),
@@ -1335,6 +1365,7 @@ fn proc_stat_processus(pid: u32) -> Option<Vec<u8>> {
     // Le parser Ladybird epingle lit exactement 14=utime, 15=stime, 24=rss.
     // On fournit aussi ppid, nombre de threads et vsize pour rester utile aux
     // autres consommateurs. `comm` est nettoye car le parser amont emploie %s.
+    // Le ppid est celui de `status` (`ppid_visible`) : un orphelin a 1 pour pere.
     let mut nom = c.nom.rsplit('/').next().unwrap_or(&c.nom).replace(' ', "_");
     nom = nom.replace(')', "_");
     let rss_pages = c.rss_octets / crate::kernel::vmm::PAGE_SIZE;
@@ -1347,7 +1378,7 @@ fn proc_stat_processus(pid: u32) -> Option<Vec<u8>> {
         c.pid,
         nom,
         c.etat as char,
-        c.ppid,
+        crate::kernel::task::ppid_visible(c.ppid),
         proc_ticks(c.user_ns),
         proc_ticks(c.system_ns),
         c.threads,
