@@ -273,7 +273,7 @@ pub fn trame_possible() -> bool {
 /// fenetres a l'ecran sans passer par l'image du bureau ? Une vue distante, qui
 /// lit cette image, la recoit de `composition::sert_la_vue`, a sa cadence.
 pub fn composition_directe() -> bool {
-    crate::drivers::dcn_echange::actif() && crate::drivers::amd_sdma::directe()
+    crate::drivers::dcn_echange::actif() && crate::drivers::amd::sdma::directe()
         && width() == 1920
 }
 
