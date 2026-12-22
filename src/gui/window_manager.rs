@@ -984,6 +984,7 @@ fn boucle() {
             crate::gui::composition::materialise(&wins);
             crate::net::diag_distant::observation::pompe();
         }
+        crate::gui::composition::sert_la_vue(&wins, crate::kernel::timer::monotonic_ns());
         if crate::drivers::son_test::pompe() {
             degats.tout();
         }
@@ -1264,6 +1265,9 @@ fn boucle() {
         let boutons = crate::drivers::mouse::buttons() as u32 | appui_rejoue as u32;
         let flux = crate::net::diag_distant::VUE.active();
         if (mxu, myu) != derniere_souris || boutons != derniers_boutons || flux != flux_brdp {
+            // Une vue qui s'ouvre sur un bureau immobile attend aussi les
+            // fenetres que le GPU pose.
+            if flux && !flux_brdp { crate::gui::composition::vue_due(); }
             flux_brdp = flux;
             if centre_ouvert {
                 crate::gui::visuels_centre::pointeur(mxu as i32, myu as i32, boutons);
@@ -2486,7 +2490,7 @@ fn boucle() {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
-        let echeance = [echeance, crate::drivers::dcn_mode::echeance_ns()].into_iter().flatten().min();
+        let echeance = [echeance, crate::drivers::dcn_mode::echeance_ns(), crate::gui::composition::vue_echeance_ns()].into_iter().flatten().min();
         match echeance {
             // Echeance deja atteinte : reboucler tout de suite plutot que de
             // payer deux changements de contexte pour un sommeil nul.
@@ -2974,6 +2978,7 @@ fn ferme_trame(
         *trame_gpu_due = true;
     } else {
         *plan_gpu_precedent = plan_gpu;
+        crate::gui::composition::vue_due();
     }
     for w in wins.iter_mut() {
         if let Some(c) = w.app.client_mut() { c.degat_gpu = Rect::default(); }
