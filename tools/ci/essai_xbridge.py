@@ -5,6 +5,7 @@
 RACINE_MUSL contient usr/bin/Xvfb (volume RustRover deplie) ; elle reste intacte
 (superposition jetable dans un espace de noms sans privilege).
 """
+import atexit
 import os
 import select
 import socket
@@ -111,6 +112,8 @@ def dedans(racine):
            "PATH": "/usr/bin:/bin"}
     p = subprocess.Popen(["/xbridge"], env=env, pass_fds=(la.fileno(), surface), preexec_fn=lambda: os.chroot(racine),
                          cwd=racine, stderr=subprocess.PIPE, text=True)
+    # Un essai rouge ne laisse pas Xvfb derriere lui.
+    atexit.register(p.terminate)
     for ligne in p.stderr:
         if "XBRIDGE_PRET" in ligne:
             break
@@ -185,6 +188,20 @@ def dedans(racine):
         for _ in range(abs(delta)):
             assert x.attend(4)[1] == bouton
     print("PASS molette")
+    # BOUCHAUD_XBRIDGE_TAILLE_V1 : l'ecran X suit la fenetre du bureau et le
+    # logiciel la remplit, dans les deux sens. 400 x 300 couvre plus de la moitie
+    # de 480 x 360 ; au depart, elle ne couvrait pas la moitie de 800 x 540.
+    def geometrie(f):
+        x.s.sendall(struct.pack("<BxHI", 14, 2, f))
+        return struct.unpack("<HH", x.reponse()[16:20])
+    assert geometrie(x.f) == (400, 300)
+    for l, h in ((480, 360), (800, 540), (640, 400)):
+        envoie(0x101, struct.pack("<IIII", 1, l, h, 0))
+        fin = time.time() + 5
+        while (geometrie(x.racine), geometrie(x.f)) != ((l, h), (l, h)):
+            assert time.time() < fin, f"taille {l}x{h} non suivie : {geometrie(x.racine)} {geometrie(x.f)}"
+            time.sleep(0.05)
+    print("PASS changement de taille")
     envoie(0x106, b"")
     p.wait(8)
     assert os.path.exists(f"{racine}/tmp/reglages"), "application tuee avant d'avoir enregistre"
