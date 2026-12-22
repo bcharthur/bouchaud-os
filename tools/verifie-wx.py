@@ -224,7 +224,7 @@ def regle_exception_jit_bornee(wx, mem, capacites, profil, politique, memoire, f
     """BOUCHAUD_JIT_RWX_V1 : UNE exception, et rien qu'elle.
 
     Une JVM (HotSpot) ecrit son code compile dans des pages qu'elle execute.
-    L'exception l'autorise pour un lanceur Java installe par root, sur de la
+    L'exception l'autorise pour un lanceur Java ou Wine installe par root, sur de la
     memoire anonyme et privee. Chaque condition retiree ouvrirait W^X a un
     autre programme : on les verifie une par une.
     """
@@ -274,13 +274,13 @@ def regle_exception_jit_bornee(wx, mem, capacites, profil, politique, memoire, f
     if eligible is None:
         fautes.append("profile.rs : eligible_jit_rwx introuvable.")
     else:
-        if "RuntimeJava" not in eligible or "!no_new_privs" not in eligible:
+        if "RuntimeJit" not in eligible or "!no_new_privs" not in eligible:
             fautes.append(
                 "profile.rs : eligible_jit_rwx ne se limite plus au profil "
-                "RuntimeJava hors no_new_privs."
+                "RuntimeJit hors no_new_privs."
             )
         profils = re.findall(r"SecurityProfile::(\w+)", eligible)
-        if set(profils) != {"RuntimeJava"}:
+        if set(profils) != {"RuntimeJit"}:
             fautes.append(
                 "profile.rs : eligible_jit_rwx nomme d'autres profils : %s"
                 % ", ".join(sorted(set(profils)))
@@ -290,7 +290,7 @@ def regle_exception_jit_bornee(wx, mem, capacites, profil, politique, memoire, f
     if accorde is None:
         fautes.append("policy.rs : accorde_jit_rwx introuvable.")
     else:
-        if "eligible_jit_rwx(" not in accorde or "image_java_sure" not in accorde:
+        if "eligible_jit_rwx(" not in accorde or "image_jit_sure" not in accorde:
             fautes.append(
                 "policy.rs : accorde_jit_rwx n'exige plus le profil eligible ET "
                 "une image verifiee (proprietaire root, non inscriptible)."
@@ -301,16 +301,24 @@ def regle_exception_jit_bornee(wx, mem, capacites, profil, politique, memoire, f
             fautes.append(
                 "policy.rs : JIT_RWX est accorde ailleurs que dans accorde_jit_rwx."
             )
-    lanceur = corps(politique, "pub fn lanceur_java_de_confiance(")
+    lanceur = corps(politique, "pub fn lanceur_jit_de_confiance(")
     if lanceur is None:
-        fautes.append("policy.rs : lanceur_java_de_confiance introuvable.")
+        fautes.append("policy.rs : lanceur_jit_de_confiance introuvable.")
     else:
-        for condition in ("runtime_java_image(", "uid == 0", "0o022"):
+        for condition in ("runtime_jit_image(", "uid == 0", "0o022"):
             if condition not in lanceur:
                 fautes.append(
-                    "policy.rs : la verification du lanceur Java ne regarde plus "
+                    "policy.rs : la verification du lanceur ne regarde plus "
                     "« %s »." % condition
                 )
+    # Les images eligibles : Java, et les deux chemins EXACTS de Wine.
+    jit = corps(profil, "pub fn runtime_jit_image(")
+    if jit is None or "".join(jit.split()).strip("{}") != "runtime_java_image(image)||runtime_wine_image(image)":
+        fautes.append("profile.rs : d'autres images que Java et Wine recoivent JIT_RWX.")
+    wine = corps(profil, "pub fn runtime_wine_image(")
+    if wine is None or set(re.findall(r'"([^"]*)"', wine)) != {"/usr/bin/wine", "/usr/bin/wine-preloader"} \
+            or "matches!(image," not in wine or "with(" in wine:
+        fautes.append("profile.rs : Wine n'est plus designe par ses deux chemins exacts.")
 
     controle = corps(memoire, "pub fn check_protection(")
     if controle is None or "exception_jit_rwx(" not in controle:
@@ -369,7 +377,7 @@ def main():
     print(
         "W^X : les trois portes -- mmap, mprotect, chargement ELF -- refusent "
         "une page a la fois inscriptible et executable, et le refus se compte ; "
-        "seule exception : memoire anonyme privee d'un lanceur Java root (JIT_RWX)"
+        "seule exception : memoire anonyme privee d'un lanceur Java ou Wine root (JIT_RWX)"
     )
     return 0
 

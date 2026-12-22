@@ -20,7 +20,7 @@ use access::{mode_allows, sticky_allows, AccessMask};
 use capability::Capabilities;
 use credentials::{CredentialError, Credentials};
 use profile::{
-    capabilities, classify, eligible_jit_rwx, initial_capabilities, runtime_java_image,
+    capabilities, classify, eligible_jit_rwx, initial_capabilities, runtime_java_image, runtime_jit_image, runtime_wine_image,
     transition_capabilities, transition_exec, SecurityProfile,
 };
 
@@ -212,7 +212,7 @@ fn seul_le_lanceur_java_d_un_jdk_installe_est_reconnu() {
         "/usr/lib/jvm/jre8/jre/bin/java",
     ] {
         assert!(runtime_java_image(image), "{image}");
-        assert_eq!(classify(image, 1000), SecurityProfile::RuntimeJava, "{image}");
+        assert_eq!(classify(image, 1000), SecurityProfile::RuntimeJit, "{image}");
     }
     for image in [
         "/tmp/usr/lib/jvm/x/bin/java",
@@ -228,12 +228,36 @@ fn seul_le_lanceur_java_d_un_jdk_installe_est_reconnu() {
         "usr/lib/jvm/x/bin/java",
     ] {
         assert!(!runtime_java_image(image), "{image}");
-        assert_ne!(classify(image, 1000), SecurityProfile::RuntimeJava, "{image}");
+        assert_ne!(classify(image, 1000), SecurityProfile::RuntimeJit, "{image}");
     }
 }
 
 #[test]
-fn seul_runtime_java_hors_no_new_privs_est_eligible_a_jit_rwx() {
+fn seuls_les_deux_lanceurs_wine_du_systeme_sont_reconnus() {
+    for image in ["/usr/bin/wine", "/usr/bin/wine-preloader"] {
+        assert!(runtime_wine_image(image) && runtime_jit_image(image) && !runtime_java_image(image), "{image}");
+        assert_eq!(classify(image, 1000), SecurityProfile::RuntimeJit, "{image}");
+    }
+    for image in [
+        "/usr/bin/wineserver",
+        "/usr/bin/wine/x",
+        "/usr/bin/../bin/wine",
+        "/usr/bin//wine",
+        "/usr/local/bin/wine",
+        "/tmp/usr/bin/wine",
+        "/home/atelier/Applications/wine",
+        "/home/atelier/Applications/jeu/usr/bin/wine-preloader",
+        "usr/bin/wine",
+        "wine",
+        "",
+    ] {
+        assert!(!runtime_wine_image(image) && !runtime_jit_image(image), "{image}");
+        assert_ne!(classify(image, 1000), SecurityProfile::RuntimeJit, "{image}");
+    }
+}
+
+#[test]
+fn seul_runtime_jit_hors_no_new_privs_est_eligible_a_jit_rwx() {
     for profil in [
         SecurityProfile::System,
         SecurityProfile::User,
@@ -246,8 +270,8 @@ fn seul_runtime_java_hors_no_new_privs_est_eligible_a_jit_rwx() {
         assert!(!eligible_jit_rwx(profil, true), "{profil:?}");
         assert!(!capabilities(profil).contains(Capabilities::JIT_RWX), "{profil:?}");
     }
-    assert!(eligible_jit_rwx(SecurityProfile::RuntimeJava, false));
-    assert!(!eligible_jit_rwx(SecurityProfile::RuntimeJava, true));
+    assert!(eligible_jit_rwx(SecurityProfile::RuntimeJit, false));
+    assert!(!eligible_jit_rwx(SecurityProfile::RuntimeJit, true));
     assert!(!Capabilities::ALL.contains(Capabilities::JIT_RWX));
 }
 
@@ -255,11 +279,11 @@ fn seul_runtime_java_hors_no_new_privs_est_eligible_a_jit_rwx() {
 fn jit_rwx_ne_traverse_pas_l_intersection_des_droits() {
     // Meme un processus qui la porterait la perd a l'exec : seule la
     // politique (proprietaire root verifie) peut la rendre.
-    let porte = capabilities(SecurityProfile::RuntimeJava).union(Capabilities::JIT_RWX);
-    assert!(!transition_capabilities(porte, SecurityProfile::RuntimeJava).contains(Capabilities::JIT_RWX));
+    let porte = capabilities(SecurityProfile::RuntimeJit).union(Capabilities::JIT_RWX);
+    assert!(!transition_capabilities(porte, SecurityProfile::RuntimeJit).contains(Capabilities::JIT_RWX));
     let (profil, droits, nnp) =
         transition_exec(porte, false, "/usr/lib/jvm/jdk/bin/java", 0);
-    assert_eq!(profil, SecurityProfile::RuntimeJava);
+    assert_eq!(profil, SecurityProfile::RuntimeJit);
     assert!(!droits.contains(Capabilities::JIT_RWX));
     assert!(!nnp);
     assert!(!initial_capabilities("/usr/lib/jvm/jdk/bin/java", 0).contains(Capabilities::JIT_RWX));

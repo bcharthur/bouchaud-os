@@ -168,6 +168,15 @@ impl Champ {
         (d / 32, g / 32)
     }
 
+    /// Colonnes de la grille.
+    pub fn colonnes(&self) -> usize { self.colonnes }
+
+    /// Ce que `ligne` lit, pour un autre calculateur : les poids des 32 rangs
+    /// d'une maille, puis `(deplacement, gain)` de chaque noeud.
+    pub fn table(&self) -> impl Iterator<Item = i32> + '_ {
+        (0..MAILLE as i32).flat_map(catmull_rom).chain(self.noeuds.iter().flat_map(|n| [n.d, n.g]))
+    }
+
     /// Le deplacement vertical au point `(x, y)`, en 1/1024 de point.
     pub fn deplacement(&self, x: usize, y: usize) -> i32 {
         let m = MAILLE as i32;

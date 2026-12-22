@@ -8,6 +8,7 @@
 # epoll-probe.c (EPOLL_PROBE_OK : fronts, une-fois, erreurs ; meme sonde sous Linux),
 # signal-fil-probe.c (SIGNAL_FIL_PROBE_OK : tkill et tgkill, fil endormi, suspension, FUTEX_WAKE_OP),
 # gs-probe.c (GS_PROBE_OK : GS du programme, par fil ; meme sonde sous Linux),
+# prise-probe.c (PRISE_PROBE_OK : sockets locales nommees ; meme sonde sous Linux),
 # select-probe.c (SELECT_PROBE_OK : select, pselect6, champs de /proc/<pid>/stat).
 # Code 0 si MARQUE_OK est emis sans faute noyau. BO_QEMU_KVM=1 impose KVM.
 # SONDE_JOURNAL=fichier conserve le journal serie.

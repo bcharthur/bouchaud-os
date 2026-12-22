@@ -213,10 +213,10 @@ fn construit_fils(
     demande: &DemandeClone,
 ) -> (u32, String) {
     let files = parent.files.lock().clone();
-    let (cwd, umask, uid, gid, name, arguments, ecran, image_java_sure, pgid, sid) = {
+    let (cwd, umask, uid, gid, name, arguments, ecran, image_jit_sure, pgid, sid) = {
         let metadata = parent.metadata.lock();
         (metadata.cwd, metadata.umask, metadata.uid, metadata.gid, metadata.name.clone(), metadata.arguments.clone(), metadata.ecran,
-         metadata.image_java_sure, metadata.pgid, metadata.sid)
+         metadata.image_jit_sure, metadata.pgid, metadata.sid)
     };
     let signals = parent.signals.lock().clone();
     let parent_pid = parent.pid;
@@ -238,7 +238,7 @@ fn construit_fils(
         mm: task::MmCourant::new(mm),
         vfork: SpinLock::new(vfork),
         files: Arc::new(FileTable::new(files)),
-        metadata: SpinLock::new(ProcessMetadata { name, arguments, cwd, umask, uid, gid, ecran, image_java_sure, pgid, sid }),
+        metadata: SpinLock::new(ProcessMetadata { name, arguments, cwd, umask, uid, gid, ecran, image_jit_sure, pgid, sid }),
         espace_rendu: core::sync::atomic::AtomicBool::new(false),
         lifecycle: SpinLock::new(ProcessLifecycle { exit_code: 0, par_signal: false, zombie: false, threads: 1, groupe_en_sortie: false }),
         signals: SpinLock::new(child_signals),
@@ -578,12 +578,12 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
     let pid_journal = process.pid;
     // BOUCHAUD_JIT_RWX_V1 : verifie ICI, avant de reprendre le verrou du
     // processus -- la verification prend celui du systeme de fichiers.
-    let image_java_sure = crate::kernel::security::policy::lanceur_java_de_confiance(&path);
+    let image_jit_sure = crate::kernel::security::policy::lanceur_jit_de_confiance(&path);
     {
         let mut metadata = process.metadata.lock();
         metadata.name = path;
         metadata.arguments = arguments;
-        metadata.image_java_sure = image_java_sure;
+        metadata.image_jit_sure = image_jit_sure;
     }
     // BOUCHAUD_EOF_HORS_CLOSE_V1 : le pere de `posix_spawn` attend la fin de
     // fichier de ce tube CLOEXEC pour savoir que l'exec a reussi.

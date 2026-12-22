@@ -624,7 +624,7 @@ fn presente_echange(format: crate::drivers::encodage_gop::FormatGop,
     let largeur = width();
     let buf = back();
     if largeur != 1920 || buf.len() < 1920 * 1080 {
-        return couches.is_empty();
+        return couches.is_empty() && crate::drivers::amd::bureau::zones().1 == 0;
     }
     crate::drivers::dcn_echange::fin(couches, |surface, z| {
         for y in z.1 as usize..z.3 as usize {
