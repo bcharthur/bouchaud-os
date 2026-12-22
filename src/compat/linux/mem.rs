@@ -573,7 +573,7 @@ pub fn sys_mmap(
             // Les pages d'une projection privee se lisent a la premiere faute :
             // le fichier doit donc lui survivre (BOUCHAUD_SUPPRIME_OUVERT_V1).
             // Un fichier du disque systeme ne se supprime pas.
-            if !crate::fs::backing::is_disk_backed(node) {
+            if !crate::fs::backing::est_systeme(node) {
                 partage::mappe(node);
                 new_shared_node = Some(node);
             }

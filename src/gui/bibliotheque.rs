@@ -40,9 +40,8 @@ pub fn liste() -> &'static [Installee] {
 }
 
 fn lit(chemin: &str) -> Option<Vec<u8>> {
-    let fs = crate::fs::ramfs::fs();
-    let noeud = fs.resolve(chemin, 0)?;
-    Some(fs.nodes[noeud].content.clone())
+    let noeud = crate::fs::ramfs::fs().resolve(chemin, 0)?;
+    crate::fs::backing::contenu(noeud)
 }
 
 /// Relit l'etat et les manifestes ; appelee a l'ouverture du lanceur.
