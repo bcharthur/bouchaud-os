@@ -1,7 +1,7 @@
 // BOUCHAUD_CADENCE_AFFICHAGE_V1
 //
 // Le prochain battement du Compositor, cale sur la grille de l'ecran.
-// Logique pure, en microsecondes : tools/ladybird/chrome/test_cadence_grille.cpp
+// Logique pure, en microsecondes : tools/ladybird/test_cadence_grille.cpp
 #pragma once
 
 class CadenceGrille {
