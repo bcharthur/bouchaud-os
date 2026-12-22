@@ -136,6 +136,9 @@ pub fn releve(acpi: &crate::platform::pc::acpi_probe::Summary, gop: usize) {
             } else {
                 entier(mem, 4).unwrap().min((3072 - 64) * 1024)
             };
+            if !crate::drivers::gfx::prepare_echange() {
+                crate::serial_println!("BOUCHAUD_DCN_ECHANGE pret=0");
+            }
             if crate::drivers::dcn_curseur::prepare(limite as u32, gop as u64).is_none() {
                 crate::serial_println!("BOUCHAUD_DCN_CURSEUR pret=0 repli=cpu");
             }
