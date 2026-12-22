@@ -2210,10 +2210,8 @@ fn boucle() {
                 // Le fond que le GPU ne peint plus : l'image du bureau ne l'a pas.
                 let fond_avant = fond_gpu;
                 fond_gpu.1 = crate::gui::atelier::fond::confie_au_gpu(
-                    calques.iter().filter(|c| c.element != Element::Fond).map(|c| {
-                        let b = c.bornes_dessin;
-                        crate::drivers::composition_gpu::R::neuf(b.x, b.y, b.largeur as i32, b.hauteur as i32)
-                    }), &mut fond_gpu.0, fond_n != 0);
+                    calques.iter().filter(|c| !matches!(c.element, Element::Fond | Element::Widget)).map(en_r),
+                    calques.iter().find(|c| c.element == Element::Widget).map(en_r), &mut fond_gpu.0, fond_n != 0);
                 for z in &fond_avant.0[..fond_avant.1] {
                     let mut reste = [crate::drivers::composition_gpu::R::default(); 64];
                     let n = crate::drivers::composition_gpu::soustrait(*z, &fond_gpu.0[..fond_gpu.1], &mut reste)
@@ -2546,6 +2544,11 @@ fn boucle() {
     crate::gui::atelier::effets::oublie_tout();
     fb::leave();
     crate::serial_println!("[gui] window manager ferme");
+}
+
+fn en_r(c: &Calque) -> crate::drivers::composition_gpu::R {
+    let b = c.bornes_dessin;
+    crate::drivers::composition_gpu::R::neuf(b.x, b.y, b.largeur as i32, b.hauteur as i32)
 }
 
 /// `zones` moins ce que le GPU peint : la part du processeur.

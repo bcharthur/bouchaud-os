@@ -122,14 +122,15 @@ fn champ() -> Option<&'static Champ> {
 /// BOUCHAUD_FOND_GPU_V1 -- la part du fond que le GPU peint a cette trame : la
 /// bande mobile, moins tout ce que `caches` (les bornes des autres calques)
 /// touche. Remplit `zones` et rend leur nombre ; zero : tout au processeur.
-/// `avance` : le champ vient d'avancer.
-pub fn confie_au_gpu(caches: impl Iterator<Item = R>, zones: &mut [R; bureau::ZONES_MAX], avance: bool) -> usize {
+/// `avance` : le champ vient d'avancer. `widgets` : leurs bornes, s'ils
+/// reposent sur le fond ; le GPU les pose alors avec leur verre.
+pub fn confie_au_gpu(caches: impl Iterator<Item = R>, widgets: Option<R>, zones: &mut [R; bureau::ZONES_MAX], avance: bool) -> usize {
     use crate::drivers::composition_gpu::soustrait;
     // SAFETY : voir `anime`.
     let epoque = unsafe { *core::ptr::addr_of!(EPOQUE) };
     if bureau::image_voulue() {
-        if let Some(Pixels::Compact(p)) = pret() {
-            bureau::depose(epoque, p.clone());
+        if let (Some(Pixels::Compact(p)), Some(v)) = (pret(), verre()) {
+            bureau::depose(epoque, [p.clone(), v.clone()]);
         }
     }
     // Hors service, la premiere trame depose le champ avec le reste.
@@ -138,7 +139,9 @@ pub fn confie_au_gpu(caches: impl Iterator<Item = R>, zones: &mut [R; bureau::ZO
     let (l, h) = (fb::width() as i32, fb::height() as i32);
     let bande = R::neuf(0, fond_anime::MARGE_HAUT as i32, l, h - (fond_anime::MARGE_HAUT + fond_anime::MARGE_BAS) as i32);
     let mut trous = [R::default(); 32];
-    let mut t = 0;
+    // Les widgets d'abord : le fond nu s'arrete a leurs bornes.
+    trous[0] = widgets.unwrap_or_default();
+    let mut t = 1;
     let mut trop = false;
     for c in caches.filter(|c| c.touche(&bande)) {
         if t == trous.len() { trop = true; break; }
@@ -147,14 +150,61 @@ pub fn confie_au_gpu(caches: impl Iterator<Item = R>, zones: &mut [R; bureau::ZO
     }
     let Some(champ) = champ().filter(|_| !trop && fb::composition_directe() && bureau::pret(epoque)) else {
         *depose = false;
+        // SAFETY : voir `anime`.
+        unsafe { CALQUE = 0 };
         bureau::prepare(&[], None::<(u32, core::iter::Empty<i32>)>);
         return 0;
     };
-    let n = soustrait(bande, &trous[..t], zones).unwrap_or(0);
+    let mut n = soustrait(bande, &trous[..t], zones).unwrap_or(0);
+    let vitre = trous[0];
+    if n != 0 && !vitre.vide() && bande.inter(&vitre) == vitre && confie_les_widgets(vitre) {
+        n += soustrait(vitre, &trous[1..t], &mut zones[n..]).unwrap_or(0);
+    }
     let neuf = avance || !*depose;
     *depose = true;
     bureau::prepare(&zones[..n], neuf.then(|| (champ.colonnes() as u32, champ.table())));
     n
+}
+
+/// Le numero de l'image des widgets que le GPU detient ; zero : aucune.
+static mut CALQUE: u64 = 0;
+
+/// Donne au GPU l'image des widgets poses en `ou`, si elle a change.
+fn confie_les_widgets(ou: R) -> bool {
+    use crate::gui::visuels_widgets as widgets;
+    if !widgets::prets() || (ou.l, ou.h) != (widgets::LARGEUR as i32, widgets::HAUTEUR as i32) {
+        return false;
+    }
+    // SAFETY : voir `anime`.
+    let detenu = unsafe { &mut *core::ptr::addr_of_mut!(CALQUE) };
+    let numero = widgets::numero();
+    if *detenu != numero || bureau::vitre() != ou {
+        let cartes = widgets::cartes(0, 0);
+        widgets::avec_image(|image| bureau::depose_calque(ou, |x, y| {
+            let flou = segments(&cartes, widgets::RAYON as i32, y as i32).any(|(g, d)| (g..d).contains(&(x as i32)));
+            (image[y * widgets::LARGEUR + x], flou)
+        }));
+        *detenu = numero;
+    }
+    bureau::vitre() == ou
+}
+
+/// Le fond floute, s'il a pu etre prepare.
+fn verre() -> Option<&'static Vec<u32>> {
+    // SAFETY : comme `CACHE`, que `pret` remplit avec lui.
+    unsafe { (*core::ptr::addr_of!(VERRE)).as_ref() }
+}
+
+/// Ce que chaque carte arrondie couvre sur la ligne `y` : `(gauche, droite)`.
+fn segments(cartes: &[Rect], rayon: i32, y: i32) -> impl Iterator<Item = (i32, i32)> + '_ {
+    cartes.iter().filter_map(move |c| {
+        let dans = y - c.y;
+        if dans < 0 || dans >= c.height as i32 {
+            return None;
+        }
+        let retrait = super::flou::retrait_coin(rayon, dans.min(c.height as i32 - 1 - dans));
+        Some((c.x + retrait, c.right() - retrait))
+    })
 }
 
 /// Repose dans l'image du bureau ce que le GPU y a laisse perime.
@@ -164,6 +214,10 @@ pub fn materialise() -> ([R; bureau::ZONES_MAX], usize) {
     for z in &zones[..n] {
         fb::set_clip(z.x as usize, z.y as usize, z.l as usize, z.h as usize);
         dessine();
+        let v = bureau::vitre();
+        if v.touche(z) {
+            crate::gui::visuels_widgets::dessine(v.x as usize, v.y as usize);
+        }
     }
     fb::set_clip(ancienne.0, ancienne.1, ancienne.2 - ancienne.0, ancienne.3 - ancienne.1);
     (zones, n)
@@ -175,13 +229,29 @@ pub fn releve(zones: &[R]) -> Option<Vec<u32>> {
     if zones.is_empty() { return None; }
     let l = fb::width();
     let mut image = alloc::vec![0u32; l * fb::height()];
+    let vitre = bureau::vitre();
     for z in zones {
+        let sous_verre = vitre.touche(z);
         for y in z.y as usize..z.bas() as usize {
             let sortie = &mut image[y * l + z.x as usize..y * l + z.droite() as usize];
             match pixels {
                 Pixels::Compact(p) => c.ligne(p, z.x as usize, y, sortie),
                 Pixels::Separe(p) => c.ligne(p, z.x as usize, y, sortie),
             }
+            if !sous_verre { continue; }
+            use crate::gui::visuels_widgets as widgets;
+            for (g, d) in segments(&widgets::cartes(vitre.x, vitre.y), widgets::RAYON as i32, y as i32) {
+                let (g, d) = (g.max(z.x), d.min(z.droite()));
+                if g < d {
+                    c.ligne(verre()?, g as usize, y, &mut sortie[(g - z.x) as usize..(d - z.x) as usize]);
+                }
+            }
+            let debut = (y - vitre.y as usize) * widgets::LARGEUR + (z.x - vitre.x) as usize;
+            widgets::avec_image(|i| for (p, a) in sortie.iter_mut().zip(&i[debut..]) {
+                if a >> 24 != 0 {
+                    *p = crate::drivers::gfx::pixels::melange(*p, a & 0xff_ffff, a >> 24);
+                }
+            });
         }
     }
     Some(image)
@@ -222,22 +292,16 @@ pub fn dessine_verre(cartes: &[Rect], rayon: i32, dessus: impl Fn(usize)) -> boo
     if pret().is_none() {
         return false;
     }
-    // SAFETY : comme `CACHE`, que `pret` vient de remplir avec lui.
-    let Some(verre) = (unsafe { (*core::ptr::addr_of!(VERRE)).as_ref() }) else { return false };
+    let Some(verre) = verre() else { return false };
     let largeur = fb::width();
     let (cx0, cy0, cx1, cy1) = fb::clip_rect();
     let haut = cartes.iter().map(|c| c.y).min().unwrap_or(0).max(cy0 as i32) as usize;
     let bas = cartes.iter().map(|c| c.bottom()).max().unwrap_or(0).clamp(0, cy1.min(fb::height()) as i32) as usize;
     let champ = champ();
     for y in haut..bas {
-        for c in cartes {
-            let dans = y as i32 - c.y;
-            if dans < 0 || dans >= c.height as i32 {
-                continue;
-            }
-            let retrait = super::flou::retrait_coin(rayon, dans.min(c.height as i32 - 1 - dans));
-            let gauche = (c.x + retrait).max(cx0 as i32) as usize;
-            let droite = (c.right() - retrait).clamp(0, cx1.min(largeur) as i32) as usize;
+        for (gauche, droite) in segments(cartes, rayon, y as i32) {
+            let gauche = gauche.max(cx0 as i32) as usize;
+            let droite = droite.clamp(0, cx1.min(largeur) as i32) as usize;
             if droite <= gauche {
                 continue;
             }
