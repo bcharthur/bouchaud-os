@@ -327,12 +327,32 @@ static void prepare_affichage(void)
     appui("/usr/bin/Xvfb", base);
 }
 
+/* OpenGL calcule par le processeur : le pilote d'Alpine pour le serveur
+ * d'affichage, Mesa de Debian pour les programmes glibc. Un echec n'empeche
+ * pas d'ouvrir un programme qui s'en passe. */
+static void prepare_opengl(void)
+{
+    static const char *const serveur[] = { "mesa-dri-gallium", 0 }, *const outils[] = { "dpkg", 0 };
+    static const char *const liste = "/usr/share/bouchaud/opengl.liste", *const garde = "/home/atelier/.opengl";
+    static int fait;
+    if (fait || access(liste, F_OK) || access("/home/atelier", W_OK)) return;
+    occupe("Préparation d'OpenGL (110 Mo la première fois)...");
+    appui("/usr/lib/dri/swrast_dri.so", serveur);
+    char *f[] = { "/bin/bopkg", "fige", (char *)liste, (char *)garde, NULL };
+    int rc = lance(f);
+    /* `dpkg-deb` ne sert qu'au premier depliage. */
+    if (rc) { appui("/usr/bin/dpkg-deb", outils); rc = lance(f); }
+    fprintf(stderr, "LOGICIELS_OPENGL rc=%d\n", rc);
+    fait = !rc;
+}
+
 /* Ce que demande en plus le programme choisi, d'apres son contenu. */
 static void prepare_programme(const char *fichier)
 {
     static const char *const windows[] = { "gnutls", "wine", 0 };
     enum fmt_genre g = genre(fichier);
     prepare_affichage();
+    if (g == FMT_LINUX || g == FMT_APPIMAGE) prepare_opengl();
     if (g != FMT_WINDOWS && g != FMT_WINDOWS_32) return;
     occupe("Installation de Wine (130 Mo la première fois)...");
     appui("/usr/bin/wine", windows);

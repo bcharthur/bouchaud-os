@@ -95,6 +95,7 @@ mkdir -p "$SORTIE/usr/share/x11-bouchaud"
 cp -r assets/x11/. "$SORTIE/usr/share/x11-bouchaud/"
 if [ -n "${BOUCHAUD_LIBZ_A:-}" ] && [ -f "$BOUCHAUD_LIBZ_A" ]; then
   userland/apps/bopkg/build.sh "$SORTIE/bin/bopkg" "$BOUCHAUD_LIBZ_A"
+  mkdir -p "$SORTIE/usr/share/bouchaud"; cp userland/apps/bopkg/opengl.liste "$SORTIE/usr/share/bouchaud/"
 else
   echo "SYSTEME_AVERTISSEMENT BOUCHAUD_LIBZ_A absent : bopkg omis" >&2
 fi
