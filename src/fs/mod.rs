@@ -31,6 +31,7 @@ pub mod gpt;
 pub mod parcours;
 pub mod persistance;
 pub mod operations;
+pub mod liens;
 pub mod ramfs;
 pub mod renommage;
 pub mod vfs_chemins;

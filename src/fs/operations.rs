@@ -185,9 +185,13 @@ impl FileSystem {
             self.nodes[idx].mode = modele.mode;
             self.nodes[idx].uid = modele.uid;
             self.nodes[idx].gid = modele.gid;
-            if modele.kind == NodeKind::File {
-                self.nodes[idx].content = modele.content;
-                self.touche(idx);
+            match modele.kind {
+                NodeKind::File => {
+                    self.nodes[idx].content = modele.content;
+                    self.touche(idx);
+                }
+                NodeKind::Lien => self.devient_lien(idx, &modele.content),
+                NodeKind::Dir => {}
             }
             copies.push((n, idx));
         }

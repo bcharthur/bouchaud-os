@@ -79,7 +79,7 @@ fn collecte_sous_garde(
         let n = &systeme.nodes[index];
         let meta = Meta {
             dossier: n.kind == NodeKind::Dir,
-            mode: n.mode,
+            mode: if n.kind == NodeKind::Lien { n.mode | crate::fs::liens::MODE_LIEN } else { n.mode },
             uid: n.uid,
             gid: n.gid,
         };
@@ -104,7 +104,7 @@ fn collecte_sous_garde(
                 }
                 collecte_sous_garde(systeme, index, &chemin, groupe, groupes, entrees);
             }
-            NodeKind::File => {
+            NodeKind::File | NodeKind::Lien => {
                 // Un fichier VIDE est retenu aussi : il existe, il a un nom et
                 // des droits (BOUCHAUD_PERSIST_META_V1).
                 let longueur = systeme.nodes[index].content_len();

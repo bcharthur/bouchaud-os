@@ -224,7 +224,11 @@ fn monte_avec_etat() -> (usize, EtatMontage) {
             };
             if let Some(idx) = noeud {
                 if let Some(m) = meta {
-                    systeme.nodes[idx].mode = m.mode;
+                    if crate::fs::liens::est_lien(m.mode) {
+                        let cible = core::mem::take(&mut systeme.nodes[idx].content);
+                        systeme.devient_lien(idx, &cible);
+                    }
+                    systeme.nodes[idx].mode = m.mode & 0o7777;
                     systeme.nodes[idx].uid = m.uid;
                     systeme.nodes[idx].gid = m.gid;
                 }

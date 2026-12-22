@@ -305,6 +305,12 @@ pub fn fork_stats() -> (u64, u64, u64, u64, u64) {
     )
 }
 
+/// Le chemin d'un interpreteur, liens suivis depuis le dossier courant.
+fn sans_liens(chemin: &str) -> Result<String, i64> {
+    use crate::kernel::security::filesystem as f;
+    f::canonical_at(f::AT_FDCWD, chemin, true).ok_or(-errno::ELOOP)
+}
+
 /// Lit un tableau de chaines C termine par un pointeur nul (`argv`, `envp`).
 fn read_string_array(addr: u64, budget: &mut usize) -> Result<Vec<String>, i64> {
     let mut out = Vec::new();
@@ -362,7 +368,8 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
         Some(path) => crate::kernel::security::filesystem::canonical_at(
             crate::kernel::security::filesystem::AT_FDCWD,
             path.as_str(),
-        ).unwrap_or(path),
+            true,
+        ).ok_or(-errno::ELOOP)?,
         None => return Err(-errno::EFAULT),
     };
     let mut budget = 2 * 1024 * 1024;
@@ -370,14 +377,15 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
     let envp = read_string_array(envp_addr, &mut budget)?;
 
     // `/proc/self/exe` est un lien : un programme se relance ainsi lui-meme. La
-    // porte de securite n'a vu que le lien : la CIBLE est jugee ici.
+    // porte de securite n'a vu que le lien : la CIBLE est jugee ici. De meme
+    // pour un lien symbolique, qui a pu changer depuis la porte.
     let mut path = match crate::kernel::fd::lien_proc(&path) {
         Some(cible) => {
-            crate::kernel::security::execution::authorize_user_path(&cible).map_err(|_| -errno::EACCES)?;
             cible
         }
         None => path,
     };
+    crate::kernel::security::execution::authorize_user_path(&path).map_err(|_| -errno::EACCES)?;
     let mut argv = argv;
     let process = task::current_process();
     let cwd = process.metadata.lock().cwd;
@@ -440,7 +448,7 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
         nouveau.push(path.clone());
         nouveau.extend(argv.iter().skip(1).cloned());
         argv = nouveau;
-        path = String::from(interp);
+        path = sans_liens(interp)?;
         node = {
             let fs = crate::fs::ramfs::fs();
             match fs.resolve(&path, cwd) {
@@ -468,10 +476,11 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
     let (entry, interp_base) = match image.interp.as_deref() {
         None => (image.entry, 0),
         Some(interp_path) => {
+            let interp_path = sans_liens(interp_path)?;
             // load_node_lazy reprend le verrou VFS pour lire l'ELF.
             let interp_node = {
                 let fs = crate::fs::ramfs::fs();
-                match fs.resolve(interp_path, cwd) {
+                match fs.resolve(&interp_path, cwd) {
                     Some(node) if fs.nodes[node].kind == crate::fs::ramfs::NodeKind::File => node,
                     Some(_) => return Err(-errno::ENOEXEC),
                     None => return Err(-errno::ENOENT),
