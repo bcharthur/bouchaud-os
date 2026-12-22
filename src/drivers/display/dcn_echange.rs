@@ -200,6 +200,9 @@ mod materiel {
         let mut garde = ETAT.lock();
         let Some(e) = garde.as_mut() else { return };
         attend_moteur(e);
+        if e.actif && e.retards[e.soumise].zones().is_empty() {
+            crate::drivers::amd_sdma::compare(MC + PLACES[e.soumise]);
+        }
         if voulu && !e.actif {
             for t in &mut e.retards[1..] {
                 t.vide();

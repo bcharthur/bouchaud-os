@@ -520,6 +520,43 @@ mod materiel {
         true
     }
 
+    static VERIFIE: AtomicBool = AtomicBool::new(false);
+    static COMPARAISONS: AtomicU64 = AtomicU64::new(0);
+    static POINTS_FAUX: AtomicU64 = AtomicU64::new(0);
+
+    /// Sur demande du labo : relit la surface `mc` que l'ecran montre et la
+    /// compare, point par point, au bureau compose dont elle est la copie.
+    /// Appelee entre deux trames, moteur au repos.
+    pub fn compare(mc: u64) {
+        if !en_service() || !VERIFIE.swap(false, AcqRel) {
+            return;
+        }
+        let Some((image, _)) = crate::drivers::gfx::image_bureau() else { return };
+        let octets = (IMAGE + 1024) * 4;
+        let relu = alloc::vec![0x5555_5555u32; IMAGE + 1024];
+        let Some(phys) = crate::kernel::heap::phys_dans_arene(relu.as_ptr() as *const u8, octets) else { return };
+        let mut garde = SERVICE.lock();
+        let Some(s) = garde.as_mut() else { return };
+        projette(s.g, 8 << 20, phys & !4095, octets as u64 + 4096);
+        if purge(s.g).is_err() {
+            return;
+        }
+        let vers = GART + (8 << 20) + (phys & 4095);
+        s.anneau.pousse(s.g, core::iter::once(&rectangle(mc, vers, 1920, (0, 0, 1920, 1080))[..]));
+        if !jusqua(20, || s.anneau.fini(s.g)) {
+            // Le moteur ecrit peut-etre encore : ne jamais rendre ce tampon.
+            core::mem::forget(relu);
+            return;
+        }
+        // SAFETY : les deux images font IMAGE points ; l'octet reserve ne
+        // s'affiche pas et n'est pas compare.
+        let faux = (0..IMAGE).filter(|&i| unsafe {
+            (relu.as_ptr().add(i).read_volatile() ^ image.add(i).read_volatile()) & 0x00ff_ffff != 0
+        }).count();
+        COMPARAISONS.fetch_add(1, Relaxed);
+        POINTS_FAUX.fetch_add(faux as u64, Relaxed);
+    }
+
     fn arrete(g: Gpu) {
         g.maj(SDMA + 0x80, 1, 0);
         g.maj(SDMA + 0x2a, 1, 1);
@@ -610,8 +647,12 @@ mod materiel {
     }
 
     /// Essai du labo. Etapes cumulees : 1 alimentation, 2 microcode, 3 anneau,
-    /// remplissage et copie, 4 memoire ordinaire, 5 en service, 6 retire. Le chien de garde redemarre une machine figee.
+    /// remplissage et copie, 4 memoire ordinaire, 5 en service, 6 retire, 7 comparer l'image affichee. Le chien de garde redemarre une machine figee.
     pub fn essaie(etape: u8) {
+        if etape == 7 {
+            VERIFIE.store(en_service(), Release);
+            return;
+        }
         let mut garde = ETAT.lock();
         let e = garde.get_or_insert_with(Etat::default);
         if !crate::platform::pc::chien_fch::arme(60) {
@@ -632,9 +673,9 @@ mod materiel {
     pub fn releve_json(t: &mut impl Write) {
         let mut garde = ETAT.lock();
         let e = garde.get_or_insert_with(|| Etat { verdict: "jamais-essaye", ..Etat::default() });
-        let _ = write!(t, ",\"verdict\":\"{}\",\"smu\":{},\"psp\":{},\"microcode\":{},\"pret\":{},\"commandes\":{},\"octets\":{},\"remplissage_us\":{},\"copie_us\":{},\"processeur_us\":{},\"rectangle_us\":{},\"retour_us\":{},\"en_service\":{},\"pannes\":{},\"trames\":{},\"zones\":{},\"points\":{},\"attente_ns\":{}",
+        let _ = write!(t, ",\"verdict\":\"{}\",\"smu\":{},\"psp\":{},\"microcode\":{},\"pret\":{},\"commandes\":{},\"octets\":{},\"remplissage_us\":{},\"copie_us\":{},\"processeur_us\":{},\"rectangle_us\":{},\"retour_us\":{},\"en_service\":{},\"pannes\":{},\"trames\":{},\"zones\":{},\"points\":{},\"attente_ns\":{},\"comparaisons\":{},\"points_faux\":{}",
             e.verdict, e.smu, e.psp, e.charge, e.pret, e.commandes, e.octets, e.remplissage_us, e.copie_us, e.processeur_us, e.rectangle_us, e.retour_us,
-            en_service(), PANNES.load(Relaxed), TRAMES.load(Relaxed), ZONES.load(Relaxed), POINTS.load(Relaxed), ATTENTE_NS.load(Relaxed));
+            en_service(), PANNES.load(Relaxed), TRAMES.load(Relaxed), ZONES.load(Relaxed), POINTS.load(Relaxed), ATTENTE_NS.load(Relaxed), COMPARAISONS.load(Relaxed), POINTS_FAUX.load(Relaxed));
         let Ok(g) = ouvre() else { return };
         for (nom, reg) in [("fb_bas", MMHUB + 0x82c), ("fb_haut", MMHUB + 0x82d), ("fb_decalage", MMHUB + 0x817),
             ("ouverture_bas", MMHUB + 0x831), ("ouverture_haut", MMHUB + 0x832), ("tlb", MMHUB + 0x833),
@@ -652,7 +693,7 @@ mod materiel {
     }
 }
 #[cfg(not(test))]
-pub use materiel::{attend, essaie, presente, releve_json, urgence};
+pub use materiel::{attend, compare, essaie, presente, releve_json, urgence};
 
 #[cfg(test)]
 mod tests {
