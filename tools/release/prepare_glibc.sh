@@ -10,7 +10,8 @@ paquets=(libc6 libgcc-s1 libatomic1 libstdc++6 zlib1g
   libxau6 libxdmcp6 libxext6 libxrender1 libxrandr2 libxi6 libxcursor1 libxfixes3 libxinerama1 libxss1
   libxtst6 libxxf86vm1 libxcomposite1 libxdamage1 libsm6 libice6 libuuid1 libbsd0 libmd0 libxkbcommon0
   libfontconfig1 libfreetype6 libexpat1 libpng16-16t64 libbrotli1 libbz2-1.0
-  libdbus-1-3 libsystemd0 libcap2 libglib2.0-0t64 libmount1 libblkid1 libselinux1 libpcre2-8-0 libffi8 libasound2t64)
+  libdbus-1-3 libsystemd0 libcap2 libglib2.0-0t64 libmount1 libblkid1 libselinux1 libpcre2-8-0 libffi8 libasound2t64
+  libgl1 libglx0 libegl1 libglvnd0 libopengl0 libdrm2 libwayland-client0 libcom-err2 libgpg-error0)
 tmp=$(mktemp -d); trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp/debs" "$tmp/arbre"
 (cd "$tmp/debs" && apt-get -qq download "${paquets[@]}")
