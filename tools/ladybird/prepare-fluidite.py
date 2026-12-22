@@ -13,8 +13,10 @@ barre YouTube, refait a chaque image de la video).
    repeinte aussi : le resultat reste celui d'un repeint complet.
 3. Flou d'arriere-plan : a partir d'un ecart-type de 10, calcul en taille
    reduite (`chrome/FlouReduit.h`, fidelite prouvee par `test_flou_reduit.cpp`).
-4. Plantage LibJS « instruction invalide » : la console dit d'ou vient le code.
-5. Console : `[LB:CADENCE]` (Compositor) et `[LB:PAGE]` (WebContent), une ligne
+4. Calques : une ombre de texte ou une opacite n'efface et ne recopie plus que
+   la surface qu'elle occupe.
+5. Plantage LibJS « instruction invalide » : la console dit d'ou vient le code.
+6. Console : `[LB:CADENCE]` (Compositor) et `[LB:PAGE]` (WebContent), une ligne
    par seconde d'activite : images, cause, surface repeinte, cout moyen et pire.
 
 Ancres strictes, fail-closed, idempotent.
@@ -53,7 +55,103 @@ MODIFICATIONS = {
          "    CompositedContextResolver const* m_composited_context_resolver { nullptr };\n"
          "    MesureFlou m_mesure_flou;\n"),
     ],
+    "Libraries/LibWeb/Painting/DisplayList.h": [
+        ("    struct ReplayPaletteStorage {\n",
+         "    // " + MARQUE + " : ce que contient le calque d'effet qui va s'ouvrir, en pixels\n"
+         "    // de la surface. Vide : inconnu, le calque couvre toute la zone affichee.\n"
+         "    Optional<Gfx::FloatRect> m_limite_calque;\n\n"
+         "    struct ReplayPaletteStorage {\n"),
+    ],
+    "Libraries/LibWeb/Painting/DisplayList.cpp": [
+        ("    // The palette entry the canvas matrix currently equals, if known; every Restore resets the\n",
+         """    // BOUCHAUD_FLUIDITE_V1
+    //
+    // Un calque d'opacite ou de filtre sans limite efface puis recopie toute la
+    // zone affichee, meme pour un bouton. Sa limite est l'union de ce qui s'y
+    // dessine ; une seule commande sans rectangle connu, et il reste entier.
+    struct LimiteCalque {
+        Gfx::FloatRect rect;
+        bool sous_effet { false };
+        bool inconnue { false };
+    };
+    Vector<LimiteCalque> limites;
+    bool a_des_effets = false;
+    for (auto const& node : nodes)
+        a_des_effets |= node.data.has<EffectsData>();
+    if (a_des_effets) {
+        limites.resize(nodes.size());
+        for (size_t i = 0; i < nodes.size(); ++i)
+            limites[i].sous_effet = nodes[i].data.has<EffectsData>() || (i != 0 && limites[nodes[i].parent_index.value()].sous_effet);
+        DisplayList::for_each_command_header(commands, [&](DisplayListCommandHeader const& header, ReadonlyBytes) {
+            auto& limite = limites[header.context_index.value()];
+            if (!limite.sous_effet || limite.inconnue || display_list_command_is_compositor_metadata(header.type) || header.is_clip
+                || first_is_one_of(header.type, DisplayListCommandType::Save, DisplayListCommandType::SaveLayer, DisplayListCommandType::Restore))
+                return;
+            if (!header.has_bounding_rect) {
+                limite.inconnue = true;
+                return;
+            }
+            if (header.bounding_rect.is_empty())
+                return;
+            // Les lettres depassent un peu de leur ligne : une demi-hauteur de marge.
+            auto const marge = header.bounding_rect.height() + 32;
+            auto const r = header.bounding_rect.inflated(marge, marge).to_type<float>();
+            auto const& m = transform_palette[header.context_index.value()];
+            float x0 = NumericLimits<float>::max(), y0 = x0, x1 = -x0, y1 = -x0;
+            for (auto coin : { r.top_left(), r.top_right(), r.bottom_left(), r.bottom_right() }) {
+                auto const p = m * Vector4<float>(coin.x(), coin.y(), 0, 1);
+                if (!(p.w() > 0.001f)) {
+                    limite.inconnue = true;
+                    return;
+                }
+                x0 = min(x0, p.x() / p.w()), x1 = max(x1, p.x() / p.w());
+                y0 = min(y0, p.y() / p.w()), y1 = max(y1, p.y() / p.w());
+            }
+            if (!isfinite(x0) || !isfinite(y0) || !isfinite(x1) || !isfinite(y1)) {
+                limite.inconnue = true;
+                return;
+            }
+            Gfx::FloatRect const ecran { x0, y0, x1 - x0, y1 - y0 };
+            limite.rect = limite.rect.is_empty() ? ecran : limite.rect.united(ecran);
+        });
+        // Un parent precede toujours ses enfants.
+        for (size_t i = nodes.size(); i-- > 1;) {
+            auto const& limite = limites[i];
+            auto& parent = limites[nodes[i].parent_index.value()];
+            parent.inconnue |= limite.inconnue;
+            // Un filtre deborde de son contenu, et ce debord n'est pas calcule ici.
+            if (auto const* effets = nodes[i].data.get_pointer<EffectsData>(); effets && effets->gfx_filter.has_value())
+                parent.inconnue = true;
+            if (!limite.rect.is_empty())
+                parent.rect = parent.rect.is_empty() ? limite.rect : parent.rect.united(limite.rect);
+        }
+    }
+
+    // The palette entry the canvas matrix currently equals, if known; every Restore resets the
+"""),
+        ("                ensure_ctm_space(frame_node_index);\n                play_command(ApplyEffects {\n                                 .opacity = effects->opacity,\n",
+         "                ensure_ctm_space(frame_node_index);\n"
+         "                if (auto const& limite = limites[frame_node_index.value()]; !limite.inconnue && !limite.rect.is_empty()\n"
+         "                    && effects->blend_mode == Gfx::CompositingAndBlendingOperator::Normal)\n"
+         "                    m_limite_calque = limite.rect;\n"
+         "                play_command(ApplyEffects {\n                                 .opacity = effects->opacity,\n"),
+        ("#include <LibWeb/Painting/DisplayList.h>\n", "#include <AK/Math.h>\n#include <AK/NumericLimits.h>\n#include <LibGfx/Vector4.h>\n#include <LibWeb/Painting/DisplayList.h>\n"),
+    ],
     "Libraries/LibWeb/Painting/DisplayListPlayerSkia.cpp": [
+        ("    canvas.saveLayer(nullptr, &paint);\n}\n",
+         "    // " + MARQUE + "\n"
+         "    auto const limite = exchange(m_limite_calque, {});\n"
+         "    SkRect locale;\n"
+         "    SkMatrix inverse;\n"
+         "    bool const bornee = limite.has_value() && canvas.getTotalMatrix().invert(&inverse) && !inverse.hasPerspective();\n"
+         "    if (bornee)\n"
+         "        locale = inverse.mapRect(to_skia_rect(*limite));\n"
+         "    canvas.saveLayer(bornee ? &locale : nullptr, &paint);\n}\n"),
+        ("    canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, &blur_paint, nullptr, 0));\n",
+         "    // " + MARQUE + " : sans limite, quelques lettres floutaient toute la zone affichee.\n"
+         "    auto const ombre = command.bounding_rect();\n"
+         "    auto const lettres = to_skia_rect(ombre.inflated(ombre.height() + 32, ombre.height() + 32));\n"
+         "    canvas.saveLayer(SkCanvas::SaveLayerRec(&lettres, &blur_paint, nullptr, 0));\n"),
         ("        canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, nullptr, image_filter.get(), 0));\n        canvas.restore();\n",
          "        auto const debut = MonotonicTime::now(); // " + MARQUE + "\n"
          "        if (!pose_flou_reduit(canvas, filter)) {\n"
@@ -245,8 +343,9 @@ Optional<ContextState::PreparedFrame> ContextState::prepare_frame("""),
          "                if (auto rect = context.video_present_rect(); rect.has_value()) {\n"
          "                    // " + MARQUE + "\n"
          "                    ++m_cadence.videos;\n"
-         "                    schedule_present_frame(context_entry.key, context,\n"
-         "                        ContextState::PendingFrame { *rect, context.video_damage_rect(handle, *rect) });\n"
+         "                    // Video hors de l'ecran : rien a peindre, le battement continue seul.\n"
+         "                    if (auto degat = context.video_damage_rect(handle, *rect); !degat.is_empty())\n"
+         "                        schedule_present_frame(context_entry.key, context, ContextState::PendingFrame { *rect, degat });\n"
          "                }\n"),
         ("    auto composited_context_resolver = resolver_for(context_id);\n"
          "    auto prepared_frame = context.prepare_frame(*m_display_list_player, pending_frame, &composited_context_resolver);\n"
