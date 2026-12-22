@@ -228,11 +228,8 @@ impl FdKind {
 /// en page ouvre un tampon partage et en confie le descripteur a celui qui
 /// compose, sans jamais recopier les pixels.
 ///
-/// Les descripteurs voyagent dans une file separee des octets. La norme les lie
-/// au message qui les accompagne ; les separer rendrait possible qu'un
-/// `recvmsg` recoive les descripteurs d'un envoi et les octets d'un autre. En
-/// pratique les deux bouts s'echangent un message a la fois, et l'ecart ne
-/// s'observe pas.
+/// Chaque descripteur reste attache aux octets de son `sendmsg` : voir
+/// [`Canal::retire`].
 ///
 /// `Vec::is_empty()` n'est pas suffisant pour un flux : un canal sans octet
 /// mais dont le dernier ecrivain vient de fermer est **lisible**, parce qu'un
@@ -278,12 +275,21 @@ impl DerefMut for OctetsCanal {
     }
 }
 
+/// Les descripteurs d'un `sendmsg`, et ou commencent et finissent ses octets
+/// dans le tampon du canal.
+struct LotDroits {
+    debut: usize,
+    fin: usize,
+    descripteurs: Vec<FileDesc>,
+}
+
 #[derive(Default)]
 pub struct Canal {
     /// Dans un flux IPv4 local, ports source et destination du canal.
     pub ports_boucle: Option<(u16, u16)>,
     pub octets: OctetsCanal,
-    pub descripteurs: Vec<FileDesc>,
+    /// Un lot par `sendmsg`, attache aux octets de SON envoi (BOUCHAUD_DROITS_PAR_MESSAGE_V1).
+    droits: alloc::collections::VecDeque<LotDroits>,
     /// Descripteurs qui lisent dans ce canal.
     ///
     /// Un canal est unidirectionnel : une extremite y ecrit, l'autre y lit. Ce
@@ -310,6 +316,40 @@ pub struct Canal {
     /// sur l'interface du bureau noyau. Pose sur le seul canal client ->
     /// compositeur d'un client confie a `composited`.
     pub reveille_natif: bool,
+}
+
+impl Canal {
+    /// Publie un envoi : ses octets et ses descripteurs, d'un seul geste.
+    pub fn depose(&mut self, octets: &[u8], descripteurs: Vec<FileDesc>) {
+        let debut = self.octets.len();
+        self.octets.extend_from_slice(octets);
+        if !descripteurs.is_empty() {
+            self.droits.push_back(LotDroits { debut, fin: self.octets.len(), descripteurs });
+        }
+    }
+
+    /// Retire au plus `max` octets, comme un flux `AF_UNIX` de Linux : la
+    /// lecture ne depasse jamais la fin d'un envoi qui porte des descripteurs,
+    /// et les rend avec le premier de ses octets. Deux envois d'un descripteur
+    /// chacun se lisent donc en deux fois ; Wine en depend.
+    ///
+    /// L'appelant ferme hors verrou ce qu'il n'installe pas.
+    #[must_use = "les descripteurs retires se ferment hors du verrou du canal (ferme_hors_verrou)"]
+    pub fn retire(&mut self, max: usize) -> (Vec<u8>, Vec<FileDesc>) {
+        let mut taille = max.min(self.octets.len());
+        let mut recus = Vec::new();
+        if let Some(lot) = self.droits.front() {
+            taille = taille.min(lot.fin);
+            if taille > lot.debut {
+                recus = self.droits.pop_front().map(|l| l.descripteurs).unwrap_or_default();
+            }
+        }
+        for lot in self.droits.iter_mut() {
+            lot.debut -= taille;
+            lot.fin -= taille;
+        }
+        (self.octets.drain(..taille).collect(), recus)
+    }
 }
 
 /// Capacite d'un canal ou d'un tube, en octets.

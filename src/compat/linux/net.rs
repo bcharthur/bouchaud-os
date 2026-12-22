@@ -927,6 +927,8 @@ const MSG_IOV: u64 = 16;
 const MSG_IOVLEN: u64 = 24;
 const MSG_CONTROL: u64 = 32;
 const MSG_CONTROLLEN: u64 = 40;
+/// `MSG_CTRUNC` : des descripteurs ont ete perdus, faute de place.
+const MSG_CTRUNC: u32 = 8;
 const MSG_FLAGS: u64 = 48;
 
 const SOL_SOCKET: u32 = 1;
@@ -1126,8 +1128,7 @@ pub fn sys_sendmsg(fd: i32, msghdr: u64, flags: u32) -> i64 {
                 let place = ch.place();
                 if place != 0 {
                     let ecrits = core::cmp::min(place, payload.len());
-                    ch.descripteurs.extend(droits_a_passer.drain(..));
-                    ch.octets.extend_from_slice(&payload[..ecrits]);
+                    ch.depose(&payload[..ecrits], core::mem::take(&mut droits_a_passer));
                     drop(ch);
                     crate::kernel::fd::notifie_cle(crate::kernel::fd::cle_de(&canal));
                     return ecrits as i64;
@@ -1309,13 +1310,10 @@ pub fn sys_recvmsg(fd: i32, msghdr: u64, flags: u32) -> i64 {
         // doit conduire a `EAGAIN` immediatement si le canal est vide.
         let bloquant = !fd_non_bloquant(fd)
             && flags & MSG_DONTWAIT == 0;
-        if bloquant && canal.lock().descripteurs.is_empty()
-            && canal.lock().octets.is_empty()
-        {
+        if bloquant && canal.lock().octets.is_empty() {
             let echeance = crate::kernel::timer::ticks()
                 + crate::kernel::timer::ms_to_ticks(2000);
-            while canal.lock().descripteurs.is_empty()
-                && canal.lock().octets.is_empty()
+            while canal.lock().octets.is_empty()
                 && crate::kernel::timer::ticks() < echeance
             {
                 task::attends_un_tick();
@@ -1334,13 +1332,7 @@ pub fn sys_recvmsg(fd: i32, msghdr: u64, flags: u32) -> i64 {
             {
                 let mut ch = canal.lock();
                 if !ch.octets.is_empty() {
-                    let taille = core::cmp::min(len, ch.octets.len());
-                    let data = ch.octets.drain(..taille).collect();
-                    // P17_SCM_RIGHTS_BOUNDED_DRAIN : ne pas installer plus
-                    // de droits que le tampon de controle peut en rendre.
-                    let combien = core::cmp::min(capacite, ch.descripteurs.len());
-                    let recus = ch.descripteurs.drain(..combien).collect();
-                    break (data, recus);
+                    break ch.retire(len);
                 }
             }
             if non_bloquant || crate::kernel::timer::monotonic_ns() >= echeance {
@@ -1355,6 +1347,13 @@ pub fn sys_recvmsg(fd: i32, msghdr: u64, flags: u32) -> i64 {
             crate::kernel::fd::ferme_hors_verrou(recus);
             return -errno::EFAULT;
         }
+        // P17_SCM_RIGHTS_BOUNDED_DRAIN : ne pas installer plus de droits que le
+        // tampon de controle peut en rendre. Le reste se ferme, et `MSG_CTRUNC`
+        // le dit, comme sous Linux.
+        let mut recus = recus;
+        let perdus = recus.split_off(core::cmp::min(capacite, recus.len()));
+        let tronque = !perdus.is_empty();
+        crate::kernel::fd::ferme_hors_verrou(perdus);
         let mut installes: Vec<i32> = Vec::new();
         for mut desc in recus {
             desc.cloexec = flags & MSG_CMSG_CLOEXEC != 0;
@@ -1364,6 +1363,8 @@ pub fn sys_recvmsg(fd: i32, msghdr: u64, flags: u32) -> i64 {
             }
         }
         ecrit_descripteurs_recus(msghdr, &installes);
+        let drapeaux = if tronque { MSG_CTRUNC } else { 0 };
+        let _ = user_write(msghdr + MSG_FLAGS, &drapeaux.to_le_bytes());
         if name != 0 {
             user_write(msghdr + MSG_NAMELEN, &16u32.to_le_bytes());
         }
