@@ -26,6 +26,10 @@
 //! Aucun `use crate::`, aucun `unsafe` : tout se verifie sur l'hote
 //! (`tools/display/test_composition_gpu.rs`).
 
+// Ce fichier est aussi teste seul (`rustc --test`), hors du noyau.
+#[cfg(test)]
+extern crate alloc;
+
 /// Un rectangle en pixels, origine en haut a gauche.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct R {
