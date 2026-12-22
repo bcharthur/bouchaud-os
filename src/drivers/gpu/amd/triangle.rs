@@ -1,0 +1,476 @@
+//! L'anneau graphique du GPU AMD, et son premier triangle (etape 9 de
+//! `PILOTE_AMD_3D.md`) : sommets, decoupage en pixels et couleurs sont faits
+//! par le materiel, hors ecran, puis compares au dessin du processeur.
+//!
+//! Sources, MIT : Linux v6.12, amdgpu -- gfx_v9_0.c (`cp_gfx_resume`,
+//! `cp_gfx_start`), soc15d.h, gc_9_1_offset.h, gc_9_1_sh_mask.h,
+//! vega10_enum.h ; Mesa 24.2 -- si_state.c, si_state_shaders.cpp.
+
+use super::calcul::paquet;
+
+/// Etat de depart des registres de contexte (`tools/gpu/etat_initial.py`).
+pub const ETAT_INITIAL: &[u8] = include_bytes!("programmes/etat_initial.bin");
+pub const SOMMETS: &[u8] = include_bytes!("programmes/sommets.bin");
+pub const PIXELS: &[u8] = include_bytes!("programmes/pixels.bin");
+
+/// Un sommet : position avant division (x y z w), couleur (r v b a).
+pub type Sommet = [f32; 8];
+
+/// Une image ARGB lineaire, et ce qu'on y dessine.
+#[derive(Clone, Copy, Debug)]
+pub struct Dessin {
+    /// Alignee sur 256 ; largeur multiple de 64, lignes sans vide.
+    pub image: u64,
+    pub largeur: u32,
+    pub hauteur: u32,
+    pub sommets: u64,
+    /// Nombre de sommets ; trois par triangle.
+    pub nombre: u32,
+    /// Programmes places, alignes sur 256.
+    pub programme_sommets: u64,
+    pub programme_pixels: u64,
+}
+
+/// Registres, par famille : adresse en octets, puis valeurs qui se suivent.
+fn pose(mots: &mut impl FnMut(&[u32]), adresse: u32, valeurs: &[u32]) {
+    let (ordre, base) = match adresse {
+        0xb000..0xc000 => (0x76, 0xb000),
+        0x2_8000..0x2_9000 => (0x69, 0x2_8000),
+        _ => (0x79, 0x3_0000),
+    };
+    mots(&[paquet(ordre, valeurs.len() as u32), (adresse - base) / 4]);
+    mots(valeurs);
+}
+
+impl Dessin {
+    /// Les commandes du dessin. `None` : il n'a pas de sens.
+    pub fn commandes(&self, mut mots: impl FnMut(&[u32])) -> Option<()> {
+        let Dessin { image, largeur: l, hauteur: h, sommets, nombre, programme_sommets: ps, programme_pixels: pp } = *self;
+        if (image | ps | pp) & 0xff != 0 || sommets & 3 != 0 || l % 64 != 0 || !(1..=8192).contains(&l)
+            || !(1..=8192).contains(&h) || nombre == 0 || nombre % 3 != 0 || nombre > 1 << 20
+        {
+            return None;
+        }
+        let f = f32::to_bits;
+        let coin = l | h << 16;
+        const SANS_DECALAGE: u32 = 1 << 31;
+        let m = &mut mots;
+        // Contexte neuf, caches de programme et de donnees relus.
+        m(&[paquet(0x28, 1), 1 << 31, 1 << 31, paquet(0x12, 0), 0]);
+        m(&[paquet(0x58, 5), 1 << 29 | 1 << 27 | 1 << 23 | 1 << 22 | 1 << 18, u32::MAX, 0xff_ffff, 0, 0, 10]);
+
+        // Profondeur : aucune.
+        pose(m, 0x2_8000, &[0, 0, 0, 2 | 2 << 2 | 2 << 4, 0]);
+        pose(m, 0x2_8038, &[0, 0]);
+        pose(m, 0x2_8800, &[0]);
+        pose(m, 0x2_880c, &[1 << 4 | 1 << 15]);
+
+        // Couleur : une image de 8 bits par canal, bleu en premier, lineaire.
+        pose(m, 0x2_8238, &[0xf, 0xf]);
+        pose(m, 0x2_8754, &[0, 0, 0]);
+        pose(m, 0x2_8780, &[0]);
+        pose(m, 0x2_87a0, &[l - 1]);
+        pose(m, 0x2_8808, &[1 | 1 << 4 | 0xcc << 16]);
+        pose(m, 0x2_8c60, &[
+            (image >> 8) as u32, (image >> 40) as u32, (h - 1) | (l - 1) << 14, 0,
+            0xa << 2 | 1 << 11 | 1 << 15 | 1 << 17, 1 << 28, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ]);
+
+        // Fenetre : de [-1, 1] aux pixels, y vers le bas ; rien n'en deborde.
+        pose(m, 0x2_8030, &[0, coin]);
+        pose(m, 0x2_8200, &[0, SANS_DECALAGE, coin, 0xffff]);
+        pose(m, 0x2_8230, &[0xaaaa_aaaa, 0]);
+        pose(m, 0x2_8240, &[SANS_DECALAGE, coin]);
+        pose(m, 0x2_8250, &[SANS_DECALAGE, coin]);
+        pose(m, 0x2_82d0, &[0, f(1.0)]);
+        let (dx, dy) = (l as f32 / 2.0, h as f32 / 2.0);
+        pose(m, 0x2_843c, &[f(dx), f(dx), f(dy), f(dy), f(1.0), 0]);
+
+        // Geometrie : triangles pleins, deux faces ; centre des pixels a un
+        // demi, positions au 1/256 ; marge de garde avant decoupe.
+        pose(m, 0x2_8810, &[1 << 19 | 1 << 24, 0, 0x43f, 0, 0]);
+        pose(m, 0x2_882c, &[1 << 30 | 1 << 31, 0]);
+        pose(m, 0x2_8a40, &[0]);
+        pose(m, 0x2_8a48, &[1 << 1 | 1 << 5, 1 | 1 << 2 | 3 << 4 | 1 << 7 | 1 << 8 | 1 << 17 | 1 << 25 | 1 << 26 | 7 << 28]);
+        pose(m, 0x2_8a84, &[0]);
+        pose(m, 0x2_8aa0, &[1]);
+        pose(m, 0x2_8aac, &[1]);
+        pose(m, 0x2_8ab4, &[0]);
+        pose(m, 0x2_8b54, &[2 << 15]);
+        pose(m, 0x2_8b94, &[0, 0]);
+        let garde = f(30_000.0 / l.max(h) as f32);
+        pose(m, 0x2_8bdc, &[0, 0, 1 | 2 << 1 | 5 << 3, garde, f(1.0), garde, f(1.0)]);
+        pose(m, 0x2_8c38, &[u32::MAX, u32::MAX, 0, 3 | 1 << 18, 1023 << 16 | 0xf, 1]);
+        pose(m, 0x2_8c58, &[14, 16]);
+
+        // Programmes : position sur quatre nombres, un attribut, une couleur.
+        pose(m, 0x2_8644, &[0]);
+        pose(m, 0x2_86c4, &[0]);
+        pose(m, 0x2_86cc, &[2, 2, 0, 1]);
+        pose(m, 0x2_86e0, &[2 << 16 | 1 << 24]);
+        pose(m, 0x2_870c, &[4, 0, 9]);
+        let registres = 12 << 6 | 0xc0 << 12 | 1 << 21;
+        pose(m, 0xb01c, &[0xffff | 0x3f << 16]);
+        pose(m, 0xb020, &[(pp >> 8) as u32, (pp >> 40) as u32, 1 | registres, 0]);
+        pose(m, 0xb118, &[0xffff | 0x3f << 16, 0]);
+        pose(m, 0xb120, &[(ps >> 8) as u32, (ps >> 40) as u32, 2 | registres, 2 << 1]);
+        pose(m, 0xb130, &[sommets as u32, (sommets >> 32) as u32]);
+
+        // Le dessin : une liste de triangles, sans index.
+        pose(m, 0x3_0920, &[u32::MAX, 0, 0]);
+        pose(m, 0x3_0a00, &[0, 0]);
+        // Ces deux-la portent un rang dans le paquet (`SET_UCONFIG_REG_INDEX`).
+        m(&[paquet(0x7a, 1), 0x908 / 4 | 1 << 28, 4]);
+        m(&[paquet(0x7a, 1), 0x960 / 4 | 4 << 28, 127 | 1 << 20 | 3 << 21]);
+        pose(m, 0x3_0968, &[0]);
+        m(&[paquet(0x2f, 0), 1, paquet(0x2d, 1), nombre, 2]);
+        Some(())
+    }
+}
+
+/// Le triangle, sommets au 1/256 de pixel, couvre-t-il le centre du pixel ?
+/// Regle du materiel : un bord partage appartient au triangle dont il est le
+/// bord du haut ou de gauche.
+pub fn couvre(t: &[(i32, i32); 3], x: i32, y: i32) -> bool {
+    let (px, py) = (256 * x as i64 + 128, 256 * y as i64 + 128);
+    let bord = |a: (i32, i32), b: (i32, i32), x: i64, y: i64| {
+        (b.0 as i64 - a.0 as i64) * (y - a.1 as i64) - (b.1 as i64 - a.1 as i64) * (x - a.0 as i64)
+    };
+    let aire = bord(t[0], t[1], t[2].0 as i64, t[2].1 as i64);
+    if aire == 0 {
+        return false;
+    }
+    let t = if aire > 0 { *t } else { [t[0], t[2], t[1]] };
+    (0..3).all(|i| {
+        let (a, b) = (t[i], t[(i + 1) % 3]);
+        let haut_ou_gauche = b.1 < a.1 || (b.1 == a.1 && b.0 > a.0);
+        let e = bord(a, b, px, py);
+        e > 0 || (e == 0 && haut_ou_gauche)
+    })
+}
+
+#[cfg(not(test))]
+pub(super) use materiel::{arrete, essaie};
+#[cfg(not(test))]
+mod materiel {
+    use super::*;
+    use super::super::acces::{jusqua, pause, Gpu};
+    use super::super::calcul::{borne, ecrit, place};
+    use super::super::memoire::{MC, ZONE};
+    use alloc::vec::Vec;
+    use crate::kernel::timer::monotonic_ns;
+
+    const G0: usize = 0x2000;
+    /// CP_ME_CNTL ; bits d'arret de CE, PFP et ME.
+    const ME: usize = G0 + 0x1b6;
+    const ARRETS: u32 = 1 << 24 | 1 << 26 | 1 << 28;
+    const ANNEAU: u64 = 4096;
+    // Dans la zone du pilote, apres la file de calcul.
+    const BASE: u64 = (30 << 20) + 0x1_0000;
+    const LU: u64 = BASE + 0x4000;
+    const BORNE: u64 = BASE + 0x4040;
+    const CIBLE: u64 = BASE + 0x4080;
+    const PROGRAMMES: [u64; 2] = [BASE + 0x5000, BASE + 0x5100];
+    const IMAGE: u64 = 26 << 20;
+    const POINTS: u64 = 27 << 20;
+    const L: u32 = 512;
+    const H: u32 = 256;
+
+    /// L'anneau, tant que l'essai dure.
+    struct Anneau {
+        g: Gpu,
+        position: u64,
+        numero: u32,
+    }
+
+    /// Fige les processeurs graphiques. Sans danger s'ils le sont deja.
+    pub(in super::super) fn arrete(g: Gpu) {
+        g.maj(ME, ARRETS, ARRETS);
+        g.lit(ME);
+        pause(1);
+    }
+
+    fn etat(g: Gpu, quand: &str) {
+        let l = |r: usize| g.lit(G0 + r);
+        crate::serial_println!("BOUCHAUD_AMD_ANNEAU_ETAT {} lu={:#x} ecrit={:#x} me={:#x} arrets={:#x}/{:#x}/{:#x} occupe={:#x} cpf={:#x} grbm={:#x}/{:#x}/{:#x}",
+            quand, l(0x1c0), l(0x1054), l(0x1b6), l(0x19d), l(0x19e), l(0x19c), l(0x19f), l(0x87), l(4), l(2), l(5));
+    }
+
+    impl Anneau {
+        /// `gfx_v9_0_cp_gfx_resume`, sans sonnette : la position s'ecrit dans
+        /// le registre.
+        fn ouvre(g: Gpu) -> Result<Anneau, &'static str> {
+            arrete(g);
+            for o in (0..0x6000).step_by(4) {
+                g.pose(BASE + o, 0);
+            }
+            g.relit(BASE);
+            g.vidange();
+            let mc = MC + ZONE;
+            for (reg, v) in [
+                (0x1c1, 0), (0x1051, 0),
+                // 2^(11+1) mots, position rendue tous les 2^(9+1).
+                (0x1041, 11 | 9 << 8), (0x1054, 0), (0x1055, 0),
+                (0x1043, (mc + LU) as u32), (0x1044, ((mc + LU) >> 32) as u32 & 0xffff),
+                (0x1046, 0), (0x1047, 0),
+            ] {
+                g.ecrit(G0 + reg, v);
+            }
+            pause(1);
+            g.ecrit(G0 + 0x1041, 11 | 9 << 8);
+            g.ecrit(G0 + 0x1040, ((mc + BASE) >> 8) as u32);
+            g.ecrit(G0 + 0x10b1, ((mc + BASE) >> 40) as u32);
+            g.maj(G0 + 0x1059, 1 << 30, 0);
+            g.ecrit(G0 + 0x10ae, 7);
+            g.ecrit(G0 + 0x104b, 1);
+            g.maj(ME, ARRETS, 0);
+            pause(1);
+            let mut a = Anneau { g, position: 0, numero: 0 };
+            // L'etat que CLEAR_STATE rendra, puis le partage du moteur constant.
+            let mut m = Vec::with_capacity(1024);
+            m.extend_from_slice(&[paquet(0x4a, 0), 2 << 28, paquet(0x28, 1), 1 << 31, 1 << 31]);
+            m.extend(ETAT_INITIAL.chunks_exact(4).map(|o| u32::from_le_bytes([o[0], o[1], o[2], o[3]])));
+            m.extend_from_slice(&[paquet(0x4a, 0), 3 << 28, paquet(0x12, 0), 0, paquet(0x11, 2), 3, 0x8000, 0x8000]);
+            m.extend_from_slice(&[paquet(0x79, 1), 0x90c / 4 | 2 << 28, 0]);
+            a.soumet(&m, 500)?;
+            Ok(a)
+        }
+
+        /// Confie des commandes et attend leur borne ; rend l'attente en ns.
+        fn soumet(&mut self, commandes: &[u32], delai_ms: u64) -> Result<u64, &'static str> {
+            let g = self.g;
+            self.numero += 1;
+            let fin = borne(MC + ZONE + BORNE, self.numero);
+            if commandes.len() + fin.len() > ANNEAU as usize / 2 {
+                return Err("trop-long");
+            }
+            for v in commandes.iter().chain(&fin) {
+                g.pose(BASE + 4 * (self.position % ANNEAU), *v);
+                self.position += 1;
+            }
+            g.relit(BASE);
+            g.vidange();
+            let t = monotonic_ns();
+            g.ecrit(G0 + 0x1054, self.position as u32);
+            g.ecrit(G0 + 0x1055, (self.position >> 32) as u32);
+            if jusqua(delai_ms, || { g.relecture(); g.relit(BORNE) == self.numero }) {
+                return Ok(monotonic_ns() - t);
+            }
+            etat(g, "muet");
+            Err("anneau-muet")
+        }
+
+        /// Dessine `sommets` sur un fond connu.
+        fn dessine(&mut self, sommets: &[Sommet]) -> Result<u64, &'static str> {
+            let g = self.g;
+            for i in 0..(L * H) as u64 {
+                g.pose(IMAGE + 4 * i, FOND);
+            }
+            for (i, v) in sommets.iter().flatten().enumerate() {
+                g.pose(POINTS + 4 * i as u64, v.to_bits());
+            }
+            g.relit(POINTS);
+            g.vidange();
+            let mc = MC + ZONE;
+            let d = Dessin {
+                image: mc + IMAGE, largeur: L, hauteur: H, sommets: mc + POINTS, nombre: sommets.len() as u32,
+                programme_sommets: mc + PROGRAMMES[0], programme_pixels: mc + PROGRAMMES[1],
+            };
+            let mut m = Vec::with_capacity(512);
+            d.commandes(|v| m.extend_from_slice(v)).ok_or("dessin")?;
+            let ns = self.soumet(&m, 500)?;
+            g.relecture();
+            Ok(ns)
+        }
+    }
+
+    const FOND: u32 = 0x0012_3456;
+
+    /// Un sommet pose au 1/256 de pixel, exactement.
+    fn sommet((x, y): (i32, i32), couleur: [f32; 4]) -> Sommet {
+        let place = |v: i32, taille: u32| v as f32 / (128 * taille) as f32 - 1.0;
+        [place(x, L), place(y, H), 0.0, 1.0, couleur[0], couleur[1], couleur[2], couleur[3]]
+    }
+
+    /// Ouvre l'anneau, ecrit un mot, puis dessine et compare chaque point :
+    /// un triangle, des triangles quelconques qui se recouvrent, un degrade.
+    /// Rend `(triangles, points compares, duree du premier dessin en ns)`.
+    pub(in super::super) fn essaie(g: Gpu) -> Result<(u32, u32, u64), &'static str> {
+        let mut a = Anneau::ouvre(g)?;
+        a.soumet(&ecrit(MC + ZONE + CIBLE, 0xdead_beef), 500)?;
+        if g.relit(CIBLE) != 0xdead_beef {
+            return Err("mot-faux");
+        }
+        crate::serial_println!("BOUCHAUD_AMD_ANNEAU ouvert=1 mot=juste");
+        place(g, PROGRAMMES[0], SOMMETS);
+        place(g, PROGRAMMES[1], PIXELS);
+
+        let mut graine = 0x2545_f491u32;
+        let mut hasard = |n: u32| {
+            graine ^= graine << 13;
+            graine ^= graine >> 17;
+            graine ^= graine << 5;
+            graine % n
+        };
+        let mut triangles = Vec::new();
+        triangles.push(([(256 * 100, 256 * 20), (256 * 400, 256 * 128), (256 * 60, 256 * 230)], 0xffff_8000u32));
+        let premier = triangles.clone();
+        // Certains debordent de l'image, d'autres sont minuscules ; un sur deux
+        // partage un bord avec le precedent.
+        for i in 0..200u32 {
+            let etendue = [1 << 17, 1 << 13, 1 << 10][i as usize % 3];
+            let centre = (hasard(L * 256) as i32, hasard(H * 256) as i32);
+            let mut point = || (centre.0 + hasard(etendue) as i32 - etendue as i32 / 2, centre.1 + hasard(etendue) as i32 - etendue as i32 / 2);
+            let t = [point(), point(), point()];
+            let quatrieme = point();
+            triangles.push((t, 0xff00_0000 | hasard(1 << 24)));
+            triangles.push(([t[2], t[1], quatrieme], 0xff00_0000 | hasard(1 << 24)));
+        }
+        let (mut points, mut duree) = (0, 0);
+        for (rang, lot) in [&premier, &triangles].into_iter().enumerate() {
+            let sommets: Vec<Sommet> = lot.iter().flat_map(|(t, c)| {
+                let c = [16, 8, 0, 24].map(|b| (c >> b & 0xff) as f32 / 255.0);
+                t.map(|p| sommet(p, c))
+            }).collect();
+            let ns = a.dessine(&sommets)?;
+            if rang == 0 { duree = ns; }
+            let mut attendu = alloc::vec![FOND; (L * H) as usize];
+            for (t, c) in lot {
+                let bornes = |k: fn(&(i32, i32)) -> i32, taille: u32| {
+                    let (min, max) = t.iter().map(k).fold((i32::MAX, i32::MIN), |b, v| (b.0.min(v), b.1.max(v)));
+                    ((min >> 8).clamp(0, taille as i32), ((max >> 8) + 1).clamp(0, taille as i32))
+                };
+                let ((x0, x1), (y0, y1)) = (bornes(|p| p.0, L), bornes(|p| p.1, H));
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        if couvre(t, x, y) {
+                            attendu[y as usize * L as usize + x as usize] = *c;
+                        }
+                    }
+                }
+            }
+            let mut faux = 0;
+            for (i, v) in attendu.iter().enumerate() {
+                let lu = g.relit(IMAGE + 4 * i as u64);
+                points += 1;
+                if lu != *v {
+                    if faux < 8 {
+                        crate::serial_println!("BOUCHAUD_AMD_TRIANGLE lot={} faux x={} y={} lu={:#x} attendu={:#x}", rang, i as u32 % L, i as u32 / L, lu, v);
+                    }
+                    faux += 1;
+                }
+            }
+            crate::serial_println!("BOUCHAUD_AMD_TRIANGLE lot={} triangles={} faux={} ns={}", rang, lot.len(), faux, ns);
+            if faux != 0 {
+                return Err("triangle-faux");
+            }
+        }
+        // Un degrade : rouge, vert et bleu purs aux trois coins. Le materiel
+        // arrondit ses propres coordonnees : une unite d'ecart au plus.
+        let t = premier[0].0;
+        let coins = [[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]];
+        a.dessine(&[sommet(t[0], coins[0]), sommet(t[1], coins[1]), sommet(t[2], coins[2])])?;
+        let aire = |a: (i32, i32), b: (i32, i32), c: (i32, i32)| (b.0 - a.0) as i64 * (c.1 - a.1) as i64 - (b.1 - a.1) as i64 * (c.0 - a.0) as i64;
+        let total = aire(t[0], t[1], t[2]);
+        let mut pire = 0;
+        for y in 0..H as i32 {
+            for x in 0..L as i32 {
+                let lu = g.relit(IMAGE + 4 * (y as u64 * L as u64 + x as u64));
+                points += 1;
+                if !couvre(&t, x, y) {
+                    if lu != FOND { return Err("degrade-deborde"); }
+                    continue;
+                }
+                let p = (256 * x + 128, 256 * y + 128);
+                for (k, decalage) in [(aire(p, t[1], t[2]), 16), (aire(p, t[2], t[0]), 8), (aire(p, t[0], t[1]), 0)] {
+                    let voulu = ((k * 510 + total) / (2 * total)) as i32;
+                    pire = pire.max(((lu >> decalage & 0xff) as i32 - voulu).abs());
+                }
+            }
+        }
+        crate::serial_println!("BOUCHAUD_AMD_TRIANGLE degrade ecart_max={}", pire);
+        if pire > 1 { return Err("degrade-faux"); }
+        arrete(g);
+        Ok((triangles.len() as u32 + 2, points, duree))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const D: Dessin = Dessin {
+        image: 0xf4_0000_0000, largeur: 512, hauteur: 256, sommets: 0xf4_0010_0000, nombre: 3,
+        programme_sommets: 0xf4_0020_0000, programme_pixels: 0xf4_0020_0100,
+    };
+
+    fn mots(d: Dessin) -> Option<Vec<u32>> {
+        let mut m = Vec::new();
+        d.commandes(|v| m.extend_from_slice(v)).map(|()| m)
+    }
+
+    /// Les paquets se suivent sans trou, et aucun registre ne sort de sa famille.
+    fn parcourt(m: &[u32]) -> Vec<(u32, u32)> {
+        let (mut i, mut registres) = (0, Vec::new());
+        while i < m.len() {
+            assert_eq!(m[i] >> 30, 3, "mot {}", i);
+            let n = (m[i] >> 16 & 0x3fff) as usize + 1;
+            let base = match m[i] >> 8 & 0xff { 0x69 => 0x2_8000, 0x76 => 0xb000, 0x79 | 0x7a => 0x3_0000, _ => 0 };
+            if base != 0 {
+                for k in 0..n - 1 {
+                    let r = base + 4 * ((m[i + 1] & 0xffff) + k as u32);
+                    assert!(r < base + 0x1000);
+                    registres.push((r, m[i + 2 + k]));
+                }
+            }
+            i += 1 + n;
+        }
+        assert_eq!(i, m.len());
+        registres
+    }
+
+    #[test]
+    fn dessin_de_reference() {
+        let m = mots(D).unwrap();
+        let r = parcourt(&m);
+        let lit = |a: u32| r.iter().rev().find(|x| x.0 == a).unwrap().1;
+        assert_eq!((lit(0x2_8c60), lit(0x2_8c64), lit(0x2_87a0)), (0xf400_0000, 0, 511));
+        assert_eq!((lit(0xb020), lit(0xb120), lit(0xb130), lit(0xb134)), (0xf400_2001, 0xf400_2000, 0x10_0000, 0xf4));
+        assert_eq!((lit(0x2_8be4), lit(0x2_8c44), lit(0x2_8c4c)), (0x2d, 0x4_0003, 1));
+        assert_eq!((lit(0x3_0908), lit(0x3_0960)), (4, 0x70_007f));
+        assert_eq!(m[m.len() - 3..], [0xc001_2d00, 3, 2]);
+        // L'essai tient dans une moitie d'anneau, borne comprise.
+        assert!(m.len() + 8 <= 2048);
+    }
+
+    #[test]
+    fn dessins_refuses() {
+        for d in [Dessin { image: D.image + 128, ..D }, Dessin { largeur: 500, ..D }, Dessin { hauteur: 0, ..D },
+                  Dessin { nombre: 4, ..D }, Dessin { nombre: 0, ..D }, Dessin { programme_pixels: 0x80, ..D }] {
+            assert!(mots(d).is_none());
+        }
+    }
+
+    #[test]
+    fn etat_initial_entier() {
+        let m: Vec<u32> = ETAT_INITIAL.chunks_exact(4).map(|o| u32::from_le_bytes(o.try_into().unwrap())).collect();
+        assert_eq!(parcourt(&m).len(), 879);
+    }
+
+    #[test]
+    fn un_bord_partage_n_a_qu_un_proprietaire() {
+        // Un carre en deux triangles, dans les deux sens : chaque pixel une fois.
+        let (a, b, c, d) = ((130, 200), (2690, 130), (2700, 2690), (128, 2600));
+        for (t, u) in [([a, b, c], [a, c, d]), ([c, b, a], [d, c, a])] {
+            for y in 1..9 {
+                for x in 1..9 {
+                    assert_eq!(couvre(&t, x, y) as u32 + couvre(&u, x, y) as u32, 1, "{} {}", x, y);
+                }
+            }
+        }
+        // Un bord exactement sur les centres : haut et gauche seulement.
+        let t = [(128, 128), (128 + 1024, 128), (128, 128 + 1024)];
+        assert!(couvre(&t, 0, 0) && couvre(&t, 3, 0) && !couvre(&t, 4, 0) && couvre(&t, 0, 3) && !couvre(&t, 0, 4) && !couvre(&t, 2, 2));
+        assert!(!couvre(&[(0, 0), (512, 512), (1024, 1024)], 1, 1));
+    }
+}

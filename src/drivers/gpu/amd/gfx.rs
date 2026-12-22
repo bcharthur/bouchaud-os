@@ -77,7 +77,7 @@ mod materiel {
     use super::*;
     use crate::drivers::dcn_audio::Registres;
     use super::super::acces::{jusqua, ouvre, smu, Gpu};
-    use super::super::{bureau, calcul};
+    use super::super::{bureau, calcul, triangle};
     use super::super::memoire::{decode_faute, HUB_GFX};
     use super::super::psp;
     use crate::kernel::sync::SpinLock;
@@ -104,7 +104,7 @@ mod materiel {
     /// 8 : remise a zero du bloc graphique entier par le SMU. 9 : un programme
     /// dessine hors ecran, compare point par point au processeur. 10 : le fond
     /// vivant du bureau, de meme. 11 : le GPU le peint a l'ecran ; 12 : le
-    /// processeur le reprend.
+    /// processeur le reprend. 13 : l'anneau graphique et ses premiers triangles.
     pub fn essaie(etape: u8) -> bool {
         if !chien_fch::arme(60) {
             *ETAPE.lock() = "sans-chien-de-garde";
@@ -183,6 +183,17 @@ mod materiel {
             crate::serial_println!("BOUCHAUD_AMD_FOND points={} faux=0 ecran_1080p_ns={}", points, ecran);
             return Ok("fond-juste");
         }
+        if etape == 13 {
+            let issue = triangle::essaie(g);
+            if issue.is_err() {
+                // Un pipeline bloque ne se releve qu'avec le bloc entier.
+                triangle::arrete(g);
+                crate::serial_println!("BOUCHAUD_AMD_ANNEAU releve={:?}", rallume(g));
+            }
+            let (triangles, points, ns) = issue?;
+            crate::serial_println!("BOUCHAUD_AMD_TRIANGLE triangles={} points={} faux=0 premier_ns={}", triangles, points, ns);
+            return Ok("triangles-justes");
+        }
         if etape == 7 {
             let (remises, pire) = calcul::bloque(g, 20, releve)?;
             crate::serial_println!("BOUCHAUD_AMD_CALCUL blocages=20 files_forcees={} releve_pire_ns={}", remises, pire);
@@ -216,6 +227,10 @@ mod materiel {
     fn releve(g: Gpu) -> Result<(), &'static str> {
         let Err(cause) = calcul::demarre(g).and_then(|()| calcul::prouve(g)) else { return Ok(()) };
         crate::serial_println!("BOUCHAUD_AMD_GFX releve=bloc-entier cause={}", cause);
+        rallume(g)
+    }
+    /// Remet le bloc a zero et refait tout ce qu'il a perdu.
+    fn rallume(g: Gpu) -> Result<(), &'static str> {
         remet_a_zero(g)?;
         ouvre_hub()?;
         charge_microcodes()?;

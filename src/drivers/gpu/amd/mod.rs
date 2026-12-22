@@ -10,3 +10,4 @@ pub mod gfx;
 pub mod memoire;
 pub mod psp;
 pub mod sdma;
+pub mod triangle;
