@@ -657,17 +657,15 @@ static void oublie_polices_java(void)
 }
 
 /* Sans le Java de JetBrains, l'IDE prend DejaVu dans l'editeur, meme quand
- * JetBrains Mono est installee. Le reglage n'est ecrit que s'il n'existe pas :
- * le choix de l'utilisateur, une fois fait, est garde. Le dossier n'existe
- * qu'apres un premier lancement de l'IDE. */
+ * JetBrains Mono est installee. L'IDE cree ce fichier lui-meme et n'y nomme une
+ * police que si l'utilisateur en a choisi une : alors rien n'est touche. Le
+ * dossier n'existe qu'apres un premier lancement. */
 static void police_editeur(void)
 {
-    static const char reglage[] =
-        "<application>\n  <component name=\"DefaultFont\">\n"
-        "    <option name=\"VERSION\" value=\"1\" />\n"
-        "    <option name=\"FONT_FAMILY\" value=\"JetBrains Mono\" />\n"
-        "  </component>\n</application>\n";
-    char chemin[512];
+    static const char vide[] = "<application>\n  <component name=\"DefaultFont\">\n"
+                               "    <option name=\"VERSION\" value=\"1\" />\n  </component>\n</application>\n";
+    static const char ligne[] = "  <option name=\"FONT_FAMILY\" value=\"JetBrains Mono\" />\n  ";
+    char chemin[512], neuf[520], avant[4096];
     glob_t g;
     const char *maison = getenv("HOME");
     if (!maison || access(POLICES, R_OK)) return;
@@ -675,11 +673,23 @@ static void police_editeur(void)
     if (glob(chemin, 0, 0, &g)) return;
     for (size_t i = 0; i < g.gl_pathc; i++) {
         if (snprintf(chemin, sizeof chemin, "%s/editor-font.xml", g.gl_pathv[i]) >= (int)sizeof chemin) continue;
-        int fd = open(chemin, O_WRONLY | O_CREAT | O_EXCL, 0644);
-        if (fd < 0) continue;
-        int entier = write(fd, reglage, sizeof reglage - 1) == (ssize_t)(sizeof reglage - 1);
-        close(fd);
-        if (!entier) unlink(chemin);
+        snprintf(neuf, sizeof neuf, "%s.neuf", chemin);
+        memcpy(avant, vide, sizeof vide);
+        FILE *f = fopen(chemin, "r");
+        if (f) {
+            size_t n = fread(avant, 1, sizeof avant - 1, f);
+            int lu = feof(f) && !ferror(f);
+            fclose(f);
+            avant[n] = 0;
+            if (!lu) continue;
+        }
+        char *debut = strstr(avant, "name=\"DefaultFont\""), *fin = debut ? strstr(debut, "</component>") : NULL;
+        if (!fin || strstr(avant, "FONT_FAMILY")) continue;
+        /* Fichier entier a cote puis renomme : jamais de reglage a moitie ecrit. */
+        if (!(f = fopen(neuf, "w"))) continue;
+        int bon = fprintf(f, "%.*s%s%s", (int)(fin - avant), avant, ligne, fin) > 0;
+        bon &= fclose(f) == 0;
+        if (!bon || rename(neuf, chemin)) unlink(neuf);
         else fprintf(stderr, "XBRIDGE_POLICE_EDITEUR %s\n", chemin);
     }
     globfree(&g);

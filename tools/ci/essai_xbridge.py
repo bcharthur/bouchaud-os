@@ -118,11 +118,15 @@ def dedans(racine):
     for f in (java + "/fcinfo-1-hote-fr.properties", java + "/autre", racine + "/usr/share/x11-bouchaud/fonts.conf"):
         open(f, "w").close()
     # L'editeur de l'IDE recoit sa police, sauf si l'utilisateur a deja choisi.
-    options = [racine + "/tmp/maison/.config/JetBrains/" + ide + "/options" for ide in ("Neuf", "Choisi")]
+    options = [racine + "/tmp/maison/.config/JetBrains/" + ide + "/options" for ide in ("Neuf", "Choisi", "Existant")]
     for d in options:
         os.makedirs(d)
     with open(options[1] + "/editor-font.xml", "w") as f:
-        f.write("mon choix")
+        f.write('<application><component name="DefaultFont"><option name="FONT_FAMILY" value="Mienne" /></component></application>')
+    # Ce que l'IDE ecrit seul, releve sur le Trigkey, plus une taille choisie.
+    with open(options[2] + "/editor-font.xml", "w") as f:
+        f.write('<application>\n  <component name="DefaultFont">\n    <option name="VERSION" value="1" />\n'
+                '    <option name="FONT_SIZE" value="15" />\n  </component>\n</application>\n')
     p = subprocess.Popen(["/xbridge"], env=env, pass_fds=(la.fileno(), surface), preexec_fn=lambda: os.chroot(racine),
                          cwd=racine, stderr=subprocess.PIPE, text=True)
     # Un essai rouge ne laisse pas Xvfb derriere lui.
@@ -132,9 +136,10 @@ def dedans(racine):
             break
         print("pont:", ligne.strip())
     assert os.listdir(java) == ["autre"], os.listdir(java)
-    polices = [open(d + "/editor-font.xml").read() for d in options]
-    assert xml.etree.ElementTree.fromstring(polices[0]).find("component[@name='DefaultFont']/option[@name='FONT_FAMILY']").get("value") == "JetBrains Mono"
-    assert polices[1] == "mon choix", polices[1]
+    regle = [{o.get("name"): o.get("value") for o in xml.etree.ElementTree.parse(d + "/editor-font.xml").iter("option")} for d in options]
+    assert regle == [{"VERSION": "1", "FONT_FAMILY": "JetBrains Mono"}, {"FONT_FAMILY": "Mienne"},
+                     {"VERSION": "1", "FONT_SIZE": "15", "FONT_FAMILY": "JetBrains Mono"}], regle
+    assert [os.listdir(d) for d in options] == [["editor-font.xml"]] * 3
     la.close()
     tampon = b""
 
