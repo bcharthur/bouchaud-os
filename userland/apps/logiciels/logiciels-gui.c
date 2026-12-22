@@ -114,10 +114,11 @@ static int est_programme(const char *dossier, const char *f)
     enum fmt_genre g = genre(c);
     return g >= FMT_LINUX && g <= FMT_WINDOWS_32;
 }
+static const char *installees(void) { return access("/home/atelier", W_OK) == 0 ? "/home/atelier/Applications" : "/Applications"; }
 static const char *installe_dans(const char *nom)
 {
     static char c[400];
-    snprintf(c, sizeof c, "%s/%s/programme", access("/home/atelier", W_OK) == 0 ? "/home/atelier/Applications" : "/Applications", nom);
+    snprintf(c, sizeof c, "%s/%s/programme", installees(), nom);
     return c;
 }
 static int programme_installe(const char *nom) { return access(installe_dans(nom), F_OK) == 0; }
@@ -133,6 +134,8 @@ static void ajoute(const char *ou, const char *f)
     memset(e, 0, sizeof *e);
     e->dossier = ou;
     if (l >= sizeof e->fichier) return;
+    /* Ladybird ecrit ici tant que le transfert dure. */
+    if (l >= 9 && !strcmp(f + l - 9, ".download")) return;
     snprintf(e->fichier, sizeof e->fichier, "%s", f);
     if (l >= 5 && !strcmp(f + l - 4, ".apk")) {
         nom_depuis_fichier(f, e->nom, sizeof e->nom);
@@ -145,6 +148,20 @@ static void ajoute(const char *ou, const char *f)
     n++;
 }
 
+/* Les applications installees restent sur le disque quand leur telechargement
+ * a disparu (/tmp est vide au demarrage). */
+static void ajoute_installee(const char *nom)
+{
+    char sur[80];
+    if (!fmt_nom(nom, sur, sizeof sur) || strcmp(sur, nom) || !programme_installe(nom)) return;
+    for (int i = 0; i < n; i++) if (liste[i].programme && !strcmp(liste[i].nom, nom)) return;
+    struct ent *e = &liste[n++];
+    memset(e, 0, sizeof *e);
+    snprintf(e->fichier, sizeof e->fichier, "%s", nom);
+    snprintf(e->nom, sizeof e->nom, "%s", nom);
+    e->programme = e->installe = 1;
+}
+
 static void scanne(void)
 {
     n = 0;
@@ -154,6 +171,9 @@ static void scanne(void)
         for (struct dirent *e; n < MAXF && (e = readdir(d));) ajoute(dossier(i), e->d_name);
         closedir(d);
     }
+    DIR *d = opendir(installees());
+    for (struct dirent *e; d && n < MAXF && (e = readdir(d));) ajoute_installee(e->d_name);
+    if (d) closedir(d);
     qsort(liste, n, sizeof liste[0], cmp);
     if (choix >= n) choix = n ? n - 1 : 0;
 }
@@ -262,7 +282,7 @@ static void dessine(void)
     boite(0, 0, vw, vh, 0x111827);
     ecrit(&p14, 12, 10, "Logiciels extérieurs", 0xe2e8f0, (int)vw - 12);
     for (int k = 0; carte(k); k++) dessine_carte(carte(k), CARTE_Y + (uint32_t)k * CARTE_PAS);
-    ecrit(&p12, 12, debut() - 24, "Téléchargements", 0x95abc4, (int)vw - 12);
+    ecrit(&p12, 12, debut() - 24, "Programmes et téléchargements", 0x95abc4, (int)vw - 12);
     int visibles = lignes();
     if (premier > n - visibles) premier = n - visibles;
     if (premier < 0) premier = 0;
@@ -363,6 +383,7 @@ static void installe(void)
     if (!n) return;
     const char *nom = liste[choix].nom;
     occupe("Installation en cours...");
+    if (!liste[choix].dossier) { snprintf(statut, sizeof statut, "%s est déjà installé.", nom); return; }
     if (liste[choix].programme) {
         char c[400]; snprintf(c, sizeof c, "%s/%s", liste[choix].dossier, liste[choix].fichier);
         prepare_programme(c);
