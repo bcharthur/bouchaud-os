@@ -12,12 +12,19 @@ use alloc::vec::Vec;
 use crate::gui::framebuffer as fb;
 use super::fond_anime::{self, Champ, Canaux, Pixel};
 use super::theme::Apparence;
+use crate::gui::windowing::Rect;
 
 const SOIE: &[u8] = include_bytes!("../../assets/atelier/fond/soie-1920x1080.png");
 
 /// (largeur, hauteur, apparence, pixels) du fond pret a l'ecran.
 enum Pixels { Compact(Vec<u32>), Separe(Vec<Canaux>) }
 static mut CACHE: Option<(usize, usize, Apparence, Pixels)> = None;
+
+/// BOUCHAUD_FOND_VERRE_V1 : le meme fond, floute une fois pour toutes, sous le
+/// verre des widgets. Le deformer avec le champ du moment rend l'image que
+/// donnait le flou du fond deforme (`tools/gui/test_fond_anime.rs`), sans
+/// relire, reduire, flouter et agrandir a chaque trame.
+static mut VERRE: Option<Vec<u32>> = None;
 
 /// Le champ de vagues ; absent, le fond est l'image telle quelle.
 static mut CHAMP: Option<Champ> = None;
@@ -61,23 +68,30 @@ pub fn prochaine_anime_ns() -> u64 {
     unsafe { (*core::ptr::addr_of!(CHAMP)).as_ref().map_or(0, |c| c.prochaine_ns()) }
 }
 
-/// Peint le fond sous la decoupe courante.
-pub fn dessine() {
+/// Le fond pret a peindre, prepare au besoin.
+fn pret() -> Option<&'static Pixels> {
     let (largeur, hauteur) = (fb::width(), fb::height());
     if largeur == 0 || hauteur == 0 {
-        return;
+        return None;
     }
     let apparence = super::reglages::apparence();
     // SAFETY : fil unique du gestionnaire de fenetres, comme `icones::CACHE`.
-    let pixels = unsafe {
+    unsafe {
         let cache = &mut *core::ptr::addr_of_mut!(CACHE);
         let perime = !matches!(cache, Some((l, h, a, _))
             if *l == largeur && *h == hauteur && *a == apparence);
         if perime {
             // L'ancien d'abord : deux fonds 2560x1600 pesent 32 Mio.
             *cache = None;
+            *core::ptr::addr_of_mut!(VERRE) = None;
             let mut pixels = prepare(largeur, hauteur, apparence);
             fond_anime::prepare(&mut pixels);
+            let mut verre = Vec::new();
+            if verre.try_reserve_exact(pixels.len()).is_ok() {
+                verre.extend_from_slice(&pixels);
+                super::flou::floute_reduit(&mut verre, largeur, hauteur, 4, 4);
+                *core::ptr::addr_of_mut!(VERRE) = Some(verre);
+            }
             // 8 octets par pixel pour le fond anime sans AVX2, jusqu'au Full HD.
             // Le cache compact reste utilisable si la reservation echoue.
             let mut canaux = Vec::new();
@@ -90,35 +104,94 @@ pub fn dessine() {
             };
             *cache = Some((largeur, hauteur, apparence, pixels));
         }
-        match cache {
-            Some((_, _, _, p)) => &*p,
-            None => return,
-        }
-    };
-    let (cx0, cy0, cx1, cy1) = fb::clip_rect();
-    let cx1 = cx1.min(largeur);
-    if cx1 <= cx0 {
+        cache.as_ref().map(|(_, _, _, p)| p)
+    }
+}
+
+/// Lignes peintes d'un tenant par un coeur.
+const LOT: usize = 32;
+
+/// `peint(y)` pour chaque ligne, reparti entre les coeurs quand la surface le
+/// merite : en dessous, reveiller les aides coute plus que le travail.
+fn par_lignes(de: usize, a: usize, largeur: usize, peint: impl Fn(usize) + Sync) {
+    if a <= de {
         return;
     }
-    // SAFETY : voir `anime`.
-    let champ = unsafe { (*core::ptr::addr_of!(CHAMP)).as_ref().filter(|c| c.est_pour(largeur, hauteur)) };
-    let mut ecrits = 0u64;
-    for y in cy0..cy1.min(hauteur) {
+    let lot = |k: usize| (de + k * LOT..(de + (k + 1) * LOT).min(a)).for_each(&peint);
+    let lots = (a - de).div_ceil(LOT);
+    if (a - de) * largeur < 100_000 {
+        (0..lots).for_each(lot);
+    } else {
+        crate::gui::equipe::par_lots(lots, lot);
+    }
+}
+
+/// Le champ de vagues de la trame, s'il est a la taille de l'ecran.
+fn champ() -> Option<&'static Champ> {
+    // SAFETY : voir `anime` ; les aides de `par_lignes` ne font que lire.
+    unsafe { (*core::ptr::addr_of!(CHAMP)).as_ref().filter(|c| c.est_pour(fb::width(), fb::height())) }
+}
+
+/// Peint le fond sous la decoupe courante.
+pub fn dessine() {
+    let Some(pixels) = pret() else { return };
+    let largeur = fb::width();
+    let (cx0, cy0, cx1, cy1) = fb::clip_rect();
+    let (cx1, cy1) = (cx1.min(largeur), cy1.min(fb::height()));
+    if cx1 <= cx0 || cy1 <= cy0 {
+        return;
+    }
+    let champ = champ();
+    par_lignes(cy0, cy1, cx1 - cx0, |y| {
         let destination = fb::ligne_mut(cx0, y, cx1 - cx0);
-        let n = destination.len();
-        if n == 0 {
-            continue;
-        }
         let debut = y * largeur + cx0;
+        let fin = debut + destination.len();
         match (champ, pixels) {
             (Some(c), Pixels::Compact(p)) => c.ligne(p, cx0, y, destination),
             (Some(c), Pixels::Separe(p)) => c.ligne(p, cx0, y, destination),
-            (None, Pixels::Compact(p)) => destination.copy_from_slice(&p[debut..debut+n]),
-            (None, Pixels::Separe(p)) => Canaux::copie(&p[debut..debut+n], destination),
+            (None, Pixels::Compact(p)) => destination.copy_from_slice(&p[debut..fin]),
+            (None, Pixels::Separe(p)) => Canaux::copie(&p[debut..fin], destination),
         }
-        ecrits += n as u64;
+    });
+    fb::note_pixels_dessines(((cx1 - cx0) * (cy1 - cy0)) as u64);
+}
+
+/// Le verre des widgets : le fond floute sous chaque carte arrondie, puis
+/// `dessus(y)`. Rend `false` si le fond floute manque : a l'appelant de flouter.
+///
+/// Seulement pour ce qui repose directement sur le fond d'ecran.
+pub fn dessine_verre(cartes: &[Rect], rayon: i32, dessus: impl Fn(usize) + Sync) -> bool {
+    if pret().is_none() {
+        return false;
     }
-    fb::note_pixels_dessines(ecrits);
+    // SAFETY : comme `CACHE`, que `pret` vient de remplir avec lui.
+    let Some(verre) = (unsafe { (*core::ptr::addr_of!(VERRE)).as_ref() }) else { return false };
+    let largeur = fb::width();
+    let (cx0, cy0, cx1, cy1) = fb::clip_rect();
+    let haut = cartes.iter().map(|c| c.y).min().unwrap_or(0).max(cy0 as i32) as usize;
+    let bas = cartes.iter().map(|c| c.bottom()).max().unwrap_or(0).clamp(0, cy1.min(fb::height()) as i32) as usize;
+    let champ = champ();
+    par_lignes(haut, bas, largeur.min(cx1).saturating_sub(cx0), |y| {
+        for c in cartes {
+            let dans = y as i32 - c.y;
+            if dans < 0 || dans >= c.height as i32 {
+                continue;
+            }
+            let retrait = super::flou::retrait_coin(rayon, dans.min(c.height as i32 - 1 - dans));
+            let gauche = (c.x + retrait).max(cx0 as i32) as usize;
+            let droite = (c.right() - retrait).clamp(0, cx1.min(largeur) as i32) as usize;
+            if droite <= gauche {
+                continue;
+            }
+            let destination = fb::ligne_mut(gauche, y, droite - gauche);
+            match champ {
+                Some(c) => c.ligne(verre, gauche, y, destination),
+                None => destination.copy_from_slice(&verre[y * largeur + gauche..y * largeur + droite]),
+            }
+        }
+        dessus(y);
+    });
+    true
 }
 
 /// Le fond floute et assombri, calcule a la premiere ouverture du lanceur.

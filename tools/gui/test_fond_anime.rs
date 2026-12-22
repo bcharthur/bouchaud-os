@@ -1,7 +1,35 @@
 // rustc --edition 2021 --test tools/gui/test_fond_anime.rs
+extern crate alloc;
 #[path = "../../src/gui/atelier/fond_anime.rs"]
 mod fond_anime;
 use fond_anime::*;
+#[path = "../../src/gui/atelier/flou.rs"]
+#[allow(dead_code)]
+mod flou;
+// Le decodeur PNG appelle `crate::net::encoding::inflate` : le harnais recree
+// ce chemin plutot que de modifier la source. Le code teste est exactement
+// celui qui tourne sur la machine.
+#[path = "../../src/net/encoding/inflate.rs"]
+pub mod inflate_reel;
+
+/// `inflate.rs` cite `super::brotli` dans `decode_content`, une fonction dont
+/// PNG n'a que faire. Un module reduit a cette signature suffit a le faire
+/// compiler, et rend explicite ce que ce test n'exerce pas.
+pub mod brotli {
+    pub fn decode(_body: &[u8]) -> Option<alloc::vec::Vec<u8>> {
+        None
+    }
+}
+
+pub mod net {
+    pub mod encoding {
+        pub use crate::inflate_reel as inflate;
+    }
+}
+
+#[path = "../../src/gui/png.rs"]
+#[allow(dead_code)]
+mod png;
 
 const L: usize = 640;
 const H: usize = 720;
@@ -238,4 +266,43 @@ fn cout_1080p() {
         t.sort();
         println!("{nom} p50_us={} p95_us={}", t[30], t[57]);
     }
+}
+
+/// BOUCHAUD_FOND_VERRE_V1 : sur la vraie image du bureau, le fond floute une
+/// fois puis deforme rend ce que rendait le flou du fond deforme. L'ecart
+/// admis reste sous le seuil ou l'oeil voit une marche (2 niveaux sur 255).
+#[test]
+fn le_verre_prepare_vaut_le_flou_de_chaque_trame() {
+    let soie = png::decode(include_bytes!("../../src/assets/atelier/fond/soie-1920x1080.png")).expect("image du fond");
+    let (l, h) = (soie.largeur, soie.hauteur);
+    let mut net: Vec<u32> = soie.pixels.iter().map(|p| p & 0xff_ffff).collect();
+    prepare(&mut net);
+    let mut verre = net.clone();
+    flou::floute_reduit(&mut verre, l, h, 4, 4);
+    let mut c = Champ::neuf(l, h);
+    // La zone des widgets, avec la marge que le flou d'une trame va lire.
+    let (x0, y0, w, hh, marge) = (1540usize, 54usize, 356usize, 356usize, 24usize);
+    let (mut pire, mut somme, mut n) = (0u32, 0u64, 0u64);
+    for i in 1..=40u64 {
+        // Le pointeur traverse les widgets : le halo, qui eclaircit, y passe.
+        c.avance(i * 60_000_000, (1300 + 14 * i as usize, 200), 0);
+        let (gl, gh) = (w + 2 * marge, hh + marge);
+        let mut avant = vec![0u32; gl * gh];
+        for y in 0..gh { c.ligne(&net, x0 - marge, y0 + y, &mut avant[y * gl..(y + 1) * gl]); }
+        flou::floute_reduit(&mut avant, gl, gh, 4, 4);
+        let mut apres = vec![0u32; w];
+        for y in marge..hh {
+            c.ligne(&verre, x0, y0 + y, &mut apres);
+            for (a, b) in avant[y * gl + marge..].iter().zip(&apres) {
+                for d in [0, 8, 16] {
+                    let e = (a >> d & 255).abs_diff(b >> d & 255);
+                    pire = pire.max(e);
+                    somme += e as u64;
+                    n += 1;
+                }
+            }
+        }
+    }
+    println!("ecart moyen={:.3} pire={pire}", somme as f64 / n as f64);
+    assert!(pire <= 2 && somme * 2 < n, "ecart moyen={:.3} pire={pire}", somme as f64 / n as f64);
 }

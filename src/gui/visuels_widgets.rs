@@ -62,10 +62,23 @@ pub fn prets() -> bool {
 /// Pose les widgets en (x, y) : le verre (fond floute) sous chaque carte, puis
 /// leurs pixels par-dessus.
 pub fn dessine(x: usize, y: usize) {
-    for (cx, cy, l, h) in CARTES {
-        crate::gui::atelier::matiere::flou_arriere(Rect::new(x as i32 + cx, y as i32 + cy, l, h), RAYON, 12);
+    let cartes = CARTES.map(|(cx, cy, l, h)| Rect::new(x as i32 + cx, y as i32 + cy, l, h));
+    let image = IMAGE.lock();
+    let ligne = |ecran: usize| {
+        let debut = ecran.wrapping_sub(y).wrapping_mul(LARGEUR);
+        if let Some(l) = image.get(debut..debut.wrapping_add(LARGEUR)) {
+            fb::blit_argb_span(x, ecran, l);
+        }
+    };
+    // Rien que le fond d'ecran sous les widgets : son flou est deja pret.
+    if crate::gui::atelier::fond::dessine_verre(&cartes, RAYON as i32, &ligne) {
+        return;
     }
-    pose_argb(x, y, LARGEUR, &IMAGE.lock());
+    for carte in cartes {
+        crate::gui::atelier::matiere::flou_arriere(carte, RAYON, 12);
+    }
+    let (_, y0, _, y1) = fb::clip_rect();
+    (y0.max(y)..y1.min(y + HAUTEUR)).for_each(ligne);
 }
 
 /// Une seule conversion par image du client, quelle que soit la frequence
