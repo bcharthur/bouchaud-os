@@ -96,3 +96,55 @@ pub fn journal(n: u64, periode: u64, p95_us: u64, pertes: u64) {
     );
     crate::serial_println!("BOUCHAUD_OSI t_ms={} L7 commandes_brdp={} dns_natif_ok={} dns_natif_ko={} dhcp_ack={} http_natif={} https_natif={} https_vide={}",t,cmd,DnsOk.lit(),DnsErreur.lit(),d.acks_vus,Http.lit(),Https.lit(),VideHttps.lit());
 }
+
+/// Cout de TOUTES les trames depuis la derniere remise a zero, par classes de
+/// 10 us : des centiles exacts a la classe pres sur dix minutes, la ou la
+/// ligne `BOUCHAUD_SORTIE` ne voit que 64 trames.
+pub mod reference {
+    use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+    const CLASSES: usize = 3000;
+    static HISTO: [AtomicU32; CLASSES] = [const { AtomicU32::new(0) }; CLASSES];
+    static PIRE_US: AtomicU64 = AtomicU64::new(0);
+    static MANQUES: AtomicU64 = AtomicU64::new(0);
+    static MANQUES_DEPART: AtomicU64 = AtomicU64::new(u64::MAX);
+    static DEPART_NS: AtomicU64 = AtomicU64::new(0);
+
+    /// `manques` : compteur cumule des creneaux perdus.
+    pub fn note(ns: u64, manques: u64) {
+        let us = ns / 1000;
+        HISTO[(us as usize / 10).min(CLASSES - 1)].fetch_add(1, Relaxed);
+        PIRE_US.fetch_max(us, Relaxed);
+        // Un compteur qui recule vient d'une cadence remise a neuf.
+        if MANQUES_DEPART.load(Relaxed) > manques {
+            MANQUES_DEPART.store(manques, Relaxed);
+        }
+        MANQUES.store(manques, Relaxed);
+    }
+
+    pub fn remet_a_zero() {
+        HISTO.iter().for_each(|c| c.store(0, Relaxed));
+        PIRE_US.store(0, Relaxed);
+        MANQUES_DEPART.store(MANQUES.load(Relaxed), Relaxed);
+        DEPART_NS.store(crate::kernel::timer::monotonic_ns(), Relaxed);
+    }
+
+    pub fn releve_json(t: &mut impl core::fmt::Write) {
+        let n: u64 = HISTO.iter().map(|c| c.load(Relaxed) as u64).sum();
+        let centile = |p: u64| {
+            let rang = (n * p).div_ceil(1000).max(1);
+            let mut cumul = 0;
+            for (i, c) in HISTO.iter().enumerate() {
+                cumul += c.load(Relaxed) as u64;
+                if cumul >= rang {
+                    return (i as u64 + 1) * 10;
+                }
+            }
+            0
+        };
+        let (total, brdp) = crate::drivers::gfx::temps_sorties_ns();
+        let _ = write!(t, ",\"reference\":{{\"duree_ms\":{},\"trames\":{},\"p50_us\":{},\"p95_us\":{},\"p99_us\":{},\"p999_us\":{},\"pire_us\":{},\"creneaux_manques\":{},\"copie_ns\":{},\"brdp_ns\":{}}}",
+            (crate::kernel::timer::monotonic_ns() - DEPART_NS.load(Relaxed)) / 1_000_000, n,
+            centile(500), centile(950), centile(990), centile(999), PIRE_US.load(Relaxed),
+            MANQUES.load(Relaxed).saturating_sub(MANQUES_DEPART.load(Relaxed)), total, brdp);
+    }
+}

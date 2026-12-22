@@ -205,7 +205,7 @@ pub enum Commande {
     /// Un morceau de la ROM video AMD, en lecture (BOUCHAUD_DCN_MODE_V1).
     DcnRom { start: u32, combien: u16 },
     /// Mode natif de l'ecran : 0 etat, 1 appliquer, 2 confirmer, 3 retablir,
-    /// 4 repeter a blanc.
+    /// 4 repeter a blanc, 5 remettre a zero la reference des trames.
     DcnMode { action: u8, delai_s: u16 },
     /// Un registre AUDIO (liste bornee cote pilote).
     DcnEcrit { segment: u8, offset: u32, valeur: u32 },
@@ -969,7 +969,7 @@ pub fn analyse(ligne: &[u8]) -> Result<Commande, Erreur> {
             combien: entier_borne(ligne, "n", 1, SERIAL_READ_MAX as u64)? as u16,
         }),
         b"dcn mode" => Ok(Commande::DcnMode {
-            action: entier_borne(ligne, "action", 0, 4)? as u8,
+            action: entier_borne(ligne, "action", 0, 5)? as u8,
             delai_s: entier_borne(ligne, "delai", 5, 3600)? as u16,
         }),
         b"dcn ecrit" => Ok(Commande::DcnEcrit {

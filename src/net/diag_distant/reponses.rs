@@ -329,11 +329,14 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
             true
         }
         Commande::DcnMode { action, delai_s } => {
-            if action != 0 {
+            if action == 5 {
+                crate::gui::mesures_sortie::reference::remet_a_zero();
+            } else if action != 0 {
                 let ok = crate::drivers::dcn_mode::demande(action, delai_s as u32);
                 let _ = write!(t, ",\"accepted\":{}", ok);
             }
             crate::drivers::dcn_mode::releve_json(t);
+            crate::gui::mesures_sortie::reference::releve_json(t);
             true
         }
         Commande::DcnEcrit { segment, offset, valeur } => {

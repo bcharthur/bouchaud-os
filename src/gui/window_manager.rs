@@ -4314,6 +4314,7 @@ mod profil_trames {
         }
         let n = TRAMES.fetch_add(1, Relaxed) + 1;
         DUREES[((n - 1) % 64) as usize].store(ns, Relaxed);
+        crate::gui::mesures_sortie::reference::note(ns, manques);
         if n % 64 != 0 {
             return;
         }
