@@ -46,9 +46,9 @@ fn lance(programme: u64, donnees: &[u32], groupes: u32, rangees: u32) -> Option<
     // Registres de `COMPUTE_*`, comptes depuis 0x2c00.
     met(&[paquet(0x76, 3), 0x207, 64, 1, 1]);
     met(&[paquet(0x76, 2), 0x20c, (programme >> 8) as u32, (programme >> 40) as u32]);
-    // 8 registres vectoriels, 32 scalaires, nombres denormaux gardes ; les
+    // 16 registres vectoriels, 32 scalaires, nombres denormaux gardes ; les
     // donnees, puis le rang du groupe en x et en y.
-    met(&[paquet(0x76, 2), 0x212, 1 | 2 << 6 | 0xc0 << 12 | 1 << 21, (donnees.len() as u32) << 1 | 1 << 7 | 1 << 8]);
+    met(&[paquet(0x76, 2), 0x212, 3 | 2 << 6 | 0xc0 << 12 | 1 << 21, (donnees.len() as u32) << 1 | 1 << 7 | 1 << 8]);
     // Aucune limite, toutes les unites du seul groupe de la puce.
     met(&[paquet(0x76, 2), 0x215, 0, u32::MAX]);
     met(&[paquet(0x76, 3), 0x204, 0, 0, 0]);
@@ -82,11 +82,12 @@ impl Fondu {
     }
 }
 
-/// `programmes/boite.s` : une passe de flou de boite, d'une surface a l'autre.
-pub const BOITE: &[u8] = include_bytes!("programmes/boite.bin");
+/// Une passe de flou de boite, le long des lignes ou des colonnes.
+pub const BOITE_LIGNE: &[u8] = include_bytes!("programmes/boite_ligne.bin");
+pub const BOITE_COLONNE: &[u8] = include_bytes!("programmes/boite_colonne.bin");
 
-/// Une passe de flou, en ligne ou en colonne (`atelier::flou::boite_1d`). Les
-/// deux surfaces ont la meme forme et ne se recouvrent pas.
+/// Une passe de flou (`atelier::flou::boite_1d`), pour `BOITE_LIGNE` comme pour
+/// `BOITE_COLONNE`. Les deux surfaces ont la meme forme et ne se recouvrent pas.
 #[derive(Clone, Copy, Debug)]
 pub struct Boite {
     pub source: u64,
@@ -95,7 +96,6 @@ pub struct Boite {
     pub largeur: u32,
     pub hauteur: u32,
     pub rayon: u32,
-    pub colonnes: bool,
 }
 
 impl Boite {
@@ -107,17 +107,61 @@ impl Boite {
             return None;
         }
         let d = 2 * self.rayon + 1;
-        let (pas, rangee, n, rangees) = if self.colonnes {
-            (self.ligne, 4, self.hauteur, self.largeur)
-        } else {
-            (4, self.ligne, self.largeur, self.hauteur)
-        };
         lance(programme, &[
             self.source as u32, (self.source >> 32) as u32, self.vers as u32, (self.vers >> 32) as u32,
-            pas, rangee, n, self.rayon, inverse(d), d / 2,
-        ], n.div_ceil(64), rangees)
+            self.ligne, self.largeur, self.hauteur, self.rayon, inverse(d), d / 2,
+        ], self.largeur.div_ceil(64), self.hauteur)
     }
 }
+
+/// `programmes/reduit.s` et `programmes/agrandit.s` : `atelier::flou::reduit`
+/// et `agrandit`.
+pub const REDUIT: &[u8] = include_bytes!("programmes/reduit.bin");
+pub const AGRANDIT: &[u8] = include_bytes!("programmes/agrandit.bin");
+
+/// Une surface et sa version reduite `f` fois (2, 4, 8 ou 16), dont les lignes
+/// se suivent sans vide.
+#[derive(Clone, Copy, Debug)]
+pub struct Echelle {
+    pub grande: u64,
+    pub ligne: u32,
+    pub largeur: u32,
+    pub hauteur: u32,
+    pub petite: u64,
+    pub f: u32,
+}
+
+impl Echelle {
+    /// Largeur et hauteur de la version reduite.
+    pub fn reduite(&self) -> (u32, u32) {
+        (self.largeur.div_ceil(self.f), self.hauteur.div_ceil(self.f))
+    }
+
+    fn saine(&self) -> bool {
+        if !sain(self.grande, self.ligne, self.largeur, self.hauteur) || self.petite & 3 != 0 || !matches!(self.f, 2 | 4 | 8 | 16) {
+            return false;
+        }
+        let (l, h) = self.reduite();
+        self.petite >= self.grande + self.ligne as u64 * self.hauteur as u64 || self.petite + 4 * l as u64 * h as u64 <= self.grande
+    }
+
+    pub fn reduit(&self, programme: u64) -> Option<[u32; MOTS]> {
+        let (l, h) = self.saine().then(|| self.reduite())?;
+        lance(programme, &[
+            self.grande as u32, (self.grande >> 32) as u32, self.petite as u32, (self.petite >> 32) as u32,
+            self.ligne, self.largeur, self.hauteur, l, self.f,
+        ], l.div_ceil(64), h)
+    }
+
+    pub fn agrandit(&self, programme: u64) -> Option<[u32; MOTS]> {
+        let (l, h) = self.saine().then(|| self.reduite())?;
+        lance(programme, &[
+            self.petite as u32, (self.petite >> 32) as u32, self.grande as u32, (self.grande >> 32) as u32,
+            self.ligne, self.largeur, l, h, self.f, 128 / self.f,
+        ], self.largeur.div_ceil(64), self.hauteur)
+    }
+}
+
 /// `x * inverse(d) >> 32 == x / d` pour toute somme de `d` canaux de 8 bits.
 const fn inverse(d: u32) -> u32 {
     ((1u64 << 32) / d as u64) as u32 + 1
@@ -148,13 +192,11 @@ mod tests {
     }
 
     #[test]
-    fn flou_en_ligne_et_en_colonne() {
-        let b = Boite { source: 0xf4_0000_0000, vers: 0xf4_0010_0000, ligne: 2048, largeur: 300, hauteur: 90, rayon: 2, colonnes: false };
+    fn passe_de_flou() {
+        let b = Boite { source: 0xf4_0000_0000, vers: 0xf4_0010_0000, ligne: 2048, largeur: 300, hauteur: 90, rayon: 2 };
         let c = b.commandes(0).unwrap();
-        assert_eq!(&c[31..41], &[0, 0xf4, 0x10_0000, 0xf4, 4, 2048, 300, 2, 0x3333_3334, 2]);
+        assert_eq!(&c[31..41], &[0, 0xf4, 0x10_0000, 0xf4, 2048, 300, 90, 2, 0x3333_3334, 2]);
         assert_eq!(&c[42..44], &[5, 90]);
-        let c = Boite { colonnes: true, ..b }.commandes(0).unwrap();
-        assert_eq!((&c[35..38], &c[42..44]), (&[2048, 4, 90][..], &[2, 300][..]));
         assert!(Boite { vers: b.source + 2048, ..b }.commandes(0).is_none());
         assert!(Boite { rayon: 0, ..b }.commandes(0).is_none() && Boite { rayon: 128, ..b }.commandes(0).is_none());
         for r in 1..=127 {
@@ -166,9 +208,22 @@ mod tests {
     }
 
     #[test]
+    fn reduction_et_agrandissement() {
+        let e = Echelle { grande: 0xf4_0000_0000, ligne: 1024, largeur: 201, hauteur: 97, petite: 0xf4_0010_0000, f: 4 };
+        assert_eq!(e.reduite(), (51, 25));
+        let c = e.reduit(0).unwrap();
+        assert_eq!((&c[31..41], &c[42..44]), (&[0, 0xf4, 0x10_0000, 0xf4, 1024, 201, 97, 51, 4, 0][..], &[1, 25][..]));
+        let c = e.agrandit(0).unwrap();
+        assert_eq!((&c[31..41], &c[42..44]), (&[0x10_0000, 0xf4, 0, 0xf4, 1024, 201, 51, 25, 4, 32][..], &[4, 97][..]));
+        for m in [Echelle { f: 3, ..e }, Echelle { f: 0, ..e }, Echelle { petite: e.grande + 1024, ..e }] {
+            assert!(m.reduit(0).is_none() && m.agrandit(0).is_none());
+        }
+    }
+
+    #[test]
     fn programme_entier() {
         // Mots de 32 bits, et la derniere instruction est la fin (`s_endpgm`).
-        for p in [FONDU, BOITE] {
+        for p in [FONDU, BOITE_LIGNE, BOITE_COLONNE, REDUIT, AGRANDIT] {
             assert_eq!(p.len() % 4, 0);
             assert_eq!(&p[p.len() - 4..], &[0, 0, 0x81, 0xbf]);
         }

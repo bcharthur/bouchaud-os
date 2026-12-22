@@ -13,6 +13,7 @@ pub const BLOC: usize = 256;
 /// Commande vide d'un seul mot (`PACKET3(NOP, 0x3fff)`).
 const VIDE: u32 = paquet(0x10, 0x3fff);
 
+
 pub const fn paquet(ordre: u32, mots_moins_un: u32) -> u32 {
     3 << 30 | (mots_moins_un & 0x3fff) << 16 | (ordre & 0xff) << 8
 }
@@ -30,15 +31,10 @@ pub fn borne(adresse: u64, valeur: u32) -> [u32; 8] {
 pub fn attend(adresse: u64, valeur: u32) -> [u32; 7] {
     [paquet(0x3c, 5), 3 | 1 << 4, adresse as u32, (adresse >> 32) as u32, valeur, u32::MAX, 0x20]
 }
-/// Une soumission : les commandes, puis du vide jusqu'au bloc entier.
-pub fn soumission(commandes: &[&[u32]]) -> Option<[u32; BLOC]> {
-    let mut s = [VIDE; BLOC];
-    let mut n = 0;
-    for c in commandes {
-        s.get_mut(n..n + c.len())?.copy_from_slice(c);
-        n += c.len();
-    }
-    Some(s)
+/// Longueur d'une soumission de `mots` mots : des blocs entiers, completes de
+/// commandes vides. `None` si elle tiendrait plus de la moitie de l'anneau.
+pub fn longueur(mots: usize) -> Option<usize> {
+    (1..=ANNEAU / 2).contains(&mots).then(|| mots.next_multiple_of(BLOC))
 }
 
 #[cfg(not(test))]
@@ -48,7 +44,7 @@ mod materiel {
     use super::*;
     use super::super::acces::{jusqua, pause, Gpu};
     use super::super::memoire::{HUB_GFX, LIBRE, MC, ZONE};
-    use super::super::programmes::{Boite, Fondu, BOITE, FONDU};
+    use super::super::programmes::{Boite, Echelle, Fondu, AGRANDIT, BOITE_COLONNE, BOITE_LIGNE, FONDU, REDUIT};
     use crate::arch::x86_64::pci;
     use crate::kernel::timer::monotonic_ns;
     use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::*};
@@ -151,7 +147,6 @@ mod materiel {
                 g.ecrit(reg + 1, (v >> 32) as u32);
             };
             deux(G0 + 0x126a, mc(FINS) >> 8);
-            g.maj(G0 + 0x126c, 0x3f, 9);
             g.ecrit(G0 + 0x1254, 0);
             deux(G0 + 0x1245, mc(BASE));
             g.maj(G0 + 0x1267, 0xf, 0);
@@ -167,9 +162,6 @@ mod materiel {
             g.ecrit(G0 + 0x124f, 0);
             deux(FILE_ECRIT, 0);
             g.ecrit(G0 + 0x1248, 0);
-            // Valeurs de depart de `gc_9_0_default.h`, prechargement 0x53 compris.
-            g.ecrit(G0 + 0x1249, 0x0be0_5301);
-            g.ecrit(G0 + 0x125a, 3 << 20);
             // Cette file est celle du noyau aux yeux du RLC : groupe 1, 0, 0.
             let f = g.lit(G1 + 0x4caa) & !0xff | 1 << 5;
             g.ecrit(G1 + 0x4caa, f);
@@ -185,15 +177,25 @@ mod materiel {
         issue
     }
 
-    /// Efface les registres de la file choisie (`gfx_v9_0_kiq_fini_register`) :
-    /// sans cela elle se bloque a la reouverture. Et les positions des fins de
-    /// commande, que cette sequence laisse la ou la file precedente etait.
-    /// L'erreur d'une faute (`CP_HQD_ERROR`) survit meme a la remise a zero du
-    /// bloc : tant qu'elle est posee, la file ne lit plus rien.
+    /// Remet la file choisie, inactive, a ses valeurs de depart
+    /// (`gc_9_0_default.h`). Toute la plage, comme `kgd_hqd_load` : une position,
+    /// un compte de place libre ou une erreur (`CP_HQD_ERROR`) de la file
+    /// precedente bloque la suivante, et survit a la remise a zero du bloc.
     fn ferme(g: Gpu) {
-        for (reg, v) in [(0x125b, 0), (0x125a, 0), (0x1249, 0), (0x1254, 1 << 30), (0x1254, 0),
-                         (0x124f, 0), (0x127c, 0), (0x127b, 0), (0x126e, 1 << 15), (0x126d, 1 << 31), (0x1278, 0)] {
-            g.ecrit(G0 + reg, v);
+        g.ecrit(G0 + 0x1254, 1 << 30);
+        for reg in 0x1245..=0x127c {
+            g.ecrit(G0 + reg, match reg {
+                0x1249 => 0x0be0_5301,
+                0x1256 => 0x0030_8509,
+                0x125a => 0x0030_0000,
+                0x1265 => 1 << 30,
+                0x1267 => 0x100,
+                // Fins de commande : 2^(9+1) mots, tous libres, rien a lire.
+                0x126c => 9,
+                0x126d => 1 << 30,
+                0x126e => 0x3ff << 16 | 1 << 15,
+                _ => 0,
+            });
         }
     }
 
@@ -247,13 +249,14 @@ mod materiel {
             return Err("file-jamais-ouverte");
         }
         let numero = NUMERO.fetch_add(1, AcqRel).wrapping_add(1);
-        let s = soumission(&[commandes, &borne(MC + ZONE + BORNE, numero)]).ok_or("trop-long")?;
+        let borne = borne(MC + ZONE + BORNE, numero);
+        let longueur = longueur(commandes.len() + borne.len()).ok_or("trop-long")?;
         let p = POSITION.load(Acquire);
-        let debut = p % ANNEAU as u64;
-        for (i, v) in s.iter().enumerate() {
-            g.pose(PQ + 4 * (debut + i as u64), *v);
+        let mots = commandes.iter().chain(&borne).copied().chain(core::iter::repeat(VIDE));
+        for (i, v) in mots.take(longueur).enumerate() {
+            g.pose(PQ + 4 * ((p + i as u64) % ANNEAU as u64), v);
         }
-        let p = p + BLOC as u64;
+        let p = p + longueur as u64;
         POSITION.store(p, Release);
         g.pose(ECRIT, p as u32);
         g.pose(ECRIT + 4, (p >> 32) as u32);
@@ -359,45 +362,70 @@ mod materiel {
         }
     }
 
-    /// Floute hors ecran, compare a `atelier::flou::floute_pixels`. Rend
-    /// `(points compares, duree d'un ecran 1920 x 1080 floute deux fois)` en ns.
+    /// Floute hors ecran, compare a `atelier::flou` : le flou seul, puis la
+    /// suite complete du bureau (reduction, flou, agrandissement). Rend
+    /// `(points compares, duree d'un ecran 1920 x 1080 floute)` en ns.
     pub(in super::super) fn floute(g: Gpu) -> Result<(u32, u64), &'static str> {
+        use crate::gui::atelier::flou;
+        type Mots = alloc::vec::Vec<u32>;
         const SURFACE: u64 = 26 << 20;
         const AUTRE: u64 = 27 << 20;
-        place(g, FLOU, BOITE);
-        // Deux passes : ligne, colonne, ligne, colonne ; une seule soumission.
-        let deux_passes = |b: Boite| -> Option<alloc::vec::Vec<u32>> {
-            let mut s = alloc::vec::Vec::new();
-            for colonnes in [false, true, false, true] {
-                let (source, vers) = if colonnes { (b.vers, b.source) } else { (b.source, b.vers) };
-                s.extend_from_slice(&Boite { source, vers, colonnes, ..b }.commandes(MC + ZONE + FLOU)?);
+        const PETITE: u64 = 28 << 20;
+        const PETITE_AUTRE: u64 = 29 << 20;
+        let ou = |i: u64| MC + ZONE + FLOU + 0x400 * i;
+        for (i, p) in [BOITE_LIGNE, BOITE_COLONNE, REDUIT, AGRANDIT].iter().enumerate() {
+            place(g, FLOU + 0x400 * i as u64, p);
+        }
+        let deux_passes = |b: Boite, s: &mut Mots| -> Option<()> {
+            for _ in 0..2 {
+                s.extend_from_slice(&b.commandes(ou(0))?);
+                s.extend_from_slice(&Boite { source: b.vers, vers: b.source, ..b }.commandes(ou(1))?);
             }
+            Some(())
+        };
+        let complet = |e: Echelle, autre: u64, rayon: u32| -> Option<Mots> {
+            let (largeur, hauteur) = e.reduite();
+            let mut s = Mots::new();
+            s.extend_from_slice(&e.reduit(ou(2))?);
+            deux_passes(Boite { source: e.petite, vers: autre, ligne: 4 * largeur, largeur, hauteur, rayon }, &mut s)?;
+            s.extend_from_slice(&e.agrandit(ou(3))?);
             Some(s)
         };
         let mut points = 0;
-        for (largeur, hauteur, rayon) in [(200u32, 96u32, 2u32), (65, 70, 1), (300, 40, 9), (3, 3, 7)] {
-            let n = largeur * hauteur;
-            let mut attendu: alloc::vec::Vec<u32> = (0..n).map(|i| i.wrapping_mul(0x9e37_79b1) >> 8).collect();
+        // Facteur 1 : le flou seul.
+        for (largeur, hauteur, rayon, f) in [(200u32, 96u32, 2u32, 1u32), (65, 70, 1, 1), (300, 40, 9, 1), (3, 3, 7, 1),
+                                             (201, 97, 4, 4), (640, 90, 4, 4), (130, 67, 3, 8), (5, 7, 2, 2), (97, 200, 1, 16)] {
+            let (l, h, n) = (largeur as usize, hauteur as usize, largeur * hauteur);
+            let mut attendu: Mots = (0..n).map(|i| i.wrapping_mul(0x9e37_79b1) >> 8).collect();
             for (i, v) in attendu.iter().enumerate() {
                 g.pose(SURFACE + 4 * i as u64, *v);
             }
             g.relit(SURFACE);
             g.vidange();
-            crate::gui::atelier::flou::floute_pixels(&mut attendu, largeur as usize, hauteur as usize, rayon as usize, 2);
-            let b = Boite { source: MC + ZONE + SURFACE, vers: MC + ZONE + AUTRE, ligne: 4 * largeur, largeur, hauteur, rayon, colonnes: false };
-            soumet(g, &deux_passes(b).ok_or("flou")?, 500)?;
+            let mut s = Mots::new();
+            let grande = MC + ZONE + SURFACE;
+            if f == 1 {
+                flou::floute_pixels(&mut attendu, l, h, rayon as usize, 2);
+                deux_passes(Boite { source: grande, vers: MC + ZONE + AUTRE, ligne: 4 * largeur, largeur, hauteur, rayon }, &mut s).ok_or("flou")?;
+            } else {
+                flou::floute_reduit(&mut attendu, l, h, f as usize, rayon as usize);
+                let e = Echelle { grande, ligne: 4 * largeur, largeur, hauteur, petite: MC + ZONE + PETITE, f };
+                s = complet(e, MC + ZONE + PETITE_AUTRE, rayon).ok_or("flou")?;
+            }
+            soumet(g, &s, 500)?;
             g.relecture();
             for (i, v) in attendu.iter().enumerate() {
                 let lu = g.relit(SURFACE + 4 * i as u64);
                 if lu != *v {
-                    crate::serial_println!("BOUCHAUD_AMD_FLOU faux rang={} lu={:#x} attendu={:#x} passe={:?}", i, lu, v, b);
+                    crate::serial_println!("BOUCHAUD_AMD_FLOU faux={}x{} rayon={} f={} rang={} lu={:#x} attendu={:#x}", l, h, rayon, f, i, lu, v);
                     return Err("flou-faux");
                 }
             }
             points += n;
         }
-        let e = Boite { source: MC + LIBRE.0, vers: MC + LIBRE.0 + (16 << 20), ligne: 7680, largeur: 1920, hauteur: 1080, rayon: 2, colonnes: false };
-        let s = deux_passes(e).ok_or("ecran")?;
+        // Un ecran, comme le verre du bureau : f = 4, rayon 4.
+        let e = Echelle { grande: MC + LIBRE.0, ligne: 7680, largeur: 1920, hauteur: 1080, petite: MC + LIBRE.0 + (16 << 20), f: 4 };
+        let s = complet(e, MC + LIBRE.0 + (24 << 20), 4).ok_or("ecran")?;
         let mut meilleur = u64::MAX;
         for _ in 0..10 {
             meilleur = meilleur.min(soumet(g, &s, 500)?);
@@ -439,10 +467,8 @@ mod tests {
     }
 
     #[test]
-    fn soumission_toujours_un_bloc_entier() {
-        let s = soumission(&[&[1, 2], &[3]]).unwrap();
-        assert_eq!((&s[..3], s[3], s[BLOC - 1]), (&[1, 2, 3][..], VIDE, VIDE));
-        assert_eq!(ANNEAU % BLOC, 0);
-        assert!(soumission(&[&[0; BLOC], &[1]]).is_none());
+    fn soumission_en_blocs_entiers() {
+        assert_eq!([1, 256, 257, 2048].map(longueur), [Some(256), Some(256), Some(512), Some(2048)]);
+        assert_eq!([0, 2049, usize::MAX].map(longueur), [None; 3]);
     }
 }
