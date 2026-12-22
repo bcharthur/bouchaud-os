@@ -536,6 +536,13 @@ for i in $(seq 1 "$nb"); do
   verdict=""
   fin=$((SECONDS + BOOT_DELAI_S))
   while (( SECONDS < fin )); do
+    # BOUCHAUD_AB_DERNIERE_LECTURE_V1 : la vie de la VM se releve AVANT le
+    # journal. Dans l'autre ordre, une VM qui ecrit sa derniere ligne puis
+    # s'eteint entre les deux etait jugee sur un journal perime (run
+    # 50869929620, ota-complet nvme : `AUCUN` alors que l'installation et le
+    # redemarrage y etaient). Morte ici, son journal est complet : il est juge
+    # une derniere fois en entier, avec les memes regles.
+    vivante=1; kill -0 "$pid" 2>/dev/null || vivante=0
     propre=$(sed 's/\x1b\[[0-9;]*m//g' "$log" | tr -d '\r')
     if [ "$SCENARIO" = recovery-rollback ] && [ "$i" = 1 ] && ! grep -aq "BOUCHAUD_AB_" <<< "$propre"; then
       envoie "$sock" r   # held 'r' at the boot prompt (OVMF reads COM1 too)
@@ -586,7 +593,7 @@ for i in $(seq 1 "$nb"); do
         echo "AB_RESEAU alimentation=coupee pendant=telechargement apres_partie=5"
         verdict="A~"; break
       fi
-      if ! kill -0 "$pid" 2>/dev/null; then break; fi
+      [ "$vivante" = 1 ] || break
       sleep 1; continue
     fi
     # ota-complet / ota-rollback, boot 1 (A) -- ota-reseau, boot 2: the agent
@@ -603,12 +610,12 @@ for i in $(seq 1 "$nb"); do
       if grep -aqE "BOUCHAUD_OTA_TELECHARGEMENT_REFUSE|BOUCHAUD_OTA_INSTALLATION_ABSENTE" <<< "$propre" || [ "${echecs_reels:-0}" -gt 0 ]; then
         verdict="A!"; break
       fi
-      if ! kill -0 "$pid" 2>/dev/null; then break; fi
+      [ "$vivante" = 1 ] || break
       sleep 1; continue
     fi
     # ota-* : a steady boot is judged only once the agent's cycle is logged.
     if [ "$OTA_COMPLET" = 1 ] && grep -aq "result=already_good" <<< "$propre" && ! grep -aq "BOUCHAUD_OTA_CYCLE" <<< "$propre"; then
-      if ! kill -0 "$pid" 2>/dev/null; then break; fi
+      [ "$vivante" = 1 ] || break
       sleep 1; continue
     fi
     # ota-verifie: A healthy AND the agent's first cycle logged.
@@ -616,13 +623,13 @@ for i in $(seq 1 "$nb"); do
       if grep -aq "result=already_good" <<< "$propre" && grep -aq "BOUCHAUD_OTA_CYCLE" <<< "$propre"; then
         verdict="A="; break
       fi
-      if ! kill -0 "$pid" 2>/dev/null; then break; fi
+      [ "$vivante" = 1 ] || break
       sleep 1; continue
     fi
     # Boot 1 of mise-a-jour is judged on updated alone: its own health line
     # can come before the install ends, and must not cut the install short.
     if { [ "$SCENARIO" = mise-a-jour ] || [ "$SCENARIO" = sans-cle ]; } && [ "$slot" = A ] && [ "$i" = 1 ]; then
-      if ! kill -0 "$pid" 2>/dev/null; then break; fi
+      [ "$vivante" = 1 ] || break
       sleep 1; continue
     fi
     case "$SCENARIO" in sante|sante-ko|sans-vidange|seconde-cle|mise-a-jour|sans-cle|ota-complet|ota-rollback|ota-reseau|recovery-rollback|echecs-repetes)
@@ -637,14 +644,14 @@ for i in $(seq 1 "$nb"); do
       if [ -n "$slot" ] && grep -aqE "result=refused|\[SERVICED\] system [A-Za-z]+->RecoveryRequired" <<< "$propre"; then
         verdict="$slot-"; break
       fi
-      if ! kill -0 "$pid" 2>/dev/null; then break; fi
+      [ "$vivante" = 1 ] || break
       sleep 1; continue ;;
     esac
     if [ "$slot" = B ] && grep -aqE "BOUCHAUD_AB_CANDIDAT_(PANIQUE|GEL)_VOLONTAIRE" <<< "$propre"; then
       verdict=B; break
     fi
     if [ "$slot" = A ] && grep -aq "BOUCHAUD_HWPROBE_BEGIN" <<< "$propre"; then verdict=A; break; fi
-    if ! kill -0 "$pid" 2>/dev/null; then break; fi
+    [ "$vivante" = 1 ] || break
     sleep 1
   done
   # POWER CUT: SIGKILL, no shutdown path.
