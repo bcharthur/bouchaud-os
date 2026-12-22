@@ -17,8 +17,9 @@ barre YouTube, refait a chaque image de la video).
    la surface qu'elle occupe.
 5. Dessin : la page est enregistree une fois puis dessinee par bandes sur
    plusieurs coeurs (`chrome/DessinParallele.h`, `test_dessin_parallele.cpp`).
-6. Plantage LibJS « instruction invalide » : la console dit d'ou vient le code.
-7. Console : `[LB:CADENCE]` (Compositor) et `[LB:PAGE]` (WebContent), une ligne
+6. Molette : un cran se repartit sur les battements du Compositor.
+7. Plantage LibJS « instruction invalide » : la console dit d'ou vient le code.
+8. Console : `[LB:CADENCE]` (Compositor) et `[LB:PAGE]` (WebContent), une ligne
    par seconde d'activite : images, cause, surface repeinte, cout moyen et pire.
 
 Ancres strictes, fail-closed, idempotent.
@@ -377,6 +378,15 @@ void ContextState::paint_current_display_list("""),
         i64 flou_us { 0 };
     };
     Cadence m_cadence;
+
+    // Ce qu'il reste a parcourir des derniers crans de molette.
+    struct DefilementDoux {
+        Gfx::FloatPoint position;
+        Gfx::FloatPoint reste;
+        MonotonicTime dernier;
+    };
+    HashMap<Web::Compositor::CompositorContextId, DefilementDoux> m_defilements_doux;
+    bool avance_defilement_doux(Web::Compositor::CompositorContextId, ContextState&);
     void note_image(ContextState const&, ContextState::PendingFrame const&, MonotonicTime debut);
 
     struct VideoSinkState {
@@ -400,6 +410,53 @@ void ContextState::paint_current_display_list("""),
          "    auto prepared_frame = context.prepare_frame(*m_display_list_player, pending_frame, &composited_context_resolver);\n"
          "    if (!prepared_frame.has_value()) {\n        ++m_cadence.refusees;\n        return;\n    }\n"
          "    note_image(context, pending_frame, debut_peinture);\n"),
+        ("    m_contexts.remove(context_id);\n", "    m_contexts.remove(context_id);\n    m_defilements_doux.remove(context_id);\n"),
+        ("    return apply_context_update_result(context_id, *context, context->async_scroll_by(position, delta));\n}\n",
+         """    // BOUCHAUD_FLUIDITE_V1
+    auto const periode = AK::Duration::from_microseconds(static_cast<i64>(1'000'000.0 / display_refresh_rate_for_context(*context)));
+    auto& d = m_defilements_doux.ensure(context_id, [&] { return DefilementDoux { position, {}, MonotonicTime::now() - periode }; });
+    // Sens inverse : l'elan precedent s'arrete.
+    if (d.reste.y() * delta.y() < 0 || d.reste.x() * delta.x() < 0)
+        d.reste = {};
+    d.position = position;
+    d.reste.translate_by(delta);
+    return avance_defilement_doux(context_id, *context);
+}
+
+// Un cran deplace la page de 54 pixels. Applique d'un coup, il ne donne qu'une
+// position par cran, quelle que soit la frequence de l'ecran. Chaque battement
+// prend ici une part du reste : depart immediat, arret progressif, 95 % du
+// chemin en 120 ms, et la somme des parts est exactement le chemin demande.
+// Faux : la page veut traiter la molette elle-meme ; rien n'a bouge.
+bool CompositorState::avance_defilement_doux(Web::Compositor::CompositorContextId context_id, ContextState& context)
+{
+    auto entree = m_defilements_doux.find(context_id);
+    if (entree == m_defilements_doux.end())
+        return false;
+    auto& d = entree->value;
+    auto const maintenant = MonotonicTime::now();
+    auto const ecoule_ms = static_cast<double>((maintenant - d.dernier).to_microseconds()) / 1000.0;
+    d.dernier = maintenant;
+    auto const part = static_cast<float>(1.0 - AK::exp(-ecoule_ms / 40.0));
+    auto prend = [&](float reste) {
+        auto pas = AK::round(reste * part);
+        return pas != 0 || reste == 0 ? pas : (AK::fabs(reste) <= 1 ? reste : AK::copysign(1.f, reste));
+    };
+    Gfx::FloatPoint const pas { prend(d.reste.x()), prend(d.reste.y()) };
+    auto const resultat = context.async_scroll_by(d.position, pas);
+    d.reste.translate_by(-pas.x(), -pas.y());
+    // Refuse, ou bout de page : il n'y a plus rien a parcourir.
+    if (!resultat.accepted || !resultat.frame_to_present.has_value() || d.reste.is_zero())
+        m_defilements_doux.remove(context_id);
+    if (resultat.frame_to_present.has_value())
+        ++m_cadence.defilements;
+    return apply_context_update_result(context_id, context, resultat);
+}
+"""),
+        ("        auto has_active_smooth_scroll_animation_on_display = context.has_active_smooth_scroll_animations() && display_id_for_context(context) == display_id;\n        if (!context.has_pending",
+         "        if (display_id_for_context(context) == display_id && m_defilements_doux.contains(context_id)) // " + MARQUE + "\n"
+         "            avance_defilement_doux(context_id, context);\n"
+         "        auto has_active_smooth_scroll_animation_on_display = context.has_active_smooth_scroll_animations() && display_id_for_context(context) == display_id;\n        if (!context.has_pending"),
         ("        if (auto animation_frame = context.advance_smooth_scroll_animations(now); animation_frame.has_value())\n"
          "            context.queue_present_frame({\n"
          "                .viewport_rect = *animation_frame,\n"
