@@ -274,6 +274,8 @@ jobs:
       # exploration exhaustive ; le module de production est inclus tel quel.
       - name: Mise a jour A/B (preuve hote)
         run: |
+          # Decompression verifiee du systeme d'un slot.
+          tools/update/test-ramdisk-core.sh
           rustc --edition 2021 --test tools/update/test_ab.rs -o target-test-ab
           ./target-test-ab
           # Frontieres de durabilite : cache volatile, reordonnancement,
