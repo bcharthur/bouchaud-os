@@ -46,9 +46,12 @@ pub struct PerCpu {
     /// l'a confirme contre son APIC materiel (`verifie_gs_courant`). Ajoute EN
     /// FIN de structure : l'assembleur n'adresse que gs:[0] et gs:[8].
     pub gs_verifie: u64,
+    /// Ce que porte KERNEL_GS_BASE pendant que le noyau travaille : le GS du
+    /// programme (`pose_gs_programme`).
+    pub gs_programme: u64,
 }
 impl PerCpu {
-    const fn new() -> Self { Self { kernel_rsp: 0, user_rsp: 0, current: 0, cpu_index: 0, gs_verifie: 0 } }
+    const fn new() -> Self { Self { kernel_rsp: 0, user_rsp: 0, current: 0, cpu_index: 0, gs_verifie: 0, gs_programme: 0 } }
 }
 
 static mut PER_CPU: [PerCpu; smp::MAX_CPUS] = [PerCpu::new(); smp::MAX_CPUS];
@@ -292,6 +295,7 @@ fn init_cpu(cpu: usize, log: bool) {
         pcpu.current = 0;
         pcpu.kernel_rsp = gdt::kernel_stack_for(cpu);
         pcpu.gs_verifie = 0;
+        pcpu.gs_programme = 0;
         write_msr(MSR_GS_BASE, pcpu as *mut PerCpu as u64);
         write_msr(MSR_KERNEL_GS_BASE, 0);
         enable_sse();
@@ -337,6 +341,24 @@ unsafe fn enable_avx() {
 }
 
 pub fn set_fs_base(base: u64) { unsafe { write_msr(MSR_FS_BASE, base) }; }
+/// BOUCHAUD_GS_PROGRAMME_V1 -- le GS du programme (Windows 64 bits y range les
+/// donnees de chaque fil ; Wine le pose par `arch_prctl`).
+///
+/// Toute entree dans le noyau depuis l'anneau 3 passe par `swapgs` : tant que le
+/// noyau travaille, la valeur du programme attend dans KERNEL_GS_BASE et le
+/// `swapgs` du retour la lui rend. FSGSBASE reste ferme : un programme ne peut
+/// la changer que par l'appel systeme, qui refuse toute adresse du noyau --
+/// `slot_designe` ne peut donc pas la prendre pour un slot. Sans rien a
+/// changer (tous les programmes sauf Wine), aucune ecriture de MSR.
+///
+/// Interruptions coupees, ou depuis un fil qui ne peut changer de coeur.
+pub fn pose_gs_programme(base: u64) {
+    let pcpu = per_cpu();
+    if pcpu.gs_programme != base {
+        pcpu.gs_programme = base;
+        unsafe { write_msr(MSR_KERNEL_GS_BASE, base) };
+    }
+}
 pub fn fs_base() -> u64 { read_msr(MSR_FS_BASE) }
 /// Sauve les registres de calcul du fil dans sa zone (voir `etat_vectoriel`).
 pub unsafe fn sauve_vecteurs(area: *mut u8) {

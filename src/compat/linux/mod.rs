@@ -1431,12 +1431,18 @@ fn sys_arch_prctl(code: i32, addr: u64) -> i64 {
             if user_write_u64(addr, usermode::fs_base()) { 0 } else { -errno::EFAULT }
         }
         ARCH_SET_GS => {
-            // GS est reserve au noyau (structure par-CPU) : on stocke la valeur
-            // dans KERNEL_GS_BASE cote utilisateur via swapgs, non supporte ici.
-            -errno::EINVAL
+            // Jamais une adresse du noyau : voir `pose_gs_programme`.
+            if addr != 0 && !crate::kernel::vmm::is_user_range(addr, 1) {
+                return -errno::EPERM;
+            }
+            // Le fil d'abord : une commutation entre les deux le repose.
+            task::current_exclusif().gs_base = addr;
+            x86_64::instructions::interrupts::without_interrupts(|| usermode::pose_gs_programme(addr));
+            0
         }
         ARCH_GET_GS => {
-            if user_write_u64(addr, 0) { 0 } else { -errno::EFAULT }
+            let base = task::current().gs_base;
+            if user_write_u64(addr, base) { 0 } else { -errno::EFAULT }
         }
         _ => -errno::EINVAL,
     }
@@ -1574,6 +1580,7 @@ fn proc_clone(args: [u64; 6], frame: &TrapFrame) -> i64 {
     if flags & CLONE_SETTLS != 0 {
         child.fs_base = tls;
     }
+    child.gs_base = task::current().gs_base;
     if flags & CLONE_CHILD_CLEARTID != 0 {
         child.clear_child_tid = child_tid;
     }

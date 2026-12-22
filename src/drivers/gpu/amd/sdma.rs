@@ -54,6 +54,11 @@ pub fn rectangle_de(src: (u64, u32, u32, u32), dst: (u64, u32, u32, u32), t: (u3
 pub fn registre(reg: u32, valeur: u32) -> [u32; 3] {
     [14 | 0xf << 28, reg, valeur]
 }
+/// Attend qu'un mot de la memoire vaille `valeur`, quelques millisecondes au
+/// plus : passe ce delai, le moteur continue et le bureau voit la borne manquer.
+pub fn attend_mot(adresse: u64, valeur: u32) -> [u32; 6] {
+    [8 | 3 << 28 | 1 << 31, adresse as u32, (adresse >> 32) as u32, valeur, u32::MAX, 0xffe << 16 | 200]
+}
 /// Projections d'applications a la fois : une de moins que `FENETRES_MAX`.
 pub const PLACES: usize = 7;
 /// Pages d'une projection : 16 Mio, deux tampons 1920 x 1080.
@@ -284,6 +289,15 @@ mod materiel {
     }
     static DECALAGE: AtomicU64 = AtomicU64::new(0);
 
+    /// La derniere copie finit-elle ? Une image entiere prend environ une
+    /// milliseconde ; au-dela de quatre, elle attend peut-etre le fond.
+    fn acheve(s: &Service) -> bool {
+        jusqua(4, || s.anneau.fini(s.g)) || {
+            super::super::bureau::delivre();
+            jusqua(8, || s.anneau.fini(s.g))
+        }
+    }
+
     /// Attend la fin du travail precedent : apres, l'image du bureau peut
     /// changer. Faux : le moteur vient d'etre ecarte, tout est a recopier.
     pub fn attend() -> bool {
@@ -299,8 +313,7 @@ mod materiel {
             return true;
         }
         let t = monotonic_ns();
-        // Une image entiere prend environ une milliseconde.
-        let ok = jusqua(8, || s.anneau.fini(s.g));
+        let ok = acheve(s);
         ATTENTE_NS.fetch_add(monotonic_ns() - t, Relaxed);
         s.depart_ns = 0;
         if !ok {
@@ -343,7 +356,7 @@ mod materiel {
             return true;
         }
         match SERVICE.lock().as_ref() {
-            Some(s) if s.depart_ns != 0 => jusqua(8, || s.anneau.fini(s.g)),
+            Some(s) if s.depart_ns != 0 => acheve(s),
             _ => true,
         }
     }
@@ -357,7 +370,7 @@ mod materiel {
         let mut garde = SERVICE.lock();
         let Some(s) = garde.as_mut() else { return };
         let Some(p) = s.places.iter().position(|&n| n == noeud && n != 0) else { return };
-        if !jusqua(8, || s.anneau.fini(s.g)) {
+        if !acheve(s) {
             ecarte(&mut garde);
             PERDU.store(true, Release);
             return;
@@ -406,7 +419,9 @@ mod materiel {
         }
         let mut copies = alloc::vec::Vec::new();
         let visibles = |k: usize| couches.get(k).map_or(&[][..], |c| c.visibles);
-        let liste: [&[R]; PLACES] = core::array::from_fn(visibles);
+        // Le fond que le GPU peint est une source de plus, la derniere.
+        let (fond, n) = super::super::bureau::zones();
+        let liste: [&[R]; PLACES + 1] = core::array::from_fn(|k| if k == PLACES { &fond[..n] } else { visibles(k) });
         if couches.len() > PLACES || !sources(zones.iter().map(en_r), &liste, COPIES_MAX, &mut copies) {
             return false;
         }
@@ -423,6 +438,17 @@ mod materiel {
                 }
             };
             *a = base + c.face as u64 * c.octets as u64;
+        }
+        // Les morceaux du fond partent d'abord : les deux moteurs travaillent
+        // ensemble, sur des points differents de la meme surface.
+        let peints: alloc::vec::Vec<R> = copies.iter().filter(|c| c.0 == Some(PLACES)).map(|c| c.1).collect();
+        copies.retain(|c| c.0 != Some(PLACES));
+        let mut borne_fond = None;
+        if !peints.is_empty() {
+            borne_fond = super::super::bureau::peint(dst, &peints);
+            if borne_fond.is_none() {
+                return false;
+            }
         }
         let bureau = GART + DECALAGE.load(Acquire);
         let mut mots = alloc::vec::Vec::with_capacity(copies.len() * 13 + 6);
@@ -443,6 +469,9 @@ mod materiel {
                 None => (bureau, 1920, x, y),
             };
             mots.extend_from_slice(&rectangle_de(src, (dst, 1920, x, y), taille));
+        }
+        if let Some((adresse, numero)) = borne_fond {
+            mots.extend_from_slice(&attend_mot(adresse, numero));
         }
         for (r, v) in echange {
             mots.extend_from_slice(&registre(r, v));
@@ -507,7 +536,15 @@ mod materiel {
         }
         // SAFETY : les deux images font IMAGE points ; l'octet reserve ne
         // s'affiche pas et n'est pas compare.
-        let bureau = |i: usize| unsafe { image.add(i).read_volatile() };
+        // Sous le fond du GPU, l'image du bureau est en retard : la formule du
+        // processeur, a cet instant, fait foi.
+        let (fond, n) = super::super::bureau::zones();
+        let calcule = crate::gui::atelier::fond::releve(&fond[..n]);
+        let bureau = |i: usize| match &calcule {
+            Some(c) if fond[..n].iter().any(|r| (i % 1920) as i32 >= r.x && ((i % 1920) as i32) < r.droite()
+                && (i / 1920) as i32 >= r.y && ((i / 1920) as i32) < r.bas()) => c[i],
+            _ => unsafe { image.add(i).read_volatile() },
+        };
         let attendu = |i: usize| {
             let (x, y) = ((i % 1920) as i32, (i / 1920) as i32);
             let dedans = |r: &R| x >= r.x && y >= r.y && x < r.droite() && y < r.bas();
@@ -550,7 +587,7 @@ mod materiel {
         attend();
         let mut garde = SERVICE.lock();
         // Une trame a pu partir depuis : le moteur au repos, ou ecarte.
-        if garde.as_ref().is_some_and(|s| !jusqua(8, || s.anneau.fini(s.g))) {
+        if garde.as_ref().is_some_and(|s| !acheve(s)) {
             ecarte(&mut garde);
             PERDU.store(true, Release);
         }

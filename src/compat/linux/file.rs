@@ -57,6 +57,7 @@ fn type_du_noeud(kind: NodeKind) -> u32 {
         NodeKind::Dir => S_IFDIR,
         NodeKind::File => S_IFREG,
         NodeKind::Lien => S_IFLNK,
+        NodeKind::Prise => S_IFSOCK,
     }
 }
 
@@ -632,7 +633,8 @@ pub fn sys_write(fd: i32, buffer: u64, count: usize) -> i64 {
         Some(FdKind::File(node)) => Some(*node),
         _ => None,
     };
-    let est_fichier = fichier.is_some_and(|node| !crate::kernel::partage::est_creux(node));
+    let gros = count > ramfs::SEUIL_GROS;
+    let est_fichier = fichier.is_some_and(|node| !gros && !crate::kernel::partage::est_creux(node));
     if est_fichier {
         let n = count.min(crate::fs::ramfs::MAX_FILE_SIZE);
         return match user_read(buffer, n) {
@@ -648,7 +650,7 @@ pub fn sys_write(fd: i32, buffer: u64, count: usize) -> i64 {
     // utilisateur se font sous ce verrou dormant ; le defaut de page d'une
     // projection du meme memfd ne le prend jamais.
     let _ecriture_creuse = fichier
-        .filter(|node| crate::kernel::partage::est_creux(*node))
+        .filter(|node| gros || crate::kernel::partage::est_creux(*node))
         .map(|_| ECRITURES_CREUX.lock());
     let verrou_tenu = _ecriture_creuse.is_some();
     let mut ecrits = 0usize;
@@ -723,6 +725,65 @@ fn ecrit_memfd_creux(node: usize, debut: usize, data: &[u8]) -> i64 {
     *creux = (*creux).max(debut + ecrits);
     fs.touche(node);
     ecrits as i64
+}
+
+/// Un fichier qui atteindrait `fin` doit-il quitter le tas
+/// (BOUCHAUD_GROS_FICHIERS_V1) ? Jamais sous `/persist`.
+fn doit_grossir(fs: &ramfs::FileSystem, node: usize, fin: usize) -> bool {
+    fin > ramfs::SEUIL_GROS && fs.nodes[node].creux == 0
+        && fs.racine_durable(node) != Some(ramfs::Durable::Persist)
+}
+
+/// Change la taille d'un fichier que l'appelant tient.
+fn retaille(node: usize, length: usize) -> i64 {
+    if length > ramfs::MAX_CREUX {
+        return -errno::EFBIG;
+    }
+    // BOUCHAUD_MEMFD_CREUX_SERIALISE_V1 : une troncature d'un fichier creux
+    // choisit la taille logique, efface les pages au-dela, puis la publie ;
+    // une ecriture creuse fait les memes pas dans l'autre sens. Les deux
+    // doivent s'exclure : sinon une reduction efface le contenu d'une page
+    // qu'une ecriture concurrente vient de remplir (donnees perdues), ou la
+    // taille `creux` publiee ne designe plus les pages reellement remplies.
+    // Le meme verrou dormant que l'ecriture, pris AVANT `fs` comme elle.
+    let _ecriture = ECRITURES_CREUX.lock();
+    let (nomme, creux, grossir) = {
+        let fs = ramfs::fs();
+        // Un `memfd` vide sait devenir creux sans rien recopier.
+        let direct = fs.est_anonyme(node) && fs.nodes[node].content.is_empty();
+        (!fs.est_anonyme(node), fs.nodes[node].creux != 0, !direct && doit_grossir(&fs, node, length))
+    };
+    if grossir && crate::kernel::partage::grossit(node).is_none() {
+        return -errno::ENOSPC;
+    }
+    if nomme && creux && length == 0 {
+        // Vide, un fichier nomme reprend la forme ordinaire. Ses pages encore
+        // projetees se relisent a zero.
+        crate::kernel::partage::efface_creux_apres(node, 0);
+        let mut fs = ramfs::fs();
+        fs.nodes[node].creux = 0;
+        crate::kernel::partage::abandonne(node);
+        fs.touche(node);
+        return 0;
+    }
+    let mut fs = ramfs::fs();
+    match fs.retaille_creux(node, length) {
+        Some(Ok(ancienne)) => {
+            drop(fs);
+            if length < ancienne {
+                crate::kernel::partage::efface_creux_apres(node, length);
+            }
+            return 0;
+        }
+        Some(Err(())) => return -errno::EFBIG,
+        None => {}
+    }
+    if length > ramfs::MAX_FILE_SIZE {
+        return -errno::EFBIG;
+    }
+    fs.nodes[node].content.resize(length, 0);
+    fs.touche(node); // BOUCHAUD_MTIME_STABLE_V1
+    0
 }
 
 /// `write`, une fois les octets deja en memoire noyau.
@@ -867,6 +928,21 @@ fn ecrit_octets_interne(fd: i32, data: &[u8], verrou_tenu: bool) -> i64 {
                 }
                 let content = &mut fs.nodes[node].content;
                 let start = if append { content.len() } else { position.load(core::sync::atomic::Ordering::Acquire) };
+                if start.checked_add(data.len()).is_some_and(|fin| doit_grossir(&fs, node, fin)) {
+                    drop(fs);
+                    let _ecriture = if verrou_tenu { None } else { Some(ECRITURES_CREUX.lock()) };
+                    if crate::kernel::partage::est_creux(node) {
+                        return ecrit_octets_interne(fd, data, true);
+                    }
+                    let Some(taille) = crate::kernel::partage::grossit(node) else { return -errno::ENOSPC };
+                    let start = if append { taille } else { position.load(core::sync::atomic::Ordering::Acquire) };
+                    let ecrits = ecrit_memfd_creux(node, start, data);
+                    if ecrits > 0 {
+                        position.store(start + ecrits as usize, core::sync::atomic::Ordering::Release);
+                    }
+                    return ecrits;
+                }
+                let content = &mut fs.nodes[node].content;
                 if start + data.len() > ramfs::MAX_FILE_SIZE {
                     return -errno::EFBIG;
                 }
@@ -1284,9 +1360,18 @@ pub fn sys_pwrite(fd: i32, buffer: u64, count: usize, offset: i64) -> i64 {
             // entre le test et la prise (troncature a zero, puis ecriture
             // ordinaire) : l'ecriture creuse en retard aurait alors republie
             // une taille logique qui masque les octets ecrits entre-temps.
-            // Seul un memfd (nœud anonyme) peut etre creux : un fichier nomme
-            // ne prend pas ce verrou global.
-            let ecriture = if ramfs::fs().est_anonyme(node) { Some(ECRITURES_CREUX.lock()) } else { None };
+            // Un petit fichier nomme ne prend pas ce verrou global.
+            let Some(fin) = offset.checked_add(count) else { return -errno::EFBIG };
+            let voulu = {
+                let fs = ramfs::fs();
+                fs.est_anonyme(node) || fs.nodes[node].creux != 0 || doit_grossir(&fs, node, fin)
+            };
+            let ecriture = if voulu { Some(ECRITURES_CREUX.lock()) } else { None };
+            // Rejuge sous le verrou : un autre ecrivain a pu s'en charger.
+            let grossir = ecriture.is_some() && fin <= ramfs::MAX_CREUX && doit_grossir(&ramfs::fs(), node, fin);
+            if grossir && crate::kernel::partage::grossit(node).is_none() {
+                return -errno::ENOSPC;
+            }
             if ecriture.is_some() && crate::kernel::partage::est_creux(node) {
                 let _ecriture = ecriture;
                 let mut ecrits = 0usize;
@@ -1314,6 +1399,12 @@ pub fn sys_pwrite(fd: i32, buffer: u64, count: usize, offset: i64) -> i64 {
             // Meme discipline que `write` : la table des descripteurs est deja
             // rendue ; tout se fait sous une seule prise de `fs()`.
             let mut fs = ramfs::fs();
+            if fs.nodes[node].creux != 0 {
+                // Devenu gros pendant la copie : reprendre par l'autre chemin.
+                drop(fs);
+                drop(_ecriture);
+                return sys_pwrite(fd, buffer, count, offset as i64);
+            }
             let content = &mut fs.nodes[node].content;
             if offset + data.len() > ramfs::MAX_FILE_SIZE {
                 return -errno::EFBIG;
@@ -1560,7 +1651,7 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
     // table des descripteurs vers le systeme de fichiers, et `insert` ci-dessous
     // prend la premiere. Tout ce que le noeud doit fournir est donc lu ici, et
     // le garde meurt avec ce bloc.
-    let (is_dir, longueur) = {
+    let (is_dir, longueur, tronque) = {
         let mut fs = ramfs::fs();
         match fs.resolve(&path, 0) {
             Some(n) if n == node => {}
@@ -1573,6 +1664,10 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
         // `O_NOFOLLOW`, ou un lien pose depuis la resolution du chemin.
         if fs.nodes[node].kind == NodeKind::Lien {
             return -errno::ELOOP;
+        }
+        // Une socket se joint par `connect`, elle ne s'ouvre pas.
+        if fs.nodes[node].kind == NodeKind::Prise {
+            return -errno::ENXIO;
         }
         let is_dir = fs.nodes[node].kind == NodeKind::Dir;
         if flags & O_DIRECTORY != 0 && !is_dir {
@@ -1588,12 +1683,20 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
         {
             return -errno::EROFS;
         }
-        if flags & O_TRUNC != 0 && !is_dir {
+        let tronque = flags & O_TRUNC != 0 && !is_dir;
+        let gros = fs.nodes[node].creux != 0;
+        if tronque && !gros {
             fs.nodes[node].content.clear();
             fs.touche(node); // BOUCHAUD_MTIME_STABLE_V1
         }
-        (is_dir, fs.nodes[node].taille_logique())
+        (is_dir, if tronque { 0 } else { fs.nodes[node].taille_logique() }, tronque && gros)
     };
+    if tronque {
+        let code = retaille(node, 0);
+        if code < 0 {
+            return code;
+        }
+    }
 
     let mut desc = FileDesc::new(if is_dir {
         FdKind::Dir(node)
@@ -2509,6 +2612,37 @@ pub fn sys_symlinkat(cible_addr: u64, dirfd: i32, path_addr: u64) -> i64 {
     }
 }
 
+/// `bind` d'une socket locale : le fichier apparait, designe par `numero`.
+pub fn pose_prise(chemin: &[u8], numero: u64) -> Result<(), i64> {
+    let brut = core::str::from_utf8(chemin).map_err(|_| -errno::EINVAL)?;
+    let path = absolute_at(AT_FDCWD, brut, false)?;
+    security_recheck_mutation(
+        &path, crate::kernel::security::filesystem::Mutation::Create, "fs-bind-backend",
+    )?;
+    let (uid, gid) = crate::kernel::security::policy::filesystem_owner();
+    let umask = task::current_process().metadata.lock().umask;
+    let mut fs = ramfs::fs();
+    let (parent, nom) = fs.resolve_parent_name(&path, 0).ok_or(-errno::ENOENT)?;
+    if fs.find_child(parent, nom).is_some() {
+        return Err(-errno::EADDRINUSE);
+    }
+    let node = fs.prise_at(parent, nom, numero).map_err(|raison| -errno_creation(raison))?;
+    let n = &mut fs.nodes[node];
+    (n.mode, n.uid, n.gid) = (0o777 & !umask, uid, gid);
+    Ok(())
+}
+
+/// Le numero de la socket locale que `connect` designe par son chemin.
+pub fn trouve_prise(chemin: &[u8]) -> Result<u64, i64> {
+    let brut = core::str::from_utf8(chemin).map_err(|_| -errno::ENOENT)?;
+    let path = absolute_at(AT_FDCWD, brut, true)?;
+    // Se connecter demande le droit d'ecrire, comme sous Linux.
+    security_recheck_open(&path, O_RDWR)?;
+    let fs = ramfs::fs();
+    let node = fs.resolve(&path, 0).ok_or(-errno::ENOENT)?;
+    fs.prise(node).ok_or(-errno::ECONNREFUSED)
+}
+
 /// `readlink` : liens symboliques, et ceux que fournissent /proc et /sys.
 pub fn sys_readlinkat(dirfd: i32, path_addr: u64, buffer: u64, size: usize) -> i64 {
     let path = match crate::kernel::abi::resolve_user_path(path_addr).map(|p| chemin_at(dirfd, p, false)) {
@@ -2570,8 +2704,9 @@ pub fn sys_getdents64(fd: i32, buffer: u64, size: usize) -> i64 {
     // loin serait faux deux fois : `user_write` ci-dessous peut declencher une
     // faute de demande, donc rentrer a nouveau dans le RAMFS, et le report de
     // l'offset prend `FdTable`, de rang inferieur a `Vfs`.
-    // Rangs des liens symboliques parmi `children`, croissants.
-    let mut liens: Vec<usize> = Vec::new();
+    // Rang parmi `children`, croissant, et `d_type` de ce qui n'est ni un
+    // dossier ni un fichier.
+    let mut speciaux: Vec<(usize, u8)> = Vec::new();
     let (children, ramfs_count, mount_base) = match source {
         Err(entrees) => (entrees.as_ref().clone(), 0, 0),
         Ok(node) => {
@@ -2580,8 +2715,10 @@ pub fn sys_getdents64(fd: i32, buffer: u64, size: usize) -> i64 {
                 let mut children = Vec::new();
                 for index in fs.enfants(node) {
                     let entry = &fs.nodes[index];
-                    if entry.kind == NodeKind::Lien {
-                        liens.push(children.len());
+                    match entry.kind {
+                        NodeKind::Lien => speciaux.push((children.len(), 10)),
+                        NodeKind::Prise => speciaux.push((children.len(), 12)),
+                        _ => {}
                     }
                     children.push((
                         index as u64,
@@ -2634,8 +2771,12 @@ pub fn sys_getdents64(fd: i32, buffer: u64, size: usize) -> i64 {
         entry[0..8].copy_from_slice(&inode.to_le_bytes()); // d_ino
         entry[8..16].copy_from_slice(&(consumed as u64).to_le_bytes()); // d_off
         entry[16..18].copy_from_slice(&(record as u16).to_le_bytes()); // d_reclen
-        // DT_DIR, DT_LNK, DT_REG
-        entry[18] = if is_dir { 4 } else if liens.binary_search(&rang).is_ok() { 10 } else { 8 };
+        // DT_DIR, DT_LNK ou DT_SOCK, DT_REG
+        entry[18] = match speciaux.binary_search_by_key(&rang, |s| s.0) {
+            _ if is_dir => 4,
+            Ok(i) => speciaux[i].1,
+            Err(_) => 8,
+        };
         entry[19..19 + name.len()].copy_from_slice(name.as_bytes());
         out.extend_from_slice(&entry);
     }
@@ -2816,6 +2957,8 @@ pub fn sys_unlinkat(dirfd: i32, path_addr: u64, flags: u32) -> i64 {
             let parent = fs.nodes[node].parent;
             fs.touche(parent);
             fs.libere_noeud(node);
+            drop(fs);
+            crate::kernel::partage::balaie();
             0
         }
         Some(_) => -errno::EBUSY,
@@ -2928,6 +3071,10 @@ pub fn sys_renameat2(olddirfd: i32, from_addr: u64, newdirfd: i32, to_addr: u64,
     };
     match action {
         Action::Rien => 0,
+        // La zone de `/persist` ne porterait pas ce fichier.
+        Action::Deplacer | Action::Remplacer
+            if fs.nodes[s].creux > ramfs::MAX_FILE_SIZE
+                && fs.racine_durable(p) == Some(ramfs::Durable::Persist) => -errno::EFBIG,
         Action::Deplacer | Action::Remplacer => {
             if let (Action::Remplacer, Some(c)) = (action, cible) {
                 fs.libere_noeud(c);
@@ -2948,6 +3095,8 @@ pub fn sys_renameat2(olddirfd: i32, from_addr: u64, newdirfd: i32, to_addr: u64,
             if crate::fs::inotify::actif() {
                 crate::fs::inotify::renomme(&fs, s, ancien_parent, &ancien_nom);
             }
+            drop(fs);
+            crate::kernel::partage::balaie();
             0
         }
         Action::Echanger => {
@@ -2969,7 +3118,7 @@ pub fn sys_renameat2(olddirfd: i32, from_addr: u64, newdirfd: i32, to_addr: u64,
 }
 
 /// Linux truncate(2) (syscall 76): reduction/extension via chemin.
-/// Resolution et mutation sont sous une seule prise RAMFS (anti-recyclage inode).
+/// Le nœud est tenu, donc jamais recycle, entre la resolution et la mutation.
 pub fn sys_truncate(path_addr: u64, length: u64) -> i64 {
     let raw = match crate::kernel::abi::resolve_user_path(path_addr) {
         Some(path) => path,
@@ -2979,29 +3128,31 @@ pub fn sys_truncate(path_addr: u64, length: u64) -> i64 {
         Ok(path) => path,
         Err(code) => return code,
     };
-    if length > ramfs::MAX_FILE_SIZE as u64 {
+    if length > ramfs::MAX_CREUX as u64 {
         return -errno::EFBIG;
     }
     // Les controles DAC et sandbox doivent porter sur l'ecriture du fichier.
     if let Err(code) = security_recheck_open(path.as_str(), O_WRONLY) {
         return code;
     }
-    let mut fs = ramfs::fs();
-    let Some(node) = fs.resolve(path.as_str(), 0) else {
+    let resout = || ramfs::fs().resolve(path.as_str(), 0);
+    let Some(node) = resout() else {
         return -errno::ENOENT;
     };
-    if node >= fs.nodes.len() || !fs.nodes[node].used {
+    // Tenir le nœud, PUIS verifier qu'il porte toujours ce nom (`sys_openat`).
+    let _reference = crate::kernel::partage::reference(node);
+    if resout() != Some(node) {
         return -errno::ENOENT;
     }
+    let fs = ramfs::fs();
     if fs.nodes[node].kind != NodeKind::File {
         return -errno::EISDIR;
     }
     if backing::is_disk_backed(node) {
         return -errno::EROFS;
     }
-    fs.nodes[node].content.resize(length as usize, 0);
-    fs.touche(node);
-    0
+    drop(fs);
+    retaille(node, length as usize)
 }
 
 /// `ftruncate`.
@@ -3017,32 +3168,7 @@ pub fn sys_ftruncate(fd: i32, length: usize) -> i64 {
     if backing::is_disk_backed(node) {
         return -errno::EROFS;
     }
-    // BOUCHAUD_MEMFD_CREUX_SERIALISE_V1 : une troncature d'un memfd creux
-    // choisit la taille logique, efface les pages au-dela, puis la publie ;
-    // une ecriture creuse fait les memes pas dans l'autre sens. Les deux
-    // doivent s'exclure : sinon une reduction efface le contenu d'une page
-    // qu'une ecriture concurrente vient de remplir (donnees perdues), ou la
-    // taille `creux` publiee ne designe plus les pages reellement remplies.
-    // Le meme verrou dormant que l'ecriture, pris AVANT `fs` comme elle.
-    let _ecriture = ECRITURES_CREUX.lock();
-    let mut fs = ramfs::fs();
-    match fs.retaille_creux(node, length) {
-        Some(Ok(ancienne)) => {
-            drop(fs);
-            if length < ancienne {
-                crate::kernel::partage::efface_creux_apres(node, length);
-            }
-            return 0;
-        }
-        Some(Err(())) => return -errno::EFBIG,
-        None => {}
-    }
-    if length > ramfs::MAX_FILE_SIZE {
-        return -errno::EFBIG;
-    }
-    fs.nodes[node].content.resize(length, 0);
-    fs.touche(node); // BOUCHAUD_MTIME_STABLE_V1
-    0
+    retaille(node, length)
 }
 
 // --- ioctl -------------------------------------------------------------------

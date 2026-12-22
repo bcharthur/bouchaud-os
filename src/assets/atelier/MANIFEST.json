@@ -91,22 +91,6 @@
       "licence": "icones-fichiers",
       "glyphe": "file-text"
     },
-    "src/assets/atelier/fichiers/image-20.png": {
-      "sha256": "0067effa2aa7447189352a1379e6146fe2a18cd513568ff5ee9a5d6482450f93",
-      "octets": 760,
-      "largeur": 20,
-      "hauteur": 20,
-      "alpha": true,
-      "licence": "icones-bouchaud"
-    },
-    "src/assets/atelier/fichiers/image-48.png": {
-      "sha256": "3f99d5ef7fb1800a5735ada1245ab5f2d7e8e170eb23122a72d35693ea323bc4",
-      "octets": 2230,
-      "largeur": 48,
-      "hauteur": 48,
-      "alpha": true,
-      "licence": "icones-bouchaud"
-    },
     "src/assets/atelier/fichiers/code-20.png": {
       "sha256": "42b587e2c8541e8e0d8a598b5580a172465df6b2a494bb545af72d917e166e44",
       "octets": 285,
@@ -1025,6 +1009,54 @@
       "alpha": true,
       "licence": "icones-bouchaud"
     },
+    "src/assets/atelier/apps/reseau-18.png": {
+      "sha256": "2767cb9f6bf2ebb01d12ebe618e2da97ee14ada5aebda406a903b8528f68f9a4",
+      "octets": 541,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/reseau-48.png": {
+      "sha256": "fc4b3b60ce2892d728b30b4ad53310f725a5efe44c8a8644ea3d85ed312bf7fe",
+      "octets": 1709,
+      "largeur": 48,
+      "hauteur": 48,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/reseau-56.png": {
+      "sha256": "ec6a28a22d31406a9fc5d8896268ef7e878e9f51f7fc218b05941385b86a718d",
+      "octets": 2044,
+      "largeur": 56,
+      "hauteur": 56,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/reseau-64.png": {
+      "sha256": "9526de8a904bea94cbdaae65caa26c3b6f01fca88d2ed80986577f0bc407ea90",
+      "octets": 2417,
+      "largeur": 64,
+      "hauteur": 64,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/reseau-72.png": {
+      "sha256": "d35c02279beae734ae0a42614aaa527b0b4b9b823a59d0a565d4e90dae03cdfa",
+      "octets": 2833,
+      "largeur": 72,
+      "hauteur": 72,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/reseau-104.png": {
+      "sha256": "5cd4c0ea65fa0ea1443bfea0c685f157f00e51fdc6dd1ae263d9e8ce0ba53f04",
+      "octets": 4419,
+      "largeur": 104,
+      "hauteur": 104,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
     "src/assets/atelier/apps/services-18.png": {
       "sha256": "710b1ec398e5ba3d71971f10903d5a65f02404e55f6c2bcb854750e7d3c4a3c4",
       "octets": 893,
@@ -1084,6 +1116,22 @@
     "src/assets/atelier/fichiers/corbeille-48.png": {
       "sha256": "bbdbe657308b9bab85bf9a4db501aa88ce02af403d380aed3efb4e44490fc0d9",
       "octets": 2130,
+      "largeur": 48,
+      "hauteur": 48,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/fichiers/image-20.png": {
+      "sha256": "0067effa2aa7447189352a1379e6146fe2a18cd513568ff5ee9a5d6482450f93",
+      "octets": 760,
+      "largeur": 20,
+      "hauteur": 20,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/fichiers/image-48.png": {
+      "sha256": "3f99d5ef7fb1800a5735ada1245ab5f2d7e8e170eb23122a72d35693ea323bc4",
+      "octets": 2230,
       "largeur": 48,
       "hauteur": 48,
       "alpha": true,

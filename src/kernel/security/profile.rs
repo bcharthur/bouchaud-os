@@ -21,8 +21,9 @@ pub enum SecurityProfile {
     /// le reseau l'aurait casse, le lui laisser l'aurait donne au moteur de
     /// rendu. Les separer est ce qui rend la regle exprimable.
     BrowserNetwork,
-    /// BOUCHAUD_JIT_RWX_V1 : un lanceur Java installe par root.
-    RuntimeJava,
+    /// BOUCHAUD_JIT_RWX_V1 : un programme installe par root qui execute du code
+    /// qu'il ecrit lui-meme : lanceur Java, ou Wine.
+    RuntimeJit,
     /// Une application telechargee puis installee par l'utilisateur
     /// (`userland/apps/executables`), ou Wine, qui en execute. Ni systeme ni
     /// peripherique, meme lancee par root.
@@ -75,6 +76,22 @@ pub fn runtime_java_image(image: &str) -> bool {
     let suite: [Option<&str>; 4] = [morceaux.next(), morceaux.next(), morceaux.next(), morceaux.next()];
     matches!(suite, [Some("bin"), Some("java"), None, None])
         || matches!(suite, [Some("jre"), Some("bin"), Some("java"), None])
+}
+
+/// `image` est-il le lanceur de programmes Windows du systeme ?
+///
+/// Wine charge un `.exe` comme le fait Windows : chaque section est posee, puis
+/// ses imports ecrits dans des pages deja executables. Deux chemins EXACTS, ceux
+/// du paquet ; le `wineserver`, qui n'execute aucun code Windows, n'en est pas.
+/// Comme pour Java, `policy::lanceur_jit_de_confiance` exige en plus que root
+/// possede le fichier et ses repertoires.
+pub fn runtime_wine_image(image: &str) -> bool {
+    matches!(image, "/usr/bin/wine" | "/usr/bin/wine-preloader")
+}
+
+/// Les seules images qui peuvent recevoir `JIT_RWX`.
+pub fn runtime_jit_image(image: &str) -> bool {
+    runtime_java_image(image) || runtime_wine_image(image)
 }
 
 fn browser_network_image(image: &str) -> bool {
@@ -142,6 +159,10 @@ pub fn classify(image: &str, uid: u32) -> SecurityProfile {
 
     // Avant les roles du navigateur : une application qui s'appelle
     // `RequestServer` ou `bo-navigateur` reste une application.
+    if runtime_jit_image(image) {
+        return SecurityProfile::RuntimeJit;
+    }
+
     if application_installee(image) {
         return SecurityProfile::Installee;
     }
@@ -156,10 +177,6 @@ pub fn classify(image: &str, uid: u32) -> SecurityProfile {
 
     if trusted_browser_broker_image(image) {
         return SecurityProfile::BrowserBroker;
-    }
-
-    if runtime_java_image(image) {
-        return SecurityProfile::RuntimeJava;
     }
 
     if uid == 0 {
@@ -207,7 +224,7 @@ pub const fn capabilities(profile: SecurityProfile) -> Capabilities {
         // le reseau, le JIT. `JIT_RWX` n'est PAS ici : il ne passe pas par
         // l'intersection des capacites, il est accorde a part, apres
         // verification du proprietaire (`policy::accorde_jit_rwx`).
-        SecurityProfile::RuntimeJava | SecurityProfile::Installee => Capabilities(
+        SecurityProfile::RuntimeJit | SecurityProfile::Installee => Capabilities(
             Capabilities::EXEC.0
                 | Capabilities::JIT.0
                 | Capabilities::IPC_TRANSFER.0
@@ -220,7 +237,7 @@ pub const fn capabilities(profile: SecurityProfile) -> Capabilities {
 /// Ce profil peut-il recevoir `JIT_RWX` ? Jamais sous `no_new_privs` : un
 /// processus sandboxe ne gagne aucune autorite en executant `java`.
 pub const fn eligible_jit_rwx(profile: SecurityProfile, no_new_privs: bool) -> bool {
-    matches!(profile, SecurityProfile::RuntimeJava) && !no_new_privs
+    matches!(profile, SecurityProfile::RuntimeJit) && !no_new_privs
 }
 
 /// Authority available to a brand-new process from its login identity.  A

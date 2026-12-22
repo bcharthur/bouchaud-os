@@ -923,6 +923,8 @@ fn boucle() {
     let fond_voulu = crate::gui::atelier::fond::anime_voulu();
     let mut fond_cout_ns = 0u64;
     let mut fond_zones = [Rect::default(); fond_anime::ZONES_MAX + 1];
+    // Ce que le GPU peint lui-meme du fond (BOUCHAUD_FOND_GPU_V1).
+    let mut fond_gpu = ([crate::drivers::composition_gpu::R::default(); crate::drivers::amd::bureau::ZONES_MAX], 0usize);
     let mut fond_n = 0usize;
 
     while !quit {
@@ -2219,6 +2221,21 @@ fn boucle() {
                 }
                 crate::gui::composition::quittes(&plan_gpu_precedent, &plan_gpu,
                     |z| degats.ajoute(Origine::Client, z));
+                // Le fond que le GPU ne peint plus : l'image du bureau ne l'a pas.
+                let fond_avant = fond_gpu;
+                fond_gpu.1 = crate::gui::atelier::fond::confie_au_gpu(
+                    calques.iter().filter(|c| c.element != Element::Fond).map(|c| {
+                        let b = c.bornes_dessin;
+                        crate::drivers::composition_gpu::R::neuf(b.x, b.y, b.largeur as i32, b.hauteur as i32)
+                    }), &mut fond_gpu.0, fond_n != 0);
+                for z in &fond_avant.0[..fond_avant.1] {
+                    let mut reste = [crate::drivers::composition_gpu::R::default(); 64];
+                    let n = crate::drivers::composition_gpu::soustrait(*z, &fond_gpu.0[..fond_gpu.1], &mut reste)
+                        .unwrap_or_else(|| { reste[0] = *z; 1 });
+                    reste[..n].iter().for_each(|m| degats.ajoute(Origine::Fenetre,
+                        Rect::neuf(m.x, m.y, m.l as u32, m.h as u32)));
+                }
+                let fond_cpu = reste_du_fond(&fond_zones[..fond_n], &fond_gpu.0[..fond_gpu.1]);
                 crate::gui::composition::publie(&plan_gpu);
                 crate::gui::composition::en_trame(true);
                 // BOUCHAUD_VIRTIO_GPU_TRAME_V1 (P10+.3b) : sous `gpu-trame on`,
@@ -2227,7 +2244,7 @@ fn boucle() {
                 let nombre_degats = degats.regions().len();
                 crate::net::diag_distant::VUE.debut_trame();
                 fb::debut_trame();
-                for (rang, region) in degats.regions().iter().chain(&fond_zones[..fond_n]).copied().enumerate() {
+                for (rang, region) in degats.regions().iter().chain(&fond_cpu).copied().enumerate() {
                     if rang == nombre_degats {
                         t_fond = crate::kernel::timer::monotonic_ns();
                     }
@@ -2284,6 +2301,10 @@ fn boucle() {
                     crate::gui::degats::note_presentation(present);
                 }
                 if fond_n != 0 {
+                    // Meme trame, sans un pixel du processeur.
+                    for z in &fond_gpu.0[..fond_gpu.1] {
+                        fb::present_rect(z.x as usize, z.y as usize, z.l as usize, z.h as usize);
+                    }
                     fond_cout_ns = crate::kernel::timer::monotonic_ns().saturating_sub(t_fond);
                     fond_n = 0;
                 }
@@ -2539,6 +2560,21 @@ fn boucle() {
     crate::gui::atelier::effets::oublie_tout();
     fb::leave();
     crate::serial_println!("[gui] window manager ferme");
+}
+
+/// `zones` moins ce que le GPU peint : la part du processeur.
+fn reste_du_fond(zones: &[Rect], gpu: &[crate::drivers::composition_gpu::R]) -> Vec<Rect> {
+    use crate::drivers::composition_gpu::{soustrait, R};
+    let mut parts = Vec::with_capacity(zones.len() + 8);
+    for z in zones {
+        let mut reste = [R::default(); 64];
+        let base = R::neuf(z.x, z.y, z.largeur as i32, z.hauteur as i32);
+        match soustrait(base, gpu, &mut reste) {
+            Some(n) => parts.extend(reste[..n].iter().map(|m| Rect::neuf(m.x, m.y, m.l as u32, m.h as u32))),
+            None => parts.push(*z),
+        }
+    }
+    parts
 }
 
 /// Les morceaux du fond vivant a repeindre : sa bande mobile moins les
@@ -2952,7 +2988,7 @@ fn ferme_trame(
     degats: &mut Degats,
     trame_gpu_due: &mut bool,
 ) -> bool {
-    if plan_gpu.nombre() == 0 {
+    if plan_gpu.nombre() == 0 && crate::drivers::amd::bureau::zones().1 == 0 {
         *plan_gpu_precedent = plan_gpu;
         fb::fin_trame();
         return false;
@@ -2986,6 +3022,7 @@ fn ferme_trame(
     }
     let repli = !fb::fin_trame_gpu(&couches);
     if repli {
+        crate::drivers::amd::bureau::suspend();
         crate::gui::composition::publie(&crate::gui::composition::Plan::vide());
         **plan_gpu_precedent = crate::gui::composition::Plan::vide();
         degats.tout();

@@ -77,7 +77,7 @@ mod materiel {
     use super::*;
     use crate::drivers::dcn_audio::Registres;
     use super::super::acces::{jusqua, ouvre, smu, Gpu};
-    use super::super::calcul;
+    use super::super::{bureau, calcul};
     use super::super::memoire::{decode_faute, HUB_GFX};
     use super::super::psp;
     use crate::kernel::sync::SpinLock;
@@ -102,7 +102,9 @@ mod materiel {
     /// 4 : 100 000 soumissions relues. 5 : une page fermee, faute attendue.
     /// 6 : tout arreter. 7 : 20 blocages volontaires, chacun releve.
     /// 8 : remise a zero du bloc graphique entier par le SMU. 9 : un programme
-    /// dessine hors ecran, compare point par point au processeur.
+    /// dessine hors ecran, compare point par point au processeur. 10 : le fond
+    /// vivant du bureau, de meme. 11 : le GPU le peint a l'ecran ; 12 : le
+    /// processeur le reprend.
     pub fn essaie(etape: u8) -> bool {
         if !chien_fch::arme(60) {
             *ETAPE.lock() = "sans-chien-de-garde";
@@ -115,6 +117,20 @@ mod materiel {
         issue.is_ok()
     }
     fn joue(etape: u8) -> Result<&'static str, &'static str> {
+        if etape == 12 {
+            return Ok(bureau::cesse());
+        }
+        // La file sert le bureau : aucun essai ne la touche. Le 7 la bloque
+        // expres, une fois, pour voir le bureau se reprendre.
+        if bureau::en_service() && etape == 7 {
+            bureau::bloque()?;
+            let vu = jusqua(200, || !bureau::en_service());
+            let issue = releve(ouvre()?);
+            return if vu { issue.map(|()| "bureau-repris") } else { Err("blocage-non-vu") };
+        }
+        if bureau::en_service() && etape != 11 {
+            return Err("file-au-bureau");
+        }
         if etape == 6 {
             calcul::arrete(ouvre()?);
             return Ok("arrete");
@@ -158,6 +174,14 @@ mod materiel {
             let (points, ecran) = calcul::floute(g)?;
             crate::serial_println!("BOUCHAUD_AMD_FLOU points={} faux=0 ecran_1080p_ns={}", points, ecran);
             return Ok("dessin-juste");
+        }
+        if etape == 11 {
+            return bureau::commence(g);
+        }
+        if etape == 10 {
+            let (points, ecran) = calcul::fond(g)?;
+            crate::serial_println!("BOUCHAUD_AMD_FOND points={} faux=0 ecran_1080p_ns={}", points, ecran);
+            return Ok("fond-juste");
         }
         if etape == 7 {
             let (remises, pire) = calcul::bloque(g, 20, releve)?;
@@ -248,6 +272,7 @@ mod materiel {
             return;
         }
         let _ = write!(t, ",\"etape\":\"{}\"", *ETAPE.lock());
+        bureau::releve_json(t);
         if let Some((statut, adresse)) = ouvre().ok().and_then(|g| HUB_GFX.faute(g)) {
             let f = decode_faute(statut);
             let _ = write!(t, ",\"faute\":{{\"cause\":\"{}\",\"ecriture\":{},\"vmid\":{},\"client\":{},\"adresse\":\"{:#x}\"}}",

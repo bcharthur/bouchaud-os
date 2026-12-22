@@ -3,7 +3,7 @@
 //!
 //! Sources : Linux v6.12, amdgpu (MIT) -- smu_v12_0.c, renoir_ip_offset.h.
 
-use super::memoire::{MC, MMHUB, ZONE, ZONE_OCTETS};
+use super::memoire::{BUREAU, BUREAU_OCTETS, MC, MMHUB, ZONE, ZONE_OCTETS};
 use crate::arch::x86_64::pci;
 use crate::drivers::dcn_audio::Registres;
 use crate::kernel::timer::monotonic_ns;
@@ -31,6 +31,13 @@ impl Gpu {
     }
     pub(super) fn mem(self, o: u64) -> *mut u32 { (self.cpu + o) as *mut u32 }
     pub(super) fn pose(self, o: u64, v: u32) { unsafe { core::ptr::write_volatile(self.mem(o), v) } }
+    /// Dans la place du bureau (`memoire::BUREAU`), qui precede la zone.
+    pub(super) fn mem_bureau(self, o: u64) -> *mut u32 {
+        debug_assert!(o < BUREAU_OCTETS);
+        (self.cpu - ZONE + BUREAU + o) as *mut u32
+    }
+    pub(super) fn pose_bureau(self, o: u64, v: u32) { unsafe { core::ptr::write_volatile(self.mem_bureau(o), v) } }
+    pub(super) fn relit_bureau(self, o: u64) -> u32 { unsafe { core::ptr::read_volatile(self.mem_bureau(o)) } }
     /// Les ecritures du processeur deviennent visibles des moteurs.
     pub(super) fn vidange(self) {
         self.ecrit(HDP_VIDANGE, 0);
@@ -61,6 +68,11 @@ pub(super) fn ouvre() -> Result<Gpu, &'static str> {
     }
     // Non cachable : anneaux et bornes sont lus par les deux cotes.
     let cpu = crate::kernel::memory::mappe_mmio(adresse + ZONE, ZONE_OCTETS).map_err(|_| "projection")? as u64;
+    // La vue des adresses physiques est lineaire : `mem_bureau` s'y repere.
+    let bureau = crate::kernel::memory::mappe_mmio(adresse + BUREAU, BUREAU_OCTETS).map_err(|_| "projection")? as u64;
+    if bureau.checked_add(ZONE - BUREAU) != Some(cpu) {
+        return Err("projection");
+    }
     Ok(Gpu { r, cpu })
 }
 

@@ -82,6 +82,8 @@ pub struct SocketState {
     unix: bool,
     /// Nom `AF_UNIX` pose par `bind` (chemin, ou nom abstrait precede d'un 0).
     pub unix_nom: Option<Vec<u8>>,
+    /// Le fichier que `bind` a cree pour un chemin (`NodeKind::Prise`).
+    prise: u64,
     /// Present quand le socket `AF_UNIX` ecoute (`listen`).
     pub ecoute_locale: Option<Arc<SpinLock<EcouteLocale>>>,
 }
@@ -100,7 +102,11 @@ const BOUCLE: Ipv4Addr = [127, 0, 0, 1];
 
 #[derive(PartialEq)]
 enum AdresseLocale {
+    /// Nom abstrait.
     Unix(Vec<u8>),
+    /// Chemin : c'est le FICHIER qui compte, pas la chaine. `connect` peut
+    /// l'atteindre par un autre chemin, ou relatif a un autre dossier.
+    Prise(u64),
     Boucle(u16),
 }
 
@@ -144,6 +150,7 @@ impl SocketState {
             eof: false,
             interroge_dns: false,
             unix_nom: None,
+            prise: 0,
             ecoute_locale: None,
         }
     }
@@ -286,7 +293,15 @@ pub fn sys_connect(fd: i32, addr: u64, len: usize) -> i64 {
     };
     if let Some(nom) = lit_nom_unix(addr, len) {
         if !state.lock().unix { return -errno::EAFNOSUPPORT; }
-        return connecte_local(fd, &state, AdresseLocale::Unix(nom));
+        let adresse = if nom.first().is_some_and(|&o| o != 0) {
+            match super::file::trouve_prise(&nom) {
+                Ok(numero) => AdresseLocale::Prise(numero),
+                Err(code) => return code,
+            }
+        } else {
+            AdresseLocale::Unix(nom)
+        };
+        return connecte_local(fd, &state, adresse);
     }
     let (ip, port) = match read_sockaddr(addr, len) {
         Some(value) => value,
@@ -406,10 +421,18 @@ pub fn sys_bind(fd: i32, addr: u64, len: usize) -> i64 {
     };
     if let Some(nom) = lit_nom_unix(addr, len) {
         if !state.lock().unix { return -errno::EAFNOSUPPORT; }
-        if ecouteur_vivant(&AdresseLocale::Unix(nom.clone())).is_some() {
+        if state.lock().unix_nom.is_some() { return -errno::EINVAL; }
+        let mut prise = 0;
+        if nom.first().is_some_and(|&o| o != 0) {
+            use core::sync::atomic::{AtomicU64, Ordering};
+            static NUMERO: AtomicU64 = AtomicU64::new(1);
+            prise = NUMERO.fetch_add(1, Ordering::Relaxed);
+            if let Err(code) = super::file::pose_prise(&nom, prise) { return code; }
+        } else if ecouteur_vivant(&AdresseLocale::Unix(nom.clone())).is_some() {
             return -errno::EADDRINUSE;
         }
-        state.lock().unix_nom = Some(nom);
+        let mut s = state.lock();
+        (s.unix_nom, s.prise) = (Some(nom), prise);
         return 0;
     }
     let Some((ip, port)) = read_sockaddr(addr, len) else { return -errno::EINVAL };
@@ -1597,7 +1620,7 @@ pub fn sys_listen(fd: i32, backlog: i32) -> i64 {
         return 0;
     }
     let nom = if let Some(n) = socket.unix_nom.clone() {
-        AdresseLocale::Unix(n)
+        if socket.prise != 0 { AdresseLocale::Prise(socket.prise) } else { AdresseLocale::Unix(n) }
     } else if socket.boucle && socket.kind == SocketKind::Tcp && socket.local_port != 0 {
         AdresseLocale::Boucle(socket.local_port)
     } else {
