@@ -63,6 +63,9 @@ pub struct Champ {
     /// Pointeur lisse, en 1/256 de point.
     px: i64,
     py: i64,
+    /// Huit points a la fois. A n'armer que si le processeur ET le noyau
+    /// gerent AVX2 ; les pixels sont les memes, au bit pres.
+    pub avx2: bool,
 }
 
 impl Champ {
@@ -78,6 +81,7 @@ impl Champ {
             temps_ms: 0, dernier_ns: 0, prochaine_ns: 0,
             px: (largeur as i64 / 2) << 8,
             py: (hauteur as i64 / 2) << 8,
+            avx2: false,
         }
     }
 
@@ -202,7 +206,21 @@ impl Champ {
                 // Borner les deux pixels extremes du segment affine, y compris
                 // pour un clip qui commence au milieu d'une maille.
                 let dernier = d + (d1 - d0) * (segment.len() as i32 - 1);
-                if lignes_valides(y, h, d, dernier) {
+                let faits = match P::compact(image) {
+                    // Le bloc lit une rangee de plus que le chemin scalaire.
+                    Some(i) if self.avx2 && (d1 - d0).unsigned_abs() < (1 << 18) / 8
+                        && lignes_valides(y, h - 1, d, dernier) => {
+                        let faits = segment.len() & !7;
+                        // SAFETY : AVX2 atteste par `avx2` ; rangees prouvees.
+                        unsafe { segment_avx2(i, l, x, y, d, d1 - d0, g, g1 - g0, &mut segment[..faits]) };
+                        faits
+                    }
+                    _ => 0,
+                };
+                let (x, segment) = (x + faits, &mut segment[faits..]);
+                let (d, g) = (d + (d1 - d0) * faits as i32, g + (g1 - g0) * faits as i32);
+                if segment.is_empty() {
+                } else if lignes_valides(y, h, d, dernier) {
                     // SAFETY : les deux rangees de chaque pixel sont dans
                     // l'image ; `x + k < l` puisque le segment est dans la ligne.
                     unsafe { segment_borne(image, l, x, y, d, d1 - d0, g, g1 - g0, segment) };
@@ -249,12 +267,15 @@ fn melange(a: u32, b: u32, f: u32, gain: u32) -> u32 {
 }
 
 pub trait Pixel: Copy {
+    /// L'image en points de 32 bits, la seule forme que lit `segment_avx2`.
+    fn compact(_: &[Self]) -> Option<&[u32]> { None }
     fn copie(src: &[Self], dst: &mut [u32]);
     fn compose(a: Self, b: Self, f: u32, gain: u32) -> u32;
     fn neutre(u: Self, v: Self, f: u32) -> u32;
 }
 
 impl Pixel for u32 {
+    fn compact(image: &[Self]) -> Option<&[u32]> { Some(image) }
     fn copie(src: &[Self], dst: &mut [u32]) { dst.copy_from_slice(src); }
     #[inline(always)]
     fn compose(a: Self, b: Self, f: u32, gain: u32) -> u32 { melange(a,b,f,gain) }
@@ -313,6 +334,73 @@ fn bornes_interpolation_verticale() {
     assert!(!lignes_valides(2, 6, 0, -2 * pixel - 1));
     assert!(!lignes_valides(0, 6, -1, 0));
     assert!(!lignes_valides(5, 6, 0, 0));
+}
+
+/// `segment_borne`, huit points a la fois. En assembleur : le noyau est compile
+/// sans virgule flottante, donc sans registres vectoriels.
+///
+/// Un bloc de huit points chevauche au plus deux rangees de depart (pente
+/// inferieure a 1/8) : lire trois rangees contigues, puis choisir par point.
+/// Poids : `wb = gain * f >> 8`, `wa = gain - wb`, comme `melange`.
+///
+/// # Safety
+/// AVX2 utilisable, `sortie.len()` multiple de 8 non nul verifie ici, rangees
+/// `y + (d >> 18)` a `+ 2` dans l'image sur tout le segment.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+unsafe fn segment_avx2(image: &[u32], l: usize, x: usize, y: usize,
+                       d: i32, pas_d: i32, g: i32, pas_g: i32, sortie: &mut [u32]) {
+    static RAMPE: [i32; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
+    if sortie.len() < 8 {
+        return;
+    }
+    let base = image.as_ptr().add(y * l + x);
+    core::arch::asm!(
+        "vmovdqu ymm15, [{rampe}]",
+        "vmovd xmm0, {d:e}", "vpbroadcastd ymm0, xmm0",
+        "vmovd xmm1, {pd:e}", "vpbroadcastd ymm1, xmm1",
+        "vmovd xmm2, {g:e}", "vpbroadcastd ymm2, xmm2",
+        "vmovd xmm3, {pg:e}", "vpbroadcastd ymm3, xmm3",
+        "vpmulld ymm4, ymm1, ymm15", "vpaddd ymm0, ymm0, ymm4", // d par point
+        "vpmulld ymm4, ymm3, ymm15", "vpaddd ymm2, ymm2, ymm4", // gain par point
+        "vpslld ymm1, ymm1, 3", "vpslld ymm3, ymm3, 3",
+        "vpcmpeqd ymm14, ymm14, ymm14", "vpsrld ymm13, ymm14, 24", // 0x000000ff
+        "vpsrlw ymm14, ymm14, 8",                                  // 0x00ff00ff
+        "2:",
+        // Premiere rangee du bloc : celle du plus petit deplacement.
+        "movsxd {r}, {bas:e}", "sar {r}, 18",
+        "vmovd xmm5, {r:e}", "vpbroadcastd ymm5, xmm5",
+        "imul {r}, {pas}", "add {r}, {src}",
+        "vmovdqu ymm6, [{r}]", "vmovdqu ymm7, [{r} + {pas}]", "vmovdqu ymm8, [{r} + 2*{pas}]",
+        "vpsrad ymm4, ymm0, 18", "vpcmpgtd ymm4, ymm4, ymm5",
+        "vpblendvb ymm6, ymm6, ymm7, ymm4", "vpblendvb ymm7, ymm7, ymm8, ymm4",
+        // Poids, sur les deux moities de chaque mot de 32 bits.
+        "vpsrld ymm5, ymm0, 10", "vpand ymm5, ymm5, ymm13",
+        "vpsrad ymm4, ymm2, 10", "vpmaddwd ymm5, ymm5, ymm4", "vpsrld ymm5, ymm5, 8",
+        "vpsubd ymm4, ymm4, ymm5",
+        "vpslld ymm8, ymm5, 16", "vpor ymm5, ymm5, ymm8",
+        "vpslld ymm8, ymm4, 16", "vpor ymm4, ymm4, ymm8",
+        // Rouge et bleu.
+        "vpand ymm8, ymm6, ymm14", "vpmullw ymm8, ymm8, ymm4",
+        "vpand ymm9, ymm7, ymm14", "vpmullw ymm9, ymm9, ymm5",
+        "vpaddw ymm8, ymm8, ymm9", "vpsrlw ymm8, ymm8, 8",
+        // Vert ; l'octet de poids fort sort nul.
+        "vpsrlw ymm6, ymm6, 8", "vpand ymm6, ymm6, ymm13", "vpmullw ymm6, ymm6, ymm4",
+        "vpsrlw ymm7, ymm7, 8", "vpand ymm7, ymm7, ymm13", "vpmullw ymm7, ymm7, ymm5",
+        "vpaddw ymm6, ymm6, ymm7", "vpandn ymm6, ymm14, ymm6",
+        "vpor ymm8, ymm8, ymm6", "vmovdqu [{dst}], ymm8",
+        "vpaddd ymm0, ymm0, ymm1", "vpaddd ymm2, ymm2, ymm3",
+        "add {bas:e}, {pd8:e}", "add {src}, 32", "add {dst}, 32",
+        "sub {n}, 1", "jnz 2b",
+        "vzeroupper",
+        rampe = in(reg) RAMPE.as_ptr(), d = in(reg) d, pd = in(reg) pas_d,
+        g = in(reg) g, pg = in(reg) pas_g, pd8 = in(reg) pas_d * 8,
+        bas = inout(reg) d + (pas_d * 7).min(0) => _,
+        src = inout(reg) base => _, dst = inout(reg) sortie.as_mut_ptr() => _,
+        pas = in(reg) l * 4, n = inout(reg) sortie.len() / 8 => _, r = out(reg) _,
+        out("xmm0") _, out("xmm1") _, out("xmm2") _, out("xmm3") _, out("xmm4") _,
+        out("xmm5") _, out("xmm6") _, out("xmm7") _, out("xmm8") _, out("xmm9") _,
+        out("xmm13") _, out("xmm14") _, out("xmm15") _, options(nostack));
 }
 
 /// Le segment courant, sans controle de bornes : l'appelant les a prouvees.

@@ -174,3 +174,68 @@ fn grille_de_lecran_et_repli_si_depassement() {
     assert!(!c.avance_sur_grille(4*p, (320,240), p, Some(p)));
     assert!(c.avance_sur_grille(8*p, (320,240), 5_000_000, Some(p)));
 }
+
+/// Image bruitee : une rangee ou une colonne lue de travers se voit.
+fn bruit() -> Vec<u32> {
+    let mut a = 0x1234_5678u32;
+    let mut v: Vec<u32> = (0..L * H).map(|_| {
+        a ^= a << 13; a ^= a >> 17; a ^= a << 5;
+        a & 0xff_ffff
+    }).collect();
+    prepare(&mut v);
+    v
+}
+
+#[test]
+fn avx2_rend_les_memes_pixels_au_bit_pres() {
+    if !std::is_x86_feature_detected!("avx2") {
+        panic!("AVX2 absent : preuve impossible sur cette machine");
+    }
+    let img = bruit();
+    let mut c = Champ::neuf(L, H);
+    let mut differents = 0;
+    for i in 1..60u64 {
+        let souris = ((i * 97 % L as u64) as usize, (i * 61 % H as u64) as usize);
+        c.avance(i * 60_000_000, souris, 0);
+        c.avx2 = false;
+        let a = trame(&c, &img);
+        c.avx2 = true;
+        assert!(trame(&c, &img) == a, "trame {i}");
+        differents += (a != img) as u32;
+        // Decoupes : debuts et longueurs quelconques.
+        for (x0, n) in [(0, 5), (33, 90), (63, 2), (501, 139), (7, 8)] {
+            let y = 48 + (i as usize * 11) % (H - 160);
+            let mut s = vec![0; n];
+            c.ligne(&img, x0, y, &mut s);
+            assert!(s == a[y * L + x0..y * L + x0 + n], "decoupe {x0}+{n} ligne {y}");
+        }
+    }
+    assert!(differents > 50);
+}
+
+/// `cargo` ne la joue pas : `--ignored --nocapture`, optimise.
+#[test]
+#[ignore]
+fn cout_1080p() {
+    let (l, h) = (1920, 1080);
+    let mut img = vec![0x405060u32; l * h];
+    prepare(&mut img);
+    let canaux: Vec<Canaux> = img.iter().map(|p| Canaux::de(*p)).collect();
+    let mut c = Champ::neuf(l, h);
+    for i in 1..40 { c.avance(i * 40_000_000, (900, 500), 0); }
+    let mut s = vec![0u32; l * h];
+    for (nom, avx2) in [("scalaire", false), ("avx2", true)] {
+        c.avx2 = avx2;
+        let mut t: Vec<u128> = (0..60).map(|_| {
+            let d = std::time::Instant::now();
+            for y in 48..h - 104 {
+                let r = &mut s[y * l..(y + 1) * l];
+                if avx2 { c.ligne(&img, 0, y, r) } else { c.ligne(&canaux, 0, y, r) }
+            }
+            std::hint::black_box(&s);
+            d.elapsed().as_micros()
+        }).collect();
+        t.sort();
+        println!("{nom} p50_us={} p95_us={}", t[30], t[57]);
+    }
+}
