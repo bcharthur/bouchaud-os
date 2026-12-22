@@ -1,6 +1,6 @@
 # Pilote AMD 3D : architecture et étapes
 
-État au 22/12/2026 : le moteur graphique (GFX) du Trigkey **a exécuté de vraies commandes** (étapes 0 à 4). Aucun triangle, aucun usage par le bureau : ce n'est pas encore un moteur 3D. Le bureau reste copié par le SDMA et affiché par le DCN : voir [Graphismes](GRAPHICS_AUDIO_INPUT.md).
+État au 22/12/2026 : le moteur graphique (GFX) du Trigkey **a exécuté de vraies commandes** (étapes 0 à 6) : commandes, reprise après blocage, premiers dessins hors écran. Aucun triangle, aucun usage par le bureau : ce n'est pas encore un moteur 3D. Le bureau reste copié par le SDMA et affiché par le DCN : voir [Graphismes](GRAPHICS_AUDIO_INPUT.md).
 
 | Étape | Niveau | Preuve |
 |---|---|---|
@@ -8,15 +8,20 @@
 | 1 Rangement | PHYSICAL | bureau et copies inchangés, 0 point faux |
 | 2 Mémoire du moteur | PHYSICAL | faute volontaire nommée (écriture, VMID 0, adresse exacte), bureau intact |
 | 3 Microcodes | PHYSICAL, partiel | six microcodes acceptés par le PSP ; les 50 démarrages restent `NOT_RUN` |
-| 4 Première commande | PHYSICAL, partiel | mot écrit et borne rendue en 44 µs ; 200 000 soumissions justes (2,8 µs en moyenne, 13 µs au pire) ; le million reste `NOT_RUN` |
-| 5 Remise à zéro | en cours | voir « Fautes et reprise » |
-| 6 Premier programme | HOST | `programmes/fondu.s` (remplir, mélanger) et `boite.s` (flou) écrits ; `PHYSICAL: NOT_RUN` |
+| 4 Première commande | PHYSICAL | mot écrit et borne rendue en 44 µs ; 1 000 000 de soumissions justes dans un même démarrage, 0 perdue (2,8 µs en moyenne, 15 µs au pire) |
+| 5 Remise à zéro | PHYSICAL, partiel | 100 blocages provoqués, 100 reprises, 0,63 s au pire ; faute de mémoire relevée aussi ; 0 point faux à l'écran. La fluidité du bureau **pendant** une reprise reste `NOT_RUN` |
+| 6 Premier programme | PHYSICAL | remplir et mélanger : 294 912 points ; flou complet du bureau (réduire, flouter, agrandir) : 141 001 points ; 0 différence avec le processeur. Écran 1080p : mélange 0,38 ms, flou 1,08 ms |
 
 ## Fautes et reprise
 
 - **Page de secours.** `VM_L2_PROTECTION_FAULT_DEFAULT_ADDR` valait 0 dans les deux traducteurs : une écriture fautive partait à l'adresse 0 de la mémoire ordinaire. Il vise maintenant une page réservée.
 - **Une faute du VMID 0 arrête la file.** La remise à zéro des processeurs de commandes seuls (`GRBM_SOFT_RESET`) ne la relève pas.
 - **Le SMU sait remettre à zéro le bloc graphique seul** (mode 2, le choix de Linux pour cette puce) : affichage et copie continuent. Il faut ensuite refaire traducteur, microcodes et file, positions des fins de commande comprises (`calcul::ferme`).
+- **Tous les registres de la file sont remis à leur valeur de départ avant réemploi.** L'erreur d'une file fautive (`CP_HQD_ERROR`) survit à la remise à zéro du SMU : sans cette réécriture, la file relevée restait muette.
+- **Relever la file seule n'a jamais suffi** (0 fois sur 100) : le bloc entier est remis à zéro à chaque fois. L'essai léger reste tenté d'abord et compte dans les 0,63 s.
+- **Un programme doit lire la mémoire dans l'ordre.** La première version du flou, qui parcourait les colonnes, prenait 91,8 ms par écran.
+
+Preuves du 22/12/2026, candidat `ca3e516c7814`, un seul démarrage. `gpu gfx etape=4|5|7|9` les rejoue.
 
 ## Point de départ
 

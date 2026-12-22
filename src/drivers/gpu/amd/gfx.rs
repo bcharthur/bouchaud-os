@@ -161,7 +161,7 @@ mod materiel {
         }
         if etape == 7 {
             let (remises, pire) = calcul::bloque(g, 20, releve)?;
-            crate::serial_println!("BOUCHAUD_AMD_CALCUL blocages=20 remises={} releve_pire_ns={}", remises, pire);
+            crate::serial_println!("BOUCHAUD_AMD_CALCUL blocages=20 files_forcees={} releve_pire_ns={}", remises, pire);
             return Ok("blocages-releves");
         }
         let (statut, adresse) = match calcul::provoque_faute(g) {
