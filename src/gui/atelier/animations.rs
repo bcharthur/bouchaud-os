@@ -85,8 +85,8 @@ pub enum Nature {
     Zoom,
 }
 
-/// Part du zoom pendant laquelle la fenetre reelle reste cachee (300 ms sur
-/// 400 : `MOVE_S` de leur `ampliar.cpp`, puis le fondu).
+/// Part du zoom pendant laquelle la fenetre reelle reste cachee (255 ms sur
+/// 340), puis le fondu.
 pub const ZOOM_DEPLACEMENT: u32 = 750;
 
 /// Une animation en cours.
@@ -156,8 +156,8 @@ pub const fn duree_ms(mode: Mode, nature: Nature) -> u32 {
         // Le rebond est un DEPLACEMENT : le mode reduit n'en garde rien.
         (Mode::Normal, Nature::Rebond) => 320,
         (Mode::Reduit, Nature::Rebond) => 0,
-        (Mode::Normal, Nature::Reduction) | (Mode::Normal, Nature::Retour) => 580,
-        (Mode::Normal, Nature::Zoom) => 400,
+        (Mode::Normal, Nature::Reduction) | (Mode::Normal, Nature::Retour) => 420,
+        (Mode::Normal, Nature::Zoom) => 340,
         (Mode::Reduit, Nature::Reduction) | (Mode::Reduit, Nature::Retour)
         | (Mode::Reduit, Nature::Zoom) => 0,
         (Mode::Aucun, _) => 0,
@@ -246,7 +246,7 @@ pub const fn zoom(depart: Boite, arrivee: Boite, t: u32) -> (Boite, u8) {
         let reste = PLEIN.saturating_sub(t);
         return (arrivee, (255 * reste / (PLEIN - ZOOM_DEPLACEMENT)) as u8);
     }
-    let e = applique(Courbe::EntreeSortieCubique, t * PLEIN / ZOOM_DEPLACEMENT) as i32;
+    let e = applique(Courbe::Mac, t * PLEIN / ZOOM_DEPLACEMENT) as i32;
     (Boite {
         x: depart.x + (arrivee.x - depart.x) * e / 1000,
         y: depart.y + (arrivee.y - depart.y) * e / 1000,

@@ -456,9 +456,10 @@ fn mesure_et_oublie() {
             let (tas, _, _) = crate::kernel::heap::stats();
             crate::serial_println!(
                 "BOUCHAUD_ATELIER_ANIMATION mode={:?} trames={} cout_moyen_us={} cout_max_us={} \
-                 instantanes_pic_kio={} instantanes_kio={} tas_kio={}",
+                 instantanes_pic_kio={} instantanes_kio={} tas_kio={} lots_aides={}",
                 mode(), TRAMES_ANIMEES, NS_ANIMES / TRAMES_ANIMEES as u64 / 1000, NS_PIRE / 1000,
                 INSTANTANES_PIC / 1024, INSTANTANES_OCTETS / 1024, tas / 1024,
+                crate::gui::equipe::lots_aides(),
             );
         }
         INSTANTANES_PIC = INSTANTANES_OCTETS;
@@ -692,11 +693,12 @@ pub fn compose_ouverture(peinte: Boite, dy: i32, alpha: u8, dessine: impl FnOnce
     // La ou la fenetre n'a rien peint, dessus == dessous : on laisse le fond
     // (deja peint a sa place par les calques inferieurs) tel quel.
     let a = alpha as u32;
-    let mut touches = 0u64;
-    for y in dest.y..dest.y + dest.h {
+    let (dessus, dessous) = (&*dessus, &*dessous);
+    par_lignes(dest.y, dest.y + dest.h, |y| {
+        let mut touches = 0u64;
         let sy = y - dy;
         if sy < source.y || sy >= source.y + source.h {
-            continue;
+            return 0;
         }
         let rangee = ((sy - source.y) * source.w) as usize;
         let ligne = fb::ligne_mut(dest.x as usize, y as usize, dest.w as usize);
@@ -712,8 +714,8 @@ pub fn compose_ouverture(peinte: Boite, dy: i32, alpha: u8, dessine: impl FnOnce
                 touches += 1;
             }
         }
-    }
-    fb::note_pixels_dessines(touches);
+        touches
+    });
 }
 
 /// Le pixel `(x, y)` d'un rectangle `w x h` aux coins de rayon `r` est-il
@@ -752,9 +754,7 @@ pub fn dessine_instantane(rang: usize) {
         return;
     }
     unsafe { ANIME_CETTE_TRAME = true; }
-    // Mise a l'echelle en virgule fixe 16.16 (aucun flottant par pixel : sous
-    // TCG, il couterait des secondes).
-    let (cw, ch) = (i.cadre.w, i.cadre.h);
+    let ch = i.cadre.h;
     let (w, h) = (cible.w, cible.h);
     // L'ombre s'efface avec la fenetre, au lieu de disparaitre d'un coup.
     let ombre = (crate::gui::atelier::jetons::OMBRE_FENETRE_ACTIVE as u32 * alpha as u32 / 255) as u8;
@@ -762,26 +762,75 @@ pub fn dessine_instantane(rang: usize) {
         crate::gui::windowing::Rect::new(cible.x, cible.y, w.max(0) as u32, h.max(0) as u32),
         i.rayon, crate::gui::disposition::DEBORD_OMBRE, ombre);
     let Some(dest) = inter(decoupe(), cible) else { return };
-    let pas_x = ((cw as u64) << 16) / w.max(1) as u64;
-    let pas_y = ((ch as u64) << 16) / h.max(1) as u64;
-    let a32 = alpha as u32;
-    let mut touches = 0u64;
-    for y in dest.y..dest.y + dest.h {
-        let sy = ((((y - cible.y) as u64) * pas_y) >> 16).min(ch as u64 - 1) as usize;
+    par_lignes(dest.y, dest.y + dest.h, |y| {
         let ligne = fb::ligne_mut(dest.x as usize, y as usize, dest.w as usize);
-        for (k, px) in ligne.iter_mut().enumerate() {
-            let sx = ((((dest.x + k as i32 - cible.x) as u64) * pas_x) >> 16)
-                .min(cw as u64 - 1) as usize;
-            // Hors des coins arrondis, l'instantane contient ce qu'il y avait
-            // derriere la fenetre : on ne le repeint pas.
-            if !dans_arrondi(sx as i32, sy as i32, cw, ch, i.rayon as i32) {
-                continue;
-            }
-            *px = melange(i.pixels[sy * cw as usize + sx], *px, a32);
+        // Le centre du pixel d'ecran, ramene dans l'image (16.16).
+        let sy = (((2 * (y - cible.y) + 1) as i64) << 15) * ch as i64 / h.max(1) as i64 - 32768;
+        peint_ligne(i, ligne, dest.x - cible.x, w, sy, alpha as u32)
+    });
+}
+
+/// Peint les lignes `y0..y1` a plusieurs coeurs. Chaque ligne n'est confiee
+/// qu'a un fil : `peint` ne doit toucher qu'elle. Elle rend
+/// le nombre de pixels peints.
+fn par_lignes(y0: i32, y1: i32, peint: impl Fn(i32) -> u64 + Sync) {
+    const LOT: i32 = 16;
+    let touches = core::sync::atomic::AtomicU64::new(0);
+    let lots = (y1 - y0).max(0) as usize;
+    crate::gui::equipe::par_lots(lots.div_ceil(LOT as usize), |l| {
+        let debut = y0 + l as i32 * LOT;
+        let n = (debut..(debut + LOT).min(y1)).map(&peint).sum();
+        touches.fetch_add(n, core::sync::atomic::Ordering::Relaxed);
+    });
+    fb::note_pixels_dessines(touches.into_inner());
+}
+
+/// Melange de deux couleurs, `f` sur 256, deux canaux a la fois.
+#[inline(always)]
+fn entre(a: u32, b: u32, f: u32) -> u32 {
+    let g = 256 - f;
+    let rb = ((a & 0x00ff_00ff) * g + (b & 0x00ff_00ff) * f) >> 8;
+    let v = ((a & 0x0000_ff00) * g + (b & 0x0000_ff00) * f) >> 8;
+    (rb & 0x00ff_00ff) | (v & 0x0000_ff00)
+}
+
+/// BOUCHAUD_TRANSITIONS_LISSES_V1 : une ligne de l'image, etiree sur `large`
+/// pixels, lue a la hauteur `sy` (16.16). `decalage` : rang, dans la ligne
+/// etiree, du premier pixel de `ligne`. Filtre bilineaire : au plus proche
+/// voisin, le texte d'une fenetre qui grandit scintille a chaque trame.
+fn peint_ligne(i: &Instantane, ligne: &mut [u32], decalage: i32, large: i32, sy: i64, alpha: u32) -> u64 {
+    let (cw, ch) = (i.cadre.w as i64, i.cadre.h as i64);
+    if large < 1 || cw < 1 || ch < 1 {
+        return 0;
+    }
+    let sy = sy.clamp(0, (ch - 1) << 16);
+    let (l0, fy) = (sy >> 16, ((sy >> 8) & 0xff) as u32);
+    let l1 = (l0 + 1).min(ch - 1);
+    let (Some(haut), Some(bas)) = (i.pixels.get((l0 * cw) as usize..((l0 + 1) * cw) as usize),
+        i.pixels.get((l1 * cw) as usize..((l1 + 1) * cw) as usize)) else { return 0 };
+    // Hors des coins arrondis, l'image contient ce qu'il y avait derriere la
+    // fenetre : le retrait de cette ligne vaut pour ses deux bouts.
+    let mut retrait = 0;
+    while retrait < i.rayon as i32 && !dans_arrondi(retrait, l0 as i32, cw as i32, ch as i32, i.rayon as i32) {
+        retrait += 1;
+    }
+    let (min, max) = ((retrait as i64) << 16, (cw - retrait as i64) << 16);
+    let pas = (cw << 16) / large as i64;
+    let mut sx = pas * decalage as i64 + pas / 2;
+    let a = alpha.min(255) + (alpha.min(255) >> 7);
+    let mut touches = 0;
+    for px in ligne.iter_mut() {
+        if sx >= min && sx < max {
+            let s = (sx - 32768).max(0);
+            let (c0, fx) = ((s >> 16) as usize, ((s >> 8) & 0xff) as u32);
+            let c1 = (c0 + 1).min(cw as usize - 1);
+            let c = entre(entre(haut[c0], haut[c1], fx), entre(bas[c0], bas[c1], fx), fy);
+            *px = if a >= 256 { c } else { entre(*px, c, a) };
             touches += 1;
         }
+        sx += pas;
     }
-    fb::note_pixels_dessines(touches);
+    touches
 }
 
 /// L'image `i` ecoulee en entonnoir, a la progression `p` (0 = fenetre,
@@ -793,10 +842,12 @@ fn dessine_genie(i: &Instantane, p: u32) {
         return;
     }
     unsafe { ANIME_CETTE_TRAME = true; }
-    let (cw, ch) = (i.cadre.w, i.cadre.h);
+    let ch = i.cadre.h;
     let c = decoupe();
-    let mut touches = 0u64;
-    for b in 0..BANDES {
+    // Les bandes se suivent sans se recouvrir : une bande par lot.
+    par_lignes(0, BANDES as i32, |b| {
+        let b = b as u32;
+        let mut touches = 0u64;
         let (v0, v1) = (b * 1000 / BANDES, (b + 1) * 1000 / BANDES);
         let (ya, _, _) = an::genie(i.cadre, i.autre, p, v0);
         let (yb, _, _) = an::genie(i.cadre, i.autre, p, v1);
@@ -814,18 +865,13 @@ fn dessine_genie(i: &Instantane, p: u32) {
             if x1 <= x0 {
                 continue;
             }
-            let sy = ((v as i64 * ch as i64 / 1000) as i32).min(ch - 1);
-            let pas = ((cw as u64) << 16) / large as u64;
+            // La hauteur dans l'image suit la bande au 1/65536 pres, pas au
+            // millieme de fenetre : sinon des lignes se repetent.
+            let sy = ((((v0 as i64 * (yb - y) as i64 + v1 as i64 * (y - ya) as i64) << 16)
+                / (yb - ya) as i64) * ch as i64) / 1000;
             let ligne = fb::ligne_mut(x0 as usize, y as usize, (x1 - x0) as usize);
-            for (k, px) in ligne.iter_mut().enumerate() {
-                let sx = ((((x0 + k as i32 - gauche) as u64) * pas) >> 16).min(cw as u64 - 1) as i32;
-                if !dans_arrondi(sx, sy, cw, ch, i.rayon as i32) {
-                    continue;
-                }
-                *px = melange(i.pixels[(sy * cw + sx) as usize], *px, alpha);
-                touches += 1;
-            }
+            touches += peint_ligne(i, ligne, x0 - gauche, large, sy, alpha);
         }
-    }
-    fb::note_pixels_dessines(touches);
+        touches
+    });
 }

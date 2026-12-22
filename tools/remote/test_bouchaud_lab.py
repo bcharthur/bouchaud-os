@@ -893,6 +893,11 @@ class TableDuProtocole(unittest.TestCase):
             # BOUCHAUD_LAB_RESEAU_AUTONOME_V1
             "lab-prouve": ("lab prouve", 131),
             "ota-source": ("ota source", 132),
+            # Ecran et GPU : relues dans `brdp::analyse` et `Commande::code()`.
+            "dcn-lit": ("dcn lit", 156),
+            "dcn-rom": ("dcn rom", 159),
+            "dcn-mode": ("dcn mode", 160),
+            "gpu-sdma": ("gpu sdma", 161),
         }
         self.assertEqual(set(attendus), set(lab.PAR_NOM))
         for cli, (fil, code) in attendus.items():

@@ -23,6 +23,7 @@
 #include <emmintrin.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <glob.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -474,8 +475,119 @@ static void arrete(void)
     waitpid(-1, 0, WNOHANG);
 }
 
+/* ---- ecran virtuel a la taille de la fenetre (BOUCHAUD_XBRIDGE_TAILLE_V1) ----
+   Xvfb reserve l'image a la taille de la surface ; RandR regle la partie
+   utilisee. Sans gestionnaire de fenetres, le pont etend lui-meme la fenetre
+   principale du logiciel. Une connexion a part, sans evenement, garde les
+   reponses de ces requetes hors du flux des degats. */
+static int wfd = -1;
+static uint8_t randr;
+static uint32_t rr_crtc, rr_sortie;
+
+static int w_demande(uint8_t *q, size_t n, uint8_t *r, size_t place)
+{
+    uint8_t t[32];
+    put16(q + 2, (uint16_t)(n / 4));
+    if (wfd < 0 || write(wfd, q, n) != (ssize_t)n) return -1;
+    if (!r) return 0;
+    do { if (lit_plein(wfd, t, 32)) { close(wfd); wfd = -1; return -1; } } while (t[0] > 1);
+    if (t[0] != 1) return -1;
+    memcpy(r, t, 32);
+    size_t suite = (size_t)get32(t + 4) * 4, lu = 0;
+    while (lu < suite) {
+        uint8_t b[256];
+        size_t k = suite - lu < sizeof b ? suite - lu : sizeof b;
+        if (lit_plein(wfd, b, k)) { close(wfd); wfd = -1; return -1; }
+        for (size_t i = 0; i < k; i++) if (32 + lu + i < place) r[32 + lu + i] = b[i];
+        lu += k;
+    }
+    return (int)(32 + suite < place ? 32 + suite : place);
+}
+
+static int crtc(uint32_t mode)
+{
+    uint8_t q[32] = { randr, 21 }, r[32];
+    put32(q + 4, rr_crtc); put32(q + 20, mode); put16(q + 24, 1); put32(q + 28, rr_sortie);
+    return w_demande(q, mode ? 32 : 28, r, sizeof r) < 0 || r[1] ? -1 : 0;
+}
+
+/* Donne a l'ecran X la taille `l` x `h`. */
+static int ecran_taille(uint32_t l, uint32_t h)
+{
+    static uint32_t n;
+    char nom[16];
+    uint8_t m[56] = { randr, 16 }, r[64];
+    if (!randr) return -1;
+    snprintf(nom, sizeof nom, "bo%08x", ++n);     /* 10 caracteres, nom unique */
+    put32(m + 4, racine); put16(m + 12, (uint16_t)l); put16(m + 14, (uint16_t)h);
+    put32(m + 16, l * h * 60); put16(m + 24, (uint16_t)l); put16(m + 32, (uint16_t)h);
+    put16(m + 34, 10); memcpy(m + 40, nom, 10);
+    if (w_demande(m, 52, r, sizeof r) < 0) return -1;
+    uint32_t mode = get32(r + 8);
+    uint8_t a[12] = { randr, 18 }, t[20] = { randr, 7 };
+    put32(a + 4, rr_sortie); put32(a + 8, mode); w_demande(a, 12, NULL, 0);
+    if (crtc(0)) return -1;
+    put32(t + 4, racine); put16(t + 8, (uint16_t)l); put16(t + 10, (uint16_t)h);
+    put32(t + 12, l * 254 / 960); put32(t + 16, h * 254 / 960); w_demande(t, 20, NULL, 0);
+    return crtc(mode);
+}
+
+static void ecran_prepare(void)
+{
+    uint8_t r[256];
+    int garde = xfd;
+    if ((wfd = x_connecte()) < 0) return;
+    /* `x_connecte` note sa propre fenetre : celle de la connexion principale compte. */
+    xfd = wfd; randr = (uint8_t)x_extension("RANDR", NULL); xfd = garde;
+    if (!randr) return;
+    uint8_t v[12] = { randr, 0 }, q[8] = { randr, 8 };
+    put32(v + 4, 1); put32(v + 8, 3); put32(q + 4, racine);
+    int n;
+    if (w_demande(v, 12, r, sizeof r) < 0 || (n = w_demande(q, 8, r, sizeof r)) < 40) { randr = 0; return; }
+    uint32_t nc = r[16] | r[17] << 8, ns = r[18] | r[19] << 8;
+    if (!nc || !ns || 32 + nc * 4 + 4 > (uint32_t)n) { randr = 0; return; }
+    rr_crtc = get32(r + 32); rr_sortie = get32(r + 32 + nc * 4);
+}
+
+/* La fenetre principale -- visible, ordinaire, sans parente, la plus grande --
+   remplit l'ecran si elle en occupe deja la moitie. Une fois etendue, elle suit
+   toutes les tailles. Les dialogues restent. */
+static void etend_fenetre(void)
+{
+    static uint32_t principale;
+    uint8_t q[24] = { 15 }, r[32 + 4 * 128];
+    put32(q + 4, racine);
+    int n = w_demande(q, 8, r, sizeof r);
+    if (n < 32) return;
+    uint32_t enfants = r[16] | r[17] << 8, choix = 0, surface = vw * vh / 2;
+    int remplie = 0;
+    for (uint32_t i = 0; i < enfants && 36 + i * 4 <= (uint32_t)n; i++) {
+        uint32_t f = get32(r + 32 + i * 4);
+        uint8_t a[24] = { 3 }, x[64];
+        put32(a + 4, f);
+        if (w_demande(a, 8, x, sizeof x) < 0 || x[26] != 2 || x[27]) continue;   /* visible, ordinaire */
+        memset(a, 0, sizeof a); a[0] = 20;                                      /* WM_TRANSIENT_FOR */
+        put32(a + 4, f); put32(a + 8, 68); put32(a + 20, 1);
+        if (w_demande(a, 24, x, sizeof x) >= 36 && get32(x + 8) && get32(x + 32)) continue;
+        memset(a, 0, sizeof a); a[0] = 14; put32(a + 4, f);
+        if (w_demande(a, 8, x, sizeof x) < 0) continue;
+        uint32_t l = x[16] | x[17] << 8, h = x[18] | x[19] << 8;
+        if (f != principale && l * h < surface) continue;
+        surface = l * h; choix = f;
+        remplie = l == vw && h == vh && !get32(x + 12);
+        if (f == principale) break;
+    }
+    principale = choix;
+    if (!choix || remplie) return;
+    uint8_t c[28] = { 12 };                       /* ConfigureWindow x, y, l, h */
+    put32(c + 4, choix); put16(c + 8, 15); put32(c + 20, vw); put32(c + 24, vh);
+    w_demande(c, 28, NULL, 0);
+    fprintf(stderr, "XBRIDGE_FENETRE_ETENDUE largeur=%u hauteur=%u\n", vw, vh);
+}
+
 static uint32_t boutons_prec;
-static int configure;
+static int configure, taille_voulue;
+static uint32_t voulue_l, voulue_h;
 static int pompe(void)
 {
     static uint8_t rx[8192];
@@ -491,11 +603,12 @@ static int pompe(void)
         if (len > sizeof rx - 16) { plein = 0; return 0; }
         if (o + 16 + len > plein) break;
         if (genre == BO_GUI_CLOSE) { fprintf(stderr, "XBRIDGE_FERMEE\n"); arrete(); _exit(0); }
-        /* Xvfb fixe sa geometrie au lancement. Utiliser la zone visible
-           initiale, sans confondre allocation maximale et taille utile. */
-        if (genre == BO_GUI_CONFIGURE && len >= 16 && !pid_x) {
-            uint32_t w = get32(c + 4), h = get32(c + 8);
-            if (w >= 4 && w <= aw && h && h <= ah) { vw = w & ~3u; vh = h; configure = 1; }
+        if (genre == BO_GUI_CONFIGURE && len >= 16) {
+            uint32_t w = get32(c + 4) & ~3u, h = get32(c + 8);
+            if (w && w <= aw && h && h <= ah) {
+                if (!pid_x) { vw = w; vh = h; configure = 1; }
+                else if (randr) { voulue_l = w; voulue_h = h; taille_voulue = 1; }
+            }
         }
         if (genre == BO_GUI_KEY && len >= 20 && get32(c + 16)) clavier(get32(c + 4), get32(c + 12), get32(c + 8));
         if (genre == BO_GUI_PRESSE && xfd >= 0) presse_recoit(c, len);
@@ -526,6 +639,62 @@ static int pompe(void)
 static volatile sig_atomic_t fin_demandee;
 static void sur_terme(int s) { (void)s; fin_demandee = 1; }
 
+#define POLICES "/usr/share/x11-bouchaud/fonts.conf"
+/* Java garde sur disque les polices que fontconfig lui a donnees une fois, sans
+ * voir que la configuration a change : l'IDE gardait DejaVu pour toujours. Ces
+ * fichiers ne sont qu'un cache, refait au lancement suivant. */
+static void oublie_polices_java(void)
+{
+    char motif[512];
+    glob_t g;
+    const char *maison = getenv("HOME");
+    if (!maison || access(POLICES, R_OK)) return;
+    if (snprintf(motif, sizeof motif, "%s/.java/fonts/*/fcinfo-*.properties", maison) >= (int)sizeof motif) return;
+    if (glob(motif, 0, 0, &g)) return;
+    for (size_t i = 0; i < g.gl_pathc; i++) unlink(g.gl_pathv[i]);
+    fprintf(stderr, "XBRIDGE_POLICES_JAVA oubliees=%zu\n", g.gl_pathc);
+    globfree(&g);
+}
+
+/* Sans le Java de JetBrains, l'IDE prend DejaVu dans l'editeur, meme quand
+ * JetBrains Mono est installee. L'IDE cree ce fichier lui-meme et n'y nomme une
+ * police que si l'utilisateur en a choisi une : alors rien n'est touche. Le
+ * dossier n'existe qu'apres un premier lancement. */
+static void police_editeur(void)
+{
+    static const char vide[] = "<application>\n  <component name=\"DefaultFont\">\n"
+                               "    <option name=\"VERSION\" value=\"1\" />\n  </component>\n</application>\n";
+    static const char ligne[] = "  <option name=\"FONT_FAMILY\" value=\"JetBrains Mono\" />\n  ";
+    char chemin[512], neuf[520], avant[4096];
+    glob_t g;
+    const char *maison = getenv("HOME");
+    if (!maison || access(POLICES, R_OK)) return;
+    if (snprintf(chemin, sizeof chemin, "%s/.config/JetBrains/*/options", maison) >= (int)sizeof chemin) return;
+    if (glob(chemin, 0, 0, &g)) return;
+    for (size_t i = 0; i < g.gl_pathc; i++) {
+        if (snprintf(chemin, sizeof chemin, "%s/editor-font.xml", g.gl_pathv[i]) >= (int)sizeof chemin) continue;
+        snprintf(neuf, sizeof neuf, "%s.neuf", chemin);
+        memcpy(avant, vide, sizeof vide);
+        FILE *f = fopen(chemin, "r");
+        if (f) {
+            size_t n = fread(avant, 1, sizeof avant - 1, f);
+            int lu = feof(f) && !ferror(f);
+            fclose(f);
+            avant[n] = 0;
+            if (!lu) continue;
+        }
+        char *debut = strstr(avant, "name=\"DefaultFont\""), *fin = debut ? strstr(debut, "</component>") : NULL;
+        if (!fin || strstr(avant, "FONT_FAMILY")) continue;
+        /* Fichier entier a cote puis renomme : jamais de reglage a moitie ecrit. */
+        if (!(f = fopen(neuf, "w"))) continue;
+        int bon = fprintf(f, "%.*s%s%s", (int)(fin - avant), avant, ligne, fin) > 0;
+        bon &= fclose(f) == 0;
+        if (!bon || rename(neuf, chemin)) unlink(neuf);
+        else fprintf(stderr, "XBRIDGE_POLICE_EDITEUR %s\n", chemin);
+    }
+    globfree(&g);
+}
+
 static pid_t lance(char *const argv[])
 {
     pid_t p = fork();
@@ -533,6 +702,7 @@ static pid_t lance(char *const argv[])
         signal(SIGTERM, SIG_DFL);
         setenv("DISPLAY", ":0", 1);
         if (!getenv("HOME")) setenv("HOME", "/tmp", 1);
+        if (!access(POLICES, R_OK)) setenv("FONTCONFIG_FILE", POLICES, 0);
         execv(argv[0], argv);
         fprintf(stderr, "XBRIDGE_EXEC_ECHEC %s\n", argv[0]);
         _exit(127);
@@ -561,14 +731,28 @@ int main(void)
         if (poll(&f, 1, 50) > 0 && (f.revents & POLLIN)) pompe();
 
     mkdir("/tmp", 0777); mkdir("/tmp/.X11-unix", 01777); mkdir("/tmp/xfb", 0777);
-    char geo[32]; snprintf(geo, sizeof geo, "%ux%ux24", vw & ~3u, vh);
+    char geo[32]; snprintf(geo, sizeof geo, "%ux%ux24", aw & ~3u, ah);
     char *xvfb[] = { "/usr/bin/Xvfb", ":0", "-screen", "0", geo, "-fbdir", "/tmp/xfb", "-nolisten", "tcp", "-ac", "-nolock", NULL };
     /* Une instance precedente finit peut-etre d'enregistrer. */
     for (int i = 0, fd; i < 120 && (fd = x_connecte()) >= 0; i++) { close(fd); dort(100); }
     signal(SIGTERM, sur_terme);
-    pid_x = lance(xvfb);
-    for (int i = 0; i < 300 && xfd < 0; i++) { dort(100); xfd = x_connecte(); int st; if (waitpid(pid_x, &st, WNOHANG) > 0) { fprintf(stderr, "XBRIDGE_XVFB_MORT\n"); return 1; } }
-    if (xfd < 0) { fprintf(stderr, "XBRIDGE_PAS_DE_SERVEUR\n"); arrete(); return 1; }
+    /* Second essai, a taille fixe, pour un Xvfb qui ne sait pas en changer. */
+    for (int essai = 0; essai < 2; essai++) {
+        pid_x = lance(xvfb);
+        for (int i = 0; i < 300 && xfd < 0; i++) { dort(100); xfd = x_connecte(); int st; if (waitpid(pid_x, &st, WNOHANG) > 0) { fprintf(stderr, "XBRIDGE_XVFB_MORT\n"); return 1; } }
+        if (xfd < 0) { fprintf(stderr, "XBRIDGE_PAS_DE_SERVEUR\n"); arrete(); return 1; }
+        if (essai) break;
+        uint32_t fenetre = fenetre_x;
+        ecran_prepare();
+        fenetre_x = fenetre;
+        if (!ecran_taille(vw, vh)) break;
+        fprintf(stderr, "XBRIDGE_TAILLE_FIXE\n");
+        randr = 0;
+        if (wfd >= 0) close(wfd);
+        close(xfd); wfd = xfd = -1;
+        kill(pid_x, SIGTERM); waitpid(pid_x, 0, 0);
+        snprintf(geo, sizeof geo, "%ux%ux24", vw, vh);
+    }
     xtest = x_extension("XTEST", NULL);
     clavier_prepare();
     presse_prepare();
@@ -577,11 +761,13 @@ int main(void)
     char *copie = strdup(cmd), *argv[32]; int n = 0;
     for (char *t = strtok(copie, " "); t && n < 31; t = strtok(NULL, " ")) argv[n++] = t;
     argv[n] = NULL;
+    oublie_polices_java();
+    police_editeur();
     pid_c = lance(argv);
     fprintf(stderr, "XBRIDGE_PRET largeur=%u hauteur=%u serveur_pid=%d client_pid=%d xtest=%d\n", fb_l, fb_h, (int)pid_x, (int)pid_c, xtest);
 
     prepare_degats();
-    uint64_t prochain = 0, complet = 0;
+    uint64_t prochain = 0, complet = 0, rangement = 0;
     int nb = 0;
     for (;;) {
         if (fin_demandee) { fprintf(stderr, "XBRIDGE_FERMEE\n"); arrete(); return 0; }
@@ -600,6 +786,15 @@ int main(void)
             if (recopie()) trame();
             arrete(); return 0;
         }
+        date = maintenant_ms();
+        if (taille_voulue) {
+            taille_voulue = 0;
+            if ((voulue_l != vw || voulue_h != vh) && !ecran_taille(voulue_l, voulue_h)) {
+                vw = voulue_l; vh = voulue_h; complet = rangement = 0;
+                fprintf(stderr, "XBRIDGE_TAILLE largeur=%u hauteur=%u\n", vw, vh);
+            }
+        }
+        if (randr && date >= rangement) { etend_fenetre(); rangement = date + 500; }
         /* Le curseur X et les ecritures directes ne produisent pas
            toujours un evenement. Resynchroniser aussi au repos. */
         date = maintenant_ms();

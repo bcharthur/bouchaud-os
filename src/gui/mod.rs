@@ -40,6 +40,7 @@ pub mod key_queue;
 pub mod chaine;
 pub mod degats;
 pub mod disposition;
+pub mod equipe;
 pub mod transition;
 pub mod protocole;
 pub mod presse_papiers;

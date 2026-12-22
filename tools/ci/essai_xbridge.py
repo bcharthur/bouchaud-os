@@ -5,6 +5,7 @@
 RACINE_MUSL contient usr/bin/Xvfb (volume RustRover deplie) ; elle reste intacte
 (superposition jetable dans un espace de noms sans privilege).
 """
+import atexit
 import os
 import select
 import socket
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import xml.etree.ElementTree
 
 
 def exterieur(pont, racine, musl):
@@ -108,13 +110,36 @@ def dedans(racine):
     os.ftruncate(surface, 800 * 540 * 4)
     env = {"BO_GUI_FD": str(la.fileno()), "BO_SURFACE_FD": str(surface), "BO_SURFACE_WIDTH": "800",
            "BO_SURFACE_HEIGHT": "540", "BO_SURFACE_STRIDE": "3200", "BO_XBRIDGE_CMD": "/dort",
-           "PATH": "/usr/bin:/bin"}
+           "PATH": "/usr/bin:/bin", "HOME": "/tmp/maison"}
+    # Le cache de polices de Java est oublie, et lui seul.
+    java = racine + "/tmp/maison/.java/fonts/25"
+    os.makedirs(java)
+    os.makedirs(racine + "/usr/share/x11-bouchaud", exist_ok=True)
+    for f in (java + "/fcinfo-1-hote-fr.properties", java + "/autre", racine + "/usr/share/x11-bouchaud/fonts.conf"):
+        open(f, "w").close()
+    # L'editeur de l'IDE recoit sa police, sauf si l'utilisateur a deja choisi.
+    options = [racine + "/tmp/maison/.config/JetBrains/" + ide + "/options" for ide in ("Neuf", "Choisi", "Existant")]
+    for d in options:
+        os.makedirs(d)
+    with open(options[1] + "/editor-font.xml", "w") as f:
+        f.write('<application><component name="DefaultFont"><option name="FONT_FAMILY" value="Mienne" /></component></application>')
+    # Ce que l'IDE ecrit seul, releve sur le Trigkey, plus une taille choisie.
+    with open(options[2] + "/editor-font.xml", "w") as f:
+        f.write('<application>\n  <component name="DefaultFont">\n    <option name="VERSION" value="1" />\n'
+                '    <option name="FONT_SIZE" value="15" />\n  </component>\n</application>\n')
     p = subprocess.Popen(["/xbridge"], env=env, pass_fds=(la.fileno(), surface), preexec_fn=lambda: os.chroot(racine),
                          cwd=racine, stderr=subprocess.PIPE, text=True)
+    # Un essai rouge ne laisse pas Xvfb derriere lui.
+    atexit.register(p.terminate)
     for ligne in p.stderr:
         if "XBRIDGE_PRET" in ligne:
             break
         print("pont:", ligne.strip())
+    assert os.listdir(java) == ["autre"], os.listdir(java)
+    regle = [{o.get("name"): o.get("value") for o in xml.etree.ElementTree.parse(d + "/editor-font.xml").iter("option")} for d in options]
+    assert regle == [{"VERSION": "1", "FONT_FAMILY": "JetBrains Mono"}, {"FONT_FAMILY": "Mienne"},
+                     {"VERSION": "1", "FONT_SIZE": "15", "FONT_FAMILY": "JetBrains Mono"}], regle
+    assert [os.listdir(d) for d in options] == [["editor-font.xml"]] * 3
     la.close()
     tampon = b""
 
@@ -185,6 +210,20 @@ def dedans(racine):
         for _ in range(abs(delta)):
             assert x.attend(4)[1] == bouton
     print("PASS molette")
+    # BOUCHAUD_XBRIDGE_TAILLE_V1 : l'ecran X suit la fenetre du bureau et le
+    # logiciel la remplit, dans les deux sens. 400 x 300 couvre plus de la moitie
+    # de 480 x 360 ; au depart, elle ne couvrait pas la moitie de 800 x 540.
+    def geometrie(f):
+        x.s.sendall(struct.pack("<BxHI", 14, 2, f))
+        return struct.unpack("<HH", x.reponse()[16:20])
+    assert geometrie(x.f) == (400, 300)
+    for l, h in ((480, 360), (800, 540), (640, 400)):
+        envoie(0x101, struct.pack("<IIII", 1, l, h, 0))
+        fin = time.time() + 5
+        while (geometrie(x.racine), geometrie(x.f)) != ((l, h), (l, h)):
+            assert time.time() < fin, f"taille {l}x{h} non suivie : {geometrie(x.racine)} {geometrie(x.f)}"
+            time.sleep(0.05)
+    print("PASS changement de taille")
     envoie(0x106, b"")
     p.wait(8)
     assert os.path.exists(f"{racine}/tmp/reglages"), "application tuee avant d'avoir enregistre"

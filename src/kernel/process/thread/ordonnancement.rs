@@ -431,6 +431,16 @@ pub fn gentillesse_courante() -> i8 {
     crate::kernel::scheduler::runqueue::gentillesse(index)
 }
 
+/// L'affinite d'un fil ou d'un processus que cree la tache courante.
+pub fn affinite_heritee() -> u64 {
+    // BOUCHAUD_AFFINITE_RACINE_V1 : la racine du premier plan n'est epinglee
+    // que pour rendre la main sur la pile de son coeur (`run`). Ses enfants
+    // n'ont pas cette contrainte ; en heriter enfermait `cargo` et tous ses
+    // `rustc` sur un seul coeur. Zero : tous les coeurs, choisis par `register`.
+    if current().process.pid == RACINE_PREMIER_PLAN.load(Ordering::Acquire) { 0 }
+    else { current().affinity_mask }
+}
+
 /// BOUCHAUD_AFFINITE_VISIBLE_V1 : le masque d'affinite que voit l'espace
 /// utilisateur (`sched_getaffinity`) -- celui de la tache, limite aux coeurs
 /// en ligne. `tid == 0` designe la tache courante ; `None` si la tache
