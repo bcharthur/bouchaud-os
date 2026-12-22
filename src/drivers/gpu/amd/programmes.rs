@@ -24,50 +24,103 @@ pub struct Fondu {
 
 use super::calcul::paquet;
 
-/// Mots de [`Fondu::commandes`].
-pub const MOTS: usize = 7 + 5 + 4 + 4 + 4 + 5 + 9 + 5 + 2;
+/// Mots d'un lancement, quel que soit le programme.
+pub const MOTS: usize = 7 + 5 + 4 + 4 + 4 + 5 + 2 + DONNEES + 5 + 2;
+/// Mots de donnees donnes a chaque programme, zeros compris.
+const DONNEES: usize = 10;
+
+/// Lance `groupes` x `rangees` groupes de 64 pixels du programme place en
+/// `programme` (aligne sur 256), et attend sa fin.
+fn lance(programme: u64, donnees: &[u32], groupes: u32, rangees: u32) -> Option<[u32; MOTS]> {
+    if programme & 0xff != 0 || donnees.len() > DONNEES {
+        return None;
+    }
+    let mut s = [0; MOTS];
+    let mut n = 0;
+    let mut met = |mots: &[u32]| {
+        s[n..n + mots.len()].copy_from_slice(mots);
+        n += mots.len();
+    };
+    // Caches de programme, de constantes et de donnees relus de la memoire.
+    met(&[paquet(0x58, 5), 1 << 29 | 1 << 27 | 1 << 23 | 1 << 22 | 1 << 18, u32::MAX, 0xff_ffff, 0, 0, 10]);
+    // Registres de `COMPUTE_*`, comptes depuis 0x2c00.
+    met(&[paquet(0x76, 3), 0x207, 64, 1, 1]);
+    met(&[paquet(0x76, 2), 0x20c, (programme >> 8) as u32, (programme >> 40) as u32]);
+    // 8 registres vectoriels, 32 scalaires, nombres denormaux gardes ; les
+    // donnees, puis le rang du groupe en x et en y.
+    met(&[paquet(0x76, 2), 0x212, 1 | 2 << 6 | 0xc0 << 12 | 1 << 21, (donnees.len() as u32) << 1 | 1 << 7 | 1 << 8]);
+    // Aucune limite, toutes les unites du seul groupe de la puce.
+    met(&[paquet(0x76, 2), 0x215, 0, u32::MAX]);
+    met(&[paquet(0x76, 3), 0x204, 0, 0, 0]);
+    let mut d = [0; DONNEES];
+    d[..donnees.len()].copy_from_slice(donnees);
+    met(&[paquet(0x76, DONNEES as u32), 0x240]);
+    met(&d);
+    met(&[paquet(0x15, 3), groupes, rangees, 1, 1]);
+    // Attend la fin du programme.
+    met(&[paquet(0x46, 0), 7 | 4 << 8]);
+    (n == MOTS).then_some(s)
+}
+
+/// Un rectangle que le moteur peut parcourir.
+fn sain(adresse: u64, ligne: u32, largeur: u32, hauteur: u32) -> bool {
+    adresse & 3 == 0 && ligne & 3 == 0 && (1..=16384).contains(&largeur) && (1..=16384).contains(&hauteur)
+        && ligne >= largeur * 4 && ligne <= 65536
+}
 
 impl Fondu {
-    /// Les commandes qui lancent le programme place en `programme` (aligne sur
-    /// 256). `None` si le rectangle n'a pas de sens pour le moteur.
+    /// Les commandes du melange ; `None` si le rectangle n'a pas de sens.
     pub fn commandes(&self, programme: u64) -> Option<[u32; MOTS]> {
-        if programme & 0xff != 0 || self.adresse & 3 != 0 || self.ligne & 3 != 0 || self.opacite > 255
-            || self.largeur == 0 || self.hauteur == 0 || self.largeur > 16384 || self.hauteur > 16384
-            || self.ligne < self.largeur * 4 || self.ligne > 65536
-        {
+        if !sain(self.adresse, self.ligne, self.largeur, self.hauteur) || self.opacite > 255 {
             return None;
         }
         let a = self.opacite;
-        let donnees = [
+        lance(programme, &[
             self.adresse as u32, (self.adresse >> 32) as u32, self.ligne, self.largeur,
             (self.rgb & 0x00ff_00ff) * a, (self.rgb >> 8 & 0xff) * a, 255 - a,
-        ];
-        let groupes = self.largeur.div_ceil(64);
-        let mut s = [0; MOTS];
-        let mut n = 0;
-        let mut met = |mots: &[u32]| {
-            s[n..n + mots.len()].copy_from_slice(mots);
-            n += mots.len();
-        };
-        // Caches de programme, de constantes et de donnees relus de la memoire.
-        met(&[paquet(0x58, 5), 1 << 29 | 1 << 27 | 1 << 23 | 1 << 22 | 1 << 18, u32::MAX, 0xff_ffff, 0, 0, 10]);
-        // Registres de `COMPUTE_*`, comptes depuis 0x2c00.
-        met(&[paquet(0x76, 3), 0x207, 64, 1, 1]);
-        met(&[paquet(0x76, 2), 0x20c, (programme >> 8) as u32, (programme >> 40) as u32]);
-        // 8 registres vectoriels, 32 scalaires, nombres denormaux gardes ;
-        // 7 mots de donnees, puis le rang du groupe en x et en y.
-        met(&[paquet(0x76, 2), 0x212, 1 | 2 << 6 | 0xc0 << 12 | 1 << 21, 7 << 1 | 1 << 7 | 1 << 8]);
-        // Aucune limite, toutes les unites du seul groupe de la puce.
-        met(&[paquet(0x76, 2), 0x215, 0, u32::MAX]);
-        met(&[paquet(0x76, 3), 0x204, 0, 0, 0]);
-        met(&[paquet(0x76, 7), 0x240]);
-        met(&donnees);
-        met(&[paquet(0x15, 3), groupes, self.hauteur, 1, 1]);
-        // Attend la fin du programme.
-        met(&[paquet(0x46, 0), 7 | 4 << 8]);
-        debug_assert_eq!(n, MOTS);
-        Some(s)
+        ], self.largeur.div_ceil(64), self.hauteur)
     }
+}
+
+/// `programmes/boite.s` : une passe de flou de boite, d'une surface a l'autre.
+pub const BOITE: &[u8] = include_bytes!("programmes/boite.bin");
+
+/// Une passe de flou, en ligne ou en colonne (`atelier::flou::boite_1d`). Les
+/// deux surfaces ont la meme forme et ne se recouvrent pas.
+#[derive(Clone, Copy, Debug)]
+pub struct Boite {
+    pub source: u64,
+    pub vers: u64,
+    pub ligne: u32,
+    pub largeur: u32,
+    pub hauteur: u32,
+    pub rayon: u32,
+    pub colonnes: bool,
+}
+
+impl Boite {
+    pub fn commandes(&self, programme: u64) -> Option<[u32; MOTS]> {
+        let octets = self.ligne as u64 * self.hauteur as u64;
+        if !sain(self.source, self.ligne, self.largeur, self.hauteur) || self.vers & 3 != 0
+            || !(1..=127).contains(&self.rayon) || self.source.abs_diff(self.vers) < octets
+        {
+            return None;
+        }
+        let d = 2 * self.rayon + 1;
+        let (pas, rangee, n, rangees) = if self.colonnes {
+            (self.ligne, 4, self.hauteur, self.largeur)
+        } else {
+            (4, self.ligne, self.largeur, self.hauteur)
+        };
+        lance(programme, &[
+            self.source as u32, (self.source >> 32) as u32, self.vers as u32, (self.vers >> 32) as u32,
+            pas, rangee, n, self.rayon, inverse(d), d / 2,
+        ], n.div_ceil(64), rangees)
+    }
+}
+/// `x * inverse(d) >> 32 == x / d` pour toute somme de `d` canaux de 8 bits.
+const fn inverse(d: u32) -> u32 {
+    ((1u64 << 32) / d as u64) as u32 + 1
 }
 
 #[cfg(test)]
@@ -81,8 +134,8 @@ mod tests {
         let c = R.commandes(0xf4_07e0_4000).unwrap();
         assert_eq!(&c[7..12], &[0xc003_7600, 0x207, 64, 1, 1]);
         assert_eq!(&c[12..16], &[0xc002_7600, 0x20c, 0xf407_e040, 0]);
-        assert_eq!(&c[29..38], &[0xc007_7600, 0x240, 0x0060_0010, 0xf4, 4096, 65, 0x0012_0056 * 128, 0x34 * 128, 127]);
-        assert_eq!(&c[38..], &[0xc003_1500, 2, 3, 1, 1, 0xc000_4600, 0x407]);
+        assert_eq!(&c[29..41], &[0xc00a_7600, 0x240, 0x0060_0010, 0xf4, 4096, 65, 0x0012_0056 * 128, 0x34 * 128, 127, 0, 0, 0]);
+        assert_eq!(&c[41..], &[0xc003_1500, 2, 3, 1, 1, 0xc000_4600, 0x407]);
     }
 
     #[test]
@@ -95,9 +148,29 @@ mod tests {
     }
 
     #[test]
+    fn flou_en_ligne_et_en_colonne() {
+        let b = Boite { source: 0xf4_0000_0000, vers: 0xf4_0010_0000, ligne: 2048, largeur: 300, hauteur: 90, rayon: 2, colonnes: false };
+        let c = b.commandes(0).unwrap();
+        assert_eq!(&c[31..41], &[0, 0xf4, 0x10_0000, 0xf4, 4, 2048, 300, 2, 0x3333_3334, 2]);
+        assert_eq!(&c[42..44], &[5, 90]);
+        let c = Boite { colonnes: true, ..b }.commandes(0).unwrap();
+        assert_eq!((&c[35..38], &c[42..44]), (&[2048, 4, 90][..], &[2, 300][..]));
+        assert!(Boite { vers: b.source + 2048, ..b }.commandes(0).is_none());
+        assert!(Boite { rayon: 0, ..b }.commandes(0).is_none() && Boite { rayon: 128, ..b }.commandes(0).is_none());
+        for r in 1..=127 {
+            let d = 2 * r + 1;
+            for x in 0..=255 * d + d / 2 {
+                assert_eq!((x as u64 * inverse(d) as u64 >> 32) as u32, x / d);
+            }
+        }
+    }
+
+    #[test]
     fn programme_entier() {
         // Mots de 32 bits, et la derniere instruction est la fin (`s_endpgm`).
-        assert_eq!(FONDU.len() % 4, 0);
-        assert_eq!(&FONDU[FONDU.len() - 4..], &[0, 0, 0x81, 0xbf]);
+        for p in [FONDU, BOITE] {
+            assert_eq!(p.len() % 4, 0);
+            assert_eq!(&p[p.len() - 4..], &[0, 0, 0x81, 0xbf]);
+        }
     }
 }

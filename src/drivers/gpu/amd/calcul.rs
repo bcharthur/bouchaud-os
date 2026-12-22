@@ -42,13 +42,13 @@ pub fn soumission(commandes: &[&[u32]]) -> Option<[u32; BLOC]> {
 }
 
 #[cfg(not(test))]
-pub(super) use materiel::{arrete, bloque, demarre, dessine, etat, prouve, provoque_faute, soumissions};
+pub(super) use materiel::{arrete, bloque, demarre, dessine, etat, floute, prouve, provoque_faute, soumissions};
 #[cfg(not(test))]
 mod materiel {
     use super::*;
     use super::super::acces::{jusqua, pause, Gpu};
     use super::super::memoire::{HUB_GFX, LIBRE, MC, ZONE};
-    use super::super::programmes::{Fondu, FONDU};
+    use super::super::programmes::{Boite, Fondu, BOITE, FONDU};
     use crate::arch::x86_64::pci;
     use crate::kernel::timer::monotonic_ns;
     use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::*};
@@ -76,6 +76,7 @@ mod materiel {
     const CIBLE: u64 = BASE + 0x20c0;
     const PQ: u64 = BASE + 0x8000;
     const PROGRAMME: u64 = BASE + 0x4000;
+    const FLOU: u64 = BASE + 0x5000;
 
     static POSITION: AtomicU64 = AtomicU64::new(0);
     static NUMERO: AtomicU32 = AtomicU32::new(0);
@@ -314,9 +315,7 @@ mod materiel {
         const SURFACE: u64 = 26 << 20;
         const LARGE: u32 = 512;
         const HAUT: u32 = 96;
-        for (i, m) in FONDU.chunks_exact(4).enumerate() {
-            g.pose(PROGRAMME + 4 * i as u64, u32::from_le_bytes([m[0], m[1], m[2], m[3]]));
-        }
+        place(g, PROGRAMME, FONDU);
         let fond = |i: u32| i.wrapping_mul(0x9e37_79b1) >> 8;
         let mut points = 0;
         for (x, y, largeur, hauteur, rgb, opacite) in [
@@ -348,6 +347,58 @@ mod materiel {
         let mut meilleur = u64::MAX;
         for _ in 0..20 {
             meilleur = meilleur.min(soumet(g, &ecran.commandes(MC + ZONE + PROGRAMME).ok_or("ecran")?, 500)?);
+        }
+        Ok((points, meilleur))
+    }
+
+    fn place(g: Gpu, ou: u64, programme: &[u8]) {
+        for (i, m) in programme.chunks_exact(4).enumerate() {
+            g.pose(ou + 4 * i as u64, u32::from_le_bytes([m[0], m[1], m[2], m[3]]));
+        }
+    }
+
+    /// Floute hors ecran, compare a `atelier::flou::floute_pixels`. Rend
+    /// `(points compares, duree d'un ecran 1920 x 1080 floute deux fois)` en ns.
+    pub(in super::super) fn floute(g: Gpu) -> Result<(u32, u64), &'static str> {
+        const SURFACE: u64 = 26 << 20;
+        const AUTRE: u64 = 27 << 20;
+        place(g, FLOU, BOITE);
+        // Deux passes : ligne, colonne, ligne, colonne ; une seule soumission.
+        let deux_passes = |b: Boite| -> Option<alloc::vec::Vec<u32>> {
+            let mut s = alloc::vec::Vec::new();
+            for colonnes in [false, true, false, true] {
+                let (source, vers) = if colonnes { (b.vers, b.source) } else { (b.source, b.vers) };
+                s.extend_from_slice(&Boite { source, vers, colonnes, ..b }.commandes(MC + ZONE + FLOU)?);
+            }
+            Some(s)
+        };
+        let mut points = 0;
+        for (largeur, hauteur, rayon) in [(200u32, 96u32, 2u32), (65, 70, 1), (300, 40, 9), (3, 3, 7)] {
+            let n = largeur * hauteur;
+            let mut attendu: alloc::vec::Vec<u32> = (0..n).map(|i| i.wrapping_mul(0x9e37_79b1) >> 8).collect();
+            for (i, v) in attendu.iter().enumerate() {
+                g.pose(SURFACE + 4 * i as u64, *v);
+            }
+            g.relit(SURFACE);
+            g.vidange();
+            crate::gui::atelier::flou::floute_pixels(&mut attendu, largeur as usize, hauteur as usize, rayon as usize, 2);
+            let b = Boite { source: MC + ZONE + SURFACE, vers: MC + ZONE + AUTRE, ligne: 4 * largeur, largeur, hauteur, rayon, colonnes: false };
+            soumet(g, &deux_passes(b).ok_or("flou")?, 500)?;
+            g.relecture();
+            for (i, v) in attendu.iter().enumerate() {
+                let lu = g.relit(SURFACE + 4 * i as u64);
+                if lu != *v {
+                    crate::serial_println!("BOUCHAUD_AMD_FLOU faux rang={} lu={:#x} attendu={:#x} passe={:?}", i, lu, v, b);
+                    return Err("flou-faux");
+                }
+            }
+            points += n;
+        }
+        let e = Boite { source: MC + LIBRE.0, vers: MC + LIBRE.0 + (16 << 20), ligne: 7680, largeur: 1920, hauteur: 1080, rayon: 2, colonnes: false };
+        let s = deux_passes(e).ok_or("ecran")?;
+        let mut meilleur = u64::MAX;
+        for _ in 0..10 {
+            meilleur = meilleur.min(soumet(g, &s, 500)?);
         }
         Ok((points, meilleur))
     }

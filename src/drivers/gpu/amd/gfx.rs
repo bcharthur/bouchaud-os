@@ -155,6 +155,8 @@ mod materiel {
         if etape == 9 {
             let (points, ecran) = calcul::dessine(g)?;
             crate::serial_println!("BOUCHAUD_AMD_DESSIN points={} faux=0 ecran_1080p_ns={}", points, ecran);
+            let (points, ecran) = calcul::floute(g)?;
+            crate::serial_println!("BOUCHAUD_AMD_FLOU points={} faux=0 ecran_1080p_ns={}", points, ecran);
             return Ok("dessin-juste");
         }
         if etape == 7 {
