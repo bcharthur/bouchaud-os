@@ -352,7 +352,7 @@ bool ContextState::dessine_en_bandes(Web::Painting::DisplayListPlayerSkia& lecte
 void ContextState::paint_current_display_list("""),
         ("    auto& canvas = surface.canvas();\n    auto save_count = canvas.save();\n    if (damage_rect.has_value()) {\n",
          "    // " + MARQUE + "\n"
-         "    if (damage_rect.has_value() && dessine_en_bandes(display_list_player, surface, *damage_rect, surface_clear_color, paint_display_list))\n"
+         "    if (damage_rect.has_value() && dessine_en_bandes(display_list_player, surface, *damage_rect, surface_clear_color, [&](Gfx::PaintingSurface& toile) { paint_display_list(toile); }))\n"
          "        return;\n\n"
          "    auto& canvas = surface.canvas();\n    auto save_count = canvas.save();\n    if (damage_rect.has_value()) {\n"),
         ("#include <AK/Math.h>\n", "#include <AK/Math.h>\n#include <LibGfx/Filter.h>\n#include <LibWeb/Painting/DisplayListCommand.h>\n"),
