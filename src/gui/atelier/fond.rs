@@ -10,13 +10,14 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 use crate::gui::framebuffer as fb;
-use super::fond_anime::{self, Champ};
+use super::fond_anime::{self, Champ, Canaux, Pixel};
 use super::theme::Apparence;
 
 const SOIE: &[u8] = include_bytes!("../../assets/atelier/fond/soie-1920x1080.png");
 
 /// (largeur, hauteur, apparence, pixels) du fond pret a l'ecran.
-static mut CACHE: Option<(usize, usize, Apparence, Vec<u32>)> = None;
+enum Pixels { Compact(Vec<u32>), Separe(Vec<Canaux>) }
+static mut CACHE: Option<(usize, usize, Apparence, Pixels)> = None;
 
 /// Le champ de vagues ; absent, le fond est l'image telle quelle.
 static mut CHAMP: Option<Champ> = None;
@@ -32,15 +33,27 @@ pub fn anime_voulu() -> bool {
     }
 }
 
+/// AVX2 annonce par le processeur ET registres YMM sauves par le noyau a
+/// chaque changement de fil, fils noyau compris (`etat_vectoriel`).
+/// `BO_ATELIER_FOND_AVX2=0` force le chemin scalaire, pour comparer.
+fn avx2() -> bool {
+    crate::arch::x86_64::usermode::avx_actif()
+        && core::arch::x86_64::__cpuid_count(7, 0).ebx >> 5 & 1 == 1
+        && !crate::shell::exported().iter().any(|e| e == "BO_ATELIER_FOND_AVX2=0")
+}
+
 /// Avance le champ si sa trame est due ; vrai s'il faut repeindre le fond.
-pub fn anime(maintenant_ns: u64, souris: (usize, usize), cout_ns: u64) -> bool {
+pub fn anime(maintenant_ns: u64, souris: (usize, usize), cout_ns: u64, grille: Option<u64>) -> bool {
     let (l, h) = (fb::width(), fb::height());
     // SAFETY : fil unique du gestionnaire de fenetres, comme `CACHE`.
     let champ = unsafe { &mut *core::ptr::addr_of_mut!(CHAMP) };
     if !matches!(champ, Some(c) if c.est_pour(l, h)) {
-        *champ = Some(Champ::neuf(l, h));
+        let mut c = Champ::neuf(l, h);
+        c.avx2 = avx2();
+        crate::serial_println!("BOUCHAUD_FOND_CHEMIN avx2={}", c.avx2 as u8);
+        *champ = Some(c);
     }
-    champ.as_mut().is_some_and(|c| c.avance(maintenant_ns, souris, cout_ns))
+    champ.as_mut().is_some_and(|c| c.avance_sur_grille(maintenant_ns, souris, cout_ns, grille))
 }
 
 pub fn prochaine_anime_ns() -> u64 {
@@ -65,6 +78,16 @@ pub fn dessine() {
             *cache = None;
             let mut pixels = prepare(largeur, hauteur, apparence);
             fond_anime::prepare(&mut pixels);
+            // 8 octets par pixel pour le fond anime sans AVX2, jusqu'au Full HD.
+            // Le cache compact reste utilisable si la reservation echoue.
+            let mut canaux = Vec::new();
+            let pixels = if pixels.len() <= 1920 * 1080 && anime_voulu() && !avx2()
+                && canaux.try_reserve_exact(pixels.len()).is_ok() {
+                canaux.extend(pixels.into_iter().map(Canaux::de));
+                Pixels::Separe(canaux)
+            } else {
+                Pixels::Compact(pixels)
+            };
             *cache = Some((largeur, hauteur, apparence, pixels));
         }
         match cache {
@@ -86,12 +109,12 @@ pub fn dessine() {
         if n == 0 {
             continue;
         }
-        match champ {
-            Some(c) => c.ligne(pixels, cx0, y, destination),
-            None => {
-                let debut = y * largeur + cx0;
-                destination.copy_from_slice(&pixels[debut..debut + n]);
-            }
+        let debut = y * largeur + cx0;
+        match (champ, pixels) {
+            (Some(c), Pixels::Compact(p)) => c.ligne(p, cx0, y, destination),
+            (Some(c), Pixels::Separe(p)) => c.ligne(p, cx0, y, destination),
+            (None, Pixels::Compact(p)) => destination.copy_from_slice(&p[debut..debut+n]),
+            (None, Pixels::Separe(p)) => Canaux::copie(&p[debut..debut+n], destination),
         }
         ecrits += n as u64;
     }

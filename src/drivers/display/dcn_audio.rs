@@ -21,6 +21,9 @@ const SEG2: usize = 0x34C0;
 const PAS_DIG: usize = 0x100;
 const ENCODEURS: usize = 5;
 
+/// Ouverture des registres (BAR 5 : 512 Kio sur Renoir et Cezanne).
+pub(super) const OUVERTURE: u64 = 0x80000;
+
 /// Les registres du moteur d'affichage.
 #[derive(Clone, Copy)]
 pub(crate) struct Registres(usize);
@@ -38,12 +41,12 @@ impl Registres {
             Bar::Memoire64 { adresse, .. } => adresse,
             _ => return None,
         };
-        crate::kernel::memory::mappe_mmio(bar, 0x40000).ok().map(|p| Registres(p as usize))
+        crate::kernel::memory::mappe_mmio(bar, OUVERTURE).ok().map(|p| Registres(p as usize))
     }
 
     // SAFETY (les deux acces) : tous les offsets de ce module sont des
-    // constantes sous les 256 Kio projetes, alignees sur quatre octets.
-    fn lis(self, segment: usize, offset: usize) -> u32 {
+    // constantes sous les 512 Kio projetes, alignees sur quatre octets.
+    pub(super) fn lis(self, segment: usize, offset: usize) -> u32 {
         unsafe { core::ptr::read_volatile((self.0 + (segment + offset) * 4) as *const u32) }
     }
 
@@ -53,7 +56,7 @@ impl Registres {
         self.lis(SEG2, registre + (otg & 3) * 0x80)
     }
 
-    fn ecris(self, segment: usize, offset: usize, valeur: u32) {
+    pub(super) fn ecris(self, segment: usize, offset: usize, valeur: u32) {
         unsafe { core::ptr::write_volatile((self.0 + (segment + offset) * 4) as *mut u32, valeur) }
     }
 }
@@ -258,6 +261,11 @@ pub fn active() -> Result<bool, &'static str> {
     Ok(true)
 }
 
+/// Le circuit audio HDMI est programme pour l'horloge pixel actuelle.
+pub fn son_ouvert() -> bool {
+    SAUVEGARDE.lock().is_some()
+}
+
 /// Remet les registres du micrologiciel.
 pub fn retablit() {
     let Some(r) = Registres::ouvre() else { return };
@@ -299,8 +307,18 @@ fn base_segment(segment: u8) -> Option<usize> {
     }
 }
 
+/// Index absolus lisibles hors DCN (segment 3) : horloges CLK1, boites aux
+/// lettres du SMU, etat du GPU. Rien qui se consomme en se lisant.
+fn hors_dcn_lisible(o: usize) -> bool {
+    matches!(o, 0x16e00..=0x16eff | 0x16200..=0x162ff | 0x16040..=0x160ff | 0x2004)
+}
+
 /// Lit un registre du moteur d'affichage, dans la fenetre projetee.
 pub fn lab_lit(segment: u8, offset: u32) -> Option<u32> {
+    if segment == 3 {
+        let o = offset as usize;
+        return hors_dcn_lisible(o).then(|| Registres::ouvre().map(|r| r.lis(0, o)))?;
+    }
     let base = base_segment(segment)?;
     ((base + offset as usize) * 4 < 0x40000).then_some(())?;
     Some(Registres::ouvre()?.lis(base, offset as usize))

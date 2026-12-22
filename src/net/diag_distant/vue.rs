@@ -1,14 +1,15 @@
 //! BOUCHAUD_LAB_VUE_DIRECTE_V1 : le bureau en direct.
 //!
-//! A chaque presentation, le rectangle affiche est compare a une copie
-//! d'ombre. Une tuile n'est marquee que si un de ses pixels a change ; le fil
-//! BRDP l'encode et l'envoie quand la connexion a de la place. Un client lent
-//! recoit donc moins d'images, jamais des images en retard.
+//! A chaque presentation, le bureau marque les tuiles du rectangle affiche. Le
+//! fil BRDP les copie ENTRE deux trames, les compare a ce que le client a deja
+//! et n'encode que celles qui ont change, quand la connexion a de la place. Un
+//! client lent recoit donc moins d'images, jamais des images en retard, et ne
+//! coute rien a la boucle de rendu.
 //!
 //! Logique pure, sans horloge ni reseau : `tools/lab/test_lab_vue.rs`.
 
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
+use core::sync::atomic::{fence, AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
 
 pub const TUILE: usize = 64;
 /// 4096 tuiles : jusqu'a 4096 x 4096 pixels.
@@ -21,22 +22,58 @@ pub const BLOC_FIN: u8 = b'F';
 pub const BLOC_SERIE: u8 = b'S';
 pub const BLOC_REPONSE: u8 = b'R';
 
+/// Ce qu'il est advenu d'une tuile demandee.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sort {
+    Envoyee,
+    /// Repeinte a l'identique : rien a envoyer.
+    Identique,
+    /// Le bureau dessinait : la tuile reste due.
+    Occupee,
+    /// Indice ou memoire : la tuile, si elle existe, reste due.
+    Refusee,
+}
+
+/// Le bureau ne fait que lever des marques (`presente`) et compter ses trames
+/// (`debut_trame`, `fin_trame`) : aucun pixel lu, aucune attente. Copie,
+/// comparaison et encodage appartiennent au fil reseau.
 pub struct Vue {
     active: AtomicBool,
-    pixels: AtomicPtr<AtomicU32>,
     largeur: AtomicUsize,
     hauteur: AtomicUsize,
+    /// Tuiles presentees depuis leur derniere lecture.
     sales: [AtomicU64; MOTS],
+    /// Impair : une trame se dessine dans le tampon.
+    trame: AtomicU64,
 }
+
+/// Cote fil reseau : ce que le client a deja recu.
+pub struct Ombre {
+    pixels: Vec<u32>,
+    /// La tuile en cours, copiee du bureau : 16 Kio, trop pour la pile.
+    copie: Vec<u32>,
+    /// Lectures refusees de suite parce que le bureau dessinait.
+    refus: u32,
+}
+
+impl Ombre {
+    pub const fn neuve() -> Self { Self { pixels: Vec::new(), copie: Vec::new(), refus: 0 } }
+}
+
+/// Au-dela, un bureau qui dessine sans pause est lu quand meme : une tuile
+/// peut-etre dechiree, corrigee a la presentation suivante, vaut mieux que rien.
+const REFUS_MAX: u32 = 25;
+/// Marque « jamais envoye » : un pixel n'a que 24 bits.
+const INCONNU: u32 = u32::MAX;
 
 impl Vue {
     pub const fn neuve() -> Self {
         Self {
             active: AtomicBool::new(false),
-            pixels: AtomicPtr::new(core::ptr::null_mut()),
             largeur: AtomicUsize::new(0),
             hauteur: AtomicUsize::new(0),
             sales: [const { AtomicU64::new(0) }; MOTS],
+            trame: AtomicU64::new(0),
         }
     }
 
@@ -44,33 +81,28 @@ impl Vue {
 
     pub fn arrete(&self) { self.active.store(false, Release); }
 
-    /// Commence (ou recommence) : toutes les tuiles sont a envoyer. L'ombre
-    /// est allouee une fois et jamais rendue : `presente` peut la tenir.
-    pub fn commence(&self, l: usize, h: usize, pixel: impl Fn(usize, usize) -> u32) -> bool {
-        let n = l.div_ceil(TUILE) * h.div_ceil(TUILE);
+    /// Commence (ou recommence) : toutes les tuiles sont a envoyer.
+    pub fn commence(&self, ombre: &mut Ombre, l: usize, h: usize) -> bool {
+        let Some(n) = l.div_ceil(TUILE).checked_mul(h.div_ceil(TUILE)) else { return false };
         if n == 0 || n > MOTS * 64 {
             return false;
         }
-        if self.pixels.load(Acquire).is_null() {
-            let mut v: Vec<AtomicU32> = Vec::new();
-            if v.try_reserve_exact(l * h).is_err() {
-                return false;
-            }
-            v.resize_with(l * h, || AtomicU32::new(0));
-            self.largeur.store(l, Relaxed);
-            self.hauteur.store(h, Relaxed);
-            self.pixels.store(v.leak().as_mut_ptr(), Release);
-        } else if (self.largeur.load(Relaxed), self.hauteur.load(Relaxed)) != (l, h) {
+        ombre.pixels.clear();
+        if ombre.pixels.try_reserve_exact(l * h).is_err()
+            || ombre.copie.try_reserve_exact(TUILE * TUILE).is_err() {
             return false;
         }
+        ombre.pixels.resize(l * h, INCONNU);
+        ombre.copie.resize(TUILE * TUILE, 0);
+        ombre.refus = 0;
+        self.active.store(false, Release);
+        self.largeur.store(l, Relaxed);
+        self.hauteur.store(h, Relaxed);
+        for (m, mot) in self.sales.iter().enumerate() {
+            let reste = n.saturating_sub(m * 64).min(64);
+            mot.store(if reste == 64 { u64::MAX } else { (1 << reste) - 1 }, Release);
+        }
         self.active.store(true, Release);
-        let Some(ombre) = self.ombre() else { return false };
-        for (i, p) in ombre.iter().enumerate() {
-            p.store(pixel(i % l, i / l) & 0x00ff_ffff, Relaxed);
-        }
-        for i in 0..n {
-            self.sales[i / 64].fetch_or(1 << (i % 64), Release);
-        }
         true
     }
 
@@ -78,44 +110,36 @@ impl Vue {
         (self.largeur.load(Relaxed), self.hauteur.load(Relaxed))
     }
 
-    fn ombre(&self) -> Option<&'static [AtomicU32]> {
-        let p = self.pixels.load(Acquire);
-        if p.is_null() {
-            return None;
-        }
-        // SAFETY: publie une seule fois apres initialisation, jamais libere.
-        Some(unsafe { core::slice::from_raw_parts(p, self.largeur.load(Relaxed) * self.hauteur.load(Relaxed)) })
+    /// Le bureau commence a dessiner dans le tampon.
+    pub fn debut_trame(&self) {
+        self.trame.fetch_or(1, Relaxed);
+        // Le compteur impair se voit avant le premier pixel.
+        fence(Release);
     }
 
-    /// Le rectangle vient d'etre affiche. `tampon` : l'ecran entier, `l` de large.
-    pub fn presente(&self, tampon: &[u32], x: usize, y: usize, lr: usize, hr: usize) {
+    /// Le tampon redevient stable.
+    pub fn fin_trame(&self) {
+        let t = self.trame.load(Relaxed);
+        self.trame.store((t | 1).wrapping_add(1), Release);
+    }
+
+    /// Le rectangle vient d'etre affiche.
+    pub fn presente(&self, x: usize, y: usize, lr: usize, hr: usize) {
         if !self.active() {
             return;
         }
-        let (Some(ombre), (l, h)) = (self.ombre(), self.dimensions()) else { return };
-        if tampon.len() < l * h {
+        let (l, h) = self.dimensions();
+        let (x1, y1) = (x.saturating_add(lr).min(l), y.saturating_add(hr).min(h));
+        if x >= x1 || y >= y1 {
             return;
         }
-        let (x1, y1) = (x.saturating_add(lr).min(l), y.saturating_add(hr).min(h));
         let colonnes = l.div_ceil(TUILE);
-        for ligne in y..y1 {
-            let mut debut = x;
-            while debut < x1 {
-                let fin = ((debut / TUILE + 1) * TUILE).min(x1);
-                let (a, b) = (ligne * l + debut, ligne * l + fin);
-                let mut change = false;
-                for (o, t) in ombre[a..b].iter().zip(&tampon[a..b]) {
-                    let p = t & 0x00ff_ffff;
-                    if o.load(Relaxed) != p {
-                        o.store(p, Relaxed);
-                        change = true;
-                    }
-                }
-                if change {
-                    let i = ligne / TUILE * colonnes + debut / TUILE;
-                    self.sales[i / 64].fetch_or(1 << (i % 64), Release);
-                }
-                debut = fin;
+        for ty in y / TUILE..=(y1 - 1) / TUILE {
+            let (mut i, fin) = (ty * colonnes + x / TUILE, ty * colonnes + (x1 - 1) / TUILE);
+            while i <= fin {
+                let n = (64 - i % 64).min(fin + 1 - i);
+                self.sales[i / 64].fetch_or((u64::MAX >> (64 - n)) << (i % 64), Release);
+                i += n;
             }
         }
     }
@@ -125,28 +149,78 @@ impl Vue {
     pub fn prochaine(&self, depuis: usize) -> Option<usize> {
         let (l, h) = self.dimensions();
         let n = l.div_ceil(TUILE) * h.div_ceil(TUILE);
-        (depuis..n).chain(0..depuis.min(n)).find(|i| self.sales[i / 64].load(Acquire) & (1 << (i % 64)) != 0)
-    }
-
-    /// Ajoute la tuile `i` a `sortie`. La marque tombe AVANT la lecture : un
-    /// pixel ecrit pendant l'encodage la repose, la tuile repartira.
-    pub fn encode(&self, i: usize, sortie: &mut Vec<u8>) -> bool {
-        let (l, h) = self.dimensions();
-        let Some(ombre) = self.ombre() else { return false };
-        self.sales[i / 64].fetch_and(!(1 << (i % 64)), AcqRel);
-        let colonnes = l.div_ceil(TUILE);
-        let (c, r) = (i % colonnes, i / colonnes);
-        let (x0, y0) = (c * TUILE, r * TUILE);
-        let image = super::qoi::encode(TUILE.min(l - x0), TUILE.min(h - y0), |x, y| {
-            ombre[(y0 + y) * l + x0 + x].load(Relaxed)
-        });
-        match image {
-            Some(q) => bloc(sortie, BLOC_TUILE, &[&[c as u8, r as u8], &q]),
-            None => {
-                self.sales[i / 64].fetch_or(1 << (i % 64), Release);
-                false
+        // Un chargement par mot, meme lorsque le bureau entier est immobile.
+        for (mut i, fin) in [(depuis, n), (0, depuis.min(n))] {
+            while i < fin {
+                let base = i & !63;
+                let bits = self.sales[i / 64].load(Acquire) & (u64::MAX << (i - base));
+                if bits != 0 {
+                    let tuile = base + bits.trailing_zeros() as usize;
+                    if tuile < fin { return Some(tuile); }
+                    break;
+                }
+                i = base + 64;
             }
         }
+        None
+    }
+
+    /// Ajoute la tuile `i` a `sortie` si elle a change. `tampon` : l'ecran
+    /// entier. La marque tombe AVANT la lecture : une presentation pendant la
+    /// copie la repose, la tuile repartira.
+    pub fn encode(&self, i: usize, tampon: &[u32], ombre: &mut Ombre, sortie: &mut Vec<u8>) -> Sort {
+        let (l, h) = self.dimensions();
+        let colonnes = l.div_ceil(TUILE);
+        if i >= colonnes * h.div_ceil(TUILE) || tampon.len() < l * h || ombre.pixels.len() < l * h {
+            return Sort::Refusee;
+        }
+        let trame = self.trame.load(Acquire);
+        let force = ombre.refus >= REFUS_MAX;
+        if trame & 1 != 0 && !force {
+            ombre.refus += 1;
+            return Sort::Occupee;
+        }
+        let (c, r) = (i % colonnes, i / colonnes);
+        let (x0, y0) = (c * TUILE, r * TUILE);
+        let (lt, ht) = (TUILE.min(l - x0), TUILE.min(h - y0));
+        let bit = 1u64 << (i % 64);
+        self.sales[i / 64].fetch_and(!bit, AcqRel);
+        let copie = &mut ombre.copie;
+        for y in 0..ht {
+            let source = &tampon[(y0 + y) * l + x0..][..lt];
+            for (d, s) in copie[y * TUILE..].iter_mut().zip(source) {
+                // SAFETY : reference valide ; le bureau peut ecrire en meme
+                // temps, d'ou la lecture volatile et le controle qui suit.
+                *d = unsafe { core::ptr::read_volatile(s) } & 0x00ff_ffff;
+            }
+        }
+        fence(Acquire);
+        if self.trame.load(Relaxed) != trame && !force {
+            self.sales[i / 64].fetch_or(bit, Release);
+            ombre.refus += 1;
+            return Sort::Occupee;
+        }
+        ombre.refus = 0;
+        let mut change = false;
+        for y in 0..ht {
+            let ancienne = &mut ombre.pixels[(y0 + y) * l + x0..][..lt];
+            let neuve = &copie[y * TUILE..][..lt];
+            if ancienne != neuve {
+                ancienne.copy_from_slice(neuve);
+                change = true;
+            }
+        }
+        if !change {
+            return Sort::Identique;
+        }
+        let image = super::qoi::encode(lt, ht, |x, y| copie[y * TUILE + x]);
+        // Une allocation peut aussi echouer apres l'encodage, dans bloc().
+        if image.is_some_and(|q| bloc(sortie, BLOC_TUILE, &[&[c as u8, r as u8], &q])) {
+            return Sort::Envoyee;
+        }
+        ombre.pixels[y0 * l + x0] = INCONNU;
+        self.sales[i / 64].fetch_or(bit, Release);
+        Sort::Refusee
     }
 }
 

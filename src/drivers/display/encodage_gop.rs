@@ -67,6 +67,25 @@ pub unsafe fn encode_ligne(format: FormatGop, src: &[u32], dst: *mut u32) {
         core::ptr::write_volatile(dst, encode(format, src[0]));
         i = 1;
     }
+    // GOP BGR du Trigkey : quatre chargements entiers non alignés, puis
+    // quatre écritures WC alignées. Conserver l’octet réservé à zéro.
+    #[cfg(target_endian = "little")]
+    if format == FormatGop::Bgr {
+        while i + 8 <= n {
+            let a = src.as_ptr().add(i).cast::<u64>();
+            let b = dst.add(i).cast::<u64>();
+            const RGB: u64 = 0x00ff_ffff_00ff_ffff;
+            let p = a.read_unaligned() & RGB;
+            let q = a.add(1).read_unaligned() & RGB;
+            let r = a.add(2).read_unaligned() & RGB;
+            let s = a.add(3).read_unaligned() & RGB;
+            b.write_volatile(p);
+            b.add(1).write_volatile(q);
+            b.add(2).write_volatile(r);
+            b.add(3).write_volatile(s);
+            i += 8;
+        }
+    }
     while i + 2 <= n {
         let paire = (encode(format, src[i]) as u64) | ((encode(format, src[i + 1]) as u64) << 32);
         core::ptr::write_volatile(dst.add(i) as *mut u64, paire);

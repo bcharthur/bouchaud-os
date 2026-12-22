@@ -187,11 +187,23 @@ pub fn lance_detache(
     cwd: usize,
     prepare: &mut dyn FnMut(&task::Process) -> Vec<String>,
 ) -> Result<u32, String> {
+    lance_detache_avec_affinite(path, argv, envp, cwd, prepare, 0)
+}
+
+/// Le masque est applique avant la mise en file. Zero garde le placement libre.
+pub fn lance_detache_avec_affinite(
+    path: &str,
+    argv: &[String],
+    envp: &[String],
+    cwd: usize,
+    prepare: &mut dyn FnMut(&task::Process) -> Vec<String>,
+    affinite: u64,
+) -> Result<u32, String> {
     if !crate::arch::x86_64::usermode::ready() {
         return Err("user-mode non initialise (ring 3 indisponible)".to_string());
     }
     let node = resolve_file_node(path, cwd)?;
-    let (process, task) = construit_tache(
+    let (process, mut task) = construit_tache(
         path,
         ImageSource::Node(node),
         argv,
@@ -200,6 +212,7 @@ pub fn lance_detache(
         Some(prepare),
         None,
     )?;
+    task.affinity_mask = affinite;
     let pid = process.pid;
     task::register(task);
     // BOUCHAUD_C8_SUPERVISION_V1

@@ -48,6 +48,7 @@ pub fn pompe(client: &mut Client) -> bool {
     for (y, ligne) in image.chunks_mut(LARGEUR).enumerate() {
         crate::gui::widgets::copie_face_client(client, y, 0, 0, ligne);
     }
+    redresse(&mut image);
     if !PRETE.swap(true, Release) {
         crate::serial_println!("BOUCHAUD_VISUELS_WIDGETS_AFFICHES");
     }
@@ -64,21 +65,23 @@ pub fn dessine(x: usize, y: usize) {
     for (cx, cy, l, h) in CARTES {
         crate::gui::atelier::matiere::flou_arriere(Rect::new(x as i32 + cx, y as i32 + cy, l, h), RAYON, 12);
     }
-    pose_premultiplie(x, y, LARGEUR, &IMAGE.lock());
+    pose_argb(x, y, LARGEUR, &IMAGE.lock());
 }
 
-/// Compose une image ARGB premultiplie de `largeur` pixels par ligne.
-pub fn pose_premultiplie(x: usize, y: usize, largeur: usize, image: &[u32]) {
-    for (j, ligne) in image.chunks(largeur).enumerate() {
-        for (i, &p) in ligne.iter().enumerate() {
-            let a = p >> 24;
-            if a == 0 {
-                continue;
-            }
-            // Premultiplie vers droit : ce qu'attend le melange du tampon.
-            let droit = |c: u32| (c * 255 / a).min(255);
-            let rgb = droit((p >> 16) & 255) << 16 | droit((p >> 8) & 255) << 8 | droit(p & 255);
-            fb::blend_rgb(x + i, y + j, rgb, a as u8);
-        }
+/// Une seule conversion par image du client, quelle que soit la frequence
+/// de recomposition de son fond. Conserver les arrondis du chemin scalaire.
+pub fn redresse(image: &mut [u32]) {
+    for p in image {
+        let a = *p >> 24;
+        if a == 0 || a == 255 { continue; }
+        let droit = |c:u32| (c * 255 / a).min(255);
+        *p = (a<<24) | droit((*p>>16)&255)<<16 | droit((*p>>8)&255)<<8 | droit(*p&255);
+    }
+}
+
+pub fn pose_argb(x: usize, y: usize, largeur: usize, image: &[u32]) {
+    let (_,y0,_,y1) = fb::clip_rect();
+    for (j,ligne) in image.chunks(largeur).enumerate().take(y1.saturating_sub(y)).skip(y0.saturating_sub(y)) {
+        fb::blit_argb_span(x, y+j, ligne);
     }
 }

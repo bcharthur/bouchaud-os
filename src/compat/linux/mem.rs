@@ -984,22 +984,49 @@ pub fn sys_madvise(addr: u64, length: u64, advice: i32) -> i64 {
     0
 }
 
-/// `msync` : repercute les ecritures d'un `MAP_SHARED` vers le fichier.
-///
-/// Si l'adresse designe une plage partagee connue du processus, on ne recopie
-/// que le nœud concerne ; sinon on recopie tout, ce qui reste correct — les
-/// frames sont la source de verite, le contenu RAMFS n'en est que le reflet.
-pub fn sys_msync(addr: u64, _length: u64) -> i64 {
-    let node = {
-        let process = task::current_process();
-        let process = process.mm.lock();
-        process.partage_a(addr)
-    };
-    match node {
-        Some(node) => partage::writeback(node),
-        None => partage::writeback_tout(),
+/// Synchronise les fichiers partages qui intersectent la plage, y compris
+/// quand plusieurs mappings adjacents appartiennent a des fichiers differents.
+pub fn sys_msync(addr: u64, length: u64, flags: u32) -> i64 {
+    const ASYNC: u32 = 1;
+    const INVALIDATE: u32 = 2;
+    const SYNC: u32 = 4;
+    if addr & (PAGE_SIZE - 1) != 0 || flags & !(ASYNC | INVALIDATE | SYNC) != 0
+        || flags & (ASYNC | SYNC) == (ASYNC | SYNC)
+    {
+        return -errno::EINVAL;
     }
-    0
+    if length == 0 { return 0; }
+    let Some(fin) = addr.checked_add(length) else { return -errno::ENOMEM };
+    let mut noeuds = alloc::vec::Vec::new();
+    let couvert = {
+        let process = task::current_process();
+        let mm = process.mm.lock();
+        for p in &mm.partages {
+            if p.base < fin && addr < p.base.saturating_add(p.length) && !noeuds.contains(&p.node) {
+                // Prendre la reference avant qu'un munmap concurrent ne retire
+                // la derniere carte. Ne jamais copier sous le verrou du mm.
+                partage::ouvre(p.node);
+                noeuds.push(p.node);
+            }
+        }
+        vma::couvre(&mm.promesses, addr, fin)
+    };
+    let (mut persist, mut atelier) = (false, false);
+    for node in noeuds {
+        partage::writeback(node);
+        if flags & SYNC != 0 {
+            use crate::fs::ramfs::{fs, Durable};
+            match fs().racine_durable(node) {
+                Some(Durable::Persist) => persist = true,
+                Some(Durable::Atelier) => atelier = true,
+                None => {}
+            }
+        }
+        partage::ferme(node);
+    }
+    // Une transaction par volume, une fois tous les verrous relaches.
+    let erreur_persist = persist && crate::fs::persistance::synchronise() < 0;
+    let erreur_atelier = atelier && crate::fs::atelier::synchronise() < 0;
+    if erreur_persist || erreur_atelier { return -errno::EIO; }
+    if couvert { 0 } else { -errno::ENOMEM }
 }
-
-

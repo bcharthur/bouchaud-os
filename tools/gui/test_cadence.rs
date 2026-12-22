@@ -133,3 +133,31 @@ fn periode_reglee_sur_l_ecran_mesure() {
     c.regle_periode(0);
     assert_eq!(c.periode_ns(), p, "une periode nulle est refusee");
 }
+
+#[test]
+fn synchronisation_sur_le_front_mesure() {
+    let mut c = Cadence::neuve(P60);
+    let front = 123456;
+    c.synchronise(front,front+3*P60+14);
+    assert_eq!(c.echeance_ns(front+3*P60+15),Some(front+4*P60));
+    c.synchronise(0,front+4*P60);
+    assert!(c.due(front+4*P60));
+}
+
+#[test]
+fn suit_un_front_qui_derive_sans_compter_de_fausse_trame() {
+    let mut c = Cadence::neuve(P60);
+    let debut = P60 * 3;
+    c.synchronise(debut, debut);
+    for i in 1..=6000 {
+        let front = debut + i * (P60 + 1000);
+        let t = c.echeance_ns(0).unwrap();
+        assert!(t.abs_diff(front) < 5000);
+        c.note_trame(t + 700_000, true);
+        c.recale(front);
+    }
+    assert_eq!(c.bilan().creneaux_manques, 0);
+    let avant = c.echeance_ns(0).unwrap();
+    c.recale(avant - P60 / 3);
+    assert_eq!(avant - c.echeance_ns(0).unwrap(), P60 / 64);
+}

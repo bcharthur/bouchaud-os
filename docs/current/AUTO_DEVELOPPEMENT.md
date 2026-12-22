@@ -68,7 +68,9 @@ Mesuré sur le Trigkey, build LAB, sauf mention contraire.
 
 Corrigé depuis, niveau **compilé + HOST + CI**, `NOT_RUN` sur le Trigkey : groupes de processus et sessions réels (`kill(-pgid)` signalait l'appelant : cause probable des blocages de Claude Code après Ctrl+C), `^C` d'un pty qui signale le premier plan (`groupes-probe`, CI `integration`), `inotify` natif (`src/fs/inotify*.rs` : `inotify_init`/`init1`/`add_watch`/`rm_watch`, lecture bloquante, `poll`, `FIONREAD` ; sonde `inotify-probe`), cache `target` persistant.
 
-`fsnotifier` reste **désactivé** (`-Didea.filewatcher.disabled=true`) : le binaire de JetBrains est lié à glibc et le volume est musl. Le réactiver demande un `fsnotifier` statique musl dans le prochain volume signé (reconstruction sur le PC) ; le noyau est prêt pour lui.
+RustRover utilise le service inotify du noyau via le binaire statique musl `bin/fsnotifier` du volume IDE. Le volume Rust doit conserver `library/vendor` pour la résolution hors ligne des sources standard.
+
+Le complément du volume outils installe `ffmpeg`, `ffprobe`, `ffplay` et son alias `ffmplay`. Dans le terminal RustRover, le lecteur utilise le serveur X11 de la fenêtre. La commande `ffmplay -an -autoexit film.mp4` teste la vidéo sans sortie audio.
 
 Limites connues : `ps` n'affiche aucun processus dans le terminal de l'IDE ; l'IDE relit le disque au lieu de recevoir les notifications de fichiers (pas d'`inotify`) ; les aperçus web intégrés (JCEF) sont absents ; Node et Claude Code tournent sans JIT pour ne pas affaiblir W^X.
 

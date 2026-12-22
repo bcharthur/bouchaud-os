@@ -236,10 +236,21 @@ pub fn parse_response(raw: &[u8]) -> Option<Response> {
     // ce que font beaucoup de CDN meme quand on demande `identity`.
     let body = match header_value(head, "Content-Encoding") {
         Some(enc) if !enc.eq_ignore_ascii_case("identity") => {
-            crate::net::inflate::decode_content(enc, &body).unwrap_or(body)
+            use crate::net::tableau::Mesure::*;
+            match crate::net::inflate::decode_content(enc, &body) {
+                Some(decoded) => {
+                    DecodeOk.note();
+                    Compresse.ajoute(body.len() as u64);
+                    Decompresse.ajoute(decoded.len() as u64);
+                    decoded
+                }
+                None => { DecodeErreur.note(); body }
+            }
         }
         _ => body,
     };
 
+    crate::net::tableau::Mesure::Http.note();
+    crate::net::tableau::Mesure::OctetsHttp.ajoute(body.len() as u64);
     Some(Response { status_line, status_code, location, content_type, body })
 }

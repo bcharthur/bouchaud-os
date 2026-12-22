@@ -100,6 +100,7 @@ pub fn run(boot: &'static BootInfo, framebuffer: FramebufferInfo) {
 
     let metrics = crate::platform::pc::reference_metrics::snapshot(boot, framebuffer);
     let acpi = crate::platform::pc::acpi_probe::probe(boot);
+    crate::drivers::dcn_atom::releve(&acpi,framebuffer.byte_len);
     if let Some(hpet) = acpi.hpet {
         let _ = crate::kernel::timer::install_hpet_source(hpet.base_address);
     }

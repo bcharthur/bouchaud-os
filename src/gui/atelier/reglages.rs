@@ -27,9 +27,9 @@ static PERF_TRAME: AtomicBool = AtomicBool::new(false);
 static ANIMATIONS: AtomicU8 = AtomicU8::new(0);
 /// BOUCHAUD_ATELIER2_THEME_V1 : 0 claire, 1 sombre.
 static THEME: AtomicU8 = AtomicU8::new(1);
-/// BOUCHAUD_ATELIER2_REGLAGES_V1 : luminosite logicielle 20..=100 (100 = aucune
-/// attenuation). Un voile noir translucide pose par le compositeur ; sans
-/// retroeclairage commandable (ecran externe), c'est le seul reglage reel.
+/// BOUCHAUD_ATELIER2_REGLAGES_V1 : attenuation de la sortie RGB par le
+/// bloc couleur du DCN ou, a defaut, par le compositeur.
+static LUMINOSITE_DCN: AtomicBool = AtomicBool::new(false);
 static LUMINOSITE: AtomicU8 = AtomicU8::new(100);
 
 /// Luminosite courante, 20..=100.
@@ -43,12 +43,15 @@ pub fn regle_luminosite(v: u8) -> bool {
     if LUMINOSITE.swap(v, Ordering::Relaxed) == v {
         return false;
     }
-    crate::serial_println!("BOUCHAUD_ATELIER_REGLAGE luminosite={}", v);
+    let materiel = crate::drivers::dcn_couleur::applique(v);
+    LUMINOSITE_DCN.store(materiel, Ordering::Relaxed);
+    crate::serial_println!("BOUCHAUD_ATELIER_REGLAGE luminosite={} materiel={}", v, materiel);
     true
 }
 
 /// Opacite (0..=255) du voile noir pour la luminosite courante.
 pub fn opacite_voile() -> u8 {
+    if LUMINOSITE_DCN.load(Ordering::Relaxed) { return 0; }
     ((100 - luminosite() as u32) * 255 / 100) as u8
 }
 

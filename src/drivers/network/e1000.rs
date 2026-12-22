@@ -365,10 +365,14 @@ pub fn send(frame: &[u8]) -> bool {
     let _anneau = ANNEAU_TX.lock();
     if wifi_actif() {
         let parti = crate::drivers::iwx::pilote::wifi_envoie(frame);
-        if parti { WIFI_TX.fetch_add(1, Ordering::Relaxed); }
+        if parti { WIFI_TX.fetch_add(1, Ordering::Relaxed); crate::net::tableau::TX.note(frame); }
         return parti;
     }
-    if rtl8168::is_ready() { return rtl8168::send(frame); }
+    if rtl8168::is_ready() {
+        let ok = rtl8168::send(frame);
+        if ok { crate::net::tableau::TX.note(frame); }
+        return ok;
+    }
     unsafe {
         if !READY || frame.is_empty() || frame.len() > BUF { return false; }
         let i = TX_CUR;
@@ -416,6 +420,7 @@ pub fn send(frame: &[u8]) -> bool {
         TX_CUR = (i + 1) % N_TX;
         reg_write(REG_TDT, TX_CUR as u32);
         TX_UTILISE[i] = true;
+        crate::net::tableau::TX.note(frame);
         true
     }
 }
@@ -428,7 +433,9 @@ pub fn send_filaire(frame: &[u8]) -> bool {
         return send(frame);
     }
     let _anneau = ANNEAU_TX.lock();
-    rtl8168::is_ready() && rtl8168::send(frame)
+    let ok = rtl8168::is_ready() && rtl8168::send(frame);
+    if ok { crate::net::tableau::TX.note(frame); }
+    ok
 }
 
 /// La derniere trame rendue par `receive` vient-elle du cable alors qu'Internet
@@ -445,11 +452,16 @@ pub fn receive(out: &mut [u8]) -> Option<usize> {
         if let Some(n) = crate::drivers::iwx::pilote::wifi_recoit(out) {
             WIFI_RX.fetch_add(1, Ordering::Relaxed);
             VOIE_PILOTAGE.store(false, Ordering::Relaxed);
+            if let Some(t) = out.get(..n) { crate::net::tableau::RX.note(t); }
             return Some(n);
         }
     }
     VOIE_PILOTAGE.store(wifi, Ordering::Relaxed);
-    if rtl8168::is_ready() { return rtl8168::receive(out); }
+    if rtl8168::is_ready() {
+        let n = rtl8168::receive(out)?;
+        if let Some(t) = out.get(..n) { crate::net::tableau::RX.note(t); }
+        return Some(n);
+    }
     unsafe {
         if !READY { return None; }
         let i = RX_CUR;
@@ -464,6 +476,7 @@ pub fn receive(out: &mut [u8]) -> Option<usize> {
         RX_CUR = (i + 1) % N_RX;
         RX_PAQUETS.fetch_add(1, Ordering::Relaxed);
         DERNIER_DESC_CPU.store(i as u64, Ordering::Relaxed);
+        crate::net::tableau::RX.note(&out[..n]);
         Some(n)
     }
 }

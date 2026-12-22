@@ -424,6 +424,32 @@ pub fn sys_bind(fd: i32, addr: u64, len: usize) -> i64 {
     0
 }
 
+/// Le filtre ne concerne que le service reseau du navigateur. Rendre une
+/// reponse negative locale evite les retransmissions et les delais DNS.
+fn filtre_ladybird(state: &Arc<SpinLock<SocketState>>, ip: Ipv4Addr, data: &[u8]) -> bool {
+    let Some(fin) = super::publicites::bloquee(data) else { return false };
+    let process = task::current_process();
+    if process.metadata.lock().name.rsplit('/').next() != Some("RequestServer") {
+        return false;
+    }
+    let mut reponse = data[..fin].to_vec();
+    reponse[2] = 0x80 | (data[2] & 1);
+    reponse[3] = 0x83; // recursion disponible, NXDOMAIN
+    reponse[10..12].fill(0);
+    {
+        let mut s = state.lock();
+        if s.datagrams.len() >= 128 { return true; }
+        s.datagrams.push((ip,53,reponse));
+    }
+    static TOTAL: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+    let n = TOTAL.fetch_add(1,core::sync::atomic::Ordering::Relaxed)+1;
+    if n.is_power_of_two() {
+        crate::serial_println!("BOUCHAUD_LADYBIRD_PUB bloquees={}",n);
+    }
+    true
+}
+
+
 /// `sendto` / `send` / `write` sur un socket.
 pub fn sys_sendto(fd: i32, buffer: u64, len: usize, flags: u32, addr: u64, addr_len: usize) -> i64 {
     if len == 0 {
@@ -489,6 +515,9 @@ pub fn envoie_octets(fd: i32, data: &[u8], _flags: u32, addr: u64, addr_len: usi
                 }
                 borrowed.local_port
             };
+            if port == 53 && filtre_ladybird(&state, ip, data) {
+                return data.len() as i64;
+            }
             let mut packet = alloc::vec![0u8; len + 8];
             let size = match crate::net::transport::udp::build(&mut packet, source_port, port, &data) {
                 Some(size) => size,
@@ -1167,6 +1196,9 @@ fn send_bytes(fd: i32, data: &[u8], addr: u64, addr_len: usize, _flags: u32) -> 
                 }
                 borrowed.local_port
             };
+            if port == 53 && filtre_ladybird(&state, ip, data) {
+                return data.len() as i64;
+            }
             let mut packet = alloc::vec![0u8; data.len() + 8];
             let size = match crate::net::transport::udp::build(&mut packet, source_port, port, data) {
                 Some(size) => size,
