@@ -474,7 +474,7 @@ int main(void)
     signal(SIGPIPE, SIG_IGN);
     uint8_t hello[8]; put32(hello, BO_VERSION); put32(hello + 4, (uint32_t)getpid());
     envoie(BO_GUI_HELLO, hello, 8);
-    envoie(BO_GUI_TITLE, "Bibliotheque", 12);
+    envoie(BO_GUI_TITLE, "Bibliothèque", sizeof "Bibliothèque" - 1);
     struct pollfd f[2] = { { gui_fd, POLLIN, 0 }, { -1, POLLIN, 0 } };
     if (poll(f, 1, 200) > 0) pompe();
     lit_catalogue();

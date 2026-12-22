@@ -30,6 +30,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include "atelier.h"
 #include "police5x7.h"
 
 #define BO_MAGIC 0x55474F42u
@@ -46,6 +47,7 @@ static int gui_fd = -1;
 static uint32_t seq = 1;
 static uint32_t *surf;
 static uint32_t aw, ah, stride, vw, vh;
+static struct atelier_police police;   /* celle du bureau ; absente : 5x7 */
 
 static void put16(uint8_t *p, uint16_t n) { p[0] = n; p[1] = n >> 8; }
 static void put32(uint8_t *p, uint32_t n) { p[0] = n; p[1] = n >> 8; p[2] = n >> 16; p[3] = n >> 24; }
@@ -169,11 +171,6 @@ static void applique(const char *label, const char *source)
 
 /* --- dessin -------------------------------------------------------------- */
 
-static void pixel(uint32_t x, uint32_t y, uint32_t c)
-{
-    if (x < vw && y < vh) ((uint32_t *)((uint8_t *)surf + (size_t)y * stride))[x] = c;
-}
-
 static void boite(uint32_t x, uint32_t y, uint32_t l, uint32_t h, uint32_t c)
 {
     for (uint32_t j = y; j < y + h && j < vh; j++) {
@@ -191,6 +188,45 @@ static void texte(uint32_t x, uint32_t y, const char *t, unsigned e, uint32_t c)
                     boite(x + gx * e, y + gy * e, e, e, c);
 }
 
+/* Texte centre en hauteur dans le rectangle ; centre ou cale a droite. */
+static void texte_dans(uint32_t x, uint32_t y, uint32_t l, uint32_t h, const char *t, int a_droite, uint32_t c)
+{
+    if (police.octets) {
+        /* Les chiffres montent de l'ordre de 73 % du corps au-dessus de la
+         * ligne de base : c'est cette hauteur qu'on centre. */
+        int tl = atelier_largeur(&police, t), haut = police.px * 73 / 100;
+        int tx = (int)x + ((int)l - tl) / (a_droite ? 1 : 2);
+        atelier_texte(&police, surf, stride, vw, vh, tx, (int)y + ((int)h + haut) / 2 - police.ascendante, t, c, 0);
+        return;
+    }
+    unsigned e = 3;
+    while (e > 1 && police_largeur(t, e) > l) e--;
+    uint32_t tl = police_largeur(t, e);
+    texte(l > tl ? x + (l - tl) / (a_droite ? 1 : 2) : x, y + (h - POLICE_H * e) / 2, t, e, c);
+}
+
+/* Rectangle plein aux coins arrondis, bords lisses (4 x 4 points par pixel). */
+static void touche_ronde(uint32_t x, uint32_t y, uint32_t l, uint32_t h, uint32_t c)
+{
+    enum { R = 10 };
+    for (uint32_t j = 0; j < h; j++)
+        for (uint32_t i = 0; i < l; i++) {
+            uint32_t dx = i < R ? i : l - 1 - i < R ? l - 1 - i : R;
+            uint32_t dy = j < R ? j : h - 1 - j < R ? h - 1 - j : R;
+            unsigned n = 16;
+            if (dx < R && dy < R) {
+                n = 0;
+                for (int k = 0; k < 16; k++) {
+                    int u = 8 * R - (int)(8 * dx) - 2 * (k & 3) - 1, v = 8 * R - (int)(8 * dy) - 2 * (k >> 2) - 1;
+                    n += u * u + v * v <= 64 * R * R;
+                }
+            }
+            if (!n || x + i >= vw || y + j >= vh) continue;
+            uint32_t *p = (uint32_t *)((uint8_t *)surf + (size_t)(y + j) * stride) + x + i;
+            *p = atelier_melange(*p, c, n * 255 / 16);
+        }
+}
+
 static void trame(void)
 {
     uint8_t p[24];
@@ -203,25 +239,21 @@ static void dessine(void)
 {
     boite(0, 0, vw, vh, 0x1f2023);
     boite(PAD, PAD, vw > 2 * PAD ? vw - 2 * PAD : 0, AFF_H, 0x0f1011);
+    /* Une expression plus longue que l'ecran montre sa fin, ou l'on tape. */
     const char *montre = expr[0] ? expr : "0";
-    unsigned e = 4;
-    while (e > 1 && police_largeur(montre, e) + 4 * PAD > vw) e--;
-    uint32_t tl = police_largeur(montre, e);
-    uint32_t tx = vw > tl + 2 * PAD + 6 ? vw - tl - 2 * PAD - 6 : PAD;
-    texte(tx, PAD + (AFF_H - POLICE_H * e) / 2, montre, e, 0x8ab4f8);
+    uint32_t place = vw > 4 * PAD ? vw - 4 * PAD : 0;
+    while (police.octets && montre[1] && atelier_largeur(&police, montre) > (int)place) montre++;
+    texte_dans(2 * PAD, PAD, place, AFF_H, montre, 1, 0xf1f3f4);
     for (int i = 0; i < 20; i++) {
         uint32_t x, y, l, h;
         rect_touche(i, &x, &y, &l, &h);
         const char *t = touches[i];
-        uint32_t fond = !strcmp(t, "=") ? 0x1a73e8 : 0x3c4043;
-        uint32_t encre = !strcmp(t, "=") ? 0xffffff
-                       : (!strcmp(t, "C") || !strcmp(t, "<")) ? 0xff6b6b
-                       : strchr("/*-+", t[0]) ? 0xfdd663 : 0xe8eaed;
-        boite(x, y, l, h, fond);
-        for (uint32_t k = 0; k < l; k++) { pixel(x + k, y, 0x55585c); pixel(x + k, y + h - 1, 0x55585c); }
-        for (uint32_t k = 0; k < h; k++) { pixel(x, y + k, 0x55585c); pixel(x + l - 1, y + k, 0x55585c); }
-        unsigned et = 3;
-        texte(x + (l - police_largeur(t, et)) / 2, y + (h - POLICE_H * et) / 2, t, et, encre);
+        int operation = strchr("/*-+=", t[0]) != 0;
+        uint32_t fond = operation ? 0xf59e0b : strchr("C()<", t[0]) ? 0x5b5e66 : 0x3a3d44;
+        touche_ronde(x, y, l, h, fond);
+        /* Les signes montres ; le libelle interne reste celui du clavier. */
+        const char *vu = !police.octets ? t : t[0] == '*' ? "\u00d7" : t[0] == '/' ? "\u00f7" : t[0] == '-' ? "\u2013" : t[0] == '<' ? "\u232b" : t;
+        texte_dans(x, y, l, h, vu, 0, 0xffffff);
     }
     trame();
 }
@@ -322,6 +354,7 @@ int main(void)
     surf = mmap(0, (size_t)stride * ah, PROT_READ | PROT_WRITE, MAP_SHARED, sfd, 0);
     if (surf == MAP_FAILED) { perror("CALC_GUI mmap"); return 1; }
     vw = aw < 320 ? aw : 320; vh = ah < 420 ? ah : 420;
+    (void)atelier_police_charge(&police, 24);
     uint8_t hello[8]; put32(hello, BO_VERSION); put32(hello + 4, (uint32_t)getpid());
     envoie(BO_GUI_HELLO, hello, 8);
     envoie(BO_GUI_TITLE, "Calculatrice", 12);

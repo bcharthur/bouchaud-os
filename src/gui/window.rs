@@ -169,8 +169,8 @@ pub(crate) const NAV_HAUTEUR: i32 = 604;
 /// doit pas decaler silencieusement les autres vers la mauvaise application.
 pub(crate) const MENU: [(&str, usize); 17] = [
     ("Ladybird", KIND_NAVIGATEUR), ("DOOM", KIND_DOOM),
-    ("Terminal", 0), ("Fichiers", 1), ("Moniteur", KIND_MONITEUR), ("Taches", KIND_TACHES),
-    ("Reglages", KIND_SERVICES),
+    ("Terminal", 0), ("Fichiers", 1), ("Moniteur", KIND_MONITEUR), ("Tâches", KIND_TACHES),
+    ("Réglages", KIND_SERVICES),
     ("Calculatrice", 4), ("Rustpad", 5), ("Journal", KIND_JOURNAL),
     ("Notes", KIND_NOTES), ("Insights", KIND_INSIGHTS), ("Logiciels", KIND_LOGICIELS),
     ("Tableau OSI", KIND_OSI),
@@ -198,7 +198,7 @@ pub(crate) const KIND_ETEINDRE: usize = usize::MAX - 2;
 /// Icones du bureau : (libelle, kind). Cliquables pour lancer l'application.
 pub(crate) const ICONS: [(&str, usize); 9] = [
     ("Ladybird", KIND_NAVIGATEUR),
-    ("Calculatrice", 4), ("Terminal", 0), ("Fichiers", 1), ("Rustpad", 5), ("Reglages", KIND_SERVICES),
+    ("Calculatrice", 4), ("Terminal", 0), ("Fichiers", 1), ("Rustpad", 5), ("Réglages", KIND_SERVICES),
     ("Notes", KIND_NOTES), ("Insights", KIND_INSIGHTS), ("DOOM", KIND_DOOM),
 ];
 
@@ -318,7 +318,7 @@ pub(crate) const EPINGLES: [(&str, usize); 8] = [
     ("Calculatrice", KIND_CALCULATRICE),
     ("Moniteur", KIND_MONITEUR),
     ("Journal", KIND_JOURNAL),
-    ("Reglages", KIND_SERVICES),
+    ("Réglages", KIND_SERVICES),
 ];
 
 /// L'epingle d'une fenetre, si son application est epinglee. Une fenetre et

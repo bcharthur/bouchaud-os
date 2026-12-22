@@ -53,7 +53,7 @@ static struct atelier_police p12, p14;
 struct ent { char fichier[200], nom[100]; int installe; };
 static struct ent liste[MAXF];
 static int n, choix;
-static char saisie[96], statut[300] = "Tape un nom de paquet (ex. xcalc) puis Entree pour le telecharger.";
+static char saisie[96], statut[300] = "Tape un nom de paquet (ex. xcalc) puis Entrée pour le télécharger.";
 
 static void put16(uint8_t *p, uint16_t v) { p[0] = v; p[1] = v >> 8; }
 static void put32(uint8_t *p, uint32_t v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
@@ -127,7 +127,7 @@ static int lance(char *const argv[])
 }
 
 /* ---- dessin ---- */
-static struct { uint32_t x, w; const char *t; } bt[4] = { {10, 110, "Installer"}, {130, 110, "Ouvrir"}, {250, 130, "Desinstaller"}, {390, 120, "Actualiser"} };
+static struct { uint32_t x, w; const char *t; } bt[4] = { {10, 110, "Installer"}, {130, 110, "Ouvrir"}, {250, 130, "Désinstaller"}, {390, 120, "Actualiser"} };
 #define BY (vh > 78 ? vh - 78 : 0)
 enum { ABSENT, DISPONIBLE, CHARGEMENT, MONTE, FENETRE, REFUS, INTERROMPU };
 static uint32_t rr, blocs, total;
@@ -174,7 +174,7 @@ static void dessine_carte(const struct externe *e, uint32_t y)
         inactif = rr == REFUS || rr == CHARGEMENT;
         charge = rr == CHARGEMENT && total;
         if (rr == CHARGEMENT) {
-            snprintf(detail, sizeof detail, "Chargement  %u / %u blocs verifies", blocs, total);
+            snprintf(detail, sizeof detail, "Chargement  %u / %u blocs vérifiés", blocs, total);
             action = "En cours";
         } else if (rr == INTERROMPU) {
             snprintf(detail, sizeof detail, "Transfert interrompu apres %u blocs", blocs);
@@ -183,7 +183,7 @@ static void dessine_carte(const struct externe *e, uint32_t y)
             snprintf(detail, sizeof detail, "Acces refuse ou volume invalide");
             action = "Indisponible";
         } else if (rr == FENETRE) action = "Afficher";
-        else if (rr == MONTE) snprintf(detail, sizeof detail, "Environnement charge en memoire");
+        else if (rr == MONTE) snprintf(detail, sizeof detail, "Environnement chargé en mémoire");
     }
     boite(10, y, vw - 20, CARTE_H, 0x1c2a3d);
     if (e->logo)
@@ -200,9 +200,9 @@ static void dessine_carte(const struct externe *e, uint32_t y)
 static void dessine(void)
 {
     boite(0, 0, vw, vh, 0x111827);
-    ecrit(&p14, 12, 10, "Logiciels exterieurs", 0xe2e8f0, (int)vw - 12);
+    ecrit(&p14, 12, 10, "Logiciels extérieurs", 0xe2e8f0, (int)vw - 12);
     for (int k = 0; carte(k); k++) dessine_carte(carte(k), CARTE_Y + (uint32_t)k * CARTE_PAS);
-    ecrit(&p12, 12, debut() - 24, "Telechargements", 0x95abc4, (int)vw - 12);
+    ecrit(&p12, 12, debut() - 24, "Téléchargements", 0x95abc4, (int)vw - 12);
     int visibles = lignes();
     if (premier > n - visibles) premier = n - visibles;
     if (premier < 0) premier = 0;
@@ -213,16 +213,16 @@ static void dessine(void)
         if (i == choix) boite(8, y - 2, vw - 16, 22, 0x1c2a3d);
         char l[320]; snprintf(l, sizeof l, "%.300s", liste[i].fichier);
         ecrit(&p14, 16, (int)y, l, 0xe2e8f0, (int)vw - 150);
-        ecrit(&p12, (int)vw - 130, (int)y + 2, liste[i].installe ? "installe" : "telecharge",
+        ecrit(&p12, (int)vw - 130, (int)y + 2, liste[i].installe ? "installé" : "téléchargé",
               liste[i].installe ? 0x4ade80 : 0xf7c569, (int)vw - 8);
     }
-    if (!n && visibles) ecrit(&p12, 16, debut() + 4, "Aucun paquet telecharge.", 0x71849d, (int)vw - 20);
+    if (!n && visibles) ecrit(&p12, 16, debut() + 4, "Aucun paquet téléchargé.", 0x71849d, (int)vw - 20);
     for (int i = 0; i < 4; i++) {
         boite(bt[i].x, BY, bt[i].w, 26, 0x2a3b55);
         ecrit(&p12, (int)bt[i].x + 10, (int)BY + 6, bt[i].t, 0xe2e8f0, (int)(bt[i].x + bt[i].w));
     }
     boite(10, vh - 44, vw - 20, 22, 0x0b1220);
-    char s[140]; snprintf(s, sizeof s, "Paquet a telecharger : %s_", saisie);
+    char s[140]; snprintf(s, sizeof s, "Paquet à télécharger : %s_", saisie);
     ecrit(&p12, 16, (int)vh - 40, s, 0x67e8f9, (int)vw - 24);
     ecrit(&p12, 12, (int)vh - 18, statut, 0xf7c569, (int)vw - 16);
     uint8_t t[24];
@@ -244,7 +244,7 @@ static void telecharge(const char *nom)
     char *g[] = { "/bin/bopkg", "get", (char *)nom, NULL };
     int rc = lance(g);
     fprintf(stderr, "LOGICIELS_TELECHARGE nom=%s rc=%d\n", nom, rc);
-    snprintf(statut, sizeof statut, rc ? "Echec du telechargement de %s" : "%s telecharge", nom);
+    snprintf(statut, sizeof statut, rc ? "Échec du téléchargement de %s" : "%s téléchargé", nom);
     scanne();
 }
 
@@ -260,7 +260,7 @@ static void installe(void)
     char *g[] = { "/bin/bopkg", "install", (char *)nom, NULL };
     int rc = lance(g);
     fprintf(stderr, "LOGICIELS_INSTALLE nom=%s rc=%d\n", nom, rc);
-    snprintf(statut, sizeof statut, rc ? "Echec de l'installation de %s" : "%s installe", nom);
+    snprintf(statut, sizeof statut, rc ? "Échec de l'installation de %s" : "%s installé", nom);
     scanne();
 }
 
@@ -271,7 +271,7 @@ static void desinstalle(void)
     char *g[] = { "/bin/bopkg", "remove", (char *)nom, NULL };
     int rc = lance(g);
     fprintf(stderr, "LOGICIELS_DESINSTALLE nom=%s rc=%d\n", nom, rc);
-    snprintf(statut, sizeof statut, rc ? "%s n'est pas installe" : "%s desinstalle", nom);
+    snprintf(statut, sizeof statut, rc ? "%s n'est pas installé" : "%s désinstallé", nom);
     scanne();
 }
 
@@ -287,7 +287,7 @@ static void ouvre(void)
             if (!strncmp(l, "usr/bin/", 8)) { l[strcspn(l, "\n")] = 0; snprintf(cmd, sizeof cmd, "/%s", l); break; }
         fclose(f);
     }
-    if (!cmd[0]) { snprintf(statut, sizeof statut, "%s n'est pas installe", nom); return; }
+    if (!cmd[0]) { snprintf(statut, sizeof statut, "%s n'est pas installé", nom); return; }
     char t[400]; int k = snprintf(t, sizeof t, "x11:%s", cmd);
     fprintf(stderr, "LOGICIELS_OUVRE nom=%s commande=%s\n", nom, cmd);
     envoie(BO_GUI_TITLE, t, (uint32_t)k);

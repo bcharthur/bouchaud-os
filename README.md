@@ -20,7 +20,7 @@ Bouchaud OS démarre avec son propre noyau Rust, son ordonnanceur et ses pilotes
 
 ## À quoi ça ressemble
 
-> Captures du 22 décembre 2026 (RustRover : 17 décembre), prises sur le Trigkey en 1920×1080, sans retouche.
+> Captures du 22 décembre 2026, prises sur le Trigkey en 1920×1080, sans retouche.
 
 <table>
 <tr>
@@ -28,12 +28,16 @@ Bouchaud OS démarre avec son propre noyau Rust, son ordonnanceur et ses pilotes
 <td width="50%"><img src="docs/current/captures/2026-12-22/lanceur.png" alt="Lanceur d'applications"><br><sub><b>Lanceur</b> : toutes les applications.</sub></td>
 </tr>
 <tr>
-<td><img src="docs/current/captures/2026-12-22/rustrover.png" alt="RustRover ouvert sur le dépôt bouchaud-os"><br><sub><b>RustRover</b> : le projet Bouchaud OS, compilé sur place.</sub></td>
+<td><img src="docs/current/captures/2026-12-22/rustrover.png" alt="RustRover ouvert sur le dépôt bouchaud-os"><br><sub><b>RustRover</b> : le projet Bouchaud OS, ouvert sur la machine.</sub></td>
 <td><img src="docs/current/captures/2026-12-22/youtube.png" alt="YouTube dans Ladybird"><br><sub><b>Ladybird</b> : YouTube, écran à 100 Hz.</sub></td>
 </tr>
 <tr>
 <td><img src="docs/current/captures/2026-12-22/moniteur.png" alt="Moniteur système"><br><sub><b>Moniteur système</b> : 16 cœurs, mémoire, stockage, réseau.</sub></td>
 <td><img src="docs/current/captures/2026-12-22/fichiers.png" alt="Explorateur de fichiers"><br><sub><b>Fichiers</b> : copier, coller, renommer, corbeille.</sub></td>
+</tr>
+<tr>
+<td><img src="docs/current/captures/2026-12-22/osi.png" alt="Tableau OSI"><br><sub><b>Tableau OSI</b> : le système couche par couche, en direct.</sub></td>
+<td><img src="docs/current/captures/2026-12-22/doom.png" alt="DOOM avec les niveaux Freedoom"><br><sub><b>DOOM</b> : avec les niveaux libres Freedoom.</sub></td>
 </tr>
 </table>
 

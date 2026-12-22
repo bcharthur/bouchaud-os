@@ -309,7 +309,7 @@ fn action_de(id: &str) -> Option<(&'static str, bool)> {
     if services::racine() == 0 {
         Some(("Demarrer Ladybird", true))
     } else {
-        Some(("Arreter Ladybird", false))
+        Some(("Arrêter Ladybird", false))
     }
 }
 
@@ -504,12 +504,12 @@ fn peins_l_entete(bx: usize, by: usize, bw: usize, cols: &Colonnes, defilable: b
     for (x, titre) in [
         (cols.service, "Service"),
         (cols.pid, "PID"),
-        (cols.etat, "Etat"),
+        (cols.etat, "État"),
         (cols.raison, if cols.raison == 0 { "" } else { "Raison" }),
         (cols.cpu, "CPU"),
         (cols.ram, "RAM"),
         (cols.disque, "Disque"),
-        (cols.reseau, "Reseau RX/TX"),
+        (cols.reseau, "Réseau RX/TX"),
         (cols.latence, "Latence"),
         (cols.erreurs, "Err"),
     ] {
@@ -824,7 +824,7 @@ fn peins_le_detail(
             kpi.vss_octets.map(octets).unwrap_or_else(|| String::from(TIRET)),
         ),
         (
-            "Reseau",
+            "Réseau",
             paire(kpi.rx_octets, kpi.tx_octets).unwrap_or_else(|| String::from(TIRET)),
         ),
         (
