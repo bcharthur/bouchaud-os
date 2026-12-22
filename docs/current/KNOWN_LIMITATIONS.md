@@ -10,7 +10,7 @@
 | Réglages | La plupart des pages sont en lecture seule ; la recherche et plusieurs boutons du centre de contrôle sont sans effet. |
 | Widgets | Météo et soleil non affichés (pas de source de données). |
 | Récupération | Retour arrière et coupure de courant non rejoués depuis l'installation sur SSD. Plus de clé USB de secours. |
-| Matériel | Pas de pilote GPU AMD, de capteurs ni de gestion d'énergie. |
+| Matériel | Pas de moteur 3D AMD (copies SDMA seulement, à activer), de capteurs ni de gestion d'énergie. |
 | Stockage | Pas de système de fichiers disque généraliste. |
 
 ## Archive des anomalies et limites de novembre

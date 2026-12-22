@@ -6,6 +6,24 @@ La branche #397 reprend de #391 les essais de Vulkan/Skia via Venus, avec lectur
 
 Le bureau et le gestionnaire de fenêtres gardent des responsabilités ring 0 ; migration ring 3 partielle, voir [FENETRES_RING3_PLAN.md](FENETRES_RING3_PLAN.md). Les latences HID doivent séparer entrée, ordonnanceur, I/O, raster et présentation. AC’97 et /dev/dsp sont les chemins QEMU ; HDA physique non qualifié. Aucun gain global FPS ne se déduit des réductions de copies.
 
+## Écran et GPU du Trigkey (AMD Cezanne, DCN 2.1)
+
+Rien de ce qui suit ne démarre seul : le micrologiciel laisse l'écran en 1080p60, le bureau compose au processeur et y copie ses zones changées. Le reste s'active à la main, se défait à la main, et disparaît au redémarrage.
+
+| Étage | Fichier | Activation | Retour |
+|---|---|---|---|
+| 1080p à 100 Hz natifs | `dcn_mode.rs`, `dcn_atom_exec.rs` | toucher la fréquence dans le centre de contrôle, ou `dcn-mode --action 1` | seul après 15 s sans confirmation |
+| Trois surfaces, échange au retour vertical | `dcn_echange.rs` | `dcn-mode --action 6` | action 7, panne ou panique : surface du micrologiciel |
+| Copies et échange par le GPU (SDMA) | `amd_sdma.rs` | `gpu-sdma --etape 5` | étape 6, moteur muet : copie au processeur |
+
+**Fréquence.** Le mode vient de l'EDID du moniteur, jamais d'un choix : 1080p100 est le plus rapide que cet écran annonce. Les tables ATOM de la ROM vidéo sont exécutées par `dcn_atom_exec.rs`, dont la suite d'écritures est identique à celle de l'interpréteur Linux sur la même ROM. La fréquence se mesure sur le compteur de trames de l'écran (OTG), jamais sur les images composées.
+
+**SDMA.** Le SMU rallume le bloc, le PSP vérifie et charge le microcode signé, une table GART rend la mémoire ordinaire lisible en cohérence avec les caches. Le moteur copie les zones changées, puis écrit lui-même l'adresse de la page à afficher ; le processeur n'attend pas. Le microcode n'est pas versionné ([dépendances](DEPENDENCIES_AND_LICENSES.md)). Pendant les essais, le chien de garde du chipset (`chien_fch.rs`) redémarre une machine figée.
+
+**Pas encore fait** : le dessin (fond, widgets, transparence, flou) reste au processeur. Le confier au GPU demande le moteur 3D (GFX 9) : autres microcodes, anneau graphique et programmes de calcul, dont rien n'est initialisé.
+
+**Flux distant.** Le bureau ne fait que marquer les tuiles présentées ; le fil réseau les lit et les encode (`src/net/diag_distant/vue.rs`).
+
 ## Implémentation de référence
 VIRGL est compilé sans option supplémentaire (`p10-virgl-experimental` conservée sans effet). L'activation dépend de la capacité proposée par l'hôte et des sondes 3D/BLIT ; sinon repli 2D/BGA/GOP. `virtio_gpu_venus.rs` contient déjà des chemins expérimentaux GEM, mapping et contextes Venus sur main ; le profil de banc `banc-gpu-venus` ne représente pas un mode produit universel. #391 apporte des optimisations supplémentaires non intégrées. Le compositeur noyau reste le défaut ; `composited` en ring 3 est une tranche, pas la migration complète. Sources : [`Cargo.toml`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/Cargo.toml), [`src/drivers/display/virtio_gpu.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/drivers/display/virtio_gpu.rs), [`src/drivers/display/virtio_gpu_venus.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/drivers/display/virtio_gpu_venus.rs), [`src/gui/composited.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/gui/composited.rs).
 
