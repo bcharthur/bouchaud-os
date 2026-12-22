@@ -128,7 +128,10 @@ BOUCHAUD_BUILD_COMMIT=$(git rev-parse --short=12 HEAD) BOUCHAUD_MEDIA_AUTORISE="
   cargo +"$TOOLCHAIN" build --target targets/x86_64-bouchaud_os_uefi.json \
   --no-default-features --features "$FEATURES"
 cp target/x86_64-bouchaud_os_uefi/debug/bouchaud-os "$OUT/kernel.elf"
-strip --strip-debug -o "$OUT/kernel-slot.elf" "$OUT/kernel.elf"
+# Le noyau ne lit jamais sa table de symboles : 2 Mio rendus au slot, dont la
+# partition est de taille fixe. `kernel.elf`, complet, reste a cote pour
+# symboliser les pannes.
+strip --strip-all -o "$OUT/kernel-slot.elf" "$OUT/kernel.elf"
 
 cp -r tools/reference/uefi-image-builder "$WORK/builder"
 (cd "$WORK/builder" && cargo +"$TOOLCHAIN" build --release -q)
