@@ -41,7 +41,7 @@ MODIFICATIONS = {
          "    if (auto const& bloqueur = ContentBlocker::the(); bloqueur.filtering_enabled() && bloqueur.has_rules()) {\n"
          "        auto const hote = document->url().serialized_host();\n"
          '        if (hote == "www.youtube.com"sv || hote == "m.youtube.com"sv || hote == "music.youtube.com"sv || hote == "www.youtube-nocookie.com"sv) {\n'
-         '            static auto const source = Utf16String::from_utf8(R"BOUCHAUD(' + SCRIPT + ')BOUCHAUD"sv);\n'
+         '            auto const source = Utf16String::from_utf8(R"BOUCHAUD(' + SCRIPT + ')BOUCHAUD"sv);\n'
          '            (void)HTML::ClassicScript::create("bouchaud-blocage.js", source, HTML::relevant_settings_object(*window), document->url())->run();\n'
          "        }\n    }\n\n"
          "    // 22. Return document.\n    return document;\n"),
