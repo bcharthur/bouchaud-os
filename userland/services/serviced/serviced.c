@@ -42,7 +42,7 @@
  */
 #include "bouchaud/sdk.h"
 
-#define MAX_SERVICES      4
+#define MAX_SERVICES      5
 #define KEY_CHAN(i)       (100u + (bo_u64)(i))
 #define KEY_PROC(i)       (200u + (bo_u64)(i))
 
@@ -731,7 +731,7 @@ static void say_update_state(bo_handle_t cap)
 static int system_mode(const struct bo_start *start)
 {
     struct bo_handle_info info, info2;
-    bo_handle_t cap = 0, install = 0;
+    bo_handle_t cap = 0, install = 0, graphics = 0;
     bo_u64 t0, healthy_since = 0;
     int committed = 0, k;
     int commit_tries = 0;
@@ -747,6 +747,9 @@ static int system_mode(const struct bo_start *start)
         && info2.kind == BO_KIND_UPDATE && (info2.rights & BO_RIGHT_UPDATE_INSTALL)
         && !(info2.rights & BO_RIGHT_UPDATE_HEALTH))
         install = start->bootstrap[1];
+    if (start->bootstrap_count >= 3 && bo_handle_info(start->bootstrap[2], &info2) == 0
+        && info2.kind == BO_KIND_GRAPHISMES && (info2.rights & BO_RIGHT_GRAPHICS_CONTROL))
+        graphics = start->bootstrap[2];
     bo_say("SERVICED_SYSTEM_BEGIN");
     kv("profile", CRITICAL_PROFILE);
     kv("capability", cap ? 1 : 0);
@@ -831,6 +834,15 @@ static int system_mode(const struct bo_start *start)
             kv("essai", commit_tries);
             bo_say(rc == 0 ? " result=committed\n" : rc == 1 ? " result=already_good\n" : transitoire ? " result=retry\n" : " result=refused\n");
             if (cap) say_update_state(cap);
+            /* BOUCHAUD_REPARTITEUR_GRAPHIQUE_V1: started only once this boot
+             * has been judged, so that trying the display can never cost a
+             * candidate its health. NOT critical: without it, the firmware
+             * mode and the copies by the CPU remain. */
+            if (committed && graphics && svc_count < MAX_SERVICES) {
+                add_service("graphismed", "/bin/graphismed", -1);
+                svc[svc_count - 1].extra = graphics;
+                svc[svc_count - 1].extra_mask = BO_RIGHT_INSPECT | BO_RIGHT_GRAPHICS_CONTROL;
+            }
         }
     }
     return 0;   /* not reached: the system supervisor never exits */

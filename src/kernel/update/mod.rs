@@ -536,8 +536,14 @@ pub fn lance_superviseur() -> Option<u32> {
         use crate::kernel::native::{handle, object::Object};
         let sante = handle::install_for(process.pid, Object::Update, DROITS_SUPERVISEUR);
         let install = handle::install_for(process.pid, Object::Update, DROITS_INSTALLATION);
+        // [2] graphismes, confie a `graphismed`. Sans lui, le boot reste sain :
+        // l'ecran garde le mode du micrologiciel et les copies du processeur.
+        let ecran = handle::install_for(process.pid, Object::Graphismes, crate::kernel::native::graphismes::DROITS);
         match (sante, install) {
-            (Ok(a), Ok(b)) => alloc::vec![alloc::format!("BO_BOOTSTRAP={},{}", a.raw(), b.raw())],
+            (Ok(a), Ok(b)) => alloc::vec![match ecran {
+                Ok(c) => alloc::format!("BO_BOOTSTRAP={},{},{}", a.raw(), b.raw(), c.raw()),
+                Err(_) => alloc::format!("BO_BOOTSTRAP={},{}", a.raw(), b.raw()),
+            }],
             _ => alloc::vec![],
         }
     };

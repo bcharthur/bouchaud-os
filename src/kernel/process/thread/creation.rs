@@ -64,6 +64,7 @@ impl Task {
             migrable: false,
             latency_sensitive: DrapeauAtomique::neuf(false),
             budget_reveil_ns: EcheanceAtomique::neuf(0),
+            salve_ns: EcheanceAtomique::neuf(0),
             emplacement: core::sync::atomic::AtomicUsize::new(usize::MAX),
             reveil_pret_ns: EcheanceAtomique::neuf(0),
             reveil_elu_ns: EcheanceAtomique::neuf(0),
@@ -427,6 +428,9 @@ fn publie_pret(index: usize, publication: ReveilPublication) {
     core::sync::atomic::fence(Ordering::SeqCst);
     if index >= tasks().len() || tasks()[index].state != TaskState::Ready {
         return;
+    }
+    if matches!(publication, ReveilPublication::Reveil) {
+        tasks()[index].salve_ns.range(0);
     }
     if tasks()[index].on_cpu >= 0 || tasks()[index].switching_out.charge() {
         reveille_coeur_installe(index);

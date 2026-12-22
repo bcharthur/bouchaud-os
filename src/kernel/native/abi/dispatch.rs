@@ -717,6 +717,9 @@ fn dispatch_inner(number: u64, args: [u64; 6]) -> Result<u64> {
         numbers::DISPLAY_RELANCE_CLIENT => crate::kernel::native::affichage::relance(args),
         numbers::DISPLAY_ENTREES => crate::kernel::native::entrees::lit(args),
         numbers::FENETRE_ENTREE => crate::kernel::native::fenetre::entree(args),
+        numbers::GRAPHICS_STATE => crate::kernel::native::graphismes::etat(args),
+        numbers::GRAPHICS_ORDER => crate::kernel::native::graphismes::ordre(args),
+        numbers::GRAPHICS_LOADS => crate::kernel::native::graphismes::charges(args),
 
         _ => Err(Error::InvalidCall),
     }

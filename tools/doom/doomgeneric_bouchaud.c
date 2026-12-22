@@ -41,6 +41,10 @@ static uint16_t key_q[QUEUE_SIZE];
 static unsigned q_read = 0, q_write = 0;
 static int running = 1;
 static uint32_t last_mods = 0;
+static uint32_t screen_mhz = 0;
+
+/* Refresh rate announced by the desktop, 0 while unknown (fluide.c). */
+uint32_t bo_frequence_mhz(void) { return screen_mhz; }
 
 static void put16(uint8_t *p, uint16_t n) {
     p[0] = (uint8_t)n;
@@ -130,6 +134,7 @@ static void handle_packet(uint16_t kind, const uint8_t *body, uint32_t len) {
             view_w = w;
             view_h = h;
         }
+        if (len >= 24) screen_mhz = get32(body + 20);
     } else if (kind == BO_GUI_KEY && len >= 20) {
         uint32_t code = get32(body + 4);
         uint32_t mods = get32(body + 8);

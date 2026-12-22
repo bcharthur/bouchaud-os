@@ -157,6 +157,11 @@ pub struct Task {
     /// publication est donc exactement ce que l'activation PRECEDENTE a
     /// consomme. C'est le budget qui desarme le privilege.
     pub budget_reveil_ns: EcheanceAtomique,
+    /// Temps processeur consomme depuis le dernier VRAI reveil : une remise en
+    /// file apres preemption ne le remet pas a zero. Court pour un rendu qui
+    /// dort entre deux images, sans borne pour un calcul : c'est la mesure que
+    /// lit le repartiteur graphique (`charges_graphiques`).
+    pub salve_ns: EcheanceAtomique,
     /// Emplacement de la tache dans le registre (pose a l'enregistrement) : la comptabilite du
     /// partage pondere facture CETTE tache, jamais celle que `CURRENT` designe au moment du repli.
     pub emplacement: core::sync::atomic::AtomicUsize,

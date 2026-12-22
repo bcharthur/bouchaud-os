@@ -8,6 +8,7 @@
 # certificats, polices, page d'accueil -- tools/reference/prepare-reference-ladybird.ps1)
 # plus ce qu'un systeme INSTALLE exige :
 #   bin/serviced healthd updated logd   superviseur et services critiques (sante, mise a jour, journal)
+#   bin/graphismed                      repartiteur graphique (anneau 3, service non critique)
 #   bin/bo-ota                          agent OTA (anneau 3, service non critique)
 #   bin/composited                      compositeur ring 3 (disponible ; le bureau par defaut reste l'Atelier)
 #   doom, freedoom1.wad                 DOOM (doomgeneric epingle, Freedoom 0.13.0 verifie)
@@ -52,7 +53,7 @@ mkdir -p "$SORTIE/bin" "$SORTIE/etc/bouchaud"
 
 # --- services (BOGU, SDK natif) -----------------------------------------------
 SDK=userland/libs/bouchaud-sdk/build-program.sh
-for s in serviced healthd updated logd; do
+for s in serviced healthd updated logd graphismed; do
   "$SDK" "$SORTIE/bin/$s" "userland/services/$s/$s.c"
 done
 # BOUCHAUD_OTA_ANNEAU3_V1 : l'agent OTA (Rust, musl statique), JAMAIS avec la
@@ -127,7 +128,9 @@ musl-gcc -O2 -static-pie -fPIE -pthread -o "$SORTIE/bin/pression" tools/userland
 cp tools/lab/qualification-physique.sh "$SORTIE/etc/bouchaud/qualification-physique.sh"
 
 # --- DOOM ------------------------------------------------------------------------
-[ -x target/doom-bouchaud/doom-bouchaud ] || tools/doom/build-linux.sh >/dev/null
+# Toujours reconstruit (quelques secondes) : un binaire reste d'un commit
+# precedent partait dans l'image sans que rien ne le dise.
+tools/doom/build-linux.sh >/dev/null
 cp target/doom-bouchaud/doom-bouchaud "$SORTIE/doom"
 cp tools/doom/wads/freedoom1.wad "$SORTIE/freedoom1.wad"
 
@@ -224,7 +227,7 @@ fi
 
 LIVRABLE=oui; [ "$LADYBIRD" = present ] || LIVRABLE=non
 {
-  printf 'services=serviced,healthd,updated,logd,ota\ncomposited=present\ncalculatrice=present\nnotes=present\ndoom=present\nladybird=%s\n' "$LADYBIRD"
+  printf 'services=serviced,healthd,updated,logd,ota,graphismed\ncomposited=present\ncalculatrice=present\nnotes=present\ndoom=present\nladybird=%s\n' "$LADYBIRD"
   [ "$CANAL" = stable ] || LIVRABLE=non
   printf 'ota=%s\nlivrable=%s\n' "$CANAL" "$LIVRABLE"
 } > "$SORTIE/etc/bouchaud/composants"

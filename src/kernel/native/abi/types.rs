@@ -11,7 +11,9 @@ pub const ABI_MAJOR: u16 = 1;
 /// tout waitset contenant un canal perpetuellement pret, et WAITSET_WAIT ne
 /// dormait plus jamais (services natifs a 100 % d'un coeur, Trigkey et QEMU).
 /// Tous les appelants connus passaient 0 et aucun n'attendait `WRITABLE`.
-pub const ABI_MINOR: u16 = 8;
+/// 1.9 (BOUCHAUD_REPARTITEUR_GRAPHIQUE_V1) : objet Graphismes, droit
+/// GRAPHICS_CONTROL, GRAPHICS_STATE / ORDER / LOADS, additif.
+pub const ABI_MINOR: u16 = 9;
 pub const ABI_VERSION_PACKED: u64 = ((ABI_MAJOR as u64) << 16) | ABI_MINOR as u64;
 
 /// Native syscall namespace. Linux x86-64 syscalls currently used by the
@@ -67,6 +69,10 @@ pub enum ObjectKind {
     /// compositeur (ABI 1.4). Jamais creee par un appel : le noyau la donne a
     /// `/bin/composited` avec le client qu'il lance pour lui.
     Fenetre = 8,
+    /// BOUCHAUD_REPARTITEUR_GRAPHIQUE_V1 : capacite graphique (ABI 1.9). Jamais
+    /// creee par un appel : le noyau la donne au superviseur, qui la confie a
+    /// `/bin/graphismed`.
+    Graphismes = 9,
     LegacyFile = 0x100,
     LegacyWindow = 0x101,
     LegacySocket = 0x102,
@@ -126,6 +132,8 @@ impl Rights {
     pub const UPDATE_INSTALL: Self = Self(1 << 9);
     /// Capacite Display : poser un rectangle d'une region a l'ecran (ABI 1.3).
     pub const DISPLAY_PRESENT: Self = Self(1 << 10);
+    /// Capacite Graphismes : piloter le mode, la copie et la classe des rendus (ABI 1.9).
+    pub const GRAPHICS_CONTROL: Self = Self(1 << 11);
 
     /// Tous les droits definis.
     ///
@@ -135,7 +143,8 @@ impl Rights {
     pub const TOUS: Self = Self(
         Self::READ.0 | Self::WRITE.0 | Self::SIGNAL.0 | Self::MAP.0 |
         Self::DUP.0 | Self::TRANSFER.0 | Self::INSPECT.0 | Self::WAIT.0 |
-        Self::UPDATE_HEALTH.0 | Self::UPDATE_INSTALL.0 | Self::DISPLAY_PRESENT.0
+        Self::UPDATE_HEALTH.0 | Self::UPDATE_INSTALL.0 | Self::DISPLAY_PRESENT.0 |
+        Self::GRAPHICS_CONTROL.0
     );
 
     pub const CHANNEL_DEFAULT: Self = Self(

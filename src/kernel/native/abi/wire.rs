@@ -109,6 +109,61 @@ impl UpdateState {
     }
 }
 
+/// BOUCHAUD_REPARTITEUR_GRAPHIQUE_V1 : `bo_graphics_state` (ABI 1.9).
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct GraphicsState {
+    pub flags: u32,
+    pub measured_mhz: u32,
+    pub frames: u64,
+    pub missed: u64,
+    pub gpu_faults: u64,
+    /// Ordres de mode ou de moteur recus depuis ce demarrage.
+    pub orders: u64,
+    /// Empreinte du noyau : un echec note par une autre version ne vaut plus.
+    pub build: u64,
+}
+
+impl GraphicsState {
+    pub const BYTE_LEN: usize = 48;
+    pub fn bytes_le(self) -> [u8; Self::BYTE_LEN] {
+        let mut out = [0u8; Self::BYTE_LEN];
+        out[..4].copy_from_slice(&self.flags.to_le_bytes());
+        out[4..8].copy_from_slice(&self.measured_mhz.to_le_bytes());
+        for (i, v) in [self.frames, self.missed, self.gpu_faults, self.orders, self.build].iter().enumerate() {
+            out[8 + i * 8..16 + i * 8].copy_from_slice(&v.to_le_bytes());
+        }
+        out
+    }
+}
+
+/// `bo_graphics_load` (ABI 1.9) : un processus utilisateur, en cumuls.
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct GraphicsLoad {
+    pub pid: u32,
+    pub parent: u32,
+    pub flags: u32,
+    pub threads: u32,
+    pub cpu_ns: u64,
+    pub switches: u64,
+    pub burst_ns: u64,
+}
+
+impl GraphicsLoad {
+    pub const BYTE_LEN: usize = 40;
+    pub fn bytes_le(self) -> [u8; Self::BYTE_LEN] {
+        let mut out = [0u8; Self::BYTE_LEN];
+        for (i, v) in [self.pid, self.parent, self.flags, self.threads].iter().enumerate() {
+            out[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        for (i, v) in [self.cpu_ns, self.switches, self.burst_ns].iter().enumerate() {
+            out[16 + i * 8..24 + i * 8].copy_from_slice(&v.to_le_bytes());
+        }
+        out
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct ProcessInfo {

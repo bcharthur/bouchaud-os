@@ -18,6 +18,8 @@ pub enum Object {
     Display,
     /// Fenetre d'application confiee au compositeur (`fenetre.rs`).
     Fenetre(Fenetre),
+    /// Capacite graphique (`graphismes.rs`) : aucun etat, tout est dans le droit.
+    Graphismes,
     Legacy(ObjectKind),
 }
 
@@ -32,6 +34,7 @@ impl Object {
             Self::Update => ObjectKind::Update,
             Self::Display => ObjectKind::Display,
             Self::Fenetre(_) => ObjectKind::Fenetre,
+            Self::Graphismes => ObjectKind::Graphismes,
             Self::Legacy(kind) => *kind,
         }
     }
@@ -47,6 +50,7 @@ impl Object {
             // BOUCHAUD_ENTREES_RING3_V1 : lisible quand une entree attend.
             Self::Display => super::entrees::signaux(),
             Self::Fenetre(fenetre) => fenetre.signals(),
+            Self::Graphismes => Signals::NONE,
             Self::Legacy(_) => Signals::NONE,
         }
     }

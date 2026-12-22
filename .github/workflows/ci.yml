@@ -219,6 +219,9 @@ jobs:
           $B target/sdk/healthd-defaillant userland/tests/healthd-defaillant.c
           $B target/sdk/updated userland/services/updated/updated.c
           $B target/sdk/logd userland/services/logd/logd.c
+          $B target/sdk/graphismed userland/services/graphismed/graphismed.c
+          cc -Wall -Wextra -Werror -Iuserland/libs/bouchaud-sdk/include -Iuserland/services/graphismed \
+            tools/display/test_graphismed_politique.c -o target/sdk/test-graphismed && target/sdk/test-graphismed
 
   host-tests:
     name: host / tests + preuves de mise a jour

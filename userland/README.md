@@ -11,6 +11,7 @@ Les composants ring 3 **natifs** de Bouchaud OS, écrits contre l'ABI native ([`
 | `services/healthd/` | service critique minimal de santé | idem |
 | `services/updated/` | installe un slot A/B à partir d'un manifeste signé (capacité de mise à jour seule) | idem, matrice `tools/ci/run_ab_rollback.sh` |
 | `services/logd/` | journal système | idem |
+| `services/graphismed/` | répartiteur graphique : 100 Hz, moteur de copie et échange de surfaces au démarrage, priorité des rendus sur les calculs | politique testée sur l'hôte (`tools/display/test_graphismed_politique.c`), Trigkey |
 | `services/composited/` | prototype de compositeur en espace utilisateur (une tranche) | prototype : le bureau réel est encore dans le noyau |
 | `tests/` | sondes natives (`native-cycles-probe`, `native-process-probe`) et un `healthd` défaillant pour le banc A/B | CI |
 

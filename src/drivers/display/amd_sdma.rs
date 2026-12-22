@@ -460,6 +460,7 @@ mod materiel {
     static ATTENTE_NS: AtomicU64 = AtomicU64::new(0);
 
     pub fn en_service() -> bool { EN_SERVICE.load(Acquire) }
+    pub fn pannes() -> u64 { PANNES.load(Relaxed) }
 
     /// `image` : le tampon ou le bureau compose, 1920 x 1080, contigu.
     fn met_en_service(e: &mut Etat) -> Result<&'static str, &'static str> {
@@ -654,32 +655,34 @@ mod materiel {
 
     /// Essai du labo. Etapes cumulees : 1 alimentation, 2 microcode, 3 anneau,
     /// remplissage et copie, 4 memoire ordinaire, 5 en service, 6 retire, 7 comparer l'image affichee. Le chien de garde redemarre une machine figee.
-    pub fn essaie(etape: u8) {
+    pub fn essaie(etape: u8) -> bool {
         if etape == 7 {
             VERIFIE.store(en_service(), Release);
-            return;
+            return en_service();
         }
         let mut garde = ETAT.lock();
         let e = garde.get_or_insert_with(Etat::default);
         if !crate::platform::pc::chien_fch::arme(60) {
             e.verdict = "sans-chien-de-garde";
-            return;
+            return false;
         }
         retire(e);
         if etape == 6 {
             crate::platform::pc::chien_fch::desarme();
             e.verdict = "retire";
-            return;
+            return true;
         }
         let affame = || {
             pause(50);
             crate::drivers::dcn_mode::releve_manques().is_some_and(|m| m.0 || m.1)
         };
         e.affame[0] = affame();
-        e.verdict = match joue(e, etape) { Ok(v) | Err(v) => v };
+        let issue = joue(e, etape);
+        e.verdict = match issue { Ok(v) | Err(v) => v };
         e.affame[1] = affame();
         crate::platform::pc::chien_fch::desarme();
         crate::serial_println!("BOUCHAUD_SDMA etape={} verdict={} remplissage_us={} copie_us={}", etape, e.verdict, e.remplissage_us, e.copie_us);
+        issue.is_ok()
     }
 
     pub fn releve_json(t: &mut impl Write) {
@@ -705,7 +708,7 @@ mod materiel {
     }
 }
 #[cfg(not(test))]
-pub use materiel::{attend, compare, en_service, essaie, presente, releve_json, urgence};
+pub use materiel::{attend, compare, en_service, essaie, pannes, presente, releve_json, urgence};
 
 #[cfg(test)]
 mod tests {

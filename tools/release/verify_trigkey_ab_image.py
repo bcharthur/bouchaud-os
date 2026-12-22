@@ -12,7 +12,7 @@ import sys
 import tarfile
 from pathlib import Path
 
-SERVICES = ("serviced", "healthd", "updated", "logd")
+SERVICES = ("serviced", "healthd", "updated", "logd", "graphismed")
 
 def sha256(path: Path) -> str:
     digest = hashlib.sha256()

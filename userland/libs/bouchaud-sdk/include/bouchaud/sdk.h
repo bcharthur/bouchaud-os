@@ -178,6 +178,14 @@ static inline bo_i64 bo_process_kill(bo_handle_t proc)
 static inline bo_i64 bo_update_state(bo_handle_t cap, struct bo_update_state *out)
 { return bo__sys6(BO_NR_UPDATE_STATE, cap, (bo_u64)out, 0, 0, 0, 0); }
 /* 0: booted candidate committed (durable); 1: already the good active slot. */
+/* Graphics capability (ABI 1.9), held by serviced and handed to graphismed. */
+static inline bo_i64 bo_graphics_state(bo_handle_t cap, struct bo_graphics_state *out)
+{ return bo__sys6(BO_NR_GRAPHICS_STATE, cap, (bo_u64)out, 0, 0, 0, 0); }
+static inline bo_i64 bo_graphics_order(bo_handle_t cap, bo_u32 order, bo_u64 a, bo_u64 b)
+{ return bo__sys6(BO_NR_GRAPHICS_ORDER, cap, order, a, b, 0, 0); }
+static inline bo_i64 bo_graphics_loads(bo_handle_t cap, struct bo_graphics_load *out, bo_u64 max)
+{ return bo__sys6(BO_NR_GRAPHICS_LOADS, cap, (bo_u64)out, max, 0, 0, 0); }
+
 static inline bo_i64 bo_update_commit_health(bo_handle_t cap)
 { return bo__sys6(BO_NR_UPDATE_COMMIT_HEALTH, cap, 0, 0, 0, 0, 0); }
 /* Install into the INACTIVE slot (right UPDATE_INSTALL, updated only).
@@ -225,6 +233,8 @@ static inline bo_i64 bo_posix_read(bo_i64 fd, void *buf, bo_u64 len)
 { return bo__sys6(0 /* read */, (bo_u64)fd, (bo_u64)buf, len, 0, 0, 0); }
 static inline bo_i64 bo_posix_write(bo_i64 fd, const void *buf, bo_u64 len)
 { return bo__sys6(1 /* write */, (bo_u64)fd, (bo_u64)buf, len, 0, 0, 0); }
+static inline bo_i64 bo_posix_fsync(bo_i64 fd)
+{ return bo__sys6(74 /* fsync */, (bo_u64)fd, 0, 0, 0, 0, 0); }
 static inline bo_i64 bo_posix_close(bo_i64 fd)
 { return bo__sys6(3 /* close */, (bo_u64)fd, 0, 0, 0, 0, 0); }
 

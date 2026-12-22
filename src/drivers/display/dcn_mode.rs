@@ -184,6 +184,14 @@ mod materiel {
         efface_manques(r);
         Some(m)
     }
+    /// Frequence mesuree a la derniere bascule, et l'ecran manque-t-il de
+    /// donnees ? Lecture seule : les temoins restent leves.
+    pub fn mesure_mhz() -> u32 {
+        MESURE_MHZ.load(Ordering::Relaxed)
+    }
+    pub fn affame() -> bool {
+        Registres::ouvre().is_some_and(|r| { let m = manques(r); m.0 || m.1 })
+    }
     /// L'ecran attend d'etre confirme : secondes restantes.
     pub fn a_confirmer() -> Option<u64> {
         echeance_ns().map(|l| l.saturating_sub(monotonic_ns()).div_ceil(1_000_000_000))
@@ -622,7 +630,7 @@ mod materiel {
     }
 }
 #[cfg(not(test))]
-pub use materiel::{a_confirmer, alterne, demande, echeance_ns, pixel_khz, releve_json, releve_manques, sert};
+pub use materiel::{a_confirmer, affame, alterne, mesure_mhz, demande, echeance_ns, pixel_khz, releve_json, releve_manques, sert};
 
 #[cfg(test)]
 mod tests {

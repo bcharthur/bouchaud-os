@@ -361,10 +361,10 @@ def verifie_brdp_embarque(construction: Path, jeton: str) -> None:
 # reference absente, artefact invalide, fichier absent de l'image construite.
 
 COMPOSANTS_OBLIGATOIRES = {"ladybird": "present", "composited": "present"}
-SERVICES_OBLIGATOIRES = ("serviced", "healthd", "updated", "logd", "ota")
+SERVICES_OBLIGATOIRES = ("serviced", "healthd", "updated", "logd", "ota", "graphismed")
 # Executables reels (fichier, ou lien physique vers un fichier), non vides, 0755.
 EXECUTABLES_OBLIGATOIRES = (
-    "bin/serviced", "bin/healthd", "bin/updated", "bin/logd", "bin/bo-ota", "bin/composited",
+    "bin/serviced", "bin/healthd", "bin/updated", "bin/logd", "bin/bo-ota", "bin/graphismed", "bin/composited",
     "bo-navigateur",
     "usr/libexec/ladybird/BouchaudBrowserHost", "usr/libexec/ladybird/BouchaudServices",
     "usr/libexec/ladybird/Compositor", "usr/libexec/ladybird/ImageDecoder",

@@ -253,14 +253,14 @@ case "$SCENARIO" in sante|sante-ko|sans-vidange|seconde-cle|mise-a-jour|sans-cle
   # critical services (health contract v3: healthd, updated, logd). In sante-ko the
   # CANDIDATE's critical service fails.
   SDK=userland/libs/bouchaud-sdk/build-program.sh
-  for prog in services/serviced/serviced services/healthd/healthd services/updated/updated services/logd/logd tests/healthd-defaillant; do
+  for prog in services/serviced/serviced services/healthd/healthd services/updated/updated services/logd/logd services/graphismed/graphismed tests/healthd-defaillant; do
     "$SDK" "$TRAVAIL/$(basename $prog)" "userland/$prog.c"
   done
   # BOUCHAUD_OTA_ANNEAU3_V1 : l'agent OTA de l'anneau 3 (service `ota` de
   # serviced, non critique), avec la CA de banc quand le banc en a une.
   if [ -n "${BOUCHAUD_CA_BANC_DEV:-}" ]; then tools/release/build_bo_ota.sh "$TRAVAIL/bo-ota" --banc
   else tools/release/build_bo_ota.sh "$TRAVAIL/bo-ota"; fi
-  systeme="bin/serviced=$TRAVAIL/serviced bin/updated=$TRAVAIL/updated bin/logd=$TRAVAIL/logd bin/bo-ota=$TRAVAIL/bo-ota"
+  systeme="bin/serviced=$TRAVAIL/serviced bin/updated=$TRAVAIL/updated bin/logd=$TRAVAIL/logd bin/bo-ota=$TRAVAIL/bo-ota bin/graphismed=$TRAVAIL/graphismed"
   critique_b=$TRAVAIL/healthd; { [ "$SCENARIO" = sante-ko ] || [ "$SCENARIO" = ota-rollback ]; } && critique_b=$TRAVAIL/healthd-defaillant
   critique_a=$TRAVAIL/healthd; [ "$SCENARIO" = echecs-repetes ] && critique_a=$TRAVAIL/healthd-defaillant
   ramdisk "$OUT/slot-b/ramdisk" $systeme "bin/healthd=$critique_b"
