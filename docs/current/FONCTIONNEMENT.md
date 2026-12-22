@@ -154,7 +154,7 @@ Ladybird enregistre dans `/persist/Downloads`, ou dans `/tmp` quand son profil e
 |---|---|---|
 | Programme Linux x86-64 (statique, musl, glibc) | copié dans `/home/atelier/Applications/NOM`, durable | bibliothèques Debian de l'image LAB complète pour la glibc |
 | AppImage | copiée puis dépliée, sans FUSE | idem |
-| Programme Windows | copié, lancé par Wine | le paquet `wine`, à installer d'abord |
+| Programme Windows | copié, lancé par Wine | Wine, que Logiciels installe seul (130 Mo la première fois) ; sans .NET |
 
 Tant qu'il reste dans Téléchargements, un programme garde le profil « non fiable » du noyau. L'installer lui donne le profil « installée » : réseau, autres programmes et JIT, mais ni périphérique ni droit système, même lancé par root. Ses réglages vont dans `/home/atelier/Applications/.maison`, conservés après désinstallation.
 
