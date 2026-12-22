@@ -16,7 +16,8 @@
 
 /// Remplit `octets` a `dst` avec `valeur`.
 pub fn remplissage(dst: u64, octets: u32, valeur: u32) -> [u32; 5] {
-    [11, dst as u32, (dst >> 32) as u32, valeur, octets - 1]
+    // Element de 32 bits ; le compte reste en octets, moins un.
+    [11 | 2 << 30, dst as u32, (dst >> 32) as u32, valeur, octets - 1]
 }
 /// Copie lineaire, 4 Mio au plus.
 pub fn copie(src: u64, dst: u64, octets: u32) -> [u32; 7] {
@@ -701,7 +702,7 @@ mod tests {
 
     #[test]
     fn paquets() {
-        assert_eq!(remplissage(0xf4_1234_5678, 4096, 7), [0xb, 0x1234_5678, 0xf4, 7, 4095]);
+        assert_eq!(remplissage(0xf4_1234_5678, 4096, 7), [0x8000_000b, 0x1234_5678, 0xf4, 7, 4095]);
         assert_eq!(copie(0xf4_0000_1000, 0xf4_0200_0000, 64), [1, 63, 0, 0x1000, 0xf4, 0x0200_0000, 0xf4]);
         assert_eq!(borne(0xf4_0000_0040, 9), [5, 0x40, 0xf4, 9]);
         // Rectangle 3 x 2 en (5, 7) : etendues et pas moins un.
