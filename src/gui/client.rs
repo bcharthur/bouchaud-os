@@ -109,6 +109,8 @@ pub struct Client {
     /// ni le recevoir -- voir `gui::presse_papiers` pour ce que cette regle
     /// ferme.
     a_le_focus: bool,
+    /// Derniere frequence d'ecran annoncee par `Configure` (millihertz).
+    frequence_annoncee: u32,
     demande_copie: Option<crate::gui::presse_papiers::DemandeCopie>,
     /// La generation du presse-papiers que ce client possede deja.
     generation_presse_papiers: u64,
@@ -137,6 +139,11 @@ pub struct BilanSurface {
     pub ecritures_sans_liberation: u64,
     pub compositions_lues: u64,
     pub compositions_mixtes: u64,
+}
+
+/// Frequence de l'ecran en millihertz, 0 tant qu'elle n'est pas mesuree.
+fn frequence_ecran() -> u32 {
+    crate::drivers::dcn_cadence::frequence_mhz_mesuree().unwrap_or(0) as u32
 }
 
 impl Client {
@@ -416,6 +423,7 @@ impl Client {
             jauge: Jauge::neuve(naissance),
             debut: crate::kernel::timer::ticks(),
             a_le_focus: false,
+            frequence_annoncee: 0,
             demande_copie: None,
             generation_presse_papiers: 0,
             onglets: false,
@@ -491,16 +499,19 @@ impl Client {
         // ete annoncee une fois par `Surface` -- avec le pas, qui ne bouge
         // jamais, et qui est ce dont le mappage depend.
         let (largeur, hauteur) = self.geometrie.logique();
+        let frequence_mhz = frequence_ecran();
         let charge = proto::Configure {
             fenetre: proto::FENETRE_PRINCIPALE,
             largeur,
             hauteur,
             focus: focus as u32,
             echelle: crate::gui::echelle_affichage(),
-            reserve: 0,
+            frequence_mhz,
         }
         .encode();
-        self.envoie(Genre::Configure, &charge);
+        if self.envoie(Genre::Configure, &charge) {
+            self.frequence_annoncee = frequence_mhz;
+        }
     }
 
     pub fn envoie_pointeur(&mut self, x: i32, y: i32, boutons: u32) {
@@ -1083,7 +1094,9 @@ impl Client {
     /// regle expliquee dans `gui::presse_papiers` : un programme en
     /// arriere-plan ne voit jamais passer ce que l'utilisateur copie ailleurs.
     pub fn synchronise_presse_papiers(&mut self, focus: bool) {
-        if self.a_le_focus != focus { self.envoie_configuration(focus); }
+        if self.a_le_focus != focus || self.frequence_annoncee != frequence_ecran() {
+            self.envoie_configuration(focus);
+        }
         self.a_le_focus = focus;
         if !focus {
             return;

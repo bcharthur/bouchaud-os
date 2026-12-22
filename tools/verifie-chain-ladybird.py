@@ -52,6 +52,7 @@ ORDRE = [
     "prepare-compositor-memoire.py",
     "prepare-skia-init.py",
     "prepare-video-rapide.py",
+    "prepare-fluidite.py",
     "prepare-echange-processus.py",
     "prepare-cookie-apres-transfert.py",
     "prepare-c22-partitions.py",

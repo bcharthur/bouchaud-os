@@ -49,6 +49,7 @@ BrowserWindow::~BrowserWindow()
     c.on_stop = nullptr;
     c.on_repaint = nullptr;
     c.on_resize = nullptr;
+    c.on_frequence = nullptr;
     c.on_zoom = nullptr;
     c.on_nouvel_onglet = nullptr;
     c.on_fermer_onglet = nullptr;
@@ -713,6 +714,11 @@ void BrowserWindow::branche_chrome()
         warnln("[LB:UI] viewport={}x{}", largeur, hauteur);
         for (auto& vue : m_vues)
             vue->reset_viewport_size(m_viewport);
+    };
+    c.on_frequence = [this](double hertz) {
+        warnln("[LB:UI] ecran_hz={:.3f}", hertz);
+        for (auto& vue : m_vues)
+            vue->suit_frequence(hertz);
     };
     c.on_zoom = [this](int pourcent) {
         if (auto* vue = vue_active())

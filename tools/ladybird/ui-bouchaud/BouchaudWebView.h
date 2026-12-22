@@ -51,6 +51,9 @@ public:
     ByteString const& lien_survole() const { return m_lien_survole; }
     void set_lien_survole(ByteString lien) { m_lien_survole = move(lien); }
 
+    /// Cadence de la page et du Compositor : la frequence de l'ecran.
+    void suit_frequence(double hertz);
+
     struct Compteurs {
         u64 trames { 0 };
         u64 trames_sans_image { 0 };
