@@ -231,13 +231,6 @@ i64 asm_fallback_handler(VM* vm, u32 pc, u8 const* instruction)
         ("SkCanvas& PaintingSurface::canvas() const\n{\n",
          "SkCanvas& PaintingSurface::canvas() const\n{\n    if (m_toile_detournee) // " + MARQUE + "\n        return *m_toile_detournee;\n"),
     ],
-    # Deux tampons : la fenetre en tient un, l'autre est en route. Au moindre
-    # retard de son accuse, le battement suivant n'a ou peindre. Le troisieme
-    # coute une image de la page (6 Mio en 1080p).
-    "Services/Compositor/BackingStoreManager.cpp": [
-        ("        bitmap_ids.ensure_capacity(2);\n        for (size_t i = 0; i < 2; ++i)\n",
-         "        bitmap_ids.ensure_capacity(3);\n        for (size_t i = 0; i < 3; ++i) // " + MARQUE + "\n"),
-    ],
     "Services/Compositor/ContextState.h": [
         ("    Optional<Gfx::IntRect> video_present_rect() const;\n",
          "    Optional<Gfx::IntRect> video_present_rect() const;\n"

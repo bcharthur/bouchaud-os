@@ -7,9 +7,8 @@ synchronisation materielle, le Compositor bat avec un minuteur a un coup relance
 APRES son travail ; la periode valait donc 17 ms PLUS le temps de peinture
 (environ 5 ms), soit 44 Hz au lieu de 60.
 
-Correction : chaque battement vise l'echeance precedente plus une periode. Un
-retard de plus d'une periode (reprise apres inactivite) repart de maintenant,
-sans rafale de rattrapage.
+Correction : chaque battement vise le creneau suivant de la grille de l'ecran
+(`chrome/CadenceGrille.h`, prouve par `test_cadence_grille.cpp`).
 
     prepare-cadence-affichage.py <ladybird-worktree>
 """
@@ -33,24 +32,24 @@ REMPLACEMENTS = [
     ("    int fallback_interval_ms() const\n    {\n",
      "    // " + MARQUE + "\n"
      "    int delai_avant_echeance_ms()\n    {\n"
-     "        auto const periode = AK::Duration::from_microseconds(static_cast<i64>(1'000'000.0 / m_refresh_rate + 0.5));\n"
-     "        auto const maintenant = MonotonicTime::now();\n"
-     "        if (!m_echeance.has_value())\n"
-     "            m_echeance = maintenant;\n"
-     "        // Le prochain creneau de la GRILLE : une image de 11 ms en perd un, pas\n"
-     "        // deux. Une echeance encore devant nous reste la bonne, sauf reveil en\n"
-     "        // avance (moins d'une demi-periode) : c'est le creneau qu'on vient de servir.\n"
-     "        auto const retard_us = (maintenant - *m_echeance).to_microseconds();\n"
-     "        auto const periode_us = periode.to_microseconds();\n"
-     "        if (retard_us * 2 > -periode_us)\n"
-     "            m_echeance = *m_echeance + AK::Duration::from_microseconds((max<i64>(retard_us, 0) / periode_us + 1) * periode_us);\n"
-     "        auto const reste_us = (*m_echeance - maintenant).to_microseconds();\n"
-     "        return reste_us > 1500 ? static_cast<int>((reste_us + 500) / 1000) : 1;\n    }\n\n"
-     "    Optional<MonotonicTime> m_echeance;\n\n"
+     "        // Deux demandes dans un meme battement (video, puis defilement) visent\n"
+     "        // le meme creneau, meme si la peinture entre les deux a ete longue.\n"
+     "        auto const reste_us = m_grille.delai_us(MonotonicTime::now().nanoseconds() / 1000, static_cast<long long>(1'000'000.0 / m_refresh_rate + 0.5));\n"
+     "        return reste_us > 1500 ? static_cast<int>((reste_us + 500) / 1000) : 1;\n"
+     "    }\n"
+     "\n"
+     "    CadenceGrille m_grille;\n\n"
      "    int fallback_interval_ms() const\n    {\n", 1),
+    ("    void fire()\n    {\n        m_tick_callback();\n",
+     "    void fire()\n    {\n        m_grille.sert();\n        m_tick_callback();\n", 1),
+    ("#include <Compositor/VSyncScheduler.h>\n",
+     "#include <Compositor/CadenceGrille.h>\n#include <Compositor/VSyncScheduler.h>\n", 1),
     ("#include <LibCore/Timer.h>\n",
      "#include <AK/Time.h>\n#include <LibCore/Timer.h>\n", 1),
 ]
+
+grille = "CadenceGrille.h"
+(fichier.parent / grille).write_text((Path(__file__).parent / "chrome" / grille).read_text())
 
 if MARQUE not in data:
     for ancien, nouveau, attendu in REMPLACEMENTS:
