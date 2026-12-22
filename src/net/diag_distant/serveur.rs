@@ -813,6 +813,8 @@ impl Direct {
         super::vue::bloc(&mut self.file, super::vue::BLOC_DIMENSIONS,
             &[&(l as u16).to_le_bytes(), &(h as u16).to_le_bytes()]);
         crate::serial_println!("BOUCHAUD_LAB_VUE ouverte largeur={} hauteur={}", l, h);
+        // Un bureau immobile dort : qu'il donne les fenetres que le GPU pose.
+        crate::kernel::sync::reveil::INTERFACE.signale(crate::kernel::sync::reveil::Source::Explicite);
     }
 
     fn remplit(&mut self) {

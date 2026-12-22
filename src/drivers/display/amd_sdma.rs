@@ -582,22 +582,25 @@ mod materiel {
     }
 
     /// Adresse, vue du moteur, de la surface de `c`. Moteur au repos.
-    fn projette_application(s: &mut Service, c: &Couche, utiles: &[Couche]) -> Option<u64> {
+    /// `Ok(None)` : pas de place. `Err` : la purge a echoue, le moteur peut
+    /// encore suivre d'anciennes adresses et doit etre ecarte.
+    fn projette_application(s: &mut Service, c: &Couche, utiles: &[Couche]) -> Result<Option<u64>, &'static str> {
         if let Some(p) = s.places.iter().position(|&n| n == c.noeud) {
-            return Some(GART + place(p));
+            return Ok(Some(GART + place(p)));
         }
         if c.noeud == 0 || c.frames.is_empty() || c.frames.len() > PAGES_PAR_PLACE {
-            return None;
+            return Ok(None);
         }
         let libre = |n: usize| n == 0 || !utiles.iter().any(|u| u.noeud == n);
-        let p = s.places.iter().position(|&n| n == 0).or_else(|| s.places.iter().position(|&n| libre(n)))?;
+        let Some(p) = s.places.iter().position(|&n| n == 0).or_else(|| s.places.iter().position(|&n| libre(n)))
+            else { return Ok(None) };
         s.places[p] = 0;
         // Le reste de la place devient invalide : jamais la page d'une autre.
         let vides = core::iter::repeat_n(0, PAGES_PAR_PLACE - c.frames.len());
         ecrit_table(s.g, place(p), c.frames.iter().map(|&f| entree_lue(f)).chain(vides));
-        purge(s.g).ok()?;
+        purge(s.g)?;
         s.places[p] = c.noeud;
-        Some(GART + place(p))
+        Ok(Some(GART + place(p)))
     }
 
     /// Porte `zones` du bureau vers la surface `dst`, puis y amene l'ecran.
@@ -619,7 +622,14 @@ mod materiel {
         let Some(s) = garde.as_mut() else { return false };
         let mut adresses = [0u64; PLACES];
         for (a, c) in adresses.iter_mut().zip(couches) {
-            let Some(base) = projette_application(s, c, couches) else { return false };
+            let base = match projette_application(s, c, couches) {
+                Ok(Some(base)) => base,
+                Ok(None) => return false,
+                Err(_) => {
+                    ecarte(&mut garde);
+                    return false;
+                }
+            };
             *a = base + c.face as u64 * c.octets as u64;
         }
         let bureau = GART + DECALAGE.load(Acquire);
@@ -684,6 +694,14 @@ mod materiel {
         s.anneau.pousse(s.g, core::iter::once(&rectangle(mc, vers, 1920, (0, 0, 1920, 1080))[..]));
         if !jusqua(20, || s.anneau.fini(s.g)) {
             // Le moteur ecrit peut-etre encore : ne jamais rendre ce tampon.
+            core::mem::forget(relu);
+            return;
+        }
+        // Le tampon va etre rendu : le moteur ne doit plus pouvoir l'atteindre.
+        ecrit_table(s.g, 8 << 20, core::iter::repeat_n(0, (octets + 4096).div_ceil(4096)));
+        if purge(s.g).is_err() {
+            ecarte(&mut garde);
+            PERDU.store(true, Release);
             core::mem::forget(relu);
             return;
         }

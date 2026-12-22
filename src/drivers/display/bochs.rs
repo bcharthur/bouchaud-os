@@ -270,11 +270,11 @@ pub fn trame_possible() -> bool {
 }
 
 /// BOUCHAUD_COMPOSITION_DIRECTE_V1 : le moteur de copie AMD pose-t-il les
-/// fenetres a l'ecran sans passer par l'image du bureau ? Pas pendant une vue
-/// distante, qui lit cette image (meme regle que le curseur materiel).
+/// fenetres a l'ecran sans passer par l'image du bureau ? Une vue distante, qui
+/// lit cette image, la recoit de `composition::sert_la_vue`, a sa cadence.
 pub fn composition_directe() -> bool {
     crate::drivers::dcn_echange::actif() && crate::drivers::amd_sdma::directe()
-        && width() == 1920 && !crate::net::diag_distant::VUE.active()
+        && width() == 1920
 }
 
 /// `(voulue, trames fermees, regions differees)`.

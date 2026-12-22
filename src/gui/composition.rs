@@ -241,6 +241,42 @@ pub fn materialise(wins: &[Win]) {
     }
 }
 
+/// BOUCHAUD_VUE_ET_DIRECTE_V1 : l'ecran garde sa composition directe pendant
+/// une vue distante. Les fenetres posees par le GPU ne rejoignent l'image du
+/// bureau que vingt fois par seconde : le reseau n'en porte pas davantage, et
+/// l'ecran ne paie plus cette copie a chaque trame.
+const VUE_PERIODE_NS: u64 = 50_000_000;
+static VUE_DUE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static VUE_SERVIE_NS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// Une trame directe est partie : la vue ne l'a pas encore.
+pub fn vue_due() {
+    VUE_DUE.store(true, Ordering::Release);
+}
+
+/// Quand rappeler `sert_la_vue` ; `None` : rien a montrer.
+pub fn vue_echeance_ns() -> Option<u64> {
+    (crate::net::diag_distant::VUE.active() && VUE_DUE.load(Ordering::Acquire))
+        .then(|| VUE_SERVIE_NS.load(Ordering::Relaxed) + VUE_PERIODE_NS)
+}
+
+pub fn sert_la_vue(wins: &[Win], maintenant_ns: u64) {
+    use crate::net::diag_distant::VUE;
+    if !vue_echeance_ns().is_some_and(|e| e <= maintenant_ns) {
+        return;
+    }
+    VUE_DUE.store(false, Ordering::Release);
+    VUE_SERVIE_NS.store(maintenant_ns, Ordering::Relaxed);
+    VUE.debut_trame();
+    materialise(wins);
+    VUE.fin_trame();
+    for f in COURANT.lock().fenetres.iter().flatten() {
+        for v in &f.visibles[..f.n] {
+            VUE.presente(v.x.max(0) as usize, v.y.max(0) as usize, v.l.max(0) as usize, v.h.max(0) as usize);
+        }
+    }
+}
+
 /// Les morceaux poses par le GPU pour la fenetre `id` a cette trame.
 pub fn morceaux_gpu(id: u64) -> Option<([R; MORCEAUX_MAX], usize)> {
     if !EN_TRAME.load(Ordering::Acquire) {
