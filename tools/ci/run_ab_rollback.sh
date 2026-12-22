@@ -74,6 +74,8 @@ if [ "$SCENARIO" = mise-a-jour-morts ]; then SCENARIO=mise-a-jour; VARIANTE=mort
 OUT=${2:-target/ab-rollback-$SCENARIO}
 TOOLCHAIN=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
 FEATURES=uefi-boot,reference-bringup,reference-desktop
+# BO_QEMU_KVM=1 : sous KVM (meme verdict, plus vite sur un poste de travail).
+ACCEL=(-cpu max); [ "${BO_QEMU_KVM:-0}" = 1 ] && ACCEL=(-enable-kvm -cpu host)
 BOOT_DELAI_S=${BO_AB_BOOT_S:-150}
 rm -rf "$OUT"; mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
@@ -526,7 +528,7 @@ for i in $(seq 1 "$nb"); do
   MONITEUR=(); moniteur="$TRAVAIL/m$i.sock"
   [ "$SCENARIO" = ota-reseau ] && MONITEUR=(-monitor "unix:$moniteur,server=on,wait=off")
   lien=actif; t_coupe=0
-  qemu-system-x86_64 -machine q35 -m 2048 -smp 2 -cpu max \
+  qemu-system-x86_64 -machine q35 -m 2048 -smp 2 "${ACCEL[@]}" \
     -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
     -drive if=pflash,format=raw,unit=1,file="$OUT/vars.fd" \
     -drive if=none,id=disque,format=raw,file="$OUT/disque-ab.img" \

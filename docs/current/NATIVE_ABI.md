@@ -1,4 +1,4 @@
-# ABI native Bouchaud — v1.8 (version du noyau et du SDK)
+# ABI native Bouchaud — v1.9 (version du noyau et du SDK)
 
 **Source de vérité du contrat :** `src/kernel/native/abi/{types,numbers,wire}.rs`.
 **Description C unique :** `userland/libs/bouchaud-sdk/include/bouchaud/abi.h` (+ wrappers `sdk.h`).
@@ -22,8 +22,9 @@ Un programme natif n'inclut que `bouchaud/sdk.h`, définit `int bo_main(const st
 | 1.6 | `SHM_FILL_RECT` (0x44) |
 | 1.7 | `SHM_MAP` / `SHM_UNMAP` (projection de mémoire partagée). |
 | 1.8 | `WAITSET_ADD` : argument 3 = masque d'intérêt ; 0 = tout sauf `WRITABLE` (un canal ouvert est presque toujours inscriptible, et le surveiller par défaut empêchait `WAITSET_WAIT` de dormir). |
+| 1.9 | objet **Graphismes** (kind 9), droit `GRAPHICS_CONTROL` (bit 11), `GRAPHICS_STATE` (0xA0), `GRAPHICS_ORDER` (0xA1), `GRAPHICS_LOADS` (0xA2) |
 
-La version 1.8 est attestée par `ABI_MAJOR` et `ABI_MINOR` dans `types.rs` sur le main de référence. Les numéros et droits des additions sont décrits ci-dessous ; les structures binaires exactes et le SDK priment. Inventaire statique, pas nouvelle qualification de tous les appels.
+La version 1.9 est attestée par `ABI_MAJOR` et `ABI_MINOR` dans `types.rs` sur le main de référence. Les numéros et droits des additions sont décrits ci-dessous ; les structures binaires exactes et le SDK priment. Inventaire statique, pas nouvelle qualification de tous les appels.
 
 ## 2. Appels
 
@@ -60,17 +61,22 @@ Espace de noms `0x424F_0000 + n` (disjoint des numéros Linux). Retour : `>= 0` 
 | 0x92 | `fenetre_configure(fenetre, largeur, hauteur, focus)` | WRITE | zone utile et foyer |
 | 0x93 | `fenetre_ferme(fenetre)` | WRITE | demande de fermeture polie |
 | 0x94 | `fenetre_entree(fenetre, genre, a, b, c, d)` | WRITE | route une entrée au client |
+| 0xA0 | `graphics_state(cap, etat*)` | INSPECT | mode, échange, copies GPU, trames et créneaux manqués cumulés, empreinte du noyau |
+| 0xA1 | `graphics_order(cap, ordre, a, b)` | GRAPHICS_CONTROL | étape du moteur de copie, échange de surfaces, mode natif avec retour automatique, confirmation, classe d'un processus ; `DeviceError` = refusé par le matériel |
+| 0xA2 | `graphics_loads(cap, charges*, max)` | INSPECT | un enregistrement par processus utilisateur (`max` ≤ 256) : parent, fenêtre, focus, temps processeur, plus longue salve en cours |
 
 **Aucun appel ne crée librement un objet Update.** Le noyau en donne deux à `/bin/serviced system` au lancement : santé (`INSPECT|UPDATE_HEALTH|DUP|TRANSFER`) et installation (`INSPECT|UPDATE_INSTALL|TRANSFER`), que serviced passe atténuée (`INSPECT|UPDATE_INSTALL`) à `updated` seul. Voir [UPDATE_RECOVERY.md](UPDATE_RECOVERY.md).
 
 **Aucun appel ne crée librement un objet Display ni un objet Fenetre.** Le noyau les donne au seul `/bin/composited` qu'il lance lui-même (ni DUP ni TRANSFER). Une `Fenetre` signale READABLE quand le client a écrit, PEER_CLOSED quand il est mort ; la fermer met fin au client. Voir [FENETRES_RING3_PLAN.md](FENETRES_RING3_PLAN.md).
 
+**Aucun appel ne crée un objet Graphismes.** Le noyau le donne à `/bin/serviced system`, qui le passe à `/bin/graphismed` atténué à `INSPECT|GRAPHICS_CONTROL`. La classe ne peut être changée que pour la famille d'une fenêtre ouverte : un service ou un fil noyau rend `AccessDenied`.
+
 ## 3. Objets, handles, droits
 
 - **Handle** : identifiant opaque **local au processus** (slot 32 bits + génération 31 bits ; bit 63 nul). Un handle fermé puis réutilisé change de génération : l'ancien identifiant rend `BadHandle` (pas d'ABA).
 - **Objet** : compté par références. Il vit tant qu'un handle, un message en file ou un waitset le référence.
-- **Droits** (`READ WRITE SIGNAL MAP DUP TRANSFER INSPECT WAIT UPDATE_HEALTH UPDATE_INSTALL DISPLAY_PRESENT`) : attachés au **handle**, pas à l'objet. Ils ne croissent jamais : `dup` et `send_attenuated` intersectent.
-- **Types** : Channel (1), Event (2), WaitSet (3), SharedRegion (4), Process (5), Update (6), Display (7), Fenetre (8).
+- **Droits** (`READ WRITE SIGNAL MAP DUP TRANSFER INSPECT WAIT UPDATE_HEALTH UPDATE_INSTALL DISPLAY_PRESENT GRAPHICS_CONTROL`) : attachés au **handle**, pas à l'objet. Ils ne croissent jamais : `dup` et `send_attenuated` intersectent.
+- **Types** : Channel (1), Event (2), WaitSet (3), SharedRegion (4), Process (5), Update (6), Display (7), Fenetre (8), Graphismes (9).
 - **DENY par défaut** : un processus neuf n'a **aucun** handle. Il ne reçoit que ce que son lanceur lui passe (§5) ou ce qu'on lui envoie par canal.
 
 ## 4. Transfert et propriété
