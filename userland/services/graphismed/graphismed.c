@@ -25,12 +25,13 @@
 #define MARK_PATH     "/persist/graphismed.etat"
 #define CLASS_LOGS    40
 
-enum phase { WAIT_DESKTOP, GPU, FLIP, NATIVE, NATIVE_UP, WATCH, PROOF, CRUISE };
+enum phase { WAIT_DESKTOP, GPU, FLIP, NATIVE, NATIVE_UP, WATCH, PROOF, CRUISE, REARM };
 
 static bo_handle_t gfx;
 static enum phase phase;
 static bo_u64 phase_at, first_frame_at, faults_seen, summary_at, class_changes, class_logged;
-static bo_u32 gpu_step;
+static bo_u32 gpu_step, rearms;
+static bo_u64 fault_at;   /* 0: no fault waiting for a new start */
 static struct gp_guard guard;
 static struct gp_trial trial;
 static int cleared, proven;
@@ -199,6 +200,23 @@ static void display(const struct bo_graphics_state *s)
         /* Somebody chose the native mode by hand and it holds: trust it again. */
         if (guard.mark == GP_REST && !proven && (s->flags & BO_GFX_NATIVE_ACTIVE) && !(s->flags & BO_GFX_UNCONFIRMED))
             to(PROOF);
+        else if (fault_at && gp_may_rearm(s->gpu_faults, rearms, t - fault_at)) {
+            rearms++;
+            fault_at = 0;
+            gpu_step = 1;
+            say("copies=relance", "essai", rearms);
+            to(REARM);
+        }
+        return;
+    case REARM:     /* the same proofs as at boot, one per tick */
+        if (!order(BO_GFX_GPU_STEP, gpu_step)) {
+            say("copies=processeur", "etape_refusee", gpu_step);
+            fault_at = t;
+            to(CRUISE);
+        } else if (++gpu_step > 5) {
+            say("copies=gpu reprise=1", "essai", rearms);
+            to(CRUISE);
+        }
         return;
     }
 }
@@ -229,6 +247,7 @@ static void tick(void)
     display(&s);
     if (s.gpu_faults != faults_seen && phase > GPU) {
         faults_seen = s.gpu_faults;
+        fault_at = now();
         say("copies=processeur raison=panne_gpu", "pannes", (bo_i64)s.gpu_faults);
     }
     n = bo_graphics_loads(gfx, loads, GP_PROCS);

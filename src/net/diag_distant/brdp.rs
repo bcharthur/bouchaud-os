@@ -297,7 +297,7 @@ impl Commande {
             // Une capture et une entree synthetique sont des actes : audites.
             Commande::EcranCapture { .. } | Commande::Souris { .. } | Commande::Touche { .. } |
             Commande::DcnMode { action: 1..=4 | 6..=7, .. } |
-            Commande::GpuSdma { etape: 1..=9 } |
+            Commande::GpuSdma { etape: 1..=11 } |
             Commande::DcnEcrit { .. } | Commande::HdaVerbe { .. })
     }
 
@@ -973,7 +973,7 @@ pub fn analyse(ligne: &[u8]) -> Result<Commande, Erreur> {
             start: entier_borne(ligne, "start", 0, 0xf_ffff)? as u32,
             combien: entier_borne(ligne, "n", 1, SERIAL_READ_MAX as u64)? as u16,
         }),
-        b"gpu sdma" => Ok(Commande::GpuSdma { etape: entier_borne(ligne, "etape", 0, 9)? as u8 }),
+        b"gpu sdma" => Ok(Commande::GpuSdma { etape: entier_borne(ligne, "etape", 0, 11)? as u8 }),
         b"dcn mode" => Ok(Commande::DcnMode {
             action: entier_borne(ligne, "action", 0, 7)? as u8,
             delai_s: entier_borne(ligne, "delai", 5, 3600)? as u16,

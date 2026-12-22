@@ -46,6 +46,17 @@ static inline int gp_native_holds(const struct bo_graphics_state *s, struct gp_t
         && missed * 50 <= frames + 50;
 }
 
+/* ---- bringing the copy engine back ----------------------------------------- */
+/* A fault sends every copy back to the CPU. The engine is worth another start,
+ * from scratch, once the desktop has settled -- but one that keeps failing is
+ * left alone until the next boot. */
+#define GP_REARM_AFTER  (20000 * GP_MS)
+#define GP_REARM_MAX    3
+static inline int gp_may_rearm(bo_u64 faults, bo_u32 rearms, bo_u64 since_fault)
+{
+    return faults != 0 && rearms < GP_REARM_MAX && since_fault >= GP_REARM_AFTER;
+}
+
 /* ---- graphics or compute? -------------------------------------------------- */
 /* A renderer sleeps between two frames; a computation never does. The kernel
  * gives the CPU time of the longest activation in progress (`burst_ns`): it
