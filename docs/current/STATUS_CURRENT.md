@@ -1,16 +1,32 @@
-# État au 11 décembre 2026
+# État au 22 décembre 2026
 
 | Périmètre | Constat |
 |---|---|
-| Machine réelle | Trigkey, système installé sur le SSD interne. Dernière image qualifiée : `e41a2aba`, emplacement B, santé confirmée, pilotage à distance et mise à jour A/B fonctionnels. |
-| Code | `main` reçoit en une livraison le travail mené sur les branches depuis le 4 décembre (385 commits). Les anciennes PR sont fusionnées ou fermées. |
+| Machine réelle | Trigkey, système installé sur le SSD interne. Dernière image qualifiée : `ab8cb476`, santé confirmée, pilotage à distance et mise à jour A/B fonctionnels. |
 | Méthode | `main` = production, une branche `features/` ou `fix/` par changement ([CONTRIBUTING.md](../../CONTRIBUTING.md)). |
 
 ## Vérifié sur la machine réelle
 - Installation sur le SSD, démarrage sans clé, mise à jour A/B (A→B et B→A).
 - Bureau, widgets BouchaudVisuels, icônes du dock, ouverture du centre de contrôle, ouverture des Réglages (page Système).
 - Ethernet, HTTPS ; Wi-Fi WPA2 avec navigation ; recherche Bluetooth ([détail](WIFI_BT_QUALIFICATION.md)).
+- Écran à 100 Hz natifs, échange de page et copies du bureau par le GPU : [mesures](#affichage-mesuré-le-22-décembre).
 - Capture d'écran à distance et souris synthétique du laboratoire.
+
+## Affichage, mesuré le 22 décembre
+
+Bureau au repos, fond animé, 1920×1080, mesuré sur le Trigkey. La fréquence vient du compteur de trames de l'écran.
+
+| Mesure | Avant (`e6b83eae`, 60 Hz) | Processeur, 100 Hz (`92e57032`) | GPU, 100 Hz (`ab8cb476`) |
+|---|---|---|---|
+| Fréquence de l'écran | 60,00 Hz | 100,005 Hz pendant 610 s | 100,004 Hz pendant 610 s |
+| Rendu p95 | 8,2 à 8,7 ms | 4,61 ms | 3,42 ms |
+| Rendu p99 / pire | non relevé | 4,75 / 5,99 ms | 3,53 / 12,87 ms |
+| Présentation, coût processeur | ~1,0 ms | 1,02 ms | 0,012 ms |
+| Créneaux manqués | non relevé | 0 sur 61 008 trames | 0 sur 61 007 trames |
+
+Le flux distant ne change pas ces chiffres (p95 4,57 ms avec, 4,64 ms sans, à 100 Hz). Huit images affichées par le GPU, relues de sa mémoire, sont identiques au bureau composé. Arthur a confirmé devant l'écran, moteur GPU en service : image présente, stable, sans clignotement.
+
+La charge du bureau a changé pendant les 610 s de la dernière colonne (médiane tombée à 0,8 ms) : 12 images y ont été remplacées par une plus récente avant affichage, et le pire rendu vient de cette fenêtre. Ce n'est pas une comparaison à charge égale ; sur 15 s à charge égale, le p95 passe de 4,56 à 3,42 ms.
 
 ## Vérifié dans l'émulateur seulement
 - Réglages : pages Services, Matériel, Écran, Wi-Fi ; volume affiché, luminosité et mode sombre actionnés ; recherche Wi-Fi et Bluetooth lancée sans radio.

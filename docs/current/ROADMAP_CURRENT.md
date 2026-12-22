@@ -1,12 +1,13 @@
 # Feuille de route
 
-Au 11 décembre 2026, dans l'ordre :
+Au 22 décembre 2026, dans l'ordre :
 
 1. **Réglages complets** ([audit](REGLAGES.md)) : Wi-Fi avec mot de passe à l'écran, appairage Bluetooth, clavier et souris, date et langue, mises à jour et redémarrage depuis l'interface.
 2. **Son** : trouver pourquoi rien ne sort (HDMI et jack), détecter la prise.
 3. **Navigateur au quotidien** : vidéo fluide mesurée, onglets multiples, téléchargements.
-4. **Matériel** : capteurs, nom des ports USB, GPU AMD.
-5. **Se développer lui-même** : écrire une demande dans Bouchaud OS, faire modifier et construire le code, installer la mise à jour et redémarrer depuis la machine.
+4. **GPU AMD** : activer au démarrage le 100 Hz et les copies SDMA une fois l'endurance acquise, puis ouvrir le moteur 3D pour le fond, la transparence et le flou.
+5. **Matériel** : capteurs, nom des ports USB.
+6. **Se développer lui-même** : écrire une demande dans Bouchaud OS, faire modifier et construire le code, installer la mise à jour et redémarrer depuis la machine.
 
 ## Jalons de fond
 
