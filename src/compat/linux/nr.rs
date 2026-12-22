@@ -75,6 +75,9 @@ pub const SYSINFO: u64 = 99;
 pub const GETRUSAGE: u64 = 98;
 pub const TIMES: u64 = 100;
 pub const GETUID: u64 = 102;
+pub const GETRESUID: u64 = 118;
+pub const GETRESGID: u64 = 120;
+pub const FADVISE64: u64 = 221;
 pub const SYSLOG: u64 = 103;
 pub const GETGID: u64 = 104;
 pub const SETUID: u64 = 105;
@@ -134,6 +137,7 @@ pub const NEWFSTATAT: u64 = 262;
 pub const UNLINKAT: u64 = 263;
 pub const RENAMEAT: u64 = 264;
 pub const RENAMEAT2: u64 = 316;
+pub const SYMLINKAT: u64 = 266;
 pub const READLINKAT: u64 = 267;
 pub const FACCESSAT: u64 = 269;
 pub const PSELECT6: u64 = 270;
@@ -259,6 +263,9 @@ pub fn name(number: u64) -> &'static str {
         GETRLIMIT => "getrlimit",
         SYSINFO => "sysinfo",
         GETUID => "getuid",
+        GETRESUID => "getresuid",
+        GETRESGID => "getresgid",
+        FADVISE64 => "fadvise64",
         GETGID => "getgid",
         GETEUID => "geteuid",
         GETEGID => "getegid",
@@ -288,6 +295,7 @@ pub fn name(number: u64) -> &'static str {
         UNLINKAT => "unlinkat",
         RENAMEAT => "renameat",
         RENAMEAT2 => "renameat2",
+        SYMLINKAT => "symlinkat",
         READLINKAT => "readlinkat",
         FACCESSAT => "faccessat",
         PPOLL => "ppoll",
@@ -390,14 +398,14 @@ _ => "?",
 pub fn print_implemented() {
     let groups: [(&str, &[u64]); 9] = [
         ("E/S", &[READ, WRITE, OPEN, OPENAT, CLOSE, LSEEK, READV, WRITEV, PREAD64, PWRITE64, DUP, DUP2, DUP3, PIPE, PIPE2, FCNTL, IOCTL, TRUNCATE, FTRUNCATE]),
-        ("fichiers", &[STAT, LSTAT, FSTAT, NEWFSTATAT, STATX, ACCESS, FACCESSAT, READLINK, READLINKAT, GETDENTS64, GETCWD, CHDIR, MKDIR, UNLINK, RENAME, RENAMEAT, RENAMEAT2]),
+        ("fichiers", &[STAT, LSTAT, FSTAT, NEWFSTATAT, STATX, ACCESS, FACCESSAT, READLINK, READLINKAT, SYMLINK, SYMLINKAT, GETDENTS64, GETCWD, CHDIR, MKDIR, UNLINK, RENAME, RENAMEAT, RENAMEAT2]),
         ("attente", &[POLL, PPOLL, SELECT, EPOLL_CREATE1, EPOLL_CTL, EPOLL_WAIT, EVENTFD2, TIMERFD_CREATE, TIMERFD_SETTIME, TIMERFD_GETTIME]),
         ("memoire", &[BRK, MMAP, MUNMAP, MPROTECT, MREMAP, MADVISE, MSYNC]),
         ("taches", &[CLONE, CLONE3, FORK, VFORK, EXECVE, WAIT4, EXIT, EXIT_GROUP, GETPID, GETPPID, GETTID, SET_TID_ADDRESS, SCHED_YIELD, FUTEX, NANOSLEEP, CLOCK_NANOSLEEP, ARCH_PRCTL, PRCTL]),
         ("signaux", &[RT_SIGACTION, RT_SIGPROCMASK, RT_SIGRETURN, RT_SIGSUSPEND, RT_SIGPENDING, SIGALTSTACK, KILL, TKILL, TGKILL, PAUSE, ALARM, SETITIMER, GETITIMER]),
         ("reseau", &[SOCKET, CONNECT, BIND, SENDTO, RECVFROM, SENDMSG, RECVMSG, SENDMMSG, RECVMMSG, SHUTDOWN, GETSOCKNAME, GETPEERNAME, SOCKETPAIR, SETSOCKOPT, GETSOCKOPT]),
         ("temps", &[CLOCK_GETTIME, CLOCK_GETRES, GETTIMEOFDAY, TIME]),
-        ("systeme", &[UNAME, SYSINFO, GETRLIMIT, PRLIMIT64, GETRANDOM, GETUID, GETEUID, GETGID, GETEGID, SCHED_GETAFFINITY, SETPRIORITY, GETPRIORITY]),
+        ("systeme", &[UNAME, SYSINFO, GETRLIMIT, PRLIMIT64, GETRANDOM, GETUID, GETEUID, GETGID, GETEGID, GETRESUID, GETRESGID, SCHED_GETAFFINITY, SETPRIORITY, GETPRIORITY]),
     ];
     let mut total = 0;
     for (title, numbers) in groups.iter() {
