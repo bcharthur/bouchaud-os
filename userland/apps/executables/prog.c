@@ -181,6 +181,11 @@ static int lance(const char *nom, char **argv)
     const char *m = manque(&f);
     if (m) return echec(m);
     if (chdir(d)) return echec("Dossier de l'application inaccessible.");
+    /* Reglages et sauvegardes : durables, et gardes apres une desinstallation. */
+    static char maison[320];
+    snprintf(maison, sizeof maison, "%s/.maison", racine());
+    mkdir(maison, 0700);
+    setenv("HOME", maison, 1);
     if (f.genre == FMT_WINDOWS || f.genre == FMT_WINDOWS_32) {
         const char *w = wine();
         snprintf(v, sizeof v, "%s/%s", racine(), ".wine");
