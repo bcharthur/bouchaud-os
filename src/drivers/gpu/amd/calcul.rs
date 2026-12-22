@@ -38,7 +38,7 @@ pub fn longueur(mots: usize) -> Option<usize> {
 }
 
 #[cfg(not(test))]
-pub(super) use materiel::{arrete, bloque, adresse_borne, confie, confie_un_blocage, demarre, dessine, etat, fini, floute, fond, place, prouve, provoque_faute, soumissions, VIVANT};
+pub(super) use materiel::{arrete, bloque, adresse_borne, confie, confie_un_blocage, demarre, dessine, etat, fini, floute, fond, libere, place, prouve, provoque_faute, soumissions, VIVANT};
 #[cfg(not(test))]
 mod materiel {
     use super::*;
@@ -248,6 +248,14 @@ mod materiel {
     pub(in super::super) fn fini(g: Gpu, numero: u32) -> bool {
         g.relecture();
         g.relit(BORNE) == numero
+    }
+
+    /// Rend a la place du moteur la borne d'un travail perdu : le moteur de
+    /// copie, qui l'attend, repart au lieu de tomber avec lui.
+    pub(in super::super) fn libere(g: Gpu, numero: u32) {
+        g.pose(BORNE, numero);
+        g.relit(BORNE);
+        g.vidange();
     }
 
     /// Confie une soumission au moteur sans attendre ; rend son numero, jamais

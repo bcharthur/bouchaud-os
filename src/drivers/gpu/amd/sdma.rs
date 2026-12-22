@@ -289,6 +289,15 @@ mod materiel {
     }
     static DECALAGE: AtomicU64 = AtomicU64::new(0);
 
+    /// La derniere copie finit-elle ? Une image entiere prend environ une
+    /// milliseconde ; au-dela de quatre, elle attend peut-etre le fond.
+    fn acheve(s: &Service) -> bool {
+        jusqua(4, || s.anneau.fini(s.g)) || {
+            super::super::bureau::delivre();
+            jusqua(8, || s.anneau.fini(s.g))
+        }
+    }
+
     /// Attend la fin du travail precedent : apres, l'image du bureau peut
     /// changer. Faux : le moteur vient d'etre ecarte, tout est a recopier.
     pub fn attend() -> bool {
@@ -304,8 +313,7 @@ mod materiel {
             return true;
         }
         let t = monotonic_ns();
-        // Une image entiere prend environ une milliseconde.
-        let ok = jusqua(8, || s.anneau.fini(s.g));
+        let ok = acheve(s);
         ATTENTE_NS.fetch_add(monotonic_ns() - t, Relaxed);
         s.depart_ns = 0;
         if !ok {
@@ -348,7 +356,7 @@ mod materiel {
             return true;
         }
         match SERVICE.lock().as_ref() {
-            Some(s) if s.depart_ns != 0 => jusqua(8, || s.anneau.fini(s.g)),
+            Some(s) if s.depart_ns != 0 => acheve(s),
             _ => true,
         }
     }
@@ -362,7 +370,7 @@ mod materiel {
         let mut garde = SERVICE.lock();
         let Some(s) = garde.as_mut() else { return };
         let Some(p) = s.places.iter().position(|&n| n == noeud && n != 0) else { return };
-        if !jusqua(8, || s.anneau.fini(s.g)) {
+        if !acheve(s) {
             ecarte(&mut garde);
             PERDU.store(true, Release);
             return;
@@ -579,7 +587,7 @@ mod materiel {
         attend();
         let mut garde = SERVICE.lock();
         // Une trame a pu partir depuis : le moteur au repos, ou ecarte.
-        if garde.as_ref().is_some_and(|s| !jusqua(8, || s.anneau.fini(s.g))) {
+        if garde.as_ref().is_some_and(|s| !acheve(s)) {
             ecarte(&mut garde);
             PERDU.store(true, Release);
         }

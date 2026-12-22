@@ -29,6 +29,8 @@ const H: u32 = 1080;
 const IMAGE: u64 = 10 << 20;
 const TABLES: [u64; 2] = [18 << 20, (18 << 20) + 0x1_0000];
 
+const TABLES_OCTETS: u64 = 0x2_0000;
+
 static EN_SERVICE: AtomicBool = AtomicBool::new(false);
 /// Generation du fond que porte la memoire graphique.
 static EPOQUE: AtomicU64 = AtomicU64::new(0);
@@ -87,6 +89,9 @@ pub(super) fn commence(g: Gpu) -> Result<&'static str, &'static str> {
     if image.iter().enumerate().step_by(61).any(|(i, v)| g.relit(IMAGE + 4 * i as u64) != *v) {
         return Err("fond-mal-monte");
     }
+    // La table part a chaque avance du champ : mot par mot en memoire non
+    // cachee, elle coutait 1,5 ms par trame, plus que le calcul evite.
+    crate::kernel::vmm::passe_en_ecriture_combinee(g.mem(TABLES[0]) as u64, TABLES_OCTETS)?;
     calcul::place(g, calcul::VIVANT, FOND);
     calcul::prouve(g)?;
     {
@@ -128,6 +133,9 @@ static REPRISE_NS: AtomicU64 = AtomicU64::new(0);
 
 fn perd(t: &mut Trame, cause: &str) {
     EN_SERVICE.store(false, Release);
+    if let (Some(g), true) = (t.g, t.attendu != 0) {
+        calcul::libere(g, t.attendu);
+    }
     (t.n, t.attendu) = (0, 0);
     PERTES.fetch_add(1, Relaxed);
     crate::serial_println!("BOUCHAUD_AMD_BUREAU fond=processeur cause={}", cause);
@@ -149,6 +157,15 @@ pub fn pret(epoque: u64) -> bool {
     true
 }
 
+/// Le moteur de copie attend trop : si c'est apres nous, le liberer.
+pub(super) fn delivre() {
+    let mut t = TRAME.lock();
+    let (Some(g), attendu) = (t.g, t.attendu) else { return };
+    if attendu != 0 && !calcul::fini(g, attendu) {
+        perd(&mut t, "copie-en-attente");
+    }
+}
+
 /// Les rectangles de cette trame, et le champ s'il a change.
 pub fn prepare(zones: &[R], champ: Option<(u32, impl Iterator<Item = i32>)>) {
     let mut t = TRAME.lock();
@@ -160,9 +177,14 @@ pub fn prepare(zones: &[R], champ: Option<(u32, impl Iterator<Item = i32>)>) {
     t.table ^= 1;
     t.colonnes = colonnes;
     let ou = TABLES[t.table];
+    let mut dernier = ou;
     for (i, v) in table.enumerate() {
-        g.pose(ou + 4 * i as u64, v as u32);
+        dernier = ou + 4 * i as u64;
+        g.pose(dernier, v as u32);
     }
+    // Les ecritures combinees sortent du processeur avant la sonnette.
+    unsafe { core::arch::asm!("sfence", options(nostack, preserves_flags)) };
+    g.relit(dernier);
     DEPOT_NS.fetch_add(monotonic_ns() - debut, Relaxed);
 }
 
