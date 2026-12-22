@@ -46,7 +46,8 @@ pub const GFX: [(&str, u32, bool); 31] = [
     ("hub_faute_bas", GC_SEG0 + 0x084c, true),
     // Memoire reservee (Mio) et processeur de securite.
     ("memoire_mio", 0x0d20 + 0x00c3, true),
-    ("psp_vivant", 0x1_6000 + 0x91, true),
+    // Signe de vie : une valeur qui change a chaque demarrage.
+    ("psp_vivant", 0x1_6000 + 0x91, false),
     ("psp_version", 0x1_6000 + 0x7a, true),
     ("smu_reponse", 0x1_629a, false),
 ];
