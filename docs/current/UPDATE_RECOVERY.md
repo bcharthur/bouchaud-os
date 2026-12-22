@@ -38,6 +38,19 @@ La **politique** (candidat, bon, mauvais, essais, rollback, échecs répétés, 
 
 Partitions trouvées **par type GPT sur le disque de démarrage**, jamais par numéro.
 
+### Taille d'un slot
+
+SYS-A et SYS-B font 107 Mio chacun sur les disques en service ; les agrandir exige de réécrire tout le disque. Un slot est une image unique : chargeur, noyau, `boot.json` et le système complet compressé en **zstd** (`BOUCHAUD_RAMDISK_ZSTD_V1`). Une seule signature couvre le tout, donc une mise à jour reste entière ou absente.
+
+| Système complet du 22/12/2026 (257 Mo en clair) | Compressé |
+|---|---|
+| gzip -9 (avant) | 97,3 Mo, 0,3 Mo de marge |
+| zstd -19, fenêtre 16 Mio | 73,5 Mo, environ 24 Mo de marge |
+
+- Le noyau lit la taille dans l'en-tête, réserve la mémoire, décompresse et exige longueur et somme de contrôle (`system/ramdisk-core`). Il accepte encore les images gzip.
+- La construction affiche `SLOT_MARGE … marge=… alerte=…` : `alerte=1` sous 10 Mio, refus si le contenu ne tient pas.
+- Prochaines réserves si la marge fond : `install/kernel-x86_64` (copie du noyau du slot, 4,5 Mo) et `freedoom1.wad` (10 Mo), qui peut devenir un paquet hors du slot.
+
 ## Invariants
 
 - **I1–I6** (update-core) : actif toujours Bon ; essais bornés ; jamais de boot d'un slot Vide/Mauvais ; deux copies, la plus ancienne réécrite ; aucune installation sur l'actif ni sur le slot en cours (`running_slot != update_target`).
