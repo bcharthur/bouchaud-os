@@ -8,17 +8,20 @@ Le bureau et le gestionnaire de fenêtres gardent des responsabilités ring 0 ; 
 
 ## Écran et GPU du Trigkey (AMD Cezanne, DCN 2.1)
 
-Rien de ce qui suit ne démarre seul : le micrologiciel laisse l'écran en 1080p60, le bureau compose au processeur et y copie ses zones changées. Le reste s'active à la main, se défait à la main, et disparaît au redémarrage.
+Le micrologiciel laisse l'écran en 1080p60, le bureau compose au processeur et y copie ses zones changées. Le service ring 3 `graphismed` essaie ensuite les étages ci-dessous, les garde s'ils tiennent et revient à ce point de départ sinon ; les ordres BRDP servent au laboratoire.
 
 | Étage | Fichier | Activation | Retour |
 |---|---|---|---|
 | 1080p à 100 Hz natifs | `dcn_mode.rs`, `dcn_atom_exec.rs` | toucher la fréquence dans le centre de contrôle, ou ordre BRDP `dcn mode`, action 1 | seul après 15 s sans confirmation |
 | Trois surfaces, échange au retour vertical | `dcn_echange.rs` | ordre `dcn mode`, action 6 | action 7, panne ou panique : surface du micrologiciel |
 | Copies et échange par le GPU (SDMA) | `amd_sdma.rs` | ordre `gpu sdma`, étape 5 | étape 6, moteur muet : copie au processeur |
+| Fenêtres posées directement (SDMA) | `amd_sdma.rs`, `gui/composition.rs` | avec l'étage précédent ; étape 8 | étape 9, vue distante ouverte, panne : le bureau les recopie |
 
 **Fréquence.** Le mode vient de l'EDID du moniteur, jamais d'un choix : 1080p100 est le plus rapide que cet écran annonce. Les tables ATOM de la ROM vidéo sont exécutées par `dcn_atom_exec.rs`, dont la suite d'écritures est identique à celle de l'interpréteur Linux sur la même ROM. La fréquence se mesure sur le compteur de trames de l'écran (OTG), jamais sur les images composées.
 
 **SDMA.** Le SMU rallume le bloc, le PSP vérifie et charge le microcode signé, une table GART rend la mémoire ordinaire lisible en cohérence avec les caches. Le moteur copie les zones changées, puis écrit lui-même l'adresse de la page à afficher ; le processeur n'attend pas. Le microcode n'est pas versionné ([dépendances](DEPENDENCIES_AND_LICENSES.md)). Pendant les essais, le chien de garde du chipset (`chien_fch.rs`) redémarre une machine figée.
+
+**Composition directe.** Une fenêtre à deux tampons n'est plus recopiée dans l'image du bureau : le moteur lit ses pages, projetées en lecture seule, et pose à l'écran ses morceaux visibles. Le processeur ne dessine que ce qui passe devant (menus, ombres, Dock). Un tampon n'est rendu à l'application qu'une fois sa lecture finie, et ses pages quittent la table avant d'être libérées. Bornes : sept surfaces de 16 Mio. L'étape 7 compare l'écran à l'image attendue, point par point. C'est de la copie : ni mélange, ni mise à l'échelle, ni 3D.
 
 **Pas encore fait** : le dessin (fond, widgets, transparence, flou) reste au processeur. Le confier au GPU demande le moteur 3D (GFX 9) : autres microcodes, anneau graphique et programmes de calcul, dont rien n'est initialisé.
 
