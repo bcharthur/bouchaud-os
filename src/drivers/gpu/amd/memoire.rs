@@ -168,7 +168,7 @@ mod materiel {
         mc: usize,
         /// Table (dans la zone du pilote) et adresses qu'elle couvre.
         table: u64,
-        debut: u64,
+        pub(in super::super) debut: u64,
         pages: u64,
     }
     /// Affichage et moteur de copie.

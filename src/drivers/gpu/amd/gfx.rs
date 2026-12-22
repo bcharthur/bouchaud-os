@@ -72,6 +72,7 @@ mod materiel {
     use super::*;
     use crate::drivers::dcn_audio::Registres;
     use super::super::acces::{ouvre, smu};
+    use super::super::calcul;
     use super::super::memoire::{decode_faute, HUB_GFX};
     use super::super::psp;
     use crate::kernel::sync::SpinLock;
@@ -92,20 +93,57 @@ mod materiel {
 
     /// Sur ordre du labo seulement. 1 : le traducteur d'adresses du moteur
     /// graphique, VMID 0, toutes pages fermees. 2 : puis les microcodes,
-    /// verifies par le PSP ; les processeurs de commandes restent arretes.
+    /// verifies par le PSP. 3 : puis une file de calcul et sa premiere commande.
+    /// 4 : 100 000 soumissions relues. 5 : une page fermee, faute attendue.
+    /// 6 : tout arreter.
     pub fn essaie(etape: u8) -> bool {
-        if etape != 1 && etape != 2 {
-            return false;
-        }
         if !chien_fch::arme(60) {
             *ETAPE.lock() = "sans-chien-de-garde";
             return false;
         }
-        let issue = ouvre_hub().and_then(|()| if etape == 2 { charge_microcodes() } else { Ok(()) });
+        let issue = joue(etape);
         chien_fch::desarme();
-        *ETAPE.lock() = match issue { Ok(()) if etape == 2 => "microcodes-charges", Ok(()) => "hub-ouvert", Err(v) => v };
+        *ETAPE.lock() = match issue { Ok(v) | Err(v) => v };
         crate::serial_println!("BOUCHAUD_AMD_GFX etape={} verdict={}", etape, *ETAPE.lock());
         issue.is_ok()
+    }
+    fn joue(etape: u8) -> Result<&'static str, &'static str> {
+        if etape == 6 {
+            calcul::arrete(ouvre()?);
+            return Ok("arrete");
+        }
+        if etape <= 3 {
+            ouvre_hub()?;
+        }
+        if etape == 1 {
+            return Ok("hub-ouvert");
+        }
+        if etape <= 3 {
+            charge_microcodes()?;
+        }
+        if etape == 2 {
+            return Ok("microcodes-charges");
+        }
+        let g = ouvre()?;
+        if etape == 3 {
+            let issue = calcul::demarre(g).and_then(|()| calcul::prouve(g));
+            if issue.is_err() {
+                calcul::arrete(g);
+            }
+            crate::serial_println!("BOUCHAUD_AMD_CALCUL premiere_commande={:?}", issue);
+            return issue.map(|_| "commande-executee");
+        }
+        if *ETAPE.lock() == "jamais-essayee" {
+            return Err("etape-3-d-abord");
+        }
+        if etape == 4 {
+            let r = calcul::soumissions(g, 100_000)?;
+            crate::serial_println!("BOUCHAUD_AMD_CALCUL soumissions={} moyenne_ns={} pire_ns={}", r.0, r.1, r.2);
+            return Ok("soumissions-justes");
+        }
+        let (statut, adresse) = calcul::provoque_faute(g)?;
+        crate::serial_println!("BOUCHAUD_AMD_CALCUL faute={:?} adresse={:#x}", decode_faute(statut), adresse);
+        Ok("faute-nommee")
     }
     fn ouvre_hub() -> Result<(), &'static str> {
         let g = ouvre()?;

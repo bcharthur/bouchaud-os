@@ -2,6 +2,7 @@
 //! `docs/current/PILOTE_AMD_3D.md`.
 #[cfg(not(test))]
 mod acces;
+pub mod calcul;
 pub mod gfx;
 pub mod memoire;
 pub mod psp;

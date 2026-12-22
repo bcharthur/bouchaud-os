@@ -1,0 +1,282 @@
+//! Une file de calcul du GPU AMD (MEC, premier groupe, VMID 0).
+//!
+//! Etape 4 de `PILOTE_AMD_3D.md` : le moteur execute de vraies commandes PM4,
+//! ecrit en memoire et rend une borne de fin. Pas encore de programme de calcul.
+//!
+//! Sources : Linux v6.12, amdgpu (MIT) -- gfx_v9_0.c (`rlc_resume`,
+//! `mqd_init`, `kiq_init_register`, `ring_emit_fence`), soc15d.h,
+//! gc_9_1_offset.h, gc_9_1_sh_mask.h, vega10_enum.h, nbio_v7_0.c.
+
+/// Mots de l'anneau, et d'une soumission : le moteur lit par blocs de 256.
+pub const ANNEAU: usize = 4096;
+pub const BLOC: usize = 256;
+/// Commande vide d'un seul mot (`PACKET3(NOP, 0x3fff)`).
+const VIDE: u32 = paquet(0x10, 0x3fff);
+
+const fn paquet(ordre: u32, mots_moins_un: u32) -> u32 {
+    3 << 30 | (mots_moins_un & 0x3fff) << 16 | (ordre & 0xff) << 8
+}
+/// WRITE_DATA : un mot en memoire, confirme avant la suite.
+pub fn ecrit(adresse: u64, valeur: u32) -> [u32; 5] {
+    [paquet(0x37, 3), 5 << 8 | 1 << 20, adresse as u32, (adresse >> 32) as u32, valeur]
+}
+/// RELEASE_MEM : une fois tout fini et les caches vides, la borne.
+pub fn borne(adresse: u64, valeur: u32) -> [u32; 8] {
+    // CACHE_FLUSH_AND_INV_TS_EVENT ; caches L1, L2 et metadonnees.
+    let caches = 1 << 16 | 1 << 17 | 1 << 21 | 1 << 15;
+    [paquet(0x49, 6), caches | 0x14 | 5 << 8, 1 << 29, adresse as u32, (adresse >> 32) as u32, valeur, 0, 0]
+}
+/// Une soumission : les commandes, puis du vide jusqu'au bloc entier.
+pub fn soumission(commandes: &[&[u32]]) -> Option<[u32; BLOC]> {
+    let mut s = [VIDE; BLOC];
+    let mut n = 0;
+    for c in commandes {
+        s.get_mut(n..n + c.len())?.copy_from_slice(c);
+        n += c.len();
+    }
+    Some(s)
+}
+
+#[cfg(not(test))]
+pub(super) use materiel::{arrete, demarre, prouve, provoque_faute, soumissions};
+#[cfg(not(test))]
+mod materiel {
+    use super::*;
+    use super::super::acces::{jusqua, pause, Gpu};
+    use super::super::memoire::{HUB_GFX, MC, ZONE};
+    use crate::arch::x86_64::pci;
+    use crate::kernel::timer::monotonic_ns;
+    use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::*};
+
+    // Index absolus : GC segment 0 (0x2000), segment 1 (0xa000), NBIF (0xd20).
+    const G0: usize = 0x2000;
+    const G1: usize = 0xa000;
+    const CHOIX: usize = G0 + 0x22;
+    const MEC: usize = G0 + 0x8d;
+    const RLC: usize = G1 + 0x4c00;
+    const FILE_ACTIVE: usize = G0 + 0x1247;
+    const FILE_ARRET: usize = G0 + 0x125d;
+    const FILE_ECRIT: usize = G0 + 0x127b;
+    const SONNETTES: usize = 0xd20 + 0xc0;
+    /// Rang de notre sonnette, en mots de 32 bits.
+    const SONNETTE: u32 = 2;
+
+    // Dans la zone du pilote : descripteur, fins, positions, borne, cible, anneau.
+    const BASE: u64 = 30 << 20;
+    const FINS: u64 = BASE + 0x1000;
+    const LU: u64 = BASE + 0x2000;
+    const ECRIT: u64 = BASE + 0x2040;
+    const BORNE: u64 = BASE + 0x2080;
+    const CIBLE: u64 = BASE + 0x20c0;
+    const PQ: u64 = BASE + 0x8000;
+
+    static POSITION: AtomicU64 = AtomicU64::new(0);
+    static NUMERO: AtomicU32 = AtomicU32::new(0);
+    static CLOCHE: AtomicU64 = AtomicU64::new(0);
+
+    /// Reglages propres a Renoir (`golden_settings_gc_9_1_rn`).
+    const REGLAGES: [(usize, u32, u32); 12] = [
+        (G0 + 0x680, 0xfffd_f3cf, 0x0001_4104), (G0 + 0x682, 0xff7f_ffff, 0x0a00_0000),
+        (G0 + 0x60d, 0xf00f_ffff, 0x0000_0400), (G0 + 0x63e, 0xf3e7_77ff, 0x2400_0042),
+        (G0 + 0x642, 0xf3e7_77ff, 0x2400_0042), (G0 + 0x2fc, 0x3fff_ffff, 0x0000_0001),
+        (G0 + 0x2fd, 0xffff_ffff, 0x0404_0000), (G1 + 0x2281, 0x0000_ff0f, 0x0000_0000),
+        (G0 + 0x542, 0xffff_feef, 0x010b_0000), (G0 + 0xb04, 0xffff_ffff, 0x0000_0000),
+        (G0 + 0xb03, 0xffff_ffff, 0x0000_3120), (G0 + 0x70c, 0xffff_ffff, 0x0000_cccc),
+    ];
+
+    fn sonnettes() -> Result<u64, &'static str> {
+        let deja = CLOCHE.load(Acquire);
+        if deja != 0 {
+            return Ok(deja);
+        }
+        let g = pci::find_display().ok_or("puce-inconnue")?;
+        let pci::Bar::Memoire64 { adresse, .. } = pci::bar_decode(&g, 2) else { return Err("bar2") };
+        let v = crate::kernel::memory::mappe_mmio(adresse, 4096).map_err(|_| "projection")? as u64;
+        CLOCHE.store(v, Release);
+        Ok(v)
+    }
+
+    /// Microcodes charges : met le RLC et le premier groupe du MEC en marche,
+    /// puis ouvre une file. Sequence de `gfx_v9_0_cp_resume`, une seule file.
+    pub(in super::super) fn demarre(g: Gpu) -> Result<(), &'static str> {
+        let cloche = sonnettes()?;
+        arrete(g);
+        for (reg, masque, v) in REGLAGES {
+            g.maj(reg, masque, v);
+        }
+        // Horloges et tensions du moteur : jamais coupees par le RLC.
+        g.ecrit(G1 + 0x4c49, 0);
+        g.maj(G1 + 0x4c71, 0xf, 0xf);
+        g.maj(RLC, 1, 1);
+        pause(1);
+        // Acces memoire non alignes permis (VMID 0).
+        g.ecrit(CHOIX, 0);
+        g.ecrit(G0 + 0x30d, 3 << 3);
+        g.ecrit(G0 + 0x30a, 0);
+
+        for o in (0..0x8000).step_by(4) {
+            g.pose(BASE + o, 0);
+        }
+        for i in 0..ANNEAU as u64 {
+            g.pose(PQ + 4 * i, VIDE);
+        }
+        POSITION.store(0, Release);
+        NUMERO.store(0, Release);
+        let mc = |o: u64| MC + ZONE + o;
+        // Descripteur de file (`v9_mqd`) : en-tete seul, le noyau ecrit les registres.
+        g.pose(BASE, 0xc031_0800);
+        g.relit(BASE);
+        g.vidange();
+
+        // Second groupe toujours arrete ; premier groupe en marche.
+        g.ecrit(MEC, 1 << 28);
+        pause(1);
+        let mut issue = Ok(());
+        g.ecrit(CHOIX, 1 << 2);
+        {
+            g.maj(G0 + 0x1083, 1 << 31, 0);
+            let deux = |reg: usize, v: u64| {
+                g.ecrit(reg, v as u32);
+                g.ecrit(reg + 1, (v >> 32) as u32);
+            };
+            deux(G0 + 0x126a, mc(FINS) >> 8);
+            g.maj(G0 + 0x126c, 0x3f, 9);
+            g.ecrit(G0 + 0x1254, 0);
+            deux(G0 + 0x1245, mc(BASE));
+            g.maj(G0 + 0x1267, 0xf, 0);
+            deux(G0 + 0x124d, mc(PQ) >> 8);
+            // 2^(11+1) mots, position rendue par page, file du noyau.
+            g.maj(G0 + 0x1256, 0xf002_3f3f, 11 | 9 << 8 | 1 << 30 | 1 << 31);
+            deux(G0 + 0x1250, mc(LU));
+            deux(G0 + 0x1252, mc(ECRIT));
+            g.ecrit(SONNETTES, 1);
+            g.ecrit(G0 + 0x105c, 0);
+            g.ecrit(G0 + 0x105d, 16 << 2);
+            g.ecrit(G0 + 0x1254, SONNETTE << 2 | 1 << 30);
+            g.ecrit(G0 + 0x124f, 0);
+            deux(FILE_ECRIT, 0);
+            g.ecrit(G0 + 0x1248, 0);
+            g.maj(G0 + 0x1249, 0x3_ff00, 0x53 << 8);
+            g.maj(G0 + 0x125a, 0x30_0000, 3 << 20);
+            // Cette file est celle du noyau aux yeux du RLC : groupe 1, 0, 0.
+            let f = g.lit(G1 + 0x4caa) & !0xff | 1 << 5;
+            g.ecrit(G1 + 0x4caa, f);
+            g.ecrit(G1 + 0x4caa, f | 0x80);
+            g.ecrit(FILE_ACTIVE, 1);
+            g.maj(G0 + 0x10b8, 2, 2);
+            if g.lit(FILE_ACTIVE) & 1 == 0 {
+                issue = Err("file-refusee");
+            }
+        }
+        g.ecrit(CHOIX, 0);
+        crate::serial_println!("BOUCHAUD_AMD_CALCUL file cloche={:#x} issue={:?}", cloche, issue);
+        issue
+    }
+
+    /// Vide la file puis arrete les processeurs. Sans danger s'ils le sont deja.
+    pub(in super::super) fn arrete(g: Gpu) {
+        if g.lit(MEC) & 1 << 30 == 0 {
+            g.ecrit(CHOIX, 1 << 2);
+            if g.lit(FILE_ACTIVE) & 1 != 0 {
+                g.ecrit(FILE_ARRET, 1);
+                jusqua(50, || g.lit(FILE_ACTIVE) & 1 == 0);
+                g.ecrit(FILE_ARRET, 0);
+            }
+            g.ecrit(G0 + 0x1254, 0);
+            g.ecrit(CHOIX, 0);
+        }
+        g.ecrit(MEC, 5 << 28);
+        g.maj(RLC, 1, 0);
+        pause(1);
+    }
+
+    /// Donne une soumission au moteur et attend sa borne ; rend l'attente en ns.
+    fn soumet(g: Gpu, commandes: &[u32], delai_ms: u64) -> Result<u64, &'static str> {
+        let cloche = CLOCHE.load(Acquire);
+        if cloche == 0 {
+            return Err("file-jamais-ouverte");
+        }
+        let numero = NUMERO.fetch_add(1, AcqRel).wrapping_add(1);
+        let s = soumission(&[commandes, &borne(MC + ZONE + BORNE, numero)]).ok_or("trop-long")?;
+        let p = POSITION.load(Acquire);
+        let debut = p % ANNEAU as u64;
+        for (i, v) in s.iter().enumerate() {
+            g.pose(PQ + 4 * (debut + i as u64), *v);
+        }
+        let p = p + BLOC as u64;
+        POSITION.store(p, Release);
+        g.pose(ECRIT, p as u32);
+        g.pose(ECRIT + 4, (p >> 32) as u32);
+        g.relit(ECRIT);
+        g.vidange();
+        let t = monotonic_ns();
+        unsafe { core::ptr::write_volatile((cloche + 4 * SONNETTE as u64) as *mut u64, p) };
+        if jusqua(delai_ms, || { g.relecture(); g.relit(BORNE) == numero }) {
+            return Ok(monotonic_ns() - t);
+        }
+        g.ecrit(CHOIX, 1 << 2);
+        crate::serial_println!("BOUCHAUD_AMD_CALCUL muette numero={} borne={} lu={:#x} ecrit={:#x} active={:#x} mec={:#x} cpc={:#x}/{:#x}/{:#x} pc={:#x} grbm={:#x} rlc={:#x}",
+            numero, g.relit(BORNE), g.lit(G0 + 0x124f), g.lit(FILE_ECRIT), g.lit(FILE_ACTIVE), g.lit(MEC),
+            g.lit(G0 + 0x84), g.lit(G0 + 0x85), g.lit(G0 + 0x86), g.lit(G0 + 0x1a8), g.lit(G0 + 4), g.lit(G1 + 0x4c04));
+        g.ecrit(CHOIX, 0);
+        Err("borne-muette")
+    }
+
+    /// La premiere commande : un mot connu, ecrit par le moteur.
+    pub(in super::super) fn prouve(g: Gpu) -> Result<u64, &'static str> {
+        g.pose(CIBLE, 0xcafe_dead);
+        g.relit(CIBLE);
+        g.vidange();
+        let ns = soumet(g, &ecrit(MC + ZONE + CIBLE, 0xdead_beef), 500)?;
+        g.relecture();
+        if g.relit(CIBLE) == 0xdead_beef { Ok(ns) } else { Err("mot-faux") }
+    }
+
+    /// `n` soumissions, chacune avec un mot different, toutes relues.
+    /// Rend `(faites, attente moyenne, attente la pire)` en ns.
+    pub(in super::super) fn soumissions(g: Gpu, n: u32) -> Result<(u32, u64, u64), &'static str> {
+        let (mut somme, mut pire) = (0, 0);
+        for i in 0..n {
+            let v = i.wrapping_mul(0x9e37_79b1) | 1;
+            let ns = soumet(g, &ecrit(MC + ZONE + CIBLE, v), 500)?;
+            if g.relit(CIBLE) != v {
+                return Err("mot-faux");
+            }
+            somme += ns;
+            pire = ns.max(pire);
+        }
+        Ok((n, somme / n.max(1) as u64, pire))
+    }
+
+    /// Fait viser au moteur une page fermee : la faute doit etre nommee, et la
+    /// file repondre encore.
+    pub(in super::super) fn provoque_faute(g: Gpu) -> Result<(u32, u64), &'static str> {
+        HUB_GFX.efface_faute(g);
+        let suite = soumet(g, &ecrit(HUB_GFX.debut + 0x5000, 1), 500);
+        let faute = HUB_GFX.faute(g).ok_or("faute-non-signalee")?;
+        suite?;
+        prouve(g)?;
+        Ok(faute)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paquets_de_reference() {
+        // Valeurs calculees a la main depuis les macros de soc15d.h.
+        assert_eq!(VIDE, 0xffff_1000);
+        assert_eq!(ecrit(0xf4_1234_5678, 7), [0xc003_3700, 0x0010_0500, 0x1234_5678, 0xf4, 7]);
+        assert_eq!(borne(0x1_0000_0040, 9), [0xc006_4900, 0x0023_8514, 0x2000_0000, 0x40, 1, 9, 0, 0]);
+    }
+
+    #[test]
+    fn soumission_toujours_un_bloc_entier() {
+        let s = soumission(&[&[1, 2], &[3]]).unwrap();
+        assert_eq!((&s[..3], s[3], s[BLOC - 1]), (&[1, 2, 3][..], VIDE, VIDE));
+        assert_eq!(ANNEAU % BLOC, 0);
+        assert!(soumission(&[&[0; BLOC], &[1]]).is_none());
+    }
+}
