@@ -26,6 +26,10 @@ pub fn borne(adresse: u64, valeur: u32) -> [u32; 8] {
     let caches = 1 << 16 | 1 << 17 | 1 << 21 | 1 << 15;
     [paquet(0x49, 6), caches | 0x14 | 5 << 8, 1 << 29, adresse as u32, (adresse >> 32) as u32, valeur, 0, 0]
 }
+/// WAIT_REG_MEM : attend qu'un mot de la memoire vaille `valeur`.
+pub fn attend(adresse: u64, valeur: u32) -> [u32; 7] {
+    [paquet(0x3c, 5), 3 | 1 << 4, adresse as u32, (adresse >> 32) as u32, valeur, u32::MAX, 0x20]
+}
 /// Une soumission : les commandes, puis du vide jusqu'au bloc entier.
 pub fn soumission(commandes: &[&[u32]]) -> Option<[u32; BLOC]> {
     let mut s = [VIDE; BLOC];
@@ -38,7 +42,7 @@ pub fn soumission(commandes: &[&[u32]]) -> Option<[u32; BLOC]> {
 }
 
 #[cfg(not(test))]
-pub(super) use materiel::{arrete, demarre, prouve, provoque_faute, soumissions};
+pub(super) use materiel::{arrete, bloque, demarre, prouve, provoque_faute, soumissions};
 #[cfg(not(test))]
 mod materiel {
     use super::*;
@@ -54,6 +58,7 @@ mod materiel {
     const CHOIX: usize = G0 + 0x22;
     const MEC: usize = G0 + 0x8d;
     const RLC: usize = G1 + 0x4c00;
+    const REMISE: usize = G0 + 8;
     const FILE_ACTIVE: usize = G0 + 0x1247;
     const FILE_ARRET: usize = G0 + 0x125d;
     const FILE_ECRIT: usize = G0 + 0x127b;
@@ -73,6 +78,8 @@ mod materiel {
     static POSITION: AtomicU64 = AtomicU64::new(0);
     static NUMERO: AtomicU32 = AtomicU32::new(0);
     static CLOCHE: AtomicU64 = AtomicU64::new(0);
+    /// Remises a zero jouees depuis le demarrage.
+    static REMISES: AtomicU32 = AtomicU32::new(0);
 
     /// Reglages propres a Renoir (`golden_settings_gc_9_1_rn`).
     const REGLAGES: [(usize, u32, u32); 12] = [
@@ -175,11 +182,12 @@ mod materiel {
 
     /// Vide la file puis arrete les processeurs. Sans danger s'ils le sont deja.
     pub(in super::super) fn arrete(g: Gpu) {
+        let mut bloquee = false;
         if g.lit(MEC) & 1 << 30 == 0 {
             g.ecrit(CHOIX, 1 << 2);
             if g.lit(FILE_ACTIVE) & 1 != 0 {
                 g.ecrit(FILE_ARRET, 1);
-                jusqua(50, || g.lit(FILE_ACTIVE) & 1 == 0);
+                bloquee = !jusqua(50, || g.lit(FILE_ACTIVE) & 1 == 0);
                 g.ecrit(FILE_ARRET, 0);
             }
             g.ecrit(G0 + 0x1254, 0);
@@ -188,6 +196,18 @@ mod materiel {
         g.ecrit(MEC, 5 << 28);
         g.maj(RLC, 1, 0);
         pause(1);
+        if bloquee {
+            // Une file qui ne se vide pas : remise a zero des processeurs de
+            // commandes seuls (`gfx_v9_0_soft_reset`). Ni l'affichage ni la
+            // copie n'en dependent.
+            g.maj(REMISE, 1, 1);
+            g.lit(REMISE);
+            pause(1);
+            g.maj(REMISE, 1, 0);
+            g.lit(REMISE);
+            pause(1);
+            REMISES.fetch_add(1, Relaxed);
+        }
     }
 
     /// Donne une soumission au moteur et attend sa borne ; rend l'attente en ns.
@@ -258,6 +278,26 @@ mod materiel {
         prouve(g)?;
         Ok(faute)
     }
+
+    /// Bloque la file pour de bon, la releve, et verifie qu'elle execute de
+    /// nouveau. Rend `(remises a zero, releve la plus longue)` en ns.
+    pub(in super::super) fn bloque(g: Gpu, fois: u32) -> Result<(u32, u64), &'static str> {
+        let avant = REMISES.load(Relaxed);
+        let mut pire = 0;
+        for _ in 0..fois {
+            g.pose(CIBLE, 0);
+            g.relit(CIBLE);
+            g.vidange();
+            if soumet(g, &attend(MC + ZONE + CIBLE, 1), 20).is_ok() {
+                return Err("blocage-manque");
+            }
+            let t = monotonic_ns();
+            demarre(g)?;
+            prouve(g)?;
+            pire = pire.max(monotonic_ns() - t);
+        }
+        Ok((REMISES.load(Relaxed) - avant, pire))
+    }
 }
 
 #[cfg(test)]
@@ -269,6 +309,7 @@ mod tests {
         // Valeurs calculees a la main depuis les macros de soc15d.h.
         assert_eq!(VIDE, 0xffff_1000);
         assert_eq!(ecrit(0xf4_1234_5678, 7), [0xc003_3700, 0x0010_0500, 0x1234_5678, 0xf4, 7]);
+        assert_eq!(attend(0x1_0000_0040, 1), [0xc005_3c00, 0x13, 0x40, 1, 1, 0xffff_ffff, 0x20]);
         assert_eq!(borne(0x1_0000_0040, 9), [0xc006_4900, 0x0023_8514, 0x2000_0000, 0x40, 1, 9, 0, 0]);
     }
 

@@ -96,7 +96,7 @@ mod materiel {
     /// graphique, VMID 0, toutes pages fermees. 2 : puis les microcodes,
     /// verifies par le PSP. 3 : puis une file de calcul et sa premiere commande.
     /// 4 : 100 000 soumissions relues. 5 : une page fermee, faute attendue.
-    /// 6 : tout arreter.
+    /// 6 : tout arreter. 7 : 20 blocages volontaires, chacun releve.
     pub fn essaie(etape: u8) -> bool {
         if !chien_fch::arme(60) {
             *ETAPE.lock() = "sans-chien-de-garde";
@@ -141,6 +141,11 @@ mod materiel {
             let r = calcul::soumissions(g, 100_000)?;
             crate::serial_println!("BOUCHAUD_AMD_CALCUL soumissions={} moyenne_ns={} pire_ns={}", r.0, r.1, r.2);
             return Ok("soumissions-justes");
+        }
+        if etape == 7 {
+            let (remises, pire) = calcul::bloque(g, 20)?;
+            crate::serial_println!("BOUCHAUD_AMD_CALCUL blocages=20 remises={} releve_pire_ns={}", remises, pire);
+            return Ok("blocages-releves");
         }
         let (statut, adresse) = calcul::provoque_faute(g)?;
         crate::serial_println!("BOUCHAUD_AMD_CALCUL faute={:?} adresse={:#x}", decode_faute(statut), adresse);
