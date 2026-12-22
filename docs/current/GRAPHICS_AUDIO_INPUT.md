@@ -14,8 +14,8 @@ Le micrologiciel laisse l'écran en 1080p60, le bureau compose au processeur et 
 |---|---|---|---|
 | 1080p à 100 Hz natifs | `dcn_mode.rs`, `dcn_atom_exec.rs` | toucher la fréquence dans le centre de contrôle, ou ordre BRDP `dcn mode`, action 1 | seul après 15 s sans confirmation |
 | Trois surfaces, échange au retour vertical | `dcn_echange.rs` | ordre `dcn mode`, action 6 | action 7, panne ou panique : surface du micrologiciel |
-| Copies et échange par le GPU (SDMA) | `amd_sdma.rs` | ordre `gpu sdma`, étape 5 | étape 6, moteur muet : copie au processeur |
-| Fenêtres posées directement (SDMA) | `amd_sdma.rs`, `gui/composition.rs` | avec l'étage précédent ; étape 8 | étape 9, panne : le bureau les recopie |
+| Copies et échange par le GPU (SDMA) | `gpu/amd/sdma.rs` | ordre `gpu sdma`, étape 5 | étape 6, moteur muet : copie au processeur |
+| Fenêtres posées directement (SDMA) | `gpu/amd/sdma.rs`, `gui/composition.rs` | avec l'étage précédent ; étape 8 | étape 9, panne : le bureau les recopie |
 
 **Fréquence.** Le mode vient de l'EDID du moniteur, jamais d'un choix : 1080p100 est le plus rapide que cet écran annonce. Les tables ATOM de la ROM vidéo sont exécutées par `dcn_atom_exec.rs`, dont la suite d'écritures est identique à celle de l'interpréteur Linux sur la même ROM. La fréquence se mesure sur le compteur de trames de l'écran (OTG), jamais sur les images composées.
 

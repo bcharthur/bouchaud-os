@@ -330,9 +330,13 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
         }
         Commande::GpuSdma { etape } => {
             if etape != 0 {
-                crate::drivers::amd_sdma::essaie(etape);
+                crate::drivers::amd::sdma::essaie(etape);
             }
-            crate::drivers::amd_sdma::releve_json(t);
+            crate::drivers::amd::sdma::releve_json(t);
+            true
+        }
+        Commande::GpuGfx => {
+            crate::drivers::amd::gfx::releve_json(t);
             true
         }
         Commande::DcnMode { action, delai_s } => {

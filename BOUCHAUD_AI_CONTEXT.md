@@ -48,7 +48,7 @@ python3 tools/lab/bplab.py etat                          # résumé
 
 - Le diagnostic distant (**BRDP**) n'accepte qu'une session : jamais deux commandes en parallèle. Le flux d'image a son propre port.
 - Un candidat qui ne confirme pas sa santé est abandonné : la machine revient seule à la version précédente.
-- **Un pilote risqué s'essaie par étapes**, sur commande du labo, jamais au démarrage : lecture seule, répétition à blanc, essai avec retour automatique, puis mise en service. `src/platform/pc/chien_fch.rs` arme le chien de garde du chipset, qui redémarre une machine figée. Exemples à suivre : `dcn_mode.rs` et `amd_sdma.rs`.
+- **Un pilote risqué s'essaie par étapes**, sur commande du labo, jamais au démarrage : lecture seule, répétition à blanc, essai avec retour automatique, puis mise en service. `src/platform/pc/chien_fch.rs` arme le chien de garde du chipset, qui redémarre une machine figée. Exemples à suivre : `dcn_mode.rs` et `gpu/amd/sdma.rs`.
 - Les secrets du labo vivent hors du dépôt, dans `~/.config/bouchaud-lab/`. On n'en affiche et n'en publie aucun.
 
 Détail : [laboratoire physique](docs/current/PHYSICAL_LAB.md).

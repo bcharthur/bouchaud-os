@@ -77,7 +77,7 @@ static DERNIER_BACKEND: core::sync::atomic::AtomicU8 =
 pub(crate) fn presentation_backend() -> &'static str {
     match DERNIER_BACKEND.load(core::sync::atomic::Ordering::Relaxed) {
         // Dessin par le processeur, copie vers l'ecran par le moteur SDMA.
-        1 if crate::drivers::amd_sdma::en_service() => "CPU+SDMA",
+        1 if crate::drivers::amd::sdma::en_service() => "CPU+SDMA",
         1 => "CPU",
         2 => "VIRGL",
         _ => "N/A",
@@ -133,7 +133,7 @@ pub fn planifie(wins: &[Win], calques: &[Calque], ecran: R) -> Plan {
     let mut plan = Plan::vide();
     let directe = crate::gui::framebuffer::composition_directe();
     let gpu = directe || crate::drivers::virtio_gpu::composition_gpu_disponible();
-    let places = if directe { crate::drivers::amd_sdma::PLACES } else { FENETRES_MAX };
+    let places = if directe { crate::drivers::amd::sdma::PLACES } else { FENETRES_MAX };
     let mut k = 0usize;
     let mut km = 0usize;
     for (i, calque) in calques.iter().enumerate() {

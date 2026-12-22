@@ -1,0 +1,129 @@
+//! Le moteur graphique du GPU AMD (GFX 9.3). BOUCHAUD_AMD_GFX_V1.
+//!
+//! Etape 0 de `PILOTE_AMD_3D.md` : relever l'etat ou le micrologiciel le
+//! laisse, en lecture seule. Uniquement sur ordre du labo, sous chien de garde :
+//! lire un moteur endormi peut bloquer la machine.
+//!
+//! Sources : Linux v6.12, amdgpu (MIT) -- `gc_9_1_offset.h`,
+//! `renoir_ip_offset.h`, `nbio_7_0_offset.h`, `psp_v12_0.c`.
+
+const GC_SEG0: u32 = 0x0000_2000;
+/// `(nom, index absolu du registre, stable)` ; `stable` : doit etre identique
+/// d'un demarrage a l'autre. Sources MIT d'AMD dans Linux v6.12 :
+/// `gc_9_1_offset.h`, `renoir_ip_offset.h`, `nbio_7_0_offset.h`, `psp_v12_0.c`.
+pub const GC_SEG1: u32 = 0x0000_A000;
+pub const GFX: [(&str, u32, bool); 31] = [
+    // Bloc allume, au repos ?
+    ("grbm", GC_SEG0 + 0x0004, false),
+    ("grbm2", GC_SEG0 + 0x0002, false),
+    ("cp_stat", GC_SEG0 + 0x01a0, false),
+    // Processeurs de commandes : arretes, sans microcode ?
+    ("cp_me", GC_SEG0 + 0x01b6, true),
+    ("cp_mec", GC_SEG0 + 0x008d, true),
+    ("rlc", GC_SEG1 + 0x4c00, true),
+    ("rlc_stat", GC_SEG1 + 0x4c04, false),
+    ("rlc_gpm", GC_SEG1 + 0x4c40, false),
+    ("rlc_pg", GC_SEG1 + 0x4c43, true),
+    ("rlc_horloges", GC_SEG1 + 0x4c49, true),
+    ("rlc_files", GC_SEG1 + 0x4caa, true),
+    // Geometrie de la puce.
+    ("adresses", GC_SEG0 + 0x063e, true),
+    ("unites_fusibles", GC_SEG0 + 0x026f, true),
+    ("unites_pilote", GC_SEG0 + 0x0270, true),
+    ("rendu_fusibles", GC_SEG0 + 0x063d, true),
+    ("rendu_pilote", GC_SEG0 + 0x06df, true),
+    // Traduction d'adresses propre au moteur graphique (GFXHUB).
+    ("hub_vram_bas", GC_SEG0 + 0x0980, true),
+    ("hub_vram_haut", GC_SEG0 + 0x0981, true),
+    ("hub_vram_decalage", GC_SEG0 + 0x096b, true),
+    ("hub_ouverture_bas", GC_SEG0 + 0x0985, true),
+    ("hub_ouverture_haut", GC_SEG0 + 0x0986, true),
+    ("hub_tlb", GC_SEG0 + 0x0987, true),
+    ("hub_cache", GC_SEG0 + 0x0840, true),
+    ("hub_contexte0", GC_SEG0 + 0x0880, true),
+    ("hub_table0", GC_SEG0 + 0x08eb, true),
+    ("hub_faute", GC_SEG0 + 0x084b, true),
+    ("hub_faute_bas", GC_SEG0 + 0x084c, true),
+    // Memoire reservee (Mio) et processeur de securite.
+    ("memoire_mio", 0x0d20 + 0x00c3, true),
+    // Signe de vie : une valeur qui change a chaque demarrage.
+    ("psp_vivant", 0x1_6000 + 0x91, false),
+    ("psp_version", 0x1_6000 + 0x7a, true),
+    ("smu_reponse", 0x1_629a, false),
+];
+
+/// Unites de calcul utilisables : les 8 du seul groupe de la puce, moins celles
+/// que les fusibles ou le micrologiciel ont fermees (bits 16 a 23).
+pub const fn unites_actives(fusibles: u32, pilote: u32) -> u32 {
+    8 - ((fusibles | pilote) >> 16 & 0xff).count_ones()
+}
+
+/// Un bloc hors tension ou hors d'atteinte rend tous les bits a un.
+pub const fn eteint(grbm: u32) -> bool {
+    grbm == u32::MAX
+}
+
+#[cfg(not(test))]
+pub use materiel::releve_json;
+#[cfg(not(test))]
+mod materiel {
+    use super::*;
+    use crate::drivers::dcn_audio::Registres;
+    use crate::platform::pc::chien_fch;
+    use core::fmt::Write;
+
+    /// `,"verdict":...,"stables":{nom:valeur},"variables":{...}`.
+    pub fn releve_json(t: &mut impl Write) {
+        // Renoir et Cezanne seulement, sur tout le BAR 5.
+        let Some(r) = Registres::ouvre() else {
+            let _ = write!(t, ",\"verdict\":\"puce-inconnue\"");
+            return;
+        };
+        if !chien_fch::arme(60) {
+            let _ = write!(t, ",\"verdict\":\"sans-chien-de-garde\"");
+            return;
+        }
+        let mut lu = [0u32; GFX.len()];
+        for (k, g) in GFX.iter().enumerate() {
+            lu[k] = r.lis(0, g.1 as usize);
+            if eteint(lu[0]) { break; }
+        }
+        chien_fch::desarme();
+        if eteint(lu[0]) {
+            let _ = write!(t, ",\"verdict\":\"bloc-eteint\"");
+            return;
+        }
+        let de = |nom: &str| GFX.iter().position(|g| g.0 == nom).map_or(0, |i| lu[i]);
+        let _ = write!(t, ",\"verdict\":\"lu\",\"unites\":{}", unites_actives(de("unites_fusibles"), de("unites_pilote")));
+        for (titre, stable) in [("stables", true), ("variables", false)] {
+            let _ = write!(t, ",\"{}\":{{", titre);
+            let mut virgule = "";
+            for ((nom, _, s), v) in GFX.iter().zip(lu) {
+                if *s == stable {
+                    let _ = write!(t, "{}\"{}\":\"{:#x}\"", virgule, nom, v);
+                    virgule = ",";
+                }
+            }
+            let _ = write!(t, "}}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moteur_graphique() {
+        // Ryzen 7 5800H : 8 unites, aucune fermee ; bits hors des 8 ignores.
+        assert_eq!(unites_actives(0, 0), 8);
+        assert_eq!(unites_actives(0xff00_0000, 0), 8);
+        assert_eq!(unites_actives(0x0003_0000, 0x0006_0000), 5);
+        assert!(eteint(u32::MAX) && !eteint(0x3028));
+        // Dans l'ouverture projetee (BAR 5, 512 Kio), noms et registres uniques.
+        for (n, a) in GFX.iter().enumerate() {
+            assert!(a.1 * 4 < 0x80000, "{}", a.0);
+            assert!(GFX[..n].iter().all(|b| b.0 != a.0 && b.1 != a.1), "{}", a.0);
+        }
+    }
+}
