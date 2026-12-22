@@ -24,6 +24,10 @@ pub enum SecurityProfile {
     /// BOUCHAUD_JIT_RWX_V1 : un programme installe par root qui execute du code
     /// qu'il ecrit lui-meme : lanceur Java, ou Wine.
     RuntimeJit,
+    /// Une application telechargee puis installee par l'utilisateur
+    /// (`userland/apps/executables`), ou Wine, qui en execute. Ni systeme ni
+    /// peripherique, meme lancee par root.
+    Installee,
     Untrusted,
 }
 
@@ -31,6 +35,14 @@ fn untrusted_path(image: &str) -> bool {
     image.starts_with("/tmp/")
         || image.starts_with("/var/tmp/")
         || image.contains("/Downloads/")
+}
+
+/// Une application installee par l'utilisateur, ou le lanceur de programmes
+/// Windows. L'emplacement decide, jamais le nom.
+fn application_installee(image: &str) -> bool {
+    ["/home/atelier/Applications/", "/persist/Applications/", "/Applications/", "/usr/bin/wine", "/usr/lib/wine/"]
+        .iter()
+        .any(|debut| image.starts_with(debut))
 }
 
 fn browser_content_image(image: &str) -> bool {
@@ -145,6 +157,16 @@ pub fn classify(image: &str, uid: u32) -> SecurityProfile {
         return SecurityProfile::Untrusted;
     }
 
+    // Avant les roles du navigateur : une application qui s'appelle
+    // `RequestServer` ou `bo-navigateur` reste une application.
+    if runtime_jit_image(image) {
+        return SecurityProfile::RuntimeJit;
+    }
+
+    if application_installee(image) {
+        return SecurityProfile::Installee;
+    }
+
     if browser_content_image(image) {
         return SecurityProfile::BrowserContent;
     }
@@ -155,10 +177,6 @@ pub fn classify(image: &str, uid: u32) -> SecurityProfile {
 
     if trusted_browser_broker_image(image) {
         return SecurityProfile::BrowserBroker;
-    }
-
-    if runtime_jit_image(image) {
-        return SecurityProfile::RuntimeJit;
     }
 
     if uid == 0 {
@@ -206,7 +224,7 @@ pub const fn capabilities(profile: SecurityProfile) -> Capabilities {
         // le reseau, le JIT. `JIT_RWX` n'est PAS ici : il ne passe pas par
         // l'intersection des capacites, il est accorde a part, apres
         // verification du proprietaire (`policy::accorde_jit_rwx`).
-        SecurityProfile::RuntimeJit => Capabilities(
+        SecurityProfile::RuntimeJit | SecurityProfile::Installee => Capabilities(
             Capabilities::EXEC.0
                 | Capabilities::JIT.0
                 | Capabilities::IPC_TRANSFER.0

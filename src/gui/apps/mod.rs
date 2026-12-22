@@ -57,6 +57,17 @@ pub(crate) fn prends_demande_notes() -> Option<alloc::string::String> {
     DEMANDE_NOTES.lock().take()
 }
 
+/// Un programme telecharge s'installe dans Logiciels, qui en montre la liste.
+static DEMANDE_LOGICIELS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn demande_logiciels() {
+    DEMANDE_LOGICIELS.store(true, core::sync::atomic::Ordering::Release);
+}
+
+pub(crate) fn prends_demande_logiciels() -> bool {
+    DEMANDE_LOGICIELS.swap(false, core::sync::atomic::Ordering::AcqRel)
+}
+
 // ── Clavier ───────────────────────────────────────────────────────────────────
 
 /// Transmet une touche à l'application de la fenêtre active.

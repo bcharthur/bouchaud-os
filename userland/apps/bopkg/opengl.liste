@@ -1,0 +1,27 @@
+# OpenGL par le processeur (Mesa llvmpipe) pour les programmes glibc.
+# Paquets Debian 13 non modifies : SHA-256 releve par apt (signature verifiee), URL.
+# Refaire : tools/release/liste_opengl.sh
+c1d97a5e32e2bc68e833b8abeae026b6306198e87ee4396a7ffecd4779caefbf http://deb.debian.org/debian/pool/main/libd/libdrm/libdrm-amdgpu1_2.4.124-2_amd64.deb
+188ab1fd74c838b3c8055d62107351e16a4bb7a25d39c30bbb9aac30ddd37238 http://deb.debian.org/debian/pool/main/libd/libdrm/libdrm-intel1_2.4.124-2_amd64.deb
+b002ea172b9c1e34a67bc497c523c67bb74c3f0a4e98113cb083990a1f1d3bfe http://deb.debian.org/debian/pool/main/libe/libedit/libedit2_3.1-20250104-1_amd64.deb
+0ddebd7e91b048aac812611d6bd008343386cb140b51e5e66df74c6b6263be65 http://deb.debian.org/debian/pool/main/m/mesa/libegl-mesa0_25.0.7-2+deb13u1_amd64.deb
+94497b7e17b6f574a0605b380d454e20d3f01a9c63b70c2a2263f679d30053e1 http://deb.debian.org/debian/pool/main/e/elfutils/libelf1t64_0.192-4_amd64.deb
+31fb6d76b9ceaf13848fa617df53f85f62626b4fe7464a93811c720af6d5f2dd http://deb.debian.org/debian/pool/main/m/mesa/libgbm1_25.0.7-2+deb13u1_amd64.deb
+722fad9944bdfd29eb6421576331a2697f83bc4b3551d693edb7aefdde6bb198 http://deb.debian.org/debian/pool/main/m/mesa/libgl1-mesa-dri_25.0.7-2+deb13u1_amd64.deb
+2e6ab57de9931e890621d3ade04213b06e7142a4ae8a72a1756c44d0271aaeb7 http://deb.debian.org/debian/pool/main/m/mesa/libglx-mesa0_25.0.7-2+deb13u1_amd64.deb
+c1bf762996de9ecba9b9d871e4928a8090f023a3e9e7fa3240b3d90f892a01dc http://deb.debian.org/debian/pool/main/i/icu/libicu76_76.1-4_amd64.deb
+db0d614d61345ca710fb73e75105f1ec6e38898fa7b3aa99fa7eb7d8b0a11d57 http://deb.debian.org/debian/pool/main/l/llvm-toolchain-19/libllvm19_19.1.7-3+b1_amd64.deb
+b38acab30f295bf1066a6632e31cbd0a1980f2924b38040cda131d5dea5384ec http://deb.debian.org/debian/pool/main/x/xz-utils/liblzma5_5.8.1-1+deb13u2_amd64.deb
+d9a0091071635a84e837051e4813005ac445071731becea28fba4d9806df5252 http://deb.debian.org/debian/pool/main/libp/libpciaccess/libpciaccess0_0.17-3+b3_amd64.deb
+f0a994a6d7cfa695dea5343d0d1ba7eed796c0ad920c7282998b95f60049c4f6 http://deb.debian.org/debian/pool/main/l/lm-sensors/libsensors5_3.6.2-2_amd64.deb
+8b9f6a7983e9418564e48a627518de4c03917b56efe68d7f3e93bd8fffa1cc10 http://deb.debian.org/debian/pool/main/n/ncurses/libtinfo6_6.5+20250216-2_amd64.deb
+2967212bd582e0dffca443fdc44f4c660e7368d41f7ee3a7f6314e0c3abfe9ea http://deb.debian.org/debian/pool/main/w/wayland/libwayland-server0_1.23.1-3_amd64.deb
+f446d42fb5fcebbb3e347368ba83616769fdb271d85b2f49048e337f3163d267 http://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-dri3-0_1.17.0-2+b1_amd64.deb
+cc59a3fa1c4ce376c3a32798179950810bd7b9be9a35bc76de1f5b5e7cc3925e http://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-glx0_1.17.0-2+b1_amd64.deb
+db95ea4630c55bd7f3281cb60ccf75b1627ef2f4399e1939f8f6161e584a92fb http://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-present0_1.17.0-2+b1_amd64.deb
+0ce4770ed1505be9ddc6473045e4662d062aff2f3077ee684265f01cfb543559 http://deb.debian.org/debian/pool/main/libx/libxcb/libxcb-sync1_1.17.0-2+b1_amd64.deb
+e0c6b63ce4602a036a526f60fe5e6c1586710688058d98fc1001b9b3147b7efd http://deb.debian.org/debian/pool/main/libx/libxml2/libxml2_2.12.7+dfsg+really2.9.14-2.1+deb13u3_amd64.deb
+7b339e9e5b2349723d35af4df89bcc7aa456bbdf8ba1754358f9b44c3fe1f964 http://deb.debian.org/debian/pool/main/libx/libxshmfence/libxshmfence1_1.3.3-1_amd64.deb
+71383373523ef62d47eccf660cf6535c3febcbb3f88e54cb7a43124014b57359 http://deb.debian.org/debian/pool/main/z/z3/libz3-4_4.13.3-1_amd64.deb
+23a6f8a774d5dceda5f759b4ecdcdd652dfbefbf8271912e6a7ab0ee3250dc75 http://security.debian.org/debian-security/pool/updates/main/libz/libzstd/libzstd1_1.5.7+dfsg-1+deb13u1_amd64.deb
+3e610f29321cdcc61337c86e6b4031ff60f0c9915fe19e6a862ac06480620ff4 http://deb.debian.org/debian/pool/main/m/mesa/mesa-libgallium_25.0.7-2+deb13u1_amd64.deb

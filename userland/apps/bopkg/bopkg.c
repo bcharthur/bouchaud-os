@@ -8,6 +8,9 @@
  *   bopkg remove NOM                 desinstalle (fichiers du manifeste seulement)
  *   bopkg list                       paquets installes
  *   bopkg files NOM                  fichiers d'un paquet installe
+ *   bopkg fige LISTE DOSSIER         bibliotheques glibc : paquets Debian dont la
+ *                                    LISTE donne l'empreinte, gardes dans DOSSIER
+ *                                    et relies depuis /lib/x86_64-linux-gnu
  *
  * APK v2 : signature RSA Alpine obligatoire sur l'index ET le controle
  * (y compris install-file), Q1 pour la liaison index/controle, SHA-256
@@ -35,7 +38,8 @@
 #include <zlib.h>
 
 #define MIO (1024u * 1024u)
-#define MAX_BRUT (256u * MIO)
+/* Wine deplie fait 350 Mio, le plus gros paquet utile a ce jour. */
+#define MAX_BRUT (512u * MIO)
 extern _Bool apk_rsa(const uint8_t signature[512], const uint8_t condensat[20]);
 extern void apk_sha256(const uint8_t *d, size_t n, uint8_t resultat[32]);
 
@@ -300,7 +304,7 @@ static int installe_apk(const char *fichier, tampon brut, const entree *attendu)
     snprintf(infop, sizeof infop, "%s/%s.info", etat, info.nom);
     FILE *mf = fopen(manif, "w");
     if (!mf) { free(tar.d); return -1; }
-    size_t o = 0; int ok = 1, nfic = 0;
+    size_t o = 0; int ok = 1, nfic = 0, gardes = 0;
     struct { char dest[1400], cible[400], nom[512]; } *liens = calloc(256, sizeof *liens); int nl = 0;
     if (!liens) { fclose(mf); free(tar.d); return -1; }
     while (o + 512 <= tar.n) {
@@ -335,7 +339,10 @@ static int installe_apk(const char *fichier, tampon brut, const entree *attendu)
             continue;
         }
         if (type == '0' || type == 0) {
-            if (ecrit_fichier(dest, data, taille, mode ? mode : 0644)) { fprintf(stderr, "bopkg: ecriture %s : %s\n", dest, strerror(errno)); ok = 0; continue; }
+            int rate = ecrit_fichier(dest, data, taille, mode ? mode : 0644);
+            /* Deja dans l'image du systeme, qui ne s'ecrit pas : la sienne sert. */
+            if (rate && errno == EROFS && access(dest, F_OK) == 0) { gardes++; continue; }
+            if (rate) { fprintf(stderr, "bopkg: ecriture %s : %s\n", dest, strerror(errno)); ok = 0; continue; }
             fprintf(mf, "%s\n", nom); nfic++;
         }
     }
@@ -357,6 +364,7 @@ static int installe_apk(const char *fichier, tampon brut, const entree *attendu)
     if (ferror(mf)) ok = 0;
     if (fclose(mf)) ok = 0;
     FILE *fi = fopen(infop, "w"); if (fi) { fprintf(fi, "version=%s\ndepend=%s\n", info.version, info.depend); fclose(fi); }
+    if (gardes) printf("BOPKG_GARDE %s fichiers_du_systeme=%d\n", info.nom, gardes);
     printf("BOPKG_INSTALLE %s %s fichiers=%d%s\n", info.nom, info.version, nfic, ok ? "" : " AVEC_ERREURS");
     free(tar.d);
     return ok ? 0 : -1;
@@ -558,6 +566,72 @@ static int cmd_list(void) {
     closedir(d); return 0;
 }
 
+/* ---- paquets Debian figes par empreinte ---- */
+static int empreinte_juste(const tampon *t, const char *hexa) {
+    uint8_t h[32]; char x[65];
+    apk_sha256(t->d, t->n, h);
+    for (int i = 0; i < 32; i++) snprintf(x + 2 * i, 3, "%02x", h[i]);
+    return !strncmp(x, hexa, 64);
+}
+static void relie(const char *de, const char *vers) {
+    DIR *d = opendir(de); if (!d) return;
+    mkdirs(vers, 0755);
+    for (struct dirent *e; (e = readdir(d));) {
+        char a[1400], b[1400];
+        if (e->d_name[0] == '.' || !(strstr(e->d_name, ".so") || strstr(e->d_name, ".json"))) continue;
+        snprintf(a, sizeof a, "%s/%s", de, e->d_name); snprintf(b, sizeof b, "%s/%s", vers, e->d_name);
+        /* Ce que l'image fournit deja reste maitre. */
+        if (symlink(a, b) && errno != EEXIST) fprintf(stderr, "bopkg: lien %s errno=%d\n", b, errno);
+    }
+    closedir(d);
+}
+static int execute(char *const a[]) {
+    pid_t p = fork(); int st = 1;
+    if (!p) { execv(a[0], a); _exit(127); }
+    return p < 0 || waitpid(p, &st, 0) != p || st;
+}
+static int cmd_fige(const char *liste, const char *dossier) {
+    tampon l; char arbre[1024], partiel[1100], src[1400], vers[1400];
+    if (lit_fichier(liste, &l)) { perror(liste); return 1; }
+    /* Une autre liste donne un autre arbre : jamais deux versions melees. */
+    uint8_t h[32]; apk_sha256(l.d, l.n, h);
+    snprintf(arbre, sizeof arbre, "%s/arbre-%02x%02x%02x%02x", dossier, h[0], h[1], h[2], h[3]);
+    if (access(arbre, F_OK)) {
+        snprintf(partiel, sizeof partiel, "%s.partiel", arbre); mkdirs(partiel, 0755);
+        for (char *s = NULL, *x = strtok_r((char *)l.d, "\n", &s); x; x = strtok_r(NULL, "\n", &s)) {
+            if (*x == '#') continue;
+            const char *url = strchr(x, ' '), *nom = strrchr(x, '/');
+            if (!url || url != x + 64 || !nom) { fprintf(stderr, "bopkg: LISTE_REFUSEE\n"); return 1; }
+            char fic[1400]; snprintf(fic, sizeof fic, "%s/%s", dossier, nom + 1);
+            tampon t;
+            int la = !lit_fichier(fic, &t);
+            if (la && !empreinte_juste(&t, x)) { free(t.d); la = 0; }
+            if (!la) {
+                if (http_get(url + 1, &t)) return 1;
+                if (!empreinte_juste(&t, x)) { fprintf(stderr, "bopkg: EMPREINTE_REFUSEE %s\n", nom + 1); free(t.d); return 1; }
+                if (ecrit_fichier(fic, t.d, t.n, 0644)) { free(t.d); return 1; }
+            }
+            printf("BOPKG_FIGE %s octets=%zu cache=%d\n", nom + 1, t.n, la); fflush(stdout);
+            free(t.d);
+            char *a[] = { "/usr/bin/dpkg-deb", "-x", fic, partiel, NULL };
+            if (execute(a)) { fprintf(stderr, "bopkg: DEPLIAGE_REFUSE %s\n", fic); return 1; }
+        }
+        if (rename(partiel, arbre)) { perror(arbre); return 1; }
+        DIR *d = opendir(dossier);
+        for (struct dirent *e; d && (e = readdir(d));) {
+            size_t n = strlen(e->d_name);
+            snprintf(src, sizeof src, "%s/%s", dossier, e->d_name);
+            if (n > 4 && !strcmp(e->d_name + n - 4, ".deb")) unlink(src);
+        }
+        if (d) closedir(d);
+    }
+    snprintf(src, sizeof src, "%s/usr/lib/x86_64-linux-gnu", arbre);
+    snprintf(vers, sizeof vers, "%s/lib/x86_64-linux-gnu", racine); relie(src, vers);
+    snprintf(src, sizeof src, "%s/usr/share/glvnd/egl_vendor.d", arbre);
+    snprintf(vers, sizeof vers, "%s/usr/share/glvnd/egl_vendor.d", racine); relie(src, vers);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     racine = getenv("BOPKG_RACINE") ? getenv("BOPKG_RACINE") : "";
     etat = getenv("BOPKG_ETAT") ? getenv("BOPKG_ETAT") : "/var/lib/bopkg";
@@ -569,6 +643,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "update")) return cmd_update();
     if (!strcmp(argv[1], "get") && argc > 2) return cmd_get_ou_install(argv[2], 0);
     if (!strcmp(argv[1], "install") && argc > 2) return cmd_get_ou_install(argv[2], 1);
+    if (!strcmp(argv[1], "fige") && argc > 3) return cmd_fige(argv[2], argv[3]);
     if (!strcmp(argv[1], "install-file") && argc > 2) {
         tampon t;
         if (lit_fichier(argv[2], &t)) { perror(argv[2]); return 1; }
