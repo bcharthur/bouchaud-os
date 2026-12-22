@@ -28,6 +28,21 @@ Le flux distant ne change pas ces chiffres (p95 4,57 ms avec, 4,64 ms sans, à 1
 
 La charge du bureau a changé pendant les 610 s de la dernière colonne (médiane tombée à 0,8 ms) : 12 images y ont été remplacées par une plus récente avant affichage, et le pire rendu vient de cette fenêtre. Ce n'est pas une comparaison à charge égale ; sur 15 s à charge égale, le p95 passe de 4,56 à 3,42 ms.
 
+## Fluidité sous charge, mesurée le 22 décembre
+
+`/bin/graphismed` (ring 3, `userland/services/graphismed/`) allume l'écran à 100 Hz, l'échange de surfaces et les copies GPU au démarrage, puis répartit le processeur : toutes les 250 ms, il sépare les rendus des fenêtres ouvertes (ils dorment entre deux images) des calculs (ils ne dorment jamais) et fait servir les premiers d'abord. Trigkey, page animée de 20 calculs JavaScript sur 16 cœurs, processeur à 99 %.
+
+| Mesure | Sans répartiteur (`eccda5a2`) | Avec (`d1c0eefc`) |
+|---|---|---|
+| Ladybird : images/s, pire intervalle | 34 ; 41 ms | 100 ; 13,5 ms |
+| Ladybird, DOOM ouvert à côté | non mesuré | 100 ; 11,8 ms |
+| Bureau : créneaux manqués | 0 sur 1 001 | 0 sur 1 201, puis 0 sur 1 202 avec DOOM |
+| DOOM, images différentes/s (sur PC) | 35 | 100 |
+
+Démarrage : mode confirmé 21 s après l'allumage. Service tué : relancé en 0,1 s, écran inchangé.
+
+**Garde-fou.** Avant de toucher au matériel, le service écrit une marque durable (`/persist/graphismed.etat`), effacée après 30 s d'affichage tenu. Un démarrage qui la retrouve reste à 60 Hz, copies par le processeur ; le suivant réessaie, trois échecs au plus par version. Le noyau revient seul à 60 Hz si le service ne confirme pas sous 20 s. Journal : lignes `[GRAPHISMED]`.
+
 ## Ladybird sur YouTube, mesuré le 22 décembre
 
 Trigkey, même vidéo à 60 images/s, fenêtre agrandie, écran à 100 Hz. Compteur `[LB:CADENCE]` de la console.

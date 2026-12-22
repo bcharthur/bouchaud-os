@@ -48,10 +48,10 @@ Bouchaud OS démarre avec son propre noyau Rust, son ordonnanceur et ses pilotes
 | Ethernet, HTTPS, navigateur Ladybird | ✅ | Machine réelle |
 | Wi-Fi WPA2 | ⚠️ en ligne de commande | Machine réelle |
 | Bluetooth | ⚠️ recherche seule, pas d'appairage | Machine réelle |
-| Vidéo YouTube | ⚠️ fluidité non mesurée | Machine réelle |
+| Vidéo YouTube | ✅ 60 à 78 images/s | Machine réelle |
 | Son | ⚠️ entendu sur la prise jack, pas en HDMI | Machine réelle |
-| Écran en 1080p à 100 Hz natifs | ✅ à activer dans le centre de contrôle | Machine réelle |
-| Copies du bureau par le GPU AMD | ⚠️ à activer depuis le laboratoire | Machine réelle |
+| Écran en 1080p à 100 Hz natifs | ✅ automatique au démarrage | Machine réelle |
+| Copies du bureau par le GPU AMD | ✅ automatiques si l'image contient le microcode AMD, sinon par le processeur | Machine réelle |
 | Dessin 3D par le GPU, capteurs | ❌ | — |
 
 ## Construire et démarrer

@@ -10,8 +10,8 @@
 | Réglages | La plupart des pages sont en lecture seule ; la recherche et plusieurs boutons du centre de contrôle sont sans effet. |
 | Widgets | Météo et soleil non affichés (pas de source de données). |
 | Récupération | Retour arrière et coupure de courant non rejoués depuis l'installation sur SSD. Plus de clé USB de secours. |
-| Matériel | Pas de moteur 3D AMD (copies SDMA seulement, à activer), de capteurs ni de gestion d'énergie. |
-| Affichage | Le 100 Hz et les copies par le GPU ne survivent pas au redémarrage et ne s'activent jamais seuls. |
+| Matériel | Pas de moteur 3D AMD (copies SDMA seulement), de capteurs ni de gestion d'énergie. |
+| Affichage | Le moteur AMD ne fait que copier : dessin et calcul restent au processeur, le répartiteur ne peut pas les lui confier. Couper le Trigkey dans la première minute laisse le démarrage suivant à 60 Hz. Une page dont le script calcule plus de 150 ms d'affilée est servie comme un calcul pendant ce temps. |
 | CI navigateur | Un essai sur seize du « piège du Compositor » (`http-7`, PR #461) : le clic injecté reste sans effet, le son ne part pas. Le journal ne trace pas la réception du clic ; cause non établie. |
 | Stockage | Pas de système de fichiers disque généraliste. |
 
