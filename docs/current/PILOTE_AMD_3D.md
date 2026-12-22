@@ -1,6 +1,6 @@
 # Pilote AMD 3D : architecture et étapes
 
-État au 22/12/2026 : le moteur graphique (GFX) du Trigkey **a exécuté de vraies commandes** (étapes 0 à 6) : commandes, reprise après blocage, premiers dessins hors écran. Aucun triangle, aucun usage par le bureau : ce n'est pas encore un moteur 3D. Le bureau reste copié par le SDMA et affiché par le DCN : voir [Graphismes](GRAPHICS_AUDIO_INPUT.md).
+État au 22/12/2026 : le moteur graphique (GFX) du Trigkey **a exécuté de vraies commandes** (étapes 0 à 6) et **dessine le fond du bureau à l'écran**, sur ordre du labo (étape 7, partielle). Aucun triangle : ce n'est pas encore un moteur 3D. Fenêtres, transparence et flous restent dessinés par le processeur, copiés par le SDMA et affichés par le DCN : voir [Graphismes](GRAPHICS_AUDIO_INPUT.md).
 
 | Étape | Niveau | Preuve |
 |---|---|---|
@@ -9,8 +9,9 @@
 | 2 Mémoire du moteur | PHYSICAL | faute volontaire nommée (écriture, VMID 0, adresse exacte), bureau intact |
 | 3 Microcodes | PHYSICAL, partiel | six microcodes acceptés par le PSP ; les 50 démarrages restent `NOT_RUN` |
 | 4 Première commande | PHYSICAL | mot écrit et borne rendue en 44 µs ; 1 000 000 de soumissions justes dans un même démarrage, 0 perdue (2,8 µs en moyenne, 15 µs au pire) |
-| 5 Remise à zéro | PHYSICAL, partiel | 100 blocages provoqués, 100 reprises, 0,63 s au pire ; faute de mémoire relevée aussi ; 0 point faux à l'écran. La fluidité du bureau **pendant** une reprise reste `NOT_RUN` |
+| 5 Remise à zéro | PHYSICAL, partiel | 100 blocages provoqués, 100 reprises, 0,63 s au pire ; faute de mémoire relevée aussi ; 0 point faux à l'écran. Bureau pendant une reprise, fond dessiné par le GPU : une seule reprise mesurée, 12,8 ms pour la pire trame (limite : 200 ms) |
 | 6 Premier programme | PHYSICAL | remplir et mélanger : 294 912 points ; flou complet du bureau (réduire, flouter, agrandir) : 141 001 points ; 0 différence avec le processeur. Écran 1080p : mélange 0,38 ms, flou 1,08 ms |
+| 7 Bureau | PHYSICAL, partiel | fond vivant seul : dessin 2,25 → 0,30 ms de processeur, trame entière 2,80 → 1,28 ms, 100 Hz tenus ; écran réel comparé après allumage, blocage et rallumage, 0 point faux. Transparence et flous : `NOT_RUN` |
 
 ## Fautes et reprise
 
@@ -22,6 +23,17 @@
 - **Un programme doit lire la mémoire dans l'ordre.** La première version du flou, qui parcourait les colonnes, prenait 91,8 ms par écran.
 
 Preuves du 22/12/2026, candidat `ca3e516c7814`, un seul démarrage. `gpu gfx etape=4|5|7|9` les rejoue.
+
+## Le fond du bureau (étape 7, première partie)
+
+`gpu gfx etape=11` l'allume, `etape=12` l'éteint ; il est éteint au démarrage. Un programme de calcul peint, dans la surface qui va être affichée, les zones du fond que rien ne recouvre. Le SDMA attend la borne de ce calcul avant l'échange d'images.
+
+- **Un calcul muet n'emporte pas la copie.** Le processeur écrit lui-même la borne attendue, redessine le fond et reprend la main ; le bloc graphique est relevé ensuite.
+- **L'image du fond a sa propre mémoire** (`memoire::BUREAU`). Dans la zone d'essais, un redémarrage du SDMA l'écrasait et l'écran virait au rouge.
+- **Une capture ne prouve rien** : elle relit l'image du processeur. Seul `gpu sdma etape=7` compare la surface affichée.
+- **Limite connue** : l'allumage a coûté une trame de 16,8 ms, soit une image perdue.
+
+Preuve : candidat `607cf68c097a`.
 
 ## Point de départ
 
