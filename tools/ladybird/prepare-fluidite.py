@@ -17,6 +17,9 @@ barre YouTube, refait a chaque image de la video).
    la surface qu'elle occupe.
 5. Dessin : la page est enregistree une fois puis dessinee par bandes sur
    plusieurs coeurs (`chrome/DessinParallele.h`, `test_dessin_parallele.cpp`).
+   Un flou d'arriere-plan relit l'ecran et ne s'enregistre pas : la liste se
+   coupe juste avant lui. Le calque plein ecran qui entoure la page disparait
+   quand un fond opaque le rend inutile. `bandes=` compte ces images.
 6. Molette : un cran se repartit sur les battements du Compositor. Un ecouteur
    ajoute par la page ne suspend plus le defilement jusqu'a son prochain rendu.
 7. Plantage LibJS « instruction invalide » : la console dit d'ou vient le code.
@@ -51,15 +54,25 @@ MODIFICATIONS = {
          "    struct MesureFlou {\n"
          "        u64 nombre { 0 };\n"
          "        u64 exacts { 0 };\n"
+         "        u64 bandes { 0 }; // images dessinees sur plusieurs coeurs\n"
          "        i64 duree_us { 0 };\n"
          "    };\n"
-         "    MesureFlou const& mesure_flou() const { return m_mesure_flou; }\n\n"
+         "    MesureFlou const& mesure_flou() const { return m_mesure_flou; }\n"
+         "    void compte_bandes() { ++m_mesure_flou.bandes; }\n"
+         "    // Le prochain SaveLayer, celui qui entoure la page, ne sera qu'un Save.\n"
+         "    void sans_calque_de_page(bool oui) { m_sans_calque_de_page = oui; }\n\n"
          "    void flush(Gfx::PaintingSurface&) override;\n"),
         ("    CompositedContextResolver const* m_composited_context_resolver { nullptr };\n",
          "    CompositedContextResolver const* m_composited_context_resolver { nullptr };\n"
-         "    MesureFlou m_mesure_flou;\n"),
+         "    MesureFlou m_mesure_flou;\n    bool m_sans_calque_de_page { false };\n"),
     ],
     "Libraries/LibWeb/Painting/DisplayList.h": [
+        ("    virtual void flush(Gfx::PaintingSurface&) = 0;\n",
+         "    // " + MARQUE + " : le prochain execute() ne joue que ces commandes, un morceau de sa liste.\n"
+         "    void joue_seulement(ReadonlyBytes partie) { m_partie = partie; }\n"
+         "    virtual void flush(Gfx::PaintingSurface&) = 0;\n"),
+        ("    ReadonlyBytes m_current_command_payload;\n",
+         "    ReadonlyBytes m_current_command_payload;\n    Optional<ReadonlyBytes> m_partie;\n"),
         ("    struct ReplayPaletteStorage {\n",
          "    // " + MARQUE + " : ce que contient le calque d'effet qui va s'ouvrir, en pixels\n"
          "    // de la surface. Vide : inconnu, le calque couvre toute la zone affichee.\n"
@@ -67,6 +80,10 @@ MODIFICATIONS = {
          "    struct ReplayPaletteStorage {\n"),
     ],
     "Libraries/LibWeb/Painting/DisplayList.cpp": [
+        ("    m_canvas_surface_registry = canvas_surface_registry;\n    execute_impl(display_list, scroll_state_snapshot);\n",
+         "    m_canvas_surface_registry = canvas_surface_registry;\n"
+         "    auto const partie = exchange(m_partie, {}); // " + MARQUE + "\n"
+         "    execute_impl(display_list, scroll_state_snapshot, partie.value_or(display_list.command_bytes()));\n"),
         ("    // The palette entry the canvas matrix currently equals, if known; every Restore resets the\n",
          """    // BOUCHAUD_FLUIDITE_V1
     //
@@ -142,6 +159,8 @@ MODIFICATIONS = {
         ("#include <LibWeb/Painting/DisplayList.h>\n", "#include <AK/Math.h>\n#include <AK/NumericLimits.h>\n#include <LibGfx/Vector4.h>\n#include <LibWeb/Painting/DisplayList.h>\n"),
     ],
     "Libraries/LibWeb/Painting/DisplayListPlayerSkia.cpp": [
+        ("    canvas.saveLayer(nullptr, nullptr);\n",
+         "    if (exchange(m_sans_calque_de_page, false)) // " + MARQUE + "\n        canvas.save();\n    else\n        canvas.saveLayer(nullptr, nullptr);\n"),
         ("    canvas.saveLayer(nullptr, &paint);\n}\n",
          "    // " + MARQUE + "\n"
          "    auto const limite = exchange(m_limite_calque, {});\n"
@@ -238,6 +257,10 @@ i64 asm_fallback_handler(VM* vm, u32 pc, u8 const* instruction)
          "    // " + MARQUE + " : ce qu'une nouvelle image de cette video change a l'ecran.\n"
          "    Gfx::IntRect video_damage_rect(Media::VideoSinkHandle, Gfx::IntRect viewport_rect) const;\n"),
         ("    void paint_current_display_list(",
+         "    // " + MARQUE + " : ou couper la liste avant le premier flou visible, et la suite a jouer apres.\n"
+         "    struct Coupe {\n        size_t position { 0 };\n        ByteBuffer suite;\n    };\n"
+         "    Optional<Coupe> coupe_avant_flou(Gfx::IntRect zone, bool sans_calque_de_page) const;\n"
+         "    bool calque_de_page_inutile(Gfx::IntRect zone) const;\n"
          "    bool dessine_en_bandes(Web::Painting::DisplayListPlayerSkia&, Gfx::PaintingSurface&, Gfx::IntRect zone, u32 fond, Function<void(Gfx::PaintingSurface&)> const& page) const;\n"
          "    void paint_current_display_list("),
         ("    void invalidate_wheel_event_listener_state(u64 generation);\n",
@@ -382,6 +405,133 @@ Optional<ContextState::PreparedFrame> ContextState::prepare_frame("""),
         ("void ContextState::paint_current_display_list(",
          """// BOUCHAUD_FLUIDITE_V1
 //
+// Toute la page est dessinee dans un calque de la taille de l'ecran, efface puis
+// recopie a chaque image (`ViewportPaintable::paint_all_phases`). Si sa premiere
+// commande couvre toute la zone d'une couleur opaque, rien de ce qui etait
+// dessous ne se voit ni ne se melange : dessiner sans calque donne les memes
+// points.
+bool ContextState::calque_de_page_inutile(Gfx::IntRect zone) const
+{
+    using namespace Web::Painting;
+    auto const& arbre = visual_context_tree_for_compositing();
+    enum class Etape : u8 {
+        Avant,
+        Dedans,
+        Fini,
+    };
+    auto etape = Etape::Avant;
+    bool inutile = false;
+    DisplayList::for_each_command_header(m_display_list->command_bytes(), [&](DisplayListCommandHeader const& entete, ReadonlyBytes charge) {
+        if (etape == Etape::Fini || display_list_command_is_compositor_metadata(entete.type))
+            return;
+        if (etape == Etape::Avant) {
+            // Avant lui, le seul fond du navigateur.
+            if (entete.type == DisplayListCommandType::SaveLayer)
+                etape = Etape::Dedans;
+            else if (entete.type != DisplayListCommandType::FillRect)
+                etape = Etape::Fini;
+            return;
+        }
+        etape = Etape::Fini;
+        if (entete.type != DisplayListCommandType::FillRect || read_display_list_object<FillRect>(charge).color.alpha() != 255)
+            return;
+        // Defilement et decoupes droites seulement : le rectangle a l'ecran est
+        // alors exact, et non l'enveloppe d'une forme tournee.
+        auto const voulu = zone.to_type<float>();
+        for (auto index = entete.context_index; index != VISUAL_VIEWPORT_NODE_INDEX; index = arbre.node_at(index).parent_index) {
+            auto const& etat = arbre.node_at(index).data;
+            if (auto const* decoupe = etat.get_pointer<ClipData>()) {
+                if (decoupe->corner_radii.has_any_radius()
+                    || !arbre.transform_rect_to_viewport(arbre.node_at(index).parent_index, decoupe->rect.to_type<int>().to_type<float>(), m_scroll_state_snapshot).contains(voulu))
+                    return;
+            } else if (!etat.has<ScrollData>()) {
+                return;
+            }
+        }
+        inutile = arbre.transform_rect_to_viewport(entete.context_index, entete.bounding_rect.to_type<float>(), m_scroll_state_snapshot).contains(voulu);
+    });
+    return inutile;
+}
+
+// Un flou d'arriere-plan relit l'ecran : il ne s'enregistre pas. La liste se
+// coupe donc juste avant lui. La suite commence par les Save et les decoupes
+// encore ouverts a cet endroit : ils ne dessinent rien, et remettent la toile
+// dans le meme etat. Un calque ouvert ne se rouvre pas : pas de coupe, sauf
+// celui de la page quand il est inutile.
+// L'en-tete floute de YouTube faisait sinon dessiner toute la page par un coeur.
+Optional<ContextState::Coupe> ContextState::coupe_avant_flou(Gfx::IntRect zone, bool sans_calque_de_page) const
+{
+    using namespace Web::Painting;
+    auto const& arbre = visual_context_tree_for_compositing();
+    auto const octets = m_display_list->command_bytes();
+    struct Ouverte {
+        ReadonlyBytes commande;
+        DisplayListCommandType type;
+        VisualContextIndex contexte;
+    };
+    Vector<Ouverte, 16> ouvertes;
+    int profondeur = 0;
+    bool trouve = false;
+    bool impossible = false;
+    size_t position = octets.size();
+    auto sous_un_calque = [&](VisualContextIndex index) {
+        for (; index != VISUAL_VIEWPORT_NODE_INDEX; index = arbre.node_at(index).parent_index) {
+            auto const& etat = arbre.node_at(index).data;
+            if (etat.has<EffectsData>() || etat.has<MaskData>() || etat.has<BackfaceVisibilityData>())
+                return true;
+        }
+        return false;
+    };
+    DisplayList::for_each_command_header(octets, [&](DisplayListCommandHeader const& entete, ReadonlyBytes charge) {
+        if (trouve || display_list_command_is_compositor_metadata(entete.type))
+            return;
+        auto const debut = static_cast<size_t>(charge.data() - octets.data()) - sizeof(DisplayListCommandHeader);
+        auto const commande = octets.slice(debut, sizeof(DisplayListCommandHeader) + charge.size());
+        if (first_is_one_of(entete.type, DisplayListCommandType::Save, DisplayListCommandType::SaveLayer)) {
+            ++profondeur;
+            ouvertes.append({ commande, entete.type, entete.context_index });
+        } else if (entete.type == DisplayListCommandType::Restore) {
+            // Un Restore sans Save : liste inattendue.
+            if (profondeur-- == 0) {
+                trouve = impossible = true;
+                return;
+            }
+            while (!first_is_one_of(ouvertes.take_last().type, DisplayListCommandType::Save, DisplayListCommandType::SaveLayer)) { }
+        } else if (entete.is_clip) {
+            // Hors d'un Save, une decoupe dure autant que son contexte.
+            if (profondeur == 0)
+                impossible = true;
+            else
+                ouvertes.append({ commande, entete.type, entete.context_index });
+        }
+        if (entete.type != DisplayListCommandType::ApplyBackdropFilter || !read_display_list_object<ApplyBackdropFilter>(charge).has_backdrop_filter)
+            return;
+        auto const rect = arbre.transform_rect_to_viewport(entete.context_index, entete.bounding_rect.to_type<float>(), m_scroll_state_snapshot);
+        // Ecrit ainsi, un rectangle non fini compte comme visible.
+        if (rect.is_empty() || rect.right() < zone.x() - 2 || rect.x() > zone.right() + 2 || rect.bottom() < zone.y() - 2 || rect.y() > zone.bottom() + 2)
+            return;
+        trouve = true;
+        position = debut;
+        impossible |= sous_un_calque(entete.context_index);
+        for (size_t i = 0; i < ouvertes.size(); ++i) {
+            bool const de_page = i == 0 && sans_calque_de_page;
+            impossible |= (ouvertes[i].type == DisplayListCommandType::SaveLayer && !de_page) || sous_un_calque(ouvertes[i].contexte);
+        }
+    });
+    if (!trouve)
+        return Coupe { position, {} };
+    if (impossible)
+        return {};
+    ByteBuffer suite;
+    for (auto const& ouverte : ouvertes) {
+        if (suite.try_append(ouverte.commande).is_error())
+            return {};
+    }
+    if (suite.try_append(octets.slice(position)).is_error())
+        return {};
+    return Coupe { position, move(suite) };
+}
+
 // Enregistre la page puis la dessine sur plusieurs coeurs. Faux : a dessiner
 // comme avant (petite zone, GPU, ou une commande qui relit l'ecran).
 bool ContextState::dessine_en_bandes(Web::Painting::DisplayListPlayerSkia& lecteur, Gfx::PaintingSurface& surface, Gfx::IntRect zone, u32 fond, Function<void(Gfx::PaintingSurface&)> const& page) const
@@ -399,14 +549,47 @@ bool ContextState::dessine_en_bandes(Web::Painting::DisplayListPlayerSkia& lecte
     auto const image = enregistreur.finishRecordingAsPicture();
     if (lecteur.mesure_flou().nombre != relectures)
         return false;
-    return moteur.dessine(surface.sk_surface(), *image, SkIRect::MakeXYWH(zone.x(), zone.y(), zone.width(), zone.height()), fond);
+    if (!moteur.dessine(surface.sk_surface(), *image, SkIRect::MakeXYWH(zone.x(), zone.y(), zone.width(), zone.height()), fond))
+        return false;
+    lecteur.compte_bandes();
+    return true;
 }
 
 void ContextState::paint_current_display_list("""),
         ("    auto& canvas = surface.canvas();\n    auto save_count = canvas.save();\n    if (damage_rect.has_value()) {\n",
          "    // " + MARQUE + "\n"
-         "    if (damage_rect.has_value() && dessine_en_bandes(display_list_player, surface, *damage_rect, surface_clear_color, [&](Gfx::PaintingSurface& toile) { paint_display_list(toile); }))\n"
-         "        return;\n\n"
+         """    bool const sans_calque = damage_rect.has_value() && calque_de_page_inutile(*damage_rect);
+    display_list_player.sans_calque_de_page(sans_calque);
+    ScopeGuard const calque_de_retour = [&] { display_list_player.sans_calque_de_page(false); };
+    if (auto const coupe = damage_rect.has_value() && !surface.skia_backend_context() ? coupe_avant_flou(*damage_rect, sans_calque) : Optional<Coupe> {}; coupe.has_value()) {
+        auto const octets = m_display_list->command_bytes();
+        bool const entiere = coupe->position == octets.size();
+        auto joue = [&](Gfx::PaintingSurface& toile, ReadonlyBytes partie) {
+            display_list_player.joue_seulement(partie);
+            display_list_player.sans_calque_de_page(sans_calque);
+            display_list_player.execute(*m_display_list, visual_context_tree_for_compositing(), m_display_list_resource_storage,
+                m_scroll_state_snapshot, toile, &m_canvas_surface_registry, composited_context_resolver);
+        };
+        if (dessine_en_bandes(display_list_player, surface, *damage_rect, surface_clear_color, [&](Gfx::PaintingSurface& toile) {
+                if (entiere)
+                    paint_display_list(toile);
+                else
+                    joue(toile, octets.slice(0, coupe->position));
+            })) {
+            if (!entiere) {
+                auto& toile = surface.canvas();
+                auto const etat = toile.save();
+                toile.clipIRect(SkIRect::MakeXYWH(damage_rect->x(), damage_rect->y(), damage_rect->width(), damage_rect->height()));
+                joue(surface, coupe->suite);
+                m_viewport_scrollbar_controller.paint(surface, display_list_player, m_scroll_state_snapshot);
+                toile.restoreToCount(etat);
+            }
+            return;
+        }
+        display_list_player.sans_calque_de_page(sans_calque);
+    }
+
+"""
          "    auto& canvas = surface.canvas();\n    auto save_count = canvas.save();\n    if (damage_rect.has_value()) {\n"),
         ("#include <AK/Math.h>\n", "#include <AK/Math.h>\n#include <LibGfx/Filter.h>\n#include <LibWeb/Painting/DisplayListCommand.h>\n"),
     ],
@@ -430,6 +613,7 @@ void ContextState::paint_current_display_list("""),
         Optional<MonotonicTime> derniere;
         u64 flous { 0 };
         u64 flous_exacts { 0 };
+        u64 bandes { 0 };
         i64 flou_us { 0 };
     };
     Cadence m_cadence;
@@ -562,15 +746,16 @@ void CompositorState::note_image(ContextState const& context, ContextState::Pend
     if (ecoule_ms < 1000)
         return;
     auto const& flou = m_display_list_player->mesure_flou();
-    warnln("[LB:CADENCE] ecran_hz={:.1f} duree_ms={} images={} video={} defil={} refusees={} battements={} bloques={} surface_pct={} peinture_us={}/{} ecart_pire_us={} flous={} exacts={} flou_us={} molette_page={} zone={} butee={} attente={}",
+    warnln("[LB:CADENCE] ecran_hz={:.1f} duree_ms={} images={} video={} defil={} refusees={} battements={} bloques={} surface_pct={} peinture_us={}/{} ecart_pire_us={} flous={} exacts={} flou_us={} bandes={} molette_page={} zone={} butee={} attente={}",
         context.display_refresh_rate(), ecoule_ms, c.images, c.videos, c.defilements, c.refusees, c.battements, c.bloques,
         c.pixels * 100 / max<u64>(1, c.pixels_page), c.peinture_us / static_cast<i64>(c.images), c.peinture_pire_us,
-        c.ecart_pire_us, flou.nombre - c.flous, flou.exacts - c.flous_exacts, flou.duree_us - c.flou_us,
+        c.ecart_pire_us, flou.nombre - c.flous, flou.exacts - c.flous_exacts, flou.duree_us - c.flou_us, flou.bandes - c.bandes,
         c.molette.page, c.molette.zone, c.molette.butee, c.molette.attente);
     Cadence suivante;
     suivante.derniere = c.derniere;
     suivante.flous = flou.nombre;
     suivante.flous_exacts = flou.exacts;
+    suivante.bandes = flou.bandes;
     suivante.flou_us = flou.duree_us;
     c = suivante;
 }
