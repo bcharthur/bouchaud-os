@@ -106,6 +106,23 @@ if [ -n "$LDMUSL" ] && [ -f "$LDMUSL" ]; then
 else
   echo "SYSTEME_AVERTISSEMENT ld-musl absent de l'hote : les logiciels installes ne demarreront pas" >&2
 fi
+# Bibliotheque systeme des programmes Linux ordinaires (glibc et C++), prise
+# telle quelle sur la machine de construction. LAB complet seulement : 6 Mio.
+if [ "${BO_LAB_COMPLET:-0}" = 1 ]; then
+  GLIBC=/lib/x86_64-linux-gnu
+  if [ -f "$GLIBC/libc.so.6" ] && [ -f "$GLIBC/libstdc++.so.6" ]; then
+    mkdir -p "$SORTIE$GLIBC" "$SORTIE/lib64"
+    for l in libc.so.6 libm.so.6 libpthread.so.0 libdl.so.2 librt.so.1 libutil.so.1 libresolv.so.2 \
+             libnss_dns.so.2 libnss_files.so.2 libgcc_s.so.1 libstdc++.so.6 libz.so.1; do
+      [ ! -f "$GLIBC/$l" ] || cp -L "$GLIBC/$l" "$SORTIE$GLIBC/$l"
+    done
+    cp -L "$GLIBC/ld-linux-x86-64.so.2" "$SORTIE/lib64/ld-linux-x86-64.so.2"
+    chmod 755 "$SORTIE/lib64/ld-linux-x86-64.so.2"
+    echo "GLIBC inclus : $(du -sk "$SORTIE$GLIBC" | cut -f1) Kio"
+  else
+    echo "SYSTEME_AVERTISSEMENT glibc absente de l'hote : les programmes Linux telecharges ne demarreront pas" >&2
+  fi
+fi
 # BOUCHAUD_JOURNAL_RING3_V1 : le Journal aussi (trace lue dans /proc/bouchaud).
 musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/journal-gui" \
   userland/apps/journal/journal-gui.c
