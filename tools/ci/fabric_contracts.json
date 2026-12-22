@@ -194,7 +194,7 @@
       "workflow": ".github/workflows/system-update.yml",
       "job": "ab-rollback",
       "steps": [
-        "Rollback A/B (${{ matrix.scenario }}, ${{ matrix.support }})"
+        "Rollback A/B (${{ matrix.scenario }}, ${{ matrix.support }}, ${{ matrix.ramdisk || 'tar' }})"
       ],
       "dependencies": [
         "ipc-compatibility"
