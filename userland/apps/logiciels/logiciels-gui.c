@@ -432,7 +432,8 @@ static void ouvre(void)
     char t[400]; int k = snprintf(t, sizeof t, "x11:%s", cmd);
     fprintf(stderr, "LOGICIELS_OUVRE nom=%s commande=%s\n", nom, cmd);
     envoie(BO_GUI_TITLE, t, (uint32_t)k);
-    snprintf(statut, sizeof statut, "%s ouvert", nom);
+    /* C'est le bureau qui lance : ici, rien ne dit encore que la fenetre viendra. */
+    snprintf(statut, sizeof statut, "%s : ouverture demandée, sa fenêtre va apparaître", nom);
 }
 
 static void clic(int x, int y)
