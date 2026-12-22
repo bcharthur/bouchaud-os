@@ -38,7 +38,7 @@ MODIFICATIONS = {
     "Libraries/LibWeb/DOM/Document.cpp": [
         ("    // 22. Return document.\n    return document;\n",
          "    // " + MARQUE + " : annonces de YouTube, retirees avant les scripts de la page.\n"
-         "    if (auto const& bloqueur = ContentBlocker::the(); bloqueur.filtering_enabled() && bloqueur.has_rules()) {\n"
+         "    if (auto const& bloqueur = ContentBlocker::the(); bloqueur.filtering_enabled() && bloqueur.has_rules() && document->url().host().has_value()) {\n"
          "        auto const hote = document->url().serialized_host();\n"
          '        if (hote == "www.youtube.com"sv || hote == "m.youtube.com"sv || hote == "music.youtube.com"sv || hote == "www.youtube-nocookie.com"sv) {\n'
          '            auto const source = Utf16String::from_utf8(R"BOUCHAUD(' + SCRIPT + ')BOUCHAUD"sv);\n'
