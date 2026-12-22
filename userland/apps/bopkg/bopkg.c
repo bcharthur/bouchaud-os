@@ -304,7 +304,7 @@ static int installe_apk(const char *fichier, tampon brut, const entree *attendu)
     snprintf(infop, sizeof infop, "%s/%s.info", etat, info.nom);
     FILE *mf = fopen(manif, "w");
     if (!mf) { free(tar.d); return -1; }
-    size_t o = 0; int ok = 1, nfic = 0;
+    size_t o = 0; int ok = 1, nfic = 0, gardes = 0;
     struct { char dest[1400], cible[400], nom[512]; } *liens = calloc(256, sizeof *liens); int nl = 0;
     if (!liens) { fclose(mf); free(tar.d); return -1; }
     while (o + 512 <= tar.n) {
@@ -339,7 +339,10 @@ static int installe_apk(const char *fichier, tampon brut, const entree *attendu)
             continue;
         }
         if (type == '0' || type == 0) {
-            if (ecrit_fichier(dest, data, taille, mode ? mode : 0644)) { fprintf(stderr, "bopkg: ecriture %s : %s\n", dest, strerror(errno)); ok = 0; continue; }
+            int rate = ecrit_fichier(dest, data, taille, mode ? mode : 0644);
+            /* Deja dans l'image du systeme, qui ne s'ecrit pas : la sienne sert. */
+            if (rate && errno == EROFS && access(dest, F_OK) == 0) { gardes++; continue; }
+            if (rate) { fprintf(stderr, "bopkg: ecriture %s : %s\n", dest, strerror(errno)); ok = 0; continue; }
             fprintf(mf, "%s\n", nom); nfic++;
         }
     }
@@ -361,6 +364,7 @@ static int installe_apk(const char *fichier, tampon brut, const entree *attendu)
     if (ferror(mf)) ok = 0;
     if (fclose(mf)) ok = 0;
     FILE *fi = fopen(infop, "w"); if (fi) { fprintf(fi, "version=%s\ndepend=%s\n", info.version, info.depend); fclose(fi); }
+    if (gardes) printf("BOPKG_GARDE %s fichiers_du_systeme=%d\n", info.nom, gardes);
     printf("BOPKG_INSTALLE %s %s fichiers=%d%s\n", info.nom, info.version, nfic, ok ? "" : " AVEC_ERREURS");
     free(tar.d);
     return ok ? 0 : -1;
