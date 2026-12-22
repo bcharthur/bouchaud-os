@@ -64,6 +64,7 @@ python3 tools/ladybird/prepare-video-rapide.py "$SRC"
 python3 tools/ladybird/prepare-fluidite.py "$SRC"
 python3 tools/ladybird/prepare-peinture-blocs.py "$SRC"
 python3 tools/ladybird/prepare-langue-blocage.py "$SRC"
+python3 tools/ladybird/prepare-etapes.py "$SRC"
 python3 tools/ladybird/prepare-echange-processus.py "$SRC"
 python3 tools/ladybird/prepare-cookie-apres-transfert.py "$SRC"
 # BOUCHAUD_C22_NATIVE_POSTGC_V20_GUARD: verifier le vrai source C++ qui sera compile.

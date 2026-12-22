@@ -55,6 +55,7 @@ ORDRE = [
     "prepare-fluidite.py",
     "prepare-peinture-blocs.py",
     "prepare-langue-blocage.py",
+    "prepare-etapes.py",
     "prepare-echange-processus.py",
     "prepare-cookie-apres-transfert.py",
     "prepare-c22-partitions.py",
