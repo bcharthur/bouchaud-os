@@ -243,9 +243,6 @@ pub fn pour_app(app: &crate::gui::window::App) -> Option<usize> {
         App::Files { .. } => 3,
         App::Rustpad { .. } => 4,
         App::Services => 5,
-        App::Notes { .. } => 6,
         App::Insights => 7,
-        App::Monitor => 8,
-        App::Journal { .. } => 9,
     })
 }
