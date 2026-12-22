@@ -59,7 +59,7 @@ class Banc(BancUtilisable):
             echec = self.attend(r"BOUCHAUD_APP_LAUNCH_ERROR chemin=/bin/journal-gui", self.o.attente_boot)
             self.exige(echec is not None, "temoin : journal-gui absent, le lancement est refuse et dit")
             avant = self.taille()
-            self.exige(self.attend(r"FPS:", 60, avant) is not None, "temoin : le bureau tourne toujours")
+            self.exige(self.attend(r"\[GPU-COMPOSITION\] .*trames_bureau=", 60, avant) is not None, "temoin : le bureau tourne toujours")
             self.capture("journal-temoin")
             self.exige(not FATAL.search(self.texte()), "aucune panique noyau")
             return
