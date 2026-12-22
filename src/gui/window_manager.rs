@@ -780,6 +780,7 @@ fn boucle() {
     // BOUCHAUD_ATELIER_EFFETS_V1 : ce fil est le seul a toucher l'etat des
     // effets (voir `effets::fil_ok`).
     crate::gui::atelier::effets::adopte_fil();
+    crate::gui::equipe::demarre();
     let mut prev_left = false;
     // BOUCHAUD_CLIC_PERDU_V1 : fronts montants deja vus (`mouse::appuis_gauche`).
     let mut appuis_vus = mouse::appuis_gauche();

@@ -456,9 +456,10 @@ fn mesure_et_oublie() {
             let (tas, _, _) = crate::kernel::heap::stats();
             crate::serial_println!(
                 "BOUCHAUD_ATELIER_ANIMATION mode={:?} trames={} cout_moyen_us={} cout_max_us={} \
-                 instantanes_pic_kio={} instantanes_kio={} tas_kio={}",
+                 instantanes_pic_kio={} instantanes_kio={} tas_kio={} lots_aides={}",
                 mode(), TRAMES_ANIMEES, NS_ANIMES / TRAMES_ANIMEES as u64 / 1000, NS_PIRE / 1000,
                 INSTANTANES_PIC / 1024, INSTANTANES_OCTETS / 1024, tas / 1024,
+                crate::gui::equipe::lots_aides(),
             );
         }
         INSTANTANES_PIC = INSTANTANES_OCTETS;
@@ -692,11 +693,12 @@ pub fn compose_ouverture(peinte: Boite, dy: i32, alpha: u8, dessine: impl FnOnce
     // La ou la fenetre n'a rien peint, dessus == dessous : on laisse le fond
     // (deja peint a sa place par les calques inferieurs) tel quel.
     let a = alpha as u32;
-    let mut touches = 0u64;
-    for y in dest.y..dest.y + dest.h {
+    let (dessus, dessous) = (&*dessus, &*dessous);
+    par_lignes(dest.y, dest.y + dest.h, |y| {
+        let mut touches = 0u64;
         let sy = y - dy;
         if sy < source.y || sy >= source.y + source.h {
-            continue;
+            return 0;
         }
         let rangee = ((sy - source.y) * source.w) as usize;
         let ligne = fb::ligne_mut(dest.x as usize, y as usize, dest.w as usize);
@@ -712,8 +714,8 @@ pub fn compose_ouverture(peinte: Boite, dy: i32, alpha: u8, dessine: impl FnOnce
                 touches += 1;
             }
         }
-    }
-    fb::note_pixels_dessines(touches);
+        touches
+    });
 }
 
 /// Le pixel `(x, y)` d'un rectangle `w x h` aux coins de rayon `r` est-il
@@ -760,14 +762,27 @@ pub fn dessine_instantane(rang: usize) {
         crate::gui::windowing::Rect::new(cible.x, cible.y, w.max(0) as u32, h.max(0) as u32),
         i.rayon, crate::gui::disposition::DEBORD_OMBRE, ombre);
     let Some(dest) = inter(decoupe(), cible) else { return };
-    let mut touches = 0u64;
-    for y in dest.y..dest.y + dest.h {
+    par_lignes(dest.y, dest.y + dest.h, |y| {
         let ligne = fb::ligne_mut(dest.x as usize, y as usize, dest.w as usize);
         // Le centre du pixel d'ecran, ramene dans l'image (16.16).
         let sy = (((2 * (y - cible.y) + 1) as i64) << 15) * ch as i64 / h.max(1) as i64 - 32768;
-        touches += peint_ligne(i, ligne, dest.x - cible.x, w, sy, alpha as u32);
-    }
-    fb::note_pixels_dessines(touches);
+        peint_ligne(i, ligne, dest.x - cible.x, w, sy, alpha as u32)
+    });
+}
+
+/// Peint les lignes `y0..y1` a plusieurs coeurs. Chaque ligne n'est confiee
+/// qu'a un fil : `peint` ne doit toucher qu'elle. Elle rend
+/// le nombre de pixels peints.
+fn par_lignes(y0: i32, y1: i32, peint: impl Fn(i32) -> u64 + Sync) {
+    const LOT: i32 = 16;
+    let touches = core::sync::atomic::AtomicU64::new(0);
+    let lots = (y1 - y0).max(0) as usize;
+    crate::gui::equipe::par_lots(lots.div_ceil(LOT as usize), |l| {
+        let debut = y0 + l as i32 * LOT;
+        let n = (debut..(debut + LOT).min(y1)).map(&peint).sum();
+        touches.fetch_add(n, core::sync::atomic::Ordering::Relaxed);
+    });
+    fb::note_pixels_dessines(touches.into_inner());
 }
 
 /// Melange de deux couleurs, `f` sur 256, deux canaux a la fois.
@@ -829,8 +844,10 @@ fn dessine_genie(i: &Instantane, p: u32) {
     unsafe { ANIME_CETTE_TRAME = true; }
     let ch = i.cadre.h;
     let c = decoupe();
-    let mut touches = 0u64;
-    for b in 0..BANDES {
+    // Les bandes se suivent sans se recouvrir : une bande par lot.
+    par_lignes(0, BANDES as i32, |b| {
+        let b = b as u32;
+        let mut touches = 0u64;
         let (v0, v1) = (b * 1000 / BANDES, (b + 1) * 1000 / BANDES);
         let (ya, _, _) = an::genie(i.cadre, i.autre, p, v0);
         let (yb, _, _) = an::genie(i.cadre, i.autre, p, v1);
@@ -855,6 +872,6 @@ fn dessine_genie(i: &Instantane, p: u32) {
             let ligne = fb::ligne_mut(x0 as usize, y as usize, (x1 - x0) as usize);
             touches += peint_ligne(i, ligne, x0 - gauche, large, sy, alpha);
         }
-    }
-    fb::note_pixels_dessines(touches);
+        touches
+    });
 }
