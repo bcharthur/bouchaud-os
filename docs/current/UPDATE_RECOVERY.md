@@ -45,9 +45,9 @@ SYS-A et SYS-B font 107 Mio chacun sur les disques en service ; les agrandir exi
 | Système complet du 22/12/2026 (257 Mo en clair) | Compressé |
 |---|---|
 | gzip -9 (avant) | 97,3 Mo, 0,3 Mo de marge |
-| zstd -19, fenêtre 16 Mio | 73,5 Mo, environ 24 Mo de marge |
+| zstd -19, fenêtre 16 Mio | 73,5 Mo, 24,1 Mo de marge |
 
-- Le noyau lit la taille dans l'en-tête, réserve la mémoire, décompresse et exige longueur et somme de contrôle (`system/ramdisk-core`). Il accepte encore les images gzip.
+- Le noyau lit la taille dans l'en-tête, réserve la mémoire, décompresse et exige longueur et somme de contrôle (`system/ramdisk-core`). Il accepte encore les images gzip. Sur le Trigkey (`11c500dd`) : 1,76 s, contre 2,24 s en gzip.
 - La construction affiche `SLOT_MARGE … marge=… alerte=…` : `alerte=1` sous 10 Mio, refus si le contenu ne tient pas.
 - Prochaines réserves si la marge fond : `install/kernel-x86_64` (copie du noyau du slot, 4,5 Mo) et `freedoom1.wad` (10 Mo), qui peut devenir un paquet hors du slot.
 
