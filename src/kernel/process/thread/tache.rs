@@ -103,6 +103,8 @@ pub struct Task {
     fpu: Vec<u8>,
     fpu_area: u64,
     pub fs_base: u64,
+    /// Voir `usermode::pose_gs_programme`.
+    pub gs_base: u64,
     pub clear_child_tid: u64,
     pub futex_key: EcheanceAtomique,
     pub wait_queue_key: CleAtomique,

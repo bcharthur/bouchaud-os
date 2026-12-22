@@ -104,6 +104,7 @@ fn collecte_sous_garde(
                 }
                 collecte_sous_garde(systeme, index, &chemin, groupe, groupes, entrees);
             }
+            NodeKind::Prise => {}
             NodeKind::File | NodeKind::Lien => {
                 // Un fichier VIDE est retenu aussi : il existe, il a un nom et
                 // des droits (BOUCHAUD_PERSIST_META_V1).

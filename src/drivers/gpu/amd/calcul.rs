@@ -38,13 +38,13 @@ pub fn longueur(mots: usize) -> Option<usize> {
 }
 
 #[cfg(not(test))]
-pub(super) use materiel::{arrete, bloque, demarre, dessine, etat, floute, prouve, provoque_faute, soumissions};
+pub(super) use materiel::{arrete, bloque, adresse_borne, confie, confie_un_blocage, demarre, dessine, etat, fini, floute, fond, libere, place, prouve, provoque_faute, soumissions, VIVANT};
 #[cfg(not(test))]
 mod materiel {
     use super::*;
     use super::super::acces::{jusqua, pause, Gpu};
-    use super::super::memoire::{HUB_GFX, LIBRE, MC, ZONE};
-    use super::super::programmes::{Boite, Echelle, Fondu, AGRANDIT, BOITE_COLONNE, BOITE_LIGNE, FONDU, REDUIT};
+    use super::super::memoire::{BUREAU, HUB_GFX, LIBRE, MC, ZONE};
+    use super::super::programmes::{Boite, Echelle, Fond, Fondu, AGRANDIT, BOITE_COLONNE, BOITE_LIGNE, FOND, FONDU, REDUIT};
     use crate::arch::x86_64::pci;
     use crate::kernel::timer::monotonic_ns;
     use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::*};
@@ -73,6 +73,7 @@ mod materiel {
     const PQ: u64 = BASE + 0x8000;
     const PROGRAMME: u64 = BASE + 0x4000;
     const FLOU: u64 = BASE + 0x5000;
+    pub(in super::super) const VIVANT: u64 = BASE + 0x6000;
 
     static POSITION: AtomicU64 = AtomicU64::new(0);
     static NUMERO: AtomicU32 = AtomicU32::new(0);
@@ -242,13 +243,30 @@ mod materiel {
         g.ecrit(CHOIX, 0);
     }
 
-    /// Donne une soumission au moteur et attend sa borne ; rend l'attente en ns.
-    fn soumet(g: Gpu, commandes: &[u32], delai_ms: u64) -> Result<u64, &'static str> {
+    pub(in super::super) fn adresse_borne() -> u64 { MC + ZONE + BORNE }
+    /// Le travail `numero`, le dernier confie, est-il fini ?
+    pub(in super::super) fn fini(g: Gpu, numero: u32) -> bool {
+        g.relecture();
+        g.relit(BORNE) == numero
+    }
+
+    /// Rend a la place du moteur la borne d'un travail perdu : le moteur de
+    /// copie, qui l'attend, repart au lieu de tomber avec lui.
+    pub(in super::super) fn libere(g: Gpu, numero: u32) {
+        g.pose(BORNE, numero);
+        g.relit(BORNE);
+        g.vidange();
+    }
+
+    /// Confie une soumission au moteur sans attendre ; rend son numero, jamais
+    /// nul. Un seul appelant a la fois, et un seul travail en vol.
+    pub(in super::super) fn confie(g: Gpu, commandes: &[u32]) -> Result<u32, &'static str> {
         let cloche = CLOCHE.load(Acquire);
         if cloche == 0 {
             return Err("file-jamais-ouverte");
         }
-        let numero = NUMERO.fetch_add(1, AcqRel).wrapping_add(1);
+        let numero = NUMERO.load(Acquire).wrapping_add(1).max(1);
+        NUMERO.store(numero, Release);
         let borne = borne(MC + ZONE + BORNE, numero);
         let longueur = longueur(commandes.len() + borne.len()).ok_or("trop-long")?;
         let p = POSITION.load(Acquire);
@@ -262,9 +280,15 @@ mod materiel {
         g.pose(ECRIT + 4, (p >> 32) as u32);
         g.relit(ECRIT);
         g.vidange();
-        let t = monotonic_ns();
         unsafe { core::ptr::write_volatile((cloche + 4 * SONNETTE as u64) as *mut u64, p) };
-        if jusqua(delai_ms, || { g.relecture(); g.relit(BORNE) == numero }) {
+        Ok(numero)
+    }
+
+    /// Donne une soumission au moteur et attend sa borne ; rend l'attente en ns.
+    fn soumet(g: Gpu, commandes: &[u32], delai_ms: u64) -> Result<u64, &'static str> {
+        let numero = confie(g, commandes)?;
+        let t = monotonic_ns();
+        if jusqua(delai_ms, || fini(g, numero)) {
             return Ok(monotonic_ns() - t);
         }
         etat(g, "muette");
@@ -356,7 +380,7 @@ mod materiel {
         Ok((points, meilleur))
     }
 
-    fn place(g: Gpu, ou: u64, programme: &[u8]) {
+    pub(in super::super) fn place(g: Gpu, ou: u64, programme: &[u8]) {
         for (i, m) in programme.chunks_exact(4).enumerate() {
             g.pose(ou + 4 * i as u64, u32::from_le_bytes([m[0], m[1], m[2], m[3]]));
         }
@@ -429,6 +453,79 @@ mod materiel {
         let mut meilleur = u64::MAX;
         for _ in 0..10 {
             meilleur = meilleur.min(soumet(g, &s, 500)?);
+        }
+        Ok((points, meilleur))
+    }
+
+    /// Une commande qui ne finira jamais, confiee sans attendre.
+    pub(in super::super) fn confie_un_blocage(g: Gpu) -> Result<u32, &'static str> {
+        g.pose(CIBLE, 0);
+        g.relit(CIBLE);
+        g.vidange();
+        confie(g, &attend(MC + ZONE + CIBLE, 1))
+    }
+
+    /// Peint le fond vivant hors ecran, a plusieurs moments, et le compare en
+    /// entier au processeur. Rend `(points compares, duree d'un ecran)` en ns.
+    pub(in super::super) fn fond(g: Gpu) -> Result<(u32, u64), &'static str> {
+        use crate::gui::atelier::fond_anime::{prepare, Champ};
+        const L: usize = 1920;
+        const H: usize = 1080;
+        // La place du bureau, libre tant qu'il n'emploie pas le GPU.
+        use super::super::bureau::{IMAGE, TABLES};
+        const TABLE: u64 = TABLES[0];
+        const SURFACE: u64 = 16 << 20;
+        place(g, VIVANT, FOND);
+        let mut image: alloc::vec::Vec<u32> = (0..(L * H) as u32).map(|i| i.wrapping_mul(0x9e37_79b1) >> 8).collect();
+        prepare(&mut image);
+        for (i, v) in image.iter().enumerate() {
+            g.pose_bureau(IMAGE + 4 * i as u64, *v);
+        }
+        let mut champ = Champ::neuf(L, H);
+        let mut attendu = alloc::vec![0u32; L];
+        let (mut points, mut meilleur) = (0, u64::MAX);
+        let tout = (0, 0, L as u32, H as u32);
+        // (instant, souris, zone) ; hors de la zone, rien ne doit changer.
+        for (i, (ms, souris, zone)) in [
+            (0, (960, 540), tout), (3_000, (100, 1000), tout), (7_000, (1900, 200), (70, 48, 1851, 977)),
+            (11_000, (640, 300), (0, 100, 1, 900)), (16_000, (960, 540), (1000, 31, 1064, 33)), (23_000, (5, 5), tout),
+        ].into_iter().enumerate() {
+            for pas in 0..20 {
+                champ.avance_sur_grille((ms + pas * 60) * 1_000_000, souris, 0, Some(1));
+            }
+            for (k, v) in champ.table().enumerate() {
+                g.pose_bureau(TABLE + 4 * k as u64, v as u32);
+            }
+            let temoin = 0x0100_0000 | i as u32;
+            for p in 0..(L * H) as u64 {
+                g.pose_bureau(SURFACE + 4 * p, temoin);
+            }
+            g.relit_bureau(SURFACE);
+            g.vidange();
+            let ou = MC + BUREAU;
+            let f = Fond { image: ou + IMAGE, vers: ou + SURFACE, table: ou + TABLE, largeur: L as u32, hauteur: H as u32, colonnes: champ.colonnes() as u32 };
+            let ns = soumet(g, &f.commandes(MC + ZONE + VIVANT, zone).ok_or("fond")?, 500)?;
+            if zone == tout {
+                meilleur = meilleur.min(ns);
+            }
+            g.relecture();
+            for y in 0..H {
+                attendu.fill(temoin);
+                if (zone.1..zone.3).contains(&(y as u32)) {
+                    champ.ligne(&image, zone.0 as usize, y, &mut attendu[zone.0 as usize..zone.2 as usize]);
+                }
+                // Relire la memoire graphique est lent : une image entiere, puis
+                // un point sur 13 (tous les restes modulo 64 y passent).
+                let pas = if i == 1 { 1 } else { 13 };
+                for (x, v) in attendu.iter().enumerate().skip((y * L).next_multiple_of(pas) - y * L).step_by(pas) {
+                    points += 1;
+                    let lu = g.relit_bureau(SURFACE + 4 * (y * L + x) as u64);
+                    if lu != *v {
+                        crate::serial_println!("BOUCHAUD_AMD_FOND faux={} x={} y={} lu={:#x} attendu={:#x}", i, x, y, lu, v);
+                        return Err("fond-faux");
+                    }
+                }
+            }
         }
         Ok((points, meilleur))
     }

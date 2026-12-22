@@ -215,7 +215,7 @@ fn releve(systeme: &FileSystem, racine: usize) -> Releve {
             // courant. Relu plus tard, ce PID est celui d'un autre processus
             // vivant, et l'IDE refuse de s'ouvrir.
             let verrou = nom == ".lock" && prefixe.starts_with(".config/JetBrains/");
-            if jetable || verrou || nom.len() + prefixe.len() > 4000 || super::backing::is_disk_backed(i) {
+            if jetable || verrou || n.kind == NodeKind::Prise || nom.len() + prefixe.len() > 4000 || super::backing::is_disk_backed(i) {
                 r.ignores += 1;
                 continue;
             }
