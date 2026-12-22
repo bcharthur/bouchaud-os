@@ -1,6 +1,6 @@
 # Pilote AMD 3D : architecture et étapes
 
-État au 22/12/2026 : étape 0 écrite (`gpu/amd/gfx.rs`, ordre BRDP `gpu gfx`, lecture seule), étape 1 écrite. Aucune commande n'a encore été donnée au moteur graphique (GFX). Ce qui tourne sur le GPU du Trigkey est de la copie (SDMA) et de l'affichage (DCN) : voir [Graphismes](GRAPHICS_AUDIO_INPUT.md). Une copie n'est pas une accélération 3D.
+État au 22/12/2026 : étape 0 écrite (`gpu/amd/gfx.rs`, ordre BRDP `gpu gfx`, lecture seule), étape 1 écrite, étape 2 écrite (`gpu gfx etape=1`). Aucune commande n'a encore été donnée au moteur graphique (GFX). Ce qui tourne sur le GPU du Trigkey est de la copie (SDMA) et de l'affichage (DCN) : voir [Graphismes](GRAPHICS_AUDIO_INPUT.md). Une copie n'est pas une accélération 3D.
 
 ## Point de départ
 
@@ -13,7 +13,7 @@ Puce : Ryzen 7 5800H, PCI `1002:1638` (Cezanne, firmwares `green_sardine`), gén
 | PSP : anneau de commandes, zone protégée (TMR), chargement d'un microcode signé | en service, SDMA seulement |
 | Mémoire graphique réservée par le micrologiciel | plan écrit dans `gpu/amd/memoire.rs` ; allocateur prêt et testé sur l'hôte, pas encore employé |
 | Traduction d'adresses côté MMHUB (SDMA, affichage) | un espace, VMID 0, lecture seule pour les applications |
-| Traduction d'adresses côté GFXHUB (moteur graphique) | **rien** |
+| Traduction d'adresses côté GFXHUB (moteur graphique) | VMID 0, table à part, toutes pages fermées ; écrite, `PHYSICAL: NOT_RUN` |
 | Microcodes RLC, PFP, ME, CE, MEC | **ni fournis ni chargés** |
 | Anneaux graphiques et de calcul, interruptions du GPU | **rien** ; le SDMA est suivi par lecture de sa borne |
 | Remise à zéro du moteur graphique | **rien** ; seul le chien de garde redémarre la machine |
@@ -53,6 +53,8 @@ Chaque étape est une PR avec sa preuve sur le Trigkey. La suivante n'ouvre pas 
 | 8 | **Espaces séparés.** Un VMID par processus, `graphismed` puis le compositeur en ring 3 | un client hostile ne lit ni n'écrit hors de chez lui |
 | 9 | **Triangle.** File graphique, image de référence hors écran | image attendue, puis 24 h avec le bureau |
 | 10 | **Mesa.** Sous-ensemble `amdgpu` de DRM, RADV puis OpenGL | tests Vulkan et OpenGL publics choisis avant l'essai, échecs listés |
+
+L'étape 2 ne peut être close qu'avec l'étape 4 : tant que le moteur n'exécute rien, il ne demande aucune adresse, donc aucune faute ne peut être provoquée. Avant cela, seuls la purge acquittée et l'écran intact sont vérifiables.
 
 L'étape 5 précède tout usage par le bureau : sans remise à zéro, un programme fautif fige l'écran et demande un redémarrage.
 

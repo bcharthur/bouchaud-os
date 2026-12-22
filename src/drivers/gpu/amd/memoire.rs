@@ -86,6 +86,32 @@ pub fn entree_lue(phys: u64) -> u64 {
     entree(phys) & !0x50
 }
 
+/// Une faute de traduction, en clair : qui, quoi, pourquoi.
+/// `VM_L2_PROTECTION_FAULT_STATUS`, `gc_9_1_sh_mask.h`.
+#[derive(Debug, PartialEq)]
+pub struct Faute {
+    pub vmid: u32,
+    pub client: u32,
+    pub ecriture: bool,
+    pub cause: &'static str,
+}
+pub fn decode_faute(s: u32) -> Faute {
+    Faute {
+        vmid: s >> 20 & 15,
+        client: s >> 9 & 0x1ff,
+        ecriture: s >> 18 & 1 != 0,
+        cause: match (s >> 1 & 7, s >> 4 & 15) {
+            (0, 0) if s >> 8 & 1 != 0 => "projection",
+            (0, 0) => "inconnue",
+            (0, p) if p & 1 != 0 => "page-absente",
+            (0, p) if p & 2 != 0 => "lecture-interdite",
+            (0, p) if p & 4 != 0 => "ecriture-interdite",
+            (0, _) => "execution-interdite",
+            _ => "table",
+        },
+    }
+}
+
 // Plan de la memoire graphique (3 Gio reserves par le micrologiciel) :
 // 0 a 64 Mio, surfaces de `dcn_echange` ; puis ce qui suit.
 /// Debut de la memoire graphique, vue de la puce.
@@ -133,32 +159,86 @@ mod materiel {
         g.relit(TABLE);
         g.vidange();
     }
-    pub(in super::super) fn ouvre_gart(g: Gpu) -> Result<(), &'static str> {
-        let table = (((g.lit(MMHUB + 0x817) as u64) << 24) + ZONE + TABLE) | 1;
-        g.maj(MMHUB + 0x680, 0x03fc_0103, 3 | 1 << 19);
-        g.maj(MMHUB + 0x681, 3, 3);
-        g.ecrit(MMHUB + 0x682, 0x8010_0007 & !0x000f_803f | 9 | 6 << 15);
-        g.ecrit(MMHUB + 0x697, 0xc1 & !0xc0);
-        for (o, v) in [(0x72b, table), (0x74b, GART >> 12), (0x76b, (GART >> 12) + PAGES - 1)] {
-            g.ecrit(MMHUB + o, v as u32);
-            g.ecrit(MMHUB + o + 1, (v >> 32) as u32);
-        }
-        // Une faute rend une page connue au lieu d'aller n'importe ou.
-        let secours = ((g.lit(MMHUB + 0x817) as u64) << 24) + ZONE + SECOURS;
-        g.ecrit(MMHUB + 0x818, (secours >> 12) as u32);
-        g.ecrit(MMHUB + 0x819, (secours >> 44) as u32);
-        g.maj(MMHUB + 0x6c0, 0x87, 1);
-        g.ecrit(MMHUB + 0x729, u32::MAX);
-        g.ecrit(MMHUB + 0x72a, 0x1f);
-        purge(g)
+    /// Un des deux traducteurs d'adresses. Memes registres, dans le meme ordre,
+    /// a des bases differentes : on ne regle jamais l'un pour servir l'autre.
+    #[derive(Clone, Copy)]
+    pub(in super::super) struct Hub {
+        /// Base des registres `VM_*`, puis des `MC_VM_*`.
+        vm: usize,
+        mc: usize,
+        /// Table (dans la zone du pilote) et adresses qu'elle couvre.
+        table: u64,
+        debut: u64,
+        pages: u64,
     }
-    /// Oublie les traductions retenues (moteur d'invalidation 17, VMID 0).
+    /// Affichage et moteur de copie.
+    pub(in super::super) const HUB_COPIE: Hub = Hub { vm: MMHUB, mc: MMHUB, table: TABLE, debut: GART, pages: PAGES };
+    /// Moteur graphique et de calcul (GC, segment 0 : 0x2000).
+    pub(in super::super) const HUB_GFX: Hub = Hub {
+        vm: 0x2000 + 0x1c0, mc: 0x2000 + 0x154, table: 0x8_0000, debut: 2 << 32, pages: 16384,
+    };
+    // Les deux tables ne se touchent pas, et restent avant la zone d'essais.
+    const _: () = assert!(HUB_COPIE.table + 8 * HUB_COPIE.pages <= HUB_GFX.table && HUB_GFX.table + 8 * HUB_GFX.pages <= 0x10_0000);
+    impl Hub {
+        /// La VRAM entiere, adressee directement par les moteurs.
+        pub(in super::super) fn ouvre_vram(self, g: Gpu) {
+            let (bas, haut) = (g.lit(self.mc + 0x82c) & 0xffffff, g.lit(self.mc + 0x82d) & 0xffffff);
+            g.ecrit(self.mc + 0x831, bas << 6);
+            g.ecrit(self.mc + 0x832, (haut + 1) << 6);
+            g.maj(self.mc + 0x833, 0x3879, 1 | 3 << 3 | 1 << 6 | 3 << 11 | 1 << 13);
+        }
+        /// La table a un niveau du VMID 0.
+        pub(in super::super) fn ouvre_table(self, g: Gpu) -> Result<(), &'static str> {
+            let base = (g.lit(self.mc + 0x817) as u64) << 24;
+            let table = (base + ZONE + self.table) | 1;
+            g.maj(self.vm + 0x680, 0x03fc_0103, 3 | 1 << 19);
+            g.maj(self.vm + 0x681, 3, 3);
+            g.ecrit(self.vm + 0x682, 0x8010_0007 & !0x000f_803f | 9 | 6 << 15);
+            g.ecrit(self.vm + 0x697, 0xc1 & !0xc0);
+            for (o, v) in [(0x72b, table), (0x74b, self.debut >> 12), (0x76b, (self.debut >> 12) + self.pages - 1)] {
+                g.ecrit(self.vm + o, v as u32);
+                g.ecrit(self.vm + o + 1, (v >> 32) as u32);
+            }
+            // Une faute rend une page connue au lieu d'aller n'importe ou.
+            let secours = base + ZONE + SECOURS;
+            g.ecrit(self.mc + 0x818, (secours >> 12) as u32);
+            g.ecrit(self.mc + 0x819, (secours >> 44) as u32);
+            g.maj(self.vm + 0x6c0, 0x87, 1);
+            g.ecrit(self.vm + 0x729, u32::MAX);
+            g.ecrit(self.vm + 0x72a, 0x1f);
+            self.purge(g)
+        }
+        /// Oublie les traductions retenues (moteur d'invalidation 17, VMID 0).
+        pub(in super::super) fn purge(self, g: Gpu) -> Result<(), &'static str> {
+            g.ecrit(self.vm + 0x6f4, 1 | 0x7c_0000);
+            if jusqua(50, || g.lit(self.vm + 0x706) & 1 != 0) { Ok(()) } else { Err("purge-muette") }
+        }
+        /// Premiere faute retenue : `(statut, adresse)`.
+        pub(in super::super) fn faute(self, g: Gpu) -> Option<(u32, u64)> {
+            let statut = g.lit(self.vm + 0x68b);
+            let page = g.lit(self.vm + 0x68c) as u64 | (g.lit(self.vm + 0x68d) as u64 & 0xf) << 32;
+            (statut != 0).then_some((statut, page << 12))
+        }
+        /// Oublie la faute, pour retenir la suivante.
+        pub(in super::super) fn efface_faute(self, g: Gpu) {
+            g.maj(self.vm + 0x687, 1, 1);
+            g.maj(self.vm + 0x687, 1, 0);
+        }
+        /// Ferme toutes les pages de la table.
+        pub(in super::super) fn vide(self, g: Gpu) {
+            for i in 0..self.pages * 2 {
+                g.pose(self.table + 4 * i, 0);
+            }
+            g.relit(self.table);
+            g.vidange();
+        }
+    }
+    /// Purge du traducteur de la copie.
     pub(in super::super) fn purge(g: Gpu) -> Result<(), &'static str> {
         if super::super::sdma::injectee(2) {
             return Err("purge-injectee");
         }
-        g.ecrit(MMHUB + 0x6f4, 1 | 0x7c_0000);
-        if jusqua(50, || g.lit(MMHUB + 0x706) & 1 != 0) { Ok(()) } else { Err("purge-muette") }
+        HUB_COPIE.purge(g)
     }
 }
 
@@ -171,6 +251,16 @@ mod tests {
         assert_eq!(entree(0x1_2345_6fff), 0x0600_0001_2345_6077);
         // Valide, systeme, espionnee, lisible ; ni inscriptible ni executable.
         assert_eq!(entree_lue(0x1_2345_6fff), 0x0600_0001_2345_6027);
+    }
+
+    #[test]
+    fn fautes_nommees() {
+        let f = |s| { let f = decode_faute(s); (f.vmid, f.client, f.ecriture, f.cause) };
+        assert_eq!(f(1 | 1 << 4 | 5 << 9 | 1 << 18 | 3 << 20), (3, 5, true, "page-absente"));
+        assert_eq!(f(2 << 4), (0, 0, false, "lecture-interdite"));
+        assert_eq!(f(4 << 4 | 1 << 18), (0, 0, true, "ecriture-interdite"));
+        assert_eq!(f(1 << 1 | 1 << 4), (0, 0, false, "table"));
+        assert_eq!(f(1 << 8), (0, 0, false, "projection"));
     }
 
     #[test]

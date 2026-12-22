@@ -112,10 +112,7 @@ mod materiel {
 
     fn demarre(g: Gpu, e: &mut Etat) -> Result<(), &'static str> {
         // La VRAM entiere, adressee directement par les moteurs de la MMHUB.
-        let (bas, haut) = (g.lit(MMHUB + 0x82c) & 0xffffff, g.lit(MMHUB + 0x82d) & 0xffffff);
-        g.ecrit(MMHUB + 0x831, bas << 6);
-        g.ecrit(MMHUB + 0x832, (haut + 1) << 6);
-        g.maj(MMHUB + 0x833, 0x3879, 1 | 3 << 3 | 1 << 6 | 3 << 11 | 1 << 13);
+        HUB_COPIE.ouvre_vram(g);
         for (reg, masque, v) in [
             (0x1d, 0xfe93_1f07, 0x0283_1f07), (0x1b, u32::MAX, 0x3f00_0100),
             (0x1e, 0x0018_773f, 2), (0x1f, 0x0018_773f, 2),
@@ -209,7 +206,7 @@ mod materiel {
         projette(g, 0, ps & !4095, octets as u64 + 4096, entree_lue);
         projette(g, 8 << 20, pr & !4095, octets as u64 + 4096, entree);
         if !e.gart {
-            ouvre_gart(g)?;
+            HUB_COPIE.ouvre_table(g)?;
             e.gart = true;
         } else {
             purge(g)?;

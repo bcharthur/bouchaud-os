@@ -8,6 +8,9 @@
 //! `renoir_ip_offset.h`, `nbio_7_0_offset.h`, `psp_v12_0.c`.
 
 const GC_SEG0: u32 = 0x0000_2000;
+/// `PPSMC_MSG_DisableGfxOff`, smu_v12_0_ppsmc.h.
+#[cfg(not(test))]
+const SMU_GFXOFF_SUSPENDU: u32 = 8;
 /// `(nom, index absolu du registre, stable)` ; `stable` : doit etre identique
 /// d'un demarrage a l'autre. Sources MIT d'AMD dans Linux v6.12 :
 /// `gc_9_1_offset.h`, `renoir_ip_offset.h`, `nbio_7_0_offset.h`, `psp_v12_0.c`.
@@ -63,13 +66,48 @@ pub const fn eteint(grbm: u32) -> bool {
 }
 
 #[cfg(not(test))]
-pub use materiel::releve_json;
+pub use materiel::{essaie, releve_json};
 #[cfg(not(test))]
 mod materiel {
     use super::*;
     use crate::drivers::dcn_audio::Registres;
+    use super::super::acces::{ouvre, smu};
+    use super::super::memoire::{decode_faute, HUB_GFX};
+    use crate::kernel::sync::SpinLock;
     use crate::platform::pc::chien_fch;
     use core::fmt::Write;
+
+    static ETAPE: SpinLock<&str> = SpinLock::new("jamais-essayee");
+
+    /// Etape 1 : le traducteur d'adresses du moteur graphique, VMID 0, toutes
+    /// pages fermees. Sur ordre du labo seulement.
+    pub fn essaie(etape: u8) -> bool {
+        if etape != 1 {
+            return false;
+        }
+        if !chien_fch::arme(60) {
+            *ETAPE.lock() = "sans-chien-de-garde";
+            return false;
+        }
+        let issue = ouvre_hub();
+        chien_fch::desarme();
+        *ETAPE.lock() = match issue { Ok(()) => "hub-ouvert", Err(v) => v };
+        crate::serial_println!("BOUCHAUD_AMD_GFX etape={} verdict={}", etape, *ETAPE.lock());
+        issue.is_ok()
+    }
+    fn ouvre_hub() -> Result<(), &'static str> {
+        let g = ouvre()?;
+        // Le moteur ne doit pas s'eteindre pendant qu'on le regle.
+        smu(g, SMU_GFXOFF_SUSPENDU, 0)?;
+        if eteint(g.lit(GC_SEG0 as usize + 4)) {
+            return Err("bloc-eteint");
+        }
+        HUB_GFX.vide(g);
+        HUB_GFX.ouvre_vram(g);
+        HUB_GFX.ouvre_table(g)?;
+        HUB_GFX.efface_faute(g);
+        Ok(())
+    }
 
     /// `,"verdict":...,"stables":{nom:valeur},"variables":{...}`.
     pub fn releve_json(t: &mut impl Write) {
@@ -91,6 +129,12 @@ mod materiel {
         if eteint(lu[0]) {
             let _ = write!(t, ",\"verdict\":\"bloc-eteint\"");
             return;
+        }
+        let _ = write!(t, ",\"etape\":\"{}\"", *ETAPE.lock());
+        if let Some((statut, adresse)) = ouvre().ok().and_then(|g| HUB_GFX.faute(g)) {
+            let f = decode_faute(statut);
+            let _ = write!(t, ",\"faute\":{{\"cause\":\"{}\",\"ecriture\":{},\"vmid\":{},\"client\":{},\"adresse\":\"{:#x}\"}}",
+                f.cause, f.ecriture, f.vmid, f.client, adresse);
         }
         let de = |nom: &str| GFX.iter().position(|g| g.0 == nom).map_or(0, |i| lu[i]);
         let _ = write!(t, ",\"verdict\":\"lu\",\"unites\":{}", unites_actives(de("unites_fusibles"), de("unites_pilote")));
