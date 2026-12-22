@@ -1529,12 +1529,26 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
         }
     };
 
+    // BOUCHAUD_SUPPRIME_OUVERT_V1 : tenir le nœud, PUIS verifier qu'il porte
+    // toujours ce nom. Supprime entre la resolution et ici, son numero a pu
+    // aller a un autre fichier -- que O_TRUNC viderait. L'attente d'une
+    // eviction (`ouvre`) interdit de prendre la reference sous `fs()`.
+    let _reference = crate::kernel::partage::reference(node);
+
     // `Vfs` se rend avant de prendre `FdTable` : l'ordre des rangs va de la
     // table des descripteurs vers le systeme de fichiers, et `insert` ci-dessous
     // prend la premiere. Tout ce que le noeud doit fournir est donc lu ici, et
     // le garde meurt avec ce bloc.
     let (is_dir, longueur) = {
         let mut fs = ramfs::fs();
+        match fs.resolve(&path, 0) {
+            Some(n) if n == node => {}
+            Some(_) => {
+                drop(fs);
+                return sys_openat(dirfd, path_addr, flags, mode);
+            }
+            None => return -errno::ENOENT,
+        }
         let is_dir = fs.nodes[node].kind == NodeKind::Dir;
         if flags & O_DIRECTORY != 0 && !is_dir {
             return -errno::ENOTDIR;

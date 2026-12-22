@@ -113,6 +113,20 @@ pub fn ferme(node: usize) {
     evince_si_orphelin(node);
 }
 
+/// Un nœud tenu le temps d'une operation, sans descripteur.
+pub struct Reference(usize);
+
+pub fn reference(node: usize) -> Reference {
+    ouvre(node);
+    Reference(node)
+}
+
+impl Drop for Reference {
+    fn drop(&mut self) {
+        ferme(self.0);
+    }
+}
+
 pub fn mappe(node: usize) {
     loop {
         let wait = {
@@ -367,10 +381,14 @@ fn evince_si_orphelin(node: usize) {
     for (_, frame) in pages {
         vmm::free_frame(frame);
     }
+    // Le nom a pu disparaitre pendant la recopie : `libere_noeud` a vu cette
+    // entree et nous a laisse le nœud (BOUCHAUD_SUPPRIME_OUVERT_V1). On rejuge
+    // donc sous `fs()`, qui ordonne les deux.
+    //
     // Retire l'ancienne generation avant que RAMFS puisse recycler son index.
     // L'ordre RAMFS -> CACHE ne couvre ni writeback, ni liberation de frames,
     // ni reveil. Les chemins CACHE qui touchent RAMFS le relachent d'abord.
-    let mut fs = anonyme.then(crate::fs::ramfs::fs);
+    let mut fs = crate::fs::ramfs::fs();
     {
         let mut cache = CACHE.lock();
         if cache.get(&node).is_some_and(|entry| Arc::ptr_eq(&entry.lifecycle, &lifecycle)) {
@@ -378,9 +396,7 @@ fn evince_si_orphelin(node: usize) {
             cache.remove(&node);
         }
     }
-    if let Some(fs) = fs.as_mut() {
-        fs.libere_anonyme(node);
-    }
+    fs.libere_anonyme(node);
     drop(fs);
     lifecycle.wake_all();
 }
