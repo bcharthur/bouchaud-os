@@ -196,6 +196,11 @@ if [ -n "$NATIF" ]; then
   LADYBIRD=present
 fi
 chmod 755 "$SORTIE/bin/"* "$SORTIE/doom"
+# Les informations de debogage ne servent pas sur la machine et la partition d'un
+# slot a une taille fixe (BO_AB_SLOT_OCTETS). La table des symboles reste.
+for f in "$SORTIE/bin/"* "$SORTIE/doom"; do
+  if [ "$(head -c4 "$f" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ]; then strip --strip-debug "$f"; fi
+done
 
 # --- identite et OTA -----------------------------------------------------------------
 printf 'version=%s\ncommit=%s\nsequence=%s\ncanal=%s\nmateriel=x86_64-uefi\n' \
