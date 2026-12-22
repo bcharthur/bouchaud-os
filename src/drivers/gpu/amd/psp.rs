@@ -5,20 +5,54 @@
 
 /// Le contenu utile d'un fichier de microcode amdgpu (en-tete commun).
 pub fn microcode(f: &[u8]) -> Option<&[u8]> {
-    let mot = |o: usize| f.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
-    if mot(0)? != f.len() {
+    if mot(f, 0)? != f.len() {
         return None;
     }
-    let (taille, debut) = (mot(20)?, mot(24)?);
+    let (taille, debut) = (mot(f, 20)?, mot(f, 24)?);
     f.get(debut..debut.checked_add(taille)?).filter(|c| !c.is_empty())
 }
+
+/// Ce qu'un fichier de microcode contient a charger, dans l'ordre :
+/// `(GFX_FW_TYPE_*, octets)`, et combien. `psp_gfx_if.h`, `amdgpu_ucode.c`.
+pub type Parties<'a> = ([(u32, &'a [u8]); 4], usize);
+/// Un processeur de commandes simple ou le moteur de copie : tout le fichier.
+pub fn entier(f: &[u8], genre: u32) -> Option<Parties<'_>> {
+    Some(([(genre, microcode(f)?), (0, &[]), (0, &[]), (0, &[])], 1))
+}
+/// Le processeur de calcul (MEC) : le programme, puis sa table de sauts, a part.
+pub fn calcul(f: &[u8]) -> Option<Parties<'_>> {
+    let code = microcode(f)?;
+    let (saut, taille) = (mot(f, 36)?.checked_mul(4)?, mot(f, 40)?.checked_mul(4)?);
+    let table = code.get(saut..saut.checked_add(taille)?).filter(|t| !t.is_empty())?;
+    let programme = code.get(..code.len() - taille).filter(|p| !p.is_empty())?;
+    Some(([(4, programme), (5, table), (0, &[]), (0, &[])], 2))
+}
+/// Le gestionnaire d'energie du moteur graphique (RLC, en-tete 2.1) : trois
+/// listes de sauvegarde, puis le programme.
+pub fn energie(f: &[u8]) -> Option<Parties<'_>> {
+    if f.get(8..12)? != [2, 0, 1, 0] {
+        return None;
+    }
+    let liste = |o: usize| {
+        let (taille, debut) = (mot(f, o)?, mot(f, o + 4)?);
+        f.get(debut..debut.checked_add(taille)?).filter(|l| !l.is_empty())
+    };
+    Some(([(22, liste(116)?), (20, liste(132)?), (21, liste(148)?), (8, microcode(f)?)], 4))
+}
+fn mot(f: &[u8], o: usize) -> Option<usize> {
+    f.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
+}
+/// Version annoncee par l'en-tete.
+pub fn version(f: &[u8]) -> Option<usize> { mot(f, 16) }
 
 #[cfg(not(test))]
 pub(super) use materiel::*;
 #[cfg(not(test))]
 mod materiel {
+    use super::*;
     use super::super::acces::{jusqua, pause, Gpu};
     use super::super::memoire::{MC, MMHUB, TMR, TMR_OCTETS, ZONE};
+    use crate::kernel::sync::SleepMutex;
 
     // Index absolus : base du bloc (renoir_ip_offset.h) + registre.
     const MP0: usize = 0x16000;
@@ -31,14 +65,15 @@ mod materiel {
     const PSP_ANNEAU: u64 = 0;
     const PSP_TAMPON: u64 = 0x1000;
     const PSP_BORNE: u64 = 0x2000;
-    /// Le microcode a verifier, 64 Kio.
-    const FW: u64 = 0x1_0000;
-    const FW_OCTETS: usize = 0x1_0000;
+    /// Le microcode a verifier : le dernier Mio de la zone, aligne comme le
+    /// PSP le demande.
+    const FW: u64 = 31 << 20;
+    const FW_OCTETS: usize = 1 << 20;
 
-    #[derive(Default)]
-    pub(in super::super) struct Psp {
+    static ETAT: SleepMutex<Psp> = SleepMutex::new(Psp { pret: false, borne: 0 });
+    struct Psp {
         /// Anneau ouvert et memoire de confiance donnee.
-        pub pret: bool,
+        pret: bool,
         borne: u32,
     }
 
@@ -96,9 +131,13 @@ mod materiel {
         Ok(g.relit(PSP_TAMPON + 864))
     }
 
-    /// Fait verifier et charger `fichier` ; `genre` : `GFX_FW_TYPE_*`.
-    pub(in super::super) fn charge(g: Gpu, e: &mut Psp, fichier: &[u8], genre: u32) -> Result<(), &'static str> {
-        let code = super::microcode(fichier).filter(|c| c.len() <= FW_OCTETS).ok_or("microcode-abime")?;
+    pub(in super::super) fn pret() -> bool { ETAT.lock().pret }
+
+    /// Fait verifier et charger chaque partie d'un fichier decoupe.
+    pub(in super::super) fn charge(g: Gpu, parties: Option<Parties>) -> Result<(), &'static str> {
+        let (parties, n) = parties.ok_or("microcode-abime")?;
+        let mut garde = ETAT.lock();
+        let e = &mut *garde;
         if !e.pret {
             anneau(g)?;
             e.pret = true;
@@ -107,15 +146,23 @@ mod materiel {
             let etat = commande(g, e, 5, &[mc as u32, (mc >> 32) as u32, TMR_OCTETS, 2, phys as u32, (phys >> 32) as u32])?;
             crate::serial_println!("BOUCHAUD_PSP tmr etat={:#x} phys={:#x}", etat, phys);
         }
-        for (i, m) in code.chunks(4).enumerate() {
-            let mut b = [0u8; 4];
-            b[..m.len()].copy_from_slice(m);
-            g.pose(FW + 4 * i as u64, u32::from_le_bytes(b));
+        for (genre, code) in parties.into_iter().take(n) {
+            if code.len() > FW_OCTETS {
+                return Err("microcode-abime");
+            }
+            for (i, m) in code.chunks(4).enumerate() {
+                let mut b = [0u8; 4];
+                b[..m.len()].copy_from_slice(m);
+                g.pose(FW + 4 * i as u64, u32::from_le_bytes(b));
+            }
+            let a = MC + ZONE + FW;
+            let etat = commande(g, e, 6, &[a as u32, (a >> 32) as u32, code.len() as u32, genre])?;
+            crate::serial_println!("BOUCHAUD_PSP microcode genre={} etat={:#x} octets={}", genre, etat, code.len());
+            if etat != 0 {
+                return Err("microcode-refuse");
+            }
         }
-        let a = MC + ZONE + FW;
-        let etat = commande(g, e, 6, &[a as u32, (a >> 32) as u32, code.len() as u32, genre])?;
-        crate::serial_println!("BOUCHAUD_PSP microcode genre={} etat={:#x} octets={}", genre, etat, code.len());
-        if etat != 0 { Err("microcode-refuse") } else { Ok(()) }
+        Ok(())
     }
 }
 
@@ -137,5 +184,37 @@ mod tests {
         g[24..28].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(microcode(&g).is_none());
         assert!(microcode(&[]).is_none());
+    }
+
+    /// Fichier factice : en-tete de 256 octets, puis `utile` octets numerotes.
+    fn fichier(utile: usize, mots: &[(usize, u32)]) -> std::vec::Vec<u8> {
+        let mut f = std::vec![0u8; 256];
+        f.extend((0..utile).map(|i| i as u8));
+        let total = f.len() as u32;
+        for &(o, v) in [(0, total), (20, utile as u32), (24, 256)].iter().chain(mots) {
+            f[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        f
+    }
+
+    #[test]
+    fn calcul_separe_sa_table_de_sauts() {
+        let (p, n) = calcul(&fichier(64, &[(36, 12), (40, 4)])).map(|(p, n)| (p.map(|x| (x.0, x.1.to_vec())), n)).unwrap();
+        assert_eq!((n, p[0].0, p[0].1.len(), p[1].0), (2, 4, 48, 5));
+        assert_eq!(p[1].1, (48..64).collect::<std::vec::Vec<u8>>());
+        for mauvais in [[(36, 13), (40, 4)], [(36, 0), (40, 0)], [(36, u32::MAX), (40, 1)], [(36, 0), (40, 16)]] {
+            assert!(calcul(&fichier(64, &mauvais)).is_none());
+        }
+    }
+
+    #[test]
+    fn energie_charge_ses_listes_d_abord() {
+        let listes = [(8, 0x1_0002), (116, 4), (120, 260), (132, 8), (136, 264), (148, 12), (152, 272)];
+        let f = fichier(64, &listes);
+        let (p, n) = energie(&f).unwrap();
+        assert_eq!((n, p.map(|x| (x.0, x.1.len()))), (4, [(22, 4), (20, 8), (21, 12), (8, 64)]));
+        assert_eq!(p[1].1[0], 8);
+        assert!(energie(&fichier(64, &[(8, 2)])).is_none());
+        assert!(energie(&fichier(64, &[(8, 0x1_0002), (116, 4), (120, 1 << 20)])).is_none());
     }
 }

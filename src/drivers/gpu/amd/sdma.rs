@@ -64,7 +64,7 @@ mod materiel {
     use super::*;
     use super::super::acces::{jusqua, ouvre, pause, smu, Gpu, SMU_REPONSE};
     use super::super::memoire::*;
-    use super::super::psp::{self, Psp, PSP_COMMANDE, PSP_ECRITURE};
+    use super::super::psp::{self, PSP_COMMANDE, PSP_ECRITURE};
     use crate::kernel::sync::{SleepMutex, SpinLock};
     use crate::kernel::timer::monotonic_ns;
     use crate::drivers::composition_gpu::{sources, R};
@@ -86,7 +86,6 @@ mod materiel {
     #[derive(Default)]
     struct Etat {
         smu: bool,
-        psp: Psp,
         charge: bool,
         pret: bool,
         /// Position d'ecriture de l'anneau SDMA, en mots.
@@ -616,7 +615,7 @@ mod materiel {
         }
         if !e.charge {
             let fichier = crate::drivers::iwx::pilote::lit_firmware(MICROCODE).ok_or("microcode-absent")?;
-            psp::charge(g, &mut e.psp, &fichier, 9)?;
+            psp::charge(g, psp::entier(&fichier, 9))?;
             e.charge = true;
         }
         if etape == 2 {
@@ -688,7 +687,7 @@ mod materiel {
         let mut garde = ETAT.lock();
         let e = garde.get_or_insert_with(|| Etat { verdict: "jamais-essaye", ..Etat::default() });
         let _ = write!(t, ",\"verdict\":\"{}\",\"affame_avant\":{},\"affame_pendant\":{},\"smu\":{},\"psp\":{},\"microcode\":{},\"pret\":{},\"commandes\":{},\"octets\":{},\"remplissage_us\":{},\"copie_us\":{},\"processeur_us\":{},\"rectangle_us\":{},\"retour_us\":{},\"en_service\":{},\"pannes\":{},\"trames\":{},\"zones\":{},\"points\":{},\"attente_ns\":{},\"comparaisons\":{},\"points_faux\":{},\"directe\":{},\"points_directs\":{}",
-            e.verdict, e.affame[0], e.affame[1], e.smu, e.psp.pret, e.charge, e.pret, e.commandes, e.octets, e.remplissage_us, e.copie_us, e.processeur_us, e.rectangle_us, e.retour_us,
+            e.verdict, e.affame[0], e.affame[1], e.smu, psp::pret(), e.charge, e.pret, e.commandes, e.octets, e.remplissage_us, e.copie_us, e.processeur_us, e.rectangle_us, e.retour_us,
             en_service(), PANNES.load(Relaxed), TRAMES.load(Relaxed), ZONES.load(Relaxed), POINTS.load(Relaxed), ATTENTE_NS.load(Relaxed), COMPARAISONS.load(Relaxed), POINTS_FAUX.load(Relaxed),
             directe(), POINTS_DIRECTS.load(Relaxed));
         let Ok(g) = ouvre() else { return };

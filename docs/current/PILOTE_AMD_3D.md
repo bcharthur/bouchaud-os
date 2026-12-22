@@ -1,6 +1,6 @@
 # Pilote AMD 3D : architecture et étapes
 
-État au 22/12/2026 : étape 0 écrite (`gpu/amd/gfx.rs`, ordre BRDP `gpu gfx`, lecture seule), étape 1 écrite, étape 2 écrite (`gpu gfx etape=1`). Aucune commande n'a encore été donnée au moteur graphique (GFX). Ce qui tourne sur le GPU du Trigkey est de la copie (SDMA) et de l'affichage (DCN) : voir [Graphismes](GRAPHICS_AUDIO_INPUT.md). Une copie n'est pas une accélération 3D.
+État au 22/12/2026 : étape 0 écrite (`gpu/amd/gfx.rs`, ordre BRDP `gpu gfx`, lecture seule), étape 1 écrite, étapes 2 et 3 écrites (`gpu gfx etape=1`, puis `2`), pas encore jouées sur le Trigkey. Aucune commande n'a encore été donnée au moteur graphique (GFX). Ce qui tourne sur le GPU du Trigkey est de la copie (SDMA) et de l'affichage (DCN) : voir [Graphismes](GRAPHICS_AUDIO_INPUT.md). Une copie n'est pas une accélération 3D.
 
 ## Point de départ
 
@@ -14,7 +14,7 @@ Puce : Ryzen 7 5800H, PCI `1002:1638` (Cezanne, firmwares `green_sardine`), gén
 | Mémoire graphique réservée par le micrologiciel | plan écrit dans `gpu/amd/memoire.rs` ; allocateur prêt et testé sur l'hôte, pas encore employé |
 | Traduction d'adresses côté MMHUB (SDMA, affichage) | un espace, VMID 0, lecture seule pour les applications |
 | Traduction d'adresses côté GFXHUB (moteur graphique) | VMID 0, table à part, toutes pages fermées ; écrite, `PHYSICAL: NOT_RUN` |
-| Microcodes RLC, PFP, ME, CE, MEC | **ni fournis ni chargés** |
+| Microcodes RLC, PFP, ME, CE, MEC | découpés et présentés au PSP sur ordre du labo ; `PHYSICAL: NOT_RUN` |
 | Anneaux graphiques et de calcul, interruptions du GPU | **rien** ; le SDMA est suivi par lecture de sa borne |
 | Remise à zéro du moteur graphique | **rien** ; seul le chien de garde redémarre la machine |
 

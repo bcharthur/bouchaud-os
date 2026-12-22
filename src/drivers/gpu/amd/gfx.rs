@@ -73,25 +73,37 @@ mod materiel {
     use crate::drivers::dcn_audio::Registres;
     use super::super::acces::{ouvre, smu};
     use super::super::memoire::{decode_faute, HUB_GFX};
+    use super::super::psp;
     use crate::kernel::sync::SpinLock;
     use crate::platform::pc::chien_fch;
     use core::fmt::Write;
 
     static ETAPE: SpinLock<&str> = SpinLock::new("jamais-essayee");
 
-    /// Etape 1 : le traducteur d'adresses du moteur graphique, VMID 0, toutes
-    /// pages fermees. Sur ordre du labo seulement.
+    /// Microcodes, dans l'ordre de Linux : `(fichier, decoupage)`.
+    type Decoupage = fn(&[u8]) -> Option<psp::Parties<'_>>;
+    const MICROCODES: [(&str, Decoupage); 5] = [
+        ("ce", |f| psp::entier(f, 3)),
+        ("pfp", |f| psp::entier(f, 2)),
+        ("me", |f| psp::entier(f, 1)),
+        ("mec", psp::calcul),
+        ("rlc", psp::energie),
+    ];
+
+    /// Sur ordre du labo seulement. 1 : le traducteur d'adresses du moteur
+    /// graphique, VMID 0, toutes pages fermees. 2 : puis les microcodes,
+    /// verifies par le PSP ; les processeurs de commandes restent arretes.
     pub fn essaie(etape: u8) -> bool {
-        if etape != 1 {
+        if etape != 1 && etape != 2 {
             return false;
         }
         if !chien_fch::arme(60) {
             *ETAPE.lock() = "sans-chien-de-garde";
             return false;
         }
-        let issue = ouvre_hub();
+        let issue = ouvre_hub().and_then(|()| if etape == 2 { charge_microcodes() } else { Ok(()) });
         chien_fch::desarme();
-        *ETAPE.lock() = match issue { Ok(()) => "hub-ouvert", Err(v) => v };
+        *ETAPE.lock() = match issue { Ok(()) if etape == 2 => "microcodes-charges", Ok(()) => "hub-ouvert", Err(v) => v };
         crate::serial_println!("BOUCHAUD_AMD_GFX etape={} verdict={}", etape, *ETAPE.lock());
         issue.is_ok()
     }
@@ -106,6 +118,21 @@ mod materiel {
         HUB_GFX.ouvre_vram(g);
         HUB_GFX.ouvre_table(g)?;
         HUB_GFX.efface_faute(g);
+        Ok(())
+    }
+
+    fn charge_microcodes() -> Result<(), &'static str> {
+        let g = ouvre()?;
+        // CP_ME_CNTL et CP_MEC_CNTL : jamais de microcode sous un processeur en
+        // marche. Bits d'arret : CE, PFP, ME ; ME1, ME2.
+        g.maj(GC_SEG0 as usize + 0x1b6, 0x1500_0000, 0x1500_0000);
+        g.maj(GC_SEG0 as usize + 0x8d, 5 << 28, 5 << 28);
+        for (nom, decoupe) in MICROCODES {
+            let chemin = alloc::format!("/lib/firmware/amdgpu/green_sardine_{}.bin", nom);
+            let fichier = crate::drivers::iwx::pilote::lit_firmware(&chemin).ok_or("microcode-absent")?;
+            psp::charge(g, decoupe(&fichier))?;
+            crate::serial_println!("BOUCHAUD_AMD_GFX microcode={} version={}", nom, psp::version(&fichier).unwrap_or(0));
+        }
         Ok(())
     }
 
