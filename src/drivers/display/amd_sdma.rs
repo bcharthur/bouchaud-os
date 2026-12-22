@@ -5,7 +5,10 @@
 //! 2. le PSP, qui seul peut le faire, verifie et charge le microcode signe ;
 //! 3. la MMHUB laisse le moteur adresser la VRAM directement ;
 //! 4. un anneau de commandes, puis un remplissage et une copie relus au
-//!    processeur, point par point.
+//!    processeur, point par point ;
+//! 5. une table GART rend la memoire ordinaire lisible, caches compris ;
+//! 6. en service, le moteur porte les zones changees du bureau vers la
+//!    surface libre, puis echange lui-meme la page affichee.
 //!
 //! Sequence et registres : Linux v6.12, amdgpu (MIT) -- psp_v12_0.c,
 //! amdgpu_psp.c, sdma_v4_0.c, mmhub_v1_0.c, smu_v12_0.c.
@@ -24,6 +27,27 @@ pub fn borne(dst: u64, valeur: u32) -> [u32; 4] {
     [5, dst as u32, (dst >> 32) as u32, valeur]
 }
 
+/// Rectangle de points de 32 bits entre deux images lineaires de `pas` points.
+pub fn rectangle(src: u64, dst: u64, pas: u32, z: (u32, u32, u32, u32)) -> [u32; 13] {
+    let coin = z.0 | z.1 << 16;
+    [
+        1 | 4 << 8 | 2 << 29,
+        src as u32, (src >> 32) as u32, coin, (pas - 1) << 13, pas * 1080 - 1,
+        dst as u32, (dst >> 32) as u32, coin, (pas - 1) << 13, pas * 1080 - 1,
+        (z.2 - z.0 - 1) | (z.3 - z.1 - 1) << 16,
+        0,
+    ]
+}
+/// Ecriture d'un registre par le moteur, dans l'ordre des commandes.
+pub fn registre(reg: u32, valeur: u32) -> [u32; 3] {
+    [14 | 0xf << 28, reg, valeur]
+}
+/// Entree GART : page de memoire ordinaire, coherente avec les caches.
+pub fn entree(phys: u64) -> u64 {
+    // valide, systeme, espionnee, executable, lisible, inscriptible, MTYPE UC
+    phys & 0x0000_ffff_ffff_f000 | 0x77 | 3 << 57
+}
+
 /// Le contenu utile d'un fichier de microcode amdgpu (en-tete commun).
 pub fn microcode(f: &[u8]) -> Option<&[u8]> {
     let mot = |o: usize| f.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
@@ -39,9 +63,10 @@ mod materiel {
     use super::*;
     use crate::arch::x86_64::pci;
     use crate::drivers::dcn_audio::Registres;
-    use crate::kernel::sync::SleepMutex;
+    use crate::kernel::sync::{SleepMutex, SpinLock};
     use crate::kernel::timer::monotonic_ns;
     use core::fmt::Write;
+    use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::*};
 
     static MICROCODE: &[u8] = include_bytes!("../../assets/microcode/green_sardine_sdma.bin");
 
@@ -55,6 +80,7 @@ mod materiel {
     const SMU_ARGUMENT: usize = 0x16292;
     const SMU_REPONSE: usize = 0x1629a;
     const MMHUB: usize = 0x1a000;
+    const IMAGE: usize = 1920 * 1080;
     const SDMA: usize = 0x1260;
     /// NBIO, HDP_MEM_COHERENCY_FLUSH_CNTL.
     const HDP_VIDANGE: usize = 0xd20 + 0xf7;
@@ -73,6 +99,10 @@ mod materiel {
     const ESSAI: u64 = 0x10_0000;
     const OCTETS: u64 = 32 << 20;
     /// Memoire de confiance du PSP : 4 Mio, alignes sur 1 Mio.
+    const TABLE: u64 = 0x3_0000;
+    const PAGES: u64 = 4096;
+    /// Adresse, vue du moteur, de la memoire ordinaire projetee (16 Mio).
+    const GART: u64 = 1 << 32;
     const TMR: u64 = 128 << 20;
     const TMR_OCTETS: u32 = 4 << 20;
     const ANNEAU_MOTS: u32 = 4096;
@@ -84,8 +114,10 @@ mod materiel {
         charge: bool,
         pret: bool,
         /// Position d'ecriture de l'anneau SDMA, en mots.
-        ecrit: u32,
-        borne: u32,
+        anneau: Anneau,
+        gart: bool,
+        rectangle_us: u64,
+        retour_us: u64,
         borne_psp: u32,
         commandes: u64,
         octets: u64,
@@ -93,6 +125,11 @@ mod materiel {
         copie_us: u64,
         processeur_us: u64,
         verdict: &'static str,
+    }
+    #[derive(Default, Clone, Copy)]
+    struct Anneau {
+        ecrit: u64,
+        borne: u32,
     }
     static ETAT: SleepMutex<Option<Etat>> = SleepMutex::new(None);
 
@@ -279,35 +316,229 @@ mod materiel {
         g.maj(SDMA + 0x80, 1 | 1 << 12, 1 | 1 << 12);
         g.maj(SDMA + 0x8a, 1, 1);
         g.maj(SDMA + 0x1c, 2, 2);
-        e.ecrit = 0;
+        e.anneau = Anneau::default();
         Ok(())
     }
 
-    /// Pousse des mots, une borne, et attend. Rend la duree en microsecondes.
+    impl Anneau {
+        /// Pousse des commandes et une borne, sans attendre.
+        fn pousse<'a>(&mut self, g: Gpu, paquets: impl Iterator<Item = &'a [u32]>) {
+            self.borne = self.borne.wrapping_add(1);
+            let b = borne(MC + ZONE + RETOUR + 64, self.borne);
+            let mut p = self.ecrit;
+            let mut mot = |m: u32| {
+                g.pose(ANNEAU + 4 * (p % ANNEAU_MOTS as u64), m);
+                p += 1;
+                p
+            };
+            for &m in paquets.flatten() {
+                mot(m);
+            }
+            b.iter().for_each(|&m| { mot(m); });
+            // Le moteur lit par lignes : finir la sienne avec des instructions vides.
+            while mot(0) % 16 != 0 {}
+            g.relit(ANNEAU + 4 * ((p - 1) % ANNEAU_MOTS as u64));
+            g.vidange();
+            self.ecrit = p;
+            g.ecrit(SDMA + 0x85, (p << 2) as u32);
+            g.ecrit(SDMA + 0x86, (p >> 30) as u32);
+        }
+        fn fini(&self, g: Gpu) -> bool {
+            g.relecture();
+            g.relit(RETOUR + 64) == self.borne
+        }
+    }
+
+    /// Pousse, attend, et rend la duree en microsecondes.
     fn soumet(g: Gpu, e: &mut Etat, paquets: &[&[u32]]) -> Result<u64, &'static str> {
-        e.borne += 1;
-        let b = borne(MC + ZONE + RETOUR + 64, e.borne);
-        let mut p = e.ecrit;
-        for &m in paquets.iter().copied().chain([&b[..]]).flatten() {
-            g.pose(ANNEAU + 4 * (p % ANNEAU_MOTS) as u64, m);
-            p += 1;
-        }
-        // Le moteur lit par lignes : finir la sienne avec des instructions vides.
-        while p % 16 != 0 {
-            g.pose(ANNEAU + 4 * (p % ANNEAU_MOTS) as u64, 0);
-            p += 1;
-        }
-        g.relit(ANNEAU + 4 * ((p - 1) % ANNEAU_MOTS) as u64);
-        g.vidange();
-        e.ecrit = p;
-        e.commandes += paquets.len() as u64;
         let t = monotonic_ns();
-        g.ecrit(SDMA + 0x85, p << 2);
-        g.ecrit(SDMA + 0x86, p >> 30);
-        if !jusqua(500, || { g.relecture(); g.relit(RETOUR + 64) == e.borne }) {
+        e.anneau.pousse(g, paquets.iter().copied());
+        e.commandes += paquets.len() as u64;
+        if !jusqua(500, || e.anneau.fini(g)) {
             return Err("moteur-muet");
         }
         Ok((monotonic_ns() - t) / 1000)
+    }
+
+    /// Table GART a un niveau : `octets` de memoire ordinaire contigue, vus
+    /// a `GART + decalage`.
+    fn projette(g: Gpu, decalage: u64, phys: u64, octets: u64) {
+        for i in 0..octets.div_ceil(4096) {
+            let v = entree(phys + i * 4096);
+            let o = TABLE + 8 * (decalage / 4096 + i);
+            g.pose(o, v as u32);
+            g.pose(o + 4, (v >> 32) as u32);
+        }
+        g.relit(TABLE);
+        g.vidange();
+    }
+    fn ouvre_gart(g: Gpu) -> Result<(), &'static str> {
+        let table = (((g.lit(MMHUB + 0x817) as u64) << 24) + ZONE + TABLE) | 1;
+        g.maj(MMHUB + 0x680, 0x03fc_0103, 3 | 1 << 19);
+        g.maj(MMHUB + 0x681, 3, 3);
+        g.ecrit(MMHUB + 0x682, 0x8010_0007 & !0x000f_803f | 9 | 6 << 15);
+        g.ecrit(MMHUB + 0x697, 0xc1 & !0xc0);
+        for (o, v) in [(0x72b, table), (0x74b, GART >> 12), (0x76b, (GART >> 12) + PAGES - 1)] {
+            g.ecrit(MMHUB + o, v as u32);
+            g.ecrit(MMHUB + o + 1, (v >> 32) as u32);
+        }
+        // Une faute rend une page connue au lieu d'aller n'importe ou.
+        let secours = ((g.lit(MMHUB + 0x817) as u64) << 24) + ZONE + RETOUR + 4096;
+        g.ecrit(MMHUB + 0x818, (secours >> 12) as u32);
+        g.ecrit(MMHUB + 0x819, (secours >> 44) as u32);
+        g.maj(MMHUB + 0x6c0, 0x87, 1);
+        g.ecrit(MMHUB + 0x729, u32::MAX);
+        g.ecrit(MMHUB + 0x72a, 0x1f);
+        purge(g)
+    }
+    /// Oublie les traductions retenues (moteur d'invalidation 17, VMID 0).
+    fn purge(g: Gpu) -> Result<(), &'static str> {
+        g.ecrit(MMHUB + 0x6f4, 1 | 0x7c_0000);
+        if jusqua(50, || g.lit(MMHUB + 0x706) & 1 != 0) { Ok(()) } else { Err("purge-muette") }
+    }
+
+    /// Un rectangle de la memoire ordinaire vers la VRAM, puis l'image entiere
+    /// en retour, comparee par le processeur a travers ses caches.
+    fn prouve_gart(g: Gpu, e: &mut Etat) -> Result<(), &'static str> {
+        let sel = e.anneau.borne.wrapping_mul(0x9e37_79b9) | 1;
+        let motif = |i: usize| (i as u32 ^ sel).wrapping_mul(0x85eb_ca6b);
+        let mut source = alloc::vec![0u32; IMAGE + 1024];
+        let mut retour = alloc::vec![0x5555_5555u32; IMAGE + 1024];
+        let octets = (IMAGE + 1024) * 4;
+        let phys = |v: &alloc::vec::Vec<u32>| crate::kernel::heap::phys_dans_arene(v.as_ptr() as *const u8, octets).ok_or("tas-non-contigu");
+        let (ps, pr) = (phys(&source)?, phys(&retour)?);
+        projette(g, 0, ps & !4095, octets as u64 + 4096);
+        projette(g, 8 << 20, pr & !4095, octets as u64 + 4096);
+        if !e.gart {
+            ouvre_gart(g)?;
+            e.gart = true;
+        } else {
+            purge(g)?;
+        }
+        let (ms, mr) = (GART + (ps & 4095), GART + (8 << 20) + (pr & 4095));
+        let vram = MC + ZONE + ESSAI;
+        source.iter_mut().enumerate().for_each(|(i, p)| *p = motif(i));
+        let z = (101, 57, 1634, 958);
+        let tout = (0, 0, 1920, 1080);
+        soumet(g, e, &[&remplissage(vram, 4 << 20, 0), &remplissage(vram + (4 << 20), 4 << 20, 0)])?;
+        e.rectangle_us = soumet(g, e, &[&rectangle(ms, vram, 1920, z)])?;
+        e.retour_us = soumet(g, e, &[&rectangle(vram, mr, 1920, tout)])?;
+        e.octets += 2 * IMAGE as u64 * 4;
+        let faux = (0..IMAGE).filter(|&i| {
+            let (x, y) = ((i % 1920) as u32, (i / 1920) as u32);
+            let dedans = x >= z.0 && x < z.2 && y >= z.1 && y < z.3;
+            // SAFETY : borne par le tampon ; volatile, le moteur vient d'ecrire.
+            (unsafe { core::ptr::read_volatile(retour.as_ptr().add(i)) }) != if dedans { motif(i) } else { 0 }
+        }).count();
+        // Le meme travail au processeur, pour comparer.
+        let t = monotonic_ns();
+        retour[..IMAGE].copy_from_slice(&source[..IMAGE]);
+        core::hint::black_box(&mut retour);
+        e.processeur_us = (monotonic_ns() - t) / 1000;
+        crate::serial_println!("BOUCHAUD_SDMA gart points_faux={} rectangle_us={} retour_us={}", faux, e.rectangle_us, e.retour_us);
+        if faux != 0 { Err("gart-faux") } else { Ok(()) }
+    }
+
+    /// Le moteur au travail pour le bureau.
+    struct Service {
+        g: Gpu,
+        anneau: Anneau,
+        depart_ns: u64,
+    }
+    static SERVICE: SpinLock<Option<Service>> = SpinLock::new(None);
+    static EN_SERVICE: AtomicBool = AtomicBool::new(false);
+    static PANNES: AtomicU64 = AtomicU64::new(0);
+    static TRAMES: AtomicU64 = AtomicU64::new(0);
+    static ZONES: AtomicU64 = AtomicU64::new(0);
+    static POINTS: AtomicU64 = AtomicU64::new(0);
+    static ATTENTE_NS: AtomicU64 = AtomicU64::new(0);
+
+    pub fn en_service() -> bool { EN_SERVICE.load(Acquire) }
+
+    /// `image` : le tampon ou le bureau compose, 1920 x 1080, contigu.
+    fn met_en_service(e: &mut Etat) -> Result<&'static str, &'static str> {
+        let image = crate::drivers::gfx::image_bureau().ok_or("bureau-absent")?;
+        let phys = crate::kernel::heap::phys_dans_arene(image.0 as *const u8, IMAGE * 4).ok_or("tas-non-contigu")?;
+        let g = ouvre()?;
+        projette(g, 0, phys & !4095, IMAGE as u64 * 4 + 4096);
+        purge(g)?;
+        DECALAGE.store(phys & 4095, Release);
+        *SERVICE.lock() = Some(Service { g, anneau: e.anneau, depart_ns: 0 });
+        EN_SERVICE.store(true, Release);
+        Ok("en-service")
+    }
+    static DECALAGE: AtomicU64 = AtomicU64::new(0);
+
+    /// Attend la fin du travail precedent : apres, l'image du bureau peut
+    /// changer. Faux : le moteur vient d'etre ecarte, tout est a recopier.
+    pub fn attend() -> bool {
+        if !en_service() {
+            return true;
+        }
+        let mut garde = SERVICE.lock();
+        let Some(s) = garde.as_mut() else { return true };
+        if s.depart_ns == 0 {
+            return true;
+        }
+        let t = monotonic_ns();
+        // Une image entiere prend environ une milliseconde.
+        let ok = jusqua(8, || s.anneau.fini(s.g));
+        ATTENTE_NS.fetch_add(monotonic_ns() - t, Relaxed);
+        s.depart_ns = 0;
+        if !ok {
+            arrete(s.g);
+            PANNES.fetch_add(1, Relaxed);
+            *garde = None;
+            EN_SERVICE.store(false, Release);
+            crate::serial_println!("BOUCHAUD_SDMA panne=1 retour=processeur");
+        }
+        ok
+    }
+
+    /// Porte `zones` du bureau vers la surface `dst`, puis y amene l'ecran.
+    /// `echange` : registres a ecrire apres les copies, dans l'ordre.
+    pub fn presente(dst: u64, zones: &[(u32, u32, u32, u32)], echange: [(u32, u32); 2]) -> bool {
+        if !en_service() {
+            return false;
+        }
+        let mut garde = SERVICE.lock();
+        let Some(s) = garde.as_mut() else { return false };
+        let src = GART + DECALAGE.load(Acquire);
+        let copies = zones.iter().map(|&z| rectangle(src, dst, 1920, z));
+        let mut mots = [0u32; 24 * 13 + 6];
+        let mut n = 0;
+        for m in copies.flatten().chain(echange.iter().flat_map(|&(r, v)| registre(r, v))) {
+            let Some(c) = mots.get_mut(n) else { return false };
+            *c = m;
+            n += 1;
+        }
+        s.anneau.pousse(s.g, core::iter::once(&mots[..n]));
+        s.depart_ns = monotonic_ns();
+        TRAMES.fetch_add(1, Relaxed);
+        ZONES.fetch_add(zones.len() as u64, Relaxed);
+        POINTS.fetch_add(zones.iter().map(|z| (z.2 - z.0) as u64 * (z.3 - z.1) as u64).sum(), Relaxed);
+        true
+    }
+
+    fn arrete(g: Gpu) {
+        g.maj(SDMA + 0x80, 1, 0);
+        g.maj(SDMA + 0x2a, 1, 1);
+    }
+    /// Panique : plus aucune commande, sans verrou.
+    pub fn urgence() {
+        if EN_SERVICE.swap(false, AcqRel) {
+            if let Ok(g) = ouvre() {
+                arrete(g);
+            }
+        }
+    }
+    /// Rend l'anneau aux essais ; le bureau reprend au processeur.
+    fn retire(e: &mut Etat) {
+        attend();
+        if let Some(s) = SERVICE.lock().take() {
+            e.anneau = s.anneau;
+        }
+        EN_SERVICE.store(false, Release);
     }
 
     /// Remplissage puis copie de 8 Mio, relus au processeur.
@@ -317,7 +548,7 @@ mod materiel {
         let (ma, mb) = (MC + ZONE + a, MC + ZONE + b);
         // Un motif propre a chaque essai : une memoire restee d'avant ne
         // peut pas passer pour un resultat.
-        let motif = 0xb0c4_0000 | (e.borne & 0xffff);
+        let motif = 0xb0c4_0000 | (e.anneau.borne & 0xffff);
         for o in [0, N - 4, N, 2 * N - 4] {
             g.pose(b + o as u64, !motif);
         }
@@ -367,18 +598,30 @@ mod materiel {
         if !e.pret {
             demarre(g, e)?;
         }
-        prouve(g, e)?;
-        e.pret = true;
-        Ok("copie-prouvee")
+        if etape == 3 || !e.pret {
+            prouve(g, e)?;
+            e.pret = true;
+        }
+        if etape == 3 {
+            return Ok("copie-prouvee");
+        }
+        prouve_gart(g, e)?;
+        if etape == 4 { Ok("gart-prouve") } else { met_en_service(e) }
     }
 
     /// Essai du labo. Etapes cumulees : 1 alimentation, 2 microcode, 3 anneau,
-    /// remplissage et copie. Le chien de garde redemarre une machine figee.
+    /// remplissage et copie, 4 memoire ordinaire, 5 en service, 6 retire. Le chien de garde redemarre une machine figee.
     pub fn essaie(etape: u8) {
         let mut garde = ETAT.lock();
         let e = garde.get_or_insert_with(Etat::default);
         if !crate::platform::pc::chien_fch::arme(60) {
             e.verdict = "sans-chien-de-garde";
+            return;
+        }
+        retire(e);
+        if etape == 6 {
+            crate::platform::pc::chien_fch::desarme();
+            e.verdict = "retire";
             return;
         }
         e.verdict = match joue(e, etape) { Ok(v) | Err(v) => v };
@@ -389,8 +632,9 @@ mod materiel {
     pub fn releve_json(t: &mut impl Write) {
         let mut garde = ETAT.lock();
         let e = garde.get_or_insert_with(|| Etat { verdict: "jamais-essaye", ..Etat::default() });
-        let _ = write!(t, ",\"verdict\":\"{}\",\"smu\":{},\"psp\":{},\"microcode\":{},\"pret\":{},\"commandes\":{},\"octets\":{},\"remplissage_us\":{},\"copie_us\":{},\"processeur_us\":{}",
-            e.verdict, e.smu, e.psp, e.charge, e.pret, e.commandes, e.octets, e.remplissage_us, e.copie_us, e.processeur_us);
+        let _ = write!(t, ",\"verdict\":\"{}\",\"smu\":{},\"psp\":{},\"microcode\":{},\"pret\":{},\"commandes\":{},\"octets\":{},\"remplissage_us\":{},\"copie_us\":{},\"processeur_us\":{},\"rectangle_us\":{},\"retour_us\":{},\"en_service\":{},\"pannes\":{},\"trames\":{},\"zones\":{},\"points\":{},\"attente_ns\":{}",
+            e.verdict, e.smu, e.psp, e.charge, e.pret, e.commandes, e.octets, e.remplissage_us, e.copie_us, e.processeur_us, e.rectangle_us, e.retour_us,
+            en_service(), PANNES.load(Relaxed), TRAMES.load(Relaxed), ZONES.load(Relaxed), POINTS.load(Relaxed), ATTENTE_NS.load(Relaxed));
         let Ok(g) = ouvre() else { return };
         for (nom, reg) in [("fb_bas", MMHUB + 0x82c), ("fb_haut", MMHUB + 0x82d), ("fb_decalage", MMHUB + 0x817),
             ("ouverture_bas", MMHUB + 0x831), ("ouverture_haut", MMHUB + 0x832), ("tlb", MMHUB + 0x833),
@@ -408,7 +652,7 @@ mod materiel {
     }
 }
 #[cfg(not(test))]
-pub use materiel::{essaie, releve_json};
+pub use materiel::{attend, essaie, presente, releve_json, urgence};
 
 #[cfg(test)]
 mod tests {
@@ -419,6 +663,12 @@ mod tests {
         assert_eq!(remplissage(0xf4_1234_5678, 4096, 7), [0xb, 0x1234_5678, 0xf4, 7, 4095]);
         assert_eq!(copie(0xf4_0000_1000, 0xf4_0200_0000, 64), [1, 63, 0, 0x1000, 0xf4, 0x0200_0000, 0xf4]);
         assert_eq!(borne(0xf4_0000_0040, 9), [5, 0x40, 0xf4, 9]);
+        // Rectangle 3 x 2 en (5, 7) : etendues et pas moins un.
+        let r = rectangle(0x1_0000_0800, 0xf4_0200_0000, 1920, (5, 7, 8, 9));
+        assert_eq!(r, [0x4000_0401, 0x800, 1, 0x0007_0005, 1919 << 13, 2_073_599,
+            0x0200_0000, 0xf4, 0x0007_0005, 1919 << 13, 2_073_599, 0x0001_0002, 0]);
+        assert_eq!(registre(0x3aca, 0xf4), [0xf000_000e, 0x3aca, 0xf4]);
+        assert_eq!(entree(0x1_2345_6fff), 0x0600_0001_2345_6077);
     }
 
     #[test]
