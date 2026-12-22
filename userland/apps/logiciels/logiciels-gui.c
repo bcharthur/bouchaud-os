@@ -299,20 +299,27 @@ static void telecharge(const char *nom)
     scanne();
 }
 
+/* Le serveur d'affichage des logiciels exterieurs, une fois par demarrage. */
+static void prepare_affichage(void)
+{
+    if (access(ETAT "/APKINDEX.0", F_OK)) { char *u[] = { "/bin/bopkg", "update", NULL }; lance(u); }
+    static const char *base[] = { "busybox-binsh", "xvfb", "xkbcomp", "xkeyboard-config", "font-misc-misc", "font-cursor-misc", 0 };
+    if (access("/usr/bin/Xvfb", F_OK))
+        for (int i = 0; base[i]; i++) { char *b[] = { "/bin/bopkg", "install", (char *)base[i], NULL }; lance(b); }
+}
+
 static void installe(void)
 {
     if (!n) return;
     const char *nom = liste[choix].nom;
     occupe("Installation en cours...");
     if (liste[choix].programme) {
+        prepare_affichage();
         char c[400]; snprintf(c, sizeof c, "%s/%s", DOSSIER, liste[choix].fichier);
         prog("installe", c); scanne();
         return;
     }
-    if (access(ETAT "/APKINDEX.0", F_OK)) { char *u[] = { "/bin/bopkg", "update", NULL }; lance(u); }
-    static const char *base[] = { "busybox-binsh", "xvfb", "xkbcomp", "xkeyboard-config", "font-misc-misc", "font-cursor-misc", 0 };
-    if (access("/usr/bin/Xvfb", F_OK))
-        for (int i = 0; base[i]; i++) { char *b[] = { "/bin/bopkg", "install", (char *)base[i], NULL }; lance(b); }
+    prepare_affichage();
     char *g[] = { "/bin/bopkg", "install", (char *)nom, NULL };
     int rc = lance(g);
     fprintf(stderr, "LOGICIELS_INSTALLE nom=%s rc=%d\n", nom, rc);
@@ -338,6 +345,8 @@ static void ouvre(void)
     const char *nom = liste[choix].nom;
     char man[300], l[300], cmd[320] = "";
     if (liste[choix].programme) {
+        occupe("Ouverture...");
+        prepare_affichage();
         if (prog("pret", nom)) return;
         snprintf(cmd, sizeof cmd, "/usr/bin/app-%s", nom);
     }

@@ -2018,6 +2018,20 @@ fn boucle() {
             ouvre_dans_notes(&mut wins, home, &mut degats, &chemin);
             sale = true;
         }
+        if apps::prends_demande_logiciels() {
+            match wins.iter().position(|w| w.app.client().is_some_and(|c| c.image == CHEMIN_LOGICIELS)) {
+                Some(i) => {
+                    if wins[i].min {
+                        let id = wins[i].id;
+                        route_window_command(&mut wins[i], crate::gui::windowing::WindowCommand::Restore(id));
+                    }
+                    remonte_fenetre(&mut wins, i);
+                }
+                None => ouvre_app_integree(&mut wins, home, &mut degats, window::KIND_LOGICIELS, &mut spawn_n),
+            }
+            degats.tout();
+            sale = true;
+        }
 
         // ---- Animations (BOUCHAUD_ATELIER_EFFETS_V1) ----
         // Registre vide : rien n'est ajoute, la cadence est celle d'avant. Une
