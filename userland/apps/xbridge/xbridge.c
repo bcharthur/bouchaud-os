@@ -656,6 +656,35 @@ static void oublie_polices_java(void)
     globfree(&g);
 }
 
+/* Sans le Java de JetBrains, l'IDE prend DejaVu dans l'editeur, meme quand
+ * JetBrains Mono est installee. Le reglage n'est ecrit que s'il n'existe pas :
+ * le choix de l'utilisateur, une fois fait, est garde. Le dossier n'existe
+ * qu'apres un premier lancement de l'IDE. */
+static void police_editeur(void)
+{
+    static const char reglage[] =
+        "<application>\n  <component name=\"DefaultFont\">\n"
+        "    <option name=\"VERSION\" value=\"1\" />\n"
+        "    <option name=\"FONT_FAMILY\" value=\"JetBrains Mono\" />\n"
+        "  </component>\n</application>\n";
+    char chemin[512];
+    glob_t g;
+    const char *maison = getenv("HOME");
+    if (!maison || access(POLICES, R_OK)) return;
+    if (snprintf(chemin, sizeof chemin, "%s/.config/JetBrains/*/options", maison) >= (int)sizeof chemin) return;
+    if (glob(chemin, 0, 0, &g)) return;
+    for (size_t i = 0; i < g.gl_pathc; i++) {
+        if (snprintf(chemin, sizeof chemin, "%s/editor-font.xml", g.gl_pathv[i]) >= (int)sizeof chemin) continue;
+        int fd = open(chemin, O_WRONLY | O_CREAT | O_EXCL, 0644);
+        if (fd < 0) continue;
+        int entier = write(fd, reglage, sizeof reglage - 1) == (ssize_t)(sizeof reglage - 1);
+        close(fd);
+        if (!entier) unlink(chemin);
+        else fprintf(stderr, "XBRIDGE_POLICE_EDITEUR %s\n", chemin);
+    }
+    globfree(&g);
+}
+
 static pid_t lance(char *const argv[])
 {
     pid_t p = fork();
@@ -723,6 +752,7 @@ int main(void)
     for (char *t = strtok(copie, " "); t && n < 31; t = strtok(NULL, " ")) argv[n++] = t;
     argv[n] = NULL;
     oublie_polices_java();
+    police_editeur();
     pid_c = lance(argv);
     fprintf(stderr, "XBRIDGE_PRET largeur=%u hauteur=%u serveur_pid=%d client_pid=%d xtest=%d\n", fb_l, fb_h, (int)pid_x, (int)pid_c, xtest);
 
