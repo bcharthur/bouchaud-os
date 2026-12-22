@@ -1126,7 +1126,7 @@ fn draw_window(w: &Win, focused: bool) {
         clip_bounds.3.saturating_sub(clip_bounds.1) as u32);
     let outer = w.rect();
     let geometry = crate::gui::windowing::window_render_geometry(outer,
-        TITLE_H as u32, crate::gui::theme::RADIUS_WINDOW,
+        TITLE_H as u32, window::rayon(w),
         crate::gui::windowing::manager::SHADOW_EXTENT);
     // BOUCHAUD_GUI_RASTER_SEGMENTS_V1 : par SEGMENTS, pas par pixels. Une
     // fenetre maximisee coutait huit millions d'iterations et autant de
@@ -1160,7 +1160,7 @@ fn draw_window(w: &Win, focused: bool) {
     // BOUCHAUD_ATELIER_FENETRE_V1 : ombre douce melangee (plus de cadre gris
     // opaque), surface claire, filet de bordure. Memes bornes que
     // `paint_window_shape_spans` : le plan de scene n'a rien a apprendre.
-    crate::gui::atelier::matiere::fenetre(geometry.outer, crate::gui::theme::RADIUS_WINDOW,
+    crate::gui::atelier::matiere::fenetre(geometry.outer, window::rayon(w),
         crate::gui::windowing::manager::SHADOW_EXTENT, focused,
         crate::gui::theme::COLOR_SURFACE, opaque);
 
@@ -1174,7 +1174,7 @@ fn draw_window(w: &Win, focused: bool) {
         crate::gui::windowing::WINDOW_CHROME);
     // Les coins HAUTS de la barre de titre sont le bord le plus regarde d'une
     // fenetre : c'est la que la marche d'escalier se voyait le mieux.
-    crate::gui::graphics::spans_rounded_rect_aa(title, crate::gui::theme::RADIUS_WINDOW,
+    crate::gui::graphics::spans_rounded_rect_aa(title, window::rayon(w),
         damage, |px, py, largeur, couverture| {
             fb::blend_rect_rgb(px.max(0) as usize, py.max(0) as usize,
                 largeur as usize, title_color, couverture)
@@ -1558,7 +1558,7 @@ pub(crate) fn fenetre_epinglee(wins: &[Win], k: usize) -> Option<usize> {
 
 /// La cellule du dock sous le pointeur. LA definition du clic et du survol.
 pub(crate) fn cible_dock(wins: &[Win], mx: i32, my: i32) -> Option<crate::gui::atelier::dock::Cible> {
-    if my < fb::height() as i32 - crate::gui::atelier::dock::HAUTEUR_ZONE as i32 {
+    if !window::dock_visible() || my < fb::height() as i32 - crate::gui::atelier::dock::HAUTEUR_ZONE as i32 {
         return None;
     }
     window::agencement_dock(wins, mx, my).cible_sous(mx, my)
@@ -1587,7 +1587,7 @@ pub(crate) fn infobulle_dock(wins: &[Win], mx: i32, my: i32)
 {
     use crate::gui::atelier::dock;
     let (l, h) = (fb::width() as u32, fb::height() as u32);
-    if my < h as i32 - dock::HAUTEUR_ZONE as i32 {
+    if !window::dock_visible() || my < h as i32 - dock::HAUTEUR_ZONE as i32 {
         return None;
     }
     let a = window::agencement_dock(wins, mx, my);

@@ -99,7 +99,8 @@ pub(crate) const KIND_LOGICIELS: usize = 12;
 /// reellement, ce qui evite de faire croire a un moteur maison.
 pub(crate) const TITRE_NAVIGATEUR: &str = "Ladybird";
 
-/// Le rectangle d'une fenetre maximisee : tout l'ecran entre les deux barres.
+/// Le rectangle d'une fenetre maximisee : tout l'ecran, barres comprises
+/// (BOUCHAUD_PLEIN_ECRAN_V1).
 ///
 /// LA definition. Elle etait ecrite trois fois -- dans `toggle_max`, dans le
 /// `Maximize` de `route_window_command`, et dans le `Snap` juste dessous. Trois
@@ -108,8 +109,44 @@ pub(crate) const TITRE_NAVIGATEUR: &str = "Ladybird";
 /// pixel se serait vue comme une bande sale au bord d'une fenetre maximisee, et
 /// aurait ete cherchee dans le compositeur.
 pub(crate) fn rect_maximise() -> crate::gui::windowing::Rect {
+    crate::gui::windowing::Rect::new(0, 0, width() as u32, height() as u32)
+}
+
+/// La place entre les deux barres : celle que se partagent les fenetres aimantees.
+pub(crate) fn zone_de_travail() -> crate::gui::windowing::Rect {
     crate::gui::windowing::Rect::new(0, BAR_H as i32, width() as u32,
         (height() - BAR_H - DOCK_H) as u32)
+}
+
+// BOUCHAUD_PLEIN_ECRAN_V1 : une fenetre agrandie au premier plan prend tout
+// l'ecran. Les barres s'effacent ; le Dock revient quand le pointeur touche le
+// bas. Une barre cachee n'est ni peinte, ni cliquable.
+static BARRE_CACHEE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static DOCK_CACHE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn barre_haute_visible() -> bool {
+    !BARRE_CACHEE.load(core::sync::atomic::Ordering::Relaxed)
+}
+pub(crate) fn dock_visible() -> bool {
+    !DOCK_CACHE.load(core::sync::atomic::Ordering::Relaxed)
+}
+/// Applique l'etat des barres ; dit lesquelles ont change (haut, dock).
+pub(crate) fn regle_barres(wins: &[Win], panneau_ouvert: bool, my: i32) -> (bool, bool) {
+    use core::sync::atomic::Ordering::Relaxed;
+    let plein = !panneau_ouvert && wins.iter().rev().find(|w| !w.min).is_some_and(|w|
+        w.placement == crate::gui::windowing::WindowPlacement::Maximized
+            // Les barres restent pendant que l'image s'agrandit.
+            && !crate::gui::atelier::effets::masquee(w.id.get()));
+    let h = height() as i32;
+    let appele = my >= h - 2 || (dock_visible() && my >= h - DOCK_H as i32);
+    let dock_cache = plein && !appele;
+    (BARRE_CACHEE.swap(plein, Relaxed) != plein, DOCK_CACHE.swap(dock_cache, Relaxed) != dock_cache)
+}
+
+/// Rayon des coins : aucun en plein ecran, le fond s'y verrait.
+pub(crate) fn rayon(w: &Win) -> u32 {
+    if w.placement == crate::gui::windowing::WindowPlacement::Maximized { 0 }
+    else { crate::gui::theme::RADIUS_WINDOW }
 }
 
 /// Plus grande zone utile que le bureau puisse donner : celle d'une fenetre

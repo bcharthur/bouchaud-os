@@ -202,7 +202,9 @@ fn plan_de_scene(
     // Declares opaques, ils masqueraient le fond que leur translucidite montre :
     // le culling sauterait le fond sous eux et le verre se melangerait a la
     // trame precedente.
-    calques.push(Calque::transparent(Element::BarreHaute, barre_haute_rect()));
+    if window::barre_haute_visible() {
+        calques.push(Calque::transparent(Element::BarreHaute, barre_haute_rect()));
+    }
 
     for (index, w) in wins.iter().enumerate() {
         if w.min {
@@ -250,7 +252,9 @@ fn plan_de_scene(
         calques.push(Calque::transparent(Element::Centre, empreinte_centre()));
     }
 
-    calques.push(Calque::transparent(Element::BarreTaches, barre_taches_rect()));
+    if window::dock_visible() {
+        calques.push(Calque::transparent(Element::BarreTaches, barre_taches_rect()));
+    }
     // Aucune infobulle par-dessus un panneau ouvert : elle masquait le bas du
     // menu Applications, ouvert justement depuis la cellule survolee.
     if !menu_open && !centre_ouvert {
@@ -459,7 +463,7 @@ fn empreinte_fenetre(w: &Win) -> Rect {
 
 fn render_geometry(w: &Win) -> crate::gui::windowing::WindowRenderGeometry {
     crate::gui::windowing::window_render_geometry(w.rect(), TITLE_H as u32,
-        crate::gui::windowing::WINDOW_RADIUS,
+        window::rayon(w),
         crate::gui::windowing::manager::SHADOW_EXTENT)
 }
 
@@ -1526,7 +1530,7 @@ fn boucle() {
         // `atelier::centre`, celles que peint `draw_centre` et que lit le clic.
         // Le bouton n'est mesure que pres de la barre : sa largeur depend du
         // libelle reseau, qu'on ne recalcule pas a chaque tour pour rien.
-        let pres_barre = my < BAR_H as i32;
+        let pres_barre = my < BAR_H as i32 && window::barre_haute_visible();
         if pres_barre || survol_bouton_centre {
             let survole = pres_barre && widgets::bouton_centre().hit(mx, my);
             if survole != survol_bouton_centre {
@@ -2113,6 +2117,11 @@ fn boucle() {
                 }
             }
         }
+        // BOUCHAUD_PLEIN_ECRAN_V1 : une barre apparait ou disparait.
+        let (haut_change, dock_change) = window::regle_barres(&wins, menu_open || centre_ouvert, my);
+        if haut_change { degats.ajoute(Origine::BarreHaute, barre_haute_rect()); }
+        if dock_change { degats.ajoute(Origine::BarreTaches, barre_taches_rect()); }
+        sale |= haut_change || dock_change;
         if sale && !cadence.due(maintenant_ns) {
             reveil::note_trame_differee();
             trame_differee = true;
@@ -2158,9 +2167,10 @@ fn boucle() {
             {
                 let (l, b) = (fb::width() as u32, BAR_H as u32);
                 let mut zones = [Rect::default(); 5];
-                zones[0] = barre_haute_rect();
-                let dock = window::agencement_dock(&wins, mx, my).cadre;
-                zones[1] = depuis_boite(dock);
+                if window::barre_haute_visible() { zones[0] = barre_haute_rect(); }
+                if window::dock_visible() {
+                    zones[1] = depuis_boite(window::agencement_dock(&wins, mx, my).cadre);
+                }
                 if !centre_ouvert {
                     let (wx, wy, ww, wh) = widgets::widget_rect();
                     zones[4] = Rect::neuf(wx as i32 + 10, wy as i32 + 2, ww as u32 - 20, wh as u32 - 20);
@@ -3791,7 +3801,10 @@ fn handle_click(
         }
         return;
     }
-    if (widgets::bouton_centre().hit(mx, my) || widgets::indicateur_version().hit(mx, my))
+    // Une barre cachee ne recoit aucun clic : il est pour la fenetre dessous.
+    let barre = |r: &window::Rect| window::barre_haute_visible() && r.hit(mx, my);
+    if (barre(&widgets::bouton_centre())
+        || (window::dock_visible() && widgets::indicateur_version().hit(mx, my)))
         && !*menu_open
     {
         // BOUCHAUD_ATELIER_VERSION_V1 : l'indicateur ouvre le centre, dont le
@@ -3799,7 +3812,7 @@ fn handle_click(
         // BOUCHAUD_VISUELS_CENTRE_V2 : le bouton ouvre le panneau BouchaudVisuels ;
         // l'indicateur de version garde celui d'Atelier (mises a jour,
         // alimentation).
-        if widgets::bouton_centre().hit(mx, my) {
+        if barre(&widgets::bouton_centre()) {
             crate::gui::visuels_centre::ouvre(home);
         }
         bascule_centre(centre_ouvert, true, degats);
@@ -3827,7 +3840,7 @@ fn handle_click(
         return;
     }
     if !*menu_open {
-        if let Some(b) = widgets::bouton_menu_fenetre(wins).filter(|b| b.hit(mx, my)) {
+        if let Some(b) = widgets::bouton_menu_fenetre(wins).filter(|b| barre(b)) {
             let agrandie = widgets::indice_focus(wins).map_or(false, |i|
                 wins[i].placement == crate::gui::windowing::WindowPlacement::Maximized);
             bascule_centre(centre_ouvert, false, degats);
@@ -3838,7 +3851,7 @@ fn handle_click(
             return;
         }
     }
-    if !*menu_open && widgets::bouton_recherche().hit(mx, my) {
+    if !*menu_open && barre(&widgets::bouton_recherche()) {
         bascule_centre(centre_ouvert, false, degats);
         ouvre_recherche(menu_open, degats);
         return;
@@ -3917,7 +3930,7 @@ fn handle_click(
     // le menu Applications SOUS elle ; sur la cellule Applications du dock,
     // AU-DESSUS de lui. Le menu garde son ancre tant qu'il est ouvert.
     let cible_dock = widgets::cible_dock(wins, mx, my);
-    let depuis_marque = widgets::bouton_marque().hit(mx, my);
+    let depuis_marque = barre(&widgets::bouton_marque());
     if depuis_marque || cible_dock == Some(crate::gui::atelier::dock::Cible::Applications) {
         window::ancre_menu_barre(depuis_marque);
         crate::gui::bibliotheque::rafraichit();
@@ -4206,7 +4219,7 @@ fn route_window_command(window: &mut Win, command: crate::gui::windowing::Window
         }
         WindowCommand::Snap(id, zone) if id == window.id && window.flags.snappable => {
             if window.placement == WindowPlacement::Normal { window.restore_rect = Some(window.rect()); }
-            let work = crate::gui::windowing::WorkArea(window::rect_maximise());
+            let work = crate::gui::windowing::WorkArea(window::zone_de_travail());
             match zone { SnapZone::Left => { window.set_rect(work.snap_left()); window.placement=WindowPlacement::SnappedLeft; }
                 SnapZone::Right => { window.set_rect(work.snap_right()); window.placement=WindowPlacement::SnappedRight; } }
             true
