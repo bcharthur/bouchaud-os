@@ -13,6 +13,7 @@ use crate::gui::framebuffer as fb;
 use super::fond_anime::{self, Champ, Canaux, Pixel};
 use super::theme::Apparence;
 use crate::gui::windowing::Rect;
+use crate::drivers::{amd::bureau, composition_gpu::R};
 
 const SOIE: &[u8] = include_bytes!("../../assets/atelier/fond/soie-1920x1080.png");
 
@@ -25,6 +26,9 @@ static mut CACHE: Option<(usize, usize, Apparence, Pixels)> = None;
 /// donnait le flou du fond deforme (`tools/gui/test_fond_anime.rs`), sans
 /// relire, reduire, flouter et agrandir a chaque trame.
 static mut VERRE: Option<Vec<u32>> = None;
+
+/// Change a chaque fond prepare : le GPU en garde une copie.
+static mut EPOQUE: u64 = 0;
 
 /// Le champ de vagues ; absent, le fond est l'image telle quelle.
 static mut CHAMP: Option<Champ> = None;
@@ -103,6 +107,7 @@ fn pret() -> Option<&'static Pixels> {
                 Pixels::Compact(pixels)
             };
             *cache = Some((largeur, hauteur, apparence, pixels));
+            *core::ptr::addr_of_mut!(EPOQUE) += 1;
         }
         cache.as_ref().map(|(_, _, _, p)| p)
     }
@@ -112,6 +117,74 @@ fn pret() -> Option<&'static Pixels> {
 fn champ() -> Option<&'static Champ> {
     // SAFETY : voir `anime`.
     unsafe { (*core::ptr::addr_of!(CHAMP)).as_ref().filter(|c| c.est_pour(fb::width(), fb::height())) }
+}
+
+/// BOUCHAUD_FOND_GPU_V1 -- la part du fond que le GPU peint a cette trame : la
+/// bande mobile, moins tout ce que `caches` (les bornes des autres calques)
+/// touche. Remplit `zones` et rend leur nombre ; zero : tout au processeur.
+/// `avance` : le champ vient d'avancer.
+pub fn confie_au_gpu(caches: impl Iterator<Item = R>, zones: &mut [R; bureau::ZONES_MAX], avance: bool) -> usize {
+    use crate::drivers::composition_gpu::soustrait;
+    // SAFETY : voir `anime`.
+    let epoque = unsafe { *core::ptr::addr_of!(EPOQUE) };
+    if bureau::image_voulue() {
+        if let Some(Pixels::Compact(p)) = pret() {
+            bureau::depose(epoque, p.clone());
+        }
+    }
+    // Hors service, la premiere trame depose le champ avec le reste.
+    static mut DEPOSE: bool = false;
+    let depose = unsafe { &mut *core::ptr::addr_of_mut!(DEPOSE) };
+    let (l, h) = (fb::width() as i32, fb::height() as i32);
+    let bande = R::neuf(0, fond_anime::MARGE_HAUT as i32, l, h - (fond_anime::MARGE_HAUT + fond_anime::MARGE_BAS) as i32);
+    let mut trous = [R::default(); 32];
+    let mut t = 0;
+    let mut trop = false;
+    for c in caches.filter(|c| c.touche(&bande)) {
+        if t == trous.len() { trop = true; break; }
+        trous[t] = c;
+        t += 1;
+    }
+    let Some(champ) = champ().filter(|_| !trop && fb::composition_directe() && bureau::pret(epoque)) else {
+        *depose = false;
+        bureau::prepare(&[], None::<(u32, core::iter::Empty<i32>)>);
+        return 0;
+    };
+    let n = soustrait(bande, &trous[..t], zones).unwrap_or(0);
+    let neuf = avance || !*depose;
+    *depose = true;
+    bureau::prepare(&zones[..n], neuf.then(|| (champ.colonnes() as u32, champ.table())));
+    n
+}
+
+/// Repose dans l'image du bureau ce que le GPU y a laisse perime.
+pub fn materialise() -> ([R; bureau::ZONES_MAX], usize) {
+    let (zones, n) = bureau::zones();
+    let ancienne = fb::clip_rect();
+    for z in &zones[..n] {
+        fb::set_clip(z.x as usize, z.y as usize, z.l as usize, z.h as usize);
+        dessine();
+    }
+    fb::set_clip(ancienne.0, ancienne.1, ancienne.2 - ancienne.0, ancienne.3 - ancienne.1);
+    (zones, n)
+}
+
+/// Un ecran entier, juste sous `zones` : ce que le GPU devait y peindre.
+pub fn releve(zones: &[R]) -> Option<Vec<u32>> {
+    let (Some(c), Some(pixels)) = (champ(), pret()) else { return None };
+    if zones.is_empty() { return None; }
+    let l = fb::width();
+    let mut image = alloc::vec![0u32; l * fb::height()];
+    for z in zones {
+        for y in z.y as usize..z.bas() as usize {
+            let sortie = &mut image[y * l + z.x as usize..y * l + z.droite() as usize];
+            match pixels {
+                Pixels::Compact(p) => c.ligne(p, z.x as usize, y, sortie),
+                Pixels::Separe(p) => c.ligne(p, z.x as usize, y, sortie),
+            }
+        }
+    }
+    Some(image)
 }
 
 /// Peint le fond sous la decoupe courante.

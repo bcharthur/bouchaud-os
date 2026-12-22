@@ -2,6 +2,8 @@
 //! `docs/current/PILOTE_AMD_3D.md`.
 #[cfg(not(test))]
 mod acces;
+#[cfg(not(test))]
+pub mod bureau;
 pub mod calcul;
 pub mod programmes;
 pub mod gfx;

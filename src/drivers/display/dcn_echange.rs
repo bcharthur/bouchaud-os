@@ -238,11 +238,13 @@ mod materiel {
     /// `couches` : applications que le moteur lit lui-meme. Faux : il n'a pas
     /// pu, et l'image du bureau ne les contient pas ; tout est a repeindre.
     pub fn fin(couches: &[CoucheGpu], mut copie: impl FnMut(*mut u32, Zone)) -> bool {
+        // L'image du bureau est-elle entiere ? Sinon, qui la montre ment.
+        let entiere = couches.is_empty() && crate::drivers::amd::bureau::zones().1 == 0;
         if !actif() {
-            return couches.is_empty();
+            return entiere;
         }
         let mut garde = ETAT.lock();
-        let Some(e) = garde.as_mut().filter(|e| e.actif) else { return couches.is_empty() };
+        let Some(e) = garde.as_mut().filter(|e| e.actif) else { return entiere };
         for c in couches {
             let s = R { x: c.sale.x + c.origine.0, y: c.sale.y + c.origine.1, ..c.sale };
             for v in c.visibles {
@@ -283,7 +285,7 @@ mod materiel {
                 crate::drivers::amd::sdma::compare(a, couches);
                 return true;
             }
-            if !couches.is_empty() {
+            if !entiere {
                 // L'ecran garde la derniere image juste ; les retards aussi.
                 return false;
             }
@@ -314,7 +316,7 @@ mod materiel {
             PANNE.fetch_or(panne, AcqRel);
             crate::serial_println!("BOUCHAUD_DCN_ECHANGE actif=0 panne={} lue={:?}", panne, lue);
         }
-        couches.is_empty()
+        entiere
     }
 
     /// L'ecran vient d'etre arrete puis relance par un changement de mode :

@@ -116,6 +116,11 @@ pub fn decode_faute(s: u32) -> Faute {
 // 0 a 64 Mio, surfaces de `dcn_echange` ; puis ce qui suit.
 /// Debut de la memoire graphique, vue de la puce.
 pub const MC: u64 = 0xf4_0000_0000;
+/// Ce que le bureau garde en permanence : son fond et la table du champ. A part
+/// de la zone du pilote, dont les essais du moteur de copie reecrivent les 21
+/// premiers Mio, y compris quand il redemarre tout seul en plein service.
+pub const BUREAU: u64 = 64 << 20;
+pub const BUREAU_OCTETS: u64 = 32 << 20;
 /// Zone du pilote : anneaux, bornes, table GART, essais.
 pub const ZONE: u64 = 96 << 20;
 pub const ZONE_OCTETS: u64 = 32 << 20;
@@ -274,7 +279,7 @@ mod tests {
 
     #[test]
     fn plan_sans_chevauchement() {
-        let zones = [(0, 64 << 20), (ZONE, ZONE_OCTETS), (TMR, TMR_OCTETS as u64), (LIBRE.0, LIBRE.1 - LIBRE.0)];
+        let zones = [(0, 64 << 20), (BUREAU, BUREAU_OCTETS), (ZONE, ZONE_OCTETS), (TMR, TMR_OCTETS as u64), (LIBRE.0, LIBRE.1 - LIBRE.0)];
         assert!(zones.windows(2).all(|z| z[0].0 + z[0].1 <= z[1].0));
         assert_eq!(TMR % (1 << 20), 0);
     }
