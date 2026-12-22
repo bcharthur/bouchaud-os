@@ -82,8 +82,30 @@ for source in $(find tools -name 'test_*.cpp' | sort); do
         continue
     fi
 
-    if ! "$COMPILATEUR" -std=c++20 -Wall -Wextra -Werror \
-            -o "$SORTIE/$nom" "$source" >"$SORTIE/$nom.compile" 2>&1; then
+    # Une suite qui compare a Skia le dit dans son en-tete. Sans Skia
+    # (BOUCHAUD_SKIA_CFLAGS et BOUCHAUD_SKIA_LIBS), elle n'est pas jouee, et
+    # cela s'affiche : NOT_RUN n'est pas PASS.
+    options=() liens=() compilateur=$COMPILATEUR
+    if grep -q '^// EXIGE: skia$' "$source"; then
+        if [ -z "${BOUCHAUD_SKIA_LIBS:-}" ]; then
+            echo "NOT_RUN (Skia absent)"
+            continue
+        fi
+        # Leur page est tiree au sort dans des arguments de fonction, dont l'ordre
+        # d'evaluation depend du compilateur : prendre celui de Ladybird, Clang.
+        # Avec GCC, une autre page sort et le critere relatif de
+        # test_dessin_parallele est rouge (1438 pixels visibles contre 1069).
+        if ! command -v clang++ >/dev/null 2>&1; then
+            echo "NOT_RUN (clang++ absent)"
+            continue
+        fi
+        compilateur=clang++
+        read -ra options <<<"${BOUCHAUD_SKIA_CFLAGS:-}"
+        read -ra liens <<<"$BOUCHAUD_SKIA_LIBS"
+    fi
+
+    if ! "$compilateur" -std=c++20 -Wall -Wextra -Werror \
+            "${options[@]}" -o "$SORTIE/$nom" "$source" "${liens[@]}" >"$SORTIE/$nom.compile" 2>&1; then
         echo "COMPILATION"
         sed 's/^/    /' "$SORTIE/$nom.compile" | awk 'NR<=12'
         echecs=$((echecs + 1))

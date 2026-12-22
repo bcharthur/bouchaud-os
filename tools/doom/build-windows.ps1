@@ -137,7 +137,24 @@ $elfTemp = Join-Path $targetDir 'doom-bouchaud.new'
 # Build into temporary file; keep the old executable until PIE passes validation.
 if (Test-Path -LiteralPath $elfTemp) { Remove-Item -LiteralPath $elfTemp -Force }
 Note "Compilation de $($srcFiles.Count) fichiers C en ELF statique x86-64 Linux, sur Windows..."
-$argsZig = @('cc', '-target', 'x86_64-linux-musl', '-std=gnu11', '-O2', '-fPIE', '-static-pie', '-DNORMALUNIX', '-DLINUX', '-DSNDSERV', '-D_DEFAULT_SOURCE', "-I$srcDir", '-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections', '-Wl,--wrap=TryRunTics,--wrap=G_Ticker,--wrap=P_SetupLevel,--wrap=R_RenderPlayerView')
+$argsZig = @('cc', '-target', 'x86_64-linux-musl', '-std=gnu11', '-O2', '-fPIE', '-static-pie', '-DNORMALUNIX', '-DLINUX', '-DSNDSERV', '-D_DEFAULT_SOURCE', "-I$srcDir", '-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections')
+# fluide.c enveloppe quatre fonctions du moteur. L'editeur de liens de Zig ne
+# connait pas --wrap (build-linux.sh) : le preprocesseur fait la meme chose. Le
+# fichier qui DEFINIT la fonction la nomme __real_X, tous les autres __wrap_X.
+$enveloppes = [ordered]@{ TryRunTics = 'd_loop.c'; G_Ticker = 'g_game.c'; P_SetupLevel = 'p_setup.c'; R_RenderPlayerView = 'r_main.c' }
+$objets = @()
+foreach ($definie in $enveloppes.Keys) {
+    $source = Join-Path $srcDir $enveloppes[$definie]
+    if ($srcFiles -notcontains $source) { throw "Fichier a envelopper absent : $source" }
+    $defs = @($enveloppes.Keys | ForEach-Object { if ($_ -eq $definie) { "-D$_=__real_$_" } else { "-D$($_)=__wrap_$_" } })
+    $objet = Join-Path $targetDir "enveloppe-$definie.o"
+    & $zigExe @(($argsZig | Where-Object { $_ -notin @('-static-pie', '-Wl,--gc-sections') }) + $defs + @('-c', $source, '-o', $objet))
+    Assert-Ok "Compilation de $source"
+    $objets += $objet
+    $srcFiles = @($srcFiles | Where-Object { $_ -ne $source })
+}
+$argsZig += @($enveloppes.Keys | ForEach-Object { "-D$($_)=__wrap_$_" })
+$argsZig += $objets
 $argsZig += $srcFiles
 $argsZig += @($adapt, (Join-Path $doomDir 'fluide.c'), '-lm', '-o', $elfTemp)
 & $zigExe @argsZig
