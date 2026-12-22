@@ -147,6 +147,15 @@ mod materiel {
         let secours = ((g.lit(MMHUB + 0x817) as u64) << 24) + ZONE + SECOURS;
         g.ecrit(MMHUB + 0x818, (secours >> 12) as u32);
         g.ecrit(MMHUB + 0x819, (secours >> 44) as u32);
+        // Celle-ci sert l'acces hors ouverture ; la suivante, la page fermee.
+        // Sans elle, le moteur ecrit a l'adresse 0 de la memoire ordinaire.
+        let avant = g.lit(MMHUB + 0x68e) as u64 | (g.lit(MMHUB + 0x68f) as u64) << 32;
+        if avant != secours >> 12 {
+            crate::serial_println!("BOUCHAUD_AMD_SECOURS base={:#x} avant={:#x} apres={:#x}", MMHUB, avant << 12, secours);
+        }
+        g.ecrit(MMHUB + 0x68e, (secours >> 12) as u32);
+        g.ecrit(MMHUB + 0x68f, (secours >> 44) as u32);
+        g.maj(MMHUB + 0x687, 0x1ffc, 0x1ffc);
         g.maj(MMHUB + 0x6c0, 0x87, 1);
         g.ecrit(MMHUB + 0x729, u32::MAX);
         g.ecrit(MMHUB + 0x72a, 0x1f);
