@@ -89,6 +89,8 @@ if [ -n "${BO_RR_LOGO:-}" ]; then
   chmod 644 "$SORTIE/usr/share/logos/rustrover.png"
 fi
 musl-gcc -O2 -static-pie -fPIE -o "$SORTIE/bin/xbridge" userland/apps/xbridge/xbridge.c
+# Programmes telecharges (Linux, Windows) : reconnus, installes, lances.
+musl-gcc -O2 -static-pie -fPIE -o "$SORTIE/bin/prog" userland/apps/executables/prog.c
 mkdir -p "$SORTIE/usr/share/x11-bouchaud"
 cp -r assets/x11/. "$SORTIE/usr/share/x11-bouchaud/"
 if [ -n "${BOUCHAUD_LIBZ_A:-}" ] && [ -f "$BOUCHAUD_LIBZ_A" ]; then

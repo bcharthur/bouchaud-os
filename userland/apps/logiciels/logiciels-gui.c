@@ -2,7 +2,8 @@
  * LOGICIELS-GUI -- telecharger, installer, ouvrir et desinstaller des logiciels
  * non natifs (paquets .apk), en application ring 3.
  *
- * Les paquets telecharges vivent dans /Downloads. Une ligne = un fichier .apk.
+ * Les telechargements vivent dans /Downloads. Une ligne = un paquet .apk ou un
+ * programme Linux ou Windows, reconnu a son contenu et confie a /bin/prog.
  *   Telecharger : tape le nom d'un paquet puis Entree (`bopkg get`).
  *   Installer / Ouvrir / Desinstaller : boutons ou I / O / U sur la ligne choisie.
  * Les logiciels exterieurs livres avec le systeme (RustRover, DOOM) ont leur
@@ -29,6 +30,7 @@
 #include <unistd.h>
 
 #include "atelier.h"
+#include "../executables/format.h"
 
 #define BO_MAGIC 0x55474F42u
 #define BO_VERSION 1u
@@ -50,7 +52,7 @@ static int gui_fd = -1;
 static uint32_t seq = 1, *surf, aw, ah, stride, vw, vh;
 static struct atelier_police p12, p14;
 
-struct ent { char fichier[200], nom[100]; int installe; };
+struct ent { char fichier[200], nom[100]; int installe, programme; };
 static struct ent liste[MAXF];
 static int n, choix;
 static char saisie[96], statut[300] = "Tape un nom de paquet (ex. xcalc) puis Entrée pour le télécharger.";
@@ -95,6 +97,27 @@ static int est_installe(const char *nom)
     return access(c, F_OK) == 0;
 }
 
+/* Un programme a installer : executable de cette machine, ou presque (wine). */
+static int est_programme(const char *f)
+{
+    static uint8_t t[1 << 16];
+    char c[400]; struct stat s;
+    snprintf(c, sizeof c, "%s/%s", DOSSIER, f);
+    int fd = open(c, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) return 0;
+    ssize_t n = fstat(fd, &s) || !S_ISREG(s.st_mode) ? -1 : read(fd, t, sizeof t);
+    close(fd);
+    if (n <= 0) return 0;
+    enum fmt_genre g = fmt_reconnait(t, (size_t)n, (uint64_t)s.st_size).genre;
+    return g >= FMT_LINUX && g <= FMT_WINDOWS_32;
+}
+static int programme_installe(const char *nom)
+{
+    char c[300];
+    snprintf(c, sizeof c, "%s/%s/programme", access("/persist", W_OK) == 0 ? "/persist/Applications" : "/Applications", nom);
+    return access(c, F_OK) == 0;
+}
+
 static int cmp(const void *a, const void *b) { return strcmp(((const struct ent *)a)->fichier, ((const struct ent *)b)->fichier); }
 static void scanne(void)
 {
@@ -104,7 +127,17 @@ static void scanne(void)
         struct dirent *e;
         while ((e = readdir(d)) && n < MAXF) {
             size_t l = strlen(e->d_name);
-            if (l < 5 || strcmp(e->d_name + l - 4, ".apk")) continue;
+            if (l < 5 || strcmp(e->d_name + l - 4, ".apk")) {
+                char nom[80];
+                if (l >= sizeof liste[n].fichier || !fmt_nom(e->d_name, nom, sizeof nom) || !est_programme(e->d_name)) continue;
+                snprintf(liste[n].fichier, sizeof liste[n].fichier, "%s", e->d_name);
+                snprintf(liste[n].nom, sizeof liste[n].nom, "%s", nom);
+                liste[n].programme = 1;
+                liste[n].installe = programme_installe(nom);
+                n++;
+                continue;
+            }
+            liste[n].programme = 0;
             snprintf(liste[n].fichier, sizeof liste[n].fichier, "%s", e->d_name);
             nom_depuis_fichier(e->d_name, liste[n].nom, sizeof liste[n].nom);
             liste[n].installe = est_installe(liste[n].nom);
@@ -124,6 +157,24 @@ static int lance(char *const argv[])
     int st = 0;
     waitpid(p, &st, 0);
     return (st >> 8) & 0xFF;
+}
+
+/* Lance /bin/prog ; sa phrase devient la ligne d'etat. */
+static int prog(const char *ordre, const char *quoi)
+{
+    int t[2], st = 0;
+    if (pipe2(t, O_CLOEXEC)) return -1;
+    pid_t p = fork();
+    if (p == 0) { dup2(t[1], 1); execl("/bin/prog", "prog", ordre, quoi, (char *)0); _exit(127); }
+    close(t[1]);
+    char s[sizeof statut]; size_t k = 0;
+    for (ssize_t r; k + 1 < sizeof s && (r = read(t[0], s + k, sizeof s - 1 - k)) > 0;) k += (size_t)r;
+    s[k] = 0; s[strcspn(s, "\n")] = 0;
+    close(t[0]);
+    if (p < 0 || waitpid(p, &st, 0) != p) return -1;
+    if (s[0]) snprintf(statut, sizeof statut, "%s", s);
+    fprintf(stderr, "LOGICIELS_PROG ordre=%s rc=%d %s\n", ordre, st >> 8 & 0xFF, s);
+    return st >> 8 & 0xFF;
 }
 
 /* ---- dessin ---- */
@@ -216,7 +267,7 @@ static void dessine(void)
         ecrit(&p12, (int)vw - 130, (int)y + 2, liste[i].installe ? "installé" : "téléchargé",
               liste[i].installe ? 0x4ade80 : 0xf7c569, (int)vw - 8);
     }
-    if (!n && visibles) ecrit(&p12, 16, debut() + 4, "Aucun paquet téléchargé.", 0x71849d, (int)vw - 20);
+    if (!n && visibles) ecrit(&p12, 16, debut() + 4, "Rien à installer : téléchargez un programme dans Ladybird.", 0x71849d, (int)vw - 20);
     for (int i = 0; i < 4; i++) {
         boite(bt[i].x, BY, bt[i].w, 26, 0x2a3b55);
         ecrit(&p12, (int)bt[i].x + 10, (int)BY + 6, bt[i].t, 0xe2e8f0, (int)(bt[i].x + bt[i].w));
@@ -253,6 +304,11 @@ static void installe(void)
     if (!n) return;
     const char *nom = liste[choix].nom;
     occupe("Installation en cours...");
+    if (liste[choix].programme) {
+        char c[400]; snprintf(c, sizeof c, "%s/%s", DOSSIER, liste[choix].fichier);
+        prog("installe", c); scanne();
+        return;
+    }
     if (access(ETAT "/APKINDEX.0", F_OK)) { char *u[] = { "/bin/bopkg", "update", NULL }; lance(u); }
     static const char *base[] = { "busybox-binsh", "xvfb", "xkbcomp", "xkeyboard-config", "font-misc-misc", "font-cursor-misc", 0 };
     if (access("/usr/bin/Xvfb", F_OK))
@@ -268,6 +324,7 @@ static void desinstalle(void)
 {
     if (!n) return;
     const char *nom = liste[choix].nom;
+    if (liste[choix].programme) { prog("retire", nom); scanne(); return; }
     char *g[] = { "/bin/bopkg", "remove", (char *)nom, NULL };
     int rc = lance(g);
     fprintf(stderr, "LOGICIELS_DESINSTALLE nom=%s rc=%d\n", nom, rc);
@@ -280,10 +337,14 @@ static void ouvre(void)
     if (!n) return;
     const char *nom = liste[choix].nom;
     char man[300], l[300], cmd[320] = "";
+    if (liste[choix].programme) {
+        if (prog("pret", nom)) return;
+        snprintf(cmd, sizeof cmd, "/usr/bin/app-%s", nom);
+    }
     snprintf(man, sizeof man, ETAT "/%s.files", nom);
     FILE *f = fopen(man, "r");
     if (f) {
-        while (fgets(l, sizeof l, f))
+        while (!cmd[0] && fgets(l, sizeof l, f))
             if (!strncmp(l, "usr/bin/", 8)) { l[strcspn(l, "\n")] = 0; snprintf(cmd, sizeof cmd, "/%s", l); break; }
         fclose(f);
     }
@@ -387,7 +448,14 @@ int main(void)
     fprintf(stderr, "LOGICIELS_PRET fichiers=%d\n", n);
     for (;;) {
         f.revents = 0;
-        if (poll(&f, 1, -1) <= 0) continue;
-        if (pompe()) dessine();
+        /* Un telechargement qui se termine apparait seul dans la liste. */
+        static struct timespec vu;
+        struct stat s;
+        int bouge = 0;
+        int p = poll(&f, 1, 2000);
+        if (!stat(DOSSIER, &s) && (s.st_mtim.tv_sec != vu.tv_sec || s.st_mtim.tv_nsec != vu.tv_nsec)) {
+            vu = s.st_mtim; scanne(); bouge = 1;
+        }
+        if ((p > 0 && pompe()) || bouge) dessine();
     }
 }
