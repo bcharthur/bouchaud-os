@@ -11,9 +11,10 @@ barre YouTube, refait a chaque image de la video).
 2. Degat : une nouvelle image de video repeint le rectangle de la video, et non
    la page. Si un flou d'arriere-plan lit ces pixels, toute la zone qu'il lit est
    repeinte aussi : le resultat reste celui d'un repeint complet.
-3. Flou : a partir d'un ecart-type de 8, calcul en taille reduite puis
-   agrandissement (`to_skia_image_filter`).
-4. Console : `[LB:CADENCE]` (Compositor) et `[LB:PAGE]` (WebContent), une ligne
+3. Flou d'arriere-plan : a partir d'un ecart-type de 10, calcul en taille
+   reduite (`chrome/FlouReduit.h`, fidelite prouvee par `test_flou_reduit.cpp`).
+4. Plantage LibJS « instruction invalide » : la console dit d'ou vient le code.
+5. Console : `[LB:CADENCE]` (Compositor) et `[LB:PAGE]` (WebContent), une ligne
    par seconde d'activite : images, cause, surface repeinte, cout moyen et pire.
 
 Ancres strictes, fail-closed, idempotent.
@@ -38,26 +39,12 @@ MODIFICATIONS = {
          "    Application::the().update_compositor_display_metadata(compositor_context_id, m_display_id, m_maximum_frames_per_second);\n"
          "    client().async_set_document_cookie_version_buffer("),
     ],
-    "Libraries/LibGfx/SkiaUtils.cpp": [
-        ("            return SkImageFilters::Blur(op.radius_x, op.radius_y, input);\n",
-         "            // " + MARQUE + " : un flou large n'a plus de detail fin a perdre. En taille\n"
-         "            // reduite, son cout baisse du carre de l'echelle.\n"
-         "            auto const ecart_type = min(op.radius_x, op.radius_y);\n"
-         "            auto const echelle = ecart_type >= 32 ? 8.f : ecart_type >= 16 ? 4.f : ecart_type >= 8 ? 2.f : 1.f;\n"
-         "            if (echelle > 1.f) {\n"
-         "                SkSamplingOptions const reduit { SkFilterMode::kLinear, SkMipmapMode::kNearest };\n"
-         "                auto petit = SkImageFilters::MatrixTransform(SkMatrix::Scale(1 / echelle, 1 / echelle), reduit, input);\n"
-         "                auto flou = SkImageFilters::Blur(op.radius_x / echelle, op.radius_y / echelle, move(petit));\n"
-         "                return SkImageFilters::MatrixTransform(SkMatrix::Scale(echelle, echelle), SkSamplingOptions { SkFilterMode::kLinear }, move(flou));\n"
-         "            }\n"
-         "            return SkImageFilters::Blur(op.radius_x, op.radius_y, input);\n"),
-        ("#include <core/SkImageFilter.h>\n", "#include <core/SkImageFilter.h>\n#include <core/SkMatrix.h>\n#include <core/SkSamplingOptions.h>\n"),
-    ],
     "Libraries/LibWeb/Painting/DisplayListPlayerSkia.h": [
         ("    void flush(Gfx::PaintingSurface&) override;\n",
          "    // " + MARQUE + " : flous d'arriere-plan joues depuis la creation du lecteur.\n"
          "    struct MesureFlou {\n"
          "        u64 nombre { 0 };\n"
+         "        u64 exacts { 0 };\n"
          "        i64 duree_us { 0 };\n"
          "    };\n"
          "    MesureFlou const& mesure_flou() const { return m_mesure_flou; }\n\n"
@@ -69,10 +56,68 @@ MODIFICATIONS = {
     "Libraries/LibWeb/Painting/DisplayListPlayerSkia.cpp": [
         ("        canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, nullptr, image_filter.get(), 0));\n        canvas.restore();\n",
          "        auto const debut = MonotonicTime::now(); // " + MARQUE + "\n"
-         "        canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, nullptr, image_filter.get(), 0));\n        canvas.restore();\n"
+         "        if (!pose_flou_reduit(canvas, filter)) {\n"
+         "            canvas.saveLayer(SkCanvas::SaveLayerRec(nullptr, nullptr, image_filter.get(), 0));\n            canvas.restore();\n"
+         "            ++m_mesure_flou.exacts;\n"
+         "        }\n"
          "        ++m_mesure_flou.nombre;\n"
          "        m_mesure_flou.duree_us += (MonotonicTime::now() - debut).to_microseconds();\n"),
-        ("#include <core/SkBlurTypes.h>\n", "#include <AK/Time.h>\n#include <core/SkBlurTypes.h>\n"),
+        ("void DisplayListPlayerSkia::play_command(ApplyBackdropFilter const& command)\n{\n",
+         """// BOUCHAUD_FLUIDITE_V1
+//
+// Faux des que le cas n'est pas celui que le banc compare au flou exact : autre
+// filtre, flou fin, page tournee ou agrandie, surface sans pixels accessibles.
+static bool pose_flou_reduit(SkCanvas& canvas, Gfx::Filter const& filtre)
+{
+    auto const* flou = filtre.impl().operation.get_pointer<Gfx::FilterImpl::Blur>();
+    if (!flou || flou->input.has_value() || flou->radius_x != flou->radius_y || flou->radius_x < 10)
+        return false;
+    if (!canvas.getTotalMatrix().isTranslate())
+        return false;
+    SkImageInfo info;
+    size_t pas = 0;
+    SkIPoint origine {};
+    auto const* pixels = static_cast<u32 const*>(canvas.accessTopLayerPixels(&info, &pas, &origine));
+    if (!pixels || info.bytesPerPixel() != 4 || info.alphaType() == kUnpremul_SkAlphaType
+        || (info.colorType() != kBGRA_8888_SkColorType && info.colorType() != kRGBA_8888_SkColorType))
+        return false;
+    auto zone = canvas.getDeviceClipBounds().makeOffset(-origine.x(), -origine.y());
+    if (!zone.intersect(SkIRect::MakeWH(info.width(), info.height())))
+        return true;
+    auto const petit = FlouReduit::calcule(pixels, pas / 4, info.width(), info.height(),
+        zone.x(), zone.y(), zone.width(), zone.height(), flou->radius_x);
+    auto const grand = FlouReduit::agrandit(petit, zone.x(), zone.y(), zone.width(), zone.height());
+    auto image = SkImages::RasterFromPixmapCopy({ info.makeWH(zone.width(), zone.height()), grand.data(), static_cast<size_t>(zone.width()) * 4 });
+    canvas.save();
+    canvas.resetMatrix();
+    canvas.drawImage(image, zone.x() + origine.x(), zone.y() + origine.y());
+    canvas.restore();
+    return true;
+}
+
+void DisplayListPlayerSkia::play_command(ApplyBackdropFilter const& command)
+{
+"""),
+        ("#include <core/SkBlurTypes.h>\n", "#include <AK/Time.h>\n#include <LibGfx/FilterImpl.h>\n#include <LibGfx/FlouReduit.h>\n#include <core/SkBlurTypes.h>\n#include <core/SkPixmap.h>\n"),
+    ],
+    "Libraries/LibJS/Interpreter/SlowPaths.cpp": [
+        ("i64 asm_fallback_handler(VM*, u32, u8 const*)\n{\n    VERIFY_NOT_REACHED();\n",
+         """// BOUCHAUD_FLUIDITE_V1 : vu une fois sur YouTube le 2026-12-22, sans aucun moyen
+// de savoir si le code etait abime (pages nulles, cache sur disque) ou le
+// compteur faux. L'arret reste le meme ; la console dit desormais lequel.
+i64 asm_fallback_handler(VM* vm, u32 pc, u8 const* instruction)
+{
+    auto const& code = vm->current_executable().bytecode;
+    size_t nuls = 0;
+    for (auto octet : code.span())
+        nuls += octet == 0;
+    warnln("[LB:JS] instruction_invalide pc={} taille={} nuls={} source={} dans_le_flux={} fonction={}", pc, code.size(), nuls,
+        code.external_memory_size() == 0 ? "cache-disque"sv : "memoire"sv,
+        instruction == code.data() + pc, vm->current_executable().name);
+    if (pc < code.size())
+        warnln("[LB:JS] octets={:hex-dump}", code.span().slice(pc, min<size_t>(32, code.size() - pc)));
+    VERIFY_NOT_REACHED();
+"""),
     ],
     "Services/Compositor/ContextState.h": [
         ("    Optional<Gfx::IntRect> video_present_rect() const;\n",
@@ -143,7 +188,8 @@ Gfx::IntRect ContextState::video_damage_rect(Media::VideoSinkHandle handle, Gfx:
             auto lu = Gfx::to_skia_image_filter(filtre)->filterBounds(
                 SkIRect::MakeXYWH(rect->x(), rect->y(), rect->width(), rect->height()),
                 SkMatrix::I(), SkImageFilter::kReverse_MapDirection);
-            lectures.append(rect->united({ lu.x(), lu.y(), lu.width(), lu.height() }));
+            // Le flou reduit lit par blocs entiers : deux blocs de plus par bord.
+            lectures.append(rect->united(Gfx::IntRect { lu.x(), lu.y(), lu.width(), lu.height() }.inflated(32, 32)));
         }
     });
     if (incertain || !degat.has_value())
@@ -184,6 +230,7 @@ Optional<ContextState::PreparedFrame> ContextState::prepare_frame("""),
         i64 ecart_pire_us { 0 };
         Optional<MonotonicTime> derniere;
         u64 flous { 0 };
+        u64 flous_exacts { 0 };
         i64 flou_us { 0 };
     };
     Cadence m_cadence;
@@ -226,7 +273,7 @@ Optional<ContextState::PreparedFrame> ContextState::prepare_frame("""),
 //
 //   images      trames peintes            video/defil  demandes de ces deux causes
 //   surface     part de la page repeinte  peinture_us  moyenne et pire d'une trame
-//   flou        flous d'arriere-plan et leur part du temps
+//   flou        flous d'arriere-plan, ceux restes en taille reelle, leur temps
 //   ecart_pire  plus long delai entre deux trames : au-dela de deux periodes
 //               d'ecran pendant une video ou un defilement, l'oeil le voit
 //   refusees    trames remises a plus tard, faute de tampon rendu
@@ -247,13 +294,14 @@ void CompositorState::note_image(ContextState const& context, ContextState::Pend
     if (ecoule_ms < 1000)
         return;
     auto const& flou = m_display_list_player->mesure_flou();
-    warnln("[LB:CADENCE] ecran_hz={:.1f} duree_ms={} images={} video={} defil={} refusees={} surface_pct={} peinture_us={}/{} ecart_pire_us={} flous={} flou_us={}",
+    warnln("[LB:CADENCE] ecran_hz={:.1f} duree_ms={} images={} video={} defil={} refusees={} surface_pct={} peinture_us={}/{} ecart_pire_us={} flous={} exacts={} flou_us={}",
         context.display_refresh_rate(), ecoule_ms, c.images, c.videos, c.defilements, c.refusees,
         c.pixels * 100 / max<u64>(1, c.pixels_page), c.peinture_us / static_cast<i64>(c.images), c.peinture_pire_us,
-        c.ecart_pire_us, flou.nombre - c.flous, flou.duree_us - c.flou_us);
+        c.ecart_pire_us, flou.nombre - c.flous, flou.exacts - c.flous_exacts, flou.duree_us - c.flou_us);
     Cadence suivante;
     suivante.derniere = c.derniere;
     suivante.flous = flou.nombre;
+    suivante.flous_exacts = flou.exacts;
     suivante.flou_us = flou.duree_us;
     c = suivante;
 }
@@ -279,6 +327,9 @@ void CompositorState::schedule_present_frame(Web::Compositor::CompositorContextI
         ("#include <LibCore/EventLoop.h>\n", "#include <AK/Time.h>\n#include <LibCore/EventLoop.h>\n"),
     ],
 }
+
+(racine / "Libraries/LibGfx/FlouReduit.h").write_text(
+    (Path(__file__).parent / "chrome/FlouReduit.h").read_text(encoding="utf-8"), encoding="utf-8")
 
 for nom, remplacements in MODIFICATIONS.items():
     fichier = racine / nom

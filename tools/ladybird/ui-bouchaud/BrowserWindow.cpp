@@ -5,6 +5,7 @@
  */
 
 #include <AK/HashTable.h>
+#include <AK/Math.h>
 #include <AK/StringBuilder.h>
 #include <AK/Time.h>
 #include <signal.h>
@@ -654,6 +655,63 @@ void BrowserWindow::branche_vue(BouchaudWebView& vue)
     };
 }
 
+// Un cran deplace la page de 54 pixels. Applique d'un coup, il ne donne qu'une
+// position par cran, quelle que soit la frequence de l'ecran. Chaque image
+// prend ici une part du reste : depart immediat, arret progressif, 95 % du
+// chemin en 120 ms. La somme des parts est exactement le deplacement demande.
+void BrowserWindow::defile_en_douceur(Web::MouseEvent const& evenement)
+{
+    auto& d = m_defilement;
+    auto* vue = vue_active();
+    if (!vue)
+        return;
+    // Autre onglet ou sens inverse : l'elan precedent s'arrete.
+    if (d.onglet != vue->onglet() || d.reste_y * evenement.wheel_delta_y < 0)
+        d.reste_x = d.reste_y = 0;
+    d.onglet = vue->onglet();
+    d.modele = evenement.clone_without_browser_data();
+    d.reste_x += evenement.wheel_delta_x;
+    d.reste_y += evenement.wheel_delta_y;
+    if (m_defilement_tic && m_defilement_tic->is_active())
+        return;
+
+    auto const mhz = BouchaudChrome::state().frequence_mhz;
+    auto const periode_ms = max(1, static_cast<int>(1'000'000.0 / (mhz ? mhz : 60'000)));
+    d.dernier = MonotonicTime::now() - AK::Duration::from_milliseconds(periode_ms);
+    if (!m_defilement_tic)
+        m_defilement_tic = Core::Timer::create_repeating(periode_ms, [this] { avance_defilement(); });
+    m_defilement_tic->restart(periode_ms);
+    avance_defilement();
+}
+
+void BrowserWindow::avance_defilement()
+{
+    auto& d = m_defilement;
+    auto* vue = vue_active();
+    if (!vue || vue->onglet() != d.onglet) {
+        m_defilement_tic->stop();
+        return;
+    }
+    auto const maintenant = MonotonicTime::now();
+    auto const ecoule_ms = static_cast<double>((maintenant - d.dernier).to_microseconds()) / 1000.0;
+    d.dernier = maintenant;
+    auto const part = 1.0 - AK::exp(-ecoule_ms / 40.0);
+    // Des pixels entiers : la page se pose toujours sur la grille de l'ecran.
+    auto prend = [&](double& reste) {
+        auto pas = AK::round(reste * part);
+        if (pas == 0 && reste != 0)
+            pas = AK::fabs(reste) <= 1 ? reste : (reste > 0 ? 1.0 : -1.0);
+        reste -= pas;
+        return pas;
+    };
+    auto evenement = d.modele.clone_without_browser_data();
+    evenement.wheel_delta_x = prend(d.reste_x);
+    evenement.wheel_delta_y = prend(d.reste_y);
+    if (d.reste_x == 0 && d.reste_y == 0)
+        m_defilement_tic->stop();
+    vue->enqueue_input_event(move(evenement));
+}
+
 void BrowserWindow::branche_chrome()
 {
     auto& c = BouchaudChrome::state();
@@ -665,7 +723,10 @@ void BrowserWindow::branche_chrome()
         if (auto* vue = vue_active()) {
             auto const est_molette = evenement.type == Web::MouseEvent::Type::MouseWheel;
             auto const delta_y = evenement.wheel_delta_y;
-            vue->enqueue_input_event(move(evenement));
+            if (est_molette && evenement.modifiers == 0)
+                defile_en_douceur(evenement);
+            else
+                vue->enqueue_input_event(move(evenement));
             if (est_molette) {
                 m_molette_onglet = vue->onglet();
                 m_trame_attendue_apres_molette = true;

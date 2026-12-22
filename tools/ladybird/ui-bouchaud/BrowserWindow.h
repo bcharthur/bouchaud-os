@@ -82,6 +82,19 @@ private:
     u64 m_present_us_pire { 0 };
     bool m_premiere_trame_vue { false };
 
+    // Un cran de molette se repartit sur les images suivantes de l'ecran.
+    void defile_en_douceur(Web::MouseEvent const&);
+    void avance_defilement();
+    struct DefilementDoux {
+        Web::MouseEvent modele;
+        u64 onglet { 0 };
+        double reste_x { 0 };
+        double reste_y { 0 };
+        MonotonicTime dernier { MonotonicTime::now() };
+    };
+    DefilementDoux m_defilement;
+    RefPtr<Core::Timer> m_defilement_tic;
+
     // BOUCHAUD_P13_WHEEL_FRAME_PROOF_V1: the next *real presented frame*,
     // not a synthetic timer event, proves output subsequent to wheel input.
     bool m_trame_attendue_apres_molette { false };
