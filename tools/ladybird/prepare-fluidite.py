@@ -231,6 +231,13 @@ i64 asm_fallback_handler(VM* vm, u32 pc, u8 const* instruction)
         ("SkCanvas& PaintingSurface::canvas() const\n{\n",
          "SkCanvas& PaintingSurface::canvas() const\n{\n    if (m_toile_detournee) // " + MARQUE + "\n        return *m_toile_detournee;\n"),
     ],
+    # Deux tampons : la fenetre en tient un, l'autre est en route. Au moindre
+    # retard de son accuse, le battement suivant n'a ou peindre. Le troisieme
+    # coute une image de la page (6 Mio en 1080p).
+    "Services/Compositor/BackingStoreManager.cpp": [
+        ("        bitmap_ids.ensure_capacity(2);\n        for (size_t i = 0; i < 2; ++i)\n",
+         "        bitmap_ids.ensure_capacity(3);\n        for (size_t i = 0; i < 3; ++i) // " + MARQUE + "\n"),
+    ],
     "Services/Compositor/ContextState.h": [
         ("    Optional<Gfx::IntRect> video_present_rect() const;\n",
          "    Optional<Gfx::IntRect> video_present_rect() const;\n"
@@ -367,6 +374,8 @@ void ContextState::paint_current_display_list("""),
         u64 videos { 0 };
         u64 defilements { 0 };
         u64 refusees { 0 };
+        u64 battements { 0 };
+        u64 bloques { 0 };
         u64 pixels { 0 };
         u64 pixels_page { 0 };
         i64 peinture_us { 0 };
@@ -457,6 +466,10 @@ bool CompositorState::avance_defilement_doux(Web::Compositor::CompositorContextI
          "        if (display_id_for_context(context) == display_id && m_defilements_doux.contains(context_id)) // " + MARQUE + "\n"
          "            avance_defilement_doux(context_id, context);\n"
          "        auto has_active_smooth_scroll_animation_on_display = context.has_active_smooth_scroll_animations() && display_id_for_context(context) == display_id;\n        if (!context.has_pending"),
+        ("    update_video_sinks_for_display(display_id);\n\n    auto now = MonotonicTime::now();\n",
+         "    update_video_sinks_for_display(display_id);\n    ++m_cadence.battements; // " + MARQUE + "\n\n    auto now = MonotonicTime::now();\n"),
+        ("        if (!pending_present_frame.has_value()) {\n",
+         "        if (!pending_present_frame.has_value()) {\n            ++m_cadence.bloques; // " + MARQUE + "\n"),
         ("        if (auto animation_frame = context.advance_smooth_scroll_animations(now); animation_frame.has_value())\n"
          "            context.queue_present_frame({\n"
          "                .viewport_rect = *animation_frame,\n"
@@ -478,6 +491,8 @@ bool CompositorState::avance_defilement_doux(Web::Compositor::CompositorContextI
 //   ecart_pire  plus long delai entre deux trames : au-dela de deux periodes
 //               d'ecran pendant une video ou un defilement, l'oeil le voit
 //   refusees    trames remises a plus tard, faute de tampon rendu
+//   battements  creneaux de l'ecran servis ; bloques : ceux ou une trame attendait
+//               encore un tampon. battements < ecran_hz : le fil a manque l'heure
 void CompositorState::note_image(ContextState const& context, ContextState::PendingFrame const& trame, MonotonicTime debut)
 {
     auto const fin = MonotonicTime::now();
@@ -495,8 +510,8 @@ void CompositorState::note_image(ContextState const& context, ContextState::Pend
     if (ecoule_ms < 1000)
         return;
     auto const& flou = m_display_list_player->mesure_flou();
-    warnln("[LB:CADENCE] ecran_hz={:.1f} duree_ms={} images={} video={} defil={} refusees={} surface_pct={} peinture_us={}/{} ecart_pire_us={} flous={} exacts={} flou_us={}",
-        context.display_refresh_rate(), ecoule_ms, c.images, c.videos, c.defilements, c.refusees,
+    warnln("[LB:CADENCE] ecran_hz={:.1f} duree_ms={} images={} video={} defil={} refusees={} battements={} bloques={} surface_pct={} peinture_us={}/{} ecart_pire_us={} flous={} exacts={} flou_us={}",
+        context.display_refresh_rate(), ecoule_ms, c.images, c.videos, c.defilements, c.refusees, c.battements, c.bloques,
         c.pixels * 100 / max<u64>(1, c.pixels_page), c.peinture_us / static_cast<i64>(c.images), c.peinture_pire_us,
         c.ecart_pire_us, flou.nombre - c.flous, flou.exacts - c.flous_exacts, flou.duree_us - c.flou_us);
     Cadence suivante;
