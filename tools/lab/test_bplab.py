@@ -471,7 +471,7 @@ def fausse_construction(racine: Path, nom: str, *, sans=(), composants_txt=None,
     import gzip, io, tarfile
     c = racine / nom
     (c / "slot-a").mkdir(parents=True)
-    comp = composants_txt or "services=serviced,healthd,updated,logd,ota\ncomposited=present\nladybird=present\n"
+    comp = composants_txt or "services=serviced,healthd,updated,logd,ota,graphismed\ncomposited=present\nladybird=present\n"
     (c / "composants.txt").write_text(comp)
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as t:
@@ -480,7 +480,7 @@ def fausse_construction(racine: Path, nom: str, *, sans=(), composants_txt=None,
                 return
             i = tarfile.TarInfo(nom_); i.size = len(contenu); i.mode = mode
             t.addfile(i, io.BytesIO(contenu))
-        for e in ("bin/serviced", "bin/healthd", "bin/updated", "bin/logd", "bin/bo-ota", "bin/composited",
+        for e in ("bin/serviced", "bin/healthd", "bin/updated", "bin/logd", "bin/bo-ota", "bin/graphismed", "bin/composited",
                   "bo-navigateur", "usr/libexec/ladybird/webcontent-bootstrap",
                   "usr/libexec/ladybird/cranelift-compiler"):
             fichier(e)
@@ -523,7 +523,7 @@ class ContratProduit(unittest.TestCase):
         bplab.verifie_contrat_produit(fausse_construction(self.r, "ok"), ref)
 
     def test_navigateur_absent_refuse_meme_si_le_dernier_sain_ne_l_a_pas(self):
-        c = fausse_construction(self.r, "sans", composants_txt="services=serviced,healthd,updated,logd,ota\ncomposited=present\nladybird=absent\n")
+        c = fausse_construction(self.r, "sans", composants_txt="services=serviced,healthd,updated,logd,ota,graphismed\ncomposited=present\nladybird=absent\n")
         self.refuse(c, ref={"ladybird": "absent"}, motif="ladybird!=present")
 
     def test_composant_de_la_reference_perdu(self):
@@ -603,7 +603,7 @@ class DejaPublie(unittest.TestCase):
         import shutil
         d = bplab.DONNEES / "constructions"
         shutil.rmtree(d / ("s9-" + "d" * 12), ignore_errors=True)
-        fausse_construction(d, "s9-" + "d" * 12, composants_txt="services=serviced,healthd,updated,logd,ota\ncomposited=present\nladybird=absent\n")
+        fausse_construction(d, "s9-" + "d" * 12, composants_txt="services=serviced,healthd,updated,logd,ota,graphismed\ncomposited=present\nladybird=absent\n")
         self.manifeste.write_text("sequence=9\n")
         with self.assertRaises(bplab.Refus) as e:
             bplab.verifie_candidat_deja_publie({"commit": "d" * 40, "sequence": 9})

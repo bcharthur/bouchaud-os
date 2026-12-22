@@ -194,6 +194,7 @@ fn account_until(task: &Task, now: u64) {
     // s'achever.
     task.budget_reveil_ns
         .range(task.budget_reveil_ns.charge().saturating_add(elapsed));
+    task.salve_ns.range(task.salve_ns.charge().saturating_add(elapsed));
     // `in_kernel` doit survivre a un changement de contexte AU MILIEU d'un
     // appel systeme : une tache qui se bloque dans un `futex` repart du cote
     // noyau. On le range donc dans la tache au repli, et `mark_task_running` le

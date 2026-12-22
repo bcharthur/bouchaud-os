@@ -437,6 +437,57 @@ struct MesurePrecedente {
 static MESURE_PRECEDENTE: SpinLock<MesurePrecedente> =
     SpinLock::new(MesurePrecedente { ns: 0, cumuls: Vec::new(), taches: Vec::new() });
 
+/// Ce que le repartiteur graphique lit d'un processus utilisateur : des cumuls,
+/// jamais un delta. Chaque lecteur garde sa propre reference.
+#[derive(Clone, Copy, Debug)]
+pub struct ChargeProcessus {
+    pub pid: u32,
+    pub parent: u32,
+    pub fils: u32,
+    pub interactif: bool,
+    pub cpu_ns: u64,
+    pub commutations: u64,
+    /// La plus longue salve en cours : temps processeur du fil le plus occupe
+    /// depuis qu'il a dormi pour la derniere fois.
+    pub salve_ns: u64,
+}
+
+pub fn charges_graphiques() -> Vec<ChargeProcessus> {
+    let now = crate::kernel::timer::monotonic_ns();
+    let mut charges: Vec<ChargeProcessus> = Vec::new();
+    for task in tasks().iter() {
+        if task.noyau || task.state == TaskState::Zombie {
+            continue;
+        }
+        let lu = lecture_compta(task, now);
+        let cpu_ns = lu.user_ns.saturating_add(lu.noyau_ns).saturating_add(lu.vivant);
+        // Un fil endormi n'a pas de salve en cours : celle qu'il vient de finir
+        // ne compte plus.
+        let salve_ns = if task.state == TaskState::Blocked { 0 } else { task.salve_ns.charge() };
+        let interactif = task.priorite.charge() == Priorite::Interactive;
+        match charges.iter_mut().find(|c| c.pid == task.process.pid) {
+            Some(c) => {
+                c.fils += 1;
+                c.cpu_ns = c.cpu_ns.saturating_add(cpu_ns);
+                c.commutations = c.commutations.saturating_add(task.context_switches.charge());
+                c.salve_ns = c.salve_ns.max(salve_ns);
+                // Un fil ne apres le classement reste a reclasser.
+                c.interactif &= interactif;
+            }
+            None => charges.push(ChargeProcessus {
+                pid: task.process.pid,
+                parent: task.process.parent,
+                fils: 1,
+                interactif,
+                cpu_ns,
+                commutations: task.context_switches.charge(),
+                salve_ns,
+            }),
+        }
+    }
+    charges
+}
+
 /// Mesure tous les processus vivants et remet les compteurs a la reference.
 ///
 /// Rend aussi le nombre total de ticks ecoules sur la periode, seul denominateur

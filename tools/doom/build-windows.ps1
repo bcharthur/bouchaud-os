@@ -137,9 +137,9 @@ $elfTemp = Join-Path $targetDir 'doom-bouchaud.new'
 # Build into temporary file; keep the old executable until PIE passes validation.
 if (Test-Path -LiteralPath $elfTemp) { Remove-Item -LiteralPath $elfTemp -Force }
 Note "Compilation de $($srcFiles.Count) fichiers C en ELF statique x86-64 Linux, sur Windows..."
-$argsZig = @('cc', '-target', 'x86_64-linux-musl', '-std=gnu11', '-O2', '-fPIE', '-static-pie', '-DNORMALUNIX', '-DLINUX', '-DSNDSERV', '-D_DEFAULT_SOURCE', "-I$srcDir", '-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections')
+$argsZig = @('cc', '-target', 'x86_64-linux-musl', '-std=gnu11', '-O2', '-fPIE', '-static-pie', '-DNORMALUNIX', '-DLINUX', '-DSNDSERV', '-D_DEFAULT_SOURCE', "-I$srcDir", '-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections', '-Wl,--wrap=TryRunTics,--wrap=G_Ticker,--wrap=P_SetupLevel,--wrap=R_RenderPlayerView')
 $argsZig += $srcFiles
-$argsZig += @($adapt, '-lm', '-o', $elfTemp)
+$argsZig += @($adapt, (Join-Path $doomDir 'fluide.c'), '-lm', '-o', $elfTemp)
 & $zigExe @argsZig
 Assert-Ok 'Compilation PIE statique via Zig Windows vers Linux/musl'
 if (!(Test-Path -LiteralPath $elfTemp -PathType Leaf)) { throw "Binaire manquant : $elfTemp" }

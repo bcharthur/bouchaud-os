@@ -42,8 +42,9 @@ FICHIERS=()
 for o in $OBJS; do FICHIERS+=("$SRC/${o%.o}.c"); done
 [ "${#FICHIERS[@]}" -ge 75 ] || { echo "sources moteur insuffisantes" >&2; exit 1; }
 musl-gcc -std=gnu11 -O2 -fPIE -static-pie -DNORMALUNIX -DLINUX -DSNDSERV -D_DEFAULT_SOURCE \
-  -I"$SRC" -ffunction-sections -fdata-sections -Wl,--gc-sections -w \
-  "${FICHIERS[@]}" "$DOOM/doomgeneric_bouchaud.c" -lm -o "$CIBLE/doom-bouchaud.new"
+  -I"$SRC" -ffunction-sections -fdata-sections -Wl,--gc-sections -w ${DOOM_OPTIONS:-} \
+  -Wl,--wrap=TryRunTics,--wrap=G_Ticker,--wrap=P_SetupLevel,--wrap=R_RenderPlayerView \
+  "${FICHIERS[@]}" "$DOOM/doomgeneric_bouchaud.c" "$DOOM/fluide.c" -lm -o "$CIBLE/doom-bouchaud.new"
 python3 - "$CIBLE/doom-bouchaud.new" <<'PY'
 import struct, sys
 d = open(sys.argv[1], 'rb').read()

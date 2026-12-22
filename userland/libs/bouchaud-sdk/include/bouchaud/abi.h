@@ -20,7 +20,7 @@ typedef unsigned long      bo_usize;
 
 /* ABI version: major << 16 | minor. */
 #define BO_ABI_MAJOR 1
-#define BO_ABI_MINOR 8
+#define BO_ABI_MINOR 9
 
 #define BO_NATIVE_BASE            0x424f0000UL
 #define BO_NR_VERSION             (BO_NATIVE_BASE + 0x00)
@@ -72,6 +72,9 @@ typedef unsigned long      bo_usize;
 #define BO_NR_DISPLAY_RELANCE_CLIENT (BO_NATIVE_BASE + 0x82)
 #define BO_NR_DISPLAY_ENTREES     (BO_NATIVE_BASE + 0x83)
 #define BO_NR_FENETRE_ENTREE      (BO_NATIVE_BASE + 0x94)
+#define BO_NR_GRAPHICS_STATE      (BO_NATIVE_BASE + 0xa0)
+#define BO_NR_GRAPHICS_ORDER      (BO_NATIVE_BASE + 0xa1)
+#define BO_NR_GRAPHICS_LOADS      (BO_NATIVE_BASE + 0xa2)
 
 /* Errors are returned as negative values: -BO_E_xxx. */
 #define BO_E_INVALID_CALL      1
@@ -99,6 +102,7 @@ typedef unsigned long      bo_usize;
 #define BO_KIND_UPDATE         6
 #define BO_KIND_DISPLAY        7
 #define BO_KIND_FENETRE        8
+#define BO_KIND_GRAPHISMES     9
 
 /* Rights. */
 #define BO_RIGHT_READ          (1u << 0)
@@ -112,7 +116,8 @@ typedef unsigned long      bo_usize;
 #define BO_RIGHT_UPDATE_HEALTH (1u << 8)
 #define BO_RIGHT_UPDATE_INSTALL (1u << 9)
 #define BO_RIGHT_DISPLAY_PRESENT (1u << 10)
-#define BO_RIGHTS_ALL          0x7ffu
+#define BO_RIGHT_GRAPHICS_CONTROL (1u << 11)
+#define BO_RIGHTS_ALL          0xfffu
 
 /* Signals. */
 #define BO_SIGNAL_READABLE     (1u << 0)
@@ -141,5 +146,30 @@ struct bo_process_info  { bo_u64 pid; bo_u32 state; bo_i32 exit_code; };
 struct bo_update_state  { bo_u32 booted_slot; bo_u32 boot_reason; bo_u32 attempts_left;
                           bo_u32 active_slot; bo_u32 state_a; bo_u32 state_b;
                           bo_u64 meta_sequence; bo_u64 boot_id; };
+
+/* bo_graphics_state / bo_graphics_load (ABI 1.9). Counters are cumulative. */
+struct bo_graphics_state { bo_u32 flags; bo_u32 measured_mhz; bo_u64 frames; bo_u64 missed;
+                           bo_u64 gpu_faults; bo_u64 orders; bo_u64 build; };
+#define BO_GFX_NATIVE_AVAILABLE (1u << 0)  /* the monitor attests 1080p100 */
+#define BO_GFX_NATIVE_ACTIVE    (1u << 1)
+#define BO_GFX_UNCONFIRMED      (1u << 2)  /* returns by itself unless confirmed */
+#define BO_GFX_FLIP_READY       (1u << 3)
+#define BO_GFX_FLIP_ACTIVE      (1u << 4)
+#define BO_GFX_FLIP_FAULT       (1u << 5)
+#define BO_GFX_GPU_COPIES       (1u << 6)
+#define BO_GFX_UNDERFLOW        (1u << 7)  /* sticky until BO_GFX_CLEAR */
+struct bo_graphics_load  { bo_u32 pid; bo_u32 parent; bo_u32 flags; bo_u32 threads;
+                           bo_u64 cpu_ns; bo_u64 switches; bo_u64 burst_ns; };
+#define BO_GFX_LOAD_WINDOW      (1u << 0)  /* root process of an open window */
+#define BO_GFX_LOAD_FOCUS       (1u << 1)
+#define BO_GFX_LOAD_INTERACTIVE (1u << 2)
+/* Orders: bo_graphics_order(cap, order, a, b). */
+#define BO_GFX_GPU_STEP  1   /* a = 1..5 bring-up steps, 6 = back to the CPU */
+#define BO_GFX_FLIP      2   /* a = 0/1 */
+#define BO_GFX_NATIVE    3   /* a = seconds before the automatic return */
+#define BO_GFX_CONFIRM   4
+#define BO_GFX_FIRMWARE  5   /* back to the firmware mode */
+#define BO_GFX_CLEAR     6   /* clear the underflow witnesses */
+#define BO_GFX_CLASS     7   /* a = pid of a window family, b = 1 graphics, 0 compute */
 
 #endif

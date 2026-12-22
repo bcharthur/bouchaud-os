@@ -74,6 +74,8 @@ if [ "$SCENARIO" = mise-a-jour-morts ]; then SCENARIO=mise-a-jour; VARIANTE=mort
 OUT=${2:-target/ab-rollback-$SCENARIO}
 TOOLCHAIN=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
 FEATURES=uefi-boot,reference-bringup,reference-desktop
+# BO_QEMU_KVM=1 : sous KVM (meme verdict, plus vite sur un poste de travail).
+ACCEL=(-cpu max); [ "${BO_QEMU_KVM:-0}" = 1 ] && ACCEL=(-enable-kvm -cpu host)
 BOOT_DELAI_S=${BO_AB_BOOT_S:-150}
 rm -rf "$OUT"; mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
@@ -253,14 +255,14 @@ case "$SCENARIO" in sante|sante-ko|sans-vidange|seconde-cle|mise-a-jour|sans-cle
   # critical services (health contract v3: healthd, updated, logd). In sante-ko the
   # CANDIDATE's critical service fails.
   SDK=userland/libs/bouchaud-sdk/build-program.sh
-  for prog in services/serviced/serviced services/healthd/healthd services/updated/updated services/logd/logd tests/healthd-defaillant; do
+  for prog in services/serviced/serviced services/healthd/healthd services/updated/updated services/logd/logd services/graphismed/graphismed tests/healthd-defaillant; do
     "$SDK" "$TRAVAIL/$(basename $prog)" "userland/$prog.c"
   done
   # BOUCHAUD_OTA_ANNEAU3_V1 : l'agent OTA de l'anneau 3 (service `ota` de
   # serviced, non critique), avec la CA de banc quand le banc en a une.
   if [ -n "${BOUCHAUD_CA_BANC_DEV:-}" ]; then tools/release/build_bo_ota.sh "$TRAVAIL/bo-ota" --banc
   else tools/release/build_bo_ota.sh "$TRAVAIL/bo-ota"; fi
-  systeme="bin/serviced=$TRAVAIL/serviced bin/updated=$TRAVAIL/updated bin/logd=$TRAVAIL/logd bin/bo-ota=$TRAVAIL/bo-ota"
+  systeme="bin/serviced=$TRAVAIL/serviced bin/updated=$TRAVAIL/updated bin/logd=$TRAVAIL/logd bin/bo-ota=$TRAVAIL/bo-ota bin/graphismed=$TRAVAIL/graphismed"
   critique_b=$TRAVAIL/healthd; { [ "$SCENARIO" = sante-ko ] || [ "$SCENARIO" = ota-rollback ]; } && critique_b=$TRAVAIL/healthd-defaillant
   critique_a=$TRAVAIL/healthd; [ "$SCENARIO" = echecs-repetes ] && critique_a=$TRAVAIL/healthd-defaillant
   ramdisk "$OUT/slot-b/ramdisk" $systeme "bin/healthd=$critique_b"
@@ -526,7 +528,7 @@ for i in $(seq 1 "$nb"); do
   MONITEUR=(); moniteur="$TRAVAIL/m$i.sock"
   [ "$SCENARIO" = ota-reseau ] && MONITEUR=(-monitor "unix:$moniteur,server=on,wait=off")
   lien=actif; t_coupe=0
-  qemu-system-x86_64 -machine q35 -m 2048 -smp 2 -cpu max \
+  qemu-system-x86_64 -machine q35 -m 2048 -smp 2 "${ACCEL[@]}" \
     -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
     -drive if=pflash,format=raw,unit=1,file="$OUT/vars.fd" \
     -drive if=none,id=disque,format=raw,file="$OUT/disque-ab.img" \

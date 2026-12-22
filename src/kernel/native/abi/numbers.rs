@@ -97,6 +97,11 @@ pub const DISPLAY_ENTREES: u64 = NATIVE_BASE + 0x83;
 /// (fenetre, genre, a, b, c, d).
 pub const FENETRE_ENTREE: u64 = NATIVE_BASE + 0x94;
 
+/// ABI 1.9 : capacite Graphismes (`native/graphismes.rs`).
+pub const GRAPHICS_STATE: u64 = NATIVE_BASE + 0xA0;
+pub const GRAPHICS_ORDER: u64 = NATIVE_BASE + 0xA1;
+pub const GRAPHICS_LOADS: u64 = NATIVE_BASE + 0xA2;
+
 #[inline]
 pub const fn is_native(number: u64) -> bool {
     number >= NATIVE_BASE && number <= NATIVE_LAST
@@ -148,6 +153,9 @@ pub const fn name(number: u64) -> &'static str {
         DISPLAY_RELANCE_CLIENT => "bo_display_relance_client",
         DISPLAY_ENTREES => "bo_display_entrees",
         FENETRE_ENTREE => "bo_fenetre_entree",
+        GRAPHICS_STATE => "bo_graphics_state",
+        GRAPHICS_ORDER => "bo_graphics_order",
+        GRAPHICS_LOADS => "bo_graphics_loads",
         _ => "bo_unknown",
     }
 }

@@ -30,6 +30,7 @@ Si Navigateur n'est pas disponible dans le depot local, `run.ps1` peut necessite
 | Composant | Provenance / version | Suivi par Git ? |
 | --- | --- | --- |
 | Adaptateur Bouchaud `doomgeneric_bouchaud.c` | Ce depot, protocole GUI v1 | **Oui** |
+| Images intermediaires `fluide.c` | Ce depot, branche par `--wrap`, moteur non modifie | **Oui** |
 | Constructeur `build-windows.ps1` | Ce depot, verification ET_DYN et PT_INTERP | **Oui** |
 | Doomgeneric upstream (GPL) | `ozkl/doomgeneric` commit `dcb7a8dbc7a16ce3dda29382ac9aae9d77d21284` | Non, re-clone |
 | Freedoom 0.13.0 (IWAD) | Release `v0.13.0` avec SHA-256 archive epingle | Non, re-telecharge |
@@ -52,3 +53,9 @@ Temoins seriels du 6 novembre : `BOUCHAUD_DOOM_ATELIER_LAUNCH pid=17`, `GUI_SURF
 ### Limites
 
 La preuve locale etablit chargement, affichage et animation. Elle ne qualifie pas encore l'ensemble des touches, le son ou tous les systemes physiques. Le CI controle la compilation et les contrats statiques ; il ne simule pas une session interactive QEMU. Ces points restent a valider avant de declarer #252 completement termine.
+
+## Fluidite
+
+Le jeu calcule 35 tics par seconde ; `fluide.c` dessine une image par rafraichissement de l'ecran, a une position prise entre les deux derniers tics (joueur, choses, secteurs mobiles, arme). Les regles, les demos et les sauvegardes gardent leurs 35 tics. Prix : l'image a au plus un tic (28,6 ms) de retard sur le calcul.
+
+Preuve sur l'hote : `tools/doom/test_fluide.py target/doom-bouchaud/doom-bouchaud tools/doom/wads/freedoom1.wad` compte les images differentes. A 100 Hz : 35,2 par seconde avant, 100,0 apres. Construit avec `DOOM_OPTIONS=-DFLUIDE_CONTROLE`, le binaire s'arrete si le monde n'est pas rendu intact apres le dessin.

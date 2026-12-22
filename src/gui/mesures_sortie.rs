@@ -108,17 +108,24 @@ pub mod reference {
     static MANQUES: AtomicU64 = AtomicU64::new(0);
     static MANQUES_DEPART: AtomicU64 = AtomicU64::new(u64::MAX);
     static DEPART_NS: AtomicU64 = AtomicU64::new(0);
+    static TRAMES: AtomicU64 = AtomicU64::new(0);
 
     /// `manques` : compteur cumule des creneaux perdus.
     pub fn note(ns: u64, manques: u64) {
         let us = ns / 1000;
         HISTO[(us as usize / 10).min(CLASSES - 1)].fetch_add(1, Relaxed);
         PIRE_US.fetch_max(us, Relaxed);
+        TRAMES.fetch_add(1, Relaxed);
         // Un compteur qui recule vient d'une cadence remise a neuf.
         if MANQUES_DEPART.load(Relaxed) > manques {
             MANQUES_DEPART.store(manques, Relaxed);
         }
         MANQUES.store(manques, Relaxed);
+    }
+
+    /// Trames composees depuis le demarrage, creneaux perdus cumules.
+    pub fn cumul() -> (u64, u64) {
+        (TRAMES.load(Relaxed), MANQUES.load(Relaxed))
     }
 
     pub fn remet_a_zero() {

@@ -17,7 +17,8 @@ barre YouTube, refait a chaque image de la video).
    la surface qu'elle occupe.
 5. Dessin : la page est enregistree une fois puis dessinee par bandes sur
    plusieurs coeurs (`chrome/DessinParallele.h`, `test_dessin_parallele.cpp`).
-6. Molette : un cran se repartit sur les battements du Compositor.
+6. Molette : un cran se repartit sur les battements du Compositor. Un ecouteur
+   ajoute par la page ne suspend plus le defilement jusqu'a son prochain rendu.
 7. Plantage LibJS « instruction invalide » : la console dit d'ou vient le code.
 8. Console : `[LB:CADENCE]` (Compositor) et `[LB:PAGE]` (WebContent), une ligne
    par seconde d'activite : images, cause, surface repeinte, cout moyen et pire.
@@ -239,8 +240,59 @@ i64 asm_fallback_handler(VM* vm, u32 pc, u8 const* instruction)
         ("    void paint_current_display_list(",
          "    bool dessine_en_bandes(Web::Painting::DisplayListPlayerSkia&, Gfx::PaintingSurface&, Gfx::IntRect zone, u32 fond, Function<void(Gfx::PaintingSurface&)> const& page) const;\n"
          "    void paint_current_display_list("),
+        ("    void invalidate_wheel_event_listener_state(u64 generation);\n",
+         "    void invalidate_wheel_event_listener_state(u64 generation);\n"
+         "    // " + MARQUE + " : pourquoi un pas de molette n'a rien deplace.\n"
+         "    struct Molette {\n"
+         "        u64 page { 0 };    // la page entiere traite la molette, ou n'a rien a defiler\n"
+         "        u64 zone { 0 };    // la zone sous le pointeur la traite\n"
+         "        u64 butee { 0 };   // plus rien a parcourir dans ce sens\n"
+         "        u64 attente { 0 }; // servi sur la derniere liste connue, un ecouteur attendant d'etre enregistre\n"
+         "    };\n"
+         "    Molette prend_molette() { return exchange(m_molette, {}); }\n"),
+        ("    bool m_has_blocking_wheel_event_listeners { false };\n",
+         "    bool m_has_blocking_wheel_event_listeners { false };\n"
+         "    Molette m_molette;\n"
+         "    bool m_ecouteur_en_attente { false };\n"),
     ],
     "Services/Compositor/ContextState.cpp": [
+        # Un ecouteur ajoute par la page rendait toute la page inerte jusqu'a sa
+        # prochaine liste d'affichage : pendant un script de deux secondes (les
+        # commentaires de YouTube), la molette n'avait plus aucun effet. La
+        # derniere liste connue fait foi, comme dans les autres navigateurs : le
+        # nouvel ecouteur recoit l'evenement, et bloque des le rendu suivant.
+        ("    if (wheel_event_listener_state_generation < m_wheel_event_listener_state_generation)\n"
+         "        wheel_routing_admission = Web::Compositor::WheelRoutingAdmission::StaleWheelEventListeners;\n"
+         "    else\n"
+         "        m_wheel_event_listener_state_generation = wheel_event_listener_state_generation;\n",
+         "    // " + MARQUE + "\n"
+         "    m_ecouteur_en_attente = wheel_event_listener_state_generation < m_wheel_event_listener_state_generation;\n"
+         "    if (!m_ecouteur_en_attente)\n"
+         "        m_wheel_event_listener_state_generation = wheel_event_listener_state_generation;\n"),
+        ("    m_wheel_routing_admission = Web::Compositor::WheelRoutingAdmission::StaleWheelEventListeners;\n"
+         "    m_can_accept_async_wheel_events = false;\n"
+         "    m_has_blocking_wheel_event_listeners = true;\n",
+         "    m_ecouteur_en_attente = true; // " + MARQUE + "\n"
+         "    m_has_blocking_wheel_event_listeners = true;\n"),
+        ("    if (!m_can_accept_async_wheel_events)\n        return {};\n\n"
+         "    auto initial_scroll_target = m_async_scroll_tree.hit_test_scroll_node_for_wheel(position, delta);\n"
+         "    if (initial_scroll_target.blocked_by_main_thread_region || initial_scroll_target.blocked_by_wheel_event_region)\n"
+         "        return {};\n",
+         "    if (!m_can_accept_async_wheel_events) {\n        ++m_molette.page; // " + MARQUE + "\n        return {};\n    }\n\n"
+         "    auto initial_scroll_target = m_async_scroll_tree.hit_test_scroll_node_for_wheel(position, delta);\n"
+         "    if (initial_scroll_target.blocked_by_main_thread_region || initial_scroll_target.blocked_by_wheel_event_region) {\n"
+         "        ++m_molette.zone;\n        return {};\n    }\n"
+         "    if (m_ecouteur_en_attente)\n        ++m_molette.attente;\n"),
+        ("    if (scroll_target.blocked_by_main_thread_region || scroll_target.blocked_by_wheel_event_region || !scroll_target.node_id.has_value()) {\n"
+         "        if (frame_to_present.has_value())\n",
+         "    if (scroll_target.blocked_by_main_thread_region || scroll_target.blocked_by_wheel_event_region || !scroll_target.node_id.has_value()) {\n"
+         "        ++m_molette.butee; // " + MARQUE + " : en bout de page, aucune zone ne defile dans ce sens\n"
+         "        if (frame_to_present.has_value())\n"),
+        ("    auto async_scroll_viewport_rect = m_async_scrolling_viewport_rect;\n"
+         "    auto scroll_offsets = m_async_scroll_tree.apply_scroll_delta(*scroll_target.node_id, async_scroll_delta, m_scroll_state_snapshot);\n",
+         "    auto async_scroll_viewport_rect = m_async_scrolling_viewport_rect;\n"
+         "    auto scroll_offsets = m_async_scroll_tree.apply_scroll_delta(*scroll_target.node_id, async_scroll_delta, m_scroll_state_snapshot);\n"
+         "    if (scroll_offsets.is_empty())\n        ++m_molette.butee; // " + MARQUE + "\n"),
         ("Optional<ContextState::PreparedFrame> ContextState::prepare_frame(",
          """// BOUCHAUD_FLUIDITE_V1
 //
@@ -369,6 +421,7 @@ void ContextState::paint_current_display_list("""),
         u64 refusees { 0 };
         u64 battements { 0 };
         u64 bloques { 0 };
+        ContextState::Molette molette;
         u64 pixels { 0 };
         u64 pixels_page { 0 };
         i64 peinture_us { 0 };
@@ -446,6 +499,11 @@ bool CompositorState::avance_defilement_doux(Web::Compositor::CompositorContextI
     };
     Gfx::FloatPoint const pas { prend(d.reste.x()), prend(d.reste.y()) };
     auto const resultat = context.async_scroll_by(d.position, pas);
+    auto const m = context.prend_molette();
+    m_cadence.molette.page += m.page;
+    m_cadence.molette.zone += m.zone;
+    m_cadence.molette.butee += m.butee;
+    m_cadence.molette.attente += m.attente;
     d.reste.translate_by(-pas.x(), -pas.y());
     // Refuse, ou bout de page : il n'y a plus rien a parcourir.
     if (!resultat.accepted || !resultat.frame_to_present.has_value() || d.reste.is_zero())
@@ -484,6 +542,7 @@ bool CompositorState::avance_defilement_doux(Web::Compositor::CompositorContextI
 //   ecart_pire  plus long delai entre deux trames : au-dela de deux periodes
 //               d'ecran pendant une video ou un defilement, l'oeil le voit
 //   refusees    trames remises a plus tard, faute de tampon rendu
+//   molette_page, zone, butee, attente : voir ContextState::Molette
 //   battements  creneaux de l'ecran servis ; bloques : ceux ou une trame attendait
 //               encore un tampon. battements < ecran_hz : le fil a manque l'heure
 void CompositorState::note_image(ContextState const& context, ContextState::PendingFrame const& trame, MonotonicTime debut)
@@ -503,10 +562,11 @@ void CompositorState::note_image(ContextState const& context, ContextState::Pend
     if (ecoule_ms < 1000)
         return;
     auto const& flou = m_display_list_player->mesure_flou();
-    warnln("[LB:CADENCE] ecran_hz={:.1f} duree_ms={} images={} video={} defil={} refusees={} battements={} bloques={} surface_pct={} peinture_us={}/{} ecart_pire_us={} flous={} exacts={} flou_us={}",
+    warnln("[LB:CADENCE] ecran_hz={:.1f} duree_ms={} images={} video={} defil={} refusees={} battements={} bloques={} surface_pct={} peinture_us={}/{} ecart_pire_us={} flous={} exacts={} flou_us={} molette_page={} zone={} butee={} attente={}",
         context.display_refresh_rate(), ecoule_ms, c.images, c.videos, c.defilements, c.refusees, c.battements, c.bloques,
         c.pixels * 100 / max<u64>(1, c.pixels_page), c.peinture_us / static_cast<i64>(c.images), c.peinture_pire_us,
-        c.ecart_pire_us, flou.nombre - c.flous, flou.exacts - c.flous_exacts, flou.duree_us - c.flou_us);
+        c.ecart_pire_us, flou.nombre - c.flous, flou.exacts - c.flous_exacts, flou.duree_us - c.flou_us,
+        c.molette.page, c.molette.zone, c.molette.butee, c.molette.attente);
     Cadence suivante;
     suivante.derniere = c.derniere;
     suivante.flous = flou.nombre;

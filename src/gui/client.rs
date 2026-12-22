@@ -141,6 +141,22 @@ pub struct BilanSurface {
     pub compositions_mixtes: u64,
 }
 
+/// Processus racines des fenetres ouvertes, et s'ils ont le focus : ce que le
+/// repartiteur graphique (ring 3) prend pour racines des familles a servir.
+static RACINES: SpinLock<Vec<(u32, bool)>> = SpinLock::new(Vec::new());
+
+fn note_racine(pid: u32, focus: bool) {
+    let mut racines = RACINES.lock();
+    match racines.iter_mut().find(|r| r.0 == pid) {
+        Some(r) => r.1 = focus,
+        None => racines.push((pid, focus)),
+    }
+}
+
+pub fn racines() -> Vec<(u32, bool)> {
+    RACINES.lock().clone()
+}
+
 /// Frequence de l'ecran en millihertz, 0 tant qu'elle n'est pas mesuree.
 fn frequence_ecran() -> u32 {
     crate::drivers::dcn_cadence::frequence_mhz_mesuree().unwrap_or(0) as u32
@@ -184,6 +200,9 @@ impl Client {
         }
 
         let (offre_double, mesure) = politique_surface();
+        // DOOM repeint toute sa surface a chaque rafraichissement : avec un
+        // seul tampon, le bureau lirait des images a moitie reecrites.
+        let offre_double = offre_double || chemin == "/doom";
         let surface = Surface::nouvelle_tampons(largeur, hauteur, if offre_double { 2 } else { 1 })
             .ok_or_else(|| "surface partagee impossible (memoire)".to_string())?;
         let tampons_offerts = surface.tampons;
@@ -329,6 +348,7 @@ impl Client {
             chemin, &argv, &base, cwd, &mut prepare, affinite,
         )?;
         task::pose_priorite_de(pid, Priorite::Interactive);
+        note_racine(pid, false);
         crate::kernel::perf::browser_client_start(pid);
 
         crate::kernel::dmesg::log_fmt(format_args!(
@@ -493,7 +513,11 @@ impl Client {
     }
 
     pub fn envoie_configuration(&mut self, focus: bool) {
-        task::pose_priorite_de(self.pid, if focus { Priorite::Interactive } else { Priorite::Normale });
+        note_racine(self.pid, focus);
+        // Sans repartiteur ring 3, la regle d'avant : seul le premier plan.
+        if !crate::kernel::native::graphismes::repartiteur_present() {
+            task::pose_priorite_de(self.pid, if focus { Priorite::Interactive } else { Priorite::Normale });
+        }
         // La taille LOGIQUE, et non l'allocation : c'est la zone utile
         // courante que le client doit mettre en page. L'allocation, elle, a
         // ete annoncee une fois par `Surface` -- avec le pas, qui ne bouge
@@ -1183,6 +1207,7 @@ impl Client {
             return;
         }
         self.etat = Etat::Termine;
+        RACINES.lock().retain(|r| r.0 != self.pid);
         // Le navigateur a une seule instance et son propre arret : immediat.
         if crate::gui::services::racine() == self.pid {
             crate::gui::services::enregistre(0);

@@ -187,6 +187,12 @@ mod materiel {
         }
     }
 
+    pub fn pret() -> bool {
+        ETAT.lock().is_some()
+    }
+    pub fn en_panne() -> bool {
+        PANNE.load(Acquire)
+    }
     pub fn actif() -> bool {
         ACTIF.load(Acquire)
     }
@@ -319,7 +325,7 @@ mod materiel {
     }
 }
 #[cfg(not(test))]
-pub use materiel::{actif, debut, demande, ecran_relance, fin, note, prepare, releve_json, urgence};
+pub use materiel::{actif, debut, demande, ecran_relance, en_panne, fin, note, prepare, pret, releve_json, urgence};
 
 #[cfg(test)]
 mod tests {

@@ -23,7 +23,7 @@ ERRORS = {'InvalidCall': 'INVALID_CALL', 'InvalidArgument': 'INVALID_ARGUMENT',
           'PeerClosed': 'PEER_CLOSED', 'NoSpace': 'NO_SPACE', 'Fault': 'FAULT',
           'TooLarge': 'TOO_LARGE', 'NotFound': 'NOT_FOUND', 'TimedOut': 'TIMED_OUT',
           'DeviceError': 'DEVICE'}
-KINDS = {'Channel': 'CHANNEL', 'Event': 'EVENT', 'WaitSet': 'WAITSET', 'Update': 'UPDATE', 'Display': 'DISPLAY',
+KINDS = {'Channel': 'CHANNEL', 'Event': 'EVENT', 'WaitSet': 'WAITSET', 'Update': 'UPDATE', 'Display': 'DISPLAY', 'Graphismes': 'GRAPHISMES',
          'SharedRegion': 'SHARED_REGION', 'Process': 'PROCESS'}
 
 
