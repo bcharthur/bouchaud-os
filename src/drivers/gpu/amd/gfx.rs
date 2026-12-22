@@ -101,7 +101,8 @@ mod materiel {
     /// verifies par le PSP. 3 : puis une file de calcul et sa premiere commande.
     /// 4 : 100 000 soumissions relues. 5 : une page fermee, faute attendue.
     /// 6 : tout arreter. 7 : 20 blocages volontaires, chacun releve.
-    /// 8 : remise a zero du bloc graphique entier par le SMU.
+    /// 8 : remise a zero du bloc graphique entier par le SMU. 9 : un programme
+    /// dessine hors ecran, compare point par point au processeur.
     pub fn essaie(etape: u8) -> bool {
         if !chien_fch::arme(60) {
             *ETAPE.lock() = "sans-chien-de-garde";
@@ -157,6 +158,11 @@ mod materiel {
             calcul::etat(g, "sain");
             crate::serial_println!("BOUCHAUD_AMD_CALCUL soumissions={} moyenne_ns={} pire_ns={}", r.0, r.1, r.2);
             return Ok("soumissions-justes");
+        }
+        if etape == 9 {
+            let (points, ecran) = calcul::dessine(g)?;
+            crate::serial_println!("BOUCHAUD_AMD_DESSIN points={} faux=0 ecran_1080p_ns={}", points, ecran);
+            return Ok("dessin-juste");
         }
         if etape == 7 {
             let (remises, pire) = calcul::bloque(g, 20)?;

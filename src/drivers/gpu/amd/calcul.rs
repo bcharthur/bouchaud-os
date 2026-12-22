@@ -13,7 +13,7 @@ pub const BLOC: usize = 256;
 /// Commande vide d'un seul mot (`PACKET3(NOP, 0x3fff)`).
 const VIDE: u32 = paquet(0x10, 0x3fff);
 
-const fn paquet(ordre: u32, mots_moins_un: u32) -> u32 {
+pub const fn paquet(ordre: u32, mots_moins_un: u32) -> u32 {
     3 << 30 | (mots_moins_un & 0x3fff) << 16 | (ordre & 0xff) << 8
 }
 /// WRITE_DATA : un mot en memoire, confirme avant la suite.
@@ -42,12 +42,13 @@ pub fn soumission(commandes: &[&[u32]]) -> Option<[u32; BLOC]> {
 }
 
 #[cfg(not(test))]
-pub(super) use materiel::{arrete, bloque, demarre, etat, prouve, provoque_faute, soumissions};
+pub(super) use materiel::{arrete, bloque, demarre, dessine, etat, prouve, provoque_faute, soumissions};
 #[cfg(not(test))]
 mod materiel {
     use super::*;
     use super::super::acces::{jusqua, pause, Gpu};
-    use super::super::memoire::{HUB_GFX, MC, ZONE};
+    use super::super::memoire::{HUB_GFX, LIBRE, MC, ZONE};
+    use super::super::programmes::{Fondu, FONDU};
     use crate::arch::x86_64::pci;
     use crate::kernel::timer::monotonic_ns;
     use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::*};
@@ -74,6 +75,7 @@ mod materiel {
     const BORNE: u64 = BASE + 0x2080;
     const CIBLE: u64 = BASE + 0x20c0;
     const PQ: u64 = BASE + 0x8000;
+    const PROGRAMME: u64 = BASE + 0x4000;
 
     static POSITION: AtomicU64 = AtomicU64::new(0);
     static NUMERO: AtomicU32 = AtomicU32::new(0);
@@ -288,6 +290,51 @@ mod materiel {
         suite?;
         prouve(g)?;
         Ok(faute)
+    }
+
+    /// Remplit et melange dans une surface hors ecran, puis compare chaque point,
+    /// marges comprises, a la formule du processeur. Rend `(points compares,
+    /// duree d'un ecran 1920 x 1080 melange)` en ns.
+    pub(in super::super) fn dessine(g: Gpu) -> Result<(u32, u64), &'static str> {
+        const SURFACE: u64 = 26 << 20;
+        const LARGE: u32 = 512;
+        const HAUT: u32 = 96;
+        for (i, m) in FONDU.chunks_exact(4).enumerate() {
+            g.pose(PROGRAMME + 4 * i as u64, u32::from_le_bytes([m[0], m[1], m[2], m[3]]));
+        }
+        let fond = |i: u32| i.wrapping_mul(0x9e37_79b1) >> 8;
+        let mut points = 0;
+        for (x, y, largeur, hauteur, rgb, opacite) in [
+            (0, 0, 512, 96, 0x0012_3456, 255), (3, 5, 1, 1, 0x00ff_ffff, 128), (7, 2, 64, 90, 0x00ff_8000, 1),
+            (1, 1, 65, 33, 0x0000_ff7f, 254), (100, 10, 411, 80, 0x00ab_cdef, 77), (0, 0, 512, 96, 0, 0),
+        ] {
+            for i in 0..LARGE * HAUT {
+                g.pose(SURFACE + 4 * i as u64, fond(i));
+            }
+            g.relit(SURFACE);
+            g.vidange();
+            let r = Fondu { adresse: MC + ZONE + SURFACE + 4 * (y * LARGE + x) as u64, ligne: 4 * LARGE, largeur, hauteur, rgb, opacite };
+            soumet(g, &r.commandes(MC + ZONE + PROGRAMME).ok_or("rectangle")?, 500)?;
+            g.relecture();
+            for i in 0..LARGE * HAUT {
+                let (px, py) = (i % LARGE, i / LARGE);
+                let dedans = px >= x && px < x + largeur && py >= y && py < y + hauteur;
+                let attendu = if dedans { crate::drivers::gfx::pixels::melange(fond(i), rgb, opacite) } else { fond(i) };
+                let lu = g.relit(SURFACE + 4 * i as u64);
+                if lu != attendu {
+                    crate::serial_println!("BOUCHAUD_AMD_DESSIN faux x={} y={} lu={:#x} attendu={:#x} rectangle={:?}", px, py, lu, attendu, r);
+                    return Err("point-faux");
+                }
+                points += 1;
+            }
+        }
+        // Un ecran entier, dans la part de l'allocateur, que rien n'emploie encore.
+        let ecran = Fondu { adresse: MC + LIBRE.0, ligne: 7680, largeur: 1920, hauteur: 1080, rgb: 0x0012_3456, opacite: 128 };
+        let mut meilleur = u64::MAX;
+        for _ in 0..20 {
+            meilleur = meilleur.min(soumet(g, &ecran.commandes(MC + ZONE + PROGRAMME).ok_or("ecran")?, 500)?);
+        }
+        Ok((points, meilleur))
     }
 
     /// Bloque la file pour de bon, la releve, et verifie qu'elle execute de
