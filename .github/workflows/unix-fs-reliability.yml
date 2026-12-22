@@ -42,6 +42,8 @@ jobs:
           target-hote/ecrit-contenu
           rustc --edition 2021 --test tools/fs/test_vfs.rs -o target-hote/vfs
           target-hote/vfs
+          rustc --edition 2021 --test tools/fs/test_liens.rs -o target-hote/liens
+          target-hote/liens
 
       - name: QEMU
         run: tools/ci/apt-installe-ubuntu.sh qemu-system-x86 build-essential file musl-tools nbdkit nbdkit-plugin-python
@@ -55,6 +57,9 @@ jobs:
         run: |
           python3 tools/ci/stockage/test_barrieres.py \
             target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin target/barrieres-ci
+
+      - name: Montages, descripteurs et liens symboliques (TCG)
+        run: bash tools/ci/run_vfs.sh target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin
 
       - name: Scenarios find et commandes (TCG)
         run: |

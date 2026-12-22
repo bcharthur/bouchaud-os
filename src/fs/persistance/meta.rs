@@ -79,7 +79,11 @@ impl Meta {
         };
         Some(Meta {
             dossier,
-            mode: u16::from_le_bytes([brut[2], brut[3]]) & 0o7777,
+            // Le type n'est garde que pour un lien symbolique (`fs/liens.rs`).
+            mode: match u16::from_le_bytes([brut[2], brut[3]]) {
+                m if !dossier && m & 0o170000 == 0o120000 => m,
+                m => m & 0o7777,
+            },
             uid: u16::from_le_bytes([brut[4], brut[5]]),
             gid: u16::from_le_bytes([brut[6], brut[7]]),
         })
