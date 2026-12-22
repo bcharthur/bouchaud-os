@@ -144,6 +144,7 @@ mod materiel {
         g.ecrit(CHOIX, 1 << 2);
         {
             g.maj(G0 + 0x1083, 1 << 31, 0);
+            ferme(g);
             let deux = |reg: usize, v: u64| {
                 g.ecrit(reg, v as u32);
                 g.ecrit(reg + 1, (v >> 32) as u32);
@@ -165,8 +166,9 @@ mod materiel {
             g.ecrit(G0 + 0x124f, 0);
             deux(FILE_ECRIT, 0);
             g.ecrit(G0 + 0x1248, 0);
-            g.maj(G0 + 0x1249, 0x3_ff00, 0x53 << 8);
-            g.maj(G0 + 0x125a, 0x30_0000, 3 << 20);
+            // Valeurs de depart de `gc_9_0_default.h`, prechargement 0x53 compris.
+            g.ecrit(G0 + 0x1249, 0x0be0_5301);
+            g.ecrit(G0 + 0x125a, 3 << 20);
             // Cette file est celle du noyau aux yeux du RLC : groupe 1, 0, 0.
             let f = g.lit(G1 + 0x4caa) & !0xff | 1 << 5;
             g.ecrit(G1 + 0x4caa, f);
@@ -182,6 +184,16 @@ mod materiel {
         issue
     }
 
+    /// Efface les registres de la file choisie (`gfx_v9_0_kiq_fini_register`) :
+    /// sans cela elle se bloque a la reouverture. Et les positions des fins de
+    /// commande, que cette sequence laisse la ou la file precedente etait.
+    fn ferme(g: Gpu) {
+        for (reg, v) in [(0x125b, 0), (0x125a, 0), (0x1249, 0), (0x1254, 1 << 30), (0x1254, 0),
+                         (0x124f, 0), (0x127c, 0), (0x127b, 0), (0x126e, 1 << 15), (0x126d, 1 << 31)] {
+            g.ecrit(G0 + reg, v);
+        }
+    }
+
     /// Vide la file puis arrete les processeurs. Sans danger s'ils le sont deja.
     pub(in super::super) fn arrete(g: Gpu) {
         let mut bloquee = false;
@@ -190,9 +202,12 @@ mod materiel {
             if g.lit(FILE_ACTIVE) & 1 != 0 {
                 g.ecrit(FILE_ARRET, 1);
                 bloquee = !jusqua(50, || g.lit(FILE_ACTIVE) & 1 == 0);
+                if bloquee {
+                    g.ecrit(FILE_ACTIVE, 0);
+                }
                 g.ecrit(FILE_ARRET, 0);
             }
-            g.ecrit(G0 + 0x1254, 0);
+            ferme(g);
             g.ecrit(CHOIX, 0);
         }
         g.ecrit(MEC, 5 << 28);
@@ -339,7 +354,7 @@ mod materiel {
 
     /// Bloque la file pour de bon, la releve, et verifie qu'elle execute de
     /// nouveau. Rend `(remises a zero, releve la plus longue)` en ns.
-    pub(in super::super) fn bloque(g: Gpu, fois: u32) -> Result<(u32, u64), &'static str> {
+    pub(in super::super) fn bloque(g: Gpu, fois: u32, releve: fn(Gpu) -> Result<(), &'static str>) -> Result<(u32, u64), &'static str> {
         let avant = REMISES.load(Relaxed);
         let mut pire = 0;
         for _ in 0..fois {
@@ -350,8 +365,7 @@ mod materiel {
                 return Err("blocage-manque");
             }
             let t = monotonic_ns();
-            demarre(g)?;
-            prouve(g)?;
+            releve(g)?;
             pire = pire.max(monotonic_ns() - t);
         }
         Ok((REMISES.load(Relaxed) - avant, pire))

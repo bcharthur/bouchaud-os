@@ -76,7 +76,7 @@ pub use materiel::{essaie, releve_json};
 mod materiel {
     use super::*;
     use crate::drivers::dcn_audio::Registres;
-    use super::super::acces::{jusqua, ouvre, smu};
+    use super::super::acces::{jusqua, ouvre, smu, Gpu};
     use super::super::calcul;
     use super::super::memoire::{decode_faute, HUB_GFX};
     use super::super::psp;
@@ -120,14 +120,7 @@ mod materiel {
             return Ok("arrete");
         }
         if etape == 8 {
-            let g = ouvre()?;
-            calcul::etat(g, "avant-remise");
-            calcul::arrete(g);
-            smu(g, SMU_REMISE_A_ZERO.0, SMU_REMISE_A_ZERO.1)?;
-            let revenu = jusqua(500, || !eteint(g.lit(GC_SEG0 as usize + 4)));
-            smu(g, SMU_GFXOFF_SUSPENDU, 0)?;
-            calcul::etat(g, "apres-remise");
-            return if revenu { Ok("bloc-remis-a-zero") } else { Err("bloc-perdu") };
+            return remet_a_zero(ouvre()?).map(|()| "bloc-remis-a-zero");
         }
         if etape <= 3 {
             ouvre_hub()?;
@@ -165,13 +158,42 @@ mod materiel {
             return Ok("dessin-juste");
         }
         if etape == 7 {
-            let (remises, pire) = calcul::bloque(g, 20)?;
+            let (remises, pire) = calcul::bloque(g, 20, releve)?;
             crate::serial_println!("BOUCHAUD_AMD_CALCUL blocages=20 remises={} releve_pire_ns={}", remises, pire);
             return Ok("blocages-releves");
         }
-        let (statut, adresse) = calcul::provoque_faute(g)?;
+        let (statut, adresse) = match calcul::provoque_faute(g) {
+            Ok(f) => f,
+            // La file ne survit pas a une faute du VMID 0 : elle doit etre relevee.
+            Err("borne-muette") => {
+                let f = HUB_GFX.faute(g).ok_or("faute-non-signalee")?;
+                releve(g)?;
+                f
+            }
+            Err(e) => return Err(e),
+        };
         crate::serial_println!("BOUCHAUD_AMD_CALCUL faute={:?} adresse={:#x}", decode_faute(statut), adresse);
         Ok("faute-nommee")
+    }
+    /// Bloc graphique entier, par le SMU. Rien n'y survit : traducteur et
+    /// microcodes sont a refaire. L'affichage et la copie n'en dependent pas.
+    fn remet_a_zero(g: Gpu) -> Result<(), &'static str> {
+        calcul::etat(g, "avant-remise");
+        calcul::arrete(g);
+        smu(g, SMU_REMISE_A_ZERO.0, SMU_REMISE_A_ZERO.1)?;
+        let revenu = jusqua(500, || !eteint(g.lit(GC_SEG0 as usize + 4)));
+        smu(g, SMU_GFXOFF_SUSPENDU, 0)?;
+        calcul::etat(g, "apres-remise");
+        if revenu { Ok(()) } else { Err("bloc-perdu") }
+    }
+    /// Releve une file bloquee : la file seule, puis le bloc entier.
+    fn releve(g: Gpu) -> Result<(), &'static str> {
+        let Err(cause) = calcul::demarre(g).and_then(|()| calcul::prouve(g)) else { return Ok(()) };
+        crate::serial_println!("BOUCHAUD_AMD_GFX releve=bloc-entier cause={}", cause);
+        remet_a_zero(g)?;
+        ouvre_hub()?;
+        charge_microcodes()?;
+        calcul::demarre(g).and_then(|()| calcul::prouve(g)).map(|_| ())
     }
     fn ouvre_hub() -> Result<(), &'static str> {
         let g = ouvre()?;
