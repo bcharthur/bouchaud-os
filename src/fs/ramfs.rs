@@ -66,6 +66,13 @@ pub const SEUIL_CREUX: usize = 4 * 1024 * 1024;
 /// Taille LOGIQUE maximale d'un `memfd` creux ; la memoire suit l'usage.
 pub const MAX_CREUX: usize = 1024 * 1024 * 1024;
 
+/// BOUCHAUD_GROS_FICHIERS_V1 -- au-dela de ce seuil, un fichier NOMME prend la
+/// meme forme creuse : ses pages remplacent `content`. Un bloc contigu du tas
+/// refusait tout fichier de plus de 64 Mio (Wine : 118 Mio, un JDK : 130), et
+/// chaque doublement le recopiait en entier sous le verrou du RAMFS.
+/// `/persist` garde la forme ordinaire : sa zone ne porte que 128 Mio.
+pub const SEUIL_GROS: usize = 8 * 1024 * 1024;
+
 /// Droits, sur le modele Unix : lecture / ecriture / execution(-traversee).
 pub const PERM_R: u16 = 4;
 pub const PERM_W: u16 = 2;
@@ -77,6 +84,10 @@ pub enum NodeKind {
     Dir,
     /// Lien symbolique ; `content` est la cible. Voir `fs/liens.rs`.
     Lien,
+    /// Socket locale posee par `bind` ; `content` porte son numero, que
+    /// `connect` cherche parmi les ecouteurs. Jamais ecrite sur un disque :
+    /// apres un redemarrage, plus personne n'ecoute.
+    Prise,
 }
 
 #[derive(Clone)]
@@ -90,7 +101,8 @@ pub struct Node {
     pub name: [u8; NAME_LEN],
     pub name_len: usize,
     pub content: Vec<u8>,
-    /// Taille logique d'un `memfd` creux (`content` reste vide) ; 0 sinon.
+    /// Taille logique d'un `memfd` creux ou d'un gros fichier (`content` reste
+    /// vide, les pages vivent dans `partage`) ; 0 sinon.
     pub creux: usize,
     pub mode: u16,
     pub uid: u16,
@@ -633,7 +645,7 @@ impl FileSystem {
     /// taille refusee. `Some(Ok(ancienne))` : fait ; en reduction, l'appelant
     /// efface les pages au-dela de la nouvelle taille.
     pub fn retaille_creux(&mut self, idx: usize, taille: usize) -> Option<Result<usize, ()>> {
-        if !self.est_anonyme(idx) {
+        if !self.est_anonyme(idx) && self.nodes[idx].creux == 0 {
             return None;
         }
         let noeud = &mut self.nodes[idx];
@@ -683,6 +695,9 @@ impl FileSystem {
             crate::fs::inotify::supprime(self, idx);
         }
         crate::fs::backing::unregister(idx);
+        if self.nodes[idx].creux != 0 {
+            crate::kernel::partage::abandonne(idx);
+        }
         // BOUCHAUD_SUPPRIME_OUVERT_V1 : POSIX garde le contenu tant qu'un
         // descripteur ou une projection le designe. Recycle ici, le numero
         // allait au fichier cree juste apres, et l'ancien lecteur en voyait les
@@ -724,6 +739,24 @@ impl FileSystem {
         Ok(idx)
     }
 
+    /// Cree la socket locale `name`, designee par `numero`.
+    pub fn prise_at(&mut self, parent: usize, name: &str, numero: u64) -> Result<usize, &'static str> {
+        if self.find_child(parent, name).is_some() {
+            return Err("already exists");
+        }
+        let idx = self.touch_at(parent, name)?;
+        self.nodes[idx].kind = NodeKind::Prise;
+        self.nodes[idx].content = numero.to_le_bytes().to_vec();
+        self.touche(idx);
+        Ok(idx)
+    }
+
+    /// Le numero de la socket locale `idx`.
+    pub fn prise(&self, idx: usize) -> Option<u64> {
+        let n = self.nodes.get(idx).filter(|n| n.used && n.kind == NodeKind::Prise)?;
+        n.content[..].try_into().ok().map(u64::from_le_bytes)
+    }
+
     /// Cree le lien symbolique `name` vers `cible`, qui peut ne pas exister.
     pub fn lien_at(&mut self, parent: usize, name: &str, cible: &str) -> Result<usize, &'static str> {
         if self.find_child(parent, name).is_some() {
@@ -752,6 +785,10 @@ impl FileSystem {
         if data.len() > MAX_FILE_SIZE {
             return false;
         }
+        // Un gros fichier se tronque d'abord (`file::retaille`).
+        if self.nodes[idx].creux != 0 {
+            return false;
+        }
         // Une ecriture explicite remplace le backing immutable eventuel.
         crate::fs::backing::unregister(idx);
         self.nodes[idx].content = data.to_vec();
@@ -765,6 +802,9 @@ impl FileSystem {
             return;
         }
         let node = &mut self.nodes[idx];
+        if node.creux != 0 {
+            return;
+        }
         let extra = text.len() + 1;
         if node.content.len() + extra > MAX_FILE_SIZE {
             return;

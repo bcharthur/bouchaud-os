@@ -560,6 +560,8 @@ pub fn sys_mmap(
                 return -errno::EACCES;
             }
             partage::mappe(node);
+            // `mprotect` peut l'ouvrir en ecriture plus tard.
+            partage::note_projection_modifiable(node);
             new_shared_node = Some(node);
             Backing::SharedFile {
                 node,

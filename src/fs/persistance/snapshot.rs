@@ -73,7 +73,14 @@ fn rassemble_snapshot() -> Vec<SnapshotEntree> {
     let retenues = ecarte_les_caches_qui_debordent(rassemble_sous(&systeme), zone);
     let mut out = Vec::with_capacity(retenues.len());
     for entree in retenues {
-        let contenu = systeme.nodes[entree.noeud].content[..entree.longueur].to_vec();
+        let noeud = &systeme.nodes[entree.noeud];
+        let contenu = if noeud.creux != 0 {
+            let mut c = alloc::vec![0u8; entree.longueur];
+            crate::kernel::partage::lit_garde(entree.noeud, &mut c);
+            c
+        } else {
+            noeud.content[..entree.longueur].to_vec()
+        };
         out.push(SnapshotEntree { chemin: entree.chemin, contenu, meta: entree.meta });
     }
     out

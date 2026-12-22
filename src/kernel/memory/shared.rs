@@ -66,6 +66,14 @@ struct Partagee {
     /// verrou global, et non par un parcours de toutes les pages du noeud.
     pages: BTreeMap<u64, Arc<SharedPage>>,
     evicting: bool,
+    /// BOUCHAUD_GROS_FICHIERS_V1 : les pages SONT le contenu d'un fichier
+    /// nomme. Elles restent sans descripteur ni projection, jusqu'a `abandonne`.
+    garde: bool,
+    /// Une projection partagee modifiable a existe depuis la derniere recopie :
+    /// le contenu a pu changer sans appel systeme.
+    projete: bool,
+    /// Empreinte du contenu a la derniere recopie.
+    empreinte: u64,
     lifecycle: Arc<WaitQueue>,
 }
 
@@ -82,6 +90,9 @@ fn entree_locked(cache: &mut BTreeMap<usize, Partagee>, node: usize) -> &mut Par
         mappages: 0,
         pages: BTreeMap::new(),
         evicting: false,
+        garde: false,
+        projete: false,
+        empreinte: 0,
         lifecycle: Arc::new(WaitQueue::new()),
     })
 }
@@ -157,13 +168,30 @@ pub fn retient_mappage(node: usize) -> bool {
     true
 }
 
+/// Une projection partagee et modifiable de `node` vient d'etre prise.
+pub fn note_projection_modifiable(node: usize) {
+    if let Some(entry) = CACHE.lock().get_mut(&node) {
+        entry.projete = true;
+    }
+}
+
 pub fn demappe(node: usize) {
-    {
+    let derniere = {
         let mut cache = CACHE.lock();
         let entry = cache.get_mut(&node)
             .expect("shared cache: unmap of unknown node");
         assert!(entry.mappages != 0, "shared cache: mapping ref underflow");
+        let derniere = entry.mappages == 1 && entry.garde && entry.projete;
+        // La derniere projection d'un gros fichier : son contenu a pu changer.
+        // La tenir jusqu'apres le releve.
+        if derniere { entry.ouverts += 1; }
         entry.mappages -= 1;
+        derniere
+    };
+    if derniere {
+        releve_projection(node);
+        ferme(node);
+        return;
     }
     evince_si_orphelin(node);
 }
@@ -323,13 +351,48 @@ fn writeback_pages(node: usize, pages: &[(u64, u64)]) {
     if modifie { fs.touche(node); }
 }
 
+/// Un gros fichier projete n'a pas d'autre copie a mettre a jour : seule sa
+/// version doit dire au volume Atelier qu'il a change. L'appelant tient `node`.
+fn releve_projection(node: usize) {
+    {
+        let mut cache = CACHE.lock();
+        let Some(entry) = cache.get_mut(&node).filter(|e| e.garde && e.projete) else { return };
+        // Encore projete : la prochaine recopie devra regarder de nouveau.
+        entry.projete = entry.mappages != 0;
+    }
+    if crate::fs::ramfs::fs().racine_durable(node).is_none() {
+        return;
+    }
+    let mut empreinte = 0xcbf2_9ce4_8422_2325u64;
+    for (numero, frame) in present_pages(node) {
+        let mots = crate::kernel::memory::phys_to_virt(frame) as *const u64;
+        empreinte = (empreinte ^ numero).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        for i in 0..PAGE_SIZE as usize / 8 {
+            // Volatile : un processus peut ecrire dans la page projetee.
+            empreinte = (empreinte.rotate_left(5) ^ unsafe { core::ptr::read_volatile(mots.add(i)) })
+                .wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        }
+    }
+    let change = {
+        let mut cache = CACHE.lock();
+        cache.get_mut(&node).is_some_and(|e| core::mem::replace(&mut e.empreinte, empreinte) != empreinte)
+    };
+    if change {
+        crate::fs::ramfs::fs().touche(node);
+    }
+}
+
 pub fn writeback(node: usize) {
     // Pin the node with a descriptor-style lifecycle reference so eviction
     // cannot free a frame after present_pages() snapshots it but before the
     // physical copy completes.
     ouvre(node);
-    let pages = present_pages(node);
-    writeback_pages(node, &pages);
+    if est_creux(node) {
+        releve_projection(node);
+    } else {
+        let pages = present_pages(node);
+        writeback_pages(node, &pages);
+    }
     ferme(node);
 }
 
@@ -346,7 +409,7 @@ fn evince_si_orphelin(node: usize) {
         let Some(entry) = cache.get_mut(&node) else {
             return;
         };
-        if entry.evicting || entry.ouverts != 0 || entry.mappages != 0 {
+        if entry.evicting || entry.garde || entry.ouverts != 0 || entry.mappages != 0 {
             return;
         }
         if entry.pages.values().any(|page| page.pins.load(Ordering::Acquire) != 0) {
@@ -411,7 +474,7 @@ pub fn lifetime_stats() -> (usize, usize, usize) {
     let cache = CACHE.lock();
     let pages = cache.values().map(|entry| entry.pages.len()).sum();
     let orphans = cache.values().filter(|entry| {
-        entry.ouverts == 0 && entry.mappages == 0 && !entry.evicting
+        entry.ouverts == 0 && entry.mappages == 0 && !entry.evicting && !entry.garde
     }).count();
     (cache.len(), pages, orphans)
 }
@@ -421,6 +484,161 @@ pub fn etat(node: usize) -> Option<(usize, usize, usize)> {
         .lock()
         .get(&node)
         .map(|entry| (entry.ouverts, entry.mappages, entry.pages.len()))
+}
+
+// BOUCHAUD_GROS_FICHIERS_V1 -- un fichier nomme de plus de `ramfs::SEUIL_GROS`
+// quitte le tas : ses pages deviennent son contenu, comme pour un `memfd` creux.
+
+/// Des pages remplies a l'avance, pas encore a un fichier.
+pub struct PagesNeuves(Vec<u64>);
+
+impl PagesNeuves {
+    pub fn alloue(octets: usize) -> Option<Self> {
+        let n = octets.div_ceil(PAGE_SIZE as usize);
+        let mut v = Self(Vec::new());
+        v.0.try_reserve_exact(n).ok()?;
+        for _ in 0..n {
+            v.0.push(vmm::alloc_frame()?);
+        }
+        Some(v)
+    }
+    /// `decalage` est un multiple de la page.
+    pub fn remplit(&mut self, decalage: usize, octets: &[u8]) {
+        debug_assert!(decalage % PAGE_SIZE as usize == 0);
+        for (page, c) in self.0[decalage / PAGE_SIZE as usize..].iter().zip(octets.chunks(PAGE_SIZE as usize)) {
+            unsafe { core::ptr::copy_nonoverlapping(c.as_ptr(), crate::kernel::memory::phys_to_virt(*page), c.len()) };
+        }
+    }
+    fn couvre(&self) -> usize { self.0.len() * PAGE_SIZE as usize }
+}
+
+impl Drop for PagesNeuves {
+    fn drop(&mut self) {
+        for &frame in &self.0 {
+            vmm::free_frame(frame);
+        }
+    }
+}
+
+/// Donne `pages` (deja remplies) a un fichier nomme, `fs` tenu : lecteurs et
+/// ecrivains voient l'ancienne forme ou la nouvelle, jamais un melange. Une page
+/// deja projetee reste la sienne. Faux : une page se charge en ce moment meme.
+/// Ce qui reste dans `pages` est a rendre hors du verrou.
+pub fn adopte(fs: &mut crate::fs::ramfs::FileSystem, node: usize, pages: &mut PagesNeuves, taille: usize) -> bool {
+    let nomme = !fs.est_anonyme(node);
+    {
+        let mut cache = CACHE.lock();
+        let entry = entree_locked(&mut cache, node);
+        if entry.evicting || entry.pages.values().any(|p| !matches!(*p.state.lock(), SharedPageState::Present(_))) {
+            return false;
+        }
+        let projete = entry.mappages != 0;
+        for (numero, frame) in pages.0.iter_mut().enumerate() {
+            let numero = numero as u64;
+            if let Some(page) = entry.pages.get(&numero) {
+                if let (false, SharedPageState::Present(ancienne)) = (projete, *page.state.lock()) {
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(
+                            crate::kernel::memory::phys_to_virt(*frame),
+                            crate::kernel::memory::phys_to_virt(ancienne),
+                            PAGE_SIZE as usize,
+                        );
+                    }
+                }
+                continue;
+            }
+            entry.pages.insert(numero, Arc::new(SharedPage {
+                numero,
+                state: SpinLock::new(SharedPageState::Present(core::mem::replace(frame, u64::MAX))),
+                waiters: WaitQueue::new(),
+                pins: AtomicUsize::new(0),
+            }));
+        }
+        entry.garde = nomme;
+    }
+    pages.0.retain(|&f| f != u64::MAX);
+    fs.nodes[node].creux = taille;
+    true
+}
+
+/// Fait passer `node` a la forme en pages. Rend la taille qu'il avait a cet
+/// instant (zero compris : sa taille logique vaut alors 1, l'appelant ecrit
+/// aussitot). L'appelant tient `node` et le verrou des ecritures creuses.
+pub fn grossit(node: usize) -> Option<usize> {
+    for _ in 0..200 {
+        let vue = { crate::fs::ramfs::fs().nodes[node].content.len() };
+        // Une marge : un ajout concurrent ne doit pas tout faire recommencer.
+        let mut pages = PagesNeuves::alloue(vue + 64 * PAGE_SIZE as usize)?;
+        let ancien = {
+            let mut fs = crate::fs::ramfs::fs();
+            let taille = fs.nodes[node].content.len();
+            if taille > pages.couvre() {
+                continue;
+            }
+            let contenu = core::mem::take(&mut fs.nodes[node].content);
+            pages.remplit(0, &contenu);
+            if adopte(&mut fs, node, &mut pages, taille.max(1)) {
+                Some((taille, contenu))
+            } else {
+                fs.nodes[node].content = contenu;
+                None
+            }
+        };
+        // Le bloc du tas se rend hors verrou.
+        if let Some((taille, _contenu)) = ancien {
+            return Some(taille);
+        }
+        crate::kernel::task::sleep_ticks(1);
+    }
+    None
+}
+
+/// `fs` tenu : le contenu n'est plus aux pages (suppression, troncature a zero).
+/// Elles partiront avec la derniere reference, ou a `balaie`.
+pub fn abandonne(node: usize) {
+    if let Some(entry) = CACHE.lock().get_mut(&node) {
+        entry.garde = false;
+        ABANDONNES.lock().push(node);
+    }
+}
+static ABANDONNES: SpinLock<Vec<usize>> = SpinLock::new(Vec::new());
+
+/// Rend les pages des fichiers supprimes que plus rien ne tient. A appeler sans
+/// verrou, apres une suppression.
+pub fn balaie() {
+    let noeuds = {
+        let mut a = ABANDONNES.lock();
+        if a.is_empty() { return; }
+        core::mem::take(&mut *a)
+    };
+    for node in noeuds {
+        evince_si_orphelin(node);
+    }
+}
+
+/// Copie le debut d'un gros fichier NOMME sans rien attendre, `fs` tenu : ses
+/// pages ne peuvent alors pas etre abandonnees.
+pub fn lit_garde(node: usize, sortie: &mut [u8]) {
+    const LOT: usize = 64;
+    for (lot, morceau) in sortie.chunks_mut(LOT * PAGE_SIZE as usize).enumerate() {
+        let mut frames = [None; LOT];
+        if let Some(entry) = CACHE.lock().get(&node) {
+            let premiere = (lot * LOT) as u64;
+            for (numero, page) in entry.pages.range(premiere..premiere + LOT as u64) {
+                if let SharedPageState::Present(f) = *page.state.lock() {
+                    frames[(numero - premiere) as usize] = Some(f);
+                }
+            }
+        }
+        for (dst, frame) in morceau.chunks_mut(PAGE_SIZE as usize).zip(frames) {
+            match frame {
+                Some(f) => unsafe {
+                    core::ptr::copy_nonoverlapping(crate::kernel::memory::phys_to_virt(f), dst.as_mut_ptr(), dst.len())
+                },
+                None => dst.fill(0),
+            }
+        }
+    }
 }
 
 // BOUCHAUD_MEMFD_CREUX_V1 -- un `memfd` creux n'a pas de contenu RAMFS : ses

@@ -120,6 +120,7 @@ fn install(task: &mut Task) {
         else { task.process.mm.activate(); }
         usermode::set_kernel_stack(task.kstack_top);
         usermode::set_fs_base(task.fs_base);
+        if !task.noyau { usermode::pose_gs_programme(task.gs_base); }
         usermode::per_cpu().current = task.tid as u64;
         PID_LOCAL[local_cpu()].store(task.process.pid as u64, Ordering::Relaxed);
         usermode::restaure_vecteurs(task.fpu_ptr() as *const u8);

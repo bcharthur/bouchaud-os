@@ -36,7 +36,7 @@ impl Capabilities {
     /// comme le fait un JIT ecrit pour W^X (`JIT`).
     ///
     /// Elle n'est PAS dans `ALL` : root lui-meme ne l'a pas. Seul le profil
-    /// `RuntimeJava` la recoit, a l'exec d'un lanceur `java` installe sous
+    /// `RuntimeJit` la recoit, a l'exec d'un lanceur `java` installe sous
     /// `/usr/lib/jvm` et appartenant a root (`policy::accorde_jit_rwx`).
     pub const JIT_RWX: Self = Self(1 << 12);
 

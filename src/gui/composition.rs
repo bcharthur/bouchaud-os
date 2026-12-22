@@ -228,6 +228,7 @@ pub fn quittes(avant: &Plan, apres: &Plan, mut sale: impl FnMut(Rect)) {
 /// Repose dans l'image du bureau les pixels que le GPU va chercher lui-meme :
 /// une capture lit cette image.
 pub fn materialise(wins: &[Win]) {
+    crate::gui::atelier::fond::materialise();
     let plan = *COURANT.lock();
     for f in plan.fenetres.iter().flatten() {
         let Some(w) = wins.iter().find(|w| w.id.get() == f.id) else { continue };
@@ -270,6 +271,10 @@ pub fn sert_la_vue(wins: &[Win], maintenant_ns: u64) {
     VUE.debut_trame();
     materialise(wins);
     VUE.fin_trame();
+    let (fond, n) = crate::drivers::amd::bureau::zones();
+    for v in &fond[..n] {
+        VUE.presente(v.x as usize, v.y as usize, v.l as usize, v.h as usize);
+    }
     for f in COURANT.lock().fenetres.iter().flatten() {
         for v in &f.visibles[..f.n] {
             VUE.presente(v.x.max(0) as usize, v.y.max(0) as usize, v.l.max(0) as usize, v.h.max(0) as usize);

@@ -260,7 +260,7 @@ fn filestat_of_node(node: usize) -> [u8; 64] {
     let n = &fs.nodes[node];
     let (ft, size) = match n.kind {
         NodeKind::Dir => (ftype::DIRECTORY, 0u64),
-        NodeKind::File | NodeKind::Lien => (ftype::REGULAR_FILE, n.content.len() as u64),
+        NodeKind::File | NodeKind::Lien | NodeKind::Prise => (ftype::REGULAR_FILE, n.content.len() as u64),
     };
     filestat_raw(node as u64, ft, size)
 }
@@ -521,7 +521,7 @@ fn dir_entries(node: usize) -> Vec<(String, u64, u8)> {
         if fs.nodes[i].used && i != node && fs.nodes[i].parent == node {
             let ft = match fs.nodes[i].kind {
                 NodeKind::Dir => ftype::DIRECTORY,
-                NodeKind::File | NodeKind::Lien => ftype::REGULAR_FILE,
+                NodeKind::File | NodeKind::Lien | NodeKind::Prise => ftype::REGULAR_FILE,
             };
             out.push((fs.nodes[i].name_str().to_string(), i as u64, ft));
         }

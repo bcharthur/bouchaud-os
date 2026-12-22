@@ -62,11 +62,23 @@ const fn table_crc() -> [u32; 256] {
 static CRC: [u32; 256] = table_crc();
 
 pub fn somme(octets: &[u8]) -> u32 {
-    let mut c = !0u32;
-    for &b in octets {
-        c = (c >> 8) ^ CRC[((c ^ b as u32) & 0xff) as usize];
+    let mut s = Somme::default();
+    s.ajoute(octets);
+    s.fin()
+}
+
+/// La meme somme, par tranches.
+pub struct Somme(u32);
+impl Default for Somme {
+    fn default() -> Self { Self(!0) }
+}
+impl Somme {
+    pub fn ajoute(&mut self, octets: &[u8]) {
+        for &b in octets {
+            self.0 = (self.0 >> 8) ^ CRC[((self.0 ^ b as u32) & 0xff) as usize];
+        }
     }
-    !c
+    pub fn fin(self) -> u32 { !self.0 }
 }
 
 pub fn secteurs(octets: usize) -> u64 {

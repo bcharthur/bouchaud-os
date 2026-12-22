@@ -46,9 +46,9 @@ fn lance(programme: u64, donnees: &[u32], groupes: u32, rangees: u32) -> Option<
     // Registres de `COMPUTE_*`, comptes depuis 0x2c00.
     met(&[paquet(0x76, 3), 0x207, 64, 1, 1]);
     met(&[paquet(0x76, 2), 0x20c, (programme >> 8) as u32, (programme >> 40) as u32]);
-    // 16 registres vectoriels, 32 scalaires, nombres denormaux gardes ; les
+    // 16 registres vectoriels, tous les scalaires, nombres denormaux gardes ; les
     // donnees, puis le rang du groupe en x et en y.
-    met(&[paquet(0x76, 2), 0x212, 3 | 2 << 6 | 0xc0 << 12 | 1 << 21, (donnees.len() as u32) << 1 | 1 << 7 | 1 << 8]);
+    met(&[paquet(0x76, 2), 0x212, 3 | 12 << 6 | 0xc0 << 12 | 1 << 21, (donnees.len() as u32) << 1 | 1 << 7 | 1 << 8]);
     // Aucune limite, toutes les unites du seul groupe de la puce.
     met(&[paquet(0x76, 2), 0x215, 0, u32::MAX]);
     met(&[paquet(0x76, 3), 0x204, 0, 0, 0]);
@@ -162,6 +162,40 @@ impl Echelle {
     }
 }
 
+/// `programmes/fond.s` : le fond vivant (`atelier::fond_anime::Champ::ligne`).
+pub const FOND: &[u8] = include_bytes!("programmes/fond.bin");
+
+/// Le fond vivant d'un ecran ; image et surface ont la meme forme, leurs lignes
+/// se suivent sans vide.
+#[derive(Clone, Copy, Debug)]
+pub struct Fond {
+    pub image: u64,
+    pub vers: u64,
+    /// `Champ::table`.
+    pub table: u64,
+    pub largeur: u32,
+    pub hauteur: u32,
+    pub colonnes: u32,
+}
+
+impl Fond {
+    /// Peint le rectangle `(x0, y0, x1, y1)`, bornes hautes exclues.
+    pub fn commandes(&self, programme: u64, (x0, y0, x1, y1): (u32, u32, u32, u32)) -> Option<[u32; MOTS]> {
+        let octets = 4 * self.largeur as u64 * self.hauteur as u64;
+        if !sain(self.image, 4 * self.largeur, self.largeur, self.hauteur) || self.vers & 3 != 0 || self.table & 3 != 0
+            || self.image.abs_diff(self.vers) < octets || self.colonnes != self.largeur / 32 + 2
+            || x0 >= x1 || y0 >= y1 || x1 > self.largeur || y1 > self.hauteur
+        {
+            return None;
+        }
+        lance(programme, &[
+            self.image as u32, (self.image >> 32) as u32, self.vers as u32, (self.vers >> 32) as u32,
+            self.table as u32, (self.table >> 32) as u32, self.largeur | self.hauteur << 16,
+            x0 | x1 << 16, y0 | self.colonnes << 16,
+        ], x1.div_ceil(64) - x0 / 64, y1 - y0)
+    }
+}
+
 /// `x * inverse(d) >> 32 == x / d` pour toute somme de `d` canaux de 8 bits.
 const fn inverse(d: u32) -> u32 {
     ((1u64 << 32) / d as u64) as u32 + 1
@@ -221,9 +255,22 @@ mod tests {
     }
 
     #[test]
+    fn fond_borne_a_l_ecran() {
+        let f = Fond { image: 0xf4_0000_0000, vers: 0xf4_0100_0000, table: 0xf4_0200_0000, largeur: 1920, hauteur: 1080, colonnes: 62 };
+        let c = f.commandes(0, (70, 48, 1920, 976)).unwrap();
+        assert_eq!(&c[31..41], &[0, 0xf4, 0x100_0000, 0xf4, 0x200_0000, 0xf4, 1920 | 1080 << 16, 70 | 1920 << 16, 48 | 62 << 16, 0]);
+        assert_eq!(&c[42..44], &[29, 928]);
+        for z in [(0, 0, 1921, 1), (0, 0, 1, 1081), (5, 0, 5, 1), (0, 9, 4, 8)] {
+            assert!(f.commandes(0, z).is_none());
+        }
+        assert!(Fond { colonnes: 61, ..f }.commandes(0, (0, 0, 1, 1)).is_none());
+        assert!(Fond { vers: f.image + 4096, ..f }.commandes(0, (0, 0, 1, 1)).is_none());
+    }
+
+    #[test]
     fn programme_entier() {
         // Mots de 32 bits, et la derniere instruction est la fin (`s_endpgm`).
-        for p in [FONDU, BOITE_LIGNE, BOITE_COLONNE, REDUIT, AGRANDIT] {
+        for p in [FONDU, BOITE_LIGNE, BOITE_COLONNE, REDUIT, AGRANDIT, FOND] {
             assert_eq!(p.len() % 4, 0);
             assert_eq!(&p[p.len() - 4..], &[0, 0, 0x81, 0xbf]);
         }

@@ -7,9 +7,14 @@
 # inotify-probe.c (INOTIFY_PROBE_OK : surveillance de fichiers),
 # epoll-probe.c (EPOLL_PROBE_OK : fronts, une-fois, erreurs ; meme sonde sous Linux),
 # signal-fil-probe.c (SIGNAL_FIL_PROBE_OK : tkill et tgkill, fil endormi, suspension, FUTEX_WAKE_OP),
+# gros-fichier-probe.c (GROS_PROBE_OK : fichiers de plus de 64 Mio, troncature, ajouts),
+# gs-probe.c (GS_PROBE_OK : GS du programme, par fil ; meme sonde sous Linux),
+# droits-probe.c (DROITS_PROBE_OK : un descripteur reste attache a son envoi ; meme sonde sous Linux),
+# prise-probe.c (PRISE_PROBE_OK : sockets locales nommees ; meme sonde sous Linux),
 # select-probe.c (SELECT_PROBE_OK : select, pselect6, champs de /proc/<pid>/stat).
 # Code 0 si MARQUE_OK est emis sans faute noyau. BO_QEMU_KVM=1 impose KVM.
 # SONDE_JOURNAL=fichier conserve le journal serie.
+# SONDE_RAM : Mio de memoire (1024 ; le tas noyau en prend l essentiel).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 BOOT=${1:?usage: run_sonde_noyau.sh BOOTIMAGE SONDE.c MARQUE_OK [SMP]}
@@ -34,7 +39,7 @@ set +e
 timeout 600 qemu-system-x86_64 \
   -drive format=raw,file="$T/boot.bin" \
   -drive format=raw,file="$T/probe.img" \
-  -m 1024 -smp "$SMP" "${accel[@]}" -display none -no-reboot \
+  -m "${SONDE_RAM:-1024}" -smp "$SMP" "${accel[@]}" -display none -no-reboot \
   -netdev user,id=net0 -device e1000,netdev=net0 \
   -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
   -serial file:"$T/serie.log"
