@@ -108,7 +108,7 @@ fn collecte_sous_garde(
             NodeKind::File | NodeKind::Lien => {
                 // Un fichier VIDE est retenu aussi : il existe, il a un nom et
                 // des droits (BOUCHAUD_PERSIST_META_V1).
-                let longueur = systeme.nodes[index].content_len();
+                let longueur = systeme.nodes[index].taille_logique();
                 if chemin.len() >= CHEMIN_MAX {
                     continue;
                 }

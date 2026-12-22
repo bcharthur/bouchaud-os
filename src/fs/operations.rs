@@ -167,6 +167,13 @@ impl FileSystem {
                 }
             };
             let modele = self.nodes[n].clone();
+            if modele.creux != 0 {
+                // Ses pages ne se dupliquent pas sous ce verrou.
+                for &(_, c) in copies.iter().rev() {
+                    self.libere_noeud(c);
+                }
+                return Err("fichier trop gros pour cette copie");
+            }
             let idx = if modele.kind == NodeKind::Dir {
                 self.mkdir_at(cible_parent, &cible_nom)
             } else {

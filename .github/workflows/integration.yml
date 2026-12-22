@@ -433,6 +433,7 @@ jobs:
           BO_QEMU_KVM=1 SONDE_JOURNAL="$PWD/epoll-kvm.log" tools/ci/run_sonde_noyau.sh image/bootimage-bouchaud-os.bin tools/userland/epoll-probe.c EPOLL_PROBE_OK 2
           BO_QEMU_KVM=1 SONDE_JOURNAL="$PWD/signal-fil-kvm.log" tools/ci/run_sonde_noyau.sh image/bootimage-bouchaud-os.bin tools/userland/signal-fil-probe.c SIGNAL_FIL_PROBE_OK 4
           BO_QEMU_KVM=1 SONDE_JOURNAL="$PWD/select-kvm.log" tools/ci/run_sonde_noyau.sh image/bootimage-bouchaud-os.bin tools/userland/select-probe.c SELECT_PROBE_OK 2
+          BO_QEMU_KVM=1 SONDE_RAM=3072 SONDE_JOURNAL="$PWD/gros-kvm.log" tools/ci/run_sonde_noyau.sh image/bootimage-bouchaud-os.bin tools/userland/gros-fichier-probe.c GROS_PROBE_OK 4
           BO_QEMU_KVM=1 SONDE_JOURNAL="$PWD/gs-kvm.log" tools/ci/run_sonde_noyau.sh image/bootimage-bouchaud-os.bin tools/userland/gs-probe.c GS_PROBE_OK 4
           BO_QEMU_KVM=1 SONDE_JOURNAL="$PWD/prise-kvm.log" tools/ci/run_sonde_noyau.sh image/bootimage-bouchaud-os.bin tools/userland/prise-probe.c PRISE_PROBE_OK 2
       - name: CPU Fabric, RSS concurrent, waitpid et repli getcpu KVM
