@@ -439,6 +439,7 @@ pub(crate) fn application_active(wins: &[Win]) -> &'static str {
     match &w.app {
         App::Rustpad { .. } => "Rustpad",
         App::Insights => "Insights",
+        App::Tableau { .. } => "Tableau OSI",
         App::Doom { .. } => "DOOM",
         _ => "Application",
     }

@@ -442,6 +442,7 @@ pub fn run(boot: &'static BootInfo) -> ! {
     // l'inventaire des sorties soit au journal sans attendre une application.
     crate::serial_println!("BOUCHAUD_STAGE2_AUDIO pret={}", crate::drivers::ac97::init() as u8);
     crate::drivers::dcn_audio::releve();
+    crate::drivers::dcn_edid::sonde();
 
     let (browser_present, page_accueil_presente) = {
         let fs = crate::fs::ramfs::fs();

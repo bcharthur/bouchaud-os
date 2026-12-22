@@ -200,3 +200,37 @@ pub fn publie() {
         SAMPLE_MIN_TICKS,
     );
 }
+
+// Un intervalle sans présentation n'est pas forcément un retard (bureau inactif).
+// Compter les fins de composition dans chaque balayage, indépendamment des FPS.
+static IMAGE:AtomicU32=AtomicU32::new(u32::MAX);
+static MEME:AtomicU64=AtomicU64::new(0);
+static SAUTS:AtomicU64=AtomicU64::new(0);
+static MIGRATIONS:AtomicU64=AtomicU64::new(0);
+static RETARD:AtomicU64=AtomicU64::new(0);
+static N_REVEILS:AtomicU64=AtomicU64::new(0);
+
+pub fn presentation_dcn() {
+    let Some(n)=crate::drivers::dcn_cadence::compteur() else{return};
+    let avant=IMAGE.swap(n,Ordering::Relaxed);
+    if avant!=u32::MAX {
+        let delta=n.wrapping_sub(avant)&crate::drivers::dcn_cadence::MASQUE_COMPTEUR;
+        if delta==0 {MEME.fetch_add(1,Ordering::Relaxed);}
+        if delta>1 {SAUTS.fetch_add((delta-1) as u64,Ordering::Relaxed);}
+    }
+}
+
+pub fn reveil_dcn(cpu:usize,echeance:u64,fin:crate::kernel::sync::reveil::Fin) {
+    if cpu!=crate::arch::x86_64::smp::cpu_index(){MIGRATIONS.fetch_add(1,Ordering::Relaxed);}
+    if matches!(fin,crate::kernel::sync::reveil::Fin::Echeance){
+        let maintenant=crate::kernel::timer::monotonic_ns();
+        publie_max(&RETARD,maintenant.saturating_sub(echeance));
+        N_REVEILS.fetch_add(1,Ordering::Relaxed);
+    }
+}
+pub fn journal_dcn(t:u64){
+    let (a,b,classe,irq)=crate::kernel::sync::lockdep::temps();
+    let (signaux,vidages,reveils,_)=crate::kernel::sync::reveil::INTERFACE.irq_statistiques();
+    crate::serial_println!("BOUCHAUD_DCN_PHASE t_ms={} meme_balayage={} sans_presentation={} migrations_attente={} echeances={} retard_reveil_max_us={} irq_signaux_total={} irq_vidages_total={} irq_reveils_total={} systeme_attente_max_us={} systeme_verrou_max_us={} rang={} systeme_irq_off_max_us={}",
+      t,MEME.swap(0,Ordering::Relaxed),SAUTS.swap(0,Ordering::Relaxed),MIGRATIONS.swap(0,Ordering::Relaxed),N_REVEILS.swap(0,Ordering::Relaxed),RETARD.swap(0,Ordering::Relaxed)/1000,signaux,vidages,reveils,a/1000,b/1000,classe,irq/1000);
+}

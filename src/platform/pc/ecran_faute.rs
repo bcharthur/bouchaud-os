@@ -679,6 +679,7 @@ pub fn affiche(
         return;
     }
 
+    crate::drivers::dcn_echange::urgence();
     let largeur = FB_LARGEUR.load(Ordering::Acquire);
     let hauteur = FB_HAUTEUR.load(Ordering::Acquire);
     // A 1080p, 16 px suffit et laisse plus de vingt lignes au diagnostic.
@@ -1000,6 +1001,9 @@ pub fn affiche_panique(fichier: &str, ligne: u32, message: Option<&str>) {
     if DEJA_AFFICHE.swap(true, Ordering::AcqRel) {
         return;
     }
+
+    // L'ecran lit peut-etre une autre surface que celle qu'on va peindre.
+    crate::drivers::dcn_echange::urgence();
 
     let largeur = FB_LARGEUR.load(Ordering::Acquire);
     let hauteur = FB_HAUTEUR.load(Ordering::Acquire);

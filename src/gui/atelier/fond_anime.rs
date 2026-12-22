@@ -63,6 +63,9 @@ pub struct Champ {
     /// Pointeur lisse, en 1/256 de point.
     px: i64,
     py: i64,
+    /// Huit points a la fois. A n'armer que si le processeur ET le noyau
+    /// gerent AVX2 ; les pixels sont les memes, au bit pres.
+    pub avx2: bool,
 }
 
 impl Champ {
@@ -78,6 +81,7 @@ impl Champ {
             temps_ms: 0, dernier_ns: 0, prochaine_ns: 0,
             px: (largeur as i64 / 2) << 8,
             py: (hauteur as i64 / 2) << 8,
+            avx2: false,
         }
     }
 
@@ -91,6 +95,12 @@ impl Champ {
     /// trame de fond ; le fond ne prend jamais plus d'un cinquieme de coeur au
     /// repos, d'un tiers quand la souris bouge.
     pub fn avance(&mut self, maintenant_ns: u64, souris: (usize, usize), cout_ns: u64) -> bool {
+        self.avance_sur_grille(maintenant_ns, souris, cout_ns, None)
+    }
+
+    // Sur DCN, la grille du compositeur donne déjà les échéances. Ne pas
+    // réarmer une seconde horloge relative qui dérive à chaque réveil tardif.
+    pub fn avance_sur_grille(&mut self, maintenant_ns:u64, souris:(usize,usize), cout_ns:u64, grille:Option<u64>)->bool {
         if maintenant_ns < self.prochaine_ns {
             return false;
         }
@@ -103,7 +113,9 @@ impl Champ {
         self.px += (cx - self.px) * pas / (pas + 280);
         self.py += (cy - self.py) * pas / (pas + 280);
         let vif = (cx - self.px).abs() + (cy - self.py).abs() > 4 << 8;
-        let periode = if vif {
+        let periode = if grille.is_some_and(|p| p>0 && cout_ns < p) {
+            0 // Le prochain créneau reste imposé par Cadence::due.
+        } else if vif {
             PERIODE_VIVE_NS.max(cout_ns.saturating_mul(3))
         } else {
             PERIODE_CALME_NS.max(cout_ns.saturating_mul(5))
@@ -164,7 +176,7 @@ impl Champ {
     }
 
     /// Peint la ligne `y`, a partir de la colonne `x0`.
-    pub fn ligne(&self, image: &[u32], x0: usize, y: usize, sortie: &mut [u32]) {
+    pub fn ligne<P: Pixel>(&self, image: &[P], x0: usize, y: usize, sortie: &mut [u32]) {
         let (l, h) = (self.largeur, self.hauteur);
         let n = sortie.len().min(l.saturating_sub(x0));
         if y >= h || h < 2 || n == 0 || image.len() < l * h {
@@ -172,26 +184,44 @@ impl Champ {
         }
         let m = MAILLE as i32;
         let noeud = |c: usize| self.noeud(y, c);
+        let mut gauche = noeud(x0 / MAILLE);
         let mut fait = 0;
         while fait < n {
             let x = x0 + fait;
             let c = x / MAILLE;
             let fin = ((c + 1) * MAILLE).min(x0 + n);
-            let ((d0, g0), (d1, g1)) = (noeud(c), noeud(c + 1));
+            let (d0,g0) = gauche;
+            gauche = noeud(c+1);
+            let (d1,g1) = gauche;
             let segment = &mut sortie[fait..fait + fin - x];
             if (d0, d1) == (0, 0) && g0 == GAIN_NEUTRE * m && g1 == g0 {
-                segment.copy_from_slice(&image[y * l + x..y * l + fin]);
+                P::copie(&image[y * l + x..y * l + fin], segment);
             } else {
                 let fx = (x % MAILLE) as i32;
                 // Q8 * 32 * 32 : les pas d'une colonne a l'autre sont exacts.
                 let d = d0 * (m - fx) + d1 * fx;
                 let g = g0 * (m - fx) + g1 * fx;
-                let base = ((y as i32) << 8) as i64;
-                // Les lignes lues par tout le segment : bornees une fois.
-                let bas = (base + (d0.min(d1) >> 10) as i64) >> 8;
-                let haut = (base + (d0.max(d1) >> 10) as i64) >> 8;
-                if bas >= 0 && haut + 1 < h as i64 {
-                    // SAFETY : `r` reste dans [bas, haut], donc `i + l` dans
+                // d0 et d1 sont en Q8 multiplie par MAILLE. Le deplacement
+                // effectivement lu est en Q8 multiplie par MAILLE au carre.
+                // Borner les deux pixels extremes du segment affine, y compris
+                // pour un clip qui commence au milieu d'une maille.
+                let dernier = d + (d1 - d0) * (segment.len() as i32 - 1);
+                let faits = match P::compact(image) {
+                    // Le bloc lit une rangee de plus que le chemin scalaire.
+                    Some(i) if self.avx2 && (d1 - d0).unsigned_abs() < (1 << 18) / 8
+                        && lignes_valides(y, h - 1, d, dernier) => {
+                        let faits = segment.len() & !7;
+                        // SAFETY : AVX2 atteste par `avx2` ; rangees prouvees.
+                        unsafe { segment_avx2(i, l, x, y, d, d1 - d0, g, g1 - g0, &mut segment[..faits]) };
+                        faits
+                    }
+                    _ => 0,
+                };
+                let (x, segment) = (x + faits, &mut segment[faits..]);
+                let (d, g) = (d + (d1 - d0) * faits as i32, g + (g1 - g0) * faits as i32);
+                if segment.is_empty() {
+                } else if lignes_valides(y, h, d, dernier) {
+                    // SAFETY : les deux rangees de chaque pixel sont dans
                     // l'image ; `x + k < l` puisque le segment est dans la ligne.
                     unsafe { segment_borne(image, l, x, y, d, d1 - d0, g, g1 - g0, segment) };
                 } else {
@@ -200,7 +230,7 @@ impl Champ {
                         let pos = ((y as i32) << 8) + (d >> 10);
                         let r = (pos >> 8).clamp(0, h as i32 - 2) as usize;
                         let i = r * l + x + k;
-                        *p = melange(image[i], image[i + l], (pos & 255) as u32, (g >> 10) as u32);
+                        *p = P::compose(image[i], image[i + l], (pos & 255) as u32, (g >> 10) as u32);
                         d += d1 - d0;
                         g += g1 - g0;
                     }
@@ -236,17 +266,180 @@ fn melange(a: u32, b: u32, f: u32, gain: u32) -> u32 {
     rb | v
 }
 
+pub trait Pixel: Copy {
+    /// L'image en points de 32 bits, la seule forme que lit `segment_avx2`.
+    fn compact(_: &[Self]) -> Option<&[u32]> { None }
+    fn copie(src: &[Self], dst: &mut [u32]);
+    fn compose(a: Self, b: Self, f: u32, gain: u32) -> u32;
+    fn neutre(u: Self, v: Self, f: u32) -> u32;
+}
+
+impl Pixel for u32 {
+    fn compact(image: &[Self]) -> Option<&[u32]> { Some(image) }
+    fn copie(src: &[Self], dst: &mut [u32]) { dst.copy_from_slice(src); }
+    #[inline(always)]
+    fn compose(a: Self, b: Self, f: u32, gain: u32) -> u32 { melange(a,b,f,gain) }
+    #[inline(always)]
+    fn neutre(u: Self, v: Self, f: u32) -> u32 {
+        let interp = |m:u32| {
+            let x = u & m;
+            ((x << 8).wrapping_add(((v & m).wrapping_sub(x)).wrapping_mul(f)) >> 8) & m
+        };
+        interp(0xff00ffu32) | interp(0x00ff00u32)
+    }
+}
+
+// Trois voies de 16 bits. Le plafonnement garantit 242 * 270 < 65536.
+// Les bits du rouge et du bleu restent en place, le vert monte de 24 bits.
+#[derive(Clone, Copy)]
+pub struct Canaux(u64);
+impl Canaux {
+    pub fn de(v: u32) -> Self {
+        Self((v as u64 & 0xff00ff) | ((v as u64 & 0xff00) << 24))
+    }
+    #[inline(always)]
+    fn compacte(v: u64) -> u32 {
+        (v as u32 & 0xff00ff) | ((v >> 24) as u32 & 0xff00)
+    }
+}
+impl Pixel for Canaux {
+    fn copie(src: &[Self], dst: &mut [u32]) {
+        for (p, v) in dst.iter_mut().zip(src) { *p = Self::compacte(v.0); }
+    }
+    #[inline(always)]
+    fn compose(a: Self, b: Self, f: u32, gain: u32) -> u32 {
+        let wb = gain * f >> 8;
+        Self::compacte((a.0 * (gain - wb) as u64 + b.0 * wb as u64) >> 8)
+    }
+    #[inline(always)]
+    fn neutre(u: Self, v: Self, f: u32) -> u32 {
+        let delta = v.0.wrapping_sub(u.0).wrapping_mul(f as u64);
+        Self::compacte((u.0 << 8).wrapping_add(delta) >> 8)
+    }
+}
+
+#[inline]
+fn lignes_valides(y: usize, h: usize, premier: i32, dernier: i32) -> bool {
+    let bas = y as i64 + (premier.min(dernier) >> 18) as i64;
+    let haut = y as i64 + (premier.max(dernier) >> 18) as i64;
+    bas >= 0 && haut + 1 < h as i64
+}
+
+#[cfg(test)]
+#[test]
+fn bornes_interpolation_verticale() {
+    let pixel = 1 << 18;
+    assert!(lignes_valides(2, 6, -2 * pixel, 3 * pixel - 1));
+    assert!(!lignes_valides(2, 6, 3 * pixel, 0));
+    assert!(!lignes_valides(2, 6, 0, -2 * pixel - 1));
+    assert!(!lignes_valides(0, 6, -1, 0));
+    assert!(!lignes_valides(5, 6, 0, 0));
+}
+
+/// `segment_borne`, huit points a la fois. En assembleur : le noyau est compile
+/// sans virgule flottante, donc sans registres vectoriels.
+///
+/// Un bloc de huit points chevauche au plus deux rangees de depart (pente
+/// inferieure a 1/8) : lire trois rangees contigues, puis choisir par point.
+/// Poids : `wb = gain * f >> 8`, `wa = gain - wb`, comme `melange`.
+///
+/// # Safety
+/// AVX2 utilisable, `sortie.len()` multiple de 8 non nul verifie ici, rangees
+/// `y + (d >> 18)` a `+ 2` dans l'image sur tout le segment.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+unsafe fn segment_avx2(image: &[u32], l: usize, x: usize, y: usize,
+                       d: i32, pas_d: i32, g: i32, pas_g: i32, sortie: &mut [u32]) {
+    static RAMPE: [i32; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
+    if sortie.len() < 8 {
+        return;
+    }
+    let base = image.as_ptr().add(y * l + x);
+    core::arch::asm!(
+        "vmovdqu ymm15, [{rampe}]",
+        "vmovd xmm0, {d:e}", "vpbroadcastd ymm0, xmm0",
+        "vmovd xmm1, {pd:e}", "vpbroadcastd ymm1, xmm1",
+        "vmovd xmm2, {g:e}", "vpbroadcastd ymm2, xmm2",
+        "vmovd xmm3, {pg:e}", "vpbroadcastd ymm3, xmm3",
+        "vpmulld ymm4, ymm1, ymm15", "vpaddd ymm0, ymm0, ymm4", // d par point
+        "vpmulld ymm4, ymm3, ymm15", "vpaddd ymm2, ymm2, ymm4", // gain par point
+        "vpslld ymm1, ymm1, 3", "vpslld ymm3, ymm3, 3",
+        "vpcmpeqd ymm14, ymm14, ymm14", "vpsrld ymm13, ymm14, 24", // 0x000000ff
+        "vpsrlw ymm14, ymm14, 8",                                  // 0x00ff00ff
+        "2:",
+        // Premiere rangee du bloc : celle du plus petit deplacement.
+        "movsxd {r}, {bas:e}", "sar {r}, 18",
+        "vmovd xmm5, {r:e}", "vpbroadcastd ymm5, xmm5",
+        "imul {r}, {pas}", "add {r}, {src}",
+        "vmovdqu ymm6, [{r}]", "vmovdqu ymm7, [{r} + {pas}]", "vmovdqu ymm8, [{r} + 2*{pas}]",
+        "vpsrad ymm4, ymm0, 18", "vpcmpgtd ymm4, ymm4, ymm5",
+        "vpblendvb ymm6, ymm6, ymm7, ymm4", "vpblendvb ymm7, ymm7, ymm8, ymm4",
+        // Poids, sur les deux moities de chaque mot de 32 bits.
+        "vpsrld ymm5, ymm0, 10", "vpand ymm5, ymm5, ymm13",
+        "vpsrad ymm4, ymm2, 10", "vpmaddwd ymm5, ymm5, ymm4", "vpsrld ymm5, ymm5, 8",
+        "vpsubd ymm4, ymm4, ymm5",
+        "vpslld ymm8, ymm5, 16", "vpor ymm5, ymm5, ymm8",
+        "vpslld ymm8, ymm4, 16", "vpor ymm4, ymm4, ymm8",
+        // Rouge et bleu.
+        "vpand ymm8, ymm6, ymm14", "vpmullw ymm8, ymm8, ymm4",
+        "vpand ymm9, ymm7, ymm14", "vpmullw ymm9, ymm9, ymm5",
+        "vpaddw ymm8, ymm8, ymm9", "vpsrlw ymm8, ymm8, 8",
+        // Vert ; l'octet de poids fort sort nul.
+        "vpsrlw ymm6, ymm6, 8", "vpand ymm6, ymm6, ymm13", "vpmullw ymm6, ymm6, ymm4",
+        "vpsrlw ymm7, ymm7, 8", "vpand ymm7, ymm7, ymm13", "vpmullw ymm7, ymm7, ymm5",
+        "vpaddw ymm6, ymm6, ymm7", "vpandn ymm6, ymm14, ymm6",
+        "vpor ymm8, ymm8, ymm6", "vmovdqu [{dst}], ymm8",
+        "vpaddd ymm0, ymm0, ymm1", "vpaddd ymm2, ymm2, ymm3",
+        "add {bas:e}, {pd8:e}", "add {src}, 32", "add {dst}, 32",
+        "sub {n}, 1", "jnz 2b",
+        "vzeroupper",
+        rampe = in(reg) RAMPE.as_ptr(), d = in(reg) d, pd = in(reg) pas_d,
+        g = in(reg) g, pg = in(reg) pas_g, pd8 = in(reg) pas_d * 8,
+        bas = inout(reg) d + (pas_d * 7).min(0) => _,
+        src = inout(reg) base => _, dst = inout(reg) sortie.as_mut_ptr() => _,
+        pas = in(reg) l * 4, n = inout(reg) sortie.len() / 8 => _, r = out(reg) _,
+        out("xmm0") _, out("xmm1") _, out("xmm2") _, out("xmm3") _, out("xmm4") _,
+        out("xmm5") _, out("xmm6") _, out("xmm7") _, out("xmm8") _, out("xmm9") _,
+        out("xmm13") _, out("xmm14") _, out("xmm15") _, options(nostack));
+}
+
 /// Le segment courant, sans controle de bornes : l'appelant les a prouvees.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-unsafe fn segment_borne(image: &[u32], l: usize, x: usize, y: usize,
+unsafe fn segment_borne<P: Pixel>(image: &[P], l: usize, x: usize, y: usize,
                         mut d: i32, pas_d: i32, mut g: i32, pas_g: i32, sortie: &mut [u32]) {
     let source = image.as_ptr().add(x);
     let ligne = (y as i32) << 8;
+    // Hors du halo du pointeur le gain vaut 256. Interpoler les differences
+    // modulo 2^32, le resultat final tient dans les deux voies de 16 bits.
+    if pas_g == 0 && g == 256 << 10 {
+        // Les deux extrémités bornent le déplacement affine. Si elles
+        // tombent sur la même rangée, les deux lectures sont contiguës.
+        let premier = d >> 18;
+        let dernier = (d + pas_d * (sortie.len() as i32 - 1)) >> 18;
+        if premier == dernier {
+            let a = source.add((y as i32 + premier) as usize * l);
+            let b = a.add(l);
+            for (k,p) in sortie.iter_mut().enumerate() {
+                *p = P::neutre(*a.add(k), *b.add(k), ((d>>10)&255) as u32);
+                d += pas_d;
+            }
+            return;
+        }
+        for (k,p) in sortie.iter_mut().enumerate() {
+            let pos = ligne + (d >> 10);
+            let a = source.add((pos >> 8) as usize * l + k);
+            let (u,v) = (*a,*a.add(l));
+            let f = (pos & 255) as u32;
+            *p = P::neutre(u, v, f);
+            d += pas_d;
+        }
+        return;
+    }
     for (k, p) in sortie.iter_mut().enumerate() {
         let pos = ligne + (d >> 10);
         let a = source.add((pos >> 8) as usize * l + k);
-        *p = melange(*a, *a.add(l), (pos & 255) as u32, (g >> 10) as u32);
+        *p = P::compose(*a, *a.add(l), (pos & 255) as u32, (g >> 10) as u32);
         d += pas_d;
         g += pas_g;
     }

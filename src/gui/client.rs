@@ -311,8 +311,16 @@ impl Client {
             ]
         };
 
-        let pid =
-            crate::kernel::exec::lance_detache(chemin, &argv, &base, cwd, &mut prepare)?;
+        // Les fautes de page de l'IDE decompressent des blocs de 8 Mio.
+        // Laisser le coeur du bureau libre sur les machines multicœurs.
+        let affinite = if cfg!(volume_rr) && chemin == super::window_manager::CHEMIN_XBRIDGE
+            && crate::arch::x86_64::smp::schedulable_cpus() > 2
+        {
+            !1u64
+        } else { 0 };
+        let pid = crate::kernel::exec::lance_detache_avec_affinite(
+            chemin, &argv, &base, cwd, &mut prepare, affinite,
+        )?;
         task::pose_priorite_de(pid, Priorite::Interactive);
         crate::kernel::perf::browser_client_start(pid);
 
@@ -1195,6 +1203,11 @@ impl Drop for Client {
 fn applique_atelier(base: &mut Vec<String>, env_sup: &[String]) {
     if !env_sup.iter().any(|e| e == "CARGO_HOME=/usr/lib/rust/cargo-home") {
         return;
+    }
+    // getenv retient la premiere occurrence. Dans Xvfb, ne pas laisser
+    // le pilote framebuffer du shell masquer le pilote SDL de l'IDE.
+    if env_sup.iter().any(|e| e.starts_with("SDL_VIDEODRIVER=")) {
+        base.retain(|e| !e.starts_with("SDL_VIDEODRIVER=") && !e.starts_with("SDL_FBDEV="));
     }
     if let Some(path) = base.iter_mut().find(|e| e.starts_with("PATH=")) {
         path.insert_str(5, "/usr/lib/rust/bin:");

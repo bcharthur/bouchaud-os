@@ -16,18 +16,41 @@ const CHEMIN: &str = "/bin/visuels-centre";
 /// La surface de `userland/apps/visuels/centre_app.cpp`.
 const LARGEUR: usize = 308;
 const HAUTEUR: usize = 560;
-/// Les plaques de verre de leur grille par defaut (`visuels-centre --image`).
-const VERRES: [(i32, i32, u32, u32, u32); 12] = [
-    (8, 8, 140, 64, 32), (160, 8, 140, 140, 30), (8, 84, 140, 64, 32), (8, 160, 140, 64, 32),
-    (160, 160, 64, 64, 32), (236, 160, 64, 64, 32), (8, 236, 64, 64, 32), (84, 236, 64, 64, 32),
-    (160, 236, 140, 64, 32), (8, 312, 292, 64, 26), (8, 388, 292, 64, 26), (98, 464, 112, 24, 12),
-];
-const BAS: i32 = 496;
+use crate::drivers::{hda, hda_choix::Genre};
+use crate::gui::atelier::{animations::Mode, matiere, reglages};
+
+const BAS: i32 = 560;
+const LIGNE: i32 = 50;
+const DEBUT: i32 = 98;
+const PAGE: usize = 7;
+/// Ou se lit, et se touche, la vitesse de l'ecran.
+const HZ: (core::ops::Range<i32>, core::ops::Range<i32>) = (200..300, 312..344);
+
+fn nom(g: Genre) -> &'static str {
+    match g {
+        Genre::Casque => "Casque",
+        Genre::Ligne => "Jack analogique",
+        Genre::HautParleur => "Haut-parleurs",
+        Genre::Numerique => "Audio numérique",
+        Genre::Aucune => "Indisponible",
+    }
+}
+
+fn maintenant() -> u64 { crate::kernel::timer::monotonic_ns() / 1_000_000 }
 
 struct Panneau {
     client: Client,
     image: Vec<u32>,
     titre: String,
+    sorties: hda::Sorties,
+    modal: bool,
+    appui: bool,
+    sale: bool,
+    erreur: bool,
+    page: usize,
+    debut: u64,
+    releve: u64,
+    essai: Option<u64>,
 }
 
 static PANNEAU: SleepMutex<Option<Panneau>> = SleepMutex::new(None);
@@ -78,7 +101,9 @@ pub fn ouvre(cwd: usize) -> bool {
         Ok(mut client) => {
             crate::serial_println!("BOUCHAUD_VISUELS_CENTRE_LANCE pid={}", client.pid);
             client.envoie_configuration(false);
-            *PANNEAU.lock() = Some(Panneau { client, image: Vec::new(), titre: String::new() });
+            *PANNEAU.lock() = Some(Panneau { client, image: Vec::new(), titre: String::new(),
+                sorties: hda::sorties(), modal: false, appui: false, sale: false,
+                erreur: false, page: 0, debut: 0, releve: 0, essai: None });
             true
         }
         Err(e) => {
@@ -98,7 +123,48 @@ pub fn ferme() {
 pub fn pointeur(mx: i32, my: i32, boutons: u32) {
     let (x, y) = origine();
     if let Some(p) = PANNEAU.lock().as_mut() {
-        p.client.envoie_pointeur(mx - x, my - y, boutons);
+        let (u,v) = (mx-x,my-y);
+        let clic = boutons & 1 != 0 && !p.appui;
+        p.appui = boutons & 1 != 0;
+        if p.modal {
+            if !clic { return; }
+            if reglages::animations() == Mode::Normal && maintenant().saturating_sub(p.debut)<180 { return; }
+            p.sale = true;
+            if !(14..294).contains(&u) || !(40..518).contains(&v) || v < DEBUT {
+                p.modal = false;
+            } else {
+                let rang = ((v-DEBUT)/LIGNE) as usize;
+                if rang > PAGE {
+                    if p.sorties.actives.len() > PAGE {
+                        p.page = (p.page+1) % p.sorties.actives.len().div_ceil(PAGE);
+                    }
+                    return;
+                }
+                let choix = if rang == 0 { None } else {
+                    let Some(&(nid,_)) = p.sorties.actives.get(p.page*PAGE+rang-1) else { return };
+                    Some(nid)
+                };
+                p.erreur = !hda::selection(choix);
+                p.sorties = hda::sorties();
+                p.modal = p.erreur;
+            }
+            return;
+        }
+        if clic && (8..300).contains(&u) && (498..550).contains(&v) && p.sorties.courante != 0 {
+            p.modal = true;
+            p.page = 0;
+            p.erreur = false;
+            p.debut = maintenant();
+            p.sale = true;
+            return;
+        }
+        // La vitesse de l'ecran : un appui l'essaie, un second la garde ; sans
+        // second appui, l'ecran revient seul a la precedente.
+        if clic && HZ.0.contains(&u) && HZ.1.contains(&v) && crate::drivers::dcn_mode::alterne() {
+            p.sale = true;
+            return;
+        }
+        p.client.envoie_pointeur(u, v, boutons);
     }
 }
 
@@ -113,6 +179,7 @@ pub fn pompe() -> (bool, Option<Reglage>) {
         for (y, ligne) in p.image.chunks_mut(LARGEUR).enumerate() {
             crate::gui::widgets::copie_face_client(&p.client, y, 0, 0, ligne);
         }
+        crate::gui::visuels_widgets::redresse(&mut p.image);
         if premiere {
             crate::serial_println!("BOUCHAUD_VISUELS_CENTRE_AFFICHE");
         }
@@ -122,7 +189,23 @@ pub fn pompe() -> (bool, Option<Reglage>) {
         p.titre = p.client.titre.clone();
         reglage = lit_reglage(&p.titre);
     }
-    (trame, reglage)
+    let t = maintenant();
+    if t.saturating_sub(p.releve) >= 250 {
+        p.releve = t;
+        let sorties = hda::sorties();
+        if sorties != p.sorties {
+            p.sorties = sorties;
+            p.page = 0;
+            p.sale = true;
+        }
+        // Le decompte, et le retour qui le suit.
+        let essai = crate::drivers::dcn_mode::a_confirmer();
+        p.sale |= essai != p.essai;
+        p.essai = essai;
+    }
+    let anime = p.modal && t.saturating_sub(p.debut) < 180 && reglages::animations() == Mode::Normal;
+    let sale = core::mem::replace(&mut p.sale, anime);
+    (trame || sale, reglage)
 }
 
 /// « visuels:cle=valeur », envoye par le panneau ou par les Reglages dans un
@@ -146,8 +229,55 @@ pub fn dessine() {
         return;
     }
     let (x, y) = origine();
-    for (vx, vy, l, h, rayon) in VERRES {
-        crate::gui::atelier::matiere::flou_arriere(Rect::new(x + vx, y + vy, l, h), rayon, 12);
+    let palette = reglages::palette();
+    matiere::plaque_dock(rect(), 28);
+    matiere::pave(rect(), 28, palette.verre, 105);
+    crate::gui::visuels_widgets::pose_argb(x as usize, y as usize, LARGEUR, &p.image);
+    let texte = |u:i32,v:i32,s:&str,taille:f32,gras:bool| {
+        fb::draw_text_prop((x+u) as usize,(y+v) as usize,s,palette.encre,taille,gras);
+    };
+    if let Some(mhz) = crate::drivers::dcn_cadence::frequence_mhz_mesuree() {
+        let hz = (mhz + 500) / 1000;
+        match crate::drivers::dcn_mode::a_confirmer() {
+            Some(s) => {
+                matiere::pave(Rect::new(x + 196, y + 314, 100, 28), 14, palette.accent, 235);
+                texte(204, 320, &format!("Garder ? {} s", s), 13.0, true);
+            }
+            None => texte(213, 321, &format!("{} Hz", hz), 13.0, true),
+        }
     }
-    crate::gui::visuels_widgets::pose_premultiplie(x as usize, y as usize, LARGEUR, &p.image);
+    let courant = p.sorties.actives.iter().find(|r| r.0 == p.sorties.courante);
+    let label = courant.map(|r| nom(r.1)).unwrap_or("Aucune prise détectée");
+    matiere::pave(Rect::new(x+8,y+498,292,52),22,palette.carte,200);
+    texte(24,503,"Sortie audio",16.0,true);
+    texte(24,525,label,15.0,false);
+    if p.sorties.courante != 0 { texte(270,508,"›",24.0,true); }
+    if !p.modal { return; }
+    let reste = if reglages::animations() == Mode::Normal {
+        180u64.saturating_sub(maintenant().saturating_sub(p.debut)) as i32
+    } else { 0 };
+    let dy = 18*reste*reste/(180*180);
+    matiere::pave(rect(),28,0,85);
+    let carte = Rect::new(x+14,y+40+dy,280,478);
+    matiere::pave(carte,24,palette.carte,252);
+    matiere::lisere_visuels(carte,24);
+    texte(32,57+dy,"Sortie audio",20.0,true);
+    texte(253,54+dy,"×",24.0,true);
+    let ligne = |i:i32,s:&str,actif:bool| {
+        let v = DEBUT + dy + i*LIGNE;
+        matiere::pave(Rect::new(x+24,y+v,260,46),16,
+            if actif {palette.accent} else {palette.encre},if actif {64} else {14});
+        texte(36,v+12,s,16.0,actif);
+        if actif { texte(254,v+12,"✓",17.0,true); }
+    };
+    ligne(0,"Automatique",!p.sorties.manuelle);
+    for (i,&(nid,g)) in p.sorties.actives.iter().skip(p.page*PAGE).take(PAGE).enumerate() {
+        let titre = if p.sorties.actives.iter().filter(|r| r.1==g).count()>1 {
+            format!("{} · {}",nom(g),nid)
+        } else { String::from(nom(g)) };
+        ligne(i as i32+1,&titre,p.sorties.manuelle && nid==p.sorties.courante);
+    }
+    if p.erreur { texte(32,465+dy,"Changement impossible",15.0,true); }
+    else if p.sorties.actives.len()>PAGE { texte(32,496+dy,"Autres sorties ›",15.0,true); }
+    else { texte(32,465+dy,label,15.0,false); }
 }

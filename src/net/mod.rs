@@ -16,6 +16,7 @@
 
 // Couches OSI.
 /// Choix du resolveur DNS remis au navigateur, pur : voir `resolveur.rs`.
+pub mod tableau;
 pub mod wifi;
 pub mod bascule;
 pub mod resolveur;
@@ -2212,8 +2213,15 @@ const DNS_ATTENTE_MS: u64 = 2_000;
 pub fn resolve(name: &str) -> Option<Ipv4Addr> {
     // Deja une IP ?
     if let Some(ip) = ipv4::parse_addr(name) { return Some(ip); }
+    use tableau::Mesure::*;
+    let ip = resout_nom(name);
+    if ip.is_some() { DnsOk.note(); } else { DnsErreur.note(); }
+    ip
+}
+
+fn resout_nom(name: &str) -> Option<Ipv4Addr> {
     // Cache : evite un aller-retour DNS par sous-ressource du meme hote.
-    if let Some(ip) = dns_cache_get(name) { return Some(ip); }
+    if let Some(ip) = dns_cache_get(name) { tableau::Mesure::DnsCache.note(); return Some(ip); }
     if !e1000::is_ready() && !e1000::init() { return None; }
 
     let mut payload = [0u8; 1500];

@@ -53,6 +53,8 @@ static TABLE: SpinLock<[Case; CASES]> =
 static ATTENTE: WaitQueue = WaitQueue::new();
 static MEMOIRE: AtomicU64 = AtomicU64::new(0);
 static RANG: AtomicU64 = AtomicU64::new(0);
+static LECTURE_NS: AtomicU64 = AtomicU64::new(0);
+static DECOMPRESSION_NS: AtomicU64 = AtomicU64::new(0);
 static CHARGEMENTS: AtomicU64 = AtomicU64::new(0);
 /// Blocs compresses que STATE n'a pas pu garder.
 static EN_RAM: SpinLock<BTreeMap<usize, Arc<Vec<u8>>>> = SpinLock::new(BTreeMap::new());
@@ -110,14 +112,21 @@ fn tiens(n: usize) -> Option<usize> {
     let dest = unsafe { core::slice::from_raw_parts_mut((memoire as *mut u8).add(case * BLOC), longueur) };
     let mut resultat = Err("absent");
     for essai in 1..=4 {
-        resultat = obtiens(n, entree).and_then(|c| crate::net::inflate::gzip_decode_dans(&c, dest).map(|_| ()));
+        let horloge = crate::kernel::timer::monotonic_ns;
+        let debut = horloge();
+        let compresse = obtiens(n, entree);
+        let lu = horloge();
+        resultat = compresse.and_then(|c| crate::net::inflate::gzip_decode_dans(&c, dest).map(|_| ()));
+        DECOMPRESSION_NS.fetch_add(horloge().saturating_sub(lu), Relaxed);
+        LECTURE_NS.fetch_add(lu.saturating_sub(debut), Relaxed);
         let Err(e) = resultat else { break };
         crate::serial_println!("VOLUME_RR bloc={} essai={} erreur={}", n, essai, e);
         task::sleep_ticks(500);
     }
     let charges = CHARGEMENTS.fetch_add(1, Relaxed) + 1;
     if charges % 64 == 0 {
-        crate::serial_println!("VOLUME_RR blocs_charges={} cases={}", charges, CASES);
+        crate::serial_println!("VOLUME_RR blocs_charges={} cases={} lecture_verifiee_ms_cumul={} decompression_ms_cumul={}",
+            charges, CASES, LECTURE_NS.load(Relaxed) / 1_000_000, DECOMPRESSION_NS.load(Relaxed) / 1_000_000);
     }
     {
         let mut table = TABLE.lock();
@@ -221,7 +230,7 @@ pub fn demande() -> i32 {
     }
     // Une demande pendant le chargement du demarrage ouvrira la fenetre.
     DISCRET.store(false, Release);
-    if !OCCUPE.swap(true, AcqRel) && !task::spawn_noyau(travailleur, "volume-rr") {
+    if !OCCUPE.swap(true, AcqRel) && !task::spawn_noyau_volume(travailleur, "volume-rr") {
         INTERROMPU.store(true, Release);
         OCCUPE.store(false, Release);
         return 1;
@@ -305,7 +314,7 @@ pub fn charge_depuis_le_cache() {
     crate::serial_println!("VOLUME_RR cache_complet={}", complet as u8);
     if complet && crate::users::session().uid() == 0 && !OCCUPE.swap(true, AcqRel) {
         DISCRET.store(true, Release);
-        if !task::spawn_noyau(travailleur, "volume-rr") {
+        if !task::spawn_noyau_volume(travailleur, "volume-rr") {
             OCCUPE.store(false, Release);
         }
     }
@@ -360,7 +369,7 @@ fn charge() -> Result<(), &'static str> {
     OUVRE.store(!DISCRET.swap(false, AcqRel), Release);
     // Apres, et a part : l'absence de Claude ne retient jamais l'IDE.
     #[cfg(volume_outils)]
-    if !task::spawn_noyau(outils::travailleur, "volume-outils") {
+    if !task::spawn_noyau_volume(outils::travailleur, "volume-outils") {
         crate::serial_println!("VOLUME_OUTILS refus=fil");
     }
     Ok(())

@@ -16,8 +16,14 @@ cp -r "$source_banc/usr/lib/rust/bin" "$rust/"
 (
     cd "$source_banc/usr/lib/rust"
     tar --exclude=lib/rustlib/x86_64-unknown-linux-musl/bin \
-        --exclude=lib/rustlib/src/rust/library/vendor -cf - lib
+        -cf - lib
 ) | tar -xf - -C "$rust"
+# RustRover interroge Cargo dans library. Sa configuration remplace
+# crates.io par vendor, meme hors ligne et avec un cache Cargo deja rempli.
+library="$rust/lib/rustlib/src/rust/library"
+if [[ -f "$library/.cargo/config.toml" ]] && grep -q 'directory = "vendor"' "$library/.cargo/config.toml"; then
+    test -d "$library/vendor" || { echo "Sources Rust incompletes : library/vendor absent" >&2; exit 1; }
+fi
 cp -r "$source_banc/cargo/registry" "$source_banc/cargo/config.toml" "$rust/cargo-home/"
 cat >>"$rust/cargo-home/config.toml" <<'CONFIG'
 [target.x86_64-unknown-linux-musl]

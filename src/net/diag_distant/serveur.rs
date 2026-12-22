@@ -706,6 +706,7 @@ struct Direct {
     file: Vec<u8>,
     envoye: usize,
     tuile: usize,
+    ombre: super::vue::Ombre,
     serie: usize,
 }
 
@@ -723,7 +724,7 @@ impl Direct {
             tcp::SocketBuffer::new(vec![0u8; Self::EMISSION]),
         ));
         Self { poignee, session: alloc::boxed::Box::new(Session::neuve()), ouverte: false,
-            file: Vec::new(), envoye: 0, tuile: 0, serie: 0 }
+            file: Vec::new(), envoye: 0, tuile: 0, ombre: super::vue::Ombre::neuve(), serie: 0 }
     }
 
     /// Un tour de boucle ; rend la pause qui suit, en millisecondes.
@@ -801,7 +802,7 @@ impl Direct {
 
     fn commence(&mut self) {
         let (l, h) = (crate::drivers::gfx::width(), crate::drivers::gfx::height());
-        if !super::VUE.commence(l, h, crate::drivers::gfx::get_pixel_rgb) {
+        if !super::VUE.commence(&mut self.ombre, l, h) {
             crate::serial_println!("BOUCHAUD_LAB_VUE refusee largeur={} hauteur={}", l, h);
             self.session.fermer = true;
             return;
@@ -819,12 +820,15 @@ impl Direct {
             return;
         }
         let avant = self.file.len();
+        let tampon = crate::drivers::gfx::tampon_bureau();
         while self.file.len() - self.envoye < Self::FILE_PLEINE {
+            use super::vue::Sort;
             let Some(i) = super::VUE.prochaine(self.tuile) else { break };
-            if !super::VUE.encode(i, &mut self.file) {
-                break;
+            match super::VUE.encode(i, tampon, &mut self.ombre, &mut self.file) {
+                Sort::Envoyee | Sort::Identique => self.tuile = i + 1,
+                // Le bureau dessine : reprendre au prochain tour, dans 2 ms.
+                Sort::Occupee | Sort::Refusee => break,
             }
-            self.tuile = i + 1;
         }
         if self.file.len() != avant {
             let t = crate::kernel::timer::monotonic_ms() as u32;

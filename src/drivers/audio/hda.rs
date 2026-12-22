@@ -120,7 +120,14 @@ struct Widget {
     caps: u32,
 }
 
+use crate::drivers::hda_choix::{self as choix, Broche, Genre};
+
 struct Hda {
+    widgets: Vec<Widget>,
+    prises: Vec<(u8, Broche)>,
+    preference: Option<u8>,
+    phase: u8,
+    candidat: Option<u8>,
     pret: bool,
     mmio: *mut u8,
     /// Adresse du codec (0..15) et noeud du DAC choisi.
@@ -162,6 +169,11 @@ static ETAT: SleepMutex<Hda> = SleepMutex::new(Hda {
     codec: 0,
     dac: 0,
     broche: 0,
+    widgets: Vec::new(),
+    prises: Vec::new(),
+    phase: 0,
+    preference: None,
+    candidat: None,
     pci: (0, 0),
     noeud_volume: 0,
     pas_volume: 0,
@@ -499,18 +511,63 @@ impl Hda {
         };
         self.v12(fg, V_POWER, 0);
         attend_us(1000);
-        let Some(c) = chemin(&widgets, broche, 4) else { return false };
+        self.pci = (dev.vendor, dev.device);
+        self.widgets = widgets;
+        self.prises.clear();
+        self.preference = None;
+        self.candidat = None;
+        self.phase = 0;
+        for i in 0..self.widgets.len() {
+            let w = &self.widgets[i];
+            if w.typ != W_BROCHE { continue; }
+            let nid = w.nid;
+            let Some(config) = self.verbe(nid, V_PIN_CONFIG << 8) else { continue };
+            let b = Broche { config, capacites: self.param(nid, P_CAPS_BROCHE),
+                detection: self.verbe(nid, V_PIN_SENSE << 8).unwrap_or(0) };
+            if choix::note(b).is_some() && chemin(&self.widgets, nid, 4).is_some() {
+                self.prises.push((nid,b));
+            }
+        }
+        if !self.route(broche) { return false; }
+        let dac = self.dac;
+        let peripherique = self.verbe(broche, V_PIN_CONFIG << 8).unwrap_or(0) >> 20 & 15;
+        // Anneau de PCM et liste de descripteurs (32 entrees, sans interruption).
+        let (anneau_p, anneau_v) = match memory::alloc_dma(OCTETS_ANNEAU) {
+            Some(v) => v,
+            None => return false,
+        };
+        self.anneau = anneau_v;
+        for i in 0..FRAGMENTS {
+            let a = anneau_p + (i * OCTETS_PAR_FRAGMENT) as u64;
+            write_volatile(self.bdl.add(i * 4), a as u32);
+            write_volatile(self.bdl.add(i * 4 + 1), (a >> 32) as u32);
+            write_volatile(self.bdl.add(i * 4 + 2), OCTETS_PAR_FRAGMENT as u32);
+            write_volatile(self.bdl.add(i * 4 + 3), 0);
+        }
+        self.prepare_flux(bdl_p);
+
+        self.pret = true;
+        crate::serial_println!(
+            "[kernel] hda: {:04x}:{:04x} codec {} fg {} dac {} broche {} (peripherique {}) flux {}",
+            dev.vendor, dev.device, self.codec, fg, dac, broche, peripherique, self.sd
+        );
+        dmesg::log("hda: sortie audio prete (48 kHz, 16 bits, stereo)");
+        true
+    }
+
+    unsafe fn route(&mut self, broche: u8) -> bool {
+        let Some(c) = chemin(&self.widgets, broche, 4) else { return false };
         let config = self.verbe(broche, V_PIN_CONFIG << 8).unwrap_or(0);
         let peripherique = (config >> 20) & 0xF;
         let dac = c.last().map(|x| x.0).unwrap_or(0);
         self.dac = dac;
         self.broche = broche;
-        self.pci = (dev.vendor, dev.device);
+        self.pas_volume = 0;
 
         // Mise sous tension, selection de connexion et demutage du chemin.
         for &(nid, idx) in &c {
             self.v12(nid, V_POWER, 0);
-            let w = widgets.iter().find(|w| w.nid == nid);
+            let w = self.widgets.iter().find(|w| w.nid == nid);
             if let Some(w) = w {
                 if w.connexions.len() > 1 {
                     self.v12(nid, V_CONN_SEL, idx as u32);
@@ -555,28 +612,50 @@ impl Hda {
         self.v12(dac, V_STREAM, (TAG_FLUX as u32) << 4);
         self.v16(dac, V_FORMAT, FORMAT_48K_16B_STEREO as u32);
 
-        // Anneau de PCM et liste de descripteurs (32 entrees, sans interruption).
-        let (anneau_p, anneau_v) = match memory::alloc_dma(OCTETS_ANNEAU) {
-            Some(v) => v,
-            None => return false,
-        };
-        self.anneau = anneau_v;
-        for i in 0..FRAGMENTS {
-            let a = anneau_p + (i * OCTETS_PAR_FRAGMENT) as u64;
-            write_volatile(self.bdl.add(i * 4), a as u32);
-            write_volatile(self.bdl.add(i * 4 + 1), (a >> 32) as u32);
-            write_volatile(self.bdl.add(i * 4 + 2), OCTETS_PAR_FRAGMENT as u32);
-            write_volatile(self.bdl.add(i * 4 + 3), 0);
-        }
-        self.prepare_flux(bdl_p);
-
-        self.pret = true;
-        crate::serial_println!(
-            "[kernel] hda: {:04x}:{:04x} codec {} fg {} dac {} broche {} (peripherique {}) flux {}",
-            dev.vendor, dev.device, self.codec, fg, dac, broche, peripherique, self.sd
-        );
-        dmesg::log("hda: sortie audio prete (48 kHz, 16 bits, stereo)");
         true
+    }
+
+    unsafe fn bascule(&mut self, nid: u8) -> bool {
+        let ancien = self.broche;
+        if nid == ancien { return true; }
+        let dac = self.dac;
+        self.v12(ancien, V_PIN_CTL, 0);
+        if self.route(nid) && self.verbe(nid, 0xf07 << 8).is_some_and(|v| v & 0x40 != 0) {
+            if dac != self.dac { self.v12(dac, V_STREAM, 0); }
+            crate::serial_println!("BOUCHAUD_HDA_ROUTE broche={} dac={}", nid, self.dac);
+            true
+        } else {
+            self.v12(nid, V_PIN_CTL, 0);
+            self.route(ancien);
+            false
+        }
+    }
+
+    // Le service appelle entretien toutes les 100 ms. Lancer les mesures et
+    // les lire au tour suivant sans attendre sous le verrou du flux PCM.
+    unsafe fn surveille(&mut self) {
+        if !self.pret || self.prises.len() < 2 { return; }
+        self.phase = (self.phase + 1) % 5;
+        if self.phase > 1 { return; }
+        for i in 0..self.prises.len() {
+            let (nid,b) = self.prises[i];
+            if choix::branchee(b).is_none() || b.config >> 30 == 2 { continue; }
+            if self.phase == 0 {
+                if choix::detection_sur_demande(b.capacites) {
+                    self.v12(nid, V_PIN_SENSE_LANCE, 0);
+                }
+            } else if let Some(v) = self.verbe(nid, V_PIN_SENSE << 8) {
+                self.prises[i].1.detection = v;
+            } else { self.candidat = None; return; }
+        }
+        if self.phase != 1 { return; }
+        let cible = choix::cible(&self.prises, self.preference);
+        if cible == self.candidat {
+            if let Some(nid) = cible {
+                if self.bascule(nid) && self.preference != cible { self.preference = None; }
+            }
+        }
+        self.candidat = cible;
     }
 
     /// BOUCHAUD_HDMI_VOIES_AMD_V1 : le codec HDMI d'AMD (1002:aa01) part avec
@@ -909,7 +988,36 @@ pub fn position_echantillons() -> u64 {
 /// que la duree de l'anneau (0,68 s a 48 kHz).
 pub fn entretien() {
     let mut e = ETAT.lock();
-    unsafe { e.recolte(); }
+    unsafe { e.recolte(); e.surveille(); }
+}
+
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct Sorties {
+    pub actives: Vec<(u8, Genre)>,
+    pub courante: u8,
+    pub manuelle: bool,
+}
+
+pub fn sorties() -> Sorties {
+    let e = ETAT.lock();
+    if !e.pret { return Sorties::default(); }
+    Sorties {
+        actives: e.prises.iter().filter(|(_,b)| choix::branchee(*b) != Some(false))
+            .map(|&(n,b)| (n,choix::genre(b))).collect(),
+        courante: e.broche, manuelle: e.preference.is_some(),
+    }
+}
+
+pub fn selection(preference: Option<u8>) -> bool {
+    let mut e = ETAT.lock();
+    if !e.pret { return false; }
+    let Some(nid) = choix::cible(&e.prises, preference) else { return false };
+    if preference.is_some() && (preference != Some(nid) ||
+        !e.prises.iter().any(|&(n,b)| n == nid && choix::branchee(b) != Some(false))) { return false; }
+    if !unsafe { e.bascule(nid) } { return false; }
+    e.preference = preference;
+    e.candidat = None;
+    true
 }
 
 pub fn arrete() {

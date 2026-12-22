@@ -88,6 +88,25 @@ impl Cadence {
         }
     }
 
+    /// Premier créneau après le front effectivement observé par le DCN.
+    pub fn synchronise(&mut self, front_ns:u64, maintenant_ns:u64) {
+        if front_ns==0 || maintenant_ns<front_ns || self.periode_ns==0 { return }
+        let phase=(maintenant_ns-front_ns)%self.periode_ns;
+        self.prochain_ns=maintenant_ns.saturating_add(self.periode_ns-phase);
+    }
+
+    /// Rattraper progressivement la derive de l'horloge sans sauter de
+    /// creneau. Le front le plus proche de la grille peut etre celui d'avant.
+    pub fn recale(&mut self, front: u64) {
+        let p = self.periode_ns;
+        if front == 0 || p < 16 || self.prochain_ns == 0 { return; }
+        let ecart = front as i128 - self.prochain_ns as i128;
+        let erreur = (ecart + (p / 2) as i128).rem_euclid(p as i128) - (p / 2) as i128;
+        let limite = (p / 64) as i128;
+        let pas = (erreur / 4).clamp(-limite, limite);
+        self.prochain_ns = self.prochain_ns.saturating_add_signed(pas as i64);
+    }
+
     pub const fn bilan(&self) -> Bilan { self.bilan }
 
     /// Une trame peut-elle partir a `t` ?

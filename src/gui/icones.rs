@@ -206,7 +206,7 @@ pub fn pour_kind(kind: usize) -> Option<usize> {
         5 => Some(4), // Rustpad
         crate::gui::window::KIND_SERVICES => Some(5),
         crate::gui::window::KIND_NOTES => Some(6),
-        crate::gui::window::KIND_INSIGHTS => Some(7),
+        crate::gui::window::KIND_OSI | crate::gui::window::KIND_INSIGHTS => Some(7),
         crate::gui::window::KIND_LOGICIELS => Some(LOGICIELS),
         3 => Some(8), // Moniteur
         crate::gui::window::KIND_TACHES => Some(TACHES),
@@ -243,7 +243,7 @@ pub fn pour_app(app: &crate::gui::window::App) -> Option<usize> {
         App::Rustpad { .. } => 4,
         App::Services => 5,
         App::Notes { .. } => 6,
-        App::Insights => 7,
+        App::Insights | App::Tableau { .. } => 7,
         App::Monitor => 8,
         App::Journal { .. } => 9,
     })

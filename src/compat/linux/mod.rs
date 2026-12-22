@@ -22,6 +22,7 @@ pub mod errno;
 pub mod file;
 pub mod mem;
 pub mod net;
+mod publicites;
 pub mod nr;
 pub mod proc;
 pub mod profil;
@@ -661,9 +662,11 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
             };
             match noeud {
                 Some(idx) if crate::fs::persistance::sous_racine(idx) => {
+                    crate::kernel::partage::coherence_avant_lecture(idx);
                     if crate::fs::persistance::synchronise() < 0 { -5 } else { 0 }
                 }
                 Some(idx) if crate::fs::atelier::sous_racine(idx) => {
+                    crate::kernel::partage::coherence_avant_lecture(idx);
                     if crate::fs::atelier::synchronise() < 0 { -5 } else { 0 }
                 }
                 _ => 0,
@@ -695,13 +698,7 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
         MUNMAP => mem::sys_munmap(args[0], args[1]),
         MPROTECT => mem::sys_mprotect(args[0], args[1], args[2] as u32),
         MREMAP => mem::sys_mremap(args[0], args[1], args[2], args[3] as u32),
-        MSYNC => {
-            // Recopie les pages partagees vers le fichier : sans cela, un
-            // MAP_SHARED ne serait visible que des autres mappings, pas d'un
-            // `read` ordinaire.
-            mem::sys_msync(args[0], args[1]);
-            0
-        }
+        MSYNC => mem::sys_msync(args[0], args[1], args[2] as u32),
         MADVISE => mem::sys_madvise(args[0], args[1], args[2] as i32),
         MLOCK | MUNLOCK | MLOCKALL | MUNLOCKALL => 0,
 
@@ -1542,6 +1539,8 @@ fn proc_clone(args: [u64; 6], frame: &TrapFrame) -> i64 {
     // BOUCHAUD_SIGMASQUE_PAR_FIL_V1 : un fil nait avec le masque de son
     // createur (la glibc y compte : elle cree le fil tout bloque, puis il
     // restaure le masque d'origine du createur).
+    // Comme le masque de signaux, l'affinite suit le fil createur.
+    child.affinity_mask = task::current().affinity_mask;
     child.masque_signaux.range(task::current().masque_signaux.charge());
     if flags & CLONE_SETTLS != 0 {
         child.fs_base = tls;

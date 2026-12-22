@@ -183,6 +183,7 @@ pub fn veut_trame(oui: bool) -> bool {
 
 /// Ouvre une trame (sans effet hors virtio ou si la politique est off).
 pub fn debut_trame() {
+    crate::drivers::dcn_echange::debut();
     if !TRAME_VOULUE.load(Ordering::Acquire) || !VIRTIO_SCANOUT.load(Ordering::Acquire) {
         return;
     }
@@ -193,6 +194,12 @@ pub fn debut_trame() {
 
 /// Ferme la trame : soumet le plan de ses regions. Sans trame ouverte, rien.
 pub fn fin_trame() {
+    if crate::drivers::dcn_echange::actif() {
+        let t = crate::kernel::timer::monotonic_ns();
+        presente_echange(crate::drivers::encodage_gop::FormatGop::Bgr);
+        NANOS_DANS_PRESENT.fetch_add(crate::kernel::timer::monotonic_ns().saturating_sub(t), Ordering::Relaxed);
+        return;
+    }
     let (plan, n) = {
         let mut trame = TRAME.lock();
         if !trame.ouverte {
@@ -405,6 +412,13 @@ pub fn dimensions_gop() -> Option<(usize, usize)> {
     firmware_fb().map(|fb| (fb.width, fb.height))
 }
 
+/// Prepare le triple tampon du DCN si le GOP est celui qu'il sait relayer.
+pub fn prepare_echange() -> bool {
+    firmware_fb().is_some_and(|fb| fb.stride == 1920
+        && matches!(fb.format, crate::boot::FramebufferPixelFormat::Bgr)
+        && crate::drivers::dcn_echange::prepare(fb.address as usize))
+}
+
 fn firmware_backend_installed() -> bool {
     firmware_fb().is_some()
 }
@@ -526,6 +540,14 @@ fn present_firmware_rect(x: usize, y: usize, rect_width: usize, rect_height: usi
         REFUS_LFB.fetch_add(1, Ordering::Relaxed);
         return;
     }
+    // BOUCHAUD_DCN_ECHANGE_V1 : la trame ira dans une surface libre.
+    if let Some(seule) = crate::drivers::dcn_echange::note((x as u32, y as u32, x1 as u32, y1 as u32)) {
+        if seule {
+            presente_echange(format);
+        }
+        note_copie_lfb(debut_copie, x, y, count, rows);
+        return;
+    }
     for row in y..y1 {
         let src_row = row * canvas_width;
         // SAFETY: `rectangle_dans_lfb` borne le dernier pixel ecrit ; le LFB
@@ -559,6 +581,10 @@ fn present_firmware_rect(x: usize, y: usize, rect_width: usize, rect_height: usi
         FIRMWARE_PRESENT_OK.store((observed == Some(expected)) as usize, Ordering::Release);
     }
 
+    note_copie_lfb(debut_copie, x, y, count, rows);
+}
+
+fn note_copie_lfb(debut_copie: u64, x: usize, y: usize, count: usize, rows: usize) {
     NANOS_DANS_PRESENT.fetch_add(
         crate::kernel::timer::monotonic_ns().saturating_sub(debut_copie),
         Ordering::Relaxed,
@@ -568,6 +594,34 @@ fn present_firmware_rect(x: usize, y: usize, rect_width: usize, rect_height: usi
     DERNIER_PRESENT_RECT.store(empaquete_rect(x, y, count, rows), Ordering::Relaxed);
     DERNIER_PRESENT_NS.store(crate::kernel::timer::monotonic_ns(), Ordering::Relaxed);
     crate::drivers::gpu::note_present(count * rows * core::mem::size_of::<u32>());
+}
+
+/// Le bureau compose, s'il est au format et a la taille de l'ecran natif :
+/// un moteur de copie peut alors le lire tel quel.
+pub fn image_bureau() -> Option<(*const u32, usize)> {
+    let buf = back();
+    (width() == 1920 && buf.len() >= 1920 * 1080).then(|| (buf.as_ptr(), buf.len()))
+}
+
+/// Copie les zones en retard vers la surface libre, puis demande l'echange.
+/// Le format et la geometrie sont ceux que `dcn_echange::prepare` a reconnus.
+fn presente_echange(format: crate::drivers::encodage_gop::FormatGop) {
+    let largeur = width();
+    let buf = back();
+    if largeur != 1920 || buf.len() < 1920 * 1080 {
+        return;
+    }
+    crate::drivers::dcn_echange::fin(|surface, z| {
+        for y in z.1 as usize..z.3 as usize {
+            // SAFETY : zones bornees a 1920 x 1080 par `present_firmware_rect` ;
+            // surface de cette taille, alignee sur la page.
+            unsafe {
+                crate::drivers::encodage_gop::encode_ligne(format,
+                    &buf[y * largeur + z.0 as usize..y * largeur + z.2 as usize],
+                    surface.add(y * largeur + z.0 as usize));
+            }
+        }
+    });
 }
 
 fn present_firmware_full() {
@@ -696,11 +750,8 @@ pub fn debit_framebuffer_mio_s() -> u64 {
     if ns == 0 {
         return 0;
     }
-    octets
-        .saturating_mul(1_000_000_000)
-        .checked_div(ns)
-        .unwrap_or(0)
-        / (1024 * 1024)
+    // En u64 le produit saturait après seulement 18,4 Go de présentation.
+    ((octets as u128 * 1_000_000_000) / ns as u128 / (1024 * 1024)) as u64
 }
 
 /// Nanosecondes passees DANS les copies vers le framebuffer.
@@ -1238,6 +1289,12 @@ unsafe fn write_regs_text(crtc: &[u8; 25], gc: &[u8; 9], ac: &[u8; 21]) {
 
 // --- Dessin sur le double-buffer (32 bits) ----------------------------------
 
+/// Le tampon du bureau, en lecture, pour le flux distant. Le bureau peut y
+/// ecrire en meme temps : `Vue::encode` lit entre deux trames et verifie.
+pub fn tampon_bureau() -> &'static [u32] {
+    back()
+}
+
 fn back() -> &'static mut [u32] {
     if TAMPON_DIRECT.load(Ordering::Acquire) {
         if !crate::drivers::virtio_gpu::tampon_ecrivable() {
@@ -1345,7 +1402,7 @@ pub fn rect(x: usize, y: usize, w: usize, h: usize, color: u8) {
 /// Copie le double-buffer vers le framebuffer lineaire (sans effet si BGA off).
 pub fn present() {
     if userland_owns_display() { return; }
-    crate::net::diag_distant::VUE.presente(back(), 0, 0, width(), height());
+    crate::net::diag_distant::VUE.presente(0, 0, width(), height());
     if firmware_backend_installed() && !VIRTIO_SCANOUT.load(Ordering::Acquire) {
         present_firmware_full();
         return;
@@ -1498,8 +1555,10 @@ pub fn ligne_affichee(x: usize, y: usize, dst: &mut [u32]) -> bool {
 fn presente_rect_juge(x: usize, y: usize, rect_width: usize, rect_height: usize, differable: bool)
     -> Result<(), &'static str> {
     PRESENTS_DEMANDES.fetch_add(1, Ordering::Relaxed);
-    if !userland_owns_display() {
-        crate::net::diag_distant::VUE.presente(back(), x, y, rect_width, rect_height);
+    if !userland_owns_display() && crate::net::diag_distant::VUE.active() {
+        let t = crate::kernel::timer::monotonic_ns();
+        crate::net::diag_distant::VUE.presente(x, y, rect_width, rect_height);
+        NS_VUE.fetch_add(crate::kernel::timer::monotonic_ns().saturating_sub(t), Ordering::Relaxed);
     }
     if firmware_backend_installed() && !VIRTIO_SCANOUT.load(Ordering::Acquire) {
         present_firmware_rect(x, y, rect_width, rect_height);
@@ -2117,4 +2176,9 @@ pub fn blit_rgb(x: usize, y: usize, iw: usize, ih: usize, pix: &[u32],
             }
         }
     }
+}
+
+static NS_VUE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+pub fn temps_sorties_ns() -> (u64, u64) {
+    (NANOS_DANS_PRESENT.load(Ordering::Relaxed), NS_VUE.load(Ordering::Relaxed))
 }

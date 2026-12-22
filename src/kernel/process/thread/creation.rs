@@ -784,7 +784,11 @@ pub fn register_place(mut task: Box<Task>, coeur_initial: Option<u8>) -> usize {
         //
         // Une tache qui se declare migrable est donc placee comme n'importe
         // quelle autre : sur le coeur le moins charge parmi ceux en ligne.
-        task.affinity_mask = online_affinity_mask();
+        // Conserver les restrictions explicites du travailleur. Si le
+        // BSP est seul en ligne, il doit aussi pouvoir assurer le montage.
+        let en_ligne = online_affinity_mask();
+        task.affinity_mask &= en_ligne;
+        if task.affinity_mask == 0 { task.affinity_mask = en_ligne; }
         let impose = coeur_initial.filter(|&c| c < 64 && task.affinity_mask & (1u64 << c) != 0);
         task.runq_cpu.range(impose.unwrap_or_else(|| choose_runq_cpu(task.affinity_mask)));
         task.last_cpu.range(u8::MAX);

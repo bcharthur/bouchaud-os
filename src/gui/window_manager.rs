@@ -277,6 +277,34 @@ fn plan_de_scene(
 /// sans recomposition ni transfert.
 static CURSEUR_MATERIEL: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
+/// Un degat peut depasser de quelques pixels de chaque cote d'une
+/// fenetre opaque. Peindre seulement les morceaux de papier peint visibles,
+/// sans fragmenter la presentation ni les plaques de verre au-dessus.
+fn fond_decoupe(calques: &[Calque], zone: Rect) {
+    let coins = |r: Rect| (r.x,r.y,r.x+r.largeur as i32,r.y+r.hauteur as i32);
+    let caches = calques.iter().filter_map(|c| {
+        if !matches!(c.element,Element::Fenetre(_)) { return None; }
+        let r = c.opaque_sur?.intersecte(&zone);
+        if r.vide() { return None; }
+        // Un verre partiellement visible doit lire tout son arriere-plan.
+        for dessous in calques.iter().take_while(|d| d.element != c.element) {
+            if matches!(dessous.element,Element::Widget | Element::BarreHaute) {
+                let b = dessous.bornes_dessin.intersecte(&zone);
+                if scene::se_touchent(&b,&r) && !scene::recouvre(&r,&b) { return None; }
+            }
+        }
+        Some(coins(r))
+    });
+    let Some((zones,n)) = fond_anime::visibles(coins(zone),caches) else {
+        return widgets::draw_fond();
+    };
+    for &(x,y,d,b) in &zones[..n] {
+        fb::set_clip(x as usize,y as usize,(d-x) as usize,(b-y) as usize);
+        widgets::draw_fond();
+    }
+    fb::set_clip(zone.x as usize,zone.y as usize,zone.largeur as usize,zone.hauteur as usize);
+}
+
 /// Dessine un calque. Le seul endroit qui traduit un `Element` en pixels.
 fn dessine_calque(
     calque: &Calque,
@@ -604,6 +632,7 @@ fn fil_bureau() -> ! {
     crate::gui::installateur::avant_le_bureau();
     crate::gui::verrou::avant_le_bureau();
     boucle();
+    crate::drivers::dcn_curseur::cache();
     task::exit_current(0)
 }
 
@@ -712,6 +741,7 @@ fn boucle() {
     );
 
     let home = ramfs::fs().resolve(users::session().home(), 0).unwrap_or(0);
+    let mut flux_brdp = false;
     let mut widgets_visuels: Option<Client> = None;
     let mut widgets_visuels_tente = false;
     let mut wins: Vec<Win> = Vec::new();
@@ -1231,7 +1261,9 @@ fn boucle() {
         // le clic suivant n'avait plus de front montant a montrer. Un seul clic
         // fonctionnait, puis plus aucun.
         let boutons = crate::drivers::mouse::buttons() as u32 | appui_rejoue as u32;
-        if (mxu, myu) != derniere_souris || boutons != derniers_boutons {
+        let flux = crate::net::diag_distant::VUE.active();
+        if (mxu, myu) != derniere_souris || boutons != derniers_boutons || flux != flux_brdp {
+            flux_brdp = flux;
             if centre_ouvert {
                 crate::gui::visuels_centre::pointeur(mxu as i32, myu as i32, boutons);
             }
@@ -1242,16 +1274,17 @@ fn boucle() {
             };
             // Curseur materiel : un message sur sa propre file, aucun degat. S'il cesse d'etre
             // disponible (scanout rendu), retour au curseur logiciel.
-            let materiel = crate::drivers::virtio_gpu::curseur_materiel_pose(mxu, myu);
-            if materiel != CURSEUR_MATERIEL.swap(materiel, core::sync::atomic::Ordering::Relaxed) {
+            let materiel = crate::drivers::virtio_gpu::curseur_materiel_pose(mxu, myu)
+                || crate::drivers::dcn_curseur::pose(mxu,myu);
+            let ancien_gpu = CURSEUR_MATERIEL.swap(materiel, core::sync::atomic::Ordering::Relaxed);
+            if materiel != ancien_gpu {
                 crate::serial_println!("BOUCHAUD_CURSEUR_MATERIEL actif={}", materiel as u8);
-                // Bascule (une fois) : le curseur logiciel deja peint, ou a repeindre, vaut tout l'ecran.
-                degats.ajoute(Origine::Fenetre, plein_ecran());
             }
-            if !materiel {
-                for (rect, cible) in transition::curseur_deplace(avant, (mx, my)).iter() {
-                    degats.ajoute(origine_de(cible), rect);
-                }
+            let traces = transition::empreintes_logicielles(
+                avant.filter(|_| !ancien_gpu), (!materiel).then_some((mx, my)),
+            );
+            for (rect, cible) in traces.iter() {
+                degats.ajoute(origine_de(cible), rect);
             }
             derniere_souris = (mxu, myu);
             derniers_boutons = boutons;
@@ -1923,6 +1956,10 @@ fn boucle() {
                     let env = [
                         #[cfg(volume_rr_rust)]
                         String::from("CARGO_HOME=/usr/lib/rust/cargo-home"),
+                        // RustRover interroge la copie de std hors du projet et de
+                        // son .cargo/config.toml, avec --filter-platform cible.json.
+                        #[cfg(volume_rr_rust)]
+                        String::from("CARGO_UNSTABLE_JSON_TARGET_SPEC=true"),
                         #[cfg(volume_rr_rust)]
                         String::from("BROWSER=/usr/bin/xdg-open"),
                         // Terminal de l'IDE et outil Bash de Claude Code.
@@ -1933,12 +1970,11 @@ fn boucle() {
                         #[cfg(volume_rr_rust)]
                         String::from("CARGO_INCREMENTAL=0"),
                         String::from("GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt"),
-                        // `fsnotifier` de JetBrains est lie a glibc : il ne peut pas
-                        // s'executer sur ce systeme musl (et `inotify` n'existe pas).
-                        // Le desactiver explicitement evite l'avertissement de l'IDE
-                        // sans rien promettre : les fichiers modifies hors de l'IDE
-                        // sont relus au retour sur la fenetre.
-                        String::from("BO_XBRIDGE_CMD=/usr/lib/jvm/java-25-openjdk/bin/java -Xshare:off -Xmx1g -Djava.awt.headless=false -Dsun.java2d.opengl=false -Didea.filewatcher.disabled=true @/rustrover.args"),
+                        // Le volume IDE fournit fsnotifier statique et le noyau inotify.
+                        // SDL des applications du terminal doit dessiner dans Xvfb.
+                        String::from("SDL_VIDEODRIVER=x11"),
+                        String::from("SDL_RENDER_DRIVER=software"),
+                        String::from("BO_XBRIDGE_CMD=/usr/lib/jvm/java-25-openjdk/bin/java -Xshare:off -Xmx1g -Djava.awt.headless=false -Dsun.java2d.opengl=false @/rustrover.args"),
                     ];
                     if lance_application_zone_env(&mut wins, home, &mut degats, CHEMIN_XBRIDGE,
                             "RustRover", (w.min(1280) as i32, h.min(900) as i32), &env) {
@@ -2010,8 +2046,9 @@ fn boucle() {
         if fond_actif {
             // Seulement quand la trame part a ce tour-ci : un champ avance
             // sans etre peint laisserait deux moments du fond a l'ecran.
-            if cadence.due(maintenant_ns)
-                && crate::gui::atelier::fond::anime(maintenant_ns, (mxu, myu), fond_cout_ns) {
+            if !sale && cadence.due(maintenant_ns)
+                && crate::gui::atelier::fond::anime(maintenant_ns, (mxu, myu), fond_cout_ns,
+                    (source_cadence == "dcn-otg").then_some(cadence.periode_ns())) {
                 sale = true;
             } else {
                 fond_n = 0;
@@ -2031,7 +2068,7 @@ fn boucle() {
         // fenetres qui montrent des statistiques vivantes. Sans cela, la barre
         // (HH:MM, lien) ne change qu'a la minute ou quand le lien change.
         let besoin_seconde = crate::gui::atelier::reglages::diagnostic()
-            || wins.iter().any(|w| !w.min && matches!(w.app, App::Services | App::Monitor | App::Insights));
+            || wins.iter().any(|w| !w.min && matches!(w.app, App::Services | App::Monitor | App::Insights | App::Tableau { .. }));
         if besoin_seconde && periode_horloge != PERIODE_HORLOGE_MS {
             periode_horloge = PERIODE_HORLOGE_MS;
         }
@@ -2052,7 +2089,7 @@ fn boucle() {
                 avant_minute.clamp(PERIODE_HORLOGE_MS, politique::PERIODE_LIEN_MS)
             };
             if change {
-                for w in wins.iter().filter(|w| !w.min && matches!(w.app, App::Services | App::Monitor | App::Insights)) {
+                for w in wins.iter().filter(|w| !w.min && matches!(w.app, App::Services | App::Monitor | App::Insights | App::Tableau { .. })) {
                     degats.ajoute(Origine::Client, window::zone_utile(w));
                 }
                 horloge_seule = !sale;
@@ -2093,9 +2130,11 @@ fn boucle() {
             // Tout degat qui repeint ce pixel change donc la fleche ENTIERE, y
             // compris les parties qu'il ne couvre pas. On l'ajoute une fois que
             // les degats de ce tour sont connus, jamais avant.
-            let recoloration = transition::recoloration_curseur(degats.regions(), (mx, my));
-            for (rect, cible) in recoloration.iter() {
-                degats.ajoute(origine_de(cible), rect);
+            if !CURSEUR_MATERIEL.load(core::sync::atomic::Ordering::Relaxed) {
+                let recoloration = transition::recoloration_curseur(degats.regions(), (mx, my));
+                for (rect, cible) in recoloration.iter() {
+                    degats.ajoute(origine_de(cible), rect);
+                }
             }
 
             // BOUCHAUD_RENDU_SUIVI_V1 : le Dock et son infobulle suivent le
@@ -2128,7 +2167,9 @@ fn boucle() {
                 }
                 // Le lanceur floute un fond precalcule : rien a etendre.
                 if menu_open && !window::lanceur() { zones[2] = depuis_widget(menu_rect()); }
-                if centre_ouvert { zones[3] = depuis_boite(crate::gui::atelier::centre::cadre(l, b)); }
+                if centre_ouvert { zones[3] = if crate::gui::visuels_centre::actif() {
+                    empreinte_centre()
+                } else { depuis_boite(crate::gui::atelier::centre::cadre(l,b)) }; }
                 degats.etend_aux(&zones);
             }
             if matches!(GUI_RENDER_DIAGNOSTIC_MODE, 1 | 3) { degats.tout(); }
@@ -2164,6 +2205,7 @@ fn boucle() {
                 // les regions de la trame partent d'un bloc a `fin_trame`.
                 let mut t_fond = crate::kernel::timer::monotonic_ns();
                 let nombre_degats = degats.regions().len();
+                crate::net::diag_distant::VUE.debut_trame();
                 fb::debut_trame();
                 for (rang, region) in degats.regions().iter().chain(&fond_zones[..fond_n]).copied().enumerate() {
                     if rang == nombre_degats {
@@ -2193,7 +2235,12 @@ fn boucle() {
                         }
                         let t_calque = crate::kernel::timer::monotonic_ns();
                         let px_calque = fb::pixels_dessines();
-                        dessine_calque(calque, &wins, menu_open, centre_ouvert, (mxu, myu), mx, my);
+                        if calque.element == Element::Fond && !matches!(GUI_RENDER_DIAGNOSTIC_MODE, 2 | 3)
+                            && present.largeur as u64 * present.hauteur as u64 >= 65536 {
+                            fond_decoupe(&calques,present);
+                        } else {
+                            dessine_calque(calque, &wins, menu_open, centre_ouvert, (mxu, myu), mx, my);
+                        }
                         if derniere_trame != 0 {
                             profil_trames::note(calque.element,
                                 crate::kernel::timer::monotonic_ns().saturating_sub(t_calque),
@@ -2236,6 +2283,7 @@ fn boucle() {
                 let t_presentation = crate::kernel::timer::monotonic_ns();
                 repli_cpu_du = ferme_trame(&mut wins, plan_gpu, &mut plan_gpu_precedent, &mut degats,
                     &mut trame_gpu_due);
+                crate::net::diag_distant::VUE.fin_trame();
                 crate::gui::atelier::effets::fin_trame();
                 {
                     let fin = crate::kernel::timer::monotonic_ns();
@@ -2244,10 +2292,17 @@ fn boucle() {
                         (!repli_cpu_du).then(|| plan_gpu_precedent.nombre() != 0));
                 }
 
+                if source_cadence == "dcn-otg" {
+                    crate::gui::frame_clock::presentation_dcn();
+                    if let Some(front) = crate::drivers::dcn_cadence::front_recent(cadence.periode_ns()) {
+                        cadence.recale(front);
+                    }
+                }
                 crate::kernel::timer::mark_frame();
                 profil_trames::ouverture_presentee();
                 if derniere_trame != 0 {
-                    profil_trames::fin_trame(crate::kernel::timer::monotonic_ns().saturating_sub(t_trame));
+                    profil_trames::fin_trame(crate::kernel::timer::monotonic_ns().saturating_sub(t_trame),
+                        cadence.periode_ns(), cadence.bilan().creneaux_manques);
                 }
                 reveil::note_trame(horloge_seule);
                 if wins.iter().any(|w| matches!(&w.app, App::Navigateur { .. })) {
@@ -2390,6 +2445,15 @@ fn boucle() {
             crate::drivers::xhci_active::hid_polling(),
             crate::drivers::xhci_active::surveille_branchements(),
         ).map(|date| date.saturating_mul(1_000_000));
+        // BOUCHAUD_DCN_MODE_V1 : changement de mode, confirmation ou retour,
+        // hors trame. La cadence suit la nouvelle frequence MESUREE.
+        if crate::drivers::dcn_mode::sert(maintenant_ns) && source_cadence != "BO_ATELIER_HZ" {
+            crate::drivers::dcn_cadence::oublie();
+            crate::drivers::dcn_cadence::amorce();
+            source_cadence = "defaut";
+            degats.tout();
+            sale = true;
+        }
         // BOUCHAUD_DCN_CADENCE_V1 : second repere, une fois, au repos (jamais
         // pendant une trame due) : la cadence prend la frequence de l'ecran.
         if !sale && source_cadence == "defaut" {
@@ -2398,6 +2462,8 @@ fn boucle() {
                     crate::gui::cadence::HZ_MAX as u64 * 1000);
                 if (min..=max).contains(&mhz) {
                     cadence.regle_periode(crate::gui::cadence::periode_ns_mhz(mhz));
+                    cadence.synchronise(crate::drivers::dcn_cadence::dernier_front_ns(),
+                        crate::kernel::timer::monotonic_ns());
                     source_cadence = "dcn-otg";
                     crate::gui::frame_clock::note_cadence(cadence.periode_ns(), cadence.bilan());
                     crate::serial_println!(
@@ -2417,12 +2483,15 @@ fn boucle() {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
+        let echeance = [echeance, crate::drivers::dcn_mode::echeance_ns()].into_iter().flatten().min();
         match echeance {
             // Echeance deja atteinte : reboucler tout de suite plutot que de
             // payer deux changements de contexte pour un sommeil nul.
             Some(echeance_ns) if echeance_ns <= crate::kernel::timer::monotonic_ns() => {}
             Some(echeance_ns) => {
-                let _ = INTERFACE.attends(billet, echeance_ns);
+                let cpu = crate::arch::x86_64::smp::cpu_index();
+                let fin=INTERFACE.attends(billet, echeance_ns);
+                if source_cadence=="dcn-otg" { crate::gui::frame_clock::reveil_dcn(cpu,echeance_ns,fin); }
             }
             None => {
                 // Rien ne changera tout seul : le sommeil n'a pas de fin, seul
@@ -3306,11 +3375,12 @@ fn applique_reglage(reglage: crate::gui::visuels_centre::Reglage) -> bool {
             false
         }
         Reglage::Luminosite(v) => {
+            let ancien = reglages::opacite_voile();
             let change = reglages::regle_luminosite(v);
             if change {
                 crate::serial_println!("BOUCHAUD_VISUELS_REGLAGE luminosite={}", v);
             }
-            change
+            change && ancien != reglages::opacite_voile()
         }
         Reglage::Sombre(s) => {
             let change = reglages::regle_apparence(if s { Apparence::Sombre } else { Apparence::Claire });
@@ -4151,8 +4221,8 @@ fn route_window_command(window: &mut Win, command: crate::gui::windowing::Window
 mod profil_trames {
     use crate::gui::scene::Element;
     use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
-    static NS: [AtomicU64; 10] = [const { AtomicU64::new(0) }; 10];
-    static PX: [AtomicU64; 10] = [const { AtomicU64::new(0) }; 10];
+    static NS: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
+    static PX: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
     static PIXELS: AtomicU64 = AtomicU64::new(0);
     static TRAMES: AtomicU64 = AtomicU64::new(0);
     static TOTAL: AtomicU64 = AtomicU64::new(0);
@@ -4170,14 +4240,14 @@ mod profil_trames {
     // publication, pour p50/p95/p99 (une moyenne cache les trames lentes).
     // Ecrit par le seul fil du bureau.
     static DUREES: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64];
-    const NOMS: [&str; 10] = ["fond", "filigrane", "icones", "barre", "fenetres", "menu", "centre",
-        "dock", "curseur", "presentation"];
+    const NOMS: [&str; 11] = ["fond", "filigrane", "icones", "barre", "fenetres", "menu", "centre",
+        "dock", "curseur", "presentation", "widgets"];
     fn rang(e: Element) -> usize {
         match e {
             Element::Fond => 0,
             Element::Filigrane => 1,
             Element::Icone(_) => 2,
-            Element::Widget => 1,
+            Element::Widget => 10,
             Element::Voile => 8,
             Element::BarreHaute => 3,
             Element::Fenetre(_) | Element::Fantome(_) => 4,
@@ -4228,7 +4298,7 @@ mod profil_trames {
         PCI_DEBUT.store(crate::arch::x86_64::pci::acces_config(), Relaxed);
         CMOS_DEBUT.store(crate::arch::x86_64::rtc::lectures_cmos(), Relaxed);
     }
-    pub fn fin_trame(ns: u64) {
+    pub fn fin_trame(ns: u64, periode: u64, manques: u64) {
         TOTAL.fetch_add(ns, Relaxed);
         PIRE.fetch_max(ns, Relaxed);
         let pci = crate::arch::x86_64::pci::acces_config().saturating_sub(PCI_DEBUT.load(Relaxed));
@@ -4244,6 +4314,7 @@ mod profil_trames {
         }
         let n = TRAMES.fetch_add(1, Relaxed) + 1;
         DUREES[((n - 1) % 64) as usize].store(ns, Relaxed);
+        crate::gui::mesures_sortie::reference::note(ns, manques);
         if n % 64 != 0 {
             return;
         }
@@ -4258,12 +4329,23 @@ mod profil_trames {
         let mut ligne = alloc::format!("BOUCHAUD_PERF_TRAMES n=64 moy_us={} pire_us={} p50_us={} p95_us={} p99_us={} pci_acces={} cmos_lectures={} kpix_presentes={}",
             total / 64 / 1000, PIRE.swap(0, Relaxed) / 1000, quantile(50), quantile(95), quantile(99),
             PCI.swap(0, Relaxed), CMOS.swap(0, Relaxed), PIXELS.swap(0, Relaxed) / 1000);
+        static DERNIERS: AtomicU64 = AtomicU64::new(0);
+        let pertes = manques.saturating_sub(DERNIERS.swap(manques,Relaxed));
+        let mut dominant = ("aucun",0);
         for (i, nom) in NOMS.iter().enumerate() {
-            ligne.push_str(&alloc::format!(" {}_us={}", nom, NS[i].swap(0, Relaxed) / 64 / 1000));
-            if i < 9 {
+            let cout = NS[i].swap(0, Relaxed) / 64 / 1000;
+            if cout > dominant.1 { dominant = (*nom,cout); }
+            ligne.push_str(&alloc::format!(" {}_us={}", nom, cout));
+            if i != 9 {
                 ligne.push_str(&alloc::format!("/{}kpx", PX[i].swap(0, Relaxed) / 64 / 1000));
             }
         }
+        crate::gui::mesures_sortie::journal(n, periode, quantile(95), pertes);
         crate::serial_println!("{}", ligne);
+        crate::serial_println!("BOUCHAUD_GFX_64 t_ms={} ecran_millihz={} budget_us={} hors_budget={} au_dela_8333us={} creneaux_manques={} dominant={} cout_moy_us={}",
+            crate::kernel::timer::monotonic_ns()/1_000_000,
+            crate::drivers::dcn_cadence::frequence_mhz_mesuree().unwrap_or(0),
+            periode/1000,durees.iter().filter(|&&d| d>periode).count(),
+            durees.iter().filter(|&&d| d>8_333_333).count(),pertes,dominant.0,dominant.1);
     }
 }
