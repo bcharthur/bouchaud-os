@@ -3,10 +3,10 @@ use alloc::vec::Vec;
 
 /// Lexically canonicalise an absolute Unix path.
 ///
-/// Bouchaud's RAMFS currently has no symbolic links, so resolving `.` and `..`
-/// is sufficient to make the path seen by the policy identical to the target
-/// reached by the filesystem resolver.  If symlinks are added later, this
-/// contract must move to inode-based resolution rather than staying lexical.
+/// Symbolic links are NOT followed here: a path coming from ring 3 goes through
+/// `filesystem::sans_liens` first, which follows them once and for all. The
+/// filesystem resolver never follows any, so the path seen by the policy stays
+/// identical to the target it reaches.
 pub fn normalize_absolute(path: &str) -> String {
     let mut parts: Vec<&str> = Vec::new();
     for part in path.split('/') {

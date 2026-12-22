@@ -29,6 +29,7 @@ const CREAT: u64 = 85;
 const LINK: u64 = 86;
 const UNLINK: u64 = 87;
 const SYMLINK: u64 = 88;
+const SYMLINKAT: u64 = 266;
 const CHMOD: u64 = 90;
 const FCHMOD: u64 = 91;
 const UTIMENSAT: u64 = 280;
@@ -107,10 +108,11 @@ fn audit_path_deny(
     security: policy::Snapshot,
     dirfd: i32,
     raw_path: &str,
+    fin: bool,
     operation: &'static str,
     reason: filesystem::FsDeny,
 ) -> GateDecision {
-    let canonical = filesystem::canonical_at(dirfd, raw_path)
+    let canonical = filesystem::canonical_at(dirfd, raw_path, fin)
         .unwrap_or_else(|| alloc::string::String::from("<invalid-dirfd>"));
     audit::deny_path(
         security.pid,
@@ -131,7 +133,7 @@ fn check_open(dirfd: i32, path_pointer: u64, flags: u32) -> GateDecision {
     match filesystem::open_allowed(security, dirfd, raw_path.as_str(), flags) {
         Ok(()) => GateDecision::Allow,
         Err(reason) => audit_path_deny(
-            security, dirfd, raw_path.as_str(), "open-path", reason,
+            security, dirfd, raw_path.as_str(), filesystem::open_suit(flags), "open-path", reason,
         ),
     }
 }
@@ -149,7 +151,7 @@ fn check_mutation(
     match filesystem::mutation_allowed(security, dirfd, raw_path.as_str(), kind) {
         Ok(()) => GateDecision::Allow,
         Err(reason) => audit_path_deny(
-            security, dirfd, raw_path.as_str(), operation, reason,
+            security, dirfd, raw_path.as_str(), filesystem::mutation_suit(kind), operation, reason,
         ),
     }
 }
@@ -184,7 +186,7 @@ fn check_reference(
     match filesystem::reference_allowed(security, dirfd, raw_path.as_str()) {
         Ok(()) => GateDecision::Allow,
         Err(reason) => audit_path_deny(
-            security, dirfd, raw_path.as_str(), operation, reason,
+            security, dirfd, raw_path.as_str(), true, operation, reason,
         ),
     }
 }
@@ -496,6 +498,10 @@ pub fn gate(number: u64, args: [u64; 6], native: bool) -> GateDecision {
         SYMLINK => check_mutation(
             filesystem::AT_FDCWD, args[1], filesystem::Mutation::SymlinkTarget,
             "fs-symlink-target"
+        ),
+        SYMLINKAT => check_mutation(
+            args[1] as i32, args[2], filesystem::Mutation::SymlinkTarget,
+            "fs-at-symlink-target"
         ),
 
         SOCKET => {

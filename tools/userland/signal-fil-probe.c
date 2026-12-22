@@ -54,6 +54,62 @@ static int sem_borne(sem_t *s, double delai)
 static atomic_int cible, recus, egares, fini;
 static void note(int s) { (void)s; atomic_fetch_add(tid() == cible ? &recus : &egares, 1); }
 
+/* FUTEX_WAKE_OP : le second mot change, et ses attendants se reveillent selon
+ * son ANCIENNE valeur (Qt et la glibc en dependent). */
+#define CODE(op, val, cmp, borne) ((unsigned)(op) << 28 | (cmp) << 24 | ((val) & 0xfff) << 12 | ((borne) & 0xfff))
+static _Atomic unsigned mot_b;
+static atomic_int prets_b, leves_b;
+static void *dormeur_b(void *x)
+{
+    atomic_fetch_add(&prets_b, 1);
+    syscall(SYS_futex, &mot_b, 128, 7, NULL, NULL, 0);
+    atomic_fetch_add(&leves_b, 1);
+    return x;
+}
+static void *compteur_b(void *x)
+{
+    for (int i = 0; i < 100000; i++) atomic_fetch_add(&mot_b, 1);
+    return x;
+}
+static void wake_op(void)
+{
+    static const struct { unsigned avant, code, apres; int leve; } cas[] = {
+        { 7, CODE(1, 5, 0, 7), 12, 1 },       /* += 5 si == 7 */
+        { 7, CODE(2, 8, 4, 0), 15, 1 },       /* |= 8 si > 0 : la forme de Qt */
+        { 7, CODE(0, -1, 4, 7), -1u, 0 },     /* = -1 si > 7 : non */
+        { 7, CODE(3, 3, 1, 7), 4, 0 },        /* &= ~3 si != 7 : non */
+        { 7, CODE(8 | 4, 5, 3, 7), 39, 1 },   /* ^= 1 << 5 si <= 7 */
+    };
+    static unsigned mot_a;
+    int bons = 0;
+    for (unsigned i = 0; i < sizeof cas / sizeof *cas; i++) {
+        pthread_t d;
+        mot_b = cas[i].avant; prets_b = leves_b = 0;
+        pthread_create(&d, NULL, dormeur_b, NULL);
+        attends(&prets_b, 1, 5);
+        usleep(30000);
+        long n = syscall(SYS_futex, &mot_a, 5 | 128, 1, 1L, &mot_b, cas[i].code);
+        int leve = attends(&leves_b, 1, cas[i].leve ? 2 : 0.05);
+        bons += n == cas[i].leve && leve == cas[i].leve && mot_b == cas[i].apres;
+        syscall(SYS_futex, &mot_b, 129, 1, NULL, NULL, 0);
+        pthread_join(d, NULL);
+    }
+    juge(bons == 5, "FUTEX_WAKE_OP : operations et comparaisons", bons, 5);
+
+    /* Atomique face aux ecritures ordinaires des autres fils. */
+    pthread_t c;
+    mot_b = 0;
+    pthread_create(&c, NULL, compteur_b, NULL);
+    for (int i = 0; i < 20000; i++) syscall(SYS_futex, &mot_a, 5 | 128, 0, 0L, &mot_b, CODE(1, 1, 0, 0));
+    pthread_join(c, NULL);
+    juge(mot_b == 120000, "FUTEX_WAKE_OP : aucune addition perdue", mot_b, 120000);
+    juge(syscall(SYS_futex, &mot_a, 5 | 128, 1, 1L, (void *)16, 0) == -1 && errno == EFAULT &&
+         syscall(SYS_futex, &mot_a, 5 | 128, 1, 1L, &mot_b, CODE(6, 0, 0, 0)) == -1 && errno == ENOSYS,
+         "FUTEX_WAKE_OP : erreurs", errno, ENOSYS);
+    unsigned r = 9, e = 9, s = 9;
+    juge(!syscall(SYS_getresuid, &r, &e, &s) && r == getuid() && e == geteuid() && s == r, "getresuid", r, e);
+}
+
 /* Des voisins toujours en appel systeme : les premiers a voler un signal. */
 static void *voisin(void *x) { while (!fini) syscall(SYS_getppid); return x; }
 
@@ -147,6 +203,8 @@ int main(void)
         mot = 1;
         pthread_join(d, NULL);
     }
+
+    wake_op();
 
     mot = endormi = recus = egares = revenu = 0;
     pthread_create(&d, NULL, dormeur_futex, NULL);

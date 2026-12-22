@@ -31,6 +31,12 @@
  *                 fstatat et faccessat suivent dirfd, pas le repertoire
  *                 courant ; listxattr rend ENOTSUP, pas ENOSYS
  *
+ * Liens symboliques (`fs/liens.rs`) :
+ *   liens  suivis a l'ouverture, au milieu d'un chemin, a l'execution ; vus par
+ *          lstat, readlink et readdir ; `..` part de la cible ; boucle ELOOP ;
+ *          O_NOFOLLOW, O_EXCL ; unlink et rename portent sur le lien ; un lien
+ *          vers la trace du noyau ne contourne pas son refus
+ *
  *     VFS_PROBE_OK              VFS_PROBE_FAIL raison=...
  */
 #define _GNU_SOURCE
@@ -248,8 +254,68 @@ static int descripteurs(void)
     return 0;
 }
 
-int main(void)
+static int liens(void)
 {
+#define DOIT(nom, c) do { errno = 0; if (!(c)) return echec("lien_" nom, errno); } while (0)
+#define REFUS(nom, c, e) do { errno = 0; if ((c) >= 0 || errno != (e)) return echec("lien_" nom, errno); } while (0)
+    struct stat s, u;
+    char c[256];
+    int fd;
+    mkdir("/tmp/liens", 0755); mkdir("/tmp/liens/vrai", 0755); mkdir("/tmp/liens/vrai/fond", 0755);
+    DOIT("base", (fd = open("/tmp/liens/vrai/f", O_CREAT | O_WRONLY | O_TRUNC, 0640)) >= 0 && write(fd, "bonjour", 7) == 7 && !close(fd));
+    DOIT("creation", !symlink("vrai/f", "/tmp/liens/f") && !symlink("/tmp/liens/vrai/fond", "/tmp/liens/fond"));
+    REFUS("existe", symlink("x", "/tmp/liens/f"), EEXIST);
+    REFUS("vide", symlink("", "/tmp/liens/vide"), ENOENT);
+    DOIT("lecture", lit("/tmp/liens/f") == 7 && !strcmp(tampon, "bonjour"));
+    DOIT("stat", !stat("/tmp/liens/f", &s) && S_ISREG(s.st_mode) && s.st_size == 7);
+    DOIT("lstat", !lstat("/tmp/liens/f", &u) && S_ISLNK(u.st_mode) && u.st_size == 6 && u.st_ino != s.st_ino);
+    memset(c, 0, sizeof c);
+    DOIT("readlink", readlink("/tmp/liens/f", c, sizeof c) == 6 && !strcmp(c, "vrai/f"));
+    REFUS("readlink_fichier", readlink("/tmp/liens/vrai/f", c, sizeof c), EINVAL);
+    REFUS("readlink_absent", readlink("/tmp/liens/rien", c, sizeof c), ENOENT);
+    DOIT("milieu", lit("/tmp/liens/fond/../f") == 7);
+    DOIT("dossier", !chdir("/tmp/liens/fond") && getcwd(c, sizeof c) && !strcmp(c, "/tmp/liens/vrai/fond") && !chdir("/"));
+    DOIT("creer_dedans", (fd = open("/tmp/liens/fond/n", O_CREAT | O_EXCL | O_WRONLY, 0600)) >= 0 && !close(fd) && !access("/tmp/liens/vrai/fond/n", F_OK));
+    DOIT("cree_cible", !symlink("vrai/neuf", "/tmp/liens/neuf") && (fd = open("/tmp/liens/neuf", O_CREAT | O_WRONLY, 0600)) >= 0 && !close(fd) && !lstat("/tmp/liens/vrai/neuf", &s) && S_ISREG(s.st_mode));
+    REFUS("nofollow", open("/tmp/liens/f", O_RDONLY | O_NOFOLLOW), ELOOP);
+    REFUS("excl", open("/tmp/liens/f", O_CREAT | O_EXCL | O_WRONLY, 0600), EEXIST);
+    DOIT("boucle_creation", !symlink("b", "/tmp/liens/a") && !symlink("a", "/tmp/liens/b"));
+    REFUS("boucle", open("/tmp/liens/a", O_RDONLY), ELOOP);
+    REFUS("boucle_stat", stat("/tmp/liens/a/x", &s), ELOOP);
+    DOIT("casse", !symlink("absent", "/tmp/liens/casse"));
+    REFUS("casse_stat", stat("/tmp/liens/casse", &s), ENOENT);
+    int d = open("/tmp/liens", O_RDONLY | O_DIRECTORY);
+    DOIT("at", d >= 0 && !symlinkat("vrai", d, "v") && readlinkat(d, "v", c, sizeof c) == 4 && !fstatat(d, "v/f", &s, 0) && !fstatat(d, "v", &s, AT_SYMLINK_NOFOLLOW) && S_ISLNK(s.st_mode));
+    close(d);
+    DOIT("chmod", !chmod("/tmp/liens/f", 0600) && !stat("/tmp/liens/vrai/f", &s) && (s.st_mode & 0777) == 0600);
+    DIR *r = opendir("/tmp/liens");
+    int vus = 0;
+    for (struct dirent *e; r && (e = readdir(r));) vus += e->d_type == DT_LNK;
+    if (r) closedir(r);
+    DOIT("readdir", vus == 7);
+    DOIT("rename", !rename("/tmp/liens/f", "/tmp/liens/g") && !lstat("/tmp/liens/g", &s) && S_ISLNK(s.st_mode) && !access("/tmp/liens/vrai/f", F_OK));
+    REFUS("rmdir", rmdir("/tmp/liens/fond"), ENOTDIR);
+    DOIT("unlink", !unlink("/tmp/liens/g") && !access("/tmp/liens/vrai/f", F_OK) && !unlink("/tmp/liens/fond") && !access("/tmp/liens/vrai/fond/n", F_OK));
+    int st = 0;
+    DOIT("programme", !symlink("/proc/self/exe", "/tmp/liens/moi-proc") && readlink("/proc/self/exe", c, sizeof c - 1) > 0);
+    memset(c, 0, sizeof c); readlink("/proc/self/exe", c, sizeof c - 1);
+    DOIT("programme_lien", !symlink(c, "/tmp/liens/moi"));
+    pid_t p = fork();
+    if (!p) { execl("/tmp/liens/moi", "moi", "sors-42", (char *)0); _exit(1); }
+    DOIT("execution", p > 0 && waitpid(p, &st, 0) == p && WIFEXITED(st) && WEXITSTATUS(st) == 42);
+    if (!access("/proc/bouchaud/journal", F_OK)) {
+        DOIT("trace_creation", !symlink("/proc/bouchaud/journal", "/tmp/liens/trace"));
+        p = fork();
+        if (!p) _exit(setgid(1000) || setuid(1000) || open("/tmp/liens/trace", O_RDONLY) >= 0 || errno != EACCES);
+        DOIT("trace", p > 0 && waitpid(p, &st, 0) == p && st == 0);
+    }
+    printf("VFS_PROBE_ETAPE liens=ok\n");
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc > 1 && !strcmp(argv[1], "sors-42")) return 42;
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (lit("/proc/mounts") <= 0) return echec("mounts_illisible", 0);
     if (!strstr(tampon, " /dev ") || !strstr(tampon, " /proc "))
@@ -307,6 +373,7 @@ int main(void)
     if (dossiers_montes()) return 1;
     if (descripteurs()) return 1;
     if (nettoyage_cache()) return 1;
+    if (liens()) return 1;
     if (trace_noyau()) return 1;
     printf("VFS_PROBE_OK\n");
     return 0;
