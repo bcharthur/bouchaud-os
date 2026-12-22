@@ -21,6 +21,7 @@ MUSL = "x86_64-unknown-linux-musl"
 REGISTRE = "index.crates.io-1949cf8c6b5b557f"
 SOURCES = ("src", ".cargo/config.toml", "Cargo.lock", "Cargo.toml", "rust-toolchain.toml",
            "third_party/bootloader-0.9.34", "third_party/vibeos/gfx", "targets", "system/update-core",
+           "system/pkg-core", "system/ramdisk-core",
            "build.rs", "tools/update/test_ab.rs", "tools/ci/rustrover/atelier.sh")
 CONFIG = """target-applies-to-host = false
 [unstable]

@@ -6,11 +6,15 @@ Ne prouve pas qu'une machine physique démarre. Sans édition des META ni flash.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import sys
 import tarfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tar_systeme import en_clair  # noqa: E402
 
 SERVICES = ("serviced", "healthd", "updated", "logd", "graphismed")
 
@@ -24,13 +28,13 @@ def sha256(path: Path) -> str:
 def check_tar(path: Path) -> dict[str, str]:
     """BOUCHAUD_LIVRAISON_V1 : le ramdisk est le systeme complet ; les quatre
     services critiques y sont EXIGES (le reste est decrit par composants)."""
-    # BOUCHAUD_RAMDISK_GZIP_V1 : le LAB complet compresse son ramdisk ; une
+    # BOUCHAUD_RAMDISK_ZSTD_V1 : le LAB complet compresse son ramdisk ; une
     # image de production reste en clair (refus explicite ci-dessous).
-    with path.open("rb") as brut:
-        gz = brut.read(2) == b"\x1f\x8b"
-    if gz and os.environ.get("BO_PROFIL", "production") not in ("lab", "lab-nvme"):
+    brut = path.read_bytes()
+    clair = en_clair(brut)
+    if clair is not brut and os.environ.get("BO_PROFIL", "production") not in ("lab", "lab-nvme"):
         raise ValueError(f"{path}: ramdisk compresse hors profil lab")
-    with tarfile.open(path, "r:gz" if gz else "r:") as archive:
+    with tarfile.open(fileobj=io.BytesIO(clair), mode="r:") as archive:
         found = set(archive.getnames())
         expected = {f"bin/{name}" for name in SERVICES}
         if not expected <= found:

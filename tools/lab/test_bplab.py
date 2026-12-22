@@ -468,7 +468,7 @@ class HorlogeMurale(unittest.TestCase):
 def fausse_construction(racine: Path, nom: str, *, sans=(), composants_txt=None, ramdisk_hors_image=False) -> Path:
     """Une construction de laboratoire minimale mais REELLE : ramdisk tar.gz dans
     slot-a et copie octet pour octet dans system-slot.img."""
-    import gzip, io, tarfile
+    import io, tarfile
     c = racine / nom
     (c / "slot-a").mkdir(parents=True)
     comp = composants_txt or "services=serviced,healthd,updated,logd,ota,graphismed\ncomposited=present\nladybird=present\n"
@@ -495,7 +495,7 @@ def fausse_construction(racine: Path, nom: str, *, sans=(), composants_txt=None,
                   "etc/ssl/certs/ca-certificates.crt", "usr/share/ladybird/fontconfig/fonts.conf",
                   "usr/share/ladybird/fonts/SerenitySans-Regular.ttf"):
             fichier(d, b"d", 0o644)
-    ramdisk = gzip.compress(buf.getvalue())
+    ramdisk = subprocess.run(["zstd", "-q", "-c"], input=buf.getvalue(), capture_output=True, check=True).stdout
     (c / "slot-a" / "ramdisk").write_bytes(ramdisk)
     (c / "system-slot.img").write_bytes(b"\0" * 4096 + (b"autre" if ramdisk_hors_image else ramdisk) + b"\0" * 4096)
     return c

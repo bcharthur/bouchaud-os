@@ -8,9 +8,22 @@ commit donnent le meme ramdisk. Utilise par build_trigkey_ab_image.sh (slots
 A/B) et par la cle USB de validation (Prepare-TrigkeyUSB.ps1) : le MEME
 systeme dans les deux.
 """
+import gzip
+import subprocess
 import sys
 import tarfile
 from pathlib import Path
+
+
+def en_clair(brut: bytes) -> bytes:
+    """L'archive d'un ramdisk de slot, compresse (zstd, ou gzip avant le
+    22/12/2026) ou non. L'outil `zstd` verifie la somme de controle."""
+    if brut[:4] == b"\x28\xb5\x2f\xfd":
+        r = subprocess.run(["zstd", "-q", "-dc", "--long=24"], input=brut, capture_output=True)
+        if r.returncode:
+            raise ValueError(f"ramdisk zstd illisible : {r.stderr.decode(errors='replace').strip()}")
+        return r.stdout
+    return gzip.decompress(brut) if brut[:2] == b"\x1f\x8b" else brut
 
 
 def archive(racine: Path, sortie: Path) -> None:

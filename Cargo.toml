@@ -207,6 +207,7 @@ aes-kw = { version = "0.2", default-features = false }
 # que celle du chargeur. Le noyau n'en porte que le MECANISME (kernel::update).
 bouchaud-update-core = { path = "system/update-core" }
 bouchaud-pkg-core = { path = "system/pkg-core" }
+bouchaud-ramdisk-core = { path = "system/ramdisk-core" }
 # Allocateur de tas pour activer `alloc` (Vec/String/BTreeMap).
 linked_list_allocator = "0.10"
 
