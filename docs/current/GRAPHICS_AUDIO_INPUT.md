@@ -23,6 +23,16 @@ Le micrologiciel laisse l'écran en 1080p60, le bureau compose au processeur et 
 
 **Composition directe.** Une fenêtre à deux tampons n'est plus recopiée dans l'image du bureau : le moteur lit ses pages, projetées en lecture seule, et pose à l'écran ses morceaux visibles. Le processeur ne dessine que ce qui passe devant (menus, ombres, Dock). Un tampon n'est rendu à l'application qu'une fois sa lecture finie, et ses pages quittent la table avant d'être libérées. Bornes : sept surfaces de 16 Mio. L'étape 7 compare l'écran à l'image attendue, point par point. C'est de la copie : ni mélange, ni mise à l'échelle, ni 3D.
 
+Trigkey, `522b493b`, vue distante fermée, même image avec le mode direct coupé puis en service :
+
+| Scène | Dessin du bureau par image, coupé | en service |
+|---|---|---|
+| Ladybird, défilement de YouTube en plein écran | 0,89 ms (p99 1,8) | 0,06 ms (p99 0,11) |
+| DOOM, fenêtre immobile (image `46cb69f8`) | 0,24 ms | 0,025 ms |
+| DOOM, fenêtre déplacée (image `46cb69f8`) | 0,53 à 0,65 ms | 0,49 à 0,53 ms |
+
+Le bureau tenait déjà 97 à 100 images par seconde : le gain est du temps de processeur, pas de la cadence. Aucun point faux sur les comparaisons. Seules les applications à deux tampons en profitent : DOOM et Ladybird.
+
 **Pas encore fait** : le dessin (fond, widgets, transparence, flou) reste au processeur. Le confier au GPU demande le moteur 3D (GFX 9) : autres microcodes, anneau graphique et programmes de calcul, dont rien n'est initialisé.
 
 **Flux distant.** Le bureau ne fait que marquer les tuiles présentées ; le fil réseau les lit et les encode (`src/net/diag_distant/vue.rs`).
