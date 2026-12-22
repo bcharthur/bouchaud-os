@@ -38,13 +38,13 @@ pub fn longueur(mots: usize) -> Option<usize> {
 }
 
 #[cfg(not(test))]
-pub(super) use materiel::{arrete, bloque, demarre, dessine, etat, floute, prouve, provoque_faute, soumissions};
+pub(super) use materiel::{arrete, bloque, demarre, dessine, etat, floute, fond, prouve, provoque_faute, soumissions};
 #[cfg(not(test))]
 mod materiel {
     use super::*;
     use super::super::acces::{jusqua, pause, Gpu};
     use super::super::memoire::{HUB_GFX, LIBRE, MC, ZONE};
-    use super::super::programmes::{Boite, Echelle, Fondu, AGRANDIT, BOITE_COLONNE, BOITE_LIGNE, FONDU, REDUIT};
+    use super::super::programmes::{Boite, Echelle, Fond, Fondu, AGRANDIT, BOITE_COLONNE, BOITE_LIGNE, FOND, FONDU, REDUIT};
     use crate::arch::x86_64::pci;
     use crate::kernel::timer::monotonic_ns;
     use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::*};
@@ -73,6 +73,7 @@ mod materiel {
     const PQ: u64 = BASE + 0x8000;
     const PROGRAMME: u64 = BASE + 0x4000;
     const FLOU: u64 = BASE + 0x5000;
+    const VIVANT: u64 = BASE + 0x6000;
 
     static POSITION: AtomicU64 = AtomicU64::new(0);
     static NUMERO: AtomicU32 = AtomicU32::new(0);
@@ -429,6 +430,71 @@ mod materiel {
         let mut meilleur = u64::MAX;
         for _ in 0..10 {
             meilleur = meilleur.min(soumet(g, &s, 500)?);
+        }
+        Ok((points, meilleur))
+    }
+
+    /// Peint le fond vivant hors ecran, a plusieurs moments, et le compare en
+    /// entier au processeur. Rend `(points compares, duree d'un ecran)` en ns.
+    pub(in super::super) fn fond(g: Gpu) -> Result<(u32, u64), &'static str> {
+        use crate::gui::atelier::fond_anime::{prepare, Champ};
+        const L: usize = 1920;
+        const H: usize = 1080;
+        // Apres les essais du moteur de copie (9 Mio), avant ceux des programmes.
+        const TABLE: u64 = 9 << 20;
+        const IMAGE: u64 = 10 << 20;
+        const SURFACE: u64 = 18 << 20;
+        place(g, VIVANT, FOND);
+        let mut image: alloc::vec::Vec<u32> = (0..(L * H) as u32).map(|i| i.wrapping_mul(0x9e37_79b1) >> 8).collect();
+        prepare(&mut image);
+        for (i, v) in image.iter().enumerate() {
+            g.pose(IMAGE + 4 * i as u64, *v);
+        }
+        let mut champ = Champ::neuf(L, H);
+        let mut attendu = alloc::vec![0u32; L];
+        let (mut points, mut meilleur) = (0, u64::MAX);
+        let tout = (0, 0, L as u32, H as u32);
+        // (instant, souris, zone) ; hors de la zone, rien ne doit changer.
+        for (i, (ms, souris, zone)) in [
+            (0, (960, 540), tout), (3_000, (100, 1000), tout), (7_000, (1900, 200), (70, 48, 1851, 977)),
+            (11_000, (640, 300), (0, 100, 1, 900)), (16_000, (960, 540), (1000, 31, 1064, 33)), (23_000, (5, 5), tout),
+        ].into_iter().enumerate() {
+            for pas in 0..20 {
+                champ.avance_sur_grille((ms + pas * 60) * 1_000_000, souris, 0, Some(1));
+            }
+            for (k, v) in champ.table().enumerate() {
+                g.pose(TABLE + 4 * k as u64, v as u32);
+            }
+            let temoin = 0x0100_0000 | i as u32;
+            for p in 0..(L * H) as u64 {
+                g.pose(SURFACE + 4 * p, temoin);
+            }
+            g.relit(SURFACE);
+            g.vidange();
+            let ou = MC + ZONE;
+            let f = Fond { image: ou + IMAGE, vers: ou + SURFACE, table: ou + TABLE, largeur: L as u32, hauteur: H as u32, colonnes: champ.colonnes() as u32 };
+            let ns = soumet(g, &f.commandes(ou + VIVANT, zone).ok_or("fond")?, 500)?;
+            if zone == tout {
+                meilleur = meilleur.min(ns);
+            }
+            g.relecture();
+            for y in 0..H {
+                attendu.fill(temoin);
+                if (zone.1..zone.3).contains(&(y as u32)) {
+                    champ.ligne(&image, zone.0 as usize, y, &mut attendu[zone.0 as usize..zone.2 as usize]);
+                }
+                // Relire la memoire graphique est lent : une image entiere, puis
+                // un point sur 13 (tous les restes modulo 64 y passent).
+                let pas = if i == 1 { 1 } else { 13 };
+                for (x, v) in attendu.iter().enumerate().skip((y * L).next_multiple_of(pas) - y * L).step_by(pas) {
+                    points += 1;
+                    let lu = g.relit(SURFACE + 4 * (y * L + x) as u64);
+                    if lu != *v {
+                        crate::serial_println!("BOUCHAUD_AMD_FOND faux={} x={} y={} lu={:#x} attendu={:#x}", i, x, y, lu, v);
+                        return Err("fond-faux");
+                    }
+                }
+            }
         }
         Ok((points, meilleur))
     }
