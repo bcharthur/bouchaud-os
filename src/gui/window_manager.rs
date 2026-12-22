@@ -2068,7 +2068,7 @@ fn boucle() {
         // fenetres qui montrent des statistiques vivantes. Sans cela, la barre
         // (HH:MM, lien) ne change qu'a la minute ou quand le lien change.
         let besoin_seconde = crate::gui::atelier::reglages::diagnostic()
-            || wins.iter().any(|w| !w.min && matches!(w.app, App::Services | App::Monitor | App::Insights | App::Tableau { .. }));
+            || wins.iter().any(|w| !w.min && matches!(w.app, App::Services | App::Monitor | App::Insights));
         if besoin_seconde && periode_horloge != PERIODE_HORLOGE_MS {
             periode_horloge = PERIODE_HORLOGE_MS;
         }
@@ -2089,7 +2089,7 @@ fn boucle() {
                 avant_minute.clamp(PERIODE_HORLOGE_MS, politique::PERIODE_LIEN_MS)
             };
             if change {
-                for w in wins.iter().filter(|w| !w.min && matches!(w.app, App::Services | App::Monitor | App::Insights | App::Tableau { .. })) {
+                for w in wins.iter().filter(|w| !w.min && matches!(w.app, App::Services | App::Monitor | App::Insights)) {
                     degats.ajoute(Origine::Client, window::zone_utile(w));
                 }
                 horloge_seule = !sale;
@@ -3403,6 +3403,8 @@ pub(crate) const CHEMIN_JOURNAL: &str = "/bin/journal-gui";
 pub(crate) const CHEMIN_TACHES: &str = "/bin/taches-gui";
 /// Le Moniteur systeme (ring 3). Repli : le Moniteur integre au bureau.
 pub(crate) const CHEMIN_MONITEUR: &str = "/bin/moniteur-gui";
+/// BOUCHAUD_OSI_RING3_V1 : le tableau de bord du systeme, couche par couche.
+pub(crate) const CHEMIN_OSI: &str = "/bin/osi-gui";
 const ZONE_JOURNAL: (i32, i32) = (758, 426);
 /// BOUCHAUD_VISUELS_REGLAGES_V1 : les Reglages (interface de BouchaudVisuels, anneau 3)
 /// prennent la place de la vue Services, qui reste le repli sans le binaire.
@@ -3446,6 +3448,10 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
     if kind == window::KIND_TACHES
         && lance_application_zone(wins, cwd, degats, CHEMIN_TACHES, "Gestionnaire de taches", (760, 480))
     {
+        return;
+    }
+    if kind == window::KIND_OSI {
+        lance_application_zone(wins, cwd, degats, CHEMIN_OSI, "Tableau OSI", (1080, 700));
         return;
     }
     // Le Moniteur systeme est une application ring 3 ; le Moniteur integre

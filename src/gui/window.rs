@@ -197,7 +197,6 @@ pub(crate) enum App {
     Rustpad { state: crate::gui::apps::rustpad::RustpadState },
     Notes { state: crate::gui::apps::notes::NotesState },
     Insights,
-    Tableau { etat: crate::gui::apps::tableau::Etat },
     /// La trace du noyau, lisible sur la machine elle-meme.
     Journal { state: crate::gui::apps::journal::JournalState },
     /// Fenetre d'un client ring 3 : le contenu vient de sa surface partagee.
@@ -674,8 +673,6 @@ pub(crate) fn make_app(kind: usize, home: usize, spawn_n: &mut i32) -> Win {
         KIND_NOTES => Win::new("Bouchaud Notes".to_string(), x, y, 680, 520,
             crate::gui::windowing::WindowFlags::STANDARD,
             App::Notes { state: crate::gui::apps::notes::NotesState::new(home) }),
-        KIND_OSI => Win::new("Tableau de bord OSI".to_string(), x, y, 906, 636,
-            crate::gui::windowing::WindowFlags::STANDARD, App::Tableau { etat: Default::default() }),
         KIND_INSIGHTS => Win::new("Bouchaud Insights".to_string(), x, y, 660, 490,
             crate::gui::windowing::WindowFlags::STANDARD, App::Insights),
         KIND_SERVICES => Win::new("Services".to_string(), x, y, 900, 560,

@@ -1008,6 +1008,19 @@ pub fn sorties() -> Sorties {
     }
 }
 
+/// Toutes les prises : noeud, genre, branchee (si elle sait le dire), en service.
+pub fn prises() -> Vec<(u8, &'static str, Option<bool>, bool)> {
+    let e = ETAT.lock();
+    if !e.pret { return Vec::new(); }
+    e.prises.iter().map(|&(n, b)| {
+        let genre = match choix::genre(b) {
+            Genre::Casque => "casque", Genre::HautParleur => "haut-parleur", Genre::Ligne => "ligne",
+            Genre::Numerique => "écran", _ => "autre",
+        };
+        (n, genre, choix::branchee(b), n == e.broche)
+    }).collect()
+}
+
 pub fn selection(preference: Option<u8>) -> bool {
     let mut e = ETAT.lock();
     if !e.pret { return false; }

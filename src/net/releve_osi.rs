@@ -1,52 +1,32 @@
-//! Tableau de bord OSI. Un relevé partagé par seconde, sans requête réseau.
+//! BOUCHAUD_OSI_RING3_V1 : `/proc/bouchaud/osi`, le systeme couche par couche.
+//!
+//! Le noyau ne fait que relever ; `/bin/osi-gui` (anneau 3) dessine. Aucune
+//! requete reseau n'est emise. Une ligne par mesure, champs separes par des
+//! tabulations, faite pour etre lue par un humain, une application ou un agent :
+//!
+//!   osi 1 <ms depuis le demarrage>
+//!   couche <n> <nom> <ok|alerte|arret> <resume>
+//!   debit <n> <octets recus> <octets emis>
+//!   <n> <mesure> <valeur>
+//!
+//! La couche 0 est la machine elle-meme : prises, disques, ecran, memoire.
+//! Reserve a `DEBUG`, comme le journal : il nomme adresses et peripheriques.
 use crate::{
     drivers::e1000 as nic,
-    gui::{font, framebuffer as fb},
-    kernel::sync::SpinLock,
     net::{
         self,
         tableau::{self, Mesure::*},
         transport::retransmission as tcp,
     },
 };
-use alloc::{format, string::String, sync::Arc, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
+use core::fmt::Write;
+
 const NOMS: [&str; 7] = [
-    "Physique",
-    "Liaison",
-    "Réseau",
-    "Transport",
-    "Session",
-    "Présentation",
-    "Application",
+    "Physique", "Liaison", "Réseau", "Transport", "Session", "Présentation", "Application",
 ];
-const SOURCES: [&str; 7] = [
-    "Interface active et pilote",
-    "Trames Ethernet du pilote",
-    "IPv4 et IPv6 • interfaces physiques",
-    "Protocoles IP et pile TCP native",
-    "Sessions natives et service BRDP",
-    "TLS et décodage HTTP natifs",
-    "Services réseau natifs",
-];
-const VERT: u32 = 0x5be7c0;
-const BLEU: u32 = 0x82baff;
-const BLANC: u32 = 0xeaf2ff;
-const GRIS: u32 = 0x9caec6;
-const FOND: u32 = 0x0d1523;
-const CARTE: u32 = 0x152338;
-const HIST: usize = 48;
 
 type Ligne = (&'static str, String);
-struct Vue {
-    ms: u64,
-    total: [u64; 2],
-    courbes: [[u64; 2]; HIST],
-    n: usize,
-    titres: [String; 7],
-    lignes: [Vec<Ligne>; 7],
-    lien: bool,
-}
-static DERNIERE: SpinLock<Option<Arc<Vue>>> = SpinLock::new(None);
 
 fn ip(a: [u8; 4], pret: bool) -> String {
     if !pret || a == [0; 4] {
@@ -66,32 +46,48 @@ fn octets(v: u64) -> String {
         format!("{} o", v)
     }
 }
-fn releve() -> Arc<Vue> {
-    let ms = crate::kernel::timer::monotonic_ns() / 1_000_000;
-    let ancien = DERNIERE.lock().clone();
-    if let Some(v) = &ancien {
-        if ms.saturating_sub(v.ms) < 950 {
-            return Arc::clone(v);
-        }
+/// La machine : ce qui est branche, et ce qui travaille.
+fn materiel(t: &mut String) {
+    use crate::drivers::{hda, xhci_active as usb};
+    let mut l = |nom: &str, v: String| { let _ = writeln!(t, "0\t{}\t{}", nom, v); };
+    let m = crate::kernel::system_metrics::current().unwrap_or_default();
+    l("Cœurs logiques", format!("{}", crate::arch::x86_64::smp::discovered_cpus()));
+    l("Charge du processeur", m.cpu_busy_pct.map_or("Non mesurée".into(), |c| format!("{} %", c)));
+    l("Mémoire utilisée / totale", format!("{} / {} Mio", m.ram_used_bytes >> 20, m.ram_total_bytes >> 20));
+    l("Programmes en cours", format!("{}", crate::kernel::process::count()));
+    l("Écran", format!("{} × {}", crate::gui::framebuffer::width(), crate::gui::framebuffer::height()));
+    l("Images composées", format!("{}", m.desktop_frames));
+    l("Disque NVMe", if m.nvme_present { "Présent" } else { "Absent" }.into());
+    l("NVMe lus / écrits", format!("{} / {} Mio", m.nvme_read_bytes >> 20, m.nvme_write_bytes >> 20));
+    let prises = hda::prises();
+    if prises.is_empty() {
+        l("Prises audio", "Aucune prise détectable".into());
     }
+    for (n, genre, branchee, courante) in prises {
+        let etat = match branchee { Some(true) => "Branchée", Some(false) => "Vide", None => "Ne se mesure pas" };
+        l(&format!("Prise audio {:#04x} {}", n, genre), format!("{}{}", etat, if courante { ", en service" } else { "" }));
+    }
+    for (nom, v) in usb::releve_entrees() {
+        let clair = match nom {
+            "claviers" => "USB claviers", "souris" => "USB souris", "concentrateurs" => "USB concentrateurs",
+            "branchements" => "USB branchements vus", "branchements_rates" => "USB branchements ratés",
+            "rapports_clavier" => "USB messages du clavier", "rapports_souris" => "USB messages de la souris",
+            "erreurs_hid" => "USB erreurs d'entrée", "reprises_hid" => "USB reprises d'entrée",
+            _ => "USB transports cassés",
+        };
+        l(clair, format!("{}", v));
+    }
+    let (trouves, prets, ..) = usb::stockage_stats();
+    l("USB stockages prêts / trouvés", format!("{} / {}", prets, trouves));
+    let mut pci = 0;
+    crate::arch::x86_64::pci::parcours(&mut |_| { pci += 1; true });
+    l("Composants PCI", format!("{}", pci));
+}
+
+pub fn texte() -> Vec<u8> {
+    let ms = crate::kernel::timer::monotonic_ns() / 1_000_000;
     let r = tableau::RX.lit();
     let t = tableau::TX.lit();
-    let total = [r.octets, t.octets];
-    let mut courbes = [[0; 2]; HIST];
-    let mut n = 0;
-    if let Some(v) = ancien {
-        let dt = ms.saturating_sub(v.ms);
-        if dt <= 2200 {
-            if let (Some(a), Some(b)) = (
-                tableau::debit(v.total[0], total[0], dt),
-                tableau::debit(v.total[1], total[1], dt),
-            ) {
-                courbes[..HIST - 1].copy_from_slice(&v.courbes[1..]);
-                courbes[HIST - 1] = [a, b];
-                n = (v.n + 1).min(HIST);
-            }
-        }
-    }
     let pret = nic::is_ready();
     let lien = pret && nic::link_up();
     let wifi = nic::wifi_porte_le_trafic();
@@ -483,241 +479,26 @@ fn releve() -> Arc<Vue> {
         format!("{} décodages", DecodeOk.lit()),
         format!("{} résolutions DNS", DnsOk.lit()),
     ];
-    let vue = Arc::new(Vue {
-        ms,
-        total,
-        courbes,
-        n,
-        titres,
-        lignes,
-        lien,
-    });
-    let ancien = DERNIERE.lock().replace(Arc::clone(&vue));
-    drop(ancien);
-    vue
-}
-
-#[derive(Default)]
-pub struct Etat {
-    pub couche: usize,
-    pub decalage: usize,
-}
-fn large(w: usize) -> usize {
-    if w < 600 {
-        50
-    } else {
-        (w / 4).clamp(197, 260)
-    }
-}
-fn haut(h: usize) -> usize {
-    if h < 440 {
-        50
-    } else {
-        110
-    }
-}
-fn pas(h: usize) -> usize {
-    (h.saturating_sub(haut(h) + 18) / 7).max(1)
-}
-impl Etat {
-    pub fn choisit(&mut self, c: usize) {
-        self.couche = c.min(6);
-        self.decalage = 0;
-    }
-    pub fn defile(&mut self, d: i32, h: i32) {
-        let v = releve();
-        let h = h.max(0) as usize;
-        let n = v.lignes[self.couche].len();
-        let max = n.saturating_sub(h.saturating_sub(haut(h) + 103) / 24);
-        self.decalage = self
-            .decalage
-            .min(max)
-            .saturating_add_signed(d as isize)
-            .min(max);
-    }
-    pub fn clic(&mut self, x: i32, y: i32, w: i32, h: i32) {
-        let h = h.max(0) as usize;
-        if x >= 10 && x < large(w.max(0) as usize) as i32 && y >= haut(h) as i32 {
-            let c = (y as usize - haut(h)) / pas(h);
-            if c < 7 {
-                self.choisit(c);
-            }
+    // `alerte` : la couche existe mais ne rend pas son service.
+    let etats = [
+        if lien { "ok" } else { "arret" },
+        if r.trames > 0 { "ok" } else if lien { "alerte" } else { "arret" },
+        if config { "ok" } else if lien { "alerte" } else { "arret" },
+        if r.tcp + r.udp > 0 { "ok" } else { "arret" },
+        if ok > 0 || TlsOk.lit() > 0 { "ok" } else { "arret" },
+        if DecodeErreur.lit() > DecodeOk.lit() { "alerte" } else { "ok" },
+        if DnsErreur.lit() > DnsOk.lit() { "alerte" } else { "ok" },
+    ];
+    let mut s = String::with_capacity(12 * 1024);
+    let _ = writeln!(s, "osi\t1\t{}", ms);
+    let _ = writeln!(s, "couche\t0\tMatériel\tok\t{} cœurs", crate::arch::x86_64::smp::discovered_cpus());
+    materiel(&mut s);
+    for c in 0..7 {
+        let _ = writeln!(s, "couche\t{}\t{}\t{}\t{}", c + 1, NOMS[c], etats[c], titres[c]);
+        for (nom, v) in &lignes[c] {
+            let _ = writeln!(s, "{}\t{}\t{}", c + 1, nom, v);
         }
     }
-}
-
-fn texte(x: usize, y: usize, w: usize, s: &str, c: u32, px: usize, gras: bool) {
-    let mut largeur = 0;
-    let mut fin = s.len();
-    for (i, ch) in s.char_indices() {
-        largeur += font::char_width(ch, px as i32).max(0) as usize;
-        if largeur + 3 > w {
-            fin = i;
-            break;
-        }
-    }
-    fb::draw_text_prop(x, y, &s[..fin], c, px as f32, gras);
-}
-
-pub fn draw(x: usize, y: usize, w: usize, h: usize, etat: &Etat) {
-    let rect = |a, b, l, k, c| fb::fill_rect_rgb(x + a, y + b, l, k, c);
-    rect(0, 0, w, h, FOND);
-    if w < 310 || h < 218 {
-        if h >= 30 && w >= 30 {
-            texte(
-                x + 10,
-                y + 6,
-                w - 20,
-                "Agrandir pour afficher les mesures",
-                GRIS,
-                13,
-                false,
-            );
-        }
-        return;
-    }
-    let v = releve();
-    let gauche = large(w);
-    let debut = haut(h);
-    let step = pas(h);
-    let col = gauche + 12;
-    let l = w - col - 12;
-    let txt = |a, b, l, s: &str, c, p, g| texte(x + a, y + b, l, s, c, p, g);
-    let actif = if v.lien { VERT } else { 0xffb875 };
-    txt(18, 12, w - 150, "Réseau   /   OSI", BLANC, 20, true);
-    if w >= 620 {
-        txt(
-            229,
-            16,
-            w - 381,
-            "Cumuls depuis le démarrage    •    Actualisation 1 s",
-            GRIS,
-            13,
-            false,
-        );
-    }
-    rect(w - 136, 22, 7, 7, actif);
-    txt(
-        w - 120,
-        14,
-        114,
-        &format!(
-            "{}  {} s",
-            if v.lien { "Actif" } else { "Arrêt" },
-            v.ms / 1000
-        ),
-        actif,
-        15,
-        true,
-    );
-    if debut == 110 {
-        let largeur = (w - 36) / 2;
-        for (i, c) in [VERT, BLEU].into_iter().enumerate() {
-            let a = 12 + i * (largeur + 12);
-            rect(a, 48, largeur, 52, CARTE);
-            let valeur = if v.n == 0 {
-                "Mesure…".into()
-            } else {
-                format!("{}/s", octets(v.courbes[HIST - 1][i]))
-            };
-            txt(
-                a + 12,
-                51,
-                largeur - 20,
-                ["RÉCEPTION", "ÉMISSION"][i],
-                GRIS,
-                11,
-                true,
-            );
-            txt(a + 12, 68, largeur - 20, &valeur, c, 16, true);
-            if largeur >= 240 {
-                let pic = v.courbes.iter().map(|p| p[i]).max().unwrap_or(0).max(1);
-                let largeur_barre = (largeur - 135) / HIST;
-                for (j, p) in v.courbes.iter().enumerate().skip(HIST - v.n) {
-                    let hauteur = (p[i].saturating_mul(32) / pic) as usize;
-                    rect(
-                        a + largeur - 10 - (HIST - j) * largeur_barre,
-                        90 - hauteur,
-                        largeur_barre - 1,
-                        hauteur + 1,
-                        if p[i] == 0 { GRIS } else { c },
-                    );
-                }
-            }
-        }
-    }
-    for i in 0..7 {
-        let b = debut + i * step;
-        let selection = i == etat.couche;
-        rect(
-            10,
-            b,
-            gauche - 10,
-            step - 3,
-            if selection { 0x1a3e48 } else { CARTE },
-        );
-        if selection {
-            rect(10, b, 3, step - 3, VERT);
-        }
-        let top = b + if step >= 50 {
-            (step - 42) / 2
-        } else {
-            (step - 19) / 2
-        };
-        txt(
-            20,
-            top,
-            29,
-            &format!("L{}", i + 1),
-            if selection { VERT } else { BLEU },
-            13,
-            true,
-        );
-        if gauche > 50 {
-            txt(55, top, gauche - 62, NOMS[i], BLANC, 14, true);
-            if step >= 50 {
-                txt(55, top + 21, gauche - 62, &v.titres[i], GRIS, 12, false);
-            }
-        }
-    }
-    let i = etat.couche;
-    rect(col, debut, l, h - debut - 12, CARTE);
-    txt(col + 14, debut + 9, l - 28, NOMS[i], BLANC, 19, true);
-    txt(col + 14, debut + 36, l - 28, SOURCES[i], GRIS, 12, false);
-    let lignes = &v.lignes[i];
-    let place = h - debut - 103;
-    let hauteur = (place / lignes.len()).clamp(24, 38);
-    let visibles = (place / hauteur).min(lignes.len());
-    let pos = etat.decalage.min(lignes.len() - visibles);
-    let valeur = (l * 45 / 100).min(250);
-    for (j, (nom, s)) in lignes.iter().skip(pos).take(visibles).enumerate() {
-        let b = debut + 61 + j * hauteur;
-        rect(col + 14, b, l - 28, 1, 0x26374d);
-        let b = b + (hauteur - 17) / 2;
-        txt(col + 14, b, l - valeur - 22, nom, 0xc0cfe4, 13, false);
-        let taille = (font::text_width(s, 14).max(0) as usize + 4).min(valeur - 12);
-        txt(col + l - 14 - taille, b, taille, s, VERT, 14, true);
-    }
-    if visibles < lignes.len() {
-        let longueur = hauteur * visibles;
-        rect(col + l - 6, debut + 61, 3, longueur, 0x26374d);
-        rect(
-            col + l - 6,
-            debut + 61 + longueur * pos / lignes.len(),
-            3,
-            longueur * visibles / lignes.len(),
-            BLEU,
-        );
-    }
-    let aide = if visibles < lignes.len() {
-        format!(
-            "{}–{} / {}    •    Molette ou Page haut / bas    •    Touches 1 à 7",
-            pos + 1,
-            pos + visibles,
-            lignes.len()
-        )
-    } else {
-        "Cumuls depuis le démarrage    •    Touches 1 à 7 pour changer de couche".into()
-    };
-    txt(col + 14, h - 39, l - 28, &aide, GRIS, 12, false);
+    let _ = writeln!(s, "debit\t2\t{}\t{}", r.octets, t.octets);
+    s.into_bytes()
 }
