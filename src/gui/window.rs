@@ -169,8 +169,8 @@ pub(crate) const NAV_HAUTEUR: i32 = 604;
 /// doit pas decaler silencieusement les autres vers la mauvaise application.
 pub(crate) const MENU: [(&str, usize); 17] = [
     ("Ladybird", KIND_NAVIGATEUR), ("DOOM", KIND_DOOM),
-    ("Terminal", 0), ("Fichiers", 1), ("Moniteur", KIND_MONITEUR), ("Taches", KIND_TACHES),
-    ("Reglages", KIND_SERVICES),
+    ("Terminal", 0), ("Fichiers", 1), ("Moniteur", KIND_MONITEUR), ("Tâches", KIND_TACHES),
+    ("Réglages", KIND_SERVICES),
     ("Calculatrice", 4), ("Rustpad", 5), ("Journal", KIND_JOURNAL),
     ("Notes", KIND_NOTES), ("Insights", KIND_INSIGHTS), ("Logiciels", KIND_LOGICIELS),
     ("Tableau OSI", KIND_OSI),
@@ -198,7 +198,7 @@ pub(crate) const KIND_ETEINDRE: usize = usize::MAX - 2;
 /// Icones du bureau : (libelle, kind). Cliquables pour lancer l'application.
 pub(crate) const ICONS: [(&str, usize); 9] = [
     ("Ladybird", KIND_NAVIGATEUR),
-    ("Calculatrice", 4), ("Terminal", 0), ("Fichiers", 1), ("Rustpad", 5), ("Reglages", KIND_SERVICES),
+    ("Calculatrice", 4), ("Terminal", 0), ("Fichiers", 1), ("Rustpad", 5), ("Réglages", KIND_SERVICES),
     ("Notes", KIND_NOTES), ("Insights", KIND_INSIGHTS), ("DOOM", KIND_DOOM),
 ];
 
@@ -230,12 +230,8 @@ pub(crate) enum App {
         #[cfg(volume_rr)] commande: Option<crate::gui::apps::terminal_exec::Commande> },
     Files { cur: usize, scroll: i32, selected: Option<usize>, history: crate::gui::apps::file_explorer::History,
         ui: crate::gui::apps::file_explorer::Ui },
-    Monitor,
     Rustpad { state: crate::gui::apps::rustpad::RustpadState },
-    Notes { state: crate::gui::apps::notes::NotesState },
     Insights,
-    /// La trace du noyau, lisible sur la machine elle-meme.
-    Journal { state: crate::gui::apps::journal::JournalState },
     /// Fenetre d'un client ring 3 : le contenu vient de sa surface partagee.
     Navigateur { client: alloc::boxed::Box<crate::gui::client::Client> },
     /// Jeu video externe : meme protocole GUI isole que Ladybird.
@@ -318,7 +314,7 @@ pub(crate) const EPINGLES: [(&str, usize); 8] = [
     ("Calculatrice", KIND_CALCULATRICE),
     ("Moniteur", KIND_MONITEUR),
     ("Journal", KIND_JOURNAL),
-    ("Reglages", KIND_SERVICES),
+    ("Réglages", KIND_SERVICES),
 ];
 
 /// L'epingle d'une fenetre, si son application est epinglee. Une fenetre et
@@ -622,16 +618,6 @@ pub(crate) fn fenetres_demandees_au_demarrage() -> Vec<usize> {
     kinds
 }
 
-/// Une fenetre Notes sur le fichier `chemin` (BOUCHAUD_NOTES_OUVRIR_V1).
-pub(crate) fn fenetre_notes(home: usize, chemin: &str, spawn_n: &mut i32) -> Win {
-    let n = *spawn_n;
-    *spawn_n += 1;
-    let state = crate::gui::apps::notes::NotesState::ouvre(home, chemin);
-    let titre = alloc::format!("Notes \u{2014} {}", state.nom());
-    Win::new(titre, 60 + (n % 6) * 22, 40 + (n % 6) * 18, 680, 520,
-        crate::gui::windowing::WindowFlags::STANDARD, App::Notes { state })
-}
-
 /// Cree une fenetre d'application a partir d'un index de menu.
 pub(crate) fn make_app(kind: usize, home: usize, spawn_n: &mut i32) -> Win {
     let n = *spawn_n;
@@ -707,17 +693,10 @@ pub(crate) fn make_app(kind: usize, home: usize, spawn_n: &mut i32) -> Win {
         // hors de l'ecran et les colonnes de droite coupees par le bord : une
         // fenetre dimensionnee pour six lignes Ladybird ne montre pas une
         // pile de soixante-sept services.
-        KIND_NOTES => Win::new("Bouchaud Notes".to_string(), x, y, 680, 520,
-            crate::gui::windowing::WindowFlags::STANDARD,
-            App::Notes { state: crate::gui::apps::notes::NotesState::new(home) }),
-        KIND_INSIGHTS => Win::new("Bouchaud Insights".to_string(), x, y, 660, 490,
-            crate::gui::windowing::WindowFlags::STANDARD, App::Insights),
         KIND_SERVICES => Win::new("Services".to_string(), x, y, 900, 560,
             crate::gui::windowing::WindowFlags::STANDARD, App::Services),
-        KIND_JOURNAL => Win::new("Journal — TOUT".to_string(), x, y, 760, 460,
-            crate::gui::windowing::WindowFlags::STANDARD,
-            App::Journal { state: crate::gui::apps::journal::JournalState::neuf() }),
-        _ => Win::new("Moniteur".to_string(), x, y, 300, 200,
-            crate::gui::windowing::WindowFlags::STANDARD, App::Monitor),
+        // KIND_INSIGHTS ; un numero inconnu montre aussi cette vue de diagnostic.
+        _ => Win::new("Bouchaud Insights".to_string(), x, y, 660, 490,
+            crate::gui::windowing::WindowFlags::STANDARD, App::Insights),
     }
 }

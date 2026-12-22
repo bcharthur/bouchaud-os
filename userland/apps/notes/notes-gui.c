@@ -147,7 +147,7 @@ static void sauve(void)
     sale = durable && f != 0;
     if (durable)
         snprintf(statut, sizeof statut, f == 0 ? "Enregistre sur disque : %s"
-                 : "Ecrit en memoire, disque NON confirme : %s", nom_fichier());
+                 : "Écrit en mémoire, disque NON confirmé : %s", nom_fichier());
     else
         snprintf(statut, sizeof statut, "Enregistre (RAMFS, non persistant) : %s", nom_fichier());
     fprintf(stderr, "NOTES_GUI_SAUVE fichier=%s octets=%zu durable=%d fsync=%d\n",

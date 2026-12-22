@@ -582,8 +582,7 @@ fn ouvre_resultat(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n
             ouvre_fenetre(wins, fenetre, degats);
         }
         Quoi::Fichier(chemin) => {
-            let fenetre = window::fenetre_notes(home, &chemin, spawn_n);
-            ouvre_fenetre(wins, fenetre, degats);
+            ouvre_dans_notes(wins, home, degats, &chemin);
         }
     }
 }
@@ -1178,12 +1177,6 @@ fn boucle() {
                 sale = true;
                 degats.ajoute(Origine::Fenetre, empreinte_fenetre(&wins[index]));
                 TOUCHES_VERS_BUREAU.fetch_add(1, Ordering::Relaxed);
-                // Ctrl+S enregistre dans Notes, comme F2 (Notes ne voit que la
-                // touche, pas les modificateurs).
-                let k = if evenement.modificateurs.ctrl
-                    && matches!(k, Key::Char(b's') | Key::Char(b'S'))
-                    && matches!(wins[index].app, App::Notes { .. })
-                { Key::Fonction(2) } else { k };
                 // BOUCHAUD_FICHIERS_PRESSE_PAPIERS_V1 : Ctrl+C / X / V dans
                 // Fichiers (l'application ne voit que la touche).
                 let k = match k {
@@ -2018,15 +2011,7 @@ fn boucle() {
         // BOUCHAUD_NOTES_OUVRIR_V1 : une application a demande d'ouvrir un
         // fichier dans Notes.
         if let Some(chemin) = apps::prends_demande_notes() {
-            // BOUCHAUD_NOTES_RING3_V1 : Notes est une application ring 3 ; le
-            // fichier lui est confie par l'environnement. L'editeur noyau ne
-            // sert plus que de repli si le binaire manque a l'image.
-            let titre = alloc::format!("Notes \u{2014} {}", chemin.rsplit('/').next().unwrap_or(&chemin));
-            let env = [alloc::format!("BO_NOTES_FICHIER={}", chemin)];
-            if !lance_application_zone_env(&mut wins, home, &mut degats, CHEMIN_NOTES, &titre, ZONE_NOTES, &env) {
-                let fenetre = window::fenetre_notes(home, &chemin, &mut spawn_n);
-                ouvre_fenetre(&mut wins, fenetre, &mut degats);
-            }
+            ouvre_dans_notes(&mut wins, home, &mut degats, &chemin);
             sale = true;
         }
 
@@ -2076,7 +2061,7 @@ fn boucle() {
         // fenetres qui montrent des statistiques vivantes. Sans cela, la barre
         // (HH:MM, lien) ne change qu'a la minute ou quand le lien change.
         let besoin_seconde = crate::gui::atelier::reglages::diagnostic()
-            || wins.iter().any(|w| !w.min && matches!(w.app, App::Services | App::Monitor | App::Insights));
+            || wins.iter().any(|w| !w.min && matches!(w.app, App::Services | App::Insights));
         if besoin_seconde && periode_horloge != PERIODE_HORLOGE_MS {
             periode_horloge = PERIODE_HORLOGE_MS;
         }
@@ -2097,7 +2082,7 @@ fn boucle() {
                 avant_minute.clamp(PERIODE_HORLOGE_MS, politique::PERIODE_LIEN_MS)
             };
             if change {
-                for w in wins.iter().filter(|w| !w.min && matches!(w.app, App::Services | App::Monitor | App::Insights)) {
+                for w in wins.iter().filter(|w| !w.min && matches!(w.app, App::Services | App::Insights)) {
                     degats.ajoute(Origine::Client, window::zone_utile(w));
                 }
                 horloge_seule = !sale;
@@ -3367,13 +3352,19 @@ fn lance_calculatrice(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats) {
 /// plus le disque dans le noyau ; c'est l'application ring 3
 /// `/bin/notes-gui`, client du protocole GUI comme la Calculatrice. Son
 /// texte utilise la police d'Atelier publiee par le noyau
-/// (`gui::atlas_police`). `gui/apps/notes.rs` ne reste qu'en repli si le
-/// binaire est absent de l'image.
+/// (`gui::atlas_police`).
 pub(crate) const CHEMIN_NOTES: &str = "/bin/notes-gui";
 /// Logiciels non natifs (ring 3) et le pont X11 qui les affiche.
 pub(crate) const CHEMIN_LOGICIELS: &str = "/bin/logiciels-gui";
 pub(crate) const CHEMIN_XBRIDGE: &str = "/bin/xbridge";
 const ZONE_NOTES: (i32, i32) = (660, 470);
+
+/// Ouvre `chemin` dans Notes : le fichier est confie par l'environnement.
+fn ouvre_dans_notes(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, chemin: &str) {
+    let titre = alloc::format!("Notes \u{2014} {}", chemin.rsplit('/').next().unwrap_or(chemin));
+    let env = [alloc::format!("BO_NOTES_FICHIER={}", chemin)];
+    lance_application_zone_env(wins, home, degats, CHEMIN_NOTES, &titre, ZONE_NOTES, &env);
+}
 
 /// Applique un reglage demande par une application BouchaudVisuels. Vrai s'il faut
 /// tout redessiner.
@@ -3414,12 +3405,12 @@ fn applique_reglage(reglage: crate::gui::visuels_centre::Reglage) -> bool {
 /// plus la trace dans le noyau ; c'est l'application ring 3
 /// `/bin/journal-gui`, qui lit `/proc/bouchaud/journal` (reserve a la
 /// capacite DEBUG). Meme fenetre que l'ancienne : 760x460, soit cette zone
-/// utile. `gui/apps/journal.rs` ne reste qu'en repli si le binaire manque.
+/// utile.
 pub(crate) const CHEMIN_JOURNAL: &str = "/bin/journal-gui";
 /// Le Gestionnaire de taches (ring 3) : applications ouvertes, processus,
 /// fermeture normale ou forcee. Lit `/proc` et `/proc/bouchaud/fenetres`.
 pub(crate) const CHEMIN_TACHES: &str = "/bin/taches-gui";
-/// Le Moniteur systeme (ring 3). Repli : le Moniteur integre au bureau.
+/// Le Moniteur systeme (ring 3).
 pub(crate) const CHEMIN_MONITEUR: &str = "/bin/moniteur-gui";
 /// BOUCHAUD_OSI_RING3_V1 : le tableau de bord du systeme, couche par couche.
 pub(crate) const CHEMIN_OSI: &str = "/bin/osi-gui";
@@ -3444,39 +3435,23 @@ fn lance_par_kind(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n
 
 fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind: usize, spawn_n: &mut i32) {
     if kind == window::KIND_SERVICES
-        && lance_application_zone(wins, cwd, degats, CHEMIN_REGLAGES, "Reglages", ZONE_REGLAGES)
+        && lance_application_zone(wins, cwd, degats, CHEMIN_REGLAGES, "Réglages", ZONE_REGLAGES)
     {
         return;
     }
-    if kind == window::KIND_LOGICIELS
-        && lance_application_zone(wins, cwd, degats, CHEMIN_LOGICIELS, "Logiciels", (640, 440))
-    {
-        return;
-    }
-    if kind == window::KIND_NOTES
-        && lance_application_zone(wins, cwd, degats, CHEMIN_NOTES, "Bouchaud Notes", ZONE_NOTES)
-    {
-        return;
-    }
-    if kind == window::KIND_JOURNAL
-        && lance_application_zone(wins, cwd, degats, CHEMIN_JOURNAL, "Journal \u{2014} TOUT", ZONE_JOURNAL)
-    {
-        return;
-    }
-    if kind == window::KIND_TACHES
-        && lance_application_zone(wins, cwd, degats, CHEMIN_TACHES, "Gestionnaire de taches", (760, 480))
-    {
-        return;
-    }
-    if kind == window::KIND_OSI {
-        lance_application_zone(wins, cwd, degats, CHEMIN_OSI, "Tableau OSI", (1080, 700));
-        return;
-    }
-    // Le Moniteur systeme est une application ring 3 ; le Moniteur integre
-    // ne sert plus que de repli si `/bin/moniteur-gui` manque a l'image.
-    if kind == window::KIND_MONITEUR
-        && lance_application_zone(wins, cwd, degats, CHEMIN_MONITEUR, "Moniteur systeme", (760, 540))
-    {
+    // Applications ring 3 sans double dans le noyau : si le programme manque a
+    // l'image, rien ne s'ouvre et `BOUCHAUD_APP_LAUNCH_ERROR` le dit.
+    let ring3 = match kind {
+        window::KIND_LOGICIELS => Some((CHEMIN_LOGICIELS, "Logiciels", (640, 440))),
+        window::KIND_NOTES => Some((CHEMIN_NOTES, "Bouchaud Notes", ZONE_NOTES)),
+        window::KIND_JOURNAL => Some((CHEMIN_JOURNAL, "Journal \u{2014} TOUT", ZONE_JOURNAL)),
+        window::KIND_TACHES => Some((CHEMIN_TACHES, "Gestionnaire de tâches", (760, 480))),
+        window::KIND_OSI => Some((CHEMIN_OSI, "Tableau OSI", (1080, 700))),
+        window::KIND_MONITEUR => Some((CHEMIN_MONITEUR, "Moniteur système", (760, 540))),
+        _ => None,
+    };
+    if let Some((chemin, titre, zone)) = ring3 {
+        lance_application_zone(wins, cwd, degats, chemin, titre, zone);
         return;
     }
     let fenetre = make_app(kind, cwd, spawn_n);

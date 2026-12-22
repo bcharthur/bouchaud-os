@@ -7,12 +7,9 @@
 //! `tools/userland/navigateur/`, et s'affiche par Qt sur `/dev/fb0`.
 
 pub mod file_explorer;
-pub mod journal;
 pub mod rustpad;
-pub mod notes;
 pub(crate) mod releve;
 pub mod insights;
-pub mod system_info;
 pub mod services;
 pub mod terminal;
 #[cfg(volume_rr)]
@@ -126,8 +123,6 @@ pub(crate) fn key_to_app(w: &mut Win, k: Key, _home: usize) -> bool {
             false
         }
         App::Rustpad { state } => rustpad::on_key(state, k),
-        App::Notes { state } => notes::on_key(state, k),
-        App::Journal { state } => journal::on_key(state, k),
 
         _ => false,
     };
@@ -147,11 +142,6 @@ pub(crate) fn app_click(w: &mut Win, mx: i32, my: i32, _home: usize) {
     let win_h = w.h;
     let bx    = (w.x + 3).max(0) as usize;
     let by    = (w.y + TITLE_H + 2).max(0) as usize;
-
-    if let App::Notes { state } = &mut w.app {
-        notes::click(state, mx - bx as i32, my - by as i32);
-        return;
-    }
 
     let window_x = w.window.x;
     let window_y = w.window.y;
@@ -213,10 +203,6 @@ pub(crate) fn wheel_to_app(w: &mut Win, _mx: i32, _my: i32, delta: i32) {
         file_explorer::molette(*cur, scroll, ui, bw, bh, delta);
         return;
     }
-    if let App::Journal { state } = &mut w.app {
-        journal::on_wheel(state, delta);
-        return;
-    }
     if let App::Rustpad { state } = &mut w.app {
         rustpad::on_wheel(state, delta);
     }
@@ -264,11 +250,8 @@ pub(crate) fn draw_app(w: &Win) {
         App::Files { cur, scroll, selected, history, ui } =>
             file_explorer::draw(*cur, *scroll, *selected, history, ui, bx, by, bw, bh),
         App::Services                       => services::draw(bx, by, bw, bh),
-        App::Monitor                        => system_info::draw(bx, by, bw, bh),
         App::Insights                       => insights::draw(bx, by, bw, bh),
-        App::Notes { state }                => notes::draw(state, bx, by, bw, bh),
         App::Rustpad { state }              => rustpad::draw(state, bx, by, bw, bh),
-        App::Journal { state }              => journal::draw(state, bx, by, bw, bh),
         // Le contenu d'un client ring 3 n'est pas dessine : il est *compose*.
         // Les pixels existent deja, dans la surface partagee.
         App::Navigateur { client }          => crate::gui::widgets::compose_client(w, client),

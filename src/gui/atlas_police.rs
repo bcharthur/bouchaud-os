@@ -22,7 +22,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 pub const REPERTOIRE: &str = "/usr/share/atelier";
-pub const TAILLES: [i32; 4] = [12, 13, 14, 16];
+pub const TAILLES: [i32; 5] = [12, 13, 14, 16, 24];
 
 static INSTALLE: AtomicBool = AtomicBool::new(false);
 
@@ -31,7 +31,7 @@ static INSTALLE: AtomicBool = AtomicBool::new(false);
 fn points_de_code() -> impl Iterator<Item = char> {
     (0x20u32..=0x7e)
         .chain(0xa0..=0xff)
-        .chain([0x152, 0x153, 0x2019, 0x201c, 0x201d, 0x2026, 0x20ac, 0x2013, 0x2014])
+        .chain([0x152, 0x153, 0x2019, 0x201c, 0x201d, 0x2026, 0x20ac, 0x2013, 0x2014, 0x232b])
         .filter_map(char::from_u32)
 }
 

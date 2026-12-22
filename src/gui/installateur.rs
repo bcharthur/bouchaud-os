@@ -207,7 +207,7 @@ fn peint(ecran: &Ecran, disque: &Disque, etape: Option<Etape>) {
                 );
                 texte(x, y, &avert, ALERTE, 17.0, true);
             } else {
-                texte(x, y, "Le disque sera partitionne et le systeme installe.", TEXTE, 17.0, false);
+                texte(x, y, "Le disque sera partitionné et le système installé.", TEXTE, 17.0, false);
             }
             y += 56;
             texte(x, y, "[I]  Installer Bouchaud OS sur ce disque", ACCENT, 20.0, true);

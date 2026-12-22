@@ -171,7 +171,7 @@ charge en environ 30 s.
 - **Initial** : la Calculatrice était déjà ring 3 ; Notes, Journal, Fichiers, Terminal… dans le noyau.
 - **Réalisé** : **Journal en application ring 3** (`/bin/journal-gui`) : le noyau ne fait plus que publier la trace (`/proc/bouchaud/journal`, réservée à `DEBUG`) ; même fenêtre au pixel près (capture comparée au témoin noyau), séquences ANSI retirées ; icône d'une application ring 3 choisie par son image (Notes avait perdu la sienne). **Bouchaud Notes en application ring 3** (`/bin/notes-gui`), ouverte par l'icône, le menu et « ouvrir dans Notes » ; rendu identique via l'**atlas de police d'Atelier** publié par le noyau (`/usr/share/atelier/glyphes-*.bin`, `userland/libs/police/atelier.h`) ; enregistrement `write`+`fsync` sur `/persist`.
 - **Preuve** : INTÉGRÉ, TCG (`banc_notes_bureau.py` : lancement, police, saisie, F2, F3, capture ; `banc_journal_bureau.py` 7/7 : lancement, accès, police, filtre, recapture, défilement, capture + `--temoin`).
-- **État** : intégré ; `gui/apps/notes.rs` et `gui/apps/journal.rs` ne restent qu'en repli si le binaire manque.
+- **État** : intégré ; `gui/apps/notes.rs`, `gui/apps/journal.rs` et `gui/apps/system_info.rs` sont supprimés (22 décembre).
 - **Prochaine tranche** : retirer les replis quand toutes les images embarquent les binaires ; migrer Fichiers (consommateur du VFS : `opendir`/`stat`) — demande de publier les icônes d'Atelier comme l'atlas de police.
 
 ### I — Navigateur

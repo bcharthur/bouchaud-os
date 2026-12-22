@@ -6,14 +6,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 # BOUCHAUD_CALCULATRICE_RING3_V1 : `src/gui/apps/calculator.rs` n'existe plus
-# (la Calculatrice est l'application ring 3 `userland/apps/calculatrice`). La
+# (la Calculatrice est l'application ring 3 `userland/apps/calculatrice`), ni
+# Notes, le Journal et le Moniteur, sortis de meme du noyau. La
 # regle vaut pour les interfaces que le NOYAU dessine encore.
 interfaces = [
     "src/gui/apps/file_explorer.rs",
-    "src/gui/apps/journal.rs",
+    "src/gui/apps/insights.rs",
     "src/gui/apps/rustpad.rs",
     "src/gui/apps/services.rs",
-    "src/gui/apps/system_info.rs",
     "src/gui/apps/terminal.rs",
     "src/gui/power_screen.rs",
 ]
