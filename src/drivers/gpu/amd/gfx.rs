@@ -8,6 +8,13 @@
 //! `renoir_ip_offset.h`, `nbio_7_0_offset.h`, `psp_v12_0.c`.
 
 const GC_SEG0: u32 = 0x0000_2000;
+/// `PPSMC_MSG_DisableGfxOff`, smu_v12_0_ppsmc.h.
+#[cfg(not(test))]
+const SMU_GFXOFF_SUSPENDU: u32 = 8;
+/// `PPSMC_MSG_GfxDeviceDriverReset`, mode 2 : le bloc graphique seul, comme
+/// `soc15_asic_reset` le choisit pour cette puce. La memoire est conservee.
+#[cfg(not(test))]
+const SMU_REMISE_A_ZERO: (u32, u32) = (0x1e, 2);
 /// `(nom, index absolu du registre, stable)` ; `stable` : doit etre identique
 /// d'un demarrage a l'autre. Sources MIT d'AMD dans Linux v6.12 :
 /// `gc_9_1_offset.h`, `renoir_ip_offset.h`, `nbio_7_0_offset.h`, `psp_v12_0.c`.
@@ -64,13 +71,160 @@ pub const fn eteint(grbm: u32) -> bool {
 }
 
 #[cfg(not(test))]
-pub use materiel::releve_json;
+pub use materiel::{essaie, releve_json};
 #[cfg(not(test))]
 mod materiel {
     use super::*;
     use crate::drivers::dcn_audio::Registres;
+    use super::super::acces::{jusqua, ouvre, smu, Gpu};
+    use super::super::calcul;
+    use super::super::memoire::{decode_faute, HUB_GFX};
+    use super::super::psp;
+    use crate::kernel::sync::SpinLock;
     use crate::platform::pc::chien_fch;
     use core::fmt::Write;
+
+    static ETAPE: SpinLock<&str> = SpinLock::new("jamais-essayee");
+
+    /// Microcodes, dans l'ordre de Linux : `(fichier, decoupage)`.
+    type Decoupage = fn(&[u8]) -> Option<psp::Parties<'_>>;
+    const MICROCODES: [(&str, Decoupage); 5] = [
+        ("ce", |f| psp::entier(f, 3)),
+        ("pfp", |f| psp::entier(f, 2)),
+        ("me", |f| psp::entier(f, 1)),
+        ("mec", psp::calcul),
+        ("rlc", psp::energie),
+    ];
+
+    /// Sur ordre du labo seulement. 1 : le traducteur d'adresses du moteur
+    /// graphique, VMID 0, toutes pages fermees. 2 : puis les microcodes,
+    /// verifies par le PSP. 3 : puis une file de calcul et sa premiere commande.
+    /// 4 : 100 000 soumissions relues. 5 : une page fermee, faute attendue.
+    /// 6 : tout arreter. 7 : 20 blocages volontaires, chacun releve.
+    /// 8 : remise a zero du bloc graphique entier par le SMU. 9 : un programme
+    /// dessine hors ecran, compare point par point au processeur.
+    pub fn essaie(etape: u8) -> bool {
+        if !chien_fch::arme(60) {
+            *ETAPE.lock() = "sans-chien-de-garde";
+            return false;
+        }
+        let issue = joue(etape);
+        chien_fch::desarme();
+        *ETAPE.lock() = match issue { Ok(v) | Err(v) => v };
+        crate::serial_println!("BOUCHAUD_AMD_GFX etape={} verdict={}", etape, *ETAPE.lock());
+        issue.is_ok()
+    }
+    fn joue(etape: u8) -> Result<&'static str, &'static str> {
+        if etape == 6 {
+            calcul::arrete(ouvre()?);
+            return Ok("arrete");
+        }
+        if etape == 8 {
+            return remet_a_zero(ouvre()?).map(|()| "bloc-remis-a-zero");
+        }
+        if etape <= 3 {
+            ouvre_hub()?;
+        }
+        if etape == 1 {
+            return Ok("hub-ouvert");
+        }
+        if etape <= 3 {
+            charge_microcodes()?;
+        }
+        if etape == 2 {
+            return Ok("microcodes-charges");
+        }
+        let g = ouvre()?;
+        if etape == 3 {
+            let issue = calcul::demarre(g).and_then(|()| calcul::prouve(g));
+            if issue.is_err() {
+                calcul::arrete(g);
+            }
+            crate::serial_println!("BOUCHAUD_AMD_CALCUL premiere_commande={:?}", issue);
+            return issue.map(|_| "commande-executee");
+        }
+        if *ETAPE.lock() == "jamais-essayee" {
+            return Err("etape-3-d-abord");
+        }
+        if etape == 4 {
+            let r = calcul::soumissions(g, 100_000)?;
+            calcul::etat(g, "sain");
+            crate::serial_println!("BOUCHAUD_AMD_CALCUL soumissions={} moyenne_ns={} pire_ns={}", r.0, r.1, r.2);
+            return Ok("soumissions-justes");
+        }
+        if etape == 9 {
+            let (points, ecran) = calcul::dessine(g)?;
+            crate::serial_println!("BOUCHAUD_AMD_DESSIN points={} faux=0 ecran_1080p_ns={}", points, ecran);
+            let (points, ecran) = calcul::floute(g)?;
+            crate::serial_println!("BOUCHAUD_AMD_FLOU points={} faux=0 ecran_1080p_ns={}", points, ecran);
+            return Ok("dessin-juste");
+        }
+        if etape == 7 {
+            let (remises, pire) = calcul::bloque(g, 20, releve)?;
+            crate::serial_println!("BOUCHAUD_AMD_CALCUL blocages=20 files_forcees={} releve_pire_ns={}", remises, pire);
+            return Ok("blocages-releves");
+        }
+        let (statut, adresse) = match calcul::provoque_faute(g) {
+            Ok(f) => f,
+            // La file ne survit pas a une faute du VMID 0 : elle doit etre relevee.
+            Err("borne-muette") => {
+                let f = HUB_GFX.faute(g).ok_or("faute-non-signalee")?;
+                releve(g)?;
+                f
+            }
+            Err(e) => return Err(e),
+        };
+        crate::serial_println!("BOUCHAUD_AMD_CALCUL faute={:?} adresse={:#x}", decode_faute(statut), adresse);
+        Ok("faute-nommee")
+    }
+    /// Bloc graphique entier, par le SMU. Rien n'y survit : traducteur et
+    /// microcodes sont a refaire. L'affichage et la copie n'en dependent pas.
+    fn remet_a_zero(g: Gpu) -> Result<(), &'static str> {
+        calcul::etat(g, "avant-remise");
+        calcul::arrete(g);
+        smu(g, SMU_REMISE_A_ZERO.0, SMU_REMISE_A_ZERO.1)?;
+        let revenu = jusqua(500, || !eteint(g.lit(GC_SEG0 as usize + 4)));
+        smu(g, SMU_GFXOFF_SUSPENDU, 0)?;
+        calcul::etat(g, "apres-remise");
+        if revenu { Ok(()) } else { Err("bloc-perdu") }
+    }
+    /// Releve une file bloquee : la file seule, puis le bloc entier.
+    fn releve(g: Gpu) -> Result<(), &'static str> {
+        let Err(cause) = calcul::demarre(g).and_then(|()| calcul::prouve(g)) else { return Ok(()) };
+        crate::serial_println!("BOUCHAUD_AMD_GFX releve=bloc-entier cause={}", cause);
+        remet_a_zero(g)?;
+        ouvre_hub()?;
+        charge_microcodes()?;
+        calcul::demarre(g).and_then(|()| calcul::prouve(g)).map(|_| ())
+    }
+    fn ouvre_hub() -> Result<(), &'static str> {
+        let g = ouvre()?;
+        // Le moteur ne doit pas s'eteindre pendant qu'on le regle.
+        smu(g, SMU_GFXOFF_SUSPENDU, 0)?;
+        if eteint(g.lit(GC_SEG0 as usize + 4)) {
+            return Err("bloc-eteint");
+        }
+        HUB_GFX.vide(g);
+        HUB_GFX.ouvre_vram(g);
+        HUB_GFX.ouvre_table(g)?;
+        HUB_GFX.efface_faute(g);
+        Ok(())
+    }
+
+    fn charge_microcodes() -> Result<(), &'static str> {
+        let g = ouvre()?;
+        // CP_ME_CNTL et CP_MEC_CNTL : jamais de microcode sous un processeur en
+        // marche. Bits d'arret : CE, PFP, ME ; ME1, ME2.
+        g.maj(GC_SEG0 as usize + 0x1b6, 0x1500_0000, 0x1500_0000);
+        g.maj(GC_SEG0 as usize + 0x8d, 5 << 28, 5 << 28);
+        for (nom, decoupe) in MICROCODES {
+            let chemin = alloc::format!("/lib/firmware/amdgpu/green_sardine_{}.bin", nom);
+            let fichier = crate::drivers::iwx::pilote::lit_firmware(&chemin).ok_or("microcode-absent")?;
+            psp::charge(g, decoupe(&fichier))?;
+            crate::serial_println!("BOUCHAUD_AMD_GFX microcode={} version={}", nom, psp::version(&fichier).unwrap_or(0));
+        }
+        Ok(())
+    }
 
     /// `,"verdict":...,"stables":{nom:valeur},"variables":{...}`.
     pub fn releve_json(t: &mut impl Write) {
@@ -92,6 +246,12 @@ mod materiel {
         if eteint(lu[0]) {
             let _ = write!(t, ",\"verdict\":\"bloc-eteint\"");
             return;
+        }
+        let _ = write!(t, ",\"etape\":\"{}\"", *ETAPE.lock());
+        if let Some((statut, adresse)) = ouvre().ok().and_then(|g| HUB_GFX.faute(g)) {
+            let f = decode_faute(statut);
+            let _ = write!(t, ",\"faute\":{{\"cause\":\"{}\",\"ecriture\":{},\"vmid\":{},\"client\":{},\"adresse\":\"{:#x}\"}}",
+                f.cause, f.ecriture, f.vmid, f.client, adresse);
         }
         let de = |nom: &str| GFX.iter().position(|g| g.0 == nom).map_or(0, |i| lu[i]);
         let _ = write!(t, ",\"verdict\":\"lu\",\"unites\":{}", unites_actives(de("unites_fusibles"), de("unites_pilote")));

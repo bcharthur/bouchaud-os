@@ -75,6 +75,8 @@ pub const PERM_X: u16 = 1;
 pub enum NodeKind {
     File,
     Dir,
+    /// Lien symbolique ; `content` est la cible. Voir `fs/liens.rs`.
+    Lien,
 }
 
 #[derive(Clone)]
@@ -722,6 +724,24 @@ impl FileSystem {
         Ok(idx)
     }
 
+    /// Cree le lien symbolique `name` vers `cible`, qui peut ne pas exister.
+    pub fn lien_at(&mut self, parent: usize, name: &str, cible: &str) -> Result<usize, &'static str> {
+        if self.find_child(parent, name).is_some() {
+            return Err("already exists");
+        }
+        let idx = self.touch_at(parent, name)?;
+        self.devient_lien(idx, cible.as_bytes());
+        Ok(idx)
+    }
+
+    /// Fait d'un fichier neuf un lien : creation, copie, relecture du disque.
+    pub fn devient_lien(&mut self, idx: usize, cible: &[u8]) {
+        self.nodes[idx].kind = NodeKind::Lien;
+        self.nodes[idx].content = cible.to_vec();
+        self.nodes[idx].mode = 0o777;
+        self.touche(idx);
+    }
+
     pub fn write_node(&mut self, idx: usize, text: &str) {
         self.write_node_bytes(idx, text.as_bytes());
     }
@@ -962,6 +982,14 @@ impl crate::fs::parcours::Arbre for FileSystem {
 }
 
 /// Affiche le chemin absolu d'un inode.
+impl super::liens::Vue for FileSystem {
+    fn enfant(&self, parent: usize, nom: &str) -> Option<usize> { self.find_child(parent, nom) }
+    fn cible(&self, noeud: usize) -> Option<&str> {
+        let n = &self.nodes[noeud];
+        (n.kind == NodeKind::Lien).then(|| core::str::from_utf8(&n.content).unwrap_or(""))
+    }
+}
+
 pub fn print_path(fs: &FileSystem, idx: usize) {
     if idx == 0 {
         print!("/");

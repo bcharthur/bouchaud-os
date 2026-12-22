@@ -154,7 +154,7 @@ pub fn authorize_node(path: &str, node: usize, cwd: usize) -> Result<(), &'stati
 pub fn authorize_user_path(path: &str) -> Result<(), &'static str> {
     let process = crate::kernel::task::current_process();
     let cwd = process.metadata.lock().cwd;
-    let canonical = filesystem::canonical_at(filesystem::AT_FDCWD, path)
+    let canonical = filesystem::canonical_at(filesystem::AT_FDCWD, path, true)
         .unwrap_or_else(|| path.into());
     let node = {
         let fs = crate::fs::ramfs::fs();

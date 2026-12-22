@@ -6,6 +6,7 @@ use crate::kernel::task;
 
 use super::access::{self, AccessMask};
 use super::chemins;
+use crate::fs::liens;
 use super::capability::Capabilities;
 use super::path;
 use super::policy::Snapshot;
@@ -18,6 +19,8 @@ const O_WRONLY: u32 = 0x1;
 const O_RDWR: u32 = 0x2;
 const O_CREAT: u32 = 0x40;
 const O_TRUNC: u32 = 0x200;
+const O_EXCL: u32 = 0x80;
+pub const O_NOFOLLOW: u32 = 0x20000;
 
 const PROT_WRITE: u32 = 2;
 const MAP_SHARED: u32 = 0x01;
@@ -134,16 +137,37 @@ pub fn canonical_from_node(base_node: usize, raw_path: &str) -> String {
     path::canonical_from_base(base.as_str(), raw_path)
 }
 
-/// Resolve the lexical identity that a path-based security rule must inspect.
+/// Le chemin absolu `chemin`, canonique et sans plus aucun lien symbolique a
+/// traverser. Le dernier composant n'est suivi que si `fin`.
+pub fn sans_liens(chemin: &str, fin: bool) -> Result<String, liens::Boucle> {
+    let suivi = liens::suit(&*ramfs::fs(), chemin, fin)?;
+    Ok(suivi.unwrap_or_else(|| path::normalize_absolute(chemin)))
+}
+
+/// Resolve the identity that a path-based security rule must inspect: the
+/// target, once every symbolic link is followed (the last one only if `fin`).
 /// Invalid/non-directory dirfds return `None`; the real syscall then supplies
-/// EBADF/ENOTDIR.  Security never guesses another base directory.
-pub fn canonical_at(dirfd: i32, raw_path: &str) -> Option<String> {
+/// EBADF/ENOTDIR/ELOOP.  Security never guesses another base directory.
+pub fn canonical_at(dirfd: i32, raw_path: &str, fin: bool) -> Option<String> {
     if raw_path.starts_with('/') {
-        return Some(path::normalize_absolute(raw_path));
+        return sans_liens(raw_path, fin).ok();
     }
 
     let node = base_node_for_dirfd(dirfd)?;
-    Some(canonical_from_node(node, raw_path))
+    let mut chemin = ramfs::path_string(&ramfs::fs(), node);
+    chemin.push('/');
+    chemin.push_str(raw_path);
+    sans_liens(chemin.as_str(), fin).ok()
+}
+
+/// `open` suit-il un lien en fin de chemin ?
+pub fn open_suit(flags: u32) -> bool {
+    flags & O_NOFOLLOW == 0 && flags & (O_CREAT | O_EXCL) != O_CREAT | O_EXCL
+}
+
+/// Une mutation porte sur le NOM (creer, retirer, renommer) ou sur l'objet.
+pub fn mutation_suit(kind: Mutation) -> bool {
+    matches!(kind, Mutation::Chmod | Mutation::Chown)
 }
 
 #[cfg(feature = "banc-gpu-venus")]
@@ -206,7 +230,7 @@ fn sandbox_path_allowed(security: Snapshot, canonical: &str, write: bool) -> boo
 /// `/persist/Downloads` recoit toujours `EACCES`, et `mkdir` ne devient pas
 /// un oracle d'existence pour ce qu'il ne peut pas lire.
 pub fn existence_visible(security: Snapshot, dirfd: i32, raw_path: &str) -> bool {
-    let Some(canonical) = canonical_at(dirfd, raw_path) else {
+    let Some(canonical) = canonical_at(dirfd, raw_path, false) else {
         return false;
     };
     if !sandbox_path_allowed(security, canonical.as_str(), false) {
@@ -284,10 +308,19 @@ pub fn open_allowed(
     path: &str,
     flags: u32,
 ) -> Result<(), FsDeny> {
-    let Some(canonical) = canonical_at(dirfd, path) else {
-        return Ok(()); // EBADF/ENOTDIR remains the syscall's responsibility
-    };
+    match canonical_at(dirfd, path, open_suit(flags)) {
+        Some(canonical) => open_allowed_canonique(security, canonical, flags),
+        None => Ok(()), // EBADF/ENOTDIR/ELOOP remains the syscall's responsibility
+    }
+}
 
+/// Le meme controle sur la cible EXACTE qu'un appel systeme a resolue : aucun
+/// lien n'est resuivi, donc rien ne peut changer entre le controle et l'usage.
+pub fn open_allowed_canonique(
+    security: Snapshot,
+    canonical: String,
+    flags: u32,
+) -> Result<(), FsDeny> {
     if privileged_device(canonical.as_str())
         && !security.capabilities.contains(Capabilities::DEVICE_IO)
     {
@@ -352,11 +385,23 @@ pub fn mutation_allowed(
     raw_path: &str,
     kind: Mutation,
 ) -> Result<(), FsDeny> {
-    let Some(canonical) = canonical_at(dirfd, raw_path) else {
-        return Ok(());
-    };
+    match canonical_at(dirfd, raw_path, mutation_suit(kind)) {
+        Some(canonical) => mutation_allowed_canonique(security, canonical, kind),
+        None => Ok(()),
+    }
+}
 
+/// Voir `open_allowed_canonique`.
+pub fn mutation_allowed_canonique(
+    security: Snapshot,
+    canonical: String,
+    kind: Mutation,
+) -> Result<(), FsDeny> {
     if !sandbox_path_allowed(security, canonical.as_str(), true) {
+        return Err(FsDeny::SandboxPath);
+    }
+    // Un processus confine n'a pas a poser de liens pour d'autres.
+    if kind == Mutation::SymlinkTarget && super::profile::sandboxe(security.profile) {
         return Err(FsDeny::SandboxPath);
     }
 
@@ -446,7 +491,7 @@ pub fn reference_allowed(
     dirfd: i32,
     raw_path: &str,
 ) -> Result<(), FsDeny> {
-    let Some(canonical) = canonical_at(dirfd, raw_path) else {
+    let Some(canonical) = canonical_at(dirfd, raw_path, true) else {
         return Ok(());
     };
     if !sandbox_path_allowed(security, canonical.as_str(), false) {
