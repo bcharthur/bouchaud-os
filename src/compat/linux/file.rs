@@ -57,6 +57,7 @@ fn type_du_noeud(kind: NodeKind) -> u32 {
         NodeKind::Dir => S_IFDIR,
         NodeKind::File => S_IFREG,
         NodeKind::Lien => S_IFLNK,
+        NodeKind::Prise => S_IFSOCK,
     }
 }
 
@@ -1574,6 +1575,10 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
         if fs.nodes[node].kind == NodeKind::Lien {
             return -errno::ELOOP;
         }
+        // Une socket se joint par `connect`, elle ne s'ouvre pas.
+        if fs.nodes[node].kind == NodeKind::Prise {
+            return -errno::ENXIO;
+        }
         let is_dir = fs.nodes[node].kind == NodeKind::Dir;
         if flags & O_DIRECTORY != 0 && !is_dir {
             return -errno::ENOTDIR;
@@ -2509,6 +2514,37 @@ pub fn sys_symlinkat(cible_addr: u64, dirfd: i32, path_addr: u64) -> i64 {
     }
 }
 
+/// `bind` d'une socket locale : le fichier apparait, designe par `numero`.
+pub fn pose_prise(chemin: &[u8], numero: u64) -> Result<(), i64> {
+    let brut = core::str::from_utf8(chemin).map_err(|_| -errno::EINVAL)?;
+    let path = absolute_at(AT_FDCWD, brut, false)?;
+    security_recheck_mutation(
+        &path, crate::kernel::security::filesystem::Mutation::Create, "fs-bind-backend",
+    )?;
+    let (uid, gid) = crate::kernel::security::policy::filesystem_owner();
+    let umask = task::current_process().metadata.lock().umask;
+    let mut fs = ramfs::fs();
+    let (parent, nom) = fs.resolve_parent_name(&path, 0).ok_or(-errno::ENOENT)?;
+    if fs.find_child(parent, nom).is_some() {
+        return Err(-errno::EADDRINUSE);
+    }
+    let node = fs.prise_at(parent, nom, numero).map_err(|raison| -errno_creation(raison))?;
+    let n = &mut fs.nodes[node];
+    (n.mode, n.uid, n.gid) = (0o777 & !umask, uid, gid);
+    Ok(())
+}
+
+/// Le numero de la socket locale que `connect` designe par son chemin.
+pub fn trouve_prise(chemin: &[u8]) -> Result<u64, i64> {
+    let brut = core::str::from_utf8(chemin).map_err(|_| -errno::ENOENT)?;
+    let path = absolute_at(AT_FDCWD, brut, true)?;
+    // Se connecter demande le droit d'ecrire, comme sous Linux.
+    security_recheck_open(&path, O_RDWR)?;
+    let fs = ramfs::fs();
+    let node = fs.resolve(&path, 0).ok_or(-errno::ENOENT)?;
+    fs.prise(node).ok_or(-errno::ECONNREFUSED)
+}
+
 /// `readlink` : liens symboliques, et ceux que fournissent /proc et /sys.
 pub fn sys_readlinkat(dirfd: i32, path_addr: u64, buffer: u64, size: usize) -> i64 {
     let path = match crate::kernel::abi::resolve_user_path(path_addr).map(|p| chemin_at(dirfd, p, false)) {
@@ -2570,8 +2606,9 @@ pub fn sys_getdents64(fd: i32, buffer: u64, size: usize) -> i64 {
     // loin serait faux deux fois : `user_write` ci-dessous peut declencher une
     // faute de demande, donc rentrer a nouveau dans le RAMFS, et le report de
     // l'offset prend `FdTable`, de rang inferieur a `Vfs`.
-    // Rangs des liens symboliques parmi `children`, croissants.
-    let mut liens: Vec<usize> = Vec::new();
+    // Rang parmi `children`, croissant, et `d_type` de ce qui n'est ni un
+    // dossier ni un fichier.
+    let mut speciaux: Vec<(usize, u8)> = Vec::new();
     let (children, ramfs_count, mount_base) = match source {
         Err(entrees) => (entrees.as_ref().clone(), 0, 0),
         Ok(node) => {
@@ -2580,8 +2617,10 @@ pub fn sys_getdents64(fd: i32, buffer: u64, size: usize) -> i64 {
                 let mut children = Vec::new();
                 for index in fs.enfants(node) {
                     let entry = &fs.nodes[index];
-                    if entry.kind == NodeKind::Lien {
-                        liens.push(children.len());
+                    match entry.kind {
+                        NodeKind::Lien => speciaux.push((children.len(), 10)),
+                        NodeKind::Prise => speciaux.push((children.len(), 12)),
+                        _ => {}
                     }
                     children.push((
                         index as u64,
@@ -2634,8 +2673,12 @@ pub fn sys_getdents64(fd: i32, buffer: u64, size: usize) -> i64 {
         entry[0..8].copy_from_slice(&inode.to_le_bytes()); // d_ino
         entry[8..16].copy_from_slice(&(consumed as u64).to_le_bytes()); // d_off
         entry[16..18].copy_from_slice(&(record as u16).to_le_bytes()); // d_reclen
-        // DT_DIR, DT_LNK, DT_REG
-        entry[18] = if is_dir { 4 } else if liens.binary_search(&rang).is_ok() { 10 } else { 8 };
+        // DT_DIR, DT_LNK ou DT_SOCK, DT_REG
+        entry[18] = match speciaux.binary_search_by_key(&rang, |s| s.0) {
+            _ if is_dir => 4,
+            Ok(i) => speciaux[i].1,
+            Err(_) => 8,
+        };
         entry[19..19 + name.len()].copy_from_slice(name.as_bytes());
         out.extend_from_slice(&entry);
     }

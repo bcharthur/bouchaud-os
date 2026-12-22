@@ -77,6 +77,10 @@ pub enum NodeKind {
     Dir,
     /// Lien symbolique ; `content` est la cible. Voir `fs/liens.rs`.
     Lien,
+    /// Socket locale posee par `bind` ; `content` porte son numero, que
+    /// `connect` cherche parmi les ecouteurs. Jamais ecrite sur un disque :
+    /// apres un redemarrage, plus personne n'ecoute.
+    Prise,
 }
 
 #[derive(Clone)]
@@ -722,6 +726,24 @@ impl FileSystem {
             crate::fs::inotify::cree_noeud(self, idx);
         }
         Ok(idx)
+    }
+
+    /// Cree la socket locale `name`, designee par `numero`.
+    pub fn prise_at(&mut self, parent: usize, name: &str, numero: u64) -> Result<usize, &'static str> {
+        if self.find_child(parent, name).is_some() {
+            return Err("already exists");
+        }
+        let idx = self.touch_at(parent, name)?;
+        self.nodes[idx].kind = NodeKind::Prise;
+        self.nodes[idx].content = numero.to_le_bytes().to_vec();
+        self.touche(idx);
+        Ok(idx)
+    }
+
+    /// Le numero de la socket locale `idx`.
+    pub fn prise(&self, idx: usize) -> Option<u64> {
+        let n = self.nodes.get(idx).filter(|n| n.used && n.kind == NodeKind::Prise)?;
+        n.content[..].try_into().ok().map(u64::from_le_bytes)
     }
 
     /// Cree le lien symbolique `name` vers `cible`, qui peut ne pas exister.
