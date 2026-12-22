@@ -440,7 +440,7 @@ bool CompositorState::avance_defilement_doux(Web::Compositor::CompositorContextI
     auto const part = static_cast<float>(1.0 - AK::exp(-ecoule_ms / 40.0));
     auto prend = [&](float reste) {
         auto pas = AK::round(reste * part);
-        return pas != 0 || reste == 0 ? pas : (AK::fabs(reste) <= 1 ? reste : AK::copysign(1.f, reste));
+        return pas != 0 || reste == 0 ? pas : (AK::fabs(reste) <= 1 ? reste : (reste > 0 ? 1.f : -1.f));
     };
     Gfx::FloatPoint const pas { prend(d.reste.x()), prend(d.reste.y()) };
     auto const resultat = context.async_scroll_by(d.position, pas);
