@@ -1,6 +1,22 @@
 # Pilote AMD 3D : architecture et étapes
 
-État au 22/12/2026 : étape 0 écrite (`gpu/amd/gfx.rs`, ordre BRDP `gpu gfx`, lecture seule), étape 1 écrite, étapes 2, 3 et 4 écrites (`gpu gfx etape=1` à `6`), **pas encore jouées sur le Trigkey**. Aucune commande n'a encore été exécutée par le moteur graphique (GFX). Ce qui tourne sur le GPU du Trigkey est de la copie (SDMA) et de l'affichage (DCN) : voir [Graphismes](GRAPHICS_AUDIO_INPUT.md). Une copie n'est pas une accélération 3D.
+État au 22/12/2026 : le moteur graphique (GFX) du Trigkey **a exécuté de vraies commandes** (étapes 0 à 4). Aucun triangle, aucun usage par le bureau : ce n'est pas encore un moteur 3D. Le bureau reste copié par le SDMA et affiché par le DCN : voir [Graphismes](GRAPHICS_AUDIO_INPUT.md).
+
+| Étape | Niveau | Preuve |
+|---|---|---|
+| 0 Sonde | PHYSICAL | deux démarrages identiques ; troisième lu après l'étape 1, seuls ses quatre registres changent |
+| 1 Rangement | PHYSICAL | bureau et copies inchangés, 0 point faux |
+| 2 Mémoire du moteur | PHYSICAL | faute volontaire nommée (écriture, VMID 0, adresse exacte), bureau intact |
+| 3 Microcodes | PHYSICAL, partiel | six microcodes acceptés par le PSP ; les 50 démarrages restent `NOT_RUN` |
+| 4 Première commande | PHYSICAL, partiel | mot écrit et borne rendue en 44 µs ; 200 000 soumissions justes (2,8 µs en moyenne, 13 µs au pire) ; le million reste `NOT_RUN` |
+| 5 Remise à zéro | en cours | voir « Fautes et reprise » |
+| 6 Premier programme | HOST | `programmes/fondu.s` (remplir, mélanger) et `boite.s` (flou) écrits ; `PHYSICAL: NOT_RUN` |
+
+## Fautes et reprise
+
+- **Page de secours.** `VM_L2_PROTECTION_FAULT_DEFAULT_ADDR` valait 0 dans les deux traducteurs : une écriture fautive partait à l'adresse 0 de la mémoire ordinaire. Il vise maintenant une page réservée.
+- **Une faute du VMID 0 arrête la file.** La remise à zéro des processeurs de commandes seuls (`GRBM_SOFT_RESET`) ne la relève pas.
+- **Le SMU sait remettre à zéro le bloc graphique seul** (mode 2, le choix de Linux pour cette puce) : affichage et copie continuent. Il faut ensuite refaire traducteur, microcodes et file, positions des fins de commande comprises (`calcul::ferme`).
 
 ## Point de départ
 
@@ -13,10 +29,11 @@ Puce : Ryzen 7 5800H, PCI `1002:1638` (Cezanne, firmwares `green_sardine`), gén
 | PSP : anneau de commandes, zone protégée (TMR), chargement d'un microcode signé | en service, SDMA seulement |
 | Mémoire graphique réservée par le micrologiciel | plan écrit dans `gpu/amd/memoire.rs` ; allocateur prêt et testé sur l'hôte, pas encore employé |
 | Traduction d'adresses côté MMHUB (SDMA, affichage) | un espace, VMID 0, lecture seule pour les applications |
-| Traduction d'adresses côté GFXHUB (moteur graphique) | VMID 0, table à part, toutes pages fermées ; écrite, `PHYSICAL: NOT_RUN` |
-| Microcodes RLC, PFP, ME, CE, MEC | découpés et présentés au PSP sur ordre du labo ; `PHYSICAL: NOT_RUN` |
-| Anneaux graphiques et de calcul, interruptions du GPU | **rien** ; le SDMA est suivi par lecture de sa borne |
-| Remise à zéro du moteur graphique | **rien** ; seul le chien de garde redémarre la machine |
+| Traduction d'adresses côté GFXHUB (moteur graphique) | VMID 0, table à part, toutes pages fermées ; en service sur ordre du labo |
+| Microcodes RLC, PFP, ME, CE, MEC | chargés par le PSP sur ordre du labo |
+| File de calcul | une, tenue par le noyau, sur ordre du labo |
+| Anneau graphique, interruptions du GPU | **rien** ; les bornes sont lues |
+| Remise à zéro du moteur graphique | par le SMU ; reprise complète de la file en cours d'essai ; chien de garde en dernier recours |
 
 ## Décisions
 
@@ -77,5 +94,4 @@ Minecraft demande l'étape 10 **et** un Java prouvé sur Bouchaud OS. Docker n'e
 
 - Taille de TMR nécessaire avec tous les microcodes (4 Mio réservés aujourd'hui pour le seul SDMA).
 - Mémoire graphique réellement libre au-delà des trois surfaces d'écran et de la zone SDMA.
-- Type de remise à zéro que le SMU de cette puce accepte sans perdre l'affichage.
-- Chaîne de compilation des programmes de calcul (LLVM hors machine), avec binaire et source versionnés ensemble.
+- Programmes : assemblés hors machine par `tools/gpu/assemble.sh`, source et binaire versionnés ensemble.
