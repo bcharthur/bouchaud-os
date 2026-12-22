@@ -20,6 +20,7 @@
 
 pub mod errno;
 pub mod file;
+mod futex_op;
 pub mod mem;
 pub mod net;
 mod publicites;
@@ -778,6 +779,16 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
             Some(identite) => identite.process.metadata.lock().gid as i64,
             None => task::current_process().metadata.lock().gid as i64,
         },
+        // Reel, effectif et sauve sont toujours egaux ici.
+        GETRESUID | GETRESGID => {
+            let id = avec_processus(|p| {
+                let m = p.metadata.lock();
+                if number == GETRESUID { m.uid } else { m.gid }
+            });
+            if args[..3].iter().all(|&a| user_write_u32(a, id)) { 0 } else { -errno::EFAULT }
+        }
+        // Conseil de lecture : rien a promettre, rien a refuser.
+        FADVISE64 => 0,
         SETUID | SETGID => 0,
         // BOUCHAUD_GROUPES_PROCESSUS_V1 : vrais groupes et sessions.
         SETPGID => proc::sys_setpgid(arg_pid(args[0]), arg_pid(args[1])),
@@ -1298,6 +1309,7 @@ fn sys_futex(args: [u64; 6]) -> i64 {
     const FUTEX_WAKE: u32 = 1;
     const FUTEX_REQUEUE: u32 = 3;
     const FUTEX_CMP_REQUEUE: u32 = 4;
+    const FUTEX_WAKE_OP: u32 = 5;
     const FUTEX_WAIT_BITSET: u32 = 9;
     const FUTEX_WAKE_BITSET: u32 = 10;
     const FUTEX_PRIVATE_FLAG: u32 = 128;
@@ -1383,6 +1395,21 @@ fn sys_futex(args: [u64; 6]) -> i64 {
             }
             let nr_requeue = (args[3] as u32).min(i32::MAX as u32);
             task::futex_wake(uaddr, expected.min(i32::MAX as u32).saturating_add(nr_requeue)) as i64
+        }
+        // Qt et la glibc : changer un second mot et reveiller ses attendants
+        // dans le meme appel. Sans lui, le fil reveille ne l'etait jamais.
+        FUTEX_WAKE_OP => {
+            let (second, code) = (args[4], args[5] as u32);
+            let Some(operation) = futex_op::decode(code) else { return -errno::ENOSYS };
+            if !fault_in_user_range(second, 4, true) {
+                return -errno::EFAULT;
+            }
+            let Some(ancien) = avec_processus(|p| p.mm.lock().space.modifie_u32(second, |v| operation.applique(v))) else {
+                return -errno::EFAULT;
+            };
+            let premiers = task::futex_wake(uaddr, expected);
+            let seconds = if operation.compare(ancien) { task::futex_wake(second, args[3] as u32) } else { 0 };
+            premiers as i64 + seconds as i64
         }
         _ => -errno::ENOSYS,
     }

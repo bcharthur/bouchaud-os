@@ -75,6 +75,9 @@ pub const SYSINFO: u64 = 99;
 pub const GETRUSAGE: u64 = 98;
 pub const TIMES: u64 = 100;
 pub const GETUID: u64 = 102;
+pub const GETRESUID: u64 = 118;
+pub const GETRESGID: u64 = 120;
+pub const FADVISE64: u64 = 221;
 pub const SYSLOG: u64 = 103;
 pub const GETGID: u64 = 104;
 pub const SETUID: u64 = 105;
@@ -260,6 +263,9 @@ pub fn name(number: u64) -> &'static str {
         GETRLIMIT => "getrlimit",
         SYSINFO => "sysinfo",
         GETUID => "getuid",
+        GETRESUID => "getresuid",
+        GETRESGID => "getresgid",
+        FADVISE64 => "fadvise64",
         GETGID => "getgid",
         GETEUID => "geteuid",
         GETEGID => "getegid",
@@ -399,7 +405,7 @@ pub fn print_implemented() {
         ("signaux", &[RT_SIGACTION, RT_SIGPROCMASK, RT_SIGRETURN, RT_SIGSUSPEND, RT_SIGPENDING, SIGALTSTACK, KILL, TKILL, TGKILL, PAUSE, ALARM, SETITIMER, GETITIMER]),
         ("reseau", &[SOCKET, CONNECT, BIND, SENDTO, RECVFROM, SENDMSG, RECVMSG, SENDMMSG, RECVMMSG, SHUTDOWN, GETSOCKNAME, GETPEERNAME, SOCKETPAIR, SETSOCKOPT, GETSOCKOPT]),
         ("temps", &[CLOCK_GETTIME, CLOCK_GETRES, GETTIMEOFDAY, TIME]),
-        ("systeme", &[UNAME, SYSINFO, GETRLIMIT, PRLIMIT64, GETRANDOM, GETUID, GETEUID, GETGID, GETEGID, SCHED_GETAFFINITY, SETPRIORITY, GETPRIORITY]),
+        ("systeme", &[UNAME, SYSINFO, GETRLIMIT, PRLIMIT64, GETRANDOM, GETUID, GETEUID, GETGID, GETEGID, GETRESUID, GETRESGID, SCHED_GETAFFINITY, SETPRIORITY, GETPRIORITY]),
     ];
     let mut total = 0;
     for (title, numbers) in groups.iter() {
