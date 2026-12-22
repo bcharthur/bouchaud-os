@@ -57,7 +57,9 @@ Le banc de molette a changé en cours de route : le premier (5 crans par seconde
 
 Reste lent : les rendus de la page elle-même (60 à 90 ms sur YouTube, surtout le parcours de peinture de LibWeb). Ils retardent les nouveaux contenus et les vignettes, pas le mouvement. En bout de page, l'absence d'image est normale.
 
-Lire la console : `battements` proche de la fréquence d'écran et `bloques` proche de 0 signifient que Ladybird tient la cadence ; `[LB:PAGE] occupe_pct` donne la charge du fil principal. `[LB:FRAME]` n'écrit plus qu'une image sur 64 après un moment : ne pas mesurer la cadence avec.
+**Gel de la molette, corrigé (`8a60e2f7`).** Quand une page ajoutait un écouteur de molette, le Compositor refusait tout défilement jusqu'à son prochain rendu. Page témoin (un écouteur puis 1,5 s de script, toutes les 3 s) : gel de 1,52 s avant ; 100 images/s, pire intervalle 12,3 ms après. YouTube, descente continue à 25 crans par seconde : 100 images/s, pire intervalle 13,4 ms, puis arrêt en bas de page le temps que YouTube charge la suite (vu à l'écran).
+
+Lire la console : `battements` proche de la fréquence d'écran et `bloques` proche de 0 signifient que Ladybird tient la cadence ; `[LB:PAGE] occupe_pct` donne la charge du fil principal. Molette sans effet : `butee` = bout de page, `molette_page` et `zone` = la page la traite elle-même, `attente` = servie malgré un écouteur pas encore enregistré. `[LB:FRAME]` n'écrit plus qu'une image sur 64 après un moment : ne pas mesurer la cadence avec.
 
 ## Vérifié dans l'émulateur seulement
 - Réglages : pages Services, Matériel, Écran, Wi-Fi ; volume affiché, luminosité et mode sombre actionnés ; recherche Wi-Fi et Bluetooth lancée sans radio.

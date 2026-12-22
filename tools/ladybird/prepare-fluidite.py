@@ -283,6 +283,11 @@ i64 asm_fallback_handler(VM* vm, u32 pc, u8 const* instruction)
          "    if (initial_scroll_target.blocked_by_main_thread_region || initial_scroll_target.blocked_by_wheel_event_region) {\n"
          "        ++m_molette.zone;\n        return {};\n    }\n"
          "    if (m_ecouteur_en_attente)\n        ++m_molette.attente;\n"),
+        ("    if (scroll_target.blocked_by_main_thread_region || scroll_target.blocked_by_wheel_event_region || !scroll_target.node_id.has_value()) {\n"
+         "        if (frame_to_present.has_value())\n",
+         "    if (scroll_target.blocked_by_main_thread_region || scroll_target.blocked_by_wheel_event_region || !scroll_target.node_id.has_value()) {\n"
+         "        ++m_molette.butee; // " + MARQUE + " : en bout de page, aucune zone ne defile dans ce sens\n"
+         "        if (frame_to_present.has_value())\n"),
         ("    auto async_scroll_viewport_rect = m_async_scrolling_viewport_rect;\n"
          "    auto scroll_offsets = m_async_scroll_tree.apply_scroll_delta(*scroll_target.node_id, async_scroll_delta, m_scroll_state_snapshot);\n",
          "    auto async_scroll_viewport_rect = m_async_scrolling_viewport_rect;\n"
@@ -537,6 +542,7 @@ bool CompositorState::avance_defilement_doux(Web::Compositor::CompositorContextI
 //   ecart_pire  plus long delai entre deux trames : au-dela de deux periodes
 //               d'ecran pendant une video ou un defilement, l'oeil le voit
 //   refusees    trames remises a plus tard, faute de tampon rendu
+//   molette_page, zone, butee, attente : voir ContextState::Molette
 //   battements  creneaux de l'ecran servis ; bloques : ceux ou une trame attendait
 //               encore un tampon. battements < ecran_hz : le fil a manque l'heure
 void CompositorState::note_image(ContextState const& context, ContextState::PendingFrame const& trame, MonotonicTime debut)
