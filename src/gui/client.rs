@@ -200,6 +200,9 @@ impl Client {
         }
 
         let (offre_double, mesure) = politique_surface();
+        // DOOM repeint toute sa surface a chaque rafraichissement : avec un
+        // seul tampon, le bureau lirait des images a moitie reecrites.
+        let offre_double = offre_double || chemin == "/doom";
         let surface = Surface::nouvelle_tampons(largeur, hauteur, if offre_double { 2 } else { 1 })
             .ok_or_else(|| "surface partagee impossible (memoire)".to_string())?;
         let tampons_offerts = surface.tampons;

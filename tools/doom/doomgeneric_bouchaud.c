@@ -27,6 +27,8 @@
 #define BO_GUI_CONFIGURE 0x101u
 #define BO_GUI_KEY 0x103u
 #define BO_GUI_CLOSE 0x106u
+#define BO_GUI_RELEASE 0x108u
+#define BO_CAP_TWO_BUFFERS 1u
 #define BO_MAX_PAYLOAD 4096u
 #define QUEUE_SIZE 128u
 
@@ -42,6 +44,10 @@ static unsigned q_read = 0, q_write = 0;
 static int running = 1;
 static uint32_t last_mods = 0;
 static uint32_t screen_mhz = 0;
+/* Two-buffer contract (src/gui/surface_tampons.rs): never write the buffer the
+ * desktop is showing, nor one it has not given back. */
+static uint32_t buffers = 1, back = 0;
+static int is_free[2] = {1, 1};
 
 /* Refresh rate announced by the desktop, 0 while unknown (fluide.c). */
 uint32_t bo_frequence_mhz(void) { return screen_mhz; }
@@ -142,6 +148,9 @@ static void handle_packet(uint16_t kind, const uint8_t *body, uint32_t len) {
         int down = get32(body + 16) != 0;
         sync_mods(mods);
         push_key(down, to_doom_key(code, ch));
+    } else if (kind == BO_GUI_RELEASE && len >= 8) {
+        uint32_t b = get32(body + 4);
+        if (b < buffers) is_free[b] = 1;
     } else if (kind == BO_GUI_CLOSE) {
         running = 0;
     }
@@ -197,15 +206,17 @@ void DG_Init(void) {
     }
     view_w = alloc_w;
     view_h = alloc_h;
-    size_t bytes = (size_t)stride * alloc_h;
+    buffers = env_u32("BO_SURFACE_TAMPONS", 1) == 2 ? 2 : 1;
+    size_t bytes = (size_t)stride * alloc_h * buffers;
     surface = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, sfd, 0);
     if (surface == MAP_FAILED) {
         perror("[DOOM] mmap(BO_SURFACE_FD)");
         exit(1);
     }
-    uint8_t hello[8];
+    uint8_t hello[12];
     put32(hello + 0, BO_VERSION);
     put32(hello + 4, (uint32_t)getpid());
+    put32(hello + 8, buffers == 2 ? BO_CAP_TWO_BUFFERS : 0);
     send_message(BO_GUI_HELLO, hello, sizeof(hello));
     DG_SetWindowTitle("DOOM - Freedoom Phase 1");
     fprintf(stderr, "[DOOM] BO_GUI_FD=%d size=%ux%u stride=%u active\n",
@@ -227,7 +238,15 @@ void DG_DrawFrame(void) {
     }
     if (!draw_w || !draw_h) return;
     const uint32_t left = (w - draw_w) / 2u, top = (h - draw_h) / 2u;
-    uint8_t *base = (uint8_t*)surface;
+    if (buffers == 2 && !is_free[back]) {
+        /* The desktop gives it back at its next turn; past that, this image
+         * is dropped rather than written under its eyes. */
+        struct pollfd pfd = {.fd = gui_fd, .events = POLLIN};
+        (void)poll(&pfd, 1, 5);
+        pump_gui();
+        if (!is_free[back]) return;
+    }
+    uint8_t *base = (uint8_t*)surface + (size_t)back * stride * alloc_h;
     for (uint32_t y = 0; y < h; y++) {
         uint32_t *dst = (uint32_t *)(base + (size_t)y * stride);
         if (y < top || y >= top + draw_h) {
@@ -244,12 +263,16 @@ void DG_DrawFrame(void) {
     }
     uint8_t payload[24];
     put32(payload + 0, 1); /* window */
-    put32(payload + 4, 0); /* buffer 0 (V1) */
+    put32(payload + 4, back);
     put32(payload + 8, 0); /* x */
     put32(payload + 12, 0); /* y */
     put32(payload + 16, w);
     put32(payload + 20, h);
     send_message(BO_GUI_FRAME, payload, sizeof(payload));
+    if (buffers == 2) {
+        is_free[back] = 0;
+        back ^= 1;
+    }
 }
 void DG_SleepMs(uint32_t ms) {
     struct timespec ts = {.tv_sec = ms / 1000u, .tv_nsec = (long)(ms % 1000u) * 1000000L};
