@@ -101,7 +101,7 @@ Image : un disque GPT A/B construit par `uefi-image-builder --disque-ab OUT shim
 
 | # | Étape | Preuve exigée | Échec si |
 |---|---|---|---|
-| AB1 | Boot A (META `a-bon`) | `BOUCHAUD_AB_BOOT slot=A raison=actif`, `SERVICED_HEALTH_COMMIT … already_good` | autre slot, pas de santé |
+| AB1 | Boot A (image neuve : A actif, A et B Bons) | `BOUCHAUD_AB_BOOT slot=A raison=actif`, `SERVICED_HEALTH_COMMIT … already_good` | autre slot, pas de santé |
 | AB2 | Candidat B qui panique (`banc-ab-panique`, META `b-candidat:3`) : couper le courant à chaque panique | 3 × `slot=B raison=candidat_essai_consomme`, puis `slot=A raison=rollback_candidat_epuise` | un 4e boot de B |
 | AB3 | Candidat B sain | `result=committed`, puis `slot=B raison=actif` au boot suivant | B jamais confirmé |
 | AB4 | Mise à jour par `updated` (slot inactif vide, manifeste dans le ramdisk actif) | `UPDATED_INSTALL_OK`, `UPDATED_REFUSALS_OK`, puis AB3 | refus manquant, B non bootable |

@@ -962,13 +962,19 @@ def lit_serie(dossier: Path) -> str:
 # Jugement : PUR (teste par tools/lab/test_bplab.py)
 # ---------------------------------------------------------------------------
 
+# `Raison::texte` de system/update-core/src/passage.rs.
+RAISONS_DE_REPLI = ("rollback_candidat_epuise", "rollback_non_persiste", "persistance_essai_impossible_repli_actif")
+
+
 def juge_bascule(avant: dict, apres: dict, candidat_commit: str) -> str:
     """Que s'est-il passe entre deux `update status` ? Rien n'est suppose.
 
     INJOIGNABLE   aucune reponse apres l'attente
     NON_INSTALLE  meme demarrage : l'agent n'a rien installe (refus, reseau...)
     RECOVERY      le chargeur a demarre RECOVERY
-    ROLLBACK      nouveau demarrage, mais pas sur le candidat (retour A/B)
+    ROLLBACK      nouveau demarrage, mais pas sur le candidat (retour A/B) :
+                  autre SHA, ou le chargeur dit lui-meme avoir renonce au
+                  candidat (le seul indice si les deux ont le meme SHA)
     SANS_SANTE    le candidat tourne mais n'a pas confirme sa sante
     CANDIDAT_SAIN le candidat tourne et sa sante est confirmee
     """
@@ -978,6 +984,8 @@ def juge_bascule(avant: dict, apres: dict, candidat_commit: str) -> str:
         return "NON_INSTALLE"
     if apres.get("recovery"):
         return "RECOVERY"
+    if apres.get("boot_reason") in RAISONS_DE_REPLI:
+        return "ROLLBACK"
     demarre = str(apres.get("build_commit") or "")
     if len(demarre) < 7 or not candidat_commit.startswith(demarre):
         return "ROLLBACK"

@@ -164,25 +164,28 @@ if [ "$LAB_COMPLET" = 1 ]; then
 fi
 cp "$WORK/systeme/etc/bouchaud/composants" "$OUT/composants.txt"
 
-# Boot actif A connu bon, B sain mais non candidat ; pas de mise à jour fantôme.
+# BOUCHAUD_RELEASE_V1 : l'image d'UN slot, telle que --disque-ab la pose --
+# la charge utile d'une mise a jour (ce que `updated` ecrit dans le slot
+# inactif et que le manifeste signe nomme).
+"$BUILDER" --image-slot "$OUT/slot-a" "$OUT/system-slot.img"
+"$BUILDER" --image-slot "$OUT/slot-b" "$WORK/system-b.img"
+empreinte() { sha256sum "$1" | cut -d' ' -f1; }
+# A actif, B Bon lui aussi : c'est le meme systeme complet. Declare vide, il
+# laissait une cle neuve sans aucun retour possible depuis la recovery.
 rustc +"$TOOLCHAIN" --edition 2021 -O tools/update/meta.rs -o "$WORK/meta"
-"$WORK/meta" a-bon "$OUT/meta.img"
+"$WORK/meta" b-bon "$OUT/meta.img" "$(empreinte "$OUT/system-slot.img")" "$(empreinte "$WORK/system-b.img")"
 "$BUILDER" --disque-ab "$OUT/disque-ab.img" "$SHIM" "$OUT/meta.img" \
   "$OUT/slot-a" "$OUT/slot-b" "$OUT/recovery" > "$OUT/disposition.txt"
 # BOUCHAUD_LIVRAISON_V1 : une image de RELEASE (BO_SEQUENCE > 0) porte son
-# registre anti-retour : slot A = release N, plancher = N (META blocs 3-4,
+# registre anti-retour : slots A et B = release N, plancher = N (META blocs 3-4,
 # encodeur independant d'update-core). Sans lui, un systeme fraichement
 # installe se croirait en release 0 et l'agent OTA lui reproposerait sa
 # propre release. Build de developpement (sequence 0) : registre vierge.
 if [ "${BO_SEQUENCE:-0}" -gt 0 ]; then
   lba_meta=$(sed -n 's/.*nom=BOUCHAUD-META premier_lba=\([0-9]*\).*/\1/p' "$OUT/disposition.txt")
   [ -n "$lba_meta" ] || { echo "TRIGKEY_AB_REFUSE meta_introuvable" >&2; exit 2; }
-  python3 tools/update/pose_anti_retour.py "$OUT/disque-ab.img" "$lba_meta" "$BO_SEQUENCE"
+  python3 tools/update/pose_anti_retour.py "$OUT/disque-ab.img" "$lba_meta" "$BO_SEQUENCE" "$BO_SEQUENCE"
 fi
-# BOUCHAUD_RELEASE_V1 : l'image d'UN slot, telle que --disque-ab la pose --
-# la charge utile d'une mise a jour (ce que `updated` ecrit dans le slot
-# inactif et que le manifeste signe nomme).
-"$BUILDER" --image-slot "$OUT/slot-a" "$OUT/system-slot.img"
 if [ "$PROFIL" = lab ]; then
   # Le GUID grave dans le noyau, pose sur le disque, relu sur le disque : les
   # trois doivent concorder, sinon la cle serait en lecture seule (ou pire,

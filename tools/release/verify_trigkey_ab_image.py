@@ -9,8 +9,11 @@ import hashlib
 import io
 import json
 import os
+import re
+import struct
 import sys
 import tarfile
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -59,6 +62,33 @@ def composants(out: Path) -> dict[str, str]:
     return dict(l.split("=", 1) for l in p.read_text().splitlines() if "=" in l)
 
 
+def verifie_retour(out: Path) -> None:
+    """Le disque permet le retour au slot B : A actif, A et B Bons, et leurs
+    empreintes sont celles du contenu reellement pose. Decodeur independant de
+    system/update-core/src/ab.rs."""
+    places = {n: (int(l) * 512, int(o)) for n, l, o in re.findall(
+        r"nom=(\S+) premier_lba=(\d+) octets=(\d+)", (out / "disposition.txt").read_text())}
+    with (out / "disque-ab.img").open("rb") as f:
+        f.seek(places["BOUCHAUD-META"][0])
+        o = f.read(96)
+        if o[:8] != b"BOAB0001" or struct.unpack("<I", o[92:])[0] != zlib.crc32(o[:92]):
+            raise ValueError("META illisible")
+        if o[16] != 0 or o[18:22] != b"\x02\0\x02\0":
+            raise ValueError("META : A actif, A et B Bons attendus")
+        for nom, attendu in (("BOUCHAUD-SYS-A", o[24:56]), ("BOUCHAUD-SYS-B", o[56:88])):
+            debut, reste = places[nom]
+            f.seek(debut)
+            somme = hashlib.sha256()
+            while reste:
+                bloc = f.read(min(reste, 1 << 20))
+                if not bloc:
+                    raise ValueError(f"{nom} tronque")
+                somme.update(bloc)
+                reste -= len(bloc)
+            if somme.digest() != attendu:
+                raise ValueError(f"{nom} : empreinte differente de META")
+
+
 def verify(out: Path, commit: str) -> dict:
     if len(commit) != 40 or any(c not in "0123456789abcdef" for c in commit):
         raise ValueError("SHA commit invalide")
@@ -72,6 +102,7 @@ def verify(out: Path, commit: str) -> dict:
     b = check_tar(out / "slot-b" / "ramdisk")
     if a != b:
         raise ValueError("slots A/B : services différents")
+    verifie_retour(out)
     return {
         "schema": "trigkey-ab-build/1",
         "commit": commit,

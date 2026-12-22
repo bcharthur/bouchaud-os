@@ -63,6 +63,13 @@ class JugeBascule(unittest.TestCase):
         apres = {"boot_id": 8, "build_commit": SHA[:12], "recovery": True}
         self.assertEqual(bplab.juge_bascule(self.avant, apres, SHA), "RECOVERY")
 
+    def test_meme_sha_abandonne_par_le_chargeur(self):
+        # Trigkey, 22/12/2026 : candidat et systeme sain au meme commit.
+        apres = {"boot_id": 8, "build_commit": SHA[:12], "health_confirmed": True, "boot_reason": "rollback_candidat_epuise"}
+        self.assertEqual(bplab.juge_bascule(self.avant, apres, SHA), "ROLLBACK")
+        apres["boot_reason"] = "candidat_essai_consomme"
+        self.assertEqual(bplab.juge_bascule(self.avant, apres, SHA), "CANDIDAT_SAIN")
+
     def test_candidat_sain(self):
         apres = {"boot_id": 8, "build_commit": SHA[:12], "health_confirmed": True}
         self.assertEqual(bplab.juge_bascule(self.avant, apres, SHA), "CANDIDAT_SAIN")

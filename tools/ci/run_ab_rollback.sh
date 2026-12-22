@@ -11,6 +11,9 @@
 #   meta-2     both copies corrupted -> RECOVERY_REQUIRED, nothing booted
 #   sante      slot B = good system (serviced + healthd in its ramdisk):
 #              serviced declares health -> the candidate is COMMITTED
+#   ramdisk-altere  slot B = good kernel, but ONE byte of its zstd ramdisk is
+#              flipped: the kernel refuses it (never a partial system), no
+#              commit, rollback to A
 #   sans-vidange  with BO_AB_SUPPORT=usb: slot B = good system whose USB
 #              key refuses SYNCHRONIZE CACHE -> no commit ever, rollback to A
 #   seconde-cle   with BO_AB_SUPPORT=usb-deux: the A/B key flushes, a second
@@ -25,6 +28,11 @@
 # BO_AB_SUPPORT=nvme|usb|usb-deux selects the disk transport (default nvme);
 # usb-deux adds a second, blank USB key on port 2.
 #
+# BO_AB_RAMDISK=tar|zstd: how each slot carries its system (default tar, the
+# production format; zstd is what the complete images ship,
+# BOUCHAUD_RAMDISK_ZSTD_V1). With zstd, every slot that reaches a health
+# verdict must also have printed that it decoded a zstd ramdisk.
+#
 # Each "boot" is a fresh QEMU process on the SAME disk image (state persists
 # between boots exactly as it would on a disk). A candidate failure ends by
 # KILLING QEMU (SIGKILL): a power cut, never a clean shutdown. The loader
@@ -35,6 +43,7 @@
 #   meta-2        : RECOVERY_REQUIRED, no kernel ever starts
 #   sante         : B+ B=        (committed, then B is the good active slot)
 #   sante-ko      : B- B- B- A= A=
+#   ramdisk-altere: Bx Bx Bx A= A=   (Bx: ramdisk refused by its checksum)
 #   mise-a-jour   : A* B+ B=     (A*: install + every refusal observed)
 #   sans-cle      : A0 A=        a RELEASE build (no feature banc-cle-dev, no
 #                                key): the kernel trusts 0 keys, begin is
@@ -58,7 +67,7 @@
 # not start, or a kernel started under RECOVERY_REQUIRED is red.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-SCENARIO=${1:?usage: run_ab_rollback.sh panique|gel|meta-0|meta-1|meta-2|sante|sante-ko|sans-vidange|seconde-cle|mise-a-jour|mise-a-jour-morts|sans-cle|ota-verifie|ota-complet|ota-rollback|ota-reseau|recovery-requise|recovery-rollback|echecs-repetes [OUT]}
+SCENARIO=${1:?usage: run_ab_rollback.sh panique|gel|meta-0|meta-1|meta-2|sante|sante-ko|ramdisk-altere|sans-vidange|seconde-cle|mise-a-jour|mise-a-jour-morts|sans-cle|ota-verifie|ota-complet|ota-rollback|ota-reseau|recovery-requise|recovery-rollback|echecs-repetes [OUT]}
 OTA_COMPLET=0; case "$1" in ota-complet|ota-rollback|ota-reseau) OTA_COMPLET=1 ;; esac
 # Demarrage ou l'agent installe et redemarre vers B (ota-reseau : le second).
 BOOT_INSTALLE=1; [ "$1" = ota-reseau ] && BOOT_INSTALLE=2
@@ -74,6 +83,9 @@ if [ "$SCENARIO" = mise-a-jour-morts ]; then SCENARIO=mise-a-jour; VARIANTE=mort
 OUT=${2:-target/ab-rollback-$SCENARIO}
 TOOLCHAIN=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
 FEATURES=uefi-boot,reference-bringup,reference-desktop
+FORMAT_RAMDISK=${BO_AB_RAMDISK:-tar}
+[ "$SCENARIO" = ramdisk-altere ] && FORMAT_RAMDISK=zstd
+case "$FORMAT_RAMDISK" in tar|zstd) ;; *) echo "BO_AB_RAMDISK inconnu : $FORMAT_RAMDISK" >&2; exit 2 ;; esac
 # BO_QEMU_KVM=1 : sous KVM (meme verdict, plus vite sur un poste de travail).
 ACCEL=(-cpu max); [ "${BO_QEMU_KVM:-0}" = 1 ] && ACCEL=(-enable-kvm -cpu host)
 BOOT_DELAI_S=${BO_AB_BOOT_S:-150}
@@ -87,6 +99,7 @@ case "$SCENARIO" in
   meta-2) MAUVAIS=panique; META_SPEC=corrompu:2; ATTENDU="RECOVERY" ;;
   sante) MAUVAIS=bon; META_SPEC=b-candidat:3; ATTENDU="B+ B="; BOOT_DELAI_S=${BO_AB_BOOT_S:-300} ;;
   sante-ko) MAUVAIS=bon; META_SPEC=b-candidat:3; ATTENDU="B- B- B- A= A="; BOOT_DELAI_S=${BO_AB_BOOT_S:-300} ;;
+  ramdisk-altere) MAUVAIS=bon; META_SPEC=b-candidat:3; ATTENDU="Bx Bx Bx A= A="; BOOT_DELAI_S=${BO_AB_BOOT_S:-300} ;;
   # Temoin negatif de BOUCHAUD_USB_VIDANGE_REELLE_V1 (a jouer avec
   # BO_AB_SUPPORT=usb) : B est un bon systeme, mais son support refuse
   # SYNCHRONIZE CACHE. Aucun commit ne doit avoir lieu : B- trois fois, puis A.
@@ -249,8 +262,12 @@ with tarfile.open(out, "w", format=tarfile.USTAR_FORMAT) as t:
         i.mode = 0o755 if name.startswith("bin/") else 0o644
         t.addfile(i, io.BytesIO(data))
 PY
+  # Les memes options que build_trigkey_ab_image.sh.
+  if [ "$FORMAT_RAMDISK" = zstd ]; then
+    zstd -q -19 --long=24 -T4 --check -f "$1" -o "$1.zst" && mv "$1.zst" "$1"
+  fi
 }
-case "$SCENARIO" in sante|sante-ko|sans-vidange|seconde-cle|mise-a-jour|sans-cle|ota-verifie|ota-complet|ota-rollback|ota-reseau|recovery-rollback|echecs-repetes)
+case "$SCENARIO" in sante|sante-ko|ramdisk-altere|sans-vidange|seconde-cle|mise-a-jour|sans-cle|ota-verifie|ota-complet|ota-rollback|ota-reseau|recovery-rollback|echecs-repetes)
   # The system userland of each slot: serviced (system supervisor) and its
   # critical services (health contract v3: healthd, updated, logd). In sante-ko the
   # CANDIDATE's critical service fails.
@@ -333,6 +350,11 @@ case "$SCENARIO" in sante|sante-ko|sans-vidange|seconde-cle|mise-a-jour|sans-cle
       "update/manifest-materiel=$OUT/manifest-materiel" "update/manifest-materiel.sig=$OUT/manifest-materiel.sig"
   else
     ramdisk "$OUT/slot-a/ramdisk" $systeme "bin/healthd=$critique_a"
+  fi
+  if [ "$SCENARIO" = ramdisk-altere ]; then
+    # Un octet, au milieu des donnees compressees : l'en-tete reste valide.
+    python3 -c 'import sys
+p = sys.argv[1]; d = bytearray(open(p, "rb").read()); d[len(d) // 2] ^= 0x01; open(p, "wb").write(d)' "$OUT/slot-b/ramdisk"
   fi
   ;;
 esac
@@ -634,7 +656,14 @@ for i in $(seq 1 "$nb"); do
       [ "$vivante" = 1 ] || break
       sleep 1; continue
     fi
-    case "$SCENARIO" in sante|sante-ko|sans-vidange|seconde-cle|mise-a-jour|sans-cle|ota-complet|ota-rollback|ota-reseau|recovery-rollback|echecs-repetes)
+    case "$SCENARIO" in sante|sante-ko|ramdisk-altere|sans-vidange|seconde-cle|mise-a-jour|sans-cle|ota-complet|ota-rollback|ota-reseau|recovery-rollback|echecs-repetes)
+      # Bx : ramdisk refuse. Une promotion malgre le refus serait un B+ / B=.
+      if [ "$SCENARIO" = ramdisk-altere ] && [ "$slot" = B ] && grep -aq "BOUCHAUD_RAMDISK_REFUS format=zstd" <<< "$propre" \
+         && ! grep -aqE "result=(committed|already_good)" <<< "$propre"; then
+        sleep 5   # laisser au noyau l'occasion de se declarer sain a tort
+        if grep -aqE "result=(committed|already_good)" "$log"; then verdict="B+"; else verdict="Bx"; fi
+        break
+      fi
       if [ -n "$slot" ] && grep -aq "result=committed" <<< "$propre"; then
         # Couper à la première ligne détruisait la seconde (run 41898808040,
         # #248 : `B+ B=` puis etat_apres_commit en échec). Si elle ne vient
@@ -662,6 +691,11 @@ for i in $(seq 1 "$nb"); do
   [ -n "$verdict" ] || verdict="AUCUN(slot=${slot:-?})"
   # QEMU qui refuse ses arguments n'ecrit rien sur la serie : sa raison ici.
   [ -s "$OUT/qemu-$i.err" ] && awk -v n="$i" 'NR <= 5 { print "AB_QEMU_ERR n=" n " " $0 }' "$OUT/qemu-$i.err"
+  # BOUCHAUD_RAMDISK_ZSTD_V1 : un verdict de sante obtenu sans avoir decode un
+  # ramdisk zstd ne prouverait rien sur ce format.
+  if [ "$FORMAT_RAMDISK" = zstd ] && [[ "$verdict" =~ ^[AB][-+=*]$ ]] && ! grep -aq "BOUCHAUD_RAMDISK_CLAIR format=zstd" "$log"; then
+    verdict="$verdict(ramdisk_non_zstd)"
+  fi
   raison=$(sed 's/\x1b\[[0-9;]*m//g' "$log" | tr -d '\r' | grep -aoE "BOUCHAUD_AB_(BOOT slot=[AB] raison=[a-z_]+|RECOVERY_REQUIRED raison=[a-z_]+)" | tail -1 || true)
   echo "AB_BOOT n=$i verdict=$verdict ${raison}"
   sequence+=("$verdict")

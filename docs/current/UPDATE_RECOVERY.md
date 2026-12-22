@@ -196,6 +196,7 @@ Politique :
 - Le commit de santé prend le **même verrou** (`SERIALISE`) que `begin`, `write`, `verify` et `finish`, pour toute la lecture-modification-écriture de META. Un `finish` en vol ne peut donc pas réécrire un registre lu avant que le plancher monte.
 - Le **commit de santé** élève le plancher à la release du slot qui tourne. Il ne le fait jamais descendre et il est idempotent : une coupure entre le commit A/B et l'écriture du plancher est réparée au prochain démarrage confirmé.
 - Le **rollback local** (A/B ou `rollback --confirme`) n'est pas affecté.
+- Une **image complète neuve** (clé) porte le même système dans A et B, tous deux déclarés Bons : le retour est possible avant toute mise à jour. Une **installation interne neuve** n'écrit que A ; son seul secours est la recovery, jusqu'à la première mise à jour.
 
 ### Preuves
 
