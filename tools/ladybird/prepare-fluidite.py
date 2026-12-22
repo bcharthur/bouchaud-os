@@ -15,8 +15,10 @@ barre YouTube, refait a chaque image de la video).
    reduite (`chrome/FlouReduit.h`, fidelite prouvee par `test_flou_reduit.cpp`).
 4. Calques : une ombre de texte ou une opacite n'efface et ne recopie plus que
    la surface qu'elle occupe.
-5. Plantage LibJS « instruction invalide » : la console dit d'ou vient le code.
-6. Console : `[LB:CADENCE]` (Compositor) et `[LB:PAGE]` (WebContent), une ligne
+5. Dessin : la page est enregistree une fois puis dessinee par bandes sur
+   plusieurs coeurs (`chrome/DessinParallele.h`, `test_dessin_parallele.cpp`).
+6. Plantage LibJS « instruction invalide » : la console dit d'ou vient le code.
+7. Console : `[LB:CADENCE]` (Compositor) et `[LB:PAGE]` (WebContent), une ligne
    par seconde d'activite : images, cause, surface repeinte, cout moyen et pire.
 
 Ancres strictes, fail-closed, idempotent.
@@ -217,11 +219,25 @@ i64 asm_fallback_handler(VM* vm, u32 pc, u8 const* instruction)
     VERIFY_NOT_REACHED();
 """),
     ],
+    "Libraries/LibGfx/PaintingSurface.h": [
+        ("    SkCanvas& canvas() const;\n",
+         "    SkCanvas& canvas() const;\n"
+         "    // " + MARQUE + " : les commandes vont a cette toile (un enregistreur), nul = la surface.\n"
+         "    void detourne_vers(SkCanvas* toile) { m_toile_detournee = toile; }\n"),
+        ("    NonnullOwnPtr<Impl> m_impl;\n", "    NonnullOwnPtr<Impl> m_impl;\n    SkCanvas* m_toile_detournee { nullptr };\n"),
+    ],
+    "Libraries/LibGfx/PaintingSurface.cpp": [
+        ("SkCanvas& PaintingSurface::canvas() const\n{\n",
+         "SkCanvas& PaintingSurface::canvas() const\n{\n    if (m_toile_detournee) // " + MARQUE + "\n        return *m_toile_detournee;\n"),
+    ],
     "Services/Compositor/ContextState.h": [
         ("    Optional<Gfx::IntRect> video_present_rect() const;\n",
          "    Optional<Gfx::IntRect> video_present_rect() const;\n"
          "    // " + MARQUE + " : ce qu'une nouvelle image de cette video change a l'ecran.\n"
          "    Gfx::IntRect video_damage_rect(Media::VideoSinkHandle, Gfx::IntRect viewport_rect) const;\n"),
+        ("    void paint_current_display_list(",
+         "    bool dessine_en_bandes(Web::Painting::DisplayListPlayerSkia&, Gfx::PaintingSurface&, Gfx::IntRect zone, u32 fond, Function<void(Gfx::PaintingSurface&)> const& page) const;\n"
+         "    void paint_current_display_list("),
     ],
     "Services/Compositor/ContextState.cpp": [
         ("Optional<ContextState::PreparedFrame> ContextState::prepare_frame(",
@@ -309,7 +325,36 @@ Gfx::IntRect ContextState::video_damage_rect(Media::VideoSinkHandle handle, Gfx:
 }
 
 Optional<ContextState::PreparedFrame> ContextState::prepare_frame("""),
-        ("#include <core/SkImage.h>\n", "#include <core/SkImage.h>\n#include <core/SkImageFilter.h>\n"),
+        ("#include <core/SkImage.h>\n", "#include <core/SkImage.h>\n#include <core/SkImageFilter.h>\n#include <core/SkBBHFactory.h>\n#include <core/SkPictureRecorder.h>\n#include <Compositor/DessinParallele.h>\n"),
+        ("void ContextState::paint_current_display_list(",
+         """// BOUCHAUD_FLUIDITE_V1
+//
+// Enregistre la page puis la dessine sur plusieurs coeurs. Faux : a dessiner
+// comme avant (petite zone, GPU, ou une commande qui relit l'ecran).
+bool ContextState::dessine_en_bandes(Web::Painting::DisplayListPlayerSkia& lecteur, Gfx::PaintingSurface& surface, Gfx::IntRect zone, u32 fond, Function<void(Gfx::PaintingSurface&)> const& page) const
+{
+    static DessinParallele moteur;
+    zone.intersect(surface.rect());
+    if (surface.skia_backend_context() || static_cast<i64>(zone.width()) * zone.height() < DessinParallele::PIXELS_MIN)
+        return false;
+    auto const relectures = lecteur.mesure_flou().nombre;
+    SkPictureRecorder enregistreur;
+    SkRTreeFactory arbre;
+    surface.detourne_vers(enregistreur.beginRecording(SkRect::MakeXYWH(zone.x(), zone.y(), zone.width(), zone.height()), &arbre));
+    page(surface);
+    surface.detourne_vers(nullptr);
+    auto const image = enregistreur.finishRecordingAsPicture();
+    if (lecteur.mesure_flou().nombre != relectures)
+        return false;
+    return moteur.dessine(surface.sk_surface(), *image, SkIRect::MakeXYWH(zone.x(), zone.y(), zone.width(), zone.height()), fond);
+}
+
+void ContextState::paint_current_display_list("""),
+        ("    auto& canvas = surface.canvas();\n    auto save_count = canvas.save();\n    if (damage_rect.has_value()) {\n",
+         "    // " + MARQUE + "\n"
+         "    if (damage_rect.has_value() && dessine_en_bandes(display_list_player, surface, *damage_rect, surface_clear_color, paint_display_list))\n"
+         "        return;\n\n"
+         "    auto& canvas = surface.canvas();\n    auto save_count = canvas.save();\n    if (damage_rect.has_value()) {\n"),
         ("#include <AK/Math.h>\n", "#include <AK/Math.h>\n#include <LibGfx/Filter.h>\n#include <LibWeb/Painting/DisplayListCommand.h>\n"),
     ],
     "Services/Compositor/CompositorState.h": [
@@ -427,8 +472,8 @@ void CompositorState::schedule_present_frame(Web::Compositor::CompositorContextI
     ],
 }
 
-(racine / "Libraries/LibGfx/FlouReduit.h").write_text(
-    (Path(__file__).parent / "chrome/FlouReduit.h").read_text(encoding="utf-8"), encoding="utf-8")
+for nom, cible in (("FlouReduit.h", "Libraries/LibGfx"), ("DessinParallele.h", "Services/Compositor")):
+    (racine / cible / nom).write_text((Path(__file__).parent / "chrome" / nom).read_text(encoding="utf-8"), encoding="utf-8")
 
 for nom, remplacements in MODIFICATIONS.items():
     fichier = racine / nom
