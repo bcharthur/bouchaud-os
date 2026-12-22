@@ -177,6 +177,13 @@ mod materiel {
     }
 
     /// Horloge pixel de la sortie, pour la position du curseur materiel.
+    /// L'ecran a-t-il manque de donnees depuis le dernier appel ? (HUBP, OPTC)
+    pub fn releve_manques() -> Option<(bool, bool)> {
+        let r = Registres::ouvre()?;
+        let m = manques(r);
+        efface_manques(r);
+        Some(m)
+    }
     /// L'ecran attend d'etre confirme : secondes restantes.
     pub fn a_confirmer() -> Option<u64> {
         echeance_ns().map(|l| l.saturating_sub(monotonic_ns()).div_ceil(1_000_000_000))
@@ -612,7 +619,7 @@ mod materiel {
     }
 }
 #[cfg(not(test))]
-pub use materiel::{a_confirmer, alterne, demande, echeance_ns, pixel_khz, releve_json, sert};
+pub use materiel::{a_confirmer, alterne, demande, echeance_ns, pixel_khz, releve_json, releve_manques, sert};
 
 #[cfg(test)]
 mod tests {

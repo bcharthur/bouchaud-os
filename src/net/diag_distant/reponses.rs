@@ -338,6 +338,7 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
         Commande::DcnMode { action, delai_s } => {
             if action == 5 {
                 crate::gui::mesures_sortie::reference::remet_a_zero();
+                crate::drivers::dcn_mode::releve_manques();
             } else if action != 0 {
                 let ok = if action >= 6 {
                     crate::drivers::dcn_echange::demande(action == 6)

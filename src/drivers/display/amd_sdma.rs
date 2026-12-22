@@ -128,6 +128,8 @@ mod materiel {
         copie_us: u64,
         processeur_us: u64,
         verdict: &'static str,
+        /// L'ecran a manque de donnees : avant l'etape, pendant.
+        affame: [bool; 2],
     }
     #[derive(Default, Clone, Copy)]
     struct Anneau {
@@ -669,7 +671,13 @@ mod materiel {
             e.verdict = "retire";
             return;
         }
+        let affame = || {
+            pause(50);
+            crate::drivers::dcn_mode::releve_manques().is_some_and(|m| m.0 || m.1)
+        };
+        e.affame[0] = affame();
         e.verdict = match joue(e, etape) { Ok(v) | Err(v) => v };
+        e.affame[1] = affame();
         crate::platform::pc::chien_fch::desarme();
         crate::serial_println!("BOUCHAUD_SDMA etape={} verdict={} remplissage_us={} copie_us={}", etape, e.verdict, e.remplissage_us, e.copie_us);
     }
@@ -677,8 +685,8 @@ mod materiel {
     pub fn releve_json(t: &mut impl Write) {
         let mut garde = ETAT.lock();
         let e = garde.get_or_insert_with(|| Etat { verdict: "jamais-essaye", ..Etat::default() });
-        let _ = write!(t, ",\"verdict\":\"{}\",\"smu\":{},\"psp\":{},\"microcode\":{},\"pret\":{},\"commandes\":{},\"octets\":{},\"remplissage_us\":{},\"copie_us\":{},\"processeur_us\":{},\"rectangle_us\":{},\"retour_us\":{},\"en_service\":{},\"pannes\":{},\"trames\":{},\"zones\":{},\"points\":{},\"attente_ns\":{},\"comparaisons\":{},\"points_faux\":{}",
-            e.verdict, e.smu, e.psp, e.charge, e.pret, e.commandes, e.octets, e.remplissage_us, e.copie_us, e.processeur_us, e.rectangle_us, e.retour_us,
+        let _ = write!(t, ",\"verdict\":\"{}\",\"affame_avant\":{},\"affame_pendant\":{},\"smu\":{},\"psp\":{},\"microcode\":{},\"pret\":{},\"commandes\":{},\"octets\":{},\"remplissage_us\":{},\"copie_us\":{},\"processeur_us\":{},\"rectangle_us\":{},\"retour_us\":{},\"en_service\":{},\"pannes\":{},\"trames\":{},\"zones\":{},\"points\":{},\"attente_ns\":{},\"comparaisons\":{},\"points_faux\":{}",
+            e.verdict, e.affame[0], e.affame[1], e.smu, e.psp, e.charge, e.pret, e.commandes, e.octets, e.remplissage_us, e.copie_us, e.processeur_us, e.rectangle_us, e.retour_us,
             en_service(), PANNES.load(Relaxed), TRAMES.load(Relaxed), ZONES.load(Relaxed), POINTS.load(Relaxed), ATTENTE_NS.load(Relaxed), COMPARAISONS.load(Relaxed), POINTS_FAUX.load(Relaxed));
         let Ok(g) = ouvre() else { return };
         for (nom, reg) in [("fb_bas", MMHUB + 0x82c), ("fb_haut", MMHUB + 0x82d), ("fb_decalage", MMHUB + 0x817),
