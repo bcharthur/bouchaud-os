@@ -74,11 +74,11 @@ const USER_RESERVE_MAX: u64 = 4 * 1024 * 1024 * 1024;
 /// mappee a `PHYS_OFFSET` (feature `map_physical_memory` du bootloader).
 // BOUCHAUD_RAMDISK_GZIP_V1 -- la plage physique du ramdisk decompresse.
 //
-// Le ramdisk du LAB complet (Ladybird) est un gzip : ~216 Mio en clair, dont
+// Le ramdisk du LAB complet (Ladybird) est compresse : ~245 Mio en clair, dont
 // un executable de 183 Mio qui doit rester CONTIGU (l'index du ramdisk pointe
 // dans l'archive). Le tas ne sert pas plus de 128 Mio d'un tenant. Comme
 // `memblock` pour un initrd, on preleve donc, AVANT de donner la memoire aux
-// allocateurs, une plage contigue de la taille annoncee par le gzip, en haut
+// allocateurs, une plage contigue de la taille annoncee par l'en-tete, en haut
 // de la plus grande region utilisable hors tas et hors reserve DMA32. Elle
 // n'est rendue a personne : le systeme de fichiers racine y vit.
 static RESERVE_RAMDISK_DEBUT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
@@ -104,10 +104,7 @@ fn taille_ramdisk_clair(boot: &BootInfo) -> u64 {
     // SAFETY: plage projetee par le chargeur (BootInfo), lue avant toute
     // modification des tables.
     let brut = unsafe { core::slice::from_raw_parts(r.address as *const u8, r.byte_len) };
-    if brut[0] != 0x1f || brut[1] != 0x8b {
-        return 0;
-    }
-    match crate::net::encoding::inflate::gzip_taille_annoncee(brut) {
+    match crate::fs::tar::ramdisk_taille_annoncee(brut) {
         Some(n) => ((n as u64) + 0xFFF) & !0xFFF,
         None => 0,
     }

@@ -76,7 +76,7 @@ esac
 # BOUCHAUD_LAB_COMPLET_V1 : deux profils LAB. Minimal (defaut) : noyau,
 # services, pilotes, reprise -- rapide. Complet (BO_LAB_COMPLET=1) : le systeme
 # utilisable, Ladybird compris, sous forme multi-appels strippee et ramdisk
-# gzip (BOUCHAUD_RAMDISK_GZIP_V1) pour tenir dans le slot de 107 Mio.
+# zstd (BOUCHAUD_RAMDISK_ZSTD_V1) pour tenir dans le slot de 107 Mio.
 LAB_COMPLET=${BO_LAB_COMPLET:-0}
 if [ "$LAB_COMPLET" = 1 ]; then
   [ "$PROFIL" != production ] || { echo "TRIGKEY_AB_REFUSE lab_complet_hors_profil_lab" >&2; exit 2; }
@@ -154,8 +154,12 @@ cp "$OUT/slot-a/kernel-x86_64" "$OUT/slot-a/boot.json" "$WORK/systeme/install/"
 # Tar USTAR deterministe (tools/release/tar_systeme.py) : le meme pour A et B.
 python3 tools/release/tar_systeme.py "$WORK/systeme" "$OUT/slot-a/ramdisk" "$OUT/slot-b/ramdisk"
 if [ "$LAB_COMPLET" = 1 ]; then
-  # Deterministe (-n : ni nom ni date) ; le noyau verifie longueur et CRC32.
-  for s in slot-a slot-b; do gzip -9 -n -c "$OUT/$s/ramdisk" > "$OUT/$s/ramdisk.gz" && mv "$OUT/$s/ramdisk.gz" "$OUT/$s/ramdisk"; done
+  # Deterministe a nombre de fils fixe ; le noyau verifie longueur et somme de
+  # controle. --long=24 : fenetre de 16 Mio, le maximum accepte au demarrage
+  # (system/ramdisk-core, FENETRE_MAX).
+  zstd -q -19 --long=24 -T4 --check -f "$OUT/slot-a/ramdisk" -o "$OUT/slot-a/ramdisk.zst"
+  mv "$OUT/slot-a/ramdisk.zst" "$OUT/slot-a/ramdisk"
+  cp "$OUT/slot-a/ramdisk" "$OUT/slot-b/ramdisk"
   grep -q '^ladybird=present' "$WORK/systeme/etc/bouchaud/composants" || { echo "TRIGKEY_AB_REFUSE lab_complet_sans_ladybird" >&2; exit 2; }
 fi
 cp "$WORK/systeme/etc/bouchaud/composants" "$OUT/composants.txt"

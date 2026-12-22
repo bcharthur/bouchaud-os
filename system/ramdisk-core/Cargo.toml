@@ -1,0 +1,13 @@
+[package]
+name = "bouchaud-ramdisk-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Decompression verifiee du systeme d'un slot A/B (no_std)"
+
+[dependencies]
+# Decodeur zstd en Rust pur (MIT), sans bibliotheque C.
+ruzstd = { version = "=0.9.1", default-features = false, features = ["hash"] }
+
+# Hors du workspace du noyau, comme update-core : `cargo test` dans ce dossier.
+[workspace]

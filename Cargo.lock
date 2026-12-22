@@ -81,6 +81,7 @@ dependencies = [
  "bootloader",
  "bootloader_api",
  "bouchaud-pkg-core",
+ "bouchaud-ramdisk-core",
  "bouchaud-update-core",
  "ccm",
  "fontdue",
@@ -98,6 +99,13 @@ name = "bouchaud-pkg-core"
 version = "0.1.0"
 dependencies = [
  "bouchaud-update-core",
+]
+
+[[package]]
+name = "bouchaud-ramdisk-core"
+version = "0.1.0"
+dependencies = [
+ "ruzstd",
 ]
 
 [[package]]
@@ -374,6 +382,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
 
 [[package]]
+name = "ruzstd"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
+dependencies = [
+ "twox-hash",
+]
+
+[[package]]
 name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -462,6 +479,12 @@ name = "ttf-parser"
 version = "0.21.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2c591d83f69777866b9126b24c6dd9a18351f177e49d625920d19f989fd31cf8"
+
+[[package]]
+name = "twox-hash"
+version = "2.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
 
 [[package]]
 name = "typenum"

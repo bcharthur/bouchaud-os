@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 const MIB: u64 = 1024 * 1024;
 const FAT_MIN_HEADROOM: u64 = 64 * MIB;
+const SLOT_MARGE_ALERTE: u64 = 10 * MIB;
 const BLACKBOX_PARTITION_BYTES: u64 = 32 * MIB; // BOUCHAUD_TRIGKEY_BLACKBOX_V1
 
 fn round_up_mib(value: u64) -> u64 { ((value + MIB - 1) / MIB) * MIB }
@@ -264,6 +265,10 @@ fn fat_depuis_taille(fichiers: &[(&str, &Path)], sortie: &Path, fixe: Option<u64
             if minimum > t {
                 return Err(format!("slot trop petit : contenu {besoin} octets, minimum {minimum}, partition {t}").into());
             }
+            // BOUCHAUD_SLOT_MARGE_V1 : prevenir avant la limite. Agrandir un
+            // slot exige de reecrire tout le disque.
+            let marge = t - minimum;
+            eprintln!("SLOT_MARGE contenu={besoin} partition={t} marge={marge} alerte={}", (marge < SLOT_MARGE_ALERTE) as u8);
             t
         }
         None => round_up_mib(besoin + FAT_MIN_HEADROOM.max(besoin / 32)),

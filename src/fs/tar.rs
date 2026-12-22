@@ -799,57 +799,66 @@ pub(super) fn publie_volume(entrees: &[EntreeVolume], base: usize) -> bool {
     true
 }
 
-/// Monte le ramdisk UEFI comme source de userland Ladybird.
-/// Retourne faux sans modifier MOUNTED si l'archive est invalide/tronquee.
-/// BOUCHAUD_RAMDISK_GZIP_V1 -- un ramdisk de slot peut etre compresse.
-///
-/// Le LAB complet (Ladybird) ne tient pas en clair dans un slot de 107 Mio :
-/// `BouchaudServices` seul fait 183 Mo, 69 Mo en gzip -9. Le chargeur pose
-/// l'archive compressee ; on la decompresse UNE fois, verifiee (longueur et
-/// CRC32), dans un tampon qui vit autant que le noyau -- l'index ci-dessous
-/// pointe dedans comme il pointait dans la plage du chargeur. Une archive
-/// USTAR en clair passe telle quelle : rien ne change pour elle.
-fn decompresse_si_gzip(address: u64, byte_len: usize) -> Option<(u64, usize)> {
-    if address == 0 || byte_len < 18 { return Some((address, byte_len)); }
-    // SAFETY: meme garantie que `index_boot_ramdisk` (plage du BootInfo).
-    let brut = unsafe { core::slice::from_raw_parts(address as *const u8, byte_len) };
-    if brut[0] != 0x1f || brut[1] != 0x8b { return Some((address, byte_len)); }
-    let debut = crate::kernel::timer::monotonic_ns();
-    let Some(taille) = crate::net::encoding::inflate::gzip_taille_annoncee(brut) else {
-        crate::serial_println!("BOUCHAUD_RAMDISK_GZIP_REFUS raison=gzip_entete compresse={}", byte_len);
-        return None;
-    };
-    if taille > MAX_ARCHIVE_DISK_SIZE {
-        crate::serial_println!("BOUCHAUD_RAMDISK_GZIP_REFUS raison=gzip_trop_grand clair={}", taille);
-        return None;
-    }
-    // La plage reservee au demarrage (physical::init) ; a defaut, le tas.
-    let resultat = match crate::kernel::memory::prends_reserve_ramdisk(taille) {
-        Some(dest) => crate::net::encoding::inflate::gzip_decode_dans(brut, dest).map(|_| {
-            let r: &'static mut [u8] = dest;
-            r
-        }),
-        None => crate::net::encoding::inflate::gzip_decode_verifie(brut, MAX_ARCHIVE_DISK_SIZE)
-            .map(|v| -> &'static mut [u8] { v.leak() }),
-    };
-    match resultat {
-        Ok(clair) => {
-            crate::serial_println!(
-                "BOUCHAUD_RAMDISK_GZIP compresse={} clair={} duree_ms={}",
-                byte_len, clair.len(),
-                crate::kernel::timer::monotonic_ns().saturating_sub(debut) / 1_000_000,
-            );
-            Some((clair.as_ptr() as u64, clair.len()))
-        }
-        Err(raison) => {
-            crate::serial_println!("BOUCHAUD_RAMDISK_GZIP_REFUS raison={} compresse={}", raison, byte_len);
-            None
-        }
+/// La taille en clair d'un ramdisk compresse, lue sans allouer : la memoire
+/// physique reserve cette plage avant que le tas existe. `None` : en clair, ou
+/// en-tete refuse.
+pub fn ramdisk_taille_annoncee(brut: &[u8]) -> Option<usize> {
+    if bouchaud_ramdisk_core::est_zstd(brut) {
+        bouchaud_ramdisk_core::taille_annoncee(brut)
+    } else {
+        crate::net::encoding::inflate::gzip_taille_annoncee(brut)
     }
 }
 
+/// BOUCHAUD_RAMDISK_ZSTD_V1 -- un ramdisk de slot peut etre compresse, en zstd
+/// (images actuelles) ou en gzip (images plus anciennes).
+///
+/// Le systeme complet (Ladybird) ne tient pas en clair dans un slot de
+/// 107 Mio : 245 Mio, 93 en gzip -9, 70 en zstd -19. On le decompresse UNE
+/// fois, verifie (longueur et somme de controle), dans un tampon qui vit autant
+/// que le noyau -- l'index pointe dedans comme il pointait dans la plage du
+/// chargeur. Une archive USTAR en clair passe telle quelle.
+fn decompresse(address: u64, byte_len: usize) -> Option<(u64, usize)> {
+    if address == 0 || byte_len < 18 { return Some((address, byte_len)); }
+    // SAFETY: meme garantie que `index_boot_ramdisk` (plage du BootInfo).
+    let brut = unsafe { core::slice::from_raw_parts(address as *const u8, byte_len) };
+    let zstd = bouchaud_ramdisk_core::est_zstd(brut);
+    if !zstd && (brut[0] != 0x1f || brut[1] != 0x8b) { return Some((address, byte_len)); }
+    let format = if zstd { "zstd" } else { "gzip" };
+    let refus = |raison: &str| {
+        crate::serial_println!("BOUCHAUD_RAMDISK_REFUS format={} raison={} compresse={}", format, raison, byte_len);
+        None
+    };
+    let debut = crate::kernel::timer::monotonic_ns();
+    let Some(taille) = ramdisk_taille_annoncee(brut) else { return refus("entete") };
+    if taille > MAX_ARCHIVE_DISK_SIZE { return refus("trop_grand"); }
+    // La plage reservee au demarrage (physical::init) ; a defaut, le tas.
+    let clair: &'static mut [u8] = match crate::kernel::memory::prends_reserve_ramdisk(taille) {
+        Some(plage) => plage,
+        None => {
+            let mut v = alloc::vec::Vec::new();
+            if v.try_reserve_exact(taille).is_err() { return refus("memoire"); }
+            v.resize(taille, 0u8);
+            v.leak()
+        }
+    };
+    let resultat = if zstd {
+        bouchaud_ramdisk_core::decode_dans(brut, clair)
+    } else {
+        crate::net::encoding::inflate::gzip_decode_dans(brut, clair).map(|_| ())
+    };
+    if let Err(raison) = resultat { return refus(raison); }
+    crate::serial_println!(
+        "BOUCHAUD_RAMDISK_CLAIR format={} compresse={} clair={} duree_ms={}", format, byte_len, taille,
+        crate::kernel::timer::monotonic_ns().saturating_sub(debut) / 1_000_000,
+    );
+    Some((clair.as_ptr() as u64, clair.len()))
+}
+
+/// Monte le ramdisk UEFI comme source de userland Ladybird.
+/// Retourne faux sans modifier MOUNTED si l'archive est invalide/tronquee.
 pub fn mount_boot_ramdisk(address: u64, byte_len: usize) -> bool {
-    let Some((address, byte_len)) = decompresse_si_gzip(address, byte_len) else { return false };
+    let Some((address, byte_len)) = decompresse(address, byte_len) else { return false };
     let result = match index_boot_ramdisk(address, byte_len) {
         Some(result) if result.files > 0 && !result.truncated => result,
         Some(result) => {

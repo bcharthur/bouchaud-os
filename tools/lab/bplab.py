@@ -40,7 +40,6 @@ import argparse
 import contextlib
 import datetime as dt
 import functools
-import gzip
 import hashlib
 import hmac
 import http.server
@@ -63,6 +62,8 @@ import urllib.error
 from pathlib import Path
 
 RACINE = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(RACINE / "tools/release"))
+from tar_systeme import en_clair  # noqa: E402
 CONF = Path(os.environ.get("BOUCHAUD_LAB_CONF", Path.home() / ".config/bouchaud-lab"))
 DONNEES = Path(os.environ.get("BOUCHAUD_LAB_DONNEES", Path.home() / ".local/share/bouchaud-lab"))
 # La repetition QEMU (tools/lab/repetition_qemu.sh) garde les secrets et
@@ -450,7 +451,7 @@ def contenu_ramdisk(construction: Path) -> tuple[dict, bytes]:
         i = image.find(brut[:65536])
         if i < 0 or image[i:i + len(brut)] != brut:
             raise Refus("contrat_produit ramdisk_absent_de_system-slot.img")
-    donnees = gzip.decompress(brut) if brut[:2] == b"\x1f\x8b" else brut
+    donnees = en_clair(brut)
     with tarfile.open(fileobj=io.BytesIO(donnees)) as t:
         membres = {m.name: m for m in t.getmembers()}
         composants_image = t.extractfile(membres["etc/bouchaud/composants"]).read().decode() \
