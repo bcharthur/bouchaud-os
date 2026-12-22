@@ -108,27 +108,9 @@ fn pret() -> Option<&'static Pixels> {
     }
 }
 
-/// Lignes peintes d'un tenant par un coeur.
-const LOT: usize = 32;
-
-/// `peint(y)` pour chaque ligne, reparti entre les coeurs quand la surface le
-/// merite : en dessous, reveiller les aides coute plus que le travail.
-fn par_lignes(de: usize, a: usize, largeur: usize, peint: impl Fn(usize) + Sync) {
-    if a <= de {
-        return;
-    }
-    let lot = |k: usize| (de + k * LOT..(de + (k + 1) * LOT).min(a)).for_each(&peint);
-    let lots = (a - de).div_ceil(LOT);
-    if (a - de) * largeur < 100_000 {
-        (0..lots).for_each(lot);
-    } else {
-        crate::gui::equipe::par_lots(lots, lot);
-    }
-}
-
 /// Le champ de vagues de la trame, s'il est a la taille de l'ecran.
 fn champ() -> Option<&'static Champ> {
-    // SAFETY : voir `anime` ; les aides de `par_lignes` ne font que lire.
+    // SAFETY : voir `anime`.
     unsafe { (*core::ptr::addr_of!(CHAMP)).as_ref().filter(|c| c.est_pour(fb::width(), fb::height())) }
 }
 
@@ -142,7 +124,10 @@ pub fn dessine() {
         return;
     }
     let champ = champ();
-    par_lignes(cy0, cy1, cx1 - cx0, |y| {
+    // Un seul coeur, expres : l'equipe de peinture raccourcit la trame de
+    // 0,7 ms, mais ses reveils doublent la charge du bureau au repos (4 a 8 %
+    // mesures sur le Trigkey), pour une trame qui tient deja dans son creneau.
+    for y in cy0..cy1 {
         let destination = fb::ligne_mut(cx0, y, cx1 - cx0);
         let debut = y * largeur + cx0;
         let fin = debut + destination.len();
@@ -152,7 +137,7 @@ pub fn dessine() {
             (None, Pixels::Compact(p)) => destination.copy_from_slice(&p[debut..fin]),
             (None, Pixels::Separe(p)) => Canaux::copie(&p[debut..fin], destination),
         }
-    });
+    }
     fb::note_pixels_dessines(((cx1 - cx0) * (cy1 - cy0)) as u64);
 }
 
@@ -160,7 +145,7 @@ pub fn dessine() {
 /// `dessus(y)`. Rend `false` si le fond floute manque : a l'appelant de flouter.
 ///
 /// Seulement pour ce qui repose directement sur le fond d'ecran.
-pub fn dessine_verre(cartes: &[Rect], rayon: i32, dessus: impl Fn(usize) + Sync) -> bool {
+pub fn dessine_verre(cartes: &[Rect], rayon: i32, dessus: impl Fn(usize)) -> bool {
     if pret().is_none() {
         return false;
     }
@@ -171,7 +156,7 @@ pub fn dessine_verre(cartes: &[Rect], rayon: i32, dessus: impl Fn(usize) + Sync)
     let haut = cartes.iter().map(|c| c.y).min().unwrap_or(0).max(cy0 as i32) as usize;
     let bas = cartes.iter().map(|c| c.bottom()).max().unwrap_or(0).clamp(0, cy1.min(fb::height()) as i32) as usize;
     let champ = champ();
-    par_lignes(haut, bas, largeur.min(cx1).saturating_sub(cx0), |y| {
+    for y in haut..bas {
         for c in cartes {
             let dans = y as i32 - c.y;
             if dans < 0 || dans >= c.height as i32 {
@@ -190,7 +175,7 @@ pub fn dessine_verre(cartes: &[Rect], rayon: i32, dessus: impl Fn(usize) + Sync)
             }
         }
         dessus(y);
-    });
+    }
     true
 }
 
