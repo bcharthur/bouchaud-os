@@ -736,6 +736,10 @@ impl Client {
     /// tampon ne doit jamais attendre une liberation perdue.
     fn envoie_liberations(&mut self) {
         while let Some(t) = self.tampons.a_liberer() {
+            // Le moteur de copie lit peut-etre encore ce tampon.
+            if !crate::drivers::amd_sdma::repos() {
+                break;
+            }
             let charge = proto::Liberation { fenetre: proto::FENETRE_PRINCIPALE, tampon: t }.encode();
             if !self.envoie(Genre::Liberation, &charge) {
                 self.bilan.liberations_retardees += 1;
@@ -744,6 +748,12 @@ impl Client {
             self.tampons.liberation_envoyee(t);
             self.bilan.liberations += 1;
         }
+    }
+
+    /// Le client attend une `Liberation` avant de reecrire un tampon : le GPU
+    /// peut donc le lire apres la trame, sans dechirure.
+    pub fn tampons_rendus(&self) -> bool {
+        self.tampons.nombre() >= 2
     }
 
     /// Le tampon que le compositeur lit.

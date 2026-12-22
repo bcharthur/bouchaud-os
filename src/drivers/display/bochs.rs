@@ -196,7 +196,7 @@ pub fn debut_trame() {
 pub fn fin_trame() {
     if crate::drivers::dcn_echange::actif() {
         let t = crate::kernel::timer::monotonic_ns();
-        presente_echange(crate::drivers::encodage_gop::FormatGop::Bgr);
+        presente_echange(crate::drivers::encodage_gop::FormatGop::Bgr, &[]);
         NANOS_DANS_PRESENT.fetch_add(crate::kernel::timer::monotonic_ns().saturating_sub(t), Ordering::Relaxed);
         return;
     }
@@ -227,6 +227,12 @@ pub fn fin_trame() {
 /// repeindre par le processeur (la memoire du scanout ne contient pas les
 /// fenetres que le GPU posait).
 pub fn fin_trame_gpu(couches: &[crate::drivers::virtio_gpu::CoucheGpu]) -> bool {
+    if crate::drivers::dcn_echange::actif() {
+        let t = crate::kernel::timer::monotonic_ns();
+        let ok = presente_echange(crate::drivers::encodage_gop::FormatGop::Bgr, couches);
+        NANOS_DANS_PRESENT.fetch_add(crate::kernel::timer::monotonic_ns().saturating_sub(t), Ordering::Relaxed);
+        return ok;
+    }
     let (plan, n) = {
         let mut trame = TRAME.lock();
         if !trame.ouverte {
@@ -260,7 +266,15 @@ pub fn fin_trame_gpu(couches: &[crate::drivers::virtio_gpu::CoucheGpu]) -> bool 
 /// virtio) ? Le compositeur GPU ne sert qu'une trame : sans elle, les regions
 /// partent une a une, avant que le GPU ait pose les fenetres.
 pub fn trame_possible() -> bool {
-    TRAME_VOULUE.load(Ordering::Acquire) && VIRTIO_SCANOUT.load(Ordering::Acquire)
+    composition_directe() || TRAME_VOULUE.load(Ordering::Acquire) && VIRTIO_SCANOUT.load(Ordering::Acquire)
+}
+
+/// BOUCHAUD_COMPOSITION_DIRECTE_V1 : le moteur de copie AMD pose-t-il les
+/// fenetres a l'ecran sans passer par l'image du bureau ? Pas pendant une vue
+/// distante, qui lit cette image (meme regle que le curseur materiel).
+pub fn composition_directe() -> bool {
+    crate::drivers::dcn_echange::actif() && crate::drivers::amd_sdma::directe()
+        && width() == 1920 && !crate::net::diag_distant::VUE.active()
 }
 
 /// `(voulue, trames fermees, regions differees)`.
@@ -543,7 +557,7 @@ fn present_firmware_rect(x: usize, y: usize, rect_width: usize, rect_height: usi
     // BOUCHAUD_DCN_ECHANGE_V1 : la trame ira dans une surface libre.
     if let Some(seule) = crate::drivers::dcn_echange::note((x as u32, y as u32, x1 as u32, y1 as u32)) {
         if seule {
-            presente_echange(format);
+            presente_echange(format, &[]);
         }
         note_copie_lfb(debut_copie, x, y, count, rows);
         return;
@@ -605,13 +619,14 @@ pub fn image_bureau() -> Option<(*const u32, usize)> {
 
 /// Copie les zones en retard vers la surface libre, puis demande l'echange.
 /// Le format et la geometrie sont ceux que `dcn_echange::prepare` a reconnus.
-fn presente_echange(format: crate::drivers::encodage_gop::FormatGop) {
+fn presente_echange(format: crate::drivers::encodage_gop::FormatGop,
+    couches: &[crate::drivers::virtio_gpu::CoucheGpu]) -> bool {
     let largeur = width();
     let buf = back();
     if largeur != 1920 || buf.len() < 1920 * 1080 {
-        return;
+        return couches.is_empty();
     }
-    crate::drivers::dcn_echange::fin(|surface, z| {
+    crate::drivers::dcn_echange::fin(couches, |surface, z| {
         for y in z.1 as usize..z.3 as usize {
             // SAFETY : zones bornees a 1920 x 1080 par `present_firmware_rect` ;
             // surface de cette taille, alignee sur la page.
@@ -621,7 +636,7 @@ fn presente_echange(format: crate::drivers::encodage_gop::FormatGop) {
                     surface.add(y * largeur + z.0 as usize));
             }
         }
-    });
+    })
 }
 
 fn present_firmware_full() {

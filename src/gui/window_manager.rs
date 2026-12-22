@@ -981,7 +981,10 @@ fn boucle() {
         // une trame, meme quand le support est perdu : c'etait la seule
         // reserve qui pesait sur cet appel.
         crate::kernel::blackbox::filet_de_securite(SILENCE_ENREGISTREUR_NS);
-        crate::net::diag_distant::observation::pompe();
+        if crate::net::diag_distant::observation::demandee() {
+            crate::gui::composition::materialise(&wins);
+            crate::net::diag_distant::observation::pompe();
+        }
         if crate::drivers::son_test::pompe() {
             degats.tout();
         }
@@ -2211,7 +2214,10 @@ fn boucle() {
                         }
                     }
                 }
+                crate::gui::composition::quittes(&plan_gpu_precedent, &plan_gpu,
+                    |z| degats.ajoute(Origine::Client, z));
                 crate::gui::composition::publie(&plan_gpu);
+                crate::gui::composition::en_trame(true);
                 // BOUCHAUD_VIRTIO_GPU_TRAME_V1 (P10+.3b) : sous `gpu-trame on`,
                 // les regions de la trame partent d'un bloc a `fin_trame`.
                 let mut t_fond = crate::kernel::timer::monotonic_ns();
@@ -2294,6 +2300,7 @@ fn boucle() {
                 let t_presentation = crate::kernel::timer::monotonic_ns();
                 repli_cpu_du = ferme_trame(&mut wins, plan_gpu, &mut plan_gpu_precedent, &mut degats,
                     &mut trame_gpu_due);
+                crate::gui::composition::en_trame(false);
                 crate::net::diag_distant::VUE.fin_trame();
                 crate::gui::atelier::effets::fin_trame();
                 {

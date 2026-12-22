@@ -77,6 +77,7 @@ mod materiel {
     use crate::drivers::{dcn_audio::Registres, gfx};
     use crate::kernel::sync::SpinLock;
     use crate::kernel::timer::monotonic_ns;
+    use crate::drivers::{composition_gpu::R, virtio_gpu::CoucheGpu};
     use core::fmt::Write;
     use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::*};
 
@@ -206,9 +207,6 @@ mod materiel {
         let mut garde = ETAT.lock();
         let Some(e) = garde.as_mut() else { return };
         attend_moteur(e);
-        if e.actif && e.retards[e.soumise].zones().is_empty() {
-            crate::drivers::amd_sdma::compare(MC + PLACES[e.soumise]);
-        }
         if voulu && !e.actif {
             for t in &mut e.retards[1..] {
                 t.vide();
@@ -236,12 +234,25 @@ mod materiel {
 
     /// Ferme la trame : `copie(surface, zone)` met a jour une surface libre,
     /// puis l'ecran la prend au prochain retour vertical.
-    pub fn fin(mut copie: impl FnMut(*mut u32, Zone)) {
+    ///
+    /// `couches` : applications que le moteur lit lui-meme. Faux : il n'a pas
+    /// pu, et l'image du bureau ne les contient pas ; tout est a repeindre.
+    pub fn fin(couches: &[CoucheGpu], mut copie: impl FnMut(*mut u32, Zone)) -> bool {
         if !actif() {
-            return;
+            return couches.is_empty();
         }
         let mut garde = ETAT.lock();
-        let Some(e) = garde.as_mut().filter(|e| e.actif) else { return };
+        let Some(e) = garde.as_mut().filter(|e| e.actif) else { return couches.is_empty() };
+        for c in couches {
+            let s = R { x: c.sale.x + c.origine.0, y: c.sale.y + c.origine.1, ..c.sale };
+            for v in c.visibles {
+                let z = v.inter(&s).inter(&R::neuf(0, 0, 1920, 1080));
+                if !z.vide() {
+                    let z = (z.x as u32, z.y as u32, z.droite() as u32, z.bas() as u32);
+                    e.retards.iter_mut().for_each(|t| t.ajoute(z));
+                }
+            }
+        }
         e.ouverte = false;
         attend_moteur(e);
         let arret = !VOULU.load(Acquire);
@@ -253,7 +264,7 @@ mod materiel {
         // surface du micrologiciel, que le chemin d'avant sait remplir.
         let panne = lue.is_none() || (en_vol && maintenant - e.soumise_ns > 100_000_000 && e.soumise_ns != 0);
         if e.retards[e.soumise].zones().is_empty() && !arret && !panne {
-            return;
+            return true;
         }
         let i = if arret || panne { 0 } else {
             let aire = |t: &Retard| t.zones().iter().map(|z| (z.2 - z.0) as u64 * (z.3 - z.1) as u64).sum();
@@ -262,14 +273,19 @@ mod materiel {
         if !arret && !panne {
             let a = MC + PLACES[i];
             let reg = (SEG + ADRESSE) as u32;
-            if crate::drivers::amd_sdma::presente(a, e.retards[i].zones(), [(reg + 1, (a >> 32) as u32), (reg, a as u32)]) {
+            if crate::drivers::amd_sdma::presente(a, e.retards[i].zones(), couches, [(reg + 1, (a >> 32) as u32), (reg, a as u32)]) {
                 e.retards[i].zones().iter().for_each(|z| { PIXELS.fetch_add((z.2 - z.0) as u64 * (z.3 - z.1) as u64, Relaxed); });
                 e.retards[i].vide();
                 e.soumise = i;
                 e.soumise_ns = maintenant.max(1);
                 ECHANGES.fetch_add(1, Relaxed);
                 REMPLACES.fetch_add(en_vol as u64, Relaxed);
-                return;
+                crate::drivers::amd_sdma::compare(a, couches);
+                return true;
+            }
+            if !couches.is_empty() {
+                // L'ecran garde la derniere image juste ; les retards aussi.
+                return false;
             }
         }
         let p = e.cpu[i] as *mut u32;
@@ -298,6 +314,7 @@ mod materiel {
             PANNE.fetch_or(panne, AcqRel);
             crate::serial_println!("BOUCHAUD_DCN_ECHANGE actif=0 panne={} lue={:?}", panne, lue);
         }
+        couches.is_empty()
     }
 
     /// L'ecran vient d'etre arrete puis relance par un changement de mode :

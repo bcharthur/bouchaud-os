@@ -141,6 +141,47 @@ pub fn soustrait(base: R, trous: &[R], sortie: &mut [R]) -> Option<usize> {
     Some(n)
 }
 
+/// BOUCHAUD_COMPOSITION_DIRECTE_V1 : d'ou vient chaque pixel de `zones` ?
+///
+/// Ajoute a `sortie` des rectangles `(couche, r)` : `Some(k)` se lit dans la
+/// surface de l'application `k`, dont `visibles[k]` donne les morceaux que rien
+/// ne recouvre ; `None` dans l'image du bureau. Ils couvrent `zones`
+/// exactement. `false` : trop morcele, rien n'est ajoute.
+pub fn sources(zones: impl Iterator<Item = R>, visibles: &[&[R]], plafond: usize,
+    sortie: &mut alloc::vec::Vec<(Option<usize>, R)>) -> bool {
+    let depart = sortie.len();
+    for z in zones {
+        let mut trous = [R::default(); 64];
+        let mut n = 0;
+        for (k, morceaux) in visibles.iter().enumerate() {
+            for m in *morceaux {
+                let x = m.inter(&z);
+                if x.vide() {
+                    continue;
+                }
+                if n == trous.len() {
+                    sortie.truncate(depart);
+                    return false;
+                }
+                trous[n] = x;
+                n += 1;
+                sortie.push((Some(k), x));
+            }
+        }
+        let mut reste = [R::default(); 64];
+        let Some(r) = soustrait(z, &trous[..n], &mut reste) else {
+            sortie.truncate(depart);
+            return false;
+        };
+        sortie.extend(reste[..r].iter().map(|&r| (None, r)));
+        if sortie.len() - depart > plafond {
+            sortie.truncate(depart);
+            return false;
+        }
+    }
+    true
+}
+
 /// Une entree `virtio_gpu_mem_entry` : adresse physique et longueur.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Entree {

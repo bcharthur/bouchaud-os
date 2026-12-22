@@ -37,6 +37,10 @@ pub fn demande(echelle: u32) -> u32 {
     SEQUENCE.load(Acquire).wrapping_add(1)
 }
 
+pub fn demandee() -> bool {
+    DEMANDE.load(Acquire) != 0
+}
+
 /// Appele par le fil du bureau entre deux trames.
 pub fn pompe() {
     let e = DEMANDE.swap(0, AcqRel) as usize;
