@@ -125,6 +125,14 @@ mod materiel {
         }
     }
 
+    /// Le mode de l'ecran a change : oublier la mesure et la refaire.
+    pub fn oublie() {
+        LIGNES.store(0, Ordering::Release);
+        FREQUENCE_MHZ.store(0, Ordering::Relaxed);
+        FRONT_NS.store(0, Ordering::Release);
+        ETAT.store(RIEN, Ordering::Release);
+    }
+
     /// Premier repere. Appele une fois par le compositeur ; sans AMD DCN 2.1
     /// ou sans OTG actif, ne fait rien. Cout : au plus une image d'attente.
     pub fn amorce() {
@@ -199,4 +207,4 @@ mod materiel {
 }
 
 #[cfg(not(test))]
-pub use materiel::{front_recent,dernier_front_ns,compteur, amorce, frequence_mhz_mesuree, mesure_si_prete};
+pub use materiel::{oublie, front_recent,dernier_front_ns,compteur, amorce, frequence_mhz_mesuree, mesure_si_prete};

@@ -204,6 +204,9 @@ pub enum Commande {
     DcnLit { segment: u8, offset: u32, combien: u8 },
     /// Un morceau de la ROM video AMD, en lecture (BOUCHAUD_DCN_MODE_V1).
     DcnRom { start: u32, combien: u16 },
+    /// Mode natif de l'ecran : 0 etat, 1 appliquer, 2 confirmer, 3 retablir,
+    /// 4 repeter a blanc.
+    DcnMode { action: u8, delai_s: u16 },
     /// Un registre AUDIO (liste bornee cote pilote).
     DcnEcrit { segment: u8, offset: u32, valeur: u32 },
     /// Un verbe au codec audio actif.
@@ -275,6 +278,7 @@ impl Commande {
             Commande::DcnEcrit { .. } => 157,
             Commande::HdaVerbe { .. } => 158,
             Commande::DcnRom { .. } => 159,
+            Commande::DcnMode { .. } => 160,
         }
     }
 
@@ -288,6 +292,7 @@ impl Commande {
             Commande::RadioAction { .. } | Commande::WifiProvision { .. } |
             // Une capture et une entree synthetique sont des actes : audites.
             Commande::EcranCapture { .. } | Commande::Souris { .. } | Commande::Touche { .. } |
+            Commande::DcnMode { action: 1..=4, .. } |
             Commande::DcnEcrit { .. } | Commande::HdaVerbe { .. })
     }
 
@@ -962,6 +967,10 @@ pub fn analyse(ligne: &[u8]) -> Result<Commande, Erreur> {
         b"dcn rom" => Ok(Commande::DcnRom {
             start: entier_borne(ligne, "start", 0, 0xf_ffff)? as u32,
             combien: entier_borne(ligne, "n", 1, SERIAL_READ_MAX as u64)? as u16,
+        }),
+        b"dcn mode" => Ok(Commande::DcnMode {
+            action: entier_borne(ligne, "action", 0, 4)? as u8,
+            delai_s: entier_borne(ligne, "delai", 5, 3600)? as u16,
         }),
         b"dcn ecrit" => Ok(Commande::DcnEcrit {
             segment: entier_borne(ligne, "segment", 1, 2)? as u8,

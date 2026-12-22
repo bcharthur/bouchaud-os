@@ -197,8 +197,8 @@ mod pilote {
         };
         let r = p.r;
         r.ecris(SEG, PLAN + 4, pos);
-        // DCHUB refclk de Cezanne 48 MHz, horloge du mode GOP 148,5 MHz.
-        r.ecris(SEG, PLAN + 7, (x * 48000 / 148500) as u32);
+        // DCHUB refclk de Cezanne 48 MHz, horloge pixel du mode en cours.
+        r.ecris(SEG, PLAN + 7, (x * 48000 / crate::drivers::dcn_mode::pixel_khz() as usize) as u32);
         if !p.actif {
             r.ecris(SEG, CONVERSION, 0x21);
             r.ecris(SEG, PLAN, FORMAT | 1);

@@ -1,13 +1,41 @@
-//! Simulateur hors materiel pour les commandes ATOM d'affichage.
-//! Encodage AMD ATOM, amdgpu/atom.h (MIT). Aucune primitive MMIO.
-//! Un registre non ecrit vaut zero. Ne jamais appliquer le journal comme
-//! sequence de programmation : les reponses de la puce ne sont pas simulees.
+//! Executeur des commandes ATOM d'affichage (BOUCHAUD_DCN_MODE_V1).
+//!
+//! La ROM video d'AMD contient de petits programmes : programmer la PLL du
+//! PHY, allumer ou eteindre l'emetteur. C'est la voie qu'emploie Linux quand
+//! le microcontroleur DMCUB est arrete, ce qui est le cas ici. Semantique des
+//! instructions : amdgpu/atom.c (MIT), verifiee contre lui sur la vraie ROM.
+//!
+//! L'acces au materiel passe par `Materiel` : la meme machine sert a blanc
+//! (lectures reelles, ecritures en memoire) et pour de vrai. Une ecriture
+//! hors de la liste du pilote arrete l'execution.
 use super::alloc;
 use super::{entier, mot, table};
 use alloc::vec::Vec;
 
-#[derive(Default)]
-struct Machine {
+pub trait Materiel {
+    fn lit(&mut self, registre: u32) -> u32;
+    /// `false` : registre interdit, l'execution s'arrete.
+    fn ecrit(&mut self, registre: u32, valeur: u32) -> bool;
+    fn attend_us(&mut self, us: u32);
+    /// Le temps accorde a la commande est ecoule.
+    fn expire(&mut self) -> bool;
+}
+
+/// A blanc, les acquittements du PHY n'arrivent jamais : repondre comme lui.
+/// RDPCSTX0_PHY_CNTL0 (SRAM prete) et PHY_CNTL3 (ACK suit REQ, par voie),
+/// dpcs_2_1_0_sh_mask.h.
+pub fn reponse_phy(registre: u32, v: u32) -> u32 {
+    match registre {
+        // OTG_CONTROL : l'etat suit la commande.
+        0x5001 => v & !(1 << 16) | (v & 1) << 16,
+        0x5e00 => v | 1 << 28,
+        0x5e03 => v & !0x2020_2020 | (v & 0x1010_1010) << 1,
+        _ => v,
+    }
+}
+
+pub struct Machine<'m, M: Materiel> {
+    m: &'m mut M,
     param: [u32; 32],
     fenetre: u32,
     attributs: u32,
@@ -19,10 +47,8 @@ struct Machine {
     donnees: usize,
     egal: bool,
     superieur: bool,
-    ecritures: Vec<(u32, u32)>,
-    lectures: Vec<u32>,
-    etapes: u32,
-    dernier: (usize, usize, u8),
+    pub etapes: u32,
+    pub dernier: (usize, usize, u8),
 }
 struct Flux<'a> {
     b: &'a [u8],
@@ -63,7 +89,20 @@ const MASQUE: [u32; 8] = [u32::MAX, 65535, 65535, 65535, 255, 255, 255, 255];
 fn extrait(v: u32, a: u8) -> u32 {
     (v >> DEC[a as usize]) & MASQUE[a as usize]
 }
-impl Machine {
+impl<'m, M: Materiel> Machine<'m, M> {
+    pub fn neuve(m: &'m mut M, parametres: &[u32]) -> Self {
+        let mut param = [0; 32];
+        param[..parametres.len()].copy_from_slice(parametres);
+        Self {
+            m, param, fenetre: 0, attributs: 0, tampon: Vec::new(), quotient: 0,
+            reste: 0, decalage: 0, base: 0, donnees: 0, egal: false,
+            superieur: false, etapes: 0, dernier: (0, 0, 0),
+        }
+    }
+    /// Execute la commande `id` de la ROM. `None` : refus ou arret.
+    pub fn execute(&mut self, rom: &[u8], id: usize) -> Option<()> {
+        self.commande(rom, id, 0, 0)
+    }
     fn position(&self, i: usize) -> Option<usize> {
         (self.fenetre % 4 == 0).then_some(self.fenetre as usize / 4 + i)
     }
@@ -71,14 +110,7 @@ impl Machine {
         Some(match g {
             0 => {
                 let r = self.base.checked_add(i as u32)?;
-                if !self.lectures.contains(&r) && self.lectures.len() < 64 {
-                    self.lectures.push(r);
-                }
-                self.ecritures
-                    .iter()
-                    .rev()
-                    .find(|e| e.0 == r)
-                    .map_or(0, |e| e.1)
+                self.m.lit(r)
             }
             1 => *self.param.get(ps + i)?,
             2 => match i {
@@ -118,7 +150,7 @@ impl Machine {
         let mut ws = alloc::vec![0u32;*c.get(4)? as usize];
         let avance = (c[5] & 127) as usize / 4;
         loop {
-            if self.etapes >= 4096 || f.i < 6 {
+            if self.etapes >= 400_000 || f.i < 6 || self.m.expire() {
                 return None;
             }
             self.etapes += 1;
@@ -177,7 +209,12 @@ impl Machine {
                     }
                     continue;
                 }
-                80 | 81 | 98 => {
+                80 | 81 => {
+                    let n = f.octet()? as u32;
+                    self.m.attend_us(if op == 80 { n * 1000 } else { n });
+                    continue;
+                }
+                98 => {
                     f.octet()?;
                     continue;
                 }
@@ -202,6 +239,9 @@ impl Machine {
                 84..=89 => 84,
                 92..=97 => 92,
                 103..=120 => op - (op - 103) % 6,
+                // MUL32 et DIV32, sur parametre puis espace de travail.
+                123 | 124 => 122,
+                125 | 126 => 124,
                 _ => return None,
             };
             let genre = op - groupe;
@@ -240,8 +280,22 @@ impl Machine {
                     continue;
                 }
                 37 => {
-                    self.quotient = x.checked_div(y)?;
-                    self.reste = x % y;
+                    self.quotient = x.checked_div(y).unwrap_or(0);
+                    self.reste = x.checked_rem(y).unwrap_or(0);
+                    continue;
+                }
+                122 => {
+                    let v = x as u64 * y as u64;
+                    self.quotient = v as u32;
+                    self.reste = (v >> 32) as u32;
+                    continue;
+                }
+                124 => {
+                    let v = (self.reste as u64) << 32 | x as u64;
+                    // Linux range ici les deux moities du quotient, pas le reste.
+                    let q = v.checked_div(y as u64).unwrap_or(0);
+                    self.quotient = q as u32;
+                    self.reste = (q >> 32) as u32;
                     continue;
                 }
                 43 => x.wrapping_add(y),
@@ -267,10 +321,10 @@ impl Machine {
             let v = (ancien & !(m << s)) | ((val & m) << s);
             match genre {
                 0 => {
-                    if self.ecritures.len() >= 128 {
+                    let r = self.base.checked_add(i as u32)?;
+                    if !self.m.ecrit(r, v) {
                         return None;
                     }
-                    self.ecritures.push((self.base.checked_add(i as u32)?, v));
                 }
                 3 => {
                     let pos = self.position(i)?;
@@ -293,22 +347,37 @@ impl Machine {
         }
     }
 }
-#[cfg(not(test))]
-pub fn diagnostic(b: &[u8], khz: u32) {
-    for (id, p) in [
-        (12, [khz * 10, 0x02031e14, 0]),
-        (76, [0x04030100, khz / 10, 0x0c0101]),
-    ] {
-        let mut m = Machine::default();
-        m.param[..3].copy_from_slice(&p);
-        let fin = m.commande(b, id, 0, 0).is_some();
-        crate::serial_println!("BOUCHAUD_ATOM_SIM id={} fin={} etapes={} dernier={:?} lectures={:x?} ecritures={} debut={:x?}",id,fin,m.etapes,m.dernier,m.lectures,m.ecritures.len(),&m.ecritures[..m.ecritures.len().min(12)]);
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn essai(code: &[u8]) -> (Machine, bool) {
+    #[derive(Default)]
+    struct Banc {
+        ecritures: Vec<(u32, u32)>,
+        attente: u32,
+    }
+    impl Materiel for Banc {
+        fn lit(&mut self, r: u32) -> u32 {
+            self.ecritures.iter().rev().find(|e| e.0 == r).map_or(0, |e| e.1)
+        }
+        fn ecrit(&mut self, r: u32, v: u32) -> bool {
+            self.ecritures.push((r, v));
+            r < 0x8000
+        }
+        fn attend_us(&mut self, us: u32) {
+            self.attente += us;
+        }
+        fn expire(&mut self) -> bool {
+            false
+        }
+    }
+    struct Etat {
+        ecritures: Vec<(u32, u32)>,
+        attente: u32,
+        attributs: u32,
+        tampon: Vec<u32>,
+        qr: (u32, u32),
+    }
+    fn essai(code: &[u8]) -> (Etat, bool) {
         let mut b = [0u8; 256];
         b[0x48] = 80;
         b[84..88].copy_from_slice(b"ATOM");
@@ -318,9 +387,11 @@ mod tests {
         b[160] = 6 + code.len() as u8;
         b[164] = 4;
         b[166..166 + code.len()].copy_from_slice(code);
-        let mut m = Machine::default();
-        let ok = m.commande(&b, 12, 0, 0).is_some();
-        (m, ok)
+        let mut banc = Banc::default();
+        let mut m = Machine::neuve(&mut banc, &[]);
+        let ok = m.execute(&b, 12).is_some();
+        let (attributs, tampon, qr) = (m.attributs, core::mem::take(&mut m.tampon), (m.quotient, m.reste));
+        (Etat { ecritures: banc.ecritures, attente: banc.attente, attributs, tampon, qr }, ok)
     }
     #[test]
     fn memoire_simulee() {
@@ -336,6 +407,38 @@ mod tests {
         assert!(ok);
         assert_eq!((m.attributs, m.tampon[2]), (7, 7));
         assert!(!essai(&[59, 5, 0, 80, 0, 0, 4, 5, 0, 1, 0, 0, 0, 91]).1);
+    }
+    #[test]
+    fn attentes_et_produits_longs() {
+        // 80 : millisecondes ; 81 : microsecondes.
+        let (e, ok) = essai(&[80, 2, 81, 5, 91]);
+        assert!(ok);
+        assert_eq!(e.attente, 2005);
+        // PS[0] = 0x80000000, MUL32 par 6 : 3 en partie haute.
+        let (e, ok) = essai(&[2, 5, 0, 0, 0, 0, 128, 123, 5, 0, 6, 0, 0, 0, 91]);
+        assert!(ok);
+        assert_eq!(e.qr, (0, 3));
+        // DIV32 enchainee : (3 << 32) / 6.
+        let (e, ok) = essai(&[
+            2, 5, 0, 0, 0, 0, 128, 123, 5, 0, 6, 0, 0, 0, 2, 5, 0, 0, 0, 0, 0, 125, 5, 0, 6, 0, 0, 0, 91,
+        ]);
+        assert!(ok);
+        assert_eq!(e.qr, (0x8000_0000, 0));
+    }
+    #[test]
+    fn acquittements_du_phy() {
+        assert_eq!(reponse_phy(0x5e03, 0x1410_0414), 0x3430_0434);
+        assert_eq!(reponse_phy(0x5e03, 0x2404_0424), 0x0404_0404);
+        assert_eq!(reponse_phy(0x5001, 0x8001_0300), 0x8000_0300);
+        assert_eq!(reponse_phy(0x5001, 0x8000_0301), 0x8001_0301);
+        assert_eq!(reponse_phy(7, 5), 5);
+    }
+    #[test]
+    fn registre_interdit_arrete() {
+        // MOVE vers 0x9000 : refuse par le materiel, la suite n'est pas jouee.
+        let (e, ok) = essai(&[1, 5, 0, 0x90, 1, 0, 0, 0, 1, 5, 1, 0, 1, 0, 0, 0, 91]);
+        assert!(!ok);
+        assert_eq!(e.ecritures.len(), 1);
     }
     #[test]
     fn refus() {

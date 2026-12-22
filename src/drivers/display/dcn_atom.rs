@@ -1,7 +1,6 @@
 extern crate alloc;
-#[cfg(test)]
-#[path = "dcn_simulation.rs"]
-mod simulation;
+#[path = "dcn_atom_exec.rs"]
+pub mod exec;
 // Tables de la ROM AMD embarquee dans ACPI VFCT. Lecture seule.
 // Disposition publique AMD, atombios.h et atomfirmware.h (MIT).
 fn mot(b: &[u8], i: usize) -> Option<usize> {
@@ -55,6 +54,14 @@ fn table(b: &[u8], repertoire: usize, index: usize) -> Option<&[u8]> {
 #[cfg(not(test))]
 static ROM: crate::kernel::sync::SpinLock<alloc::vec::Vec<u8>> =
     crate::kernel::sync::SpinLock::new(alloc::vec::Vec::new());
+
+/// Prete la ROM a l'executeur. Le verrou ne couvre pas l'execution : les
+/// commandes attendent le materiel.
+#[cfg(not(test))]
+pub fn avec_rom<T>(f: impl FnOnce(&[u8]) -> T) -> T {
+    let copie = ROM.lock().clone();
+    f(&copie)
+}
 
 #[cfg(not(test))]
 pub fn lit_rom(start: usize, combien: usize, mut octet: impl FnMut(u8)) {
@@ -184,4 +191,10 @@ static TABLES: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::
 #[cfg(not(test))]
 pub fn tables_connues() -> bool {
     TABLES.load(core::sync::atomic::Ordering::Acquire)
+}
+
+/// Registres (index absolus) qu'une commande ATOM d'affichage peut toucher.
+/// Tout le reste -- memoire, GFX, SMU -- arrete l'execution.
+pub fn registre_affichage(r: u32) -> bool {
+    matches!(r, 0x34c0..=0xffff | 0x00c0..=0x01ff)
 }

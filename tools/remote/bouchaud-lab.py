@@ -207,6 +207,7 @@ COMMANDES = [
     Commande("browser-open", "browser open", 113, argument="url"),
     Commande("dcn-lit", "dcn lit", 156),
     Commande("dcn-rom", "dcn rom", 159),
+    Commande("dcn-mode", "dcn mode", 160),
 ]
 
 PAR_NOM = {c.cli: c for c in COMMANDES}

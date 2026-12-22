@@ -2443,6 +2443,15 @@ fn boucle() {
             crate::drivers::xhci_active::hid_polling(),
             crate::drivers::xhci_active::surveille_branchements(),
         ).map(|date| date.saturating_mul(1_000_000));
+        // BOUCHAUD_DCN_MODE_V1 : changement de mode, confirmation ou retour,
+        // hors trame. La cadence suit la nouvelle frequence MESUREE.
+        if crate::drivers::dcn_mode::sert(maintenant_ns) && source_cadence != "BO_ATELIER_HZ" {
+            crate::drivers::dcn_cadence::oublie();
+            crate::drivers::dcn_cadence::amorce();
+            source_cadence = "defaut";
+            degats.tout();
+            sale = true;
+        }
         // BOUCHAUD_DCN_CADENCE_V1 : second repere, une fois, au repos (jamais
         // pendant une trame due) : la cadence prend la frequence de l'ecran.
         if !sale && source_cadence == "defaut" {
@@ -2472,6 +2481,7 @@ fn boucle() {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
+        let echeance = [echeance, crate::drivers::dcn_mode::echeance_ns()].into_iter().flatten().min();
         match echeance {
             // Echeance deja atteinte : reboucler tout de suite plutot que de
             // payer deux changements de contexte pour un sommeil nul.

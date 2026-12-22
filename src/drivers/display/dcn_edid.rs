@@ -264,13 +264,19 @@ impl Modes {
         let Some(requis) = horloge_tmds(t.khz, bpc) else {
             return "format-inconnu";
         };
-        if mode != 3 {
+        // Le micrologiciel sort en DVI (2) ; la bascule passe le lien en HDMI,
+        // ce que l'ecran doit donc declarer.
+        if !matches!(mode, 2 | 3) || !self.hdmi {
             return "sortie-non-hdmi";
         }
-        if !self.hdmi || self.tmds_mhz == 0 {
+        // Limite TMDS absente : ce n'est PAS une autorisation. Seul un timing
+        // detaille par l'ecran lui-meme, sous l'horloge maximale que son
+        // descripteur de plage declare, en tient lieu (Linux, lui, accepte
+        // tout). Au-dela de 340 MHz il faudrait le brouillage HDMI 2.0.
+        if self.tmds_mhz == 0 && !(t.dtd && self.horloge_max_mhz != 0 && requis <= 340_000) {
             return "tmds-non-atteste";
         }
-        if requis > self.tmds_mhz * 1000 {
+        if self.tmds_mhz != 0 && requis > self.tmds_mhz * 1000 {
             return "tmds-insuffisant";
         }
         if bpc != 8 || (self.profondeur != 0 && self.profondeur < 8) {
@@ -278,6 +284,17 @@ impl Modes {
         }
         "lien-a-qualifier"
     }
+}
+
+/// Le 1080p100 detaille par l'EDID, une fois tous les controles du lien
+/// passes. Rien d'autre ne sera programme.
+#[cfg(not(test))]
+static CENT: crate::kernel::sync::SpinLock<Option<Timing>> = crate::kernel::sync::SpinLock::new(None);
+
+#[cfg(not(test))]
+pub fn mode_cent() -> Option<crate::drivers::dcn_mode::Mode> {
+    let t = (*CENT.lock())?;
+    Some(crate::drivers::dcn_mode::Mode { khz: t.khz, h: t.h, v: t.v, positif: t.positif })
 }
 
 static MAX_1080: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
@@ -376,6 +393,7 @@ pub fn sonde() {
         let khz = cible.map_or(0, |t| t.khz);
         let tmds = horloge_tmds(khz, profondeur).unwrap_or(0);
         let motif = m.controle(complet, mode, profondeur);
+        *CENT.lock() = cible.filter(|_| motif == "lien-a-qualifier");
         let tables = crate::drivers::dcn_atom::tables_connues();
         crate::serial_println!("BOUCHAUD_DCN_LIEN dig=0 otg={} mode={} fe={:#x} hdmi={:#x} fmt0={:#x} bpc_lien={} bpc_edid={} hdmi_edid={} tmds_max_mhz={} pixel_max_mhz={} plage_h_khz={}-{} plage_v_hz={}-{} complet={} atom_connu={}",
         fe&7,mode,fe,hdmi,lire(0x1841),profondeur,m.profondeur,m.hdmi,m.tmds_mhz,m.horloge_max_mhz,m.horizontale_min,m.horizontale_max,m.verticale_min,m.limite_verticale,complet,tables);
@@ -414,8 +432,22 @@ mod tests {
             hdmi: true,
             ..Default::default()
         };
+        assert_eq!(m.controle(true, 5, 8), "sortie-non-hdmi");
+        m.hdmi = false;
         assert_eq!(m.controle(true, 2, 8), "sortie-non-hdmi");
+        m.hdmi = true;
         assert_eq!(m.controle(true, 3, 8), "tmds-non-atteste");
+        // L'ecran du Trigkey : timing detaille, horloge maximale 250 MHz.
+        m.horloge_max_mhz = 250;
+        assert_eq!(m.controle(true, 2, 8), "lien-a-qualifier");
+        m.horloge_max_mhz = 220;
+        assert_eq!(m.controle(true, 2, 8), "hors-plage");
+        // Un mode CTA sans timing detaille n'atteste rien.
+        m.horloge_max_mhz = 250;
+        m.cent.as_mut().unwrap().dtd = false;
+        assert_eq!(m.controle(true, 2, 8), "tmds-non-atteste");
+        m.cent.as_mut().unwrap().dtd = true;
+        m.horloge_max_mhz = 0;
         m.tmds_mhz = 165;
         assert_eq!(m.controle(true, 3, 8), "tmds-insuffisant");
         m.tmds_mhz = 300;

@@ -261,6 +261,11 @@ pub fn active() -> Result<bool, &'static str> {
     Ok(true)
 }
 
+/// Le circuit audio HDMI est programme pour l'horloge pixel actuelle.
+pub fn son_ouvert() -> bool {
+    SAUVEGARDE.lock().is_some()
+}
+
 /// Remet les registres du micrologiciel.
 pub fn retablit() {
     let Some(r) = Registres::ouvre() else { return };
