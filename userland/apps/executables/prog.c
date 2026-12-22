@@ -77,6 +77,9 @@ static const char *genre_fr(const struct format *f)
     return g[f->genre];
 }
 
+static int efface(const char *p, const struct stat *s, int t, struct FTW *w) { (void)s; (void)t; (void)w; return remove(p); }
+static int efface_tout(const char *d) { return nftw(d, efface, 16, FTW_DEPTH | FTW_PHYS); }
+
 static int copie(const char *de, const char *vers)
 {
     char tmp[600];
@@ -99,7 +102,6 @@ static int copie(const char *de, const char *vers)
     return ok;
 }
 
-static int efface(const char *p, const struct stat *s, int t, struct FTW *w) { (void)s; (void)t; (void)w; return remove(p); }
 static int nom_sur(const char *nom) { char n[80]; return fmt_nom(nom, n, sizeof n) && !strcmp(n, nom); }
 
 static int lie(const char *nom)
@@ -107,6 +109,8 @@ static int lie(const char *nom)
     char l[200], moi[300];
     ssize_t k = readlink("/proc/self/exe", moi, sizeof moi - 1);
     snprintf(moi + (k > 0 ? k : 0), sizeof moi - (size_t)(k > 0 ? k : 0), "%s", k > 0 ? "" : "/bin/prog");
+    mkdir("/usr", 0755);
+    mkdir(liens(), 0755);
     snprintf(l, sizeof l, "%s/app-%s", liens(), nom);
     unlink(l);
     return symlink(moi, l);
@@ -126,7 +130,7 @@ static int installe(const char *fichier)
     snprintf(d, sizeof d, "%s/%s", racine(), nom);
     if (mkdir(d, 0755) && errno != EEXIST) return echec("Impossible de créer le dossier de l'application.");
     snprintf(p, sizeof p, "%s/programme", d);
-    if (!copie(fichier, p)) return echec("Copie impossible : espace insuffisant ?");
+    if (!copie(fichier, p)) { efface_tout(d); return echec("Copie impossible : espace insuffisant ?"); }
     if (f.genre == FMT_APPIMAGE && !m) {
         /* Sans FUSE, une AppImage sait se deplier elle-meme. */
         pid_t e = fork();
@@ -138,7 +142,7 @@ static int installe(const char *fichier)
             execl(p, p, "--appimage-extract", (char *)0);
             _exit(127);
         }
-        if (e < 0 || waitpid(e, &st, 0) != e || st) return echec("Cette AppImage n'a pas pu être dépliée.");
+        if (e < 0 || waitpid(e, &st, 0) != e || st) { efface_tout(d); return echec("Cette AppImage n'a pas pu être dépliée."); }
     }
     if (lie(nom)) return echec("Application copiée, mais son lanceur n'a pas pu être créé.");
     if (m) printf("%s installé (%s). %s\n", nom, genre_fr(&f), m);
@@ -153,7 +157,7 @@ static int retire(const char *nom)
     snprintf(p, sizeof p, "%s/app-%s", liens(), nom);
     unlink(p);
     snprintf(p, sizeof p, "%s/%s", racine(), nom);
-    if (nftw(p, efface, 16, FTW_DEPTH | FTW_PHYS)) return echec("Cette application n'est pas installée.");
+    if (efface_tout(p)) return echec("Cette application n'est pas installée.");
     printf("%s désinstallé.\n", nom);
     return 0;
 }
@@ -206,10 +210,30 @@ static int lance(const char *nom, char **argv)
     return echec("Le programme n'a pas pu démarrer.");
 }
 
+/* L'environnement du bureau decrit la machine nue : bibliotheques musl, Qt et
+ * SDL sur le framebuffer, Python du systeme. Un programme Linux ordinaire y
+ * prendrait la mauvaise libz et n'ouvrirait aucune fenetre : ne passe que ce
+ * qui vaut partout. */
+static void environnement(void)
+{
+    static const char *const garde[] = {
+        "DISPLAY", "PATH", "HOME", "USER", "SHELL", "TERM", "LANG", "TMPDIR",
+        "XDG_RUNTIME_DIR", "FONTCONFIG_FILE", "PROG_RACINE", "PROG_LIENS",
+    };
+    char *v[sizeof garde / sizeof *garde];
+    for (size_t i = 0; i < sizeof v / sizeof *v; i++) {
+        const char *x = getenv(garde[i]);
+        v[i] = x ? strdup(x) : NULL;
+    }
+    clearenv();
+    for (size_t i = 0; i < sizeof v / sizeof *v; i++) if (v[i]) setenv(garde[i], v[i], 1);
+}
+
 int main(int argc, char **argv)
 {
     const char *moi = strrchr(argv[0], '/');
     moi = moi ? moi + 1 : argv[0];
+    environnement();
     if (!strncmp(moi, "app-", 4)) return lance(moi + 4, argv);
     if (argc == 3 && !strcmp(argv[1], "quoi")) {
         struct format f;
