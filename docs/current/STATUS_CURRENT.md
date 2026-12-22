@@ -2,7 +2,7 @@
 
 | Périmètre | Constat |
 |---|---|
-| Machine réelle | Trigkey, système installé sur le SSD interne. Dernière image qualifiée : `eccda5a2`, santé confirmée, pilotage à distance et mise à jour A/B fonctionnels. |
+| Machine réelle | Trigkey, système installé sur le SSD interne. Dernière image qualifiée : `364da3a3`, santé confirmée, pilotage à distance et mise à jour A/B fonctionnels. |
 | Méthode | `main` = production, une branche `features/` ou `fix/` par changement ([CONTRIBUTING.md](../../CONTRIBUTING.md)). |
 
 ## Vérifié sur la machine réelle
@@ -57,7 +57,7 @@ Le banc de molette a changé en cours de route : le premier (5 crans par seconde
 
 Reste lent : les rendus de la page elle-même (60 à 90 ms sur YouTube, surtout le parcours de peinture de LibWeb). Ils retardent les nouveaux contenus et les vignettes, pas le mouvement. En bout de page, l'absence d'image est normale.
 
-**Gel de la molette, corrigé (`8a60e2f7`).** Quand une page ajoutait un écouteur de molette, le Compositor refusait tout défilement jusqu'à son prochain rendu. Page témoin (un écouteur puis 1,5 s de script, toutes les 3 s) : gel de 1,52 s avant ; 100 images/s, pire intervalle 12,3 ms après. YouTube, descente continue à 25 crans par seconde : 100 images/s, pire intervalle 13,4 ms, puis arrêt en bas de page le temps que YouTube charge la suite (vu à l'écran).
+**Gel de la molette, corrigé (`8a60e2f7`).** Quand une page ajoutait un écouteur de molette, le Compositor refusait tout défilement jusqu'à son prochain rendu. Page témoin (un écouteur puis 1,5 s de script, toutes les 3 s) : gel de 1,52 s avant ; 100 images/s, pire intervalle 12,3 ms après. Relevé à `364da3a3` : témoin 100 images/s, pire 12,1 ms ; YouTube, descente continue à 25 crans par seconde, 99 à 100 images/s, pire intervalle 20,8 ms (une image manquée en 5 s). Le défilement s'arrête ensuite en bas de page (`butee`), une à deux secondes, le temps que la page affiche la suite.
 
 Lire la console : `battements` proche de la fréquence d'écran et `bloques` proche de 0 signifient que Ladybird tient la cadence ; `[LB:PAGE] occupe_pct` donne la charge du fil principal. Molette sans effet : `butee` = bout de page, `molette_page` et `zone` = la page la traite elle-même, `attente` = servie malgré un écouteur pas encore enregistré. `[LB:FRAME]` n'écrit plus qu'une image sur 64 après un moment : ne pas mesurer la cadence avec.
 
