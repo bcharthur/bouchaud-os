@@ -35,7 +35,8 @@
 #include <zlib.h>
 
 #define MIO (1024u * 1024u)
-#define MAX_BRUT (256u * MIO)
+/* Wine deplie fait 350 Mio, le plus gros paquet utile a ce jour. */
+#define MAX_BRUT (512u * MIO)
 extern _Bool apk_rsa(const uint8_t signature[512], const uint8_t condensat[20]);
 extern void apk_sha256(const uint8_t *d, size_t n, uint8_t resultat[32]);
 
