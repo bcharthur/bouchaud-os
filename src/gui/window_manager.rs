@@ -4178,7 +4178,7 @@ fn anime_dock(wins: &mut [Win], i: usize, nature: crate::gui::atelier::animation
     wins[i].min = false;
     let w = &wins[i];
     crate::gui::atelier::effets::deplace(w.id.get(), nature, vers_boite(cadre_fenetre(w)),
-        place, crate::gui::theme::RADIUS_WINDOW, || widgets::draw_fenetre(w, true));
+        place, window::rayon(w), || widgets::draw_fenetre(w, true));
     wins[i].min = reduite;
 }
 
@@ -4192,6 +4192,10 @@ fn route_window_command(window: &mut Win, command: crate::gui::windowing::Window
         WindowCommand::Maximize(id) if id == window.id && window.flags.maximizable
             && !window.min => Some(window::rect_maximise()),
         WindowCommand::Restore(id) if id == window.id && !window.min => window.restore_rect,
+        WindowCommand::Snap(id, zone) if id == window.id && window.flags.snappable && !window.min => {
+            let work = crate::gui::windowing::WorkArea(window::zone_de_travail());
+            Some(match zone { SnapZone::Left => work.snap_left(), SnapZone::Right => work.snap_right() })
+        }
         _ => None,
     };
     if let Some(r) = arrivee {
@@ -4200,7 +4204,7 @@ fn route_window_command(window: &mut Win, command: crate::gui::windowing::Window
         };
         crate::gui::atelier::effets::deplace(window.id.get(),
             crate::gui::atelier::animations::Nature::Zoom, vers_boite(cadre_fenetre(window)),
-            vers, crate::gui::theme::RADIUS_WINDOW, || widgets::draw_fenetre(window, true));
+            vers, window::rayon(window), || widgets::draw_fenetre(window, true));
     }
     match command {
         WindowCommand::Close(id) if id == window.id => window.flags.closable,
