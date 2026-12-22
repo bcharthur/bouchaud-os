@@ -1,4 +1,5 @@
 // BOUCHAUD_FLUIDITE_V1 -- dessin par bandes contre dessin d'un seul fil.
+// EXIGE: skia
 //
 // Page simulee de 1918x830 : fonds, images agrandies, calques transparents,
 // ombres floues, coins ronds. 200 images de contenu different, avec des degats
