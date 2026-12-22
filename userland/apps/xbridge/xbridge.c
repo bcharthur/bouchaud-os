@@ -23,6 +23,7 @@
 #include <emmintrin.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <glob.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -639,6 +640,22 @@ static volatile sig_atomic_t fin_demandee;
 static void sur_terme(int s) { (void)s; fin_demandee = 1; }
 
 #define POLICES "/usr/share/x11-bouchaud/fonts.conf"
+/* Java garde sur disque les polices que fontconfig lui a donnees une fois, sans
+ * voir que la configuration a change : l'IDE gardait DejaVu pour toujours. Ces
+ * fichiers ne sont qu'un cache, refait au lancement suivant. */
+static void oublie_polices_java(void)
+{
+    char motif[512];
+    glob_t g;
+    const char *maison = getenv("HOME");
+    if (!maison || access(POLICES, R_OK)) return;
+    if (snprintf(motif, sizeof motif, "%s/.java/fonts/*/fcinfo-*.properties", maison) >= (int)sizeof motif) return;
+    if (glob(motif, 0, 0, &g)) return;
+    for (size_t i = 0; i < g.gl_pathc; i++) unlink(g.gl_pathv[i]);
+    fprintf(stderr, "XBRIDGE_POLICES_JAVA oubliees=%zu\n", g.gl_pathc);
+    globfree(&g);
+}
+
 static pid_t lance(char *const argv[])
 {
     pid_t p = fork();
@@ -705,6 +722,7 @@ int main(void)
     char *copie = strdup(cmd), *argv[32]; int n = 0;
     for (char *t = strtok(copie, " "); t && n < 31; t = strtok(NULL, " ")) argv[n++] = t;
     argv[n] = NULL;
+    oublie_polices_java();
     pid_c = lance(argv);
     fprintf(stderr, "XBRIDGE_PRET largeur=%u hauteur=%u serveur_pid=%d client_pid=%d xtest=%d\n", fb_l, fb_h, (int)pid_x, (int)pid_c, xtest);
 

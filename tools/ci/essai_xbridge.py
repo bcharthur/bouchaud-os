@@ -109,7 +109,13 @@ def dedans(racine):
     os.ftruncate(surface, 800 * 540 * 4)
     env = {"BO_GUI_FD": str(la.fileno()), "BO_SURFACE_FD": str(surface), "BO_SURFACE_WIDTH": "800",
            "BO_SURFACE_HEIGHT": "540", "BO_SURFACE_STRIDE": "3200", "BO_XBRIDGE_CMD": "/dort",
-           "PATH": "/usr/bin:/bin"}
+           "PATH": "/usr/bin:/bin", "HOME": "/tmp/maison"}
+    # Le cache de polices de Java est oublie, et lui seul.
+    java = racine + "/tmp/maison/.java/fonts/25"
+    os.makedirs(java)
+    os.makedirs(racine + "/usr/share/x11-bouchaud", exist_ok=True)
+    for f in (java + "/fcinfo-1-hote-fr.properties", java + "/autre", racine + "/usr/share/x11-bouchaud/fonts.conf"):
+        open(f, "w").close()
     p = subprocess.Popen(["/xbridge"], env=env, pass_fds=(la.fileno(), surface), preexec_fn=lambda: os.chroot(racine),
                          cwd=racine, stderr=subprocess.PIPE, text=True)
     # Un essai rouge ne laisse pas Xvfb derriere lui.
@@ -118,6 +124,7 @@ def dedans(racine):
         if "XBRIDGE_PRET" in ligne:
             break
         print("pont:", ligne.strip())
+    assert os.listdir(java) == ["autre"], os.listdir(java)
     la.close()
     tampon = b""
 
