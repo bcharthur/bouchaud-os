@@ -34,3 +34,17 @@ fn choix_du_pipe() {
     let sans_surface = [p(1920, 1080, 0), p(0, 0, 0), p(0, 0, 0), p(0, 0, 0)];
     assert_eq!(pipe_du_gop(&sans_surface, 1920, 1080), None);
 }
+
+#[test]
+fn moteur_graphique() {
+    // Ryzen 7 5800H : 8 unites, aucune fermee ; bits hors des 8 ignores.
+    assert_eq!(unites_actives(0, 0), 8);
+    assert_eq!(unites_actives(0xff00_0000, 0), 8);
+    assert_eq!(unites_actives(0x0003_0000, 0x0006_0000), 5);
+    assert!(eteint(u32::MAX) && !eteint(0x3028));
+    // Dans l'ouverture projetee (BAR 5, 512 Kio), noms et registres uniques.
+    for (n, a) in GFX.iter().enumerate() {
+        assert!(a.1 * 4 < 0x80000, "{}", a.0);
+        assert!(GFX[..n].iter().all(|b| b.0 != a.0 && b.1 != a.1), "{}", a.0);
+    }
+}

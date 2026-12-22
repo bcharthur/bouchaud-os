@@ -50,6 +50,63 @@ pub const fn viewport(valeur: u32) -> (u32, u32) {
     (valeur & 0x3fff, (valeur >> 16) & 0x3fff)
 }
 
+/// BOUCHAUD_AMD_GFX_SONDE_V1 -- etape 0 du pilote 3D (`PILOTE_AMD_3D.md`) :
+/// l'etat ou le micrologiciel laisse le moteur graphique. Lecture seule.
+///
+/// `(nom, index absolu du registre, stable)` ; `stable` : doit etre identique
+/// d'un demarrage a l'autre. Sources MIT d'AMD dans Linux v6.12 :
+/// `gc_9_1_offset.h`, `renoir_ip_offset.h`, `nbio_7_0_offset.h`, `psp_v12_0.c`.
+pub const GC_SEG1: u32 = 0x0000_A000;
+pub const GFX: [(&str, u32, bool); 31] = [
+    // Bloc allume, au repos ?
+    ("grbm", GC_SEG0 + 0x0004, false),
+    ("grbm2", GC_SEG0 + 0x0002, false),
+    ("cp_stat", GC_SEG0 + 0x01a0, false),
+    // Processeurs de commandes : arretes, sans microcode ?
+    ("cp_me", GC_SEG0 + 0x01b6, true),
+    ("cp_mec", GC_SEG0 + 0x008d, true),
+    ("rlc", GC_SEG1 + 0x4c00, true),
+    ("rlc_stat", GC_SEG1 + 0x4c04, false),
+    ("rlc_gpm", GC_SEG1 + 0x4c40, false),
+    ("rlc_pg", GC_SEG1 + 0x4c43, true),
+    ("rlc_horloges", GC_SEG1 + 0x4c49, true),
+    ("rlc_files", GC_SEG1 + 0x4caa, true),
+    // Geometrie de la puce.
+    ("adresses", GC_SEG0 + 0x063e, true),
+    ("unites_fusibles", GC_SEG0 + 0x026f, true),
+    ("unites_pilote", GC_SEG0 + 0x0270, true),
+    ("rendu_fusibles", GC_SEG0 + 0x063d, true),
+    ("rendu_pilote", GC_SEG0 + 0x06df, true),
+    // Traduction d'adresses propre au moteur graphique (GFXHUB).
+    ("hub_vram_bas", GC_SEG0 + 0x0980, true),
+    ("hub_vram_haut", GC_SEG0 + 0x0981, true),
+    ("hub_vram_decalage", GC_SEG0 + 0x096b, true),
+    ("hub_ouverture_bas", GC_SEG0 + 0x0985, true),
+    ("hub_ouverture_haut", GC_SEG0 + 0x0986, true),
+    ("hub_tlb", GC_SEG0 + 0x0987, true),
+    ("hub_cache", GC_SEG0 + 0x0840, true),
+    ("hub_contexte0", GC_SEG0 + 0x0880, true),
+    ("hub_table0", GC_SEG0 + 0x08eb, true),
+    ("hub_faute", GC_SEG0 + 0x084b, true),
+    ("hub_faute_bas", GC_SEG0 + 0x084c, true),
+    // Memoire reservee (Mio) et processeur de securite.
+    ("memoire_mio", 0x0d20 + 0x00c3, true),
+    ("psp_vivant", 0x1_6000 + 0x91, true),
+    ("psp_version", 0x1_6000 + 0x7a, true),
+    ("smu_reponse", 0x1_629a, false),
+];
+
+/// Unites de calcul utilisables : les 8 du seul groupe de la puce, moins celles
+/// que les fusibles ou le micrologiciel ont fermees (bits 16 a 23).
+pub const fn unites_actives(fusibles: u32, pilote: u32) -> u32 {
+    8 - ((fusibles | pilote) >> 16 & 0xff).count_ones()
+}
+
+/// Un bloc hors tension ou hors d'atteinte rend tous les bits a un.
+pub const fn eteint(grbm: u32) -> bool {
+    grbm == u32::MAX
+}
+
 /// Ce que la sonde a lu d'un pipe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pipe {
@@ -81,6 +138,34 @@ mod materiel {
 
     fn lit(base: *const u8, decalage: u32) -> u32 {
         unsafe { core::ptr::read_volatile(base.add(decalage as usize) as *const u32) }
+    }
+
+    /// Releve du moteur graphique : `AMD_GFX nom=valeur ...`, puis un resume.
+    pub fn gfx() {
+        // Ouvre pour Renoir et Cezanne seulement, sur tout le BAR 5.
+        let Some(r) = crate::drivers::dcn_audio::Registres::ouvre() else { return };
+        let lis = |i: u32| r.lis(0, i as usize);
+        let grbm = lis(GFX[0].1);
+        if eteint(grbm) {
+            crate::serial_println!("AMD_GFX verdict=bloc-eteint grbm={:#010x}", grbm);
+            return;
+        }
+        let mut lu = [0u32; GFX.len()];
+        for (v, (_, i, _)) in lu.iter_mut().zip(GFX) {
+            *v = lis(i);
+        }
+        for (g, v) in GFX.chunks(8).zip(lu.chunks(8)) {
+            crate::serial_print!("AMD_GFX");
+            for ((nom, _, stable), v) in g.iter().zip(v) {
+                crate::serial_print!(" {}{}={:#x}", if *stable { "" } else { "~" }, nom, v);
+            }
+            crate::serial_println!("");
+        }
+        let de = |nom: &str| GFX.iter().position(|g| g.0 == nom).map_or(0, |i| lu[i]);
+        crate::serial_println!(
+            "AMD_GFX verdict=lu unites={} memoire_mio={} psp={:#x}",
+            unites_actives(de("unites_fusibles"), de("unites_pilote")), de("memoire_mio"), de("psp_version"),
+        );
     }
 
     /// Sonde une fois, au demarrage, si l'affichage PCI est un AMD. Journal
@@ -129,4 +214,4 @@ mod materiel {
 }
 
 #[cfg(not(test))]
-pub use materiel::sonde;
+pub use materiel::{gfx, sonde};

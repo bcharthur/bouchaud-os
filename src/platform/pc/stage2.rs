@@ -240,6 +240,7 @@ pub fn run(boot: &'static BootInfo) -> ! {
     // BOUCHAUD_AMDGPU_SONDE_SCANOUT_V1 : quel pipe DCN balaie le GOP
     // (lecture seule ; rien si l'affichage n'est pas AMD).
     crate::drivers::amdgpu_sonde::sonde();
+    crate::drivers::amdgpu_sonde::gfx();
     #[cfg(feature = "p10-virgl-experimental")]
     crate::drivers::virtio_gpu::sonde();
 

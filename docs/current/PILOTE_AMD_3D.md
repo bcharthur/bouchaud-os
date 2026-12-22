@@ -1,6 +1,6 @@
 # Pilote AMD 3D : architecture et étapes
 
-État au 22/12/2026 : **conception seulement**. Aucun code du moteur graphique (GFX) n'existe. Ce qui tourne sur le GPU du Trigkey est de la copie (SDMA) et de l'affichage (DCN) : voir [Graphismes](GRAPHICS_AUDIO_INPUT.md). Une copie n'est pas une accélération 3D.
+État au 22/12/2026 : **étape 0 écrite** (`amdgpu_sonde.rs`, lignes série `AMD_GFX`, lecture seule). Aucune commande n'a été donnée au moteur graphique (GFX). Ce qui tourne sur le GPU du Trigkey est de la copie (SDMA) et de l'affichage (DCN) : voir [Graphismes](GRAPHICS_AUDIO_INPUT.md). Une copie n'est pas une accélération 3D.
 
 ## Point de départ
 
