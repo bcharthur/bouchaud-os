@@ -2230,11 +2230,6 @@ fn boucle() {
                 let nombre_degats = degats.regions().len();
                 crate::net::diag_distant::VUE.debut_trame();
                 fb::debut_trame();
-                if fond_n != 0 {
-                    for z in &fond_gpu.0[..fond_gpu.1] {
-                        fb::present_rect(z.x as usize, z.y as usize, z.l as usize, z.h as usize);
-                    }
-                }
                 for (rang, region) in degats.regions().iter().chain(&fond_cpu).copied().enumerate() {
                     if rang == nombre_degats {
                         t_fond = crate::kernel::timer::monotonic_ns();
@@ -2292,6 +2287,10 @@ fn boucle() {
                     crate::gui::degats::note_presentation(present);
                 }
                 if fond_n != 0 {
+                    // Meme trame, sans un pixel du processeur.
+                    for z in &fond_gpu.0[..fond_gpu.1] {
+                        fb::present_rect(z.x as usize, z.y as usize, z.l as usize, z.h as usize);
+                    }
                     fond_cout_ns = crate::kernel::timer::monotonic_ns().saturating_sub(t_fond);
                     fond_n = 0;
                 }
