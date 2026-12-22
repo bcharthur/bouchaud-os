@@ -97,26 +97,30 @@ static int est_installe(const char *nom)
     return access(c, F_OK) == 0;
 }
 
+static enum fmt_genre genre(const char *c)
+{
+    static uint8_t t[1 << 16];
+    struct stat s;
+    int fd = open(c, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) return FMT_INCONNU;
+    ssize_t n = fstat(fd, &s) || !S_ISREG(s.st_mode) ? -1 : read(fd, t, sizeof t);
+    close(fd);
+    return n <= 0 ? FMT_INCONNU : fmt_reconnait(t, (size_t)n, (uint64_t)s.st_size).genre;
+}
 /* Un programme a installer : executable de cette machine, ou presque (wine). */
 static int est_programme(const char *dossier, const char *f)
 {
-    static uint8_t t[1 << 16];
-    char c[400]; struct stat s;
-    snprintf(c, sizeof c, "%s/%s", dossier, f);
-    int fd = open(c, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-    if (fd < 0) return 0;
-    ssize_t n = fstat(fd, &s) || !S_ISREG(s.st_mode) ? -1 : read(fd, t, sizeof t);
-    close(fd);
-    if (n <= 0) return 0;
-    enum fmt_genre g = fmt_reconnait(t, (size_t)n, (uint64_t)s.st_size).genre;
+    char c[400]; snprintf(c, sizeof c, "%s/%s", dossier, f);
+    enum fmt_genre g = genre(c);
     return g >= FMT_LINUX && g <= FMT_WINDOWS_32;
 }
-static int programme_installe(const char *nom)
+static const char *installe_dans(const char *nom)
 {
-    char c[300];
+    static char c[400];
     snprintf(c, sizeof c, "%s/%s/programme", access("/home/atelier", W_OK) == 0 ? "/home/atelier/Applications" : "/Applications", nom);
-    return access(c, F_OK) == 0;
+    return c;
 }
+static int programme_installe(const char *nom) { return access(installe_dans(nom), F_OK) == 0; }
 
 static int cmp(const void *a, const void *b) { return strcmp(((const struct ent *)a)->fichier, ((const struct ent *)b)->fichier); }
 /* Ladybird enregistre dans /tmp quand son profil est en memoire. */
@@ -304,13 +308,34 @@ static void telecharge(const char *nom)
     scanne();
 }
 
-/* Le serveur d'affichage des logiciels exterieurs, une fois par demarrage. */
+/* Paquets d'appui, installes en memoire une fois par demarrage si `temoin`
+ * manque. Leurs fichiers verifies restent sur le volume durable : /persist
+ * (64 Mio) ne contiendrait pas Wine. */
+static void appui(const char *temoin, const char *const *paquets)
+{
+    if (!access(temoin, F_OK)) return;
+    if (access(ETAT "/APKINDEX.0", F_OK)) { char *u[] = { "/bin/bopkg", "update", NULL }; lance(u); }
+    if (!access("/home/atelier", W_OK)) setenv("BOPKG_TELECHARGEMENTS", "/home/atelier/.paquets", 1);
+    for (; *paquets; paquets++) { char *b[] = { "/bin/bopkg", "install", (char *)*paquets, NULL }; lance(b); }
+    unsetenv("BOPKG_TELECHARGEMENTS");
+}
+
+/* Le serveur d'affichage des logiciels exterieurs. */
 static void prepare_affichage(void)
 {
-    if (access(ETAT "/APKINDEX.0", F_OK)) { char *u[] = { "/bin/bopkg", "update", NULL }; lance(u); }
-    static const char *base[] = { "busybox-binsh", "xvfb", "xkbcomp", "xkeyboard-config", "font-misc-misc", "font-cursor-misc", 0 };
-    if (access("/usr/bin/Xvfb", F_OK))
-        for (int i = 0; base[i]; i++) { char *b[] = { "/bin/bopkg", "install", (char *)base[i], NULL }; lance(b); }
+    static const char *const base[] = { "busybox-binsh", "xvfb", "xkbcomp", "xkeyboard-config", "font-misc-misc", "font-cursor-misc", 0 };
+    appui("/usr/bin/Xvfb", base);
+}
+
+/* Ce que demande en plus le programme choisi, d'apres son contenu. */
+static void prepare_programme(const char *fichier)
+{
+    static const char *const windows[] = { "gnutls", "wine", 0 };
+    enum fmt_genre g = genre(fichier);
+    prepare_affichage();
+    if (g != FMT_WINDOWS && g != FMT_WINDOWS_32) return;
+    occupe("Installation de Wine (130 Mo la première fois)...");
+    appui("/usr/bin/wine", windows);
 }
 
 static void installe(void)
@@ -319,8 +344,8 @@ static void installe(void)
     const char *nom = liste[choix].nom;
     occupe("Installation en cours...");
     if (liste[choix].programme) {
-        prepare_affichage();
         char c[400]; snprintf(c, sizeof c, "%s/%s", liste[choix].dossier, liste[choix].fichier);
+        prepare_programme(c);
         prog("installe", c); scanne();
         return;
     }
@@ -351,7 +376,7 @@ static void ouvre(void)
     char man[300], l[300], cmd[320] = "";
     if (liste[choix].programme) {
         occupe("Ouverture...");
-        prepare_affichage();
+        prepare_programme(installe_dans(nom));
         if (prog("pret", nom)) return;
         snprintf(cmd, sizeof cmd, "/usr/bin/app-%s", nom);
     }

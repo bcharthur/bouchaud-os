@@ -195,6 +195,10 @@ static int lance(const char *nom, char **argv)
         const char *w = wine();
         snprintf(v, sizeof v, "%s/%s", racine(), ".wine");
         setenv("WINEPREFIX", v, 0);
+        /* Sans ces deux modules (.NET, moteur HTML), Wine arrete le premier
+         * lancement sur une question ; ces programmes-la ne sont pas pris en charge. */
+        setenv("WINEDLLOVERRIDES", "mscoree,mshtml=", 0);
+        setenv("WINEDEBUG", "fixme-all", 0);
         char *a[] = { (char *)w, p, 0 };
         execv(w, a);
     } else {
