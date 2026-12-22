@@ -4,7 +4,7 @@
 // s[0:1] image   s[2:3] surface, meme forme que l'image, lignes sans vide
 // s[4:5] poids de Catmull-Rom (32 x 4 mots), puis noeuds (deplacement, gain)
 // s6 largeur | hauteur << 16   s7 x0 | x1 << 16   s8 y0 | colonnes << 16
-// s9 inutilise   s10 groupe   s11 rangee   v0 rang dans le groupe
+// s9 groupe   s10 rangee   v0 rang dans le groupe
 .macro colonne c, d, g
 	// Quatre rangees de noeuds, puis division par 32 vers zero.
 	s_mul_i32 \d, s16, s[24+2*\c]
@@ -46,14 +46,14 @@
 	v_ashrrev_i32_e32 \r, 10, \r
 .endm
 	s_and_b32 s20, s8, 0xffff
-	s_add_u32 s11, s11, s20
+	s_add_u32 s10, s10, s20
 	s_lshr_b32 s8, s8, 16
 	s_lshr_b32 s21, s7, 16
 	s_and_b32 s7, s7, 0xffff
 	s_andn2_b32 s14, s7, 63
-	s_lshl_b32 s10, s10, 6
-	s_add_u32 s10, s10, s14
-	v_add_u32_e32 v2, s10, v0
+	s_lshl_b32 s9, s9, 6
+	s_add_u32 s9, s9, s14
+	v_add_u32_e32 v2, s9, v0
 	v_cmp_le_u32_e32 vcc, s7, v2
 	s_and_b64 exec, exec, vcc
 	v_cmp_gt_u32_e32 vcc, s21, v2
@@ -62,12 +62,12 @@
 	s_lshr_b32 s15, s6, 16
 	s_and_b32 s6, s6, 0xffff
 	// Poids de la ligne, puis quatre noeuds de chacune des quatre rangees.
-	s_and_b32 s12, s11, 31
+	s_and_b32 s12, s10, 31
 	s_lshl_b32 s12, s12, 4
 	s_load_dwordx4 s[16:19], s[4:5], s12
-	s_lshr_b32 s12, s11, 5
+	s_lshr_b32 s12, s10, 5
 	s_mul_i32 s12, s12, s8
-	s_lshr_b32 s13, s10, 5
+	s_lshr_b32 s13, s9, 5
 	s_add_u32 s12, s12, s13
 	s_lshl_b32 s12, s12, 3
 	s_add_u32 s12, s12, 512
@@ -88,7 +88,7 @@
 	interpole v6, s56, s58, s60
 	interpole v7, s57, s59, s61
 	// Rangee lue et part de la suivante.
-	s_lshl_b32 s12, s11, 8
+	s_lshl_b32 s12, s10, 8
 	v_add_u32_e32 v6, s12, v6
 	v_ashrrev_i32_e32 v8, 8, v6
 	v_and_b32_e32 v6, 0xff, v6
@@ -121,7 +121,7 @@
 	v_mad_u32_u24 v4, v5, v6, v4
 	v_and_b32_e32 v4, 0xff00, v4
 	v_or_b32_e32 v3, v3, v4
-	s_mul_i32 s12, s11, s6
+	s_mul_i32 s12, s10, s6
 	v_add_lshl_u32 v2, s12, v2, 2
 	global_store_dword v2, v3, s[2:3]
 fin:
