@@ -148,14 +148,14 @@ Code : `userland/services/`. Chaque service ne reçoit au démarrage que les han
 
 ## Programmes téléchargés
 
-Ladybird enregistre dans `/persist/Downloads`. La fenêtre **Logiciels** y montre les paquets `.apk` et les programmes, reconnus à leur contenu (`userland/apps/executables/format.h`), jamais à leur nom. Un double-clic dans l'explorateur ouvre cette fenêtre.
+Ladybird enregistre dans `/persist/Downloads`, ou dans `/tmp` quand son profil est en mémoire (cas du Trigkey). La fenêtre **Logiciels** y montre les paquets `.apk` et les programmes, reconnus à leur contenu (`userland/apps/executables/format.h`), jamais à leur nom. Un double-clic dans l'explorateur ouvre cette fenêtre.
 
 | Fichier | Installation | Ce qu'il faut |
 |---|---|---|
-| Programme Linux x86-64 (statique, musl, glibc) | copié dans `/persist/Applications/NOM` | bibliothèques Debian de l'image LAB complète pour la glibc |
+| Programme Linux x86-64 (statique, musl, glibc) | copié dans `/home/atelier/Applications/NOM`, durable | bibliothèques Debian de l'image LAB complète pour la glibc |
 | AppImage | copiée puis dépliée, sans FUSE | idem |
 | Programme Windows | copié, lancé par Wine | le paquet `wine`, à installer d'abord |
 
-Tant qu'il reste dans Téléchargements, un programme garde le profil « non fiable » du noyau. L'installer est le geste qui lui donne les droits d'une application ordinaire. Ses réglages vont dans `/persist/Applications/.maison`, conservés après désinstallation.
+Tant qu'il reste dans Téléchargements, un programme garde le profil « non fiable » du noyau. L'installer lui donne le profil « installée » : réseau, autres programmes et JIT, mais ni périphérique ni droit système, même lancé par root. Ses réglages vont dans `/home/atelier/Applications/.maison`, conservés après désinstallation.
 
 Limites : pas de vérification d'éditeur ni de signature pour ces programmes ; pas de rendu OpenGL matériel ; un programme en mode texte s'ouvre sans terminal.

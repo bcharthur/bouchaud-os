@@ -52,7 +52,7 @@ static int gui_fd = -1;
 static uint32_t seq = 1, *surf, aw, ah, stride, vw, vh;
 static struct atelier_police p12, p14;
 
-struct ent { char fichier[200], nom[100]; int installe, programme; };
+struct ent { char fichier[200], nom[100]; const char *dossier; int installe, programme; };
 static struct ent liste[MAXF];
 static int n, choix;
 static char saisie[96], statut[300] = "Tape un nom de paquet (ex. xcalc) puis Entrée pour le télécharger.";
@@ -98,11 +98,11 @@ static int est_installe(const char *nom)
 }
 
 /* Un programme a installer : executable de cette machine, ou presque (wine). */
-static int est_programme(const char *f)
+static int est_programme(const char *dossier, const char *f)
 {
     static uint8_t t[1 << 16];
     char c[400]; struct stat s;
-    snprintf(c, sizeof c, "%s/%s", DOSSIER, f);
+    snprintf(c, sizeof c, "%s/%s", dossier, f);
     int fd = open(c, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) return 0;
     ssize_t n = fstat(fd, &s) || !S_ISREG(s.st_mode) ? -1 : read(fd, t, sizeof t);
@@ -114,35 +114,40 @@ static int est_programme(const char *f)
 static int programme_installe(const char *nom)
 {
     char c[300];
-    snprintf(c, sizeof c, "%s/%s/programme", access("/persist", W_OK) == 0 ? "/persist/Applications" : "/Applications", nom);
+    snprintf(c, sizeof c, "%s/%s/programme", access("/home/atelier", W_OK) == 0 ? "/home/atelier/Applications" : "/Applications", nom);
     return access(c, F_OK) == 0;
 }
 
 static int cmp(const void *a, const void *b) { return strcmp(((const struct ent *)a)->fichier, ((const struct ent *)b)->fichier); }
+/* Ladybird enregistre dans /tmp quand son profil est en memoire. */
+static const char *dossier(int i) { return i == 0 ? DOSSIER : i == 1 ? "/tmp" : 0; }
+
+static void ajoute(const char *ou, const char *f)
+{
+    struct ent *e = &liste[n];
+    size_t l = strlen(f);
+    memset(e, 0, sizeof *e);
+    e->dossier = ou;
+    if (l >= sizeof e->fichier) return;
+    snprintf(e->fichier, sizeof e->fichier, "%s", f);
+    if (l >= 5 && !strcmp(f + l - 4, ".apk")) {
+        nom_depuis_fichier(f, e->nom, sizeof e->nom);
+        e->installe = est_installe(e->nom);
+    } else {
+        if (!fmt_nom(f, e->nom, 80) || !est_programme(ou, f)) return;
+        e->programme = 1;
+        e->installe = programme_installe(e->nom);
+    }
+    n++;
+}
+
 static void scanne(void)
 {
     n = 0;
-    DIR *d = opendir(DOSSIER);
-    if (d) {
-        struct dirent *e;
-        while ((e = readdir(d)) && n < MAXF) {
-            size_t l = strlen(e->d_name);
-            if (l < 5 || strcmp(e->d_name + l - 4, ".apk")) {
-                char nom[80];
-                if (l >= sizeof liste[n].fichier || !fmt_nom(e->d_name, nom, sizeof nom) || !est_programme(e->d_name)) continue;
-                snprintf(liste[n].fichier, sizeof liste[n].fichier, "%s", e->d_name);
-                snprintf(liste[n].nom, sizeof liste[n].nom, "%s", nom);
-                liste[n].programme = 1;
-                liste[n].installe = programme_installe(nom);
-                n++;
-                continue;
-            }
-            liste[n].programme = 0;
-            snprintf(liste[n].fichier, sizeof liste[n].fichier, "%s", e->d_name);
-            nom_depuis_fichier(e->d_name, liste[n].nom, sizeof liste[n].nom);
-            liste[n].installe = est_installe(liste[n].nom);
-            n++;
-        }
+    for (int i = 0; dossier(i); i++) {
+        DIR *d = opendir(dossier(i));
+        if (!d) continue;
+        for (struct dirent *e; n < MAXF && (e = readdir(d));) ajoute(dossier(i), e->d_name);
         closedir(d);
     }
     qsort(liste, n, sizeof liste[0], cmp);
@@ -315,7 +320,7 @@ static void installe(void)
     occupe("Installation en cours...");
     if (liste[choix].programme) {
         prepare_affichage();
-        char c[400]; snprintf(c, sizeof c, "%s/%s", DOSSIER, liste[choix].fichier);
+        char c[400]; snprintf(c, sizeof c, "%s/%s", liste[choix].dossier, liste[choix].fichier);
         prog("installe", c); scanne();
         return;
     }
@@ -458,13 +463,13 @@ int main(void)
     for (;;) {
         f.revents = 0;
         /* Un telechargement qui se termine apparait seul dans la liste. */
-        static struct timespec vu;
+        static struct timespec vus[2];
         struct stat s;
         int bouge = 0;
         int p = poll(&f, 1, 2000);
-        if (!stat(DOSSIER, &s) && (s.st_mtim.tv_sec != vu.tv_sec || s.st_mtim.tv_nsec != vu.tv_nsec)) {
-            vu = s.st_mtim; scanne(); bouge = 1;
-        }
+        for (int i = 0; dossier(i); i++)
+            if (!stat(dossier(i), &s) && memcmp(&s.st_mtim, &vus[i], sizeof vus[i])) { vus[i] = s.st_mtim; bouge = 1; }
+        if (bouge) scanne();
         if ((p > 0 && pompe()) || bouge) dessine();
     }
 }

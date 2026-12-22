@@ -2,7 +2,7 @@
  * PROG -- installer et lancer un programme telecharge (Linux ou Windows).
  *
  *   prog quoi FICHIER       dit ce que c'est, d'apres son contenu
- *   prog installe FICHIER   le copie dans /persist/Applications/NOM
+ *   prog installe FICHIER   le copie dans /home/atelier/Applications/NOM
  *   prog retire NOM         l'efface
  *   prog pret NOM           0 s'il peut etre lance, sinon dit ce qui manque
  *   app-NOM                 (lien vers ce programme) le lance
@@ -29,7 +29,8 @@
 static const char *racine(void)
 {
     const char *r = getenv("PROG_RACINE");
-    return r ? r : access("/persist", W_OK) == 0 ? "/persist/Applications" : "/Applications";
+    /* Le volume durable de l'atelier ; /persist est borne a 64 Mio. */
+    return r ? r : access("/home/atelier", W_OK) == 0 ? "/home/atelier/Applications" : "/Applications";
 }
 static const char *liens(void) { const char *l = getenv("PROG_LIENS"); return l ? l : "/usr/bin"; }
 static int echec(const char *m) { printf("%s\n", m); return 1; }
