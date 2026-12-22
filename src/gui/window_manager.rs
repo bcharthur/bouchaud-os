@@ -2205,8 +2205,8 @@ fn boucle() {
                 // les regions de la trame partent d'un bloc a `fin_trame`.
                 let mut t_fond = crate::kernel::timer::monotonic_ns();
                 let nombre_degats = degats.regions().len();
-                fb::debut_trame();
                 crate::net::diag_distant::VUE.debut_trame();
+                fb::debut_trame();
                 for (rang, region) in degats.regions().iter().chain(&fond_zones[..fond_n]).copied().enumerate() {
                     if rang == nombre_degats {
                         t_fond = crate::kernel::timer::monotonic_ns();
