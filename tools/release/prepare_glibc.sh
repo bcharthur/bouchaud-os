@@ -5,7 +5,7 @@
 # Les paquets viennent d'apt, qui en verifie la signature ; aucun n'est modifie.
 set -euo pipefail
 sortie=${1:?dossier}
-paquets=(libc6 libgcc-s1 libstdc++6 zlib1g
+paquets=(libc6 libgcc-s1 libatomic1 libstdc++6 zlib1g
   libx11-6 libx11-xcb1 libxcb1 libxcb-render0 libxcb-shm0 libxcb-randr0 libxcb-xfixes0 libxcb-shape0
   libxau6 libxdmcp6 libxext6 libxrender1 libxrandr2 libxi6 libxcursor1 libxfixes3 libxinerama1 libxss1
   libxtst6 libxxf86vm1 libxcomposite1 libxdamage1 libsm6 libice6 libuuid1 libbsd0 libmd0 libxkbcommon0
