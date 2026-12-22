@@ -62,6 +62,11 @@ python3 tools/ladybird/prepare-compositor-memoire.py "$SRC"
 python3 tools/ladybird/prepare-skia-init.py "$SRC"
 python3 tools/ladybird/prepare-video-rapide.py "$SRC"
 python3 tools/ladybird/prepare-fluidite.py "$SRC"
+python3 tools/ladybird/prepare-peinture-blocs.py "$SRC"
+python3 tools/ladybird/prepare-langue-blocage.py "$SRC"
+python3 tools/ladybird/prepare-etapes.py "$SRC"
+python3 tools/ladybird/prepare-mesures-gardees.py "$SRC"
+python3 tools/ladybird/prepare-images-reduites.py "$SRC"
 python3 tools/ladybird/prepare-echange-processus.py "$SRC"
 python3 tools/ladybird/prepare-cookie-apres-transfert.py "$SRC"
 # BOUCHAUD_C22_NATIVE_POSTGC_V20_GUARD: verifier le vrai source C++ qui sera compile.
@@ -528,6 +533,11 @@ fi
 mkdir -p "$OUT/resources/fontconfig"
 cp -f "$ROOT/tools/ladybird/start.html" "$OUT/resources/bouchaud-start.html"
 cp -f "$ROOT/tools/ladybird/fontconfig/fonts.conf" "$OUT/resources/fontconfig/fonts.conf"
+# Listes du bloqueur de publicite (tools/ladybird/blocage/LISEZMOI.md).
+mkdir -p "$OUT/resources/blocage"
+for liste in easylist liste_fr; do
+    gzip -dc "$ROOT/tools/ladybird/blocage/$liste.txt.gz" > "$OUT/resources/blocage/$liste.txt"
+done
 
 # Le DWARF des runtimes n'a aucun lecteur dans Bouchaud OS.
 #

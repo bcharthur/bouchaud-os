@@ -14,6 +14,7 @@
  */
 
 #include <AK/ByteString.h>
+#include <AK/String.h>
 #include <AK/StringView.h>
 #include <AK/Vector.h>
 #include <LibHTTP/Cache/Utilities.h>
@@ -238,6 +239,18 @@ ErrorOr<int> ladybird_main(Main::Arguments)
         arguments.append("--certificate");
         arguments.append(ca_bundle);
     }
+    // BOUCHAUD_LANGUE_BLOCAGE_V1 : chaque liste est facultative.
+    int listes = 0;
+    if (!getenv("BOUCHAUD_DISABLE_CONTENT_BLOCKER")) {
+        for (char const* liste : { "/usr/share/ladybird/blocage/easylist.txt", "/usr/share/ladybird/blocage/liste_fr.txt" }) {
+            if (access(liste, R_OK) != 0)
+                continue;
+            arguments.append("--content-blocker-list");
+            arguments.append(liste);
+            ++listes;
+        }
+    }
+    warnln("[LB:BLOCAGE] listes={}", listes);
     arguments.append(url);
 
     Vector<char*> argv;
@@ -266,6 +279,9 @@ ErrorOr<int> ladybird_main(Main::Arguments)
         warnln("[ladybird-bouchaud] BROWSER_HOST_INITIALIZED");
 
         auto& reglages = WebView::Application::settings();
+        // L'anglais seul est la valeur d'usine d'upstream, jamais un choix enregistre ici.
+        if (reglages.languages().size() == 1 && reglages.languages().first() == "en"sv)
+            reglages.set_languages({ "fr-FR"_string, "fr"_string, "en-US"_string, "en"_string });
         auto navigation = reglages.browsing_data_settings();
         if (navigation.disk_cache_settings.maximum_size == HTTP::DEFAULT_MAXIMUM_DISK_CACHE_SIZE) {
             navigation.disk_cache_settings.maximum_size = PLAFOND_CACHE_HTTP;
