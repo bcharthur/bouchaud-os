@@ -8,7 +8,9 @@
 //!    processeur, point par point ;
 //! 5. une table GART rend la memoire ordinaire lisible, caches compris ;
 //! 6. en service, le moteur porte les zones changees du bureau vers la
-//!    surface libre, puis echange lui-meme la page affichee.
+//!    surface libre, puis echange lui-meme la page affichee ;
+//! 7. BOUCHAUD_COMPOSITION_DIRECTE_V1 : il lit aussi, en lecture seule, les
+//!    pages des applications, et pose leurs pixels sans passer par le bureau.
 //!
 //! Sequence et registres : Linux v6.12, amdgpu (MIT) -- psp_v12_0.c,
 //! amdgpu_psp.c, sdma_v4_0.c, mmhub_v1_0.c, smu_v12_0.c.
@@ -32,12 +34,19 @@ pub fn borne(dst: u64, valeur: u32) -> [u32; 4] {
 
 /// Rectangle de points de 32 bits entre deux images lineaires de `pas` points.
 pub fn rectangle(src: u64, dst: u64, pas: u32, z: (u32, u32, u32, u32)) -> [u32; 13] {
-    let coin = z.0 | z.1 << 16;
+    rectangle_de((src, pas, z.0, z.1), (dst, pas, z.0, z.1), (z.2 - z.0, z.3 - z.1))
+}
+/// Le meme entre deux images de pas et d'origines differents :
+/// `(adresse, pas en points, x, y)`, puis `(largeur, hauteur)`.
+pub fn rectangle_de(src: (u64, u32, u32, u32), dst: (u64, u32, u32, u32), t: (u32, u32)) -> [u32; 13] {
+    let cote = |(a, pas, x, y): (u64, u32, u32, u32)|
+        [a as u32, (a >> 32) as u32, x | y << 16, (pas - 1) << 13, pas * 1080 - 1];
+    let (s, d) = (cote(src), cote(dst));
     [
         1 | 4 << 8 | 2 << 29,
-        src as u32, (src >> 32) as u32, coin, (pas - 1) << 13, pas * 1080 - 1,
-        dst as u32, (dst >> 32) as u32, coin, (pas - 1) << 13, pas * 1080 - 1,
-        (z.2 - z.0 - 1) | (z.3 - z.1 - 1) << 16,
+        s[0], s[1], s[2], s[3], s[4],
+        d[0], d[1], d[2], d[3], d[4],
+        (t.0 - 1) | (t.1 - 1) << 16,
         0,
     ]
 }
@@ -50,6 +59,14 @@ pub fn entree(phys: u64) -> u64 {
     // valide, systeme, espionnee, executable, lisible, inscriptible, MTYPE UC
     phys & 0x0000_ffff_ffff_f000 | 0x77 | 3 << 57
 }
+/// La meme, que le moteur ne peut QUE lire : une page d'application.
+pub fn entree_lue(phys: u64) -> u64 {
+    entree(phys) & !0x50
+}
+/// Projections d'applications a la fois : une de moins que `FENETRES_MAX`.
+pub const PLACES: usize = 7;
+/// Pages d'une projection : 16 Mio, deux tampons 1920 x 1080.
+pub const PAGES_PAR_PLACE: usize = 4096;
 
 /// Le contenu utile d'un fichier de microcode amdgpu (en-tete commun).
 pub fn microcode(f: &[u8]) -> Option<&[u8]> {
@@ -68,6 +85,8 @@ mod materiel {
     use crate::drivers::dcn_audio::Registres;
     use crate::kernel::sync::{SleepMutex, SpinLock};
     use crate::kernel::timer::monotonic_ns;
+    use crate::drivers::composition_gpu::{sources, R};
+    use crate::drivers::virtio_gpu::CoucheGpu as Couche;
     use core::fmt::Write;
     use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::*};
 
@@ -103,9 +122,11 @@ mod materiel {
     const OCTETS: u64 = 32 << 20;
     /// Memoire de confiance du PSP : 4 Mio, alignes sur 1 Mio.
     const TABLE: u64 = 0x3_0000;
-    const PAGES: u64 = 4096;
-    /// Adresse, vue du moteur, de la memoire ordinaire projetee (16 Mio).
+    /// Bureau (8 Mio), comparaison (8 Mio), puis les applications.
+    const PAGES: u64 = 4096 + (PLACES * PAGES_PAR_PLACE) as u64;
+    /// Adresse, vue du moteur, de la memoire ordinaire projetee.
     const GART: u64 = 1 << 32;
+    const APPLICATIONS: u64 = 16 << 20;
     const TMR: u64 = 128 << 20;
     const TMR_OCTETS: u32 = 4 << 20;
     const ANNEAU_MOTS: u32 = 4096;
@@ -369,9 +390,11 @@ mod materiel {
     /// Table GART a un niveau : `octets` de memoire ordinaire contigue, vus
     /// a `GART + decalage`.
     fn projette(g: Gpu, decalage: u64, phys: u64, octets: u64) {
-        for i in 0..octets.div_ceil(4096) {
-            let v = entree(phys + i * 4096);
-            let o = TABLE + 8 * (decalage / 4096 + i);
+        ecrit_table(g, decalage, (0..octets.div_ceil(4096)).map(|i| entree(phys + i * 4096)));
+    }
+    fn ecrit_table(g: Gpu, decalage: u64, entrees: impl Iterator<Item = u64>) {
+        for (i, v) in entrees.enumerate() {
+            let o = TABLE + 8 * (decalage / 4096 + i as u64);
             g.pose(o, v as u32);
             g.pose(o + 4, (v >> 32) as u32);
         }
@@ -450,6 +473,8 @@ mod materiel {
         g: Gpu,
         anneau: Anneau,
         depart_ns: u64,
+        /// Nœud de la surface projetee dans chaque place ; 0 : libre.
+        places: [usize; PLACES],
     }
     static SERVICE: SpinLock<Option<Service>> = SpinLock::new(None);
     static EN_SERVICE: AtomicBool = AtomicBool::new(false);
@@ -468,9 +493,11 @@ mod materiel {
         let phys = crate::kernel::heap::phys_dans_arene(image.0 as *const u8, IMAGE * 4).ok_or("tas-non-contigu")?;
         let g = ouvre()?;
         projette(g, 0, phys & !4095, IMAGE as u64 * 4 + 4096);
+        // La VRAM garde n'importe quoi au demarrage : aucune page d'office.
+        ecrit_table(g, APPLICATIONS, core::iter::repeat_n(0, PLACES * PAGES_PAR_PLACE));
         purge(g)?;
         DECALAGE.store(phys & 4095, Release);
-        *SERVICE.lock() = Some(Service { g, anneau: e.anneau, depart_ns: 0 });
+        *SERVICE.lock() = Some(Service { g, anneau: e.anneau, depart_ns: 0, places: [0; PLACES] });
         EN_SERVICE.store(true, Release);
         Ok("en-service")
     }
@@ -479,6 +506,9 @@ mod materiel {
     /// Attend la fin du travail precedent : apres, l'image du bureau peut
     /// changer. Faux : le moteur vient d'etre ecarte, tout est a recopier.
     pub fn attend() -> bool {
+        if PERDU.swap(false, AcqRel) {
+            return false;
+        }
         if !en_service() {
             return true;
         }
@@ -493,49 +523,151 @@ mod materiel {
         ATTENTE_NS.fetch_add(monotonic_ns() - t, Relaxed);
         s.depart_ns = 0;
         if !ok {
-            arrete(s.g);
-            PANNES.fetch_add(1, Relaxed);
-            *garde = None;
-            EN_SERVICE.store(false, Release);
-            crate::serial_println!("BOUCHAUD_SDMA panne=1 retour=processeur");
+            ecarte(&mut garde);
         }
         ok
+    }
+    /// Le moteur ne repond plus : l'arreter, le bureau reprend au processeur.
+    fn ecarte(garde: &mut Option<Service>) {
+        if let Some(s) = garde.take() {
+            arrete(s.g);
+        }
+        PANNES.fetch_add(1, Relaxed);
+        EN_SERVICE.store(false, Release);
+        crate::serial_println!("BOUCHAUD_SDMA panne=1 retour=processeur");
+    }
+    /// Ecarte hors d'une trame : le prochain `attend` doit le dire.
+    static PERDU: AtomicBool = AtomicBool::new(false);
+    static DIRECTE: AtomicBool = AtomicBool::new(true);
+    static POINTS_DIRECTS: AtomicU64 = AtomicU64::new(0);
+
+    /// Le moteur peut-il lire les applications lui-meme ?
+    pub fn directe() -> bool { en_service() && DIRECTE.load(Acquire) }
+
+    /// Plus aucune lecture en cours : un tampon peut etre rendu a son
+    /// application. Faux, et rien n'est perdu : redemander au tour suivant.
+    pub fn repos() -> bool {
+        if !en_service() {
+            return true;
+        }
+        match SERVICE.lock().as_ref() {
+            Some(s) if s.depart_ns != 0 => jusqua(8, || s.anneau.fini(s.g)),
+            _ => true,
+        }
+    }
+
+    /// La surface `noeud` va rendre ses pages : le moteur ne doit plus pouvoir
+    /// les atteindre quand cet appel revient.
+    pub fn oublie(noeud: usize) {
+        if !en_service() {
+            return;
+        }
+        let mut garde = SERVICE.lock();
+        let Some(s) = garde.as_mut() else { return };
+        let Some(p) = s.places.iter().position(|&n| n == noeud && n != 0) else { return };
+        if !jusqua(8, || s.anneau.fini(s.g)) {
+            ecarte(&mut garde);
+            PERDU.store(true, Release);
+            return;
+        }
+        s.places[p] = 0;
+        ecrit_table(s.g, place(p), core::iter::repeat_n(0, PAGES_PAR_PLACE));
+        if purge(s.g).is_err() {
+            ecarte(&mut garde);
+            PERDU.store(true, Release);
+        }
+    }
+    fn place(p: usize) -> u64 {
+        APPLICATIONS + (p * PAGES_PAR_PLACE * 4096) as u64
+    }
+
+    /// Adresse, vue du moteur, de la surface de `c`. Moteur au repos.
+    fn projette_application(s: &mut Service, c: &Couche, utiles: &[Couche]) -> Option<u64> {
+        if let Some(p) = s.places.iter().position(|&n| n == c.noeud) {
+            return Some(GART + place(p));
+        }
+        if c.noeud == 0 || c.frames.is_empty() || c.frames.len() > PAGES_PAR_PLACE {
+            return None;
+        }
+        let libre = |n: usize| n == 0 || !utiles.iter().any(|u| u.noeud == n);
+        let p = s.places.iter().position(|&n| n == 0).or_else(|| s.places.iter().position(|&n| libre(n)))?;
+        s.places[p] = 0;
+        // Le reste de la place devient invalide : jamais la page d'une autre.
+        let vides = core::iter::repeat_n(0, PAGES_PAR_PLACE - c.frames.len());
+        ecrit_table(s.g, place(p), c.frames.iter().map(|&f| entree_lue(f)).chain(vides));
+        purge(s.g).ok()?;
+        s.places[p] = c.noeud;
+        Some(GART + place(p))
     }
 
     /// Porte `zones` du bureau vers la surface `dst`, puis y amene l'ecran.
     /// `echange` : registres a ecrire apres les copies, dans l'ordre.
-    pub fn presente(dst: u64, zones: &[(u32, u32, u32, u32)], echange: [(u32, u32); 2]) -> bool {
+    ///
+    /// Les morceaux visibles de `couches` se lisent dans leur application, le
+    /// reste dans l'image du bureau. Faux : rien n'est parti.
+    pub fn presente(dst: u64, zones: &[(u32, u32, u32, u32)], couches: &[Couche], echange: [(u32, u32); 2]) -> bool {
         if !en_service() {
+            return false;
+        }
+        let mut copies = alloc::vec::Vec::new();
+        let visibles = |k: usize| couches.get(k).map_or(&[][..], |c| c.visibles);
+        let liste: [&[R]; PLACES] = core::array::from_fn(visibles);
+        if couches.len() > PLACES || !sources(zones.iter().map(en_r), &liste, COPIES_MAX, &mut copies) {
             return false;
         }
         let mut garde = SERVICE.lock();
         let Some(s) = garde.as_mut() else { return false };
-        let src = GART + DECALAGE.load(Acquire);
-        let copies = zones.iter().map(|&z| rectangle(src, dst, 1920, z));
-        let mut mots = [0u32; 24 * 13 + 6];
-        let mut n = 0;
-        for m in copies.flatten().chain(echange.iter().flat_map(|&(r, v)| registre(r, v))) {
-            let Some(c) = mots.get_mut(n) else { return false };
-            *c = m;
-            n += 1;
+        let mut adresses = [0u64; PLACES];
+        for (a, c) in adresses.iter_mut().zip(couches) {
+            let Some(base) = projette_application(s, c, couches) else { return false };
+            *a = base + c.face as u64 * c.octets as u64;
         }
-        s.anneau.pousse(s.g, core::iter::once(&mots[..n]));
+        let bureau = GART + DECALAGE.load(Acquire);
+        let mut mots = alloc::vec::Vec::with_capacity(copies.len() * 13 + 6);
+        let mut directs = 0;
+        for &(couche, r) in &copies {
+            let (x, y, taille) = (r.x as u32, r.y as u32, (r.l as u32, r.h as u32));
+            let src = match couche {
+                Some(k) => {
+                    directs += r.aire();
+                    let c = &couches[k];
+                    let (sx, sy) = (r.x - c.origine.0, r.y - c.origine.1);
+                    // Hors de la surface : ne jamais lire a cote.
+                    if sx < 0 || sy < 0 || (sx + r.l) as u32 > c.largeur || (sy + r.h) as u32 > c.hauteur {
+                        return false;
+                    }
+                    (adresses[k], c.pas / 4, sx as u32, sy as u32)
+                }
+                None => (bureau, 1920, x, y),
+            };
+            mots.extend_from_slice(&rectangle_de(src, (dst, 1920, x, y), taille));
+        }
+        for (r, v) in echange {
+            mots.extend_from_slice(&registre(r, v));
+        }
+        s.anneau.pousse(s.g, core::iter::once(&mots[..]));
         s.depart_ns = monotonic_ns();
         TRAMES.fetch_add(1, Relaxed);
-        ZONES.fetch_add(zones.len() as u64, Relaxed);
-        POINTS.fetch_add(zones.iter().map(|z| (z.2 - z.0) as u64 * (z.3 - z.1) as u64).sum(), Relaxed);
+        ZONES.fetch_add(copies.len() as u64, Relaxed);
+        POINTS.fetch_add(copies.iter().map(|(_, r)| r.aire()).sum(), Relaxed);
+        POINTS_DIRECTS.fetch_add(directs, Relaxed);
         true
+    }
+    /// Copies d'une trame ; 13 mots chacune, l'anneau en porte 4096.
+    const COPIES_MAX: usize = 256;
+    fn en_r(z: &(u32, u32, u32, u32)) -> R {
+        R::neuf(z.0 as i32, z.1 as i32, (z.2 - z.0) as i32, (z.3 - z.1) as i32)
     }
 
     static VERIFIE: AtomicBool = AtomicBool::new(false);
     static COMPARAISONS: AtomicU64 = AtomicU64::new(0);
     static POINTS_FAUX: AtomicU64 = AtomicU64::new(0);
 
-    /// Sur demande du labo : relit la surface `mc` que l'ecran montre et la
-    /// compare, point par point, au bureau compose dont elle est la copie.
-    /// Appelee entre deux trames, moteur au repos.
-    pub fn compare(mc: u64) {
-        if !en_service() || !VERIFIE.swap(false, AcqRel) {
+    /// Sur demande du labo : relit la surface `mc`, a jour, et la compare point
+    /// par point a ce que la trame devait montrer : le bureau compose, et les
+    /// pixels des applications la ou elles sont posees directement.
+    pub fn compare(mc: u64, couches: &[Couche]) {
+        if !en_service() || !VERIFIE.swap(false, AcqRel) || !repos() {
             return;
         }
         let Some((image, _)) = crate::drivers::gfx::image_bureau() else { return };
@@ -557,8 +689,20 @@ mod materiel {
         }
         // SAFETY : les deux images font IMAGE points ; l'octet reserve ne
         // s'affiche pas et n'est pas compare.
+        let bureau = |i: usize| unsafe { image.add(i).read_volatile() };
+        let attendu = |i: usize| {
+            let (x, y) = ((i % 1920) as i32, (i / 1920) as i32);
+            let dedans = |r: &R| x >= r.x && y >= r.y && x < r.droite() && y < r.bas();
+            let Some(c) = couches.iter().find(|c| c.visibles.iter().any(dedans)) else { return bureau(i) };
+            let o = c.face as usize * c.octets as usize
+                + (y - c.origine.1) as usize * c.pas as usize + (x - c.origine.0) as usize * 4;
+            // SAFETY : page de la surface, que la trame en cours tient ouverte.
+            c.frames.get(o / 4096).map_or(0, |&f| unsafe {
+                crate::kernel::memory::phys_to_virt(f).add(o % 4096).cast::<u32>().read_volatile()
+            })
+        };
         let faux = (0..IMAGE).filter(|&i| unsafe {
-            (relu.as_ptr().add(i).read_volatile() ^ image.add(i).read_volatile()) & 0x00ff_ffff != 0
+            (relu.as_ptr().add(i).read_volatile() ^ attendu(i)) & 0x00ff_ffff != 0
         }).count();
         COMPARAISONS.fetch_add(1, Relaxed);
         POINTS_FAUX.fetch_add(faux as u64, Relaxed);
@@ -654,11 +798,16 @@ mod materiel {
     }
 
     /// Essai du labo. Etapes cumulees : 1 alimentation, 2 microcode, 3 anneau,
-    /// remplissage et copie, 4 memoire ordinaire, 5 en service, 6 retire, 7 comparer l'image affichee. Le chien de garde redemarre une machine figee.
+    /// remplissage et copie, 4 memoire ordinaire, 5 en service, 6 retire, 7 comparer l'image affichee,
+    /// 8 et 9 applications lues directement ou non. Le chien de garde redemarre une machine figee.
     pub fn essaie(etape: u8) -> bool {
         if etape == 7 {
             VERIFIE.store(en_service(), Release);
             return en_service();
+        }
+        if etape == 8 || etape == 9 {
+            DIRECTE.store(etape == 8, Release);
+            return true;
         }
         let mut garde = ETAT.lock();
         let e = garde.get_or_insert_with(Etat::default);
@@ -688,9 +837,10 @@ mod materiel {
     pub fn releve_json(t: &mut impl Write) {
         let mut garde = ETAT.lock();
         let e = garde.get_or_insert_with(|| Etat { verdict: "jamais-essaye", ..Etat::default() });
-        let _ = write!(t, ",\"verdict\":\"{}\",\"affame_avant\":{},\"affame_pendant\":{},\"smu\":{},\"psp\":{},\"microcode\":{},\"pret\":{},\"commandes\":{},\"octets\":{},\"remplissage_us\":{},\"copie_us\":{},\"processeur_us\":{},\"rectangle_us\":{},\"retour_us\":{},\"en_service\":{},\"pannes\":{},\"trames\":{},\"zones\":{},\"points\":{},\"attente_ns\":{},\"comparaisons\":{},\"points_faux\":{}",
+        let _ = write!(t, ",\"verdict\":\"{}\",\"affame_avant\":{},\"affame_pendant\":{},\"smu\":{},\"psp\":{},\"microcode\":{},\"pret\":{},\"commandes\":{},\"octets\":{},\"remplissage_us\":{},\"copie_us\":{},\"processeur_us\":{},\"rectangle_us\":{},\"retour_us\":{},\"en_service\":{},\"pannes\":{},\"trames\":{},\"zones\":{},\"points\":{},\"attente_ns\":{},\"comparaisons\":{},\"points_faux\":{},\"directe\":{},\"points_directs\":{}",
             e.verdict, e.affame[0], e.affame[1], e.smu, e.psp, e.charge, e.pret, e.commandes, e.octets, e.remplissage_us, e.copie_us, e.processeur_us, e.rectangle_us, e.retour_us,
-            en_service(), PANNES.load(Relaxed), TRAMES.load(Relaxed), ZONES.load(Relaxed), POINTS.load(Relaxed), ATTENTE_NS.load(Relaxed), COMPARAISONS.load(Relaxed), POINTS_FAUX.load(Relaxed));
+            en_service(), PANNES.load(Relaxed), TRAMES.load(Relaxed), ZONES.load(Relaxed), POINTS.load(Relaxed), ATTENTE_NS.load(Relaxed), COMPARAISONS.load(Relaxed), POINTS_FAUX.load(Relaxed),
+            directe(), POINTS_DIRECTS.load(Relaxed));
         let Ok(g) = ouvre() else { return };
         for (nom, reg) in [("fb_bas", MMHUB + 0x82c), ("fb_haut", MMHUB + 0x82d), ("fb_decalage", MMHUB + 0x817),
             ("ouverture_bas", MMHUB + 0x831), ("ouverture_haut", MMHUB + 0x832), ("tlb", MMHUB + 0x833),
@@ -708,7 +858,7 @@ mod materiel {
     }
 }
 #[cfg(not(test))]
-pub use materiel::{attend, compare, en_service, essaie, pannes, presente, releve_json, urgence};
+pub use materiel::{attend, compare, directe, en_service, essaie, oublie, pannes, presente, releve_json, repos, urgence};
 
 #[cfg(test)]
 mod tests {
@@ -725,6 +875,11 @@ mod tests {
             0x0200_0000, 0xf4, 0x0007_0005, 1919 << 13, 2_073_599, 0x0001_0002, 0]);
         assert_eq!(registre(0x3aca, 0xf4), [0xf000_000e, 0x3aca, 0xf4]);
         assert_eq!(entree(0x1_2345_6fff), 0x0600_0001_2345_6077);
+        // Valide, systeme, espionnee, lisible ; ni inscriptible ni executable.
+        assert_eq!(entree_lue(0x1_2345_6fff), 0x0600_0001_2345_6027);
+        let r = rectangle_de((0x1_0100_0000, 1912, 3, 4), (0xf4_0200_0000, 1920, 8, 34), (100, 50));
+        assert_eq!(r, [0x4000_0401, 0x100_0000, 1, 0x0004_0003, 1911 << 13, 1912 * 1080 - 1,
+            0x0200_0000, 0xf4, 0x0022_0008, 1919 << 13, 2_073_599, 99 | 49 << 16, 0]);
     }
 
     #[test]

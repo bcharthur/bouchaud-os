@@ -131,7 +131,9 @@ pub fn planifie_si(possible: bool, wins: &[Win], calques: &[Calque], ecran: R) -
 /// Le plan de la trame : `calques` est le plan de scene de cette trame.
 pub fn planifie(wins: &[Win], calques: &[Calque], ecran: R) -> Plan {
     let mut plan = Plan::vide();
-    let gpu = crate::drivers::virtio_gpu::composition_gpu_disponible();
+    let directe = crate::gui::framebuffer::composition_directe();
+    let gpu = directe || crate::drivers::virtio_gpu::composition_gpu_disponible();
+    let places = if directe { crate::drivers::amd_sdma::PLACES } else { FENETRES_MAX };
     let mut k = 0usize;
     let mut km = 0usize;
     for (i, calque) in calques.iter().enumerate() {
@@ -163,7 +165,7 @@ pub fn planifie(wins: &[Win], calques: &[Calque], ecran: R) -> Plan {
                 km += 1;
             }
         }
-        if !gpu {
+        if !gpu || (directe && !w.app.client().is_some_and(|c| c.tampons_rendus())) {
             continue;
         }
         let mut trous = [R::default(); 32];
@@ -189,7 +191,7 @@ pub fn planifie(wins: &[Win], calques: &[Calque], ecran: R) -> Plan {
         if n == 0 {
             continue;
         }
-        if k == FENETRES_MAX {
+        if k == places {
             break;
         }
         plan.fenetres[k] = Some(FenetreGpu { id: w.id.get(), index, zone, visibles, n });
@@ -203,8 +205,47 @@ pub fn publie(plan: &Plan) {
     *COURANT.lock() = *plan;
 }
 
+/// Une trame se peint : `morceaux_gpu` ne vaut que pour elle. Hors d'une trame,
+/// un instantane de fenetre (genie, zoom) a besoin de TOUS ses pixels.
+static EN_TRAME: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+pub fn en_trame(oui: bool) {
+    EN_TRAME.store(oui, Ordering::Release);
+}
+
+/// Ce que le GPU posait et ne pose plus : `sale` recoit ces morceaux, que
+/// l'image du bureau ne contient pas.
+pub fn quittes(avant: &Plan, apres: &Plan, mut sale: impl FnMut(Rect)) {
+    for f in avant.fenetres.iter().flatten() {
+        let gardes = apres.de(f.id).map_or(&[][..], |g| &g.visibles[..g.n]);
+        for v in &f.visibles[..f.n] {
+            let mut reste = [R::default(); MORCEAUX_MAX * 4];
+            let n = cg::soustrait(*v, gardes, &mut reste).unwrap_or_else(|| { reste[0] = *v; 1 });
+            reste[..n].iter().for_each(|m| sale(Rect::neuf(m.x, m.y, m.l as u32, m.h as u32)));
+        }
+    }
+}
+
+/// Repose dans l'image du bureau les pixels que le GPU va chercher lui-meme :
+/// une capture lit cette image.
+pub fn materialise(wins: &[Win]) {
+    let plan = *COURANT.lock();
+    for f in plan.fenetres.iter().flatten() {
+        let Some(w) = wins.iter().find(|w| w.id.get() == f.id) else { continue };
+        let (Some(c), z) = (w.app.client(), crate::gui::window::zone_utile(w)) else { continue };
+        for v in &f.visibles[..f.n] {
+            for y in v.y.max(z.y)..v.bas() {
+                let ligne = crate::gui::framebuffer::ligne_mut(v.x.max(0) as usize, y.max(0) as usize, v.l as usize);
+                crate::gui::widgets::copie_face_client(c, y as usize, z.y as usize, (v.x - z.x).max(0) as usize, ligne);
+            }
+        }
+    }
+}
+
 /// Les morceaux poses par le GPU pour la fenetre `id` a cette trame.
 pub fn morceaux_gpu(id: u64) -> Option<([R; MORCEAUX_MAX], usize)> {
+    if !EN_TRAME.load(Ordering::Acquire) {
+        return None;
+    }
     COURANT.lock().de(id).map(|f| (f.visibles, f.n))
 }
 

@@ -202,7 +202,10 @@ impl Client {
         let (offre_double, mesure) = politique_surface();
         // DOOM repeint toute sa surface a chaque rafraichissement : avec un
         // seul tampon, le bureau lirait des images a moitie reecrites.
-        let offre_double = offre_double || chemin == "/doom";
+        // Le navigateur aussi quand le moteur AMD pose les fenetres : il ne lit
+        // que des tampons rendus (BOUCHAUD_COMPOSITION_DIRECTE_V1).
+        let offre_double = offre_double || chemin == "/doom"
+            || chemin == CHEMIN_NAVIGATEUR && crate::drivers::amd_sdma::directe();
         let surface = Surface::nouvelle_tampons(largeur, hauteur, if offre_double { 2 } else { 1 })
             .ok_or_else(|| "surface partagee impossible (memoire)".to_string())?;
         let tampons_offerts = surface.tampons;
@@ -736,6 +739,10 @@ impl Client {
     /// tampon ne doit jamais attendre une liberation perdue.
     fn envoie_liberations(&mut self) {
         while let Some(t) = self.tampons.a_liberer() {
+            // Le moteur de copie lit peut-etre encore ce tampon.
+            if !crate::drivers::amd_sdma::repos() {
+                break;
+            }
             let charge = proto::Liberation { fenetre: proto::FENETRE_PRINCIPALE, tampon: t }.encode();
             if !self.envoie(Genre::Liberation, &charge) {
                 self.bilan.liberations_retardees += 1;
@@ -744,6 +751,12 @@ impl Client {
             self.tampons.liberation_envoyee(t);
             self.bilan.liberations += 1;
         }
+    }
+
+    /// Le client attend une `Liberation` avant de reecrire un tampon : le GPU
+    /// peut donc le lire apres la trame, sans dechirure.
+    pub fn tampons_rendus(&self) -> bool {
+        self.tampons.nombre() >= 2
     }
 
     /// Le tampon que le compositeur lit.

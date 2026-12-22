@@ -1,6 +1,8 @@
 //! BOUCHAUD_GPU_COMPOSITION_V2 : decoupe des fenetres, pages d'une surface,
 //! commandes 3D du compositeur GPU.
 
+extern crate alloc;
+
 #[path = "../../src/drivers/display/composition_gpu.rs"]
 mod c;
 
@@ -243,4 +245,44 @@ fn liste_dma_directe_exacte_et_bornee() {
     assert_eq!(encode_pages(&[1], 1, 0, &mut sortie), None);
     assert_eq!(encode_pages(&[0], 4096, 4096, &mut sortie), None);
     assert_eq!(encode_pages(&[4096], 4097, 4096, &mut sortie), None);
+}
+
+/// BOUCHAUD_COMPOSITION_DIRECTE_V1 : chaque pixel en retard vient de la bonne
+/// image, une fois, et rien n'est lu ni ecrit hors des zones.
+#[test]
+fn sources_couvre_chaque_pixel_depuis_la_bonne_image() {
+    let mut g = 0x2545_f491_4f6c_dd1du64;
+    let mut hasard = |n: i32| { g ^= g << 13; g ^= g >> 7; g ^= g << 17; (g % n as u64) as i32 };
+    const C: i32 = 48;
+    let mut refus = 0;
+    for _ in 0..4000 {
+        // Deux applications empilees : la seconde perce la premiere.
+        let mut boite = || R::neuf(hasard(C - 4), hasard(C - 4), 1 + hasard(C), 1 + hasard(C)).inter(&R::neuf(0, 0, C, C));
+        let (a, b, menu) = (boite(), boite(), boite());
+        let zones: Vec<R> = (0..3).map(|_| boite()).collect();
+        let (mut va, mut vb) = ([R::default(); 16], [R::default(); 16]);
+        let na = soustrait(a, &[b, menu], &mut va).unwrap();
+        let nb = soustrait(b, &[menu], &mut vb).unwrap();
+        let mut sortie = vec![(None, R::neuf(-1, -1, 1, 1))];
+        if !sources(zones.iter().copied(), &[&va[..na], &vb[..nb]], 200, &mut sortie) {
+            assert_eq!(sortie.len(), 1, "un refus n'ajoute rien");
+            refus += 1;
+            continue;
+        }
+        let dans = |r: &R, x: i32, y: i32| x >= r.x && y >= r.y && x < r.droite() && y < r.bas();
+        for y in 0..C {
+            for x in 0..C {
+                let recus: Vec<_> = sortie[1..].iter().filter(|(_, r)| dans(r, x, y)).map(|(k, _)| *k).collect();
+                let demandes = zones.iter().filter(|z| dans(z, x, y)).count();
+                let vrai = if dans(&menu, x, y) { None } else if dans(&b, x, y) { Some(1) }
+                    else if dans(&a, x, y) { Some(0) } else { None };
+                assert_eq!(recus.len(), demandes, "({x},{y})");
+                assert!(recus.iter().all(|k| *k == vrai), "({x},{y}) {recus:?} au lieu de {vrai:?}");
+            }
+        }
+    }
+    assert!(refus < 40, "refus={refus}");
+    // Trop de copies pour l'anneau : refuse en bloc.
+    let mut sortie = Vec::new();
+    assert!(!sources([R::neuf(0, 0, 9, 9); 5].into_iter(), &[], 4, &mut sortie) && sortie.is_empty());
 }

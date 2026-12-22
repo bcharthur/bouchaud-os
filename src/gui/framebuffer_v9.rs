@@ -43,7 +43,7 @@ pub use legacy::{
     lfb_present_generation,
     debut_trame,
     fin_trame,
-    trame_possible,
+    trame_possible, composition_directe,
     trace_present,
     height,
     width,
