@@ -1,0 +1,79 @@
+# Pilote AMD 3D : architecture et étapes
+
+État au 22/12/2026 : **conception seulement**. Aucun code du moteur graphique (GFX) n'existe. Ce qui tourne sur le GPU du Trigkey est de la copie (SDMA) et de l'affichage (DCN) : voir [Graphismes](GRAPHICS_AUDIO_INPUT.md). Une copie n'est pas une accélération 3D.
+
+## Point de départ
+
+Puce : Ryzen 7 5800H, PCI `1002:1638` (Cezanne, firmwares `green_sardine`), génération GFX 9.
+
+| Brique | État |
+|---|---|
+| Registres (BAR 5), lecture des tables ATOM | en service |
+| SMU : messages, allumage du SDMA | en service |
+| PSP : anneau de commandes, zone protégée (TMR), chargement d'un microcode signé | en service, SDMA seulement |
+| Mémoire graphique réservée par le micrologiciel | utilisée à des adresses fixes, sans allocateur |
+| Traduction d'adresses côté MMHUB (SDMA, affichage) | un espace, VMID 0, lecture seule pour les applications |
+| Traduction d'adresses côté GFXHUB (moteur graphique) | **rien** |
+| Microcodes RLC, PFP, ME, CE, MEC | **ni fournis ni chargés** |
+| Anneaux graphiques et de calcul, interruptions du GPU | **rien** ; le SDMA est suivi par lecture de sa borne |
+| Remise à zéro du moteur graphique | **rien** ; seul le chien de garde redémarre la machine |
+
+## Décisions
+
+**1. Le calcul avant le triangle.** Le bureau a besoin de remplir, mélanger et flouter. Un programme de calcul (file MEC) sait faire les trois sans l'état fixe du pipeline graphique (rasteriseur, cibles de rendu, profondeur). C'est le plus court chemin vers un gain visible, et la même base (microcodes, mémoire, files) sert ensuite aux triangles.
+
+**2. Le noyau garde le privilège, le ring 3 garde l'intelligence.**
+
+| Noyau (`src/drivers/gpu/amd/`) | Ring 3 |
+|---|---|
+| registres, SMU, PSP, microcodes | construction des commandes |
+| allocateur de mémoire graphique, tables de pages par processus | programmes (shaders), compilés hors de la machine |
+| soumission, bornes de fin, délai maximal, remise à zéro | compositeur du bureau, puis Mesa |
+
+Un client n'écrit jamais un registre ni une adresse physique. Il soumet un tampon de commandes exécuté dans **son** espace d'adresses (un VMID non nul) : une commande fausse lit chez lui ou faute, jamais chez un autre. Le VMID 0 reste au noyau.
+
+**3. Une seule interface pour les applications 3D.** Le noyau expose déjà un début d'interface DRM de Linux pour virtio-gpu, la découverte et des textures bornées (`src/compat/linux/virtgpu.rs`). Les pilotes Mesa pour AMD (RADV, radeonsi) passent par l'interface `amdgpu` de Linux : on en fournira le sous-ensemble qu'ils emploient, au même endroit. Écrire notre propre pilote OpenGL est exclu.
+
+**4. Le chemin processeur reste complet.** Toute étape s'éteint d'un ordre, et une faute ramène au SDMA, puis au processeur, comme aujourd'hui.
+
+## Étapes
+
+Chaque étape est une PR avec sa preuve sur le Trigkey. La suivante n'ouvre pas tant que la preuve manque.
+
+| # | Étape | Preuve exigée |
+|---|---|---|
+| 0 | **Sonde.** Lire, sans rien écrire, l'état laissé par le micrologiciel : GFX, RLC, GFXHUB, taille de la mémoire réservée, unités actives | relevé identique sur trois démarrages |
+| 1 | **Rangement.** `amd_sdma.rs` découpé en `smu`, `psp`, `memoire`, `sdma` ; allocateur de mémoire graphique ; aucun changement visible | mêmes mesures de bureau, 0 point faux |
+| 2 | **Mémoire du moteur graphique.** Tables du GFXHUB, VMID 0, fautes lues et nommées | une adresse volontairement fausse donne une faute signalée, l'écran reste à 100 Hz |
+| 3 | **Microcodes.** Économie d'énergie GFX (GFXOFF) suspendue par le SMU, puis RLC, PFP, ME, CE, MEC chargés par le PSP | versions relues, 50 démarrages à froid et à chaud sans échec |
+| 4 | **Première commande.** File de noyau (KIQ) puis une file de calcul : écrire un mot en mémoire, borne de fin | 1 million de soumissions, 0 perdue |
+| 5 | **Remise à zéro.** Une boucle infinie volontaire est détectée et le moteur repart | 100 blocages provoqués, 100 reprises, bureau jamais figé plus de 200 ms |
+| 6 | **Premier programme.** Remplir, copier, mélanger avec transparence dans une surface hors écran | identique au processeur, point par point |
+| 7 | **Bureau.** Fond, transparence et flou des panneaux, régions changées seulement, puis fenêtres à un seul tampon (RustRover, petites applications) | cadence 100 Hz, temps processeur avant et après, 0 point hors tolérance écrite à l'avance |
+| 8 | **Espaces séparés.** Un VMID par processus, `graphismed` puis le compositeur en ring 3 | un client hostile ne lit ni n'écrit hors de chez lui |
+| 9 | **Triangle.** File graphique, image de référence hors écran | image attendue, puis 24 h avec le bureau |
+| 10 | **Mesa.** Sous-ensemble `amdgpu` de DRM, RADV puis OpenGL | tests Vulkan et OpenGL publics choisis avant l'essai, échecs listés |
+
+L'étape 5 précède tout usage par le bureau : sans remise à zéro, un programme fautif fige l'écran et demande un redémarrage.
+
+Minecraft demande l'étape 10 **et** un Java prouvé sur Bouchaud OS. Docker n'en dépend pas ; ses prérequis (espaces de noms, limites de ressources, système de fichiers en couches) sont un autre chantier.
+
+## Sûreté pendant les essais
+
+- Une image saine dans l'autre slot, vérifiée avant chaque essai ; chien de garde armé (`chien_fch.rs`) : une machine figée redémarre et revient au slot sain.
+- Les étapes 2 à 6 ne s'exécutent que sur ordre du labo, jamais au démarrage.
+- L'affichage et le SDMA passent par le MMHUB, le moteur graphique par le GFXHUB : ne jamais modifier les tables du premier pour servir le second.
+- Aucune tension, fréquence ni limite de puissance n'est réglée. Le SMU garde ses valeurs.
+
+## Sources et licences
+
+- Valeurs de registres et séquences : documentation et pilote `amdgpu` de Linux. Ses fichiers AMD portent pour la plupart une licence MIT, **à vérifier fichier par fichier** avant toute reprise ; un fichier GPL ne se lit que pour les faits.
+- Microcodes `green_sardine_{rlc,pfp,me,ce,mec}.bin` (linux-firmware) : redistribuables avec leur licence, non versionnés, déposés comme celui du SDMA. Voir [Dépendances](DEPENDENCIES_AND_LICENSES.md).
+- Organisation du moteur (PFP, ME, CE, MEC, RLC, KIQ) : [amdgpu, Core Driver Infrastructure](https://docs.kernel.org/7.2/gpu/amdgpu/driver-core.html). RADV et son interface noyau : [documentation Mesa](https://docs.mesa3d.org/drivers/radv).
+
+## Points à établir avant de coder
+
+- Taille de TMR nécessaire avec tous les microcodes (4 Mio réservés aujourd'hui pour le seul SDMA).
+- Mémoire graphique réellement libre au-delà des trois surfaces d'écran et de la zone SDMA.
+- Type de remise à zéro que le SMU de cette puce accepte sans perdre l'affichage.
+- Chaîne de compilation des programmes de calcul (LLVM hors machine), avec binaire et source versionnés ensemble.
