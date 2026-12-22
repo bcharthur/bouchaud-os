@@ -9,6 +9,7 @@
 # signal-fil-probe.c (SIGNAL_FIL_PROBE_OK : tkill et tgkill, fil endormi, suspension, FUTEX_WAKE_OP),
 # gros-fichier-probe.c (GROS_PROBE_OK : fichiers de plus de 64 Mio, troncature, ajouts),
 # gs-probe.c (GS_PROBE_OK : GS du programme, par fil ; meme sonde sous Linux),
+# droits-probe.c (DROITS_PROBE_OK : un descripteur reste attache a son envoi ; meme sonde sous Linux),
 # prise-probe.c (PRISE_PROBE_OK : sockets locales nommees ; meme sonde sous Linux),
 # select-probe.c (SELECT_PROBE_OK : select, pselect6, champs de /proc/<pid>/stat).
 # Code 0 si MARQUE_OK est emis sans faute noyau. BO_QEMU_KVM=1 impose KVM.

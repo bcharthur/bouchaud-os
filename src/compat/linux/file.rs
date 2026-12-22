@@ -576,12 +576,13 @@ pub fn lit_octets(fd: i32, buffer: u64, count: usize, non_bloquant: bool) -> i64
             if guard.octets.is_empty() {
                 return -errno::EAGAIN;
             }
-            let len = core::cmp::min(count, guard.octets.len());
-            let data: Vec<u8> = guard.octets.drain(..len).collect();
+            let (data, droits) = guard.retire(count);
             drop(guard);
+            // Un `read` ordinaire perd les descripteurs de l'envoi, comme sous Linux.
+            crate::kernel::fd::ferme_hors_verrou(droits);
             crate::kernel::fd::notifie_cle(crate::kernel::fd::cle_de(&inbox)); // le pair peut de nouveau ecrire
             if user_write(buffer, &data) {
-                len as i64
+                data.len() as i64
             } else {
                 -errno::EFAULT
             }
