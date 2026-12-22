@@ -48,21 +48,36 @@ const S_IFIFO: u32 = 0o10000;
 /// (`LibCore/SystemServerTakeover.cpp`), et refuse le descripteur si `fstat`
 /// repond autre chose.
 const S_IFSOCK: u32 = 0o140000;
+const S_IFLNK: u32 = 0o120000;
+const AT_SYMLINK_NOFOLLOW: u32 = 0x100;
+
+/// Le type d'un noeud, pour `st_mode`.
+fn type_du_noeud(kind: NodeKind) -> u32 {
+    match kind {
+        NodeKind::Dir => S_IFDIR,
+        NodeKind::File => S_IFREG,
+        NodeKind::Lien => S_IFLNK,
+    }
+}
 
 // --- Chemins ----------------------------------------------------------------
 
-/// Rend un chemin absolu a partir du repertoire courant du processus.
-fn absolute(path: String) -> String {
-    if path.starts_with('/') {
-        return path;
-    }
-    let cwd = task::current_process().metadata.lock().cwd;
-    let mut base = ramfs::path_string(&ramfs::fs(), cwd);
-    if !base.ends_with('/') {
-        base.push('/');
-    }
-    base.push_str(&path);
-    base
+/// Rend un chemin absolu a partir du repertoire courant du processus, liens
+/// symboliques suivis (le dernier composant seulement si `fin`).
+fn absolute(path: String, fin: bool) -> Result<String, i64> {
+    let path = if path.starts_with('/') {
+        path
+    } else {
+        let cwd = task::current_process().metadata.lock().cwd;
+        let mut base = ramfs::path_string(&ramfs::fs(), cwd);
+        if !base.ends_with('/') {
+            base.push('/');
+        }
+        base.push_str(&path);
+        base
+    };
+    let suivi = crate::fs::liens::suit(&*ramfs::fs(), &path, fin).map_err(|_| -errno::ELOOP)?;
+    Ok(suivi.unwrap_or(path))
 }
 
 /// BOUCHAUD_DESCRIPTEUR_PAR_CHEMIN_V1 : le descripteur OUVERT que designe un
@@ -97,9 +112,15 @@ fn resolve(path: &str) -> Option<usize> {
 /// SECURITY_DIRFD_BACKEND_V21 : un fichier ordinaire n'est jamais une base de
 /// chemin.  Une fois le noeud copie, fermer/reutiliser le fd dans un autre thread
 /// ne change plus la cible de CET appel.
-fn absolute_at(dirfd: i32, path: &str) -> Result<String, i64> {
+///
+/// La cible est canonique et ne traverse plus aucun lien symbolique ; le
+/// dernier composant n'est suivi que si `fin`.
+fn absolute_at(dirfd: i32, path: &str, fin: bool) -> Result<String, i64> {
+    let sans_liens = |chemin: &str| {
+        crate::kernel::security::filesystem::sans_liens(chemin, fin).map_err(|_| -errno::ELOOP)
+    };
     if path.starts_with('/') {
-        return Ok(crate::kernel::security::path::normalize_absolute(path));
+        return sans_liens(path);
     }
 
     let base_node = if dirfd == AT_FDCWD {
@@ -116,11 +137,10 @@ fn absolute_at(dirfd: i32, path: &str) -> Result<String, i64> {
         }
     };
 
-    let base = ramfs::path_string(&ramfs::fs(), base_node);
-    Ok(crate::kernel::security::path::canonical_from_base(
-        base.as_str(),
-        path,
-    ))
+    let mut chemin = ramfs::path_string(&ramfs::fs(), base_node);
+    chemin.push('/');
+    chemin.push_str(path);
+    sans_liens(&chemin)
 }
 
 /// BOUCHAUD_STAT_DIRFD_V1 : la cible de `newfstatat`, `statx` et `faccessat`.
@@ -128,11 +148,11 @@ fn absolute_at(dirfd: i32, path: &str) -> Result<String, i64> {
 /// COURANT, et `shutil.rmtree` de Python, qui compare `fstatat(dirfd, nom)` a
 /// `fstat`, refusait de vider un dossier ou l'y croyait absent. Un chemin
 /// absolu ou relatif a `AT_FDCWD` garde la resolution de `stat`.
-fn chemin_at(dirfd: i32, path: String) -> Result<String, i64> {
+fn chemin_at(dirfd: i32, path: String, fin: bool) -> Result<String, i64> {
     if dirfd == AT_FDCWD || path.starts_with('/') {
-        Ok(absolute(path))
+        absolute(path, fin)
     } else {
-        absolute_at(dirfd, &path)
+        absolute_at(dirfd, &path, fin)
     }
 }
 
@@ -142,8 +162,8 @@ fn chemin_at(dirfd: i32, path: String) -> Result<String, i64> {
 /// sees the path this syscall will actually use.
 fn security_recheck_open(path: &str, flags: u32) -> Result<(), i64> {
     let security = crate::kernel::security::policy::current();
-    match crate::kernel::security::filesystem::open_allowed(
-        security, AT_FDCWD, path, flags,
+    match crate::kernel::security::filesystem::open_allowed_canonique(
+        security, crate::kernel::security::path::normalize_absolute(path), flags,
     ) {
         Ok(()) => Ok(()),
         Err(reason) => {
@@ -166,8 +186,8 @@ fn security_recheck_mutation(
     operation: &'static str,
 ) -> Result<(), i64> {
     let security = crate::kernel::security::policy::current();
-    match crate::kernel::security::filesystem::mutation_allowed(
-        security, AT_FDCWD, path, kind,
+    match crate::kernel::security::filesystem::mutation_allowed_canonique(
+        security, crate::kernel::security::path::normalize_absolute(path), kind,
     ) {
         Ok(()) => Ok(()),
         Err(reason) => {
@@ -1467,7 +1487,8 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
         Some(path) => path,
         None => return -errno::EFAULT,
     };
-    let path = match absolute_at(dirfd, raw_path.as_str()) {
+    let suit = crate::kernel::security::filesystem::open_suit(flags);
+    let path = match absolute_at(dirfd, raw_path.as_str(), suit) {
         Ok(path) => path,
         Err(code) => return code,
     };
@@ -1638,6 +1659,10 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
                 return sys_openat(dirfd, path_addr, flags, mode);
             }
             None => return -errno::ENOENT,
+        }
+        // `O_NOFOLLOW`, ou un lien pose depuis la resolution du chemin.
+        if fs.nodes[node].kind == NodeKind::Lien {
+            return -errno::ELOOP;
         }
         let is_dir = fs.nodes[node].kind == NodeKind::Dir;
         if flags & O_DIRECTORY != 0 && !is_dir {
@@ -2102,11 +2127,7 @@ fn fill_stat(node: usize) -> [u8; 144] {
     let fs = ramfs::fs();
     let entry = &fs.nodes[node];
     let mode = (entry.mode as u32 & 0o7777)
-        | if entry.kind == NodeKind::Dir {
-            S_IFDIR
-        } else {
-            S_IFREG
-        };
+        | type_du_noeud(entry.kind);
     let size = if entry.kind == NodeKind::Dir {
         0
     } else {
@@ -2153,10 +2174,11 @@ fn stat_gpu_render() -> [u8; 144] {
     buffer
 }
 
-pub fn sys_stat_path(path_addr: u64, out: u64, _no_follow: bool) -> i64 {
-    match crate::kernel::abi::resolve_user_path(path_addr) {
-        Some(path) => stat_chemin(absolute(path), out),
-        None => -errno::EFAULT,
+pub fn sys_stat_path(path_addr: u64, out: u64, no_follow: bool) -> i64 {
+    let Some(path) = crate::kernel::abi::resolve_user_path(path_addr) else { return -errno::EFAULT };
+    match absolute(path, !no_follow) {
+        Ok(path) => stat_chemin(path, out),
+        Err(code) => code,
     }
 }
 
@@ -2295,19 +2317,19 @@ pub fn sys_newfstatat(dirfd: i32, path_addr: u64, out: u64, flags: u32) -> i64 {
     if path.is_empty() {
         return sys_fstat(dirfd, out);
     }
-    match chemin_at(dirfd, path) {
+    match chemin_at(dirfd, path, flags & AT_SYMLINK_NOFOLLOW == 0) {
         Ok(path) => stat_chemin(path, out),
         Err(code) => code,
     }
 }
 
 /// `statx` : `struct statx` de 256 octets.
-pub fn sys_statx(dirfd: i32, path_addr: u64, _flags: u32, _mask: u32, out: u64) -> i64 {
+pub fn sys_statx(dirfd: i32, path_addr: u64, flags: u32, _mask: u32, out: u64) -> i64 {
     let path = crate::kernel::abi::resolve_user_path(path_addr).unwrap_or_default();
     let path = if path.is_empty() {
         path
     } else {
-        match chemin_at(dirfd, path) {
+        match chemin_at(dirfd, path, flags & AT_SYMLINK_NOFOLLOW == 0) {
             Ok(path) => path,
             Err(code) => return code,
         }
@@ -2350,11 +2372,7 @@ pub fn sys_statx(dirfd: i32, path_addr: u64, _flags: u32, _mask: u32, out: u64) 
             let fs = ramfs::fs();
             let entry = &fs.nodes[node];
             let mode = (entry.mode as u32 & 0o7777)
-                | if entry.kind == NodeKind::Dir {
-                    S_IFDIR
-                } else {
-                    S_IFREG
-                };
+                | type_du_noeud(entry.kind);
             let size = if entry.kind == NodeKind::Dir {
                 0
             } else {
@@ -2406,7 +2424,7 @@ pub fn sys_statx(dirfd: i32, path_addr: u64, _flags: u32, _mask: u32, out: u64) 
 /// `access` / `faccessat`.
 pub fn sys_faccessat(dirfd: i32, path_addr: u64, _mode: u32) -> i64 {
     let path = match crate::kernel::abi::resolve_user_path(path_addr) {
-        Some(path) => match chemin_at(dirfd, path) {
+        Some(path) => match chemin_at(dirfd, path, true) {
             Ok(path) => path,
             Err(code) => return code,
         },
@@ -2427,7 +2445,6 @@ pub fn sys_faccessat(dirfd: i32, path_addr: u64, _mode: u32) -> i64 {
 pub fn sys_utimensat(dirfd: i32, path_addr: u64, times: u64, flags: u32) -> i64 {
     use crate::kernel::security::{filesystem::Mutation, policy, Capabilities};
     const AT_EMPTY_PATH: u32 = 0x1000;
-    const AT_SYMLINK_NOFOLLOW: u32 = 0x100;
     const NOW: u64 = (1 << 30) - 1;
     const OMIT: u64 = NOW - 1;
     if flags & !(AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW) != 0 || (path_addr == 0 && flags != 0) {
@@ -2467,7 +2484,7 @@ pub fn sys_utimensat(dirfd: i32, path_addr: u64, times: u64, flags: u32) -> i64 
         };
         (ramfs::path_string(&ramfs::fs(), node), Some(node))
     } else {
-        match absolute_at(dirfd, &path) {
+        match absolute_at(dirfd, &path, flags & AT_SYMLINK_NOFOLLOW == 0) {
             Ok(p) => (p, None),
             Err(e) => return e,
         }
@@ -2501,10 +2518,17 @@ pub fn sys_utimensat(dirfd: i32, path_addr: u64, times: u64, flags: u32) -> i64 
 
 /// `chmod` : change les bits de permission d'un fichier du systeme de fichiers.
 pub fn sys_chmod(path_addr: u64, mode: u32) -> i64 {
-    let path = match crate::kernel::abi::resolve_user_path(path_addr) {
-        Some(path) => absolute(path),
+    let path = match crate::kernel::abi::resolve_user_path(path_addr).map(|p| absolute(p, true)) {
+        Some(Ok(path)) => path,
+        Some(Err(code)) => return code,
         None => return -errno::EFAULT,
     };
+    // La cible resolue, pas seulement l'argument deja juge par la porte.
+    if let Err(code) = security_recheck_mutation(
+        &path, crate::kernel::security::filesystem::Mutation::Chmod, "fs-chmod-backend",
+    ) {
+        return code;
+    }
     match resolve(&path) {
         Some(node) => { let mut fs = ramfs::fs(); fs.nodes[node].mode = (mode & 0o7777) as u16; fs.note_durable(node); 0 }
         None => -errno::ENOENT,
@@ -2547,10 +2571,47 @@ pub fn sys_close_range(first: u32, last: u32, flags: u32) -> i64 {
     0
 }
 
-/// `readlink` pour les liens fournis par les vues /proc et /sys.
-pub fn sys_readlink(path_addr: u64, buffer: u64, size: usize) -> i64 {
-    let path = match crate::kernel::abi::resolve_user_path(path_addr) {
-        Some(path) => absolute(path),
+/// `symlink` / `symlinkat`. La cible est gardee telle quelle ; elle peut ne pas
+/// exister, et n'est jugee qu'a l'usage.
+pub fn sys_symlinkat(cible_addr: u64, dirfd: i32, path_addr: u64) -> i64 {
+    let Some(cible) = crate::kernel::abi::user_string(cible_addr) else { return -errno::EFAULT };
+    let Some(raw) = crate::kernel::abi::resolve_user_path(path_addr) else { return -errno::EFAULT };
+    if cible.is_empty() || raw.is_empty() {
+        return -errno::ENOENT;
+    }
+    if cible.len() > crate::fs::liens::CIBLE_MAX {
+        return -errno::ENAMETOOLONG;
+    }
+    let path = match absolute_at(dirfd, &raw, false) {
+        Ok(path) => path,
+        Err(code) => return code,
+    };
+    if let Err(code) = security_recheck_mutation(
+        &path, crate::kernel::security::filesystem::Mutation::SymlinkTarget, "fs-symlink-backend",
+    ) {
+        return code;
+    }
+    let (uid, gid) = crate::kernel::security::policy::filesystem_owner();
+    let mut fs = ramfs::fs();
+    let Some((parent, nom)) = fs.resolve_parent_name(&path, 0) else { return -errno::ENOENT };
+    if fs.find_child(parent, nom).is_some() {
+        return -errno::EEXIST;
+    }
+    match fs.lien_at(parent, nom, &cible) {
+        Ok(node) => {
+            fs.nodes[node].uid = uid;
+            fs.nodes[node].gid = gid;
+            0
+        }
+        Err(raison) => -errno_creation(raison),
+    }
+}
+
+/// `readlink` : liens symboliques, et ceux que fournissent /proc et /sys.
+pub fn sys_readlinkat(dirfd: i32, path_addr: u64, buffer: u64, size: usize) -> i64 {
+    let path = match crate::kernel::abi::resolve_user_path(path_addr).map(|p| chemin_at(dirfd, p, false)) {
+        Some(Ok(path)) => path,
+        Some(Err(code)) => return code,
         None => return -errno::EFAULT,
     };
     if let Some(cible) = crate::kernel::fd::lien_proc(&path) {
@@ -2575,7 +2636,20 @@ pub fn sys_readlink(path_addr: u64, buffer: u64, size: usize) -> i64 {
         let len = size.min(cible.len());
         return if user_write(buffer, &cible[..len]) { len as i64 } else { -errno::EFAULT };
     }
-    -errno::EINVAL
+    let cible = {
+        let fs = ramfs::fs();
+        fs.resolve(&path, 0).map(|n| (fs.nodes[n].kind == NodeKind::Lien).then(|| fs.nodes[n].content.clone()))
+    };
+    let cible = match cible {
+        Some(Some(cible)) => cible,
+        None if device_for_path(&path).is_none() => return -errno::ENOENT,
+        _ => return -errno::EINVAL,
+    };
+    if let Err(code) = security_recheck_open(&path, 0) {
+        return code;
+    }
+    let len = cible.len().min(size);
+    if user_write(buffer, &cible[..len]) { len as i64 } else { -errno::EFAULT }
 }
 
 /// `getdents64` : `struct linux_dirent64` a la suite dans le tampon.
@@ -2594,6 +2668,8 @@ pub fn sys_getdents64(fd: i32, buffer: u64, size: usize) -> i64 {
     // loin serait faux deux fois : `user_write` ci-dessous peut declencher une
     // faute de demande, donc rentrer a nouveau dans le RAMFS, et le report de
     // l'offset prend `FdTable`, de rang inferieur a `Vfs`.
+    // Rangs des liens symboliques parmi `children`, croissants.
+    let mut liens: Vec<usize> = Vec::new();
     let (children, ramfs_count, mount_base) = match source {
         Err(entrees) => (entrees.as_ref().clone(), 0, 0),
         Ok(node) => {
@@ -2602,6 +2678,9 @@ pub fn sys_getdents64(fd: i32, buffer: u64, size: usize) -> i64 {
                 let mut children = Vec::new();
                 for index in fs.enfants(node) {
                     let entry = &fs.nodes[index];
+                    if entry.kind == NodeKind::Lien {
+                        liens.push(children.len());
+                    }
                     children.push((
                         index as u64,
                         entry.name_str().to_string(),
@@ -2653,7 +2732,8 @@ pub fn sys_getdents64(fd: i32, buffer: u64, size: usize) -> i64 {
         entry[0..8].copy_from_slice(&inode.to_le_bytes()); // d_ino
         entry[8..16].copy_from_slice(&(consumed as u64).to_le_bytes()); // d_off
         entry[16..18].copy_from_slice(&(record as u16).to_le_bytes()); // d_reclen
-        entry[18] = if is_dir { 4 } else { 8 }; // DT_DIR / DT_REG
+        // DT_DIR, DT_LNK, DT_REG
+        entry[18] = if is_dir { 4 } else if liens.binary_search(&rang).is_ok() { 10 } else { 8 };
         entry[19..19 + name.len()].copy_from_slice(name.as_bytes());
         out.extend_from_slice(&entry);
     }
@@ -2690,8 +2770,9 @@ pub fn sys_getcwd(buffer: u64, size: usize) -> i64 {
 
 /// `chdir`.
 pub fn sys_chdir(path_addr: u64) -> i64 {
-    let path = match crate::kernel::abi::resolve_user_path(path_addr) {
-        Some(path) => absolute(path),
+    let path = match crate::kernel::abi::resolve_user_path(path_addr).map(|p| absolute(p, true)) {
+        Some(Ok(path)) => path,
+        Some(Err(code)) => return code,
         None => return -errno::EFAULT,
     };
     match resolve(&path) {
@@ -2729,7 +2810,7 @@ pub fn sys_mkdirat(dirfd: i32, path_addr: u64, mode: u32) -> i64 {
         Some(path) => path,
         None => return -errno::EFAULT,
     };
-    let path = match absolute_at(dirfd, raw_path.as_str()) {
+    let path = match absolute_at(dirfd, raw_path.as_str(), false) {
         Ok(path) => path,
         Err(code) => return code,
     };
@@ -2794,7 +2875,7 @@ pub fn sys_unlinkat(dirfd: i32, path_addr: u64, flags: u32) -> i64 {
         Some(path) => path,
         None => return -errno::EFAULT,
     };
-    let path = match absolute_at(dirfd, raw_path.as_str()) {
+    let path = match absolute_at(dirfd, raw_path.as_str(), false) {
         Ok(path) => path,
         Err(code) => return code,
     };
@@ -2872,11 +2953,11 @@ pub fn sys_renameat2(olddirfd: i32, from_addr: u64, newdirfd: i32, to_addr: u64,
         Some(path) => path,
         None => return -errno::EFAULT,
     };
-    let from = match absolute_at(olddirfd, from.as_str()) {
+    let from = match absolute_at(olddirfd, from.as_str(), false) {
         Ok(path) => path,
         Err(code) => return code,
     };
-    let to = match absolute_at(newdirfd, to.as_str()) {
+    let to = match absolute_at(newdirfd, to.as_str(), false) {
         Ok(path) => path,
         Err(code) => return code,
     };
@@ -3000,7 +3081,7 @@ pub fn sys_truncate(path_addr: u64, length: u64) -> i64 {
         Some(path) => path,
         None => return -errno::EFAULT,
     };
-    let path = match absolute_at(AT_FDCWD, raw.as_str()) {
+    let path = match absolute_at(AT_FDCWD, raw.as_str(), true) {
         Ok(path) => path,
         Err(code) => return code,
     };
@@ -4320,7 +4401,7 @@ pub fn sys_inotify_add_watch(fd: i32, path_addr: u64, mask: u32) -> i64 {
         Some(path) => path,
         None => return -errno::EFAULT,
     };
-    let path = match absolute_at(AT_FDCWD, raw.as_str()) {
+    let path = match absolute_at(AT_FDCWD, raw.as_str(), true) {
         Ok(path) => path,
         Err(code) => return code,
     };
@@ -4535,8 +4616,9 @@ fn statfs_bytes(zone: Option<(u64, u64, usize, usize)>) -> [u8; 120] {
 
 /// `statfs(chemin, buf)`.
 pub fn sys_statfs(path_addr: u64, out: u64) -> i64 {
-    let path = match crate::kernel::abi::resolve_user_path(path_addr) {
-        Some(path) => absolute(path),
+    let path = match crate::kernel::abi::resolve_user_path(path_addr).map(|p| absolute(p, true)) {
+        Some(Ok(path)) => path,
+        Some(Err(code)) => return code,
         None => return -errno::EFAULT,
     };
     // Le chemin doit exister : c'est la seule difference observable avec

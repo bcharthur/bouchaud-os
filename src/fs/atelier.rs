@@ -230,7 +230,11 @@ fn releve(systeme: &FileSystem, racine: usize) -> Releve {
                 continue;
             }
             let dossier = n.kind == NodeKind::Dir;
-            let mode = format::mode_identifiant(&chemin, dossier, n.mode);
+            let mode = if n.kind == NodeKind::Lien {
+                n.mode | super::liens::MODE_LIEN
+            } else {
+                format::mode_identifiant(&chemin, dossier, n.mode)
+            };
             if dossier {
                 pile.push((i, chemin.clone()));
             } else if n.taille_logique() != 0 {
@@ -526,20 +530,24 @@ fn monte() -> Result<(Disque, usize, usize), &'static str> {
             if systeme.nodes[i].kind != NodeKind::File {
                 return Err("type");
             }
-            systeme.nodes[i].content = contenu;
-            if let Some(pages) = gros.as_mut() {
-                if !crate::kernel::partage::adopte(&mut systeme, i, pages, taille) {
-                    return Err("pages");
+            if super::liens::est_lien(e.mode) {
+                systeme.devient_lien(i, &contenu);
+            } else {
+                systeme.nodes[i].content = contenu;
+                if let Some(pages) = gros.as_mut() {
+                    if !crate::kernel::partage::adopte(&mut systeme, i, pages, taille) {
+                        return Err("pages");
+                    }
                 }
+                systeme.touche(i);
             }
-            systeme.touche(i);
             if taille != 0 {
                 connus.insert(systeme.nodes[i].version, e.contenu);
             }
             i
         };
         let n = &mut systeme.nodes[i];
-        (n.mode, n.uid, n.gid) = (e.mode, e.uid, e.gid);
+        (n.mode, n.uid, n.gid) = (e.mode & 0o7777, e.uid, e.gid);
         if e.dossier {
             dossiers.insert(&e.chemin, i);
         }

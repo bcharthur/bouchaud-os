@@ -2589,6 +2589,16 @@ impl AddressSpace {
         true
     }
 
+    /// Casse la COW de la page de `virt` ; vrai si le processus peut y ecrire.
+    fn prepare_ecriture(&mut self, virt: u64) -> bool {
+        match self.prepare_casse_cow(virt & !(PAGE_SIZE - 1), true) {
+            CasseCow::Copiee { ancienne } => rend_frame_possedee(ancienne),
+            CasseCow::SansMemoire => return false,
+            CasseCow::PasCow | CasseCow::Promue | CasseCow::DejaInscriptible => {}
+        }
+        self.writable(virt)
+    }
+
     /// BOUCHAUD_ECRITURE_UTILISATEUR_V1 -- une ecriture du noyau POUR LE
     /// COMPTE du processus, a une adresse qu'il a choisie (`CHILD_SETTID`,
     /// `clear_child_tid`, copies d'appels systeme).
@@ -2609,17 +2619,23 @@ impl AddressSpace {
         let Some(fin) = virt.checked_add(data.len() as u64) else { return false };
         let mut page = virt & !(PAGE_SIZE - 1);
         while page < fin {
-            match self.prepare_casse_cow(page, true) {
-                CasseCow::Copiee { ancienne } => rend_frame_possedee(ancienne),
-                CasseCow::SansMemoire => return false,
-                CasseCow::PasCow | CasseCow::Promue | CasseCow::DejaInscriptible => {}
-            }
-            if !self.writable(page) {
+            if !self.prepare_ecriture(page) {
                 return false;
             }
             page += PAGE_SIZE;
         }
         self.write(virt, data)
+    }
+
+    /// Remplace atomiquement un mot du processus, meme si ses autres fils y
+    /// touchent au meme instant ; rend l'ancienne valeur.
+    pub fn modifie_u32(&mut self, virt: u64, f: impl Fn(u32) -> u32) -> Option<u32> {
+        if virt & 3 != 0 || !self.prepare_ecriture(virt) {
+            return None;
+        }
+        let mot = memory::phys_to_virt(self.translate(virt)?) as *mut u32;
+        let mot = unsafe { core::sync::atomic::AtomicU32::from_ptr(mot) };
+        mot.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| Some(f(v))).ok()
     }
 
     /// Lit une chaine C (terminee par 0) depuis l'espace utilisateur.
