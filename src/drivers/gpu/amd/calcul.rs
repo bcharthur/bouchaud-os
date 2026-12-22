@@ -481,7 +481,9 @@ mod materiel {
         // Un calque quelconque : toutes les opacites, net et floute meles.
         const VITRINE: (u32, u32, u32, u32) = (1540, 54, 356, 356);
         let hasard = |i: u32| i.wrapping_mul(0x9e37_79b1) ^ i.wrapping_mul(0x85eb_ca77) >> 7;
-        let floutee: alloc::vec::Vec<u32> = (0..(L * H) as u32).map(|i| hasard(i) >> 8).collect();
+        let mut floutee: alloc::vec::Vec<u32> = (0..(L * H) as u32).map(|i| hasard(i) >> 8).collect();
+        // Comme toute image du fond : sans plafond, le calcul du processeur deborde.
+        prepare(&mut floutee);
         for (i, v) in floutee.iter().enumerate() {
             g.pose_bureau(FLOUTEE + 4 * i as u64, *v);
         }
