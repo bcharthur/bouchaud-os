@@ -38,7 +38,7 @@ pub fn longueur(mots: usize) -> Option<usize> {
 }
 
 #[cfg(not(test))]
-pub(super) use materiel::{arrete, bloque, demarre, dessine, etat, floute, fond, prouve, provoque_faute, soumissions};
+pub(super) use materiel::{arrete, bloque, adresse_borne, confie, confie_un_blocage, demarre, dessine, etat, fini, floute, fond, place, prouve, provoque_faute, soumissions, VIVANT};
 #[cfg(not(test))]
 mod materiel {
     use super::*;
@@ -73,7 +73,7 @@ mod materiel {
     const PQ: u64 = BASE + 0x8000;
     const PROGRAMME: u64 = BASE + 0x4000;
     const FLOU: u64 = BASE + 0x5000;
-    const VIVANT: u64 = BASE + 0x6000;
+    pub(in super::super) const VIVANT: u64 = BASE + 0x6000;
 
     static POSITION: AtomicU64 = AtomicU64::new(0);
     static NUMERO: AtomicU32 = AtomicU32::new(0);
@@ -243,13 +243,22 @@ mod materiel {
         g.ecrit(CHOIX, 0);
     }
 
-    /// Donne une soumission au moteur et attend sa borne ; rend l'attente en ns.
-    fn soumet(g: Gpu, commandes: &[u32], delai_ms: u64) -> Result<u64, &'static str> {
+    pub(in super::super) fn adresse_borne() -> u64 { MC + ZONE + BORNE }
+    /// Le travail `numero`, le dernier confie, est-il fini ?
+    pub(in super::super) fn fini(g: Gpu, numero: u32) -> bool {
+        g.relecture();
+        g.relit(BORNE) == numero
+    }
+
+    /// Confie une soumission au moteur sans attendre ; rend son numero, jamais
+    /// nul. Un seul appelant a la fois, et un seul travail en vol.
+    pub(in super::super) fn confie(g: Gpu, commandes: &[u32]) -> Result<u32, &'static str> {
         let cloche = CLOCHE.load(Acquire);
         if cloche == 0 {
             return Err("file-jamais-ouverte");
         }
-        let numero = NUMERO.fetch_add(1, AcqRel).wrapping_add(1);
+        let numero = NUMERO.load(Acquire).wrapping_add(1).max(1);
+        NUMERO.store(numero, Release);
         let borne = borne(MC + ZONE + BORNE, numero);
         let longueur = longueur(commandes.len() + borne.len()).ok_or("trop-long")?;
         let p = POSITION.load(Acquire);
@@ -263,9 +272,15 @@ mod materiel {
         g.pose(ECRIT + 4, (p >> 32) as u32);
         g.relit(ECRIT);
         g.vidange();
-        let t = monotonic_ns();
         unsafe { core::ptr::write_volatile((cloche + 4 * SONNETTE as u64) as *mut u64, p) };
-        if jusqua(delai_ms, || { g.relecture(); g.relit(BORNE) == numero }) {
+        Ok(numero)
+    }
+
+    /// Donne une soumission au moteur et attend sa borne ; rend l'attente en ns.
+    fn soumet(g: Gpu, commandes: &[u32], delai_ms: u64) -> Result<u64, &'static str> {
+        let numero = confie(g, commandes)?;
+        let t = monotonic_ns();
+        if jusqua(delai_ms, || fini(g, numero)) {
             return Ok(monotonic_ns() - t);
         }
         etat(g, "muette");
@@ -357,7 +372,7 @@ mod materiel {
         Ok((points, meilleur))
     }
 
-    fn place(g: Gpu, ou: u64, programme: &[u8]) {
+    pub(in super::super) fn place(g: Gpu, ou: u64, programme: &[u8]) {
         for (i, m) in programme.chunks_exact(4).enumerate() {
             g.pose(ou + 4 * i as u64, u32::from_le_bytes([m[0], m[1], m[2], m[3]]));
         }
@@ -432,6 +447,14 @@ mod materiel {
             meilleur = meilleur.min(soumet(g, &s, 500)?);
         }
         Ok((points, meilleur))
+    }
+
+    /// Une commande qui ne finira jamais, confiee sans attendre.
+    pub(in super::super) fn confie_un_blocage(g: Gpu) -> Result<u32, &'static str> {
+        g.pose(CIBLE, 0);
+        g.relit(CIBLE);
+        g.vidange();
+        confie(g, &attend(MC + ZONE + CIBLE, 1))
     }
 
     /// Peint le fond vivant hors ecran, a plusieurs moments, et le compare en
