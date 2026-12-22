@@ -177,7 +177,7 @@ mod materiel {
     /// Le moteur de copie a fini de lire le bureau. S'il a ete ecarte, l'etat
     /// de sa derniere surface est inconnu : tout recopier.
     fn attend_moteur(e: &mut Etat) {
-        if !crate::drivers::amd_sdma::attend() {
+        if !crate::drivers::amd::sdma::attend() {
             for t in &mut e.retards {
                 t.vide();
                 t.ajoute((0, 0, 1920, 1080));
@@ -273,14 +273,14 @@ mod materiel {
         if !arret && !panne {
             let a = MC + PLACES[i];
             let reg = (SEG + ADRESSE) as u32;
-            if crate::drivers::amd_sdma::presente(a, e.retards[i].zones(), couches, [(reg + 1, (a >> 32) as u32), (reg, a as u32)]) {
+            if crate::drivers::amd::sdma::presente(a, e.retards[i].zones(), couches, [(reg + 1, (a >> 32) as u32), (reg, a as u32)]) {
                 e.retards[i].zones().iter().for_each(|z| { PIXELS.fetch_add((z.2 - z.0) as u64 * (z.3 - z.1) as u64, Relaxed); });
                 e.retards[i].vide();
                 e.soumise = i;
                 e.soumise_ns = maintenant.max(1);
                 ECHANGES.fetch_add(1, Relaxed);
                 REMPLACES.fetch_add(en_vol as u64, Relaxed);
-                crate::drivers::amd_sdma::compare(a, couches);
+                crate::drivers::amd::sdma::compare(a, couches);
                 return true;
             }
             if !couches.is_empty() {
@@ -328,7 +328,7 @@ mod materiel {
 
     /// Panique : l'ecran relit la surface du micrologiciel. Sans verrou.
     pub fn urgence() {
-        crate::drivers::amd_sdma::urgence();
+        crate::drivers::amd::sdma::urgence();
         if ACTIF.swap(false, AcqRel) {
             if let Some(r) = Registres::ouvre() {
                 soumet(r, 0);

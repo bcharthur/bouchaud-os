@@ -1,6 +1,6 @@
 # Pilote AMD 3D : architecture et étapes
 
-État au 22/12/2026 : **conception seulement**. Aucun code du moteur graphique (GFX) n'existe. Ce qui tourne sur le GPU du Trigkey est de la copie (SDMA) et de l'affichage (DCN) : voir [Graphismes](GRAPHICS_AUDIO_INPUT.md). Une copie n'est pas une accélération 3D.
+État au 22/12/2026 : étape 0 écrite (`gpu/amd/gfx.rs`, ordre BRDP `gpu gfx`, lecture seule), étape 1 écrite. Aucune commande n'a encore été donnée au moteur graphique (GFX). Ce qui tourne sur le GPU du Trigkey est de la copie (SDMA) et de l'affichage (DCN) : voir [Graphismes](GRAPHICS_AUDIO_INPUT.md). Une copie n'est pas une accélération 3D.
 
 ## Point de départ
 
@@ -11,7 +11,7 @@ Puce : Ryzen 7 5800H, PCI `1002:1638` (Cezanne, firmwares `green_sardine`), gén
 | Registres (BAR 5), lecture des tables ATOM | en service |
 | SMU : messages, allumage du SDMA | en service |
 | PSP : anneau de commandes, zone protégée (TMR), chargement d'un microcode signé | en service, SDMA seulement |
-| Mémoire graphique réservée par le micrologiciel | utilisée à des adresses fixes, sans allocateur |
+| Mémoire graphique réservée par le micrologiciel | plan écrit dans `gpu/amd/memoire.rs` ; allocateur prêt et testé sur l'hôte, pas encore employé |
 | Traduction d'adresses côté MMHUB (SDMA, affichage) | un espace, VMID 0, lecture seule pour les applications |
 | Traduction d'adresses côté GFXHUB (moteur graphique) | **rien** |
 | Microcodes RLC, PFP, ME, CE, MEC | **ni fournis ni chargés** |
@@ -43,7 +43,7 @@ Chaque étape est une PR avec sa preuve sur le Trigkey. La suivante n'ouvre pas 
 | # | Étape | Preuve exigée |
 |---|---|---|
 | 0 | **Sonde.** Lire, sans rien écrire, l'état laissé par le micrologiciel : GFX, RLC, GFXHUB, taille de la mémoire réservée, unités actives | relevé identique sur trois démarrages |
-| 1 | **Rangement.** `amd_sdma.rs` découpé en `smu`, `psp`, `memoire`, `sdma` ; allocateur de mémoire graphique ; aucun changement visible | mêmes mesures de bureau, 0 point faux |
+| 1 | **Rangement.** `gpu/amd/sdma.rs` découpé en `smu`, `psp`, `memoire`, `sdma` ; allocateur de mémoire graphique ; aucun changement visible | mêmes mesures de bureau, 0 point faux |
 | 2 | **Mémoire du moteur graphique.** Tables du GFXHUB, VMID 0, fautes lues et nommées | une adresse volontairement fausse donne une faute signalée, l'écran reste à 100 Hz |
 | 3 | **Microcodes.** Économie d'énergie GFX (GFXOFF) suspendue par le SMU, puis RLC, PFP, ME, CE, MEC chargés par le PSP | versions relues, 50 démarrages à froid et à chaud sans échec |
 | 4 | **Première commande.** File de noyau (KIQ) puis une file de calcul : écrire un mot en mémoire, borne de fin | 1 million de soumissions, 0 perdue |

@@ -206,7 +206,7 @@ impl Surface {
 impl Drop for Surface {
     fn drop(&mut self) {
         // Le moteur de copie d'abord : il ne doit plus atteindre ces pages.
-        crate::drivers::amd_sdma::oublie(self.node);
+        crate::drivers::amd::sdma::oublie(self.node);
         // Rend la reference « descripteur ouvert » prise a la creation. Les
         // frames ne partent que si plus aucun mappage client ne les projette :
         // c'est le cache de pages qui tranche, pas nous.
