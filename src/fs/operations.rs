@@ -191,7 +191,7 @@ impl FileSystem {
                     self.touche(idx);
                 }
                 NodeKind::Lien => self.devient_lien(idx, &modele.content),
-                NodeKind::Dir => {}
+                NodeKind::Dir | NodeKind::Prise => {}
             }
             copies.push((n, idx));
         }
