@@ -568,6 +568,13 @@ pub fn sys_mmap(
                 file_size,
             }
         } else {
+            // Les pages d'une projection privee se lisent a la premiere faute :
+            // le fichier doit donc lui survivre (BOUCHAUD_SUPPRIME_OUVERT_V1).
+            // Un fichier du disque systeme ne se supprime pas.
+            if !crate::fs::backing::is_disk_backed(node) {
+                partage::mappe(node);
+                new_shared_node = Some(node);
+            }
             Backing::File {
                 node,
                 mapping_start: base,
@@ -579,7 +586,7 @@ pub fn sys_mmap(
 
     if !fixed && !process.tient_sous_limite(length) {
         drop(process);
-        if let Backing::SharedFile { node, .. } = backing {
+        if let Some(node) = new_shared_node {
             partage::demappe(node);
         }
         return -errno::ENOMEM;

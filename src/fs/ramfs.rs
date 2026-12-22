@@ -104,6 +104,8 @@ pub struct Node {
     pub atime: u64,
     pub atime_ns: u32,
     pub ctime: u64,
+    /// Sans nom, mais encore ouvert ou projete (`libere_noeud`).
+    supprime: bool,
 }
 
 impl Node {
@@ -127,6 +129,7 @@ impl Node {
             atime: 0,
             atime_ns: 0,
             ctime: 0,
+            supprime: false,
         }
     }
 
@@ -609,8 +612,8 @@ impl FileSystem {
         Ok(idx)
     }
 
-    /// Ce nœud est-il un `memfd` — donc destructible des que plus rien ne le
-    /// designe ?
+    /// Ce nœud est-il un `memfd` ou un fichier supprime — donc destructible
+    /// des que plus rien ne le designe ?
     ///
     /// Deux marques, pas une : etre son propre parent, et porter l'etiquette
     /// posee par `cree_anonyme`. La seconde est redondante aujourd'hui ; elle
@@ -620,7 +623,7 @@ impl FileSystem {
             && idx < self.nodes.len()
             && self.nodes[idx].used
             && self.nodes[idx].parent == idx
-            && self.nodes[idx].name_starts_with(b"memfd:")
+            && (self.nodes[idx].supprime || self.nodes[idx].name_starts_with(b"memfd:"))
     }
 
     /// `ftruncate` d'un `memfd` par la forme creuse. `None` : ce nœud ne la
@@ -678,6 +681,16 @@ impl FileSystem {
             crate::fs::inotify::supprime(self, idx);
         }
         crate::fs::backing::unregister(idx);
+        // BOUCHAUD_SUPPRIME_OUVERT_V1 : POSIX garde le contenu tant qu'un
+        // descripteur ou une projection le designe. Recycle ici, le numero
+        // allait au fichier cree juste apres, et l'ancien lecteur en voyait les
+        // octets. `partage` rendra le nœud a la derniere reference.
+        if self.nodes[idx].kind == NodeKind::File && crate::kernel::partage::etat(idx).is_some() {
+            self.detache(idx);
+            self.nodes[idx].parent = idx;
+            self.nodes[idx].supprime = true;
+            return;
+        }
         self.detache(idx);
         self.recycle(idx);
     }
@@ -980,7 +993,10 @@ fn build_path(fs: &FileSystem, idx: usize, s: &mut String) {
     if idx == 0 {
         return;
     }
-    build_path(fs, fs.nodes[idx].parent, s);
+    // Un nœud sans nom (memfd, fichier supprime) est son propre parent.
+    if fs.nodes[idx].parent != idx {
+        build_path(fs, fs.nodes[idx].parent, s);
+    }
     s.push('/');
     s.push_str(fs.nodes[idx].name_str());
 }
