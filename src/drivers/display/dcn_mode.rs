@@ -177,6 +177,24 @@ mod materiel {
     }
 
     /// Horloge pixel de la sortie, pour la position du curseur materiel.
+    /// L'ecran attend d'etre confirme : secondes restantes.
+    pub fn a_confirmer() -> Option<u64> {
+        echeance_ns().map(|l| l.saturating_sub(monotonic_ns()).div_ceil(1_000_000_000))
+    }
+    /// Vitesse native de l'ecran proposee par le bureau : l'autre que
+    /// l'actuelle, si le moniteur annonce les 100 Hz.
+    pub fn alterne() -> bool {
+        let action = if echeance_ns().is_some() {
+            CONFIRME
+        } else if pixel_khz() != 148_500 {
+            RETABLIT
+        } else if crate::drivers::dcn_edid::mode_cent().is_some() {
+            APPLIQUE
+        } else {
+            return false;
+        };
+        demande(action, 15)
+    }
     pub fn pixel_khz() -> u32 {
         PIXEL_KHZ.load(Ordering::Relaxed)
     }
@@ -594,7 +612,7 @@ mod materiel {
     }
 }
 #[cfg(not(test))]
-pub use materiel::{demande, echeance_ns, pixel_khz, releve_json, sert};
+pub use materiel::{a_confirmer, alterne, demande, echeance_ns, pixel_khz, releve_json, sert};
 
 #[cfg(test)]
 mod tests {

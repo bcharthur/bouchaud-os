@@ -23,6 +23,8 @@ const BAS: i32 = 560;
 const LIGNE: i32 = 50;
 const DEBUT: i32 = 98;
 const PAGE: usize = 7;
+/// Ou se lit, et se touche, la vitesse de l'ecran.
+const HZ: (core::ops::Range<i32>, core::ops::Range<i32>) = (200..300, 312..344);
 
 fn nom(g: Genre) -> &'static str {
     match g {
@@ -48,6 +50,7 @@ struct Panneau {
     page: usize,
     debut: u64,
     releve: u64,
+    essai: Option<u64>,
 }
 
 static PANNEAU: SleepMutex<Option<Panneau>> = SleepMutex::new(None);
@@ -100,7 +103,7 @@ pub fn ouvre(cwd: usize) -> bool {
             client.envoie_configuration(false);
             *PANNEAU.lock() = Some(Panneau { client, image: Vec::new(), titre: String::new(),
                 sorties: hda::sorties(), modal: false, appui: false, sale: false,
-                erreur: false, page: 0, debut: 0, releve: 0 });
+                erreur: false, page: 0, debut: 0, releve: 0, essai: None });
             true
         }
         Err(e) => {
@@ -155,6 +158,12 @@ pub fn pointeur(mx: i32, my: i32, boutons: u32) {
             p.sale = true;
             return;
         }
+        // La vitesse de l'ecran : un appui l'essaie, un second la garde ; sans
+        // second appui, l'ecran revient seul a la precedente.
+        if clic && HZ.0.contains(&u) && HZ.1.contains(&v) && crate::drivers::dcn_mode::alterne() {
+            p.sale = true;
+            return;
+        }
         p.client.envoie_pointeur(u, v, boutons);
     }
 }
@@ -189,6 +198,10 @@ pub fn pompe() -> (bool, Option<Reglage>) {
             p.page = 0;
             p.sale = true;
         }
+        // Le decompte, et le retour qui le suit.
+        let essai = crate::drivers::dcn_mode::a_confirmer();
+        p.sale |= essai != p.essai;
+        p.essai = essai;
     }
     let anime = p.modal && t.saturating_sub(p.debut) < 180 && reglages::animations() == Mode::Normal;
     let sale = core::mem::replace(&mut p.sale, anime);
@@ -225,7 +238,13 @@ pub fn dessine() {
     };
     if let Some(mhz) = crate::drivers::dcn_cadence::frequence_mhz_mesuree() {
         let hz = (mhz + 500) / 1000;
-        texte(213, 321, &format!("{} Hz", hz), 13.0, true);
+        match crate::drivers::dcn_mode::a_confirmer() {
+            Some(s) => {
+                matiere::pave(Rect::new(x + 196, y + 314, 100, 28), 14, palette.accent, 235);
+                texte(204, 320, &format!("Garder ? {} s", s), 13.0, true);
+            }
+            None => texte(213, 321, &format!("{} Hz", hz), 13.0, true),
+        }
     }
     let courant = p.sorties.actives.iter().find(|r| r.0 == p.sorties.courante);
     let label = courant.map(|r| nom(r.1)).unwrap_or("Aucune prise détectée");
