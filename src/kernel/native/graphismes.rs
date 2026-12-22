@@ -11,7 +11,7 @@ use super::abi::types::{Error, HandleId, ObjectKind, Result, Rights};
 use super::abi::usercopy;
 use super::abi::wire::{GraphicsLoad, GraphicsState};
 use super::handle;
-use crate::drivers::{amd_sdma, dcn_echange, dcn_edid, dcn_mode};
+use crate::drivers::{amd::sdma as amd_sdma, dcn_echange, dcn_edid, dcn_mode};
 use crate::kernel::task::{self, Priorite};
 
 /// Ce que le superviseur recoit : de quoi le deleguer, attenue.

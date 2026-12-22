@@ -208,7 +208,7 @@ pub enum Commande {
     /// 4 repeter a blanc, 5 remettre a zero la reference des trames,
     /// 6 et 7 allumer et eteindre l'echange de page.
     DcnMode { action: u8, delai_s: u16 },
-    /// Moteur de copie du GPU : 0 etat, sinon une etape de `amd_sdma::essaie`.
+    /// Moteur de copie du GPU : 0 etat, sinon une etape de `amd::sdma::essaie`.
     GpuSdma { etape: u8 },
     /// Un registre AUDIO (liste bornee cote pilote).
     DcnEcrit { segment: u8, offset: u32, valeur: u32 },

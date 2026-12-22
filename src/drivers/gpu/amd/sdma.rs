@@ -54,35 +54,17 @@ pub fn rectangle_de(src: (u64, u32, u32, u32), dst: (u64, u32, u32, u32), t: (u3
 pub fn registre(reg: u32, valeur: u32) -> [u32; 3] {
     [14 | 0xf << 28, reg, valeur]
 }
-/// Entree GART : page de memoire ordinaire, coherente avec les caches.
-pub fn entree(phys: u64) -> u64 {
-    // valide, systeme, espionnee, executable, lisible, inscriptible, MTYPE UC
-    phys & 0x0000_ffff_ffff_f000 | 0x77 | 3 << 57
-}
-/// La meme, que le moteur ne peut QUE lire : une page d'application.
-pub fn entree_lue(phys: u64) -> u64 {
-    entree(phys) & !0x50
-}
 /// Projections d'applications a la fois : une de moins que `FENETRES_MAX`.
 pub const PLACES: usize = 7;
 /// Pages d'une projection : 16 Mio, deux tampons 1920 x 1080.
 pub const PAGES_PAR_PLACE: usize = 4096;
 
-/// Le contenu utile d'un fichier de microcode amdgpu (en-tete commun).
-pub fn microcode(f: &[u8]) -> Option<&[u8]> {
-    let mot = |o: usize| f.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
-    if mot(0)? != f.len() {
-        return None;
-    }
-    let (taille, debut) = (mot(20)?, mot(24)?);
-    f.get(debut..debut.checked_add(taille)?).filter(|c| !c.is_empty())
-}
-
 #[cfg(not(test))]
 mod materiel {
     use super::*;
-    use crate::arch::x86_64::pci;
-    use crate::drivers::dcn_audio::Registres;
+    use super::super::acces::{jusqua, ouvre, pause, smu, Gpu, SMU_REPONSE};
+    use super::super::memoire::*;
+    use super::super::psp::{self, Psp, PSP_COMMANDE, PSP_ECRITURE};
     use crate::kernel::sync::{SleepMutex, SpinLock};
     use crate::kernel::timer::monotonic_ns;
     use crate::drivers::composition_gpu::{sources, R};
@@ -92,49 +74,19 @@ mod materiel {
 
     const MICROCODE: &str = "/lib/firmware/amdgpu/green_sardine_sdma.bin";
 
-    // Index absolus : base du bloc (renoir_ip_offset.h) + registre.
-    const MP0: usize = 0x16000;
-    const PSP_COMMANDE: usize = MP0 + 0x80;
-    const PSP_ECRITURE: usize = MP0 + 0x83;
-    const PSP_BAS: usize = MP0 + 0x85;
-    const PSP_VIVANT: usize = MP0 + 0x91;
-    const SMU_MESSAGE: usize = 0x16282;
-    const SMU_ARGUMENT: usize = 0x16292;
-    const SMU_REPONSE: usize = 0x1629a;
-    const MMHUB: usize = 0x1a000;
     const IMAGE: usize = 1920 * 1080;
     const SDMA: usize = 0x1260;
-    /// NBIO, HDP_MEM_COHERENCY_FLUSH_CNTL.
-    const HDP_VIDANGE: usize = 0xd20 + 0xf7;
-    /// HDP_READ_CACHE_INVALIDATE.
-    const HDP_RELECTURE: usize = 0xf20 + 0xd1;
-
-    // Memoire du pilote en VRAM, apres les surfaces de `dcn_echange`.
-    const MC: u64 = 0xf4_0000_0000;
-    const ZONE: u64 = 96 << 20;
-    const PSP_ANNEAU: u64 = 0;
-    const PSP_TAMPON: u64 = 0x1000;
-    const PSP_BORNE: u64 = 0x2000;
-    const FW: u64 = 0x1_0000;
+    // Dans la zone du pilote.
     const ANNEAU: u64 = 0x2_0000;
     const RETOUR: u64 = 0x2_8000;
     const ESSAI: u64 = 0x10_0000;
-    const OCTETS: u64 = 32 << 20;
-    /// Memoire de confiance du PSP : 4 Mio, alignes sur 1 Mio.
-    const TABLE: u64 = 0x3_0000;
-    /// Bureau (8 Mio), comparaison (8 Mio), puis les applications.
-    const PAGES: u64 = 4096 + (PLACES * PAGES_PAR_PLACE) as u64;
-    /// Adresse, vue du moteur, de la memoire ordinaire projetee.
-    const GART: u64 = 1 << 32;
     const APPLICATIONS: u64 = 16 << 20;
-    const TMR: u64 = 128 << 20;
-    const TMR_OCTETS: u32 = 4 << 20;
     const ANNEAU_MOTS: u32 = 4096;
 
     #[derive(Default)]
     struct Etat {
         smu: bool,
-        psp: bool,
+        psp: Psp,
         charge: bool,
         pret: bool,
         /// Position d'ecriture de l'anneau SDMA, en mots.
@@ -142,7 +94,6 @@ mod materiel {
         gart: bool,
         rectangle_us: u64,
         retour_us: u64,
-        borne_psp: u32,
         commandes: u64,
         octets: u64,
         remplissage_us: u64,
@@ -158,148 +109,6 @@ mod materiel {
         borne: u32,
     }
     static ETAT: SleepMutex<Option<Etat>> = SleepMutex::new(None);
-
-    #[derive(Clone, Copy)]
-    struct Gpu {
-        r: Registres,
-        cpu: u64,
-    }
-    impl Gpu {
-        fn lit(self, reg: usize) -> u32 { self.r.lis(0, reg) }
-        fn ecrit(self, reg: usize, v: u32) { self.r.ecris(0, reg, v) }
-        fn maj(self, reg: usize, masque: u32, v: u32) {
-            self.ecrit(reg, self.lit(reg) & !masque | v & masque);
-        }
-        fn mem(self, o: u64) -> *mut u32 { (self.cpu + o) as *mut u32 }
-        fn pose(self, o: u64, v: u32) { unsafe { core::ptr::write_volatile(self.mem(o), v) } }
-        /// Les ecritures du processeur deviennent visibles des moteurs.
-        fn vidange(self) {
-            self.ecrit(HDP_VIDANGE, 0);
-            self.lit(HDP_VIDANGE);
-        }
-        /// Les ecritures des moteurs deviennent visibles du processeur.
-        fn relecture(self) {
-            self.ecrit(HDP_RELECTURE, 1);
-        }
-        fn relit(self, o: u64) -> u32 { unsafe { core::ptr::read_volatile(self.mem(o)) } }
-    }
-    fn jusqua(ms: u64, mut vrai: impl FnMut() -> bool) -> bool {
-        let fin = monotonic_ns() + ms * 1_000_000;
-        loop {
-            if vrai() { return true; }
-            if monotonic_ns() > fin { return false; }
-            core::hint::spin_loop();
-        }
-    }
-    fn pause(ms: u64) { jusqua(ms, || false); }
-
-    fn ouvre() -> Result<Gpu, &'static str> {
-        let g = pci::find_display().filter(|g| (g.vendor, g.device) == (0x1002, 0x1638)).ok_or("puce-inconnue")?;
-        let pci::Bar::Memoire64 { adresse, prefetch: true } = pci::bar_decode(&g, 0) else { return Err("bar0") };
-        let r = Registres::ouvre().ok_or("bar5")?;
-        if r.lis(0xd20, 0xc3) != 3072 || r.lis(0, MMHUB + 0x82c) & 0xffffff != (MC >> 24) as u32 {
-            return Err("vram-inattendue");
-        }
-        // Non cachable : anneaux et bornes sont lus par les deux cotes.
-        let cpu = crate::kernel::memory::mappe_mmio(adresse + ZONE, OCTETS).map_err(|_| "projection")? as u64;
-        Ok(Gpu { r, cpu })
-    }
-
-    fn smu(g: Gpu, message: u32, argument: u32) -> Result<u32, &'static str> {
-        if !jusqua(100, || g.lit(SMU_REPONSE) != 0) {
-            return Err("smu-occupe");
-        }
-        g.ecrit(SMU_REPONSE, 0);
-        g.ecrit(SMU_ARGUMENT, argument);
-        g.ecrit(SMU_MESSAGE, message);
-        if !jusqua(200, || g.lit(SMU_REPONSE) != 0) {
-            return Err("smu-muet");
-        }
-        if g.lit(SMU_REPONSE) != 1 {
-            return Err("smu-refus");
-        }
-        Ok(g.lit(SMU_ARGUMENT))
-    }
-
-    fn psp_anneau(g: Gpu) -> Result<(), &'static str> {
-        if g.lit(PSP_VIVANT) == 0 {
-            return Err("psp-absent");
-        }
-        if g.lit(PSP_COMMANDE) & 0x8000_ffff != 0x8000_0000 {
-            return Err("psp-pas-pret");
-        }
-        for o in (0..0x3000).step_by(4) {
-            g.pose(o, 0);
-        }
-        let a = MC + ZONE + PSP_ANNEAU;
-        g.ecrit(PSP_BAS, a as u32);
-        g.ecrit(PSP_BAS + 1, (a >> 32) as u32);
-        g.ecrit(PSP_BAS + 2, 0x1000);
-        // Type 2 : anneau du pilote (PSP_RING_TYPE__KM).
-        g.ecrit(PSP_COMMANDE, 2 << 16);
-        pause(20);
-        if !jusqua(500, || g.lit(PSP_COMMANDE) & 0x8000_0000 != 0) {
-            return Err("psp-muet");
-        }
-        if g.lit(PSP_COMMANDE) & 0xffff != 0 {
-            return Err("psp-anneau-refuse");
-        }
-        Ok(())
-    }
-
-    /// Une commande `psp_gfx_cmd_resp` ; rend son mot d'etat.
-    fn psp(g: Gpu, e: &mut Etat, id: u32, corps: &[u32]) -> Result<u32, &'static str> {
-        for o in (0..1024).step_by(4) {
-            g.pose(PSP_TAMPON + o, 0);
-        }
-        g.pose(PSP_TAMPON + 8, id);
-        for (i, &v) in corps.iter().enumerate() {
-            g.pose(PSP_TAMPON + 28 + 4 * i as u64, v);
-        }
-        e.borne_psp += 1;
-        let position = g.lit(PSP_ECRITURE);
-        // Trames de 64 octets, position en mots dans un anneau de 4 Kio.
-        let trame = PSP_ANNEAU + (position % 1024) as u64 * 4;
-        let (t, b) = (MC + ZONE + PSP_TAMPON, MC + ZONE + PSP_BORNE);
-        let mots = [t as u32, (t >> 32) as u32, 0, b as u32, (b >> 32) as u32, e.borne_psp];
-        for i in 0..16 {
-            g.pose(trame + 4 * i as u64, mots.get(i).copied().unwrap_or(0));
-        }
-        // Relire attend que tout soit en memoire avant de prevenir le PSP.
-        g.relit(trame + 20);
-        g.vidange();
-        g.ecrit(PSP_ECRITURE, (position + 16) % 1024);
-        if !jusqua(2000, || { g.relecture(); g.relit(PSP_BORNE) == e.borne_psp }) {
-            return Err("psp-commande-muette");
-        }
-        Ok(g.relit(PSP_TAMPON + 864))
-    }
-
-    fn charge(g: Gpu, e: &mut Etat) -> Result<(), &'static str> {
-        let fichier = crate::drivers::iwx::pilote::lit_firmware(MICROCODE).ok_or("microcode-absent")?;
-        let code = microcode(&fichier).filter(|c| c.len() as u64 <= ANNEAU - FW).ok_or("microcode-abime")?;
-        if !e.psp {
-            psp_anneau(g)?;
-            e.psp = true;
-            // Adresse vue de la puce, et adresse physique (decalage MMHUB).
-            let (mc, phys) = (MC + TMR, ((g.lit(MMHUB + 0x817) as u64) << 24) + TMR);
-            let etat = psp(g, e, 5, &[mc as u32, (mc >> 32) as u32, TMR_OCTETS, 2, phys as u32, (phys >> 32) as u32])?;
-            crate::serial_println!("BOUCHAUD_SDMA psp_tmr etat={:#x} phys={:#x}", etat, phys);
-        }
-        for (i, m) in code.chunks(4).enumerate() {
-            let mut b = [0u8; 4];
-            b[..m.len()].copy_from_slice(m);
-            g.pose(FW + 4 * i as u64, u32::from_le_bytes(b));
-        }
-        let a = MC + ZONE + FW;
-        let etat = psp(g, e, 6, &[a as u32, (a >> 32) as u32, code.len() as u32, 9])?;
-        crate::serial_println!("BOUCHAUD_SDMA psp_microcode etat={:#x} octets={}", etat, code.len());
-        if etat != 0 {
-            return Err("microcode-refuse");
-        }
-        e.charge = true;
-        Ok(())
-    }
 
     fn demarre(g: Gpu, e: &mut Etat) -> Result<(), &'static str> {
         // La VRAM entiere, adressee directement par les moteurs de la MMHUB.
@@ -385,48 +194,6 @@ mod materiel {
             return Err("moteur-muet");
         }
         Ok((monotonic_ns() - t) / 1000)
-    }
-
-    /// Table GART a un niveau : `octets` de memoire ordinaire contigue, vus
-    /// a `GART + decalage`.
-    fn projette(g: Gpu, decalage: u64, phys: u64, octets: u64, page: fn(u64) -> u64) {
-        ecrit_table(g, decalage, (0..octets.div_ceil(4096)).map(|i| page(phys + i * 4096)));
-    }
-    fn ecrit_table(g: Gpu, decalage: u64, entrees: impl Iterator<Item = u64>) {
-        for (i, v) in entrees.enumerate() {
-            let o = TABLE + 8 * (decalage / 4096 + i as u64);
-            g.pose(o, v as u32);
-            g.pose(o + 4, (v >> 32) as u32);
-        }
-        g.relit(TABLE);
-        g.vidange();
-    }
-    fn ouvre_gart(g: Gpu) -> Result<(), &'static str> {
-        let table = (((g.lit(MMHUB + 0x817) as u64) << 24) + ZONE + TABLE) | 1;
-        g.maj(MMHUB + 0x680, 0x03fc_0103, 3 | 1 << 19);
-        g.maj(MMHUB + 0x681, 3, 3);
-        g.ecrit(MMHUB + 0x682, 0x8010_0007 & !0x000f_803f | 9 | 6 << 15);
-        g.ecrit(MMHUB + 0x697, 0xc1 & !0xc0);
-        for (o, v) in [(0x72b, table), (0x74b, GART >> 12), (0x76b, (GART >> 12) + PAGES - 1)] {
-            g.ecrit(MMHUB + o, v as u32);
-            g.ecrit(MMHUB + o + 1, (v >> 32) as u32);
-        }
-        // Une faute rend une page connue au lieu d'aller n'importe ou.
-        let secours = ((g.lit(MMHUB + 0x817) as u64) << 24) + ZONE + RETOUR + 4096;
-        g.ecrit(MMHUB + 0x818, (secours >> 12) as u32);
-        g.ecrit(MMHUB + 0x819, (secours >> 44) as u32);
-        g.maj(MMHUB + 0x6c0, 0x87, 1);
-        g.ecrit(MMHUB + 0x729, u32::MAX);
-        g.ecrit(MMHUB + 0x72a, 0x1f);
-        purge(g)
-    }
-    /// Oublie les traductions retenues (moteur d'invalidation 17, VMID 0).
-    fn purge(g: Gpu) -> Result<(), &'static str> {
-        if injectee(2) {
-            return Err("purge-injectee");
-        }
-        g.ecrit(MMHUB + 0x6f4, 1 | 0x7c_0000);
-        if jusqua(50, || g.lit(MMHUB + 0x706) & 1 != 0) { Ok(()) } else { Err("purge-muette") }
     }
 
     /// Un rectangle de la memoire ordinaire vers la VRAM, puis l'image entiere
@@ -771,7 +538,7 @@ mod materiel {
     /// Pannes provoquees par le labo : 0 aucune, 1 moteur arrete juste avant
     /// la prochaine trame, 2 prochaine purge donnee pour muette.
     static INJECTION: AtomicU8 = AtomicU8::new(0);
-    fn injectee(n: u8) -> bool {
+    pub fn injectee(n: u8) -> bool {
         INJECTION.compare_exchange(n, 0, AcqRel, Relaxed).is_ok()
     }
     /// Panique : plus aucune commande, sans verrou.
@@ -851,7 +618,9 @@ mod materiel {
             return Ok("alimente");
         }
         if !e.charge {
-            charge(g, e)?;
+            let fichier = crate::drivers::iwx::pilote::lit_firmware(MICROCODE).ok_or("microcode-absent")?;
+            psp::charge(g, &mut e.psp, &fichier, 9)?;
+            e.charge = true;
         }
         if etape == 2 {
             return Ok("microcode-charge");
@@ -922,7 +691,7 @@ mod materiel {
         let mut garde = ETAT.lock();
         let e = garde.get_or_insert_with(|| Etat { verdict: "jamais-essaye", ..Etat::default() });
         let _ = write!(t, ",\"verdict\":\"{}\",\"affame_avant\":{},\"affame_pendant\":{},\"smu\":{},\"psp\":{},\"microcode\":{},\"pret\":{},\"commandes\":{},\"octets\":{},\"remplissage_us\":{},\"copie_us\":{},\"processeur_us\":{},\"rectangle_us\":{},\"retour_us\":{},\"en_service\":{},\"pannes\":{},\"trames\":{},\"zones\":{},\"points\":{},\"attente_ns\":{},\"comparaisons\":{},\"points_faux\":{},\"directe\":{},\"points_directs\":{}",
-            e.verdict, e.affame[0], e.affame[1], e.smu, e.psp, e.charge, e.pret, e.commandes, e.octets, e.remplissage_us, e.copie_us, e.processeur_us, e.rectangle_us, e.retour_us,
+            e.verdict, e.affame[0], e.affame[1], e.smu, e.psp.pret, e.charge, e.pret, e.commandes, e.octets, e.remplissage_us, e.copie_us, e.processeur_us, e.rectangle_us, e.retour_us,
             en_service(), PANNES.load(Relaxed), TRAMES.load(Relaxed), ZONES.load(Relaxed), POINTS.load(Relaxed), ATTENTE_NS.load(Relaxed), COMPARAISONS.load(Relaxed), POINTS_FAUX.load(Relaxed),
             directe(), POINTS_DIRECTS.load(Relaxed));
         let Ok(g) = ouvre() else { return };
@@ -942,6 +711,8 @@ mod materiel {
     }
 }
 #[cfg(not(test))]
+pub(super) use materiel::injectee;
+#[cfg(not(test))]
 pub use materiel::{attend, compare, directe, en_service, essaie, oublie, pannes, presente, releve_json, repos, urgence};
 
 #[cfg(test)]
@@ -958,27 +729,8 @@ mod tests {
         assert_eq!(r, [0x4000_0401, 0x800, 1, 0x0007_0005, 1919 << 13, 2_073_599,
             0x0200_0000, 0xf4, 0x0007_0005, 1919 << 13, 2_073_599, 0x0001_0002, 0]);
         assert_eq!(registre(0x3aca, 0xf4), [0xf000_000e, 0x3aca, 0xf4]);
-        assert_eq!(entree(0x1_2345_6fff), 0x0600_0001_2345_6077);
-        // Valide, systeme, espionnee, lisible ; ni inscriptible ni executable.
-        assert_eq!(entree_lue(0x1_2345_6fff), 0x0600_0001_2345_6027);
         let r = rectangle_de((0x1_0100_0000, 1912, 3, 4), (0xf4_0200_0000, 1920, 8, 34), (100, 50));
         assert_eq!(r, [0x4000_0401, 0x100_0000, 1, 0x0004_0003, 1911 << 13, 1912 * 1080 - 1,
             0x0200_0000, 0xf4, 0x0022_0008, 1919 << 13, 2_073_599, 99 | 49 << 16, 0]);
-    }
-
-    #[test]
-    fn microcode_sain_et_fichiers_abimes() {
-        // Un faux fichier au format amdgpu : en-tete, puis 8 octets utiles.
-        let mut f = std::vec![0u8; 264];
-        f[..4].copy_from_slice(&264u32.to_le_bytes());
-        f[20..24].copy_from_slice(&8u32.to_le_bytes());
-        f[24..28].copy_from_slice(&256u32.to_le_bytes());
-        f[256] = 7;
-        assert_eq!(microcode(&f).unwrap(), [7, 0, 0, 0, 0, 0, 0, 0]);
-        assert!(microcode(&f[..f.len() - 1]).is_none());
-        let mut g = f.clone();
-        g[24..28].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(microcode(&g).is_none());
-        assert!(microcode(&[]).is_none());
     }
 }

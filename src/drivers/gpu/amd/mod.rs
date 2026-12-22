@@ -1,0 +1,7 @@
+//! Pilote du GPU AMD (Cezanne, `1002:1638`). Etapes et preuves :
+//! `docs/current/PILOTE_AMD_3D.md`.
+#[cfg(not(test))]
+mod acces;
+pub mod memoire;
+pub mod psp;
+pub mod sdma;

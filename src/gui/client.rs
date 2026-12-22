@@ -205,7 +205,7 @@ impl Client {
         // Le navigateur aussi quand le moteur AMD pose les fenetres : il ne lit
         // que des tampons rendus (BOUCHAUD_COMPOSITION_DIRECTE_V1).
         let offre_double = offre_double || chemin == "/doom"
-            || chemin == CHEMIN_NAVIGATEUR && crate::drivers::amd_sdma::directe();
+            || chemin == CHEMIN_NAVIGATEUR && crate::drivers::amd::sdma::directe();
         let surface = Surface::nouvelle_tampons(largeur, hauteur, if offre_double { 2 } else { 1 })
             .ok_or_else(|| "surface partagee impossible (memoire)".to_string())?;
         let tampons_offerts = surface.tampons;
@@ -740,7 +740,7 @@ impl Client {
     fn envoie_liberations(&mut self) {
         while let Some(t) = self.tampons.a_liberer() {
             // Le moteur de copie lit peut-etre encore ce tampon.
-            if !crate::drivers::amd_sdma::repos() {
+            if !crate::drivers::amd::sdma::repos() {
                 break;
             }
             let charge = proto::Liberation { fenetre: proto::FENETRE_PRINCIPALE, tampon: t }.encode();
