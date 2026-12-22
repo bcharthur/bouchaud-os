@@ -6,7 +6,7 @@
 //! SPEC:
 //!   a-bon            A Good (fresh install), B empty
 //!   b-candidat:N     A Good, B Candidate with N boot attempts
-//!   b-bon            A Good, B Good, active A   (manual-rollback scenario)
+//!   b-bon            A Good, B Good, active A   (fresh complete image; manual rollback)
 //!   corrompu:0|1     as b-candidat:3, copy 0 (or 1) overwritten with garbage
 //!   corrompu:2       both copies garbage: the loader must require recovery
 //!
