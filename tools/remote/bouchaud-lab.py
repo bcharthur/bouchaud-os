@@ -205,6 +205,8 @@ COMMANDES = [
     Commande("lab-prouve", "lab prouve", 131, argument="nonce"),
     Commande("ota-source", "ota source", 132, argument="url"),
     Commande("browser-open", "browser open", 113, argument="url"),
+    Commande("dcn-lit", "dcn lit", 156),
+    Commande("dcn-rom", "dcn rom", 159),
 ]
 
 PAR_NOM = {c.cli: c for c in COMMANDES}

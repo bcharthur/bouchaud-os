@@ -202,6 +202,8 @@ pub enum Commande {
     AudioEtat,
     /// Registres du moteur d'affichage, en lecture.
     DcnLit { segment: u8, offset: u32, combien: u8 },
+    /// Un morceau de la ROM video AMD, en lecture (BOUCHAUD_DCN_MODE_V1).
+    DcnRom { start: u32, combien: u16 },
     /// Un registre AUDIO (liste bornee cote pilote).
     DcnEcrit { segment: u8, offset: u32, valeur: u32 },
     /// Un verbe au codec audio actif.
@@ -272,6 +274,7 @@ impl Commande {
             Commande::DcnLit { .. } => 156,
             Commande::DcnEcrit { .. } => 157,
             Commande::HdaVerbe { .. } => 158,
+            Commande::DcnRom { .. } => 159,
         }
     }
 
@@ -951,9 +954,14 @@ pub fn analyse(ligne: &[u8]) -> Result<Commande, Erreur> {
         b"touche" => Ok(Commande::Touche { code: entier_borne(ligne, "code", 1, 255)? as u8 }),
         b"audio etat" => Ok(Commande::AudioEtat),
         b"dcn lit" => Ok(Commande::DcnLit {
-            segment: entier_borne(ligne, "segment", 1, 2)? as u8,
-            offset: entier_borne(ligne, "offset", 0, 0xffff)? as u32,
+            // 3 : horloges, SMU et moteurs, index absolus (liste cote pilote).
+            segment: entier_borne(ligne, "segment", 1, 3)? as u8,
+            offset: entier_borne(ligne, "offset", 0, 0x1ffff)? as u32,
             combien: entier_borne(ligne, "n", 1, 64)? as u8,
+        }),
+        b"dcn rom" => Ok(Commande::DcnRom {
+            start: entier_borne(ligne, "start", 0, 0xf_ffff)? as u32,
+            combien: entier_borne(ligne, "n", 1, SERIAL_READ_MAX as u64)? as u16,
         }),
         b"dcn ecrit" => Ok(Commande::DcnEcrit {
             segment: entier_borne(ligne, "segment", 1, 2)? as u8,

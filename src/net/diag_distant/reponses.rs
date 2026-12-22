@@ -320,6 +320,14 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
             let _ = write!(t, "]");
             true
         }
+        Commande::DcnRom { start, combien } => {
+            let _ = write!(t, ",\"start\":{},\"data_hex\":\"", start);
+            crate::drivers::dcn_atom::lit_rom(start as usize, combien as usize, |o| {
+                let _ = write!(t, "{:02x}", o);
+            });
+            let _ = t.write_char('"');
+            true
+        }
         Commande::DcnEcrit { segment, offset, valeur } => {
             let ok = crate::drivers::dcn_audio::lab_ecrit(segment, offset, valeur);
             let _ = write!(t, ",\"accepted\":{}", ok);

@@ -51,6 +51,20 @@ fn table(b: &[u8], repertoire: usize, index: usize) -> Option<&[u8]> {
     }
     b.get(d..d + n)
 }
+/// Copie de la ROM : la zone ACPI d'origine n'appartient pas au pilote.
+#[cfg(not(test))]
+static ROM: crate::kernel::sync::SpinLock<alloc::vec::Vec<u8>> =
+    crate::kernel::sync::SpinLock::new(alloc::vec::Vec::new());
+
+#[cfg(not(test))]
+pub fn lit_rom(start: usize, combien: usize, mut octet: impl FnMut(u8)) {
+    let rom = ROM.lock();
+    let fin = start.saturating_add(combien).min(rom.len());
+    for &o in rom.get(start..fin).unwrap_or(&[]) {
+        octet(o);
+    }
+}
+
 #[cfg(not(test))]
 pub fn releve(acpi: &crate::platform::pc::acpi_probe::Summary, gop: usize) {
     use crate::arch::x86_64::pci;
@@ -79,6 +93,8 @@ pub fn releve(acpi: &crate::platform::pc::acpi_probe::Summary, gop: usize) {
         crate::serial_println!("BOUCHAUD_ATOM rom=absente");
         return;
     };
+    let copie = b.to_vec();
+    *ROM.lock() = copie;
     crate::serial_println!(
         "BOUCHAUD_ATOM rom={} bar0={:x}:{:08x}",
         b.len(),
