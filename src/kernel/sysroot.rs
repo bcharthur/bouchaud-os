@@ -367,6 +367,24 @@ pub fn refresh_resolver() {
 }
 
 /// `/etc` : les fichiers que la libc consulte pour resoudre noms et locales.
+/// `/etc/localtime` : l'heure de Paris, celle de l'horloge du bureau
+/// (`arch::x86_64::fuseau`), au format TZif (RFC 8536).
+///
+/// La regle tient dans la chaine de fin. Une transition en 1970 est necessaire :
+/// sans aucune transition, musl s'arrete au premier type et ignore l'heure d'ete.
+fn heure_locale() -> alloc::string::String {
+    let mut f = alloc::string::String::new();
+    // Bloc 32 bits puis bloc 64 bits : 1 transition, 1 type (+3600 s), "CET".
+    for instant in ["\0\0\0\0", "\0\0\0\0\0\0\0\0"] {
+        f.push_str("TZif2\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
+        f.push_str("\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\x04");
+        f.push_str(instant);
+        f.push_str("\0\0\0\x0e\x10\0\0CET\0");
+    }
+    f.push_str("\nCET-1CEST,M3.5.0,M10.5.0/3\n");
+    f
+}
+
 fn install_etc() {
     let etc = mkdir_path("/etc");
     if etc == 0 {
@@ -377,7 +395,7 @@ fn install_etc() {
     refresh_resolver();
     write_file(etc, "passwd", crate::fs::ramfs::ETC_PASSWD, 0o644);
     write_file(etc, "group", "root:x:0:\nguest:x:1000:\n", 0o644);
-    write_file(etc, "localtime", "", 0o644);
+    write_file(etc, "localtime", &heure_locale(), 0o644);
     // Chemins de recherche de `ld.so` pour les binaires dynamiques.
     write_file(etc, "ld-musl-x86_64.path", "/lib\n/usr/lib\n/usr/local/lib\n", 0o644);
     write_file(etc, "ld.so.conf", "/lib\n/usr/lib\n/usr/local/lib\n", 0o644);

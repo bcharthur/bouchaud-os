@@ -109,7 +109,7 @@ musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/journal-g
   userland/apps/journal/journal-gui.c
 # Moniteur systeme et Gestionnaire de taches : deux applications ring 3 distinctes,
 # qui lisent /proc (userland/libs/mesures).
-for app in moniteur/moniteur-gui taches/taches-gui; do
+for app in moniteur/moniteur-gui taches/taches-gui osi/osi-gui; do
   musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -I userland/libs/mesures \
     -o "$SORTIE/bin/$(basename "$app")" "userland/apps/$app.c"
 done

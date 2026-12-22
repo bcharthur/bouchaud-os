@@ -12,7 +12,6 @@ pub mod rustpad;
 pub mod notes;
 pub(crate) mod releve;
 pub mod insights;
-pub mod tableau;
 pub mod system_info;
 pub mod services;
 pub mod terminal;
@@ -128,17 +127,6 @@ pub(crate) fn key_to_app(w: &mut Win, k: Key, _home: usize) -> bool {
         }
         App::Rustpad { state } => rustpad::on_key(state, k),
         App::Notes { state } => notes::on_key(state, k),
-        App::Tableau { etat } => {
-            match k {
-                Key::PageDown => etat.defile(8,files_h),
-                Key::PageUp => etat.defile(-8,files_h),
-                Key::Up => etat.choisit(etat.couche.saturating_sub(1)),
-                Key::Down => etat.choisit(etat.couche+1),
-                Key::Char(c) if (b'1'..=b'7').contains(&(c as u8)) => etat.choisit(c as usize - 49),
-                _ => {}
-            }
-            false
-        }
         App::Journal { state } => journal::on_key(state, k),
 
         _ => false,
@@ -151,11 +139,6 @@ pub(crate) fn key_to_app(w: &mut Win, k: Key, _home: usize) -> bool {
 // ── Souris : clic ─────────────────────────────────────────────────────────────
 
 pub(crate) fn app_click(w: &mut Win, mx: i32, my: i32, _home: usize) {
-    if let App::Tableau { etat } = &mut w.app {
-        etat.clic(mx - w.window.x.max(0) - 3, my - w.window.y.max(0) - TITLE_H - 2,
-            w.window.w - 6, w.window.h - TITLE_H - 4);
-        return;
-    }
     if matches!(w.app, App::Services) {
         services::click(mx - w.x - 3, my - w.y - TITLE_H - 2);
         return;
@@ -224,11 +207,6 @@ pub(crate) fn app_survol(w: &mut Win, mx: i32, my: i32) -> Option<(crate::gui::p
 
 pub(crate) fn wheel_to_app(w: &mut Win, _mx: i32, _my: i32, delta: i32) {
     if delta == 0 { return; }
-    let win_h_tableau = w.h - TITLE_H - 4;
-    if let App::Tableau { etat } = &mut w.app {
-        etat.defile(-delta.signum(), win_h_tableau);
-        return;
-    }
     let (win_w, win_h) = (w.w, w.h);
     if let App::Files { cur, scroll, ui, .. } = &mut w.app {
         let (bw, bh) = zone_files(win_w, win_h);
@@ -287,7 +265,6 @@ pub(crate) fn draw_app(w: &Win) {
             file_explorer::draw(*cur, *scroll, *selected, history, ui, bx, by, bw, bh),
         App::Services                       => services::draw(bx, by, bw, bh),
         App::Monitor                        => system_info::draw(bx, by, bw, bh),
-        App::Tableau { etat }               => tableau::draw(bx, by, bw, bh, etat),
         App::Insights                       => insights::draw(bx, by, bw, bh),
         App::Notes { state }                => notes::draw(state, bx, by, bw, bh),
         App::Rustpad { state }              => rustpad::draw(state, bx, by, bw, bh),
