@@ -181,7 +181,7 @@ fn octets_arbre(systeme: &FileSystem, dossier: usize) -> u64 {
             if n.kind == NodeKind::Dir {
                 pile.push(i);
             } else {
-                total += n.content.len() as u64;
+                total += n.taille_logique() as u64;
             }
         }
     }
@@ -233,7 +233,7 @@ fn releve(systeme: &FileSystem, racine: usize) -> Releve {
             let mode = format::mode_identifiant(&chemin, dossier, n.mode);
             if dossier {
                 pile.push((i, chemin.clone()));
-            } else if !n.content.is_empty() {
+            } else if n.taille_logique() != 0 {
                 r.fichiers.push((r.entrees.len(), i, n.version));
             }
             r.entrees.push(Entree {
@@ -292,6 +292,51 @@ fn depose(libre: &mut format::Allocateur, c: &[u8]) -> Result<Etendue, &'static 
     Ok(Etendue { lba, octets: c.len() as u64, somme: format::somme(c) })
 }
 
+/// Lecture et ecriture d'un gros fichier : une tranche a la fois.
+const TRANCHE: usize = 1 << 20;
+
+/// Comme `depose`, pour un gros fichier (BOUCHAUD_GROS_FICHIERS_V1), page par
+/// page et sans verrou. `None` : ce n'en est pas un, ou il a change pendant la
+/// copie ; le tour suivant le reprendra.
+fn depose_gros(libre: &mut format::Allocateur, noeud: usize, version: u64) -> Result<Option<Etendue>, &'static str> {
+    let taille_si_intact = || {
+        let systeme = fs();
+        systeme.nodes.get(noeud).filter(|n| n.used && n.version == version && n.creux != 0).map(|n| n.creux)
+    };
+    if taille_si_intact().is_none() {
+        return Ok(None);
+    }
+    // Tenir le noeud, puis verifier que c'est toujours lui.
+    let _reference = crate::kernel::partage::reference(noeud);
+    let Some(taille) = taille_si_intact() else { return Ok(None) };
+    let lba = libre.alloue(format::secteurs(taille)).ok_or("zone_pleine")?;
+    let mut tampon = copie(&[])?;
+    tampon.try_reserve_exact(TRANCHE).map_err(|_| "memoire")?;
+    let mut somme = format::Somme::default();
+    for debut in (0..taille).step_by(TRANCHE) {
+        tampon.resize(TRANCHE.min(taille - debut), 0);
+        crate::kernel::partage::lit_creux(noeud, debut, &mut tampon);
+        somme.ajoute(&tampon);
+        if !ecrit(format::ZONE_DEBUT + lba + (debut / SECTEUR) as u64, &tampon) {
+            return Err("ecriture");
+        }
+    }
+    Ok(taille_si_intact().map(|_| Etendue { lba, octets: taille as u64, somme: somme.fin() }))
+}
+
+/// Relit un gros fichier en pages neuves, somme verifiee.
+fn relit_gros(e: &Etendue) -> Result<crate::kernel::partage::PagesNeuves, &'static str> {
+    let taille = e.octets as usize;
+    let mut pages = crate::kernel::partage::PagesNeuves::alloue(taille).ok_or("memoire")?;
+    let mut somme = format::Somme::default();
+    for debut in (0..taille).step_by(TRANCHE) {
+        let c = lit(format::ZONE_DEBUT + e.lba + (debut / SECTEUR) as u64, TRANCHE.min(taille - debut)).ok_or("contenu_illisible")?;
+        somme.ajoute(&c);
+        pages.remplit(debut, &c);
+    }
+    if somme.fin() != e.somme { Err("contenu_somme") } else { Ok(pages) }
+}
+
 fn transaction(disque: &mut Disque) -> Result<(usize, usize, usize), &'static str> {
     let racine = racine_noeud();
     let mut libre = format::Allocateur::depuis(disque.occupees.clone()).ok_or("etendues")?;
@@ -307,10 +352,10 @@ fn transaction(disque: &mut Disque) -> Result<(usize, usize, usize), &'static st
         let mut r = releve(&systeme, racine);
         let manquants: Vec<_> = r.fichiers.iter().copied()
             .filter(|f| !disque.connus.contains_key(&f.2) && !neufs.contains_key(&f.2)).collect();
-        let reste: usize = manquants.iter().map(|f| systeme.nodes[f.1].content.len()).sum();
+        let reste: usize = manquants.iter().map(|f| systeme.nodes[f.1].taille_logique()).sum();
         // Assez peu : releve et contenus viennent du MEME instant.
         let mut copies = Vec::new();
-        let dernier = reste <= COPIE_SOUS_VERROU;
+        let dernier = reste <= COPIE_SOUS_VERROU && manquants.iter().all(|f| systeme.nodes[f.1].creux == 0);
         if dernier {
             for &(_, noeud, version) in &manquants {
                 copies.push((version, copie(&systeme.nodes[noeud].content)?));
@@ -335,10 +380,15 @@ fn transaction(disque: &mut Disque) -> Result<(usize, usize, usize), &'static st
             return Err("modifications_continues");
         }
         for (_, noeud, version) in manquants {
+            if let Some(e) = depose_gros(&mut libre, noeud, version)? {
+                octets += e.octets as usize;
+                neufs.insert(version, e);
+                continue;
+            }
             let c = {
                 let systeme = fs();
                 match systeme.nodes.get(noeud) {
-                    Some(n) if n.used && n.version == version => copie(&n.content)?,
+                    Some(n) if n.used && n.version == version && n.creux == 0 => copie(&n.content)?,
                     _ => continue,
                 }
             };
@@ -445,7 +495,13 @@ fn monte() -> Result<(Disque, usize, usize), &'static str> {
     let mut octets = 0;
     for e in &entrees {
         let taille = e.contenu.octets as usize;
-        let contenu = if taille == 0 { Vec::new() } else {
+        let mut gros = None;
+        let contenu = if taille > super::ramfs::SEUIL_GROS {
+            gros = Some(relit_gros(&e.contenu)?);
+            octets += taille;
+            occupees.push((e.contenu.lba, format::secteurs(taille)));
+            Vec::new()
+        } else if taille == 0 { Vec::new() } else {
             let c = lit(format::ZONE_DEBUT + e.contenu.lba, taille).ok_or("contenu_illisible")?;
             if format::somme(&c) != e.contenu.somme {
                 return Err("contenu_somme");
@@ -471,6 +527,11 @@ fn monte() -> Result<(Disque, usize, usize), &'static str> {
                 return Err("type");
             }
             systeme.nodes[i].content = contenu;
+            if let Some(pages) = gros.as_mut() {
+                if !crate::kernel::partage::adopte(&mut systeme, i, pages, taille) {
+                    return Err("pages");
+                }
+            }
             systeme.touche(i);
             if taille != 0 {
                 connus.insert(systeme.nodes[i].version, e.contenu);
@@ -508,6 +569,8 @@ fn fil() -> ! {
     let (mut vue, mut vue_ms, mut depuis, mut reprise, mut delai) = (0, 0, None, 0, 5_000);
     loop {
         crate::kernel::task::sleep_ticks(ticks);
+        // Un fichier remplace par `rename` ou retire par le bureau.
+        crate::kernel::partage::balaie();
         let (g, t) = (GENERATION.load(Acquire), crate::kernel::timer::monotonic_ms());
         if g == ECRITE.load(Acquire) {
             depuis = None;
