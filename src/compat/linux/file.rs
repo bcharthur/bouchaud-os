@@ -3935,6 +3935,7 @@ fn etat_pair(fd: i32) -> u32 {
         FdKind::Pipe(state, true) if state.lock().writers == 0 => POLLHUP,
         FdKind::Pipe(state, false) if state.lock().readers == 0 => POLLHUP | POLLERR,
         FdKind::SocketPair(_, outbox) if outbox.lock().lecteurs == 0 => POLLHUP | POLLERR,
+        FdKind::Socket(state) if crate::kernel::abi::net::socket_en_erreur(&state) => POLLHUP | POLLERR,
         _ => 0,
     }
 }
