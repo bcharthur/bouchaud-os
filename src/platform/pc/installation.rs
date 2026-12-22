@@ -966,7 +966,25 @@ pub fn execute_le_montage_differe() -> bool {
     }
     crate::fs::ecriture_differee::demarre();
     crate::fs::atelier::demarre();
+    repose_les_applications();
     true
+}
+
+/// BOUCHAUD_APPLICATIONS_DURABLES_V1 : les logiciels installes vivent sur le
+/// disque ; `bopkg` en refait les liens dans la racine, qui est en memoire.
+fn repose_les_applications() {
+    const BOPKG: &str = "/bin/bopkg";
+    {
+        let systeme = crate::fs::ramfs::fs();
+        if systeme.resolve("/home/atelier/.logiciels/etat", 0).is_none() || systeme.resolve(BOPKG, 0).is_none() {
+            return;
+        }
+    }
+    let argv = [alloc::string::String::from(BOPKG), alloc::string::String::from("repose")];
+    let env = [alloc::string::String::from("PATH=/bin:/usr/bin"), alloc::string::String::from("HOME=/home/atelier")];
+    if let Err(e) = crate::kernel::exec::lance_detache(BOPKG, &argv, &env, 0, &mut |_| alloc::vec::Vec::new()) {
+        crate::serial_println!("BOPKG_REPOSE lance=non raison={}", e);
+    }
 }
 
 /// Chemin du compteur de demarrages d'un systeme installe.
