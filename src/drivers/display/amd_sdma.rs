@@ -12,7 +12,9 @@
 //!
 //! Sequence et registres : Linux v6.12, amdgpu (MIT) -- psp_v12_0.c,
 //! amdgpu_psp.c, sdma_v4_0.c, mmhub_v1_0.c, smu_v12_0.c.
-//! Microcode : linux-firmware `green_sardine_sdma.bin`, non modifie.
+//! Microcode : `/lib/firmware/amdgpu/green_sardine_sdma.bin` (linux-firmware),
+//! jamais versionne ; `tools/lab/prepare-firmware-wifi-bt.py` le depose dans
+//! l'image. Absent, le bureau reste au processeur.
 
 /// Remplit `octets` a `dst` avec `valeur`.
 pub fn remplissage(dst: u64, octets: u32, valeur: u32) -> [u32; 5] {
@@ -69,7 +71,7 @@ mod materiel {
     use core::fmt::Write;
     use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::*};
 
-    static MICROCODE: &[u8] = include_bytes!("../../assets/microcode/green_sardine_sdma.bin");
+    const MICROCODE: &str = "/lib/firmware/amdgpu/green_sardine_sdma.bin";
 
     // Index absolus : base du bloc (renoir_ip_offset.h) + registre.
     const MP0: usize = 0x16000;
@@ -251,7 +253,8 @@ mod materiel {
     }
 
     fn charge(g: Gpu, e: &mut Etat) -> Result<(), &'static str> {
-        let code = microcode(MICROCODE).ok_or("microcode-abime")?;
+        let fichier = crate::drivers::iwx::pilote::lit_firmware(MICROCODE).ok_or("microcode-absent")?;
+        let code = microcode(&fichier).filter(|c| c.len() as u64 <= ANNEAU - FW).ok_or("microcode-abime")?;
         if !e.psp {
             psp_anneau(g)?;
             e.psp = true;
@@ -714,9 +717,14 @@ mod tests {
     }
 
     #[test]
-    fn microcode_livre_et_fichiers_abimes() {
-        let f = std::fs::read("src/assets/microcode/green_sardine_sdma.bin").unwrap();
-        assert_eq!(microcode(&f).unwrap().len(), 0x4300);
+    fn microcode_sain_et_fichiers_abimes() {
+        // Un faux fichier au format amdgpu : en-tete, puis 8 octets utiles.
+        let mut f = std::vec![0u8; 264];
+        f[..4].copy_from_slice(&264u32.to_le_bytes());
+        f[20..24].copy_from_slice(&8u32.to_le_bytes());
+        f[24..28].copy_from_slice(&256u32.to_le_bytes());
+        f[256] = 7;
+        assert_eq!(microcode(&f).unwrap(), [7, 0, 0, 0, 0, 0, 0, 0]);
         assert!(microcode(&f[..f.len() - 1]).is_none());
         let mut g = f.clone();
         g[24..28].copy_from_slice(&u32::MAX.to_le_bytes());

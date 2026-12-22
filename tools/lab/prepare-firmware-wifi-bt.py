@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""BOUCHAUD_FIRMWARE_WIFI_BT_V1 -- prepare les firmwares Intel de l'AX200.
+"""BOUCHAUD_FIRMWARE_WIFI_BT_V1 -- prepare les microcodes de l'AX200 et du GPU.
 
     prepare-firmware-wifi-bt.py SOURCE SORTIE
 
@@ -13,8 +13,10 @@ systeme par `tools/release/assemble_systeme.sh` :
     lib/firmware/intel/ibt-20-1-3.sfi        Bluetooth (AX200, boot loader Intel)
     lib/firmware/intel/ibt-0040-0041.ddc     parametres de configuration BT
     lib/firmware/LICENCE.iwlwifi_firmware    licence Intel, a redistribuer avec
+    lib/firmware/amdgpu/green_sardine_sdma.bin   moteur de copie du GPU (facultatif)
+    lib/firmware/amdgpu/LICENSE.amdgpu       licence AMD, a redistribuer avec
 
-Aucun de ces fichiers n'entre dans le depot (licence Intel « Redistributable » :
+Aucun de ces fichiers n'entre dans le depot (licences Intel et AMD « Redistributable » :
 redistribuables avec leur texte de licence, pas versionnes ici).
 Prerequis : `pip install zstandard`.
 """
@@ -26,6 +28,8 @@ FICHIERS = [
     ("intel/ibt-20-1-3.sfi", "intel/ibt-20-1-3.sfi"),
     ("intel/ibt-0040-0041.ddc", "intel/ibt-0040-0041.ddc"),
 ]
+# Sans lui, le bureau copie au processeur. Jamais livre sans sa licence.
+AMD = ("amdgpu/green_sardine_sdma.bin", "amdgpu/LICENSE.amdgpu")
 LICENCES = ["LICENCE.iwlwifi_firmware", "LICENCE.ibt_firmware"]
 
 
@@ -58,6 +62,19 @@ def main():
         cible.parent.mkdir(parents=True, exist_ok=True)
         cible.write_bytes(donnees)
         print(f"OK {dst} {len(donnees)} octets")
+    licence = next((source / n for n in ("LICENSES/LICENSE.amdgpu", "LICENSE.amdgpu", AMD[1])
+                    if (source / n).exists()), None)
+    try:
+        donnees = lit(source / AMD[0]) if licence else None
+    except FileNotFoundError:
+        donnees = None
+    if donnees:
+        (sortie / "amdgpu").mkdir(parents=True, exist_ok=True)
+        (sortie / AMD[0]).write_bytes(donnees)
+        shutil.copy(licence, sortie / AMD[1])
+        print(f"OK {AMD[0]} {len(donnees)} octets")
+    else:
+        print(f"FACULTATIF_ABSENT {AMD[0]}")
     for nom in LICENCES:
         for cand in (source / nom, source / "usr" / "share" / "doc" / "linux-firmware-intel-wireless" / "copyright"):
             if cand.exists():
