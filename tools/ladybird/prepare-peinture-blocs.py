@@ -16,6 +16,10 @@ Ce qui invalide un bloc :
   - toute demande de repeinture qui ne designe pas un element precis ;
   - un masque ou un fond fixe dans le sous-arbre : jamais repris d'un bloc.
 
+Defaut d'origine corrige au passage, trouve par l'oracle : le fond de la racine
+couvrait la zone visible au moment du dessin et restait en cache apres un
+defilement. Il couvre maintenant toute la page, sans cache.
+
 Un bloc recopie laisse les caches de ses elements dates d'un ancien rendu. Le
 bloc retient ou ses elements ont ete enregistres (`interieur`) : quand il faut y
 redescendre, leurs plages se retrouvent par simple decalage.
@@ -118,6 +122,14 @@ class WEB_API DisplayListRecordingContext {
         ("namespace Web::Painting {\n", "namespace Web::Painting {\n\nstruct DecalageBloc; // " + MARQUE + "\n"),
     ],
     P + "Paintable.cpp": [
+        ("            canvas_rect.unite(overflow_rect.value());\n        resolved_background.background_rect",
+         "            canvas_rect.unite(overflow_rect.value());\n"
+         "        // Le compositeur defile sans nous : couvrir des maintenant toute la page.\n"
+         "        if (auto page = document().paintable()) {\n"
+         "            if (auto overflow_rect = page->scrollable_overflow_rect(); overflow_rect.has_value())\n"
+         "                canvas_rect.unite(overflow_rect.value());\n"
+         "        }\n"
+         "        resolved_background.background_rect"),
         ("Optional<Paintable::CachedCommandRange> Paintable::valid_cached_commands(PaintPhase phase, u64 source_display_list_id, bool phase_has_empty_effective_clip) const\n",
          "Optional<Paintable::CachedCommandRange> Paintable::valid_cached_commands(PaintPhase phase, u64 source_display_list_id, bool phase_has_empty_effective_clip, DecalageBloc const& decalage) const\n"),
         ("    if (entry.source_display_list_id != source_display_list_id\n"
@@ -195,7 +207,9 @@ void Paintable::perime_blocs() const
         ("        ? paintable.valid_cached_commands(phase, cache_source_display_list->id(), phase_has_empty_effective_clip)\n",
          "        ? paintable.valid_cached_commands(phase, cache_source_display_list->id(), phase_has_empty_effective_clip, context.m_decalage_bloc)\n"),
         ("    bool const skip_cache = paintable.fixed_background_visual_context().has_value();\n",
-         "    bool const skip_cache = paintable.fixed_background_visual_context().has_value();\n"
+         "    // Le fond de la racine depend de la zone visible et de toute la page : jamais en cache.\n"
+         "    bool const skip_cache = paintable.fixed_background_visual_context().has_value()\n"
+         "        || (phase == PaintPhase::Background && paintable.layout_node().is_root_element());\n"
          "    if (skip_cache)\n        context.m_bloc_refuse = true;\n"),
         ("void StackingContext::paint_descendants(DisplayListRecordingContext& context, Paintable const& paintable, StackingContextPaintPhase phase)\n{\n",
          """static void verifie_bloc(DisplayListRecordingContext& context, Paintable const& paintable, StackingContext::StackingContextPaintPhase phase, DisplayListCommandRange commandes, Paintable::HitTestItemRange zones)
