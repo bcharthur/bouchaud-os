@@ -5,6 +5,11 @@
 // s[4:5] poids de Catmull-Rom (32 x 4 mots), puis noeuds (deplacement, gain)
 // s6 largeur | hauteur << 16   s7 x0 | x1 << 16   s8 y0 | colonnes << 16
 // s9 groupe   s10 rangee   v0 rang dans le groupe
+//
+// Avec VERRE (`verre.s`) : s9 place, en octets depuis l'image, du mot double du
+// pixel (0, 0) dans le calque pose par-dessus ; s10 groupe, s11 rangee. Chaque
+// pixel du calque, lignes de 512 : sa couleur ARGB, puis ou lire le fond
+// (0 : l'image nette ; sinon l'ecart jusqu'a l'image floutee).
 .macro colonne c, d, g
 	// Quatre rangees de noeuds, puis division par 32 vers zero.
 	s_mul_i32 \d, s16, s[24+2*\c]
@@ -45,6 +50,11 @@
 	v_mad_i32_i24 \r, v3, v1, v4
 	v_ashrrev_i32_e32 \r, 10, \r
 .endm
+.ifdef VERRE
+	s_mov_b32 s22, s9
+	s_mov_b32 s9, s10
+	s_mov_b32 s10, s11
+.endif
 	s_and_b32 s20, s8, 0xffff
 	s_add_u32 s10, s10, s20
 	s_lshr_b32 s8, s8, 16
@@ -101,6 +111,15 @@
 	v_mul_u32_u24_e32 v9, s6, v9
 	v_add_lshl_u32 v8, v8, v2, 2
 	v_add_lshl_u32 v9, v9, v2, 2
+.ifdef VERRE
+	s_lshl_b32 s12, s10, 9
+	v_add_lshl_u32 v12, s12, v2, 3
+	v_add_u32_e32 v12, s22, v12
+	global_load_dwordx2 v[12:13], v12, s[0:1]
+	s_waitcnt vmcnt(0)
+	v_add_u32_e32 v8, v8, v13
+	v_add_u32_e32 v9, v9, v13
+.endif
 	global_load_dword v10, v8, s[0:1]
 	global_load_dword v11, v9, s[0:1]
 	// wb = gain * f >> 8, wa = gain - wb.
@@ -121,6 +140,29 @@
 	v_mad_u32_u24 v4, v5, v6, v4
 	v_and_b32_e32 v4, 0xff00, v4
 	v_or_b32_e32 v3, v3, v4
+.ifdef VERRE
+	// `pixels::melange` : (x + 1 + (x >> 8)) >> 8, division exacte par 255.
+	s_mov_b32 s13, 0x00010001
+	v_lshrrev_b32_e32 v4, 24, v12
+	v_sub_u32_e32 v5, 0xff, v4
+	v_and_b32_e32 v6, s12, v3
+	v_and_b32_e32 v7, s12, v12
+	v_mul_u32_u24_e32 v6, v6, v5
+	v_mad_u32_u24 v6, v7, v4, v6
+	v_bfe_u32 v7, v3, 8, 8
+	v_bfe_u32 v8, v12, 8, 8
+	v_mul_u32_u24_e32 v7, v7, v5
+	v_mad_u32_u24 v7, v8, v4, v7
+	v_lshrrev_b32_e32 v8, 8, v6
+	v_and_b32_e32 v8, s12, v8
+	v_add3_u32 v6, v6, v8, s13
+	v_lshrrev_b32_e32 v6, 8, v6
+	v_and_b32_e32 v6, s12, v6
+	v_lshrrev_b32_e32 v8, 8, v7
+	v_add3_u32 v7, v7, v8, 1
+	v_and_b32_e32 v7, 0xff00, v7
+	v_or_b32_e32 v3, v6, v7
+.endif
 	s_mul_i32 s12, s10, s6
 	v_add_lshl_u32 v2, s12, v2, 2
 	global_store_dword v2, v3, s[2:3]

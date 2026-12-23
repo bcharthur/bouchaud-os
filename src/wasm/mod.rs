@@ -260,7 +260,9 @@ fn filestat_of_node(node: usize) -> [u8; 64] {
     let n = &fs.nodes[node];
     let (ft, size) = match n.kind {
         NodeKind::Dir => (ftype::DIRECTORY, 0u64),
-        NodeKind::File | NodeKind::Lien | NodeKind::Prise => (ftype::REGULAR_FILE, n.content.len() as u64),
+        NodeKind::File | NodeKind::Lien | NodeKind::Prise => {
+            (ftype::REGULAR_FILE, crate::fs::backing::disk_len(node).unwrap_or(n.content.len()) as u64)
+        },
     };
     filestat_raw(node as u64, ft, size)
 }
@@ -390,9 +392,11 @@ fn wasi_fd_read(caller: &mut Caller<'_, HostState>, fd: i32, iovs: i32, iovs_len
         None => return errno::BADF,
     };
     let data: Vec<u8> = {
-        let fs = ramfs::fs();
-        let c = &fs.nodes[node].content;
-        c[pos.min(c.len())..].to_vec()
+        let reste = crate::fs::backing::logical_len(node).saturating_sub(pos);
+        let mut v = alloc::vec![0u8; reste];
+        let lus = crate::fs::backing::read_at(node, pos, &mut v);
+        v.truncate(lus);
+        v
     };
     let n = scatter_to_iovs(caller, iovs, iovs_len, &data, nread);
     if let Some(Some(e)) = caller.data_mut().fds.get_mut(fd as usize) {
@@ -420,6 +424,9 @@ fn wasi_fd_write(caller: &mut Caller<'_, HostState>, fd: i32, iovs: i32, iovs_le
         return errno::SUCCESS;
     }
     {
+        if !crate::fs::atelier::rend_modifiable(node) {
+            return errno::ACCES;
+        }
         let mut fs = ramfs::fs();
         if !fs.can(node, PERM_W) {
             return errno::ACCES;
@@ -485,6 +492,9 @@ fn wasi_path_open(
         Err(e) => return Err(e),
     };
 
+    if want_write && !crate::fs::atelier::rend_modifiable(node) {
+        return Err(errno::ACCES);
+    }
     let mut fs = ramfs::fs();
     let is_dir = fs.nodes[node].kind == NodeKind::Dir;
     if oflags & O_DIRECTORY != 0 && !is_dir {
@@ -734,7 +744,7 @@ fn build_linker(engine: &Engine) -> Linker<HostState> {
                 Some(_) => return errno::ISDIR,
                 None => return errno::BADF,
             };
-            let size = ramfs::fs().nodes[node].content.len() as i64;
+            let size = crate::fs::backing::logical_len(node) as i64;
             let new = match whence {
                 0 => offset,              // SET
                 1 => pos as i64 + offset, // CUR
@@ -833,6 +843,9 @@ fn build_linker(engine: &Engine) -> Linker<HostState> {
             let size = size.max(0) as usize;
             if size > ramfs::MAX_FILE_SIZE {
                 return errno::NOSPC;
+            }
+            if !crate::fs::atelier::rend_modifiable(node) {
+                return errno::ACCES;
             }
             let mut fs = ramfs::fs();
             if !fs.can(node, PERM_W) {

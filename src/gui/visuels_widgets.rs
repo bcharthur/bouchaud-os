@@ -4,7 +4,7 @@
 //! fenetres. Sans le programme, les widgets d'Atelier restent.
 
 use alloc::{string::String, vec::Vec};
-use core::sync::atomic::{AtomicBool, Ordering::{Acquire, Release}};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::{Acquire, Release}};
 
 use crate::gui::framebuffer as fb;
 use crate::gui::client::Client;
@@ -16,9 +16,11 @@ const CHEMIN: &str = "/bin/visuels-widgets";
 pub const LARGEUR: usize = 356;
 pub const HAUTEUR: usize = 356;
 const CARTES: [(i32, i32, u32, u32); 3] = [(0, 0, 170, 170), (186, 0, 170, 170), (0, 186, 356, 170)];
-const RAYON: u32 = 26;
+pub const RAYON: u32 = 26;
 
 static IMAGE: SleepMutex<Vec<u32>> = SleepMutex::new(Vec::new());
+/// Change a chaque image recue.
+static NUMERO: AtomicU64 = AtomicU64::new(0);
 static PRETE: AtomicBool = AtomicBool::new(false);
 
 /// Lance le programme des widgets, une fois, au demarrage du bureau.
@@ -49,6 +51,7 @@ pub fn pompe(client: &mut Client) -> bool {
         crate::gui::widgets::copie_face_client(client, y, 0, 0, ligne);
     }
     redresse(&mut image);
+    NUMERO.fetch_add(1, Release);
     if !PRETE.swap(true, Release) {
         crate::serial_println!("BOUCHAUD_VISUELS_WIDGETS_AFFICHES");
     }
@@ -59,10 +62,24 @@ pub fn prets() -> bool {
     PRETE.load(Acquire)
 }
 
+pub fn numero() -> u64 {
+    NUMERO.load(Acquire)
+}
+
+/// L'image des widgets, `LARGEUR` pixels par ligne.
+pub fn avec_image<T>(lit: impl FnOnce(&[u32]) -> T) -> T {
+    lit(&IMAGE.lock())
+}
+
+/// Les cartes, pour des widgets poses en (x, y).
+pub fn cartes(x: i32, y: i32) -> [Rect; 3] {
+    CARTES.map(|(cx, cy, l, h)| Rect::new(x + cx, y + cy, l, h))
+}
+
 /// Pose les widgets en (x, y) : le verre (fond floute) sous chaque carte, puis
 /// leurs pixels par-dessus.
 pub fn dessine(x: usize, y: usize) {
-    let cartes = CARTES.map(|(cx, cy, l, h)| Rect::new(x as i32 + cx, y as i32 + cy, l, h));
+    let cartes = cartes(x as i32, y as i32);
     let image = IMAGE.lock();
     let ligne = |ecran: usize| {
         let debut = ecran.wrapping_sub(y).wrapping_mul(LARGEUR);
