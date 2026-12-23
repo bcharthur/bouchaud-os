@@ -73,8 +73,19 @@
         if (bouton)
             bouton.click();
     };
+    // L'ambiance lumineuse : une image floue agrandie a tout l'ecran, sous la video
+    // opaque. Sans carte 3D, elle prenait deux coeurs et demi en plein ecran.
+    const sans_ambiance = () => {
+        if (document.getElementById("bouchaud-sans-ambiance") || !document.head)
+            return;
+        const style = document.createElement("style");
+        style.id = "bouchaud-sans-ambiance";
+        style.textContent = "#cinematics, #cinematics-container, #cinematics-full-bleed-container, .ytp-cinematic-container { display: none !important; }";
+        document.head.append(style);
+    };
     const surveille = () => {
         compte();
+        sans_ambiance();
         const trouve = document.getElementById("movie_player");
         if (!trouve || trouve === lecteur)
             return;
