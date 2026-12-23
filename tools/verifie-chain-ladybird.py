@@ -41,6 +41,7 @@ ORDRE = [
     "prepare-dns-attente-partagee.py",
     "prepare-xml-attributs.py",
     "prepare-saisie-mise-en-page.py",
+    "prepare-debordement-boites.py",
     "prepare-cadence-affichage.py",
     "prepare-fonts-systeme.py",
     "prepare-v16-fonts.py",
