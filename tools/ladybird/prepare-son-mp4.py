@@ -36,6 +36,15 @@ CORRECTIFS = {
         }
 """),
     ],
+    # La norme tolere un trou de deux fois la duree MAXIMALE des trames recues. Avec
+    # celle de la derniere, une fin de flux ecourtee (AAC : 7 ms au lieu de 23)
+    # faisait passer chaque trame suivante pour un trou : lecture figee sans fin.
+    "TrackBufferDemuxer.cpp": [
+        ("""    m_last_frame_duration = frame.duration();
+""", """    // """ + MARQUEUR + """ : la plus longue, pas la derniere.
+    m_last_frame_duration = max(m_last_frame_duration, frame.duration());
+"""),
+    ],
     "SourceBuffer.cpp": [
         ("""            return make<WebMByteStreamParser>();
 """, """            return make<WebMByteStreamParser>();
