@@ -185,19 +185,25 @@ mod materiel {
         }
         if etape == 13 {
             let mut issue = Err("jamais-essaye");
-            // Sans rien de plus ; horloges et memoires jamais en sommeil ;
-            // microcodes remis pendant l'arret.
+            // Sans rien de plus ; seuils des files d'entree a leur valeur de
+            // depart ; reglages d'usine du bloc et diffusion a toutes les unites.
+            // (Deja refutes sur la carte : horloges et memoires jamais en
+            // sommeil, microcodes remis pendant l'arret.)
             for reglage in 0..3u8 {
-                issue = triangle::essaie(g, || match reglage {
-                    1 => {
-                        let haut = GC_SEG1 as usize;
-                        g.ecrit(haut + 0x4cc5, 0);
-                        g.ecrit(haut + 0x4c48, u32::MAX);
-                        g.ecrit(GC_SEG0 as usize + 0x1079, 0);
-                        Ok(())
+                issue = triangle::essaie(g, || {
+                    let (bas, haut) = (GC_SEG0 as usize, GC_SEG1 as usize);
+                    if reglage >= 1 {
+                        for (r, v) in [(0x1bc, 0x3010), (0x1bd, 0x10), (0x1d5, 0x3010_1010), (0x1d6, 0x4040_3030), (0x1d7, 0x80_4000), (0x1d8, 0x2b16), (0x1d9, 0x8040)] {
+                            g.ecrit(bas + r, v);
+                        }
                     }
-                    2 => charge_microcodes().and_then(|()| calcul::demarre(g)),
-                    _ => Ok(()),
+                    if reglage >= 2 {
+                        g.ecrit(haut + 0x2200, 0xe000_0000);
+                        g.ecrit(bas + 0x11b7, 0x1ff);
+                        g.ecrit(haut + 0x5a04, 0);
+                        g.ecrit(haut + 0x5a05, 0x2544_c382);
+                    }
+                    Ok(())
                 });
                 crate::serial_println!("BOUCHAUD_AMD_ANNEAU reglage={} issue={:?}", reglage, issue);
                 if issue.is_ok() { break; }
