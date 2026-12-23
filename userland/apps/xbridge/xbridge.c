@@ -91,13 +91,27 @@ static int lit_plein(int fd, uint8_t *b, size_t n)
     return 0;
 }
 
+/* Un ecran virtuel par application : `:N`, reserve tant que le pont vit. */
+static int ecran_n;
+
+/* Verrou d'un fichier de /tmp/xfb. Le noyau le rend a la mort du pont. */
+static int verrou(const char *nom)
+{
+    char chemin[320];
+    snprintf(chemin, sizeof chemin, "/tmp/xfb/%s.verrou", nom);
+    int fd = open(chemin, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    struct flock v = { .l_type = F_WRLCK, .l_whence = SEEK_SET };
+    if (fd >= 0 && fcntl(fd, F_SETLK, &v)) { close(fd); return -1; }
+    return fd;
+}
+
 static uint32_t racine, fenetre_x;              /* fenetre invisible qui tient la selection */
 static int x_connecte(void)
 {
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0) return -1;
     struct sockaddr_un a = { .sun_family = AF_UNIX };
-    strcpy(a.sun_path, "/tmp/.X11-unix/X0");
+    snprintf(a.sun_path, sizeof a.sun_path, "/tmp/.X11-unix/X%d", ecran_n);
     if (connect(fd, (struct sockaddr *)&a, sizeof a)) { close(fd); return -1; }
     uint8_t s[12] = { 'l', 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     if (write(fd, s, 12) != 12) { close(fd); return -1; }
@@ -380,7 +394,9 @@ static uint32_t fb_l, fb_h, fb_pas;
 static const uint8_t *pixels;
 static int ouvre_fb(void)
 {
-    fb = open("/tmp/xfb/Xvfb_screen0", O_RDONLY);
+    char chemin[64];
+    snprintf(chemin, sizeof chemin, "/tmp/xfb/%d/Xvfb_screen0", ecran_n);
+    fb = open(chemin, O_RDONLY);
     if (fb < 0) return -1;
     uint8_t h[100];
     if (pread(fb, h, sizeof h, 0) != (ssize_t)sizeof h) return -1;
@@ -700,7 +716,9 @@ static pid_t lance(char *const argv[])
     pid_t p = fork();
     if (p == 0) {
         signal(SIGTERM, SIG_DFL);
-        setenv("DISPLAY", ":0", 1);
+        char ecran[16];
+        snprintf(ecran, sizeof ecran, ":%d", ecran_n);
+        setenv("DISPLAY", ecran, 1);
         if (!getenv("HOME")) setenv("HOME", "/tmp", 1);
         if (!access(POLICES, R_OK)) setenv("FONTCONFIG_FILE", POLICES, 0);
         execv(argv[0], argv);
@@ -731,10 +749,22 @@ int main(void)
         if (poll(&f, 1, 50) > 0 && (f.revents & POLLIN)) pompe();
 
     mkdir("/tmp", 0777); mkdir("/tmp/.X11-unix", 01777); mkdir("/tmp/xfb", 0777);
-    char geo[32]; snprintf(geo, sizeof geo, "%ux%ux24", aw & ~3u, ah);
-    char *xvfb[] = { "/usr/bin/Xvfb", ":0", "-screen", "0", geo, "-fbdir", "/tmp/xfb", "-nolisten", "tcp", "-ac", "-nolock", NULL };
-    /* Une instance precedente finit peut-etre d'enregistrer. */
-    for (int i = 0, fd; i < 120 && (fd = x_connecte()) >= 0; i++) { close(fd); dort(100); }
+    /* La meme application, fermee a l'instant, finit peut-etre d'enregistrer. */
+    for (int i = 0; i < 120 && verrou(titre) < 0; i++) dort(100);
+    /* Un ecran a soi : les autres applications gardent le leur. */
+    for (char n[16]; ; ecran_n++) {
+        if (ecran_n == 64) { fprintf(stderr, "XBRIDGE_PLUS_D_ECRAN\n"); return 1; }
+        snprintf(n, sizeof n, "%d", ecran_n);
+        if (verrou(n) < 0) continue;
+        int fd = x_connecte();
+        if (fd < 0) break;
+        close(fd);
+    }
+    char geo[32], numero[16], dossier[32];
+    snprintf(geo, sizeof geo, "%ux%ux24", aw & ~3u, ah);
+    snprintf(numero, sizeof numero, ":%d", ecran_n);
+    snprintf(dossier, sizeof dossier, "/tmp/xfb/%d", ecran_n); mkdir(dossier, 0700);
+    char *xvfb[] = { "/usr/bin/Xvfb", numero, "-screen", "0", geo, "-fbdir", dossier, "-nolisten", "tcp", "-ac", "-nolock", NULL };
     signal(SIGTERM, sur_terme);
     /* Second essai, a taille fixe, pour un Xvfb qui ne sait pas en changer. */
     for (int essai = 0; essai < 2; essai++) {
@@ -764,7 +794,7 @@ int main(void)
     oublie_polices_java();
     police_editeur();
     pid_c = lance(argv);
-    fprintf(stderr, "XBRIDGE_PRET largeur=%u hauteur=%u serveur_pid=%d client_pid=%d xtest=%d\n", fb_l, fb_h, (int)pid_x, (int)pid_c, xtest);
+    fprintf(stderr, "XBRIDGE_PRET ecran=%d largeur=%u hauteur=%u serveur_pid=%d client_pid=%d xtest=%d\n", ecran_n, fb_l, fb_h, (int)pid_x, (int)pid_c, xtest);
 
     prepare_degats();
     uint64_t prochain = 0, complet = 0, rangement = 0;

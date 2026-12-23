@@ -224,6 +224,30 @@ def dedans(racine):
             assert time.time() < fin, f"taille {l}x{h} non suivie : {geometrie(x.racine)} {geometrie(x.f)}"
             time.sleep(0.05)
     print("PASS changement de taille")
+    # Deux applications a la fois, chacune son ecran ; l'ecran rendu resert.
+    os.link(racine + "/dort", racine + "/seconde")
+    for _ in range(2):
+        ici2, la2 = socket.socketpair()
+        surface2 = os.memfd_create("s2", 0)
+        os.ftruncate(surface2, 800 * 540 * 4)
+        env2 = env | {"BO_GUI_FD": str(la2.fileno()), "BO_SURFACE_FD": str(surface2), "BO_XBRIDGE_CMD": "/seconde"}
+        q = subprocess.Popen(["/xbridge"], env=env2, pass_fds=(la2.fileno(), surface2), preexec_fn=lambda: os.chroot(racine),
+                             cwd=racine, stderr=subprocess.PIPE, text=True)
+        atexit.register(q.terminate)
+        la2.close()
+        pret = next((ligne for ligne in q.stderr if "XBRIDGE_PRET" in ligne), "")
+        assert " ecran=1 " in pret, pret or "seconde application refusee"
+        y = X(racine + "/tmp/.X11-unix/X1")
+        x.copie(b"premiere")
+        assert recoit(7) == b"premiere"
+        y.copie(b"seconde")
+        time.sleep(0.3)
+        x.s.sendall(struct.pack("<BxHI", 23, 2, x.presse))
+        assert struct.unpack("<I", x.reponse()[8:12])[0] == x.f, "presse-papiers partage entre deux ecrans"
+        ici2.close()
+        q.wait(15)
+        assert p.poll() is None, "la premiere application est tombee avec la seconde"
+    print("PASS deux applications")
     envoie(0x106, b"")
     p.wait(8)
     assert os.path.exists(f"{racine}/tmp/reglages"), "application tuee avant d'avoir enregistre"
