@@ -87,6 +87,18 @@ fn une_modification_pendant_la_transaction_reste_a_ecrire() {
 }
 
 #[test]
+fn ce_qu_un_fsync_a_ecrit_n_est_pas_reecrit() {
+    let mut e = Etat::neuf(0);
+    assert!(!e.decide(3, 0));
+    e.deja_ecrite(3);
+    assert!(simule(&mut e, 250, 60_000, |_| 3, true).is_empty(), "deja durable");
+    // Un vieux fsync n'annonce pas ce qui a suivi.
+    assert!(!e.decide(4, 60_250));
+    e.deja_ecrite(3);
+    assert_eq!(simule(&mut e, 60_500, 120_000, |_| 4, true).len(), 1, "4 reste a ecrire");
+}
+
+#[test]
 fn le_dossier_personnel_est_sous_persist_quand_il_y_a_une_zone() {
     assert_eq!(dossiers::chemin("arthur", true, "/home/arthur"), "/persist/home/arthur");
     assert_eq!(dossiers::chemin("root", true, "/"), "/persist/home/root");

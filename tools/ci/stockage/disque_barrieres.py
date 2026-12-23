@@ -3,6 +3,7 @@ import errno
 import os
 import stat
 import sys
+import time
 
 import nbdkit
 
@@ -14,7 +15,7 @@ refus = False
 
 
 def config(key, value):
-    if key not in ("image", "faute", "reprise"):
+    if key not in ("image", "faute", "reprise", "lenteur"):
         raise ValueError(key)
     options[key] = value
 
@@ -85,6 +86,8 @@ def can_flush(fd):
 
 
 def flush(fd, flags):
+    if phase == "contenu":
+        time.sleep(float(options.get("lenteur", 0)))
     if phase:
         injecte("barriere-" + phase)
     for offset, data in attente:

@@ -34,7 +34,7 @@ def lance(cmd, journal):
             process.wait()
 
 
-def demarre(boot, disque, dossier, nom, attendu, repere, reprise=None):
+def demarre(boot, disque, dossier, nom, attendu, repere, reprise=None, ensuite=0):
     serie = dossier / (nom + ".serial")
     serie.touch(exist_ok=False)
     def verdict():
@@ -57,6 +57,7 @@ def demarre(boot, disque, dossier, nom, attendu, repere, reprise=None):
                 "-drive", f"format=raw,file={disque},cache=writeback,werror=report,rerror=report"],
                dossier / (nom + ".qemu")) as qemu:
         attend(qemu, verdict, fin_normale=True)
+        time.sleep(ensuite)
     print(nom, re.search(attendu, serie.read_bytes()).group().decode().strip(), flush=True)
 
 
@@ -84,6 +85,9 @@ def main():
     # sans redémarrer le noyau et exige un nouveau fsync sur le même fd.
     cas = (
         ("aucune", "aucune", 1, ["contenu", "superbloc"]),
+        # Le fsync dure plus que le calme de l'écriture différée (1,5 s) : elle
+        # attend derrière lui, et ne doit pas tout récrire une seconde fois.
+        ("disque-lent", "aucune", 1, ["contenu", "superbloc"]),
         ("ecriture-contenu", "ecriture-contenu", 0, []),
         ("barriere-contenu", "barriere-contenu", 0, []),
         ("ecriture-superbloc", "ecriture-superbloc", 0, ["contenu"]),
@@ -104,6 +108,9 @@ def main():
             reprise = dossier / "reprendre" if nom == "reprise" else None
             if reprise:
                 cmd.append("reprise=" + str(reprise))
+            lent = nom == "disque-lent"
+            if lent:
+                cmd.append("lenteur=2")
             with lance(cmd, journal) as serveur:
                 attend(serveur, sock.exists, 15)
                 if reprise:
@@ -113,7 +120,8 @@ def main():
                     rc = b"0 errno=0" if point == "aucune" else b"-1 errno=5"
                     attendu = rb"BARRIERE_FSYNC version=1 rc=" + rc + rb"[\r\n]"
                     repere = b"BARRIERE_FSYNC "
-                demarre(boot, "nbd:unix:" + str(sock), dossier, "injection", attendu, repere, reprise)
+                demarre(boot, "nbd:unix:" + str(sock), dossier, "injection", attendu, repere, reprise,
+                        ensuite=6 if lent else 0)
         trace = journal.read_text()
         ecritures_durables = re.findall(r"^DISQUE_DURABLE (contenu|superbloc)$", trace, re.M)
         if ecritures_durables != phases:
