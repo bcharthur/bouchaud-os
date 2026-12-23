@@ -64,6 +64,10 @@ pub struct Client {
     pub pid: u32,
     pub etat: Etat,
     pub titre: String,
+    /// La zone utile que le client propose, pas encore examinee.
+    pub taille_demandee: Option<(u32, u32)>,
+    /// La derniere zone accordee : si la fenetre ne l'a plus, la personne a choisi.
+    pub taille_accordee: Option<(u32, u32)>,
     /// Le programme lance, tel que le bureau l'a demande : c'est lui, pas le
     /// titre (que le client choisit), qui designe l'icone d'une application
     /// d'Atelier (BOUCHAUD_ICONE_PAR_IMAGE_V1).
@@ -450,6 +454,8 @@ impl Client {
             frequence_annoncee: 0,
             demande_copie: None,
             generation_presse_papiers: 0,
+            taille_demandee: None,
+            taille_accordee: None,
             onglets: false,
             tampons: Tampons::simple(),
             bilan: BilanSurface::default(),
@@ -942,6 +948,13 @@ impl Client {
                 } else {
                     crate::kernel::dmesg::log_fmt(format_args!(
                         "gui: demande de lancement refusee au client pid={} ({})", self.pid, self.image));
+                }
+                false
+            }
+            Genre::DemandeTaille => {
+                let lit = |i: usize| charge.get(i..i + 4).map(|o| u32::from_le_bytes([o[0], o[1], o[2], o[3]]));
+                if let (Some(l), Some(h)) = (lit(4), lit(8)) {
+                    self.taille_demandee = Some((l, h));
                 }
                 false
             }
