@@ -3057,6 +3057,35 @@ fn ferme_trame(
     repli
 }
 
+/// BOUCHAUD_FENETRE_A_LA_TAILLE_V1 : une fenetre prend la taille que son
+/// programme propose, centree sur l'ancienne. Jamais si la personne l'a agrandie,
+/// ancree ou retaillee : son choix prime, definitivement.
+fn accorde_taille(w: &mut Win) -> bool {
+    let normale = w.window.placement == crate::gui::windowing::WindowPlacement::Normal && !w.window.min;
+    let zone = zone_utile(w);
+    let Some(client) = w.app.client_mut() else { return false };
+    let Some((l, h)) = client.taille_demandee.take() else { return false };
+    let actuelle = (zone.largeur.max(0) as u32, zone.hauteur.max(0) as u32);
+    if !normale || client.taille_accordee.is_some_and(|a| a != actuelle) {
+        return false;
+    }
+    let travail = window::zone_de_travail();
+    let (max_l, max_h) = window::zone_maximale();
+    let place = travail.height.saturating_sub(TITLE_H as u32).min(max_h as u32);
+    let (l, h) = (l.clamp(320, (travail.width).min(max_l as u32).max(320)), h.clamp(200, place.max(200)));
+    let (nl, nh) = window::fenetre_pour_zone(l as i32, h as i32);
+    let (vl, vh) = (w.window.w, w.window.h);
+    let bas = travail.y + travail.height as i32;
+    let x = (w.window.x + (vl - nl) / 2).clamp(0, (travail.width as i32 - nl).max(0));
+    let y = (w.window.y + (vh - nh) / 3).clamp(travail.y, (bas - nh).max(travail.y));
+    w.window.set_rect(crate::gui::windowing::Rect::new(x, y, nl as u32, nh as u32));
+    let accordee = zone_utile(w);
+    if let Some(client) = w.app.client_mut() {
+        client.taille_accordee = Some((accordee.largeur.max(0) as u32, accordee.hauteur.max(0) as u32));
+    }
+    true
+}
+
 fn pompe_clients(wins: &mut Vec<Win>, recompose_aveugle: bool,
     degats_routes: &mut Vec<Rect>, degats: &mut Degats) -> (Rect, bool, bool) {
     let mut degat_ecran = Rect::default();
@@ -3076,6 +3105,10 @@ fn pompe_clients(wins: &mut Vec<Win>, recompose_aveugle: bool,
     // la fenetre qui est lue, pas l'intention de celui qui l'a bougee.
     let focus = crate::gui::widgets::indice_focus(wins);
     for (index, w) in wins.iter_mut().enumerate() {
+        if accorde_taille(w) {
+            // L'ancien cadre, le neuf et leurs ombres.
+            degats.tout();
+        }
         let zone_fenetre = zone_utile(w);
         let visible = !w.window.min;
         let a_le_focus = focus == Some(index);
