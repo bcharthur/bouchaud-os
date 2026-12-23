@@ -778,6 +778,16 @@ static int system_mode(const struct bo_start *start)
      * fetching updates. No bootstrap capability beyond its control channel:
      * it never installs (updated does, re-verified by the kernel). */
     add_service("ota", "/bin/bo-ota", -1);
+    /* BOUCHAUD_REPARTITEUR_GRAPHIQUE_V1: started with the others, because the
+     * monitor's mode has to be taken before the desktop appears. A machine
+     * that dies there loses an attempt; its durable mark keeps the next boot
+     * on the firmware mode. NOT critical: without it, the firmware mode and
+     * the copies by the CPU remain. */
+    if (graphics) {
+        add_service("graphismed", "/bin/graphismed", -1);
+        svc[svc_count - 1].extra = graphics;
+        svc[svc_count - 1].extra_mask = BO_RIGHT_INSPECT | BO_RIGHT_GRAPHICS_CONTROL;
+    }
     bo_say("SERVICED_INSTALL_CAPABILITY");
     kv("present", install ? 1 : 0);
     bo_say("\n");
@@ -834,15 +844,6 @@ static int system_mode(const struct bo_start *start)
             kv("essai", commit_tries);
             bo_say(rc == 0 ? " result=committed\n" : rc == 1 ? " result=already_good\n" : transitoire ? " result=retry\n" : " result=refused\n");
             if (cap) say_update_state(cap);
-            /* BOUCHAUD_REPARTITEUR_GRAPHIQUE_V1: started only once this boot
-             * has been judged, so that trying the display can never cost a
-             * candidate its health. NOT critical: without it, the firmware
-             * mode and the copies by the CPU remain. */
-            if (committed && graphics && svc_count < MAX_SERVICES) {
-                add_service("graphismed", "/bin/graphismed", -1);
-                svc[svc_count - 1].extra = graphics;
-                svc[svc_count - 1].extra_mask = BO_RIGHT_INSPECT | BO_RIGHT_GRAPHICS_CONTROL;
-            }
         }
     }
     return 0;   /* not reached: the system supervisor never exits */
