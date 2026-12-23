@@ -91,6 +91,10 @@ public:
     virtual Vector<Media::Track> const& text_tracks() const override { return m_aucune; }
 
 private:
+    // Les noms que `DECODER_TRY_ALLOC` attend.
+    using DecoderError = Media::DecoderError;
+    using DecoderErrorCategory = Media::DecoderErrorCategory;
+
     static constexpr u32 FTYP = bouchaud::mp4::type("ftyp");
     static constexpr u32 MOOV = bouchaud::mp4::type("moov");
     static constexpr u32 MOOF = bouchaud::mp4::type("moof");
