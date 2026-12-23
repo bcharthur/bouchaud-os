@@ -54,6 +54,7 @@ from pathlib import Path
 
 RACINE = Path(__file__).resolve().parent.parent
 CHROME = RACINE / "tools" / "ladybird" / "chrome" / "BouchaudChrome.h"
+CHAMP = RACINE / "tools" / "ladybird" / "chrome" / "BouchaudChamp.h"
 DECODEUR = RACINE / "src" / "drivers" / "input" / "clavier_decodeur.rs"
 V19 = RACINE / "tools" / "ladybird" / "ui-bouchaud" / "BrowserWindow.cpp"
 
@@ -214,7 +215,7 @@ def regle_selection(chrome, fautes):
         )
 
 
-def regle_champ_unique(chrome, fautes):
+def regle_champ_unique(chrome, champ, fautes):
     """5. Les champs de saisie partagent UNE table de touches.
 
     Le chrome en a deux -- la barre d'adresse et la barre de recherche -- et il
@@ -223,9 +224,9 @@ def regle_champ_unique(chrome, fautes):
     essaie. `handle_key` ne doit donc jamais modifier le texte d'un champ
     lui-meme ; il delegue a `Champ::applique`.
     """
-    if corps_fonction(chrome, "struct Champ {") is None:
+    if corps_fonction(champ, "struct Champ {") is None or "using BouchaudChamp::Champ;" not in chrome:
         fautes.append(
-            "BouchaudChrome.h : `struct Champ` a disparu. Chaque champ de "
+            "BouchaudChamp.h : `struct Champ` a disparu. Chaque champ de "
             "saisie du chrome reimplementerait sa propre table de touches."
         )
         return
@@ -233,7 +234,7 @@ def regle_champ_unique(chrome, fautes):
     corps = corps_fonction(chrome, "inline void handle_key(")
     if corps is None:
         return
-    if "applique(code, code_point)" not in corps:
+    if "applique(code, code_point, modifiers)" not in corps:
         fautes.append(
             "BouchaudChrome.h : `handle_key` n'appelle plus `Champ::applique`. "
             "Il edite donc le texte lui-meme, et la seconde barre divergera de "
@@ -242,6 +243,7 @@ def regle_champ_unique(chrome, fautes):
     for motif, quoi in (
         (r"\.texte\.insert\(", "insere du texte"),
         (r"\.texte\.remove\(", "efface du texte"),
+        (r"\.erase\(", "efface du texte"),
         (r"\.caret = ", "deplace un curseur"),
     ):
         if re.search(motif, corps):
@@ -250,6 +252,27 @@ def regle_champ_unique(chrome, fautes):
                 "travail de `Champ::applique`, sinon les deux champs "
                 "divergent." % quoi
             )
+
+
+def regle_mesure(chrome, fautes):
+    """Le texte d'interface se mesure dans la police qui le dessine.
+
+    La mesure venait de l'atlas et le dessin de Skia : le curseur de la barre
+    d'adresse s'affichait PAR-DESSUS les lettres, de plus en plus loin.
+    """
+    dessin = chrome.find("inline void draw_ui_text(")
+    if dessin < 0 or re.search(r"(?<![a-z_])text_width\(", chrome[dessin:]):
+        fautes.append(
+            "BouchaudChrome.h : un texte d'interface est mesure avec l'atlas "
+            "(`text_width`) alors que Skia le dessine ; utiliser "
+            "`ui_text_width`."
+        )
+    champ = corps_fonction(chrome, "inline void dessine_champ(") or ""
+    if "mesure_ui" not in champ or "suit_curseur(" not in champ:
+        fautes.append(
+            "BouchaudChrome.h : `dessine_champ` ne place plus le curseur avec "
+            "la mesure du texte dessine."
+        )
 
 
 def regle_recherche(chrome, v19, fautes):
@@ -372,7 +395,8 @@ def main():
     regle_raccourcis(chrome, fautes)
     regle_avant_le_foyer(chrome, fautes)
     regle_selection(chrome, fautes)
-    regle_champ_unique(chrome, fautes)
+    regle_champ_unique(chrome, CHAMP.read_text(encoding="utf-8"), fautes)
+    regle_mesure(chrome, fautes)
     v19 = V19.read_text(encoding="utf-8")
     regle_recherche(chrome, v19, fautes)
     regle_zoom(chrome, v19, fautes)
