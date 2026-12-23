@@ -269,10 +269,39 @@ mod materiel {
             l(0x1a0), l(0x103b), l(0x1e0), l(0x1e3), l(0x1e5), l(0x1da));
     }
 
+    /// Nomme les registres que les processeurs relisent sans fin : avec un delai
+    /// de lecture tres court, le bloc note l'adresse et le demandeur de la
+    /// lecture en retard (GRBM_READ_ERROR et GRBM_READ_ERROR2).
+    fn lectures_en_retard(g: Gpu) {
+        const DELAI: u32 = 0xff;
+        const LA_DERNIERE: u32 = 1 << 31;
+        let depart = g.lit(G0);
+        let mut vues: Vec<(u32, u32, u32)> = Vec::new();
+        for delai in [1, 2, 3, 4, 6, 8, 12, 16] {
+            for _ in 0..40 {
+                g.ecrit(G0, depart & !DELAI | LA_DERNIERE | delai);
+                let t = monotonic_ns();
+                while monotonic_ns() - t < 20_000 { core::hint::spin_loop(); }
+                g.ecrit(G0, depart & !LA_DERNIERE | DELAI);
+                let (erreur, demandeur) = (g.lit(G0 + 0x16), g.lit(G0 + 0x17));
+                // Adresse en mots ; nos propres lectures portent le bit 17.
+                let vue = ((erreur & 0x3_fffc) >> 2, erreur >> 20, demandeur);
+                if erreur != 0 && !vues.contains(&vue) && vues.len() < 48 {
+                    vues.push(vue);
+                }
+            }
+        }
+        g.ecrit(G0, depart);
+        for lot in vues.chunks(8) {
+            crate::serial_println!("BOUCHAUD_AMD_ANNEAU_ATTENDU registre,origine,demandeur={:x?}", lot);
+        }
+        crate::serial_println!("BOUCHAUD_AMD_ANNEAU_ATTENDU total={} pfp={:x}", vues.len(), g.lit(G0 + 0x1a5));
+    }
+
     impl Anneau {
         /// `gfx_v9_0_cp_gfx_resume`, sans sonnette : la position s'ecrit dans
         /// le registre.
-        fn ouvre(g: Gpu, ordre: &[u32], avant: impl FnOnce() -> Result<(), &'static str>) -> Result<Anneau, &'static str> {
+        fn ouvre(g: Gpu, ordre: &[u32], attentes: bool, avant: impl FnOnce() -> Result<(), &'static str>) -> Result<Anneau, &'static str> {
             arrete(g);
             for o in (0..0x6000).step_by(4) {
                 g.pose(BASE + o, 0);
@@ -309,6 +338,9 @@ mod materiel {
                     crate::serial_println!("BOUCHAUD_AMD_ANNEAU_LECTURE libere={:#x} repos={:x?} erreur={:x?} pfp={:x} me={:x} ce={:x}",
                         bits, repos, erreur(), g.lit(G0 + 0x1a5), g.lit(G0 + 0x1a6), g.lit(G0 + 0x1a7));
                 }
+            }
+            if attentes {
+                lectures_en_retard(g);
             }
             let mut a = Anneau { g, position: 0, numero: 0 };
             // Par ordre de besoin : rien, des mots vides, une ecriture par le
@@ -415,8 +447,8 @@ mod materiel {
     /// Ouvre l'anneau, ecrit un mot, puis dessine et compare chaque point :
     /// un triangle, des triangles quelconques qui se recouvrent, un degrade.
     /// Rend `(triangles, points compares, duree du premier dessin en ns)`.
-    pub(in super::super) fn essaie(g: Gpu, ordre: &[u32], avant: impl FnOnce() -> Result<(), &'static str>) -> Result<(u32, u32, u64), &'static str> {
-        let mut a = Anneau::ouvre(g, ordre, avant)?;
+    pub(in super::super) fn essaie(g: Gpu, ordre: &[u32], attentes: bool, avant: impl FnOnce() -> Result<(), &'static str>) -> Result<(u32, u32, u64), &'static str> {
+        let mut a = Anneau::ouvre(g, ordre, attentes, avant)?;
         crate::serial_println!("BOUCHAUD_AMD_ANNEAU etat_initial=accepte");
         place(g, PROGRAMMES[0], SOMMETS);
         place(g, PROGRAMMES[1], PIXELS);
