@@ -150,7 +150,7 @@ pub fn couvre(t: &[(i32, i32); 3], x: i32, y: i32) -> bool {
 }
 
 #[cfg(not(test))]
-pub(super) use materiel::{annonce_etat_initial, arrete, essaie, ARRETS};
+pub(super) use materiel::{annonce_etat_initial, arrete, essaie, ARRETS, SEULS_ARRETS};
 #[cfg(not(test))]
 mod materiel {
     use super::*;
@@ -166,6 +166,8 @@ mod materiel {
     /// cache d'instructions a relire. Sans les deux derniers (Linux v6.14,
     /// `cp_gfx_enable`), PFP et ME ne repartent pas apres le chargement.
     const ME: usize = G0 + 0x1b6;
+    /// Les trois arrets seuls (Linux jusqu'a v6.13) : bloc sortant d'une remise.
+    pub(in super::super) const SEULS_ARRETS: u32 = 1 << 24 | 1 << 26 | 1 << 28;
     pub(in super::super) const ARRETS: u32 = 1 << 24 | 1 << 26 | 1 << 28 | 0x3f << 16 | 1 << 4 | 1 << 6 | 1 << 8;
     /// Les commandes se completent au bloc de lecture, de mots vides.
     const BLOC: usize = 256;
@@ -243,8 +245,9 @@ mod materiel {
     }
 
     /// Fige les processeurs graphiques. Sans danger s'ils le sont deja.
-    pub(in super::super) fn arrete(g: Gpu) {
-        g.maj(ME, ARRETS, ARRETS);
+    pub(in super::super) fn arrete(g: Gpu) { fige(g, ARRETS); }
+    fn fige(g: Gpu, bits: u32) {
+        g.maj(ME, bits, bits);
         g.lit(ME);
         pause(1);
     }
@@ -294,16 +297,23 @@ mod materiel {
         crate::serial_println!("BOUCHAUD_AMD_ANNEAU etat_annonce={:x?}", [0x4ca2, 0x4ca3, 0x4ca4].map(|r| g.lit(G1 + r)));
     }
 
-    /// Le premier processeur relit un registre dont la valeur ne lui convient
-    /// pas. Change un a un les registres de commande, remis aussitot, et nomme
-    /// celui qui le fait avancer. Hors de portee : anneaux, adresses, arrets et
-    /// remises a zero. Le bloc entier est remis a zero ensuite.
+    /// Le premier processeur tourne dans une petite boucle d'attente. Releve
+    /// ses adresses, puis change un a un les registres de commande, remis
+    /// aussitot, et nomme celui qui l'en fait SORTIR. Hors de portee : anneaux,
+    /// adresses, arrets et remises a zero. Le bloc entier est remis a zero ensuite.
     fn cherche_l_attente(g: Gpu) {
         const HORS: [core::ops::RangeInclusive<u16>; 6] =
             [0..=0x1b8, 0x1040..=0x1048, 0x1054..=0x1058, 0x1060..=0x1068, 0x10b1..=0x10b2, 0x10b9..=0x10bb];
         let ou = || g.lit(G0 + 0x1a5);
-        let depart = ou();
+        let mut boucle: Vec<u32> = Vec::new();
+        let t = monotonic_ns();
+        while monotonic_ns() - t < 20_000_000 {
+            let la = ou();
+            if !boucle.contains(&la) { boucle.push(la); }
+        }
+        crate::serial_println!("BOUCHAUD_AMD_ANNEAU_BOUCLE pfp={:x?}", boucle);
         let mut essais = 0;
+        let mut trouves = 0;
         for (r, defaut) in DEPARTS {
             if HORS.iter().any(|h| h.contains(&r)) { continue; }
             let reg = G0 + r as usize;
@@ -312,18 +322,23 @@ mod materiel {
                 if v == avant { continue; }
                 g.ecrit(reg, v);
                 let t = monotonic_ns();
-                let mut la = depart;
-                while la == depart && monotonic_ns() - t < 30_000 { la = ou(); }
+                let mut dehors = None;
+                while dehors.is_none() && monotonic_ns() - t < 100_000 {
+                    let la = ou();
+                    if !boucle.contains(&la) { dehors = Some(la); }
+                }
                 g.ecrit(reg, avant);
                 essais += 1;
-                if la != depart {
-                    crate::serial_println!("BOUCHAUD_AMD_ANNEAU_DEBLOQUE registre={:x} avant={:x} valeur={:x} pfp={:x}->{:x} me={:x}",
-                        r, avant, v, depart, la, g.lit(G0 + 0x1a6));
-                    return;
+                if let Some(la) = dehors {
+                    crate::serial_println!("BOUCHAUD_AMD_ANNEAU_DEBLOQUE registre={:x} avant={:x} valeur={:x} pfp={:x} me={:x}",
+                        r, avant, v, la, g.lit(G0 + 0x1a6));
+                    boucle.push(la);
+                    trouves += 1;
+                    if trouves == 12 { return; }
                 }
             }
         }
-        crate::serial_println!("BOUCHAUD_AMD_ANNEAU_DEBLOQUE aucun essais={} pfp={:x}", essais, ou());
+        crate::serial_println!("BOUCHAUD_AMD_ANNEAU_DEBLOQUE total={} essais={} pfp={:x}", trouves, essais, ou());
     }
 
     /// Nomme les registres que les processeurs relisent sans fin : avec un delai
@@ -359,7 +374,8 @@ mod materiel {
         /// `gfx_v9_0_cp_gfx_resume`, sans sonnette : la position s'ecrit dans
         /// le registre.
         fn ouvre(g: Gpu, ordre: &[u32], attentes: bool, avant: impl FnOnce() -> Result<(), &'static str>) -> Result<Anneau, &'static str> {
-            arrete(g);
+            // Les memes bits que ceux qu'on relachera, et eux seuls.
+            fige(g, ordre.iter().fold(0, |b, o| b | o));
             for o in (0..0x6000).step_by(4) {
                 g.pose(BASE + o, 0);
             }

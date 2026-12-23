@@ -38,7 +38,7 @@ pub fn longueur(mots: usize) -> Option<usize> {
 }
 
 #[cfg(not(test))]
-pub(super) use materiel::{arrete, bloque, adresse_borne, confie, confie_un_blocage, demarre, lance_rlc, dessine, etat, fini, floute, fond, libere, place, prouve, provoque_faute, soumissions, VIVANT};
+pub(super) use materiel::{arrete, bloque, adresse_borne, confie, confie_un_blocage, demarre, dessine, etat, fini, floute, fond, libere, place, prouve, provoque_faute, soumissions, VIVANT};
 #[cfg(not(test))]
 mod materiel {
     use super::*;
@@ -104,7 +104,7 @@ mod materiel {
     }
 
     /// Le gardien du moteur (RLC) seul, processeurs de commandes arretes.
-    pub(in super::super) fn lance_rlc(g: Gpu) {
+    fn lance_rlc(g: Gpu) {
         for (reg, masque, v) in REGLAGES {
             g.maj(reg, masque, v);
         }
