@@ -211,6 +211,7 @@ impl Client {
         // Le navigateur aussi quand le moteur AMD pose les fenetres : il ne lit
         // que des tampons rendus (BOUCHAUD_COMPOSITION_DIRECTE_V1).
         let offre_double = offre_double || chemin == "/doom"
+            || chemin == crate::gui::atelier::fond_frame::PROGRAMME
             || chemin == CHEMIN_NAVIGATEUR && crate::drivers::amd::sdma::directe();
         let surface = Surface::nouvelle_tampons(largeur, hauteur, if offre_double { 2 } else { 1 })
             .ok_or_else(|| "surface partagee impossible (memoire)".to_string())?;

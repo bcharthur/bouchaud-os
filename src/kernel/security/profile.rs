@@ -37,10 +37,10 @@ fn untrusted_path(image: &str) -> bool {
         || image.contains("/Downloads/")
 }
 
-/// Une application installee par l'utilisateur, ou le lanceur de programmes
-/// Windows. L'emplacement decide, jamais le nom.
+/// Une application installee par l'utilisateur, le lanceur de programmes
+/// Windows, ou le lecteur de fonds : il ouvre des scenes venues d'ailleurs. L'emplacement decide, jamais le nom.
 fn application_installee(image: &str) -> bool {
-    ["/home/atelier/Applications/", "/persist/Applications/", "/Applications/", "/usr/bin/wine", "/usr/lib/wine/"]
+    ["/home/atelier/Applications/", "/persist/Applications/", "/Applications/", "/usr/bin/wine", "/usr/lib/wine/", "/usr/lib/frame/"]
         .iter()
         .any(|debut| image.starts_with(debut))
 }

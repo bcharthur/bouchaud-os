@@ -1,0 +1,1 @@
+{ "passes": [ { "shader": "voiles", "blending": "normal", "cullmode": "nocull", "depthtest": "disabled", "depthwrite": "disabled", "constantshadervalues": { "graine": { "user": "graine", "value": 0.31 } } } ] }

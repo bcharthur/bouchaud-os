@@ -39,6 +39,7 @@ pub mod mouvement;
 pub mod dock;
 pub mod fond;
 pub mod fond_anime;
+pub mod fond_frame;
 pub mod lanceur;
 pub mod recherche;
 pub mod menu_fenetre;
