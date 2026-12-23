@@ -133,7 +133,7 @@ def verifie(racine: Path) -> list[str]:
     cli = position(p, "interrupts::disable();")
     cas = position(p, "compare_exchange_weak(0, moi,")
     vide = position(p, "ecris_octets(octets);")
-    rend = position(p, "EMISSION.store(0, Ordering::Release);")
+    rend = position(p, "rend_jeton();")
     # Le demasquage FINAL (apres l'emission) ; un seul autre est permis, celui
     # du retour dans la file, avant l'emission, suivi de `continue`.
     sti = p.rfind("interrupts::enable();")
@@ -191,8 +191,8 @@ def verifie(racine: Path) -> list[str]:
     progres = u.count("EMISSIONS_FAITES.fetch_add(")
     # Le detenteur peut encore differer sa ligne si son marqueur est en
     # cours de publication. Seule sa branche d'emission compte un progres.
-    rend_direct = r"EMISSIONS_FAITES\.fetch_add\(1, Ordering::Relaxed\);\s*EMISSION\.store\(0, Ordering::Release\);"
-    rend_apres_emission = r"EMISSIONS_FAITES\.fetch_add\(1, Ordering::Relaxed\);\s*\}\s*EMISSION\.store\(0, Ordering::Release\);"
+    rend_direct = r"EMISSIONS_FAITES\.fetch_add\(1, Ordering::Relaxed\);\s*rend_jeton\(\);"
+    rend_apres_emission = r"EMISSIONS_FAITES\.fetch_add\(1, Ordering::Relaxed\);\s*\}\s*rend_jeton\(\);"
     if (progres < 1 or len(re.findall(rend_direct, u)) + 1 != progres
             or not re.search(rend_apres_emission, detenteur)
             or not 0 <= detenteur.find("ecris_octets(octets);") < detenteur.find("EMISSIONS_FAITES.fetch_add(")):
@@ -213,7 +213,13 @@ def verifie(racine: Path) -> list[str]:
         fautes.append(f"{UART} : les interruptions sont rouvertes sans avoir ete ouvertes a l'entree")
     if "let moi = crate::arch::x86_64::smp::cpu_index() + 1;" not in p:
         fautes.append(f"{UART} : le detenteur n'est plus `cpu_index() + 1` (zero doit rester « libre »)")
-    if p.count("EMISSION.store") != 1 or not re.search(rend_apres_emission, detenteur):
+    # La panique prend le jeton de force : un detenteur reveille ne rend que le
+    # sien, et personne ne l'efface directement.
+    if "EMISSION.compare_exchange(moi, 0, Ordering::Release, Ordering::Relaxed)" not in corps(u, "rend_jeton") \
+            or "let moi = crate::arch::x86_64::smp::cpu_index() + 1;" not in corps(u, "rend_jeton") \
+            or re.search(r"\bEMISSION\.(?:store|swap)\(0\b", u):
+        fautes.append(f"{UART} : un jeton repris par la panique peut etre rendu par un autre coeur")
+    if p.count("rend_jeton();") != 1 or "EMISSION.store" in p or not re.search(rend_apres_emission, detenteur):
         fautes.append(f"{UART} : le jeton est rendu sans avoir ete pris, ou plusieurs fois")
     if not re.search(r"Err\(detenteur\) if detenteur == moi => \{\s*if VIDANGE_EN_COURS\.load\(Ordering::Relaxed\) == moi \{"
                      r"\s*CONSOLE_DIFFEREES_VIDANGE\.fetch_add\(1, Ordering::Relaxed\);\s*\} else \{"
@@ -257,7 +263,10 @@ def main() -> int:
         (UART, "        x86_64::instructions::interrupts::disable();\n        // Relu", "        // Relu"),
         # retour a « meme coeur = passe sans attendre et emet »
         (UART, "                        EMISSIONS_REENTREES.fetch_add(1, Ordering::Relaxed);\n                    }\n                    break Some(false);",
-         "                        EMISSIONS_REENTREES.fetch_add(1, Ordering::Relaxed);\n                    }\n                    EMISSION.store(0, Ordering::Release);\n                    break Some(false);"),
+         "                        EMISSIONS_REENTREES.fetch_add(1, Ordering::Relaxed);\n                    }\n                    rend_jeton();\n                    break Some(false);"),
+        # le jeton rendu sans verifier qu'on le tient encore, dans la remise puis chez un detenteur
+        (UART, "    let _ = EMISSION.compare_exchange(moi, 0, Ordering::Release, Ordering::Relaxed);", "    EMISSION.store(0, Ordering::Release);"),
+        (UART, "    rend_jeton();\n    if ouvertes {", "    EMISSION.store(0, Ordering::Release);\n    if ouvertes {"),
         # demasquage avant la remise du jeton
         (UART, "            let debut_emission = crate::kernel::timer::monotonic_ns();\n            // BOUCHAUD_CONSOLE_ASYNCHRONE_V1 : une ligne",
          "            x86_64::instructions::interrupts::enable();\n            let debut_emission = crate::kernel::timer::monotonic_ns();\n            // BOUCHAUD_CONSOLE_ASYNCHRONE_V1 : une ligne"),
