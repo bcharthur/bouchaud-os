@@ -75,6 +75,10 @@ pub enum Genre {
     /// `hauteur`. Le bureau l'accorde tant que la personne n'a ni agrandi ni
     /// retaille la fenetre elle-meme (BOUCHAUD_FENETRE_A_LA_TAILLE_V1).
     DemandeTaille = 10,
+    /// Le client demande tout l'ecran, sans titre ni barres, ou le rend :
+    /// `fenetre`, `actif`. L'entree n'est accordee qu'au client qui a le foyer
+    /// (BOUCHAUD_PLEIN_ECRAN_CLIENT_V1).
+    PleinEcran = 11,
     // --- gestionnaire de fenetres -> client ---
     Surface = 0x100,
     Configure = 0x101,
@@ -113,6 +117,7 @@ impl Genre {
             8 => Genre::LanceApplication,
             9 => Genre::ReglageRadio,
             10 => Genre::DemandeTaille,
+            11 => Genre::PleinEcran,
             0x100 => Genre::Surface,
             0x101 => Genre::Configure,
             0x102 => Genre::Focus,

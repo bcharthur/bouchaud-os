@@ -63,6 +63,7 @@ public:
 private:
     void branche_vue(BouchaudWebView&);
     void branche_chrome();
+    void rend_l_ecran(BouchaudWebView&);
     void retire_vue(u64 onglet);
     void publie_compteurs_si_du();
     void demande_crash_service(u64 onglet, StringView service);
@@ -72,6 +73,8 @@ private:
     Web::DevicePixelSize m_viewport;
     Vector<NonnullOwnPtr<BouchaudWebView>> m_vues;
     u64 m_prochain_onglet { 1 };
+    /// L'onglet dont la page occupe tout l'ecran.
+    Optional<u64> m_onglet_plein_ecran;
 
     RefPtr<Core::Notifier> m_notificateur_gui;
     RefPtr<Core::Timer> m_tic;

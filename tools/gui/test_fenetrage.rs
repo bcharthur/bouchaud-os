@@ -477,3 +477,26 @@ fn un_clic_sur_la_barre_de_titre_n_est_pas_un_glissement() {
     assert!(tire_assez((900, 40), (907, 40)));
     assert!(tire_assez((900, 40), (900, 47)));
 }
+
+/// BOUCHAUD_PLEIN_ECRAN_CLIENT_V1 : la zone utile couvre l'ecran au pixel pres,
+/// et la fenetre retrouve exactement son cadre et son placement.
+#[test]
+fn plein_ecran_demande_par_le_programme() {
+    let ecran = Rect::new(0, 0, 1920, 1080);
+    for placement in [WindowPlacement::Normal, WindowPlacement::Maximized, WindowPlacement::SnappedRight] {
+        let depart = Rect::new(120, 80, 900, 600);
+        let mut w = Window::new(WindowId::allocate(), "video".into(), depart, WindowFlags::STANDARD);
+        w.placement = placement;
+        assert!(!w.quitte_plein_ecran());
+        w.entre_plein_ecran(ecran, TITLEBAR_HEIGHT);
+        assert_eq!(client_rect(w.rect(), TITLEBAR_HEIGHT), ecran);
+        // Deux demandes de suite ne perdent pas le cadre d'origine.
+        w.entre_plein_ecran(ecran, TITLEBAR_HEIGHT);
+        // Aucun bouton de titre ni bord a attraper dans l'ecran.
+        for (x, y) in [(0, 0), (16, 0), (1919, 0), (0, 1079), (1919, 1079), (960, 540)] {
+            assert_eq!(hit_test(w.rect(), Point { x, y }, WINDOW_CHROME, false), HitRegion::Client);
+        }
+        assert!(w.quitte_plein_ecran());
+        assert_eq!((w.rect(), w.placement, w.plein_ecran()), (depart, placement, false));
+    }
+}

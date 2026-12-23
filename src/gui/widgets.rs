@@ -1126,6 +1126,14 @@ fn draw_icon_at(i: usize) {
 pub(crate) const DEBORD_OMBRE: i32 = crate::gui::disposition::DEBORD_OMBRE as i32;
 
 fn draw_window(w: &Win, focused: bool) {
+    // Le client couvre tout l'ecran : ni titre, ni filet, ni ombre a peindre.
+    if w.plein_ecran() {
+        // Avant sa premiere trame a cette taille : du noir, pas le bureau.
+        if w.app.client().is_some_and(|c| c.composable().0 < fb::width() || c.composable().1 < fb::height()) {
+            fb::fill_rect_rgb(0, 0, fb::width(), fb::height(), 0);
+        }
+        return apps::draw_app(w);
+    }
     let x = w.x.max(0) as usize;
     let y = w.y.max(0) as usize;
     let ww = w.w as usize;
