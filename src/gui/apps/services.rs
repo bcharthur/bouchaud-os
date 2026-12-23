@@ -296,9 +296,9 @@ fn action_de(id: &str) -> Option<(&'static str, bool)> {
         return None;
     }
     if services::racine() == 0 {
-        Some(("Démarrer Ladybird", true))
+        Some(("Démarrer Nautile", true))
     } else {
-        Some(("Arrêter Ladybird", false))
+        Some(("Arrêter Nautile", false))
     }
 }
 

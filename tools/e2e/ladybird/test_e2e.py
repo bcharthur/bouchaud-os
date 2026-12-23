@@ -167,7 +167,7 @@ class Metriques(unittest.TestCase):
         definition = json.loads((ICI / "scenarios.json").read_text(encoding="utf-8"))
         scenario = next(sc for sc in definition["scenarios"] if sc["id"] == "E2E-02")
         groupe = next(e for e in scenario["etapes"] if "attend_tous" in e)
-        fenetre = "BOUCHAUD_ATELIER_CLIENT_PREMIERE_TRAME pid=17 titre=Ladybird\n"
+        fenetre = "BOUCHAUD_ATELIER_CLIENT_PREMIERE_TRAME pid=17 titre=Nautile\n"
         trame = "BOUCHAUD_UI_FIRST_FRAME onglet=1 page=1\n"
         document = "[LB:NAV] onglet=1 document_charge url=http://10.0.2.2:18300/accueil.html\n"
         with tempfile.TemporaryDirectory() as dossier:
@@ -276,10 +276,10 @@ class Metriques(unittest.TestCase):
 
 class Fenetre(unittest.TestCase):
     def test_zone_client_derniere_publiee(self):
-        t = ("BOUCHAUD_ATELIER_FENETRE_CLIENT titre=Ladybird x=10 y=20 w=300 h=200\n"
+        t = ("BOUCHAUD_ATELIER_FENETRE_CLIENT titre=Nautile x=10 y=20 w=300 h=200\n"
              "BOUCHAUD_ATELIER_FENETRE_CLIENT titre=DOOM x=1 y=2 w=3 h=4\n"
-             "BOUCHAUD_ATELIER_FENETRE_CLIENT titre=Ladybird x=90 y=60 w=1100 h=604\n")
-        self.assertEqual(e2e.zone_client(t, "Ladybird"), (90, 60, 1100, 604))
+             "BOUCHAUD_ATELIER_FENETRE_CLIENT titre=Nautile x=90 y=60 w=1100 h=604\n")
+        self.assertEqual(e2e.zone_client(t, "Nautile"), (90, 60, 1100, 604))
         self.assertIsNone(e2e.zone_client(t, "Notes"))
 
     def test_page_de_resultats_bloc_cliquable_vers_l_article(self):

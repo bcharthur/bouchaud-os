@@ -1784,7 +1784,7 @@ fn boucle() {
             }
             let comptes = wins.iter().filter(|w| matches!(&w.app, App::Application { client }
                 if client.image == client::CHEMIN_NAVIGATEUR)).count();
-            let titre = alloc::format!("{} · Ladybird", nom);
+            let titre = alloc::format!("{} · {}", nom, window::TITRE_NAVIGATEUR);
             let env = [alloc::format!("BOUCHAUD_M9_URL={}", url),
                 String::from(client::ENV_CONNEXION),
                 String::from("BOUCHAUD_LADYBIRD_EPHEMERAL=1"),
