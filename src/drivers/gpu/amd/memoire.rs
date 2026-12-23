@@ -234,6 +234,11 @@ mod materiel {
         /// Donne au VMID l'espace de tables `racine`. Il ne doit rien executer.
         pub(in super::super) fn installe(self, g: Gpu, vmid: u32, racine: u64) -> Result<(), &'static str> {
             let n = vmid as usize;
+            // Les VMID non nuls ont une fenetre d'adresses identiques : fermee,
+            // debut apres la fin (`gfxhub_v1_0_disable_identity_aperture`).
+            for (o, v) in [(0x691, u32::MAX), (0x692, 0xf), (0x693, 0), (0x694, 0), (0x695, 0), (0x696, 0)] {
+                g.ecrit(self.vm + o, v);
+            }
             for (o, v) in [(0x72b, racine | 1), (0x74b, 0), (0x76b, (1 << 36) - 1)] {
                 g.ecrit(self.vm + o + 2 * n, v as u32);
                 g.ecrit(self.vm + o + 2 * n + 1, (v >> 32) as u32);
