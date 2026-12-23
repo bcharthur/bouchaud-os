@@ -38,7 +38,7 @@ pub fn longueur(mots: usize) -> Option<usize> {
 }
 
 #[cfg(not(test))]
-pub(super) use materiel::{arrete, bloque, adresse_borne, confie, confie_un_blocage, demarre, dessine, etat, fini, floute, fond, libere, place, prouve, provoque_faute, soumissions, VITRE, VIVANT};
+pub(super) use materiel::{arrete, bloque, adresse_borne, confie, confie_un_blocage, demarre, demarre_en, dessine, etat, fini, floute, sonne, FILE_LINUX, MEC, fond, libere, place, prouve, provoque_faute, soumissions, VITRE, VIVANT};
 #[cfg(not(test))]
 mod materiel {
     use super::*;
@@ -53,13 +53,16 @@ mod materiel {
     const G0: usize = 0x2000;
     const G1: usize = 0xa000;
     const CHOIX: usize = G0 + 0x22;
-    const MEC: usize = G0 + 0x8d;
+    pub(in super::super) const MEC: usize = G0 + 0x8d;
     const RLC: usize = G1 + 0x4c00;
     const REMISE: usize = G0 + 8;
     const FILE_ACTIVE: usize = G0 + 0x1247;
     const FILE_ARRET: usize = G0 + 0x125d;
     const FILE_ECRIT: usize = G0 + 0x127b;
     const SONNETTES: usize = 0xd20 + 0xc0;
+    /// Notre file : groupe << 2 | tuyau. Linux met la sienne en `FILE_LINUX`.
+    static FILE: AtomicU32 = AtomicU32::new(1 << 2);
+    pub(in super::super) const FILE_LINUX: u32 = 2 << 2 | 1;
     /// Rang de notre sonnette, en mots de 32 bits.
     const SONNETTE: u32 = 2;
 
@@ -104,11 +107,8 @@ mod materiel {
         Ok(v)
     }
 
-    /// Microcodes charges : met le RLC et le premier groupe du MEC en marche,
-    /// puis ouvre une file. Sequence de `gfx_v9_0_cp_resume`, une seule file.
-    pub(in super::super) fn demarre(g: Gpu) -> Result<(), &'static str> {
-        let cloche = sonnettes()?;
-        arrete(g);
+    /// Le gardien du moteur (RLC) seul, processeurs de commandes arretes.
+    fn lance_rlc(g: Gpu) {
         for (reg, masque, v) in REGLAGES {
             g.maj(reg, masque, v);
         }
@@ -117,6 +117,20 @@ mod materiel {
         g.maj(G1 + 0x4c71, 0xf, 0xf);
         g.maj(RLC, 1, 1);
         pause(1);
+    }
+
+    /// Microcodes charges : met le RLC et le premier groupe du MEC en marche,
+    /// puis ouvre une file. Sequence de `gfx_v9_0_cp_resume`, une seule file.
+    pub(in super::super) fn demarre(g: Gpu) -> Result<(), &'static str> {
+        // Second groupe toujours arrete ; premier groupe en marche.
+        demarre_en(g, 1 << 2, 1 << 28)
+    }
+    /// `file` : ou la mettre ; `arrets` : les groupes qui restent arretes.
+    pub(in super::super) fn demarre_en(g: Gpu, file: u32, arrets: u32) -> Result<(), &'static str> {
+        let cloche = sonnettes()?;
+        arrete(g);
+        FILE.store(file, Release);
+        lance_rlc(g);
         // Acces memoire non alignes permis (VMID 0).
         g.ecrit(CHOIX, 0);
         g.ecrit(G0 + 0x30d, 3 << 3);
@@ -136,11 +150,10 @@ mod materiel {
         g.relit(BASE);
         g.vidange();
 
-        // Second groupe toujours arrete ; premier groupe en marche.
-        g.ecrit(MEC, 1 << 28);
+        g.ecrit(MEC, arrets);
         pause(1);
         let mut issue = Ok(());
-        g.ecrit(CHOIX, 1 << 2);
+        g.ecrit(CHOIX, FILE.load(Acquire));
         {
             g.maj(G0 + 0x1083, 1 << 31, 0);
             ferme(g);
@@ -164,8 +177,8 @@ mod materiel {
             g.ecrit(G0 + 0x124f, 0);
             deux(FILE_ECRIT, 0);
             g.ecrit(G0 + 0x1248, 0);
-            // Cette file est celle du noyau aux yeux du RLC : groupe 1, 0, 0.
-            let f = g.lit(G1 + 0x4caa) & !0xff | 1 << 5;
+            // Cette file est celle du noyau aux yeux du RLC : groupe, tuyau, 0.
+            let f = g.lit(G1 + 0x4caa) & !0xff | (file >> 2) << 5 | (file & 3) << 3;
             g.ecrit(G1 + 0x4caa, f);
             g.ecrit(G1 + 0x4caa, f | 0x80);
             g.ecrit(FILE_ACTIVE, 1);
@@ -183,6 +196,14 @@ mod materiel {
     /// (`gc_9_0_default.h`). Toute la plage, comme `kgd_hqd_load` : une position,
     /// un compte de place libre ou une erreur (`CP_HQD_ERROR`) de la file
     /// precedente bloque la suivante, et survit a la remise a zero du bloc.
+    /// Annonce une position dans la page des sonnettes (deja ouverte).
+    pub(in super::super) fn sonne(rang: u32, position: u64) {
+        let cloche = CLOCHE.load(Acquire);
+        if cloche != 0 && rang < 1023 {
+            unsafe { core::ptr::write_volatile((cloche + 4 * rang as u64) as *mut u64, position) };
+        }
+    }
+
     fn ferme(g: Gpu) {
         g.ecrit(G0 + 0x1254, 1 << 30);
         for reg in 0x1245..=0x127c {
@@ -204,8 +225,8 @@ mod materiel {
     /// Vide la file puis arrete les processeurs. Sans danger s'ils le sont deja.
     pub(in super::super) fn arrete(g: Gpu) {
         let mut bloquee = false;
-        if g.lit(MEC) & 1 << 30 == 0 {
-            g.ecrit(CHOIX, 1 << 2);
+        if g.lit(MEC) & if FILE.load(Acquire) >> 2 == 2 { 1 << 28 } else { 1 << 30 } == 0 {
+            g.ecrit(CHOIX, FILE.load(Acquire));
             if g.lit(FILE_ACTIVE) & 1 != 0 {
                 g.ecrit(FILE_ARRET, 1);
                 bloquee = !jusqua(50, || g.lit(FILE_ACTIVE) & 1 == 0);
@@ -236,7 +257,7 @@ mod materiel {
 
     /// Registres qui disent ou en est le premier groupe, pour le journal.
     pub(in super::super) fn etat(g: Gpu, quand: &str) {
-        g.ecrit(CHOIX, 1 << 2);
+        g.ecrit(CHOIX, FILE.load(Acquire));
         let l = |r: usize| g.lit(G0 + r);
         crate::serial_println!("BOUCHAUD_AMD_CALCUL_ETAT {} pc={:#x} erreur={:#x} int={:#x} l1={:#x}/{:#x}/{:#x} l2={:#x} microcode={:#x}:{:#x}/{:#x} cpf={:#x}/{:#x}/{:#x} fins={:#x}/{:#x} grbm={:#x}/{:#x}/{:#x}",
             quand, l(0x1a8), l(0x1278), l(0x10b5), l(0x11b5), l(0x11b6), l(0x105f), l(0x843), l(0x10ba), l(0x10b9), l(0x10bb),
@@ -262,8 +283,7 @@ mod materiel {
     /// Confie une soumission au moteur sans attendre ; rend son numero, jamais
     /// nul. Un seul appelant a la fois, et un seul travail en vol.
     pub(in super::super) fn confie(g: Gpu, commandes: &[u32]) -> Result<u32, &'static str> {
-        let cloche = CLOCHE.load(Acquire);
-        if cloche == 0 {
+        if CLOCHE.load(Acquire) == 0 {
             return Err("file-jamais-ouverte");
         }
         let numero = NUMERO.load(Acquire).wrapping_add(1).max(1);
@@ -281,7 +301,7 @@ mod materiel {
         g.pose(ECRIT + 4, (p >> 32) as u32);
         g.relit(ECRIT);
         g.vidange();
-        unsafe { core::ptr::write_volatile((cloche + 4 * SONNETTE as u64) as *mut u64, p) };
+        sonne(SONNETTE, p);
         Ok(numero)
     }
 
@@ -293,7 +313,7 @@ mod materiel {
             return Ok(monotonic_ns() - t);
         }
         etat(g, "muette");
-        g.ecrit(CHOIX, 1 << 2);
+        g.ecrit(CHOIX, FILE.load(Acquire));
         crate::serial_println!("BOUCHAUD_AMD_CALCUL muette numero={} borne={} lu={:#x} ecrit={:#x} active={:#x} mec={:#x} cpc={:#x}/{:#x}/{:#x} pc={:#x} grbm={:#x} rlc={:#x}",
             numero, g.relit(BORNE), g.lit(G0 + 0x124f), g.lit(FILE_ECRIT), g.lit(FILE_ACTIVE), g.lit(MEC),
             g.lit(G0 + 0x84), g.lit(G0 + 0x85), g.lit(G0 + 0x86), g.lit(G0 + 0x1a8), g.lit(G0 + 4), g.lit(G1 + 0x4c04));
