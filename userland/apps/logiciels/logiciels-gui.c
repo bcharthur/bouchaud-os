@@ -2,7 +2,8 @@
  * LOGICIELS-GUI -- telecharger, installer, ouvrir et desinstaller des logiciels
  * non natifs (paquets .apk), en application ring 3.
  *
- * Les paquets telecharges vivent dans /Downloads. Une ligne = un fichier .apk.
+ * Les telechargements vivent dans /Downloads. Une ligne = un paquet .apk ou un
+ * programme Linux ou Windows, reconnu a son contenu et confie a /bin/prog.
  *   Telecharger : tape le nom d'un paquet puis Entree (`bopkg get`).
  *   Installer / Ouvrir / Desinstaller : boutons ou I / O / U sur la ligne choisie.
  * Les logiciels exterieurs livres avec le systeme (RustRover, DOOM) ont leur
@@ -29,6 +30,7 @@
 #include <unistd.h>
 
 #include "atelier.h"
+#include "../executables/format.h"
 
 #define BO_MAGIC 0x55474F42u
 #define BO_VERSION 1u
@@ -50,7 +52,7 @@ static int gui_fd = -1;
 static uint32_t seq = 1, *surf, aw, ah, stride, vw, vh;
 static struct atelier_police p12, p14;
 
-struct ent { char fichier[200], nom[100]; int installe; };
+struct ent { char fichier[200], nom[100]; const char *dossier; int installe, programme; };
 static struct ent liste[MAXF];
 static int n, choix;
 static char saisie[96], statut[300] = "Tape un nom de paquet (ex. xcalc) puis Entrée pour le télécharger.";
@@ -95,23 +97,83 @@ static int est_installe(const char *nom)
     return access(c, F_OK) == 0;
 }
 
+static enum fmt_genre genre(const char *c)
+{
+    static uint8_t t[1 << 16];
+    struct stat s;
+    int fd = open(c, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) return FMT_INCONNU;
+    ssize_t n = fstat(fd, &s) || !S_ISREG(s.st_mode) ? -1 : read(fd, t, sizeof t);
+    close(fd);
+    return n <= 0 ? FMT_INCONNU : fmt_reconnait(t, (size_t)n, (uint64_t)s.st_size).genre;
+}
+/* Un programme a installer : executable de cette machine, ou presque (wine). */
+static int est_programme(const char *dossier, const char *f)
+{
+    char c[400]; snprintf(c, sizeof c, "%s/%s", dossier, f);
+    enum fmt_genre g = genre(c);
+    return g >= FMT_LINUX && g <= FMT_WINDOWS_32;
+}
+static const char *installees(void) { return access("/home/atelier", W_OK) == 0 ? "/home/atelier/Applications" : "/Applications"; }
+static const char *installe_dans(const char *nom)
+{
+    static char c[400];
+    snprintf(c, sizeof c, "%s/%s/programme", installees(), nom);
+    return c;
+}
+static int programme_installe(const char *nom) { return access(installe_dans(nom), F_OK) == 0; }
+
 static int cmp(const void *a, const void *b) { return strcmp(((const struct ent *)a)->fichier, ((const struct ent *)b)->fichier); }
+/* Ladybird enregistre dans /tmp quand son profil est en memoire. */
+static const char *dossier(int i) { return i == 0 ? DOSSIER : i == 1 ? "/tmp" : 0; }
+
+static void ajoute(const char *ou, const char *f)
+{
+    struct ent *e = &liste[n];
+    size_t l = strlen(f);
+    memset(e, 0, sizeof *e);
+    e->dossier = ou;
+    if (l >= sizeof e->fichier) return;
+    /* Ladybird ecrit ici tant que le transfert dure. */
+    if (l >= 9 && !strcmp(f + l - 9, ".download")) return;
+    snprintf(e->fichier, sizeof e->fichier, "%s", f);
+    if (l >= 5 && !strcmp(f + l - 4, ".apk")) {
+        nom_depuis_fichier(f, e->nom, sizeof e->nom);
+        e->installe = est_installe(e->nom);
+    } else {
+        if (!fmt_nom(f, e->nom, 80) || !est_programme(ou, f)) return;
+        e->programme = 1;
+        e->installe = programme_installe(e->nom);
+    }
+    n++;
+}
+
+/* Les applications installees restent sur le disque quand leur telechargement
+ * a disparu (/tmp est vide au demarrage). */
+static void ajoute_installee(const char *nom)
+{
+    char sur[80];
+    if (!fmt_nom(nom, sur, sizeof sur) || strcmp(sur, nom) || !programme_installe(nom)) return;
+    for (int i = 0; i < n; i++) if (liste[i].programme && !strcmp(liste[i].nom, nom)) return;
+    struct ent *e = &liste[n++];
+    memset(e, 0, sizeof *e);
+    snprintf(e->fichier, sizeof e->fichier, "%s", nom);
+    snprintf(e->nom, sizeof e->nom, "%s", nom);
+    e->programme = e->installe = 1;
+}
+
 static void scanne(void)
 {
     n = 0;
-    DIR *d = opendir(DOSSIER);
-    if (d) {
-        struct dirent *e;
-        while ((e = readdir(d)) && n < MAXF) {
-            size_t l = strlen(e->d_name);
-            if (l < 5 || strcmp(e->d_name + l - 4, ".apk")) continue;
-            snprintf(liste[n].fichier, sizeof liste[n].fichier, "%s", e->d_name);
-            nom_depuis_fichier(e->d_name, liste[n].nom, sizeof liste[n].nom);
-            liste[n].installe = est_installe(liste[n].nom);
-            n++;
-        }
+    for (int i = 0; dossier(i); i++) {
+        DIR *d = opendir(dossier(i));
+        if (!d) continue;
+        for (struct dirent *e; n < MAXF && (e = readdir(d));) ajoute(dossier(i), e->d_name);
         closedir(d);
     }
+    DIR *d = opendir(installees());
+    for (struct dirent *e; d && n < MAXF && (e = readdir(d));) ajoute_installee(e->d_name);
+    if (d) closedir(d);
     qsort(liste, n, sizeof liste[0], cmp);
     if (choix >= n) choix = n ? n - 1 : 0;
 }
@@ -124,6 +186,24 @@ static int lance(char *const argv[])
     int st = 0;
     waitpid(p, &st, 0);
     return (st >> 8) & 0xFF;
+}
+
+/* Lance /bin/prog ; sa phrase devient la ligne d'etat. */
+static int prog(const char *ordre, const char *quoi)
+{
+    int t[2], st = 0;
+    if (pipe2(t, O_CLOEXEC)) return -1;
+    pid_t p = fork();
+    if (p == 0) { dup2(t[1], 1); execl("/bin/prog", "prog", ordre, quoi, (char *)0); _exit(127); }
+    close(t[1]);
+    char s[sizeof statut]; size_t k = 0;
+    for (ssize_t r; k + 1 < sizeof s && (r = read(t[0], s + k, sizeof s - 1 - k)) > 0;) k += (size_t)r;
+    s[k] = 0; s[strcspn(s, "\n")] = 0;
+    close(t[0]);
+    if (p < 0 || waitpid(p, &st, 0) != p) return -1;
+    if (s[0]) snprintf(statut, sizeof statut, "%s", s);
+    fprintf(stderr, "LOGICIELS_PROG ordre=%s rc=%d %s\n", ordre, st >> 8 & 0xFF, s);
+    return st >> 8 & 0xFF;
 }
 
 /* ---- dessin ---- */
@@ -202,7 +282,7 @@ static void dessine(void)
     boite(0, 0, vw, vh, 0x111827);
     ecrit(&p14, 12, 10, "Logiciels extérieurs", 0xe2e8f0, (int)vw - 12);
     for (int k = 0; carte(k); k++) dessine_carte(carte(k), CARTE_Y + (uint32_t)k * CARTE_PAS);
-    ecrit(&p12, 12, debut() - 24, "Téléchargements", 0x95abc4, (int)vw - 12);
+    ecrit(&p12, 12, debut() - 24, "Programmes et téléchargements", 0x95abc4, (int)vw - 12);
     int visibles = lignes();
     if (premier > n - visibles) premier = n - visibles;
     if (premier < 0) premier = 0;
@@ -216,7 +296,7 @@ static void dessine(void)
         ecrit(&p12, (int)vw - 130, (int)y + 2, liste[i].installe ? "installé" : "téléchargé",
               liste[i].installe ? 0x4ade80 : 0xf7c569, (int)vw - 8);
     }
-    if (!n && visibles) ecrit(&p12, 16, debut() + 4, "Aucun paquet téléchargé.", 0x71849d, (int)vw - 20);
+    if (!n && visibles) ecrit(&p12, 16, debut() + 4, "Rien à installer : téléchargez un programme dans Ladybird.", 0x71849d, (int)vw - 20);
     for (int i = 0; i < 4; i++) {
         boite(bt[i].x, BY, bt[i].w, 26, 0x2a3b55);
         ecrit(&p12, (int)bt[i].x + 10, (int)BY + 6, bt[i].t, 0xe2e8f0, (int)(bt[i].x + bt[i].w));
@@ -248,15 +328,69 @@ static void telecharge(const char *nom)
     scanne();
 }
 
+/* Paquets d'appui, installes en memoire une fois par demarrage si `temoin`
+ * manque. Leurs fichiers verifies restent sur le volume durable : /persist
+ * (64 Mio) ne contiendrait pas Wine. */
+static void appui(const char *temoin, const char *const *paquets)
+{
+    if (!access(temoin, F_OK)) return;
+    if (access(ETAT "/APKINDEX.0", F_OK)) { char *u[] = { "/bin/bopkg", "update", NULL }; lance(u); }
+    if (!access("/home/atelier", W_OK)) setenv("BOPKG_TELECHARGEMENTS", "/home/atelier/.paquets", 1);
+    for (; *paquets; paquets++) { char *b[] = { "/bin/bopkg", "install", (char *)*paquets, NULL }; lance(b); }
+    unsetenv("BOPKG_TELECHARGEMENTS");
+}
+
+/* Le serveur d'affichage des logiciels exterieurs. */
+static void prepare_affichage(void)
+{
+    static const char *const base[] = { "busybox-binsh", "xvfb", "xkbcomp", "xkeyboard-config", "font-misc-misc", "font-cursor-misc", 0 };
+    appui("/usr/bin/Xvfb", base);
+}
+
+/* OpenGL calcule par le processeur : le pilote d'Alpine pour le serveur
+ * d'affichage, Mesa de Debian pour les programmes glibc. Un echec n'empeche
+ * pas d'ouvrir un programme qui s'en passe. */
+static void prepare_opengl(void)
+{
+    static const char *const serveur[] = { "mesa-dri-gallium", 0 }, *const outils[] = { "dpkg", 0 };
+    static const char *const liste = "/usr/share/bouchaud/opengl.liste", *const garde = "/home/atelier/.opengl";
+    static int fait;
+    if (fait || access(liste, F_OK) || access("/home/atelier", W_OK)) return;
+    occupe("Préparation d'OpenGL (110 Mo la première fois)...");
+    appui("/usr/lib/dri/swrast_dri.so", serveur);
+    char *f[] = { "/bin/bopkg", "fige", (char *)liste, (char *)garde, NULL };
+    int rc = lance(f);
+    /* `dpkg-deb` ne sert qu'au premier depliage. */
+    if (rc) { appui("/usr/bin/dpkg-deb", outils); rc = lance(f); }
+    fprintf(stderr, "LOGICIELS_OPENGL rc=%d\n", rc);
+    fait = !rc;
+}
+
+/* Ce que demande en plus le programme choisi, d'apres son contenu. */
+static void prepare_programme(const char *fichier)
+{
+    static const char *const windows[] = { "gnutls", "wine", 0 };
+    enum fmt_genre g = genre(fichier);
+    prepare_affichage();
+    if (g == FMT_LINUX || g == FMT_APPIMAGE) prepare_opengl();
+    if (g != FMT_WINDOWS && g != FMT_WINDOWS_32) return;
+    occupe("Installation de Wine (130 Mo la première fois)...");
+    appui("/usr/bin/wine", windows);
+}
+
 static void installe(void)
 {
     if (!n) return;
     const char *nom = liste[choix].nom;
     occupe("Installation en cours...");
-    if (access(ETAT "/APKINDEX.0", F_OK)) { char *u[] = { "/bin/bopkg", "update", NULL }; lance(u); }
-    static const char *base[] = { "busybox-binsh", "xvfb", "xkbcomp", "xkeyboard-config", "font-misc-misc", "font-cursor-misc", 0 };
-    if (access("/usr/bin/Xvfb", F_OK))
-        for (int i = 0; base[i]; i++) { char *b[] = { "/bin/bopkg", "install", (char *)base[i], NULL }; lance(b); }
+    if (!liste[choix].dossier) { snprintf(statut, sizeof statut, "%s est déjà installé.", nom); return; }
+    if (liste[choix].programme) {
+        char c[400]; snprintf(c, sizeof c, "%s/%s", liste[choix].dossier, liste[choix].fichier);
+        prepare_programme(c);
+        prog("installe", c); scanne();
+        return;
+    }
+    prepare_affichage();
     char *g[] = { "/bin/bopkg", "install", (char *)nom, NULL };
     int rc = lance(g);
     fprintf(stderr, "LOGICIELS_INSTALLE nom=%s rc=%d\n", nom, rc);
@@ -268,6 +402,7 @@ static void desinstalle(void)
 {
     if (!n) return;
     const char *nom = liste[choix].nom;
+    if (liste[choix].programme) { prog("retire", nom); scanne(); return; }
     char *g[] = { "/bin/bopkg", "remove", (char *)nom, NULL };
     int rc = lance(g);
     fprintf(stderr, "LOGICIELS_DESINSTALLE nom=%s rc=%d\n", nom, rc);
@@ -280,10 +415,16 @@ static void ouvre(void)
     if (!n) return;
     const char *nom = liste[choix].nom;
     char man[300], l[300], cmd[320] = "";
+    if (liste[choix].programme) {
+        occupe("Ouverture...");
+        prepare_programme(installe_dans(nom));
+        if (prog("pret", nom)) return;
+        snprintf(cmd, sizeof cmd, "/usr/bin/app-%s", nom);
+    }
     snprintf(man, sizeof man, ETAT "/%s.files", nom);
     FILE *f = fopen(man, "r");
     if (f) {
-        while (fgets(l, sizeof l, f))
+        while (!cmd[0] && fgets(l, sizeof l, f))
             if (!strncmp(l, "usr/bin/", 8)) { l[strcspn(l, "\n")] = 0; snprintf(cmd, sizeof cmd, "/%s", l); break; }
         fclose(f);
     }
@@ -291,7 +432,8 @@ static void ouvre(void)
     char t[400]; int k = snprintf(t, sizeof t, "x11:%s", cmd);
     fprintf(stderr, "LOGICIELS_OUVRE nom=%s commande=%s\n", nom, cmd);
     envoie(BO_GUI_TITLE, t, (uint32_t)k);
-    snprintf(statut, sizeof statut, "%s ouvert", nom);
+    /* C'est le bureau qui lance : ici, rien ne dit encore que la fenetre viendra. */
+    snprintf(statut, sizeof statut, "%s : ouverture demandée, sa fenêtre va apparaître", nom);
 }
 
 static void clic(int x, int y)
@@ -387,7 +529,14 @@ int main(void)
     fprintf(stderr, "LOGICIELS_PRET fichiers=%d\n", n);
     for (;;) {
         f.revents = 0;
-        if (poll(&f, 1, -1) <= 0) continue;
-        if (pompe()) dessine();
+        /* Un telechargement qui se termine apparait seul dans la liste. */
+        static struct timespec vus[2];
+        struct stat s;
+        int bouge = 0;
+        int p = poll(&f, 1, 2000);
+        for (int i = 0; dossier(i); i++)
+            if (!stat(dossier(i), &s) && memcmp(&s.st_mtim, &vus[i], sizeof vus[i])) { vus[i] = s.st_mtim; bouge = 1; }
+        if (bouge) scanne();
+        if ((p > 0 && pompe()) || bouge) dessine();
     }
 }

@@ -431,6 +431,10 @@ fn construit_tache(
     };
     let envp = &envp[..];
 
+    let mut noeuds = Vec::new();
+    if let ImageSource::Node(node) = source {
+        noeuds.push(node);
+    }
     let (entry, stack, apres_espace_ns, apres_image_ns) = {
         let metadata = process.metadata.lock();
         let uid = metadata.uid;
@@ -463,6 +467,7 @@ fn construit_tache(
                         interp_path
                     )
                 })?;
+                noeuds.push(interp_node);
                 let interp = elf::load_node_lazy(
                     interp_node,
                     vmm::user_interp_base(),
@@ -493,6 +498,11 @@ fn construit_tache(
             .map_err(|message| message.to_string())?;
         (entry, stack, apres_espace_ns, apres_image_ns)
     };
+    // Comme `execve` : un programme supprime garde ses pages tant qu'il tourne.
+    for node in noeuds.into_iter().filter(|&n| !crate::fs::backing::est_systeme(n)) {
+        crate::kernel::partage::mappe(node);
+        process.mm.lock().partages.push(task::Partage { base: 0, length: 0, node });
+    }
 
     crate::kernel::dmesg::log_fmt(format_args!(
         "exec: {} entree={:#x} pile={:#x}",

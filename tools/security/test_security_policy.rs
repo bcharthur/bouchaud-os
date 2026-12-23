@@ -264,6 +264,7 @@ fn seul_runtime_jit_hors_no_new_privs_est_eligible_a_jit_rwx() {
         SecurityProfile::BrowserBroker,
         SecurityProfile::BrowserContent,
         SecurityProfile::BrowserNetwork,
+        SecurityProfile::Installee,
         SecurityProfile::Untrusted,
     ] {
         assert!(!eligible_jit_rwx(profil, false), "{profil:?}");
@@ -301,4 +302,30 @@ fn un_rendu_web_qui_execute_java_reste_sandboxe() {
     );
     assert!(nnp);
     assert!(!eligible_jit_rwx(profil, nnp));
+}
+
+/// Une application telechargee puis installee n'est ni le systeme, meme lancee
+/// par root, ni un role du navigateur, meme si elle en prend le nom.
+#[test]
+fn une_application_installee_n_est_jamais_le_systeme() {
+    for image in [
+        "/home/atelier/Applications/jeu/programme",
+        "/home/atelier/Applications/jeu/squashfs-root/AppRun",
+        "/home/atelier/Applications/RequestServer",
+        "/Applications/x/bo-navigateur",
+        "/usr/bin/wineserver",
+        "/usr/bin/wine64-preloader",
+    ] {
+        assert_eq!(classify(image, 0), SecurityProfile::Installee, "{image}");
+        let droits = initial_capabilities(image, 0);
+        assert!(!droits.contains(Capabilities::DEVICE_IO) && !droits.contains(Capabilities::JIT_RWX), "{image}");
+        // Et rien ne se regagne en lancant ensuite un programme du systeme.
+        let (_, apres, _) = transition_exec(droits, false, "/bin/sh", 0);
+        assert!(!apres.contains(Capabilities::DEVICE_IO), "{image}");
+    }
+    // Le lanceur Wine a son profil, avec exactement les memes droits.
+    assert_eq!(capabilities(SecurityProfile::RuntimeJit), capabilities(SecurityProfile::Installee));
+    assert!(!initial_capabilities("/usr/bin/wine", 0).contains(Capabilities::DEVICE_IO));
+    assert_eq!(classify("/home/atelier/projet/outil", 0), SecurityProfile::System);
+    assert_eq!(classify("/tmp/Applications/x", 0), SecurityProfile::Untrusted);
 }

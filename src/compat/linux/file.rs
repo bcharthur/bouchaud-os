@@ -885,7 +885,7 @@ fn ecrit_octets_interne(fd: i32, data: &[u8], verrou_tenu: bool) -> i64 {
             }
         }
         FdKind::File(node) => {
-            if backing::is_disk_backed(node) {
+            if !crate::fs::atelier::rend_modifiable(node) {
                 return -errno::EROFS;
             }
             // Le gros verrou ne protegeait plus ici que le RAMFS, qui a
@@ -1353,7 +1353,7 @@ pub fn sys_pwrite(fd: i32, buffer: u64, count: usize, offset: i64) -> i64 {
     };
     match kind {
         FdKind::File(node) => {
-            if backing::is_disk_backed(node) {
+            if !crate::fs::atelier::rend_modifiable(node) {
                 return -errno::EROFS;
             }
             // BOUCHAUD_MEMFD_CREUX_ATOMIQUE_V1 : le mode creux se juge SOUS le
@@ -1647,6 +1647,10 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
     // aller a un autre fichier -- que O_TRUNC viderait. L'attente d'une
     // eviction (`ouvre`) interdit de prendre la reference sous `fs()`.
     let _reference = crate::kernel::partage::reference(node);
+    if matches!(flags & O_ACCMODE, O_WRONLY | O_RDWR) || flags & O_TRUNC != 0 {
+        // Un refus (fichier du systeme) se dit plus bas, dans l'ordre de Linux.
+        let _ = crate::fs::atelier::rend_modifiable(node);
+    }
 
     // `Vfs` se rend avant de prendre `FdTable` : l'ordre des rangs va de la
     // table des descripteurs vers le systeme de fichiers, et `insert` ci-dessous
@@ -2938,7 +2942,7 @@ pub fn sys_unlinkat(dirfd: i32, path_addr: u64, flags: u32) -> i64 {
     let mut fs = ramfs::fs();
     match fs.resolve(&path, 0) {
         Some(node) if node != 0 => {
-            if backing::is_disk_backed(node) {
+            if backing::est_systeme(node) {
                 return -errno::EROFS;
             }
             // BOUCHAUD_RMDIR_V1 : la semantique POSIX de `AT_REMOVEDIR`. Le
@@ -3024,7 +3028,7 @@ pub fn sys_renameat2(olddirfd: i32, from_addr: u64, newdirfd: i32, to_addr: u64,
     let decrit = |fs: &ramfs::FileSystem, i: usize| Noeud {
         genre: if fs.nodes[i].kind == NodeKind::Dir { Genre::Dossier } else { Genre::Fichier },
         racine: i == 0,
-        disque: backing::is_disk_backed(i),
+        disque: backing::est_systeme(i),
         vide: fs.nodes[i].kind != NodeKind::Dir || fs.is_empty_dir(i),
     };
     // `x` est-il `ancetre`, ou l'un de ses descendants ? Borne par la taille de
@@ -3149,10 +3153,10 @@ pub fn sys_truncate(path_addr: u64, length: u64) -> i64 {
     if fs.nodes[node].kind != NodeKind::File {
         return -errno::EISDIR;
     }
-    if backing::is_disk_backed(node) {
+    drop(fs);
+    if !crate::fs::atelier::rend_modifiable(node) {
         return -errno::EROFS;
     }
-    drop(fs);
     retaille(node, length as usize)
 }
 
@@ -3166,7 +3170,7 @@ pub fn sys_ftruncate(fd: i32, length: usize) -> i64 {
         },
         None => return -errno::EBADF,
     };
-    if backing::is_disk_backed(node) {
+    if !crate::fs::atelier::rend_modifiable(node) {
         return -errno::EROFS;
     }
     retaille(node, length)
@@ -3935,6 +3939,7 @@ fn etat_pair(fd: i32) -> u32 {
         FdKind::Pipe(state, true) if state.lock().writers == 0 => POLLHUP,
         FdKind::Pipe(state, false) if state.lock().readers == 0 => POLLHUP | POLLERR,
         FdKind::SocketPair(_, outbox) if outbox.lock().lecteurs == 0 => POLLHUP | POLLERR,
+        FdKind::Socket(state) if crate::kernel::abi::net::socket_en_erreur(&state) => POLLHUP | POLLERR,
         _ => 0,
     }
 }
