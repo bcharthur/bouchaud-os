@@ -676,6 +676,7 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
         for mapping in old_shared {
             crate::kernel::partage::demappe(mapping.node);
         }
+        super::shm::purge();
         // LIBERER COUTE AUSSI CHER QUE COPIER, ET C'EST LE MEME `fork` QUI PAIE.
         //
         // `Drop` rend une a une toutes les frames que la duplication venait

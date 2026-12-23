@@ -105,6 +105,13 @@ pub struct EcouteLocale {
     generation: u64,
     attente: alloc::collections::VecDeque<FileDesc>,
     cle: usize,
+    auteur: (u32, u32, u32),
+}
+
+/// L'identite que `SO_PEERCRED` montrera a l'autre bout.
+fn identite_courante() -> (u32, u32, u32) {
+    let s = crate::kernel::security::policy::current();
+    (s.pid, s.credentials.euid as u32, s.credentials.egid as u32)
 }
 
 const BOUCLE: Ipv4Addr = [127, 0, 0, 1];
@@ -1600,9 +1607,36 @@ pub fn sys_setsockopt(fd: i32, level: u32, option: u32, value: u64, len: usize) 
 }
 
 /// `getsockopt`.
-pub fn sys_getsockopt(fd: i32, _level: u32, option: u32, value: u64, len_addr: u64) -> i64 {
+pub fn sys_getsockopt(fd: i32, niveau: u32, option: u32, value: u64, len_addr: u64) -> i64 {
     const SO_ERROR: u32 = 4;
     const SO_TYPE: u32 = 3;
+    const SOL_SOCKET: u32 = 1;
+    const SO_PEERCRED: u32 = 17;
+    // BOUCHAUD_SO_PEERCRED_V1 : qui est au bout d'une socket locale. Le serveur
+    // X n'accepte la memoire partagee d'un client qu'apres cette question.
+    if niveau == SOL_SOCKET && option == SO_PEERCRED {
+        let pair = task::current_process().files.lock().get(fd).and_then(|d| match &d.kind {
+            FdKind::SocketPair(entrant, _) => {
+                let canal = entrant.lock();
+                canal.auteur.filter(|_| canal.ports_boucle.is_none())
+            }
+            _ => None,
+        });
+        // Aucun pair local : la reponse de Linux.
+        let (pid, uid, gid) = pair.unwrap_or((0, u32::MAX, u32::MAX));
+        let place = match user_read(len_addr, 4) {
+            Some(o) => (u32::from_le_bytes([o[0], o[1], o[2], o[3]]) as usize).min(12),
+            None => return -errno::EFAULT,
+        };
+        let mut octets = [0u8; 12];
+        for (i, v) in [pid, uid, gid].into_iter().enumerate() {
+            octets[4 * i..4 * i + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        if !user_write(value, &octets[..place]) || !user_write(len_addr, &(place as u32).to_le_bytes()) {
+            return -errno::EFAULT;
+        }
+        return 0;
+    }
     // `SO_TYPE` sur une paire : c'est **cette** question que pose CPython pour
     // valider un descripteur qu'on lui donne, et y repondre `ENOTSOCK` suffit
     // a rendre `socketpair` inutilisable depuis Python. Voir `est_paire`.
@@ -1647,6 +1681,8 @@ pub fn sys_socketpair(_domain: u32, kind: u32, _protocol: u32, out: u64) -> i64 
     // cote et ecrit de l'autre.
     let a_to_b = crate::kernel::fd::Canal::neuf();
     let b_to_a = crate::kernel::fd::Canal::neuf();
+    a_to_b.lock().auteur = Some(identite_courante());
+    b_to_a.lock().auteur = Some(identite_courante());
 
     let process = task::current_process();
     let (first, second) = {
@@ -1679,6 +1715,8 @@ fn connecte_local(fd: i32, state: &Arc<SpinLock<SocketState>>, nom: AdresseLocal
     let a_vers_b = crate::kernel::fd::Canal::neuf();
     let b_vers_a = crate::kernel::fd::Canal::neuf();
     let non_bloquant = state.lock().nonblocking;
+    a_vers_b.lock().auteur = Some(identite_courante());
+    b_vers_a.lock().auteur = Some(ecoute.lock().auteur);
     if let AdresseLocale::Boucle(port) = nom {
         let local = state.lock().local_port;
         let local = if local == 0 { ephemeral_port() } else { local };
@@ -1741,6 +1779,7 @@ pub fn sys_listen(fd: i32, backlog: i32) -> i64 {
         generation: GENERATION.fetch_add(1, Ordering::Relaxed),
         attente: alloc::collections::VecDeque::new(),
         cle: crate::kernel::fd::cle_de(&state),
+        auteur: identite_courante(),
     }));
     {
         let mut registre = ECOUTEURS_LOCAUX.lock();
