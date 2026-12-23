@@ -300,10 +300,11 @@ mod materiel {
     /// Le premier processeur tourne dans une petite boucle d'attente. Releve
     /// ses adresses, puis change un a un les registres de commande, remis
     /// aussitot, et nomme celui qui l'en fait SORTIR. Hors de portee : anneaux,
-    /// adresses, arrets et remises a zero. Le bloc entier est remis a zero ensuite.
+    /// adresses, arrets et remises a zero, erreur du traducteur (l'ecrire arrete
+    /// le bloc). Le bloc entier est remis a zero ensuite.
     fn cherche_l_attente(g: Gpu) {
-        const HORS: [core::ops::RangeInclusive<u16>; 6] =
-            [0..=0x1b8, 0x1040..=0x1048, 0x1054..=0x1058, 0x1060..=0x1068, 0x10b1..=0x10b2, 0x10b9..=0x10bb];
+        const HORS: [core::ops::RangeInclusive<u16>; 7] =
+            [0..=0x1b8, 0x1040..=0x1048, 0x1054..=0x1058, 0x105e..=0x105f, 0x1060..=0x1068, 0x10b1..=0x10b2, 0x10b9..=0x10bb];
         let ou = || g.lit(G0 + 0x1a5);
         let mut boucle: Vec<u32> = Vec::new();
         let t = monotonic_ns();
@@ -412,10 +413,6 @@ mod materiel {
                         bits, repos, erreur(), g.lit(G0 + 0x1a5), g.lit(G0 + 0x1a6), g.lit(G0 + 0x1a7));
                 }
             }
-            if attentes {
-                lectures_en_retard(g);
-                cherche_l_attente(g);
-            }
             let mut a = Anneau { g, position: 0, numero: 0 };
             // Par ordre de besoin : rien, des mots vides, une ecriture par le
             // premier processeur seul. Le premier echec nomme le maillon.
@@ -424,6 +421,12 @@ mod materiel {
             a.pousse(&[VIDE; BLOC]);
             if !jusqua(100, || g.lit(G0 + 0x1c0) as u64 == a.position) {
                 etat(g, "vides");
+                // Anneau plein : a vide, sa boucle d'attente serait normale et
+                // aucun registre ne l'en sortirait.
+                if attentes {
+                    lectures_en_retard(g);
+                    cherche_l_attente(g);
+                }
                 return Err("anneau-non-lu");
             }
             let mut mot = ecrit(mc + CIBLE, 0xcafe_f00d);
