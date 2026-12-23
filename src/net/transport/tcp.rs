@@ -445,6 +445,9 @@ pub struct Poignee {
     /// SYN deja partis.
     envois: usize,
     envoi_ms: u64,
+    /// Le dernier SYN a quitte la carte. Non : l'adresse materielle du prochain
+    /// saut n'etait pas connue, et sa demande est partie a la place.
+    parti: bool,
 }
 
 pub enum Avancee {
@@ -464,18 +467,21 @@ impl Poignee {
     /// Envoie le premier SYN.
     pub fn commence(dst: Ipv4Addr, port: u16) -> Poignee {
         // BOUCHAUD_PORT_EPHEMERE_MONOTONE_V1 : voir `net::port_ephemere`.
-        let mut p = Poignee { dst, sport: crate::net::port_ephemere(), dport: port, isn: cpu::rdtsc() as u32, envois: 0, envoi_ms: 0 };
+        let mut p = Poignee { dst, sport: crate::net::port_ephemere(), dport: port, isn: cpu::rdtsc() as u32, envois: 0, envoi_ms: 0, parti: false };
         p.emet_syn();
         p
     }
 
+    /// BOUCHAUD_POIGNEE_SANS_ATTENDRE_ARP_V1 : jamais d'attente ici. L'appelant
+    /// tient le verrou de la prise, et `connect` non bloquant doit rendre la
+    /// main ; il attendait la reponse ARP du premier paquet vers chaque hote.
     fn emet_syn(&mut self) {
         let mut seg = [0u8; 64];
         let l = build(&mut seg, &self.dst, self.sport, self.dport, self.isn, 0, SYN, WINDOW, &[]);
         // Horloge MONOTONE, jamais le tick PIT, qui retarde quand la machine peine.
         self.envoi_ms = crate::kernel::timer::monotonic_ms();
         self.envois += 1;
-        net::send_ip(self.dst, 6, &seg[..l]);
+        self.parti = net::send_ip_immediat(self.dst, 6, &seg[..l]);
     }
 
     /// Lit ce qui est arrive, renvoie le SYN s'il est du. Ne bloque jamais.
@@ -510,6 +516,19 @@ impl Poignee {
         }
         let maintenant = crate::kernel::timer::monotonic_ms();
         if matches!(issue, Avancee::EnCours) {
+            // L'adresse materielle vient d'arriver : le SYN retenu part, sans
+            // attendre l'echeance ni compter comme un renvoi.
+            if !self.parti && net::saut_connu(&self.dst) {
+                let depuis = self.envoi_ms;
+                self.envois -= 1;
+                self.emet_syn();
+                if !self.parti {
+                    self.envoi_ms = depuis; // la carte refuse : l'echeance court toujours
+                }
+                if self.parti || maintenant.saturating_sub(depuis) < PATIENCE_SYN_MS[self.envois - 1] {
+                    return issue;
+                }
+            }
             if maintenant.saturating_sub(self.envoi_ms) < PATIENCE_SYN_MS[self.envois - 1] {
                 return issue;
             }
@@ -533,7 +552,7 @@ impl Poignee {
         let (seq, ack) = (self.isn.wrapping_add(1), leur_seq.wrapping_add(1));
         let mut seg = [0u8; 64];
         let a = build(&mut seg, &self.dst, self.sport, self.dport, seq, ack, ACK, WINDOW, &[]);
-        net::send_ip(self.dst, 6, &seg[..a]);
+        net::send_ip_immediat(self.dst, 6, &seg[..a]);
         TcpConn {
             dst: self.dst, sport: self.sport, dport: self.dport, seq, ack, rx: Vec::new(), ooo: Vec::new(),
             peer_fin: false, closed: false, rst_seen: false, fin_seen: false,
