@@ -12,4 +12,5 @@ pub mod psp;
 #[cfg(not(test))]
 mod releve;
 pub mod sdma;
+pub mod espace;
 pub mod triangle;

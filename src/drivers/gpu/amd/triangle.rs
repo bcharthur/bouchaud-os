@@ -29,6 +29,23 @@ pub struct Dessin {
     /// Programmes places, alignes sur 256.
     pub programme_sommets: u64,
     pub programme_pixels: u64,
+    pub profondeur: Option<Profondeur>,
+}
+
+/// Le tampon de profondeur, un flottant par point. Le materiel le veut en
+/// damier de 64 Kio, jamais lineaire : il ne se lit pas directement.
+#[derive(Clone, Copy, Debug)]
+pub struct Profondeur {
+    /// Alignee sur 64 Kio ; largeur de l'image multiple de 128.
+    pub tampon: u64,
+    /// Vrai : seul le point le plus proche reste. Faux : tout s'ecrit, pour
+    /// remplir le tampon.
+    pub compare: bool,
+}
+
+/// Place du tampon de profondeur d'une image.
+pub const fn octets_profondeur(largeur: u32, hauteur: u32) -> u64 {
+    4 * largeur.next_multiple_of(128) as u64 * hauteur.next_multiple_of(128) as u64
 }
 
 /// Registres, par famille : adresse en octets, puis valeurs qui se suivent.
@@ -45,9 +62,10 @@ fn pose(mots: &mut impl FnMut(&[u32]), adresse: u32, valeurs: &[u32]) {
 impl Dessin {
     /// Les commandes du dessin. `None` : il n'a pas de sens.
     pub fn commandes(&self, mut mots: impl FnMut(&[u32])) -> Option<()> {
-        let Dessin { image, largeur: l, hauteur: h, sommets, nombre, programme_sommets: ps, programme_pixels: pp } = *self;
+        let Dessin { image, largeur: l, hauteur: h, sommets, nombre, programme_sommets: ps, programme_pixels: pp, profondeur } = *self;
         if (image | ps | pp) & 0xff != 0 || sommets & 3 != 0 || l % 64 != 0 || !(1..=8192).contains(&l)
             || !(1..=8192).contains(&h) || nombre == 0 || nombre % 3 != 0 || nombre > 1 << 20
+            || profondeur.is_some_and(|z| z.tampon & 0xffff != 0 || l % 128 != 0)
         {
             return None;
         }
@@ -59,10 +77,21 @@ impl Dessin {
         m(&[paquet(0x28, 1), 1 << 31, 1 << 31, paquet(0x12, 0), 0]);
         m(&[paquet(0x58, 5), 1 << 29 | 1 << 27 | 1 << 23 | 1 << 22 | 1 << 18, u32::MAX, 0xff_ffff, 0, 0, 10]);
 
-        // Profondeur : aucune.
+        // Profondeur : flottants de 32 bits, sans resume (HTILE).
         pose(m, 0x2_8000, &[0, 0, 0, 2 | 2 << 2 | 2 << 4, 0]);
-        pose(m, 0x2_8038, &[0, 0]);
-        pose(m, 0x2_8800, &[0]);
+        match profondeur {
+            None => {
+                pose(m, 0x2_8038, &[0, 0]);
+                pose(m, 0x2_8800, &[0]);
+            }
+            Some(Profondeur { tampon: z, compare }) => {
+                let base = [(z >> 8) as u32, (z >> 40) as u32];
+                pose(m, 0x2_801c, &[(l - 1) | (h - 1) << 16]);
+                pose(m, 0x2_8038, &[3 | 8 << 4, 0, base[0], base[1], 0, 0, base[0], base[1], 0, 0]);
+                pose(m, 0x2_8068, &[l - 1, 0]);
+                pose(m, 0x2_8800, &[1 << 1 | 1 << 2 | if compare { 1 } else { 7 } << 4]);
+            }
+        }
         pose(m, 0x2_880c, &[1 << 4 | 1 << 15]);
 
         // Couleur : une image de 8 bits par canal, bleu en premier, lineaire.
@@ -156,7 +185,8 @@ mod materiel {
     use super::*;
     use super::super::acces::{jusqua, pause, Gpu};
     use super::super::calcul::{borne, ecrit, place};
-    use super::super::memoire::{MC, ZONE};
+    use super::super::espace::{Espace, Tables, ECRIT as INSCRIT, EXECUTE, LIT, PAGE};
+    use super::super::memoire::{decode_faute, HUB_GFX, MC, ZONE};
     use alloc::vec::Vec;
     use crate::kernel::timer::monotonic_ns;
 
@@ -180,8 +210,15 @@ mod materiel {
     const CIBLE: u64 = BASE + 0x4080;
     const PROGRAMMES: [u64; 2] = [BASE + 0x5000, BASE + 0x5100];
     const INITIAL: u64 = BASE + 0x6000;
+    /// Les commandes d'un client, puis les tables de son espace.
+    const TAMPON: u64 = BASE + 0x1_0000;
+    const TAMPON_OCTETS: u64 = 0x4000;
+    const TABLES: core::ops::Range<u64> = BASE + 0x2_0000..BASE + 0x6_0000;
+    const _: () = assert!(SAUTS + SAUTS_OCTETS <= TAMPON && TAMPON + TAMPON_OCTETS <= TABLES.start && TABLES.end <= 31 << 20);
     const IMAGE: u64 = 26 << 20;
     const POINTS: u64 = 27 << 20;
+    const PROFONDEUR: u64 = 28 << 20;
+    const _: () = assert!(PROFONDEUR + octets_profondeur(L, H) <= BASE);
     /// Rang de notre sonnette dans la page, celui de Linux.
     const SONNETTE: u32 = 0x116;
     const L: u32 = 512;
@@ -190,6 +227,9 @@ mod materiel {
     /// L'anneau, tant que l'essai dure.
     struct Anneau {
         g: Gpu,
+        /// Pour qui sont les dessins, et d'ou il voit la zone du pilote.
+        vmid: u32,
+        vue: u64,
         position: u64,
         numero: u32,
     }
@@ -305,7 +345,7 @@ mod materiel {
             // Les trois processeurs partent ensemble.
             g.ecrit(ME, 0);
             g.ecrit(super::super::calcul::MEC, 0);
-            let mut a = Anneau { g, position: 0, numero: 0 };
+            let mut a = Anneau { g, vmid: 0, vue: MC + ZONE, position: 0, numero: 0 };
             // L'etat que CLEAR_STATE rendra, puis le partage du moteur constant :
             // la premiere commande de Linux.
             let mut m = etat_initial();
@@ -375,25 +415,49 @@ mod materiel {
 
         /// Dessine `sommets` sur un fond connu.
         fn dessine(&mut self, sommets: &[Sommet]) -> Result<u64, &'static str> {
-            let g = self.g;
             for i in 0..(L * H) as u64 {
-                g.pose(IMAGE + 4 * i, FOND);
+                self.g.pose(IMAGE + 4 * i, FOND);
             }
+            self.ajoute(sommets, None)
+        }
+
+        /// Dessine `sommets` par-dessus l'image.
+        fn ajoute(&mut self, sommets: &[Sommet], profondeur: Option<Profondeur>) -> Result<u64, &'static str> {
+            let g = self.g;
             for (i, v) in sommets.iter().flatten().enumerate() {
                 g.pose(POINTS + 4 * i as u64, v.to_bits());
             }
             g.relit(POINTS);
             g.vidange();
-            let mc = MC + ZONE;
+            let vue = self.vue;
             let d = Dessin {
-                image: mc + IMAGE, largeur: L, hauteur: H, sommets: mc + POINTS, nombre: sommets.len() as u32,
-                programme_sommets: mc + PROGRAMMES[0], programme_pixels: mc + PROGRAMMES[1],
+                image: vue + IMAGE, largeur: L, hauteur: H, sommets: vue + POINTS, nombre: sommets.len() as u32,
+                programme_sommets: vue + PROGRAMMES[0], programme_pixels: vue + PROGRAMMES[1], profondeur,
             };
             let mut m = Vec::with_capacity(512);
             d.commandes(|v| m.extend_from_slice(v)).ok_or("dessin")?;
-            let ns = self.soumet(&m, 500)?;
+            let ns = self.execute(m)?;
             g.relecture();
             Ok(ns)
+        }
+
+        /// Execute des commandes pour leur proprietaire. Celles d'un client
+        /// restent dans sa memoire : l'anneau ne fait que les designer.
+        fn execute(&mut self, mut m: Vec<u32>) -> Result<u64, &'static str> {
+            if self.vmid == 0 {
+                return self.soumet(&m, 500);
+            }
+            m.resize(m.len().next_multiple_of(8), VIDE);
+            if 4 * m.len() as u64 > TAMPON_OCTETS {
+                return Err("trop-long");
+            }
+            for (i, v) in m.iter().enumerate() {
+                self.g.pose(TAMPON + 4 * i as u64, *v);
+            }
+            self.g.relit(TAMPON);
+            self.g.vidange();
+            let ou = self.vue + TAMPON;
+            self.soumet(&[paquet(0x3f, 2), ou as u32, (ou >> 32) as u32, m.len() as u32 | self.vmid << 24], 500)
         }
     }
 
@@ -499,8 +563,154 @@ mod materiel {
         }
         crate::serial_println!("BOUCHAUD_AMD_TRIANGLE degrade ecart_max={}", pire);
         if pire > 1 { return Err("degrade-faux"); }
+        points += profondeur(&mut a, &triangles[1..])?;
+        points += client(&mut a, &triangles[1..])?;
         arrete(g);
-        Ok((triangles.len() as u32 + 2, points, duree))
+        Ok((3 * triangles.len() as u32 + 4, points, duree))
+    }
+
+    /// Les tables d'un espace, dans la zone du pilote.
+    struct Pages { g: Gpu, base: u64, libre: u64 }
+    impl Tables for Pages {
+        fn lit(&self, a: u64) -> u64 {
+            let o = a - self.base;
+            self.g.relit(o) as u64 | (self.g.relit(o + 4) as u64) << 32
+        }
+        fn ecrit(&mut self, a: u64, v: u64) {
+            let o = a - self.base;
+            self.g.pose(o, v as u32);
+            self.g.pose(o + 4, (v >> 32) as u32);
+        }
+        fn prend(&mut self) -> Option<u64> {
+            let o = self.libre;
+            if o >= TABLES.end { return None; }
+            self.libre += PAGE;
+            for i in (0..PAGE).step_by(4) { self.g.pose(o + i, 0); }
+            Some(self.base + o)
+        }
+    }
+
+    /// Le meme dessin, par un client qui n'a que son espace d'adresses. Puis il
+    /// sort de chez lui de trois facons : chacune doit fauter sous son nom, ne
+    /// rien changer, et laisser l'anneau en marche.
+    fn client(a: &mut Anneau, triangles: &[([(i32, i32); 3], u32)]) -> Result<u32, &'static str> {
+        const VMID: u32 = 1;
+        // Sa vue de la zone, loin de toute adresse du noyau.
+        const VUE: u64 = 0x12_3400_0000;
+        let g = a.g;
+        let mut t = Pages { g, base: HUB_GFX.base(g) + ZONE, libre: TABLES.start };
+        let mut e = Espace::neuf(&mut t).ok_or("plus-de-tables")?;
+        let image = 4 * (L * H) as u64;
+        for (o, octets, droits) in [
+            (IMAGE, image, LIT | INSCRIT), (PROFONDEUR, octets_profondeur(L, H), LIT | INSCRIT),
+            (POINTS, 1 << 20, LIT), (PROGRAMMES[0], PAGE, LIT | EXECUTE), (TAMPON, TAMPON_OCTETS, LIT),
+        ] {
+            let cible = t.base + o;
+            e.projette(&mut t, VUE + o, octets, cible, droits)?;
+        }
+        g.relit(TABLES.start);
+        g.vidange();
+        HUB_GFX.efface_faute(g);
+        HUB_GFX.installe(g, VMID, e.racine())?;
+        (a.vmid, a.vue) = (VMID, VUE);
+        let points = profondeur(a, triangles)?;
+        if let Some((statut, adresse)) = HUB_GFX.faute(g) {
+            crate::serial_println!("BOUCHAUD_AMD_CLIENT faute_imprevue={:?} adresse={:#x}", decode_faute(statut), adresse);
+            return Err("faute-imprevue");
+        }
+        g.pose(CIBLE, 0x5afe_5afe);
+        let temoin = g.relit(POINTS);
+        g.vidange();
+        for (nom, ou, cause) in [
+            ("page-fermee", VUE + CIBLE, "page-absente"),
+            ("adresse-du-noyau", MC + ZONE + CIBLE, "page-absente"),
+            ("lecture-seule", VUE + POINTS, "ecriture-interdite"),
+        ] {
+            HUB_GFX.efface_faute(g);
+            let issue = a.execute(ecrit(ou, 0xbad0_bad0).to_vec());
+            g.relecture();
+            let faute = HUB_GFX.faute(g).map(|(s, p)| (decode_faute(s), p));
+            crate::serial_println!("BOUCHAUD_AMD_CLIENT essai={} issue={:?} faute={:x?}", nom, issue, faute);
+            issue?;
+            if g.relit(CIBLE) != 0x5afe_5afe || g.relit(POINTS) != temoin {
+                return Err("client-sorti");
+            }
+            if !faute.is_some_and(|(f, p)| f.vmid == VMID && f.ecriture && f.cause == cause && p == ou & !0xfff) {
+                return Err("faute-mal-nommee");
+            }
+        }
+        HUB_GFX.efface_faute(g);
+        // Il dessine encore, puis son espace se ferme.
+        let points = points + profondeur(a, &triangles[..40])?;
+        (a.vmid, a.vue) = (0, MC + ZONE);
+        HUB_GFX.ferme(g, VMID)?;
+        crate::serial_println!("BOUCHAUD_AMD_CLIENT vmid={} tables={} refus=3 anneau=vivant", VMID, e.tables().len());
+        Ok(points)
+    }
+
+    /// Les memes triangles, inclines : le plus proche gagne en chaque point,
+    /// quel que soit l'ordre du dessin. Rend le nombre de points compares.
+    fn profondeur(a: &mut Anneau, triangles: &[([(i32, i32); 3], u32)]) -> Result<u32, &'static str> {
+        let g = a.g;
+        const LOIN: f64 = 1.0;
+        let tampon = a.vue + PROFONDEUR;
+        // Deux triangles couvrent l'image : fond connu, profondeur la plus lointaine.
+        let (l, h) = (256 * L as i32, 256 * H as i32);
+        let couleur = |c: u32| [16, 8, 0, 24].map(|b| (c >> b & 0xff) as f32 / 255.0);
+        let fond: Vec<Sommet> = [(0, 0), (l, 0), (0, h), (l, 0), (l, h), (0, h)].map(|p| {
+            let mut s = sommet(p, couleur(FOND));
+            s[2] = LOIN as f32;
+            s
+        }).to_vec();
+        // La profondeur d'un coin ne depend que de sa place : 3 a 15 seiziemes.
+        let z = |i: usize, k: usize| (3 + (7 * i + 5 * k) % 13) as f64 / 16.0;
+        let sommets: Vec<Sommet> = triangles.iter().enumerate().flat_map(|(i, (t, c))| {
+            core::array::from_fn::<_, 3, _>(|k| {
+                let mut s = sommet(t[k], couleur(*c));
+                s[2] = z(i, k) as f32;
+                s
+            })
+        }).collect();
+        a.ajoute(&fond, Some(Profondeur { tampon, compare: false }))?;
+        let ns = a.ajoute(&sommets, Some(Profondeur { tampon, compare: true }))?;
+        let (mut faux, mut indecis, mut couverts) = (0u32, 0u32, 0u32);
+        for y in 0..H as i32 {
+            for x in 0..L as i32 {
+                // Les deux profondeurs les plus proches : trop voisines, le
+                // materiel et le calcul peuvent departager autrement.
+                let (mut premier, mut second) = ((LOIN, FOND), LOIN);
+                for (i, (t, c)) in triangles.iter().enumerate() {
+                    if !couvre(t, x, y) { continue; }
+                    let p = (256 * x + 128, 256 * y + 128);
+                    let aire = |a: (i32, i32), b: (i32, i32), c: (i32, i32)| (b.0 - a.0) as i64 * (c.1 - a.1) as i64 - (b.1 - a.1) as i64 * (c.0 - a.0) as i64;
+                    let poids = [aire(p, t[1], t[2]), aire(p, t[2], t[0]), aire(p, t[0], t[1])];
+                    let v = (0..3).map(|k| poids[k] as f64 * z(i, k)).sum::<f64>() / aire(t[0], t[1], t[2]) as f64;
+                    if v < premier.0 {
+                        second = premier.0;
+                        premier = (v, *c);
+                    } else if v < second {
+                        second = v;
+                    }
+                }
+                if premier.1 != FOND { couverts += 1; }
+                if second - premier.0 < 1e-4 && premier.1 != FOND {
+                    indecis += 1;
+                    continue;
+                }
+                let lu = g.relit(IMAGE + 4 * (y as u64 * L as u64 + x as u64));
+                if lu != premier.1 {
+                    if faux < 8 {
+                        crate::serial_println!("BOUCHAUD_AMD_PROFONDEUR faux x={} y={} lu={:#x} attendu={:#x} z={}/{}", x, y, lu, premier.1, (premier.0 * 1e6) as u32, (second * 1e6) as u32);
+                    }
+                    faux += 1;
+                }
+            }
+        }
+        crate::serial_println!("BOUCHAUD_AMD_PROFONDEUR triangles={} couverts={} indecis={} faux={} ns={}", triangles.len(), couverts, indecis, faux, ns);
+        if faux != 0 { return Err("profondeur-fausse"); }
+        // Une preuve qui ecarte trop de points n'en est pas une.
+        if indecis > L * H / 100 { return Err("profondeur-indecise"); }
+        Ok(L * H - indecis)
     }
 }
 
@@ -510,7 +720,7 @@ mod tests {
 
     const D: Dessin = Dessin {
         image: 0xf4_0000_0000, largeur: 512, hauteur: 256, sommets: 0xf4_0010_0000, nombre: 3,
-        programme_sommets: 0xf4_0020_0000, programme_pixels: 0xf4_0020_0100,
+        programme_sommets: 0xf4_0020_0000, programme_pixels: 0xf4_0020_0100, profondeur: None,
     };
 
     fn mots(d: Dessin) -> Option<Vec<u32>> {
@@ -553,9 +763,24 @@ mod tests {
     }
 
     #[test]
+    fn profondeur_de_reference() {
+        let z = |compare| Dessin { profondeur: Some(Profondeur { tampon: 0xf4_0120_0000, compare }), ..D };
+        let m = mots(z(true)).unwrap();
+        let r = parcourt(&m);
+        let lit = |a: u32| r.iter().rev().find(|x| x.0 == a).unwrap().1;
+        assert_eq!((lit(0x2_8038), lit(0x2_8040), lit(0x2_8044), lit(0x2_8050)), (0x83, 0xf401_2000, 0, 0xf401_2000));
+        assert_eq!((lit(0x2_801c), lit(0x2_8068), lit(0x2_8800)), (0xff_01ff, 511, 0x16));
+        assert_eq!(parcourt(&mots(z(false)).unwrap()).iter().rev().find(|x| x.0 == 0x2_8800).unwrap().1, 0x76);
+        assert!(m.len() + 8 <= 2048);
+        assert_eq!(octets_profondeur(512, 256), 512 * 1024);
+    }
+
+    #[test]
     fn dessins_refuses() {
         for d in [Dessin { image: D.image + 128, ..D }, Dessin { largeur: 500, ..D }, Dessin { hauteur: 0, ..D },
-                  Dessin { nombre: 4, ..D }, Dessin { nombre: 0, ..D }, Dessin { programme_pixels: 0x80, ..D }] {
+                  Dessin { nombre: 4, ..D }, Dessin { nombre: 0, ..D }, Dessin { programme_pixels: 0x80, ..D },
+                  Dessin { profondeur: Some(Profondeur { tampon: 0x100, compare: true }), ..D },
+                  Dessin { largeur: 192, profondeur: Some(Profondeur { tampon: 0, compare: true }), ..D }] {
             assert!(mots(d).is_none());
         }
     }
