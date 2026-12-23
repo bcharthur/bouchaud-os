@@ -2626,7 +2626,11 @@ fn reste_du_fond(zones: &[Rect], gpu: &[crate::drivers::composition_gpu::R]) -> 
 fn fond_visible(wins: &[Win], zones: &mut [Rect; fond_anime::ZONES_MAX + 1], n: &mut usize) -> bool {
     let coins = |r: Rect| (r.x, r.y, r.x + r.largeur as i32, r.y + r.hauteur as i32);
     let (l, h) = (fb::width() as i32, fb::height() as i32);
-    let bande = (0, fond_anime::MARGE_HAUT as i32, l, h - fond_anime::MARGE_BAS as i32);
+    // La scene bouge jusqu'aux bords, sous la barre et le Dock compris ; la soie
+    // est immobile dans ses marges.
+    let bande = if crate::gui::atelier::fond_frame::active() { (0, 0, l, h) } else {
+        (0, fond_anime::MARGE_HAUT as i32, l, h - fond_anime::MARGE_BAS as i32)
+    };
     let (wx, wy, ww, wh) = widgets::widget_rect();
     let widget = Rect::neuf(wx as i32, wy as i32, ww as u32, wh as u32);
     let fenetres = || wins.iter().filter(|w| !w.min)
