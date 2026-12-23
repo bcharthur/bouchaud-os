@@ -185,23 +185,19 @@ mod materiel {
         }
         if etape == 13 {
             let mut issue = Err("jamais-essaye");
-            // Sans rien de plus ; seuils des files d'entree a leur valeur de
-            // depart ; reglages d'usine du bloc et diffusion a toutes les unites.
+            // Tous ensemble ; l'un apres l'autre, ME d'abord ; comme le premier
+            // avec le moteur de calcul fige et le delai de lecture au maximum.
             // (Deja refutes sur la carte : horloges et memoires jamais en
-            // sommeil, microcodes remis pendant l'arret.)
+            // sommeil, microcodes remis pendant l'arret, seuils des files,
+            // reglages d'usine communs, diffusion a toutes les unites.)
+            const ME: u32 = 1 << 28 | 3 << 20 | 1 << 8;
+            const PFP: u32 = 1 << 26 | 3 << 18 | 1 << 6;
             for reglage in 0..3u8 {
-                issue = triangle::essaie(g, || {
-                    let (bas, haut) = (GC_SEG0 as usize, GC_SEG1 as usize);
-                    if reglage >= 1 {
-                        for (r, v) in [(0x1bc, 0x3010), (0x1bd, 0x10), (0x1d5, 0x3010_1010), (0x1d6, 0x4040_3030), (0x1d7, 0x80_4000), (0x1d8, 0x2b16), (0x1d9, 0x8040)] {
-                            g.ecrit(bas + r, v);
-                        }
-                    }
-                    if reglage >= 2 {
-                        g.ecrit(haut + 0x2200, 0xe000_0000);
-                        g.ecrit(bas + 0x11b7, 0x1ff);
-                        g.ecrit(haut + 0x5a04, 0);
-                        g.ecrit(haut + 0x5a05, 0x2544_c382);
+                let ordre: &[u32] = if reglage == 1 { &[ME, PFP, triangle::ARRETS & !ME & !PFP] } else { &[triangle::ARRETS] };
+                issue = triangle::essaie(g, ordre, || {
+                    if reglage == 2 {
+                        g.maj(GC_SEG0 as usize + 0x8d, 5 << 28, 5 << 28);
+                        g.maj(GC_SEG0 as usize, 0xff, 0xff);
                     }
                     Ok(())
                 });
