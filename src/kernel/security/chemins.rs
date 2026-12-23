@@ -107,15 +107,36 @@ pub fn sous_arbre(path: &str, root: &str) -> bool {
 // Les noms se cherchent a TOUT niveau du chemin : renommer un dossier parent
 // n'ouvre rien.
 
+/// BOUCHAUD_ECRAN_PRIVE_V1 : `xbridge` range l'ecran X de RustRover et des
+/// logiciels du systeme a partir de ce numero ; au-dessous, les applications
+/// installees. Qui se connecte a un ecran X y lit le clavier et y tape : sans
+/// cette separation, une application ecrivait dans le terminal de l'IDE.
+pub const PREMIER_ECRAN_PRIVE: u32 = 64;
+
+/// Prise, tampon d'image ou verrou d'un ecran X prive. Aussi pour le nom
+/// abstrait que Xvfb ouvre a cote de sa prise.
+pub fn ecran_prive(path: &str) -> bool {
+    ["/tmp/.X11-unix/X", "/tmp/xfb/"].iter().any(|r| path.strip_prefix(r).is_some_and(|reste| {
+        let fin = reste.bytes().position(|c| !c.is_ascii_digit()).unwrap_or(reste.len());
+        // Un numero hors de `u32` n'est celui d'aucun ecran : refuse aussi.
+        fin > 0 && reste[..fin].parse::<u32>().map_or(true, |n| n >= PREMIER_ECRAN_PRIVE)
+    }))
+}
+
 /// Les identifiants et la vie privee de l'utilisateur.
 pub fn secret(path: &str) -> bool {
     if ["/persist/.bouchaud", PROFIL_NAVIGATEUR, MAGASIN_DU_CHROME].iter().any(|r| sous_arbre(path, r)) {
         return true;
     }
+    if ecran_prive(path) {
+        return true;
+    }
     let mut avant = "";
     path.split('/').any(|nom| {
         let trouve = matches!(nom, ".ssh" | ".gnupg" | ".claude" | ".claude.json" | ".codex" | ".git-credentials"
-            | ".credentials.json" | ".netrc" | ".aws" | ".kube" | ".docker")
+            | ".credentials.json" | ".netrc" | ".aws" | ".kube" | ".docker"
+            // Une commande tapee contient souvent un jeton.
+            | ".ash_history" | ".bash_history" | ".zsh_history" | ".python_history" | ".npmrc" | ".pypirc")
             || matches!((avant, nom), (".config", "gh") | ("git", "credentials") | ("gh", "hosts.yml")
                 | (".cargo", "credentials") | (".cargo", "credentials.toml"));
         avant = nom;
@@ -129,12 +150,16 @@ pub fn reserve_au_systeme(path: &str) -> bool {
     ["/bin", "/sbin", "/lib", "/lib64", "/usr", "/etc", "/boot", "/home/atelier/.logiciels", "/home/atelier/.paquets",
         // Les projets : `build.rs`, un script ou un source partiraient avec les
         // droits de qui compile.
-        "/home/atelier/bouchaud-os", "/home/atelier/RustroverProjects"]
+        "/home/atelier/bouchaud-os", "/home/atelier/RustroverProjects",
+        // Les greffons de l'IDE tournent avec ses droits.
+        "/home/atelier/.cache/JetBrains"]
         .iter()
         .any(|r| sous_arbre(path, r))
         || path.split('/').any(|nom| matches!(nom, ".bashrc" | ".bash_profile" | ".bash_login" | ".profile" | ".zshrc" | ".gitconfig"
             // Crochets de Git, reglages de Cargo : executes par un autre.
-            | ".git" | ".cargo"))
+            | ".git" | ".cargo" | ".rustup" | ".ashrc" | ".zprofile" | ".zshenv" | "JetBrains"))
+        // Renommer ces dossiers sortirait les ecrans prives de la regle.
+        || path == "/tmp/xfb" || path == "/tmp/.X11-unix"
         || path.contains("/.local/bin/") || path.ends_with("/.local/bin") || path.ends_with("/.local")
         // Le dossier lui-meme : le remplacer remplacerait ce qu'il contient.
         || path.ends_with("/.config") || path.ends_with("/.config/git") || path.contains("/.config/git/")

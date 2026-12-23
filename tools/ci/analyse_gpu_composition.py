@@ -45,7 +45,8 @@ def decode_mire(capture, ox, oy, zw, zh):
     im = im.crop(bb)
     px = im.load()
     W, H = im.size
-    exacts = faux = blancs = 0
+    exacts = blancs = 0
+    faux = []
     for y in range(oy, min(oy + zh, H)):
         for x in range(ox, min(ox + zw, W)):
             r, g, b = px[x, y]
@@ -57,8 +58,29 @@ def decode_mire(capture, ox, oy, zw, zh):
             if (r, g, b) == attendu:
                 exacts += 1
             else:
-                faux += 1
+                faux.append((sx, sy))
     return exacts, faux, blancs
+
+
+RAYON = 10  # `windowing::geometry::WINDOW_RADIUS`
+
+
+def coins_bas(faux, zw, zh):
+    """Les pixels faux sont-ils l'arrondi des deux coins bas, et rien d'autre ?
+
+    Rend le nombre de pixels de l'arrondi, ou None. Il doit exister, etre le
+    meme a gauche et a droite, et laisser intact tout ce qui est a l'interieur
+    de l'arc : un pixel perdu ailleurs reste une faute.
+    """
+    gauche = {(x, zh - 1 - y) for x, y in faux if x < RAYON}
+    droite = {(zw - 1 - x, zh - 1 - y) for x, y in faux if x >= zw - RAYON}
+    if len(gauche) + len(droite) != len(faux) or gauche != droite or (0, 0) not in gauche:
+        return None
+    # Distance du bord proche du pixel au centre de l'arc : au-dela de l'arc,
+    # a un pixel de lissage pres.
+    dehors = all(x < RAYON and y < RAYON and
+                 (RAYON - x) ** 2 + (RAYON - y) ** 2 > (RAYON - 1) ** 2 for x, y in gauche)
+    return len(faux) if dehors else None
 
 
 def mire(serie, capture):
@@ -83,8 +105,12 @@ def mire(serie, capture):
     total = zw * zh
     # Le carre mobile (32x32) et le curseur sont blancs ; tout le reste doit
     # etre le pixel EXACT de la surface.
-    ok = faux == 0 and exacts >= total - 2 * 32 * 32 - 22 * 14
-    print(f"MIRE_{'OK' if ok else 'ECHEC'} zone={zw}x{zh}@{ox},{oy} exacts={exacts} faux={faux} blancs={blancs} total={total}")
+    # Une fenetre non maximisee a ses coins bas arrondis.
+    arrondi = coins_bas(faux, zw, zh)
+    ok = arrondi is not None and exacts >= total - arrondi - 2 * 32 * 32 - 22 * 14
+    print(f"MIRE_{'OK' if ok else 'ECHEC'} zone={zw}x{zh}@{ox},{oy} exacts={exacts} faux={len(faux)} arrondi={arrondi} blancs={blancs} total={total}")
+    if arrondi is None:
+        print(f"MIRE_FAUX {faux[:12]}")
     return 0 if ok else 1
 
 

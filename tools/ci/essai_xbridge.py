@@ -174,7 +174,7 @@ def dedans(racine):
     def touche(code, unicode=0, mods=0):
         envoie(0x103, struct.pack("<IIIII", 1, code, mods, unicode, 1))
 
-    x = X(racine + "/tmp/.X11-unix/X0")
+    x = X(racine + "/tmp/.X11-unix/X64")
     time.sleep(0.3)
     # Deux dessins separes sur la vraie surface XWD. Verifier le rectangle
     # GUI et les pixels, sans supposer la position initiale du curseur X.
@@ -269,8 +269,8 @@ def dedans(racine):
         atexit.register(q.terminate)
         la2.close()
         pret = next((ligne for ligne in q.stderr if "XBRIDGE_PRET" in ligne), "")
-        assert " ecran=1 " in pret, pret or "seconde application refusee"
-        y = X(racine + "/tmp/.X11-unix/X1")
+        assert " ecran=65 " in pret, pret or "seconde application refusee"
+        y = X(racine + "/tmp/.X11-unix/X65")
         x.copie(b"premiere")
         assert recoit(7) == b"premiere"
         y.copie(b"seconde")

@@ -800,6 +800,12 @@ pub fn ecrit_octets(fd: i32, data: &[u8]) -> i64 {
 
 /// `verrou_tenu` : l'appelant tient deja `ECRITURES_CREUX` (ecriture par
 /// tranches d'un `memfd` creux) ; ce verrou dormant n'est pas reentrant.
+/// BOUCHAUD_FRONTIERES_V1 : le droit d'ecrire se juge a l'ouverture ; un
+/// fichier ouvert en lecture seule ne s'ecrit ni ne se tronque ensuite.
+fn fichier_en_lecture_seule(desc: &FileDesc) -> bool {
+    matches!(desc.kind, FdKind::File(_)) && desc.flags & O_ACCMODE == 0
+}
+
 fn ecrit_octets_interne(fd: i32, data: &[u8], verrou_tenu: bool) -> i64 {
     let count = data.len();
     if count == 0 {
@@ -809,6 +815,7 @@ fn ecrit_octets_interne(fd: i32, data: &[u8], verrou_tenu: bool) -> i64 {
     // CPU-local and each descriptor/object supplies its own synchronisation.
     let process = crate::kernel::abi::processus_courant();
     let kind = match process.files.lock().get(fd) {
+        Some(desc) if fichier_en_lecture_seule(desc) => return -errno::EBADF,
         Some(desc) => desc.kind.clone(),
         None => return -errno::EBADF,
     };
@@ -1249,6 +1256,8 @@ pub fn sys_sendfile(out_fd: i32, in_fd: i32, offset_ptr: u64, count: usize) -> i
         return 0;
     }
     let voulu = core::cmp::min(count, total - depart);
+    // Ce qu'une projection partagee a ecrit, comme `read`.
+    crate::kernel::partage::coherence_avant_lecture(node);
 
     // Par tranches : `count` vient de l'application et peut valoir la taille
     // entiere d'une reponse HTTP. Une seule allocation de cette taille dans le
@@ -1290,6 +1299,49 @@ pub fn sys_sendfile(out_fd: i32, in_fd: i32, offset_ptr: u64, count: usize) -> i
     }
 
     envoyes as i64
+}
+
+/// `copy_file_range` (BOUCHAUD_COPY_FILE_RANGE_V1), par le chemin de `sendfile`.
+/// Java et `cp` l'essaient a chaque fichier copie. Une position explicite en
+/// destination rend EOPNOTSUPP, que Linux permet : l'appelant copie lui-meme.
+pub fn sys_copy_file_range(entree: i32, pos_entree: u64, sortie: i32, pos_sortie: u64, count: usize, options: u64) -> i64 {
+    // Une copie partielle est permise, l'appelant reprend : le processus reste
+    // interruptible entre deux.
+    const MAX: usize = 16 << 20;
+    if options != 0 {
+        return -errno::EINVAL;
+    }
+    let process = task::current_process();
+    let decrit = |fd: i32| process.files.lock().get(fd).map(|d| (d.kind.clone(), d.position(), d.flags));
+    let (Some((source, lue, mode_e)), Some((cible, ecrite, mode_s))) = (decrit(entree), decrit(sortie)) else {
+        return -errno::EBADF;
+    };
+    let (source, cible) = match (source, cible) {
+        (FdKind::File(s), FdKind::File(c)) => (s, c),
+        (FdKind::Dir(_) | FdKind::DossierMonte(_), _) | (_, FdKind::Dir(_) | FdKind::DossierMonte(_)) => return -errno::EISDIR,
+        _ => return -errno::EINVAL,
+    };
+    if mode_e & 3 == 1 || mode_s & 3 == 0 || mode_s & O_APPEND != 0 {
+        return -errno::EBADF;
+    }
+    if pos_sortie != 0 {
+        return -errno::ENOTSUP;
+    }
+    let count = count.min(MAX);
+    if source == cible {
+        let de = if pos_entree != 0 {
+            match user_read_u64(pos_entree) {
+                Some(v) => v as usize,
+                None => return -errno::EFAULT,
+            }
+        } else {
+            lue
+        };
+        if de < ecrite.saturating_add(count) && ecrite < de.saturating_add(count) {
+            return -errno::EINVAL;
+        }
+    }
+    sys_sendfile(sortie, entree, pos_entree, count)
 }
 
 /// `pread64`.
@@ -1349,6 +1401,7 @@ pub fn sys_pwrite(fd: i32, buffer: u64, count: usize, offset: i64) -> i64 {
     let offset = offset as usize;
     let process = task::current_process();
     let kind = match process.files.lock().get(fd) {
+        Some(desc) if fichier_en_lecture_seule(desc) => return -errno::EBADF,
         Some(desc) => desc.kind.clone(),
         None => return -errno::EBADF,
     };
@@ -3210,7 +3263,7 @@ pub fn sys_ftruncate(fd: i32, length: usize) -> i64 {
     let process = task::current_process();
     let node = match process.files.lock().get(fd) {
         Some(desc) => match desc.kind {
-            FdKind::File(node) => node,
+            FdKind::File(node) if !fichier_en_lecture_seule(desc) => node,
             _ => return -errno::EINVAL,
         },
         None => return -errno::EBADF,
@@ -3219,6 +3272,56 @@ pub fn sys_ftruncate(fd: i32, length: usize) -> i64 {
         return -errno::EROFS;
     }
     retaille(node, length)
+}
+
+/// `fallocate` (BOUCHAUD_FALLOCATE_V1), mode ordinaire : la place est prise
+/// maintenant, le contenu present n'est pas touche, le fichier ne raccourcit
+/// jamais. Un fichier creux ne reserve rien en grandissant : EOPNOTSUPP plutot
+/// qu'une promesse fausse, comme pour les autres modes.
+pub fn sys_fallocate(fd: i32, mode: u32, debut: i64, longueur: i64) -> i64 {
+    let process = task::current_process();
+    let (kind, flags) = match process.files.lock().get(fd) {
+        Some(desc) => (desc.kind.clone(), desc.flags),
+        None => return -errno::EBADF,
+    };
+    if debut < 0 || longueur <= 0 {
+        return -errno::EINVAL;
+    }
+    if mode != 0 {
+        return -errno::ENOTSUP;
+    }
+    let node = match kind {
+        // Le sens d'un tube est dans son type, pas dans ses drapeaux.
+        FdKind::Pipe(_, false) => return -errno::ESPIPE,
+        FdKind::Pipe(_, true) => return -errno::EBADF,
+        _ if flags & 3 == 0 => return -errno::EBADF,
+        FdKind::File(node) => node,
+        _ => return -errno::ENODEV,
+    };
+    let Some(fin) = debut.checked_add(longueur) else { return -errno::EFBIG };
+    if fin as u64 > ramfs::MAX_CREUX as u64 {
+        return -errno::EFBIG;
+    }
+    let fin = fin as usize;
+    if !crate::fs::atelier::rend_modifiable(node) {
+        return -errno::EROFS;
+    }
+    // Meme ordre que `retaille` : ce verrou, puis `fs`. Taille lue et changee
+    // sous une seule prise : une ecriture concurrente n'est jamais coupee.
+    let _ecriture = ECRITURES_CREUX.lock();
+    let mut fs = ramfs::fs();
+    if fs.nodes[node].creux != 0 || fin > ramfs::SEUIL_GROS {
+        return -errno::ENOTSUP;
+    }
+    let content = &mut fs.nodes[node].content;
+    if content.len() < fin {
+        if content.try_reserve(fin - content.len()).is_err() {
+            return -errno::ENOSPC;
+        }
+        content.resize(fin, 0);
+        fs.touche(node);
+    }
+    0
 }
 
 // --- ioctl -------------------------------------------------------------------

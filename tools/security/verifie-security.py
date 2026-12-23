@@ -46,7 +46,8 @@ contracts = [
     ("pub mod security;", "src/kernel/mod.rs", kernel),
     ("BOUCHAUD_SECURITY_V1", "src/arch/x86_64/usermode.rs", usermode),
     ("security::syscall::gate", "src/arch/x86_64/usermode.rs", usermode),
-    ("security::syscall::after_syscall", "src/arch/x86_64/usermode.rs", usermode),
+    ("""security::policy::inherit(parent_pid, pid);
+    task::register(child_task);""", "child confined before it can run", proc_rs),
     ("security::execution::authorize_node", "src/kernel/process/exec.rs", exec_rs),
     ("canonical_from_node", "kernel-side canonical exec path", security),
     ("canonical_from_base", "pure canonical path engine", security),

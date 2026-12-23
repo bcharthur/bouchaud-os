@@ -158,6 +158,7 @@ struct bo_graphics_state { bo_u32 flags; bo_u32 measured_mhz; bo_u64 frames; bo_
 #define BO_GFX_FLIP_FAULT       (1u << 5)
 #define BO_GFX_GPU_COPIES       (1u << 6)
 #define BO_GFX_UNDERFLOW        (1u << 7)  /* sticky until BO_GFX_CLEAR */
+#define BO_GFX_PERSIST_READY    (1u << 8)  /* /persist faithfully mounted: a mark read there is true */
 struct bo_graphics_load  { bo_u32 pid; bo_u32 parent; bo_u32 flags; bo_u32 threads;
                            bo_u64 cpu_ns; bo_u64 switches; bo_u64 burst_ns; };
 #define BO_GFX_LOAD_WINDOW      (1u << 0)  /* root process of an open window */
@@ -171,5 +172,6 @@ struct bo_graphics_load  { bo_u32 pid; bo_u32 parent; bo_u32 flags; bo_u32 threa
 #define BO_GFX_FIRMWARE  5   /* back to the firmware mode */
 #define BO_GFX_CLEAR     6   /* clear the underflow witnesses */
 #define BO_GFX_CLASS     7   /* a = pid of a window family, b = 1 graphics, 0 compute */
+#define BO_GFX_SHOW      8   /* the screen is settled: the desktop may appear */
 
 #endif

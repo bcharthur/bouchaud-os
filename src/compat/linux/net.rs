@@ -106,6 +106,24 @@ pub struct EcouteLocale {
     attente: alloc::collections::VecDeque<FileDesc>,
     cle: usize,
     auteur: (u32, u32, u32),
+    /// Ouverte par un processus qui detient `SECRETS`.
+    secrets: bool,
+}
+
+/// BOUCHAUD_FRONTIERES_V1 : une application installee n'atteint ni l'ecran X de
+/// l'IDE, ni ses services locaux. Les roles sandboxes du navigateur ont leurs
+/// propres portes (sockets passees par le courtier, page sur `127.0.0.1`).
+fn sans_secrets() -> bool {
+    use crate::kernel::security::{capability::Capabilities, policy, profile};
+    let s = policy::current();
+    !s.capabilities.contains(Capabilities::SECRETS) && !profile::sandboxe(s.profile)
+}
+
+/// Prendre le nom abstrait d'un ecran prive serait se faire passer pour lui.
+fn nom_abstrait_reserve(nom: &[u8]) -> bool {
+    nom.first() == Some(&0)
+        && core::str::from_utf8(&nom[1..]).is_ok_and(crate::kernel::security::chemins::ecran_prive)
+        && sans_secrets()
 }
 
 /// L'identite que `SO_PEERCRED` montrera a l'autre bout.
@@ -494,6 +512,7 @@ pub fn sys_bind(fd: i32, addr: u64, len: usize) -> i64 {
     if let Some(nom) = lit_nom_unix(addr, len) {
         if !state.lock().unix { return -errno::EAFNOSUPPORT; }
         if state.lock().unix_nom.is_some() { return -errno::EINVAL; }
+        if nom_abstrait_reserve(&nom) { return -errno::EACCES; }
         let mut prise = 0;
         if nom.first().is_some_and(|&o| o != 0) {
             use core::sync::atomic::{AtomicU64, Ordering};
@@ -1707,6 +1726,11 @@ pub fn sys_socketpair(_domain: u32, kind: u32, _protocol: u32, out: u64) -> i64 
 /// de la table des descripteurs sous celui de l'ecouteur.
 fn connecte_local(fd: i32, state: &Arc<SpinLock<SocketState>>, nom: AdresseLocale) -> i64 {
     let Some(ecoute) = ecouteur_vivant(&nom) else { return -errno::ECONNREFUSED };
+    if ecoute.lock().secrets && sans_secrets() {
+        let (pid, uid, _) = identite_courante();
+        crate::kernel::security::audit::deny(pid, uid, "connect-secrets", ecoute.lock().auteur.0 as u64);
+        return -errno::EACCES;
+    }
     {
         let mut e = ecoute.lock();
         if e.attente.len() + e.reservations >= e.capacite { return -errno::ECONNREFUSED; }
@@ -1780,6 +1804,8 @@ pub fn sys_listen(fd: i32, backlog: i32) -> i64 {
         attente: alloc::collections::VecDeque::new(),
         cle: crate::kernel::fd::cle_de(&state),
         auteur: identite_courante(),
+        secrets: crate::kernel::security::policy::current().capabilities
+            .contains(crate::kernel::security::capability::Capabilities::SECRETS),
     }));
     {
         let mut registre = ECOUTEURS_LOCAUX.lock();

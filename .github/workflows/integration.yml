@@ -41,6 +41,9 @@ concurrency:
 jobs:
   gate:
     name: integration / gate
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     outputs:
       run: ${{ steps.gate.outputs.run }}
@@ -58,6 +61,7 @@ jobs:
       - name: Classer les changements
         id: classify
         env:
+          GH_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.sha }}
           SUITE: ${{ inputs.suite || 'auto' }}
@@ -78,7 +82,7 @@ jobs:
           if [ "$EVENT" = workflow_dispatch ] || [ "$SUITE" = all ] || [ "$SUITE" = kernel ]; then
             python3 tools/ci/classify_changes.py --head "$HEAD_SHA" --all
           else
-            python3 tools/ci/classify_changes.py --base "$BASE_SHA" --head "$HEAD_SHA"
+            python3 tools/ci/classify_changes.py --base "$BASE_SHA" --head "$HEAD_SHA" --main-depuis-vert integration.yml
           fi
 
       # La decision vient APRES le classement : elle en depend.

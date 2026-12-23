@@ -57,6 +57,14 @@ pub(crate) fn publie(wins: &[Win]) {
     *INSTANTANE.lock() = texte.into_bytes();
 }
 
+/// Le titre de la fenetre qui recoit le clavier, a une demi-seconde pres : la
+/// plus haute qui ne soit pas reduite. Le banc le verifie avant de taper.
+pub(crate) fn titre_actif() -> Option<String> {
+    let octets = INSTANTANE.lock().clone();
+    let texte = core::str::from_utf8(&octets).ok()?;
+    texte.lines().rev().find_map(|l| l.split_once(" etat=ouverte titre=")).map(|(_, titre)| String::from(titre))
+}
+
 /// Le contenu de `/proc/bouchaud/fenetres`.
 pub(crate) fn instantane() -> Vec<u8> {
     INSTANTANE.lock().clone()

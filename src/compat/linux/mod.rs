@@ -564,6 +564,8 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
         PREAD64 => file::sys_pread(args[0] as i32, args[1], args[2] as usize, args[3] as i64),
         PWRITE64 => file::sys_pwrite(args[0] as i32, args[1], args[2] as usize, args[3] as i64),
         SENDFILE => file::sys_sendfile(args[0] as i32, args[1] as i32, args[2], args[3] as usize),
+        COPY_FILE_RANGE => file::sys_copy_file_range(
+            args[0] as i32, args[1], args[2] as i32, args[3], args[4] as usize, args[5]),
         STAT => file::sys_stat_path(args[0], args[1], false),
         LSTAT => file::sys_stat_path(args[0], args[1], true),
         FSTAT => file::sys_fstat(args[0] as i32, args[1]),
@@ -606,6 +608,7 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
         FSTATFS => file::sys_fstatfs(args[0] as i32, args[1]),
         TRUNCATE => file::sys_truncate(args[0], args[1]),
         FTRUNCATE => file::sys_ftruncate(args[0] as i32, args[1] as usize),
+        FALLOCATE => file::sys_fallocate(args[0] as i32, args[1] as u32, args[2] as i64, args[3] as i64),
         DUP => file::sys_dup(args[0] as i32),
         DUP2 => file::sys_dup2(args[0] as i32, args[1] as i32),
         // P17_POSIX_DUP3_FLAGS
@@ -981,12 +984,21 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
             // deplacement dans le fichier :
             //
             //     addr2line -f -C -e WebContent <offset>
+            //
+            // Un programme peut insister des milliers de fois par seconde :
+            // les premiers, puis chaque puissance de deux.
+            // (La derniere case est commune aux grands numeros : jamais tus.)
+            let fois = SYSCALL_HITS.get(number as usize).map_or(0, |n| n.load(Ordering::Relaxed));
+            if (number as usize) < SYSCALL_HITS_LEN - 1 && fois > 16 && !fois.is_power_of_two() {
+                return -errno::ENOSYS;
+            }
             let base = crate::kernel::vmm::user_load_base();
             let offset = frame.rip.wrapping_sub(base);
             crate::serial_println!(
-                "[syscall] non implemente : {} ({}) appelant={} rip={:#x} offset={:#x}",
+                "[syscall] non implemente : {} ({}) fois={} appelant={} rip={:#x} offset={:#x}",
                 number,
                 nr::name(number),
+                fois,
                 task::current_process().metadata.lock().name,
                 frame.rip,
                 offset

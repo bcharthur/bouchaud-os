@@ -41,7 +41,7 @@ La charge du bureau a changé pendant les 610 s de la dernière colonne (médian
 
 Démarrage : mode confirmé 21 s après l'allumage. Service tué : relancé en 0,1 s, écran inchangé.
 
-**Garde-fou.** Avant de toucher au matériel, le service écrit une marque durable (`/persist/graphismed.etat`), effacée après 30 s d'affichage tenu. Un démarrage qui la retrouve reste à 60 Hz, copies par le processeur ; le suivant réessaie, trois échecs au plus par version. Le noyau revient seul à 60 Hz si le service ne confirme pas sous 20 s. Journal : lignes `[GRAPHISMED]`.
+**Garde-fou.** Avant de toucher au matériel, le service écrit une marque durable (`/persist/graphismed.etat`), effacée après 30 s d'affichage tenu. Un démarrage qui la retrouve reste à 60 Hz, copies par le processeur ; le suivant réessaie, trois échecs au plus par version. Le noyau revient seul à 60 Hz si le service ne confirme pas sous 60 s de bureau. Changer de mode éteint l’écran : le mode est donc pris avant la première image du bureau, qui attend ce choix 1,5 s au plus. Chaque extinction laisse une ligne `BOUCHAUD_ECRAN_COUPE` ; `images_avant=0` = personne n’a vu le bureau disparaître. Journal : lignes `[GRAPHISMED]`.
 
 ## Ladybird sur YouTube, mesuré le 22 décembre
 
