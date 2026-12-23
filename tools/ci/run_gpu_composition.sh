@@ -27,6 +27,7 @@
 # BO_QEMU_KVM=1 : memes demarrages sous KVM.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+python3 tools/ci/test_analyse_gpu_composition.py
 BOOT=${1:?usage: run_gpu_composition.sh BOOTIMAGE}
 ACCEL="-cpu max"
 if [ "${BO_QEMU_KVM:-0}" = 1 ]; then
