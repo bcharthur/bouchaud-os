@@ -3532,7 +3532,7 @@ pub(crate) const CHEMIN_NOTES: &str = "/bin/notes-gui";
 /// Logiciels non natifs (ring 3) et le pont X11 qui les affiche.
 pub(crate) const CHEMIN_LOGICIELS: &str = "/bin/logiciels-gui";
 pub(crate) const CHEMIN_XBRIDGE: &str = "/bin/xbridge";
-const ZONE_NOTES: (i32, i32) = (660, 470);
+const ZONE_NOTES: (i32, i32) = (900, 600);
 
 /// Ouvre `chemin` dans Notes : le fichier est confie par l'environnement.
 fn ouvre_dans_notes(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, chemin: &str) {
@@ -3628,7 +3628,7 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
     // l'image, rien ne s'ouvre et `BOUCHAUD_APP_LAUNCH_ERROR` le dit.
     let ring3 = match kind {
         window::KIND_LOGICIELS => Some((CHEMIN_LOGICIELS, "Logiciels", (640, 440))),
-        window::KIND_NOTES => Some((CHEMIN_NOTES, "Bouchaud Notes", ZONE_NOTES)),
+        window::KIND_NOTES => Some((CHEMIN_NOTES, "Notes", ZONE_NOTES)),
         window::KIND_JOURNAL => Some((CHEMIN_JOURNAL, "Journal", ZONE_JOURNAL)),
         window::KIND_TACHES => Some((CHEMIN_TACHES, "Gestionnaire de tâches", (760, 480))),
         window::KIND_OSI => Some((CHEMIN_OSI, "Tableau OSI", (1080, 700))),
