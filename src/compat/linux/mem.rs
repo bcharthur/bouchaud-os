@@ -378,29 +378,7 @@ pub fn sys_mmap(
     flags: u32,
     fd: i32,
     offset: u64,
-) -> i64 {
-    projette(addr, length, prot, flags, fd, offset, None)
-}
-
-/// Projette un nœud anonyme deja cree (`shmat`) ; `remplace` : `SHM_REMAP`.
-pub(super) fn projette_noeud(node: usize, addr: u64, length: u64, ecriture: bool, remplace: bool) -> i64 {
-    let prot = PROT_READ | if ecriture { PROT_WRITE } else { 0 };
-    let place = match (addr, remplace) {
-        (0, _) => 0,
-        (_, true) => MAP_FIXED,
-        (_, false) => MAP_FIXED_NOREPLACE,
-    };
-    let base = projette(addr, length, prot, MAP_SHARED | MAP_ANONYMOUS | place, -1, 0, Some(node));
-    if base == -errno::EEXIST { -errno::EINVAL } else { base }
-}
-
-fn projette(
-    addr: u64,
-    length: u64,
-    prot: u32,
-    flags: u32,
-    fd: i32,
-    offset: u64,
+    // Un nœud anonyme deja cree (`shmat`), au lieu d'un neuf.
     noeud: Option<usize>,
 ) -> i64 {
     if length == 0
@@ -653,6 +631,18 @@ fn projette(
     base as i64
 }
 
+/// Projette un nœud anonyme deja cree (`shmat`) ; `remplace` : `SHM_REMAP`.
+pub(super) fn projette_noeud(node: usize, addr: u64, length: u64, ecriture: bool, remplace: bool) -> i64 {
+    let prot = PROT_READ | if ecriture { PROT_WRITE } else { 0 };
+    let place = match (addr, remplace) {
+        (0, _) => 0,
+        (_, true) => MAP_FIXED,
+        (_, false) => MAP_FIXED_NOREPLACE,
+    };
+    let base = sys_mmap(addr, length, prot, MAP_SHARED | MAP_ANONYMOUS | place, -1, 0, Some(node));
+    if base == -errno::EEXIST { -errno::EINVAL } else { base }
+}
+
 /// `munmap`.
 ///
 /// Deux choses a defaire, pas une : les entrees de table de pages, et la
@@ -883,7 +873,7 @@ pub fn sys_mremap(
                 PROT_READ | PROT_WRITE,
                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE,
                 -1,
-                0,
+                0, None,
             );
             if ajout >= 0 {
                 return old_addr as i64;
@@ -901,6 +891,7 @@ pub fn sys_mremap(
         MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE,
         -1,
         0,
+        None,
     );
     if new_addr < 0 {
         return new_addr;

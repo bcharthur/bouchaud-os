@@ -702,7 +702,7 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
 
         // --- Memoire ---
         BRK => mem::sys_brk(args[0]),
-        MMAP => mem::sys_mmap(args[0], args[1], args[2] as u32, args[3] as u32, args[4] as i32, args[5]),
+        MMAP => mem::sys_mmap(args[0], args[1], args[2] as u32, args[3] as u32, args[4] as i32, args[5], None),
         MUNMAP => mem::sys_munmap(args[0], args[1]),
         MPROTECT => mem::sys_mprotect(args[0], args[1], args[2] as u32),
         MREMAP => mem::sys_mremap(args[0], args[1], args[2], args[3] as u32),
