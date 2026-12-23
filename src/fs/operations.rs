@@ -127,8 +127,9 @@ impl FileSystem {
     }
 
     /// Copie `src` (et tout ce qu'il contient) sous `parent`, nomme `nom`.
-    /// Rend le noeud de la copie.
-    pub fn copie(&mut self, src: usize, parent: usize, nom: &str) -> Result<usize, &'static str> {
+    /// Rend le noeud de la copie, et les gros fichiers (origine, copie encore
+    /// vide) dont `remplit_gros` duplique les pages une fois le verrou rendu.
+    pub fn copie(&mut self, src: usize, parent: usize, nom: &str) -> Result<(usize, Vec<(usize, usize)>), &'static str> {
         if !self.noeud_valide(src) {
             return Err("element introuvable");
         }
@@ -160,6 +161,7 @@ impl FileSystem {
         }
         // Table : noeud d'origine -> noeud de la copie, parents d'abord.
         let mut copies: Vec<(usize, usize)> = Vec::with_capacity(arbre.len());
+        let mut gros = Vec::new();
         for &n in &arbre {
             let (cible_parent, cible_nom) = if n == src {
                 (parent, alloc::string::String::from(nom))
@@ -171,13 +173,6 @@ impl FileSystem {
                 }
             };
             let modele = self.nodes[n].clone();
-            if modele.creux != 0 {
-                // Ses pages ne se dupliquent pas sous ce verrou.
-                for &(_, c) in copies.iter().rev() {
-                    self.libere_noeud(c);
-                }
-                return Err("fichier trop gros pour cette copie");
-            }
             let idx = if modele.kind == NodeKind::Dir {
                 self.mkdir_at(cible_parent, &cible_nom)
             } else {
@@ -197,6 +192,7 @@ impl FileSystem {
             self.nodes[idx].uid = modele.uid;
             self.nodes[idx].gid = modele.gid;
             match modele.kind {
+                NodeKind::File if modele.creux != 0 => gros.push((n, idx)),
                 NodeKind::File => {
                     self.nodes[idx].content = modele.content;
                     self.touche(idx);
@@ -206,6 +202,43 @@ impl FileSystem {
             }
             copies.push((n, idx));
         }
-        Ok(copies[0].1)
+        Ok((copies[0].1, gros))
     }
+}
+
+/// Copie entiere, contenus compris, ou rien. Ne pas tenir le verrou du RAMFS.
+#[cfg(not(test))]
+pub fn copie_entiere(src: usize, parent: usize, nom: &str) -> Result<usize, &'static str> {
+    super::atelier::reprend_arbre(src);
+    let (copie, gros) = super::ramfs::fs().copie(src, parent, nom)?;
+    remplit_gros(&gros).inspect_err(|_| {
+        let _ = super::ramfs::fs().supprime_arbre(copie);
+    })?;
+    Ok(copie)
+}
+
+/// Duplique les pages des gros fichiers d'une copie (BOUCHAUD_COPIE_GROS_V1).
+/// Le verrou du RAMFS n'est pris que pour poser chaque contenu. Un echec laisse
+/// a l'appelant le soin de retirer la copie entiere.
+#[cfg(not(test))]
+fn remplit_gros(gros: &[(usize, usize)]) -> Result<(), &'static str> {
+    use crate::kernel::partage;
+    const TRANCHE: usize = 1 << 20;
+    for &(origine, copie) in gros {
+        let _tenus = (partage::reference(origine), partage::reference(copie));
+        let taille = super::ramfs::fs().nodes[origine].creux;
+        let mut pages = partage::PagesNeuves::alloue(taille).ok_or("m\u{e9}moire insuffisante")?;
+        let mut tranche = alloc::vec![0u8; TRANCHE.min(taille)];
+        for debut in (0..taille).step_by(TRANCHE) {
+            let n = TRANCHE.min(taille - debut);
+            partage::lit_creux(origine, debut, &mut tranche[..n]);
+            pages.remplit(debut, &tranche[..n]);
+        }
+        let mut systeme = super::ramfs::fs();
+        if !partage::adopte(&mut systeme, copie, &mut pages, taille) {
+            return Err("copie occup\u{e9}e");
+        }
+        systeme.touche(copie);
+    }
+    Ok(())
 }
