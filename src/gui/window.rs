@@ -175,8 +175,8 @@ pub(crate) const MENU: [(&str, usize); 17] = [
     ("Notes", KIND_NOTES), ("Insights", KIND_INSIGHTS), ("Logiciels", KIND_LOGICIELS),
     ("Tableau OSI", KIND_OSI),
     ("Quitter", usize::MAX),
-    ("Redemarrer", KIND_REDEMARRER),
-    ("Eteindre", KIND_ETEINDRE),
+    ("Redémarrer", KIND_REDEMARRER),
+    ("Éteindre", KIND_ETEINDRE),
 ];
 
 /// Redemarrer la machine.

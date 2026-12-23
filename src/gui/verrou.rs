@@ -14,7 +14,7 @@
 //!
 //! * Le delai apres echecs (`users::verrou::Essais`) est compte PAR COMPTE sur
 //!   l'horloge monotone ; pendant le delai, les saisies sont ignorees et ecrites
-//!   « Reessayez dans N s ».
+//!   « Réessayez dans N s ».
 //! * Le texte saisi est ecrase avant d'etre libere, jamais journalise. Le journal
 //!   serie ne recoit que le compte, le facteur et le resultat.
 //! * Aucun facteur n'est pose par defaut : tant qu'aucun compte n'en a, ce module
@@ -34,11 +34,11 @@ use crate::gui::windowing::Rect;
 use crate::users::verrou::{self, Essais, Facteur};
 use crate::users::{self, MAX_USERS};
 
-const ACCENT: u32 = 0x4aa3ff;
-const TEXTE: u32 = 0xf4f7fb;
-const DISCRET: u32 = 0xa8b4c6;
-const ALERTE: u32 = 0xff7a70;
-const VERRE: u32 = 0x10151e;
+const ACCENT: u32 = 0x0a84ff;
+const TEXTE: u32 = 0xf5f5f7;
+const DISCRET: u32 = 0xb4b4ba;
+const ALERTE: u32 = 0xf2555a;
+const VERRE: u32 = 0x1c1c1f;
 
 /// Pourquoi l'ecran s'affiche (le texte d'accueil en depend).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -236,21 +236,21 @@ fn peint(e: &Ecran, maintenant_ms: u64, curseur: (usize, usize)) {
     centre_texte(cx, py + 128, e.nom(), TEXTE, 24.0, true);
     let accueil = match e.raison {
         Raison::Demarrage => "Bienvenue",
-        Raison::Verrouillage => "Session verrouillee",
-        Raison::Inactivite => "Verrouillee apres inactivite",
+        Raison::Verrouillage => "Session verrouillée",
+        Raison::Inactivite => "Verrouillée après inactivité",
     };
     centre_texte(cx, py + 164, accueil, DISCRET, 15.0, false);
 
     // Autres comptes.
     if e.comptes.len() > 1 {
-        let ligne = alloc::format!("< {} / {} >  autre compte : fleches", e.choisi + 1, e.comptes.len());
+        let ligne = alloc::format!("< {} / {} >  autre compte : flèches", e.choisi + 1, e.comptes.len());
         centre_texte(cx, py + 186, &ligne, DISCRET, 12.0, false);
     }
 
     let consigne = match e.mode {
         Facteur::MotDePasse => "Mot de passe",
         Facteur::Pin => "Code PIN",
-        Facteur::Schema => "Dessinez votre schema",
+        Facteur::Schema => "Dessinez votre schéma",
     };
     centre_texte(cx, py + 214, consigne, TEXTE, 16.0, true);
 
@@ -265,7 +265,7 @@ fn peint(e: &Ecran, maintenant_ms: u64, curseur: (usize, usize)) {
                 disque(debut + i as i32 * 18, py as i32 + 275, 5, TEXTE, 255);
             }
             if n == 0 {
-                centre_texte(cx, py + 264, "Entree pour valider", DISCRET, 13.0, false);
+                centre_texte(cx, py + 264, "Entrée pour valider", DISCRET, 13.0, false);
             }
         }
         Facteur::Pin => {
@@ -312,7 +312,7 @@ fn peint(e: &Ecran, maintenant_ms: u64, curseur: (usize, usize)) {
     if let Some(m) = &e.message {
         centre_texte(cx, py + 296, m, ALERTE, 14.0, true);
     } else if e.verifie {
-        centre_texte(cx, py + 296, "Verification...", DISCRET, 14.0, false);
+        centre_texte(cx, py + 296, "Vérification…", DISCRET, 14.0, false);
     }
 
     // Onglets de facteurs.
@@ -327,7 +327,7 @@ fn peint(e: &Ecran, maintenant_ms: u64, curseur: (usize, usize)) {
             let nom = match f {
                 Facteur::MotDePasse => "Mot de passe",
                 Facteur::Pin => "PIN",
-                Facteur::Schema => "Schema",
+                Facteur::Schema => "Schéma",
             };
             centre_texte((x + w / 2) as usize, (y + 8) as usize, nom, TEXTE, 13.0, actif);
         }
@@ -351,7 +351,7 @@ fn essaie(e: &mut Ecran) -> bool {
     let uid = e.uid();
     let maintenant = crate::kernel::timer::monotonic_ms();
     if let Err(restant) = essais_de(uid).peut_essayer(maintenant) {
-        e.message = Some(alloc::format!("Reessayez dans {} s", restant.div_ceil(1000)));
+        e.message = Some(alloc::format!("Réessayez dans {} s", restant.div_ceil(1000)));
         e.reinitialise_saisie();
         return false;
     }
@@ -387,7 +387,7 @@ fn essaie(e: &mut Ecran) -> bool {
     crate::serial_println!("BOUCHAUD_SESSION_ECHEC compte={} facteur={} echecs={} delai_ms={}", nom, e.mode.nom(), echecs, delai);
     e.secousse = 10;
     e.message = Some(if delai > 0 {
-        alloc::format!("Incorrect. Reessayez dans {} s", delai.div_ceil(1000))
+        alloc::format!("Incorrect. Réessayez dans {} s", delai.div_ceil(1000))
     } else {
         String::from("Incorrect")
     });
@@ -438,12 +438,12 @@ pub fn demande(raison: Raison) {
 
         // Delai en cours : le message se met a jour seul, a la seconde.
         if let Err(restant) = essais_de(e.uid()).peut_essayer(maintenant) {
-            let m = alloc::format!("Reessayez dans {} s", restant.div_ceil(1000));
+            let m = alloc::format!("Réessayez dans {} s", restant.div_ceil(1000));
             if e.message.as_deref() != Some(m.as_str()) {
                 e.message = Some(m);
                 sale = true;
             }
-        } else if e.message.as_deref().map_or(false, |m| m.starts_with("Reessayez") || m.starts_with("Incorrect. ")) {
+        } else if e.message.as_deref().map_or(false, |m| m.starts_with("Réessayez") || m.starts_with("Incorrect. ")) {
             e.message = None;
             sale = true;
         }
@@ -606,30 +606,7 @@ pub fn avant_le_bureau() {
     if users::une_session_est_protegee() {
         demande(Raison::Demarrage);
     } else {
-        revele_bureau();
-    }
-}
-
-/// Du fond de l'ecran de demarrage au fond du bureau, en fondu (~400 ms), au
-/// lieu d'une coupure. Le Dock et les fenetres arrivent juste apres, au premier
-/// passage du bureau.
-pub fn revele_bureau() {
-    if fb::width() == 0 {
-        return;
-    }
-    fb::enter();
-    const IMAGES: u32 = 24;
-    for i in 0..IMAGES {
-        fb::reset_clip();
-        fond::dessine();
-        let a = 255 - (i + 1) * 255 / IMAGES;
-        // Courbe douce : le voile s'efface d'abord vite, puis se pose.
-        let a = (a * a / 255) as u8;
-        if a > 0 {
-            voile(0x000D1117, a);
-        }
-        fb::present();
-        crate::kernel::task::sleep_ticks(16);
+        crate::gui::accueil::revele();
     }
 }
 

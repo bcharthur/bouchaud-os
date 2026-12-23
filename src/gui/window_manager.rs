@@ -748,6 +748,20 @@ fn boucle() {
     let mut widgets_visuels: Option<Client> = None;
     let mut widgets_visuels_tente = false;
     let mut wins: Vec<Win> = Vec::new();
+    // BOUCHAUD_ATELIER_ACCUEIL_V1 : le bureau prend sa place.
+    if fb::width() != 0 {
+        widgets_visuels_tente = true;
+        widgets_visuels = crate::gui::visuels_widgets::lance(home);
+        let (b, d) = (barre_haute_rect(), window::agencement_dock(&wins, -1, -1).empreinte(fb::height() as u32));
+        crate::gui::accueil::arrivee(
+            (b.x, b.y, b.largeur as i32, b.hauteur as i32), (d.x, d.y, d.w, d.h),
+            &|| widgets::draw_barre_haute(&wins, false, false, -1, -1),
+            &|| widgets::draw_taskbar(&wins, false, -1, -1),
+            || match widgets_visuels.as_mut() {
+                Some(client) => { crate::gui::visuels_widgets::pompe(client); crate::gui::visuels_widgets::prets() }
+                None => true,
+            });
+    }
     #[cfg(volume_rr)]
     let mut pont_rr = None;
     let mut menu_open = false;
@@ -3503,7 +3517,7 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
     let ring3 = match kind {
         window::KIND_LOGICIELS => Some((CHEMIN_LOGICIELS, "Logiciels", (640, 440))),
         window::KIND_NOTES => Some((CHEMIN_NOTES, "Bouchaud Notes", ZONE_NOTES)),
-        window::KIND_JOURNAL => Some((CHEMIN_JOURNAL, "Journal \u{2014} TOUT", ZONE_JOURNAL)),
+        window::KIND_JOURNAL => Some((CHEMIN_JOURNAL, "Journal", ZONE_JOURNAL)),
         window::KIND_TACHES => Some((CHEMIN_TACHES, "Gestionnaire de tâches", (760, 480))),
         window::KIND_OSI => Some((CHEMIN_OSI, "Tableau OSI", (1080, 700))),
         window::KIND_MONITEUR => Some((CHEMIN_MONITEUR, "Moniteur système", (760, 540))),

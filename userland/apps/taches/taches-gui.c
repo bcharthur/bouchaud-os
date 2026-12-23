@@ -37,15 +37,14 @@
 #define ENTETE_Y 50
 #define LISTE_Y (ENTETE_Y + 24)
 
-#define FOND 0x101827
-#define BARRE 0x1c2a3d
-#define ALTERNE 0x152033
-#define SELECTION 0x24405e
-#define ENCRE 0xe2e8f0
-#define DOUCE 0x9db0c9
-#define OR 0xf7c569
-#define CYAN 0x67e8f9
-#define ROUGE 0xe5645c
+#define ENCRE AT_ENCRE
+#define DOUCE AT_DOUCE
+#define OR AT_ALERTE
+#define CYAN AT_ACCENT
+#define ROUGE AT_DANGER
+/* Le selecteur de vue : meme place au dessin et au clic. */
+#define ONGLETS_X 10
+#define ONGLETS_L 286
 
 enum { VUE_APPS, VUE_PROC };
 enum { TRI_CPU, TRI_MEM, TRI_PID, TRI_NOM };
@@ -235,12 +234,6 @@ static void demande_force(void)
 
 /* --- dessin ---------------------------------------------------------------- */
 
-static void onglet(int x, int l, const char *texte, int actif)
-{
-    cg_boite(x, 8, l, 32, actif ? 0x2463b8 : 0x33465e);
-    cg_texte(&cg_p13, x + 14, 16, texte, 0xffffff, 1, x + l);
-}
-
 static void colonne(int x, const char *titre, int clef, int droite_x)
 {
     uint32_t c = (vue == VUE_PROC && tri == clef) ? CYAN : DOUCE;
@@ -251,16 +244,17 @@ static void colonne(int x, const char *titre, int clef, int droite_x)
 static void dessine(uint32_t l, uint32_t h)
 {
     int W = (int)l, H = (int)h;
-    cg_boite(0, 0, W, H, FOND);
-    cg_boite(0, 0, W, 46, BARRE);
-    onglet(10, 150, "Applications", vue == VUE_APPS);
-    onglet(166, 130, "Processus", vue == VUE_PROC);
+    static const char *const vues[] = { "Applications", "Processus" };
+    const struct at_toile *t = cg_toile();
+    cg_boite(0, 0, W, H, AT_CONTENU);
+    at_barre(t, 0, 46, 0);
+    at_segments(t, &cg_p13, ONGLETS_X, 9, ONGLETS_L, 28, vues, 2, vue == VUE_PROC);
     char resume[96];
     snprintf(resume, sizeof resume, "%d fenêtres · %d processus · %u cœurs", n_fen, n_procs, coeurs);
     cg_texte_droite(&cg_p12, W - 12, 16, resume, DOUCE, 0);
 
     /* En-tetes. */
-    cg_boite(0, ENTETE_Y, W, 22, 0x182438);
+    at_pave(t, 0, ENTETE_Y + 21, W, 1, 0, AT_VOILE, 22);
     int x_cpu = W - 250, x_mem = W - 160, x_fils = W - 20;
     if (vue == VUE_PROC) {
         colonne(12, "PID", TRI_PID, 0);
@@ -288,7 +282,8 @@ static void dessine(uint32_t l, uint32_t h)
     char s[48], m[32], p[16];
     for (int i = 0; i < visibles && defilement + i < total; i++) {
         int k = defilement + i, y = LISTE_Y + i * LIGNE_H;
-        cg_boite(0, y, W, LIGNE_H, k == selection ? SELECTION : (k & 1 ? ALTERNE : FOND));
+        if (k == selection) at_choisie(t, 6, y, W - 12, LIGNE_H);
+        else if (k & 1) at_pave(t, 6, y, W - 12, LIGNE_H, 6, AT_VOILE, 9);
         if (vue == VUE_PROC) {
             const struct ligne *r = &procs[k];
             snprintf(s, sizeof s, "%d", r->p.pid);
@@ -325,28 +320,23 @@ static void dessine(uint32_t l, uint32_t h)
 
     /* Barre d'actions et pied. */
     int by = H - 78;
-    cg_boite(0, by, W, 78, BARRE);
+    at_barre(t, by, 78, 1);
     btn_fermer_x = 10; btn_forcer_x = 150;
-    cg_boite(btn_fermer_x, by + 8, 130, 30, 0x2463b8);
-    cg_texte(&cg_p13, btn_fermer_x + 14, by + 15, "Fermer (Suppr)", 0xffffff, 1, btn_fermer_x + 130);
-    cg_boite(btn_forcer_x, by + 8, 190, 30, 0x8a2f2a);
-    cg_texte(&cg_p13, btn_forcer_x + 14, by + 15, "Arrêt forcé (Maj+Suppr)", 0xffffff, 1, btn_forcer_x + 190);
-    cg_texte(&cg_p12, 10, by + 50, statut, OR, 0, W - 14);
+    at_bouton(t, &cg_p13, btn_fermer_x, by + 8, 130, 30, "Fermer", selection >= 0 ? AT_NORMAL : AT_INACTIF);
+    at_bouton(t, &cg_p13, btn_forcer_x, by + 8, 190, 30, "Forcer l'arrêt", selection >= 0 ? AT_DESTRUCTIF : AT_INACTIF);
+    cg_texte(&cg_p12, 12, by + 50, statut, DOUCE, 0, W - 14);
 
     if (confirme_pid) {
         int bw = W < 460 ? W - 20 : 440, bx = (W - bw) / 2, byy = H / 2 - 60;
-        cg_boite(bx - 2, byy - 2, bw + 4, 124, 0x0a0f18);
-        cg_boite(bx, byy, bw, 120, 0x1c2a3d);
-        cg_cadre(bx, byy, bw, 120, ROUGE);
-        cg_texte(&cg_p14, bx + 16, byy + 14, "Forcer l'arrêt ?", ROUGE, 1, bx + bw - 10);
-        char t[160];
-        snprintf(t, sizeof t, "%s (PID %d)", confirme_nom, confirme_pid);
-        cg_texte(&cg_p13, bx + 16, byy + 40, t, ENCRE, 0, bx + bw - 10);
+        at_pave(t, 0, 0, W, H, 0, 0x000000, 110);
+        at_carte(t, bx, byy, bw, 124);
+        cg_texte(&cg_p14, bx + 16, byy + 14, "Forcer l'arrêt ?", ENCRE, 1, bx + bw - 10);
+        char quoi[160];
+        snprintf(quoi, sizeof quoi, "%s (PID %d)", confirme_nom, confirme_pid);
+        cg_texte(&cg_p13, bx + 16, byy + 40, quoi, ENCRE, 0, bx + bw - 10);
         cg_texte(&cg_p12, bx + 16, byy + 60, "Le travail non enregistré sera perdu.", DOUCE, 0, bx + bw - 10);
-        cg_boite(bx + 16, byy + 82, 150, 28, 0x8a2f2a);
-        cg_texte(&cg_p13, bx + 30, byy + 88, "Confirmer (Entrée)", 0xffffff, 1, bx + 166);
-        cg_boite(bx + 180, byy + 82, 130, 28, 0x33465e);
-        cg_texte(&cg_p13, bx + 194, byy + 88, "Annuler (Échap)", 0xffffff, 1, bx + 310);
+        at_bouton(t, &cg_p13, bx + 16, byy + 82, 150, 28, "Forcer l'arrêt", AT_DESTRUCTIF);
+        at_bouton(t, &cg_p13, bx + 180, byy + 82, 130, 28, "Annuler", AT_NORMAL);
     }
 }
 
@@ -373,8 +363,9 @@ static void clic(int x, int y)
         return;
     }
     if (y < 46) {
-        if (x >= 10 && x < 160) { vue = VUE_APPS; selection = -1; defilement = 0; }
-        else if (x >= 166 && x < 296) { vue = VUE_PROC; selection = -1; defilement = 0; }
+        if (x < ONGLETS_X || x >= ONGLETS_X + ONGLETS_L) return;
+        vue = x < ONGLETS_X + ONGLETS_L / 2 ? VUE_APPS : VUE_PROC;
+        selection = -1; defilement = 0;
         return;
     }
     if (y >= ENTETE_Y && y < LISTE_Y) {
