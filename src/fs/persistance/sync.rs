@@ -62,7 +62,8 @@ fn transaction(en_retard_de: Option<u64>) -> Option<i64> {
     let io_avant = TX_IO_NS.load(Ordering::Relaxed);
     let barrier_avant = TX_BARRIER_NS.load(Ordering::Relaxed);
 
-    let result = synchronise_snapshot(snapshot);
+    // Refuse avant toute ecriture : le disque et ce qu'on en sait sont intacts.
+    let result = snapshot.map_or_else(|refus| refus, synchronise_snapshot);
     if result >= 0 {
         crate::fs::ecriture_differee::note_ecrite(generation);
     }
