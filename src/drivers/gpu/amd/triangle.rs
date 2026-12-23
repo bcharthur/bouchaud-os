@@ -624,7 +624,7 @@ mod materiel {
             (POINTS, 1 << 20, LIT), (PROGRAMMES[0], PAGE, LIT | EXECUTE), (TAMPON, TAMPON_OCTETS, LIT | EXECUTE),
         ] {
             let cible = t.base + o;
-            e.projette(&mut t, VUE + o, octets, cible, droits)?;
+            e.projette(&mut t, VUE + o, octets, |d| cible + d, droits)?;
         }
         g.relit(TABLES.start);
         g.vidange();

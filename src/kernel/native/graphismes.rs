@@ -93,6 +93,8 @@ pub fn ordre(args: [u64; 6]) -> Result<u64> {
         (5, _) => dcn_mode::demande(3, 0),
         (6, _) => dcn_mode::releve_manques().is_some(),
         (8, _) => dcn_mode::laisse_paraitre(),
+        // Le moteur 3D, ouvert aux applications.
+        (9, 0) => crate::drivers::amd::clients::ouvert() || crate::drivers::amd::gfx::essaie(14),
         (7, _) => return classe(u32::try_from(a).map_err(|_| Error::InvalidArgument)?, b),
         _ => return Err(Error::InvalidArgument),
     };

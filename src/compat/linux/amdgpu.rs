@@ -195,12 +195,14 @@ fn cree(c: &Client, a: u64) -> Issue {
     pose32(&mut s, 0, n);
     rends(a, &s).inspect_err(|_| { let _ = c.ferme(n); })
 }
-/// `mmap` sur le noeud : adresse physique, et ce qui tient la memoire.
-pub(super) fn projette(c: &Client, decalage: u64, octets: u64) -> Result<(u64, crate::kernel::vmm::BailGpu), i64> {
+/// `mmap` sur le noeud : decalage dans l'objet, ce qui tient la memoire, et si
+/// elle passe par les caches.
+pub(super) fn projette(c: &Client, decalage: u64, octets: u64) -> Result<(u64, crate::kernel::vmm::BailGpu, bool), i64> {
     let depuis = decalage & ((1 << RANG) - 1);
     let mem = c.objet((decalage >> RANG) as u32, |o| o.mem.clone()).map_err(refus)?;
     if depuis.checked_add(octets).is_none_or(|f| f > mem.octets) { return Err(-errno::EINVAL); }
-    Ok((mem.physique() + depuis, mem))
+    let en_cache = mem.en_cache();
+    Ok((depuis, mem, en_cache))
 }
 fn operation(c: &Client, a: u64) -> Issue {
     let b = lis(a, 16)?;

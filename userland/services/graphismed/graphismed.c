@@ -38,7 +38,7 @@ static bo_u32 gpu_step, rearms;
 static bo_u64 fault_at;   /* 0: no fault waiting for a new start */
 static struct gp_guard guard;
 static struct gp_trial trial;
-static int cleared, proven, early;
+static int cleared, proven, early, engine_tried;
 static struct gp_table table;
 static struct bo_graphics_load loads[GP_PROCS];
 
@@ -210,6 +210,13 @@ static void display(const struct bo_graphics_state *s)
         to(PROOF);
         return;
     case PROOF:
+        /* The 3D engine, once per boot, while the mark still says "trial": a
+         * machine that dies here leaves it closed at the next boot. */
+        if (!engine_tried && t - phase_at >= 1000 * GP_MS) {
+            engine_tried = 1;
+            say("moteur_3d", "ouvert", order(BO_GFX_ENGINE, 0));
+            return;
+        }
         if (t - phase_at < PROOF_NS) return;
         guard.mark = GP_GOOD;
         guard.failures = 0;

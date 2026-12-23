@@ -405,8 +405,8 @@ pub fn sys_mmap(
         Some(FdKind::GpuAmd(client)) if flags & MAP_ANONYMOUS == 0 => {
             if map_type != MAP_SHARED || prot & PROT_EXEC != 0 { return -errno::EACCES; }
             match super::amdgpu::projette(client, offset, length) {
-                // Ecriture combinee : cette memoire se remplit surtout.
-                Ok((phys, bail)) => Some((phys, bail, vmm::PTE_PAT_PETITE_PAGE)),
+                // Ecriture combinee : la memoire de la carte se remplit surtout.
+                Ok((depuis, bail, en_cache)) => Some((depuis, bail, if en_cache { 0 } else { vmm::PTE_PAT_PETITE_PAGE })),
                 Err(e) => return e,
             }
         }

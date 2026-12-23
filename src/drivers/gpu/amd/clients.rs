@@ -9,7 +9,7 @@
 
 use super::acces::Gpu;
 use super::calcul::{borne, paquet};
-use super::espace::{Espace, Tables, PAGE};
+use super::espace::{Espace, Tables, ORDINAIRE, PAGE};
 use super::memoire::{decode_faute, Vram, HUB_GFX, LIBRE, MC};
 use super::triangle::Anneau;
 use crate::kernel::sync::SpinLock;
@@ -71,20 +71,29 @@ pub(super) fn ferme() -> bool {
 fn demarre(g: Gpu) -> Result<(), &'static str> {
     super::gfx::rallume_anneau(g)?;
     let anneau = Anneau::ouvre(g)?;
-    *MOTEUR.lock() = Some(Moteur { g, anneau, vmids: 0, vu: 0, depuis: monotonic_ns() });
+    // Le bloc est reparti : plus rien des clients d'avant ne s'execute.
+    let mut m = MOTEUR.lock();
+    GENERATION.fetch_add(1, AcqRel);
+    *m = Some(Moteur { g, anneau, vmids: 0, vu: 0, depuis: monotonic_ns() });
     Ok(())
 }
 /// L'anneau ne repond plus : tout le bloc repart, les clients d'avant sont perdus.
 fn relance(generation: u32) {
     if EN_REGLAGE.swap(true, AcqRel) { return; }
-    if GENERATION.load(Acquire) == generation {
-        let ancien = MOTEUR.lock().take();
-        GENERATION.fetch_add(1, AcqRel);
-        if let Some(m) = ancien {
-            crate::serial_println!("BOUCHAUD_AMD_RENDU bloque travail={} faute={:x?}", m.vu.wrapping_add(1), HUB_GFX.faute(m.g).map(|(s, a)| (decode_faute(s), a)));
-            let issue = demarre(m.g);
-            crate::serial_println!("BOUCHAUD_AMD_RENDU relance={:?}", issue);
-            if issue.is_err() { OUVERT.store(false, Release); }
+    // L'ancien moteur reste en place jusqu'a la remise a zero : ses travaux ne
+    // sont pas finis, et leur memoire ne doit pas etre rendue avant.
+    let ancien = if GENERATION.load(Acquire) == generation { MOTEUR.lock().as_ref().map(|m| (m.g, m.vu)) } else { None };
+    if let Some((g, vu)) = ancien {
+        crate::serial_println!("BOUCHAUD_AMD_RENDU bloque travail={} faute={:x?}", vu.wrapping_add(1), HUB_GFX.faute(g).map(|(s, a)| (decode_faute(s), a)));
+        let issue = demarre(g);
+        crate::serial_println!("BOUCHAUD_AMD_RENDU relance={:?}", issue);
+        if issue.is_err() {
+            OUVERT.store(false, Release);
+            super::triangle::arrete(g);
+            for v in VMIDS { let _ = HUB_GFX.ferme(g, v); }
+            let mut m = MOTEUR.lock();
+            GENERATION.fetch_add(1, AcqRel);
+            *m = None;
         }
     }
     EN_REGLAGE.store(false, Release);
@@ -114,27 +123,65 @@ pub fn fini(travail: Travail) -> bool {
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Travail { generation: u32, pub numero: u32 }
 
-/// Un morceau de memoire graphique. Il ne se rend que lorsque plus personne ne
-/// le tient : objet, projection du processeur ou tables.
-pub struct Memoire { ou: u64, pub octets: u64 }
+/// Memoire ordinaire que les applications peuvent prendre par ici.
+const ORDINAIRE_MAX: u64 = 512 << 20;
+static ORDINAIRES: AtomicU64 = AtomicU64::new(0);
+
+enum Lieu { Carte(u64), Ordinaire(Vec<u64>) }
+/// Un morceau de memoire. Il ne se rend que lorsque plus personne ne le tient :
+/// objet, projection du processeur ou tables.
+pub struct Memoire { lieu: Lieu, pub octets: u64 }
 impl Memoire {
     fn neuve(octets: u64, aligne: u64) -> Option<Arc<Memoire>> {
         let octets = octets.checked_next_multiple_of(GRAIN).filter(|o| *o != 0)?;
         let ou = VRAM.lock().prend(octets, aligne.max(GRAIN))?;
-        let m = Arc::new(Memoire { ou, octets });
-        let vue = crate::kernel::memory::mappe_mmio(m.physique(), octets).ok()?;
+        let m = Arc::new(Memoire { lieu: Lieu::Carte(ou), octets });
+        let vue = crate::kernel::memory::mappe_mmio(m.page(0), octets).ok()?;
         crate::kernel::vmm::passe_en_ecriture_combinee(vue as u64, octets).ok()?;
         // Rien de l'application precedente.
         unsafe { core::ptr::write_bytes(vue, 0, octets as usize) };
         core::sync::atomic::fence(SeqCst);
         Some(m)
     }
-    pub fn physique(&self) -> u64 { BASE.load(Acquire) + self.ou }
+    /// Pages du processeur, avec ses caches : la relecture d'une image y est
+    /// bien plus rapide. `None` : la carte fera l'affaire.
+    fn ordinaire(octets: u64) -> Option<Arc<Memoire>> {
+        let octets = octets.checked_next_multiple_of(PAGE)?;
+        if ORDINAIRES.fetch_add(octets, AcqRel) + octets > ORDINAIRE_MAX {
+            ORDINAIRES.fetch_sub(octets, AcqRel);
+            return None;
+        }
+        let mut m = Memoire { lieu: Lieu::Ordinaire(Vec::new()), octets };
+        if let Lieu::Ordinaire(pages) = &mut m.lieu {
+            pages.try_reserve_exact((octets / PAGE) as usize).ok()?;
+            for _ in 0..octets / PAGE { pages.push(crate::kernel::vmm::alloc_frame()?); }
+        }
+        Some(Arc::new(m))
+    }
+    /// Adresse physique de la page a ce decalage.
+    fn page(&self, decalage: u64) -> u64 {
+        match &self.lieu {
+            Lieu::Carte(ou) => BASE.load(Acquire) + ou + decalage,
+            Lieu::Ordinaire(pages) => pages[(decalage / PAGE) as usize],
+        }
+    }
+    /// La meme, comme les tables du GPU l'attendent.
+    fn cible(&self, decalage: u64) -> u64 { self.page(decalage) | if self.en_cache() { ORDINAIRE } else { 0 } }
+    pub fn en_cache(&self) -> bool { matches!(self.lieu, Lieu::Ordinaire(_)) }
+}
+impl crate::kernel::vmm::TenueGpu for Memoire {
+    fn page(&self, decalage: u64) -> u64 { Memoire::page(self, decalage) }
 }
 impl Drop for Memoire {
     fn drop(&mut self) {
-        if !VRAM.lock().rend(self.ou, self.octets) {
-            crate::serial_println!("BOUCHAUD_AMD_RENDU morceau_perdu={:#x}+{:#x}", self.ou, self.octets);
+        match &self.lieu {
+            Lieu::Carte(ou) => if !VRAM.lock().rend(*ou, self.octets) {
+                crate::serial_println!("BOUCHAUD_AMD_RENDU morceau_perdu={:#x}+{:#x}", ou, self.octets);
+            },
+            Lieu::Ordinaire(pages) => {
+                for p in pages { crate::kernel::vmm::free_frame(*p); }
+                ORDINAIRES.fetch_sub(self.octets, AcqRel);
+            }
         }
     }
 }
@@ -153,7 +200,7 @@ impl Tables for Pages {
             self.libre = 0;
         }
         self.libre += PAGE;
-        Some(self.blocs.last()?.physique() + self.libre - PAGE)
+        Some(self.blocs.last()?.page(self.libre - PAGE))
     }
 }
 
@@ -186,6 +233,7 @@ struct Etat {
 }
 
 fn moissonne() {
+    if EN_REGLAGE.load(Acquire) { return; }
     let mut finis = Vec::new();
     {
         let mut partis = PARTIS.lock();
@@ -218,7 +266,7 @@ impl Client {
     fn avec<R>(&self, f: impl FnOnce(&mut Etat) -> Result<R, Refus>) -> Result<R, Refus> {
         let mut e = self.etat.lock();
         if e.vm.is_none() {
-            if !ouvert() { return Err(Refus::Absent); }
+            if !ouvert() || EN_REGLAGE.load(Acquire) { return Err(Refus::Absent); }
             moissonne();
             let mut pages = Pages { blocs: Vec::new(), libre: 0 };
             let espace = Espace::neuf(&mut pages).ok_or(Refus::Plein)?;
@@ -248,7 +296,11 @@ impl Client {
     pub fn cree(&self, octets: u64, aligne: u64, demande: [u64; 4]) -> Result<u32, Refus> {
         self.avec(|_| Ok(()))?;
         // Hors du verrou : remettre a zero de gros objets prend du temps.
-        let mem = Memoire::neuve(octets, aligne).ok_or(Refus::Plein)?;
+        // Domaine « processeur » seul, sans ecriture combinee : pour relire. Les
+        // petits restent sur la carte, ou l'anneau ecrit les notes de fin.
+        let relu = demande[2] == 2 && demande[3] & 1 << 2 == 0 && octets > GRAIN;
+        let mem = relu.then(|| Memoire::ordinaire(octets)).flatten()
+            .or_else(|| Memoire::neuve(octets, aligne)).ok_or(Refus::Plein)?;
         self.avec(|e| {
             let n = Self::neuf_numero(e);
             e.vm.as_mut().ok_or(Refus::Absent)?.objets.insert(n, Objet { mem, demande, notes: Vec::new(), vues: Vec::new() });
@@ -273,8 +325,8 @@ impl Client {
             let v = e.vm.as_mut().ok_or(Refus::Absent)?;
             let o = v.objets.get_mut(&n).ok_or(Refus::Inconnu)?;
             if depuis.checked_add(octets).is_none_or(|f| f > o.mem.octets) { return Err(Refus::Invalide); }
-            let cible = o.mem.physique() + depuis;
-            v.espace.projette(&mut v.pages, ou, octets, cible, droits).map_err(|c| if c == "plus-de-tables" { Refus::Plein } else { Refus::Invalide })?;
+            let mem = o.mem.clone();
+            v.espace.projette(&mut v.pages, ou, octets, |d| mem.cible(depuis + d), droits).map_err(|c| if c == "plus-de-tables" { Refus::Plein } else { Refus::Invalide })?;
             o.vues.push((ou, octets));
             v.oublie()
         })
@@ -323,12 +375,13 @@ impl Client {
         }
         self.avec(|e| {
             let v = e.vm.as_mut().ok_or(Refus::Absent)?;
-            if v.travail.generation != GENERATION.load(Acquire) { return Err(Refus::Perdu); }
+            if v.travail.generation != GENERATION.load(Acquire) || EN_REGLAGE.load(Acquire) { return Err(Refus::Perdu); }
             let note = match note {
                 Some((n, o)) => {
                     let m = &v.objets.get(&n).ok_or(Refus::Inconnu)?.mem;
                     if o % 8 != 0 || o as u64 + 8 > m.octets { return Err(Refus::Invalide); }
-                    Some(MC + m.ou + o as u64)
+                    let Lieu::Carte(ou) = m.lieu else { return Err(Refus::Invalide) };
+                    Some(MC + ou + o as u64)
                 }
                 None => None,
             };
@@ -371,6 +424,7 @@ impl Vm {
     }
     fn oublie(&self) -> Result<(), Refus> {
         core::sync::atomic::fence(SeqCst);
+        if EN_REGLAGE.load(Acquire) { return Err(Refus::Occupe); }
         match &*MOTEUR.lock() {
             Some(m) if self.travail.generation == GENERATION.load(Acquire) => HUB_GFX.oublie(m.g, self.vmid).map_err(|_| Refus::Absent),
             _ => Ok(()),
