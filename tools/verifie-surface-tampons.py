@@ -30,6 +30,7 @@ Regles :
 
 Fail-closed ; tests negatifs par mutation.
 """
+import re
 import sys
 from pathlib import Path
 
@@ -68,7 +69,7 @@ LECTURE_PONT = "c.surface.copie_ligne_de_octets(face, (d.y + r) as usize, d.x as
 LECTURE_FOND = "client.surface.copie_ligne_de(client.face(), y, x, vers.len(), vers);"
 CI = ("tools/ci/run_banc_dechirure.sh target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin",
       "BO_QEMU_KVM=1 tools/ci/run_banc_dechirure.sh")
-PREPARE = ("    if (!prepare_arriere()) {", "    auto canvas_or_error = mapped_surface();")
+PREPARE = ("    if (!prepare_arriere())", "    auto canvas_or_error = mapped_surface();")
 CAPACITE = ("put32(hello + 8, (s.tampons.nombre == 2 ? BouchaudTampons::CAPACITE_DEUX_TAMPONS : 0u)"
             " | BouchaudTampons::CAPACITE_ONGLETS);")
 TAMPON_TRAME = "auto const tampon = s.tampons.nombre == 2 ? s.tampons.arriere : 0;"
@@ -145,13 +146,20 @@ def verifie(t: dict, src: str) -> list:
         if jalon not in t["analyse"]:
             fautes.append(f"analyse du banc : critere retire ({jalon}).")
     # 7. Le chrome Ladybird.
-    for signature in ("inline bool compose_page(", "inline bool compose_toolbar_only("):
-        c = corps_haut(t["chrome"], signature)
-        i, j = c.find(PREPARE[0]), c.find(PREPARE[1])
-        rejeu = "rejoue_arriere(plan.publie);" if "compose_page" in signature else "rejoue_arriere({});"
-        k, peinture = c.find(rejeu), c.find("draw_chrome(canvas);")
-        if not (0 <= i < j < k < peinture):
-            fautes.append(f"chrome : {signature.split('(')[0]} prend la toile sans preparer le tampon arriere.")
+    # TOUTE fonction qui prend la toile : une liste de noms a laisse passer
+    # `compose_chargement_seul`, qui publiait un tampon perime.
+    compositions = [m.group(1) for m in re.finditer(r"^inline [^\n;]*?\b(\w+)\([^;{}]*\)\n\{", t["chrome"], re.M)
+                    if PREPARE[1] in corps_haut(t["chrome"], m.group(0))]
+    if t["chrome"].count("= mapped_surface();") != len(compositions) \
+            or not {"compose_page", "compose_toolbar_only", "compose_chargement_seul"} <= set(compositions):
+        fautes.append(f"chrome : la toile est prise hors des compositions connues ({compositions}).")
+    for nom in compositions:
+        c = corps_haut(t["chrome"], f"inline bool {nom}(")
+        rejeu = "rejoue_arriere(plan.publie);" if nom == "compose_page" else "rejoue_arriere({});"
+        i, j, k = c.find(PREPARE[0]), c.find(PREPARE[1]), c.find(rejeu)
+        peinture = re.search(r"\bdraw_\w+\(canvas\);", c)
+        if not (peinture and 0 <= i < j < k < peinture.start()):
+            fautes.append(f"chrome : {nom} peint sans preparer puis rattraper le tampon arriere.")
     if '#include "BouchaudTampons.h"' not in t["chrome"]:
         fautes.append("chrome : la regle BouchaudTampons n'est plus incluse.")
     if CAPACITE not in t["chrome"]:
@@ -200,7 +208,10 @@ def negatifs(t: dict, src: str) -> list:
         ("chrome sans preparation", "chrome", "    if (!prepare_arriere()) {\n        s.composition_differee = true;",
          "    if (false) {\n        s.composition_differee = true;"),
         ("rejeu page omis", "chrome", "rejoue_arriere(plan.publie);", ""),
-        ("rejeu chrome omis", "chrome", "rejoue_arriere({});", ""),
+        ("rejeu chrome omis", "chrome", "rejoue_arriere({});\n    draw_chrome", "draw_chrome"),
+        ("rejeu du chargement omis", "chrome", "rejoue_arriere({});\n    draw_chargement", "draw_chargement"),
+        ("composition inconnue", "chrome", "/// La page prend ou rend tout l'ecran.",
+         "inline bool compose_x()\n{\n    auto canvas_or_error = mapped_surface();\n    return true;\n}\n\n/// La page prend ou rend tout l'ecran."),
         ("capacite toujours annoncee", "chrome", CAPACITE, "put32(hello + 8, BouchaudTampons::CAPACITE_DEUX_TAMPONS);"),
         ("trame sur le tampon 0", "chrome", TAMPON_TRAME, "auto const tampon = 0;"),
         ("liberation ignoree", "chrome", LIBERE, "if (false)"),
@@ -241,7 +252,7 @@ def main() -> int:
         return 1
     print("verifie-surface-tampons: OK (offre et mesure off par defaut, contrat negocie a la poignee de main, "
           "hors surface refuse, liberations jamais perdues, composition sur la face, regle pure, banc TCG+KVM, "
-          "chrome Ladybird a deux tampons, pont ring 3 sur la face ; 28 negatifs)")
+          "chrome Ladybird a deux tampons, pont ring 3 sur la face ; 30 negatifs)")
     return 0
 
 

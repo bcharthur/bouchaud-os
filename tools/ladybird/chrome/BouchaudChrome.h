@@ -2900,6 +2900,10 @@ inline bool compose_chargement_seul()
     if (!canvas_or_error.has_value())
         return false;
     auto canvas = canvas_or_error.release_value();
+    // Deux lignes peintes, mais tout le tampon devient la face : sans ce rejeu
+    // il gardait la page d'avant, que le bureau montrait sous le pointeur
+    // (carres blancs a l'ouverture, 23/12/2026).
+    rejoue_arriere({});
     draw_chargement(canvas);
     send_handshake();
     ++s.chrome_chargement_frames;
