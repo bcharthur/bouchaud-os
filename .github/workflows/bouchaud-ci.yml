@@ -245,6 +245,9 @@ jobs:
   fast:
     needs: plan
     if: needs.plan.outputs.profile == 'FAST' || needs.plan.outputs.profile == 'FULL' || needs.plan.outputs.profile == 'CERTIFICATION'
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/ci.yml
     with:
       exhaustive: true
