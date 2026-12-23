@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Le son MP4/AAC dans `MediaSource`. BOUCHAUD_MSE_MP4_AUDIO_V1
+"""Le MP4 fragmente (H.264, AAC) dans `MediaSource`. BOUCHAUD_MSE_MP4_V1
 
 `MediaSource` n'acceptait que WebM. YouTube ne sert le son de certaines videos
-qu'en MP4/AAC : « Impossible de lire cette video avec votre navigateur ». Seul
-`audio/mp4` avec AAC (`mp4a.40.*`) est ajoute ; l'image reste en VP9.
+qu'en MP4/AAC, et presque tous les autres sites (HLS, DASH) n'envoient que du
+H.264 et de l'AAC en MP4 : « Impossible de lire cette video ». Les decodeurs
+etaient deja la.
 
 Ancres strictes, fail-closed, idempotent.
 """
 import sys
 from pathlib import Path
 
-MARQUEUR = "BOUCHAUD_MSE_MP4_AUDIO_V1"
+MARQUEUR = "BOUCHAUD_MSE_MP4_V1"
 DOSSIER = "Libraries/LibWeb/MediaSourceExtensions"
-ENTETES = ("Mp4Audio.h", "Mp4AudioByteStreamParser.h")
+ENTETES = ("Mp4Fragment.h", "Mp4ByteStreamParser.h")
 
 CORRECTIFS = {
     "MediaSource.cpp": [
@@ -20,16 +21,22 @@ CORRECTIFS = {
             return true;
 """, """        if (mime_type->type() == "audio" && mime_type->subtype() == "webm")
             return true;
-        // """ + MARQUEUR + """ : voir tools/ladybird/prepare-son-mp4.py
-        if (mime_type->type() == "audio" && mime_type->subtype() == "mp4")
+        // """ + MARQUEUR + """ : voir tools/ladybird/prepare-mse-mp4.py
+        if ((mime_type->type() == "audio" || mime_type->type() == "video") && mime_type->subtype() == "mp4")
             return true;
 """),
         ("""    codecs.for_each_split_view(',', SplitBehavior::Nothing, [&](auto const& codec) {
 """, """    auto const est_mp4 = mime_type->subtype() == "mp4";
+    auto const est_video = mime_type->type() == "video";
     codecs.for_each_split_view(',', SplitBehavior::Nothing, [&](auto const& codec) {
         if (est_mp4) {
+            auto const nom = codec.trim_whitespace();
             // AAC-LC, HE-AAC et HE-AAC v2.
-            if (codec.trim_whitespace().is_one_of("mp4a.40.2"sv, "mp4a.40.5"sv, "mp4a.40.29"sv))
+            if (nom.is_one_of("mp4a.40.2"sv, "mp4a.40.02"sv, "mp4a.40.5"sv, "mp4a.40.05"sv, "mp4a.40.29"sv))
+                return IterationDecision::Continue;
+            // H.264, profils Baseline, Main et High.
+            if (est_video && nom.length() == 11 && (nom.starts_with("avc1."sv) || nom.starts_with("avc3."sv))
+                && nom.substring_view(5, 2).to_ascii_lowercase_string().is_one_of("42"sv, "4d"sv, "64"sv))
                 return IterationDecision::Continue;
             had_unsupported_codec = true;
             return IterationDecision::Break;
@@ -88,11 +95,11 @@ CORRECTIFS = {
         ("""            return make<WebMByteStreamParser>();
 """, """            return make<WebMByteStreamParser>();
         // """ + MARQUEUR + """
-        if (mime_type->type() == "audio" && mime_type->subtype() == "mp4")
-            return make<Mp4AudioByteStreamParser>();
+        if (mime_type->subtype() == "mp4")
+            return make<Mp4ByteStreamParser>();
 """),
         ("""#include <LibWeb/MediaSourceExtensions/WebMByteStreamParser.h>
-""", """#include <LibWeb/MediaSourceExtensions/Mp4AudioByteStreamParser.h>
+""", """#include <LibWeb/MediaSourceExtensions/Mp4ByteStreamParser.h>
 #include <LibWeb/MediaSourceExtensions/WebMByteStreamParser.h>
 """),
     ],
@@ -106,7 +113,7 @@ def ecrit(chemin: Path, texte: str) -> None:
 
 def main() -> int:
     if len(sys.argv) != 2:
-        print("usage: prepare-son-mp4.py <arbre-ladybird>", file=sys.stderr)
+        print("usage: prepare-mse-mp4.py <arbre-ladybird>", file=sys.stderr)
         return 2
     dossier = Path(sys.argv[1]) / DOSSIER
     prets = {}
@@ -116,7 +123,7 @@ def main() -> int:
             continue
         for ancien, nouveau in remplacements:
             if texte.count(ancien) != 1:
-                print(f"prepare-son-mp4: ancre absente ou multiple dans {nom} : {ancien[:70]!r}", file=sys.stderr)
+                print(f"prepare-mse-mp4: ancre absente ou multiple dans {nom} : {ancien[:70]!r}", file=sys.stderr)
                 return 1
             texte = texte.replace(ancien, nouveau)
         prets[nom] = texte
@@ -124,7 +131,7 @@ def main() -> int:
         ecrit(dossier / nom, (Path(__file__).parent / "chrome" / nom).read_text(encoding="utf-8"))
     for nom, texte in prets.items():
         ecrit(dossier / nom, texte)
-    print(f"prepare-son-mp4: {MARQUEUR} en place")
+    print(f"prepare-mse-mp4: {MARQUEUR} en place")
     return 0
 
 

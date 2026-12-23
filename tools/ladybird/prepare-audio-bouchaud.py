@@ -12,7 +12,11 @@ joue tout sur la sortie NULLE. Ce preparateur :
   2. fait choisir `BOUCHAUD_OSS` a `audio.cmake` sous `BOUCHAUD_PORT` ;
   3. ajoute la branche `BOUCHAUD_OSS` a `Libraries/LibMedia/CMakeLists.txt`,
      a cote de PULSE / AUDIO_UNIT / WASAPI, avec `LIBMEDIA_AUDIO_BACKEND=1` --
-     ce qui active le repli upstream sur la sortie nulle si /dev/dsp manque.
+     ce qui active le repli upstream sur la sortie nulle si /dev/dsp manque ;
+  4. corrige l'horloge de `AudioPlaybackSink` : sur `pause()` puis `play()`
+     immediats (YouTube, au passage en plein ecran), la reprise est annoncee
+     avant la pause et remplacait le repere sans compter le temps deja joue.
+     L'horloge reculait d'autant : image figee, son qui continue.
 
 Idempotent ; fail-closed si une ancre upstream a change.
 """
@@ -60,6 +64,13 @@ def main() -> int:
         "    target_sources(LibMedia PRIVATE Audio/PlaybackStreamBouchaud.cpp)\n"
         "    target_compile_definitions(LibMedia PRIVATE LIBMEDIA_AUDIO_BACKEND=1)\n"
         "elseif (DEFINED LADYBIRD_AUDIO_BACKEND)\n",
+    )
+    remplace_une_fois(
+        arbre / "Libraries/LibMedia/Sinks/AudioPlaybackSink.cpp",
+        "            self->m_main_thread_event_loop.deferred_invoke([self, new_device_time]() {\n",
+        "            self->m_main_thread_event_loop.deferred_invoke([self, new_device_time]() {\n"
+        f"                // {MARQUEUR} : reprise annoncee avant la pause, le temps deja joue compte.\n"
+        "                self->m_anchor_output_frame_index += (new_device_time - self->m_anchor_stream_time).to_time_units(1, self->m_output_thread_data->m_sample_specification.sample_rate());\n",
     )
     print("audio Bouchaud : PlaybackStreamBouchaud installe (BOUCHAUD_OSS, /dev/dsp)")
     return 0
