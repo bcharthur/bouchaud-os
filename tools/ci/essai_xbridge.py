@@ -142,6 +142,7 @@ def dedans(racine):
     assert [os.listdir(d) for d in options] == [["editor-font.xml"]] * 3
     la.close()
     tampon = b""
+    demandes = []
 
     def envoie(genre, charge):
         ici.sendall(struct.pack("<IHHII", 0x55474F42, 1, genre, len(charge), 1) + charge)
@@ -155,11 +156,20 @@ def dedans(racine):
                 if len(tampon) < 16 + n:
                     break
                 c, tampon = tampon[16:16 + n], tampon[16 + n:]
+                if g == 10:
+                    demandes.append(struct.unpack("<3I", c))
                 if g == genre:
                     return c
             if select.select([ici], [], [], 0.1)[0]:
                 tampon += ici.recv(65536)
         raise AssertionError(f"message {genre} jamais recu")
+
+    def ecoute(delai):
+        """Lit tout ce qui arrive pendant `delai`."""
+        try:
+            recoit(0, delai)
+        except AssertionError:
+            pass
 
     def touche(code, unicode=0, mods=0):
         envoie(0x103, struct.pack("<IIIII", 1, code, mods, unicode, 1))
@@ -186,9 +196,7 @@ def dedans(racine):
         time.sleep(0.05)
     assert os.pread(surface, 4, 0)[:3] == b"\0\0\0", "ouverture restee sous l'application"
     # Les trames de l'ouverture ne comptent pas dans la suite.
-    while select.select([ici], [], [], 0.5)[0]:
-        ici.recv(65536)
-    tampon = b""
+    ecoute(0.5)
     print("PASS ouverture animee puis premiere image")
     for px, py in ((52, 33), (213, 135)):
         x.s.sendall(struct.pack("<BxHIIhhHH", 70, 5, x.f, gc, px, py, 3, 5))
@@ -230,6 +238,11 @@ def dedans(racine):
         for _ in range(abs(delta)):
             assert x.attend(4)[1] == bouton
     print("PASS molette")
+    # BOUCHAUD_FENETRE_A_LA_TAILLE_V1 : 400 x 300 dans 800 x 540, le pont demande
+    # au bureau un cadre a sa taille ; une seule fois.
+    ecoute(3)
+    assert demandes == [(1, 400, 300)], demandes
+    print("PASS taille demandee")
     # BOUCHAUD_XBRIDGE_TAILLE_V1 : l'ecran X suit la fenetre du bureau et le
     # logiciel la remplit, dans les deux sens. 400 x 300 couvre plus de la moitie
     # de 480 x 360 ; au depart, elle ne couvrait pas la moitie de 800 x 540.
