@@ -6,7 +6,7 @@
   2. le noyau publie l'atlas de police d'Atelier et lance `/bin/notes-gui`
      (BOUCHAUD_APP_LAUNCH), qui charge la police (police=1) et peint ;
   3. au clavier : `ert`, Entree, `yu` puis F2 -> l'APPLICATION ecrit 6 octets ;
-  4. F3 recharge le fichier -> 6 octets relus ;
+  4. Ctrl+R recharge le fichier -> 6 octets relus ;
   5. capture d'ecran ; aucune panique.
 
 Sortie : BANC_NOTES_OK, ou BANC_NOTES_ECHEC (code 1).
@@ -67,9 +67,9 @@ class Banc(BancUtilisable):
         time.sleep(1)
         self.capture("notes-bureau")
         avant = self.taille()
-        self.mon.cmd("sendkey f3")
+        self.mon.cmd("sendkey ctrl-r")
         r = self.attend(r"NOTES_GUI_RECHARGE octets=(\d+)", 20, avant)
-        self.exige(r is not None and r.group(1) == "6", f"F3 relit le fichier : {r.group(1) if r else '?'} octets (6)")
+        self.exige(r is not None and r.group(1) == "6", f"Ctrl+R relit le fichier : {r.group(1) if r else '?'} octets (6)")
         self.exige(not FATAL.search(self.texte()), "aucune panique noyau")
 
     def bilan(self) -> int:
