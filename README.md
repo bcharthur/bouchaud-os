@@ -29,7 +29,7 @@ Bouchaud OS démarre avec son propre noyau Rust, son ordonnanceur et ses pilotes
 </tr>
 <tr>
 <td><img src="docs/current/captures/2026-12-22/rustrover.png" alt="RustRover ouvert sur le dépôt bouchaud-os"><br><sub><b>RustRover</b> : le projet Bouchaud OS, ouvert sur la machine.</sub></td>
-<td><img src="docs/current/captures/2026-12-22/youtube.png" alt="YouTube dans Ladybird"><br><sub><b>Ladybird</b> : YouTube, écran à 100 Hz.</sub></td>
+<td><img src="docs/current/captures/2026-12-22/youtube.png" alt="YouTube dans Nautile"><br><sub><b>Nautile</b> : YouTube, écran à 100 Hz.</sub></td>
 </tr>
 <tr>
 <td><img src="docs/current/captures/2026-12-22/moniteur.png" alt="Moniteur système"><br><sub><b>Moniteur système</b> : 16 cœurs, mémoire, stockage, réseau.</sub></td>
@@ -49,7 +49,7 @@ Bouchaud OS démarre avec son propre noyau Rust, son ordonnanceur et ses pilotes
 | Retour arrière après une mise à jour cassée | ⚠️ pas rejoué sur SSD | Émulateur |
 | Bureau, fenêtres, dock, clavier, souris | ✅ | Machine réelle |
 | RustRover, terminal, `cargo check` sur 16 cœurs | ✅ image de laboratoire | Machine réelle |
-| Ethernet, HTTPS, navigateur Ladybird | ✅ | Machine réelle |
+| Ethernet, HTTPS, navigateur Nautile (moteur Ladybird) | ✅ | Machine réelle |
 | Wi-Fi WPA2 | ⚠️ en ligne de commande | Machine réelle |
 | Bluetooth | ⚠️ recherche seule, pas d'appairage | Machine réelle |
 | Vidéo YouTube | ✅ 60 à 78 images/s | Machine réelle |

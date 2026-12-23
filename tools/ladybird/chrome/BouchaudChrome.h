@@ -1123,13 +1123,23 @@ inline void send_handshake()
         return;
     }
 
-    // Le nom du moteur qu'on execute, pas un nom maison : c'est ce que le
-    // gestionnaire de fenetres affichera dans la barre de titre et dans la
-    // barre des taches, a cote de l'icone qui porte la meme coccinelle.
-    static constexpr char default_title[] = "Ladybird";
+    // Le nom du NAVIGATEUR, tel que l'affichent le titre de la fenetre et le
+    // Dock. Le moteur reste Ladybird : ses journaux et ses licences le disent.
+    static constexpr char default_title[] = "Nautile";
     send_message(Genre::SetTitle, default_title, sizeof(default_title) - 1);
     s.handshake_done = true;
     warnln("[ladybird-bouchaud] M11_GUI_HANDSHAKE_OK");
+}
+
+/// BOUCHAUD_NAUTILE_V1 : la page d'accueil est a nous. Son chemin de fichier ne
+/// dit rien a personne ; la barre reste vide et invite a chercher.
+static constexpr StringView url_accueil = "file:///usr/share/ladybird/bouchaud-start.html"sv;
+
+inline bool est_accueil(ByteString const& url) { return url == url_accueil; }
+
+inline ByteString adresse_visible(ByteString const& url)
+{
+    return est_accueil(url) ? ByteString {} : url;
 }
 
 inline void send_title()
@@ -1138,20 +1148,20 @@ inline void send_title()
     if (!s.handshake_done)
         return;
 
-    // « Titre de la page — Ladybird », la convention de tous les navigateurs :
+    // « Titre de la page — Nautile », la convention de tous les navigateurs :
     // ce que l'utilisateur cherche d'abord dans une barre des taches, c'est la
     // page ; le nom du navigateur sert a distinguer deux fenetres de deux
     // programmes. L'ordre inverse mettrait le meme mot au debut de chaque
     // fenetre, ce qui les rendrait indistinguables une fois tronquees.
-    static constexpr StringView suffixe = " - Ladybird"sv;
+    static constexpr StringView suffixe = " - Nautile"sv;
     static constexpr size_t longueur_max = 96;
 
     // On tronque la **page**, jamais le suffixe : couper apres coup aurait
     // mange le nom du navigateur precisement sur les titres longs, c'est-a-dire
     // dans le seul cas ou la distinction sert a quelque chose.
-    auto tete = s.title.is_empty() ? s.committed_url : s.title;
+    auto tete = s.title.is_empty() ? adresse_visible(s.committed_url) : s.title;
     if (tete.is_empty()) {
-        auto seul = ByteString { "Ladybird" };
+        auto seul = ByteString { "Nautile" };
         send_message(Genre::SetTitle, seul.characters(), static_cast<u32>(seul.length()));
         return;
     }
@@ -1879,7 +1889,7 @@ inline void draw_onglets(Canvas const& canvas)
             // ce qu'on change d'onglet, ce qui est exactement le moment ou on
             // ne la regarde plus.
             auto const titre = est_actif ? s.title : onglet.titre;
-            auto const adresse = est_actif ? s.committed_url : onglet.url;
+            auto const adresse = adresse_visible(est_actif ? s.committed_url : onglet.url);
             auto const libelle = titre.is_empty() ? adresse : titre;
             // Un petit point remplace la deuxieme barre : un signal par onglet.
             if (onglet.chargement.actif()) {
@@ -1980,8 +1990,10 @@ inline void draw_toolbar(Canvas const& canvas)
 
     // Pastille de securite : verte pour https, rouge sinon. Elle ne prouve rien
     // de plus que le schema — la chaine, elle, est verifiee par RequestServer.
-    fill_arrondi(canvas, field_x + 7, button_top + button_height / 2 - 3, 6, 6, 3,
-        s.secure ? color_secure : color_insecure);
+    // Sans adresse, rien a juger.
+    if (!s.address.texte.is_empty())
+        fill_arrondi(canvas, field_x + 7, button_top + button_height / 2 - 3, 6, 6, 3,
+            s.secure ? color_secure : color_insecure);
 
     auto text_x = field_x + 19;
     auto text_y = button_top + 3;
@@ -2050,6 +2062,8 @@ inline void draw_toolbar(Canvas const& canvas)
     }
 
     draw_ui_text(canvas, text_x, text_y, visible.view(), color_field_text, available);
+    if (s.address.texte.is_empty())
+        draw_ui_text(canvas, text_x, text_y, "Rechercher ou saisir une adresse"sv, color_glyph_off, available);
 
     if (s.address_focused) {
         auto caret = min(s.address.caret, address_text.length());
@@ -3138,7 +3152,7 @@ inline void apres_changement_d_onglet()
     ferme_recherche();
     s.completion_choix = -1;
     defocus_address();
-    set_address_text(s.committed_url.view());
+    set_address_text(adresse_visible(s.committed_url).view());
 
     // La surface porte les pixels de l'AUTRE onglet : rien de ce qu'elle
     // contient n'est encore valable.
@@ -3250,8 +3264,10 @@ inline void nouvel_onglet()
     auto const page_id = s.on_nouvel_onglet();
     if (page_id == 0)
         return;
-    ajoute_onglet(page_id, ByteString { "about:blank" }, true);
-    // Un onglet vide attend une adresse : la barre prend le foyer, comme
+    ajoute_onglet(page_id, ByteString { url_accueil }, true);
+    if (s.on_navigate)
+        s.on_navigate(ByteString { url_accueil });
+    // Un onglet neuf attend une adresse : la barre prend le foyer, comme
     // partout ailleurs.
     focus_address_bar();
 }
@@ -4599,7 +4615,7 @@ inline void handle_key(u32 code, u32 code_point, u32 modifiers, u32 pressed)
                 // correspond plus a ce qui est a l'ecran.
                 s.completion_choix = -1;
                 defocus_address();
-                set_address_text(s.committed_url.view());
+                set_address_text(adresse_visible(s.committed_url).view());
                 break;
             case ToucheTabulation:
             default:
@@ -5064,8 +5080,9 @@ inline void set_committed_url(u64 page_id, ByteString const& url)
     s.committed_url = url;
     s.secure = url.starts_with("https://"sv);
     if (!s.address_focused)
-        set_address_text(url.view());
-    note_visite(url);
+        set_address_text(adresse_visible(url).view());
+    if (!est_accueil(url))
+        note_visite(url);
     request_chrome_frame();
 }
 

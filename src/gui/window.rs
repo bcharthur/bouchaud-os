@@ -93,11 +93,10 @@ pub(crate) const KIND_LOGICIELS: usize = 12;
 /// Nom du navigateur, tel qu'il apparait pour qui utilise la machine.
 ///
 /// Il est ecrit **une fois**. Le bureau, le menu Demarrer, la barre de titre et
-/// la barre des taches le lisent ici : un navigateur qui s'appelle « Ladybird »
-/// sur son icone et « Bouchaud Browser » sur sa fenetre n'est pas un produit,
-/// c'est deux moities de produit. C'est aussi le nom du moteur qu'on execute
-/// reellement, ce qui evite de faire croire a un moteur maison.
-pub(crate) const TITRE_NAVIGATEUR: &str = "Ladybird";
+/// la barre des taches le lisent ici. « Nautile » est le produit ; Ladybird, le
+/// moteur qu'il execute, garde son nom dans les journaux, les chemins et les
+/// licences.
+pub(crate) const TITRE_NAVIGATEUR: &str = "Nautile";
 
 /// Le rectangle d'une fenetre maximisee : tout l'ecran, barres comprises
 /// (BOUCHAUD_PLEIN_ECRAN_V1).
@@ -168,7 +167,7 @@ pub(crate) const NAV_HAUTEUR: i32 = 604;
 /// Le `kind` est explicite et non deduit de la position : retirer une entree ne
 /// doit pas decaler silencieusement les autres vers la mauvaise application.
 pub(crate) const MENU: [(&str, usize); 17] = [
-    ("Ladybird", KIND_NAVIGATEUR), ("DOOM", KIND_DOOM),
+    (TITRE_NAVIGATEUR, KIND_NAVIGATEUR), ("DOOM", KIND_DOOM),
     ("Terminal", 0), ("Fichiers", 1), ("Moniteur", KIND_MONITEUR), ("Tâches", KIND_TACHES),
     ("Réglages", KIND_SERVICES),
     ("Calculatrice", 4), ("Rustpad", 5), ("Journal", KIND_JOURNAL),
@@ -197,7 +196,7 @@ pub(crate) const KIND_ETEINDRE: usize = usize::MAX - 2;
 
 /// Icones du bureau : (libelle, kind). Cliquables pour lancer l'application.
 pub(crate) const ICONS: [(&str, usize); 9] = [
-    ("Ladybird", KIND_NAVIGATEUR),
+    (TITRE_NAVIGATEUR, KIND_NAVIGATEUR),
     ("Calculatrice", 4), ("Terminal", 0), ("Fichiers", 1), ("Rustpad", 5), ("Réglages", KIND_SERVICES),
     ("Notes", KIND_NOTES), ("Insights", KIND_INSIGHTS), ("DOOM", KIND_DOOM),
 ];

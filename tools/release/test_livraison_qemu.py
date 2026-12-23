@@ -243,7 +243,7 @@ def main(argv: list[str]) -> int:
                             b.gestes("attente 3", "capture 03-doom")
                 # 3. Ladybird
                 if ladybird:
-                    if b.ouvre_par_le_menu("Ladybird"):
+                    if b.ouvre_par_le_menu("Nautile"):
                         m = b.attend(r"BOUCHAUD_STAGE2_LADYBIRD_LAUNCHED pid=(\d+)", 120)
                         if b.note(m is not None, "Ladybird lance (processus ring 3)"):
                             pid = m.group(1)

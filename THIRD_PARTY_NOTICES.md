@@ -27,7 +27,7 @@ par `Cargo.lock`.
 
 | Composant | Licence | Usage |
 |---|---|---|
-| **Ladybird** (SHA epingle dans `third_party/UPSTREAM.md`) | **BSD 2-Clause** | moteur de Bouchaud Navigateur (userland) ; texte dans `THIRD_PARTY_LICENSES/ladybird-BSD-2-Clause.txt` |
+| **Ladybird** (SHA epingle dans `third_party/UPSTREAM.md`) | **BSD 2-Clause** | moteur du navigateur Nautile (userland) ; texte dans `THIRD_PARTY_LICENSES/ladybird-BSD-2-Clause.txt` |
 | DejaVu Fonts | Bitstream Vera / licence DejaVu | polices systeme |
 | musl | MIT | libc du userland |
 | Qt 5.15.13 | LGPL-3.0 | ancien navigateur (userland historique, `run.ps1 -Legacy`) |

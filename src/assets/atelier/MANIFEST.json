@@ -382,48 +382,48 @@
       "licence": "fond-summer_1am"
     },
     "src/assets/atelier/apps/navigateur-18.png": {
-      "sha256": "6619b04ee4f6e77b67683b9849877d6a3c1d5bbb9bcebcbd977d520d5e357ae4",
-      "octets": 787,
+      "sha256": "fcf3d8a45d0977c22d240dea81e560e39e0f1ea1714d92aa276c44f99997403c",
+      "octets": 755,
       "largeur": 18,
       "hauteur": 18,
       "alpha": true,
       "licence": "icones-bouchaud"
     },
     "src/assets/atelier/apps/navigateur-48.png": {
-      "sha256": "82e96b10c3758df88201aa1a5d8a4c219a9c10d94606487f68aec1b7946f4dd5",
-      "octets": 2476,
+      "sha256": "791742195e8b1c49f7fa2f12793614db5d0118b8ab733dde0cdbdc678e78faf9",
+      "octets": 2761,
       "largeur": 48,
       "hauteur": 48,
       "alpha": true,
       "licence": "icones-bouchaud"
     },
     "src/assets/atelier/apps/navigateur-56.png": {
-      "sha256": "fce3830e46944bc25718803a67e10a08540a4904401f497af40f2e4a01917765",
-      "octets": 3015,
+      "sha256": "ee8c1a7eb692c1290d57fff9c1c5956aeed13665bf411a9895273a262b0ced68",
+      "octets": 3393,
       "largeur": 56,
       "hauteur": 56,
       "alpha": true,
       "licence": "icones-bouchaud"
     },
     "src/assets/atelier/apps/navigateur-64.png": {
-      "sha256": "bfd8304fb4f2fa3d1f3a75ecd391e7200215e46216246e1b06fb44ad2514b335",
-      "octets": 3339,
+      "sha256": "887796ff2f7617aca1d6ada51c61db46ef7c99e91df129ff40db767f7288cfe4",
+      "octets": 4026,
       "largeur": 64,
       "hauteur": 64,
       "alpha": true,
       "licence": "icones-bouchaud"
     },
     "src/assets/atelier/apps/navigateur-72.png": {
-      "sha256": "77be35efbe8f88a879c58806fcab370ff04364e91899a6ca2b6b6f7ea492c893",
-      "octets": 3943,
+      "sha256": "1c439a62d7f0ce39f0011d210bf05d64b83da794b195306c5e9f77fb95559534",
+      "octets": 4727,
       "largeur": 72,
       "hauteur": 72,
       "alpha": true,
       "licence": "icones-bouchaud"
     },
     "src/assets/atelier/apps/navigateur-104.png": {
-      "sha256": "df275d2471f16835001ebb36186974848ed1edb42e4859dbeca53a9ea811f0c8",
-      "octets": 6148,
+      "sha256": "d66c6ce48272002782fe186c2b0e7b567b305d56e099843033e0e9cee98fccf5",
+      "octets": 7509,
       "largeur": 104,
       "hauteur": 104,
       "alpha": true,
