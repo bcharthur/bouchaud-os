@@ -153,6 +153,17 @@ pub(crate) fn widget_rect() -> (usize, usize, usize, usize) {
     (x.saturating_sub(10), BAR_H + WIDGET_MARGE - 2, WIDGET_L + 20, WIDGET_H + 20)
 }
 
+/// Une zone par widget, pour qu'ils arrivent l'un apres l'autre.
+pub(crate) fn zones_widgets() -> alloc::vec::Vec<(i32, i32, i32, i32)> {
+    let (x, y, l, h) = widget_rect();
+    if crate::gui::visuels_widgets::prets() {
+        return crate::gui::visuels_widgets::CARTES.iter()
+            .map(|c| (x as i32 + c.0, y as i32 + c.1, c.2 as i32, c.3 as i32)).collect();
+    }
+    let moitie = l as i32 / 2;
+    alloc::vec![(x as i32, y as i32, moitie, h as i32), (x as i32 + moitie, y as i32, l as i32 - moitie, h as i32)]
+}
+
 /// BOUCHAUD_VISUELS_WIDGETS_V1 : les deux petits widgets du bureau BouchaudVisuels
 /// (`shell/src/widgets.rs`) -- horloge a aiguilles et calendrier du mois, a
 /// l'heure et a la date reelles de la machine.
@@ -1947,7 +1958,7 @@ pub(crate) fn draw_menu(mx: i32, my: i32) {
         }
 
         // L'icone de l'application, la meme que sur le bureau et dans le dock.
-        // Les entrees d'alimentation n'en ont pas : une pastille la remplace.
+        // Les entrees d'alimentation portent le symbole du centre de controle.
         let petite = crate::gui::icones::TAILLE_PETITE;
         let image_x = mxi + bande + 8;
         let image_y = iy + (MENU_ITEM_H as usize - petite) / 2;
@@ -1956,8 +1967,13 @@ pub(crate) fn draw_menu(mx: i32, my: i32) {
             None => {
                 let teinte = if survole { 0xffffff }
                     else if i == sep_idx { p.danger } else { p.encre_tenue };
-                matiere::pave(crate::gui::windowing::Rect::new(
-                    (image_x + 4) as i32, (image_y + 4) as i32, 10, 10), 5, teinte, 0xff);
+                use crate::gui::atelier::assets as a;
+                let symbole = match *_kind {
+                    window::KIND_ETEINDRE => a::SYMBOLE_ETEINDRE_18,
+                    window::KIND_REDEMARRER => a::SYMBOLE_REDEMARRER_18,
+                    _ => a::SYMBOLE_QUITTER_18,
+                };
+                a::pose_masque(symbole, image_x, image_y, teinte, 0xff);
             }
         }
 

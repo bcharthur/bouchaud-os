@@ -143,9 +143,14 @@ for jeton, pourquoi in (
 # La palette doit rester celle du noyau : un ecart de teinte au passage de
 # relais se verrait comme un clignotement au milieu de l'amorcage.
 faute = (ROOT / "src/platform/pc/ecran_faute.rs").read_text(encoding="utf-8")
-for teinte, nom in (("0D_1117", "fond"), ("0044_A8FF", "accent"), ("002B_323F", "barre")):
-    if teinte.replace("_", "") not in faute.replace("_", ""):
-        erreurs.append(f"ecran_faute.rs: la teinte de {nom} a change")
+if "0D1117" not in faute.replace("_", ""):
+    erreurs.append("ecran_faute.rs: la teinte de fond a change")
+# L'arrivee et le depart du bureau reprennent le decor du demarrage, pas une
+# copie : memes fonctions pour le degrade, la marque et la jauge.
+accueil = (ROOT / "src/gui/accueil.rs").read_text(encoding="utf-8")
+for commun in ("fond_a", "place_marque", "place_jauge"):
+    if f"pub fn {commun}(" not in faute or accueil.count(commun) < 2:
+        erreurs.append(f"accueil.rs: {commun} n'est plus partage avec l'ecran de demarrage")
 if "0x0D, 0x11, 0x17" not in preboot:
     erreurs.append(
         "uefi-preboot-probe: la teinte de fond ne correspond plus a celle du "

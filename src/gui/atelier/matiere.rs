@@ -198,13 +198,8 @@ pub fn plaque_verre(cadre: Rect, rayon: u32, opacite: u8) {
     flou_arriere(cadre, rayon, 7);
     ombre_douce(cadre, rayon, 8, p.ombre_flottant);
     pave(cadre, rayon, p.verre, opacite);
-    // Le liseré : la lumiere accroche le bord superieur. Une ligne, en retrait
-    // des coins pour ne pas les deborder.
-    let r = rayon as i32;
-    let largeur = (cadre.width as i32 - 2 * r).max(0) as usize;
-    fb::blend_rect_rgb((cadre.x + r).max(0) as usize, (cadre.y + 1).max(0) as usize,
-        largeur, p.lisere, p.lisere_opacite);
-    filet(cadre, rayon, p.filet, p.filet_opacite);
+    // Le meme bord de lumiere que le Dock et les widgets.
+    lisere_visuels(cadre, rayon);
 }
 
 // BOUCHAUD_VISUELS_VERRE_V1

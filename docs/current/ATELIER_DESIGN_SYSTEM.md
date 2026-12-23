@@ -493,3 +493,21 @@ Ordre fixé par le produit : la qualification physique (Trigkey) et le GPU P10+ 
 
 HOST : suites GUI vertes. QEMU : capture. PHYSICAL : NOT_RUN.
 Reste : Dock, centre de contrôle, menu Applications, autres applications.
+
+## 7. Un seul langage, du démarrage à l'extinction
+
+| Couche | Fichier | Ce qu'elle fournit |
+|---|---|---|
+| Fenêtres du noyau | `src/gui/atelier/composants.rs` | barre, carte, sélection, bouton, jauge, textes |
+| Applications ring 3 | `userland/libs/police/composants.h` | les mêmes, plus champ, segments, survol (`at_zone`) |
+| Matière | `src/gui/atelier/matiere.rs` | verre, ombre et **un seul** bord de lumière : `lisere_visuels` |
+| Démarrage | `src/platform/pc/ecran_faute.rs` | `fond_a`, `place_marque`, `place_jauge` : le décor |
+| Arrivée, départ | `src/gui/accueil.rs` | le même décor s'efface, le bureau prend place ; au départ il revient |
+
+Règles : une application ring 3 lit la palette par `at_debut()`
+(`/proc/bouchaud/apparence`), jamais une couleur à elle. Une animation est datée
+sur l'horloge monotone et suit `reglages::animations()` : `Reduit` garde le
+fondu sans déplacement, `Aucun` montre l'état final. L'écran de démarrage
+n'alloue rien ; sa marque est tracée par `tools/assets/marque.sh` avec le code
+de la barre du haut. L'étape et le temps restent lisibles tout en bas : un
+démarrage bloqué dit où.
