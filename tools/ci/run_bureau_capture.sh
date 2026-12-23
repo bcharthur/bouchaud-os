@@ -10,6 +10,7 @@
 #
 #   BUREAU_EXPORTS   lignes `export X=Y` ajoutees a l'autorun (ex. ouvrir
 #                    une application au demarrage par le chemin de son icone)
+#   BUREAU_RACINE    dossier copie a la racine (ex. `bin/` avec les applications)
 #   BUREAU_ATTENTE_S secondes apres la premiere trame (defaut 8)
 #   BUREAU_QEMU      options QEMU ajoutees (ex. `-nic none` : aucune carte
 #                    reseau, pour capturer l'etat « Pas de carte »)
@@ -24,6 +25,7 @@ mkdir -p "$SORTIE"
 ATTENTE=${BUREAU_ATTENTE_S:-8}
 [ -s "$BOOT" ] || { echo "image absente : $BOOT (tools/ci/build_kernel.sh)" >&2; exit 1; }
 SCENARIO="$SORTIE/scenario"; rm -rf "$SCENARIO"; mkdir -p "$SCENARIO"
+[ -n "${BUREAU_RACINE:-}" ] && cp -r "$BUREAU_RACINE"/. "$SCENARIO"/
 { printf '%s\n' "${BUREAU_EXPORTS:-}" | sed '/^$/d'; echo desktop; } > "$SCENARIO/autorun"
 (cd tools/userland && IMAGE="$SORTIE/scenario.img" ./mkdisk.sh "$SCENARIO") >/dev/null 2>&1 \
     || { echo "mkdisk a echoue" >&2; exit 1; }

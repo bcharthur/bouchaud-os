@@ -185,10 +185,6 @@ pub fn point(nom: &str) {
 // on sait qu'il tient pendant une double faute -- donc a n'importe quel moment
 // de l'amorcage.
 
-/// Largeur de la zone d'etat, en pixels.
-const DEMARRAGE_LARGEUR: u32 = 560;
-/// Segments de la barre de progression.
-const DEMARRAGE_SEGMENTS: u32 = 16;
 /// Etapes d'un demarrage nominal.
 ///
 /// La barre est une ESTIMATION, pas une mesure. Depasser le compte ne la fait
@@ -205,7 +201,7 @@ static DEMARRAGE_ETAPE: AtomicU32 = AtomicU32::new(0);
 // arrondie dont le remplissage avance au PIXEL pres selon une courbe douce
 // (et non par segments), temps ecoule discret. Meme contrainte qu'avant : aucun
 // appel allouant, des ecritures volatiles, des entiers. La sortie vers le
-// bureau n'est plus une coupure : voir `gui::verrou::revele_bureau`, qui leve
+// bureau n'est plus une coupure : voir `gui::accueil::revele`, qui leve
 // le meme voile sur le fond du bureau.
 
 /// Couleur du fond a la ligne `y` : le fond du prechargeur (`FOND_DEMARRAGE`,
@@ -214,7 +210,20 @@ static DEMARRAGE_ETAPE: AtomicU32 = AtomicU32::new(0);
 const FOND_DEMARRAGE: u32 = 0x000D_1117;
 const FOND_BAS: u32 = 0x0017_142C;
 
-fn fond_a(y: u32, hauteur: u32) -> u32 {
+/// La marque de la barre du haut, en grand (`tools/assets/marque.sh`).
+pub const COTE_MARQUE: u32 = 128;
+static MARQUE: &[u8] = include_bytes!("../../assets/atelier/logo/marque-128.argb");
+
+/// Ou se posent la marque et la jauge : au demarrage comme a l'extinction.
+pub fn place_marque(largeur: u32, hauteur: u32) -> (u32, u32) {
+    (largeur.saturating_sub(COTE_MARQUE) / 2, (hauteur / 2).saturating_sub(COTE_MARQUE + 12))
+}
+pub fn place_jauge(largeur: u32, hauteur: u32) -> (u32, u32, u32, u32) {
+    let l = 240.min(largeur);
+    ((largeur - l) / 2, hauteur / 2 + 56, l, 6)
+}
+
+pub fn fond_a(y: u32, hauteur: u32) -> u32 {
     let h = hauteur.max(1);
     let debut = h * 2 / 5;
     if y <= debut {
@@ -236,29 +245,24 @@ fn melange(a: u32, b: u32, t: u32) -> u32 {
     (c(16) << 16) | (c(8) << 8) | c(0)
 }
 
-/// Demi-largeur d'une capsule de rayon `r` a la ligne `dy` (entiers seuls).
-fn corde(r: u32, dy: u32) -> u32 {
-    let d2 = {
-        let d = (2 * dy as i64 + 1 - 2 * r as i64).unsigned_abs() as u64; // 2*(dy+0.5-r)
-        d * d
-    };
-    let r2 = (2 * r as u64) * (2 * r as u64);
-    let reste = r2.saturating_sub(d2); // 4*(r^2 - d^2)
-    let mut racine = 0u32;
-    while ((racine as u64 + 1) * (racine as u64 + 1)) <= reste {
-        racine += 1;
-    }
-    racine / 2
-}
-
-/// Capsule pleine de `l` x `h`, couleur plus claire vers le haut.
-unsafe fn capsule(x: u32, y: u32, l: u32, h: u32, bas: u32, haut: u32) {
-    let r = h / 2;
-    for dy in 0..h {
-        let c = r.saturating_sub(corde(r, dy));
-        let largeur = l.saturating_sub(2 * c);
-        if largeur > 0 {
-            remplit(x + c, y + dy, largeur, 1, melange(haut, bas, dy * 255 / h.max(1)));
+/// Capsule pleine de la jauge sur le degrade, bouts lisses (4 x 4 points par
+/// pixel, entiers seuls), a l'opacite `a`.
+unsafe fn capsule(x: u32, y: u32, l: u32, h: u32, couleur: u32, a: u32, hauteur: u32) {
+    let r = 4 * h as i32; // en huitiemes de pixel
+    for j in 0..h {
+        let fond = fond_a(y + j, hauteur);
+        for i in 0..l {
+            let bout = i.min(l - 1 - i);
+            let mut n = 16;
+            if bout < h / 2 {
+                n = 0;
+                for k in 0..16 {
+                    let u = r - 8 * bout as i32 - 2 * (k & 3) - 1;
+                    let v = r - 8 * j as i32 - 2 * (k >> 2) - 1;
+                    n += (u * u + v * v <= r * r) as u32;
+                }
+            }
+            pose_pixel(x + i, y + j, melange(fond, couleur, a * n / 16));
         }
     }
 }
@@ -274,6 +278,11 @@ fn progression(etape: u32) -> u32 {
 
 static DEMARRAGE_AFFICHE: AtomicU32 = AtomicU32::new(0);
 
+/// Ou en est restee la jauge, en milliemes.
+pub fn jauge_affichee() -> u32 {
+    (DEMARRAGE_AFFICHE.load(Ordering::Relaxed) as u64 * 1000 >> 16) as u32
+}
+
 /// Ouvre l'ecran de demarrage. Le framebuffer doit deja etre installe.
 pub fn demarrage_ouvre() {
     if FB_ADRESSE.load(Ordering::Acquire) == 0 {
@@ -284,25 +293,17 @@ pub fn demarrage_ouvre() {
     DEMARRAGE_AFFICHE.store(0, Ordering::Release);
     let largeur = FB_LARGEUR.load(Ordering::Relaxed);
     let hauteur = FB_HAUTEUR.load(Ordering::Relaxed);
-    let echelle = echelle_pour(largeur);
     unsafe {
         remplit_fond(0, 0, largeur, hauteur, hauteur);
-        // Mot-symbole espace : une lettre apres l'autre, deux fois la taille
-        // du texte courant, avec un demi-caractere de respiration.
-        let titre = "BOUCHAUD OS";
-        let taille = echelle * 3;
-        let pas = 8 * taille + 4 * echelle;
-        let total = titre.len() as u32 * pas - 4 * echelle;
-        let mut x = largeur.saturating_sub(total) / 2;
-        let y = hauteur / 2 - 110 * echelle / 2 - 24 * echelle;
-        for i in 0..titre.len() {
-            texte(x, y, &titre[i..i + 1], taille, TEXTE);
-            x += pas;
+        let (x, y) = place_marque(largeur, hauteur);
+        for (i, p) in MARQUE.chunks_exact(4).enumerate() {
+            let (i, y) = (i as u32 % COTE_MARQUE, y + i as u32 / COTE_MARQUE);
+            let p = u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
+            pose_pixel(x + i, y, melange(fond_a(y, hauteur), p & 0xff_ffff, p >> 24));
         }
         // Piste vide, deja la : l'oeil sait ou ca va.
-        let zone = DEMARRAGE_LARGEUR * echelle / 2;
-        let xb = largeur.saturating_sub(zone) / 2;
-        capsule(xb, hauteur / 2 + 30 * echelle, zone, 5 * echelle, BARRE_DEMARRAGE, BARRE_DEMARRAGE);
+        let (x, y, l, h) = place_jauge(largeur, hauteur);
+        capsule(x, y, l, h, 0xff_ffff, 36, hauteur);
     }
 }
 
@@ -311,7 +312,7 @@ pub fn demarrage_ouvre() {
 /// Sans cela, un point de controle tardif -- il en reste apres l'arrivee au
 /// bureau -- repeindrait une barre de progression par-dessus les fenetres.
 /// L'ecran n'est PAS efface ici : il reste affiche jusqu'a ce que le bureau
-/// le recouvre en fondu (`gui::verrou::revele_bureau`), au lieu d'une coupure.
+/// le recouvre en fondu (`gui::accueil::revele`), au lieu d'une coupure.
 pub fn demarrage_ferme() {
     DEMARRAGE_ACTIF.store(false, Ordering::Release);
 }
@@ -330,46 +331,34 @@ pub fn demarrage_etape(libelle: &str, maintenant_ms: u64) {
     let etape = DEMARRAGE_ETAPE.fetch_add(1, Ordering::AcqRel) + 1;
     let largeur = FB_LARGEUR.load(Ordering::Relaxed);
     let hauteur = FB_HAUTEUR.load(Ordering::Relaxed);
-    let echelle = echelle_pour(largeur);
-    let zone = DEMARRAGE_LARGEUR * echelle / 2;
-    let x = largeur.saturating_sub(zone) / 2;
-    let y = hauteur / 2;
 
     unsafe {
-        // Effacer AVANT d'ecrire : une etape au nom court laisserait sinon
-        // trainer la fin de la precedente, et l'ecran mentirait par
-        // superposition. On repeint le DEGRADE, pas un aplat.
-        remplit_fond(x, y, zone, 20 * echelle, hauteur);
-
-        let mut nom = [0u8; 48];
-        let n = libelle.len().min(nom.len());
-        nom[..n].copy_from_slice(&libelle.as_bytes()[..n]);
-        let Ok(libelle) = core::str::from_utf8(&nom[..n]) else { return };
-        let largeur_libelle = n as u32 * 8 * echelle;
-        texte(x + zone.saturating_sub(largeur_libelle) / 2, y, libelle, echelle, ETIQUETTE);
-
-        // Barre : le remplissage ne recule jamais, et avance pixel par pixel.
+        // Le remplissage ne recule jamais, et avance pixel par pixel.
         let cible = progression(etape).max(DEMARRAGE_AFFICHE.load(Ordering::Relaxed));
         DEMARRAGE_AFFICHE.store(cible, Ordering::Relaxed);
-        let h = 5 * echelle;
-        let yb = hauteur / 2 + 30 * echelle;
-        capsule(x, yb, zone, h, BARRE_DEMARRAGE, BARRE_DEMARRAGE);
-        let plein = ((zone as u64 * cible as u64) >> 16) as u32;
+        let (x, y, l, h) = place_jauge(largeur, hauteur);
+        let plein = ((l as u64 * cible as u64) >> 16) as u32;
+        capsule(x, y, l, h, 0xff_ffff, 36, hauteur);
         if plein >= h {
-            capsule(x, yb, plein, h, ACCENT_DEMARRAGE, 0x0099_D2FF);
+            capsule(x, y, plein, h, 0xf5_f5f7, 255, hauteur);
         }
 
-        // LE TEMPS ECOULE, EN BAS, COMME A L'EXTINCTION.
-        //
-        // Il transforme « c'est long » en un nombre, et il le fait pendant
-        // l'attente plutot qu'apres coup dans un journal.
+        // TOUT EN BAS, TRES DISCRET : l'etape et le temps ecoule. Un demarrage
+        // qui s'arrete doit dire ou, sans que personne n'ait a le lire quand
+        // tout va bien. Effacer AVANT d'ecrire, sinon la fin du nom precedent
+        // reste.
+        let echelle = if largeur >= 2560 { 2 } else { 1 };
         let bas = hauteur.saturating_sub(24 * echelle);
         remplit_fond(0, bas, largeur, 12 * echelle, hauteur);
-        let mut tampon = [0u8; 24];
-        let n = ecris_secondes(&mut tampon, maintenant_ms);
-        if let Ok(duree) = core::str::from_utf8(&tampon[..n]) {
+        let mut ligne = [0u8; 80];
+        let mut n = libelle.len().min(48);
+        ligne[..n].copy_from_slice(&libelle.as_bytes()[..n]);
+        ligne[n..n + 2].copy_from_slice(b"  ");
+        n += 2;
+        n += ecris_secondes(&mut ligne[n..], maintenant_ms);
+        if let Ok(texte_bas) = core::str::from_utf8(&ligne[..n]) {
             let l = n as u32 * 8 * echelle;
-            texte(largeur.saturating_sub(l) / 2, bas, duree, echelle, BARRE_TEXTE);
+            texte(largeur.saturating_sub(l) / 2, bas, texte_bas, echelle, BARRE_TEXTE);
         }
     }
 }
@@ -418,9 +407,7 @@ fn echelle_pour(largeur: u32) -> u32 {
 }
 
 /// Palette de l'ecran de demarrage : celle du bureau, pas celle des fautes.
-const ACCENT_DEMARRAGE: u32 = 0x0044_A8FF;
-const BARRE_DEMARRAGE: u32 = 0x002B_323F;
-const BARRE_TEXTE: u32 = 0x006B_7686;
+const BARRE_TEXTE: u32 = 0x003F_4656;
 
 /// Jalon utilisable au milieu d'une commutation de pile : atomiques seulement.
 pub fn point_silencieux(nom: &str) {

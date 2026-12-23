@@ -557,17 +557,17 @@ pub fn couleur_etat(etat: Etat) -> u32 {
     match etat {
         // Un service qui tourne ne doit pas attirer l'oeil : c'est le cas
         // normal, et tout mettre en couleur revient a ne rien signaler.
-        Etat::Actif => 0x86c98b,
-        Etat::Demarrage => 0x8fb6d9,
-        Etat::Repos => 0x8a94a6,
-        Etat::Attente => 0x7f9bb5,
-        Etat::Degrade => 0xd9a05b,
-        Etat::Reprise => 0xd9c25b,
-        Etat::Arrete => 0x6b7280,
-        Etat::Panne => 0xd96b6b,
+        Etat::Actif => 0x30d158,
+        Etat::Demarrage => 0x64d2ff,
+        Etat::Repos => 0x8e8e93,
+        Etat::Attente => 0x8e8e93,
+        Etat::Degrade => 0xffb340,
+        Etat::Reprise => 0xffd60a,
+        Etat::Arrete => 0x7c7c82,
+        Etat::Panne => 0xf2555a,
         // Gris sourd : present dans l'arbre, sans rien exiger de personne.
-        Etat::Indisponible => 0x5d6472,
-        Etat::Inconnu => 0x454c5a,
+        Etat::Indisponible => 0x7c7c82,
+        Etat::Inconnu => 0x6c6c72,
     }
 }
 

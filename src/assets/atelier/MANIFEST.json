@@ -361,6 +361,14 @@
       "alpha": true,
       "licence": "logo-bouchaud-os"
     },
+    "src/assets/atelier/logo/marque-128.argb": {
+      "sha256": "d63bb65cf6eddf0962d8714edc9826e24cc07f95e7bd4429acacd1e91fc2d4c6",
+      "octets": 65536,
+      "largeur": 128,
+      "hauteur": 128,
+      "alpha": true,
+      "licence": "logo-bouchaud-os"
+    },
     "src/assets/atelier/fond/summer_1am-1280x720.png": {
       "sha256": "67dfeb0bb0f1a83acf31f343eb70902801b6c84e1618dbd8627664702f359e81",
       "octets": 758370,

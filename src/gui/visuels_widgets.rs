@@ -15,7 +15,7 @@ const CHEMIN: &str = "/bin/visuels-widgets";
 /// La disposition de `userland/apps/visuels/widgets_app.cpp`.
 pub const LARGEUR: usize = 356;
 pub const HAUTEUR: usize = 356;
-const CARTES: [(i32, i32, u32, u32); 3] = [(0, 0, 170, 170), (186, 0, 170, 170), (0, 186, 356, 170)];
+pub const CARTES: [(i32, i32, u32, u32); 3] = [(0, 0, 170, 170), (186, 0, 170, 170), (0, 186, 356, 170)];
 pub const RAYON: u32 = 26;
 
 static IMAGE: SleepMutex<Vec<u32>> = SleepMutex::new(Vec::new());
