@@ -164,7 +164,7 @@ mod materiel {
             crate::serial_println!("BOUCHAUD_AMD_CALCUL premiere_commande={:?}", issue);
             return issue.map(|_| "commande-executee");
         }
-        if *ETAPE.lock() == "jamais-essayee" {
+        if etape != 13 && *ETAPE.lock() == "jamais-essayee" {
             return Err("etape-3-d-abord");
         }
         if etape == 4 {
@@ -226,37 +226,75 @@ mod materiel {
         calcul::etat(g, "apres-remise");
         if revenu { Ok(()) } else { Err("bloc-perdu") }
     }
-    /// Remise a zero du bloc jusqu'a l'anneau graphique, dans l'ordre que Linux
-    /// suit sur cette puce. `ecart` en retire un geste, pour en connaitre l'effet.
-    fn comme_linux<T>(g: Gpu, ecart: Ecart, suite: impl FnOnce() -> Result<T, &'static str>) -> Result<T, &'static str> {
-        calcul::arrete(g);
-        smu(g, SMU_REMISE_A_ZERO.0, SMU_REMISE_A_ZERO.1)?;
-        if !jusqua(500, || !eteint(g.lit(GC_SEG0 as usize + 4))) {
-            return Err("bloc-perdu");
-        }
-        if ecart == Ecart::GfxoffSuspendu { smu(g, SMU_GFXOFF_SUSPENDU, 0)?; }
-        regle_hub(g)?;
-        charge_microcodes()?;
-        if ecart != Ecart::SansEnergie { smu(g, SMU_ENERGIE_GFX, 1)?; }
-        if ecart != Ecart::SansPreparation { triangle::prepare(g); }
-        calcul::demarre(g)?;
-        suite()
+    /// Ce que Linux fait sur cette puce avant de lancer l'anneau, geste par geste.
+    #[derive(Clone, Copy, Debug)]
+    struct Depart {
+        /// Le bloc repart de zero (il est neuf au demarrage de la machine).
+        remise: bool,
+        /// `DisableGfxOff`, que Linux n'envoie jamais ici.
+        gfxoff_suspendu: bool,
+        energie: bool,
+        prepare: bool,
+        sonnette: bool,
+        /// Les deux groupes de calcul tournent.
+        deux_groupes: bool,
+        /// La file du noyau est la ou Linux met la sienne.
+        file_linux: bool,
     }
-    #[derive(Clone, Copy, PartialEq, Debug)]
-    enum Ecart { Aucun, GfxoffSuspendu, SansEnergie, SansPreparation, SansSonnette }
+    const LINUX: Depart = Depart {
+        remise: true, gfxoff_suspendu: false, energie: true, prepare: true, sonnette: true, deux_groupes: true, file_linux: true,
+    };
+    impl Depart {
+        fn groupes(self) -> u32 { if self.deux_groupes { 0 } else { 1 << 28 } }
+        fn joue(self, g: Gpu) -> Result<(), &'static str> {
+            triangle::arrete(g);
+            calcul::arrete(g);
+            if self.remise {
+                smu(g, SMU_REMISE_A_ZERO.0, SMU_REMISE_A_ZERO.1)?;
+                if !jusqua(500, || !eteint(g.lit(GC_SEG0 as usize + 4))) {
+                    return Err("bloc-perdu");
+                }
+            }
+            if self.gfxoff_suspendu { smu(g, SMU_GFXOFF_SUSPENDU, 0)?; }
+            regle_hub(g)?;
+            charge_microcodes()?;
+            if self.energie { smu(g, SMU_ENERGIE_GFX, 1)?; }
+            if self.prepare { triangle::prepare(g); }
+            calcul::demarre_en(g, if self.file_linux { calcul::FILE_LINUX } else { 1 << 2 }, self.groupes())
+        }
+        fn essaie(self, g: Gpu) -> Result<(), &'static str> {
+            let issue = self.joue(g).and_then(|()| triangle::demarre(g, self.sonnette, self.groupes()));
+            crate::serial_println!("BOUCHAUD_AMD_ANNEAU issue={:?} {:?}", issue, self);
+            issue
+        }
+    }
 
     fn anneau(g: Gpu) -> Result<(u32, u32, u64), &'static str> {
-        suite::ouvre();
-        let depart = comme_linux(g, Ecart::Aucun, || triangle::demarre(g, true));
-        suite::annonce();
-        releve::annonce(g);
-        crate::serial_println!("BOUCHAUD_AMD_ANNEAU comme_linux={:?}", depart);
-        depart?;
-        for e in [Ecart::GfxoffSuspendu, Ecart::SansEnergie, Ecart::SansPreparation, Ecart::SansSonnette] {
-            let r = comme_linux(g, e, || triangle::demarre(g, e != Ecart::SansSonnette));
-            crate::serial_println!("BOUCHAUD_AMD_ANNEAU ecart={:?} issue={:?}", e, r);
+        // Le bloc est neuf si aucune etape n'a ete jouee : le seul instant ou
+        // l'essayer sans remise a zero, comme le micrologiciel l'a laisse.
+        let neuf = *ETAPE.lock() == "jamais-essayee";
+        let mut bon = None;
+        for d in [
+            Depart { remise: false, ..LINUX }, LINUX, Depart { file_linux: false, ..LINUX },
+        ] {
+            if !d.remise && !neuf { continue; }
+            suite::ouvre();
+            let issue = d.essaie(g);
+            suite::annonce();
+            releve::annonce(g);
+            if issue.is_ok() { bon = Some(d); break; }
         }
-        comme_linux(g, Ecart::Aucun, || triangle::essaie(g))
+        let bon = bon.ok_or("anneau-non-lu")?;
+        // L'anneau tourne : retirer un geste a la fois nomme ceux qui comptent.
+        for d in [
+            Depart { remise: true, ..bon }, Depart { gfxoff_suspendu: true, ..bon }, Depart { energie: false, ..bon },
+            Depart { prepare: false, ..bon }, Depart { sonnette: false, ..bon }, Depart { deux_groupes: false, file_linux: false, ..bon },
+        ] {
+            let _ = Depart { remise: true, ..d }.essaie(g);
+        }
+        let d = Depart { remise: true, ..bon };
+        d.joue(g)?;
+        triangle::essaie(g, d.groupes())
     }
 
     /// Releve une file bloquee : la file seule, puis le bloc entier.
