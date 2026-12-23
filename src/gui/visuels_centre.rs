@@ -58,6 +58,7 @@ static PANNEAU: SleepMutex<Option<Panneau>> = SleepMutex::new(None);
 /// Ce que le panneau demande au systeme.
 pub enum Reglage {
     Volume(u8),
+    Muet(bool),
     Luminosite(u8),
     Sombre(bool),
     /// Une action de `radio_pilotage` : allumer ou chercher, rien d'autre.
@@ -217,6 +218,7 @@ pub fn lit_reglage(titre: &str) -> Option<Reglage> {
         "volume" => Some(Reglage::Volume(v)),
         "luminosite" => Some(Reglage::Luminosite(20 + (v as u32 * 80 / 100) as u8)),
         "sombre" => Some(Reglage::Sombre(v != 0)),
+        "muet" => Some(Reglage::Muet(v != 0)),
         "radio" if matches!(v, 1 | 3 | 6 | 7) => Some(Reglage::Radio(v)),
         _ => None,
     }

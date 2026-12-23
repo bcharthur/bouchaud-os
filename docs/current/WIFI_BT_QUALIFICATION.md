@@ -2,6 +2,17 @@
 
 Branche `claude/beta-next-20261210`. Niveaux : **implémenté → compilé → HOST (simulation) → PHYSICAL**. Chaque section dit son niveau.
 
+## 2026-12-23 : rejoindre un réseau et connecter un appareil depuis les Réglages
+
+La page Wi-Fi cherche, rejoint (mot de passe ou réseau ouvert) et oublie un réseau ; la page Bluetooth connecte et quitte un appareil HID ; la page Son coupe le son. La demande passe par le genre 9 du protocole graphique, accepté du seul `/bin/visuels-reglages` au premier plan ; ni le nom du réseau ni le mot de passe n'est journalisé, et seule la clé dérivée est gardée, une fois la connexion réussie. Un réseau retenu comme protégé n'est jamais rejoint s'il se présente ouvert.
+
+| Étape | Niveau |
+|---|---|
+| Mémoire du réseau (protégé, ouvert, fichier abîmé), annonces Bluetooth | HOST `PASS` |
+| Dessin des pages | HOST `PASS` (`visuels-reglages --image`) |
+| Rejoindre et oublier depuis la page, sur la carte | `NOT_RUN` |
+| Appairage et frappes d'un appareil Bluetooth | `NOT_RUN` : aucun périphérique à nous disponible |
+
 ## 2026-12-10 (nuit) : Internet et Navigateur par le Wi-Fi (PHYSICAL, `302b324c`)
 
 | Étape | Résultat |

@@ -67,9 +67,16 @@ fn radio(t: &mut String) {
     use crate::drivers::radio_pilotage;
     let _ = writeln!(t, "radio.en_cours={}", radio_pilotage::en_cours());
     let _ = writeln!(t, "radio.terminees={}", radio_pilotage::terminees());
+    if let Some(nom) = radio_pilotage::reseau() {
+        let _ = writeln!(t, "wifi.reseau={}", nom);
+    }
+    if let Some((adresse, actif)) = radio_pilotage::appareil() {
+        let _ = writeln!(t, "bluetooth.appareil={}\t{}", adresse, actif as u8);
+    }
     let Some((action, reussie, texte)) = radio_pilotage::dernier() else { return };
     let _ = writeln!(t, "radio.action={}", action);
     let _ = writeln!(t, "radio.reussie={}", reussie as u8);
+    let _ = writeln!(t, "radio.message={}", texte.lines().next().unwrap_or(""));
     if action == 3 || action == 7 {
         for l in texte.lines().take(40) {
             let _ = writeln!(t, "radio.ligne={}", l);

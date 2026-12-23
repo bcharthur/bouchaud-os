@@ -944,6 +944,14 @@ impl Client {
                 }
                 false
             }
+            Genre::ReglageRadio => {
+                let acceptee = self.a_le_focus && self.image == crate::gui::window_manager::CHEMIN_REGLAGES
+                    && crate::drivers::radio_pilotage::demande(charge);
+                // Ni le nom du reseau ni, surtout, le mot de passe.
+                crate::serial_println!("BOUCHAUD_VISUELS_REGLAGE radio demande={} acceptee={}",
+                    charge.first().copied().unwrap_or(0), acceptee as u8);
+                false
+            }
             Genre::PressePapiersEcrit => {
                 // Seul le client qui a le FOYER peut ecrire. Un client
                 // d'arriere-plan qui le pourrait remplacerait silencieusement
