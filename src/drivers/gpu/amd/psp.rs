@@ -19,12 +19,16 @@ pub type Parties<'a> = ([(u32, &'a [u8]); 4], usize);
 pub fn entier(f: &[u8], genre: u32) -> Option<Parties<'_>> {
     Some(([(genre, microcode(f)?), (0, &[]), (0, &[]), (0, &[])], 1))
 }
+/// La table de sauts d'un processeur de commandes, seule.
+pub fn sauts(f: &[u8]) -> Option<&[u8]> {
+    let (saut, taille) = (mot(f, 36)?.checked_mul(4)?, mot(f, 40)?.checked_mul(4)?);
+    microcode(f)?.get(saut..saut.checked_add(taille)?).filter(|t| !t.is_empty())
+}
 /// Le processeur de calcul (MEC) : le programme, puis sa table de sauts, a part.
 pub fn calcul(f: &[u8]) -> Option<Parties<'_>> {
     let code = microcode(f)?;
-    let (saut, taille) = (mot(f, 36)?.checked_mul(4)?, mot(f, 40)?.checked_mul(4)?);
-    let table = code.get(saut..saut.checked_add(taille)?).filter(|t| !t.is_empty())?;
-    let programme = code.get(..code.len() - taille).filter(|p| !p.is_empty())?;
+    let table = sauts(f)?;
+    let programme = code.get(..code.len() - table.len()).filter(|p| !p.is_empty())?;
     Some(([(4, programme), (5, table), (0, &[]), (0, &[])], 2))
 }
 /// Le gestionnaire d'energie du moteur graphique (RLC, en-tete 2.1) : trois

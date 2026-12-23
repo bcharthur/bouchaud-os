@@ -38,7 +38,7 @@ pub fn longueur(mots: usize) -> Option<usize> {
 }
 
 #[cfg(not(test))]
-pub(super) use materiel::{arrete, bloque, adresse_borne, confie, confie_un_blocage, demarre, lance_rlc, dessine, etat, fini, floute, fond, libere, place, prouve, provoque_faute, soumissions, VITRE, VIVANT};
+pub(super) use materiel::{arrete, bloque, adresse_borne, confie, confie_un_blocage, demarre, dessine, etat, fini, floute, sonne, fond, libere, place, prouve, provoque_faute, soumissions, VITRE, VIVANT};
 #[cfg(not(test))]
 mod materiel {
     use super::*;
@@ -105,7 +105,7 @@ mod materiel {
     }
 
     /// Le gardien du moteur (RLC) seul, processeurs de commandes arretes.
-    pub(in super::super) fn lance_rlc(g: Gpu) {
+    fn lance_rlc(g: Gpu) {
         for (reg, masque, v) in REGLAGES {
             g.maj(reg, masque, v);
         }
@@ -188,6 +188,14 @@ mod materiel {
     /// (`gc_9_0_default.h`). Toute la plage, comme `kgd_hqd_load` : une position,
     /// un compte de place libre ou une erreur (`CP_HQD_ERROR`) de la file
     /// precedente bloque la suivante, et survit a la remise a zero du bloc.
+    /// Annonce une position dans la page des sonnettes (deja ouverte).
+    pub(in super::super) fn sonne(rang: u32, position: u64) {
+        let cloche = CLOCHE.load(Acquire);
+        if cloche != 0 && rang < 1023 {
+            unsafe { core::ptr::write_volatile((cloche + 4 * rang as u64) as *mut u64, position) };
+        }
+    }
+
     fn ferme(g: Gpu) {
         g.ecrit(G0 + 0x1254, 1 << 30);
         for reg in 0x1245..=0x127c {
@@ -267,8 +275,7 @@ mod materiel {
     /// Confie une soumission au moteur sans attendre ; rend son numero, jamais
     /// nul. Un seul appelant a la fois, et un seul travail en vol.
     pub(in super::super) fn confie(g: Gpu, commandes: &[u32]) -> Result<u32, &'static str> {
-        let cloche = CLOCHE.load(Acquire);
-        if cloche == 0 {
+        if CLOCHE.load(Acquire) == 0 {
             return Err("file-jamais-ouverte");
         }
         let numero = NUMERO.load(Acquire).wrapping_add(1).max(1);
@@ -286,7 +293,7 @@ mod materiel {
         g.pose(ECRIT + 4, (p >> 32) as u32);
         g.relit(ECRIT);
         g.vidange();
-        unsafe { core::ptr::write_volatile((cloche + 4 * SONNETTE as u64) as *mut u64, p) };
+        sonne(SONNETTE, p);
         Ok(numero)
     }
 

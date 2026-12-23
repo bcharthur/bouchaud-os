@@ -15,6 +15,9 @@ const SMU_GFXOFF_SUSPENDU: u32 = 8;
 /// `soc15_asic_reset` le choisit pour cette puce. La memoire est conservee.
 #[cfg(not(test))]
 const SMU_REMISE_A_ZERO: (u32, u32) = (0x1e, 2);
+/// `PPSMC_MSG_SetGfxCGPG` : le SMU gere les coupures du bloc avec le RLC.
+#[cfg(not(test))]
+const SMU_ENERGIE_GFX: u32 = 0x2f;
 /// `(nom, index absolu du registre, stable)` ; `stable` : doit etre identique
 /// d'un demarrage a l'autre. Sources MIT d'AMD dans Linux v6.12 :
 /// `gc_9_1_offset.h`, `renoir_ip_offset.h`, `nbio_7_0_offset.h`, `psp_v12_0.c`.
@@ -186,46 +189,10 @@ mod materiel {
             return Ok("fond-juste");
         }
         if etape == 13 {
-            let mut issue = Err("jamais-essaye");
-            // L'ordre de Linux : RLC avec l'etat initial, files, graphique, et la
-            // premiere commande de calcul APRES (demandee avant, elle ne finit
-            // jamais : le RLC attend le graphique). Puis sur un bloc vierge : ni RLC
-            // ni calcul n'ont tourne depuis le chargement des microcodes ;
-            // puis en cherchant le registre attendu.
-            // (Deja refutes sur la carte : horloges et memoires jamais en
-            // sommeil, microcodes remis pendant l'arret, ME avant PFP, seuils des files,
-            // reglages d'usine communs, diffusion a toutes les unites, les trois
-            // arrets seuls, chaque registre de commande change anneau plein.)
-            for reglage in 0..3u8 {
-                triangle::arrete(g);
-                calcul::arrete(g);
-                triangle::annonce_etat_initial(g);
-                let pret = if reglage == 1 { calcul::lance_rlc(g); Ok(()) } else { calcul::demarre(g) };
-                issue = pret.and_then(|()| triangle::essaie(g, &[triangle::ARRETS], reglage == 2, || {
-                    if reglage == 2 {
-                        g.maj(GC_SEG0 as usize + 0x8d, 5 << 28, 5 << 28);
-                        g.maj(GC_SEG0 as usize, 0xff, 0xff);
-                    }
-                    Ok(())
-                }));
-                if issue.is_ok() {
-                    calcul::demarre(g).and_then(|()| calcul::prouve(g))?;
-                }
-                crate::serial_println!("BOUCHAUD_AMD_ANNEAU reglage={} issue={:?}", reglage, issue);
-                if issue.is_ok() { break; }
-                // Linux lance l'anneau dans l'ordre du premier reglage : c'est
-                // lui que tools/gpu/registres_gfx.py compare.
-                if reglage == 0 { suite::annonce(); releve::annonce(g); }
-                // Un pipeline bloque ne se releve qu'avec le bloc entier.
-                triangle::arrete(g);
-                let releve = if reglage == 0 {
-                    remet_a_zero(g).and_then(|()| ouvre_hub()).and_then(|()| charge_microcodes())
-                } else {
-                    rallume(g)
-                };
-                crate::serial_println!("BOUCHAUD_AMD_ANNEAU releve={:?}", releve);
-                if releve.is_err() { break; }
-            }
+            let issue = anneau(g);
+            triangle::arrete(g);
+            smu(g, SMU_ENERGIE_GFX, 0)?;
+            rallume(g)?;
             let (triangles, points, ns) = issue?;
             crate::serial_println!("BOUCHAUD_AMD_TRIANGLE triangles={} points={} faux=0 premier_ns={}", triangles, points, ns);
             return Ok("triangles-justes");
@@ -259,6 +226,39 @@ mod materiel {
         calcul::etat(g, "apres-remise");
         if revenu { Ok(()) } else { Err("bloc-perdu") }
     }
+    /// Remise a zero du bloc jusqu'a l'anneau graphique, dans l'ordre que Linux
+    /// suit sur cette puce. `ecart` en retire un geste, pour en connaitre l'effet.
+    fn comme_linux<T>(g: Gpu, ecart: Ecart, suite: impl FnOnce() -> Result<T, &'static str>) -> Result<T, &'static str> {
+        calcul::arrete(g);
+        smu(g, SMU_REMISE_A_ZERO.0, SMU_REMISE_A_ZERO.1)?;
+        if !jusqua(500, || !eteint(g.lit(GC_SEG0 as usize + 4))) {
+            return Err("bloc-perdu");
+        }
+        if ecart == Ecart::GfxoffSuspendu { smu(g, SMU_GFXOFF_SUSPENDU, 0)?; }
+        regle_hub(g)?;
+        charge_microcodes()?;
+        if ecart != Ecart::SansEnergie { smu(g, SMU_ENERGIE_GFX, 1)?; }
+        if ecart != Ecart::SansPreparation { triangle::prepare(g); }
+        calcul::demarre(g)?;
+        suite()
+    }
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Ecart { Aucun, GfxoffSuspendu, SansEnergie, SansPreparation, SansSonnette }
+
+    fn anneau(g: Gpu) -> Result<(u32, u32, u64), &'static str> {
+        suite::ouvre();
+        let depart = comme_linux(g, Ecart::Aucun, || triangle::demarre(g, true));
+        suite::annonce();
+        releve::annonce(g);
+        crate::serial_println!("BOUCHAUD_AMD_ANNEAU comme_linux={:?}", depart);
+        depart?;
+        for e in [Ecart::GfxoffSuspendu, Ecart::SansEnergie, Ecart::SansPreparation, Ecart::SansSonnette] {
+            let r = comme_linux(g, e, || triangle::demarre(g, e != Ecart::SansSonnette));
+            crate::serial_println!("BOUCHAUD_AMD_ANNEAU ecart={:?} issue={:?}", e, r);
+        }
+        comme_linux(g, Ecart::Aucun, || triangle::essaie(g))
+    }
+
     /// Releve une file bloquee : la file seule, puis le bloc entier.
     fn releve(g: Gpu) -> Result<(), &'static str> {
         let Err(cause) = calcul::demarre(g).and_then(|()| calcul::prouve(g)) else { return Ok(()) };
@@ -276,6 +276,9 @@ mod materiel {
         let g = ouvre()?;
         // Le moteur ne doit pas s'eteindre pendant qu'on le regle.
         smu(g, SMU_GFXOFF_SUSPENDU, 0)?;
+        regle_hub(g)
+    }
+    fn regle_hub(g: Gpu) -> Result<(), &'static str> {
         if eteint(g.lit(GC_SEG0 as usize + 4)) {
             return Err("bloc-eteint");
         }
@@ -292,10 +295,17 @@ mod materiel {
         // marche. Bits d'arret : CE, PFP, ME ; ME1, ME2.
         g.maj(GC_SEG0 as usize + 0x1b6, 0x1500_0000, 0x1500_0000);
         g.maj(GC_SEG0 as usize + 0x8d, 5 << 28, 5 << 28);
+        let mut sauts = 0;
         for (nom, decoupe) in MICROCODES {
             let chemin = alloc::format!("/lib/firmware/amdgpu/green_sardine_{}.bin", nom);
             let fichier = crate::drivers::iwx::pilote::lit_firmware(&chemin).ok_or("microcode-absent")?;
             psp::charge(g, decoupe(&fichier))?;
+            // Dans l'ordre de `amdgpu_gfx_rlc_setup_cp_table` : CE, PFP, ME, MEC.
+            for m in if nom == "rlc" { None } else { psp::sauts(&fichier) }.unwrap_or(&[]).chunks_exact(4) {
+                if sauts == triangle::SAUTS_OCTETS { return Err("sauts-trop-longs"); }
+                g.pose(triangle::SAUTS + sauts, u32::from_le_bytes([m[0], m[1], m[2], m[3]]));
+                sauts += 4;
+            }
             crate::serial_println!("BOUCHAUD_AMD_GFX microcode={} version={}", nom, psp::version(&fichier).unwrap_or(0));
         }
         Ok(())

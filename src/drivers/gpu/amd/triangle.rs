@@ -150,7 +150,7 @@ pub fn couvre(t: &[(i32, i32); 3], x: i32, y: i32) -> bool {
 }
 
 #[cfg(not(test))]
-pub(super) use materiel::{annonce_etat_initial, arrete, essaie, ARRETS};
+pub(super) use materiel::{arrete, demarre, essaie, prepare, SAUTS, SAUTS_OCTETS};
 #[cfg(not(test))]
 mod materiel {
     use super::*;
@@ -165,6 +165,7 @@ mod materiel {
     /// CP_ME_CNTL. Pour CE, PFP et ME : arret, remise a zero des deux fils et
     /// cache d'instructions a relire. Sans les deux derniers (Linux v6.14,
     /// `cp_gfx_enable`), PFP et ME ne repartent pas apres le chargement.
+    const CHOIX: usize = G0 + 0x22;
     const ME: usize = G0 + 0x1b6;
     pub(in super::super) const ARRETS: u32 = 1 << 24 | 1 << 26 | 1 << 28 | 0x3f << 16 | 1 << 4 | 1 << 6 | 1 << 8;
     /// Les commandes se completent au bloc de lecture, de mots vides.
@@ -174,12 +175,15 @@ mod materiel {
     // Dans la zone du pilote, apres la file de calcul.
     const BASE: u64 = (30 << 20) + 0x1_0000;
     const LU: u64 = BASE + 0x4000;
+    const ECRIT: u64 = BASE + 0x4020;
     const BORNE: u64 = BASE + 0x4040;
     const CIBLE: u64 = BASE + 0x4080;
     const PROGRAMMES: [u64; 2] = [BASE + 0x5000, BASE + 0x5100];
     const INITIAL: u64 = BASE + 0x6000;
     const IMAGE: u64 = 26 << 20;
     const POINTS: u64 = 27 << 20;
+    /// Rang de notre sonnette dans la page, celui de Linux.
+    const SONNETTE: u32 = 0x116;
     const L: u32 = 512;
     const H: u32 = 256;
 
@@ -238,6 +242,7 @@ mod materiel {
     /// L'anneau, tant que l'essai dure.
     struct Anneau {
         g: Gpu,
+        sonnette: bool,
         position: u64,
         numero: u32,
     }
@@ -280,8 +285,29 @@ mod materiel {
         m
     }
 
-    /// `gfx_v9_0_init_csb` : le RLC, arrete, apprend ou est l'etat initial.
-    pub(in super::super) fn annonce_etat_initial(g: Gpu) {
+    /// Ou le RLC trouve les tables de saut des processeurs (`cp_table`).
+    pub(in super::super) const SAUTS: u64 = BASE + 0x8000;
+    pub(in super::super) const SAUTS_OCTETS: u64 = 0x8000;
+
+    /// Ce que Linux ecrit entre les microcodes et le depart du RLC, dans son
+    /// ordre, releve sur cette puce : `gfx_v9_0_constants_init`, puis
+    /// `gfx_v9_0_init_csb` et `gfx_v9_0_init_pg`. Le RLC est arrete.
+    pub(in super::super) fn prepare(g: Gpu) {
+        g.ecrit(G0, 0xff);
+        for vmid in 0..16 {
+            g.ecrit(CHOIX, vmid << 4);
+            g.ecrit(G0 + 0x30d, 3 << 3);
+            g.ecrit(G0 + 0x30a, match vmid { 0 => 0, 1..=7 => 0x2000_1000, _ => 0x6000_6000 });
+        }
+        g.ecrit(CHOIX, 0);
+        // Memoires partagees (GDS, GWS, OA) : rien pour personne.
+        for vmid in 1..16 {
+            for reg in [0x1300 + 2 * vmid, 0x1301 + 2 * vmid, 0x1320 + vmid, 0x1330 + vmid] {
+                g.ecrit(G0 + reg, 0);
+            }
+        }
+        g.ecrit(G0 + 0x106a, 0);
+        g.ecrit(G1 + 0x4c49, 0);
         let m = etat_initial();
         for (i, v) in m.iter().enumerate() {
             g.pose(INITIAL + 4 * i as u64, *v);
@@ -292,89 +318,19 @@ mod materiel {
         g.ecrit(G1 + 0x4ca3, (mc >> 32) as u32);
         g.ecrit(G1 + 0x4ca2, mc as u32);
         g.ecrit(G1 + 0x4ca4, m.len() as u32);
-        crate::serial_println!("BOUCHAUD_AMD_ANNEAU etat_annonce={:x?}", [0x4ca2, 0x4ca3, 0x4ca4].map(|r| g.lit(G1 + r)));
-    }
-
-    /// Le premier processeur tourne dans une petite boucle d'attente. Releve
-    /// ses adresses, puis change un a un les registres de commande, remis
-    /// aussitot, et nomme celui qui l'en fait SORTIR. Hors de portee : anneaux,
-    /// adresses, arrets et remises a zero, erreur du traducteur (l'ecrire arrete
-    /// le bloc). Le bloc entier est remis a zero ensuite.
-    fn cherche_l_attente(g: Gpu) {
-        const HORS: [core::ops::RangeInclusive<u16>; 7] =
-            [0..=0x1b8, 0x1040..=0x1048, 0x1054..=0x1058, 0x105e..=0x105f, 0x1060..=0x1068, 0x10b1..=0x10b2, 0x10b9..=0x10bb];
-        let ou = || g.lit(G0 + 0x1a5);
-        let mut boucle: Vec<u32> = Vec::new();
-        let t = monotonic_ns();
-        while monotonic_ns() - t < 20_000_000 {
-            let la = ou();
-            if !boucle.contains(&la) { boucle.push(la); }
-        }
-        crate::serial_println!("BOUCHAUD_AMD_ANNEAU_BOUCLE pfp={:x?}", boucle);
-        let mut essais = 0;
-        let mut trouves = 0;
-        for (r, defaut) in DEPARTS {
-            if HORS.iter().any(|h| h.contains(&r)) { continue; }
-            let reg = G0 + r as usize;
-            let avant = g.lit(reg);
-            for v in [0, !0, defaut, 1, avant ^ 1] {
-                if v == avant { continue; }
-                g.ecrit(reg, v);
-                let t = monotonic_ns();
-                let mut dehors = None;
-                while dehors.is_none() && monotonic_ns() - t < 100_000 {
-                    let la = ou();
-                    if !boucle.contains(&la) { dehors = Some(la); }
-                }
-                g.ecrit(reg, avant);
-                essais += 1;
-                if let Some(la) = dehors {
-                    crate::serial_println!("BOUCHAUD_AMD_ANNEAU_DEBLOQUE registre={:x} avant={:x} valeur={:x} pfp={:x} me={:x}",
-                        r, avant, v, la, g.lit(G0 + 0x1a6));
-                    boucle.push(la);
-                    trouves += 1;
-                    if trouves == 12 { return; }
-                }
-            }
-        }
-        crate::serial_println!("BOUCHAUD_AMD_ANNEAU_DEBLOQUE total={} essais={} pfp={:x}", trouves, essais, ou());
-    }
-
-    /// Nomme les registres que les processeurs relisent sans fin : avec un delai
-    /// de lecture tres court, le bloc note l'adresse et le demandeur de la
-    /// lecture en retard (GRBM_READ_ERROR et GRBM_READ_ERROR2).
-    fn lectures_en_retard(g: Gpu) {
-        const DELAI: u32 = 0xff;
-        const LA_DERNIERE: u32 = 1 << 31;
-        let depart = g.lit(G0);
-        let mut vues: Vec<(u32, u32, u32)> = Vec::new();
-        for delai in [1, 2, 3, 4, 6, 8, 12, 16] {
-            for _ in 0..40 {
-                g.ecrit(G0, depart & !DELAI | LA_DERNIERE | delai);
-                let t = monotonic_ns();
-                while monotonic_ns() - t < 20_000 { core::hint::spin_loop(); }
-                g.ecrit(G0, depart & !LA_DERNIERE | DELAI);
-                let (erreur, demandeur) = (g.lit(G0 + 0x16), g.lit(G0 + 0x17));
-                // Adresse en mots ; nos propres lectures portent le bit 17.
-                let vue = ((erreur & 0x3_fffc) >> 2, erreur >> 20, demandeur);
-                if erreur != 0 && !vues.contains(&vue) && vues.len() < 48 {
-                    vues.push(vue);
-                }
-            }
-        }
-        g.ecrit(G0, depart);
-        for lot in vues.chunks(8) {
-            crate::serial_println!("BOUCHAUD_AMD_ANNEAU_ATTENDU registre,origine,demandeur={:x?}", lot);
-        }
-        crate::serial_println!("BOUCHAUD_AMD_ANNEAU_ATTENDU total={} pfp={:x}", vues.len(), g.lit(G0 + 0x1a5));
+        g.maj(G1 + 0x4c80, 3, 3);
+        g.ecrit(G1 + 0x4c1e, ((MC + ZONE + SAUTS) >> 8) as u32);
+        g.maj(G0 + 0x1c2, 0xffff_0000, 0x60 << 16);
+        g.ecrit(G1 + 0x4c4d, 0x4010_1010);
+        g.maj(G1 + 0x4c1f, 0xff00, 4 << 8);
+        g.maj(G1 + 0x4c78, 0xff, 0xff);
+        g.maj(G1 + 0x4c55, 0x7_fff8, 0x55f0 << 3);
     }
 
     impl Anneau {
-        /// `gfx_v9_0_cp_gfx_resume`, sans sonnette : la position s'ecrit dans
-        /// le registre.
-        fn ouvre(g: Gpu, ordre: &[u32], attentes: bool, avant: impl FnOnce() -> Result<(), &'static str>) -> Result<Anneau, &'static str> {
-            // Les memes bits que ceux qu'on relachera, et eux seuls.
-            fige(g, ordre.iter().fold(0, |b, o| b | o));
+        /// `gfx_v9_0_cp_gfx_resume`. `sonnette` : la position s'annonce comme
+        /// chez Linux ; sinon elle s'ecrit dans le registre.
+        fn ouvre(g: Gpu, sonnette: bool) -> Result<Anneau, &'static str> {
             for o in (0..0x6000).step_by(4) {
                 g.pose(BASE + o, 0);
             }
@@ -386,7 +342,7 @@ mod materiel {
                 // 2^(11+1) mots, position rendue tous les 2^(9+1).
                 (0x1041, 11 | 9 << 8), (0x1054, 0), (0x1055, 0),
                 (0x1043, (mc + LU) as u32), (0x1044, ((mc + LU) >> 32) as u32 & 0xffff),
-                (0x1046, 0), (0x1047, 0),
+                (0x1046, (mc + ECRIT) as u32), (0x1047, ((mc + ECRIT) >> 32) as u32),
             ] {
                 g.ecrit(G0 + reg, v);
             }
@@ -394,37 +350,24 @@ mod materiel {
             g.ecrit(G0 + 0x1041, 11 | 9 << 8);
             g.ecrit(G0 + 0x1040, ((mc + BASE) >> 8) as u32);
             g.ecrit(G0 + 0x10b1, ((mc + BASE) >> 40) as u32);
-            g.maj(G0 + 0x1059, 1 << 30, 0);
+            g.maj(G0 + 0x1059, 1 << 30 | 0x0fff_fffc, if sonnette { 1 << 30 | SONNETTE << 2 } else { 0 });
+            g.ecrit(G0 + 0x105a, SONNETTE << 2);
+            g.ecrit(G0 + 0x105b, 0x0fff_fffc);
             g.ecrit(G0 + 0x10ae, 7);
             g.ecrit(G0 + 0x104b, 1);
-            // Les trois processeurs sont figes et remis a zero.
-            avant()?;
-            // L'erreur de lecture du bloc AVANT tout autre acces : apres, c'est
-            // la notre qu'on lirait.
-            let erreur = || [g.lit(G0 + 0x16), g.lit(G0 + 0x17), g.lit(G0 + 0x19e)];
-            let repos = erreur();
-            for bits in ordre {
-                g.maj(ME, *bits, 0);
-                for _ in 0..3 {
-                    pause(1);
-                    crate::serial_println!("BOUCHAUD_AMD_ANNEAU_LECTURE libere={:#x} repos={:x?} erreur={:x?} pfp={:x} me={:x} ce={:x}",
-                        bits, repos, erreur(), g.lit(G0 + 0x1a5), g.lit(G0 + 0x1a6), g.lit(G0 + 0x1a7));
-                }
-            }
-            let mut a = Anneau { g, position: 0, numero: 0 };
-            // Par ordre de besoin : rien, des mots vides, une ecriture par le
-            // premier processeur seul. Le premier echec nomme le maillon.
-            etat(g, "a-vide");
-            ecarts(g, "a-vide");
-            a.pousse(&[VIDE; BLOC]);
+            // Les trois processeurs partent ensemble.
+            g.ecrit(ME, 0);
+            let mut a = Anneau { g, sonnette, position: 0, numero: 0 };
+            // L'etat que CLEAR_STATE rendra, puis le partage du moteur constant :
+            // la premiere commande de Linux.
+            let mut m = etat_initial();
+            m.extend_from_slice(&[paquet(0x11, 2), 3, 0x8000, 0x8000]);
+            m.extend_from_slice(&[paquet(0x79, 1), 0x90c / 4 | 2 << 28, 0]);
+            m.resize(m.len().next_multiple_of(BLOC), VIDE);
+            a.pousse(&m);
             if !jusqua(100, || g.lit(G0 + 0x1c0) as u64 == a.position) {
-                etat(g, "vides");
-                // Anneau plein : a vide, sa boucle d'attente serait normale et
-                // aucun registre ne l'en sortirait.
-                if attentes {
-                    lectures_en_retard(g);
-                    cherche_l_attente(g);
-                }
+                etat(g, "etat-initial");
+                ecarts(g, "etat-initial");
                 return Err("anneau-non-lu");
             }
             let mut mot = ecrit(mc + CIBLE, 0xcafe_f00d);
@@ -436,17 +379,12 @@ mod materiel {
                 etat(g, "pfp");
                 return Err("pfp-muet");
             }
-            // Un mot d'abord : l'anneau tourne-t-il, avant tout etat graphique ?
+            // Un mot par le chemin entier, puis sa borne.
             a.soumet(&ecrit(mc + CIBLE, 0xdead_beef), 500)?;
             if g.relit(CIBLE) != 0xdead_beef {
                 return Err("mot-faux");
             }
             crate::serial_println!("BOUCHAUD_AMD_ANNEAU ouvert=1 mot=juste");
-            // L'etat que CLEAR_STATE rendra, puis le partage du moteur constant.
-            let mut m = etat_initial();
-            m.extend_from_slice(&[paquet(0x11, 2), 3, 0x8000, 0x8000]);
-            m.extend_from_slice(&[paquet(0x79, 1), 0x90c / 4 | 2 << 28, 0]);
-            a.soumet(&m, 500)?;
             Ok(a)
         }
 
@@ -459,6 +397,13 @@ mod materiel {
             }
             g.relit(BASE);
             g.vidange();
+            if self.sonnette {
+                g.pose(ECRIT, self.position as u32);
+                g.pose(ECRIT + 4, (self.position >> 32) as u32);
+                g.relit(ECRIT);
+                g.vidange();
+                return super::super::calcul::sonne(SONNETTE, self.position);
+            }
             g.ecrit(G0 + 0x1054, self.position as u32);
             g.ecrit(G0 + 0x1055, (self.position >> 32) as u32);
         }
@@ -517,11 +462,16 @@ mod materiel {
         [place(x, L), place(y, H), 0.0, 1.0, couleur[0], couleur[1], couleur[2], couleur[3]]
     }
 
+    /// L'anneau demarre-t-il, et execute-t-il une ecriture ?
+    pub(in super::super) fn demarre(g: Gpu, sonnette: bool) -> Result<(), &'static str> {
+        Anneau::ouvre(g, sonnette).map(|_| ())
+    }
+
     /// Ouvre l'anneau, ecrit un mot, puis dessine et compare chaque point :
     /// un triangle, des triangles quelconques qui se recouvrent, un degrade.
     /// Rend `(triangles, points compares, duree du premier dessin en ns)`.
-    pub(in super::super) fn essaie(g: Gpu, ordre: &[u32], attentes: bool, avant: impl FnOnce() -> Result<(), &'static str>) -> Result<(u32, u32, u64), &'static str> {
-        let mut a = Anneau::ouvre(g, ordre, attentes, avant)?;
+    pub(in super::super) fn essaie(g: Gpu) -> Result<(u32, u32, u64), &'static str> {
+        let mut a = Anneau::ouvre(g, true)?;
         crate::serial_println!("BOUCHAUD_AMD_ANNEAU etat_initial=accepte");
         place(g, PROGRAMMES[0], SOMMETS);
         place(g, PROGRAMMES[1], PIXELS);
