@@ -35,6 +35,23 @@ MODIFICATIONS = {
          '    static bool const francais = is_locale_available("fr-FR"sv);\n'
          '    return francais ? Utf16View { "fr-FR"sv } : Utf16View { "en"sv };\n'),
     ],
+    # Dailymotion refuse toute lecture s'il voit un bloqueur : le site passe
+    # sans filtre, annonces comprises, plutot que de ne rien montrer.
+    "Libraries/LibWeb/Loader/ContentBlocker.cpp": [
+        ("ContentBlocker& ContentBlocker::the()\n",
+         "// " + MARQUE + "\n"
+         "static bool site_sans_filtre(URL::URL const& page)\n{\n"
+         "    if (!page.host().has_value())\n        return false;\n"
+         "    auto const hote = page.serialized_host();\n"
+         '    return hote == "dailymotion.com"sv || hote.bytes_as_string_view().ends_with(".dailymotion.com"sv);\n}\n\n'
+         "ContentBlocker& ContentBlocker::the()\n"),
+        ('    if (url.scheme() == "data"sv)\n        return false;\n\n    auto url_string = serialized_url_for_matching(url);\n',
+         '    if (url.scheme() == "data"sv || site_sans_filtre(source_url))\n        return false;\n\n    auto url_string = serialized_url_for_matching(url);\n'),
+        ("    if (!filtering_enabled() || !m_engine || !m_has_cosmetic_rules)\n        return false;\n",
+         "    if (!filtering_enabled() || !m_engine || !m_has_cosmetic_rules || site_sans_filtre(url))\n        return false;\n"),
+        ("    if (!filtering_enabled() || !m_engine || !m_has_cosmetic_rules)\n        return {};\n",
+         "    if (!filtering_enabled() || !m_engine || !m_has_cosmetic_rules || site_sans_filtre(url))\n        return {};\n"),
+    ],
     "Libraries/LibWeb/DOM/Document.cpp": [
         # Pas a la creation du document : tant qu'il n'est pas actif,
         # `ClassicScript::run` rend « do not run » sans rien dire, et le script n'a

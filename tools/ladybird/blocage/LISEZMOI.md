@@ -8,3 +8,5 @@
 Copies non modifiées du 22 décembre 2026, décompressées à la construction dans `/usr/share/ladybird/blocage/`. Le moteur est celui de Ladybird (`adblock`, Rust). Pour les renouveler : télécharger, `gzip -9n`, reconstruire Ladybird.
 
 `youtube.js` est écrit pour Bouchaud OS : les annonces de YouTube arrivent dans la description de la vidéo, pas par une adresse filtrable.
+
+Dailymotion refuse de lire une vidéo quand il détecte un bloqueur : ce site n'est pas filtré.
