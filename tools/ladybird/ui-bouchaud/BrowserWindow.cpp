@@ -743,7 +743,7 @@ void BrowserWindow::branche_chrome()
             vue->reset_viewport_size(m_viewport);
     };
     c.on_quitte_plein_ecran = [this] {
-        if (auto* vue = m_onglet_plein_ecran ? vue_de_l_onglet(*m_onglet_plein_ecran) : nullptr) {
+        if (auto* vue = m_onglet_plein_ecran.has_value() ? vue_de_l_onglet(*m_onglet_plein_ecran) : nullptr) {
             vue->exit_fullscreen();
             // Sans attendre la page : une page figee ne garde pas l'ecran.
             rend_l_ecran(*vue);
@@ -769,7 +769,7 @@ void BrowserWindow::branche_chrome()
             vue->request_close();
     };
     c.on_onglet_actif = [this](u64 actif) {
-        if (m_onglet_plein_ecran && *m_onglet_plein_ecran != actif)
+        if (m_onglet_plein_ecran.has_value() && *m_onglet_plein_ecran != actif)
             BouchaudChrome::state().on_quitte_plein_ecran();
         for (auto& vue : m_vues) {
             vue->set_system_visibility_state(vue->onglet() == actif
