@@ -45,6 +45,33 @@ CORRECTIFS = {
     m_last_frame_duration = max(m_last_frame_duration, frame.duration());
 """),
     ],
+    # Ladybird perdait la raison d'un refus : la page n'affiche qu'« impossible de
+    # lire ». Une ligne par refus, jamais dans le chemin normal.
+    "SourceBufferProcessor.cpp": [
+        ("""                if (parse_result.is_error()) {
+                    // AD-HOC: Handle bytes that violate the byte stream format specification as specified above.
+""", """                if (parse_result.is_error()) {
+                    warnln("[LB:MEDIA] segment refuse : {}", parse_result.error()); // """ + MARQUEUR + """
+                    // AD-HOC: Handle bytes that violate the byte stream format specification as specified above.
+"""),
+        ("""                    goto need_more_data;
+
+                // AD-HOC: Handle bytes that violate the byte stream format specification as specified above.
+""", """                    goto need_more_data;
+
+                warnln("[LB:MEDIA] initialisation refusee : {}", parse_result.error());
+                // AD-HOC: Handle bytes that violate the byte stream format specification as specified above.
+"""),
+    ],
+    "../HTML/HTMLMediaElement.cpp": [
+        ("""    // -> If the media data is corrupted
+
+    // Fatal errors in decoding the media data that occur after""", """    warnln("[LB:MEDIA] decodeur : {}", error_message); // """ + MARQUEUR + """
+
+    // -> If the media data is corrupted
+
+    // Fatal errors in decoding the media data that occur after"""),
+    ],
     "SourceBuffer.cpp": [
         ("""            return make<WebMByteStreamParser>();
 """, """            return make<WebMByteStreamParser>();
