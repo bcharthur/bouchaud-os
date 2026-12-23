@@ -165,13 +165,15 @@ ErrorOr<int> ladybird_main(Main::Arguments)
     char const* config = ephemere ? "/tmp/ladybird-config" : "/persist/ladybird/config";
     char const* donnees = ephemere ? "/tmp/ladybird-data" : "/persist/ladybird/data";
     char const* cache = ephemere ? "/tmp/ladybird-cache" : "/persist/ladybird/cache";
-    char const* telechargements = ephemere ? "/tmp" : "/persist/Downloads";
+    // Le bureau designe le grand volume quand il est monte : `/persist` ne tient
+    // que 64 Mio.
+    char const* telechargements = env_ou("BOUCHAUD_TELECHARGEMENTS", ephemere ? "/tmp" : "/persist/Downloads");
     if (!ephemere)
         mkdir("/persist/ladybird", 0700);
     for (auto* dossier : { home, config, donnees, cache })
         mkdir(dossier, 0700);
     if (!ephemere)
-        mkdir("/persist/Downloads", 0755);
+        mkdir(telechargements, 0755);
     bool const cache_etiquete = etiquette_le_cache(cache);
 
     setenv("HOME", home, 1);

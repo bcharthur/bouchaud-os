@@ -504,7 +504,7 @@ fn ouvre(cur: &mut usize, scroll: &mut i32, selected: &mut Option<usize>, histor
         crate::gui::apps::demande_notes(p.clone());
         ui.message = Some(format!("\u{ab} {} \u{bb} ouvert dans Notes", entree.nom));
     } else if f::genre(&entree.nom, false) == f::Genre::Executable
-        && ["/persist/Downloads/", "/Downloads/", "/tmp/"].iter().any(|d| chemin(entree.noeud).starts_with(d)) {
+        && ["/home/atelier/Downloads/", "/persist/Downloads/", "/Downloads/", "/tmp/"].iter().any(|d| chemin(entree.noeud).starts_with(d)) {
         crate::gui::apps::demande_logiciels();
         ui.message = Some(String::from("Installez-le depuis la fen\u{ea}tre Logiciels"));
     } else {

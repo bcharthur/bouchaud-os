@@ -515,6 +515,7 @@ fn aucun_role_sandboxe_n_atteint_le_depot_ni_le_magasin_du_chrome() {
         for chemin in [
             DOSSIER_TELECHARGEMENTS,
             "/persist/Downloads/rapport.pdf",
+            "/home/atelier/Downloads/rapport.pdf",
             MAGASIN_DU_CHROME,
             "/persist/ladybird-chrome/favoris",
             "/persist/ladybird-chrome/historique",
