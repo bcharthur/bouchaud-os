@@ -187,19 +187,19 @@ mod materiel {
             let mut issue = Err("jamais-essaye");
             // L'ordre de Linux : RLC avec l'etat initial, files, graphique, et la
             // premiere commande de calcul APRES (demandee avant, elle ne finit
-            // jamais : le RLC attend le graphique). Puis les trois arrets seuls,
-            // sur un bloc vierge (sans calcul du tout : refute) ;
+            // jamais : le RLC attend le graphique). Puis sur un bloc vierge : ni RLC
+            // ni calcul n'ont tourne depuis le chargement des microcodes ;
             // puis en cherchant le registre attendu.
             // (Deja refutes sur la carte : horloges et memoires jamais en
             // sommeil, microcodes remis pendant l'arret, ME avant PFP, seuils des files,
-            // reglages d'usine communs, diffusion a toutes les unites.)
+            // reglages d'usine communs, diffusion a toutes les unites, les trois
+            // arrets seuls, chaque registre de commande change anneau plein.)
             for reglage in 0..3u8 {
-                if reglage != 1 { triangle::arrete(g); }
+                triangle::arrete(g);
                 calcul::arrete(g);
                 triangle::annonce_etat_initial(g);
-                let ordre = [if reglage == 1 { triangle::SEULS_ARRETS } else { triangle::ARRETS }];
-                let pret = calcul::demarre(g);
-                issue = pret.and_then(|()| triangle::essaie(g, &ordre, reglage == 2, || {
+                let pret = if reglage == 1 { calcul::lance_rlc(g); Ok(()) } else { calcul::demarre(g) };
+                issue = pret.and_then(|()| triangle::essaie(g, &[triangle::ARRETS], reglage == 2, || {
                     if reglage == 2 {
                         g.maj(GC_SEG0 as usize + 0x8d, 5 << 28, 5 << 28);
                         g.maj(GC_SEG0 as usize, 0xff, 0xff);
@@ -213,7 +213,11 @@ mod materiel {
                 if issue.is_ok() { break; }
                 // Un pipeline bloque ne se releve qu'avec le bloc entier.
                 triangle::arrete(g);
-                let releve = rallume(g);
+                let releve = if reglage == 0 {
+                    remet_a_zero(g).and_then(|()| ouvre_hub()).and_then(|()| charge_microcodes())
+                } else {
+                    rallume(g)
+                };
                 crate::serial_println!("BOUCHAUD_AMD_ANNEAU releve={:?}", releve);
                 if releve.is_err() { break; }
             }

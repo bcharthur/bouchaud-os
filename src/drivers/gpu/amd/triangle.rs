@@ -150,7 +150,7 @@ pub fn couvre(t: &[(i32, i32); 3], x: i32, y: i32) -> bool {
 }
 
 #[cfg(not(test))]
-pub(super) use materiel::{annonce_etat_initial, arrete, essaie, ARRETS, SEULS_ARRETS};
+pub(super) use materiel::{annonce_etat_initial, arrete, essaie, ARRETS};
 #[cfg(not(test))]
 mod materiel {
     use super::*;
@@ -166,8 +166,6 @@ mod materiel {
     /// cache d'instructions a relire. Sans les deux derniers (Linux v6.14,
     /// `cp_gfx_enable`), PFP et ME ne repartent pas apres le chargement.
     const ME: usize = G0 + 0x1b6;
-    /// Les trois arrets seuls (Linux jusqu'a v6.13) : bloc sortant d'une remise.
-    pub(in super::super) const SEULS_ARRETS: u32 = 1 << 24 | 1 << 26 | 1 << 28;
     pub(in super::super) const ARRETS: u32 = 1 << 24 | 1 << 26 | 1 << 28 | 0x3f << 16 | 1 << 4 | 1 << 6 | 1 << 8;
     /// Les commandes se completent au bloc de lecture, de mots vides.
     const BLOC: usize = 256;
