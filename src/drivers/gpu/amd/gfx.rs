@@ -15,9 +15,6 @@ const SMU_GFXOFF_SUSPENDU: u32 = 8;
 /// `soc15_asic_reset` le choisit pour cette puce. La memoire est conservee.
 #[cfg(not(test))]
 const SMU_REMISE_A_ZERO: (u32, u32) = (0x1e, 2);
-/// `PPSMC_MSG_SetGfxCGPG` : le SMU gere les coupures du bloc avec le RLC.
-#[cfg(not(test))]
-const SMU_ENERGIE_GFX: u32 = 0x2f;
 /// `(nom, index absolu du registre, stable)` ; `stable` : doit etre identique
 /// d'un demarrage a l'autre. Sources MIT d'AMD dans Linux v6.12 :
 /// `gc_9_1_offset.h`, `renoir_ip_offset.h`, `nbio_7_0_offset.h`, `psp_v12_0.c`.
@@ -191,7 +188,6 @@ mod materiel {
         if etape == 13 {
             let issue = anneau(g);
             triangle::arrete(g);
-            smu(g, SMU_ENERGIE_GFX, 0)?;
             rallume(g)?;
             let (triangles, points, ns) = issue?;
             crate::serial_println!("BOUCHAUD_AMD_TRIANGLE triangles={} points={} faux=0 premier_ns={}", triangles, points, ns);
@@ -227,13 +223,14 @@ mod materiel {
         if revenu { Ok(()) } else { Err("bloc-perdu") }
     }
     /// Ce que Linux fait sur cette puce avant de lancer l'anneau, geste par geste.
+    /// (Sans `SetGfxCGPG` : l'anneau s'en passe, et le SMU refuse de le recevoir
+    /// deux fois.)
     #[derive(Clone, Copy, Debug)]
     struct Depart {
         /// Le bloc repart de zero (il est neuf au demarrage de la machine).
         remise: bool,
         /// `DisableGfxOff`, que Linux n'envoie jamais ici.
         gfxoff_suspendu: bool,
-        energie: bool,
         prepare: bool,
         sonnette: bool,
         /// Les deux groupes de calcul tournent.
@@ -242,7 +239,7 @@ mod materiel {
         file_linux: bool,
     }
     const LINUX: Depart = Depart {
-        remise: true, gfxoff_suspendu: false, energie: true, prepare: true, sonnette: true, deux_groupes: true, file_linux: true,
+        remise: true, gfxoff_suspendu: false, prepare: true, sonnette: true, deux_groupes: true, file_linux: true,
     };
     impl Depart {
         fn groupes(self) -> u32 { if self.deux_groupes { 0 } else { 1 << 28 } }
@@ -258,7 +255,6 @@ mod materiel {
             if self.gfxoff_suspendu { smu(g, SMU_GFXOFF_SUSPENDU, 0)?; }
             regle_hub(g)?;
             charge_microcodes()?;
-            if self.energie { smu(g, SMU_ENERGIE_GFX, 1)?; }
             if self.prepare { triangle::prepare(g); }
             calcul::demarre_en(g, if self.file_linux { calcul::FILE_LINUX } else { 1 << 2 }, self.groupes())
         }
@@ -287,7 +283,7 @@ mod materiel {
         let bon = bon.ok_or("anneau-non-lu")?;
         // L'anneau tourne : retirer un geste a la fois nomme ceux qui comptent.
         for d in [
-            Depart { remise: true, ..bon }, Depart { gfxoff_suspendu: true, ..bon }, Depart { energie: false, ..bon },
+            Depart { remise: true, ..bon }, Depart { gfxoff_suspendu: true, ..bon }, 
             Depart { prepare: false, ..bon }, Depart { sonnette: false, ..bon }, Depart { deux_groupes: false, file_linux: false, ..bon },
         ] {
             let _ = Depart { remise: true, ..d }.essaie(g);
