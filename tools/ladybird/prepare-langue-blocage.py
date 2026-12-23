@@ -36,15 +36,24 @@ MODIFICATIONS = {
          '    return francais ? Utf16View { "fr-FR"sv } : Utf16View { "en"sv };\n'),
     ],
     "Libraries/LibWeb/DOM/Document.cpp": [
-        ("    // 22. Return document.\n    return document;\n",
+        # Pas a la creation du document : tant qu'il n'est pas actif,
+        # `ClassicScript::run` rend « do not run » sans rien dire, et le script n'a
+        # jamais tourne (Trigkey, 2026-12-23). Ici les scripts viennent d'etre
+        # permis, et le parseur n'a pas encore execute ceux de la page.
+        ("    m_ready_to_run_scripts = true;\n    if (auto callback = m_deferred_parser_start) {\n",
+         "    auto const premiere_fois = !m_ready_to_run_scripts;\n"
+         "    m_ready_to_run_scripts = true;\n"
          "    // " + MARQUE + " : annonces de YouTube, retirees avant les scripts de la page.\n"
-         "    if (auto const& bloqueur = ContentBlocker::the(); bloqueur.filtering_enabled() && bloqueur.has_rules() && document->url().host().has_value()) {\n"
-         "        auto const hote = document->url().serialized_host();\n"
+         "    if (auto const& bloqueur = ContentBlocker::the(); premiere_fois && bloqueur.filtering_enabled() && bloqueur.has_rules() && url().host().has_value()) {\n"
+         "        auto const hote = url().serialized_host();\n"
          '        if (hote == "www.youtube.com"sv || hote == "m.youtube.com"sv || hote == "music.youtube.com"sv || hote == "www.youtube-nocookie.com"sv) {\n'
          '            auto const source = Utf16String::from_utf8(R"BOUCHAUD(' + SCRIPT + ')BOUCHAUD"sv);\n'
-         '            (void)HTML::ClassicScript::create("bouchaud-blocage.js", source, HTML::relevant_settings_object(*window), document->url())->run();\n'
-         "        }\n    }\n\n"
-         "    // 22. Return document.\n    return document;\n"),
+         '            auto& reglages = HTML::relevant_settings_object(*this);\n'
+         '            if (HTML::can_run_script(reglages) == HTML::RunScriptDecision::DoNotRun)\n'
+         '                warnln("[LB:BLOCAGE] youtube script=refuse");\n'
+         '            (void)HTML::ClassicScript::create("bouchaud-blocage.js", source, reglages, url())->run();\n'
+         "        }\n    }\n"
+         "    if (auto callback = m_deferred_parser_start) {\n"),
     ],
 }
 
