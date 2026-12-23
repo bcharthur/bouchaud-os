@@ -1,0 +1,12 @@
+[package]
+name = "bouchaud-agent-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Bouchaud terminal agent: French or English sentence to shell command, small learned model. no_std + alloc, host-testable"
+
+[lib]
+path = "src/lib.rs"
+
+# Hors du workspace du noyau, comme update-core : tools/agent/test-agent-core.sh.
+[workspace]

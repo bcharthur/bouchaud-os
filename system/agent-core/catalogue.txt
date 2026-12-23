@@ -1,0 +1,69 @@
+# Ce que l'agent du terminal sait faire. Une ligne par intention :
+#   nom | risque | commande | ce que l'agent en dit
+# risque : lecture (executee tout de suite), action (confirmation demandee),
+#          danger (confirmation, avec avertissement), info (rien a executer).
+# {ip} {hote} {chemin} {vers} {n} {nom} {texte} sont lus dans la phrase ;
+# {x=valeur} donne une valeur par defaut. L'ORDRE est celui du modele :
+# apres tout changement, relancer tools/agent/entraine.sh.
+ip | lecture | ip | Vos adresses réseau
+arp | lecture | arp | La table ARP : les machines vues sur le réseau local
+arp_oublie | action | arp -d {ip} | Oublier cette machine dans la table ARP
+arp_vide | action | arp -d | Vider la table ARP
+route | lecture | route | La table de routage et la passerelle
+dns_actuel | lecture | ip dns | Le serveur DNS utilisé
+dns_change | danger | ip dns {ip} | Changer de serveur DNS, jusqu'au prochain bail du réseau
+dns_cherche | lecture | dns {hote} | Trouver l'adresse IP de ce nom
+ping | lecture | ping {hote} | Tester si cette machine répond
+internet | lecture | ping {hote=1.1.1.1} | Tester l'accès à Internet
+dhcp | action | dhcp | Redemander une adresse au réseau (DHCP)
+carte_reseau | lecture | netetat | L'état de la carte réseau
+wifi_scan | lecture | wifi scan | Les réseaux Wi-Fi à portée
+wifi_etat | lecture | wifi etat | L'état du Wi-Fi
+wifi_connecte | info | - | Pour rejoindre un Wi-Fi, ouvrez Réglages : le mot de passe ne sera pas affiché à l'écran.
+bluetooth_scan | lecture | bluetooth scan | Les appareils Bluetooth à portée
+processus | lecture | ps | Les programmes en cours
+tuer | danger | kill {n} | Arrêter ce programme
+memoire | lecture | free | La mémoire utilisée
+disque | lecture | df | L'espace disque
+processeur | lecture | cpuinfo | Le processeur
+graphique | lecture | gpuinfo | La carte graphique
+pci | lecture | lspci | Les cartes et contrôleurs PCI
+usb | lecture | lsusb | Les appareils USB
+duree | lecture | uptime | Depuis combien de temps la machine tourne
+date | lecture | date | La date et l'heure
+version | lecture | uname | La version du système
+journal | lecture | dmesg | Le journal du système
+services | lecture | services | Les services et leur état
+services_erreurs | lecture | services errors | Les services en erreur
+qui | lecture | whoami | Le compte utilisé
+comptes | lecture | users | Les comptes de la machine
+compte_cree | danger | useradd {nom} | Créer ce compte
+compte_supprime | danger | userdel {nom} | Supprimer ce compte
+mot_de_passe | action | passwd | Changer votre mot de passe
+session_etat | lecture | session etat | La protection de votre session
+verrouille | action | session verrouille | Verrouiller la session
+ou_suis_je | lecture | pwd | Le dossier courant
+liste | lecture | ls -l {chemin=.} | Le contenu du dossier
+va | lecture | cd {chemin} | Aller dans ce dossier
+lis | lecture | cat {chemin} | Le contenu du fichier
+cherche_fichier | lecture | find / {nom} | Chercher les fichiers dont le nom contient ce mot
+cherche_texte | lecture | grep {texte} {chemin} | Chercher ce texte dans le fichier
+taille | lecture | stat {chemin} | La taille et les droits du fichier
+dossier_cree | action | mkdir {chemin} | Créer ce dossier
+fichier_cree | action | touch {chemin} | Créer ce fichier vide
+edite | action | nano {chemin} | Modifier ce fichier dans l'éditeur
+ajoute | action | append {chemin} {texte} | Ajouter cette ligne à la fin du fichier
+supprime | danger | rm {chemin} | Supprimer définitivement ce fichier
+dossier_supprime | danger | rmdir {chemin} | Supprimer ce dossier, s'il est vide
+copie | action | cp {chemin} {vers} | Copier le fichier
+deplace | action | mv {chemin} {vers} | Déplacer ou renommer le fichier
+proprietaire | danger | chown {nom} {chemin} | Changer le propriétaire du fichier
+volume | lecture | volume | Le volume du son
+volume_regle | action | volume {n} | Régler le volume
+son_coupe | action | volume muet | Couper le son
+son_remet | action | volume son | Remettre le son
+historique | lecture | history | Les dernières commandes
+eteint | danger | poweroff | Éteindre la machine
+redemarre | danger | reboot | Redémarrer la machine
+aide | info | - | Demandez en français : « c'est quoi mon ip », « montre-moi la table arp », « supprime notes.txt ». Ce qui modifie la machine demande votre accord. Commandes classiques : help
+hors_sujet | info | - | -

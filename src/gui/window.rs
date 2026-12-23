@@ -226,7 +226,7 @@ pub(crate) const KIND_CALCULATRICE: usize = 4;
 
 pub(crate) enum App {
     Services,
-    Terminal { sb: Vec<String>, input: String, cwd: usize,
+    Terminal { sb: Vec<String>, input: String, cwd: usize, agent: crate::shell::agent::Agent,
         #[cfg(volume_rr)] commande: Option<crate::gui::apps::terminal_exec::Commande> },
     Files { cur: usize, scroll: i32, selected: Option<usize>, history: crate::gui::apps::file_explorer::History,
         ui: crate::gui::apps::file_explorer::Ui },
@@ -672,7 +672,7 @@ pub(crate) fn make_app(kind: usize, home: usize, spawn_n: &mut i32) -> Win {
     match kind {
         0 => Win::new("Terminal".to_string(), x, y, 380, 280,
             crate::gui::windowing::WindowFlags::STANDARD,
-            App::Terminal { sb: { let mut v = Vec::new(); v.push("Bouchaud OS terminal".to_string()); v }, input: String::new(), cwd: home, #[cfg(volume_rr)] commande: None }),
+            App::Terminal { sb: { let mut v = Vec::new(); v.push("Bouchaud OS terminal".to_string()); v.push("Demandez en français : c'est quoi mon ip".to_string()); v }, input: String::new(), cwd: home, agent: Default::default(), #[cfg(volume_rr)] commande: None }),
         // BOUCHAUD_ATELIER_FICHIERS_V1 : assez large pour la barre laterale
         // (`fichiers::LARGEUR_MIN_LATERALE`) et quatre colonnes de grille.
         1 => Win::new("Fichiers".to_string(), x, y, 780, 470,

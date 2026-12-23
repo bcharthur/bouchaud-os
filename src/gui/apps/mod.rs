@@ -79,7 +79,7 @@ pub(crate) fn key_to_app(w: &mut Win, k: Key, _home: usize) -> bool {
     let close = match &mut w.app {
         #[cfg(volume_rr)]
         App::Terminal { commande: Some(_), .. } => false,
-        App::Terminal { sb, input, cwd, #[cfg(volume_rr)] commande } => match k {
+        App::Terminal { sb, input, cwd, agent, #[cfg(volume_rr)] commande } => match k {
             Key::Enter => {
                 let prompt = format!("{}:{}$ ", users::session().username(),
                     ramfs::path_string(&ramfs::fs(), *cwd));
@@ -87,6 +87,17 @@ pub(crate) fn key_to_app(w: &mut Win, k: Key, _home: usize) -> bool {
                 let cmd = input.trim().to_string();
                 input.clear();
                 if cmd.is_empty() { return false; }
+                let cmd = match agent.interprete(&cmd, *cwd) {
+                    crate::shell::agent::Suite::Dit(texte) => {
+                        sb.extend(texte.lines().map(str::to_string));
+                        sb.drain(..sb.len().saturating_sub(300));
+                        return false;
+                    }
+                    crate::shell::agent::Suite::Execute { ligne, entete } => {
+                        sb.extend(entete.iter().flat_map(|e| e.lines()).map(str::to_string));
+                        ligne
+                    }
+                };
                 if cmd == "exit" {
                     journal_gui_special(&cmd, *cwd, 0, Some("fermeture du terminal"));
                     return true;
@@ -113,7 +124,21 @@ pub(crate) fn key_to_app(w: &mut Win, k: Key, _home: usize) -> bool {
                     sb.drain(..sb.len().saturating_sub(300));
                     return false;
                 }
-                if is_blocked(&cmd) {
+                // L'editeur plein ecran prendrait le clavier du bureau : Notes
+                // ouvre le fichier a sa place, avec les droits de la session.
+                let editeur = matches!(first_word(&cmd), "nano" | "edit");
+                if let Some(nom) = cmd.split_ascii_whitespace().nth(1).filter(|_| editeur) {
+                    let trouve = {
+                        let fs = ramfs::fs();
+                        fs.resolve_checked(nom, *cwd).map(|i| ramfs::path_string(&fs, i))
+                    };
+                    let (code, message) = match trouve {
+                        Ok(chemin) => { let m = format!("{} : ouvert dans Notes", chemin); demande_notes(chemin); (0, m) }
+                        Err(e) => (1, format!("{} : {}", nom, e)),
+                    };
+                    journal_gui_special(&cmd, *cwd, code, Some(&message));
+                    sb.push(message);
+                } else if is_blocked(&cmd) {
                     let message = format!("{}: a lancer depuis le shell texte", first_word(&cmd));
                     journal_gui_special(&cmd, *cwd, 126, Some(&message));
                     sb.push(message);
@@ -255,7 +280,7 @@ pub(crate) fn draw_app(w: &Win) {
         return;
     }
     match &w.app {
-        App::Terminal { sb, input, cwd, #[cfg(volume_rr)] commande } => {
+        App::Terminal { sb, input, cwd, #[cfg(volume_rr)] commande, .. } => {
             #[cfg(volume_rr)]
             let occupe = commande.is_some();
             #[cfg(not(volume_rr))]
