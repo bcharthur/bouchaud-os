@@ -196,6 +196,11 @@ pub enum Commande {
     EcranLit { start: u32, combien: u16 },
     /// Pointeur synthetique : position, boutons, molette (128 = immobile).
     Souris { x: u16, y: u16, boutons: u8, molette: u8 },
+    /// Un geste joue par la machine : jusqu'a (x, y) en `ms`, boutons tenus,
+    /// molette a la fin, trajet arque de `courbe` (128 : droit).
+    Geste { x: u16, y: u16, ms: u16, boutons: u8, molette: u8, courbe: u8 },
+    /// L'indice de fluidite ressentie, a partir du releve `depuis`.
+    Ressenti { depuis: u32 },
     /// Un octet de scancode clavier synthetique.
     Touche { code: u8 },
     /// La chaine audio telle que le materiel la voit.
@@ -287,6 +292,8 @@ impl Commande {
             Commande::DcnMode { .. } => 160,
             Commande::GpuSdma { .. } => 161,
             Commande::GpuGfx { .. } => 162,
+            Commande::Geste { .. } => 163,
+            Commande::Ressenti { .. } => 164,
         }
     }
 
@@ -299,7 +306,7 @@ impl Commande {
             Commande::OtaVerifier | Commande::OtaSource { .. } |
             Commande::RadioAction { .. } | Commande::WifiProvision { .. } |
             // Une capture et une entree synthetique sont des actes : audites.
-            Commande::EcranCapture { .. } | Commande::Souris { .. } | Commande::Touche { .. } |
+            Commande::EcranCapture { .. } | Commande::Souris { .. } | Commande::Geste { .. } | Commande::Touche { .. } |
             Commande::DcnMode { action: 1..=4 | 6..=7, .. } |
             Commande::GpuSdma { etape: 1..=11 } |
             Commande::DcnEcrit { .. } | Commande::HdaVerbe { .. })
@@ -966,6 +973,15 @@ pub fn analyse(ligne: &[u8]) -> Result<Commande, Erreur> {
             boutons: entier_borne(ligne, "boutons", 0, 7)? as u8,
             molette: entier_borne(ligne, "molette", 1, 255)? as u8,
         }),
+        b"geste" => Ok(Commande::Geste {
+            x: entier_borne(ligne, "x", 0, 16383)? as u16,
+            y: entier_borne(ligne, "y", 0, 16383)? as u16,
+            ms: entier_borne(ligne, "ms", 0, 10_000)? as u16,
+            boutons: entier_borne(ligne, "boutons", 0, 7)? as u8,
+            molette: entier_borne(ligne, "molette", 1, 255)? as u8,
+            courbe: entier_borne(ligne, "courbe", 1, 255)? as u8,
+        }),
+        b"ressenti" => Ok(Commande::Ressenti { depuis: entier_borne(ligne, "depuis", 0, u32::MAX as u64)? as u32 }),
         b"touche" => Ok(Commande::Touche { code: entier_borne(ligne, "code", 1, 255)? as u8 }),
         b"audio etat" => Ok(Commande::AudioEtat),
         b"dcn lit" => Ok(Commande::DcnLit {

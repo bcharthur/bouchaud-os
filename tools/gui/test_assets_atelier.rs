@@ -54,11 +54,10 @@ const BUDGET_FOND_1080_OCTETS: usize = 1920 * 1080 * 4;
 /// qu'il pose). Le dock n'a plus de jeu a part : ses 15 pictogrammes en 64 et
 /// 104 px (894 720 octets) sortaient de ce compte.
 const BUDGET_TUILES_OCTETS: usize = 1415 * 1024;
-const SOIE: &[u8] = include_bytes!("../../src/assets/atelier/fond/soie-1920x1080.png");
 
 #[test]
 fn les_fonds_se_decodent_a_leur_taille_et_sont_opaques() {
-    for (octets, l, h) in [(FOND_1280, 1280, 720), (FOND_1920, 1920, 1080), (SOIE, 1920, 1080)] {
+    for (octets, l, h) in [(FOND_1280, 1280, 720), (FOND_1920, 1920, 1080)] {
         let i = png::decode(octets).expect("fond indecodable par le noyau");
         assert_eq!((i.largeur, i.hauteur), (l, h));
         assert!(i.pixels.iter().all(|p| p >> 24 == 255), "un fond n'a pas d'alpha");

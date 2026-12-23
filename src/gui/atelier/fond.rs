@@ -1,21 +1,20 @@
 //! Fond d'ecran (BOUCHAUD_VISUELS_FOND_V1).
 //!
-//! « Soie » : une image 1920x1080 originale (`tools/assets/fond-soie.py`),
-//! decodee une fois puis recadree « cover » a l'ecran. Si le decodage echoue,
-//! le fond calcule (`ondes`) prend le relais.
-//!
-//! Une trame ne fait que recopier les lignes de sa decoupe.
+//! « Soie » (`soie.rs`) : des plis d'etoffe calcules a partir d'une graine
+//! tiree a l'allumage, donc jamais les memes. Sur une machine reelle ils
+//! glissent, ondulent et suivent la souris ; ailleurs, le fond est la meme
+//! soie, immobile. Si la memoire manque, le fond calcule (`ondes`) prend le
+//! relais.
 
 extern crate alloc;
 
 use alloc::vec::Vec;
 use crate::gui::framebuffer as fb;
 use super::fond_anime::{self, Champ, Canaux, Pixel};
+use super::soie::Pile;
 use super::theme::Apparence;
 use crate::gui::windowing::Rect;
 use crate::drivers::{amd::bureau, composition_gpu::R};
-
-const SOIE: &[u8] = include_bytes!("../../assets/atelier/fond/soie-1920x1080.png");
 
 /// (largeur, hauteur, apparence, pixels) du fond pret a l'ecran.
 enum Pixels { Compact(Vec<u32>), Separe(Vec<Canaux>) }
@@ -32,6 +31,25 @@ static mut EPOQUE: u64 = 0;
 
 /// Le champ de vagues ; absent, le fond est l'image telle quelle.
 static mut CHAMP: Option<Champ> = None;
+
+/// Les plis mobiles, a la taille de `CACHE` ; absents, l'image se deforme d'un
+/// bloc.
+static mut PILE: Option<Pile> = None;
+
+/// Ce qui decide de la soie du jour : une par allumage. Le journal la donne, et
+/// `BO_ATELIER_FOND_GRAINE=n` la redemande.
+fn graine() -> u64 {
+    static mut GRAINE: Option<u64> = None;
+    // SAFETY : fil unique du gestionnaire de fenetres, comme `CACHE`.
+    let g = unsafe { &mut *core::ptr::addr_of_mut!(GRAINE) };
+    *g.get_or_insert_with(|| {
+        crate::shell::exported().iter().find_map(|e| e.strip_prefix("BO_ATELIER_FOND_GRAINE=")?.parse().ok())
+            .unwrap_or_else(|| {
+                let a = crate::net::security::tls::rng::random32();
+                u64::from_le_bytes(core::array::from_fn(|i| a[i])) >> 32
+            })
+    })
+}
 
 /// Le fond vit-il sur cette machine ? `BO_ATELIER_FOND_ANIME=0|1` tranche.
 /// Sinon : oui sur du materiel reel, non sous hyperviseur, ou chaque trame
@@ -64,7 +82,37 @@ pub fn anime(maintenant_ns: u64, souris: (usize, usize), cout_ns: u64, grille: O
         crate::serial_println!("BOUCHAUD_FOND_CHEMIN avx2={}", c.avx2 as u8);
         *champ = Some(c);
     }
-    champ.as_mut().is_some_and(|c| c.avance_sur_grille(maintenant_ns, souris, cout_ns, grille))
+    let Some(c) = champ.as_mut() else { return false };
+    static mut CLICS: u64 = 0;
+    // SAFETY : comme `CHAMP`.
+    let (clics, pile) = unsafe { (&mut *core::ptr::addr_of_mut!(CLICS), &mut *core::ptr::addr_of_mut!(PILE)) };
+    let appuis = crate::drivers::mouse::appuis_gauche();
+    if core::mem::replace(clics, appuis) != appuis { c.clique(); }
+    let pile = pile.as_mut().filter(|p| p.est_pour(l, h));
+    // Le programme du GPU deforme une image, pas une pile : quand il peint le
+    // fond, le processeur en fait autant pour que leurs parts se raccordent.
+    c.seule = pile.is_none() || bureau::image_voulue() || bureau::en_service();
+    let du = c.avance_sur_grille(maintenant_ns, souris, cout_ns, grille);
+    if let (true, false, Some(p)) = (du, c.seule, pile) { p.avance(c); }
+    du
+}
+
+/// Peint un morceau de la ligne `y`, `verre` : tel que vu a travers un widget.
+fn peint(x0: usize, y: usize, sortie: &mut [u32], pixels: &Pixels, verre: Option<&[u32]>) {
+    let champ = champ();
+    // SAFETY : voir `anime`.
+    let pile = unsafe { (*core::ptr::addr_of_mut!(PILE)).as_mut() };
+    let debut = y * fb::width() + x0;
+    let fin = debut + sortie.len();
+    match (champ, pile, verre, pixels) {
+        (Some(c), Some(p), _, _) if !c.seule && p.est_pour(fb::width(), fb::height()) => p.ligne(x0, y, sortie, verre.is_some(), c.avx2),
+        (Some(c), _, Some(v), _) => c.ligne(v, x0, y, sortie),
+        (Some(c), _, None, Pixels::Compact(p)) => c.ligne(p, x0, y, sortie),
+        (Some(c), _, None, Pixels::Separe(p)) => c.ligne(p, x0, y, sortie),
+        (None, _, Some(v), _) => sortie.copy_from_slice(&v[debut..fin]),
+        (None, _, None, Pixels::Compact(p)) => sortie.copy_from_slice(&p[debut..fin]),
+        (None, _, None, Pixels::Separe(p)) => Canaux::copie(&p[debut..fin], sortie),
+    }
 }
 
 pub fn prochaine_anime_ns() -> u64 {
@@ -88,6 +136,7 @@ fn pret() -> Option<&'static Pixels> {
             // L'ancien d'abord : deux fonds 2560x1600 pesent 32 Mio.
             *cache = None;
             *core::ptr::addr_of_mut!(VERRE) = None;
+            *core::ptr::addr_of_mut!(PILE) = None;
             let mut pixels = prepare(largeur, hauteur, apparence);
             fond_anime::prepare(&mut pixels);
             let mut verre = Vec::new();
@@ -282,20 +331,12 @@ pub fn dessine() {
     if cx1 <= cx0 || cy1 <= cy0 {
         return;
     }
-    let champ = champ();
     // Un seul coeur, expres : l'equipe de peinture raccourcit la trame de
     // 0,7 ms, mais ses reveils doublent la charge du bureau au repos (4 a 8 %
     // mesures sur le Trigkey), pour une trame qui tient deja dans son creneau.
     for y in cy0..cy1 {
         let destination = fb::ligne_mut(cx0, y, cx1 - cx0);
-        let debut = y * largeur + cx0;
-        let fin = debut + destination.len();
-        match (champ, pixels) {
-            (Some(c), Pixels::Compact(p)) => c.ligne(p, cx0, y, destination),
-            (Some(c), Pixels::Separe(p)) => c.ligne(p, cx0, y, destination),
-            (None, Pixels::Compact(p)) => destination.copy_from_slice(&p[debut..fin]),
-            (None, Pixels::Separe(p)) => Canaux::copie(&p[debut..fin], destination),
-        }
+        peint(cx0, y, destination, pixels, None);
     }
     fb::note_pixels_dessines(((cx1 - cx0) * (cy1 - cy0)) as u64);
 }
@@ -305,15 +346,12 @@ pub fn dessine() {
 ///
 /// Seulement pour ce qui repose directement sur le fond d'ecran.
 pub fn dessine_verre(cartes: &[Rect], rayon: i32, dessus: impl Fn(usize)) -> bool {
-    if pret().is_none() {
-        return false;
-    }
+    let Some(pixels) = pret() else { return false };
     let Some(verre) = verre() else { return false };
     let largeur = fb::width();
     let (cx0, cy0, cx1, cy1) = fb::clip_rect();
     let haut = cartes.iter().map(|c| c.y).min().unwrap_or(0).max(cy0 as i32) as usize;
     let bas = cartes.iter().map(|c| c.bottom()).max().unwrap_or(0).clamp(0, cy1.min(fb::height()) as i32) as usize;
-    let champ = champ();
     for y in haut..bas {
         for (gauche, droite) in segments(cartes, rayon, y as i32) {
             let gauche = gauche.max(cx0 as i32) as usize;
@@ -322,10 +360,7 @@ pub fn dessine_verre(cartes: &[Rect], rayon: i32, dessus: impl Fn(usize)) -> boo
                 continue;
             }
             let destination = fb::ligne_mut(gauche, y, droite - gauche);
-            match champ {
-                Some(c) => c.ligne(verre, gauche, y, destination),
-                None => destination.copy_from_slice(&verre[y * largeur + gauche..y * largeur + droite]),
-            }
+            peint(gauche, y, destination, pixels, Some(verre));
         }
         dessus(y);
     }
@@ -342,8 +377,13 @@ pub fn dessine_floute(de: usize, a: usize) {
     let pixels = unsafe {
         let cache = &mut *core::ptr::addr_of_mut!(FLOUTE);
         if !matches!(cache, Some((l, h, _)) if *l == largeur && *h == hauteur) {
-            let net = prepare(largeur, hauteur, super::reglages::apparence());
-            *cache = Some((largeur, hauteur, floute(&net, largeur, hauteur)));
+            // La soie du bureau au repos, pas une autre.
+            let flou = match pret() {
+                Some(Pixels::Compact(p)) => floute(|i| p[i], largeur, hauteur),
+                Some(Pixels::Separe(p)) => floute(|i| Canaux::neutre(p[i], p[i], 0), largeur, hauteur),
+                None => return,
+            };
+            *cache = Some((largeur, hauteur, flou));
         }
         match cache {
             Some((_, _, p)) => &*p,
@@ -366,10 +406,10 @@ pub fn dessine_floute(de: usize, a: usize) {
 
 /// Reduction au 1/16, trois passes de moyenne 3x3, agrandissement bilineaire,
 /// puis 55 % de la luminosite.
-fn floute(net: &[u32], largeur: usize, hauteur: usize) -> Vec<u32> {
+fn floute(net: impl Fn(usize) -> u32, largeur: usize, hauteur: usize) -> Vec<u32> {
     let (l, h) = ((largeur / 16).max(1), (hauteur / 16).max(1));
     let mut petit: Vec<u32> = (0..l * h)
-        .map(|i| net[(i / l) * hauteur / h * largeur + (i % l) * largeur / l])
+        .map(|i| net((i / l) * hauteur / h * largeur + (i % l) * largeur / l))
         .collect();
     for _ in 0..3 {
         let source = petit.clone();
@@ -398,14 +438,14 @@ fn floute(net: &[u32], largeur: usize, hauteur: usize) -> Vec<u32> {
 
 fn prepare(largeur: usize, hauteur: usize, apparence: Apparence) -> Vec<u32> {
     let debut = crate::kernel::timer::monotonic_ms();
-    let (pixels, source, nom) = match crate::gui::png::decode(SOIE) {
-        Some(image) => {
-            let pixels = if image.largeur == largeur && image.hauteur == hauteur {
-                image.pixels.iter().map(|p| p & 0x00ff_ffff).collect()
-            } else {
-                super::echelle::couvre(&image.pixels, image.largeur, image.hauteur, largeur, hauteur)
-            };
-            (pixels, "image", "soie")
+    let graine = graine();
+    let mobile = anime_voulu() && avx2();
+    let soie = Pile::neuve(largeur, hauteur, graine, mobile).and_then(|mut p| Some((p.a_plat()?, p)));
+    let (pixels, source, nom) = match soie {
+        Some((image, pile)) => {
+            // SAFETY : voir `pret`, seul appelant.
+            if mobile { unsafe { *core::ptr::addr_of_mut!(PILE) = Some(pile) } }
+            (image, "soie", if mobile { "vivante" } else { "immobile" })
         }
         None => {
             let (pixels, nom) = super::ondes::genere(largeur, hauteur, apparence);
@@ -413,8 +453,8 @@ fn prepare(largeur: usize, hauteur: usize, apparence: Apparence) -> Vec<u32> {
         }
     };
     crate::serial_println!(
-        "BOUCHAUD_ATELIER_FOND source={} variante={} ecran={}x{} ms={} ram_kio={}",
-        source, nom, largeur, hauteur,
+        "BOUCHAUD_ATELIER_FOND source={} variante={} graine={} ecran={}x{} ms={} ram_kio={}",
+        source, nom, graine, largeur, hauteur,
         crate::kernel::timer::monotonic_ms().saturating_sub(debut),
         pixels.len() * 4 / 1024);
     pixels
