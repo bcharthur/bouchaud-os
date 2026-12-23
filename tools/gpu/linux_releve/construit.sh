@@ -32,12 +32,15 @@ gcc -O2 -static -Wall -o /travail/lit_registres /travail/lit_registres.c; cp /bi
   cd /travail/fw; for f in */*; do echo file /lib/firmware/\$f /travail/fw/\$f 0644 0 0; done; } > /travail/racine.liste
 cd /s/linux-$V; make -s x86_64_defconfig; scripts/kconfig/merge_config.sh -m -s .config /travail/noyau.config > /dev/null 2>&1 || scripts/kconfig/merge_config.sh -m .config /travail/noyau.config > /dev/null; make -s olddefconfig
 for c in BLOCK ATA SCSI BLK_DEV_NVME NVME_CORE USB_STORAGE MMC MTD MODULES DEVMEM EFIVAR_FS; do ! grep -q \"^CONFIG_\$c=\" .config || { echo \"REFUS CONFIG_\$c present\"; exit 1; }; done
-for c in DRM_AMDGPU DRM_AMD_DC R8169 DEBUG_FS EVENT_TRACING EFI_STUB CMDLINE_OVERRIDE; do grep -q \"^CONFIG_\$c=y\" .config || { echo \"REFUS CONFIG_\$c absent\"; exit 1; }; done
+for c in DRM_AMDGPU DRM_AMD_DC R8169 DEBUG_FS EVENT_TRACING HARDLOCKUP_DETECTOR DETECT_HUNG_TASK SP5100_TCO EFI_STUB CMDLINE_OVERRIDE; do grep -q \"^CONFIG_\$c=y\" .config || { echo \"REFUS CONFIG_\$c absent\"; exit 1; }; done
 make -s -j\$(nproc) bzImage
 ! grep -Eq ' (nvme_probe|ata_host_alloc|scsi_add_host_with_dma|usb_stor_probe1|submit_bio)\$' System.map || { echo 'REFUS code disque present'; exit 1; }
 I=/s/releve-linux.img; rm -f \$I; truncate -s 128M \$I
 sgdisk -o -n 1:2048:0 -t 1:ef00 -c 1:RELEVE \$I > /dev/null
 mkfs.fat -F 32 -n RELEVE --offset 2048 \$I \$(((262144 - 2048 - 34) / 2)) > /dev/null
 mmd -i \$I@@1M ::/EFI ::/EFI/BOOT; mcopy -i \$I@@1M arch/x86/boot/bzImage ::/EFI/BOOT/BOOTX64.EFI
+# La meme image dans un slot A/B : le prechargeur lance ce fichier EFI.
+mkdir -p /s/slot; cp arch/x86/boot/bzImage /s/slot/bootx64.efi
+: > /s/slot/kernel-x86_64; echo '{}' > /s/slot/boot.json
 "
 sha256sum "$D/releve-linux.img"; echo RELEVE_IMAGE_OK

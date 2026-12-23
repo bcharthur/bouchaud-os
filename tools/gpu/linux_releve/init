@@ -1,11 +1,13 @@
 #!/bin/busybox sh
-# Seul programme de l'image : attendre amdgpu, relever, envoyer, eteindre.
+# Seul programme de l'image : attendre amdgpu, relever, envoyer, redemarrer.
 export PATH=/bin
 B=/bin/busybox
 $B --install -s /bin
 mount -t proc p /proc; mount -t sysfs s /sys; mount -t devtmpfs d /dev; mount -t tmpfs t /tmp
 mount -t debugfs d /sys/kernel/debug
 T=/sys/kernel/debug/tracing; [ -d $T/events ] || mount -t tracefs t $T
+# Bloc AMD fige : la machine redemarre seule, le chargeur A/B fait le reste.
+[ -e /dev/watchdog ] && watchdog -T 60 -t 10 /dev/watchdog
 dit() { echo "<4>RELEVE $*" > /dev/kmsg; }  # ecran et port serie
 dit "Bouchaud OS : releve du GPU sous Linux. Aucun disque accessible : $(cat /proc/partitions 2>/dev/null | wc -l) volume."
 i=0; D=
@@ -47,5 +49,5 @@ for essai in 1 2 3 4 5 6; do
   done
   [ $envoye = oui ] && break; sleep 5
 done
-if [ $envoye = oui ]; then dit "FINI. Retirez la cle. Extinction dans 15 s."; else dit "ECHEC envoi impossible. Photographiez cet ecran. Extinction dans 120 s."; dmesg | grep -i "amdgpu.*error\|r8169\|firmware" | tail -20; sleep 105; fi
-sleep 15; poweroff -f
+if [ $envoye = oui ]; then dit "FINI. Redemarrage dans 5 s."; else dit "ECHEC envoi impossible. Photographiez cet ecran. Redemarrage dans 60 s."; dmesg | grep -i "amdgpu.*error\|r8169\|firmware" | tail -20; sleep 55; fi
+sleep 5; reboot -f
