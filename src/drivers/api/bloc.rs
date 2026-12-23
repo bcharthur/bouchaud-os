@@ -229,7 +229,7 @@ pub fn lit(volume: Volume, lba: u64, blocs: usize, out: &mut [u8]) -> Achevement
     let Some(p) = pilote(volume) else { return Achevement::Absent };
     note_soumission(volume);
     let resultat = p.soumet(Requete::lecture(lba, blocs), out);
-    note_achevement(volume, resultat, Genre::Lecture);
+    note_achevement(volume, resultat, Genre::Lecture, lba, blocs);
     resultat
 }
 
@@ -238,7 +238,7 @@ pub fn ecrit(volume: Volume, lba: u64, blocs: usize, donnees: &[u8]) -> Acheveme
     let Some(p) = pilote(volume) else { return Achevement::Absent };
     note_soumission(volume);
     let resultat = p.soumet_ecriture(Requete::ecriture(lba, blocs), donnees);
-    note_achevement(volume, resultat, Genre::Ecriture);
+    note_achevement(volume, resultat, Genre::Ecriture, lba, blocs);
     resultat
 }
 
@@ -251,7 +251,7 @@ pub fn vidange(volume: Volume) -> bool {
     let Some(p) = pilote(volume) else { return false };
     note_soumission(volume);
     let resultat = p.soumet_ecriture(Requete::vidange(), &[]);
-    note_achevement(volume, resultat, Genre::Vidange);
+    note_achevement(volume, resultat, Genre::Vidange, 0, 0);
     resultat.reussi() && p.descripteur().vidange_reelle
 }
 
@@ -261,7 +261,7 @@ pub fn vidange_aboutie(volume: Volume) -> bool {
     let Some(p) = pilote(volume) else { return false };
     note_soumission(volume);
     let resultat = p.soumet_ecriture(Requete::vidange(), &[]);
-    note_achevement(volume, resultat, Genre::Vidange);
+    note_achevement(volume, resultat, Genre::Vidange, 0, 0);
     resultat.reussi()
 }
 
@@ -269,7 +269,7 @@ fn note_soumission(volume: Volume) {
     REGISTRE[volume.indice()].soumissions.fetch_add(1, Ordering::Relaxed);
 }
 
-fn note_achevement(volume: Volume, achevement: Achevement, genre: Genre) {
+fn note_achevement(volume: Volume, achevement: Achevement, genre: Genre, lba: u64, blocs: usize) {
     let e = &REGISTRE[volume.indice()];
     match achevement {
         Achevement::Fait(blocs) => {
@@ -281,7 +281,18 @@ fn note_achevement(volume: Volume, achevement: Achevement, genre: Genre) {
             }
         }
         Achevement::EnCours => {}
-        _ => { e.erreurs.fetch_add(1, Ordering::Relaxed); }
+        _ => {
+            // Un compteur seul ne dit pas quelle demande a echoue. Les premieres
+            // suffisent : un disque mort ne doit pas noyer le journal.
+            if e.erreurs.fetch_add(1, Ordering::Relaxed) < 8 {
+                crate::serial_println!("[BLOC-NG] ECHEC volume={} genre={} lba={} blocs={} issue={:?}",
+                    volume.indice(), match genre {
+                        Genre::Lecture => "lecture",
+                        Genre::Ecriture => "ecriture",
+                        Genre::Vidange => "vidange",
+                    }, lba, blocs, achevement);
+            }
+        }
     }
 }
 
