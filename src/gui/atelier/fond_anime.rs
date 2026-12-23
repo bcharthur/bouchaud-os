@@ -192,8 +192,8 @@ impl Champ {
         self.temps_ms += ecoule;
         let (cx, cy) = ((souris.0 as i64) << 8, (souris.1 as i64) << 8);
         let pas = ecoule as i64;
-        self.px += (cx - self.px) * pas / (pas + 110);
-        self.py += (cy - self.py) * pas / (pas + 110);
+        self.px += (cx - self.px) * pas / (pas + 45);
+        self.py += (cy - self.py) * pas / (pas + 45);
         self.pas_ms = ecoule;
         self.agite(cx, cy, ecoule);
         let vif = (cx - self.px).abs() + (cy - self.py).abs() > 4 << 8;

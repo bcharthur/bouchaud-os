@@ -183,3 +183,9 @@ tools/lab/bplab.py agit 'clic:Terminal' 'texte:cargo check' touche:entree --atte
 Gestes : `clic:`, `double:`, `droit:` (position `X,Y` ou libellé visible), `molette:X,Y,CRANS`, `glisse:X1,Y1,X2,Y2`, `touche:ctrl+s`, `texte:`, `pause:S`, `fenetre:TITRE` (la suite est abandonnée si cette fenêtre ne reçoit pas le clavier). Un libellé absent ou présent plusieurs fois est refusé.
 
 La lecture demande `tesseract-ocr` et `tesseract-ocr-fra` (ou `BOUCHAUD_TESSERACT`). Elle ne voit pas les icônes et confond parfois deux caractères : vérifier un résultat important par la console série ou par un fichier. `ecran` reste réservé aux preuves de qualification.
+
+## Se servir de la machine comme une personne
+
+`python3 tools/lab/humain.py [repos vite cercles secoue dock lanceur fenetre]` navigue et surveille en même temps. La machine joue elle-même les gestes (ordre `geste`, jusqu'à mille rapports par seconde, départ et arrivée adoucis, trajet arqué) ; pendant ce temps l'outil lit la console et l'indice de fluidité ressentie (ordre `ressenti`).
+
+L'indice (`src/gui/ressenti.rs`, lignes `[RESSENTI]` du journal) note chaque demi-seconde de 0 à 100. Il retient le pire de deux défauts : le temps où ce qui devait bouger est resté immobile, et l'âge du mouvement de souris que l'image montre enfin. Il ne voit pas le contenu des applications, ni ce qui se passe entre la fin de la trame et l'allumage de l'écran (une période au plus).

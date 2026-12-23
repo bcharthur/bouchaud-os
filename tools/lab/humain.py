@@ -147,17 +147,17 @@ def dock(m):
 
 def lanceur(m):
     for _ in range(2):
-        m.clic(672, 1020)
+        m.clic(688, 1032)
         m.va(900, 400, 300)
         m.va(1100, 600, 300)
-        m.clic(672, 1020)
+        m.clic(688, 1032)
         m.va(700, 300, 300)
     m.suit(1)
 
 
 def fenetre(m):
     """Ouvre un terminal, le promene vite, le ferme."""
-    m.clic(740, 1032)
+    m.clic(824, 1032)
     m.suit(2)
     titre = obs.ordre(m.c, "ecran etat").get("fenetre", "")
     print("  fenetre", repr(titre))
