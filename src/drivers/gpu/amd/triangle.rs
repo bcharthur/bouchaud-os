@@ -185,7 +185,8 @@ mod materiel {
     use super::*;
     use super::super::acces::{jusqua, pause, Gpu};
     use super::super::calcul::{borne, ecrit, place};
-    use super::super::memoire::{MC, ZONE};
+    use super::super::espace::{Espace, Tables, ECRIT as INSCRIT, EXECUTE, LIT, PAGE};
+    use super::super::memoire::{decode_faute, HUB_GFX, MC, ZONE};
     use alloc::vec::Vec;
     use crate::kernel::timer::monotonic_ns;
 
@@ -209,6 +210,11 @@ mod materiel {
     const CIBLE: u64 = BASE + 0x4080;
     const PROGRAMMES: [u64; 2] = [BASE + 0x5000, BASE + 0x5100];
     const INITIAL: u64 = BASE + 0x6000;
+    /// Les commandes d'un client, puis les tables de son espace.
+    const TAMPON: u64 = BASE + 0x1_0000;
+    const TAMPON_OCTETS: u64 = 0x4000;
+    const TABLES: core::ops::Range<u64> = BASE + 0x2_0000..BASE + 0x6_0000;
+    const _: () = assert!(SAUTS + SAUTS_OCTETS <= TAMPON && TAMPON + TAMPON_OCTETS <= TABLES.start && TABLES.end <= 31 << 20);
     const IMAGE: u64 = 26 << 20;
     const POINTS: u64 = 27 << 20;
     const PROFONDEUR: u64 = 28 << 20;
@@ -221,6 +227,9 @@ mod materiel {
     /// L'anneau, tant que l'essai dure.
     struct Anneau {
         g: Gpu,
+        /// Pour qui sont les dessins, et d'ou il voit la zone du pilote.
+        vmid: u32,
+        vue: u64,
         position: u64,
         numero: u32,
     }
@@ -336,7 +345,7 @@ mod materiel {
             // Les trois processeurs partent ensemble.
             g.ecrit(ME, 0);
             g.ecrit(super::super::calcul::MEC, 0);
-            let mut a = Anneau { g, position: 0, numero: 0 };
+            let mut a = Anneau { g, vmid: 0, vue: MC + ZONE, position: 0, numero: 0 };
             // L'etat que CLEAR_STATE rendra, puis le partage du moteur constant :
             // la premiere commande de Linux.
             let mut m = etat_initial();
@@ -420,16 +429,35 @@ mod materiel {
             }
             g.relit(POINTS);
             g.vidange();
-            let mc = MC + ZONE;
+            let vue = self.vue;
             let d = Dessin {
-                image: mc + IMAGE, largeur: L, hauteur: H, sommets: mc + POINTS, nombre: sommets.len() as u32,
-                programme_sommets: mc + PROGRAMMES[0], programme_pixels: mc + PROGRAMMES[1], profondeur,
+                image: vue + IMAGE, largeur: L, hauteur: H, sommets: vue + POINTS, nombre: sommets.len() as u32,
+                programme_sommets: vue + PROGRAMMES[0], programme_pixels: vue + PROGRAMMES[1], profondeur,
             };
             let mut m = Vec::with_capacity(512);
             d.commandes(|v| m.extend_from_slice(v)).ok_or("dessin")?;
-            let ns = self.soumet(&m, 500)?;
+            let ns = self.execute(m)?;
             g.relecture();
             Ok(ns)
+        }
+
+        /// Execute des commandes pour leur proprietaire. Celles d'un client
+        /// restent dans sa memoire : l'anneau ne fait que les designer.
+        fn execute(&mut self, mut m: Vec<u32>) -> Result<u64, &'static str> {
+            if self.vmid == 0 {
+                return self.soumet(&m, 500);
+            }
+            m.resize(m.len().next_multiple_of(8), VIDE);
+            if 4 * m.len() as u64 > TAMPON_OCTETS {
+                return Err("trop-long");
+            }
+            for (i, v) in m.iter().enumerate() {
+                self.g.pose(TAMPON + 4 * i as u64, *v);
+            }
+            self.g.relit(TAMPON);
+            self.g.vidange();
+            let ou = self.vue + TAMPON;
+            self.soumet(&[paquet(0x3f, 2), ou as u32, (ou >> 32) as u32, m.len() as u32 | self.vmid << 24], 500)
         }
     }
 
@@ -536,8 +564,88 @@ mod materiel {
         crate::serial_println!("BOUCHAUD_AMD_TRIANGLE degrade ecart_max={}", pire);
         if pire > 1 { return Err("degrade-faux"); }
         points += profondeur(&mut a, &triangles[1..])?;
+        points += client(&mut a, &triangles[1..])?;
         arrete(g);
-        Ok((2 * triangles.len() as u32 + 3, points, duree))
+        Ok((3 * triangles.len() as u32 + 4, points, duree))
+    }
+
+    /// Les tables d'un espace, dans la zone du pilote.
+    struct Pages { g: Gpu, base: u64, libre: u64 }
+    impl Tables for Pages {
+        fn lit(&self, a: u64) -> u64 {
+            let o = a - self.base;
+            self.g.relit(o) as u64 | (self.g.relit(o + 4) as u64) << 32
+        }
+        fn ecrit(&mut self, a: u64, v: u64) {
+            let o = a - self.base;
+            self.g.pose(o, v as u32);
+            self.g.pose(o + 4, (v >> 32) as u32);
+        }
+        fn prend(&mut self) -> Option<u64> {
+            let o = self.libre;
+            if o >= TABLES.end { return None; }
+            self.libre += PAGE;
+            for i in (0..PAGE).step_by(4) { self.g.pose(o + i, 0); }
+            Some(self.base + o)
+        }
+    }
+
+    /// Le meme dessin, par un client qui n'a que son espace d'adresses. Puis il
+    /// sort de chez lui de trois facons : chacune doit fauter sous son nom, ne
+    /// rien changer, et laisser l'anneau en marche.
+    fn client(a: &mut Anneau, triangles: &[([(i32, i32); 3], u32)]) -> Result<u32, &'static str> {
+        const VMID: u32 = 1;
+        // Sa vue de la zone, loin de toute adresse du noyau.
+        const VUE: u64 = 0x12_3400_0000;
+        let g = a.g;
+        let mut t = Pages { g, base: HUB_GFX.base(g) + ZONE, libre: TABLES.start };
+        let mut e = Espace::neuf(&mut t).ok_or("plus-de-tables")?;
+        let image = 4 * (L * H) as u64;
+        for (o, octets, droits) in [
+            (IMAGE, image, LIT | INSCRIT), (PROFONDEUR, octets_profondeur(L, H), LIT | INSCRIT),
+            (POINTS, 1 << 20, LIT), (PROGRAMMES[0], PAGE, LIT | EXECUTE), (TAMPON, TAMPON_OCTETS, LIT),
+        ] {
+            let cible = t.base + o;
+            e.projette(&mut t, VUE + o, octets, cible, droits)?;
+        }
+        g.relit(TABLES.start);
+        g.vidange();
+        HUB_GFX.efface_faute(g);
+        HUB_GFX.installe(g, VMID, e.racine())?;
+        (a.vmid, a.vue) = (VMID, VUE);
+        let points = profondeur(a, triangles)?;
+        if let Some((statut, adresse)) = HUB_GFX.faute(g) {
+            crate::serial_println!("BOUCHAUD_AMD_CLIENT faute_imprevue={:?} adresse={:#x}", decode_faute(statut), adresse);
+            return Err("faute-imprevue");
+        }
+        g.pose(CIBLE, 0x5afe_5afe);
+        let temoin = g.relit(POINTS);
+        g.vidange();
+        for (nom, ou, cause) in [
+            ("page-fermee", VUE + CIBLE, "page-absente"),
+            ("adresse-du-noyau", MC + ZONE + CIBLE, "page-absente"),
+            ("lecture-seule", VUE + POINTS, "ecriture-interdite"),
+        ] {
+            HUB_GFX.efface_faute(g);
+            let issue = a.execute(ecrit(ou, 0xbad0_bad0).to_vec());
+            g.relecture();
+            let faute = HUB_GFX.faute(g).map(|(s, p)| (decode_faute(s), p));
+            crate::serial_println!("BOUCHAUD_AMD_CLIENT essai={} issue={:?} faute={:x?}", nom, issue, faute);
+            issue?;
+            if g.relit(CIBLE) != 0x5afe_5afe || g.relit(POINTS) != temoin {
+                return Err("client-sorti");
+            }
+            if !faute.is_some_and(|(f, p)| f.vmid == VMID && f.ecriture && f.cause == cause && p == ou & !0xfff) {
+                return Err("faute-mal-nommee");
+            }
+        }
+        HUB_GFX.efface_faute(g);
+        // Il dessine encore, puis son espace se ferme.
+        let points = points + profondeur(a, &triangles[..40])?;
+        (a.vmid, a.vue) = (0, MC + ZONE);
+        HUB_GFX.ferme(g, VMID)?;
+        crate::serial_println!("BOUCHAUD_AMD_CLIENT vmid={} tables={} refus=3 anneau=vivant", VMID, e.tables().len());
+        Ok(points)
     }
 
     /// Les memes triangles, inclines : le plus proche gagne en chaque point,
@@ -545,7 +653,7 @@ mod materiel {
     fn profondeur(a: &mut Anneau, triangles: &[([(i32, i32); 3], u32)]) -> Result<u32, &'static str> {
         let g = a.g;
         const LOIN: f64 = 1.0;
-        let tampon = MC + ZONE + PROFONDEUR;
+        let tampon = a.vue + PROFONDEUR;
         // Deux triangles couvrent l'image : fond connu, profondeur la plus lointaine.
         let (l, h) = (256 * L as i32, 256 * H as i32);
         let couleur = |c: u32| [16, 8, 0, 24].map(|b| (c >> b & 0xff) as f32 / 255.0);
