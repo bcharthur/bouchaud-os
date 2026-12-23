@@ -53,6 +53,9 @@ pub fn volume_secteurs() -> u64 {
 
 /// Lit `n` secteurs. Rend le nombre de secteurs lus.
 pub fn volume_lit(lba: u64, n: usize, sortie: &mut [u8]) -> usize {
+    // Un fichier vide n'occupe aucun secteur : rien a demander au disque, qui
+    // compterait cette demande comme une erreur.
+    if n == 0 { return 0; }
     couche_bloc::lit(VOLUME_PERSISTANT, lba, n, sortie).blocs()
 }
 
