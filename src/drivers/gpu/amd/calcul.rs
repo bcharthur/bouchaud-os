@@ -38,13 +38,13 @@ pub fn longueur(mots: usize) -> Option<usize> {
 }
 
 #[cfg(not(test))]
-pub(super) use materiel::{arrete, bloque, adresse_borne, confie, confie_un_blocage, demarre, dessine, etat, fini, floute, fond, libere, place, prouve, provoque_faute, soumissions, VIVANT};
+pub(super) use materiel::{arrete, bloque, adresse_borne, confie, confie_un_blocage, demarre, dessine, etat, fini, floute, fond, libere, place, prouve, provoque_faute, soumissions, VITRE, VIVANT};
 #[cfg(not(test))]
 mod materiel {
     use super::*;
     use super::super::acces::{jusqua, pause, Gpu};
     use super::super::memoire::{BUREAU, HUB_GFX, LIBRE, MC, ZONE};
-    use super::super::programmes::{Boite, Echelle, Fond, Fondu, AGRANDIT, BOITE_COLONNE, BOITE_LIGNE, FOND, FONDU, REDUIT};
+    use super::super::programmes::{Boite, Echelle, Fond, Fondu, Calque, AGRANDIT, BOITE_COLONNE, BOITE_LIGNE, CALQUE_LIGNE, FOND, FONDU, REDUIT, VERRE};
     use crate::arch::x86_64::pci;
     use crate::kernel::timer::monotonic_ns;
     use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::*};
@@ -74,6 +74,7 @@ mod materiel {
     const PROGRAMME: u64 = BASE + 0x4000;
     const FLOU: u64 = BASE + 0x5000;
     pub(in super::super) const VIVANT: u64 = BASE + 0x6000;
+    pub(in super::super) const VITRE: u64 = BASE + 0x7000;
 
     static POSITION: AtomicU64 = AtomicU64::new(0);
     static NUMERO: AtomicU32 = AtomicU32::new(0);
@@ -472,10 +473,32 @@ mod materiel {
         const L: usize = 1920;
         const H: usize = 1080;
         // La place du bureau, libre tant qu'il n'emploie pas le GPU.
-        use super::super::bureau::{IMAGE, TABLES};
+        use super::super::bureau::{CALQUE, FLOUTEE, IMAGE, TABLES};
         const TABLE: u64 = TABLES[0];
         const SURFACE: u64 = 16 << 20;
         place(g, VIVANT, FOND);
+        place(g, VITRE, VERRE);
+        // Un calque quelconque : toutes les opacites, net et floute meles.
+        const VITRINE: (u32, u32, u32, u32) = (1540, 54, 356, 356);
+        let hasard = |i: u32| i.wrapping_mul(0x9e37_79b1) ^ i.wrapping_mul(0x85eb_ca77) >> 7;
+        let mut floutee: alloc::vec::Vec<u32> = (0..(L * H) as u32).map(|i| hasard(i) >> 8).collect();
+        // Comme toute image du fond : sans plafond, le calcul du processeur deborde.
+        prepare(&mut floutee);
+        for (i, v) in floutee.iter().enumerate() {
+            g.pose_bureau(FLOUTEE + 4 * i as u64, *v);
+        }
+        let calque = |x: u32, y: u32| {
+            let h = hasard(y * CALQUE_LIGNE + x);
+            (h, h.count_ones() & 1 != 0)
+        };
+        for y in 0..VITRINE.3 {
+            for x in 0..VITRINE.2 {
+                let (argb, flou) = calque(x, y);
+                let ou = CALQUE + 8 * (y * CALQUE_LIGNE + x) as u64;
+                g.pose_bureau(ou, argb);
+                g.pose_bureau(ou + 4, if flou { (FLOUTEE - IMAGE) as u32 } else { 0 });
+            }
+        }
         let mut image: alloc::vec::Vec<u32> = (0..(L * H) as u32).map(|i| i.wrapping_mul(0x9e37_79b1) >> 8).collect();
         prepare(&mut image);
         for (i, v) in image.iter().enumerate() {
@@ -504,7 +527,7 @@ mod materiel {
             g.vidange();
             let ou = MC + BUREAU;
             let f = Fond { image: ou + IMAGE, vers: ou + SURFACE, table: ou + TABLE, largeur: L as u32, hauteur: H as u32, colonnes: champ.colonnes() as u32 };
-            let ns = soumet(g, &f.commandes(MC + ZONE + VIVANT, zone).ok_or("fond")?, 500)?;
+            let ns = soumet(g, &f.commandes(MC + ZONE + VIVANT, zone, None).ok_or("fond")?, 500)?;
             if zone == tout {
                 meilleur = meilleur.min(ns);
             }
@@ -523,6 +546,29 @@ mod materiel {
                     if lu != *v {
                         crate::serial_println!("BOUCHAUD_AMD_FOND faux={} x={} y={} lu={:#x} attendu={:#x}", i, x, y, lu, v);
                         return Err("fond-faux");
+                    }
+                }
+            }
+            // Le verre par-dessus, en deux morceaux qui coupent un groupe.
+            let (x0, y0, x1, y1) = (VITRINE.0, VITRINE.1, VITRINE.0 + VITRINE.2, VITRINE.1 + VITRINE.3);
+            for morceau in [(x0, y0, x0 + 101, y1), (x0 + 101, y0, x1, y1)] {
+                let pose = Calque { ecart: (CALQUE - IMAGE) as u32, ou: VITRINE };
+                soumet(g, &f.commandes(MC + ZONE + VITRE, morceau, Some(pose)).ok_or("verre")?, 500)?;
+            }
+            g.relecture();
+            let (mut net, mut flou) = (alloc::vec![0u32; VITRINE.2 as usize], alloc::vec![0u32; VITRINE.2 as usize]);
+            for y in y0..y1 {
+                champ.ligne(&image, x0 as usize, y as usize, &mut net);
+                champ.ligne(&floutee, x0 as usize, y as usize, &mut flou);
+                for x in 0..VITRINE.2 {
+                    let (argb, sous) = calque(x, y - y0);
+                    let dessous = if sous { flou[x as usize] } else { net[x as usize] };
+                    let v = crate::drivers::gfx::pixels::melange(dessous, argb & 0xff_ffff, argb >> 24);
+                    let lu = g.relit_bureau(SURFACE + 4 * (y as u64 * L as u64 + (x0 + x) as u64));
+                    points += 1;
+                    if lu != v {
+                        crate::serial_println!("BOUCHAUD_AMD_VERRE faux={} x={} y={} lu={:#x} attendu={:#x} calque={:#x}", i, x, y, lu, v, argb);
+                        return Err("verre-faux");
                     }
                 }
             }
