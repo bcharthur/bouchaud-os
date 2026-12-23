@@ -179,7 +179,7 @@ pub fn couvre(t: &[(i32, i32); 3], x: i32, y: i32) -> bool {
 }
 
 #[cfg(not(test))]
-pub(super) use materiel::{arrete, essaie, prepare, SAUTS, SAUTS_OCTETS};
+pub(super) use materiel::{arrete, essaie, prepare, Anneau, SAUTS, SAUTS_OCTETS};
 #[cfg(not(test))]
 mod materiel {
     use super::*;
@@ -225,7 +225,7 @@ mod materiel {
     const H: u32 = 256;
 
     /// L'anneau, tant que l'essai dure.
-    struct Anneau {
+    pub(in super::super) struct Anneau {
         g: Gpu,
         /// Pour qui sont les dessins, et d'ou il voit la zone du pilote.
         vmid: u32,
@@ -317,7 +317,7 @@ mod materiel {
     impl Anneau {
         /// `gfx_v9_0_cp_gfx_resume`. La position s'annonce par la sonnette : par le
         /// registre, comme le permet la documentation, l'anneau ne part pas.
-        fn ouvre(g: Gpu) -> Result<Anneau, &'static str> {
+        pub(in super::super) fn ouvre(g: Gpu) -> Result<Anneau, &'static str> {
             for o in (0..0x6000).step_by(4) {
                 g.pose(BASE + o, 0);
             }
@@ -392,10 +392,16 @@ mod materiel {
         }
 
         /// Confie des commandes et attend leur borne ; rend l'attente en ns.
-        fn soumet(&mut self, commandes: &[u32], delai_ms: u64) -> Result<u64, &'static str> {
-            let g = self.g;
-            self.numero += 1;
-            let fin = borne(MC + ZONE + BORNE, self.numero);
+        pub(in super::super) fn numero(&self) -> u32 { self.numero }
+        /// Numero du dernier travail fini.
+        pub(in super::super) fn fini(&self) -> u32 {
+            self.g.relecture();
+            self.g.relit(BORNE)
+        }
+        /// Confie des commandes et rend leur numero, sans les attendre. A
+        /// l'appelant de ne pas depasser l'anneau : seize blocs.
+        pub(in super::super) fn confie(&mut self, commandes: &[u32]) -> Result<u32, &'static str> {
+            let fin = borne(MC + ZONE + BORNE, self.numero.wrapping_add(1));
             let utiles = commandes.len() + fin.len();
             let total = utiles.next_multiple_of(BLOC);
             if total > ANNEAU as usize / 2 {
@@ -404,9 +410,15 @@ mod materiel {
             let mut mots = Vec::with_capacity(total);
             mots.extend(commandes.iter().chain(&fin));
             mots.resize(total, VIDE);
-            let t = monotonic_ns();
+            self.numero = self.numero.wrapping_add(1);
             self.pousse(&mots);
-            if jusqua(delai_ms, || { g.relecture(); g.relit(BORNE) == self.numero }) {
+            Ok(self.numero)
+        }
+        fn soumet(&mut self, commandes: &[u32], delai_ms: u64) -> Result<u64, &'static str> {
+            let g = self.g;
+            let t = monotonic_ns();
+            let numero = self.confie(commandes)?;
+            if jusqua(delai_ms, || self.fini() == numero) {
                 return Ok(monotonic_ns() - t);
             }
             // Avant toute relance, qui l'effacerait.

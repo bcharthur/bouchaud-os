@@ -73,13 +73,16 @@ pub const fn eteint(grbm: u32) -> bool {
 #[cfg(not(test))]
 pub use materiel::{essaie, releve_json};
 #[cfg(not(test))]
+pub(super) use materiel::{masque_unites, rallume_anneau, version_chargee};
+#[cfg(not(test))]
 mod materiel {
     use super::*;
     use crate::drivers::dcn_audio::Registres;
     use super::super::acces::{jusqua, ouvre, smu, suite, Gpu};
-    use super::super::{releve, bureau, calcul, triangle};
+    use super::super::{releve, bureau, calcul, clients, triangle};
     use super::super::memoire::{decode_faute, HUB_GFX};
     use super::super::psp;
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
     use crate::kernel::sync::SpinLock;
     use crate::platform::pc::chien_fch;
     use core::fmt::Write;
@@ -96,6 +99,16 @@ mod materiel {
         ("rlc", psp::energie),
     ];
 
+    static CHARGEES: [AtomicU32; 5] = [const { AtomicU32::new(0) }; 5];
+    pub(in super::super) fn version_chargee(nom: &str) -> Option<u32> {
+        MICROCODES.iter().position(|m| m.0 == nom).map(|i| CHARGEES[i].load(Relaxed)).filter(|v| *v != 0)
+    }
+    /// Un bit par unite de calcul en service.
+    pub(in super::super) fn masque_unites(g: Gpu) -> u32 {
+        let de = |nom: &str| GFX.iter().find(|r| r.0 == nom).map_or(0, |r| g.lit(r.1 as usize));
+        !((de("unites_fusibles") | de("unites_pilote")) >> 16) & 0xff
+    }
+
     /// Sur ordre du labo seulement. 1 : le traducteur d'adresses du moteur
     /// graphique, VMID 0, toutes pages fermees. 2 : puis les microcodes,
     /// verifies par le PSP. 3 : puis une file de calcul et sa premiere commande.
@@ -105,6 +118,7 @@ mod materiel {
     /// dessine hors ecran, compare point par point au processeur. 10 : le fond
     /// vivant du bureau, de meme. 11 : le GPU le peint a l'ecran ; 12 : le
     /// processeur le reprend. 13 : l'anneau graphique et ses premiers triangles.
+    /// 14 : l'anneau s'ouvre aux applications ; tout autre essai le referme.
     pub fn essaie(etape: u8) -> bool {
         if !chien_fch::arme(60) {
             *ETAPE.lock() = "sans-chien-de-garde";
@@ -119,6 +133,10 @@ mod materiel {
     fn joue(etape: u8) -> Result<&'static str, &'static str> {
         if etape == 12 {
             return Ok(bureau::cesse());
+        }
+        // L'anneau sert les applications : aucun essai ne le leur retire.
+        if clients::ouvert() && !clients::ferme() {
+            return Err("anneau-aux-applications");
         }
         // La file sert le bureau : aucun essai ne la touche. Le 7 la bloque
         // expres, une fois, pour voir le bureau se reprendre.
@@ -161,7 +179,7 @@ mod materiel {
             crate::serial_println!("BOUCHAUD_AMD_CALCUL premiere_commande={:?}", issue);
             return issue.map(|_| "commande-executee");
         }
-        if etape != 13 && *ETAPE.lock() == "jamais-essayee" {
+        if !matches!(etape, 13 | 14) && *ETAPE.lock() == "jamais-essayee" {
             return Err("etape-3-d-abord");
         }
         if etape == 4 {
@@ -192,6 +210,11 @@ mod materiel {
             let (triangles, points, ns) = issue?;
             crate::serial_println!("BOUCHAUD_AMD_TRIANGLE triangles={} points={} faux=0 premier_ns={}", triangles, points, ns);
             return Ok("triangles-justes");
+        }
+        if etape == 14 {
+            clients::ouvre(g).inspect_err(|_| { triangle::arrete(g); let _ = rallume(g); })?;
+            crate::kernel::sysroot::installe_drm_pci(&crate::arch::x86_64::pci::find_display().ok_or("puce-inconnue")?);
+            return Ok("anneau-ouvert-aux-applications");
         }
         if etape == 7 {
             let (remises, pire) = calcul::bloque(g, 20, releve)?;
@@ -228,12 +251,7 @@ mod materiel {
     /// la position annoncee par la sonnette.
     fn anneau(g: Gpu) -> Result<(u32, u32, u64), &'static str> {
         suite::ouvre();
-        triangle::arrete(g);
-        remet_a_zero(g)?;
-        ouvre_hub()?;
-        charge_microcodes()?;
-        triangle::prepare(g);
-        calcul::demarre_en(g, calcul::FILE_LINUX, 0)?;
+        rallume_anneau(g)?;
         let issue = triangle::essaie(g);
         // Ce que `tools/gpu/registres_gfx.py` compare a Linux.
         if issue.is_err() {
@@ -241,6 +259,16 @@ mod materiel {
             releve::annonce(g);
         }
         issue
+    }
+
+    /// Tout ce que l'anneau demande avant de s'ouvrir.
+    pub(in super::super) fn rallume_anneau(g: Gpu) -> Result<(), &'static str> {
+        triangle::arrete(g);
+        remet_a_zero(g)?;
+        ouvre_hub()?;
+        charge_microcodes()?;
+        triangle::prepare(g);
+        calcul::demarre_en(g, calcul::FILE_LINUX, 0)
     }
 
     /// Releve une file bloquee : la file seule, puis le bloc entier.
@@ -290,7 +318,9 @@ mod materiel {
                 g.pose(triangle::SAUTS + sauts, u32::from_le_bytes([m[0], m[1], m[2], m[3]]));
                 sauts += 4;
             }
-            crate::serial_println!("BOUCHAUD_AMD_GFX microcode={} version={}", nom, psp::version(&fichier).unwrap_or(0));
+            let version = psp::version(&fichier).unwrap_or(0);
+            if let Some(i) = MICROCODES.iter().position(|m| m.0 == nom) { CHARGEES[i].store(version as u32, Relaxed); }
+            crate::serial_println!("BOUCHAUD_AMD_GFX microcode={} version={}", nom, version);
         }
         Ok(())
     }
@@ -318,6 +348,7 @@ mod materiel {
         }
         let _ = write!(t, ",\"etape\":\"{}\"", *ETAPE.lock());
         bureau::releve_json(t);
+        clients::releve_json(t);
         if let Some((statut, adresse)) = ouvre().ok().and_then(|g| HUB_GFX.faute(g)) {
             let f = decode_faute(statut);
             let _ = write!(t, ",\"faute\":{{\"cause\":\"{}\",\"ecriture\":{},\"vmid\":{},\"client\":{},\"adresse\":\"{:#x}\"}}",

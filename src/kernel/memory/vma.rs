@@ -36,8 +36,7 @@ pub enum Backing {
         file_offset: u64,
         file_size: u64,
     },
-    /// Blob HOST3D, dont la rétention suit l'espace et ses retraits TLB.
-    #[cfg(feature = "banc-gpu-venus")]
+    /// Mémoire d'un pilote graphique, dont la rétention suit l'espace et ses retraits TLB.
     GemGpu {
         bail_id: u64,
         phys_base: u64,
@@ -70,7 +69,6 @@ impl Backing {
             Backing::Zero => "zero",
             Backing::File { .. } => "file-private",
             Backing::SharedFile { .. } => "file-shared",
-            #[cfg(feature = "banc-gpu-venus")]
             Backing::GemGpu { .. } => "gem-gpu",
             Backing::Framebuffer { .. } => "framebuffer",
             Backing::RegionNative { .. } => "region-native",
@@ -245,9 +243,8 @@ pub fn protege(regions: &mut Carte, debut: u64, fin: u64, drapeaux: u64) -> bool
         let mut milieu = region;
         milieu.debut = region.debut.max(debut);
         milieu.fin = region.fin.min(fin);
-        #[cfg(feature = "banc-gpu-venus")]
         let drapeaux = if matches!(region.backing, Backing::GemGpu { .. }) {
-            drapeaux | crate::kernel::vmm::PTE_NO_CACHE | crate::kernel::vmm::PTE_WRITE_THROUGH
+            drapeaux | region.drapeaux & crate::kernel::vmm::PTE_TYPE_MEMOIRE
         } else {
             drapeaux
         };

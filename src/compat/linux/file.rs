@@ -429,7 +429,7 @@ pub fn lit_octets(fd: i32, buffer: u64, count: usize, non_bloquant: bool) -> i64
             (fin - offset) as i64
         }
         FdKind::Dir(_) | FdKind::DossierMonte(_) => -errno::EISDIR,
-        FdKind::Framebuffer | FdKind::VirtualTerminal | FdKind::GpuRender(_) => -errno::EINVAL,
+        FdKind::Framebuffer | FdKind::VirtualTerminal | FdKind::GpuRender(_) | FdKind::GpuAmd(_) => -errno::EINVAL,
         #[cfg(feature = "banc-gpu-venus")]
         FdKind::GpuFence(_) => -errno::EINVAL,
         FdKind::InputKeyboard => read_input(buffer, count, input::Device::Keyboard),
@@ -973,7 +973,7 @@ fn ecrit_octets_interne(fd: i32, data: &[u8], verrou_tenu: bool) -> i64 {
             data.len() as i64
         }
         FdKind::Dir(_) | FdKind::DossierMonte(_) => -errno::EISDIR,
-        FdKind::Framebuffer | FdKind::VirtualTerminal | FdKind::GpuRender(_) => -errno::EINVAL,
+        FdKind::Framebuffer | FdKind::VirtualTerminal | FdKind::GpuRender(_) | FdKind::GpuAmd(_) => -errno::EINVAL,
         #[cfg(feature = "banc-gpu-venus")]
         FdKind::GpuFence(_) => -errno::EINVAL,
         FdKind::InputKeyboard | FdKind::InputMouse => count as i64,
@@ -2269,7 +2269,7 @@ fn stat_chemin(path: String, out: u64) -> i64 {
             }
             _ => (S_IFCHR | 0o666, 0),
         };
-        let buffer = if matches!(kind, FdKind::GpuRender(_)) {
+        let buffer = if matches!(kind, FdKind::GpuRender(_) | FdKind::GpuAmd(_)) {
             stat_gpu_render()
         } else {
             stat_bytes(1, mode, 0, 0, taille)
@@ -2301,7 +2301,7 @@ fn stat_descripteur(fd: i32) -> Result<[u8; 144], i64> {
         None => return Err(-errno::EBADF),
     };
     Ok(match kind {
-        FdKind::GpuRender(_) => stat_gpu_render(),
+        FdKind::GpuRender(_) | FdKind::GpuAmd(_) => stat_gpu_render(),
         FdKind::File(node) | FdKind::Dir(node) => fill_stat(node),
         FdKind::Console | FdKind::Pty(..) => stat_bytes(0, S_IFCHR | 0o620, 0, 0, 0),
         FdKind::Pipe(_, _) => stat_bytes(0, S_IFIFO | 0o600, 0, 0, 0),
@@ -2767,7 +2767,6 @@ pub fn sys_readlinkat(dirfd: i32, path_addr: u64, buffer: u64, size: usize) -> i
         }
         return len as i64;
     }
-    #[cfg(feature = "banc-gpu-venus")]
     if path == "/sys/dev/char/226:128/device/subsystem"
         && resolve("/sys/dev/char/226:128/device/drm").is_some()
     {
@@ -3396,6 +3395,7 @@ pub fn sys_ioctl(fd: i32, request: u64, arg: u64) -> i64 {
             super::pty::ioctl(&p, c, request, arg)
         }
         FdKind::GpuRender(session) => super::virtgpu::ioctl(&session, request as u32, arg),
+        FdKind::GpuAmd(client) => super::amdgpu::ioctl(&client, request as u32, arg),
         #[cfg(feature = "banc-gpu-venus")]
         FdKind::GpuFence(instant) => super::virtgpu::ioctl_fence(instant, request as u32, arg),
         // --- Sortie audio, protocole OSS -------------------------------------
