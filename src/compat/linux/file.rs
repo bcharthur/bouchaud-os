@@ -3266,6 +3266,56 @@ pub fn sys_ftruncate(fd: i32, length: usize) -> i64 {
     retaille(node, length)
 }
 
+/// `fallocate` (BOUCHAUD_FALLOCATE_V1), mode ordinaire : la place est prise
+/// maintenant, le contenu present n'est pas touche, le fichier ne raccourcit
+/// jamais. Un fichier creux ne reserve rien en grandissant : EOPNOTSUPP plutot
+/// qu'une promesse fausse, comme pour les autres modes.
+pub fn sys_fallocate(fd: i32, mode: u32, debut: i64, longueur: i64) -> i64 {
+    let process = task::current_process();
+    let (kind, flags) = match process.files.lock().get(fd) {
+        Some(desc) => (desc.kind.clone(), desc.flags),
+        None => return -errno::EBADF,
+    };
+    if debut < 0 || longueur <= 0 {
+        return -errno::EINVAL;
+    }
+    if mode != 0 {
+        return -errno::ENOTSUP;
+    }
+    let node = match kind {
+        // Le sens d'un tube est dans son type, pas dans ses drapeaux.
+        FdKind::Pipe(_, false) => return -errno::ESPIPE,
+        FdKind::Pipe(_, true) => return -errno::EBADF,
+        _ if flags & 3 == 0 => return -errno::EBADF,
+        FdKind::File(node) => node,
+        _ => return -errno::ENODEV,
+    };
+    let Some(fin) = debut.checked_add(longueur) else { return -errno::EFBIG };
+    if fin as u64 > ramfs::MAX_CREUX as u64 {
+        return -errno::EFBIG;
+    }
+    let fin = fin as usize;
+    if !crate::fs::atelier::rend_modifiable(node) {
+        return -errno::EROFS;
+    }
+    // Meme ordre que `retaille` : ce verrou, puis `fs`. Taille lue et changee
+    // sous une seule prise : une ecriture concurrente n'est jamais coupee.
+    let _ecriture = ECRITURES_CREUX.lock();
+    let mut fs = ramfs::fs();
+    if fs.nodes[node].creux != 0 || fin > ramfs::SEUIL_GROS {
+        return -errno::ENOTSUP;
+    }
+    let content = &mut fs.nodes[node].content;
+    if content.len() < fin {
+        if content.try_reserve(fin - content.len()).is_err() {
+            return -errno::ENOSPC;
+        }
+        content.resize(fin, 0);
+        fs.touche(node);
+    }
+    0
+}
+
 // --- ioctl -------------------------------------------------------------------
 
 // --- Sortie audio, protocole OSS --------------------------------------------
