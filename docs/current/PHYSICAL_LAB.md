@@ -168,7 +168,7 @@ Le chargeur ne revient au slot sain qu'**au démarrage suivant**. Un noyau figé
 
 ## Bureau en direct
 
-`bplab.py direct` ouvre le bureau du Trigkey en direct sur `http://127.0.0.1:8770/` : image, console série, et souris et clavier après « Prendre la main ». Le noyau pousse sur le port TCP 2224 les seules tuiles de 64 pixels qui changent (`src/net/diag_distant/vue.rs`), après la même preuve que BRDP (nonce et HMAC). Un client à la fois ; la souris réelle garde la priorité 10 s. Tant que ce relais tourne, `clic`, `touche`, `texte` et `ecran` passent par lui. Comme BRDP, le flux est authentifié mais non chiffré : réseau local de confiance uniquement. Banc : `tools/lab/repetition_direct.py`.
+`bplab.py direct` ouvre le bureau du Trigkey en direct sur `http://127.0.0.1:8770/` : image, console série, et souris et clavier après « Prendre la main ». Le noyau pousse sur le port TCP 2224 les seules tuiles de 64 pixels qui changent (`src/net/diag_distant/vue.rs`), après la même preuve que BRDP (nonce et HMAC). Un client à la fois ; la souris réelle garde la priorité 10 s. Tant que ce relais tourne, `clic`, `touche`, `texte` et `ecran` passent par lui. Comme BRDP, le flux est authentifié mais non chiffré : réseau local de confiance uniquement. La commande `texte` exige `--fenetre TITRE` et refuse de taper ailleurs ; `ecran` rend le titre actif et le commit de l'image qui tourne. Banc : `tools/lab/repetition_direct.py`.
 
 ### Suivre et agir en texte
 
@@ -180,6 +180,6 @@ tools/lab/bplab.py voir --suivre       # puis chaque changement, en continu
 tools/lab/bplab.py agit 'clic:Terminal' 'texte:cargo check' touche:entree --attend 'Finished|error' --delai 600
 ```
 
-Gestes : `clic:`, `double:`, `droit:` (position `X,Y` ou libellé visible), `molette:X,Y,CRANS`, `glisse:X1,Y1,X2,Y2`, `touche:ctrl+s`, `texte:`, `pause:S`. Un libellé absent ou présent plusieurs fois est refusé.
+Gestes : `clic:`, `double:`, `droit:` (position `X,Y` ou libellé visible), `molette:X,Y,CRANS`, `glisse:X1,Y1,X2,Y2`, `touche:ctrl+s`, `texte:`, `pause:S`, `fenetre:TITRE` (la suite est abandonnée si cette fenêtre ne reçoit pas le clavier). Un libellé absent ou présent plusieurs fois est refusé.
 
 La lecture demande `tesseract-ocr` et `tesseract-ocr-fra` (ou `BOUCHAUD_TESSERACT`). Elle ne voit pas les icônes et confond parfois deux caractères : vérifier un résultat important par la console série ou par un fichier. `ecran` reste réservé aux preuves de qualification.

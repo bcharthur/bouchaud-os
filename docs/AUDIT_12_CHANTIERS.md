@@ -44,7 +44,7 @@ lui fait confiance.
 | Gros verrou noyau (smp_lock) | **supprime** |
 | Sites d'acquisition du gros verrou | **0** |
 | Fichiers portant un point sur de preemption | **4** |
-| Garde-fous d'architecture | **189** |
+| Garde-fous d'architecture | **190** |
 | Suites de test hote | **184** |
 | W^X applique au chargement ELF | **oui** |
 | Canari de pile noyau | **oui** |

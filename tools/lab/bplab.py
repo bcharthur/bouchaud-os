@@ -1563,10 +1563,10 @@ def fait_pilotage(args) -> int:
             elif args.cmd == "touche":
                 obs.combinaison(client, args.noms)
             elif args.cmd == "texte":
-                obs.texte(client, args.chaine)
+                obs.texte(client, args.chaine, args.fenetre)
             else:
                 print(json.dumps(obs.ordre(client, "audio etat"), indent=2, ensure_ascii=False))
-        except obs.UtilisateurActif as e:
+        except (obs.UtilisateurActif, obs.MauvaiseFenetre) as e:
             print(f"PILOTAGE_REFUSE : {e}")
             return 4
     return 0
@@ -1720,6 +1720,7 @@ def parseur() -> argparse.ArgumentParser:
     x.set_defaults(f=fait_pilotage)
     x = sp.add_parser("texte", help="saisir du texte (AZERTY)")
     x.add_argument("chaine")
+    x.add_argument("--fenetre", required=True, help="titre (ou partie) de la fenetre qui doit etre active")
     x.set_defaults(f=fait_pilotage)
     sp.add_parser("audio", help="etat reel de la sortie son").set_defaults(f=fait_pilotage)
     x = sp.add_parser("alimentation")
