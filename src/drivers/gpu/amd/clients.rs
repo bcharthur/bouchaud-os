@@ -338,7 +338,10 @@ impl Client {
             // `gfx_v9_ring_emit_cntxcntl`, puis le debut de trame non protegee.
             let mut c = Vec::from([paquet(0x28, 1), 1 << 31 | 1 << 24 | 0x1_8003, 0, paquet(0x90, 0), 0]);
             for (a, o) in tampons {
-                c.extend_from_slice(&[paquet(0x3f, 2), *a as u32, (*a >> 32) as u32, o / 4 | v.vmid << 24]);
+                // Forme canonique : tronquee a 48 bits, une adresse haute tombe
+                // dans le trou du traducteur et l'anneau s'arrete sans faute.
+                let a = ((*a << 16) as i64 >> 16) as u64;
+                c.extend_from_slice(&[paquet(0x3f, 2), a as u32, (a >> 32) as u32, o / 4 | v.vmid << 24]);
             }
             c.extend_from_slice(&[paquet(0x90, 0), 1 << 28, paquet(0x8b, 0), 0, paquet(0x8b, 0), 0]);
             if let Some(a) = note {

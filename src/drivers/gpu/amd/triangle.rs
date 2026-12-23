@@ -642,7 +642,7 @@ mod materiel {
         let mut relances = 0;
         for (nom, ou, cause) in [
             ("page-fermee", VUE + CIBLE, "page-absente"),
-            ("adresse-du-noyau", MC + ZONE + CIBLE, "page-absente"),
+            ("adresse-du-noyau", MC + ZONE + CIBLE, "table"),
             ("lecture-seule", VUE + POINTS, "ecriture-interdite"),
         ] {
             HUB_GFX.efface_faute(g);
