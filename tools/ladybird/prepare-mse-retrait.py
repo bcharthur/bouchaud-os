@@ -500,6 +500,25 @@ void TrackBufferDemuxer::remove_coded_frames_and_dependants_in_range("""),
         return {};
     return frame.decode_timestamp();
 """),
+        ("""    if (m_coded_frames.is_empty())
+        return target;
+
+    size_t nearby_index = 0;
+    binary_search(m_coded_frames, target, &nearby_index, [](AK::Duration needle, Media::CodedFrame const& frame) {
+        return needle <=> frame.timestamp();
+""", """    if (m_coded_frames.is_empty())
+        return target;
+
+    size_t nearby_index = 0;
+    binary_search(m_coded_frames, target, &nearby_index, [](AK::Duration needle, Media::CodedFrame const& frame) {
+        return needle <=> frame.decode_timestamp();
+"""),
+        ("""        if (m_coded_frames[nearby_index].timestamp() > target)
+""", """        if (m_coded_frames[nearby_index].decode_timestamp() > target)
+"""),
+        ("""    if (m_coded_frames[start].timestamp() < target)
+""", """    if (m_coded_frames[start].decode_timestamp() < target)
+"""),
         ("""    auto delta = m_coded_frames[m_read_position].timestamp() - m_last_returned_timestamp.value();
 """, """    auto delta = m_coded_frames[m_read_position].decode_timestamp() - m_last_returned_timestamp.value();
 """),
