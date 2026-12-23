@@ -69,6 +69,10 @@ est remise a quelqu'un ; construire et utiliser la sienne n'oblige a rien.
 Tant que les points 2 et 3 ne sont pas prets, ne pas publier d'image contenant ces
 composants. Sans `BOUCHAUD_FRAME` ni `BO_LAB_COMPLET=1`, il reste `/doom`.
 
+**Deja diffuse** : le depot est public et `userland.yml` y publie `userland.img`,
+qui contient Qt 5.15.13 (LGPL-3.0) et FFmpeg 6.1.1 (LGPL-2.1+). Les points 1 et 3
+s'y appliquent des maintenant et ne sont pas remplis.
+
 ## Pilotes adaptes
 
 | Composant | Licence | Usage |
