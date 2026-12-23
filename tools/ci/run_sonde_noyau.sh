@@ -11,6 +11,7 @@
 # gs-probe.c (GS_PROBE_OK : GS du programme, par fil ; meme sonde sous Linux),
 # droits-probe.c (DROITS_PROBE_OK : un descripteur reste attache a son envoi ; meme sonde sous Linux),
 # prise-probe.c (PRISE_PROBE_OK : sockets locales nommees ; meme sonde sous Linux),
+# voisins-udp-probe.c (VOISINS_UDP_PROBE_OK : les datagrammes tires par un voisin arrivent a leur prise),
 # select-probe.c (SELECT_PROBE_OK : select, pselect6, champs de /proc/<pid>/stat).
 # Code 0 si MARQUE_OK est emis sans faute noyau. BO_QEMU_KVM=1 impose KVM.
 # SONDE_JOURNAL=fichier conserve le journal serie.

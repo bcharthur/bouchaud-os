@@ -290,12 +290,25 @@ pub fn sys_socket(domain: u32, kind: u32, _protocol: u32) -> i64 {
 
     let mut state = SocketState::new(socket_kind, domain == AF_UNIX);
     state.nonblocking = nonblocking;
-    let mut desc = FileDesc::new(FdKind::Socket(Arc::new(SpinLock::new(state))));
+    let state = Arc::new(SpinLock::new(state));
+    if socket_kind == SocketKind::Udp && domain == AF_INET {
+        let mut prises = PRISES_UDP.lock();
+        prises.retain(|p| p.strong_count() != 0);
+        prises.push(Arc::downgrade(&state));
+    }
+    let mut desc = FileDesc::new(FdKind::Socket(state));
     desc.cloexec = cloexec;
     let process = task::current_process();
     let fd = process.files.lock().insert(desc);
     fd as i64
 }
+
+/// BOUCHAUD_UDP_TOUS_PROCESSUS_V1 : toutes les prises UDP de la machine.
+static PRISES_UDP: SpinLock<Vec<alloc::sync::Weak<SpinLock<SocketState>>>> = SpinLock::new(Vec::new());
+
+/// Datagrammes en attente dans une prise que personne ne lit : au-dela, le
+/// nouveau venu est jete, comme quand `SO_RCVBUF` est plein.
+const DATAGRAMMES_EN_ATTENTE: usize = 1024;
 
 /// `connect`.
 pub fn sys_connect(fd: i32, addr: u64, len: usize) -> i64 {
@@ -663,111 +676,79 @@ fn trace_dns(port_a: u16, port_b: u16) -> bool {
     port_a == 53 || port_b == 53
 }
 
-/// Livre un datagramme au socket qui l'attend, parmi ceux du processus.
+/// Livre un datagramme a la prise qui l'attend, dans N'IMPORTE QUEL processus.
 ///
-/// ## Pourquoi ce detour par la table des descripteurs
+/// Une seule carte alimente toutes les prises : qui vide l'anneau en sort aussi
+/// les trames des autres, et les jeter les perd pour de bon. Le routage ne
+/// regardait que les prises du processus COURANT : avec plusieurs programmes
+/// ouverts, les reponses DNS et QUIC des uns disparaissaient chez les autres.
 ///
-/// Une seule carte alimente tous les sockets. Le code qui lit l'anneau le fait
-/// pour le compte d'**un** socket, mais la trame qu'il en sort peut appartenir
-/// a un autre : elle est deja hors de l'anneau, et la jeter la perd
-/// definitivement. C'est ce que faisait la version precedente, et c'est ce qui
-/// bloquait toute resolution de nom : un resolveur emet plusieurs requetes en
-/// parallele — A et AAAA — et le premier socket servi mangeait la reponse du
-/// second. La sonde `tools/userland/dns-probe.c` reproduit exactement ce cas.
-///
-/// On fait donc ici ce que fait une pile normale : router sur le port de
-/// destination. Un datagramme adresse a un port que le processus n'a pas
-/// ouvert est ecarte, comme il doit l'etre.
+/// Aucun appelant ne tient de `SocketState` : on peut donc attendre les verrous
+/// un par un, au lieu de perdre un datagramme parce qu'un autre coeur
+/// consultait la prise a cet instant.
 fn livre_datagramme(
     source: crate::net::internet::ipv4::Ipv4Addr,
     entete: &crate::net::transport::udp::Header,
     donnees: &[u8],
 ) {
-    let process = task::current_process();
-
-    // On choisit la destination avant d'emprunter quoi que ce soit en
-    // ecriture : un socket connecte a la source l'emporte sur un socket
-    // simplement lie, comme le veut la specification des sockets.
-    let mut lie: Option<Arc<SpinLock<SocketState>>> = None;
-    let mut connecte: Option<Arc<SpinLock<SocketState>>> = None;
-    {
-        let emprunte = process.files.lock();
-        for desc in emprunte.iter() {
-            let socket = match &desc.kind {
-                FdKind::Socket(socket) => socket,
-                _ => continue,
-            };
-            let (kind, local_port, peer) = match socket.try_lock() {
-                Some(etat) => (etat.kind, etat.local_port, etat.peer),
-                // Un socket deja emprunte en ecriture est celui qui nous a
-                // appeles ; ses champs sont ceux qu'on connait par ailleurs.
-                None => continue,
-            };
-            if kind != SocketKind::Udp || local_port != entete.dst_port {
-                continue;
+    let prises: Vec<Arc<SpinLock<SocketState>>> =
+        PRISES_UDP.lock().iter().filter_map(|p| p.upgrade()).collect();
+    // Une prise connectee a la source l'emporte sur une prise simplement liee,
+    // comme le veut la specification des sockets.
+    let mut lie = None;
+    let mut connecte = None;
+    for prise in &prises {
+        let (port, pair) = {
+            let etat = prise.lock();
+            (etat.local_port, etat.peer)
+        };
+        if port != entete.dst_port {
+            continue;
+        }
+        match pair {
+            Some((ip, port)) if ip == source && port == entete.src_port => {
+                connecte = Some(prise);
+                break;
             }
-            match peer {
-                Some((ip, port)) if ip == source && port == entete.src_port => {
-                    connecte = Some(socket.clone());
-                    break;
-                }
-                Some(_) => continue,
-                None => {
-                    if lie.is_none() {
-                        lie = Some(socket.clone());
-                    }
-                }
-            }
+            Some(_) => {}
+            None => lie = lie.or(Some(prise)),
         }
     }
 
     let trace = trace_dns(entete.src_port, entete.dst_port);
-    let connecte_trouve = connecte.is_some();
     let suivi = crate::net::sonde_dns::concerne(entete.src_port, entete.dst_port);
-    if suivi && (connecte.is_some() || lie.is_some()) {
+    let Some(destination) = connecte.or(lie) else {
+        if trace {
+            crate::serial_println!(
+                "[ladybird-bouchaud] M17_UDP_SANS_DESTINATAIRE src={}.{}.{}.{}:{} vers_port={} octets={}",
+                source[0], source[1], source[2], source[3],
+                entete.src_port, entete.dst_port, donnees.len()
+            );
+        }
+        return;
+    };
+    if suivi {
         crate::net::sonde_dns::note(crate::net::sonde_dns::Barreau::SocketTrouve);
     }
-
-    match connecte.or(lie) {
-        Some(destination) => match destination.try_lock() {
-            Some(mut etat) => {
-                etat.datagrams
-                    .push_back((source, entete.src_port, donnees.to_vec()));
-                if suivi {
-                    crate::net::sonde_dns::note(crate::net::sonde_dns::Barreau::SocketLivre);
-                }
-                if trace {
-                    crate::serial_println!(
-                        "[ladybird-bouchaud] M17_UDP_LIVRE src={}.{}.{}.{}:{} vers_port={} octets={} connecte={}",
-                        source[0], source[1], source[2], source[3],
-                        entete.src_port, entete.dst_port, donnees.len(), connecte_trouve
-                    );
-                }
-            }
-            // Le socket destinataire est deja emprunte : c'est celui qui nous a
-            // appeles. Le datagramme est perdu, et il faut que cela se voie.
-            None => {
-                if suivi {
-                    crate::net::sonde_dns::note(crate::net::sonde_dns::Barreau::SocketOccupe);
-                }
-                if trace {
-                    crate::serial_println!(
-                        "[ladybird-bouchaud] M17_UDP_PERDU_EMPRUNTE vers_port={} octets={}",
-                        entete.dst_port, donnees.len()
-                    );
-                }
-            }
-        },
-        None => {
-            if trace {
-                crate::serial_println!(
-                    "[ladybird-bouchaud] M17_UDP_SANS_DESTINATAIRE src={}.{}.{}.{}:{} vers_port={} octets={}",
-                    source[0], source[1], source[2], source[3],
-                    entete.src_port, entete.dst_port, donnees.len()
-                );
-            }
+    {
+        let mut etat = destination.lock();
+        if etat.datagrams.len() >= DATAGRAMMES_EN_ATTENTE {
+            return;
         }
+        etat.datagrams.push_back((source, entete.src_port, donnees.to_vec()));
     }
+    if suivi {
+        crate::net::sonde_dns::note(crate::net::sonde_dns::Barreau::SocketLivre);
+    }
+    if trace {
+        crate::serial_println!(
+            "[ladybird-bouchaud] M17_UDP_LIVRE src={}.{}.{}.{}:{} vers_port={} octets={} connecte={}",
+            source[0], source[1], source[2], source[3],
+            entete.src_port, entete.dst_port, donnees.len(), connecte.is_some()
+        );
+    }
+    // Le destinataire dort peut-etre dans un autre processus.
+    crate::kernel::fd::notifie_cle(crate::kernel::fd::cle_de(destination));
 }
 
 /// Vide l'anneau de reception et route ce qu'il contient.
