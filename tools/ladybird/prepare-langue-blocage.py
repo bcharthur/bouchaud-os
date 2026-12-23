@@ -35,16 +35,42 @@ MODIFICATIONS = {
          '    static bool const francais = is_locale_available("fr-FR"sv);\n'
          '    return francais ? Utf16View { "fr-FR"sv } : Utf16View { "en"sv };\n'),
     ],
+    # Dailymotion refuse toute lecture s'il voit un bloqueur : le site passe
+    # sans filtre, annonces comprises, plutot que de ne rien montrer.
+    "Libraries/LibWeb/Loader/ContentBlocker.cpp": [
+        ("ContentBlocker& ContentBlocker::the()\n",
+         "// " + MARQUE + "\n"
+         "static bool site_sans_filtre(URL::URL const& page)\n{\n"
+         "    if (!page.host().has_value())\n        return false;\n"
+         "    auto const hote = page.serialized_host();\n"
+         '    return hote == "dailymotion.com"sv || hote.bytes_as_string_view().ends_with(".dailymotion.com"sv);\n}\n\n'
+         "ContentBlocker& ContentBlocker::the()\n"),
+        ('    if (url.scheme() == "data"sv)\n        return false;\n\n    auto url_string = serialized_url_for_matching(url);\n',
+         '    if (url.scheme() == "data"sv || site_sans_filtre(source_url))\n        return false;\n\n    auto url_string = serialized_url_for_matching(url);\n'),
+        ("    if (!filtering_enabled() || !m_engine || !m_has_cosmetic_rules)\n        return false;\n",
+         "    if (!filtering_enabled() || !m_engine || !m_has_cosmetic_rules || site_sans_filtre(url))\n        return false;\n"),
+        ("    if (!filtering_enabled() || !m_engine || !m_has_cosmetic_rules)\n        return {};\n",
+         "    if (!filtering_enabled() || !m_engine || !m_has_cosmetic_rules || site_sans_filtre(url))\n        return {};\n"),
+    ],
     "Libraries/LibWeb/DOM/Document.cpp": [
-        ("    // 22. Return document.\n    return document;\n",
+        # Pas a la creation du document : tant qu'il n'est pas actif,
+        # `ClassicScript::run` rend « do not run » sans rien dire, et le script n'a
+        # jamais tourne (Trigkey, 2026-12-23). Ici les scripts viennent d'etre
+        # permis, et le parseur n'a pas encore execute ceux de la page.
+        ("    m_ready_to_run_scripts = true;\n    if (auto callback = m_deferred_parser_start) {\n",
+         "    auto const premiere_fois = !m_ready_to_run_scripts;\n"
+         "    m_ready_to_run_scripts = true;\n"
          "    // " + MARQUE + " : annonces de YouTube, retirees avant les scripts de la page.\n"
-         "    if (auto const& bloqueur = ContentBlocker::the(); bloqueur.filtering_enabled() && bloqueur.has_rules() && document->url().host().has_value()) {\n"
-         "        auto const hote = document->url().serialized_host();\n"
+         "    if (auto const& bloqueur = ContentBlocker::the(); premiere_fois && bloqueur.filtering_enabled() && bloqueur.has_rules() && url().host().has_value()) {\n"
+         "        auto const hote = url().serialized_host();\n"
          '        if (hote == "www.youtube.com"sv || hote == "m.youtube.com"sv || hote == "music.youtube.com"sv || hote == "www.youtube-nocookie.com"sv) {\n'
          '            auto const source = Utf16String::from_utf8(R"BOUCHAUD(' + SCRIPT + ')BOUCHAUD"sv);\n'
-         '            (void)HTML::ClassicScript::create("bouchaud-blocage.js", source, HTML::relevant_settings_object(*window), document->url())->run();\n'
-         "        }\n    }\n\n"
-         "    // 22. Return document.\n    return document;\n"),
+         '            auto& reglages = HTML::relevant_settings_object(*this);\n'
+         '            if (HTML::can_run_script(reglages) == HTML::RunScriptDecision::DoNotRun)\n'
+         '                warnln("[LB:BLOCAGE] youtube script=refuse");\n'
+         '            (void)HTML::ClassicScript::create("bouchaud-blocage.js", source, reglages, url())->run();\n'
+         "        }\n    }\n"
+         "    if (auto callback = m_deferred_parser_start) {\n"),
     ],
 }
 

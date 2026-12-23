@@ -3074,7 +3074,7 @@ fn accorde_taille(w: &mut Win) -> bool {
     let travail = window::zone_de_travail();
     let (max_l, max_h) = window::zone_maximale();
     let place = travail.height.saturating_sub(TITLE_H as u32).min(max_h as u32);
-    let (l, h) = (l.clamp(320, (travail.width).min(max_l as u32).max(320)), h.clamp(200, place.max(200)));
+    let (l, h) = (l.clamp(320, (travail.width - 2).min(max_l as u32).max(320)), h.clamp(200, place.max(200)));
     let (nl, nh) = window::fenetre_pour_zone(l as i32, h as i32);
     let (vl, vh) = (w.window.w, w.window.h);
     let bas = travail.y + travail.height as i32;
@@ -3085,6 +3085,16 @@ fn accorde_taille(w: &mut Win) -> bool {
     if let Some(client) = w.app.client_mut() {
         client.taille_accordee = Some((accordee.largeur.max(0) as u32, accordee.hauteur.max(0) as u32));
     }
+    true
+}
+
+/// BOUCHAUD_PLEIN_ECRAN_CLIENT_V1 : une video, un jeu. Le `Configure` qui suit
+/// part du chemin commun, avec la nouvelle zone utile.
+fn accorde_plein_ecran(w: &mut Win) -> bool {
+    let Some(actif) = w.app.client_mut().and_then(|c| c.plein_ecran_demande.take()) else { return false };
+    if !actif { return w.window.quitte_plein_ecran(); }
+    if w.window.min || w.window.plein_ecran() || !w.window.flags.maximizable { return false; }
+    w.window.entre_plein_ecran(window::rect_maximise(), TITLE_H as u32);
     true
 }
 
@@ -3107,7 +3117,7 @@ fn pompe_clients(wins: &mut Vec<Win>, recompose_aveugle: bool,
     // la fenetre qui est lue, pas l'intention de celui qui l'a bougee.
     let focus = crate::gui::widgets::indice_focus(wins);
     for (index, w) in wins.iter_mut().enumerate() {
-        if accorde_taille(w) {
+        if accorde_plein_ecran(w) | accorde_taille(w) {
             // L'ancien cadre, le neuf et leurs ombres.
             degats.tout();
         }
@@ -4191,7 +4201,7 @@ fn handle_click(
         let cadre_avant = cadre_fenetre(top);
         let region = crate::gui::windowing::hit_test(top.rect(),
             crate::gui::windowing::Point { x: mx, y: my },
-            crate::gui::windowing::WINDOW_CHROME, top.flags.resizable);
+            crate::gui::windowing::WINDOW_CHROME, top.flags.resizable && !top.plein_ecran());
         if region == crate::gui::windowing::HitRegion::Close && top.flags.closable {
             // Fermeture : un client a le droit d'etre prevenu et de refuser
             // (une page qui demande confirmation). Il est termine de force si
@@ -4306,6 +4316,8 @@ fn anime_dock(wins: &mut [Win], i: usize, nature: crate::gui::atelier::animation
 /// model as the policy tests while `Win::window` remains the sole state owner.
 fn route_window_command(window: &mut Win, command: crate::gui::windowing::WindowCommand) -> bool {
     use crate::gui::windowing::{SnapZone, WindowCommand, WindowPlacement};
+    // Toute commande de la personne met fin au plein ecran du programme.
+    window.quitte_plein_ecran();
     // Un changement de taille s'anime : l'image d'avant glisse vers le cadre
     // d'apres (la photo doit etre prise AVANT de changer la fenetre).
     let arrivee = match command {

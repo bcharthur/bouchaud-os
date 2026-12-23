@@ -138,7 +138,9 @@ pub(crate) fn regle_barres(wins: &[Win], panneau_ouvert: bool, my: i32) -> (bool
             // Les barres restent pendant que l'image s'agrandit.
             && !crate::gui::atelier::effets::masquee(w.id.get()));
     let h = height() as i32;
-    let appele = my >= h - 2 || (dock_visible() && my >= h - DOCK_H as i32);
+    // Une video ou un jeu garde le bas de l'ecran : ses commandes y sont.
+    let reserve = plein && wins.iter().rev().find(|w| !w.min).is_some_and(|w| w.plein_ecran());
+    let appele = !reserve && (my >= h - 2 || (dock_visible() && my >= h - DOCK_H as i32));
     let dock_cache = plein && !appele;
     (BARRE_CACHEE.swap(plein, Relaxed) != plein, DOCK_CACHE.swap(dock_cache, Relaxed) != dock_cache)
 }
@@ -149,15 +151,13 @@ pub(crate) fn rayon(w: &Win) -> u32 {
     else { crate::gui::theme::RADIUS_WINDOW }
 }
 
-/// Plus grande zone utile que le bureau puisse donner : celle d'une fenetre
-/// maximisee.
+/// Plus grande zone utile que le bureau puisse donner : l'ecran entier, pour un
+/// programme en plein ecran.
 ///
 /// BOUCHAUD_C14_SURFACE_ALLOUEE_AU_MAXIMUM_V1 : c'est la taille a laquelle la
-/// surface d'un client est allouee, une fois pour toutes. Elle est CALCULEE a
-/// partir de `rect_maximise`, et non recopiee.
+/// surface d'un client est allouee, une fois pour toutes.
 pub(crate) fn zone_maximale() -> (usize, usize) {
-    let rect = crate::gui::windowing::client_rect(rect_maximise(), TITLE_H as u32);
-    (rect.width as usize, rect.height as usize)
+    (width(), height())
 }
 
 pub(crate) const NAV_LARGEUR: i32 = 1100;
@@ -566,6 +566,7 @@ pub(crate) fn est_client(w: &Win) -> bool {
 /// `Configure` : le refus n'a plus d'objet, et le bouton du milieu cesse
 /// d'etre un bouton qui ne fait rien.
 pub(crate) fn toggle_max(w: &mut Win) {
+    if w.quitte_plein_ecran() { return; }
     if w.placement == crate::gui::windowing::WindowPlacement::Maximized {
         if let Some(rect) = w.restore_rect.take() { w.set_rect(rect); }
         w.placement = crate::gui::windowing::WindowPlacement::Normal;

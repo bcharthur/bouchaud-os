@@ -296,6 +296,7 @@ enum Genre : uint16_t {
     LanceApplication = 8,
     ReglageRadio = 9,
     DemandeTaille = 10,
+    PleinEcran = 11,
     Surface = 0x100,
     Configure = 0x101,
     Focus = 0x102,
