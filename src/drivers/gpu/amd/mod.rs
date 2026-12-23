@@ -9,5 +9,7 @@ pub mod programmes;
 pub mod gfx;
 pub mod memoire;
 pub mod psp;
+#[cfg(not(test))]
+mod releve;
 pub mod sdma;
 pub mod triangle;

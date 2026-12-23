@@ -77,7 +77,7 @@ mod materiel {
     use super::*;
     use crate::drivers::dcn_audio::Registres;
     use super::super::acces::{jusqua, ouvre, smu, Gpu};
-    use super::super::{bureau, calcul, triangle};
+    use super::super::{releve, bureau, calcul, triangle};
     use super::super::memoire::{decode_faute, HUB_GFX};
     use super::super::psp;
     use crate::kernel::sync::SpinLock;
@@ -211,6 +211,9 @@ mod materiel {
                 }
                 crate::serial_println!("BOUCHAUD_AMD_ANNEAU reglage={} issue={:?}", reglage, issue);
                 if issue.is_ok() { break; }
+                // Linux lance l'anneau dans l'ordre du premier reglage : c'est
+                // lui que tools/gpu/registres_gfx.py compare.
+                if reglage == 0 { releve::annonce(g); }
                 // Un pipeline bloque ne se releve qu'avec le bloc entier.
                 triangle::arrete(g);
                 let releve = if reglage == 0 {
