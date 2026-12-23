@@ -1,0 +1,179 @@
+/*
+ * Bouchaud OS -- `ByteStreamParser` de Ladybird pour le son MP4/AAC.
+ * BOUCHAUD_MSE_MP4_AUDIO_V1 : la lecture des boites est dans `Mp4Audio.h`.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+#pragma once
+
+#include <AK/ByteBuffer.h>
+#include <LibMedia/Audio/SampleSpecification.h>
+#include <LibMedia/MediaStream.h>
+#include <LibMedia/Track.h>
+#include <LibWeb/MediaSourceExtensions/ByteStreamParser.h>
+#include <LibWeb/MediaSourceExtensions/Mp4Audio.h>
+
+namespace Web::MediaSourceExtensions {
+
+class Mp4AudioByteStreamParser final : public ByteStreamParser {
+public:
+    // Tout ce qui n'est ni une initialisation ni un `moof` s'ignore : `styp`, `sidx`, `emsg`...
+    virtual Media::DecoderErrorOr<void> skip_ignored_bytes(Media::MediaStreamCursor& cursor) override
+    {
+        while (true) {
+            auto entete = TRY(lis_entete(cursor, cursor.position()));
+            if (first_is_one_of(entete.type, FTYP, MOOV, MOOF))
+                return {};
+            TRY(exige_complete(cursor, cursor.position(), entete));
+            TRY(cursor.seek_to_position(cursor.position() + entete.taille));
+        }
+    }
+
+    virtual Media::DecoderErrorOr<SegmentType> sniff_segment_type(Media::MediaStreamCursor& cursor) override
+    {
+        auto entete = lis_entete(cursor, cursor.position());
+        if (entete.is_error()) {
+            if (entete.error().category() == Media::DecoderErrorCategory::EndOfStream)
+                return SegmentType::Incomplete;
+            return entete.release_error();
+        }
+        return entete.value().type == MOOF ? SegmentType::MediaSegment : SegmentType::InitializationSegment;
+    }
+
+    virtual Media::DecoderErrorOr<void> parse_initialization_segment(Media::MediaStreamCursor& cursor) override
+    {
+        auto place = cursor.position();
+        while (true) {
+            auto entete = TRY(lis_entete(cursor, place));
+            if (entete.type == MOOF)
+                return Media::DecoderError::corrupted("MP4 : segment avant la boite moov"sv);
+            TRY(exige_complete(cursor, place, entete));
+            if (entete.type != MOOV) {
+                place += entete.taille;
+                continue;
+            }
+            auto octets = TRY(lis(cursor, place + entete.entete, entete.taille - entete.entete));
+            auto piste = bouchaud::mp4::lit_moov(octets.data(), octets.size());
+            if (!piste.has_value())
+                return Media::DecoderError::corrupted("MP4 : piste absente, chiffree ou autre que AAC"sv);
+            m_piste = move(*piste);
+            Media::Track track { Media::TrackType::Audio, m_piste->numero, Media::Track::Kind::Main, {}, {} };
+            track.set_audio_data({ Audio::SampleSpecification { m_piste->frequence, m_piste->canaux == 1 ? Audio::ChannelMap::mono() : Audio::ChannelMap::stereo() } });
+            m_pistes_son.clear();
+            m_pistes_son.append(move(track));
+            return cursor.seek_to_position(place + entete.taille);
+        }
+    }
+
+    // Un segment se lit d'un bloc, quand son `mdat` est arrive en entier.
+    virtual Media::DecoderErrorOr<ParseMediaSegmentResult> parse_media_segment(Media::MediaStreamCursor& cursor) override
+    {
+        auto resultat = lis_segment(cursor);
+        if (resultat.is_error() && resultat.error().category() == Media::DecoderErrorCategory::EndOfStream)
+            return ParseMediaSegmentResult {};
+        return resultat;
+    }
+
+    virtual Optional<AK::Duration> duration() const override { return {}; }
+    virtual Media::CodecID codec_id_for_track(u64 numero) const override
+    {
+        return connait(numero) ? Media::CodecID::AAC : Media::CodecID::Unknown;
+    }
+    virtual ReadonlyBytes codec_initialization_data_for_track(u64 numero) const override
+    {
+        if (!connait(numero))
+            return {};
+        return { m_piste->configuration.data(), m_piste->configuration.size() };
+    }
+
+    virtual Vector<Media::Track> const& video_tracks() const override { return m_aucune; }
+    virtual Vector<Media::Track> const& audio_tracks() const override { return m_pistes_son; }
+    virtual Vector<Media::Track> const& text_tracks() const override { return m_aucune; }
+
+private:
+    static constexpr u32 FTYP = bouchaud::mp4::type("ftyp");
+    static constexpr u32 MOOV = bouchaud::mp4::type("moov");
+    static constexpr u32 MOOF = bouchaud::mp4::type("moof");
+    static constexpr u32 MDAT = bouchaud::mp4::type("mdat");
+
+    bool connait(u64 numero) const { return m_piste.has_value() && m_piste->numero == numero; }
+
+    static Media::DecoderError incomplet()
+    {
+        return Media::DecoderError::with_description(Media::DecoderErrorCategory::EndOfStream, "MP4 : boite incomplete"sv);
+    }
+
+    // Lit sans deplacer le curseur.
+    static Media::DecoderErrorOr<ByteBuffer> lis(Media::MediaStreamCursor& cursor, size_t place, size_t taille)
+    {
+        auto retour = cursor.position();
+        auto octets = DECODER_TRY_ALLOC(ByteBuffer::create_uninitialized(taille));
+        TRY(cursor.seek_to_position(place));
+        auto lu = cursor.read_until_filled(octets);
+        TRY(cursor.seek_to_position(retour));
+        TRY(move(lu));
+        return octets;
+    }
+
+    static Media::DecoderErrorOr<bouchaud::mp4::Entete> lis_entete(Media::MediaStreamCursor& cursor, size_t place)
+    {
+        if (place >= cursor.size())
+            return incomplet();
+        auto octets = TRY(lis(cursor, place, min(cursor.size() - place, static_cast<size_t>(16))));
+        bouchaud::mp4::Entete entete;
+        switch (bouchaud::mp4::lit_entete(octets.data(), octets.size(), entete)) {
+        case bouchaud::mp4::Lu::Oui:
+            return entete;
+        case bouchaud::mp4::Lu::Incomplet:
+            return incomplet();
+        case bouchaud::mp4::Lu::Invalide:
+            break;
+        }
+        return Media::DecoderError::corrupted("MP4 : taille de boite invalide"sv);
+    }
+
+    static Media::DecoderErrorOr<void> exige_complete(Media::MediaStreamCursor& cursor, size_t place, bouchaud::mp4::Entete const& entete)
+    {
+        if (entete.taille > cursor.size() - place)
+            return incomplet();
+        return {};
+    }
+
+    Media::DecoderErrorOr<ParseMediaSegmentResult> lis_segment(Media::MediaStreamCursor& cursor)
+    {
+        auto debut = cursor.position();
+        auto moof = TRY(lis_entete(cursor, debut));
+        TRY(exige_complete(cursor, debut, moof));
+        auto mdat = TRY(lis_entete(cursor, debut + moof.taille));
+        if (moof.type != MOOF || mdat.type != MDAT || !m_piste.has_value())
+            return Media::DecoderError::corrupted("MP4 : un moof doit etre suivi de son mdat"sv);
+        TRY(exige_complete(cursor, debut + moof.taille, mdat));
+
+        auto octets = TRY(lis(cursor, debut, moof.taille + mdat.taille));
+        auto trames = bouchaud::mp4::lit_segment(*m_piste, octets.data(), octets.size(), moof.taille + mdat.entete);
+        if (!trames.has_value())
+            return Media::DecoderError::corrupted("MP4 : segment sonore mal forme"sv);
+
+        ParseMediaSegmentResult resultat;
+        for (auto const& trame : *trames) {
+            resultat.coded_frames.append({
+                .track_number = m_piste->numero,
+                .coded_frame = Media::CodedFrame(
+                    AK::Duration::from_nanoseconds(trame.instant_ns),
+                    AK::Duration::from_nanoseconds(trame.duree_ns),
+                    Media::FrameFlags::Keyframe,
+                    DECODER_TRY_ALLOC(ByteBuffer::copy(octets.bytes().slice(trame.debut, trame.taille))),
+                    Media::CodedAudioFrameData {}),
+            });
+        }
+        resultat.completed_segment = true;
+        TRY(cursor.seek_to_position(debut + octets.size()));
+        return resultat;
+    }
+
+    Optional<bouchaud::mp4::Piste> m_piste;
+    Vector<Media::Track> m_pistes_son;
+    Vector<Media::Track> m_aucune;
+};
+
+}
