@@ -2178,8 +2178,10 @@ fn avance_tete(budget: usize, maintenant: u64) -> Option<bool> {
     // Un emetteur suspendu plus longtemps que l'attente de `passe_en_panique`
     // (coeur virtuel prete) se reveille quand le coeur qui panique vide deja
     // l'anneau. La tete n'est plus a lui : y toucher amputait la ligne suivante
-    // (CI, rafale 1960/2000).
-    if EN_PANIQUE.load(Ordering::SeqCst) && !panique_ici() {
+    // (CI, rafale 1960/2000). Tant que la panique attend encore le jeton, en
+    // revanche, le progres se note : le taire lui faisait repeter le morceau
+    // qui venait de sortir (`RAFALE 1CONSOLE_RAFALE 1438`).
+    if EN_PANIQUE.load(Ordering::SeqCst) && jeton_repris() {
         return Some(true);
     }
     if a < n {
