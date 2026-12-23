@@ -470,6 +470,13 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
     };
 
     let mut new_promises = crate::kernel::vma::Carte::new();
+    // Un programme supprime ou remplace pendant qu'il tourne garde ses pages :
+    // elles se lisent a la premiere faute (BOUCHAUD_SUPPRIME_OUVERT_V1).
+    let mut tenus = Vec::new();
+    let mut tient = |node: usize| if !crate::fs::backing::est_systeme(node) {
+        tenus.push((node, crate::kernel::partage::reference(node)));
+    };
+    tient(node);
     let image = match elf::load_node_lazy(node, vmm::user_load_base(), &mut new_promises) {
         Ok(image) => image,
         Err(_) => return Err(-errno::ENOEXEC),
@@ -487,6 +494,7 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
                     None => return Err(-errno::ENOENT),
                 }
             };
+            tient(interp_node);
             match elf::load_node_lazy(interp_node, vmm::user_interp_base(), &mut new_promises) {
                 Ok(interp) => (interp.entry, interp.base),
                 Err(_) => return Err(-errno::ENOEXEC),
@@ -529,6 +537,11 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
     // BOUCHAUD_CYCLE_DE_VIE_V1 : les freres condamnes meurent d'eux-memes ;
     // l'image n'est remplacee qu'une fois le dernier mort.
     task::attend_extinction_freres();
+    let tenus: Vec<task::Partage> = tenus.into_iter().map(|(node, _reference)| {
+        crate::kernel::partage::mappe(node);
+        // Sans plage : la tenue dure autant que l'image, `munmap` ne la rend pas.
+        task::Partage { base: 0, length: 0, node }
+    }).collect();
     // BOUCHAUD_MM_REMPLACABLE_V1 : un `Mm` PARTAGE -- ce processus est un
     // fils vfork, ou un fils vfork s'execute encore sur le `Mm` de ce pere --
     // n'est ni retire ni remplace en place : l'autre processus s'en sert. On
@@ -608,7 +621,7 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
             brk_start,
             brk: brk_start,
             mmap_next: vmm::user_mmap_base(),
-            partages: Vec::new(),
+            partages: tenus,
             limite_as,
             promesses: new_promises,
             clean_pages: crate::kernel::task::PagesPropres::new(),
@@ -634,7 +647,7 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
             mm.mmap_next = vmm::user_mmap_base();
             // L'ancien espace disparait avec ses mappages : les references qu'il
             // tenait sur le cache partage doivent partir avec lui.
-            let old_shared = core::mem::take(&mut mm.partages);
+            let old_shared = core::mem::replace(&mut mm.partages, tenus);
             let old_clean = core::mem::take(&mut mm.clean_pages);
             // Les regions natives de l'ancienne image sont rendues APRES la
             // destruction de l'ancien espace (plus aucune PTE ne les vise).

@@ -23,6 +23,10 @@ enum BackingSource {
     /// Position dans le volume signe du LAB, lu par blocs depuis STATE.
     #[cfg(volume_rr)]
     Volume { position: usize },
+    /// BOUCHAUD_DISQUE_A_LA_DEMANDE_V1 : contenu commis d'un fichier de
+    /// `/home/atelier`. Contrairement aux autres sources, il redevient
+    /// modifiable : `atelier::rend_modifiable` le reprend en memoire.
+    Atelier(crate::fs::atelier_format::Etendue),
 }
 
 #[derive(Clone, Copy)]
@@ -124,6 +128,31 @@ pub fn register_volume(node: usize, position: usize, size: usize) {
     enregistre(node, BackingSource::Volume { position }, size);
 }
 
+pub fn register_atelier(node: usize, contenu: crate::fs::atelier_format::Etendue) {
+    enregistre(node, BackingSource::Atelier(contenu), contenu.octets as usize);
+}
+
+/// Ou se trouve sur le disque le contenu, inchange, de ce fichier.
+pub fn atelier(node: usize) -> Option<crate::fs::atelier_format::Etendue> {
+    match etendue(node)?.source {
+        BackingSource::Atelier(e) => Some(e),
+        _ => None,
+    }
+}
+
+/// Tous les contenus lus a la demande, fichiers supprimes mais ouverts compris.
+pub fn contenus_atelier() -> Vec<(usize, crate::fs::atelier_format::Etendue)> {
+    EXTENTS.lock().values().filter_map(|x| match x.source {
+        BackingSource::Atelier(e) => Some((x.node, e)),
+        _ => None,
+    }).collect()
+}
+
+/// Un fichier de l'image systeme : ni modifiable ni supprimable.
+pub fn est_systeme(node: usize) -> bool {
+    etendue(node).is_some_and(|e| !matches!(e.source, BackingSource::Atelier(_)))
+}
+
 fn etendue(node: usize) -> Option<BackingExtent> {
     EXTENTS.lock().get(&node).copied()
 }
@@ -180,6 +209,8 @@ pub enum BackingKind {
     Memory,
     /// Blocs compresses et signes, relus de STATE a la demande.
     Volume,
+    /// Contenu commis de `/home/atelier`, relu de STATE a la demande.
+    Atelier,
 }
 
 impl BackingKind {
@@ -190,6 +221,7 @@ impl BackingKind {
             BackingKind::Disk => "ata-disk",
             BackingKind::Memory => "uefi-memory",
             BackingKind::Volume => "volume",
+            BackingKind::Atelier => "atelier",
         }
     }
 }
@@ -203,6 +235,7 @@ pub fn kind(node: usize) -> BackingKind {
             BackingSource::Memory { .. } => BackingKind::Memory,
             #[cfg(volume_rr)]
             BackingSource::Volume { .. } => BackingKind::Volume,
+            BackingSource::Atelier(_) => BackingKind::Atelier,
         },
     }
 }
@@ -255,6 +288,15 @@ pub fn logical_len(node: usize) -> usize {
         return size;
     }
     crate::fs::ramfs::fs().nodes[node].taille_logique()
+}
+
+/// Le contenu entier, ou qu'il soit. L'appelant ne tient pas `fs()`.
+pub fn contenu(node: usize) -> Option<Vec<u8>> {
+    let taille = logical_len(node);
+    let mut v = Vec::new();
+    v.try_reserve_exact(taille).ok()?;
+    v.resize(taille, 0);
+    (read_at(node, 0, &mut v) == taille).then_some(v)
 }
 
 /// Lit une plage sans materialiser le fichier complet.
@@ -321,6 +363,20 @@ fn read_at_uncached(node: usize, offset: usize, out: &mut [u8]) -> usize {
     #[cfg(volume_rr)]
     if let BackingSource::Volume { position } = extent.source {
         return crate::fs::volume_rr::lit(position + offset, &mut out[..wanted]);
+    }
+
+    if let BackingSource::Atelier(contenu) = extent.source {
+        let debut_ns = crate::kernel::timer::monotonic_ns();
+        let lus = crate::fs::atelier::lit_contenu(&contenu, offset, &mut out[..wanted]);
+        DISK_READ_OPS.fetch_add(1, Ordering::Relaxed);
+        DISK_READ_BYTES.fetch_add(lus as u64, Ordering::Relaxed);
+        note_duree_io(debut_ns);
+        // Repris en memoire entre-temps, sa place a pu servir a un autre
+        // contenu : seule compte une lecture faite pendant qu'il la tenait.
+        if etendue(node).map(|e| e.generation) != Some(extent.generation) {
+            return read_at_uncached(node, offset, out);
+        }
+        return lus;
     }
 
     let BackingSource::Disk { drive, data_lba } = extent.source else { unreachable!() };
@@ -454,7 +510,7 @@ pub fn read_at(node: usize, offset: usize, out: &mut [u8]) -> usize {
     // pour recopier une zone qui se lit directement. Le page-cache du MM prend
     // ensuite le relais pour partager les pages ELF propres entre processus.
     // Un volume a son propre cache de blocs.
-    if out.is_empty() || kind(node) != BackingKind::Disk || out.len() > READAHEAD_MAX
+    if out.is_empty() || !matches!(kind(node), BackingKind::Disk | BackingKind::Atelier) || out.len() > READAHEAD_MAX
     {
         return read_at_uncached(node, offset, out);
     }
@@ -521,6 +577,8 @@ pub fn read_at(node: usize, offset: usize, out: &mut [u8]) -> usize {
     );
     // Publication is short; the global cache lock is never held during I/O.
     let mut cache = READ_CACHE.lock();
+    // Un contenu repris en memoire pendant la lecture a deja vide son cache.
+    if disk_len(node).is_none() { return copied; }
     if cache.len() >= CACHE_ENTRIES_MAX { cache.remove(0); }
     cache.push(ReadCacheEntry {
         node,

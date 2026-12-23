@@ -58,7 +58,7 @@ impl FileSystem {
         if !self.dossier_valide(parent) {
             return Err("destination introuvable");
         }
-        if backing::kind(src) != backing::BackingKind::Inline {
+        if backing::est_systeme(src) {
             return Err("element en lecture seule (image syst\u{e8}me)");
         }
         if self.est_sous(parent, src) {
@@ -115,7 +115,7 @@ impl FileSystem {
             return Err("permission refus\u{e9}e");
         }
         let arbre = self.arbre(src)?;
-        if arbre.iter().any(|&n| backing::kind(n) != backing::BackingKind::Inline) {
+        if arbre.iter().any(|&n| backing::est_systeme(n)) {
             return Err("contient un \u{e9}l\u{e9}ment en lecture seule (image syst\u{e8}me)");
         }
         // Les enfants avant leurs parents : l'arbre est parcouru parents d'abord.
@@ -148,11 +148,15 @@ impl FileSystem {
             return Err("un \u{e9}l\u{e9}ment de ce nom existe d\u{e9}j\u{e0}");
         }
         let arbre = self.arbre(src)?;
-        if arbre.iter().any(|&n| backing::kind(n) != backing::BackingKind::Inline) {
+        if arbre.iter().any(|&n| backing::est_systeme(n)) {
             return Err("contient un \u{e9}l\u{e9}ment en lecture seule (image syst\u{e8}me)");
         }
         if arbre.len() > self.free_nodes() {
             return Err("pas assez d'espace dans le syst\u{e8}me de fichiers");
+        }
+        // L'appelant les a repris en memoire (`atelier::reprend_arbre`).
+        if arbre.iter().any(|&n| backing::atelier(n).is_some()) {
+            return Err("m\u{e9}moire insuffisante");
         }
         // Table : noeud d'origine -> noeud de la copie, parents d'abord.
         let mut copies: Vec<(usize, usize)> = Vec::with_capacity(arbre.len());
