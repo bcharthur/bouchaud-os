@@ -88,11 +88,14 @@ if [ -n "${BO_RR_LOGO:-}" ]; then
   mkdir -p "$SORTIE/usr/share/logos"; cp "$BO_RR_LOGO" "$SORTIE/usr/share/logos/rustrover.png"
   chmod 644 "$SORTIE/usr/share/logos/rustrover.png"
 fi
-musl-gcc -O2 -static-pie -fPIE -o "$SORTIE/bin/xbridge" userland/apps/xbridge/xbridge.c
+musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/xbridge" userland/apps/xbridge/xbridge.c
+# Programmes telecharges (Linux, Windows) : reconnus, installes, lances.
+musl-gcc -O2 -static-pie -fPIE -o "$SORTIE/bin/prog" userland/apps/executables/prog.c
 mkdir -p "$SORTIE/usr/share/x11-bouchaud"
 cp -r assets/x11/. "$SORTIE/usr/share/x11-bouchaud/"
 if [ -n "${BOUCHAUD_LIBZ_A:-}" ] && [ -f "$BOUCHAUD_LIBZ_A" ]; then
   userland/apps/bopkg/build.sh "$SORTIE/bin/bopkg" "$BOUCHAUD_LIBZ_A"
+  mkdir -p "$SORTIE/usr/share/bouchaud"; cp userland/apps/bopkg/opengl.liste "$SORTIE/usr/share/bouchaud/"
 else
   echo "SYSTEME_AVERTISSEMENT BOUCHAUD_LIBZ_A absent : bopkg omis" >&2
 fi
@@ -103,6 +106,18 @@ if [ -n "$LDMUSL" ] && [ -f "$LDMUSL" ]; then
   mkdir -p "$SORTIE/lib"; cp "$LDMUSL" "$SORTIE/lib/ld-musl-x86_64.so.1"
 else
   echo "SYSTEME_AVERTISSEMENT ld-musl absent de l'hote : les logiciels installes ne demarreront pas" >&2
+fi
+# Bibliotheques glibc des programmes Linux telecharges, preparees par
+# tools/release/prepare_glibc.sh. LAB complet seulement.
+if [ "${BO_LAB_COMPLET:-0}" = 1 ]; then
+  if [ -n "${BOUCHAUD_GLIBC:-}" ] && [ -f "$BOUCHAUD_GLIBC/lib64/ld-linux-x86-64.so.2" ]; then
+    mkdir -p "$SORTIE/lib"
+    cp -r "$BOUCHAUD_GLIBC/lib64" "$SORTIE/"
+    cp -r "$BOUCHAUD_GLIBC/lib/x86_64-linux-gnu" "$SORTIE/lib/"
+    echo "GLIBC inclus : $(du -sk "$BOUCHAUD_GLIBC" | cut -f1) Kio"
+  else
+    echo "SYSTEME_AVERTISSEMENT BOUCHAUD_GLIBC absent : seuls les programmes Linux statiques ou musl demarreront" >&2
+  fi
 fi
 # BOUCHAUD_JOURNAL_RING3_V1 : le Journal aussi (trace lue dans /proc/bouchaud).
 musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/journal-gui" \

@@ -8,6 +8,7 @@
 
 use alloc::{string::String, vec::Vec};
 use core::fmt::Write;
+use crate::kernel::native::sync::SleepMutex;
 
 pub fn texte() -> Vec<u8> {
     let mut t = String::with_capacity(4096);
@@ -67,9 +68,16 @@ fn radio(t: &mut String) {
     use crate::drivers::radio_pilotage;
     let _ = writeln!(t, "radio.en_cours={}", radio_pilotage::en_cours());
     let _ = writeln!(t, "radio.terminees={}", radio_pilotage::terminees());
+    if let Some(nom) = radio_pilotage::reseau() {
+        let _ = writeln!(t, "wifi.reseau={}", nom);
+    }
+    if let Some((adresse, actif)) = radio_pilotage::appareil() {
+        let _ = writeln!(t, "bluetooth.appareil={}\t{}", adresse, actif as u8);
+    }
     let Some((action, reussie, texte)) = radio_pilotage::dernier() else { return };
     let _ = writeln!(t, "radio.action={}", action);
     let _ = writeln!(t, "radio.reussie={}", reussie as u8);
+    let _ = writeln!(t, "radio.message={}", texte.lines().next().unwrap_or(""));
     if action == 3 || action == 7 {
         for l in texte.lines().take(40) {
             let _ = writeln!(t, "radio.ligne={}", l);
@@ -84,6 +92,13 @@ fn son_et_ecran(t: &mut String) {
     if ac97::pret() {
         let _ = writeln!(t, "son.volume={}", ac97::volume());
         let _ = writeln!(t, "son.muet={}", ac97::muet() as u8);
+        // Une ligne par prise : noeud, genre, branchee (vide : elle ne sait pas
+        // le dire), en service.
+        for (noeud, genre, branchee, active) in crate::drivers::hda::prises() {
+            let branchee = branchee.map_or("", |b| if b { "1" } else { "0" });
+            let _ = writeln!(t, "son.prise={}\t{}\t{}\t{}", noeud, genre, branchee, active as u8);
+        }
+        let _ = writeln!(t, "son.sortie_choisie={}", crate::drivers::hda::sorties().manuelle as u8);
     }
     let _ = writeln!(t, "ecran.largeur={}", crate::gui::framebuffer::width());
     let _ = writeln!(t, "ecran.hauteur={}", crate::gui::framebuffer::height());
@@ -94,6 +109,14 @@ fn son_et_ecran(t: &mut String) {
 fn usb(t: &mut String) {
     for (nom, valeur) in crate::drivers::xhci_active::releve_entrees() {
         let _ = writeln!(t, "usb.{}={}", nom, valeur);
+    }
+    {
+        static DERNIER: SleepMutex<Vec<(u16, u16, &'static str, &'static str)>> = SleepMutex::new(Vec::new());
+        let mut dernier = DERNIER.lock();
+        if let Some(liste) = crate::drivers::xhci_active::appareils() { *dernier = liste; }
+        for (vendeur, produit, genre, debit) in dernier.iter() {
+            let _ = writeln!(t, "usb.appareil={:04x}:{:04x}\t{}\t{}", vendeur, produit, genre, debit);
+        }
     }
     let (trouves, prets, ..) = crate::drivers::xhci_active::stockage_stats();
     let _ = writeln!(t, "usb.stockages={}", trouves);

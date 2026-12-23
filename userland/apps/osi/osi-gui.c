@@ -17,16 +17,12 @@
 #ifndef SOURCE_OSI
 #define SOURCE_OSI "/proc/bouchaud/osi"
 #endif
-#define FOND 0x0d1523
-#define CARTE 0x152338
-#define CARTE_VIVE 0x1d3150
-#define NOIR 0x090f19
-#define BLANC 0xeaf2ff
-#define GRIS 0x9caec6
-#define VERT 0x5be7c0
-#define BLEU 0x82baff
-#define OR 0xf7c569
-#define ROUGE 0xff7b7b
+#define BLANC AT_ENCRE
+#define GRIS AT_DOUCE
+#define VERT AT_SUCCES
+#define BLEU AT_CYAN
+#define OR AT_ALERTE
+#define ROUGE AT_DANGER
 
 #define COUCHES 8
 #define MESURES 96
@@ -213,16 +209,17 @@ static void courbe(int x, int y, int l, int h, const struct couche *c, uint32_t 
 {
     uint64_t max = plafond;
     for (int i = 0; i < c->n_courbe; i++) if (!plafond && c->courbe[i] > max) max = c->courbe[i];
-    cg_boite(x, y, l, h, NOIR);
-    for (int g = 1; g < 4; g++) cg_boite(x, y + h * g / 4, l, 1, CARTE);
+    const struct at_toile *t = cg_toile();
+    at_pave(t, x, y, l, h, 6, AT_VOILE, 14);
+    for (int g = 1; g < 4; g++) at_pave(t, x, y + h * g / 4, l, 1, 0, AT_VOILE, 14);
     if (!max) return;
     for (int px = 0; px < l; px++) {
         int i = c->n_courbe - MES_HISTO + (int)((int64_t)px * MES_HISTO / l);
         if (i < 0) continue;
         int v = (int)(c->courbe[i] * (uint64_t)(h - 2) / max);
         if (v > h - 2) v = h - 2;
-        cg_boite(x + px, y + h - 1 - v, 1, v + 1, (couleur >> 1) & 0x7f7f7f);
-        cg_boite(x + px, y + h - 1 - v, 1, 2, couleur);
+        at_pave(t, x + px, y + h - 1 - v, 1, v + 1, 0, couleur, 46);
+        at_pave(t, x + px, y + h - 1 - v, 1, 2, 0, couleur, 235);
     }
 }
 
@@ -237,7 +234,8 @@ static void dessine(uint32_t l, uint32_t h)
     clock_gettime(CLOCK_MONOTONIC, &ts);
     uint64_t t = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
     if (!dernier_ns || t - dernier_ns >= 900000000ull) { releve(); dernier_ns = t; }
-    cg_boite(0, 0, W, H, FOND);
+    const struct at_toile *toile = cg_toile();
+    cg_boite(0, 0, W, H, AT_CONTENU);
     cg_texte(&cg_p16, 16, 14, "Le système, couche par couche", BLANC, 1, W);
     cg_texte_droite(&cg_p12, W - 16, 18, refus ? "Relevé refusé" : "En direct, chaque seconde", refus ? ROUGE : GRIS, 0);
 
@@ -245,19 +243,22 @@ static void dessine(uint32_t l, uint32_t h)
     for (int k = 0; k < COUCHES; k++) {
         const struct couche *c = &couches[k];
         int y = ENTETE + k * pas, hc = pas - 6;
-        cg_boite(12, y, LISTE - 12, hc, k == choix ? CARTE_VIVE : CARTE);
-        cg_boite(12, y, 3, hc, teinte(c->etat));
+        int dessus = at_zone(12, y, LISTE - 12, hc);
+        if (k == choix) at_pave(toile, 12, y, LISTE - 12, hc, AT_RAYON_CARTE, AT_ACCENT, at__claire ? 70 : 200);
+        else at_carte(toile, 12, y, LISTE - 12, hc);
+        if (dessus && k != choix) at_pave(toile, 12, y, LISTE - 12, hc, AT_RAYON_CARTE, AT_VOILE, 12);
+        at_pave(toile, LISTE - 18, y + 10, 8, 8, 4, teinte(c->etat), 255);
         int cote = hc - 16 > 40 ? 40 : hc - 16;
         if (cote > 8) picto(24, y + (hc - cote) / 2, cote, k, k == choix ? BLANC : BLEU);
         snprintf(s, sizeof s, "%d  %s", k, c->nom);
-        cg_texte(&cg_p14, 76, y + hc / 2 - 18, s, BLANC, 1, LISTE - 6);
-        cg_texte(&cg_p12, 76, y + hc / 2 + 2, c->resume, GRIS, 0, LISTE - 6);
+        cg_texte(&cg_p14, 76, y + hc / 2 - 18, s, BLANC, 1, LISTE - 22);
+        at_ecrit_court(toile, &cg_p12, 76, y + hc / 2 + 2, c->resume, k == choix ? BLANC : GRIS, 0, LISTE - 8);
     }
 
     const struct couche *c = &couches[choix];
     int x = LISTE + 12, larg = W - x - 12, y = ENTETE;
     if (larg < 200) return;
-    cg_boite(x, y, larg, 132, CARTE);
+    at_carte(toile, x, y, larg, 132);
     picto(x + 14, y + 14, PICTO_COTE, choix, teinte(c->etat));
     cg_texte(&cg_p16, x + 86, y + 14, c->nom, BLANC, 1, x + larg - 120);
     cg_texte_droite(&cg_p13, x + larg - 14, y + 16, !strcmp(c->etat, "ok") ? "En service" : !strcmp(c->etat, "alerte") ? "À surveiller" : "À l'arrêt", teinte(c->etat), 1);
@@ -283,7 +284,8 @@ static void dessine(uint32_t l, uint32_t h)
         if (i >= c->n) continue;
         const struct mesure *m = &c->m[i];
         int mx = x + k * (lc + 12), my = y + r * 21;
-        cg_boite(mx, my, lc, 20, m->vive ? CARTE_VIVE : CARTE);
+        at_pave(toile, mx, my, lc, 20, 5, AT_VOILE, (r & 1) ? 14 : 7);
+        if (m->vive) at_pave(toile, mx, my, lc, 20, 5, AT_SUCCES, 22);
         if (m->vive && m->nombres && m->delta > 0) snprintf(s, sizeof s, "%s  (+%lld)", m->valeur, m->delta);
         else snprintf(s, sizeof s, "%s", m->valeur);
         int lv = atelier_largeur(&cg_p12, s);
@@ -291,7 +293,8 @@ static void dessine(uint32_t l, uint32_t h)
         cg_texte_droite(&cg_p12, mx + lc - 8, my + 3, s, m->vive ? VERT : BLANC, 0);
     }
 
-    cg_boite(x, y_console, larg, hj, NOIR);
+    at_carte(toile, x, y_console, larg, hj);
+    at_zone(x, y_console, larg, 28);
     cg_texte(&cg_p13, x + 10, y_console + 7, "Console", BLANC, 1, x + larg);
     cg_texte_droite(&cg_p12, x + larg - 10, y_console + 8, console_tout ? "Toutes les couches (cliquer pour filtrer)" : "Cette couche (cliquer pour tout voir)", BLEU, 0);
     int ly = y_console + hj - 20;

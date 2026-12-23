@@ -378,6 +378,8 @@ pub fn sys_mmap(
     flags: u32,
     fd: i32,
     offset: u64,
+    // Un nœud anonyme deja cree (`shmat`), au lieu d'un neuf.
+    noeud: Option<usize>,
 ) -> i64 {
     if length == 0
         || prot & !(PROT_READ | PROT_WRITE | PROT_EXEC) != 0
@@ -421,7 +423,10 @@ pub fn sys_mmap(
     // deux processus designent les memes frames du cache partage, et le nœud
     // disparait avec sa derniere projection (`partage::demappe`). Cree AVANT
     // le verrou `Mm` : l'arborescence ne se prend pas sous lui.
-    let anonyme_partage = if flags & MAP_ANONYMOUS != 0 && map_type == MAP_SHARED {
+    let anonyme_partage = if let Some(node) = noeud {
+        partage::mappe(node);
+        Some(node)
+    } else if flags & MAP_ANONYMOUS != 0 && map_type == MAP_SHARED {
         let node = match crate::fs::ramfs::fs().cree_anonyme("anon-partage") {
             Ok(node) => node,
             Err(_) => return -errno::ENOMEM,
@@ -573,7 +578,7 @@ pub fn sys_mmap(
             // Les pages d'une projection privee se lisent a la premiere faute :
             // le fichier doit donc lui survivre (BOUCHAUD_SUPPRIME_OUVERT_V1).
             // Un fichier du disque systeme ne se supprime pas.
-            if !crate::fs::backing::is_disk_backed(node) {
+            if !crate::fs::backing::est_systeme(node) {
                 partage::mappe(node);
                 new_shared_node = Some(node);
             }
@@ -624,6 +629,18 @@ pub fn sys_mmap(
 
     c22_trace_vma_syscall(process_rc.pid, "mmap", base, length, prot, flags, base as i64);
     base as i64
+}
+
+/// Projette un nœud anonyme deja cree (`shmat`) ; `remplace` : `SHM_REMAP`.
+pub(super) fn projette_noeud(node: usize, addr: u64, length: u64, ecriture: bool, remplace: bool) -> i64 {
+    let prot = PROT_READ | if ecriture { PROT_WRITE } else { 0 };
+    let place = match (addr, remplace) {
+        (0, _) => 0,
+        (_, true) => MAP_FIXED,
+        (_, false) => MAP_FIXED_NOREPLACE,
+    };
+    let base = sys_mmap(addr, length, prot, MAP_SHARED | MAP_ANONYMOUS | place, -1, 0, Some(node));
+    if base == -errno::EEXIST { -errno::EINVAL } else { base }
 }
 
 /// `munmap`.
@@ -856,7 +873,7 @@ pub fn sys_mremap(
                 PROT_READ | PROT_WRITE,
                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE,
                 -1,
-                0,
+                0, None,
             );
             if ajout >= 0 {
                 return old_addr as i64;
@@ -874,6 +891,7 @@ pub fn sys_mremap(
         MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE,
         -1,
         0,
+        None,
     );
     if new_addr < 0 {
         return new_addr;

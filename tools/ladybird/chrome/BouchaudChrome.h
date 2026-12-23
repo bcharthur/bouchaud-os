@@ -259,6 +259,8 @@ enum Genre : u16 {
     /// Le chrome remplace le presse-papiers du bureau. Charge : les octets.
     PressePapiersEcrit = 7,
     LanceApplication = 8,
+    ReglageRadio = 9,
+    DemandeTaille = 10,
     Surface = 0x100,
     Configure = 0x101,
     Focus = 0x102,

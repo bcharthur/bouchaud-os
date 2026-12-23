@@ -933,6 +933,18 @@ pub fn cp(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
         println!("cp: permission denied (destination)");
         return 1;
     }
+    // Un nom neuf : la copie de l'application Fichiers, sans limite de taille.
+    // L'image systeme se lit par `backing`, plus bas.
+    if fs.find_child(parent, name).is_none() && !crate::fs::backing::est_systeme(src) {
+        drop(fs);
+        return match crate::fs::operations::copie_entiere(src, parent, name) {
+            Ok(_) => 0,
+            Err(raison) => {
+                println!("cp: {}", raison);
+                1
+            }
+        };
+    }
     let dst = match fs.touch_at(parent, name) {
         Ok(idx) => idx,
         Err(e) => {
@@ -940,8 +952,15 @@ pub fn cp(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
             return 1;
         }
     };
-    let data = fs.nodes[src].content.clone();
-    fs.nodes[dst].content = data;
+    drop(fs);
+    let Some(data) = crate::fs::backing::contenu(src) else {
+        println!("cp: lecture impossible");
+        return 1;
+    };
+    if !crate::fs::atelier::rend_modifiable(dst) || !ramfs::fs().write_node_bytes(dst, &data) {
+        println!("cp: fichier trop grand ou en lecture seule");
+        return 1;
+    }
     0
 }
 
@@ -1020,7 +1039,7 @@ pub fn stat(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
     println!("  octal={:o}", n.mode);
     println!("uid: {}", n.uid);
     println!("gid: {}", n.gid);
-    println!("size: {}", n.content.len());
+    println!("size: {}", crate::fs::backing::disk_len(idx).unwrap_or(n.taille_logique()));
     0
 }
 
@@ -1297,11 +1316,11 @@ pub fn wasm(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
         println!("wasm: permission denied");
         return 1;
     }
-    let len = fs.nodes[idx].content.len();
-    let mut bytes = alloc::vec::Vec::with_capacity(len);
-    for i in 0..len {
-        bytes.push(fs.nodes[idx].content[i]);
-    }
+    drop(fs);
+    let Some(bytes) = crate::fs::backing::contenu(idx) else {
+        println!("wasm: lecture impossible");
+        return 1;
+    };
 
     let res = crate::wasm::run_bytes(&bytes);
     if !res.output.is_empty() {
@@ -1497,7 +1516,8 @@ pub fn bluetooth(argc: usize, argv: &[&str]) -> i32 {
             let ok = argv[2].split(':').count() == 6 && argv[2].split(':').enumerate().all(|(i, h)| match u8::from_str_radix(h, 16) { Ok(v) => { a[i] = v; true } Err(_) => false });
             if !ok { println!("bluetooth: adresse AA:BB:CC:DD:EE:FF attendue"); return 1; }
             let secs = if argc > 3 { argv[3].parse().unwrap_or(30) } else { 30 };
-            match pilote::connecte_hid(a, secs) {
+            let fin = timer::monotonic_ms() + secs * 1000;
+            match pilote::connecte_hid(a, 0, |_| timer::monotonic_ms() < fin) {
                 Ok(m) => { println!("{}", m); 0 }
                 Err(m) => { println!("bluetooth: {}", m); 1 }
             }
@@ -2148,7 +2168,11 @@ pub fn elfinfo(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
         println!("elfinfo: {} n'est pas un fichier", argv[1]);
         return 1;
     }
-    let data = fs.nodes[idx].content.clone();
+    drop(fs);
+    let Some(data) = crate::fs::backing::contenu(idx) else {
+        println!("elfinfo: lecture impossible");
+        return 1;
+    };
     crate::kernel::elf::describe(&data);
     0
 }

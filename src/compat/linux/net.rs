@@ -26,7 +26,7 @@ use crate::kernel::abi::{errno, user_read, user_write};
 use crate::kernel::fd::{FdKind, FileDesc};
 use crate::kernel::task;
 use crate::net::internet::ipv4::Ipv4Addr;
-use crate::net::transport::tcp::TcpConn;
+use crate::net::transport::tcp::{Avancee, Poignee, TcpConn};
 
 pub const AF_UNIX: u32 = 1;
 pub const AF_INET: u32 = 2;
@@ -44,6 +44,10 @@ const O_NONBLOCK: u32 = 0o4000;
 /// Ladybird l'utilise pour drainer son transport jusqu'a `EAGAIN` sans rendre
 /// le socket lui-meme non bloquant.
 const MSG_DONTWAIT: u32 = 0x40;
+/// BOUCHAUD_MSG_PEEK_V1 : regarder sans retirer. Ignore, `recv(1, MSG_PEEK)`
+/// mangeait un octet : le serveur de Wine sonde ainsi chaque connexion, et la
+/// banniere « SSH-2.0 » arrivait a PuTTY sans son « S ».
+const MSG_PEEK: u32 = 0x02;
 // P17_SCM_RIGHTS_CLOEXEC
 const MSG_CMSG_CLOEXEC: u32 = 0x4000_0000;
 
@@ -65,7 +69,7 @@ pub struct SocketState {
     /// Pair courant : destination par defaut d'un `send` sans adresse.
     pub peer: Option<(Ipv4Addr, u16)>,
     /// Datagrammes UDP recus et non encore lus : (source, port, donnees).
-    pub datagrams: Vec<(Ipv4Addr, u16, Vec<u8>)>,
+    pub datagrams: alloc::collections::VecDeque<(Ipv4Addr, u16, Vec<u8>)>,
     pub nonblocking: bool,
     /// Le pair a ferme, ou la connexion a echoue.
     pub eof: bool,
@@ -84,6 +88,11 @@ pub struct SocketState {
     pub unix_nom: Option<Vec<u8>>,
     /// Le fichier que `bind` a cree pour un chemin (`NodeKind::Prise`).
     prise: u64,
+    /// La connexion TCP en train de s'ouvrir, et l'erreur que `SO_ERROR` rendra.
+    poignee: Option<(Poignee, bool)>,
+    erreur: i64,
+    /// `SO_RCVTIMEO`, en millisecondes ; 0 : attendre sans limite.
+    patience_lecture_ms: u64,
     /// Present quand le socket `AF_UNIX` ecoute (`listen`).
     pub ecoute_locale: Option<Arc<SpinLock<EcouteLocale>>>,
 }
@@ -96,6 +105,13 @@ pub struct EcouteLocale {
     generation: u64,
     attente: alloc::collections::VecDeque<FileDesc>,
     cle: usize,
+    auteur: (u32, u32, u32),
+}
+
+/// L'identite que `SO_PEERCRED` montrera a l'autre bout.
+fn identite_courante() -> (u32, u32, u32) {
+    let s = crate::kernel::security::policy::current();
+    (s.pid, s.credentials.euid as u32, s.credentials.egid as u32)
 }
 
 const BOUCLE: Ipv4Addr = [127, 0, 0, 1];
@@ -145,12 +161,15 @@ impl SocketState {
             local_port: 0,
             boucle: false,
             peer: None,
-            datagrams: Vec::new(),
+            datagrams: alloc::collections::VecDeque::new(),
             nonblocking: false,
             eof: false,
             interroge_dns: false,
             unix_nom: None,
             prise: 0,
+            poignee: None,
+            erreur: 0,
+            patience_lecture_ms: 0,
             ecoute_locale: None,
         }
     }
@@ -278,12 +297,25 @@ pub fn sys_socket(domain: u32, kind: u32, _protocol: u32) -> i64 {
 
     let mut state = SocketState::new(socket_kind, domain == AF_UNIX);
     state.nonblocking = nonblocking;
-    let mut desc = FileDesc::new(FdKind::Socket(Arc::new(SpinLock::new(state))));
+    let state = Arc::new(SpinLock::new(state));
+    if socket_kind == SocketKind::Udp && domain == AF_INET {
+        let mut prises = PRISES_UDP.lock();
+        prises.retain(|p| p.strong_count() != 0);
+        prises.push(Arc::downgrade(&state));
+    }
+    let mut desc = FileDesc::new(FdKind::Socket(state));
     desc.cloexec = cloexec;
     let process = task::current_process();
     let fd = process.files.lock().insert(desc);
     fd as i64
 }
+
+/// BOUCHAUD_UDP_TOUS_PROCESSUS_V1 : toutes les prises UDP de la machine.
+static PRISES_UDP: SpinLock<Vec<alloc::sync::Weak<SpinLock<SocketState>>>> = SpinLock::new(Vec::new());
+
+/// Datagrammes en attente dans une prise que personne ne lit : au-dela, le
+/// nouveau venu est jete, comme quand `SO_RCVBUF` est plein.
+const DATAGRAMMES_EN_ATTENTE: usize = 1024;
 
 /// `connect`.
 pub fn sys_connect(fd: i32, addr: u64, len: usize) -> i64 {
@@ -320,8 +352,16 @@ pub fn sys_connect(fd: i32, addr: u64, len: usize) -> i64 {
             0
         }
         SocketKind::Tcp => {
+            if avance_poignee(&state) {
+                return if fd_non_bloquant(fd) || state.lock().nonblocking { -errno::EALREADY } else { attend_connexion(&state) };
+            }
             if state.lock().conn.is_some() {
                 return -errno::EISCONN;
+            }
+            // Un second `connect` rend d'abord l'echec du premier.
+            let erreur = core::mem::take(&mut state.lock().erreur);
+            if erreur != 0 {
+                return -erreur;
             }
             if ip[0] == 127 {
                 if ip != BOUCLE || state.lock().unix { return -errno::ECONNREFUSED; }
@@ -341,28 +381,60 @@ pub fn sys_connect(fd: i32, addr: u64, len: usize) -> i64 {
             if observe {
                 nav_debute_depuis_socket(ip, port);
             }
-            // La poignee de main est synchrone : la pile est pilotee par
-            // interrogation, il n'y a personne d'autre pour la faire avancer.
-            match TcpConn::connect(ip, port) {
-                Some(conn) => {
-                    let mut borrowed = state.lock();
-                    borrowed.conn = Some(conn);
-                    borrowed.peer = Some((ip, port));
-                    crate::kernel::fd::note_activite(cle_sortie(&state));
-                    if observe {
-                        nav_tcp_ouvert(port);
-                    }
-                    0
-                }
-                None => {
-                    if observe {
-                        nav_tcp_echoue();
-                    }
-                    -errno::ECONNREFUSED
-                }
+            {
+                let mut s = state.lock();
+                s.erreur = 0;
+                s.peer = Some((ip, port));
+                s.poignee = Some((Poignee::commence(ip, port), observe));
             }
+            if fd_non_bloquant(fd) || state.lock().nonblocking {
+                return -errno::EINPROGRESS;
+            }
+            attend_connexion(&state)
         }
     }
+}
+
+/// Fait avancer une connexion en cours ; vrai si elle l'est encore.
+/// `poll`, `epoll` et chaque appel sur le socket passent ici.
+fn avance_poignee(state: &Arc<SpinLock<SocketState>>) -> bool {
+    let (observe, port, issue) = {
+        let mut s = state.lock();
+        let Some((p, observe)) = s.poignee.as_mut() else { return false };
+        let observe = *observe;
+        let issue = match p.avance() {
+            Avancee::EnCours => return true,
+            Avancee::Ouverte(conn) => { s.conn = Some(conn); 0 }
+            Avancee::Refusee => errno::ECONNREFUSED,
+            Avancee::Expiree => errno::ETIMEDOUT,
+        };
+        s.poignee = None;
+        s.erreur = issue;
+        (observe, s.peer.map_or(0, |(_, port)| port), issue)
+    };
+    crate::kernel::fd::note_activite(cle_sortie(state));
+    crate::kernel::fd::note_activite(crate::kernel::fd::cle_de(state));
+    if observe {
+        if issue == 0 { nav_tcp_ouvert(port) } else { nav_tcp_echoue() }
+    }
+    false
+}
+
+/// Le reste d'un `connect` bloquant.
+fn attend_connexion(state: &Arc<SpinLock<SocketState>>) -> i64 {
+    let _signalable = task::AttenteSignalable::entre();
+    while avance_poignee(state) {
+        if task::signal_interrompt_attente() {
+            return -errno::EINTR;
+        }
+        task::attends_un_tick();
+    }
+    -core::mem::take(&mut state.lock().erreur)
+}
+
+/// Une connexion ratee dont personne n'a encore lu l'erreur : `POLLERR`.
+pub fn socket_en_erreur(state: &Arc<SpinLock<SocketState>>) -> bool {
+    state.lock().erreur != 0
 }
 
 // ---------------------------------------------------------------------------
@@ -462,7 +534,7 @@ fn filtre_ladybird(state: &Arc<SpinLock<SocketState>>, ip: Ipv4Addr, data: &[u8]
     {
         let mut s = state.lock();
         if s.datagrams.len() >= 128 { return true; }
-        s.datagrams.push((ip,53,reponse));
+        s.datagrams.push_back((ip,53,reponse));
     }
     static TOTAL: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
     let n = TOTAL.fetch_add(1,core::sync::atomic::Ordering::Relaxed)+1;
@@ -611,111 +683,79 @@ fn trace_dns(port_a: u16, port_b: u16) -> bool {
     port_a == 53 || port_b == 53
 }
 
-/// Livre un datagramme au socket qui l'attend, parmi ceux du processus.
+/// Livre un datagramme a la prise qui l'attend, dans N'IMPORTE QUEL processus.
 ///
-/// ## Pourquoi ce detour par la table des descripteurs
+/// Une seule carte alimente toutes les prises : qui vide l'anneau en sort aussi
+/// les trames des autres, et les jeter les perd pour de bon. Le routage ne
+/// regardait que les prises du processus COURANT : avec plusieurs programmes
+/// ouverts, les reponses DNS et QUIC des uns disparaissaient chez les autres.
 ///
-/// Une seule carte alimente tous les sockets. Le code qui lit l'anneau le fait
-/// pour le compte d'**un** socket, mais la trame qu'il en sort peut appartenir
-/// a un autre : elle est deja hors de l'anneau, et la jeter la perd
-/// definitivement. C'est ce que faisait la version precedente, et c'est ce qui
-/// bloquait toute resolution de nom : un resolveur emet plusieurs requetes en
-/// parallele — A et AAAA — et le premier socket servi mangeait la reponse du
-/// second. La sonde `tools/userland/dns-probe.c` reproduit exactement ce cas.
-///
-/// On fait donc ici ce que fait une pile normale : router sur le port de
-/// destination. Un datagramme adresse a un port que le processus n'a pas
-/// ouvert est ecarte, comme il doit l'etre.
+/// Aucun appelant ne tient de `SocketState` : on peut donc attendre les verrous
+/// un par un, au lieu de perdre un datagramme parce qu'un autre coeur
+/// consultait la prise a cet instant.
 fn livre_datagramme(
     source: crate::net::internet::ipv4::Ipv4Addr,
     entete: &crate::net::transport::udp::Header,
     donnees: &[u8],
 ) {
-    let process = task::current_process();
-
-    // On choisit la destination avant d'emprunter quoi que ce soit en
-    // ecriture : un socket connecte a la source l'emporte sur un socket
-    // simplement lie, comme le veut la specification des sockets.
-    let mut lie: Option<Arc<SpinLock<SocketState>>> = None;
-    let mut connecte: Option<Arc<SpinLock<SocketState>>> = None;
-    {
-        let emprunte = process.files.lock();
-        for desc in emprunte.iter() {
-            let socket = match &desc.kind {
-                FdKind::Socket(socket) => socket,
-                _ => continue,
-            };
-            let (kind, local_port, peer) = match socket.try_lock() {
-                Some(etat) => (etat.kind, etat.local_port, etat.peer),
-                // Un socket deja emprunte en ecriture est celui qui nous a
-                // appeles ; ses champs sont ceux qu'on connait par ailleurs.
-                None => continue,
-            };
-            if kind != SocketKind::Udp || local_port != entete.dst_port {
-                continue;
+    let prises: Vec<Arc<SpinLock<SocketState>>> =
+        PRISES_UDP.lock().iter().filter_map(|p| p.upgrade()).collect();
+    // Une prise connectee a la source l'emporte sur une prise simplement liee,
+    // comme le veut la specification des sockets.
+    let mut lie = None;
+    let mut connecte = None;
+    for prise in &prises {
+        let (port, pair) = {
+            let etat = prise.lock();
+            (etat.local_port, etat.peer)
+        };
+        if port != entete.dst_port {
+            continue;
+        }
+        match pair {
+            Some((ip, port)) if ip == source && port == entete.src_port => {
+                connecte = Some(prise);
+                break;
             }
-            match peer {
-                Some((ip, port)) if ip == source && port == entete.src_port => {
-                    connecte = Some(socket.clone());
-                    break;
-                }
-                Some(_) => continue,
-                None => {
-                    if lie.is_none() {
-                        lie = Some(socket.clone());
-                    }
-                }
-            }
+            Some(_) => {}
+            None => lie = lie.or(Some(prise)),
         }
     }
 
     let trace = trace_dns(entete.src_port, entete.dst_port);
-    let connecte_trouve = connecte.is_some();
     let suivi = crate::net::sonde_dns::concerne(entete.src_port, entete.dst_port);
-    if suivi && (connecte.is_some() || lie.is_some()) {
+    let Some(destination) = connecte.or(lie) else {
+        if trace {
+            crate::serial_println!(
+                "[ladybird-bouchaud] M17_UDP_SANS_DESTINATAIRE src={}.{}.{}.{}:{} vers_port={} octets={}",
+                source[0], source[1], source[2], source[3],
+                entete.src_port, entete.dst_port, donnees.len()
+            );
+        }
+        return;
+    };
+    if suivi {
         crate::net::sonde_dns::note(crate::net::sonde_dns::Barreau::SocketTrouve);
     }
-
-    match connecte.or(lie) {
-        Some(destination) => match destination.try_lock() {
-            Some(mut etat) => {
-                etat.datagrams
-                    .push((source, entete.src_port, donnees.to_vec()));
-                if suivi {
-                    crate::net::sonde_dns::note(crate::net::sonde_dns::Barreau::SocketLivre);
-                }
-                if trace {
-                    crate::serial_println!(
-                        "[ladybird-bouchaud] M17_UDP_LIVRE src={}.{}.{}.{}:{} vers_port={} octets={} connecte={}",
-                        source[0], source[1], source[2], source[3],
-                        entete.src_port, entete.dst_port, donnees.len(), connecte_trouve
-                    );
-                }
-            }
-            // Le socket destinataire est deja emprunte : c'est celui qui nous a
-            // appeles. Le datagramme est perdu, et il faut que cela se voie.
-            None => {
-                if suivi {
-                    crate::net::sonde_dns::note(crate::net::sonde_dns::Barreau::SocketOccupe);
-                }
-                if trace {
-                    crate::serial_println!(
-                        "[ladybird-bouchaud] M17_UDP_PERDU_EMPRUNTE vers_port={} octets={}",
-                        entete.dst_port, donnees.len()
-                    );
-                }
-            }
-        },
-        None => {
-            if trace {
-                crate::serial_println!(
-                    "[ladybird-bouchaud] M17_UDP_SANS_DESTINATAIRE src={}.{}.{}.{}:{} vers_port={} octets={}",
-                    source[0], source[1], source[2], source[3],
-                    entete.src_port, entete.dst_port, donnees.len()
-                );
-            }
+    {
+        let mut etat = destination.lock();
+        if etat.datagrams.len() >= DATAGRAMMES_EN_ATTENTE {
+            return;
         }
+        etat.datagrams.push_back((source, entete.src_port, donnees.to_vec()));
     }
+    if suivi {
+        crate::net::sonde_dns::note(crate::net::sonde_dns::Barreau::SocketLivre);
+    }
+    if trace {
+        crate::serial_println!(
+            "[ladybird-bouchaud] M17_UDP_LIVRE src={}.{}.{}.{}:{} vers_port={} octets={} connecte={}",
+            source[0], source[1], source[2], source[3],
+            entete.src_port, entete.dst_port, donnees.len(), connecte.is_some()
+        );
+    }
+    // Le destinataire dort peut-etre dans un autre processus.
+    crate::kernel::fd::notifie_cle(crate::kernel::fd::cle_de(destination));
 }
 
 /// Vide l'anneau de reception et route ce qu'il contient.
@@ -769,6 +809,9 @@ fn section_reseau<R>(operation: impl FnOnce() -> R) -> R {
 /// `recvfrom` / `recv` / `read` sur un socket.
 pub fn sys_recvfrom(fd: i32, buffer: u64, len: usize, flags: u32, addr: u64, addr_len: u64) -> i64 {
     let lus = recoit_octets(fd, buffer, len, flags, addr, addr_len);
+    if flags & MSG_PEEK != 0 {
+        return lus; // rien n'a ete retire : aucun front a annoncer
+    }
     // Ce qui arrivera apres cette lecture est un front (EPOLLET).
     if let Ok(state) = socket_of(fd) {
         crate::kernel::fd::note_activite(crate::kernel::fd::cle_de(&state));
@@ -776,10 +819,39 @@ pub fn sys_recvfrom(fd: i32, buffer: u64, len: usize, flags: u32, addr: u64, add
     lus
 }
 
+/// `MSG_PEEK` sur une paire : copie sans retirer, et laisse en place les
+/// descripteurs attaches. Meme attente et meme plafond que `lit_octets`.
+fn regarde_paire(fd: i32, buffer: u64, len: usize, non_bloquant: bool) -> i64 {
+    let process = task::current_process();
+    let entrant = match process.files.lock().get(fd).map(|d| d.kind.clone()) {
+        Some(FdKind::SocketPair(entrant, _)) => entrant,
+        _ => return -errno::EBADF,
+    };
+    let echeance = crate::kernel::timer::monotonic_ns().saturating_add(2_000_000_000);
+    let data: Vec<u8> = loop {
+        let ticket = crate::kernel::fd::readiness_ticket();
+        {
+            let canal = entrant.lock();
+            if !canal.octets.is_empty() {
+                break canal.octets.iter().take(len).copied().collect();
+            }
+            if canal.ecrivains == 0 {
+                return 0;
+            }
+        }
+        if non_bloquant || crate::kernel::timer::monotonic_ns() >= echeance {
+            return -errno::EAGAIN;
+        }
+        crate::kernel::fd::wait_readiness(ticket, Some(echeance));
+    };
+    if user_write(buffer, &data) { data.len() as i64 } else { -errno::EFAULT }
+}
+
 fn recoit_octets(fd: i32, buffer: u64, len: usize, flags: u32, addr: u64, addr_len: u64) -> i64 {
     if len == 0 {
         return 0;
     }
+    let apercu = flags & MSG_PEEK != 0;
     // Symetrique de `sys_sendto` : lire sur une paire, c'est `read`. Aucune
     // adresse d'expediteur n'est ecrite — une paire est anonyme des deux
     // cotes, et Linux ne remplit rien non plus.
@@ -802,7 +874,11 @@ fn recoit_octets(fd: i32, buffer: u64, len: usize, flags: u32, addr: u64, addr_l
         // entre deux decisions, parce qu'il n'y a plus qu'une decision -- et
         // donc plus rien a serialiser.
         let non_bloquant = fd_non_bloquant(fd) || flags & MSG_DONTWAIT != 0;
-        let lu = crate::kernel::abi::file::lit_octets(fd, buffer, len, non_bloquant);
+        let lu = if apercu {
+            regarde_paire(fd, buffer, len, non_bloquant)
+        } else {
+            crate::kernel::abi::file::lit_octets(fd, buffer, len, non_bloquant)
+        };
         if lu >= 0 && addr_len != 0 {
             user_write(addr_len, &0u32.to_le_bytes());
         }
@@ -832,13 +908,19 @@ fn recoit_octets(fd: i32, buffer: u64, len: usize, flags: u32, addr: u64, addr_l
             // que la branche UDP emploie deja juste en dessous -- pomper sous
             // le verrou, attendre dehors.
             //
-            // Les issues sont inchangees : donnees -> les rendre ; pair ferme
-            // et tampon vide -> fin de flux ; non bloquant et rien -> EAGAIN ;
-            // trois secondes sans rien -> tampon vide, donc 0, exactement ce
-            // que rendait `fill(1)` epuise.
+            // Une lecture bloquante attend jusqu'aux donnees, a la fermeture, a
+            // un signal ou au delai demande par `SO_RCVTIMEO`. Elle rendait 0
+            // apres trois secondes de silence : une fausse fin de connexion,
+            // qui coupait un `git clone` pendant que le serveur preparait.
+            if avance_poignee(&state) {
+                if nonblocking { return -errno::EAGAIN; }
+                let issue = attend_connexion(&state);
+                if issue != 0 { return issue; }
+            }
+            let _signalable = task::AttenteSignalable::entre();
             let mut tours_vides = 0u32;
-            let echeance = crate::kernel::timer::ticks()
-                + 3 * crate::kernel::timer::TICKS_PER_SECOND.max(1);
+            let patience = state.lock().patience_lecture_ms;
+            let debut = crate::kernel::timer::monotonic_ms();
             loop {
                 let pret = section_reseau(|| {
                     let mut borrowed = state.lock();
@@ -850,7 +932,7 @@ fn recoit_octets(fd: i32, buffer: u64, len: usize, flags: u32, addr: u64, addr_l
                         conn.pump(50_000);
                     }
                     if !conn.rx.is_empty() {
-                        Ok(Some(conn.take(len)))
+                        Ok(Some(if apercu { conn.rx[..len.min(conn.rx.len())].to_vec() } else { conn.take(len) }))
                     } else if conn.abandonnee {
                         // BOUCHAUD_TCP_SOCKETS_FIABLES_V1 : un pair qui n'a
                         // plus rien acquitte apres tous les renvois n'a pas
@@ -880,8 +962,11 @@ fn recoit_octets(fd: i32, buffer: u64, len: usize, flags: u32, addr: u64, addr_l
                 if nonblocking {
                     return -errno::EAGAIN;
                 }
-                if crate::kernel::timer::ticks() >= echeance {
-                    return 0;
+                if patience != 0 && crate::kernel::timer::monotonic_ms().saturating_sub(debut) >= patience {
+                    return -errno::EAGAIN;
+                }
+                if task::signal_interrompt_attente() {
+                    return -errno::EINTR;
                 }
                 task::attends_io_adaptatif(&mut tours_vides);
             }
@@ -910,7 +995,12 @@ fn recoit_octets(fd: i32, buffer: u64, len: usize, flags: u32, addr: u64, addr_l
                     section_reseau(|| pump_udp(&state))
                 }
             }
-            let datagram = state.lock().datagrams.pop();
+            // BOUCHAUD_UDP_DANS_L_ORDRE_V1 : le plus ancien d'abord. La file se
+            // vidait par la fin, et une rafale QUIC arrivait a l'envers.
+            let datagram = {
+                let mut etat = state.lock();
+                if apercu { etat.datagrams.front().cloned() } else { etat.datagrams.pop_front() }
+            };
             let attend_dns = state.lock().interroge_dns;
             match datagram {
                 None => {
@@ -1252,6 +1342,11 @@ const ECRITURE_TCP_PATIENCE_MS: u64 = 30_000;
 fn ecrit_tcp(fd: i32, state: &Arc<SpinLock<SocketState>>, data: &[u8], flags: u32) -> i64 {
     let non_bloquant =
         flags & MSG_DONTWAIT != 0 || state.lock().nonblocking || fd_non_bloquant(fd);
+    if avance_poignee(state) {
+        if non_bloquant { return -errno::EAGAIN; }
+        let issue = attend_connexion(state);
+        if issue != 0 { return issue; }
+    }
     let mut total = 0usize;
     let mut progres_ms = crate::kernel::timer::monotonic_ms();
     loop {
@@ -1289,6 +1384,9 @@ fn ecrit_tcp(fd: i32, state: &Arc<SpinLock<SocketState>>, data: &[u8], flags: u3
 
 /// Une socket TCP accepte-t-elle une ecriture maintenant ? (`POLLOUT`)
 pub fn socket_inscriptible(state: &Arc<SpinLock<SocketState>>) -> bool {
+    if avance_poignee(state) {
+        return false;
+    }
     let mut borrowed = state.lock();
     match borrowed.conn.as_mut() {
         Some(conn) => {
@@ -1342,6 +1440,11 @@ pub fn sys_recvmsg(fd: i32, msghdr: u64, flags: u32) -> i64 {
                 task::attends_un_tick();
             }
         }
+    }
+    if entrant.is_some() && flags & MSG_PEEK != 0 {
+        ecrit_descripteurs_recus(msghdr, &[]);
+        let non_bloquant = fd_non_bloquant(fd) || flags & MSG_DONTWAIT != 0;
+        return regarde_paire(fd, base, len, non_bloquant);
     }
     if let Some(canal) = entrant {
         let non_bloquant = fd_non_bloquant(fd) || flags & MSG_DONTWAIT != 0;
@@ -1486,18 +1589,54 @@ pub fn sys_getsockname(fd: i32, addr: u64, len_addr: u64, peer: bool) -> i64 {
 }
 
 /// `setsockopt` : accepte et ignore, sauf le mode non bloquant.
-pub fn sys_setsockopt(fd: i32, _level: u32, _option: u32, _value: u64, _len: usize) -> i64 {
+pub fn sys_setsockopt(fd: i32, level: u32, option: u32, value: u64, len: usize) -> i64 {
+    // Le seul reglage dont l'absence changerait ce que lit le programme.
+    const SO_RCVTIMEO: u32 = 20;
+    if level == SOL_SOCKET && option == SO_RCVTIMEO && len >= 16 {
+        let (Some(s), Some(us)) = (crate::kernel::abi::user_read_u64(value), crate::kernel::abi::user_read_u64(value + 8)) else {
+            return -errno::EFAULT;
+        };
+        if let Ok(state) = socket_of(fd) {
+            state.lock().patience_lecture_ms = s.saturating_mul(1000).saturating_add(us.div_ceil(1000));
+        }
+    }
     // Les options usuelles (SO_REUSEADDR, TCP_NODELAY, SO_RCVBUF...) n'ont pas
     // d'equivalent ici. Renvoyer une erreur ferait echouer des bibliotheques
     // qui les posent par principe ; les accepter sans effet est sans risque.
-    let _ = fd;
     0
 }
 
 /// `getsockopt`.
-pub fn sys_getsockopt(fd: i32, _level: u32, option: u32, value: u64, len_addr: u64) -> i64 {
+pub fn sys_getsockopt(fd: i32, niveau: u32, option: u32, value: u64, len_addr: u64) -> i64 {
     const SO_ERROR: u32 = 4;
     const SO_TYPE: u32 = 3;
+    const SOL_SOCKET: u32 = 1;
+    const SO_PEERCRED: u32 = 17;
+    // BOUCHAUD_SO_PEERCRED_V1 : qui est au bout d'une socket locale. Le serveur
+    // X n'accepte la memoire partagee d'un client qu'apres cette question.
+    if niveau == SOL_SOCKET && option == SO_PEERCRED {
+        let pair = task::current_process().files.lock().get(fd).and_then(|d| match &d.kind {
+            FdKind::SocketPair(entrant, _) => {
+                let canal = entrant.lock();
+                canal.auteur.filter(|_| canal.ports_boucle.is_none())
+            }
+            _ => None,
+        });
+        // Aucun pair local : la reponse de Linux.
+        let (pid, uid, gid) = pair.unwrap_or((0, u32::MAX, u32::MAX));
+        let place = match user_read(len_addr, 4) {
+            Some(o) => (u32::from_le_bytes([o[0], o[1], o[2], o[3]]) as usize).min(12),
+            None => return -errno::EFAULT,
+        };
+        let mut octets = [0u8; 12];
+        for (i, v) in [pid, uid, gid].into_iter().enumerate() {
+            octets[4 * i..4 * i + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        if !user_write(value, &octets[..place]) || !user_write(len_addr, &(place as u32).to_le_bytes()) {
+            return -errno::EFAULT;
+        }
+        return 0;
+    }
     // `SO_TYPE` sur une paire : c'est **cette** question que pose CPython pour
     // valider un descripteur qu'on lui donne, et y repondre `ENOTSOCK` suffit
     // a rendre `socketpair` inutilisable depuis Python. Voir `est_paire`.
@@ -1512,8 +1651,11 @@ pub fn sys_getsockopt(fd: i32, _level: u32, option: u32, value: u64, len_addr: u
             Err(code) => return code,
         };
         match option {
-            // `connect` etant synchrone ici, il n'y a jamais d'erreur differee.
-            SO_ERROR => 0,
+            // L'issue d'un `connect` non bloquant ; la lire l'efface.
+            SO_ERROR => {
+                avance_poignee(&state);
+                core::mem::take(&mut state.lock().erreur) as u32
+            }
             SO_TYPE => match state.lock().kind {
                 SocketKind::Tcp => SOCK_STREAM,
                 SocketKind::Udp => SOCK_DGRAM,
@@ -1539,6 +1681,8 @@ pub fn sys_socketpair(_domain: u32, kind: u32, _protocol: u32, out: u64) -> i64 
     // cote et ecrit de l'autre.
     let a_to_b = crate::kernel::fd::Canal::neuf();
     let b_to_a = crate::kernel::fd::Canal::neuf();
+    a_to_b.lock().auteur = Some(identite_courante());
+    b_to_a.lock().auteur = Some(identite_courante());
 
     let process = task::current_process();
     let (first, second) = {
@@ -1571,6 +1715,8 @@ fn connecte_local(fd: i32, state: &Arc<SpinLock<SocketState>>, nom: AdresseLocal
     let a_vers_b = crate::kernel::fd::Canal::neuf();
     let b_vers_a = crate::kernel::fd::Canal::neuf();
     let non_bloquant = state.lock().nonblocking;
+    a_vers_b.lock().auteur = Some(identite_courante());
+    b_vers_a.lock().auteur = Some(ecoute.lock().auteur);
     if let AdresseLocale::Boucle(port) = nom {
         let local = state.lock().local_port;
         let local = if local == 0 { ephemeral_port() } else { local };
@@ -1633,6 +1779,7 @@ pub fn sys_listen(fd: i32, backlog: i32) -> i64 {
         generation: GENERATION.fetch_add(1, Ordering::Relaxed),
         attente: alloc::collections::VecDeque::new(),
         cle: crate::kernel::fd::cle_de(&state),
+        auteur: identite_courante(),
     }));
     {
         let mut registre = ECOUTEURS_LOCAUX.lock();
@@ -1702,10 +1849,16 @@ pub fn sys_accept(fd: i32, addr: u64, len_addr: u64, flags: u32) -> i64 {
 
 /// Un socket a-t-il des donnees a lire ? (pour `poll`/`select`)
 pub fn socket_readable(state: &Arc<SpinLock<SocketState>>) -> bool {
+    if avance_poignee(state) {
+        return false;
+    }
     let kind = state.lock().kind;
     match kind {
         SocketKind::Tcp => {
             let mut borrowed = state.lock();
+            if borrowed.erreur != 0 {
+                return true;
+            }
             if let Some(ecoute) = borrowed.ecoute_locale.as_ref() {
                 return !ecoute.lock().attente.is_empty();
             }
@@ -1820,7 +1973,7 @@ pub fn octets_lisibles(state: &Arc<SpinLock<SocketState>>) -> usize {
             state
                 .lock()
                 .datagrams
-                .first()
+                .front()
                 .map(|(_, _, donnees)| donnees.len())
                 .unwrap_or(0)
         }

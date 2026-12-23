@@ -36,6 +36,9 @@ const UTIMENSAT: u64 = 280;
 const CHOWN: u64 = 92;
 const FCHOWN: u64 = 93;
 const LCHOWN: u64 = 94;
+const FCHOWNAT: u64 = 260;
+const FCHMODAT: u64 = 268;
+const FCHMODAT2: u64 = 452;
 const PTRACE: u64 = 101;
 const GETUID: u64 = 102;
 const GETGID: u64 = 104;
@@ -191,6 +194,28 @@ fn check_reference(
     }
 }
 
+const AT_SYMLINK_NOFOLLOW: u64 = 0x100;
+
+/// Un chemin vide (`AT_EMPTY_PATH`) designe le descripteur lui-meme.
+fn chemin_vide(path_pointer: u64) -> bool {
+    path_at(path_pointer).is_some_and(|p| p.is_empty())
+}
+
+/// `chown` et ses variantes : sans effet, il est accepte pour le proprietaire
+/// (voir `fchown_sans_effet`) ; tout vrai changement reste soumis a FS_ADMIN.
+fn check_chown(dirfd: i32, path_pointer: u64, uid: u32, gid: u32, suit: bool) -> GateDecision {
+    let security = policy::current();
+    let Some(chemin) = path_at(path_pointer) else { return GateDecision::Allow };
+    if chemin.is_empty() {
+        if filesystem::fchown_sans_effet(security, dirfd, uid, gid) { return GateDecision::Allow; }
+        return check_fd_metadata(dirfd, true, "fs-fchown");
+    }
+    if filesystem::chown_sans_effet(security, dirfd, chemin.as_str(), uid, gid, suit) {
+        return GateDecision::Allow;
+    }
+    check_mutation(dirfd, path_pointer, filesystem::Mutation::Chown, "fs-chown")
+}
+
 fn check_fd_metadata(fd: i32, chown: bool, operation: &'static str) -> GateDecision {
     let security = policy::current();
     match filesystem::fd_metadata_change_allowed(security, fd, chown) {
@@ -317,7 +342,8 @@ fn gate_native(number: u64, args: [u64; 6]) -> GateDecision {
             // reseau.
             super::profile::SecurityProfile::BrowserNetwork => 16 * 1024 * 1024u64,
             super::profile::SecurityProfile::User => 16 * 1024 * 1024u64,
-            super::profile::SecurityProfile::RuntimeJit => 16 * 1024 * 1024u64,
+            super::profile::SecurityProfile::RuntimeJit
+            | super::profile::SecurityProfile::Installee => 16 * 1024 * 1024u64,
             super::profile::SecurityProfile::Untrusted => 4 * 1024 * 1024u64,
         };
         if args[0] > limit {
@@ -438,8 +464,17 @@ pub fn gate(number: u64, args: [u64; 6], native: bool) -> GateDecision {
         CHMOD => check_mutation(
             filesystem::AT_FDCWD, args[0], filesystem::Mutation::Chmod, "fs-chmod"
         ),
-        CHOWN | LCHOWN => check_mutation(
-            filesystem::AT_FDCWD, args[0], filesystem::Mutation::Chown, "fs-chown"
+        CHOWN => check_chown(filesystem::AT_FDCWD, args[0], args[1] as u32, args[2] as u32, true),
+        LCHOWN => check_chown(filesystem::AT_FDCWD, args[0], args[1] as u32, args[2] as u32, false),
+        FCHOWNAT => check_chown(
+            args[0] as i32, args[1], args[2] as u32, args[3] as u32, args[4] & AT_SYMLINK_NOFOLLOW == 0,
+        ),
+        FCHMODAT => check_mutation(
+            args[0] as i32, args[1], filesystem::Mutation::Chmod, "fs-fchmodat"
+        ),
+        FCHMODAT2 if chemin_vide(args[1]) => check_fd_metadata(args[0] as i32, false, "fs-fchmodat"),
+        FCHMODAT2 => check_mutation(
+            args[0] as i32, args[1], filesystem::Mutation::Chmod, "fs-fchmodat"
         ),
         UTIMENSAT if args[1] == 0 => check_fd_metadata(args[0] as i32, false, "fs-futimens"),
         UTIMENSAT => check_mutation(

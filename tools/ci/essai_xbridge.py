@@ -142,6 +142,7 @@ def dedans(racine):
     assert [os.listdir(d) for d in options] == [["editor-font.xml"]] * 3
     la.close()
     tampon = b""
+    demandes = []
 
     def envoie(genre, charge):
         ici.sendall(struct.pack("<IHHII", 0x55474F42, 1, genre, len(charge), 1) + charge)
@@ -155,11 +156,20 @@ def dedans(racine):
                 if len(tampon) < 16 + n:
                     break
                 c, tampon = tampon[16:16 + n], tampon[16 + n:]
+                if g == 10:
+                    demandes.append(struct.unpack("<3I", c))
                 if g == genre:
                     return c
             if select.select([ici], [], [], 0.1)[0]:
                 tampon += ici.recv(65536)
         raise AssertionError(f"message {genre} jamais recu")
+
+    def ecoute(delai):
+        """Lit tout ce qui arrive pendant `delai`."""
+        try:
+            recoit(0, delai)
+        except AssertionError:
+            pass
 
     def touche(code, unicode=0, mods=0):
         envoie(0x103, struct.pack("<IIIII", 1, code, mods, unicode, 1))
@@ -170,6 +180,24 @@ def dedans(racine):
     # GUI et les pixels, sans supposer la position initiale du curseur X.
     gc = x.f + 1
     x.s.sendall(struct.pack("<BxHIIII", 55, 5, gc, x.f, 4, 0x123456))
+    # Rien de dessine : la fenetre montre l'ouverture, animee, jamais du noir.
+    fond = os.pread(surface, 4, 0)
+    assert fond[:3] != b"\0\0\0", "fenetre noire pendant l'ouverture"
+    barre = lambda: os.pread(surface, 168 * 4, ((540 // 2 + 16) * 800 + (800 - 168) // 2) * 4)
+    vues = set()
+    for _ in range(6):
+        vues.add(barre())
+        time.sleep(0.1)
+    assert len(vues) > 3, "ouverture immobile"
+    x.s.sendall(struct.pack("<BxHIIhhHH", 70, 5, x.f, gc, 300, 200, 50, 50))
+    fin = time.time() + 3
+    while os.pread(surface, 4, (210 * 800 + 310) * 4) != bytes.fromhex("563412ff"):
+        assert time.time() < fin, "premiere image absente"
+        time.sleep(0.05)
+    assert os.pread(surface, 4, 0)[:3] == b"\0\0\0", "ouverture restee sous l'application"
+    # Les trames de l'ouverture ne comptent pas dans la suite.
+    ecoute(0.5)
+    print("PASS ouverture animee puis premiere image")
     for px, py in ((52, 33), (213, 135)):
         x.s.sendall(struct.pack("<BxHIIhhHH", 70, 5, x.f, gc, px, py, 3, 5))
         for _ in range(10):
@@ -210,6 +238,11 @@ def dedans(racine):
         for _ in range(abs(delta)):
             assert x.attend(4)[1] == bouton
     print("PASS molette")
+    # BOUCHAUD_FENETRE_A_LA_TAILLE_V1 : 400 x 300 dans 800 x 540, le pont demande
+    # au bureau un cadre a sa taille ; une seule fois.
+    ecoute(3)
+    assert demandes == [(1, 400, 300)], demandes
+    print("PASS taille demandee")
     # BOUCHAUD_XBRIDGE_TAILLE_V1 : l'ecran X suit la fenetre du bureau et le
     # logiciel la remplit, dans les deux sens. 400 x 300 couvre plus de la moitie
     # de 480 x 360 ; au depart, elle ne couvrait pas la moitie de 800 x 540.
@@ -224,6 +257,30 @@ def dedans(racine):
             assert time.time() < fin, f"taille {l}x{h} non suivie : {geometrie(x.racine)} {geometrie(x.f)}"
             time.sleep(0.05)
     print("PASS changement de taille")
+    # Deux applications a la fois, chacune son ecran ; l'ecran rendu resert.
+    os.link(racine + "/dort", racine + "/seconde")
+    for _ in range(2):
+        ici2, la2 = socket.socketpair()
+        surface2 = os.memfd_create("s2", 0)
+        os.ftruncate(surface2, 800 * 540 * 4)
+        env2 = env | {"BO_GUI_FD": str(la2.fileno()), "BO_SURFACE_FD": str(surface2), "BO_XBRIDGE_CMD": "/seconde"}
+        q = subprocess.Popen(["/xbridge"], env=env2, pass_fds=(la2.fileno(), surface2), preexec_fn=lambda: os.chroot(racine),
+                             cwd=racine, stderr=subprocess.PIPE, text=True)
+        atexit.register(q.terminate)
+        la2.close()
+        pret = next((ligne for ligne in q.stderr if "XBRIDGE_PRET" in ligne), "")
+        assert " ecran=1 " in pret, pret or "seconde application refusee"
+        y = X(racine + "/tmp/.X11-unix/X1")
+        x.copie(b"premiere")
+        assert recoit(7) == b"premiere"
+        y.copie(b"seconde")
+        time.sleep(0.3)
+        x.s.sendall(struct.pack("<BxHI", 23, 2, x.presse))
+        assert struct.unpack("<I", x.reponse()[8:12])[0] == x.f, "presse-papiers partage entre deux ecrans"
+        ici2.close()
+        q.wait(15)
+        assert p.poll() is None, "la premiere application est tombee avec la seconde"
+    print("PASS deux applications")
     envoie(0x106, b"")
     p.wait(8)
     assert os.path.exists(f"{racine}/tmp/reglages"), "application tuee avant d'avoir enregistre"

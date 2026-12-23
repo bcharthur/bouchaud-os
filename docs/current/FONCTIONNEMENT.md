@@ -145,3 +145,19 @@ Code : `userland/services/`. Chaque service ne reçoit au démarrage que les han
 - Tests hôte du fond vivant : `rustc --edition 2021 -O --test tools/gui/test_fond_anime.rs`.
 - Gardes statiques : `python3 tools/verifie-*.py`.
 - Sur le Trigkey : `bplab deployer <sha>`, puis `bouchaud-lab.py rtl8168` ou `blackbox-relue` ([PHYSICAL_LAB.md](PHYSICAL_LAB.md)).
+
+## Programmes téléchargés
+
+Ladybird enregistre dans `/persist/Downloads`, ou dans `/tmp` quand son profil est en mémoire (cas du Trigkey). La fenêtre **Logiciels** y montre les paquets `.apk` et les programmes, reconnus à leur contenu (`userland/apps/executables/format.h`), jamais à leur nom. Un double-clic dans l'explorateur ouvre cette fenêtre.
+
+| Fichier | Installation | Ce qu'il faut |
+|---|---|---|
+| Programme Linux x86-64 (statique, musl, glibc) | copié dans `/home/atelier/Applications/NOM`, durable | bibliothèques Debian de l'image LAB complète pour la glibc |
+| AppImage | copiée puis dépliée, sans FUSE | idem |
+| Programme Windows | copié, lancé par Wine | Wine, que Logiciels installe seul (130 Mo la première fois) ; sans .NET |
+
+**OpenGL.** Avant d'ouvrir un programme Linux, Logiciels prépare Mesa, qui dessine avec le processeur (OpenGL 4.5, aucune accélération par le GPU). Les paquets viennent de Debian et d'Alpine ; chacun est vérifié par l'empreinte de `userland/apps/bopkg/opengl.liste` ou par sa signature. Ils sont gardés dans `/home/atelier/.opengl`. Sans réseau la première fois, le programme s'ouvre quand même, sans OpenGL.
+
+Tant qu'il reste dans Téléchargements, un programme garde le profil « non fiable » du noyau. L'installer lui donne le profil « installée » : réseau, autres programmes et JIT, mais ni périphérique ni droit système, même lancé par root. Ses réglages vont dans `/home/atelier/Applications/.maison`, conservés après désinstallation.
+
+Limites : pas de vérification d'éditeur ni de signature pour ces programmes ; pas de rendu OpenGL matériel ; un programme en mode texte s'ouvre sans terminal.

@@ -11,8 +11,13 @@
 # gs-probe.c (GS_PROBE_OK : GS du programme, par fil ; meme sonde sous Linux),
 # droits-probe.c (DROITS_PROBE_OK : un descripteur reste attache a son envoi ; meme sonde sous Linux),
 # prise-probe.c (PRISE_PROBE_OK : sockets locales nommees ; meme sonde sous Linux),
+# sysv-shm-probe.c (SYSV_SHM_PROBE_OK : memoire partagee System V, SO_PEERCRED ; meme sonde sous Linux),
+# modes-probe.c (MODES_PROBE_OK : fchmodat, fchmodat2, fchownat ; meme sonde sous Linux),
+# voisins-udp-probe.c (VOISINS_UDP_PROBE_OK : les datagrammes tires par un voisin arrivent a leur prise),
 # select-probe.c (SELECT_PROBE_OK : select, pselect6, champs de /proc/<pid>/stat).
 # Code 0 si MARQUE_OK est emis sans faute noyau. BO_QEMU_KVM=1 impose KVM.
+# copie-probe.c (COPIE_PROBE_OK, SONDE_ENTRE="cp /tmp/a /tmp/b" : copie d un gros fichier par le shell),
+# SONDE_ENTRE : commandes du shell entre un premier passage et un second (argument « suite »).
 # SONDE_JOURNAL=fichier conserve le journal serie.
 # SONDE_RAM : Mio de memoire (1024 ; le tas noyau en prend l essentiel).
 set -euo pipefail
@@ -28,7 +33,7 @@ gcc -O2 -static-pie -fPIE -Wl,-z,noexecstack "$SONDE" -o "$T/$NOM"
 mkdir -p "$T/scenario/bin"
 cp "$T/$NOM" "$T/scenario/bin/"
 cp "$BOOT" "$T/boot.bin"
-echo "echo SONDE_BANC ; /bin/$NOM ; echo SONDE_FIN" > "$T/scenario/autorun"
+echo "echo SONDE_BANC ; /bin/$NOM ${SONDE_ENTRE:+; $SONDE_ENTRE ; /bin/$NOM suite }; echo SONDE_FIN" > "$T/scenario/autorun"
 (cd tools/userland && IMAGE="$T/probe.img" ./mkdisk.sh "$T/scenario" >/dev/null)
 accel=(-accel tcg -cpu max)
 if [ "${BO_QEMU_KVM:-0}" = 1 ]; then

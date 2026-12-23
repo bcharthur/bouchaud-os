@@ -137,10 +137,13 @@ WebContent. Tests négatifs : `tools/security/test_bac_a_sable_navigateur.rs`
   d'upstream sous les racines XDG donne
   `/persist/ladybird/{config,data,cache}/Ladybird/Profiles/default`, runtime
   sous `/tmp/ladybird-runtime`. Journal : `[LB:PROFILE]`, `[LB:CACHE]`.
-- **Stage 2** reste en RAM (`BOUCHAUD_LADYBIRD_EPHEMERAL`) : le montage NVMe
-  y est différé après l'arrivée au bureau et dépose les fichiers du disque
-  par-dessus ceux du RAMFS — une base SQLite ouverte avant lui serait réécrite
-  sous les pieds du navigateur. SQL et cache y sont actifs, en RAM.
+- **Stage 2** (bureau) : le montage NVMe est différé après l'arrivée au bureau
+  et dépose les fichiers du disque par-dessus ceux du RAMFS. Un navigateur
+  ouvert avant la fin du montage, ou sans disque, garde donc son profil en RAM
+  (`BOUCHAUD_LADYBIRD_EPHEMERAL`). Ensuite, le profil est durable
+  (BOUCHAUD_PROFIL_DURABLE_V1) et les téléchargements vont dans
+  `/home/atelier/Downloads`, sur le grand volume. Journal :
+  `BOUCHAUD_PROFIL_NAVIGATEUR durable=0|1`.
 - **Cache jetable** (BOUCHAUD_PERSIST_CACHE_JETABLE_V1) : la zone persistante
   porte 2048 fichiers et ~64 Mio ; au-delà, la synchronisation échouait pour
   TOUT `/persist` (cookies et réglages compris, `fsync` → `EIO`). Le navigateur

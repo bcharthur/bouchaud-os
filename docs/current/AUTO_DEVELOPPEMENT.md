@@ -8,14 +8,15 @@ RustRover, Rust, Cargo, Git, Node.js, Claude Code et Codex tournent sur le Trigk
 |---|---|---|
 | Volumes signés | RustRover, puis Rust / Node / outils du terminal, puis Claude Code, en blocs de 8 Mio, lus sur le disque à la demande (768 Mio de RAM au plus). L'index SHA-256 est compilé dans le noyau signé : un bloc non conforme n'est jamais servi. | `src/fs/volume_rr.rs`, `tools/paquets/` |
 | Volume « outils » | Claude Code et ses outils de terminal (Python, pip, curl, cc, make, patch, ssh : `tools/paquets/prepare_outils_terminal.sh`, banc `tools/ci/run_outils_terminal.sh`), seul volume qui se met à jour sans refaire l'image : son index est signé (Ed25519, clé que le système reconnaît déjà). | `src/fs/outils_index.rs`, `src/fs/volume_rr.rs` |
-| Atelier durable | `/home/atelier` (dépôts, réglages de l'IDE, sessions) en copie sur écriture sur la partition STATE. Une coupure laisse l'ancien état entier ou le nouveau. | `src/fs/atelier.rs`, `src/fs/atelier_format.rs` |
+| Atelier durable | `/home/atelier` (dépôts, réglages de l'IDE, sessions) en copie sur écriture sur la partition STATE. Une coupure laisse l'ancien état entier ou le nouveau. À partir de 64 Kio, un fichier commis reste sur le disque : ses pages se lisent quand un programme y touche et se rendent quand la mémoire manque ; il ne revient en mémoire que pour être modifié. Sa somme se vérifie en tâche de fond après le montage (`ATELIER_VERIFIE`, `ATELIER_CONTENU_ABIME`). | `src/fs/atelier.rs`, `src/fs/atelier_format.rs` |
+| Applications durables | Les paquets installés par Logiciels vivent dans `/home/atelier/.logiciels` ; au démarrage, `bopkg repose` en refait les liens dans la racine (en mémoire), sans réseau ni réinstallation. Les lanceurs autorisés au JIT (Wine, Java) sont posés en vrais fichiers à leur chemin exact. | `userland/apps/bopkg/bopkg.c`, `src/platform/pc/installation.rs` |
 | Cache de blocs | Les blocs des volumes restent sur STATE : RustRover s'ouvre après un redémarrage sans PC ni réseau. | `src/fs/atelier.rs` |
 | Pont X11 | Fenêtre de RustRover, clavier, souris, molette, presse-papiers partagé avec le bureau. | `userland/apps/xbridge/xbridge.c` |
 | Fermeture | Fermer la fenêtre ou redémarrer laisse jusqu'à 12 s à l'application pour enregistrer, puis l'arrête. Une coupure de courant perd les réglages de l'IDE modifiés depuis le dernier enregistrement (Ctrl+S), jamais le dépôt. | `src/kernel/fermeture.rs` |
 | Connexions | `xdg-open` n'ouvre que les fournisseurs connus, dans un onglet du navigateur déjà connecté s'il sait le faire, sinon dans une fenêtre séparée. | `src/gui/connexion.rs` |
 | Bureau en direct | Voir et piloter le Trigkey depuis le PC. | [PHYSICAL_LAB.md](PHYSICAL_LAB.md#bureau-en-direct) |
 
-Le `target` de Cargo (arbre `CACHEDIR.TAG`) est gardé sur STATE dans la limite d'un huitième de la RAM (1 Gio au plus) pour l'ensemble des arbres étiquetés, car tout l'atelier est relu en mémoire au montage ; au-delà, l'arbre entier reste hors du disque. Hors du disque, donc perdus au redémarrage : `.cache` et la session du navigateur du bureau.
+Le `target` de Cargo (arbre `CACHEDIR.TAG`) est gardé sur STATE dans la limite d'un huitième de la RAM (1 Gio au plus) pour l'ensemble des arbres étiquetés, car les petits fichiers de l'atelier sont relus en mémoire au montage ; au-delà, l'arbre entier reste hors du disque. Hors du disque, donc perdus au redémarrage : `.cache` et la session du navigateur du bureau.
 
 ## Utiliser
 

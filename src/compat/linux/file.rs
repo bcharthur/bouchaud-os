@@ -50,6 +50,7 @@ const S_IFIFO: u32 = 0o10000;
 const S_IFSOCK: u32 = 0o140000;
 const S_IFLNK: u32 = 0o120000;
 const AT_SYMLINK_NOFOLLOW: u32 = 0x100;
+const AT_EMPTY_PATH: u32 = 0x1000;
 
 /// Le type d'un noeud, pour `st_mode`.
 fn type_du_noeud(kind: NodeKind) -> u32 {
@@ -885,7 +886,7 @@ fn ecrit_octets_interne(fd: i32, data: &[u8], verrou_tenu: bool) -> i64 {
             }
         }
         FdKind::File(node) => {
-            if backing::is_disk_backed(node) {
+            if !crate::fs::atelier::rend_modifiable(node) {
                 return -errno::EROFS;
             }
             // Le gros verrou ne protegeait plus ici que le RAMFS, qui a
@@ -1353,7 +1354,7 @@ pub fn sys_pwrite(fd: i32, buffer: u64, count: usize, offset: i64) -> i64 {
     };
     match kind {
         FdKind::File(node) => {
-            if backing::is_disk_backed(node) {
+            if !crate::fs::atelier::rend_modifiable(node) {
                 return -errno::EROFS;
             }
             // BOUCHAUD_MEMFD_CREUX_ATOMIQUE_V1 : le mode creux se juge SOUS le
@@ -1647,6 +1648,10 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
     // aller a un autre fichier -- que O_TRUNC viderait. L'attente d'une
     // eviction (`ouvre`) interdit de prendre la reference sous `fs()`.
     let _reference = crate::kernel::partage::reference(node);
+    if matches!(flags & O_ACCMODE, O_WRONLY | O_RDWR) || flags & O_TRUNC != 0 {
+        // Un refus (fichier du systeme) se dit plus bas, dans l'ordre de Linux.
+        let _ = crate::fs::atelier::rend_modifiable(node);
+    }
 
     // `Vfs` se rend avant de prendre `FdTable` : l'ordre des rangs va de la
     // table des descripteurs vers le systeme de fichiers, et `insert` ci-dessous
@@ -2313,7 +2318,6 @@ fn statx_depuis_stat(stat: &[u8; 144]) -> [u8; 256] {
 
 /// `newfstatat`.
 pub fn sys_newfstatat(dirfd: i32, path_addr: u64, out: u64, flags: u32) -> i64 {
-    const AT_EMPTY_PATH: u32 = 0x1000;
     let path = match crate::kernel::abi::resolve_user_path(path_addr) {
         Some(path) => path,
         None if flags & AT_EMPTY_PATH != 0 => String::new(),
@@ -2450,7 +2454,6 @@ pub fn sys_faccessat(dirfd: i32, path_addr: u64, _mode: u32) -> i64 {
 /// mutation et conserver la politique de changement de metadonnees.
 pub fn sys_utimensat(dirfd: i32, path_addr: u64, times: u64, flags: u32) -> i64 {
     use crate::kernel::security::{filesystem::Mutation, policy, Capabilities};
-    const AT_EMPTY_PATH: u32 = 0x1000;
     const NOW: u64 = (1 << 30) - 1;
     const OMIT: u64 = NOW - 1;
     if flags & !(AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW) != 0 || (path_addr == 0 && flags != 0) {
@@ -2541,11 +2544,57 @@ pub fn sys_chmod(path_addr: u64, mode: u32) -> i64 {
     }
 }
 
+/// L'objet que designent `fchmodat` et `fchownat`. Un chemin vide avec
+/// `AT_EMPTY_PATH` est le descripteur lui-meme (`None`).
+fn cible_at(dirfd: i32, path_addr: u64, flags: u32) -> Result<Option<String>, i64> {
+    if flags & !(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH) != 0 {
+        return Err(-errno::EINVAL);
+    }
+    let brut = crate::kernel::abi::resolve_user_path(path_addr).ok_or(-errno::EFAULT)?;
+    if brut.is_empty() {
+        return if flags & AT_EMPTY_PATH != 0 { Ok(None) } else { Err(-errno::ENOENT) };
+    }
+    absolute_at(dirfd, &brut, flags & AT_SYMLINK_NOFOLLOW == 0).map(Some)
+}
+
+/// `fchmodat` et `fchmodat2`. `tar` s'en sert pour chaque dossier deplie.
+pub fn sys_fchmodat(dirfd: i32, path_addr: u64, mode: u32, flags: u32) -> i64 {
+    use crate::kernel::security::filesystem::Mutation;
+    let path = match cible_at(dirfd, path_addr, flags) {
+        Ok(Some(path)) => path,
+        Ok(None) => return sys_fchmod(dirfd, mode),
+        Err(code) => return code,
+    };
+    if let Err(code) = security_recheck_mutation(&path, Mutation::Chmod, "fs-fchmodat-backend") {
+        return code;
+    }
+    let mut fs = ramfs::fs();
+    let Some(node) = fs.resolve(&path, 0) else { return -errno::ENOENT };
+    if fs.nodes[node].kind == ramfs::NodeKind::Lien {
+        return -errno::ENOTSUP; // un lien n'a pas de droits a lui
+    }
+    fs.nodes[node].mode = (mode & 0o7777) as u16;
+    fs.note_durable(node);
+    0
+}
+
+/// `fchownat` : la porte a deja refuse tout vrai changement a qui n'en a pas le
+/// droit. Comme `chown`, il ne deplace pas la propriete : tous les programmes
+/// ont le meme utilisateur.
+pub fn sys_fchownat(dirfd: i32, path_addr: u64, flags: u32) -> i64 {
+    match cible_at(dirfd, path_addr, flags) {
+        Ok(Some(path)) if ramfs::fs().resolve(&path, 0).is_none() => -errno::ENOENT,
+        Ok(None) if genre_du_fd(dirfd).is_none() => -errno::EBADF,
+        Ok(_) => 0,
+        Err(code) => code,
+    }
+}
+
 /// `fchmod` : idem sur un descripteur de fichier (l'editeur de liens GNU s'en sert
 /// pour rendre son executable executable).
 pub fn sys_fchmod(fd: i32, mode: u32) -> i64 {
     match genre_du_fd(fd) {
-        Some(FdKind::File(node)) => { let mut fs = ramfs::fs(); fs.nodes[node].mode = (mode & 0o7777) as u16; fs.note_durable(node); 0 }
+        Some(FdKind::File(node) | FdKind::Dir(node)) => { let mut fs = ramfs::fs(); fs.nodes[node].mode = (mode & 0o7777) as u16; fs.note_durable(node); 0 }
         Some(_) => 0,
         None => -errno::EBADF,
     }
@@ -2938,7 +2987,7 @@ pub fn sys_unlinkat(dirfd: i32, path_addr: u64, flags: u32) -> i64 {
     let mut fs = ramfs::fs();
     match fs.resolve(&path, 0) {
         Some(node) if node != 0 => {
-            if backing::is_disk_backed(node) {
+            if backing::est_systeme(node) {
                 return -errno::EROFS;
             }
             // BOUCHAUD_RMDIR_V1 : la semantique POSIX de `AT_REMOVEDIR`. Le
@@ -3024,7 +3073,7 @@ pub fn sys_renameat2(olddirfd: i32, from_addr: u64, newdirfd: i32, to_addr: u64,
     let decrit = |fs: &ramfs::FileSystem, i: usize| Noeud {
         genre: if fs.nodes[i].kind == NodeKind::Dir { Genre::Dossier } else { Genre::Fichier },
         racine: i == 0,
-        disque: backing::is_disk_backed(i),
+        disque: backing::est_systeme(i),
         vide: fs.nodes[i].kind != NodeKind::Dir || fs.is_empty_dir(i),
     };
     // `x` est-il `ancetre`, ou l'un de ses descendants ? Borne par la taille de
@@ -3149,10 +3198,10 @@ pub fn sys_truncate(path_addr: u64, length: u64) -> i64 {
     if fs.nodes[node].kind != NodeKind::File {
         return -errno::EISDIR;
     }
-    if backing::is_disk_backed(node) {
+    drop(fs);
+    if !crate::fs::atelier::rend_modifiable(node) {
         return -errno::EROFS;
     }
-    drop(fs);
     retaille(node, length as usize)
 }
 
@@ -3166,7 +3215,7 @@ pub fn sys_ftruncate(fd: i32, length: usize) -> i64 {
         },
         None => return -errno::EBADF,
     };
-    if backing::is_disk_backed(node) {
+    if !crate::fs::atelier::rend_modifiable(node) {
         return -errno::EROFS;
     }
     retaille(node, length)
@@ -3935,6 +3984,7 @@ fn etat_pair(fd: i32) -> u32 {
         FdKind::Pipe(state, true) if state.lock().writers == 0 => POLLHUP,
         FdKind::Pipe(state, false) if state.lock().readers == 0 => POLLHUP | POLLERR,
         FdKind::SocketPair(_, outbox) if outbox.lock().lecteurs == 0 => POLLHUP | POLLERR,
+        FdKind::Socket(state) if crate::kernel::abi::net::socket_en_erreur(&state) => POLLHUP | POLLERR,
         _ => 0,
     }
 }

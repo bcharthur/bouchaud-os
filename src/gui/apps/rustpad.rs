@@ -11,6 +11,7 @@
 //!   - Haut/Bas        : fait défiler l'affichage
 //!   - Ctrl (touche C) : efface le code (reset)
 
+use crate::gui::atelier::{composants as c, reglages, theme::Apparence};
 use crate::gui::framebuffer as fb;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -18,22 +19,17 @@ use alloc::vec::Vec;
 
 // ─── Couleurs ─────────────────────────────────────────────────────────────────
 
-const BG_CODE:    u32 = 0x0d1117;   // fond éditeur (GitHub dark)
-const BG_OUTPUT:  u32 = 0x161b22;   // fond sortie
-const BG_TOOLBAR: u32 = 0x21262d;   // barre outil
-const C_KEYWORD:  u32 = 0xff7b72;   // rouge (mots-clés)
-const C_STRING:   u32 = 0xa5d6ff;   // bleu clair (chaînes)
-const C_COMMENT:  u32 = 0x8b949e;   // gris (commentaires)
-const C_MACRO:    u32 = 0xd2a8ff;   // violet (macros)
-const C_NUMBER:   u32 = 0x79c0ff;   // bleu (nombres)
-const C_DEFAULT:  u32 = 0xe6edf3;   // blanc cassé (texte normal)
-const C_LINE_NUM: u32 = 0x484f58;   // numéros de ligne
-const C_CURSOR:   u32 = 0x388bfd;   // curseur
-const C_OUTPUT:   u32 = 0x3fb950;   // sortie standard (vert)
-const C_ERROR:    u32 = 0xf85149;   // erreur (rouge)
-const C_RUN_BTN:  u32 = 0x238636;   // bouton Run
-const C_RUN_LBL:  u32 = 0xffffff;
-const C_RESET:    u32 = 0x6e7681;
+/// Teintes de la coloration syntaxique, lisibles sur le fond de l'apparence.
+struct Syntaxe { mot_cle: u32, chaine: u32, commentaire: u32, macro_: u32, nombre: u32, defaut: u32 }
+
+const SYNTAXE_SOMBRE: Syntaxe = Syntaxe { mot_cle: 0xff7ab2, chaine: 0xff8170, commentaire: 0x7f8c98,
+    macro_: 0xd0a8ff, nombre: 0xd9c97c, defaut: 0xf5f5f7 };
+const SYNTAXE_CLAIRE: Syntaxe = Syntaxe { mot_cle: 0xad3da4, chaine: 0xd12f1b, commentaire: 0x707f8c,
+    macro_: 0x703daa, nombre: 0x272ad8, defaut: 0x1d1d1f };
+
+fn syntaxe() -> &'static Syntaxe {
+    if reglages::apparence() == Apparence::Sombre { &SYNTAXE_SOMBRE } else { &SYNTAXE_CLAIRE }
+}
 
 // ─── Programme Hello World par défaut ────────────────────────────────────────
 
@@ -121,46 +117,42 @@ impl RustpadState {
 
 // ─── Rendu ────────────────────────────────────────────────────────────────────
 
+/// Boutons de la barre : (abscisse, largeur), communs au dessin et au clic.
+const EXECUTER: (usize, usize) = (10, 104);
+const EFFACER: (usize, usize) = (122, 104);
+
 pub(crate) fn draw(st: &RustpadState, bx: usize, by: usize, bw: usize, bh: usize) {
-    if bw < 20 || bh < 20 { return; }
+    if bw < 20 || bh < c::BARRE_H + 20 { return; }
+    let edition = st.mode == RustpadMode::Edit;
+    c::barre(bx, by, bw, c::BARRE_H, false);
+    let y = by + (c::BARRE_H - c::BOUTON_H) / 2;
+    c::bouton(bx + EXECUTER.0, y, EXECUTER.1, c::BOUTON_H,
+        if edition { "Exécuter" } else { "Modifier" }, c::Style::Principal);
+    c::bouton(bx + EFFACER.0, y, EFFACER.1, c::BOUTON_H, "Exemple", c::Style::Normal);
+    c::texte_droite(bx + bw - 14, y + 6,
+        if edition { "Tab : exécuter" } else { "Entrée : revenir au code" },
+        reglages::palette().encre_tenue, false);
 
-    // ── Barre d'outils ──────────────────────────────────────────────────────
-    let tb_h = 28usize;
-    fb::fill_rect_rgb(bx, by, bw, tb_h, BG_TOOLBAR);
+    let (cy, ch) = (by + c::BARRE_H, bh - c::BARRE_H);
+    if edition { draw_editor(st, bx, cy, bw, ch); } else { draw_output(st, bx, cy, bw, ch); }
+}
 
-    // Bouton Run ▶
-    let btn_w = 78usize;
-    let btn_x = bx + 4;
-    let btn_y = by + 3;
-    fb::fill_rect_rgb(btn_x, btn_y, btn_w, 22, C_RUN_BTN);
-    fb::draw_text_prop(btn_x + 8, btn_y + 3, "Tab = Run", C_RUN_LBL, 13.0, true);
-
-    // Bouton Reset
-    let rst_x = btn_x + btn_w + 6;
-    fb::fill_rect_rgb(rst_x, btn_y, 76, 22, C_RESET);
-    fb::draw_text_prop(rst_x + 8, btn_y + 3, "C = Reset", C_DEFAULT, 13.0, false);
-
-    // Label mode
-    let mode_lbl = if st.mode == RustpadMode::Edit { "EDITION" } else { "SORTIE" };
-    let mode_w = fb::text_width(mode_lbl, 13.0, true);
-    fb::draw_text_prop(bx + bw.saturating_sub(mode_w + 10), btn_y + 3, mode_lbl, C_COMMENT, 13.0, true);
-
-    // Séparateur
-    let sep_y = by + tb_h;
-    fb::fill_rect_rgb(bx, sep_y, bw, 1, 0x30363d);
-
-    let content_y = sep_y + 1;
-    let content_h = bh.saturating_sub(tb_h + 1);
-
-    if st.mode == RustpadMode::Edit {
-        draw_editor(st, bx, content_y, bw, content_h);
-    } else {
-        draw_output(st, bx, content_y, bw, content_h);
+/// Clic dans la fenetre, en coordonnees de la zone utile.
+pub(crate) fn clic(st: &mut RustpadState, x: i32, y: i32) {
+    if x < 0 || y < 0 || y as usize >= c::BARRE_H { return; }
+    let dans = |b: (usize, usize)| (b.0..b.0 + b.1).contains(&(x as usize));
+    if dans(EXECUTER) {
+        if st.mode == RustpadMode::Edit { st.run_code(); }
+        else { st.mode = RustpadMode::Edit; st.scroll = 0; }
+    } else if dans(EFFACER) {
+        st.reset();
     }
 }
 
 fn draw_editor(st: &RustpadState, bx: usize, by: usize, bw: usize, bh: usize) {
-    fb::fill_rect_rgb(bx, by, bw, bh, BG_CODE);
+    let p = reglages::palette();
+    fb::fill_rect_rgb(bx, by, bw, bh, p.contenu);
+    let (by, bh) = (by + 6, bh.saturating_sub(6));
 
     let char_h = 17usize;
     let line_num_w = 46usize;
@@ -181,7 +173,7 @@ fn draw_editor(st: &RustpadState, bx: usize, by: usize, bw: usize, bh: usize) {
         // Numéro de ligne
         if line_idx < 9999 {
             let num_str = fmt_line_num(line_idx + 1);
-            fb::draw_text_prop(bx + 4, yy, &num_str, C_LINE_NUM, 13.0, false);
+            fb::draw_text_prop(bx + 4, yy, &num_str, p.encre_tenue, 13.0, false);
         }
 
         // Contenu
@@ -200,13 +192,14 @@ fn draw_editor(st: &RustpadState, bx: usize, by: usize, bw: usize, bh: usize) {
         if line_idx == st.code_lines.len() {
             let visible = crate::gui::window::clip(line, cols.saturating_sub(1));
             let cx = code_x + fb::text_width(visible, 13.0, false);
-            fb::fill_rect_rgb(cx, yy + 1, 2, 14, C_CURSOR);
+            fb::fill_rect_rgb(cx, yy + 1, 2, 14, p.accent);
         }
     }
 }
 
 fn draw_output(st: &RustpadState, bx: usize, by: usize, bw: usize, bh: usize) {
-    fb::fill_rect_rgb(bx, by, bw, bh, BG_OUTPUT);
+    let p = reglages::palette();
+    fb::fill_rect_rgb(bx, by, bw, bh, p.contenu);
 
     let char_h = 17usize;
     let cols = (bw / 7).max(1);
@@ -214,25 +207,18 @@ fn draw_output(st: &RustpadState, bx: usize, by: usize, bw: usize, bh: usize) {
     let scroll = st.scroll.max(0) as usize;
 
     // En-tête
-    fb::draw_text_prop(bx + 4, by + 1, "Sortie du programme", C_COMMENT, 13.0, true);
-    let content_y = by + char_h + 2;
+    c::texte(bx + 14, by + 8, "Sortie du programme", p.encre_douce, true);
+    let content_y = by + char_h + 14;
     let visible = visible.saturating_sub(2);
-
-    let color = if st.has_error { C_ERROR } else { C_OUTPUT };
 
     for row in 0..visible {
         let idx = scroll + row;
         if idx >= st.output.len() { break; }
         let yy = content_y + row * char_h;
         let line = &st.output[idx];
-        let col = if line.starts_with("Erreur") { C_ERROR } else { color };
-        let clipped = if line.len() > cols { &line[..cols] } else { line.as_str() };
-        fb::draw_text_prop(bx + 4, yy, clipped, col, 13.0, false);
+        let col = if st.has_error && line.starts_with("Erreur") { p.danger } else { p.encre };
+        fb::draw_text_prop(bx + 14, yy, crate::gui::window::clip(line, cols), col, 13.0, false);
     }
-
-    // Indicateur "Entrée = retour à l'édition"
-    let hint_y = by + bh.saturating_sub(18);
-    fb::draw_text_prop(bx + 4, hint_y, "Entree = retour a l'edition", C_COMMENT, 13.0, false);
 }
 
 // ─── Coloration syntaxique ────────────────────────────────────────────────────
@@ -248,7 +234,7 @@ fn draw_highlighted_line(line: &str, x: usize, y: usize, cols: usize) {
         if i + 1 < b.len() && b[i] == b'/' && b[i+1] == b'/' {
             let rest = &line[i..];
             let trunc = rest.len().min((cols - (cx - x) / 7) * 4);
-            fb::draw_text_prop(cx, y, &rest[..trunc.min(rest.len())], C_COMMENT, 13.0, false);
+            fb::draw_text_prop(cx, y, &rest[..trunc.min(rest.len())], syntaxe().commentaire, 13.0, false);
             break;
         }
         // Chaîne littérale
@@ -258,7 +244,7 @@ fn draw_highlighted_line(line: &str, x: usize, y: usize, cols: usize) {
             if i < b.len() { i += 1; }
             let s = &line[start..i.min(line.len())];
             let trunc = s.len().min((cols - (cx - x) / 7) * 4);
-            cx = fb::draw_text_prop(cx, y, &s[..trunc.min(s.len())], C_STRING, 13.0, false);
+            cx = fb::draw_text_prop(cx, y, &s[..trunc.min(s.len())], syntaxe().chaine, 13.0, false);
             continue;
         }
         // Identifiant / mot-clé / macro
@@ -268,7 +254,7 @@ fn draw_highlighted_line(line: &str, x: usize, y: usize, cols: usize) {
             let is_macro = i < b.len() && b[i] == b'!';
             if is_macro { i += 1; }
             let word = &line[start..i.min(line.len())];
-            let color = if is_macro { C_MACRO }
+            let color = if is_macro { syntaxe().macro_ }
                 else { keyword_color(if is_macro { &word[..word.len()-1] } else { word }) };
             let trunc = word.len().min((cols - (cx - x) / 7) * 4);
             cx = fb::draw_text_prop(cx, y, &word[..trunc.min(word.len())], color, 13.0, false);
@@ -280,14 +266,14 @@ fn draw_highlighted_line(line: &str, x: usize, y: usize, cols: usize) {
             while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'.') { i += 1; }
             let word = &line[start..i.min(line.len())];
             let trunc = word.len().min((cols - (cx - x) / 7) * 4);
-            cx = fb::draw_text_prop(cx, y, &word[..trunc.min(word.len())], C_NUMBER, 13.0, false);
+            cx = fb::draw_text_prop(cx, y, &word[..trunc.min(word.len())], syntaxe().nombre, 13.0, false);
             continue;
         }
         // Caractère quelconque
         let ch = b[i] as char;
         let mut tmp = [0u8; 4];
         let s = ch.encode_utf8(&mut tmp);
-        cx = fb::draw_text_prop(cx, y, s, C_DEFAULT, 13.0, false);
+        cx = fb::draw_text_prop(cx, y, s, syntaxe().defaut, 13.0, false);
         i += 1;
     }
 }
@@ -297,9 +283,9 @@ fn keyword_color(word: &str) -> u32 {
         "fn" | "let" | "mut" | "if" | "else" | "while" | "for" | "in" | "return" |
         "break" | "continue" | "loop" | "pub" | "use" | "struct" | "impl" | "mod" |
         "match" | "enum" | "type" | "trait" | "where" | "self" | "Self" |
-        "const" | "static" | "async" | "await" | "move" | "ref" | "dyn" | "as" => C_KEYWORD,
-        "true" | "false" => C_NUMBER,
-        _ => C_DEFAULT,
+        "const" | "static" | "async" | "await" | "move" | "ref" | "dyn" | "as" => syntaxe().mot_cle,
+        "true" | "false" => syntaxe().nombre,
+        _ => syntaxe().defaut,
     }
 }
 

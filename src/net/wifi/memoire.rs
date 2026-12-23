@@ -9,10 +9,11 @@ use core::fmt::Write;
 
 const ENTETE: &str = "bouchaud-wifi/1";
 
-pub fn encode(ssid: &[u8], pmk: &[u8; 32]) -> String {
+/// `pmk` absente : reseau ouvert, la ligne reste vide.
+pub fn encode(ssid: &[u8], pmk: Option<&[u8; 32]>) -> String {
     let mut s = String::from(ENTETE);
     s.push('\n');
-    for champ in [ssid, &pmk[..]] {
+    for champ in [ssid, pmk.map_or(&[][..], |p| &p[..])] {
         for o in champ {
             let _ = write!(s, "{:02x}", o);
         }
@@ -29,12 +30,15 @@ fn hexa(t: &str) -> Option<Vec<u8>> {
 }
 
 /// `(ssid, pmk)`, ou `None` pour un fichier absent, tronque ou etranger.
-pub fn decode(texte: &[u8]) -> Option<(Vec<u8>, [u8; 32])> {
+pub fn decode(texte: &[u8]) -> Option<(Vec<u8>, Option<[u8; 32]>)> {
     let mut l = core::str::from_utf8(texte).ok()?.lines();
     if l.next()? != ENTETE {
         return None;
     }
     let ssid = hexa(l.next()?)?;
-    let pmk: [u8; 32] = hexa(l.next()?)?.try_into().ok()?;
+    let pmk = match hexa(l.next()?)? {
+        vide if vide.is_empty() => None,
+        cle => Some(cle.try_into().ok()?),
+    };
     (!ssid.is_empty() && ssid.len() <= 32).then_some((ssid, pmk))
 }

@@ -769,6 +769,7 @@ fn le_genre_vient_de_l_extension_et_un_dossier_reste_un_dossier() {
     assert_eq!(fichiers::genre("main.rs", false), Genre::Code);
     assert_eq!(fichiers::genre("a.tar", false), Genre::Archive);
     assert_eq!(fichiers::genre("init.elf", false), Genre::Executable);
+    assert_eq!(fichiers::genre("Jeu.AppImage", false), Genre::Executable);
     assert_eq!(fichiers::genre("README", false), Genre::Fichier);
     assert_eq!(fichiers::genre(".profile", false), Genre::Fichier, "point initial : pas d'extension");
     assert_eq!(fichiers::genre("fin.", false), Genre::Fichier);

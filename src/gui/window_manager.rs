@@ -748,6 +748,20 @@ fn boucle() {
     let mut widgets_visuels: Option<Client> = None;
     let mut widgets_visuels_tente = false;
     let mut wins: Vec<Win> = Vec::new();
+    // BOUCHAUD_ATELIER_ACCUEIL_V1 : le bureau prend sa place.
+    if fb::width() != 0 {
+        widgets_visuels_tente = true;
+        widgets_visuels = crate::gui::visuels_widgets::lance(home);
+        let (b, d) = (barre_haute_rect(), window::agencement_dock(&wins, -1, -1).empreinte(fb::height() as u32));
+        crate::gui::accueil::arrivee(
+            (b.x, b.y, b.largeur as i32, b.hauteur as i32), (d.x, d.y, d.w, d.h),
+            &|| widgets::draw_barre_haute(&wins, false, false, -1, -1),
+            &|| widgets::draw_taskbar(&wins, false, -1, -1),
+            || match widgets_visuels.as_mut() {
+                Some(client) => { crate::gui::visuels_widgets::pompe(client); crate::gui::visuels_widgets::prets() }
+                None => true,
+            });
+    }
     #[cfg(volume_rr)]
     let mut pont_rr = None;
     let mut menu_open = false;
@@ -1981,6 +1995,7 @@ fn boucle() {
                         // SDL des applications du terminal doit dessiner dans Xvfb.
                         String::from("SDL_VIDEODRIVER=x11"),
                         String::from("SDL_RENDER_DRIVER=software"),
+                        String::from("BO_XBRIDGE_NOM=RustRover"),
                         String::from("BO_XBRIDGE_CMD=/usr/lib/jvm/java-25-openjdk/bin/java -Xshare:off -Xmx1g -Djava.awt.headless=false -Dsun.java2d.opengl=false @/rustrover.args"),
                     ];
                     if lance_application_zone_env(&mut wins, home, &mut degats, CHEMIN_XBRIDGE,
@@ -2002,8 +2017,8 @@ fn boucle() {
             sale = true;
         } else if let Some(cmd) = demande_x11 {
             if cmd.starts_with("/usr/bin/") && !cmd.contains("..") && !cmd.contains(' ') {
-                let nom = alloc::string::String::from(cmd.rsplit('/').next().unwrap_or("logiciel"));
-                let env = [alloc::format!("BO_XBRIDGE_CMD={}", cmd)];
+                let nom = nom_affiche(&cmd);
+                let env = [alloc::format!("BO_XBRIDGE_CMD={}", cmd), alloc::format!("BO_XBRIDGE_NOM={}", nom)];
                 lance_application_zone_env(&mut wins, home, &mut degats, CHEMIN_XBRIDGE, &nom, (800, 540), &env);
                 sale = true;
             } else {
@@ -2018,6 +2033,20 @@ fn boucle() {
         // fichier dans Notes.
         if let Some(chemin) = apps::prends_demande_notes() {
             ouvre_dans_notes(&mut wins, home, &mut degats, &chemin);
+            sale = true;
+        }
+        if apps::prends_demande_logiciels() {
+            match wins.iter().position(|w| w.app.client().is_some_and(|c| c.image == CHEMIN_LOGICIELS)) {
+                Some(i) => {
+                    if wins[i].min {
+                        let id = wins[i].id;
+                        route_window_command(&mut wins[i], crate::gui::windowing::WindowCommand::Restore(id));
+                    }
+                    remonte_fenetre(&mut wins, i);
+                }
+                None => ouvre_app_integree(&mut wins, home, &mut degats, window::KIND_LOGICIELS, &mut spawn_n),
+            }
+            degats.tout();
             sale = true;
         }
 
@@ -2210,10 +2239,8 @@ fn boucle() {
                 // Le fond que le GPU ne peint plus : l'image du bureau ne l'a pas.
                 let fond_avant = fond_gpu;
                 fond_gpu.1 = crate::gui::atelier::fond::confie_au_gpu(
-                    calques.iter().filter(|c| c.element != Element::Fond).map(|c| {
-                        let b = c.bornes_dessin;
-                        crate::drivers::composition_gpu::R::neuf(b.x, b.y, b.largeur as i32, b.hauteur as i32)
-                    }), &mut fond_gpu.0, fond_n != 0);
+                    calques.iter().filter(|c| !matches!(c.element, Element::Fond | Element::Widget)).map(en_r),
+                    calques.iter().find(|c| c.element == Element::Widget).map(en_r), &mut fond_gpu.0, fond_n != 0);
                 for z in &fond_avant.0[..fond_avant.1] {
                     let mut reste = [crate::drivers::composition_gpu::R::default(); 64];
                     let n = crate::drivers::composition_gpu::soustrait(*z, &fond_gpu.0[..fond_gpu.1], &mut reste)
@@ -2546,6 +2573,11 @@ fn boucle() {
     crate::gui::atelier::effets::oublie_tout();
     fb::leave();
     crate::serial_println!("[gui] window manager ferme");
+}
+
+fn en_r(c: &Calque) -> crate::drivers::composition_gpu::R {
+    let b = c.bornes_dessin;
+    crate::drivers::composition_gpu::R::neuf(b.x, b.y, b.largeur as i32, b.hauteur as i32)
 }
 
 /// `zones` moins ce que le GPU peint : la part du processeur.
@@ -3025,6 +3057,35 @@ fn ferme_trame(
     repli
 }
 
+/// BOUCHAUD_FENETRE_A_LA_TAILLE_V1 : une fenetre prend la taille que son
+/// programme propose, centree sur l'ancienne. Jamais si la personne l'a agrandie,
+/// ancree ou retaillee : son choix prime, definitivement.
+fn accorde_taille(w: &mut Win) -> bool {
+    let normale = w.window.placement == crate::gui::windowing::WindowPlacement::Normal && !w.window.min;
+    let zone = zone_utile(w);
+    let Some(client) = w.app.client_mut() else { return false };
+    let Some((l, h)) = client.taille_demandee.take() else { return false };
+    let actuelle = (zone.largeur.max(0) as u32, zone.hauteur.max(0) as u32);
+    if !normale || client.taille_accordee.is_some_and(|a| a != actuelle) {
+        return false;
+    }
+    let travail = window::zone_de_travail();
+    let (max_l, max_h) = window::zone_maximale();
+    let place = travail.height.saturating_sub(TITLE_H as u32).min(max_h as u32);
+    let (l, h) = (l.clamp(320, (travail.width).min(max_l as u32).max(320)), h.clamp(200, place.max(200)));
+    let (nl, nh) = window::fenetre_pour_zone(l as i32, h as i32);
+    let (vl, vh) = (w.window.w, w.window.h);
+    let bas = travail.y + travail.height as i32;
+    let x = (w.window.x + (vl - nl) / 2).clamp(0, (travail.width as i32 - nl).max(0));
+    let y = (w.window.y + (vh - nh) / 3).clamp(travail.y, (bas - nh).max(travail.y));
+    w.window.set_rect(crate::gui::windowing::Rect::new(x, y, nl as u32, nh as u32));
+    let accordee = zone_utile(w);
+    if let Some(client) = w.app.client_mut() {
+        client.taille_accordee = Some((accordee.largeur.max(0) as u32, accordee.hauteur.max(0) as u32));
+    }
+    true
+}
+
 fn pompe_clients(wins: &mut Vec<Win>, recompose_aveugle: bool,
     degats_routes: &mut Vec<Rect>, degats: &mut Degats) -> (Rect, bool, bool) {
     let mut degat_ecran = Rect::default();
@@ -3044,6 +3105,10 @@ fn pompe_clients(wins: &mut Vec<Win>, recompose_aveugle: bool,
     // la fenetre qui est lue, pas l'intention de celui qui l'a bougee.
     let focus = crate::gui::widgets::indice_focus(wins);
     for (index, w) in wins.iter_mut().enumerate() {
+        if accorde_taille(w) {
+            // L'ancien cadre, le neuf et leurs ombres.
+            degats.tout();
+        }
         let zone_fenetre = zone_utile(w);
         let visible = !w.window.min;
         let a_le_focus = focus == Some(index);
@@ -3420,6 +3485,16 @@ fn applique_reglage(reglage: crate::gui::visuels_centre::Reglage) -> bool {
             crate::serial_println!("BOUCHAUD_VISUELS_REGLAGE volume={}", crate::drivers::ac97::volume());
             false
         }
+        Reglage::Muet(m) => {
+            crate::drivers::ac97::regle_muet(m);
+            crate::serial_println!("BOUCHAUD_VISUELS_REGLAGE muet={}", m as u8);
+            false
+        }
+        Reglage::Sortie(choix) => {
+            let ok = crate::drivers::hda::selection(choix);
+            crate::serial_println!("BOUCHAUD_VISUELS_REGLAGE sortie={} ok={}", choix.unwrap_or(0), ok as u8);
+            false
+        }
         Reglage::Radio(n) => {
             let lancee = crate::drivers::radio_pilotage::lance(n);
             crate::serial_println!("BOUCHAUD_VISUELS_REGLAGE radio={} lancee={}", n, lancee as u8);
@@ -3486,7 +3561,7 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
     let ring3 = match kind {
         window::KIND_LOGICIELS => Some((CHEMIN_LOGICIELS, "Logiciels", (640, 440))),
         window::KIND_NOTES => Some((CHEMIN_NOTES, "Bouchaud Notes", ZONE_NOTES)),
-        window::KIND_JOURNAL => Some((CHEMIN_JOURNAL, "Journal \u{2014} TOUT", ZONE_JOURNAL)),
+        window::KIND_JOURNAL => Some((CHEMIN_JOURNAL, "Journal", ZONE_JOURNAL)),
         window::KIND_TACHES => Some((CHEMIN_TACHES, "Gestionnaire de tâches", (760, 480))),
         window::KIND_OSI => Some((CHEMIN_OSI, "Tableau OSI", (1080, 700))),
         window::KIND_MONITEUR => Some((CHEMIN_MONITEUR, "Moniteur système", (760, 540))),
@@ -3547,6 +3622,18 @@ fn lance_application_zone_env(wins: &mut Vec<Win>, cwd: usize, degats: &mut Dega
         }
     }
     true
+}
+
+/// `/usr/bin/app-putty` s'affiche « Putty » ; un nom qui porte deja une capitale
+/// (`mGBA`) reste tel quel.
+fn nom_affiche(commande: &str) -> String {
+    let nom = commande.rsplit('/').next().unwrap_or(commande);
+    let nom = nom.strip_prefix("app-").unwrap_or(nom);
+    if nom.bytes().any(|c| c.is_ascii_uppercase()) {
+        return String::from(nom);
+    }
+    let mut lettres = nom.chars();
+    lettres.next().map_or_else(String::new, |c| c.to_uppercase().chain(lettres).collect())
 }
 
 /// DOOM: autre application ring3, independante du navigateur et du service.

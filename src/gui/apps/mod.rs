@@ -57,6 +57,17 @@ pub(crate) fn prends_demande_notes() -> Option<alloc::string::String> {
     DEMANDE_NOTES.lock().take()
 }
 
+/// Un programme telecharge s'installe dans Logiciels, qui en montre la liste.
+static DEMANDE_LOGICIELS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn demande_logiciels() {
+    DEMANDE_LOGICIELS.store(true, core::sync::atomic::Ordering::Release);
+}
+
+pub(crate) fn prends_demande_logiciels() -> bool {
+    DEMANDE_LOGICIELS.swap(false, core::sync::atomic::Ordering::AcqRel)
+}
+
 // ── Clavier ───────────────────────────────────────────────────────────────────
 
 /// Transmet une touche à l'application de la fenêtre active.
@@ -145,6 +156,10 @@ pub(crate) fn app_click(w: &mut Win, mx: i32, my: i32, _home: usize) {
 
     let window_x = w.window.x;
     let window_y = w.window.y;
+    if let App::Rustpad { state } = &mut w.app {
+        rustpad::clic(state, mx - window_x - 3, my - window_y - TITLE_H - 2);
+        return;
+    }
     if let App::Files { cur, scroll, selected, history, ui } = &mut w.app {
         let (bw, bh) = zone_files(win_w, win_h);
         let bx = window_x + 3;

@@ -68,6 +68,10 @@ pub const CHMOD: u64 = 90;
 pub const FCHMOD: u64 = 91;
 pub const CHOWN: u64 = 92;
 pub const FCHOWN: u64 = 93;
+pub const LCHOWN: u64 = 94;
+pub const FCHOWNAT: u64 = 260;
+pub const FCHMODAT: u64 = 268;
+pub const FCHMODAT2: u64 = 452;
 pub const UMASK: u64 = 95;
 pub const GETTIMEOFDAY: u64 = 96;
 pub const GETRLIMIT: u64 = 97;
@@ -162,6 +166,11 @@ pub const RSEQ: u64 = 334;
 /// multi-processus : un descripteur sans nom, mappable en `MAP_SHARED`, et
 /// transmissible a un autre processus par `SCM_RIGHTS`.
 pub const MEMFD_CREATE: u64 = 319;
+/// Memoire partagee System V (`shm.rs`).
+pub const SHMGET: u64 = 29;
+pub const SHMAT: u64 = 30;
+pub const SHMCTL: u64 = 31;
+pub const SHMDT: u64 = 67;
 pub const STATFS: u64 = 137;
 pub const FSTATFS: u64 = 138;
 pub const UTIMENSAT: u64 = 280;
@@ -344,6 +353,10 @@ pub fn name(number: u64) -> &'static str {
         MSYNC => "msync",
         SYNC => "sync",
         MEMFD_CREATE => "memfd_create",
+        SHMGET => "shmget",
+        SHMAT => "shmat",
+        SHMCTL => "shmctl",
+        SHMDT => "shmdt",
         STATFS => "statfs",
         FSTATFS => "fstatfs",
         UTIMENSAT => "utimensat",
@@ -362,6 +375,10 @@ pub fn name(number: u64) -> &'static str {
         FCHMOD => "fchmod",
         CHOWN => "chown",
         FCHOWN => "fchown",
+        LCHOWN => "lchown",
+        FCHOWNAT => "fchownat",
+        FCHMODAT => "fchmodat",
+        FCHMODAT2 => "fchmodat2",
         UMASK => "umask",
         TIMES => "times",
         GETRUSAGE => "getrusage",
@@ -400,7 +417,7 @@ pub fn print_implemented() {
         ("E/S", &[READ, WRITE, OPEN, OPENAT, CLOSE, LSEEK, READV, WRITEV, PREAD64, PWRITE64, DUP, DUP2, DUP3, PIPE, PIPE2, FCNTL, IOCTL, TRUNCATE, FTRUNCATE]),
         ("fichiers", &[STAT, LSTAT, FSTAT, NEWFSTATAT, STATX, ACCESS, FACCESSAT, READLINK, READLINKAT, SYMLINK, SYMLINKAT, GETDENTS64, GETCWD, CHDIR, MKDIR, UNLINK, RENAME, RENAMEAT, RENAMEAT2]),
         ("attente", &[POLL, PPOLL, SELECT, EPOLL_CREATE1, EPOLL_CTL, EPOLL_WAIT, EVENTFD2, TIMERFD_CREATE, TIMERFD_SETTIME, TIMERFD_GETTIME]),
-        ("memoire", &[BRK, MMAP, MUNMAP, MPROTECT, MREMAP, MADVISE, MSYNC]),
+        ("memoire", &[BRK, MMAP, MUNMAP, MPROTECT, MREMAP, MADVISE, MSYNC, SHMGET, SHMAT, SHMCTL, SHMDT]),
         ("taches", &[CLONE, CLONE3, FORK, VFORK, EXECVE, WAIT4, EXIT, EXIT_GROUP, GETPID, GETPPID, GETTID, SET_TID_ADDRESS, SCHED_YIELD, FUTEX, NANOSLEEP, CLOCK_NANOSLEEP, ARCH_PRCTL, PRCTL]),
         ("signaux", &[RT_SIGACTION, RT_SIGPROCMASK, RT_SIGRETURN, RT_SIGSUSPEND, RT_SIGPENDING, SIGALTSTACK, KILL, TKILL, TGKILL, PAUSE, ALARM, SETITIMER, GETITIMER]),
         ("reseau", &[SOCKET, CONNECT, BIND, SENDTO, RECVFROM, SENDMSG, RECVMSG, SENDMMSG, RECVMMSG, SHUTDOWN, GETSOCKNAME, GETPEERNAME, SOCKETPAIR, SETSOCKOPT, GETSOCKOPT]),

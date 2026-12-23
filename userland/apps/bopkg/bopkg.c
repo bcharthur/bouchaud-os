@@ -8,11 +8,19 @@
  *   bopkg remove NOM                 desinstalle (fichiers du manifeste seulement)
  *   bopkg list                       paquets installes
  *   bopkg files NOM                  fichiers d'un paquet installe
+ *   bopkg fige LISTE DOSSIER         bibliotheques glibc : paquets Debian dont la
+ *                                    LISTE donne l'empreinte, gardes dans DOSSIER
+ *                                    et relies depuis /lib/x86_64-linux-gnu
  *
  * APK v2 : signature RSA Alpine obligatoire sur l'index ET le controle
  * (y compris install-file), Q1 pour la liaison index/controle, SHA-256
  * datahash pour le segment de donnees. Seules les donnees sont installees.
  * HTTP reste lisible et permet le rejeu d'anciens index signes.
+ *
+ * BOUCHAUD_APPLICATIONS_DURABLES_V1 : les fichiers installes vivent dans un
+ * depot ($BOPKG_DEPOT, defaut /home/atelier/.logiciels, sur le disque) ; la
+ * racine, en memoire, n'en recoit que des liens. `bopkg repose`, lance au
+ * demarrage, refait ces liens : rien ne se retelecharge ni ne se reinstalle.
  *
  * Etat : $BOPKG_ETAT (defaut /var/lib/bopkg), un manifeste par paquet :
  *   NOM.files  un chemin par ligne (ordre d'extraction)
@@ -35,13 +43,14 @@
 #include <zlib.h>
 
 #define MIO (1024u * 1024u)
-#define MAX_BRUT (256u * MIO)
+/* Wine deplie fait 350 Mio, le plus gros paquet utile a ce jour. */
+#define MAX_BRUT (512u * MIO)
 extern _Bool apk_rsa(const uint8_t signature[512], const uint8_t condensat[20]);
 extern void apk_sha256(const uint8_t *d, size_t n, uint8_t resultat[32]);
 
 #define MAXPAQ 28000
 
-static const char *racine, *etat, *telechargements;
+static const char *racine, *etat, *telechargements, *depot;
 static char *miroirs[8]; static int nmiroirs;
 
 static void mkdirs(const char *chemin, mode_t mode) {
@@ -285,7 +294,43 @@ static int chemin_sur(const char *c) {
     }
 }
 
+/* ---- depot durable ---- */
+static int copie_fichier(const char *de, const char *vers, mode_t mode) {
+    tampon c; if (lit_fichier(de, &c)) return -1;
+    int rc = ecrit_fichier(vers, c.d, c.n, mode); free(c.d); return rc;
+}
+/* Les lanceurs que le noyau n'autorise qu'a leur chemin exact (JIT) : poses en
+ * vrai fichier, jamais en lien vers le depot. */
+static int lanceur_jit(const char *nom) {
+    if (!strcmp(nom, "usr/bin/wine") || !strcmp(nom, "usr/bin/wine-preloader")) return 1;
+    size_t l = strlen(nom);
+    return !strncmp(nom, "usr/lib/jvm/", 12) && l > 9 && !strcmp(nom + l - 9, "/bin/java");
+}
+static void parent(const char *chemin) {
+    char d[1400]; snprintf(d, sizeof d, "%s", chemin);
+    char *s = strrchr(d, '/'); if (s && s != d) { *s = 0; mkdirs(d, 0755); }
+}
+/* Montre dans la racine un fichier du depot. 1 : l'image systeme a deja le
+ * sien, qui ne s'ecrit pas et reste maitre. */
+static int montre(const char *nom) {
+    char de[1400], vers[1400], cible[1024]; struct stat st, la;
+    snprintf(de, sizeof de, "%s/racine/%s", depot, nom); snprintf(vers, sizeof vers, "%s/%s", racine, nom);
+    if (lstat(de, &st)) return -1;
+    if (lstat(vers, &la) == 0) {
+        if (S_ISDIR(la.st_mode)) return 1;
+        if (unlink(vers)) return errno == EROFS ? 1 : -1;
+    } else parent(vers);
+    if (S_ISLNK(st.st_mode)) {
+        ssize_t n = readlink(de, cible, sizeof cible - 1); if (n < 0) return -1;
+        cible[n] = 0;
+        return symlink(cible, vers) ? -1 : 0;
+    }
+    if (lanceur_jit(nom)) return copie_fichier(de, vers, st.st_mode & 0777);
+    return symlink(de, vers) ? -1 : 0;
+}
+
 /* Installe depuis un .apk en memoire. */
+static int cmd_remove(const char *nom);
 static int installe_apk(const char *fichier, tampon brut, const entree *attendu) {
     info_t info;
     if (verifie_apk(&brut, attendu, &info)) {
@@ -294,13 +339,15 @@ static int installe_apk(const char *fichier, tampon brut, const entree *attendu)
     tampon tar;
     if (membre(&brut, &tar, 512 * MIO)) return -1;
     if (brut.n) { free(tar.d); return -1; }
-    char manif[1024], infop[1024];
+    char manif[1024], infop[1024], range[1400];
+    /* Le contenu va dans le depot s'il existe, sinon directement a sa place. */
+    if (depot) snprintf(range, sizeof range, "%s/racine", depot); else snprintf(range, sizeof range, "%s", racine);
     mkdirs(etat, 0755);
     snprintf(manif, sizeof manif, "%s/%s.files", etat, info.nom);
     snprintf(infop, sizeof infop, "%s/%s.info", etat, info.nom);
     FILE *mf = fopen(manif, "w");
     if (!mf) { free(tar.d); return -1; }
-    size_t o = 0; int ok = 1, nfic = 0;
+    size_t o = 0; int ok = 1, nfic = 0, gardes = 0;
     struct { char dest[1400], cible[400], nom[512]; } *liens = calloc(256, sizeof *liens); int nl = 0;
     if (!liens) { fclose(mf); free(tar.d); return -1; }
     while (o + 512 <= tar.n) {
@@ -316,8 +363,12 @@ static int installe_apk(const char *fichier, tampon brut, const entree *attendu)
         if (nom[0] == '.') continue;
         size_t ln = strlen(nom); while (ln && nom[ln - 1] == '/') nom[--ln] = 0;
         if (!chemin_sur(nom)) { fprintf(stderr, "bopkg: chemin refuse %s\n", nom); ok = 0; continue; }
-        char dest[1400]; snprintf(dest, sizeof dest, "%s/%s", racine, nom);
-        if (type == '5') { mkdirs(dest, mode ? mode : 0755); continue; }
+        char dest[1400]; snprintf(dest, sizeof dest, "%s/%s", range, nom);
+        if (type == '5') {
+            mkdirs(dest, mode ? mode : 0755);
+            if (depot) { snprintf(dest, sizeof dest, "%s/%s", racine, nom); mkdirs(dest, mode ? mode : 0755); }
+            continue;
+        }
         char dossier[1400]; snprintf(dossier, sizeof dossier, "%s", dest); char *sl = strrchr(dossier, '/'); if (sl) { *sl = 0; mkdirs(dossier, 0755); }
         if (type == '2') {                                  /* lien symbolique */
             char cible[101]; snprintf(cible, sizeof cible, "%.100s", h + 157);
@@ -329,13 +380,16 @@ static int installe_apk(const char *fichier, tampon brut, const entree *attendu)
             continue;
         }
         if (type == '1') {                                  /* lien dur : copie */
-            char cible[1400]; snprintf(cible, sizeof cible, "%s/%.100s", racine, h + 157);
-            if (!chemin_sur(cible + strlen(racine) + 1)) { ok = 0; continue; }
+            char cible[1400]; snprintf(cible, sizeof cible, "%s/%.100s", range, h + 157);
+            if (!chemin_sur(cible + strlen(range) + 1)) { ok = 0; continue; }
             tampon c; if (lit_fichier(cible, &c) == 0) { ecrit_fichier(dest, c.d, c.n, mode ? mode : 0644); free(c.d); fprintf(mf, "%s\n", nom); nfic++; }
             continue;
         }
         if (type == '0' || type == 0) {
-            if (ecrit_fichier(dest, data, taille, mode ? mode : 0644)) { fprintf(stderr, "bopkg: ecriture %s : %s\n", dest, strerror(errno)); ok = 0; continue; }
+            int rate = ecrit_fichier(dest, data, taille, mode ? mode : 0644);
+            /* Deja dans l'image du systeme, qui ne s'ecrit pas : la sienne sert. */
+            if (rate && errno == EROFS && access(dest, F_OK) == 0) { gardes++; continue; }
+            if (rate) { fprintf(stderr, "bopkg: ecriture %s : %s\n", dest, strerror(errno)); ok = 0; continue; }
             fprintf(mf, "%s\n", nom); nfic++;
         }
     }
@@ -356,9 +410,22 @@ static int installe_apk(const char *fichier, tampon brut, const entree *attendu)
     free(liens);
     if (ferror(mf)) ok = 0;
     if (fclose(mf)) ok = 0;
+    if (depot) {
+        FILE *l = fopen(manif, "r"); char nom[600];
+        while (l && fgets(nom, sizeof nom, l)) {
+            nom[strcspn(nom, "\n")] = 0;
+            int rc = montre(nom);
+            if (rc < 0) { fprintf(stderr, "bopkg: pose %s : %s\n", nom, strerror(errno)); ok = 0; }
+            gardes += rc == 1;
+        }
+        if (l) fclose(l); else ok = 0;
+    }
     FILE *fi = fopen(infop, "w"); if (fi) { fprintf(fi, "version=%s\ndepend=%s\n", info.version, info.depend); fclose(fi); }
+    if (gardes) printf("BOPKG_GARDE %s fichiers_du_systeme=%d\n", info.nom, gardes);
     printf("BOPKG_INSTALLE %s %s fichiers=%d%s\n", info.nom, info.version, nfic, ok ? "" : " AVEC_ERREURS");
     free(tar.d);
+    /* Une installation incomplete ne reste pas : elle passerait pour faite. */
+    if (!ok) cmd_remove(info.nom);
     return ok ? 0 : -1;
 }
 
@@ -496,6 +563,55 @@ static void declencheur_polices(void) {
     closedir(d);
 }
 
+/* Refait dans la racine les liens vers tout ce que le depot contient. */
+static int cmd_repose(void) {
+    int paquets = 0, fichiers = 0, rates = 0;
+    DIR *d = opendir(etat); if (!d) return 1;
+    for (struct dirent *e; (e = readdir(d));) {
+        size_t l = strlen(e->d_name);
+        if (l < 7 || strcmp(e->d_name + l - 6, ".files")) continue;
+        char c[1400], nom[600]; snprintf(c, sizeof c, "%s/%s", etat, e->d_name);
+        FILE *f = fopen(c, "r"); if (!f) continue;
+        paquets++;
+        while (fgets(nom, sizeof nom, f)) {
+            nom[strcspn(nom, "\n")] = 0;
+            if (chemin_sur(nom) && montre(nom) >= 0) fichiers++; else rates++;
+        }
+        fclose(f);
+    }
+    closedir(d);
+    declencheur_polices();
+    printf("BOPKG_REPOSE paquets=%d fichiers=%d rates=%d\n", paquets, fichiers, rates);
+    return rates != 0;
+}
+
+/* Choisit le depot et, une fois par demarrage, repose ce qu'il contient. */
+static int ouvre_depot(void) {
+    static const char *const atelier = "/home/atelier", *const fini = "/var/lib/.bopkg-repose", *const cours = "/var/lib/.bopkg-cours";
+    depot = getenv("BOPKG_DEPOT");
+    if (!depot) {
+        if (getenv("BOPKG_RACINE") || getenv("BOPKG_ETAT") || access(atelier, W_OK)) return 0;
+        depot = "/home/atelier/.logiciels";
+    }
+    char c[1100]; snprintf(c, sizeof c, "%s/racine", depot); mkdirs(c, 0755);
+    static char e[1100]; snprintf(e, sizeof e, "%s/etat", depot); mkdirs(e, 0755);
+    if (access(c, W_OK) || access(e, W_OK)) { depot = NULL; return 0; }
+    if (getenv("BOPKG_DEPOT")) { if (!getenv("BOPKG_ETAT")) etat = e; return 0; }
+    if (!access(fini, F_OK)) return 0;
+    mkdirs("/var/lib", 0755);
+    int fd = open(cours, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0) {                                   /* un autre bopkg s'en charge */
+        for (int i = 0; i < 600 && access(fini, F_OK); i++) usleep(50000);
+        return access(fini, F_OK) ? -1 : 0;
+    }
+    close(fd);
+    /* Les programmes qui lisent l'etat le trouvent au chemin habituel. */
+    rmdir(etat);
+    if (symlink(e, etat) && errno != EEXIST) fprintf(stderr, "bopkg: lien %s : %s\n", etat, strerror(errno));
+    cmd_repose();
+    return ecrit_fichier(fini, (const uint8_t *)"1\n", 2, 0644);
+}
+
 static int cmd_get_ou_install(const char *nom, int installer) {
     if (charge_index()) return 1;
     int i = trouve(nom); if (i < 0) { fprintf(stderr, "bopkg: paquet inconnu %s\n", nom); return 1; }
@@ -505,7 +621,14 @@ static int cmd_get_ou_install(const char *nom, int installer) {
     for (int k = 0; k < nordre; k++) {
         entree *e = &idx[ordre[k]];
         if (installer && installe_deja(e->nom)) continue;
-        if (telecharge(e)) return 1;
+        if (telecharge(e)) {
+            /* Un index garde sur le disque vieillit : le depot distant a pu
+             * remplacer cette version. Une seule fois, on le relit. */
+            static int relu;
+            if (relu++ || cmd_update()) return 1;
+            free(idx);
+            return cmd_get_ou_install(nom, installer);
+        }
     }
     if (!installer) return 0;
     for (int k = 0; k < nordre; k++) {
@@ -540,11 +663,15 @@ static int cmd_remove(const char *nom) {
     int ret = 0, sup = 0;
     for (int i = n - 1; i >= 0; i--) {
         char c[1400]; snprintf(c, sizeof c, "%s/%s", racine, l[i]);
-        if (unlink(c) == 0) sup++; else if (errno != ENOENT) ret = 1;
+        if (unlink(c) == 0) sup++; else if (errno != ENOENT && errno != EROFS) ret = 1;
+        if (depot) { snprintf(c, sizeof c, "%s/racine/%s", depot, l[i]); unlink(c); }
     }
     for (int i = n - 1; i >= 0; i--) {              /* dossiers devenus vides, du plus profond */
         char c[1400]; snprintf(c, sizeof c, "%s/%s", racine, l[i]);
         for (char *s = strrchr(c, '/'); s && s > c + strlen(racine); s = strrchr(c, '/')) { *s = 0; if (rmdir(c)) break; }
+        if (!depot) continue;
+        snprintf(c, sizeof c, "%s/racine/%s", depot, l[i]);
+        for (char *s = strrchr(c, '/'); s && s > c + strlen(depot) + 7; s = strrchr(c, '/')) { *s = 0; if (rmdir(c)) break; }
     }
     unlink(man); snprintf(man, sizeof man, "%s/%s.info", etat, nom); unlink(man);
     printf("BOPKG_DESINSTALLE %s fichiers=%d\n", nom, sup); free(l);
@@ -558,6 +685,72 @@ static int cmd_list(void) {
     closedir(d); return 0;
 }
 
+/* ---- paquets Debian figes par empreinte ---- */
+static int empreinte_juste(const tampon *t, const char *hexa) {
+    uint8_t h[32]; char x[65];
+    apk_sha256(t->d, t->n, h);
+    for (int i = 0; i < 32; i++) snprintf(x + 2 * i, 3, "%02x", h[i]);
+    return !strncmp(x, hexa, 64);
+}
+static void relie(const char *de, const char *vers) {
+    DIR *d = opendir(de); if (!d) return;
+    mkdirs(vers, 0755);
+    for (struct dirent *e; (e = readdir(d));) {
+        char a[1400], b[1400];
+        if (e->d_name[0] == '.' || !(strstr(e->d_name, ".so") || strstr(e->d_name, ".json"))) continue;
+        snprintf(a, sizeof a, "%s/%s", de, e->d_name); snprintf(b, sizeof b, "%s/%s", vers, e->d_name);
+        /* Ce que l'image fournit deja reste maitre. */
+        if (symlink(a, b) && errno != EEXIST) fprintf(stderr, "bopkg: lien %s errno=%d\n", b, errno);
+    }
+    closedir(d);
+}
+static int execute(char *const a[]) {
+    pid_t p = fork(); int st = 1;
+    if (!p) { execv(a[0], a); _exit(127); }
+    return p < 0 || waitpid(p, &st, 0) != p || st;
+}
+static int cmd_fige(const char *liste, const char *dossier) {
+    tampon l; char arbre[1024], partiel[1100], src[1400], vers[1400];
+    if (lit_fichier(liste, &l)) { perror(liste); return 1; }
+    /* Une autre liste donne un autre arbre : jamais deux versions melees. */
+    uint8_t h[32]; apk_sha256(l.d, l.n, h);
+    snprintf(arbre, sizeof arbre, "%s/arbre-%02x%02x%02x%02x", dossier, h[0], h[1], h[2], h[3]);
+    if (access(arbre, F_OK)) {
+        snprintf(partiel, sizeof partiel, "%s.partiel", arbre); mkdirs(partiel, 0755);
+        for (char *s = NULL, *x = strtok_r((char *)l.d, "\n", &s); x; x = strtok_r(NULL, "\n", &s)) {
+            if (*x == '#') continue;
+            const char *url = strchr(x, ' '), *nom = strrchr(x, '/');
+            if (!url || url != x + 64 || !nom) { fprintf(stderr, "bopkg: LISTE_REFUSEE\n"); return 1; }
+            char fic[1400]; snprintf(fic, sizeof fic, "%s/%s", dossier, nom + 1);
+            tampon t;
+            int la = !lit_fichier(fic, &t);
+            if (la && !empreinte_juste(&t, x)) { free(t.d); la = 0; }
+            if (!la) {
+                if (http_get(url + 1, &t)) return 1;
+                if (!empreinte_juste(&t, x)) { fprintf(stderr, "bopkg: EMPREINTE_REFUSEE %s\n", nom + 1); free(t.d); return 1; }
+                if (ecrit_fichier(fic, t.d, t.n, 0644)) { free(t.d); return 1; }
+            }
+            printf("BOPKG_FIGE %s octets=%zu cache=%d\n", nom + 1, t.n, la); fflush(stdout);
+            free(t.d);
+            char *a[] = { "/usr/bin/dpkg-deb", "-x", fic, partiel, NULL };
+            if (execute(a)) { fprintf(stderr, "bopkg: DEPLIAGE_REFUSE %s\n", fic); return 1; }
+        }
+        if (rename(partiel, arbre)) { perror(arbre); return 1; }
+        DIR *d = opendir(dossier);
+        for (struct dirent *e; d && (e = readdir(d));) {
+            size_t n = strlen(e->d_name);
+            snprintf(src, sizeof src, "%s/%s", dossier, e->d_name);
+            if (n > 4 && !strcmp(e->d_name + n - 4, ".deb")) unlink(src);
+        }
+        if (d) closedir(d);
+    }
+    snprintf(src, sizeof src, "%s/usr/lib/x86_64-linux-gnu", arbre);
+    snprintf(vers, sizeof vers, "%s/lib/x86_64-linux-gnu", racine); relie(src, vers);
+    snprintf(src, sizeof src, "%s/usr/share/glvnd/egl_vendor.d", arbre);
+    snprintf(vers, sizeof vers, "%s/usr/share/glvnd/egl_vendor.d", racine); relie(src, vers);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     racine = getenv("BOPKG_RACINE") ? getenv("BOPKG_RACINE") : "";
     etat = getenv("BOPKG_ETAT") ? getenv("BOPKG_ETAT") : "/var/lib/bopkg";
@@ -565,10 +758,13 @@ int main(int argc, char **argv) {
     char *m = strdup(getenv("BOPKG_MIROIR") ? getenv("BOPKG_MIROIR") :
         "http://dl-cdn.alpinelinux.org/alpine/v3.20/main/x86_64 http://dl-cdn.alpinelinux.org/alpine/v3.20/community/x86_64");
     for (char *t = strtok(m, " "); t && nmiroirs < 8; t = strtok(NULL, " ")) miroirs[nmiroirs++] = t;
-    if (argc < 2) { fprintf(stderr, "usage: bopkg update|get|install|install-file|remove|list|files\n"); return 2; }
+    if (argc < 2) { fprintf(stderr, "usage: bopkg update|get|install|install-file|remove|list|files|repose\n"); return 2; }
+    if (ouvre_depot()) { fprintf(stderr, "bopkg: depot indisponible\n"); return 1; }
+    if (!strcmp(argv[1], "repose")) return !depot ? 1 : getenv("BOPKG_DEPOT") ? cmd_repose() : 0;
     if (!strcmp(argv[1], "update")) return cmd_update();
     if (!strcmp(argv[1], "get") && argc > 2) return cmd_get_ou_install(argv[2], 0);
     if (!strcmp(argv[1], "install") && argc > 2) return cmd_get_ou_install(argv[2], 1);
+    if (!strcmp(argv[1], "fige") && argc > 3) return cmd_fige(argv[2], argv[3]);
     if (!strcmp(argv[1], "install-file") && argc > 2) {
         tampon t;
         if (lit_fichier(argv[2], &t)) { perror(argv[2]); return 1; }

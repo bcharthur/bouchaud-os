@@ -66,6 +66,15 @@ pub enum Genre {
     /// seulement pour un identifiant que l'etat persistant de `bo-pkg` declare
     /// installe : ce n'est pas un moyen de lancer un chemin quelconque.
     LanceApplication = 8,
+    /// Les Reglages choisissent une radio (`radio_pilotage::demande`) : rejoindre
+    /// ou oublier un reseau, connecter un appareil. Un genre a part, et non un
+    /// titre : un mot de passe ne passe pas par un champ affiche et journalise.
+    /// Le bureau n'obeit qu'a `/bin/visuels-reglages`, qui a le foyer.
+    ReglageRadio = 9,
+    /// Le client propose la taille de sa zone utile : `fenetre`, `largeur`,
+    /// `hauteur`. Le bureau l'accorde tant que la personne n'a ni agrandi ni
+    /// retaille la fenetre elle-meme (BOUCHAUD_FENETRE_A_LA_TAILLE_V1).
+    DemandeTaille = 10,
     // --- gestionnaire de fenetres -> client ---
     Surface = 0x100,
     Configure = 0x101,
@@ -102,6 +111,8 @@ impl Genre {
             6 => Genre::FrameReady,
             7 => Genre::PressePapiersEcrit,
             8 => Genre::LanceApplication,
+            9 => Genre::ReglageRadio,
+            10 => Genre::DemandeTaille,
             0x100 => Genre::Surface,
             0x101 => Genre::Configure,
             0x102 => Genre::Focus,
