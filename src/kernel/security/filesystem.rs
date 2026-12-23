@@ -1,4 +1,5 @@
 use alloc::string::String;
+use alloc::vec::Vec;
 
 use crate::fs::ramfs::{self, NodeKind};
 use crate::kernel::fd::FdKind;
@@ -219,6 +220,34 @@ fn secrets_proteges(security: Snapshot, canonical: &str, write: bool) -> Result<
         return Ok(());
     }
     Err(FsDeny::Secret)
+}
+
+/// BOUCHAUD_FRONTIERES_V1 : a l'exec, un programme sans `SECRETS` ne garde pas
+/// un identifiant laisse ouvert par son lanceur ; `/dev/null` prend sa place.
+pub fn retire_descripteurs_secrets(process: &task::Process) {
+    let security = super::policy::current();
+    if security.capabilities.contains(Capabilities::SECRETS) {
+        return;
+    }
+    let ouverts: Vec<(i32, usize)> = {
+        let files = process.files.lock();
+        files.numeros(0, u32::MAX).into_iter()
+            .filter_map(|fd| match files.get(fd)?.kind {
+                FdKind::File(node) | FdKind::Dir(node) => Some((fd, node)),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut retires = Vec::new();
+    for (fd, node) in ouverts {
+        if !chemins::secret(canonical_from_node(node, "").as_str()) {
+            continue;
+        }
+        if let Some(d) = process.files.lock().get_mut(fd) {
+            retires.push(core::mem::replace(d, crate::kernel::fd::FileDesc::new(FdKind::Null)));
+        }
+    }
+    crate::kernel::fd::ferme_hors_verrou(retires);
 }
 
 /// Le chemin existe-t-il, ET l'appelant a-t-il le droit de le voir ?
@@ -611,15 +640,18 @@ pub fn fd_metadata_change_allowed(
         return Err(FsDeny::Ownership);
     }
 
-    let fs = ramfs::fs();
-    if node >= fs.nodes.len() || !fs.nodes[node].used {
-        return Ok(());
-    }
-    if security.credentials.euid == fs.nodes[node].uid as u32
-        || security.capabilities.contains(Capabilities::FS_ADMIN)
     {
-        Ok(())
-    } else {
-        Err(FsDeny::Ownership)
+        let fs = ramfs::fs();
+        if node >= fs.nodes.len() || !fs.nodes[node].used {
+            return Ok(());
+        }
+        if security.credentials.euid != fs.nodes[node].uid as u32
+            && !security.capabilities.contains(Capabilities::FS_ADMIN)
+        {
+            return Err(FsDeny::Ownership);
+        }
     }
+    // Le meme fichier par son chemin serait refuse : un descripteur en lecture
+    // seule n'en change pas les droits non plus.
+    secrets_proteges(security, canonical_from_node(node, "").as_str(), true)
 }

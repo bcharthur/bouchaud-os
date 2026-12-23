@@ -291,6 +291,8 @@ fn construit_fils(
     if demande.flags & CLONE_CHILD_CLEARTID != 0 {
         child_task.clear_child_tid = demande.child_tid;
     }
+    // BOUCHAUD_HERITAGE_AVANT_DEPART_V1 : avant la premiere instruction du fils.
+    crate::kernel::security::policy::inherit(parent_pid, pid);
     task::register(child_task);
     (pid, nom_journal)
 }
@@ -602,6 +604,7 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
     // fichier de ce tube CLOEXEC pour savoir que l'exec a reussi.
     let fermes = process.files.lock().close_on_exec();
     crate::kernel::fd::ferme_hors_verrou(fermes);
+    crate::kernel::security::filesystem::retire_descripteurs_secrets(&process);
     process.signals.lock().reset_for_exec();
     task::current().signaux_fil.store(0, core::sync::atomic::Ordering::SeqCst);
     {

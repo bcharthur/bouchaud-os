@@ -800,6 +800,12 @@ pub fn ecrit_octets(fd: i32, data: &[u8]) -> i64 {
 
 /// `verrou_tenu` : l'appelant tient deja `ECRITURES_CREUX` (ecriture par
 /// tranches d'un `memfd` creux) ; ce verrou dormant n'est pas reentrant.
+/// BOUCHAUD_FRONTIERES_V1 : le droit d'ecrire se juge a l'ouverture ; un
+/// fichier ouvert en lecture seule ne s'ecrit ni ne se tronque ensuite.
+fn fichier_en_lecture_seule(desc: &FileDesc) -> bool {
+    matches!(desc.kind, FdKind::File(_)) && desc.flags & O_ACCMODE == 0
+}
+
 fn ecrit_octets_interne(fd: i32, data: &[u8], verrou_tenu: bool) -> i64 {
     let count = data.len();
     if count == 0 {
@@ -809,6 +815,7 @@ fn ecrit_octets_interne(fd: i32, data: &[u8], verrou_tenu: bool) -> i64 {
     // CPU-local and each descriptor/object supplies its own synchronisation.
     let process = crate::kernel::abi::processus_courant();
     let kind = match process.files.lock().get(fd) {
+        Some(desc) if fichier_en_lecture_seule(desc) => return -errno::EBADF,
         Some(desc) => desc.kind.clone(),
         None => return -errno::EBADF,
     };
@@ -1394,6 +1401,7 @@ pub fn sys_pwrite(fd: i32, buffer: u64, count: usize, offset: i64) -> i64 {
     let offset = offset as usize;
     let process = task::current_process();
     let kind = match process.files.lock().get(fd) {
+        Some(desc) if fichier_en_lecture_seule(desc) => return -errno::EBADF,
         Some(desc) => desc.kind.clone(),
         None => return -errno::EBADF,
     };
@@ -3255,7 +3263,7 @@ pub fn sys_ftruncate(fd: i32, length: usize) -> i64 {
     let process = task::current_process();
     let node = match process.files.lock().get(fd) {
         Some(desc) => match desc.kind {
-            FdKind::File(node) => node,
+            FdKind::File(node) if !fichier_en_lecture_seule(desc) => node,
             _ => return -errno::EINVAL,
         },
         None => return -errno::EBADF,
