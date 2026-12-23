@@ -325,6 +325,11 @@ enum CodeTouche : u32 {
     ToucheInserer = 14,
     /// F1 a F12 : le NUMERO arrive dans le champ `unicode`, pas dans le code.
     ToucheFonction = 15,
+    ToucheMenu = 16,
+    ToucheSuper = 17,
+    ToucheImpression = 18,
+    TouchePause = 19,
+    ToucheArretDefil = 20,
 };
 
 // ----------------------------------------------------------------------------
@@ -4656,6 +4661,26 @@ inline void handle_key(u32 code, u32 code_point, u32 modifiers, u32 pressed)
         break;
     case ToucheInserer:
         dispatch_key_to_page(Web::UIEvents::KeyCode::Key_Insert, 0, false, modifiers, appui, false);
+        break;
+    case ToucheMenu:
+        // Le menu contextuel la ou est le pointeur : un clic droit complet.
+        dispatch_key_to_page(Web::UIEvents::KeyCode::Key_Menu, 0, false, modifiers, appui, false);
+        if (appui && s.last_y >= page_origin_y()) {
+            dispatch_mouse(Web::MouseEvent::Type::MouseDown, s.last_x, s.last_y - page_origin_y(), 2, 2, 0);
+            dispatch_mouse(Web::MouseEvent::Type::MouseUp, s.last_x, s.last_y - page_origin_y(), 2, 0, 0);
+        }
+        break;
+    case ToucheSuper:
+        dispatch_key_to_page(Web::UIEvents::KeyCode::Key_LeftSuper, 0, false, modifiers, appui, false);
+        break;
+    case ToucheImpression:
+        dispatch_key_to_page(Web::UIEvents::KeyCode::Key_PrintScreen, 0, false, modifiers, appui, false);
+        break;
+    case TouchePause:
+        dispatch_key_to_page(Web::UIEvents::KeyCode::Key_PauseBreak, 0, false, modifiers, appui, false);
+        break;
+    case ToucheArretDefil:
+        dispatch_key_to_page(Web::UIEvents::KeyCode::Key_ScrollLock, 0, false, modifiers, appui, false);
         break;
     case ToucheFonction:
         // F5 a deja ete consommee par `raccourci_navigateur`. Les autres

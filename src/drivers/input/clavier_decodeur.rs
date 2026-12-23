@@ -31,7 +31,10 @@ fn ascii_letter(ch: u8, shift: bool) -> char {
 /// `verr_maj` agit sur les lettres et sur la rangee des chiffres, comme sur un
 /// clavier francais : Verr.Maj donne les chiffres, Maj les inverse.
 fn scancode_to_char(sc: u8, shift: bool, altgr: bool, verr_maj: bool) -> Option<char> {
-    if altgr {
+    // Espace, Entree, Retour, Tab et Echap n'ont pas de couche AltGr : la main
+    // qui tape « { » garde souvent AltGr sur la touche suivante, et l'espace
+    // disparaissait.
+    if altgr && !matches!(sc, 0x01 | 0x0e | 0x0f | 0x1c | 0x39) {
         // Couche AltGr (FR) + raccourcis Bouchaud OS pour < et > sans touche ISO.
         return match sc {
             0x03 => Some('~'),   // AltGr+2
@@ -185,6 +188,7 @@ fn pave_numerique(sc: u8, chiffres: bool) -> Option<(Key, u32)> {
         0x51 => if chiffres { car(b'3') } else { nav(Key::PageDown) },
         0x52 => if chiffres { car(b'0') } else { nav(Key::Insert) },
         0x53 => if chiffres { car(b'.') } else { nav(Key::Delete) },
+        0x59 => car(b'='),
         _ => None,
     }
 }
@@ -239,6 +243,13 @@ pub enum Key {
     /// chaine manipule, et le traduire une seule fois evite que chaque
     /// consommateur refasse la table.
     Fonction(u8),
+    /// La touche « menu contextuel », entre AltGr et Ctrl droit.
+    Menu,
+    /// La touche au logo, a gauche ou a droite.
+    Super,
+    Impression,
+    Pause,
+    ArretDefil,
     Other,
 }
 
@@ -308,6 +319,14 @@ pub struct EtatClavier {
     etendu_en_attente: bool,
     /// Touches physiquement enfoncees : 128 codes de base + 128 etendus.
     enfoncees: [u64; 4],
+    /// Ce que chaque touche tenue a produit a l'appui : (code, touche, unicode).
+    ///
+    /// Le relachement rend la MEME touche, meme si Maj ou AltGr a change entre
+    /// temps. Recalcule, il rendait une autre lettre, ou rien du tout quand la
+    /// couche AltGr n'en a pas : la touche restait enfoncee pour le client.
+    tenues: [Option<(u8, Key, u32)>; 12],
+    /// Octets de la sequence Pause (0xE1 ...) encore a jeter.
+    a_jeter: u8,
 }
 
 impl EtatClavier {
@@ -322,6 +341,8 @@ impl EtatClavier {
             accent: None,
             etendu_en_attente: false,
             enfoncees: [0; 4],
+            tenues: [None; 12],
+            a_jeter: 0,
         }
     }
 
@@ -370,6 +391,16 @@ impl EtatClavier {
     /// Transition complete. Rend `None` pour les octets qui ne portent qu'un
     /// etat : prefixe 0xE0, et les modificateurs eux-memes.
     pub fn decode(&mut self, sc: u8) -> Option<KeyEvent> {
+        // Pause sur un clavier PS/2 : E1 1D 45, puis E1 9D C5. Lue octet par
+        // octet, elle basculait Verr.Num et tout le pave numerique avec.
+        if self.a_jeter > 0 {
+            self.a_jeter -= 1;
+            return None;
+        }
+        if sc == 0xe1 {
+            self.a_jeter = 2;
+            return None;
+        }
         let etendue = core::mem::replace(&mut self.etendu_en_attente, false);
 
         if !etendue && sc == 0xe0 {
@@ -392,6 +423,23 @@ impl EtatClavier {
         }
 
         let repeat = self.marque(base, etendue, appui);
+        let index = base | (etendue as u8) << 7;
+
+        if !appui {
+            let tenue = self.tenues.iter_mut().find(|t| t.is_some_and(|(i, ..)| i == index));
+            if let Some((_, logique, unicode)) = tenue.and_then(|t| t.take()) {
+                return Some(self.evenement(base, etendue, logique, unicode, false, false));
+            }
+        }
+
+        // Deux fois la touche morte : l'accent seul, sans attendre d'espace.
+        if appui && !etendue && base == 0x1a && !self.altgr && !repeat {
+            if let Some(accent) = self.accent.take() {
+                let (logique, unicode) = (Key::Char(repli_ascii(accent)), accent as u32);
+                self.tenue(index, logique, unicode);
+                return Some(self.evenement(base, etendue, logique, unicode, true, false));
+            }
+        }
 
         if !etendue && self.verrou_ou_touche_morte(base, appui, repeat) {
             return None;
@@ -415,8 +463,14 @@ impl EtatClavier {
                 // Entree et « / » du pave numerique.
                 0x1c => (Key::Enter, 0),
                 0x35 => (Key::Char(b'/'), b'/' as u32),
+                0x37 => (Key::Impression, 0),
+                0x46 => (Key::Pause, 0),
+                0x5b | 0x5c => (Key::Super, 0),
+                0x5d => (Key::Menu, 0),
                 _ => return None,
             }
+        } else if base == 0x46 {
+            (Key::ArretDefil, 0)
         } else if let Some(numero) = touche_de_fonction(base) {
             (Key::Fonction(numero), numero as u32)
         } else if let Some(touche) = pave_numerique(base, !self.verr_num_eteint && !self.shift) {
@@ -440,15 +494,27 @@ impl EtatClavier {
             }
         };
 
-        Some(KeyEvent {
-            scancode: base,
-            etendue,
-            logique,
-            unicode,
-            modificateurs: self.modificateurs(),
-            appui,
-            repeat,
-        })
+        if appui {
+            // Un accent en attente ne survit pas a une fleche ou a Entree : il
+            // se posait sur la lettre suivante, ailleurs dans le texte.
+            if unicode == 0 && logique != Key::Super {
+                self.accent = None;
+            }
+            self.tenue(index, logique, unicode);
+        }
+        Some(self.evenement(base, etendue, logique, unicode, appui, repeat))
+    }
+
+    fn tenue(&mut self, index: u8, logique: Key, unicode: u32) {
+        let place = self.tenues.iter().position(|t| t.is_some_and(|(i, ..)| i == index))
+            .or_else(|| self.tenues.iter().position(|t| t.is_none()));
+        if let Some(i) = place {
+            self.tenues[i] = Some((index, logique, unicode));
+        }
+    }
+
+    fn evenement(&self, scancode: u8, etendue: bool, logique: Key, unicode: u32, appui: bool, repeat: bool) -> KeyEvent {
+        KeyEvent { scancode, etendue, logique, unicode, modificateurs: self.modificateurs(), appui, repeat }
     }
 
     /// Les touches qui ne changent qu'un etat : Verr.Maj, Verr.Num et la touche

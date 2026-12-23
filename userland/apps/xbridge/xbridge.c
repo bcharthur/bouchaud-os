@@ -58,7 +58,8 @@
 #define CHARGE_MAX 4096u
 
 enum { T_CAR = 0, T_ENTREE, T_RETOUR, T_TAB, T_HAUT, T_BAS, T_GAUCHE, T_DROITE,
-       T_ECHAP, T_DEBUT, T_FIN, T_PAGE_HAUT, T_PAGE_BAS, T_SUPPR, T_INSERER, T_FONCTION };
+       T_ECHAP, T_DEBUT, T_FIN, T_PAGE_HAUT, T_PAGE_BAS, T_SUPPR, T_INSERER, T_FONCTION,
+       T_MENU, T_SUPER, T_IMPRESSION, T_PAUSE, T_ARRET_DEFIL };
 
 static int gui_fd = -1, xfd = -1, xtest = 0;
 static uint32_t seq = 1, *surf, aw, ah, stride, vw, vh;
@@ -350,7 +351,7 @@ static void clavier_prepare(void)
 {
     uint8_t q[8 + 96 * 4] = { 100, 96 };           /* ChangeKeyboardMapping */
     put16(q + 2, 2 + 96); q[4] = ACCENTS; q[5] = 1;
-    for (uint32_t i = 0; i < 96; i++) put32(q + 8 + i * 4, 0xA0 + i);
+    for (uint32_t i = 0; i < 96; i++) put32(q + 8 + i * 4, i == 4 ? 0x20AC : 0xA0 + i); /* 0xA4 : l'euro */
     (void)write(xfd, q, sizeof q);
 }
 static int code_x(uint32_t c, int *maj)
@@ -360,6 +361,7 @@ static int code_x(uint32_t c, int *maj)
     static const uint8_t lin[] = { 2,3,4,5,6,7,8,9,10,11,12,13, 16,17,18,19,20,21,22,23,24,25,26,27,
                                    30,31,32,33,34,35,36,37,38,39,40,41,43, 44,45,46,47,48,49,50,51,52,53 };
     *maj = 0;
+    if (c == 0x20AC) c = 0xA4;
     if (c >= 0xA0 && c <= 0xFF) return ACCENTS + (int)(c - 0xA0);
     if (c == ' ') return 57 + 8;
     for (size_t i = 0; i < sizeof lin; i++) {
@@ -387,7 +389,8 @@ static void clavier(uint32_t code, uint32_t unicode, uint32_t mods)
     case T_GAUCHE: k = 113; break;  case T_DROITE: k = 114; break;  case T_SUPPR: k = 119; break;
     case T_DEBUT: k = 110; break;   case T_FIN: k = 115; break;
     case T_PAGE_HAUT: k = 112; break; case T_PAGE_BAS: k = 117; break;
-    case T_INSERER: k = 118; break;
+    case T_INSERER: k = 118; break; case T_MENU: k = 135; break;    case T_SUPER: k = 133; break;
+    case T_IMPRESSION: k = 107; break; case T_PAUSE: k = 127; break; case T_ARRET_DEFIL: k = 78; break;
     case T_FONCTION: k = unicode >= 1 && unicode <= 10 ? 66 + (int)unicode : unicode == 11 ? 95 : unicode == 12 ? 96 : 0; break;
     case T_CAR: k = code_x(unicode, &maj); break;
     }

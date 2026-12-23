@@ -4413,6 +4413,12 @@ fn process_keyboard_report(endpoint: &mut HidEndpoint, data: &[u8]) -> Verdict {
     for evenement in sortie.iter().take(n) {
         push_ps2(evenement.code, evenement.etendu, evenement.appui);
     }
+    if let Some(usage) = hid::usage_inconnu(endpoint.report_id, data) {
+        static DERNIER: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+        if DERNIER.swap(usage, Ordering::Relaxed) != usage {
+            crate::serial_println!("BOUCHAUD_CLAVIER_TOUCHE_INCONNUE usage={:#04x}", usage);
+        }
+    }
     if n == 0 {
         Verdict::Analyse
     } else {

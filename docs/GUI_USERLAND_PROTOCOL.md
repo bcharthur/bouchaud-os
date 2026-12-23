@@ -170,6 +170,9 @@ faux code Linux serait pire qu'un code a nous, parce que le client le croirait.
 | 11-12 | Page precedente, Page suivante |
 | 13-14 | Suppr, Inser |
 | 15 | Touche de fonction - le NUMERO (1 a 12) est dans `unicode` |
+| 16-20 | Menu contextuel, logo, Impression ecran, Pause, Arret defil |
+
+`unicode` porte le caractere exact (accents compris), pas un repli ASCII.
 
 Les codes 9 a 15 sont arrives avec le navigateur. Ils manquaient parce que le
 decodeur clavier ne reconnaissait, parmi les sequences etendues, que les quatre
