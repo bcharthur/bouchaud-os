@@ -222,10 +222,34 @@ mod materiel {
             g.ecrit(self.vm + 0x72a, 0x1f);
             self.purge(g)
         }
-        /// Oublie les traductions retenues (moteur d'invalidation 17, VMID 0).
-        pub(in super::super) fn purge(self, g: Gpu) -> Result<(), &'static str> {
-            g.ecrit(self.vm + 0x6f4, 1 | 0x7c_0000);
-            if jusqua(50, || g.lit(self.vm + 0x706) & 1 != 0) { Ok(()) } else { Err("purge-muette") }
+        /// Oublie les traductions retenues du VMID 0.
+        pub(in super::super) fn purge(self, g: Gpu) -> Result<(), &'static str> { self.oublie(g, 0) }
+        /// Moteur d'invalidation 17.
+        pub(in super::super) fn oublie(self, g: Gpu, vmid: u32) -> Result<(), &'static str> {
+            g.ecrit(self.vm + 0x6f4, 1 << vmid | 0x7c_0000);
+            if jusqua(50, || g.lit(self.vm + 0x706) >> vmid & 1 != 0) { Ok(()) } else { Err("purge-muette") }
+        }
+        /// L'adresse qu'une table emploie pour la memoire graphique.
+        pub(in super::super) fn base(self, g: Gpu) -> u64 { (g.lit(self.mc + 0x817) as u64) << 24 }
+        /// Donne au VMID l'espace de tables `racine`. Il ne doit rien executer.
+        pub(in super::super) fn installe(self, g: Gpu, vmid: u32, racine: u64) -> Result<(), &'static str> {
+            let n = vmid as usize;
+            // Les VMID non nuls ont une fenetre d'adresses identiques : fermee,
+            // debut apres la fin (`gfxhub_v1_0_disable_identity_aperture`).
+            for (o, v) in [(0x691, u32::MAX), (0x692, 0xf), (0x693, 0), (0x694, 0), (0x695, 0), (0x696, 0)] {
+                g.ecrit(self.vm + o, v);
+            }
+            for (o, v) in [(0x72b, racine | 1), (0x74b, 0), (0x76b, (1 << 36) - 1)] {
+                g.ecrit(self.vm + o + 2 * n, v as u32);
+                g.ecrit(self.vm + o + 2 * n + 1, (v >> 32) as u32);
+            }
+            g.ecrit(self.vm + 0x6c0 + n, super::super::espace::CONTEXTE);
+            self.oublie(g, vmid)
+        }
+        /// Ferme le VMID : toute adresse y faute.
+        pub(in super::super) fn ferme(self, g: Gpu, vmid: u32) -> Result<(), &'static str> {
+            g.ecrit(self.vm + 0x6c0 + vmid as usize, 0);
+            self.oublie(g, vmid)
         }
         /// Premiere faute retenue : `(statut, adresse)`.
         pub(in super::super) fn faute(self, g: Gpu) -> Option<(u32, u64)> {

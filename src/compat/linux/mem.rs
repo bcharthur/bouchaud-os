@@ -241,7 +241,6 @@ pub fn sys_brk(addr: u64) -> i64 {
         }
 
         let current = borrowed.brk;
-        #[cfg(feature = "banc-gpu-venus")]
         if croise_gem(&borrowed.promesses, addr.min(current), addr.max(current)) {
             return current as i64;
         }
@@ -363,7 +362,6 @@ fn installe_vma(
     crate::kernel::projection::installe_vma(process, base, length, drapeaux, backing, fixed)
 }
 
-#[cfg(feature = "banc-gpu-venus")]
 fn croise_gem(promesses: &vma::Carte, debut: u64, fin: u64) -> bool {
     promesses.recouvrantes(debut, fin).any(|vma| {
         vma.chevauche(debut, fin) && matches!(vma.backing, Backing::GemGpu { .. })
@@ -403,12 +401,20 @@ pub fn sys_mmap(
 
     let process_rc = task::current_process();
     let fd_kind = process_rc.files.lock().get(fd).map(|desc| desc.kind.clone());
-    #[cfg(feature = "banc-gpu-venus")]
-    let gpu = match &fd_kind {
+    let gpu: Option<(u64, vmm::BailGpu, u64)> = match &fd_kind {
+        Some(FdKind::GpuAmd(client)) if flags & MAP_ANONYMOUS == 0 => {
+            if map_type != MAP_SHARED || prot & PROT_EXEC != 0 { return -errno::EACCES; }
+            match super::amdgpu::projette(client, offset, length) {
+                // Ecriture combinee : la memoire de la carte se remplit surtout.
+                Ok((depuis, bail, en_cache)) => Some((depuis, bail, if en_cache { 0 } else { vmm::PTE_PAT_PETITE_PAGE })),
+                Err(e) => return e,
+            }
+        }
+        #[cfg(feature = "banc-gpu-venus")]
         Some(FdKind::GpuRender(session)) if flags & MAP_ANONYMOUS == 0 => {
             if map_type != MAP_SHARED || prot & PROT_EXEC != 0 { return -errno::EACCES; }
             match crate::drivers::virtio_gpu::mappe_gem_venus(session, offset, length) {
-                Ok(mapping) => Some(mapping),
+                Ok((phys, bail)) => Some((phys, bail, vmm::PTE_NO_CACHE | vmm::PTE_WRITE_THROUGH)),
                 Err(e) => return super::virtgpu::erreur(e),
             }
         }
@@ -460,12 +466,11 @@ pub fn sys_mmap(
         return -errno::EACCES;
     };
 
-    #[cfg(feature = "banc-gpu-venus")]
-    if let Some((phys_base, bail)) = gpu {
+    if let Some((phys_base, bail, genre)) = gpu {
         if !fixed && !process.tient_sous_limite(length) { return -errno::ENOMEM; }
         let bail_id = vma::nouvelle_identite();
         let (retirement, partages, pages) = installe_vma(
-            &mut process, base, length, drapeaux | vmm::PTE_NO_CACHE | vmm::PTE_WRITE_THROUGH,
+            &mut process, base, length, drapeaux | genre,
             Backing::GemGpu { bail_id, phys_base, mapping_start: base }, fixed,
         );
         process.space.retient_bail_gpu(bail_id, base, base + length, bail);
@@ -712,7 +717,6 @@ pub fn sys_mprotect(addr: u64, length: u64, prot: u32) -> i64 {
         return -errno::EACCES;
     };
 
-    #[cfg(feature = "banc-gpu-venus")]
     if prot & PROT_EXEC != 0 && croise_gem(&process.promesses, addr, fin) {
         return -errno::EACCES;
     }
@@ -855,7 +859,6 @@ pub fn sys_mremap(
         return old_addr as i64;
     }
 
-    #[cfg(feature = "banc-gpu-venus")]
     if croise_gem(&task::current_process().mm.lock().promesses, old_addr, old_addr.saturating_add(old_size)) {
         return -errno::EINVAL;
     }

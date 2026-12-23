@@ -141,6 +141,8 @@ pub const PTE_NO_EXEC: u64 = 1 << 63;
 /// la table PAT. Les deux constantes existent separement parce que confondre
 /// « grande page » et « type memoire » ne se remarquerait qu'a l'execution.
 pub const PTE_PAT_PETITE_PAGE: u64 = 1 << 7;
+/// Type memoire d'une petite page : `mprotect` ne le change jamais.
+pub const PTE_TYPE_MEMOIRE: u64 = PTE_NO_CACHE | PTE_WRITE_THROUGH | PTE_PAT_PETITE_PAGE;
 /// Bit `PAT` d'une entree de DEUX MEBIOCTETS.
 pub const PTE_PAT_GRANDE_PAGE: u64 = 1 << 12;
 
@@ -1118,6 +1120,9 @@ fn mappe_page_mmio(root: u64, virt: u64, phys: u64) -> Result<(), &'static str> 
 ///
 /// Rend le nombre de pages effectivement changees, ou une raison.
 pub fn passe_en_ecriture_combinee(virt_base: u64, octets: u64) -> Result<usize, &'static str> {
+    // `mappe_mmio` pose ces deux bits : avec eux, PAT designe l'entree sept,
+    // non cachable, et la demande restait sans effet.
+    const NON_CACHABLE: u64 = PTE_NO_CACHE | PTE_WRITE_THROUGH;
     if octets == 0 {
         return Err("plage vide");
     }
@@ -1157,7 +1162,7 @@ pub fn passe_en_ecriture_combinee(virt_base: u64, octets: u64) -> Result<usize, 
                 }
                 // Sur une grande page, le bit PAT est le douzieme, et non le
                 // septieme : le septieme y designe deja la taille.
-                table[index] = entree | PTE_PAT_GRANDE_PAGE;
+                table[index] = entree & !NON_CACHABLE | PTE_PAT_GRANDE_PAGE;
                 flush(virt);
                 pas = portee;
                 atteint = true;
@@ -1172,7 +1177,7 @@ pub fn passe_en_ecriture_combinee(virt_base: u64, octets: u64) -> Result<usize, 
             if entree & PTE_PRESENT == 0 {
                 return Err("page absente de la table noyau");
             }
-            table[feuille] = entree | PTE_PAT_PETITE_PAGE;
+            table[feuille] = entree & !NON_CACHABLE | PTE_PAT_PETITE_PAGE;
             flush(virt);
             changees += 1;
         }
@@ -1237,17 +1242,23 @@ pub struct AddressSpace {
     /// Compteurs exacts mis a jour lors de la publication/retrait des PTE.
     /// Une lecture de RSS est ainsi O(1), quel que soit le nombre de pages.
     resident: ResidentStats,
-    #[cfg(feature = "banc-gpu-venus")]
     baux_gpu: Vec<BailGpuVma>,
 }
 
-#[cfg(feature = "banc-gpu-venus")]
+/// Ce que tient une projection : la memoire du GPU ne se rend qu'apres elle.
+pub type BailGpu = Arc<dyn TenueGpu>;
+pub trait TenueGpu: Send + Sync {
+    /// Page physique a `base` (`Backing::GemGpu::phys_base` et la suite). Par
+    /// defaut, c'en est deja une.
+    fn page(&self, base: u64) -> u64 { base }
+}
+
 #[derive(Clone)]
 struct BailGpuVma {
     id: u64,
     debut: u64,
     fin: u64,
-    bail: Arc<crate::drivers::virtio_gpu::BailGem>,
+    bail: BailGpu,
 }
 
 /// Cassures COW precedees de l'invalidation d'un `fork` en vol.
@@ -1479,8 +1490,7 @@ pub struct UnmapRetirement {
     /// entree ne les designe, mais un coeur peut encore les tenir dans ses
     /// caches de structures de pagination jusqu'a l'invalidation.
     tables: Vec<u64>,
-    #[cfg(feature = "banc-gpu-venus")]
-    _baux_gpu: Vec<Arc<crate::drivers::virtio_gpu::BailGem>>,
+    _baux_gpu: Vec<BailGpu>,
 }
 
 impl UnmapRetirement {
@@ -1630,7 +1640,6 @@ impl AddressSpace {
             tables: hashbrown::HashSet::new(),
             pages: hashbrown::HashSet::new(),
             resident: ResidentStats::default(),
-            #[cfg(feature = "banc-gpu-venus")]
             baux_gpu: Vec::new(),
         })
     }
@@ -1858,8 +1867,7 @@ impl AddressSpace {
                 if *entry & PTE_PRESENT != 0 {
                     // Les droits changent, pas l'origine comptable de la page.
                     let masque = ADDR_MASK | PTE_RSS_KIND_MASK | PTE_COW;
-                    #[cfg(feature = "banc-gpu-venus")]
-                    let masque = masque | PTE_NO_CACHE | PTE_WRITE_THROUGH;
+                    let masque = masque | PTE_TYPE_MEMOIRE;
                     let mut new = (*entry & masque) | (flags & !PTE_COW_BITS) | PTE_PRESENT;
                     // BOUCHAUD_COW_V1 : une frame partagee reste en lecture
                     // seule ; l'ecriture que `mprotect` autorise est notee
@@ -1879,14 +1887,17 @@ impl AddressSpace {
         changed.then(|| self.invalidation(start, end.saturating_sub(start)))
     }
 
-    #[cfg(feature = "banc-gpu-venus")]
     pub fn retient_bail_gpu(
-        &mut self, id: u64, debut: u64, fin: u64, bail: Arc<crate::drivers::virtio_gpu::BailGem>,
+        &mut self, id: u64, debut: u64, fin: u64, bail: BailGpu,
     ) {
         self.baux_gpu.push(BailGpuVma { id, debut, fin, bail });
     }
 
-    #[cfg(feature = "banc-gpu-venus")]
+    /// La page physique d'une projection graphique encore tenue.
+    pub fn page_gpu(&self, id: u64, base: u64) -> Option<u64> {
+        self.baux_gpu.iter().find(|b| b.id == id).map(|b| b.bail.page(base))
+    }
+
     pub fn retire_baux_gpu_sans_vma(&mut self, promesses: &[crate::kernel::vma::Vma]) {
         // UnmapRetirement conserve les baux intersectés, même pour un
         // retrait partiel, jusqu'au dernier ACK TLB de ce retrait.
@@ -1987,7 +1998,6 @@ impl AddressSpace {
             invalidation,
             frames: retired,
             tables,
-            #[cfg(feature = "banc-gpu-venus")]
             _baux_gpu: self.baux_gpu.iter().filter(|bail| bail.debut < end && bail.fin > start)
                 .map(|bail| Arc::clone(&bail.bail)).collect(),
         }
@@ -2383,7 +2393,6 @@ impl AddressSpace {
         // fils construit d'un bloc. Memes PTE, memes parts, memes comptes.
         const SEUIL_INVLPG: usize = 32;
         let mut child = AddressSpace::new()?;
-        #[cfg(feature = "banc-gpu-venus")]
         child.baux_gpu.clone_from(&self.baux_gpu);
         let mut compte = DuplicationCompte::default();
         let mut possedees: Vec<u64> = Vec::new();

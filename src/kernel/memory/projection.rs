@@ -55,7 +55,6 @@ pub(crate) fn installe_vma(
         let clean_pages = mm.retire_clean_pages(base, length);
         let retirement = mm.space.prepare_unmap(base, length);
         vma::retire(&mut mm.promesses, base, fin);
-        #[cfg(feature = "banc-gpu-venus")]
         mm.space.retire_baux_gpu_sans_vma(&mm.promesses);
         (Some(retirement), shared_nodes, clean_pages)
     } else {
@@ -99,7 +98,6 @@ pub(crate) fn demappe(process: &Arc<task::Process>, addr: u64, length: u64) {
         regions_rendues = mm.retire_regions_natives(addr, length);
         vma::retire(&mut mm.promesses, addr, fin);
         let retirement = mm.space.prepare_unmap(addr, length);
-        #[cfg(feature = "banc-gpu-venus")]
         {
             let mm = &mut *mm;
             mm.space.retire_baux_gpu_sans_vma(&mm.promesses);

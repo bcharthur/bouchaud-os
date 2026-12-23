@@ -94,7 +94,6 @@ pub fn ecrit_binaire_public(parent: usize, name: &str, content: &[u8], mode: u16
 }
 
 /// Vue PCI du noeud de rendu utilisé par l'énumération de libdrm.
-#[cfg(feature = "banc-gpu-venus")]
 pub fn installe_drm_pci(dev: &crate::arch::x86_64::pci::PciDevice) {
     use alloc::format;
 

@@ -833,12 +833,11 @@ fn peuple_page_loader(
             stall_pf_phase(229, page);
             FaultOutcome::Resolved
         }
-        #[cfg(feature = "banc-gpu-venus")]
-        PromesseBacking::GemGpu { phys_base, mapping_start, .. } => {
-            let phys = phys_base + (page - mapping_start);
-            if p.space.map_foreign_accounted(
+        PromesseBacking::GemGpu { bail_id, phys_base, mapping_start } => {
+            let phys = p.space.page_gpu(bail_id, phys_base + (page - mapping_start));
+            if phys.is_some_and(|phys| p.space.map_foreign_accounted(
                 page, phys, effective.drapeaux, crate::kernel::vmm::ResidentKind::Device,
-            ) {
+            )) {
                 note.pose(crate::kernel::fautes::Categorie::Materiel);
                 FaultOutcome::Resolved
             } else {

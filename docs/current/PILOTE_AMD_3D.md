@@ -1,6 +1,6 @@
 # Pilote AMD 3D : architecture et étapes
 
-État au 23/12/2026 : le moteur graphique (GFX) du Trigkey **a exécuté de vraies commandes** (étapes 0 à 6) et **dessine à l'écran le fond du bureau et le verre des widgets**, sur ordre du labo (étape 7, partielle). Il **dessine de vrais triangles** hors écran, justes point par point (étape 9). Aucune application ne s'en sert encore. Fenêtres, transparence et flous restent dessinés par le processeur, copiés par le SDMA et affichés par le DCN : voir [Graphismes](GRAPHICS_AUDIO_INPUT.md).
+État au 23/12/2026 : **une application OpenGL dessine par la carte AMD, à l'écran, sur le Trigkey**, avec le pilote `radeonsi` de Mesa, non modifié. Le bureau lui-même reste dessiné par le processeur, copié par le SDMA et affiché par le DCN : voir [Graphismes](GRAPHICS_AUDIO_INPUT.md).
 
 | Étape | Niveau | Preuve |
 |---|---|---|
@@ -12,7 +12,9 @@
 | 5 Remise à zéro | PHYSICAL, partiel | 100 blocages provoqués, 100 reprises, 0,63 s au pire ; faute de mémoire relevée aussi ; 0 point faux à l'écran. Bureau pendant une reprise, fond dessiné par le GPU : une seule reprise mesurée, 12,8 ms pour la pire trame (limite : 200 ms) |
 | 6 Premier programme | PHYSICAL | remplir et mélanger : 294 912 points ; flou complet du bureau (réduire, flouter, agrandir) : 141 001 points ; 0 différence avec le processeur. Écran 1080p : mélange 0,38 ms, flou 1,08 ms |
 | 7 Bureau | PHYSICAL, partiel | fond vivant, widgets, flou et transparence de leur verre : trame entière environ 3,15 → 0,14 ms de processeur (médiane), 98 à 101 images par seconde ; écran réel comparé, 0 point faux. Fenêtres : `NOT_RUN` |
-| 9 Triangle | PHYSICAL, partiel | 403 triangles, 393 216 points, 0 faux, trois fois de suite (`ac262614886a`) ; 24 h avec le bureau : `NOT_RUN` |
+| 8 Espaces séparés | PHYSICAL, partiel | le même dessin depuis un VMID isolé : 131 072 points, 0 faux ; page fermée, adresse du noyau et page en lecture seule : chaque écriture bloquée et nommée, puis dessin juste, trois fois de suite (`91e10055be53`) |
+| 9 Triangle | PHYSICAL, partiel | 403 triangles, 393 216 points, 0 faux, trois fois de suite (`ac262614886a`) ; profondeur : 400 triangles, 131 072 points, 0 faux ; 24 h avec le bureau : `NOT_RUN` |
+| 10 Mesa | PHYSICAL, partiel | OpenGL (`radeonsi`) : voir plus bas. Vulkan (RADV) et suites publiques de tests : `NOT_RUN` |
 
 ## Fautes et reprise
 
@@ -73,9 +75,25 @@ Sans effet ici : `DisableGfxOff`, et `SetGfxCGPG`, que le SMU refuse de recevoir
 
 `tools/gpu/linux_releve/` construit un Linux minimal, sans aucun pilote de disque. Il démarre comme candidat A/B, trace les accès d'`amdgpu`, envoie le relevé par le réseau, puis le chargeur revient seul au système sain. Aucune clé USB. `registres_gfx.py compare` et `suite` nomment les écarts avec le journal de Bouchaud OS.
 
-### Ce qui manque pour un moteur 3D utilisable
+## Les applications (étapes 8 et 10)
 
-Profondeur et textures, un espace d'adresses par application (étape 8), puis l'interface que Mesa attend (étape 10). Aucune application 3D n'est accélérée aujourd'hui.
+`graphismed` ouvre l'anneau après l'arrivée du bureau, sous sa marque d'essai : si la machine meurt à ce moment, le démarrage suivant le laisse fermé. Le nœud `/dev/dri/renderD128` parle alors le sous-ensemble d'`amdgpu` que Mesa emploie (`src/compat/linux/amdgpu.rs`). Chaque ouverture a son VMID et ses tables (sept au plus) ; un travail muet plus de 3 s fait repartir le bloc, et les contextes d'avant sont dits perdus.
+
+| Mesure sur le Trigkey | Résultat |
+|---|---|
+| Triangle et profondeur OpenGL, chaque point (`8a878837b5da`) | 0 faux |
+| 1080p, huit lectures de texture par point | 1 000 images, 1 654 par seconde, hors écran |
+| Scène éclairée de 62 464 polygones, en fenêtre | 57,8 images par seconde (`8a878837b5da`), puis 340 avec la relecture par les caches (`91e10055be53`) |
+| Trois blocages volontaires par une application (`91e10055be53`) | trois reprises ; le programme suivant dessine juste, 0 point faux |
+
+**À l'écran.** Le serveur X des applications (`Xvfb`) est un tampon en mémoire et ne sait pas recevoir l'image d'une carte. VirtualGL, livré avec les bibliothèques glibc, dessine sur le nœud de rendu puis y dépose l'image. Le lanceur (`prog`) ne l'active que si le nœud existe ; sinon Mesa calcule sur le processeur, comme avant.
+
+**Deux pièges.**
+
+- L'adresse d'un tampon de commandes se transmet sous sa forme canonique. Tronquée à 48 bits, une adresse haute arrête l'anneau sans aucune faute signalée ; même une liste vide bloque.
+- Une mémoire demandée « processeur, avec caches » doit l'être vraiment : relire une image dans la mémoire de la carte plafonnait à 72 millions de points par seconde, contre 760 à 790 depuis.
+
+**Ce qui manque.** Vulkan ; un affichage sans relecture ; les programmes musl (Alpine) et 32 bits ; les interruptions (les fins de travaux sont lues) ; l'essai de 24 heures.
 
 ## Point de départ
 
@@ -86,12 +104,12 @@ Puce : Ryzen 7 5800H, PCI `1002:1638` (Cezanne, firmwares `green_sardine`), gén
 | Registres (BAR 5), lecture des tables ATOM | en service |
 | SMU : messages, allumage du SDMA | en service |
 | PSP : anneau de commandes, zone protégée (TMR), chargement d'un microcode signé | en service, SDMA seulement |
-| Mémoire graphique réservée par le micrologiciel | plan écrit dans `gpu/amd/memoire.rs` ; allocateur prêt et testé sur l'hôte, pas encore employé |
+| Mémoire graphique réservée par le micrologiciel | plan écrit dans `gpu/amd/memoire.rs` ; allocateur en service pour les applications |
 | Traduction d'adresses côté MMHUB (SDMA, affichage) | un espace, VMID 0, lecture seule pour les applications |
-| Traduction d'adresses côté GFXHUB (moteur graphique) | VMID 0, table à part, toutes pages fermées ; en service sur ordre du labo |
+| Traduction d'adresses côté GFXHUB (moteur graphique) | VMID 0 pour le noyau, un VMID par application |
 | Microcodes RLC, PFP, ME, CE, MEC | chargés par le PSP sur ordre du labo |
 | File de calcul | une, tenue par le noyau, sur ordre du labo |
-| Anneau graphique | sur ordre du labo, triangles justes |
+| Anneau graphique | ouvert aux applications au démarrage |
 | Interruptions du GPU | **rien** ; les bornes sont lues |
 | Remise à zéro du moteur graphique | par le SMU ; reprise complète de la file en cours d'essai ; chien de garde en dernier recours |
 
@@ -140,7 +158,7 @@ Minecraft demande l'étape 10 **et** un Java prouvé sur Bouchaud OS. Docker n'e
 ## Sûreté pendant les essais
 
 - Une image saine dans l'autre slot, vérifiée avant chaque essai ; chien de garde armé (`chien_fch.rs`) : une machine figée redémarre et revient au slot sain.
-- Les étapes 2 à 6 ne s'exécutent que sur ordre du labo, jamais au démarrage.
+- Les étapes 2 à 6 et le bureau au GPU ne s'exécutent que sur ordre du labo. L'anneau des applications s'ouvre au démarrage, sous la marque d'essai de `graphismed`.
 - L'affichage et le SDMA passent par le MMHUB, le moteur graphique par le GFXHUB : ne jamais modifier les tables du premier pour servir le second.
 - Aucune tension, fréquence ni limite de puissance n'est réglée. Le SMU garde ses valeurs.
 
