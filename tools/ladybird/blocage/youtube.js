@@ -80,7 +80,7 @@
             return;
         const style = document.createElement("style");
         style.id = "bouchaud-sans-ambiance";
-        style.textContent = "#cinematics, #cinematics-container, #cinematics-full-bleed-container, .ytp-cinematic-container { display: none !important; }";
+        style.textContent = "#player-cinematics-container, #cinematics, .ytCinematicContainerViewModelHost { display: none !important; }";
         document.head.append(style);
     };
     const surveille = () => {
