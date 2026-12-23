@@ -263,11 +263,10 @@ pub fn plaque_dock(cadre: Rect, rayon: u32) {
 
 /// BOUCHAUD_VISUELS_BARRE_V1 : la barre du haut Tahoe de BouchaudVisuels
 /// (`shell/src/menubar.rs`) -- un voile presque transparent sur le fond
-/// floute (0,06 0,06 0,07 a 18 % x 0,35 en sombre, blanc 26 % x 0,35 en
-/// clair) et un seul fil clair en bas (8 % ou 18 %).
+/// floute (0,06 0,06 0,07 a 18 % x 0,35) et un seul fil clair en bas (8 %).
+/// Le meme dans les deux apparences, comme `reglages::palette_barre`.
 pub fn barre_visuels(largeur: usize, hauteur: usize) {
-    let sombre = super::reglages::apparence() == super::theme::Apparence::Sombre;
-    let (voile, a, fil) = if sombre { (0x0f0f12, 16, 20) } else { (0xffffff, 23, 46) };
+    let (voile, a, fil) = (0x0f0f12, 16, 20);
     flou_arriere(Rect::new(0, 0, largeur as u32, hauteur as u32), 0, 6);
     for ligne in 0..hauteur {
         fb::blend_rect_rgb(0, ligne, largeur, voile, a);
@@ -276,11 +275,9 @@ pub fn barre_visuels(largeur: usize, hauteur: usize) {
 }
 
 /// L'element ouvert de la barre : la capsule de verre de BouchaudVisuels, en retrait de
-/// 2 px en haut et en bas (blanc 24 % et contour 18 % en sombre, 55 % et 45 %
-/// en clair).
+/// 2 px en haut et en bas (blanc 24 % et contour 18 %).
 pub fn capsule_visuels(x: i32, largeur: i32, hauteur_barre: usize) {
-    let sombre = super::reglages::apparence() == super::theme::Apparence::Sombre;
-    let (fond, contour) = if sombre { (61, 46) } else { (140, 115) };
+    let (fond, contour) = (61, 46);
     let h = (hauteur_barre as u32).saturating_sub(4);
     let cadre = Rect::new(x + 1, 2, (largeur - 2).max(0) as u32, h);
     pave(cadre, h / 2, 0xffffff, fond);
@@ -310,9 +307,7 @@ const ETENDUE_OMBRE_CLE: u32 = 5;
 /// restent dans le debord annonce (`painted_bounds`) : rien de nouveau a
 /// invalider.
 ///
-/// `surface` est la couleur du CORPS : les applications natives peignent
-/// encore leur contenu pour une surface sombre, donc le corps garde
-/// `theme::COLOR_SURFACE` tant qu'elles ne sont pas passees a Atelier ; la
+/// `surface` est la couleur du CORPS, celle du contenu de l'application ; la
 /// barre de titre, peinte par-dessus, porte la matiere de l'apparence.
 ///
 /// `opaque` : zone que l'appelant repeindra opaque plus tard dans la trame

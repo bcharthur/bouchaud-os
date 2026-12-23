@@ -478,7 +478,7 @@ fn titre_fenetre_active(wins: &[Win]) -> Option<&str> {
 fn draw_topbar(centre_ouvert: bool, survol_bouton: bool, wins: &[Win], menu_barre: bool,
     survol_marque: bool) {
     use crate::gui::atelier::jetons as j;
-    let p = crate::gui::atelier::reglages::palette();
+    let p = crate::gui::atelier::reglages::palette_barre();
     crate::gui::atelier::matiere::barre_visuels(fb::width(), BAR_H);
     let corps = j::CORPS_BARRE;
     let ligne = ligne_texte_barre(0);
@@ -548,7 +548,7 @@ fn draw_topbar(centre_ouvert: bool, survol_bouton: bool, wins: &[Win], menu_barr
         let place = droite.saturating_sub(x + 24);
         if place > 40 {
             let t = tronque_a_largeur(titre, place, corps - 1.0);
-            fb::draw_text_prop(x, ligne + 1, t, p.encre_tenue, corps - 1.0, false);
+            fb::draw_text_prop(x, ligne + 1, t, p.encre_douce, corps - 1.0, false);
         }
     }
 }
@@ -720,7 +720,7 @@ fn debit_lisible(mbps: u32) -> String {
 /// peindre comme un gigabit duplex integral ferait chercher la lenteur
 /// ailleurs.
 fn teintes_reseau(etat: EtatReseau) -> (u32, u32) {
-    let p = crate::gui::atelier::reglages::palette();
+    let p = crate::gui::atelier::reglages::palette_barre();
     let degrade = matches!(etat, EtatReseau::Connecte) && {
         let q = crate::net::qualite_lien();
         !q.duplex_complet || (q.vitesse_mbps != 0 && q.vitesse_mbps < 100)
@@ -1161,7 +1161,9 @@ fn draw_window(w: &Win, focused: bool) {
             // client n'a pas dessine laisserait une bande de fond sale.
             let (peinte_l, peinte_h) = client.composable();
             let largeur = (zone.largeur.max(0) as usize).min(peinte_l) as u32;
-            let hauteur = (zone.hauteur.max(0) as usize).min(peinte_h) as u32;
+            // Les coins bas gardent un fond : `arrondit_le_bas` y remet le cadre.
+            let hauteur = ((zone.hauteur.max(0) as usize).min(peinte_h) as u32)
+                .min(zone.hauteur.max(0) as u32 - (window::rayon(w)).min(zone.hauteur.max(0) as u32));
             (largeur > 0 && hauteur > 0)
                 .then(|| crate::gui::windowing::Rect::new(zone.x, zone.y, largeur, hauteur))
         }
@@ -1170,9 +1172,13 @@ fn draw_window(w: &Win, focused: bool) {
     // BOUCHAUD_ATELIER_FENETRE_V1 : ombre douce melangee (plus de cadre gris
     // opaque), surface claire, filet de bordure. Memes bornes que
     // `paint_window_shape_spans` : le plan de scene n'a rien a apprendre.
+    // Le terminal reste sombre dans les deux apparences ; ailleurs, le corps a
+    // la couleur du contenu, qui laisse deux pixels tout autour.
+    let corps = if matches!(&w.app, App::Terminal { .. }) { crate::gui::theme::COLOR_SURFACE }
+        else { crate::gui::atelier::reglages::palette().contenu };
     crate::gui::atelier::matiere::fenetre(geometry.outer, window::rayon(w),
-        crate::gui::windowing::manager::SHADOW_EXTENT, focused,
-        crate::gui::theme::COLOR_SURFACE, opaque);
+        crate::gui::windowing::manager::SHADOW_EXTENT, focused, corps, opaque);
+    let coins = CoinsBas::garde(geometry.outer, window::rayon(w), damage);
 
     // BOUCHAUD_ATELIER2_FENETRE_V1 : barre de titre epuree, a la matiere de
     // l'apparence ; l'icone et le titre forment un groupe CENTRE dans la place
@@ -1184,8 +1190,13 @@ fn draw_window(w: &Win, focused: bool) {
         crate::gui::windowing::WINDOW_CHROME);
     // Les coins HAUTS de la barre de titre sont le bord le plus regarde d'une
     // fenetre : c'est la que la marche d'escalier se voyait le mieux.
-    crate::gui::graphics::spans_rounded_rect_aa(title, window::rayon(w),
-        damage, |px, py, largeur, couverture| {
+    // Elle descend sous sa zone, qui la coupe : ses coins bas restent droits.
+    let arrondie = crate::gui::windowing::Rect::new(title.x, title.y, title.width,
+        title.height + window::rayon(w));
+    let haut = crate::gui::windowing::Rect::new(damage.x, damage.y, damage.width,
+        (title.bottom() - damage.y).clamp(0, damage.height as i32) as u32);
+    crate::gui::graphics::spans_rounded_rect_aa(arrondie, window::rayon(w),
+        haut, |px, py, largeur, couverture| {
             fb::blend_rect_rgb(px.max(0) as usize, py.max(0) as usize,
                 largeur as usize, title_color, couverture)
         });
@@ -1239,7 +1250,48 @@ fn draw_window(w: &Win, focused: bool) {
 
     // Contenu de l'application
     apps::draw_app(w);
+    coins.rend();
+}
 
+/// Les deux coins bas d'une fenetre, pris avant son contenu et rendus apres.
+///
+/// Le contenu est rectangulaire -- la surface d'un client se recopie par lignes
+/// entieres -- et couvrait l'arrondi du cadre. On remet ce qu'il y avait hors
+/// de l'arrondi, melange sur la frange.
+struct CoinsBas {
+    /// `(x, y, couleur d'avant, part du contenu)`.
+    pixels: alloc::vec::Vec<(usize, usize, u32, u8)>,
+}
+
+impl CoinsBas {
+    fn garde(cadre: crate::gui::windowing::Rect, rayon: u32, clip: crate::gui::windowing::Rect) -> Self {
+        let r = rayon as i32;
+        let mut coins = CoinsBas { pixels: alloc::vec::Vec::new() };
+        let (l, h) = (cadre.width as i32, cadre.height as i32);
+        if r == 0 || l < 2 * r || h < 2 * r || clip.bottom() <= cadre.bottom() - r {
+            return coins;
+        }
+        for dy in h - r..h {
+            for dx in (0..r).chain(l - r..l) {
+                let (x, y) = (cadre.x + dx, cadre.y + dy);
+                if x < clip.x.max(0) || y < clip.y.max(0) || x >= clip.right() || y >= clip.bottom() {
+                    continue;
+                }
+                // Le contenu s'arrete un pixel avant le cadre, filet compris.
+                let part = crate::gui::graphics::couverture_pixel(dx - 1, dy - 1, l - 2, h - 2, r - 1);
+                if part < 255 {
+                    coins.pixels.push((x as usize, y as usize, fb::get_pixel_rgb(x as usize, y as usize), part));
+                }
+            }
+        }
+        coins
+    }
+
+    fn rend(self) {
+        for (x, y, avant, part) in self.pixels {
+            fb::blend_rect_rgb(x, y, 1, avant, 255 - part);
+        }
+    }
 }
 
 /// Un disque (ou un anneau si `creux > 0`) de rayon `r`, centre sur un coin de
