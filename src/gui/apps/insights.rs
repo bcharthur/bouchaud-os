@@ -20,7 +20,7 @@ pub(crate) fn draw(bx: usize, by: usize, bw: usize, bh: usize) {
     // La memoire du noyau d'abord : la seule mesure qui ait un plafond.
     let (x, l) = (bx + 14, bw.saturating_sub(28));
     c::carte(x, by + 14, l, 74);
-    c::texte(x + 14, by + 24, "Mémoire du noyau", p.encre, true);
+    fb::draw_text_prop(x + 14, by + 23, "Mémoire du noyau", p.encre, 14.0, true);
     c::texte_droite(x + l - 14, by + 24,
         &format!("{} sur {}", kio(r.heap_utilise), kio(r.heap_total)), p.encre_douce, false);
     let part = (r.heap_utilise as u64 * 1000 / (r.heap_total as u64).max(1)) as u32;
