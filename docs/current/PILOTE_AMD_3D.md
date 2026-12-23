@@ -1,6 +1,6 @@
 # Pilote AMD 3D : architecture et étapes
 
-État au 22/12/2026 : le moteur graphique (GFX) du Trigkey **a exécuté de vraies commandes** (étapes 0 à 6) et **dessine le fond du bureau à l'écran**, sur ordre du labo (étape 7, partielle). Aucun triangle : ce n'est pas encore un moteur 3D. Fenêtres, transparence et flous restent dessinés par le processeur, copiés par le SDMA et affichés par le DCN : voir [Graphismes](GRAPHICS_AUDIO_INPUT.md).
+État au 23/12/2026 : le moteur graphique (GFX) du Trigkey **a exécuté de vraies commandes** (étapes 0 à 6) et **dessine à l'écran le fond du bureau et le verre des widgets**, sur ordre du labo (étape 7, partielle). Aucun triangle : ce n'est pas encore un moteur 3D. Fenêtres, transparence et flous restent dessinés par le processeur, copiés par le SDMA et affichés par le DCN : voir [Graphismes](GRAPHICS_AUDIO_INPUT.md).
 
 | Étape | Niveau | Preuve |
 |---|---|---|
@@ -11,7 +11,7 @@
 | 4 Première commande | PHYSICAL | mot écrit et borne rendue en 44 µs ; 1 000 000 de soumissions justes dans un même démarrage, 0 perdue (2,8 µs en moyenne, 15 µs au pire) |
 | 5 Remise à zéro | PHYSICAL, partiel | 100 blocages provoqués, 100 reprises, 0,63 s au pire ; faute de mémoire relevée aussi ; 0 point faux à l'écran. Bureau pendant une reprise, fond dessiné par le GPU : une seule reprise mesurée, 12,8 ms pour la pire trame (limite : 200 ms) |
 | 6 Premier programme | PHYSICAL | remplir et mélanger : 294 912 points ; flou complet du bureau (réduire, flouter, agrandir) : 141 001 points ; 0 différence avec le processeur. Écran 1080p : mélange 0,38 ms, flou 1,08 ms |
-| 7 Bureau | PHYSICAL, partiel | fond vivant seul : dessin 2,25 → 0,30 ms de processeur, trame entière 2,80 → 1,28 ms, 100 Hz tenus ; écran réel comparé après allumage, blocage et rallumage, 0 point faux. Transparence et flous : `NOT_RUN` |
+| 7 Bureau | PHYSICAL, partiel | fond vivant, widgets, flou et transparence de leur verre : trame entière environ 3,15 → 0,14 ms de processeur (médiane), 98 à 101 images par seconde ; écran réel comparé, 0 point faux. Fenêtres : `NOT_RUN` |
 
 ## Fautes et reprise
 
@@ -34,6 +34,19 @@ Preuves du 22/12/2026, candidat `ca3e516c7814`, un seul démarrage. `gpu gfx eta
 - **Limite connue** : l'allumage a coûté une trame de 16,8 ms, soit une image perdue.
 
 Preuve : candidat `607cf68c097a`.
+
+## Le verre des widgets (étape 7, deuxième partie)
+
+Le même programme pose les widgets sur le fond : flou du fond sous la carte, teinte, puis le calque de la carte. Le bureau ne redonne que les pixels du calque qui ont changé ; redonner la carte entière coûtait une trame de 11,5 ms chaque seconde, à l'aiguille de l'horloge.
+
+| Mesure sur le Trigkey (1080p) | Résultat |
+|---|---|
+| Fond et verre comparés au calcul du processeur (`b6ce6b91`) | 3 631 556 points, 0 faux ; 0,882 ms de GPU |
+| Trame du bureau, médiane | environ 3,15 → 0,14 ms de processeur |
+| Pire trame de chaque lot de 64 | 11,5 → 1,4 ms (`d34190de`) |
+| Écran réel après la mise en service | 0 point faux, 0 commande perdue sur 1 381 trames |
+
+L'ensemble s'allume (`gpu gfx etape=11`) et s'éteint (`etape=12`) sur ordre du labo ; il reste éteint au démarrage.
 
 ## Point de départ
 

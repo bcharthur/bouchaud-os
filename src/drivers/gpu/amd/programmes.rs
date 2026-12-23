@@ -164,6 +164,10 @@ impl Echelle {
 
 /// `programmes/fond.s` : le fond vivant (`atelier::fond_anime::Champ::ligne`).
 pub const FOND: &[u8] = include_bytes!("programmes/fond.bin");
+/// `programmes/verre.s` : le meme, floute sous les widgets, eux par-dessus.
+pub const VERRE: &[u8] = include_bytes!("programmes/verre.bin");
+/// Pixels d'une ligne du calque des widgets, huit octets chacun.
+pub const CALQUE_LIGNE: u32 = 512;
 
 /// Le fond vivant d'un ecran ; image et surface ont la meme forme, leurs lignes
 /// se suivent sans vide.
@@ -178,9 +182,18 @@ pub struct Fond {
     pub colonnes: u32,
 }
 
+/// Le calque des widgets : sa place apres `Fond::image`, et le rectangle
+/// `(x, y, largeur, hauteur)` de l'ecran qu'il couvre.
+#[derive(Clone, Copy, Debug)]
+pub struct Calque {
+    pub ecart: u32,
+    pub ou: (u32, u32, u32, u32),
+}
+
 impl Fond {
-    /// Peint le rectangle `(x0, y0, x1, y1)`, bornes hautes exclues.
-    pub fn commandes(&self, programme: u64, (x0, y0, x1, y1): (u32, u32, u32, u32)) -> Option<[u32; MOTS]> {
+    /// Peint le rectangle `(x0, y0, x1, y1)`, bornes hautes exclues. Avec un
+    /// `calque`, le programme est `VERRE`, et le rectangle tient dans le calque.
+    pub fn commandes(&self, programme: u64, (x0, y0, x1, y1): (u32, u32, u32, u32), calque: Option<Calque>) -> Option<[u32; MOTS]> {
         let octets = 4 * self.largeur as u64 * self.hauteur as u64;
         if !sain(self.image, 4 * self.largeur, self.largeur, self.hauteur) || self.vers & 3 != 0 || self.table & 3 != 0
             || self.image.abs_diff(self.vers) < octets || self.colonnes != self.largeur / 32 + 2
@@ -188,11 +201,18 @@ impl Fond {
         {
             return None;
         }
-        lance(programme, &[
+        let mut donnees = [
             self.image as u32, (self.image >> 32) as u32, self.vers as u32, (self.vers >> 32) as u32,
             self.table as u32, (self.table >> 32) as u32, self.largeur | self.hauteur << 16,
-            x0 | x1 << 16, y0 | self.colonnes << 16,
-        ], x1.div_ceil(64) - x0 / 64, y1 - y0)
+            x0 | x1 << 16, y0 | self.colonnes << 16, 0,
+        ];
+        if let Some(Calque { ecart, ou: (x, y, l, h) }) = calque {
+            if l > CALQUE_LIGNE || x0 < x || y0 < y || x1 > x + l || y1 > y + h || ecart & 7 != 0 {
+                return None;
+            }
+            donnees[9] = ecart.checked_sub(8 * (y * CALQUE_LIGNE + x))?;
+        }
+        lance(programme, &donnees[..9 + calque.is_some() as usize], x1.div_ceil(64) - x0 / 64, y1 - y0)
     }
 }
 
@@ -257,20 +277,34 @@ mod tests {
     #[test]
     fn fond_borne_a_l_ecran() {
         let f = Fond { image: 0xf4_0000_0000, vers: 0xf4_0100_0000, table: 0xf4_0200_0000, largeur: 1920, hauteur: 1080, colonnes: 62 };
-        let c = f.commandes(0, (70, 48, 1920, 976)).unwrap();
+        let c = f.commandes(0, (70, 48, 1920, 976), None).unwrap();
         assert_eq!(&c[31..41], &[0, 0xf4, 0x100_0000, 0xf4, 0x200_0000, 0xf4, 1920 | 1080 << 16, 70 | 1920 << 16, 48 | 62 << 16, 0]);
         assert_eq!(&c[42..44], &[29, 928]);
         for z in [(0, 0, 1921, 1), (0, 0, 1, 1081), (5, 0, 5, 1), (0, 9, 4, 8)] {
-            assert!(f.commandes(0, z).is_none());
+            assert!(f.commandes(0, z, None).is_none());
         }
-        assert!(Fond { colonnes: 61, ..f }.commandes(0, (0, 0, 1, 1)).is_none());
-        assert!(Fond { vers: f.image + 4096, ..f }.commandes(0, (0, 0, 1, 1)).is_none());
+        assert!(Fond { colonnes: 61, ..f }.commandes(0, (0, 0, 1, 1), None).is_none());
+        assert!(Fond { vers: f.image + 4096, ..f }.commandes(0, (0, 0, 1, 1), None).is_none());
+    }
+
+    #[test]
+    fn calque_des_widgets() {
+        let f = Fond { image: 0xf4_0000_0000, vers: 0xf4_0100_0000, table: 0xf4_0200_0000, largeur: 1920, hauteur: 1080, colonnes: 62 };
+        let k = Calque { ecart: 9 << 20, ou: (1540, 54, 356, 356) };
+        let c = f.commandes(0, (1600, 60, 1896, 410), Some(k)).unwrap();
+        // Dix donnees : l'ecart du pixel (0, 0) de l'ecran, puis groupe et rangee.
+        assert_eq!(c[19] >> 1 & 31, 10);
+        assert_eq!(c[40], (9 << 20) - 8 * (54 * 512 + 1540));
+        for z in [(1539, 60, 1600, 61), (1540, 53, 1600, 61), (1600, 60, 1897, 61), (1600, 60, 1601, 411)] {
+            assert!(f.commandes(0, z, Some(k)).is_none());
+        }
+        assert!(f.commandes(0, (1600, 60, 1601, 61), Some(Calque { ecart: 4096, ..k })).is_none());
     }
 
     #[test]
     fn programme_entier() {
         // Mots de 32 bits, et la derniere instruction est la fin (`s_endpgm`).
-        for p in [FONDU, BOITE_LIGNE, BOITE_COLONNE, REDUIT, AGRANDIT, FOND] {
+        for p in [FONDU, BOITE_LIGNE, BOITE_COLONNE, REDUIT, AGRANDIT, FOND, VERRE] {
             assert_eq!(p.len() % 4, 0);
             assert_eq!(&p[p.len() - 4..], &[0, 0, 0x81, 0xbf]);
         }
