@@ -78,7 +78,8 @@ impl Gpu {
     }
     /// Les ecritures des moteurs deviennent visibles du processeur.
     pub(super) fn relecture(self) {
-        self.ecrit(HDP_RELECTURE, 1);
+        // Hors de la suite notee : l'attente d'une borne la repete sans fin.
+        self.r.ecris(0, HDP_RELECTURE, 1);
     }
     pub(super) fn relit(self, o: u64) -> u32 { unsafe { core::ptr::read_volatile(self.mem(o)) } }
 }

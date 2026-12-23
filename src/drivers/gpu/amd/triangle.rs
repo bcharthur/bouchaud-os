@@ -329,8 +329,9 @@ mod materiel {
 
     impl Anneau {
         /// `gfx_v9_0_cp_gfx_resume`. `sonnette` : la position s'annonce comme
-        /// chez Linux ; sinon elle s'ecrit dans le registre.
-        fn ouvre(g: Gpu, sonnette: bool) -> Result<Anneau, &'static str> {
+        /// chez Linux ; sinon elle s'ecrit dans le registre. `groupes` : ceux du
+        /// calcul qui restent arretes.
+        fn ouvre(g: Gpu, sonnette: bool, groupes: u32) -> Result<Anneau, &'static str> {
             for o in (0..0x6000).step_by(4) {
                 g.pose(BASE + o, 0);
             }
@@ -357,6 +358,7 @@ mod materiel {
             g.ecrit(G0 + 0x104b, 1);
             // Les trois processeurs partent ensemble.
             g.ecrit(ME, 0);
+            g.ecrit(super::super::calcul::MEC, groupes);
             let mut a = Anneau { g, sonnette, position: 0, numero: 0 };
             // L'etat que CLEAR_STATE rendra, puis le partage du moteur constant :
             // la premiere commande de Linux.
@@ -463,15 +465,15 @@ mod materiel {
     }
 
     /// L'anneau demarre-t-il, et execute-t-il une ecriture ?
-    pub(in super::super) fn demarre(g: Gpu, sonnette: bool) -> Result<(), &'static str> {
-        Anneau::ouvre(g, sonnette).map(|_| ())
+    pub(in super::super) fn demarre(g: Gpu, sonnette: bool, groupes: u32) -> Result<(), &'static str> {
+        Anneau::ouvre(g, sonnette, groupes).map(|_| ())
     }
 
     /// Ouvre l'anneau, ecrit un mot, puis dessine et compare chaque point :
     /// un triangle, des triangles quelconques qui se recouvrent, un degrade.
     /// Rend `(triangles, points compares, duree du premier dessin en ns)`.
-    pub(in super::super) fn essaie(g: Gpu) -> Result<(u32, u32, u64), &'static str> {
-        let mut a = Anneau::ouvre(g, true)?;
+    pub(in super::super) fn essaie(g: Gpu, groupes: u32) -> Result<(u32, u32, u64), &'static str> {
+        let mut a = Anneau::ouvre(g, true, groupes)?;
         crate::serial_println!("BOUCHAUD_AMD_ANNEAU etat_initial=accepte");
         place(g, PROGRAMMES[0], SOMMETS);
         place(g, PROGRAMMES[1], PIXELS);
