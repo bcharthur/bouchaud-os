@@ -91,6 +91,7 @@ Tout est en petit-boutiste explicite. En-tete de 16 octets devant chaque charge 
 | `LanceApplication` | 8 | identifiant d'un paquet installe ; accepte du seul client `/bin/bibliotheque-gui` ayant le foyer |
 | `ReglageRadio` | 9 | demande radio (octet 1 : rejoindre, 2 : oublier, 3 : connecter un appareil, 4 : le quitter) ; accepté du seul client `/bin/visuels-reglages` ayant le foyer ; jamais journalisé en clair |
 | `DemandeTaille` | 10 | `fenetre:u32`, `largeur:u32`, `hauteur:u32` ; zone utile proposée, accordée tant que la personne n'a ni agrandi ni retaillé la fenêtre |
+| `PleinEcran` | 11 | `fenetre:u32`, `actif:u32` ; tout l'écran, sans titre ni barres. Entrée accordée au seul client ayant le foyer ; un `Configure` plus petit annonce que le bureau y a mis fin |
 
 ### Gestionnaire de fenetres -> client
 

@@ -200,4 +200,9 @@ if ! python3 tools/health/test_images_fixtures.py; then
     echecs=$((echecs + 1))
 fi
 
+printf '%-38s ' "blocage YouTube"
+if ! python3 tools/ladybird/blocage/test_youtube.py; then
+    echecs=$((echecs + 1))
+fi
+
 [ "$echecs" -eq 0 ] || exit 1
