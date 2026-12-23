@@ -163,8 +163,15 @@ static void ajoute_installee(const char *nom)
     e->programme = e->installe = 1;
 }
 
+static void choisit(const char *nom)
+{
+    for (int i = 0; i < n; i++) if (!strcmp(liste[i].nom, nom)) { choix = i; return; }
+}
+
 static void scanne(void)
 {
+    char garde[sizeof liste[0].nom] = "";
+    if (choix < n) memcpy(garde, liste[choix].nom, sizeof garde);
     n = 0;
     for (int i = 0; dossier(i); i++) {
         DIR *d = opendir(dossier(i));
@@ -177,6 +184,9 @@ static void scanne(void)
     if (d) closedir(d);
     qsort(liste, n, sizeof liste[0], cmp);
     if (choix >= n) choix = n ? n - 1 : 0;
+    /* La selection suit le programme, pas son rang : la liste vient de bouger,
+     * et « Desinstaller » en viserait un autre. */
+    choisit(garde);
 }
 
 /* BOUCHAUD_LOGICIELS_VIVANT_V1 : pendant une installation (jusqu'a une minute),
@@ -379,6 +389,7 @@ static void telecharge(const char *nom)
     fprintf(stderr, "LOGICIELS_TELECHARGE nom=%s rc=%d\n", nom, rc);
     snprintf(statut, sizeof statut, rc ? "Échec du téléchargement de %s" : "%s téléchargé", nom);
     scanne();
+    if (!rc) choisit(nom);
 }
 
 /* Paquets d'appui, installes en memoire une fois par demarrage si `temoin`

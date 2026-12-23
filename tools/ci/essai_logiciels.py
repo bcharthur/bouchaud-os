@@ -112,6 +112,16 @@ with tempfile.TemporaryDirectory() as d:
             break
     verifie(vise is not None and f.p.poll() is None, "deux clics lus d'un coup : la ligne choisie est installee")
 
+    # Un fichier arrive avant la ligne choisie : elle reste choisie.
+    (r / "Downloads" / "aab-1.0-r0.apk").touch()
+    time.sleep(3)
+    ordres.unlink(missing_ok=True)
+    f.envoie(ENTREE)
+    time.sleep(0.3)
+    f.finie()
+    dit = ordres.read_text().split() if ordres.exists() else []
+    verifie("bbb" in dit and "aab" not in dit, "la selection suit le programme, pas son rang")
+
     f.envoie(ENTREE)
     time.sleep(0.2)
     f.envoie((FERME, b""))
