@@ -768,14 +768,55 @@ fn chemin_admis(path: &str, genre: GenreVolume) -> bool {
     }
 }
 
+/// Ce qui empeche de creer `chemin` : le fichier lui-meme, ou un lien sur la
+/// route. Rend le noeud et la longueur du chemin qui y mene.
+#[cfg(volume_rr)]
+fn premier_obstacle(fs: &ramfs::FileSystem, chemin: &str) -> Option<(usize, usize)> {
+    let mut node = 0;
+    let fins = chemin.match_indices('/').map(|(i, _)| i).chain([chemin.len()]);
+    let mut debut = 0;
+    for fin in fins {
+        node = fs.find_child(node, &chemin[debut..fin])?;
+        if fin == chemin.len() || fs.nodes[node].kind != ramfs::NodeKind::Dir {
+            return Some((node, fin));
+        }
+        debut = fin + 1;
+    }
+    None
+}
+
 /// Publie un volume entierement indexe. `base` : sa position parmi les volumes.
 /// Aucun fichier existant n'est remplace.
+///
+/// Un LIEN l'est : l'image n'en a aucun a ces chemins, il vient donc d'un
+/// logiciel que `bopkg repose` a remis en place pendant le chargement. Le
+/// volume est signe, il l'emporte -- comme s'il avait ete monte le premier.
 #[cfg(volume_rr)]
 pub(super) fn publie_volume(entrees: &[EntreeVolume], base: usize) -> bool {
     // Tout ou rien : un conflit se voit avant la premiere publication.
-    if let Some(e) = entrees.iter().find(|e| ramfs::fs().resolve(&e.chemin, 0).is_some()) {
-        crate::serial_println!("VOLUME_RR conflit={}", e.chemin);
-        return false;
+    let mut liens = alloc::vec::Vec::new();
+    for e in entrees {
+        let fs = ramfs::fs();
+        match premier_obstacle(&fs, &e.chemin) {
+            None => {}
+            Some((node, longueur)) if fs.nodes[node].kind == ramfs::NodeKind::Lien => {
+                let chemin = &e.chemin[..longueur];
+                if liens.last() != Some(&chemin) { liens.push(chemin); }
+            }
+            Some(_) => {
+                crate::serial_println!("VOLUME_RR conflit={}", e.chemin);
+                return false;
+            }
+        }
+    }
+    if !liens.is_empty() {
+        crate::serial_println!("VOLUME_RR liens_remplaces={} premier={}", liens.len(), liens[0]);
+    }
+    for chemin in liens {
+        let mut fs = ramfs::fs();
+        if let Some(node) = fs.resolve(chemin, 0).filter(|&n| fs.nodes[n].kind == ramfs::NodeKind::Lien) {
+            fs.libere_noeud(node);
+        }
     }
     for e in entrees {
         let (dossier, nom) = e.chemin.rsplit_once('/').unwrap_or(("", &e.chemin));
