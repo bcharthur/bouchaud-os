@@ -76,7 +76,7 @@ pub use materiel::{essaie, releve_json};
 mod materiel {
     use super::*;
     use crate::drivers::dcn_audio::Registres;
-    use super::super::acces::{jusqua, ouvre, smu, Gpu};
+    use super::super::acces::{jusqua, ouvre, smu, suite, Gpu};
     use super::super::{releve, bureau, calcul, triangle};
     use super::super::memoire::{decode_faute, HUB_GFX};
     use super::super::psp;
@@ -138,6 +138,8 @@ mod materiel {
         if etape == 8 {
             return remet_a_zero(ouvre()?).map(|()| "bloc-remis-a-zero");
         }
+        // Du premier reglage a l'anneau muet : la suite que `suite` compare a Linux.
+        if etape <= 3 { suite::ouvre(); }
         if etape <= 3 {
             ouvre_hub()?;
         }
@@ -213,7 +215,7 @@ mod materiel {
                 if issue.is_ok() { break; }
                 // Linux lance l'anneau dans l'ordre du premier reglage : c'est
                 // lui que tools/gpu/registres_gfx.py compare.
-                if reglage == 0 { releve::annonce(g); }
+                if reglage == 0 { suite::annonce(); releve::annonce(g); }
                 // Un pipeline bloque ne se releve qu'avec le bloc entier.
                 triangle::arrete(g);
                 let releve = if reglage == 0 {
