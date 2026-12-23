@@ -12,10 +12,14 @@ class Reponse { constructor(v) { this.v = v; } json() { return Promise.resolve(t
 class Requete { get response() { return this.v; } }
 let regarde, tic = [], clics = 0;
 const classes = new Set(), video = { duration: 30, currentTime: 0 };
-const lecteur = { classList: { contains: c => classes.has(c) },
+const range = new Map(), demandes = [];
+let offertes = [], identite = "";
+const lecteur = { getAvailableQualityLevels: () => offertes, getVideoData: () => ({ video_id: identite }),
+    setPlaybackQualityRange: (a, b) => demandes.push(a + "-" + b), classList: { contains: c => classes.has(c) },
     querySelector: s => s === "video" ? video : { click() { ++clics; } } };
 const page = vm.createContext({ console: { info() {} }, Response: Reponse, XMLHttpRequest: Requete,
-    document: { getElementById: () => lecteur }, clearInterval: i => { tic[i] = null; },
+    document: { getElementById: () => lecteur }, screen: { width: 1920, height: 1080 },
+    localStorage: { getItem: k => range.has(k) ? range.get(k) : null, setItem: (k, v) => range.set(k, v) }, clearInterval: i => { tic[i] = null; },
     setInterval: f => tic.push(f) - 1, MutationObserver: class { constructor(f) { regarde = f; } observe() {} } });
 page.window = page;
 page.JSON = vm.runInContext("JSON", page);
@@ -39,6 +43,14 @@ const propre = o => { assert.deepStrictEqual(Object.keys(o), ["videoDetails"]); 
     classes.add("ad-showing"); regarde(); regarde();
     assert.strictEqual(video.currentTime, 30); assert.strictEqual(clics, 1); assert.strictEqual(tic.length, 2);
     classes.clear(); video.currentTime = 0; tic[1](); assert.strictEqual(tic[1], null); assert.strictEqual(video.currentTime, 0);
+    // La qualite : celle de l'ecran, une fois par video, sauf choix fait dans la page.
+    assert.strictEqual(JSON.parse(JSON.parse(range.get("yt-player-quality")).data).quality, 1080);
+    tic[0](); assert.deepStrictEqual(demandes, []);
+    identite = "a"; offertes = ["hd2160", "hd1440", "hd1080", "large", "auto"]; tic[0](); tic[0]();
+    assert.deepStrictEqual(demandes, ["hd1080-hd1080"]);
+    identite = "b"; offertes = ["medium", "large", "auto"]; tic[0](); assert.strictEqual(demandes[1], "large-large");
+    range.set("yt-player-quality", JSON.stringify({ data: '{"quality":360}' }));
+    identite = "c"; tic[0](); assert.strictEqual(demandes.length, 2);
 })().catch(e => { console.error(e); process.exit(1); });
 """
 node = shutil.which("node")

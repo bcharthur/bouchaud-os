@@ -83,9 +83,51 @@
         style.textContent = "#player-cinematics-container, #cinematics, .ytCinematicContainerViewModelHost { display: none !important; }";
         document.head.append(style);
     };
+    // La meilleure qualite que l'ecran peut montrer, des la premiere image : plus de
+    // changement de qualite au passage en plein ecran. Au-dela de l'ecran, le
+    // processeur decoderait des points que personne ne voit. Un choix fait dans le
+    // menu de la page est garde.
+    const HAUTEURS = { tiny: 144, small: 240, medium: 360, large: 480, hd720: 720, hd1080: 1080, hd1440: 1440, hd2160: 2160, hd2880: 2880, highres: 4320 };
+    const QUALITE = "yt-player-quality", NOTRE = "bouchaud-qualite";
+    const ecran = () => Math.max(720, Math.min(screen.width, screen.height) * (window.devicePixelRatio || 1));
+    const choix_de_la_page = () => {
+        const range = localStorage.getItem(QUALITE);
+        return !!range && parse(range).data !== localStorage.getItem(NOTRE);
+    };
+    const prepare_qualite = () => {
+        try {
+            if (choix_de_la_page())
+                return;
+            const hauteur = Math.max(...Object.values(HAUTEURS).filter(h => h <= ecran()));
+            const data = JSON.stringify({ quality: hauteur, previousQuality: hauteur });
+            const creation = Date.now();
+            localStorage.setItem(NOTRE, data);
+            localStorage.setItem(QUALITE, JSON.stringify({ data, expiration: creation + 30 * 86400000, creation }));
+        } catch (e) { /* stockage refuse : le reglage du lecteur suffit */ }
+    };
+    let video_reglee;
+    const regle_qualite = () => {
+        if (!lecteur || !lecteur.getAvailableQualityLevels || !lecteur.setPlaybackQualityRange || !lecteur.getVideoData)
+            return;
+        const video = (lecteur.getVideoData() || {}).video_id;
+        const offertes = lecteur.getAvailableQualityLevels().filter(q => HAUTEURS[q]);
+        if (!video || video === video_reglee || !offertes.length || lecteur.classList.contains("ad-showing"))
+            return;
+        video_reglee = video;
+        try {
+            if (choix_de_la_page())
+                return;
+        } catch (e) { /* stockage refuse */ }
+        offertes.sort((a, b) => HAUTEURS[b] - HAUTEURS[a]);
+        const voulue = offertes.find(q => HAUTEURS[q] <= ecran()) || offertes[offertes.length - 1];
+        lecteur.setPlaybackQualityRange(voulue, voulue);
+        console.info("[LB:QUALITE] youtube " + voulue + " parmi " + offertes.join(","));
+    };
+    prepare_qualite();
     const surveille = () => {
         compte();
         sans_ambiance();
+        regle_qualite();
         const trouve = document.getElementById("movie_player");
         if (!trouve || trouve === lecteur)
             return;
