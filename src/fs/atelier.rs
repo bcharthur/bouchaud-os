@@ -171,6 +171,11 @@ struct Releve {
     ignores: usize,
 }
 
+/// Octets d'un fichier, ou que soit son contenu.
+fn octets_de(systeme: &FileSystem, noeud: usize) -> usize {
+    super::backing::disk_len(noeud).unwrap_or_else(|| systeme.nodes[noeud].taille_logique())
+}
+
 /// Octets de contenu d'un sous-arbre.
 fn octets_arbre(systeme: &FileSystem, dossier: usize) -> u64 {
     let mut total = 0u64;
@@ -181,7 +186,7 @@ fn octets_arbre(systeme: &FileSystem, dossier: usize) -> u64 {
             if n.kind == NodeKind::Dir {
                 pile.push(i);
             } else {
-                total += n.taille_logique() as u64;
+                total += octets_de(systeme, i) as u64;
             }
         }
     }
@@ -215,7 +220,7 @@ fn releve(systeme: &FileSystem, racine: usize) -> Releve {
             // courant. Relu plus tard, ce PID est celui d'un autre processus
             // vivant, et l'IDE refuse de s'ouvrir.
             let verrou = nom == ".lock" && prefixe.starts_with(".config/JetBrains/");
-            if jetable || verrou || n.kind == NodeKind::Prise || nom.len() + prefixe.len() > 4000 || super::backing::is_disk_backed(i) {
+            if jetable || verrou || n.kind == NodeKind::Prise || nom.len() + prefixe.len() > 4000 || super::backing::est_systeme(i) {
                 r.ignores += 1;
                 continue;
             }
@@ -237,7 +242,7 @@ fn releve(systeme: &FileSystem, racine: usize) -> Releve {
             };
             if dossier {
                 pile.push((i, chemin.clone()));
-            } else if n.taille_logique() != 0 {
+            } else if octets_de(systeme, i) != 0 {
                 r.fichiers.push((r.entrees.len(), i, n.version));
             }
             r.entrees.push(Entree {
@@ -341,6 +346,169 @@ fn relit_gros(e: &Etendue) -> Result<crate::kernel::partage::PagesNeuves, &'stat
     if somme.fin() != e.somme { Err("contenu_somme") } else { Ok(pages) }
 }
 
+// --- contenu a la demande --------------------------------------------------------
+
+/// BOUCHAUD_DISQUE_A_LA_DEMANDE_V1. A partir de cette taille, un fichier commis
+/// reste sur le disque : ses pages se lisent quand on y touche et se rendent
+/// quand la memoire manque. En dessous, il vit en memoire comme avant.
+const SEUIL_A_LA_DEMANDE: usize = 64 << 10;
+
+/// Lit une plage d'un contenu commis. Rend les octets lus.
+pub fn lit_contenu(e: &Etendue, debut: usize, sortie: &mut [u8]) -> usize {
+    let voulu = sortie.len().min((e.octets as usize).saturating_sub(debut));
+    let (premier, fin) = (debut / SECTEUR, (debut + voulu).div_ceil(SECTEUR));
+    let lba = format::ZONE_DEBUT + e.lba + premier as u64;
+    if voulu == 0 {
+        return 0;
+    }
+    if debut % SECTEUR == 0 && voulu % SECTEUR == 0 {
+        let n = fin - premier;
+        return bloc::lit(Volume::DONNEES, lba, n, &mut sortie[..voulu]).blocs().min(n) * SECTEUR;
+    }
+    match lit(lba, (fin - premier) * SECTEUR) {
+        Some(v) => {
+            let decalage = debut - premier * SECTEUR;
+            sortie[..voulu].copy_from_slice(&v[decalage..decalage + voulu]);
+            voulu
+        }
+        None => 0,
+    }
+}
+
+/// Reprend en memoire un contenu lu a la demande, pour qu'on puisse l'ecrire.
+/// L'appelant tient `noeud`, sans aucun verrou. Faux : fichier du systeme,
+/// disque illisible ou memoire insuffisante ; rien n'a change.
+pub fn rend_modifiable(noeud: usize) -> bool {
+    static REPRISE: SleepMutex<()> = SleepMutex::new(());
+    if !super::backing::is_disk_backed(noeud) {
+        return true;
+    }
+    if super::backing::est_systeme(noeud) {
+        return false;
+    }
+    for _ in 0..200 {
+        let une_a_la_fois = REPRISE.lock();
+        let Some(e) = super::backing::atelier(noeud) else { return true };
+        let taille = e.octets as usize;
+        let mut pages = None;
+        let mut contenu = Vec::new();
+        if taille > super::ramfs::SEUIL_GROS {
+            match relit_gros(&e) { Ok(p) => pages = Some(p), Err(_) => return false }
+        } else {
+            match lit(format::ZONE_DEBUT + e.lba, taille) {
+                Some(c) if format::somme(&c) == e.somme => contenu = c,
+                _ => return false,
+            }
+        }
+        {
+            let mut systeme = fs();
+            // Le nœud a pu etre rendu, puis repris par un autre contenu.
+            if super::backing::atelier(noeud).is_none_or(|a| a.lba != e.lba) {
+                continue;
+            }
+            // Faux : une page se charge en ce moment, on recommence.
+            let pris = pages.as_mut().is_none_or(|p| crate::kernel::partage::adopte(&mut systeme, noeud, p, taille));
+            if pris {
+                systeme.nodes[noeud].content = contenu;
+                super::backing::unregister(noeud);
+                return true;
+            }
+        }
+        drop(pages);
+        drop(une_a_la_fois);
+        crate::kernel::task::sleep_ticks(1);
+    }
+    false
+}
+
+/// `rend_modifiable` pour chaque fichier d'un arbre, avant sa copie.
+pub fn reprend_arbre(racine: usize) {
+    let (mut pile, mut fichiers) = (vec![racine], Vec::new());
+    {
+        let systeme = fs();
+        while let Some(i) = pile.pop() {
+            if systeme.nodes.get(i).is_some_and(|n| n.used && n.kind == NodeKind::Dir) {
+                pile.extend(systeme.enfants(i));
+            } else if super::backing::atelier(i).is_some() {
+                fichiers.push(i);
+            }
+        }
+    }
+    for i in fichiers {
+        let _tenu = crate::kernel::partage::reference(i);
+        rend_modifiable(i);
+    }
+}
+
+/// Le montage ne relit plus les contenus a la demande : leur somme se verifie
+/// ici, sans hate. Un contenu abime est nomme, jamais rendu en silence.
+fn verifie() -> ! {
+    let (mut fichiers, mut octets, mut abimes) = (0u32, 0u64, 0u32);
+    for (noeud, e) in super::backing::contenus_atelier() {
+        let mut somme = format::Somme::default();
+        let mut entier = true;
+        for debut in (0..e.octets as usize).step_by(TRANCHE) {
+            crate::kernel::task::sleep_ticks(1);
+            match lit(format::ZONE_DEBUT + e.lba + (debut / SECTEUR) as u64, TRANCHE.min(e.octets as usize - debut)) {
+                Some(c) => somme.ajoute(&c),
+                None => { entier = false; break; }
+            }
+        }
+        // Repris ou supprime pendant la relecture : sa place n'est plus a lui.
+        if super::backing::atelier(noeud).is_none_or(|a| a.lba != e.lba) {
+            continue;
+        }
+        fichiers += 1;
+        octets += e.octets;
+        if !entier || somme.fin() != e.somme {
+            abimes += 1;
+            crate::serial_println!("ATELIER_CONTENU_ABIME fichier={}", super::ramfs::path_string(&fs(), noeud));
+        }
+    }
+    crate::serial_println!("ATELIER_VERIFIE fichiers={} octets={} abimes={}", fichiers, octets, abimes);
+    crate::kernel::task::exit_current(0);
+}
+
+/// Rend la memoire des fichiers commis dont personne ne se sert : leur contenu
+/// se relira a la demande. Rend `(fichiers, octets)`.
+fn allege() -> (usize, usize) {
+    let garde = DISQUE.lock();
+    let Some(disque) = garde.as_ref() else { return (0, 0) };
+    let candidats = {
+        let systeme = fs();
+        releve(&systeme, racine_noeud()).fichiers
+    };
+    let (mut fichiers, mut octets) = (0, 0);
+    for lot in candidats.chunks(64) {
+        let mut a_rendre = Vec::with_capacity(lot.len());
+        {
+            let mut systeme = fs();
+            for &(_, noeud, version) in lot {
+                let Some(e) = disque.connus.get(&version) else { continue };
+                let n = &systeme.nodes[noeud];
+                if !n.used || n.kind != NodeKind::File || n.version != version || (e.octets as usize) < SEUIL_A_LA_DEMANDE
+                    || super::backing::is_disk_backed(noeud)
+                    || crate::kernel::partage::etat(noeud).is_some_and(|(ouverts, mappages, _)| ouverts + mappages != 0)
+                {
+                    continue;
+                }
+                a_rendre.push(core::mem::take(&mut systeme.nodes[noeud].content));
+                if systeme.nodes[noeud].creux != 0 {
+                    systeme.nodes[noeud].creux = 0;
+                    crate::kernel::partage::abandonne(noeud);
+                }
+                super::backing::register_atelier(noeud, *e);
+                fichiers += 1;
+                octets += e.octets as usize;
+            }
+        }
+        // Le tas se rend hors du verrou.
+        drop(a_rendre);
+        crate::kernel::partage::balaie();
+    }
+    (fichiers, octets)
+}
+
 fn transaction(disque: &mut Disque) -> Result<(usize, usize, usize), &'static str> {
     let racine = racine_noeud();
     let mut libre = format::Allocateur::depuis(disque.occupees.clone()).ok_or("etendues")?;
@@ -354,6 +522,13 @@ fn transaction(disque: &mut Disque) -> Result<(usize, usize, usize), &'static st
     let mut entrees = loop {
         let systeme = fs();
         let mut r = releve(&systeme, racine);
+        // Un contenu lu a la demande est deja a sa place, quoi qu'on ait change
+        // autour (nom, droits, dates).
+        for f in &r.fichiers {
+            if let Some(e) = super::backing::atelier(f.1) {
+                disque.connus.insert(f.2, e);
+            }
+        }
         let manquants: Vec<_> = r.fichiers.iter().copied()
             .filter(|f| !disque.connus.contains_key(&f.2) && !neufs.contains_key(&f.2)).collect();
         let reste: usize = manquants.iter().map(|f| systeme.nodes[f.1].taille_logique()).sum();
@@ -423,6 +598,11 @@ fn transaction(disque: &mut Disque) -> Result<(usize, usize, usize), &'static st
     }
     let mut occupees: Vec<(u64, u64)> = vivantes.values().map(|e| (e.lba, format::secteurs(e.octets as usize))).collect();
     occupees.push((lba, format::secteurs(table.len())));
+    // Supprime mais encore ouvert, un fichier garde sa place jusqu'a la fin.
+    let commises: alloc::collections::BTreeSet<u64> = vivantes.values().map(|e| e.lba).collect();
+    occupees.extend(super::backing::contenus_atelier().iter()
+        .filter(|(_, e)| !commises.contains(&e.lba))
+        .map(|(_, e)| (e.lba, format::secteurs(e.octets as usize))));
     *disque = Disque { emplacement: place, generation: s.generation, occupees, connus: entrees.1.clone() };
     Ok((s.entrees as usize, neufs.len(), octets))
 }
@@ -449,6 +629,7 @@ pub fn demarre() {
             ECRITE.store(GENERATION.load(Acquire), Release);
             ETAT.store(PRET, Release);
             crate::kernel::task::spawn_noyau(fil, "atelier-durable");
+            crate::kernel::task::spawn_noyau(verifie, "atelier-verifie");
         }
         Err(raison) => {
             ETAT.store(ECHEC, Release);
@@ -500,7 +681,12 @@ fn monte() -> Result<(Disque, usize, usize), &'static str> {
     for e in &entrees {
         let taille = e.contenu.octets as usize;
         let mut gros = None;
-        let contenu = if taille > super::ramfs::SEUIL_GROS {
+        let a_la_demande = taille >= SEUIL_A_LA_DEMANDE && !super::liens::est_lien(e.mode);
+        let contenu = if a_la_demande {
+            octets += taille;
+            occupees.push((e.contenu.lba, format::secteurs(taille)));
+            Vec::new()
+        } else if taille > super::ramfs::SEUIL_GROS {
             gros = Some(relit_gros(&e.contenu)?);
             octets += taille;
             occupees.push((e.contenu.lba, format::secteurs(taille)));
@@ -534,6 +720,9 @@ fn monte() -> Result<(Disque, usize, usize), &'static str> {
                 systeme.devient_lien(i, &contenu);
             } else {
                 systeme.nodes[i].content = contenu;
+                if a_la_demande {
+                    super::backing::register_atelier(i, e.contenu);
+                }
                 if let Some(pages) = gros.as_mut() {
                     if !crate::kernel::partage::adopte(&mut systeme, i, pages, taille) {
                         return Err("pages");
@@ -599,6 +788,10 @@ fn fil() -> ! {
             reprise = t + delai;
         } else {
             (depuis, reprise, delai) = (None, 0, 5_000);
+            let (fichiers, octets) = allege();
+            if octets >= 16 << 20 {
+                crate::serial_println!("ATELIER_ALLEGE fichiers={} octets={}", fichiers, octets);
+            }
         }
     }
 }

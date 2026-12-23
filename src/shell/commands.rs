@@ -940,8 +940,15 @@ pub fn cp(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
             return 1;
         }
     };
-    let data = fs.nodes[src].content.clone();
-    fs.nodes[dst].content = data;
+    drop(fs);
+    let Some(data) = crate::fs::backing::contenu(src) else {
+        println!("cp: lecture impossible");
+        return 1;
+    };
+    if !crate::fs::atelier::rend_modifiable(dst) || !ramfs::fs().write_node_bytes(dst, &data) {
+        println!("cp: fichier trop grand ou en lecture seule");
+        return 1;
+    }
     0
 }
 
@@ -1020,7 +1027,7 @@ pub fn stat(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
     println!("  octal={:o}", n.mode);
     println!("uid: {}", n.uid);
     println!("gid: {}", n.gid);
-    println!("size: {}", n.content.len());
+    println!("size: {}", crate::fs::backing::disk_len(idx).unwrap_or(n.taille_logique()));
     0
 }
 
@@ -1297,11 +1304,11 @@ pub fn wasm(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
         println!("wasm: permission denied");
         return 1;
     }
-    let len = fs.nodes[idx].content.len();
-    let mut bytes = alloc::vec::Vec::with_capacity(len);
-    for i in 0..len {
-        bytes.push(fs.nodes[idx].content[i]);
-    }
+    drop(fs);
+    let Some(bytes) = crate::fs::backing::contenu(idx) else {
+        println!("wasm: lecture impossible");
+        return 1;
+    };
 
     let res = crate::wasm::run_bytes(&bytes);
     if !res.output.is_empty() {
@@ -2148,7 +2155,11 @@ pub fn elfinfo(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
         println!("elfinfo: {} n'est pas un fichier", argv[1]);
         return 1;
     }
-    let data = fs.nodes[idx].content.clone();
+    drop(fs);
+    let Some(data) = crate::fs::backing::contenu(idx) else {
+        println!("elfinfo: lecture impossible");
+        return 1;
+    };
     crate::kernel::elf::describe(&data);
     0
 }

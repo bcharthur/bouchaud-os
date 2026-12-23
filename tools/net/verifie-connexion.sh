@@ -7,7 +7,13 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 # Un reseau a part : un port ferme y refuse vraiment (sous WSL, il se tait), et
 # 192.0.2.1 y existe sans jamais repondre.
-if [ -z "${CONNEXION_ISOLEE:-}" ]; then CONNEXION_ISOLEE=1 exec unshare -rn "$0" "$@"; fi
+# Les machines d'Ubuntu 24.04 (GitHub) refusent les espaces de noms sans
+# privilege : l'isolement y passe par sudo.
+if [ -z "${CONNEXION_ISOLEE:-}" ]; then
+  export CONNEXION_ISOLEE=1
+  if unshare -rn true 2>/dev/null; then exec unshare -rn "$0" "$@"; fi
+  exec sudo -n --preserve-env unshare -n "$0" "$@"
+fi
 ip link set lo up; ip link add muet type dummy; ip addr add 192.0.2.2/24 dev muet; ip link set muet up
 T=$(mktemp -d)
 python3 -u - > "$T/serveur.log" <<'PY' & SERVEUR=$!

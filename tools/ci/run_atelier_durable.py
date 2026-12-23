@@ -6,7 +6,11 @@ celle d'une machine installee. QEMU est TUE a chaque fois : ni sync ni arret.
 
   1  arbre de 3000 fichiers, un fichier de 40 Mio, droits, `sync`, puis une
      modification SANS sync laissee a l'ecriture differee ;
-  2  tout est relu a l'identique, `target` (CACHEDIR.TAG) est ecarte ; puis un
+  puis, une seule fois, les contenus lus a la demande : un fichier supprime
+     mais ouvert, un programme supprime pendant qu'il tourne, un ajout en fin
+     de fichier et une copie gardent les bons octets, avant et apres commit ;
+  2  tout est relu a l'identique, un petit `target` etiquete
+     (CACHEDIR.TAG) est garde tant qu'il tient dans le budget, `.cache` jamais ; puis un
      ecrivain incessant est coupe a un instant tire au hasard, N fois :
      chaque etat relu est coherent (x ecrit avant y, donc y <= x <= y+1).
 
@@ -41,6 +45,8 @@ for d in $($B seq 1 30); do
 done
 $B dd if=/dev/urandom of=depot/paquet bs=1048576 count=40 iflag=fullblock
 $B stat -c 'BANC_PAQUET %s' depot/paquet
+$B dd if=/dev/urandom of=moyen bs=1000 count=300 iflag=fullblock 2>/dev/null
+$B cp /bin/busybox busybox-outil; $B chmod 755 busybox-outil
 echo secret > jeton; $B chmod 600 jeton
 echo 'Signature: 8a477f597d28d172789f06886806bc55' > target/CACHEDIR.TAG
 echo gros > target/produit
@@ -58,13 +64,46 @@ DEUX = DEBUT + """
 $B sha256sum -c manifeste > /tmp/c 2>/dev/null
 echo "BANC_RELUS $($B grep -c ': OK' /tmp/c) $($B grep -vc ': OK' /tmp/c)"
 [ "$($B cat depot/objets/1/1)" = differe ] && [ ! -e depot/objets/2/2 ] && [ -f depot/deplace/7 ] && [ ! -e depot/objets/30 ] && echo BANC_DIFFERE_OK
-[ ! -e target ] && [ ! -e .cache ] && [ -d vide ] && echo BANC_JETABLE_OK
+[ "$($B cat target/produit)" = gros ] && [ ! -e .cache ] && [ -d vide ] && echo BANC_JETABLE_OK
 $B stat -c 'BANC_MODE %a' jeton
 echo BANC_DEUX_FINI
 n=0
 [ -f x ] && echo "BANC_ETAT $($B cat x) $($B cat y)" && n=$($B cat x)
 echo BANC_ECRIVAIN
 while :; do n=$((n+1)); echo $n > x.n; $B mv x.n x; echo $n > y.n; $B mv y.n y; $B sync; done
+"""
+DEMANDE = DEBUT + """
+somme() { $B sha256sum | $B cut -d' ' -f1; }
+attendu=$($B grep ' depot/paquet$' manifeste | $B cut -d' ' -f1)
+$B free -m | $B sed -n 's/^Mem: */BANC_MEMOIRE /p'
+exec 3< depot/paquet
+./busybox-outil sh -c '/bin/busybox sleep 5; printf "BANC_VIT %s\\\\n" $((6*7)); case abc in a*c) exit 7;; esac' > /tmp/programme &
+fils=$!
+$B sleep 1
+avant=$( ($B cat moyen; echo suite) | somme)
+$B cp moyen copie; echo suite >> moyen
+[ "$($B cat moyen | somme)" = "$avant" ] && echo BANC_AJOUT_OK
+$B rm depot/paquet
+$B mv busybox-outil vieux; $B rm vieux; echo '#!/bin/sh' > busybox-outil
+$B sync
+$B dd if=/dev/urandom of=autre bs=1048576 count=60 iflag=fullblock 2>/dev/null
+$B sync
+$B dd if=/dev/urandom of=encore bs=1048576 count=60 iflag=fullblock 2>/dev/null
+$B sha256sum autre encore copie moyen > /tmp/avant
+$B sync
+[ "$(somme <&3)" = "$attendu" ] && echo BANC_SUPPRIME_OUVERT_OK
+exec 3<&-
+wait $fils; code=$?
+[ $code = 7 ] && echo BANC_PROGRAMME_SUPPRIME_OK
+$B cat /tmp/programme
+$B sleep 8
+$B sha256sum -c /tmp/avant && echo BANC_ALLEGE_OK
+$B dd if=/dev/zero of=autre bs=1 seek=5000 count=3 conv=notrunc 2>/dev/null
+$B stat -c 'BANC_TAILLE %s' autre
+$B truncate -s 70000 encore; $B stat -c 'BANC_COUPE %s' encore
+$B rm autre encore copie moyen
+$B sync; echo BANC_DEMANDE_FINI
+$B sleep 600
 """
 
 
@@ -136,9 +175,16 @@ def main():
     t = demarre(args, out, deux, "deux.log", "BANC_ECRIVAIN", 240, 1.0)
     print(*re.findall(r"ATELIER_MONTE.*", t))
     # 3002 fichiers au manifeste : 1/1 modifie ; 2/2 supprime et les 100
-    # deplaces sont absents (BusyBox ne les compte que sur stderr).
-    exige("BANC_RELUS 2900 1" in t, "contenus relus differents")
+    # deplaces sont absents (selon BusyBox, « FAILED » ou seulement stderr).
+    exige(re.search(r"BANC_RELUS 2900 (1|102)\b", t), "contenus relus differents")
     for marque in ("BANC_DIFFERE_OK", "BANC_JETABLE_OK", "BANC_MODE 600"):
+        exige(marque in t, marque)
+    # Ce demarrage a remplace le fichier de 40 Mio ; les coupures n'y touchent pas.
+    t = demarre(args, out, archive(out, args, "demande", DEMANDE), "demande.log", "BANC_DEMANDE_FINI", 240, 1.0)
+    print(*re.findall(r"(?:ATELIER_(?:MONTE|ALLEGE|VERIFIE)|BANC_MEMOIRE).*", t), sep="\n")
+    exige("ATELIER_CONTENU_ABIME" not in t, "contenu abime")
+    for marque in ("BANC_AJOUT_OK", "BANC_SUPPRIME_OUVERT_OK", "BANC_PROGRAMME_SUPPRIME_OK", "BANC_ALLEGE_OK",
+                   f"BANC_TAILLE {60 << 20}", "BANC_COUPE 70000"):
         exige(marque in t, marque)
     dernier = 0
     for n in range(args.coupures):

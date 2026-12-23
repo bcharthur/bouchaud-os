@@ -433,6 +433,7 @@ impl FileSystem {
     }
 
     fn recycle(&mut self, i: usize) {
+        crate::fs::backing::unregister(i);
         self.nodes[i] = Node::empty();
         self.nodes[i].suivant = self.libre;
         self.libre = i;
@@ -694,7 +695,6 @@ impl FileSystem {
         if crate::fs::inotify::actif() {
             crate::fs::inotify::supprime(self, idx);
         }
-        crate::fs::backing::unregister(idx);
         if self.nodes[idx].creux != 0 {
             crate::kernel::partage::abandonne(idx);
         }
