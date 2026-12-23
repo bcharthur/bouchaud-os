@@ -156,6 +156,10 @@ pub(crate) fn app_click(w: &mut Win, mx: i32, my: i32, _home: usize) {
 
     let window_x = w.window.x;
     let window_y = w.window.y;
+    if let App::Rustpad { state } = &mut w.app {
+        rustpad::clic(state, mx - window_x - 3, my - window_y - TITLE_H - 2);
+        return;
+    }
     if let App::Files { cur, scroll, selected, history, ui } = &mut w.app {
         let (bw, bh) = zone_files(win_w, win_h);
         let bx = window_x + 3;

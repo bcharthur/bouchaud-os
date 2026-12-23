@@ -29,7 +29,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "atelier.h"
+#include "composants.h"
 #include "../executables/format.h"
 
 #define BO_MAGIC 0x55474F42u
@@ -244,6 +244,8 @@ static const struct externe *carte(int k)
 static int debut(void) { int k = 0; while (carte(k)) k++; return k ? 58 + k * CARTE_PAS : 56; }
 static int lignes(void) { return (int)BY > debut() ? ((int)BY - debut()) / 24 : 0; }
 
+static struct at_toile toile(void) { return (struct at_toile){ surf, stride, (int)vw, (int)vh }; }
+
 static void dessine_carte(const struct externe *e, uint32_t y)
 {
     char detail[100];
@@ -265,24 +267,25 @@ static void dessine_carte(const struct externe *e, uint32_t y)
         } else if (rr == FENETRE) action = "Afficher";
         else if (rr == MONTE) snprintf(detail, sizeof detail, "Environnement chargé en mémoire");
     }
-    boite(10, y, vw - 20, CARTE_H, 0x1c2a3d);
+    const struct at_toile t = toile();
+    at_carte(&t, 10, (int)y, (int)vw - 20, CARTE_H);
     if (e->logo)
         for (unsigned j = 0; j < LOGO; ++j)
             memcpy(surf + (y + 6 + j) * (stride / 4) + 18, e->logo + j * LOGO, LOGO * 4);
-    ecrit(&p14, 70, (int)y + 7, e->nom, 0xf8fafc, (int)vw - 150);
-    ecrit(&p12, 70, (int)y + 29, detail, 0xbdcce2, (int)vw - 150);
-    boite(vw - 138, y + 12, 116, 28, inactif ? 0x334155 : 0x2353ad);
-    ecrit(&p12, (int)vw - 123, (int)y + 19, action, 0xffffff, (int)vw - 24);
-    if (charge)
-        boite(10, y + 49, (vw - 20) * blocs / total, 3, 0x67e8f9);
+    ecrit(&p14, 70, (int)y + 7, e->nom, AT_ENCRE, (int)vw - 150);
+    ecrit(&p12, 70, (int)y + 29, detail, AT_DOUCE, (int)vw - 150);
+    at_bouton(&t, &p12, (int)vw - 138, (int)y + 12, 116, 28, action, inactif ? AT_INACTIF : AT_PRINCIPAL);
+    if (charge) at_jauge(&t, 70, (int)y + 46, (int)vw - 224, 3, (int)((uint64_t)blocs * 1000 / total), AT_ACCENT);
 }
 
 static void dessine(void)
 {
-    boite(0, 0, vw, vh, 0x111827);
-    ecrit(&p14, 12, 10, "Logiciels extérieurs", 0xe2e8f0, (int)vw - 12);
+    const struct at_toile t = toile();
+    at_debut();
+    boite(0, 0, vw, vh, AT_CONTENU);
+    ecrit(&p14, 12, 9, "Logiciels extérieurs", AT_ENCRE, (int)vw - 12);
     for (int k = 0; carte(k); k++) dessine_carte(carte(k), CARTE_Y + (uint32_t)k * CARTE_PAS);
-    ecrit(&p12, 12, debut() - 24, "Programmes et téléchargements", 0x95abc4, (int)vw - 12);
+    ecrit(&p12, 12, debut() - 24, "Programmes et téléchargements", AT_DOUCE, (int)vw - 12);
     int visibles = lignes();
     if (premier > n - visibles) premier = n - visibles;
     if (premier < 0) premier = 0;
@@ -290,24 +293,25 @@ static void dessine(void)
     if (visibles && choix >= premier + visibles) premier = choix - visibles + 1;
     for (int i = premier; i < n && i < premier + visibles; i++) {
         uint32_t y = debut() + (uint32_t)(i - premier) * 24;
-        if (i == choix) boite(8, y - 2, vw - 16, 22, 0x1c2a3d);
+        if (i == choix) at_choisie(&t, 8, (int)y - 2, (int)vw - 16, 22);
         char l[320]; snprintf(l, sizeof l, "%.300s", liste[i].fichier);
-        ecrit(&p14, 16, (int)y, l, 0xe2e8f0, (int)vw - 150);
+        ecrit(&p14, 16, (int)y, l, AT_ENCRE, (int)vw - 150);
         ecrit(&p12, (int)vw - 130, (int)y + 2, liste[i].installe ? "installé" : "téléchargé",
-              liste[i].installe ? 0x4ade80 : 0xf7c569, (int)vw - 8);
+              i == choix ? AT_ENCRE : liste[i].installe ? AT_SUCCES : AT_DOUCE, (int)vw - 8);
     }
-    if (!n && visibles) ecrit(&p12, 16, debut() + 4, "Rien à installer : téléchargez un programme dans Ladybird.", 0x71849d, (int)vw - 20);
+    if (!n && visibles) ecrit(&p12, 16, debut() + 4, "Rien à installer : téléchargez un programme dans Ladybird.", AT_TENUE, (int)vw - 20);
     for (int i = 0; i < 4; i++) {
-        boite(bt[i].x, BY, bt[i].w, 26, 0x2a3b55);
-        ecrit(&p12, (int)bt[i].x + 10, (int)BY + 6, bt[i].t, 0xe2e8f0, (int)(bt[i].x + bt[i].w));
+        int permis = i == 3 || (n && (i == 0 ? !liste[choix].installe : liste[choix].installe || i == 1));
+        at_bouton(&t, &p12, (int)bt[i].x, (int)BY, (int)bt[i].w, 26, bt[i].t,
+                  !permis ? AT_INACTIF : i == 2 ? AT_DESTRUCTIF : i == (liste[choix].installe ? 1 : 0) ? AT_PRINCIPAL : AT_NORMAL);
     }
-    boite(10, vh - 44, vw - 20, 22, 0x0b1220);
-    char s[140]; snprintf(s, sizeof s, "Paquet à télécharger : %s_", saisie);
-    ecrit(&p12, 16, (int)vh - 40, s, 0x67e8f9, (int)vw - 24);
-    ecrit(&p12, 12, (int)vh - 18, statut, 0xf7c569, (int)vw - 16);
-    uint8_t t[24];
-    put32(t, 1); put32(t + 4, 0); put32(t + 8, 0); put32(t + 12, 0); put32(t + 16, vw); put32(t + 20, vh);
-    envoie(BO_GUI_FRAME, t, 24);
+    at_champ(&t, 10, (int)vh - 45, (int)vw - 20, 23, saisie[0] != 0);
+    char s[140]; snprintf(s, sizeof s, "%s", saisie[0] ? saisie : "Nom d'un paquet à télécharger");
+    ecrit(&p12, 16, (int)vh - 41, s, saisie[0] ? AT_ENCRE : AT_TENUE, (int)vw - 24);
+    ecrit(&p12, 12, (int)vh - 18, statut, AT_DOUCE, (int)vw - 16);
+    uint8_t f[24];
+    put32(f, 1); put32(f + 4, 0); put32(f + 8, 0); put32(f + 12, 0); put32(f + 16, vw); put32(f + 20, vh);
+    envoie(BO_GUI_FRAME, f, 24);
 }
 
 /* ---- actions ---- */
@@ -496,6 +500,7 @@ static int pompe(void)
             int32_t x = (int32_t)get32(c + 4), y = (int32_t)get32(c + 8);
             uint32_t b = get32(c + 12);
             if ((b & 1) && !(prec & 1) && x >= 0 && y >= 0) { clic(x, y); redessine = 1; }
+            if (at_survol(x, y)) redessine = 1;
             prec = b;
         }
         if (genre == BO_GUI_CONFIGURE && len >= 16) {

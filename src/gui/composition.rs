@@ -171,6 +171,14 @@ pub fn planifie(wins: &[Win], calques: &[Calque], ecran: R) -> Plan {
         let mut trous = [R::default(); 32];
         let mut t = 0usize;
         let mut trop = false;
+        // Les coins bas arrondis restent au processeur (`CoinsBas`).
+        let rayon = crate::gui::window::rayon(w) as i32;
+        if rayon > 0 {
+            for x in [zone.x, zone.x + zone.l - rayon] {
+                trous[t] = R::neuf(x, zone.bas() - rayon, rayon, rayon);
+                t += 1;
+            }
+        }
         for dessus in &calques[i + 1..] {
             let b = r(dessus.bornes_dessin);
             if !b.touche(&zone) {

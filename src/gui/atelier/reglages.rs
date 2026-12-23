@@ -62,6 +62,12 @@ pub fn apparence() -> Apparence {
 
 /// La palette de l'apparence courante : ce que lisent tous les peintres du
 /// chrome.
+/// Les encres de la barre du haut. Elle n'est presque que du verre : c'est le
+/// fond d'ecran, sombre dans les deux apparences, qui decide de la lisibilite.
+pub fn palette_barre() -> &'static super::theme::Palette {
+    &super::theme::SOMBRE
+}
+
 pub fn palette() -> &'static super::theme::Palette {
     super::theme::de(apparence())
 }

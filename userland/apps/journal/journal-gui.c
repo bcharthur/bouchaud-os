@@ -9,9 +9,8 @@
  * (« total capacite »). Tout le reste est ici : decoupe en lignes, filtres,
  * couleurs, defilement.
  *
- * Meme fenetre au pixel pres que l'ancienne : zone 758x426 (fenetre 760x460),
- * texte a (2,1), DejaVu Sans 13 px de l'atlas d'Atelier, interligne 16,
- * troncature a « largeur / 7 » caracteres, memes couleurs, memes filtres.
+ * En haut, le choix du filtre et « Actualiser » (composants d'Atelier) ; en
+ * bas, le compte des lignes. DejaVu Sans 13 px de l'atlas d'Atelier.
  *
  * Clavier : F filtre suivant, R recapture, fleches, Page haut/bas, Debut, Fin.
  * Molette : trois lignes par cran.
@@ -33,7 +32,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-#include "atelier.h"
+#include "composants.h"
 
 #define BO_MAGIC 0x55474F42u
 #define BO_VERSION 1u
@@ -42,6 +41,7 @@
 #define BO_GUI_FRAME 6u
 #define BO_GUI_CONFIGURE 0x101u
 #define BO_GUI_KEY 0x103u
+#define BO_GUI_POINTER 0x104u
 #define BO_GUI_WHEEL 0x105u
 #define BO_GUI_CLOSE 0x106u
 
@@ -51,19 +51,22 @@ enum { T_CAR = 0, T_ENTREE, T_RETOUR, T_TAB, T_HAUT, T_BAS, T_GAUCHE, T_DROITE,
 /* La fenetre de l'ancienne application : 760x460, zone utile 758x426. */
 #define ZONE_L 758u
 #define ZONE_H 426u
-#define FOND 0x171b21u          /* theme::COLOR_SURFACE */
 #define LIGNE 16
-#define PAGE 20
+#define BARRE 44                /* filtres, en haut */
+#define PIED 26                 /* compte des lignes, en bas */
 
 static int gui_fd = -1;
 static uint32_t seq = 1;
 static uint32_t *surf;
 static uint32_t aw, ah, stride, vw, vh;
-static struct atelier_police p13;
+static struct atelier_police p12, p13;
 
 enum filtre { TOUT, AMORCAGE, USB, STOCKAGE, RESEAU, FAUTES, N_FILTRES };
 static const char *const NOM_FILTRE[N_FILTRES] = {
     "TOUT", "AMORCAGE", "USB/HID", "STOCKAGE", "RESEAU", "FAUTES" };
+/* Les memes, tels qu'on les lit a l'ecran. */
+static const char *const VU_FILTRE[N_FILTRES] = {
+    "Tout", "Démarrage", "USB", "Stockage", "Réseau", "Erreurs" };
 
 /* Une ligne : le texte et sa forme en majuscules, repliee UNE fois a la
  * capture (le filtre et les couleurs la relisent a chaque trame). */
@@ -120,10 +123,10 @@ static size_t retenues(void)
 
 static uint32_t couleur(const char *m)
 {
-    if (a(m, "FAULT") || a(m, "PANIC") || a(m, "_FAIL") || a(m, "HORS_SERVICE")) return 0xff6b6b;
-    if (a(m, "_OK") || a(m, "_GREEN") || a(m, "_READY") || a(m, "PRET")) return 0x5bda8b;
-    if (a(m, "BOUCHAUD_")) return 0xeff3f8;
-    return 0x9da8b8;
+    if (a(m, "FAULT") || a(m, "PANIC") || a(m, "_FAIL") || a(m, "HORS_SERVICE")) return AT_DANGER;
+    if (a(m, "_OK") || a(m, "_GREEN") || a(m, "_READY") || a(m, "PRET")) return AT_SUCCES;
+    if (a(m, "BOUCHAUD_")) return AT_ENCRE;
+    return AT_DOUCE;
 }
 
 /* --- capture ------------------------------------------------------------- */
@@ -237,29 +240,28 @@ static void ecrit(int x, int y, const char *s, size_t cols, uint32_t c, int gras
 
 static size_t visibles(void)
 {
-    uint32_t bh = vh > 2 ? vh - 2 : 0;
-    size_t v = bh / LIGNE;
-    return v > 3 ? v - 3 : 1;
+    size_t v = vh > BARRE + PIED + 12 ? (vh - BARRE - PIED - 12) / LIGNE : 0;
+    return v ? v : 1;
 }
+
+static struct at_toile toile(void) { return (struct at_toile){ surf, stride, (int)vw, (int)vh }; }
+static int largeur_filtres(void) { int l = (int)vw - 134; return l > 540 ? 540 : l; }
 
 static void dessine(void)
 {
-    boite(0, 0, vw, vh, FOND);
-    uint32_t bw = vw > 4 ? vw - 4 : 0;
-    size_t cols = bw / 7;
+    const struct at_toile t = toile();
+    size_t cols = vw > 24 ? (vw - 24) / 7 : 0;
     size_t vis = visibles(), ret = retenues();
     size_t plafond = ret > vis ? ret - vis : 0;
     size_t depart = scroll < plafond ? scroll : plafond;
-    int x = 2, y = 1;
-    char tete[160];
-    snprintf(tete, sizeof tete, "JOURNAL NOYAU  filtre:%s  %zu/%zu lignes  %zu o",
-             NOM_FILTRE[filtre], ret, nb_lignes, octets_total);
-    ecrit(x, y, tete, cols, 0xf5be4a, 1);
-    y += LIGNE;
-    ecrit(x, y, "F filtre   R recapture   fleches/PgUp/PgDn/Origine/Fin defilent", cols, 0x67d5e8, 0);
-    y += LIGNE;
+    at_debut();
+    boite(0, 0, vw, vh, AT_CONTENU);
+    at_barre(&t, 0, BARRE, 0);
+    at_segments(&t, &p12, 10, 8, largeur_filtres(), 28, VU_FILTRE, N_FILTRES, (int)filtre);
+    at_bouton(&t, &p12, (int)vw - 110, 8, 100, 28, "Actualiser", AT_NORMAL);
+    int x = 12, y = BARRE + 6;
     if (!acces) {
-        ecrit(x, y, "(trace du noyau refusee : capacite DEBUG requise)", cols, 0xff6b6b, 0);
+        ecrit(x, y, "Lecture refusée : la trace du noyau demande le droit de diagnostic.", 200, AT_DANGER, 0);
     } else {
         size_t rang = 0, dessinees = 0;
         for (size_t i = 0; i < nb_lignes && dessinees < vis; i++) {
@@ -269,12 +271,22 @@ static void dessine(void)
             y += LIGNE;
             dessinees++;
         }
-        if (dessinees == 0) ecrit(x, y, "(aucune ligne ne passe ce filtre)", cols, 0x9da8b8, 0);
+        if (dessinees == 0) ecrit(x, y, "Aucune ligne pour ce filtre.", 200, AT_DOUCE, 0);
+        /* Ou l'on est dans la trace : une gelule au bord droit. */
+        if (ret > vis) {
+            int h = (int)(vh - BARRE - PIED - 8), g = (int)((uint64_t)h * vis / ret);
+            if (g < 28) g = 28;
+            at_pave(&t, (int)vw - 8, BARRE + 4 + (int)((uint64_t)(h - g) * depart / plafond), 5, g, 2, AT_VOILE, 70);
+        }
     }
-    uint8_t t[24];
-    put32(t, 1); put32(t + 4, 0); put32(t + 8, 0); put32(t + 12, 0);
-    put32(t + 16, vw); put32(t + 20, vh);
-    envoie(BO_GUI_FRAME, t, 24);
+    at_barre(&t, (int)vh - PIED, PIED, 1);
+    char pied[160];
+    snprintf(pied, sizeof pied, "%zu lignes sur %zu", ret, nb_lignes);
+    at_ecrit(&t, &p12, 12, (int)vh - PIED + 5, pied, AT_DOUCE, 0, (int)vw);
+    uint8_t f[24];
+    put32(f, 1); put32(f + 4, 0); put32(f + 8, 0); put32(f + 12, 0);
+    put32(f + 16, vw); put32(f + 20, vh);
+    envoie(BO_GUI_FRAME, f, 24);
 }
 
 /* --- entrees ------------------------------------------------------------- */
@@ -294,21 +306,38 @@ static void deplace(long delta, size_t vis)
     suit_la_fin = scroll >= plafond;
 }
 
+static void change_filtre(enum filtre f)
+{
+    filtre = f;
+    scroll = 0;
+    fprintf(stderr, "JOURNAL_GUI_FILTRE nom=%s retenues=%zu\n", NOM_FILTRE[filtre], retenues());
+}
+
+static void recapture(void)
+{
+    capture();
+    fprintf(stderr, "JOURNAL_GUI_RECAPTURE lignes=%zu octets=%zu\n", nb_lignes, octets_total);
+}
+
 static void touche(uint32_t code, uint32_t car)
 {
-    if (code == T_CAR && (car == 'f' || car == 'F')) {
-        filtre = (enum filtre)((filtre + 1) % N_FILTRES);
-        scroll = 0;
-        fprintf(stderr, "JOURNAL_GUI_FILTRE nom=%s retenues=%zu\n", NOM_FILTRE[filtre], retenues());
-    } else if (code == T_CAR && (car == 'r' || car == 'R')) {
-        capture();
-        fprintf(stderr, "JOURNAL_GUI_RECAPTURE lignes=%zu octets=%zu\n", nb_lignes, octets_total);
-    } else if (code == T_HAUT) deplace(-1, PAGE);
-    else if (code == T_BAS) deplace(1, PAGE);
-    else if (code == T_PAGE_HAUT) deplace(-PAGE, PAGE);
-    else if (code == T_PAGE_BAS) deplace(PAGE, PAGE);
+    size_t page = visibles();
+    if (code == T_CAR && (car == 'f' || car == 'F')) change_filtre((enum filtre)((filtre + 1) % N_FILTRES));
+    else if (code == T_CAR && (car == 'r' || car == 'R')) recapture();
+    else if (code == T_HAUT) deplace(-1, page);
+    else if (code == T_BAS) deplace(1, page);
+    else if (code == T_PAGE_HAUT) deplace(-(long)page, page);
+    else if (code == T_PAGE_BAS) deplace((long)page, page);
     else if (code == T_DEBUT) { scroll = 0; suit_la_fin = 0; }
-    else if (code == T_FIN) deplace(1L << 30, PAGE);
+    else if (code == T_FIN) deplace(1L << 30, page);
+}
+
+static void clic(int x, int y)
+{
+    int l = largeur_filtres();
+    if (y < 8 || y >= 36) return;
+    if (l > 0 && x >= 10 && x < 10 + l) change_filtre((enum filtre)((x - 10) * N_FILTRES / l));
+    else if (x >= (int)vw - 110 && x < (int)vw - 10) recapture();
 }
 
 static int pompe(void)
@@ -334,12 +363,20 @@ static int pompe(void)
             touche(get32(c + 4), get32(c + 12));
             redessine = 1;
         }
+        if (genre == BO_GUI_POINTER && len >= 16) {
+            static uint32_t avant;
+            int32_t x = (int32_t)get32(c + 4), y = (int32_t)get32(c + 8);
+            uint32_t b = get32(c + 12);
+            if ((b & 1) && !(avant & 1)) { clic(x, y); redessine = 1; }
+            if (at_survol(x, y)) redessine = 1;
+            avant = b;
+        }
         if (genre == BO_GUI_WHEEL && len >= 16) {
             /* Positif vers le haut, 120 par cran (protocole) ; trois lignes
              * par cran, comme `journal::on_wheel`. */
             int32_t d = (int32_t)get32(c + 4);
             long crans = d / 120 ? d / 120 : (d > 0) - (d < 0);
-            deplace(-crans * 3, PAGE);
+            deplace(-crans * 3, visibles());
             redessine = 1;
         }
         if (genre == BO_GUI_CONFIGURE && len >= 16) {
@@ -361,12 +398,12 @@ int main(void)
     if (!gui_fd || !aw || !ah || stride < aw * 4) { fprintf(stderr, "JOURNAL_GUI environnement absent\n"); return 1; }
     surf = mmap(0, (size_t)stride * ah, PROT_READ | PROT_WRITE, MAP_SHARED, sfd, 0);
     if (surf == MAP_FAILED) { perror("JOURNAL_GUI mmap"); return 1; }
-    int police = atelier_police_charge(&p13, 13) == 0;
+    int police = atelier_police_charge(&p12, 12) == 0 && atelier_police_charge(&p13, 13) == 0;
     capture();
     vw = aw < ZONE_L ? aw : ZONE_L; vh = ah < ZONE_H ? ah : ZONE_H;
     uint8_t hello[8]; put32(hello, BO_VERSION); put32(hello + 4, (uint32_t)getpid());
     envoie(BO_GUI_HELLO, hello, 8);
-    const char *titre = "Journal \xe2\x80\x94 TOUT";
+    const char *titre = "Journal";
     envoie(BO_GUI_TITLE, titre, (uint32_t)strlen(titre));
     struct pollfd f = { gui_fd, POLLIN, 0 };
     if (poll(&f, 1, 200) > 0) pompe();

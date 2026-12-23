@@ -1023,6 +1023,11 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
             "bouchaud/osi" => crate::net::releve_osi::texte(),
             // BOUCHAUD_TACHES_FENETRES_V1 : les fenetres ouvertes, publiees
             // par le gestionnaire de fenetres, pour le Gestionnaire de taches.
+            // L'apparence du bureau, pour les applications (`composants.h`).
+            "bouchaud/apparence" => match crate::gui::atelier::reglages::apparence() {
+                crate::gui::atelier::theme::Apparence::Claire => b"claire\n".to_vec(),
+                crate::gui::atelier::theme::Apparence::Sombre => b"sombre\n".to_vec(),
+            },
             "bouchaud/fenetres" => crate::gui::fenetres_publiees::instantane(),
             "self/maps" | "self/smaps" => carte_memoire(),
             // BOUCHAUD_VFS_MONTAGES_V1 : servis VIVANTS. L'instantane RAMFS
@@ -1089,7 +1094,7 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
                 Entree::fichier("memoire"), Entree::fichier("ota"), Entree::fichier("appels"),
                 Entree::fichier("journal"), Entree::fichier("journal_octets"),
                 Entree::fichier("systeme"), Entree::fichier("osi"), Entree::fichier("fenetres"),
-                Entree::fichier("metrics"),
+                Entree::fichier("metrics"), Entree::fichier("apparence"),
             ],
             pid if !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()) => {
                 let pid = pid.parse::<u32>().ok()?;
