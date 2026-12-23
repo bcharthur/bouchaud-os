@@ -114,6 +114,12 @@ if [ "${BO_LAB_COMPLET:-0}" = 1 ]; then
     mkdir -p "$SORTIE/lib"
     cp -r "$BOUCHAUD_GLIBC/lib64" "$SORTIE/"
     cp -r "$BOUCHAUD_GLIBC/lib/x86_64-linux-gnu" "$SORTIE/lib/"
+    if [ -d "$BOUCHAUD_GLIBC/licences" ]; then
+      mkdir -p "$SORTIE/usr/share/licences"; cp -r "$BOUCHAUD_GLIBC/licences" "$SORTIE/usr/share/licences/debian"
+      cp "$BOUCHAUD_GLIBC/paquets.txt" "$SORTIE/usr/share/licences/debian/"
+    else
+      echo "SYSTEME_AVERTISSEMENT licences Debian absentes : rejouer tools/release/prepare_glibc.sh ; image a ne pas diffuser" >&2
+    fi
     echo "GLIBC inclus : $(du -sk "$BOUCHAUD_GLIBC" | cut -f1) Kio"
   else
     echo "SYSTEME_AVERTISSEMENT BOUCHAUD_GLIBC absent : seuls les programmes Linux statiques ou musl demarreront" >&2
@@ -158,6 +164,10 @@ cp tools/lab/qualification-physique.sh "$SORTIE/etc/bouchaud/qualification-physi
 tools/doom/build-linux.sh >/dev/null
 cp target/doom-bouchaud/doom-bouchaud "$SORTIE/doom"
 cp tools/doom/wads/freedoom1.wad "$SORTIE/freedoom1.wad"
+
+# --- Licences des composants tiers ---------------------------------------------------
+mkdir -p "$SORTIE/usr/share/licences"
+cp THIRD_PARTY_NOTICES.md LICENSE LICENSE-MIT LICENSE-APACHE THIRD_PARTY_LICENSES/*.txt "$SORTIE/usr/share/licences/"
 
 # --- Ladybird ----------------------------------------------------------------------
 LADYBIRD=absent
