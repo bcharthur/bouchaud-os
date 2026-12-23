@@ -1134,12 +1134,14 @@ fn boucle() {
                 let mut ouvrir = None;
                 if let Some(etat) = crate::gui::recherche::etat() {
                     match k {
-                        Key::Char(c) => etat.tape(c as char),
-                        Key::Backspace => etat.efface(),
                         Key::Up => etat.monte(),
                         Key::Down => etat.descend(),
                         Key::Enter => ouvrir = etat.resultats.get(etat.choix).cloned(),
-                        _ => {}
+                        _ => {
+                            if let Some(g) = apps::geste(&evenement) {
+                                etat.saisit(g, evenement.modificateurs.ctrl);
+                            }
+                        }
                     }
                 }
                 degats.ajoute(Origine::Menu, empreinte_menu());
@@ -1211,7 +1213,7 @@ fn boucle() {
                         && matches!(wins[index].app, App::Files { .. }) => Key::Fonction(34),
                     other => other,
                 };
-                if apps::key_to_app(&mut wins[index], k, home) {
+                if apps::key_to_app(&mut wins[index], k, &evenement, home) {
                     ferme_fenetre(&mut wins, index, &mut degats);
                 }
             }

@@ -72,7 +72,8 @@ pub(crate) fn prends_demande_logiciels() -> bool {
 
 /// Transmet une touche à l'application de la fenêtre active.
 /// Retourne `true` si l'application demande sa fermeture.
-pub(crate) fn key_to_app(w: &mut Win, k: Key, _home: usize) -> bool {
+pub(crate) fn key_to_app(w: &mut Win, k: Key, evenement: &crate::gui::event::KeyEvent, _home: usize) -> bool {
+    let ctrl = evenement.modificateurs.ctrl;
     let new_title: Option<alloc::string::String> = None;
     let (files_l, files_h) = zone_files(w.w, w.h);
 
@@ -83,9 +84,9 @@ pub(crate) fn key_to_app(w: &mut Win, k: Key, _home: usize) -> bool {
             Key::Enter => {
                 let prompt = format!("{}:{}$ ", users::session().username(),
                     ramfs::path_string(&ramfs::fs(), *cwd));
-                sb.push(format!("{}{}", prompt, input));
-                let cmd = input.trim().to_string();
-                input.clear();
+                let ligne = input.valide();
+                sb.push(format!("{}{}", prompt, ligne));
+                let cmd = ligne.trim().to_string();
                 if cmd.is_empty() { return false; }
                 let cmd = match agent.interprete(&cmd, *cwd) {
                     crate::shell::agent::Suite::Dit(texte) => {
@@ -149,13 +150,29 @@ pub(crate) fn key_to_app(w: &mut Win, k: Key, _home: usize) -> bool {
                 while sb.len() > 300 { sb.remove(0); }
                 false
             }
-            Key::Backspace => { input.pop(); false }
-            Key::Char(c)   => { if input.len() < 120 { input.push(c as char); } false }
-            _ => false,
+            Key::Up => { input.remonte(true); false }
+            Key::Down => { input.remonte(false); false }
+            Key::PageUp => { input.defil = (input.defil + 10).min(sb.len()); false }
+            Key::PageDown => { input.defil = input.defil.saturating_sub(10); false }
+            // Ctrl+C abandonne la ligne, Ctrl+L efface l'ecran, Ctrl+V colle.
+            Key::Char(b'c' | b'C') if ctrl => { input.saisie.prend(); false }
+            Key::Char(b'l' | b'L') if ctrl => { sb.clear(); false }
+            Key::Char(b'v' | b'V') if ctrl => {
+                let (octets, _) = crate::gui::presse_papiers::lit();
+                input.saisie.insere(&alloc::string::String::from_utf8_lossy(&octets), LIGNE_MAX);
+                false
+            }
+            _ => {
+                if let Some(g) = geste(evenement) {
+                    input.saisie.geste(g, ctrl, LIGNE_MAX);
+                    input.defil = 0;
+                }
+                false
+            }
         },
 
         App::Files { cur, scroll, selected, history, ui } => {
-            file_explorer::touche_clavier(cur, scroll, selected, history, ui, files_l, files_h, k);
+            file_explorer::touche_clavier(cur, scroll, selected, history, ui, files_l, files_h, k, evenement);
             false
         }
         App::Rustpad { state } => rustpad::on_key(state, k),
@@ -165,6 +182,25 @@ pub(crate) fn key_to_app(w: &mut Win, k: Key, _home: usize) -> bool {
 
     if let Some(t) = new_title { w.title = t; }
     close
+}
+
+/// Longueur maximale d'une ligne de commande, en octets.
+const LIGNE_MAX: usize = 1000;
+
+/// La touche vue par un champ de saisie. Le caractere est celui du clavier,
+/// accents compris, et non son repli ASCII.
+pub(crate) fn geste(e: &crate::gui::event::KeyEvent) -> Option<crate::gui::atelier::saisie::Geste> {
+    use crate::gui::atelier::saisie::Geste;
+    Some(match e.logique {
+        Key::Char(c) => Geste::Caractere(char::from_u32(e.unicode).filter(|_| e.unicode != 0).unwrap_or(c as char)),
+        Key::Backspace => Geste::Retour,
+        Key::Delete => Geste::Supprimer,
+        Key::Left => Geste::Gauche,
+        Key::Right => Geste::Droite,
+        Key::Home => Geste::Debut,
+        Key::End => Geste::Fin,
+        _ => return None,
+    })
 }
 
 // ── Souris : clic ─────────────────────────────────────────────────────────────
@@ -241,6 +277,10 @@ pub(crate) fn wheel_to_app(w: &mut Win, _mx: i32, _my: i32, delta: i32) {
     if let App::Files { cur, scroll, ui, .. } = &mut w.app {
         let (bw, bh) = zone_files(win_w, win_h);
         file_explorer::molette(*cur, scroll, ui, bw, bh, delta);
+        return;
+    }
+    if let App::Terminal { sb, input, .. } = &mut w.app {
+        input.defil = (input.defil as i32 + delta * 3).clamp(0, sb.len() as i32) as usize;
         return;
     }
     if let App::Rustpad { state } = &mut w.app {
