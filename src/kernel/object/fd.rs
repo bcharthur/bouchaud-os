@@ -287,6 +287,8 @@ struct LotDroits {
 pub struct Canal {
     /// Dans un flux IPv4 local, ports source et destination du canal.
     pub ports_boucle: Option<(u16, u16)>,
+    /// Qui ecrit ici : pid, uid, gid releves a la connexion (`SO_PEERCRED`).
+    pub auteur: Option<(u32, u32, u32)>,
     pub octets: OctetsCanal,
     /// Un lot par `sendmsg`, attache aux octets de SON envoi (BOUCHAUD_DROITS_PAR_MESSAGE_V1).
     droits: alloc::collections::VecDeque<LotDroits>,

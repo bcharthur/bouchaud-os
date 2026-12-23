@@ -534,6 +534,7 @@ impl Drop for Mm {
         for mapping in shared {
             crate::kernel::partage::demappe(mapping.node);
         }
+        crate::kernel::abi::shm::purge();
     }
 }
 
