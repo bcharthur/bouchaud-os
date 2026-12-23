@@ -27,6 +27,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "composants.h"
@@ -178,32 +179,59 @@ static void scanne(void)
     if (choix >= n) choix = n ? n - 1 : 0;
 }
 
+/* BOUCHAUD_LOGICIELS_VIVANT_V1 : pendant une installation (jusqu'a une minute),
+ * la fenetre reste vivante : barre en mouvement, taille suivie, clics refuses. */
+static int affaire, fermer;
+static void anime(void);
+static int pompe(void);
+static void dessine(void);
+
+/* Attend `p` ; ce qu'il ecrit dans `fd` (ou -1) va dans `s`. Rend son code. */
+static int attend(pid_t p, int fd, char *s, size_t cap)
+{
+    int st = 0, fini = 0;
+    size_t k = 0;
+    if (p < 0) return -1;
+    affaire = 1; dessine();
+    while (!fini || fd >= 0) {
+        struct pollfd f[2] = { { gui_fd, POLLIN, 0 }, { fd, POLLIN, 0 } };
+        poll(f, 2, 33);
+        if (f[0].revents && pompe()) dessine();
+        if (fd >= 0 && f[1].revents) {
+            ssize_t lu = k + 1 < cap ? read(fd, s + k, cap - 1 - k) : 0;
+            if (lu > 0) k += (size_t)lu; else { close(fd); fd = -1; }
+        }
+        if (!fini) { pid_t q = waitpid(p, &st, WNOHANG); if (q == p) fini = 1; else if (q < 0 && errno != EINTR) { fini = 1; st = 0xFF00; } }
+        anime();
+    }
+    if (cap) s[k] = 0;
+    affaire = 0;
+    if (fermer) _exit(0);
+    return st >> 8 & 0xFF;
+}
+
 static int lance(char *const argv[])
 {
     pid_t p = fork();
     if (p == 0) { execv(argv[0], argv); _exit(127); }
-    if (p < 0) return -1;
-    int st = 0;
-    waitpid(p, &st, 0);
-    return (st >> 8) & 0xFF;
+    return attend(p, -1, 0, 0);
 }
 
 /* Lance /bin/prog ; sa phrase devient la ligne d'etat. */
 static int prog(const char *ordre, const char *quoi)
 {
-    int t[2], st = 0;
+    int t[2];
     if (pipe2(t, O_CLOEXEC)) return -1;
     pid_t p = fork();
     if (p == 0) { dup2(t[1], 1); execl("/bin/prog", "prog", ordre, quoi, (char *)0); _exit(127); }
     close(t[1]);
-    char s[sizeof statut]; size_t k = 0;
-    for (ssize_t r; k + 1 < sizeof s && (r = read(t[0], s + k, sizeof s - 1 - k)) > 0;) k += (size_t)r;
-    s[k] = 0; s[strcspn(s, "\n")] = 0;
-    close(t[0]);
-    if (p < 0 || waitpid(p, &st, 0) != p) return -1;
+    if (p < 0) { close(t[0]); return -1; }
+    char s[sizeof statut];
+    int rc = attend(p, t[0], s, sizeof s);
+    s[strcspn(s, "\n")] = 0;
     if (s[0]) snprintf(statut, sizeof statut, "%s", s);
-    fprintf(stderr, "LOGICIELS_PROG ordre=%s rc=%d %s\n", ordre, st >> 8 & 0xFF, s);
-    return st >> 8 & 0xFF;
+    fprintf(stderr, "LOGICIELS_PROG ordre=%s rc=%d %s\n", ordre, rc, s);
+    return rc;
 }
 
 /* ---- dessin ---- */
@@ -301,16 +329,35 @@ static void dessine(void)
     }
     if (!n && visibles) ecrit(&p12, 16, debut() + 4, "Rien à installer : téléchargez un programme dans Ladybird.", AT_TENUE, (int)vw - 20);
     for (int i = 0; i < 4; i++) {
-        int permis = i == 3 || (n && (i == 0 ? !liste[choix].installe : liste[choix].installe || i == 1));
+        int permis = !affaire && (i == 3 || (n && (i == 0 ? !liste[choix].installe : liste[choix].installe || i == 1)));
         at_bouton(&t, &p12, (int)bt[i].x, (int)BY, (int)bt[i].w, 26, bt[i].t,
                   !permis ? AT_INACTIF : i == 2 ? AT_DESTRUCTIF : i == (liste[choix].installe ? 1 : 0) ? AT_PRINCIPAL : AT_NORMAL);
     }
     at_champ(&t, 10, (int)vh - 45, (int)vw - 20, 23, saisie[0] != 0);
     char s[140]; snprintf(s, sizeof s, "%s", saisie[0] ? saisie : "Nom d'un paquet à télécharger");
     ecrit(&p12, 16, (int)vh - 41, s, saisie[0] ? AT_ENCRE : AT_TENUE, (int)vw - 24);
-    ecrit(&p12, 12, (int)vh - 18, statut, AT_DOUCE, (int)vw - 16);
+    ecrit(&p12, 12, (int)vh - 18, statut, AT_DOUCE, (int)vw - (affaire ? 150 : 16));
     uint8_t f[24];
     put32(f, 1); put32(f + 4, 0); put32(f + 8, 0); put32(f + 12, 0); put32(f + 16, vw); put32(f + 20, vh);
+    envoie(BO_GUI_FRAME, f, 24);
+}
+
+/* Une barre qui va et vient, ralentie aux deux bouts : la duree n'est pas connue. */
+static void anime(void)
+{
+    struct timespec d;
+    clock_gettime(CLOCK_MONOTONIC, &d);
+    if (vw < 300 || vh < 40) return;
+    const int l = 120, h = 4, x = (int)vw - l - 12, y = (int)vh - 13;
+    const struct at_toile t = toile();
+    double p = (double)((d.tv_sec * 1000 + d.tv_nsec / 1000000) % 2400) / 1200.0;
+    if (p > 1) p = 2 - p;
+    p = p * p * (3 - 2 * p);
+    boite((uint32_t)x, (uint32_t)y, l, h, AT_CONTENU);
+    at_jauge(&t, x, y, l, h, 0, AT_ACCENT);
+    at_pave(&t, x + (int)((l - 40) * p), y, 40, h, h / 2, AT_ACCENT, 255);
+    uint8_t f[24];
+    put32(f, 1); put32(f + 4, 0); put32(f + 8, (uint32_t)x); put32(f + 12, (uint32_t)y); put32(f + 16, l); put32(f + 20, h);
     envoie(BO_GUI_FRAME, f, 24);
 }
 
@@ -321,9 +368,7 @@ static void telecharge(const char *nom)
 {
     if (!nom[0]) return;
     mkdir(DOSSIER, 0755);
-    occupe("Telechargement en cours...");
-    char a[2][8] = {0};
-    (void)a;
+    occupe("Téléchargement en cours...");
     if (access(ETAT "/APKINDEX.0", F_OK)) { char *u[] = { "/bin/bopkg", "update", NULL }; lance(u); }
     char *g[] = { "/bin/bopkg", "get", (char *)nom, NULL };
     int rc = lance(g);
@@ -485,8 +530,8 @@ static int pompe(void)
             rr = get32(c); blocs = get32(c + 4); total = get32(c + 8);
             redessine = 1;
         }
-        if (genre == BO_GUI_CLOSE) _exit(0);
-        if (genre == BO_GUI_KEY && len >= 20 && get32(c + 16)) {
+        if (genre == BO_GUI_CLOSE) { if (!affaire) _exit(0); fermer = 1; }
+        if (genre == BO_GUI_KEY && !affaire && len >= 20 && get32(c + 16)) {
             uint32_t code = get32(c + 4), u = get32(c + 12);
             size_t sl = strlen(saisie);
             if (code == T_HAUT && choix > 0) choix--;
@@ -499,7 +544,7 @@ static int pompe(void)
         if (genre == BO_GUI_POINTER && len >= 16) {
             int32_t x = (int32_t)get32(c + 4), y = (int32_t)get32(c + 8);
             uint32_t b = get32(c + 12);
-            if ((b & 1) && !(prec & 1) && x >= 0 && y >= 0) { clic(x, y); redessine = 1; }
+            if ((b & 1) && !(prec & 1) && x >= 0 && y >= 0 && !affaire) { clic(x, y); redessine = 1; }
             if (at_survol(x, y)) redessine = 1;
             prec = b;
         }
