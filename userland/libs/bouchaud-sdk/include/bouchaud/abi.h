@@ -173,6 +173,6 @@ struct bo_graphics_load  { bo_u32 pid; bo_u32 parent; bo_u32 flags; bo_u32 threa
 #define BO_GFX_CLEAR     6   /* clear the underflow witnesses */
 #define BO_GFX_CLASS     7   /* a = pid of a window family, b = 1 graphics, 0 compute */
 #define BO_GFX_SHOW      8   /* the screen is settled: the desktop may appear */
-#define BO_GFX_ENGINE    9   /* a = 0: open the 3D engine to applications (blocks about 2 s) */
+#define BO_GFX_ENGINE    9   /* a = 0: open the 3D engine to applications (asynchronous) */
 
 #endif

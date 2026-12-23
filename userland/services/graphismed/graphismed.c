@@ -214,7 +214,7 @@ static void display(const struct bo_graphics_state *s)
          * machine that dies here leaves it closed at the next boot. */
         if (!engine_tried && t - phase_at >= 1000 * GP_MS) {
             engine_tried = 1;
-            say("moteur_3d", "ouvert", order(BO_GFX_ENGINE, 0));
+            say("moteur_3d", "demande", order(BO_GFX_ENGINE, 0));
             return;
         }
         if (t - phase_at < PROOF_NS) return;

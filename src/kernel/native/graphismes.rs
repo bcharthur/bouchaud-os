@@ -5,7 +5,7 @@
 //! automatique, donner la classe d'une famille de fenetre. Quand et pourquoi
 //! le faire se decide hors du ring 0, dans `/bin/graphismed`.
 
-use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use super::abi::types::{Error, HandleId, ObjectKind, Result, Rights};
 use super::abi::usercopy;
@@ -93,13 +93,23 @@ pub fn ordre(args: [u64; 6]) -> Result<u64> {
         (5, _) => dcn_mode::demande(3, 0),
         (6, _) => dcn_mode::releve_manques().is_some(),
         (8, _) => dcn_mode::laisse_paraitre(),
-        // Le moteur 3D, ouvert aux applications.
-        (9, 0) => crate::drivers::amd::clients::ouvert() || crate::drivers::amd::gfx::essaie(14),
+        (9, 0) => ouvre_moteur(),
         (7, _) => return classe(u32::try_from(a).map_err(|_| Error::InvalidArgument)?, b),
         _ => return Err(Error::InvalidArgument),
     };
     // Materiel absent, etape refusee ou demande deja en cours : rien n'a change.
     if accepte { Ok(0) } else { Err(Error::DeviceError) }
+}
+
+/// Ouvre le moteur 3D aux applications, une fois par demarrage. Dans un fil a
+/// soi : cela prend deux secondes, et `serviced` relance un service muet une.
+fn ouvre_moteur() -> bool {
+    static DEMANDE: AtomicBool = AtomicBool::new(false);
+    fn fil() -> ! {
+        crate::drivers::amd::gfx::essaie(14);
+        task::exit_current(0)
+    }
+    DEMANDE.swap(true, Relaxed) || task::spawn_noyau(fil, "moteur-3d")
 }
 
 /// Seules les familles de fenetres se classent : ni service, ni fil noyau.
