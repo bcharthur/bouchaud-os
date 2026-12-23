@@ -97,8 +97,6 @@ pub enum Lecture {
 struct Emplacement {
     /// Numero que l'ecrivain a reserve. Zero : jamais servi.
     estampille: AtomicU64,
-    /// Dernier numero abandonne ici, faute de pouvoir prendre l'emplacement.
-    abandonnee: AtomicU64,
     /// Numero dont le contenu est COMPLET. Pose en dernier.
     valide: AtomicU64,
     t_ns: AtomicU64,
@@ -107,11 +105,12 @@ struct Emplacement {
     args: [AtomicU64; 4],
 }
 
+const _: () = assert!(core::mem::size_of::<Emplacement>() == 64);
+
 impl Emplacement {
     const fn vide() -> Self {
         Self {
             estampille: AtomicU64::new(0),
-            abandonnee: AtomicU64::new(0),
             valide: AtomicU64::new(0),
             t_ns: AtomicU64::new(0),
             entete: AtomicU64::new(0),
@@ -140,6 +139,9 @@ const fn depaquete(entete: u64) -> (u16, u16, u32) {
 /// L'anneau. `N` doit etre une puissance de deux.
 pub struct Anneau<const N: usize> {
     emplacements: [Emplacement; N],
+    /// Par emplacement, dernier numero abandonne faute de pouvoir le prendre. A
+    /// part : un emplacement tient dans une ligne de cache.
+    abandonnees: [AtomicU64; N],
     /// Prochain numero a distribuer. Commence a UN : zero est le « jamais
     /// servi » des emplacements, et une valeur ne peut pas signifier les deux.
     suivant: AtomicU64,
@@ -153,6 +155,7 @@ impl<const N: usize> Anneau<N> {
         assert!(N >= 2);
         Self {
             emplacements: [const { Emplacement::vide() }; N],
+            abandonnees: [const { AtomicU64::new(0) }; N],
             suivant: AtomicU64::new(1),
         }
     }
@@ -226,7 +229,7 @@ impl<const N: usize> Anneau<N> {
                 return false;
             }
             if e.valide.load(Ordering::Acquire) != vue {
-                e.abandonnee.fetch_max(seq, Ordering::AcqRel);
+                self.abandonnees[(seq % N as u64) as usize].fetch_max(seq, Ordering::AcqRel);
                 return false;
             }
             match e.estampille.compare_exchange(vue, seq, Ordering::AcqRel, Ordering::Acquire) {
@@ -272,7 +275,7 @@ impl<const N: usize> Anneau<N> {
         let e = &self.emplacements[(seq % N as u64) as usize];
 
         let estampille = e.estampille.load(Ordering::Acquire);
-        if estampille > seq || e.abandonnee.load(Ordering::Acquire) >= seq {
+        if estampille > seq || self.abandonnees[(seq % N as u64) as usize].load(Ordering::Acquire) >= seq {
             return Lecture::Ecrasee;
         }
         if estampille < seq || e.valide.load(Ordering::Acquire) != seq {
@@ -327,8 +330,7 @@ impl<const N: usize> Anneau<N> {
         if curseur >= plus_ancienne {
             // Abandonne sans etre ecrase : une perte d'un seul evenement. `>=` et
             // non `==` : la marque a pu avancer d'un tour depuis la borne lue.
-            let e = &self.emplacements[(curseur % N as u64) as usize];
-            if e.abandonnee.load(Ordering::Acquire) >= curseur {
+            if self.abandonnees[(curseur % N as u64) as usize].load(Ordering::Acquire) >= curseur {
                 return (curseur + 1, 1);
             }
             return (curseur, 0);
