@@ -215,6 +215,11 @@ def main() -> int:
     remplace(
         racine / "Libraries/LibRequests/Request.cpp",
         "            user_on_finish(m_internal_stream_data->total_size, m_internal_stream_data->timing_info, m_internal_stream_data->network_error);\n",
+        "            // BOUCHAUD_REQUETE_VIVANTE_PENDANT_SA_FIN_V1 : quand la fin arrive avant\n"
+        "            // les derniers octets, RequestClient a deja lache la requete ; le rappel\n"
+        "            // de l'utilisateur relache la derniere reference et la detruirait\n"
+        "            // depuis sa propre fonction. defer_teardown() la reprend ensuite.\n"
+        "            NonnullRefPtr<Request> const requete_vivante = *this;\n"
         "            user_on_finish(m_internal_stream_data->total_size, m_internal_stream_data->timing_info, m_internal_stream_data->network_error);\n"
         "            // BOUCHAUD_C22_V29_RELEASE_COMPLETED_REQUEST_ROOTS: this\n"
         "            // executes only after the complete response body was delivered.\n"
