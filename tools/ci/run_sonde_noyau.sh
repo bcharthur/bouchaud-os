@@ -13,6 +13,7 @@
 # prise-probe.c (PRISE_PROBE_OK : sockets locales nommees ; meme sonde sous Linux),
 # modes-probe.c (MODES_PROBE_OK : fchmodat, fchmodat2, fchownat ; meme sonde sous Linux),
 # voisins-udp-probe.c (VOISINS_UDP_PROBE_OK : les datagrammes tires par un voisin arrivent a leur prise),
+# copy-range-probe.c (COPY_RANGE_PROBE_OK : copy_file_range ; meme sonde sous Linux),
 # select-probe.c (SELECT_PROBE_OK : select, pselect6, champs de /proc/<pid>/stat).
 # Code 0 si MARQUE_OK est emis sans faute noyau. BO_QEMU_KVM=1 impose KVM.
 # SONDE_JOURNAL=fichier conserve le journal serie.

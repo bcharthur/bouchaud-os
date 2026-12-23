@@ -37,6 +37,7 @@ pub const DUP2: u64 = 33;
 pub const NANOSLEEP: u64 = 35;
 pub const GETPID: u64 = 39;
 pub const SENDFILE: u64 = 40;
+pub const COPY_FILE_RANGE: u64 = 326;
 pub const CLONE: u64 = 56;
 /// `clone3` : la forme moderne de `clone`, avec ses arguments dans une structure.
 pub const CLONE3: u64 = 435;
@@ -358,6 +359,7 @@ pub fn name(number: u64) -> &'static str {
         INOTIFY_ADD_WATCH => "inotify_add_watch",
         INOTIFY_RM_WATCH => "inotify_rm_watch",
                 SENDFILE => "sendfile",
+                COPY_FILE_RANGE => "copy_file_range",
         GETDENTS => "getdents",
         FCHDIR => "fchdir",
         RMDIR => "rmdir",
