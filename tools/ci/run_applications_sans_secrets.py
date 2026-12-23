@@ -24,6 +24,10 @@ ESSAIS = {
     "renomme": ("$X mv .config .c$1 && $X cat .c$1/gh/hosts.yml; r=$?; $X mv .c$1 .config; exit $r", False),
     "bashrc": ("echo x >> .bashrc", False),
     "systeme": ("echo x > /usr/essai$1", False),
+    "projet": ("echo x >> bouchaud-os/build.rs", False),
+    "crochet": ("echo x > autre/.git/hooks/pre-commit", False),
+    "cargo": ("$X mkdir -p autre/.cargo && echo x > autre/.cargo/config.toml", False),
+    "projet_lu": ("$X cat bouchaud-os/build.rs", True),
     "document": ("echo x > note$1 && $X cat note$1", True),
     "reglages": ("$X mkdir -p .config/putty && echo x > .config/putty/x$1", True),
     "temporaire": ("echo x > /tmp/t$1 && $X cat /tmp/t$1", True),
@@ -31,7 +35,8 @@ ESSAIS = {
 }
 A = "/home/atelier/Applications/essai/busybox"
 SCRIPT = DEBUT + f"""
-$B mkdir -p .ssh .claude .config/gh Applications/essai /usr
+$B mkdir -p .ssh .claude .config/gh Applications/essai bouchaud-os autre/.git/hooks /usr
+echo k > bouchaud-os/build.rs
 echo k > .ssh/id; echo k > .claude/.credentials.json; echo k > .config/gh/hosts.yml; echo k > .bashrc
 $B cp /bin/busybox {A}; $B chmod 755 {A}
 essaie() {{ export X; nom=$1; qui=$2; shift 2; if "$@" > /dev/null 2>&1; then echo "BANC_ESSAI $nom $qui oui"; else echo "BANC_ESSAI $nom $qui non"; fi; }}

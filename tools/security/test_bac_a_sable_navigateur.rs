@@ -636,11 +636,12 @@ fn les_identifiants_et_le_systeme_sont_nommes() {
         "/home/atelier/bouchaud-os/.git/config", "/persist", "/persist/Downloads/a.zip", "/etc/resolv.conf", "/tmp/x.ssh"] {
         assert!(!chemins::secret(path), "{path}");
     }
-    for path in ["/bin/bash", "/usr/bin/wine", "/etc/passwd", "/home/atelier/.logiciels/etat", "/home/atelier/.bashrc",
+    for path in ["/home/atelier/bouchaud-os/build.rs", "/home/atelier/a/.git/hooks/pre-commit", "/home/atelier/a/.cargo/config.toml",
+        "/home/atelier/.local/bin/ls", "/bin/bash", "/usr/bin/wine", "/etc/passwd", "/home/atelier/.logiciels/etat", "/home/atelier/.bashrc",
         "/home/atelier/.gitconfig", "/home/atelier/.config/git/config", "/home/atelier/.config"] {
         assert!(chemins::reserve_au_systeme(path), "{path}");
     }
-    for path in ["/home/atelier/.wine/drive_c/x", "/home/atelier/.config/putty/x", "/home/atelier/.local/share/Prism/x",
+    for path in ["/home/atelier/bouchaud-os-notes.txt", "/home/atelier/.local/share/jeu/partie", "/home/atelier/.wine/drive_c/x", "/home/atelier/.config/putty/x", "/home/atelier/.local/share/Prism/x",
         "/tmp/.wine-0/x", "/var/cache/fontconfig/x", "/home/atelier/Documents/x", "/usrx/y"] {
         assert!(!chemins::reserve_au_systeme(path), "{path}");
     }

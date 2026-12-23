@@ -126,10 +126,16 @@ pub fn secret(path: &str) -> bool {
 /// Ce que le systeme et le terminal executent : y ecrire serait agir plus tard
 /// avec les droits d'un autre.
 pub fn reserve_au_systeme(path: &str) -> bool {
-    ["/bin", "/sbin", "/lib", "/lib64", "/usr", "/etc", "/boot", "/home/atelier/.logiciels", "/home/atelier/.paquets"]
+    ["/bin", "/sbin", "/lib", "/lib64", "/usr", "/etc", "/boot", "/home/atelier/.logiciels", "/home/atelier/.paquets",
+        // Les projets : `build.rs`, un script ou un source partiraient avec les
+        // droits de qui compile.
+        "/home/atelier/bouchaud-os", "/home/atelier/RustroverProjects"]
         .iter()
         .any(|r| sous_arbre(path, r))
-        || path.split('/').any(|nom| matches!(nom, ".bashrc" | ".bash_profile" | ".bash_login" | ".profile" | ".zshrc" | ".gitconfig"))
+        || path.split('/').any(|nom| matches!(nom, ".bashrc" | ".bash_profile" | ".bash_login" | ".profile" | ".zshrc" | ".gitconfig"
+            // Crochets de Git, reglages de Cargo : executes par un autre.
+            | ".git" | ".cargo"))
+        || path.contains("/.local/bin/") || path.ends_with("/.local/bin") || path.ends_with("/.local")
         // Le dossier lui-meme : le remplacer remplacerait ce qu'il contient.
         || path.ends_with("/.config") || path.ends_with("/.config/git") || path.contains("/.config/git/")
 }
