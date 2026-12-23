@@ -942,6 +942,10 @@ fn boucle() {
     // Ce que le GPU peint lui-meme du fond (BOUCHAUD_FOND_GPU_V1).
     let mut fond_gpu = ([crate::drivers::composition_gpu::R::default(); crate::drivers::amd::bureau::ZONES_MAX], 0usize);
     let mut fond_n = 0usize;
+    // BOUCHAUD_RESSENTI_V1
+    let mut ressenti = alloc::boxed::Box::new(crate::gui::ressenti::Ressenti::neuf());
+    let mut mouvement_ns: Option<u64> = None;
+    let mut mouvements_vus = crate::drivers::mouse::mouvements();
 
     while !quit {
         tours = tours.saturating_add(1);
@@ -1214,6 +1218,7 @@ fn boucle() {
         }
 
         // ---- Souris ----
+        mouvement_ns = mouvement_ns.or(crate::drivers::mouse::prend_mouvement());
         let (mut mxu, mut myu) = mouse::pos();
         let wheel = mouse::take_wheel();
         let mut left = mouse::left_down();
@@ -2066,17 +2071,18 @@ fn boucle() {
         }
 
         // ---- Fond vivant ----
-        // Le champ n'avance que si son fond est visible et que rien d'autre
-        // n'anime l'ecran ; sinon il se fige la ou il est, sans echeance.
+        // Le champ n'avance que si son fond est visible ; sinon il se fige la
+        // ou il est, sans echeance.
         let fond_actif = fond_voulu && !menu_open && !centre_ouvert
             && crate::gui::atelier::reglages::animations() == crate::gui::atelier::animations::Mode::Normal
-            && !crate::gui::atelier::effets::actif()
             && !fb::userland_owns_display()
             && fond_visible(&wins, &mut fond_zones, &mut fond_n);
         if fond_actif {
             // Seulement quand la trame part a ce tour-ci : un champ avance
             // sans etre peint laisserait deux moments du fond a l'ecran.
-            if !sale && cadence.due(maintenant_ns)
+            // Qu'autre chose la fasse partir n'y change rien : l'exclure
+            // figeait le fond tant que la souris bougeait.
+            if cadence.due(maintenant_ns)
                 && crate::gui::atelier::fond::anime(maintenant_ns, (mxu, myu), fond_cout_ns,
                     (source_cadence == "dcn-otg").then_some(cadence.periode_ns())) {
                 sale = true;
@@ -2086,6 +2092,7 @@ fn boucle() {
         } else {
             fond_n = 0;
         }
+        let fond_avance = fond_actif.then_some(fond_n != 0);
 
         // ---- Rendu ----
         // L'horloge est la SEULE animation permanente du bureau : elle change
@@ -2356,6 +2363,8 @@ fn boucle() {
                     }
                 }
                 crate::kernel::timer::mark_frame();
+                ressenti.trame(maintenant_ns, crate::kernel::timer::monotonic_ns(), cadence.periode_ns(),
+                    fond_avance, mouvement_ns.take());
                 profil_trames::ouverture_presentee();
                 if derniere_trame != 0 {
                     profil_trames::fin_trame(crate::kernel::timer::monotonic_ns().saturating_sub(t_trame),
@@ -2393,6 +2402,18 @@ fn boucle() {
                 degats.tout();
                 sale = true;
             }
+        }
+
+        if let Some(r) = ressenti.passe(maintenant_ns, cadence.periode_ns(), fond_actif) {
+            crate::gui::ressenti::publie(&r);
+            if r.gestes != 0 || r.indice < 95 {
+                crate::serial_println!("[RESSENTI] indice={} cause={} gestes={} trames={} avances={} trou_us={} main_us={} main_max_us={}",
+                    r.indice, r.cause.nom(), r.gestes, r.trames, r.avances, r.trou_us, r.main_us, r.main_max_us);
+            }
+        }
+        {
+            let n = crate::drivers::mouse::mouvements();
+            ressenti.gestes((n - core::mem::replace(&mut mouvements_vus, n)) as u32);
         }
 
         if maintenant.wrapping_sub(dernier_releve) >= PERIODE_RELEVE_MS {

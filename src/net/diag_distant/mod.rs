@@ -30,6 +30,7 @@
 
 pub mod adresse;
 pub mod brdp;
+pub mod gestes;
 pub mod observation;
 pub mod qoi;
 pub mod politique;

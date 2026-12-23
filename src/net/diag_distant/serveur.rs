@@ -387,6 +387,8 @@ fn traite(session: &mut Session, ligne: &[u8], sortie: &mut Reponse) {
         let deplacement = match commande {
             Commande::Souris { boutons, molette, .. } =>
                 core::mem::replace(&mut session.boutons, boutons) == boutons && molette == 128,
+            Commande::Geste { boutons, molette, .. } =>
+                core::mem::replace(&mut session.boutons, boutons) == boutons && molette == 128,
             _ => false,
         };
         if !deplacement {
@@ -477,6 +479,9 @@ fn fil_brdp() -> ! {
     // d'un tour a l'autre, sinon une fermeture coincee repousserait son
     // propre watchdog indefiniment.
     let mut fermeture_depuis_ms: Option<u64> = None;
+    // Un pilotage en cours est servi toutes les deux millisecondes : a dix, une
+    // main ne pouvait pas depasser cent gestes par seconde, ni la voir agir.
+    let mut derniere_commande_ms = 0u64;
 
     crate::kernel::lab::emets(
         crate::kernel::lab::Categorie::Remote,
@@ -635,6 +640,7 @@ fn fil_brdp() -> ! {
                     None
                 };
                 traite(&mut session, &ligne[..n], &mut sortie);
+                derniere_commande_ms = crate::kernel::timer::monotonic_ms();
                 let pris = verse(sock, sortie.octets());
                 reste = sortie.len() - pris;
                 if let Some(action) = power {
@@ -692,6 +698,8 @@ fn fil_brdp() -> ! {
         // peu pour qu'un fil de diagnostic ne pese pas sur l'ordonnanceur
         // qu'on mesure par ailleurs. Deux quand le bureau est regarde en
         // direct : la file d'emission se vide a chaque tour.
+        let vif = crate::kernel::timer::monotonic_ms().saturating_sub(derniere_commande_ms) < 500;
+        let pause_ms = if vif { pause_ms.min(2) } else { pause_ms };
         crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(pause_ms));
     }
 }

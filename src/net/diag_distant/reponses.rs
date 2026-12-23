@@ -301,6 +301,28 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
             let _ = write!(t, ",\"accepted\":{},\"synthetique\":true", ok);
             true
         }
+        Commande::Geste { x, y, ms, boutons, molette, courbe } => {
+            let r = super::observation::geste(super::gestes::Geste {
+                x: x as i32, y: y as i32, ms: ms as u32, boutons,
+                molette: (molette as i16 - 128).clamp(-127, 127) as i8, courbe: courbe as i32 - 128,
+            });
+            let _ = write!(t, ",\"accepted\":{},\"attente\":{},\"synthetique\":true", r.is_some(), r.unwrap_or(0));
+            true
+        }
+        Commande::Ressenti { depuis } => {
+            // [t_ms, indice, cause, gestes, trames, avances, trou_us, main_us, main_max_us]
+            let (fin, releves) = crate::gui::ressenti::depuis(depuis as u64);
+            let releves: alloc::vec::Vec<_> = releves.collect();
+            let garde = &releves[..releves.len().min(16)];
+            let suivant = fin - (releves.len() - garde.len()) as u64;
+            let _ = write!(t, ",\"suivant\":{},\"attente\":{},\"releves\":[", suivant, super::observation::gestes_en_attente());
+            for (i, r) in garde.iter().enumerate() {
+                let _ = write!(t, "{}[{},{},\"{}\",{},{},{},{},{},{}]", if i == 0 { "" } else { "," }, r.t_ms, r.indice, r.cause.nom(),
+                    r.gestes, r.trames, r.avances, r.trou_us, r.main_us, r.main_max_us);
+            }
+            let _ = write!(t, "]");
+            true
+        }
         Commande::Touche { code } => {
             let ok = super::observation::touche(code);
             let _ = write!(t, ",\"accepted\":{},\"synthetique\":true", ok);

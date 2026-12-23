@@ -99,6 +99,7 @@ pub mod event;
 // V15: FPS utile + frame-gap, atomique et sans verrou.
 pub mod cadence;
 pub mod frame_clock;
+pub mod ressenti;
 
 // V9: wrappers de compatibilite. Les anciens fichiers restent intacts dans le
 // depot et sont inclus comme "legacy" par les wrappers.

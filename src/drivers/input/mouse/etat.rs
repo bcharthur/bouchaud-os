@@ -69,6 +69,20 @@ static PACKETS_CHANGED: AtomicU64 = AtomicU64::new(0);
 static DEFERRED_SIGNALS: AtomicU64 = AtomicU64::new(0);
 static LAST_IRQ_NS: AtomicU64 = AtomicU64::new(0);
 static LAST_PACKET_NS: AtomicU64 = AtomicU64::new(0);
+/// BOUCHAUD_RESSENTI_V1 : le plus vieux mouvement que le bureau n'a pas encore
+/// pris (0 : aucun), et le nombre de rapports qui ont bouge.
+static MOUVEMENT_NS: AtomicU64 = AtomicU64::new(0);
+static MOUVEMENTS: AtomicU64 = AtomicU64::new(0);
+
+fn note_mouvement() {
+    MOUVEMENTS.fetch_add(1, Ordering::Relaxed);
+    let _ = MOUVEMENT_NS.compare_exchange(0, crate::kernel::timer::monotonic_ns().max(1), Ordering::AcqRel, Ordering::Relaxed);
+}
+
+/// A lire AVANT la position : ce qui arrive entre les deux compte pour la
+/// trame suivante.
+pub fn prend_mouvement() -> Option<u64> { Some(MOUVEMENT_NS.swap(0, Ordering::AcqRel)).filter(|t| *t != 0) }
+pub fn mouvements() -> u64 { MOUVEMENTS.load(Ordering::Relaxed) }
 // BOUCHAUD_LATENCE_OUVERTURE_V1 : date monotone du dernier changement de
 // boutons, prise dans le chemin d'entree (IRQ PS/2 ou rapport USB).
 static LAST_BUTTON_NS: AtomicU64 = AtomicU64::new(0);
