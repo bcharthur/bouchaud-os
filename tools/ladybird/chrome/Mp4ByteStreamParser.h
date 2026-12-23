@@ -1,6 +1,6 @@
 /*
- * Bouchaud OS -- `ByteStreamParser` de Ladybird pour le son MP4/AAC.
- * BOUCHAUD_MSE_MP4_AUDIO_V1 : la lecture des boites est dans `Mp4Audio.h`.
+ * Bouchaud OS -- `ByteStreamParser` de Ladybird pour le MP4 fragmente.
+ * BOUCHAUD_MSE_MP4_V1 : la lecture des boites est dans `Mp4Fragment.h`.
  *
  * SPDX-License-Identifier: BSD-2-Clause
  */
@@ -8,14 +8,15 @@
 
 #include <AK/ByteBuffer.h>
 #include <LibMedia/Audio/SampleSpecification.h>
+#include <LibMedia/CodedVideoFrameData.h>
 #include <LibMedia/MediaStream.h>
 #include <LibMedia/Track.h>
 #include <LibWeb/MediaSourceExtensions/ByteStreamParser.h>
-#include <LibWeb/MediaSourceExtensions/Mp4Audio.h>
+#include <LibWeb/MediaSourceExtensions/Mp4Fragment.h>
 
 namespace Web::MediaSourceExtensions {
 
-class Mp4AudioByteStreamParser final : public ByteStreamParser {
+class Mp4ByteStreamParser final : public ByteStreamParser {
 public:
     // Tout ce qui n'est ni une initialisation ni un `moof` s'ignore : `styp`, `sidx`, `emsg`...
     virtual Media::DecoderErrorOr<void> skip_ignored_bytes(Media::MediaStreamCursor& cursor) override
@@ -53,14 +54,23 @@ public:
                 continue;
             }
             auto octets = TRY(lis(cursor, place + entete.entete, entete.taille - entete.entete));
-            auto piste = bouchaud::mp4::lit_moov(octets.data(), octets.size());
-            if (!piste.has_value())
-                return Media::DecoderError::corrupted("MP4 : piste absente, chiffree ou autre que AAC"sv);
-            m_piste = move(*piste);
-            Media::Track track { Media::TrackType::Audio, m_piste->numero, Media::Track::Kind::Main, {}, {} };
-            track.set_audio_data({ Audio::SampleSpecification { m_piste->frequence, m_piste->canaux == 1 ? Audio::ChannelMap::mono() : Audio::ChannelMap::stereo() } });
+            auto film = bouchaud::mp4::lit_moov(octets.data(), octets.size());
+            if (!film.has_value())
+                return Media::DecoderError::corrupted("MP4 : piste absente, chiffree ou ni H.264 ni AAC"sv);
+            m_film = move(*film);
             m_pistes_son.clear();
-            m_pistes_son.append(move(track));
+            m_pistes_image.clear();
+            for (auto const& piste : m_film->pistes) {
+                if (piste.genre == bouchaud::mp4::Genre::Image) {
+                    Media::Track track { Media::TrackType::Video, piste.numero, Media::Track::Kind::Main, {}, {} };
+                    track.set_video_data({ .pixel_width = piste.largeur, .pixel_height = piste.hauteur, .cicp = {} });
+                    m_pistes_image.append(move(track));
+                } else {
+                    Media::Track track { Media::TrackType::Audio, piste.numero, Media::Track::Kind::Main, {}, {} };
+                    track.set_audio_data({ Audio::SampleSpecification { piste.frequence, piste.canaux == 1 ? Audio::ChannelMap::mono() : Audio::ChannelMap::stereo() } });
+                    m_pistes_son.append(move(track));
+                }
+            }
             return cursor.seek_to_position(place + entete.taille);
         }
     }
@@ -74,19 +84,28 @@ public:
         return resultat;
     }
 
-    virtual Optional<AK::Duration> duration() const override { return {}; }
+    virtual Optional<AK::Duration> duration() const override
+    {
+        if (!m_film.has_value() || !m_film->duree_ns.has_value())
+            return {};
+        return AK::Duration::from_nanoseconds(*m_film->duree_ns);
+    }
     virtual Media::CodecID codec_id_for_track(u64 numero) const override
     {
-        return connait(numero) ? Media::CodecID::AAC : Media::CodecID::Unknown;
+        auto const* piste = trouve(numero);
+        if (!piste)
+            return Media::CodecID::Unknown;
+        return piste->genre == bouchaud::mp4::Genre::Image ? Media::CodecID::H264 : Media::CodecID::AAC;
     }
     virtual ReadonlyBytes codec_initialization_data_for_track(u64 numero) const override
     {
-        if (!connait(numero))
+        auto const* piste = trouve(numero);
+        if (!piste)
             return {};
-        return { m_piste->configuration.data(), m_piste->configuration.size() };
+        return { piste->configuration.data(), piste->configuration.size() };
     }
 
-    virtual Vector<Media::Track> const& video_tracks() const override { return m_aucune; }
+    virtual Vector<Media::Track> const& video_tracks() const override { return m_pistes_image; }
     virtual Vector<Media::Track> const& audio_tracks() const override { return m_pistes_son; }
     virtual Vector<Media::Track> const& text_tracks() const override { return m_aucune; }
 
@@ -100,7 +119,14 @@ private:
     static constexpr u32 MOOF = bouchaud::mp4::type("moof");
     static constexpr u32 MDAT = bouchaud::mp4::type("mdat");
 
-    bool connait(u64 numero) const { return m_piste.has_value() && m_piste->numero == numero; }
+    bouchaud::mp4::Piste const* trouve(u64 numero) const
+    {
+        if (m_film.has_value())
+            for (auto const& piste : m_film->pistes)
+                if (piste.numero == numero)
+                    return &piste;
+        return nullptr;
+    }
 
     static Media::DecoderError incomplet()
     {
@@ -149,25 +175,32 @@ private:
         auto moof = TRY(lis_entete(cursor, debut));
         TRY(exige_complete(cursor, debut, moof));
         auto mdat = TRY(lis_entete(cursor, debut + moof.taille));
-        if (moof.type != MOOF || mdat.type != MDAT || !m_piste.has_value())
+        if (moof.type != MOOF || mdat.type != MDAT || !m_film.has_value())
             return Media::DecoderError::corrupted("MP4 : un moof doit etre suivi de son mdat"sv);
         TRY(exige_complete(cursor, debut + moof.taille, mdat));
 
         auto octets = TRY(lis(cursor, debut, moof.taille + mdat.taille));
-        auto trames = bouchaud::mp4::lit_segment(*m_piste, octets.data(), octets.size(), moof.taille + mdat.entete);
+        auto trames = bouchaud::mp4::lit_segment(*m_film, octets.data(), octets.size(), moof.taille + mdat.entete);
         if (!trames.has_value())
-            return Media::DecoderError::corrupted("MP4 : segment sonore mal forme"sv);
+            return Media::DecoderError::corrupted("MP4 : segment mal forme"sv);
 
         ParseMediaSegmentResult resultat;
         for (auto const& trame : *trames) {
+            auto const& piste = m_film->pistes[trame.piste];
+            auto image = piste.genre == bouchaud::mp4::Genre::Image;
+            auto jeux = image && trame.cle ? ReadonlyBytes { piste.jeux.data(), piste.jeux.size() } : ReadonlyBytes {};
+            auto donnees = DECODER_TRY_ALLOC(ByteBuffer::create_uninitialized(jeux.size() + trame.taille));
+            jeux.copy_to(donnees);
+            octets.bytes().slice(trame.debut, trame.taille).copy_to(donnees.bytes().slice(jeux.size()));
+            using Annexe = Media::CodedFrame::AuxiliaryData;
             resultat.coded_frames.append({
-                .track_number = m_piste->numero,
+                .track_number = piste.numero,
                 .coded_frame = Media::CodedFrame(
                     AK::Duration::from_nanoseconds(trame.instant_ns),
                     AK::Duration::from_nanoseconds(trame.duree_ns),
-                    Media::FrameFlags::Keyframe,
-                    DECODER_TRY_ALLOC(ByteBuffer::copy(octets.bytes().slice(trame.debut, trame.taille))),
-                    Media::CodedAudioFrameData {}),
+                    trame.cle ? Media::FrameFlags::Keyframe : Media::FrameFlags::None,
+                    move(donnees),
+                    image ? Annexe { Media::CodedVideoFrameData { AK::Duration::from_nanoseconds(trame.decodage_ns) } } : Annexe { Media::CodedAudioFrameData {} }),
             });
         }
         resultat.completed_segment = true;
@@ -175,7 +208,8 @@ private:
         return resultat;
     }
 
-    Optional<bouchaud::mp4::Piste> m_piste;
+    Optional<bouchaud::mp4::Film> m_film;
+    Vector<Media::Track> m_pistes_image;
     Vector<Media::Track> m_pistes_son;
     Vector<Media::Track> m_aucune;
 };

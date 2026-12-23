@@ -10,7 +10,7 @@ les flux decoupes se recalent par un decalage. Sans eux, l'image s'arretait 15 a
 Le mode « sequence » suit aussi la norme, et la piste reprend toujours a une image
 cle quand une qualite est ajoutee en arriere de la position de lecture.
 
-Passe apres prepare-son-mp4.py. Ancres strictes, fail-closed, idempotent.
+Passe apres prepare-mse-mp4.py. Ancres strictes, fail-closed, idempotent.
 """
 import sys
 from pathlib import Path
@@ -197,6 +197,14 @@ WebIDL::ExceptionOr<void> SourceBuffer::remove(double start, double end)
 
 // https://w3c.github.io/media-source/#dom-sourcebuffer-changetype
 """),
+        ("""    // FIXME: 5. If the media segment contains data beyond the current duration, then run the duration change
+    //           algorithm with new duration set to the maximum of the current duration and the group end timestamp.
+""", """    // 5. If the media segment contains data beyond the current duration, then run the duration change
+    //    algorithm with new duration set to the maximum of the current duration and the group end timestamp.
+    auto group_end = m_processor->group_end_timestamp().to_seconds_f64();
+    if (!isnan(m_media_source->duration()) && group_end > m_media_source->duration())
+        m_media_source->run_duration_change_algorithm(group_end);
+"""),
     ],
     "SourceBufferProcessor.h": [
         ("""    void set_reached_end_of_stream();
@@ -222,10 +230,21 @@ WebIDL::ExceptionOr<void> SourceBuffer::remove(double start, double end)
         ("#include <AK/HashMap.h>\n", "#include <AK/HashMap.h>\n#include <AK/Math.h>\n"),
     ],
     "SourceBufferProcessor.cpp": [
+        ("""        auto& demuxer = track_buffer.demuxer();
+
+""", """        auto& demuxer = track_buffer.demuxer();
+        auto decode_timestamp = decode_timestamp_for(track_buffer);
+
+"""),
+        ("""        // 7. Let frame end timestamp equal the sum of presentation timestamp and frame duration.
+""", """        // 7. Let frame end timestamp equal the sum of presentation timestamp and frame duration.
+        // NB: Every timestamp below is after the offset.
+"""),
         ("""        auto& frame = demuxed_frame.coded_frame;
 """, """        auto& frame = demuxed_frame.coded_frame;
         // """ + MARQUEUR + """ : l'horodatage du flux, avant tout decalage.
         auto const media_timestamp = frame.timestamp();
+        auto const media_decode_timestamp = frame.decode_timestamp();
 """),
         ("""        auto presentation_timestamp = frame.timestamp();
         // FIXME: For VP9, decode timestamp equals presentation timestamp. This will need to differ when H.264 is
@@ -252,9 +271,14 @@ WebIDL::ExceptionOr<void> SourceBuffer::remove(double start, double end)
         if (m_timestamp_offset != 0)
             presentation_timestamp = presentation_timestamp + AK::Duration::from_seconds_f64(m_timestamp_offset);
 
-        // FIXME: For VP9, decode timestamp equals presentation timestamp. This will need to differ when H.264 is
-        //        supported by MSE.
-        auto decode_timestamp = presentation_timestamp;
+        // AD-HOC: H.264 decodes frames ahead of their presentation. Within a group of pictures only the order and the
+        //         spacing of the decode timestamps matter, so each group is shifted to start at its keyframe's
+        //         presentation timestamp: groups of two qualities, whose delays differ, then never interleave.
+        auto decode_timestamp_for = [&](TrackBuffer& track_buffer) {
+            if (frame.is_keyframe())
+                track_buffer.set_decode_delay(media_timestamp - media_decode_timestamp);
+            return presentation_timestamp - media_timestamp + media_decode_timestamp + track_buffer.decode_delay();
+        };
 """),
         ("""        // FIXME: 8. If presentation timestamp is less than appendWindowStart, then set the need random access
         //           point flag to true, drop the coded frame, and jump to the top of the loop.
@@ -281,10 +305,14 @@ WebIDL::ExceptionOr<void> SourceBuffer::remove(double start, double end)
 """),
         ("""        demuxer.remove_coded_frames_and_dependants_in_range(presentation_timestamp, frame_end_timestamp);
 """, """        // AD-HOC: A frame without a duration still replaces the one that starts at the same time.
-        demuxer.remove_coded_frames_and_dependants_in_range(presentation_timestamp, max(frame_end_timestamp, presentation_timestamp + AK::Duration::from_nanoseconds(1)));
+        // A frame shown before one already received from the same group (H.264) replaces nothing: the later one did.
+        auto removal_start = max(presentation_timestamp, track_buffer.highest_end_timestamp().value_or(presentation_timestamp));
+        if (!track_buffer.highest_end_timestamp().has_value())
+            frame_end_timestamp = max(frame_end_timestamp, presentation_timestamp + AK::Duration::from_nanoseconds(1));
+        demuxer.remove_coded_frames_and_dependants_in_range(removal_start, frame_end_timestamp);
 """),
         ("""        demuxer.add_coded_frame(move(frame));
-""", """        frame.set_timestamp(presentation_timestamp);
+""", """        frame.set_timestamps(presentation_timestamp, decode_timestamp);
         demuxer.add_coded_frame(move(frame));
 """),
         ("""void SourceBufferProcessor::drop_consumed_bytes_from_input_buffer()
@@ -372,6 +400,19 @@ void SourceBufferProcessor::drop_consumed_bytes_from_input_buffer()
             }
 """),
     ],
+    "TrackBuffer.h": [
+        ("""    // https://w3c.github.io/media-source/#track-buffer-ranges
+""", """    // """ + MARQUEUR + """
+    AK::Duration decode_delay() const { return m_decode_delay; }
+    void set_decode_delay(AK::Duration delay) { m_decode_delay = delay; }
+
+    // https://w3c.github.io/media-source/#track-buffer-ranges
+"""),
+        ("""    NonnullRefPtr<TrackBufferDemuxer> m_demuxer;
+""", """    NonnullRefPtr<TrackBufferDemuxer> m_demuxer;
+    AK::Duration m_decode_delay;
+"""),
+    ],
     "TrackBufferDemuxer.h": [
         ("""    void remove_coded_frames_and_dependants_in_range(""", """    bool has_frame_at(AK::Duration) const; // """ + MARQUEUR + """
     void remove_coded_frames_and_dependants_in_range("""),
@@ -399,11 +440,85 @@ void SourceBufferProcessor::drop_consumed_bytes_from_input_buffer()
 {
     Sync::MutexLocker locker { m_mutex };
     return binary_search(m_coded_frames, timestamp, nullptr, [](AK::Duration needle, Media::CodedFrame const& frame) {
-        return needle <=> frame.timestamp();
+        return needle <=> frame.decode_timestamp();
     }) != nullptr;
 }
 
 void TrackBufferDemuxer::remove_coded_frames_and_dependants_in_range("""),
+        # Les trames sont rangees dans l'ordre de decodage ; les plages et les retraits
+        # restent en dates de presentation.
+        ("""    auto timestamp = frame.timestamp();
+    size_t insert_index = 0;
+    auto* existing_coded_frame = binary_search(m_coded_frames, timestamp, &insert_index, [](AK::Duration needle, Media::CodedFrame const& frame) {
+        return needle <=> frame.timestamp();
+    });
+    VERIFY(!existing_coded_frame);
+    if (insert_index < m_coded_frames.size() && m_coded_frames[insert_index].timestamp() < timestamp)
+        insert_index++;
+""", """    auto timestamp = frame.decode_timestamp();
+    size_t insert_index = 0;
+    binary_search(m_coded_frames, timestamp, &insert_index, [](AK::Duration needle, Media::CodedFrame const& frame) {
+        return needle <=> frame.decode_timestamp();
+    });
+    while (insert_index < m_coded_frames.size() && m_coded_frames[insert_index].decode_timestamp() <= timestamp)
+        insert_index++;
+"""),
+        ("""    while (remove_start < m_coded_frames.size() && m_coded_frames[remove_start].timestamp() < start)
+        remove_start++;
+""", """    while (remove_start < m_coded_frames.size() && (m_coded_frames[remove_start].timestamp() < start || m_coded_frames[remove_start].timestamp() >= end))
+        remove_start++;
+"""),
+        ("""    while (remove_end < m_coded_frames.size() && m_coded_frames[remove_end].timestamp() < end)
+        remove_end++;
+    if (remove_end <= remove_start)
+        return;
+    while (remove_end < m_coded_frames.size() && !m_coded_frames[remove_end].is_keyframe())
+        remove_end++;
+""", """    while (remove_end < m_coded_frames.size() && !(m_coded_frames[remove_end].is_keyframe() && m_coded_frames[remove_end].timestamp() >= end))
+        remove_end++;
+    if (remove_end <= remove_start)
+        return;
+"""),
+        ("""    return frame.timestamp() < time_range_start || frame.timestamp() > time_range_end;
+""", """    return frame.decode_timestamp() < time_range_start || frame.decode_timestamp() > time_range_end;
+"""),
+        ("""    auto const& frame = m_coded_frames[0];
+    if (!is_frame_evictable_while_locked(frame, current_time))
+        return {};
+    return frame.timestamp();
+""", """    auto const& frame = m_coded_frames[0];
+    if (!is_frame_evictable_while_locked(frame, current_time))
+        return {};
+    return frame.decode_timestamp();
+"""),
+        ("""    auto const& frame = m_coded_frames.last();
+    if (!is_frame_evictable_while_locked(frame, current_time))
+        return {};
+    return frame.timestamp();
+""", """    auto const& frame = m_coded_frames.last();
+    if (!is_frame_evictable_while_locked(frame, current_time))
+        return {};
+    return frame.decode_timestamp();
+"""),
+        ("""    auto delta = m_coded_frames[m_read_position].timestamp() - m_last_returned_timestamp.value();
+""", """    auto delta = m_coded_frames[m_read_position].decode_timestamp() - m_last_returned_timestamp.value();
+"""),
+        ("""                auto prior_timestamp = m_coded_frames[best_position].timestamp();
+""", """                auto prior_timestamp = m_coded_frames[best_position].decode_timestamp();
+"""),
+        ("""                    auto delta = frame.timestamp() - prior_timestamp;
+                    if (delta > max_gap)
+                        return true;
+                    if (frame.timestamp() >= timestamp)
+                        break;
+                    prior_timestamp = frame.timestamp();
+""", """                    auto delta = frame.decode_timestamp() - prior_timestamp;
+                    if (delta > max_gap)
+                        return true;
+                    if (frame.decode_timestamp() >= timestamp)
+                        break;
+                    prior_timestamp = frame.decode_timestamp();
+"""),
         ("""    if (m_read_position >= remove_end) {
 """, """    if (m_read_position == remove_end)
         m_read_is_contiguous = false;
@@ -419,7 +534,7 @@ void TrackBufferDemuxer::remove_coded_frames_and_dependants_in_range("""),
         m_read_is_contiguous = true;
     }
 
-    m_last_returned_timestamp = m_coded_frames[m_read_position].timestamp();
+    m_last_returned_timestamp = m_coded_frames[m_read_position].decode_timestamp();
     return m_coded_frames[m_read_position++];
 """),
         ("""        for (size_t i = 0; i < m_coded_frames.size(); i++) {
@@ -434,6 +549,7 @@ void TrackBufferDemuxer::remove_coded_frames_and_dependants_in_range("""),
 
         auto max_gap = maximum_time_range_gap();
 """, """        auto max_gap = maximum_time_range_gap();
+        // Dans l'ordre de decodage ; une image cle y porte sa date de presentation.
         // L'image cle qui tombe pile sur la cible convient ; et celle qui la suit de
         // moins d'un trou tolere l'emporte sur une plage plus ancienne. Sinon une
         // recherche au debut exact d'une seconde plage attendait sans fin.
@@ -442,9 +558,9 @@ void TrackBufferDemuxer::remove_coded_frames_and_dependants_in_range("""),
         AK::Duration previous_timestamp;
         for (size_t i = 0; i < m_coded_frames.size(); i++) {
             auto const& frame = m_coded_frames[i];
-            if (frame.timestamp() > timestamp) {
-                previous_is_contiguous = previous_is_contiguous && frame.timestamp() - previous_timestamp <= max_gap;
-                if (!previous_is_contiguous && frame.is_keyframe() && frame.timestamp() - timestamp <= max_gap) {
+            if (frame.decode_timestamp() > timestamp) {
+                previous_is_contiguous = previous_is_contiguous && frame.decode_timestamp() - previous_timestamp <= max_gap;
+                if (!previous_is_contiguous && frame.is_keyframe() && frame.decode_timestamp() - timestamp <= max_gap) {
                     best_position = i;
                     best_timestamp = AK::Duration::max();
                 }
@@ -452,10 +568,10 @@ void TrackBufferDemuxer::remove_coded_frames_and_dependants_in_range("""),
             }
             if (frame.is_keyframe()) {
                 best_position = i;
-                best_timestamp = frame.timestamp();
+                best_timestamp = frame.decode_timestamp();
             }
             previous_is_contiguous = true;
-            previous_timestamp = frame.timestamp();
+            previous_timestamp = frame.decode_timestamp();
         }
 
 """),
@@ -467,7 +583,19 @@ void TrackBufferDemuxer::remove_coded_frames_and_dependants_in_range("""),
     "../../LibMedia/CodedFrame.h": [
         ("""    AK::Duration timestamp() const { return m_timestamp; }
 """, """    AK::Duration timestamp() const { return m_timestamp; }
-    void set_timestamp(AK::Duration timestamp) { m_timestamp = timestamp; } // """ + MARQUEUR + """
+    // """ + MARQUEUR + """
+    AK::Duration decode_timestamp() const
+    {
+        if (auto const* video = m_auxiliary_data.get_pointer<CodedVideoFrameData>())
+            return video->decode_timestamp().value_or(m_timestamp);
+        return m_timestamp;
+    }
+    void set_timestamps(AK::Duration timestamp, AK::Duration decode_timestamp)
+    {
+        m_timestamp = timestamp;
+        if (m_auxiliary_data.has<CodedVideoFrameData>())
+            m_auxiliary_data = CodedVideoFrameData { decode_timestamp };
+    }
 """),
     ],
 }

@@ -1,18 +1,19 @@
 /*
- * Bouchaud OS -- le son AAC d'un flux MP4 fragmente (Media Source Extensions).
- * BOUCHAUD_MSE_MP4_AUDIO_V1
+ * Bouchaud OS -- l'image H.264 et le son AAC d'un flux MP4 fragmente (Media
+ * Source Extensions).
+ * BOUCHAUD_MSE_MP4_V1
  *
  * SPDX-License-Identifier: BSD-2-Clause
  */
 #pragma once
 
 // Ladybird n'accepte que WebM dans `MediaSource`. YouTube ne propose le son de
-// certaines videos recentes qu'en MP4/AAC : « Impossible de lire cette video avec
-// votre navigateur » (releve le 2026-12-23), alors que l'image existe en VP9 et que
-// le decodeur AAC est deja la. Ici, seulement la lecture des boites.
+// certaines videos qu'en MP4/AAC, et presque tous les autres sites (lecteurs HLS et
+// DASH) n'envoient que du H.264 et de l'AAC. Les decodeurs sont deja la. Ici,
+// seulement la lecture des boites.
 //
 // Donnees du reseau : chaque lecture est bornee. Sans dependance, pour etre
-// exerce sur l'hote par `test_mp4_audio.cpp`.
+// exerce sur l'hote par `test_mp4_fragment.cpp`.
 // https://w3c.github.io/mse-byte-stream-format-isobmff/
 
 #include <cstddef>
@@ -136,23 +137,44 @@ bool parcourt(Lecteur contenu, F f)
     return true;
 }
 
+enum class Genre : uint8_t {
+    Autre, // sous-titres, metadonnees : ignores
+    Image,
+    Son,
+};
+
 struct Piste {
+    Genre genre { Genre::Autre };
     uint32_t numero { 0 };
     uint32_t echelle { 0 };
     uint32_t frequence { 0 };
     uint16_t canaux { 0 };
     int64_t decalage { 0 };             // debut de la presentation, unites de la piste
-    std::vector<uint8_t> configuration; // AudioSpecificConfig
+    uint16_t largeur { 0 };
+    uint16_t hauteur { 0 };
+    std::vector<uint8_t> configuration; // AudioSpecificConfig, ou contenu de `avcC`
+    // SPS et PPS, chacun precede de sa longueur sur quatre octets. Places devant
+    // chaque image cle, ils font suivre au decodeur un changement de qualite.
+    std::vector<uint8_t> jeux;
     // `trex` : valeurs par defaut des echantillons.
     uint32_t duree { 0 };
     uint32_t taille { 0 };
+    uint32_t drapeaux { 0 };
+};
+
+struct Film {
+    std::vector<Piste> pistes; // image et son seulement
+    std::optional<int64_t> duree_ns;
 };
 
 struct Trame {
     size_t debut { 0 }; // depuis le debut du `moof`
     size_t taille { 0 };
-    int64_t instant_ns { 0 };
+    int64_t instant_ns { 0 }; // presentation
     int64_t duree_ns { 0 };
+    int64_t decodage_ns { 0 };
+    size_t piste { 0 }; // rang dans `Film::pistes`
+    bool cle { true };
 };
 
 namespace detail {
@@ -199,8 +221,73 @@ inline bool lit_esds(Lecteur l, Piste& piste)
     return true;
 }
 
+inline bool lit_avcc(Lecteur l, Piste& piste)
+{
+    if (l.reste() < 7 || l.reste() > 4096)
+        return false;
+    piste.configuration.assign(l.ici(), l.ici() + l.reste());
+    if (l.u8() != 1)
+        return false;
+    auto profil = l.u8();
+    l.saute(2);
+    // Longueurs sur quatre octets : la seule forme en usage, et celle de `jeux`.
+    if ((l.u8() & 3) != 3)
+        return false;
+    piste.jeux.clear();
+    auto ajoute = [&](int nombre) {
+        for (int i = 0; i < nombre; ++i) {
+            auto taille = l.u16();
+            auto jeu = l.sous(taille);
+            if (l.casse() || taille == 0)
+                return false;
+            piste.jeux.insert(piste.jeux.end(), { 0, 0, uint8_t(taille >> 8), uint8_t(taille) });
+            piste.jeux.insert(piste.jeux.end(), jeu.ici(), jeu.ici() + taille);
+        }
+        return true;
+    };
+    if (!ajoute(l.u8() & 31) || !ajoute(l.u8()) || l.casse())
+        return false;
+    // Profils hauts : la suite, facultative, dit la couleur. Noir et blanc refuse, le
+    // decodeur ne sait pas le rendre.
+    if ((profil == 100 || profil == 110 || profil == 122 || profil == 244) && l.reste() > 0 && (l.u8() & 3) == 0)
+        return false;
+    return true;
+}
+
+inline bool lit_stsd_image(Lecteur l, Piste& piste)
+{
+    l.saute(4);
+    if (l.u32() != 1)
+        return false;
+    return parcourt(l, [&](uint32_t t, Lecteur b) {
+        if (t != type("avc1") && t != type("avc3")) // `encv` : chiffre, refuse
+            return false;
+        b.saute(24);
+        piste.largeur = b.u16();
+        piste.hauteur = b.u16();
+        b.saute(50);
+        if (b.casse())
+            return false;
+        // Certains encodeurs finissent par quelques octets nuls.
+        while (b.reste() >= 8) {
+            Entete e;
+            if (lit_entete(b.ici(), b.reste(), e) != Lu::Oui || e.taille > b.reste())
+                return false;
+            b.saute(e.entete);
+            auto contenu = b.sous(static_cast<size_t>(e.taille) - e.entete);
+            if (e.type == type("avcC") && !lit_avcc(contenu, piste))
+                return false;
+        }
+        return true;
+    });
+}
+
 inline bool lit_stsd(Lecteur l, Piste& piste)
 {
+    if (piste.genre == Genre::Autre)
+        return true;
+    if (piste.genre == Genre::Image)
+        return lit_stsd_image(l, piste);
     l.saute(4);
     if (l.u32() != 1) // une seule description : `sample_description_index` vaut 1
         return false;
@@ -233,7 +320,9 @@ inline bool lit_mdia(Lecteur l, Piste& piste)
         }
         if (t == type("hdlr")) {
             b.saute(8);
-            return b.u32() == type("soun");
+            auto genre = b.u32();
+            piste.genre = genre == type("soun") ? Genre::Son : genre == type("vide") ? Genre::Image : Genre::Autre;
+            return !b.casse();
         }
         if (t == type("minf") || t == type("stbl")) {
             return parcourt(b, [&](uint32_t t, Lecteur b) {
@@ -273,96 +362,165 @@ inline std::optional<int64_t> en_ns(int64_t valeur, uint32_t echelle)
 
 }
 
-/// Le contenu d'un `moov` : une piste, sonore, AAC et en clair. Sinon rien.
-inline std::optional<Piste> lit_moov(uint8_t const* donnees, size_t taille)
+/// Le contenu d'un `moov` fragmente : ses pistes H.264 et AAC, en clair. Rien si
+/// l'une est chiffree ou d'un autre codage.
+inline std::optional<Film> lit_moov(uint8_t const* donnees, size_t taille)
 {
     using namespace detail;
-    std::optional<Piste> piste;
-    uint32_t trex_piste = 0, trex_duree = 0, trex_taille = 0;
+    constexpr size_t PISTES_MAX = 16;
+    struct Defaut {
+        uint32_t piste, duree, taille, drapeaux;
+    };
+    std::vector<Piste> pistes;
+    std::vector<Defaut> defauts;
+    uint32_t echelle_film = 0;
+    uint64_t duree_film = 0;
     bool fragmente = false;
     auto bon = parcourt({ donnees, taille }, [&](uint32_t t, Lecteur b) {
+        if (t == type("mvhd")) {
+            auto version = b.u8();
+            b.saute(version == 1 ? 3 + 16 : 3 + 8);
+            echelle_film = b.u32();
+            auto duree = version == 1 ? b.u64() : b.u32();
+            // Tous les bits a un : duree inconnue.
+            if (duree != (version == 1 ? UINT64_MAX : UINT32_MAX))
+                duree_film = duree;
+            return !b.casse();
+        }
         if (t == type("trak")) {
-            if (piste.has_value())
+            if (pistes.size() >= PISTES_MAX)
                 return false;
-            piste.emplace();
+            auto& piste = pistes.emplace_back();
             return parcourt(b, [&](uint32_t t, Lecteur b) {
                 if (t == type("tkhd")) {
                     auto version = b.u8();
                     b.saute(version == 1 ? 3 + 16 : 3 + 8);
-                    piste->numero = b.u32();
+                    piste.numero = b.u32();
                     return !b.casse();
                 }
                 if (t == type("edts"))
-                    return parcourt(b, [&](uint32_t t, Lecteur b) { return t != type("elst") || lit_elst(b, *piste); });
-                return t != type("mdia") || lit_mdia(b, *piste);
+                    return parcourt(b, [&](uint32_t t, Lecteur b) { return t != type("elst") || lit_elst(b, piste); });
+                return t != type("mdia") || lit_mdia(b, piste);
             });
         }
         if (t == type("mvex")) {
             fragmente = true;
             return parcourt(b, [&](uint32_t t, Lecteur b) {
+                if (t == type("mehd")) {
+                    auto version = b.u8();
+                    b.saute(3);
+                    duree_film = version == 1 ? b.u64() : b.u32();
+                    return !b.casse();
+                }
                 if (t != type("trex"))
                     return true;
+                if (defauts.size() >= PISTES_MAX)
+                    return false;
+                Defaut d {};
                 b.saute(4);
-                trex_piste = b.u32();
+                d.piste = b.u32();
                 b.saute(4);
-                trex_duree = b.u32();
-                trex_taille = b.u32();
+                d.duree = b.u32();
+                d.taille = b.u32();
+                d.drapeaux = b.u32();
+                defauts.push_back(d);
                 return !b.casse();
             });
         }
         return true;
     });
-    if (!bon || !fragmente || !piste.has_value() || piste->numero == 0 || piste->echelle == 0 || piste->configuration.empty())
+    if (!bon || !fragmente)
         return {};
-    if (trex_piste == piste->numero) {
-        piste->duree = trex_duree;
-        piste->taille = trex_taille;
+
+    Film film;
+    for (auto& piste : pistes) {
+        if (piste.genre == Genre::Autre)
+            continue;
+        if (piste.numero == 0 || piste.echelle == 0 || piste.configuration.empty())
+            return {};
+        for (auto const& autre : film.pistes)
+            if (autre.numero == piste.numero)
+                return {};
+        for (auto const& d : defauts) {
+            if (d.piste != piste.numero)
+                continue;
+            piste.duree = d.duree;
+            piste.taille = d.taille;
+            piste.drapeaux = d.drapeaux;
+        }
+        film.pistes.push_back(std::move(piste));
     }
-    return piste;
+    if (film.pistes.empty())
+        return {};
+    if (echelle_film != 0 && duree_film != 0 && duree_film < (uint64_t(1) << 62))
+        film.duree_ns = en_ns(static_cast<int64_t>(duree_film), echelle_film);
+    return film;
 }
 
 /// Les trames d'un segment : `segment` va du `moof` a la fin du `mdat` qui le suit,
 /// dont les octets utiles commencent a `mdat`. Rien si une trame en sort.
-inline std::optional<std::vector<Trame>> lit_segment(Piste const& piste, uint8_t const* segment, size_t taille, size_t mdat)
+inline std::optional<std::vector<Trame>> lit_segment(Film const& film, uint8_t const* segment, size_t taille, size_t mdat)
 {
     using namespace detail;
+    constexpr uint32_t PAS_CLE = 0x10000; // `sample_is_non_sync_sample`
     Entete moof;
     if (lit_entete(segment, taille, moof) != Lu::Oui || moof.type != type("moof") || moof.taille > mdat || mdat > taille)
         return {};
     std::vector<Trame> trames;
+    size_t trafs = 0;
     auto bon = parcourt({ segment + moof.entete, static_cast<size_t>(moof.taille) - moof.entete }, [&](uint32_t t, Lecteur b) {
         if (t != type("traf"))
             return true;
-        uint32_t numero = 0, duree_defaut = piste.duree, taille_defaut = piste.taille;
+        ++trafs;
+        Piste const* piste = nullptr;
+        bool ignoree = false;
+        uint32_t duree_defaut = 0, taille_defaut = 0, drapeaux_defaut = 0;
         std::optional<uint64_t> instant;
         uint64_t suite = 0; // fin de la suite precedente
         return parcourt(b, [&](uint32_t t, Lecteur b) {
+            if (ignoree)
+                return true;
             if (t == type("tfhd")) {
                 auto drapeaux = b.u32() & 0xffffff;
-                numero = b.u32();
-                // Adresses depuis le debut du fichier : interdites dans un flux.
-                if ((drapeaux & 0x1) || !(drapeaux & 0x020000))
+                auto numero = b.u32();
+                for (auto const& p : film.pistes)
+                    if (p.numero == numero)
+                        piste = &p;
+                if (!piste) {
+                    ignoree = true;
+                    return true;
+                }
+                // Adresses depuis le debut du fichier : interdites dans un flux. Sans
+                // `default-base-is-moof`, la premiere piste part quand meme du `moof`
+                // (hls.js ecrit ainsi) ; les suivantes, non.
+                if ((drapeaux & 0x1) || (!(drapeaux & 0x020000) && trafs > 1))
                     return false;
+                duree_defaut = piste->duree;
+                taille_defaut = piste->taille;
+                drapeaux_defaut = piste->drapeaux;
                 if (drapeaux & 0x2)
                     b.saute(4);
                 if (drapeaux & 0x8)
                     duree_defaut = b.u32();
                 if (drapeaux & 0x10)
                     taille_defaut = b.u32();
-                return !b.casse() && numero == piste.numero;
+                if (drapeaux & 0x20)
+                    drapeaux_defaut = b.u32();
+                return !b.casse();
             }
             if (t == type("tfdt")) {
                 auto version = b.u8();
                 b.saute(3);
                 instant = version == 1 ? b.u64() : b.u32();
-                return !b.casse() && *instant < (uint64_t(1) << 62);
+                return !b.casse() && *instant < (uint64_t(1) << 61);
             }
             if (t != type("trun"))
                 return true;
             // La norme impose `tfhd`, puis `tfdt`, avant toute suite.
-            if (numero == 0 || !instant.has_value())
+            if (!piste || !instant.has_value())
                 return false;
-            auto drapeaux = b.u32() & 0xffffff;
+            auto version = b.u8();
+            auto drapeaux = static_cast<uint32_t>(b.lit(3));
             auto nombre = b.u32();
             uint64_t place = suite;
             if (drapeaux & 0x1) {
@@ -373,23 +531,29 @@ inline std::optional<std::vector<Trame>> lit_segment(Piste const& piste, uint8_t
             } else if (suite == 0) {
                 return false;
             }
-            if (drapeaux & 0x4)
-                b.saute(4);
+            auto premiers = drapeaux & 0x4 ? b.u32() : drapeaux_defaut;
             for (uint32_t i = 0; i < nombre; ++i) {
                 uint32_t duree = drapeaux & 0x100 ? b.u32() : duree_defaut;
                 uint32_t octets = drapeaux & 0x200 ? b.u32() : taille_defaut;
-                if (drapeaux & 0x400)
-                    b.saute(4);
-                if (drapeaux & 0x800)
-                    b.saute(4); // une trame sonore se presente dans l'ordre
+                uint32_t etat = drapeaux & 0x400 ? b.u32() : i == 0 ? premiers : drapeaux_defaut;
+                // De la date de decodage a celle de presentation.
+                int64_t ecart = 0;
+                if (drapeaux & 0x800) {
+                    auto brut = b.u32();
+                    ecart = version == 0 ? int64_t(brut) : int64_t(static_cast<int32_t>(brut));
+                }
                 // Une trame vide laisserait `nombre` seul maitre de la boucle.
                 if (b.casse() || octets == 0 || place < mdat || place > taille || octets > taille - place)
                     return false;
-                auto debut_ns = en_ns(static_cast<int64_t>(*instant) - piste.decalage, piste.echelle);
-                auto duree_ns = en_ns(duree, piste.echelle);
-                if (!debut_ns.has_value() || !duree_ns.has_value())
+                bool image = piste->genre == Genre::Image;
+                auto decodage = static_cast<int64_t>(*instant) - piste->decalage;
+                auto debut_ns = en_ns(decodage + (image ? ecart : 0), piste->echelle);
+                auto decodage_ns = en_ns(decodage, piste->echelle);
+                auto duree_ns = en_ns(duree, piste->echelle);
+                if (!debut_ns.has_value() || !decodage_ns.has_value() || !duree_ns.has_value())
                     return false;
-                trames.push_back({ static_cast<size_t>(place), octets, *debut_ns, *duree_ns });
+                trames.push_back({ static_cast<size_t>(place), octets, *debut_ns, *duree_ns, *decodage_ns,
+                    static_cast<size_t>(piste - film.pistes.data()), !image || !(etat & PAS_CLE) });
                 place += octets;
                 *instant += duree;
             }
