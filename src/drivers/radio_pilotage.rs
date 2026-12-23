@@ -19,10 +19,11 @@ use crate::drivers::bluetooth;
 use crate::drivers::iwx::pilote as wifi;
 use crate::kernel::sync::SleepMutex;
 
-pub const ACTIONS: [&str; 11] = [
+pub const ACTIONS: [&str; 13] = [
     "wifi-demarre", "wifi-diag", "wifi-scan", "wifi-connecte",
     "wifi-trafic", "bt-demarre", "bt-scan", "bt-diag",
     "wifi-internet", "ethernet-internet", "wifi-coupe",
+    "wifi-rejoint", "wifi-oublie",
 ];
 
 /// Duree de la bascule Internet par Wi-Fi, apres laquelle Ethernet reprend.
@@ -40,11 +41,14 @@ struct Releve {
 }
 
 static RELEVE: SleepMutex<Releve> = SleepMutex::new(Releve { action: 0, reussie: false, texte: String::new() });
-static IDENTIFIANTS: SleepMutex<Option<(Vec<u8>, [u8; 32])>> = SleepMutex::new(None);
+/// Le reseau retenu et sa cle ; `None` : reseau ouvert.
+static IDENTIFIANTS: SleepMutex<Option<(Vec<u8>, Option<[u8; 32]>)>> = SleepMutex::new(None);
+/// Ce que les Reglages ont demande de rejoindre : le nom, le mot de passe.
+static A_REJOINDRE: SleepMutex<Option<(Vec<u8>, Vec<u8>)>> = SleepMutex::new(None);
 
 /// Retient le reseau a joindre (ecrase le precedent).
 pub fn provisionne(ssid: &[u8], pmk: [u8; 32]) {
-    *IDENTIFIANTS.lock() = Some((ssid.to_vec(), pmk));
+    *IDENTIFIANTS.lock() = Some((ssid.to_vec(), Some(pmk)));
     crate::serial_println!("BOUCHAUD_RADIO identifiants wifi recus (ssid de {} octets)", ssid.len());
 }
 
@@ -67,6 +71,96 @@ pub fn lance(n: u8) -> bool {
     true
 }
 
+/// Une demande des Reglages (`Genre::ReglageRadio`). `false` : mal formee, ou
+/// une autre action tourne.
+pub fn demande(charge: &[u8]) -> bool {
+    match charge {
+        // Rejoindre : longueur du nom, nom, mot de passe (vide : reseau ouvert).
+        [1, l, reste @ ..] => {
+            let l = *l as usize;
+            if !(1..=32).contains(&l) || reste.len() < l || en_cours() != 0 {
+                return false;
+            }
+            let (ssid, secret) = reste.split_at(l);
+            if !(secret.is_empty() || (8..=63).contains(&secret.len())) {
+                return false;
+            }
+            *A_REJOINDRE.lock() = Some((ssid.to_vec(), secret.to_vec()));
+            lance(12)
+        }
+        [2] => lance(13),
+        // Connecter un appareil : adresse, type d'adresse.
+        [3, a @ .., type_adresse] if a.len() == 6 => connecte_appareil(a.try_into().unwrap_or([0; 6]), *type_adresse & 1),
+        [4] => { APPAREIL_VOULU.store(false, Ordering::Release); true }
+        _ => false,
+    }
+}
+
+/// Le nom du reseau rejoint, si la liaison est la.
+pub fn reseau() -> Option<String> {
+    if !wifi::wifi_connecte() {
+        return None;
+    }
+    IDENTIFIANTS.try_lock()?.as_ref().map(|(s, _)| lisible(s))
+}
+
+/// Un nom venu des ondes, sans rien qui puisse passer pour une autre ligne.
+fn lisible(octets: &[u8]) -> String {
+    core::str::from_utf8(octets).unwrap_or("?").chars().map(|c| if c.is_control() { '?' } else { c }).collect()
+}
+
+// --- Un clavier ou une souris Bluetooth, dans son propre fil ------------------
+
+static APPAREIL: SleepMutex<Option<([u8; 6], u8)>> = SleepMutex::new(None);
+static APPAREIL_VOULU: AtomicBool = AtomicBool::new(false);
+static APPAREIL_ACTIF: AtomicBool = AtomicBool::new(false);
+
+fn connecte_appareil(adresse: [u8; 6], type_adresse: u8) -> bool {
+    if en_cours() != 0 || APPAREIL_VOULU.swap(true, Ordering::AcqRel) {
+        return false;
+    }
+    *APPAREIL.lock() = Some((adresse, type_adresse));
+    let parti = crate::kernel::task::spawn_noyau(fil_appareil, "bluetooth-appareil");
+    if !parti {
+        APPAREIL.lock().take();
+        APPAREIL_VOULU.store(false, Ordering::Release);
+    }
+    parti
+}
+
+fn fil_appareil() -> ! {
+    let vise = *APPAREIL.lock();
+    if let Some((adresse, type_adresse)) = vise {
+        let debut = crate::kernel::timer::monotonic_ms();
+        let issue = bluetooth::pilote::connecte_hid(adresse, type_adresse, |actif| {
+            if actif && !APPAREIL_ACTIF.swap(true, Ordering::AcqRel) {
+                crate::serial_println!("BOUCHAUD_BT_APPAREIL actif=1 en_ms={}", crate::kernel::timer::monotonic_ms() - debut);
+            }
+            // Un appairage qui n'aboutit pas ne retient pas la radio.
+            APPAREIL_VOULU.load(Ordering::Acquire)
+                && (actif || crate::kernel::timer::monotonic_ms() - debut < 30_000)
+        });
+        crate::serial_println!("BOUCHAUD_BT_APPAREIL fin={:?}", issue);
+        let actif = APPAREIL_ACTIF.swap(false, Ordering::AcqRel);
+        *RELEVE.lock() = Releve { action: 14, reussie: actif, texte: match issue {
+            Ok(_) if actif => String::from("Appareil d\u{e9}connect\u{e9}"),
+            Ok(_) => String::from("L'appareil n'a pas r\u{e9}pondu"),
+            Err(e) => e,
+        } };
+        TERMINEES.fetch_add(1, Ordering::AcqRel);
+    }
+    APPAREIL.lock().take();
+    APPAREIL_VOULU.store(false, Ordering::Release);
+    crate::kernel::task::exit_current(0)
+}
+
+/// L'appareil Bluetooth en cours, et si ses frappes arrivent.
+pub fn appareil() -> Option<(String, bool)> {
+    let (a, _) = (*APPAREIL.try_lock()?)?;
+    Some((alloc::format!("{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", a[0], a[1], a[2], a[3], a[4], a[5]),
+        APPAREIL_ACTIF.load(Ordering::Acquire)))
+}
+
 pub fn en_cours() -> u8 { EN_COURS.load(Ordering::Acquire) }
 pub fn terminees() -> u32 { TERMINEES.load(Ordering::Acquire) }
 
@@ -87,6 +181,10 @@ fn fil() -> ! {
 }
 
 fn execute(n: u8) -> (bool, String) {
+    // La radio Bluetooth n'a qu'un client a la fois.
+    if matches!(n, 6 | 7) && APPAREIL_VOULU.load(Ordering::Acquire) {
+        return (false, String::from("Un appareil est connect\u{e9}"));
+    }
     match n {
         1 => {
             let e = wifi::demarre();
@@ -97,7 +195,7 @@ fn execute(n: u8) -> (bool, String) {
             Ok(liste) => {
                 let mut s = alloc::format!("{} reseau(x)\n", liste.len());
                 for r in liste.iter().take(24) {
-                    let _ = writeln!(s, "{} canal={} rssi={} {:?}", core::str::from_utf8(&r.ssid).unwrap_or("?"), r.canal, r.rssi, r.securite);
+                    let _ = writeln!(s, "{} canal={} rssi={} {:?}", lisible(&r.ssid), r.canal, r.rssi, r.securite);
                 }
                 (!liste.is_empty(), s)
             }
@@ -107,18 +205,7 @@ fn execute(n: u8) -> (bool, String) {
             let Some((ssid, pmk)) = IDENTIFIANTS.lock().clone() else {
                 return (false, String::from("aucun reseau provisionne"));
             };
-            // Apres une coupure, le firmware garde l'ancienne liaison : on repart
-            // d'une radio neuve.
-            if LIAISON_VOULUE.load(Ordering::Acquire) && !wifi::wifi_connecte() {
-                wifi::demarre();
-            }
-            match wifi::connecte_pmk(&ssid, Some(pmk)) {
-                Ok(m) => {
-                    LIAISON_VOULUE.store(true, Ordering::Release);
-                    (true, alloc::format!("{}\n{}", m, memorise(&ssid, &pmk)))
-                }
-                Err(e) => (false, alloc::format!("{}\n{}", e, wifi::resume())),
-            }
+            rejoint(&ssid, pmk)
         }
         5 => essai_trafic(),
         6 => {
@@ -130,8 +217,8 @@ fn execute(n: u8) -> (bool, String) {
                 let mut s = alloc::format!("{} peripherique(s)\n", vus.len());
                 for p in vus.iter().take(32) {
                     let a = p.adresse;
-                    let _ = writeln!(s, "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} rssi={} {}", a[0], a[1], a[2], a[3], a[4], a[5], p.rssi,
-                        p.nom.as_deref().and_then(|n| core::str::from_utf8(n).ok()).unwrap_or(""));
+                    let _ = writeln!(s, "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} rssi={} type={} {}", a[0], a[1], a[2], a[3], a[4], a[5], p.rssi,
+                        p.type_adresse, p.nom.as_deref().map(lisible).unwrap_or_default());
                 }
                 (true, s)
             }
@@ -150,7 +237,47 @@ fn execute(n: u8) -> (bool, String) {
                 (false, String::from("wifi non connecte"))
             }
         }
+        12 => {
+            let Some((ssid, mut secret)) = A_REJOINDRE.lock().take() else {
+                return (false, String::from("aucun reseau choisi"));
+            };
+            let pmk = (!secret.is_empty()).then(|| crate::net::wifi::wpa::pmk(&secret, &ssid));
+            secret.fill(0);
+            // Retenu avant l'essai pour la reprise ; rendu s'il echoue.
+            let avant = IDENTIFIANTS.lock().replace((ssid.clone(), pmk));
+            let (reussie, texte) = rejoint(&ssid, pmk);
+            if !reussie {
+                *IDENTIFIANTS.lock() = avant;
+            }
+            (reussie, texte)
+        }
+        13 => {
+            LIAISON_VOULUE.store(false, Ordering::Release);
+            *IDENTIFIANTS.lock() = None;
+            let oublie = oublie_la_memoire();
+            // Le firmware ne sait pas rendre une liaison : une radio neuve.
+            if wifi::wifi_connecte() {
+                wifi::demarre();
+            }
+            (oublie, String::from("R\u{e9}seau oubli\u{e9}"))
+        }
         _ => (false, String::from("action inconnue")),
+    }
+}
+
+/// Rejoint un reseau et, s'il repond, le retient pour les demarrages suivants.
+fn rejoint(ssid: &[u8], pmk: Option<[u8; 32]>) -> (bool, String) {
+    // La carte garde sa liaison d'avant, meme perdue : on repart d'une radio
+    // neuve. Au premier emploi, c'est aussi ce qui l'allume.
+    if LIAISON_VOULUE.load(Ordering::Acquire) || wifi::wifi_connecte() || !wifi::pret() {
+        wifi::demarre();
+    }
+    match wifi::connecte_pmk(ssid, pmk) {
+        Ok(m) => {
+            LIAISON_VOULUE.store(true, Ordering::Release);
+            (true, alloc::format!("{}\n{}", m, memorise(ssid, pmk.as_ref())))
+        }
+        Err(e) => (false, alloc::format!("{}\n{}", e, wifi::resume())),
     }
 }
 
@@ -191,7 +318,7 @@ pub fn surveille_la_liaison() {
 const DOSSIER: &str = ".bouchaud";
 const FICHIER: &str = "wifi";
 
-fn memorise(ssid: &[u8], pmk: &[u8; 32]) -> &'static str {
+fn memorise(ssid: &[u8], pmk: Option<&[u8; 32]>) -> &'static str {
     if !crate::platform::pc::installation::systeme_monte() {
         return "non memorise : partition d'etat absente";
     }
@@ -218,7 +345,19 @@ fn memorise(ssid: &[u8], pmk: &[u8; 32]) -> &'static str {
     "memorise pour le prochain demarrage"
 }
 
-fn relit_la_memoire() -> Option<(Vec<u8>, [u8; 32])> {
+fn oublie_la_memoire() -> bool {
+    {
+        let mut fs = crate::fs::ramfs::fs();
+        let Some(f) = fs.resolve("/persist/.bouchaud/wifi", 0) else { return true };
+        if !fs.write_node_bytes(f, b"") {
+            return false;
+        }
+    }
+    let _ = crate::fs::persistance::synchronise();
+    true
+}
+
+fn relit_la_memoire() -> Option<(Vec<u8>, Option<[u8; 32]>)> {
     let fs = crate::fs::ramfs::fs();
     let f = fs.resolve("/persist/.bouchaud/wifi", 0)?;
     crate::net::wifi::memoire::decode(&fs.nodes[f].content)
@@ -236,7 +375,7 @@ pub fn reconnecte_au_demarrage() {
         crate::kernel::task::sleep_ticks(50);
     }
     let Some((ssid, pmk)) = relit_la_memoire() else { return };
-    provisionne(&ssid, pmk);
+    *IDENTIFIANTS.lock() = Some((ssid, pmk));
     lance(4);
 }
 

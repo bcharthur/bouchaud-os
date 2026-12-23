@@ -47,7 +47,24 @@ int main(int c, char **v)
     VERIFIE((r == 0 || r == -EISCONN) && relie(s, hote, PORT) == -EISCONN, "deja-reliee");
     VERIFIE(recv(s, &o, 1, 0) == -1 && errno == EAGAIN, "rien-a-lire");
     VERIFIE(write(s, "0", 1) == 1 && (p.events = POLLIN, poll(&p, 1, 5000)) == 1 && read(s, &o, 1) == 1 && o == '0', "dialogue");
+
+    /* MSG_PEEK regarde sans retirer : TCP, paire locale, puis UDP dans l'ordre. */
+    char b[8] = "";
+    int vus = write(s, "0", 1) == 1 && poll(&p, 1, 5000) == 1;
+    for (int i = 0; i < 3; i++) vus = vus && recv(s, &o, 1, MSG_PEEK) == 1 && o == '0';
+    VERIFIE(vus && read(s, &o, 1) == 1 && o == '0' && recv(s, &o, 1, MSG_PEEK) == -1 && errno == EAGAIN, "apercu-tcp");
     close(s);
+    int d2[2]; socketpair(AF_UNIX, SOCK_STREAM, 0, d2);
+    VERIFIE(write(d2[0], "SSH", 3) == 3 && recv(d2[1], b, 1, MSG_PEEK) == 1 && recv(d2[1], b, 8, MSG_PEEK) == 3
+            && read(d2[1], b, 8) == 3 && !memcmp(b, "SSH", 3), "apercu-paire");
+    VERIFIE(recv(d2[1], b, 1, MSG_PEEK | MSG_DONTWAIT) == -1 && errno == EAGAIN, "apercu-vide");
+    close(d2[0]); VERIFIE(recv(d2[1], b, 1, MSG_PEEK) == 0, "apercu-fin"); close(d2[1]);
+    int u = socket(AF_INET, SOCK_DGRAM, 0), ordre = relie(u, hote, PORT) == 0;
+    for (char k = '1'; k < '5'; k++) ordre = ordre && write(u, &k, 1) == 1;
+    usleep(500000);
+    ordre = ordre && recv(u, &o, 1, MSG_PEEK) == 1 && o == '1';
+    for (char k = '1'; k < '5'; k++) ordre = ordre && recv(u, &o, 1, 0) == 1 && o == k;
+    VERIFIE(ordre, "datagrammes-dans-l-ordre"); close(u);
 
     s = prise(SOCK_NONBLOCK); relie(s, hote, FERME);
     p = (struct pollfd){ s, POLLOUT, 0 };

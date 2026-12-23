@@ -89,6 +89,7 @@ Tout est en petit-boutiste explicite. En-tete de 16 octets devant chaque charge 
 | `FrameReady` | 6 | `fenetre:u32`, `tampon:u32`, `Rect` |
 | `PressePapiersEcrit` | 7 | les octets du nouveau contenu |
 | `LanceApplication` | 8 | identifiant d'un paquet installe ; accepte du seul client `/bin/bibliotheque-gui` ayant le foyer |
+| `ReglageRadio` | 9 | demande radio (octet 1 : rejoindre, 2 : oublier, 3 : connecter un appareil, 4 : le quitter) ; accepté du seul client `/bin/visuels-reglages` ayant le foyer ; jamais journalisé en clair |
 
 ### Gestionnaire de fenetres -> client
 

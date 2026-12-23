@@ -515,6 +515,7 @@ fn aucun_role_sandboxe_n_atteint_le_depot_ni_le_magasin_du_chrome() {
         for chemin in [
             DOSSIER_TELECHARGEMENTS,
             "/persist/Downloads/rapport.pdf",
+            "/home/atelier/Downloads/rapport.pdf",
             MAGASIN_DU_CHROME,
             "/persist/ladybird-chrome/favoris",
             "/persist/ladybird-chrome/historique",
@@ -620,5 +621,29 @@ fn le_profil_persistant_n_ouvre_rien_d_autre() {
     ] {
         assert!(lecture_permise(profil, "/usr/share/ladybird/fonts"));
         assert!(ecriture_permise(profil, "/tmp/ladybird-runtime/socket"));
+    }
+}
+
+/// BOUCHAUD_SECRETS_V1 : les chemins fermes a une application installee.
+#[test]
+fn les_identifiants_et_le_systeme_sont_nommes() {
+    for path in ["/home/atelier/.ssh/id_ed25519", "/home/atelier/.claude/.credentials.json", "/home/atelier/.claude.json",
+        "/home/atelier/.config/gh/hosts.yml", "/home/atelier/x/gh/hosts.yml", "/persist/home/root/.git-credentials",
+        "/persist/.bouchaud/wifi", "/persist/ladybird/data/Ladybird.db", "/persist/ladybird-chrome/historique",
+        "/home/atelier/.ssh", "/home/autre/.ssh/known_hosts", "/home/atelier/.cargo/credentials.toml"] {
+        assert!(chemins::secret(path), "{path}");
+    }
+    for path in ["/home/atelier", "/home/atelier/.config", "/home/atelier/.config/putty/x", "/home/atelier/.wine/system.reg",
+        "/home/atelier/bouchaud-os/.git/config", "/persist", "/persist/Downloads/a.zip", "/etc/resolv.conf", "/tmp/x.ssh"] {
+        assert!(!chemins::secret(path), "{path}");
+    }
+    for path in ["/home/atelier/bouchaud-os/build.rs", "/home/atelier/a/.git/hooks/pre-commit", "/home/atelier/a/.cargo/config.toml",
+        "/home/atelier/.local/bin/ls", "/bin/bash", "/usr/bin/wine", "/etc/passwd", "/home/atelier/.logiciels/etat", "/home/atelier/.bashrc",
+        "/home/atelier/.gitconfig", "/home/atelier/.config/git/config", "/home/atelier/.config"] {
+        assert!(chemins::reserve_au_systeme(path), "{path}");
+    }
+    for path in ["/home/atelier/bouchaud-os-notes.txt", "/home/atelier/.local/share/jeu/partie", "/home/atelier/.wine/drive_c/x", "/home/atelier/.config/putty/x", "/home/atelier/.local/share/Prism/x",
+        "/tmp/.wine-0/x", "/var/cache/fontconfig/x", "/home/atelier/Documents/x", "/usrx/y"] {
+        assert!(!chemins::reserve_au_systeme(path), "{path}");
     }
 }

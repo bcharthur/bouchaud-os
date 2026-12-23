@@ -39,6 +39,14 @@ impl Capabilities {
     /// `RuntimeJit` la recoit, a l'exec d'un lanceur `java` installe sous
     /// `/usr/lib/jvm` et appartenant a root (`policy::accorde_jit_rwx`).
     pub const JIT_RWX: Self = Self(1 << 12);
+    /// Lire les identifiants de l'utilisateur, ecrire ce que le systeme et le
+    /// terminal executent.
+    ///
+    /// BOUCHAUD_SECRETS_V1 : une application telechargee tourne avec l'uid de
+    /// l'utilisateur, donc avec ses droits sur les jetons de Claude et de
+    /// GitHub, les cles SSH, le Wi-Fi. Elle et Wine n'ont pas ce droit, et leurs
+    /// enfants ne peuvent pas le regagner. Voir `chemins::secret`.
+    pub const SECRETS: Self = Self(1 << 13);
 
     pub const ALL: Self = Self(
         Self::EXEC.0
@@ -52,7 +60,8 @@ impl Capabilities {
             | Self::IPC_TRANSFER.0
             | Self::DEBUG.0
             | Self::SYSTEM_ADMIN.0
-            | Self::NET_CONNECT.0,
+            | Self::NET_CONNECT.0
+            | Self::SECRETS.0,
     );
 
     #[inline]

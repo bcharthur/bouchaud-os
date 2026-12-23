@@ -54,6 +54,11 @@ std::string brut(const char* cle, const char* defaut = "") {
 }
 long nombre(const char* cle) { return atol(brut(cle, "0").c_str()); }
 std::wstring texte(const char* cle) { return large(brut(cle, "inconnu")); }
+// Sans le conseil entre parentheses, qui s'adresse au terminal.
+std::wstring texte_bref(const char* cle) {
+    std::wstring t = texte(cle);
+    return t.substr(0, t.find(L" ("));
+}
 std::wstring oui_non(const char* cle, const wchar_t* oui, const wchar_t* non) {
     if (!g_etat.count(cle)) return L"inconnu";
     return nombre(cle) ? oui : non;
@@ -119,7 +124,108 @@ aj::Row curseur(const std::wstring& libelle, std::function<float()> lire, std::f
 std::vector<std::string> g_reseaux, g_appareils;
 bool g_wifi_cherche = false, g_bt_cherche = false;
 
+// La demande en cours de saisie : le nom choisi, le mot de passe tape.
+std::string g_choisi, g_secret;
+bool g_montre_secret = false;
+std::wstring g_radio_message;
+bool g_radio_message_bt = false;  // il parle du Bluetooth, et non du Wi-Fi
+long g_radio_vue = -1;
+
+std::wstring explique(const std::string& m) {
+    if (m.find("introuvable") != std::string::npos) return L"Ce réseau n'est plus à portée.";
+    if (m.find("sans issue") != std::string::npos || m.find("MIC") != std::string::npos || m.find("4-way") != std::string::npos)
+        return L"Pas de réponse du réseau. Vérifie le mot de passe.";
+    if (m.find("non geree") != std::string::npos) return L"La sécurité de ce réseau n'est pas encore prise en charge.";
+    return large(m);
+}
+
+void oublie_secret() {
+    std::fill(g_secret.begin(), g_secret.end(), '\0');
+    g_secret.clear();
+    g_choisi.clear();
+    g_montre_secret = false;
+}
+
+// Genre 9 : une demande radio (voir `gui::protocole::Genre::ReglageRadio`).
+void demande_radio(std::string charge) {
+    if (g_canal >= 0) envoie(g_canal, 9, charge.data(), charge.size());
+    std::fill(charge.begin(), charge.end(), '\0');
+}
+
+void rejoint() {
+    size_t n = g_secret.size();
+    if (g_choisi.empty() || g_choisi.size() > 32 || nombre("radio.en_cours") || (n != 0 && (n < 8 || n > 63))) return;
+    demande_radio(std::string{ '\1', (char)g_choisi.size() } + g_choisi + g_secret);
+    g_radio_message.clear();
+    auto it = g_etat.find("radio.en_cours");
+    if (it != g_etat.end()) it->second = "12";
+    oublie_secret();
+}
+
+// Le champ du mot de passe : des points, sauf si on demande a le voir.
+void dessine_champ(aj::Ctx& c, D2D1_RECT_F r) {
+    D2D1_RECT_F f = D2D1::RectF(r.left + 12, r.top + 7, r.right - 12, r.bottom - 7);
+    c.br->SetColor(c.dark ? D2D1::ColorF(0, 0, 0, 0.28f) : D2D1::ColorF(1, 1, 1, 1));
+    c.dc->FillRoundedRectangle(D2D1::RoundedRect(f, 7, 7), c.br);
+    c.br->SetColor(c.accent);
+    c.dc->DrawRoundedRectangle(D2D1::RoundedRect(f, 7, 7), c.br, 1.5f);
+    std::wstring t = g_montre_secret ? large(g_secret) : std::wstring(g_secret.size(), L'•');
+    D2D1_RECT_F z = D2D1::RectF(f.left + 11, f.top, f.right - 11, f.bottom);
+    if (t.empty()) aj::Text(c, L"Mot de passe", z, c.body, c.text3);
+    else aj::Text(c, t, z, c.body, c.text);
+    float x = z.left + (t.empty() ? 0 : TextWidth(t, c.body)) + 1;
+    if (x < z.right) {
+        c.br->SetColor(c.accent);
+        c.dc->FillRectangle(D2D1::RectF(x, f.top + 7, x + 1.5f, f.bottom - 7), c.br);
+    }
+}
+
+aj::Group groupe_saisie() {
+    aj::Row champ;
+    champ.kind = aj::Kind::Custom;
+    champ.height = 46;
+    champ.draw = dessine_champ;
+    aj::Row voir;
+    voir.kind = aj::Kind::Toggle;
+    voir.label = L"Afficher le mot de passe";
+    voir.get = [] { return g_montre_secret; };
+    voir.set = [](bool v) { g_montre_secret = v; };
+    aj::Row ok;
+    ok.kind = aj::Kind::Button;
+    ok.label = L"Le mot de passe a au moins 8 caractères";
+    ok.button = L"Se connecter";
+    ok.enabled = g_secret.size() >= 8;
+    ok.click = rejoint;
+    aj::Row non;
+    non.kind = aj::Kind::Button;
+    non.label = L"";
+    non.button = L"Annuler";
+    non.noLine = true;
+    non.click = oublie_secret;
+    return groupe(L"Rejoindre « " + large(g_choisi) + L" »", { champ, voir, ok, non });
+}
+
+// Une touche pendant la saisie. Vrai si l'image change.
+bool touche(uint32_t unicode, uint32_t code) {
+    if (g_choisi.empty()) return false;
+    // Les codes de `gui::protocole` : caractere, entree, retour, echappement.
+    if (code == 1) { if (g_secret.size() >= 8) rejoint(); }
+    else if (code == 8) oublie_secret();
+    else if (code == 2) { if (!g_secret.empty()) g_secret.pop_back(); }
+    else if (code == 0 && unicode >= 32 && unicode < 127 && g_secret.size() < 63) g_secret += (char)unicode;
+    else return false;
+    ShowPage();
+    return true;
+}
+
 void retient_recherches() {
+    if (long n = nombre("radio.terminees"); n != g_radio_vue) {
+        // Une action vient de finir : son echec se dit, une fois.
+        bool premiere = g_radio_vue < 0;
+        g_radio_vue = n;
+        long a = nombre("radio.action");
+        if (!premiere && (a == 12 || a == 14)) g_radio_message_bt = a == 14, g_radio_message = nombre("radio.reussie") ? L"" : explique(brut("radio.message"));
+    }
     long action = nombre("radio.action");
     if (nombre("radio.en_cours") || (action != 3 && action != 7)) return;
     auto& liste = action == 3 ? g_reseaux : g_appareils;
@@ -127,6 +233,27 @@ void retient_recherches() {
     liste.clear();
     auto plage = g_etat.equal_range("radio.ligne");
     for (auto it = plage.first; it != plage.second; ++it) liste.push_back(it->second);
+    // Le plus proche d'abord ; un reseau a plusieurs bornes n'a qu'une ligne ;
+    // les appareils sans nom, qu'on ne peut pas choisir, a la fin.
+    auto sans_nom = [&](const std::string& s) {
+        size_t e = action == 3 ? 0 : s.find(' ', s.find(" type=") + 1);
+        return action == 3 ? s[0] == ' ' : e == std::string::npos || e + 1 >= s.size();
+    };
+    auto signal = [](const std::string& s) { size_t p = s.rfind(" rssi="); return p == std::string::npos ? -999 : atoi(s.c_str() + p + 6); };
+    std::stable_sort(liste.begin(), liste.end(), [&](const std::string& a, const std::string& b) {
+        bool na = sans_nom(a), nb = sans_nom(b);
+        return na != nb ? nb : signal(a) > signal(b);
+    });
+    if (action == 3) {
+        std::vector<std::string> vus, une_fois;
+        for (auto& s : liste) {
+            std::string nom = s.substr(0, s.rfind(" canal="));
+            if (std::find(vus.begin(), vus.end(), nom) != vus.end()) continue;
+            vus.push_back(nom);
+            une_fois.push_back(s);
+        }
+        liste.swap(une_fois);
+    }
 }
 
 aj::Row bouton(const std::wstring& libelle, const wchar_t* texte_bouton, int action) {
@@ -157,8 +284,24 @@ aj::Group groupe_reseaux() {
         int rssi = atoi(s.c_str() + r + 6);
         size_t espace = s.find(' ', r + 6);
         std::string securite = espace == std::string::npos ? "" : s.substr(espace + 1);
-        l.push_back(ligne(nom.empty() ? std::wstring(L"Réseau masqué") : large(nom), force(rssi),
-                          securite.find("Ouvert") != std::string::npos ? L"Réseau ouvert" : L"Protégé par mot de passe"));
+        bool ouvert = securite.find("Ouvert") != std::string::npos;
+        std::wstring detail = force(rssi) + (ouvert ? L" · réseau ouvert" : L" · protégé");
+        if (nom.empty() || nom == "?") { l.push_back(ligne(L"Réseau masqué", L"", detail)); continue; }
+        if (nombre("wifi.connecte") && nom == brut("wifi.reseau")) { l.push_back(ligne(large(nom), L"Connecté", detail)); continue; }
+        aj::Row b;
+        b.kind = aj::Kind::Button;
+        b.label = large(nom);
+        b.detail = detail;
+        b.button = L"Rejoindre";
+        b.enabled = nombre("radio.en_cours") == 0;
+        b.click = [nom, ouvert] {
+            oublie_secret();
+            g_radio_message.clear();
+            g_choisi = nom;
+            if (ouvert) rejoint();
+            else g_scroll = g_scrollTarget = 0;
+        };
+        l.push_back(b);
     }
     if (l.empty()) l.push_back(ligne(g_wifi_cherche ? L"Aucun réseau trouvé" : L"Lance une recherche", L""));
     return groupe(L"Réseaux à proximité", l);
@@ -173,7 +316,28 @@ aj::Group groupe_appareils() {
         int rssi = atoi(s.c_str() + r + 6);
         size_t espace = s.find(' ', r + 6);
         std::string nom = espace == std::string::npos ? "" : s.substr(espace + 1);
-        l.push_back(ligne(nom.empty() ? std::wstring(L"Appareil sans nom") : large(nom), force(rssi), large(s.substr(0, 17))));
+        int genre = 0;
+        if (!nom.compare(0, 5, "type=")) {
+            genre = atoi(nom.c_str() + 5);
+            size_t e = nom.find(' ');
+            nom = e == std::string::npos ? "" : nom.substr(e + 1);
+        }
+        std::string adresse = s.substr(0, 17);
+        // Sans nom, rien ne dit que c'est un clavier ou une souris.
+        if (nom.empty()) { l.push_back(ligne(L"Appareil sans nom", force(rssi), large(adresse))); continue; }
+        aj::Row b;
+        b.kind = aj::Kind::Button;
+        b.label = large(nom);
+        b.detail = force(rssi) + L" · " + large(adresse);
+        b.button = L"Connecter";
+        b.enabled = nombre("radio.en_cours") == 0 && !g_etat.count("bluetooth.appareil");
+        b.click = [adresse, genre] {
+            std::string charge = "\3";
+            for (int i = 0; i < 6; i++) charge += (char)strtol(adresse.substr(i * 3, 2).c_str(), nullptr, 16);
+            g_radio_message.clear();
+            demande_radio(charge + (char)genre);
+        };
+        l.push_back(b);
     }
     if (l.empty()) l.push_back(ligne(g_bt_cherche ? L"Aucun appareil trouvé" : L"Lance une recherche", L""));
     return groupe(L"Appareils à proximité", l);
@@ -201,22 +365,39 @@ aj::Page page_systeme() {
 
 aj::Page page_wifi() {
     aj::Page p;
-    p.groups.push_back(groupe(L"Wi‑Fi", {
-        ligne(L"État", texte("wifi.etat")),
-        ligne(L"Connexion", oui_non("wifi.connecte", L"Connecté", L"Non connecté")),
-        ligne(L"Internet passe par", oui_non("reseau.par_wifi", L"le Wi‑Fi", L"le câble")),
-        ligne(L"Trames envoyées", entier(nombre("wifi.trames_emises"))),
-        ligne(L"Trames reçues", entier(nombre("wifi.trames_recues"))),
+    if (!g_choisi.empty()) p.groups.push_back(groupe_saisie());
+    std::vector<aj::Row> l;
+    if (nombre("radio.en_cours") == 12 || nombre("radio.en_cours") == 4) l.push_back(ligne(L"Connexion", L"Connexion en cours…"));
+    else if (nombre("wifi.connecte")) {
+        aj::Row b = bouton(g_etat.count("wifi.reseau") ? texte("wifi.reseau") : std::wstring(L"Réseau"), L"Oublier", 13);
+        b.detail = L"Connecté";
+        b.click = [] { demande_radio("\2"); };
+        l.push_back(b);
+    } else l.push_back(ligne(L"Connexion", L"Non connecté", g_radio_message_bt ? L"" : g_radio_message));
+    p.groups.push_back(groupe(L"Wi‑Fi", l));
+    p.groups.push_back(groupe(L"", {
+        ligne(L"Internet passe par", oui_non("reseau.par_wifi", L"le Wi‑Fi", L"le câble"), L"Le Wi‑Fi prend le relais quand le câble est débranché"),
+        bouton(L"Réseaux", L"Rechercher", 3),
+        bouton(L"Radio Wi‑Fi", L"Allumer", 1),
     }));
-    p.groups.push_back(groupe(L"", { bouton(L"Radio Wi‑Fi", L"Allumer", 1), bouton(L"Réseaux", L"Rechercher", 3) }));
     p.groups.push_back(groupe_reseaux());
     return p;
 }
 
 aj::Page page_bluetooth() {
     aj::Page p;
+    if (g_etat.count("bluetooth.appareil")) {
+        auto c = champs(brut("bluetooth.appareil"));
+        aj::Row b;
+        b.kind = aj::Kind::Button;
+        b.label = large(c[0]);
+        b.detail = c.size() > 1 && c[1] == "1" ? L"Connecté" : L"Connexion en cours…";
+        b.button = L"Déconnecter";
+        b.click = [] { demande_radio("\4"); };
+        p.groups.push_back(groupe(L"Mon appareil", { b }));
+    } else if (g_radio_message_bt && !g_radio_message.empty()) p.groups.push_back(groupe(L"", { ligne(L"Connexion impossible", L"", g_radio_message) }));
     p.groups.push_back(groupe(L"Bluetooth", {
-        ligne(L"État", texte("bluetooth.etat")),
+        ligne(L"État", texte_bref("bluetooth.etat")),
         bouton(L"Radio Bluetooth", L"Allumer", 6),
         bouton(L"Appareils", L"Rechercher", 7),
     }));
@@ -243,9 +424,47 @@ aj::Page page_son() {
             int n = (int)std::lround(v);
             regle("volume", n, "son.volume", n);
         }));
-        l.push_back(ligne(L"Muet", oui_non("son.muet", L"Oui", L"Non")));
+        aj::Row muet;
+        muet.kind = aj::Kind::Toggle;
+        muet.label = L"Couper le son";
+        muet.get = [] { return nombre("son.muet") != 0; };
+        muet.set = [](bool m) { regle("muet", m, "son.muet", m); };
+        l.push_back(muet);
     }
     p.groups.push_back(groupe(L"Son", l));
+
+    std::vector<aj::Row> prises;
+    auto plage = g_etat.equal_range("son.prise");
+    bool choisie = nombre("son.sortie_choisie") != 0;
+    for (auto it = plage.first; it != plage.second; ++it) {
+        auto c = champs(it->second);
+        if (c.size() < 4) continue;
+        int noeud = atoi(c[0].c_str());
+        std::wstring nom = c[1] == "casque" ? L"Casque" : c[1] == "haut-parleur" ? L"Haut-parleurs"
+            : c[1] == "ligne" ? L"Sortie ligne" : c[1] == "écran" ? L"Écran" : L"Autre sortie";
+        bool debranchee = c[2] == "0", active = c[3] == "1";
+        if (active || debranchee) {
+            prises.push_back(ligne(nom, active ? L"En service" : L"Débranchée"));
+            continue;
+        }
+        aj::Row r = ligne(nom, L"");
+        r.value = nullptr;
+        r.kind = aj::Kind::Button;
+        r.button = L"Utiliser";
+        r.click = [noeud] { regle("sortie", noeud, "son.sortie_choisie", 1); };
+        prises.push_back(r);
+    }
+    if (prises.size() > 1) {
+        aj::Row automatique;
+        automatique.kind = aj::Kind::Toggle;
+        automatique.label = L"Choisir automatiquement";
+        automatique.detail = L"Le casque passe devant dès qu'il est branché";
+        automatique.get = [choisie] { return !choisie; };
+        automatique.enabled = choisie;
+        automatique.set = [](bool) { regle("sortie", 0, "son.sortie_choisie", 0); };
+        prises.insert(prises.begin(), automatique);
+    }
+    if (!prises.empty()) p.groups.push_back(groupe(L"Sortie", prises));
     return p;
 }
 
@@ -273,15 +492,32 @@ aj::Page page_ecran() {
 
 aj::Page page_usb() {
     aj::Page p;
+    std::vector<aj::Row> appareils;
+    auto plage = g_etat.equal_range("usb.appareil");
+    for (auto it = plage.first; it != plage.second; ++it) {
+        auto c = champs(it->second);
+        if (c.size() < 3) continue;
+        std::string v = c[0].substr(0, 4);
+        std::wstring marque = v == "046d" ? L"Logitech" : v == "8087" ? L"Intel" : v == "045e" ? L"Microsoft" : v == "05ac" ? L"Apple"
+            : v == "0781" ? L"SanDisk" : v == "0951" ? L"Kingston" : v == "0bda" ? L"Realtek" : v == "05e3" ? L"Genesys" : L"";
+        std::wstring genre = c[1] == "clavier" ? L"Clavier" : c[1] == "souris" ? L"Souris" : c[1] == "concentrateur" ? L"Concentrateur"
+            : c[1] == "radio" ? L"Radio Bluetooth" : L"Autre appareil";
+        std::wstring debit = c[2] == "low" ? L"1,5 Mb/s" : c[2] == "full" ? L"12 Mb/s" : c[2] == "high" ? L"480 Mb/s"
+            : c[2] == "super" ? L"5 Gb/s" : c[2] == "super+" ? L"10 Gb/s" : L"";
+        appareils.push_back(ligne(genre, debit, marque.empty() ? large(c[0]) : marque + L" · " + large(c[0])));
+    }
+    if (appareils.empty()) appareils.push_back(ligne(L"Aucun appareil", L""));
+    p.groups.push_back(groupe(L"Appareils branchés", appareils));
+
     std::vector<aj::Row> l;
     for (auto& [cle, valeur] : g_etat) {
-        if (cle.rfind("usb.", 0)) continue;
+        if (cle.rfind("usb.", 0) || cle == "usb.appareil") continue;
         std::string nom = cle.substr(4);
         for (auto& ch : nom) if (ch == '_') ch = ' ';
         if (!nom.empty()) nom[0] = (char)toupper((unsigned char)nom[0]);
         l.push_back(ligne(large(nom), large(valeur)));
     }
-    p.groups.push_back(groupe(L"Ports USB", l));
+    p.groups.push_back(groupe(L"Mesures", l));
     return p;
 }
 
@@ -464,10 +700,10 @@ void montre(int page) {
 
 void envoie(int fd, uint16_t genre, const void* charge, uint32_t n) {
     static uint32_t serie = 1;
-    uint8_t d[16 + 64];
+    uint8_t d[16 + 128];
     uint32_t magie = 0x55474F42u, s = serie++;
     uint16_t version = 1;
-    if (n > 64) n = 64;
+    if (n > 128) return;
     memcpy(d, &magie, 4); memcpy(d + 4, &version, 2); memcpy(d + 6, &genre, 2);
     memcpy(d + 8, &n, 4); memcpy(d + 12, &s, 4);
     memcpy(d + 16, charge, n);
@@ -481,7 +717,7 @@ bool clic(float x, float y) {
     const Hit* h = HitAt({ x, y });
     if (!h) return false;
     if (h->kind == H_LIGHT && h->a == 0) exit(0);  // le bouton rouge ferme
-    if (h->kind == H_SIDE) { SelectSide(h->a); return true; }
+    if (h->kind == H_SIDE) { oublie_secret(); SelectSide(h->a); return true; }
     if (h->kind == H_SLIDER) { g_glisse = *h; g_glissant = true; SliderTo(g_glisse, x); return true; }
     if (h->kind == H_TOGGLE) {
         aj::Row* r = RowOf(*h);
@@ -539,6 +775,7 @@ int main(int argc, char** argv) {
     montre(page < 0 ? SidebarIndexFor(L"systeme") : page);
 
     if (argc == 3 && !strcmp(argv[1], "--image")) {
+        if (const char* choisi = getenv("VISUELS_CHOISI")) { g_choisi = choisi; g_secret = "motdepasse"; ShowPage(); }
         dessine(g_ecran);
         return plutovg_surface_write_to_png(g_ecran, argv[2]) ? 0 : 1;
     }
@@ -596,6 +833,10 @@ int main(int argc, char** argv) {
                 else if (bas && g_glissant) { SliderTo(g_glisse, (float)x); redessine = true; }
                 if (!bas) g_glissant = false;
                 appuye = bas;
+            } else if (genre == 0x103 && taille_msg >= 20) {
+                uint32_t code, unicode, appui;
+                memcpy(&code, &recu[20], 4); memcpy(&unicode, &recu[28], 4); memcpy(&appui, &recu[32], 4);
+                if (appui) redessine |= touche(unicode, code);
             } else if (genre == 0x105 && taille_msg >= 16) {
                 int32_t delta, x;
                 memcpy(&delta, &recu[20], 4); memcpy(&x, &recu[24], 4);
