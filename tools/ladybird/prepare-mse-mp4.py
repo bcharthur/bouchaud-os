@@ -25,6 +25,13 @@ CORRECTIFS = {
         if ((mime_type->type() == "audio" || mime_type->type() == "video") && mime_type->subtype() == "mp4")
             return true;
 """),
+        # Sans codec precise, on repond oui comme les autres navigateurs : des
+        # lecteurs s'arretent sur isTypeSupported("video/mp4").
+        ("""    if (codecs_iter == mime_type->parameters().end())
+        return false;
+""", """    if (codecs_iter == mime_type->parameters().end())
+        return true;
+"""),
         ("""    codecs.for_each_split_view(',', SplitBehavior::Nothing, [&](auto const& codec) {
 """, """    auto const est_mp4 = mime_type->subtype() == "mp4";
     auto const est_video = mime_type->type() == "video";
