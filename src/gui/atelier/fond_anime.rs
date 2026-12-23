@@ -5,9 +5,8 @@
 //!
 //! Un CHAMP de deplacement est calcule sur une grille de 32 points, puis
 //! interpole. Chaque point de l'ecran lit l'image un peu plus haut ou plus bas.
-//! Il porte une HOULE : une surface simulee, que le passage de la souris creuse
-//! et que les clics font rayonner. Les plis de `soie` la partagent ; quand une
-//! seule image est disponible (GPU, memoire courte), deux vagues lentes s'y
+//! Les plis de `soie` y prennent leur lumiere ; quand une seule image est
+//! disponible (GPU, memoire courte), deux vagues lentes s'y
 //! ajoutent et elle se deforme d'un bloc. Tout est en entiers, sans allocation
 //! par trame. Le deplacement est nul sous la barre du haut et sous le dock :
 //! leur verre n'a pas a etre recalcule.
@@ -60,60 +59,6 @@ struct Noeud {
     g: i32,
 }
 
-/// La surface que la souris agite : hauteurs et vitesses (points, Q12) sur la
-/// grille du champ. Equation des ondes amortie, un pas toutes les 10 ms.
-struct Houle { l: usize, h: usize, z: Vec<i32>, v: Vec<i32>, reste_ms: u64 }
-
-impl Houle {
-    const PAS_MS: u64 = 10;
-    fn neuve(l: usize, h: usize) -> Self {
-        Houle { l, h, z: alloc::vec![0; l * h], v: alloc::vec![0; l * h], reste_ms: 0 }
-    }
-
-    /// Pousse la surface de `force` (Q12 par pas) autour de `(x, y)`, en points.
-    fn pousse(&mut self, x: i64, y: i64, rayon: i64, force: i64) {
-        let m = MAILLE as i64;
-        for j in ((y - rayon) / m).max(0)..=((y + rayon) / m + 2).min(self.h as i64 - 1) {
-            for i in ((x - rayon) / m).max(0)..=((x + rayon) / m + 1).min(self.l as i64 - 1) {
-                let (dx, dy) = (i * m - x, (j - 1) * m - y);
-                let r2 = dx * dx + dy * dy;
-                if r2 >= rayon * rayon { continue; }
-                let p = 256 - r2 * 256 / (rayon * rayon);
-                self.v[j as usize * self.l + i as usize] += (force * (p * p / 256) / 256) as i32;
-            }
-        }
-    }
-
-    fn avance(&mut self, ms: u64) {
-        self.reste_ms += ms;
-        while self.reste_ms >= Self::PAS_MS {
-            self.reste_ms -= Self::PAS_MS;
-            self.pas();
-        }
-    }
-
-    fn pas(&mut self) {
-        let l = self.l;
-        for j in 1..self.h - 1 {
-            for i in 0..l {
-                // Les bords gauche et droit renvoient l'onde, les autres l'avalent.
-                let (g, d) = (i.max(1) - 1, (i + 1).min(l - 1));
-                let r = j * l;
-                let z = &self.z;
-                let croix = z[r + g] + z[r + d] + z[r - l + i] + z[r + l + i];
-                let coins = z[r - l + g] + z[r - l + d] + z[r + l + g] + z[r + l + d];
-                let rappel = (4 * croix + coins - 20 * z[r + i]) / 6;
-                let v = self.v[r + i] + rappel * 26 / 1024 - z[r + i] / 512;
-                self.v[r + i] = v - v / 56;
-            }
-        }
-        for (z, v) in self.z.iter_mut().zip(&self.v) {
-            // Au-dela, l'etoffe se replierait sur elle-meme.
-            *z = (*z + v).clamp(-52 << 12, 52 << 12);
-        }
-    }
-}
-
 pub struct Champ {
     largeur: usize,
     hauteur: usize,
@@ -130,10 +75,6 @@ pub struct Champ {
     avant: Option<(i64, i64)>,
     elan: (i64, i64),
     pas_ms: u64,
-    houle: Houle,
-    /// Des clics a faire rayonner.
-    clics: u32,
-    goutte_ms: u64,
     /// L'image se deforme d'un bloc : le champ y ajoute ses propres vagues.
     pub seule: bool,
     /// Huit points a la fois. A n'armer que si le processeur ET le noyau
@@ -155,8 +96,7 @@ impl Champ {
             px: (largeur as i64 / 2) << 8,
             py: (hauteur as i64 / 2) << 8,
             avant: None, elan: (0, 0), pas_ms: 0,
-            houle: Houle::neuve(colonnes, lignes),
-            clics: 0, goutte_ms: 3_000, seule: true,
+            seule: true,
             avx2: false,
         }
     }
@@ -170,9 +110,6 @@ impl Champ {
     pub fn pas_ms(&self) -> u64 { self.pas_ms }
     pub fn pointeur(&self) -> (i64, i64) { (self.px >> 8, self.py >> 8) }
     pub fn elan(&self) -> (i64, i64) { self.elan }
-    /// Un clic : l'onde partira du pointeur a la prochaine trame.
-    pub fn clique(&mut self) { self.clics = (self.clics + 1).min(3); }
-
     /// Avance le champ si sa trame est due. `cout_ns` : prix de la derniere
     /// trame de fond ; le fond ne prend jamais plus d'un cinquieme de coeur au
     /// repos, d'un tiers quand la souris bouge.
@@ -195,7 +132,9 @@ impl Champ {
         self.px += (cx - self.px) * pas / (pas + 45);
         self.py += (cy - self.py) * pas / (pas + 45);
         self.pas_ms = ecoule;
-        self.agite(cx, cy, ecoule);
+        let (ax, ay) = self.avant.replace((cx, cy)).unwrap_or((cx, cy));
+        let v = |d: i64| if ecoule == 0 { 0 } else { d * 10 / ecoule as i64 };
+        self.elan = (v(cx - ax), v(cy - ay));
         let vif = (cx - self.px).abs() + (cy - self.py).abs() > 4 << 8;
         let periode = if grille.is_some_and(|p| p>0 && cout_ns < p) {
             0 // Le prochain créneau reste imposé par Cadence::due.
@@ -207,33 +146,6 @@ impl Champ {
         self.prochaine_ns = maintenant_ns.saturating_add(periode);
         self.calcule();
         true
-    }
-
-    /// La souris creuse un sillage la ou elle passe ; un clic frappe la surface.
-    fn agite(&mut self, cx: i64, cy: i64, ecoule: u64) {
-        let (ax, ay) = self.avant.replace((cx, cy)).unwrap_or((cx, cy));
-        let (dx, dy) = (cx - ax, cy - ay);
-        self.elan = if ecoule == 0 { (0, 0) } else { (dx * 10 / ecoule as i64, dy * 10 / ecoule as i64) };
-        let long = dx.abs().max(dy.abs()) >> 8;
-        if long > 0 {
-            // Le long du trajet : un geste rapide ne saute pas de maille.
-            let coups = (long / 24 + 1).min(24);
-            let force = long.min(420) * 60 / coups;
-            for k in 1..=coups {
-                self.houle.pousse((ax + dx * k / coups) >> 8, (ay + dy * k / coups) >> 8, 130, force);
-            }
-        }
-        for _ in 0..core::mem::take(&mut self.clics) {
-            self.houle.pousse(cx >> 8, cy >> 8, 180, -30_000);
-        }
-        // Sans personne, une goutte tombe de temps en temps.
-        if self.temps_ms >= self.goutte_ms {
-            let h = self.temps_ms.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-            let ou = |s: u32, n: usize| ((h >> s & 0xffff) as usize * n >> 16) as i64;
-            self.houle.pousse(ou(16, self.largeur), ou(32, self.hauteur), 160, -12_000);
-            self.goutte_ms = self.temps_ms + 2_600 + (h >> 48) / 20;
-        }
-        self.houle.avance(ecoule);
     }
 
     /// Le champ commun (deplacement, gain) resserre a des colonnes de 16
@@ -268,29 +180,15 @@ impl Champ {
             } else { 0 };
             let bord = palier(y as i32 - MARGE_HAUT as i32 - 2 * MAILLE as i32, FONDU)
                 * palier(self.hauteur as i32 - MARGE_BAS as i32 - 2 * MAILLE as i32 - y as i32, FONDU) / 256;
-            let z = &self.houle.z;
-            // Une bosse sous le pointeur, puis la houle (Q12 -> Q8), adoucie :
-            // plus elle est haute, moins elle monte.
-            let creux = z[i] as i64;
-            let houle = (creux * (80 << 12) / ((80 << 12) + creux.abs()) / 16) as i32;
-            // D'un seul bloc, l'image supporte moins : ses plis s'etirent.
-            let (bosse, eclat, rabais) = if self.seule { (12, 14, 2) } else { (30, GAIN_PROCHE, 1) };
-            let mut brut = proche * bosse + houle / rabais;
-            if self.seule {
+            // D'un seul bloc, l'image s'etire ; sous les plis, seule la
+            // lumiere suit le pointeur.
+            let brut = if self.seule {
                 let a = sinus(x * 62000 / l + y * 21000 / h + t * 65536 / 17_000 + derive);
                 let b = sinus(x * 127_000 / l - y * 48000 / h - t * 65536 / 11_000 + derive * 2);
-                brut += a * 11 + b * 6;
-            }
+                a * 11 + b * 6 + proche * 12
+            } else { 0 };
             noeud.d = brut * bord / 256;
-            // La lumiere : autour du pointeur, sur le flanc des ondes, et un
-            // reflet qui traverse l'etoffe en biais.
-            let c = i % self.colonnes;
-            let pente = z[i + (c + 1 < self.colonnes) as usize] - z[i - (c > 0) as usize]
-                + z[i.saturating_sub(self.colonnes)] - z[(i + self.colonnes).min(z.len() - 1)];
-            let reflet = sinus(x * 70_000 / l + y * 30_000 / h - t * 65536 / 12_000);
-            let flanc = pente as i64 * 64 / (56_000 + pente.unsigned_abs() as i64);
-            let ambiance = if self.seule { 0 } else { GAIN_LOIN - GAIN_NEUTRE + reflet * 9 / 256 };
-            let g = ambiance + eclat * proche / 256 + flanc as i32 / rabais;
+            let g = if self.seule { 14 * proche / 256 } else { GAIN_LOIN - GAIN_NEUTRE + GAIN_PROCHE * proche / 256 };
             noeud.g = (GAIN_NEUTRE + g * bord / 256).clamp(GAIN_MIN, GAIN_MAX - 4);
         }
     }

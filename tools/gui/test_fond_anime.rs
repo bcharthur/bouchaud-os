@@ -312,11 +312,10 @@ fn le_verre_prepare_vaut_le_flou_de_chaque_trame() {
 
 // ─── « Soie » : la pile de plis ───────────────────────────────────────────
 
-/// Deux secondes de vie : la souris traverse l'ecran et clique.
+/// La souris traverse l'ecran.
 fn anime(pile: &mut soie::Pile, c: &mut Champ, l: usize, h: usize, de: u64, n: u64) {
     for i in de..de + n {
         let souris = ((i as usize * 47) % l, (i as usize * 31) % h);
-        if i % 40 == 7 { c.clique(); }
         c.avance_sur_grille(i * 10_000_000, souris, 0, Some(10_000_000));
         pile.avance(c);
     }
@@ -400,23 +399,19 @@ fn la_souris_change_vraiment_l_image() {
     let ecart = |a: &[u32], b: &[u32]| a.iter().zip(b).map(|(a, b)|
         [0, 8, 16].iter().map(|d| (a >> d & 255).abs_diff(b >> d & 255) as u64).max().unwrap()).filter(|e| *e >= 8).count();
     for g in 0..6 {
-        let film = |bouge: bool, clic: bool| {
+        let film = |bouge: bool| {
             let (mut p, mut c) = neuve(L, H, g);
             for i in 1..=140u64 {
                 let x = if bouge && i > 120 { 150 + (i as usize - 120) * 17 } else { 150 };
-                if clic && i == 121 { c.clique(); }
                 c.avance_sur_grille(i * 10_000_000, (x, 360), 0, Some(10_000_000));
                 p.avance(&c);
             }
             image_de(&mut p, L, H, false, true)
         };
-        let calme = film(false, false);
-        // Deux cents millisecondes de geste, ou un clic : une tache visible.
-        for (nom, autre) in [("geste", film(true, false)), ("clic", film(false, true))] {
-            let n = ecart(&calme, &autre);
-            println!("graine {g} {nom} : {n} points");
-            assert!(n > L * H / 40, "graine {g} {nom} : {n} points");
-        }
+        let n = ecart(&film(false), &film(true));
+        println!("graine {g} : {n} points");
+        // Deux cents millisecondes de geste : une tache visible.
+        assert!(n > L * H / 40, "graine {g} : {n} points");
     }
 }
 
@@ -436,20 +431,15 @@ fn aucune_etoffe_ne_se_replie() {
     assert!(pire > 0);
 }
 
-/// La houle se calme : rien ne s'emballe, meme sous une souris affolee.
+/// Ni sillage ni goutte d'eau : la main n'eclaire que les plis, sans les tordre.
 #[test]
-fn la_houle_reste_bornee_et_se_calme() {
+fn aucune_onde_sous_la_souris() {
     let mut c = Champ::neuf(L, H);
     c.seule = false;
-    let creux = |c: &Champ| (0..L).step_by(16).flat_map(|x| (100..600).step_by(16).map(move |y| (x, y)))
-        .map(|(x, y)| c.deplacement(x, y).abs() / 1024).max().unwrap();
     for i in 1..2000u64 {
-        if i % 3 == 0 { c.clique(); }
         c.avance_sur_grille(i * 10_000_000, (if i % 2 == 0 { 0 } else { L - 1 }, (i * 77 % H as u64) as usize), 0, Some(1));
-        assert!(creux(&c) <= 90);
+        assert!((0..L).step_by(16).all(|x| (100..600).step_by(16).all(|y| c.deplacement(x, y) == 0)));
     }
-    for i in 2000..2900u64 { c.avance_sur_grille(i * 10_000_000, (0, 0), 0, Some(1)); }
-    assert!(creux(&c) < 22, "{}", creux(&c));
 }
 
 /// `--ignored --nocapture`, optimise : preparation et trame en 1080p.

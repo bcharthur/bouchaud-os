@@ -2030,7 +2030,15 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
         "kill" => {
             match argv.get(1).and_then(|s| s.parse::<u32>().ok()) {
                 Some(pid) => {
-                    if crate::kernel::process::kill(pid) { println!("kill: {} termine", pid); }
+                    // Le processus lui-meme, pas seulement sa ligne dans `ps`.
+                    let vivant = pid > 1 && crate::kernel::task::process_by_pid(pid).is_some()
+                        && crate::kernel::task::code_de_sortie(pid).is_none();
+                    if vivant && !crate::users::session().is_root() {
+                        println!("kill: reserve a root");
+                    } else if vivant {
+                        crate::kernel::task::tue_processus(pid, 137);
+                        println!("kill: {} termine", pid);
+                    } else if crate::kernel::process::kill(pid) { println!("kill: {} termine", pid); }
                     else { println!("kill: pid {} introuvable ou protege", pid); }
                 }
                 None => println!("usage: kill <pid>"),
