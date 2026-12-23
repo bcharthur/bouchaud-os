@@ -42,6 +42,32 @@ def base_de_branche(head: str) -> str | None:
     return None
 
 
+def dernier_vert(workflow: str, head: str) -> str | None:
+    """Dernier ancetre de `head` dont la campagne `workflow` de main est verte.
+
+    BOUCHAUD_CI_MAIN_SANS_TROU_V1 : une fusion annule la campagne en attente de
+    la precedente. Classer contre le commit precedent laissait donc sans aucun
+    essai les bancs des fusions rapprochees. Sont exclus les lancements manuels,
+    qui peuvent ne jouer qu'une partie des bancs.
+    """
+    depot = os.environ.get("GITHUB_REPOSITORY", "")
+    try:
+        r = subprocess.run(
+            ["gh", "api", f"repos/{depot}/actions/workflows/{workflow}/runs"
+             "?branch=main&event=push&status=success&per_page=50"],
+            check=True, capture_output=True, text=True, timeout=60)
+        runs = json.loads(r.stdout)["workflow_runs"]
+        shas = [str(run["head_sha"]) for run in runs if run["conclusion"] == "success"]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as erreur:
+        print(f"dernier vert illisible : {type(erreur).__name__}")
+        return None
+    for sha in shas:
+        if sha != head and subprocess.run(["git", "merge-base", "--is-ancestor", sha, head],
+                                          capture_output=True).returncode == 0:
+            return sha
+    return None
+
+
 def changed_files(base: str | None, head: str) -> list[str]:
     if not base or base == ZERO:
         base = base_de_branche(head)
@@ -73,8 +99,15 @@ def main() -> int:
     ap.add_argument("--base", default="")
     ap.add_argument("--head", default="HEAD")
     ap.add_argument("--all", action="store_true", help="force toutes les categories")
+    ap.add_argument("--main-depuis-vert", metavar="WORKFLOW", default="",
+                    help="push sur main : classer depuis la derniere campagne verte, sinon tout")
     args = ap.parse_args()
 
+    if (args.main_depuis_vert and not args.all and os.environ.get("GITHUB_EVENT_NAME") == "push"
+            and os.environ.get("GITHUB_REF") == "refs/heads/main"):
+        args.base = dernier_vert(args.main_depuis_vert, git("rev-parse", args.head)) or ""
+        args.all = not args.base
+        print(f"main : base={args.base or 'aucune campagne verte, tout est joue'}")
     paths = changed_files(args.base or None, args.head)
     forced = args.all or not paths
 
