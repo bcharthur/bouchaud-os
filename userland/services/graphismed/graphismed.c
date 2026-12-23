@@ -6,9 +6,10 @@
  *   [1] graphics capability INSPECT | GRAPHICS_CONTROL
  *
  * Two jobs, both policy; the kernel keeps the mechanisms:
- *   * display: once per boot, bring up the copy engine, the page flip and the
- *     monitor's native mode, watch them, keep or give back (crash guard on
- *     /persist, automatic return to the firmware mode held by the kernel);
+ *   * display: once per boot, take the monitor's native mode BEFORE the desktop
+ *     appears (switching blanks the screen), then bring up the copy engine and
+ *     the page flip, watch them, keep or give back (crash guard on /persist,
+ *     automatic return to the firmware mode held by the kernel);
  *   * balance: every 250 ms, tell the renderers of the open windows from the
  *     computations, so that a busy machine delays the second, not the first.
  * The copies go to the GPU engine while it works, to the CPU otherwise. That
@@ -20,12 +21,15 @@
 #define TICK          (250 * GP_MS)
 #define SETTLE        (3000 * GP_MS)
 #define RETURN_S      20
+#define EARLY_RETURN_S 60       /* counted from the desktop: copies and flip come first */
+#define PERSIST_WAIT  (1000 * GP_MS)
+#define EARLY_TICK    (20 * GP_MS)
 #define WATCH_NS      (5000 * GP_MS)
 #define PROOF_NS      (30000 * GP_MS)
 #define MARK_PATH     "/persist/graphismed.etat"
 #define CLASS_LOGS    40
 
-enum phase { WAIT_DESKTOP, GPU, FLIP, NATIVE, NATIVE_UP, WATCH, PROOF, CRUISE, REARM };
+enum phase { BEFORE_DESKTOP, WAIT_DESKTOP, GPU, FLIP, NATIVE, NATIVE_UP, WATCH, PROOF, CRUISE, REARM };
 
 static bo_handle_t gfx;
 static enum phase phase;
@@ -34,7 +38,7 @@ static bo_u32 gpu_step, rearms;
 static bo_u64 fault_at;   /* 0: no fault waiting for a new start */
 static struct gp_guard guard;
 static struct gp_trial trial;
-static int cleared, proven;
+static int cleared, proven, early;
 static struct gp_table table;
 static struct bo_graphics_load loads[GP_PROCS];
 
@@ -122,11 +126,25 @@ static void display(const struct bo_graphics_state *s)
 {
     bo_u64 t = now();
     switch (phase) {
+    case BEFORE_DESKTOP:
+        /* The mark must be readable: without it, a boot that died here would
+         * die again. No answer in time: the desktop comes, the switch later. */
+        if (!s->frames && !s->orders && (s->flags & BO_GFX_NATIVE_AVAILABLE)) {
+            if (!(s->flags & BO_GFX_PERSIST_READY) && t - phase_at < PERSIST_WAIT) return;
+            if ((s->flags & BO_GFX_PERSIST_READY) && gp_may_try(read_mark(), s->build, &guard)
+                && write_mark(guard))
+                early = order(BO_GFX_NATIVE, EARLY_RETURN_S);
+        }
+        order(BO_GFX_SHOW, 0);
+        say("avant_bureau", "mode_demande", early);
+        to(WAIT_DESKTOP);
+        return;
     case WAIT_DESKTOP:
         if (!s->frames) return;
         if (!first_frame_at) first_frame_at = t;
         if (t - first_frame_at < SETTLE) return;
         faults_seen = s->gpu_faults;
+        if (early) { gpu_step = 1; to(GPU); return; }
         if (s->orders) { say("reprise=1", "ordres", (bo_i64)s->orders); guard.build = s->build; to(PROOF); return; }
         if (!(s->flags & (BO_GFX_NATIVE_AVAILABLE | BO_GFX_FLIP_READY))) {
             say("affichage=micrologiciel raison=materiel", 0, 0);
@@ -164,6 +182,9 @@ static void display(const struct bo_graphics_state *s)
         return;
     case NATIVE:
         if (!(s->flags & BO_GFX_NATIVE_AVAILABLE)) { to(PROOF); return; }
+        /* Asked before the desktop: it holds, or the hardware refused it. A
+         * second switch would blank the screen under the user's eyes. */
+        if (early) { to(NATIVE_UP); return; }
         if (!order(BO_GFX_NATIVE, RETURN_S)) { give_back("mode=refuse"); return; }
         to(NATIVE_UP);
         return;
@@ -325,9 +346,10 @@ int bo_main(const struct bo_start *start)
     if (bo_waitset_add((bo_handle_t)ws, start->bootstrap[0], 1) != 0) return 3;
     say("debut", "capacite", gfx ? 1 : 0);
     summary_at = now();
+    phase_at = now();
     for (next = now();;) {
         bo_u64 t = now();
-        if (gfx && t >= next) { tick(); next = now() + TICK; t = now(); }
+        if (gfx && t >= next) { tick(); next = now() + (phase == BEFORE_DESKTOP ? EARLY_TICK : TICK); t = now(); }
         bo_waitset_wait((bo_handle_t)ws, ev, 1, next > t ? next - t : TICK);
         if (control(start->bootstrap[0])) return 0;
     }

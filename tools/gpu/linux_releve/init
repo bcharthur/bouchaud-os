@@ -1,0 +1,53 @@
+#!/bin/busybox sh
+# Seul programme de l'image : attendre amdgpu, relever, envoyer, redemarrer.
+export PATH=/bin
+B=/bin/busybox
+$B --install -s /bin
+mount -t proc p /proc; mount -t sysfs s /sys; mount -t devtmpfs d /dev; mount -t tmpfs t /tmp
+mount -t debugfs d /sys/kernel/debug
+T=/sys/kernel/debug/tracing; [ -d $T/events ] || mount -t tracefs t $T
+# Bloc AMD fige : la machine redemarre seule, le chargeur A/B fait le reste.
+[ -e /dev/watchdog ] && watchdog -T 60 -t 10 /dev/watchdog
+dit() { echo "<4>RELEVE $*" > /dev/kmsg; }  # ecran et port serie
+dit "Bouchaud OS : releve du GPU sous Linux. Aucun disque accessible : $(cat /proc/partitions 2>/dev/null | wc -l) volume."
+i=0; D=
+while [ $i -lt 40 ] && [ -z "$D" ]; do
+  for d in /sys/kernel/debug/dri/*; do [ -e "$d/amdgpu_regs" ] && grep -q 0000: "$d/name" && D=$d; done
+  sleep 1; i=$((i+1))
+done
+sleep 3
+dit "trace des registres active : $(cat $T/events/amdgpu/amdgpu_device_wreg/enable)"
+O=/tmp/releve; mkdir -p $O
+# La suite d'initialisation d'abord : la lecture qui suit s'y ajouterait.
+echo 0 > $T/tracing_on
+cat $T/trace > $O/trace.txt
+cat $T/per_cpu/cpu*/stats > $O/trace_pertes.txt
+dmesg > $O/noyau.txt; cat /proc/version /proc/cmdline > $O/version.txt
+cat /sys/bus/pci/devices/*/uevent > $O/pci.txt
+if [ -n "$D" ]; then
+  dit "carte $(cat $D/name)"
+  for f in amdgpu_firmware_info amdgpu_fence_info amdgpu_gca_config amdgpu_pm_info; do cat $D/$f > $O/$f.txt 2>&1; done
+  # Anneaux : les premieres commandes que le moteur a recues.
+  for f in $D/amdgpu_ring_* $D/amdgpu_mqd_*; do [ -e "$f" ] && dd if=$f of=$O/${f##*/}.bin bs=4096 count=64 2>/dev/null; done
+  lit_registres $D/amdgpu_regs $D/amdgpu_gfxoff /registres_gfx.txt > $O/registres.txt 2> $O/registres_erreurs.txt
+  dit "registres : $(grep -c . $O/registres.txt) lignes ; trace : $(grep -c amdgpu_device_wreg $O/trace.txt) ecritures"
+else
+  dit "ECHEC amdgpu n'a pas demarre ; le journal part quand meme"
+fi
+# Le `wget` de busybox coupe un corps binaire au premier octet nul : base64.
+A=/tmp/releve.b64; tar -czf /tmp/r.tgz -C /tmp releve; S=$(sha256sum /tmp/r.tgz | cut -d' ' -f1); base64 /tmp/r.tgz > $A
+envoye=non
+for essai in 1 2 3 4 5 6; do
+  for c in /sys/class/net/*; do
+    n=${c##*/}; [ $n = lo ] && continue
+    ip link set $n up; udhcpc -i $n -n -q -t 5 -s /dhcp > /dev/null 2>&1
+  done
+  for h in 192.168.1.57 192.168.137.1 10.0.2.2; do
+    [ $envoye = oui ] && break
+    r=$(wget -q -T 20 -O - --header "Content-Type: text/plain" --header "X-Sha256: $S" --post-file $A http://$h:8765/releve-linux 2>/dev/null)
+    [ "$r" = "RECU $S" ] && envoye=oui && dit "ENVOYE a $h"
+  done
+  [ $envoye = oui ] && break; sleep 5
+done
+if [ $envoye = oui ]; then dit "FINI. Redemarrage dans 5 s."; else dit "ECHEC envoi impossible. Photographiez cet ecran. Redemarrage dans 60 s."; dmesg | grep -i "amdgpu.*error\|r8169\|firmware" | tail -20; sleep 55; fi
+sleep 5; reboot -f

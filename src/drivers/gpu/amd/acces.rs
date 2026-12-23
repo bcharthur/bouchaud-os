@@ -17,6 +17,36 @@ const HDP_VIDANGE: usize = 0xd20 + 0xf7;
 /// HDP_READ_CACHE_INVALIDATE.
 const HDP_RELECTURE: usize = 0xf20 + 0xd1;
 
+/// Suite des ecritures, pour la comparer a celle de Linux
+/// (`tools/gpu/registres_gfx.py suite`). Ouverte par l'essai de l'anneau seul :
+/// ailleurs, elle ne coute que la lecture d'un drapeau.
+pub(super) mod suite {
+    use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
+    const N: usize = 4096;
+    static OUVERTE: AtomicBool = AtomicBool::new(false);
+    static RANG: AtomicUsize = AtomicUsize::new(0);
+    static ECRITS: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
+
+    pub(super) fn note(reg: usize, v: u32) {
+        if OUVERTE.load(Relaxed) {
+            if let Some(e) = ECRITS.get(RANG.fetch_add(1, Relaxed)) { e.store((reg as u64) << 32 | v as u64, Relaxed); }
+        }
+    }
+    pub(in super::super) fn ouvre() {
+        RANG.store(0, Relaxed);
+        OUVERTE.store(true, Relaxed);
+    }
+    pub(in super::super) fn annonce() {
+        OUVERTE.store(false, Relaxed);
+        let n = RANG.load(Relaxed);
+        for e in &ECRITS[..n.min(N)] {
+            let e = e.load(Relaxed);
+            crate::serial_println!("BOUCHAUD_AMD_ECRIT r={:x} v={:x}", e >> 32, e as u32);
+        }
+        crate::serial_println!("BOUCHAUD_AMD_SUITE ecritures={} perdues={}", n, n.saturating_sub(N));
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Gpu {
     r: Registres,
@@ -25,7 +55,10 @@ pub(super) struct Gpu {
 }
 impl Gpu {
     pub(super) fn lit(self, reg: usize) -> u32 { self.r.lis(0, reg) }
-    pub(super) fn ecrit(self, reg: usize, v: u32) { self.r.ecris(0, reg, v) }
+    pub(super) fn ecrit(self, reg: usize, v: u32) {
+        suite::note(reg, v);
+        self.r.ecris(0, reg, v)
+    }
     pub(super) fn maj(self, reg: usize, masque: u32, v: u32) {
         self.ecrit(reg, self.lit(reg) & !masque | v & masque);
     }
@@ -45,7 +78,8 @@ impl Gpu {
     }
     /// Les ecritures des moteurs deviennent visibles du processeur.
     pub(super) fn relecture(self) {
-        self.ecrit(HDP_RELECTURE, 1);
+        // Hors de la suite notee : l'attente d'une borne la repete sans fin.
+        self.r.ecris(0, HDP_RELECTURE, 1);
     }
     pub(super) fn relit(self, o: u64) -> u32 { unsafe { core::ptr::read_volatile(self.mem(o)) } }
 }

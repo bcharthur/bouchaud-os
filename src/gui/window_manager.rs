@@ -633,7 +633,9 @@ fn fil_bureau() -> ! {
 
     #[cfg(feature = "installateur")]
     crate::gui::installateur::avant_le_bureau();
+    crate::drivers::dcn_mode::avant_le_bureau();
     crate::gui::verrou::avant_le_bureau();
+    crate::drivers::dcn_mode::delai_depuis_le_bureau();
     boucle();
     crate::drivers::dcn_curseur::cache();
     task::exit_current(0)

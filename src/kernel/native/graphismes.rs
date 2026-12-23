@@ -58,6 +58,10 @@ pub fn etat(args: [u64; 6]) -> Result<u64> {
         dcn_echange::en_panne(),
         amd_sdma::en_service(),
         dcn_mode::affame(),
+        matches!(
+            crate::fs::persistance::etat_montage(),
+            crate::fs::persistance::EtatMontage::Neuf | crate::fs::persistance::EtatMontage::Restaure
+        ),
     ]
     .iter()
     .enumerate()
@@ -88,6 +92,7 @@ pub fn ordre(args: [u64; 6]) -> Result<u64> {
         (4, _) => dcn_mode::demande(2, 0),
         (5, _) => dcn_mode::demande(3, 0),
         (6, _) => dcn_mode::releve_manques().is_some(),
+        (8, _) => dcn_mode::laisse_paraitre(),
         (7, _) => return classe(u32::try_from(a).map_err(|_| Error::InvalidArgument)?, b),
         _ => return Err(Error::InvalidArgument),
     };

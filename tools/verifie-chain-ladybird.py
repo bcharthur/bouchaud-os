@@ -52,6 +52,8 @@ ORDRE = [
     "prepare-compositor-memoire.py",
     "prepare-skia-init.py",
     "prepare-video-rapide.py",
+    "prepare-mse-mp4.py",
+    "prepare-mse-retrait.py",
     "prepare-fluidite.py",
     "prepare-peinture-blocs.py",
     "prepare-langue-blocage.py",
