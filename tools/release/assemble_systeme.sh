@@ -88,7 +88,7 @@ if [ -n "${BO_RR_LOGO:-}" ]; then
   mkdir -p "$SORTIE/usr/share/logos"; cp "$BO_RR_LOGO" "$SORTIE/usr/share/logos/rustrover.png"
   chmod 644 "$SORTIE/usr/share/logos/rustrover.png"
 fi
-musl-gcc -O2 -static-pie -fPIE -o "$SORTIE/bin/xbridge" userland/apps/xbridge/xbridge.c
+musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/xbridge" userland/apps/xbridge/xbridge.c
 # Programmes telecharges (Linux, Windows) : reconnus, installes, lances.
 musl-gcc -O2 -static-pie -fPIE -o "$SORTIE/bin/prog" userland/apps/executables/prog.c
 mkdir -p "$SORTIE/usr/share/x11-bouchaud"

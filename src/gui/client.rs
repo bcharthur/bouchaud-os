@@ -264,6 +264,7 @@ impl Client {
         base.extend(env_sup.iter().cloned());
         if chemin == CHEMIN_NAVIGATEUR && !connexion {
             applique_url_distante(&mut base);
+            applique_profil_durable(&mut base);
         }
         if chemin == CHEMIN_NAVIGATEUR
             && !base.iter().any(|entry| entry == "BOUCHAUD_LB_C22_TEMOIN_HISTORIQUE=1")
@@ -944,6 +945,14 @@ impl Client {
                 }
                 false
             }
+            Genre::ReglageRadio => {
+                let acceptee = self.a_le_focus && self.image == crate::gui::window_manager::CHEMIN_REGLAGES
+                    && crate::drivers::radio_pilotage::demande(charge);
+                // Ni le nom du reseau ni, surtout, le mot de passe.
+                crate::serial_println!("BOUCHAUD_VISUELS_REGLAGE radio demande={} acceptee={}",
+                    charge.first().copied().unwrap_or(0), acceptee as u8);
+                false
+            }
             Genre::PressePapiersEcrit => {
                 // Seul le client qui a le FOYER peut ecrire. Un client
                 // d'arriere-plan qui le pourrait remplacerait silencieusement
@@ -1250,6 +1259,29 @@ impl Drop for Client {
 
 /// BOUCHAUD_ATELIER_DURABLE_V1 : l'IDE trouve Cargo, et les reglages et
 /// sessions des outils vivent avec les projets, sur STATE.
+/// BOUCHAUD_PROFIL_DURABLE_V1 -- cookies, historique et reglages du navigateur
+/// survivent au redemarrage des que le disque est monte.
+///
+/// Le bureau demande un profil en memoire parce qu'il arrive AVANT le disque
+/// (`stage2.rs`). Le montage fini, plus rien ne reecrira `/persist` sous une
+/// base ouverte. Les telechargements vont sur le grand volume : dans la zone
+/// `/persist` (64 Mio), un seul gros fichier empecherait de garder le reste.
+fn applique_profil_durable(base: &mut Vec<String>) {
+    use crate::fs::persistance::{etat_montage, EtatMontage};
+    const EPHEMERE: &str = "BOUCHAUD_LADYBIRD_EPHEMERAL=1";
+    if !base.iter().any(|e| e == EPHEMERE) {
+        return;
+    }
+    let durable = matches!(etat_montage(), EtatMontage::Neuf | EtatMontage::Restaure)
+        && !crate::platform::pc::installation::montage_en_cours()
+        && crate::fs::atelier::pret();
+    crate::serial_println!("BOUCHAUD_PROFIL_NAVIGATEUR durable={}", durable as u8);
+    if durable {
+        base.retain(|e| e != EPHEMERE);
+        base.push(alloc::format!("BOUCHAUD_TELECHARGEMENTS={}/Downloads", crate::fs::atelier::RACINE));
+    }
+}
+
 #[cfg(volume_rr_rust)]
 fn applique_atelier(base: &mut Vec<String>, env_sup: &[String]) {
     if !env_sup.iter().any(|e| e == "CARGO_HOME=/usr/lib/rust/cargo-home") {

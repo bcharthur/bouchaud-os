@@ -23,6 +23,10 @@ def sert(c):
     with c:
         while (o := c.recv(1)) and o != b"f":
             time.sleep(int(o)); c.sendall(o)
+def echo():
+    u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind(("127.0.0.1", 18458))
+    while True: u.sendto(*u.recvfrom(64))
+threading.Thread(target=echo, daemon=True).start()
 s = socket.create_server(("127.0.0.1", 18458)); print("ECOUTE", flush=True)
 while True: threading.Thread(target=sert, args=(s.accept()[0],), daemon=True).start()
 PY

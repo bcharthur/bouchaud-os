@@ -125,8 +125,8 @@ static const char *installe_dans(const char *nom)
 static int programme_installe(const char *nom) { return access(installe_dans(nom), F_OK) == 0; }
 
 static int cmp(const void *a, const void *b) { return strcmp(((const struct ent *)a)->fichier, ((const struct ent *)b)->fichier); }
-/* Ladybird enregistre dans /tmp quand son profil est en memoire. */
-static const char *dossier(int i) { return i == 0 ? DOSSIER : i == 1 ? "/tmp" : 0; }
+/* Ladybird enregistre sur le grand volume, ou dans /tmp quand le disque manque. */
+static const char *dossier(int i) { return i == 0 ? DOSSIER : i == 1 ? "/home/atelier/Downloads" : i == 2 ? "/tmp" : 0; }
 
 static void ajoute(const char *ou, const char *f)
 {
@@ -611,7 +611,7 @@ int main(void)
     for (;;) {
         f.revents = 0;
         /* Un telechargement qui se termine apparait seul dans la liste. */
-        static struct timespec vus[2];
+        static struct timespec vus[3];
         struct stat s;
         int bouge = 0;
         int p = poll(&f, 1, 2000);
