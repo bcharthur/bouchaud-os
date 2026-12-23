@@ -64,6 +64,8 @@ FACE = "surface.copie_ligne_de(client.face(), y - zy, colonne, pris, destination
 # la FACE -- et seulement elle.
 FACE_PONT = "    let face = c.face();"
 LECTURE_PONT = "c.surface.copie_ligne_de_octets(face, (d.y + r) as usize, d.x as usize, d.l as usize, ligne);"
+# BOUCHAUD_FOND_FRAME_V1 : le fond joue par un programme, la FACE lui aussi.
+LECTURE_FOND = "client.surface.copie_ligne_de(client.face(), y, x, vers.len(), vers);"
 CI = ("tools/ci/run_banc_dechirure.sh target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin",
       "BO_QEMU_KVM=1 tools/ci/run_banc_dechirure.sh")
 PREPARE = ("    if (!prepare_arriere()) {", "    auto canvas_or_error = mapped_surface();")
@@ -124,8 +126,8 @@ def verifie(t: dict, src: str) -> list:
     lectures = [l for l in src.splitlines()
                 if ".copie_ligne(" in l or ".copie_ligne_de(" in l or ".copie_ligne_de_octets(" in l]
     lectures = [l for l in lectures if "pub fn " not in l and "self.copie_ligne_de(0," not in l]
-    if len(lectures) != 2 or not any(FACE in l for l in lectures) or not any(LECTURE_PONT in l for l in lectures):
-        fautes.append(f"la surface est lue ailleurs que par la composition de la face et le pont ring 3 ({len(lectures)} sites).")
+    if len(lectures) != 3 or not all(any(l in x for x in lectures) for l in (FACE, LECTURE_PONT, LECTURE_FOND)):
+        fautes.append(f"la surface est lue ailleurs que par la composition de la face, le pont ring 3 et le fond ({len(lectures)} sites).")
     if t["pont"].count(FACE_PONT) != 1 or t["pont"].count(LECTURE_PONT) != 1 \
             or t["pont"].find(FACE_PONT) > t["pont"].find(LECTURE_PONT):
         fautes.append("fenetre.rs : le pont ring 3 ne lit plus la face de la surface.")

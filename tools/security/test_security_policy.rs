@@ -341,7 +341,7 @@ fn une_application_installee_ne_lit_pas_les_identifiants() {
         assert!(lit(initial_capabilities(image, 1000)), "{image}");
     }
     for image in ["/home/atelier/Applications/jeu/jeu", "/usr/bin/wine", "/usr/bin/wine-preloader",
-        "/usr/lib/wine/wineserver", "/persist/Downloads/x", "/tmp/x"] {
+        "/usr/lib/wine/wineserver", "/usr/lib/frame/frame-fond", "/persist/Downloads/x", "/tmp/x"] {
         assert!(!lit(initial_capabilities(image, 0)), "{image}");
         // Ni en passant ensuite par un programme de confiance.
         let (_, droits, nnp) = transition_exec(initial_capabilities("/usr/bin/bash", 0), false, image, 0);

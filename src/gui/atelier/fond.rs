@@ -3,7 +3,8 @@
 //! « Soie » (`soie.rs`) : des plis d'etoffe calcules a partir d'une graine
 //! tiree a l'allumage, donc jamais les memes. Sur une machine reelle ils
 //! glissent, ondulent et suivent la souris ; ailleurs, le fond est la meme
-//! soie, immobile. Si la memoire manque, le fond calcule (`ondes`) prend le
+//! soie, immobile. Quand la carte AMD sert les applications, `fond_frame`
+//! prend la suite. Si la memoire manque, le fond calcule (`ondes`) prend le
 //! relais.
 
 extern crate alloc;
@@ -38,7 +39,7 @@ static mut PILE: Option<Pile> = None;
 
 /// Ce qui decide de la soie du jour : une par allumage. Le journal la donne, et
 /// `BO_ATELIER_FOND_GRAINE=n` la redemande.
-fn graine() -> u64 {
+pub fn graine() -> u64 {
     static mut GRAINE: Option<u64> = None;
     // SAFETY : fil unique du gestionnaire de fenetres, comme `CACHE`.
     let g = unsafe { &mut *core::ptr::addr_of_mut!(GRAINE) };
@@ -74,6 +75,9 @@ fn avx2() -> bool {
 /// Avance le champ si sa trame est due ; vrai s'il faut repeindre le fond.
 pub fn anime(maintenant_ns: u64, souris: (usize, usize), cout_ns: u64, grille: Option<u64>) -> bool {
     let (l, h) = (fb::width(), fb::height());
+    if let Some(neuve) = super::fond_frame::avance(maintenant_ns / 1_000_000, souris) {
+        return neuve;
+    }
     // SAFETY : fil unique du gestionnaire de fenetres, comme `CACHE`.
     let champ = unsafe { &mut *core::ptr::addr_of_mut!(CHAMP) };
     if !matches!(champ, Some(c) if c.est_pour(l, h)) {
@@ -83,12 +87,8 @@ pub fn anime(maintenant_ns: u64, souris: (usize, usize), cout_ns: u64, grille: O
         *champ = Some(c);
     }
     let Some(c) = champ.as_mut() else { return false };
-    static mut CLICS: u64 = 0;
     // SAFETY : comme `CHAMP`.
-    let (clics, pile) = unsafe { (&mut *core::ptr::addr_of_mut!(CLICS), &mut *core::ptr::addr_of_mut!(PILE)) };
-    let appuis = crate::drivers::mouse::appuis_gauche();
-    if core::mem::replace(clics, appuis) != appuis { c.clique(); }
-    let pile = pile.as_mut().filter(|p| p.est_pour(l, h));
+    let pile = unsafe { (*core::ptr::addr_of_mut!(PILE)).as_mut() }.filter(|p| p.est_pour(l, h));
     // Le programme du GPU deforme une image, pas une pile : quand il peint le
     // fond, le processeur en fait autant pour que leurs parts se raccordent.
     c.seule = pile.is_none() || bureau::image_voulue() || bureau::en_service();
@@ -99,6 +99,12 @@ pub fn anime(maintenant_ns: u64, souris: (usize, usize), cout_ns: u64, grille: O
 
 /// Peint un morceau de la ligne `y`, `verre` : tel que vu a travers un widget.
 fn peint(x0: usize, y: usize, sortie: &mut [u32], pixels: &Pixels, verre: Option<&[u32]>) {
+    if !super::fond_frame::ligne(x0, y, sortie, verre.is_some(), |s| peint_soie(x0, y, s, pixels, verre)) {
+        peint_soie(x0, y, sortie, pixels, verre);
+    }
+}
+
+fn peint_soie(x0: usize, y: usize, sortie: &mut [u32], pixels: &Pixels, verre: Option<&[u32]>) {
     let champ = champ();
     // SAFETY : voir `anime`.
     let pile = unsafe { (*core::ptr::addr_of_mut!(PILE)).as_mut() };
@@ -116,6 +122,10 @@ fn peint(x0: usize, y: usize, sortie: &mut [u32], pixels: &Pixels, verre: Option
 }
 
 pub fn prochaine_anime_ns() -> u64 {
+    // L'arrivee d'une image reveille le bureau ; sinon, un tour de garde.
+    if super::fond_frame::active() {
+        return if super::fond_frame::prete() { 0 } else { crate::kernel::timer::monotonic_ns() + 100_000_000 };
+    }
     // SAFETY : voir `anime`.
     unsafe { (*core::ptr::addr_of!(CHAMP)).as_ref().map_or(0, |c| c.prochaine_ns()) }
 }
@@ -177,6 +187,10 @@ pub fn confie_au_gpu(caches: impl Iterator<Item = R>, widgets: Option<R>, zones:
     use crate::drivers::composition_gpu::soustrait;
     // SAFETY : voir `anime`.
     let epoque = unsafe { *core::ptr::addr_of!(EPOQUE) };
+    if super::fond_frame::active() {
+        bureau::prepare(&[], None::<(u32, core::iter::Empty<i32>)>);
+        return 0;
+    }
     if bureau::image_voulue() {
         if let (Some(Pixels::Compact(p)), Some(v)) = (pret(), verre()) {
             bureau::depose(epoque, [p.clone(), v.clone()]);
@@ -373,6 +387,18 @@ static mut FLOUTE: Option<(usize, usize, Vec<u32>)> = None;
 /// Peint le fond floute sur les lignes `de..a` (sous la decoupe courante).
 pub fn dessine_floute(de: usize, a: usize) {
     let (largeur, hauteur) = (fb::width(), fb::height());
+    if super::fond_frame::active() {
+        let (cx0, cy0, cx1, cy1) = fb::clip_rect();
+        let cx1 = cx1.min(largeur);
+        if cx1 <= cx0 { return; }
+        for y in cy0.max(de)..cy1.min(hauteur).min(a) {
+            let destination = fb::ligne_mut(cx0, y, cx1 - cx0);
+            super::fond_frame::ligne(cx0, y, destination, true, |s| s.fill(0));
+            destination.iter_mut().for_each(|p| *p = super::echelle::mix(0, *p, 141));
+            fb::note_pixels_dessines((cx1 - cx0) as u64);
+        }
+        return;
+    }
     // SAFETY : fil unique du gestionnaire de fenetres, comme `CACHE`.
     let pixels = unsafe {
         let cache = &mut *core::ptr::addr_of_mut!(FLOUTE);
