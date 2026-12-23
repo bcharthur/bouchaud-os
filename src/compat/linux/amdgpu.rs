@@ -54,9 +54,16 @@ fn attend(t: Travail, fin: u64) -> Result<bool, i64> {
 }
 /// Repete ce que le GPU, encore occupe par ce client, fait refuser.
 fn sans_occupation<R>(t: impl Fn() -> Travail, f: impl Fn() -> Result<R, Refus>) -> Result<R, i64> {
+    let mut encore = false;
     loop {
         match f() {
-            Err(Refus::Occupe) => { attend(t(), u64::MAX)?; }
+            Err(Refus::Occupe) => {
+                attend(t(), u64::MAX)?;
+                // Occupe pour une autre raison (anneau en relance) : ceder le
+                // coeur, et rester interruptible.
+                if encore && task::sleep_ns_signalable(200_000).is_some() { return Err(-errno::EINTR); }
+                encore = true;
+            }
             r => return r.map_err(refus),
         }
     }
@@ -296,6 +303,7 @@ fn soumet(c: &Client, a: u64) -> Issue {
             4 => for s in d.chunks_exact(4) {
                 c.lit_synchro(m32(s, 0)).map_err(refus)?.ok_or(-errno::EINVAL)?;
             },
+            5 if signale.len() + mots > 1 << 16 => return Err(-errno::EINVAL),
             5 => for s in d.chunks_exact(4) {
                 c.lit_synchro(m32(s, 0)).map_err(refus)?;
                 signale.push(m32(s, 0));

@@ -64,7 +64,12 @@ impl Espace {
                 let entree = table + 8 * rang(a, niveau);
                 let v = t.lit(entree);
                 table = if v & VALIDE != 0 { v & ADRESSE } else {
-                    let neuve = t.prend().ok_or("plus-de-tables")?;
+                    let Some(neuve) = t.prend() else {
+                        // Ce qui est deja pose ne serait note nulle part : la page
+                        // resterait lisible apres avoir ete rendue a une autre.
+                        self.retire(t, ou, a - ou);
+                        return Err("plus-de-tables");
+                    };
                     self.tables.push(neuve);
                     t.ecrit(entree, neuve | VALIDE);
                     neuve
@@ -168,5 +173,11 @@ mod tests {
         let mut e = Espace::neuf(&mut t).unwrap();
         assert_eq!(e.projette(&mut t, 0, PAGE, |_| 0, LIT), Err("plus-de-tables"));
         assert_eq!(e.traduit(&t, 0), None);
+        // Plus de tables au milieu : ce qui etait deja pose est repris.
+        let mut t = Faux::neuf(4);
+        let mut e = Espace::neuf(&mut t).unwrap();
+        let ou = 511 << 12;
+        assert_eq!(e.projette(&mut t, ou, 2 * PAGE, |d| 0x9000 + d, LIT | ECRIT), Err("plus-de-tables"));
+        assert_eq!((e.traduit(&t, ou), e.traduit(&t, ou + PAGE)), (None, None));
     }
 }
