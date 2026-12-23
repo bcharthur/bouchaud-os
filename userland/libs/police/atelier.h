@@ -28,6 +28,15 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+/* BOUCHAUD_LIGNES_ENTIERES_V1 : sans tampon, musl coupe une ligne de plus de 80
+ * octets en deux ecritures, et le noyau peut poser la sienne au milieu. Chaque
+ * ligne du journal part donc d'un seul coup. */
+__attribute__((constructor)) static void atelier_lignes_entieres(void)
+{
+    static char tampon[1024];
+    setvbuf(stderr, tampon, _IOLBF, sizeof tampon);
+}
+
 struct atelier_glyphe {
     uint32_t code;
     int16_t avance, gauche, haut;
