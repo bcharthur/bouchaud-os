@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
 """Compare le bloc graphique (GFX 9.3, Ryzen 7 5800H) sous Linux et sous Bouchaud OS.
 
-  liste     EN_TETE.h          ecrit la table commune (registres_gfx.txt et le Rust)
-  linux     SORTIE.json        sous un Linux demarre par cle USB, en root : releve
-  compare   SORTIE.json JOURNAL   ce qui differe du releve de Bouchaud OS
+  liste     EN_TETE.h                 ecrit la table commune (registres_gfx.txt et le Rust)
+  recoit    DOSSIER                   sur le PC : attend le releve de la cle Linux (TCP 8765)
+  compare   RELEVE JOURNAL            valeurs finales qui different
+  suite     RELEVE JOURNAL EN_TETE.h  ce que Linux ECRIT, dans l'ordre, et que nous n'ecrivons pas
 
-Le releve Linux ne fait que LIRE : `amdgpu_regs` est ouvert en lecture seule et
-aucun disque n'est touche. Seule action sur le pilote : suspendre la mise en
-sommeil du bloc (`amdgpu_gfxoff`) pendant la lecture, comme l'outil `umr` d'AMD ;
-endormi, il rend des valeurs fausses. Elle est retablie a la fin.
-
-`amdgpu_regs` attend un decalage en OCTETS dans la BAR (Linux v6.12,
-`amdgpu_debugfs_process_reg_op`).
+RELEVE est le dossier recu de l'image `linux_releve/` : `registres.txt` (trois
+lectures de chaque registre) et `trace.txt` (chaque acces du pilote amdgpu
+depuis sa naissance). JOURNAL est le journal serie de `gpu gfx etape=13`.
+EN_TETE.h est `gc_9_1_offset.h` de Linux.
 """
-import json
+import base64
+import binascii
+from collections import OrderedDict
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import hashlib
+import io
 from pathlib import Path
 import re
-import struct
 import sys
+import tarfile
 
 ICI = Path(__file__).resolve().parent
 TABLE = ICI / "registres_gfx.txt"
@@ -73,54 +76,63 @@ def noms() -> dict[int, str]:
     return {int(r, 16): nom for r, nom in (l.split() for l in TABLE.read_text().splitlines())}
 
 
-def carte() -> Path:
-    try:
-        cartes = sorted(Path("/sys/kernel/debug/dri").iterdir())
-    except OSError:
-        cartes = []
-    for d in cartes:
-        try:
-            if (d / "amdgpu_regs").exists() and "0000:" in (d / "name").read_text():
-                return d
-        except OSError:
-            continue
-    raise SystemExit("amdgpu_regs absent : lancer en root, sans Secure Boot, avec le pilote amdgpu charge")
+MAX_OCTETS = 256 << 20
 
 
-def linux(sortie: str) -> None:
-    d = carte()
-    pci = Path("/sys/bus/pci/devices") / re.search(r"[0-9a-f]{4}:[0-9a-f:.]+", (d / "name").read_text())[0]
-    puce = [(pci / n).read_text().strip() for n in ("vendor", "device")]
-    if puce != ["0x1002", "0x1638"]:
-        raise SystemExit(f"autre puce : {puce}")
-    def lit_texte(nom):
-        try:
-            return (d / nom).read_text(errors="replace")
-        except OSError as e:
-            return f"illisible : {e}"
-    releves = []
-    sommeil = d / "amdgpu_gfxoff"
-    endormi = sommeil.exists()
-    if endormi:
-        with sommeil.open("wb", buffering=0) as f:
-            f.write(struct.pack("<I", 0))
-    try:
-        with (d / "amdgpu_regs").open("rb", buffering=0) as f:
-            for _ in range(3):  # ce qui bouge de lui-meme n'est pas un reglage
-                releve = {}
-                for r in noms():
-                    f.seek(r * 4)
-                    releve[r] = struct.unpack("<I", f.read(4))[0]
-                releves.append(releve)
-    finally:
-        if endormi:
-            with sommeil.open("wb", buffering=0) as f:
-                f.write(struct.pack("<I", 1))
-    Path(sortie).write_text(json.dumps({
-        "noyau": Path("/proc/version").read_text().strip(), "ligne": Path("/proc/cmdline").read_text().strip(),
-        "microcodes": lit_texte("amdgpu_firmware_info"), "bornes": lit_texte("amdgpu_fence_info"),
-        "releves": [{f"{r:05x}": v for r, v in x.items()} for x in releves]}, indent=1))
-    print(f"RELEVE_LINUX_OK registres={len(releves[0])} fichier={sortie}")
+def range_archive(corps: bytes, dossier: Path) -> list[str]:
+    """Fichiers ordinaires de `releve/`, sous leur seul nom : rien ne sort du dossier."""
+    ecrits, total = [], 0
+    with tarfile.open(fileobj=io.BytesIO(corps), mode="r:gz") as archive:
+        for m in archive:
+            nom = m.name.rsplit("/", 1)[-1]
+            total += m.size
+            if not m.isfile() or not re.fullmatch(r"[\w.]+", nom) or nom.startswith("."):
+                continue
+            if total > 4 * MAX_OCTETS:
+                raise ValueError("releve trop gros")
+            (dossier / nom).write_bytes(archive.extractfile(m).read())
+            ecrits.append(nom)
+    return ecrits
+
+
+def recoit(dossier: str, port: int = 8765) -> int:
+    d = Path(dossier)
+    d.mkdir(parents=True)
+    fini = []
+
+    class Reception(BaseHTTPRequestHandler):
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            if self.path != "/releve-linux" or not 0 < n <= MAX_OCTETS:
+                return self.send_error(400)
+            try:
+                corps = base64.b64decode(self.rfile.read(n))
+            except binascii.Error:
+                return self.send_error(400)
+            somme = hashlib.sha256(corps).hexdigest()
+            if somme != self.headers.get("X-Sha256"):
+                return self.send_error(422)
+            print("RECU", n, "octets :", " ".join(range_archive(corps, d)), flush=True)
+            fini.append(somme)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(f"RECU {somme}\n".encode())
+
+    with HTTPServer(("0.0.0.0", port), Reception) as serveur:
+        print(f"ATTENTE port={port}", flush=True)
+        while not fini:
+            serveur.handle_request()
+    return 0
+
+
+def lit_linux(dossier: str) -> list[dict[int, int]]:
+    tours: dict[int, dict[int, int]] = {}
+    for l in (Path(dossier) / "registres.txt").read_text().splitlines():
+        tour, r, v = l.split()
+        tours.setdefault(int(tour), {})[int(r, 16)] = int(v, 16)
+    if len(tours) != 3:
+        raise SystemExit("releve Linux incomplet")
+    return list(tours.values())
 
 
 def lit_bouchaud(journal: str) -> dict[int, int]:
@@ -132,8 +144,8 @@ def lit_bouchaud(journal: str) -> dict[int, int]:
     return vu
 
 
-def compare(sortie: str, journal: str) -> int:
-    lin = [{int(r, 16): v for r, v in x.items()} for x in json.loads(Path(sortie).read_text())["releves"]]
+def compare(dossier: str, journal: str) -> int:
+    lin = lit_linux(dossier)
     bou, nom = lit_bouchaud(journal), noms()
     if not bou:
         raise SystemExit("aucun BOUCHAUD_AMD_RELEVE dans ce journal")
@@ -151,8 +163,48 @@ def compare(sortie: str, journal: str) -> int:
     return 0
 
 
+def graphique(r: int) -> bool:
+    """GC_BASE, segments 0 et 1 (renoir_ip_offset.h)."""
+    return 0x2000 <= r < 0x4000 or 0xA000 <= r < 0x10000
+
+
+def ecritures(texte: str, motif: str) -> list[tuple[int, int]]:
+    return [(int(r, 16), int(v, 16)) for r, v in re.findall(motif, texte) if graphique(int(r, 16))]
+
+
+def suite(dossier: str, journal: str, en_tete: str) -> int:
+    source = Path(en_tete).read_text()
+    segment = dict(re.findall(r"#define mm(\w+)_BASE_IDX\s+(\d)", source))
+    nom = {BASES[int(segment[n])] + int(v, 16): n for n, v in re.findall(r"#define mm(\w+)\s+0x([0-9a-f]+)", source)
+           if int(segment.get(n, 9)) < 2}
+    lin = ecritures((Path(dossier) / "trace.txt").read_text(errors="replace"),
+                    r"amdgpu_device_wreg: 0x[0-9a-f]+, 0x([0-9a-f]+), 0x([0-9a-f]+)")
+    bou = ecritures(Path(journal).read_text(errors="replace"), r"BOUCHAUD_AMD_ECRIT r=([0-9a-f]+) v=([0-9a-f]+)")
+    if not lin or not bou:
+        raise SystemExit(f"suite vide : linux={len(lin)} bouchaud={len(bou)}")
+    nous: dict[int, list[int]] = {}
+    for r, v in bou:
+        nous.setdefault(r, []).append(v)
+    vus: OrderedDict[int, list[tuple[int, int]]] = OrderedDict()
+    for rang, (r, v) in enumerate(lin):
+        vus.setdefault(r, []).append((rang, v))
+    absents = autres = 0
+    for r, l in vus.items():
+        valeurs = " ".join(f"{v:08x}" for _, v in l[:4]) + (f" (+{len(l) - 4})" if len(l) > 4 else "")
+        if r not in nous:
+            absents += 1
+            print(f"JAMAIS_ECRIT rang={l[0][0]:6} {r:05x} {nom.get(r, '?'):40} linux={valeurs}")
+        elif l[-1][1] != nous[r][-1]:
+            autres += 1
+            print(f"AUTRE_VALEUR rang={l[-1][0]:6} {r:05x} {nom.get(r, '?'):40} linux={l[-1][1]:08x} bouchaud={nous[r][-1]:08x}")
+    for r in sorted(set(nous) - set(vus)):
+        print(f"NOUS_SEULS               {r:05x} {nom.get(r, '?'):40} bouchaud={nous[r][-1]:08x}")
+    print(f"SUITE linux={len(lin)} bouchaud={len(bou)} jamais_ecrits={absents} autres_valeurs={autres}")
+    return 0
+
+
 if __name__ == "__main__":
-    ordres = {"liste": (liste, 1), "linux": (linux, 1), "compare": (compare, 2)}
+    ordres = {"liste": (liste, 1), "recoit": (recoit, 1), "compare": (compare, 2), "suite": (suite, 3)}
     f, n = ordres.get(sys.argv[1] if len(sys.argv) > 1 else "", (None, 0))
     if f is None or len(sys.argv) != 2 + n:
         raise SystemExit(__doc__)
