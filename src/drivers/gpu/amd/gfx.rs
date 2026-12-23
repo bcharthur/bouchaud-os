@@ -222,75 +222,25 @@ mod materiel {
         calcul::etat(g, "apres-remise");
         if revenu { Ok(()) } else { Err("bloc-perdu") }
     }
-    /// Ce que Linux fait sur cette puce avant de lancer l'anneau, geste par geste.
-    /// (Sans `SetGfxCGPG` : l'anneau s'en passe, et le SMU refuse de le recevoir
-    /// deux fois.)
-    #[derive(Clone, Copy, Debug)]
-    struct Depart {
-        /// Le bloc repart de zero (il est neuf au demarrage de la machine).
-        remise: bool,
-        /// `DisableGfxOff`, que Linux n'envoie jamais ici.
-        gfxoff_suspendu: bool,
-        prepare: bool,
-        sonnette: bool,
-        /// Les deux groupes de calcul tournent.
-        deux_groupes: bool,
-        /// La file du noyau est la ou Linux met la sienne.
-        file_linux: bool,
-    }
-    const LINUX: Depart = Depart {
-        remise: true, gfxoff_suspendu: false, prepare: true, sonnette: true, deux_groupes: true, file_linux: true,
-    };
-    impl Depart {
-        fn groupes(self) -> u32 { if self.deux_groupes { 0 } else { 1 << 28 } }
-        fn joue(self, g: Gpu) -> Result<(), &'static str> {
-            triangle::arrete(g);
-            calcul::arrete(g);
-            if self.remise {
-                smu(g, SMU_REMISE_A_ZERO.0, SMU_REMISE_A_ZERO.1)?;
-                if !jusqua(500, || !eteint(g.lit(GC_SEG0 as usize + 4))) {
-                    return Err("bloc-perdu");
-                }
-            }
-            if self.gfxoff_suspendu { smu(g, SMU_GFXOFF_SUSPENDU, 0)?; }
-            regle_hub(g)?;
-            charge_microcodes()?;
-            if self.prepare { triangle::prepare(g); }
-            calcul::demarre_en(g, if self.file_linux { calcul::FILE_LINUX } else { 1 << 2 }, self.groupes())
-        }
-        fn essaie(self, g: Gpu) -> Result<(), &'static str> {
-            let issue = self.joue(g).and_then(|()| triangle::demarre(g, self.sonnette, self.groupes()));
-            crate::serial_println!("BOUCHAUD_AMD_ANNEAU issue={:?} {:?}", issue, self);
-            issue
-        }
-    }
-
+    /// Le bloc repart de zero, puis l'anneau graphique, dans l'ordre releve
+    /// sous Linux sur cette puce. Deux gestes, retires un a un sur la carte,
+    /// l'arretent net : le second groupe de calcul en marche avec notre file, et
+    /// la position annoncee par la sonnette.
     fn anneau(g: Gpu) -> Result<(u32, u32, u64), &'static str> {
-        // Le bloc est neuf si aucune etape n'a ete jouee : le seul instant ou
-        // l'essayer sans remise a zero, comme le micrologiciel l'a laisse.
-        let neuf = *ETAPE.lock() == "jamais-essayee";
-        let mut bon = None;
-        for d in [
-            Depart { remise: false, ..LINUX }, LINUX, Depart { file_linux: false, ..LINUX },
-        ] {
-            if !d.remise && !neuf { continue; }
-            suite::ouvre();
-            let issue = d.essaie(g);
+        suite::ouvre();
+        triangle::arrete(g);
+        remet_a_zero(g)?;
+        ouvre_hub()?;
+        charge_microcodes()?;
+        triangle::prepare(g);
+        calcul::demarre_en(g, calcul::FILE_LINUX, 0)?;
+        let issue = triangle::essaie(g);
+        // Ce que `tools/gpu/registres_gfx.py` compare a Linux.
+        if issue.is_err() {
             suite::annonce();
             releve::annonce(g);
-            if issue.is_ok() { bon = Some(d); break; }
         }
-        let bon = bon.ok_or("anneau-non-lu")?;
-        // L'anneau tourne : retirer un geste a la fois nomme ceux qui comptent.
-        for d in [
-            Depart { remise: true, ..bon }, Depart { gfxoff_suspendu: true, ..bon }, 
-            Depart { prepare: false, ..bon }, Depart { sonnette: false, ..bon }, Depart { deux_groupes: false, file_linux: false, ..bon },
-        ] {
-            let _ = Depart { remise: true, ..d }.essaie(g);
-        }
-        let d = Depart { remise: true, ..bon };
-        d.joue(g)?;
-        triangle::essaie(g, d.groupes())
+        issue
     }
 
     /// Releve une file bloquee : la file seule, puis le bloc entier.
