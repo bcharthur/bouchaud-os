@@ -689,7 +689,10 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
         CHMOD => file::sys_chmod(args[0], args[1] as u32),
         UTIMENSAT => file::sys_utimensat(args[0] as i32, args[1], args[2], args[3] as u32),
         FCHMOD => file::sys_fchmod(args[0] as i32, args[1] as u32),
-        FCHOWN | CHOWN => 0,
+        FCHMODAT => file::sys_fchmodat(args[0] as i32, args[1], args[2] as u32, 0),
+        FCHMODAT2 => file::sys_fchmodat(args[0] as i32, args[1], args[2] as u32, args[3] as u32),
+        FCHOWN | CHOWN | LCHOWN => 0,
+        FCHOWNAT => file::sys_fchownat(args[0] as i32, args[1], args[4] as u32),
         // capget / capset : aucune capacite Linux n'est modelisee ; Node et libuv
         // les interrogent au demarrage. On repond « aucune » plutot que ENOSYS.
         125 => { if args[1] != 0 { crate::kernel::abi::user_write(args[1], &[0u8; 24]); } 0 }
