@@ -183,10 +183,11 @@ fn synchro_attend(c: &Client, a: u64) -> Issue {
 fn cree(c: &Client, a: u64) -> Issue {
     let b = lis(a, 32)?;
     let demande: [u64; 4] = core::array::from_fn(|i| m64(&b, 8 * i));
-    let [octets, aligne, domaines, _] = demande;
+    let [octets, aligne, domaines, drapeaux] = demande;
     // Memoire du processeur, de la carte ou graphique : la meme sur cette puce.
     // Les memoires speciales (GDS, GWS, OA) n'existent pas ici.
-    if octets == 0 || octets > OBJET_MAX || domaines & 7 == 0 || domaines & !7 != 0 || (aligne != 0 && !aligne.is_power_of_two()) || aligne > 1 << 24 {
+    // Bit 10 : memoire chiffree (TMZ), jamais reglee.
+    if octets == 0 || octets > OBJET_MAX || drapeaux & 1 << 10 != 0 || domaines & 7 == 0 || domaines & !7 != 0 || (aligne != 0 && !aligne.is_power_of_two()) || aligne > 1 << 24 {
         return Err(-errno::EINVAL);
     }
     let n = c.cree(octets, aligne, demande).map_err(refus)?;
@@ -281,8 +282,10 @@ fn soumet(c: &Client, a: u64) -> Issue {
         let d = lis(m64(&morceau, 8), 4 * mots)?;
         match m32(&morceau, 0) {
             1 if mots >= 8 => {
-                // L'anneau graphique, et lui seul ; ni moteur constant ni reprise.
-                if m32(&d, 20) != 0 || m32(&d, 24) != 0 || m32(&d, 28) != 0 || m32(&d, 4) & !(2 | 16 | 64) != 0 { return Err(-errno::EINVAL); }
+                // Un seul anneau : le graphique execute aussi le calcul (type 1).
+                // Ni moteur constant ni reprise. Drapeau 8, « ecrire sans invalider » :
+                // notre borne invalide toujours, donc fait plus que demande.
+                if m32(&d, 20) > 1 || m32(&d, 24) != 0 || m32(&d, 28) != 0 || m32(&d, 4) & !(2 | 8 | 16 | 64) != 0 { return Err(-errno::EINVAL); }
                 tampons.push((m64(&d, 8) & ADRESSE, m32(&d, 16)));
             }
             2 if mots >= 2 => note = Some((m32(&d, 0), m32(&d, 4))),
