@@ -925,7 +925,7 @@ int main(void)
 
     prepare_degats();
     uint64_t prochain = 0, complet = 0, rangement = 0;
-    int nb = 0;
+    int nb = 0, repos = 250;
     for (;;) {
         if (fin_demandee) { fprintf(stderr, "XBRIDGE_FERMEE\n"); arrete(); return 0; }
         struct pollfd p[2] = { { gui_fd, POLLIN, 0 }, { xfd, POLLIN, 0 } };
@@ -935,6 +935,11 @@ int main(void)
         if (poll(p, 2, delai) > 0) {
             if (p[1].revents & POLLIN) x_vide();
             if (p[0].revents & POLLIN) pompe();
+            /* Une saisie ou un dessin : le controle entier redevient frequent. */
+            if (x1 || (p[0].revents & POLLIN)) {
+                repos = 250;
+                if (complet > maintenant_ms() + 250) complet = maintenant_ms() + 250;
+            }
         }
         int st;
         if (pid_c > 0 && waitpid(pid_c, &st, WNOHANG) > 0) {
@@ -959,12 +964,15 @@ int main(void)
             ouverte = 0; complet = 0;
         }
         /* Le curseur X et les ecritures directes ne produisent pas
-           toujours un evenement. Resynchroniser aussi au repos. */
+           toujours un evenement. Resynchroniser aussi au repos, de moins en
+           moins souvent tant que rien ne change : comparer tout l'ecran quatre
+           fois par seconde occupait le processeur pour rien. */
         date = maintenant_ms();
         int change;
         if (date >= complet) {
             change = recopie();
-            complet = date + (ev_degat < 0 ? 33 : 250);
+            repos = change ? 250 : repos < 2000 ? repos * 2 : 2000;
+            complet = date + (ev_degat < 0 ? 33 : repos);
         } else if (x1 && date >= prochain) {
             change = recopie_zone(x0, y0, x1, y1);
         } else continue;
