@@ -72,6 +72,32 @@ CORRECTIFS = {
 
     // Fatal errors in decoding the media data that occur after"""),
     ],
+    # Entre deux Clusters, seuls Cues et Chapters s'ignoraient : tout autre element
+    # annexe (Tags, Void...) faisait refuser le segment. Releve sur une video YouTube
+    # issue d'un direct : un segment d'image sur deux perdu. Un element coupe rend la
+    # position, sinon ses premiers octets seraient jetes.
+    "WebMByteStreamParser.cpp": [
+        ("""            if (!first_is_one_of(element_id, CUES_ID, CHAPTERS_ELEMENT_ID)) {
+                TRY(cursor.seek(position_before, SeekMode::SetPosition));
+                break;
+            }
+
+            TRY(streamer.read_unknown_element());
+""", """            // """ + MARQUEUR + """ : SeekHead, Tags, Attachments, Void et CRC-32 aussi.
+            if (!first_is_one_of(element_id, CUES_ID, CHAPTERS_ELEMENT_ID, 0x114D9B74u, 0x1254C367u, 0x1941A469u, 0xECu, 0xBFu)) {
+                if (!first_is_one_of(element_id, EBML_MASTER_ELEMENT_ID, CLUSTER_ELEMENT_ID))
+                    warnln("[LB:MEDIA] element WebM inattendu : {:#x}", element_id);
+                TRY(cursor.seek(position_before, SeekMode::SetPosition));
+                break;
+            }
+
+            auto saute = streamer.read_unknown_element();
+            if (saute.is_error()) {
+                TRY(cursor.seek(position_before, SeekMode::SetPosition));
+                return saute.release_error();
+            }
+"""),
+    ],
     "SourceBuffer.cpp": [
         ("""            return make<WebMByteStreamParser>();
 """, """            return make<WebMByteStreamParser>();
