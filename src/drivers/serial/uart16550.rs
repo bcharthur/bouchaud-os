@@ -225,6 +225,11 @@ fn write_lot(octets: &[u8]) {
         if masquees {
             crate::arch::x86_64::smp::sert_shootdowns_en_attente();
         }
+        // Reveille apres que la panique a repris le jeton : le port n'est plus a
+        // ce coeur, il se tait au lot suivant.
+        if EN_PANIQUE.load(Ordering::Relaxed) && jeton_repris() {
+            return;
+        }
         if !sonde::attend_thre(100_001, transmit_empty) {
             // La trace contient le lot entier. Le bilan distingue les octets
             // que le port bloqué n'a pas pu accepter.
@@ -580,7 +585,21 @@ pub fn passe_en_panique() {
         }
         core::hint::spin_loop();
     }
+    // Pris de force s'il le faut, et garde : rendu par le detenteur a son
+    // reveil, il passait a un troisieme coeur, qui melait ses lignes a celles-ci.
+    EMISSION.store(moi, Ordering::SeqCst);
     vide_console_entiere();
+}
+
+fn jeton_repris() -> bool {
+    !panique_ici() && EMISSION.load(Ordering::SeqCst) == PANIQUE_COEUR.load(Ordering::SeqCst)
+}
+
+/// Rend le jeton pris par CE coeur, sauf si la panique l'a repris entre-temps.
+/// L'appelant ne peut pas changer de coeur (preemption ou interruptions coupees).
+fn rend_jeton() {
+    let moi = crate::arch::x86_64::smp::cpu_index() + 1;
+    let _ = EMISSION.compare_exchange(moi, 0, Ordering::Release, Ordering::Relaxed);
 }
 
 /// Vide, sous le jeton, les lignes differees de tous les coeurs (fin
@@ -684,7 +703,7 @@ pub fn banc_detenteur_suspendu(duree_ms: u64) -> bool {
     };
     ecris_octets(&ligne[..n]);
     EMISSIONS_FAITES.fetch_add(1, Ordering::Relaxed);
-    EMISSION.store(0, Ordering::Release);
+    rend_jeton();
     if ouvertes {
         x86_64::instructions::interrupts::enable();
     }
@@ -1169,7 +1188,7 @@ fn sous_jeton(octets: &[u8]) {
                 }
                 EMISSIONS_FAITES.fetch_add(1, Ordering::Relaxed);
             }
-            EMISSION.store(0, Ordering::Release);
+            rend_jeton();
         }
         // BOUCHAUD_SERIE_JAMAIS_SANS_JETON_V1 : sans le jeton -- borne d'un
         // contexte masque, renoncement d'un appelant interruptible, ou
@@ -2137,7 +2156,7 @@ fn vide_un_morceau() -> Vidange {
     VIDANGE_EN_COURS.store(0, Ordering::SeqCst);
     // Progres vu des emetteurs synchrones : le jeton a ete rendu.
     EMISSIONS_FAITES.fetch_add(1, Ordering::Relaxed);
-    EMISSION.store(0, Ordering::Release);
+    rend_jeton();
     crate::kernel::scheduler::preempt::enable();
     if fait { Vidange::Emise } else { Vidange::Rien }
 }
@@ -2156,6 +2175,13 @@ fn avance_tete(budget: usize, maintenant: u64) -> Option<bool> {
     let a = de.saturating_add(budget).min(n);
     CONSOLE.lis(t, de, a, ecris_octets_sans_prefixe);
     CONSOLE_TRAVAIL_EMIS.fetch_add(1, Ordering::Relaxed);
+    // Un emetteur suspendu plus longtemps que l'attente de `passe_en_panique`
+    // (coeur virtuel prete) se reveille quand le coeur qui panique vide deja
+    // l'anneau. La tete n'est plus a lui : y toucher amputait la ligne suivante
+    // (CI, rafale 1960/2000).
+    if EN_PANIQUE.load(Ordering::SeqCst) && !panique_ici() {
+        return Some(true);
+    }
     if a < n {
         CONSOLE_ENTAME.store(a, Ordering::Relaxed);
         return Some(false);
