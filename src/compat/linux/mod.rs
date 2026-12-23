@@ -606,6 +606,7 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
         FSTATFS => file::sys_fstatfs(args[0] as i32, args[1]),
         TRUNCATE => file::sys_truncate(args[0], args[1]),
         FTRUNCATE => file::sys_ftruncate(args[0] as i32, args[1] as usize),
+        FALLOCATE => file::sys_fallocate(args[0] as i32, args[1] as u32, args[2] as i64, args[3] as i64),
         DUP => file::sys_dup(args[0] as i32),
         DUP2 => file::sys_dup2(args[0] as i32, args[1] as i32),
         // P17_POSIX_DUP3_FLAGS

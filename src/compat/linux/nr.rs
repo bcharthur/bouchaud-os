@@ -54,6 +54,7 @@ pub const FSYNC: u64 = 74;
 pub const FDATASYNC: u64 = 75;
 pub const TRUNCATE: u64 = 76;
 pub const FTRUNCATE: u64 = 77;
+pub const FALLOCATE: u64 = 285;
 pub const GETDENTS: u64 = 78;
 pub const GETCWD: u64 = 79;
 pub const CHDIR: u64 = 80;
@@ -259,6 +260,7 @@ pub fn name(number: u64) -> &'static str {
         FCNTL => "fcntl",
         TRUNCATE => "truncate",
         FTRUNCATE => "ftruncate",
+        FALLOCATE => "fallocate",
         FSYNC => "fsync",
         FDATASYNC => "fdatasync",
         GETDENTS64 => "getdents64",

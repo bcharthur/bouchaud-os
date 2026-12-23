@@ -14,6 +14,7 @@
 # sysv-shm-probe.c (SYSV_SHM_PROBE_OK : memoire partagee System V, SO_PEERCRED ; meme sonde sous Linux),
 # modes-probe.c (MODES_PROBE_OK : fchmodat, fchmodat2, fchownat ; meme sonde sous Linux),
 # voisins-udp-probe.c (VOISINS_UDP_PROBE_OK : les datagrammes tires par un voisin arrivent a leur prise),
+# fallocate-probe.c (FALLOCATE_PROBE_OK : fallocate, sans promesse fausse ; meme sonde sous Linux),
 # select-probe.c (SELECT_PROBE_OK : select, pselect6, champs de /proc/<pid>/stat).
 # Code 0 si MARQUE_OK est emis sans faute noyau. BO_QEMU_KVM=1 impose KVM.
 # copie-probe.c (COPIE_PROBE_OK, SONDE_ENTRE="cp /tmp/a /tmp/b" : copie d un gros fichier par le shell),
