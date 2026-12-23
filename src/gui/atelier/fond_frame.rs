@@ -109,7 +109,7 @@ pub fn ligne(x0: usize, y: usize, sortie: &mut [u32], verre: bool, soie: impl Fn
     if t < 256 { soie(sortie); }
     let [a, b] = &mut s.rangs;
     if verre {
-        floue(client.surface.largeur, h, x0, y, sortie, [a, b], t, |q, r| lit(h + q / 4, q % 4 * r.len(), r));
+        floue(client.surface.largeur, h, x0, y, sortie, [a, b], t, |q, x, r| lit(h + q / 4, q % 4 * (client.surface.largeur / 4) + x, r));
     } else {
         a.resize(sortie.len(), 0);
         lit(y, x0, a);
@@ -118,8 +118,9 @@ pub fn ligne(x0: usize, y: usize, sortie: &mut [u32], verre: bool, soie: impl Fn
     true
 }
 
-/// Le quart floute, agrandi en douceur. `lit(q, r)` : le rang `q` du quart.
-fn floue(l: usize, h: usize, x0: usize, y: usize, sortie: &mut [u32], [a, b]: [&mut Vec<u32>; 2], t: u32, lit: impl Fn(usize, &mut [u32])) {
+/// Le quart floute, agrandi en douceur. `lit(q, x, r)` : le rang `q` du quart, des `x`.
+fn floue(l: usize, h: usize, x0: usize, y: usize, sortie: &mut [u32], [a, b]: [&mut Vec<u32>; 2], t: u32, lit: impl Fn(usize, usize, &mut [u32])) {
+    if sortie.is_empty() { return; }
     let (ql, qh) = (l / 4, h / 4);
     // Le centre du pixel, en huitiemes de pixel du quart.
     let place = |v: usize, n: usize| {
@@ -127,13 +128,15 @@ fn floue(l: usize, h: usize, x0: usize, y: usize, sortie: &mut [u32], [a, b]: [&
         ((v / 8).min(n - 1), (v / 8 + 1).min(n - 1), (v % 8) as u32 * 32)
     };
     let (q0, q1, fy) = place(y, qh);
-    a.resize(ql, 0);
-    b.resize(ql, 0);
-    lit(q0, a);
-    lit(q1, b);
+    let debut = place(x0, ql).0;
+    let n = place(x0 + sortie.len() - 1, ql).1 + 1 - debut;
+    a.resize(n, 0);
+    b.resize(n, 0);
+    lit(q0, debut, a);
+    lit(q1, debut, b);
     for (p, n) in a.iter_mut().zip(b.iter()) { *p = mix(*p, *n, fy); }
     for (i, p) in sortie.iter_mut().enumerate() {
         let (g, d, fx) = place(x0 + i, ql);
-        *p = mix(*p, mix(a[g], a[d], fx), t);
+        *p = mix(*p, mix(a[g - debut], a[d - debut], fx), t);
     }
 }
