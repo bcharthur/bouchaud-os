@@ -247,6 +247,8 @@ class Lecteur:
             self.obs.glisse(self.bureau, *map(int, reste.split(",")))
         elif nom == "touche":
             self.obs.combinaison(self.bureau, reste)
+        elif nom == "fenetre":
+            self.obs.exige_fenetre(self.bureau, reste)
         elif nom == "texte":
             self.obs.texte(self.bureau, reste)
         elif nom == "pause":

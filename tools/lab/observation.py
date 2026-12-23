@@ -22,6 +22,20 @@ class UtilisateurActif(RuntimeError):
     """L'utilisateur se sert de la machine : le pilotage lui laisse la main."""
 
 
+class MauvaiseFenetre(RuntimeError):
+    """La fenetre qui recoit le clavier n'est pas celle qu'on vise."""
+
+
+def exige_fenetre(client, attendue: str) -> None:
+    """Rien ne part au clavier si `attendue` n'est pas dans le titre actif."""
+    time.sleep(0.6)  # le bureau publie ses fenetres toutes les 500 ms
+    etat = ordre(client, "ecran etat")
+    if "fenetre" not in etat:
+        raise MauvaiseFenetre("ce noyau ne dit pas quelle fenetre est active")
+    if not attendue or attendue.lower() not in etat["fenetre"].lower():
+        raise MauvaiseFenetre(f"active : {etat['fenetre']!r}, visee : {attendue!r}")
+
+
 def ordre(client, nom: str, **champs) -> dict:
     if hasattr(client, "ordre"):  # le relais du direct (direct.py)
         r = client.ordre({"cmd": nom, **champs})
@@ -86,6 +100,8 @@ def ecrit_png(chemin: Path, l: int, h: int, rvb: bytes) -> None:
 def capture(client, chemin: Path, echelle: int = 2) -> dict:
     """Une capture du bureau en PNG ; rend ses mesures."""
     t0 = time.monotonic()
+    # Un echec ne doit pas laisser l'image d'avant passer pour celle-ci.
+    chemin.unlink(missing_ok=True)
     voulue = ordre(client, "ecran capture", echelle=echelle)["sequence"]
     while True:
         etat = ordre(client, "ecran etat")
@@ -181,11 +197,16 @@ def combinaison(client, noms: str) -> None:
             _octets(client, codes, True)
 
 
-def texte(client, chaine: str) -> None:
+def texte(client, chaine: str, fenetre: str | None = None) -> None:
+    """Saisit `chaine` ; avec `fenetre`, seulement si elle est active. Une
+    fenetre peut avoir plusieurs zones de saisie (editeur et terminal d'un
+    IDE) : capturer avant d'envoyer « entree »."""
     # Verifier avant de taper : une ligne tronquee pourrait etre executee.
     for c in chaine:
         if c not in CARACTERES and c not in ALTGR:
             raise ValueError(f"caractere non saisissable : {c!r}")
+    if fenetre is not None:
+        exige_fenetre(client, fenetre)
     for c in chaine:
         sc, maj = CARACTERES.get(c) or (ALTGR[c], False)
         modificateur = [0xE0, 0x38] if c in ALTGR else [0x2A] if maj else None

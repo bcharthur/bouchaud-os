@@ -282,6 +282,9 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
                 seq, l, h, octets, prise, encodage, crate::drivers::gfx::width(),
                 crate::drivers::gfx::height(), x, y, crate::drivers::mouse::buttons(),
                 crate::kernel::timer::monotonic_ms());
+            // Ce qui recoit le clavier, et l'image qui tourne vraiment.
+            chaine_json(t, "fenetre", crate::gui::fenetres_publiees::titre_actif().as_deref().unwrap_or(""), 96);
+            chaine_json(t, "build", crate::kernel::blackbox::BUILD_COMMIT, 48);
             true
         }
         Commande::EcranLit { start, combien } => {
