@@ -26,6 +26,9 @@ concurrency:
 
 jobs:
   plan:
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -48,6 +51,7 @@ jobs:
       - id: plan
         name: Établir le plan de qualification
         env:
+          GH_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           TEST_SHA: ${{ github.sha }}
           MANUAL_FABRIC: ${{ inputs.fabric }}
@@ -59,7 +63,7 @@ jobs:
           [ "$(git rev-parse HEAD)" = "$TEST_SHA" ]
           if [[ "$PROOF_REF" != refs/tags/ci-fabric/* ]] && [ -z "$MANUAL_FABRIC" ]; then
             if git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
-              python3 tools/ci/classify_changes.py --base "$BASE_SHA" --head "$TEST_SHA"
+              python3 tools/ci/classify_changes.py --base "$BASE_SHA" --head "$TEST_SHA" --main-depuis-vert bouchaud-ci.yml
             else
               python3 tools/ci/classify_changes.py --head "$TEST_SHA" --all
             fi

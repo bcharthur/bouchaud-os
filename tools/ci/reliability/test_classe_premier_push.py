@@ -5,7 +5,9 @@ retombait sur `head^` : une serie [noyau, documentation] etait classee
 « documentation seule » et la compilation sautee. Ce test rejoue ce cas dans un
 depot git temporaire.
 """
+import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -59,6 +61,50 @@ class PremierPush(unittest.TestCase):
     def test_push_suivant_classe_son_delta(self):
         # Push suivant : `before` est l'ancienne tete, seul le commit doc change.
         r = self.classe(git(self.d, "rev-parse", "HEAD^"))
+        self.assertEqual(r["docs_only"], "true", r)
+
+
+class MainSansTrou(unittest.TestCase):
+    """BOUCHAUD_CI_MAIN_SANS_TROU_V1 : deux fusions rapprochees, la premiere annulee."""
+
+    setUp = PremierPush.setUp
+
+    def classe(self, vert=None, conclusion="success", panne=False, evenement="push"):
+        git(self.d, "checkout", "-q", "-B", "main", "claude/serie")
+        outils = Path(self.d) / "outils"
+        outils.mkdir()
+        reponse = outils / "reponse.json"
+        runs = [{"head_sha": vert, "conclusion": conclusion}] if vert else []
+        reponse.write_text(json.dumps({"workflow_runs": runs}))
+        gh = outils / "gh"
+        gh.write_text("#!/bin/sh\nexit 1\n" if panne else f"#!/bin/sh\ncat '{reponse}'\n")
+        gh.chmod(0o755)
+        sortie = Path(self.d) / "sortie"
+        sortie.write_text("")
+        env = dict(os.environ, GITHUB_OUTPUT=str(sortie), GITHUB_EVENT_NAME=evenement, GITHUB_REF="refs/heads/main",
+                   GITHUB_REPOSITORY="a/b", PATH=f"{outils}:{os.environ['PATH']}")
+        subprocess.run([sys.executable, str(CLASSE), "--base", git(self.d, "rev-parse", "HEAD^"), "--head", "HEAD",
+                        "--main-depuis-vert", "x.yml"], cwd=self.d, check=True, capture_output=True, env=env)
+        return dict(l.split("=", 1) for l in sortie.read_text().split("\n") if "=" in l)
+
+    def test_la_fusion_annulee_est_rattrapee(self):
+        r = self.classe(vert=git(self.d, "rev-parse", "HEAD~2"))
+        self.assertEqual((r["kernel"], r["userland"]), ("true", "false"), r)
+
+    def test_le_delta_seul_si_le_precedent_est_vert(self):
+        r = self.classe(vert=git(self.d, "rev-parse", "HEAD^"))
+        self.assertEqual((r["kernel"], r["docs_only"]), ("false", "true"), r)
+
+    def test_sans_vert_connu_tout_est_joue(self):
+        for cas in ({}, {"panne": True}, {"vert": "1" * 40},
+                    {"vert": git(self.d, "rev-parse", "HEAD^"), "conclusion": "cancelled"}):
+            with self.subTest(cas=cas):
+                r = self.classe(**cas)
+                self.assertEqual((r["kernel"], r["userland"]), ("true", "true"), r)
+                shutil.rmtree(Path(self.d) / "outils")
+
+    def test_une_pr_garde_sa_base(self):
+        r = self.classe(panne=True, evenement="pull_request")
         self.assertEqual(r["docs_only"], "true", r)
 
 
