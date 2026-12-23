@@ -53,6 +53,7 @@ ORDRE = [
     "prepare-skia-init.py",
     "prepare-video-rapide.py",
     "prepare-son-mp4.py",
+    "prepare-mse-retrait.py",
     "prepare-fluidite.py",
     "prepare-peinture-blocs.py",
     "prepare-langue-blocage.py",
