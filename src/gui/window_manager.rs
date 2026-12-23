@@ -1995,6 +1995,7 @@ fn boucle() {
                         // SDL des applications du terminal doit dessiner dans Xvfb.
                         String::from("SDL_VIDEODRIVER=x11"),
                         String::from("SDL_RENDER_DRIVER=software"),
+                        String::from("BO_XBRIDGE_NOM=RustRover"),
                         String::from("BO_XBRIDGE_CMD=/usr/lib/jvm/java-25-openjdk/bin/java -Xshare:off -Xmx1g -Djava.awt.headless=false -Dsun.java2d.opengl=false @/rustrover.args"),
                     ];
                     if lance_application_zone_env(&mut wins, home, &mut degats, CHEMIN_XBRIDGE,
@@ -2016,8 +2017,8 @@ fn boucle() {
             sale = true;
         } else if let Some(cmd) = demande_x11 {
             if cmd.starts_with("/usr/bin/") && !cmd.contains("..") && !cmd.contains(' ') {
-                let nom = alloc::string::String::from(cmd.rsplit('/').next().unwrap_or("logiciel"));
-                let env = [alloc::format!("BO_XBRIDGE_CMD={}", cmd)];
+                let nom = nom_affiche(&cmd);
+                let env = [alloc::format!("BO_XBRIDGE_CMD={}", cmd), alloc::format!("BO_XBRIDGE_NOM={}", nom)];
                 lance_application_zone_env(&mut wins, home, &mut degats, CHEMIN_XBRIDGE, &nom, (800, 540), &env);
                 sale = true;
             } else {
@@ -3578,6 +3579,18 @@ fn lance_application_zone_env(wins: &mut Vec<Win>, cwd: usize, degats: &mut Dega
         }
     }
     true
+}
+
+/// `/usr/bin/app-putty` s'affiche « Putty » ; un nom qui porte deja une capitale
+/// (`mGBA`) reste tel quel.
+fn nom_affiche(commande: &str) -> String {
+    let nom = commande.rsplit('/').next().unwrap_or(commande);
+    let nom = nom.strip_prefix("app-").unwrap_or(nom);
+    if nom.bytes().any(|c| c.is_ascii_uppercase()) {
+        return String::from(nom);
+    }
+    let mut lettres = nom.chars();
+    lettres.next().map_or_else(String::new, |c| c.to_uppercase().chain(lettres).collect())
 }
 
 /// DOOM: autre application ring3, independante du navigateur et du service.
