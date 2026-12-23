@@ -43,6 +43,7 @@ pub mod lanceur;
 pub mod recherche;
 pub mod menu_fenetre;
 pub mod matiere;
+pub mod composants;
 pub mod assets;
 pub mod echelle;
 pub mod centre;

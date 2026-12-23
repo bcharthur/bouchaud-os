@@ -3500,7 +3500,7 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
     let ring3 = match kind {
         window::KIND_LOGICIELS => Some((CHEMIN_LOGICIELS, "Logiciels", (640, 440))),
         window::KIND_NOTES => Some((CHEMIN_NOTES, "Bouchaud Notes", ZONE_NOTES)),
-        window::KIND_JOURNAL => Some((CHEMIN_JOURNAL, "Journal \u{2014} TOUT", ZONE_JOURNAL)),
+        window::KIND_JOURNAL => Some((CHEMIN_JOURNAL, "Journal", ZONE_JOURNAL)),
         window::KIND_TACHES => Some((CHEMIN_TACHES, "Gestionnaire de tâches", (760, 480))),
         window::KIND_OSI => Some((CHEMIN_OSI, "Tableau OSI", (1080, 700))),
         window::KIND_MONITEUR => Some((CHEMIN_MONITEUR, "Moniteur système", (760, 540))),

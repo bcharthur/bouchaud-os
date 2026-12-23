@@ -36,7 +36,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "atelier.h"
+#include "composants.h"
 
 #define BO_MAGIC 0x55474F42u
 #define BO_VERSION 1u
@@ -127,7 +127,7 @@ static void sauve(void)
 {
     int fd = open(chemin, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) {
-        snprintf(statut, sizeof statut, "ECHEC sauvegarde : ouverture (errno %d)", errno);
+        snprintf(statut, sizeof statut, "Enregistrement impossible : ouverture (errno %d)", errno);
         return;
     }
     size_t ecrit = 0;
@@ -139,17 +139,17 @@ static void sauve(void)
     int f = fsync(fd);
     int c = close(fd);
     if (ecrit != taille || c != 0) {
-        snprintf(statut, sizeof statut, "ECHEC sauvegarde : ecriture incomplete");
+        snprintf(statut, sizeof statut, "Enregistrement impossible : écriture incomplète");
         return;
     }
     /* Un fichier volatile est bien sauvegarde ; un fichier persistant ne
      * l'est qu'une fois la transaction disque confirmee. */
     sale = durable && f != 0;
     if (durable)
-        snprintf(statut, sizeof statut, f == 0 ? "Enregistre sur disque : %s"
+        snprintf(statut, sizeof statut, f == 0 ? "Enregistré sur le disque : %s"
                  : "Écrit en mémoire, disque NON confirmé : %s", nom_fichier());
     else
-        snprintf(statut, sizeof statut, "Enregistre (RAMFS, non persistant) : %s", nom_fichier());
+        snprintf(statut, sizeof statut, "Enregistré en mémoire, perdu au redémarrage : %s", nom_fichier());
     fprintf(stderr, "NOTES_GUI_SAUVE fichier=%s octets=%zu durable=%d fsync=%d\n",
             chemin, taille, durable, f);
 }
@@ -228,7 +228,7 @@ static void touche(uint32_t code, uint32_t u)
     case T_FONCTION:
         if (u == 2) sauve();
         else if (u == 3) {
-            if (sale) snprintf(statut, sizeof statut, "Modifications non sauvegardees : F2 avant F3");
+            if (sale) snprintf(statut, sizeof statut, "Enregistrez vos modifications avant de recharger");
             else recharge();
         }
         break;
@@ -277,33 +277,35 @@ static void ecrit(const struct atelier_police *p, int x, int y, const char *s, s
     atelier_texte_n(p, surf, stride, vw, vh, x, y, s, n, c, gras, x_max);
 }
 
+static struct at_toile toile(void) { return (struct at_toile){ surf, stride, (int)vw, (int)vh }; }
+
 static uint32_t zone_max(void) { uint32_t m = vh > 92 ? (vh - 92) / HAUTEUR_LIGNE : 0; return m < LIGNES_VISIBLES ? m : LIGNES_VISIBLES; }
 
 static void dessine(void)
 {
     if (vw < 40 || vh < 90) return;
-    boite(0, 0, vw, vh, 0x101827);
-    boite(0, 0, vw, 46, 0x1c2a3d);
-    boite(10, 8, 105, 30, 0x2463b8);
-    boite(120, 8, 125, 30, 0x33465e);
-    ecrit(&p13, 18, 15, "F2  Sauver", 10, 0xffffff, 1, (int)vw);
-    ecrit(&p13, 130, 15, "F3  Recharger", 13, 0xffffff, 1, (int)vw);
-    const char *marque = sale ? "NON SAUVE" : durable ? "PERSIST" : "RAMFS";
-    ecrit(&p12, 255, 16, marque, strlen(marque), 0xf7c569, 1, (int)vw);
+    const struct at_toile t = toile();
+    at_debut();
+    boite(0, 0, vw, vh, AT_CONTENU);
+    at_barre(&t, 0, 46, 0);
+    at_bouton(&t, &p13, 10, 8, 105, 30, "Enregistrer", sale ? AT_PRINCIPAL : AT_NORMAL);
+    at_bouton(&t, &p13, 120, 8, 125, 30, "Recharger", sale ? AT_INACTIF : AT_NORMAL);
+    at_etat(&t, &p12, 257, 13, sale ? "Modifié" : durable ? "Sur le disque" : "En mémoire",
+            sale ? AT_ALERTE : durable ? AT_SUCCES : AT_DOUCE);
 
     uint32_t y = 53, max = zone_max();
     size_t debut = 0, row = 0;
     for (;;) {
         size_t fin = fin_ligne(debut);
         if (row >= defilement && row < defilement + max) {
-            char num[8];
-            snprintf(num, sizeof num, "%03zu", row + 1);
-            ecrit(&p12, 12, (int)y, num, strlen(num), 0x71849d, 0, (int)vw);
+            char num[24];
+            snprintf(num, sizeof num, "%zu", row + 1);
+            ecrit(&p12, 44 - atelier_largeur(&p12, num), (int)y + 1, num, strlen(num), AT_TENUE, 0, (int)vw);
             int x_max = vw > 20 ? (int)vw - 20 : 0;
-            ecrit(&p14, 62, (int)y, texte + debut, fin - debut, 0xe2e8f0, 0, x_max);
+            ecrit(&p14, 62, (int)y, texte + debut, fin - debut, AT_ENCRE, 0, x_max);
             if (curseur >= debut && curseur <= fin) {
                 int cx = 62 + atelier_largeur_n(&p14, texte + debut, curseur - debut);
-                if (cx < (int)vw - 3) boite((uint32_t)cx, y, 2, 17, 0x67e8f9);
+                if (cx < (int)vw - 3) boite((uint32_t)cx, y, 2, 17, AT_ACCENT);
             }
             y += HAUTEUR_LIGNE;
         }
@@ -312,13 +314,13 @@ static void dessine(void)
         row++;
     }
     uint32_t pied = vh - 30;
-    boite(0, pied, vw, 30, 0x1c2a3d);
-    ecrit(&p12, 10, (int)pied + 7, statut, strlen(statut), 0xf7c569, 0, (int)vw - 14);
+    at_barre(&t, (int)pied, 30, 1);
+    ecrit(&p12, 10, (int)pied + 7, statut, strlen(statut), AT_DOUCE, 0, (int)vw - 14);
 
-    uint8_t t[24];
-    put32(t, 1); put32(t + 4, 0); put32(t + 8, 0); put32(t + 12, 0);
-    put32(t + 16, vw); put32(t + 20, vh);
-    envoie(BO_GUI_FRAME, t, 24);
+    uint8_t f[24];
+    put32(f, 1); put32(f + 4, 0); put32(f + 8, 0); put32(f + 12, 0);
+    put32(f + 16, vw); put32(f + 20, vh);
+    envoie(BO_GUI_FRAME, f, 24);
 }
 
 /* Clic dans le texte : la ligne sous le pointeur, puis la colonne. */
@@ -347,7 +349,7 @@ static void clic(int x, int y)
     if (y >= 8 && y <= 45) {
         if (x >= 10 && x < 115) sauve();
         else if (x >= 120 && x < 245) {
-            if (sale) snprintf(statut, sizeof statut, "F2 pour sauvegarder avant de recharger");
+            if (sale) snprintf(statut, sizeof statut, "Enregistrez vos modifications avant de recharger");
             else recharge();
         }
         return;
@@ -390,6 +392,7 @@ static int pompe(void)
             int32_t x = (int32_t)get32(c + 4), y = (int32_t)get32(c + 8);
             uint32_t b = get32(c + 12);
             if ((b & 1) && !(boutons_prec & 1) && x >= 0 && y >= 0) { clic(x, y); redessine = 1; }
+            if (at_survol(x, y)) redessine = 1;
             boutons_prec = b;
         }
         if (genre == BO_GUI_CONFIGURE && len >= 16) {

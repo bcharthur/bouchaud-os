@@ -39,6 +39,7 @@
 //! prend des millisecondes et bloquerait toute publication -- la carte
 //! reseau, le navigateur, l'ordonnanceur -- au rythme de l'affichage.
 
+use crate::gui::atelier::{composants as c, reglages};
 use crate::gui::{framebuffer as fb, services};
 use crate::kernel::services::registre::{self, Entree, Etat, Genre, Kpi};
 use crate::kernel::services::vue::{self, Ligne, Replies, TIRET};
@@ -46,11 +47,11 @@ use alloc::format;
 use alloc::string::String;
 
 /// Hauteur de la barre de resume et d'action.
-const BARRE_H: usize = 34;
+const BARRE_H: usize = c::BARRE_H;
 /// Hauteur d'une ligne de l'arbre.
-const LIGNE_H: usize = 18;
+const LIGNE_H: usize = 22;
 /// Hauteur de l'en-tete de colonnes.
-const ENTETE_H: usize = 20;
+const ENTETE_H: usize = 24;
 /// Largeur a partir de laquelle le detail tient a DROITE de l'arbre.
 ///
 /// En dessous, il passe en bas : un panneau de trois cents pixels ampute un
@@ -60,18 +61,6 @@ const LARGEUR_DETAIL_A_DROITE: usize = 1100;
 const DETAIL_W: usize = 340;
 /// Hauteur du panneau de detail quand il est en bas.
 const DETAIL_H: usize = 170;
-
-const FOND: u32 = 0x111827;
-const FOND_ENTETE: u32 = 0x1b2436;
-const FOND_ALTERNE: u32 = 0x161e2e;
-const FOND_SELECTION: u32 = 0x24405e;
-const FOND_NOEUD: u32 = 0x18212f;
-const TRAIT: u32 = 0x243044;
-const ENCRE: u32 = 0xeff3f8;
-const ENCRE_DOUCE: u32 = 0xc7d0dd;
-const ENCRE_FAIBLE: u32 = 0x8a94a6;
-const ENCRE_ETEINTE: u32 = 0x4b5563;
-const CHEVRON: u32 = 0x67d5e8;
 
 /// L'etat de la vue, garde entre deux peintures.
 ///
@@ -258,8 +247,8 @@ fn duree(us: u64) -> String {
 /// « N/A » repete cent fois : il s'ecrit en gris eteint et se laisse oublier.
 fn cellule(valeur: Option<String>) -> (String, u32) {
     match valeur {
-        Some(v) => (v, ENCRE_DOUCE),
-        None => (String::from(TIRET), ENCRE_ETEINTE),
+        Some(v) => (v, reglages::palette().encre_douce),
+        None => (String::from(TIRET), reglages::palette().encre_tenue),
     }
 }
 
@@ -307,7 +296,7 @@ fn action_de(id: &str) -> Option<(&'static str, bool)> {
         return None;
     }
     if services::racine() == 0 {
-        Some(("Demarrer Ladybird", true))
+        Some(("Démarrer Ladybird", true))
     } else {
         Some(("Arrêter Ladybird", false))
     }
@@ -395,7 +384,7 @@ pub(crate) fn click(x: i32, y: i32) {
 // ---------------------------------------------------------------------------
 
 pub(crate) fn draw(bx: usize, by: usize, bw: usize, bh: usize) {
-    fb::fill_rect_rgb(bx, by, bw, bh, FOND);
+    fb::fill_rect_rgb(bx, by, bw, bh, reglages::palette().contenu);
 
     let mut etat = ETAT.lock();
 
@@ -457,16 +446,14 @@ pub(crate) fn draw(bx: usize, by: usize, bw: usize, bh: usize) {
 /// La barre du haut : ce que la pile vaut en une ligne, et l'action du
 /// moment.
 fn peins_la_barre(bx: usize, by: usize, bw: usize, etat: &mut EtatVue) {
-    fb::fill_rect_rgb(bx, by, bw, BARRE_H, FOND_ENTETE);
-    fb::fill_rect_rgb(bx, by + BARRE_H - 1, bw, 1, TRAIT);
+    c::barre(bx, by, bw, BARRE_H, false);
 
-    let c = crate::kernel::services::compteurs();
-    let resume = format!("{} services", c.enregistres);
-    texte(bx + 8, by + 9, &resume, ENCRE, true);
+    let resume = format!("{} services", crate::kernel::services::compteurs().enregistres);
+    texte(bx + 14, by + 14, &resume, reglages::palette().encre, true);
 
     // LE VERDICT, EN TETE. C'est la question qu'on pose en ouvrant la
     // fenetre ; elle ne doit pas obliger a parcourir soixante lignes.
-    let mut x = bx + 8 + 96;
+    let mut x = bx + 14 + 100;
     if let Some((id, pire, raison, _)) = crate::kernel::services::pire() {
         let verdict = format!(
             "{} : {}{}",
@@ -478,9 +465,9 @@ fn peins_la_barre(bx: usize, by: usize, bw: usize, etat: &mut EtatVue) {
                 format!(" ({})", raison.texte())
             },
         );
-        texte(x, by + 9, &verdict, vue::couleur_etat(pire), true);
+        texte(x, by + 14, &verdict, vue::couleur_etat(pire), true);
     } else {
-        texte(x, by + 9, "rien de degrade", ENCRE_FAIBLE, false);
+        texte(x, by + 14, "Tout fonctionne", c::SUCCES, false);
     }
 
     // L'action contextuelle, a droite, et seulement si la selection en a une.
@@ -489,9 +476,8 @@ fn peins_la_barre(bx: usize, by: usize, bw: usize, etat: &mut EtatVue) {
         if let Some((libelle, demarrer)) = action_de(etat.selection.texte()) {
             let largeur = 150usize;
             x = bx + bw.saturating_sub(largeur + 10);
-            let fond = if demarrer { 0x2563eb } else { 0x334155 };
-            fb::fill_rect_rgb(x, by + 5, largeur, BARRE_H - 11, fond);
-            texte(x + 12, by + 9, libelle, ENCRE, true);
+            c::bouton(x, by + (BARRE_H - c::BOUTON_H) / 2, largeur, c::BOUTON_H, libelle,
+                if demarrer { c::Style::Principal } else { c::Style::Normal });
             etat.action_derniere = Some((x - bx, x - bx + largeur, demarrer));
         }
     }
@@ -499,8 +485,7 @@ fn peins_la_barre(bx: usize, by: usize, bw: usize, etat: &mut EtatVue) {
 
 fn peins_l_entete(bx: usize, by: usize, bw: usize, cols: &Colonnes, defilable: bool) {
     let y = by + BARRE_H;
-    fb::fill_rect_rgb(bx, y, bw, ENTETE_H, FOND_ENTETE);
-    fb::fill_rect_rgb(bx, y + ENTETE_H - 1, bw, 1, TRAIT);
+    c::trait_fin(bx, y + ENTETE_H - 1, bw, 1);
     for (x, titre) in [
         (cols.service, "Service"),
         (cols.pid, "PID"),
@@ -519,11 +504,11 @@ fn peins_l_entete(bx: usize, by: usize, bw: usize, cols: &Colonnes, defilable: b
         if x + 40 > bw {
             break;
         }
-        texte(bx + x, y + 4, titre, ENCRE_FAIBLE, true);
+        texte(bx + x, y + 4, titre, reglages::palette().encre_tenue, false);
     }
     if defilable {
-        texte(bx + 110, y + 4, "^", CHEVRON, true);
-        texte(bx + 134, y + 4, "v", CHEVRON, true);
+        texte(bx + 114, y + 4, "↑", reglages::palette().encre_douce, true);
+        texte(bx + 138, y + 4, "↓", reglages::palette().encre_douce, true);
     }
 }
 
@@ -555,30 +540,24 @@ fn peins_les_lignes(
         // selection une bande franche : sur soixante lignes, retrouver celle
         // qu'on a cliquee ne doit pas demander un effort.
         if choisie {
-            fb::fill_rect_rgb(bx, y, bw, LIGNE_H, FOND_SELECTION);
+            c::choisie(bx + 4, y, bw.saturating_sub(8), LIGNE_H);
         } else if ligne.est_un_noeud {
-            fb::fill_rect_rgb(bx, y, bw, LIGNE_H, FOND_NOEUD);
+            c::voile(bx + 4, y, bw.saturating_sub(8), LIGNE_H, 16);
         } else if rang % 2 == 1 {
-            fb::fill_rect_rgb(bx, y, bw, LIGNE_H, FOND_ALTERNE);
+            c::voile(bx + 4, y, bw.saturating_sub(8), LIGNE_H, 7);
         }
 
         // Le chevron, puis le libelle indente.
         let indent = cols.service + ligne.profondeur as usize * 14;
         if ligne.a_des_enfants {
-            texte(
-                bx + indent,
-                y + 2,
-                if ligne.deploye { "v" } else { ">" },
-                CHEVRON,
-                true,
-            );
+            c::chevron(bx + indent, y + 7, ligne.deploye, reglages::palette().encre_douce);
         }
         let gras = ligne.est_un_noeud;
         texte(
             bx + indent + 12,
-            y + 2,
+            y + 3,
             crate::gui::window::clip(ligne.libelle(), 34),
-            if gras { ENCRE } else { ENCRE_DOUCE },
+            if gras { reglages::palette().encre } else { reglages::palette().encre_douce },
             gras,
         );
 
@@ -586,10 +565,10 @@ fn peins_les_lignes(
         // deviner ce qu'il attend.
         texte(
             bx + cols.etat,
-            y + 2,
+            y + 3,
             vue::etat_affiche(ligne.etat_effectif),
-            vue::couleur_etat(ligne.etat_effectif),
-            true,
+            if choisie { reglages::palette().encre } else { vue::couleur_etat(ligne.etat_effectif) },
+            false,
         );
         if cols.raison != 0 && !ligne.raison_effective.est_vide() {
             // Sur un groupe, la raison vient d'un descendant : on le nomme,
@@ -605,9 +584,9 @@ fn peins_les_lignes(
             };
             texte(
                 bx + cols.raison,
-                y + 2,
+                y + 3,
                 crate::gui::window::clip(&mot, 34),
-                ENCRE_FAIBLE,
+                reglages::palette().encre_tenue,
                 false,
             );
         }
@@ -623,15 +602,15 @@ fn peins_les_lignes(
             (cols.latence, latence_affiche(k)),
         ] {
             let (mot, couleur) = cellule(valeur);
-            texte(bx + x, y + 2, &mot, if gras { ENCRE_DOUCE } else { couleur }, false);
+            texte(bx + x, y + 3, &mot, if gras { reglages::palette().encre_douce } else { couleur }, false);
         }
 
         let erreurs = ligne.erreurs_effectives;
         texte(
             bx + cols.erreurs,
-            y + 2,
+            y + 3,
             &if erreurs == 0 { String::from(TIRET) } else { format!("{}", erreurs) },
-            if erreurs == 0 { ENCRE_ETEINTE } else { 0xd96b6b },
+            if erreurs == 0 { reglages::palette().encre_tenue } else { reglages::palette().danger },
             erreurs != 0,
         );
 
@@ -639,7 +618,7 @@ fn peins_les_lignes(
         // protocole ferait chercher un fil qui n'existe pas.
         if vue::porte_un_pid(e.genre) {
             let (mot, couleur) = cellule(k.pid.map(|p| format!("{}", p)));
-            texte(bx + cols.pid, y + 2, &mot, couleur, false);
+            texte(bx + cols.pid, y + 3, &mot, couleur, false);
         }
 
         y += LIGNE_H;
@@ -671,19 +650,20 @@ fn peins_le_detail(
     selection: &registre::Id,
     a_droite: bool,
 ) {
-    fb::fill_rect_rgb(bx, by, bw, bh, FOND_ENTETE);
+    let p = reglages::palette();
+    fb::fill_rect_rgb(bx, by, bw, bh, p.lateral);
     if a_droite {
-        fb::fill_rect_rgb(bx, by, 1, bh, TRAIT);
+        c::trait_fin(bx, by, 1, bh);
     } else {
-        fb::fill_rect_rgb(bx, by, bw, 1, TRAIT);
+        c::trait_fin(bx, by, bw, 1);
     }
 
     if selection.est_vide() {
         texte(
             bx + 12,
             by + 10,
-            "Choisir un service pour en voir le detail.",
-            ENCRE_ETEINTE,
+            "Choisissez un service pour en voir le détail.",
+            reglages::palette().encre_tenue,
             false,
         );
         return;
@@ -728,49 +708,49 @@ fn peins_le_detail(
     });
 
     let Some((e, etat_montre, kpi, erreurs, noeud, chaine)) = trouve else {
-        texte(bx + 12, by + 10, "Service disparu du registre.", ENCRE_ETEINTE, false);
+        texte(bx + 12, by + 10, "Service disparu du registre.", reglages::palette().encre_tenue, false);
         return;
     };
 
     let mut y = by + 8;
     let saut = 17usize;
     // L'identite.
-    texte(bx + 12, y, crate::gui::window::clip(e.id.texte(), 40), ENCRE, true);
+    texte(bx + 12, y, crate::gui::window::clip(e.id.texte(), 40), reglages::palette().encre, true);
     y += saut;
     texte(
         bx + 12,
         y,
-        &format!("{}{}", e.genre.nom(), if noeud { " (agrege)" } else { "" }),
-        ENCRE_ETEINTE,
+        &format!("{}{}", e.genre.nom(), if noeud { " (ensemble)" } else { "" }),
+        reglages::palette().encre_tenue,
         false,
     );
     y += saut + 2;
 
     // L'etat, sa raison, et depuis quand.
-    texte(bx + 12, y, "Etat", ENCRE_FAIBLE, false);
+    texte(bx + 12, y, "État", reglages::palette().encre_tenue, false);
     texte(bx + 96, y, vue::etat_affiche(etat_montre), vue::couleur_etat(etat_montre), true);
     y += saut;
-    texte(bx + 12, y, "Raison", ENCRE_FAIBLE, false);
+    texte(bx + 12, y, "Raison", reglages::palette().encre_tenue, false);
     texte(
         bx + 96,
         y,
         if e.raison.est_vide() { TIRET } else { crate::gui::window::clip(e.raison.texte(), 30) },
-        if e.raison.est_vide() { ENCRE_ETEINTE } else { ENCRE_DOUCE },
+        if e.raison.est_vide() { reglages::palette().encre_tenue } else { reglages::palette().encre_douce },
         false,
     );
     y += saut;
-    texte(bx + 12, y, "Depuis", ENCRE_FAIBLE, false);
+    texte(bx + 12, y, "Depuis", reglages::palette().encre_tenue, false);
     let depuis = if e.derniere_transition_ns == 0 {
         String::from(TIRET)
     } else {
         let maintenant = crate::kernel::timer::monotonic_ns();
         duree(maintenant.saturating_sub(e.derniere_transition_ns) / 1_000)
     };
-    texte(bx + 96, y, &depuis, ENCRE_DOUCE, false);
+    texte(bx + 96, y, &depuis, reglages::palette().encre_douce, false);
     y += saut;
 
     // Ce dont il depend, et ou cela bloque.
-    texte(bx + 12, y, "Depend de", ENCRE_FAIBLE, false);
+    texte(bx + 12, y, "Dépend de", reglages::palette().encre_tenue, false);
     match chaine {
         Some((qui, etat_avant)) => {
             texte(
@@ -783,7 +763,7 @@ fn peins_le_detail(
             );
         }
         None => {
-            texte(bx + 96, y, TIRET, ENCRE_ETEINTE, false);
+            texte(bx + 96, y, TIRET, reglages::palette().encre_tenue, false);
         }
     }
     y += saut + 2;
@@ -865,7 +845,7 @@ fn peins_le_detail(
             kpi.latence_max_us.map(duree).unwrap_or_else(|| String::from(TIRET)),
         ),
         (
-            "Operations",
+            "Opérations",
             kpi.operations.map(|o| format!("{}", o)).unwrap_or_else(|| String::from(TIRET)),
         ),
     ] {
@@ -885,13 +865,13 @@ fn peins_le_detail(
         if ligne_y + saut > by + bh {
             break;
         }
-        texte(x, ligne_y, nom, ENCRE_FAIBLE, false);
+        texte(x, ligne_y, nom, reglages::palette().encre_tenue, false);
         let eteint = valeur == TIRET;
         texte(
             x + 104,
             ligne_y,
             &valeur,
-            if eteint { ENCRE_ETEINTE } else { ENCRE_DOUCE },
+            if eteint { reglages::palette().encre_tenue } else { reglages::palette().encre_douce },
             false,
         );
         rang += 1;
