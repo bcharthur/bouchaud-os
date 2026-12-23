@@ -492,15 +492,32 @@ aj::Page page_ecran() {
 
 aj::Page page_usb() {
     aj::Page p;
+    std::vector<aj::Row> appareils;
+    auto plage = g_etat.equal_range("usb.appareil");
+    for (auto it = plage.first; it != plage.second; ++it) {
+        auto c = champs(it->second);
+        if (c.size() < 3) continue;
+        std::string v = c[0].substr(0, 4);
+        std::wstring marque = v == "046d" ? L"Logitech" : v == "8087" ? L"Intel" : v == "045e" ? L"Microsoft" : v == "05ac" ? L"Apple"
+            : v == "0781" ? L"SanDisk" : v == "0951" ? L"Kingston" : v == "0bda" ? L"Realtek" : v == "05e3" ? L"Genesys" : L"";
+        std::wstring genre = c[1] == "clavier" ? L"Clavier" : c[1] == "souris" ? L"Souris" : c[1] == "concentrateur" ? L"Concentrateur"
+            : c[1] == "radio" ? L"Radio Bluetooth" : L"Autre appareil";
+        std::wstring debit = c[2] == "low" ? L"1,5 Mb/s" : c[2] == "full" ? L"12 Mb/s" : c[2] == "high" ? L"480 Mb/s"
+            : c[2] == "super" ? L"5 Gb/s" : c[2] == "super+" ? L"10 Gb/s" : L"";
+        appareils.push_back(ligne(genre, debit, marque.empty() ? large(c[0]) : marque + L" · " + large(c[0])));
+    }
+    if (appareils.empty()) appareils.push_back(ligne(L"Aucun appareil", L""));
+    p.groups.push_back(groupe(L"Appareils branchés", appareils));
+
     std::vector<aj::Row> l;
     for (auto& [cle, valeur] : g_etat) {
-        if (cle.rfind("usb.", 0)) continue;
+        if (cle.rfind("usb.", 0) || cle == "usb.appareil") continue;
         std::string nom = cle.substr(4);
         for (auto& ch : nom) if (ch == '_') ch = ' ';
         if (!nom.empty()) nom[0] = (char)toupper((unsigned char)nom[0]);
         l.push_back(ligne(large(nom), large(valeur)));
     }
-    p.groups.push_back(groupe(L"Ports USB", l));
+    p.groups.push_back(groupe(L"Mesures", l));
     return p;
 }
 

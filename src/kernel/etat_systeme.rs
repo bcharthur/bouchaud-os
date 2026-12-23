@@ -8,6 +8,7 @@
 
 use alloc::{string::String, vec::Vec};
 use core::fmt::Write;
+use crate::kernel::native::sync::SleepMutex;
 
 pub fn texte() -> Vec<u8> {
     let mut t = String::with_capacity(4096);
@@ -108,6 +109,14 @@ fn son_et_ecran(t: &mut String) {
 fn usb(t: &mut String) {
     for (nom, valeur) in crate::drivers::xhci_active::releve_entrees() {
         let _ = writeln!(t, "usb.{}={}", nom, valeur);
+    }
+    {
+        static DERNIER: SleepMutex<Vec<(u16, u16, &'static str, &'static str)>> = SleepMutex::new(Vec::new());
+        let mut dernier = DERNIER.lock();
+        if let Some(liste) = crate::drivers::xhci_active::appareils() { *dernier = liste; }
+        for (vendeur, produit, genre, debit) in dernier.iter() {
+            let _ = writeln!(t, "usb.appareil={:04x}:{:04x}\t{}\t{}", vendeur, produit, genre, debit);
+        }
     }
     let (trouves, prets, ..) = crate::drivers::xhci_active::stockage_stats();
     let _ = writeln!(t, "usb.stockages={}", trouves);
