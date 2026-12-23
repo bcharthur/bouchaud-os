@@ -37,6 +37,8 @@ pub enum FsDeny {
     MappingAccess,
     /// BOUCHAUD_JOURNAL_RING3_V1 : la trace du noyau exige `DEBUG`.
     KernelTrace,
+    /// BOUCHAUD_SECRETS_V1 : identifiants, ou fichiers du systeme.
+    Secret,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +64,7 @@ pub const fn detail(reason: FsDeny) -> u64 {
         FsDeny::StickyDirectory => 7,
         FsDeny::MappingAccess => 8,
         FsDeny::KernelTrace => 9,
+        FsDeny::Secret => 10,
     }
 }
 
@@ -76,6 +79,7 @@ pub const fn reason(reason: FsDeny) -> &'static str {
         FsDeny::StickyDirectory => "sticky-directory-denied",
         FsDeny::MappingAccess => "mapping-access-denied",
         FsDeny::KernelTrace => "kernel-trace-denied",
+        FsDeny::Secret => "secrets-denied",
     }
 }
 
@@ -206,6 +210,17 @@ fn sandbox_path_allowed(security: Snapshot, canonical: &str, write: bool) -> boo
     }
 }
 
+/// Une application installee ne touche ni aux identifiants, ni au systeme. Les
+/// roles sandboxes ont leur propre liste, plus stricte.
+fn secrets_proteges(security: Snapshot, canonical: &str, write: bool) -> Result<(), FsDeny> {
+    if security.capabilities.contains(Capabilities::SECRETS) || super::profile::sandboxe(security.profile)
+        || !(chemins::secret(canonical) || write && chemins::reserve_au_systeme(canonical))
+    {
+        return Ok(());
+    }
+    Err(FsDeny::Secret)
+}
+
 /// Le chemin existe-t-il, ET l'appelant a-t-il le droit de le voir ?
 ///
 /// BOUCHAUD_MKDIR_EEXIST_AVANT_EACCES_V1
@@ -331,6 +346,7 @@ pub fn open_allowed_canonique(
     }
 
     let write = wants_write(flags);
+    secrets_proteges(security, canonical.as_str(), write)?;
     #[cfg(not(feature = "banc-gpu-venus"))]
     let ouvre_rendu_venus = false;
     #[cfg(feature = "banc-gpu-venus")]
@@ -400,6 +416,7 @@ pub fn mutation_allowed_canonique(
     if !sandbox_path_allowed(security, canonical.as_str(), true) {
         return Err(FsDeny::SandboxPath);
     }
+    secrets_proteges(security, canonical.as_str(), true)?;
     // Un processus confine n'a pas a poser de liens pour d'autres.
     if kind == Mutation::SymlinkTarget && super::profile::sandboxe(security.profile) {
         return Err(FsDeny::SandboxPath);
@@ -497,6 +514,7 @@ pub fn reference_allowed(
     if !sandbox_path_allowed(security, canonical.as_str(), false) {
         return Err(FsDeny::SandboxPath);
     }
+    secrets_proteges(security, canonical.as_str(), false)?;
     let fs = ramfs::fs();
     let Some(node) = fs.resolve(canonical.as_str(), 0) else {
         return Ok(());
