@@ -599,6 +599,33 @@ void TrackBufferDemuxer::remove_coded_frames_and_dependants_in_range("""),
     m_read_is_contiguous = true;
 """),
     ],
+    # Sans aucune piste, l'intersection valait toute la duree : hls.js croyait la video
+    # entiere deja en memoire et ne chargeait jamais le premier segment.
+    "../../LibMedia/PlaybackManager.cpp": [
+        ("""    TimeRanges intersection { { AK::Duration::zero(), m_duration } };
+
+    for (auto const& demuxer""", """    TimeRanges intersection { { AK::Duration::zero(), m_duration } };
+    bool has_track = false; // """ + MARQUEUR + """
+
+    for (auto const& demuxer"""),
+        ("""            auto track_ranges = track_state.buffered_ranges;
+""", """            has_track = true;
+            auto track_ranges = track_state.buffered_ranges;
+"""),
+        ("""            intersection = intersection.intersection(track_ranges);
+        }
+    }
+
+    return intersection;
+""", """            intersection = intersection.intersection(track_ranges);
+        }
+    }
+
+    if (!has_track)
+        return {};
+    return intersection;
+"""),
+    ],
     "../../LibMedia/CodedFrame.h": [
         ("""    AK::Duration timestamp() const { return m_timestamp; }
 """, """    AK::Duration timestamp() const { return m_timestamp; }
