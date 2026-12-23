@@ -175,6 +175,18 @@ static int pret(const char *nom)
     return lie(nom) ? echec("Lanceur impossible à créer.") : 0;
 }
 
+/* Le serveur d'affichage est un tampon en memoire : il ne sait pas recevoir
+ * l'image d'une carte. VirtualGL dessine sur le noeud de rendu et y depose
+ * l'image finie. Noms nus : le chargeur musl ne les trouve pas et les ignore. */
+static void carte_graphique(void)
+{
+    if (access("/dev/dri/renderD128", R_OK | W_OK) || access("/lib/x86_64-linux-gnu/libvglfaker.so", R_OK)) return;
+    setenv("LD_PRELOAD", "libdlfaker.so:libvglfaker.so", 1);
+    setenv("VGL_DISPLAY", "egl", 1);
+    setenv("VGL_COMPRESS", "proxy", 1);
+    setenv("VGL_LOGO", "0", 1);
+}
+
 static int lance(const char *nom, char **argv)
 {
     struct format f;
@@ -208,6 +220,7 @@ static int lance(const char *nom, char **argv)
             snprintf(p, sizeof p, "%.380s/AppRun", v);
         }
         argv[0] = p;
+        carte_graphique();
         execv(p, argv);
     }
     fprintf(stderr, "PROG_LANCE nom=%s errno=%d\n", nom, errno);
