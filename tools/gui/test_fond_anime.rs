@@ -3,9 +3,12 @@ extern crate alloc;
 #[path = "../../src/gui/atelier/fond_anime.rs"]
 mod fond_anime;
 use fond_anime::*;
+#[path = "../../src/gui/atelier/soie.rs"]
+mod soie;
 #[path = "../../src/gui/atelier/flou.rs"]
 #[allow(dead_code)]
 mod flou;
+
 // Le decodeur PNG appelle `crate::net::encoding::inflate` : le harnais recree
 // ce chemin plutot que de modifier la source. Le code teste est exactement
 // celui qui tourne sur la machine.
@@ -94,7 +97,7 @@ fn le_pointeur_souleve_et_eclaire() {
     let a = trame(&c, &img);
     // Aucun canal ne deborde sur son voisin.
     for p in &a {
-        assert!(p & 255 >= 0xf0 && p >> 8 & 255 == p & 255 && p >> 16 == p & 255, "{p:#x}");
+        assert!(p & 255 >= CANAL_MAX - 2 && p >> 8 & 255 == p & 255 && p >> 16 == p & 255, "{p:#x}");
     }
     assert!(a[360 * L + 320] > a[360 * L + 2]);
 }
@@ -169,10 +172,10 @@ fn pas_de_couture_aux_rangees_de_la_grille() {
 #[test]
 fn les_poids_catmull_rom_somment_a_un() {
     for f in 0..32 {
-        let s: i32 = catmull_rom_pub(f).iter().sum();
+        let s: i32 = catmull_rom(f).iter().sum();
         assert_eq!(s, 1024);
     }
-    assert_eq!(catmull_rom_pub(0), [0, 1024, 0, 0]);
+    assert_eq!(catmull_rom(0), [0, 1024, 0, 0]);
 }
 
 #[test]
@@ -268,12 +271,12 @@ fn cout_1080p() {
     }
 }
 
-/// BOUCHAUD_FOND_VERRE_V1 : sur la vraie image du bureau, le fond floute une
+/// BOUCHAUD_FOND_VERRE_V1 : sur la premiere Soie, l'image d'epreuve, le fond floute une
 /// fois puis deforme rend ce que rendait le flou du fond deforme. L'ecart
 /// admis reste sous le seuil ou l'oeil voit une marche (2 niveaux sur 255).
 #[test]
 fn le_verre_prepare_vaut_le_flou_de_chaque_trame() {
-    let soie = png::decode(include_bytes!("../../src/assets/atelier/fond/soie-1920x1080.png")).expect("image du fond");
+    let soie = png::decode(include_bytes!("../../assets/atelier/sources/fond/soie.png")).expect("image d'epreuve");
     let (l, h) = (soie.largeur, soie.hauteur);
     let mut net: Vec<u32> = soie.pixels.iter().map(|p| p & 0xff_ffff).collect();
     prepare(&mut net);
@@ -305,4 +308,189 @@ fn le_verre_prepare_vaut_le_flou_de_chaque_trame() {
     }
     println!("ecart moyen={:.3} pire={pire}", somme as f64 / n as f64);
     assert!(pire <= 2 && somme * 2 < n, "ecart moyen={:.3} pire={pire}", somme as f64 / n as f64);
+}
+
+// ─── « Soie » : la pile de plis ───────────────────────────────────────────
+
+/// Deux secondes de vie : la souris traverse l'ecran et clique.
+fn anime(pile: &mut soie::Pile, c: &mut Champ, l: usize, h: usize, de: u64, n: u64) {
+    for i in de..de + n {
+        let souris = ((i as usize * 47) % l, (i as usize * 31) % h);
+        if i % 40 == 7 { c.clique(); }
+        c.avance_sur_grille(i * 10_000_000, souris, 0, Some(10_000_000));
+        pile.avance(c);
+    }
+}
+
+fn neuve(l: usize, h: usize, graine: u64) -> (soie::Pile, Champ) {
+    let mut c = Champ::neuf(l, h);
+    c.seule = false;
+    (soie::Pile::neuve(l, h, graine, true).expect("pile"), c)
+}
+
+fn image_de(p: &mut soie::Pile, l: usize, h: usize, verre: bool, avx2: bool) -> Vec<u32> {
+    let mut s = vec![0; l * h];
+    for (y, r) in s.chunks_exact_mut(l).enumerate() { p.ligne(0, y, r, verre, avx2); }
+    s
+}
+
+#[test]
+fn chaque_graine_donne_une_autre_soie_et_la_meme_graine_la_meme() {
+    let mut vues = std::collections::HashSet::new();
+    for g in 0..40 {
+        let a = soie::Pile::neuve(L, H, g, false).unwrap().a_plat().unwrap();
+        if g < 3 { assert!(a == soie::Pile::neuve(L, H, g, false).unwrap().a_plat().unwrap()); }
+        // De la matiere : ni aplat, ni ecran noir, ni canal hors du plafond.
+        let teintes: std::collections::HashSet<_> = a.iter().step_by(97).map(|p| p & 0xf8f8f8).collect();
+        let clair = a.iter().step_by(97).filter(|p| (*p >> 16 & 255) + (*p >> 8 & 255) + (*p & 255) > 150).count();
+        assert!(teintes.len() > 60, "graine {g} : {} teintes", teintes.len());
+        assert!(clair * 97 * 3 > a.len(), "graine {g} trop sombre");
+        assert!(vues.insert(a));
+    }
+}
+
+#[test]
+fn la_soie_rend_les_memes_pixels_avec_et_sans_avx2() {
+    assert!(std::is_x86_feature_detected!("avx2"), "AVX2 absent : preuve impossible sur cette machine");
+    let (l, h) = (1366, 768);
+    for g in 0..8 {
+        let (mut p, mut c) = neuve(l, h, g);
+        for tour in 0..6 {
+            anime(&mut p, &mut c, l, h, 1 + tour * 37, 37);
+            for verre in [false, true] {
+                assert!(image_de(&mut p, l, h, verre, false) == image_de(&mut p, l, h, verre, true), "graine {g} tour {tour}");
+            }
+        }
+    }
+}
+
+#[test]
+fn une_decoupe_de_la_soie_rend_les_pixels_de_la_trame() {
+    let (l, h) = (1280, 720);
+    let (mut p, mut c) = neuve(l, h, 11);
+    anime(&mut p, &mut c, l, h, 1, 90);
+    let a = image_de(&mut p, l, h, false, true);
+    for i in 0..400usize {
+        let (x0, y) = (i * 37 % 1200, i * 131 % h);
+        let n = 1 + i * 7 % (l - x0);
+        let mut s = vec![0; n];
+        p.ligne(x0, y, &mut s, false, true);
+        assert!(s == a[y * l + x0..y * l + x0 + n], "x0={x0} n={n} y={y}");
+    }
+}
+
+#[test]
+fn la_soie_vit_mais_pas_sous_les_barres() {
+    for g in 0..12 {
+        let (mut p, mut c) = neuve(L, H, g);
+        let repos = p.a_plat().unwrap();
+        anime(&mut p, &mut c, L, H, 1, 150);
+        let a = image_de(&mut p, L, H, false, true);
+        assert!(a[..MARGE_HAUT * L] == repos[..MARGE_HAUT * L]);
+        assert!(a[(H - MARGE_BAS) * L..] == repos[(H - MARGE_BAS) * L..]);
+        let change = a.iter().zip(&repos).filter(|(a, b)| a != b).count();
+        assert!(change * 2 > L * H, "graine {g} : {change} points");
+    }
+}
+
+/// Sans la souris le fond bouge ; avec elle, il fait nettement autre chose, et
+/// tout de suite.
+#[test]
+fn la_souris_change_vraiment_l_image() {
+    let ecart = |a: &[u32], b: &[u32]| a.iter().zip(b).map(|(a, b)|
+        [0, 8, 16].iter().map(|d| (a >> d & 255).abs_diff(b >> d & 255) as u64).max().unwrap()).filter(|e| *e >= 8).count();
+    for g in 0..6 {
+        let film = |bouge: bool, clic: bool| {
+            let (mut p, mut c) = neuve(L, H, g);
+            for i in 1..=140u64 {
+                let x = if bouge && i > 120 { 150 + (i as usize - 120) * 17 } else { 150 };
+                if clic && i == 121 { c.clique(); }
+                c.avance_sur_grille(i * 10_000_000, (x, 360), 0, Some(10_000_000));
+                p.avance(&c);
+            }
+            image_de(&mut p, L, H, false, true)
+        };
+        let calme = film(false, false);
+        // Deux cents millisecondes de geste, ou un clic : une tache visible.
+        for (nom, autre) in [("geste", film(true, false)), ("clic", film(false, true))] {
+            let n = ecart(&calme, &autre);
+            println!("graine {g} {nom} : {n} points");
+            assert!(n > L * H / 40, "graine {g} {nom} : {n} points");
+        }
+    }
+}
+
+/// Meme sous une souris affolee, aucun pli ne se retourne sur lui-meme.
+#[test]
+fn aucune_etoffe_ne_se_replie() {
+    let (l, h) = (1920, 1080);
+    let mut pire = 1024;
+    for g in 0..12 {
+        let (mut p, mut c) = neuve(l, h, g);
+        for i in 1..600u64 {
+            anime(&mut p, &mut c, l, h, i, 1);
+            if i % 5 == 0 { pire = pire.min(p.resserrement()); }
+        }
+    }
+    println!("resserrement {pire}/1024");
+    assert!(pire > 0);
+}
+
+/// La houle se calme : rien ne s'emballe, meme sous une souris affolee.
+#[test]
+fn la_houle_reste_bornee_et_se_calme() {
+    let mut c = Champ::neuf(L, H);
+    c.seule = false;
+    let creux = |c: &Champ| (0..L).step_by(16).flat_map(|x| (100..600).step_by(16).map(move |y| (x, y)))
+        .map(|(x, y)| c.deplacement(x, y).abs() / 1024).max().unwrap();
+    for i in 1..2000u64 {
+        if i % 3 == 0 { c.clique(); }
+        c.avance_sur_grille(i * 10_000_000, (if i % 2 == 0 { 0 } else { L - 1 }, (i * 77 % H as u64) as usize), 0, Some(1));
+        assert!(creux(&c) <= 90);
+    }
+    for i in 2000..2900u64 { c.avance_sur_grille(i * 10_000_000, (0, 0), 0, Some(1)); }
+    assert!(creux(&c) < 22, "{}", creux(&c));
+}
+
+/// `--ignored --nocapture`, optimise : preparation et trame en 1080p.
+#[test]
+#[ignore]
+fn cout_soie_1080p() {
+    let (l, h) = (1920, 1080);
+    for g in [1, 4, 9] {
+        let t = std::time::Instant::now();
+        let (mut p, mut c) = neuve(l, h, g);
+        let prepare = t.elapsed().as_millis();
+        let mut s = vec![0u32; l];
+        let mut t: Vec<u128> = (0..200).map(|i| {
+            let d = std::time::Instant::now();
+            anime(&mut p, &mut c, l, h, 1 + i, 1);
+            for y in 48..h - 104 { p.ligne(0, y, &mut s, false, true); std::hint::black_box(&s); }
+            d.elapsed().as_micros()
+        }).collect();
+        t.sort();
+        println!("graine {g} preparation_ms={prepare} trame_p50_us={} p95_us={}", t[100], t[190]);
+    }
+}
+
+/// Le verre d'une soie qui vit : plis floutes puis poses, contre le flou de la
+/// trame posee. Les deux se valent sauf au ras d'une arete ; personne ne voit
+/// jamais les deux, mais l'ecart doit rester une nuance.
+#[test]
+fn le_verre_de_la_soie_ressemble_au_flou_de_la_trame() {
+    let (l, h) = (1920, 1080);
+    for g in 0..6 {
+        let (mut p, mut c) = neuve(l, h, g);
+        anime(&mut p, &mut c, l, h, 1, 130);
+        let mut net = image_de(&mut p, l, h, false, true);
+        flou::floute_reduit(&mut net, l, h, 4, 4);
+        let verre = image_de(&mut p, l, h, true, true);
+        let (mut somme, mut n, mut pire) = (0u64, 0u64, 0u32);
+        for y in 54..410 { for x in 1540..1896 { for d in [0, 8, 16] {
+            let e = (net[y * l + x] >> d & 255).abs_diff(verre[y * l + x] >> d & 255);
+            somme += e as u64; n += 1; pire = pire.max(e);
+        } } }
+        println!("graine {g} verre : moyen={:.2} pire={pire}", somme as f64 / n as f64);
+        assert!(somme < n && pire < 16, "graine {g} : moyen={:.2} pire={pire}", somme as f64 / n as f64);
+    }
 }

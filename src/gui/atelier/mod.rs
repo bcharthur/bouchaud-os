@@ -54,6 +54,7 @@ pub mod fichiers;
 pub mod session;
 pub mod theme;
 pub mod ondes;
+pub mod soie;
 pub mod toile;
 pub mod flou;
 pub mod version;

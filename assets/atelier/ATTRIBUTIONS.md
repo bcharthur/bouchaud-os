@@ -7,7 +7,7 @@ Fabriqués par `tools/assets/fabrique-atelier.py`. Empreintes dans `src/assets/a
 | Glyphes **Lucide** (sous-ensemble de 34 icônes : tuiles, barre haute, centre de contrôle, Fichiers ; liste dans `sources/lucide/`) | Lucide Icons et contributeurs, `lucide-static` 1.67.0 (npm) | **ISC** — texte dans `sources/lucide/LICENSE` ; chaque SVG garde son en-tête `@license` | `sources/lucide/*.svg`, glyphes des tuiles, `symboles/*` |
 | Fond **« summer 1am »** | **Risto Saukonpää**, dépôt KDE `plasma-workspace-wallpapers` (`summer_1am`, image 2560×1600) | **LGPL-3.0** (déclarée dans `sources/fond/metadata.json`) — texte dans `sources/fond/LICENSE-LGPL-3.0.txt` (+ GPL-3.0 référencée) | `sources/fond/summer_1am-2560x1600.jpg` (source), `fond/summer_1am-*.png` (recadrages « cover ») |
 | Icônes d'application, du lanceur, de la corbeille et des images | Projet Bouchaud OS, dessins vectoriels originaux écrits par `tools/assets/icones.py` | projet | `sources/apps/*.svg`, `apps/*.png`, `fichiers/{corbeille,image}-*.png` (lettrage DOOM : ligne dédiée) |
-| Fond **« Soie »** | Projet Bouchaud OS, image calculée par `tools/assets/fond-soie.py` | projet | `sources/fond/soie.png`, `fond/soie-1920x1080.png` |
+| Fond **« Soie »** | Projet Bouchaud OS, calculé à chaque démarrage par `src/gui/atelier/soie.rs` | projet | image d'épreuve des tests : `sources/fond/soie.png` (`tools/assets/fond-soie.py`) |
 | Icônes de types de fichiers | Projet Bouchaud OS (dossier, page, badge) + glyphe Lucide (ISC) | projet + ISC | `sources/fichiers/*.svg`, `fichiers/*.png` |
 | Lettrage **DOOM** officiel (version 2016), intégré dans une tuile Atelier | id Software / Bethesda Softworks ; [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Doom_%E2%80%93_Game%E2%80%99s_logo.svg) | **PD-textlogo** selon Commons ; **marque déposée**, aucune affiliation ou validation officielle du projet Bouchaud OS | `sources/apps/doom-logo-officiel.svg` (vecteur, ni recoloré ni retouché), `sources/apps/doom.svg` (tuile), `apps/doom-*.png` |
 | Marque **Bouchaud OS** | Projet Bouchaud OS, d'après la maquette Atelier | projet — **PROVISOIRE** | `sources/logo/bouchaud-os-provisoire.svg`, `logo/*.png` |
@@ -22,7 +22,7 @@ Vérifié le 11/12/2026 sur le dépôt d'origine des icônes.
 
 | Élément | Constat | Publiable tel quel ? |
 |---|---|---|
-| Fond « Soie » | calculé par `tools/assets/fond-soie.py`, aucune image d'un tiers | oui |
+| Fond « Soie » | calculé par `src/gui/atelier/soie.rs`, aucune image d'un tiers | oui |
 | Icônes d'application | dessins originaux du projet, d'après une planche fournie par Arthur | oui |
 | Code repris pour BouchaudVisuels | autorisation écrite de son auteur, conservée hors dépôt (voir `third_party/visuels/PROVENANCE.md`) | garder la trace écrite de l'accord |
 
