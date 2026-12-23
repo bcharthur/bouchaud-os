@@ -4,7 +4,7 @@
 # versions et empreintes viennent d'apt, qui verifie les signatures.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-paquets=(libgl1-mesa-dri libglx-mesa0 libegl-mesa0 mesa-libgallium libgbm1 libllvm19 libz3-4
+paquets=(libgl1-mesa-dri libglx-mesa0 libegl-mesa0 libgles2 mesa-libgallium libgbm1 libllvm19 libz3-4
   libedit2 libtinfo6 libxml2 libicu76 liblzma5 libzstd1 libelf1t64 libsensors5
   libdrm-amdgpu1 libdrm-intel1 libpciaccess0 libwayland-server0
   libxcb-dri3-0 libxcb-present0 libxcb-sync1 libxcb-glx0 libxshmfence1)
