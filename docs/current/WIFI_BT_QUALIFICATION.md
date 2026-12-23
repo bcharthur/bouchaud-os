@@ -10,7 +10,9 @@ La page Wi-Fi cherche, rejoint (mot de passe ou réseau ouvert) et oublie un ré
 |---|---|
 | Mémoire du réseau (protégé, ouvert, fichier abîmé), annonces Bluetooth | HOST `PASS` |
 | Dessin des pages | HOST `PASS` (`visuels-reglages --image`) |
-| Rejoindre et oublier depuis la page, sur la carte | `NOT_RUN` |
+| Recherche Wi-Fi et Bluetooth depuis la page, sur la carte (`78f9136c`) | PHYSICAL `PASS` |
+| Mot de passe faux : message clair en moins de 22 s, aucune trace du mot de passe dans le journal (`78f9136c`) | PHYSICAL `PASS` |
+| Rejoindre avec le bon mot de passe, oublier, retrouver après redémarrage | `NOT_RUN` : le labo n'a pas le mot de passe |
 | Appairage et frappes d'un appareil Bluetooth | `NOT_RUN` : aucun périphérique à nous disponible |
 
 ## 2026-12-10 (nuit) : Internet et Navigateur par le Wi-Fi (PHYSICAL, `302b324c`)

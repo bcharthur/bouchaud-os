@@ -54,6 +54,11 @@ std::string brut(const char* cle, const char* defaut = "") {
 }
 long nombre(const char* cle) { return atol(brut(cle, "0").c_str()); }
 std::wstring texte(const char* cle) { return large(brut(cle, "inconnu")); }
+// Sans le conseil entre parentheses, qui s'adresse au terminal.
+std::wstring texte_bref(const char* cle) {
+    std::wstring t = texte(cle);
+    return t.substr(0, t.find(L" ("));
+}
 std::wstring oui_non(const char* cle, const wchar_t* oui, const wchar_t* non) {
     if (!g_etat.count(cle)) return L"inconnu";
     return nombre(cle) ? oui : non;
@@ -123,6 +128,7 @@ bool g_wifi_cherche = false, g_bt_cherche = false;
 std::string g_choisi, g_secret;
 bool g_montre_secret = false;
 std::wstring g_radio_message;
+bool g_radio_message_bt = false;  // il parle du Bluetooth, et non du Wi-Fi
 long g_radio_vue = -1;
 
 std::wstring explique(const std::string& m) {
@@ -218,7 +224,7 @@ void retient_recherches() {
         bool premiere = g_radio_vue < 0;
         g_radio_vue = n;
         long a = nombre("radio.action");
-        if (!premiere && (a == 12 || a == 14)) g_radio_message = nombre("radio.reussie") ? L"" : explique(brut("radio.message"));
+        if (!premiere && (a == 12 || a == 14)) g_radio_message_bt = a == 14, g_radio_message = nombre("radio.reussie") ? L"" : explique(brut("radio.message"));
     }
     long action = nombre("radio.action");
     if (nombre("radio.en_cours") || (action != 3 && action != 7)) return;
@@ -227,6 +233,27 @@ void retient_recherches() {
     liste.clear();
     auto plage = g_etat.equal_range("radio.ligne");
     for (auto it = plage.first; it != plage.second; ++it) liste.push_back(it->second);
+    // Le plus proche d'abord ; un reseau a plusieurs bornes n'a qu'une ligne ;
+    // les appareils sans nom, qu'on ne peut pas choisir, a la fin.
+    auto sans_nom = [&](const std::string& s) {
+        size_t e = action == 3 ? 0 : s.find(' ', s.find(" type=") + 1);
+        return action == 3 ? s[0] == ' ' : e == std::string::npos || e + 1 >= s.size();
+    };
+    auto signal = [](const std::string& s) { size_t p = s.rfind(" rssi="); return p == std::string::npos ? -999 : atoi(s.c_str() + p + 6); };
+    std::stable_sort(liste.begin(), liste.end(), [&](const std::string& a, const std::string& b) {
+        bool na = sans_nom(a), nb = sans_nom(b);
+        return na != nb ? nb : signal(a) > signal(b);
+    });
+    if (action == 3) {
+        std::vector<std::string> vus, une_fois;
+        for (auto& s : liste) {
+            std::string nom = s.substr(0, s.rfind(" canal="));
+            if (std::find(vus.begin(), vus.end(), nom) != vus.end()) continue;
+            vus.push_back(nom);
+            une_fois.push_back(s);
+        }
+        liste.swap(une_fois);
+    }
 }
 
 aj::Row bouton(const std::wstring& libelle, const wchar_t* texte_bouton, int action) {
@@ -346,7 +373,7 @@ aj::Page page_wifi() {
         b.detail = L"Connecté";
         b.click = [] { demande_radio("\2"); };
         l.push_back(b);
-    } else l.push_back(ligne(L"Connexion", L"Non connecté", g_radio_message));
+    } else l.push_back(ligne(L"Connexion", L"Non connecté", g_radio_message_bt ? L"" : g_radio_message));
     p.groups.push_back(groupe(L"Wi‑Fi", l));
     p.groups.push_back(groupe(L"", {
         ligne(L"Internet passe par", oui_non("reseau.par_wifi", L"le Wi‑Fi", L"le câble"), L"Le Wi‑Fi prend le relais quand le câble est débranché"),
@@ -368,9 +395,9 @@ aj::Page page_bluetooth() {
         b.button = L"Déconnecter";
         b.click = [] { demande_radio("\4"); };
         p.groups.push_back(groupe(L"Mon appareil", { b }));
-    } else if (!g_radio_message.empty()) p.groups.push_back(groupe(L"", { ligne(L"Connexion impossible", L"", g_radio_message) }));
+    } else if (g_radio_message_bt && !g_radio_message.empty()) p.groups.push_back(groupe(L"", { ligne(L"Connexion impossible", L"", g_radio_message) }));
     p.groups.push_back(groupe(L"Bluetooth", {
-        ligne(L"État", texte("bluetooth.etat")),
+        ligne(L"État", texte_bref("bluetooth.etat")),
         bouton(L"Radio Bluetooth", L"Allumer", 6),
         bouton(L"Appareils", L"Rechercher", 7),
     }));
