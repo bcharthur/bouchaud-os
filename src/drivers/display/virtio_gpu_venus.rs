@@ -104,6 +104,8 @@ pub struct BailGem {
     _session: Arc<()>,
 }
 
+impl crate::kernel::vmm::TenueGpu for BailGem {}
+
 struct ObjetGem {
     gem: Gem,
     contexte: u32,

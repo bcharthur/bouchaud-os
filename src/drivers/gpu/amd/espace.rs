@@ -13,6 +13,8 @@ pub const LIT: u64 = 1 << 5;
 pub const ECRIT: u64 = 1 << 6;
 pub const EXECUTE: u64 = 1 << 4;
 const VALIDE: u64 = 1;
+/// Page de memoire ordinaire, coherente avec les caches du processeur.
+pub const ORDINAIRE: u64 = 1 << 1 | 1 << 2;
 const ADRESSE: u64 = 0x0000_ffff_ffff_f000;
 /// Quatre niveaux de neuf bits, et la page.
 const LIMITE: u64 = 1 << 48;
@@ -43,12 +45,13 @@ impl Espace {
     /// Les pages de table prises, a rendre avec l'espace.
     pub fn tables(&self) -> &[u64] { &self.tables }
 
-    /// Montre `octets` depuis `cible` a l'adresse `ou`, avec `droits`. Rien
+    /// Montre `octets` a l'adresse `ou`, avec `droits` ; `cible` donne la page a
+    /// chaque decalage, avec `ORDINAIRE` hors de la carte. Rien
     /// n'est remplace : une adresse deja prise est refusee, avant toute ecriture.
-    pub fn projette(&mut self, t: &mut impl Tables, ou: u64, octets: u64, cible: u64, droits: u64) -> Result<(), &'static str> {
+    pub fn projette(&mut self, t: &mut impl Tables, ou: u64, octets: u64, cible: impl Fn(u64) -> u64, droits: u64) -> Result<(), &'static str> {
         let fin = ou.checked_add(octets).filter(|f| *f <= LIMITE).ok_or("hors-espace")?;
-        if (ou | octets | cible) % PAGE != 0 || octets == 0 || droits & !(LIT | ECRIT | EXECUTE) != 0
-            || droits & LIT == 0 || cible.checked_add(octets).is_none_or(|f| f > LIMITE)
+        if (ou | octets) % PAGE != 0 || octets == 0 || droits & !(LIT | ECRIT | EXECUTE) != 0
+            || droits & LIT == 0 || (0..octets).step_by(PAGE as usize).any(|d| cible(d) & !(ADRESSE | ORDINAIRE) != 0)
         {
             return Err("projection-invalide");
         }
@@ -67,7 +70,7 @@ impl Espace {
                     neuve
                 };
             }
-            t.ecrit(table + 8 * rang(a, 0), cible + (a - ou) | droits | VALIDE);
+            t.ecrit(table + 8 * rang(a, 0), cible(a - ou) | droits | VALIDE);
         }
         Ok(())
     }
@@ -125,7 +128,7 @@ mod tests {
         let mut e = Espace::neuf(&mut t).unwrap();
         // A cheval sur deux tables du dernier niveau.
         let ou = (1 << 36) + (511 << 12);
-        e.projette(&mut t, ou, 3 * PAGE, 0x3_7700_0000, LIT | ECRIT).unwrap();
+        e.projette(&mut t, ou, 3 * PAGE, |d| 0x3_7700_0000 + d, LIT | ECRIT).unwrap();
         assert_eq!(e.traduit(&t, ou + 0x1234), Some((0x3_7700_1234, LIT | ECRIT)));
         assert_eq!(e.traduit(&t, ou + 2 * PAGE), Some((0x3_7700_2000, LIT | ECRIT)));
         assert_eq!((e.traduit(&t, ou - 1), e.traduit(&t, ou + 3 * PAGE), e.traduit(&t, 0)), (None, None, None));
@@ -139,9 +142,11 @@ mod tests {
     fn deux_espaces_ne_se_voient_pas() {
         let mut t = Faux::neuf(64);
         let (mut a, mut b) = (Espace::neuf(&mut t).unwrap(), Espace::neuf(&mut t).unwrap());
-        a.projette(&mut t, 1 << 32, PAGE, 0x1000, LIT).unwrap();
+        a.projette(&mut t, 1 << 32, PAGE, |_| 0x1000, LIT).unwrap();
         assert_eq!(b.traduit(&t, 1 << 32), None);
-        b.projette(&mut t, 1 << 32, PAGE, 0x2000, LIT | EXECUTE).unwrap();
+        b.projette(&mut t, 1 << 32, PAGE, |_| 0x2000, LIT | EXECUTE).unwrap();
+        b.projette(&mut t, 1 << 33, PAGE, |_| 0x7000 | ORDINAIRE, LIT).unwrap();
+        assert_eq!(b.traduit(&t, 1 << 33), Some((0x7000, LIT)));
         assert_eq!((a.traduit(&t, 1 << 32), b.traduit(&t, 1 << 32)), (Some((0x1000, LIT)), Some((0x2000, LIT | EXECUTE))));
         assert!(a.tables().iter().all(|x| !b.tables().contains(x)));
     }
@@ -153,15 +158,15 @@ mod tests {
         for (ou, octets, cible, droits) in [(1, PAGE, 0, LIT), (0, 0, 0, LIT), (0, 100, 0, LIT), (0, PAGE, 8, LIT), (0, PAGE, 0, ECRIT),
             (0, PAGE, 0, LIT | 2), (LIMITE, PAGE, 0, LIT), (LIMITE - PAGE, 2 * PAGE, 0, LIT), (u64::MAX - 4095, PAGE, 0, LIT), (0, PAGE, LIMITE, LIT)]
         {
-            assert!(e.projette(&mut t, ou, octets, cible, droits).is_err(), "{:#x}", ou);
+            assert!(e.projette(&mut t, ou, octets, |d| cible + d, droits).is_err(), "{:#x}", ou);
         }
-        e.projette(&mut t, PAGE, PAGE, 0x5000, LIT).unwrap();
-        assert_eq!(e.projette(&mut t, 0, 3 * PAGE, 0x9000, LIT | ECRIT), Err("deja-pris"));
+        e.projette(&mut t, PAGE, PAGE, |_| 0x5000, LIT).unwrap();
+        assert_eq!(e.projette(&mut t, 0, 3 * PAGE, |d| 0x9000 + d, LIT | ECRIT), Err("deja-pris"));
         assert_eq!((e.traduit(&t, 0), e.traduit(&t, PAGE)), (None, Some((0x5000, LIT))));
         // Plus de tables : refuse, sans rien montrer.
         let mut t = Faux::neuf(3);
         let mut e = Espace::neuf(&mut t).unwrap();
-        assert_eq!(e.projette(&mut t, 0, PAGE, 0, LIT), Err("plus-de-tables"));
+        assert_eq!(e.projette(&mut t, 0, PAGE, |_| 0, LIT), Err("plus-de-tables"));
         assert_eq!(e.traduit(&t, 0), None);
     }
 }

@@ -1246,7 +1246,12 @@ pub struct AddressSpace {
 }
 
 /// Ce que tient une projection : la memoire du GPU ne se rend qu'apres elle.
-pub type BailGpu = Arc<dyn core::any::Any + Send + Sync>;
+pub type BailGpu = Arc<dyn TenueGpu>;
+pub trait TenueGpu: Send + Sync {
+    /// Page physique a `base` (`Backing::GemGpu::phys_base` et la suite). Par
+    /// defaut, c'en est deja une.
+    fn page(&self, base: u64) -> u64 { base }
+}
 
 #[derive(Clone)]
 struct BailGpuVma {
@@ -1886,6 +1891,11 @@ impl AddressSpace {
         &mut self, id: u64, debut: u64, fin: u64, bail: BailGpu,
     ) {
         self.baux_gpu.push(BailGpuVma { id, debut, fin, bail });
+    }
+
+    /// La page physique d'une projection graphique encore tenue.
+    pub fn page_gpu(&self, id: u64, base: u64) -> Option<u64> {
+        self.baux_gpu.iter().find(|b| b.id == id).map(|b| b.bail.page(base))
     }
 
     pub fn retire_baux_gpu_sans_vma(&mut self, promesses: &[crate::kernel::vma::Vma]) {
