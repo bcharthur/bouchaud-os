@@ -179,6 +179,9 @@ impl Memoire for ZonesDma {
 pub static WIFI_CONNECTE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static WIFI_MAC: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
+/// La carte tourne : elle peut chercher et rejoindre.
+pub fn pret() -> bool { ETAT.try_lock().is_some_and(|e| e.etape == Etape::Pret) }
+
 pub fn wifi_connecte() -> bool { WIFI_CONNECTE.load(core::sync::atomic::Ordering::Acquire) }
 
 pub fn wifi_mac() -> [u8; 6] {
@@ -501,7 +504,9 @@ pub fn connecte_pmk(ssid: &[u8], pmk: Option<[u8; 32]>) -> Result<String, String
         return Err(String::from("reseau introuvable au balayage"));
     };
     match (&r.securite, pmk) {
-        (Securite::Ouvert, _) => {}
+        (Securite::Ouvert, None) => {}
+        // Un point d'acces ouvert qui prend le nom d'un reseau protege.
+        (Securite::Ouvert, Some(_)) => return Err(String::from("ce r\u{e9}seau devait \u{ea}tre prot\u{e9}g\u{e9} et ne l'est pas")),
         (Securite::Wpa2, Some(_)) => {}
         (s, _) => return Err(alloc::format!("securite {:?} non geree ou mot de passe manquant", s)),
     }

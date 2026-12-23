@@ -116,6 +116,8 @@ pub fn decode(brut: &[u8]) -> Option<Vec<Evenement>> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Vu {
     pub adresse: [u8; 6],
+    /// 0 : publique ; 1 : aleatoire. La connexion doit le savoir.
+    pub type_adresse: u8,
     pub rssi: i8,
     pub nom: Option<Vec<u8>>,
 }
@@ -205,14 +207,14 @@ pub fn scanne<T: Transport>(t: &mut T, tentatives: u32) -> Result<Vec<Vu>, Erreu
         let Some(brut) = t.lit_evenement() else { continue };
         let Some(evts) = decode(&brut) else { continue };
         for e in evts {
-            if let Evenement::Annonce { adresse, rssi, donnees, .. } = e {
+            if let Evenement::Annonce { adresse, type_adresse, rssi, donnees } = e {
                 let nom = nom_annonce(&donnees);
                 match vus.iter_mut().find(|v| v.adresse == adresse) {
                     Some(v) => {
                         v.rssi = v.rssi.max(rssi);
                         if v.nom.is_none() { v.nom = nom; }
                     }
-                    None => vus.push(Vu { adresse, rssi, nom }),
+                    None => vus.push(Vu { adresse, type_adresse, rssi, nom }),
                 }
             }
         }

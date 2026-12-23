@@ -3980,6 +3980,27 @@ fn traite_port_change(controller: &mut Controller, port_index: usize) -> bool {
 static BRANCHEMENTS_RATES: AtomicUsize = AtomicUsize::new(0);
 
 /// BOUCHAUD_HID_DIAGNOSTIC_V1 : claviers et souris vus par BRDP, en lecture.
+/// Les appareils branches : vendeur, produit, genre, debit. Un controleur occupe
+/// par une entree-sortie rend `None` : l'appelant garde son dernier releve.
+pub fn appareils() -> Option<alloc::vec::Vec<(u16, u16, &'static str, &'static str)>> {
+    let mut liste = alloc::vec::Vec::new();
+    for numero in 0..nombre_controleurs() {
+        let jeton = prends_controleur(Proprietaire::Diagnostic, numero)?;
+        let controller: &Controller = &jeton;
+        for n in controller.arbre[..controller.compte_noeuds].iter().flatten() {
+            let genre = match (n.genre_hid, n.classe) {
+                (1, _) => "clavier",
+                (2, _) => "souris",
+                (_, CLASSE_CONCENTRATEUR) => "concentrateur",
+                (_, 0xe0) => "radio",
+                _ => "autre",
+            };
+            liste.push((n.vendeur, n.produit, genre, nom_vitesse(n.vitesse)));
+        }
+    }
+    Some(liste)
+}
+
 pub fn releve_entrees() -> [(&'static str, usize); 10] {
     let lu = |c: &AtomicUsize| c.load(Ordering::Relaxed);
     [

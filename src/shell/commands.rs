@@ -1504,7 +1504,8 @@ pub fn bluetooth(argc: usize, argv: &[&str]) -> i32 {
             let ok = argv[2].split(':').count() == 6 && argv[2].split(':').enumerate().all(|(i, h)| match u8::from_str_radix(h, 16) { Ok(v) => { a[i] = v; true } Err(_) => false });
             if !ok { println!("bluetooth: adresse AA:BB:CC:DD:EE:FF attendue"); return 1; }
             let secs = if argc > 3 { argv[3].parse().unwrap_or(30) } else { 30 };
-            match pilote::connecte_hid(a, secs) {
+            let fin = timer::monotonic_ms() + secs * 1000;
+            match pilote::connecte_hid(a, 0, |_| timer::monotonic_ms() < fin) {
                 Ok(m) => { println!("{}", m); 0 }
                 Err(m) => { println!("bluetooth: {}", m); 1 }
             }
