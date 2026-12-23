@@ -194,7 +194,13 @@ mod materiel {
             const PFP: u32 = 1 << 26 | 3 << 18 | 1 << 6;
             for reglage in 0..3u8 {
                 let ordre: &[u32] = if reglage == 1 { &[ME, PFP, triangle::ARRETS & !ME & !PFP] } else { &[triangle::ARRETS] };
-                issue = triangle::essaie(g, ordre, reglage != 1, || {
+                // Comme Linux : l'etat initial annonce au RLC pendant son arret,
+                // avant que la file de calcul ne reparte.
+                triangle::arrete(g);
+                calcul::arrete(g);
+                triangle::annonce_etat_initial(g);
+                calcul::demarre(g).and_then(|()| calcul::prouve(g))?;
+                issue = triangle::essaie(g, ordre, reglage == 2, || {
                     if reglage == 2 {
                         g.maj(GC_SEG0 as usize + 0x8d, 5 << 28, 5 << 28);
                         g.maj(GC_SEG0 as usize, 0xff, 0xff);

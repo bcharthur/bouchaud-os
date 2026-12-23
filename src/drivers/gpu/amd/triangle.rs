@@ -150,7 +150,7 @@ pub fn couvre(t: &[(i32, i32); 3], x: i32, y: i32) -> bool {
 }
 
 #[cfg(not(test))]
-pub(super) use materiel::{arrete, essaie, ARRETS};
+pub(super) use materiel::{annonce_etat_initial, arrete, essaie, ARRETS};
 #[cfg(not(test))]
 mod materiel {
     use super::*;
@@ -177,6 +177,7 @@ mod materiel {
     const BORNE: u64 = BASE + 0x4040;
     const CIBLE: u64 = BASE + 0x4080;
     const PROGRAMMES: [u64; 2] = [BASE + 0x5000, BASE + 0x5100];
+    const INITIAL: u64 = BASE + 0x6000;
     const IMAGE: u64 = 26 << 20;
     const POINTS: u64 = 27 << 20;
     const L: u32 = 512;
@@ -269,6 +270,62 @@ mod materiel {
             l(0x1a0), l(0x103b), l(0x1e0), l(0x1e3), l(0x1e5), l(0x1da));
     }
 
+    /// Les paquets de l'etat que CLEAR_STATE rend.
+    fn etat_initial() -> Vec<u32> {
+        let mut m = Vec::with_capacity(1024);
+        m.extend_from_slice(&[paquet(0x4a, 0), 2 << 28, paquet(0x28, 1), 1 << 31, 1 << 31]);
+        m.extend(ETAT_INITIAL.chunks_exact(4).map(|o| u32::from_le_bytes([o[0], o[1], o[2], o[3]])));
+        m.extend_from_slice(&[paquet(0x4a, 0), 3 << 28, paquet(0x12, 0), 0]);
+        m
+    }
+
+    /// `gfx_v9_0_init_csb` : le RLC, arrete, apprend ou est l'etat initial.
+    pub(in super::super) fn annonce_etat_initial(g: Gpu) {
+        let m = etat_initial();
+        for (i, v) in m.iter().enumerate() {
+            g.pose(INITIAL + 4 * i as u64, *v);
+        }
+        g.relit(INITIAL);
+        g.vidange();
+        let mc = MC + ZONE + INITIAL;
+        g.ecrit(G1 + 0x4ca3, (mc >> 32) as u32);
+        g.ecrit(G1 + 0x4ca2, mc as u32);
+        g.ecrit(G1 + 0x4ca4, m.len() as u32);
+        crate::serial_println!("BOUCHAUD_AMD_ANNEAU etat_annonce={:x?}", [0x4ca2, 0x4ca3, 0x4ca4].map(|r| g.lit(G1 + r)));
+    }
+
+    /// Le premier processeur relit un registre dont la valeur ne lui convient
+    /// pas. Change un a un les registres de commande, remis aussitot, et nomme
+    /// celui qui le fait avancer. Hors de portee : anneaux, adresses, arrets et
+    /// remises a zero. Le bloc entier est remis a zero ensuite.
+    fn cherche_l_attente(g: Gpu) {
+        const HORS: [core::ops::RangeInclusive<u16>; 6] =
+            [0..=0x1b8, 0x1040..=0x1048, 0x1054..=0x1058, 0x1060..=0x1068, 0x10b1..=0x10b2, 0x10b9..=0x10bb];
+        let ou = || g.lit(G0 + 0x1a5);
+        let depart = ou();
+        let mut essais = 0;
+        for (r, defaut) in DEPARTS {
+            if HORS.iter().any(|h| h.contains(&r)) { continue; }
+            let reg = G0 + r as usize;
+            let avant = g.lit(reg);
+            for v in [0, !0, defaut, 1, avant ^ 1] {
+                if v == avant { continue; }
+                g.ecrit(reg, v);
+                let t = monotonic_ns();
+                let mut la = depart;
+                while la == depart && monotonic_ns() - t < 30_000 { la = ou(); }
+                g.ecrit(reg, avant);
+                essais += 1;
+                if la != depart {
+                    crate::serial_println!("BOUCHAUD_AMD_ANNEAU_DEBLOQUE registre={:x} avant={:x} valeur={:x} pfp={:x}->{:x} me={:x}",
+                        r, avant, v, depart, la, g.lit(G0 + 0x1a6));
+                    return;
+                }
+            }
+        }
+        crate::serial_println!("BOUCHAUD_AMD_ANNEAU_DEBLOQUE aucun essais={} pfp={:x}", essais, ou());
+    }
+
     /// Nomme les registres que les processeurs relisent sans fin : avec un delai
     /// de lecture tres court, le bloc note l'adresse et le demandeur de la
     /// lecture en retard (GRBM_READ_ERROR et GRBM_READ_ERROR2).
@@ -341,6 +398,7 @@ mod materiel {
             }
             if attentes {
                 lectures_en_retard(g);
+                cherche_l_attente(g);
             }
             let mut a = Anneau { g, position: 0, numero: 0 };
             // Par ordre de besoin : rien, des mots vides, une ecriture par le
@@ -368,10 +426,8 @@ mod materiel {
             }
             crate::serial_println!("BOUCHAUD_AMD_ANNEAU ouvert=1 mot=juste");
             // L'etat que CLEAR_STATE rendra, puis le partage du moteur constant.
-            let mut m = Vec::with_capacity(1024);
-            m.extend_from_slice(&[paquet(0x4a, 0), 2 << 28, paquet(0x28, 1), 1 << 31, 1 << 31]);
-            m.extend(ETAT_INITIAL.chunks_exact(4).map(|o| u32::from_le_bytes([o[0], o[1], o[2], o[3]])));
-            m.extend_from_slice(&[paquet(0x4a, 0), 3 << 28, paquet(0x12, 0), 0, paquet(0x11, 2), 3, 0x8000, 0x8000]);
+            let mut m = etat_initial();
+            m.extend_from_slice(&[paquet(0x11, 2), 3, 0x8000, 0x8000]);
             m.extend_from_slice(&[paquet(0x79, 1), 0x90c / 4 | 2 << 28, 0]);
             a.soumet(&m, 500)?;
             Ok(a)
