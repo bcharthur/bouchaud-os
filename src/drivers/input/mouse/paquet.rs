@@ -83,6 +83,7 @@ unsafe fn apply_packet(with_wheel: bool) {
 
     MX.store(new_x, Ordering::Release);
     MY.store(new_y, Ordering::Release);
+    if (new_x, new_y) != (old_x, old_y) { note_mouvement(); }
     BTN.store(new_btn, Ordering::Release);
     if new_btn != old_btn {
         LAST_BUTTON_NS.store(crate::kernel::timer::monotonic_ns(), Ordering::Release);
@@ -261,6 +262,7 @@ pub fn inject_usb_report(source: usize, buttons: u8, dx: i8, dy: i8, wheel: i8) 
 
     MX.store(new_x, Ordering::Release);
     MY.store(new_y, Ordering::Release);
+    if (new_x, new_y) != (old_x, old_y) { note_mouvement(); }
     BTN.store(new_btn, Ordering::Release);
     if new_btn != old_btn {
         LAST_BUTTON_NS.store(crate::kernel::timer::monotonic_ns(), Ordering::Release);

@@ -152,6 +152,43 @@ pub fn souris(x: usize, y: usize, boutons: u8, molette: i8) -> bool {
     true
 }
 
+/// Les gestes a jouer. La machine les joue elle-meme, mille rapports par
+/// seconde comme une vraie souris : le reseau n'en fait pas trembler un.
+static GESTES: SleepMutex<super::gestes::File> = SleepMutex::new(super::gestes::File::neuve());
+
+/// Met un geste en file ; rend ce qui reste a jouer (ms), `None` s'il est refuse.
+pub fn geste(g: super::gestes::Geste) -> Option<u32> {
+    static JOUEUR: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    if utilisateur_actif() { return None; }
+    if !JOUEUR.swap(true, AcqRel) && !crate::kernel::task::spawn_noyau_priorite(joue, "gestes-lab", crate::kernel::task::Priorite::Normale) {
+        JOUEUR.store(false, Release);
+        return None;
+    }
+    let mut f = GESTES.lock();
+    f.ajoute(g).then(|| f.attente_ms())
+}
+
+pub fn gestes_en_attente() -> u32 { GESTES.lock().attente_ms() }
+
+fn joue() -> ! {
+    let mut avant = 0;
+    loop {
+        let t = crate::kernel::timer::monotonic_ns() / 1000;
+        let (x, y) = crate::drivers::mouse::pos();
+        let mut f = GESTES.lock();
+        let rapport = f.rapport(t.saturating_sub(avant) as u32, (x as i32, y as i32));
+        drop(f);
+        avant = t;
+        let Some(r) = rapport else {
+            crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(10));
+            avant = crate::kernel::timer::monotonic_ns() / 1000;
+            continue;
+        };
+        if !souris(r.x.max(0) as usize, r.y.max(0) as usize, r.boutons, r.molette) { GESTES.lock().vide(); }
+        crate::kernel::task::sleep_ticks(1);
+    }
+}
+
 /// Un octet de scancode (jeu 1) : appui, relachement (| 0x80) ou prefixe 0xE0.
 pub fn touche(sc: u8) -> bool {
     if utilisateur_actif() {
