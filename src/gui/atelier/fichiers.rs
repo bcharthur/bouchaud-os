@@ -461,8 +461,9 @@ pub fn defilement_pour(sel: usize, defil: usize, g: &Geometrie, vue: Vue) -> usi
 
 // ─── Menu contextuel ───────────────────────────────────────────────────────
 
-/// Largeur du menu contextuel, hauteur d'une entree, rembourrage.
-pub const MENU_L: i32 = 212;
+/// Largeur du menu contextuel (le plus long libelle y tient), hauteur d'une
+/// entree, rembourrage.
+pub const MENU_L: i32 = 240;
 pub const MENU_ENTREE_H: i32 = 30;
 pub const MENU_REMBOURRAGE: i32 = 6;
 

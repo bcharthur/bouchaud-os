@@ -805,6 +805,19 @@ fn la_selection_au_clavier_reste_bornee() {
     assert_eq!(fichiers::deplace_selection(Some(9), 3, 0, 4), Some(2), "selection perimee ramenee");
 }
 
+/// « Copier le chemin du dossier » sortait du cadre (Trigkey, eea883bd2f70) :
+/// 183 points pour 27 lettres, d'ou 7 par lettre.
+#[test]
+fn chaque_libelle_tient_dans_le_menu() {
+    let place = fichiers::MENU_L - 2 * fichiers::MENU_REMBOURRAGE - 34;
+    for (corbeille, element, dossier, texte) in (0..16).map(|b| (b & 1 != 0, b & 2 != 0, b & 4 != 0, b & 8 != 0)) {
+        for action in fichiers::actions_dans(element, dossier, texte, corbeille) {
+            let libelle = fichiers::libelle_action(*action, element);
+            assert!(libelle.chars().count() as i32 * 7 <= place, "{libelle}");
+        }
+    }
+}
+
 #[test]
 fn le_menu_contextuel_reste_dans_la_fenetre_et_designe_son_entree() {
     for (l, h) in FENETRES_FICHIERS {
