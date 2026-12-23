@@ -933,6 +933,18 @@ pub fn cp(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
         println!("cp: permission denied (destination)");
         return 1;
     }
+    // Un nom neuf : la copie de l'application Fichiers, sans limite de taille.
+    // L'image systeme se lit par `backing`, plus bas.
+    if fs.find_child(parent, name).is_none() && !crate::fs::backing::est_systeme(src) {
+        drop(fs);
+        return match crate::fs::operations::copie_entiere(src, parent, name) {
+            Ok(_) => 0,
+            Err(raison) => {
+                println!("cp: {}", raison);
+                1
+            }
+        };
+    }
     let dst = match fs.touch_at(parent, name) {
         Ok(idx) => idx,
         Err(e) => {

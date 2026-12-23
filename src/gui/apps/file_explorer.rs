@@ -585,12 +585,12 @@ fn colle(cur: usize, ui: &mut Ui) {
     let existants = noms_dans(&fs, cur);
     let refs: Vec<&str> = existants.iter().map(|s| s.as_str()).collect();
     let cible = f::nom_copie(&nom, &refs);
-    if !couper {
+    let resultat = if couper {
+        fs.deplace(src, cur, &cible)
+    } else {
         drop(fs);
-        crate::fs::atelier::reprend_arbre(src);
-        fs = ramfs::fs();
-    }
-    let resultat = if couper { fs.deplace(src, cur, &cible).map(|_| ()) } else { fs.copie(src, cur, &cible).map(|_| ()) };
+        crate::fs::operations::copie_entiere(src, cur, &cible).map(|_| ())
+    };
     ui.message = Some(match resultat {
         Ok(()) => {
             if couper { ui.presse = None; }
