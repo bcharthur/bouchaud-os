@@ -24,6 +24,9 @@ struct Source {
     demande_ms: Option<u64>,
     fondu: u32,
     rangs: [Vec<u32>; 2],
+    /// La soie telle qu'au debut du passage : la recalculer a chaque image
+    /// prenait plus d'une trame.
+    soie: Vec<u32>,
 }
 
 static mut SOURCE: Option<Source> = None;
@@ -38,7 +41,8 @@ pub fn active() -> bool { source().is_some_and(|s| s.fondu != 0 || s.prete) }
 
 /// Lance le programme quand la carte sert les applications, releve ses images,
 /// le remplace s'il tombe. A chaque tour du bureau. `voulue` : le fond est vu.
-pub fn tour(maintenant_ms: u64, (l, h): (usize, usize), voulue: bool) {
+/// Vrai : la scene vient de disparaitre, tout l'ecran est a repeindre.
+pub fn tour(maintenant_ms: u64, (l, h): (usize, usize), voulue: bool) -> bool {
     static mut RELANCE: (u32, u64) = (0, 0);
     // SAFETY : comme `source`.
     let (essais, quand) = unsafe { &mut *core::ptr::addr_of_mut!(RELANCE) };
@@ -52,13 +56,14 @@ pub fn tour(maintenant_ms: u64, (l, h): (usize, usize), voulue: bool) {
             // SAFETY : comme `source` ; `s` n'est plus lu.
             unsafe { SOURCE = None };
             *quand = maintenant_ms + 5_000;
+            return true;
         }
-        return;
+        return false;
     }
     if !voulue || *essais >= ESSAIS || maintenant_ms < *quand
         || !crate::drivers::amd::clients::ouvert() || !crate::fs::atelier::pret()
         || crate::fs::ramfs::fs().resolve_checked("/usr/lib/frame/frame-fond", 0).is_err() {
-        return;
+        return false;
     }
     *essais += 1;
     let zone = (l, h + h.div_ceil(16));
@@ -68,7 +73,7 @@ pub fn tour(maintenant_ms: u64, (l, h): (usize, usize), voulue: bool) {
             crate::serial_println!("BOUCHAUD_FOND_FRAME lance pid={} essai={}", client.pid, essais);
             // SAFETY : comme `source`.
             unsafe {
-                SOURCE = Some(Source { client, prete: false, demande_ms: None, fondu: 0, rangs: [Vec::new(), Vec::new()] });
+                SOURCE = Some(Source { client, prete: false, demande_ms: None, fondu: 0, rangs: [Vec::new(), Vec::new()], soie: Vec::new() });
             }
         }
         Err(e) => {
@@ -76,6 +81,7 @@ pub fn tour(maintenant_ms: u64, (l, h): (usize, usize), voulue: bool) {
             *essais = ESSAIS;
         }
     }
+    false
 }
 
 /// La trame part : y a-t-il une image neuve a y mettre ? Demande la suivante.
@@ -83,7 +89,11 @@ pub fn tour(maintenant_ms: u64, (l, h): (usize, usize), voulue: bool) {
 pub fn avance(maintenant_ms: u64, souris: (usize, usize)) -> Option<bool> {
     let s = source()?;
     let neuve = core::mem::take(&mut s.prete);
-    if neuve { s.fondu = (s.fondu + 1).min(FONDU); }
+    if neuve && s.fondu < FONDU {
+        if s.fondu == 0 { s.soie = super::fond::soie_entiere(); }
+        s.fondu += 1;
+        if s.fondu == FONDU { s.soie = Vec::new(); }
+    }
     if s.demande_ms.is_none() && s.client.protocole_actif() {
         s.client.envoie_pointeur(souris.0 as i32, souris.1 as i32, 0);
         s.demande_ms = Some(maintenant_ms);
@@ -94,8 +104,8 @@ pub fn avance(maintenant_ms: u64, souris: (usize, usize)) -> Option<bool> {
 /// Une image attend-elle sa trame ?
 pub fn prete() -> bool { source().is_some_and(|s| s.prete) }
 
-/// Peint un morceau de la ligne `y`. `soie` peint l'ancien fond, encore visible
-/// pendant le passage. Faux : rien a peindre.
+/// Peint un morceau de la ligne `y`. `soie` peint l'ancien fond sous le verre,
+/// encore visible pendant le passage. Faux : rien a peindre.
 pub fn ligne(x0: usize, y: usize, sortie: &mut [u32], verre: bool, soie: impl FnOnce(&mut [u32])) -> bool {
     let Some(s) = source().filter(|s| s.fondu != 0) else { return false };
     // Toujours la face : le programme n'y ecrit plus.
@@ -106,16 +116,41 @@ pub fn ligne(x0: usize, y: usize, sortie: &mut [u32], verre: bool, soie: impl Fn
         return true;
     }
     let t = s.fondu * 256 / FONDU;
-    if t < 256 { soie(sortie); }
     let [a, b] = &mut s.rangs;
     if verre {
+        if t < 256 { soie(sortie); }
         floue(client.surface.largeur, h, x0, y, sortie, [a, b], t, |q, x, r| lit(h + q / 4, q % 4 * (client.surface.largeur / 4) + x, r));
     } else {
-        a.resize(sortie.len(), 0);
-        lit(y, x0, a);
-        for (p, n) in sortie.iter_mut().zip(a.iter()) { *p = mix(*p, *n, t); }
+        lit(y, x0, sortie);
+        let debut = y * client.surface.largeur + x0;
+        if let Some(avant) = s.soie.get(debut..debut + sortie.len()) { fond_mele(sortie, avant, t); }
     }
     true
+}
+
+/// `scene` prend `t` 256es, `avant` le reste.
+fn fond_mele(scene: &mut [u32], avant: &[u32], t: u32) {
+    let mut faits = 0;
+    if super::fond::avx2() {
+        // SAFETY : AVX2 present et sauve ; huit pixels par tour, dans les bornes.
+        faits = unsafe { mele_avx2(scene, avant, t) };
+    }
+    for (p, a) in scene[faits..].iter_mut().zip(&avant[faits..]) { *p = mix(*a, *p, t); }
+}
+
+#[target_feature(enable = "avx2")]
+unsafe fn mele_avx2(scene: &mut [u32], avant: &[u32], t: u32) -> usize {
+    use core::arch::x86_64::*;
+    let n = scene.len().min(avant.len()) / 8 * 8;
+    let (z, kt, ka) = (_mm256_setzero_si256(), _mm256_set1_epi16(t as i16), _mm256_set1_epi16(256 - t as i16));
+    for i in (0..n).step_by(8) {
+        let s = _mm256_loadu_si256(scene.as_ptr().add(i).cast());
+        let a = _mm256_loadu_si256(avant.as_ptr().add(i).cast());
+        let bas = _mm256_add_epi16(_mm256_mullo_epi16(_mm256_unpacklo_epi8(s, z), kt), _mm256_mullo_epi16(_mm256_unpacklo_epi8(a, z), ka));
+        let haut = _mm256_add_epi16(_mm256_mullo_epi16(_mm256_unpackhi_epi8(s, z), kt), _mm256_mullo_epi16(_mm256_unpackhi_epi8(a, z), ka));
+        _mm256_storeu_si256(scene.as_mut_ptr().add(i).cast(), _mm256_packus_epi16(_mm256_srli_epi16(bas, 8), _mm256_srli_epi16(haut, 8)));
+    }
+    n
 }
 
 /// Le quart floute, agrandi en douceur. `lit(q, x, r)` : le rang `q` du quart, des `x`.
