@@ -1901,8 +1901,8 @@ inline void draw_toolbar(Canvas const& canvas)
 
     // Pastille de securite : verte pour https, rouge sinon. Elle ne prouve rien
     // de plus que le schema — la chaine, elle, est verifiee par RequestServer.
-    // Sans adresse, rien a juger.
-    if (!s.address.est_vide())
+    // Sans adresse, ou pendant la saisie, rien a juger.
+    if (!s.address.est_vide() && !s.address_focused)
         fill_arrondi(canvas, field_x + 7, button_top + button_height / 2 - 3, 6, 6, 3,
             s.secure ? color_secure : color_insecure);
 
