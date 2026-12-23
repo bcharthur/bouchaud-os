@@ -2178,7 +2178,7 @@ inline BouchaudDegat::Rect boite_avis_plein_ecran()
     auto& s = state();
     if (!s.plein_ecran || s.avis_plein_ecran_tics <= 0)
         return {};
-    auto const largeur = text_width(avis_plein_ecran_texte, 2) + 4 * calque_marge;
+    auto const largeur = text_width(avis_plein_ecran_texte, 2) + 8 * calque_marge;
     if (largeur > s.surface_width || s.surface_height < 120)
         return {};
     return { (s.surface_width - largeur) / 2, 32, largeur, ui_text_height + 2 * calque_marge };

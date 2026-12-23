@@ -20,7 +20,7 @@
                 if (cle in reponse) {
                     delete reponse[cle];
                     if (cle !== "adBreakHeartbeatParams")
-                        console.info("[LB:BLOCAGE] youtube retirees=" + ++retirees);
+                        ++retirees;
                 }
             }
         }
@@ -53,7 +53,13 @@
     });
 
     const PASSER = ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern";
-    let lecteur, minuteur, coupees = 0;
+    let lecteur, minuteur, coupees = 0, dit;
+    // La console de la page n'existe pas encore quand ce script s'execute.
+    const compte = () => {
+        const bilan = "[LB:BLOCAGE] youtube retirees=" + retirees + " coupees=" + coupees;
+        if (bilan !== dit)
+            console.info(dit = bilan);
+    };
     const passe = () => {
         if (!lecteur.classList.contains("ad-showing")) {
             clearInterval(minuteur);
@@ -68,13 +74,14 @@
             bouton.click();
     };
     const surveille = () => {
+        compte();
         const trouve = document.getElementById("movie_player");
         if (!trouve || trouve === lecteur)
             return;
         lecteur = trouve;
         const regarde = () => {
             if (minuteur === undefined && lecteur.classList.contains("ad-showing")) {
-                console.info("[LB:BLOCAGE] youtube coupees=" + ++coupees);
+                ++coupees;
                 minuteur = setInterval(passe, 100);
                 passe();
             }

@@ -20,7 +20,9 @@ BOUCHAUD_ECHELLE_VIDEO_V1 (2026-12-23) : en plein ecran, l'agrandissement par ce
 filtre coutait 33 ms par image sur trois coeurs. `chrome/EchelleVideo.h` le fait
 une fois par image, en une milliseconde environ, puis l'image se recopie au pixel
 pres. Une image deja mise a l'echelle ressert (commandes du lecteur par-dessus).
-Hors echelle et deplacement purs, ou reduction de plus de moitie : Skia.
+Meme a taille egale : l'image sort opaque et dans l'ordre des couleurs de l'ecran,
+donc sans melange. Hors echelle et deplacement purs, ou reduction de plus de
+moitie : Skia.
 
 Ancre stricte, fail-closed, idempotent.
 """
@@ -55,7 +57,7 @@ static bool dessine_video_a_l_echelle(SkCanvas& canvas, SkImage const& image, Sk
 
     auto matrice = canvas.getTotalMatrix();
     SkPixmap pixels;
-    if (canvas.recordingContext() || !matrice.isScaleTranslate() || matrice.getScaleX() <= 0 || matrice.getScaleY() <= 0 || !image.isOpaque() || !image.peekPixels(&pixels))
+    if (canvas.recordingContext() || !matrice.isScaleTranslate() || matrice.getScaleX() <= 0 || matrice.getScaleY() <= 0 || !image.peekPixels(&pixels))
         return false;
     auto ecran = matrice.mapRect(dst_rect);
     if (!ecran.isFinite() || AK::abs(ecran.x()) > 100'000 || AK::abs(ecran.y()) > 100'000 || ecran.width() > 4096 || ecran.height() > 4096)
@@ -65,7 +67,6 @@ static bool dessine_video_a_l_echelle(SkCanvas& canvas, SkImage const& image, Sk
     // Une page enregistree n'a pas de couleurs a elle : prendre celles de l'ecran.
     auto couleurs = quatre_octets(canvas.imageInfo().colorType()) ? canvas.imageInfo().colorType() : kN32_SkColorType;
     if (place.width() < 1 || place.height() < 1 || !quatre_octets(pixels.colorType())
-        || (place.width() == pixels.width() && place.height() == pixels.height())
         || place.width() * 2 < pixels.width() || place.height() * 2 < pixels.height())
         return false;
 
@@ -74,7 +75,9 @@ static bool dessine_video_a_l_echelle(SkCanvas& canvas, SkImage const& image, Sk
     if (!etat->derniere || etat->source != image.uniqueID() || etat->couleurs != couleurs
         || etat->derniere->width() != place.width() || etat->derniere->height() != place.height()) {
         etat->derniere = nullptr;
-        auto infos = pixels.info().makeWH(place.width(), place.height()).makeColorType(couleurs);
+        // `YUVData::to_bitmap` rend un bitmap dit transparent, dont l'alpha vaut
+        // toujours 255 : le dire opaque evite un melange pixel par pixel.
+        auto infos = pixels.info().makeWH(place.width(), place.height()).makeColorType(couleurs).makeAlphaType(kOpaque_SkAlphaType);
         // Un tampon que plus aucune page enregistree ne lit ressert.
         sk_sp<SkData>* libre = nullptr;
         for (auto& tampon : etat->tampons) {
