@@ -295,6 +295,7 @@ enum Genre : uint16_t {
     PressePapiersEcrit = 7,
     LanceApplication = 8,
     ReglageRadio = 9,
+    DemandeTaille = 10,
     Surface = 0x100,
     Configure = 0x101,
     Focus = 0x102,

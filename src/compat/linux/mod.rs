@@ -28,6 +28,7 @@ pub mod nr;
 pub mod proc;
 pub mod profil;
 pub mod pty;
+pub mod shm;
 pub mod verrous;
 mod virtgpu;
 
@@ -649,6 +650,10 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
         // disque ; ailleurs il ne coute rien, car un programme en emet sans
         // compter et le RAMFS n'a rien a vider.
         MEMFD_CREATE => file::sys_memfd_create(args[0], args[1] as u32),
+        SHMGET => shm::sys_shmget(args[0] as i32, args[1], args[2] as u32),
+        SHMAT => shm::sys_shmat(args[0] as i32, args[1], args[2] as u32),
+        SHMCTL => shm::sys_shmctl(args[0] as i32, args[1] as u32, args[2]),
+        SHMDT => shm::sys_shmdt(args[0]),
         // BOUCHAUD_PERSIST_COUPURE_V1 : un REPERTOIRE persistant aussi. Le
         // `fsync(repertoire)` qui suit un `rename` est ce qui rend le nouveau
         // nom durable (POSIX). Il rendait 0 sans rien ecrire : le banc de
@@ -702,7 +707,7 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
 
         // --- Memoire ---
         BRK => mem::sys_brk(args[0]),
-        MMAP => mem::sys_mmap(args[0], args[1], args[2] as u32, args[3] as u32, args[4] as i32, args[5]),
+        MMAP => mem::sys_mmap(args[0], args[1], args[2] as u32, args[3] as u32, args[4] as i32, args[5], None),
         MUNMAP => mem::sys_munmap(args[0], args[1]),
         MPROTECT => mem::sys_mprotect(args[0], args[1], args[2] as u32),
         MREMAP => mem::sys_mremap(args[0], args[1], args[2], args[3] as u32),

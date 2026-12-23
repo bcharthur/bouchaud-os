@@ -47,6 +47,7 @@
 #define BO_GUI_TITLE 3u
 #define BO_GUI_FRAME 6u
 #define BO_GUI_PRESSE_ECRIT 7u
+#define BO_GUI_TAILLE 10u
 #define BO_GUI_CONFIGURE 0x101u
 #define BO_GUI_KEY 0x103u
 #define BO_GUI_POINTER 0x104u
@@ -644,6 +645,31 @@ static void ecran_prepare(void)
     rr_crtc = get32(r + 32); rr_sortie = get32(r + 32 + nc * 4);
 }
 
+/* BOUCHAUD_FENETRE_A_LA_TAILLE_V1 : une calculatrice n'a pas a flotter dans un
+   grand cadre noir. Le bureau recoit la taille de la plus grande fenetre, quand
+   elle n'a pas bouge pendant trois passages, une fois par fenetre et par taille.
+   Un dialogue plus grand que l'ecran l'agrandit. Le bureau refuse des que la
+   personne a choisi elle-meme. L'IDE garde son cadre : son ecran d'accueil
+   precede une fenetre pleine. */
+static int ajuste;
+static void demande_taille(uint32_t f, uint32_t l, uint32_t h, uint32_t tout_l, uint32_t tout_h)
+{
+    static uint32_t vue[3], dite[3];
+    static int fois;
+    uint32_t v[3] = { f, l, h };
+    if (!ajuste || !f) return;
+    if (memcmp(v, vue, sizeof v)) { memcpy(vue, v, sizeof v); fois = 0; return; }
+    if (++fois < 3 || !memcmp(v, dite, sizeof v)) return;
+    if (tout_l <= vw && tout_h <= vh && l * h * 2 > vw * vh) return;   /* elle remplira l'ecran */
+    memcpy(dite, v, sizeof v);
+    uint8_t t[12];
+    if (tout_l > aw) tout_l = aw;
+    if (tout_h > ah) tout_h = ah;
+    put32(t, 1); put32(t + 4, tout_l); put32(t + 8, tout_h);
+    envoie(BO_GUI_TAILLE, t, sizeof t);
+    fprintf(stderr, "XBRIDGE_TAILLE_DEMANDEE largeur=%u hauteur=%u\n", tout_l, tout_h);
+}
+
 /* La fenetre principale -- visible, ordinaire, sans parente, la plus grande --
    remplit l'ecran si elle en occupe deja la moitie. Une fois etendue, elle suit
    toutes les tailles. Les dialogues restent. */
@@ -655,6 +681,7 @@ static void etend_fenetre(void)
     int n = w_demande(q, 8, r, sizeof r);
     if (n < 32) return;
     uint32_t enfants = r[16] | r[17] << 8, choix = 0, surface = vw * vh / 2;
+    uint32_t grande = 0, grande_l = 0, grande_h = 0, tout_l = 0, tout_h = 0;
     int remplie = 0;
     for (uint32_t i = 0; i < enfants && 36 + i * 4 <= (uint32_t)n; i++) {
         uint32_t f = get32(r + 32 + i * 4);
@@ -663,15 +690,20 @@ static void etend_fenetre(void)
         if (w_demande(a, 8, x, sizeof x) < 0 || x[26] != 2 || x[27]) continue;   /* visible, ordinaire */
         memset(a, 0, sizeof a); a[0] = 20;                                      /* WM_TRANSIENT_FOR */
         put32(a + 4, f); put32(a + 8, 68); put32(a + 20, 1);
-        if (w_demande(a, 24, x, sizeof x) >= 36 && get32(x + 8) && get32(x + 32)) continue;
+        int dialogue = w_demande(a, 24, x, sizeof x) >= 36 && get32(x + 8) && get32(x + 32);
         memset(a, 0, sizeof a); a[0] = 14; put32(a + 4, f);
         if (w_demande(a, 8, x, sizeof x) < 0) continue;
         uint32_t l = x[16] | x[17] << 8, h = x[18] | x[19] << 8;
+        if (l < 32 || h < 32) continue;                                         /* fenetre de service */
+        if (l * h > grande_l * grande_h) { grande = f; grande_l = l; grande_h = h; }
+        if (l > tout_l) tout_l = l;
+        if (h > tout_h) tout_h = h;
+        if (dialogue || (choix && choix == principale)) continue;
         if (f != principale && l * h < surface) continue;
         surface = l * h; choix = f;
         remplie = l == vw && h == vh && !get32(x + 12);
-        if (f == principale) break;
     }
+    demande_taille(grande, grande_l, grande_h, tout_l, tout_h);
     principale = choix;
     if (!choix || remplie) return;
     uint8_t c[28] = { 12 };                       /* ConfigureWindow x, y, l, h */
@@ -818,6 +850,7 @@ int main(void)
     vw = aw < 800 ? aw : 800; vh = ah < 540 ? ah : 540;
     uint8_t hello[8]; put32(hello, BO_VERSION); put32(hello + 4, (uint32_t)getpid());
     envoie(BO_GUI_HELLO, hello, 8);
+    ajuste = !strstr(cmd, "rustrover");
     char titre[256]; const char *nom = strrchr(cmd, '/'); nom = nom ? nom + 1 : cmd;
     snprintf(titre, sizeof titre, "%.*s", (int)strcspn(nom, " "), nom);
     snprintf(nom_affiche, sizeof nom_affiche, "%s", getenv("BO_XBRIDGE_NOM") ? getenv("BO_XBRIDGE_NOM") : titre);
