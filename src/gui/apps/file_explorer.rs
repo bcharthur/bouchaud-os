@@ -852,11 +852,16 @@ pub(crate) fn clic_droit(cur: usize, scroll: i32, selected: &mut Option<usize>, 
     if element.is_some() {
         *selected = element;
     }
+    ui.menu = Some(menu_de(cur, &e, element, x, y));
+    ui.message = None;
+}
+
+/// Le menu contextuel de `element`, ancre en (x, y).
+fn menu_de(cur: usize, e: &[f::Entree], element: Option<usize>, x: i32, y: i32) -> Menu {
     let dossier = element.and_then(|i| e.get(i)).map_or(false, |x| x.dossier);
     let texte = element.and_then(|i| e.get(i))
         .map_or(false, |x| !x.dossier && f::editable_dans_notes(f::genre(&x.nom, false), x.octets));
-    ui.menu = Some(Menu { x, y, element, dossier, texte, corbeille: dans_corbeille(cur), survol: None });
-    ui.message = None;
+    Menu { x, y, element, dossier, texte, corbeille: dans_corbeille(cur), survol: None }
 }
 
 /// Molette : defilement borne.
@@ -927,6 +932,12 @@ pub(crate) fn touche_clavier(cur: &mut usize, scroll: &mut i32, selected: &mut O
         return true;
     }
     match k {
+        // La touche menu : le menu contextuel de l'element choisi.
+        Key::Menu => {
+            let z = g.contenu();
+            ui.menu = Some(menu_de(*cur, &e, *selected, z.x + 40, z.y + 40));
+            true
+        }
         Key::Enter => {
             if let Some(i) = *selected { ouvre(cur, scroll, selected, history, ui, &e, i); }
             true

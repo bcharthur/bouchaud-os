@@ -197,10 +197,28 @@ fn un_usage_inconnu_ne_produit_rien() {
     assert_eq!(usage_ps2(0x00), None);
     assert_eq!(usage_ps2(0x01), None, "ErrorRollOver n'est pas une touche");
     assert_eq!(usage_ps2(0xFF), None);
-    // 0x46 (impression ecran) et 0x48 (pause) demandent des SEQUENCES de
-    // codes, pas un code : les traduire par un seul serait faux.
-    assert_eq!(usage_ps2(0x46), None);
-    assert_eq!(usage_ps2(0x48), None);
+    assert_eq!(usage_inconnu(0, &rapport(0, &[0x04, 0xFF])), Some(0xFF));
+    assert_eq!(usage_inconnu(0, &rapport(0, &[0x04])), None);
+}
+
+#[test]
+fn impression_et_pause_ont_leur_code_a_elles() {
+    // Un seul code interne chacune, distinct de « * » (0x37) et d'Arret
+    // defil (0x46) par le prefixe.
+    assert_eq!(usage_ps2(0x46), Some((0x37, true)));
+    assert_eq!(usage_ps2(0x48), Some((0x46, true)));
+}
+
+#[test]
+fn trop_de_touches_a_la_fois_ne_relache_ni_ne_double_rien() {
+    let mut etat = EtatClavier::default();
+    let mut sortie = vide();
+    evenements_clavier(&mut etat, 0, &rapport(0, &[0x04, 0x05]), &mut sortie).unwrap();
+    // ErrorRollOver partout, et Maj qui s'enfonce au meme moment.
+    let n = evenements_clavier(&mut etat, 0, &rapport(2, &[1; 6]), &mut sortie).unwrap();
+    assert_eq!((n, sortie[0].code), (1, 0x2A), "seul le modificateur se lit");
+    let n = evenements_clavier(&mut etat, 0, &rapport(2, &[0x04, 0x05]), &mut sortie).unwrap();
+    assert_eq!(n, 0, "les touches n'ont jamais ete relachees");
 }
 
 // ---------------------------------------------------------------------------

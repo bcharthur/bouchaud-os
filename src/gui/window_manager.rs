@@ -677,6 +677,11 @@ mod touche {
     /// entier auraient demande douze lignes a chaque implementation, et douze
     /// occasions de se tromper.
     pub const FONCTION: u32 = 15;
+    pub const MENU: u32 = 16;
+    pub const SUPER: u32 = 17;
+    pub const IMPRESSION: u32 = 18;
+    pub const PAUSE: u32 = 19;
+    pub const ARRET_DEFIL: u32 = 20;
 }
 
 /// Bits du champ `modificateurs` d'un message `Key`.
@@ -767,6 +772,7 @@ fn boucle() {
     #[cfg(volume_rr)]
     let mut pont_rr = None;
     let mut menu_open = false;
+    let mut super_seule = false;
     let mut suivi_dock = crate::gui::degats::Suivi::default();
     let mut suivi_infobulle = crate::gui::degats::Suivi::default();
     let mut banc_rendu = crate::gui::verif_rendu::Banc::depuis_env();
@@ -1050,6 +1056,27 @@ fn boucle() {
         while let Some(evenement) = keyboard::try_key_event() {
             note_activite();
             let k = evenement.logique;
+            // La touche au logo, tapee seule, ouvre ou ferme Spotlight, comme
+            // Ctrl+Espace. Au relachement : tenue avec une autre touche, elle
+            // ne doit rien ouvrir. Elle appartient au bureau.
+            if k == Key::Super {
+                if evenement.appui {
+                    super_seule = !evenement.repeat || super_seule;
+                } else if core::mem::take(&mut super_seule) {
+                    bascule_centre(&mut centre_ouvert, false, &mut degats);
+                    let ouvrir = !(menu_open && window::recherche_ouverte());
+                    if menu_open {
+                        ferme_menu(&mut menu_open, &mut degats);
+                    }
+                    if ouvrir {
+                        ouvre_recherche(&mut menu_open, &mut degats);
+                    }
+                    sale = true;
+                }
+                TOUCHES_VERS_BUREAU.fetch_add(1, Ordering::Relaxed);
+                continue;
+            }
+            super_seule &= !evenement.appui;
             // Echap ferme le menu, puis la fenetre du dessus, puis le bureau —
             // sauf quand un client a le focus. Un navigateur a besoin d'Echap
             // (arreter un chargement, fermer une boite de dialogue) et le lui
@@ -3743,7 +3770,10 @@ fn envoie_touche(client: &mut Client, evenement: KeyEvent) {
 /// touche se traduit de la meme facon pour le bureau noyau et ring 3.
 pub(crate) fn traduit_touche(evenement: &KeyEvent) -> (u32, u32, u32) {
     let (code, unicode) = match evenement.logique {
-        Key::Char(octet) => (touche::CARACTERE, octet as u32),
+        // Le caractere EXACT, pas son repli ASCII : « é » arrivait « e » dans
+        // toutes les applications ring 3.
+        Key::Char(octet) => (touche::CARACTERE,
+            if evenement.unicode != 0 { evenement.unicode } else { octet as u32 }),
         Key::Enter => (touche::ENTREE, 0),
         Key::Backspace => (touche::RETOUR, 0),
         Key::Tab => (touche::TABULATION, 0),
@@ -3758,6 +3788,11 @@ pub(crate) fn traduit_touche(evenement: &KeyEvent) -> (u32, u32, u32) {
         Key::Delete => (touche::SUPPRIMER, 0),
         Key::Insert => (touche::INSERER, 0),
         Key::Fonction(numero) => (touche::FONCTION, numero as u32),
+        Key::Menu => (touche::MENU, 0),
+        Key::Super => (touche::SUPER, 0),
+        Key::Impression => (touche::IMPRESSION, 0),
+        Key::Pause => (touche::PAUSE, 0),
+        Key::ArretDefil => (touche::ARRET_DEFIL, 0),
         Key::Other => (touche::ECHAP, 0),
     };
     let m = evenement.modificateurs;

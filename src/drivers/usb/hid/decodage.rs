@@ -109,6 +109,15 @@ pub fn evenements_clavier(
         }
     }
 
+    // Trop de touches a la fois : le clavier ne sait plus lesquelles et met 1
+    // (ErrorRollOver) partout. Ce n'est pas « tout est relache » : le lire
+    // ainsi relachait puis retapait chaque touche tenue, donc doublait des
+    // lettres en frappe rapide. L'etat des touches reste celui d'avant.
+    if touches.iter().any(|t| (1..4).contains(t)) {
+        etat.modificateurs = modificateurs;
+        return Some(n);
+    }
+
     // Les relachements d'abord.
     for ancienne in etat.touches.iter().copied() {
         if ancienne >= 4 && !touches.contains(&ancienne) {
@@ -130,6 +139,13 @@ pub fn evenements_clavier(
     etat.modificateurs = modificateurs;
     etat.touches = touches;
     Some(n)
+}
+
+/// Le premier code du rapport que la table ne connait pas. Une touche muette
+/// se lit alors dans le journal, au lieu de se deviner.
+pub fn usage_inconnu(identifiant: u8, donnees: &[u8]) -> Option<u8> {
+    charge_utile(identifiant, donnees)?.get(2..8)?.iter().copied()
+        .find(|&u| u >= 4 && usage_ps2(u).is_none())
 }
 
 /// Ce qu'un rapport de souris dit.
@@ -218,6 +234,9 @@ pub fn usage_ps2(usage: u8) -> Option<(u8, bool)> {
         0x3d => (0x3e, false), 0x3e => (0x3f, false), 0x3f => (0x40, false),
         0x40 => (0x41, false), 0x41 => (0x42, false), 0x42 => (0x43, false),
         0x43 => (0x44, false), 0x44 => (0x57, false), 0x45 => (0x58, false),
+        // Impression ecran et Pause : sur un fil PS/2, des sequences. Ici, le
+        // code qui les identifie, celui que lit `clavier_decodeur.rs`.
+        0x46 => (0x37, true), 0x48 => (0x46, true),
         0x47 => (0x46, false),
         0x49 => (0x52, true), 0x4a => (0x47, true), 0x4b => (0x49, true),
         0x4c => (0x53, true), 0x4d => (0x4f, true), 0x4e => (0x51, true),
@@ -237,6 +256,8 @@ pub fn usage_ps2(usage: u8) -> Option<(u8, bool)> {
         0x64 => (0x56, false),
         // 0x65 : la touche « menu contextuel », entre AltGr et Ctrl droit.
         0x65 => (0x5d, true),
+        // Le « = » du pave numerique, present sur quelques claviers.
+        0x67 => (0x59, false),
         _ => return None,
     };
     Some(result)

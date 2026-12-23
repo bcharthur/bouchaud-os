@@ -366,7 +366,7 @@ def regle_zoom(chrome, m11, fautes):
 
 def regle_suppr(decodeur, fautes):
     """Suppr n'est pas Retour arriere. Le defaut le plus vicieux des trois."""
-    bloc = re.search(r"if etendue \{(.*?)\n            \}", decodeur, re.S)
+    bloc = re.search(r"\(logique, unicode\) = if etendue \{(.*?)\n            \}", decodeur, re.S)
     if not bloc:
         bloc = re.search(r"match base \{(.*?)\n            \}", decodeur, re.S)
     if not bloc:
