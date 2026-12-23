@@ -170,6 +170,26 @@ def dedans(racine):
     # GUI et les pixels, sans supposer la position initiale du curseur X.
     gc = x.f + 1
     x.s.sendall(struct.pack("<BxHIIII", 55, 5, gc, x.f, 4, 0x123456))
+    # Rien de dessine : la fenetre montre l'ouverture, animee, jamais du noir.
+    fond = os.pread(surface, 4, 0)
+    assert fond[:3] != b"\0\0\0", "fenetre noire pendant l'ouverture"
+    barre = lambda: os.pread(surface, 168 * 4, ((540 // 2 + 16) * 800 + (800 - 168) // 2) * 4)
+    vues = set()
+    for _ in range(6):
+        vues.add(barre())
+        time.sleep(0.1)
+    assert len(vues) > 3, "ouverture immobile"
+    x.s.sendall(struct.pack("<BxHIIhhHH", 70, 5, x.f, gc, 300, 200, 50, 50))
+    fin = time.time() + 3
+    while os.pread(surface, 4, (210 * 800 + 310) * 4) != bytes.fromhex("563412ff"):
+        assert time.time() < fin, "premiere image absente"
+        time.sleep(0.05)
+    assert os.pread(surface, 4, 0)[:3] == b"\0\0\0", "ouverture restee sous l'application"
+    # Les trames de l'ouverture ne comptent pas dans la suite.
+    while select.select([ici], [], [], 0.5)[0]:
+        ici.recv(65536)
+    tampon = b""
+    print("PASS ouverture animee puis premiere image")
     for px, py in ((52, 33), (213, 135)):
         x.s.sendall(struct.pack("<BxHIIhhHH", 70, 5, x.f, gc, px, py, 3, 5))
         for _ in range(10):

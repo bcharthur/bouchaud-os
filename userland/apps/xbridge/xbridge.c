@@ -13,6 +13,8 @@
  *   XBRIDGE_TRAME n= non_nuls=
  *   XBRIDGE_CLIENT_FINI statut=
  *   XBRIDGE_FERMEE
+ *   XBRIDGE_PREMIERE_IMAGE ms=
+ *   XBRIDGE_ECHEC
  *
  * Presse-papiers : CLIPBOARD de X et celui du bureau se suivent dans les deux
  * sens. La regle du bureau reste la sienne : il ne donne le contenu, et
@@ -36,6 +38,8 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "composants.h"
 
 #define BO_MAGIC 0x55474F42u
 #define BO_VERSION 1u
@@ -491,6 +495,81 @@ static void arrete(void)
     waitpid(-1, 0, WNOHANG);
 }
 
+/* ---- ouverture (BOUCHAUD_XBRIDGE_OUVERTURE_V1) ----
+   L'application met de une a vingt secondes a dessiner : la fenetre porte son
+   nom et une barre qui glisse, puis cede la place a la premiere image. Un echec
+   se lit dans la fenetre au lieu de la faire disparaitre. */
+static char nom_affiche[96];
+static struct atelier_police police_nom, police_texte;
+static volatile sig_atomic_t fin_demandee;
+static uint64_t ouverte;                        /* 0 : l'application s'affiche */
+
+static void dessine_ouverture(const char *echec)
+{
+    static uint32_t l_avant, h_avant;
+    static int echec_avant, claire_avant;
+    struct at_toile toile = { surf, stride, (int)vw, (int)vh };
+    uint64_t date = maintenant_ms();
+    const int l = 168, h = 4, x = ((int)vw - l) / 2, y = (int)vh / 2 + 14;
+    at_debut();
+    if (l_avant != vw || h_avant != vh || echec_avant != !!echec || claire_avant != at__claire) {
+        l_avant = vw; h_avant = vh; echec_avant = !!echec; claire_avant = at__claire;
+        at_pave(&toile, 0, 0, (int)vw, (int)vh, 0, AT_CONTENU, 255);
+        at_ecrit(&toile, &police_nom, ((int)vw - atelier_largeur(&police_nom, nom_affiche)) / 2, y - 40, nom_affiche, AT_ENCRE, 1, (int)vw);
+        if (echec) at_ecrit(&toile, &police_texte, ((int)vw - atelier_largeur(&police_texte, echec)) / 2, y - 6, echec, AT_DOUCE, 0, (int)vw);
+        gauche = haut = 0; droite = vw; bas = vh;
+    } else {
+        gauche = (uint32_t)x; haut = (uint32_t)y; droite = (uint32_t)(x + l); bas = (uint32_t)(y + h);
+    }
+    if (!echec) {
+        /* Un aller et retour en 2,4 s, ralenti aux deux bouts. */
+        double p = (double)(date % 2400) / 1200.0;
+        if (p > 1) p = 2 - p;
+        p = p * p * (3 - 2 * p);
+        at_pave(&toile, x, y, l, h, 0, AT_CONTENU, 255);
+        at_pave(&toile, x, y, l, h, h / 2, AT_VOILE, 28);
+        at_pave(&toile, x + (int)((l - 56) * p), y, 56, h, h / 2, AT_ACCENT, 255);
+    }
+    trame();
+}
+
+static int pompe(void);
+/* Attend `ms`, la barre en mouvement et la fermeture ecoutee. */
+static void patiente(int ms)
+{
+    uint64_t fin = maintenant_ms() + (uint64_t)ms;
+    do {
+        dessine_ouverture(NULL);
+        struct pollfd f = { gui_fd, POLLIN, 0 };
+        if (poll(&f, 1, 33) > 0) pompe();
+    } while (maintenant_ms() < fin && !fin_demandee);
+}
+
+/* L'application a-t-elle dessine ? Le curseur de X ne compte pas pour elle. */
+static int premiere_image(void)
+{
+    long n = 0;
+    for (uint32_t y = 0; y < vh && y < fb_h; y++) {
+        const uint32_t *ligne = (const uint32_t *)(pixels + (size_t)y * fb_pas);
+        for (uint32_t x = 0; x < vw && x < fb_l; x++) n += !!(ligne[x] & 0xffffff);
+        if (n > 1000) return 1;
+    }
+    return n > 0 && maintenant_ms() - ouverte > 20000;
+}
+
+static int echoue(const char *raison)
+{
+    fprintf(stderr, "XBRIDGE_ECHEC nom=%s raison=%s\n", nom_affiche, raison);
+    arrete();
+    pid_x = pid_c = 0;
+    for (;;) {
+        dessine_ouverture(raison);
+        struct pollfd f = { gui_fd, POLLIN, 0 };
+        if (poll(&f, 1, 500) > 0) pompe();
+        if (fin_demandee) return 1;
+    }
+}
+
 /* ---- ecran virtuel a la taille de la fenetre (BOUCHAUD_XBRIDGE_TAILLE_V1) ----
    Xvfb reserve l'image a la taille de la surface ; RandR regle la partie
    utilisee. Sans gestionnaire de fenetres, le pont etend lui-meme la fenetre
@@ -623,17 +702,17 @@ static int pompe(void)
             uint32_t w = get32(c + 4) & ~3u, h = get32(c + 8);
             if (w && w <= aw && h && h <= ah) {
                 if (!pid_x) { vw = w; vh = h; configure = 1; }
-                else if (randr) { voulue_l = w; voulue_h = h; taille_voulue = 1; }
+                else { voulue_l = w; voulue_h = h; taille_voulue = 1; }
             }
         }
-        if (genre == BO_GUI_KEY && len >= 20 && get32(c + 16)) clavier(get32(c + 4), get32(c + 12), get32(c + 8));
+        if (genre == BO_GUI_KEY && xfd >= 0 && len >= 20 && get32(c + 16)) clavier(get32(c + 4), get32(c + 12), get32(c + 8));
         if (genre == BO_GUI_PRESSE && xfd >= 0) presse_recoit(c, len);
-        if (genre == BO_GUI_WHEEL && len >= 8) {
+        if (genre == BO_GUI_WHEEL && xfd >= 0 && len >= 8) {
             int delta = (int32_t)get32(c + 4), crans = abs(delta) < 10 ? abs(delta) : 10;
             for (int i = 0; i < crans; i++) { x_fake(4, delta > 0 ? 4 : 5, 0, 0); x_fake(5, delta > 0 ? 4 : 5, 0, 0); }
             x_vide();
         }
-        if (genre == BO_GUI_POINTER && len >= 16) {
+        if (genre == BO_GUI_POINTER && xfd >= 0 && len >= 16) {
             int x = (int32_t)get32(c + 4), y = (int32_t)get32(c + 8);
             uint32_t b = get32(c + 12);
             static int vus;
@@ -652,7 +731,6 @@ static int pompe(void)
     return 0;
 }
 
-static volatile sig_atomic_t fin_demandee;
 static void sur_terme(int s) { (void)s; fin_demandee = 1; }
 
 #define POLICES "/usr/share/x11-bouchaud/fonts.conf"
@@ -742,7 +820,10 @@ int main(void)
     envoie(BO_GUI_HELLO, hello, 8);
     char titre[256]; const char *nom = strrchr(cmd, '/'); nom = nom ? nom + 1 : cmd;
     snprintf(titre, sizeof titre, "%.*s", (int)strcspn(nom, " "), nom);
-    envoie(BO_GUI_TITLE, titre, (uint32_t)strlen(titre));
+    snprintf(nom_affiche, sizeof nom_affiche, "%s", getenv("BO_XBRIDGE_NOM") ? getenv("BO_XBRIDGE_NOM") : titre);
+    (void)atelier_police_charge(&police_nom, 16); (void)atelier_police_charge(&police_texte, 12);
+    ouverte = maintenant_ms();
+    envoie(BO_GUI_TITLE, nom_affiche, (uint32_t)strlen(nom_affiche));
     struct pollfd f = { gui_fd, POLLIN, 0 };
     /* Surface et Configure peuvent arriver dans deux lectures distinctes. */
     for (int i = 0; i < 10 && !configure; i++)
@@ -750,10 +831,10 @@ int main(void)
 
     mkdir("/tmp", 0777); mkdir("/tmp/.X11-unix", 01777); mkdir("/tmp/xfb", 0777);
     /* La meme application, fermee a l'instant, finit peut-etre d'enregistrer. */
-    for (int i = 0; i < 120 && verrou(titre) < 0; i++) dort(100);
+    for (int i = 0; i < 120 && !fin_demandee && verrou(titre) < 0; i++) patiente(100);
     /* Un ecran a soi : les autres applications gardent le leur. */
     for (char n[16]; ; ecran_n++) {
-        if (ecran_n == 64) { fprintf(stderr, "XBRIDGE_PLUS_D_ECRAN\n"); return 1; }
+        if (ecran_n == 64) { return echoue("Trop d'applications sont ouvertes."); }
         snprintf(n, sizeof n, "%d", ecran_n);
         if (verrou(n) < 0) continue;
         int fd = x_connecte();
@@ -769,8 +850,9 @@ int main(void)
     /* Second essai, a taille fixe, pour un Xvfb qui ne sait pas en changer. */
     for (int essai = 0; essai < 2; essai++) {
         pid_x = lance(xvfb);
-        for (int i = 0; i < 300 && xfd < 0; i++) { dort(100); xfd = x_connecte(); int st; if (waitpid(pid_x, &st, WNOHANG) > 0) { fprintf(stderr, "XBRIDGE_XVFB_MORT\n"); return 1; } }
-        if (xfd < 0) { fprintf(stderr, "XBRIDGE_PAS_DE_SERVEUR\n"); arrete(); return 1; }
+        for (int i = 0; i < 300 && xfd < 0 && !fin_demandee; i++) { patiente(100); xfd = x_connecte(); int st; if (waitpid(pid_x, &st, WNOHANG) > 0) { fprintf(stderr, "XBRIDGE_XVFB_MORT\n"); pid_x = 0; return echoue("Son affichage n'a pas pu démarrer."); } }
+        if (fin_demandee) { arrete(); return 0; }
+        if (xfd < 0) { fprintf(stderr, "XBRIDGE_PAS_DE_SERVEUR\n"); return echoue("Son affichage n'a pas pu démarrer."); }
         if (essai) break;
         uint32_t fenetre = fenetre_x;
         ecran_prepare();
@@ -786,7 +868,7 @@ int main(void)
     xtest = x_extension("XTEST", NULL);
     clavier_prepare();
     presse_prepare();
-    if (ouvre_fb()) { fprintf(stderr, "XBRIDGE_PAS_D_ECRAN\n"); arrete(); return 1; }
+    if (ouvre_fb()) { fprintf(stderr, "XBRIDGE_PAS_D_ECRAN\n"); return echoue("Son affichage n'a pas pu démarrer."); }
 
     char *copie = strdup(cmd), *argv[32]; int n = 0;
     for (char *t = strtok(copie, " "); t && n < 31; t = strtok(NULL, " ")) argv[n++] = t;
@@ -813,11 +895,12 @@ int main(void)
         if (pid_c > 0 && waitpid(pid_c, &st, WNOHANG) > 0) {
             fprintf(stderr, "XBRIDGE_CLIENT_FINI statut=%d\n", st);
             pid_c = 0;
-            if (recopie()) trame();
+            if (ouverte && st) return echoue("L'application s'est arrêtée avant de s'afficher.");
+            if (!ouverte && recopie()) trame();
             arrete(); return 0;
         }
         date = maintenant_ms();
-        if (taille_voulue) {
+        if (taille_voulue && randr) {
             taille_voulue = 0;
             if ((voulue_l != vw || voulue_h != vh) && !ecran_taille(voulue_l, voulue_h)) {
                 vw = voulue_l; vh = voulue_h; complet = rangement = 0;
@@ -825,6 +908,11 @@ int main(void)
             }
         }
         if (randr && date >= rangement) { etend_fenetre(); rangement = date + 500; }
+        if (ouverte && pixels) {
+            if (!premiere_image()) { dessine_ouverture(NULL); prochain = complet = date + 33; x1 = y1 = 0; continue; }
+            fprintf(stderr, "XBRIDGE_PREMIERE_IMAGE ms=%d\n", (int)(date - ouverte));
+            ouverte = 0; complet = 0;
+        }
         /* Le curseur X et les ecritures directes ne produisent pas
            toujours un evenement. Resynchroniser aussi au repos. */
         date = maintenant_ms();
