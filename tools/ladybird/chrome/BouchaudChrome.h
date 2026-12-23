@@ -1137,9 +1137,10 @@ static constexpr StringView url_accueil = "file:///usr/share/ladybird/bouchaud-s
 
 inline bool est_accueil(ByteString const& url) { return url == url_accueil; }
 
-inline ByteString adresse_visible(ByteString const& url)
+inline ByteString const& adresse_visible(ByteString const& url)
 {
-    return est_accueil(url) ? ByteString {} : url;
+    static ByteString const vide;
+    return est_accueil(url) ? vide : url;
 }
 
 inline void send_title()
@@ -1889,7 +1890,7 @@ inline void draw_onglets(Canvas const& canvas)
             // ce qu'on change d'onglet, ce qui est exactement le moment ou on
             // ne la regarde plus.
             auto const titre = est_actif ? s.title : onglet.titre;
-            auto const adresse = adresse_visible(est_actif ? s.committed_url : onglet.url);
+            auto const& adresse = adresse_visible(est_actif ? s.committed_url : onglet.url);
             auto const libelle = titre.is_empty() ? adresse : titre;
             // Un petit point remplace la deuxieme barre : un signal par onglet.
             if (onglet.chargement.actif()) {
