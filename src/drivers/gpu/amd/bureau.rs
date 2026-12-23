@@ -201,9 +201,10 @@ pub fn prepare(zones: &[R], champ: Option<(u32, impl Iterator<Item = i32>)>) {
     DEPOT_NS.fetch_add(monotonic_ns() - debut, Relaxed);
 }
 
-/// Depose le calque des widgets : `pixel(x, y)` rend sa couleur ARGB et si le
-/// fond est floute dessous. A appeler apres `pret` : plus aucun travail ne le lit.
-pub fn depose_calque(ou: R, pixel: impl Fn(usize, usize) -> (u32, bool)) {
+/// Depose le calque des widgets : `ligne(y)` rend ce qui a change de cette
+/// ligne -- la premiere colonne, ses couleurs ARGB, et les segments sous
+/// lesquels le fond est floute. A appeler apres `pret` : plus aucun travail ne le lit.
+pub fn depose_calque<'a>(ou: R, ligne: impl Fn(usize) -> Option<(usize, &'a [u32], [(i32, i32); 3])>) {
     let mut t = TRAME.lock();
     let Some(g) = t.g else { return };
     if ou.vide() || ou.l > CALQUE_LIGNE as i32 || ou.h > CALQUE_LIGNE as i32 || ou.x < 0 || ou.y < 0 {
@@ -212,8 +213,9 @@ pub fn depose_calque(ou: R, pixel: impl Fn(usize, usize) -> (u32, bool)) {
     }
     let mut dernier = CALQUE;
     for y in 0..ou.h as usize {
-        for x in 0..ou.l as usize {
-            let (argb, flou) = pixel(x, y);
+        let Some((g0, couleurs, flous)) = ligne(y) else { continue };
+        for (x, &argb) in (g0..ou.l as usize).zip(couleurs) {
+            let flou = flous.iter().any(|(a, b)| (*a..*b).contains(&(x as i32)));
             dernier = CALQUE + 8 * (y * CALQUE_LIGNE as usize + x) as u64;
             g.pose_bureau(dernier, argb);
             g.pose_bureau(dernier + 4, if flou { (FLOUTEE - IMAGE) as u32 } else { 0 });

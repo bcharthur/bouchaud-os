@@ -177,13 +177,29 @@ fn confie_les_widgets(ou: R) -> bool {
     }
     // SAFETY : voir `anime`.
     let detenu = unsafe { &mut *core::ptr::addr_of_mut!(CALQUE) };
+    // Son contenu : la trotteuse avance chaque seconde, le reste ne bouge pas.
+    // Tout redonner coutait 11 ms, plus qu'une trame.
+    static mut DONNEE: Vec<u32> = Vec::new();
+    let donnee = unsafe { &mut *core::ptr::addr_of_mut!(DONNEE) };
     let numero = widgets::numero();
     if *detenu != numero || bureau::vitre() != ou {
         let cartes = widgets::cartes(0, 0);
-        widgets::avec_image(|image| bureau::depose_calque(ou, |x, y| {
-            let flou = segments(&cartes, widgets::RAYON as i32, y as i32).any(|(g, d)| (g..d).contains(&(x as i32)));
-            (image[y * widgets::LARGEUR + x], flou)
-        }));
+        widgets::avec_image(|image| {
+            let tout = *detenu == 0 || bureau::vitre() != ou || donnee.len() != image.len();
+            bureau::depose_calque(ou, |y| {
+                let rang = y * widgets::LARGEUR..(y + 1) * widgets::LARGEUR;
+                let (g, d) = if tout { (0, widgets::LARGEUR) } else {
+                    let differe = |x: &usize| image[rang.start + x] != donnee[rang.start + x];
+                    let g = (0..widgets::LARGEUR).find(differe)?;
+                    (g, (g..widgets::LARGEUR).rfind(differe)? + 1)
+                };
+                let mut flous = [(0, 0); 3];
+                flous.iter_mut().zip(segments(&cartes, widgets::RAYON as i32, y as i32)).for_each(|(f, s)| *f = s);
+                Some((g, &image[rang][g..d], flous))
+            });
+            donnee.clear();
+            donnee.extend_from_slice(image);
+        });
         *detenu = numero;
     }
     bureau::vitre() == ou
