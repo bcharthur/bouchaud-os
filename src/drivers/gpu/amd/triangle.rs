@@ -161,9 +161,14 @@ mod materiel {
     use crate::kernel::timer::monotonic_ns;
 
     const G0: usize = 0x2000;
-    /// CP_ME_CNTL ; bits d'arret de CE, PFP et ME.
+    /// CP_ME_CNTL. Pour CE, PFP et ME : arret, remise a zero des deux fils et
+    /// cache d'instructions a relire. Sans les deux derniers (Linux v6.14,
+    /// `cp_gfx_enable`), PFP et ME ne repartent pas apres le chargement.
     const ME: usize = G0 + 0x1b6;
-    const ARRETS: u32 = 1 << 24 | 1 << 26 | 1 << 28;
+    const ARRETS: u32 = 1 << 24 | 1 << 26 | 1 << 28 | 0x3f << 16 | 1 << 4 | 1 << 6 | 1 << 8;
+    /// Les commandes se completent au bloc de lecture, de mots vides.
+    const BLOC: usize = 256;
+    const VIDE: u32 = 0xffff_1000;
     const ANNEAU: u64 = 4096;
     // Dans la zone du pilote, apres la file de calcul.
     const BASE: u64 = (30 << 20) + 0x1_0000;
@@ -194,6 +199,14 @@ mod materiel {
         let l = |r: usize| g.lit(G0 + r);
         crate::serial_println!("BOUCHAUD_AMD_ANNEAU_ETAT {} lu={:#x} ecrit={:#x} me={:#x} arrets={:#x}/{:#x}/{:#x} occupe={:#x} cpf={:#x} grbm={:#x}/{:#x}/{:#x}",
             quand, l(0x1c0), l(0x1054), l(0x1b6), l(0x19d), l(0x19e), l(0x19c), l(0x19f), l(0x87), l(4), l(2), l(5));
+        // Ou en est chaque processeur, et le dernier paquet qu'il a lu.
+        for (nom, compteur, entete) in [("ce", 0x1a7, 0x1a4), ("pfp", 0x1a5, 0x1a2), ("me", 0x1a6, 0x1a1)] {
+            let avant = l(compteur);
+            pause(1);
+            crate::serial_println!("BOUCHAUD_AMD_ANNEAU_ETAT {} pc={:#x} puis={:#x} paquet={:#x}", nom, avant, l(compteur), l(entete));
+        }
+        crate::serial_println!("BOUCHAUD_AMD_ANNEAU_ETAT cp={:#x} erreur={:#x} files={:#x}/{:#x}/{:#x}/{:#x}",
+            l(0x1a0), l(0x103b), l(0x1e0), l(0x1e3), l(0x1e5), l(0x1da));
     }
 
     impl Anneau {
@@ -226,6 +239,12 @@ mod materiel {
             g.maj(ME, ARRETS, 0);
             pause(1);
             let mut a = Anneau { g, position: 0, numero: 0 };
+            // Un mot d'abord : l'anneau tourne-t-il, avant tout etat graphique ?
+            a.soumet(&ecrit(mc + CIBLE, 0xdead_beef), 500)?;
+            if g.relit(CIBLE) != 0xdead_beef {
+                return Err("mot-faux");
+            }
+            crate::serial_println!("BOUCHAUD_AMD_ANNEAU ouvert=1 mot=juste");
             // L'etat que CLEAR_STATE rendra, puis le partage du moteur constant.
             let mut m = Vec::with_capacity(1024);
             m.extend_from_slice(&[paquet(0x4a, 0), 2 << 28, paquet(0x28, 1), 1 << 31, 1 << 31]);
@@ -241,10 +260,12 @@ mod materiel {
             let g = self.g;
             self.numero += 1;
             let fin = borne(MC + ZONE + BORNE, self.numero);
-            if commandes.len() + fin.len() > ANNEAU as usize / 2 {
+            let utiles = commandes.len() + fin.len();
+            let total = utiles.next_multiple_of(BLOC);
+            if total > ANNEAU as usize / 2 {
                 return Err("trop-long");
             }
-            for v in commandes.iter().chain(&fin) {
+            for v in commandes.iter().chain(&fin).chain(core::iter::repeat_n(&VIDE, total - utiles)) {
                 g.pose(BASE + 4 * (self.position % ANNEAU), *v);
                 self.position += 1;
             }
@@ -297,11 +318,7 @@ mod materiel {
     /// Rend `(triangles, points compares, duree du premier dessin en ns)`.
     pub(in super::super) fn essaie(g: Gpu) -> Result<(u32, u32, u64), &'static str> {
         let mut a = Anneau::ouvre(g)?;
-        a.soumet(&ecrit(MC + ZONE + CIBLE, 0xdead_beef), 500)?;
-        if g.relit(CIBLE) != 0xdead_beef {
-            return Err("mot-faux");
-        }
-        crate::serial_println!("BOUCHAUD_AMD_ANNEAU ouvert=1 mot=juste");
+        crate::serial_println!("BOUCHAUD_AMD_ANNEAU etat_initial=accepte");
         place(g, PROGRAMMES[0], SOMMETS);
         place(g, PROGRAMMES[1], PIXELS);
 
