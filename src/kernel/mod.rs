@@ -44,6 +44,8 @@ pub mod lab; // LAB MODE : anneau d'evenements, auditeur, debugger distant
 
 #[path = "debug/blackbox.rs"]
 pub mod blackbox; // BOUCHAUD_TRIGKEY_BLACKBOX_V1
+#[path = "debug/blackbox_depart.rs"]
+pub mod blackbox_depart;
 #[path = "debug/souffle.rs"]
 pub mod souffle; // etat de survie de l'enregistreur
 #[path = "debug/bobine.rs"]
