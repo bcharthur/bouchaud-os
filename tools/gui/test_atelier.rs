@@ -19,6 +19,8 @@ mod dock;
 mod centre;
 #[path = "../../src/gui/atelier/lanceur.rs"]
 mod lanceur;
+#[path = "../../src/gui/atelier/saisie.rs"]
+mod saisie;
 #[path = "../../src/gui/atelier/recherche.rs"]
 mod recherche;
 #[path = "../../src/gui/atelier/menu_fenetre.rs"]
@@ -1252,4 +1254,47 @@ fn la_corbeille_retient_l_origine_de_chaque_element() {
     assert_eq!(origine_de(&t, "photo.png"), Some("/persist/home/arthur/Images/photo.png"));
     assert_eq!(dossier_et_nom("/a/b/c.txt"), ("/a/b", "c.txt"));
     assert_eq!(dossier_et_nom("/c.txt"), ("/", "c.txt"));
+}
+
+#[test]
+fn une_saisie_s_edite_au_milieu_accents_compris() {
+    use saisie::{Geste::*, Saisie};
+    let mut s = Saisie::neuve("montre l'été");
+    for g in [Gauche, Gauche, Retour, Caractere('É')] {
+        s.geste(g, false, 100);
+    }
+    assert_eq!((s.texte(), s.avant()), ("montre l'Été", "montre l'É"));
+    s.geste(Gauche, true, 100);
+    assert_eq!(s.avant(), "montre ");
+    s.geste(Supprimer, true, 100);
+    assert_eq!(s.texte(), "montre ");
+    s.geste(Debut, false, 100);
+    s.geste(Supprimer, false, 100);
+    s.geste(Droite, false, 100);
+    assert_eq!((s.texte(), s.avant()), ("ontre ", "o"));
+    assert!(!s.geste(Caractere('c'), true, 100), "Ctrl+lettre n'ecrit rien");
+    s.geste(Fin, false, 100);
+    s.insere("a\nb\u{7}", 8);
+    assert_eq!(s.texte(), "ontre a ", "un collage tient sur une ligne et dans la limite");
+    let mut vide = Saisie::default();
+    for g in [Retour, Supprimer, Gauche, Droite, Debut, Fin] {
+        assert!(!vide.geste(g, true, 9) && !vide.geste(g, false, 9));
+    }
+}
+
+#[test]
+fn les_fleches_haut_et_bas_rejouent_les_commandes() {
+    use saisie::{LigneCommande, Saisie};
+    let mut l = LigneCommande::default();
+    for c in ["ip", "arp", "arp"] {
+        l.saisie = Saisie::neuve(c);
+        assert_eq!(l.valide(), c);
+    }
+    l.saisie = Saisie::neuve("en cours");
+    let mut vues = Vec::new();
+    for haut in [true, true, true, false, false, false] {
+        l.remonte(haut);
+        vues.push(l.saisie.texte().to_string());
+    }
+    assert_eq!(vues, ["arp", "ip", "ip", "arp", "en cours", "en cours"]);
 }

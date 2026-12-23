@@ -49,7 +49,7 @@ pub(crate) struct Ui {
     /// c'est une coupe (retiree de son dossier au `Coller`).
     pub presse: Option<(usize, bool)>,
     /// Renommage en cours : l'element et le nom en cours de saisie.
-    pub renomme: Option<(usize, String)>,
+    pub renomme: Option<(usize, crate::gui::atelier::saisie::Saisie)>,
 }
 
 #[derive(Clone, Copy)]
@@ -332,7 +332,10 @@ pub(crate) fn draw(cur: usize, scroll: i32, selected: Option<usize>, history: &H
         let e = match entrees.take() { Some(e) => e, None => liste(cur) };
         let nombre = e.len();
         let gauche = if let Some((_, saisie)) = &ui.renomme {
-            format!("Renommer en : {}_  (Entr\u{e9}e valide, \u{c9}chap annule)", saisie)
+            {
+            let avant = saisie.avant();
+            format!("Renommer en : {}|{}  (Entr\u{e9}e valide, \u{c9}chap annule)", avant, &saisie.texte()[avant.len()..])
+        }
         } else if let Some(m) = &ui.message {
             m.clone()
         } else if let Some(s) = selected.and_then(|s| e.get(s)) {
@@ -602,14 +605,14 @@ fn colle(cur: usize, ui: &mut Ui) {
 
 fn commence_renommage(ui: &mut Ui, e: &[f::Entree], menu: Menu) {
     if let Some(entree) = menu.element.and_then(|i| e.get(i)) {
-        ui.renomme = Some((entree.noeud, entree.nom.clone()));
+        ui.renomme = Some((entree.noeud, crate::gui::atelier::saisie::Saisie::neuve(&entree.nom)));
         ui.message = None;
     }
 }
 
 fn valide_renommage(ui: &mut Ui) {
     let Some((noeud, saisie)) = ui.renomme.take() else { return };
-    let nom = saisie.trim();
+    let nom = saisie.texte().trim();
     let mut fs = ramfs::fs();
     ui.message = Some(if !fs.nodes.get(noeud).is_some_and(|n| n.used) {
         String::from("L'\u{e9}l\u{e9}ment n'existe plus")
@@ -876,17 +879,16 @@ pub(crate) fn molette(cur: usize, scroll: &mut i32, ui: &mut Ui, bw: i32, bh: i3
 /// Clavier. Rend `true` si la touche a ete prise.
 pub(crate) fn touche_clavier(cur: &mut usize, scroll: &mut i32, selected: &mut Option<usize>,
                              history: &mut History, ui: &mut Ui, bw: i32, bh: i32,
-                             k: crate::gui::event::Key) -> bool {
+                             k: crate::gui::event::Key, evenement: &crate::gui::event::KeyEvent) -> bool {
     use crate::gui::event::Key;
     // Renommage en cours : le clavier est a la saisie.
     if ui.renomme.is_some() {
         match k {
             Key::Enter => valide_renommage(ui),
-            Key::Backspace => { if let Some((_, s)) = ui.renomme.as_mut() { s.pop(); } }
-            Key::Char(c) if (32..127).contains(&c) && c != b'/' => {
-                if let Some((_, s)) = ui.renomme.as_mut() { if s.len() < 120 { s.push(c as char); } }
+            Key::Char(b'/') => {}
+            _ => if let (Some((_, s)), Some(g)) = (ui.renomme.as_mut(), super::geste(evenement)) {
+                s.geste(g, evenement.modificateurs.ctrl, 120);
             }
-            _ => {}
         }
         return true;
     }
