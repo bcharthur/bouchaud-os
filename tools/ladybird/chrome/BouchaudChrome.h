@@ -28,8 +28,8 @@
  * herite.
  *
  * Le texte d'interface passe par une seule fonction, `draw_ui_text`, rendue
- * par Skia (meme rasteriseur que la page) avec l'atlas 8x8 en secours et pour
- * la MESURE : une seconde voie de dessin echapperait au secours sans que rien
+ * par Skia (meme rasteriseur que la page) avec l'atlas 8x8 en secours,
+ * et mesuree par `ui_text_width` dans la meme police : une seconde voie de dessin echapperait au secours sans que rien
  * ne le signale.
  */
 
@@ -83,6 +83,7 @@
 // Ce qu'une adresse relue d'un fichier a le droit d'etre. Meme raison d'etre
 // que les precedents : aucune dependance, banc d'essai hote (`test_url.cpp`).
 #include "BouchaudUrl.h"
+#include "BouchaudChamp.h"
 
 #if defined(BOUCHAUD_PORT)
 
@@ -112,9 +113,11 @@
 #    include <LibWeb/UIEvents/MouseButton.h>
 
 #    include <cerrno>
+#    include <cmath>
 #    include <cstdint>
 #    include <cstdlib>
 #    include <cstring>
+#    include <ctime>
 #    include <fcntl.h>
 #    include <sys/mman.h>
 #    include <sys/stat.h>
@@ -441,179 +444,23 @@ inline constexpr int glyph_height = 8;
 // Champ de saisie
 // ----------------------------------------------------------------------------
 
-/// Un champ de saisie a une ligne : le texte, le curseur, la selection totale.
-///
-/// # Pourquoi il existe plutot qu'une seconde copie de la meme table
-///
-/// Le chrome en a deux -- la barre d'adresse et la barre de recherche -- et il
-/// en aura d'autres. Une table de touches de champ de saisie a l'air triviale
-/// et ne l'est pas : la selection totale se defait a la premiere touche qui
-/// deplace ou modifie, Suppr efface a DROITE quand Retour arriere efface a
-/// gauche, et le curseur se borne au texte a chaque operation parce qu'un
-/// `pose()` a pu le laisser derriere. Recopiee, elle diverge -- la copie qui
-/// sert le plus gagne le collage de Ctrl+V, l'autre pas -- et rien ne le
-/// signale avant qu'on essaie.
-///
-/// Le texte est conserve en octets ASCII : le pilote clavier du bureau n'expose
-/// pas encore de disposition non latine, et pretendre le contraire ici ne
-/// rendrait pas la saisie plus juste.
-struct Champ {
-    Vector<u8> texte;
-    size_t caret { 0 };
-    /// Tout le texte est selectionne : la premiere frappe le remplace.
-    bool tout_selectionne { false };
+// BOUCHAUD_CHROME_CHAMP_V2 : l'edition (curseur, selection, mots, UTF-8) vit
+// dans BouchaudChamp.h, sans dependance, et `test_champ.cpp` l'exerce sur
+// l'hote. Les barres d'adresse et de recherche partagent cette seule table.
+using BouchaudChamp::Champ;
+static_assert(BouchaudChamp::Retour == static_cast<u32>(ToucheRetour)
+    && BouchaudChamp::Gauche == static_cast<u32>(ToucheGauche)
+    && BouchaudChamp::Droite == static_cast<u32>(ToucheDroite)
+    && BouchaudChamp::Debut == static_cast<u32>(ToucheDebut)
+    && BouchaudChamp::Fin == static_cast<u32>(ToucheFin)
+    && BouchaudChamp::Supprimer == static_cast<u32>(ToucheSupprimer)
+    && BouchaudChamp::Maj == static_cast<u32>(Modificateur::Shift)
+    && BouchaudChamp::Controle == static_cast<u32>(Modificateur::Ctrl)
+    && BouchaudChamp::AltGr == static_cast<u32>(Modificateur::AltGr));
 
-    ByteString vers_chaine() const
-    {
-        StringBuilder builder;
-        for (auto octet : texte)
-            builder.append(static_cast<char>(octet));
-        return builder.to_byte_string();
-    }
-
-    bool est_vide() const { return texte.is_empty(); }
-
-    /// Remplace le contenu et pose le curseur a la fin.
-    void pose(StringView valeur)
-    {
-        texte.clear_with_capacity();
-        for (size_t index = 0; index < valeur.length(); ++index)
-            texte.append(static_cast<u8>(valeur[index]));
-        caret = texte.size();
-        tout_selectionne = false;
-    }
-
-    void selectionne_tout()
-    {
-        tout_selectionne = true;
-        caret = texte.size();
-    }
-
-    void deselectionne() { tout_selectionne = false; }
-
-    /// Pose le curseur a la fin sans rien selectionner : ce que fait un clic.
-    void pose_curseur_a_la_fin()
-    {
-        tout_selectionne = false;
-        caret = texte.size();
-    }
-
-    /// Insere un texte a la position du curseur, en remplacant la selection.
-    ///
-    /// Les octets non imprimables sont IGNORES, et c'est la seule chose non
-    /// evidente de cette fonction. Le presse-papiers vient du bureau, donc
-    /// possiblement d'une autre application, donc d'un contenu que ce
-    /// programme ne controle pas. Une chaine qui porte un saut de ligne puis
-    /// une seconde adresse, collee dans une barre qui accepterait les deux,
-    /// montre une adresse et en visite une autre : c'est un tour connu, et le
-    /// filtre est ici plutot que chez l'appelant parce qu'un appelant, on
-    /// l'oublie.
-    void colle(StringView valeur)
-    {
-        if (tout_selectionne) {
-            texte.clear_with_capacity();
-            caret = 0;
-            tout_selectionne = false;
-        }
-        if (caret > texte.size())
-            caret = texte.size();
-        for (size_t index = 0; index < valeur.length(); ++index) {
-            auto const octet = static_cast<u8>(valeur[index]);
-            if (octet < 0x20 || octet >= 0x7f)
-                continue;
-            texte.insert(caret, octet);
-            ++caret;
-        }
-    }
-
-    /// Applique UNE touche de saisie. Rend true si le champ l'a consommee.
-    ///
-    /// `ToucheEntree` et `ToucheEchap` ne sont volontairement PAS consommees :
-    /// elles ne veulent pas dire la meme chose dans une barre d'adresse -- qui
-    /// navigue et qui abandonne -- et dans une barre de recherche -- qui passe
-    /// a la correspondance suivante et qui ferme. C'est a l'appelant de le
-    /// decider, et lui seul le sait.
-    bool applique(u32 code, u32 code_point);
-};
-
-inline bool Champ::applique(u32 code, u32 code_point)
-{
-    // La selection totale est resolue UNE fois, ici, avant la table. Chaque
-    // branche ci-dessous suppose donc qu'elle n'existe plus -- ce qui evite
-    // d'avoir a la reexaminer dans chacune, et d'en oublier une.
-    auto const selectionne = tout_selectionne;
-    auto const remplace_tout = [this] {
-        texte.clear_with_capacity();
-        caret = 0;
-    };
-
-    switch (code) {
-    case ToucheCaractere:
-        // Hors de l'ASCII imprimable, la touche n'est pas pour ce champ : la
-        // rendre non consommee laisse l'appelant en faire autre chose.
-        if (code_point < 0x20 || code_point >= 0x7f)
-            return false;
-        tout_selectionne = false;
-        if (selectionne)
-            remplace_tout();
-        if (caret > texte.size())
-            caret = texte.size();
-        texte.insert(caret, static_cast<u8>(code_point));
-        ++caret;
-        return true;
-
-    case ToucheRetour:
-        tout_selectionne = false;
-        if (selectionne)
-            remplace_tout();
-        else if (caret > 0 && !texte.is_empty()) {
-            --caret;
-            texte.remove(caret);
-        }
-        return true;
-
-    case ToucheSupprimer:
-        // Suppr efface a DROITE. La touche existait deja cote materiel, mais le
-        // decodeur la traduisait en Retour arriere : elle effacait donc le
-        // caractere de gauche, ce qui est la seule chose qu'elle ne doit pas
-        // faire.
-        tout_selectionne = false;
-        if (selectionne)
-            remplace_tout();
-        else if (caret < texte.size())
-            texte.remove(caret);
-        return true;
-
-    case ToucheGauche:
-        tout_selectionne = false;
-        if (selectionne)
-            caret = 0;
-        else if (caret > 0)
-            --caret;
-        return true;
-
-    case ToucheDroite:
-        tout_selectionne = false;
-        if (selectionne)
-            caret = texte.size();
-        else if (caret < texte.size())
-            ++caret;
-        return true;
-
-    case ToucheDebut:
-        tout_selectionne = false;
-        caret = 0;
-        return true;
-
-    case ToucheFin:
-        tout_selectionne = false;
-        caret = texte.size();
-        return true;
-
-    default:
-        return false;
-    }
-}
+inline StringView vue(std::string_view texte) { return { texte.data(), texte.size() }; }
+inline std::string_view vue_std(StringView texte) { return { texte.characters_without_null_termination(), texte.length() }; }
+inline ByteString chaine(std::string_view texte) { return ByteString { vue(texte) }; }
 
 // ----------------------------------------------------------------------------
 // Etat
@@ -704,7 +551,7 @@ struct State {
 
     /// Barre d'adresse.
     ///
-    /// Sa selection totale -- `address.tout_selectionne` -- est le seul etat de
+    /// Sa selection totale -- `address.tout_selectionne()` -- est le seul etat de
     /// selection dont depende un raccourci : Ctrl+L veut dire « je vais taper
     /// une autre adresse », et laisser le curseur au bout du texte obligerait a
     /// effacer l'URL caractere par caractere avant de pouvoir s'en servir. La
@@ -747,6 +594,17 @@ struct State {
     // Suivi du pointeur : le protocole GUI envoie un etat de boutons absolu,
     // pas des fronts. Les fronts se deduisent ici.
     unsigned last_buttons { 0 };
+
+    /// Le champ dont le bouton gauche est tenu : glisser y selectionne.
+    enum class Presse : u8 { Aucun, Adresse, Recherche };
+    Presse champ_presse { Presse::Aucun };
+    int champ_presse_x { 0 };
+    /// Ce clic vient de donner le foyer : relache sans bouger, il selectionne
+    /// toute l'adresse ; en glissant, il choisit un passage.
+    bool champ_presse_neuf { false };
+    /// Le dernier appui dans un champ, pour reconnaitre un double clic.
+    u64 champ_clic_ms { 0 };
+    int champ_clic_x { 0 };
     int last_x { 0 };
     int last_y { -1 };
     bool pointer_in_page { false };
@@ -1613,6 +1471,11 @@ inline int address_field_width()
     return max(0, width);
 }
 
+/// Le texte de l'adresse tient entre la pastille de securite et l'etoile des
+/// favoris : une adresse longue passait sous l'etoile.
+inline int address_text_x() { return address_field_x() + 19; }
+inline int address_text_width() { return max(0, address_field_width() - 19 - 36); }
+
 inline bool point_in_button(Button const& button, int x, int y)
 {
     return x >= button.x && x < button.x + button.width
@@ -1679,8 +1542,51 @@ inline bool point_in_address_field(int x, int y)
 //
 // Le document et le chrome utilisent desormais le meme rasteriseur Skia pour
 // le texte visible de la barre d'adresse. L'ancien atlas DejaVu reste le
-// fallback et continue de servir a la mesure/caret : aucune panne de fontconfig
-// ne peut rendre la navigation inutilisable.
+// secours, dessin et mesure ensemble : aucune panne de fontconfig ne peut rendre
+// la navigation inutilisable.
+/// La police du texte d'interface, chargee une fois ; nulle sans FontConfig.
+//
+// Le pointeur est volontairement alloue une fois et jamais detruit :
+// Ladybird interdit les destructeurs statiques (-Wexit-time-destructors).
+// BOUCHAUD_CHROME_V16_FONTCONFIG_TYPEFACE
+// Do not use SkTypeface::MakeFromName's process-default backend: the old
+// artifact could silently fall back to the bitmap atlas. Use the same
+// FontConfig + FreeType backend as Ladybird page text.
+inline SkFont const* ui_font()
+{
+    static sk_sp<SkFontMgr>* font_manager = [] {
+        return new sk_sp<SkFontMgr>(SkFontMgr_New_FontConfig(nullptr, SkFontScanner_Make_FreeType()));
+    }();
+    static sk_sp<SkTypeface>* typeface = [] {
+        if (!*font_manager)
+            return new sk_sp<SkTypeface>();
+        return new sk_sp<SkTypeface>((*font_manager)->matchFamilyStyle("DejaVu Sans", SkFontStyle()));
+    }();
+    static SkFont const* font = [] {
+        if (!*typeface)
+            return static_cast<SkFont const*>(nullptr);
+        auto* police = new SkFont(*typeface, 16.0f);
+        police->setEdging(SkFont::Edging::kAntiAlias);
+        police->setSubpixel(true);
+        return static_cast<SkFont const*>(police);
+    }();
+    return font;
+}
+
+/// La largeur du texte tel que `draw_ui_text` le DESSINE. Le mesurer avec
+/// l'atlas posait le curseur et la surbrillance a cote des lettres, d'autant
+/// plus loin que l'adresse etait longue.
+inline int ui_text_width(StringView texte)
+{
+    auto const* font = ui_font();
+    if (!font)
+        return text_width(texte, 2);
+    return static_cast<int>(lroundf(font->measureText(
+        texte.characters_without_null_termination(), texte.length(), SkTextEncoding::kUTF8)));
+}
+
+inline int mesure_ui(std::string_view texte) { return ui_text_width(vue(texte)); }
+
 inline bool draw_browser_text(Canvas const& canvas, int x, int y, StringView text, u32 color, int max_width)
 {
     if (!canvas.base || canvas.width <= 0 || canvas.height <= 0 || canvas.stride <= 0 || max_width <= 0)
@@ -1691,26 +1597,9 @@ inline bool draw_browser_text(Canvas const& canvas, int x, int y, StringView tex
     if (!bitmap.installPixels(info, canvas.base, static_cast<size_t>(canvas.stride)))
         return false;
 
-    // Le pointeur est volontairement alloue une fois et jamais detruit :
-    // Ladybird interdit les destructeurs statiques (-Wexit-time-destructors).
-    // BOUCHAUD_CHROME_V16_FONTCONFIG_TYPEFACE
-    // Do not use SkTypeface::MakeFromName's process-default backend: the old
-    // artifact could silently fall back to the bitmap atlas. Use the same
-    // FontConfig + FreeType backend as Ladybird page text.
-    static sk_sp<SkFontMgr>* font_manager = [] {
-        return new sk_sp<SkFontMgr>(SkFontMgr_New_FontConfig(nullptr, SkFontScanner_Make_FreeType()));
-    }();
-    static sk_sp<SkTypeface>* typeface = [] {
-        if (!*font_manager)
-            return new sk_sp<SkTypeface>();
-        return new sk_sp<SkTypeface>((*font_manager)->matchFamilyStyle("DejaVu Sans", SkFontStyle()));
-    }();
-    if (!*typeface)
+    auto const* police = ui_font();
+    if (!police)
         return false;
-
-    SkFont font(*typeface, 16.0f);
-    font.setEdging(SkFont::Edging::kAntiAlias);
-    font.setSubpixel(true);
     SkPaint paint;
     paint.setAntiAlias(true);
     paint.setColor(SkColorSetARGB(0xff, (color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff));
@@ -1720,7 +1609,7 @@ inline bool draw_browser_text(Canvas const& canvas, int x, int y, StringView tex
     sk_canvas.clipRect(SkRect::MakeXYWH(static_cast<float>(x), static_cast<float>(y),
         static_cast<float>(max_width), 22.0f));
     sk_canvas.drawSimpleText(text.characters_without_null_termination(), text.length(),
-        SkTextEncoding::kUTF8, static_cast<float>(x), static_cast<float>(y + 17), font, paint);
+        SkTextEncoding::kUTF8, static_cast<float>(x), static_cast<float>(y + 17), *police, paint);
     sk_canvas.restore();
     return true;
 }
@@ -1767,14 +1656,35 @@ inline void draw_svg_icon(Canvas const& canvas, int x, int y, unsigned char cons
 /// une, et une bulle de survol en police bitmap a cote d'une barre d'adresse
 /// en DejaVu se verrait tout de suite.
 ///
-/// La MESURE, elle, reste celle de l'atlas (`text_width(..., 2)`) dans les deux
-/// cas : c'est deja ce que V15 fait pour le caret, et deux mesures differentes
-/// pour un meme texte donneraient deux boites differentes.
+/// La mesure est `ui_text_width`, de la MEME police que le dessin.
 inline void draw_ui_text(Canvas const& canvas, int x, int y, StringView texte, u32 couleur, int largeur_max)
 {
     if (draw_browser_text(canvas, x, y, texte, couleur, largeur_max))
         return;
     draw_text(canvas, x, y + 1, texte, couleur, 2, largeur_max);
+}
+
+/// Un champ de saisie : surbrillance, texte, curseur, dans cet ordre et avec la
+/// meme mesure. Le curseur ne se dessine que si le champ a le foyer.
+inline void dessine_champ(Canvas const& canvas, Champ& champ, int x, int y, int largeur,
+    int trait_y, int trait_hauteur, bool actif, u32 couleur, u32 couleur_selection)
+{
+    if (largeur <= 2)
+        return;
+    champ.suit_curseur(largeur - 2, actif && !champ.tout_selectionne(), mesure_ui);
+    std::string_view const visible = std::string_view(champ.texte).substr(champ.premier);
+    auto const abscisse = [&](size_t position) {
+        auto const depuis = position > champ.premier ? position - champ.premier : 0;
+        return min(mesure_ui(visible.substr(0, depuis)), largeur - 2);
+    };
+    if (actif && champ.a_une_selection()) {
+        auto const debut = abscisse(champ.selection_debut());
+        auto const fin = abscisse(champ.selection_fin());
+        fill_rect(canvas, x + debut, trait_y - 1, fin - debut, trait_hauteur + 2, couleur_selection);
+    }
+    draw_ui_text(canvas, x, y, vue(visible), couleur, largeur);
+    if (actif && !champ.a_une_selection())
+        fill_rect(canvas, x + abscisse(champ.caret), trait_y, 1, trait_hauteur, couleur);
 }
 
 // ----------------------------------------------------------------------------
@@ -1992,87 +1902,16 @@ inline void draw_toolbar(Canvas const& canvas)
     // Pastille de securite : verte pour https, rouge sinon. Elle ne prouve rien
     // de plus que le schema — la chaine, elle, est verifiee par RequestServer.
     // Sans adresse, rien a juger.
-    if (!s.address.texte.is_empty())
+    if (!s.address.est_vide())
         fill_arrondi(canvas, field_x + 7, button_top + button_height / 2 - 3, 6, 6, 3,
             s.secure ? color_secure : color_insecure);
 
-    auto text_x = field_x + 19;
-    auto text_y = button_top + 3;
-    auto available = field_w - 32;
-
-    StringBuilder builder;
-    for (auto byte : s.address.texte)
-        builder.append(static_cast<char>(byte));
-    auto address_text = builder.to_byte_string();
-
-    // Defilement de la saisie.
-    //
-    // La fenetre visible suit le **curseur**, pas la fin du texte. Les deux se
-    // confondent tant qu'on tape a la fin, et divergent des qu'on revient en
-    // arriere dans une URL longue : ancrer la vue sur la fin dessinerait alors
-    // le curseur colle au bord gauche pendant que les caracteres modifies
-    // resteraient hors champ. On ne peut pas corriger ce qu'on ne voit pas.
-    // BOUCHAUD_CHROME_ATLAS_V1 : la fenetre visible se mesure en PIXELS.
-    //
-    // Elle se comptait en caracteres -- `available / (glyph_width * 2)` --, ce
-    // qui n'a de sens que pour une chasse fixe. Avec une police
-    // proportionnelle, « iii » et « WWW » n'occupent pas la meme place, et
-    // l'ancre du defilement aurait glisse a chaque frappe.
-    //
-    // Le nombre de caracteres visibles est donc CHERCHE : on recule depuis la
-    // fin tant que le texte tient. C'est au plus une passe sur la chaine, et
-    // le champ d'adresse en compte quelques dizaines.
-    auto tient = [&](size_t debut) {
-        auto morceau = address_text.substring(debut, address_text.length() - debut);
-        return text_width(morceau.view(), 2) <= available;
-    };
-    size_t first = 0;
-    if (available > 0 && !tient(0)) {
-        first = address_text.length();
-        while (first > 0 && tient(first - 1))
-            --first;
-
-        if (s.address_focused) {
-            auto caret = min(s.address.caret, address_text.length());
-            if (caret < first) {
-                first = caret;
-            } else {
-                // Le curseur doit rester visible : on avance l'ancre jusqu'a
-                // ce que le texte du curseur tienne.
-                while (first < caret) {
-                    auto morceau = address_text.substring(first, caret - first);
-                    if (text_width(morceau.view(), 2) <= available)
-                        break;
-                    ++first;
-                }
-            }
-        }
-    }
-
-    auto visible = address_text.substring(first, address_text.length() - first);
-
-    // La surbrillance se dessine AVANT le texte, et sur une ligne distincte de
-    // celle qui le dessine : `tools/ladybird/chrome/modernise-v15.py` reecrit
-    // l'appel a `draw_text` ci-dessous pour passer au rendu Skia, et une
-    // surbrillance melee a cette ligne disparaitrait a la modernisation
-    // suivante sans que rien ne le signale.
-    if (s.address_focused && s.address.tout_selectionne && !visible.is_empty()) {
-        auto largeur = min(text_width(visible.view(), 2), available);
-        fill_rect(canvas, text_x - 1, button_top + 3, largeur + 2, button_height - 6,
-            color_field_selection);
-    }
-
-    draw_ui_text(canvas, text_x, text_y, visible.view(), color_field_text, available);
-    if (s.address.texte.is_empty())
-        draw_ui_text(canvas, text_x, text_y, "Rechercher ou saisir une adresse"sv, color_glyph_off, available);
-
-    if (s.address_focused) {
-        auto caret = min(s.address.caret, address_text.length());
-        auto caret_offset = caret > first ? caret - first : 0;
-        auto avant = address_text.substring(first, caret_offset);
-        auto caret_x = text_x + text_width(avant.view(), 2);
-        fill_rect(canvas, caret_x, button_top + 4, 2, button_height - 8, color_field_text);
-    }
+    auto const text_y = button_top + 3;
+    dessine_champ(canvas, s.address, address_text_x(), text_y, address_text_width(),
+        button_top + 4, button_height - 8, s.address_focused, color_field_text, color_field_selection);
+    if (s.address.est_vide())
+        draw_ui_text(canvas, address_text_x() + 4, text_y, "Rechercher ou saisir une adresse"sv,
+            color_glyph_off, address_text_width() - 4);
 
     draw_favori(canvas);
 
@@ -2162,7 +2001,7 @@ inline BouchaudDegat::Rect boite_survol()
     if (y < page_origin_y())
         return {};
 
-    auto largeur = text_width(s.survol_url.view(), 2) + 2 * calque_marge;
+    auto largeur = ui_text_width(s.survol_url.view()) + 2 * calque_marge;
     largeur = min(largeur, max(0, s.surface_width * 3 / 4));
     if (largeur <= 0)
         return {};
@@ -2193,7 +2032,7 @@ inline BouchaudDegat::Rect boite_avis_plein_ecran()
     auto& s = state();
     if (!s.plein_ecran || s.avis_plein_ecran_tics <= 0)
         return {};
-    auto const largeur = text_width(avis_plein_ecran_texte, 2) + 8 * calque_marge;
+    auto const largeur = ui_text_width(avis_plein_ecran_texte) + 8 * calque_marge;
     if (largeur > s.surface_width || s.surface_height < 120)
         return {};
     return { (s.surface_width - largeur) / 2, 32, largeur, ui_text_height + 2 * calque_marge };
@@ -2265,7 +2104,7 @@ inline void dessine_recherche(Canvas const& canvas)
     auto const compteur = texte_compteur_recherche();
     auto const compteur_largeur = compteur.is_empty()
         ? 0
-        : text_width(compteur.view(), 2) + calque_marge;
+        : ui_text_width(compteur.view()) + calque_marge;
 
     auto const champ_x = boite.x + calque_marge;
     auto const champ_y = boite.y + (boite.h - ui_text_height) / 2;
@@ -2273,33 +2112,20 @@ inline void dessine_recherche(Canvas const& canvas)
     if (champ_largeur <= 0)
         return;
 
-    auto const requete = s.recherche.vers_chaine();
-
-    if (s.recherche.tout_selectionne && !requete.is_empty()) {
-        auto const largeur = min(text_width(requete.view(), 2), champ_largeur);
-        fill_rect(canvas, champ_x - 1, boite.y + 4, largeur + 2, boite.h - 8, color_button);
-    }
-
     // Une requete sans correspondance se dit par la COULEUR, pas seulement par
     // le compteur : c'est le retour le plus rapide, et celui qu'on lit sans
     // deplacer le regard vers le bord du calque.
     auto const introuvable = s.recherche_total_connu && s.recherche_total == 0
-        && !requete.is_empty();
-    draw_ui_text(canvas, champ_x, champ_y, requete.view(),
-        introuvable ? color_insecure : color_calque_texte, champ_largeur);
+        && !s.recherche.est_vide();
 
     // Le curseur ne se dessine que si la barre a le foyer : sinon il clignote
     // dans un champ ou les frappes ne vont pas, ce qui est exactement le
     // contraire de ce qu'un curseur signifie.
-    if (s.recherche_focus) {
-        auto const caret = min(s.recherche.caret, requete.length());
-        auto const avant = requete.substring(0, caret);
-        auto const caret_x = champ_x + min(text_width(avant.view(), 2), champ_largeur);
-        fill_rect(canvas, caret_x, boite.y + 5, 2, boite.h - 10, color_calque_texte);
-    }
+    dessine_champ(canvas, s.recherche, champ_x, champ_y, champ_largeur, boite.y + 5, boite.h - 10,
+        s.recherche_focus, introuvable ? color_insecure : color_calque_texte, color_button);
 
     if (!compteur.is_empty()) {
-        auto const largeur = text_width(compteur.view(), 2);
+        auto const largeur = ui_text_width(compteur.view());
         draw_ui_text(canvas, boite.x + boite.w - calque_marge - largeur, champ_y,
             compteur.view(), color_glyph_off, largeur);
     }
@@ -2523,7 +2349,7 @@ inline void dessine_telechargements(Canvas const& canvas)
             + (telechargement_hauteur_ligne - ui_text_height) / 2;
 
         auto const etat = etat_de_telechargement(t);
-        auto const largeur_etat = text_width(etat.view(), 2);
+        auto const largeur_etat = ui_text_width(etat.view());
         auto const largeur_nom = boite.w - 2 * calque_marge - largeur_etat - calque_marge;
         if (largeur_nom > 0) {
             draw_ui_text(canvas, boite.x + calque_marge, haut, t.nom.view(),
@@ -2543,10 +2369,10 @@ inline void dessine_telechargements(Canvas const& canvas)
 inline int entrees_de_completion(State::Entree const** sortie, int capacite)
 {
     auto& s = state();
-    if (!s.address_focused || s.address.tout_selectionne || capacite <= 0)
+    if (!s.address_focused || s.address.tout_selectionne() || capacite <= 0)
         return 0;
 
-    auto const saisie = s.address.vers_chaine();
+    auto const saisie = chaine(s.address.texte);
     // Une seule lettre propose tout ce qui la contient, c'est-a-dire rien
     // d'utile, et cache la page sous une liste des le premier caractere.
     if (saisie.length() < 2)
@@ -2621,7 +2447,7 @@ inline void dessine_completion(Canvas const& canvas)
 
         auto const y = haut + (completion_hauteur_ligne - ui_text_height) / 2;
         auto const& entree = *entrees[rang];
-        auto const largeur_url = text_width(entree.url.view(), 2);
+        auto const largeur_url = ui_text_width(entree.url.view());
         auto const disponible = boite.w - 2 * calque_marge;
         draw_ui_text(canvas, boite.x + calque_marge, y, entree.url.view(),
             color_calque_texte, min(largeur_url, disponible));
@@ -2986,7 +2812,7 @@ inline bool present(u64 page_id, NonnullRefPtr<Gfx::Bitmap> bitmap, int largeur,
 
 inline ByteString address_text()
 {
-    return state().address.vers_chaine();
+    return chaine(state().address.texte);
 }
 
 /// Rend le foyer au document.
@@ -3004,7 +2830,7 @@ inline void defocus_address()
 
 inline void set_address_text(StringView text)
 {
-    state().address.pose(text);
+    state().address.pose(vue_std(text));
 }
 
 /// Complete une saisie humaine en URL.
@@ -3579,7 +3405,7 @@ inline void lance_recherche()
     auto& s = state();
     s.calques.salit(Recherche);
     if (s.on_find)
-        s.on_find(s.recherche.vers_chaine());
+        s.on_find(chaine(s.recherche.texte));
 }
 
 /// Ouvre la barre de recherche et lui donne le foyer, tout selectionne.
@@ -3714,16 +3540,15 @@ inline void copie_la_selection(bool coupe)
     auto& s = state();
     if (s.recherche_focus || s.address_focused) {
         auto& champ = s.recherche_focus ? s.recherche : s.address;
-        // Un champ du chrome ne modelise qu'une selection : tout ou rien. Sans
-        // selection, ne rien faire -- ecraser le presse-papiers avec le texte
+        // Sans selection, ne rien faire -- ecraser le presse-papiers avec le texte
         // entier serait une surprise, et l'ecraser avec du vide perdrait ce que
         // l'utilisateur avait copie.
-        if (!champ.tout_selectionne)
+        if (!champ.a_une_selection())
             return;
-        copie_vers_le_presse_papiers(champ.vers_chaine());
+        copie_vers_le_presse_papiers(chaine(champ.selection()));
         if (!coupe)
             return;
-        champ.pose({});
+        champ.efface_selection();
         if (s.recherche_focus)
             lance_recherche();
         else
@@ -3752,12 +3577,12 @@ inline void colle_le_presse_papiers()
     if (s.presse_papiers.is_empty())
         return;
     if (s.recherche_focus) {
-        s.recherche.colle(s.presse_papiers.view());
+        s.recherche.colle(vue_std(s.presse_papiers.view()));
         lance_recherche();
         return;
     }
     if (s.address_focused) {
-        s.address.colle(s.presse_papiers.view());
+        s.address.colle(vue_std(s.presse_papiers.view()));
         request_chrome_frame();
         return;
     }
@@ -4037,6 +3862,56 @@ inline void dispatch_mouse(Web::MouseEvent::Type type, int x, int y, unsigned bu
     // ne ferait que recopier l'ancienne capture sur toute la surface.
 }
 
+inline u64 horloge_ms()
+{
+    timespec t {};
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return static_cast<u64>(t.tv_sec) * 1000 + static_cast<u64>(t.tv_nsec) / 1'000'000;
+}
+
+inline Champ& champ_tenu()
+{
+    auto& s = state();
+    return s.champ_presse == State::Presse::Recherche ? s.recherche : s.address;
+}
+
+inline size_t position_dans_le_champ(int x)
+{
+    auto& s = state();
+    auto const origine = s.champ_presse == State::Presse::Recherche
+        ? boite_recherche().x + calque_marge
+        : address_text_x();
+    return champ_tenu().position_a(x - origine, mesure_ui);
+}
+
+inline void repeint_le_champ()
+{
+    if (state().champ_presse == State::Presse::Recherche)
+        state().calques.salit(Recherche);
+    request_chrome_frame();
+}
+
+/// Appui du bouton gauche dans un champ. `neuf` : il n'avait pas le foyer.
+inline void presse_dans_le_champ(State::Presse champ, int x, bool neuf)
+{
+    auto& s = state();
+    auto const maintenant = horloge_ms();
+    bool const double_clic = !neuf && s.champ_presse == State::Presse::Aucun
+        && maintenant - s.champ_clic_ms < 400 && abs(x - s.champ_clic_x) < 5;
+    s.champ_presse = champ;
+    s.champ_presse_x = x;
+    s.champ_presse_neuf = neuf;
+    s.champ_clic_ms = double_clic ? 0 : maintenant;
+    s.champ_clic_x = x;
+    if (neuf)
+        champ_tenu().selectionne_tout();
+    else if (double_clic)
+        champ_tenu().selectionne_mot(position_dans_le_champ(x));
+    else
+        champ_tenu().pose_curseur(position_dans_le_champ(x), false);
+    repeint_le_champ();
+}
+
 inline void handle_pointer(int x, int y, unsigned buttons)
 {
     auto& s = state();
@@ -4044,6 +3919,25 @@ inline void handle_pointer(int x, int y, unsigned buttons)
     auto pressed = buttons & ~previous;
     auto released = previous & ~buttons;
     s.last_buttons = buttons;
+
+    // Tant que le bouton est tenu, le pointeur appartient au champ, meme s'il
+    // en sort : c'est ainsi qu'on selectionne jusqu'au bout sans viser.
+    if (s.champ_presse != State::Presse::Aucun) {
+        if (abs(x - s.champ_presse_x) >= 4) {
+            if (s.champ_presse_neuf)
+                champ_tenu().pose_curseur(position_dans_le_champ(s.champ_presse_x), false);
+            s.champ_presse_neuf = false;
+            champ_tenu().pose_curseur(position_dans_le_champ(x), true);
+            // Le glissement a commence : revenir au depart doit aussi compter.
+            s.champ_presse_x = -1000;
+            repeint_le_champ();
+        }
+        if ((buttons & 1u) == 0)
+            s.champ_presse = State::Presse::Aucun;
+        s.last_x = x;
+        s.last_y = y;
+        return;
+    }
 
     // BOUCHAUD_CHROME_V19_MENU_CONTEXTUEL
     //
@@ -4125,11 +4019,12 @@ inline void handle_pointer(int x, int y, unsigned buttons)
             } else if (BouchaudCalques::contient(boite_favori(), x, y)) {
                 bascule_favori();
             } else if (point_in_address_field(x, y)) {
-                // Un clic POSE un curseur ; il ne selectionne pas. Ctrl+L est
-                // la pour cela, et confondre les deux ferait effacer l'URL a
-                // qui voulait seulement corriger sa fin.
+                // Comme dans tout navigateur : le premier clic selectionne
+                // l'adresse, le suivant pose le curseur sous le pointeur.
+                bool const neuf = !s.address_focused;
                 s.address_focused = true;
-                s.address.pose_curseur_a_la_fin();
+                s.recherche_focus = false;
+                presse_dans_le_champ(State::Presse::Adresse, x, neuf && !s.address.est_vide());
             } else {
                 defocus_address();
             }
@@ -4176,9 +4071,7 @@ inline void handle_pointer(int x, int y, unsigned buttons)
         if (pressed != 0) {
             defocus_address();
             s.recherche_focus = true;
-            s.recherche.pose_curseur_a_la_fin();
-            s.calques.salit(Recherche);
-            request_chrome_frame();
+            presse_dans_le_champ(State::Presse::Recherche, x, false);
         }
         s.last_x = x;
         s.last_y = y;
@@ -4537,7 +4430,7 @@ inline void handle_key(u32 code, u32 code_point, u32 modifiers, u32 pressed)
     if (s.recherche_focus) {
         if (!appui)
             return;
-        if (s.recherche.applique(code, code_point)) {
+        if (s.recherche.applique(code, code_point, modifiers)) {
             // La requete a change : relancer. LibWeb repart du debut du
             // document a chaque requete nouvelle, ce qui est ce qu'on veut --
             // « exampl » et « example » n'ont pas les memes correspondances.
@@ -4597,7 +4490,7 @@ inline void handle_key(u32 code, u32 code_point, u32 modifiers, u32 pressed)
             return;
         }
 
-        if (s.address.applique(code, code_point)) {
+        if (s.address.applique(code, code_point, modifiers)) {
             // La saisie a change, donc la liste aussi : un rang retenu
             // designerait une autre adresse que celle qu'on regardait.
             s.completion_choix = -1;

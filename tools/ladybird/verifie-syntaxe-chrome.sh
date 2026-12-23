@@ -165,6 +165,7 @@ public:
     SkFont(sk_sp<SkTypeface>, float) { }
     void setEdging(Edging) { }
     void setSubpixel(bool) { }
+    float measureText(void const*, size_t, SkTextEncoding) const { return 0; }
 };
 EOF
 cat > "$BOUCHONS/core/SkPaint.h" <<'EOF'
