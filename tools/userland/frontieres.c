@@ -47,6 +47,14 @@ int main(int n, char **v)
 {
     const char *quoi = n > 1 ? v[1] : "", *cible = n > 2 ? v[2] : "";
     if (!strcmp(quoi, "service")) return service();
+    /* Fausse AppImage : elle se deplie la ou on la lance, comme une vraie. */
+    if (!strcmp(quoi, "--appimage-extract")) {
+        if (mkdir("squashfs-root", 0755)) return 1;
+        FILE *f = fopen("squashfs-root/AppRun", "w");
+        if (!f) return 1;
+        fputs("#!/bin/sh\necho deplie\n", f);
+        return fclose(f) || chmod("squashfs-root/AppRun", 0755);
+    }
     if (!strcmp(quoi, "fork")) {
         /* L'enfant agit avant que le pere ne reparte. */
         for (int i = 0; i < 400; i++) {

@@ -132,17 +132,27 @@ static int installe(const char *fichier)
     snprintf(p, sizeof p, "%s/programme", d);
     if (!copie(fichier, p)) { efface_tout(d); return echec("Copie impossible : espace insuffisant ?"); }
     if (f.genre == FMT_APPIMAGE && !m) {
-        /* Sans FUSE, une AppImage sait se deplier elle-meme. */
+        /* Sans FUSE, une AppImage sait se deplier elle-meme. Elle n'a pas le
+         * droit d'ecrire parmi les programmes : elle depose, on range. */
+        char depot[320], de[400], vers[400];
+        snprintf(depot, sizeof depot, "%s/.depot", racine());
+        snprintf(de, sizeof de, "%s/squashfs-root", depot);
+        snprintf(vers, sizeof vers, "%s/squashfs-root", d);
+        efface_tout(depot);
+        efface_tout(vers);
+        if (mkdir(depot, 0700)) { efface_tout(d); return echec("Impossible de préparer le dépliage."); }
         pid_t e = fork();
         int st = 1;
         if (!e) {
             int nul = open("/dev/null", O_WRONLY);
             if (nul >= 0) dup2(nul, 1);
-            if (chdir(d)) _exit(126);
+            if (chdir(depot)) _exit(126);
             execl(p, p, "--appimage-extract", (char *)0);
             _exit(127);
         }
-        if (e < 0 || waitpid(e, &st, 0) != e || st) { efface_tout(d); return echec("Cette AppImage n'a pas pu être dépliée."); }
+        int rate = e < 0 || waitpid(e, &st, 0) != e || st || rename(de, vers);
+        efface_tout(depot);
+        if (rate) { efface_tout(d); return echec("Cette AppImage n'a pas pu être dépliée."); }
     }
     if (lie(nom)) return echec("Application copiée, mais son lanceur n'a pas pu être créé.");
     if (m) printf("%s installé (%s). %s\n", nom, genre_fr(&f), m);
