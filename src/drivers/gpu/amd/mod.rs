@@ -5,6 +5,8 @@ mod acces;
 #[cfg(not(test))]
 pub mod bureau;
 pub mod calcul;
+#[cfg(not(test))]
+pub mod clients;
 pub mod programmes;
 pub mod gfx;
 pub mod memoire;

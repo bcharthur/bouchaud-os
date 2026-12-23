@@ -833,7 +833,6 @@ fn peuple_page_loader(
             stall_pf_phase(229, page);
             FaultOutcome::Resolved
         }
-        #[cfg(feature = "banc-gpu-venus")]
         PromesseBacking::GemGpu { phys_base, mapping_start, .. } => {
             let phys = phys_base + (page - mapping_start);
             if p.space.map_foreign_accounted(

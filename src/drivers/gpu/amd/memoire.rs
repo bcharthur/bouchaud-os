@@ -225,7 +225,7 @@ mod materiel {
         /// Oublie les traductions retenues du VMID 0.
         pub(in super::super) fn purge(self, g: Gpu) -> Result<(), &'static str> { self.oublie(g, 0) }
         /// Moteur d'invalidation 17.
-        fn oublie(self, g: Gpu, vmid: u32) -> Result<(), &'static str> {
+        pub(in super::super) fn oublie(self, g: Gpu, vmid: u32) -> Result<(), &'static str> {
             g.ecrit(self.vm + 0x6f4, 1 << vmid | 0x7c_0000);
             if jusqua(50, || g.lit(self.vm + 0x706) >> vmid & 1 != 0) { Ok(()) } else { Err("purge-muette") }
         }

@@ -179,7 +179,7 @@ pub fn couvre(t: &[(i32, i32); 3], x: i32, y: i32) -> bool {
 }
 
 #[cfg(not(test))]
-pub(super) use materiel::{arrete, essaie, prepare, SAUTS, SAUTS_OCTETS};
+pub(super) use materiel::{arrete, essaie, prepare, Anneau, SAUTS, SAUTS_OCTETS};
 #[cfg(not(test))]
 mod materiel {
     use super::*;
@@ -225,7 +225,7 @@ mod materiel {
     const H: u32 = 256;
 
     /// L'anneau, tant que l'essai dure.
-    struct Anneau {
+    pub(in super::super) struct Anneau {
         g: Gpu,
         /// Pour qui sont les dessins, et d'ou il voit la zone du pilote.
         vmid: u32,
@@ -317,7 +317,7 @@ mod materiel {
     impl Anneau {
         /// `gfx_v9_0_cp_gfx_resume`. La position s'annonce par la sonnette : par le
         /// registre, comme le permet la documentation, l'anneau ne part pas.
-        fn ouvre(g: Gpu) -> Result<Anneau, &'static str> {
+        pub(in super::super) fn ouvre(g: Gpu) -> Result<Anneau, &'static str> {
             for o in (0..0x6000).step_by(4) {
                 g.pose(BASE + o, 0);
             }
@@ -392,10 +392,16 @@ mod materiel {
         }
 
         /// Confie des commandes et attend leur borne ; rend l'attente en ns.
-        fn soumet(&mut self, commandes: &[u32], delai_ms: u64) -> Result<u64, &'static str> {
-            let g = self.g;
-            self.numero += 1;
-            let fin = borne(MC + ZONE + BORNE, self.numero);
+        pub(in super::super) fn numero(&self) -> u32 { self.numero }
+        /// Numero du dernier travail fini.
+        pub(in super::super) fn fini(&self) -> u32 {
+            self.g.relecture();
+            self.g.relit(BORNE)
+        }
+        /// Confie des commandes et rend leur numero, sans les attendre. A
+        /// l'appelant de ne pas depasser l'anneau : seize blocs.
+        pub(in super::super) fn confie(&mut self, commandes: &[u32]) -> Result<u32, &'static str> {
+            let fin = borne(MC + ZONE + BORNE, self.numero.wrapping_add(1));
             let utiles = commandes.len() + fin.len();
             let total = utiles.next_multiple_of(BLOC);
             if total > ANNEAU as usize / 2 {
@@ -404,9 +410,15 @@ mod materiel {
             let mut mots = Vec::with_capacity(total);
             mots.extend(commandes.iter().chain(&fin));
             mots.resize(total, VIDE);
-            let t = monotonic_ns();
+            self.numero = self.numero.wrapping_add(1);
             self.pousse(&mots);
-            if jusqua(delai_ms, || { g.relecture(); g.relit(BORNE) == self.numero }) {
+            Ok(self.numero)
+        }
+        fn soumet(&mut self, commandes: &[u32], delai_ms: u64) -> Result<u64, &'static str> {
+            let g = self.g;
+            let t = monotonic_ns();
+            let numero = self.confie(commandes)?;
+            if jusqua(delai_ms, || self.fini() == numero) {
                 return Ok(monotonic_ns() - t);
             }
             // Avant toute relance, qui l'effacerait.
@@ -477,8 +489,7 @@ mod materiel {
     pub(in super::super) fn essaie(g: Gpu) -> Result<(u32, u32, u64), &'static str> {
         let mut a = Anneau::ouvre(g)?;
         crate::serial_println!("BOUCHAUD_AMD_ANNEAU etat_initial=accepte");
-        place(g, PROGRAMMES[0], SOMMETS);
-        place(g, PROGRAMMES[1], PIXELS);
+        programmes(g);
 
         let mut graine = 0x2545_f491u32;
         let mut hasard = |n: u32| {
@@ -592,9 +603,14 @@ mod materiel {
         }
     }
 
+    fn programmes(g: Gpu) {
+        place(g, PROGRAMMES[0], SOMMETS);
+        place(g, PROGRAMMES[1], PIXELS);
+    }
+
     /// Le meme dessin, par un client qui n'a que son espace d'adresses. Puis il
     /// sort de chez lui de trois facons : chacune doit fauter sous son nom, ne
-    /// rien changer, et laisser l'anneau en marche.
+    /// rien changer, et laisser une carte que l'on releve.
     fn client(a: &mut Anneau, triangles: &[([(i32, i32); 3], u32)]) -> Result<u32, &'static str> {
         const VMID: u32 = 1;
         // Sa vue de la zone, loin de toute adresse du noyau.
@@ -623,22 +639,38 @@ mod materiel {
         g.pose(CIBLE, 0x5afe_5afe);
         let temoin = g.relit(POINTS);
         g.vidange();
+        let mut relances = 0;
         for (nom, ou, cause) in [
             ("page-fermee", VUE + CIBLE, "page-absente"),
             ("adresse-du-noyau", MC + ZONE + CIBLE, "page-absente"),
             ("lecture-seule", VUE + POINTS, "ecriture-interdite"),
         ] {
             HUB_GFX.efface_faute(g);
-            let issue = a.execute(ecrit(ou, 0xbad0_bad0).to_vec());
+            // L'ecriture attend sa confirmation, qui ne viendra pas : le processeur
+            // de commandes reste arrete, et le bloc entier doit repartir.
+            let muet = match a.execute(ecrit(ou, 0xbad0_bad0).to_vec()) {
+                Ok(_) => false,
+                Err("anneau-muet") => true,
+                Err(e) => return Err(e),
+            };
             g.relecture();
             let faute = HUB_GFX.faute(g).map(|(s, p)| (decode_faute(s), p));
-            crate::serial_println!("BOUCHAUD_AMD_CLIENT essai={} issue={:?} faute={:x?}", nom, issue, faute);
-            issue?;
+            crate::serial_println!("BOUCHAUD_AMD_CLIENT essai={} muet={} faute={:x?}", nom, muet, faute);
             if g.relit(CIBLE) != 0x5afe_5afe || g.relit(POINTS) != temoin {
                 return Err("client-sorti");
             }
             if !faute.is_some_and(|(f, p)| f.vmid == VMID && f.ecriture && f.cause == cause && p == ou & !0xfff) {
                 return Err("faute-mal-nommee");
+            }
+            if muet {
+                super::super::gfx::rallume_anneau(g)?;
+                *a = Anneau::ouvre(g)?;
+                programmes(g);
+                HUB_GFX.installe(g, VMID, e.racine())?;
+                (a.vmid, a.vue) = (VMID, VUE);
+                g.pose(CIBLE, 0x5afe_5afe);
+                g.vidange();
+                relances += 1;
             }
         }
         HUB_GFX.efface_faute(g);
@@ -646,7 +678,7 @@ mod materiel {
         let points = points + profondeur(a, &triangles[..40])?;
         (a.vmid, a.vue) = (0, MC + ZONE);
         HUB_GFX.ferme(g, VMID)?;
-        crate::serial_println!("BOUCHAUD_AMD_CLIENT vmid={} tables={} refus=3 anneau=vivant", VMID, e.tables().len());
+        crate::serial_println!("BOUCHAUD_AMD_CLIENT vmid={} tables={} refus=3 relances={}", VMID, e.tables().len(), relances);
         Ok(points)
     }
 

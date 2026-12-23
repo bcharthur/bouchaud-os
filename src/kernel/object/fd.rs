@@ -53,6 +53,8 @@ pub enum FdKind {
     Framebuffer,
     /// Nœud de rendu VirtIO-GPU et identité de son ouverture.
     GpuRender(Arc<()>),
+    /// Le meme nœud, servi par le GPU AMD.
+    GpuAmd(Arc<crate::drivers::amd::clients::Client>),
     /// sync_file d'une clôture déjà confirmée par VirtIO.
     #[cfg(feature = "banc-gpu-venus")]
     GpuFence(u64),
@@ -923,6 +925,9 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for DevFs {
         let kind = match relatif {
             "null" => FdKind::Null,
             "zero" => FdKind::Zero,
+            "dri/renderD128" if crate::drivers::amd::clients::ouvert() => {
+                FdKind::GpuAmd(Arc::new(crate::drivers::amd::clients::Client::neuf()))
+            }
             "dri/renderD128" => {
                 crate::drivers::virtio_gpu::capset_render_id()?;
                 FdKind::GpuRender(Arc::new(()))
