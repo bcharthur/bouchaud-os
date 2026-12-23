@@ -38,11 +38,7 @@ pub fn longueur(mots: usize) -> Option<usize> {
 }
 
 #[cfg(not(test))]
-<<<<<<< HEAD
-pub(super) use materiel::{arrete, bloque, adresse_borne, confie, confie_un_blocage, demarre, lance_rlc, dessine, etat, fini, floute, fond, libere, place, prouve, provoque_faute, soumissions, VIVANT};
-=======
-pub(super) use materiel::{arrete, bloque, adresse_borne, confie, confie_un_blocage, demarre, dessine, etat, fini, floute, fond, libere, place, prouve, provoque_faute, soumissions, VITRE, VIVANT};
->>>>>>> origin/main
+pub(super) use materiel::{arrete, bloque, adresse_borne, confie, confie_un_blocage, demarre, lance_rlc, dessine, etat, fini, floute, fond, libere, place, prouve, provoque_faute, soumissions, VITRE, VIVANT};
 #[cfg(not(test))]
 mod materiel {
     use super::*;
