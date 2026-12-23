@@ -329,6 +329,49 @@ void SourceBufferProcessor::run_coded_frame_removal(AK::Duration start, AK::Dura
 void SourceBufferProcessor::drop_consumed_bytes_from_input_buffer()
 """),
     ],
+    # Une seconde initialisation rouvre la zone d'en-tete : ffmpeg y met Tags et Void
+    # avant le premier Cluster. Et un element ignore coupe entre deux ajouts se relit
+    # depuis son debut.
+    "WebMByteStreamParser.cpp": [
+        ("""    m_current_media_segment_data.clear();
+    restore_position.disarm();
+""", """    m_current_media_segment_data.clear();
+    m_cluster_has_been_read = false; // """ + MARQUEUR + """
+    restore_position.disarm();
+"""),
+        ("""            if (!first_is_one_of(element_id, CUES_ID, CHAPTERS_ELEMENT_ID)) {
+                TRY(cursor.seek(position_before, SeekMode::SetPosition));
+                break;
+            }
+
+            TRY(streamer.read_unknown_element());
+""", """            if (!first_is_one_of(element_id, CUES_ID, CHAPTERS_ELEMENT_ID)) {
+                TRY(cursor.seek(position_before, SeekMode::SetPosition));
+                break;
+            }
+
+            if (auto skipped = streamer.read_unknown_element(); skipped.is_error()) {
+                TRY(cursor.seek(position_before, SeekMode::SetPosition));
+                return skipped.release_error();
+            }
+"""),
+        ("""                || element_id == CLUSTER_ELEMENT_ID) {
+                TRY(cursor.seek(position_before, SeekMode::SetPosition));
+                break;
+            }
+
+            TRY(streamer.read_unknown_element());
+""", """                || element_id == CLUSTER_ELEMENT_ID) {
+                TRY(cursor.seek(position_before, SeekMode::SetPosition));
+                break;
+            }
+
+            if (auto skipped = streamer.read_unknown_element(); skipped.is_error()) {
+                TRY(cursor.seek(position_before, SeekMode::SetPosition));
+                return skipped.release_error();
+            }
+"""),
+    ],
     "TrackBufferDemuxer.h": [
         ("""    void remove_coded_frames_and_dependants_in_range(""", """    bool has_frame_at(AK::Duration) const; // """ + MARQUEUR + """
     void remove_coded_frames_and_dependants_in_range("""),
