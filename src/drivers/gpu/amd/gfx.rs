@@ -185,28 +185,28 @@ mod materiel {
         }
         if etape == 13 {
             let mut issue = Err("jamais-essaye");
-            // Tous ensemble ; l'un apres l'autre, ME d'abord ; comme le premier
-            // avec le moteur de calcul fige et le delai de lecture au maximum.
+            // L'ordre de Linux : RLC avec l'etat initial, files, graphique, et la
+            // premiere commande de calcul APRES (demandee avant, elle ne finit
+            // jamais : le RLC attend le graphique). Puis sans calcul du tout ;
+            // puis en cherchant le registre attendu.
             // (Deja refutes sur la carte : horloges et memoires jamais en
-            // sommeil, microcodes remis pendant l'arret, seuils des files,
+            // sommeil, microcodes remis pendant l'arret, ME avant PFP, seuils des files,
             // reglages d'usine communs, diffusion a toutes les unites.)
-            const ME: u32 = 1 << 28 | 3 << 20 | 1 << 8;
-            const PFP: u32 = 1 << 26 | 3 << 18 | 1 << 6;
             for reglage in 0..3u8 {
-                let ordre: &[u32] = if reglage == 1 { &[ME, PFP, triangle::ARRETS & !ME & !PFP] } else { &[triangle::ARRETS] };
-                // Comme Linux : l'etat initial annonce au RLC pendant son arret,
-                // avant que la file de calcul ne reparte.
                 triangle::arrete(g);
                 calcul::arrete(g);
                 triangle::annonce_etat_initial(g);
-                calcul::demarre(g).and_then(|()| calcul::prouve(g))?;
-                issue = triangle::essaie(g, ordre, reglage == 2, || {
+                let pret = if reglage == 1 { calcul::lance_rlc(g); Ok(()) } else { calcul::demarre(g) };
+                issue = pret.and_then(|()| triangle::essaie(g, &[triangle::ARRETS], reglage == 2, || {
                     if reglage == 2 {
                         g.maj(GC_SEG0 as usize + 0x8d, 5 << 28, 5 << 28);
                         g.maj(GC_SEG0 as usize, 0xff, 0xff);
                     }
                     Ok(())
-                });
+                }));
+                if issue.is_ok() {
+                    calcul::demarre(g).and_then(|()| calcul::prouve(g))?;
+                }
                 crate::serial_println!("BOUCHAUD_AMD_ANNEAU reglage={} issue={:?}", reglage, issue);
                 if issue.is_ok() { break; }
                 // Un pipeline bloque ne se releve qu'avec le bloc entier.

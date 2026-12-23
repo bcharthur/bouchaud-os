@@ -38,7 +38,7 @@ pub fn longueur(mots: usize) -> Option<usize> {
 }
 
 #[cfg(not(test))]
-pub(super) use materiel::{arrete, bloque, adresse_borne, confie, confie_un_blocage, demarre, dessine, etat, fini, floute, fond, libere, place, prouve, provoque_faute, soumissions, VIVANT};
+pub(super) use materiel::{arrete, bloque, adresse_borne, confie, confie_un_blocage, demarre, lance_rlc, dessine, etat, fini, floute, fond, libere, place, prouve, provoque_faute, soumissions, VIVANT};
 #[cfg(not(test))]
 mod materiel {
     use super::*;
@@ -103,11 +103,8 @@ mod materiel {
         Ok(v)
     }
 
-    /// Microcodes charges : met le RLC et le premier groupe du MEC en marche,
-    /// puis ouvre une file. Sequence de `gfx_v9_0_cp_resume`, une seule file.
-    pub(in super::super) fn demarre(g: Gpu) -> Result<(), &'static str> {
-        let cloche = sonnettes()?;
-        arrete(g);
+    /// Le gardien du moteur (RLC) seul, processeurs de commandes arretes.
+    pub(in super::super) fn lance_rlc(g: Gpu) {
         for (reg, masque, v) in REGLAGES {
             g.maj(reg, masque, v);
         }
@@ -116,6 +113,14 @@ mod materiel {
         g.maj(G1 + 0x4c71, 0xf, 0xf);
         g.maj(RLC, 1, 1);
         pause(1);
+    }
+
+    /// Microcodes charges : met le RLC et le premier groupe du MEC en marche,
+    /// puis ouvre une file. Sequence de `gfx_v9_0_cp_resume`, une seule file.
+    pub(in super::super) fn demarre(g: Gpu) -> Result<(), &'static str> {
+        let cloche = sonnettes()?;
+        arrete(g);
+        lance_rlc(g);
         // Acces memoire non alignes permis (VMID 0).
         g.ecrit(CHOIX, 0);
         g.ecrit(G0 + 0x30d, 3 << 3);
