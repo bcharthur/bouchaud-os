@@ -25,3 +25,4 @@ e0c6b63ce4602a036a526f60fe5e6c1586710688058d98fc1001b9b3147b7efd http://deb.debi
 71383373523ef62d47eccf660cf6535c3febcbb3f88e54cb7a43124014b57359 http://deb.debian.org/debian/pool/main/z/z3/libz3-4_4.13.3-1_amd64.deb
 23a6f8a774d5dceda5f759b4ecdcdd652dfbefbf8271912e6a7ab0ee3250dc75 http://security.debian.org/debian-security/pool/updates/main/libz/libzstd/libzstd1_1.5.7+dfsg-1+deb13u1_amd64.deb
 3e610f29321cdcc61337c86e6b4031ff60f0c9915fe19e6a862ac06480620ff4 http://deb.debian.org/debian/pool/main/m/mesa/mesa-libgallium_25.0.7-2+deb13u1_amd64.deb
+e12c18aa77939d122ee1dea520ba0440b97dc19200b7396e03dff03a3ece74c1 http://deb.debian.org/debian/pool/main/libg/libglvnd/libgles2_1.7.0-1+b2_amd64.deb
