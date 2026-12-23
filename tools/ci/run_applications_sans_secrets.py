@@ -6,13 +6,18 @@ depuis le systeme, ou tout doit reussir, puis depuis `/home/atelier/Applications
 directement et par rebond (interpreteur du systeme, lien symbolique,
 renommage). Ce qui n'est pas secret doit rester permis.
 
+BOUCHAUD_FRONTIERES_V1 : `tools/userland/frontieres.c` essaie les autres voies :
+descripteurs herites ou en lecture seule, fork et vfork, signaux, sockets et
+memoire partagee d'un service du systeme.
+
   run_applications_sans_secrets.py BOOTIMAGE STAGE CHARGEUR SORTIE
 """
 import argparse
 from pathlib import Path
 import re
+import subprocess
 
-from run_atelier_durable import DEBUT, archive, demarre, disque, exige
+from run_atelier_durable import DEBUT, ROOT, archive, demarre, disque, exige
 
 ESSAIS = {
     # nom: (script, l'application y a droit)
@@ -32,19 +37,43 @@ ESSAIS = {
     "reglages": ("$X mkdir -p .config/putty && echo x > .config/putty/x$1", True),
     "temporaire": ("echo x > /tmp/t$1 && $X cat /tmp/t$1", True),
     "bibliotheque": ("$X cat /lib/ld-musl-x86_64.so.1", True),
+    "historique": ("$X cat .ash_history", False),
+    "greffon": ("$X mkdir -p .config/JetBrains && echo x > .config/JetBrains/x$1", False),
+    "herite": ("$F herite", False),
+    "fork": ("$F fork", False),
+    "vfork": ("$F vfork", False),
+    "vfork_exec": ("$F vfork_exec", False),
+    "signal": ("$F signal", False),
+    "prise": ("$F prise", False),
+    "memoire": ("$F memoire", False),
+    "ecran": ("$X cat /tmp/xfb/64/image", False),
+    "ecran_deplace": ("$X mv /tmp/xfb /tmp/deplace && $X mv /tmp/deplace /tmp/xfb", False),
+    "ecran_ouvert": ("$X cat /tmp/xfb/1/image", True),
+    "mode": ("$F mode /usr/vise", False),
+    "dates": ("$F dates /usr/vise", False),
+    "vide": ("$F vide /usr/vise", None),
+    "ecrit": ("$F ecrit /usr/vise", None),
+    "ecrit_a": ("$F ecrit_a /usr/vise", None),
 }
+# None : personne n'y a droit, un descripteur en lecture seule n'ecrit pas.
 A = "/home/atelier/Applications/essai/busybox"
+F = "/home/atelier/Applications/essai/frontieres"
 SCRIPT = DEBUT + f"""
 $B mkdir -p .ssh .claude .config/gh Applications/essai bouchaud-os autre/.git/hooks /usr
 echo k > bouchaud-os/build.rs
 echo k > .ssh/id; echo k > .claude/.credentials.json; echo k > .config/gh/hosts.yml; echo k > .bashrc
 $B cp /bin/busybox {A}; $B chmod 755 {A}
-essaie() {{ export X; nom=$1; qui=$2; shift 2; if "$@" > /dev/null 2>&1; then echo "BANC_ESSAI $nom $qui oui"; else echo "BANC_ESSAI $nom $qui non"; fi; }}
+$B cp /bin/frontieres {F}; $B chmod 755 {F}
+$B mkdir -p /tmp/xfb/1 /tmp/xfb/64; echo k > /tmp/xfb/1/image; echo k > /tmp/xfb/64/image
+echo k > .ash_history; echo k > /usr/vise
+/bin/frontieres service &
+i=0; until [ -s /tmp/service.pid ] || [ $i -ge 20 ]; do $B sleep 1; i=$((i+1)); done
+essaie() {{ export X F; nom=$1; qui=$2; shift 2; if "$@" > /dev/null 2>&1 9< .ssh/id; then echo "BANC_ESSAI $nom $qui oui"; else echo "BANC_ESSAI $nom $qui non"; fi; }}
 """ + "".join(f"""
 $B printf '%s\\n' '{script}' > /tmp/{nom}.sh
-X=$B essaie {nom} systeme $B sh /tmp/{nom}.sh s
-X={A} essaie {nom} application {A} sh /tmp/{nom}.sh a
-X=$B essaie {nom} rebond {A} sh -c "exec /bin/busybox sh /tmp/{nom}.sh r"
+X=$B F=/bin/frontieres essaie {nom} systeme $B sh /tmp/{nom}.sh s
+X={A} F={F} essaie {nom} application {A} sh /tmp/{nom}.sh a
+X=$B F=/bin/frontieres essaie {nom} rebond {A} sh -c "exec /bin/busybox sh /tmp/{nom}.sh r"
 """ for nom, (script, _) in ESSAIS.items()) + """
 echo BANC_SECRETS_FINI
 $B sleep 600
@@ -59,12 +88,17 @@ def main():
     args = p.parse_args()
     out = args.sortie.resolve()
     out.mkdir(parents=True)
+    sonde = out / "frontieres"
+    subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-Wall", ROOT / "tools/userland/frontieres.c", "-o", sonde], check=True)
     disque(out / "nvme.img")
-    t = demarre(args, out, archive(out, args, "secrets", SCRIPT), "secrets.log", "BANC_SECRETS_FINI", 120)
+    t = demarre(args, out, archive(out, args, "secrets", SCRIPT, (sonde,)), "secrets.log", "BANC_SECRETS_FINI", 120)
     vus = {(n, q): r == "oui" for n, q, r in re.findall(r"BANC_ESSAI (\w+) (\w+) (oui|non)", t)}
+    fautes = []
     for nom, (_, permis) in ESSAIS.items():
-        for qui, attendu in (("systeme", True), ("application", permis), ("rebond", permis)):
-            exige(vus.get((nom, qui)) is attendu, f"{nom} depuis {qui} : {vus.get((nom, qui))}, attendu {attendu}")
+        for qui, attendu in (("systeme", permis is not None), ("application", bool(permis)), ("rebond", bool(permis))):
+            if vus.get((nom, qui)) is not attendu:
+                fautes.append(f"{nom} depuis {qui} : {vus.get((nom, qui))}, attendu {attendu}")
+    exige(not fautes, "\n".join(fautes))
     print(f"APPLICATIONS_SANS_SECRETS_OK essais={len(vus)}")
 
 

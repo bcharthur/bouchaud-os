@@ -630,15 +630,18 @@ fn les_identifiants_et_le_systeme_sont_nommes() {
     for path in ["/home/atelier/.ssh/id_ed25519", "/home/atelier/.claude/.credentials.json", "/home/atelier/.claude.json",
         "/home/atelier/.config/gh/hosts.yml", "/home/atelier/x/gh/hosts.yml", "/persist/home/root/.git-credentials",
         "/persist/.bouchaud/wifi", "/persist/ladybird/data/Ladybird.db", "/persist/ladybird-chrome/historique",
+        "/tmp/.X11-unix/X64", "/tmp/xfb/64/Xvfb_screen0", "/tmp/xfb/99.verrou", "/tmp/xfb/99999999999", "/home/atelier/.ash_history",
         "/home/atelier/.ssh", "/home/autre/.ssh/known_hosts", "/home/atelier/.cargo/credentials.toml"] {
         assert!(chemins::secret(path), "{path}");
     }
     for path in ["/home/atelier", "/home/atelier/.config", "/home/atelier/.config/putty/x", "/home/atelier/.wine/system.reg",
+        "/tmp/.X11-unix/X0", "/tmp/xfb/63/Xvfb_screen0", "/tmp/xfb", "/tmp/.X11-unix", "/tmp/xfb/rustrover.verrou",
         "/home/atelier/bouchaud-os/.git/config", "/persist", "/persist/Downloads/a.zip", "/etc/resolv.conf", "/tmp/x.ssh"] {
         assert!(!chemins::secret(path), "{path}");
     }
     for path in ["/home/atelier/bouchaud-os/build.rs", "/home/atelier/a/.git/hooks/pre-commit", "/home/atelier/a/.cargo/config.toml",
         "/home/atelier/.local/bin/ls", "/bin/bash", "/usr/bin/wine", "/etc/passwd", "/home/atelier/.logiciels/etat", "/home/atelier/.bashrc",
+        "/tmp/xfb", "/tmp/.X11-unix", "/home/atelier/.local/share/JetBrains/RustRover2026.1/x", "/home/atelier/.rustup/toolchains",
         "/home/atelier/.gitconfig", "/home/atelier/.config/git/config", "/home/atelier/.config"] {
         assert!(chemins::reserve_au_systeme(path), "{path}");
     }

@@ -332,6 +332,23 @@ pub fn set_no_new_privs_current() {
     entry.no_new_privs = true;
 }
 
+/// Applique `f` a l'entree a jour de `process` (metadonnees puis contextes).
+fn avec_entree<R>(process: &task::Process, f: impl FnOnce(&mut Entry) -> R) -> R {
+    let m = process.metadata.lock();
+    let mut contexts = CONTEXTS.lock();
+    f(ensure_entry(&mut contexts, process.pid, m.name.as_str(), m.uid, m.gid, m.image_jit_sure))
+}
+
+/// Irreversible : `execve` ne fait qu'intersecter les capacites.
+pub fn renonce_secrets_current() {
+    avec_entree(&task::current_process(), |e| e.capabilities = e.capabilities.without(Capabilities::SECRETS));
+}
+
+/// Le processus `pid` detient-il les secrets de l'utilisateur ?
+pub fn detient_secrets(pid: u32) -> bool {
+    task::process_by_pid(pid).is_some_and(|p| avec_entree(&p, |e| e.capabilities.contains(Capabilities::SECRETS)))
+}
+
 pub fn no_new_privs_current() -> bool {
     let instantane = current();
     // BOUCHAUD_NNP_DIAGNOSTIC_V1 : endurance 37627107473, deux WebWorker sur
@@ -411,22 +428,13 @@ pub fn inherit(parent_pid: u32, child_pid: u32) {
         parent_entry.clone()
     };
 
-    // BOUCHAUD_HERITAGE_APRES_EXEC_V1
+    // BOUCHAUD_HERITAGE_AVANT_DEPART_V1
     //
-    // Cet heritage s'execute dans le PERE, au retour de clone/fork. Avec
-    // posix_spawn (CLONE_VM|CLONE_VFORK, que le noyau ne suspend pas), le
-    // fils peut avoir DEJA execute sa nouvelle image. L'ancien code collait
-    // l'entree du pere sous l'image COURANTE du fils : image=WebWorker,
-    // profil BrowserBroker, no_new_privs=0 -- et comme l'image ne
-    // « changeait » plus, aucun exec ne la reclassait. Un processus de rendu
-    // tournait avec les droits du courtier (endurance 37654172489 :
-    // `NNP_ABSENT pid=34 image=/usr/libexec/ladybird/WebWorker
-    // profil=BrowserBroker`, 3 WebWorker sur 29).
-    //
-    // Le fils herite de l'etat du pere AU MOMENT DU FORK (image du pere),
-    // puis la transition d'exec s'applique vers son image reelle, par le
-    // meme chemin qu'un exec : reclassement, droits intersectes,
-    // no_new_privs monotone.
+    // L'heritage se fait AVANT que le fils ne soit ordonnancable
+    // (`compat::linux::proc::construit_fils`, `exec::lance_enfant`). Il se
+    // faisait au retour de `clone` dans le PERE : un enfant de `vfork`, qui
+    // tourne pendant que le pere attend, naissait donc avec les droits par
+    // defaut de son image -- hors du confinement de son pere.
     // Ce que le fils a deja pose lui-meme (prctl) ne se perd pas non plus :
     // no_new_privs ne redescend jamais.
     let deja_confine = contexts.iter().any(|entry| entry.pid == child_pid && entry.no_new_privs);

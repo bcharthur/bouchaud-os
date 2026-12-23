@@ -432,7 +432,6 @@ unsafe fn execute_syscall(frame: *mut TrapFrame, native: bool) {
     }
 
     let result = (*frame).rax as i64;
-    crate::kernel::security::syscall::after_syscall(number, result, native);
 
     let syscall_duree =
         crate::kernel::timer::monotonic_ns().saturating_sub(syscall_debut);

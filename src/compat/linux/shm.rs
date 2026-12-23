@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 use super::errno;
 use crate::kernel::abi::{user_read, user_write};
 use crate::kernel::partage;
-use crate::kernel::security::{policy, profile::SecurityProfile};
+use crate::kernel::security::{capability::Capabilities, policy, profile::SecurityProfile};
 use crate::kernel::sync::SpinLock;
 use crate::kernel::task;
 
@@ -42,6 +42,8 @@ struct Segment {
     octets: u64,
     mode: u32,
     profil: SecurityProfile,
+    /// Cree par un processus qui detient `SECRETS` : ferme aux autres.
+    secrets: bool,
     createur: u32,
     dernier: u32,
     retire: bool,
@@ -60,14 +62,16 @@ fn projections(noeud: usize) -> usize {
 }
 
 /// Le profil de l'appelant, s'il a droit a cette memoire.
-fn profil() -> Option<SecurityProfile> {
-    let p = policy::current().profile;
+/// Rend aussi s'il detient `SECRETS`.
+fn profil() -> Option<(SecurityProfile, bool)> {
+    let courant = policy::current();
+    let p = courant.profile;
     matches!(p, SecurityProfile::System | SecurityProfile::User | SecurityProfile::RuntimeJit | SecurityProfile::Installee)
-        .then_some(p)
+        .then_some((p, courant.capabilities.contains(Capabilities::SECRETS)))
 }
 
-fn voit(profil: SecurityProfile, s: &Segment) -> bool {
-    profil == SecurityProfile::System || profil == s.profil
+fn voit((profil, secrets): (SecurityProfile, bool), s: &Segment) -> bool {
+    (profil == SecurityProfile::System || profil == s.profil) && (secrets || !s.secrets)
 }
 
 /// Rend les segments retires que plus personne ne projette. Appelee aussi a la
@@ -145,7 +149,7 @@ pub fn sys_shmget(cle: i32, octets: u64, drapeaux: u32) -> i64 {
     }
     table.suivant = id.checked_add(1).unwrap_or(1);
     table.segments.push(Segment {
-        id, cle, noeud, octets, mode: drapeaux & 0o777, profil,
+        id, cle, noeud, octets, mode: drapeaux & 0o777, profil: profil.0, secrets: profil.1,
         createur: pid, dernier: 0, retire: false, _tenu: tenu,
     });
     id as i64

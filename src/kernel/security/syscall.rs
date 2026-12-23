@@ -17,9 +17,6 @@ const OPEN: u64 = 2;
 const MMAP: u64 = 9;
 const MPROTECT: u64 = 10;
 const SOCKET: u64 = 41;
-const CLONE: u64 = 56;
-const FORK: u64 = 57;
-const VFORK: u64 = 58;
 const EXECVE: u64 = 59;
 const KILL: u64 = 62;
 const RENAME: u64 = 82;
@@ -72,6 +69,8 @@ const RENAMEAT2: u64 = 316;
 
 const PR_SET_NO_NEW_PRIVS: u64 = 38;
 const PR_GET_NO_NEW_PRIVS: u64 = 39;
+/// Propre a Bouchaud : l'appelant renonce a `SECRETS`, sans retour.
+const PR_BO_RENONCE_SECRETS: u64 = 0x424F_0001;
 
 fn linux_deny(operation: &'static str, detail: u64, code: i64) -> GateDecision {
     let security = policy::current();
@@ -236,7 +235,9 @@ fn signal_process_allowed(target_pid: u32, operation: &'static str) -> GateDecis
     let security = policy::current();
     if let Some(process) = task::process_by_pid(target_pid) {
         let target_uid = process.metadata.lock().uid as u32;
-        if target_uid == security.credentials.euid
+        if cible_plus_privilegiee(security, process.pid) {
+            linux_deny("signal-secrets", target_pid as u64, errno::EPERM)
+        } else if target_uid == security.credentials.euid
             || security.capabilities.contains(Capabilities::PROCESS_CONTROL)
         {
             GateDecision::Allow
@@ -254,7 +255,9 @@ fn signal_thread_allowed(target_tid: u32) -> GateDecision {
     let security = policy::current();
     if let Some(process) = task::process_of_tid(target_tid) {
         let target_uid = process.metadata.lock().uid as u32;
-        if target_uid == security.credentials.euid
+        if cible_plus_privilegiee(security, process.pid) {
+            linux_deny("signal-secrets", target_tid as u64, errno::EPERM)
+        } else if target_uid == security.credentials.euid
             || security.capabilities.contains(Capabilities::PROCESS_CONTROL)
         {
             GateDecision::Allow
@@ -441,6 +444,10 @@ pub fn gate(number: u64, args: [u64; 6], native: bool) -> GateDecision {
                 GateDecision::Return(0)
             }
         }
+        PRCTL if args[0] == PR_BO_RENONCE_SECRETS => {
+            policy::renonce_secrets_current();
+            GateDecision::Return(0)
+        }
         PRCTL if args[0] == PR_GET_NO_NEW_PRIVS => {
             GateDecision::Return(if policy::no_new_privs_current() { 1 } else { 0 })
         }
@@ -590,13 +597,9 @@ pub fn gate(number: u64, args: [u64; 6], native: bool) -> GateDecision {
     }
 }
 
-pub fn after_syscall(number: u64, result: i64, native: bool) {
-    if native || result <= 0 {
-        return;
-    }
-
-    if matches!(number, FORK | VFORK | CLONE) {
-        let parent_pid = task::current_process().pid;
-        policy::inherit(parent_pid, result as u32);
-    }
+/// BOUCHAUD_FRONTIERES_V1 : un programme sans `SECRETS` n'agit pas sur un
+/// processus qui les detient -- l'uid est le meme, il ne separe rien.
+fn cible_plus_privilegiee(security: policy::Snapshot, pid: u32) -> bool {
+    pid != security.pid && !security.capabilities.contains(Capabilities::SECRETS)
+        && policy::detient_secrets(pid)
 }

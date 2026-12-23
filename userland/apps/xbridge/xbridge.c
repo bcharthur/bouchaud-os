@@ -32,6 +32,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -96,6 +97,8 @@ static int lit_plein(int fd, uint8_t *b, size_t n)
     return 0;
 }
 
+#define ECRAN_PRIVE 64
+#define PR_BO_RENONCE_SECRETS 0x424F0001
 /* Un ecran virtuel par application : `:N`, reserve tant que le pont vit. */
 static int ecran_n;
 
@@ -821,10 +824,15 @@ static void police_editeur(void)
     globfree(&g);
 }
 
+static int installee;                            /* une application telechargee */
+
 static pid_t lance(char *const argv[])
 {
     pid_t p = fork();
     if (p == 0) {
+        /* BOUCHAUD_ECRAN_PRIVE_V1 : son ecran X, comme elle, sans acces aux
+           identifiants : le noyau l'ouvre alors a elle, et ferme les autres. */
+        if (installee) prctl(PR_BO_RENONCE_SECRETS, 0, 0, 0, 0);
         signal(SIGTERM, SIG_DFL);
         char ecran[16];
         snprintf(ecran, sizeof ecran, ":%d", ecran_n);
@@ -865,9 +873,13 @@ int main(void)
     mkdir("/tmp", 0777); mkdir("/tmp/.X11-unix", 01777); mkdir("/tmp/xfb", 0777);
     /* La meme application, fermee a l'instant, finit peut-etre d'enregistrer. */
     for (int i = 0; i < 120 && !fin_demandee && verrou(titre) < 0; i++) patiente(100);
-    /* Un ecran a soi : les autres applications gardent le leur. */
+    /* Un ecran a soi : les autres applications gardent le leur. Les numeros
+       prives (`chemins::PREMIER_ECRAN_PRIVE`) sont fermes aux applications
+       telechargees, lancees par /usr/bin/app-NOM. */
+    installee = !strncmp(cmd, "/usr/bin/app-", 13);
+    ecran_n = installee ? 0 : ECRAN_PRIVE;
     for (char n[16]; ; ecran_n++) {
-        if (ecran_n == 64) { return echoue("Trop d'applications sont ouvertes."); }
+        if (ecran_n == (installee ? ECRAN_PRIVE : 2 * ECRAN_PRIVE)) { return echoue("Trop d'applications sont ouvertes."); }
         snprintf(n, sizeof n, "%d", ecran_n);
         if (verrou(n) < 0) continue;
         int fd = x_connecte();
