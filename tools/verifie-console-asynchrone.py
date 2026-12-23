@@ -217,7 +217,7 @@ def verifie(racine: Path) -> list[str]:
         f.append(f"{UART} : le fil emet interruptions masquees")
     if not (pos(v, "VIDANGE_EN_COURS.store(moi, Ordering::SeqCst);") < pos(v, "EN_PANIQUE.load(Ordering::SeqCst)") < 10**9):
         f.append(f"{UART} : le fil relit la panique avant de se declarer lecteur (Dekker rompu)")
-    fin = v.rfind("EMISSION.store(0, Ordering::Release);")
+    fin = v.rfind("rend_jeton();")
     if fin < 0 or v.rfind("preempt::enable();") < fin:
         f.append(f"{UART} : le fil rend la preemption avant le jeton")
     morceau = constante(u, "CONSOLE_MORCEAU")
@@ -299,6 +299,12 @@ def verifie(racine: Path) -> list[str]:
                     < pos(pp, "vide_console_entiere();") < 10**9) \
             or pp[pos(pp, "EMISSION.compare_exchange(0, moi,"):].count("EMISSION.store(0") != 0:
         f.append(f"{UART} : la panique vide l'anneau sans poignee de main bornee avec le fil")
+    if not re.search(r"EMISSION\.store\(moi, Ordering::SeqCst\);\s*vide_console_entiere\(\);", pp) \
+            or not re.search(r"CONSOLE\.lis\([^;]*;\s*CONSOLE_TRAVAIL_EMIS[^;]*;\s*if EN_PANIQUE\.load\(Ordering::SeqCst\) && !panique_ici\(\) \{\s*return Some\(true\);",
+                             corps(u, "avance_tete")) \
+            or not re.search(r"if EN_PANIQUE\.load\(Ordering::Relaxed\) && jeton_repris\(\) \{\s*return;", corps(u, "write_lot")) \
+            or "rend_jeton" in pp:
+        f.append(f"{UART} : un emetteur reveille pendant la panique ecrit encore dans l'anneau ou le port")
     df = corps(src[EXC], "double_fault_handler")
     if not (pos(df, "prends_la_panique(cpu)") < pos(df, "crate::drivers::serial::passe_en_panique();")
             < pos(df, "smp::arrete_les_autres_cpu();") < 10**9):
@@ -477,6 +483,11 @@ NEGATIFS = [
     # 4 : le chemin synchrone ecrit au milieu d'une ligne entamee
     (UART, "            finis_entame();\n            vide_differees();", "            vide_differees();"),
     # 4 : une ligne differee au milieu d'un enregistrement entame
+    # l'emetteur depossede par la panique touche encore a la tete, ou au port
+    (UART, "    if EN_PANIQUE.load(Ordering::SeqCst) && !panique_ici() {\n        return Some(true);\n    }\n", ""),
+    (UART, "        if EN_PANIQUE.load(Ordering::Relaxed) && jeton_repris() {\n            return;\n        }\n", ""),
+    # la panique vide l'anneau sans avoir repris le jeton
+    (UART, "    EMISSION.store(moi, Ordering::SeqCst);\n    vide_console_entiere();", "    vide_console_entiere();"),
     (UART, "        if !entame {\n            fait = vide_differee_mure();\n        }", "        fait = vide_differee_mure();"),
     # 6 : une ligne differee sort avant que l'anneau ait atteint son repere
     (ANNEAU, "        if repere <= lus && choix.map_or(true, |(_, cle)| (repere, numero) < cle) {",

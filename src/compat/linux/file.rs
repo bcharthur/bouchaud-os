@@ -1249,6 +1249,8 @@ pub fn sys_sendfile(out_fd: i32, in_fd: i32, offset_ptr: u64, count: usize) -> i
         return 0;
     }
     let voulu = core::cmp::min(count, total - depart);
+    // Ce qu'une projection partagee a ecrit, comme `read`.
+    crate::kernel::partage::coherence_avant_lecture(node);
 
     // Par tranches : `count` vient de l'application et peut valoir la taille
     // entiere d'une reponse HTTP. Une seule allocation de cette taille dans le
@@ -1290,6 +1292,49 @@ pub fn sys_sendfile(out_fd: i32, in_fd: i32, offset_ptr: u64, count: usize) -> i
     }
 
     envoyes as i64
+}
+
+/// `copy_file_range` (BOUCHAUD_COPY_FILE_RANGE_V1), par le chemin de `sendfile`.
+/// Java et `cp` l'essaient a chaque fichier copie. Une position explicite en
+/// destination rend EOPNOTSUPP, que Linux permet : l'appelant copie lui-meme.
+pub fn sys_copy_file_range(entree: i32, pos_entree: u64, sortie: i32, pos_sortie: u64, count: usize, options: u64) -> i64 {
+    // Une copie partielle est permise, l'appelant reprend : le processus reste
+    // interruptible entre deux.
+    const MAX: usize = 16 << 20;
+    if options != 0 {
+        return -errno::EINVAL;
+    }
+    let process = task::current_process();
+    let decrit = |fd: i32| process.files.lock().get(fd).map(|d| (d.kind.clone(), d.position(), d.flags));
+    let (Some((source, lue, mode_e)), Some((cible, ecrite, mode_s))) = (decrit(entree), decrit(sortie)) else {
+        return -errno::EBADF;
+    };
+    let (source, cible) = match (source, cible) {
+        (FdKind::File(s), FdKind::File(c)) => (s, c),
+        (FdKind::Dir(_) | FdKind::DossierMonte(_), _) | (_, FdKind::Dir(_) | FdKind::DossierMonte(_)) => return -errno::EISDIR,
+        _ => return -errno::EINVAL,
+    };
+    if mode_e & 3 == 1 || mode_s & 3 == 0 || mode_s & O_APPEND != 0 {
+        return -errno::EBADF;
+    }
+    if pos_sortie != 0 {
+        return -errno::ENOTSUP;
+    }
+    let count = count.min(MAX);
+    if source == cible {
+        let de = if pos_entree != 0 {
+            match user_read_u64(pos_entree) {
+                Some(v) => v as usize,
+                None => return -errno::EFAULT,
+            }
+        } else {
+            lue
+        };
+        if de < ecrite.saturating_add(count) && ecrite < de.saturating_add(count) {
+            return -errno::EINVAL;
+        }
+    }
+    sys_sendfile(sortie, entree, pos_entree, count)
 }
 
 /// `pread64`.
