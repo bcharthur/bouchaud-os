@@ -409,6 +409,8 @@ mod materiel {
             if jusqua(delai_ms, || { g.relecture(); g.relit(BORNE) == self.numero }) {
                 return Ok(monotonic_ns() - t);
             }
+            // Avant toute relance, qui l'effacerait.
+            crate::serial_println!("BOUCHAUD_AMD_ANNEAU_ETAT vmid={} faute={:x?}", self.vmid, HUB_GFX.faute(g).map(|(s, a)| (decode_faute(s), a)));
             etat(g, "muet");
             Err("anneau-muet")
         }
@@ -603,7 +605,7 @@ mod materiel {
         let image = 4 * (L * H) as u64;
         for (o, octets, droits) in [
             (IMAGE, image, LIT | INSCRIT), (PROFONDEUR, octets_profondeur(L, H), LIT | INSCRIT),
-            (POINTS, 1 << 20, LIT), (PROGRAMMES[0], PAGE, LIT | EXECUTE), (TAMPON, TAMPON_OCTETS, LIT),
+            (POINTS, 1 << 20, LIT), (PROGRAMMES[0], PAGE, LIT | EXECUTE), (TAMPON, TAMPON_OCTETS, LIT | EXECUTE),
         ] {
             let cible = t.base + o;
             e.projette(&mut t, VUE + o, octets, cible, droits)?;
