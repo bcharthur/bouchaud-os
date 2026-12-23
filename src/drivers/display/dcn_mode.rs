@@ -127,7 +127,7 @@ mod materiel {
     use crate::kernel::sync::{SleepMutex, SpinLock};
     use crate::kernel::timer::monotonic_ns;
     use alloc::vec::Vec;
-    use core::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
+    use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 
     const SEG: usize = 0x34c0;
     const DVI: u32 = 2;
@@ -397,6 +397,7 @@ mod materiel {
         let mut note = |e: Result<(), &'static str>| { if faute.is_ok() { faute = e; } };
 
         // 1. Plus de lecture de surface.
+        let eteint_ns = monotonic_ns();
         maj(r, HUBP, 1 | 1 << 12, 1 | 1 << 12);
         if !jusqua(40, || lis(r, HUBP) & 2 != 0) {
             note(Err("hubp-occupe"));
@@ -454,6 +455,11 @@ mod materiel {
         r.ecris(SEG, HUBP, origine.hubp & 0x0fff_ffff & !1);
         attend(40_000);
         efface_manques(r);
+        // Chaque extinction laisse sa ligne : `images_avant=0` veut dire que
+        // personne n'a vu le bureau disparaitre.
+        crate::serial_println!("BOUCHAUD_ECRAN_COUPE cause={} duree_ms={} images_avant={}",
+            if retour { "retour" } else { "mode" }, (monotonic_ns() - eteint_ns) / MS,
+            crate::gui::mesures_sortie::reference::cumul().0);
         faute
     }
 
@@ -568,6 +574,47 @@ mod materiel {
         false
     }
 
+    /// BOUCHAUD_ECRAN_NOIR_V1 : changer de mode eteint l'ecran une a deux
+    /// secondes. Le bureau attend donc, derriere l'ecran de demarrage, que
+    /// `graphismed` ait choisi le mode. Borne : sans service ni reponse, il
+    /// parait dans le mode du micrologiciel.
+    static ECRAN_CHOISI: AtomicBool = AtomicBool::new(false);
+    const ATTENTE_CHOIX_NS: u64 = 1_500 * MS;
+
+    pub fn laisse_paraitre() -> bool {
+        ECRAN_CHOISI.store(true, Ordering::Release);
+        true
+    }
+
+    /// Appele une fois par le fil du bureau, avant sa premiere image.
+    pub fn avant_le_bureau() {
+        if crate::drivers::dcn_edid::mode_cent().is_none() {
+            return;
+        }
+        let debut = monotonic_ns();
+        let choisi = loop {
+            // Lu avant de servir : l'ordre de mode precede toujours le signal.
+            let choisi = ECRAN_CHOISI.load(Ordering::Acquire);
+            sert(monotonic_ns());
+            if choisi || monotonic_ns() - debut > ATTENTE_CHOIX_NS {
+                break choisi;
+            }
+            crate::kernel::task::sleep_ticks(1);
+        };
+        crate::serial_println!("BOUCHAUD_ECRAN_AVANT_BUREAU choisi={} attente_ms={} pixel_khz={}",
+            choisi as u8, (monotonic_ns() - debut) / MS, pixel_khz());
+    }
+
+    /// Le delai de confirmation part du bureau visible, pas d'un ecran de
+    /// verrouillage qui peut durer.
+    pub fn delai_depuis_le_bureau() {
+        if let Some(b) = BASCULE.lock().as_mut().filter(|b| b.limite_ns.is_some()) {
+            let limite = monotonic_ns() + DELAI_S.load(Ordering::Relaxed) as u64 * 1_000 * MS;
+            b.limite_ns = Some(limite);
+            LIMITE_NS.store(limite, Ordering::Relaxed);
+        }
+    }
+
     /// Appele a chaque tour du compositeur, hors trame. `true` : la frequence
     /// de l'ecran a change, la cadence doit etre mesuree a nouveau.
     pub fn sert(maintenant_ns: u64) -> bool {
@@ -630,7 +677,7 @@ mod materiel {
     }
 }
 #[cfg(not(test))]
-pub use materiel::{a_confirmer, affame, alterne, mesure_mhz, demande, echeance_ns, pixel_khz, releve_json, releve_manques, sert};
+pub use materiel::{a_confirmer, affame, alterne, avant_le_bureau, delai_depuis_le_bureau, laisse_paraitre, mesure_mhz, demande, echeance_ns, pixel_khz, releve_json, releve_manques, sert};
 
 #[cfg(test)]
 mod tests {
