@@ -102,6 +102,38 @@ pub fn sous_arbre(path: &str, root: &str) -> bool {
             && path.as_bytes().get(root.len()).copied() == Some(b'/'))
 }
 
+// BOUCHAUD_SECRETS_V1 : ce qu'un programme sans `Capabilities::SECRETS` -- une
+// application telechargee, Wine -- ne lit pas, et ce qu'il ne reecrit pas.
+// Les noms se cherchent a TOUT niveau du chemin : renommer un dossier parent
+// n'ouvre rien.
+
+/// Les identifiants et la vie privee de l'utilisateur.
+pub fn secret(path: &str) -> bool {
+    if ["/persist/.bouchaud", PROFIL_NAVIGATEUR, MAGASIN_DU_CHROME].iter().any(|r| sous_arbre(path, r)) {
+        return true;
+    }
+    let mut avant = "";
+    path.split('/').any(|nom| {
+        let trouve = matches!(nom, ".ssh" | ".gnupg" | ".claude" | ".claude.json" | ".codex" | ".git-credentials"
+            | ".credentials.json" | ".netrc" | ".aws" | ".kube" | ".docker")
+            || matches!((avant, nom), (".config", "gh") | ("git", "credentials") | ("gh", "hosts.yml")
+                | (".cargo", "credentials") | (".cargo", "credentials.toml"));
+        avant = nom;
+        trouve
+    })
+}
+
+/// Ce que le systeme et le terminal executent : y ecrire serait agir plus tard
+/// avec les droits d'un autre.
+pub fn reserve_au_systeme(path: &str) -> bool {
+    ["/bin", "/sbin", "/lib", "/lib64", "/usr", "/etc", "/boot", "/home/atelier/.logiciels", "/home/atelier/.paquets"]
+        .iter()
+        .any(|r| sous_arbre(path, r))
+        || path.split('/').any(|nom| matches!(nom, ".bashrc" | ".bash_profile" | ".bash_login" | ".profile" | ".zshrc" | ".gitconfig"))
+        // Le dossier lui-meme : le remplacer remplacerait ce qu'il contient.
+        || path.ends_with("/.config") || path.ends_with("/.config/git") || path.contains("/.config/git/")
+}
+
 /// Ce que TOUT role sandboxe peut lire.
 fn lecture_commune(path: &str) -> bool {
     sous_arbre(path, "/usr")

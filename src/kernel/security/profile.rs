@@ -193,6 +193,7 @@ pub const fn capabilities(profile: SecurityProfile) -> Capabilities {
             Capabilities::EXEC.0
                 | Capabilities::IPC_TRANSFER.0
                 | Capabilities::NET_CONNECT.0
+                | Capabilities::SECRETS.0
         ),
         SecurityProfile::BrowserBroker => Capabilities(
             Capabilities::EXEC.0
@@ -200,6 +201,7 @@ pub const fn capabilities(profile: SecurityProfile) -> Capabilities {
                 | Capabilities::DEVICE_IO.0
                 | Capabilities::IPC_TRANSFER.0
                 | Capabilities::NET_CONNECT.0
+                | Capabilities::SECRETS.0
         ),
         // Le rendu garde EXEC comme AUTORITE D'IMAGE -- c'est ce que le
         // courtier consulte pour avoir le droit de LANCER un WebContent. Ce
@@ -224,11 +226,15 @@ pub const fn capabilities(profile: SecurityProfile) -> Capabilities {
         // le reseau, le JIT. `JIT_RWX` n'est PAS ici : il ne passe pas par
         // l'intersection des capacites, il est accorde a part, apres
         // verification du proprietaire (`policy::accorde_jit_rwx`).
-        SecurityProfile::RuntimeJit | SecurityProfile::Installee => Capabilities(
+        SecurityProfile::Installee => Capabilities(
             Capabilities::EXEC.0
                 | Capabilities::JIT.0
                 | Capabilities::IPC_TRANSFER.0
                 | Capabilities::NET_CONNECT.0
+        ),
+        // `SECRETS` : l'IDE est un programme Java, et lance Git et Claude.
+        SecurityProfile::RuntimeJit => Capabilities(
+            capabilities(SecurityProfile::Installee).0 | Capabilities::SECRETS.0
         ),
         SecurityProfile::Untrusted => Capabilities::EXEC,
     }
@@ -238,6 +244,13 @@ pub const fn capabilities(profile: SecurityProfile) -> Capabilities {
 /// processus sandboxe ne gagne aucune autorite en executant `java`.
 pub const fn eligible_jit_rwx(profile: SecurityProfile, no_new_privs: bool) -> bool {
     matches!(profile, SecurityProfile::RuntimeJit) && !no_new_privs
+}
+
+/// Le plafond de droits d'une image. Wine partage le profil de Java, mais il
+/// execute des programmes telecharges : jamais `SECRETS`.
+fn capacites_image(image: &str, uid: u32) -> Capabilities {
+    let plafond = capabilities(classify(image, uid));
+    if runtime_wine_image(image) { plafond.without(Capabilities::SECRETS) } else { plafond }
 }
 
 /// Authority available to a brand-new process from its login identity.  A
@@ -250,7 +263,7 @@ pub fn initial_capabilities(image: &str, uid: u32) -> Capabilities {
     } else {
         capabilities(SecurityProfile::User)
     };
-    ambient.intersection(capabilities(classify(image, uid)))
+    ambient.intersection(capacites_image(image, uid))
 }
 
 /// Every ordinary security-domain transition is monotonic.  Exec, identity
@@ -269,7 +282,7 @@ pub fn transition_exec(
     euid: u32,
 ) -> (SecurityProfile, Capabilities, bool) {
     let nouveau = classify(nouvelle_image, euid);
-    (nouveau, transition_capabilities(capacites, nouveau), no_new_privs || sandboxe(nouveau))
+    (nouveau, capacites.intersection(capacites_image(nouvelle_image, euid)), no_new_privs || sandboxe(nouveau))
 }
 
 pub const fn transition_capabilities(
