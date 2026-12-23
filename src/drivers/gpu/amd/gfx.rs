@@ -184,11 +184,28 @@ mod materiel {
             return Ok("fond-juste");
         }
         if etape == 13 {
-            let issue = triangle::essaie(g);
-            if issue.is_err() {
+            let mut issue = Err("jamais-essaye");
+            // Sans rien de plus ; horloges et memoires jamais en sommeil ;
+            // microcodes remis pendant l'arret.
+            for reglage in 0..3u8 {
+                issue = triangle::essaie(g, || match reglage {
+                    1 => {
+                        let haut = GC_SEG1 as usize;
+                        g.ecrit(haut + 0x4cc5, 0);
+                        g.ecrit(haut + 0x4c48, u32::MAX);
+                        g.ecrit(GC_SEG0 as usize + 0x1079, 0);
+                        Ok(())
+                    }
+                    2 => charge_microcodes().and_then(|()| calcul::demarre(g)),
+                    _ => Ok(()),
+                });
+                crate::serial_println!("BOUCHAUD_AMD_ANNEAU reglage={} issue={:?}", reglage, issue);
+                if issue.is_ok() { break; }
                 // Un pipeline bloque ne se releve qu'avec le bloc entier.
                 triangle::arrete(g);
-                crate::serial_println!("BOUCHAUD_AMD_ANNEAU releve={:?}", rallume(g));
+                let releve = rallume(g);
+                crate::serial_println!("BOUCHAUD_AMD_ANNEAU releve={:?}", releve);
+                if releve.is_err() { break; }
             }
             let (triangles, points, ns) = issue?;
             crate::serial_println!("BOUCHAUD_AMD_TRIANGLE triangles={} points={} faux=0 premier_ns={}", triangles, points, ns);

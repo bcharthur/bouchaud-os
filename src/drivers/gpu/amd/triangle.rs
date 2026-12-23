@@ -161,6 +161,7 @@ mod materiel {
     use crate::kernel::timer::monotonic_ns;
 
     const G0: usize = 0x2000;
+    const G1: usize = 0xa000;
     /// CP_ME_CNTL. Pour CE, PFP et ME : arret, remise a zero des deux fils et
     /// cache d'instructions a relire. Sans les deux derniers (Linux v6.14,
     /// `cp_gfx_enable`), PFP et ME ne repartent pas apres le chargement.
@@ -201,10 +202,17 @@ mod materiel {
             quand, l(0x1c0), l(0x1054), l(0x1b6), l(0x19d), l(0x19e), l(0x19c), l(0x19f), l(0x87), l(4), l(2), l(5));
         // Ou en est chaque processeur, et le dernier paquet qu'il a lu.
         for (nom, compteur, entete) in [("ce", 0x1a7, 0x1a4), ("pfp", 0x1a5, 0x1a2), ("me", 0x1a6, 0x1a1)] {
-            let avant = l(compteur);
-            pause(1);
-            crate::serial_println!("BOUCHAUD_AMD_ANNEAU_ETAT {} pc={:#x} puis={:#x} paquet={:#x}", nom, avant, l(compteur), l(entete));
+            let pcs: [u32; 6] = core::array::from_fn(|_| { pause(1); l(compteur) });
+            // Chaque lecture depile un des huit derniers en-tetes.
+            let paquets: [u32; 8] = core::array::from_fn(|_| l(entete));
+            crate::serial_println!("BOUCHAUD_AMD_ANNEAU_ETAT {} pc={:x?} paquets={:x?}", nom, pcs, paquets);
         }
+        // Depart des trois processeurs, seuils, contexte, traducteur, file.
+        let bas = [0x10a3, 0x10a4, 0x10a5, 0x1bc, 0x1d8, 0x1d9, 0x1dd, 0x1e6, 0x1b8, 0x1069, 0x1078, 0x1079, 0x103c, 0x11b4,
+            0x105e, 0x11a3, 0x1050, 0x1038, 0x10ae, 0x104b, 0x10b3, 0x10b8, 0x106a, 0x88, 0x89, 0x22];
+        crate::serial_println!("BOUCHAUD_AMD_ANNEAU_ETAT registres={:x?}", bas.map(l));
+        let haut = [0x4c00, 0x4c04, 0x4c05, 0x4c43, 0x4c48, 0x4c49, 0x4cc5, 0x208d, 0x208e, 0x20ec, 0x20ed, 0x2200];
+        crate::serial_println!("BOUCHAUD_AMD_ANNEAU_ETAT hauts={:x?}", haut.map(|r| g.lit(G1 + r)));
         crate::serial_println!("BOUCHAUD_AMD_ANNEAU_ETAT cp={:#x} erreur={:#x} files={:#x}/{:#x}/{:#x}/{:#x}",
             l(0x1a0), l(0x103b), l(0x1e0), l(0x1e3), l(0x1e5), l(0x1da));
     }
@@ -212,7 +220,7 @@ mod materiel {
     impl Anneau {
         /// `gfx_v9_0_cp_gfx_resume`, sans sonnette : la position s'ecrit dans
         /// le registre.
-        fn ouvre(g: Gpu) -> Result<Anneau, &'static str> {
+        fn ouvre(g: Gpu, avant: impl FnOnce() -> Result<(), &'static str>) -> Result<Anneau, &'static str> {
             arrete(g);
             for o in (0..0x6000).step_by(4) {
                 g.pose(BASE + o, 0);
@@ -236,9 +244,28 @@ mod materiel {
             g.maj(G0 + 0x1059, 1 << 30, 0);
             g.ecrit(G0 + 0x10ae, 7);
             g.ecrit(G0 + 0x104b, 1);
+            // Les trois processeurs sont figes et remis a zero.
+            avant()?;
             g.maj(ME, ARRETS, 0);
             pause(1);
             let mut a = Anneau { g, position: 0, numero: 0 };
+            // Par ordre de besoin : rien, des mots vides, une ecriture par le
+            // premier processeur seul. Le premier echec nomme le maillon.
+            etat(g, "a-vide");
+            a.pousse(&[VIDE; BLOC]);
+            if !jusqua(100, || g.lit(G0 + 0x1c0) as u64 == a.position) {
+                etat(g, "vides");
+                return Err("anneau-non-lu");
+            }
+            let mut mot = ecrit(mc + CIBLE, 0xcafe_f00d);
+            mot[1] |= 1 << 30;
+            let mut bloc = [VIDE; BLOC];
+            bloc[..mot.len()].copy_from_slice(&mot);
+            a.pousse(&bloc);
+            if !jusqua(100, || { g.relecture(); g.relit(CIBLE) == 0xcafe_f00d }) {
+                etat(g, "pfp");
+                return Err("pfp-muet");
+            }
             // Un mot d'abord : l'anneau tourne-t-il, avant tout etat graphique ?
             a.soumet(&ecrit(mc + CIBLE, 0xdead_beef), 500)?;
             if g.relit(CIBLE) != 0xdead_beef {
@@ -255,6 +282,19 @@ mod materiel {
             Ok(a)
         }
 
+        /// Avance l'anneau de `mots`, un nombre entier de blocs.
+        fn pousse(&mut self, mots: &[u32]) {
+            let g = self.g;
+            for v in mots {
+                g.pose(BASE + 4 * (self.position % ANNEAU), *v);
+                self.position += 1;
+            }
+            g.relit(BASE);
+            g.vidange();
+            g.ecrit(G0 + 0x1054, self.position as u32);
+            g.ecrit(G0 + 0x1055, (self.position >> 32) as u32);
+        }
+
         /// Confie des commandes et attend leur borne ; rend l'attente en ns.
         fn soumet(&mut self, commandes: &[u32], delai_ms: u64) -> Result<u64, &'static str> {
             let g = self.g;
@@ -265,15 +305,11 @@ mod materiel {
             if total > ANNEAU as usize / 2 {
                 return Err("trop-long");
             }
-            for v in commandes.iter().chain(&fin).chain(core::iter::repeat_n(&VIDE, total - utiles)) {
-                g.pose(BASE + 4 * (self.position % ANNEAU), *v);
-                self.position += 1;
-            }
-            g.relit(BASE);
-            g.vidange();
+            let mut mots = Vec::with_capacity(total);
+            mots.extend(commandes.iter().chain(&fin));
+            mots.resize(total, VIDE);
             let t = monotonic_ns();
-            g.ecrit(G0 + 0x1054, self.position as u32);
-            g.ecrit(G0 + 0x1055, (self.position >> 32) as u32);
+            self.pousse(&mots);
             if jusqua(delai_ms, || { g.relecture(); g.relit(BORNE) == self.numero }) {
                 return Ok(monotonic_ns() - t);
             }
@@ -316,8 +352,8 @@ mod materiel {
     /// Ouvre l'anneau, ecrit un mot, puis dessine et compare chaque point :
     /// un triangle, des triangles quelconques qui se recouvrent, un degrade.
     /// Rend `(triangles, points compares, duree du premier dessin en ns)`.
-    pub(in super::super) fn essaie(g: Gpu) -> Result<(u32, u32, u64), &'static str> {
-        let mut a = Anneau::ouvre(g)?;
+    pub(in super::super) fn essaie(g: Gpu, avant: impl FnOnce() -> Result<(), &'static str>) -> Result<(u32, u32, u64), &'static str> {
+        let mut a = Anneau::ouvre(g, avant)?;
         crate::serial_println!("BOUCHAUD_AMD_ANNEAU etat_initial=accepte");
         place(g, PROGRAMMES[0], SOMMETS);
         place(g, PROGRAMMES[1], PIXELS);
