@@ -947,6 +947,31 @@ pub fn blackbox_relis_volume(mut visite: impl FnMut(u64, &[u8])) -> Result<(u64,
     Ok((lus, illisibles))
 }
 
+/// Premiere place du demarrage courant, cherchee une fois par support
+/// (BOUCHAUD_BLACKBOX_DEPART_V1). `u64::MAX` : pas encore cherchee.
+static VOLUME_BB_DEPART: AtomicU64 = AtomicU64::new(u64::MAX);
+static VOLUME_BB_DEPART_POUR: AtomicU64 = AtomicU64::new(0);
+
+fn volume_bb_depart(premier: u64, places: u64) -> u64 {
+    let connu = VOLUME_BB_DEPART.load(Ordering::Acquire);
+    if connu != u64::MAX && VOLUME_BB_DEPART_POUR.load(Ordering::Acquire) == premier {
+        return connu;
+    }
+    let mut tampon = alloc::vec![0u8; BLACKBOX_RECORD_BYTES];
+    let mut lectures = 0u32;
+    let depart = crate::kernel::blackbox_depart::place_de_depart(places, |place| {
+        lectures += 1;
+        blackbox_lis_place(place, &mut tampon).ok()?;
+        if &tampon[..8] != BLACKBOX_RECORD_MAGIC { return None; }
+        let u64_ = |o: usize| u64::from_le_bytes(tampon[o..o + 8].try_into().unwrap_or([0; 8]));
+        Some((u64_(16), u64_(24)))
+    });
+    VOLUME_BB_DEPART_POUR.store(premier, Ordering::Release);
+    VOLUME_BB_DEPART.store(depart, Ordering::Release);
+    crate::serial_println!("BOUCHAUD_BLACKBOX_DEPART place={} places={} lectures={}", depart, places, lectures);
+    depart
+}
+
 /// Le vidage d'un lot par le volume : meme decoupage que le mode dedie.
 fn blackbox_vidange_volume(maximum: usize, fournit: &mut impl FnMut(&mut [u8]) -> Option<u64>) -> usize {
     let record_blocks = (BLACKBOX_RECORD_BYTES / 512) as u64;
@@ -955,6 +980,7 @@ fn blackbox_vidange_volume(maximum: usize, fournit: &mut impl FnMut(&mut [u8]) -
     if places == 0 {
         return 0;
     }
+    let depart = volume_bb_depart(premier, places);
     #[allow(static_mut_refs)]
     let tampon = unsafe { &mut VOLUME_BB_TAMPON };
     let ecris = |lot: usize, place: u64, tampon: &[u8]| -> bool {
@@ -983,7 +1009,7 @@ fn blackbox_vidange_volume(maximum: usize, fournit: &mut impl FnMut(&mut [u8]) -
     while poses + lot < maximum {
         let zone = &mut tampon[lot * BLACKBOX_RECORD_BYTES..][..BLACKBOX_RECORD_BYTES];
         let Some(seq) = fournit(zone) else { break };
-        let place = seq % places;
+        let place = (depart + seq.saturating_sub(1)) % places;
         if lot > 0 && place != place_debut + lot as u64 {
             // Le tour de l'anneau du support : ecrire ce qui precede, puis
             // ouvrir le lot suivant avec l'enregistrement recu.
