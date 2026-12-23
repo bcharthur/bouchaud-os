@@ -1592,6 +1592,12 @@ fn hop_mac(dst: &Ipv4Addr, bloquant: bool) -> Option<[u8; 6]> {
     Some(mac)
 }
 
+/// L'adresse materielle du prochain saut vers `dst` est-elle deja connue ?
+pub(crate) fn saut_connu(dst: &Ipv4Addr) -> bool {
+    let cible = if same_subnet(dst) { *dst } else { gateway() };
+    matches!(arp_cache_lit(cible), Some(Some(_)))
+}
+
 /// Emet une requete ARP et rend la main immediatement.
 ///
 /// La reponse sera apprise par `arp_apprend`, appele sur chaque trame ARP que
