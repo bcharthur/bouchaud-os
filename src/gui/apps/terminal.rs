@@ -7,16 +7,32 @@ use crate::gui::window::clip;
 use crate::users;
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 
 /// Dessine le terminal : historique defilant + ligne de saisie.
 pub(crate) fn draw(sb: &[String], input: &str, cwd: usize, occupe: bool, bx: usize, by: usize, bw: usize, bh: usize) {
     let cols = bw / 7;
     let rows = bh / 18;
     let shown = rows.saturating_sub(1);
-    let start = if sb.len() > shown { sb.len() - shown } else { 0 };
+    // Une ligne trop longue continue a la suivante. On remonte depuis la fin :
+    // seules les lignes visibles sont decoupees.
+    let mut rangs: Vec<&str> = Vec::new();
+    for line in sb.iter().rev() {
+        if rangs.len() >= shown { break; }
+        let depart = rangs.len();
+        let mut reste = line.as_str();
+        loop {
+            let morceau = clip(reste, cols.max(1));
+            rangs.push(morceau);
+            reste = &reste[morceau.len()..];
+            if reste.is_empty() || morceau.is_empty() { break; }
+        }
+        rangs[depart..].reverse();
+    }
+    rangs.truncate(shown);
     let mut yy = by;
-    for line in &sb[start..] {
-        fb::draw_text_prop(bx, yy, clip(line, cols), 0x5bda8b, 14.0, false);
+    for rang in rangs.iter().rev() {
+        fb::draw_text_prop(bx, yy, rang, 0x5bda8b, 14.0, false);
         yy += 18;
     }
     if occupe {

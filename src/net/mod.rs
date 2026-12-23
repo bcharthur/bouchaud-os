@@ -2807,12 +2807,18 @@ fn ping_remote(target: Ipv4Addr) {
 
 pub fn ping(argc: usize, argv: &[&str; 12]) {
     if argc < 2 {
-        println!("usage: ping <ip>");
+        println!("usage: ping <ip | nom>");
         return;
     }
     let target = match ipv4::parse_addr(argv[1]) {
         Some(a) => a,
-        None => { println!("ping: adresse invalide (attendu a.b.c.d)"); return; }
+        None => {
+            if !e1000::is_ready() && !e1000::init() { println!("ping: carte reseau indisponible"); return; }
+            match resolve(argv[1]) {
+                Some(a) => a,
+                None => { println!("ping: {} : nom inconnu", argv[1]); return; }
+            }
+        }
     };
 
     crate::print!("PING ");
@@ -2907,26 +2913,81 @@ pub fn ifconfig() {
     print_eth0_state();
 }
 
-pub fn ip_cmd() {
+/// `ip` : les adresses. `ip dns` : le resolveur ; `ip dns ADRESSE` (root) : le
+/// remplace, jusqu'au prochain bail DHCP, qui fait de nouveau foi.
+pub fn ip_cmd(argc: usize, argv: &[&str; 12]) -> i32 {
+    if argc >= 2 && argv[1] == "dns" {
+        if argc >= 3 {
+            let Some(dns) = ipv4::parse_addr(argv[2]) else { println!("ip dns: adresse invalide (attendu a.b.c.d)"); return 1 };
+            if !crate::users::session().is_root() { println!("ip dns: reserve a root"); return 1 }
+            unsafe { DNS_IP = dns; }
+            DNS_CACHE.lock().clear();
+        }
+        let dns = dns_server();
+        println!("dns: {}{}", ipv4::format_addr(&dns), if dns == [0; 4] { " (aucun serveur connu)" } else { "" });
+        return 0;
+    }
+    if argc >= 2 { println!("usage: ip | ip dns [ADRESSE]"); return 1 }
     println!("1: lo: <UP,LOOPBACK>");
-    crate::print!("   inet ");
-    ipv4::print_addr(&LO_ADDR);
-    println!("/8 scope host lo");
+    println!("   inet {}/8 scope host lo", ipv4::format_addr(&LO_ADDR));
     println!("2: eth0:");
     print_eth0_state();
+    if e1000::is_ready() {
+        println!("      passerelle {}   dns {}", ipv4::format_addr(&gateway()), ipv4::format_addr(&dns_server()));
+    }
+    0
 }
 
+/// La table REELLEMENT suivie par `route_mac` : le sous-reseau du bail, sinon
+/// le /24 suppose par `same_subnet`, puis la passerelle.
 pub fn route_cmd() {
     println!("Table de routage IPv4:");
-    println!("  Destination     Masque          Interface");
-    println!("  127.0.0.0       255.0.0.0       lo");
-    println!("  (pas de route par defaut: eth0 DOWN, driver NIC non charge)");
+    println!("  {:<16}{:<16}{:<16}Interface", "Destination", "Masque", "Passerelle");
+    println!("  {:<16}{:<16}{:<16}lo", "127.0.0.0", "255.0.0.0", "-");
+    if !e1000::is_ready() || our_ip() == [0; 4] {
+        println!("  (eth0 sans adresse : ni reseau local, ni route par defaut)");
+        return;
+    }
+    let (ip, connu) = (our_ip(), masque());
+    let m = if connu == [0; 4] { [255, 255, 255, 0] } else { connu };
+    println!("  {:<16}{:<16}{:<16}eth0{}", ipv4::format_addr(&dhcp::options::adresse_reseau(ip, m)).as_str(),
+        ipv4::format_addr(&m).as_str(), "-", if connu == [0; 4] { " (masque suppose)" } else { "" });
+    if gateway() != [0; 4] {
+        println!("  {:<16}{:<16}{:<16}eth0", "0.0.0.0", "0.0.0.0", ipv4::format_addr(&gateway()).as_str());
+    } else {
+        println!("  (aucune route par defaut)");
+    }
 }
 
-pub fn arp_cmd() {
-    println!("Cache ARP:");
-    println!("  Adresse         HWaddr             Iface");
-    println!("  (vide: aucune trame Ethernet emise tant que le driver NIC manque)");
+/// `arp` : les voisins connus. `arp -d [ADRESSE]` (root) : en oublie un, ou tous.
+pub fn arp_cmd(argc: usize, argv: &[&str; 12]) -> i32 {
+    if argc >= 2 {
+        if argv[1] != "-d" { println!("usage: arp | arp -d [ADRESSE]"); return 1 }
+        if !crate::users::session().is_root() { println!("arp: reserve a root"); return 1 }
+        if argc == 2 { oublie_voisins(); println!("arp: table videe"); return 0 }
+        let Some(ip) = ipv4::parse_addr(argv[2]) else { println!("arp: adresse invalide (attendu a.b.c.d)"); return 1 };
+        if voisin_en_cache(ip).is_none() { println!("arp: {} n'est pas dans la table", argv[2]); return 1 }
+        oublie_voisin(ip);
+        println!("arp: {} oublie", argv[2]);
+        return 0;
+    }
+    // Releve sous le verrou de reception, impression apres l'avoir rendu.
+    let voisins: alloc::vec::Vec<(Ipv4Addr, Option<[u8; 6]>, u64)> = {
+        let _garde = VERROU_RECEPTION.lock();
+        let maintenant = crate::kernel::timer::monotonic_ms();
+        let _ = arp_cache_lit_verrouille([0; 4]); // retire les entrees perimees
+        cache_arp().iter().map(|e| (e.ip, e.mac, maintenant.wrapping_sub(e.pose_a) / 1000)).collect()
+    };
+    println!("  {:<16}{:<19}{:<8}Iface", "Adresse", "Materiel", "Age");
+    for (ip, mac, age) in &voisins {
+        let materiel = match mac {
+            Some(m) => alloc::format!("{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", m[0], m[1], m[2], m[3], m[4], m[5]),
+            None => String::from("(ne repond pas)"),
+        };
+        println!("  {:<16}{:<19}{:<8}eth0", ipv4::format_addr(ip).as_str(), materiel, alloc::format!("{} s", age));
+    }
+    if voisins.is_empty() { println!("  (aucun voisin vu depuis {} s)", ARP_TTL_MS / 1000); }
+    0
 }
 
 // ---------------------------------------------------------------------------
