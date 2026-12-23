@@ -300,7 +300,7 @@ def verifie(racine: Path) -> list[str]:
             or pp[pos(pp, "EMISSION.compare_exchange(0, moi,"):].count("EMISSION.store(0") != 0:
         f.append(f"{UART} : la panique vide l'anneau sans poignee de main bornee avec le fil")
     if not re.search(r"EMISSION\.store\(moi, Ordering::SeqCst\);\s*vide_console_entiere\(\);", pp) \
-            or not re.search(r"CONSOLE\.lis\([^;]*;\s*CONSOLE_TRAVAIL_EMIS[^;]*;\s*if EN_PANIQUE\.load\(Ordering::SeqCst\) && !panique_ici\(\) \{\s*return Some\(true\);",
+            or not re.search(r"CONSOLE\.lis\([^;]*;\s*CONSOLE_TRAVAIL_EMIS[^;]*;\s*if EN_PANIQUE\.load\(Ordering::SeqCst\) && jeton_repris\(\) \{\s*return Some\(true\);",
                              corps(u, "avance_tete")) \
             or not re.search(r"if EN_PANIQUE\.load\(Ordering::Relaxed\) && jeton_repris\(\) \{\s*return;", corps(u, "write_lot")) \
             or "rend_jeton" in pp:
@@ -484,7 +484,9 @@ NEGATIFS = [
     (UART, "            finis_entame();\n            vide_differees();", "            vide_differees();"),
     # 4 : une ligne differee au milieu d'un enregistrement entame
     # l'emetteur depossede par la panique touche encore a la tete, ou au port
-    (UART, "    if EN_PANIQUE.load(Ordering::SeqCst) && !panique_ici() {\n        return Some(true);\n    }\n", ""),
+    (UART, "    if EN_PANIQUE.load(Ordering::SeqCst) && jeton_repris() {\n        return Some(true);\n    }\n", ""),
+    # Se taire des que la panique commence, alors qu'elle attend encore le jeton : le morceau sort deux fois.
+    (UART, "    if EN_PANIQUE.load(Ordering::SeqCst) && jeton_repris() {\n        return Some(true);", "    if EN_PANIQUE.load(Ordering::SeqCst) && !panique_ici() {\n        return Some(true);"),
     (UART, "        if EN_PANIQUE.load(Ordering::Relaxed) && jeton_repris() {\n            return;\n        }\n", ""),
     # la panique vide l'anneau sans avoir repris le jeton
     (UART, "    EMISSION.store(moi, Ordering::SeqCst);\n    vide_console_entiere();", "    vide_console_entiere();"),

@@ -49,6 +49,7 @@ BrowserWindow::~BrowserWindow()
     c.on_stop = nullptr;
     c.on_repaint = nullptr;
     c.on_resize = nullptr;
+    c.on_quitte_plein_ecran = nullptr;
     c.on_frequence = nullptr;
     c.on_zoom = nullptr;
     c.on_nouvel_onglet = nullptr;
@@ -177,6 +178,8 @@ void BrowserWindow::retire_vue(u64 onglet)
         if (m_vues[i]->onglet() != onglet)
             continue;
         warnln("[LB:TAB] ferme onglet={} page={}", onglet, m_vues[i]->page_courante());
+        if (m_onglet_plein_ecran == onglet)
+            rend_l_ecran(*m_vues[i]);
         if (auto preuve = m_preuves_swaps.find(onglet); preuve != m_preuves_swaps.end())
             preuve->value.ferme = true;
         m_webcontent_de_l_onglet.remove(onglet);
@@ -637,7 +640,22 @@ void BrowserWindow::branche_vue(BouchaudWebView& vue)
 
     // Appele APRES la reprise d'upstream (handle_web_content_process_crash :
     // nouveau WebContent, page d'erreur, au plus 5 plantages rapproches).
+    // BOUCHAUD_PLEIN_ECRAN_CLIENT_V1 : le moteur attend `set_is_fullscreen` pour
+    // finir l'entree et la sortie. Un onglet cache n'obtient pas l'ecran.
+    vue.on_fullscreen_window = [this, vue_ptr = &vue] {
+        if (vue_active() != vue_ptr)
+            return;
+        m_onglet_plein_ecran = vue_ptr->onglet();
+        BouchaudChrome::pose_plein_ecran(true);
+        vue_ptr->set_is_fullscreen(Web::ViewportIsFullscreen::Yes);
+    };
+    vue.on_exit_fullscreen_window = [this, vue_ptr = &vue] {
+        rend_l_ecran(*vue_ptr);
+    };
+
     vue.on_web_content_crashed = [this, onglet, vue_ptr = &vue] {
+        if (m_onglet_plein_ecran == onglet)
+            rend_l_ecran(*vue_ptr);
         m_onglets_repris.set(onglet);
         m_webcontent_de_l_onglet.set(onglet, vue_ptr->client().pid());
         warnln("[LB:CRASH] onglet={} webcontent=mort nouveau_pid={} t_ms={}", onglet, vue_ptr->client().pid(),
@@ -652,6 +670,15 @@ void BrowserWindow::branche_vue(BouchaudWebView& vue)
         // reviendrait a scier la branche. La boucle d'evenements le fera.
         Core::deferred_invoke([this, onglet] { retire_vue(onglet); });
     };
+}
+
+void BrowserWindow::rend_l_ecran(BouchaudWebView& vue)
+{
+    if (m_onglet_plein_ecran != vue.onglet())
+        return;
+    m_onglet_plein_ecran.clear();
+    BouchaudChrome::pose_plein_ecran(false);
+    vue.set_is_fullscreen(Web::ViewportIsFullscreen::No);
 }
 
 void BrowserWindow::branche_chrome()
@@ -715,6 +742,13 @@ void BrowserWindow::branche_chrome()
         for (auto& vue : m_vues)
             vue->reset_viewport_size(m_viewport);
     };
+    c.on_quitte_plein_ecran = [this] {
+        if (auto* vue = m_onglet_plein_ecran.has_value() ? vue_de_l_onglet(*m_onglet_plein_ecran) : nullptr) {
+            vue->exit_fullscreen();
+            // Sans attendre la page : une page figee ne garde pas l'ecran.
+            rend_l_ecran(*vue);
+        }
+    };
     c.on_frequence = [this](double hertz) {
         warnln("[LB:UI] ecran_hz={:.3f}", hertz);
         for (auto& vue : m_vues)
@@ -735,6 +769,8 @@ void BrowserWindow::branche_chrome()
             vue->request_close();
     };
     c.on_onglet_actif = [this](u64 actif) {
+        if (m_onglet_plein_ecran.has_value() && *m_onglet_plein_ecran != actif)
+            BouchaudChrome::state().on_quitte_plein_ecran();
         for (auto& vue : m_vues) {
             vue->set_system_visibility_state(vue->onglet() == actif
                     ? Web::HTML::VisibilityState::Visible

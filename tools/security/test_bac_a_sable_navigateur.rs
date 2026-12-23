@@ -642,10 +642,13 @@ fn les_identifiants_et_le_systeme_sont_nommes() {
     for path in ["/home/atelier/bouchaud-os/build.rs", "/home/atelier/a/.git/hooks/pre-commit", "/home/atelier/a/.cargo/config.toml",
         "/home/atelier/.local/bin/ls", "/bin/bash", "/usr/bin/wine", "/etc/passwd", "/home/atelier/.logiciels/etat", "/home/atelier/.bashrc",
         "/tmp/xfb", "/tmp/.X11-unix", "/home/atelier/.local/share/JetBrains/RustRover2026.1/x", "/home/atelier/.rustup/toolchains",
+        "/home/atelier/Applications", "/home/atelier/Applications/putty", "/home/atelier/Applications/putty/programme",
+        "/home/atelier/Applications/mGBA/squashfs-root/AppRun", "/Applications/x/programme", "/home/atelier/.opengl/lib/libGL.so.1", "/home/atelier",
         "/home/atelier/.gitconfig", "/home/atelier/.config/git/config", "/home/atelier/.config"] {
         assert!(chemins::reserve_au_systeme(path), "{path}");
     }
     for path in ["/home/atelier/bouchaud-os-notes.txt", "/home/atelier/.local/share/jeu/partie", "/home/atelier/.wine/drive_c/x", "/home/atelier/.config/putty/x", "/home/atelier/.local/share/Prism/x",
+        "/home/atelier/Applications/.maison/.config/x", "/home/atelier/Applications/.wine/system.reg", "/home/atelier/ApplicationsX/y",
         "/tmp/.wine-0/x", "/var/cache/fontconfig/x", "/home/atelier/Documents/x", "/usrx/y"] {
         assert!(!chemins::reserve_au_systeme(path), "{path}");
     }

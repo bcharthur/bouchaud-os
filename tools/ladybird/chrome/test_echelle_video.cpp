@@ -1,0 +1,79 @@
+// Preuve hote de `EchelleVideo.h` : contre un bilineaire de reference en
+// flottants, vectoriel == scalaire au bit pres, bords, inversion des couleurs.
+//   g++ -std=c++20 -O2 -Wall -Wextra -Werror test_echelle_video.cpp && ./a.out [--mesure]
+#include "EchelleVideo.h"
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <random>
+
+static int echecs = 0;
+#define VERIFIE(c, ...) do { if (!(c)) { ++echecs; std::printf("ECHEC " __VA_ARGS__); std::printf("\n"); } } while (0)
+
+static std::vector<uint32_t> bruit(int l, int h, unsigned graine)
+{
+    std::mt19937 g(graine);
+    std::vector<uint32_t> v(static_cast<size_t>(l) * h);
+    for (auto& p : v) p = g();
+    return v;
+}
+
+static double reference(std::vector<uint32_t> const& s, int sl, int sh, int dl, int dh, int x, int y, int c)
+{
+    auto fx = std::clamp((x + 0.5) * sl / dl - 0.5, 0.0, sl - 1.0), fy = std::clamp((y + 0.5) * sh / dh - 0.5, 0.0, sh - 1.0);
+    int x0 = static_cast<int>(fx), y0 = static_cast<int>(fy), x1 = std::min(x0 + 1, sl - 1), y1 = std::min(y0 + 1, sh - 1);
+    auto v = [&](int a, int b) { return static_cast<double>(s[static_cast<size_t>(b) * sl + a] >> (8 * c) & 0xff); };
+    auto wx = fx - x0, wy = fy - y0;
+    return (v(x0, y0) * (1 - wx) + v(x1, y0) * wx) * (1 - wy) + (v(x0, y1) * (1 - wx) + v(x1, y1) * wx) * wy;
+}
+
+int main(int argc, char**)
+{
+    int const cas[][4] = { { 1280, 720, 1920, 1080 }, { 1920, 1080, 1918, 980 }, { 2560, 1440, 1920, 1080 }, { 640, 360, 1917, 1079 },
+        { 2, 1, 33, 7 }, { 3, 5, 3, 5 }, { 17, 9, 8, 5 }, { 854, 480, 1, 1 }, { 426, 240, 1920, 1080 } };
+    EchelleVideo e;
+    for (auto const& k : cas) {
+        auto [sl, sh, dl, dh] = k;
+        auto s = bruit(sl, sh, 7);
+        size_t const pas = dl + 3;
+        std::vector<uint32_t> a(pas * dh, 0xdeadbeef), b(a), c(a);
+        VERIFIE(e.dessine(s.data(), sl * 4, sl, sh, a.data(), pas * 4, dl, dh, false), "refus %dx%d", dl, dh);
+        e.dessine(s.data(), sl * 4, sl, sh, b.data(), pas * 4, dl, dh, false, false);
+        e.dessine(s.data(), sl * 4, sl, sh, c.data(), pas * 4, dl, dh, true);
+        VERIFIE(a == b, "%dx%d->%dx%d vectoriel != scalaire", sl, sh, dl, dh);
+        double pire = 0; bool deborde = false, inverse = true;
+        for (int y = 0; y < dh; ++y) {
+            for (size_t x = dl; x < pas; ++x) deborde |= a[y * pas + x] != 0xdeadbeef;
+            for (int x = 0; x < dl; ++x) {
+                auto p = a[y * pas + x], q = c[y * pas + x];
+                inverse &= q == ((p & 0xff00ff00) | (p >> 16 & 0xff) | (p & 0xff) << 16);
+                if (y % 7 == 0 || dh < 50)
+                    for (int o = 0; o < 4; ++o)
+                        pire = std::max(pire, std::fabs((p >> (8 * o) & 0xff) - reference(s, sl, sh, dl, dh, x, y, o)));
+            }
+        }
+        // Du bruit pur, le pire cas : 1/128 de position sur chaque axe (2 x 255/128) et deux arrondis.
+        VERIFIE(pire <= 5.0, "%dx%d->%dx%d ecart %.2f", sl, sh, dl, dh, pire);
+        VERIFIE(!deborde, "%dx%d->%dx%d ecrit hors de la ligne", sl, sh, dl, dh);
+        VERIFIE(inverse, "%dx%d->%dx%d couleurs", sl, sh, dl, dh);
+        if (sl == dl && sh == dh)
+            for (int y = 0; y < dh; ++y) VERIFIE(std::memcmp(&a[y * pas], &s[static_cast<size_t>(y) * sl], dl * 4) == 0, "identite ligne %d", y);
+    }
+    std::vector<uint32_t> uni(64 * 36, 0xff336699), sortie(1920 * 1080);
+    e.dessine(uni.data(), 64 * 4, 64, 36, sortie.data(), 1920 * 4, 1920, 1080, false);
+    VERIFIE(std::all_of(sortie.begin(), sortie.end(), [](auto p) { return p == 0xff336699; }), "aplat altere");
+    VERIFIE(!e.dessine(uni.data(), 4, 1, 1, sortie.data(), 4, 1, 1, false), "source d'un pixel acceptee");
+    if (argc > 1)
+        for (auto const& k : cas) {
+            auto [sl, sh, dl, dh] = k;
+            if (dl < 1900) continue;
+            auto s = bruit(sl, sh, 1);
+            std::vector<uint32_t> d(static_cast<size_t>(dl) * dh);
+            auto t = std::chrono::steady_clock::now();
+            for (int i = 0; i < 100; ++i) e.dessine(s.data(), sl * 4, sl, sh, d.data(), dl * 4, dl, dh, true);
+            std::printf("%dx%d->%dx%d %.2f ms\n", sl, sh, dl, dh, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count() / 100);
+        }
+    std::printf(echecs ? "%d echec(s)\n" : "echelle video : OK\n", echecs);
+    return echecs != 0;
+}

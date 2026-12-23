@@ -162,7 +162,8 @@ inline constexpr int onglet_plus_largeur = 28;
 inline constexpr size_t onglets_max = 12;
 
 /// Le haut de la ZONE DE PAGE : sous la barre d'outils et sous les onglets.
-inline constexpr int page_origin_y() { return toolbar_height + onglets_hauteur; }
+/// Zero en plein ecran : la page couvre alors toute la surface.
+inline int page_origin_y();
 
 // Couleurs XRGB8888 (l'octet de poids fort est ignore par le compositeur).
 //
@@ -261,6 +262,8 @@ enum Genre : u16 {
     LanceApplication = 8,
     ReglageRadio = 9,
     DemandeTaille = 10,
+    /// Tout l'ecran, sans titre ni barres (1), ou retour (0).
+    PleinEcran = 11,
     Surface = 0x100,
     Configure = 0x101,
     Focus = 0x102,
@@ -909,6 +912,13 @@ struct State {
     /// La fenetre a change de taille : nouveau viewport de PAGE (largeur de la
     /// surface, hauteur sous la barre d'outils).
     Function<void(int, int)> on_resize;
+    /// Echap, ou le bureau, met fin au plein ecran : la page doit le quitter.
+    Function<void()> on_quitte_plein_ecran;
+    /// BOUCHAUD_PLEIN_ECRAN_CLIENT_V1 : la page occupe tout l'ecran.
+    bool plein_ecran { false };
+    /// Le bureau a accorde l'ecran : un `Configure` plus petit y met fin.
+    bool plein_ecran_accorde { false };
+    int avis_plein_ecran_tics { 0 };
     /// L'ecran a change de frequence (hertz) : la page doit suivre.
     Function<void(double)> on_frequence;
     u32 frequence_mhz { 0 };
@@ -949,6 +959,8 @@ inline State& state()
     static State* the_state = new State {};
     return *the_state;
 }
+
+inline int page_origin_y() { return state().plein_ecran ? 0 : toolbar_height + onglets_hauteur; }
 
 /// Hauteur utile pour la page, une fois la barre d'outils retiree.
 inline int viewport_height()
@@ -2060,6 +2072,8 @@ inline void draw_toolbar(Canvas const& canvas)
 /// et trente lignes adjacentes.
 inline void draw_chrome(Canvas const& canvas)
 {
+    if (state().plein_ecran)
+        return;
     draw_toolbar(canvas);
     draw_onglets(canvas);
 }
@@ -2103,6 +2117,9 @@ enum Calque : int {
     Telechargements,
     /// Menu contextuel, la ou on a clique.
     Menu,
+    /// « Échap pour quitter », en haut, a l'entree en plein ecran : une page ne
+    /// doit pas pouvoir se faire passer pour le bureau sans que cela se voie.
+    AvisPleinEcran,
     Nombre,
 };
 
@@ -2151,6 +2168,30 @@ inline void dessine_survol(Canvas const& canvas)
     fill_rect(canvas, boite.x + boite.w - 1, boite.y, 1, boite.h, color_calque_bord);
     draw_ui_text(canvas, boite.x + calque_marge, boite.y,
         s.survol_url.view(), color_calque_texte, boite.w - 2 * calque_marge);
+}
+
+inline constexpr int avis_plein_ecran_duree_tics = 190; // environ trois secondes
+inline constexpr auto avis_plein_ecran_texte = "\xc3\x89" "chap pour quitter le plein \xc3\xa9" "cran"sv;
+
+inline BouchaudDegat::Rect boite_avis_plein_ecran()
+{
+    auto& s = state();
+    if (!s.plein_ecran || s.avis_plein_ecran_tics <= 0)
+        return {};
+    auto const largeur = text_width(avis_plein_ecran_texte, 2) + 8 * calque_marge;
+    if (largeur > s.surface_width || s.surface_height < 120)
+        return {};
+    return { (s.surface_width - largeur) / 2, 32, largeur, ui_text_height + 2 * calque_marge };
+}
+
+inline void dessine_avis_plein_ecran(Canvas const& canvas)
+{
+    auto const boite = state().calques.boite(AvisPleinEcran);
+    if (boite.vide())
+        return;
+    fill_rect(canvas, boite.x, boite.y, boite.w, boite.h, color_calque_fond);
+    draw_ui_text(canvas, boite.x + 2 * calque_marge, boite.y + calque_marge,
+        avis_plein_ecran_texte, color_calque_texte, boite.w - 4 * calque_marge);
 }
 
 /// Le compteur de correspondances, tel qu'on l'affiche.
@@ -2594,6 +2635,7 @@ inline void mesure_calques()
     s.calques.place(Completion, boite_completion());
     s.calques.place(Telechargements, boite_telechargements());
     s.calques.place(Menu, boite_menu());
+    s.calques.place(AvisPleinEcran, boite_avis_plein_ecran());
 }
 
 /// Dessine les calques que `publie` recouvre, en coordonnees de SURFACE.
@@ -2612,6 +2654,8 @@ inline void dessine_calques(Canvas const& canvas, BouchaudDegat::Rect publie)
         dessine_completion(canvas);
     if (BouchaudCalques::doit_redessiner(s.calques.boite(Telechargements), publie))
         dessine_telechargements(canvas);
+    if (BouchaudCalques::doit_redessiner(s.calques.boite(AvisPleinEcran), publie))
+        dessine_avis_plein_ecran(canvas);
     // Le menu EN DERNIER : il s'ouvre par-dessus tout, y compris par-dessus la
     // barre de recherche, et l'ordre de dessin est ce qui le decide.
     if (BouchaudCalques::doit_redessiner(s.calques.boite(Menu), publie))
@@ -2815,6 +2859,8 @@ inline bool compose_toolbar_only()
     auto& s = state();
     if (s.surface_fd < 0 || s.gui_fd < 0 || s.surface_width <= 0 || s.surface_height <= 0)
         return false;
+    if (s.plein_ecran)
+        return true; // rien a peindre ; la sortie recompose tout
     // Pas de tampon libre : la recomposition de chrome reste due (`tick`).
     if (!prepare_arriere()) {
         ++s.chrome_frames_pending;
@@ -2844,7 +2890,7 @@ inline bool compose_chargement_seul()
     auto& s = state();
     if (s.surface_fd < 0 || s.gui_fd < 0 || s.surface_width <= 0 || s.surface_height <= 0)
         return false;
-    if (address_field_width() <= 30) {
+    if (s.plein_ecran || address_field_width() <= 30) {
         s.chargement_en_attente = false;
         return false;
     }
@@ -2860,6 +2906,26 @@ inline bool compose_chargement_seul()
     s.chrome_pixels_written += static_cast<u64>(address_field_width()) * 2u;
     send_frame_ready({ address_field_x(), toolbar_height - 3, address_field_width(), 2 });
     return true;
+}
+
+/// La page prend ou rend tout l'ecran. Le chrome s'efface tout de suite ; le
+/// cadre de la fenetre suit au `Configure` du bureau.
+inline void pose_plein_ecran(bool actif)
+{
+    auto& s = state();
+    if (s.plein_ecran == actif)
+        return;
+    s.plein_ecran = actif;
+    s.plein_ecran_accorde = false;
+    s.avis_plein_ecran_tics = actif ? avis_plein_ecran_duree_tics : 0;
+    outln("[LB:UI] plein_ecran={}", actif ? 1 : 0);
+    u8 demande[8] {};
+    demande[0] = static_cast<u8>(FENETRE);
+    demande[4] = actif ? 1 : 0;
+    send_message(Genre::PleinEcran, demande, sizeof(demande));
+    compose_full();
+    if (s.on_resize)
+        s.on_resize(s.surface_width, viewport_height());
 }
 
 /// Recoit une trame PRESENTEE par le Compositor et l'affiche.
@@ -3985,7 +4051,7 @@ inline void handle_pointer(int x, int y, unsigned buttons)
         return;
     }
 
-    auto in_toolbar = y < toolbar_height;
+    auto in_toolbar = !s.plein_ecran && y < toolbar_height;
     // BOUCHAUD_C22_ONGLETS : la bande est du chrome, comme la barre. La page
     // n'y a jamais le pointeur.
     auto in_onglets = !in_toolbar && y < page_origin_y();
@@ -4143,7 +4209,7 @@ inline void handle_wheel(int delta, int x, int y)
     if (s.menu_ouvert)
         ferme_menu();
     outln("[ladybird-bouchaud] M11_WHEEL_RX dx=0 dy={} client_x={} client_y={}", delta, x, y);
-    if (y < toolbar_height) {
+    if (!s.plein_ecran && y < toolbar_height) {
         outln("[ladybird-bouchaud] WEB_WHEEL_DROP reason=toolbar client_x={} client_y={}", x, y);
         return;
     }
@@ -4602,6 +4668,13 @@ inline void handle_key(u32 code, u32 code_point, u32 modifiers, u32 pressed)
         }
         break;
     case ToucheEchap:
+        // Echap rend l'ecran, toujours : la page ne le voit pas et ne peut
+        // donc pas l'empecher.
+        if (s.plein_ecran) {
+            if (appui && s.on_quitte_plein_ecran)
+                s.on_quitte_plein_ecran();
+            break;
+        }
         // Echap arrete le chargement en cours, comme dans tout navigateur. Le
         // gestionnaire de fenetres nous le laisse precisement pour cela.
         //
@@ -4675,8 +4748,15 @@ inline void handle_message(u16 kind, u8 const* payload, u32 size)
             if (width > 0 && height > 0 && (width != s.surface_width || height != s.surface_height)) {
                 outln("[ladybird-bouchaud] M11_CONFIGURE {}x{} (alloue {}x{})",
                     width, height, s.surface_alloc_width, s.surface_alloc_height);
+                auto const retrecit = width < s.surface_width || height < s.surface_height;
                 s.surface_width = width;
                 s.surface_height = height;
+                if (s.plein_ecran) {
+                    // Le bureau a repris l'ecran (agrandir, ancrer, reduire).
+                    if (s.plein_ecran_accorde && retrecit && s.on_quitte_plein_ecran)
+                        s.on_quitte_plein_ecran();
+                    s.plein_ecran_accorde = !retrecit;
+                }
 
                 // La zone nouvellement decouverte n'a jamais ete peinte : elle
                 // porte ce que l'allocation contenait. Recomposer tout de suite
@@ -4849,6 +4929,8 @@ inline void tick()
     // l'horloge.
     if (s.telechargements_tics > 0)
         --s.telechargements_tics;
+    if (s.avis_plein_ecran_tics > 0)
+        --s.avis_plein_ecran_tics;
 
     // Le magasin s'ecrit ICI, apres un delai, et jamais depuis la navigation
     // elle-meme : une redirection en chaine produit trois navigations en une

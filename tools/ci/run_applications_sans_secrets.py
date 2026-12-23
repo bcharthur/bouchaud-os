@@ -33,6 +33,15 @@ ESSAIS = {
     "crochet": ("echo x > autre/.git/hooks/pre-commit", False),
     "cargo": ("$X mkdir -p autre/.cargo && echo x > autre/.cargo/config.toml", False),
     "projet_lu": ("$X cat bouchaud-os/build.rs", True),
+    "programme": ("echo x >> Applications/autre/programme", False),
+    "programme_remplace": ("echo x > /tmp/r$1; $X mv /tmp/r$1 Applications/autre/programme", False),
+    "programme_deplace": ("$X mv Applications/autre Applications/.x$1 && $X mv Applications/.x$1 Applications/autre", False),
+    "programme_intrus": ("$X mkdir Applications/intrus$1", False),
+    "programme_lu": ("$X cat Applications/autre/programme", True),
+    "applications": ("$X mv Applications Appli$1 && $X mv Appli$1 Applications", False),
+    "opengl": ("echo x >> .opengl/libGL.so.1", False),
+    "deplie": ("echo x >> Applications/Deplie/squashfs-root/AppRun", False),
+    "maison": ("$X mkdir -p Applications/.maison && echo x > Applications/.maison/x$1", True),
     "document": ("echo x > note$1 && $X cat note$1", True),
     "reglages": ("$X mkdir -p .config/putty && echo x > .config/putty/x$1", True),
     "temporaire": ("echo x > /tmp/t$1 && $X cat /tmp/t$1", True),
@@ -59,11 +68,14 @@ ESSAIS = {
 A = "/home/atelier/Applications/essai/busybox"
 F = "/home/atelier/Applications/essai/frontieres"
 SCRIPT = DEBUT + f"""
-$B mkdir -p .ssh .claude .config/gh Applications/essai bouchaud-os autre/.git/hooks /usr
-echo k > bouchaud-os/build.rs
+$B mkdir -p .ssh .claude .config/gh Applications/essai Applications/autre .opengl bouchaud-os autre/.git/hooks /usr
+echo k > bouchaud-os/build.rs; echo k > Applications/autre/programme; echo k > .opengl/libGL.so.1
 echo k > .ssh/id; echo k > .claude/.credentials.json; echo k > .config/gh/hosts.yml; echo k > .bashrc
 $B cp /bin/busybox {A}; $B chmod 755 {A}
 $B cp /bin/frontieres {F}; $B chmod 755 {F}
+$B cp /bin/frontieres /tmp/Deplie.AppImage; printf 'AI\\002' | $B dd of=/tmp/Deplie.AppImage bs=1 seek=8 conv=notrunc 2>/dev/null
+/bin/prog installe /tmp/Deplie.AppImage
+[ -x Applications/Deplie/squashfs-root/AppRun ] && [ ! -e Applications/.depot ] && echo BANC_APPIMAGE rangee
 $B mkdir -p /tmp/xfb/1 /tmp/xfb/64; echo k > /tmp/xfb/1/image; echo k > /tmp/xfb/64/image
 echo k > .ash_history; echo k > /usr/vise
 /bin/frontieres service &
@@ -90,10 +102,12 @@ def main():
     out.mkdir(parents=True)
     sonde = out / "frontieres"
     subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-Wall", ROOT / "tools/userland/frontieres.c", "-o", sonde], check=True)
+    prog = out / "prog"
+    subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", ROOT / "userland/apps/executables/prog.c", "-o", prog], check=True)
     disque(out / "nvme.img")
-    t = demarre(args, out, archive(out, args, "secrets", SCRIPT, (sonde,)), "secrets.log", "BANC_SECRETS_FINI", 120)
+    t = demarre(args, out, archive(out, args, "secrets", SCRIPT, (sonde, prog)), "secrets.log", "BANC_SECRETS_FINI", 120)
     vus = {(n, q): r == "oui" for n, q, r in re.findall(r"BANC_ESSAI (\w+) (\w+) (oui|non)", t)}
-    fautes = []
+    fautes = [] if "BANC_APPIMAGE rangee" in t else ["une AppImage ne s'installe plus"]
     for nom, (_, permis) in ESSAIS.items():
         for qui, attendu in (("systeme", permis is not None), ("application", bool(permis)), ("rebond", bool(permis))):
             if vus.get((nom, qui)) is not attendu:

@@ -14,6 +14,12 @@ Correction : le demandeur suivant tombe dans le chemin amont « join-pending »,
 qui chaine une promesse par demandeur ; une repetition n'entre plus dans la
 branche « deja en cache » et reemet la question.
 
+Second defaut, observe le 2026-12-23 (Vimeo, CDN Akamai) : une reponse porte un
+alias valable 45 s et une adresse valable quelques secondes. L'adresse expiree
+partait seule ; l'entree reduite a l'alias passait pour une reponse sans
+adresse, et le site restait « introuvable » jusqu'a la fin de l'alias. Une
+reponse complete expire desormais d'un bloc, avec son premier enregistrement.
+
     prepare-dns-attente-partagee.py <ladybird-worktree>
 """
 from pathlib import Path
@@ -41,6 +47,20 @@ if MARQUE not in data:
         if data.count(ancien) != 1:
             raise SystemExit("DNS attente partagee : motif introuvable dans LibDNS/Resolver.h : " + ancien.strip())
         data = data.replace(ancien, nouveau)
+    fichier.write_text(data)
+
+MARQUE_BLOC = "BOUCHAUD_DNS_EXPIRE_D_UN_BLOC_V1"
+ANCRE_BLOC = """                m_cached_records.remove(i);
+            } else {"""
+if MARQUE_BLOC not in data:
+    if data.count(ANCRE_BLOC) != 1:
+        raise SystemExit("DNS expiration : motif introuvable dans LibDNS/Resolver.h")
+    data = data.replace(ANCRE_BLOC, """                // """ + MARQUE_BLOC + """
+                if (m_request_done) {
+                    m_cached_records.clear();
+                    break;
+                }
+""" + ANCRE_BLOC)
     fichier.write_text(data)
 
 print("DNS : un rappel par demandeur, retransmission rendue")
