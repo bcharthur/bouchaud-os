@@ -182,8 +182,12 @@ static void scanne(void)
 /* BOUCHAUD_LOGICIELS_VIVANT_V1 : pendant une installation (jusqu'a une minute),
  * la fenetre reste vivante : barre en mouvement, taille suivie, clics refuses. */
 static int affaire, fermer;
+/* Ce qu'un message demande de long. Fait APRES la lecture des messages : une
+ * installation les relit elle-meme pour garder la fenetre vivante. */
+static enum { RIEN, CLIC, ENTREE } demandee;
+static int clic_x, clic_y;
 static void anime(void);
-static int pompe(void);
+static int pompe(int lit);
 static void dessine(void);
 
 /* Attend `p` ; ce qu'il ecrit dans `fd` (ou -1) va dans `s`. Rend son code. */
@@ -196,7 +200,7 @@ static int attend(pid_t p, int fd, char *s, size_t cap)
     while (!fini || fd >= 0) {
         struct pollfd f[2] = { { gui_fd, POLLIN, 0 }, { fd, POLLIN, 0 } };
         poll(f, 2, 33);
-        if (f[0].revents && pompe()) dessine();
+        if (f[0].revents && pompe(1)) dessine();
         if (fd >= 0 && f[1].revents) {
             ssize_t lu = k + 1 < cap ? read(fd, s + k, cap - 1 - k) : 0;
             if (lu > 0) k += (size_t)lu; else { close(fd); fd = -1; }
@@ -510,17 +514,20 @@ static void clic(int x, int y)
     }
 }
 
-static int pompe(void)
+/* Traite les messages recus, jusqu'au premier qui demande une action. */
+static int pompe(int lit)
 {
     static uint8_t rx[8192];
     static size_t plein;
     static uint32_t prec;
     int redessine = 0;
-    ssize_t lu = read(gui_fd, rx + plein, sizeof rx - plein);
-    if (lu <= 0) _exit(0);
-    plein += (size_t)lu;
+    if (lit) {
+        ssize_t lu = read(gui_fd, rx + plein, sizeof rx - plein);
+        if (lu <= 0) _exit(0);
+        plein += (size_t)lu;
+    }
     size_t o = 0;
-    for (; o + 16 <= plein;) {
+    for (; !demandee && o + 16 <= plein;) {
         uint32_t len = get32(rx + o + 8);
         uint16_t genre = rx[o + 6] | (rx[o + 7] << 8);
         const uint8_t *c = rx + o + 16;
@@ -537,14 +544,14 @@ static int pompe(void)
             if (code == T_HAUT && choix > 0) choix--;
             else if (code == T_BAS && choix + 1 < n) choix++;
             else if (code == T_RETOUR && sl) saisie[sl - 1] = 0;
-            else if (code == T_ENTREE) { if (sl) { telecharge(saisie); saisie[0] = 0; } else installe(); }
+            else if (code == T_ENTREE) demandee = ENTREE;
             else if (code == T_CAR && u >= 32 && u < 127 && sl + 1 < sizeof saisie) { saisie[sl] = (char)u; saisie[sl + 1] = 0; }
             redessine = 1;
         }
         if (genre == BO_GUI_POINTER && len >= 16) {
             int32_t x = (int32_t)get32(c + 4), y = (int32_t)get32(c + 8);
             uint32_t b = get32(c + 12);
-            if ((b & 1) && !(prec & 1) && x >= 0 && y >= 0 && !affaire) { clic(x, y); redessine = 1; }
+            if ((b & 1) && !(prec & 1) && x >= 0 && y >= 0 && !affaire) { demandee = CLIC; clic_x = x; clic_y = y; redessine = 1; }
             if (at_survol(x, y)) redessine = 1;
             prec = b;
         }
@@ -557,6 +564,19 @@ static int pompe(void)
     memmove(rx, rx + o, plein - o);
     plein -= o;
     return redessine;
+}
+
+/* Attend un message, puis fait ce qu'il demande. */
+static void tour(void)
+{
+    for (int lit = 1;; lit = 0) {
+        int redessine = pompe(lit), quoi = demandee;
+        demandee = RIEN;
+        if (quoi == CLIC) clic(clic_x, clic_y);
+        if (quoi == ENTREE) { if (saisie[0]) { telecharge(saisie); saisie[0] = 0; } else installe(); }
+        if (redessine || quoi) dessine();
+        if (!quoi) return;
+    }
 }
 
 int main(void)
@@ -574,7 +594,7 @@ int main(void)
     envoie(BO_GUI_TITLE, "Logiciels", 9);
     scanne();
     struct pollfd f = { gui_fd, POLLIN, 0 };
-    if (poll(&f, 1, 200) > 0) pompe();
+    if (poll(&f, 1, 200) > 0) tour();
     dessine();
     fprintf(stderr, "LOGICIELS_PRET fichiers=%d\n", n);
     for (;;) {
@@ -587,6 +607,7 @@ int main(void)
         for (int i = 0; dossier(i); i++)
             if (!stat(dossier(i), &s) && memcmp(&s.st_mtim, &vus[i], sizeof vus[i])) { vus[i] = s.st_mtim; bouge = 1; }
         if (bouge) scanne();
-        if ((p > 0 && pompe()) || bouge) dessine();
+        if (bouge) dessine();
+        if (p > 0) tour();
     }
 }
