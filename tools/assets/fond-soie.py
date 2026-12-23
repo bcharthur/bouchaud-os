@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Fond d'ecran « Soie » : image originale de Bouchaud OS, calculee ici.
+"""La premiere « Soie », image originale de Bouchaud OS, calculee ici.
+
+Le bureau tisse maintenant la sienne a chaque demarrage
+(`src/gui/atelier/soie.rs`) ; celle-ci sert d'image d'epreuve aux tests.
 
     python3 tools/assets/fond-soie.py   (numpy, pillow)
 

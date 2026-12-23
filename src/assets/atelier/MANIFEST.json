@@ -17,10 +17,6 @@
       "statut": "PROVISOIRE",
       "source": "assets/atelier/sources/logo/bouchaud-os-provisoire.svg"
     },
-    "fond-soie": {
-      "licence": "projet Bouchaud OS",
-      "source": "tools/assets/fond-soie.py (image calculee, originale)"
-    },
     "logo-doom": {
       "licence": "PD-textlogo (Wikimedia Commons), marque deposee",
       "auteur": "id Software / Bethesda Softworks",
@@ -384,14 +380,6 @@
       "hauteur": 1080,
       "alpha": false,
       "licence": "fond-summer_1am"
-    },
-    "src/assets/atelier/fond/soie-1920x1080.png": {
-      "sha256": "b7908d807d1c681b414afb695ecb021ef1e5f63c3123f3e786535737fea8e5bf",
-      "octets": 470969,
-      "largeur": 1920,
-      "hauteur": 1080,
-      "alpha": false,
-      "licence": "fond-soie"
     },
     "src/assets/atelier/apps/navigateur-18.png": {
       "sha256": "6619b04ee4f6e77b67683b9849877d6a3c1d5bbb9bcebcbd977d520d5e357ae4",

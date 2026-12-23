@@ -165,8 +165,6 @@ def main() -> int:
                                 "metadata": "assets/atelier/sources/fond/metadata.json"},
             "logo-bouchaud-os": {"licence": "projet Bouchaud OS", "statut": "PROVISOIRE",
                                  "source": "assets/atelier/sources/logo/bouchaud-os-provisoire.svg"},
-            "fond-soie": {"licence": "projet Bouchaud OS",
-                          "source": "tools/assets/fond-soie.py (image calculee, originale)"},
             "logo-doom": {
                 "licence": "PD-textlogo (Wikimedia Commons), marque deposee",
                 "auteur": "id Software / Bethesda Softworks",
@@ -205,8 +203,6 @@ def main() -> int:
         for (l, h) in tailles:
             ecrit(SORTIE / "fond" / f"{nom}-{l}x{h}.png", fond(SOURCES / "fond" / fichier, l, h),
                   manifeste, largeur=l, hauteur=h, alpha=False, licence=f"fond-{nom}")
-    ecrit(SORTIE / "fond" / "soie-1920x1080.png", (SOURCES / "fond" / "soie.png").read_bytes(),
-          manifeste, largeur=1920, hauteur=1080, alpha=False, licence="fond-soie")
     icones.fabrique(manifeste)
     (SORTIE / "MANIFEST.json").write_text(json.dumps(manifeste, indent=2, ensure_ascii=False) + "\n",
                                           encoding="utf-8")
