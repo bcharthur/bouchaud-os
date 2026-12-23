@@ -144,6 +144,17 @@ pub fn secret(path: &str) -> bool {
     })
 }
 
+/// BOUCHAUD_APPLICATIONS_SEPAREES_V1 : le programme d'une application installee
+/// (`Applications/NOM/...`) et ce dossier lui-meme. Une application ne remplace
+/// ni une autre, ni elle-meme. Les noms en `.` sont ses donnees : reglages
+/// (`.maison`), disque de Wine (`.wine`), depot de depliage (`.depot`).
+fn programme_installe(path: &str) -> bool {
+    ["/home/atelier/Applications", "/persist/Applications", "/Applications"].iter().any(|racine| {
+        path == *racine
+            || path.strip_prefix(racine).and_then(|r| r.strip_prefix('/')).is_some_and(|r| !r.starts_with('.'))
+    })
+}
+
 /// Ce que le systeme et le terminal executent : y ecrire serait agir plus tard
 /// avec les droits d'un autre.
 pub fn reserve_au_systeme(path: &str) -> bool {
@@ -152,9 +163,14 @@ pub fn reserve_au_systeme(path: &str) -> bool {
         // droits de qui compile.
         "/home/atelier/bouchaud-os", "/home/atelier/RustroverProjects",
         // Les greffons de l'IDE tournent avec ses droits.
-        "/home/atelier/.cache/JetBrains"]
+        "/home/atelier/.cache/JetBrains",
+        // Le pilote OpenGL que chargent tous les programmes glibc.
+        "/home/atelier/.opengl"]
         .iter()
         .any(|r| sous_arbre(path, r))
+        || programme_installe(path)
+        // Deplacer la maison sortirait tout ce qui precede de la regle.
+        || path == "/home" || path == "/home/atelier"
         || path.split('/').any(|nom| matches!(nom, ".bashrc" | ".bash_profile" | ".bash_login" | ".profile" | ".zshrc" | ".gitconfig"
             // Crochets de Git, reglages de Cargo : executes par un autre.
             | ".git" | ".cargo" | ".rustup" | ".ashrc" | ".zprofile" | ".zshenv" | "JetBrains"))
