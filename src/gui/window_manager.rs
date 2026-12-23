@@ -3442,6 +3442,11 @@ fn applique_reglage(reglage: crate::gui::visuels_centre::Reglage) -> bool {
             crate::serial_println!("BOUCHAUD_VISUELS_REGLAGE muet={}", m as u8);
             false
         }
+        Reglage::Sortie(choix) => {
+            let ok = crate::drivers::hda::selection(choix);
+            crate::serial_println!("BOUCHAUD_VISUELS_REGLAGE sortie={} ok={}", choix.unwrap_or(0), ok as u8);
+            false
+        }
         Reglage::Radio(n) => {
             let lancee = crate::drivers::radio_pilotage::lance(n);
             crate::serial_println!("BOUCHAUD_VISUELS_REGLAGE radio={} lancee={}", n, lancee as u8);

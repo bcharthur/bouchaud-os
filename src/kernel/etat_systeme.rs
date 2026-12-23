@@ -91,6 +91,13 @@ fn son_et_ecran(t: &mut String) {
     if ac97::pret() {
         let _ = writeln!(t, "son.volume={}", ac97::volume());
         let _ = writeln!(t, "son.muet={}", ac97::muet() as u8);
+        // Une ligne par prise : noeud, genre, branchee (vide : elle ne sait pas
+        // le dire), en service.
+        for (noeud, genre, branchee, active) in crate::drivers::hda::prises() {
+            let branchee = branchee.map_or("", |b| if b { "1" } else { "0" });
+            let _ = writeln!(t, "son.prise={}\t{}\t{}\t{}", noeud, genre, branchee, active as u8);
+        }
+        let _ = writeln!(t, "son.sortie_choisie={}", crate::drivers::hda::sorties().manuelle as u8);
     }
     let _ = writeln!(t, "ecran.largeur={}", crate::gui::framebuffer::width());
     let _ = writeln!(t, "ecran.hauteur={}", crate::gui::framebuffer::height());

@@ -432,6 +432,39 @@ aj::Page page_son() {
         l.push_back(muet);
     }
     p.groups.push_back(groupe(L"Son", l));
+
+    std::vector<aj::Row> prises;
+    auto plage = g_etat.equal_range("son.prise");
+    bool choisie = nombre("son.sortie_choisie") != 0;
+    for (auto it = plage.first; it != plage.second; ++it) {
+        auto c = champs(it->second);
+        if (c.size() < 4) continue;
+        int noeud = atoi(c[0].c_str());
+        std::wstring nom = c[1] == "casque" ? L"Casque" : c[1] == "haut-parleur" ? L"Haut-parleurs"
+            : c[1] == "ligne" ? L"Sortie ligne" : c[1] == "écran" ? L"Écran" : L"Autre sortie";
+        bool debranchee = c[2] == "0", active = c[3] == "1";
+        if (active || debranchee) {
+            prises.push_back(ligne(nom, active ? L"En service" : L"Débranchée"));
+            continue;
+        }
+        aj::Row r = ligne(nom, L"");
+        r.value = nullptr;
+        r.kind = aj::Kind::Button;
+        r.button = L"Utiliser";
+        r.click = [noeud] { regle("sortie", noeud, "son.sortie_choisie", 1); };
+        prises.push_back(r);
+    }
+    if (prises.size() > 1) {
+        aj::Row automatique;
+        automatique.kind = aj::Kind::Toggle;
+        automatique.label = L"Choisir automatiquement";
+        automatique.detail = L"Le casque passe devant dès qu'il est branché";
+        automatique.get = [choisie] { return !choisie; };
+        automatique.enabled = choisie;
+        automatique.set = [](bool) { regle("sortie", 0, "son.sortie_choisie", 0); };
+        prises.insert(prises.begin(), automatique);
+    }
+    if (!prises.empty()) p.groups.push_back(groupe(L"Sortie", prises));
     return p;
 }
 
