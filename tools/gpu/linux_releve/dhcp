@@ -1,0 +1,6 @@
+#!/bin/busybox sh
+[ "$1" = bound ] || [ "$1" = renew ] || exit 0
+/bin/busybox ip addr flush dev $interface
+/bin/busybox ip addr add $ip/${mask:-24} dev $interface
+[ -n "$router" ] && /bin/busybox ip route add default via ${router%% *} dev $interface
+exit 0

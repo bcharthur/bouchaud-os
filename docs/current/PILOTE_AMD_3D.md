@@ -1,6 +1,6 @@
 # Pilote AMD 3D : architecture et étapes
 
-État au 23/12/2026 : le moteur graphique (GFX) du Trigkey **a exécuté de vraies commandes** (étapes 0 à 6) et **dessine à l'écran le fond du bureau et le verre des widgets**, sur ordre du labo (étape 7, partielle). Aucun triangle : ce n'est pas encore un moteur 3D. Fenêtres, transparence et flous restent dessinés par le processeur, copiés par le SDMA et affichés par le DCN : voir [Graphismes](GRAPHICS_AUDIO_INPUT.md).
+État au 23/12/2026 : le moteur graphique (GFX) du Trigkey **a exécuté de vraies commandes** (étapes 0 à 6) et **dessine à l'écran le fond du bureau et le verre des widgets**, sur ordre du labo (étape 7, partielle). Il **dessine de vrais triangles** hors écran, justes point par point (étape 9). Aucune application ne s'en sert encore. Fenêtres, transparence et flous restent dessinés par le processeur, copiés par le SDMA et affichés par le DCN : voir [Graphismes](GRAPHICS_AUDIO_INPUT.md).
 
 | Étape | Niveau | Preuve |
 |---|---|---|
@@ -12,6 +12,7 @@
 | 5 Remise à zéro | PHYSICAL, partiel | 100 blocages provoqués, 100 reprises, 0,63 s au pire ; faute de mémoire relevée aussi ; 0 point faux à l'écran. Bureau pendant une reprise, fond dessiné par le GPU : une seule reprise mesurée, 12,8 ms pour la pire trame (limite : 200 ms) |
 | 6 Premier programme | PHYSICAL | remplir et mélanger : 294 912 points ; flou complet du bureau (réduire, flouter, agrandir) : 141 001 points ; 0 différence avec le processeur. Écran 1080p : mélange 0,38 ms, flou 1,08 ms |
 | 7 Bureau | PHYSICAL, partiel | fond vivant, widgets, flou et transparence de leur verre : trame entière environ 3,15 → 0,14 ms de processeur (médiane), 98 à 101 images par seconde ; écran réel comparé, 0 point faux. Fenêtres : `NOT_RUN` |
+| 9 Triangle | PHYSICAL, partiel | 403 triangles, 393 216 points, 0 faux, trois fois de suite (`ac262614886a`) ; 24 h avec le bureau : `NOT_RUN` |
 
 ## Fautes et reprise
 
@@ -48,6 +49,34 @@ Le même programme pose les widgets sur le fond : flou du fond sous la carte, te
 
 L'ensemble s'allume (`gpu gfx etape=11`) et s'éteint (`etape=12`) sur ordre du labo ; il reste éteint au démarrage.
 
+## L'anneau graphique et les triangles (étape 9)
+
+`gpu gfx etape=13` remet le bloc à zéro, ouvre l'anneau, puis fait dessiner au GPU un triangle, 400 triangles qui se recouvrent et un dégradé. Chaque point est comparé au calcul du processeur. Refusé tant que le fond du bureau est au GPU.
+
+| Mesure sur le Trigkey (`ac262614886a`) | Résultat |
+|---|---|
+| Triangles | 403 ; 393 216 points, 0 faux |
+| Dégradé | écart d'une unité sur 255 au plus |
+| Un triangle, de la commande à sa borne | environ 0,11 ms |
+| Bureau et copies pendant l'essai | intacts, 0 point faux |
+
+**Ce qui bloquait.** Des dizaines d'essais de registres avaient échoué : le premier processeur de commandes attendait sans fin au début de son microcode. La comparaison avec Linux sur la même puce a donné la réponse. Retirés un à un sur la carte, deux gestes arrêtent l'anneau net :
+
+- le second groupe de calcul (ME2) en marche, avec la file du noyau dessus ; nous le laissions toujours arrêté ;
+- la position annoncée par la sonnette ; écrite dans le registre, l'anneau ne part pas.
+
+Sans effet ici : `DisableGfxOff`, et `SetGfxCGPG`, que le SMU refuse de recevoir deux fois.
+
+**Piège des programmes.** Sur GFX9, il faut un temps (`s_nop 0`) entre l'écriture de `m0` et l'interpolation. Sans lui, le premier canal est perdu sur une partie des points.
+
+### Comparer à Linux
+
+`tools/gpu/linux_releve/` construit un Linux minimal, sans aucun pilote de disque. Il démarre comme candidat A/B, trace les accès d'`amdgpu`, envoie le relevé par le réseau, puis le chargeur revient seul au système sain. Aucune clé USB. `registres_gfx.py compare` et `suite` nomment les écarts avec le journal de Bouchaud OS.
+
+### Ce qui manque pour un moteur 3D utilisable
+
+Profondeur et textures, un espace d'adresses par application (étape 8), puis l'interface que Mesa attend (étape 10). Aucune application 3D n'est accélérée aujourd'hui.
+
 ## Point de départ
 
 Puce : Ryzen 7 5800H, PCI `1002:1638` (Cezanne, firmwares `green_sardine`), génération GFX 9.
@@ -62,7 +91,8 @@ Puce : Ryzen 7 5800H, PCI `1002:1638` (Cezanne, firmwares `green_sardine`), gén
 | Traduction d'adresses côté GFXHUB (moteur graphique) | VMID 0, table à part, toutes pages fermées ; en service sur ordre du labo |
 | Microcodes RLC, PFP, ME, CE, MEC | chargés par le PSP sur ordre du labo |
 | File de calcul | une, tenue par le noyau, sur ordre du labo |
-| Anneau graphique, interruptions du GPU | **rien** ; les bornes sont lues |
+| Anneau graphique | sur ordre du labo, triangles justes |
+| Interruptions du GPU | **rien** ; les bornes sont lues |
 | Remise à zéro du moteur graphique | par le SMU ; reprise complète de la file en cours d'essai ; chien de garde en dernier recours |
 
 ## Décisions
