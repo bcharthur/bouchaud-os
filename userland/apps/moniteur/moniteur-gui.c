@@ -16,15 +16,12 @@
 #include "client_gui.h"
 #include "mesures.h"
 
-#define FOND 0x101827
-#define BARRE 0x1c2a3d
-#define CARTE 0x152033
-#define ENCRE 0xe2e8f0
-#define DOUCE 0x9db0c9
-#define OR 0xf7c569
-#define CYAN 0x67e8f9
-#define VERT 0x5fd18f
-#define VIOLET 0xa78bfa
+#define ENCRE AT_ENCRE
+#define DOUCE AT_DOUCE
+#define OR AT_ALERTE
+#define CYAN AT_CYAN
+#define VERT AT_SUCCES
+#define VIOLET AT_VIOLET
 
 static struct mes_cpu cpu_global, cpu_global_av, coeurs[MES_MAX_COEURS], coeurs_av[MES_MAX_COEURS];
 static size_t n_coeurs;
@@ -119,21 +116,30 @@ static void releve(void)
 
 static void carte(int x, int y, int l, int h, const char *titre)
 {
-    cg_boite(x, y, l, h, CARTE);
-    cg_texte(&cg_p13, x + 10, y + 8, titre, OR, 1, x + l - 10);
+    at_carte(cg_toile(), x, y, l, h);
+    cg_texte(&cg_p13, x + 12, y + 9, titre, ENCRE, 1, x + l - 10);
 }
 
 /* Courbe de l'historique, 1 point par seconde ; les trous (-1) restent des trous. */
 static void courbe(int x, int y, int l, int h, const struct mes_histo *hi, uint32_t couleur)
 {
-    cg_boite(x, y, l, h, 0x0e1522);
-    for (int g = 1; g < 4; g++) cg_boite(x, y + h * g / 4, l, 1, 0x1c2a3d);
+    const struct at_toile *t = cg_toile();
+    at_pave(t, x, y, l, h, 6, AT_VOILE, 14);
+    for (int g = 1; g < 4; g++) at_pave(t, x, y + h * g / 4, l, 1, 0, AT_VOILE, 14);
+    int avant = -1, x_avant = 0;
     for (unsigned i = 0; i < hi->n; i++) {
         int v = mes_histo_point(hi, i);
-        if (v < 0) continue;
+        if (v < 0) { avant = -1; continue; }
         int px = x + (int)((int64_t)i * (l - 1) / (MES_HISTO - 1)) + (int)((MES_HISTO - hi->n) * (int64_t)(l - 1) / (MES_HISTO - 1));
         int hauteur = (int)((int64_t)(h - 2) * (v > 1000 ? 1000 : v) / 1000);
-        cg_boite(px, y + h - 1 - hauteur, 2, hauteur + 1, couleur);
+        /* L'aire sous la courbe en transparence, puis son trait. */
+        if (avant < 0) { avant = hauteur; x_avant = px; }
+        for (int c = x_avant; c <= px; c++) {
+            int k = px > x_avant ? avant + (hauteur - avant) * (c - x_avant) / (px - x_avant) : hauteur;
+            if (c > x_avant || c == px) at_pave(t, c, y + h - 1 - k, 1, k + 1, 0, couleur, 46);
+            at_pave(t, c, y + h - 2 - k, 1, 2, 0, couleur, 235);
+        }
+        avant = hauteur; x_avant = px;
     }
 }
 
@@ -154,9 +160,9 @@ static void ligne_kv(int x, int y, int xd, const char *k, const char *v, uint32_
 static void dessine(uint32_t l, uint32_t h)
 {
     int W = (int)l, H = (int)h;
-    cg_boite(0, 0, W, H, FOND);
-    cg_boite(0, 0, W, 40, BARRE);
-    cg_texte(&cg_p16, 14, 10, "Moniteur système", OR, 1, W);
+    cg_boite(0, 0, W, H, AT_CONTENU);
+    at_barre(cg_toile(), 0, 40, 0);
+    cg_texte(&cg_p14, 14, 11, "Activité", ENCRE, 1, W);
     char s[96], p[16], a[32], b[32];
     mes_pm(p, sizeof p, charge_globale);
     snprintf(s, sizeof s, "CPU %s · %zu cœurs logiques", p, n_coeurs);
@@ -186,7 +192,7 @@ static void dessine(uint32_t l, uint32_t h)
         snprintf(s, sizeof s, "CPU %zu", i);
         cg_texte(&cg_p12, cx, ly, s, DOUCE, 0, cx + 50);
         int pm = coeurs[i].present ? charge_coeur[i] : -1;
-        cg_jauge(cx + 52, ly + 3, cell - 52 - 64, 10, pm, 0x0e1522, pm > 850 ? OR : CYAN);
+        at_jauge(cg_toile(), cx + 52, ly + 5, cell - 52 - 64, 6, pm, pm > 850 ? OR : AT_ACCENT);
         mes_pm(p, sizeof p, pm);
         cg_texte_droite(&cg_p12, cx + cell - 8, ly, p, ENCRE, 0);
     }

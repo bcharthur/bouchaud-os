@@ -151,7 +151,7 @@ def main():
         chargeur = Path("lib/ld-musl-x86_64.so.1")
         (scen / chargeur).write_bytes((args.stage / chargeur).read_bytes())
         (scen / chargeur).chmod(0o755)
-        subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-o",
+        subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-I", ROOT / "userland/libs/police", "-o",
                         scen / "bin/xbridge", ROOT / "userland/apps/xbridge/xbridge.c"], check=True)
         depart = "rustrover"
         if args.logiciels:

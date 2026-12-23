@@ -22,7 +22,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "atelier.h"
+#include "composants.h"
 
 #define CG_MAGIC 0x55474F42u
 #define CG_HELLO 1u
@@ -105,11 +105,12 @@ static inline void cg_texte_droite(const struct atelier_police *p, int x_droit, 
     cg_texte(p, x_droit - atelier_largeur(p, s) - (gras ? 1 : 0), y, s, c, gras, x_droit);
 }
 
-/* Jauge horizontale : fond, remplissage `pm` / 1000 (negatif : vide). */
-static inline void cg_jauge(int x, int y, int l, int h, int pm, uint32_t fond, uint32_t couleur)
+/* La surface, pour les composants d'Atelier (`at_*`). */
+static inline const struct at_toile *cg_toile(void)
 {
-    cg_boite(x, y, l, h, fond);
-    if (pm > 0) cg_boite(x, y, (int)((int64_t)l * (pm > 1000 ? 1000 : pm) / 1000), h, couleur);
+    static struct at_toile t;
+    t = (struct at_toile){ cg_surf, cg_pas, (int)cg_l, (int)cg_h };
+    return &t;
 }
 
 /* --- boucle ------------------------------------------------------------------ */
@@ -117,6 +118,7 @@ static inline void cg_jauge(int x, int y, int l, int h, int pm, uint32_t fond, u
 static inline void cg__present(const struct cg_app *a)
 {
     if (cg_l < 40 || cg_h < 60) return;
+    at_debut();
     a->dessine(cg_l, cg_h);
     uint8_t t[24];
     cg__p32(t, 1); cg__p32(t + 4, 0); cg__p32(t + 8, 0); cg__p32(t + 12, 0);
@@ -150,7 +152,7 @@ static inline int cg__pompe(const struct cg_app *a)
             int32_t x = (int32_t)cg__g32(c + 4), y = (int32_t)cg__g32(c + 8);
             uint32_t b = cg__g32(c + 12);
             if ((b & 1) && !(boutons_prec & 1) && x >= 0 && y >= 0 && a->clic) a->clic(x, y);
-            if ((b & 1) && !(boutons_prec & 1)) redessine = 1;
+            if (at_survol(x, y) || ((b & 1) && !(boutons_prec & 1))) redessine = 1;
             boutons_prec = b;
         }
         if (genre == CG_WHEEL && len >= 16) {

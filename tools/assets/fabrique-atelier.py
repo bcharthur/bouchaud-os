@@ -198,6 +198,9 @@ def main() -> int:
     for t in TAILLES_LOGO:
         ecrit(SORTIE / "logo" / f"bouchaud-os-{t}.png", rend(logo, t), manifeste,
               largeur=t, hauteur=t, alpha=True, licence="logo-bouchaud-os")
+    # Tracee par le code de la barre du haut : `tools/assets/marque.sh`.
+    marque = SORTIE / "logo" / "marque-128.argb"
+    ecrit(marque, marque.read_bytes(), manifeste, largeur=128, hauteur=128, alpha=True, licence="logo-bouchaud-os")
     for nom, fichier, tailles in FONDS:
         for (l, h) in tailles:
             ecrit(SORTIE / "fond" / f"{nom}-{l}x{h}.png", fond(SOURCES / "fond" / fichier, l, h),

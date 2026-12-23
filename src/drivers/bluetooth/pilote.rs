@@ -154,8 +154,9 @@ pub fn resume() -> String {
 }
 
 /// Connecte un clavier/souris LE, l'appaire, decouvre HOGP, puis injecte ses rapports
-/// dans les files d'entree existantes pendant `secondes`. Rend un message de verdict.
-pub fn connecte_hid(pair: [u8; 6], secondes: u64) -> Result<String, String> {
+/// dans les files d'entree existantes tant que `garde(actif)` le demande
+/// (`actif` : ses rapports arrivent). Rend un message de verdict.
+pub fn connecte_hid(pair: [u8; 6], type_pair: u8, mut garde: impl FnMut(bool) -> bool) -> Result<String, String> {
     use super::entree::Peripherique;
     use super::lien::{self, Etat};
     let Some(locale) = ETAT.lock().adresse else { return Err(String::from("controleur non amorce : `bluetooth demarre` d'abord")) };
@@ -167,12 +168,11 @@ pub fn connecte_hid(pair: [u8; 6], secondes: u64) -> Result<String, String> {
     let mut p_fil2 = p_fil;
     p_fil2.reverse();
     let mut t = Usb;
-    let mut l = lien::connecte(&mut t, p_fil2, 0, l_fil, a, 600).map_err(String::from)?;
+    let mut l = lien::connecte(&mut t, p_fil2, type_pair, l_fil, a, 600).map_err(String::from)?;
     if !l.appaire(&mut t) { return Err(String::from("envoi de la demande d'appairage")); }
     let mut per = Peripherique::new();
     let mut rapports = 0usize;
-    let fin = crate::kernel::timer::monotonic_ns() + secondes * 1_000_000_000;
-    while crate::kernel::timer::monotonic_ns() < fin {
+    while garde(l.etat == Etat::Actif) {
         xhci_active::poll();
         if !l.pompe(&mut t, &mut |r| { rapports += per.injecte(r); }) { break; }
     }

@@ -30,7 +30,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-#include "atelier.h"
+#include "composants.h"
 #include "police5x7.h"
 
 #define BO_MAGIC 0x55474F42u
@@ -205,28 +205,6 @@ static void texte_dans(uint32_t x, uint32_t y, uint32_t l, uint32_t h, const cha
     texte(l > tl ? x + (l - tl) / (a_droite ? 1 : 2) : x, y + (h - POLICE_H * e) / 2, t, e, c);
 }
 
-/* Rectangle plein aux coins arrondis, bords lisses (4 x 4 points par pixel). */
-static void touche_ronde(uint32_t x, uint32_t y, uint32_t l, uint32_t h, uint32_t c)
-{
-    enum { R = 10 };
-    for (uint32_t j = 0; j < h; j++)
-        for (uint32_t i = 0; i < l; i++) {
-            uint32_t dx = i < R ? i : l - 1 - i < R ? l - 1 - i : R;
-            uint32_t dy = j < R ? j : h - 1 - j < R ? h - 1 - j : R;
-            unsigned n = 16;
-            if (dx < R && dy < R) {
-                n = 0;
-                for (int k = 0; k < 16; k++) {
-                    int u = 8 * R - (int)(8 * dx) - 2 * (k & 3) - 1, v = 8 * R - (int)(8 * dy) - 2 * (k >> 2) - 1;
-                    n += u * u + v * v <= 64 * R * R;
-                }
-            }
-            if (!n || x + i >= vw || y + j >= vh) continue;
-            uint32_t *p = (uint32_t *)((uint8_t *)surf + (size_t)(y + j) * stride) + x + i;
-            *p = atelier_melange(*p, c, n * 255 / 16);
-        }
-}
-
 static void trame(void)
 {
     uint8_t p[24];
@@ -237,23 +215,29 @@ static void trame(void)
 
 static void dessine(void)
 {
-    boite(0, 0, vw, vh, 0x1f2023);
-    boite(PAD, PAD, vw > 2 * PAD ? vw - 2 * PAD : 0, AFF_H, 0x0f1011);
+    const struct at_toile toile = { surf, stride, (int)vw, (int)vh };
+    at_debut();
+    boite(0, 0, vw, vh, AT_CONTENU);
     /* Une expression plus longue que l'ecran montre sa fin, ou l'on tape. */
     const char *montre = expr[0] ? expr : "0";
     uint32_t place = vw > 4 * PAD ? vw - 4 * PAD : 0;
     while (police.octets && montre[1] && atelier_largeur(&police, montre) > (int)place) montre++;
-    texte_dans(2 * PAD, PAD, place, AFF_H, montre, 1, 0xf1f3f4);
+    texte_dans(2 * PAD, PAD, place, AFF_H, montre, 1, AT_ENCRE);
     for (int i = 0; i < 20; i++) {
         uint32_t x, y, l, h;
         rect_touche(i, &x, &y, &l, &h);
         const char *t = touches[i];
         int operation = strchr("/*-+=", t[0]) != 0;
-        uint32_t fond = operation ? 0xf59e0b : strchr("C()<", t[0]) ? 0x5b5e66 : 0x3a3d44;
-        touche_ronde(x, y, l, h, fond);
+        /* Un role par teinte : les operations en accent, les commandes en clair. */
+        int commande = strchr("C()<", t[0]) != 0;
+        int dessus = at_zone((int)x, (int)y, (int)l, (int)h);
+        if (operation) at_pave(&toile, (int)x, (int)y, (int)l, (int)h, 12, AT_ACCENT, 255);
+        else at_pave(&toile, (int)x, (int)y, (int)l, (int)h, 12, AT_VOILE, commande ? 66 : 30);
+        if (dessus) at_pave(&toile, (int)x, (int)y, (int)l, (int)h, 12, AT_VOILE, 28);
+        at_contour(&toile, (int)x, (int)y, (int)l, (int)h, 12, AT_VOILE, 20);
         /* Les signes montres ; le libelle interne reste celui du clavier. */
         const char *vu = !police.octets ? t : t[0] == '*' ? "\u00d7" : t[0] == '/' ? "\u00f7" : t[0] == '-' ? "\u2013" : t[0] == '<' ? "\u232b" : t;
-        texte_dans(x, y, l, h, vu, 0, 0xffffff);
+        texte_dans(x, y, l, h, vu, 0, operation ? 0xffffff : AT_ENCRE);
     }
     trame();
 }
@@ -327,6 +311,7 @@ static int pompe(void)
                     }
                 }
             }
+            if (at_survol(x, y)) redessine = 1;
             boutons_prec = b;
         }
         if (genre == BO_GUI_CONFIGURE && len >= 16) {

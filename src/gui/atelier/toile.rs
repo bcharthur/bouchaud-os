@@ -153,13 +153,22 @@ pub fn marque(cote: usize, accent: u32) -> Vec<u32> {
     if let Some(mut t) = gfx::Canvas::new(&mut px, cote as i32, cote as i32, cote) {
         t.fill_rounded_rect(gfx::Rect::new(0, 0, cote as i32, cote as i32), c * 0.30,
             couleur(accent, 255));
-        // Un reflet en haut : la tuile a la meme matiere que les icones.
-        t.fill_rounded_rect(gfx::Rect::new(0, 0, cote as i32, cote as i32 / 2),
-            gfx::Radii::top(c * 0.30), couleur(0xffffff, 0x30));
+    }
+    // Un reflet qui s'eteint vers le bas : la matiere des icones. En
+    // premultiplie, aller vers le blanc, c'est aller vers l'alpha du point.
+    for (y, ligne) in px.chunks_exact_mut(cote).enumerate() {
+        let k = 90u32.saturating_sub(150 * y as u32 / cote as u32);
+        for p in ligne {
+            let a = *p >> 24;
+            let vers = |d: u32| { let v = *p >> d & 0xff; (v + (a - v) * k / 255) << d };
+            *p = a << 24 | vers(16) | vers(8) | vers(0);
+        }
+    }
+    if let Some(mut t) = gfx::Canvas::new(&mut px, cote as i32, cote as i32, cote) {
         let mut r = gfx::Rasterizer::new();
         for (k, (y, a)) in [(0.42f32, 0xffu8), (0.64, 0xa0)].iter().enumerate() {
             let mut onde = gfx::Path::new();
-            const PAS: usize = 12;
+            const PAS: usize = 32;
             for i in 0..=PAS {
                 let u = i as f32 / PAS as f32;
                 let x = c * (0.18 + 0.64 * u);

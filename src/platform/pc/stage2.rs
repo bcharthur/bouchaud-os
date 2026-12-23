@@ -424,6 +424,8 @@ pub fn run(boot: &'static BootInfo) -> ! {
     // (`installation::differe_le_montage`), et ce montage depose les
     // fichiers du disque PAR-DESSUS ceux du RAMFS. Une base SQLite ouverte
     // sous `/persist` avant lui serait reecrite sous les pieds du navigateur.
+    // Une fois le disque monte, `gui::client` retire ce choix a chaque lancement
+    // (BOUCHAUD_PROFIL_DURABLE_V1).
     // Le smoke QEMU, ou `/persist` est monte avant l'autorun, tourne lui sur
     // `/persist/ladybird`.
     crate::shell::set_exported_for_boot("BOUCHAUD_LADYBIRD_EPHEMERAL", "1");

@@ -322,7 +322,8 @@ impl Commande {
     }
 }
 
-/// Nombre d'actions radio ; `radio_pilotage::ACTIONS` en a autant.
+/// Actions radio offertes au labo : les premieres de `radio_pilotage::ACTIONS`.
+/// Rejoindre et oublier un reseau restent aux Reglages.
 pub const ACTIONS_RADIO: u8 = 11;
 
 /// Voile (ou devoile) une PMK : ou-exclusif avec HMAC(jeton, etiquette | nonce).

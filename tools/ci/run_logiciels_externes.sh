@@ -20,7 +20,7 @@ if [ "${BO_QEMU_KVM:-0}" = 1 ]; then ACCEL="-enable-kvm -cpu host"; fi
 rm -rf "$SORTIE"; mkdir -p "$SORTIE/scen/bin" "$SORTIE/scen/lib"; SORTIE=$(cd "$SORTIE" && pwd)
 S="$SORTIE/scen"; LOG="$SORTIE/serie.log"; MON=$(mktemp -u /tmp/bo-lx.XXXXXX)
 cp "$LDM" "$S/lib/ld-musl-x86_64.so.1"
-musl-gcc -O2 -static-pie -fPIE -o "$S/bin/xbridge" userland/apps/xbridge/xbridge.c
+musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$S/bin/xbridge" userland/apps/xbridge/xbridge.c
 userland/apps/logiciels/build.sh "$S/bin/logiciels-gui"
 userland/apps/bopkg/build.sh "$S/bin/bopkg" "$ZA" || { echo "bopkg : compilation impossible" >&2; exit 1; }
 printf '%s\n' 'export BO_AUTOSTART_APP=/bin/logiciels-gui' desktop > "$S/autorun"

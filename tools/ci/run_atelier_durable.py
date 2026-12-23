@@ -114,13 +114,15 @@ def disque(chemin):
                    check=True, stdout=subprocess.DEVNULL)
 
 
-def archive(out, args, nom, script):
+def archive(out, args, nom, script, de_plus=()):
     g = out / nom
     (g / "bin").mkdir(parents=True)
     (g / "lib").mkdir()
     for b in ("sh", "busybox"):
         shutil.copy(args.stage / "bin" / b, g / "bin" / b)
     shutil.copy(args.chargeur / "lib/ld-musl-x86_64.so.1", g / "lib")
+    for fichier in de_plus:
+        shutil.copy(fichier, g / "bin")
     (g / "banc.sh").write_text(script)
     (g / "autorun").write_text("console-async off\n/bin/sh /banc.sh\n")
     image = out / f"{nom}.img"
@@ -129,10 +131,10 @@ def archive(out, args, nom, script):
     return image
 
 
-def demarre(args, out, image, journal, jusqua, delai, sursis=0.0):
+def demarre(args, out, image, journal, jusqua, delai, sursis=0.0, reseau=("-nic", "none")):
     log = out / journal
     vm = subprocess.Popen(["qemu-system-x86_64", "-accel", args.accel, "-cpu", "host" if args.accel == "kvm" else "max",
-                           "-smp", "4", "-m", "4096", "-display", "none", "-nic", "none", "-no-reboot",
+                           "-smp", "4", "-m", "4096", "-display", "none", *reseau, "-no-reboot",
                            "-drive", f"format=raw,snapshot=on,file={args.boot}", "-drive", f"format=raw,snapshot=on,file={image}",
                            "-drive", f"format=raw,if=none,id=n,cache=writeback,file={out / 'nvme.img'}",
                            "-device", "nvme,drive=n,serial=ATELIER", "-serial", f"file:{log}"])
