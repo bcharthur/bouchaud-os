@@ -553,6 +553,22 @@ pub fn fchown_sans_effet(security: Snapshot, fd: i32, uid: u32, gid: u32) -> boo
         && (gid == u32::MAX || gid == groupe)
 }
 
+/// De meme pour un chemin : `tar` et `cp -p` remettent son proprietaire a chaque
+/// fichier. Il faut avoir le droit d'en changer les bits, donc etre chez soi.
+pub fn chown_sans_effet(security: Snapshot, dirfd: i32, chemin: &str, uid: u32, gid: u32, suit: bool) -> bool {
+    let Some(canonique) = canonical_at(dirfd, chemin, suit) else { return false };
+    if mutation_allowed_canonique(security, canonique.clone(), Mutation::Chmod).is_err() {
+        return false;
+    }
+    let fs = ramfs::fs();
+    fs.resolve(&canonique, 0).is_some_and(|node| {
+        let (proprietaire, groupe) = (fs.nodes[node].uid as u32, fs.nodes[node].gid as u32);
+        security.credentials.euid == proprietaire
+            && (uid == u32::MAX || uid == proprietaire)
+            && (gid == u32::MAX || gid == groupe)
+    })
+}
+
 pub fn fd_metadata_change_allowed(
     security: Snapshot,
     fd: i32,
