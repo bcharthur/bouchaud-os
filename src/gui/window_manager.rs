@@ -2077,8 +2077,9 @@ fn boucle() {
             && crate::gui::atelier::reglages::animations() == crate::gui::atelier::animations::Mode::Normal
             && !fb::userland_owns_display()
             && fond_visible(&wins, &mut fond_zones, &mut fond_n);
-        if fond_voulu {
-            crate::gui::atelier::fond_frame::tour(maintenant, (fb::width(), fb::height()), fond_actif);
+        if fond_voulu && crate::gui::atelier::fond_frame::tour(maintenant, (fb::width(), fb::height()), fond_actif) {
+            degats.ajoute(Origine::Fenetre, Rect::neuf(0, 0, fb::width() as u32, fb::height() as u32));
+            sale = true;
         }
         if fond_actif {
             // Seulement quand la trame part a ce tour-ci : un champ avance

@@ -66,7 +66,7 @@ pub fn anime_voulu() -> bool {
 /// AVX2 annonce par le processeur ET registres YMM sauves par le noyau a
 /// chaque changement de fil, fils noyau compris (`etat_vectoriel`).
 /// `BO_ATELIER_FOND_AVX2=0` force le chemin scalaire, pour comparer.
-fn avx2() -> bool {
+pub fn avx2() -> bool {
     crate::arch::x86_64::usermode::avx_actif()
         && core::arch::x86_64::__cpuid_count(7, 0).ebx >> 5 & 1 == 1
         && !crate::shell::exported().iter().any(|e| e == "BO_ATELIER_FOND_AVX2=0")
@@ -102,6 +102,17 @@ fn peint(x0: usize, y: usize, sortie: &mut [u32], pixels: &Pixels, verre: Option
     if !super::fond_frame::ligne(x0, y, sortie, verre.is_some(), |s| peint_soie(x0, y, s, pixels, verre)) {
         peint_soie(x0, y, sortie, pixels, verre);
     }
+}
+
+/// La soie du moment, l'ecran entier ; vide si la memoire manque.
+pub fn soie_entiere() -> Vec<u32> {
+    let (l, h) = (fb::width(), fb::height());
+    let mut image = Vec::new();
+    if let (Some(pixels), Ok(())) = (pret(), image.try_reserve_exact(l * h)) {
+        image.resize(l * h, 0);
+        for (y, ligne) in image.chunks_exact_mut(l).enumerate() { peint_soie(0, y, ligne, pixels, None); }
+    }
+    image
 }
 
 fn peint_soie(x0: usize, y: usize, sortie: &mut [u32], pixels: &Pixels, verre: Option<&[u32]>) {
