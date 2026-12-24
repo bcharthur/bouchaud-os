@@ -117,8 +117,8 @@ fn houle(p0: vec2<f32>, t: f32, fin: f32) -> vec2<f32> {
 
         // La lumiere.
         let vibre = 0.72 + 0.56 * bruit(uv * vec2<f32>(9.0, 6.0) + vec2<f32>(t * 0.21, -t * 0.17));
-        var lueur = textureSampleLevel(halo, lisse, uv, 0.0).rgb * 0.42 * vibre;
-        lueur += textureSampleLevel(rayon, lisse, s.uv, 0.0).rgb * vie.eclat * 0.75;
+        var lueur = textureSampleLevel(halo, lisse, uv, 0.0).rgb * 0.34 * vibre;
+        lueur += textureSampleLevel(rayon, lisse, s.uv, 0.0).rgb * vie.eclat * 0.32;
         // Sur l'eau et la chaussee mouillee : l'ombre des vagues, puis leurs eclats, pris
         // a ce qui s'y reflete.
         let eau = mouille * f;
@@ -127,7 +127,8 @@ fn houle(p0: vec2<f32>, t: f32, fin: f32) -> vec2<f32> {
         let reflet = textureSampleLevel(halo, lisse, miroir, 0.0).rgb * 1.5 + textureSampleLevel(halo, lisse, uv, 0.0).rgb * 1.3 + vie.ciel.rgb * 0.22;
         let crete = smoothstep(0.45, 1.25, pente.y + 0.35 * pente.x);
         let pointe = pow(crete, 3.0) * (0.35 + 0.65 * smoothstep(0.45, 0.75, bruit(monde * 6.0 + vec2<f32>(t * 0.9, -t * 0.6))));
-        lueur += reflet * (crete * 0.22 + pointe * 0.75) * eau;
+        // Ce qui est noir ne renvoie rien : ni ombre, ni herbe prise pour de l'eau.
+        lueur += reflet * (crete * 0.22 + pointe * 0.75) * eau * smoothstep(0.03, 0.20, clair(c));
         lueur += reflet * crete * 0.30 * sol * clair(c) * f;
         // L'ecume d'une chute.
         lueur += c * ici.g * 0.22 * (bruit(vec2<f32>(uv.x * 160.0, uv.y * 22.0 - t * 5.5)) - 0.45) * f;

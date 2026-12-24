@@ -105,7 +105,10 @@ shutil.copy(ICI.parent / "sans_pango.rs", C / "render/src/linux/music_text.rs")
 shutil.copytree(ICI.parent / "src", C / "fond/src")
 shutil.copy(ICI.parent / "Cargo.toml", C / "fond/Cargo.toml")
 # La taille : le programme part dans une image a place comptee.
-change("Cargo.toml", ('lto = "thin"', 'lto = "fat"'), ('strip = "symbols"\n', 'strip = "symbols"\n\n[profile.release.package.frame-ui]\nopt-level = "s"\n'))
+# Seul ce qui calcule des pixels garde la vitesse maximale.
+VITE = ("frame-fond", "frame-render", "frame-video", "image", "image-webp", "png", "gif", "zune-core", "zune-jpeg", "fdeflate", "lz4_flex", "bytemuck")
+change("Cargo.toml", ('opt-level = 3\nlto = "thin"', 'opt-level = "s"\nlto = "fat"'),
+       ('strip = "symbols"\n', 'strip = "symbols"\n' + "".join(f'\n[profile.release.package.{p}]\nopt-level = 3\n' for p in VITE)))
 
 # Un reglage de plus par fond : la force des effets vivants (`vivant.wgsl`).
 change("crates/scene/src/config.rs",
