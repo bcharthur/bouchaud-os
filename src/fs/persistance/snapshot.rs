@@ -20,18 +20,15 @@ const LIMITES_ZONE: crate::fs::cache_jetable::Limites = crate::fs::cache_jetable
 /// Retire de la collecte les arbres `CACHEDIR.TAG` qu'il faut abandonner pour
 /// que le reste tienne. BOUCHAUD_PERSIST_CACHE_JETABLE_V1.
 ///
-/// Sans zone, rien n'est ecarte : il n'y a pas de borne a respecter, et
-/// `synchronise_snapshot` rendra `SANS_ZONE` de toute facon.
-fn ecarte_les_caches_qui_debordent(meta: Vec<Entree>, zone: bool) -> Vec<Entree> {
+/// `None` : meme sans les caches, le contenu ne tient pas. L'ecriture ne peut
+/// que echouer ; autant ne pas copier tout `/persist` avant de le dire.
+fn ecarte_les_caches_qui_debordent(meta: Vec<Entree>) -> Option<Vec<Entree>> {
     use crate::fs::cache_jetable::{selectionne, Fichier, Verdict};
-    if !zone {
-        return meta;
-    }
     let groupes = meta.iter().filter_map(|e| e.groupe).max().map_or(0, |g| g as usize + 1);
     let fichiers: Vec<Fichier> = meta.iter().map(|e| Fichier { octets: e.longueur, groupe: e.groupe }).collect();
     let mut ecartes = vec![false; groupes];
     match selectionne(&fichiers, &LIMITES_ZONE, &mut ecartes) {
-        Verdict::ToutTient => meta,
+        Verdict::ToutTient => Some(meta),
         Verdict::NeTientPas => {
             // Pas de cache a abandonner, ou pas assez : l'echec qui suit est
             // celui d'un contenu NON jetable, et il doit se voir.
@@ -39,7 +36,7 @@ fn ecarte_les_caches_qui_debordent(meta: Vec<Entree>, zone: bool) -> Vec<Entree>
                 "BOUCHAUD_PERSIST_DEBORDE fichiers={} max={} secteurs_max={} jetable=insuffisant",
                 meta.len(), ENTREES_MAX, LIMITES_ZONE.secteurs_max
             );
-            meta
+            None
         }
         Verdict::Ecarte { arbres, fichiers, octets } => {
             // Une ligne a la premiere fois, puis une sur 64 : un navigateur
@@ -51,14 +48,18 @@ fn ecarte_les_caches_qui_debordent(meta: Vec<Entree>, zone: bool) -> Vec<Entree>
                     arbres, fichiers, octets, meta.len(), n + 1
                 );
             }
-            meta.into_iter()
+            Some(meta.into_iter()
                 .filter(|e| !e.groupe.map_or(false, |g| ecartes[g as usize]))
-                .collect()
+                .collect())
         }
     }
 }
 
-fn rassemble_snapshot() -> Vec<SnapshotEntree> {
+/// Copie de l'etat a ecrire, ou le resultat de la synchronisation quand il n'y
+/// a rien a copier : pas de zone, contenu trop grand, memoire insuffisante.
+/// Un `fsync` sans zone copiait tout `/persist`, un bloc contigu par fichier,
+/// et paniquait au-dela de 128 Mio.
+fn rassemble_snapshot() -> Result<Vec<SnapshotEntree>, i64> {
     // BOUCHAUD_PERSIST_INSTANTANE_UNIQUE_V1 : la collecte (chemins, noeuds,
     // longueurs) et la copie des contenus se font sous UNE prise du RAMFS.
     // Elles en faisaient deux : un fichier tronque ou supprime entre les
@@ -68,22 +69,25 @@ fn rassemble_snapshot() -> Vec<SnapshotEntree> {
     // snapshot.rs:66 « range end index 28872 out of range for slice of
     // length 0 »). La presence de la zone est lue AVANT la prise : elle
     // interroge le volume, pas le RAMFS.
-    let zone = debut().is_some();
+    if debut().is_none() {
+        return Err(SANS_ZONE);
+    }
     let systeme = fs();
-    let retenues = ecarte_les_caches_qui_debordent(rassemble_sous(&systeme), zone);
+    let retenues = ecarte_les_caches_qui_debordent(rassemble_sous(&systeme)).ok_or(-1)?;
     let mut out = Vec::with_capacity(retenues.len());
     for entree in retenues {
         let noeud = &systeme.nodes[entree.noeud];
-        let contenu = if noeud.creux != 0 {
-            let mut c = alloc::vec![0u8; entree.longueur];
-            crate::kernel::partage::lit_garde(entree.noeud, &mut c);
-            c
+        let mut contenu = Vec::new();
+        contenu.try_reserve_exact(entree.longueur).map_err(|_| -1)?;
+        if noeud.creux != 0 {
+            contenu.resize(entree.longueur, 0);
+            crate::kernel::partage::lit_garde(entree.noeud, &mut contenu);
         } else {
-            noeud.content[..entree.longueur].to_vec()
-        };
+            contenu.extend_from_slice(&noeud.content[..entree.longueur]);
+        }
         out.push(SnapshotEntree { chemin: entree.chemin, contenu, meta: entree.meta });
     }
-    out
+    Ok(out)
 }
 
 /// Ce que `/persist` occupe dans sa zone, et ce que la zone peut porter :

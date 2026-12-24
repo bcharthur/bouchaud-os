@@ -1212,7 +1212,13 @@ pub fn sys_sendmsg(fd: i32, msghdr: u64, flags: u32) -> i64 {
             continue;
         }
         match user_read(base, len) {
-            Some(chunk) => payload.extend_from_slice(&chunk),
+            Some(chunk) => {
+                // La taille totale vient du programme : refusable.
+                if payload.try_reserve(chunk.len()).is_err() {
+                    return -errno::ENOMEM;
+                }
+                payload.extend_from_slice(&chunk);
+            }
             None => return -errno::EFAULT,
         }
     }
