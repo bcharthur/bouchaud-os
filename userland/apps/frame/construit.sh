@@ -1,35 +1,35 @@
 #!/usr/bin/env bash
-# frame-fond : construit.sh DOSSIER -> DOSSIER/frame-fond et DOSSIER/scene
-# frame-rust est pris a un commit fixe et compile dans un conteneur Debian 13,
-# la glibc des programmes Linux de Bouchaud OS.
+# construit.sh DOSSIER -> ce que l'image pose dans /usr/lib/frame
+# frame-rust est pris a un commit fixe, adapte par portage/applique.py et compile
+# dans un conteneur Debian 13, la glibc des programmes Linux de Bouchaud OS.
 set -euo pipefail
 ici=$(cd "$(dirname "$0")" && pwd); sortie=$(mkdir -p "$1" && cd "$1" && pwd)
-commit=c355a288a0a4ba49d305f22ecbf44eba6a11d0de
-cache=${FRAME_CACHE:-$HOME/.cache/bouchaud-frame}; src=$cache/$commit
-if [ ! -d "$src/.git" ]; then
-  mkdir -p "$src"; git -C "$src" init -q
-  git -C "$src" fetch -q --depth 1 https://github.com/aliumutidiz/frame-rust "$commit"
+commit=5e1c0e58e0198440ebd05b648854497994b05570
+cache=${FRAME_CACHE:-$HOME/.cache/bouchaud-frame}; amont=$cache/$commit; src=$cache/arbre
+if [ ! -d "$amont/.git" ]; then
+  mkdir -p "$amont"; git -C "$amont" init -q
+  git -C "$amont" fetch -q --depth 1 https://github.com/aliumutidiz/frame-rust "$commit"
+  git -C "$amont" checkout -q -f "$commit"
 fi
-git -C "$src" checkout -q -f "$commit"
-rm -rf "$src/crates/fond"; mkdir -p "$src/crates/fond"
-cp -r "$ici/Cargo.toml" "$ici/src" "$src/crates/fond/"
-cd "$src"
-remplace() { grep -qF -- "$2" "$1" || { echo "frame-rust a change : $1" >&2; exit 1; }; sed -i "s|$2|$3|" "$1"; }
-remplace Cargo.toml '    "crates/tools",' '    "crates/tools", "crates/fond",'
-remplace crates/render/Cargo.toml '"dx12", "vulkan", "wgsl"' '"dx12", "vulkan", "gles", "wgsl"'
-remplace crates/render/Cargo.toml 'pangocairo = "0.22"' ''
-remplace crates/render/src/context.rs 'Vulkan => wgpu::Backends::VULKAN' 'Vulkan => wgpu::Backends::GL'
-cp "$ici/sans_pango.rs" crates/render/src/linux/music_text.rs
+[ "$(git -C "$amont" rev-parse HEAD)" = "$commit" ]
+neuf=$(mktemp -d); trap 'rm -rf -- "$neuf"' EXIT
+git -C "$amont" archive "$commit" | tar x -C "$neuf"
+python3 "$ici/portage/applique.py" "$neuf"
+cp "$ici/portage/Cargo.lock" "$neuf/Cargo.lock"
+# L'arbre compile garde ses dates : seul ce qui change est recompile.
+mkdir -p "$src"; rsync -rc --delete --exclude /target "$neuf/" "$src/"
 docker run --rm -v "$src":/w -v "$cache/cargo":/usr/local/cargo/registry -w /w rust:1-trixie bash -c \
   'apt-get update -qq && apt-get install -y -qq pkg-config libasound2-dev >/dev/null 2>&1
-   cargo build --release -p frame-fond && chown -R '"$(id -u):$(id -g)"' target Cargo.lock'
-cp target/release/frame-fond "$sortie/"; rm -rf "$sortie/scene"; cp -r "$ici/scene" "$sortie/scene"
-cp LICENSE "$sortie/LICENSE"
+   cargo build --locked --release -p frame-ui -p frame-fond; r=$?; chown -R '"$(id -u):$(id -g)"' target; exit $r'
+cp "$src"/target/release/{frame-ui,frame-fond,frame-tools} "$ici/reglages.json" "$sortie/"
+rm -rf "$sortie/scene"; cp -r "$ici/scene" "$sortie/scene"
+[ -f "$sortie/libmpv.so.2" ] && [ -n "${FRAME_GARDE_MPV:-}" ] || "$ici/mpv.sh" "$sortie"
+cp "$src/LICENSE" "$sortie/LICENSE"
 # Les licences des paquets lies demandent que leur texte suive le binaire.
 rm -rf "$sortie/licences"; mkdir -p "$sortie/licences"
 docker run --rm -v "$src":/w:ro -v "$cache/cargo":/usr/local/cargo/registry:ro -w /w rust:1-trixie \
-  cargo tree --offline --locked -p frame-fond -e normal,build --prefix none -f '{p}|{l}' 2>/dev/null \
-  | sed 's/ (\*)$//; s/ (proc-macro)//; s/ (\/w[^)]*)//' | sort -u > "$sortie/licences/paquets.txt"
+  cargo tree --offline --locked -p frame-ui -p frame-fond -e normal,build --prefix none -f '{p}|{l}' 2>/dev/null \
+  | sed 's/ (\*)$//; s/ (proc-macro)//; s/ (\/w[^)]*)//' | sort -u | sed '/^$/d' > "$sortie/licences/paquets.txt"
 while IFS=' |' read -r nom version _; do
   for d in "$cache"/cargo/src/*/"$nom-${version#v}"; do
     for t in "$d"/LICEN[SC]E* "$d"/COPYING* "$d"/NOTICE*; do

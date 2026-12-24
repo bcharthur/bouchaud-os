@@ -125,11 +125,12 @@ if [ "${BO_LAB_COMPLET:-0}" = 1 ]; then
     echo "SYSTEME_AVERTISSEMENT BOUCHAUD_GLIBC absent : seuls les programmes Linux statiques ou musl demarreront" >&2
   fi
 fi
-# Le fond du bureau joue par frame-rust (GPL-3.0-only, programme separe), construit
+# Les fonds d'ecran : application et lecteur frame-rust (GPL-3.0-only, programme separe), construit
 # par userland/apps/frame/construit.sh. Sans lui, le bureau peint son propre fond.
-if [ -n "${BOUCHAUD_FRAME:-}" ] && [ -x "$BOUCHAUD_FRAME/frame-fond" ]; then
+if [ -n "${BOUCHAUD_FRAME:-}" ] && [ -x "$BOUCHAUD_FRAME/frame-ui" ]; then
   mkdir -p "$SORTIE/usr/lib/frame"; cp -r "$BOUCHAUD_FRAME/." "$SORTIE/usr/lib/frame/"
   musl-gcc -O2 -static-pie -fPIE -o "$SORTIE/bin/fond-frame" userland/apps/frame/lance.c
+  cp "$SORTIE/bin/fond-frame" "$SORTIE/bin/fonds-ecran"
 else
   echo "SYSTEME_AVERTISSEMENT BOUCHAUD_FRAME absent : fond calcule par le bureau" >&2
 fi

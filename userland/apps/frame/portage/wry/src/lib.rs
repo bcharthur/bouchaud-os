@@ -121,7 +121,10 @@ impl WebView {
 
 impl Drop for WebView {
     fn drop(&mut self) {
-        etat().ouverte = None;
+        let mut e = etat();
+        e.ouverte = None;
+        e.travaux.clear();
+        drop(e);
         GESTES.with(|g| *g.borrow_mut() = Gestes::default());
         partage().signal.notify_all();
     }
@@ -154,6 +157,8 @@ fn etat() -> MutexGuard<'static, Etat> { partage().etat.lock().unwrap_or_else(|e
 
 /// Traite les demandes arrivees. Sur le fil principal seulement.
 pub fn pompe() {
+    // Fermee, la page attend que frame-rust la rouvre.
+    if GESTES.with(|g| g.borrow().fichiers.is_none()) { return; }
     let travaux = std::mem::take(&mut etat().travaux);
     GESTES.with(|g| {
         let g = g.borrow();
@@ -170,7 +175,8 @@ pub fn pompe() {
 pub fn attends(ms: u32) {
     let fin = Instant::now() + Duration::from_millis(ms.into());
     let mut e = etat();
-    while e.travaux.is_empty() && !e.reveil {
+    let ouverte = e.ouverte.is_some();
+    while !(ouverte && !e.travaux.is_empty()) && !e.reveil {
         let Some(reste) = fin.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) else { break };
         e = partage().signal.wait_timeout(e, reste).unwrap_or_else(|e| e.into_inner()).0;
     }
