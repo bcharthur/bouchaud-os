@@ -3,6 +3,19 @@ name = "bouchaud-uefi-preboot-probe"
 version = "0.1.0"
 edition = "2021"
 publish = false
+default-run = "bouchaud-uefi-preboot-probe"
+autobins = false
+
+[[bin]]
+name = "bouchaud-uefi-preboot-probe"
+path = "src/main.rs"
+
+# BOUCHAUD_DISQUE_D_ABORD_V1 : second etage d'un slot ; BOUCHAUD_SUITE designe
+# le chargeur du noyau qu'il embarque.
+[[bin]]
+name = "bouchaud-etage-disque"
+path = "src/bin/etage-disque.rs"
+required-features = ["etage-disque"]
 
 [dependencies]
 uefi = { version = "=0.37.0", features = ["alloc", "global_allocator", "panic_handler"] }
@@ -10,6 +23,7 @@ uefi = { version = "=0.37.0", features = ["alloc", "global_allocator", "panic_ha
 bouchaud-update-core = { path = "../../../system/update-core" }
 
 [features]
+etage-disque = []
 # BOUCHAUD_DIAG_JALONS_V1 : image de DIAGNOSTIC seulement. Un carre orange par
 # etape du prechargeur (en haut a gauche), un carre rouge si le second etage
 # ne demarre pas. Jamais par defaut : l'ecran normal reste le fond seul.
