@@ -44,7 +44,6 @@ Une anomalie dont la cause n'est pas prouvée reste ici avec sa signature, même
 | Mise à jour depuis une clé USB lente : commit refusé (`USB_AB_COMMIT_REFUSE_HOTE_LENT`) | deux échéances USB de 60 ms de suite quand l'hôte est chargé. Refus **sûr** : le démarrage suivant confirme. | allonger l'échéance ou changer la politique de confirmation |
 | `terminated_without_peer_closed` | une tâche tuée pendant `waitset_wait` garde son canal 20 ms au plus. Service relancé en 0,1 s. | référence faible pendant le sommeil |
 | Pile et slot d'une tâche tuée (#385) | rendus au recyclage du registre, pas tout de suite. Coût borné. | optimisation, non prioritaire |
-| Journal inondé par mGBA | chaque accès refusé écrit une ligne `SECURITY-DENY`. | regrouper les refus répétés |
 | Couper le Trigkey dans la première minute | le démarrage suivant reste à 60 Hz : c'est le garde-fou de l'affichage. | voulu |
 
 Les anomalies corrigées ne sont plus listées ; leur analyse est dans l'historique Git de ce fichier.
