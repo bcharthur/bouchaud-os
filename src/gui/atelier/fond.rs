@@ -102,6 +102,15 @@ pub fn anime(maintenant_ns: u64, souris: (usize, usize), cout_ns: u64, grille: O
     du
 }
 
+/// Un pas du fond hors de la boucle du bureau : l'arrivee, l'ecran verrouille.
+pub fn tourne() {
+    let t = crate::kernel::timer::monotonic_ns();
+    if anime_voulu() {
+        super::fond_frame::tour(t / 1_000_000, (fb::width(), fb::height()), true);
+        anime(t, crate::gui::mouse::pos(), 0, None);
+    }
+}
+
 /// Peint un morceau de la ligne `y`, `verre` : tel que vu a travers un widget.
 fn peint(x0: usize, y: usize, sortie: &mut [u32], pixels: &Pixels, verre: Option<&[u32]>) {
     if !super::fond_frame::ligne(x0, y, sortie, verre.is_some(), |s| peint_soie(x0, y, s, pixels, verre)) {

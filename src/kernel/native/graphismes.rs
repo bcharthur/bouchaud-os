@@ -5,7 +5,7 @@
 //! automatique, donner la classe d'une famille de fenetre. Quand et pourquoi
 //! le faire se decide hors du ring 0, dans `/bin/graphismed`.
 
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use core::sync::atomic::{AtomicU64, AtomicU8, Ordering::Relaxed};
 
 use super::abi::types::{Error, HandleId, ObjectKind, Result, Rights};
 use super::abi::usercopy;
@@ -62,6 +62,7 @@ pub fn etat(args: [u64; 6]) -> Result<u64> {
             crate::fs::persistance::etat_montage(),
             crate::fs::persistance::EtatMontage::Neuf | crate::fs::persistance::EtatMontage::Restaure
         ),
+        MOTEUR.load(Relaxed) == OUVERTURE,
     ]
     .iter()
     .enumerate()
@@ -92,7 +93,13 @@ pub fn ordre(args: [u64; 6]) -> Result<u64> {
         (4, _) => dcn_mode::demande(2, 0),
         (5, _) => dcn_mode::demande(3, 0),
         (6, _) => dcn_mode::releve_manques().is_some(),
-        (8, _) => dcn_mode::laisse_paraitre(),
+        (8, _) => {
+            if a == 1 {
+                PROMESSE_FIN_NS.store(crate::kernel::timer::monotonic_ns() + 3_000_000_000, Relaxed);
+                let _ = MOTEUR.compare_exchange(0, PROMIS, Relaxed, Relaxed);
+            }
+            dcn_mode::laisse_paraitre()
+        }
         (9, 0) => ouvre_moteur(),
         (7, _) => return classe(u32::try_from(a).map_err(|_| Error::InvalidArgument)?, b),
         _ => return Err(Error::InvalidArgument),
@@ -101,15 +108,36 @@ pub fn ordre(args: [u64; 6]) -> Result<u64> {
     if accepte { Ok(0) } else { Err(Error::DeviceError) }
 }
 
+const PROMIS: u8 = 1;
+const OUVERTURE: u8 = 2;
+const FINI: u8 = 3;
+static MOTEUR: AtomicU8 = AtomicU8::new(0);
+
+/// Le moteur 3D va-t-il servir d'un instant a l'autre ? Le bureau attend alors
+/// son fond anime sous l'ecran de demarrage (`gui::accueil`).
+pub fn moteur_attendu() -> bool {
+    match MOTEUR.load(Relaxed) {
+        OUVERTURE => true,
+        // Mode refuse, repartiteur mort : une promesse sans suite expire.
+        PROMIS => crate::kernel::timer::monotonic_ns() < PROMESSE_FIN_NS.load(Relaxed),
+        _ => false,
+    }
+}
+static PROMESSE_FIN_NS: AtomicU64 = AtomicU64::new(0);
+
 /// Ouvre le moteur 3D aux applications, une fois par demarrage. Dans un fil a
 /// soi : cela prend deux secondes, et `serviced` relance un service muet une.
 fn ouvre_moteur() -> bool {
-    static DEMANDE: AtomicBool = AtomicBool::new(false);
     fn fil() -> ! {
         crate::drivers::amd::gfx::essaie(14);
+        MOTEUR.store(FINI, Relaxed);
         task::exit_current(0)
     }
-    DEMANDE.swap(true, Relaxed) || task::spawn_noyau(fil, "moteur-3d")
+    if MOTEUR.load(Relaxed) >= OUVERTURE { return true; }
+    MOTEUR.store(OUVERTURE, Relaxed);
+    let parti = task::spawn_noyau(fil, "moteur-3d");
+    if !parti { MOTEUR.store(FINI, Relaxed); }
+    parti
 }
 
 /// Seules les familles de fenetres se classent : ni service, ni fil noyau.
