@@ -17,7 +17,7 @@ apt-get update -qq
 apt-get install -y -qq --no-install-recommends gcc g++ nasm make meson ninja-build pkg-config xz-utils python3-jinja2 \
   python3-glad libass-dev libdav1d-dev zlib1g-dev libfast-float-dev libvulkan-dev >/dev/null 2>&1
 mkdir /b; cd /b; for a in ffmpeg.tar.xz mpv.tar.gz libplacebo.tar.gz; do tar xf /sources/$a; done
-export PKG_CONFIG_PATH=/p/lib/pkgconfig CFLAGS="-O2 -fPIC"
+export PKG_CONFIG_PATH=/p/lib/pkgconfig CFLAGS="-O2 -fPIC -ffunction-sections -fdata-sections" CXXFLAGS="-O2 -fPIC -ffunction-sections -fdata-sections"
 cd /b/ffmpeg-*; ./configure --prefix=/p --enable-pic --disable-shared --enable-static --disable-programs --disable-doc \
   --disable-autodetect --enable-zlib --enable-libdav1d --disable-network --disable-everything --disable-debug --enable-swscale \
   --enable-demuxer=mov,matroska,avi,asf,gif,image_jpeg_pipe,image_png_pipe,image_webp_pipe,image_bmp_pipe,mpegts,m4v \
@@ -34,7 +34,7 @@ ninja -C o install >/dev/null || { ninja -C o | tail -30; exit 1; }
 # Un seul fichier de libplacebo est en C++ : sa bibliotheque est liee avec.
 sed -i "s/^Libs:.*/& -l:libstdc++.a/" /p/lib/pkgconfig/libplacebo.pc
 cd /b/mpv-*; meson setup o --prefix=/p --libdir=lib --buildtype=release --auto-features=disabled -Dgpl=false -Dlibmpv=true -Dgl=disabled -Dcplayer=false \
-  -Dc_link_args="-static-libgcc -Wl,-z,defs" >/dev/null || { tail -40 o/meson-logs/meson-log.txt; exit 1; }
+  -Dc_link_args="-static-libgcc -Wl,-z,defs,--gc-sections,--exclude-libs,ALL" >/dev/null || { tail -40 o/meson-logs/meson-log.txt; exit 1; }
 ninja -C o install >/dev/null || { ninja -C o | tail -30; exit 1; }
 strip --strip-unneeded -o /sortie/libmpv.so.2 /p/lib/libmpv.so.2
 mkdir -p /sortie/licences-mpv

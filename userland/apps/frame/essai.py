@@ -2,7 +2,8 @@
 """Un faux bureau pour frame-fond : essai.py PROGRAMME DOSSIER SECONDES [X,Y...]
 Lui donne surface et canal, demande des images comme le bureau, ecrit chaque
 seconde DOSSIER/fond.png (l'ecran) et DOSSIER/flou.png (le verre). La souris
-tient chaque point X,Y deux secondes, garde dans DOSSIER/X,Y.png."""
+tient chaque point X,Y deux secondes, garde dans DOSSIER/X,Y.png. FILM=1 :
+chaque image recue est gardee dans DOSSIER/film."""
 import mmap, os, socket, struct, subprocess, sys, time
 from PIL import Image
 prog, sortie, duree = sys.argv[1], sys.argv[2], float(sys.argv[3])
@@ -37,6 +38,9 @@ while time.monotonic() - t0 < duree:
         t = struct.unpack_from("<I", c, 4)[0]; assert t != face, "ecriture sur la face"
         if face is not None: envoie(0x108, 1, face)
         face, n = t, n + 1
+        if os.environ.get("FILM"):
+            i = t * L * 4 * T; film = globals().get("film", 0) + 1; os.makedirs(f"{sortie}/film", exist_ok=True)
+            Image.frombuffer("RGBX", (L, H), m[i:i + L * H * 4], "raw", "BGRX", 0, 1).convert("RGB").resize((960, 540)).save(f"{sortie}/film/{film:04}.jpg", quality=92)
         envoie(0x104, 1, *main_(), 0)
     if time.monotonic() - vu >= 1:
         print(f"ESSAI t={time.monotonic() - t0:.0f} images={n}", flush=True); vu, n = time.monotonic(), 0
