@@ -83,7 +83,7 @@ impl Lecteur {
     }
 }
 
-/// Le fond voulu : l'ordre en cours, sinon les reglages, sinon celui du systeme.
+/// Le fond voulu : l'ordre en cours, sinon les reglages, sinon (ou sur « Arrêter ») celui du systeme.
 struct Choix { reglages: AppSettings, date: Option<SystemTime>, ordre: Option<Ordre>, joue: PathBuf }
 
 impl Choix {
@@ -105,7 +105,7 @@ impl Choix {
         // En pause, l'application arrete ses programmes : ne rien changer.
         if self.ordre.is_some() || place("pause").exists() { return None; }
         let voulu = self.reglages.assignment_for_monitor("default").or_else(|| self.reglages.monitors.values().next())
-            .map(|a| a.wallpaper_path.clone()).filter(|p| p.exists()).unwrap_or_else(|| DEFAUT.into());
+            .map(|a| a.wallpaper_path.clone()).filter(|p| !self.reglages.wallpapers_stopped && p.exists()).unwrap_or_else(|| DEFAUT.into());
         if voulu == self.joue { return None; }
         self.joue.clone_from(&voulu);
         Some((voulu, None))
