@@ -137,6 +137,7 @@ fn joue() -> Result<(), Echec> {
     let mut pause = false;
     let mut main = Main { p: [0.5; 2], v: [0.0; 2] };
     let (mut but, mut du, mut neuf, mut demande) = ([0.5f32; 2], false, false, debut);
+    let mut suite = false;
     let (mut n, mut cumul, mut pire) = (0u32, 0u128, 0u128);
     bureau.salue()?;
     loop {
@@ -155,7 +156,10 @@ fn joue() -> Result<(), Echec> {
                     Err(_) => {}
                 }
                 match &image {
-                    Some(Image::Film(f)) => sortie.montre(gpu, Some(&f.vue()), f.cadre),
+                    Some(Image::Film(f)) => {
+                        sortie.montre(gpu, Some(&f.vue()), f.cadre);
+                        sortie.prepare(gpu)?;
+                    }
                     _ => sortie.montre(gpu, None, Cadre::ENTIER),
                 }
                 if let Some(numero) = numero { Reponse { numero, refus }.pose(); }
@@ -172,6 +176,8 @@ fn joue() -> Result<(), Echec> {
         // Quand la prochaine image est-elle due ?
         let mut attente = REGARDE;
         if du && !neuf && !pause && !matches!(image, Some(Image::Film(_))) { attente = attente.min((avant + pas).saturating_duration_since(Instant::now())); }
+        // Le film a pu sonner pendant que son image attendait le bureau.
+        if std::mem::take(&mut suite) { attente = Duration::ZERO; }
         for e in bureau.ecoute(attente, lecteur.sonnette.fd())? {
             match e {
                 Evenement::Souris(x, y) => {
@@ -185,11 +191,12 @@ fn joue() -> Result<(), Echec> {
         if let Image::Film(f) = im {
             // Un fond que personne ne regarde ne decode rien.
             f.joue(!pause && (du || demande.elapsed() < Duration::from_secs(1)));
-            neuf |= f.avance(gpu);
+            // Une image d'avance : quand le bureau la demande, il ne reste qu'a la copier.
+            if !neuf && f.avance(gpu) { sortie.prepare(gpu)?; neuf = true; }
         } else { neuf |= !pause && avant.elapsed() + Duration::from_micros(500) >= pas; }
         if !du || !(neuf || livre.elapsed() >= SIGNE_DE_VIE) { continue; }
         let Some(tampon) = bureau.libre() else { continue };
-        (du, neuf) = (false, false);
+        (du, neuf, suite) = (false, false, true);
         let t = Instant::now();
         // Apres une pause, reprendre la ou l'on en etait, sans saut.
         let dt = (t - avant).as_secs_f32().min(0.05);
@@ -205,7 +212,8 @@ fn joue() -> Result<(), Echec> {
             }
             Image::Film(_) => {}
         }
-        sortie.livre(gpu, bureau.pixels(tampon))?;
+        if !matches!(im, Image::Film(_)) { sortie.prepare(gpu)?; }
+        sortie.livre(bureau.pixels(tampon))?;
         bureau.presente(tampon)?;
         livre = t;
         if gpu.is_device_lost() { return Err("carte graphique perdue".into()); }

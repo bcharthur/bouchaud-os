@@ -42,7 +42,7 @@ impl Film {
         let e = match a.alignment.as_str() { "contain" => (el / vl).min(eh / vh), "center" => 1.0, _ => (el / vl).max(eh / vh) };
         let (al, ah) = if a.alignment == "stretch" { (el, eh) } else { (vl * e, vh * e) };
         // Reduire se fait mieux au decodage ; agrandir, sur la carte.
-        if al < vl || ah < vh { video.set_output_size(al.round() as u32, ah.round() as u32); }
+        if al < vl || ah < vh { video.reduce(al.round() as u32, ah.round() as u32); }
         let (sx, sy) = (el / al, eh / ah);
         let place = |s: f32, p: f32| if s < 1.0 { (1.0 - s) * p } else { (1.0 - s) * 0.5 };
         let (mut echelle, mut debut) = ([sx, sy], [place(sx, a.position_x), place(sy, a.position_y)]);

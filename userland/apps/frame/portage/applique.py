@@ -69,7 +69,18 @@ change(V,
     /// Any file mpv can play, still pictures included. Its demuxers are those of `mpv.sh`.
     pub fn open_file(lib: &Arc<MpvLibrary>, path: &std::path::Path, wake: impl Fn() + Send + Sync + 'static) -> Result<Self> {
         let file = File::open(path).map_err(|e| VideoError::Render(format!("{}: {e}", path.display())))?;
-        Self::open_with(lib, Arc::new(file), &[("demuxer-lavf-format", ""), ("demuxer-lavf-probescore", "20"), ("image-display-duration", "inf")], wake)
+        Self::open_with(lib, Arc::new(file), &[("demuxer-lavf-format", ""), ("demuxer-lavf-probescore", "20"), ("image-display-duration", "inf"), ("vd-lavc-threads", "6")], wake)
+    }
+
+    /// Scales the frames to `width`x`height` while decoding: FFmpeg shares that work between
+    /// cores, on a thread of its own, where [`Self::render`] would do it alone.
+    pub fn reduce(&mut self, width: u32, height: u32) {
+        self.set_output_size(width, height);
+        let even = |v: u32| v.next_multiple_of(2);
+        let filter = format!("lavfi=[scale=w={}:h={}:flags=bicubic]", even(self.width), even(self.height));
+        if let Err(error) = self.handle.set_property_string("vf", &filter) {
+            tracing::debug!(%error, "frames are scaled when rendered");
+        }
     }
 
     fn open_with(

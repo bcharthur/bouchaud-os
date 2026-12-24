@@ -63,6 +63,7 @@ pub struct Sortie {
     net: Texture,
     flou: Texture,
     tampon: Buffer,
+    lisible: bool,
     l: u32,
     h: u32,
 }
@@ -109,7 +110,7 @@ impl Sortie {
         let passes = [passe("net", &image, vue_net.clone()), passe("film", &image, vue_net.clone()), passe("flou_x", &vue_net, demi.clone()), passe("flou_y", &demi, vue(&flou))];
         let tampon = d.create_buffer(&BufferDescriptor { label: None, mapped_at_creation: false,
             size: Self::pas(l) as u64 * h as u64 + Self::pas(ql) as u64 * qh as u64, usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ });
-        Self { vue: image, passes, forme, lisse, cadre, film: false, net, flou, tampon, l, h }
+        Self { vue: image, passes, forme, lisse, cadre, film: false, net, flou, tampon, lisible: false, l, h }
     }
 
     fn groupe(d: &Device, forme: &BindGroupLayout, lisse: &Sampler, cadre: &Buffer, de: &TextureView) -> BindGroup {
@@ -131,7 +132,9 @@ impl Sortie {
 
     pub fn vue(&self) -> &TextureView { &self.vue }
 
-    pub fn livre(&mut self, gpu: &GpuContext, vers: &mut [u8]) -> Result<(), Box<dyn std::error::Error>> {
+    /// Dessine l'image et la rend lisible ; `livre` n'a plus qu'a la copier.
+    pub fn prepare(&mut self, gpu: &GpuContext) -> Result<(), Box<dyn std::error::Error>> {
+        if std::mem::take(&mut self.lisible) { self.tampon.unmap(); }
         let mut e = gpu.device().create_command_encoder(&Default::default());
         for (i, p) in self.passes.iter().enumerate() {
             if i == usize::from(!self.film) { continue; }
@@ -153,6 +156,14 @@ impl Sortie {
         gpu.queue().submit([e.finish()]);
         self.tampon.slice(..).map_async(MapMode::Read, |_| {});
         gpu.device().poll(PollType::wait_indefinitely())?;
+        self.lisible = true;
+        Ok(())
+    }
+
+    /// Donne au bureau l'image preparee, autant de fois qu'il faut.
+    pub fn livre(&mut self, vers: &mut [u8]) -> Result<(), Box<dyn std::error::Error>> {
+        let (pn, pf) = (Self::pas(self.l), Self::pas(self.l / 4));
+        let coupe = pn as u64 * self.h as u64;
         {
             let lu = self.tampon.slice(..).get_mapped_range()?;
             let (ligne, quart) = (self.l as usize * 4, self.l as usize / 4 * 4);
@@ -163,7 +174,6 @@ impl Sortie {
             }
             for (v, d) in dessous.chunks_exact_mut(quart).zip(flou.chunks(pf as usize)) { v.copy_from_slice(&d[..quart]); }
         }
-        self.tampon.unmap();
         Ok(())
     }
 }
