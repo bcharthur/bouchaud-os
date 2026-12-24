@@ -59,7 +59,7 @@ sed -E 's/\x1b\[[0-9;]*m//g; s/^\[[^]]*\]\[[^]]*\]\[FPS:[^]]*\] //' "$LOG" | tr 
 propre() { cat "$LOG.propre"; }
 propre | grep -aE '^matrice-roles-probe|^MATRICE' || true
 echo "== refus de securite journalises par le noyau (attendus) =="
-propre | grep -aoE '\[SECURITY-DENY\].*' | sed -E 's/seq=[0-9]+ //' | sort | uniq -c | sort -rn | head -30 || true
+propre | grep -aoE '\[SECURITY-DENY\].*' | sed -E 's/seq=[0-9]+ //; s/ repete=[0-9]+//' | sort | uniq -c | sort -rn | head -30 || true
 
 if grep -aq 'KERNEL PANIC' "$LOG"; then echo "panique noyau" >&2; exit 1; fi
 ok=0

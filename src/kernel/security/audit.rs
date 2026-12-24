@@ -1,6 +1,7 @@
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
+use super::repetition::{self, Repetitions};
 use crate::kernel::sync::SpinLock;
 
 const MAX_EVENTS: usize = 256;
@@ -18,6 +19,7 @@ pub struct AuditEvent {
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 static DENIALS: AtomicU64 = AtomicU64::new(0);
 static EVENTS: SpinLock<Vec<AuditEvent>> = SpinLock::new(Vec::new());
+static REPETITIONS: SpinLock<Repetitions> = SpinLock::new(Repetitions::new());
 
 fn record(pid: u32, uid: u32, operation: &'static str, detail: u64) -> u64 {
     let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed) + 1;
@@ -38,11 +40,17 @@ fn record(pid: u32, uid: u32, operation: &'static str, detail: u64) -> u64 {
     sequence
 }
 
+/// Rang de ce refus s'il faut l'ecrire ; `None` pour une repetition tue.
+fn a_ecrire(pid: u32, uid: u32, operation: &str, detail: u64, chemin: &str, raison: &str) -> Option<u64> {
+    REPETITIONS.lock().note(repetition::cle(pid, uid, operation, detail, chemin, raison))
+}
+
 pub fn deny(pid: u32, uid: u32, operation: &'static str, detail: u64) {
     let sequence = record(pid, uid, operation, detail);
+    let Some(repete) = a_ecrire(pid, uid, operation, detail, "", "") else { return };
     crate::kernel::dmesg::log_fmt(format_args!(
-        "[SECURITY-DENY] seq={} pid={} uid={} op={} detail={:#x}",
-        sequence, pid, uid, operation, detail,
+        "[SECURITY-DENY] seq={} pid={} uid={} op={} detail={:#x} repete={}",
+        sequence, pid, uid, operation, detail, repete,
     ));
 }
 
@@ -58,9 +66,10 @@ pub fn deny_path(
     reason: &'static str,
 ) {
     let sequence = record(pid, uid, operation, detail);
+    let Some(repete) = a_ecrire(pid, uid, operation, detail, canonical_path, reason) else { return };
     crate::kernel::dmesg::log_fmt(format_args!(
-        "[SECURITY-DENY] seq={} pid={} uid={} op={} detail={:#x} path={} reason={}",
-        sequence, pid, uid, operation, detail, canonical_path, reason,
+        "[SECURITY-DENY] seq={} pid={} uid={} op={} detail={:#x} path={} reason={} repete={}",
+        sequence, pid, uid, operation, detail, canonical_path, reason, repete,
     ));
 }
 
