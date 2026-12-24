@@ -38,7 +38,7 @@ static bo_u32 gpu_step, rearms;
 static bo_u64 fault_at;   /* 0: no fault waiting for a new start */
 static struct gp_guard guard;
 static struct gp_trial trial;
-static int cleared, proven, early, engine_tried;
+static int cleared, proven, early, hurry, engine_tried;
 static struct gp_table table;
 static struct bo_graphics_load loads[GP_PROCS];
 
@@ -131,15 +131,23 @@ static void display(const struct bo_graphics_state *s)
          * die again. No answer in time: the desktop comes, the switch later. */
         if (!s->frames && !s->orders && (s->flags & BO_GFX_NATIVE_AVAILABLE)) {
             if (!(s->flags & BO_GFX_PERSIST_READY) && t - phase_at < PERSIST_WAIT) return;
-            if ((s->flags & BO_GFX_PERSIST_READY) && gp_may_try(read_mark(), s->build, &guard)
-                && write_mark(guard))
-                early = order(BO_GFX_NATIVE, EARLY_RETURN_S);
+            if (s->flags & BO_GFX_PERSIST_READY) {
+                struct gp_guard prev = read_mark();
+                if (gp_may_try(prev, s->build, &guard) && write_mark(guard))
+                    early = order(BO_GFX_NATIVE, EARLY_RETURN_S);
+                hurry = early && gp_may_hurry(prev);
+            }
         }
-        order(BO_GFX_SHOW, 0);
+        order(BO_GFX_SHOW, (bo_u64)hurry);
         say("avant_bureau", "mode_demande", early);
         to(WAIT_DESKTOP);
         return;
     case WAIT_DESKTOP:
+        /* The desktop's thread switches the mode: the engine right after it. */
+        if (hurry && !engine_tried && (s->flags & BO_GFX_NATIVE_ACTIVE)) {
+            engine_tried = 1;
+            say("moteur_3d avant_bureau=1", "demande", order(BO_GFX_ENGINE, 0));
+        }
         if (!s->frames) return;
         if (!first_frame_at) first_frame_at = t;
         if (t - first_frame_at < SETTLE) return;
@@ -166,6 +174,7 @@ static void display(const struct bo_graphics_state *s)
         to(GPU);
         return;
     case GPU:       /* one step per tick: serviced must hear us in between */
+        if (s->flags & BO_GFX_ENGINE_BUSY) return; /* one bring-up at a time */
         if (!order(BO_GFX_GPU_STEP, gpu_step)) {
             say("copies=processeur", "etape_refusee", gpu_step);
             to(FLIP);
@@ -356,7 +365,7 @@ int bo_main(const struct bo_start *start)
     phase_at = now();
     for (next = now();;) {
         bo_u64 t = now();
-        if (gfx && t >= next) { tick(); next = now() + (phase == BEFORE_DESKTOP ? EARLY_TICK : TICK); t = now(); }
+        if (gfx && t >= next) { tick(); next = now() + (phase == BEFORE_DESKTOP || (hurry && !engine_tried) ? EARLY_TICK : TICK); t = now(); }
         bo_waitset_wait((bo_handle_t)ws, ev, 1, next > t ? next - t : TICK);
         if (control(start->bootstrap[0])) return 0;
     }
