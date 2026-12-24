@@ -1840,8 +1840,16 @@ HTML = r'''<!doctype html>
     son.addEventListener("canplaythrough", () => {
       if (dit) return;
       dit = true;
-      console.log(`HOST_AUDIO_PRET duree=${son.duration.toFixed(2)}`);
+      // Pret veut dire VISIBLE : le banc clique des qu'il lit cette ligne. Elle
+      // partait 300 a 600 ms avant la trame portant le bouton, et le clic
+      // tombait parfois avant lui (raison=audio maillon=aucune_ecriture). Le
+      // second rappel vient apres la trame que le premier a precedee.
+      requestAnimationFrame(() => requestAnimationFrame(() =>
+        console.log(`HOST_AUDIO_PRET duree=${son.duration.toFixed(2)}`)));
     });
+    // Si le clic se perd encore, dire ce que la page a recu, et sur quoi.
+    for (const type of ["mousedown", "mouseup"])
+      addEventListener(type, e => console.log(`HOST_AUDIO_POINTEUR ${type} cible=${e.target.nodeName}`), { capture: true });
     son.addEventListener("error", () => { console.log(`HOST_AUDIO FAIL erreur=${son.error && son.error.code}`); versLeSiteB(2000); });
     // La cible du clic est CERTAINE : un bouton fixe qui couvre toute la vue.
     // Sans lui, le clic du banc tombait dans un <iframe> d'une epreuve
