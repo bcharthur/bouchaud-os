@@ -606,7 +606,7 @@ pub fn avant_le_bureau() {
     if users::une_session_est_protegee() {
         demande(Raison::Demarrage);
     } else {
-        crate::gui::accueil::revele();
+        crate::gui::accueil::a_lever();
     }
 }
 

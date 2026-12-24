@@ -42,6 +42,9 @@ fn source() -> Option<&'static mut Source> {
 /// La scene a-t-elle de quoi peindre ?
 pub fn active() -> bool { source().is_some_and(|s| s.fondu != 0 || s.prete) }
 
+/// Le programme tourne-t-il, image livree ou non ?
+pub fn lance() -> bool { source().is_some() }
+
 /// Un fond anime peut-il encore arriver bientot ? Faux des qu'il est la, ou que
 /// quelque chose l'en empeche.
 pub fn espere() -> bool {
