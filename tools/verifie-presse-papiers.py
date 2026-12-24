@@ -67,6 +67,7 @@ MODULE = RACINE / "src" / "gui" / "presse_papiers.rs"
 CLIENT = RACINE / "src" / "gui" / "client.rs"
 PROTOCOLE = RACINE / "src" / "gui" / "protocole.rs"
 CHROME = RACINE / "tools" / "ladybird" / "chrome" / "BouchaudChrome.h"
+CHAMP = RACINE / "tools" / "ladybird" / "chrome" / "BouchaudChamp.h"
 FENETRE = RACINE / "tools" / "ladybird" / "ui-bouchaud" / "BrowserWindow.cpp"
 APPLICATION = RACINE / "tools" / "ladybird" / "ui-bouchaud" / "Application.cpp"
 BANC = RACINE / "tools" / "gui" / "test_presse_papiers.rs"
@@ -314,12 +315,19 @@ def regle_chrome(chrome, fautes):
                     "`Champ::colle`." % interdit
                 )
 
-    filtre = corps(chrome, "void colle(StringView valeur)")
-    if filtre is None:
-        fautes.append("BouchaudChrome.h : `Champ::colle` introuvable.")
-    elif "0x20" not in filtre or "0x7f" not in filtre:
+    # Le filtre vit avec le champ : `colle` et `pose` passent par `nettoie`,
+    # qui ne garde que ce que `acceptable` accepte.
+    champ = CHAMP.read_text(encoding="utf-8")
+    corps_colle = corps(champ, "void colle(std::string_view valeur)")
+    corps_pose = corps(champ, "void pose(std::string_view valeur)")
+    nettoie = corps(champ, "inline std::string nettoie(std::string_view brut)")
+    filtre = corps(champ, "constexpr bool acceptable(uint32_t c)")
+    if None in (corps_colle, corps_pose, nettoie, filtre):
+        fautes.append("BouchaudChamp.h : `Champ::colle` ou son filtre introuvable.")
+    elif "nettoie(" not in corps_colle or "nettoie(" not in corps_pose \
+            or "acceptable(" not in nettoie or "0x20" not in filtre or "0x7f" not in filtre:
         fautes.append(
-            "BouchaudChrome.h : `Champ::colle` ne filtre plus les octets non "
+            "BouchaudChamp.h : `Champ::colle` ne filtre plus les octets non "
             "imprimables. Une chaine portant un saut de ligne puis une seconde "
             "adresse montrerait une adresse et en visiterait une autre."
         )
