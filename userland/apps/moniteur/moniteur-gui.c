@@ -242,7 +242,9 @@ static void carte_graphique(int x, int y, int l, int h)
     char s[96], a[32], b[32];
     carte(x, y, l, h, "Carte graphique");
     cg_texte_droite(&cg_p12, x + l - 12, y + 10, gpu.nom[0] ? gpu.nom : "N/A", DOUCE, 0);
-    int g = h > 210 ? 70 : 44;
+    /* Six lignes de chiffres dessous ; la courbe prend le reste. */
+    int g = h - 32 - 10 - 6 * 19 - 8;
+    if (g < 44) g = 44;
     courbe(x + 10, y + 32, l - 20, g, &h_gpu, ORANGE);
     int xm = x + l / 2, ly = y + 32 + g + 10, d1 = xm - 12, d2 = x + l - 12;
     ligne_kv(x + 12, ly, d1, "Occupation", nombre(s, sizeof s, gpu.occupation, " %"), ENCRE);
@@ -300,14 +302,16 @@ static void dessine(uint32_t l, uint32_t h)
     int cpu_h = H - y - m;
     if (cpu_h < 140) cpu_h = 140;
     carte(m, y, colw, cpu_h, "Processeur");
-    courbe(m + 10, y + 32, colw - 20, 56, &h_cpu, CYAN);
-    int cy = y + 98;
+    int cols = n_coeurs > 8 && colw > 380 ? 2 : 1;
+    int gc = cpu_h - 32 - 10 - 46 - 10 - (int)((n_coeurs + (size_t)cols - 1) / (size_t)cols) * 20;
+    if (gc < 56) gc = 56;
+    courbe(m + 10, y + 32, colw - 20, gc, &h_cpu, CYAN);
+    int cy = y + 32 + gc + 10;
     if (cpu_mhz.ok && cpu_moyenne.ok) snprintf(s, sizeof s, "%llu MHz (moyenne %llu)", (unsigned long long)cpu_mhz.v, (unsigned long long)cpu_moyenne.v);
     else snprintf(s, sizeof s, "N/A");
     ligne_kv(m + 12, cy, m + colw - 12, "Fréquence la plus haute", s, ENCRE);
     ligne_kv(m + 12, cy + 19, m + colw - 12, "Cœur le plus chaud", nombre(s, sizeof s, cpu_c, " °C"), cpu_c.ok && cpu_c.v >= 90 ? OR : ENCRE);
     cy += 46;
-    int cols = n_coeurs > 8 && colw > 380 ? 2 : 1;
     int cell = (colw - 20) / cols;
     for (size_t i = 0; i < n_coeurs; i++) {
         int cx = m + 12 + (int)(i % cols) * cell, ly = cy + (int)(i / cols) * 20;
