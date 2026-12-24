@@ -11,6 +11,7 @@ pub mod network;
 pub mod path;
 pub mod policy;
 pub mod profile;
+pub mod repetition;
 pub mod sandbox;
 pub mod syscall;
 

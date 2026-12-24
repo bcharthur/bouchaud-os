@@ -1,5 +1,5 @@
 //! UI owned by the WM during voluntary shutdown; never by a concurrent painter.
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use crate::gui::{accueil, framebuffer as fb};
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Ou en est la jauge, en milliemes : elle n'avance que dans un sens.
@@ -7,8 +7,63 @@ static JAUGE: AtomicU32 = AtomicU32::new(0);
 /// Phases annoncees par `kernel::power` et `kernel::fermeture`.
 const PHASES: u32 = 7;
 
+// BOUCHAUD_ARRET_UN_SEUL_PEINTRE_V1
+//
+// Un arret demande a distance, par le terminal ou par une mise a jour part
+// d'un autre fil que le bureau : celui-ci continuait de peindre son fond anime
+// par-dessus la marque et la jauge (video du 24 decembre 2026). Le bureau rend
+// donc l'ecran avant la premiere image de l'arret.
+
+/// Le fil du bureau pendant sa boucle ; 0 quand aucun bureau ne peint.
+static BUREAU: AtomicUsize = AtomicUsize::new(0);
+static CEDE: AtomicBool = AtomicBool::new(false);
+/// Une trame normale en prend moins de vingt ; au-dela, l'arret passe devant.
+const ATTENTE_BUREAU_MS: u64 = 1_000;
+
+fn fil_courant() -> usize {
+    crate::kernel::task::try_current().map_or(0, |t| t as *const _ as usize)
+}
+
+/// Le bureau commence (ou cesse) de peindre.
+pub fn bureau_peint(oui: bool) {
+    BUREAU.store(if oui { fil_courant() } else { 0 }, Ordering::Release);
+}
+
+/// En tete de boucle du bureau : un autre fil veut-il l'ecran pour l'arret ?
+pub fn ecran_demande() -> bool { ACTIVE.load(Ordering::Acquire) }
+
+/// Le bureau ne peint plus jamais. Il ne tient aucun verrou ici.
+pub fn cede() -> ! {
+    CEDE.store(true, Ordering::Release);
+    loop {
+        crate::kernel::task::note_wm_heartbeat();
+        crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(100).max(1));
+    }
+}
+
+fn attend_le_bureau() {
+    let bureau = BUREAU.load(Ordering::Acquire);
+    let moi = fil_courant();
+    if bureau == 0 || moi == 0 || moi == bureau { return; }
+    let debut = crate::kernel::timer::monotonic_ms();
+    while !CEDE.load(Ordering::Acquire) && BUREAU.load(Ordering::Acquire) != 0
+        && crate::kernel::timer::monotonic_ms().saturating_sub(debut) < ATTENTE_BUREAU_MS
+    {
+        crate::kernel::sync::reveil::INTERFACE.signale(crate::kernel::sync::reveil::Source::Explicite);
+        crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(4).max(1));
+    }
+    crate::serial_println!("BOUCHAUD_ARRET_ECRAN cede={} attente_ms={}",
+        CEDE.load(Ordering::Acquire) as u8, crate::kernel::timer::monotonic_ms().saturating_sub(debut));
+}
+
+/// L'ecran d'arret, si un bureau est affiche : sans lui, rien a remplacer.
+pub fn begin_si_bureau() {
+    if BUREAU.load(Ordering::Acquire) != 0 { begin(); }
+}
+
 pub fn begin() {
     if ACTIVE.swap(true, Ordering::AcqRel) { return; }
+    attend_le_bureau();
     JAUGE.store(0, Ordering::Release);
     crate::drivers::dcn_curseur::cache();
     accueil::depart();

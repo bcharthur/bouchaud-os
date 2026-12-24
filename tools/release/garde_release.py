@@ -34,8 +34,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fabrique_release import CLES_PRODUCTION, cles_production  # noqa: E402  (une seule lecture des cles)
 
 QUALIFICATION_REQUISE = (
+    "Bouchaud CI",
     "CI Fast",
     "Integration",
+    "Nightly Full",
     "Non-regression Gate",
     "Reliability V3",
     "Unix & Filesystem Reliability",
@@ -59,6 +61,9 @@ def etiquettes(tags: list[str]) -> list[tuple[int, str, str]]:
 def qualification(runs: list[dict], sha: str) -> None:
     for nom in QUALIFICATION_REQUISE:
         siens = [r for r in runs if r.get("name") == nom and r.get("head_sha") == sha]
+        if nom == "Bouchaud CI":
+            # Seule la campagne FULL qualifie : elle porte l'etiquette de ce SHA.
+            siens = [r for r in siens if str(r.get("head_branch", "")).startswith(f"ci-fabric/FULL/{sha}/")]
         if not siens:
             raise Refus(f"qualification_absente workflow={nom!r}")
         dernier = max(siens, key=lambda r: (r.get("run_number", 0), r.get("run_attempt", 0)))

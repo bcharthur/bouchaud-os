@@ -72,18 +72,6 @@ release = need(
         "reproducibility.py",
     ),
 )
-soak = need(
-    root / "soak.yml",
-    (
-        "name: Long Soak",
-        "bouchaud-soak",
-        "8h",
-        "24h",
-        "72h",
-        "soak.py",
-    ),
-)
-
 # BOUCHAUD_CI_UN_BUILD_PAR_SHA_V2 : le run PR peut REFLETER le run push du meme
 # arbre (tools/ci/dedoublonne_pr.py) au lieu de le refaire -- jamais en sautant
 # son verdict. Regles :

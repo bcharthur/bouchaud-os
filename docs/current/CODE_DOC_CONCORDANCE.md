@@ -14,4 +14,4 @@ La lecture ci-dessous est statique sur [main 9549e5f1](https://github.com/bchart
 | Que dessine le GPU ? | [Pilotes affichage](../../src/drivers/display), [rapport de composition](P10_GPU_COMPOSITEUR.md) | GOP sur Trigkey, scanout et VIRGL sous QEMU. Le backend Vulkan expérimental et le pilote AMD physique ont des niveaux de preuve distincts. |
 | Où est appliquée la politique SMP8 ? | [Budgets d’endurance](../../tools/ci/reliability/budgets_endurance.py), [registre candidat](https://github.com/bcharthur/bouchaud-os/blob/25f7fae2a2fc54cef34bdc163974f6ab193646c7/tools/ci/fabric_contracts.json) | Mode NON_JOUEE intégré, preuve locale complémentaire du FULL définie dans #397. |
 
-Le [registre des PR](PR_EVIDENCE_REGISTER.md) conserve les échecs et les références aux runs. Les [mesures](PERF_LADYBIRD.md) et le [journal physique](TRIGKEY_CAMPAIGN.md) portent les résultats d’exécution. L’[inventaire documentaire](../README.md) couvre aussi les historiques et pièces jointes conservés hors des références courantes.
+Les [mesures](PERF_LADYBIRD.md) et le [journal physique](TRIGKEY_CAMPAIGN.md) portent les résultats d’exécution. 

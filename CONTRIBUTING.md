@@ -36,6 +36,10 @@ for g in tools/verifie-*.py; do python3 "$g" || break; done
 tools/ci/build_kernel.sh
 ```
 
+## Contrôles
+
+Un contrôle rouge se lit, il ne se relance pas jusqu'au vert. Un rouge intermittent se classe dans `KNOWN_LIMITATIONS.md` avec sa signature. La campagne longue (nuit, endurance, preuves SMP2 et SMP8) bloque la publication, pas la PR : [CI et preuves](docs/current/CI_AND_PROOFS.md).
+
 ## Documentation
 
 Un document par sujet, mis à jour dans la même PR que le code. L'état du projet est dans `docs/current/STATUS_CURRENT.md` ; ce qui manque, dans `docs/current/KNOWN_LIMITATIONS.md`.

@@ -7,9 +7,7 @@ name: Endurance hebdomadaire
 #   3. nightly       -- `nightly.yml`, une campagne plus longue chaque nuit ;
 #   4. ENDURANCE     -- celui-ci, hebdomadaire.
 #
-# Le niveau 4 manquait sur les runners HEBERGES. `soak.yml` existe, et il est
-# reserve a un runner auto-heberge : c'est le bon endroit pour 24 ou 72 heures,
-# et cela veut dire qu'un depot sans ce runner n'a AUCUNE campagne longue.
+# Au-dela (24 h et plus), c'est le Trigkey qui tourne, pas GitHub.
 #
 # POURQUOI DES TRANCHES, ET PAS UN SEUL LONG JOB
 #

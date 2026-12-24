@@ -93,7 +93,7 @@ faut garder en tête à chaque chiffre de ce document.
 
 ## 2. Revue de l'audit Codex
 
-Lu intégralement (`docs/history/CODEX_BROWSER_AUDIT.md`, 499 lignes). Chaque constat
+Lu intégralement (`docs/history/CODEX_BROWSER_AUDIT.md` dans Git avant `318a98e2`, 499 lignes). Chaque constat
 ci-dessous a été **revérifié dans le code** avant d'être classé. L'audit est
 sérieux : il ne s'est trompé sur aucun fait matériel que j'aie pu tester. Là où
 je diverge, c'est sur des priorités, pas sur des faits.
