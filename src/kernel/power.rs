@@ -254,6 +254,7 @@ fn shutdown_interne(code: u8) -> ! {
     // le courant ne dependent d'aucun fil.
     crate::drivers::serial::arrete_console_asynchrone();
     crate::serial_println!("[kernel] extinction demandee (code {})", code);
+    crate::gui::power_screen::begin_si_bureau();
     crate::kernel::fermeture::applications();
 
     // L'ENREGISTREUR DE VOL EN PREMIER, ET AVANT LA PERSISTANCE.
@@ -385,6 +386,7 @@ pub fn reboot() -> ! {
     // BOUCHAUD_GARDE_REDEMARRAGE_V1 : le chemin ordonne est borne.
     crate::kernel::garde_redemarrage::arme();
     crate::serial_println!("[kernel] redemarrage demande");
+    crate::gui::power_screen::begin_si_bureau();
     crate::kernel::fermeture::applications();
     crate::gui::services::arrete();
     let _ = crate::kernel::blackbox::vide_avant_extinction("redemarrage");
