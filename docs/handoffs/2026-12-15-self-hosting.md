@@ -31,7 +31,7 @@ Branche `features/self-hosting-physique`. Usage, état et limites : [AUTO_DEVELO
 
 ## Candidat du soir (#431, base #430) : état et essai physique
 
-Niveau atteint à `e26dc65` : compilé et HOST (`test_inotify` 9, `test_cache_jetable` 10, `test_atelier_format`, `test_relais_ota` 5, sondes `groupes-probe` et `inotify-probe` sur Linux hôte). TCG/KVM : sondes jouées par `Integration` (étape « Groupes de processus… »), verdict à lire sur le SHA exact. PHYSICAL : `NOT_RUN` pour tout. Preuve FULL : tag `ci-fabric/FULL/<sha>/claude/friendly-ramanujan-yj5rna` sur la tête finale uniquement (le Merge Gate la réclame ; voir [CI_CD_FABRIC.md](../current/CI_CD_FABRIC.md)).
+Niveau atteint à `e26dc65` : compilé et HOST (`test_inotify` 9, `test_cache_jetable` 10, `test_atelier_format`, `test_relais_ota` 5, sondes `groupes-probe` et `inotify-probe` sur Linux hôte). TCG/KVM : sondes jouées par `Integration` (étape « Groupes de processus… »), verdict à lire sur le SHA exact. PHYSICAL : `NOT_RUN` pour tout. Preuve FULL : tag `ci-fabric/FULL/<sha>/claude/friendly-ramanujan-yj5rna` sur la tête finale uniquement (le Merge Gate la réclame ; voir [CI_CD_FABRIC.md](../current/CI_AND_PROOFS.md)).
 
 Déploiement minimal (PC allumé, noyau seul, aucun volume à reconstruire) :
 

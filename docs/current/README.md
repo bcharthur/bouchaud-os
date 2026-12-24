@@ -31,7 +31,6 @@ Niveaux de preuve distincts : STATIC, HOST, TCG, KVM, WHPX, PHYSICAL. Un workflo
 
 ## Suivre les branches
 
-- [Registre des PR d’avant le 11 décembre](PR_EVIDENCE_REGISTER.md) (historique).
 - [Noyau](KERNEL_RUNTIME.md), [sécurité](SECURITY_MODEL.md), [graphisme](GRAPHICS_AUDIO_INPUT.md), [pilote AMD 3D (conception)](PILOTE_AMD_3D.md), [réseau et stockage](NETWORK_STORAGE.md), [fiabilité](OBSERVABILITY_RELIABILITY.md), [ABI](NATIVE_ABI.md).
 
 ## Concordance avec les sources

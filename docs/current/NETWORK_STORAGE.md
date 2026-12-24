@@ -17,7 +17,7 @@ Le NVMe de la TRIGKEY est un chemin matériel distinct.
 
 RAMFS, backing fichier et /persist transactionnel ne sont pas un VFS disque généraliste. Les demi-zones, superblocs, checksums et barrières sont décrits dans [STOCKAGE_S1.md](STOCKAGE_S1.md) et [UPDATE_RECOVERY.md](UPDATE_RECOVERY.md). Le candidat #397 intègre #390 et le delta de #354. Conserver les barrières de durabilité et la restitution unique des commandes DMA.
 
-Le réseau existant n’est pas un Network Fabric qualifié. Les chemins e1000 et RTL8168, la gestion de buffers, TCP, sockets et TLS doivent conserver des preuves séparées. Voir [registre des PR](PR_EVIDENCE_REGISTER.md).
+Le réseau existant n’est pas un Network Fabric qualifié. Les chemins e1000 et RTL8168, la gestion de buffers, TCP, sockets et TLS doivent conserver des preuves séparées.
 
 ## Durabilité : contrat réellement observable
 Sur main, `synchronise_snapshot` écrit la demi-zone inactive, sa table puis le superbloc alternatif ; contrôle des écritures et du checksum. Les deux appels `volume_barriere()` (avant et après le superbloc) sont exécutés mais leur booléen est ignoré ; ne pas annoncer un commit durable si la vidange n'a pas été confirmée. #397 reprend de #390 le contrôle des deux résultats et invalide le cache en cas d'échec ; ce changement n'est pas fusionné. Les preuves de coupure TCG sont historiques et ne démontrent pas la tenue électrique du NVMe physique. Cette analyse concerne `/persist`, pas une généralisation à la chaîne de boot A/B.

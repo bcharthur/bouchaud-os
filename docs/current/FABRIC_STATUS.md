@@ -1,6 +1,6 @@
 # Consolidation Fabric au 4 décembre 2026
 
-Le terme Fabric désigne ici un chantier avec des invariants et des bancs identifiés. Le code publié est `9549e5f1`. La branche d’intégration est `25f7fae2` (#397). Elle rassemble les anciennes PR GPU, Storage, Console et CI/CD, dont les rapports conservent leur valeur pour les arbres testés. Aucun des six chantiers n’a une clôture produit complète. [Registre des dépendances et des checks](PR_EVIDENCE_REGISTER.md)
+Le terme Fabric désigne ici un chantier avec des invariants et des bancs identifiés. Le code publié est `9549e5f1`. La branche d’intégration est `25f7fae2` (#397). Elle rassemble les anciennes PR GPU, Storage, Console et CI/CD, dont les rapports conservent leur valeur pour les arbres testés. Aucun des six chantiers n’a une clôture produit complète.
 
 | Fabric et objectif | Sur main | En revue ou en essai |
 |---|---|---|
