@@ -236,6 +236,16 @@ static void dessine_dialogue(int W, int H)
     bouton(x + l - 270, y + 178, 110, "Annuler", AT_NORMAL, Z_ANNULER, cible.numero);
 }
 
+/* Chaque controleur numerote ses ports a partir de 1 : une lettre les distingue
+ * des que la machine en a plusieurs. */
+static const char *nom_port(int ctl, int num)
+{
+    static char s[16];
+    if (n_ports && ports[n_ports - 1].ctl > 0) snprintf(s, sizeof s, "%c%d", 'A' + ctl % 26, num);
+    else snprintf(s, sizeof s, "%d", num);
+    return s;
+}
+
 static int ligne_appareil(int x, int y, int l, const struct appareil *a)
 {
     const struct at_toile *t = cg_toile();
@@ -246,8 +256,8 @@ static int ligne_appareil(int x, int y, int l, const struct appareil *a)
     if (a->octets) { taille(v, sizeof v, a->octets); snprintf(s, sizeof s, "%s · %s", libelle(a->genre), v); }
     else snprintf(s, sizeof s, "%s · %s", libelle(a->genre), a->id);
     at_ecrit_court(t, &cg_p12, x + retrait + 44, y + 23, s, AT_DOUCE, 0, x + l - 190);
-    if (a->profondeur) snprintf(s, sizeof s, "via le port %d", a->port);
-    else snprintf(s, sizeof s, "Port %d", a->port);
+    if (a->profondeur) snprintf(s, sizeof s, "via le port %s", nom_port(a->ctl, a->port));
+    else snprintf(s, sizeof s, "Port %s", nom_port(a->ctl, a->port));
     cg_texte_droite(&cg_p13, x + l, y + 5, s, AT_ENCRE, 0);
     cg_texte_droite(&cg_p12, x + l, y + 23, a->debit, AT_DOUCE, 0);
     return 44;
@@ -286,7 +296,7 @@ static void dessine(uint32_t l, uint32_t h)
         if (ports[i].occupe) continue;
         if (px + 108 > x + L) { px = x; y += 34; }
         at_pave(cg_toile(), px, y, 108, 28, 8, AT_VOILE, 18);
-        snprintf(s, sizeof s, "Port %d · USB %d", ports[i].num, ports[i].usb3 ? 3 : 2);
+        snprintf(s, sizeof s, "Port %s · USB %d", nom_port(ports[i].ctl, ports[i].num), ports[i].usb3 ? 3 : 2);
         cg_texte(&cg_p12, px + 10, y + 7, s, AT_DOUCE, 0, px + 104);
         px += 116;
     }
