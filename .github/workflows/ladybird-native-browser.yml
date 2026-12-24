@@ -1696,9 +1696,8 @@ jobs:
     name: ladybird / perf (bilan avant/apres)
     needs: [dedoublonne, perf-surface]
     # Le palier artefact ne joue aucune mesure. En qualification, une
-    # matrice en échec produit toujours son verdict de bilan ; sautée, elle n'a rien à
-    # résumer et le bilan l'est aussi.
-    if: ${{ !cancelled() && needs.dedoublonne.outputs.reutilise != 'true' && inputs.palier != 'artefact' && needs.perf-surface.result != 'skipped' }}
+    # matrice en échec produit toujours son verdict de bilan.
+    if: ${{ !cancelled() && needs.dedoublonne.outputs.reutilise != 'true' && inputs.palier != 'artefact' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
