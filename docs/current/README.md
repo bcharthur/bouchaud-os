@@ -35,4 +35,4 @@ Niveaux de preuve distincts : STATIC, HOST, TCG, KVM, WHPX, PHYSICAL. Un workflo
 
 ## Concordance avec les sources
 
-[CODE_DOC_CONCORDANCE.md](CODE_DOC_CONCORDANCE.md) : vérifications statiques ciblées, écarts corrigés, limites de preuve et points restant à auditer. `status.json.current_observation` consigne le dernier main effectivement observé.
+[CODE_DOC_CONCORDANCE.md](CODE_DOC_CONCORDANCE.md) : vérifications statiques ciblées, écarts corrigés, limites de preuve et points restant à auditer. `status.json` consigne le dernier main effectivement observé.

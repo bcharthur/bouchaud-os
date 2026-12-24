@@ -1,69 +1,50 @@
-# Limites connues au 22 décembre 2026
+# Limites connues au 24 décembre 2026
+
+Une anomalie dont la cause n'est pas prouvée reste ici avec sa signature, même si elle ne s'est pas reproduite. Une nouvelle occurrence rouvre l'issue citée.
+
+## Ce qui manque
 
 | Domaine | Limite |
 |---|---|
-| Son | Entendu sur la prise jack du Trigkey le 11 décembre (`1246a866`). Aucun son en HDMI (écran sans haut-parleurs probable). |
-| Wi-Fi | Pas de saisie du mot de passe à l'écran : le réseau se configure depuis le laboratoire. |
+| Récupération | Retour arrière et coupure de courant jamais rejoués sur le SSD installé : `NOT_RUN`. |
+| Endurance | 24 h avec bureau, navigateur et application 3D ; 50 démarrages de suite : `NOT_RUN`. |
+| Permissions | Pas de permission par application. |
+| Périphériques USB | FAT32 seulement ; 12 000 éléments au plus par clé, lecture seule au-delà ; un fichier modifié est repris en mémoire en entier. Notification du clavier et de la souris : prouvée sous KVM, `NOT_RUN` sur le Trigkey. |
+| 3D | OpenGL en fenêtre seulement. Vulkan, suites publiques de tests et affichage sans relecture : `NOT_RUN`. Aucun quota de mémoire vidéo par application. |
+| Son | Entendu sur la prise jack. Rien en HDMI (écran sans haut-parleurs probable). |
+| Wi-Fi | Réglable à l'écran ; la connexion avec le bon mot de passe depuis cette page est `NOT_RUN` sur le Trigkey. |
 | Bluetooth | Recherche seulement, aucun appairage qualifié. |
-| Souris | Parfois non détectée au démarrage. |
-| Navigateur | Pages lourdes : rendus de 60 à 90 ms sur YouTube, les vignettes arrivent en retard pendant un défilement rapide, et une descente rapide atteint le bas avant que la suite soit prête (arrêt de 1 à 2 s). Une page YouTube est restée à l'ébauche une fois (script illisible) ; cause probable corrigée (#466), pas démontrée. |
-| Réglages | La plupart des pages sont en lecture seule ; la recherche et plusieurs boutons du centre de contrôle sont sans effet. |
-| Widgets | Météo et soleil non affichés (pas de source de données). |
-| Récupération | Retour arrière et coupure de courant non rejoués depuis l'installation sur SSD. Plus de clé USB de secours. |
-| Matériel | Pas de moteur 3D AMD (copies SDMA seulement), de capteurs ni de gestion d'énergie. |
-| Affichage | Le moteur AMD ne fait que copier : dessin et calcul restent au processeur, le répartiteur ne peut pas les lui confier. Couper le Trigkey dans la première minute laisse le démarrage suivant à 60 Hz. Une page dont le script calcule plus de 150 ms d'affilée est servie comme un calcul pendant ce temps. |
-| CI navigateur | Un essai sur seize du « piège du Compositor » (`http-7`, PR #461) : le clic injecté reste sans effet, le son ne part pas. Le journal ne trace pas la réception du clic ; cause non établie. |
-| Stockage | Pas de système de fichiers disque généraliste. |
+| Réglages | Plusieurs pages sont en lecture seule. |
+| Terminal | Ne lance pas de programme externe en attendant sa fin depuis le bureau. |
+| Navigateur | Pages lourdes : rendus de 60 à 90 ms sur YouTube, creux d'environ 3 s à l'entrée en plein écran. TF1 et SoundCloud ne lisent pas. |
+| Matériel | Pas de capteurs ni de gestion d'énergie. |
+| Stockage | Pas de système de fichiers disque généraliste ; `/persist` tient en zones. |
 
-## Archive des anomalies et limites de novembre
+## Anomalies ouvertes, cause non prouvée
 
-Les constats ci-dessous décrivent leurs SHA d’origine. La configuration de protection, la présence du laboratoire et l’anti-retour ont évolué depuis ce relevé.
-
-## Anomalies ouvertes, non attribuées
-
-- **#283 — Navigateur, démarrage à froid figé (~20 min) après le fork des rendus.**
-  `LADYBIRD_FUNCTIONAL_SMOKE fail raison=jalons manquants=7`, 2 démarrages sur
-  96 (épreuve « piège du Compositor »), sur `main` ET sur la branche candidate.
-  Cause non établie (piste : ordonnancement / réveil perdu après fork-exec).
-  Deux formes vues le 14/11 sur #319 à `2e61a6b` (même famille que #309) :
-  (a) piège du Compositor, 1/16 : tous les fils IPC des six processus en
-  `poll(-1)` sur la même file depuis la même seconde, aucun verrou tenu, CPU au
-  repos ; (b) `perf apres-double` (`batterie_workers`) : juste après le
-  fork-exec d'un WebWorker, les quatre CPU gardent la même tâche 20 min, le
-  CPU 0 (`services-metrics`) tourne sur un verrou, le CPU 2 (le WebWorker) est
-  dans une faute de page du chargeur (site 212), comme sur #309. La ligne de
-  l'IRQ ne disait ni le propriétaire ni le site d'attente ; elle les dit
-  désormais (`BOUCHAUD_SOUFFRANCE_PROPRIETAIRE_V1`, éprouvé par
-  `tools/ci/run_souffrance_verrou.sh`).
-- **#288 — Banc de coupure : faux `INVENTION` possible.** Une occurrence sur
-  ~180 coupures ; mécanisme probable (acquittements encore dans l'anneau de la
-  console asynchrone, tolérance du juge +1) lu dans le code, non prouvé par une
-  trace. Seuil non modifié.
-
-| Anomalie | Vue | État |
+| Anomalie | Signature | Dernière vue |
 |---|---|---|
-| Piège du Compositor : `LADYBIRD_FUNCTIONAL_SMOKE fail raison=batterie_workers` | #317 à ffbac53, 1 démarrage sur 16 (job 132142302061, bras `blob`, essai 8) ; 16/16 à la relance | Aucune faute Compositor. `HOST_SMOKE_OK` atteint, puis le 3e worker (`blob_3`) charge son script sans réponse visible dans l'extrait. Rappelle #283 (blocage après le fork d'un rendu), signature différente (`batterie_workers` contre `jalons manquants=7`). Noyau identique à `main` en SMP4. **Non attribuée.** |
-| `ab-rollback (recovery-requise, nvme)` : `R!(rollback_refus,)` | `main@4ad26da` (job 132192831575, Native IPC Runtime) ; vert a la relance | `raison` et `etat` passent ; la commande `rollback --confirme`, envoyee par la socket de la console serie, ne recoit pas `BOUCHAUD_RECOVERY_ROLLBACK_REFUS` en 60 s. Le noyau est identique a celui des runs verts (SMP2). Piste non prouvee : caractere perdu sur la console serie. **Non attribuee.** |
-| `swaps_non_recoltes` : endurance Navigateur 20 min sous KVM (diagnostic), « chaque onglet enfant a change de WebContent » en échec | `main@ab8409f` (job 131609458523), puis #314 à deb5028 (job 131895658456), puis `main@88aabe3` (job 131953908822), même signature (`PROCESS_SWAPS_PREUVE ECHEC etat final incoherent`) | Le reste est vert : 239 cycles sur 239, aucune panique, aucune faute, un seul Compositor. Mécanisme proche de #311 (un parent qui ne récolte pas un enfant), **non prouvé** ; non rattaché. **Rétréci le 17/11** (job 134266658280, run 44145206819 tentative 1) : après FIN, `views` passe de 3 à 2 puis reste à 2, `closed=79/80`, `new_live=1`. Or `views` ne baisse que si le MOTEUR envoie `on_close` (`BrowserWindow::retire_vue`, qui journalise `[LB:TAB] ferme`) : la vue d'un onglet sans `on_close` reste même si son processus est récolté. Le défaut est donc en amont de la récolte : la fermeture de l'onglet (par l'enfant `window.close()` à 3 s, ou par l'ouvreur au FIN pendant le changement de processus) n'atteint pas le navigateur. `c22_endurance_causality.py` imprime désormais au journal du job la chronologie de chaque onglet resté ouvert (`C22_ONGLET_RESTANT` : relais vu, enfant chargé, GET de la fixture, lignes de l'onglet et de son WebContent), l'artefact n'étant pas toujours lisible. Vert sur `main@39b08e1`, `main@35aa30e` et l'arbre de #314 à b0a354d (identique à `main@88aabe3`) : 2 échecs sur 3 depuis le changement CR3 contre 1 sur 5 avant, échantillon trop petit pour conclure, hausse de fréquence non exclue. |
-| Panique SMP4 « correctif » du banc de comptabilité | une fois sur 41 démarrages locaux | 36 démarrages isolés sans panique ; le banc publie désormais le site et le message |
-| #264 panique SMP4 de passation pendant le soak de 20 min | soak `reliability-v3`, intermittente | **Attribuée le 10/11** : `switch_to` publiait la passation (`SWITCH_PENDING`) avec IF ouvert ; une IRQ de l'horloge entre cette publication et `switching_out` terminait une passation à moitié publiée, ou publiait la tâche sortante depuis sa propre pile. Correctif : passation publiée et terminée IF coupé, assertion dans `prepare_switch_handoff`, test structurel + 4 mutations (`tools/smp/test_passation_if_coupe.rs`). Soak SMP4 TCG local 9/9. **Close seulement après le soak hébergé de 20 min (`reliability-v3`, QEMU TCG `-cpu max`, SMP4) vert au SHA final.**<br>**Récidive le 12/11** (piège du Compositor, 3fd7ada, cpu=3, juste après un fork ; `tid=100`, la tâche SORTANTE) : #285 coupait IF dans `switch_to`, mais `kernel_task_trampoline` et `idle_bsp_trampoline` (pile initiale RFLAGS=0x202), ainsi que l'entrée de `schedule()`, terminaient une passation **interruptions ouvertes**. Une IRQ de quantum entre la lecture de `SWITCH_PENDING` et le contrôle de `switching_out` terminait la même passation dans `preempt_from_irq`. Correctif : `complete_switch_handoff` atomique vis-à-vis des IRQ (`without_interrupts`), garde `debug_assert` ; règle structurelle + 2 mutations (`tools/smp/test_passation_if_coupe.rs`). #264 rouverte jusqu'à sa qualification. |
-| `ab-rollback (ota-reseau, nvme)` : `partie_5_non_reprise` | #319 à 24a1419 (job 132252775893), 1 fois ; vert sur c1c32ca, **noyau identique** (24a1419 ne change qu'un script Python), et sur `main@4ad26da` et `main@7a87dd4` | Démarrage 1 : coupure volontaire du lien après la partie 3 (`set_link e0 off`), rétablissement 20 s plus tard. Puis **sept minutes** de `connect` en échec vers 10.0.2.2 (`Connection refused`). Le noyau rend `ECONNREFUSED` pour tout échec de `TcpConn::connect`, pas seulement sur RST. Le serveur de l'hôte était vivant : au démarrage 2, le même port répond. On ignore si l'invité a revu le lien : le diagnostic du banc ne recopiait aucune ligne réseau. Il les recopie désormais (`BOUCHAUD_NET_LIEN`, `NET_RECONFIGURE`, `NET_ARP_ECHEC`, `[NET-LIEN]`). **Non attribuée** ; un lien avec #319 (sommeil et signaux) n'est pas exclu. |
-| Connexion de l'invité vers l'hôte qui n'aboutit pas (réseau utilisateur QEMU) | (1) `ab-rollback (ota-reseau)` à 24a1419 (#319) : sept minutes de `connect` en échec après rétablissement du lien ; (2) `ladybird / sites reels`, contrôle de confiance HTTPS à 8aed50d (#320, **sans le code de #319**) : `ca_inconnue` en `code=28 (Timeout)` au lieu de `code=60`, aucune requête servie, vert à la relance unique | Même famille dans deux bancs différents, sur deux branches, dont une sans #319 : indice (pas preuve) que l'anomalie `ota-reseau` de #319 n'en vient pas. Serveurs de l'hôte prêts (`PRET`) et vivants (le port répond ensuite). Le diagnostic d'ab-rollback recopie désormais l'état réseau de l'invité. **Non attribuée.** |
-| `primitives / probes` : `CONSOLE_PANIQUE_ECHEC rafale incomplete ou desordonnee : 1999/2000, manquants [1761]` | #320 à 75fc27b (job 132307918363), 1 fois ; vert sur a2ae728, au **noyau identique**, et sur une vingtaine de passages, `main@c6c3eea` compris | Une ligne perdue sur les 2 000 de la rafale de console en panique. #320 ne touche ni à la console ni au chemin de panique. **Non attribuée.** |
-| `python -c` : le code de sortie du script n'atteint pas le shell (`raise SystemExit(42)` rend `statut=0`) | 13/11, en autorun, avec l'interpréteur embarqué (ancien noyau) comme lu sur le disque | Préexistant, non attribué ; sans effet sur le calcul (`python-selftest` vérifie le résultat). |
+| Réveil interactif tardif | `n'aggrave pas le pire cas` : 6 187 µs contre 4 238, 1 passage sur 20 en KVM SMP8 ; rare aussi en SMP2. Il faut un Linux natif d'au moins 8 cœurs pour écarter l'hôte. | 24/12 |
+| P13 SMP1 strict | `NON_QUALIFIANT` : le banc ne réunit pas assez de mesures admissibles. | `d1fee261` |
+| Mémoire du Compositor (C22 6×6) | `image=Compositor … verdict=croissance`, +2,3 Mio entre les deux derniers repères ; WebContent reste borné. | #539, #543 |
+| Mémoire de Ladybird en usage réel | 2,67 Go relevés sur le Trigkey après une longue session. | 23/12 |
+| Souris absente au démarrage | non détectée, revient en la rebranchant. | décembre |
+| Fil épinglé derrière un cœur muet (#293) | `REVEIL_COEUR_MUET_ECHEC`, écart de 1 413 ms, environ 1 sur 60 en KVM SMP2. 24 ms au pire à `d1fee261`. | 11/11 |
+| Démarrage à froid du navigateur figé (#283) | `jalons manquants=7` après le fork des rendus. | 14/11 |
+| Battements manqués pendant une mise à jour (#303) | `updated_battements_manques` | 12/11 |
+| Onglet resté ouvert | `PROCESS_SWAPS_PREUVE ECHEC`, `closed=79/80` : `on_close` n'atteint pas le navigateur. | 17/11 |
+| Réseau utilisateur QEMU | l'invité n'arrive plus à joindre l'hôte (`partie_5_non_reprise`, `code=28`). | novembre |
+| Banc de coupure (#288) | faux `INVENTION` possible, 1 sur environ 180 coupures. | novembre |
+| `python -c` | `raise SystemExit(42)` rend `statut=0` au shell. | novembre |
 
-Une anomalie non attribuée n'est ni effacée ni requalifiée en problème d'infrastructure sans preuve. Si elle réapparaît sur une PR, celle-ci n'est pas prête à fusionner tant que l'anomalie n'est pas classée ([STATUS_CURRENT.md](STATUS_CURRENT.md)).
+## Causes établies, correctif à décider
 
-## Anomalies attribuées (cause établie, correctif à décider)
+| Anomalie | Cause | Décision attendue |
+|---|---|---|
+| Mise à jour depuis une clé USB lente : commit refusé (`USB_AB_COMMIT_REFUSE_HOTE_LENT`) | deux échéances USB de 60 ms de suite quand l'hôte est chargé. Refus **sûr** : le démarrage suivant confirme. | allonger l'échéance ou changer la politique de confirmation |
+| `terminated_without_peer_closed` | une tâche tuée pendant `waitset_wait` garde son canal 20 ms au plus. Service relancé en 0,1 s. | référence faible pendant le sommeil |
+| Pile et slot d'une tâche tuée (#385) | rendus au recyclage du registre, pas tout de suite. Coût borné. | optimisation, non prioritaire |
+| Journal inondé par mGBA | chaque accès refusé écrit une ligne `SECURITY-DENY`. | regrouper les refus répétés |
+| Couper le Trigkey dans la première minute | le démarrage suivant reste à 60 Hz : c'est le garde-fou de l'affichage. | voulu |
 
-| Anomalie | Vue | Cause établie | État |
-|---|---|---|---|
-| `serviced` : `INVARIANT_VIOLATION terminated_without_peer_closed` | Trigkey, `d1c0eefc`, 1 fois, `graphismed` tué par le laboratoire (`process-kill`) | Lue dans le code : une tâche tuée pendant `waitset_wait` garde son groupe d'attente, donc son canal, jusqu'à sa prochaine tranche (20 ms au plus) ; `TERMINATED` est publié avant. Antérieur à `graphismed`, commun à tous les services. | Ouvert. Le service est relancé (0,1 s). Piste : ne garder qu'une référence faible pendant le sommeil. |
-| WHPX (Windows) : `WHPX: Unexpected VP exit code 4`, aucun journal noyau, avec `run.ps1 -Accel whpx` | Windows, QEMU 11.0.50, Ryzen 7 7800X3D, `main@88aabe3` ; démarre sans `-cpu max` (SMP1) | `run.ps1` passait `-cpu max` sous WHPX. Ce QEMU active alors des fonctions que l'hôte n'a pas, dont MPX et APX ensemble (avertissements `conflicts with APX/MPX`). Le processeur virtuel s'arrête en erreur irrécupérable (raison de sortie 4) et QEMU met la VM en pause. Le CPUID vu par l'invité n'est **pas** seulement celui du modèle QEMU : sous WHPX sur cette machine, la ligne `BOUCHAUD_CPU_ISA` montre la signature `MicrosoftHv` et l'AVX/AVX2/AVX-512F de l'hôte, absents de `qemu64` (seules certaines feuilles passent par QEMU). | **Corrigé** (`BOUCHAUD_WHPX_CPU_V1`) : sous WHPX, `qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt` (aucun MPX, APX ni état XSAVE) ; TCG garde `max`. Plus aucun repli TCG silencieux. Journaux série et QEMU conservés dans `target\journaux-qemu`. Le noyau publie `BOUCHAUD_CPU_ISA`, et un démarrage dont la signature est `TCGTCGTCGTCG` n'est jamais annoncé comme WHPX. **Windows, 13/11, `main@7a87dd4`** (journaux de l'utilisateur) : `run.ps1 -Doom -Accel whpx -CpuCount 2 -RamMiB 8192 -Surface simple`, deux démarrages : accélérateur réel matériel (`MicrosoftHv`), `sse41=1 mpx=0 apxf=0`, 2 CPU découverts par la MADT et en ligne, bureau (4,3 et 4,5 s), Navigateur (première trame, pages HTTPS servies), aucune panique, aucun SIGILL, extinction propre. **NOT_RUN** : WHPX SMP1 et SMP4, DOOM lancé, refus TLS sous WHPX. `Mesure-Acceleration.ps1` y a échoué (journal série lu pendant que QEMU l'écrit, QEMU laissé orphelin qui verrouille ensuite le bootimage) : **corrigé** (lecture partagée, QEMU arrêté dans un `finally`, test exécuté sous Windows PowerShell 5.1). Puis 15 essais `ok=False` : le banc exigeait la première trame d'un Navigateur jamais lancé (faux rouge). Qualifications A (SMP) et B (Navigateur, lancement automatique sur une copie de banc) **séparées** ; détail dans [PERF_LADYBIRD.md](PERF_LADYBIRD.md). |
-| `SIGCHLD_MULTIFIL_ECHEC`, cas `boucle` (#311) | `main@992e67e1`, `main@b3d4077`, #317 a ffbac53 (TCG) | Un SIGCHLD adresse au PROCESSUS etait pris par un fil secondaire alors que le fil principal allait le prendre ; le gestionnaire LibCore (`EventLoopManagerUnix::handle_signal`) l'ignore hors du fil de la boucle : signal perdu, reveil seulement par l'alarme de 10 s. Mesure (sigchld-multifil-probe, 30 passages TCG SMP4, releve au point de decision) : 6 vols -- 4 avec le principal `Ready` EN COURS d'appel systeme mais `in_kernel` (instantane du dernier repli de tranche) a faux, 2 avec le principal dans un sommeil SIGNALABLE non reconnu. | **Corrige** (`BOUCHAUD_SIGNAL_FIL_PRINCIPAL_V2`) : indicateur temps reel `en_appel_systeme`, attentes signalables marquees (`poll`, `select`, `epoll_wait`, sommeil, attente native), signal reserve 20 ms a un principal en mode utilisateur. Meme banc : 0 vol sur 30 passages. Reste a qualifier en CI ; non declare clos sur une relance verte. |
-| `ladybird / bureau ring 3` : « Navigateur : 0 trame(s) composée(s) » | `main@35aa30e` (job 131855945127) ; vert sur le même arbre à 2ef787d | À la relance du client de la fenêtre 1, composited remettait le compteur de trames à zéro mais gardait l'**ancien** pid jusqu'au pompage suivant. Un relevé publié entre les deux écrivait `pid=17 trames=0`, et le banc lit la dernière ligne du pid. | **Corrigé** dans #314 (`f->pid = 0` à la relance). |
-| `test_temoin_original_modifie_refuse` (smoke Trigkey) rouge une fois sur 256 | #314 à 345ee16 (job 131830733305) | Le faux QEMU écrivait `X` à l'octet 8192 d'une image **aléatoire** : si l'octet valait déjà `X`, l'original restait inchangé. Reproduit de façon déterministe. | **Corrigé** dans #314 (octet `XOR 0xFF`). |
-| `USB_AB_COMMIT_REFUSE_HOTE_LENT` : `ab-rollback (sante \| sans-vidange \| seconde-cle, usb)` rend `B- B+` (ou `A-`) au lieu de `B+ B=` | CI, depuis l'ajout des scénarios sur clé (#246) : environ 5 passages USB sur 11 le 2026-11-04 ; jamais sur NVMe | Sur la clé émulée, deux échéances CSW consécutives (`bot-csw-echeance`, budget runtime BOT de 60 ms, antérieur à #246) malgré la reprise et le rejeu unique : la lecture de la META ou la relecture après écriture échoue, et le noyau **refuse le commit** (`SERVICED_UPDATE_STATE rc=-13`, `UPDATE_SANTE_REFUS raison=relecture`). Reproduit en local 2 fois sur 3 sous contention CPU de l'hôte, 0 sur 3 sans, même arbre que `main`. | Comportement **sûr** : aucun faux commit, le démarrage suivant committe. Le correctif touche soit le seuil BOT, soit la politique de commit de `serviced` (Atomic A/B) : décision humaine. En attendant, une relance unique, et toute autre signature reste rouge. |
-| `#247` comptabilité SMP2 `COMPTA_INJECTION_NON_QUALIFIANT` | P13 de #247 (run 41809544156), reproduit en local à chaque passage | **Manque de fenêtres**, pas une violation : bras correctif 0 à 3 fenêtres avec la précharge de police, 13, 16 et 18 sans (même noyau, appel neutralisé), `main` 8 à 27 ; zéro chevauchement partout. Le mécanisme exact (la précharge se termine vers 3,3 s) reste à établir. | #247 non fusionnable ; le banc n'est pas modifié. |
-| `#245` et `#247` scanout virtio `SCANOUT_VIVANT_ECHEC pixels_changes=0` | P13 de #245 et #247 | Le banc regardait les secondes de l'ancienne horloge ; la barre Atelier n'en affiche plus. Le framebuffer n'est pas figé. | **Corrigé sur `main`** par #242 (`BOUCHAUD_SCANOUT_VIVANT_POINTEUR_V1`, avec témoin négatif VM arrêtée). #245 et #247 l'obtiendront en intégrant `main`. |
-| `#247` console série (étape 21) | P13 de #247 (run 41809544156) | Non reproduit : les deux variantes TCG passent en local sur le même noyau ; les variantes KVM ne peuvent pas tourner ici. | Non attribué ; à relire au prochain P13 de #247. |
+Les anomalies corrigées ne sont plus listées ; leur analyse est dans l'historique Git de ce fichier.

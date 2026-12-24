@@ -20,7 +20,7 @@ Bouchaud OS démarre avec son propre noyau Rust, son ordonnanceur et ses pilotes
 
 ## À quoi ça ressemble
 
-> Captures du 22 décembre 2026, prises sur le Trigkey en 1920×1080, sans retouche.
+> Captures des 22 et 24 décembre 2026, prises sur le Trigkey en 1920×1080, sans retouche.
 
 <table>
 <tr>
@@ -36,6 +36,10 @@ Bouchaud OS démarre avec son propre noyau Rust, son ordonnanceur et ses pilotes
 <td><img src="docs/current/captures/2026-12-22/fichiers.png" alt="Explorateur de fichiers"><br><sub><b>Fichiers</b> : copier, coller, renommer, corbeille.</sub></td>
 </tr>
 <tr>
+<td><img src="docs/current/captures/2026-12-24/nautile.png" alt="Accueil du navigateur Nautile"><br><sub><b>Nautile</b> : l'accueil du navigateur.</sub></td>
+<td><img src="docs/current/captures/2026-12-24/usb.png" alt="Gestionnaire des périphériques USB"><br><sub><b>Périphériques USB</b> : les ports, ce qui est branché, les clés.</sub></td>
+</tr>
+<tr>
 <td><img src="docs/current/captures/2026-12-22/osi.png" alt="Tableau OSI"><br><sub><b>Tableau OSI</b> : le système couche par couche, en direct.</sub></td>
 <td><img src="docs/current/captures/2026-12-22/doom.png" alt="DOOM avec les niveaux Freedoom"><br><sub><b>DOOM</b> : avec les niveaux libres Freedoom.</sub></td>
 </tr>
@@ -46,17 +50,21 @@ Bouchaud OS démarre avec son propre noyau Rust, son ordonnanceur et ses pilotes
 | Fonction | État | Vérifié sur |
 |---|---|---|
 | Démarrage sur SSD, mise à jour A/B à distance | ✅ | Machine réelle |
+| Clés USB : branchement annoncé, ouvrir, écrire, éjecter, formater | ✅ FAT32 | Machine réelle |
 | Retour arrière après une mise à jour cassée | ⚠️ pas rejoué sur SSD | Émulateur |
 | Bureau, fenêtres, dock, clavier, souris | ✅ | Machine réelle |
+| Notes, Fichiers, Terminal qui comprend le français | ✅ | Machine réelle |
+| Applications Linux et Windows téléchargées | ⚠️ selon l'application | Machine réelle |
 | RustRover, terminal, `cargo check` sur 16 cœurs | ✅ image de laboratoire | Machine réelle |
 | Ethernet, HTTPS, navigateur Nautile (moteur Ladybird) | ✅ | Machine réelle |
-| Wi-Fi WPA2 | ⚠️ en ligne de commande | Machine réelle |
+| Wi-Fi WPA2 | ⚠️ connexion prouvée depuis le laboratoire, pas encore depuis les Réglages | Machine réelle |
 | Bluetooth | ⚠️ recherche seule, pas d'appairage | Machine réelle |
 | Vidéo YouTube | ✅ 60 à 78 images/s | Machine réelle |
 | Son | ⚠️ entendu sur la prise jack, pas en HDMI | Machine réelle |
 | Écran en 1080p à 100 Hz natifs | ✅ automatique au démarrage | Machine réelle |
 | Copies du bureau par le GPU AMD | ✅ automatiques si l'image contient le microcode AMD, sinon par le processeur | Machine réelle |
-| Dessin 3D par le GPU, capteurs | ❌ | — |
+| 3D OpenGL par le GPU AMD, en fenêtre | ⚠️ endurance non jouée, pas de Vulkan | Machine réelle |
+| Capteurs, gestion d'énergie | ❌ | — |
 
 ## Construire et démarrer
 
@@ -82,10 +90,11 @@ Profil Performance, GPU, DOOM, UEFI : [guide de construction](docs/current/CONST
 |---|---|
 | Gardes du dépôt | `for g in tools/verifie-*.py; do python3 $g; done` |
 | Émulateur | `tools/ci/run_*.sh` |
-| CI, obligatoire pour fusionner | `fast-gate`, `integration-gate`, `reliability-gate`, `non-regression-gate` |
+| CI, sur chaque PR | `fast-gate`, `integration-gate`, `reliability-gate`, `non-regression-gate` |
+| Campagne complète, avant publication | étiquette `ci-fabric/FULL/<sha>/main` |
 | Machine réelle | `tools/lab/bplab.py deployer <commit>` ([guide](docs/current/PHYSICAL_LAB.md)) |
 
-Un résultat vaut pour un commit et un niveau précis. [Politique CI](docs/current/CI_AND_PROOFS.md)
+Aucune version stable n'est publiée à ce jour : [ce qui reste à prouver](docs/current/STATUS_CURRENT.md#où-en-est-la-stabilisation). Un résultat vaut pour un commit et un niveau précis. [Politique CI](docs/current/CI_AND_PROOFS.md)
 
 ## En savoir plus
 
@@ -96,6 +105,7 @@ Un résultat vaut pour un commit et un niveau précis. [Politique CI](docs/curre
 Le code de Bouchaud OS est publié sous **double licence MIT ou Apache-2.0**, au choix ([`LICENSE`](LICENSE), [`LICENSE-MIT`](LICENSE-MIT), [`LICENSE-APACHE`](LICENSE-APACHE)). Cette licence ne s'applique pas aux composants tiers, qui gardent la leur :
 
 - **Ladybird** (BSD 2-Clause), épinglé et patché, ainsi que ses dépendances (ICU, OpenSSL, Skia, HarfBuzz, FreeType…) : voir [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) et [`THIRD_PARTY_LICENSES/`](THIRD_PARTY_LICENSES/).
+- **DOOM**, **frame-rust** (GPL-3.0, fond du bureau) et **VirtualGL** (wxWindows, image de laboratoire) : programmes séparés du noyau. Ce que la diffusion d'une image oblige à fournir est listé dans [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 - **Crates Rust** du noyau (fontdue, smoltcp, wasmi, hashbrown, x86_64…) : licences permissives, recensées dans les notices.
 - **Polices DejaVu** : licence Bitstream Vera / DejaVu.
 - **Atelier** :
