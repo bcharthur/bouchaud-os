@@ -10,6 +10,7 @@ le disque et une cle que le micrologiciel PREFERE (`bootindex=0`). Le second
 doit rester sur le disque. Le TEMOIN rejoue la meme chose sans l'etage : il doit
 demarrer sur la cle, sinon le banc ne prouve rien. Niveau : QEMU.
 """
+import os
 import re
 import shutil
 import subprocess
@@ -27,7 +28,6 @@ def fait(*args, **k):
 
 
 def etage(suite: Path, sortie: Path) -> Path:
-    import os
     fait("cargo", "build", "-q", "--release", "--manifest-path", RACINE / "tools/reference/uefi-preboot-probe/Cargo.toml",
          "--target", "x86_64-unknown-uefi", "--features", "etage-disque", "--bin", "bouchaud-etage-disque",
          "--target-dir", sortie / "etage", cwd=RACINE, env=dict(os.environ, BOUCHAUD_SUITE=str(suite)))
@@ -40,12 +40,12 @@ def demarre(d: Path, nom: str, avec_cle: bool) -> str:
            "-drive", f"if=pflash,format=raw,readonly=on,file={OVMF[0]}", "-drive", f"if=pflash,format=raw,file={d / 'vars.fd'}",
            "-drive", f"if=none,id=d,format=raw,file={d / 'disque.img'}", "-device", "nvme,serial=banc,drive=d,bootindex=1",
            "-serial", f"file:{log}"]
-    if Path("/dev/kvm").exists():
+    if os.access("/dev/kvm", os.R_OK | os.W_OK) and not os.environ.get("BANC_TCG"):
         cmd += ["-enable-kvm", "-cpu", "host"]
     if avec_cle:
         cmd += ["-device", "qemu-xhci", "-drive", f"if=none,id=c,format=raw,file={d.parent / 'cle.img'}",
                 "-device", "usb-storage,drive=c,removable=on,bootindex=0"]
-    q = subprocess.Popen(cmd, stderr=subprocess.DEVNULL)
+    q = subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True)
     fin, vu = time.time() + 300, "rien"
     while time.time() < fin and vu == "rien" and q.poll() is None:
         time.sleep(0.5)
@@ -56,6 +56,8 @@ def demarre(d: Path, nom: str, avec_cle: bool) -> str:
         elif DISQUE in t and re.search(r"BOUCHAUD_BOOT_POINT|\[kernel\]", t):
             vu = "disque"
     time.sleep(1)
+    if q.poll() is not None:
+        print(f"{nom} : QEMU s'est arrete ({q.returncode}) {q.stderr.read()[:400]}")
     q.kill()
     q.wait()
     return vu
