@@ -28,7 +28,7 @@ Connexion Wi-Fi depuis les Réglages avec le bon mot de passe, 24 h avec une app
 | Quatre contrôles verts sur un même SHA | voir [`main`](https://github.com/bcharthur/bouchaud-os/commits/main) | la fusion groupée #550 a été faite hors contrôles, sur décision d'Arthur |
 | P13 strict complet | FAIL | `d1fee261` : SMP1 `NON_QUALIFIANT` ; SMP8 local 19/20 |
 | Anomalies classées | PASS | [limites connues](KNOWN_LIMITATIONS.md) |
-| 50 démarrages, 24 h avec 3D | NOT_RUN | |
+| 50 démarrages, 24 h avec 3D | NOT_RUN | série arrêtée à 10 sur 10 (PHYSICAL, `e9cb63cf2f4f`, 40 s au plus) |
 | A/B, retour arrière, coupure sur SSD | partiel | A/B joué ; retour arrière et coupure `NOT_RUN` |
 
 ## Affichage, mesuré le 22 décembre

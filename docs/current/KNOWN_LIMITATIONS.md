@@ -7,7 +7,7 @@ Une anomalie dont la cause n'est pas prouvée reste ici avec sa signature, même
 | Domaine | Limite |
 |---|---|
 | Récupération | Retour arrière et coupure de courant jamais rejoués sur le SSD installé : `NOT_RUN`. |
-| Endurance | 24 h avec bureau, navigateur et application 3D ; 50 démarrages de suite : `NOT_RUN`. |
+| Endurance | 24 h avec bureau, navigateur et application 3D ; 50 démarrages de suite : `NOT_RUN` (série arrêtée à la main à 10 sur 10). |
 | Permissions | Pas de permission par application. |
 | Périphériques USB | FAT32 seulement ; 12 000 éléments au plus par clé, lecture seule au-delà ; un fichier modifié est repris en mémoire en entier. Notification du clavier et de la souris : prouvée sous KVM, `NOT_RUN` sur le Trigkey. |
 | 3D | OpenGL en fenêtre seulement. Vulkan, suites publiques de tests et affichage sans relecture : `NOT_RUN`. Aucun quota de mémoire vidéo par application. |
