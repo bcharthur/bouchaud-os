@@ -234,6 +234,16 @@ class Banc(BancUtilisable):
         self.capture("07-systeme")
         self.exige(len(re.findall(r"USB_BOUTON nom=formater", self.texte())) == boutons, "le gestionnaire ne propose pas de la formater")
         self.exige(hashlib.sha256(self.systeme.read_bytes()).digest() == empreinte, "elle n'a pas change d'un octet")
+        # La vraie fenetre Fichiers : elle paniquait, faute d'une icone (2026-12-24).
+        self.retire()
+        time.sleep(2)
+        avant = self.taille()
+        self.branche(self.cle)
+        self.attend(r"BOUCHAUD_CLE_MONTEE", 25, avant)
+        self.exige(self.bouton("ouvrir", avant), "le gestionnaire propose d'ouvrir la cle")
+        self.exige(self.attend(r"FENETRE_GEOMETRIE .*titre=(Fichiers|Explorateur)", 15, avant) is not None, "Fichiers s'ouvre sur la cle")
+        time.sleep(3)
+        self.capture("08-fichiers")
         self.exige(not FATAL.search(self.texte()), "aucune panique noyau")
 
     def bilan(self) -> int:
