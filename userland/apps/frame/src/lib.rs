@@ -4,6 +4,8 @@ pub mod bureau;
 pub mod film;
 pub mod ordre;
 pub mod sortie;
+pub mod vivant;
+pub mod voit;
 
 use frame_scene::{VIDEO_EXTENSIONS, WallpaperProject, WallpaperType};
 use std::path::{Path, PathBuf};

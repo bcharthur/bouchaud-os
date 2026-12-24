@@ -107,6 +107,41 @@ shutil.copy(ICI.parent / "Cargo.toml", C / "fond/Cargo.toml")
 # La taille : le programme part dans une image a place comptee.
 change("Cargo.toml", ('lto = "thin"', 'lto = "fat"'), ('strip = "symbols"\n', 'strip = "symbols"\n\n[profile.release.package.frame-ui]\nopt-level = "s"\n'))
 
+# Un reglage de plus par fond : la force des effets vivants (`vivant.wgsl`).
+change("crates/scene/src/config.rs",
+       ("    /// Mirror wallpaper horizontally (#93).\n    #[serde(default)]\n    pub flip_x", "    /// Strength of the living effects (`0.0..=2.0`, default `1.0`).\n    #[serde(default = \"default_one\")]\n    pub living: f32,\n    /// Mirror wallpaper horizontally (#93).\n    #[serde(default)]\n    pub flip_x"),
+       ("            gamma: 1.0,\n            flip_x: false,", "            gamma: 1.0,\n            living: 1.0,\n            flip_x: false,"),
+       ("        self.gamma = clamp_finite(self.gamma, 0.25, 2.5, 1.0);\n", "        self.gamma = clamp_finite(self.gamma, 0.25, 2.5, 1.0);\n        self.living = clamp_finite(self.living, 0.0, 2.0, 1.0);\n"))
+t = (S / "crates/ui/src/ipc.rs").read_text()
+for a, b, n in (("        gamma: Option<f32>,\n", "        gamma: Option<f32>,\n        #[serde(default)]\n        living: Option<f32>,\n", 1), ("    pub gamma: f32,\n", "    pub gamma: f32,\n    pub living: f32,\n", 1),
+                (" gamma: disp.gamma,", " gamma: disp.gamma, living: disp.living,", 3)):
+    if t.count(a) != n: sys.exit(f"frame-rust a change : ipc.rs ({t.count(a)} fois) : {a!r}")
+    t = t.replace(a, b)
+(S / "crates/ui/src/ipc.rs").write_text(t)
+change("crates/ui/src/app.rs", ("                gamma,\n                flip_x,", "                gamma,\n                living,\n                flip_x,"),
+       ("                if let Some(v) = gamma {", "                if let Some(v) = living {\n                    disp.living = v;\n                }\n                if let Some(v) = gamma {"),
+       ("            item.gamma = disp.gamma;\n", "            item.gamma = disp.gamma;\n            item.living = disp.living;\n"))
+change("crates/ui/assets/index.html",
+       ('                  <div class="prop-row is-stacked">\n                    <div class="prop-label" data-i18n="inspector.brightness">',
+        '''                  <div class="prop-row is-stacked">
+                    <div class="prop-label" data-i18n="inspector.living">Living effects</div>
+                    <div class="prop-slider-wrap">
+                      <input type="range" class="win-slider" id="wp-living" min="0" max="2" step="0.05" value="1" />
+                      <span class="mono-val" id="wp-living-val">100%</span>
+                    </div>
+                  </div>
+                  <div class="prop-row is-stacked">
+                    <div class="prop-label" data-i18n="inspector.brightness">'''))
+change("crates/ui/assets/app.js",
+       ("    const gam = Number(wp.gamma != null ? wp.gamma : 1.0);\n", "    const gam = Number(wp.gamma != null ? wp.gamma : 1.0);\n    const viv = Number(wp.living != null ? wp.living : 1.0);\n"),
+       ('    setRange("wp-gamma", "wp-gamma-val", gam, (v) => v.toFixed(2));\n', '    setRange("wp-gamma", "wp-gamma-val", gam, (v) => v.toFixed(2));\n    setRange("wp-living", "wp-living-val", viv, (v) => `${Math.round(v * 100)}%`);\n'),
+       ("      Math.abs(gam - 1.0) > 0.005;", "      Math.abs(viv - 1.0) > 0.005 ||\n      Math.abs(gam - 1.0) > 0.005;"),
+       ('    const wpGamInp = document.getElementById("wp-gamma");\n', '    const wpGamInp = document.getElementById("wp-gamma");\n    const wpVivInp = document.getElementById("wp-living");\n'),
+       ("        gamma: Number.isFinite(gam) ? gam : 1.0,\n", "        gamma: Number.isFinite(gam) ? gam : 1.0,\n        living: Number(wpVivInp.value),\n"),
+       ('      [wpGamInp, "wp-gamma-val", (v) => v.toFixed(2)],\n', '      [wpGamInp, "wp-gamma-val", (v) => v.toFixed(2)],\n      [wpVivInp, "wp-living-val", (v) => `${Math.round(v * 100)}%`],\n'),
+       ('        if (wpGamInp) wpGamInp.value = "1";\n', '        if (wpGamInp) wpGamInp.value = "1";\n        wpVivInp.value = "1";\n'),
+       ('          [wpGamInp, "wp-gamma-val", "1.00"],\n', '          [wpGamInp, "wp-gamma-val", "1.00"],\n          [wpVivInp, "wp-living-val", "100%"],\n'))
+
 # Le francais. Les onglets Musique et YouTube attendent un lecteur MPRIS et yt-dlp,
 # que Bouchaud OS n'a pas : ils ne se montrent pas.
 textes = dict(l.split("=", 1) for l in (ICI / "fr.txt").read_text().splitlines() if l and l[0] != "#")

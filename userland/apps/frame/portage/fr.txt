@@ -229,6 +229,7 @@ inspector.audioCustomVolume=Volume propre à ce fond ({volume} %)
 inspector.audioGlobalMuted=Le son est coupé dans la barre du haut
 inspector.audioMuted=Coupé pour ce fond
 inspector.audioSub=Musique et effets sonores
+inspector.living=Effets vivants
 inspector.brightness=Luminosité
 inspector.chooseMusic=Choisir un fichier
 inspector.colorTone=Couleurs

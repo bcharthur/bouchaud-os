@@ -22,7 +22,7 @@ impl Sonnette {
     pub fn fd(&self) -> i32 { self.0 }
 }
 
-pub struct Film { video: SoftwareVideo, texture: Texture, pub cadre: Cadre, joue: bool }
+pub struct Film { video: SoftwareVideo, texture: Texture, pub cadre: Cadre, pub fixe: bool, joue: bool }
 
 pub fn ouvre(chemin: &Path, sonne: impl Fn() + Send + Sync + 'static) -> Result<SoftwareVideo, Echec> {
     let mpv: Arc<MpvLibrary> = MpvLibrary::load(Some(Path::new("/usr/lib/frame/libmpv.so.2")))?;
@@ -54,9 +54,10 @@ impl Film {
             dimension: TextureDimension::D2, format: TextureFormat::Rgba8Unorm, usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
             view_formats: &[], texture_binding_view_dimension: None,
         });
+        let fixe = chemin.extension().is_some_and(|e| ["png", "jpg", "jpeg", "webp", "bmp"].iter().any(|x| e.eq_ignore_ascii_case(x)));
         video.set_speed(a.playback_speed.into());
         let cadre = Cadre { echelle, debut, ton: [a.saturation, a.hue.to_radians(), a.brightness, a.contrast], gamma: [a.gamma, 0.0, 0.0, 0.0] };
-        let mut f = Self { video, texture, cadre, joue: false };
+        let mut f = Self { video, texture, cadre, fixe, joue: false };
         f.releve(gpu);
         Ok(f)
     }

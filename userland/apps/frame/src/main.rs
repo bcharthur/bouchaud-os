@@ -10,7 +10,8 @@
 use frame_fond::bureau::{Bureau, Evenement};
 use frame_fond::film::{Film, Sonnette};
 use frame_fond::ordre::{Ordre, Reponse, place};
-use frame_fond::sortie::{Cadre, Sortie};
+use frame_fond::sortie::{Cadre, Sortie, Vie};
+use frame_fond::vivant::{self, Regard};
 use frame_fond::{Fond, reconnait};
 use frame_render::{
     ColorAdjustments, Dx12PresentationMode, GpuContext, GpuContextConfig, GpuPowerProfile, GraphicsBackendPreference,
@@ -136,6 +137,63 @@ impl Premiere {
     }
 }
 
+/// Les effets du fond en cours : compris une fois, puis de nouveau si l'image change.
+struct Effets {
+    force: f32,
+    film: bool,
+    attend: Option<std::sync::mpsc::Receiver<Result<Regard, String>>>,
+    /// L'image comprise, en tout petit, et quand.
+    vue: Option<Vec<u8>>,
+    depuis: Option<Instant>,
+    essaye: Instant,
+}
+
+/// L'heure des effets. `BO_FOND_PAS` : tant de secondes par image, pour filmer sur une machine lente.
+fn horloge(images: u32, debut: Instant) -> f32 {
+    static PAS: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+    PAS.get_or_init(|| std::env::var("BO_FOND_PAS").ok()?.parse().ok()).map_or_else(|| debut.elapsed().as_secs_f32(), |p| images as f32 * p)
+}
+
+impl Effets {
+    /// Le temps que les effets s'installent, sans a-coup.
+    const VENUE: f32 = 2.5;
+    const REVOIR: Duration = Duration::from_secs(4);
+
+    fn neufs(force: f32, film: bool) -> Self { Self { force, film, attend: None, vue: None, depuis: None, essaye: Instant::now() } }
+
+    fn force(&self) -> f32 {
+        let p = self.depuis.map_or(0.0, |d| (d.elapsed().as_secs_f32() / Self::VENUE).min(1.0));
+        self.force * p * p * (3.0 - 2.0 * p)
+    }
+
+    /// Une image vient de partir a l'ecran : la comprendre, si ce n'est deja fait.
+    fn suit(&mut self, ecran: &[u8], (l, h): (usize, usize)) {
+        if self.force <= 0.0 || self.attend.is_some() || self.vue.is_some() && (!self.film || self.essaye.elapsed() < Self::REVOIR) { return; }
+        let petite: Vec<u8> = (0..27 * 48).flat_map(|i| { let p = ((i / 48 * 2 + 1) * h / 54 * l + (i % 48 * 2 + 1) * l / 96) * 4; [ecran[p], ecran[p + 1], ecran[p + 2]] }).collect();
+        self.essaye = Instant::now();
+        // Un autre plan du film, pas une voiture qui passe.
+        if self.vue.as_ref().is_some_and(|v| v.iter().zip(&petite).map(|(a, b)| u32::from(a.abs_diff(*b))).sum::<u32>() < 26 * petite.len() as u32) { return; }
+        self.vue = Some(petite);
+        self.attend = Some(vivant::regarde(ecran.to_vec(), l, h));
+    }
+
+    /// L'image vient-elle d'etre comprise ? Les effets commencent.
+    fn arrive(&mut self, gpu: &GpuContext, sortie: &mut Sortie) {
+        let Some(r) = self.attend.as_ref().and_then(|r| r.try_recv().ok()) else { return };
+        self.attend = None;
+        match r {
+            Ok(r) => {
+                    let part = |o: &[u8], c: usize| o.iter().skip(c).step_by(4).map(|v| u32::from(*v)).sum::<u32>() / (o.len() as u32 / 4) * 100 / 255;
+                    println!("FRAME_FOND effets eau={} chute={} ciel={} feuillage={} sol={} horizon={:.2} soleil={:.2} ms={}", part(&r.lieux, 0), part(&r.lieux, 1),
+                        part(&r.lieux, 2), part(&r.lieux, 3), part(&r.relief, 0), r.horizon, r.eclat, self.essaye.elapsed().as_millis());
+                    sortie.comprise(gpu, r);
+                    self.depuis.get_or_insert_with(Instant::now);
+                }
+                Err(e) => { println!("FRAME_FOND effets refus={e}"); self.force = 0.0; }
+        }
+    }
+}
+
 fn joue() -> Result<(), Echec> {
     let mut bureau = Bureau::ouvre()?;
     let (l, h) = (bureau.largeur, bureau.ecran);
@@ -162,6 +220,8 @@ fn joue() -> Result<(), Echec> {
     let mut main = Main { p: [0.5; 2], v: [0.0; 2] };
     let (mut but, mut du, mut neuf, mut demande) = ([0.5f32; 2], false, false, debut);
     let mut suite = false;
+    let mut effets = Effets::neufs(0.0, false);
+    let mut nouvelle = debut;
     let (mut a_garder, mut premiere) = (false, None::<Premiere>);
     let (mut n, mut cumul, mut pire) = (0u32, 0u128, 0u128);
     bureau.salue()?;
@@ -187,6 +247,9 @@ fn joue() -> Result<(), Echec> {
                     }
                     _ => sortie.montre(gpu, None, Cadre::ENTIER),
                 }
+                // Le fond du systeme a deja sa propre lumiere.
+                let force = if chemin == Path::new(DEFAUT) { 0.0 } else { choix.reglages.display_override_for_path(&chemin).living };
+                effets = Effets::neufs(force, image.as_ref().is_some_and(|i| !matches!(i, Image::Film(f) if f.fixe)));
                 if let Some(numero) = numero { Reponse { numero, refus }.pose(); }
                 (neuf, avant, charge) = (true, Instant::now(), Some(Instant::now()));
             }
@@ -199,10 +262,17 @@ fn joue() -> Result<(), Echec> {
             pause = place("pause").exists();
             vu = Some(Instant::now());
         }
-        let pas = Duration::from_secs_f64(1.0 / f64::from(choix.reglages.target_fps.clamp(1, 240)));
+        // A partir de 60, la cadence est celle de l'ecran : le bureau demande chaque image.
+        let voulues = choix.reglages.target_fps.max(1);
+        let pas = Duration::from_secs_f64(1.0 / f64::from(if voulues >= 60 { 240 } else { voulues }));
         // Quand la prochaine image est-elle due ?
         let mut attente = REGARDE;
-        if du && !neuf && !pause && !matches!(image, Some(Image::Film(_))) { attente = attente.min((avant + pas).saturating_duration_since(Instant::now())); }
+        effets.arrive(gpu, &mut sortie);
+        let anime = effets.depuis.is_some();
+        if du && !neuf && !pause && (anime || !matches!(image, Some(Image::Film(_)))) { 
+            let due = if matches!(image, Some(Image::Film(_))) { (avant + pas).max(nouvelle + pas * 3 / 2) } else { avant + pas };
+            attente = attente.min(due.saturating_duration_since(Instant::now()));
+        }
         // Le film a pu sonner pendant que son image attendait le bureau.
         if std::mem::take(&mut suite) { attente = Duration::ZERO; }
         for e in bureau.ecoute(attente, lecteur.sonnette.fd())? {
@@ -219,7 +289,17 @@ fn joue() -> Result<(), Echec> {
             // Un fond que personne ne regarde ne decode rien.
             f.joue(!pause && (du || demande.elapsed() < Duration::from_secs(1)));
             // Une image d'avance : quand le bureau la demande, il ne reste qu'a la copier.
-            if !neuf && f.avance(gpu) { sortie.prepare(gpu)?; neuf = true; }
+            if !neuf {
+                let arrivee = f.avance(gpu);
+                if arrivee { nouvelle = Instant::now(); }
+                // Un film plus lent que l'ecran : les effets vivent entre ses images.
+                if arrivee || anime && !pause && avant.elapsed() + Duration::from_micros(500) >= pas && nouvelle.elapsed() >= pas * 3 / 2 {
+                    main.suit(but, avant.elapsed().as_secs_f32().min(0.05));
+                    sortie.vit(gpu, Vie { temps: horloge(n, debut), force: effets.force(), film: effets.film, souris: main.p });
+                    sortie.prepare(gpu)?;
+                    neuf = true;
+                }
+            }
         } else { neuf |= !pause && avant.elapsed() + Duration::from_micros(500) >= pas; }
         if !du || !(neuf || livre.elapsed() >= SIGNE_DE_VIE) { continue; }
         let Some(tampon) = bureau.libre() else { continue };
@@ -227,7 +307,10 @@ fn joue() -> Result<(), Echec> {
         let t = Instant::now();
         // Apres une pause, reprendre la ou l'on en etait, sans saut.
         let dt = (t - avant).as_secs_f32().min(0.05);
-        main.suit(but, dt);
+        if !matches!(im, Image::Film(_)) {
+            main.suit(but, dt);
+            sortie.vit(gpu, Vie { temps: horloge(n, debut), force: effets.force(), film: true, souris: main.p });
+        }
         // Garder la cadence demandee, sans rattraper un retard.
         avant = if t - avant < pas * 2 { avant + pas } else { t };
         match im {
@@ -247,6 +330,7 @@ fn joue() -> Result<(), Echec> {
                 origine: format!("{} {:?}", choix.joue.display(), choix.reglages.display_override_for_path(&choix.joue)),
             });
         }
+        effets.suit(&bureau.pixels(tampon)[..l as usize * h as usize * 4], (l as usize, h as usize));
         bureau.presente(tampon)?;
         livre = t;
         if gpu.is_device_lost() { return Err("carte graphique perdue".into()); }
