@@ -4,6 +4,8 @@
 //! dispatcher de commandes. L'implementation de chaque commande vit dans
 //! `commands.rs`.
 
+mod mots;
+pub use mots::{remainder_after_tokens, tokenize};
 pub mod commands;
 pub mod editor;
 pub mod history;
@@ -2439,33 +2441,3 @@ fn is_space(b: u8) -> bool {
     b == b' ' || b == b'\t' || b == b'\r' || b == b'\n'
 }
 
-/// Decoupe une ligne en tokens separes par des espaces.
-pub fn tokenize<'a>(line: &'a str, out: &mut [&'a str; 12]) -> usize {
-    let bytes = line.as_bytes();
-    let mut i = 0usize;
-    let mut count = 0usize;
-    while i < bytes.len() && count < out.len() {
-        while i < bytes.len() && is_space(bytes[i]) { i += 1; }
-        if i >= bytes.len() { break; }
-        let start = i;
-        while i < bytes.len() && !is_space(bytes[i]) { i += 1; }
-        out[count] = &line[start..i];
-        count += 1;
-    }
-    count
-}
-
-/// Renvoie le reste de la ligne apres `n` tokens (pour `echo`, `write`, ...).
-pub fn remainder_after_tokens(line: &str, n: usize) -> &str {
-    let bytes = line.as_bytes();
-    let mut i = 0usize;
-    let mut count = 0usize;
-    while i < bytes.len() {
-        while i < bytes.len() && is_space(bytes[i]) { i += 1; }
-        if i >= bytes.len() { return ""; }
-        if count == n { return trim(&line[i..]); }
-        while i < bytes.len() && !is_space(bytes[i]) { i += 1; }
-        count += 1;
-    }
-    ""
-}
