@@ -3,6 +3,7 @@
 //! (`src/gui/protocole.rs`, `src/gui/surface_tampons.rs`).
 
 use std::io::{Error, Result};
+use std::time::Duration;
 
 const MAGIC: u32 = 0x5547_4F42;
 const ENTETE: usize = 16;
@@ -55,19 +56,21 @@ impl Bureau {
             if n == m.len() as isize { return Ok(()); }
             let e = Error::last_os_error();
             if n >= 0 || !matches!(e.raw_os_error(), Some(libc::EAGAIN | libc::EINTR)) { return Err(e); }
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 
     pub fn salue(&mut self) -> Result<()> { self.envoie(1, &[1, std::process::id(), 1]) }
 
-    /// Attend au moins un message.
-    pub fn ecoute(&mut self) -> Result<Vec<Evenement>> {
+    /// Attend un message, la sonnette `autre`, ou `attente`.
+    pub fn ecoute(&mut self, attente: Duration, autre: i32) -> Result<Vec<Evenement>> {
         let mut o = [0u8; 4096];
-        let mut p = libc::pollfd { fd: self.canal, events: libc::POLLIN, revents: 0 };
-        // SAFETY : un seul descripteur, un tampon de la taille annoncee.
+        let mut p = [self.canal, autre].map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
+        // SAFETY : deux descripteurs, un tampon de la taille annoncee.
         let n = unsafe {
-            libc::poll(&mut p, 1, -1);
+            libc::poll(p.as_mut_ptr(), 2, attente.as_millis() as i32);
+            if p[1].revents != 0 { libc::read(autre, o.as_mut_ptr().cast(), 8); }
+            if p[0].revents == 0 { return Ok(vec![]); }
             libc::read(self.canal, o.as_mut_ptr().cast(), o.len())
         };
         if n == 0 { return Ok(vec![Evenement::Fin]); }

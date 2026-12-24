@@ -1,0 +1,16 @@
+# Remplace `wry` : au lieu d'une vue WebKit, la page de frame-rust est servie a
+# Nautile. Meme nom, meme interface, pour que le code de frame-rust reste intact.
+[package]
+name = "wry"
+version = "0.58.2"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[features]
+os-webview = []
+devtools = []
+
+[dependencies]
+http = "1"
+serde_json = "1"

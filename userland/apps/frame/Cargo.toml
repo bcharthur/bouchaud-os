@@ -1,13 +1,26 @@
 [package]
 name = "frame-fond"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "GPL-3.0-only"
 publish = false
 
+[[bin]]
+name = "frame-fond"
+path = "src/main.rs"
+
+[[bin]]
+name = "frame-tools"
+path = "src/outils.rs"
+
 [dependencies]
+frame-desktop-host = { path = "../desktop-host" }
 frame-render = { path = "../render" }
+frame-scene = { path = "../scene" }
+frame-video = { path = "../video" }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 libc = "0.2"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "gles", "wgsl"] }
 
