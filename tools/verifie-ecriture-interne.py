@@ -52,7 +52,8 @@ BANC = "tools/ci/run_cle_usb_test.sh"
 ECRITURE = "src/drivers/api/ecriture_interne.rs"
 INSTALL = "src/platform/pc/installation.rs"
 CLE = "src/fs/cle_usb.rs"
-FICHIERS = (ATA, NVME, XHCI, BBX, SONDE, PCMOD, CARGO, BANC, ECRITURE, INSTALL, CLE)
+UPDATE = "src/kernel/update/mod.rs"
+FICHIERS = (ATA, NVME, XHCI, BBX, SONDE, PCMOD, CARGO, BANC, ECRITURE, INSTALL, CLE, UPDATE)
 
 
 def sans_commentaires(t: str) -> str:
@@ -203,6 +204,14 @@ def verifie(racine: Path, tout_src: bool = True) -> list[str]:
     inscriptible = corps(s[CLE], "fn inscriptible(") or ""
     if "amovible" not in inscriptible or "systeme" not in inscriptible or "SystemeBouchaud" not in inscriptible:
         fautes.append(f"{CLE} : `inscriptible` n'ecarte plus un disque fixe ou une cle systeme")
+    if ("if effacer && autre_systeme(&mut cle) => Ok(())" not in inscriptible
+            or s[CLE].count("inscriptible(numero, true)") != 1 or s[CLE].count(", true)?;\n    let mut cle = Cle::pour_ecrire") != 1
+            or "inscriptible(m.numero, false)?" not in s[CLE]):
+        fautes.append(f"{CLE} : un systeme Bouchaud cede ailleurs que devant un formatage demande")
+    autre = corps(s[CLE], "fn autre_systeme(") or ""
+    interne = corps(s[UPDATE], "fn meta_du_disque_interne(") or ""
+    if "meta_du_disque_interne()" not in autre or "== Some(false)" not in autre or "volume == Volume(2)" not in interne:
+        fautes.append(f"{CLE} : rien ne prouve plus que la cle n'est pas celle du demarrage")
     for fn in ("fn formate_la_cle(", "fn modifie("):
         c = corps(s[CLE], fn)
         if not c or not avant(c, "inscriptible(", "Cle::pour_ecrire("):
@@ -216,7 +225,11 @@ NEGATIFS = [
     # 8. Accord
     (XHCI, "            c.stockages[i].accord = false;\n", ""),
     (XHCI, "avec_accord(st.accord && st.amovible)", "avec_accord(st.accord)"),
-    (CLE, "    inscriptible(numero)?;\n", ""),
+    (CLE, "    inscriptible(numero, true)?;\n", ""),
+    (CLE, "    inscriptible(m.numero, false)?;", "    inscriptible(m.numero, true)?;"),
+    (CLE, "if effacer && autre_systeme(&mut cle) => Ok(())", "if effacer => Ok(())"),
+    (CLE, "== Some(false))", "!= Some(true))"),
+    (UPDATE, "(m.support.volume == Volume(2)).then_some(", "Some("),
     (SONDE, "fn sous_qemu() -> bool {", "fn e() { crate::drivers::xhci_active::cle_ecrit(1, 512, 0, &[0; 512]); }\nfn sous_qemu() -> bool {"),
     # 1. ATA
     (ATA, "    if !crate::drivers::ecriture_interne::ata(commande, lba) {\n        return false;\n    }\n", ""),

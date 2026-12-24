@@ -11,7 +11,7 @@ mod cle_format;
 mod fat32;
 #[path = "../../src/fs/gpt.rs"]
 mod gpt;
-use cle_format::{examine, formate, Contenu};
+use cle_format::{porte_la_partition, examine, formate, Contenu};
 use fat32::fichiers::Fichiers;
 use gpt::Support;
 use std::process::Command;
@@ -191,6 +191,10 @@ fn reconnait_ce_quelle_porte() {
     let p = gpt::Partition::neuve(gpt::TYPE_SYSTEME_BOUCHAUD, gpt::TYPE_ESP, 2048, 9000, "BOUCHAUD-STATE");
     gpt::ecrit_table(&mut c, gpt::TYPE_ESP, &[p]).unwrap();
     assert_eq!(examine(&mut c), Contenu::SystemeBouchaud);
+    // Celle du demarrage se reconnait a l'identifiant de sa partition.
+    assert_eq!(porte_la_partition(&mut c, gpt::TYPE_ESP.octets()), Some(true));
+    assert_eq!(porte_la_partition(&mut c, [7; 16]), Some(false));
+    assert_eq!(porte_la_partition(&mut Cle::neuve(40), [7; 16]), None);
     // Formatee, elle n'en garde aucune trace -- table de secours comprise.
     let (d, b) = formate(&mut c, "", 1).unwrap();
     assert_eq!(examine(&mut c), Contenu::Fat32 { debut: d, blocs: b });

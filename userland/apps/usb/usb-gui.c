@@ -192,6 +192,7 @@ static void carte_cle(int x, int y, int l, const struct cle *c, int choisie)
     else if (!strcmp(c->etat, "ejectee")) { snprintf(s, sizeof s, "Éjectée : vous pouvez la retirer."); teinte = AT_SUCCES; }
     else if (!strcmp(c->etat, "a-formater")) snprintf(s, sizeof s, "%s · à formater : %s", v, c->message);
     else if (!strcmp(c->etat, "systeme")) snprintf(s, sizeof s, "%s · porte Bouchaud OS, protégée", v);
+    else if (!strcmp(c->etat, "autre-systeme")) snprintf(s, sizeof s, "%s · clé démarrable : elle porte un autre Bouchaud OS", v);
     else if (lecture) snprintf(s, sizeof s, "%s libres sur %s · %s", u, v, c->message);
     else snprintf(s, sizeof s, "%s libres sur %s · FAT32", u, v);
     at_ecrit_court(t, &cg_p12, x + 58, y + 32, s, teinte, 0, x + l - 14);
@@ -225,7 +226,8 @@ static void dessine_dialogue(int W, int H)
     taille(v, sizeof v, cible.total);
     snprintf(s, sizeof s, "%s · %s", a ? a->nom : cible.nom, v);
     at_ecrit_court(t, &cg_p13, x + 20, y + 48, s, AT_ENCRE, 0, x + l - 20);
-    cg_texte(&cg_p13, x + 20, y + 70, "Tout ce qu'elle contient sera effacé.", AT_DANGER, 1, x + l - 20);
+    cg_texte(&cg_p13, x + 20, y + 70, strcmp(cible.etat, "autre-systeme") ? "Tout ce qu'elle contient sera effacé." :
+             "Elle ne pourra plus démarrer Bouchaud OS. Tout sera effacé.", AT_DANGER, 1, x + l - 20);
     cg_texte(&cg_p12, x + 20, y + 104, "Nom de la clé (11 caractères au plus)", AT_DOUCE, 0, x + l - 20);
     at_champ(t, x + 20, y + 124, l - 40, 32, 1);
     snprintf(s, sizeof s, "%s|", nom_neuf);

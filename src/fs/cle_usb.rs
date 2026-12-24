@@ -12,7 +12,8 @@
 //! # Ce qui protege les donnees
 //!
 //!   * Seul un support USB AMOVIBLE, sans systeme Bouchaud OS et qui n'est pas
-//!     celui du demarrage, peut etre ecrit (`inscriptible`) ; la regle du noyau
+//!     celui du demarrage, peut etre ecrit (`inscriptible`). Un AUTRE Bouchaud OS
+//!     peut seulement etre efface, sur demande confirmee. La regle du noyau
 //!     (`stockage_regle`) refuse le reste, disques internes en tete.
 //!   * Une ecriture qui echoue le DIT (notification et gestionnaire USB), et reste
 //!     a faire : rien n'est annonce enregistre avant que la cle l'ait confirme.
@@ -76,13 +77,22 @@ impl Support for Cle {
 
 const RETIREE: &str = "La cl\u{e9} a \u{e9}t\u{e9} retir\u{e9}e";
 
-/// La cle peut-elle etre ecrite ? Relu avant CHAQUE operation.
-fn inscriptible(numero: u32) -> Result<(), &'static str> {
+/// La cle porte un AUTRE Bouchaud OS que celui qui tourne : prouve, pas suppose.
+/// Le systeme en marche vient du disque NVMe, et sa partition n'est pas ici.
+fn autre_systeme(cle: &mut Cle) -> bool {
+    crate::kernel::update::meta_du_disque_interne()
+        .is_some_and(|meta| cle_format::porte_la_partition(cle, meta) == Some(false))
+}
+
+/// La cle peut-elle etre ecrite ? Relu avant CHAQUE operation. `effacer` : la
+/// personne a demande de tout effacer ; seul cas ou un ancien systeme cede.
+fn inscriptible(numero: u32, effacer: bool) -> Result<(), &'static str> {
     let (_, _, amovible, systeme) = xhci::cle_geometrie(numero).ok_or(RETIREE)?;
     if !amovible { return Err("Disque USB fixe : lecture seule"); }
     if systeme { return Err("Bouchaud OS a d\u{e9}marr\u{e9} sur cette cl\u{e9}"); }
     let mut cle = Cle::pour_lire(numero).ok_or(RETIREE)?;
     match cle_format::examine(&mut cle) {
+        Contenu::SystemeBouchaud if effacer && autre_systeme(&mut cle) => Ok(()),
         Contenu::SystemeBouchaud => Err("Cette cl\u{e9} porte Bouchaud OS : elle est prot\u{e9}g\u{e9}e"),
         Contenu::Illisible => Err("La cl\u{e9} ne r\u{e9}pond pas"),
         _ => Ok(()),
@@ -155,7 +165,7 @@ pub fn lit_contenu(id: u64, decalage: usize, sortie: &mut [u8]) -> usize {
 // --- Ce que l'interface voit -----------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Etat { Prete, AFormater, LectureSeule, Systeme, Ejectee, Occupee, Erreur }
+pub enum Etat { Prete, AFormater, LectureSeule, Systeme, AutreSysteme, Ejectee, Occupee, Erreur }
 
 impl Etat {
     const fn cle(self) -> &'static str {
@@ -164,6 +174,7 @@ impl Etat {
             Etat::AFormater => "a-formater",
             Etat::LectureSeule => "lecture-seule",
             Etat::Systeme => "systeme",
+            Etat::AutreSysteme => "autre-systeme",
             Etat::Ejectee => "ejectee",
             Etat::Occupee => "occupee",
             Etat::Erreur => "erreur",
@@ -410,6 +421,7 @@ fn suit_les_branchements(montages: &mut Vec<Montage>, demarrage: bool) -> bool {
         let (titre, detail, cible) = match v.etat {
             Etat::Prete | Etat::LectureSeule => ("Cl\u{e9} USB pr\u{ea}te", format!("{} \u{b7} {} libres sur {}", v.nom, go(v.libres), go(v.total)), Cible::Dossier(format!("{RACINE}/{}", v.nom))),
             Etat::AFormater => ("Cl\u{e9} USB \u{e0} formater", format!("{} \u{b7} {}", a.nom, v.message), Cible::Usb),
+            Etat::AutreSysteme => ("Cl\u{e9} d\u{e9}marrable branch\u{e9}e", String::from("Elle porte un autre Bouchaud OS"), Cible::Usb),
             Etat::Systeme => ("Cl\u{e9} Bouchaud OS branch\u{e9}e", String::from("Elle est prot\u{e9}g\u{e9}e"), Cible::Usb),
             _ => ("Cl\u{e9} USB illisible", format!("{} \u{b7} {}", a.nom, v.message), Cible::Usb),
         };
@@ -439,12 +451,13 @@ fn essaie_de_monter(montages: &mut Vec<Montage>, numero: u32, modele: &str) -> R
     let mut cle = Cle::pour_lire(numero).ok_or_else(|| erreur(RETIREE))?;
     let volume = match cle_format::examine(&mut cle) {
         Contenu::Fat32 { debut, blocs } => (debut, blocs),
+        Contenu::SystemeBouchaud if autre_systeme(&mut cle) => return Err((Etat::AutreSysteme, String::from("Porte un autre Bouchaud OS"))),
         Contenu::SystemeBouchaud => return Err((Etat::Systeme, String::from("Porte Bouchaud OS"))),
         Contenu::Autre(f) => return Err((Etat::AFormater, format!("format {f} non pris en charge"))),
         Contenu::Vide => return Err((Etat::AFormater, String::from("aucun syst\u{e8}me de fichiers"))),
         Contenu::Illisible => return Err(erreur("La cl\u{e9} ne r\u{e9}pond pas")),
     };
-    let mut raison = inscriptible(numero).err();
+    let mut raison = inscriptible(numero, false).err();
     let illisible = |_| erreur("Le contenu de la cl\u{e9} est ab\u{ee}m\u{e9}");
     let mut f = Fichiers::ouvre(&mut cle, volume.0, volume.1).map_err(illisible)?;
     let etiquette = f.etiquette().map_err(illisible)?;
@@ -616,7 +629,7 @@ fn enregistre(m: &mut Montage, tout: bool) -> bool {
 struct Bilan { fichiers: usize, dossiers: usize, renommes: usize, supprimes: usize, octets: u64, libres: u64, attend: bool }
 
 fn modifie(m: &mut Montage, tout: bool) -> Result<Bilan, String> {
-    inscriptible(m.numero)?;
+    inscriptible(m.numero, false)?;
     let mut cle = Cle::pour_ecrire(m.numero).ok_or(RETIREE)?;
     let mut f = Fichiers::ouvre(&mut cle, m.volume.0, m.volume.1).map_err(raison)?;
     let t = crate::arch::x86_64::rtc::maintenant_lisse();
@@ -880,7 +893,7 @@ fn execute(montages: &mut Vec<Montage>, d: Demande) {
 /// Efface la cle et y pose un volume FAT32 neuf. La personne l'a confirme dans
 /// le gestionnaire, nom et taille de la cle sous les yeux.
 fn formate_la_cle(montages: &mut Vec<Montage>, numero: u32, nom: &str) -> Result<(), &'static str> {
-    inscriptible(numero)?;
+    inscriptible(numero, true)?;
     let mut cle = Cle::pour_ecrire(numero).ok_or(RETIREE)?;
     if let Some(i) = montages.iter().position(|m| m.numero == numero) { demonte(montages.remove(i)); }
     let alea = (crate::kernel::timer::monotonic_ns() as u32).rotate_left(11) ^ crate::kernel::abi::unix_time() as u32;
