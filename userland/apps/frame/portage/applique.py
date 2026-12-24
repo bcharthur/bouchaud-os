@@ -3,7 +3,7 @@
 
 Chaque remplacement doit trouver son texte une fois : si frame-rust change, la
 construction s'arrete au lieu de livrer autre chose que ce qui a ete relu."""
-import re, shutil, sys
+import json, re, shutil, sys
 from pathlib import Path
 ICI, S = Path(__file__).resolve().parent, Path(sys.argv[1])
 C = S / "crates"
@@ -93,3 +93,26 @@ change("crates/render/src/context.rs", ("Vulkan => wgpu::Backends::VULKAN", "Vul
 shutil.copy(ICI.parent / "sans_pango.rs", C / "render/src/linux/music_text.rs")
 shutil.copytree(ICI.parent / "src", C / "fond/src")
 shutil.copy(ICI.parent / "Cargo.toml", C / "fond/Cargo.toml")
+# La taille : le programme part dans une image a place comptee.
+change("Cargo.toml", ('lto = "thin"', 'lto = "fat"'), ('strip = "symbols"\n', 'strip = "symbols"\n\n[profile.release.package.frame-ui]\nopt-level = "s"\n'))
+
+# Le francais. Les onglets Musique et YouTube attendent un lecteur MPRIS et yt-dlp,
+# que Bouchaud OS n'a pas : ils ne se montrent pas.
+textes = dict(l.split("=", 1) for l in (ICI / "fr.txt").read_text().splitlines() if l and l[0] != "#")
+textes |= {f"linux.{k}": v for k, v in textes.items()}
+(S / "crates/ui/assets/i18n/fr.json").write_text(json.dumps(textes, ensure_ascii=False))
+change("crates/ui/src/protocol.rs",
+       ("/// Embedded Arabic translation", '/// Embedded French translation catalog.\npub const FR_JSON: &str = include_str!("../assets/i18n/fr.json");\n\n/// Embedded Arabic translation'),
+       ('        "i18n/ar.json" if', '        "i18n/fr.json" if language == "fr" => {\n            text_response(StatusCode::OK, "application/json; charset=utf-8", FR_JSON)\n        }\n        "i18n/ar.json" if'))
+change("crates/ui/src/i18n.rs",
+       ("{AR_JSON, ES_JSON,", "{AR_JSON, ES_JSON, FR_JSON,"),
+       ("fn ar_catalog()", "fn fr_catalog() -> &'static HashMap<String, String> {\n    static CATALOG: OnceLock<HashMap<String, String>> = OnceLock::new();\n    CATALOG.get_or_init(|| serde_json::from_str(FR_JSON).unwrap_or_default())\n}\n\nfn ar_catalog()"),
+       ('        "ar" => ar_catalog()', '        "fr" => fr_catalog().get(key).map(String::as_str),\n        "ar" => ar_catalog()'))
+change("crates/ui/src/app.rs",
+       ('                    "ar" => "ar",', '                    "fr" => "fr",\n                    "ar" => "ar",'),
+       ('            Some("tr") => return "tr",', '            Some("tr") => return "tr",\n            Some("fr") => return "fr",'))
+change("crates/ui/assets/app.js", ('["en", "zh-CN"', '["en", "fr", "zh-CN"'))
+change("crates/ui/assets/index.html",
+       ('<option value="es"', '<option value="fr">Français</option>\n                <option value="es"'),
+       ('<button class="folder-tab" data-view="music"', '<button class="folder-tab" style="display:none" data-view="music"'),
+       ('<button class="folder-tab" data-view="youtube"', '<button class="folder-tab" style="display:none" data-view="youtube"'))

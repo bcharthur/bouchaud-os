@@ -38,6 +38,10 @@ static void prepare(void)
     for (int i = 0; i < N; i++) if (v[i]) setenv(garde[i], v[i], 1);
     mkdir("/home/atelier/Applications", 0755);
     mkdir(MAISON, 0700);
+    /* Une application n'a pas le droit de creer ces dossiers elle-meme. */
+    mkdir(MAISON "/.config", 0700);
+    mkdir(MAISON "/.local", 0700);
+    mkdir(MAISON "/.local/share", 0700);
     mkdir(SESSION, 0700);
     setenv("HOME", MAISON, 1);
     setenv("PATH", "/usr/bin:/bin", 1);
@@ -67,7 +71,6 @@ static int lecteur(void)
 static void premiers_reglages(void)
 {
     char o[4096];
-    mkdir(MAISON "/.config", 0700);
     mkdir(MAISON "/.config/frame-rust", 0700);
     int de = open("/usr/lib/frame/reglages.json", O_RDONLY);
     int vers = open(MAISON "/.config/frame-rust/settings.json", O_WRONLY | O_CREAT | O_EXCL, 0600);
