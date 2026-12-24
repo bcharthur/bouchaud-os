@@ -980,8 +980,13 @@ fn boucle() {
     let mut mouvement_ns: Option<u64> = None;
     let mut mouvements_vus = crate::drivers::mouse::mouvements();
 
+    crate::gui::power_screen::bureau_peint(true);
     while !quit {
         tours = tours.saturating_add(1);
+        if crate::gui::power_screen::ecran_demande() {
+            crate::gui::composition::materialise(&wins);
+            crate::gui::power_screen::cede();
+        }
         // BOUCHAUD_PAQUETS_V1 : la Bibliotheque demande de lancer une application installee.
         if let Some((id, nom, exec)) = crate::gui::bibliotheque::prend_demande() {
             crate::serial_println!("BOUCHAUD_PKG_LANCE id={} exec={}", id, exec);
@@ -2696,6 +2701,7 @@ fn boucle() {
         }
     }
 
+    crate::gui::power_screen::bureau_peint(false);
     ferme_tous_les_clients(&mut wins);
     crate::gui::atelier::effets::oublie_tout();
     fb::leave();
@@ -4053,10 +4059,12 @@ fn handle_click(
             // Les memes chemins que le menu Applications : ecrire ce que la
             // session a produit, puis couper. Ils ne reviennent jamais.
             Some(c::Action::Eteindre) => {
+                crate::gui::composition::materialise(wins);
                 crate::gui::power_screen::begin();
                 crate::kernel::power::shutdown_avec_raison(crate::kernel::power::EXIT_OK, "centre_eteindre");
             }
             Some(c::Action::Redemarrer) => {
+                crate::gui::composition::materialise(wins);
                 crate::gui::power_screen::begin();
                 crate::kernel::power::reboot();
             }
@@ -4160,10 +4168,12 @@ fn handle_click(
                 // session pour de bon, apres avoir ecrit sur la cle ce que la
                 // session a produit. Elles ne reviennent jamais.
                 else if kind == window::KIND_ETEINDRE {
+                    crate::gui::composition::materialise(wins);
                     crate::gui::power_screen::begin();
                     crate::kernel::power::shutdown_avec_raison(crate::kernel::power::EXIT_OK, "menu_quitter");
                 }
                 else if kind == window::KIND_REDEMARRER {
+                    crate::gui::composition::materialise(wins);
                     crate::gui::power_screen::begin();
                     crate::kernel::power::reboot();
                 }
