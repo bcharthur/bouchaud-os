@@ -54,6 +54,25 @@ fn materiel(t: &mut String) {
     l("Cœurs logiques", format!("{}", crate::arch::x86_64::smp::discovered_cpus()));
     l("Charge du processeur", m.cpu_busy_pct.map_or("Non mesurée".into(), |c| format!("{} %", c)));
     l("Mémoire utilisée / totale", format!("{} / {} Mio", m.ram_used_bytes >> 20, m.ram_total_bytes >> 20));
+    // La carte graphique, releve par la meme source que `/proc/bouchaud/metrics`.
+    let rien = || String::from("Non mesuré");
+    let g = |f: &dyn Fn(&crate::drivers::amd::telemetrie::Mesures) -> String| m.gpu.as_ref().map_or_else(rien, f);
+    l("Carte graphique", m.gpu_name.map_or("Aucun pilote".into(), String::from));
+    l("Occupation graphique", g(&|m| format!("{} %", m.occupation_pct)));
+    l("Fréquence graphique", g(&|m| format!("{} MHz, mémoire {} MHz", m.mhz, m.memoire_mhz)));
+    l("Mémoire graphique", m.gpu_memory.map_or_else(rien, |(prise, total)| format!("{} / {} Mio", prise >> 20, total >> 20)));
+    l("Température graphique", g(&|m| format!("{} °C, puce {} °C", m.temperature_c, m.puce_c)));
+    // Processeur et carte partagent une alimentation : la puce n'a qu'une puissance.
+    l("Puissance de la puce", g(&|m| format!("{} W, limite {} W", m.puissance_w, m.limite_w)));
+    l("Travaux graphiques", m.gpu_jobs_per_sec.map_or_else(rien, |v| format!("{} par s, {} programme(s)", v, m.gpu_clients.unwrap_or(0))));
+    l("Pannes graphiques", format!("{}", m.gpu_faults));
+    l("Fréquence du processeur", m.cpu_mhz.map_or_else(rien, |(haut, moyen)| format!("{} MHz, moyenne {} MHz", haut, moyen)));
+    l("Cœur le plus chaud", g(&|m| format!("{} °C", m.coeur_c)));
+    l("Images par seconde", match (m.desktop_fps, m.display_millihz) {
+        (Some(i), Some(hz)) => format!("{} par s, écran à {} Hz", i, (hz + 500) / 1000),
+        (Some(i), None) => format!("{} par s", i),
+        _ => rien(),
+    });
     l("Programmes en cours", format!("{}", crate::kernel::process::count()));
     l("Écran", format!("{} × {}", crate::gui::framebuffer::width(), crate::gui::framebuffer::height()));
     l("Images composées", format!("{}", m.desktop_frames));
