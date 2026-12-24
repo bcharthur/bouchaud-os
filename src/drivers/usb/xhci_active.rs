@@ -1436,7 +1436,6 @@ impl FileChemins {
 /// Sans cette table, la seule trace de l'arbre USB est une suite de lignes de
 /// journal emises au demarrage. Sur une machine sans console serie, elles sont
 /// perdues. `lsusb` les rejoue depuis l'etat, a n'importe quel moment.
-#[derive(Clone, Copy)]
 struct NoeudUsb {
     port_racine: u8,
     route: u32,
@@ -1452,12 +1451,17 @@ struct NoeudUsb {
     fiche: Fiche,
 }
 
-/// Le genre et les noms qu'un peripherique declare de lui-meme.
-#[derive(Clone, Copy)]
+/// Le genre d'un peripherique et le nom qu'il declare. Le nom vit sur le tas :
+/// `Controller` est construit sur la pile noyau, et 32 noms y pesaient 3 Kio.
 struct Fiche {
     genre: inventaire::Genre,
-    fabricant: inventaire::Nom,
-    modele: inventaire::Nom,
+    nom: alloc::boxed::Box<str>,
+}
+
+impl Fiche {
+    fn neuve(genre: inventaire::Genre, fabricant: &str, modele: &str) -> Self {
+        Self { genre, nom: inventaire::nom_affiche(fabricant, modele, genre).into_boxed_str() }
+    }
 }
 
 const NOEUDS_MAX: usize = 32;
@@ -3098,21 +3102,19 @@ fn lit_fiche(controller: &mut Controller, device: &mut Device, genre: inventaire
         unsafe { copy_nonoverlapping(device.control_virt as *const u8, t.as_mut_ptr(), longueur as usize) };
         Some(t)
     };
-    let mut fiche = Fiche { genre, fabricant: inventaire::Nom::VIDE, modele: inventaire::Nom::VIDE };
     if index == (0, 0) {
-        return fiche;
+        return Fiche::neuve(genre, "", "");
     }
     let langue = match lis(0, 0, 4) {
         Some(t) if t[0] >= 4 && t[1] == 3 => u16::from_le_bytes([t[2], t[3]]),
-        _ => return fiche,
+        _ => return Fiche::neuve(genre, "", ""),
     };
     let mut nom = |i: u8| match i {
         0 => inventaire::Nom::VIDE,
         _ => lis(i, langue, 255).map_or(inventaire::Nom::VIDE, |t| inventaire::Nom::du_descripteur(&t)),
     };
-    fiche.fabricant = nom(index.0);
-    fiche.modele = nom(index.1);
-    fiche
+    let (fabricant, modele) = (nom(index.0), nom(index.1));
+    Fiche::neuve(genre, fabricant.texte(), modele.texte())
 }
 
 fn note_noeud(
@@ -3557,7 +3559,7 @@ fn enumerate_device(controller: &mut Controller, chemin: Chemin, file: &mut File
         if (device.slot_id as usize) < controller.devices.len() {
             controller.devices[device.slot_id as usize] = Some(device);
         }
-        let fiche = Fiche { genre: inventaire::Genre::Concentrateur, fabricant: inventaire::Nom::VIDE, modele: inventaire::Nom::VIDE };
+        let fiche = Fiche::neuve(inventaire::Genre::Concentrateur, "", "");
         note_noeud(controller, &chemin, device.slot_id, vendor, product, classe_peripherique, 0, fiche);
         controller.usb_devices += 1;
         return;
@@ -3843,12 +3845,12 @@ fn retire_slot(controller: &mut Controller, slot: u8) -> usize {
 
     let mut noeud = 0usize;
     while noeud < controller.compte_noeuds {
-        let appartient = controller.arbre[noeud]
+        let appartient = controller.arbre[noeud].as_ref()
             .map(|n| n.slot == slot)
             .unwrap_or(false);
         if appartient {
             let dernier = controller.compte_noeuds - 1;
-            controller.arbre[noeud] = controller.arbre[dernier];
+            controller.arbre.swap(noeud, dernier);
             controller.arbre[dernier] = None;
             controller.compte_noeuds = dernier;
             continue;
@@ -4058,7 +4060,7 @@ fn appareil_de(controller: &Controller, n: &NoeudUsb, controleur: u8) -> inventa
         produit: n.produit,
         genre: n.fiche.genre,
         vitesse: nom_vitesse(n.vitesse),
-        nom: inventaire::nom_affiche(n.fiche.fabricant.texte(), n.fiche.modele.texte(), n.fiche.genre),
+        nom: n.fiche.nom.as_ref().into(),
         support: st.map_or(0, |s| s.numero),
         octets: st.map_or(0, |s| s.blocs.saturating_mul(s.taille_bloc as u64)),
         amovible: st.is_some_and(|s| s.amovible),
@@ -4441,7 +4443,7 @@ fn init_controller(dev: PciDevice) -> Result<(Controller, usize), &'static str> 
             ports_a_traiter: 0,
             deconnexion_depuis_ns: [0; MAX_PORTS_PER_CONTROLLER],
             branchements: [branchement::Port::VIERGE; MAX_PORTS_PER_CONTROLLER],
-            arbre: [None; NOEUDS_MAX],
+            arbre: [const { None }; NOEUDS_MAX],
             compte_noeuds: 0,
             hid_count: 0,
             devices: [None; MAX_RUNTIME_DEVICES],
