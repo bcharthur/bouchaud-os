@@ -1,18 +1,10 @@
 name: userland-legacy
 
 # Le chemin normal de Bouchaud OS utilise Ladybird natif. Ce workflow reste la
-# fabrique du userland historique Qt/CPython/QuickJS et n'est plus lance sur
-# chaque commit de branche.
+# fabrique du userland historique Qt/CPython/QuickJS. Il ne publie plus une
+# release de 240 Mo a chaque fusion : la campagne FULL le construit et le teste,
+# et une demande manuelle publie celle dont quelqu'un a besoin.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'tools/userland/**'
-      - 'tools/ladybird/build-*.sh'
-      - 'tools/ladybird/fetch.sh'
-      - 'tools/ladybird/patches/**'
-      - 'third_party/UPSTREAM.md'
-      - '.github/workflows/userland.yml'
   workflow_dispatch:
   workflow_call:
     inputs:
