@@ -29,7 +29,7 @@
 
 Niveaux de preuve distincts : STATIC, HOST, TCG, KVM, WHPX, PHYSICAL. Un workflow vert ne transforme pas un niveau en un autre.
 
-## Suivre les branches
+## Références par couche
 
 - [Noyau](KERNEL_RUNTIME.md), [sécurité](SECURITY_MODEL.md), [graphisme](GRAPHICS_AUDIO_INPUT.md), [pilote AMD 3D (conception)](PILOTE_AMD_3D.md), [réseau et stockage](NETWORK_STORAGE.md), [fiabilité](OBSERVABILITY_RELIABILITY.md), [ABI](NATIVE_ABI.md).
 
