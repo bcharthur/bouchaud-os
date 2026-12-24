@@ -49,7 +49,8 @@ SYS-A et SYS-B font 107 Mio chacun sur les disques en service ; les agrandir exi
 
 - Le noyau lit la taille dans l'en-tête, réserve la mémoire, décompresse et exige longueur et somme de contrôle (`system/ramdisk-core`). Il accepte encore les images gzip. Sur le Trigkey (`11c500dd`) : 1,76 s, contre 2,24 s en gzip.
 - La construction affiche `SLOT_MARGE … marge=… alerte=…` : `alerte=1` sous 10 Mio, refus si le contenu ne tient pas.
-- Prochaines réserves si la marge fond : `install/kernel-x86_64` (copie du noyau du slot, 4,5 Mo) et `freedoom1.wad` (10 Mo), qui peut devenir un paquet hors du slot.
+- Le noyau n'est qu'une fois dans le slot (`BOUCHAUD_NOYAU_DU_SLOT_V1`) : le ramdisk n'en porte que l'empreinte SHA-256. Pour installer sur un disque, le noyau est lu dans le slot démarré et refusé s'il en diffère.
+- Prochaine réserve si la marge fond : `freedoom1.wad` (9 Mo), qui peut devenir un paquet hors du slot.
 
 ## Invariants
 

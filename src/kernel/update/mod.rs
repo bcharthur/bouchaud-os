@@ -446,6 +446,29 @@ pub fn empreinte_slot(slot: Slot) -> Result<([u8; 32], u64, Option<[u8; 32]>), &
     Ok((h.finalize(), longueur, attendu))
 }
 
+/// BOUCHAUD_NOYAU_DU_SLOT_V1: the kernel file of the slot that booted, read from
+/// its FAT volume. The ramdisk no longer carries a second copy; the caller checks
+/// the digest the ramdisk does carry. Read-only.
+pub fn noyau_du_slot() -> Result<vec::Vec<u8>, &'static str> {
+    let p = passage().ok_or("sans_passage")?;
+    if p.raison.est_recovery() { return Err("recovery"); }
+    let mut m = trouve_meta(&p)?;
+    let type_slot = guid_type(disque::type_du_slot(p.slot));
+    let (parts, _) = gpt::lit_table(&mut m.support).map_err(|_| "gpt")?;
+    let part = parts.iter().find(|x| x.type_guid == type_slot).ok_or("slot_introuvable")?;
+    let mut f = crate::fs::fat32::fichiers::Fichiers::ouvre(&mut m.support, part.premier, part.blocs()).map_err(|_| "fat_illisible")?;
+    let e = f.element("kernel-x86_64").map_err(|_| "fat_illisible")?.filter(|e| !e.dossier).ok_or("noyau_introuvable")?;
+    let taille = e.octets as usize;
+    let mut octets = vec::Vec::new();
+    octets.try_reserve_exact(taille + 4096).map_err(|_| "memoire")?;
+    for (lba, n) in f.etendues(&e).map_err(|_| "fat_illisible")? {
+        octets.extend_from_slice(&f.brut(lba, n).map_err(|_| "lecture")?);
+    }
+    if octets.len() < taille { return Err("noyau_tronque"); }
+    octets.truncate(taille);
+    Ok(octets)
+}
+
 /// What the update capability's READ_STATE returns.
 #[derive(Clone, Copy)]
 pub struct EtatBoot {
