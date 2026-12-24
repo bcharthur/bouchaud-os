@@ -285,9 +285,12 @@ pub(crate) fn draw(cur: usize, scroll: i32, selected: Option<usize>, history: &H
             } else if ui.survol == f::Cible::Raccourci(i) && dest.is_some() {
                 matiere::pave(rect(b), 8, pal().survol, pal().survol_opacite);
             }
-            let glyphe = [a::SYMBOLE_ACCUEIL_16, a::SYMBOLE_DOCUMENTS_16, a::SYMBOLE_IMAGES_16,
-                a::SYMBOLE_TELECHARGEMENTS_16, a::SYMBOLE_DOSSIER_16, a::SYMBOLE_RACINE_16, a::SYMBOLE_GRILLE_16,
-                a::SYMBOLE_DOSSIER_16][i];
+            // Une icone par raccourci, exige a la compilation : une liste plus
+            // courte faisait paniquer le noyau a l'ouverture de Fichiers.
+            const GLYPHES: [&[u8]; f::RACCOURCIS.len()] = [a::SYMBOLE_ACCUEIL_16, a::SYMBOLE_DOCUMENTS_16,
+                a::SYMBOLE_IMAGES_16, a::SYMBOLE_TELECHARGEMENTS_16, a::SYMBOLE_DOSSIER_16, a::SYMBOLE_RACINE_16,
+                a::SYMBOLE_DOSSIER_16, a::SYMBOLE_GRILLE_16, a::SYMBOLE_DOSSIER_16];
+            let glyphe = GLYPHES[i];
             let (encre, glyphe_encre) = match (dest.is_some(), courant) {
                 (false, _) => (pal().encre_tenue, pal().encre_tenue),
                 (true, true) => (pal().encre, pal().accent),
