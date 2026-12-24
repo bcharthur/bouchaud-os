@@ -61,6 +61,33 @@ fn montre() {
     crate::kernel::task::sleep_ticks(8);
 }
 
+/// Le fond anime d'abord : le bureau ne parait jamais sur une image arretee.
+/// Seulement si le moteur 3D est promis ; la jauge avance pendant ce temps.
+fn attend_le_fond(marque: &[u32]) {
+    use super::atelier::{fond, fond_frame};
+    /// Au-dela, le bureau vient quand meme.
+    const PATIENCE: u64 = 8_000;
+    if !crate::kernel::native::graphismes::moteur_attendu() || !fond::anime_voulu() || reglages::animations() != Mode::Normal {
+        return;
+    }
+    let debut = monotonic_ms();
+    fond_frame::d_emblee(true);
+    crate::fs::atelier::attend(3_000);
+    let (x, y, l, h) = place_jauge(fb::width() as u32, fb::height() as u32);
+    while fond_frame::espere() && monotonic_ms() - debut < PATIENCE {
+        fond::tourne();
+        // Un souffle dans la jauge pleine : la machine travaille.
+        let t = (monotonic_ms() - debut) % 1_600;
+        let p = applique(Courbe::EntreeSortieCubique, (t.min(1_600 - t) * PLEIN as u64 / 800) as u32);
+        efface(x as usize, y as usize, l as usize, h as usize);
+        pose_jauge(PLEIN, 255 - p * 120 / PLEIN);
+        pose_marque(marque, 255);
+        montre();
+    }
+    fond_frame::d_emblee(false);
+    crate::serial_println!("BOUCHAUD_ACCUEIL_FOND anime={} attente_ms={}", fond_frame::active() as u8, monotonic_ms() - debut);
+}
+
 /// Du decor de demarrage au fond du bureau.
 pub fn revele() {
     if fb::width() == 0 {
@@ -80,9 +107,11 @@ pub fn revele() {
             fb::present();
         });
     }
+    attend_le_fond(&marque);
     let debut = monotonic_ms();
     loop {
         let t = monotonic_ms();
+        super::atelier::fond::tourne();
         let p = if reglages::animations() == Mode::Aucun { PLEIN } else { avance(t, debut, 520, Courbe::EntreeSortieCubique) };
         fb::reset_clip();
         super::atelier::fond::dessine();
@@ -189,6 +218,7 @@ pub fn arrivee(barre: (i32, i32, i32, i32), dock: (i32, i32, i32, i32), peint_ba
             }
         }
         fb::reset_clip();
+        super::atelier::fond::tourne();
         super::widgets::draw_fond();
         let mut bouge = !widgets_la;
         for v in &venues {

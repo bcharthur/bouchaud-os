@@ -42,13 +42,34 @@ fn source() -> Option<&'static mut Source> {
 /// La scene a-t-elle de quoi peindre ?
 pub fn active() -> bool { source().is_some_and(|s| s.fondu != 0 || s.prete) }
 
+/// Un fond anime peut-il encore arriver bientot ? Faux des qu'il est la, ou que
+/// quelque chose l'en empeche.
+pub fn espere() -> bool {
+    if active() { return false; }
+    if source().is_some() { return true; }
+    // SAFETY : comme `source`.
+    let neuf = unsafe { *core::ptr::addr_of!(TENTATIVES) == 0 };
+    neuf && (crate::kernel::native::graphismes::moteur_attendu() || crate::drivers::amd::clients::ouvert())
+        && crate::fs::atelier::pret()
+        && crate::fs::ramfs::fs().resolve_checked("/usr/lib/frame/frame-fond", 0).is_ok()
+}
+
+/// Lancements depuis la derniere longue periode sans chute.
+static mut TENTATIVES: u32 = 0;
+/// Rien n'a encore paru a l'ecran : la premiere image n'a rien a remplacer.
+static mut D_EMBLEE: bool = false;
+pub fn d_emblee(oui: bool) {
+    // SAFETY : comme `source`.
+    unsafe { *core::ptr::addr_of_mut!(D_EMBLEE) = oui };
+}
+
 /// Lance le programme quand la carte sert les applications, releve ses images,
 /// le remplace s'il tombe. A chaque tour du bureau. `voulue` : le fond est vu.
 /// Vrai : la scene vient de disparaitre, tout l'ecran est a repeindre.
 pub fn tour(maintenant_ms: u64, (l, h): (usize, usize), voulue: bool) -> bool {
-    static mut RELANCE: (u32, u64) = (0, 0);
+    static mut RELANCE: u64 = 0;
     // SAFETY : comme `source`.
-    let (essais, quand) = unsafe { &mut *core::ptr::addr_of_mut!(RELANCE) };
+    let (essais, quand) = unsafe { (&mut *core::ptr::addr_of_mut!(TENTATIVES), &mut *core::ptr::addr_of_mut!(RELANCE)) };
     if let Some(s) = source() {
         // Dix minutes sans chute : une chute a venir aura droit a ses essais.
         if maintenant_ms.saturating_sub(*quand) > 600_000 { *essais = 0; }
@@ -96,7 +117,7 @@ pub fn avance(maintenant_ms: u64, souris: (usize, usize)) -> Option<bool> {
     let s = source()?;
     let neuve = core::mem::take(&mut s.prete);
     // Le lecteur repart de l'image deja a l'ecran : un fondu la troublerait.
-    if neuve && s.fondu == 0 && super::fond::image_gardee() { s.fondu = FONDU; }
+    if neuve && s.fondu == 0 && (super::fond::image_gardee() || unsafe { *core::ptr::addr_of!(D_EMBLEE) }) { s.fondu = FONDU; }
     if neuve && s.fondu < FONDU {
         if s.fondu == 0 { s.soie = super::fond::soie_entiere(); }
         s.fondu += 1;
