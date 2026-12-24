@@ -82,6 +82,15 @@ int main()
     assert(mes_valeur(ligne, "rx_bytes", &ok) == 2048 && ok); // « rx_bytes » n'est pas « rx_bytes_per_sec »
     assert(mes_ligne(m, "GPU_METRICS ", ligne, sizeof ligne) == -1);
 
+    // Carte graphique : une absence reste une absence, et « clock_mhz » n'est
+    // pas « memory_clock_mhz ».
+    const char *carte = "GPU_DEVICE monotonic_ns=5 memory_clock_mhz=1600 clock_mhz=N/A temperature_c=62 name=AMD Radeon Graphics\n";
+    assert(mes_ligne(carte, "GPU_DEVICE ", ligne, sizeof ligne) == 0);
+    assert(mes_valeur(ligne, "memory_clock_mhz", &ok) == 1600 && ok);
+    mes_valeur(ligne, "clock_mhz", &ok);
+    assert(!ok);
+    assert(strcmp(strstr(ligne, " name=") + 6, "AMD Radeon Graphics") == 0);
+
     // Historique : anneau, du plus ancien au plus recent.
     mes_histo h;
     memset(&h, 0, sizeof h);

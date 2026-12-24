@@ -53,6 +53,9 @@ static struct { char heure[12], texte[160]; int couche; uint32_t couleur; } jour
 static unsigned long n_journal;
 static int choix, defile, console_tout = 1, releves, refus;
 static uint64_t dernier_ns;
+/* La couche 0 a deux courbes : le processeur, et la carte graphique. */
+static struct couche carte;
+static int carte_mesuree;
 
 static void note(int c, uint32_t couleur, const char *texte)
 {
@@ -90,7 +93,8 @@ static const struct mesure *cherche(const struct couche *c, const char *nom)
 /* Une valeur en mots qui change est un evenement ; un age ou un debit, non. */
 static int parle(const char *v)
 {
-    return !strstr(v, " ms") && !strstr(v, " %") && !strstr(v, "io") && !strstr(v, " o") && !strstr(v, "0x");
+    return !strstr(v, " ms") && !strstr(v, " %") && !strstr(v, "io") && !strstr(v, " o") && !strstr(v, "0x")
+        && !strstr(v, "Hz") && !strstr(v, "°C") && !strstr(v, " W") && !strstr(v, " par s");
 }
 
 static void compare(int k)
@@ -167,8 +171,11 @@ static void releve(void)
         couches[2].activite = rx + tx >= octets ? rx + tx - octets : 0;
         const struct mesure *cpu = cherche(&couches[0], "Charge du processeur");
         couches[0].activite = cpu ? strtoull(cpu->valeur, 0, 10) : 0;
-        for (int k = 0; k < COUCHES; k++) {
-            struct couche *c = &couches[k];
+        const struct mesure *gpu = cherche(&couches[0], "Occupation graphique");
+        carte_mesuree = gpu && gpu->valeur[0] >= '0' && gpu->valeur[0] <= '9';
+        carte.activite = carte_mesuree ? strtoull(gpu->valeur, 0, 10) : 0;
+        for (int k = 0; k <= COUCHES; k++) {
+            struct couche *c = k == COUCHES ? &carte : &couches[k];
             if (c->n_courbe == MES_HISTO) memmove(c->courbe, c->courbe + 1, sizeof c->courbe - sizeof *c->courbe);
             else c->n_courbe++;
             c->courbe[c->n_courbe - 1] = c->activite;
@@ -263,12 +270,19 @@ static void dessine(uint32_t l, uint32_t h)
     cg_texte(&cg_p16, x + 86, y + 14, c->nom, BLANC, 1, x + larg - 120);
     cg_texte_droite(&cg_p13, x + larg - 14, y + 16, !strcmp(c->etat, "ok") ? "En service" : !strcmp(c->etat, "alerte") ? "À surveiller" : "À l'arrêt", teinte(c->etat), 1);
     cg_texte(&cg_p13, x + 86, y + 40, ROLE[choix], GRIS, 0, x + larg - 12);
-    courbe(x + 86, y + 66, larg - 100, 40, c, BLEU, choix == 0 ? 100 : 0);
+    int deux = choix == 0 && carte_mesuree, lcb = deux ? (larg - 112) / 2 : larg - 100;
+    courbe(x + 86, y + 66, lcb, 40, c, BLEU, choix == 0 ? 100 : 0);
+    if (deux) {
+        const struct mesure *nom = cherche(c, "Carte graphique");
+        courbe(x + 98 + lcb, y + 66, lcb, 40, &carte, OR, 100);
+        snprintf(s, sizeof s, "%s : %llu %%", nom ? nom->valeur : "Carte graphique", (unsigned long long)carte.activite);
+        cg_texte(&cg_p12, x + 98 + lcb, y + 111, s, BLANC, 0, x + larg - 12);
+    }
     if (choix == 0) snprintf(s, sizeof s, "Charge du processeur : %llu %%", (unsigned long long)c->activite);
     else if (choix == 2) { char o[24]; mes_octets(o, sizeof o, c->activite); snprintf(s, sizeof s, "Débit reçu et émis : %s/s", o); }
     else snprintf(s, sizeof s, "Activité : %llu opérations par seconde", (unsigned long long)c->activite);
-    cg_texte(&cg_p12, x + 86, y + 111, s, BLANC, 0, x + larg - 160);
-    cg_texte_droite(&cg_p12, x + larg - 14, y + 111, "2 dernières minutes", GRIS, 0);
+    cg_texte(&cg_p12, x + 86, y + 111, s, BLANC, 0, deux ? x + 86 + lcb : x + larg - 160);
+    if (!deux) cg_texte_droite(&cg_p12, x + larg - 14, y + 111, "2 dernières minutes", GRIS, 0);
 
     /* Les mesures, sur une ou deux colonnes ; ce qui vient de bouger s'eclaire. */
     int hj = H / 4 < 130 ? 130 : H / 4;
@@ -338,7 +352,7 @@ static void molette(int delta, int x, int y) { (void)x; (void)y; defile += delta
 int main(void)
 {
     struct cg_app app = {
-        .titre = "Tableau OSI", .largeur = 1080, .hauteur = 700, .periode_ms = 1000,
+        .titre = "Tableau OSI", .largeur = 1080, .hauteur = 760, .periode_ms = 1000,
         .dessine = dessine, .clic = clic, .touche = touche, .molette = molette,
     };
     return cg_lance(&app);

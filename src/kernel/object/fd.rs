@@ -1004,6 +1004,9 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
         if path == crate::kernel::system_metrics::PROC_PATH {
             return Some(Contenu(crate::kernel::system_metrics::proc_snapshot()));
         }
+        if path == crate::kernel::system_metrics::PROC_JSON {
+            return Some(Contenu(crate::kernel::system_metrics::json()));
+        }
         if path == "/proc/stat" {
             return Some(Contenu(proc_stat_global()));
         }
@@ -1103,7 +1106,7 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
                 Entree::fichier("memoire"), Entree::fichier("ota"), Entree::fichier("appels"),
                 Entree::fichier("journal"), Entree::fichier("journal_octets"),
                 Entree::fichier("systeme"), Entree::fichier("osi"), Entree::fichier("fenetres"),
-                Entree::fichier("metrics"), Entree::fichier("apparence"),
+                Entree::fichier("metrics"), Entree::fichier("metrics.json"), Entree::fichier("apparence"),
             ],
             pid if !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()) => {
                 let pid = pid.parse::<u32>().ok()?;

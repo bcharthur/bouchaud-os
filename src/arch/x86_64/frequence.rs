@@ -121,6 +121,20 @@ fn boost_et_pstate() -> String {
     format!(" boost={} pstate={}", if hwcr & (1 << 25) == 0 { "actif" } else { "coupe" }, stat & 7)
 }
 
+/// Frequence effective du coeur le plus rapide, et moyenne de ceux qui ont
+/// travaille, en MHz.
+pub fn mhz() -> Option<(u64, u64)> {
+    if !aperf_mperf_disponibles() { return None; }
+    let base = crate::kernel::timer::tsc_hz()? / 1_000_000;
+    let (mut haut, mut somme, mut n) = (0, 0, 0);
+    for r in RATIO_MILLE.iter().map(|r| r.load(Ordering::Relaxed)).filter(|r| *r != 0) {
+        haut = haut.max(base * r / 1000);
+        somme += base * r / 1000;
+        n += 1;
+    }
+    (n != 0).then(|| (haut, somme / n))
+}
+
 /// La ligne de journal : frequence par coeur ayant travaille, et etat CPPC.
 pub fn ligne() -> Option<String> {
     if !aperf_mperf_disponibles() {

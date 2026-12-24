@@ -488,6 +488,8 @@ pub fn microcode(genre: u32) -> Option<u32> {
     let nom = match genre { 4 => "me", 5 => "pfp", 6 => "ce", 7 => "rlc", 8 => "mec", _ => return None };
     super::gfx::version_chargee(nom)
 }
+/// Travaux confies par les applications depuis le demarrage, fautes relevees.
+pub fn cumuls() -> (u64, u32) { (TRAVAUX.load(Relaxed), FAUTES.load(Relaxed)) }
 /// Identifiant PCI et revision.
 pub fn identite() -> (u32, u32) {
     crate::arch::x86_64::pci::find_display().map_or((0, 0), |g| (g.device as u32, crate::arch::x86_64::pci::config_lit32(&g, 8) & 0xff))
