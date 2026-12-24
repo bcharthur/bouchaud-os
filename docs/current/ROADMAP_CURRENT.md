@@ -8,7 +8,7 @@ Au 24 décembre 2026, dans l'ordre.
 4. **Navigateur au quotidien** : mémoire bornée sur une longue session, téléchargements, TF1 et SoundCloud.
 5. **GPU** : Vulkan, bureau entier par la carte, quota de mémoire vidéo ([étapes](PILOTE_AMD_3D.md)).
 6. **Stockage** : exFAT, puis un vrai système de fichiers pour `/persist`.
-7. **Matériel** : capteurs, gestion d'énergie, son HDMI.
+7. **Matériel** : gestion d'énergie, son HDMI, mesures de cartes autres qu'AMD Cezanne.
 8. **Se développer lui-même** : demander une modification dans Bouchaud OS, la construire, l'installer et redémarrer depuis la machine.
 
 Network, IPC et Intelligence Fabric restent des directions, pas des chantiers ouverts. Un jalon se ferme sur un comportement mesuré, au SHA et sur le matériel nommés.

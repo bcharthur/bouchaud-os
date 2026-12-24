@@ -212,6 +212,15 @@ pub fn meta_du_disque_interne() -> Option<[u8; 16]> {
 }
 
 fn trouve_meta_complet(p: &Passage) -> Result<Meta, &'static str> {
+    let m = cherche_meta(p)?;
+    // Rien ne s'ecrit dans META sur un support qui ne garantit pas la vidange.
+    if !bloc::descripteur(m.support.volume).vidange_reelle { return Err("volume_sans_vidange_reelle"); }
+    Ok(m)
+}
+
+/// Le disque qui a demarre, pour LIRE : une cle sans vidange reelle convient.
+fn cherche_meta(p: &Passage) -> Result<Meta, &'static str> {
+    if p.meta_unique == [0u8; 16] { return Err("meta_sans_identite"); }
     let type_meta = guid_type(disque::TYPE_META);
     // BOUCHAUD_META_ILLISIBLE_DISTINCT_V1 : un GPT que le support n'a pas pu
     // LIRE n'est pas un GPT sans META. Releve Trigkey 2026-12-02 : deux
@@ -229,7 +238,6 @@ fn trouve_meta_complet(p: &Passage) -> Result<Meta, &'static str> {
         };
         if let Some(m) = parts.iter().find(|x| x.type_guid == type_meta && x.unique.octets() == p.meta_unique) {
             if m.blocs() < 2 { return Err("meta_trop_petite"); }
-            if !d.vidange_reelle { return Err("volume_sans_vidange_reelle"); }
             return Ok(Meta { support, premier: m.premier });
         }
     }
@@ -444,6 +452,26 @@ pub fn empreinte_slot(slot: Slot) -> Result<([u8; 32], u64, Option<[u8; 32]>), &
         fait += utile as u64;
     }
     Ok((h.finalize(), longueur, attendu))
+}
+
+/// BOUCHAUD_NOYAU_DU_SLOT_V1: the kernel file of the slot that booted, read from
+/// its FAT volume. The ramdisk no longer carries a second copy; the caller checks
+/// the digest the ramdisk does carry. Read-only.
+pub fn noyau_du_slot() -> Result<vec::Vec<u8>, &'static str> {
+    let p = passage().ok_or("sans_passage")?;
+    if p.raison.est_recovery() { return Err("recovery"); }
+    let mut m = cherche_meta(&p)?;
+    let type_slot = guid_type(disque::type_du_slot(p.slot));
+    let (parts, _) = gpt::lit_table(&mut m.support).map_err(|_| "gpt")?;
+    let part = parts.iter().find(|x| x.type_guid == type_slot).ok_or("slot_introuvable")?;
+    let t = m.support.taille_bloc();
+    crate::fs::fat16::lit_fichier(&mut m.support, part.premier, part.blocs(), "kernel-x86_64", part.blocs() as usize * t).map_err(|r| match r {
+        crate::fs::fat16::Refus::Lecture => "lecture",
+        crate::fs::fat16::Refus::PasFat16 => "volume_inconnu",
+        crate::fs::fat16::Refus::Absent => "noyau_introuvable",
+        crate::fs::fat16::Refus::TropGros | crate::fs::fat16::Refus::Chaine => "volume_abime",
+        crate::fs::fat16::Refus::Memoire => "memoire",
+    })
 }
 
 /// What the update capability's READ_STATE returns.

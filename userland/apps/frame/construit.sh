@@ -25,6 +25,14 @@ cp "$src"/target/release/{frame-ui,frame-fond,frame-tools} "$ici/reglages.json" 
 rm -rf "$sortie/fonds"; mkdir "$sortie/fonds"; cp -r "$ici/fonds/carene" "$sortie/fonds/"
 [ -f "$sortie/libmpv.so.2" ] && [ -n "${FRAME_GARDE_MPV:-}" ] || "$ici/mpv.sh" "$sortie"
 cp "$src/LICENSE" "$sortie/LICENSE"
+# Les yeux du fond : EfficientViT-Seg B1, Apache-2.0 (voir src/voit.rs).
+modele=$cache/efficientvit_seg_b1_ade20k.pt
+empreinte=59cca6a7ff4d1a6494b7f12072c6a68fee40ef401e971f26af01a2e0f3c8f5e7
+echo "$empreinte  $modele" | sha256sum -c --quiet 2>/dev/null || {
+  curl -fsSL -o "$modele.neuf" https://huggingface.co/han-cai/efficientvit-seg/resolve/main/efficientvit_seg_b1_ade20k.pt
+  echo "$empreinte  $modele.neuf" | sha256sum -c --quiet; mv "$modele.neuf" "$modele"
+}
+python3 "$ici/vision/exporte.py" "$modele" "$sortie/vision.bin"
 # Les licences des paquets lies demandent que leur texte suive le binaire.
 rm -rf "$sortie/licences"; mkdir -p "$sortie/licences"
 docker run --rm -v "$src":/w:ro -v "$cache/cargo":/usr/local/cargo/registry:ro -w /w rust:1-trixie \
@@ -37,4 +45,5 @@ while IFS=' |' read -r nom version _; do
     done
   done
 done < "$sortie/licences/paquets.txt"
+cp "$ici/vision/LICENSE" "$sortie/licences/efficientvit-LICENSE"
 [ "$(wc -l < "$sortie/licences/paquets.txt")" -gt 100 ] || { echo "licences des paquets absentes" >&2; exit 1; }

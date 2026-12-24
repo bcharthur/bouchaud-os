@@ -6,6 +6,8 @@ use core::fmt;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub(crate) const PROC_PATH: &str = "/proc/bouchaud/metrics";
+/// Les memes mesures, et leurs unites, pour un programme (`json`).
+pub(crate) const PROC_JSON: &str = "/proc/bouchaud/metrics.json";
 
 const PERIOD_NS: u64 = 1_000_000_000;
 const SERIAL_PERIOD_NS: u64 = 5_000_000_000;
@@ -54,6 +56,18 @@ pub(crate) struct Sample {
     pub virgl_ready: bool,
     pub virgl_frames: u64,
     pub virgl_uploaded_pixels: u64,
+    pub gpu_name: Option<&'static str>,
+    pub gpu: Option<crate::drivers::amd::telemetrie::Mesures>,
+    /// Memoire graphique des applications : prise, totale ; et leurs programmes.
+    pub gpu_memory: Option<(u64, u64)>,
+    pub gpu_clients: Option<u64>,
+    pub gpu_jobs: u64,
+    pub gpu_faults: u64,
+    pub gpu_jobs_per_sec: Option<u64>,
+    pub cpu_mhz: Option<(u64, u64)>,
+    pub display_millihz: Option<u64>,
+    pub display_missed: u64,
+    pub desktop_fps: Option<u64>,
     pub net_present: bool,
     pub net_rx_bytes: u64,
     pub net_tx_bytes: u64,
@@ -80,6 +94,9 @@ fn collect(time_ns: u64, old: Option<Sample>) -> Sample {
     let (barrier_ns, barrier_max_ns) = crate::fs::persistance::barrier_timing();
     let (_, scheduler_wait_max_ns, _) = task::compteurs_veille();
     let (desktop_frames, desktop_present_buckets_us) = crate::gui::composition::presentation_stats();
+    let ouverte = crate::drivers::amd::clients::ouvert();
+    let (travaux, fautes) = crate::drivers::amd::clients::cumuls();
+    let (libre, total_gpu) = crate::drivers::amd::clients::place();
     // Carte reseau : octets cumules depuis le releve en LECTURE SEULE du pilote
     // (`releve` ne touche a aucun registre d'etat). Un `chip_cmd` nul est une
     // carte non initialisee : `releve` rend alors un releve vide, pas des
@@ -90,6 +107,15 @@ fn collect(time_ns: u64, old: Option<Sample>) -> Sample {
     };
     let mut new = Sample {
         time_ns,
+        gpu_name: crate::drivers::amd::telemetrie::nom(),
+        gpu: crate::drivers::amd::telemetrie::courantes(),
+        gpu_memory: ouverte.then(|| (total_gpu.saturating_sub(libre), total_gpu)),
+        gpu_clients: ouverte.then(|| u64::from(crate::drivers::amd::clients::clients())),
+        gpu_jobs: travaux,
+        gpu_faults: u64::from(fautes),
+        cpu_mhz: crate::arch::x86_64::frequence::mhz(),
+        display_millihz: Some(u64::from(crate::drivers::dcn_mode::mesure_mhz())).filter(|m| *m != 0),
+        display_missed: crate::gui::mesures_sortie::reference::cumul().1,
         net_present: net.is_some(),
         net_rx_bytes: net.map_or(0, |n| n.0),
         net_tx_bytes: net.map_or(0, |n| n.1),
@@ -146,6 +172,8 @@ fn collect(time_ns: u64, old: Option<Sample>) -> Sample {
             new.checked_sub(old_value)?
                 .saturating_mul(PERIOD_NS).checked_div(time_ns.saturating_sub(old.time_ns))
         };
+        new.desktop_fps = rate(new.desktop_frames, old.desktop_frames);
+        new.gpu_jobs_per_sec = ouverte.then(|| rate(new.gpu_jobs, old.gpu_jobs)).flatten();
         if old.ata_present && new.ata_present {
             new.ata_read_bytes_per_sec = rate(new.ata_read_bytes, old.ata_read_bytes);
         }
@@ -224,7 +252,7 @@ fn records(s: Sample, scheduler: bool) -> alloc::string::String {
     let mut out = format!(
         "SYSTEM_METRICS version=1 monotonic_ns={} cpu_online={} cpu_busy_pct={} cpu_user_ns={} cpu_system_ns={} cpu_idle_ns={} ram_used_bytes={} ram_free_bytes={} ram_total_bytes={} ram_used_pct={}\n\
          DISK_METRICS monotonic_ns={} ata_present={} ata_backing_read_ops={} ata_backing_read_bytes={} ata_backing_read_ns={} ata_backing_read_max_ns={} ata_backing_read_bytes_per_sec={} nvme_present={} nvme_reads={} nvme_writes={} nvme_flushes={} persist_barrier_ns={} persist_barrier_max_ns={} nvme_read_bytes_per_sec={} nvme_write_bytes_per_sec={} persist_payload_bytes_per_sec={} persist_commits={} persist_barriers={} persist_barriers_unavailable={}\n\
-         GPU_METRICS monotonic_ns={} desktop_backend={} vulkan_render=N/A utilization_pct=N/A virgl_ready={} virgl_frames={} virgl_uploaded_pixels={} virtio_presents={} virtio_errors={} virtio_present_ns={} virtio_present_mean_us={} desktop_frames={} desktop_present_p50_bucket_us={} desktop_present_p95_bucket_us={} desktop_present_p99_bucket_us={}\n\
+         GPU_METRICS monotonic_ns={} desktop_backend={} vulkan_render=N/A utilization_pct={} virgl_ready={} virgl_frames={} virgl_uploaded_pixels={} virtio_presents={} virtio_errors={} virtio_present_ns={} virtio_present_mean_us={} desktop_frames={} desktop_present_p50_bucket_us={} desktop_present_p95_bucket_us={} desktop_present_p99_bucket_us={}\n\
          NET_METRICS monotonic_ns={} nic_present={} rx_bytes={} tx_bytes={} rx_bytes_per_sec={} tx_bytes_per_sec={}\n",
         s.time_ns, s.cpu_online, value(s.cpu_busy_pct), s.cpu_user_ns, s.cpu_system_ns,
         s.cpu_idle_ns, s.ram_used_bytes, s.ram_total_bytes - s.ram_used_bytes, s.ram_total_bytes, Available(s.ram_used_pct()),
@@ -234,7 +262,7 @@ fn records(s: Sample, scheduler: bool) -> alloc::string::String {
         Available(s.nvme_read_bytes_per_sec), Available(s.nvme_write_bytes_per_sec),
         Available(s.persist_payload_bytes_per_sec), Available(s.persist_available.then_some(s.persist_commits)),
         Available(s.persist_available.then_some(s.persist_barriers)), Available(s.persist_available.then_some(s.persist_barriers_unavailable)),
-        s.time_ns, s.desktop_backend, u8::from(s.virgl_ready), s.virgl_frames, s.virgl_uploaded_pixels,
+        s.time_ns, s.desktop_backend, Available(s.gpu.map(|g| u64::from(g.occupation_pct))), u8::from(s.virgl_ready), s.virgl_frames, s.virgl_uploaded_pixels,
         s.virtio_presents, s.virtio_errors, s.virtio_present_ns, value(s.virtio_present_us), s.desktop_frames,
         value(s.desktop_present_buckets_us[0]), value(s.desktop_present_buckets_us[1]),
         value(s.desktop_present_buckets_us[2]),
@@ -242,10 +270,45 @@ fn records(s: Sample, scheduler: bool) -> alloc::string::String {
         Available(s.net_present.then_some(s.net_tx_bytes)),
         Available(s.net_rx_bytes_per_sec), Available(s.net_tx_bytes_per_sec),
     );
+    let g = |f: fn(crate::drivers::amd::telemetrie::Mesures) -> u16| Available(s.gpu.map(|m| u64::from(f(m))));
+    let _ = writeln!(out, "GPU_DEVICE monotonic_ns={} clock_mhz={} memory_clock_mhz={} video_pct={} temperature_c={} package_c={} package_power_w={} power_limit_w={} voltage_mv={} throttle_bits={} memory_used_bytes={} memory_total_bytes={} clients={} jobs={} jobs_per_sec={} faults={} display_millihz={} display_missed={} desktop_fps={} name={}",
+        s.time_ns, g(|m| m.mhz), g(|m| m.memoire_mhz), g(|m| m.video_pct), g(|m| m.temperature_c), g(|m| m.puce_c), g(|m| m.puissance_w), g(|m| m.limite_w),
+        g(|m| m.tension_mv), g(|m| m.bride), Available(s.gpu_memory.map(|m| m.0)), Available(s.gpu_memory.map(|m| m.1)), Available(s.gpu_clients),
+        s.gpu_jobs, Available(s.gpu_jobs_per_sec), s.gpu_faults, Available(s.display_millihz), s.display_missed, Available(s.desktop_fps), s.gpu_name.unwrap_or("N/A"));
+    let _ = writeln!(out, "CPU_DEVICE monotonic_ns={} max_mhz={} mean_mhz={} temperature_c={}", s.time_ns,
+        Available(s.cpu_mhz.map(|m| m.0)), Available(s.cpu_mhz.map(|m| m.1)), g(|m| m.coeur_c));
     if scheduler {
         let _ = writeln!(out, "SCHED_METRICS max_observed_runnable_wait_ns={}", s.scheduler_wait_max_ns);
     }
     out
+}
+
+/// Un objet JSON par ouverture : ce qu'un programme, ou une intelligence qui
+/// surveille la machine, a besoin de lire. `null` : non mesure, jamais zero.
+pub(crate) fn json() -> Vec<u8> {
+    use core::fmt::Write;
+    struct N(Option<u64>);
+    impl fmt::Display for N {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { match self.0 { Some(v) => v.fmt(f), None => f.write_str("null") } }
+    }
+    let Some(s) = current() else { return b"{\"schema\":\"bouchaud.metrics/1\",\"etat\":\"en_cours\"}\n".to_vec() };
+    let g = |f: fn(crate::drivers::amd::telemetrie::Mesures) -> u16| N(s.gpu.map(|m| u64::from(f(m))));
+    let mut o = alloc::string::String::new();
+    let _ = write!(o, "{{\"schema\":\"bouchaud.metrics/1\",\"t_ns\":{},\"commit\":\"{}\"", s.time_ns, crate::kernel::blackbox::BUILD_COMMIT);
+    let _ = write!(o, ",\"cpu\":{{\"coeurs\":{},\"occupation_pct\":{},\"max_mhz\":{},\"moyenne_mhz\":{},\"temperature_c\":{},\"attente_max_ns\":{}}}",
+        s.cpu_online, N(s.cpu_busy_pct), N(s.cpu_mhz.map(|m| m.0)), N(s.cpu_mhz.map(|m| m.1)), g(|m| m.coeur_c), s.scheduler_wait_max_ns);
+    let _ = write!(o, ",\"memoire\":{{\"utilisee_octets\":{},\"totale_octets\":{}}}", s.ram_used_bytes, s.ram_total_bytes);
+    let _ = write!(o, ",\"gpu\":{{\"nom\":");
+    let _ = match s.gpu_name { Some(n) => write!(o, "\"{n}\""), None => write!(o, "null") };
+    let _ = write!(o, ",\"occupation_pct\":{},\"video_pct\":{},\"mhz\":{},\"memoire_mhz\":{},\"temperature_c\":{},\"tension_mv\":{},\"memoire_utilisee_octets\":{},\"memoire_totale_octets\":{},\"programmes\":{},\"travaux\":{},\"travaux_par_s\":{},\"fautes\":{}}}",
+        g(|m| m.occupation_pct), g(|m| m.video_pct), g(|m| m.mhz), g(|m| m.memoire_mhz), g(|m| m.temperature_c), g(|m| m.tension_mv),
+        N(s.gpu_memory.map(|m| m.0)), N(s.gpu_memory.map(|m| m.1)), N(s.gpu_clients), s.gpu_jobs, N(s.gpu_jobs_per_sec), s.gpu_faults);
+    let _ = write!(o, ",\"puce\":{{\"puissance_w\":{},\"limite_w\":{},\"temperature_c\":{},\"bride\":{}}}", g(|m| m.puissance_w), g(|m| m.limite_w), g(|m| m.puce_c), g(|m| m.bride));
+    let _ = write!(o, ",\"ecran\":{{\"millihz\":{},\"images_par_s\":{},\"images\":{},\"creneaux_manques\":{},\"composition\":\"{}\",\"presentation_p95_us\":{}}}",
+        N(s.display_millihz), N(s.desktop_fps), s.desktop_frames, s.display_missed, s.desktop_backend, N(s.desktop_present_buckets_us[1]));
+    let _ = write!(o, ",\"disque\":{{\"nvme\":{},\"lecture_octets_par_s\":{},\"ecriture_octets_par_s\":{}}}", s.nvme_present, N(s.nvme_read_bytes_per_sec), N(s.nvme_write_bytes_per_sec));
+    let _ = writeln!(o, ",\"reseau\":{{\"carte\":{},\"recu_octets_par_s\":{},\"emis_octets_par_s\":{}}}}}", s.net_present, N(s.net_rx_bytes_per_sec), N(s.net_tx_bytes_per_sec));
+    o.into_bytes()
 }
 
 static SERIAL_SAMPLE_NS: AtomicU64 = AtomicU64::new(0);

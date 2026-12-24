@@ -19,6 +19,7 @@ pub mod volume_rr;
 pub mod backing_attrib;
 pub mod cle_format;
 pub mod cle_usb;
+pub mod fat16;
 pub mod fat32;
 pub mod cache_jetable;
 pub mod inotify;
