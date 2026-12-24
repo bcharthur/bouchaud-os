@@ -11,6 +11,8 @@
 
 **Ce qui marche** : images, GIF, vidéos (H.264, H.265, AV1, VP9), scènes au format Wallpaper Engine ; sources Wallhaven, NASA, Wikimedia, MotionBGs et Wallsflow.
 
+**Au démarrage** : la carte graphique ne sert les programmes qu'une vingtaine de secondes après l'arrivée du bureau. Le lecteur garde donc la première image du fond enregistré (`premiere-image`) ; le bureau la montre d'entrée, et la vidéo repart d'elle.
+
 **Sous la souris** : les scènes la reçoivent ; une image ou une vidéo n'y réagit pas.
 
 **Ce qui manque, et que l'application cache** : le son des fonds, les fonds en page web, Musique, YouTube, le Workshop de Steam (il se télécharge avec Wallpaper Engine), les règles par application et les raccourcis globaux.

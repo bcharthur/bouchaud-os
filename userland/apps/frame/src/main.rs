@@ -87,6 +87,12 @@ impl Lecteur {
 struct Choix { reglages: AppSettings, date: Option<SystemTime>, ordre: Option<Ordre>, joue: PathBuf }
 
 impl Choix {
+    /// Le fond des reglages, celui du prochain demarrage.
+    fn voulu(&self) -> PathBuf {
+        self.reglages.assignment_for_monitor("default").or_else(|| self.reglages.monitors.values().next())
+            .map(|a| a.wallpaper_path.clone()).filter(|p| !self.reglages.wallpapers_stopped && p.exists()).unwrap_or_else(|| DEFAUT.into())
+    }
+
     /// Le fond a charger, s'il change, et l'ordre auquel repondre.
     fn regarde(&mut self) -> Option<(PathBuf, Option<u64>)> {
         let ou = AppSettings::default_path();
@@ -104,11 +110,29 @@ impl Choix {
         }
         // En pause, l'application arrete ses programmes : ne rien changer.
         if self.ordre.is_some() || place("pause").exists() { return None; }
-        let voulu = self.reglages.assignment_for_monitor("default").or_else(|| self.reglages.monitors.values().next())
-            .map(|a| a.wallpaper_path.clone()).filter(|p| !self.reglages.wallpapers_stopped && p.exists()).unwrap_or_else(|| DEFAUT.into());
+        let voulu = self.voulu();
         if voulu == self.joue { return None; }
         self.joue.clone_from(&voulu);
         Some((voulu, None))
+    }
+}
+
+/// La premiere image d'un fond : le bureau la montre au demarrage suivant, avant
+/// que la carte ne serve (`src/gui/atelier/fond.rs`). `octets` : l'ecran, puis `origine`.
+struct Premiere { octets: Vec<u8>, origine: String }
+
+impl Premiere {
+    fn garde(self) {
+        let Some(maison) = std::env::var_os("HOME") else { return };
+        std::thread::spawn(move || {
+            let vers = PathBuf::from(maison).join(".local/share/frame-rust/premiere-image");
+            if std::fs::read(&vers).is_ok_and(|v| v.get(self.octets.len()..) == Some(self.origine.as_bytes())) { return; }
+            let neuf = vers.with_extension("neuf");
+            let mut o = self.octets;
+            o.extend_from_slice(self.origine.as_bytes());
+            let fait = std::fs::create_dir_all(vers.parent().unwrap()).and_then(|()| std::fs::write(&neuf, &o)).and_then(|()| std::fs::rename(&neuf, &vers));
+            println!("FRAME_FOND premiere_image={}", fait.err().map_or("gardee".into(), |e| e.to_string()));
+        });
     }
 }
 
@@ -138,6 +162,7 @@ fn joue() -> Result<(), Echec> {
     let mut main = Main { p: [0.5; 2], v: [0.0; 2] };
     let (mut but, mut du, mut neuf, mut demande) = ([0.5f32; 2], false, false, debut);
     let mut suite = false;
+    let (mut a_garder, mut premiere) = (false, None::<Premiere>);
     let (mut n, mut cumul, mut pire) = (0u32, 0u128, 0u128);
     bureau.salue()?;
     loop {
@@ -150,7 +175,7 @@ fn joue() -> Result<(), Echec> {
                 let refus = lu.as_ref().err().map(ToString::to_string);
                 println!("FRAME_FOND fond={} ms={} refus={}", chemin.display(), t.elapsed().as_millis(), refus.as_deref().unwrap_or("non"));
                 match lu {
-                    Ok(i) => image = Some(i),
+                    Ok(i) => { image = Some(i); (a_garder, premiere) = (true, None); }
                     // Au demarrage, un fond illisible laisse la place a celui du systeme.
                     Err(_) if image.is_none() => image = Some(lecteur.charge(Path::new(DEFAUT), &choix.reglages)?),
                     Err(_) => {}
@@ -169,6 +194,8 @@ fn joue() -> Result<(), Echec> {
                 let _ = std::fs::remove_file(&essai);
                 charge = None;
             }
+            // Un essai ne change pas le demarrage : seulement le fond enregistre.
+            if choix.voulu() == choix.joue && let Some(p) = premiere.take() { p.garde(); }
             pause = place("pause").exists();
             vu = Some(Instant::now());
         }
@@ -214,6 +241,12 @@ fn joue() -> Result<(), Echec> {
         }
         if !matches!(im, Image::Film(_)) { sortie.prepare(gpu)?; }
         sortie.livre(bureau.pixels(tampon))?;
+        if std::mem::take(&mut a_garder) {
+            premiere = Some(Premiere {
+                octets: bureau.pixels(tampon)[..l as usize * h as usize * 4].to_vec(),
+                origine: format!("{} {:?}", choix.joue.display(), choix.reglages.display_override_for_path(&choix.joue)),
+            });
+        }
         bureau.presente(tampon)?;
         livre = t;
         if gpu.is_device_lost() { return Err("carte graphique perdue".into()); }

@@ -3,7 +3,8 @@
 //! `/bin/fond-frame` est un programme ring 3 (`userland/apps/frame`). ENTREE :
 //! la position de la souris, une fois par image voulue. SORTIE : l'ecran, et
 //! dessous sa copie floutee au quart, quatre rangs par ligne, pour le verre.
-//! Tant qu'il n'a rien livre, ou s'il tombe, `fond` peint la soie.
+//! Tant qu'il n'a rien livre, ou s'il tombe, `fond` peint la premiere image du
+//! fond choisi, sinon la soie.
 
 use alloc::{format, vec::Vec};
 use crate::gui::client::Client;
@@ -94,6 +95,8 @@ pub fn tour(maintenant_ms: u64, (l, h): (usize, usize), voulue: bool) -> bool {
 pub fn avance(maintenant_ms: u64, souris: (usize, usize)) -> Option<bool> {
     let s = source()?;
     let neuve = core::mem::take(&mut s.prete);
+    // Le lecteur repart de l'image deja a l'ecran : un fondu la troublerait.
+    if neuve && s.fondu == 0 && super::fond::image_gardee() { s.fondu = FONDU; }
     if neuve && s.fondu < FONDU {
         if s.fondu == 0 { s.soie = super::fond::soie_entiere(); }
         s.fondu += 1;

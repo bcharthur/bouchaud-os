@@ -5,7 +5,8 @@
 //! glissent, ondulent et suivent la souris ; ailleurs, le fond est la meme
 //! soie, immobile. Quand la carte AMD sert les applications, `fond_frame`
 //! prend la suite. Si la memoire manque, le fond calcule (`ondes`) prend le
-//! relais.
+//! relais. Des que la personne a choisi un fond, sa premiere image, gardee par
+//! le lecteur, remplace la soie : c'est elle qu'on voit au demarrage.
 
 extern crate alloc;
 
@@ -26,6 +27,9 @@ static mut CACHE: Option<(usize, usize, Apparence, Pixels)> = None;
 /// donnait le flou du fond deforme (`tools/gui/test_fond_anime.rs`), sans
 /// relire, reduire, flouter et agrandir a chaque trame.
 static mut VERRE: Option<Vec<u32>> = None;
+
+/// Le fond pret est la premiere image du fond choisi : ni plis ni vagues.
+static mut GARDEE: bool = false;
 
 /// Change a chaque fond prepare : le GPU en garde une copie.
 static mut EPOQUE: u64 = 0;
@@ -78,6 +82,7 @@ pub fn anime(maintenant_ns: u64, souris: (usize, usize), cout_ns: u64, grille: O
     if let Some(neuve) = super::fond_frame::avance(maintenant_ns / 1_000_000, souris) {
         return neuve;
     }
+    if image_gardee() { return false; }
     // SAFETY : fil unique du gestionnaire de fenetres, comme `CACHE`.
     let champ = unsafe { &mut *core::ptr::addr_of_mut!(CHAMP) };
     if !matches!(champ, Some(c) if c.est_pour(l, h)) {
@@ -134,7 +139,7 @@ fn peint_soie(x0: usize, y: usize, sortie: &mut [u32], pixels: &Pixels, verre: O
 
 pub fn prochaine_anime_ns() -> u64 {
     // L'arrivee d'une image reveille le bureau ; sinon, un tour de garde.
-    if super::fond_frame::active() {
+    if super::fond_frame::active() || image_gardee() {
         return if super::fond_frame::prete() { 0 } else { crate::kernel::timer::monotonic_ns() + 100_000_000 };
     }
     // SAFETY : voir `anime`.
@@ -159,7 +164,7 @@ fn pret() -> Option<&'static Pixels> {
             *core::ptr::addr_of_mut!(VERRE) = None;
             *core::ptr::addr_of_mut!(PILE) = None;
             let mut pixels = prepare(largeur, hauteur, apparence);
-            fond_anime::prepare(&mut pixels);
+            if !image_gardee() { fond_anime::prepare(&mut pixels); }
             let mut verre = Vec::new();
             if verre.try_reserve_exact(pixels.len()).is_ok() {
                 verre.extend_from_slice(&pixels);
@@ -473,8 +478,45 @@ fn floute(net: impl Fn(usize) -> u32, largeur: usize, hauteur: usize) -> Vec<u32
     grand
 }
 
+/// Le bureau montre-t-il la premiere image du fond choisi ?
+pub fn image_gardee() -> bool {
+    // SAFETY : fil unique du gestionnaire de fenetres, comme `CACHE`.
+    unsafe { *core::ptr::addr_of!(GARDEE) }
+}
+
+/// La premiere image du fond choisi, laissee par le lecteur a la session
+/// d'avant (`userland/apps/frame/src/main.rs`) : les pixels de l'ecran, puis
+/// leur origine. L'accueil couvre l'ecran pendant qu'on attend le disque.
+fn gardee(largeur: usize, hauteur: usize) -> Option<Vec<u32>> {
+    const IMAGE: &str = "/home/atelier/Applications/.maison/.local/share/frame-rust/premiere-image";
+    if !crate::fs::atelier::attend(2_000) { return None; }
+    let noeud = {
+        let fs = crate::fs::ramfs::fs();
+        let n = fs.resolve_checked(IMAGE, 0).ok()?;
+        (fs.nodes[n].kind == crate::fs::ramfs::NodeKind::File).then_some(n)?
+    };
+    let mut pixels: Vec<u32> = Vec::new();
+    pixels.try_reserve_exact(largeur * hauteur).ok()?;
+    let mut rang = Vec::new();
+    rang.try_reserve_exact(largeur * 4 * 64).ok()?;
+    while pixels.len() < largeur * hauteur {
+        rang.resize((largeur * hauteur - pixels.len()).min(largeur * 64) * 4, 0u8);
+        if crate::fs::backing::read_at(noeud, pixels.len() * 4, &mut rang) != rang.len() { return None; }
+        pixels.extend(rang.chunks_exact(4).map(|p| u32::from_le_bytes([p[0], p[1], p[2], 0])));
+    }
+    Some(pixels)
+}
+
 fn prepare(largeur: usize, hauteur: usize, apparence: Apparence) -> Vec<u32> {
     let debut = crate::kernel::timer::monotonic_ms();
+    let gardee = anime_voulu().then(|| gardee(largeur, hauteur)).flatten();
+    // SAFETY : voir `pret`, seul appelant.
+    unsafe { *core::ptr::addr_of_mut!(GARDEE) = gardee.is_some() };
+    if let Some(pixels) = gardee {
+        crate::serial_println!("BOUCHAUD_ATELIER_FOND source=choisi ecran={}x{} ms={}", largeur, hauteur,
+            crate::kernel::timer::monotonic_ms().saturating_sub(debut));
+        return pixels;
+    }
     let graine = graine();
     let mobile = anime_voulu() && avx2();
     let soie = Pile::neuve(largeur, hauteur, graine, mobile).and_then(|mut p| Some((p.a_plat()?, p)));
