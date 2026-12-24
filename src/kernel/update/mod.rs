@@ -464,17 +464,14 @@ pub fn noyau_du_slot() -> Result<vec::Vec<u8>, &'static str> {
     let type_slot = guid_type(disque::type_du_slot(p.slot));
     let (parts, _) = gpt::lit_table(&mut m.support).map_err(|_| "gpt")?;
     let part = parts.iter().find(|x| x.type_guid == type_slot).ok_or("slot_introuvable")?;
-    let mut f = crate::fs::fat32::fichiers::Fichiers::ouvre(&mut m.support, part.premier, part.blocs()).map_err(|_| "fat_illisible")?;
-    let e = f.element("kernel-x86_64").map_err(|_| "fat_illisible")?.filter(|e| !e.dossier).ok_or("noyau_introuvable")?;
-    let taille = e.octets as usize;
-    let mut octets = vec::Vec::new();
-    octets.try_reserve_exact(taille + 4096).map_err(|_| "memoire")?;
-    for (lba, n) in f.etendues(&e).map_err(|_| "fat_illisible")? {
-        octets.extend_from_slice(&f.brut(lba, n).map_err(|_| "lecture")?);
-    }
-    if octets.len() < taille { return Err("noyau_tronque"); }
-    octets.truncate(taille);
-    Ok(octets)
+    let t = m.support.taille_bloc();
+    crate::fs::fat16::lit_fichier(&mut m.support, part.premier, part.blocs(), "kernel-x86_64", part.blocs() as usize * t).map_err(|r| match r {
+        crate::fs::fat16::Refus::Lecture => "lecture",
+        crate::fs::fat16::Refus::PasFat16 => "volume_inconnu",
+        crate::fs::fat16::Refus::Absent => "noyau_introuvable",
+        crate::fs::fat16::Refus::TropGros | crate::fs::fat16::Refus::Chaine => "volume_abime",
+        crate::fs::fat16::Refus::Memoire => "memoire",
+    })
 }
 
 /// What the update capability's READ_STATE returns.
