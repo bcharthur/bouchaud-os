@@ -35,6 +35,44 @@ par `Cargo.lock`.
 | QuickJS | MIT | JavaScript de l'ancien navigateur (userland historique) |
 | FFmpeg 6.1.1 | LGPL-2.1+ | media (userland) |
 
+## Programmes sous GPL et bibliotheques jointes a l'image
+
+Ces programmes sont separes du noyau et des services : leur licence couvre leur
+binaire et les sources qui le construisent, pas le reste du depot.
+
+| Composant | Licence | Dans l'image | Texte |
+|---|---|---|---|
+| frame-rust 3.0.0, commit `c355a288a0a4`, modifie (`userland/apps/frame/`) | **GPL-3.0-only** | `/usr/lib/frame/frame-fond`, si `BOUCHAUD_FRAME` est donne a l'assemblage | `THIRD_PARTY_LICENSES/frame-rust-GPL-3.0.txt` |
+| ses 221 paquets Cargo (dont les 7 de frame-rust) | permissives, sauf Symphonia 0.5.5 (10 paquets) : **MPL-2.0** | lies dans `frame-fond` | recueillis par `construit.sh` dans `/usr/lib/frame/licences/` (5 paquets n'en publient aucun : dasp_sample, profiling, rquickjs-core, rquickjs-sys, spirv) ; `THIRD_PARTY_LICENSES/symphonia-MPL-2.0.txt` |
+| doomgeneric, commit `dcb7a8dbc7a1`, lie a l'adaptateur `tools/doom/` du depot (MIT) | **GPL-2.0** | `/doom` | `THIRD_PARTY_LICENSES/doomgeneric-GPL-2.0.txt` |
+| Freedoom 0.13.0 (niveaux) | BSD-3-Clause | `/freedoom1.wad` | `THIRD_PARTY_LICENSES/freedoom-BSD-3-Clause.txt` |
+| VirtualGL 3.1.5 (`libvglfaker.so`, `libdlfaker.so`), non modifie | wxWindows Library Licence 3.1 (LGPL avec exception) | image LAB complete seulement | `THIRD_PARTY_LICENSES/virtualgl-wxWindows-3.1.txt` |
+| glibc et bibliotheques Debian, non modifiees | selon le paquet (LGPL, GPL avec exception, MIT, BSD...) | image LAB complete seulement | `copyright` de chaque paquet, dans `/usr/share/licences/debian/` |
+
+## Ce que la diffusion d'une image oblige a fournir
+
+Lecture des licences par le projet, pas un avis juridique. Vaut des qu'une image
+est remise a quelqu'un ; construire et utiliser la sienne n'oblige a rien.
+
+1. **Les textes.** L'assemblage les met dans `/usr/share/licences/`.
+2. **Les sources de `frame-fond` et de `/doom`** (GPL) : le commit d'amont, les
+   modifications et les scripts de construction (`userland/apps/frame/`,
+   `tools/doom/`), au meme endroit que l'image, ou par une offre ecrite valable
+   trois ans. Pour `frame-fond`, aussi les sources de ses paquets Cargo, aux
+   versions du `Cargo.lock` construit : **a archiver, pas encore fait**.
+3. **Les sources des bibliotheques LGPL et MPL** (glibc, glib, VirtualGL, Symphonia) :
+   les paquets sources des versions livrees (`paquets.txt`). **Pas encore fait.**
+4. **GPL-3.0, article 6** : si l'image est remise avec un appareil grand public,
+   les informations pour y installer une version modifiee de `frame-fond`. Le
+   fond se charge depuis une image signee : **a examiner** avant une telle vente.
+
+Tant que les points 2 et 3 ne sont pas prets, ne pas publier d'image contenant ces
+composants. Sans `BOUCHAUD_FRAME` ni `BO_LAB_COMPLET=1`, il reste `/doom`.
+
+**Deja diffuse** : le depot est public et `userland.yml` y publie `userland.img`,
+qui contient Qt 5.15.13 (LGPL-3.0) et FFmpeg 6.1.1 (LGPL-2.1+). Les points 1 et 3
+s'y appliquent des maintenant et ne sont pas remplis.
+
 ## Pilotes adaptes
 
 | Composant | Licence | Usage |

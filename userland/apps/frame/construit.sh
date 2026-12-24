@@ -25,3 +25,16 @@ docker run --rm -v "$src":/w -v "$cache/cargo":/usr/local/cargo/registry -w /w r
    cargo build --release -p frame-fond && chown -R '"$(id -u):$(id -g)"' target Cargo.lock'
 cp target/release/frame-fond "$sortie/"; rm -rf "$sortie/scene"; cp -r "$ici/scene" "$sortie/scene"
 cp LICENSE "$sortie/LICENSE"
+# Les licences des paquets lies demandent que leur texte suive le binaire.
+rm -rf "$sortie/licences"; mkdir -p "$sortie/licences"
+docker run --rm -v "$src":/w:ro -v "$cache/cargo":/usr/local/cargo/registry:ro -w /w rust:1-trixie \
+  cargo tree --offline --locked -p frame-fond -e normal,build --prefix none -f '{p}|{l}' 2>/dev/null \
+  | sed 's/ (\*)$//; s/ (proc-macro)//; s/ (\/w[^)]*)//' | sort -u > "$sortie/licences/paquets.txt"
+while IFS=' |' read -r nom version _; do
+  for d in "$cache"/cargo/src/*/"$nom-${version#v}"; do
+    for t in "$d"/LICEN[SC]E* "$d"/COPYING* "$d"/NOTICE*; do
+      [ ! -f "$t" ] || cp "$t" "$sortie/licences/$nom-${version#v}-$(basename "$t")"
+    done
+  done
+done < "$sortie/licences/paquets.txt"
+[ "$(wc -l < "$sortie/licences/paquets.txt")" -gt 100 ] || { echo "licences des paquets absentes" >&2; exit 1; }
