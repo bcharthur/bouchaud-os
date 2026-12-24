@@ -94,6 +94,13 @@ pub fn examine<S: Support>(s: &mut S) -> Contenu {
     autre.map_or(Contenu::Vide, Contenu::Autre)
 }
 
+/// La cle porte-t-elle la partition `unique` ? `None` : table illisible, on ne
+/// sait pas.
+pub fn porte_la_partition<S: Support>(s: &mut S, unique: [u8; 16]) -> Option<bool> {
+    let (partitions, _) = gpt::lit_table(s).ok()?;
+    Some(partitions.iter().any(|p| p.unique.octets() == unique))
+}
+
 /// Etiquette d'un volume FAT : onze caracteres, sans ce que FAT interdit.
 pub fn etiquette(voulue: &str) -> String {
     let s: String = voulue.trim().chars()
