@@ -2308,7 +2308,7 @@ fn dessine_bloc_systeme(l: u32, b: u32, survol: Option<crate::gui::atelier::cent
 }
 
 /// Coupe `texte` pour qu'il tienne dans `largeur` pixels, avec « … ».
-fn tronque_a_la_largeur(texte: &str, largeur: usize, corps: f32, gras: bool) -> String {
+pub(crate) fn tronque_a_la_largeur(texte: &str, largeur: usize, corps: f32, gras: bool) -> String {
     if fb::text_width(texte, corps, gras) <= largeur {
         return String::from(texte);
     }

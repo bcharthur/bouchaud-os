@@ -25,6 +25,7 @@
 //!   - `client` : session (processus, surface, canal) d'un client.
 
 pub mod apps;
+pub mod notifications;
 /// Geometrie de dessin partagee, pure et totale : voir `geometrie.rs`.
 pub mod geometrie;
 /// Quand lancer le navigateur apres la premiere trame, pur : voir

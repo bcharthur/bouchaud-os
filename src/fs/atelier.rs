@@ -386,6 +386,9 @@ pub fn rend_modifiable(noeud: usize) -> bool {
     if super::backing::est_systeme(noeud) {
         return false;
     }
+    if super::backing::cle(noeud).is_some() {
+        return reprend_de_la_cle(noeud);
+    }
     for _ in 0..200 {
         let une_a_la_fois = REPRISE.lock();
         let Some(e) = super::backing::atelier(noeud) else { return true };
@@ -421,6 +424,40 @@ pub fn rend_modifiable(noeud: usize) -> bool {
     false
 }
 
+/// Le meme, pour un fichier d'une cle USB (BOUCHAUD_CLE_USB_V1).
+fn reprend_de_la_cle(noeud: usize) -> bool {
+    use super::backing;
+    for _ in 0..200 {
+        let (Some(fiche), Some(taille)) = (backing::cle(noeud), backing::disk_len(noeud)) else { return true };
+        let mut pages = None;
+        let mut contenu = Vec::new();
+        if taille > super::ramfs::SEUIL_GROS {
+            let Some(mut p) = crate::kernel::partage::PagesNeuves::alloue(taille) else { return false };
+            let mut tranche = vec![0u8; TRANCHE];
+            for debut in (0..taille).step_by(TRANCHE) {
+                let n = TRANCHE.min(taille - debut);
+                if backing::read_at(noeud, debut, &mut tranche[..n]) != n { return false; }
+                p.remplit(debut, &tranche[..n]);
+            }
+            pages = Some(p);
+        } else {
+            match backing::contenu(noeud) { Some(c) => contenu = c, None => return false }
+        }
+        {
+            let mut systeme = fs();
+            if backing::cle(noeud) != Some(fiche) { continue; }
+            if pages.as_mut().is_none_or(|p| crate::kernel::partage::adopte(&mut systeme, noeud, p, taille)) {
+                systeme.nodes[noeud].content = contenu;
+                backing::unregister(noeud);
+                return true;
+            }
+        }
+        drop(pages);
+        crate::kernel::task::sleep_ticks(1);
+    }
+    false
+}
+
 /// `rend_modifiable` pour chaque fichier d'un arbre, avant sa copie.
 pub fn reprend_arbre(racine: usize) {
     let (mut pile, mut fichiers) = (vec![racine], Vec::new());
@@ -429,7 +466,7 @@ pub fn reprend_arbre(racine: usize) {
         while let Some(i) = pile.pop() {
             if systeme.nodes.get(i).is_some_and(|n| n.used && n.kind == NodeKind::Dir) {
                 pile.extend(systeme.enfants(i));
-            } else if super::backing::atelier(i).is_some() {
+            } else if super::backing::atelier(i).is_some() || super::backing::cle(i).is_some() {
                 fichiers.push(i);
             }
         }

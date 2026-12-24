@@ -262,6 +262,9 @@ jobs:
       # BOUCHAUD_EXIGE_NOYAU transforme son absence en echec.
       - name: Noyau pour les tests de symbolisation
         run: cargo build
+      # `test_cle_format` fait juger les cles USB formatees par `fsck.fat`.
+      - name: Outils FAT
+        run: command -v mcopy >/dev/null && command -v fsck.fat >/dev/null || sudo apt-get install -y -qq mtools dosfstools
       - name: Suites de tests hote
         env:
           BOUCHAUD_EXIGE_NOYAU: '1'

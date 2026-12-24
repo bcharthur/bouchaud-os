@@ -351,7 +351,8 @@ pub(crate) fn draw(cur: usize, scroll: i32, selected: Option<usize>, history: &H
         // le disque (ecriture differee, BOUCHAUD_ECRITURE_DIFFEREE_V1) ;
         // ailleurs, le RAMFS, qui ne survit pas au redemarrage.
         let persistant = ramfs::fs().racine_durable(cur).is_some();
-        let droite = if persistant { "Sur le disque \u{b7} persistant" } else { "RAMFS \u{b7} non persistant" };
+        let droite = if crate::fs::cle_usb::sur_une_cle(cur) { "Sur la cl\u{e9} USB \u{b7} \u{e9}crit automatiquement" }
+            else if persistant { "Sur le disque \u{b7} persistant" } else { "RAMFS \u{b7} non persistant" };
         let w = fb::text_width(droite, CORPS_PETIT, false) as i32;
         texte(etat.x + etat.w - w - 14, etat.y + 6, droite, pal().encre_tenue, CORPS_PETIT, false);
     }
@@ -587,8 +588,11 @@ fn colle(cur: usize, ui: &mut Ui) {
     let cible = f::nom_copie(&nom, &refs);
     let resultat = if couper {
         fs.deplace(src, cur, &cible)
+    } else if { drop(fs); crate::fs::cle_usb::sur_une_cle(src) } {
+        crate::fs::cle_usb::copie_en_fond(src, cur, &cible);
+        ui.message = Some(format!("Copie de \u{ab} {} \u{bb} en cours", cible));
+        return;
     } else {
-        drop(fs);
         crate::fs::operations::copie_entiere(src, cur, &cible).map(|_| ())
     };
     ui.message = Some(match resultat {

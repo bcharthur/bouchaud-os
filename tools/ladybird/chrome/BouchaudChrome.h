@@ -264,6 +264,7 @@ enum Genre : u16 {
     DemandeTaille = 10,
     /// Tout l'ecran, sans titre ni barres (1), ou retour (0).
     PleinEcran = 11,
+    ActionUsb = 12,
     Surface = 0x100,
     Configure = 0x101,
     Focus = 0x102,

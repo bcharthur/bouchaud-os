@@ -132,3 +132,12 @@ Au démarrage, l'image affiche `BOUCHAUD_DISQUES_INTERNES lecture_seule=1 image=
 - Le compteur d’écriture observé et une comparaison intégrale d’empreintes sont deux preuves distinctes.
 - AHCI natif (SATA en mode AHCI) et virtio-blk : Bouchaud OS n'a **aucun** de ces pilotes aujourd'hui (vérifié dans `src/`). Un disque SATA en AHCI n'est donc ni lu ni écrit.
   - Un futur pilote de stockage devra passer par la même règle, et `verifie-ecriture-interne.py` devra l'imposer.
+
+## Clés USB de la personne (`BOUCHAUD_CLE_USB_V1`)
+
+Une clé FAT32 branchée est montée dans `/media/<nom>` par `src/fs/cle_usb.rs`. Les contenus se lisent à la demande ; toute modification est écrite sur la clé 0,7 s après la dernière, dans l'ordre sûr de `src/fs/fat32_fichiers.rs`. L'application « Périphériques USB » (`/bin/usb-gui`) montre les ports et propose d'ouvrir, d'éjecter ou de formater.
+
+- Le système n'écrit sur aucune clé de lui-même. Un accord (`Identite::Accordee`) ne vaut que pour une commande d'écriture ou de vidange, vers un support USB amovible, sans système Bouchaud OS, qui n'a pas servi au démarrage. Les disques internes restent hors de portée ; `tools/verifie-ecriture-interne.py` garde ces chemins.
+- Le formatage n'est accepté que de `/bin/usb-gui`, qui a le foyer, après confirmation.
+- Limites : FAT32 seulement (exFAT et NTFS sont « à formater ») ; au plus 12 000 éléments, au-delà lecture seule ; un fichier modifié est repris en mémoire en entier.
+- Preuves : `tools/fs/test_cle_format.rs` (HOST, coupure à chaque écriture, jugée par `fsck.fat`) ; `tools/ci/banc_usb_bureau.py` (QEMU).
