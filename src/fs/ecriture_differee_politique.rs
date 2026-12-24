@@ -81,6 +81,14 @@ impl Etat {
         }
     }
 
+    /// Quelqu'un d'autre (`fsync`, `sync`) a rendu `generation` durable : ne pas
+    /// recopier tout `/persist` une seconde fois.
+    pub fn deja_ecrite(&mut self, generation: u64) {
+        if generation > self.ecrite {
+            self.reussie(generation);
+        }
+    }
+
     /// Une transaction a echoue a `maintenant`.
     pub fn echouee(&mut self, maintenant: u64) {
         self.reprise_ms = maintenant + self.echec_ms;

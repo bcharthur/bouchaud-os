@@ -55,14 +55,24 @@ def paquet(p=None, serie=None, membres=("preuve.json", "serie.log", "banc.txt"),
 
 
 class Refus(unittest.TestCase):
-    def refuse(self, octets, empreinte, motif, sha=SHA, image=IMAGE):
-        raisons = verifie_paquet(octets, sha, empreinte, image)
+    def refuse(self, octets, empreinte, motif, sha=SHA, image=IMAGE, smp=8):
+        raisons = verifie_paquet(octets, sha, empreinte, image, smp)
         self.assertTrue(raisons, "la preuve aurait du etre refusee")
         self.assertTrue(any(motif in r for r in raisons), raisons)
 
     def test_preuve_recevable(self):
         octets, e = paquet()
-        self.assertEqual(verifie_paquet(octets, SHA, e, IMAGE), [])
+        self.assertEqual(verifie_paquet(octets, SHA, e, IMAGE, 8), [])
+        serie = journal()
+        octets, e = paquet(preuve(serie, smp=2), serie)
+        self.assertEqual(verifie_paquet(octets, SHA, e, IMAGE, 2), [])
+
+    def test_une_topologie_ne_vaut_pas_pour_l_autre(self):
+        serie = journal()
+        octets, e = paquet(preuve(serie, smp=2), serie)
+        self.refuse(octets, e, "SMP2 au lieu de SMP8", smp=8)
+        octets, e = paquet()
+        self.refuse(octets, e, "SMP8 au lieu de SMP2", smp=2)
 
     def test_statut_sans_la_preuve_annoncee(self):
         octets, _ = paquet()
@@ -113,7 +123,7 @@ class Refus(unittest.TestCase):
 
     def test_ressources_insuffisantes(self):
         serie = journal()
-        for change, motif in (({"smp": 4}, "SMP4 < SMP8"), ({"passes": 3}, "passes < 10"),
+        for change, motif in (({"smp": 4}, "SMP4 au lieu de SMP8"), ({"passes": 3}, "passes < 10"),
                               ({"hote": {"fils_dedies": "12,13,14,15", "kvm": True}}, "fils hote dedies"),
                               ({"hote": {"fils_dedies": "0,2,4,6,8,10,12,14", "kvm": False}}, "KVM"),
                               ({"accel": "tcg"}, "KVM")):

@@ -13,7 +13,9 @@ telecharge et appelle `verifie_paquet`. Est refuse :
   * un verdict autre que PASS, un bilan autre que ORDONNANCEUR_ATTRIBUTION_OK,
     une passe NON_QUALIFIANT ou QUALIFIE_ECHEC (jamais requalifiee) ;
   * une preuve qui se dirait independante, ou d'un autre niveau que LOCAL_KVM ;
-  * des ressources insuffisantes : moins de SMP_MIN processeurs virtuels, moins
+  * une topologie autre que celle du contexte exige (`smp` du registre : une
+    preuve SMP8 ne vaut pas pour SMP2, ni l'inverse) ;
+  * des ressources insuffisantes : moins
     de fils hote dedies que de processeurs virtuels, KVM absent, temps vole
     non publie a chaque phase, moins de PASSES_MIN passes.
 """
@@ -25,7 +27,6 @@ import json
 import re
 import tarfile
 
-SMP_MIN = 8
 PASSES_MIN = 10
 TAILLE_MAX = 64 * 1024 * 1024
 MEMBRES = ("preuve.json", "serie.log", "banc.txt")
@@ -44,7 +45,8 @@ def _membres(octets: bytes) -> dict[str, bytes]:
     return lus
 
 
-def verifie_paquet(octets: bytes, sha: str, empreinte_annoncee: str, image_sha256_ci: str) -> list[str]:
+def verifie_paquet(octets: bytes, sha: str, empreinte_annoncee: str, image_sha256_ci: str,
+                   smp_attendu: int) -> list[str]:
     """Les raisons de refus ; une liste vide = preuve recevable."""
     if len(octets) > TAILLE_MAX:
         return ["paquet trop volumineux"]
@@ -72,8 +74,8 @@ def verifie_paquet(octets: bytes, sha: str, empreinte_annoncee: str, image_sha25
     passes = int(preuve.get("passes") or 0)
     hote = preuve.get("hote") or {}
     fils = [f for f in str(hote.get("fils_dedies") or "").split(",") if f.strip()]
-    if smp < SMP_MIN:
-        raisons.append(f"SMP{smp} < SMP{SMP_MIN}")
+    if smp != smp_attendu:
+        raisons.append(f"SMP{smp} au lieu de SMP{smp_attendu}")
     if passes < PASSES_MIN:
         raisons.append(f"{passes} passes < {PASSES_MIN}")
     if len(set(fils)) < smp:

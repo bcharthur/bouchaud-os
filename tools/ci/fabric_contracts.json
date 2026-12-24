@@ -751,6 +751,7 @@
           "serie-produit-legacy"
         ],
         "local_proofs": [
+          "bouchaud-local/reveils-smp2-kvm",
           "bouchaud-local/reveils-smp8-kvm"
         ]
       },
@@ -954,7 +955,20 @@
       }
     },
     "local_proofs": {
+      "bouchaud-local/reveils-smp2-kvm": {
+        "smp": 2,
+        "propriete": "precision des reveils SMP2 (sonde d'ordonnanceur, criteres et seuils inchanges)",
+        "niveau": "LOCAL_KVM",
+        "independante": false,
+        "outil": "tools/ci/reliability/preuve_reveils_locale.py",
+        "prefixe_description": "PREUVE_LOCALE ",
+        "signataires": [
+          "bcharthur"
+        ],
+        "motif": "Decision d'Arthur du 2026-12-24 : la precision SMP2, NON_JOUEE sur runner heberge depuis BOUCHAUD_ENDURANCE_PRECISION_HEBERGE_V1, se prouve aussi sous KVM local"
+      },
       "bouchaud-local/reveils-smp8-kvm": {
+        "smp": 8,
         "propriete": "precision des reveils SMP8 (sonde d'ordonnanceur, criteres et seuils inchanges)",
         "niveau": "LOCAL_KVM",
         "independante": false,

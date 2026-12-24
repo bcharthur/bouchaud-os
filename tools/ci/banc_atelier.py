@@ -305,7 +305,9 @@ class Banc:
                                                    max(40, h - 100), o.duree))
 
         def deplacement():
-            self.mon.va(x + 60, y + 12)
+            # Au milieu de la barre de titre : les boutons sont a GAUCHE, et
+            # x + 60 tombait sur Agrandir.
+            self.mon.va(x + w // 2, y + 12)
             time.sleep(0.15)
             self.mon.bouton(True)
             fin = time.perf_counter() + o.duree
