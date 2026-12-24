@@ -78,6 +78,8 @@ pub enum Element {
     BarreTaches,
     /// Infobulle du dock (au-dessus de lui, jamais opaque).
     Infobulle,
+    /// Notifications, au-dessus de tout sauf du voile (BOUCHAUD_NOTIFICATIONS_V1).
+    Notifications,
     /// Voile de luminosite : plein ecran, translucide, sous le curseur.
     Voile,
     /// Curseur logiciel. Jamais opaque : il a des bords transparents.

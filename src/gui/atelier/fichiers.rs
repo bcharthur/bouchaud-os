@@ -59,13 +59,14 @@ pub enum Vue {
 
 /// Un raccourci de la barre laterale : libelle, chemin (`~` = accueil),
 /// section (0 Favoris, 1 Emplacements).
-pub const RACCOURCIS: [(&str, &str, u8); 8] = [
+pub const RACCOURCIS: [(&str, &str, u8); 9] = [
     ("Accueil", "~", 0),
     ("Documents", "~/Documents", 0),
     ("Images", "~/Images", 0),
     ("T\u{e9}l\u{e9}chargements", "~/T\u{e9}l\u{e9}chargements", 0),
     ("Corbeille", "~/.corbeille", 0),
     ("Racine", "/", 1),
+    ("Cl\u{e9}s USB", "/media", 1),
     ("Applications", "/apps", 1),
     ("Temporaire", "/tmp", 1),
 ];

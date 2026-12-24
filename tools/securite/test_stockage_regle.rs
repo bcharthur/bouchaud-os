@@ -376,3 +376,28 @@ fn un_numero_grave_mal_forme_n_autorise_rien() {
     }
     assert_eq!(serie_autorisee(None), None);
 }
+
+/// BOUCHAUD_CLE_ACCORD_V1 : ce que la personne peut accorder, et rien d'autre.
+#[test]
+fn un_accord_ne_vaut_que_pour_ecrire_sur_une_cle_usb() {
+    let a = Identite::Etrangere.avec_accord(true);
+    assert_eq!(a, Identite::Accordee);
+    assert_eq!(Identite::Etrangere.avec_accord(false), Identite::Etrangere);
+    for ambigu in [false, true] {
+        let j = |p, s, c| verdict_politique(p, s, a, ambigu, c).permis();
+        assert!(j(Politique::NvmeInstalle, Support::Usb, Classe::Ecriture));
+        // Formatage materiel, effacement, micrologiciel, passage ATA : jamais.
+        assert!(!j(Politique::NvmeInstalle, Support::Usb, Classe::Interdite));
+        for interne in [Support::Ata, Support::Nvme] {
+            for p in [Politique::NvmeInstalle, Politique::CleUsb] {
+                assert!(!j(p, interne, Classe::Ecriture), "un accord n'ouvre aucun disque interne");
+            }
+        }
+        // Image d'essai sur cle : elle n'ecrit que sur la sienne, accord ou non.
+        assert!(!j(Politique::CleUsb, Support::Usb, Classe::Ecriture));
+    }
+    // Sans accord, rien n'a change.
+    for id in [Identite::Autorisee, Identite::Etrangere, Identite::Inconnue] {
+        assert!(!verdict_politique(Politique::NvmeInstalle, Support::Usb, id, false, Classe::Ecriture).permis());
+    }
+}

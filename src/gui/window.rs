@@ -166,13 +166,13 @@ pub(crate) const NAV_HAUTEUR: i32 = 604;
 ///
 /// Le `kind` est explicite et non deduit de la position : retirer une entree ne
 /// doit pas decaler silencieusement les autres vers la mauvaise application.
-pub(crate) const MENU: [(&str, usize); 17] = [
+pub(crate) const MENU: [(&str, usize); 18] = [
     (TITRE_NAVIGATEUR, KIND_NAVIGATEUR), ("DOOM", KIND_DOOM),
     ("Terminal", 0), ("Fichiers", 1), ("Moniteur", KIND_MONITEUR), ("Tâches", KIND_TACHES),
     ("Réglages", KIND_SERVICES),
     ("Calculatrice", 4), ("Rustpad", 5), ("Journal", KIND_JOURNAL),
     ("Notes", KIND_NOTES), ("Insights", KIND_INSIGHTS), ("Logiciels", KIND_LOGICIELS),
-    ("Tableau OSI", KIND_OSI),
+    ("Tableau OSI", KIND_OSI), ("Périphériques USB", KIND_USB),
     ("Quitter", usize::MAX),
     ("Redémarrer", KIND_REDEMARRER),
     ("Éteindre", KIND_ETEINDRE),
@@ -212,6 +212,8 @@ pub(crate) static mut ICON_POSITIONS: [(i32, i32); 9] = [
 pub(crate) const KIND_SERVICES: usize = 8;
 pub(crate) const KIND_NOTES: usize = 9;
 pub(crate) const KIND_OSI: usize = 14;
+/// Gestionnaire des ports et des cles USB (ring 3, `/bin/usb-gui`).
+pub(crate) const KIND_USB: usize = 15;
 pub(crate) const KIND_INSIGHTS: usize = 10;
 /// DOOM est un client graphique ring 3, independant de Ladybird.
 pub(crate) const KIND_DOOM: usize = 11;

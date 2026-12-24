@@ -542,7 +542,7 @@ impl FileSystem {
         match self.racine_durable(idx) {
             Some(Durable::Persist) => crate::fs::ecriture_differee::note_modification(),
             Some(Durable::Atelier) => crate::fs::atelier::note_modification(),
-            None => {}
+            None => crate::fs::cle_usb::note_modification(self, idx),
         }
     }
 

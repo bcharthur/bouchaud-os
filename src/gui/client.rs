@@ -970,6 +970,13 @@ impl Client {
                 }
                 false
             }
+            Genre::ActionUsb => {
+                let acceptee = self.a_le_focus && self.image == crate::gui::window_manager::CHEMIN_USB
+                    && crate::fs::cle_usb::demande(charge);
+                crate::serial_println!("BOUCHAUD_USB_ACTION demande={} acceptee={}",
+                    charge.first().copied().unwrap_or(0), acceptee as u8);
+                false
+            }
             Genre::ReglageRadio => {
                 let acceptee = self.a_le_focus && self.image == crate::gui::window_manager::CHEMIN_REGLAGES
                     && crate::drivers::radio_pilotage::demande(charge);

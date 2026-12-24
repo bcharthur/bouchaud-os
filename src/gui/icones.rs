@@ -57,7 +57,7 @@ macro_rules! tuile {
 /// Les tuiles dans leur ordre propre (INDEPENDANT de `window::ICONS`).
 /// Le bureau comme le dock doivent utiliser `pour_kind` / `pour_app`, jamais
 /// le rang d'une icone de bureau : l'index 8 est Moniteur, 11 est DOOM.
-const SOURCES: [[&[u8]; 6]; 15] = [
+const SOURCES: [[&[u8]; 6]; 16] = [
     tuile!("navigateur"),
     tuile!("calculatrice"),
     tuile!("terminal"),
@@ -73,6 +73,7 @@ const SOURCES: [[&[u8]; 6]; 15] = [
     tuile!("lanceur"),
     tuile!("logiciels"),
     tuile!("reseau"),
+    tuile!("usb"),
 ];
 
 pub const NOMBRE: usize = SOURCES.len();
@@ -101,6 +102,8 @@ pub const TACHES: usize = 10;
 pub const LOGICIELS: usize = 13;
 /// Reseau OSI : il montrait la tuile d'Insights.
 const RESEAU: usize = 14;
+/// Peripheriques USB.
+const USB: usize = 15;
 /// Indice de la tuile du lanceur d'applications (cellule du Dock).
 pub const LANCEUR: usize = 12;
 
@@ -210,6 +213,7 @@ pub fn pour_kind(kind: usize) -> Option<usize> {
         crate::gui::window::KIND_SERVICES => Some(5),
         crate::gui::window::KIND_NOTES => Some(6),
         crate::gui::window::KIND_OSI => Some(RESEAU),
+        crate::gui::window::KIND_USB => Some(USB),
         crate::gui::window::KIND_INSIGHTS => Some(7),
         crate::gui::window::KIND_LOGICIELS => Some(LOGICIELS),
         3 => Some(8), // Moniteur
@@ -237,6 +241,7 @@ pub fn pour_app(app: &crate::gui::window::App) -> Option<usize> {
             crate::gui::window_manager::CHEMIN_CALCULATRICE => 1,
             crate::gui::window_manager::CHEMIN_MONITEUR => 8,
             crate::gui::window_manager::CHEMIN_OSI => RESEAU,
+            crate::gui::window_manager::CHEMIN_USB => USB,
             crate::gui::window_manager::CHEMIN_TACHES => TACHES,
             crate::gui::window_manager::CHEMIN_REGLAGES => 5,
             _ => return None,

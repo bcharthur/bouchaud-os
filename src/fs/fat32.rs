@@ -43,6 +43,9 @@ use alloc::vec::Vec;
 
 pub use super::gpt::Support;
 
+#[path = "fat32_fichiers.rs"]
+pub mod fichiers;
+
 /// Secteurs reserves avant la premiere FAT. Trente-deux est la valeur
 /// canonique de FAT32 ; elle laisse la place au secteur d'information et a la
 /// copie du secteur d'amorcage.
@@ -84,6 +87,8 @@ pub enum Erreur {
     RepertoirePlein,
     NomInvalide,
     CheminIntrouvable,
+    /// L'appelant a interrompu l'ecriture.
+    Abandon,
 }
 
 /// La geometrie d'un volume FAT32.

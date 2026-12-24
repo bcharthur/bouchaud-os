@@ -59,6 +59,9 @@ pub enum Identite {
     Etrangere,
     /// En-tete GPT valide portant le GUID de l'image.
     Autorisee,
+    /// BOUCHAUD_CLE_ACCORD_V1 : support USB amovible que la personne vient de
+    /// designer dans l'interface, pour UNE commande. Voir `avec_accord`.
+    Accordee,
 }
 
 impl Identite {
@@ -67,7 +70,14 @@ impl Identite {
             Identite::Inconnue => "inconnue",
             Identite::Etrangere => "etrangere",
             Identite::Autorisee => "autorisee",
+            Identite::Accordee => "accordee",
         }
+    }
+
+    /// L'identite sous laquelle juger une commande. L'appelant ne donne
+    /// `accord` que pour un support amovible et le temps de la commande.
+    pub const fn avec_accord(self, accord: bool) -> Identite {
+        if accord { Identite::Accordee } else { self }
     }
 }
 
@@ -243,7 +253,8 @@ pub const fn verdict(cle: bool, support: Support, identite: Identite, ambigu: bo
             Support::Usb => match identite {
                 Identite::Autorisee if ambigu => Verdict::Refuse(Raison::IdentiteAmbigue),
                 Identite::Autorisee => Verdict::Permis,
-                Identite::Etrangere => Verdict::Refuse(Raison::SupportNonAutorise),
+                // Une image d'essai sur cle n'ecrit que sur SA cle, accord ou non.
+                Identite::Etrangere | Identite::Accordee => Verdict::Refuse(Raison::SupportNonAutorise),
                 Identite::Inconnue => Verdict::Refuse(Raison::IdentiteIncertaine),
             },
         },
@@ -260,7 +271,8 @@ pub enum Politique {
     /// `cle-usb-test` : aucun disque interne ; la seule cle USB autorisee.
     CleUsb,
     /// `lab-nvme` : le seul disque NVMe dont le numero de serie est grave dans
-    /// le noyau. Ni disque ATA, ni autre NVMe, ni aucun stockage USB.
+    /// le noyau. Ni disque ATA, ni autre NVMe. Un stockage USB : seulement
+    /// amovible, et sur demande de la personne (BOUCHAUD_CLE_ACCORD_V1).
     NvmeInstalle,
 }
 
@@ -285,11 +297,16 @@ pub const fn verdict_politique(
                 Support::Nvme => match identite {
                     Identite::Autorisee if ambigu => Verdict::Refuse(Raison::IdentiteAmbigue),
                     Identite::Autorisee => Verdict::Permis,
-                    Identite::Etrangere => Verdict::Refuse(Raison::SupportNonAutorise),
+                    Identite::Etrangere | Identite::Accordee => Verdict::Refuse(Raison::SupportNonAutorise),
                     Identite::Inconnue => Verdict::Refuse(Raison::IdentiteIncertaine),
                 },
                 Support::Ata => Verdict::Refuse(Raison::DisqueInterne),
-                Support::Usb => Verdict::Refuse(Raison::SupportNonAutorise),
+                // Le systeme n'ecrit sur aucun stockage USB de lui-meme ; la
+                // personne, si, sur la cle qu'elle a designee.
+                Support::Usb => match identite {
+                    Identite::Accordee => Verdict::Permis,
+                    _ => Verdict::Refuse(Raison::SupportNonAutorise),
+                },
             },
         },
     }

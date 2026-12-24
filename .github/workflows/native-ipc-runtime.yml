@@ -115,6 +115,16 @@ jobs:
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/taches-bureau
 
+      # BOUCHAUD_USB_GESTIONNAIRE_V1 : clavier puis cles branches a chaud,
+      # montage, formatage depuis l'interface, ecriture, ejection, arrachage ;
+      # `fsck.fat` et `mtype` jugent l'image de la cle hors de la machine.
+      - name: Bureau noyau -- peripheriques et cles USB (TCG)
+        run: |
+          command -v mcopy >/dev/null || sudo apt-get install -y -qq mtools dosfstools
+          python3 tools/ci/banc_usb_bureau.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/usb-bureau
+
       # BOUCHAUD_NATIVE_SERVICES_V1 : service ring 3 supervise (spawn natif,
       # crash injecte, hang, budget, arret, fuite de handles) et refus des
       # cycles d'objets natifs. SMP1 et SMP4 sur le MEME noyau.
@@ -157,6 +167,8 @@ jobs:
             target/notes-bureau/*.png
             target/taches-bureau/serie.log
             target/taches-bureau/*.png
+            target/usb-bureau/serie.log
+            target/usb-bureau/*.png
             target/journal-bureau/serie.log
           if-no-files-found: error
           retention-days: 14

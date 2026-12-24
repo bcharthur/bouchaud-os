@@ -22,6 +22,10 @@ pub struct Entree {
     pub quoi: Quoi,
 }
 
+impl Entree {
+    pub fn dossier(noeud: usize, nom: &str) -> Self { Self { nom: nom.into(), quoi: Quoi::Dossier(noeud) } }
+}
+
 pub struct Etat {
     pub requete: Saisie,
     pub resultats: Vec<Entree>,

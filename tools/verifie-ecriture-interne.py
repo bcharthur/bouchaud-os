@@ -23,7 +23,12 @@ passe par elle. Ce garde verifie, sur les sources :
   7. `lab-nvme` : hors de `default`, exclusif de `cle-usb-test` ; un disque non
      reconnu est abandonne AVANT toute file d'entree-sortie ; l'installateur
      refuse avant d'ouvrir le disque ; les metadonnees A/B, preuve d'une
-     installation terminee, sont ecrites APRES les systemes.
+     installation terminee, sont ecrites APRES les systemes ;
+  8. BOUCHAUD_CLE_ACCORD_V1 : l'accord d'ecriture sur une cle USB n'existe que
+     dans `avec_la_cle`, pose juste avant la commande et retire juste apres,
+     sous le jeton du controleur ; il ne vaut que pour un support amovible ;
+     seul `src/fs/cle_usb.rs` peut le demander, et jamais avant d'avoir
+     verifie que la cle ne porte pas de systeme.
 
 Fail-closed ; chaque regle a son temoin negatif (une mutation des sources
 qui doit faire rougir le garde).
@@ -46,7 +51,8 @@ CARGO = "Cargo.toml"
 BANC = "tools/ci/run_cle_usb_test.sh"
 ECRITURE = "src/drivers/api/ecriture_interne.rs"
 INSTALL = "src/platform/pc/installation.rs"
-FICHIERS = (ATA, NVME, XHCI, BBX, SONDE, PCMOD, CARGO, BANC, ECRITURE, INSTALL)
+CLE = "src/fs/cle_usb.rs"
+FICHIERS = (ATA, NVME, XHCI, BBX, SONDE, PCMOD, CARGO, BANC, ECRITURE, INSTALL, CLE)
 
 
 def sans_commentaires(t: str) -> str:
@@ -178,10 +184,40 @@ def verifie(racine: Path, tout_src: bool = True) -> list[str]:
         fautes.append(f"{INSTALL} : l'installateur ouvre le disque sans verifier qu'il est inscriptible")
     if not inst or not avant(inst, "Etape::Recovery", "ecrit_meta("):
         fautes.append(f"{INSTALL} : les metadonnees A/B sont ecrites avant la fin de l'installation")
+
+    # 8. L'accord de la personne sur une cle USB
+    cle = corps(s[XHCI], "fn avec_la_cle(") or ""
+    if not re.search(r"\.accord = ecrit;\s*let ok = action\([^)]*\);\s*c\.stockages\[i\]\.accord = false;", cle):
+        fautes.append(f"{XHCI} : l'accord n'est pas pose et retire autour de la seule commande demandee")
+    if len(re.findall(r"\.accord = ", s[XHCI])) != 2 or len(re.findall(r"accord: true", s[XHCI])):
+        fautes.append(f"{XHCI} : l'accord est pose ailleurs que dans avec_la_cle")
+    if "avec_accord(st.accord && st.amovible)" not in s[XHCI]:
+        fautes.append(f"{XHCI} : l'accord vaut pour un support non amovible")
+    for f in sources:
+        rel = f.relative_to(racine).as_posix()
+        texte = sans_commentaires(f.read_text(encoding="utf-8", errors="replace"))
+        if rel not in (XHCI, CLE) and re.search(r"\bcle_(ecrit|vidange)\(", texte):
+            fautes.append(f"{rel} : ecrit sur une cle USB hors de {CLE}")
+        if rel != "src/drivers/api/stockage_regle.rs" and "Identite::Accordee" in texte:
+            fautes.append(f"{rel} : fabrique un accord d'ecriture")
+    inscriptible = corps(s[CLE], "fn inscriptible(") or ""
+    if "amovible" not in inscriptible or "systeme" not in inscriptible or "SystemeBouchaud" not in inscriptible:
+        fautes.append(f"{CLE} : `inscriptible` n'ecarte plus un disque fixe ou une cle systeme")
+    for fn in ("fn formate_la_cle(", "fn modifie("):
+        c = corps(s[CLE], fn)
+        if not c or not avant(c, "inscriptible(", "Cle::pour_ecrire("):
+            fautes.append(f"{CLE} : `{fn}` ouvre la cle en ecriture sans `inscriptible`")
+    if len(re.findall(r"\bCle::pour_ecrire\(", s[CLE])) != 2:
+        fautes.append(f"{CLE} : la cle est ouverte en ecriture ailleurs que dans formate_la_cle et modifie")
     return fautes
 
 
 NEGATIFS = [
+    # 8. Accord
+    (XHCI, "            c.stockages[i].accord = false;\n", ""),
+    (XHCI, "avec_accord(st.accord && st.amovible)", "avec_accord(st.accord)"),
+    (CLE, "    inscriptible(numero)?;\n", ""),
+    (SONDE, "fn sous_qemu() -> bool {", "fn e() { crate::drivers::xhci_active::cle_ecrit(1, 512, 0, &[0; 512]); }\nfn sous_qemu() -> bool {"),
     # 1. ATA
     (ATA, "    if !crate::drivers::ecriture_interne::ata(commande, lba) {\n        return false;\n    }\n", ""),
     (ATA, "fn flush(drive: Drive) -> bool {", "fn flush_contourne(drive: Drive) { unsafe { outb(COMMAND, 0xE7) } }\nfn flush(drive: Drive) -> bool {"),
@@ -192,7 +228,7 @@ NEGATIFS = [
     (NVME, "        cid_jamais_pose(cid);\n        return Err(raison);", "        return Err(raison);"),
     (NVME, "/// Pose une commande d'entree-sortie et sonne.", "fn contourne(sq: &mut File, s: &Sqe) { unsafe { let _ = sq.pose(s); } }\n/// Pose une commande d'entree-sortie et sonne."),
     # 4. USB
-    (XHCI, "    if !crate::drivers::ecriture_interne::scsi(controller.stockages[index].identite, cdb) {\n        return Err(REFUS_CLE_USB_TEST);\n    }\n", ""),
+    (XHCI, "    if !crate::drivers::ecriture_interne::scsi(st.identite.avec_accord(st.accord && st.amovible), cdb) {\n        return Err(REFUS_CLE_USB_TEST);\n    }\n", ""),
     (BBX, "    if !crate::drivers::ecriture_interne::scsi(storage.identite, cdb) {\n        return Err(REFUS_CLE_USB_TEST);\n    }\n", ""),
     (XHCI, "    etablit_identite_stockage(controller, device, index);\n    let sonde = stockage_vidange(", "    let sonde = stockage_vidange("),
     (SONDE, "fn sous_qemu() -> bool {", "fn cbw(c: &mut [u8; 31]) { crate::drivers::xhci_active::stockage::encode_cbw(c, 0, 0, false, 0, &[0x2A]); }\nfn sous_qemu() -> bool {"),

@@ -126,6 +126,16 @@ impl FileSystem {
         Ok(arbre.len())
     }
 
+    /// Retire l'arbre `src` sans demander de droits : une cle USB qui s'en va
+    /// n'en demande pas. Rend le nombre de noeuds liberes.
+    pub fn retire_arbre(&mut self, src: usize) -> Result<usize, &'static str> {
+        let arbre = self.arbre(src)?;
+        for &n in arbre.iter().rev() {
+            self.libere_noeud(n);
+        }
+        Ok(arbre.len())
+    }
+
     /// Copie `src` (et tout ce qu'il contient) sous `parent`, nomme `nom`.
     /// Rend le noeud de la copie, et les gros fichiers (origine, copie encore
     /// vide) dont `remplit_gros` duplique les pages une fois le verrou rendu.
@@ -156,7 +166,7 @@ impl FileSystem {
             return Err("pas assez d'espace dans le syst\u{e8}me de fichiers");
         }
         // L'appelant les a repris en memoire (`atelier::reprend_arbre`).
-        if arbre.iter().any(|&n| backing::atelier(n).is_some()) {
+        if arbre.iter().any(|&n| backing::atelier(n).is_some() || backing::cle(n).is_some()) {
             return Err("m\u{e9}moire insuffisante");
         }
         // Table : noeud d'origine -> noeud de la copie, parents d'abord.
