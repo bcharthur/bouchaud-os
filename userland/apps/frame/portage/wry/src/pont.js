@@ -9,12 +9,18 @@
   window.ipc = { postMessage: (m) => { file = file.then(() => envoie("/_message", m)).catch(() => {}); } };
 
   (async () => {
+    let silences = 0;
     for (;;) {
       try {
         for (const s of await (await envoie("/_scripts", "")).json()) {
           try { (0, eval)(s); } catch (e) { console.error("fonds :", e); }
         }
+        silences = 0;
       } catch {
+        if (++silences === 5) {
+          document.body.textContent = "L'application s'est arrêtée. Fermez cette fenêtre, puis rouvrez-la depuis le Dock.";
+          document.body.style.cssText = "display:flex;align-items:center;justify-content:center;font:16px sans-serif";
+        }
         await new Promise((r) => setTimeout(r, 1000));
       }
     }

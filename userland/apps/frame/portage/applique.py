@@ -111,8 +111,21 @@ change("crates/ui/src/i18n.rs",
 change("crates/ui/src/app.rs",
        ('                    "ar" => "ar",', '                    "fr" => "fr",\n                    "ar" => "ar",'),
        ('            Some("tr") => return "tr",', '            Some("tr") => return "tr",\n            Some("fr") => return "fr",'))
+change("crates/scene/src/config.rs",
+       ('            value if value.split([\'-\', \'_\']).next() == Some("es") => "es".to_string(),',
+        '            value if value.split([\'-\', \'_\']).next() == Some("es") => "es".to_string(),\n            "fr" => "fr".to_string(),'))
 change("crates/ui/assets/app.js", ('["en", "zh-CN"', '["en", "fr", "zh-CN"'))
 change("crates/ui/assets/index.html",
        ('<option value="es"', '<option value="fr">Français</option>\n                <option value="es"'),
        ('<button class="folder-tab" data-view="music"', '<button class="folder-tab" style="display:none" data-view="music"'),
        ('<button class="folder-tab" data-view="youtube"', '<button class="folder-tab" style="display:none" data-view="youtube"'))
+# Nautile dessine sa propre barre sous celle, deja peinte, des curseurs.
+with open(S / "crates/ui/assets/styles.css", "a") as f:
+    f.write("\ninput[type=range]::slider-track, input[type=range]::slider-fill { background: transparent !important; border: 0 !important; }\n")
+    # Ce que Bouchaud OS n'offre pas encore a un fond ne se montre pas : son, regles
+    # par application, raccourcis globaux, batterie, demarrage, mises a jour.
+    absents = [f'.settings-group-label[data-i18n="settings.group.{g}"]' for g in
+               ("audio", "appRules", "hotkeys", "pausePower", "windowStartup", "updates")]
+    cartes = [f'.win-setting-card:has([data-i18n="settings.{c}"])' for c in ("gpu", "singleDecode", "weAssetsFolder", "allowWebRedirects", "allowWebPointerInput")]
+    f.write(", ".join(absents + [a + " + .settings-stack" for a in absents] + cartes + [
+"#btn-mute", "#wp-audio-card"]) + " { display: none !important; }\n")
