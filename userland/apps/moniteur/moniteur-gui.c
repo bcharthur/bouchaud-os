@@ -260,13 +260,13 @@ static void carte_graphique(int x, int y, int l, int h)
     ly += 19;
     if (gpu.images.ok && gpu.hz.ok) snprintf(s, sizeof s, "%llu sur %llu", (unsigned long long)gpu.images.v, (unsigned long long)(gpu.hz.v + 500) / 1000);
     else nombre(s, sizeof s, gpu.images, "");
-    ligne_kv(x + 12, ly, d1, "Images par seconde", s, ENCRE);
+    ligne_kv(x + 12, ly, d1, "Images/s", s, ENCRE);
     ligne_kv(xm + 4, ly, d2, "Images manquées", nombre(s, sizeof s, gpu.manques, ""), ENCRE);
     ly += 19;
     if (ly + 14 > y + h) return;
     snprintf(s, sizeof s, "%s", nombre(a, sizeof a, gpu.programmes, ""));
     ligne_kv(x + 12, ly, d1, "Programmes 3D", s, ENCRE);
-    ligne_kv(xm + 4, ly, d2, "Travaux par seconde", nombre(s, sizeof s, gpu.travaux, ""), ENCRE);
+    ligne_kv(xm + 4, ly, d2, "Travaux/s", nombre(s, sizeof s, gpu.travaux, ""), ENCRE);
     ly += 19;
     if (ly + 14 > y + h) return;
     ligne_kv(x + 12, ly, d1, "Composition", gpu_ligne ? backend : "N/A", ENCRE);
@@ -357,7 +357,7 @@ int main(void)
 {
     releve();
     struct cg_app app = {
-        .titre = "Moniteur système", .largeur = 940, .hauteur = 640, .periode_ms = 1000,
+        .titre = "Moniteur système", .largeur = 980, .hauteur = 660, .periode_ms = 1000,
         .dessine = dessine_avec_releve,
     };
     return cg_lance(&app);
