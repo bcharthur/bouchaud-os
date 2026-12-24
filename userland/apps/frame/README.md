@@ -11,10 +11,12 @@
 
 **Ce qui marche** : images, GIF, vidéos (H.264, H.265, AV1, VP9), scènes au format Wallpaper Engine ; sources Wallhaven, NASA, Wikimedia, MotionBGs et Wallsflow.
 
+**Sous la souris** : les scènes la reçoivent ; une image ou une vidéo n'y réagit pas.
+
 **Ce qui manque, et que l'application cache** : le son des fonds, les fonds en page web, Musique, YouTube, le Workshop de Steam (il se télécharge avec Wallpaper Engine), les règles par application et les raccourcis globaux.
 
 **Changements apportés à frame-rust** (`portage/`, posés par `applique.py`) : OpenGL au lieu de Vulkan ; `wry`, `tao` et le bureau remplacés par de petites bibliothèques du même nom, qui parlent à Bouchaud OS ; traduction française (`fr.txt`) ; Pango retiré.
 
 **Construire** : `./construit.sh DOSSIER` (Docker), puis `BOUCHAUD_FRAME=DOSSIER` pour l'assemblage de l'image. Sans lui, sans carte graphique ou si le lecteur s'arrête, le bureau peint son propre fond.
 
-**Licence.** Ce dossier et ses programmes sont sous GPL-3.0-only, comme frame-rust. Ils sont séparés du reste de Bouchaud OS, qui garde sa licence. `depart.jpg`, le fond d'une installation neuve : « Cosmic Cliffs », nébuleuse de la Carène, télescope James Webb — crédit NASA, ESA, CSA, STScI ([carina_nebula](https://images.nasa.gov/details/carina_nebula)). Les fonds téléchargés appartiennent à leurs auteurs.
+**Licence.** Ce dossier et ses programmes sont sous GPL-3.0-only, comme frame-rust. Ils sont séparés du reste de Bouchaud OS, qui garde sa licence. `fonds/carene`, le fond d'une installation neuve, est une scène originale : la photo « Cosmic Cliffs » de la nébuleuse de la Carène, télescope James Webb — crédit NASA, ESA, CSA, STScI ([carina_nebula](https://images.nasa.gov/details/carina_nebula)) — mise en relief sous la souris (`fonds/carene.py` refait ses textures). Les fonds téléchargés appartiennent à leurs auteurs.

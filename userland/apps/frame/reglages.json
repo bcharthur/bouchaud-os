@@ -1,2 +1,2 @@
 {"version":1,"language":"fr","quality_preset":"ultra","target_fps":60,"muted":true,"onboarding_completed":true,
- "check_for_updates":false,"global_hotkeys_enabled":false,"sync_windows_wallpaper":false}
+ "check_for_updates":false,"global_hotkeys_enabled":false,"sync_windows_wallpaper":false,"extra_library_dirs":["/usr/lib/frame/fonds"]}

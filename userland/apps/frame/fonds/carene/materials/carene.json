@@ -1,0 +1,2 @@
+{ "passes": [ { "shader": "carene", "textures": ["photo", "relief"], "blending": "normal", "cullmode": "nocull", "depthtest": "disabled", "depthwrite": "disabled",
+  "constantshadervalues": { "relief": { "user": "relief", "value": 1 }, "lueur": { "user": "lueur", "value": 1 } } } ] }
