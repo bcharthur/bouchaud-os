@@ -19,7 +19,7 @@ PC de developpement, sous KVM, avec :
 
 La preuve (journal, bilan, caracteristiques materielles et conditions) est
 gardee dans `~/.local/share/bouchaud-lab/preuves-locales/`. `--publie`
-depose le statut de commit `bouchaud-local/reveils-smp8-kvm` -- succes OU
+depose le statut de commit `bouchaud-local/reveils-smp{2,8}-kvm` -- succes OU
 echec, jamais retouche -- que le Merge Gate exige comme preuve LOCALE,
 distincte d'une certification GitHub.
 
@@ -42,7 +42,7 @@ from pathlib import Path
 
 RACINE = Path(__file__).resolve().parents[3]
 DEPOT = "bcharthur/bouchaud-os"
-CONTEXTE = "bouchaud-local/reveils-smp8-kvm"
+CONTEXTE = "bouchaud-local/reveils-smp{smp}-kvm"
 PREFIXE = "PREUVE_LOCALE "
 PREUVES = Path.home() / ".local/share/bouchaud-lab/preuves-locales"
 
@@ -172,6 +172,7 @@ def main() -> int:
     empreinte_paquet = hashlib.sha256(paquet.read_bytes()).hexdigest()
     print(f"PAQUET {paquet} sha256={empreinte_paquet}")
     if o.publie:
+        contexte = CONTEXTE.format(smp=o.smp)
         # Asset d'une pre-release dediee au SHA, puis statut qui en annonce
         # l'empreinte. Un echec est publie aussi : jamais retouche.
         etiquette = f"preuve-locale/reveils-smp{o.smp}/{sha}"
@@ -192,10 +193,10 @@ def main() -> int:
         description = (f"{PREFIXE}KVM SMP{o.smp} {compte.group(1) if compte else 0}/{o.passes} "
                        f"paquet={empreinte_paquet}")[:140]
         subprocess.check_call(["gh", "api", "-X", "POST", f"repos/{DEPOT}/statuses/{sha}",
-                               "-f", f"state={'success' if ok else 'failure'}", "-f", f"context={CONTEXTE}",
+                               "-f", f"state={'success' if ok else 'failure'}", "-f", f"context={contexte}",
                                "-f", f"description={description}", "-f", f"target_url={url}"],
                               stdout=subprocess.DEVNULL)
-        print(f"STATUT_PUBLIE {CONTEXTE} {'success' if ok else 'failure'} : {description}")
+        print(f"STATUT_PUBLIE {contexte} {'success' if ok else 'failure'} : {description}")
     return 0 if ok else 1
 
 

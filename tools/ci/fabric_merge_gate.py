@@ -108,7 +108,7 @@ def local_evidence(repo, sha, context):
     sys.path.insert(0, str(Path(__file__).with_name("reliability")))
     from preuve_locale import verifie_paquet
     bundle = subprocess.check_output(["gh", "api", "-H", "Accept: application/octet-stream", url])
-    reasons = verifie_paquet(bundle, sha, announced.group(1), ci_image_sha256(repo, sha))
+    reasons = verifie_paquet(bundle, sha, announced.group(1), ci_image_sha256(repo, sha), spec["smp"])
     proof.update(status="FAIL" if reasons else "PASS", raisons=reasons, paquet=announced.group(1))
     return proof
 

@@ -154,6 +154,12 @@ class MergeGate(unittest.TestCase):
              ["tree", "tree"], "Couverture"),
             (run, {**report, "proofs": {**proofs, "bouchaud-local/reveils-smp8-kvm": {"status": "MISSING"}}},
              ["tree", "tree"], "obligatoire"),
+            # Decision du 2026-12-24 : la preuve locale SMP2 l'est aussi.
+            (run, {**report, "proofs": {k: v for k, v in proofs.items()
+                                        if k != "bouchaud-local/reveils-smp2-kvm"}},
+             ["tree", "tree"], "Couverture"),
+            (run, {**report, "proofs": {**proofs, "bouchaud-local/reveils-smp2-kvm": {"status": "MISSING"}}},
+             ["tree", "tree"], "obligatoire"),
         )
         for run_case, report_case, trees, expected in cases:
             with self.subTest(expected=expected, report=report_case), patch.object(
@@ -208,7 +214,7 @@ class MergeGate(unittest.TestCase):
                 self.assertIs(proof["independante"], False)
                 self.assertIn("commits/candidate/statuses", api.call_args_list[0].args[0])
                 if expected == "PASS":
-                    verifie.assert_called_once_with(b"paquet", "candidate", "e" * 64, "b" * 64)
+                    verifie.assert_called_once_with(b"paquet", "candidate", "e" * 64, "b" * 64, 8)
 
     def test_pr_gate_rejects_replaced_local_proof(self):
         import fabric_pr_gate
