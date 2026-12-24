@@ -166,13 +166,14 @@ pub(crate) const NAV_HAUTEUR: i32 = 604;
 ///
 /// Le `kind` est explicite et non deduit de la position : retirer une entree ne
 /// doit pas decaler silencieusement les autres vers la mauvaise application.
-pub(crate) const MENU: [(&str, usize); 18] = [
+pub(crate) const MENU: [(&str, usize); 19] = [
     (TITRE_NAVIGATEUR, KIND_NAVIGATEUR), ("DOOM", KIND_DOOM),
     ("Terminal", 0), ("Fichiers", 1), ("Moniteur", KIND_MONITEUR), ("Tâches", KIND_TACHES),
     ("Réglages", KIND_SERVICES),
     ("Calculatrice", 4), ("Rustpad", 5), ("Journal", KIND_JOURNAL),
     ("Notes", KIND_NOTES), ("Insights", KIND_INSIGHTS), ("Logiciels", KIND_LOGICIELS),
     ("Tableau OSI", KIND_OSI), ("Périphériques USB", KIND_USB),
+    ("Fonds d'écran", KIND_FONDS),
     ("Quitter", usize::MAX),
     ("Redémarrer", KIND_REDEMARRER),
     ("Éteindre", KIND_ETEINDRE),
@@ -214,6 +215,8 @@ pub(crate) const KIND_NOTES: usize = 9;
 pub(crate) const KIND_OSI: usize = 14;
 /// Gestionnaire des ports et des cles USB (ring 3, `/bin/usb-gui`).
 pub(crate) const KIND_USB: usize = 15;
+/// Fonds d'ecran (frame-rust, ring 3), dans une fenetre de Nautile.
+pub(crate) const KIND_FONDS: usize = 16;
 pub(crate) const KIND_INSIGHTS: usize = 10;
 /// DOOM est un client graphique ring 3, independant de Ladybird.
 pub(crate) const KIND_DOOM: usize = 11;
@@ -308,7 +311,7 @@ pub(crate) fn clip(s: &str, n: usize) -> &str {
 /// BOUCHAUD_ATELIER2_DOCK_V1 : applications EPINGLEES au dock, dans l'ordre.
 /// (libelle de l'infobulle, `kind` lance par un clic quand aucune fenetre de
 /// l'application n'est ouverte). Le `kind` est explicite, comme dans `MENU`.
-pub(crate) const EPINGLES: [(&str, usize); 8] = [
+pub(crate) const EPINGLES: [(&str, usize); 9] = [
     (TITRE_NAVIGATEUR, KIND_NAVIGATEUR),
     ("Terminal", 0),
     ("Fichiers", 1),
@@ -316,6 +319,7 @@ pub(crate) const EPINGLES: [(&str, usize); 8] = [
     ("Calculatrice", KIND_CALCULATRICE),
     ("Moniteur", KIND_MONITEUR),
     ("Journal", KIND_JOURNAL),
+    ("Fonds d'écran", KIND_FONDS),
     ("Réglages", KIND_SERVICES),
 ];
 

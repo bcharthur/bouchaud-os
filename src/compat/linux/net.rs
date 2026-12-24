@@ -70,7 +70,6 @@ pub struct SocketState {
     pub peer: Option<(Ipv4Addr, u16)>,
     /// Datagrammes UDP recus et non encore lus : (source, port, donnees).
     pub datagrams: alloc::collections::VecDeque<(Ipv4Addr, u16, Vec<u8>)>,
-    pub nonblocking: bool,
     /// Le pair a ferme, ou la connexion a echoue.
     pub eof: bool,
     /// CE SOCKET A-T-IL DEJA INTERROGE UN RESOLVEUR ?
@@ -180,7 +179,6 @@ impl SocketState {
             boucle: false,
             peer: None,
             datagrams: alloc::collections::VecDeque::new(),
-            nonblocking: false,
             eof: false,
             interroge_dns: false,
             unix_nom: None,
@@ -269,9 +267,9 @@ fn est_paire(fd: i32) -> bool {
 
 /// Le descripteur a-t-il ete place durablement en mode non bloquant ?
 ///
-/// `SocketState::nonblocking` couvre `SOCK_NONBLOCK` a la creation. Ce test
-/// couvre les bascules ulterieures par `fcntl(F_SETFL)` et `FIONBIO`, qui
-/// vivent dans `FileDesc::flags`.
+/// `FileDesc::flags` porte seul ce mode, de `SOCK_NONBLOCK` a `FIONBIO`. Une
+/// copie dans la prise survivait a `FIONBIO 0` : `connect_timeout` de Rust,
+/// puis une lecture « bloquante », rendaient EAGAIN aussitot.
 fn fd_non_bloquant(fd: i32) -> bool {
     let process = task::current_process();
     let borrowed = process.files.lock();
@@ -313,8 +311,7 @@ pub fn sys_socket(domain: u32, kind: u32, _protocol: u32) -> i64 {
         _ => return -errno::EPROTONOSUPPORT,
     };
 
-    let mut state = SocketState::new(socket_kind, domain == AF_UNIX);
-    state.nonblocking = nonblocking;
+    let state = SocketState::new(socket_kind, domain == AF_UNIX);
     let state = Arc::new(SpinLock::new(state));
     if socket_kind == SocketKind::Udp && domain == AF_INET {
         let mut prises = PRISES_UDP.lock();
@@ -323,6 +320,7 @@ pub fn sys_socket(domain: u32, kind: u32, _protocol: u32) -> i64 {
     }
     let mut desc = FileDesc::new(FdKind::Socket(state));
     desc.cloexec = cloexec;
+    if nonblocking { desc.flags |= O_NONBLOCK; }
     let process = task::current_process();
     let fd = process.files.lock().insert(desc);
     fd as i64
@@ -371,7 +369,7 @@ pub fn sys_connect(fd: i32, addr: u64, len: usize) -> i64 {
         }
         SocketKind::Tcp => {
             if avance_poignee(&state) {
-                return if fd_non_bloquant(fd) || state.lock().nonblocking { -errno::EALREADY } else { attend_connexion(&state) };
+                return if fd_non_bloquant(fd) { -errno::EALREADY } else { attend_connexion(&state) };
             }
             if state.lock().conn.is_some() {
                 return -errno::EISCONN;
@@ -405,7 +403,7 @@ pub fn sys_connect(fd: i32, addr: u64, len: usize) -> i64 {
                 s.peer = Some((ip, port));
                 s.poignee = Some((Poignee::commence(ip, port), observe));
             }
-            if fd_non_bloquant(fd) || state.lock().nonblocking {
+            if fd_non_bloquant(fd) {
                 return -errno::EINPROGRESS;
             }
             attend_connexion(&state)
@@ -912,7 +910,7 @@ fn recoit_octets(fd: i32, buffer: u64, len: usize, flags: u32, addr: u64, addr_l
         let borrowed = state.lock();
         (
             borrowed.kind,
-            borrowed.nonblocking || fd_non_bloquant(fd) || flags & MSG_DONTWAIT != 0,
+            fd_non_bloquant(fd) || flags & MSG_DONTWAIT != 0,
         )
     };
 
@@ -1366,7 +1364,7 @@ const ECRITURE_TCP_PATIENCE_MS: u64 = 30_000;
 /// rien, et c'est pour cela qu'il perdait.
 fn ecrit_tcp(fd: i32, state: &Arc<SpinLock<SocketState>>, data: &[u8], flags: u32) -> i64 {
     let non_bloquant =
-        flags & MSG_DONTWAIT != 0 || state.lock().nonblocking || fd_non_bloquant(fd);
+        flags & MSG_DONTWAIT != 0 || fd_non_bloquant(fd);
     if avance_poignee(state) {
         if non_bloquant { return -errno::EAGAIN; }
         let issue = attend_connexion(state);
@@ -1744,7 +1742,6 @@ fn connecte_local(fd: i32, state: &Arc<SpinLock<SocketState>>, nom: AdresseLocal
     }
     let a_vers_b = crate::kernel::fd::Canal::neuf();
     let b_vers_a = crate::kernel::fd::Canal::neuf();
-    let non_bloquant = state.lock().nonblocking;
     a_vers_b.lock().auteur = Some(identite_courante());
     b_vers_a.lock().auteur = Some(ecoute.lock().auteur);
     if let AdresseLocale::Boucle(port) = nom {
@@ -1764,7 +1761,7 @@ fn connecte_local(fd: i32, state: &Arc<SpinLock<SocketState>>, nom: AdresseLocal
             }
             client.prolonge(d);
             client.cloexec = d.cloexec;
-            client.flags = d.flags | if non_bloquant { O_NONBLOCK } else { 0 };
+            client.flags = d.flags;
             Some(core::mem::replace(d, client))
         })
     };
@@ -1869,7 +1866,7 @@ pub fn sys_accept(fd: i32, addr: u64, len_addr: u64, flags: u32) -> i64 {
             }
             return task::current_process().files.lock().insert(desc) as i64;
         }
-        if state.lock().nonblocking || fd_non_bloquant(fd) {
+        if fd_non_bloquant(fd) {
             return -errno::EAGAIN;
         }
         drop(ecoute);

@@ -37,6 +37,7 @@ const COPIE_SOUS_VERROU: usize = 32 << 20;
 const ABSENT: u8 = 0;
 const PRET: u8 = 1;
 const ECHEC: u8 = 2;
+const LECTURE: u8 = 3;
 static ETAT: AtomicU8 = AtomicU8::new(ABSENT);
 static RACINE_NOEUD: AtomicUsize = AtomicUsize::new(usize::MAX);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -51,6 +52,15 @@ pub fn racine_noeud() -> usize { RACINE_NOEUD.load(Relaxed) }
 pub fn note_modification() { GENERATION.fetch_add(1, Release); }
 
 pub fn pret() -> bool { ETAT.load(Acquire) == PRET }
+
+/// Attend la fin d'une relecture en cours, `ms` au plus. Vrai : la zone est la.
+pub fn attend(ms: u64) -> bool {
+    let fin = crate::kernel::timer::monotonic_ms() + ms;
+    while ETAT.load(Acquire) == LECTURE && crate::kernel::timer::monotonic_ms() < fin {
+        crate::kernel::task::sleep_ticks(1);
+    }
+    pret()
+}
 
 // --- disque ------------------------------------------------------------------
 
@@ -658,6 +668,7 @@ pub fn demarre() {
         return;
     }
     let debut = crate::kernel::timer::monotonic_ms();
+    ETAT.store(LECTURE, Release);
     match monte() {
         Ok((disque, fichiers, octets)) => {
             crate::serial_println!("ATELIER_MONTE generation={} entrees={} octets={} ms={}",

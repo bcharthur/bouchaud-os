@@ -316,8 +316,18 @@ def image(p):
     return tuile("blanc", s, p)
 
 
+def fonds(p):
+    # Un paysage encadre, au soleil couchant.
+    cadre = '<clipPath id="toile"><rect x="38" y="54" width="180" height="140" rx="18"/></clipPath>'
+    s = (cadre + pose(bloc(26, 42, 204, 164, 28, "url(#papier)"), p) + '<g clip-path="url(#toile)">'
+         + bloc(38, 54, 180, 140, 0, "url(#bleuclair)") + '<circle cx="166" cy="98" r="24" fill="url(#ambre)"/>'
+         + '<path d="M20 200l66-84q12-14 24 0l70 84z" fill="url(#bleuvif)"/>'
+         + '<path d="M96 200l54-60q12-12 24 0l60 66z" fill="url(#marine)"/></g>')
+    return tuile("bleunuit", s, p, arete=.4)
+
+
 APPS = {f.__name__: f for f in (navigateur, calculatrice, terminal, fichiers, edition, notes, insights,
-                                moniteur, journal, taches, doom, lanceur, logiciels, reseau)}
+                                moniteur, journal, taches, doom, lanceur, logiciels, reseau, fonds)}
 APPS["services"] = reglages
 # Types de fichiers qui partagent la matiere des tuiles (20 et 48 px).
 FICHIERS = {"corbeille": corbeille, "image": image}

@@ -12,10 +12,12 @@
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -96,6 +98,33 @@ static void joue(int appel, const char *nom)
     close(tube[0]); close(tube[1]);
 }
 
+static const struct sockaddr_un NOM = { AF_UNIX, "\0sonde-attente" };
+
+static void *appelle(void *rien)
+{
+    usleep(100000);
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    connect(fd, (const struct sockaddr *)&NOM, sizeof NOM);
+    return rien;
+}
+
+/* Une prise creee sans attente, puis remise en mode ordinaire : connect_timeout de Rust. */
+static void mode_attente(void)
+{
+    int non = 0, fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    pthread_t fil;
+    VERIFIE(fcntl(fd, F_GETFL) & O_NONBLOCK, "SOCK_NONBLOCK se lit par F_GETFL");
+    if (bind(fd, (const struct sockaddr *)&NOM, sizeof NOM) || listen(fd, 4)) echecs++;
+    errno = 0;
+    VERIFIE(accept(fd, NULL, NULL) == -1 && errno == EAGAIN, "sans attente : EAGAIN");
+    if (ioctl(fd, FIONBIO, &non)) echecs++;
+    pthread_create(&fil, NULL, appelle, NULL);
+    long t = ms();
+    VERIFIE(accept(fd, NULL, NULL) >= 0 && ms() - t >= 50, "FIONBIO 0 : accept attend");
+    pthread_join(fil, NULL);
+    close(fd);
+}
+
 static int champs(const char *chemin)
 {
     char ligne[1024];
@@ -116,6 +145,7 @@ int main(void)
     setvbuf(stdout, NULL, _IOLBF, 0);
     joue(SYS_select, "select");
     joue(SYS_pselect6, "pselect6");
+    mode_attente();
 
     char chemin[64];
     pid_t enfant = fork();

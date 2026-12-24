@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""applique.py SOURCE : adapte frame-rust (au commit de construit.sh) a Bouchaud OS.
+
+Chaque remplacement doit trouver son texte une fois : si frame-rust change, la
+construction s'arrete au lieu de livrer autre chose que ce qui a ete relu."""
+import json, re, shutil, sys
+from pathlib import Path
+ICI, S = Path(__file__).resolve().parent, Path(sys.argv[1])
+C = S / "crates"
+
+def change(chemin, *paires):
+    p = S / chemin
+    t = p.read_text()
+    for a, b in paires:
+        if t.count(a) != 1:
+            sys.exit(f"frame-rust a change : {chemin} ({t.count(a)} fois) : {a[:70]!r}")
+        t = t.replace(a, b)
+    p.write_text(t)
+
+def garde(chemin, debut, fin):
+    """Le texte du fichier entre deux reperes, `debut` compris."""
+    t = (S / chemin).read_text()
+    i = t.index(debut)
+    return t[i:t.index(fin, i)]
+
+# L'interface : Nautile au lieu de GTK et WebKit.
+change("Cargo.toml",
+       ('    "crates/tools",', '    "crates/fond", "crates/wry",'),
+       ("[workspace.package]", '[patch.crates-io]\nwry = { path = "crates/wry" }\n\n[workspace.package]'))
+shutil.copytree(ICI / "wry", C / "wry")
+shutil.copy(ICI / "bureau/Cargo.toml", C / "desktop-host/Cargo.toml")
+shutil.copy(ICI / "bureau/src/lib.rs", C / "desktop-host/src/lib.rs")
+change("crates/ui/Cargo.toml", ('gtk = "0.19.0"\n', ""), ('webkit2gtk = "3.1.0"\n', ""),
+       ('zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"] }\n', ""))
+L = "crates/ui/src/linux/"
+historique = garde(L + "setup.rs", "type Assignments =", "#[cfg(test)]")
+delai = garde(L + "setup.rs", "const ROLLBACK_WINDOW", "\n") + "\n"
+(S / L / "setup.rs").write_text((ICI / "ui/setup.rs").read_text() + delai + historique)
+change(L + "monitors.rs",
+       ("use zbus::blocking::{Connection, MessageIterator};\n", ""),
+       ('const DISPLAY_CONFIG: &str = "org.gnome.Mutter.DisplayConfig";\n', ""),
+       (garde(L + "monitors.rs", "fn listen()", "/// Returns `true` once"),
+        "pub(crate) fn watch() { super::process::release_large_buffers(); }\n\n"))
+for f in ("window", "hotkeys", "instance", "open", "notify"):
+    shutil.copy(ICI / f"ui/{f}.rs", S / L / f"{f}.rs")
+# Les adresses de la page sont relatives : le port change a chaque lancement.
+change("crates/ui/src/protocol.rs",
+       ('pub const UI_ORIGIN: &str = "frameui://localhost";', 'pub const UI_ORIGIN: &str = "";'),
+       ('pub const UI_ENTRY_URL: &str = "frameui://localhost/index.html";', 'pub const UI_ENTRY_URL: &str = "/index.html";'))
+
+# Un fichier choisi par la personne : tous les formats de mpv.sh, images comprises
+# (FFmpeg n'est sur d'un JPEG qu'a 25 %).
+V = "crates/video/src/linux/software.rs"
+change(V,
+       ("    pub fn open_source(\n        lib: &Arc<MpvLibrary>,\n        file: Arc<File>,\n        render_vendor: Option<u32>,\n        wake: impl Fn() + Send + Sync + 'static,\n    ) -> Result<Self> {\n",
+        '''    pub fn open_source(
+        lib: &Arc<MpvLibrary>,
+        file: Arc<File>,
+        render_vendor: Option<u32>,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self> {
+        let mut video = Self::open_with(lib, file, &[], wake)?;
+        if wants_hardware(video.width, video.height) {
+            video.use_hardware(render_vendor);
+        }
+        Ok(video)
+    }
+
+    /// Any file mpv can play, still pictures included. Its demuxers are those of `mpv.sh`.
+    pub fn open_file(lib: &Arc<MpvLibrary>, path: &std::path::Path, wake: impl Fn() + Send + Sync + 'static) -> Result<Self> {
+        let file = File::open(path).map_err(|e| VideoError::Render(format!("{}: {e}", path.display())))?;
+        Self::open_with(lib, Arc::new(file), &[("demuxer-lavf-format", ""), ("demuxer-lavf-probescore", "20"), ("image-display-duration", "inf"), ("vd-lavc-threads", "6")], wake)
+    }
+
+    /// Scales the frames to `width`x`height` while decoding: FFmpeg shares that work between
+    /// cores, on a thread of its own, where [`Self::render`] would do it alone.
+    pub fn reduce(&mut self, width: u32, height: u32) {
+        self.set_output_size(width, height);
+        let even = |v: u32| v.next_multiple_of(2);
+        let filter = format!("lavfi=[scale=w={}:h={}:flags=bicubic]", even(self.width), even(self.height));
+        if let Err(error) = self.handle.set_property_string("vf", &filter) {
+            tracing::debug!(%error, "frames are scaled when rendered");
+        }
+    }
+
+    fn open_with(
+        lib: &Arc<MpvLibrary>,
+        file: Arc<File>,
+        more: &[(&str, &str)],
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self> {
+'''),
+       ("for (name, value) in OPTIONS {", "for (name, value) in OPTIONS.iter().chain(more).copied() {"),
+       ("        if wants_hardware(video.width, video.height) {\n            video.use_hardware(render_vendor);\n        }\n        Ok(video)\n    }\n\n    /// Waits",
+        "        Ok(video)\n    }\n\n    /// Waits"))
+
+# La pause : l'application arrete ses programmes ; le lecteur doit la connaitre.
+change("crates/ui/src/supervisor.rs", ("        self.paused = paused;\n        if paused {", "        self.paused = paused;\n        frame_desktop_host::pause(paused);\n        if paused {"),
+       ("        self.paused = false;\n        self.last_error = None;", "        self.paused = false;\n        frame_desktop_host::pause(false);\n        self.last_error = None;"))
+
+# Le lecteur : OpenGL au lieu de Vulkan, sans Pango (fond « Musique » seulement).
+change("crates/render/Cargo.toml", ('"dx12", "vulkan", "wgsl"', '"dx12", "vulkan", "gles", "wgsl"'), ('pangocairo = "0.22"', ""))
+change("crates/render/src/context.rs", ("Vulkan => wgpu::Backends::VULKAN", "Vulkan => wgpu::Backends::GL"))
+shutil.copy(ICI.parent / "sans_pango.rs", C / "render/src/linux/music_text.rs")
+shutil.copytree(ICI.parent / "src", C / "fond/src")
+shutil.copy(ICI.parent / "Cargo.toml", C / "fond/Cargo.toml")
+# La taille : le programme part dans une image a place comptee.
+change("Cargo.toml", ('lto = "thin"', 'lto = "fat"'), ('strip = "symbols"\n', 'strip = "symbols"\n\n[profile.release.package.frame-ui]\nopt-level = "s"\n'))
+
+# Le francais. Les onglets Musique et YouTube attendent un lecteur MPRIS et yt-dlp,
+# que Bouchaud OS n'a pas : ils ne se montrent pas.
+textes = dict(l.split("=", 1) for l in (ICI / "fr.txt").read_text().splitlines() if l and l[0] != "#")
+textes |= {f"linux.{k}": v for k, v in textes.items()}
+(S / "crates/ui/assets/i18n/fr.json").write_text(json.dumps(textes, ensure_ascii=False))
+change("crates/ui/src/protocol.rs",
+       ("/// Embedded Arabic translation", '/// Embedded French translation catalog.\npub const FR_JSON: &str = include_str!("../assets/i18n/fr.json");\n\n/// Embedded Arabic translation'),
+       ('        "i18n/ar.json" if', '        "i18n/fr.json" if language == "fr" => {\n            text_response(StatusCode::OK, "application/json; charset=utf-8", FR_JSON)\n        }\n        "i18n/ar.json" if'))
+change("crates/ui/src/i18n.rs",
+       ("{AR_JSON, ES_JSON,", "{AR_JSON, ES_JSON, FR_JSON,"),
+       ("fn ar_catalog()", "fn fr_catalog() -> &'static HashMap<String, String> {\n    static CATALOG: OnceLock<HashMap<String, String>> = OnceLock::new();\n    CATALOG.get_or_init(|| serde_json::from_str(FR_JSON).unwrap_or_default())\n}\n\nfn ar_catalog()"),
+       ('        "ar" => ar_catalog()', '        "fr" => fr_catalog().get(key).map(String::as_str),\n        "ar" => ar_catalog()'))
+change("crates/ui/src/app.rs",
+       ('                    "ar" => "ar",', '                    "fr" => "fr",\n                    "ar" => "ar",'),
+       ('            Some("tr") => return "tr",', '            Some("tr") => return "tr",\n            Some("fr") => return "fr",'))
+change("crates/scene/src/config.rs",
+       ('            value if value.split([\'-\', \'_\']).next() == Some("es") => "es".to_string(),',
+        '            value if value.split([\'-\', \'_\']).next() == Some("es") => "es".to_string(),\n            "fr" => "fr".to_string(),'))
+# Le Workshop se telecharge avec Wallpaper Engine et le catalogue libre n'est fait que de
+# pages web : Decouvrir s'ouvre sur les fonds animes que Bouchaud OS sait jouer.
+change("crates/ui/assets/app.js", ('["en", "zh-CN"', '["en", "fr", "zh-CN"'),
+       ('    discoverSource: "workshop",', '    discoverSource: "motionbgs",'),
+       ('valid.includes(src) ? src : "workshop"', 'valid.includes(src) ? src : "motionbgs"'))
+change("crates/ui/assets/index.html",
+       ('<option value="es"', '<option value="fr">Français</option>\n                <option value="es"'),
+       ('<button class="folder-tab" data-view="music"', '<button class="folder-tab" style="display:none" data-view="music"'),
+       ('<button class="folder-tab" data-view="youtube"', '<button class="folder-tab" style="display:none" data-view="youtube"'))
+# Nautile dessine sa propre barre sous celle, deja peinte, des curseurs.
+with open(S / "crates/ui/assets/styles.css", "a") as f:
+    f.write("\ninput[type=range]::slider-track, input[type=range]::slider-fill { background: transparent !important; border: 0 !important; }\n")
+    # Ce que Bouchaud OS n'offre pas encore a un fond ne se montre pas : son, regles
+    # par application, raccourcis globaux, batterie, demarrage, mises a jour.
+    absents = [f'.settings-group-label[data-i18n="settings.group.{g}"]' for g in
+               ("audio", "appRules", "hotkeys", "pausePower", "windowStartup", "updates")]
+    cartes = [f'.win-setting-card:has([data-i18n="settings.{c}"])' for c in ("gpu", "singleDecode", "weAssetsFolder", "allowWebRedirects", "allowWebPointerInput")]
+    f.write(", ".join(absents + [a + " + .settings-stack" for a in absents] + cartes + [
+        "#btn-mute", "#wp-audio-card", '[data-discover-src="workshop"]', '[data-discover-src="free"]']) + " { display: none !important; }\n")
+    # Nautile garde l'ancienne marge de l'invite quand le champ change de largeur.
+    f.write(".we-search input::placeholder { position: absolute !important; left: 11px; width: auto !important; margin: 0 !important; }\n")

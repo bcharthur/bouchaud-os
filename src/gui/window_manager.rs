@@ -1846,7 +1846,13 @@ fn boucle() {
             }
         }
         #[cfg(volume_rr_rust)]
-        if let Some((nom, url)) = crate::gui::connexion::prend() {
+        let demande = crate::gui::connexion::prend();
+        #[cfg(volume_rr_rust)]
+        if let Some((_, url)) = demande.as_ref().filter(|d| d.0 == crate::gui::connexion::FONDS) {
+            montre_fonds(&mut wins, home, &mut degats, url);
+            degats.tout();
+            sale = true;
+        } else if let Some((nom, url)) = demande {
             // D'abord un onglet du navigateur du bureau : l'utilisateur y est
             // deja connecte. Sinon (navigateur ferme ou plus ancien), une
             // fenêtre a part, avec son propre arbre et un profil jetable :
@@ -3681,6 +3687,52 @@ pub(crate) const CHEMIN_OSI: &str = "/bin/osi-gui";
 /// BOUCHAUD_USB_GESTIONNAIRE_V1 : les ports USB et ce qui y est branche ; seul
 /// client autorise a demander un formatage ou une ejection (`Genre::ActionUsb`).
 pub(crate) const CHEMIN_USB: &str = "/bin/usb-gui";
+/// BOUCHAUD_FONDS_ECRAN_V1 : lance l'application frame-rust, ou lui demande de se
+/// rouvrir, puis donne au bureau l'adresse de sa page (`connexion::demande`).
+pub(crate) const CHEMIN_FONDS: &str = "/bin/fonds-ecran";
+
+/// La fenetre des fonds, si elle est ouverte, passe devant. Sinon l'application
+/// demarre ; `montre_fonds` ouvrira sa fenetre.
+fn lance_fonds(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats) {
+    #[cfg(volume_rr_rust)]
+    if remonte_fonds(wins, degats) { return; }
+    #[cfg(not(volume_rr_rust))]
+    let _ = (&wins, &degats);
+    let mut env = crate::kernel::exec::shell_environment();
+    env.push(alloc::format!("BO_ECRAN_LARGEUR={}", fb::width()));
+    env.push(alloc::format!("BO_ECRAN_HAUTEUR={}", fb::height()));
+    match crate::kernel::exec::lance_detache(CHEMIN_FONDS, &[String::from(CHEMIN_FONDS)], &env, cwd, &mut |_| Vec::new()) {
+        Ok(pid) => crate::serial_println!("BOUCHAUD_APP_LAUNCH chemin={} pid={}", CHEMIN_FONDS, pid),
+        Err(e) => crate::serial_println!("BOUCHAUD_APP_LAUNCH_ERROR chemin={} {}", CHEMIN_FONDS, e),
+    }
+}
+
+#[cfg(volume_rr_rust)]
+fn remonte_fonds(wins: &mut Vec<Win>, degats: &mut Degats) -> bool {
+    let Some(i) = wins.iter().position(|w| w.app.client().is_some_and(|c| c.image == CHEMIN_FONDS)) else { return false };
+    wins[i].min = false;
+    remonte_fenetre(wins, i);
+    degats.tout();
+    true
+}
+
+/// La page de l'application, dans une fenetre de Nautile sans barre d'adresse.
+/// Profil jetable : la cle de la page ne sert qu'a cette session.
+#[cfg(volume_rr_rust)]
+fn montre_fonds(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, url: &str) {
+    if remonte_fonds(wins, degats) { return; }
+    let env = [alloc::format!("BOUCHAUD_M9_URL={url}"),
+        String::from(client::ENV_CONNEXION),
+        String::from("BO_APPLICATION=1"),
+        String::from("BOUCHAUD_LADYBIRD_EPHEMERAL=1"),
+        String::from("BOUCHAUD_DISABLE_DISK_CACHE=1"),
+        String::from("BOUCHAUD_DISABLE_SQL=1")];
+    let (l, h) = window::zone_maximale();
+    let zone = ((l * 3 / 4) as i32, (h * 3 / 4) as i32);
+    if lance_application_zone_env(wins, cwd, degats, client::CHEMIN_NAVIGATEUR, crate::gui::connexion::FONDS, zone, &env) {
+        if let Some(c) = wins.last_mut().and_then(|w| w.app.client_mut()) { c.image = String::from(CHEMIN_FONDS); }
+    }
+}
 const ZONE_JOURNAL: (i32, i32) = (758, 426);
 /// BOUCHAUD_VISUELS_REGLAGES_V1 : les Reglages (interface de BouchaudVisuels, anneau 3)
 /// prennent la place de la vue Services, qui reste le repli sans le binaire.
@@ -3695,6 +3747,8 @@ fn lance_par_kind(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n
         lance_doom(wins, home, degats);
     } else if kind == window::KIND_CALCULATRICE {
         lance_calculatrice(wins, home, degats);
+    } else if kind == window::KIND_FONDS {
+        lance_fonds(wins, home, degats);
     } else {
         ouvre_app_integree(wins, home, degats, kind, spawn_n);
     }

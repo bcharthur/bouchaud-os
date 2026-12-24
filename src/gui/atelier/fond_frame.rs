@@ -3,7 +3,8 @@
 //! `/bin/fond-frame` est un programme ring 3 (`userland/apps/frame`). ENTREE :
 //! la position de la souris, une fois par image voulue. SORTIE : l'ecran, et
 //! dessous sa copie floutee au quart, quatre rangs par ligne, pour le verre.
-//! Tant qu'il n'a rien livre, ou s'il tombe, `fond` peint la soie.
+//! Tant qu'il n'a rien livre, ou s'il tombe, `fond` peint la premiere image du
+//! fond choisi, sinon la soie.
 
 use alloc::{format, vec::Vec};
 use crate::gui::client::Client;
@@ -12,8 +13,10 @@ use super::echelle::mix;
 pub const PROGRAMME: &str = "/bin/fond-frame";
 /// Images de passage de la soie a la scene.
 const FONDU: u32 = 64;
-/// Sans image si longtemps apres une demande, le programme est perdu.
-const MUET_MS: u64 = 5_000;
+/// Sans image si longtemps apres une demande, le programme est perdu. Une image
+/// fixe ne donne signe de vie que toutes les dix secondes ; un grand fond met
+/// quelques secondes a se charger, l'ancien restant affiche.
+const MUET_MS: u64 = 30_000;
 const ESSAIS: u32 = 3;
 
 struct Source {
@@ -47,6 +50,8 @@ pub fn tour(maintenant_ms: u64, (l, h): (usize, usize), voulue: bool) -> bool {
     // SAFETY : comme `source`.
     let (essais, quand) = unsafe { &mut *core::ptr::addr_of_mut!(RELANCE) };
     if let Some(s) = source() {
+        // Dix minutes sans chute : une chute a venir aura droit a ses essais.
+        if maintenant_ms.saturating_sub(*quand) > 600_000 { *essais = 0; }
         s.prete |= s.client.pompe();
         if s.prete { s.demande_ms = None; }
         let muet = s.demande_ms.is_some_and(|d| maintenant_ms.saturating_sub(d) > MUET_MS);
@@ -66,6 +71,7 @@ pub fn tour(maintenant_ms: u64, (l, h): (usize, usize), voulue: bool) -> bool {
         return false;
     }
     *essais += 1;
+    *quand = maintenant_ms;
     let zone = (l, h + h.div_ceil(16));
     match Client::lance_avec(PROGRAMME, "Fond", 0, zone, zone,
         &[format!("BO_FOND_HAUTEUR={h}"), format!("BO_FOND_GRAINE={}", super::fond::graine())]) {
@@ -89,6 +95,8 @@ pub fn tour(maintenant_ms: u64, (l, h): (usize, usize), voulue: bool) -> bool {
 pub fn avance(maintenant_ms: u64, souris: (usize, usize)) -> Option<bool> {
     let s = source()?;
     let neuve = core::mem::take(&mut s.prete);
+    // Le lecteur repart de l'image deja a l'ecran : un fondu la troublerait.
+    if neuve && s.fondu == 0 && super::fond::image_gardee() { s.fondu = FONDU; }
     if neuve && s.fondu < FONDU {
         if s.fondu == 0 { s.soie = super::fond::soie_entiere(); }
         s.fondu += 1;
