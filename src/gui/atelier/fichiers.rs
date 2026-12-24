@@ -401,6 +401,20 @@ pub struct Entree {
     pub noeud: usize,
 }
 
+/// Le rang d'un noeud dans la liste affichee.
+///
+/// La selection et le menu retiennent un NOEUD. Ils retenaient un rang : un
+/// fichier cree ailleurs les faisait glisser sur le voisin, et Suppr mettait
+/// ce voisin a la corbeille.
+pub fn rang(e: &[Entree], noeud: usize) -> Option<usize> {
+    e.iter().position(|x| x.noeud == noeud)
+}
+
+/// L'entree d'un noeud, si elle est encore dans la liste.
+pub fn par_noeud(e: &[Entree], noeud: usize) -> Option<&Entree> {
+    e.iter().find(|x| x.noeud == noeud)
+}
+
 /// Ordre d'affichage : les dossiers d'abord, puis par nom sans tenir compte
 /// de la casse, puis par nom exact (ordre total, donc stable d'une trame a
 /// l'autre : la selection designe toujours le meme element).

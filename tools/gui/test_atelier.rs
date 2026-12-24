@@ -1298,3 +1298,20 @@ fn les_fleches_haut_et_bas_rejouent_les_commandes() {
     }
     assert_eq!(vues, ["arp", "ip", "ip", "arp", "en cours", "en cours"]);
 }
+
+#[test]
+fn la_selection_suit_le_fichier_quand_la_liste_change() {
+    use fichiers::{par_noeud, rang, trie, Entree};
+    let e = |nom: &str, noeud: usize| Entree { nom: nom.into(), dossier: false, octets: 0, noeud };
+    let mut liste = vec![e("banane", 7), e("cerise", 9)];
+    trie(&mut liste);
+    let choisi = liste[0].noeud;
+    liste.push(e("abricot", 12));
+    trie(&mut liste);
+    assert_eq!(liste[0].nom, "abricot", "le rang 0 designe maintenant un autre fichier");
+    assert_eq!(rang(&liste, choisi), Some(1));
+    assert_eq!(par_noeud(&liste, choisi).unwrap().nom, "banane");
+    liste.retain(|x| x.noeud != choisi);
+    assert_eq!(rang(&liste, choisi), None, "un fichier disparu ne designe personne");
+    assert!(par_noeud(&liste, choisi).is_none());
+}

@@ -229,6 +229,7 @@ pub(crate) enum App {
     Services,
     Terminal { sb: Vec<String>, input: crate::gui::atelier::saisie::LigneCommande, cwd: usize, agent: crate::shell::agent::Agent,
         #[cfg(volume_rr)] commande: Option<crate::gui::apps::terminal_exec::Commande> },
+    /// `selected` est un noeud du RAMFS, pas un rang de la liste.
     Files { cur: usize, scroll: i32, selected: Option<usize>, history: crate::gui::apps::file_explorer::History,
         ui: crate::gui::apps::file_explorer::Ui },
     Rustpad { state: crate::gui::apps::rustpad::RustpadState },
