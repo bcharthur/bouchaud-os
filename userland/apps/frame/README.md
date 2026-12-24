@@ -11,7 +11,7 @@
 
 **Ce qui marche** : images, GIF, vidéos (H.264, H.265, AV1, VP9), scènes au format Wallpaper Engine ; sources Wallhaven, NASA, Wikimedia, MotionBGs et Wallsflow.
 
-**Au démarrage** : la carte graphique ne sert les programmes qu'une vingtaine de secondes après l'arrivée du bureau. Le lecteur garde donc la première image du fond enregistré (`premiere-image`) ; le bureau la montre d'entrée, et la vidéo repart d'elle.
+**Au démarrage** : le moteur du fond démarre avant le bureau et le bureau l'attend : la première image visible est déjà en mouvement. Si le moteur tarde, le bureau montre l'image gardée au tour précédent (`premiere-image`), et la vidéo repart d'elle.
 
 **Effets vivants** : chaque nouveau fond, image ou vidéo, est animé tout seul. Un petit réseau de neurones (`src/voit.rs`, calculé sur le processeur, sans réseau ni envoi) repère l'eau, les chutes, le ciel, le feuillage, le sol et les objets ; `src/vivant.wgsl` fait onduler et scintiller l'eau, descendre les chutes, glisser les nuages, balancer les feuilles et rayonner la lumière. Les bâtiments et les personnes ne sont pas déformés. Une vidéo est relue quand le plan change. Le curseur « Effets vivants » les règle fond par fond, de 0 à 200 %. Un fond où rien n'est reconnu ne reçoit qu'un léger relief.
 
