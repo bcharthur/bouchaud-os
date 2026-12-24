@@ -49,13 +49,14 @@ pub(crate) struct Ui {
     /// c'est une coupe (retiree de son dossier au `Coller`).
     pub presse: Option<(usize, bool)>,
     /// Renommage en cours : l'element et le nom en cours de saisie.
-    pub renomme: Option<(usize, String)>,
+    pub renomme: Option<(usize, crate::gui::atelier::saisie::Saisie)>,
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct Menu {
     pub x: i32,
     pub y: i32,
+    /// Le NOEUD vise, jamais son rang : la liste change menu ouvert.
     pub element: Option<usize>,
     pub dossier: bool,
     pub texte: bool,
@@ -285,9 +286,12 @@ pub(crate) fn draw(cur: usize, scroll: i32, selected: Option<usize>, history: &H
             } else if ui.survol == f::Cible::Raccourci(i) && dest.is_some() {
                 matiere::pave(rect(b), 8, pal().survol, pal().survol_opacite);
             }
-            let glyphe = [a::SYMBOLE_ACCUEIL_16, a::SYMBOLE_DOCUMENTS_16, a::SYMBOLE_IMAGES_16,
-                a::SYMBOLE_TELECHARGEMENTS_16, a::SYMBOLE_DOSSIER_16, a::SYMBOLE_RACINE_16, a::SYMBOLE_GRILLE_16,
-                a::SYMBOLE_DOSSIER_16][i];
+            // Une icone par raccourci, exige a la compilation : une liste plus
+            // courte faisait paniquer le noyau a l'ouverture de Fichiers.
+            const GLYPHES: [&[u8]; f::RACCOURCIS.len()] = [a::SYMBOLE_ACCUEIL_16, a::SYMBOLE_DOCUMENTS_16,
+                a::SYMBOLE_IMAGES_16, a::SYMBOLE_TELECHARGEMENTS_16, a::SYMBOLE_DOSSIER_16, a::SYMBOLE_RACINE_16,
+                a::SYMBOLE_DOSSIER_16, a::SYMBOLE_GRILLE_16, a::SYMBOLE_DOSSIER_16];
+            let glyphe = GLYPHES[i];
             let (encre, glyphe_encre) = match (dest.is_some(), courant) {
                 (false, _) => (pal().encre_tenue, pal().encre_tenue),
                 (true, true) => (pal().encre, pal().accent),
@@ -332,10 +336,13 @@ pub(crate) fn draw(cur: usize, scroll: i32, selected: Option<usize>, history: &H
         let e = match entrees.take() { Some(e) => e, None => liste(cur) };
         let nombre = e.len();
         let gauche = if let Some((_, saisie)) = &ui.renomme {
-            format!("Renommer en : {}_  (Entr\u{e9}e valide, \u{c9}chap annule)", saisie)
+            {
+            let avant = saisie.avant();
+            format!("Renommer en : {}|{}  (Entr\u{e9}e valide, \u{c9}chap annule)", avant, &saisie.texte()[avant.len()..])
+        }
         } else if let Some(m) = &ui.message {
             m.clone()
-        } else if let Some(s) = selected.and_then(|s| e.get(s)) {
+        } else if let Some(s) = selected.and_then(|n| f::par_noeud(&e, n)) {
             let genre = f::genre(&s.nom, s.dossier);
             if s.dossier {
                 format!("\u{ab} {} \u{bb} \u{2014} {}", s.nom, f::libelle(genre))
@@ -351,7 +358,8 @@ pub(crate) fn draw(cur: usize, scroll: i32, selected: Option<usize>, history: &H
         // le disque (ecriture differee, BOUCHAUD_ECRITURE_DIFFEREE_V1) ;
         // ailleurs, le RAMFS, qui ne survit pas au redemarrage.
         let persistant = ramfs::fs().racine_durable(cur).is_some();
-        let droite = if persistant { "Sur le disque \u{b7} persistant" } else { "RAMFS \u{b7} non persistant" };
+        let droite = if crate::fs::cle_usb::sur_une_cle(cur) { "Sur la cl\u{e9} USB \u{b7} \u{e9}crit automatiquement" }
+            else if persistant { "Sur le disque \u{b7} persistant" } else { "RAMFS \u{b7} non persistant" };
         let w = fb::text_width(droite, CORPS_PETIT, false) as i32;
         texte(etat.x + etat.w - w - 14, etat.y + 6, droite, pal().encre_tenue, CORPS_PETIT, false);
     }
@@ -410,7 +418,7 @@ fn peins_grille(g: &f::Geometrie, e: &[f::Entree], defil: usize, selected: Optio
         // que son tour de boucle -- ni icone posee, ni libelle mesure.
         if !{ let (x, y, l, h) = u(c); fb::decoupe_touche(x, y, l, h) } { continue }
         let interieur = Boite { x: c.x + 4, y: c.y + 2, w: c.w - 8, h: c.h - 4 };
-        let choisi = selected == Some(i);
+        let choisi = selected == Some(entree.noeud);
         if choisi {
             matiere::pave(rect(interieur), 10, pal().accent, 0x26);
             matiere::filet(rect(interieur), 10, pal().accent, 0x70);
@@ -449,7 +457,7 @@ fn peins_liste(g: &f::Geometrie, e: &[f::Entree], defil: usize, selected: Option
         let r = abs(b, bx, by);
         if !{ let (x, y, l, h) = u(r); fb::decoupe_touche(x, y, l, h) } { continue }
         let ligne = Boite { x: r.x, y: r.y + 1, w: r.w, h: r.h - 2 };
-        let choisi = selected == Some(i);
+        let choisi = selected == Some(entree.noeud);
         if choisi {
             matiere::pave(rect(ligne), 6, pal().accent, 0x26);
         } else if ui.survol == f::Cible::Element(i) {
@@ -559,7 +567,7 @@ fn noms_dans(fs: &ramfs::FileSystem, dossier: usize) -> Vec<String> {
 }
 
 fn copie_ou_coupe(ui: &mut Ui, e: &[f::Entree], menu: Menu, couper: bool) {
-    let Some(entree) = menu.element.and_then(|i| e.get(i)) else { return };
+    let Some(entree) = menu.element.and_then(|n| f::par_noeud(e, n)) else { return };
     ui.presse = Some((entree.noeud, couper));
     ui.message = Some(format!("\u{ab} {} \u{bb} {}", entree.nom,
         if couper { "coup\u{e9} : collez-le dans un dossier" } else { "copi\u{e9} : collez-le dans un dossier" }));
@@ -587,8 +595,11 @@ fn colle(cur: usize, ui: &mut Ui) {
     let cible = f::nom_copie(&nom, &refs);
     let resultat = if couper {
         fs.deplace(src, cur, &cible)
+    } else if { drop(fs); crate::fs::cle_usb::sur_une_cle(src) } {
+        crate::fs::cle_usb::copie_en_fond(src, cur, &cible);
+        ui.message = Some(format!("Copie de \u{ab} {} \u{bb} en cours", cible));
+        return;
     } else {
-        drop(fs);
         crate::fs::operations::copie_entiere(src, cur, &cible).map(|_| ())
     };
     ui.message = Some(match resultat {
@@ -601,15 +612,15 @@ fn colle(cur: usize, ui: &mut Ui) {
 }
 
 fn commence_renommage(ui: &mut Ui, e: &[f::Entree], menu: Menu) {
-    if let Some(entree) = menu.element.and_then(|i| e.get(i)) {
-        ui.renomme = Some((entree.noeud, entree.nom.clone()));
+    if let Some(entree) = menu.element.and_then(|n| f::par_noeud(e, n)) {
+        ui.renomme = Some((entree.noeud, crate::gui::atelier::saisie::Saisie::neuve(&entree.nom)));
         ui.message = None;
     }
 }
 
 fn valide_renommage(ui: &mut Ui) {
     let Some((noeud, saisie)) = ui.renomme.take() else { return };
-    let nom = saisie.trim();
+    let nom = saisie.texte().trim();
     let mut fs = ramfs::fs();
     ui.message = Some(if !fs.nodes.get(noeud).is_some_and(|n| n.used) {
         String::from("L'\u{e9}l\u{e9}ment n'existe plus")
@@ -625,7 +636,7 @@ fn valide_renommage(ui: &mut Ui) {
 }
 
 fn met_a_la_corbeille(selected: &mut Option<usize>, ui: &mut Ui, e: &[f::Entree], menu: Menu) {
-    let Some(entree) = menu.element.and_then(|i| e.get(i)) else { return };
+    let Some(entree) = menu.element.and_then(|n| f::par_noeud(e, n)) else { return };
     let origine = chemin(entree.noeud);
     let Some(trash) = corbeille_noeud(true) else {
         ui.message = Some(String::from("Corbeille indisponible (dossier personnel introuvable)"));
@@ -647,7 +658,7 @@ fn met_a_la_corbeille(selected: &mut Option<usize>, ui: &mut Ui, e: &[f::Entree]
 }
 
 fn restaure(selected: &mut Option<usize>, ui: &mut Ui, e: &[f::Entree], menu: Menu) {
-    let Some(entree) = menu.element.and_then(|i| e.get(i)) else { return };
+    let Some(entree) = menu.element.and_then(|n| f::par_noeud(e, n)) else { return };
     let Some(trash) = corbeille_noeud(false) else { return };
     let accueil = crate::fs::dossiers::dossier_personnel();
     let mut fs = ramfs::fs();
@@ -703,16 +714,16 @@ fn agit(cur: &mut usize, scroll: &mut i32, selected: &mut Option<usize>, history
         ui: &mut Ui, e: &[f::Entree], menu: Menu, action: f::Action) {
     match action {
         f::Action::Ouvrir | f::Action::OuvrirNotes => {
-            if let Some(i) = menu.element { ouvre(cur, scroll, selected, history, ui, e, i); }
+            if let Some(i) = menu.element.and_then(|n| f::rang(e, n)) { ouvre(cur, scroll, selected, history, ui, e, i); }
         }
         f::Action::CopierChemin => {
-            let noeud = menu.element.and_then(|i| e.get(i)).map_or(*cur, |x| x.noeud);
+            let noeud = menu.element.and_then(|n| f::par_noeud(e, n)).map_or(*cur, |x| x.noeud);
             let p = chemin(noeud);
             crate::gui::presse_papiers::ecrit(p.as_bytes());
             ui.message = Some(format!("Chemin copi\u{e9} : {}", p));
         }
         f::Action::Proprietes => {
-            if let Some(entree) = menu.element.and_then(|i| e.get(i)) {
+            if let Some(entree) = menu.element.and_then(|n| f::par_noeud(e, n)) {
                 let (mode, uid) = {
                     let fs = ramfs::fs();
                     (fs.nodes[entree.noeud].mode, fs.nodes[entree.noeud].uid)
@@ -741,7 +752,7 @@ fn agit(cur: &mut usize, scroll: &mut i32, selected: &mut Option<usize>, history
             });
         }
         f::Action::Supprimer => {
-            if let Some(entree) = menu.element.and_then(|i| e.get(i)) {
+            if let Some(entree) = menu.element.and_then(|n| f::par_noeud(e, n)) {
                 let mut fs = ramfs::fs();
                 let idx = entree.noeud;
                 ui.message = Some(if idx == 0 {
@@ -825,7 +836,7 @@ pub(crate) fn clic(cur: &mut usize, scroll: &mut i32, selected: &mut Option<usiz
             let noeud = e[i].noeud;
             let double = matches!(ui.dernier_clic,
                 Some((n, t)) if n == noeud && maintenant.wrapping_sub(t) < DOUBLE_CLIC_MS);
-            *selected = Some(i);
+            *selected = Some(noeud);
             ui.message = None;
             if double {
                 ui.dernier_clic = None;
@@ -848,15 +859,20 @@ pub(crate) fn clic_droit(cur: usize, scroll: i32, selected: &mut Option<usize>, 
         return;
     }
     let e = liste(cur);
-    let element = g.element_sous(x, y, e.len(), ui.vue, scroll.max(0) as usize);
+    let element = g.element_sous(x, y, e.len(), ui.vue, scroll.max(0) as usize).map(|i| e[i].noeud);
     if element.is_some() {
         *selected = element;
     }
-    let dossier = element.and_then(|i| e.get(i)).map_or(false, |x| x.dossier);
-    let texte = element.and_then(|i| e.get(i))
-        .map_or(false, |x| !x.dossier && f::editable_dans_notes(f::genre(&x.nom, false), x.octets));
-    ui.menu = Some(Menu { x, y, element, dossier, texte, corbeille: dans_corbeille(cur), survol: None });
+    ui.menu = Some(menu_de(cur, &e, element, x, y));
     ui.message = None;
+}
+
+/// Le menu contextuel de `element`, ancre en (x, y).
+fn menu_de(cur: usize, e: &[f::Entree], element: Option<usize>, x: i32, y: i32) -> Menu {
+    let dossier = element.and_then(|n| f::par_noeud(e, n)).map_or(false, |x| x.dossier);
+    let texte = element.and_then(|n| f::par_noeud(e, n))
+        .map_or(false, |x| !x.dossier && f::editable_dans_notes(f::genre(&x.nom, false), x.octets));
+    Menu { x, y, element, dossier, texte, corbeille: dans_corbeille(cur), survol: None }
 }
 
 /// Molette : defilement borne.
@@ -871,23 +887,25 @@ pub(crate) fn molette(cur: usize, scroll: &mut i32, ui: &mut Ui, bw: i32, bh: i3
 /// Clavier. Rend `true` si la touche a ete prise.
 pub(crate) fn touche_clavier(cur: &mut usize, scroll: &mut i32, selected: &mut Option<usize>,
                              history: &mut History, ui: &mut Ui, bw: i32, bh: i32,
-                             k: crate::gui::event::Key) -> bool {
+                             k: crate::gui::event::Key, evenement: &crate::gui::event::KeyEvent) -> bool {
     use crate::gui::event::Key;
     // Renommage en cours : le clavier est a la saisie.
     if ui.renomme.is_some() {
         match k {
             Key::Enter => valide_renommage(ui),
-            Key::Backspace => { if let Some((_, s)) = ui.renomme.as_mut() { s.pop(); } }
-            Key::Char(c) if (32..127).contains(&c) && c != b'/' => {
-                if let Some((_, s)) = ui.renomme.as_mut() { if s.len() < 120 { s.push(c as char); } }
+            Key::Char(b'/') => {}
+            _ => if let (Some((_, s)), Some(g)) = (ui.renomme.as_mut(), super::geste(evenement)) {
+                s.geste(g, evenement.modificateurs.ctrl, 120);
             }
-            _ => {}
         }
         return true;
     }
     let g = f::Geometrie::new(bw, bh);
     let e = liste(*cur);
     let cols = if ui.vue == f::Vue::Grille { g.colonnes() } else { 1 };
+    // L'element choisi a pu disparaitre depuis la derniere touche.
+    let rang = selected.and_then(|n| f::rang(&e, n));
+    if rang.is_none() { *selected = None; }
     // Raccourcis : F2 renomme, Suppr met a la corbeille, et Ctrl+C / X / V
     // (traduits en Fonction(32..34) par le bureau, qui voit les modificateurs).
     let menu = Menu { x: 0, y: 0, element: *selected, dossier: false, texte: false,
@@ -918,8 +936,9 @@ pub(crate) fn touche_clavier(cur: &mut usize, scroll: &mut i32, selected: &mut O
         _ => None,
     };
     if let Some((d, pas)) = delta {
-        *selected = f::deplace_selection(*selected, e.len(), d, pas);
-        if let Some(s) = *selected {
+        let rang = f::deplace_selection(rang, e.len(), d, pas);
+        *selected = rang.map(|i| e[i].noeud);
+        if let Some(s) = rang {
             *scroll = f::defilement_pour(s, (*scroll).max(0) as usize, &g, ui.vue) as i32;
         }
         ui.menu = None;
@@ -927,8 +946,14 @@ pub(crate) fn touche_clavier(cur: &mut usize, scroll: &mut i32, selected: &mut O
         return true;
     }
     match k {
+        // La touche menu : le menu contextuel de l'element choisi.
+        Key::Menu => {
+            let z = g.contenu();
+            ui.menu = Some(menu_de(*cur, &e, *selected, z.x + 40, z.y + 40));
+            true
+        }
         Key::Enter => {
-            if let Some(i) = *selected { ouvre(cur, scroll, selected, history, ui, &e, i); }
+            if let Some(i) = rang { ouvre(cur, scroll, selected, history, ui, &e, i); }
             true
         }
         Key::Backspace => {

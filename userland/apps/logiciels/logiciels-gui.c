@@ -341,7 +341,7 @@ static void dessine(void)
         ecrit(&p12, (int)vw - 130, (int)y + 2, liste[i].installe ? "installé" : "téléchargé",
               i == choix ? AT_ENCRE : liste[i].installe ? AT_SUCCES : AT_DOUCE, (int)vw - 8);
     }
-    if (!n && visibles) ecrit(&p12, 16, debut() + 4, "Rien à installer : téléchargez un programme dans Ladybird.", AT_TENUE, (int)vw - 20);
+    if (!n && visibles) ecrit(&p12, 16, debut() + 4, "Rien à installer : téléchargez un programme dans Nautile.", AT_TENUE, (int)vw - 20);
     for (int i = 0; i < 4; i++) {
         int permis = !affaire && (i == 3 || (n && (i == 0 ? !liste[choix].installe : liste[choix].installe || i == 1)));
         at_bouton(&t, &p12, (int)bt[i].x, (int)BY, (int)bt[i].w, 26, bt[i].t,

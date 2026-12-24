@@ -73,6 +73,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5c074a3d1075b26ed77e502d6af8ab1263abbdc3d026c166e46480f973287293"
 
 [[package]]
+name = "bouchaud-agent-core"
+version = "0.1.0"
+
+[[package]]
 name = "bouchaud-os"
 version = "0.1.0"
 dependencies = [
@@ -80,6 +84,7 @@ dependencies = [
  "aes-kw",
  "bootloader",
  "bootloader_api",
+ "bouchaud-agent-core",
  "bouchaud-pkg-core",
  "bouchaud-ramdisk-core",
  "bouchaud-update-core",

@@ -1,0 +1,46 @@
+# Examen final : ecrit apres le reglage, jamais corrige pour lui.
+ip | j'aimerais connaître l'ip de mon ordi
+ip | mon ip locale c'est laquelle
+arp | balance la table arp
+arp | quels pc sont visibles sur le réseau
+arp -d 172.16.0.9 | dégage 172.16.0.9 de l'arp
+route | adresse ip de ma livebox
+ip dns | on utilise quel serveur dns ici
+ip dns 1.0.0.1 | remplace mon dns par 1.0.0.1
+dns kernel.org | trouve l'adresse ip du site kernel.org
+ping 172.16.4.2 | envoie un ping vers 172.16.4.2
+ping 1.1.1.1 | internet est tombé ou pas
+dhcp | demande une nouvelle ip au dhcp
+wifi scan | montre les réseaux wifi du coin
+ps | liste ce qui est en train de tourner
+kill 331 | ferme le programme 331
+free | quantité de mémoire vive utilisée
+df | combien de gigas libres sur le disque
+gpuinfo | modèle du gpu ?
+uptime | temps écoulé depuis le démarrage
+date | donne la date du jour
+dmesg | montre les derniers messages du système
+users | qui possède un compte ici
+useradd sofia | crée l'utilisatrice sofia
+userdel hugo | efface l'utilisateur hugo
+session verrouille | verrouille mon poste
+ls -l /tmp | liste ce qu'il y a dans /tmp
+cat /etc/hosts | j'aimerais lire /etc/hosts
+find / rapport.pdf | localise le fichier rapport.pdf
+stat photo.png | photo.png pèse combien
+mkdir archives | fabrique un dossier archives
+rm vieux.txt | supprime définitivement vieux.txt
+rmdir archives | vire le dossier archives
+cp a.conf /tmp/a.conf | duplique a.conf vers /tmp/a.conf
+mv b.log /tmp | bouge b.log dans /tmp
+nano /etc/resolv.conf | ouvre l'éditeur sur /etc/resolv.conf
+append notes.txt rappeler Paul | rajoute la ligne "rappeler Paul" à notes.txt
+volume 60 | augmente le volume à 60
+poweroff | éteins cette machine
+reboot | fais un redémarrage
+? | supprime la faim dans le monde
+? | quelle est la hauteur de la tour eiffel
+? | mets ton manteau
+? | combien de temps cuire des pâtes
+? | redonne moi le sourire
+? | il est où le bonheur

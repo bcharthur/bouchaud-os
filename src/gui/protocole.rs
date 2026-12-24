@@ -79,6 +79,10 @@ pub enum Genre {
     /// `fenetre`, `actif`. L'entree n'est accordee qu'au client qui a le foyer
     /// (BOUCHAUD_PLEIN_ECRAN_CLIENT_V1).
     PleinEcran = 11,
+    /// Le gestionnaire USB demande de formater, d'ejecter ou de relire une cle
+    /// (`fs::cle_usb::demande`). Le bureau n'obeit qu'a `/bin/usb-gui`, qui a le
+    /// foyer : nul autre programme n'efface une cle (BOUCHAUD_USB_GESTIONNAIRE_V1).
+    ActionUsb = 12,
     // --- gestionnaire de fenetres -> client ---
     Surface = 0x100,
     Configure = 0x101,
@@ -116,6 +120,7 @@ impl Genre {
             7 => Genre::PressePapiersEcrit,
             8 => Genre::LanceApplication,
             9 => Genre::ReglageRadio,
+            12 => Genre::ActionUsb,
             10 => Genre::DemandeTaille,
             11 => Genre::PleinEcran,
             0x100 => Genre::Surface,

@@ -4,6 +4,9 @@
 //! dispatcher de commandes. L'implementation de chaque commande vit dans
 //! `commands.rs`.
 
+pub(crate) mod agent;
+mod mots;
+pub use mots::{remainder_after_tokens, tokenize};
 pub mod commands;
 pub mod editor;
 pub mod history;
@@ -207,27 +210,28 @@ fn env_export(line: &str) {
 /// n'est que la liste de completion (revue #302 : elle en omettait).
 pub const INTERNES: &[&str] = &[
     "alloctest", "append", "apps", "arp", "arping", "ata-integrite", "banc-present", "banc-trame",
-    "bip", "bo-update", "bootlog", "breakpoint", "cargo", "cat", "cd", "chmod", "chown", "clear", "compta-injection",
-    "console-async", "contexte-banc", "continuation-banc", "cp", "cpuinfo", "curl", "date",
-    "desktop", "devices", "df", "dhcp", "diag-save", "disktest", "disques-internes", "dmesg", "dns",
-    "dnsdiag", "echo", "edit", "elfinfo", "env", "ethinfo", "exec", "exit", "export",
-    "expr-selftest", "false", "fautes", "find", "free", "git", "gpu-composition", "gpu-irq",
-    "gpu-tampon", "gpu-trame", "gpu-curseur", "gpuinfo", "grep", "gui", "gui-surface", "halt", "head", "help",
-    "history", "http", "https", "hwinfo", "hwtest", "id", "ifconfig", "ifup", "installer",
-    "interrupts", "ip", "ipc-attribution", "journal", "kill", "launch", "logout", "ls", "lspci",
-    "lsusb", "meminfo", "memtop", "mkdir", "mkfs.bfs", "mount", "mv", "nano", "netbanc-dhcp",
-    "netbanc-rx", "netdiag", "netetat", "nslookup", "nvme-parallele", "nvmetest", "ordo-cession",
-    "ordo-rejet-injecte", "ordo-variante", "panic-test", "passwd", "persist-test", "ping", "pip",
-    "pip3", "poll-selftest", "poweroff", "profil-rip", "ps", "pwd", "pybrowser", "python",
-    "python-selftest", "python3", "resource-selftest", "resstat", "reveil-precis", "rm", "rmdir",
-    "roadmap", "route", "run", "rust-selftest", "rustc", #[cfg(volume_rr)] "rustrover", "safe-mode", "sched-latence",
-    "serial-test", "serie-banc-attend", "serie-detenteur-suspendu", "serie-dormeur-masque",
-    "serie-lente", "serie-minuteur-perdu", "serie-rafale-masquee", "serie-verrou-suspendu",
-    "services", "session", "shutdown", "smoltest", "smpstat", "sonde-ecriture-interne", "source", "stat",
-    "strace", "su", "sync", "syscalls", "sysinfo", "tail", "tasks", "ticks", "tls", "tls-selftest",
-    "touch", "tree", "true", "type", "uname", "unset", "uptime", "usbetat", "usbfault", "usbvolume",
-    "useradd", "userdel", "usermode", "users", "version", "vmstat", "volume", "wasm", "wasm-selftest", "wc",
-    "wget", "which", "whoami", "wifi", "bluetooth", "nice", "write",
+    "bip", "bluetooth", "bo-update", "bootlog", "breakpoint", "cargo", "cat", "cd", "chmod",
+    "chown", "clear", "compta-injection", "console-async", "contexte-banc", "continuation-banc",
+    "cp", "cpuinfo", "curl", "date", "desktop", "devices", "df", "dhcp", "diag-save", "disktest",
+    "disques-internes", "dmesg", "dns", "dnsdiag", "echo", "edit", "elfinfo", "env", "ethinfo",
+    "exec", "exit", "export", "expr-selftest", "false", "fautes", "find", "free", "git",
+    "gpu-composition", "gpu-curseur", "gpu-irq", "gpu-tampon", "gpu-trame", "gpuinfo", "grep",
+    "gui", "gui-surface", "halt", "head", "help", "history", "http", "https", "hwinfo", "hwtest",
+    "id", "ifconfig", "ifup", "installer", "interrupts", "ip", "ipc-attribution", "journal", "kill",
+    "launch", "logout", "ls", "lspci", "lsusb", "meminfo", "memtop", "mkdir", "mkfs.bfs", "mount",
+    "mv", "nano", "netbanc-dhcp", "netbanc-rx", "netdiag", "netetat", "nice", "nslookup",
+    "nvme-parallele", "nvmetest", "ordo-cession", "ordo-rejet-injecte", "ordo-variante",
+    "panic-test", "passwd", "persist-test", "ping", "pip", "pip3", "poll-selftest", "poweroff",
+    "profil-rip", "ps", "pwd", "pybrowser", "python", "python-selftest", "python3", "reboot",
+    "resource-selftest", "resstat", "reveil-precis", "rm", "rmdir", "roadmap", "route", "run",
+    "rust-selftest", "rustc", "rustrover", "safe-mode", "sched-latence", "serial-test",
+    "serie-banc-attend", "serie-detenteur-suspendu", "serie-dormeur-masque", "serie-lente",
+    "serie-minuteur-perdu", "serie-rafale-masquee", "serie-verrou-suspendu", "services", "session",
+    "shutdown", "smoltest", "smpstat", "sonde-ecriture-interne", "source", "stat", "strace", "su",
+    "sync", "syscalls", "sysinfo", "tail", "tasks", "ticks", "tls", "tls-selftest", "touch", "tree",
+    "true", "type", "uname", "unset", "uptime", "usbetat", "usbfault", "usbvolume", "useradd",
+    "userdel", "usermode", "users", "version", "vmstat", "volume", "wasm", "wasm-selftest", "wc",
+    "wget", "which", "whoami", "wifi", "write",
 ];
 
 /// Liste des commandes connues, pour la tab-completion.
@@ -383,6 +387,7 @@ fn print_prompt(cwd: usize) {
 fn session_loop() {
     let mut cwd = ramfs::fs().resolve(users::session().home(), 0).unwrap_or(0);
     let mut line_buf = [0u8; 256];
+    let mut agent = agent::Agent::default();
 
     loop {
         print_prompt(cwd);
@@ -402,7 +407,13 @@ fn session_loop() {
             println!("Deconnexion.");
             return;
         }
-        run_line_journalisee("tty", trimmed, &mut cwd);
+        match agent.interprete(trimmed, cwd) {
+            agent::Suite::Dit(texte) => println!("{}", texte),
+            agent::Suite::Execute { ligne, entete } => {
+                if let Some(e) = entete { println!("{}", e); }
+                run_line_journalisee("tty", &ligne, &mut cwd);
+            }
+        }
     }
 }
 
@@ -2080,6 +2091,10 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
             // QEMU ; une extinction demandee a la main est toujours un succes.
             crate::kernel::power::shutdown_avec_raison(crate::kernel::power::EXIT_OK, "commande_shell")
         }
+        "reboot" => {
+            println!("Redemarrage de la machine.");
+            crate::kernel::power::reboot()
+        }
         "breakpoint" => { c::breakpoint(); 0 }
         "serial-test" => { c::serial_test(); 0 }
         "panic-test" => { c::panic_test(); 0 }
@@ -2278,9 +2293,9 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
         // Reseau : loopback actif, eth0/Internet en attente du driver NIC.
         "ping" => { crate::net::ping(argc, &argv); 0 }
         "ifconfig" => { crate::net::ifconfig(); 0 }
-        "ip" => { crate::net::ip_cmd(); 0 }
+        "ip" => crate::net::ip_cmd(argc, &argv),
         "route" => { crate::net::route_cmd(); 0 }
-        "arp" => { crate::net::arp_cmd(); 0 }
+        "arp" => crate::net::arp_cmd(argc, &argv),
         "ifup" => { crate::net::ifup(); 0 }
         "arping" => { crate::net::arping(argc, &argv); 0 }
         "ethinfo" => { crate::drivers::e1000::print_info(); 0 }
@@ -2439,33 +2454,3 @@ fn is_space(b: u8) -> bool {
     b == b' ' || b == b'\t' || b == b'\r' || b == b'\n'
 }
 
-/// Decoupe une ligne en tokens separes par des espaces.
-pub fn tokenize<'a>(line: &'a str, out: &mut [&'a str; 12]) -> usize {
-    let bytes = line.as_bytes();
-    let mut i = 0usize;
-    let mut count = 0usize;
-    while i < bytes.len() && count < out.len() {
-        while i < bytes.len() && is_space(bytes[i]) { i += 1; }
-        if i >= bytes.len() { break; }
-        let start = i;
-        while i < bytes.len() && !is_space(bytes[i]) { i += 1; }
-        out[count] = &line[start..i];
-        count += 1;
-    }
-    count
-}
-
-/// Renvoie le reste de la ligne apres `n` tokens (pour `echo`, `write`, ...).
-pub fn remainder_after_tokens(line: &str, n: usize) -> &str {
-    let bytes = line.as_bytes();
-    let mut i = 0usize;
-    let mut count = 0usize;
-    while i < bytes.len() {
-        while i < bytes.len() && is_space(bytes[i]) { i += 1; }
-        if i >= bytes.len() { return ""; }
-        if count == n { return trim(&line[i..]); }
-        while i < bytes.len() && !is_space(bytes[i]) { i += 1; }
-        count += 1;
-    }
-    ""
-}

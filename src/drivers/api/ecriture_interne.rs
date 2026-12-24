@@ -72,7 +72,7 @@ pub fn etablit_identite_nvme(champ_serie: &[u8]) -> Identite {
         match id {
             Identite::Autorisee => 2,
             Identite::Etrangere => 1,
-            Identite::Inconnue => 0,
+            _ => 0,
         },
         Ordering::Release,
     );

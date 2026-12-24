@@ -93,11 +93,10 @@ pub(crate) const KIND_LOGICIELS: usize = 12;
 /// Nom du navigateur, tel qu'il apparait pour qui utilise la machine.
 ///
 /// Il est ecrit **une fois**. Le bureau, le menu Demarrer, la barre de titre et
-/// la barre des taches le lisent ici : un navigateur qui s'appelle « Ladybird »
-/// sur son icone et « Bouchaud Browser » sur sa fenetre n'est pas un produit,
-/// c'est deux moities de produit. C'est aussi le nom du moteur qu'on execute
-/// reellement, ce qui evite de faire croire a un moteur maison.
-pub(crate) const TITRE_NAVIGATEUR: &str = "Ladybird";
+/// la barre des taches le lisent ici. « Nautile » est le produit ; Ladybird, le
+/// moteur qu'il execute, garde son nom dans les journaux, les chemins et les
+/// licences.
+pub(crate) const TITRE_NAVIGATEUR: &str = "Nautile";
 
 /// Le rectangle d'une fenetre maximisee : tout l'ecran, barres comprises
 /// (BOUCHAUD_PLEIN_ECRAN_V1).
@@ -167,13 +166,13 @@ pub(crate) const NAV_HAUTEUR: i32 = 604;
 ///
 /// Le `kind` est explicite et non deduit de la position : retirer une entree ne
 /// doit pas decaler silencieusement les autres vers la mauvaise application.
-pub(crate) const MENU: [(&str, usize); 17] = [
-    ("Ladybird", KIND_NAVIGATEUR), ("DOOM", KIND_DOOM),
+pub(crate) const MENU: [(&str, usize); 18] = [
+    (TITRE_NAVIGATEUR, KIND_NAVIGATEUR), ("DOOM", KIND_DOOM),
     ("Terminal", 0), ("Fichiers", 1), ("Moniteur", KIND_MONITEUR), ("Tâches", KIND_TACHES),
     ("Réglages", KIND_SERVICES),
     ("Calculatrice", 4), ("Rustpad", 5), ("Journal", KIND_JOURNAL),
     ("Notes", KIND_NOTES), ("Insights", KIND_INSIGHTS), ("Logiciels", KIND_LOGICIELS),
-    ("Tableau OSI", KIND_OSI),
+    ("Tableau OSI", KIND_OSI), ("Périphériques USB", KIND_USB),
     ("Quitter", usize::MAX),
     ("Redémarrer", KIND_REDEMARRER),
     ("Éteindre", KIND_ETEINDRE),
@@ -197,7 +196,7 @@ pub(crate) const KIND_ETEINDRE: usize = usize::MAX - 2;
 
 /// Icones du bureau : (libelle, kind). Cliquables pour lancer l'application.
 pub(crate) const ICONS: [(&str, usize); 9] = [
-    ("Ladybird", KIND_NAVIGATEUR),
+    (TITRE_NAVIGATEUR, KIND_NAVIGATEUR),
     ("Calculatrice", 4), ("Terminal", 0), ("Fichiers", 1), ("Rustpad", 5), ("Réglages", KIND_SERVICES),
     ("Notes", KIND_NOTES), ("Insights", KIND_INSIGHTS), ("DOOM", KIND_DOOM),
 ];
@@ -213,6 +212,8 @@ pub(crate) static mut ICON_POSITIONS: [(i32, i32); 9] = [
 pub(crate) const KIND_SERVICES: usize = 8;
 pub(crate) const KIND_NOTES: usize = 9;
 pub(crate) const KIND_OSI: usize = 14;
+/// Gestionnaire des ports et des cles USB (ring 3, `/bin/usb-gui`).
+pub(crate) const KIND_USB: usize = 15;
 pub(crate) const KIND_INSIGHTS: usize = 10;
 /// DOOM est un client graphique ring 3, independant de Ladybird.
 pub(crate) const KIND_DOOM: usize = 11;
@@ -226,8 +227,9 @@ pub(crate) const KIND_CALCULATRICE: usize = 4;
 
 pub(crate) enum App {
     Services,
-    Terminal { sb: Vec<String>, input: String, cwd: usize,
+    Terminal { sb: Vec<String>, input: crate::gui::atelier::saisie::LigneCommande, cwd: usize, agent: crate::shell::agent::Agent,
         #[cfg(volume_rr)] commande: Option<crate::gui::apps::terminal_exec::Commande> },
+    /// `selected` est un noeud du RAMFS, pas un rang de la liste.
     Files { cur: usize, scroll: i32, selected: Option<usize>, history: crate::gui::apps::file_explorer::History,
         ui: crate::gui::apps::file_explorer::Ui },
     Rustpad { state: crate::gui::apps::rustpad::RustpadState },
@@ -670,9 +672,9 @@ pub(crate) fn make_app(kind: usize, home: usize, spawn_n: &mut i32) -> Win {
     }
 
     match kind {
-        0 => Win::new("Terminal".to_string(), x, y, 380, 280,
+        0 => Win::new("Terminal".to_string(), x, y, 720, 440,
             crate::gui::windowing::WindowFlags::STANDARD,
-            App::Terminal { sb: { let mut v = Vec::new(); v.push("Bouchaud OS terminal".to_string()); v }, input: String::new(), cwd: home, #[cfg(volume_rr)] commande: None }),
+            App::Terminal { sb: { let mut v = Vec::new(); v.push("Bouchaud OS terminal".to_string()); v.push("Demandez en français : c'est quoi mon ip".to_string()); v }, input: Default::default(), cwd: home, agent: Default::default(), #[cfg(volume_rr)] commande: None }),
         // BOUCHAUD_ATELIER_FICHIERS_V1 : assez large pour la barre laterale
         // (`fichiers::LARGEUR_MIN_LATERALE`) et quatre colonnes de grille.
         1 => Win::new("Fichiers".to_string(), x, y, 780, 470,

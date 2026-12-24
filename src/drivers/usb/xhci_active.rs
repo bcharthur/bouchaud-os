@@ -366,6 +366,9 @@ mod stockage;
 /// Liaison du volume a un support et refus de vidange : pur, voir le fichier.
 #[path = "stockage/liaison.rs"]
 mod liaison;
+/// Ce qui est branche, ou, et ce qui vient de changer : pur, voir le fichier.
+#[path = "inventaire.rs"]
+pub mod inventaire;
 
 include!("blackbox_storage.rs"); // BOUCHAUD_TRIGKEY_BLACKBOX_V2
 
@@ -1263,6 +1266,10 @@ struct Stockage {
     /// toute commande qui modifierait le support. `Inconnue` jusque-la : dans
     /// une image `cle-usb-test`, aucune ecriture ne part vers lui.
     identite: crate::drivers::ecriture_interne::Identite,
+    /// BOUCHAUD_CLE_ACCORD_V1 : vrai le temps d'UNE commande demandee par la
+    /// personne sur cette cle. Pose et retire par `avec_la_cle`, sous le jeton
+    /// du controleur : aucun autre chemin d'ecriture ne peut s'en servir.
+    accord: bool,
 }
 
 const STOCKAGE_VIDE: Stockage = Stockage {
@@ -1282,6 +1289,7 @@ const STOCKAGE_VIDE: Stockage = Stockage {
     blocs: 0,
     amovible: false,
     identite: crate::drivers::ecriture_interne::Identite::Inconnue,
+    accord: false,
 };
 
 struct Controller {
@@ -1428,7 +1436,6 @@ impl FileChemins {
 /// Sans cette table, la seule trace de l'arbre USB est une suite de lignes de
 /// journal emises au demarrage. Sur une machine sans console serie, elles sont
 /// perdues. `lsusb` les rejoue depuis l'etat, a n'importe quel moment.
-#[derive(Clone, Copy)]
 struct NoeudUsb {
     port_racine: u8,
     route: u32,
@@ -1440,6 +1447,21 @@ struct NoeudUsb {
     classe: u8,
     /// 0 aucun, 1 clavier, 2 souris.
     genre_hid: u8,
+    /// BOUCHAUD_USB_INVENTAIRE_V1 : ce qu'il est, et comment il se nomme.
+    fiche: Fiche,
+}
+
+/// Le genre d'un peripherique et le nom qu'il declare. Le nom vit sur le tas :
+/// `Controller` est construit sur la pile noyau, et 32 noms y pesaient 3 Kio.
+struct Fiche {
+    genre: inventaire::Genre,
+    nom: alloc::boxed::Box<str>,
+}
+
+impl Fiche {
+    fn neuve(genre: inventaire::Genre, fabricant: &str, modele: &str) -> Self {
+        Self { genre, nom: inventaire::nom_affiche(fabricant, modele, genre).into_boxed_str() }
+    }
 }
 
 const NOEUDS_MAX: usize = 32;
@@ -3070,6 +3092,31 @@ fn arm_all_hids(controller: &mut Controller) {
 }
 
 /// Note ce peripherique dans l'arbre du controleur.
+/// Lit les noms que le peripherique porte (descripteurs de chaine). Un refus
+/// laisse le nom vide : on n'abandonne pas un clavier pour son etiquette.
+fn lit_fiche(controller: &mut Controller, device: &mut Device, genre: inventaire::Genre, index: (u8, u8)) -> Fiche {
+    let mut lis = |i: u8, langue: u16, longueur: u16| -> Option<[u8; 255]> {
+        let setup = setup_packet(0x80, 6, (3 << 8) | i as u16, langue, longueur);
+        control_transfer(controller, device, setup, longueur as usize, true, BUDGET_ATTENTE_NS).ok()?;
+        let mut t = [0u8; 255];
+        unsafe { copy_nonoverlapping(device.control_virt as *const u8, t.as_mut_ptr(), longueur as usize) };
+        Some(t)
+    };
+    if index == (0, 0) {
+        return Fiche::neuve(genre, "", "");
+    }
+    let langue = match lis(0, 0, 4) {
+        Some(t) if t[0] >= 4 && t[1] == 3 => u16::from_le_bytes([t[2], t[3]]),
+        _ => return Fiche::neuve(genre, "", ""),
+    };
+    let mut nom = |i: u8| match i {
+        0 => inventaire::Nom::VIDE,
+        _ => lis(i, langue, 255).map_or(inventaire::Nom::VIDE, |t| inventaire::Nom::du_descripteur(&t)),
+    };
+    let (fabricant, modele) = (nom(index.0), nom(index.1));
+    Fiche::neuve(genre, fabricant.texte(), modele.texte())
+}
+
 fn note_noeud(
     controller: &mut Controller,
     chemin: &Chemin,
@@ -3078,6 +3125,7 @@ fn note_noeud(
     produit: u16,
     classe: u8,
     genre_hid: u8,
+    fiche: Fiche,
 ) {
     if controller.compte_noeuds >= NOEUDS_MAX {
         return;
@@ -3093,6 +3141,7 @@ fn note_noeud(
         produit,
         classe,
         genre_hid,
+        fiche,
     });
     controller.compte_noeuds = index + 1;
 }
@@ -3466,6 +3515,10 @@ fn enumerate_device(controller: &mut Controller, chemin: Chemin, file: &mut File
         ])
     };
 
+    let index_noms = unsafe {
+        (read_volatile((device.control_virt + 14) as *const u8), read_volatile((device.control_virt + 15) as *const u8))
+    };
+
     // UN CONCENTRATEUR SE TRAVERSE, ET S'IL NE SE TRAVERSE PAS, IL SE DIT
     //
     // Un clavier branche derriere un concentrateur ne repond pas tant que
@@ -3506,7 +3559,8 @@ fn enumerate_device(controller: &mut Controller, chemin: Chemin, file: &mut File
         if (device.slot_id as usize) < controller.devices.len() {
             controller.devices[device.slot_id as usize] = Some(device);
         }
-        note_noeud(controller, &chemin, device.slot_id, vendor, product, classe_peripherique, 0);
+        let fiche = Fiche::neuve(inventaire::Genre::Concentrateur, "", "");
+        note_noeud(controller, &chemin, device.slot_id, vendor, product, classe_peripherique, 0, fiche);
         controller.usb_devices += 1;
         return;
     }
@@ -3568,8 +3622,11 @@ fn enumerate_device(controller: &mut Controller, chemin: Chemin, file: &mut File
         .map(|d| d.kind)
         .find(|k| *k != 0)
         .unwrap_or(0);
+    let genre = inventaire::genre(classe_peripherique, config_slice);
+    // A partir d'ici `config_slice` est perime : lire un nom reecrit le tampon.
+    let fiche = lit_fiche(controller, &mut device, genre, index_noms);
     note_noeud(
-        controller, &chemin, device.slot_id, vendor, product, classe_peripherique, genre_hid,
+        controller, &chemin, device.slot_id, vendor, product, classe_peripherique, genre_hid, fiche,
     );
     controller.usb_devices += 1;
     crate::serial_println!(
@@ -3788,12 +3845,12 @@ fn retire_slot(controller: &mut Controller, slot: u8) -> usize {
 
     let mut noeud = 0usize;
     while noeud < controller.compte_noeuds {
-        let appartient = controller.arbre[noeud]
+        let appartient = controller.arbre[noeud].as_ref()
             .map(|n| n.slot == slot)
             .unwrap_or(false);
         if appartient {
             let dernier = controller.compte_noeuds - 1;
-            controller.arbre[noeud] = controller.arbre[dernier];
+            controller.arbre.swap(noeud, dernier);
             controller.arbre[dernier] = None;
             controller.compte_noeuds = dernier;
             continue;
@@ -3828,6 +3885,7 @@ fn retire_sous_arbre(controller: &mut Controller, port: u8) -> usize {
             combien += 1;
         }
     }
+    note_changements(controller, port, false);
     let mut retires = 0usize;
     for slot in slots[..combien].iter().copied() {
         retires += retire_slot(controller, slot);
@@ -3970,10 +4028,71 @@ fn traite_port_change(controller: &mut Controller, port_index: usize) -> bool {
         .any(|n| n.port_racine == port);
     if enumere {
         controller.branchements[port_index].oublie();
+        note_changements(controller, port, true);
     } else {
         reprogramme_branchement(controller, port_index);
     }
     true
+}
+
+static CHANGEMENTS: crate::kernel::sync::SpinLock<inventaire::File> =
+    crate::kernel::sync::SpinLock::new(inventaire::File::neuve());
+/// Avance a chaque branchement ou debranchement (BOUCHAUD_USB_INVENTAIRE_V1).
+static GENERATION_USB: AtomicU64 = AtomicU64::new(0);
+
+/// Annonce au bureau ce qui est branche sur `port` (ou vient de le quitter).
+fn note_changements(controller: &Controller, port: u8, branche: bool) {
+    for n in controller.arbre[..controller.compte_noeuds].iter().flatten().filter(|n| n.port_racine == port) {
+        let a = appareil_de(controller, n, 0);
+        CHANGEMENTS.lock().note(inventaire::Changement { branche, genre: a.genre, nom: a.nom, support: a.support });
+    }
+    GENERATION_USB.fetch_add(1, Ordering::Release);
+    crate::kernel::sync::signale_interface(crate::kernel::sync::SourceReveil::Explicite);
+}
+
+fn appareil_de(controller: &Controller, n: &NoeudUsb, controleur: u8) -> inventaire::Appareil {
+    let st = controller.stockages[..controller.stockage_count].iter().find(|s| s.actif && s.slot_id == n.slot && s.blocs != 0);
+    inventaire::Appareil {
+        controleur,
+        port: n.port_racine,
+        profondeur: n.profondeur,
+        vendeur: n.vendeur,
+        produit: n.produit,
+        genre: n.fiche.genre,
+        vitesse: nom_vitesse(n.vitesse),
+        nom: n.fiche.nom.as_ref().into(),
+        support: st.map_or(0, |s| s.numero),
+        octets: st.map_or(0, |s| s.blocs.saturating_mul(s.taille_bloc as u64)),
+        amovible: st.is_some_and(|s| s.amovible),
+    }
+}
+
+/// Les changements depuis le dernier appel. Pour le bureau, seul lecteur.
+pub fn prends_changements() -> alloc::vec::Vec<inventaire::Changement> {
+    CHANGEMENTS.lock().prends()
+}
+
+pub fn generation_usb() -> u64 {
+    GENERATION_USB.load(Ordering::Acquire)
+}
+
+/// Les ports de la machine et ce qui y est branche. `None` si un controleur
+/// reste occupe : l'appelant garde son dernier releve.
+pub fn inventaire_usb() -> Option<(alloc::vec::Vec<inventaire::Port>, alloc::vec::Vec<inventaire::Appareil>)> {
+    let (mut ports, mut appareils) = (alloc::vec::Vec::new(), alloc::vec::Vec::new());
+    for ic in 0..nombre_controleurs() {
+        let jeton = attends_controleur(Proprietaire::Diagnostic, ic, 20_000_000)?;
+        let controller: &Controller = &jeton;
+        for i in 0..(controller.max_ports as usize).min(MAX_PORTS_PER_CONTROLLER) {
+            let portsc = unsafe { r32(controller.op, 0x400 + i * 0x10) };
+            ports.push(inventaire::Port {
+                controleur: ic as u8, numero: i as u8 + 1,
+                usb3: controller.port_major[i] >= 3, occupe: portsc & PORTSC_CCS != 0,
+            });
+        }
+        appareils.extend(controller.arbre[..controller.compte_noeuds].iter().flatten().map(|n| appareil_de(controller, n, ic as u8)));
+    }
+    Some((ports, appareils))
 }
 
 /// Tentatives de branchement a chaud ratees depuis le demarrage.
@@ -4324,7 +4443,7 @@ fn init_controller(dev: PciDevice) -> Result<(Controller, usize), &'static str> 
             ports_a_traiter: 0,
             deconnexion_depuis_ns: [0; MAX_PORTS_PER_CONTROLLER],
             branchements: [branchement::Port::VIERGE; MAX_PORTS_PER_CONTROLLER],
-            arbre: [None; NOEUDS_MAX],
+            arbre: [const { None }; NOEUDS_MAX],
             compte_noeuds: 0,
             hid_count: 0,
             devices: [None; MAX_RUNTIME_DEVICES],
@@ -4412,6 +4531,12 @@ fn process_keyboard_report(endpoint: &mut HidEndpoint, data: &[u8]) -> Verdict {
     };
     for evenement in sortie.iter().take(n) {
         push_ps2(evenement.code, evenement.etendu, evenement.appui);
+    }
+    if let Some(usage) = hid::usage_inconnu(endpoint.report_id, data) {
+        static DERNIER: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+        if DERNIER.swap(usage, Ordering::Relaxed) != usage {
+            crate::serial_println!("BOUCHAUD_CLAVIER_TOUCHE_INCONNUE usage={:#04x}", usage);
+        }
     }
     if n == 0 {
         Verdict::Analyse
@@ -5363,6 +5488,7 @@ fn configure_stockage(
         blocs: 0,
         amovible: false,
         identite: crate::drivers::ecriture_interne::Identite::Inconnue,
+        accord: false,
     };
     controller.stockage_count = index + 1;
     STOCKAGES_TROUVES.fetch_add(1, Ordering::Relaxed);
@@ -5754,7 +5880,8 @@ fn bot_commande_une_fois(
     }
     // BOUCHAUD_CLE_USB_TEST_V1 : avant le SEUL codage d'un CBW de ce
     // transport. Refusee, la commande ne quitte pas la machine.
-    if !crate::drivers::ecriture_interne::scsi(controller.stockages[index].identite, cdb) {
+    let st = &controller.stockages[index];
+    if !crate::drivers::ecriture_interne::scsi(st.identite.avec_accord(st.accord && st.amovible), cdb) {
         return Err(REFUS_CLE_USB_TEST);
     }
     let (etiquette, enveloppe_virt, enveloppe_phys, donnees_phys) = {
@@ -6311,6 +6438,14 @@ const ATTENTE_RUNTIME_NS: u64 = 200_000_000;
 fn avec_le_pilote_usb<R>(
     action: impl FnOnce(Option<(&mut Controller, usize, liaison::Numero)>) -> R,
 ) -> Option<R> {
+    avec_le_pilote_pour(liaison_courante().cible(), action)
+}
+
+/// Le meme, pour un support designe par son numero.
+fn avec_le_pilote_pour<R>(
+    numero: Option<liaison::Numero>,
+    action: impl FnOnce(Option<(&mut Controller, usize, liaison::Numero)>) -> R,
+) -> Option<R> {
     // CEDER AVANT DE PRENDRE.
     //
     // Le systeme de fichiers peut attendre ; la scrutation du clavier et
@@ -6338,7 +6473,7 @@ fn avec_le_pilote_usb<R>(
             EQUITE_ENREGISTREUR.note_cession();
         }
     }
-    let r = avec_le_support(Proprietaire::SystemeDeFichiers, ATTENTE_RUNTIME_NS, action);
+    let r = avec_ce_support(numero, Proprietaire::SystemeDeFichiers, ATTENTE_RUNTIME_NS, action);
     if r.is_none() {
         USB_OCCUPE.fetch_add(1, Ordering::Relaxed);
     }
@@ -6363,7 +6498,16 @@ fn avec_le_support<R>(
     budget_ns: u64,
     action: impl FnOnce(Option<(&mut Controller, usize, liaison::Numero)>) -> R,
 ) -> Option<R> {
-    let Some(numero) = liaison_courante().cible() else {
+    avec_ce_support(liaison_courante().cible(), qui, budget_ns, action)
+}
+
+fn avec_ce_support<R>(
+    numero: Option<liaison::Numero>,
+    qui: Proprietaire,
+    budget_ns: u64,
+    action: impl FnOnce(Option<(&mut Controller, usize, liaison::Numero)>) -> R,
+) -> Option<R> {
+    let Some(numero) = numero else {
         return Some(action(None));
     };
     let n = nombre_controleurs();
@@ -6523,6 +6667,79 @@ impl PiloteUsbStockage {
             }
         }
     }
+}
+
+// --- BOUCHAUD_CLE_ACCORD_V1 : une cle USB precise, choisie par la personne ----
+
+/// (taille de bloc, blocs, amovible, porte le systeme demarre).
+pub fn cle_geometrie(numero: u32) -> Option<(usize, u64, bool, bool)> {
+    use crate::drivers::ecriture_interne::Identite;
+    avec_le_pilote_pour(Some(numero), |s| {
+        s.map(|(c, i, _)| {
+            let st = &c.stockages[i];
+            (st.taille_bloc as usize, st.blocs, st.amovible, st.identite == Identite::Autorisee)
+        })
+    }).flatten()
+}
+
+/// Une commande sur la cle `numero`, et sur elle seule. `ecrit` accorde
+/// l'ecriture pour cette commande ; la regle (`stockage_regle`) garde le
+/// dernier mot, et ne l'accorde qu'a un support amovible.
+///
+/// Les transferts sont decoupes au tampon du pilote : le controleur, donc le
+/// clavier, est rendu entre deux.
+fn avec_la_cle(
+    numero: u32, ecrit: bool,
+    mut action: impl FnMut(&mut Controller, &mut Device, usize) -> bool,
+) -> bool {
+    for essai in 0..10 {
+        let r = avec_le_pilote_pour(Some(numero), |s| {
+            let Some((c, i, _)) = s else { return false };
+            let slot = c.stockages[i].slot_id as usize;
+            let Some(mut device) = c.devices.get_mut(slot).and_then(|d| d.take()) else { return false };
+            c.stockages[i].accord = ecrit;
+            let ok = action(c, &mut device, i);
+            c.stockages[i].accord = false;
+            c.devices[slot] = Some(device);
+            ok
+        });
+        match r {
+            Some(ok) => return ok,
+            // Controleur occupe ailleurs : ce n'est pas une panne de la cle.
+            None => crate::kernel::task::sleep_ticks(1 + essai),
+        }
+    }
+    false
+}
+
+pub fn cle_lit(numero: u32, taille_bloc: usize, lba: u64, sortie: &mut [u8]) -> bool {
+    let lot = TAMPON_STOCKAGE - TAMPON_STOCKAGE % taille_bloc.max(1);
+    taille_bloc != 0 && sortie.len() % taille_bloc == 0 && sortie.chunks_mut(lot).enumerate().all(|(k, m)| {
+        let (ou, n) = (lba + (k * lot / taille_bloc) as u64, m.len() / taille_bloc);
+        avec_la_cle(numero, false, |c, d, i| {
+            c.stockages[i].taille_bloc as usize == taille_bloc && stockage_transfere(c, d, i, false, ou, n, m, None) == n
+        })
+    })
+}
+
+pub fn cle_ecrit(numero: u32, taille_bloc: usize, lba: u64, donnees: &[u8]) -> bool {
+    let lot = TAMPON_STOCKAGE - TAMPON_STOCKAGE % taille_bloc.max(1);
+    taille_bloc != 0 && donnees.len() % taille_bloc == 0 && donnees.chunks(lot).enumerate().all(|(k, m)| {
+        let (ou, n) = (lba + (k * lot / taille_bloc) as u64, m.len() / taille_bloc);
+        avec_la_cle(numero, true, |c, d, i| {
+            c.stockages[i].taille_bloc as usize == taille_bloc && stockage_transfere(c, d, i, true, ou, n, &mut [], Some(m)) == n
+        })
+    })
+}
+
+/// Vide le cache de la cle. Une cle qui ne CONNAIT pas la commande (sens 5 :
+/// requete illegale) n'a pas de cache a vider ; tout autre refus est un echec.
+pub fn cle_vidange(numero: u32) -> bool {
+    avec_la_cle(numero, true, |c, d, i| match stockage_vidange(c, d, i) {
+        Ok(()) => true,
+        Err(REFUS_CLE_USB_TEST) => false,
+        Err(motif) => traite_refus_vidange(c, d, i, motif).is_some_and(|s| s.cle == 5),
+    })
 }
 
 /// BANC `banc-ecriture-interne` (QEMU uniquement, voir

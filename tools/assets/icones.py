@@ -112,18 +112,50 @@ def terminal(p):
     return tuile("ardoise", ("" if p else pli) + pose(signe, p), p, arete=.4)
 
 
+# La coquille de Nautile, du coeur vers l'ouverture.
+NACRE = ("#27b3b8", "#4a9fe0", "#7b86ee", "#a873e6", "#d366c4", "#f0669a", "#fb7a74", "#ff9a5c")
+
+
+def coquille(cx, cy, cote, chambres, jeu=.05, tours=1.8, croissance=2.6, finesse=8):
+    """Une spirale logarithmique coupee en chambres : [(trace SVG, couleur)].
+
+    Centree en (cx, cy), `cote` : sa plus grande dimension. `jeu` : l'espace
+    entre deux chambres ; `finesse` : segments par cloison. Sert a l'icone et a tools/ladybird/start.html."""
+    b, fin = math.log(croissance) / math.tau, math.tau * tours
+    r = lambda t: math.exp(b * (t - fin))
+    # Une chambre s'appuie sur le tour precedent ; au coeur, sur le centre.
+    bas = lambda t: max(0.0, r(t - math.tau) * (1 + .9 * jeu)) if t > math.tau * .95 else r(t) * .06
+    debut, contours = -math.tau * .04, []
+    # Des chambres qui grandissent avec la coquille, donc d'angle constant.
+    pas = (fin - debut) / chambres
+    for i in range(chambres):
+        a, z = debut + i * pas, debut + (i + 1) * pas - jeu
+        n = finesse * 3 // 2
+        def cloison(t, creux):
+            return [(t - creux * math.sin(math.pi * k / finesse), bas(t) + (r(t) - bas(t)) * k / finesse) for k in range(finesse + 1)]
+        cote_a = cloison(a, .24 * pas)
+        # L'ouverture est bombee ; les autres cloisons se creusent vers le coeur.
+        cote_z = cloison(z, -.22 * pas if i == chambres - 1 else .24 * pas)
+        dehors = [(a + (z - a) * k / n, r(a + (z - a) * k / n)) for k in range(1, n)]
+        dedans = [(z + (a - z) * k / n, bas(z + (a - z) * k / n)) for k in range(1, n)]
+        contours.append([(d * math.cos(t - fin + 4.03), d * math.sin(t - fin + 4.03)) for t, d in cote_a + dehors + cote_z[::-1] + dedans])
+    xs, ys = [x for c in contours for x, _ in c], [y for c in contours for _, y in c]
+    e = cote / max(max(xs) - min(xs), max(ys) - min(ys))
+    mx, my = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
+    sorties = []
+    for i, contour in enumerate(contours):
+        u = i / max(1, chambres - 1) * (len(NACRE) - 1)
+        k = min(int(u), len(NACRE) - 2)
+        teinte = [round(int(NACRE[k][c:c + 2], 16) * (1 - u + k) + int(NACRE[k + 1][c:c + 2], 16) * (u - k)) for c in (1, 3, 5)]
+        sorties.append(("M" + "L".join(f"{cx + (x - mx) * e:.1f} {cy + (y - my) * e:.1f}" for x, y in contour) + "z",
+                        "#%02x%02x%02x" % tuple(teinte)))
+    return sorties
+
+
 def navigateur(p):
-    arc = '<path d="M0 196C32 92 122 40 256 62v200H0z" fill="url(#bleuclair)"/>'
-    mer = ('<path d="M12 226C46 130 140 78 256 110v150H12z" fill="url(#marine)"/>'
-           '<path d="M12 226C28 182 58 148 96 126c36 34 24 92-14 126H12z" fill="#5fb1f5" opacity=".42"/>')
-    avion = ('<path d="M196 112l-74 34q-7 4 0 8l27 10 12 28q4 7 8 0z" fill="#fff" stroke="#fff" '
-             'stroke-width="6" stroke-linejoin="round"/>'
-             '<path d="M196 112l-47 52 12 28q4 7 8 0z" fill="#cbd7ea"/>')
-    if p:
-        avion = f'<g transform="translate(-52 -50) scale(1.32)">{avion}</g>'
-    else:
-        avion += trait("M141 176l-12 17", "#8cccfb", 9)
-    return tuile("blanc", pose(arc, p) + pose(mer, p) + pose(avion, p), p)
+    formes = coquille(128, 128, 196, 7, .12, 1.4) if p else coquille(128, 124, 178, 13, .075)
+    dessin = "".join(f'<path d="{d}" fill="{c}"/>' for d, c in formes)
+    return tuile("blanc", pose(dessin, p), p)
 
 
 def notes(p):

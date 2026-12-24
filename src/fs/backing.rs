@@ -27,6 +27,9 @@ enum BackingSource {
     /// `/home/atelier`. Contrairement aux autres sources, il redevient
     /// modifiable : `atelier::rend_modifiable` le reprend en memoire.
     Atelier(crate::fs::atelier_format::Etendue),
+    /// BOUCHAUD_CLE_USB_V1 : fichier d'une cle montee (`cle_usb::lit_contenu`).
+    /// Il redevient modifiable comme `Atelier`.
+    Cle(u64),
 }
 
 #[derive(Clone, Copy)]
@@ -132,6 +135,18 @@ pub fn register_atelier(node: usize, contenu: crate::fs::atelier_format::Etendue
     enregistre(node, BackingSource::Atelier(contenu), contenu.octets as usize);
 }
 
+pub fn register_cle(node: usize, fiche: u64, size: usize) {
+    enregistre(node, BackingSource::Cle(fiche), size);
+}
+
+/// La fiche d'un contenu encore sur sa cle USB.
+pub fn cle(node: usize) -> Option<u64> {
+    match etendue(node)?.source {
+        BackingSource::Cle(fiche) => Some(fiche),
+        _ => None,
+    }
+}
+
 /// Ou se trouve sur le disque le contenu, inchange, de ce fichier.
 pub fn atelier(node: usize) -> Option<crate::fs::atelier_format::Etendue> {
     match etendue(node)?.source {
@@ -150,7 +165,7 @@ pub fn contenus_atelier() -> Vec<(usize, crate::fs::atelier_format::Etendue)> {
 
 /// Un fichier de l'image systeme : ni modifiable ni supprimable.
 pub fn est_systeme(node: usize) -> bool {
-    etendue(node).is_some_and(|e| !matches!(e.source, BackingSource::Atelier(_)))
+    etendue(node).is_some_and(|e| !matches!(e.source, BackingSource::Atelier(_) | BackingSource::Cle(_)))
 }
 
 fn etendue(node: usize) -> Option<BackingExtent> {
@@ -211,6 +226,8 @@ pub enum BackingKind {
     Volume,
     /// Contenu commis de `/home/atelier`, relu de STATE a la demande.
     Atelier,
+    /// Contenu d'une cle USB, relu a la demande.
+    Cle,
 }
 
 impl BackingKind {
@@ -222,6 +239,7 @@ impl BackingKind {
             BackingKind::Memory => "uefi-memory",
             BackingKind::Volume => "volume",
             BackingKind::Atelier => "atelier",
+            BackingKind::Cle => "cle-usb",
         }
     }
 }
@@ -236,6 +254,7 @@ pub fn kind(node: usize) -> BackingKind {
             #[cfg(volume_rr)]
             BackingSource::Volume { .. } => BackingKind::Volume,
             BackingSource::Atelier(_) => BackingKind::Atelier,
+            BackingSource::Cle(_) => BackingKind::Cle,
         },
     }
 }
@@ -363,6 +382,15 @@ fn read_at_uncached(node: usize, offset: usize, out: &mut [u8]) -> usize {
     #[cfg(volume_rr)]
     if let BackingSource::Volume { position } = extent.source {
         return crate::fs::volume_rr::lit(position + offset, &mut out[..wanted]);
+    }
+
+    if let BackingSource::Cle(fiche) = extent.source {
+        let debut_ns = crate::kernel::timer::monotonic_ns();
+        let lus = crate::fs::cle_usb::lit_contenu(fiche, offset, &mut out[..wanted]);
+        DISK_READ_OPS.fetch_add(1, Ordering::Relaxed);
+        DISK_READ_BYTES.fetch_add(lus as u64, Ordering::Relaxed);
+        note_duree_io(debut_ns);
+        return lus;
     }
 
     if let BackingSource::Atelier(contenu) = extent.source {
@@ -510,7 +538,7 @@ pub fn read_at(node: usize, offset: usize, out: &mut [u8]) -> usize {
     // pour recopier une zone qui se lit directement. Le page-cache du MM prend
     // ensuite le relais pour partager les pages ELF propres entre processus.
     // Un volume a son propre cache de blocs.
-    if out.is_empty() || !matches!(kind(node), BackingKind::Disk | BackingKind::Atelier) || out.len() > READAHEAD_MAX
+    if out.is_empty() || !matches!(kind(node), BackingKind::Disk | BackingKind::Atelier | BackingKind::Cle) || out.len() > READAHEAD_MAX
     {
         return read_at_uncached(node, offset, out);
     }

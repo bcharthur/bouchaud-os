@@ -1,0 +1,133 @@
+//! Les notifications du bureau (BOUCHAUD_NOTIFICATIONS_V1) : file, duree,
+//! geometrie. PUR : ni ecran ni horloge, teste par `tools/gui/test_notification.rs`.
+//!
+//! Elles s'empilent sous la barre du haut, a droite. Une notification glisse
+//! depuis le bord, reste le temps d'etre lue, puis s'en va ; un clic l'ouvre ou
+//! la ferme. Une bulle immobile ne demande aucune trame.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+pub const LARGEUR: i32 = 340;
+pub const HAUTEUR: i32 = 68;
+pub const ESPACE: i32 = 8;
+pub const MARGE: i32 = 12;
+/// Debord de l'ombre autour d'une bulle.
+pub const OMBRE: i32 = 8;
+/// Bulles visibles ; les suivantes attendent leur tour.
+pub const VISIBLES: usize = 3;
+pub const ATTENTE_MAX: usize = 16;
+const ENTREE_MS: u64 = 220;
+const SORTIE_MS: u64 = 180;
+const LECTURE_MS: u64 = 6_000;
+/// Un echec merite plus de temps qu'une bonne nouvelle.
+const LECTURE_ALERTE_MS: u64 = 12_000;
+/// Cote du bouton de fermeture.
+const CROIX: i32 = 26;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Icone { Stockage, Clavier, Souris, Autre, Alerte }
+
+/// Ce qu'ouvre un clic.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Cible { Aucune, Usb, Dossier(String) }
+
+#[derive(Clone, Debug)]
+pub struct Bulle {
+    pub icone: Icone,
+    pub titre: String,
+    pub detail: String,
+    pub cible: Cible,
+    /// Premiere apparition ; 0 : attend une place.
+    debut: u64,
+    fin: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Cadre { pub x: i32, pub y: i32, pub w: i32, pub h: i32 }
+
+impl Cadre {
+    fn contient(&self, x: i32, y: i32) -> bool { x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h }
+}
+
+pub struct Pile { bulles: Vec<Bulle> }
+
+impl Pile {
+    pub const fn neuve() -> Self { Self { bulles: Vec::new() } }
+
+    pub fn pose(&mut self, icone: Icone, titre: &str, detail: &str, cible: Cible) {
+        // La meme annonce, encore visible, ne se repete pas.
+        if self.bulles.iter().any(|b| b.titre == titre && b.detail == detail) { return; }
+        if self.bulles.len() >= ATTENTE_MAX { self.bulles.remove(0); }
+        self.bulles.push(Bulle { icone, titre: titre.into(), detail: detail.into(), cible, debut: 0, fin: 0 });
+    }
+
+    /// Fait vivre la pile. Rend (l'ecran change, prochaine date utile).
+    pub fn avance(&mut self, maintenant: u64) -> (bool, Option<u64>) {
+        let avant = self.bulles.len();
+        self.bulles.retain(|b| b.debut == 0 || maintenant < b.fin + SORTIE_MS);
+        let mut change = self.bulles.len() != avant;
+        for b in self.bulles.iter_mut().take(VISIBLES) {
+            if b.debut == 0 {
+                b.debut = maintenant.max(1);
+                b.fin = b.debut + if b.icone == Icone::Alerte { LECTURE_ALERTE_MS } else { LECTURE_MS };
+                change = true;
+            }
+        }
+        let mut prochaine: Option<u64> = None;
+        for b in self.visibles() {
+            let bouge = maintenant < b.debut + ENTREE_MS || maintenant >= b.fin;
+            change |= bouge || b.arrivee(maintenant);
+            let date = if bouge { maintenant + 1 } else { b.fin };
+            prochaine = Some(prochaine.map_or(date, |p| p.min(date)));
+        }
+        (change, prochaine)
+    }
+
+    pub fn visibles(&self) -> impl Iterator<Item = &Bulle> {
+        self.bulles.iter().take(VISIBLES).filter(|b| b.debut != 0)
+    }
+
+    /// Ce qu'un clic en `(x, y)` atteint : la bulle s'en va. `Some(Aucune)` : le
+    /// clic est pris, rien n'est a ouvrir.
+    pub fn clic(&mut self, largeur: i32, haut: i32, x: i32, y: i32, maintenant: u64) -> Option<Cible> {
+        let rang = (0..self.visibles().count()).find(|&r| cadre(largeur, haut, r).contient(x, y))?;
+        let croix = croix(cadre(largeur, haut, rang)).contient(x, y);
+        let b = self.bulles.iter_mut().filter(|b| b.debut != 0).nth(rang)?;
+        b.fin = b.fin.min(maintenant);
+        Some(if croix { Cible::Aucune } else { b.cible.clone() })
+    }
+}
+
+impl Bulle {
+    /// Decalage vers le bord droit, en pixels.
+    pub fn decalage(&self, maintenant: u64) -> i32 {
+        let course = (LARGEUR + MARGE + OMBRE) as u64;
+        let reste = if maintenant >= self.fin {
+            // Depart accelere.
+            let p = (maintenant - self.fin).min(SORTIE_MS) * 1000 / SORTIE_MS;
+            p * p / 1000
+        } else {
+            let p = 1000 - maintenant.saturating_sub(self.debut).min(ENTREE_MS) * 1000 / ENTREE_MS;
+            p * p * p / 1_000_000
+        };
+        (course * reste / 1000) as i32
+    }
+    /// La derniere image de l'entree : la bulle a sa place exacte.
+    fn arrivee(&self, maintenant: u64) -> bool { maintenant < self.debut + ENTREE_MS + 40 }
+}
+
+/// Place finale de la bulle `rang` sur un ecran de `largeur`, sous `haut`.
+pub fn cadre(largeur: i32, haut: i32, rang: usize) -> Cadre {
+    let w = LARGEUR.min(largeur - 2 * MARGE).max(0);
+    Cadre { x: largeur - MARGE - w, y: haut + MARGE + rang as i32 * (HAUTEUR + ESPACE), w, h: HAUTEUR }
+}
+
+pub fn croix(c: Cadre) -> Cadre { Cadre { x: c.x + c.w - CROIX - 4, y: c.y + 4, w: CROIX, h: CROIX } }
+
+/// Tout ce que la pile peut peindre, ombres et glissement compris.
+pub fn zone(largeur: i32, haut: i32) -> Cadre {
+    let c = cadre(largeur, haut, 0);
+    let x = c.x - OMBRE;
+    Cadre { x, y: c.y - OMBRE, w: largeur - x, h: VISIBLES as i32 * (HAUTEUR + ESPACE) + 2 * OMBRE }
+}

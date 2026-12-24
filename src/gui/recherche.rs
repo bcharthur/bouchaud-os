@@ -7,6 +7,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use crate::fs::ramfs::NodeKind;
 use crate::gui::atelier::recherche as r;
+use crate::gui::atelier::saisie::{Geste, Saisie};
 
 #[derive(Clone)]
 pub enum Quoi {
@@ -21,8 +22,12 @@ pub struct Entree {
     pub quoi: Quoi,
 }
 
+impl Entree {
+    pub fn dossier(noeud: usize, nom: &str) -> Self { Self { nom: nom.into(), quoi: Quoi::Dossier(noeud) } }
+}
+
 pub struct Etat {
-    pub requete: String,
+    pub requete: Saisie,
     pub resultats: Vec<Entree>,
     pub choix: usize,
     tout: Vec<Entree>,
@@ -75,28 +80,23 @@ pub fn ouvre() {
     }
     unsafe {
         *core::ptr::addr_of_mut!(ETAT) = Some(Etat {
-            requete: String::new(), resultats: Vec::new(), choix: 0, tout,
+            requete: Saisie::default(), resultats: Vec::new(), choix: 0, tout,
         });
     }
 }
 
 impl Etat {
     fn cherche(&mut self) {
-        self.resultats = r::meilleurs(&self.requete, self.tout.iter().map(|e| e.nom.as_str()))
+        self.resultats = r::meilleurs(self.requete.texte(), self.tout.iter().map(|e| e.nom.as_str()))
             .into_iter().map(|i| self.tout[i].clone()).collect();
         self.choix = 0;
     }
 
-    pub fn tape(&mut self, c: char) {
-        if self.requete.chars().count() < 40 && !c.is_control() {
-            self.requete.push(c);
+    /// Une touche de saisie ; `mots` : Ctrl est tenu.
+    pub fn saisit(&mut self, geste: Geste, mots: bool) {
+        if self.requete.geste(geste, mots, 80) {
             self.cherche();
         }
-    }
-
-    pub fn efface(&mut self) {
-        self.requete.pop();
-        self.cherche();
     }
 
     pub fn descend(&mut self) {

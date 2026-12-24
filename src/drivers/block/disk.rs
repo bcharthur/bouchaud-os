@@ -1,9 +1,7 @@
 //! Peripheriques bloc et occupation des systemes de fichiers.
 //!
-//! Le stockage se limite pour l'instant a la **lecture** : le pilote ATA
-//! (`drivers::ata`) sert a charger une archive userland au demarrage
-//! (`fs::tar`). Il n'y a pas encore d'ecriture persistante — un vrai systeme de
-//! fichiers (BFS) reste a la feuille de route.
+//! L'ATA (`drivers::ata`) sert a charger une archive userland au demarrage ;
+//! la zone persistante vit dans `fs::persistance`.
 
 use crate::drivers::ata::{self, Drive, SECTOR_SIZE};
 
@@ -14,14 +12,26 @@ pub fn present() -> bool {
 
 /// Affiche l'occupation des systemes de fichiers (commande `df`).
 pub fn print_df() {
-    use crate::fs::{ramfs, tar};
-    let fs = ramfs::fs();
+    use crate::fs::{persistance, ramfs, tar};
+    let mio = |secteurs: u64| secteurs * SECTOR_SIZE as u64 / (1024 * 1024);
+
+    match persistance::occupation() {
+        Some((pris, max, fichiers, fichiers_max)) => crate::println!(
+            "Disque /persist : {} Mio libres sur {} ({} % utilises), {} fichiers sur {}",
+            mio(max.saturating_sub(pris)), mio(max), pris * 100 / max.max(1), fichiers, fichiers_max
+        ),
+        None => crate::println!("Disque /persist : aucune zone, rien n'est garde au redemarrage"),
+    }
+    crate::println!("");
+    // Le garde du RAMFS se prend APRES `occupation`, qui le prend aussi, et se
+    // rend aussitot : l'affichage n'a pas a le tenir.
+    let noeuds = ramfs::fs().used_nodes();
     let (master, slave) = ata::capacities();
 
     crate::println!("Sys. fichiers   Type     Inodes       Etat");
     crate::println!(
         "ramfs /         RAMFS    {:>4}/{:<5}  monte (volatil)",
-        fs.used_nodes(),
+        noeuds,
         ramfs::MAX_NODES
     );
 
@@ -35,7 +45,7 @@ pub fn print_df() {
                 "  {:<22} {} secteurs ({} Mio)",
                 drive.label(),
                 sectors,
-                sectors * SECTOR_SIZE as u64 / (1024 * 1024)
+                mio(sectors)
             );
         }
     }
@@ -63,5 +73,4 @@ pub fn print_df() {
             crate::println!("Aucune archive userland (voir tools/userland/mkdisk.sh)");
         }
     }
-    crate::println!("ecriture persistante : a venir (BFS)");
 }

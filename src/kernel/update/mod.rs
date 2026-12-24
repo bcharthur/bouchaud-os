@@ -202,6 +202,15 @@ fn trouve_meta(p: &Passage) -> Result<Meta, &'static str> {
     Ok(trouve)
 }
 
+/// L'identifiant de la partition META du demarrage, si elle est sur le disque
+/// NVMe : le systeme en marche ne vient alors d'aucune cle USB. `None` dans
+/// tous les autres cas, doute compris (`fs/cle_usb.rs`).
+pub fn meta_du_disque_interne() -> Option<[u8; 16]> {
+    let p = passage()?;
+    let m = trouve_meta(&p).ok()?;
+    (m.support.volume == Volume(2)).then_some(p.meta_unique)
+}
+
 fn trouve_meta_complet(p: &Passage) -> Result<Meta, &'static str> {
     let type_meta = guid_type(disque::TYPE_META);
     // BOUCHAUD_META_ILLISIBLE_DISTINCT_V1 : un GPT que le support n'a pas pu

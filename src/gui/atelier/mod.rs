@@ -24,7 +24,7 @@
 //!   * [`theme`]     palettes des apparences claire et sombre (Atelier 2), pures ;
 //!   * [`toile`]     pont vers vibe-gfx (rendu hors ecran : fond, icones agrandies).
 //!
-//! `jetons`, `mouvement`, `dock`, `centre`, `animations` et `fichiers` ne connaissent ni le framebuffer ni l'allocateur : les
+//! `jetons`, `mouvement`, `notification`, `dock`, `centre`, `animations` et `fichiers` ne connaissent ni le framebuffer ni l'allocateur : les
 //! tests d'hote les incluent tels quels (`tools/gui/test_atelier.rs`).
 //!
 //! # Ce qu'il ne fait pas
@@ -43,6 +43,7 @@ pub mod fond_frame;
 pub mod lanceur;
 pub mod recherche;
 pub mod menu_fenetre;
+pub mod notification;
 pub mod matiere;
 pub mod composants;
 pub mod assets;
@@ -52,6 +53,7 @@ pub mod reglages;
 pub mod animations;
 pub mod effets;
 pub mod fichiers;
+pub mod saisie;
 pub mod session;
 pub mod theme;
 pub mod ondes;

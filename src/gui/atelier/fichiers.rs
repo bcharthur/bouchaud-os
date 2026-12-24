@@ -59,13 +59,14 @@ pub enum Vue {
 
 /// Un raccourci de la barre laterale : libelle, chemin (`~` = accueil),
 /// section (0 Favoris, 1 Emplacements).
-pub const RACCOURCIS: [(&str, &str, u8); 8] = [
+pub const RACCOURCIS: [(&str, &str, u8); 9] = [
     ("Accueil", "~", 0),
     ("Documents", "~/Documents", 0),
     ("Images", "~/Images", 0),
     ("T\u{e9}l\u{e9}chargements", "~/T\u{e9}l\u{e9}chargements", 0),
     ("Corbeille", "~/.corbeille", 0),
     ("Racine", "/", 1),
+    ("Cl\u{e9}s USB", "/media", 1),
     ("Applications", "/apps", 1),
     ("Temporaire", "/tmp", 1),
 ];
@@ -398,6 +399,20 @@ pub struct Entree {
     pub octets: usize,
     /// Indice du noeud RAMFS (opaque ici).
     pub noeud: usize,
+}
+
+/// Le rang d'un noeud dans la liste affichee.
+///
+/// La selection et le menu retiennent un NOEUD. Ils retenaient un rang : un
+/// fichier cree ailleurs les faisait glisser sur le voisin, et Suppr mettait
+/// ce voisin a la corbeille.
+pub fn rang(e: &[Entree], noeud: usize) -> Option<usize> {
+    e.iter().position(|x| x.noeud == noeud)
+}
+
+/// L'entree d'un noeud, si elle est encore dans la liste.
+pub fn par_noeud(e: &[Entree], noeud: usize) -> Option<&Entree> {
+    e.iter().find(|x| x.noeud == noeud)
 }
 
 /// Ordre d'affichage : les dossiers d'abord, puis par nom sans tenir compte

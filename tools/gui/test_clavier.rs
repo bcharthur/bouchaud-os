@@ -16,6 +16,9 @@
 mod decodeur;
 #[path = "../../src/drivers/input/repetition.rs"]
 mod repetition;
+#[path = "../../src/drivers/usb/hid/decodage.rs"]
+#[allow(dead_code)]
+mod hid;
 
 use decodeur::{EtatClavier, Key, KeyEvent};
 
@@ -385,4 +388,113 @@ fn une_sequence_etendue_inconnue_reste_sans_effet() {
     // produirait des frappes que personne n'a faites.
     assert!(joue(&[0xe0, 0x22]).is_empty());
     assert!(joue(&[0xe0, 0x6d]).is_empty());
+}
+
+/// Tape une touche USB par son usage HID, comme le ferait un vrai clavier :
+/// rapport -> code -> touche logique. Rend (appui, relachement).
+fn tape_usb(modificateurs: u8, usage: u8) -> (Option<KeyEvent>, Option<KeyEvent>) {
+    let mut clavier = hid::EtatClavier::default();
+    let mut etat = EtatClavier::neuf();
+    let mut pousse = |mods: u8, u: u8| {
+        let mut sortie = [hid::Evenement { code: 0, etendu: false, appui: false }; hid::EVENEMENTS_MAX];
+        let n = hid::evenements_clavier(&mut clavier, 0, &[mods, 0, u, 0, 0, 0, 0, 0], &mut sortie).unwrap();
+        let mut dernier = None;
+        for e in &sortie[..n] {
+            if e.etendu { etat.decode(0xe0); }
+            dernier = etat.decode(e.code | if e.appui { 0 } else { 0x80 }).or(dernier);
+        }
+        dernier
+    };
+    pousse(modificateurs, 0);
+    let appui = pousse(modificateurs, usage);
+    (appui, pousse(modificateurs, 0))
+}
+
+#[test]
+fn chaque_touche_d_un_clavier_francais_105_touches_repond() {
+    // Tout ce qu'un clavier de bureau porte : 0x04 a 0x65, moins 0x66 et la
+    // suite, qui n'existent pas sur un 105 touches. Seules les quatre touches
+    // qui ne font que changer un etat sont muettes.
+    const ETAT_SEUL: [u8; 3] = [0x39, 0x53, 0x2f]; // Verr.Maj, Verr.Num, ^ morte
+    for usage in 0x04..=0x65u8 {
+        if usage == 0x32 { continue; } // variante ISO de 0x31, meme touche
+        let (appui, relachement) = tape_usb(0, usage);
+        if ETAT_SEUL.contains(&usage) {
+            assert!(appui.is_none(), "{usage:#04x}");
+            continue;
+        }
+        let appui = appui.unwrap_or_else(|| panic!("la touche {usage:#04x} est muette"));
+        let relachement = relachement.unwrap_or_else(|| panic!("{usage:#04x} ne se relache pas"));
+        assert!(appui.appui && !relachement.appui);
+        assert_eq!((appui.logique, appui.unicode), (relachement.logique, relachement.unicode), "{usage:#04x}");
+    }
+}
+
+#[test]
+fn les_trois_couches_azerty_sont_celles_gravees_sur_les_touches() {
+    // Rangee par rangee, de gauche a droite, en usages HID. « · » : rien.
+    let rangees: [(&[u8], &str, &str, &str); 4] = [
+        (&[0x35, 0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2d, 0x2e],
+         "²&é\"'(-è_çà)=", "·1234567890°+", "··~#{[|`\\^@]}"),
+        (&[0x14, 0x1a, 0x08, 0x15, 0x17, 0x1c, 0x18, 0x0c, 0x12, 0x13, 0x30],
+         "azertyuiop$", "AZERTYUIOP£", "··€·······¤"),
+        (&[0x04, 0x16, 0x07, 0x09, 0x0a, 0x0b, 0x0d, 0x0e, 0x0f, 0x33, 0x34, 0x31],
+         "qsdfghjklmù*", "QSDFGHJKLM%µ", ""),
+        (&[0x64, 0x1d, 0x1b, 0x06, 0x19, 0x05, 0x11, 0x10, 0x36, 0x37, 0x38],
+         "<wxcvbn,;:!", ">WXCVBN?./§", ""),
+    ];
+    for (usages, simple, maj, altgr) in rangees {
+        for (mods, couche) in [(0u8, simple), (2, maj), (0x20, maj), (0x40, altgr)] {
+            for (usage, attendu) in usages.iter().zip(couche.chars()) {
+                let lu = tape_usb(mods, *usage).0.and_then(|e| char::from_u32(e.unicode));
+                assert_eq!(lu, (attendu != '·').then_some(attendu), "usage {usage:#04x} modificateurs {mods:#04x}");
+            }
+        }
+    }
+}
+
+#[test]
+fn les_fleches_gardent_leurs_modificateurs() {
+    for (usage, touche) in [(0x50u8, Key::Left), (0x4f, Key::Right), (0x52, Key::Up), (0x51, Key::Down),
+        (0x4a, Key::Home), (0x4d, Key::End)] {
+        for mods in [0u8, 1, 2, 3, 4, 0x40] {
+            let e = tape_usb(mods, usage).0.unwrap();
+            assert_eq!(e.logique, touche);
+            assert_eq!((e.modificateurs.ctrl, e.modificateurs.shift), (mods & 1 != 0, mods & 2 != 0));
+        }
+    }
+}
+
+#[test]
+fn un_relachement_survit_au_changement_de_couche() {
+    // « k » enfoncee, AltGr enfoncee, « k » relachee : la couche AltGr n'a
+    // rien sur « k », et le relachement disparaissait.
+    let e = joue(&[0x25, 0xe0, 0x38, 0x25 | RELACHE]);
+    assert_eq!(e.len(), 2);
+    assert_eq!((e[1].logique, e[1].appui), (Key::Char(b'k'), false));
+    // Maj relachee avant la lettre : meme lettre des deux cotes.
+    let e = joue(&[SC_SHIFT_G, SC_A, SC_SHIFT_G | RELACHE, SC_A | RELACHE]);
+    assert_eq!(e[1].logique, Key::Char(b'A'));
+}
+
+#[test]
+fn altgr_tenu_ne_mange_ni_espace_ni_entree() {
+    assert_eq!(texte(&[0xe0, 0x38, 0x05, 0x39]), "{ ");
+    assert_eq!(joue(&[0xe0, 0x38, 0x1c])[0].logique, Key::Enter);
+}
+
+#[test]
+fn deux_touches_mortes_donnent_l_accent_et_une_fleche_l_oublie() {
+    assert_eq!(texte(&[0x1a, 0x1a | RELACHE, 0x1a, 0x1a | RELACHE, 0x12]), "^e");
+    assert_eq!(texte(&[0x1a, 0x1a | RELACHE, 0xe0, 0x4b, 0x12]), "\0e");
+}
+
+#[test]
+fn pause_en_ps2_ne_touche_pas_a_verr_num() {
+    let mut etat = EtatClavier::neuf();
+    for sc in [0xe1, 0x1d, 0x45, 0xe1, 0x9d, 0xc5] {
+        assert!(etat.decode(sc).is_none());
+    }
+    assert_eq!(etat.verrous(), (false, true));
+    assert!(!etat.modificateurs().ctrl);
 }

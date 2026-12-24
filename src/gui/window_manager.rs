@@ -112,6 +112,11 @@ use politique::PERIODE_RELEVE_MS;
 /// tourne plus.
 const SILENCE_ENREGISTREUR_NS: u64 = 2_000_000_000;
 
+fn zone_notifications() -> Rect {
+    let z = crate::gui::notifications::zone();
+    Rect::neuf(z.x, z.y, z.w.max(0) as u32, z.h.max(0) as u32)
+}
+
 fn plein_ecran() -> Rect {
     Rect::neuf(0, 0, fb::width() as u32, fb::height() as u32)
 }
@@ -262,6 +267,9 @@ fn plan_de_scene(
             calques.push(Calque::transparent(Element::Infobulle, depuis_boite(b)));
         }
     }
+    if crate::gui::notifications::visible() {
+        calques.push(Calque::transparent(Element::Notifications, zone_notifications()));
+    }
     // BOUCHAUD_ATELIER2_REGLAGES_V1 : le voile de luminosite couvre tout sauf le
     // curseur ; il n'existe que s'il attenue quelque chose.
     if crate::gui::atelier::reglages::opacite_voile() > 0 {
@@ -347,6 +355,7 @@ fn dessine_calque(
         },
         Element::BarreTaches => widgets::draw_taskbar(wins, menu_open, mx, my),
         Element::Infobulle => widgets::draw_infobulle(wins, mx, my),
+        Element::Notifications => crate::gui::notifications::dessine(crate::kernel::timer::monotonic_ms()),
         Element::Curseur => widgets::draw_cursor(souris.0, souris.1),
     }
 }
@@ -587,6 +596,22 @@ fn ouvre_resultat(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n
     }
 }
 
+/// Ce qu'ouvre un clic sur une notification.
+fn ouvre_cible(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n: &mut i32,
+    cible: crate::gui::notifications::Cible) {
+    use crate::gui::notifications::Cible;
+    match cible {
+        Cible::Aucune => {}
+        Cible::Usb => ouvre_app_integree(wins, home, degats, window::KIND_USB, spawn_n),
+        Cible::Dossier(chemin) => {
+            let noeud = crate::fs::ramfs::fs().resolve(&chemin, 0);
+            if let Some(noeud) = noeud {
+                ouvre_resultat(wins, home, degats, spawn_n, crate::gui::recherche::Entree::dossier(noeud, &chemin));
+            }
+        }
+    }
+}
+
 /// Idem pour le menu deroulant.
 fn empreinte_menu() -> Rect {
     disposition::empreinte_fenetre_peinte(depuis_widget(menu_rect()))
@@ -677,6 +702,11 @@ mod touche {
     /// entier auraient demande douze lignes a chaque implementation, et douze
     /// occasions de se tromper.
     pub const FONCTION: u32 = 15;
+    pub const MENU: u32 = 16;
+    pub const SUPER: u32 = 17;
+    pub const IMPRESSION: u32 = 18;
+    pub const PAUSE: u32 = 19;
+    pub const ARRET_DEFIL: u32 = 20;
 }
 
 /// Bits du champ `modificateurs` d'un message `Key`.
@@ -767,6 +797,7 @@ fn boucle() {
     #[cfg(volume_rr)]
     let mut pont_rr = None;
     let mut menu_open = false;
+    let mut super_seule = false;
     let mut suivi_dock = crate::gui::degats::Suivi::default();
     let mut suivi_infobulle = crate::gui::degats::Suivi::default();
     let mut banc_rendu = crate::gui::verif_rendu::Banc::depuis_env();
@@ -942,6 +973,8 @@ fn boucle() {
     // Ce que le GPU peint lui-meme du fond (BOUCHAUD_FOND_GPU_V1).
     let mut fond_gpu = ([crate::drivers::composition_gpu::R::default(); crate::drivers::amd::bureau::ZONES_MAX], 0usize);
     let mut fond_n = 0usize;
+    let mut appui_notification = false;
+    let mut affichage_cles = 0u64;
     // BOUCHAUD_RESSENTI_V1
     let mut ressenti = alloc::boxed::Box::new(crate::gui::ressenti::Ressenti::neuf());
     let mut mouvement_ns: Option<u64> = None;
@@ -953,6 +986,14 @@ fn boucle() {
         if let Some((id, nom, exec)) = crate::gui::bibliotheque::prend_demande() {
             crate::serial_println!("BOUCHAUD_PKG_LANCE id={} exec={}", id, exec);
             lance_application_zone(&mut wins, home, &mut degats, &exec, &nom, (700, 480));
+        }
+        // BOUCHAUD_USB_INVENTAIRE_V1 : ce qui vient d'etre branche ou retire.
+        for c in crate::drivers::xhci_active::prends_changements() {
+            crate::gui::notifications::annonce_usb(&c);
+        }
+        if let Some(dossier) = crate::fs::cle_usb::prends_ouverture() {
+            ouvre_cible(&mut wins, home, &mut degats, &mut spawn_n, crate::gui::notifications::Cible::Dossier(dossier));
+            sale = true;
         }
         // Le bureau est peint depuis deux tours : la persistance peut etre
         // tentee. Dans SON PROPRE FIL -- ce qui suit ne doit rien attendre du
@@ -1050,6 +1091,27 @@ fn boucle() {
         while let Some(evenement) = keyboard::try_key_event() {
             note_activite();
             let k = evenement.logique;
+            // La touche au logo, tapee seule, ouvre ou ferme Spotlight, comme
+            // Ctrl+Espace. Au relachement : tenue avec une autre touche, elle
+            // ne doit rien ouvrir. Elle appartient au bureau.
+            if k == Key::Super {
+                if evenement.appui {
+                    super_seule = !evenement.repeat || super_seule;
+                } else if core::mem::take(&mut super_seule) {
+                    bascule_centre(&mut centre_ouvert, false, &mut degats);
+                    let ouvrir = !(menu_open && window::recherche_ouverte());
+                    if menu_open {
+                        ferme_menu(&mut menu_open, &mut degats);
+                    }
+                    if ouvrir {
+                        ouvre_recherche(&mut menu_open, &mut degats);
+                    }
+                    sale = true;
+                }
+                TOUCHES_VERS_BUREAU.fetch_add(1, Ordering::Relaxed);
+                continue;
+            }
+            super_seule &= !evenement.appui;
             // Echap ferme le menu, puis la fenetre du dessus, puis le bureau —
             // sauf quand un client a le focus. Un navigateur a besoin d'Echap
             // (arreter un chargement, fermer une boite de dialogue) et le lui
@@ -1134,12 +1196,14 @@ fn boucle() {
                 let mut ouvrir = None;
                 if let Some(etat) = crate::gui::recherche::etat() {
                     match k {
-                        Key::Char(c) => etat.tape(c as char),
-                        Key::Backspace => etat.efface(),
                         Key::Up => etat.monte(),
                         Key::Down => etat.descend(),
                         Key::Enter => ouvrir = etat.resultats.get(etat.choix).cloned(),
-                        _ => {}
+                        _ => {
+                            if let Some(g) = apps::geste(&evenement) {
+                                etat.saisit(g, evenement.modificateurs.ctrl);
+                            }
+                        }
                     }
                 }
                 degats.ajoute(Origine::Menu, empreinte_menu());
@@ -1211,7 +1275,7 @@ fn boucle() {
                         && matches!(wins[index].app, App::Files { .. }) => Key::Fonction(34),
                     other => other,
                 };
-                if apps::key_to_app(&mut wins[index], k, home) {
+                if apps::key_to_app(&mut wins[index], k, &evenement, home) {
                     ferme_fenetre(&mut wins, index, &mut degats);
                 }
             }
@@ -1250,6 +1314,17 @@ fn boucle() {
         // le plein ecran au lieu de deplacer la fenetre.
         let glissement_en_cours = drag.is_some() || icon_drag.is_some();
         let click = left && !prev_left && !glissement_en_cours;
+        // BOUCHAUD_NOTIFICATIONS_V1 : un appui sur une notification est a elle,
+        // de l'appui au relachement ; la fenetre dessous n'en sait rien.
+        if click {
+            if let Some(cible) = crate::gui::notifications::clic(mx, my, maintenant) {
+                appui_notification = true;
+                ouvre_cible(&mut wins, home, &mut degats, &mut spawn_n, cible);
+                sale = true;
+            }
+        }
+        if !left { appui_notification = false; }
+        let click = click && !appui_notification;
         // BOUCHAUD_ATELIER_FICHIERS_V1 : front montant du bouton droit. Un
         // client ring 3 recoit deja l'etat des boutons (`transmet_position`) ;
         // seules les applications natives sont servies ici.
@@ -1319,7 +1394,7 @@ fn boucle() {
             sale = true;
             derniere_entree = maintenant;
             note_entree_bureau(&mut veilleur, maintenant);
-            transmet_position(&mut wins, mx, my, boutons);
+            transmet_position(&mut wins, mx, my, if appui_notification { 0 } else { boutons });
             let new_hover = hovered_button_rect(&wins, mx, my);
             if new_hover != hover_button {
                 if let Some(rect) = hover_button { degats.ajoute(Origine::Fenetre, rect); }
@@ -1784,7 +1859,7 @@ fn boucle() {
             }
             let comptes = wins.iter().filter(|w| matches!(&w.app, App::Application { client }
                 if client.image == client::CHEMIN_NAVIGATEUR)).count();
-            let titre = alloc::format!("{} · Ladybird", nom);
+            let titre = alloc::format!("{} · {}", nom, window::TITRE_NAVIGATEUR);
             let env = [alloc::format!("BOUCHAUD_M9_URL={}", url),
                 String::from(client::ENV_CONNEXION),
                 String::from("BOUCHAUD_LADYBIRD_EPHEMERAL=1"),
@@ -2154,6 +2229,30 @@ fn boucle() {
                 }
             }
         }
+        // Une cle montee, ecrite ou retiree change ce que Fichiers montre ; un
+        // dossier parti avec elle laisse la place a la liste des cles.
+        let affichage = crate::fs::cle_usb::generation_affichage();
+        if affichage != affichage_cles {
+            affichage_cles = affichage;
+            for w in wins.iter_mut() {
+                if let App::Files { cur, selected, .. } = &mut w.app {
+                    let fs = crate::fs::ramfs::fs();
+                    if !fs.nodes.get(*cur).is_some_and(|n| n.used) {
+                        *cur = fs.resolve("/media", 0).unwrap_or(0);
+                        *selected = None;
+                    }
+                } else { continue; }
+                degats.ajoute(Origine::Fenetre, empreinte_fenetre(w));
+                sale = true;
+            }
+        }
+        let (bulles_changent, date_bulles) = crate::gui::notifications::avance(maintenant);
+        if bulles_changent {
+            degats.ajoute(Origine::BarreHaute, zone_notifications());
+            sale = true;
+        }
+        // BOUCHAUD_CLE_USB_V1 : monter, ecrire, ejecter -- dans son propre fil.
+        let date_cles = crate::fs::cle_usb::tour().map(|dans| maintenant + dans);
         // BOUCHAUD_PLEIN_ECRAN_V1 : une barre apparait ou disparait.
         let (haut_change, dock_change) = window::regle_barres(&wins, menu_open || centre_ouvert, my);
         if haut_change { degats.ajoute(Origine::BarreHaute, barre_haute_rect()); }
@@ -2565,7 +2664,8 @@ fn boucle() {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
-        let echeance = [echeance, crate::drivers::dcn_mode::echeance_ns(), crate::gui::composition::vue_echeance_ns()].into_iter().flatten().min();
+        let echeance = [echeance, crate::drivers::dcn_mode::echeance_ns(), crate::gui::composition::vue_echeance_ns(),
+            date_bulles.map(|ms| ms * 1_000_000), date_cles.map(|ms| ms * 1_000_000)].into_iter().flatten().min();
         match echeance {
             // Echeance deja atteinte : reboucler tout de suite plutot que de
             // payer deux changements de contexte pour un sommeil nul.
@@ -3505,7 +3605,7 @@ pub(crate) const CHEMIN_NOTES: &str = "/bin/notes-gui";
 /// Logiciels non natifs (ring 3) et le pont X11 qui les affiche.
 pub(crate) const CHEMIN_LOGICIELS: &str = "/bin/logiciels-gui";
 pub(crate) const CHEMIN_XBRIDGE: &str = "/bin/xbridge";
-const ZONE_NOTES: (i32, i32) = (660, 470);
+const ZONE_NOTES: (i32, i32) = (900, 600);
 
 /// Ouvre `chemin` dans Notes : le fichier est confie par l'environnement.
 fn ouvre_dans_notes(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, chemin: &str) {
@@ -3572,6 +3672,9 @@ pub(crate) const CHEMIN_TACHES: &str = "/bin/taches-gui";
 pub(crate) const CHEMIN_MONITEUR: &str = "/bin/moniteur-gui";
 /// BOUCHAUD_OSI_RING3_V1 : le tableau de bord du systeme, couche par couche.
 pub(crate) const CHEMIN_OSI: &str = "/bin/osi-gui";
+/// BOUCHAUD_USB_GESTIONNAIRE_V1 : les ports USB et ce qui y est branche ; seul
+/// client autorise a demander un formatage ou une ejection (`Genre::ActionUsb`).
+pub(crate) const CHEMIN_USB: &str = "/bin/usb-gui";
 const ZONE_JOURNAL: (i32, i32) = (758, 426);
 /// BOUCHAUD_VISUELS_REGLAGES_V1 : les Reglages (interface de BouchaudVisuels, anneau 3)
 /// prennent la place de la vue Services, qui reste le repli sans le binaire.
@@ -3601,10 +3704,11 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
     // l'image, rien ne s'ouvre et `BOUCHAUD_APP_LAUNCH_ERROR` le dit.
     let ring3 = match kind {
         window::KIND_LOGICIELS => Some((CHEMIN_LOGICIELS, "Logiciels", (640, 440))),
-        window::KIND_NOTES => Some((CHEMIN_NOTES, "Bouchaud Notes", ZONE_NOTES)),
+        window::KIND_NOTES => Some((CHEMIN_NOTES, "Notes", ZONE_NOTES)),
         window::KIND_JOURNAL => Some((CHEMIN_JOURNAL, "Journal", ZONE_JOURNAL)),
         window::KIND_TACHES => Some((CHEMIN_TACHES, "Gestionnaire de tâches", (760, 480))),
         window::KIND_OSI => Some((CHEMIN_OSI, "Tableau OSI", (1080, 700))),
+        window::KIND_USB => Some((CHEMIN_USB, "Périphériques USB", (820, 560))),
         window::KIND_MONITEUR => Some((CHEMIN_MONITEUR, "Moniteur système", (760, 540))),
         _ => None,
     };
@@ -3743,7 +3847,10 @@ fn envoie_touche(client: &mut Client, evenement: KeyEvent) {
 /// touche se traduit de la meme facon pour le bureau noyau et ring 3.
 pub(crate) fn traduit_touche(evenement: &KeyEvent) -> (u32, u32, u32) {
     let (code, unicode) = match evenement.logique {
-        Key::Char(octet) => (touche::CARACTERE, octet as u32),
+        // Le caractere EXACT, pas son repli ASCII : « é » arrivait « e » dans
+        // toutes les applications ring 3.
+        Key::Char(octet) => (touche::CARACTERE,
+            if evenement.unicode != 0 { evenement.unicode } else { octet as u32 }),
         Key::Enter => (touche::ENTREE, 0),
         Key::Backspace => (touche::RETOUR, 0),
         Key::Tab => (touche::TABULATION, 0),
@@ -3758,6 +3865,11 @@ pub(crate) fn traduit_touche(evenement: &KeyEvent) -> (u32, u32, u32) {
         Key::Delete => (touche::SUPPRIMER, 0),
         Key::Insert => (touche::INSERER, 0),
         Key::Fonction(numero) => (touche::FONCTION, numero as u32),
+        Key::Menu => (touche::MENU, 0),
+        Key::Super => (touche::SUPER, 0),
+        Key::Impression => (touche::IMPRESSION, 0),
+        Key::Pause => (touche::PAUSE, 0),
+        Key::ArretDefil => (touche::ARRET_DEFIL, 0),
         Key::Other => (touche::ECHAP, 0),
     };
     let m = evenement.modificateurs;
@@ -4431,7 +4543,7 @@ mod profil_trames {
             Element::Fenetre(_) | Element::Fantome(_) => 4,
             Element::Menu => 5,
             Element::Centre => 6,
-            Element::BarreTaches | Element::Infobulle => 7,
+            Element::BarreTaches | Element::Infobulle | Element::Notifications => 7,
             Element::Curseur => 8,
         }
     }

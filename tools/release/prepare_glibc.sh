@@ -36,5 +36,12 @@ mv "$sortie/$L/ld-linux-x86-64.so.2" "$sortie/lib64/ld-linux-x86-64.so.2"
 for f in "$sortie/$L"/*; do readelf -d "$f" | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p'; done | sort -u | while read -r n; do
   [ -e "$sortie/$L/$n" ] || [ -e "$sortie/lib64/$n" ] || { echo "PREPARE_GLIBC manque $n" >&2; exit 1; }
 done
+# Les textes de licence suivent les bibliotheques.
+rm -rf -- "$sortie/licences"; mkdir -p "$sortie/licences"
+for d in "$tmp"/arbre/usr/share/doc/*/; do
+  p=$(basename "$d")
+  for t in copyright LICENSE.txt; do [ ! -f "$d$t" ] || cp -L "$d$t" "$sortie/licences/$p.txt"; done
+done
+[ -f "$sortie/licences/virtualgl-3.1.5.txt" ] && [ -f "$sortie/licences/libc6.txt" ] || { echo "PREPARE_GLIBC licences absentes" >&2; exit 1; }
 (cd "$tmp/debs" && printf '%s\n' *.deb) > "$sortie/paquets.txt"
 echo "PREPARE_GLIBC paquets=$(wc -l < "$sortie/paquets.txt") kio=$(du -sk "$sortie" | cut -f1)"

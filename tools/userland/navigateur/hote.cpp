@@ -297,6 +297,7 @@ enum Genre : uint16_t {
     ReglageRadio = 9,
     DemandeTaille = 10,
     PleinEcran = 11,
+    ActionUsb = 12,
     Surface = 0x100,
     Configure = 0x101,
     Focus = 0x102,
@@ -344,6 +345,11 @@ enum CodeTouche : uint32_t {
     ToucheSupprimer = 13,
     ToucheInserer = 14,
     ToucheFonction = 15,
+    ToucheMenu = 16,
+    ToucheSuper = 17,
+    ToucheImpression = 18,
+    TouchePause = 19,
+    ToucheArretDefil = 20,
 };
 
 inline uint32_t litU32(const unsigned char *o, size_t d)
@@ -1428,6 +1434,11 @@ void PontFenetre::traite(uint16_t genre, const unsigned char *charge, size_t tai
         case protocole::TouchePageBas: qtKey = Qt::Key_PageDown; break;
         case protocole::ToucheSupprimer: qtKey = Qt::Key_Delete; break;
         case protocole::ToucheInserer: qtKey = Qt::Key_Insert; break;
+        case protocole::ToucheMenu: qtKey = Qt::Key_Menu; break;
+        case protocole::ToucheSuper: qtKey = Qt::Key_Meta; break;
+        case protocole::ToucheImpression: qtKey = Qt::Key_Print; break;
+        case protocole::TouchePause: qtKey = Qt::Key_Pause; break;
+        case protocole::ToucheArretDefil: qtKey = Qt::Key_ScrollLock; break;
         // Qt numerote F1..F35 consecutivement a partir de Key_F1 : le numero
         // porte par `unicode` s'y traduit par une addition, sans table.
         case protocole::ToucheFonction:

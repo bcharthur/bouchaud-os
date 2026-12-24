@@ -156,10 +156,24 @@ fn charge_coherente(args: &[u64; 4]) -> bool {
 
 #[test]
 fn quatre_emetteurs_concurrents_ne_produisent_aucun_evenement_hybride() {
-    const EMETTEURS: u64 = 4;
-    const PAR_EMETTEUR: u64 = 20_000;
+    quatre_emetteurs::<1024>(20_000);
+}
 
-    let a: Arc<Anneau<1024>> = Arc::new(Anneau::nouveau());
+/// Quatre emplacements : un ecrivain suspendu y prend souvent un tour de retard.
+/// La course longue eprouve le compte des pertes, les courtes la fin : c'est sur
+/// les derniers evenements qu'un lecteur restait bloque.
+#[test]
+fn quatre_emetteurs_sur_un_anneau_minuscule_ne_bloquent_pas_le_lecteur() {
+    quatre_emetteurs::<4>(1_000_000);
+    for _ in 0..2_000 {
+        quatre_emetteurs::<4>(500);
+    }
+}
+
+fn quatre_emetteurs<const N: usize>(par_emetteur: u64) {
+    const EMETTEURS: u64 = 4;
+
+    let a: Arc<Anneau<N>> = Arc::new(Anneau::nouveau());
     let fini = Arc::new(AtomicBool::new(false));
 
     // LE LECTEUR TOURNE PENDANT L'ECRITURE, pas apres. Lire un anneau au repos
@@ -205,8 +219,8 @@ tenu, et un lecteur aurait cru a un evenement entier",
     for e in 0..EMETTEURS {
         let a = Arc::clone(&a);
         emetteurs.push(std::thread::spawn(move || {
-            for i in 0..PAR_EMETTEUR {
-                let v = e * PAR_EMETTEUR + i + 1;
+            for i in 0..par_emetteur {
+                let v = e * par_emetteur + i + 1;
                 a.emets(v, e as u16, Categorie::Lab as u16, id::LAB_DEMARRE, charge(v));
             }
         }));
@@ -217,14 +231,47 @@ tenu, et un lecteur aurait cru a un evenement entier",
     fini.store(true, Ordering::Release);
     let (lus, perdus, _dechirures) = lecteur.join().unwrap();
 
-    assert_eq!(a.emises(), EMETTEURS * PAR_EMETTEUR);
+    assert_eq!(a.emises(), EMETTEURS * par_emetteur);
     // Le lecteur voit tout ce qu'il n'a pas perdu, et RIEN de plus. L'egalite
     // interdit a la fois le doublon et le trou silencieux.
     assert_eq!(
         lus + perdus,
-        EMETTEURS * PAR_EMETTEUR,
+        EMETTEURS * par_emetteur,
         "lus={lus} perdus={perdus} : la somme doit rendre compte de tout",
     );
+}
+
+#[test]
+fn un_ecrivain_en_retard_d_un_tour_n_efface_pas_plus_recent() {
+    let a: Anneau<4> = Anneau::nouveau();
+    let tardif = a.reserve();
+    for v in 2..=5u64 {
+        a.emets(v, 0, 0, 0, charge(v));
+    }
+    assert!(!a.prend(tardif), "l'emplacement porte deja le numero 5");
+    assert!(matches!(a.lis(5), Lecture::Evenement(ev) if charge_coherente(&ev.args)));
+    assert_eq!(a.lis(tardif), Lecture::Ecrasee);
+    assert_eq!(a.recale(tardif), (2, 1));
+}
+
+#[test]
+fn un_ecrivain_suspendu_en_plein_remplissage_ne_mele_ni_ne_bloque() {
+    let a: Anneau<4> = Anneau::nouveau();
+    let suspendu = a.reserve();
+    assert!(a.prend(suspendu));
+    for v in 2..=5u64 {
+        a.emets(v, 0, 0, 0, charge(v));
+    }
+    // Le 5 visait l'emplacement occupe : perdu, dit, et compte une fois.
+    assert_eq!(a.lis(5), Lecture::Ecrasee);
+    assert_eq!(a.recale(5), (6, 1));
+    a.remplit(suspendu, 1, 0, 0, 0, charge(1));
+    assert_eq!(a.lis(5), Lecture::Ecrasee);
+    // L'emplacement resert au tour suivant.
+    for v in 6..=9u64 {
+        a.emets(v, 0, 0, 0, charge(v));
+    }
+    assert!(matches!(a.lis(9), Lecture::Evenement(ev) if charge_coherente(&ev.args)));
 }
 
 #[test]

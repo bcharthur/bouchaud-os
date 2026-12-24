@@ -24,6 +24,9 @@ const GRAIN: u64 = 64 << 10;
 const VMIDS: core::ops::RangeInclusive<u32> = 1..=7;
 /// Travaux confies et pas encore finis : l'anneau en contient seize.
 const EN_VOL: u32 = 12;
+/// Contextes, synchronisations ou vues d'un client : ces listes vivent dans la
+/// memoire du noyau, qu'aucune application ne doit pouvoir epuiser.
+const LISTE_MAX: usize = 1 << 16;
 /// Sans aucun progres pendant ce temps, l'anneau est declare bloque.
 const BLOCAGE_NS: u64 = 3_000_000_000;
 
@@ -212,6 +215,8 @@ struct Vm {
     espace: Espace,
     pages: Pages,
     objets: BTreeMap<u32, Objet>,
+    /// Vues de tous les objets.
+    vues: usize,
 }
 #[derive(Clone)]
 pub struct Objet {
@@ -220,6 +225,9 @@ pub struct Objet {
     /// Ce que l'application note sur l'image qu'il porte.
     pub notes: Vec<u8>,
     vues: Vec<(u64, u64)>,
+    /// Dernier travail dont la fin s'y ecrit. L'anneau y va par l'adresse de la
+    /// carte : aucune vue ne le dit.
+    note: Travail,
 }
 
 /// Une ouverture du noeud de rendu.
@@ -272,11 +280,11 @@ impl Client {
             let espace = Espace::neuf(&mut pages).ok_or(Refus::Plein)?;
             let mut garde = MOTEUR.lock();
             let m = garde.as_mut().ok_or(Refus::Absent)?;
-            let vmid = VMIDS.into_iter().find(|v| m.vmids >> v & 1 == 0).ok_or(Refus::Occupe)?;
+            let vmid = VMIDS.into_iter().find(|v| m.vmids >> v & 1 == 0).ok_or(Refus::Plein)?;
             HUB_GFX.installe(m.g, vmid, espace.racine()).map_err(|_| Refus::Absent)?;
             m.vmids |= 1 << vmid;
             let travail = Travail { generation: GENERATION.load(Acquire), numero: 0 };
-            e.vm = Some(Vm { travail, vmid, espace, pages, objets: BTreeMap::new() });
+            e.vm = Some(Vm { travail, vmid, espace, pages, objets: BTreeMap::new(), vues: 0 });
             CLIENTS.fetch_add(1, AcqRel);
         }
         f(&mut e)
@@ -303,7 +311,7 @@ impl Client {
             .or_else(|| Memoire::neuve(octets, aligne)).ok_or(Refus::Plein)?;
         self.avec(|e| {
             let n = Self::neuf_numero(e);
-            e.vm.as_mut().ok_or(Refus::Absent)?.objets.insert(n, Objet { mem, demande, notes: Vec::new(), vues: Vec::new() });
+            e.vm.as_mut().ok_or(Refus::Absent)?.objets.insert(n, Objet { mem, demande, notes: Vec::new(), vues: Vec::new(), note: Travail::default() });
             Ok(n)
         })
     }
@@ -314,8 +322,11 @@ impl Client {
     pub fn ferme(&self, n: u32) -> Result<(), Refus> {
         self.avec(|e| {
             let v = e.vm.as_mut().ok_or(Refus::Absent)?;
-            let vues = v.objets.get(&n).ok_or(Refus::Inconnu)?.vues.clone();
-            for (ou, octets) in vues { v.retire(ou, octets)?; }
+            let o = v.objets.get(&n).ok_or(Refus::Inconnu)?;
+            if !fini_sans_relance(o.note) { return Err(Refus::Occupe); }
+            let vues = o.vues.clone();
+            for (ou, octets) in &vues { v.retire(*ou, *octets)?; }
+            v.vues -= vues.len();
             v.objets.remove(&n);
             Ok(())
         })
@@ -325,9 +336,14 @@ impl Client {
             let v = e.vm.as_mut().ok_or(Refus::Absent)?;
             let o = v.objets.get_mut(&n).ok_or(Refus::Inconnu)?;
             if depuis.checked_add(octets).is_none_or(|f| f > o.mem.octets) { return Err(Refus::Invalide); }
+            if v.vues >= LISTE_MAX { return Err(Refus::Plein); }
             let mem = o.mem.clone();
-            v.espace.projette(&mut v.pages, ou, octets, |d| mem.cible(depuis + d), droits).map_err(|c| if c == "plus-de-tables" { Refus::Plein } else { Refus::Invalide })?;
+            if let Err(c) = v.espace.projette(&mut v.pages, ou, octets, |d| mem.cible(depuis + d), droits) {
+                v.oublie()?;
+                return Err(if c == "plus-de-tables" { Refus::Plein } else { Refus::Invalide });
+            }
             o.vues.push((ou, octets));
+            v.vues += 1;
             v.oublie()
         })
     }
@@ -337,13 +353,22 @@ impl Client {
             let v = e.vm.as_mut().ok_or(Refus::Absent)?;
             if !v.objets.values().any(|o| o.vues.contains(&(ou, octets))) { return Err(Refus::Inconnu); }
             v.retire(ou, octets)?;
-            for o in v.objets.values_mut() { o.vues.retain(|x| *x != (ou, octets)); }
+            for o in v.objets.values_mut() {
+                let avant = o.vues.len();
+                o.vues.retain(|x| *x != (ou, octets));
+                v.vues -= avant - o.vues.len();
+            }
             Ok(())
         })
     }
 
     pub fn contexte(&self) -> Result<u32, Refus> {
-        self.avec(|e| { let n = Self::neuf_numero(e); e.contextes.push(n); Ok(n) })
+        self.avec(|e| {
+            if e.contextes.len() >= LISTE_MAX { return Err(Refus::Plein); }
+            let n = Self::neuf_numero(e);
+            e.contextes.push(n);
+            Ok(n)
+        })
     }
     pub fn a_contexte(&self, n: u32) -> bool { self.etat.lock().contextes.contains(&n) }
     pub fn oublie_contexte(&self, n: u32) -> bool {
@@ -355,6 +380,7 @@ impl Client {
 
     pub fn synchro(&self, signalee: bool) -> Result<u32, Refus> {
         self.avec(|e| {
+            if e.synchros.len() >= LISTE_MAX { return Err(Refus::Plein); }
             let n = Self::neuf_numero(e);
             e.synchros.insert(n, signalee.then(Travail::default));
             Ok(n)
@@ -376,6 +402,7 @@ impl Client {
         self.avec(|e| {
             let v = e.vm.as_mut().ok_or(Refus::Absent)?;
             if v.travail.generation != GENERATION.load(Acquire) || EN_REGLAGE.load(Acquire) { return Err(Refus::Perdu); }
+            let objet_note = note.map(|(n, _)| n);
             let note = match note {
                 Some((n, o)) => {
                     let m = &v.objets.get(&n).ok_or(Refus::Inconnu)?.mem;
@@ -405,6 +432,7 @@ impl Client {
             let numero = m.anneau.confie(&c).map_err(|_| Refus::Invalide)?;
             if numero == m.vu.wrapping_add(1) { m.depuis = monotonic_ns(); }
             v.travail.numero = numero;
+            if let Some(o) = objet_note.and_then(|n| v.objets.get_mut(&n)) { o.note = v.travail; }
             TRAVAUX.fetch_add(1, Relaxed);
             if let Some((s, a)) = HUB_GFX.faute(m.g) {
                 if FAUTES.fetch_add(1, Relaxed) < 20 {

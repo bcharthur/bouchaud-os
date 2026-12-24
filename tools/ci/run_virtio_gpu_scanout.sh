@@ -45,7 +45,9 @@ TRAME=${SCANOUT_TRAME:-on}
 # curseur LOGICIEL : le pointeur dessine par le compositeur est la preuve que les presentations
 # partielles atteignent l'ecran. Le curseur materiel (plan curseur de l'hote, absent de la capture)
 # a sa propre passe `curseur`, plus bas.
-printf 'gpu-tampon %s\ngpu-trame %s\ngpu-curseur off\ndesktop\n' "$TAMPON" "$TRAME" > "$SORTIE/scenario/autorun"
+# Le fond est tire au hasard a chaque allumage : la MEME graine pour les deux
+# demarrages compares, sinon ce sont deux images differentes qu'on juge.
+printf 'export BO_ATELIER_FOND_GRAINE=20261223\ngpu-tampon %s\ngpu-trame %s\ngpu-curseur off\ndesktop\n' "$TAMPON" "$TRAME" > "$SORTIE/scenario/autorun"
 (cd tools/userland && IMAGE="$SORTIE/bureau.img" ./mkdisk.sh "$SORTIE/scenario" >/dev/null)
 mkdir -p "$SORTIE/scenario-curseur"
 printf 'gpu-tampon %s\ngpu-trame %s\ngpu-curseur on\ndesktop\n' "$TAMPON" "$TRAME" > "$SORTIE/scenario-curseur/autorun"

@@ -18,6 +18,8 @@ static GENERATION: AtomicU64 = AtomicU64::new(0);
 /// fil, quel que soit le moment ou il demarre -- les ecritures faites entre le
 /// montage et son lancement (un autorun) restent donc a ecrire.
 static AU_MONTAGE: AtomicU64 = AtomicU64::new(0);
+/// Derniere generation rendue durable, par qui que ce soit.
+static ECRITE: AtomicU64 = AtomicU64::new(0);
 static LANCE: AtomicBool = AtomicBool::new(false);
 static TRANSACTIONS: AtomicU64 = AtomicU64::new(0);
 static ECHECS: AtomicU64 = AtomicU64::new(0);
@@ -39,6 +41,14 @@ pub fn note_fin_montage() {
 /// Generation courante des modifications sous `/persist`.
 pub fn generation() -> u64 {
     GENERATION.load(Ordering::Acquire)
+}
+
+/// Une transaction qui avait lu `generation` AVANT de copier l'etat a reussi.
+pub fn note_ecrite(generation: u64) {
+    ECRITE.fetch_max(generation, Ordering::AcqRel);
+}
+pub fn ecrite() -> u64 {
+    ECRITE.load(Ordering::Acquire)
 }
 
 /// `(transactions, echecs)` de l'ecriture differee depuis le demarrage.
@@ -68,11 +78,16 @@ fn fil() -> ! {
         crate::kernel::task::sleep_ticks(ticks);
         let maintenant = crate::kernel::timer::monotonic_ms();
         let g = generation();
+        etat.deja_ecrite(ecrite());
         if !etat.decide(g, maintenant) {
             continue;
         }
         let debut = crate::kernel::timer::monotonic_ns();
-        let r = crate::fs::persistance::synchronise();
+        let Some(r) = crate::fs::persistance::synchronise_si_en_retard(g) else {
+            // Un `fsync` tenait la transaction et vient de tout ecrire.
+            etat.deja_ecrite(ecrite());
+            continue;
+        };
         let us = crate::kernel::timer::monotonic_ns().saturating_sub(debut) / 1000;
         if r >= 0 {
             etat.reussie(g);

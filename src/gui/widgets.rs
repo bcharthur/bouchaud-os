@@ -1882,14 +1882,14 @@ fn draw_recherche(mx: i32, my: i32) {
     let cadre = r::panneau(l, h, n);
     matiere::plaque_verre(rect_de(cadre), (r::BARRE / 2) as u32, p.verre_panneau);
     loupe(cadre.x + 30, cadre.y + r::BARRE / 2 - 2, 9, p.encre_douce);
-    let (texte, couleur) = if etat.requete.is_empty() {
+    let (texte, couleur) = if etat.requete.est_vide() {
         ("Recherche Spotlight", p.encre_tenue)
     } else {
-        (etat.requete.as_str(), p.encre)
+        (etat.requete.texte(), p.encre)
     };
     fb::draw_text_prop((cadre.x + 54) as usize, (cadre.y + 15) as usize, texte, couleur, 22.0, false);
-    if !etat.requete.is_empty() {
-        let w = fb::text_width(texte, 22.0, false) as i32;
+    if !etat.requete.est_vide() {
+        let w = fb::text_width(etat.requete.avant(), 22.0, false) as i32;
         matiere::pave(crate::gui::windowing::Rect::new(cadre.x + 56 + w, cadre.y + 15, 2, 26), 1,
             p.accent, 0xff);
     }
@@ -2308,7 +2308,7 @@ fn dessine_bloc_systeme(l: u32, b: u32, survol: Option<crate::gui::atelier::cent
 }
 
 /// Coupe `texte` pour qu'il tienne dans `largeur` pixels, avec « … ».
-fn tronque_a_la_largeur(texte: &str, largeur: usize, corps: f32, gras: bool) -> String {
+pub(crate) fn tronque_a_la_largeur(texte: &str, largeur: usize, corps: f32, gras: bool) -> String {
     if fb::text_width(texte, corps, gras) <= largeur {
         return String::from(texte);
     }

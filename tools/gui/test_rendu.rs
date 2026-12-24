@@ -166,6 +166,7 @@ fn couleur(element: Element) -> u32 {
         Element::Centre => 0x22_2a3c,
         Element::Fantome(i) => 0x23_3000 + i as u32,
         Element::Infobulle => 0x24_3a44,
+        Element::Notifications => 0x25_3b45,
         Element::BarreTaches => 0x18_2440,
         Element::Curseur => 0xff_ffff,
     }
@@ -203,7 +204,7 @@ impl Scene {
                 tampon.remplit(&cadre, c, clip);
             }
             // Ne remplissent pas leur boite : jamais opaques.
-            Element::Filigrane | Element::Widget | Element::Voile | Element::Icone(_) | Element::Curseur | Element::Centre | Element::Fantome(_) | Element::Infobulle => {
+            Element::Filigrane | Element::Widget | Element::Voile | Element::Icone(_) | Element::Curseur | Element::Centre | Element::Fantome(_) | Element::Infobulle | Element::Notifications => {
                 tampon.tramage(&calque.bornes_dessin, c, clip);
             }
         }

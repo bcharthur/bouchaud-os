@@ -1,0 +1,862 @@
+# L'apprentissage : « [intention] » puis ses phrases. Chaque phrase est aussi
+# apprise avec quelques debuts et fins de politesse (examples/entraine.rs).
+[ip]
+c koi l ip
+jai quoi comme adresse
+cest quoi l ip du poste
+quelle ip a ce poste actuellement
+quelle est mon ip
+quelle est mon adresse ip
+donne moi mon ip
+montre mon adresse ip
+affiche mon ip
+adresse ip de cette machine
+adresse ip du pc
+l'ip de l'ordinateur
+je cherche mon ip
+connaitre mon ip
+trouve mon ip
+voir mon ip
+mon ip
+mon adresse reseau
+c'est quoi l'adresse ip
+quelle ip a cette machine
+adresse locale
+show my ip address
+my ip
+ip address
+quelle est l'adresse mac de ma carte
+mon adresse mac
+ipconfig
+configuration ip
+montre la configuration ip
+j'ai quelle adresse ip
+[arp]
+quelles adresses mac sont sur le reseau
+adresses mac connues
+y a qui sur le reseau
+quoi d autre est branche sur le reseau
+qui d autre est connecte au reseau
+montre la table arp
+affiche la table arp
+table arp
+cache arp
+voir la table arp
+affiche le cache arp
+liste les entrees arp
+consulte la table arp
+quelles machines sont sur le reseau
+liste les machines du reseau
+les appareils connectes au reseau local
+quels ordinateurs sont sur mon reseau
+qui est connecte au reseau
+voisins du reseau
+affiche les voisins
+show arp table
+adresses mac du reseau
+donne la table arp
+[arp_oublie]
+supprime xip de la table arp
+oublie xip dans la table arp
+retire l'entree arp xip
+efface l'entree arp de xip
+enleve xip du cache arp
+supprime l'entree arp xip
+oublie le voisin xip
+vire xip de la table arp
+delete arp entry xip
+retire xip de arp
+[arp_vide]
+vide completement la table arp
+vide la table arp
+efface la table arp
+efface tout le cache arp
+purge la table arp
+nettoie la table arp
+reinitialise la table arp
+supprime toutes les entrees arp
+oublie tous les voisins
+flush arp
+clear arp cache
+remet a zero la table arp
+[route]
+table de routage
+affiche la table de routage
+montre les routes
+quelles sont mes routes
+quelle est ma passerelle
+quelle est la passerelle par defaut
+adresse de la passerelle
+adresse du routeur
+ip du routeur
+ip de la box
+quelle est l'adresse de ma box
+default gateway
+show routes
+par ou passe le reseau
+voir le routage
+c'est quoi la route par defaut
+[dns_actuel]
+quel dns est utilise en ce moment
+quel dns j utilise actuellement
+quel est mon dns
+quel serveur dns est utilise
+serveur dns actuel
+montre le dns
+affiche le serveur dns
+c'est quoi mon dns
+adresse du serveur dns
+quel est le dns configure
+mon dns
+current dns server
+voir la configuration dns
+[dns_change]
+change le dns pour xip
+change le serveur dns en xip
+utilise xip comme dns
+utilise le dns xip
+configure le dns xip
+mets xip en serveur dns
+mets le serveur dns xip
+definis le dns a xip
+remplace le dns par xip
+regle le dns sur xip
+passe le dns a xip
+set dns to xip
+modifie le dns
+change le dns
+change de serveur dns
+[dns_cherche]
+xfichier a quelle ip
+quelle est l'adresse ip de xfichier
+quelle est l'adresse de xfichier
+trouve l'ip de xfichier
+resous le nom xfichier
+resoudre xfichier
+cherche l'ip de xfichier
+donne l'ip de xfichier
+nslookup de xfichier
+ip du site xfichier
+ip du serveur xfichier
+a quelle adresse est xfichier
+resolve xfichier
+requete dns pour xfichier
+[ping]
+ping xip
+fais un ping vers xip
+fais un ping sur xfichier
+est ce que xip repond
+est ce que xfichier repond
+teste si xip est joignable
+teste xfichier
+verifie que xip repond
+verifie la connexion a xip
+xip est en ligne
+xip est vivant
+peux tu joindre xip
+envoie un ping a xfichier
+la machine xip est elle allumee
+teste la liaison avec xip
+le serveur xfichier est il en ligne
+is xip up
+ping une machine
+fais un ping
+[internet]
+j ai du reseau
+est ce que j ai du reseau
+impossible d'aller sur internet
+internet ne marche pas
+la connexion est tombee
+je n arrive plus a naviguer sur internet
+est ce que internet marche
+est ce qu'internet fonctionne
+teste internet
+teste la connexion internet
+suis je connecte a internet
+ai je internet
+y a t il internet
+verifie la connexion internet
+internet est coupe
+je n'ai plus internet
+est ce que le reseau marche
+am i online
+is internet working
+j'ai plus de connexion
+[dhcp]
+renouvelle l'adresse ip
+renouvelle le bail
+demande une nouvelle adresse ip
+redemande une ip
+relance le dhcp
+lance le dhcp
+refais une demande dhcp
+renew dhcp lease
+obtenir une nouvelle ip
+prends une nouvelle adresse ip
+rafraichis le bail dhcp
+[carte_reseau]
+etat de la carte reseau
+montre l'etat du reseau
+diagnostic de la carte reseau
+statistiques de la carte reseau
+la carte reseau fonctionne t elle
+etat du lien ethernet
+le cable reseau est il branche
+vitesse de la carte reseau
+network card status
+etat ethernet
+[wifi_scan]
+quels reseaux sans fil sont disponibles
+reseaux sans fil autour
+le wifi des voisins
+liste les reseaux wifi
+quels sont les reseaux wifi disponibles
+cherche les reseaux wifi
+scanne le wifi
+scan wifi
+montre les wifi a portee
+les wifi autour
+trouve les wifi
+quels wifi sont disponibles
+wifi disponibles
+list wifi networks
+[wifi_etat]
+etat du wifi
+est ce que le wifi marche
+le wifi est il actif
+le wifi fonctionne
+statut du wifi
+wifi status
+j'ai une carte wifi
+[wifi_connecte]
+connecte moi au wifi
+connecte toi au wifi xtexte
+rejoins le reseau wifi xtexte
+connexion au wifi maison
+je veux me connecter au wifi
+comment me connecter au wifi
+connect to wifi
+[bluetooth_scan]
+cherche les appareils bluetooth
+scan bluetooth
+liste les peripheriques bluetooth
+quels appareils bluetooth sont a portee
+bluetooth autour de moi
+appareils bluetooth
+trouve mon casque bluetooth
+[processus]
+keski tourne
+kesk il y a qui tourne
+quoi tourne en ce moment
+liste les processus
+montre les processus
+affiche les processus
+quels sont les processus en cours
+programmes en cours
+quels programmes sont lances
+qu'est ce qui tourne
+qu'est ce qui tourne sur la machine
+montre ce qui tourne
+applications ouvertes
+taches en cours
+running processes
+list processes
+quel programme utilise le processeur
+qu'est ce qui consomme
+[tuer]
+tue le programme doom
+tue firefox
+ferme le programme doom
+tue le programme xnombre maintenant
+bute le programme xnombre
+degage le processus xnombre
+tue le processus xnombre
+arrete le processus xnombre
+termine le processus xnombre
+kill le processus xnombre
+stoppe le programme xnombre
+ferme le processus xnombre
+force l'arret de xnombre
+tue xnombre
+arrete le programme
+tue le processus
+kill process xnombre
+tue le programme
+ferme l'application
+tue doom
+[memoire]
+combien de memoire est utilisee
+memoire libre
+memoire utilisee
+combien de ram
+etat de la memoire
+montre la memoire
+affiche la ram
+utilisation de la memoire
+il reste combien de memoire
+free memory
+how much ram
+j'ai combien de ram
+ram disponible
+[disque]
+espace disque
+espace libre sur le disque
+combien de place reste t il
+combien d'espace disque
+place disponible
+le disque est plein
+taille du disque
+utilisation du disque
+stockage disponible
+disk space
+il me reste de la place
+montre le stockage
+[processeur]
+quel est mon processeur
+quel processeur
+info processeur
+informations sur le cpu
+c'est quoi le cpu
+combien de coeurs
+modele du processeur
+cpu info
+affiche le processeur
+j'ai quel cpu
+[graphique]
+quelle est ma carte graphique
+carte graphique
+info gpu
+c'est quoi mon gpu
+affiche la carte graphique
+modele de la carte video
+gpu info
+quel gpu
+[pci]
+liste les peripheriques pci
+affiche les cartes pci
+montre le bus pci
+peripheriques pci
+list pci devices
+quelles cartes sont dans la machine
+materiel de la machine
+[usb]
+liste les peripheriques usb
+montre les appareils usb
+affiche les usb
+quels appareils usb sont branches
+cles usb branchees
+peripheriques usb
+list usb devices
+qu'est ce qui est connecte en usb
+ma cle usb est elle vue
+[duree]
+le pc est allume depuis longtemps
+ca fait longtemps qu il tourne
+depuis combien de temps la machine tourne
+depuis quand la machine est allumee
+depuis quand le pc tourne
+temps de fonctionnement
+duree de fonctionnement
+uptime de la machine
+how long has it been running
+depuis combien de temps c'est allume
+le pc tourne depuis longtemps
+[date]
+quel jour on est aujourd'hui
+quelle heure est il
+il est quelle heure
+donne l'heure
+affiche l'heure
+quelle est la date
+quel jour sommes nous
+on est le combien
+date et heure
+what time is it
+quel jour on est
+donne moi la date
+[version]
+quelle version
+version du systeme
+quelle version de bouchaud
+version de bouchaud os
+c'est quoi la version de l'os
+quel systeme j'utilise
+numero de version
+os version
+quel noyau
+[journal]
+montre le journal
+affiche le journal systeme
+montre les logs
+affiche les logs
+journal du noyau
+messages du noyau
+les derniers messages systeme
+voir le journal
+show logs
+system log
+logs du systeme
+[services]
+liste les services
+montre les services
+etat des services
+affiche les services
+quels services tournent
+quels services sont lances
+list services
+les services actifs
+[services_erreurs]
+quels services sont en erreur
+services en erreur
+erreurs des services
+montre les services en echec
+quels services ont plante
+y a t il des services en panne
+failed services
+un service a plante
+[qui]
+avec quel login je suis connecte
+quel est mon login
+qui suis je
+quel est mon utilisateur
+quel compte j'utilise
+mon nom d'utilisateur
+sous quel compte je suis
+qui est connecte ici
+who am i
+quel utilisateur suis je
+suis je root
+[comptes]
+liste les comptes
+montre les utilisateurs
+quels sont les utilisateurs
+affiche les comptes
+qui a un compte sur la machine
+list users
+les comptes de la machine
+utilisateurs du systeme
+[compte_cree]
+il faut un compte pour jean
+j ai besoin d un compte pour marie
+cree un compte paul
+cree l'utilisateur jean
+ajoute un utilisateur jean
+ajoute l'utilisateur marie
+nouveau compte pour lucie
+cree un nouvel utilisateur nomme luc
+create user bob
+ajoute un compte
+cree un compte
+fais un compte anna
+[compte_supprime]
+supprime le compte paul
+supprime l'utilisateur jean
+efface le compte marie
+retire l'utilisateur luc
+enleve le compte lucie
+delete user bob
+vire l'utilisateur jean
+supprime un compte
+supprime un utilisateur
+[mot_de_passe]
+change mon mot de passe
+changer le mot de passe
+modifie mon mot de passe
+nouveau mot de passe
+definis un mot de passe
+change password
+mets un mot de passe
+[session_etat]
+est ce que ma session est protegee
+protection de la session
+ma session a t elle un mot de passe
+etat de la session
+quel verrou protege la session
+securite de ma session
+[verrouille]
+verrouille la session
+verrouille l'ordinateur
+bloque l'ecran
+ferme la session a cle
+lock screen
+verrouille le pc
+verrouille la machine
+[ou_suis_je]
+ou suis je
+dans quel dossier je suis
+quel est le dossier courant
+quel est le repertoire courant
+quel est le chemin actuel
+where am i
+dossier actuel
+repertoire de travail
+[liste]
+que contient le dossier xfichier
+y a quoi dans /home
+y a quoi ici
+y a quoi dans le dossier xfichier
+quoi dans /tmp
+liste les fichiers du dossier
+montre les fichiers
+affiche les fichiers
+liste le dossier
+contenu du dossier
+montre le contenu du dossier xfichier
+liste le contenu de xfichier
+qu'y a t il dans le dossier xfichier
+quels fichiers y a t il
+quels fichiers sont dans xfichier
+qu'est ce qu'il y a dans ce dossier
+qu'y a t il ici
+c'est quoi les fichiers ici
+list files
+show files in xfichier
+liste xfichier
+montre tout ce qu'il y a ici
+qu'est ce qu'on trouve dans /etc
+montre le dossier /etc
+contenu de /home/
+fichiers de /usr/bin
+[va]
+va dans le dossier xfichier
+va dans xfichier
+entre dans le dossier projets
+entre dans xfichier
+ouvre le dossier xfichier
+deplace toi dans xfichier
+change de dossier
+change de repertoire vers xfichier
+remonte d'un dossier xfichier
+va dans le repertoire documents
+go to xfichier
+place toi dans xfichier
+retourne dans xfichier
+[lis]
+qu est ce qui est ecrit dans xfichier
+lis moi xfichier
+lis xfichier
+lis le fichier xfichier
+montre le fichier xfichier
+affiche le contenu de xfichier
+affiche le fichier xfichier
+montre moi xfichier
+contenu du fichier xfichier
+que contient xfichier
+que contient le fichier xfichier
+qu'y a t il dans le fichier xfichier
+show file xfichier
+ouvre xfichier
+fais voir xfichier
+affiche xfichier
+qu'est ce qu'il y a dans xfichier
+montre le contenu de xfichier
+[cherche_fichier]
+cherche le fichier xfichier
+trouve le fichier xfichier
+ou est xfichier
+ou se trouve xfichier
+ou se trouve le fichier notes
+retrouve le fichier rapport
+cherche un fichier nomme rapport
+j'ai perdu le fichier xfichier
+find file xfichier
+localise xfichier
+cherche les fichiers xfichier
+trouve xfichier
+[cherche_texte]
+cherche xtexte dans xfichier
+cherche le mot xtexte dans xfichier
+trouve xtexte dans le fichier xfichier
+quelles lignes contiennent xtexte dans xfichier
+cherche le texte xtexte dans xfichier
+cherche le mot erreur dans xfichier
+search xtexte in xfichier
+est ce que xfichier contient xtexte
+[taille]
+taille de xfichier
+quelle taille fait xfichier
+combien pese xfichier
+taille du fichier xfichier
+droits du fichier xfichier
+quels sont les droits de xfichier
+permissions de xfichier
+infos sur xfichier
+a qui appartient xfichier
+size of xfichier
+[dossier_cree]
+cree un dossier nomme projets
+cree le dossier xfichier
+cree un repertoire images
+nouveau dossier photos
+fais un dossier test
+ajoute un dossier musique
+create folder test
+cree un nouveau dossier
+fabrique un repertoire xfichier
+[fichier_cree]
+cree le fichier xfichier
+cree un nouveau fichier xfichier
+nouveau fichier xfichier
+fais un fichier xfichier
+cree un fichier vide xfichier
+create file xfichier
+cree un fichier
+cree xfichier
+[edite]
+modifie xfichier
+modifie le fichier xfichier
+edite xfichier
+edite le fichier xfichier
+ouvre xfichier dans l'editeur
+change le contenu de xfichier
+modifier la configuration xfichier
+edit xfichier
+je veux editer xfichier
+modifie la configuration dans xfichier
+corrige le fichier xfichier
+[ajoute]
+ajoute xtexte a xfichier
+ajoute xtexte dans le fichier xfichier
+ajoute la ligne xtexte dans xfichier
+ajoute la ligne xtexte a la fin de xfichier
+ecris xtexte dans xfichier
+rajoute xtexte dans xfichier
+note xtexte dans xfichier
+append xtexte to xfichier
+[supprime]
+mets xfichier a la poubelle
+poubelle xfichier
+je ne veux plus de xfichier
+supprime xfichier
+supprime le fichier xfichier
+efface xfichier
+efface le fichier xfichier
+detruis xfichier
+enleve le fichier xfichier
+jette xfichier
+delete xfichier
+remove file xfichier
+vire le fichier xfichier
+supprime la configuration xfichier
+supprime un fichier
+efface le fichier
+[dossier_supprime]
+supprime le dossier xfichier
+supprime le repertoire photos
+efface le dossier images
+enleve le dossier test
+detruis le dossier xfichier
+delete folder test
+vire le dossier musique
+supprime un dossier
+[copie]
+copie xfichier vers xfichier
+copie le fichier xfichier dans xfichier
+copie xfichier dans le dossier xfichier
+fais une copie de xfichier vers xfichier
+duplique xfichier en xfichier
+copy xfichier to xfichier
+sauvegarde xfichier vers xfichier
+copie xfichier
+fais une copie de xfichier
+[deplace]
+change le nom du fichier xfichier en xfichier
+renomme xfichier par xfichier
+deplace xfichier vers xfichier
+deplace le fichier xfichier dans xfichier
+renomme xfichier en xfichier
+renomme le fichier xfichier en xfichier
+mets xfichier dans le dossier xfichier
+move xfichier to xfichier
+rename xfichier to xfichier
+bouge xfichier vers xfichier
+renomme xfichier
+[proprietaire]
+change le proprietaire de xfichier
+donne le fichier xfichier a jean
+donne xfichier a marie
+le fichier xfichier appartient maintenant a luc
+mets jean proprietaire de xfichier
+change owner of xfichier
+[volume]
+quel est le volume
+niveau du son
+volume actuel
+le son est a combien
+montre le volume
+affiche le volume
+current volume
+[volume_regle]
+mets le volume a xnombre
+regle le volume a xnombre
+volume a xnombre
+monte le son a xnombre
+baisse le son a xnombre
+baisse le volume a xnombre
+set volume to xnombre
+regle le son sur xnombre
+monte le son
+baisse le son
+[son_coupe]
+coupe le volume
+mets en muet
+mode muet
+silence
+mute
+plus de son
+desactive le son
+rends muet
+[son_remet]
+reactive le son
+retablis le son
+remets le volume
+enleve le mode muet
+unmute
+rallume le son
+[historique]
+historique des commandes
+montre l'historique
+mes dernieres commandes
+quelles commandes j'ai tapees
+affiche l'historique
+command history
+ce que j'ai tape
+[eteint]
+eteins tout maintenant
+eteint le poste
+eteins la machine
+eteins le pc
+arrete la machine
+arrete l'ordinateur
+eteindre
+coupe l'ordinateur
+shut down
+extinction
+ferme le systeme
+[redemarre]
+reboote la machine
+reboot
+fais redemarrer le pc maintenant
+redemarre
+redemarre le pc
+redemarre l'ordinateur
+relance la machine
+redemarrer le systeme
+restart the computer
+reboot la machine
+[aide]
+aide
+aide moi
+que sais tu faire
+qu'est ce que tu peux faire
+comment ca marche
+help me
+comment t'utiliser
+quelles questions je peux poser
+j'ai besoin d'aide
+que peux tu faire
+[hors_sujet]
+sors le chien
+ajoute du sucre
+donne moi un conseil
+montre moi un tableau de picasso
+arrete ton char
+tue le temps
+trouve moi un mari
+la version longue du film
+quelle est la version officielle
+quelle est la version originale de la chanson
+les elephants ont une bonne memoire
+la memoire humaine
+quel est le volume d une sphere
+le disque de jazz
+mon processus de recrutement
+le journal de vingt heures
+le service au restaurant est lent
+la route est longue
+la carte du restaurant
+le compte est bon
+la session d examen
+raconte une histoire
+dis moi une blague drole
+quelle est la capitale de la france
+quelle est la capitale de l'italie
+qui est le president
+qui a invente le telephone
+quel temps fait il
+quelle est la meteo demain
+il va pleuvoir
+combien font deux plus deux
+combien font xnombre plus xnombre
+calcule xnombre fois xnombre
+resous cette equation
+j'aime le chocolat
+j'ai faim
+je t'aime
+tu es nul
+tu es gentil
+merci
+merci beaucoup
+salut
+bonsoir
+coucou ca va
+comment vas tu
+hello
+au revoir
+ecris une chanson
+ecris un texte sur les chats
+ecris un programme en python
+traduis en espagnol
+traduis ce mot
+quel est le sens de la vie
+parle moi de napoleon
+qui est einstein
+recette de crepes
+comment faire un gateau
+quel film regarder
+joue de la musique
+mets une chanson de jazz
+commande une pizza
+reserve un train
+quel est le score du match
+qui a gagne la coupe du monde
+achete du pain
+telecharge un film
+installe un jeu
+installe un logiciel
+installe word
+ouvre youtube
+va sur google
+envoie un mail a paul
+appelle maman
+quel age as tu
+comment tu t'appelles
+ou habites tu
+combien coute une voiture
+pourquoi le ciel est bleu
+quelle est la distance de la lune
+tell me a joke
+what is the capital of spain
+who won the game
+write a poem
+lorem ipsum dolor sit amet
+blabla bla
+azerty qwerty
+xyz abc
+test test
+je suis fatigue
+ferme la porte
+ouvre la fenetre
+allume la lampe de la cuisine
+coupe les legumes
+cherche un restaurant
+je cherche un travail
+mon voisin est bruyant
+cree un monde meilleur
+un chien a bonne memoire
+quelle version du film preferes tu
+demain il y a cours
+la voiture est rouge
+le chat dort sur le canape
+il est parti ce matin
+nous irons a la plage

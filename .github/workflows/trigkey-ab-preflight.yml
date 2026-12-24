@@ -10,6 +10,8 @@ on:
       - 'tools/ci/reliability/test_trigkey_ab_*.py'
       - '.github/workflows/trigkey-ab-preflight.yml'
       - 'tools/reference/uefi-image-builder/**'
+      - 'tools/reference/uefi-preboot-probe/**'
+      - 'tools/ci/run_disque_d_abord.py'
       # BOUCHAUD_STATE_AB_V1 / BOUCHAUD_INSTALL_SSD_V1
       - 'tools/ci/run_state_ab.sh'
       - 'tools/ci/state_ab_verdict.py'
@@ -48,7 +50,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install OVMF + QEMU
-        run: tools/ci/apt-installe-ubuntu.sh qemu-system-x86 ovmf musl-tools build-essential binutils
+        run: tools/ci/apt-installe-ubuntu.sh qemu-system-x86 ovmf musl-tools build-essential binutils mtools dosfstools
       - name: Rust UEFI toolchain
         run: |
           rustup show active-toolchain
@@ -59,6 +61,8 @@ jobs:
         run: bash tools/release/build_trigkey_ab_image.sh target/trigkey-ab-preflight
       - name: Boot SAME image under QEMU/OVMF, require real health signal
         run: bash tools/release/smoke_trigkey_ab_qemu.sh target/trigkey-ab-preflight
+      - name: Une cle demarrable branchee ne prend pas la place du disque interne
+        run: python3 tools/ci/run_disque_d_abord.py target/trigkey-ab-preflight target/disque-d-abord
       - name: Image de livraison, demarree telle quelle et utilisee (Terminal, DOOM ; Ladybird absent ici -- PARTIEL)
         run: python3 tools/release/test_livraison_qemu.py target/trigkey-ab-preflight
       - name: STATE survit aux coupures et au changement de slot A -> B (copie de l'image)

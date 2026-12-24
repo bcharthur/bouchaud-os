@@ -262,6 +262,9 @@ jobs:
       # BOUCHAUD_EXIGE_NOYAU transforme son absence en echec.
       - name: Noyau pour les tests de symbolisation
         run: cargo build
+      # `test_cle_format` fait juger les cles USB formatees par `fsck.fat`.
+      - name: Outils FAT
+        run: command -v mcopy >/dev/null && command -v fsck.fat >/dev/null || sudo apt-get install -y -qq mtools dosfstools
       - name: Suites de tests hote
         env:
           BOUCHAUD_EXIGE_NOYAU: '1'
@@ -280,6 +283,9 @@ jobs:
       # programmes natifs (service, superviseur, sonde de cycles) doivent
       # compiler W^X sans symbole non resolu. L'execution est dans
       # native-ipc-runtime.
+      # BOUCHAUD_AGENT_TERMINAL_V1 : l'examen du modele, et aucune injection.
+      - name: Agent du terminal (examen hote)
+        run: tools/agent/test-agent-core.sh
       # BOUCHAUD_UPDATE_AB_V1 : coupure a chaque octet et a chaque etape,
       # exploration exhaustive ; le module de production est inclus tel quel.
       - name: Mise a jour A/B (preuve hote)

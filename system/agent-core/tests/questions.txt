@@ -1,0 +1,177 @@
+# L'examen : ligne attendue | phrase. AUCUNE de ces phrases n'est dans phrases.txt
+# (le test le verifie). « ? » : refus ou choix attendu. « ! » : une valeur manque.
+ip | c'est quoi mon ip
+ip | tu peux me donner l'adresse ip de ce pc ?
+ip | quelle ip j'ai
+ip | what's my ip
+ip | mon adress ip stp
+ip | ip de ma machine
+arp | montre moi la table arp
+arp | je veux voir les voisins arp
+arp | qui est sur mon réseau local
+arp | afiche la table arp
+arp -d 10.0.0.7 | enlève l'entrée arp de 10.0.0.7
+arp -d | vide le cache arp
+arp -d | nettoie complètement la table arp
+route | c'est quoi ma passerelle
+route | montre la table de routage
+route | quelle est la gateway par défaut ?
+ip dns | quel dns j'utilise en ce moment
+ip dns 1.1.1.1 | mets le dns à 1.1.1.1
+ip dns 9.9.9.9 | je veux utiliser 9.9.9.9 comme serveur dns
+dns example.com | quelle est l'ip de example.com
+dns github.com | résous github.com
+ping github.com | ping un peu github.com pour voir
+ping 10.0.0.1 | teste la connexion vers 10.0.0.1
+ping 1.1.1.1 | est ce que j'ai internet
+ping 1.1.1.1 | la connexion internet marche ?
+dhcp | redemande une adresse ip au routeur
+dhcp | renouvelle mon bail dhcp
+netetat | dans quel état est la carte réseau
+wifi scan | cherche les wifi autour de moi
+wifi etat | le wifi est allumé ?
+bluetooth scan | y a quoi comme bluetooth dans le coin
+ps | quels programmes tournent
+ps | liste les processus actifs
+kill 118 | arrête le programme numéro 118
+! | tue le navigateur
+free | combien de ram il me reste
+free | mémoire disponible
+df | il reste combien de place sur le disque
+df | espace disque libre ?
+cpuinfo | c'est quoi mon processeur
+gpuinfo | j'ai quelle carte graphique
+lspci | montre les périphériques pci
+lsusb | qu'est-ce qui est branché en usb
+uptime | la machine est allumée depuis quand
+date | quelle heure il est
+date | on est quel jour ?
+uname | c'est quelle version du système
+dmesg | montre les logs du noyau
+services | est-ce que les services tournent bien
+services errors | quels services sont en panne
+whoami | je suis connecté avec quel compte
+users | liste les utilisateurs
+useradd paul | crée un utilisateur paul
+useradd marie | ajoute le compte marie
+userdel paul | supprime l'utilisateur paul
+passwd | je veux changer mon mot de passe
+session etat | ma session est protégée ?
+session verrouille | verrouille l'écran
+pwd | je suis dans quel dossier
+ls -l . | qu'est-ce qu'il y a ici
+ls -l . | liste les fichiers
+cd .. | remonte dans ..
+cat /etc/passwd | montre moi le fichier /etc/passwd
+find / notes | où est le fichier notes
+find / bouchaud.log | trouve moi bouchaud.log
+stat notes.txt | quelle est la taille de notes.txt
+mkdir projets | crée un dossier projets
+touch liste.txt | crée un fichier liste.txt
+nano notes.txt | je veux modifier notes.txt
+append liste.txt acheter du pain | ajoute "acheter du pain" dans liste.txt
+rm vieux.log | efface moi le fichier vieux.log
+! | supprime ce fichier
+rmdir projets | supprime le dossier projets
+mv a.txt vieux/ | déplace a.txt dans vieux/
+chown paul notes.txt | donne notes.txt à paul
+volume | le volume est à combien
+volume 30 | mets le son à 30
+volume muet | coupe le son
+volume son | remets le son
+history | qu'est-ce que j'ai tapé avant
+poweroff | éteins l'ordinateur
+reboot | redémarre la machine
+? | raconte moi une blague
+? | quelle est la capitale du japon
+? | combien font 12 fois 7
+? | j'aime les pizzas
+? | écris un poème sur la mer
+? | qui a gagné le match hier
+? | il fait beau aujourd'hui
+? | bonjour
+? | asdf qwer zxcv
+? | installe photoshop
+? | who is the president
+? | traduis cette phrase en anglais
+# Tournures relachees, fautes, telegraphique.
+ip | c koi mon ip
+ip | cest quoi mon ip
+ip | jai koi comme ip
+arp | table arpp
+arp | y a qui d'autre sur le réseau
+route | ma box c'est quelle adresse
+ping 8.8.8.8 | 8.8.8.8 ça répond ?
+ping 1.1.1.1 | j'arrive pas à aller sur internet
+free | ram libre ?
+df | jai encore de la place sur le disque
+kill 7 | bute le 7
+ps | keski tourne la
+date | tu as l'heure
+cat notes.txt | qu'y a-t-il d'écrit dans notes.txt
+rm brouillon.txt | je n'ai plus besoin de brouillon.txt, efface le
+rm /tmp/x.log | remove /tmp/x.log
+useradd theo | il me faut un compte pour theo
+volume 80 | son à 80
+uptime | ça fait longtemps que le pc est allumé ?
+services errors | y a un service qui déconne ?
+reboot | reboote
+poweroff | tu peux éteindre le pc maintenant
+# Pieges : proche d'une commande, mais ce n'en est pas une.
+? | supprime tous mes problèmes
+? | quelle est la version de la bible
+? | la mémoire des éléphants est bonne
+? | combien pèse un éléphant
+? | éteins la lumière du salon
+? | coupe le pain
+? | l'histoire de france
+? | arrête de me parler
+? | copie sur ton voisin
+? | crée une entreprise
+? | où est la gare
+? | le réseau de métro de paris
+? | je cherche un hôtel
+? | quel est ton nom
+? | mets la table
+? | ajoute du sel
+
+ip | file moi l'ip du poste
+ip | quel est l'adressage ip de l'ordi
+arp | sors la table arp
+arp | quelles adresses mac sont connues
+route | on sort par quelle passerelle
+ip dns | serveur de noms configuré ?
+ip dns 8.8.4.4 | bascule le dns sur 8.8.4.4
+dns wikipedia.org | wikipedia.org c'est quelle ip
+ping 192.168.1.50 | vérifie si 192.168.1.50 est vivant
+ping 1.1.1.1 | on a du réseau là ?
+wifi scan | quels réseaux sans fil je capte
+ps | quelles applis sont ouvertes
+kill 900 | stop le process 900
+free | la ram est pleine ?
+df | reste t'il assez d'espace de stockage
+cpuinfo | nombre de coeurs du processeur
+lsusb | ma clé usb est reconnue ?
+date | c'est quel jour aujourd'hui
+dmesg | ouvre les logs système
+whoami | c'est quoi mon login
+useradd karim | rajoute un utilisateur karim
+userdel karim | dégage le compte karim
+passwd | comment changer mon mot de passe
+cat /etc/hostname | sors moi le contenu de /etc/hostname
+find / facture | où ai-je mis le fichier facture
+mkdir sauvegardes | il me faut un dossier sauvegardes
+cp conf.ini conf.bak | fais une sauvegarde de conf.ini vers conf.bak
+mv rapport.txt final.txt | change le nom de rapport.txt en final.txt
+nano /etc/network.conf | je dois modifier la config /etc/network.conf
+volume 15 | descends le son à 15
+volume muet | silence s'il te plaît
+poweroff | arrête l'ordi
+reboot | relance l'ordi
+? | supprime cette idée de ta tête
+? | quel est le meilleur restaurant de lyon
+? | donne moi une recette de tarte
+? | qui a peint la joconde
+? | tu connais une bonne série
+? | change de sujet
+? | arrête tes bêtises

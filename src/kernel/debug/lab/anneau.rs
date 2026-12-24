@@ -105,6 +105,8 @@ struct Emplacement {
     args: [AtomicU64; 4],
 }
 
+const _: () = assert!(core::mem::size_of::<Emplacement>() == 64);
+
 impl Emplacement {
     const fn vide() -> Self {
         Self {
@@ -137,6 +139,9 @@ const fn depaquete(entete: u64) -> (u16, u16, u32) {
 /// L'anneau. `N` doit etre une puissance de deux.
 pub struct Anneau<const N: usize> {
     emplacements: [Emplacement; N],
+    /// Par emplacement, dernier numero abandonne faute de pouvoir le prendre. A
+    /// part : un emplacement tient dans une ligne de cache.
+    abandonnees: [AtomicU64; N],
     /// Prochain numero a distribuer. Commence a UN : zero est le « jamais
     /// servi » des emplacements, et une valeur ne peut pas signifier les deux.
     suivant: AtomicU64,
@@ -150,6 +155,7 @@ impl<const N: usize> Anneau<N> {
         assert!(N >= 2);
         Self {
             emplacements: [const { Emplacement::vide() }; N],
+            abandonnees: [const { AtomicU64::new(0) }; N],
             suivant: AtomicU64::new(1),
         }
     }
@@ -194,17 +200,58 @@ impl<const N: usize> Anneau<N> {
         event_id: u32,
         args: [u64; 4],
     ) -> u64 {
-        let seq = self.suivant.fetch_add(1, Ordering::Relaxed);
+        let seq = self.reserve();
+        if self.prend(seq) {
+            self.remplit(seq, t_ns, cpu, categorie, event_id, args);
+        }
+        seq
+    }
+
+    /// Reserve le prochain numero.
+    pub fn reserve(&self) -> u64 {
+        self.suivant.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Prend l'emplacement de `seq`. Faux : l'evenement est perdu, et compte.
+    ///
+    /// UN ECRIVAIN PEUT ETRE EN RETARD D'UN TOUR ENTIER : suspendu entre sa
+    /// reservation et son sceau pendant que les autres emettent N evenements.
+    /// S'il ecrivait quand meme, il effacerait un evenement plus recent, ou
+    /// melerait ses champs a ceux d'un autre, et le lecteur attendrait un sceau
+    /// qui ne viendra plus. Un seul ecrivain a la fois, et jamais en arriere.
+    /// On n'attend pas l'occupant : une sonde peut courir dans une IRQ.
+    pub fn prend(&self, seq: u64) -> bool {
         let e = &self.emplacements[(seq % N as u64) as usize];
+        let mut vue = e.estampille.load(Ordering::Acquire);
+        loop {
+            if vue > seq {
+                // Le tour suivant est deja passe : `plus_ancienne` me compte perdu.
+                return false;
+            }
+            if e.valide.load(Ordering::Acquire) != vue {
+                self.abandonnees[(seq % N as u64) as usize].fetch_max(seq, Ordering::AcqRel);
+                return false;
+            }
+            match e.estampille.compare_exchange(vue, seq, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => return true,
+                Err(neuve) => vue = neuve,
+            }
+        }
+    }
 
-        // 1. J'ANNONCE que cet emplacement m'appartient maintenant. Un lecteur
-        //    qui voit une estampille plus recente que son numero sait, des cet
-        //    instant, qu'il est arrive trop tard -- avant meme que le contenu
-        //    change sous lui.
-        e.estampille.store(seq, Ordering::Release);
-
-        // 2. Je remplis. `Relaxed` suffit : la publication se fait en 3, et
-        //    c'est elle que le lecteur acquiert.
+    /// Remplit et scelle l'emplacement que `prend` vient d'accorder.
+    pub fn remplit(
+        &self,
+        seq: u64,
+        t_ns: u64,
+        cpu: u16,
+        categorie: u16,
+        event_id: u32,
+        args: [u64; 4],
+    ) {
+        let e = &self.emplacements[(seq % N as u64) as usize];
+        // `Relaxed` suffit : la publication se fait au sceau, et c'est lui que
+        // le lecteur acquiert.
         e.t_ns.store(t_ns, Ordering::Relaxed);
         e.entete.store(empaquete(cpu, categorie, event_id), Ordering::Relaxed);
         e.args[0].store(args[0], Ordering::Relaxed);
@@ -212,10 +259,9 @@ impl<const N: usize> Anneau<N> {
         e.args[2].store(args[2], Ordering::Relaxed);
         e.args[3].store(args[3], Ordering::Relaxed);
 
-        // 3. JE PUBLIE. Tant que ce sceau n'est pas pose, aucun lecteur
-        //    n'accepte le contenu.
+        // JE PUBLIE. Tant que ce sceau n'est pas pose, aucun lecteur n'accepte
+        // le contenu.
         e.valide.store(seq, Ordering::Release);
-        seq
     }
 
     /// Lit l'evenement numero `seq`.
@@ -229,7 +275,7 @@ impl<const N: usize> Anneau<N> {
         let e = &self.emplacements[(seq % N as u64) as usize];
 
         let estampille = e.estampille.load(Ordering::Acquire);
-        if estampille > seq {
+        if estampille > seq || self.abandonnees[(seq % N as u64) as usize].load(Ordering::Acquire) >= seq {
             return Lecture::Ecrasee;
         }
         if estampille < seq || e.valide.load(Ordering::Acquire) != seq {
@@ -282,6 +328,11 @@ impl<const N: usize> Anneau<N> {
     pub fn recale(&self, curseur: u64) -> (u64, u64) {
         let plus_ancienne = self.plus_ancienne();
         if curseur >= plus_ancienne {
+            // Abandonne sans etre ecrase : une perte d'un seul evenement. `>=` et
+            // non `==` : la marque a pu avancer d'un tour depuis la borne lue.
+            if self.abandonnees[(curseur % N as u64) as usize].load(Ordering::Acquire) >= curseur {
+                return (curseur + 1, 1);
+            }
             return (curseur, 0);
         }
         (plus_ancienne, plus_ancienne - curseur)

@@ -25,16 +25,31 @@ pub fn zone_disponible() -> bool {
 pub const REFUS_MONTAGE_INCOMPLET: i64 = -3;
 
 pub fn synchronise() -> i64 {
+    transaction(None).unwrap_or(0)
+}
+
+/// La meme, sauf si une autre transaction a deja rendu `generation` durable
+/// pendant l'attente du verrou : `None`, rien n'est ecrit.
+pub fn synchronise_si_en_retard(generation: u64) -> Option<i64> {
+    transaction(Some(generation))
+}
+
+fn transaction(en_retard_de: Option<u64>) -> Option<i64> {
     if montage_refuse() {
         if !REFUS_SIGNALE.swap(true, Ordering::Relaxed) {
             crate::serial_println!(
                 "BOUCHAUD_PERSIST_SYNC_REFUSE raison=montage_incomplet consequence=disque_preserve");
         }
-        return REFUS_MONTAGE_INCOMPLET;
+        return Some(REFUS_MONTAGE_INCOMPLET);
     }
     TX_CALLS.fetch_add(1, Ordering::Relaxed);
     let total_start = crate::kernel::timer::monotonic_ns();
     let _transaction = TRANSACTION.lock();
+    if en_retard_de.is_some_and(|g| crate::fs::ecriture_differee::ecrite() >= g) {
+        return None;
+    }
+    // Lue avant la copie : une modification plus tardive restera a ecrire.
+    let generation = crate::fs::ecriture_differee::generation();
     // P13_FSYNC_PHASE_V6: wait for transaction ownership.
     let lock_ns = crate::kernel::timer::monotonic_ns().saturating_sub(total_start);
     TX_LOCK_WAIT_NS.fetch_add(lock_ns, Ordering::Relaxed);
@@ -47,7 +62,11 @@ pub fn synchronise() -> i64 {
     let io_avant = TX_IO_NS.load(Ordering::Relaxed);
     let barrier_avant = TX_BARRIER_NS.load(Ordering::Relaxed);
 
-    let result = synchronise_snapshot(snapshot);
+    // Refuse avant toute ecriture : le disque et ce qu'on en sait sont intacts.
+    let result = snapshot.map_or_else(|refus| refus, synchronise_snapshot);
+    if result >= 0 {
+        crate::fs::ecriture_differee::note_ecrite(generation);
+    }
     let fin_ns = crate::kernel::timer::monotonic_ns();
     let elapsed_ns = fin_ns.saturating_sub(total_start);
     let io_ns = TX_IO_NS.load(Ordering::Relaxed).saturating_sub(io_avant);
@@ -71,5 +90,5 @@ pub fn synchronise() -> i64 {
             );
         }
     }
-    result
+    Some(result)
 }

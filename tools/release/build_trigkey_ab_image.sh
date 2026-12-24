@@ -141,6 +141,17 @@ for slot in a b; do
 done
 "$BUILDER" --charge-installation "$OUT/kernel-slot.elf" "$OUT/recovery"
 
+# BOUCHAUD_DISQUE_D_ABORD_V1 : le chargeur de chaque slot est enveloppe par
+# l'etage qui garde la priorite du disque interne sur une cle branchee.
+cp "$OUT/slot-a/bootx64.efi" "$OUT/chargeur.efi"
+BOUCHAUD_SUITE="$OUT/chargeur.efi" cargo +"$TOOLCHAIN" build --release \
+  --manifest-path tools/reference/uefi-preboot-probe/Cargo.toml \
+  --target x86_64-unknown-uefi --features etage-disque --bin bouchaud-etage-disque \
+  --target-dir "$WORK/etage"
+for slot in slot-a slot-b recovery; do
+  cp "$WORK/etage/x86_64-unknown-uefi/release/bouchaud-etage-disque.efi" "$OUT/$slot/bootx64.efi"
+done
+
 # BOUCHAUD_LIVRAISON_V1 : le ramdisk de chaque slot est le SYSTEME COMPLET
 # (tools/release/assemble_systeme.sh) : services, compositeur, DOOM, Ladybird
 # (si BO_NATIF_LADYBIRD designe l'artefact natif), /etc/bouchaud (version, OTA

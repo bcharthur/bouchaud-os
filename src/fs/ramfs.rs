@@ -380,7 +380,7 @@ impl FileSystem {
             let f = self.touch_at(apps, "files.bapp").unwrap_or(0);
             self.write_node(f, "name=Fichiers\nexec=files\ntype=gui\npermission=normal");
             let b = self.touch_at(apps, "browser.bapp").unwrap_or(0);
-            self.write_node(b, "name=Ladybird\nexec=browser\ntype=gui\npermission=normal");
+            self.write_node(b, "name=Nautile\nexec=browser\ntype=gui\npermission=normal");
             let s = self.touch_at(apps, "sysinfo.bapp").unwrap_or(0);
             self.write_node(
                 s,
@@ -542,7 +542,7 @@ impl FileSystem {
         match self.racine_durable(idx) {
             Some(Durable::Persist) => crate::fs::ecriture_differee::note_modification(),
             Some(Durable::Atelier) => crate::fs::atelier::note_modification(),
-            None => {}
+            None => crate::fs::cle_usb::note_modification(self, idx),
         }
     }
 
