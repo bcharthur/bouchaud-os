@@ -136,13 +136,21 @@ def regle_table_complete(decodage, fautes):
             fautes.append(
                 "hid/decodage.rs : l'usage %s (%s) n'est plus traduit." % (usage, quoi)
             )
-    # Les touches qui demandent une SEQUENCE ne doivent pas etre traduites par
-    # un code unique : ce serait faux, et faux en silence.
-    for usage in ("0x46", "0x48"):
-        if re.search(r"\b%s\s*=>" % usage, bloc):
+    # Impression ecran et Pause : sur un fil PS/2, des SEQUENCES. Ces codes
+    # n'y retournent pas, seul `clavier_decodeur.rs` les lit : chacune a le
+    # sien, distinct de « * » (0x37) et d'Arret defil (0x46), et le decodeur
+    # doit reconnaitre exactement celui-la.
+    decodeur = (RACINE / "src/drivers/input/clavier_decodeur.rs").read_text(encoding="utf-8")
+    for usage, code, touche in (("0x46", "0x37", "Impression"), ("0x48", "0x46", "Pause")):
+        if not re.search(r"\b%s\s*=>\s*\(%s, true\)" % (usage, code), bloc):
             fautes.append(
-                "hid/decodage.rs : l'usage %s demande une SEQUENCE de codes ; "
-                "le traduire par un seul est faux." % usage
+                "hid/decodage.rs : l'usage %s doit rendre (%s, true), le code "
+                "de Key::%s dans le decodeur." % (usage, code, touche)
+            )
+        if not re.search(r"\b%s => \(Key::%s, 0\)" % (code, touche), decodeur):
+            fautes.append(
+                "clavier_decodeur.rs : le code etendu %s ne rend plus Key::%s ; "
+                "la touche serait muette, ou une autre." % (code, touche)
             )
     modificateurs = corps(decodage, "pub fn modificateur_ps2(")
     if modificateurs is None:
