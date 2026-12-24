@@ -1283,7 +1283,7 @@ jobs:
   e2e-parcours:
     name: ladybird / e2e parcours (${{ matrix.accel }} SMP4, diagnostic)
     needs: [dedoublonne, artefact, bios-ladybird]
-    if: ${{ !cancelled() && needs.dedoublonne.outputs.reutilise != 'true' && needs.artefact.result == 'success' && needs.bios-ladybird.result == 'success' }}
+    if: ${{ !cancelled() && needs.dedoublonne.outputs.reutilise != 'true' && needs.artefact.result == 'success' && needs.bios-ladybird.result == 'success' && github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -1501,7 +1501,7 @@ jobs:
     # `build` et `reutilise` sont exclusifs : l'un est TOUJOURS saute. Sans
     # condition explicite, le success() implicite de GitHub porte sur tous les
     # ancetres et saute ce job (run 40554668634 : 15 jobs sautes).
-    if: ${{ !cancelled() && needs.dedoublonne.outputs.reutilise != 'true' && needs.artefact.result == 'success' && needs.bios-ladybird.result == 'success' }}
+    if: ${{ !cancelled() && needs.dedoublonne.outputs.reutilise != 'true' && needs.artefact.result == 'success' && needs.bios-ladybird.result == 'success' && github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -1563,7 +1563,7 @@ jobs:
     # `build` et `reutilise` sont exclusifs : l'un est TOUJOURS saute. Sans
     # condition explicite, le success() implicite de GitHub porte sur tous les
     # ancetres et saute ce job (run 40554668634 : 15 jobs sautes).
-    if: ${{ !cancelled() && needs.dedoublonne.outputs.reutilise != 'true' && needs.artefact.result == 'success' && needs.bios-ladybird.result == 'success' }}
+    if: ${{ !cancelled() && needs.dedoublonne.outputs.reutilise != 'true' && needs.artefact.result == 'success' && needs.bios-ladybird.result == 'success' && github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -1630,7 +1630,7 @@ jobs:
   perf-surface:
     name: ladybird / perf ${{ matrix.bras }} #${{ matrix.essai }}
     needs: [dedoublonne, artefact]
-    if: ${{ !cancelled() && needs.dedoublonne.outputs.reutilise != 'true' && needs.artefact.result == 'success' }}
+    if: ${{ !cancelled() && needs.dedoublonne.outputs.reutilise != 'true' && needs.artefact.result == 'success' && github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:

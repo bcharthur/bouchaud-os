@@ -16,6 +16,7 @@ CLE = '    ("release-test", "' + "c" * 64 + '"),\n'
 
 def verts(sha=SHA):
     return [{"name": n, "head_sha": sha, "status": "completed", "conclusion": "success",
+             "head_branch": f"ci-fabric/FULL/{sha}/main" if n == "Bouchaud CI" else "main",
              "run_number": 10, "run_attempt": 1} for n in gr.QUALIFICATION_REQUISE]
 
 
@@ -49,6 +50,10 @@ class GardeTests(unittest.TestCase):
     def test_qualification_exigee_sur_le_sha_exact(self):
         self.refuse("qualification_absente", runs=verts("d" * 40))
         self.refuse("qualification_absente", runs=verts()[1:])
+        # Un « Bouchaud CI » vert de PR ou de main n'est pas la campagne FULL.
+        r = verts()
+        next(x for x in r if x["name"] == "Bouchaud CI")["head_branch"] = "main"
+        self.refuse("qualification_absente workflow='Bouchaud CI'", runs=r)
         r = verts(); r[0]["conclusion"] = "failure"
         self.refuse("qualification_non_verte", runs=r)
         r = verts(); r[0]["conclusion"] = "cancelled"
