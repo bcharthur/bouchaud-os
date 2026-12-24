@@ -17,7 +17,8 @@ Une anomalie dont la cause n'est pas prouvée reste ici avec sa signature, même
 | Réglages | Plusieurs pages sont en lecture seule. |
 | Terminal | Ne lance pas de programme externe en attendant sa fin depuis le bureau. |
 | Navigateur | Pages lourdes : rendus de 60 à 90 ms sur YouTube, creux d'environ 3 s à l'entrée en plein écran. TF1 et SoundCloud ne lisent pas. |
-| Matériel | Pas de capteurs ni de gestion d'énergie. |
+| Matériel | Températures, fréquences et puissance lues sur AMD Cezanne seulement, jamais comparées à un autre outil sur la même machine. Pas de ventilateur, pas de gestion d'énergie. |
+| Fond d'écran | Effets automatiques : les nuages s'arrêtent près des objets, un ciel très encombré reste donc presque fixe. Scènes du Workshop et GIF non éprouvés avec les effets. Endurance de plusieurs heures avec les effets : `NOT_RUN`. |
 | Stockage | Pas de système de fichiers disque généraliste ; `/persist` tient en zones. |
 
 ## Anomalies ouvertes, cause non prouvée
@@ -34,6 +35,7 @@ Une anomalie dont la cause n'est pas prouvée reste ici avec sa signature, même
 | Battements manqués pendant une mise à jour (#303) | `updated_battements_manques` | 12/11 |
 | Onglet resté ouvert | `PROCESS_SWAPS_PREUVE ECHEC`, `closed=79/80` : `on_close` n'atteint pas le navigateur. | 17/11 |
 | Réseau utilisateur QEMU | l'invité n'arrive plus à joindre l'hôte (`partie_5_non_reprise`, `code=28`). | novembre |
+| Banc NVMe, scénario `quarantaine` | quatre `NVME_IO_DELAI` ensemble au lieu d'un, puis `NVME_HORS_SERVICE delais_consecutifs=2`. Le banc ne retient qu'une lecture ; cause non prouvée (hôte ou serveur NBD). | #555, 24/12 |
 | Banc de coupure (#288) | faux `INVENTION` possible, 1 sur environ 180 coupures. | novembre |
 | `python -c` | `raise SystemExit(42)` rend `statut=0` au shell. | novembre |
 

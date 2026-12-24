@@ -18,30 +18,48 @@ Bouchaud OS démarre avec son propre noyau Rust, son ordonnanceur et ses pilotes
 
 [État détaillé](docs/current/STATUS_CURRENT.md) · [Ce qui manque](docs/current/KNOWN_LIMITATIONS.md) · [Feuille de route](docs/current/ROADMAP_CURRENT.md)
 
+<div align="center">
+<img src="docs/current/captures/2026-12-24/bureau.webp" alt="Le bureau de Bouchaud OS">
+</div>
+
+## Un fond d'écran vivant
+
+<div align="center">
+<img src="docs/current/captures/2026-12-24/fond-vivant.webp" alt="L'eau ondule et les nuages glissent sur une photo fixe">
+</div>
+
+Ceci est une **photo fixe**, animée automatiquement : un petit réseau de neurones, calculé sur la machine, y trouve l'eau, le ciel, le feuillage et le soleil, et la carte graphique les anime à 100 images par seconde.
+
+<sub>Extrait de six secondes, calculé sur PC par le même programme et ralenti à 25 images/s pour le web. Photo : NASA/Troy Cryder. La NASA n'est pas associée à ce projet.</sub>
+
 ## À quoi ça ressemble
 
-> Captures des 22 et 24 décembre 2026, prises sur le Trigkey en 1920×1080, sans retouche.
+Captures du 24 décembre 2026, prises sur le Trigkey en 1920×1080, sans retouche (images `80964ef25808` et `deebd1937f71`).
 
 <table>
 <tr>
-<td width="50%"><img src="docs/current/captures/2026-12-22/bureau.png" alt="Bureau avec horloge, calendrier, fuseaux et dock"><br><sub><b>Bureau</b> : widgets et dock.</sub></td>
-<td width="50%"><img src="docs/current/captures/2026-12-22/lanceur.png" alt="Lanceur d'applications"><br><sub><b>Lanceur</b> : toutes les applications.</sub></td>
+<td width="50%"><img src="docs/current/captures/2026-12-24/activite.webp" alt="Activité"><br><sub><b>Activité</b> : processeur, carte graphique, puissance, températures.</sub></td>
+<td width="50%"><img src="docs/current/captures/2026-12-24/osi.webp" alt="Tableau OSI"><br><sub><b>Tableau OSI</b> : le système couche par couche, en direct.</sub></td>
 </tr>
 <tr>
-<td><img src="docs/current/captures/2026-12-22/rustrover.png" alt="RustRover ouvert sur le dépôt bouchaud-os"><br><sub><b>RustRover</b> : le projet Bouchaud OS, ouvert sur la machine.</sub></td>
-<td><img src="docs/current/captures/2026-12-22/youtube.png" alt="YouTube dans Nautile"><br><sub><b>Nautile</b> : YouTube, écran à 100 Hz.</sub></td>
+<td width="50%"><img src="docs/current/captures/2026-12-24/fonds.webp" alt="Fonds d'écran"><br><sub><b>Fonds d'écran</b> : images, vidéos et effets réglables.</sub></td>
+<td width="50%"><img src="docs/current/captures/2026-12-24/lanceur.webp" alt="Lanceur"><br><sub><b>Lanceur</b> : toutes les applications.</sub></td>
 </tr>
 <tr>
-<td><img src="docs/current/captures/2026-12-22/moniteur.png" alt="Moniteur système"><br><sub><b>Moniteur système</b> : 16 cœurs, mémoire, stockage, réseau.</sub></td>
-<td><img src="docs/current/captures/2026-12-22/fichiers.png" alt="Explorateur de fichiers"><br><sub><b>Fichiers</b> : copier, coller, renommer, corbeille.</sub></td>
+<td width="50%"><img src="docs/current/captures/2026-12-24/nautile.webp" alt="Nautile"><br><sub><b>Nautile</b> : le navigateur, ici sur Wikipédia.</sub></td>
+<td width="50%"><img src="docs/current/captures/2026-12-24/fichiers.webp" alt="Fichiers"><br><sub><b>Fichiers</b> : copier, coller, renommer, corbeille.</sub></td>
 </tr>
 <tr>
-<td><img src="docs/current/captures/2026-12-24/nautile.png" alt="Accueil du navigateur Nautile"><br><sub><b>Nautile</b> : l'accueil du navigateur.</sub></td>
-<td><img src="docs/current/captures/2026-12-24/usb.png" alt="Gestionnaire des périphériques USB"><br><sub><b>Périphériques USB</b> : les ports, ce qui est branché, les clés.</sub></td>
+<td width="50%"><img src="docs/current/captures/2026-12-24/terminal.webp" alt="Terminal"><br><sub><b>Terminal</b> : il comprend aussi le français.</sub></td>
+<td width="50%"><img src="docs/current/captures/2026-12-24/logiciels.webp" alt="Logiciels"><br><sub><b>Logiciels</b> : installer et ouvrir des programmes Linux et Windows.</sub></td>
 </tr>
 <tr>
-<td><img src="docs/current/captures/2026-12-22/osi.png" alt="Tableau OSI"><br><sub><b>Tableau OSI</b> : le système couche par couche, en direct.</sub></td>
-<td><img src="docs/current/captures/2026-12-22/doom.png" alt="DOOM avec les niveaux Freedoom"><br><sub><b>DOOM</b> : avec les niveaux libres Freedoom.</sub></td>
+<td width="50%"><img src="docs/current/captures/2026-12-24/usb.webp" alt="Périphériques USB"><br><sub><b>Périphériques USB</b> : les ports, ce qui est branché, les clés.</sub></td>
+<td width="50%"><img src="docs/current/captures/2026-12-24/reglages.webp" alt="Réglages"><br><sub><b>Réglages</b> : version, santé, écran, son, réseau.</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/current/captures/2026-12-24/rustrover.webp" alt="RustRover"><br><sub><b>RustRover</b> : le projet Bouchaud OS, ouvert sur la machine.</sub></td>
+<td width="50%"><img src="docs/current/captures/2026-12-24/doom.webp" alt="DOOM"><br><sub><b>DOOM</b> : avec les niveaux libres Freedoom.</sub></td>
 </tr>
 </table>
 
@@ -50,21 +68,25 @@ Bouchaud OS démarre avec son propre noyau Rust, son ordonnanceur et ses pilotes
 | Fonction | État | Vérifié sur |
 |---|---|---|
 | Démarrage sur SSD, mise à jour A/B à distance | ✅ | Machine réelle |
-| Clés USB : branchement annoncé, ouvrir, écrire, éjecter, formater | ✅ FAT32 | Machine réelle |
+| Installation depuis une clé USB | ✅ | Machine réelle ; rejouée sous émulateur |
 | Retour arrière après une mise à jour cassée | ⚠️ pas rejoué sur SSD | Émulateur |
 | Bureau, fenêtres, dock, clavier, souris | ✅ | Machine réelle |
+| Fond d'écran animé dès la première image, effets automatiques | ✅ 100 images/s | Machine réelle |
+| Mesures : températures, fréquences, puissance, carte graphique | ✅ AMD Cezanne seulement | Machine réelle |
+| Les mêmes mesures en JSON (`/proc/bouchaud/metrics.json`), pour un outil ou une IA | ✅ | Machine réelle |
+| Clés USB : branchement annoncé, ouvrir, écrire, éjecter, formater | ✅ FAT32 | Machine réelle |
 | Notes, Fichiers, Terminal qui comprend le français | ✅ | Machine réelle |
 | Applications Linux et Windows téléchargées | ⚠️ selon l'application | Machine réelle |
 | RustRover, terminal, `cargo check` sur 16 cœurs | ✅ image de laboratoire | Machine réelle |
 | Ethernet, HTTPS, navigateur Nautile (moteur Ladybird) | ✅ | Machine réelle |
+| Vidéo YouTube | ✅ 60 à 78 images/s | Machine réelle |
 | Wi-Fi WPA2 | ⚠️ connexion prouvée depuis le laboratoire, pas encore depuis les Réglages | Machine réelle |
 | Bluetooth | ⚠️ recherche seule, pas d'appairage | Machine réelle |
-| Vidéo YouTube | ✅ 60 à 78 images/s | Machine réelle |
 | Son | ⚠️ entendu sur la prise jack, pas en HDMI | Machine réelle |
 | Écran en 1080p à 100 Hz natifs | ✅ automatique au démarrage | Machine réelle |
 | Copies du bureau par le GPU AMD | ✅ automatiques si l'image contient le microcode AMD, sinon par le processeur | Machine réelle |
 | 3D OpenGL par le GPU AMD, en fenêtre | ⚠️ endurance non jouée, pas de Vulkan | Machine réelle |
-| Capteurs, gestion d'énergie | ❌ | — |
+| Gestion d'énergie, veille | ❌ | — |
 
 ## Construire et démarrer
 
@@ -107,6 +129,8 @@ Le code de Bouchaud OS est publié sous **double licence MIT ou Apache-2.0**, au
 - **Ladybird** (BSD 2-Clause), épinglé et patché, ainsi que ses dépendances (ICU, OpenSSL, Skia, HarfBuzz, FreeType…) : voir [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) et [`THIRD_PARTY_LICENSES/`](THIRD_PARTY_LICENSES/).
 - **DOOM**, **frame-rust** (GPL-3.0, fond du bureau) et **VirtualGL** (wxWindows, image de laboratoire) : programmes séparés du noyau. Ce que la diffusion d'une image oblige à fournir est listé dans [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 - **Crates Rust** du noyau (fontdue, smoltcp, wasmi, hashbrown, x86_64…) : licences permissives, recensées dans les notices.
+- **Modèle de vision des fonds d'écran** : EfficientViT-Seg B1 (Apache-2.0).
+- **Photo des captures** : « Turn Basin and VAB at sunset », KSC-2010-5144, NASA/Troy Cryder.
 - **Polices DejaVu** : licence Bitstream Vera / DejaVu.
 - **Atelier** :
   - icônes [Lucide](https://lucide.dev) (ISC) ;

@@ -1,6 +1,6 @@
 # État au 24 décembre 2026
 
-`main` : `f7da3164` (#550). Le Trigkey tourne sur `e9cb63cf2f4f`, dont l'arbre est identique ; santé confirmée. Un résultat vaut pour le SHA cité, pas pour les suivants.
+Le Trigkey tourne sur `deebd1937f71`, assemblage des PR #555, #556 et #557 ; santé confirmée. Un résultat vaut pour le SHA cité, pas pour les suivants.
 
 ## Prouvé sur la machine réelle
 
@@ -9,7 +9,10 @@
 | Installation sur SSD, démarrage sans clé, mise à jour A/B dans les deux sens | jusqu'à `e9cb63cf2f4f` |
 | Clé USB démarrable branchée : la machine démarre quand même du SSD | `aa236616918e` |
 | Clé USB reconnue, nommée, annoncée, formatée, écrite, éjectée, relue | `aa236616918e`, `245a37e72f7c` |
-| Bureau, Fichiers, Notes, Terminal, Nautile, Périphériques USB | `e9cb63cf2f4f` |
+| Bureau, Fichiers, Terminal, Nautile, Périphériques USB, Logiciels, RustRover, DOOM, Réglages ouverts un par un | `deebd1937f71` |
+| Fond animé dès la première image visible | #554 |
+| Effets automatiques du fond : 100 images/s, 2,1 ms par image en moyenne | `80964ef25808` |
+| Mesures de la carte graphique et de la puce : Activité, Tableau OSI, `metrics.json` | `deebd1937f71` ; JSON : `7d00be524630` |
 | OpenGL par la carte AMD, en fenêtre | `91e10055be53` (#534) |
 | Isolement GPU entre applications, 8 abus sur 8 refusés | `5bef0a19` |
 | Endurance de 4 h au repos | `017bd4f2b11d` |
