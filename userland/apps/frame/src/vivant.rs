@@ -97,6 +97,36 @@ fn epouse(carte: &[f32], guide: &[f32], mg: &[f32], vg: &[f32]) -> Vec<f32> {
     (0..ML * MH).map(|i| { let v = ((a[i] * guide[i] + b[i] - 0.30) / 0.45).clamp(0.0, 1.0); v * v * (3.0 - 2.0 * v) }).collect()
 }
 
+/// Extremum sur un carre de rayon `r` : `f` est `f32::max` ou `f32::min`.
+fn extremum(v: &[f32], r: usize, f: fn(f32, f32) -> f32) -> Vec<f32> {
+    let passe = |v: &[f32], pas: usize, place: fn(usize) -> usize, bord: usize| -> Vec<f32> {
+        (0..v.len()).map(|i| {
+            let p = place(i);
+            (i - p.min(r) * pas..=i + r.min(bord - 1 - p) * pas).step_by(pas).map(|j| v[j]).fold(v[i], f)
+        }).collect()
+    };
+    passe(&passe(v, 1, |i| i % ML, ML), ML, |i| i / ML, MH)
+}
+
+/// Le ciel qui peut glisser : il ralentit jusqu'a s'arreter en approchant de ce qui
+/// n'est pas lui, sinon les arbres et les mats se dedoublent. Le modele voit trop
+/// gros pour un mat : on le reconnait a ce qu'il est sombre, net et etroit.
+fn glisse(ciel: &[f32], guide: &[f32], creux: &[f32]) -> Vec<f32> {
+    // Un quart de plus que la course de `vivant.wgsl` (0,017 de la largeur).
+    const COURSE: f32 = 11.0;
+    let ferme = extremum(&extremum(guide, 7, f32::max), 7, f32::min);
+    let mut loin: Vec<f32> = (0..ML * MH).map(|i| if ciel[i] < 0.5 || (ferme[i] - creux[i]) > 0.20 * ferme[i] + 0.02 { 0.0 } else { COURSE }).collect();
+    for i in 0..ML * MH {
+        if i % ML > 0 { loin[i] = loin[i].min(loin[i - 1] + 1.0); }
+        if i >= ML { loin[i] = loin[i].min(loin[i - ML] + 1.0); }
+    }
+    for i in (0..ML * MH).rev() {
+        if i % ML + 1 < ML { loin[i] = loin[i].min(loin[i + 1] + 1.0); }
+        if i + ML < ML * MH { loin[i] = loin[i].min(loin[i + ML] + 1.0); }
+    }
+    loin.iter().zip(ciel).map(|(d, c)| { let v = ((d - 1.0) / (COURSE - 1.0)).clamp(0.0, 1.0); c * v * v * (3.0 - 2.0 * v) }).collect()
+}
+
 fn comprend(vision: &Vision, bgrx: &[u8], l: usize, h: usize) -> Regard {
     let familles = vision.regarde(&reduit(bgrx, l, h, voit::LARGEUR, voit::HAUTEUR));
     let petite = reduit(bgrx, l, h, ML, MH);
@@ -105,6 +135,19 @@ fn comprend(vision: &Vision, bgrx: &[u8], l: usize, h: usize) -> Regard {
     let carres: Vec<f32> = guide.iter().map(|g| g * g).collect();
     let vg: Vec<f32> = moyenne(&carres, 9).iter().zip(&mg).map(|(a, m)| (a - m * m).max(0.0)).collect();
     let [eau, chute, ciel, feuilles, sol, objets] = familles.map(|f| epouse(&f, &guide, &mg, &vg));
+
+    // Le plus sombre de chaque case : un mat plus fin qu'elle y reste entier.
+    let creux: Vec<f32> = (0..ML * MH).map(|i| {
+        let (x, y) = (i % ML, i / ML);
+        let mut m = 255.0f32;
+        for v in y * h / MH..((y + 1) * h / MH).max(y * h / MH + 1).min(h) {
+            for p in bgrx[(v * l + x * l / ML) * 4..(v * l + ((x + 1) * l / ML).max(x * l / ML + 1).min(l)) * 4].as_chunks::<4>().0 {
+                m = m.min(0.2126 * f32::from(p[2]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[0]));
+            }
+        }
+        m / 255.0
+    }).collect();
+    let glisse = glisse(&ciel, &guide, &creux);
 
     // L'horizon : le haut de l'eau, sinon du sol, sans les quelques points egares.
     let haut = |m: &[f32]| {
@@ -143,7 +186,7 @@ fn comprend(vision: &Vision, bgrx: &[u8], l: usize, h: usize) -> Regard {
 
     let o = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
     Regard {
-        lieux: (0..ML * MH).flat_map(|i| [o(eau[i]), o(chute[i]), o(ciel[i]), o(feuilles[i])]).collect(),
+        lieux: (0..ML * MH).flat_map(|i| [o(eau[i]), o(chute[i]), o(glisse[i]), o(feuilles[i])]).collect(),
         relief: (0..ML * MH).flat_map(|i| [o(sol[i]), o(objets[i]), o(pres[i]), 0]).collect(),
         horizon, soleil, eclat, ciel: couleur.map(|c| c / n),
     }
