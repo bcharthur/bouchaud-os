@@ -1180,6 +1180,54 @@
       "hauteur": 104,
       "alpha": true,
       "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/fonds-18.png": {
+      "sha256": "17736feff66b3b1c0d08b420c8eb310aa45956118d7764ccb6740ee0e5ff536c",
+      "octets": 751,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/fonds-48.png": {
+      "sha256": "44b363eb7b94c689704630b873f67072cfd9223936f7e41d5210b0d76d82ef0e",
+      "octets": 2265,
+      "largeur": 48,
+      "hauteur": 48,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/fonds-56.png": {
+      "sha256": "a8f327f3f519be20b420af3b3d494396b44e40e5035ac759574392bc3bc02ef6",
+      "octets": 2796,
+      "largeur": 56,
+      "hauteur": 56,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/fonds-64.png": {
+      "sha256": "9e0a7cb09c2b4d47b4513bff551a4855d78008a3d0c8b9f2b5e0db09a5f17227",
+      "octets": 3189,
+      "largeur": 64,
+      "hauteur": 64,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/fonds-72.png": {
+      "sha256": "4c9bdadaf75508c297081359e46fdd4a20859ed8b39a7fcbe5bfdae8c5bb4997",
+      "octets": 3622,
+      "largeur": 72,
+      "hauteur": 72,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/fonds-104.png": {
+      "sha256": "929949b8dceddcafe79ee6dc893d056a26234f081c96b13cc545ffe6840b2c26",
+      "octets": 5505,
+      "largeur": 104,
+      "hauteur": 104,
+      "alpha": true,
+      "licence": "icones-bouchaud"
     }
   }
 }

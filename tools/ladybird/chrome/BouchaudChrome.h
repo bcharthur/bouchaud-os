@@ -782,6 +782,9 @@ struct State {
     bool plein_ecran { false };
     /// Le bureau a accorde l'ecran : un `Configure` plus petit y met fin.
     bool plein_ecran_accorde { false };
+    /// BOUCHAUD_FENETRE_APPLICATION_V1 : la fenetre d'une application du systeme
+    /// (`BO_APPLICATION`) ; ni barre, ni onglets, ni raccourcis du navigateur.
+    bool application { false };
     int avis_plein_ecran_tics { 0 };
     /// L'ecran a change de frequence (hertz) : la page doit suivre.
     Function<void(double)> on_frequence;
@@ -2764,7 +2767,7 @@ inline bool compose_chargement_seul()
 inline void pose_plein_ecran(bool actif)
 {
     auto& s = state();
-    if (s.plein_ecran == actif)
+    if (s.application || s.plein_ecran == actif)
         return;
     s.plein_ecran = actif;
     s.plein_ecran_accorde = false;
@@ -4220,6 +4223,8 @@ inline void focus_address_bar()
 inline bool raccourci_navigateur(u32 code, u32 code_point, u32 modifiers, bool appui)
 {
     auto& s = state();
+    if (s.application)
+        return false;
 
     auto const ctrl = (modifiers & Modificateur::Ctrl) != 0;
     auto const alt = (modifiers & Modificateur::Alt) != 0;
@@ -4610,7 +4615,7 @@ inline void handle_key(u32 code, u32 code_point, u32 modifiers, u32 pressed)
     case ToucheEchap:
         // Echap rend l'ecran, toujours : la page ne le voit pas et ne peut
         // donc pas l'empecher.
-        if (s.plein_ecran) {
+        if (s.plein_ecran && !s.application) {
             if (appui && s.on_quitte_plein_ecran)
                 s.on_quitte_plein_ecran();
             break;
@@ -4691,7 +4696,7 @@ inline void handle_message(u16 kind, u8 const* payload, u32 size)
                 auto const retrecit = width < s.surface_width || height < s.surface_height;
                 s.surface_width = width;
                 s.surface_height = height;
-                if (s.plein_ecran) {
+                if (s.plein_ecran && !s.application) {
                     // Le bureau a repris l'ecran (agrandir, ancrer, reduire).
                     if (s.plein_ecran_accorde && retrecit && s.on_quitte_plein_ecran)
                         s.on_quitte_plein_ecran();
@@ -4912,6 +4917,8 @@ inline void initialize_from_environment()
     auto* gui = getenv("BO_GUI_FD");
     auto* surface = getenv("BO_SURFACE_FD");
     s.gui_fd = gui ? atoi(gui) : -1;
+    s.application = getenv("BO_APPLICATION") != nullptr;
+    s.plein_ecran = s.application;
     s.surface_fd = surface ? atoi(surface) : -1;
     // `BO_SURFACE_*` decrit l'ALLOCATION : c'est ce que le client projette.
     // La zone utile, elle, arrive par le premier `Configure`, que le

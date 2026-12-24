@@ -12,8 +12,10 @@ use super::echelle::mix;
 pub const PROGRAMME: &str = "/bin/fond-frame";
 /// Images de passage de la soie a la scene.
 const FONDU: u32 = 64;
-/// Sans image si longtemps apres une demande, le programme est perdu.
-const MUET_MS: u64 = 5_000;
+/// Sans image si longtemps apres une demande, le programme est perdu. Une image
+/// fixe ne donne signe de vie que toutes les dix secondes ; un grand fond met
+/// quelques secondes a se charger, l'ancien restant affiche.
+const MUET_MS: u64 = 30_000;
 const ESSAIS: u32 = 3;
 
 struct Source {
@@ -47,6 +49,8 @@ pub fn tour(maintenant_ms: u64, (l, h): (usize, usize), voulue: bool) -> bool {
     // SAFETY : comme `source`.
     let (essais, quand) = unsafe { &mut *core::ptr::addr_of_mut!(RELANCE) };
     if let Some(s) = source() {
+        // Dix minutes sans chute : une chute a venir aura droit a ses essais.
+        if maintenant_ms.saturating_sub(*quand) > 600_000 { *essais = 0; }
         s.prete |= s.client.pompe();
         if s.prete { s.demande_ms = None; }
         let muet = s.demande_ms.is_some_and(|d| maintenant_ms.saturating_sub(d) > MUET_MS);
@@ -66,6 +70,7 @@ pub fn tour(maintenant_ms: u64, (l, h): (usize, usize), voulue: bool) -> bool {
         return false;
     }
     *essais += 1;
+    *quand = maintenant_ms;
     let zone = (l, h + h.div_ceil(16));
     match Client::lance_avec(PROGRAMME, "Fond", 0, zone, zone,
         &[format!("BO_FOND_HAUTEUR={h}"), format!("BO_FOND_GRAINE={}", super::fond::graine())]) {
