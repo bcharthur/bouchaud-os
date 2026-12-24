@@ -48,7 +48,7 @@ Sur `0d1be736`, les huit contrôles portent sur le SHA démarré, la santé des 
 
 ## Avant les campagnes OTA de décembre
 
-Le rapport du 13 septembre documente GOP 1920 × 1080, 16 CPU et timers actifs et deux contrôleurs xHCI. `f2398ef5` est sa base de consolidation ; l’archive de ce boot n’embarque ni SHA ni ELF exact. Les essais suivants ont produit des traces du navigateur, de ses services et de la remise de main SMP. Le 25 septembre, le compte rendu de BRDP V1.2 rapporte arrêt et lancement du navigateur, acquittement de redémarrage et retour du contrôle après reboot. Ces archives restent des preuves sur leurs sessions identifiées. [Bring-up du 13 septembre](../TRIGKEY_FLUIDITE_2026-09-13.md) · [Navigation](../ladybird/TRIGKEY_2026-09-13_NAVIGATION.md) · [Services](../ladybird/TRIGKEY_2026-09-14_SERVICES.md) · [Diagnostic SMP](../TRIGKEY_AUDIT_2026-09-15.md) · [Relevé BRDP](../history/STATUS_2026-10-07.md)
+Le rapport du 13 septembre documente GOP 1920 × 1080, 16 CPU et timers actifs et deux contrôleurs xHCI. `f2398ef5` est sa base de consolidation ; l’archive de ce boot n’embarque ni SHA ni ELF exact. Les essais suivants ont produit des traces du navigateur, de ses services et de la remise de main SMP. Le 25 septembre, le compte rendu de BRDP V1.2 rapporte arrêt et lancement du navigateur, acquittement de redémarrage et retour du contrôle après reboot. Ces archives restent des preuves sur leurs sessions identifiées. [Navigation](../ladybird/TRIGKEY_2026-09-13_NAVIGATION.md) · [Services](../ladybird/TRIGKEY_2026-09-14_SERVICES.md)
 
 ## Protocole complémentaire et provenance
 

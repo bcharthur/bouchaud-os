@@ -7,8 +7,7 @@
 //! (`ecriture_differee`, au plus quelques secondes apres la modification).
 //! Les dossiers personnels (`dossiers`) vivent sous `/persist/home`.
 //!
-//! La suite — pilote de bloc generique, virtio-blk, systeme de fichiers a
-//! blocs — est documentee dans `docs/ROADMAP.md`.
+//! La suite est dans `docs/current/ROADMAP_CURRENT.md`.
 
 pub mod atelier;
 pub mod atelier_format;

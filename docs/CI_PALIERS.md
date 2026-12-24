@@ -4,7 +4,7 @@
 
 Ce document explique d'où venait le coût des runs `ladybird-native-browser`,
 ce qui a été changé, et ce qui n'a pas bougé. Les mesures avant/après sont
-dans `docs/CI_PALIERS_MESURE.md`.
+dans l'historique Git (`CI_PALIERS_MESURE.md`).
 
 ## Diagnostic (run 40528051026, job 122272968079, SHA e58e150c)
 

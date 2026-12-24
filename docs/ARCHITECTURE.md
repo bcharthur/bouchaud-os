@@ -11,7 +11,7 @@
 
 *Ce document decrit ce qui existe. Les versions precedentes — qui decrivaient
 une GDT en stub, un noyau sans allocateur et un reseau a l'etat de feuille de
-route — sont dans `docs/history/`.*
+route — sont dans l'historique Git.*
 
 ## Les quatre etages
 

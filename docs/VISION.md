@@ -3,7 +3,7 @@
 > Archive · vision initiale. Pour le périmètre du 4 décembre 2026, consulter la [référence courante](current/ROADMAP_CURRENT.md).
 
 *Document de conception, ecrit le 18 aout 2026. Il dit ou l'on veut aller. Ce qui
-est **fait** est dans `ETAT_DES_LIEUX.md`, et les deux ne doivent jamais etre
+est **fait** est dans `current/STATUS_CURRENT.md`, et les deux ne doivent jamais etre
 confondus.*
 
 ## 0. Le pari
@@ -257,7 +257,7 @@ Il ne promet pas non plus que tout sera fait. Il fixe un ordre tel que
 **s'arreter a n'importe quelle etape laisse un systeme coherent** — pas un
 chantier a moitie demoli.
 
-Ce qu'il engage, en revanche : rien n'entre dans `ETAT_DES_LIEUX.md` sans un
+Ce qu'il engage, en revanche : rien n'entre dans `current/STATUS_CURRENT.md` sans un
 temoin qui s'execute en ring 3 et un verdict de CI qui exige sa sortie ligne par
 ligne. C'est la seule regle qui ait vraiment tenu jusqu'ici, et c'est elle qui
 rend le reste credible.

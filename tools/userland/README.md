@@ -601,7 +601,7 @@ par module, comme l'exige le chargeur synchrone de QuickJS ; un navigateur les
 téléchargerait de front.
 **Lignes nommées de grille**, **placement dense**, et
 **`animation-composition`**. Ce qui manque est listé, avec le reste, dans la
-feuille de route (`docs/ROADMAP.md`).
+feuille de route (`docs/current/ROADMAP_CURRENT.md`).
 
 ### Ce qui le rend rapide
 
