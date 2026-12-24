@@ -125,16 +125,15 @@ change("crates/ui/src/app.rs", ("                gamma,\n                flip_x,
        ("                if let Some(v) = gamma {", "                if let Some(v) = living {\n                    disp.living = v;\n                }\n                if let Some(v) = gamma {"),
        ("            item.gamma = disp.gamma;\n", "            item.gamma = disp.gamma;\n            item.living = disp.living;\n"))
 change("crates/ui/assets/index.html",
-       ('                  <div class="prop-row is-stacked">\n                    <div class="prop-label" data-i18n="inspector.brightness">',
-        '''                  <div class="prop-row is-stacked">
-                    <div class="prop-label" data-i18n="inspector.living">Living effects</div>
-                    <div class="prop-slider-wrap">
-                      <input type="range" class="win-slider" id="wp-living" min="0" max="2" step="0.05" value="1" />
-                      <span class="mono-val" id="wp-living-val">100%</span>
-                    </div>
+       ('                <div class="prop-row is-stacked" id="wp-stop-row">',
+        '''                <div class="prop-row is-stacked">
+                  <div class="prop-label" data-i18n="inspector.living">Living effects</div>
+                  <div class="prop-slider-wrap">
+                    <input type="range" class="win-slider" id="wp-living" min="0" max="2" step="0.05" value="1" />
+                    <span class="mono-val" id="wp-living-val">100%</span>
                   </div>
-                  <div class="prop-row is-stacked">
-                    <div class="prop-label" data-i18n="inspector.brightness">'''))
+                </div>
+                <div class="prop-row is-stacked" id="wp-stop-row">'''))
 change("crates/ui/assets/app.js",
        ("    const gam = Number(wp.gamma != null ? wp.gamma : 1.0);\n", "    const gam = Number(wp.gamma != null ? wp.gamma : 1.0);\n    const viv = Number(wp.living != null ? wp.living : 1.0);\n"),
        ('    setRange("wp-gamma", "wp-gamma-val", gam, (v) => v.toFixed(2));\n', '    setRange("wp-gamma", "wp-gamma-val", gam, (v) => v.toFixed(2));\n    setRange("wp-living", "wp-living-val", viv, (v) => `${Math.round(v * 100)}%`);\n'),
@@ -165,6 +164,13 @@ change("crates/scene/src/config.rs",
         '            value if value.split([\'-\', \'_\']).next() == Some("es") => "es".to_string(),\n            "fr" => "fr".to_string(),'))
 # Le Workshop se telecharge avec Wallpaper Engine et le catalogue libre n'est fait que de
 # pages web : Decouvrir s'ouvre sur les fonds animes que Bouchaud OS sait jouer.
+# Faire defiler la page en passant sur un curseur ne doit pas le changer.
+change("crates/ui/assets/app.js", ('(() => {\n  "use strict";\n', '''(() => {
+  "use strict";
+  document.addEventListener("wheel", (e) => {
+    if (e.target instanceof Element && e.target.closest('input[type="range"]')) e.stopPropagation();
+  }, { capture: true, passive: true });
+'''))
 change("crates/ui/assets/app.js", ('["en", "zh-CN"', '["en", "fr", "zh-CN"'),
        ('    discoverSource: "workshop",', '    discoverSource: "motionbgs",'),
        ('valid.includes(src) ? src : "workshop"', 'valid.includes(src) ? src : "motionbgs"'))
