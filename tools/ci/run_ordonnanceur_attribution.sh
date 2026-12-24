@@ -61,7 +61,15 @@ cp "$SORTIE/sondes/ordonnanceur-probe" "$SORTIE/scenario/bin/"
   # IPI vers une tache installee, emissions serie masquees) avant et apres les
   # passes. `reveil-precis` sans argument ne change aucune politique.
   echo "reveil-precis"
-  for _ in $(seq "$PASSES"); do echo "/bin/ordonnanceur-probe 8"; done
+  # BOUCHAUD_REVEILS_CONCURRENTS_V1 : sous KVM, quatre dormeurs periodiques
+  # normaux de plus pendant les deux phases chargees, comme dans l'A/B
+  # (`run_ab_reveil_precis.sh`). Sans eux, le credit de sommeil sert aussitot
+  # le seul dormeur face aux calculs : la charge ne retarde pas l'election et
+  # rien n'est jugeable (51535431287, SMP1 : 5 reveils retardes sur 300, 15
+  # exiges). Criteres et seuils inchanges ; TCG inchange.
+  CHARGE=""
+  if [ "$NOM" != tcg ]; then CHARGE=" 3 reveils-concurrents"; fi
+  for _ in $(seq "$PASSES"); do echo "/bin/ordonnanceur-probe 8$CHARGE"; done
   echo "reveil-precis"
   echo "echo ORDO_ATTRIBUTION_FIN"
 } > "$SORTIE/scenario/autorun"
