@@ -5,6 +5,7 @@
 
 use crate::vivant::{MH, ML, Regard};
 use frame_render::GpuContext;
+use std::collections::VecDeque;
 use wgpu::*;
 
 const PROGRAMME: &str = "
@@ -73,8 +74,12 @@ pub struct Sortie {
     vide: TextureView,
     net: Texture,
     flou: Texture,
-    tampon: Buffer,
-    lisible: bool,
+    /// La carte dessine pendant que le processeur decode : deux images d'avance,
+    /// et celle que le bureau peut redemander.
+    tampons: [Buffer; 3],
+    libres: Vec<usize>,
+    prets: VecDeque<(usize, Option<SubmissionIndex>)>,
+    donne: Option<usize>,
     l: u32,
     h: u32,
 }
@@ -142,8 +147,8 @@ impl Sortie {
             sobre("flou_x", &vue(&net), &demi),
             sobre("flou_y", &demi, &vue(&flou)),
         ];
-        let tampon = tampon(Self::pas(l) as u64 * h as u64 + Self::pas(ql) as u64 * qh as u64, BufferUsages::COPY_DST | BufferUsages::MAP_READ);
-        Self { vue: image, propre, passes, forme, formev, lisse, cadre, vie, film: false, force: 0.0, regard: None, masques, halos, vide, net, flou, tampon, lisible: false, l, h }
+        let tampons = [(); 3].map(|()| tampon(Self::pas(l) as u64 * h as u64 + Self::pas(ql) as u64 * qh as u64, BufferUsages::COPY_DST | BufferUsages::MAP_READ));
+        Self { vue: image, propre, passes, forme, formev, lisse, cadre, vie, film: false, force: 0.0, regard: None, masques, halos, vide, net, flou, tampons, libres: vec![0, 1, 2], prets: VecDeque::new(), donne: None, l, h }
     }
 
     fn groupe(d: &Device, forme: &BindGroupLayout, lisse: &Sampler, cadre: &Buffer, de: &TextureView) -> BindGroup {
@@ -172,6 +177,8 @@ impl Sortie {
         self.passes[1].groupe = g([&self.vide, &self.vide]);
         self.passes[5].groupe = g([&self.halos[1], &self.halos[2]]);
         self.regard = None;
+        // Ce qui attendait etait de l'ancien fond.
+        while let Some((i, _)) = self.prets.pop_front() { self.tampons[i].unmap(); self.libres.push(i); }
         self.vit(gpu, Vie::default());
     }
 
@@ -196,9 +203,12 @@ impl Sortie {
 
     pub fn vue(&self) -> &TextureView { &self.vue }
 
-    /// Dessine l'image et la rend lisible ; `livre` n'a plus qu'a la copier.
+    /// Images dessinees, ou en train de l'etre, que le bureau n'a pas encore.
+    pub fn avance(&self) -> usize { self.prets.len() }
+
+    /// Confie l'image a la carte, sans l'attendre ; `livre` la copiera.
     pub fn prepare(&mut self, gpu: &GpuContext) -> Result<(), Box<dyn std::error::Error>> {
-        if std::mem::take(&mut self.lisible) { self.tampon.unmap(); }
+        let i = self.libres.pop().ok_or("trop d'images d'avance")?;
         let mut e = gpu.device().create_command_encoder(&Default::default());
         for (i, p) in self.passes.iter().enumerate() {
             if i == 0 && !self.film || (1..5).contains(&i) && self.force <= 0.0 { continue; }
@@ -214,22 +224,26 @@ impl Sortie {
         let (pn, pf) = (Self::pas(self.l), Self::pas(self.l / 4));
         let coupe = pn as u64 * self.h as u64;
         for (t, offset, pas) in [(&self.net, 0, pn), (&self.flou, coupe, pf)] {
-            e.copy_texture_to_buffer(t.as_image_copy(), TexelCopyBufferInfo { buffer: &self.tampon,
+            e.copy_texture_to_buffer(t.as_image_copy(), TexelCopyBufferInfo { buffer: &self.tampons[i],
                 layout: TexelCopyBufferLayout { offset, bytes_per_row: Some(pas), rows_per_image: None } }, t.size());
         }
-        gpu.queue().submit([e.finish()]);
-        self.tampon.slice(..).map_async(MapMode::Read, |_| {});
-        gpu.device().poll(PollType::wait_indefinitely())?;
-        self.lisible = true;
+        let envoi = gpu.queue().submit([e.finish()]);
+        self.tampons[i].slice(..).map_async(MapMode::Read, |_| {});
+        self.prets.push_back((i, envoi));
         Ok(())
     }
 
-    /// Donne au bureau l'image preparee, autant de fois qu'il faut.
-    pub fn livre(&mut self, vers: &mut [u8]) -> Result<(), Box<dyn std::error::Error>> {
+    /// Donne au bureau l'image suivante, ou la derniere s'il n'y en a pas d'autre.
+    pub fn livre(&mut self, gpu: &GpuContext, vers: &mut [u8]) -> Result<(), Box<dyn std::error::Error>> {
+        if let Some((i, envoi)) = self.prets.pop_front() {
+            gpu.device().poll(PollType::Wait { submission_index: envoi, timeout: None })?;
+            if let Some(avant) = self.donne.replace(i) { self.tampons[avant].unmap(); self.libres.push(avant); }
+        }
+        let tampon = &self.tampons[self.donne.ok_or("aucune image")?];
         let (pn, pf) = (Self::pas(self.l), Self::pas(self.l / 4));
         let coupe = pn as u64 * self.h as u64;
         {
-            let lu = self.tampon.slice(..).get_mapped_range()?;
+            let lu = tampon.slice(..).get_mapped_range()?;
             let (ligne, quart) = (self.l as usize * 4, self.l as usize / 4 * 4);
             let (net, flou) = lu.split_at(coupe as usize);
             let (ecran, dessous) = vers.split_at_mut(ligne * self.h as usize);

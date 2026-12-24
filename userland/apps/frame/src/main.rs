@@ -288,22 +288,24 @@ fn joue() -> Result<(), Echec> {
         if let Image::Film(f) = im {
             // Un fond que personne ne regarde ne decode rien.
             f.joue(!pause && (du || demande.elapsed() < Duration::from_secs(1)));
-            // Une image d'avance : quand le bureau la demande, il ne reste qu'a la copier.
-            if !neuf {
+            // Des images d'avance : quand le bureau en demande une, il ne reste qu'a la copier.
+            if sortie.avance() < 2 {
                 let arrivee = f.avance(gpu);
                 if arrivee { nouvelle = Instant::now(); }
                 // Un film plus lent que l'ecran : les effets vivent entre ses images.
-                if arrivee || anime && !pause && avant.elapsed() + Duration::from_micros(500) >= pas && nouvelle.elapsed() >= pas * 3 / 2 {
+                if arrivee || sortie.avance() == 0 && anime && !pause && avant.elapsed() + Duration::from_micros(500) >= pas && nouvelle.elapsed() >= pas * 3 / 2 {
                     main.suit(but, avant.elapsed().as_secs_f32().min(0.05));
                     sortie.vit(gpu, Vie { temps: horloge(n, debut), force: effets.force(), film: effets.film, souris: main.p });
                     sortie.prepare(gpu)?;
-                    neuf = true;
+                    // Une autre est peut-etre deja la.
+                    suite = true;
                 }
             }
+            neuf = sortie.avance() > 0;
         } else { neuf |= !pause && avant.elapsed() + Duration::from_micros(500) >= pas; }
         if !du || !(neuf || livre.elapsed() >= SIGNE_DE_VIE) { continue; }
         let Some(tampon) = bureau.libre() else { continue };
-        (du, neuf, suite) = (false, false, true);
+        (du, neuf, suite) = (false, sortie.avance() > 1, true);
         let t = Instant::now();
         // Apres une pause, reprendre la ou l'on en etait, sans saut.
         let dt = (t - avant).as_secs_f32().min(0.05);
@@ -323,7 +325,7 @@ fn joue() -> Result<(), Echec> {
             Image::Film(_) => {}
         }
         if !matches!(im, Image::Film(_)) { sortie.prepare(gpu)?; }
-        sortie.livre(bureau.pixels(tampon))?;
+        sortie.livre(gpu, bureau.pixels(tampon))?;
         if std::mem::take(&mut a_garder) {
             premiere = Some(Premiere {
                 octets: bureau.pixels(tampon)[..l as usize * h as usize * 4].to_vec(),
