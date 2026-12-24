@@ -22,7 +22,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 type Echec = Box<dyn std::error::Error>;
 /// Le fond livre avec le systeme.
-const DEFAUT: &str = "/usr/lib/frame/scene";
+const DEFAUT: &str = "/usr/lib/frame/depart.jpg";
 /// Le bureau croit perdu un programme muet trop longtemps (`fond_frame.rs`).
 const SIGNE_DE_VIE: Duration = Duration::from_secs(10);
 const REGARDE: Duration = Duration::from_millis(250);

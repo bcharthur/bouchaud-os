@@ -22,7 +22,7 @@ docker run --rm -v "$src":/w -v "$cache/cargo":/usr/local/cargo/registry -w /w r
   'apt-get update -qq && apt-get install -y -qq pkg-config libasound2-dev >/dev/null 2>&1
    cargo build --locked --release -p frame-ui -p frame-fond; r=$?; chown -R '"$(id -u):$(id -g)"' target; exit $r'
 cp "$src"/target/release/{frame-ui,frame-fond,frame-tools} "$ici/reglages.json" "$sortie/"
-rm -rf "$sortie/scene"; cp -r "$ici/scene" "$sortie/scene"
+rm -rf "$sortie/scene"; cp "$ici/depart.jpg" "$sortie/"
 [ -f "$sortie/libmpv.so.2" ] && [ -n "${FRAME_GARDE_MPV:-}" ] || "$ici/mpv.sh" "$sortie"
 cp "$src/LICENSE" "$sortie/LICENSE"
 # Les licences des paquets lies demandent que leur texte suive le binaire.

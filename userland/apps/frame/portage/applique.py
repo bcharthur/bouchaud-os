@@ -114,7 +114,11 @@ change("crates/ui/src/app.rs",
 change("crates/scene/src/config.rs",
        ('            value if value.split([\'-\', \'_\']).next() == Some("es") => "es".to_string(),',
         '            value if value.split([\'-\', \'_\']).next() == Some("es") => "es".to_string(),\n            "fr" => "fr".to_string(),'))
-change("crates/ui/assets/app.js", ('["en", "zh-CN"', '["en", "fr", "zh-CN"'))
+# Le Workshop se telecharge avec Wallpaper Engine et le catalogue libre n'est fait que de
+# pages web : Decouvrir s'ouvre sur les fonds animes que Bouchaud OS sait jouer.
+change("crates/ui/assets/app.js", ('["en", "zh-CN"', '["en", "fr", "zh-CN"'),
+       ('    discoverSource: "workshop",', '    discoverSource: "motionbgs",'),
+       ('valid.includes(src) ? src : "workshop"', 'valid.includes(src) ? src : "motionbgs"'))
 change("crates/ui/assets/index.html",
        ('<option value="es"', '<option value="fr">Français</option>\n                <option value="es"'),
        ('<button class="folder-tab" data-view="music"', '<button class="folder-tab" style="display:none" data-view="music"'),
@@ -128,4 +132,6 @@ with open(S / "crates/ui/assets/styles.css", "a") as f:
                ("audio", "appRules", "hotkeys", "pausePower", "windowStartup", "updates")]
     cartes = [f'.win-setting-card:has([data-i18n="settings.{c}"])' for c in ("gpu", "singleDecode", "weAssetsFolder", "allowWebRedirects", "allowWebPointerInput")]
     f.write(", ".join(absents + [a + " + .settings-stack" for a in absents] + cartes + [
-"#btn-mute", "#wp-audio-card"]) + " { display: none !important; }\n")
+        "#btn-mute", "#wp-audio-card", '[data-discover-src="workshop"]', '[data-discover-src="free"]']) + " { display: none !important; }\n")
+    # Nautile garde l'ancienne marge de l'invite quand le champ change de largeur.
+    f.write(".we-search input::placeholder { position: absolute !important; left: 11px; width: auto !important; margin: 0 !important; }\n")

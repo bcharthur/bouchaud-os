@@ -42,8 +42,10 @@ binaire et les sources qui le construisent, pas le reste du depot.
 
 | Composant | Licence | Dans l'image | Texte |
 |---|---|---|---|
-| frame-rust 3.0.0, commit `c355a288a0a4`, modifie (`userland/apps/frame/`) | **GPL-3.0-only** | `/usr/lib/frame/frame-fond`, si `BOUCHAUD_FRAME` est donne a l'assemblage | `THIRD_PARTY_LICENSES/frame-rust-GPL-3.0.txt` |
-| ses 221 paquets Cargo (dont les 7 de frame-rust) | permissives, sauf Symphonia 0.5.5 (10 paquets) : **MPL-2.0** | lies dans `frame-fond` | recueillis par `construit.sh` dans `/usr/lib/frame/licences/` (5 paquets n'en publient aucun : dasp_sample, profiling, rquickjs-core, rquickjs-sys, spirv) ; `THIRD_PARTY_LICENSES/symphonia-MPL-2.0.txt` |
+| frame-rust 3.2.0, commit `5e1c0e58e019`, modifie (`userland/apps/frame/`) | **GPL-3.0-only** | `/usr/lib/frame/{frame-ui,frame-fond,frame-tools}`, si `BOUCHAUD_FRAME` est donne a l'assemblage | `THIRD_PARTY_LICENSES/frame-rust-GPL-3.0.txt` |
+| ses 259 paquets Cargo (dont 11 du portage et de frame-rust) | permissives, sauf Symphonia 0.5.5 (10 paquets) : **MPL-2.0** | lies dans ces programmes | recueillis par `construit.sh` dans `/usr/lib/frame/licences/` (5 paquets n'en publient aucun : dasp_sample, profiling, rquickjs-core, rquickjs-sys, spirv) ; `THIRD_PARTY_LICENSES/symphonia-MPL-2.0.txt` |
+| mpv 0.40.0, FFmpeg 7.1.1, libplacebo 7.349.0, non modifies, construits sans leurs parties GPL (`userland/apps/frame/mpv.sh`) | **LGPL-2.1+** | `/usr/lib/frame/libmpv.so.2`, remplacable | `THIRD_PARTY_LICENSES/LGPL-2.1.txt`, `mpv-Copyright.txt` |
+| « Cosmic Cliffs », NASA `carina_nebula` : NASA, ESA, CSA, STScI | libre d'usage, source a citer | `/usr/lib/frame/depart.jpg` | `userland/apps/frame/README.md` |
 | doomgeneric, commit `dcb7a8dbc7a1`, lie a l'adaptateur `tools/doom/` du depot (MIT) | **GPL-2.0** | `/doom` | `THIRD_PARTY_LICENSES/doomgeneric-GPL-2.0.txt` |
 | Freedoom 0.13.0 (niveaux) | BSD-3-Clause | `/freedoom1.wad` | `THIRD_PARTY_LICENSES/freedoom-BSD-3-Clause.txt` |
 | VirtualGL 3.1.5 (`libvglfaker.so`, `libdlfaker.so`), non modifie | wxWindows Library Licence 3.1 (LGPL avec exception) | image LAB complete seulement | `THIRD_PARTY_LICENSES/virtualgl-wxWindows-3.1.txt` |
@@ -55,12 +57,12 @@ Lecture des licences par le projet, pas un avis juridique. Vaut des qu'une image
 est remise a quelqu'un ; construire et utiliser la sienne n'oblige a rien.
 
 1. **Les textes.** L'assemblage les met dans `/usr/share/licences/`.
-2. **Les sources de `frame-fond` et de `/doom`** (GPL) : le commit d'amont, les
+2. **Les sources de frame-rust et de `/doom`** (GPL) : le commit d'amont, les
    modifications et les scripts de construction (`userland/apps/frame/`,
    `tools/doom/`), au meme endroit que l'image, ou par une offre ecrite valable
-   trois ans. Pour `frame-fond`, aussi les sources de ses paquets Cargo, aux
+   trois ans. Pour frame-rust, aussi les sources de ses paquets Cargo, aux
    versions du `Cargo.lock` construit : **a archiver, pas encore fait**.
-3. **Les sources des bibliotheques LGPL et MPL** (glibc, glib, VirtualGL, Symphonia) :
+3. **Les sources des bibliotheques LGPL et MPL** (glibc, glib, VirtualGL, Symphonia, mpv, FFmpeg, libplacebo) :
    les paquets sources des versions livrees (`paquets.txt`). **Pas encore fait.**
 4. **GPL-3.0, article 6** : si l'image est remise avec un appareil grand public,
    les informations pour y installer une version modifiee de `frame-fond`. Le
