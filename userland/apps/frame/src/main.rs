@@ -242,7 +242,7 @@ fn joue() -> Result<(), Echec> {
                 }
                 match &image {
                     Some(Image::Film(f)) => {
-                        sortie.montre(gpu, Some(&f.vue()), f.cadre);
+                        sortie.montre(gpu, Some(f.vues()), f.cadre);
                         sortie.prepare(gpu)?;
                     }
                     _ => sortie.montre(gpu, None, Cadre::ENTIER),

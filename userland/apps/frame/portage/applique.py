@@ -83,6 +83,33 @@ change(V,
         }
     }
 
+    /// The current frame as decoded, for the GPU to convert (`portage/mpv-plans.patch`).
+    /// `None` when it is not planar 8-bit YUV of the expected size: use [`Self::render`].
+    pub fn planes(&mut self) -> Option<Planes<'_>> {
+        let mut size: [c_int; 2] = [self.width as c_int, self.height as c_int];
+        let mut stride = 1usize;
+        let mut block: c_int = 0;
+        let mut raw = RawPlanes { planes: [std::ptr::null(); 3], strides: [0; 3], w: 0, h: 0, cw: 0, ch: 0, matrix: [0.0; 9], add: [0.0; 3], chroma: [0.0; 2] };
+        let param = |kind, data| MpvRenderParam { kind, data };
+        let mut params = [
+            param(render_param::SW_SIZE, size.as_mut_ptr().cast()),
+            param(render_param::SW_FORMAT, c"plans".as_ptr().cast_mut().cast()),
+            param(render_param::SW_STRIDE, std::ptr::from_mut(&mut stride).cast()),
+            param(render_param::SW_POINTER, std::ptr::from_mut(&mut raw).cast()),
+            param(render_param::BLOCK_FOR_TARGET_TIME, std::ptr::from_mut(&mut block).cast()),
+            param(render_param::INVALID, std::ptr::null_mut()),
+        ];
+        // SAFETY: `params` is INVALID-terminated and its payloads live across the call.
+        let code = unsafe { (self.context.api.render)(self.context.raw, params.as_mut_ptr()) };
+        if code < 0 || raw.planes.iter().any(|p| p.is_null()) { return None; }
+        let (w, h, cw, ch) = (raw.w as usize, raw.h as usize, raw.cw as usize, raw.ch as usize);
+        let plane = |n: usize, w: usize, h: usize| {
+            // SAFETY: mpv keeps this picture until the next render call, which needs `&mut self`.
+            Plane { bytes: unsafe { std::slice::from_raw_parts(raw.planes[n], raw.strides[n] * (h - 1) + w) }, stride: raw.strides[n], width: w as u32, height: h as u32 }
+        };
+        Some(Planes { planes: [plane(0, w, h), plane(1, cw, ch), plane(2, cw, ch)], matrix: raw.matrix, add: raw.add, chroma: raw.chroma })
+    }
+
     fn open_with(
         lib: &Arc<MpvLibrary>,
         file: Arc<File>,
@@ -90,9 +117,25 @@ change(V,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self> {
 '''),
+       ("/// An `mpv_render_context` of the software API.\n", '''/// `struct plans` of `portage/mpv-plans.patch`.
+#[repr(C)]
+struct RawPlanes { planes: [*const u8; 3], strides: [usize; 3], w: c_int, h: c_int, cw: c_int, ch: c_int, matrix: [f32; 9], add: [f32; 3], chroma: [f32; 2] }
+
+/// One plane of a decoded frame, one byte per sample.
+pub struct Plane<'a> { pub bytes: &'a [u8], pub stride: usize, pub width: u32, pub height: u32 }
+
+/// A decoded frame: RGB = `matrix` * YUV + `add`; `chroma` is where the chroma samples
+/// sit, in luma pixels from the centre of the pixels they cover.
+pub struct Planes<'a> { pub planes: [Plane<'a>; 3], pub matrix: [f32; 9], pub add: [f32; 3], pub chroma: [f32; 2] }
+
+/// An `mpv_render_context` of the software API.
+'''),
        ("for (name, value) in OPTIONS {", "for (name, value) in OPTIONS.iter().chain(more).copied() {"),
        ("        if wants_hardware(video.width, video.height) {\n            video.use_hardware(render_vendor);\n        }\n        Ok(video)\n    }\n\n    /// Waits",
         "        Ok(video)\n    }\n\n    /// Waits"))
+
+change("crates/video/src/lib.rs", ("pub use linux::SoftwareVideo;", "pub use linux::{Plane, Planes, SoftwareVideo};"))
+change("crates/video/src/linux/mod.rs", ("pub use software::SoftwareVideo;", "pub use software::{Plane, Planes, SoftwareVideo};"))
 
 # La pause : l'application arrete ses programmes ; le lecteur doit la connaitre.
 change("crates/ui/src/supervisor.rs", ("        self.paused = paused;\n        if paused {", "        self.paused = paused;\n        frame_desktop_host::pause(paused);\n        if paused {"),
