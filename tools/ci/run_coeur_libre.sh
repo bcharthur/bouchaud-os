@@ -22,7 +22,7 @@ while kill -0 $pid 2>/dev/null; do
   sleep 1
 done
 kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true
-if grep -aqE 'KERNEL PANIC|panicked at' "$log"; then grep -aE 'panicked at|PANIC' "$log" | head -3; echo "COEUR_LIBRE_ECHEC panique"; exit 1; fi
+if grep -aqE 'KERNEL PANIC|panicked at' "$log"; then grep -m3 -aE 'panicked at|PANIC' "$log"; echo "COEUR_LIBRE_ECHEC panique"; exit 1; fi
 ligne=$(grep -aoE 'COEUR_LIBRE separes=[0-9]+/[0-9]+ serres=[0-9]+ faux=[0-9]+ coeurs=[0-9]+' "$log" | tail -1) || { echo "COEUR_LIBRE_ECHEC sans resultat"; exit 1; }
 echo "$ligne"
 read -r separes serres faux coeurs <<< "$(sed -E 's/.*separes=([0-9]+).*serres=([0-9]+) faux=([0-9]+) coeurs=([0-9]+)/\1 \2 \3 \4/' <<< "$ligne")"
