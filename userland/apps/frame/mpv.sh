@@ -3,7 +3,7 @@
 # Le decodeur video des fonds : libmpv et FFmpeg sous LGPL, sans son, sans
 # affichage, sans reseau, et seulement les formats que frame-rust accepte.
 set -euo pipefail
-sortie=$(mkdir -p "$1" && cd "$1" && pwd)
+ici=$(cd "$(dirname "$0")" && pwd); sortie=$(mkdir -p "$1" && cd "$1" && pwd)
 cache=${FRAME_CACHE:-$HOME/.cache/bouchaud-frame}/mpv; mkdir -p "$cache"
 prend() { # nom adresse sha256
   [ -f "$cache/$1" ] || curl -fsSL -o "$cache/$1" "$2"
@@ -12,9 +12,9 @@ prend() { # nom adresse sha256
 prend ffmpeg.tar.xz https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz 733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1
 prend mpv.tar.gz https://github.com/mpv-player/mpv/archive/refs/tags/v0.40.0.tar.gz 10a0f4654f62140a6dd4d380dcf0bbdbdcf6e697556863dc499c296182f081a3
 prend libplacebo.tar.gz https://github.com/haasn/libplacebo/archive/refs/tags/v7.349.0.tar.gz 627e32439a0b3d2b90368ead7e919f470ee7446c87cc0f7841bbe319b23aa8b1
-docker run --rm -v "$cache":/sources:ro -v "$sortie":/sortie debian:13 bash -euc '
+docker run --rm -v "$cache":/sources:ro -v "$ici/portage":/portage:ro -v "$sortie":/sortie debian:13 bash -euc '
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends gcc g++ nasm make meson ninja-build pkg-config xz-utils python3-jinja2 \
+apt-get install -y -qq --no-install-recommends gcc g++ nasm make meson ninja-build patch pkg-config xz-utils python3-jinja2 \
   python3-glad libass-dev libdav1d-dev zlib1g-dev libfast-float-dev libvulkan-dev >/dev/null 2>&1
 mkdir /b; cd /b; for a in ffmpeg.tar.xz mpv.tar.gz libplacebo.tar.gz; do tar xf /sources/$a; done
 export PKG_CONFIG_PATH=/p/lib/pkgconfig CFLAGS="-O2 -fPIC -ffunction-sections -fdata-sections" CXXFLAGS="-O2 -fPIC -ffunction-sections -fdata-sections"
@@ -33,7 +33,8 @@ cd /b/libplacebo-*; meson setup o --prefix=/p --libdir=lib --default-library=sta
 ninja -C o install >/dev/null || { ninja -C o | tail -30; exit 1; }
 # Un seul fichier de libplacebo est en C++ : sa bibliotheque est liee avec.
 sed -i "s/^Libs:.*/& -l:libstdc++.a/" /p/lib/pkgconfig/libplacebo.pc
-cd /b/mpv-*; meson setup o --prefix=/p --libdir=lib --buildtype=release --auto-features=disabled -Dgpl=false -Dlibmpv=true -Dgl=disabled -Dcplayer=false \
+# Les plans YUV tels quels : la carte les convertit, plus vite et plus finement.
+cd /b/mpv-*; patch -p1 -s < /portage/mpv-plans.patch; meson setup o --prefix=/p --libdir=lib --buildtype=release --auto-features=disabled -Dgpl=false -Dlibmpv=true -Dgl=disabled -Dcplayer=false \
   -Dc_link_args="-static-libgcc -Wl,-z,defs,--gc-sections,--exclude-libs,ALL" >/dev/null || { tail -40 o/meson-logs/meson-log.txt; exit 1; }
 ninja -C o install >/dev/null || { ninja -C o | tail -30; exit 1; }
 strip --strip-unneeded -o /sortie/libmpv.so.2 /p/lib/libmpv.so.2

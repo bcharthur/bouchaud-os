@@ -1,0 +1,83 @@
+--- a/video/out/libmpv_sw.c
++++ b/video/out/libmpv_sw.c
+@@ -1,6 +1,7 @@
+ #include "mpv/render_gl.h"
+ #include "libmpv.h"
+ #include "sub/osd.h"
++#include "video/csputils.h"
+ #include "video/sws_utils.h"
+ 
+ struct priv {
+@@ -13,6 +14,8 @@
+     struct mp_rect src_rc, dst_rc;
+     struct mp_osd_res osd_rc;
+     bool anything_changed;
++
++    struct mp_image *garde;     // the picture whose planes the caller reads
+ };
+ 
+ static int init(struct render_backend *ctx, mpv_render_param *params)
+@@ -93,6 +96,53 @@
+     return 0;
+ }
+ 
++// Bouchaud OS, format "plans": SW_POINTER receives this instead of pixels. The
++// planes stay valid until the next call; the caller converts them on the GPU.
++struct plans {
++    const uint8_t *plan[3];
++    size_t pas[3];
++    int w, h, cw, ch;
++    float matrice[9], ajout[3];     // RGB = matrice * YUV + ajout
++    float chroma[2];                // chroma siting, in luma pixels
++};
++
++static int rend_plans(struct priv *p, struct mp_image *img, int *sz, struct plans *o)
++{
++    if (!img || !img->planes[0])
++        return MPV_ERROR_UNSUPPORTED;
++    struct mp_imgfmt_desc d = img->fmt;
++    if (img->num_planes != 3 || (d.flags & MP_IMGFLAG_HWACCEL) ||
++        !(d.flags & MP_IMGFLAG_COLOR_YUV) || !(d.flags & MP_IMGFLAG_TYPE_UINT) ||
++        d.bpp[0] != 8 || d.bpp[1] != 8 || d.bpp[2] != 8 ||
++        d.comps[0].size + d.comps[0].pad != 8 ||
++        img->w != sz[0] || img->h != sz[1] || mp_rect_w(p->src_rc) != img->w ||
++        mp_rect_h(p->src_rc) != img->h || mp_rect_w(p->dst_rc) != img->w ||
++        mp_rect_h(p->dst_rc) != img->h)
++        return MPV_ERROR_UNSUPPORTED;
++    struct mp_csp_params c = MP_CSP_PARAMS_DEFAULTS;
++    mp_csp_set_image_params(&c, &img->params);
++    struct pl_transform3x3 t;
++    mp_get_csp_matrix(&c, &t);
++    *o = (struct plans){ .w = img->w, .h = img->h,
++        .cw = mp_image_plane_w(img, 1), .ch = mp_image_plane_h(img, 1) };
++    for (int n = 0; n < 3; n++) {
++        if (img->stride[n] <= 0)
++            return MPV_ERROR_UNSUPPORTED;
++        o->plan[n] = img->planes[n];
++        o->pas[n] = img->stride[n];
++        o->ajout[n] = t.c[n];
++        for (int m = 0; m < 3; m++)
++            o->matrice[n * 3 + m] = t.mat.m[n][m];
++    }
++    // The VO may drop its frame from another thread: hold our own reference.
++    talloc_free(p->garde);
++    p->garde = talloc_steal(p, mp_image_new_ref(img));
++    if (!p->garde)
++        return MPV_ERROR_NOMEM;
++    pl_chroma_location_offset(img->params.chroma_location, &o->chroma[0], &o->chroma[1]);
++    return 0;
++}
++
+ static int render(struct render_backend *ctx, mpv_render_param *params,
+                   struct vo_frame *frame)
+ {
+@@ -106,6 +156,9 @@
+     if (!sz || !fmt || !stride || !ptr)
+         return MPV_ERROR_INVALID_PARAMETER;
+ 
++    if (strcmp(fmt, "plans") == 0)
++        return rend_plans(p, frame->current, sz, ptr);
++
+     char *prev_fmt = mp_imgfmt_to_name(p->dst_params.imgfmt);
+     if (strcmp(prev_fmt, fmt) != 0)
+         p->anything_changed = true;
