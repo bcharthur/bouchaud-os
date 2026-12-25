@@ -16,6 +16,7 @@
 //!   * [`fond`]      fond d'ecran procedural (Atelier 2), calcule une fois puis recopie ;
 //!   * [`assets`]    logo, symboles et fond embarques (manifeste verifie) ;
 //!   * [`matiere`]   peintres de matieres (verre, ombre douce, fenetre) ;
+//!   * [`console`] mise en page pure de Bouchaud Commande, en cases ;
 //!   * [`centre`]    geometrie pure du centre de controle ;
 //!   * [`reglages`]  reglages reels du bureau (diagnostic, mouvement) ;
 //!   * [`animations`] registre borne d'animations datees, pur ;
@@ -37,6 +38,7 @@
 pub mod jetons;
 pub mod mouvement;
 pub mod dock;
+pub mod console;
 pub mod fond;
 pub mod fond_anime;
 pub mod fond_frame;

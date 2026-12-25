@@ -1,108 +1,135 @@
-//! Exécution non interactive depuis le Terminal graphique du LAB.
-//! Le compositeur ne peut pas appeler task::run. Il lit un tube par fenêtre
-//! sans attendre le processus. Aucun caractère du clavier global n'est hérité.
+//! Ce que Bouchaud Commande fait tourner sans arreter le bureau : un programme
+//! de l'anneau 3, relie par des tubes, ou une commande du shell sur un fil a
+//! elle. Le compositeur ne peut pas appeler `task::run`, et un `ping` execute
+//! dans son tour figeait l'ecran jusqu'a la reponse.
 use crate::kernel::{
     exec,
     fd::{self, FdKind, FileDesc},
+    sync::SpinLock,
     task,
 };
-use alloc::{format, string::String, vec::Vec};
+use alloc::{string::String, sync::Arc, vec::Vec};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+// --- Une commande du shell ------------------------------------------------------
+
+struct Demande { numero: u64, ligne: String, cwd: usize }
+
+pub(crate) struct Resultat { numero: u64, pub(crate) sortie: String, pub(crate) cwd: usize, pub(crate) code: i32 }
+
+static DEMANDE: SpinLock<Option<Demande>> = SpinLock::new(None);
+static RESULTATS: SpinLock<Vec<Resultat>> = SpinLock::new(Vec::new());
+/// Le shell n'a qu'une sortie capturee : une commande a la fois.
+static OCCUPE: AtomicBool = AtomicBool::new(false);
+static NUMERO: AtomicU64 = AtomicU64::new(1);
+
+/// Lance `ligne` sur un fil noyau ; `None` si une autre fenetre en execute une.
+pub(crate) fn lance_shell(ligne: &str, cwd: usize) -> Option<u64> {
+    if OCCUPE.swap(true, Ordering::AcqRel) { return None }
+    let numero = NUMERO.fetch_add(1, Ordering::Relaxed);
+    *DEMANDE.lock() = Some(Demande { numero, ligne: String::from(ligne), cwd });
+    if !task::spawn_noyau_volume(fil, "commande") {
+        *DEMANDE.lock() = None;
+        OCCUPE.store(false, Ordering::Release);
+        return None;
+    }
+    Some(numero)
+}
+
+fn fil() -> ! {
+    {
+        let demande = DEMANDE.lock().take();
+        if let Some(d) = demande {
+            let mut cwd = d.cwd;
+            let sortie = crate::shell::run_capture(&d.ligne, &mut cwd);
+            let r = Resultat { numero: d.numero, sortie, cwd, code: crate::shell::last_status() };
+            let mut v = RESULTATS.lock();
+            // Une fenetre fermee ne vient jamais chercher le sien.
+            if v.len() >= 4 { v.remove(0); }
+            v.push(r);
+        }
+    }
+    OCCUPE.store(false, Ordering::Release);
+    crate::kernel::sync::signale_interface(crate::kernel::sync::SourceReveil::Explicite);
+    task::exit_current(0)
+}
+
+pub(crate) fn resultat(numero: u64) -> Option<Resultat> {
+    let mut v = RESULTATS.lock();
+    let i = v.iter().position(|r| r.numero == numero)?;
+    Some(v.remove(i))
+}
+
+// --- Un programme ----------------------------------------------------------------
 
 pub(crate) struct Commande {
-    pid: u32,
+    pub(crate) pid: u32,
     lecteur: FileDesc,
-    ligne: Vec<u8>,
+    ecrivain: Option<FileDesc>,
 }
 
 impl Commande {
-    pub(crate) fn lance(cmd: &str, cwd: usize) -> Result<Self, String> {
-        let args: Vec<_> = cmd
-            .split_ascii_whitespace()
-            .skip(1)
-            .map(String::from)
-            .collect();
-        if !matches!(args.first(), Some(p) if p.starts_with('/'))
-            || cmd.contains([';', '&', '|', '>', '<', '"', '\'', '\\'])
-        {
-            return Err(String::from(
-                "exec /chemin [arguments simples], sans redirection",
-            ));
-        }
+    /// `parle` : le programme lit ses questions sur son entree. Sinon elle est
+    /// vide ; aucun caractere du clavier global n'est herite.
+    pub(crate) fn lance(args: &[String], cwd: usize, parle: bool) -> Result<Self, String> {
         let tube = fd::new_pipe();
         let lecteur = FileDesc::new(FdKind::Pipe(tube.clone(), true));
+        let entree = parle.then(fd::new_pipe);
+        let ecrivain = entree.as_ref().map(|t| {
+            let mut e = FileDesc::new(FdKind::Pipe(t.clone(), false));
+            e.flags = 1; // O_WRONLY
+            e
+        });
         let mut prepare = |p: &task::Process| {
             let mut sortie = FileDesc::new(FdKind::Pipe(tube.clone(), false));
             sortie.flags = 1; // O_WRONLY
+            let source = match &entree {
+                Some(t) => FileDesc::new(FdKind::Pipe(t.clone(), true)),
+                None => FileDesc::new(FdKind::Null),
+            };
             let anciens = {
                 let mut table = p.files.lock();
-                [
-                    table.set(0, FileDesc::new(FdKind::Null)),
-                    table.set(1, sortie.clone()),
-                    table.set(2, sortie),
-                ]
+                [table.set(0, source), table.set(1, sortie.clone()), table.set(2, sortie)]
             };
             fd::ferme_hors_verrou(anciens.into_iter().flatten());
             Vec::new()
         };
-        let pid = exec::lance_detache(
-            &args[0],
-            &args,
-            &exec::shell_environment(),
-            cwd,
-            &mut prepare,
-        )?;
-        Ok(Self {
-            pid,
-            lecteur,
-            ligne: Vec::new(),
-        })
+        let chemin = args.first().ok_or_else(|| String::from("aucun programme"))?;
+        let pid = exec::lance_detache(chemin, args, &exec::shell_environment(), cwd, &mut prepare)?;
+        Ok(Self { pid, lecteur, ecrivain })
     }
 
-    fn publie(&mut self, sb: &mut Vec<String>) {
-        sb.push(String::from_utf8_lossy(&self.ligne).into_owned());
-        self.ligne.clear();
+    /// Ecrit sur l'entree du programme.
+    pub(crate) fn dit(&self, texte: &str) -> bool {
+        let Some(FdKind::Pipe(tube, _)) = self.ecrivain.as_ref().map(|e| &e.kind) else { return false };
+        tube.lock().buffer.extend_from_slice(texte.as_bytes());
+        fd::notifie_cle(fd::cle_de(tube));
+        task::code_de_sortie(self.pid).is_none()
     }
 
-    /// Lire aussi les derniers octets après la sortie. Un gros flot de
-    /// sortie ne peut pas monopoliser un tour du gestionnaire de fenêtres.
-    fn avance(&mut self, sb: &mut Vec<String>) -> (bool, bool) {
+    /// Les octets recus, quatre kilo-octets au plus par tour : un gros flot de
+    /// sortie ne monopolise pas le gestionnaire de fenetres. Puis le code, une
+    /// fois le programme fini ET son dernier octet lu.
+    pub(crate) fn releve(&self) -> (Vec<u8>, Option<i32>) {
         let code = task::code_de_sortie(self.pid);
-        let FdKind::Pipe(tube, _) = &self.lecteur.kind else {
-            unreachable!()
-        };
-        let (donnees, vide) = {
-            let mut t = tube.lock();
-            let n = t.buffer.len().min(4096);
-            let donnees: Vec<_> = t.buffer.drain(..n).collect();
-            (donnees, t.buffer.is_empty())
-        };
-        let avant = sb.len();
-        if !donnees.is_empty() {
-            fd::notifie_cle(fd::cle_de(tube));
-            for b in donnees {
-                if b == b'\n' {
-                    self.publie(sb);
-                } else if b != b'\r' {
-                    self.ligne.push(b);
-                    if self.ligne.len() >= 1024 {
-                        self.publie(sb);
-                    }
-                }
-            }
-        }
-        let fini = code.is_some() && vide;
+        let FdKind::Pipe(tube, _) = &self.lecteur.kind else { unreachable!() };
+        let (donnees, vide) = prends(tube);
+        if !donnees.is_empty() { fd::notifie_cle(fd::cle_de(tube)) }
         if let Some(code) = code.filter(|_| vide) {
-            if !self.ligne.is_empty() {
-                self.publie(sb);
-            }
-            sb.push(format!("[pid {} termine, code {}]", self.pid, code));
             crate::kernel::blackbox::terminal_resultat("gui", code);
             crate::serial_println!("TERMINAL_EXEC_FIN pid={} code={}", self.pid, code);
+            return (donnees, Some(code));
         }
-        let change = sb.len() != avant;
-        sb.drain(..sb.len().saturating_sub(300));
-        (change, fini)
+        (donnees, None)
     }
+}
+
+fn prends(tube: &Arc<SpinLock<fd::PipeState>>) -> (Vec<u8>, bool) {
+    let mut t = tube.lock();
+    let n = t.buffer.len().min(4096);
+    let donnees: Vec<_> = t.buffer.drain(..n).collect();
+    let vide = t.buffer.is_empty();
+    (donnees, vide)
 }
 
 impl Drop for Commande {
@@ -119,16 +146,4 @@ impl Drop for Commande {
             task::collect_child(pid);
         }
     }
-}
-
-pub(crate) fn pompe(app: &mut crate::gui::window::App) -> bool {
-    let crate::gui::window::App::Terminal { commande, sb, .. } = app else {
-        return false;
-    };
-    let Some(c) = commande else { return false };
-    let (change, fini) = c.avance(sb);
-    if fini {
-        *commande = None;
-    }
-    change
 }

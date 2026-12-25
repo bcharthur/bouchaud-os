@@ -97,6 +97,8 @@ pub(crate) const KIND_LOGICIELS: usize = 12;
 /// moteur qu'il execute, garde son nom dans les journaux, les chemins et les
 /// licences.
 pub(crate) const TITRE_NAVIGATEUR: &str = "Nautile";
+/// Le terminal et son agent.
+pub(crate) const TITRE_COMMANDE: &str = "Bouchaud Commande";
 
 /// Le rectangle d'une fenetre maximisee : tout l'ecran, barres comprises
 /// (BOUCHAUD_PLEIN_ECRAN_V1).
@@ -168,7 +170,7 @@ pub(crate) const NAV_HAUTEUR: i32 = 604;
 /// doit pas decaler silencieusement les autres vers la mauvaise application.
 pub(crate) const MENU: [(&str, usize); 21] = [
     (TITRE_NAVIGATEUR, KIND_NAVIGATEUR), ("DOOM", KIND_DOOM),
-    ("Terminal", 0), ("Fichiers", 1), ("Moniteur", KIND_MONITEUR), ("Tâches", KIND_TACHES),
+    (TITRE_COMMANDE, 0), ("Fichiers", 1), ("Moniteur", KIND_MONITEUR), ("Tâches", KIND_TACHES),
     ("Réglages", KIND_SERVICES),
     ("Calculatrice", 4), ("Rustpad", 5), ("Journal", KIND_JOURNAL),
     ("Notes", KIND_NOTES), ("Insights", KIND_INSIGHTS), ("Logiciels", KIND_LOGICIELS),
@@ -199,7 +201,7 @@ pub(crate) const KIND_ETEINDRE: usize = usize::MAX - 2;
 /// Icones du bureau : (libelle, kind). Cliquables pour lancer l'application.
 pub(crate) const ICONS: [(&str, usize); 9] = [
     (TITRE_NAVIGATEUR, KIND_NAVIGATEUR),
-    ("Calculatrice", 4), ("Terminal", 0), ("Fichiers", 1), ("Rustpad", 5), ("Réglages", KIND_SERVICES),
+    ("Calculatrice", 4), (TITRE_COMMANDE, 0), ("Fichiers", 1), ("Rustpad", 5), ("Réglages", KIND_SERVICES),
     ("Notes", KIND_NOTES), ("Insights", KIND_INSIGHTS), ("DOOM", KIND_DOOM),
 ];
 
@@ -235,8 +237,7 @@ pub(crate) const KIND_CALCULATRICE: usize = 4;
 
 pub(crate) enum App {
     Services,
-    Terminal { sb: Vec<String>, input: crate::gui::atelier::saisie::LigneCommande, cwd: usize, agent: crate::shell::agent::Agent,
-        #[cfg(volume_rr)] commande: Option<crate::gui::apps::terminal_exec::Commande> },
+    Terminal(alloc::boxed::Box<crate::gui::apps::terminal::Terminal>),
     /// `selected` est un noeud du RAMFS, pas un rang de la liste.
     Files { cur: usize, scroll: i32, selected: Option<usize>, history: crate::gui::apps::file_explorer::History,
         ui: crate::gui::apps::file_explorer::Ui },
@@ -318,7 +319,7 @@ pub(crate) fn clip(s: &str, n: usize) -> &str {
 /// l'application n'est ouverte). Le `kind` est explicite, comme dans `MENU`.
 pub(crate) const EPINGLES: [(&str, usize); 9] = [
     (TITRE_NAVIGATEUR, KIND_NAVIGATEUR),
-    ("Terminal", 0),
+    (TITRE_COMMANDE, 0),
     ("Fichiers", 1),
     ("Notes", KIND_NOTES),
     ("Calculatrice", KIND_CALCULATRICE),
@@ -681,9 +682,9 @@ pub(crate) fn make_app(kind: usize, home: usize, spawn_n: &mut i32) -> Win {
     }
 
     match kind {
-        0 => Win::new("Terminal".to_string(), x, y, 720, 440,
+        0 => Win::new(TITRE_COMMANDE.to_string(), x, y, 900, 600,
             crate::gui::windowing::WindowFlags::STANDARD,
-            App::Terminal { sb: { let mut v = Vec::new(); v.push("Bouchaud OS terminal".to_string()); v.push("Demandez en français : c'est quoi mon ip".to_string()); v }, input: Default::default(), cwd: home, agent: Default::default(), #[cfg(volume_rr)] commande: None }),
+            App::Terminal(alloc::boxed::Box::new(crate::gui::apps::terminal::Terminal::neuf(home)))),
         // BOUCHAUD_ATELIER_FICHIERS_V1 : assez large pour la barre laterale
         // (`fichiers::LARGEUR_MIN_LATERALE`) et quatre colonnes de grille.
         1 => Win::new("Fichiers".to_string(), x, y, 780, 470,

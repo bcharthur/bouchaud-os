@@ -8,6 +8,7 @@
  * parle que par ses deux tubes. Fermer la fenetre rend toute la memoire.
  */
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -156,9 +157,13 @@ static struct message *ajoute(int moi, const char *s)
     return m;
 }
 
+static int en_terminal;
+static int eveille(void);
+
 /* Envoie la question deja dans `msgs[n_msgs - 2]`. */
 static void envoie(void)
 {
+    if (en_terminal && entree < 0 && !eveille()) return;
     const char *q = msgs[n_msgs - 2].t.t;
     struct texte infos = {0}, t = {0};
     char tete[32];
@@ -291,6 +296,69 @@ static void autre_lit(void)
         if (code == 0) reveille();
         else en_panne(panne[0] ? panne : "Le téléchargement s'est interrompu. Il reprendra où il en était.");
     } else en_panne("Le moteur s'est arrêté. Il manque peut-être de la mémoire.");
+}
+
+/* --- dans Bouchaud Commande --------------------------------------------------------- */
+
+/* `--terminal` : une question par ligne sur l'entree, la reponse sur la sortie,
+ * puis l'octet 04. L'octet 02 en tete de ligne : une precision, pas la reponse.
+ * Memes fiches, meme modele, memes permissions que la fenetre. */
+#define REPOS_MS 240000
+
+static void attend(enum etape tant_que, size_t *dit)
+{
+    while (etape == tant_que) {
+        struct pollfd p = { sortie, POLLIN, 0 };
+        if (poll(&p, 1, -1) < 0 && errno != EINTR) break;
+        autre_lit();
+        if (!dit) continue;
+        const struct texte *r = &msgs[n_msgs - 1].t;
+        /* « ** » est retire quand sa seconde etoile arrive : la premiere attend. */
+        size_t n = r->n && r->t[r->n - 1] == '*' && etape == tant_que ? r->n - 1 : r->n;
+        if (n > *dit) { fwrite(r->t + *dit, 1, n - *dit, stdout); fflush(stdout); *dit = n; }
+    }
+}
+
+static int eveille(void)
+{
+    if (access(MOTEUR, X_OK) != 0) { en_panne("Cette version du système a été construite sans le moteur de l'Assistant."); return 0; }
+    if (access(MODELE, R_OK) != 0) { en_panne("Le modèle n'est pas encore installé : tapez « ouvre assistant », il se télécharge une seule fois (1,3 Go)."); return 0; }
+    reveille();
+    attend(REVEIL, NULL);
+    return etape == PRET;
+}
+
+static int terminal(void)
+{
+    static char q[4096];
+    int nul = open("/dev/null", O_WRONLY);
+    if (nul >= 0) dup2(nul, 2); /* le journal n'est pas la reponse */
+    en_terminal = 1;
+    for (;;) {
+        /* Sans question depuis quatre minutes : rendre le gigaoctet du modele. */
+        struct pollfd p = { 0, POLLIN, 0 };
+        if (poll(&p, 1, REPOS_MS) <= 0) return 0;
+        size_t n = 0, dit = 0;
+        char c;
+        for (;;) {
+            if (read(0, &c, 1) <= 0) return 0;
+            if (c == '\n') break;
+            if (n < sizeof q - 1) q[n++] = c;
+        }
+        q[n] = 0;
+        etape = PRET;
+        demande(q);
+        const struct message *m = n_msgs ? &msgs[n_msgs - 1] : NULL;
+        if (m && !m->moi && m->d_ou) {
+            printf("\2%s\n%s\n", m->d_ou == RELEVE ? "Mesuré à l'instant sur cet ordinateur" : "Fiche vérifiée de Bouchaud OS", m->t.t);
+        } else {
+            attend(REPOND, &dit);
+            if (dit) putchar('\n');
+        }
+        if (etape == PANNE) { printf("\2%s\n", panne); a_suite = 0; }
+        putchar(4);
+        fflush(stdout);
+    }
 }
 
 /* --- presse-papiers ----------------------------------------------------------------------- */
@@ -516,12 +584,13 @@ static void touche(uint32_t code, uint32_t u, uint32_t mods)
 
 static void molette(int d, int x, int y) { (void)x; (void)y; defile -= d * 60; if (defile < 0) defile = 0; suit = 0; }
 
-int main(void)
+int main(int argc, char **argv)
 {
     signal(SIGPIPE, SIG_IGN);
     consigne = fichier(PARTAGE "consigne.txt");
     fiches = fichier(PARTAGE "fiches.txt");
     for (size_t n = strlen(consigne); n && consigne[n - 1] == '\n';) consigne[--n] = 0;
+    if (argc > 1 && !strcmp(argv[1], "--terminal")) return terminal();
     if (access(MOTEUR, X_OK) != 0) en_panne("Cette version du système a été construite sans l'Assistant.");
     else if (access(MODELE, R_OK) == 0) reveille();
     static const struct cg_app a = { .titre = "Assistant", .largeur = 900, .hauteur = 680, .periode_ms = -1,

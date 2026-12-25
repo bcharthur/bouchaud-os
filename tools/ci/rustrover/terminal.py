@@ -40,7 +40,7 @@ def parcours(vm, sortie):
             time.sleep(0.3)
         raise SystemExit("Arrêt ou expiration, consulter serie.log")
 
-    attendre(lambda s: b"BOUCHAUD_ATELIER_FENETRE_OUVERTE titre=Terminal" in s, 60)
+    attendre(lambda s: b"BOUCHAUD_ATELIER_FENETRE_OUVERTE titre=Bouchaud Commande" in s, 60)
     time.sleep(2)
     mon = Moniteur(str(sortie / "mon.sock"))
     bouge(mon, -4000, -4000)

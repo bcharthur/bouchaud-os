@@ -72,6 +72,15 @@ pub fn rafraichit() {
     unsafe { *core::ptr::addr_of_mut!(LISTE) = v };
 }
 
+/// Les noms des logiciels que `bo-pkg` declare installes.
+pub fn installees() -> Vec<String> {
+    let Some(etat) = lit(ETAT).and_then(|b| core::str::from_utf8(&b).ok().and_then(Etat::analyse)) else { return Vec::new() };
+    etat.tous().iter().map(|i| {
+        lit(&alloc::format!("{}/{}/.manifeste", RACINE, i.id)).and_then(|m| manifeste::analyse(&m).ok())
+            .map_or_else(|| i.id.clone(), |p| p.nom)
+    }).collect()
+}
+
 static mut DEMANDE: Option<String> = None;
 
 /// Enregistre une demande de lancement (identifiant bien forme seulement).
