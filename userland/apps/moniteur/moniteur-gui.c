@@ -15,6 +15,7 @@
  */
 #include "client_gui.h"
 #include "mesures.h"
+#include "courbe.h"
 
 #define ENCRE AT_ENCRE
 #define DOUCE AT_DOUCE
@@ -170,29 +171,6 @@ static void carte(int x, int y, int l, int h, const char *titre)
 {
     at_carte(cg_toile(), x, y, l, h);
     cg_texte(&cg_p13, x + 12, y + 9, titre, ENCRE, 1, x + l - 10);
-}
-
-/* Courbe de l'historique, 1 point par seconde ; les trous (-1) restent des trous. */
-static void courbe(int x, int y, int l, int h, const struct mes_histo *hi, uint32_t couleur)
-{
-    const struct at_toile *t = cg_toile();
-    at_pave(t, x, y, l, h, 6, AT_VOILE, 14);
-    for (int g = 1; g < 4; g++) at_pave(t, x, y + h * g / 4, l, 1, 0, AT_VOILE, 14);
-    int avant = -1, x_avant = 0;
-    for (unsigned i = 0; i < hi->n; i++) {
-        int v = mes_histo_point(hi, i);
-        if (v < 0) { avant = -1; continue; }
-        int px = x + (int)((int64_t)i * (l - 1) / (MES_HISTO - 1)) + (int)((MES_HISTO - hi->n) * (int64_t)(l - 1) / (MES_HISTO - 1));
-        int hauteur = (int)((int64_t)(h - 2) * (v > 1000 ? 1000 : v) / 1000);
-        /* L'aire sous la courbe en transparence, puis son trait. */
-        if (avant < 0) { avant = hauteur; x_avant = px; }
-        for (int c = x_avant; c <= px; c++) {
-            int k = px > x_avant ? avant + (hauteur - avant) * (c - x_avant) / (px - x_avant) : hauteur;
-            if (c > x_avant || c == px) at_pave(t, c, y + h - 1 - k, 1, k + 1, 0, couleur, 46);
-            at_pave(t, c, y + h - 2 - k, 1, 2, 0, couleur, 235);
-        }
-        avant = hauteur; x_avant = px;
-    }
 }
 
 static void debit(char *s, size_t n, uint64_t v, int ok)

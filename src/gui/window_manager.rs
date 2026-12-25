@@ -3746,6 +3746,10 @@ pub(crate) const CHEMIN_USB: &str = "/bin/usb-gui";
 pub(crate) const CHEMIN_PERMISSIONS: &str = "/bin/permissions-gui";
 /// BOUCHAUD_ASSISTANT_V1 : la conversation avec le modele local.
 pub(crate) const CHEMIN_ASSISTANT: &str = "/bin/assistant-gui";
+/// BOUCHAUD_GESTION_V1 : consommation, place prise, correspondants.
+pub(crate) const CHEMIN_ENERGIE: &str = "/bin/energie-gui";
+pub(crate) const CHEMIN_STOCKAGE: &str = "/bin/stockage-gui";
+pub(crate) const CHEMIN_CONNEXIONS: &str = "/bin/connexions-gui";
 /// BOUCHAUD_FONDS_ECRAN_V1 : lance l'application frame-rust, ou lui demande de se
 /// rouvrir, puis donne au bureau l'adresse de sa page (`connexion::demande`).
 pub(crate) const CHEMIN_FONDS: &str = "/bin/fonds-ecran";
@@ -3830,6 +3834,9 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
         window::KIND_USB => Some((CHEMIN_USB, "Périphériques USB", (820, 560))),
         window::KIND_PERMISSIONS => Some((CHEMIN_PERMISSIONS, "Permissions", (860, 600))),
         window::KIND_ASSISTANT => Some((CHEMIN_ASSISTANT, "Assistant", (900, 680))),
+        window::KIND_ENERGIE => Some((CHEMIN_ENERGIE, "Énergie", (860, 640))),
+        window::KIND_STOCKAGE => Some((CHEMIN_STOCKAGE, "Stockage", (900, 620))),
+        window::KIND_CONNEXIONS => Some((CHEMIN_CONNEXIONS, "Connexions", (900, 600))),
         window::KIND_MONITEUR => Some((CHEMIN_MONITEUR, "Moniteur système", (980, 660))),
         _ => None,
     };
