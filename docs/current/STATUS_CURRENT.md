@@ -1,6 +1,6 @@
 # État au 25 décembre 2026
 
-Un résultat physique récent porte sur `d932c1eeaca5` (permissions, réseau, Assistant) ; santé confirmée. Un résultat vaut pour le SHA cité, pas pour les suivants.
+Un résultat physique récent porte sur `aad34574189e`, même contenu que `main` à `cd08e26e` : démarrage, bureau, Terminal, permissions, `diagnostic`, Assistant ; santé confirmée. Un résultat vaut pour le SHA cité, pas pour les suivants.
 
 ## Prouvé sur la machine réelle
 
@@ -13,7 +13,7 @@ Un résultat physique récent porte sur `d932c1eeaca5` (permissions, réseau, As
 | Permission demandée par une application téléchargée (carte graphique), accordée, montrée dans Permissions | `d932c1eeaca5` |
 | Réception TCP en réseau local : 127 Mo en 2 s, fichiers identiques, contre 0,82 Mo/s à `deebd1937f71` | `d932c1eeaca5` |
 | Assistant : modèle téléchargé et vérifié en 2 min 30, réponses en quelques secondes | `d932c1eeaca5` |
-| Coût du modèle pour le bureau à 100 images/s : 75 au plus bas avec six fils de calcul, 92 avec trois, 94 avec deux | `6621a9b97df2` |
+| Coût du modèle pour le bureau à 100 images/s : 75 au plus bas avec six fils de calcul, 92 avec trois, 92 avec deux | `6621a9b97df2` ; deux fils : `75f186bae9ab` |
 | Après un vrai redémarrage : permission et modèle retrouvés ; Internet refusé à un programme Windows, qui s'ouvre quand même | `90fdb6b8a064` |
 | Une question sensible reçoit la fiche vérifiée, sans le modèle ; Wikipédia dans Nautile | `6621a9b97df2` |
 | Fond animé dès la première image visible | #554 |
