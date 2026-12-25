@@ -134,7 +134,7 @@ pub fn commit_scheduler_idle_sauf(reveillee: impl Fn() -> bool) {
     // echeance de sommeil (interruptions encore coupees), retire au retour
     // s'il n'a pas servi.
     smp::arme_reveil_precis_avant_hlt();
-    unsafe { asm!("sti; hlt", options(nostack)); }
+    dors(cpu);
     smp::retire_reveil_precis_apres_hlt();
     idle_exit(cpu);
     SCHED_WAKES[cpu].fetch_add(1, Ordering::Relaxed);

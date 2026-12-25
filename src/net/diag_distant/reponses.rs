@@ -353,6 +353,14 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
             let _ = t.write_char('"');
             true
         }
+        Commande::CpuSommeil { etage } => {
+            use crate::arch::x86_64::cpu;
+            if etage != 0 { cpu::permet_sommeil(etage); }
+            let (permis, port, s) = cpu::releve_sommeil();
+            let _ = write!(t, ",\"etage\":{},\"port\":{},\"c1\":{},\"c2\":{},\"c3\":{},\"c1_ms\":{},\"c2_ms\":{},\"c3_ms\":{}",
+                permis, port.unwrap_or(0), s[0].0, s[1].0, s[2].0, s[0].1 / 1_000_000, s[1].1 / 1_000_000, s[2].1 / 1_000_000);
+            true
+        }
         Commande::GpuSdma { etape } => {
             if etape != 0 {
                 crate::drivers::amd::sdma::essaie(etape);
