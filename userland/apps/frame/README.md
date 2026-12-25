@@ -5,7 +5,7 @@
 | Programme | Rôle |
 |---|---|
 | `frame-ui` | L'application. Sa page, servie sur `127.0.0.1`, s'affiche dans une fenêtre de Nautile sans barre d'adresse. |
-| `frame-fond` | Le lecteur, ring 3. Il dessine le fond par la carte graphique (OpenGL, vidéos par libmpv) dans la surface que le bureau lui prête. |
+| `frame-fond` | Le lecteur, ring 3. Il dessine le fond par la carte graphique (OpenGL ; vidéos décodées par libmpv, converties en couleurs par la carte) dans la surface que le bureau lui prête. |
 | `frame-tools` | L'outil d'import de frame-rust. |
 | `lance.c` | `/bin/fond-frame` et `/bin/fonds-ecran` : préparent les dossiers et le français, puis abandonnent les droits du système. |
 
