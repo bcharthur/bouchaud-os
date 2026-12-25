@@ -91,7 +91,7 @@ reboot | redémarre la machine
 ? | il fait beau aujourd'hui
 ? | bonjour
 ? | asdf qwer zxcv
-? | installe photoshop
+ouvre logiciels | installe photoshop
 ? | who is the president
 ? | traduis cette phrase en anglais
 # Tournures relachees, fautes, telegraphique.
@@ -146,7 +146,7 @@ dns wikipedia.org | wikipedia.org c'est quelle ip
 ping 192.168.1.50 | vérifie si 192.168.1.50 est vivant
 ping 1.1.1.1 | on a du réseau là ?
 wifi scan | quels réseaux sans fil je capte
-ps | quelles applis sont ouvertes
+fenetres | quelles applis sont ouvertes
 kill 900 | stop le process 900
 free | la ram est pleine ?
 df | reste t'il assez d'espace de stockage

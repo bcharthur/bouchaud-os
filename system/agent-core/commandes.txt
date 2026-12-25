@@ -1,0 +1,198 @@
+# TOUTES les commandes de Bouchaud Commande : ce que montrent la palette « / »,
+# `help` et l'agent. Une ligne par commande :
+#   nom | famille | risque | arguments | ce qu'elle fait
+# arguments : <obligatoire> [facultatif].
+# risque : lecture, action, danger, banc (essai du noyau : peut figer ou arreter
+# la machine). Depuis la palette, danger et banc demandent toujours un accord.
+# tools/verifie-commandes-internes.py exige ici exactement les commandes du
+# shell ; la famille « fenetre » est celle du terminal graphique lui-meme.
+aide | fenetre | lecture | | Ce que je sais faire
+assistant | fenetre | lecture | <question> | Poser une question libre au modèle de cette machine
+help | aide | lecture | [commande ou mot] | Toutes les commandes, ou une seule en détail
+type | aide | lecture | <nom> | Dire si un nom est une commande interne ou un programme
+which | aide | lecture | <nom> | Trouver le programme qui porte ce nom
+history | aide | lecture | | Les dernières commandes
+roadmap | aide | lecture | | Ce qui est prévu pour le système
+version | aide | lecture | | La version de Bouchaud OS
+ouvre | bureau | lecture | <application> | Ouvrir une application : nautile, notes, réglages...
+ferme | bureau | action | <application> | Fermer une application ouverte
+fenetres | bureau | lecture | | Les fenêtres ouvertes
+apparence | bureau | action | [claire ou sombre] | L'apparence du bureau
+luminosite | bureau | action | [0-100] | La luminosité de l'écran
+paquets | bureau | lecture | | Les logiciels installés depuis la bibliothèque
+apps | bureau | lecture | | Les applications intégrées
+launch | bureau | action | <application> | Lancer une application intégrée en mode texte
+rustrover | bureau | action | | Lancer RustRover, si l'image le porte
+desktop | bureau | banc | | Démarrer le bureau depuis le shell texte
+gui | bureau | banc | | Démarrer le bureau depuis le shell texte
+bip | bureau | action | [fréquence] [durée] | Jouer un son
+volume | bureau | action | [0-100, +N, -N, muet ou son] | Le volume du son
+clear | bureau | lecture | | Effacer l'écran
+exit | bureau | lecture | | Fermer cette fenêtre
+logout | bureau | lecture | | Quitter la session du shell texte
+diagnostic | machine | lecture | [lenteur ou chaleur] | L'état de la machine, expliqué
+uname | machine | lecture | | La version et le noyau
+sysinfo | machine | lecture | | Le système en un coup d'œil
+hwinfo | machine | lecture | | Le matériel de cette machine
+cpuinfo | machine | lecture | | Le processeur
+gpuinfo | machine | lecture | | La carte graphique
+meminfo | machine | lecture | | La mémoire du noyau en détail
+memtop | machine | lecture | | Ce qui occupe le plus de mémoire
+free | machine | lecture | | La mémoire utilisée
+df | machine | lecture | | L'espace disque
+devices | machine | lecture | | Les périphériques du noyau
+lspci | machine | lecture | | Les cartes et contrôleurs PCI
+lsusb | machine | lecture | [--attends ms] | Les appareils USB
+usbetat | machine | lecture | | L'état du pilote USB
+disques-internes | machine | lecture | | La protection des disques internes
+date | machine | lecture | | La date et l'heure
+uptime | machine | lecture | | Depuis combien de temps la machine tourne
+poweroff | machine | danger | | Éteindre la machine
+shutdown | machine | danger | | Éteindre la machine
+halt | machine | danger | | Arrêter la machine
+reboot | machine | danger | | Redémarrer la machine
+bo-update | machine | action | [status, historique, verifier ou consentir] | Les mises à jour du système
+installer | machine | danger | [--go] [--ecrase] | Installer le système sur un disque
+ps | programmes | lecture | | Les programmes en cours
+tasks | programmes | lecture | | Les fils d'exécution
+kill | programmes | danger | <pid> | Arrêter un programme
+nice | programmes | action | [-20..19] | La priorité du shell
+exec | programmes | action | </chemin/programme> [arguments] | Exécuter un programme
+elfinfo | programmes | lecture | <programme> | Le format d'un programme
+strace | programmes | action | <on, echecs ou off> | Tracer les appels système
+services | programmes | lecture | [errors] | Les services et leur état
+permissions | sécurité | lecture | [journal] | Ce que vos applications ont le droit de faire
+session | sécurité | action | [etat, verrouille, pose ou retire] | La protection de votre session
+whoami | sécurité | lecture | | Le compte utilisé
+id | sécurité | lecture | | Vos identifiants et groupes
+users | sécurité | lecture | | Les comptes de la machine
+useradd | sécurité | danger | <nom> | Créer un compte
+userdel | sécurité | danger | <nom> | Supprimer un compte
+passwd | sécurité | action | [compte] | Changer un mot de passe
+su | sécurité | action | [compte] | Changer de compte
+ls | fichiers | lecture | [-l] [dossier] | Le contenu d'un dossier
+tree | fichiers | lecture | [dossier] | L'arborescence d'un dossier
+pwd | fichiers | lecture | | Le dossier courant
+cd | fichiers | lecture | <dossier> | Aller dans un dossier
+cat | fichiers | lecture | <fichier> | Afficher un fichier
+head | fichiers | lecture | [-n N] <fichier> | Le début d'un fichier
+tail | fichiers | lecture | [-n N] <fichier> | La fin d'un fichier
+wc | fichiers | lecture | <fichier> | Compter les lignes, mots et octets
+grep | fichiers | lecture | <texte> <fichier> | Chercher un texte dans un fichier
+find | fichiers | lecture | <dossier> <nom> | Chercher un fichier par son nom
+stat | fichiers | lecture | <chemin> | La taille, les droits et le propriétaire
+nano | fichiers | action | <fichier> | Modifier un fichier dans Notes
+edit | fichiers | action | <fichier> | Modifier un fichier dans Notes
+touch | fichiers | action | <fichier> | Créer un fichier vide
+mkdir | fichiers | action | <dossier> | Créer un dossier
+write | fichiers | danger | <fichier> <texte> | Remplacer le contenu d'un fichier
+append | fichiers | action | <fichier> <texte> | Ajouter une ligne à la fin d'un fichier
+cp | fichiers | action | <source> <destination> | Copier un fichier
+mv | fichiers | action | <source> <destination> | Déplacer ou renommer
+rm | fichiers | danger | <fichier> | Supprimer un fichier
+rmdir | fichiers | danger | <dossier> | Supprimer un dossier vide
+chmod | fichiers | danger | <droits> <chemin> | Changer les droits
+chown | fichiers | danger | <compte> <chemin> | Changer le propriétaire
+sync | fichiers | action | | Enregistrer sur le disque tout ce qui attend
+mount | fichiers | lecture | | Les montages (prévu)
+mkfs.bfs | fichiers | lecture | | Formater en BFS (prévu)
+ip | réseau | lecture | [dns] [adresse] | Vos adresses réseau et le serveur DNS
+ifconfig | réseau | lecture | | Les cartes réseau
+route | réseau | lecture | | La table de routage et la passerelle
+arp | réseau | lecture | [-d adresse] | Les machines vues sur le réseau local
+arping | réseau | lecture | <adresse> | Chercher une machine du réseau local
+ping | réseau | lecture | <machine> | Tester si une machine répond
+dns | réseau | lecture | <nom> | L'adresse d'un nom de domaine
+nslookup | réseau | lecture | <nom> | L'adresse d'un nom de domaine
+dnsdiag | réseau | lecture | | Le diagnostic du DNS
+netdiag | réseau | lecture | | Le diagnostic complet du réseau
+netetat | réseau | lecture | | L'état de la carte réseau
+ethinfo | réseau | lecture | | La carte Ethernet
+ifup | réseau | action | | Démarrer la carte réseau
+dhcp | réseau | action | | Redemander une adresse au réseau
+wifi | réseau | action | [etat, scan ou demarre] | Le Wi-Fi
+bluetooth | réseau | action | [etat, scan ou demarre] | Le Bluetooth
+wget | réseau | action | <adresse web> | Récupérer une page et l'afficher
+curl | réseau | action | <adresse web> | Récupérer une page et l'afficher
+http | réseau | action | <adresse web> | Récupérer une page et l'afficher
+https | réseau | action | <adresse web> | Récupérer une page par une connexion chiffrée
+tls | réseau | lecture | [machine] | Tester une connexion chiffrée
+git | développement | action | <commande> | Gérer les versions d'un projet
+python | développement | action | <fichier.py ou -c "code"> | Exécuter du Python
+python3 | développement | action | <fichier.py ou -c "code"> | Exécuter du Python
+pip | développement | action | <install paquet, ou list> | Les bibliothèques Python
+pip3 | développement | action | <install paquet, ou list> | Les bibliothèques Python
+rustc | développement | action | <fichier.rs> | Exécuter un petit programme Rust
+cargo | développement | action | <commande> | Exécuter un petit projet Rust
+wasm | développement | action | <fichier.wasm> | Exécuter un module WebAssembly
+pybrowser | développement | action | [adresse web] | Le navigateur texte en Python
+run | développement | action | <script> | Exécuter un script du shell
+source | développement | action | <script> | Exécuter un script du shell
+echo | développement | lecture | <texte> | Afficher un texte
+env | développement | lecture | | Les variables d'environnement
+export | développement | action | <NOM=valeur> | Définir une variable
+unset | développement | action | <NOM> | Supprimer une variable
+true | développement | lecture | | Réussir, sans rien faire
+false | développement | lecture | | Échouer, sans rien faire
+dmesg | journaux | lecture | | Le journal du système
+journal | journaux | action | [on ou off] | Le journal détaillé
+bootlog | journaux | lecture | | Le journal du démarrage
+diag-save | journaux | action | | Enregistrer un diagnostic complet
+smpstat | journaux | lecture | | La charge de chaque processeur
+vmstat | journaux | lecture | | La mémoire virtuelle
+resstat | journaux | lecture | | Les ressources du noyau
+interrupts | journaux | lecture | | Les interruptions reçues
+ticks | journaux | lecture | | Les battements de l'horloge
+syscalls | journaux | lecture | | Les appels système pris en charge
+fautes | journaux | lecture | | Les fautes de mémoire
+ipc-attribution | journaux | lecture | | Le temps passé dans les échanges entre programmes
+gpu-irq | essais | banc | [options] | Essai des interruptions graphiques
+gpu-tampon | essais | banc | [options] | Essai des tampons graphiques
+gpu-trame | essais | banc | [options] | Essai d'une trame graphique
+gpu-curseur | essais | banc | [options] | Essai du curseur matériel
+gpu-composition | essais | banc | [options] | Essai de la composition graphique
+hwtest | essais | banc | | Essai du matériel
+disktest | essais | banc | [options] | Essai du disque
+nvmetest | essais | banc | | Essai du disque NVMe
+nvme-parallele | essais | banc | | Essai du NVMe en parallèle
+persist-test | essais | banc | [options] | Essai du stockage durable
+safe-mode | essais | banc | [on ou off] | Le mode sans échec
+alloctest | essais | banc | | Essai de la mémoire du noyau
+ata-integrite | essais | banc | [options] | Essai d'intégrité ATA
+banc-present | essais | banc | [options] | Mesure de la présentation à l'écran
+banc-trame | essais | banc | [options] | Mesure d'une trame
+breakpoint | essais | banc | | Déclencher un point d'arrêt
+compta-injection | essais | banc | [options] | Injection de comptabilité
+console-async | essais | banc | [options] | Essai de la console asynchrone
+contexte-banc | essais | banc | | Essai de contexte d'exécution
+continuation-banc | essais | banc | | Essai de continuation
+expr-selftest | essais | banc | | Vérifier le calcul d'expressions
+gui-surface | essais | banc | [options] | Essai d'une surface graphique
+netbanc-dhcp | essais | banc | [options] | Panne DHCP provoquée
+netbanc-rx | essais | banc | [options] | Panne de réception réseau provoquée
+ordo-cession | essais | banc | [options] | Essai de l'ordonnanceur
+ordo-rejet-injecte | essais | banc | [options] | Rejet provoqué dans l'ordonnanceur
+ordo-variante | essais | banc | [options] | Variante de l'ordonnanceur
+panic-test | essais | banc | | Arrêter volontairement le noyau
+poll-selftest | essais | banc | | Vérifier les attentes de programmes
+profil-rip | essais | banc | <on ou off> | Profil d'exécution du noyau
+python-selftest | essais | banc | | Vérifier Python
+resource-selftest | essais | banc | | Vérifier les ressources du noyau
+reveil-precis | essais | banc | [options] | Mesure des réveils
+rust-selftest | essais | banc | | Vérifier l'interpréteur Rust
+sched-latence | essais | banc | | Mesure de latence de l'ordonnanceur
+serial-test | essais | banc | | Essai de la liaison série
+serie-banc-attend | essais | banc | [options] | Essai de la liaison série
+serie-detenteur-suspendu | essais | banc | [options] | Essai de la liaison série
+serie-dormeur-masque | essais | banc | [options] | Essai de la liaison série
+serie-lente | essais | banc | [options] | Essai de la liaison série
+serie-minuteur-perdu | essais | banc | [options] | Essai de la liaison série
+serie-rafale-masquee | essais | banc | [options] | Essai de la liaison série
+serie-verrou-suspendu | essais | banc | [options] | Essai de la liaison série
+smoltest | essais | banc | <machine> [port] | Essai de la pile réseau
+sonde-ecriture-interne | essais | banc | | Vérifier que les disques internes refusent l'écriture
+tls-selftest | essais | banc | | Vérifier le chiffrement
+usbfault | essais | banc | [options] | Panne USB provoquée
+usbvolume | essais | banc | [options] | Essai de volume USB
+usermode | essais | banc | | Vérifier l'exécution des programmes
+wasm-selftest | essais | banc | | Vérifier WebAssembly

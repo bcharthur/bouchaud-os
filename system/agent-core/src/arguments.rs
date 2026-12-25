@@ -127,6 +127,11 @@ fn valeur(quoi: &str, i: &Intention, j: &[Jeton]) -> Option<String> {
         "texte" => j.iter().find(|x| x.cite).map(|x| x.texte)
             .or_else(|| apres(j, &["texte", "mot", "ligne", "chaine", "word", "text", "contient", "cherche", "ajoute", "grep"])
                 .filter(|v| !est_chemin(v))),
+        "appli" => j.iter().find_map(|x| crate::applications::application(x.texte)).map(|(mot, _)| mot),
+        // La derniere : « comment marche la commande ls » nomme `ls`, pas un mot courant.
+        "cmd" => j.iter().rev().find(|x| crate::commandes::fiche(&sans_accent(x.texte)).is_some()).map(|x| x.texte),
+        "url" => j.iter().find(|x| x.texte.starts_with("http://") || x.texte.starts_with("https://"))
+            .or_else(|| j.iter().find(|x| est_chemin(x.texte) && !x.texte.starts_with(['/', '.']))).map(|x| x.texte),
         _ => None,
     }?;
     let espaces = quoi == "texte" && i.commande.ends_with("{texte}");
@@ -141,6 +146,9 @@ fn question(quoi: &str) -> &'static str {
         "chemin" => "Quel fichier ou dossier ? Par exemple notes.txt",
         "vers" => "Vers où ? Par exemple « copie a.txt vers b.txt »",
         "nom" => "Quel nom ?",
+        "appli" => "Quelle application ? Par exemple « ouvre les réglages »",
+        "cmd" => "Quelle commande ? La liste : help",
+        "url" => "Quelle adresse ? Par exemple https://example.com/fichier.txt",
         _ => "Quel texte ? Mettez-le entre guillemets.",
     }
 }

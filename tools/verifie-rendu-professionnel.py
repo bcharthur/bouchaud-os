@@ -23,8 +23,14 @@ for relatif in interfaces:
     for ancien in ("fb::draw_text(", "fb::draw_text_rgb("):
         if ancien in texte:
             erreurs.append(f"{relatif}: ancien moteur bitmap encore utilise ({ancien})")
-    if "draw_text_prop" not in texte:
-        erreurs.append(f"{relatif}: aucun rendu TrueType proportionnel")
+    # Bouchaud Commande aligne des colonnes : TrueType aussi, a chasse fixe.
+    moteur = "font::draw_mono(" if relatif.endswith("/terminal.rs") else "draw_text_prop"
+    if moteur not in texte:
+        erreurs.append(f"{relatif}: aucun rendu TrueType ({moteur})")
+police = (ROOT / "src/gui/font.rs").read_text(encoding="utf-8")
+mono = police[police.index("pub fn draw_mono("):police.index("BOUCHAUD_ATLAS_POLICE_V1")]
+if "raster_glyph(" not in mono or "Famille::Mono" not in mono:
+    erreurs.append("font.rs: la chasse fixe ne vient plus de la police TrueType Mono")
 
 bochs = (ROOT / "src/drivers/display/bochs.rs").read_text(encoding="utf-8")
 debut_prop = bochs.index("pub fn draw_text_prop")

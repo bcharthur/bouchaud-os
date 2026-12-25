@@ -80,6 +80,9 @@ flush arp
 clear arp cache
 remet a zero la table arp
 [route]
+adresse de la box
+ip de la box internet
+adresse ip du routeur
 table de routage
 affiche la table de routage
 montre les routes
@@ -162,6 +165,9 @@ is xip up
 ping une machine
 fais un ping
 [internet]
+le reseau marche
+y a t il du reseau
+j ai du reseau
 j ai du reseau
 est ce que j ai du reseau
 impossible d'aller sur internet
@@ -264,6 +270,11 @@ list processes
 quel programme utilise le processeur
 qu'est ce qui consomme
 [tuer]
+tue nautile
+ferme de force le navigateur
+arrete le programme bloque
+force l arret du moniteur
+tue la calculatrice
 tue le programme doom
 tue firefox
 ferme le programme doom
@@ -299,6 +310,9 @@ how much ram
 j'ai combien de ram
 ram disponible
 [disque]
+espace libre sur le disque
+combien de place libre sur le disque
+combien il reste de go sur le disque
 espace disque
 espace libre sur le disque
 combien de place reste t il
@@ -350,6 +364,10 @@ list usb devices
 qu'est ce qui est connecte en usb
 ma cle usb est elle vue
 [duree]
+le demarrage date de quand
+la machine a demarre il y a combien de temps
+allumee depuis combien de temps
+duree depuis l allumage
 le pc est allume depuis longtemps
 ca fait longtemps qu il tourne
 depuis combien de temps la machine tourne
@@ -427,6 +445,8 @@ who am i
 quel utilisateur suis je
 suis je root
 [comptes]
+qui a un compte sur la machine
+quels comptes existent
 liste les comptes
 montre les utilisateurs
 quels sont les utilisateurs
@@ -532,6 +552,10 @@ go to xfichier
 place toi dans xfichier
 retourne dans xfichier
 [lis]
+je voudrais lire xfichier
+lire xfichier
+je veux lire le fichier xfichier
+j ai envie de lire xfichier
 qu est ce qui est ecrit dans xfichier
 lis moi xfichier
 lis xfichier
@@ -584,6 +608,8 @@ infos sur xfichier
 a qui appartient xfichier
 size of xfichier
 [dossier_cree]
+j ai besoin d un dossier nomme photos
+il faudrait un dossier factures
 cree un dossier nomme projets
 cree le dossier xfichier
 cree un repertoire images
@@ -603,6 +629,9 @@ create file xfichier
 cree un fichier
 cree xfichier
 [edite]
+je dois modifier xfichier
+il faut que je modifie xfichier
+modifier la configuration xfichier
 modifie xfichier
 modifie le fichier xfichier
 edite xfichier
@@ -672,6 +701,8 @@ rename xfichier to xfichier
 bouge xfichier vers xfichier
 renomme xfichier
 [proprietaire]
+donne le fichier xfichier a marie
+le fichier xfichier appartient maintenant a marie
 change le proprietaire de xfichier
 donne le fichier xfichier a jean
 donne xfichier a marie
@@ -714,6 +745,8 @@ enleve le mode muet
 unmute
 rallume le son
 [historique]
+ce que j ai tape avant
+commandes que j ai tapees
 historique des commandes
 montre l'historique
 mes dernieres commandes
@@ -734,6 +767,10 @@ shut down
 extinction
 ferme le systeme
 [redemarre]
+lance un redemarrage
+redemarrage de la machine
+il faut un redemarrage
+redemarrage immediat
 reboote la machine
 reboot
 fais redemarrer le pc maintenant
@@ -756,6 +793,13 @@ quelles questions je peux poser
 j'ai besoin d'aide
 que peux tu faire
 [hors_sujet]
+combien de temps cuire du riz
+combien de temps pour cuire un oeuf
+installe le chauffage
+ouvre la fenetre de la cuisine
+ouvre le portail
+ouvre une bouteille
+mets le lave linge en route
 sors le chien
 ajoute du sucre
 donne moi un conseil
@@ -950,3 +994,488 @@ historique des acces des applications
 tentatives d acces bloquees
 what was blocked
 quelle appli a utilise internet recemment
+[ouvre]
+ouvre le navigateur
+ouvre nautile
+ouvre les reglages
+ouvre la calculatrice
+ouvre fichiers
+ouvre le journal
+ouvre l'application notes
+ouvre notes
+ouvre l assistant
+ouvre permissions
+ouvre les fonds d ecran
+ouvre le gestionnaire de taches
+ouvre le moniteur
+ouvre logiciels
+ouvre peripheriques usb
+ouvre le tableau osi
+ouvre doom
+ouvre rustpad
+ouvre insights
+ouvre un terminal
+lance le navigateur
+lance la calculatrice
+lance doom
+lance nautile
+lance le moniteur
+demarre le navigateur
+demarre l application permissions
+affiche les parametres
+affiche la fenetre des reglages
+montre moi la calculette
+j ai besoin de la calculatrice
+j ai besoin du navigateur
+je voudrais aller dans les reglages
+je veux aller sur internet avec le navigateur
+va dans les parametres
+change le fond d ecran
+je veux un autre fond d ecran
+modifier le fond d ecran
+changer l image du bureau fond
+mets un autre wallpaper fond
+ejecte la cle usb
+ejecter ma cle usb
+retirer la cle usb proprement
+formate la cle usb
+open the browser
+open settings
+open calculator
+launch notes
+start the browser
+jouer a doom
+[fenetres]
+quelles fenetres sont ouvertes
+liste les fenetres
+liste des fenetres ouvertes
+montre les fenetres ouvertes
+qu est ce qui est ouvert sur le bureau
+quelles applications sont ouvertes
+applications ouvertes en ce moment
+combien de fenetres sont ouvertes
+affiche les fenetres
+list open windows
+open windows
+[paquets]
+quels logiciels sont installes
+liste les logiciels installes
+liste des paquets installes
+paquets installes
+applications installees
+qu est ce que j ai installe
+programmes installes sur la machine
+quelles applications j ai installees
+montre les paquets
+logiciels presents sur l ordinateur
+installed packages
+list installed apps
+[maj_etat]
+ou en est la mise a jour
+les mises a jour en sont ou
+ou en sont mes mises a jour
+situation des mises a jour du systeme
+est ce que le systeme est a jour
+suis je a jour
+etat des mises a jour
+y a t il une mise a jour
+mise a jour disponible
+le systeme est il a jour
+montre l etat de la mise a jour
+quelle mise a jour est prete
+mises a jour
+ma version est elle la derniere
+is there an update
+update status
+[maj_cherche]
+verifie s il y a des mises a jour
+regarde si une mise a jour est sortie
+cherche les mises a jour
+cherche une mise a jour
+recherche des mises a jour maintenant
+verifie les mises a jour
+verifie s il y a une mise a jour
+lance une verification de mise a jour
+check for updates
+search for updates
+[maj_historique]
+historique des mises a jour
+quelles mises a jour ont ete faites
+les anciennes mises a jour
+liste des mises a jour passees
+dernieres mises a jour installees
+montre l historique des mises a jour
+quand a eu lieu la derniere mise a jour
+update history
+[maj_installe]
+installe la mise a jour
+installe les mises a jour
+mets a jour le systeme
+mets le systeme a jour
+fais la mise a jour
+applique la mise a jour
+redemarre pour installer la mise a jour
+passe a la nouvelle version du systeme
+install the update
+update the system
+[sombre]
+je veux le mode sombre
+j aime mieux le sombre
+je prefere le theme sombre
+passe en mode sombre
+active le mode sombre
+mets le theme sombre
+theme sombre
+mode nuit
+mets le bureau en noir
+je veux un bureau sombre
+apparence sombre
+active le theme fonce
+c est trop clair mets en sombre
+dark mode
+enable dark mode
+[claire]
+je veux le mode clair
+je prefere le theme clair
+plutot le mode clair
+passe en mode clair
+active le mode clair
+mets le theme clair
+theme clair
+mode jour
+mets le bureau en blanc
+je veux un bureau clair
+apparence claire
+enleve le mode sombre
+desactive le mode sombre
+retire le theme sombre
+light mode
+enable light mode
+[luminosite]
+mets la luminosite a xnombre
+regle la luminosite a xnombre
+luminosite xnombre
+baisse la luminosite a xnombre
+monte la luminosite a xnombre
+luminosite de l ecran a xnombre
+ecran a xnombre pour cent de luminosite
+regle la luminosite de l ecran
+baisse la luminosite
+augmente la luminosite
+l ecran est trop lumineux
+set brightness to xnombre
+brightness xnombre
+[systeme]
+informations sur le systeme
+infos systeme
+montre les informations systeme
+resume du systeme
+parle moi du systeme
+c est quoi ce systeme
+presente moi le systeme
+details du systeme
+system information
+system info
+[materiel]
+quel materiel j ai
+liste le materiel
+materiel de la machine
+montre le materiel
+composants de l ordinateur
+quels composants dans cette machine
+fiche technique de la machine
+fiche technique du pc
+caracteristiques de l ordinateur
+configuration materielle
+hardware info
+what hardware do i have
+[charge]
+charge du processeur
+charge des coeurs
+charge cpu
+utilisation du processeur
+utilisation du cpu
+le processeur est il charge
+a combien tourne le processeur
+combien de cpu est utilise
+activite des coeurs
+cpu usage
+cpu load
+[memoire_qui]
+quel programme prend le plus de ram
+quel logiciel consomme le plus de memoire
+consomme le plus de memoire
+qu est ce qui prend le plus de memoire
+quel programme utilise le plus de memoire
+qui consomme toute la ram
+qui mange la memoire
+qu est ce qui utilise autant de ram
+programmes les plus gourmands en memoire
+classement des programmes par memoire
+detail de la memoire par programme
+what is using my memory
+memory hogs
+[reseau_diag]
+diagnostic reseau
+diagnostic du reseau
+fais un diagnostic du reseau
+analyse le reseau
+le reseau ne marche pas
+j ai un probleme de reseau
+j ai un probleme de connexion
+pourquoi internet ne marche pas
+verifie le reseau en detail
+network diagnostic
+network problem
+[demarrage]
+journal du demarrage
+comment s est passe le demarrage
+montre le log de demarrage
+que s est il passe au demarrage
+etapes du demarrage
+combien de temps a pris le demarrage
+messages de demarrage
+boot log
+how was the boot
+[disques_proteges]
+les disques internes sont ils proteges
+est ce que mon disque interne est protege
+protection du disque interne
+protection des disques internes
+le nvme est il en lecture seule
+mon ssd interne est il protege
+verifie que le disque interne est en lecture seule
+ecritures refusees sur les disques internes
+[arbre]
+montre l arborescence
+arborescence du dossier
+arborescence de xfichier
+affiche l arbre des dossiers
+arbre des fichiers
+montre les dossiers en arbre
+arbre de xfichier
+structure du dossier
+structure de xfichier
+tous les sous dossiers
+show the tree
+directory tree
+[debut]
+montre le debut de xfichier
+debut de xfichier
+les premieres lignes de xfichier
+affiche les premieres lignes de xfichier
+premieres lignes du fichier xfichier
+le haut du fichier xfichier
+juste le debut de xfichier
+first lines of xfichier
+[fin]
+montre la fin de xfichier
+fin de xfichier
+les dernieres lignes de xfichier
+affiche les dernieres lignes de xfichier
+dernieres lignes du fichier xfichier
+le bas du fichier xfichier
+juste la fin de xfichier
+last lines of xfichier
+[compte_mots]
+combien de lignes dans xfichier
+combien de mots dans xfichier
+compte les lignes de xfichier
+compte les mots de xfichier
+nombre de lignes de xfichier
+nombre de mots dans xfichier
+longueur du texte xfichier
+count the lines of xfichier
+word count xfichier
+[droits]
+change les droits de xfichier en xnombre
+mets les droits xnombre sur xfichier
+droits xnombre pour xfichier
+passe xfichier en xnombre
+change les permissions du fichier xfichier en xnombre
+donne les droits xnombre a xfichier
+applique les droits xnombre au fichier xfichier
+set permissions xnombre on xfichier
+[telecharge]
+telecharge https://exemple.fr/a.txt
+telecharge xfichier depuis internet
+telecharge la page https://exemple.fr
+recupere https://exemple.fr/a.txt
+recupere la page https://exemple.fr
+telecharge ce fichier https://exemple.fr/b.zip
+telecharge l adresse http://exemple.fr/
+va chercher https://exemple.fr/a.txt sur internet
+telecharge moi ca https://exemple.fr/c.pdf
+download https://exemple.fr/a.txt
+fetch https://exemple.fr
+[python]
+execute script.py
+lance script.py
+lance le script python main.py
+execute le programme python main.py
+fais tourner calcul.py
+execute le script calcul.py avec python
+python sur main.py
+demarre le script main.py
+run main.py
+run the python script main.py
+[git_etat]
+etat du depot git
+statut git
+etat de git
+montre le statut du projet git
+quels fichiers ai je modifies dans git
+fichiers modifies dans le depot
+ou en est mon projet git
+changements non commites
+git statut du projet
+show git status
+[git_journal]
+derniers commits
+montre les commits
+historique git
+historique des commits
+liste des commits du projet
+journal git
+qui a fait le dernier commit
+affiche le journal des commits
+show the commits
+commit history
+[variables]
+variables d environnement
+montre les variables d environnement
+liste les variables
+affiche l environnement
+quelles variables sont definies
+valeur des variables d environnement
+environment variables
+show the environment
+[enregistre]
+enregistre tout sur le disque
+sauvegarde tout sur le disque
+ecris tout sur le disque
+synchronise le disque
+force l enregistrement sur le disque
+vide les tampons sur le disque
+assure toi que tout est enregistre
+save everything to disk
+flush to disk
+[bip]
+fais un bip
+joue un son
+teste le son
+test du haut parleur
+fais du bruit
+joue un bip
+verifie que le son marche
+est ce que le son marche fais un essai
+beep
+play a sound
+test the speaker
+[diag_garde]
+enregistre un diagnostic
+sauvegarde un diagnostic complet
+garde un rapport de diagnostic
+cree un rapport de diagnostic
+enregistre un rapport sur l etat de la machine
+exporte le diagnostic
+fabrique un rapport pour le support
+save a diagnostic report
+[commande_aide]
+comment j utilise la commande cp
+comment se sert on de grep
+comment se servir de find
+j utilise comment netdiag
+a quoi sert chown
+a quoi sert la commande netdiag
+comment utiliser grep
+comment on utilise la commande find
+comment marche la commande chmod
+mode d emploi de tar
+mode d emploi de la commande cp
+explique la commande ls
+explique moi la commande arp
+aide sur la commande kill
+aide pour la commande wget
+c est quoi la commande stat
+que fait la commande sync
+que fait netdiag
+how do i use grep
+what does chmod do
+[commandes]
+liste toutes les commandes
+quelles commandes existent
+toutes les commandes
+liste des commandes
+montre les commandes disponibles
+quelles sont les commandes disponibles
+donne moi la liste des commandes
+affiche toutes les commandes du terminal
+catalogue des commandes
+list all commands
+available commands
+[efface_ecran]
+efface l ecran
+nettoie l ecran
+vide l ecran
+efface tout ce qui est affiche
+nettoie le terminal
+vide le terminal
+remets l ecran a zero
+clear the screen
+clean the terminal
+[ferme]
+ferme nautile
+ferme la calculatrice
+ferme l application notes
+ferme les reglages
+ferme le moniteur
+ferme la fenetre permissions
+ferme le journal
+ferme fichiers
+ferme moi le navigateur
+quitte la calculatrice
+quitte nautile
+quitte l application notes
+close the browser
+close notes
+[logiciel]
+installe firefox
+installe un logiciel
+installe le programme vlc
+installe l application discord
+installe gimp
+installer un programme windows
+desinstalle un logiciel
+desinstalle vlc
+desinstalle l application discord
+retire le programme gimp de la machine
+comment installer un logiciel
+je veux installer une application
+je veux un nouveau logiciel
+ajoute un programme linux
+install an app
+install software
+uninstall an app
+[son_monte]
+monte le son
+monte le volume
+augmente le son
+augmente le volume
+plus fort
+mets le son plus fort
+je n entends pas bien monte un peu
+volume plus haut
+turn up the volume
+louder
+[son_baisse]
+baisse le son
+baisse le volume
+diminue le son
+diminue le volume
+moins fort
+mets le son moins fort
+c est trop fort
+volume plus bas
+turn down the volume
+quieter
