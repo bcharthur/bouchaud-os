@@ -157,5 +157,8 @@ pub fn ligne() -> Option<String> {
             vus += 1;
         }
     }
-    Some(format!("CPU_FREQ ref_mhz={} coeurs_mesures={} max_mhz={} mhz=[{}] {}{}", hz / 1_000_000, vus, maxi, mhz, cppc(), boost_et_pstate()))
+    let (etage, port, s) = crate::arch::x86_64::cpu::releve_sommeil();
+    Some(format!("CPU_FREQ ref_mhz={} coeurs_mesures={} max_mhz={} mhz=[{}] {}{} sommeil_etage={} port={:#x} sommeils={}/{}/{} sommeils_ms={}/{}/{}",
+        hz / 1_000_000, vus, maxi, mhz, cppc(), boost_et_pstate(), etage, port.unwrap_or(0),
+        s[0].0, s[1].0, s[2].0, s[0].1 / 1_000_000, s[1].1 / 1_000_000, s[2].1 / 1_000_000))
 }

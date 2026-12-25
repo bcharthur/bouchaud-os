@@ -899,6 +899,7 @@ class TableDuProtocole(unittest.TestCase):
             "dcn-mode": ("dcn mode", 160),
             "gpu-sdma": ("gpu sdma", 161),
             "gpu-gfx": ("gpu gfx", 162),
+            "cpu-sommeil": ("cpu sommeil", 165),
         }
         self.assertEqual(set(attendus), set(lab.PAR_NOM))
         for cli, (fil, code) in attendus.items():

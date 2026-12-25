@@ -1373,6 +1373,15 @@ pub fn diagnostic_timer_local() -> (usize, u32, u64, u64, u64) {
     })
 }
 
+/// Ce qui reste avant le prochain tir connu du minuteur de ce coeur ; `u64::MAX`
+/// si rien de futur n'est connu (BOUCHAUD_SOMMEIL_PROFOND_V1).
+pub fn echeance_minuteur_ns(cpu: usize, maintenant: u64) -> u64 {
+    let precis = if ARME_PRECIS[cpu].load(Ordering::Relaxed) { PRECIS_NS[cpu].load(Ordering::Relaxed) } else { 0 };
+    [precis, QUANTUM_NS[cpu].load(Ordering::Relaxed)].into_iter()
+        .filter_map(|t| t.checked_sub(maintenant).filter(|r| *r != 0))
+        .min().unwrap_or(u64::MAX)
+}
+
 /// Juste avant `hlt`, interruptions coupees : arme le minuteur local sur la
 /// plus proche echeance de sommeil si elle precede le quantum.
 pub fn arme_reveil_precis_avant_hlt() {
