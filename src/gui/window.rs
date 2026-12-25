@@ -168,7 +168,7 @@ pub(crate) const NAV_HAUTEUR: i32 = 604;
 ///
 /// Le `kind` est explicite et non deduit de la position : retirer une entree ne
 /// doit pas decaler silencieusement les autres vers la mauvaise application.
-pub(crate) const MENU: [(&str, usize); 21] = [
+pub(crate) const MENU: [(&str, usize); 24] = [
     (TITRE_NAVIGATEUR, KIND_NAVIGATEUR), ("DOOM", KIND_DOOM),
     (TITRE_COMMANDE, 0), ("Fichiers", 1), ("Moniteur", KIND_MONITEUR), ("Tâches", KIND_TACHES),
     ("Réglages", KIND_SERVICES),
@@ -177,6 +177,7 @@ pub(crate) const MENU: [(&str, usize); 21] = [
     ("Tableau OSI", KIND_OSI), ("Périphériques USB", KIND_USB),
     ("Fonds d'écran", KIND_FONDS), ("Permissions", KIND_PERMISSIONS),
     ("Assistant", KIND_ASSISTANT),
+    ("Énergie", KIND_ENERGIE), ("Stockage", KIND_STOCKAGE), ("Connexions", KIND_CONNEXIONS),
     ("Quitter", usize::MAX),
     ("Redémarrer", KIND_REDEMARRER),
     ("Éteindre", KIND_ETEINDRE),
@@ -224,6 +225,11 @@ pub(crate) const KIND_FONDS: usize = 16;
 pub(crate) const KIND_PERMISSIONS: usize = 17;
 /// L'Assistant (ring 3, `/bin/assistant-gui`) : le modele tourne sur la machine.
 pub(crate) const KIND_ASSISTANT: usize = 18;
+/// BOUCHAUD_GESTION_V1 : ce que la machine consomme, ce qui prend la place, et
+/// quel programme parle a qui (ring 3, `/bin/{energie,stockage,connexions}-gui`).
+pub(crate) const KIND_ENERGIE: usize = 19;
+pub(crate) const KIND_STOCKAGE: usize = 20;
+pub(crate) const KIND_CONNEXIONS: usize = 21;
 pub(crate) const KIND_INSIGHTS: usize = 10;
 /// DOOM est un client graphique ring 3, independant de Ladybird.
 pub(crate) const KIND_DOOM: usize = 11;
