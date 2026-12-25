@@ -12,6 +12,9 @@ Profil du Trigkey pendant `tools/lab/nautile.py`, chaque point avec sa mesure :
 2. WebWorker : chaque worker lisait toutes les polices avant sa premiere ligne
    de JavaScript. Elles se chargent au premier texte dessine, c'est-a-dire
    jamais pour un worker de calcul.
+3. Defilement : la fin d'un cran de molette et le defilement doux reclamaient
+   un rendu immediat, hors de la cadence de l'ecran. La page se rendait 200
+   fois par seconde pour 100 images affichees ; elle passe par `request_frame`.
 
 Ancres strictes, fail-closed, idempotent.
 
@@ -69,6 +72,14 @@ MODIFICATIONS = {
          "FontPlugin::FontPlugin(bool is_layout_test_mode,"),
         ("#include <AK/HashTable.h>\n", "#include <AK/HashTable.h>\n#include <AK/NeverDestroyed.h>\n"),
     ],
+    "Libraries/LibWeb/HTML/LocalNavigable.cpp": [
+        ("    if (queued_any_scrollend_event)\n        main_thread_event_loop().queue_task_to_update_the_rendering();\n",
+         "    // " + MARQUE + " : a la cadence de l'ecran, comme toute autre image.\n"
+         "    if (queued_any_scrollend_event)\n        document->page().client().request_frame();\n"),
+        ("    if (!m_main_thread_smooth_scrolls.is_empty())\n        main_thread_event_loop().queue_task_to_update_the_rendering();\n",
+         "    if (!m_main_thread_smooth_scrolls.is_empty()) {\n"
+         "        if (auto document = active_document())\n            document->page().client().request_frame();\n    }\n"),
+    ],
     "Services/WebWorker/main.cpp": [
         ("    Web::Platform::FontPlugin::install(*new Web::Platform::FontPlugin(false));\n",
          "    // " + MARQUE + "\n    Web::Platform::FontPlugin::install_on_first_use();\n"),
@@ -90,4 +101,4 @@ for nom, remplacements in MODIFICATIONS.items():
         texte = texte.replace(ancien, nouveau)
     fichier.write_text(texte, encoding="utf-8")
 
-print("Performance : budget de mise en page par identite, polices des workers au premier texte")
+print("Performance : budget de mise en page par identite, polices des workers au premier texte, defilement a la cadence")
