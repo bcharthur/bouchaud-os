@@ -26,7 +26,7 @@
 #[path = "../../src/kernel/scheduler/equilibrage.rs"]
 mod equilibrage;
 
-use equilibrage::{choisit_donneur, PRESSION_MINIMALE};
+use equilibrage::{battements_avant_depart, choisit_donneur, coeur_physique_libre, compte_serre, BATTEMENTS_SERRES, PRESSION_MINIMALE};
 
 /// Pression fournie par un tableau, pour decrire une topologie en une ligne.
 fn depuis(charges: &[usize]) -> impl Fn(usize) -> usize + '_ {
@@ -110,4 +110,63 @@ fn le_seuil_publie_vaut_une_tache_en_attente() {
 fn des_charges_egales_designent_quand_meme_un_donneur() {
     let charges = [0, 2, 2, 2];
     assert!(choisit_donneur(0, 4, depuis(&charges)).is_some());
+}
+
+// --- BOUCHAUD_COEUR_PHYSIQUE_LIBRE_V1 ----------------------------------------
+
+/// Huit coeurs physiques a deux fils : 2k et 2k+1.
+fn part(moi: usize, occupes: &[usize], permis: impl Fn(usize) -> bool) -> Option<usize> {
+    coeur_physique_libre(moi, 16, |c| Some(c ^ 1), |c| !occupes.contains(&c), permis)
+}
+
+#[test]
+fn un_calcul_serre_part_vers_un_coeur_entier() {
+    let vers = part(4, &[4, 5], |_| true).expect("quatorze fils libres a cote");
+    assert!(vers != 4 && vers != 5);
+}
+
+#[test]
+fn seul_sur_son_coeur_il_ne_bouge_pas() {
+    assert_eq!(part(4, &[4, 0, 1, 2], |_| true), None);
+}
+
+#[test]
+fn une_moitie_de_coeur_libre_ne_vaut_pas_le_voyage() {
+    // Un fil occupe sur chaque autre coeur physique : partir ne gagnerait rien.
+    let occupes: Vec<usize> = [4, 5].into_iter().chain((0..16).step_by(2)).collect();
+    assert_eq!(part(4, &occupes, |_| true), None);
+}
+
+#[test]
+fn l_affinite_et_l_absence_de_jumeau_sont_respectees() {
+    assert_eq!(part(4, &[4, 5], |c| c == 4), None);
+    assert_eq!(part(4, &[4, 5], |c| c == 4 || c == 9), Some(9));
+    assert_eq!(coeur_physique_libre(0, 4, |_| None, |c| c != 0, |_| true), None);
+    assert_eq!(coeur_physique_libre(0, 1, |_| Some(0), |_| false, |_| true), None);
+}
+
+#[test]
+fn deux_coeurs_serres_ne_visent_pas_la_meme_place() {
+    let occupes = [2, 3, 10, 11];
+    assert_ne!(part(2, &occupes, |_| true), part(10, &occupes, |_| true));
+}
+
+#[test]
+fn les_deux_jumeaux_ne_partent_pas_ensemble() {
+    assert!(battements_avant_depart(3, 2) < battements_avant_depart(2, 3));
+}
+
+#[test]
+fn un_instant_de_repos_n_efface_pas_le_compte_mais_un_voisin_leger_ne_chasse_personne() {
+    let (mut c, mut pic) = (0, 0);
+    for t in 0..12 {
+        c = compte_serre(c, t % 4 != 3);
+        pic = pic.max(c);
+    }
+    assert!(pic >= BATTEMENTS_SERRES, "occupe trois fois sur quatre : {pic}");
+    c = 0;
+    for t in 0..1000 {
+        c = compte_serre(c, t % 2 == 0);
+        assert!(c < BATTEMENTS_SERRES);
+    }
 }

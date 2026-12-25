@@ -154,7 +154,11 @@ def photo(i: int) -> bytes:
     return b.getvalue()
 
 
-def joue(epreuves: str, dossier: Path) -> dict:
+# Bouton « agrandir » d'une fenetre neuve de Nautile, en 1080p.
+PASTILLE_VERTE = (471, 54)
+
+
+def joue(epreuves: str, dossier: Path, maximise: bool = False) -> dict:
     sys.path.insert(0, str(ICI))
     import bplab
     import observation as obs
@@ -167,6 +171,9 @@ def joue(epreuves: str, dossier: Path) -> dict:
         r = c.commande("browser-open", url, remplace=1)
         if not r.get("accepted"):
             raise SystemExit(f"navigateur refuse : {r}")
+        if maximise:  # le fond anime s'arrete quand rien ne le montre
+            time.sleep(3)
+            obs.clic(c, *PASTILLE_VERTE)
         reste, crans = "", 0
         fin = time.monotonic() + 240
         while time.monotonic() < fin and not s.fini.is_set():
@@ -210,6 +217,7 @@ def main() -> int:
     p.add_argument("--epreuves", default="")
     p.add_argument("--sortie", type=Path, default=Path.home() / "lab/nautile-perf/dernier")
     p.add_argument("--compare", type=Path)
+    p.add_argument("--maximise", action="store_true", help="fenetre maximisee : sans le cout du fond anime")
     p.add_argument("--sert", action="store_true", help="servir seulement, pour un autre navigateur")
     o = p.parse_args()
     if o.sert:
@@ -217,7 +225,7 @@ def main() -> int:
         s.fini.wait(300)
         print(json.dumps(s.resultat))
         return 0 if s.resultat else 1
-    r = joue(o.epreuves, o.sortie)
+    r = joue(o.epreuves, o.sortie, o.maximise)
     (o.sortie / "resultat.json").write_text(json.dumps(r, ensure_ascii=False, indent=1))
     affiche(r, json.loads(o.compare.read_text()) if o.compare else None)
     return 0

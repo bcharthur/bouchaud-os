@@ -57,3 +57,50 @@ pub fn choisit_donneur(
         .max_by_key(|&(_, charge)| charge)
         .map(|(candidat, _)| candidat)
 }
+
+// BOUCHAUD_COEUR_PHYSIQUE_LIBRE_V1 -- deux calculs sur un seul coeur physique.
+//
+// Le placement ne se decide qu'au REVEIL, et un calcul ne dort pas : pose a cote
+// d'un fil charge, il y restait, a cote de coeurs entiers au repos. Trigkey,
+// 25/12/2026 : le meme calcul de Nautile rend 16 000 ou 24 000 tours par seconde
+// selon le voisin que le hasard lui a donne.
+
+/// Battements de quantum ou le jumeau travaille, avant de partir ([`compte_serre`]).
+pub const BATTEMENTS_SERRES: u32 = 5;
+/// Le compte apres un battement. Il FUIT quand le jumeau dort, sans s'effacer : sur
+/// une machine vivante, un voisin qui dort une milliseconde ne prouve rien. Un
+/// jumeau occupe moins de la moitie du temps ne fait jamais partir personne.
+pub fn compte_serre(avant: u32, jumeau_occupe: bool) -> u32 {
+    if jumeau_occupe { avant.saturating_add(1).min(4 * BATTEMENTS_SERRES) } else { avant / 2 }
+}
+
+/// Un seul des deux doit partir : le balayage du quantum frappe les jumeaux au
+/// meme battement, et deux departs ensemble peuvent finir sur un meme coeur. Le
+/// second n'essaie que si le premier n'a pas pu (fil noyau, affinite).
+pub fn battements_avant_depart(moi: usize, voisin: usize) -> u32 {
+    if moi > voisin { BATTEMENTS_SERRES } else { 2 * BATTEMENTS_SERRES }
+}
+
+/// Repit entre deux migrations d'une meme tache : jamais de va-et-vient.
+pub const REPIT_MIGRATION_NS: u64 = 200_000_000;
+
+/// Le coeur physique ENTIEREMENT libre ou envoyer le calcul de `moi`, ou aucun.
+///
+/// `inactif(c)` : le coeur dort dans l'ordonnanceur ; `permis(c)` : l'affinite de
+/// la tache l'y autorise. La recherche part du voisin suivant : deux coeurs qui
+/// decident au meme instant ne visent pas la meme place.
+pub fn coeur_physique_libre(
+    moi: usize,
+    en_ligne: usize,
+    jumeau: impl Fn(usize) -> Option<usize>,
+    inactif: impl Fn(usize) -> bool,
+    permis: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    let voisin = jumeau(moi)?;
+    if inactif(voisin) {
+        return None;
+    }
+    (1..en_ligne)
+        .map(|pas| (moi + pas) % en_ligne)
+        .find(|&c| c != voisin && permis(c) && inactif(c) && jumeau(c).map_or(true, &inactif))
+}
