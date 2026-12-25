@@ -463,7 +463,8 @@ fn complete_switch_handoff_if_coupe() {
         }
 
         task.last_cpu.range(cpu as u8);
-        task.runq_cpu.range(cpu as u8);
+        let accueil = SWITCH_ACCUEIL[cpu].swap(NO_TASK, Ordering::Relaxed);
+        task.runq_cpu.range(if accueil == NO_TASK { cpu } else { accueil } as u8);
         task.on_cpu.range(-1);
         task.switching_out.range(false);
         // BOUCHAUD_PASSATION_REVEIL_ORDONNES_V1 : la lecture de l'etat ne

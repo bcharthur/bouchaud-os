@@ -185,6 +185,8 @@ static SWITCH_PENDING: [AtomicUsize; MAX_CPUS] =
 /// P13_REMISE_SANS_DEMANDE_V1 : la sortante de `SWITCH_PENDING` etait-elle
 /// deja prete a la preparation (preemptee ou cedee) ? Sinon elle se bloquait,
 /// et une publication a la completion est un reveil concurrent.
+/// BOUCHAUD_COEUR_PHYSIQUE_LIBRE_V1 : ou publier la sortante, sinon ici (`NO_TASK`).
+static SWITCH_ACCUEIL: [AtomicUsize; MAX_CPUS] = [const { AtomicUsize::new(NO_TASK) }; MAX_CPUS];
 static SWITCH_REMISE: [AtomicBool; MAX_CPUS] =
     [const { AtomicBool::new(false) }; MAX_CPUS];
 /// Porte locale du changement de contexte.
