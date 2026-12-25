@@ -3,6 +3,7 @@
 //! effets (`vivant.wgsl`), canaux dans l'ordre XRGB, et une copie au quart,
 //! floutee, pour le verre des widgets.
 
+use crate::film::Vues;
 use crate::vivant::{MH, ML, Regard};
 use frame_render::GpuContext;
 use std::collections::VecDeque;
@@ -11,8 +12,10 @@ use wgpu::*;
 const PROGRAMME: &str = "
 @group(0) @binding(0) var image: texture_2d<f32>;
 @group(0) @binding(1) var lisse: sampler;
-struct Cadre { echelle: vec2<f32>, debut: vec2<f32>, ton: vec4<f32>, gamma: vec4<f32> };
+struct Cadre { echelle: vec2<f32>, debut: vec2<f32>, ton: vec4<f32>, gamma: vec4<f32>, yuv: mat3x4<f32>, chroma: vec4<f32> };
 @group(0) @binding(2) var<uniform> cadre: Cadre;
+@group(0) @binding(3) var plan_u: texture_2d<f32>;
+@group(0) @binding(4) var plan_v: texture_2d<f32>;
 struct S { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
 @vertex fn sommet(@builtin(vertex_index) i: u32) -> S {
     let c = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
@@ -21,7 +24,17 @@ struct S { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
 // Un film : cadre, puis couleurs choisies (saturation, teinte, luminosite, contraste, gamma).
 @fragment fn film(s: S) -> @location(0) vec4<f32> {
     let uv = s.uv * cadre.echelle + cadre.debut;
-    var c = textureSampleLevel(image, lisse, uv, 0.0).rgb;
+    return couleurs(uv, textureSampleLevel(image, lisse, uv, 0.0).rgb);
+}
+// Le meme, depuis les plans du decodeur : la carte convertit et lisse la chrominance.
+@fragment fn film_yuv(s: S) -> @location(0) vec4<f32> {
+    let uv = s.uv * cadre.echelle + cadre.debut;
+    let c = uv + cadre.chroma.xy;
+    let o = vec4<f32>(textureSampleLevel(image, lisse, uv, 0.0).r, textureSampleLevel(plan_u, lisse, c, 0.0).r, textureSampleLevel(plan_v, lisse, c, 0.0).r, 1.0);
+    return couleurs(uv, clamp(o * cadre.yuv, vec3<f32>(0.0), vec3<f32>(1.0)));
+}
+fn couleurs(uv: vec2<f32>, lue: vec3<f32>) -> vec4<f32> {
+    var c = lue;
     if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) { c = vec3<f32>(0.0); }
     let y = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
     let k = vec3<f32>(0.57735); let d = c - y; let a = cadre.ton.y;
@@ -44,10 +57,12 @@ fn flou(uv: vec2<f32>, pas: vec2<f32>) -> vec4<f32> {
 
 /// Ou l'image d'un film tombe sur l'ecran, et ses couleurs.
 #[derive(Clone, Copy)]
-pub struct Cadre { pub echelle: [f32; 2], pub debut: [f32; 2], pub ton: [f32; 4], pub gamma: [f32; 4] }
+pub struct Cadre { pub echelle: [f32; 2], pub debut: [f32; 2], pub ton: [f32; 4], pub gamma: [f32; 4],
+    /// YUV vers RVB, trois lignes, puis l'ecart de la chrominance.
+    pub yuv: [f32; 16] }
 
 impl Cadre {
-    pub const ENTIER: Self = Self { echelle: [1.0; 2], debut: [0.0; 2], ton: [1.0, 0.0, 1.0, 1.0], gamma: [1.0, 0.0, 0.0, 0.0] };
+    pub const ENTIER: Self = Self { echelle: [1.0; 2], debut: [0.0; 2], ton: [1.0, 0.0, 1.0, 1.0], gamma: [1.0, 0.0, 0.0, 0.0], yuv: [0.0; 16] };
 }
 
 /// Ce que les effets lisent a chaque image.
@@ -61,6 +76,8 @@ pub struct Sortie {
     propre: TextureView,
     /// Le film ; puis sources, halo (deux), rayons ; puis l'image vivante et le flou (deux).
     passes: [Passe; 8],
+    /// Le film en RVB, ou en plans YUV.
+    films: [RenderPipeline; 2],
     forme: BindGroupLayout,
     formev: BindGroupLayout,
     lisse: Sampler,
@@ -80,6 +97,8 @@ pub struct Sortie {
     libres: Vec<usize>,
     prets: VecDeque<(usize, Option<SubmissionIndex>)>,
     donne: Option<usize>,
+    /// Microsecondes passees a attendre la carte, puis a copier.
+    pub durees: [u128; 2],
     l: u32,
     h: u32,
 }
@@ -115,11 +134,12 @@ impl Sortie {
             BindGroupLayoutEntry { binding: 1, visibility: vis, count: None, ty: BindingType::Sampler(SamplerBindingType::Filtering) },
             BindGroupLayoutEntry { binding: 2, visibility: vis, count: None, ty: BindingType::Buffer {
                 ty: BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None } }];
+        entrees.extend((3..5).map(lue));
         let forme = d.create_bind_group_layout(&BindGroupLayoutDescriptor { label: None, entries: &entrees });
-        entrees.extend((3..7).map(lue));
+        entrees.extend((5..7).map(lue));
         let formev = d.create_bind_group_layout(&BindGroupLayoutDescriptor { label: None, entries: &entrees });
         let tampon = |size, usage| d.create_buffer(&BufferDescriptor { label: None, size, usage, mapped_at_creation: false });
-        let cadre = tampon(48, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
+        let cadre = tampon(112, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
         let vie = tampon(64, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
         let programme = |entree: &str, effet: bool, format: TextureFormat| {
             let (module, forme) = if effet { (&effets, &formev) } else { (&simple, &forme) };
@@ -132,11 +152,12 @@ impl Sortie {
             })
         };
         let sobre = |entree: &str, de: &TextureView, vers: &TextureView| Passe {
-            pipeline: programme(entree, false, F), groupe: Self::groupe(d, &forme, &lisse, &cadre, de), vers: vers.clone() };
+            pipeline: programme(entree, false, F), groupe: Self::groupe(d, &forme, &lisse, &cadre, [de, &vide, &vide]), vers: vers.clone() };
         let m = [vue(&masques[0]), vue(&masques[1])];
         let effet = |entree: &str, format, de: &TextureView, vers: &TextureView, halo: [&TextureView; 2]| Passe {
             pipeline: programme(entree, true, format), groupe: Self::groupev(d, &formev, &lisse, &vie, [de, &m[0], &m[1], halo[0], halo[1]]), vers: vers.clone() };
         let rien = [&vide, &vide];
+        let films = [programme("film", false, F), programme("film_yuv", false, F)];
         let passes = [
             sobre("film", &image, &propre),
             effet("sources", D, &propre, &halos[0], rien),
@@ -148,12 +169,14 @@ impl Sortie {
             sobre("flou_y", &demi, &vue(&flou)),
         ];
         let tampons = [(); 3].map(|()| tampon(Self::pas(l) as u64 * h as u64 + Self::pas(ql) as u64 * qh as u64, BufferUsages::COPY_DST | BufferUsages::MAP_READ));
-        Self { vue: image, propre, passes, forme, formev, lisse, cadre, vie, film: false, force: 0.0, regard: None, masques, halos, vide, net, flou, tampons, libres: vec![0, 1, 2], prets: VecDeque::new(), donne: None, l, h }
+        Self { vue: image, propre, passes, films, forme, formev, lisse, cadre, vie, film: false, force: 0.0, regard: None, masques, halos, vide, net, flou, tampons, libres: vec![0, 1, 2], prets: VecDeque::new(), donne: None, durees: [0; 2], l, h }
     }
 
-    fn groupe(d: &Device, forme: &BindGroupLayout, lisse: &Sampler, cadre: &Buffer, de: &TextureView) -> BindGroup {
+    fn groupe(d: &Device, forme: &BindGroupLayout, lisse: &Sampler, cadre: &Buffer, [de, u, v]: [&TextureView; 3]) -> BindGroup {
         d.create_bind_group(&BindGroupDescriptor { label: None, layout: forme, entries: &[
             BindGroupEntry { binding: 0, resource: BindingResource::TextureView(de) },
+            BindGroupEntry { binding: 3, resource: BindingResource::TextureView(u) },
+            BindGroupEntry { binding: 4, resource: BindingResource::TextureView(v) },
             BindGroupEntry { binding: 1, resource: BindingResource::Sampler(lisse) },
             BindGroupEntry { binding: 2, resource: cadre.as_entire_binding() } ] })
     }
@@ -166,11 +189,17 @@ impl Sortie {
     }
 
     /// Montre ce film, ou l'image dessinee dans `vue`. Les effets attendent d'avoir compris l'image.
-    pub fn montre(&mut self, gpu: &GpuContext, film: Option<&TextureView>, c: Cadre) {
-        let o: Vec<u8> = c.echelle.iter().chain(&c.debut).chain(&c.ton).chain(&c.gamma).flat_map(|v| v.to_le_bytes()).collect();
+    pub fn montre(&mut self, gpu: &GpuContext, film: Option<Vues>, c: Cadre) {
+        let o: Vec<u8> = c.echelle.iter().chain(&c.debut).chain(&c.ton).chain(&c.gamma).chain(&c.yuv).flat_map(|v| v.to_le_bytes()).collect();
         gpu.queue().write_buffer(&self.cadre, 0, &o);
         self.film = film.is_some();
-        self.passes[0].groupe = Self::groupe(gpu.device(), &self.forme, &self.lisse, &self.cadre, film.unwrap_or(&self.vue));
+        let (vues, yuv) = match &film {
+            Some(Vues::Yuv([y, u, v])) => ([y, u, v], 1),
+            Some(Vues::Rvb(v)) => ([v, &self.vide, &self.vide], 0),
+            None => ([&self.vue, &self.vide, &self.vide], 0),
+        };
+        self.passes[0].groupe = Self::groupe(gpu.device(), &self.forme, &self.lisse, &self.cadre, vues);
+        self.passes[0].pipeline = self.films[yuv].clone();
         let m = [0, 1].map(|i| self.masques[i].create_view(&Default::default()));
         let de = if self.film { &self.propre } else { &self.vue };
         let g = |halo: [&TextureView; 2]| Self::groupev(gpu.device(), &self.formev, &self.lisse, &self.vie, [de, &m[0], &m[1], halo[0], halo[1]]);
@@ -235,10 +264,12 @@ impl Sortie {
 
     /// Donne au bureau l'image suivante, ou la derniere s'il n'y en a pas d'autre.
     pub fn livre(&mut self, gpu: &GpuContext, vers: &mut [u8]) -> Result<(), Box<dyn std::error::Error>> {
+        let debut = std::time::Instant::now();
         if let Some((i, envoi)) = self.prets.pop_front() {
             gpu.device().poll(PollType::Wait { submission_index: envoi, timeout: None })?;
             if let Some(avant) = self.donne.replace(i) { self.tampons[avant].unmap(); self.libres.push(avant); }
         }
+        let attendu = debut.elapsed().as_micros();
         let tampon = &self.tampons[self.donne.ok_or("aucune image")?];
         let (pn, pf) = (Self::pas(self.l), Self::pas(self.l / 4));
         let coupe = pn as u64 * self.h as u64;
@@ -252,6 +283,7 @@ impl Sortie {
             }
             for (v, d) in dessous.chunks_exact_mut(quart).zip(flou.chunks(pf as usize)) { v.copy_from_slice(&d[..quart]); }
         }
+        self.durees = [self.durees[0] + attendu, self.durees[1] + debut.elapsed().as_micros() - attendu];
         Ok(())
     }
 }

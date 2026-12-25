@@ -22,7 +22,12 @@ impl Sonnette {
     pub fn fd(&self) -> i32 { self.0 }
 }
 
-pub struct Film { video: SoftwareVideo, texture: Texture, pub cadre: Cadre, pub fixe: bool, joue: bool }
+/// Ce que la carte lit : l'image RVB, ou ses trois plans YUV qu'elle convertit elle-meme.
+pub enum Vues { Rvb(TextureView), Yuv([TextureView; 3]) }
+
+pub struct Film { video: SoftwareVideo, textures: Vec<Texture>, pub cadre: Cadre, pub fixe: bool, joue: bool,
+    /// Microsecondes passees a envoyer les images a la carte.
+    pub envoi: u128 }
 
 pub fn ouvre(chemin: &Path, sonne: impl Fn() + Send + Sync + 'static) -> Result<SoftwareVideo, Echec> {
     let mpv: Arc<MpvLibrary> = MpvLibrary::load(Some(Path::new("/usr/lib/frame/libmpv.so.2")))?;
@@ -49,33 +54,61 @@ impl Film {
         for (i, retourne) in [a.flip_x, a.flip_y].into_iter().enumerate() {
             if retourne { debut[i] += echelle[i]; echelle[i] = -echelle[i]; }
         }
-        let texture = gpu.device().create_texture(&TextureDescriptor {
-            label: None, size: Extent3d { width: video.width(), height: video.height(), depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
-            dimension: TextureDimension::D2, format: TextureFormat::Rgba8Unorm, usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        let texture = |(width, height), format| gpu.device().create_texture(&TextureDescriptor {
+            label: None, size: Extent3d { width, height, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
+            dimension: TextureDimension::D2, format, usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
             view_formats: &[], texture_binding_view_dimension: None,
         });
+        let plans = video.planes().map(|p| (p.planes.map(|p| (p.width, p.height)), p.matrix, p.add, p.chroma));
+        let (textures, yuv) = match plans {
+            Some((tailles, m, a, chroma)) => {
+                let [(l, h), (cl, ch), _] = tailles;
+                // Un plan reduit n'est pas centre sur les points qu'il couvre.
+                let ecart = |c: f32, petit: u32, grand: u32| if petit < grand { -c / grand as f32 } else { 0.0 };
+                (tailles.map(|t| texture(t, TextureFormat::R8Unorm)).to_vec(),
+                    [m[0], m[1], m[2], a[0], m[3], m[4], m[5], a[1], m[6], m[7], m[8], a[2], ecart(chroma[0], cl, l), ecart(chroma[1], ch, h), 0.0, 0.0])
+            }
+            None => (vec![texture((video.width(), video.height()), TextureFormat::Rgba8Unorm)], [0.0; 16]),
+        };
+        println!("FRAME_FOND film={}x{} conversion={}", video.width(), video.height(), if textures.len() == 3 { "carte" } else { "processeur" });
         let fixe = chemin.extension().is_some_and(|e| ["png", "jpg", "jpeg", "webp", "bmp"].iter().any(|x| e.eq_ignore_ascii_case(x)));
         video.set_speed(a.playback_speed.into());
-        let cadre = Cadre { echelle, debut, ton: [a.saturation, a.hue.to_radians(), a.brightness, a.contrast], gamma: [a.gamma, 0.0, 0.0, 0.0] };
-        let mut f = Self { video, texture, cadre, fixe, joue: false };
+        let cadre = Cadre { echelle, debut, ton: [a.saturation, a.hue.to_radians(), a.brightness, a.contrast], gamma: [a.gamma, 0.0, 0.0, 0.0], yuv };
+        let mut f = Self { video, textures, cadre, fixe, joue: false, envoi: 0 };
         f.releve(gpu);
         Ok(f)
     }
 
-    pub fn vue(&self) -> TextureView { self.texture.create_view(&Default::default()) }
+    pub fn vues(&self) -> Vues {
+        let v = |t: &Texture| t.create_view(&Default::default());
+        match &self.textures[..] { [y, u, w] => Vues::Yuv([v(y), v(u), v(w)]), t => Vues::Rvb(v(&t[0])) }
+    }
 
     pub fn joue(&mut self, oui: bool) {
         if self.joue != oui { self.joue = oui; self.video.set_paused(!oui); }
     }
 
     /// Une image neuve est-elle arrivee ?
-    pub fn avance(&mut self, gpu: &GpuContext) -> bool { self.video.update() && self.releve(gpu) }
+    pub fn avance(&mut self, gpu: &GpuContext) -> bool { 
+        if !self.video.update() { return false; }
+        let t = std::time::Instant::now();
+        let faite = self.releve(gpu);
+        self.envoi += t.elapsed().as_micros();
+        faite
+    }
 
     fn releve(&mut self, gpu: &GpuContext) -> bool {
+        let pose = |t: &Texture, o: &[u8], pas: u32| gpu.queue().write_texture(t.as_image_copy(), o,
+            TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(pas), rows_per_image: None }, t.size());
+        if self.textures.len() == 3 {
+            let Some(p) = self.video.planes() else { return false };
+            if p.planes.iter().zip(&self.textures).any(|(p, t)| (p.width, p.height) != (t.width(), t.height())) { return false; }
+            for (p, t) in p.planes.iter().zip(&self.textures) { pose(t, p.bytes, p.stride as u32); }
+            return true;
+        }
         let pas = self.video.stride() as u32;
         let Some(o) = self.video.render() else { return false };
-        gpu.queue().write_texture(self.texture.as_image_copy(), o,
-            TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(pas), rows_per_image: None }, self.texture.size());
+        pose(&self.textures[0], o, pas);
         true
     }
 }
