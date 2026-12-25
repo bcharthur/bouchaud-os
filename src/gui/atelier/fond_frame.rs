@@ -8,7 +8,7 @@
 
 use alloc::{format, vec::Vec};
 use crate::gui::client::Client;
-use super::echelle::mix;
+use super::echelle::{mix, place};
 
 pub const PROGRAMME: &str = "/bin/fond-frame";
 /// Images de passage de la soie a la scene.
@@ -165,35 +165,15 @@ fn fond_mele(scene: &mut [u32], avant: &[u32], t: u32) {
     let mut faits = 0;
     if super::fond::avx2() {
         // SAFETY : AVX2 present et sauve ; huit pixels par tour, dans les bornes.
-        faits = unsafe { mele_avx2(scene, avant, t) };
+        faits = unsafe { super::echelle::mele_avx2(scene, avant, t) };
     }
     for (p, a) in scene[faits..].iter_mut().zip(&avant[faits..]) { *p = mix(*a, *p, t); }
-}
-
-#[target_feature(enable = "avx2")]
-unsafe fn mele_avx2(scene: &mut [u32], avant: &[u32], t: u32) -> usize {
-    use core::arch::x86_64::*;
-    let n = scene.len().min(avant.len()) / 8 * 8;
-    let (z, kt, ka) = (_mm256_setzero_si256(), _mm256_set1_epi16(t as i16), _mm256_set1_epi16(256 - t as i16));
-    for i in (0..n).step_by(8) {
-        let s = _mm256_loadu_si256(scene.as_ptr().add(i).cast());
-        let a = _mm256_loadu_si256(avant.as_ptr().add(i).cast());
-        let bas = _mm256_add_epi16(_mm256_mullo_epi16(_mm256_unpacklo_epi8(s, z), kt), _mm256_mullo_epi16(_mm256_unpacklo_epi8(a, z), ka));
-        let haut = _mm256_add_epi16(_mm256_mullo_epi16(_mm256_unpackhi_epi8(s, z), kt), _mm256_mullo_epi16(_mm256_unpackhi_epi8(a, z), ka));
-        _mm256_storeu_si256(scene.as_mut_ptr().add(i).cast(), _mm256_packus_epi16(_mm256_srli_epi16(bas, 8), _mm256_srli_epi16(haut, 8)));
-    }
-    n
 }
 
 /// Le quart floute, agrandi en douceur. `lit(q, x, r)` : le rang `q` du quart, des `x`.
 fn floue(l: usize, h: usize, x0: usize, y: usize, sortie: &mut [u32], [a, b]: [&mut Vec<u32>; 2], t: u32, lit: impl Fn(usize, usize, &mut [u32])) {
     if sortie.is_empty() { return; }
     let (ql, qh) = (l / 4, h / 4);
-    // Le centre du pixel, en huitiemes de pixel du quart.
-    let place = |v: usize, n: usize| {
-        let v = (2 * v + 1).saturating_sub(4);
-        ((v / 8).min(n - 1), (v / 8 + 1).min(n - 1), (v % 8) as u32 * 32)
-    };
     let (q0, q1, fy) = place(y, qh);
     let debut = place(x0, ql).0;
     let n = place(x0 + sortie.len() - 1, ql).1 + 1 - debut;
@@ -201,6 +181,19 @@ fn floue(l: usize, h: usize, x0: usize, y: usize, sortie: &mut [u32], [a, b]: [&
     b.resize(n, 0);
     lit(q0, debut, a);
     lit(q1, debut, b);
+    if super::fond::avx2() && t == 256 {
+        // SAFETY : AVX2 present et sauve ; les indices restent dans `a`.
+        let faits = unsafe {
+            let n = super::echelle::mele_avx2(a, b, 256 - fy);
+            for (p, q) in a[n..].iter_mut().zip(&b[n..]) { *p = mix(*p, *q, fy); }
+            super::echelle::agrandit_avx2(a, x0, debut, sortie)
+        };
+        for i in (0..faits.0).chain(faits.1..sortie.len()) {
+            let (g, d, fx) = place(x0 + i, ql);
+            sortie[i] = mix(a[g - debut], a[d - debut], fx);
+        }
+        return;
+    }
     for (p, n) in a.iter_mut().zip(b.iter()) { *p = mix(*p, *n, fy); }
     for (i, p) in sortie.iter_mut().enumerate() {
         let (g, d, fx) = place(x0 + i, ql);

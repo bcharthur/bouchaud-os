@@ -254,7 +254,10 @@ fn plan_de_scene(
         // Meme forme que les fenetres, meme raison.
         // Du VERRE flou : jamais opaque. Declare opaque, le culling sauterait
         // l'arriere-plan que le flou doit lire.
-        calques.push(Calque::transparent(Element::Menu, empreinte_menu()));
+        // Le lanceur peint chaque pixel de sa zone : inutile de peindre dessous.
+        calques.push(if window::lanceur() && crate::gui::atelier::fond::floute_vivant() {
+            Calque::avec_ombre(Element::Menu, empreinte_menu(), depuis_widget(menu_rect()))
+        } else { Calque::transparent(Element::Menu, empreinte_menu()) });
     }
 
     if centre_ouvert {
@@ -982,7 +985,7 @@ fn boucle() {
     // BOUCHAUD_FOND_VIVANT_V1
     let fond_voulu = crate::gui::atelier::fond::anime_voulu();
     let mut fond_cout_ns = 0u64;
-    let mut fond_zones = [Rect::default(); fond_anime::ZONES_MAX + 1];
+    let mut fond_zones = [Rect::default(); fond_anime::ZONES_MAX + 2];
     // Ce que le GPU peint lui-meme du fond (BOUCHAUD_FOND_GPU_V1).
     let mut fond_gpu = ([crate::drivers::composition_gpu::R::default(); crate::drivers::amd::bureau::ZONES_MAX], 0usize);
     let mut fond_n = 0usize;
@@ -1404,6 +1407,13 @@ fn boucle() {
             flux_brdp = flux;
             if centre_ouvert {
                 crate::gui::visuels_centre::pointeur(mxu as i32, myu as i32, boutons);
+            }
+            if let Some(client) = widgets_visuels.as_mut() {
+                let (x, y) = (mxu as i32, myu as i32);
+                let nu = !menu_open && !centre_ouvert && !crate::gui::question::visible()
+                    && !wins.iter().any(|w| !w.min && x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h);
+                let (wx, wy, _, _) = widgets::widget_rect();
+                crate::gui::visuels_widgets::pointeur(client, x - wx as i32, y - wy as i32, boutons, nu);
             }
             let avant = if derniere_souris.0 == usize::MAX {
                 None // premier tour : rien n'a encore ete dessine
@@ -2019,7 +2029,9 @@ fn boucle() {
         }
         if let Some(client) = widgets_visuels.as_mut() {
             let avant = widgets::widget_rect();
-            if crate::gui::visuels_widgets::pompe(client) {
+            let (image, reglage) = crate::gui::visuels_widgets::pompe(client);
+            if let Some(r) = reglage { crate::gui::visuels_centre::demande_reglage(r); }
+            if image {
                 for (x, y, l, h) in [avant, widgets::widget_rect()] {
                     degats.ajoute(Origine::Icone, Rect::neuf(x as i32, y as i32, l as u32, h as u32));
                 }
@@ -2189,10 +2201,11 @@ fn boucle() {
         // ---- Fond vivant ----
         // Le champ n'avance que si son fond est visible ; sinon il se fige la
         // ou il est, sans echeance.
-        let fond_actif = fond_voulu && !menu_open && !centre_ouvert
+        let panneau = if menu_open { Some(empreinte_menu()) } else { centre_ouvert.then(empreinte_centre) };
+        let fond_actif = fond_voulu
             && crate::gui::atelier::reglages::animations() == crate::gui::atelier::animations::Mode::Normal
             && !fb::userland_owns_display()
-            && fond_visible(&wins, &mut fond_zones, &mut fond_n);
+            && fond_visible(&wins, panneau, &mut fond_zones, &mut fond_n);
         if fond_voulu && crate::gui::atelier::fond_frame::tour(maintenant, (fb::width(), fb::height()), fond_actif) {
             degats.ajoute(Origine::Fenetre, Rect::neuf(0, 0, fb::width() as u32, fb::height() as u32));
             sale = true;
@@ -2771,8 +2784,9 @@ fn reste_du_fond(zones: &[Rect], gpu: &[crate::drivers::composition_gpu::R]) -> 
 }
 
 /// Les morceaux du fond vivant a repeindre : sa bande mobile moins les
-/// fenetres, et le widget horloge entier (son verre floute ce qu'il couvre).
-fn fond_visible(wins: &[Win], zones: &mut [Rect; fond_anime::ZONES_MAX + 1], n: &mut usize) -> bool {
+/// fenetres, et les widgets et le panneau ouvert entiers (leur verre floute ce
+/// qu'il couvre).
+fn fond_visible(wins: &[Win], panneau: Option<Rect>, zones: &mut [Rect; fond_anime::ZONES_MAX + 2], n: &mut usize) -> bool {
     let coins = |r: Rect| (r.x, r.y, r.x + r.largeur as i32, r.y + r.hauteur as i32);
     let (l, h) = (fb::width() as i32, fb::height() as i32);
     // La scene bouge jusqu'aux bords, sous la barre et le Dock compris ; la soie
@@ -2785,15 +2799,19 @@ fn fond_visible(wins: &[Win], zones: &mut [Rect; fond_anime::ZONES_MAX + 1], n: 
     let fenetres = || wins.iter().filter(|w| !w.min)
         .map(|w| coins(proto_from_window_rect(render_geometry(w).opaque)));
     *n = 0;
-    let Some((morceaux, combien)) = fond_anime::visibles(bande, fenetres().chain(core::iter::once(coins(widget)))) else {
+    let Some((morceaux, combien)) = fond_anime::visibles(bande, fenetres().chain([coins(widget)]).chain(panneau.map(coins))) else {
         return false;
     };
     for m in &morceaux[..combien] {
         zones[*n] = Rect::neuf(m.0, m.1, (m.2 - m.0) as u32, (m.3 - m.1) as u32);
         *n += 1;
     }
-    if fond_anime::visibles(coins(widget), fenetres()).is_none_or(|(_, v)| v != 0) {
+    if fond_anime::visibles(coins(widget), fenetres().chain(panneau.map(coins))).is_none_or(|(_, v)| v != 0) {
         zones[*n] = widget;
+        *n += 1;
+    }
+    if let Some(p) = panneau {
+        zones[*n] = p;
         *n += 1;
     }
     *n != 0

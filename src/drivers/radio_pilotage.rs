@@ -19,11 +19,13 @@ use crate::drivers::bluetooth;
 use crate::drivers::iwx::pilote as wifi;
 use crate::kernel::sync::SleepMutex;
 
-pub const ACTIONS: [&str; 13] = [
+pub const ACTIONS: [&str; 17] = [
     "wifi-demarre", "wifi-diag", "wifi-scan", "wifi-connecte",
     "wifi-trafic", "bt-demarre", "bt-scan", "bt-diag",
     "wifi-internet", "ethernet-internet", "wifi-coupe",
     "wifi-rejoint", "wifi-oublie",
+    // 14 : le releve d'un appareil Bluetooth (`fil_appareil`), jamais lancee.
+    "bt-appareil", "wifi-allume", "wifi-eteint", "bt-eteint",
 ];
 
 /// Duree de la bascule Internet par Wi-Fi, apres laquelle Ethernet reprend.
@@ -58,7 +60,7 @@ pub fn provisionne_deja() -> bool {
 
 /// Lance l'action `n` (a partir de 1). `false` si une autre tourne ou si le fil est refuse.
 pub fn lance(n: u8) -> bool {
-    if n == 0 || n as usize > ACTIONS.len() {
+    if n == 0 || n == 14 || n as usize > ACTIONS.len() {
         return false;
     }
     if EN_COURS.compare_exchange(0, n, Ordering::AcqRel, Ordering::Relaxed).is_err() {
@@ -261,9 +263,32 @@ fn execute(n: u8) -> (bool, String) {
             }
             (oublie, String::from("R\u{e9}seau oubli\u{e9}"))
         }
+        // L'interrupteur du bureau : allumer rejoint le reseau retenu.
+        15 => match IDENTIFIANTS.lock().clone() {
+            Some((ssid, pmk)) => rejoint(&ssid, pmk),
+            None => (wifi::demarre() == wifi::Etape::Pret, String::from("Wi-Fi allum\u{e9} : choisissez un r\u{e9}seau dans R\u{e9}glages")),
+        },
+        16 => {
+            LIAISON_VOULUE.store(false, Ordering::Release);
+            if crate::drivers::e1000::wifi_porte_le_trafic() { crate::net::bascule::vers_ethernet(); }
+            wifi::eteint();
+            (true, String::from("Wi-Fi \u{e9}teint"))
+        }
+        17 => {
+            // Le fil de l'appareil rend la radio avant qu'on la coupe.
+            APPAREIL_VOULU.store(false, Ordering::Release);
+            for _ in 0..300 {
+                if APPAREIL.lock().is_none() { break; }
+                crate::kernel::task::sleep_ticks(10);
+            }
+            (bluetooth::pilote::eteint(), String::from("Bluetooth \u{e9}teint"))
+        }
         _ => (false, String::from("action inconnue")),
     }
 }
+
+pub fn wifi_allume() -> bool { wifi::wifi_connecte() || wifi::pret() }
+pub fn bluetooth_allume() -> bool { bluetooth::pilote::pret() }
 
 /// Rejoint un reseau et, s'il repond, le retient pour les demarrages suivants.
 fn rejoint(ssid: &[u8], pmk: Option<[u8; 32]>) -> (bool, String) {

@@ -126,12 +126,12 @@ qemu-system-x86_64 \
 QEMU=$!
 LIMITE=$((SECONDS + ${BO_TCP_PERTE_ECHEANCE_S:-420}))
 while kill -0 "$QEMU" 2>/dev/null; do
-    grep -aq 'TCP_PERTE_FIN\|TCP_PERTE_[A-Z]*_ECHEC\|KERNEL PANIC' "$JOURNAL" && { sleep 2; break; }
+    grep -aq 'TCP_PERTE_FIN\b\|TCP_PERTE_[A-Z]*_ECHEC\|KERNEL PANIC' "$JOURNAL" && { sleep 2; break; }
     (( SECONDS >= LIMITE )) && { rouge "echeance du banc atteinte"; break; }
     sleep 2
 done
 # E2 en echec n'arrete pas la sonde : laisser E3 se conclure.
-for _ in $(seq 15); do grep -aq 'TCP_PERTE_FIN' "$JOURNAL" && break; kill -0 "$QEMU" 2>/dev/null || break; sleep 2; done
+for _ in $(seq 15); do grep -aq 'TCP_PERTE_FIN\b' "$JOURNAL" && break; kill -0 "$QEMU" 2>/dev/null || break; sleep 2; done
 kill "$QEMU" 2>/dev/null || true
 wait "$QEMU" 2>/dev/null || true
 sed -i 's/\x1b\[[0-9;]*m//g' "$JOURNAL"

@@ -95,7 +95,9 @@ pub fn ouvre(cwd: usize) -> bool {
     let luminosite = (reglages::luminosite().saturating_sub(20) as u32) * 100 / 80;
     let env = [
         format!("VISUELS_SOMBRE={}", (reglages::apparence() == Apparence::Sombre) as u8),
-        format!("VISUELS_WIFI={}", if wifi { 1 } else { -1 }),
+        format!("VISUELS_WIFI={}", crate::drivers::radio_pilotage::wifi_allume() as u8),
+        format!("VISUELS_BLUETOOTH={}", crate::drivers::radio_pilotage::bluetooth_allume() as u8),
+        format!("VISUELS_CONNECTE={}", wifi as u8),
         format!("VISUELS_VOLUME={}", if son { ac97::volume() } else { 0 }),
         format!("VISUELS_MUET={}", (son && ac97::muet()) as u8),
         format!("VISUELS_LUMINOSITE={}", luminosite),
@@ -234,6 +236,8 @@ pub fn lit_reglage(titre: &str) -> Option<Reglage> {
         "muet" => Some(Reglage::Muet(v != 0)),
         // Jamais ramene a cent : ce serait une autre prise.
         "sortie" => valeur.parse::<u8>().ok().map(|n| Reglage::Sortie((n != 0).then_some(n))),
+        "wifi" => Some(Reglage::Radio(if v != 0 { 15 } else { 16 })),
+        "bluetooth" => Some(Reglage::Radio(if v != 0 { 6 } else { 17 })),
         "radio" if matches!(v, 1 | 3 | 6 | 7) => Some(Reglage::Radio(v)),
         _ => None,
     }

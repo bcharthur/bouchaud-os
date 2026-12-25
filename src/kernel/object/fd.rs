@@ -1030,6 +1030,7 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
             // l'agent OTA en anneau 3 (lecture seule, regenere a chaque ouverture).
             "bouchaud/ota" => crate::kernel::update::ota::instantane(),
             "bouchaud/systeme" => crate::kernel::etat_systeme::texte(),
+            "bouchaud/rapide" => crate::kernel::etat_systeme::rapide(),
             // BOUCHAUD_USB_INVENTAIRE_V1 : ports, appareils et cles USB.
             "bouchaud/usb" => crate::fs::cle_usb::releve(),
             "bouchaud/permissions" => crate::kernel::security::autorisations::releve(),
@@ -1107,7 +1108,7 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
             "bouchaud" => alloc::vec![
                 Entree::fichier("memoire"), Entree::fichier("ota"), Entree::fichier("appels"),
                 Entree::fichier("journal"), Entree::fichier("journal_octets"),
-                Entree::fichier("systeme"), Entree::fichier("osi"), Entree::fichier("fenetres"),
+                Entree::fichier("systeme"), Entree::fichier("rapide"), Entree::fichier("osi"), Entree::fichier("fenetres"),
                 Entree::fichier("metrics"), Entree::fichier("metrics.json"), Entree::fichier("apparence"),
             ],
             pid if !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()) => {

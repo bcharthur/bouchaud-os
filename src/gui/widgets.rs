@@ -1801,11 +1801,9 @@ pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
             // Un point rond sous l'icone, comme dans BouchaudVisuels ; plus pale quand
             // toutes les fenetres sont rangees.
             let _ = active;
-            let (largeur, couleur, opacite) = if rangees { (4, p.indicateur, 0x70) }
-                else { (4, p.indicateur, 0xd8) };
-            let point = a.indicateur(r, largeur);
-            matiere::pave(crate::gui::windowing::Rect::new(point.x, point.y, point.w as u32,
-                point.h as u32), 2, couleur, opacite);
+            let point = a.indicateur(r, dock::POINT);
+            matiere::rond(point.x * 16 + point.w * 8, point.y * 16 + point.h * 8, dock::POINT * 8 - 4,
+                p.indicateur, if rangees { 0x78 } else { 0xf0 });
         }
     }
 }
