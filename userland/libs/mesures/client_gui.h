@@ -47,6 +47,10 @@ struct cg_app {
     void (*clic)(int x, int y);
     void (*touche)(uint32_t code, uint32_t unicode, uint32_t modificateurs);
     void (*molette)(int delta, int x, int y); /* positif : vers le haut */
+    /* Facultatif : un second descripteur a surveiller (-1 : aucun), et quoi
+     * faire quand il a quelque chose a lire. */
+    int (*autre_fd)(void);
+    void (*autre_lit)(void);
 };
 
 static int cg_fd = -1;
@@ -194,11 +198,14 @@ static inline int cg_lance(const struct cg_app *a)
     cg__present(a);
     fprintf(stderr, "APP_GUI_PRETE titre=%s pid=%d police=%d\n", a->titre, (int)getpid(), police);
     for (;;) {
-        f.revents = 0;
-        int r = poll(&f, 1, a->periode_ms);
+        struct pollfd g = { a->autre_fd ? a->autre_fd() : -1, POLLIN, 0 };
+        struct pollfd deux[2] = { { cg_fd, POLLIN, 0 }, g };
+        int r = poll(deux, 2, a->periode_ms);
+        f = deux[0];
         if (r < 0) { if (errno == EINTR) continue; return 1; }
         int redessine = r == 0; /* tic periodique */
-        if (r > 0 && cg__pompe(a)) redessine = 1;
+        if (deux[1].revents && a->autre_lit) { a->autre_lit(); redessine = 1; }
+        if (f.revents && cg__pompe(a)) redessine = 1;
         if (redessine) cg__present(a);
     }
 }

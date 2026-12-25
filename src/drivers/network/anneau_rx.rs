@@ -52,8 +52,10 @@ pub fn emission_bloquee(plein_depuis_ns: u64, maintenant_ns: u64) -> bool {
     plein_depuis_ns != 0 && maintenant_ns.saturating_sub(plein_depuis_ns) >= EMISSION_BLOQUEE_NS
 }
 
-/// Descripteurs de l'anneau de reception.
-pub const DESCRIPTEURS: usize = 64;
+/// Descripteurs de l'anneau de reception. L'anneau est scrute, pas interrompu :
+/// 64 trames pleines passent en 0,8 ms a un gigabit, moins qu'un tour de pompe,
+/// et le reste d'une rafale etait perdu. 192 tiennent 2,3 ms, dans une page.
+pub const DESCRIPTEURS: usize = 192;
 
 /// Taille d'un tampon de reception, en octets.
 ///

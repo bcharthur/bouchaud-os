@@ -669,12 +669,18 @@ static POMPE_RX_LANCEE: AtomicBool = AtomicBool::new(false);
 static POMPE_RX_TOURS: AtomicU64 = AtomicU64::new(0);
 static POMPE_RX_DERNIER_MS: AtomicU64 = AtomicU64::new(0);
 const PERIODE_POMPE_RX_MS: u64 = 20;
+/// BOUCHAUD_TCP_RECEPTION_V1 : tant qu'un transfert coule, un passage par tick.
+/// A vingt millisecondes, l'anneau debordait des que l'application ecrivait sur
+/// son disque au lieu de lire.
+const RAFALE_RX: usize = 8;
 
 fn pompe_rx() -> ! {
+    let mut rafale = false;
     loop {
         crate::kernel::task::sleep_ticks(
-            crate::kernel::timer::ms_to_ticks(PERIODE_POMPE_RX_MS),
+            if rafale { 1 } else { crate::kernel::timer::ms_to_ticks(PERIODE_POMPE_RX_MS) },
         );
+        rafale = false;
         POMPE_RX_TOURS.fetch_add(1, OrdreCompteur::Relaxed);
         POMPE_RX_DERNIER_MS.store(crate::kernel::timer::monotonic_ms(), OrdreCompteur::Relaxed);
         if e1000::is_ready() && e1000::link_up() {
@@ -682,7 +688,10 @@ fn pompe_rx() -> ! {
             // demande est bornee par le pilote ; le drainage reste regulier
             // meme sans requete ARP, client TCP ou session de diagnostic.
             let _ = e1000::demande_reparation_si_arretee();
-            draine_anneau();
+            let avant = DRAIN_TRAMES.load(OrdreCompteur::Relaxed);
+            // Le verrou se rend entre deux passages : les prises lisent aussi.
+            while draine_anneau() == TRAMES_PAR_PASSAGE {}
+            rafale = DRAIN_TRAMES.load(OrdreCompteur::Relaxed) - avant >= RAFALE_RX as u64;
         }
     }
 }
@@ -1741,11 +1750,11 @@ struct PaquetEnAttente {
 
 /// Une page reelle ouvre plusieurs connexions vers plusieurs hotes : chaque
 /// pompe met alors de cote ce qui appartient aux autres, et la file doit
-/// absorber une rafale entiere sans en perdre. Deux cent cinquante-six entrees
-/// de 1500 octets plafonnent a 384 Kio — negligeable devant les 2 % de memoire
+/// absorber une rafale entiere sans en perdre. Mille vingt-quatre entrees de
+/// 1500 octets, plus qu'une fenetre TCP pleine, plafonnent a 1,5 Mio — negligeable devant les 2 % de memoire
 /// physique que la machine utilise, et bien plus sur qu'une perte silencieuse
 /// que TCP paierait en retransmissions.
-const ATTENTE_MAX: usize = 256;
+const ATTENTE_MAX: usize = 1024;
 const ATTENTE_AGE_MS: u64 = 2_000;
 
 static mut EN_ATTENTE: Option<alloc::vec::Vec<PaquetEnAttente>> = None;

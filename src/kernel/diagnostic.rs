@@ -66,6 +66,21 @@ pub fn commande(theme: &str) -> String {
     d::raconte(&m, theme)
 }
 
+/// `/proc/bouchaud/diagnostic` : la date et l'etat, joints par l'Assistant a une
+/// question sur la machine. Sans attente ni parcours : seuls les programmes
+/// (une seconde de mesure) y manquent.
+pub fn releve() -> String {
+    let mut t = String::new();
+    if let Some(ns) = crate::kernel::abi::realtime_ns_ancree() {
+        let s = (ns / 1_000_000_000) as i64;
+        let s = s + crate::arch::x86_64::fuseau::decalage_paris_s(s);
+        t.push_str(&d::date_en_francais(s));
+        t.push('\n');
+    }
+    t.push_str(&d::raconte(&machine(), ""));
+    t
+}
+
 /// `permissions [journal]`
 pub fn permissions(journal: bool) -> String {
     let mut t = String::new();

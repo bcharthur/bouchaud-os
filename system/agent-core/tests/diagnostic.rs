@@ -92,3 +92,12 @@ fn jamais_connecte_n_est_pas_une_panne() {
     v.observe(&hors, 201_000);
     assert_eq!(v.observe(&hors, 221_000).unwrap().sujet, Sujet::Reseau);
 }
+
+#[test]
+fn la_date_en_francais() {
+    let d = bouchaud_agent_core::diagnostic::date_en_francais;
+    assert_eq!(d(0), "Nous sommes le jeudi 1er janvier 1970, il est 00:00.");
+    assert_eq!(d(1_798_170_060), "Nous sommes le vendredi 25 décembre 2026, il est 03:41.");
+    assert_eq!(d(951_782_400), "Nous sommes le mardi 29 février 2000, il est 00:00.");
+    assert_eq!(d(-60), "Nous sommes le mercredi 31 décembre 1969, il est 23:59.");
+}

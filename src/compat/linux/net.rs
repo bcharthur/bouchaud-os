@@ -952,11 +952,13 @@ fn recoit_octets(fd: i32, buffer: u64, len: usize, flags: u32, addr: u64, addr_l
                         Some(conn) => conn,
                         None => return Err(-errno::ENOTCONN),
                     };
-                    if conn.rx.is_empty() && !conn.peer_fin && !conn.closed {
+                    // Pomper aussi quand il reste a lire : attendre le tampon
+                    // vide laissait l'anneau deborder pendant la lecture.
+                    if conn.rx().len() < crate::net::transport::reception::FENETRE / 4 && !conn.peer_fin && !conn.closed {
                         conn.pump(50_000);
                     }
-                    if !conn.rx.is_empty() {
-                        Ok(Some(if apercu { conn.rx[..len.min(conn.rx.len())].to_vec() } else { conn.take(len) }))
+                    if !conn.rx().is_empty() {
+                        Ok(Some(if apercu { conn.rx()[..len.min(conn.rx().len())].to_vec() } else { conn.take(len) }))
                     } else if conn.abandonnee {
                         // BOUCHAUD_TCP_SOCKETS_FIABLES_V1 : un pair qui n'a
                         // plus rien acquitte apres tous les renvois n'a pas
@@ -1900,12 +1902,12 @@ pub fn socket_readable(state: &Arc<SpinLock<SocketState>>) -> bool {
             }
             match borrowed.conn.as_mut() {
                 Some(conn) => {
-                    if conn.rx.is_empty() && !conn.peer_fin && !conn.closed {
+                    if conn.rx().is_empty() && !conn.peer_fin && !conn.closed {
                         // Un coup de pompe court : `poll` doit constater
                         // l'arrivee de donnees sans bloquer.
                         conn.pump(20_000);
                     }
-                    !conn.rx.is_empty() || conn.peer_fin || conn.closed
+                    !conn.rx().is_empty() || conn.peer_fin || conn.closed
                 }
                 None => false,
             }
@@ -1994,10 +1996,10 @@ pub fn octets_lisibles(state: &Arc<SpinLock<SocketState>>) -> usize {
             let mut borrowed = state.lock();
             match borrowed.conn.as_mut() {
                 Some(conn) => {
-                    if conn.rx.is_empty() && !conn.peer_fin && !conn.closed {
+                    if conn.rx().is_empty() && !conn.peer_fin && !conn.closed {
                         conn.pump(20_000);
                     }
-                    conn.rx.len()
+                    conn.rx().len()
                 }
                 None => 0,
             }

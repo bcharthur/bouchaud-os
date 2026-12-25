@@ -125,6 +125,14 @@ jobs:
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/usb-bureau
 
+      # BOUCHAUD_PERMISSIONS_V1 : une application telechargee n'ouvre ni
+      # document, ni prise reseau, ni cle sans la reponse de la personne.
+      - name: Bureau noyau -- permissions par application (TCG)
+        run: |
+          python3 tools/ci/banc_permissions.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/permissions-bureau
+
       # BOUCHAUD_NATIVE_SERVICES_V1 : service ring 3 supervise (spawn natif,
       # crash injecte, hang, budget, arret, fuite de handles) et refus des
       # cycles d'objets natifs. SMP1 et SMP4 sur le MEME noyau.
@@ -169,6 +177,8 @@ jobs:
             target/taches-bureau/*.png
             target/usb-bureau/serie.log
             target/usb-bureau/*.png
+            target/permissions-bureau/serie.log
+            target/permissions-bureau/*.png
             target/journal-bureau/serie.log
           if-no-files-found: error
           retention-days: 14

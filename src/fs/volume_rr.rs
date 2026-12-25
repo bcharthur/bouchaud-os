@@ -276,33 +276,31 @@ fn telecharge(nom: &str, plafond: usize) -> Result<Vec<u8>, &'static str> {
     // Une reponse HTTP ne doit pas determiner la taille d'allocation.
     // Limiter aussi le temps total et le nombre de segments par pompe.
     let fin = crate::kernel::timer::monotonic_ms() + 30000;
+    // Lu au fil de l'eau : la connexion ne garde qu'une fenetre.
+    let mut r: Vec<u8> = Vec::new();
     if c.send(requete.as_bytes()) {
-        while !c.peer_fin
-            && !c.closed
-            && c.rx.len() < plafond + 4096
-            && crate::kernel::timer::monotonic_ms() < fin
-        {
-            let avant = c.rx.len();
+        while r.len() < plafond + 4096 && crate::kernel::timer::monotonic_ms() < fin {
             c.pump(128);
-            if avant == c.rx.len() {
+            let n = c.rx().len();
+            if n != 0 {
+                r.extend_from_slice(&c.take(n));
+            } else if c.peer_fin || c.closed {
+                break;
+            } else {
                 crate::net::attente_cedante();
             }
         }
     }
-    let debut =
-        c.rx.windows(4)
-            .take(4096)
-            .position(|w| w == b"\r\n\r\n")
-            .map(|i| i + 4);
     c.close();
-    if !(c.rx.starts_with(b"HTTP/1.0 200 ") || c.rx.starts_with(b"HTTP/1.1 200 ")) {
+    let debut = r.windows(4).take(4096).position(|w| w == b"\r\n\r\n").map(|i| i + 4);
+    if !(r.starts_with(b"HTTP/1.0 200 ") || r.starts_with(b"HTTP/1.1 200 ")) {
         return Err("reponse");
     }
     let p = debut.ok_or("entete")?;
-    if c.rx.len() - p > plafond {
+    if r.len() - p > plafond {
         return Err("reponse");
     }
-    Ok(c.rx[p..].to_vec())
+    Ok(r[p..].to_vec())
 }
 
 /// Au demarrage : si STATE garde deja TOUS les blocs de l'index signe, monter

@@ -150,6 +150,7 @@ pub fn raconte(m: &Machine, theme: &str) -> String {
         t.push_str(&c.dit);
         if !c.conseil.is_empty() { t.push_str("\n     -> "); t.push_str(&c.conseil); }
     }
+    if m.cpu_c.is_none() && theme != "lenteur" { t.push_str("\n  --  La température n'est pas mesurable sur cette machine."); }
     t
 }
 
@@ -211,4 +212,30 @@ pub fn titre(sujet: Sujet) -> &'static str {
         Sujet::Systeme => "Système",
         Sujet::Permissions => "Accès refusé",
     }
+}
+
+/// « Nous sommes le vendredi 25 décembre 2026, il est 03:41. » `s` : secondes
+/// locales depuis 1970.
+pub fn date_en_francais(s: i64) -> String {
+    const JOURS: [&str; 7] = ["jeudi", "vendredi", "samedi", "dimanche", "lundi", "mardi", "mercredi"];
+    const MOIS: [&str; 12] = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
+        "novembre", "décembre"];
+    let (jours, r) = (s.div_euclid(86_400), s.rem_euclid(86_400));
+    let mut reste = jours;
+    let mut annee = 1970;
+    let bissextile = |a: i64| a % 4 == 0 && (a % 100 != 0 || a % 400 == 0);
+    loop {
+        let n = if bissextile(annee) { 366 } else { 365 };
+        if (0..n).contains(&reste) { break; }
+        if reste < 0 { annee -= 1; reste += if bissextile(annee) { 366 } else { 365 }; } else { reste -= n; annee += 1; }
+    }
+    let mut mois = 0;
+    loop {
+        let n = match mois { 1 => 28 + bissextile(annee) as i64, 3 | 5 | 8 | 10 => 30, _ => 31 };
+        if reste < n { break; }
+        reste -= n;
+        mois += 1;
+    }
+    let quantieme = if reste == 0 { String::from("1er") } else { format!("{}", reste + 1) };
+    format!("Nous sommes le {} {} {} {}, il est {:02}:{:02}.", JOURS[jours.rem_euclid(7) as usize], quantieme, MOIS[mois], annee, r / 3600, r / 60 % 60)
 }

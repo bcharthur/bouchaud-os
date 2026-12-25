@@ -3712,6 +3712,8 @@ pub(crate) const CHEMIN_USB: &str = "/bin/usb-gui";
 /// BOUCHAUD_PERMISSIONS_V1 : ce que chaque application a le droit de faire ; seul
 /// client autorise a changer une reponse (`Genre::ActionPermission`).
 pub(crate) const CHEMIN_PERMISSIONS: &str = "/bin/permissions-gui";
+/// BOUCHAUD_ASSISTANT_V1 : la conversation avec le modele local.
+pub(crate) const CHEMIN_ASSISTANT: &str = "/bin/assistant-gui";
 /// BOUCHAUD_FONDS_ECRAN_V1 : lance l'application frame-rust, ou lui demande de se
 /// rouvrir, puis donne au bureau l'adresse de sa page (`connexion::demande`).
 pub(crate) const CHEMIN_FONDS: &str = "/bin/fonds-ecran";
@@ -3795,6 +3797,7 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
         window::KIND_OSI => Some((CHEMIN_OSI, "Tableau OSI", (1080, 700))),
         window::KIND_USB => Some((CHEMIN_USB, "Périphériques USB", (820, 560))),
         window::KIND_PERMISSIONS => Some((CHEMIN_PERMISSIONS, "Permissions", (860, 600))),
+        window::KIND_ASSISTANT => Some((CHEMIN_ASSISTANT, "Assistant", (900, 680))),
         window::KIND_MONITEUR => Some((CHEMIN_MONITEUR, "Moniteur système", (980, 660))),
         _ => None,
     };
@@ -3830,7 +3833,10 @@ fn lance_application_zone_env(wins: &mut Vec<Win>, cwd: usize, degats: &mut Dega
     // BOUCHAUD_ATLAS_POLICE_V1 : la police d'Atelier, publiee une fois, avant
     // la premiere application ring 3 qui pourrait la projeter.
     crate::gui::atlas_police::installe();
-    let (largeur, hauteur) = zone;
+    // Sur un petit ecran, la fenetre reste entre la barre du haut et le Dock :
+    // plus haute, son titre sortait de l'ecran et rien ne pouvait la deplacer.
+    let largeur = zone.0.min(fb::width() as i32 - 24);
+    let hauteur = zone.1.min(fb::height() as i32 - BAR_H as i32 - DOCK_H as i32 - TITLE_H as i32 - 2);
     let (w, h) = window::fenetre_pour_zone(largeur, hauteur);
     let client = match Client::lance_avec(chemin, titre, cwd,
         (largeur as usize, hauteur as usize), window::zone_maximale(), env) {
