@@ -14,6 +14,25 @@ if [[ ${BOUCHAUD_P10_GPU_VULKAN:-0} == 1 ]]; then
     VULKAN_COMPOSITOR=ON
     BUILD="$BUILD-vulkan"
 fi
+# BOUCHAUD_NAUTILE_TAILLE_V1 : le slot de mise a jour a une taille fixe. Le code
+# jamais appele part, les fonctions identiques n'en font qu'une quand personne ne
+# compare leurs adresses (`safe`), les relocations se compactent (glibc >= 2.36).
+TAILLE_CXX="-ffunction-sections -fdata-sections"
+TAILLE_LIEN="-Wl,--gc-sections -Wl,--icf=safe -Wl,-z,pack-relative-relocs"
+# BOUCHAUD_PGO_V1 : le compilateur place le code d'apres un vrai parcours
+# (la suite de mesure de Nautile), comme Chrome et Firefox. `BO_PGO=genere`
+# construit a part les services instrumentes ; sinon le profil versionne sert,
+# et sans lui la construction reste celle d'avant.
+PGO_PROFIL="$ROOT/tools/ladybird/profil/nautile.profdata.xz"
+PGO_FLAGS=""
+if [[ "${BO_PGO:-}" == genere ]]; then
+    BUILD="$BUILD-pgo"
+    PGO_FLAGS="-fprofile-generate -mllvm -runtime-counter-relocation=true"
+elif [[ -s "$PGO_PROFIL" ]]; then
+    PGO_LU="$ROOT/third_party/nautile.profdata"
+    xz -dc "$PGO_PROFIL" > "$PGO_LU"
+    PGO_FLAGS="-fprofile-use=$PGO_LU -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin"
+fi
 VCPKG_INSTALLED_ROOT="$ROOT/third_party/vcpkg-browser-installed"
 VCPKG_TRIPLET="x64-linux"
 VCPKG="$VCPKG_INSTALLED_ROOT/$VCPKG_TRIPLET"
@@ -75,6 +94,7 @@ python3 tools/ladybird/prepare-mesures-gardees.py "$SRC"
 python3 tools/ladybird/prepare-images-reduites.py "$SRC"
 python3 tools/ladybird/prepare-echange-processus.py "$SRC"
 python3 tools/ladybird/prepare-cookie-apres-transfert.py "$SRC"
+python3 tools/ladybird/prepare-performance.py "$SRC"
 # BOUCHAUD_C22_NATIVE_POSTGC_V20_GUARD: verifier le vrai source C++ qui sera compile.
 python3 - "$SRC/Libraries/LibWeb/HTML/LocalTraversableNavigable.cpp" <<'PY_C22_NATIVE_GUARD'
 from pathlib import Path
@@ -333,7 +353,7 @@ cmake -S "$SRC" -B "$BUILD" -G Ninja \
     -D_VCPKG_INSTALLED_DIR="$VCPKG_INSTALLED_ROOT" \
     -DVCPKG_TARGET_TRIPLET="$VCPKG_TRIPLET" \
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-    -DCMAKE_CXX_FLAGS="-Wno-error=invalid-constexpr" \
+    -DCMAKE_CXX_FLAGS="-Wno-error=invalid-constexpr $TAILLE_CXX${PGO_FLAGS:+ $PGO_FLAGS}" \
     -DBUILD_SHARED_LIBS=OFF \
     -DBUILD_TESTING=OFF \
     -DENABLE_GUI_TARGETS=ON \
@@ -345,7 +365,7 @@ cmake -S "$SRC" -B "$BUILD" -G Ninja \
     -DENABLE_INSTALL_FREEDESKTOP_FILES=OFF \
     -DLADYBIRD_ENABLE_CPPTRACE=OFF \
     -DLAGOM_USE_LINKER=lld \
-    -DCMAKE_EXE_LINKER_FLAGS="-L$VCPKG/lib"
+    -DCMAKE_EXE_LINKER_FLAGS="-L$VCPKG/lib $TAILLE_LIEN"
 
 # Ladybird construit plusieurs executables uniquement pour LA MACHINE HOTE.
 # Le run #39 a montre que generate_interpreter_layout se liait puis segfaultait
@@ -410,6 +430,7 @@ cmake --build "$BUILD" --parallel "${BO_JOBS:-$(nproc)}" \
 
 OUT="$ROOT/third_party/native-browser-bouchaud"
 if [[ "$VULKAN_COMPOSITOR" == ON ]]; then OUT="$OUT-vulkan"; fi
+if [[ "${BO_PGO:-}" == genere ]]; then OUT="$OUT-pgo"; fi
 rm -rf "$OUT"
 mkdir -p "$OUT"
 find "$BUILD" -type f \( -name WebContent -o -name RequestServer -o -name ImageDecoder -o -name WebWorker -o -name Compositor -o -name WebDriver -o -name BouchaudBrowserHost \) -perm -111 -exec cp -f {} "$OUT/" \;
