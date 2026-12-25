@@ -83,7 +83,7 @@ static inline void dg_minuscules(const char *q, char *m, size_t max)
         unsigned char c = (unsigned char)*q;
         if (c >= 'A' && c <= 'Z') c |= 32;
         else if (n && (unsigned char)m[n - 1] == 0xc3 && c >= 0x80 && c <= 0x9e) c |= 32;
-        else if (c == '\n' || c == '?' || c == ',' || c == '.') c = ' ';
+        else if (c == '\n' || c == '?' || c == '!' || c == ',' || c == '.') c = ' ';
         m[n++] = (char)c;
     }
     m[n++] = ' '; m[n] = 0;
@@ -133,6 +133,38 @@ static inline int dg_fiches(const char *fiches, const char *q, struct texte *x, 
     return n;
 }
 
+/* « Mon ordinateur est lent », « le PC chauffe » : les mesures repondent. */
+static inline int dg_effort(const char *q)
+{
+    static const char *const surs[] = { " rame ", " rament ", "processeur", "mémoire vive" };
+    static const char *const signes[] = { "chauff", " chaud", " lent ", " lente ", " bruit", "ventil", "température" };
+    static const char *const machine[] = { "ordi", " pc ", "machine", "système", "bouchaud" };
+    char m[600];
+    dg_minuscules(q, m, sizeof m);
+    for (size_t i = 0; i < sizeof surs / sizeof *surs; i++) if (strstr(m, surs[i])) return 1;
+    for (size_t i = 0; i < sizeof signes / sizeof *signes; i++)
+        for (size_t j = 0; j < sizeof machine / sizeof *machine; j++)
+            if (strstr(m, signes[i]) && strstr(m, machine[j])) return 1;
+    return 0;
+}
+
+/* Le releve de `/proc/bouchaud/diagnostic` en phrases : sans la date, et ses
+ * marques de gravite dites en mots. */
+static inline void dg_releve(const char *s, struct texte *x)
+{
+    static const char *const marques[][2] = { { "  ok ", "- " }, { "  !! ", "- Urgent : " }, { "  !  ", "- Attention : " },
+        { "     -> ", "  Conseil : " }, { "  --  ", "- " } };
+    s = strchr(s, '\n');
+    while (s && *++s) {
+        for (size_t i = 0; i < sizeof marques / sizeof *marques; i++)
+            if (!strncmp(s, marques[i][0], strlen(marques[i][0]))) { tx_mot(x, marques[i][1]); s += strlen(marques[i][0]); break; }
+        const char *fin = strchr(s, '\n');
+        tx_ajoute(x, s, fin ? (size_t)(fin - s) : strlen(s));
+        if (fin) tx_mot(x, "\n");
+        s = fin;
+    }
+}
+
 /* Les applications que l'Assistant sait proposer, par leur nom dans le lanceur. */
 static const char *const dg_apps[] = { "Permissions", "Moniteur", "Tâches", "Réglages", "Fichiers", "Logiciels",
     "Périphériques USB", "Fonds d'écran", "Nautile" };
@@ -144,11 +176,8 @@ static inline int dg_lettre(unsigned char c) { c |= 32; return c >= 0x80 || (c >
  * une machine lente ou chaude se regarde toujours dans Moniteur. */
 static inline int dg_propose(const char *question, const char *reponse, int choix[3])
 {
-    static const char *const effort[] = { "chauff", " chaud", " lent", " rame", "processeur", "mémoire vive" };
-    char m[600];
     int n = 0;
-    dg_minuscules(question, m, sizeof m);
-    for (size_t i = 0; i < sizeof effort / sizeof *effort && !n; i++) if (strstr(m, effort[i])) choix[n++] = 1;
+    if (dg_effort(question)) choix[n++] = 1;
     for (int a = 0; a < DG_APPS && n < 3; a++) {
         if (n && choix[0] == a) continue;
         for (const char *p = reponse; (p = strstr(p, dg_apps[a])); p++) {

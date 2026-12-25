@@ -23,7 +23,9 @@
 #define DOSSIER "/home/atelier/.assistant"
 #define MODELE DOSSIER "/luth-2-2b-q4km.gguf"
 #define PARTIEL MODELE ".partiel"
-#define FILS "6"
+/* Deux : la memoire limite, pas le calcul. Mesure sur le Trigkey : 6 fils
+ * ecrivent a peine plus vite et font tomber le bureau de 100 a 77 images/s. */
+#define FILS "2"
 #define BAS 74
 #define HAUT 56
 
@@ -31,7 +33,7 @@ enum etape { ABSENT, TELECHARGE, REVEIL, PRET, REPOND, PANNE };
 static enum etape etape;
 static char panne[160];
 
-struct message { int moi; enum { MODELE_DIT, FICHE, FICHE_SEULE } d_ou; struct texte t; };
+struct message { int moi; enum { MODELE_DIT, FICHE, FICHE_SEULE, RELEVE } d_ou; struct texte t; };
 /* La derniere fiche montree : le modele n'etait pas la, il faut le lui dire. */
 static struct texte fiche_vue;
 static struct message msgs[400];
@@ -191,14 +193,20 @@ static void demande(const char *q)
     copie_dite = NULL;
     ajoute(1, q);
     struct texte f = {0};
-    int seule;
-    if (dg_fiches(fiches, q, &f, &seule)) {
+    int seule = 0;
+    if (dg_effort(q)) {
+        char *e = fichier("/proc/bouchaud/diagnostic");
+        dg_releve(e, &f);
+        free(e);
+    }
+    int mesure = f.n != 0;
+    if (mesure || dg_fiches(fiches, q, &f, &seule)) {
         while (f.n && f.t[f.n - 1] == '\n') f.t[--f.n] = 0;
-        ajoute(0, f.t)->d_ou = seule ? FICHE_SEULE : FICHE;
+        ajoute(0, f.t)->d_ou = mesure ? RELEVE : seule ? FICHE_SEULE : FICHE;
         tx_vide(&fiche_vue);
         tx_mot(&fiche_vue, "Juste avant, à la question « "); tx_mot(&fiche_vue, q); tx_mot(&fiche_vue, " », la fiche suivante a été montrée : ");
         tx_mot(&fiche_vue, f.t); tx_mot(&fiche_vue, "\n");
-        fprintf(stderr, "ASSISTANT_FICHE octets=%zu seule=%d\n", f.n, seule);
+        fprintf(stderr, "ASSISTANT_FICHE octets=%zu seule=%d mesure=%d\n", f.n, seule, mesure);
     } else {
         ajoute(0, "");
         relance = 0;
@@ -210,7 +218,7 @@ static void demande(const char *q)
 /* La fiche ne suffit pas : la meme question, au modele cette fois. */
 static void demande_au_modele(void)
 {
-    if (etape != PRET || n_msgs < 2 || msgs[n_msgs - 1].d_ou != FICHE) return;
+    if (etape != PRET || n_msgs < 2 || (msgs[n_msgs - 1].d_ou != FICHE && msgs[n_msgs - 1].d_ou != RELEVE)) return;
     char *q = strdup(msgs[n_msgs - 2].t.t);
     if (!q) return;
     copie_dite = NULL;
@@ -395,7 +403,7 @@ static void dessine_dialogue(int W, int H)
             paragraphe(m->t.t, bx + 14, y, lp, 0xffffff, &large);
         } else if (m->t.n) {
             if (m->d_ou) {
-                if (y > HAUT - 20 && y < H - BAS) cg_texte(&cg_p12, x, y, "Fiche vérifiée de Bouchaud OS", AT_SUCCES, 0, W);
+                if (y > HAUT - 20 && y < H - BAS) cg_texte(&cg_p12, x, y, m->d_ou == RELEVE ? "Mesuré à l'instant sur cet ordinateur" : "Fiche vérifiée de Bouchaud OS", AT_SUCCES, 0, W);
                 y += 24;
             }
             paragraphe(m->t.t, x, y, lp, AT_ENCRE, &large);
@@ -419,7 +427,7 @@ static void dessine_dialogue(int W, int H)
         if (gestes_dits != n_msgs) fprintf(stderr, "ASSISTANT_GESTE x=%d y=%d nom=%s\n", bx + bl / 2, by + 15, s);
         bx += bl + 8;
     }
-    if (msgs[n_msgs - 1].d_ou == FICHE) {
+    if (msgs[n_msgs - 1].d_ou == FICHE || msgs[n_msgs - 1].d_ou == RELEVE) {
         int bl = atelier_largeur(&cg_p13, "Demander au modèle") + 28;
         if (bx + bl <= x + l) { at_bouton(cg_toile(), &cg_p13, bx, by, bl, 30, "Demander au modèle", AT_NORMAL); zone(bx, by, bl, 30, Z_MODELE); }
         if (gestes_dits != n_msgs) fprintf(stderr, "ASSISTANT_GESTE x=%d y=%d nom=Demander au modèle\n", bx + bl / 2, by + 15);
