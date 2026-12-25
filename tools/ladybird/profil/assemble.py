@@ -3,8 +3,8 @@
 
   1. BO_PGO=genere tools/ladybird/native-browser-final.sh   (services instrumentes ;
      il faut le paquet libclang-rt-20-dev)
-  2. les faire tourner avec LLVM_PROFILE_FILE=<dossier>/%m%c.profraw : la suite
-     `tools/lab/nautile/suite.html`, puis de vraies pages parcourues a la molette ;
+  2. les faire tourner avec LLVM_PROFILE_FILE=<dossier>/%m%c.profraw
+     (la suite de mesure de Nautile), puis de vraies pages parcourues a la molette ;
   3. tools/ladybird/profil/assemble.py <dossier> <travail>
      -> tools/ladybird/profil/nautile.profdata.xz
 

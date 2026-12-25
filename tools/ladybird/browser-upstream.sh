@@ -20,7 +20,7 @@ fi
 TAILLE_CXX="-ffunction-sections -fdata-sections"
 TAILLE_LIEN="-Wl,--gc-sections -Wl,--icf=safe -Wl,-z,pack-relative-relocs"
 # BOUCHAUD_PGO_V1 : le compilateur place le code d'apres un vrai parcours
-# (`tools/lab/nautile/suite.html`), comme Chrome et Firefox. `BO_PGO=genere`
+# (la suite de mesure de Nautile), comme Chrome et Firefox. `BO_PGO=genere`
 # construit a part les services instrumentes ; sinon le profil versionne sert,
 # et sans lui la construction reste celle d'avant.
 PGO_PROFIL="$ROOT/tools/ladybird/profil/nautile.profdata.xz"

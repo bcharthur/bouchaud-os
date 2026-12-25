@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """BOUCHAUD_PERFORMANCE_V1 -- ce que l'indice de Nautile a montre (2026-12-25).
 
-Profil du Trigkey pendant `tools/lab/nautile.py`, chaque point avec sa mesure :
+Profil du Trigkey pendant le banc de Nautile, chaque point avec sa mesure :
 
 1. Mise en page : un quart du temps de la page partait a remplir de vides les
    colonnes de `WinnerGroups`. Elles s'indexent par identite d'element, et une
