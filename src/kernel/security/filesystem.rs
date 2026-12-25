@@ -40,6 +40,8 @@ pub enum FsDeny {
     KernelTrace,
     /// BOUCHAUD_SECRETS_V1 : identifiants, ou fichiers du systeme.
     Secret,
+    /// BOUCHAUD_PERMISSIONS_V1 : la personne ne l'a pas permis a cette application.
+    Permission,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +68,7 @@ pub const fn detail(reason: FsDeny) -> u64 {
         FsDeny::MappingAccess => 8,
         FsDeny::KernelTrace => 9,
         FsDeny::Secret => 10,
+        FsDeny::Permission => 11,
     }
 }
 
@@ -81,6 +84,7 @@ pub const fn reason(reason: FsDeny) -> &'static str {
         FsDeny::MappingAccess => "mapping-access-denied",
         FsDeny::KernelTrace => "kernel-trace-denied",
         FsDeny::Secret => "secrets-denied",
+        FsDeny::Permission => "permission-not-granted",
     }
 }
 
@@ -98,7 +102,8 @@ fn privileged_device(path: &str) -> bool {
 /// le noyau par l'application Journal ; servie a l'anneau 3, elle se reserve
 /// a qui porte `DEBUG` (le profil Systeme), comme `ptrace`.
 fn kernel_trace(path: &str) -> bool {
-    matches!(path, "/proc/bouchaud/journal" | "/proc/bouchaud/systeme" | "/proc/bouchaud/osi")
+    matches!(path, "/proc/bouchaud/journal" | "/proc/bouchaud/systeme" | "/proc/bouchaud/osi"
+        | "/proc/bouchaud/permissions" | "/proc/bouchaud/diagnostic")
 }
 
 fn wants_write(flags: u32) -> bool {
@@ -220,6 +225,10 @@ fn secrets_proteges(security: Snapshot, canonical: &str, write: bool) -> Result<
         return Ok(());
     }
     Err(FsDeny::Secret)
+}
+
+fn permission_accordee(security: Snapshot, canonical: &str) -> Result<(), FsDeny> {
+    if super::autorisations::permise_chemin(security, canonical) { Ok(()) } else { Err(FsDeny::Permission) }
 }
 
 /// BOUCHAUD_FRONTIERES_V1 : a l'exec, un programme sans `SECRETS` ne garde pas
@@ -376,6 +385,7 @@ pub fn open_allowed_canonique(
 
     let write = wants_write(flags);
     secrets_proteges(security, canonical.as_str(), write)?;
+    permission_accordee(security, canonical.as_str())?;
     #[cfg(not(feature = "banc-gpu-venus"))]
     let ouvre_rendu_venus = false;
     #[cfg(feature = "banc-gpu-venus")]
@@ -446,6 +456,7 @@ pub fn mutation_allowed_canonique(
         return Err(FsDeny::SandboxPath);
     }
     secrets_proteges(security, canonical.as_str(), true)?;
+    permission_accordee(security, canonical.as_str())?;
     // Un processus confine n'a pas a poser de liens pour d'autres.
     if kind == Mutation::SymlinkTarget && super::profile::sandboxe(security.profile) {
         return Err(FsDeny::SandboxPath);
@@ -544,6 +555,7 @@ pub fn reference_allowed(
         return Err(FsDeny::SandboxPath);
     }
     secrets_proteges(security, canonical.as_str(), false)?;
+    permission_accordee(security, canonical.as_str())?;
     let fs = ramfs::fs();
     let Some(node) = fs.resolve(canonical.as_str(), 0) else {
         return Ok(());

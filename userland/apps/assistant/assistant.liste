@@ -1,0 +1,3 @@
+# BOUCHAUD_ASSISTANT_V1 : `bo-ota --recupere`. Empreinte, octets, nom, adresse.
+# Luth-2-2B Q4_K_M (Apache 2.0), derive de Qwen3.5-2B ; revision figee.
+c2209df72b47fe4c5de4e56eeda892814b1fe31aa4de6b5f8a17b3590b0b627d 1274397920 luth-2-2b-q4km.gguf https://huggingface.co/kurakurai/Luth-2-2B-GGUF/resolve/40262cdf6c48fc1703c0f4f134ce78053f01777c/Luth-2-2B-Q4_K_M.gguf

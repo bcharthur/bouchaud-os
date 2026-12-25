@@ -23,6 +23,8 @@
 #                     segments), l'emetteur attend les ACK
 #   TCP_PERTE_E5_OK   256 Kio non bloquants : EAGAIN puis POLLOUT, sans
 #                     perte ni duplication
+#   TCP_PERTE_E7_OK   8 Mio recus, une pause d'une seconde au milieu : la
+#                     fenetre se ferme et se rouvre, chaque octet verifie
 #   TCP_PERTE_E6_OK + TCP_PERTE_FIN_PAIR_OK
 #                     le serveur ferme : `recv` rend 0, sans attente
 #
@@ -102,6 +104,11 @@ while True:
     else:
         print(f"CORROMPU {nom} taille={taille} recu={len(corps)}", flush=True)
         c.sendall(f"CORROMPU{n}\n".encode())
+# E7 : le serveur pousse 8 Mio des l'ouverture.
+c, _ = srv.accept()
+c.sendall(bytes((k * 31 + k // 251) & 255 for k in range(8 << 20)))
+print("E7_ENVOYE", flush=True)
+time.sleep(5)
 PY
 SERVEUR=$!
 trap 'kill $SERVEUR 2>/dev/null || true' EXIT
@@ -136,7 +143,7 @@ cat "$SERVEUR_LOG"
 echo
 
 echecs=0
-for marqueur in TCP_PERTE_E1_OK TCP_PERTE_E2_OK TCP_PERTE_E3_OK TCP_PERTE_E4_OK TCP_PERTE_E5_OK TCP_PERTE_E6_OK TCP_PERTE_FIN_PAIR_OK; do
+for marqueur in TCP_PERTE_E1_OK TCP_PERTE_E2_OK TCP_PERTE_E3_OK TCP_PERTE_E4_OK TCP_PERTE_E5_OK TCP_PERTE_E6_OK TCP_PERTE_FIN_PAIR_OK TCP_PERTE_E7_OK; do
     if grep -aq "$marqueur" "$JOURNAL"; then
         ligne=$(grep -ao "$marqueur.*" "$JOURNAL" | tr -d '\r' | awk 'NR == 1')
         vert "  ok     $ligne"

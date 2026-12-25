@@ -977,6 +977,18 @@ impl Client {
                     charge.first().copied().unwrap_or(0), acceptee as u8);
                 false
             }
+            Genre::ActionPermission => {
+                let acceptee = self.a_le_focus && self.image == crate::gui::window_manager::CHEMIN_PERMISSIONS
+                    && crate::kernel::security::autorisations::action(charge);
+                crate::serial_println!("BOUCHAUD_PERMISSION_ACTION acceptee={}", acceptee as u8);
+                false
+            }
+            Genre::OuvreApplication => {
+                let acceptee = self.a_le_focus && self.image == crate::gui::window_manager::CHEMIN_ASSISTANT
+                    && core::str::from_utf8(charge).is_ok_and(crate::gui::recherche::demande_application);
+                crate::serial_println!("BOUCHAUD_ASSISTANT_OUVRE acceptee={}", acceptee as u8);
+                false
+            }
             Genre::ReglageRadio => {
                 let acceptee = self.a_le_focus && self.image == crate::gui::window_manager::CHEMIN_REGLAGES
                     && crate::drivers::radio_pilotage::demande(charge);

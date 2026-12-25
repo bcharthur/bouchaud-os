@@ -15,6 +15,17 @@ Le noyau, les pilotes, le bureau et la pile réseau ne constituent pas des compa
 
 La PR #397 reprend de #341 une exception JIT_RWX bornée pour HotSpot ; elle n’est pas intégrée par cette documentation. Ne pas généraliser cette exception à tous les processus. La signature Ed25519 du mécanisme A/B et la relecture disque ont des preuves historiques HOST/TCG ; elles ne constituent pas un Secure Boot de production. Le plancher anti-retour est implémenté et les clés de production ont un circuit distinct du LAB, documenté dans [UPDATE_RECOVERY.md](UPDATE_RECOVERY.md). Aucun changement de politique ou de protection ici.
 
+## Permissions par application
+
+Une application téléchargée (`Applications/NOM`, un paquet, un programme Windows) n'a au départ aucun de ces quatre accès : réseau, documents personnels, clés USB, carte graphique. Au premier besoin, le bureau pose la question ; sans réponse, c'est non. La réponse se change dans l'application Permissions, dont le journal garde chaque refus et chaque retrait.
+
+- L'identité vient du chemin de l'exécutable, suivie par le noyau à travers `fork` et `exec` ; un interpréteur du système lancé par l'application la garde.
+- Seul un clic sur le panneau du bureau répond : aucune application ne peut le dessiner ni le valider.
+- Les secrets (`.ssh`, jetons) restent refusés même avec l'accès aux documents.
+- Le système et ce qu'il livre ne passent pas par ici : leur frontière est le profil ci-dessous.
+
+Règles : [`permissions.rs`](../../src/kernel/security/permissions.rs), pures et testées sur l'hôte ; application : `autorisations.rs`. Banc : `tools/ci/banc_permissions.py`, 34 contrôles. Limites : [liste](KNOWN_LIMITATIONS.md).
+
 ## Profils du navigateur : autorités maximales observées
 | Profil | JIT | NET_CONNECT | DEVICE_IO | IPC_TRANSFER | Sandbox / exec appelant |
 |---|---|---|---|---|---|

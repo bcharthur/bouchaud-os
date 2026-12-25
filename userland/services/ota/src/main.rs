@@ -22,6 +22,7 @@
 //! Il ne detient AUCUNE capacite d'installation et n'ecrit sur aucun disque :
 //! RAM (`/update/`) et STATE (`/persist/.bouchaud/`), comme avant.
 mod natif;
+mod recupere;
 mod web;
 
 use std::fs;
@@ -503,6 +504,9 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() == 3 && args[1] == "--sonde" {
         std::process::exit(sonde(&args[2]));
+    }
+    if args.len() == 4 && args[1] == "--recupere" {
+        std::process::exit(recupere::joue(&args[2], &args[3]));
     }
     if let Some(h) = natif::canal_de_controle() {
         std::thread::spawn(move || natif::controle(h));

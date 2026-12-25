@@ -44,6 +44,7 @@ pub mod lanceur;
 pub mod recherche;
 pub mod menu_fenetre;
 pub mod notification;
+pub mod question;
 pub mod matiere;
 pub mod composants;
 pub mod assets;

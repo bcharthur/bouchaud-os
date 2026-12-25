@@ -59,6 +59,10 @@ qemu-system-x86_64 -m 2048 -smp 2 -serial stdio -vga none \
 
 Sous Windows : `.\run.ps1 -P10GPU` (et `-Doom` pour ajouter DOOM). Dans le journal, `BOUCHAUD_GPU_COMPOSITION_AUTOTEST_OK` puis `BOUCHAUD_GPU_COMPOSITION_OK` confirment le chemin GPU ; `gpu-composition off` (shell) revient à la composition processeur pour comparer.
 
+## Assistant
+
+`userland/apps/assistant/construit.sh DOSSIER` fabrique le moteur (llama.cpp, MIT, version épinglée ; Docker requis). `BOUCHAUD_ASSISTANT=DOSSIER` le met dans l'image. Sans lui, l'application s'ouvre et le dit. Le modèle (Luth-2-2B, Apache-2.0) n'est jamais dans l'image : l'application le télécharge et compare son empreinte à celle de l'image signée.
+
 ## Image UEFI
 
 Le noyau UEFI se compile avec :

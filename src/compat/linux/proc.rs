@@ -425,6 +425,7 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
     // Script `#!interpreteur [argument]` : comme Linux, l'interpreteur est lance
     // avec (interpreteur, argument, chemin du script, arguments d'origine...).
     // Quatre niveaux au plus (un script dont l'interpreteur est un script).
+    let mut scripts: Vec<String> = Vec::new();
     for _ in 0..4 {
         let mut tete = [0u8; 160];
         let lu = crate::fs::backing::read_at(node, 0, &mut tete);
@@ -449,6 +450,7 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
             nouveau.push(String::from(arg));
         }
         nouveau.push(path.clone());
+        scripts.push(path.clone());
         nouveau.extend(argv.iter().skip(1).cloned());
         argv = nouveau;
         path = sans_liens(interp)?;
@@ -600,6 +602,7 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
         metadata.arguments = arguments;
         metadata.image_jit_sure = image_jit_sure;
     }
+    scripts.iter().for_each(|s| crate::kernel::security::policy::script_execute(s));
     // BOUCHAUD_EOF_HORS_CLOSE_V1 : le pere de `posix_spawn` attend la fin de
     // fichier de ce tube CLOEXEC pour savoir que l'exec a reussi.
     let fermes = process.files.lock().close_on_exec();

@@ -166,14 +166,15 @@ pub(crate) const NAV_HAUTEUR: i32 = 604;
 ///
 /// Le `kind` est explicite et non deduit de la position : retirer une entree ne
 /// doit pas decaler silencieusement les autres vers la mauvaise application.
-pub(crate) const MENU: [(&str, usize); 19] = [
+pub(crate) const MENU: [(&str, usize); 21] = [
     (TITRE_NAVIGATEUR, KIND_NAVIGATEUR), ("DOOM", KIND_DOOM),
     ("Terminal", 0), ("Fichiers", 1), ("Moniteur", KIND_MONITEUR), ("Tâches", KIND_TACHES),
     ("Réglages", KIND_SERVICES),
     ("Calculatrice", 4), ("Rustpad", 5), ("Journal", KIND_JOURNAL),
     ("Notes", KIND_NOTES), ("Insights", KIND_INSIGHTS), ("Logiciels", KIND_LOGICIELS),
     ("Tableau OSI", KIND_OSI), ("Périphériques USB", KIND_USB),
-    ("Fonds d'écran", KIND_FONDS),
+    ("Fonds d'écran", KIND_FONDS), ("Permissions", KIND_PERMISSIONS),
+    ("Assistant", KIND_ASSISTANT),
     ("Quitter", usize::MAX),
     ("Redémarrer", KIND_REDEMARRER),
     ("Éteindre", KIND_ETEINDRE),
@@ -217,6 +218,10 @@ pub(crate) const KIND_OSI: usize = 14;
 pub(crate) const KIND_USB: usize = 15;
 /// Fonds d'ecran (frame-rust, ring 3), dans une fenetre de Nautile.
 pub(crate) const KIND_FONDS: usize = 16;
+/// Permissions des applications (ring 3, `/bin/permissions-gui`).
+pub(crate) const KIND_PERMISSIONS: usize = 17;
+/// L'Assistant (ring 3, `/bin/assistant-gui`) : le modele tourne sur la machine.
+pub(crate) const KIND_ASSISTANT: usize = 18;
 pub(crate) const KIND_INSIGHTS: usize = 10;
 /// DOOM est un client graphique ring 3, independant de Ladybird.
 pub(crate) const KIND_DOOM: usize = 11;

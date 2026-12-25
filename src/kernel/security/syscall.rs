@@ -4,7 +4,7 @@ use crate::kernel::task;
 
 use super::audit;
 use super::capability::Capabilities;
-use super::{execution, filesystem, memory, network, policy};
+use super::{autorisations, execution, filesystem, memory, network, policy};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GateDecision {
@@ -58,6 +58,7 @@ const SETHOSTNAME: u64 = 170;
 const SETDOMAINNAME: u64 = 171;
 const IOPL: u64 = 172;
 const IOPERM: u64 = 173;
+const CONNECT: u64 = 42;
 const TKILL: u64 = 200;
 const TGKILL: u64 = 234;
 const OPENAT: u64 = 257;
@@ -132,6 +133,7 @@ fn check_open(dirfd: i32, path_pointer: u64, flags: u32) -> GateDecision {
         return GateDecision::Allow;
     };
     let security = policy::current();
+    demande_permission(security, dirfd, raw_path.as_str(), filesystem::open_suit(flags));
     match filesystem::open_allowed(security, dirfd, raw_path.as_str(), flags) {
         Ok(()) => GateDecision::Allow,
         Err(reason) => audit_path_deny(
@@ -150,11 +152,31 @@ fn check_mutation(
         return GateDecision::Allow;
     };
     let security = policy::current();
+    demande_permission(security, dirfd, raw_path.as_str(), filesystem::mutation_suit(kind));
     match filesystem::mutation_allowed(security, dirfd, raw_path.as_str(), kind) {
-        Ok(()) => GateDecision::Allow,
+        Ok(()) => {
+            if matches!(kind, filesystem::Mutation::Remove | filesystem::Mutation::RenameSource) {
+                if let Some(canonique) = filesystem::canonical_at(dirfd, raw_path.as_str(), false) {
+                    autorisations::dossier_retire(&canonique);
+                }
+            }
+            GateDecision::Allow
+        }
         Err(reason) => audit_path_deny(
             security, dirfd, raw_path.as_str(), filesystem::mutation_suit(kind), operation, reason,
         ),
+    }
+}
+
+/// BOUCHAUD_PERMISSIONS_V1 : la question se pose ICI, avant tout verrou, car
+/// elle attend une personne. Faux : refuse, et deja inscrit au journal des
+/// permissions ; le controle qui suit rend alors l'erreur.
+fn demande_permission(security: policy::Snapshot, dirfd: i32, raw_path: &str, fin: bool) {
+    if security.application == 0 { return; }
+    if let Some(canonique) = filesystem::canonical_at(dirfd, raw_path, fin) {
+        // Un secret reste refuse quoi qu'on reponde : ne pas le proposer.
+        if super::chemins::secret(&canonique) && !security.capabilities.contains(Capabilities::SECRETS) { return; }
+        autorisations::demande_chemin(security, &canonique);
     }
 }
 
@@ -185,6 +207,7 @@ fn check_reference(
         return GateDecision::Allow;
     };
     let security = policy::current();
+    demande_permission(security, dirfd, raw_path.as_str(), true);
     match filesystem::reference_allowed(security, dirfd, raw_path.as_str()) {
         Ok(()) => GateDecision::Allow,
         Err(reason) => audit_path_deny(
@@ -549,7 +572,11 @@ pub fn gate(number: u64, args: [u64; 6], native: bool) -> GateDecision {
         SOCKET => {
             let security = policy::current();
             if network::socket_allowed(security, args[0] as u32, args[1] as u32) {
-                GateDecision::Allow
+                if autorisations::demande_socket(security, args[0] as u32, "") {
+                    GateDecision::Allow
+                } else {
+                    GateDecision::Return(-errno::EACCES)
+                }
             } else {
                 audit::deny(
                     security.pid,
@@ -558,6 +585,18 @@ pub fn gate(number: u64, args: [u64; 6], native: bool) -> GateDecision {
                     (args[0] << 32) | (args[1] & 0xffff_ffff),
                 );
                 GateDecision::Return(-errno::EPERM)
+            }
+        }
+
+        // Une permission retiree vaut aussi pour les prises deja ouvertes, et le
+        // journal dit a qui l'application parle.
+        CONNECT => {
+            let security = policy::current();
+            if security.application == 0 { return GateDecision::Allow; }
+            match crate::kernel::abi::net::destination_ip(args[1], args[2] as usize) {
+                Some(destination) if !autorisations::demande_socket(security, 2, &destination) =>
+                    GateDecision::Return(-errno::EACCES),
+                _ => GateDecision::Allow,
             }
         }
 

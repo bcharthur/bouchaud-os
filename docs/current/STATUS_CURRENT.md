@@ -1,6 +1,6 @@
-# État au 24 décembre 2026
+# État au 25 décembre 2026
 
-Le Trigkey tourne sur `deebd1937f71`, assemblage des PR #555, #556 et #557 ; santé confirmée. Un résultat vaut pour le SHA cité, pas pour les suivants.
+Un résultat physique récent porte sur `d932c1eeaca5` (permissions, réseau, Assistant) ; santé confirmée. Un résultat vaut pour le SHA cité, pas pour les suivants.
 
 ## Prouvé sur la machine réelle
 
@@ -10,6 +10,9 @@ Le Trigkey tourne sur `deebd1937f71`, assemblage des PR #555, #556 et #557 ; san
 | Clé USB démarrable branchée : la machine démarre quand même du SSD | `aa236616918e` |
 | Clé USB reconnue, nommée, annoncée, formatée, écrite, éjectée, relue | `aa236616918e`, `245a37e72f7c` |
 | Bureau, Fichiers, Terminal, Nautile, Périphériques USB, Logiciels, RustRover, DOOM, Réglages ouverts un par un | `deebd1937f71` |
+| Permission demandée par une application téléchargée (carte graphique), accordée, montrée dans Permissions | `d932c1eeaca5` |
+| Réception TCP en réseau local : 127 Mo en 2 s, fichiers identiques, contre 0,82 Mo/s à `deebd1937f71` | `d932c1eeaca5` |
+| Assistant : modèle téléchargé et vérifié en 2 min 30, réponses en quelques secondes, bureau à 98 images/s au moins pendant le calcul | `d932c1eeaca5` |
 | Fond animé dès la première image visible | #554 |
 | Effets automatiques du fond : 100 images/s, 2,1 ms par image en moyenne | `80964ef25808` |
 | Mesures de la carte graphique et de la puce : Activité, Tableau OSI, `metrics.json` | `deebd1937f71` ; JSON : `7d00be524630` |
@@ -22,7 +25,7 @@ Le Trigkey tourne sur `deebd1937f71`, assemblage des PR #555, #556 et #557 ; san
 
 ## Pas joué
 
-Connexion Wi-Fi depuis les Réglages avec le bon mot de passe, 24 h avec une application 3D, 50 démarrages de suite, retour arrière et coupure de courant sur le SSD, appairage Bluetooth, notification du clavier et de la souris USB sur le Trigkey : `NOT_RUN`.
+Connexion Wi-Fi depuis les Réglages avec le bon mot de passe, 24 h avec une application 3D, 50 démarrages de suite, retour arrière et coupure de courant sur le SSD, appairage Bluetooth, permissions du réseau, des documents et des clés sur le Trigkey, notification du clavier et de la souris USB sur le Trigkey : `NOT_RUN`.
 
 ## Où en est la stabilisation
 

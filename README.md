@@ -32,6 +32,17 @@ Ceci est une **photo fixe**, animée automatiquement : un petit réseau de neuro
 
 <sub>Extrait de six secondes, calculé sur PC par le même programme et ralenti à 25 images/s pour le web. Photo : NASA/Troy Cryder. La NASA n'est pas associée à ce projet.</sub>
 
+## Un assistant qui reste chez vous, des applications qui demandent
+
+<table>
+<tr>
+<td width="50%"><img src="docs/current/captures/2026-12-25/assistant.webp" alt="L'Assistant explique pourquoi l'ordinateur chauffe"><br><sub><b>Assistant</b> : un modèle de langage libre, calculé sur la machine. Il lit ses vraies mesures ; rien de ce qu'on lui écrit ne sort.</sub></td>
+<td width="50%"><img src="docs/current/captures/2026-12-25/permission-question.webp" alt="Une application demande l'accès à la carte graphique"><br><sub><b>Permissions</b> : une application téléchargée n'a accès à rien avant votre réponse.</sub></td>
+</tr>
+</table>
+
+<sub>Captures du Trigkey, 25 décembre 2026, image `d932c1eeaca5`, recadrées sur la fenêtre. L'Assistant est un petit modèle : il peut se tromper.</sub>
+
 ## À quoi ça ressemble
 
 Captures du 24 décembre 2026, prises sur le Trigkey en 1920×1080, sans retouche (images `80964ef25808` et `deebd1937f71`).
@@ -76,9 +87,12 @@ Captures du 24 décembre 2026, prises sur le Trigkey en 1920×1080, sans retouch
 | Les mêmes mesures en JSON (`/proc/bouchaud/metrics.json`), pour un outil ou une IA | ✅ | Machine réelle |
 | Clés USB : branchement annoncé, ouvrir, écrire, éjecter, formater | ✅ FAT32 | Machine réelle |
 | Notes, Fichiers, Terminal qui comprend le français | ✅ | Machine réelle |
+| Assistant en français, sans Internet une fois son modèle téléchargé (1,3 Go) | ✅ petit modèle, peut se tromper | Machine réelle |
+| Permissions par application : réseau, documents, clés USB, carte graphique | ✅ [limites](docs/current/KNOWN_LIMITATIONS.md) | Machine réelle pour la carte graphique ; les quatre sous émulateur |
+| `diagnostic` : dire en français ce qui ralentit ou chauffe | ✅ | Machine réelle |
 | Applications Linux et Windows téléchargées | ⚠️ selon l'application | Machine réelle |
 | RustRover, terminal, `cargo check` sur 16 cœurs | ✅ image de laboratoire | Machine réelle |
-| Ethernet, HTTPS, navigateur Nautile (moteur Ladybird) | ✅ | Machine réelle |
+| Ethernet (environ 60 Mo/s en réseau local), HTTPS, navigateur Nautile (moteur Ladybird) | ✅ | Machine réelle |
 | Vidéo YouTube | ✅ 60 à 78 images/s | Machine réelle |
 | Wi-Fi WPA2 | ⚠️ connexion prouvée depuis le laboratoire, pas encore depuis les Réglages | Machine réelle |
 | Bluetooth | ⚠️ recherche seule, pas d'appairage | Machine réelle |

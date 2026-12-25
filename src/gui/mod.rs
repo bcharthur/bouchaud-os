@@ -26,6 +26,7 @@
 
 pub mod apps;
 pub mod notifications;
+pub mod question;
 /// Geometrie de dessin partagee, pure et totale : voir `geometrie.rs`.
 pub mod geometrie;
 /// Quand lancer le navigateur apres la premiere trame, pur : voir

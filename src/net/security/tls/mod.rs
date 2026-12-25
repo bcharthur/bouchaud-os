@@ -39,7 +39,7 @@ use alloc::vec::Vec;
 /// horloge ici.
 impl handshake::Transport for crate::net::tcp::TcpConn {
     fn fill(&mut self, want: usize) -> bool { crate::net::tcp::TcpConn::fill(self, want) }
-    fn rx(&self) -> &[u8] { &self.rx }
+    fn rx(&self) -> &[u8] { crate::net::tcp::TcpConn::rx(self) }
     fn take(&mut self, n: usize) -> Vec<u8> { crate::net::tcp::TcpConn::take(self, n) }
     fn send(&mut self, data: &[u8]) -> bool { crate::net::tcp::TcpConn::send(self, data) }
     fn send_no_pump(&mut self, data: &[u8]) -> bool { crate::net::tcp::TcpConn::send_no_pump(self, data) }
@@ -394,7 +394,7 @@ fn requete_https(hostname: &str, port: u16, path: &str, exige_confiance: bool) -
     let sent = sess.send_app(req.as_bytes());
     trace.push(format!(
         "send_app: sent={} rx={} peer_fin={} closed={} rst={} fin_seen={}",
-        sent, sess.conn.rx.len(), sess.conn.peer_fin, sess.conn.closed, sess.conn.rst_seen, sess.conn.fin_seen,
+        sent, sess.conn.rx().len(), sess.conn.peer_fin, sess.conn.closed, sess.conn.rst_seen, sess.conn.fin_seen,
     ));
     // Lit une reponse HTTP complete (cadree) puis CONSERVE la session pour les
     // sous-ressources suivantes du meme hote, si le serveur garde la connexion.

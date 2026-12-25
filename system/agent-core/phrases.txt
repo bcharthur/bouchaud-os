@@ -860,3 +860,93 @@ la voiture est rouge
 le chat dort sur le canape
 il est parti ce matin
 nous irons a la plage
+[sante]
+est ce que tout va bien
+comment va la machine
+comment va l ordinateur
+fais un diagnostic
+lance un diagnostic complet
+verifie la machine
+la machine est en bonne sante
+y a un probleme sur le pc
+tout fonctionne normalement
+qu est ce qui ne va pas
+analyse l etat du systeme
+fais un bilan de la machine
+controle l etat du pc
+quelque chose cloche
+bilan de sante
+check up du systeme
+est ce que mon pc va bien
+health check
+is everything ok
+donne moi un resume de l etat du pc
+[lenteur]
+pourquoi c est lent
+pourquoi mon pc rame
+pourquoi la machine est lente
+le pc rame
+ca rame
+c est lent
+tout est lent
+qu est ce qui ralentit mon ordinateur
+qu est ce qui consomme autant
+quel programme consomme le plus
+qui utilise tout le processeur
+pourquoi ca saccade
+l ordinateur est au ralenti
+mon ordinateur est tres lent aujourd hui
+le systeme lag
+ca lag
+why is it slow
+what is slowing down my computer
+quel logiciel prend toutes les ressources
+pourquoi le processeur est a fond
+[chaleur]
+pourquoi ca chauffe
+le pc chauffe
+quelle est la temperature
+temperature du processeur
+il fait chaud dans le boitier
+la machine est brulante
+pourquoi le ventilateur souffle
+pourquoi le ventilateur fait du bruit
+le ventilateur tourne fort
+le ventilo fait du bruit
+y a le ventilo qui tourne a fond
+combien de degres fait le processeur
+est ce que ca surchauffe
+mon pc est trop chaud
+temperature de la carte graphique
+cpu temperature
+combien de watts consomme la machine
+donne la temperature
+[permissions]
+quelles applications ont acces a internet
+qui a le droit d acceder a mes fichiers
+montre les permissions
+quelles sont les permissions de mes applications
+quelle application peut lire mes documents
+quels programmes ont le droit d aller sur internet
+liste les autorisations
+les droits des applications
+qu est ce que mes applications ont le droit de faire
+quelle appli a acces a mes cles usb
+autorisations accordees
+show app permissions
+qui peut utiliser la carte graphique
+quelles applis sont autorisees
+[permissions_refus]
+quelles applications ont ete bloquees
+qu est ce que mes applications ont essaye de faire
+quelle application a ete refusee
+est ce qu une application m espionne
+une application a essaye de lire mes fichiers
+montre le journal des permissions
+quels acces ont ete refuses
+qui a essaye d acceder a mes fichiers
+qui a essaye d aller sur internet
+historique des acces des applications
+tentatives d acces bloquees
+what was blocked
+quelle appli a utilise internet recemment

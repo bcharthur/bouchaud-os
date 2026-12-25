@@ -1908,8 +1908,8 @@ const DTCC_DELAI_NS: u64 = 10_000_000;
 static mut OMBRE_P: u64 = 0;
 /// `opts1` de l'ombre et de la fin de page de l'anneau, AVANT le demarrage.
 static mut OMBRE_INITIALE: [u32; N_RX] = [0; N_RX];
-/// L'anneau occupe 1 Kio d'une page qui n'appartient qu'a lui : les 3 Kio
-/// suivants ne sont ecrits par personne. Une carte qui ignorerait `EOR`
+/// L'anneau occupe 3 Kio d'une page qui n'appartient qu'a lui : le Kio
+/// suivant n'est ecrit par personne. Une carte qui ignorerait `EOR`
 /// y lirait ses descripteurs suivants.
 const QUEUE_DESC: usize = (4096 - N_RX * DESC_SIZE) / DESC_SIZE;
 static mut QUEUE_INITIALE: [u32; QUEUE_DESC] = [0; QUEUE_DESC];
