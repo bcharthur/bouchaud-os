@@ -50,6 +50,19 @@ int main(void)
     assert(dg_tache("Ecris un long mail pour un plombier") && dg_tache("\xc3\x89" "cris-lui") && dg_tache("Resume ce texte"));
     assert(!dg_tache("Et pour la chaleur ?") && !dg_tache("On m'écrit des menaces"));
 
+    /* Sans accents, en capitales, accent decompose, apostrophe courbe. */
+    const char *h = "harcèlement|a\nempêche,accès |b\n=envie d'en finir|c";
+    const char *dits[] = { "mon fils subit du harcelement", "HARCÈLEMENT", "harce\xcc\x80lement ?", "Comment empecher une app", "quel acces ?", "envie d\xe2\x80\x99" "en finir" };
+    for (size_t i = 0; i < sizeof dits / sizeof *dits; i++) { tx_vide(&r); assert(dg_fiches(h, dits[i], &r, &seule) == 1 && seule == (i == 5)); }
+    assert(!dg_fiches(h, "Un accessoire", &r, &seule) && dg_effort("Mon ordi a une temperature folle") && dg_tache("Redige un mot"));
+    /* Octets coupes ou isoles : jamais de lecture au-dela. */
+    char m[600];
+    dg_minuscules("\xc3", m, sizeof m); dg_minuscules("\xe2\x80", m, sizeof m); dg_minuscules("\xcc", m, sizeof m); dg_minuscules("", m, sizeof m);
+    assert(!strcmp(m, "  "));
+    char gros[2000];
+    memset(gros, 'E', sizeof gros - 1); gros[sizeof gros - 1] = 0;
+    dg_minuscules(gros, m, sizeof m); assert(strlen(m) < sizeof m);
+
     size_t s;
     assert(dg_ligne("un deux trois", 8, un, &s) == 7 && s == 8);
     assert(dg_ligne("anticonstitution", 5, un, &s) == 5 && s == 5);

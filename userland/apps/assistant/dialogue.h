@@ -74,19 +74,38 @@ static inline int dg_flux(const char *s, size_t n, struct texte *reponse)
     return DG_SUITE;
 }
 
-/* Minuscules ASCII et lettres accentuees du latin-1 (« É » devient « é »). */
+/* Minuscules, sans accents ni apostrophe courbe : beaucoup de gens tapent
+ * « harcelement ». Le resultat n'est jamais plus long que l'entree. */
+static inline size_t dg_plat(const char *q, char *m, size_t max)
+{
+    static const char base[] = "aaaaaa\0ceeeeiiii\0nooooo\0ouuuuy\0y"; /* U+00E0 a U+00FF */
+    size_t n = 0;
+    while (*q && n + 3 < max) {
+        unsigned char c = (unsigned char)*q, d = (unsigned char)q[1];
+        if (c == 0xc3 && d >= 0x80 && d <= 0xbf && base[(d | 0x20) - 0xa0]) { m[n++] = base[(d | 0x20) - 0xa0]; q += 2; continue; }
+        if (c == 0xcc && d >= 0x80) { q += 2; continue; } /* accent ecrit a part */
+        if (c == 0xe2 && d == 0x80 && (unsigned char)q[2] == 0x99) { m[n++] = '\''; q += 3; continue; }
+        m[n++] = (char)(c >= 'A' && c <= 'Z' ? c | 32 : c);
+        q++;
+    }
+    m[n] = 0;
+    return n;
+}
+
+/* La question, a plat, entre deux espaces et sans ponctuation. */
 static inline void dg_minuscules(const char *q, char *m, size_t max)
 {
-    size_t n = 0;
-    m[n++] = ' ';
-    for (; *q && n < max - 2; q++) {
-        unsigned char c = (unsigned char)*q;
-        if (c >= 'A' && c <= 'Z') c |= 32;
-        else if (n && (unsigned char)m[n - 1] == 0xc3 && c >= 0x80 && c <= 0x9e) c |= 32;
-        else if (c == '\n' || c == '?' || c == '!' || c == ',' || c == '.') c = ' ';
-        m[n++] = (char)c;
-    }
+    m[0] = ' ';
+    size_t n = 1 + dg_plat(q, m + 1, max - 2);
+    for (size_t i = 1; i < n; i++) if (strchr("\n?!,.", m[i])) m[i] = ' ';
     m[n++] = ' '; m[n] = 0;
+}
+
+/* `m` vient de `dg_minuscules` ; `mot` s'ecrit normalement, avec ses accents. */
+static inline int dg_dit(const char *m, const char *mot)
+{
+    char plat[72];
+    return dg_plat(mot, plat, sizeof plat) && strstr(m, plat);
 }
 
 /* La question parle-t-elle de cette machine, ou de l'heure ? Son etat est alors
@@ -98,18 +117,18 @@ static inline int dg_parle_de_la_machine(const char *q)
         "internet marche", "internet fonctionne", "réseau", "connexion", "heure", " date ", "quel jour", "aujourd", "on est le combien" };
     char m[600];
     dg_minuscules(q, m, sizeof m);
-    for (size_t i = 0; i < sizeof mots / sizeof *mots; i++) if (strstr(m, mots[i])) return 1;
+    for (size_t i = 0; i < sizeof mots / sizeof *mots; i++) if (dg_dit(m, mots[i])) return 1;
     return 0;
 }
 
 /* Un texte a ecrire, traduire ou corriger : le sujet est dans la demande, et
- * ce qui a ete montre avant n'a rien a y faire. Avec ou sans accents. */
+ * ce qui a ete montre avant n'a rien a y faire. */
 static inline int dg_tache(const char *q)
 {
-    static const char *const redige[] = { " écri", " ecri", " rédige", " redige", " tradui", " résume", " resume", " corrige", " reformule", " imagine" };
+    static const char *const redige[] = { " écri", " rédige", " tradui", " résume", " corrige", " reformule", " imagine" };
     char m[600];
     dg_minuscules(q, m, sizeof m);
-    for (size_t i = 0; i < sizeof redige / sizeof *redige; i++) if (strstr(m, redige[i])) return 1;
+    for (size_t i = 0; i < sizeof redige / sizeof *redige; i++) if (dg_dit(m, redige[i])) return 1;
     return 0;
 }
 
@@ -132,7 +151,7 @@ static inline int dg_fiches(const char *fiches, const char *q, struct texte *x, 
                 while (p + l < barre && p[l] != ',') l++;
                 if (l && l < sizeof mot) {
                     memcpy(mot, p, l); mot[l] = 0;
-                    if (strstr(m, mot)) { tx_ajoute(x, barre + 1, (size_t)(fin - barre - 1)); tx_mot(x, "\n"); if (*fiches == '=') *seule = 1; n++; break; }
+                    if (dg_dit(m, mot)) { tx_ajoute(x, barre + 1, (size_t)(fin - barre - 1)); tx_mot(x, "\n"); if (*fiches == '=') *seule = 1; n++; break; }
                 }
                 p += l + 1;
             }
@@ -150,10 +169,10 @@ static inline int dg_effort(const char *q)
     static const char *const machine[] = { "ordi", " pc ", "machine", "système", "bouchaud" };
     char m[600];
     dg_minuscules(q, m, sizeof m);
-    for (size_t i = 0; i < sizeof surs / sizeof *surs; i++) if (strstr(m, surs[i])) return 1;
+    for (size_t i = 0; i < sizeof surs / sizeof *surs; i++) if (dg_dit(m, surs[i])) return 1;
     for (size_t i = 0; i < sizeof signes / sizeof *signes; i++)
         for (size_t j = 0; j < sizeof machine / sizeof *machine; j++)
-            if (strstr(m, signes[i]) && strstr(m, machine[j])) return 1;
+            if (dg_dit(m, signes[i]) && dg_dit(m, machine[j])) return 1;
     return 0;
 }
 
