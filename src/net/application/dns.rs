@@ -72,3 +72,44 @@ pub fn parse_response(buf: &[u8], id: u16) -> Option<Ipv4Addr> {
     }
     None
 }
+
+/// Le nom demande et toutes les adresses A d'une reponse reussie.
+///
+/// Le nom est celui de la QUESTION (pas l'alias final), en minuscules ; tout
+/// caractere hors lettres, chiffres, point, tiret et souligne fait refuser la
+/// reponse : ce texte s'affiche.
+pub fn nom_et_adresses(buf: &[u8]) -> Option<(alloc::string::String, alloc::vec::Vec<Ipv4Addr>)> {
+    // QR = 1, RCODE = 0, une seule question.
+    if buf.len() < 12 || buf[2] & 0x80 == 0 || buf[3] & 0x0F != 0 || buf[4] != 0 || buf[5] != 1 {
+        return None;
+    }
+    let mut nom = alloc::string::String::new();
+    let mut pos = 12;
+    loop {
+        let l = *buf.get(pos)? as usize;
+        if l == 0 { break; }
+        if l > 63 || nom.len() + l > 253 { return None; }
+        if !nom.is_empty() { nom.push('.'); }
+        for &o in buf.get(pos + 1..pos + 1 + l)? {
+            if !(o.is_ascii_alphanumeric() || o == b'-' || o == b'_') { return None; }
+            nom.push(o.to_ascii_lowercase() as char);
+        }
+        pos += 1 + l;
+    }
+    if nom.is_empty() { return None; }
+    pos += 5;
+    let reponses = ((buf[6] as usize) << 8) | buf[7] as usize;
+    let mut adresses = alloc::vec::Vec::new();
+    for _ in 0..reponses.min(64) {
+        pos = skip_name(buf, pos)?;
+        let entete = buf.get(pos..pos + 10)?;
+        let (genre, taille) = (((entete[0] as u16) << 8) | entete[1] as u16, ((entete[8] as usize) << 8) | entete[9] as usize);
+        pos += 10;
+        let donnees = buf.get(pos..pos + taille)?;
+        if genre == 1 && taille == 4 {
+            adresses.push([donnees[0], donnees[1], donnees[2], donnees[3]]);
+        }
+        pos += taille;
+    }
+    (!adresses.is_empty()).then_some((nom, adresses))
+}
