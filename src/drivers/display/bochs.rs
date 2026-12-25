@@ -1739,6 +1739,9 @@ pub fn text_width(s: &str, px: f32, _bold: bool) -> usize {
 pub mod font;
 pub mod pixels;
 
+/// Les boucles de pixels peuvent-elles employer AVX2 ? (`atelier::fond::avx2`)
+pub fn regle_avx2(oui: bool) { pixels::AVX2.store(oui, Ordering::Relaxed); }
+
 /// Remplit une ligne du tampon (BOUCHAUD_GFX_REMPLISSAGE_STOS_V1).
 ///
 /// Au-dela de quelques pixels, `rep stosq` ecrit le motif `rgb:rgb` par mots
@@ -2068,13 +2071,7 @@ pub fn blit_argb_span(x: usize, y: usize, ligne: &[u32]) {
     let fin = cx1.saturating_sub(x).min(ligne.len());
     if fin <= debut { return }
     let base = y * width() + x;
-    let mut ecrits = 0u64;
-    for (decalage, &source) in ligne[debut..fin].iter().enumerate() {
-        let alpha = (source >> 24) as u8;
-        if alpha == 0 { continue }
-        melange_pixel(buf, base + debut + decalage, source & 0x00ff_ffff, alpha);
-        ecrits += 1;
-    }
+    let ecrits = pixels::melange_image(&mut buf[base + debut..base + fin], &ligne[debut..fin]);
     if ecrits != 0 { PIXELS_DESSINES.fetch_add(ecrits, Ordering::Relaxed); }
 }
 

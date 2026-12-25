@@ -1459,6 +1459,22 @@ fn flou_du_lanceur_identique_au_simple() {
     }
 }
 
+/// Le flou du dock et de la barre : AVX2 et boucle simple, au bit pres.
+#[test]
+fn flou_vectoriel_identique_au_simple() {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !std::is_x86_feature_detected!("avx2") { return; }
+    for (l, h) in [(1usize, 1usize), (7, 5), (8, 4), (9, 9), (33, 30), (690, 80), (691, 83), (1920, 30)] {
+        let src: Vec<u32> = (0..l * h).map(|i| (i as u32).wrapping_mul(0x9e37_79b9) ^ (i as u32) << 7).collect();
+        let (mut a, mut b) = (src.clone(), src);
+        flou::floute_reduit(&mut a, l, h, 4, 4);
+        echelle::AVX2.store(true, Relaxed);
+        flou::floute_reduit(&mut b, l, h, 4, 4);
+        echelle::AVX2.store(false, Relaxed);
+        assert!(a == b, "{l}x{h}");
+    }
+}
+
 /// Le noyau n'a pas de registres vectoriels a la compilation : un intrinseque y
 /// devient du code scalaire. Le bureau n'ecrit son AVX2 qu'en `asm!`.
 #[test]

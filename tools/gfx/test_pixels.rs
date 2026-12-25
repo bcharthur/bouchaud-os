@@ -90,3 +90,54 @@ fn remplissage_exact_a_tout_alignement_et_toute_longueur() {
         }
     }
 }
+
+/// AVX2 et boucle simple, au bit pres : image a toutes les couvertures, et couleur unie.
+#[test]
+fn melanges_vectoriels_identiques_aux_simples() {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !std::is_x86_feature_detected!("avx2") { return; }
+    let hasard = |i: u32| i.wrapping_mul(0x9e37_79b9).rotate_left(13) ^ i.wrapping_mul(0x85eb_ca6b);
+    for l in [0usize, 1, 7, 8, 9, 64, 6553] {
+        for tour in 0..12u32 {
+            let fond: Vec<u32> = (0..l as u32).map(|i| hasard(i + tour * 7919)).collect();
+            let image: Vec<u32> = (0..l as u32).map(|i| {
+                let s = hasard(i * 3 + 1 + tour * 104729);
+                match i / 16 % 4 { 0 => s & 0xff_ffff, 1 => s | 0xff00_0000, 2 if i % 3 == 0 => s & 0xff_ffff, _ => s }
+            }).collect();
+            let (mut a, mut b) = (fond.clone(), fond.clone());
+            let na = melange_image(&mut a, &image);
+            AVX2.store(true, Relaxed);
+            let nb = melange_image(&mut b, &image);
+            AVX2.store(false, Relaxed);
+            assert!(a == b && na == nb, "image l={l}");
+        }
+        for alpha in 1..255u32 {
+            let fond: Vec<u32> = (0..l.min(600) as u32).map(hasard).collect();
+            let (mut a, mut b) = (fond.clone(), fond);
+            melange_ligne(&mut a, hasard(alpha), alpha);
+            AVX2.store(true, Relaxed);
+            melange_ligne(&mut b, hasard(alpha), alpha);
+            AVX2.store(false, Relaxed);
+            assert!(a == b, "ligne l={l} alpha={alpha}");
+        }
+    }
+}
+
+/// Le gain, sur une ligne de widgets (`cargo` n'en fait pas un seuil).
+#[test]
+#[ignore]
+fn mesure() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let image: Vec<u32> = (0..170_000u32).map(|i| i.wrapping_mul(0x9e37_79b9)).collect();
+    let mut fond = image.clone();
+    for avx in [false, true] {
+        AVX2.store(avx, Relaxed);
+        let t = std::time::Instant::now();
+        for _ in 0..200 { melange_image(&mut fond, &image); }
+        let i = t.elapsed().as_micros() / 200;
+        let t = std::time::Instant::now();
+        for _ in 0..200 { melange_ligne(&mut fond, 0x123456, 77); }
+        println!("avx2={avx} image_us={i} ligne_us={}", t.elapsed().as_micros() / 200);
+    }
+    AVX2.store(false, Relaxed);
+}

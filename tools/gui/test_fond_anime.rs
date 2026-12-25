@@ -5,6 +5,9 @@ mod fond_anime;
 use fond_anime::*;
 #[path = "../../src/gui/atelier/soie.rs"]
 mod soie;
+#[path = "../../src/gui/atelier/echelle.rs"]
+#[allow(dead_code)]
+mod echelle;
 #[path = "../../src/gui/atelier/flou.rs"]
 #[allow(dead_code)]
 mod flou;
