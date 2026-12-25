@@ -91,7 +91,7 @@ reboot | redémarre la machine
 ? | il fait beau aujourd'hui
 ? | bonjour
 ? | asdf qwer zxcv
-? | installe photoshop
+ouvre logiciels | installe photoshop
 ? | who is the president
 ? | traduis cette phrase en anglais
 # Tournures relachees, fautes, telegraphique.
@@ -146,7 +146,7 @@ dns wikipedia.org | wikipedia.org c'est quelle ip
 ping 192.168.1.50 | vérifie si 192.168.1.50 est vivant
 ping 1.1.1.1 | on a du réseau là ?
 wifi scan | quels réseaux sans fil je capte
-ps | quelles applis sont ouvertes
+fenetres | quelles applis sont ouvertes
 kill 900 | stop le process 900
 free | la ram est pleine ?
 df | reste t'il assez d'espace de stockage
@@ -175,3 +175,16 @@ reboot | relance l'ordi
 ? | tu connais une bonne série
 ? | change de sujet
 ? | arrête tes bêtises
+diagnostic | est-ce que ma machine va bien ?
+diagnostic | fais un bilan de santé du pc
+diagnostic | y a-t-il un problème avec l'ordinateur ?
+diagnostic lenteur | pourquoi mon ordinateur rame ?
+diagnostic lenteur | qu'est-ce qui ralentit le pc
+diagnostic lenteur | c'est super lent aujourd'hui
+diagnostic chaleur | pourquoi la machine chauffe autant ?
+diagnostic chaleur | quelle température fait le processeur
+diagnostic chaleur | pourquoi le ventilo souffle fort
+permissions | quelles applis ont accès à internet ?
+permissions | qui a le droit de lire mes fichiers ?
+permissions journal | qu'est-ce qui a été bloqué ?
+permissions journal | une appli a essayé d'ouvrir mes documents ?

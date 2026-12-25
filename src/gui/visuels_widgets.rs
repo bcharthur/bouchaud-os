@@ -1,7 +1,7 @@
-//! BOUCHAUD_VISUELS_WIDGETS_V2 : les widgets du bureau sont ceux de BouchaudVisuels,
-//! executes par `/bin/visuels-widgets` (anneau 3, leur code C++ intact). Le
-//! bureau ne fait que composer leur image, ARGB premultiplie, sous les
-//! fenetres. Sans le programme, les widgets d'Atelier restent.
+//! BOUCHAUD_WIDGETS_RAPIDES_V1 : reglages rapides, calendrier, etat de la
+//! machine, dessines par `/bin/visuels-widgets` (anneau 3). Le bureau compose
+//! leur image, ARGB premultiplie, sous les fenetres ; il leur transmet le
+//! pointeur et applique les reglages qu'ils demandent. Sans le programme, les widgets d'Atelier restent.
 
 use alloc::{string::String, vec::Vec};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::{Acquire, Release}};
@@ -14,8 +14,10 @@ use crate::kernel::sync::SleepMutex;
 const CHEMIN: &str = "/bin/visuels-widgets";
 /// La disposition de `userland/apps/visuels/widgets_app.cpp`.
 pub const LARGEUR: usize = 356;
-pub const HAUTEUR: usize = 356;
-pub const CARTES: [(i32, i32, u32, u32); 3] = [(0, 0, 170, 170), (186, 0, 170, 170), (0, 186, 356, 170)];
+pub const HAUTEUR: usize = 516;
+// Plus grand, le GPU ne les composerait plus.
+const _: () = assert!(LARGEUR as u32 <= crate::drivers::amd::bureau::CALQUE_MAX.0 && HAUTEUR as u32 <= crate::drivers::amd::bureau::CALQUE_MAX.1);
+pub const CARTES: [(i32, i32, u32, u32); 3] = [(0, 0, 356, 172), (0, 188, 356, 196), (0, 400, 356, 116)];
 pub const RAYON: u32 = 26;
 
 static IMAGE: SleepMutex<Vec<u32>> = SleepMutex::new(Vec::new());
@@ -40,11 +42,27 @@ pub fn lance(cwd: usize) -> Option<Client> {
     }
 }
 
-/// Releve les trames du programme. Vrai quand l'image a change.
-pub fn pompe(client: &mut Client) -> bool {
-    if !client.pompe() {
-        return false;
+/// Transmet un geste. `nu` : rien ne recouvre le bureau sous le pointeur. Un
+/// geste commence sur une carte lui reste jusqu'au relachement.
+pub fn pointeur(client: &mut Client, x: i32, y: i32, boutons: u32, nu: bool) {
+    static TENU: AtomicBool = AtomicBool::new(false);
+    static AVANT: AtomicBool = AtomicBool::new(false);
+    let appuye = boutons & 1 != 0;
+    let debute = !AVANT.swap(appuye, Release) && appuye;
+    let dedans = CARTES.iter().any(|&(cx, cy, l, h)| x >= cx && x < cx + l as i32 && y >= cy && y < cy + h as i32);
+    if debute && nu && dedans && prets() { TENU.store(true, Release); }
+    if TENU.load(Acquire) {
+        client.envoie_pointeur(x, y, boutons);
+        if !appuye { TENU.store(false, Release); }
     }
+}
+
+/// Releve le programme : (son image a change, le reglage demande).
+pub fn pompe(client: &mut Client) -> (bool, Option<crate::gui::visuels_centre::Reglage>) {
+    let trame = client.pompe();
+    let reglage = crate::gui::visuels_centre::lit_reglage(&client.titre);
+    if reglage.is_some() { client.titre.clear(); }
+    if !trame { return (false, reglage); }
     let mut image = IMAGE.lock();
     image.resize(LARGEUR * HAUTEUR, 0);
     for (y, ligne) in image.chunks_mut(LARGEUR).enumerate() {
@@ -55,7 +73,7 @@ pub fn pompe(client: &mut Client) -> bool {
     if !PRETE.swap(true, Release) {
         crate::serial_println!("BOUCHAUD_VISUELS_WIDGETS_AFFICHES");
     }
-    true
+    (true, reglage)
 }
 
 pub fn prets() -> bool {

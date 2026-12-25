@@ -618,6 +618,29 @@ pub fn draw_text(x: i32, y_top: i32, s: &str, rgb: u32, px: i32, bold: bool) -> 
     true
 }
 
+static mut MONO: Option<Option<Font>> = None;
+static mut MONO_CACHE: BTreeMap<(char, i32), Glyph> = BTreeMap::new();
+
+/// Un caractere a chasse fixe, sommet a `y_top` ; ce que la police n'a pas est
+/// remplace par un point median. Rasteriseur maison : `fontdue` garderait en
+/// memoire toute une seconde police pour les quelques glyphes d'une console.
+pub fn draw_mono(x: i32, y_top: i32, c: char, rgb: u32, px: i32, bold: bool) {
+    // SAFETY : fil unique du gestionnaire de fenetres, comme `FD_CACHE`.
+    let (police, cache) = unsafe { (&mut *core::ptr::addr_of_mut!(MONO), &mut *core::ptr::addr_of_mut!(MONO_CACHE)) };
+    let police = police.get_or_insert_with(|| {
+        use crate::gui::polices::{manifeste, Famille, Graisse};
+        manifeste().into_iter().find(|p| p.famille == Famille::Mono && p.graisse == Graisse::Normale)
+            .and_then(|p| Font::parse(p.octets))
+    });
+    let Some(f) = police.as_ref() else { return };
+    let base = y_top + (f.ascent * px as f32 / f.upem + 0.5) as i32;
+    let g = cache.entry((c, px)).or_insert_with(|| {
+        let gid = match f.glyph_id(c) { 0 => f.glyph_id('\u{b7}'), g => g };
+        raster_glyph(f, gid, px)
+    });
+    blit_glyph(g, x + g.left, base - g.top, rgb, bold);
+}
+
 /// BOUCHAUD_ATLAS_POLICE_V1 -- un glyphe tel que le bureau le dessine, pour
 /// l'exporter aux applications ring 3 : (largeur, hauteur, gauche, haut,
 /// avance, couverture). `None` si `fontdue` n'est pas disponible (le repli

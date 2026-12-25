@@ -209,6 +209,33 @@ static void verdict(char const* nom, i64 resultat) {
     sys3(SYS_write, 1, (i64)ligne, (i64)(fin - ligne));
 }
 
+/// E7 : 8 Mio recus sur une connexion neuve, avec une seconde sans lire au
+/// milieu : la fenetre se ferme puis se rouvre, chaque octet est verifie.
+static i64 reception(struct sockaddr_in* a) {
+    static u8 bloc[65536];
+    const u32 total = 8u << 20;
+    i64 fd = sys3(SYS_socket, AF_INET, SOCK_STREAM, 0);
+    if (fd < 0 || sys3(SYS_connect, fd, (i64)a, sizeof(*a)) < 0) return -1;
+    u64 debut = maintenant_ms();
+    u32 recu = 0;
+    int pause = 0;
+    while (recu < total) {
+        if (!pause && recu >= total / 2) {
+            struct { i64 sec; i64 nsec; } une = { 1, 0 };
+            sys3(SYS_nanosleep, (i64)&une, 0, 0);
+            pause = 1;
+        }
+        i64 r = sys6(SYS_recvfrom, fd, (i64)bloc, sizeof(bloc), 0, 0, 0);
+        if (r <= 0) { ecris("tcp-perte: E7 recu="); ecris_u64(recu); ecris("\n"); return -1; }
+        for (i64 i = 0; i < r; ++i) {
+            u32 k = recu + (u32)i;
+            if (bloc[i] != (u8)(k * 31 + k / 251)) return -2;
+        }
+        recu += (u32)r;
+    }
+    return (i64)(maintenant_ms() - debut);
+}
+
 /// Point d'entree reel : voir `dns-probe.c`. Le noyau livre une pile alignee
 /// sur 16 octets, le compilateur suppose l'alignement d'apres un `call`.
 void principal(void) {
@@ -263,6 +290,7 @@ void principal(void) {
         if (r == 0) { ecris("TCP_PERTE_FIN_PAIR_OK latence_ms="); ecris_u64(maintenant_ms() - debut); ecris("\n"); }
         else { ecris("TCP_PERTE_FIN_PAIR_ECHEC recv="); ecris_i64(r); ecris("\n"); }
     }
+    verdict("E7", reception(&a));
     ecris("TCP_PERTE_FIN\n");
     sys3(SYS_exit, 0, 0, 0);
 }

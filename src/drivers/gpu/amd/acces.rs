@@ -110,7 +110,10 @@ pub(super) fn ouvre() -> Result<Gpu, &'static str> {
     Ok(Gpu { r, cpu })
 }
 
+/// Une seule boite aux lettres pour tous : une question a la fois.
 pub(super) fn smu(g: Gpu, message: u32, argument: u32) -> Result<u32, &'static str> {
+    static BOITE: crate::kernel::sync::SleepMutex<()> = crate::kernel::sync::SleepMutex::new(());
+    let _seul = BOITE.lock();
     if !jusqua(100, || g.lit(SMU_REPONSE) != 0) {
         return Err("smu-occupe");
     }

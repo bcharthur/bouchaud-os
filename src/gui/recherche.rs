@@ -33,6 +33,9 @@ pub struct Etat {
     tout: Vec<Entree>,
 }
 
+/// Bouchaud Commande se trouve aussi sous son ancien nom.
+const ALIAS_COMMANDE: &str = "Bouchaud Commande Terminal";
+
 /// Plafond du parcours : au-dela, les fichiers ne sont pas indexes.
 const MAX_FICHIERS: usize = 600;
 
@@ -42,6 +45,32 @@ static mut ETAT: Option<Etat> = None;
 pub fn etat() -> Option<&'static mut Etat> {
     unsafe { (*core::ptr::addr_of_mut!(ETAT)).as_mut() }
 }
+
+/// L'application que la personne a choisi d'ouvrir depuis l'Assistant.
+static DEMANDEE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(usize::MAX);
+
+/// Une application du lanceur, par son nom exact ; faux pour tout le reste.
+pub fn demande_application(nom: &str) -> bool {
+    let Some(rang) = crate::gui::window::MENU.iter().take(crate::gui::window::applications())
+        .position(|(n, _)| *n == nom) else { return false };
+    DEMANDEE.store(rang, core::sync::atomic::Ordering::Release);
+    true
+}
+
+pub fn prends_demande() -> Option<Entree> {
+    let rang = DEMANDEE.swap(usize::MAX, core::sync::atomic::Ordering::AcqRel);
+    crate::gui::window::MENU.get(rang).map(|(nom, kind)| Entree { nom: String::from(*nom), quoi: Quoi::Application(*kind) })
+}
+
+static A_FERMER: crate::kernel::sync::SpinLock<Option<&'static str>> = crate::kernel::sync::SpinLock::new(None);
+
+/// Fermer l'application de ce nom, demande au clavier.
+pub fn demande_fermeture(nom: &'static str) {
+    *A_FERMER.lock() = Some(nom);
+    crate::kernel::sync::signale_interface(crate::kernel::sync::SourceReveil::Explicite);
+}
+
+pub fn prends_fermeture() -> Option<&'static str> { A_FERMER.lock().take() }
 
 /// Prepare l'index a l'ouverture : il decrit les fichiers de cet instant.
 pub fn ouvre() {
@@ -87,7 +116,8 @@ pub fn ouvre() {
 
 impl Etat {
     fn cherche(&mut self) {
-        self.resultats = r::meilleurs(self.requete.texte(), self.tout.iter().map(|e| e.nom.as_str()))
+        self.resultats = r::meilleurs(self.requete.texte(), self.tout.iter()
+            .map(|e| if matches!(e.quoi, Quoi::Application(0)) { ALIAS_COMMANDE } else { e.nom.as_str() }))
             .into_iter().map(|i| self.tout[i].clone()).collect();
         self.choix = 0;
     }

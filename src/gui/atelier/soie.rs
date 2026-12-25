@@ -456,7 +456,11 @@ impl Pile {
         let mut image = Vec::new();
         image.try_reserve_exact(self.l * self.h).ok()?;
         image.resize(self.l * self.h, 0);
-        for (y, ligne) in image.chunks_exact_mut(self.l).enumerate() { self.peint(0, y, ligne, false, false); }
+        let mut pas = Pas::neuf();
+        for (y, ligne) in image.chunks_exact_mut(self.l).enumerate() {
+            pas.cede();
+            self.peint(0, y, ligne, false, false);
+        }
         Some(image)
     }
 
@@ -807,13 +811,33 @@ fn floute_profil(p: &[[u16; 3]]) -> Vec<[u16; 3]> {
     v.into_iter().map(|e| e.map(|x| (x + 0.5) as u16)).collect()
 }
 
+/// Tisser la pile prend plus de deux secondes sous emulation, dans le fil du
+/// bureau, que rien n'interrompt : il rend le coeur entre deux lignes. Sans
+/// cela une mise a jour en cours y perdait ses battements (#303).
+#[cfg(not(test))]
+struct Pas(u64);
+#[cfg(not(test))]
+impl Pas {
+    fn neuf() -> Self { Pas(crate::kernel::timer::monotonic_ns()) }
+    fn cede(&mut self) { crate::kernel::task::point_cooperatif(&mut self.0); }
+}
+#[cfg(test)]
+struct Pas;
+#[cfg(test)]
+impl Pas {
+    fn neuf() -> Self { Pas }
+    fn cede(&mut self) {}
+}
+
 /// Tisse une texture : la rampe du pli selon la profondeur, puis la carte de
 /// lumiere. Sans arete, la carte seule.
 fn tisse(l: usize, h: usize, pli: Option<(&[i32], &[[i32; 3]])>, carte: &Carte) -> Option<Vec<u32>> {
     let mut image = Vec::new();
     image.try_reserve_exact(l * h).ok()?;
     let mut rangee = Vec::new();
+    let mut pas = Pas::neuf();
     for y in 0..h {
+        pas.cede();
         carte.ligne(y, &mut rangee);
         for x in 0..l {
             let (i, f) = (x / 16, (x % 16) as i32);

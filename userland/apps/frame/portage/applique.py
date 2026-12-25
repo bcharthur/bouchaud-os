@@ -69,7 +69,18 @@ change(V,
     /// Any file mpv can play, still pictures included. Its demuxers are those of `mpv.sh`.
     pub fn open_file(lib: &Arc<MpvLibrary>, path: &std::path::Path, wake: impl Fn() + Send + Sync + 'static) -> Result<Self> {
         let file = File::open(path).map_err(|e| VideoError::Render(format!("{}: {e}", path.display())))?;
-        Self::open_with(lib, Arc::new(file), &[("demuxer-lavf-format", ""), ("demuxer-lavf-probescore", "20"), ("image-display-duration", "inf")], wake)
+        Self::open_with(lib, Arc::new(file), &[("demuxer-lavf-format", ""), ("demuxer-lavf-probescore", "20"), ("image-display-duration", "inf"), ("vd-lavc-threads", "6")], wake)
+    }
+
+    /// Scales the frames to `width`x`height` while decoding: FFmpeg shares that work between
+    /// cores, on a thread of its own, where [`Self::render`] would do it alone.
+    pub fn reduce(&mut self, width: u32, height: u32) {
+        self.set_output_size(width, height);
+        let even = |v: u32| v.next_multiple_of(2);
+        let filter = format!("lavfi=[scale=w={}:h={}:flags=bicubic]", even(self.width), even(self.height));
+        if let Err(error) = self.handle.set_property_string("vf", &filter) {
+            tracing::debug!(%error, "frames are scaled when rendered");
+        }
     }
 
     fn open_with(
@@ -94,7 +105,44 @@ shutil.copy(ICI.parent / "sans_pango.rs", C / "render/src/linux/music_text.rs")
 shutil.copytree(ICI.parent / "src", C / "fond/src")
 shutil.copy(ICI.parent / "Cargo.toml", C / "fond/Cargo.toml")
 # La taille : le programme part dans une image a place comptee.
-change("Cargo.toml", ('lto = "thin"', 'lto = "fat"'), ('strip = "symbols"\n', 'strip = "symbols"\n\n[profile.release.package.frame-ui]\nopt-level = "s"\n'))
+# Seul ce qui calcule des pixels garde la vitesse maximale.
+VITE = ("frame-fond", "frame-render", "frame-video", "image", "image-webp", "png", "gif", "zune-core", "zune-jpeg", "fdeflate", "lz4_flex", "bytemuck")
+change("Cargo.toml", ('opt-level = 3\nlto = "thin"', 'opt-level = "s"\nlto = "fat"'),
+       ('strip = "symbols"\n', 'strip = "symbols"\n' + "".join(f'\n[profile.release.package.{p}]\nopt-level = 3\n' for p in VITE)))
+
+# Un reglage de plus par fond : la force des effets vivants (`vivant.wgsl`).
+change("crates/scene/src/config.rs",
+       ("    /// Mirror wallpaper horizontally (#93).\n    #[serde(default)]\n    pub flip_x", "    /// Strength of the living effects (`0.0..=2.0`, default `1.0`).\n    #[serde(default = \"default_one\")]\n    pub living: f32,\n    /// Mirror wallpaper horizontally (#93).\n    #[serde(default)]\n    pub flip_x"),
+       ("            gamma: 1.0,\n            flip_x: false,", "            gamma: 1.0,\n            living: 1.0,\n            flip_x: false,"),
+       ("        self.gamma = clamp_finite(self.gamma, 0.25, 2.5, 1.0);\n", "        self.gamma = clamp_finite(self.gamma, 0.25, 2.5, 1.0);\n        self.living = clamp_finite(self.living, 0.0, 2.0, 1.0);\n"))
+t = (S / "crates/ui/src/ipc.rs").read_text()
+for a, b, n in (("        gamma: Option<f32>,\n", "        gamma: Option<f32>,\n        #[serde(default)]\n        living: Option<f32>,\n", 1), ("    pub gamma: f32,\n", "    pub gamma: f32,\n    pub living: f32,\n", 1),
+                (" gamma: disp.gamma,", " gamma: disp.gamma, living: disp.living,", 3)):
+    if t.count(a) != n: sys.exit(f"frame-rust a change : ipc.rs ({t.count(a)} fois) : {a!r}")
+    t = t.replace(a, b)
+(S / "crates/ui/src/ipc.rs").write_text(t)
+change("crates/ui/src/app.rs", ("                gamma,\n                flip_x,", "                gamma,\n                living,\n                flip_x,"),
+       ("                if let Some(v) = gamma {", "                if let Some(v) = living {\n                    disp.living = v;\n                }\n                if let Some(v) = gamma {"),
+       ("            item.gamma = disp.gamma;\n", "            item.gamma = disp.gamma;\n            item.living = disp.living;\n"))
+change("crates/ui/assets/index.html",
+       ('                <div class="prop-row is-stacked" id="wp-stop-row">',
+        '''                <div class="prop-row is-stacked">
+                  <div class="prop-label" data-i18n="inspector.living">Living effects</div>
+                  <div class="prop-slider-wrap">
+                    <input type="range" class="win-slider" id="wp-living" min="0" max="2" step="0.05" value="1" />
+                    <span class="mono-val" id="wp-living-val">100%</span>
+                  </div>
+                </div>
+                <div class="prop-row is-stacked" id="wp-stop-row">'''))
+change("crates/ui/assets/app.js",
+       ("    const gam = Number(wp.gamma != null ? wp.gamma : 1.0);\n", "    const gam = Number(wp.gamma != null ? wp.gamma : 1.0);\n    const viv = Number(wp.living != null ? wp.living : 1.0);\n"),
+       ('    setRange("wp-gamma", "wp-gamma-val", gam, (v) => v.toFixed(2));\n', '    setRange("wp-gamma", "wp-gamma-val", gam, (v) => v.toFixed(2));\n    setRange("wp-living", "wp-living-val", viv, (v) => `${Math.round(v * 100)}%`);\n'),
+       ("      Math.abs(gam - 1.0) > 0.005;", "      Math.abs(viv - 1.0) > 0.005 ||\n      Math.abs(gam - 1.0) > 0.005;"),
+       ('    const wpGamInp = document.getElementById("wp-gamma");\n', '    const wpGamInp = document.getElementById("wp-gamma");\n    const wpVivInp = document.getElementById("wp-living");\n'),
+       ("        gamma: Number.isFinite(gam) ? gam : 1.0,\n", "        gamma: Number.isFinite(gam) ? gam : 1.0,\n        living: Number(wpVivInp.value),\n"),
+       ('      [wpGamInp, "wp-gamma-val", (v) => v.toFixed(2)],\n', '      [wpGamInp, "wp-gamma-val", (v) => v.toFixed(2)],\n      [wpVivInp, "wp-living-val", (v) => `${Math.round(v * 100)}%`],\n'),
+       ('        if (wpGamInp) wpGamInp.value = "1";\n', '        if (wpGamInp) wpGamInp.value = "1";\n        wpVivInp.value = "1";\n'),
+       ('          [wpGamInp, "wp-gamma-val", "1.00"],\n', '          [wpGamInp, "wp-gamma-val", "1.00"],\n          [wpVivInp, "wp-living-val", "100%"],\n'))
 
 # Le francais. Les onglets Musique et YouTube attendent un lecteur MPRIS et yt-dlp,
 # que Bouchaud OS n'a pas : ils ne se montrent pas.
@@ -114,7 +162,18 @@ change("crates/ui/src/app.rs",
 change("crates/scene/src/config.rs",
        ('            value if value.split([\'-\', \'_\']).next() == Some("es") => "es".to_string(),',
         '            value if value.split([\'-\', \'_\']).next() == Some("es") => "es".to_string(),\n            "fr" => "fr".to_string(),'))
-change("crates/ui/assets/app.js", ('["en", "zh-CN"', '["en", "fr", "zh-CN"'))
+# Le Workshop se telecharge avec Wallpaper Engine et le catalogue libre n'est fait que de
+# pages web : Decouvrir s'ouvre sur les fonds animes que Bouchaud OS sait jouer.
+# Faire defiler la page en passant sur un curseur ne doit pas le changer.
+change("crates/ui/assets/app.js", ('(() => {\n  "use strict";\n', '''(() => {
+  "use strict";
+  document.addEventListener("wheel", (e) => {
+    if (e.target instanceof Element && e.target.closest('input[type="range"]')) e.stopPropagation();
+  }, { capture: true, passive: true });
+'''))
+change("crates/ui/assets/app.js", ('["en", "zh-CN"', '["en", "fr", "zh-CN"'),
+       ('    discoverSource: "workshop",', '    discoverSource: "motionbgs",'),
+       ('valid.includes(src) ? src : "workshop"', 'valid.includes(src) ? src : "motionbgs"'))
 change("crates/ui/assets/index.html",
        ('<option value="es"', '<option value="fr">Français</option>\n                <option value="es"'),
        ('<button class="folder-tab" data-view="music"', '<button class="folder-tab" style="display:none" data-view="music"'),
@@ -128,4 +187,6 @@ with open(S / "crates/ui/assets/styles.css", "a") as f:
                ("audio", "appRules", "hotkeys", "pausePower", "windowStartup", "updates")]
     cartes = [f'.win-setting-card:has([data-i18n="settings.{c}"])' for c in ("gpu", "singleDecode", "weAssetsFolder", "allowWebRedirects", "allowWebPointerInput")]
     f.write(", ".join(absents + [a + " + .settings-stack" for a in absents] + cartes + [
-"#btn-mute", "#wp-audio-card"]) + " { display: none !important; }\n")
+        "#btn-mute", "#wp-audio-card", '[data-discover-src="workshop"]', '[data-discover-src="free"]']) + " { display: none !important; }\n")
+    # Nautile garde l'ancienne marge de l'invite quand le champ change de largeur.
+    f.write(".we-search input::placeholder { position: absolute !important; left: 11px; width: auto !important; margin: 0 !important; }\n")

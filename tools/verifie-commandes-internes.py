@@ -12,6 +12,9 @@ Les motifs sont ceux du `match argv[0]` de `dispatch`, au niveau 8 espaces
 (les `match` imbriques des bras sont plus indentes), jusqu'au repli
 `_ => c::execute_programme(...)`.
 
+Le registre de Bouchaud Commande (`system/agent-core/commandes.txt`) nomme les
+memes commandes, une fois decrites.
+
 Fail-closed ; temoins negatifs dans les deux sens.
 """
 from __future__ import annotations
@@ -22,6 +25,7 @@ from pathlib import Path
 
 RACINE = Path(__file__).resolve().parent.parent
 MOD = "src/shell/mod.rs"
+REGISTRE = "system/agent-core/commandes.txt"
 DEBUT = "fn dispatch(line: &str, cwd: &mut usize) -> i32 {"
 REPLI = "        _ => c::execute_programme(line, argc, &argv, *cwd),"
 
@@ -62,9 +66,25 @@ def verifie(s: str) -> list[str]:
     return f
 
 
+def verifie_registre(s: str, r: str) -> list[str]:
+    """Bouchaud Commande (palette « / », `help`, agent) montre toute commande du
+    shell, et n'en montre aucune qui n'existe pas."""
+    lignes = [[c.strip() for c in l.split("|")] for l in r.splitlines() if l.strip() and not l.startswith("#")]
+    f = [f"ligne mal formee du registre : {l[0]}" for l in lignes
+         if len(l) != 5 or l[2] not in ("lecture", "action", "danger", "banc") or not l[4]]
+    noms = {l[0] for l in lignes if len(l) == 5 and l[1] != "fenetre"}
+    b = internes(s) or set()
+    if b - noms:
+        f.append("commandes absentes du registre : " + ", ".join(sorted(b - noms)))
+    if noms - b:
+        f.append("registre sans commande : " + ", ".join(sorted(noms - b)))
+    return f
+
+
 def main() -> int:
     s = (RACINE / MOD).read_text(encoding="utf-8")
-    fautes = verifie(s)
+    r = (RACINE / REGISTRE).read_text(encoding="utf-8")
+    fautes = verifie(s) + verifie_registre(s, r)
     for x in fautes:
         print("commandes internes :", x)
     if fautes:
@@ -84,7 +104,16 @@ def main() -> int:
         if t == s or not verifie(t):
             print(f"commandes internes : temoin negatif {n} ne rougit pas -- garde inoperant")
             return 1
-    print(f"COMMANDES_INTERNES_OK internes={len(motifs(s))} negatifs={len(temoins)}")
+    registres = [
+        r.replace("ping | ", "pong | ", 1),
+        r + "fantome | machine | lecture | | Rien\n",
+        r.replace("rm | fichiers | danger", "rm | fichiers | sans risque", 1),
+    ]
+    for n, t in enumerate(registres, 1):
+        if t == r or not verifie_registre(s, t):
+            print(f"commandes internes : temoin negatif {n} du registre ne rougit pas -- garde inoperant")
+            return 1
+    print(f"COMMANDES_INTERNES_OK internes={len(motifs(s))} negatifs={len(temoins) + len(registres)}")
     return 0
 
 

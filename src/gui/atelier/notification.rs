@@ -30,7 +30,7 @@ pub enum Icone { Stockage, Clavier, Souris, Autre, Alerte }
 
 /// Ce qu'ouvre un clic.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub enum Cible { Aucune, Usb, Dossier(String) }
+pub enum Cible { Aucune, Usb, Permissions, Moniteur, Dossier(String) }
 
 #[derive(Clone, Debug)]
 pub struct Bulle {

@@ -15,7 +15,10 @@
 #![forbid(unsafe_code)]
 extern crate alloc;
 
+pub mod applications;
 pub mod arguments;
+pub mod commandes;
+pub mod diagnostic;
 pub mod modele;
 
 use alloc::{string::String, vec::Vec};

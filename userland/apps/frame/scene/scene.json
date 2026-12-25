@@ -1,2 +1,0 @@
-{ "general": { "orthogonalprojection": { "width": 1920, "height": 1080 }, "clearcolor": "0 0 0" },
-  "objects": [ { "id": 1, "name": "voiles", "image": "models/voiles.json", "origin": "960 540 0", "size": "1920 1080" } ] }

@@ -51,6 +51,22 @@ pub fn bureau_noyau_actif() -> bool {
 pub fn ecran_au_compositeur() -> bool {
     ECRAN_AU_COMPOSITEUR.load(Ordering::Acquire)
 }
+
+/// Decider a qui est l'ecran et le basculer sont UN geste. Sans ce verrou, un
+/// programme du shell qui se terminait lisait « pas au compositeur », puis
+/// rendait le mode texte alors que `present` venait de le prendre : ecran
+/// perdu, et tampon arriere libere sous la pose. Pris avant la bascule du
+/// pilote, jamais tenu pendant la pose des pixels.
+static PRISE: crate::kernel::sync::SleepMutex<()> = crate::kernel::sync::SleepMutex::new(());
+
+/// Le programme qui avait allume l'ecran est fini : retour au mode texte, sauf
+/// si le compositeur ring 3 l'a pris entre-temps.
+pub fn rend_au_texte() {
+    let _prise = PRISE.lock();
+    if crate::drivers::gfx::is_active() && !ecran_au_compositeur() {
+        crate::drivers::gfx::leave();
+    }
+}
 static PRESENTATIONS: AtomicU64 = AtomicU64::new(0);
 static REFUS: AtomicU64 = AtomicU64::new(0);
 
@@ -414,6 +430,7 @@ pub fn info(args: [u64; 6]) -> Result<u64> {
     if BUREAU_NOYAU.load(Ordering::Acquire) {
         return Err(refuse(Error::WouldBlock, "bureau-noyau"));
     }
+    let _prise = PRISE.lock();
     let deja = crate::drivers::gfx::is_active();
     crate::drivers::gfx::entre_si_inactif();
     if !crate::drivers::gfx::is_active() {
@@ -455,6 +472,7 @@ pub fn present(args: [u64; 6]) -> Result<u64> {
     if BUREAU_NOYAU.load(Ordering::Acquire) {
         return Err(refuse(Error::WouldBlock, "bureau-noyau"));
     }
+    let prise = PRISE.lock();
     let deja_graphique = crate::drivers::gfx::is_active();
     crate::drivers::gfx::entre_si_inactif();
     if !crate::drivers::gfx::is_active() {
@@ -482,6 +500,7 @@ pub fn present(args: [u64; 6]) -> Result<u64> {
     // Prise de l'ecran, puis relecture de celle du bureau noyau (voir
     // `bureau_noyau_demarre`) : si les deux se croisent, l'un renonce.
     ECRAN_AU_COMPOSITEUR.store(true, Ordering::SeqCst);
+    drop(prise);
     if BUREAU_NOYAU.load(Ordering::SeqCst) {
         return Err(refuse(Error::WouldBlock, "bureau-noyau"));
     }

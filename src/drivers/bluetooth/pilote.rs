@@ -132,6 +132,17 @@ fn demarre_exclusif() -> Etape {
     }
 }
 
+pub fn pret() -> bool { ETAT.try_lock().is_some_and(|e| e.etape == Etape::Amorce) }
+
+/// Remet le controleur a zero : plus de recherche, d'annonce ni de liaison.
+pub fn eteint() -> bool {
+    if DEMARRAGE_EN_COURS.swap(true, Ordering::AcqRel) { return false; }
+    let fait = hci::execute(&mut Usb, hci::OP_RESET, &[], 300).is_ok();
+    if fait { etape(Etape::Aucune, "radio eteinte"); }
+    DEMARRAGE_EN_COURS.store(false, Ordering::Release);
+    fait
+}
+
 /// Etat en un mot pour le centre de controle.
 pub fn etat_court() -> &'static str {
     match ETAT.try_lock() {

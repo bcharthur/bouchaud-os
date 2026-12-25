@@ -168,6 +168,8 @@ pub const FOND: &[u8] = include_bytes!("programmes/fond.bin");
 pub const VERRE: &[u8] = include_bytes!("programmes/verre.bin");
 /// Pixels d'une ligne du calque des widgets, huit octets chacun.
 pub const CALQUE_LIGNE: u32 = 512;
+/// Lignes que ce calque peut avoir.
+pub const CALQUE_HAUTEUR: u32 = 640;
 
 /// Le fond vivant d'un ecran ; image et surface ont la meme forme, leurs lignes
 /// se suivent sans vide.

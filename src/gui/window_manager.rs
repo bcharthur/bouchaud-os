@@ -117,6 +117,11 @@ fn zone_notifications() -> Rect {
     Rect::neuf(z.x, z.y, z.w.max(0) as u32, z.h.max(0) as u32)
 }
 
+fn zone_question() -> Rect {
+    let z = crate::gui::question::zone();
+    Rect::neuf(z.x, z.y, z.w.max(0) as u32, z.h.max(0) as u32)
+}
+
 fn plein_ecran() -> Rect {
     Rect::neuf(0, 0, fb::width() as u32, fb::height() as u32)
 }
@@ -249,7 +254,10 @@ fn plan_de_scene(
         // Meme forme que les fenetres, meme raison.
         // Du VERRE flou : jamais opaque. Declare opaque, le culling sauterait
         // l'arriere-plan que le flou doit lire.
-        calques.push(Calque::transparent(Element::Menu, empreinte_menu()));
+        // Le lanceur peint chaque pixel de sa zone : inutile de peindre dessous.
+        calques.push(if window::lanceur() && crate::gui::atelier::fond::floute_vivant() {
+            Calque::avec_ombre(Element::Menu, empreinte_menu(), depuis_widget(menu_rect()))
+        } else { Calque::transparent(Element::Menu, empreinte_menu()) });
     }
 
     if centre_ouvert {
@@ -269,6 +277,9 @@ fn plan_de_scene(
     }
     if crate::gui::notifications::visible() {
         calques.push(Calque::transparent(Element::Notifications, zone_notifications()));
+    }
+    if crate::gui::question::visible() {
+        calques.push(Calque::transparent(Element::Question, zone_question()));
     }
     // BOUCHAUD_ATELIER2_REGLAGES_V1 : le voile de luminosite couvre tout sauf le
     // curseur ; il n'existe que s'il attenue quelque chose.
@@ -356,6 +367,7 @@ fn dessine_calque(
         Element::BarreTaches => widgets::draw_taskbar(wins, menu_open, mx, my),
         Element::Infobulle => widgets::draw_infobulle(wins, mx, my),
         Element::Notifications => crate::gui::notifications::dessine(crate::kernel::timer::monotonic_ms()),
+        Element::Question => crate::gui::question::dessine(),
         Element::Curseur => widgets::draw_cursor(souris.0, souris.1),
     }
 }
@@ -603,6 +615,8 @@ fn ouvre_cible(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n: &
     match cible {
         Cible::Aucune => {}
         Cible::Usb => ouvre_app_integree(wins, home, degats, window::KIND_USB, spawn_n),
+        Cible::Moniteur => ouvre_app_integree(wins, home, degats, window::KIND_MONITEUR, spawn_n),
+        Cible::Permissions => ouvre_app_integree(wins, home, degats, window::KIND_PERMISSIONS, spawn_n),
         Cible::Dossier(chemin) => {
             let noeud = crate::fs::ramfs::fs().resolve(&chemin, 0);
             if let Some(noeud) = noeud {
@@ -901,6 +915,8 @@ fn boucle() {
         }
         ouvre_app_integree(&mut wins, home, &mut degats, kind, &mut spawn_n);
     }
+    // Avant tout lancement : une application peut demander des sa premiere ligne.
+    crate::kernel::security::autorisations::bureau_ouvert(true);
     // BOUCHAUD_DOOM_AUTOSTART_BANC_V1 : les bancs QEMU n'ont pas de souris
     // pour double-cliquer ; `BO_AUTOSTART_DOOM=1` ouvre DOOM comme le ferait
     // l'icone (meme chemin `lance_doom`). Une session normale ne l'exporte pas.
@@ -969,7 +985,7 @@ fn boucle() {
     // BOUCHAUD_FOND_VIVANT_V1
     let fond_voulu = crate::gui::atelier::fond::anime_voulu();
     let mut fond_cout_ns = 0u64;
-    let mut fond_zones = [Rect::default(); fond_anime::ZONES_MAX + 1];
+    let mut fond_zones = [Rect::default(); fond_anime::ZONES_MAX + 2];
     // Ce que le GPU peint lui-meme du fond (BOUCHAUD_FOND_GPU_V1).
     let mut fond_gpu = ([crate::drivers::composition_gpu::R::default(); crate::drivers::amd::bureau::ZONES_MAX], 0usize);
     let mut fond_n = 0usize;
@@ -991,6 +1007,19 @@ fn boucle() {
         if let Some((id, nom, exec)) = crate::gui::bibliotheque::prend_demande() {
             crate::serial_println!("BOUCHAUD_PKG_LANCE id={} exec={}", id, exec);
             lance_application_zone(&mut wins, home, &mut degats, &exec, &nom, (700, 480));
+        }
+        if let Some(nom) = crate::gui::recherche::prends_fermeture() {
+            // Le titre de Nautile est celui de sa page : son programme le designe.
+            let trouve = wins.iter().rposition(|w| w.title == nom
+                || (nom == window::TITRE_NAVIGATEUR && w.app.client().is_some_and(|c| c.image == crate::gui::client::CHEMIN_NAVIGATEUR)));
+            if let Some(i) = trouve {
+                ferme_fenetre(&mut wins, i, &mut degats);
+                sale = true;
+            }
+        }
+        if let Some(entree) = crate::gui::recherche::prends_demande() {
+            ouvre_resultat(&mut wins, home, &mut degats, &mut spawn_n, entree);
+            sale = true;
         }
         // BOUCHAUD_USB_INVENTAIRE_V1 : ce qui vient d'etre branche ou retire.
         for c in crate::drivers::xhci_active::prends_changements() {
@@ -1321,7 +1350,11 @@ fn boucle() {
         let click = left && !prev_left && !glissement_en_cours;
         // BOUCHAUD_NOTIFICATIONS_V1 : un appui sur une notification est a elle,
         // de l'appui au relachement ; la fenetre dessous n'en sait rien.
-        if click {
+        if click && crate::gui::question::clic(mx, my, maintenant) {
+            appui_notification = true;
+            degats.ajoute(Origine::BarreHaute, zone_question());
+            sale = true;
+        } else if click {
             if let Some(cible) = crate::gui::notifications::clic(mx, my, maintenant) {
                 appui_notification = true;
                 ouvre_cible(&mut wins, home, &mut degats, &mut spawn_n, cible);
@@ -1374,6 +1407,13 @@ fn boucle() {
             flux_brdp = flux;
             if centre_ouvert {
                 crate::gui::visuels_centre::pointeur(mxu as i32, myu as i32, boutons);
+            }
+            if let Some(client) = widgets_visuels.as_mut() {
+                let (x, y) = (mxu as i32, myu as i32);
+                let nu = !menu_open && !centre_ouvert && !crate::gui::question::visible()
+                    && !wins.iter().any(|w| !w.min && x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h);
+                let (wx, wy, _, _) = widgets::widget_rect();
+                crate::gui::visuels_widgets::pointeur(client, x - wx as i32, y - wy as i32, boutons, nu);
             }
             let avant = if derniere_souris.0 == usize::MAX {
                 None // premier tour : rien n'a encore ete dessine
@@ -1989,7 +2029,9 @@ fn boucle() {
         }
         if let Some(client) = widgets_visuels.as_mut() {
             let avant = widgets::widget_rect();
-            if crate::gui::visuels_widgets::pompe(client) {
+            let (image, reglage) = crate::gui::visuels_widgets::pompe(client);
+            if let Some(r) = reglage { crate::gui::visuels_centre::demande_reglage(r); }
+            if image {
                 for (x, y, l, h) in [avant, widgets::widget_rect()] {
                     degats.ajoute(Origine::Icone, Rect::neuf(x as i32, y as i32, l as u32, h as u32));
                 }
@@ -2013,18 +2055,18 @@ fn boucle() {
             client.titre.clear();
             Some(r)
         });
-        for r in [reglage, des_reglages].into_iter().flatten() {
+        for r in [reglage, des_reglages].into_iter().flatten().chain(crate::gui::visuels_centre::prends_reglages()) {
             if applique_reglage(r) {
                 sale = true;
                 degats.tout();
             }
         }
 
-        #[cfg(volume_rr)]
         for w in &mut wins {
-            if crate::gui::apps::terminal_exec::pompe(&mut w.app) && !w.min {
+            let App::Terminal(t) = &mut w.app else { continue };
+            if t.pompe() && !w.min {
                 sale = true;
-                degats.tout();
+                degats.ajoute(Origine::Fenetre, empreinte_fenetre(w));
             }
         }
 
@@ -2159,10 +2201,11 @@ fn boucle() {
         // ---- Fond vivant ----
         // Le champ n'avance que si son fond est visible ; sinon il se fige la
         // ou il est, sans echeance.
-        let fond_actif = fond_voulu && !menu_open && !centre_ouvert
+        let panneau = if menu_open { Some(empreinte_menu()) } else { centre_ouvert.then(empreinte_centre) };
+        let fond_actif = fond_voulu
             && crate::gui::atelier::reglages::animations() == crate::gui::atelier::animations::Mode::Normal
             && !fb::userland_owns_display()
-            && fond_visible(&wins, &mut fond_zones, &mut fond_n);
+            && fond_visible(&wins, panneau, &mut fond_zones, &mut fond_n);
         if fond_voulu && crate::gui::atelier::fond_frame::tour(maintenant, (fb::width(), fb::height()), fond_actif) {
             degats.ajoute(Origine::Fenetre, Rect::neuf(0, 0, fb::width() as u32, fb::height() as u32));
             sale = true;
@@ -2260,6 +2303,11 @@ fn boucle() {
         let (bulles_changent, date_bulles) = crate::gui::notifications::avance(maintenant);
         if bulles_changent {
             degats.ajoute(Origine::BarreHaute, zone_notifications());
+            sale = true;
+        }
+        let (question_change, date_question) = crate::gui::question::avance(maintenant);
+        if question_change {
+            degats.ajoute(Origine::BarreHaute, zone_question());
             sale = true;
         }
         // BOUCHAUD_CLE_USB_V1 : monter, ecrire, ejecter -- dans son propre fil.
@@ -2676,7 +2724,8 @@ fn boucle() {
             (a, b) => a.or(b),
         };
         let echeance = [echeance, crate::drivers::dcn_mode::echeance_ns(), crate::gui::composition::vue_echeance_ns(),
-            date_bulles.map(|ms| ms * 1_000_000), date_cles.map(|ms| ms * 1_000_000)].into_iter().flatten().min();
+            date_bulles.map(|ms| ms * 1_000_000), date_question.map(|ms| ms * 1_000_000), date_cles.map(|ms| ms * 1_000_000),
+            crate::gui::apps::terminal::echeance_ns(&wins)].into_iter().flatten().min();
         match echeance {
             // Echeance deja atteinte : reboucler tout de suite plutot que de
             // payer deux changements de contexte pour un sommeil nul.
@@ -2735,8 +2784,9 @@ fn reste_du_fond(zones: &[Rect], gpu: &[crate::drivers::composition_gpu::R]) -> 
 }
 
 /// Les morceaux du fond vivant a repeindre : sa bande mobile moins les
-/// fenetres, et le widget horloge entier (son verre floute ce qu'il couvre).
-fn fond_visible(wins: &[Win], zones: &mut [Rect; fond_anime::ZONES_MAX + 1], n: &mut usize) -> bool {
+/// fenetres, et les widgets et le panneau ouvert entiers (leur verre floute ce
+/// qu'il couvre).
+fn fond_visible(wins: &[Win], panneau: Option<Rect>, zones: &mut [Rect; fond_anime::ZONES_MAX + 2], n: &mut usize) -> bool {
     let coins = |r: Rect| (r.x, r.y, r.x + r.largeur as i32, r.y + r.hauteur as i32);
     let (l, h) = (fb::width() as i32, fb::height() as i32);
     // La scene bouge jusqu'aux bords, sous la barre et le Dock compris ; la soie
@@ -2749,15 +2799,19 @@ fn fond_visible(wins: &[Win], zones: &mut [Rect; fond_anime::ZONES_MAX + 1], n: 
     let fenetres = || wins.iter().filter(|w| !w.min)
         .map(|w| coins(proto_from_window_rect(render_geometry(w).opaque)));
     *n = 0;
-    let Some((morceaux, combien)) = fond_anime::visibles(bande, fenetres().chain(core::iter::once(coins(widget)))) else {
+    let Some((morceaux, combien)) = fond_anime::visibles(bande, fenetres().chain([coins(widget)]).chain(panneau.map(coins))) else {
         return false;
     };
     for m in &morceaux[..combien] {
         zones[*n] = Rect::neuf(m.0, m.1, (m.2 - m.0) as u32, (m.3 - m.1) as u32);
         *n += 1;
     }
-    if fond_anime::visibles(coins(widget), fenetres()).is_none_or(|(_, v)| v != 0) {
+    if fond_anime::visibles(coins(widget), fenetres().chain(panneau.map(coins))).is_none_or(|(_, v)| v != 0) {
         zones[*n] = widget;
+        *n += 1;
+    }
+    if let Some(p) = panneau {
+        zones[*n] = p;
         *n += 1;
     }
     *n != 0
@@ -3687,6 +3741,11 @@ pub(crate) const CHEMIN_OSI: &str = "/bin/osi-gui";
 /// BOUCHAUD_USB_GESTIONNAIRE_V1 : les ports USB et ce qui y est branche ; seul
 /// client autorise a demander un formatage ou une ejection (`Genre::ActionUsb`).
 pub(crate) const CHEMIN_USB: &str = "/bin/usb-gui";
+/// BOUCHAUD_PERMISSIONS_V1 : ce que chaque application a le droit de faire ; seul
+/// client autorise a changer une reponse (`Genre::ActionPermission`).
+pub(crate) const CHEMIN_PERMISSIONS: &str = "/bin/permissions-gui";
+/// BOUCHAUD_ASSISTANT_V1 : la conversation avec le modele local.
+pub(crate) const CHEMIN_ASSISTANT: &str = "/bin/assistant-gui";
 /// BOUCHAUD_FONDS_ECRAN_V1 : lance l'application frame-rust, ou lui demande de se
 /// rouvrir, puis donne au bureau l'adresse de sa page (`connexion::demande`).
 pub(crate) const CHEMIN_FONDS: &str = "/bin/fonds-ecran";
@@ -3769,7 +3828,9 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
         window::KIND_TACHES => Some((CHEMIN_TACHES, "Gestionnaire de tâches", (760, 480))),
         window::KIND_OSI => Some((CHEMIN_OSI, "Tableau OSI", (1080, 700))),
         window::KIND_USB => Some((CHEMIN_USB, "Périphériques USB", (820, 560))),
-        window::KIND_MONITEUR => Some((CHEMIN_MONITEUR, "Moniteur système", (760, 540))),
+        window::KIND_PERMISSIONS => Some((CHEMIN_PERMISSIONS, "Permissions", (860, 600))),
+        window::KIND_ASSISTANT => Some((CHEMIN_ASSISTANT, "Assistant", (900, 680))),
+        window::KIND_MONITEUR => Some((CHEMIN_MONITEUR, "Moniteur système", (980, 660))),
         _ => None,
     };
     if let Some((chemin, titre, zone)) = ring3 {
@@ -3804,7 +3865,10 @@ fn lance_application_zone_env(wins: &mut Vec<Win>, cwd: usize, degats: &mut Dega
     // BOUCHAUD_ATLAS_POLICE_V1 : la police d'Atelier, publiee une fois, avant
     // la premiere application ring 3 qui pourrait la projeter.
     crate::gui::atlas_police::installe();
-    let (largeur, hauteur) = zone;
+    // Sur un petit ecran, la fenetre reste entre la barre du haut et le Dock :
+    // plus haute, son titre sortait de l'ecran et rien ne pouvait la deplacer.
+    let largeur = zone.0.min(fb::width() as i32 - 24);
+    let hauteur = zone.1.min(fb::height() as i32 - BAR_H as i32 - DOCK_H as i32 - TITLE_H as i32 - 2);
     let (w, h) = window::fenetre_pour_zone(largeur, hauteur);
     let client = match Client::lance_avec(chemin, titre, cwd,
         (largeur as usize, hauteur as usize), window::zone_maximale(), env) {
@@ -4607,7 +4671,7 @@ mod profil_trames {
             Element::Fenetre(_) | Element::Fantome(_) => 4,
             Element::Menu => 5,
             Element::Centre => 6,
-            Element::BarreTaches | Element::Infobulle | Element::Notifications => 7,
+            Element::BarreTaches | Element::Infobulle | Element::Notifications | Element::Question => 7,
             Element::Curseur => 8,
         }
     }

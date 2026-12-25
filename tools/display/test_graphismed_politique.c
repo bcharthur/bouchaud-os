@@ -45,6 +45,11 @@ static void guard(void)
     assert(gp_may_try(m, 8, &next) && next.failures == 0);
     m.mark = GP_GOOD;
     assert(gp_may_try(m, 7, &next) && next.failures == 0);
+    /* Only a proven boot may hurry: never after a trial, a rest or nothing. */
+    assert(gp_may_hurry(m));
+    m.mark = GP_TRIAL; assert(!gp_may_hurry(m));
+    m.mark = GP_REST; assert(!gp_may_hurry(m));
+    m.mark = GP_NONE; assert(!gp_may_hurry(m));
 }
 
 static void native(void)

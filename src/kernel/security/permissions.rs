@@ -1,0 +1,339 @@
+//! BOUCHAUD_PERMISSIONS_V1 : ce que chaque application telechargee a le droit de
+//! faire, decide par la personne. PUR : ni horloge ni disque, teste par
+//! `tools/security/test_permissions.rs`. Le noyau l'emploie par `autorisations`.
+//!
+//! Une application installee (`Applications/NOM`, un paquet, un programme
+//! Windows) n'a AUCUNE de ces quatre permissions au depart. La premiere fois
+//! qu'elle en a besoin, le bureau pose la question ; sans reponse, c'est non.
+//! La reponse se retire a tout moment dans l'application Permissions.
+//!
+//! Le systeme et ce qu'il livre ne passent pas par ici : leur frontiere est le
+//! profil (`profile.rs`).
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Permission { Reseau, Fichiers, Cles, Graphique }
+
+pub const PERMISSIONS: [Permission; 4] =
+    [Permission::Reseau, Permission::Fichiers, Permission::Cles, Permission::Graphique];
+
+impl Permission {
+    pub const fn cle(self) -> &'static str {
+        match self {
+            Permission::Reseau => "reseau",
+            Permission::Fichiers => "fichiers",
+            Permission::Cles => "cles",
+            Permission::Graphique => "graphique",
+        }
+    }
+    /// « NOM veut ... »
+    pub const fn verbe(self) -> &'static str {
+        match self {
+            Permission::Reseau => "accéder au réseau et à Internet",
+            Permission::Fichiers => "ouvrir vos fichiers personnels",
+            Permission::Cles => "accéder à vos clés USB",
+            Permission::Graphique => "utiliser la carte graphique",
+        }
+    }
+    pub fn depuis(rang: u8) -> Option<Permission> { PERMISSIONS.get(rang as usize).copied() }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decision { Demander, Permise, Refusee }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Evenement { Autorise, Refuse, Retire, SansReponse, Utilise, Bloque }
+
+impl Evenement {
+    pub const fn cle(self) -> &'static str {
+        match self {
+            Evenement::Autorise => "autorise",
+            Evenement::Refuse => "refuse",
+            Evenement::Retire => "retire",
+            Evenement::SansReponse => "sans-reponse",
+            Evenement::Utilise => "utilise",
+            Evenement::Bloque => "bloque",
+        }
+    }
+}
+
+/// Une question sans reponse ne se repose pas aussitot.
+pub const REPOS_MS: u64 = 120_000;
+/// Au-dela, l'application n'interrompt plus personne : la liste reste ouverte.
+pub const QUESTIONS_IGNOREES_MAX: u8 = 3;
+/// Une demande que plus aucun fil n'attend quitte l'ecran.
+const ABANDON_MS: u64 = 1_000;
+/// Deux usages plus rapproches ne font qu'une ligne du journal.
+const USAGE_MS: u64 = 600_000;
+const JOURNAL_MAX: usize = 200;
+const APPLICATIONS_MAX: usize = 512;
+const NOM_MAX: usize = 64;
+const OBJET_MAX: usize = 160;
+const ENTETE: &str = "PERMISSIONS1";
+
+/// Tous les programmes Windows partagent un serveur Wine et un dossier : les
+/// distinguer serait une promesse que rien ne tient.
+pub const WINDOWS: &str = "Programmes Windows";
+/// Ce que ce module refuse de nommer partage une identite, sans permission.
+const ILLISIBLE: &str = "Application sans nom";
+
+const RACINES: [&str; 4] = ["/home/atelier/Applications/", "/persist/Applications/", "/Applications/", "/persist/apps/"];
+
+/// L'application a laquelle ce programme appartient. `chemin` : canonique.
+pub fn application_de(chemin: &str) -> Option<&str> {
+    if chemin == "/usr/bin/wine" || chemin == "/usr/bin/wine-preloader" || chemin.starts_with("/usr/lib/wine/") {
+        return Some(WINDOWS);
+    }
+    let reste = RACINES.iter().find_map(|r| chemin.strip_prefix(r))?;
+    let nom = reste.split('/').next().unwrap_or("");
+    // Le dossier de Wine porte les programmes installes par leurs installateurs.
+    if nom == ".wine" { return Some(WINDOWS); }
+    let lisible = !nom.is_empty() && nom.len() <= NOM_MAX && !nom.chars().any(char::is_control)
+        && nom != WINDOWS;
+    Some(if lisible { nom } else { ILLISIBLE })
+}
+
+fn sous(chemin: &str, racine: &str) -> bool {
+    chemin.strip_prefix(racine).is_some_and(|r| r.is_empty() || r.starts_with('/'))
+}
+
+/// La permission qu'exige ce chemin (canonique) pour une application installee.
+pub fn pour_chemin(chemin: &str) -> Option<Permission> {
+    if sous(chemin, "/media") { return Some(Permission::Cles); }
+    if sous(chemin, "/dev/dri") { return Some(Permission::Graphique); }
+    // Les programmes, leurs reglages (`.maison`, `.wine`) et ce qui les fait
+    // tourner ne sont pas des documents.
+    const COMMUNS: [&str; 7] = ["/home/atelier/Applications", "/home/atelier/.opengl", "/home/atelier/.logiciels",
+        "/home/atelier/.paquets", "/persist/Applications", "/persist/apps", "/Applications"];
+    if COMMUNS.iter().any(|r| sous(chemin, r)) { return None; }
+    ["/home", "/persist", "/root", "/Downloads", "/Documents", "/Bureau"].iter().any(|r| sous(chemin, r) && chemin != "/home" && chemin != "/persist")
+        .then_some(Permission::Fichiers)
+}
+
+pub fn pour_socket(domaine: u32) -> Option<Permission> {
+    const AF_INET: u32 = 2;
+    const AF_INET6: u32 = 10;
+    matches!(domaine, AF_INET | AF_INET6).then_some(Permission::Reseau)
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Droit { decision: Decision, ignorees: u8, repos_jusqu_a: u64, usage: u64, fois: u64 }
+
+const DROIT_NEUF: Droit = Droit { decision: Decision::Demander, ignorees: 0, repos_jusqu_a: 0, usage: 0, fois: 0 };
+
+#[derive(Clone, Debug)]
+struct Application { nom: String, droits: [Droit; 4] }
+
+#[derive(Clone, Debug)]
+pub struct Ligne {
+    pub quand_ms: u64,
+    pub application: String,
+    pub permission: Permission,
+    pub evenement: Evenement,
+    pub objet: String,
+    pub fois: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Demande { pub application: u16, pub nom: String, pub permission: Permission, pub objet: String, vue_ms: u64 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reponse { Permis, Refuse, Attendre }
+
+/// Le numero d'une application est son rang plus un ; 0 : pas une application.
+pub struct Registre { applications: Vec<Application>, journal: Vec<Ligne>, demandes: Vec<Demande> }
+
+fn borne(texte: &str) -> String {
+    texte.chars().map(|c| if c.is_control() { '?' } else { c }).take(OBJET_MAX).collect()
+}
+
+impl Registre {
+    pub const fn neuf() -> Self { Self { applications: Vec::new(), journal: Vec::new(), demandes: Vec::new() } }
+
+    pub fn numero(&mut self, nom: &str) -> u16 {
+        if let Some(i) = self.applications.iter().position(|a| a.nom == nom) { return i as u16 + 1; }
+        if self.applications.len() >= APPLICATIONS_MAX {
+            // Table pleine : la derniere place, commune, dont on oublie les droits.
+            let derniere = &mut self.applications[APPLICATIONS_MAX - 1];
+            if derniere.nom != ILLISIBLE { *derniere = Application { nom: ILLISIBLE.into(), droits: [DROIT_NEUF; 4] }; }
+            return APPLICATIONS_MAX as u16;
+        }
+        self.applications.push(Application { nom: nom.into(), droits: [DROIT_NEUF; 4] });
+        self.applications.len() as u16
+    }
+
+    fn droit(&mut self, application: u16, permission: Permission) -> Option<&mut Droit> {
+        Some(&mut self.applications.get_mut((application as usize).checked_sub(1)?)?.droits[permission as usize])
+    }
+
+    pub fn nom(&self, application: u16) -> &str {
+        (application as usize).checked_sub(1).and_then(|i| self.applications.get(i)).map_or(ILLISIBLE, |a| &a.nom)
+    }
+
+    pub fn decision(&self, application: u16, permission: Permission) -> Decision {
+        (application as usize).checked_sub(1).and_then(|i| self.applications.get(i))
+            .map_or(Decision::Refusee, |a| a.droits[permission as usize].decision)
+    }
+
+    fn note(&mut self, application: u16, permission: Permission, evenement: Evenement, objet: &str, maintenant: u64) {
+        let nom = String::from(self.nom(application));
+        let objet = borne(objet);
+        // Le meme refus en boucle ne chasse pas le reste du journal.
+        if let Some(l) = self.journal.iter_mut().rev().take(24).find(|l| l.evenement == evenement
+            && l.permission == permission && l.application == nom && l.objet == objet && evenement == Evenement::Bloque)
+        {
+            l.fois = l.fois.saturating_add(1);
+            l.quand_ms = maintenant;
+            return;
+        }
+        if self.journal.len() >= JOURNAL_MAX { self.journal.remove(0); }
+        self.journal.push(Ligne { quand_ms: maintenant, application: nom, permission, evenement, objet, fois: 1 });
+    }
+
+    /// Le controle, sans attente : seule une permission accordee passe.
+    pub fn permise(&self, application: u16, permission: Permission) -> bool {
+        application == 0 || self.decision(application, permission) == Decision::Permise
+    }
+
+    /// Un acces va avoir lieu : le noter, ou poser la question. `bureau` : une
+    /// personne peut repondre. Rappele tant que la reponse est `Attendre`.
+    pub fn demande(&mut self, application: u16, permission: Permission, objet: &str, bureau: bool, maintenant: u64) -> Reponse {
+        let Some(droit) = self.droit(application, permission) else { return Reponse::Refuse };
+        match droit.decision {
+            Decision::Permise => {
+                droit.fois = droit.fois.saturating_add(1);
+                let nouveau = droit.fois == 1 || maintenant >= droit.usage.saturating_add(USAGE_MS);
+                if nouveau {
+                    droit.usage = maintenant;
+                    self.note(application, permission, Evenement::Utilise, objet, maintenant);
+                }
+                Reponse::Permis
+            }
+            Decision::Demander if bureau && maintenant >= droit.repos_jusqu_a && droit.ignorees < QUESTIONS_IGNOREES_MAX => {
+                match self.demandes.iter_mut().find(|d| d.application == application && d.permission == permission) {
+                    Some(d) => d.vue_ms = maintenant,
+                    None => {
+                        let nom = String::from(self.nom(application));
+                        self.demandes.push(Demande { application, nom, permission, objet: borne(objet), vue_ms: maintenant });
+                    }
+                }
+                Reponse::Attendre
+            }
+            _ => {
+                self.note(application, permission, Evenement::Bloque, objet, maintenant);
+                Reponse::Refuse
+            }
+        }
+    }
+
+    /// Personne n'a repondu a temps : refuse pour cette fois.
+    pub fn sans_reponse(&mut self, application: u16, permission: Permission, maintenant: u64) {
+        let attendue = self.demandes.iter().position(|d| d.application == application && d.permission == permission);
+        // Plusieurs fils peuvent attendre la meme reponse : une seule question ignoree.
+        let Some(i) = attendue else { return };
+        self.demandes.remove(i);
+        if let Some(d) = self.droit(application, permission) {
+            d.ignorees = d.ignorees.saturating_add(1);
+            d.repos_jusqu_a = maintenant.saturating_add(REPOS_MS);
+        }
+        self.note(application, permission, Evenement::SansReponse, "", maintenant);
+    }
+
+    /// La personne decide. Vrai : quelque chose est a enregistrer.
+    pub fn decide(&mut self, application: u16, permission: Permission, permise: bool, maintenant: u64) -> bool {
+        self.demandes.retain(|d| d.application != application || d.permission != permission);
+        let Some(droit) = self.droit(application, permission) else { return false };
+        let avant = droit.decision;
+        let neuve = if permise { Decision::Permise } else { Decision::Refusee };
+        *droit = Droit { decision: neuve, ..DROIT_NEUF };
+        if avant == neuve { return false; }
+        let evenement = match (avant, permise) {
+            (_, true) => Evenement::Autorise,
+            (Decision::Permise, false) => Evenement::Retire,
+            _ => Evenement::Refuse,
+        };
+        self.note(application, permission, evenement, "", maintenant);
+        true
+    }
+
+    /// L'application est desinstallee : une autre du meme nom n'herite de rien.
+    pub fn oublie(&mut self, nom: &str) -> bool {
+        let Some(a) = self.applications.iter_mut().find(|a| a.nom == nom) else { return false };
+        let change = a.droits.iter().any(|d| d.decision != Decision::Demander);
+        a.droits = [DROIT_NEUF; 4];
+        change
+    }
+
+    /// La question a montrer. Une demande abandonnee (programme ferme) s'efface.
+    pub fn question(&mut self, maintenant: u64) -> Option<&Demande> {
+        self.demandes.retain(|d| maintenant < d.vue_ms.saturating_add(ABANDON_MS));
+        self.demandes.first()
+    }
+
+    /// Ce que le disque garde : les reponses de la personne, rien d'autre.
+    pub fn exporte(&self) -> String {
+        let mut t = format!("{ENTETE}\n");
+        for a in self.applications.iter().filter(|a| a.droits.iter().any(|d| d.decision != Decision::Demander)) {
+            for d in &a.droits {
+                t.push(match d.decision { Decision::Demander => '?', Decision::Permise => '+', Decision::Refusee => '-' });
+            }
+            t.push(' ');
+            t.push_str(&a.nom);
+            t.push('\n');
+        }
+        t
+    }
+
+    /// Une ligne mal formee n'accorde rien. Rend le nombre d'applications lues.
+    pub fn importe(&mut self, texte: &str) -> usize {
+        let mut lignes = texte.lines();
+        if lignes.next() != Some(ENTETE) { return 0; }
+        let mut lues = 0;
+        for ligne in lignes {
+            let Some((signes, nom)) = ligne.split_once(' ') else { continue };
+            if signes.len() != 4 || nom.is_empty() || nom.len() > NOM_MAX || nom.chars().any(char::is_control)
+                || !signes.bytes().all(|c| matches!(c, b'?' | b'+' | b'-'))
+            { continue; }
+            let numero = self.numero(nom);
+            for (p, c) in PERMISSIONS.into_iter().zip(signes.bytes()) {
+                if let Some(d) = self.droit(numero, p) {
+                    // Une reponse donnee depuis le demarrage est plus recente que le disque.
+                    if d.decision != Decision::Demander { continue; }
+                    d.decision = match c { b'+' => Decision::Permise, b'-' => Decision::Refusee, _ => Decision::Demander };
+                }
+            }
+            lues += 1;
+        }
+        lues
+    }
+
+    /// Une application installee doit figurer dans la liste avant sa premiere demande.
+    pub fn applications(&self) -> impl Iterator<Item = (u16, &str)> {
+        self.applications.iter().enumerate().map(|(i, a)| (i as u16 + 1, a.nom.as_str()))
+    }
+
+    pub fn journal(&self) -> impl DoubleEndedIterator<Item = &Ligne> { self.journal.iter() }
+
+    /// `/proc/bouchaud/permissions`. `present` : l'application est installee.
+    pub fn releve(&self, maintenant: u64, present: impl Fn(&str) -> bool) -> String {
+        let mut t = String::new();
+        for (i, a) in self.applications.iter().enumerate() {
+            let decide = a.droits.iter().any(|d| d.decision != Decision::Demander);
+            if !decide && !present(&a.nom) { continue; }
+            t.push_str(&format!("application={}\t{}\t{}", i + 1, present(&a.nom) as u8, a.nom));
+            for d in &a.droits {
+                let e = match d.decision { Decision::Demander => "demander", Decision::Permise => "permise", Decision::Refusee => "refusee" };
+                t.push_str(&format!("\t{}\t{}", e, d.fois));
+            }
+            t.push('\n');
+        }
+        for l in self.journal.iter().rev() {
+            t.push_str(&format!("journal={}\t{}\t{}\t{}\t{}\t{}\n", maintenant.saturating_sub(l.quand_ms) / 1000,
+                l.permission.cle(), l.evenement.cle(), l.fois, l.application, l.objet));
+        }
+        t
+    }
+}

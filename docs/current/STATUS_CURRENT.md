@@ -1,6 +1,6 @@
-# État au 24 décembre 2026
+# État au 25 décembre 2026
 
-`main` : `f7da3164` (#550). Le Trigkey tourne sur `e9cb63cf2f4f`, dont l'arbre est identique ; santé confirmée. Un résultat vaut pour le SHA cité, pas pour les suivants.
+Un résultat physique récent porte sur `aad34574189e`, même contenu que `main` à `cd08e26e` : démarrage, bureau, Terminal (devenu Bouchaud Commande), permissions, `diagnostic`, Assistant ; santé confirmée. Un résultat vaut pour le SHA cité, pas pour les suivants.
 
 ## Prouvé sur la machine réelle
 
@@ -9,7 +9,17 @@
 | Installation sur SSD, démarrage sans clé, mise à jour A/B dans les deux sens | jusqu'à `e9cb63cf2f4f` |
 | Clé USB démarrable branchée : la machine démarre quand même du SSD | `aa236616918e` |
 | Clé USB reconnue, nommée, annoncée, formatée, écrite, éjectée, relue | `aa236616918e`, `245a37e72f7c` |
-| Bureau, Fichiers, Notes, Terminal, Nautile, Périphériques USB | `e9cb63cf2f4f` |
+| Bureau, Fichiers, Terminal, Nautile, Périphériques USB, Logiciels, RustRover, DOOM, Réglages ouverts un par un | `deebd1937f71` |
+| Permission demandée par une application téléchargée (carte graphique), accordée, montrée dans Permissions | `d932c1eeaca5` |
+| Réception TCP en réseau local : 127 Mo en 2 s, fichiers identiques, contre 0,82 Mo/s à `deebd1937f71` | `d932c1eeaca5` |
+| Assistant : modèle téléchargé et vérifié en 2 min 30, réponses en quelques secondes | `d932c1eeaca5` |
+| Coût du modèle pour le bureau à 100 images/s : 75 au plus bas avec six fils de calcul, 92 avec trois, 92 avec deux | `6621a9b97df2` ; deux fils : `75f186bae9ab` |
+| Après un vrai redémarrage : permission et modèle retrouvés ; Internet refusé à un programme Windows, qui s'ouvre quand même | `90fdb6b8a064` |
+| Une question sensible reçoit la fiche vérifiée, sans le modèle ; Wikipédia dans Nautile | `6621a9b97df2` |
+| Bouchaud Commande : `ip`, `diagnostic`, palette `/`, ouvrir et fermer la Calculatrice, deux questions enchaînées à l'Assistant (9 s puis 3 s) ; bureau entre 97 et 102 images/s pendant une réponse | `370addf9e894` (#563) |
+| Fond animé dès la première image visible | #554 |
+| Effets automatiques du fond : 100 images/s, 2,1 ms par image en moyenne | `80964ef25808` |
+| Mesures de la carte graphique et de la puce : Activité, Tableau OSI, `metrics.json` | `deebd1937f71` ; JSON : `7d00be524630` |
 | OpenGL par la carte AMD, en fenêtre | `91e10055be53` (#534) |
 | Isolement GPU entre applications, 8 abus sur 8 refusés | `5bef0a19` |
 | Endurance de 4 h au repos | `017bd4f2b11d` |
@@ -19,7 +29,7 @@
 
 ## Pas joué
 
-Connexion Wi-Fi depuis les Réglages avec le bon mot de passe, 24 h avec une application 3D, 50 démarrages de suite, retour arrière et coupure de courant sur le SSD, appairage Bluetooth, notification du clavier et de la souris USB sur le Trigkey : `NOT_RUN`.
+Connexion Wi-Fi depuis les Réglages avec le bon mot de passe, 24 h avec une application 3D, 50 démarrages de suite, retour arrière et coupure de courant sur le SSD, appairage Bluetooth, permissions des documents et des clés sur le Trigkey, Internet accordé à un programme Windows depuis la question, notification du clavier et de la souris USB sur le Trigkey : `NOT_RUN`.
 
 ## Où en est la stabilisation
 

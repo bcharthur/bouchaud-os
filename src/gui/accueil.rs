@@ -8,6 +8,7 @@
 //! d'images, jamais une animation plus longue.
 
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::atelier::{animations::Mode, matiere, mouvement::{applique, Courbe, PLEIN}, reglages, toile};
 use super::framebuffer as fb;
@@ -55,18 +56,60 @@ fn marque() -> Vec<u32> {
     toile::marque(COTE_MARQUE as usize, 0x0a84ff)
 }
 
+/// Le plus long arret entre deux images depuis que le voile se leve.
+static DERNIERE_MS: AtomicU64 = AtomicU64::new(0);
+static TROU_MS: AtomicU64 = AtomicU64::new(0);
+
 /// Une image, puis la main au reste du systeme.
 fn montre() {
+    let t = monotonic_ms();
+    let avant = DERNIERE_MS.swap(t, Ordering::Relaxed);
+    TROU_MS.fetch_max(t.saturating_sub(avant), Ordering::Relaxed);
     fb::present();
     crate::kernel::task::sleep_ticks(8);
 }
 
-/// Du decor de demarrage au fond du bureau.
-pub fn revele() {
-    if fb::width() == 0 {
+/// Le fond anime d'abord : le bureau ne parait jamais sur une image arretee.
+/// Seulement si le moteur 3D est promis ; la jauge avance pendant ce temps.
+/// `prepare` se joue pendant que le programme charge son image.
+fn attend_le_fond(marque: &[u32], prepare: &mut Option<&mut dyn FnMut()>) {
+    use super::atelier::{fond, fond_frame};
+    /// Au-dela, le bureau vient quand meme.
+    const PATIENCE: u64 = 8_000;
+    if !crate::kernel::native::graphismes::moteur_attendu() || !fond::anime_voulu() || reglages::animations() != Mode::Normal {
         return;
     }
-    fb::enter();
+    let debut = monotonic_ms();
+    fond_frame::d_emblee(true);
+    crate::fs::atelier::attend(3_000);
+    let (x, y, l, h) = place_jauge(fb::width() as u32, fb::height() as u32);
+    while fond_frame::espere() && monotonic_ms() - debut < PATIENCE {
+        fond::tourne();
+        if fond_frame::lance() {
+            if let Some(prepare) = prepare.take() {
+                prepare();
+                pose_decor(255);
+            }
+        }
+        // Un souffle dans la jauge pleine : la machine travaille.
+        let t = (monotonic_ms() - debut) % 1_600;
+        let p = applique(Courbe::EntreeSortieCubique, (t.min(1_600 - t) * PLEIN as u64 / 800) as u32);
+        efface(x as usize, y as usize, l as usize, h as usize);
+        pose_jauge(PLEIN, 255 - p * 120 / PLEIN);
+        pose_marque(marque, 255);
+        montre();
+    }
+    fond_frame::d_emblee(false);
+    crate::serial_println!("BOUCHAUD_ACCUEIL_FOND anime={} attente_ms={}", fond_frame::active() as u8, monotonic_ms() - debut);
+}
+
+static A_LEVER: AtomicBool = AtomicBool::new(false);
+/// L'ecran de demarrage est encore la : `arrivee` le levera, tout etant pret.
+pub fn a_lever() { A_LEVER.store(true, Ordering::Relaxed); }
+
+/// Du decor de demarrage au fond du bureau. `prepare` peint hors de vue ce qui
+/// viendra ensuite : fait apres, il arretait le fond pres d'une seconde.
+fn revele(prepare: &mut dyn FnMut()) {
     let marque = marque();
     // La jauge finit sa course avant que le decor ne parte.
     let depuis = crate::platform::pc::ecran_faute::jauge_affichee();
@@ -80,9 +123,15 @@ pub fn revele() {
             fb::present();
         });
     }
+    let mut prepare = Some(prepare);
+    attend_le_fond(&marque, &mut prepare);
+    if let Some(prepare) = prepare { prepare(); }
     let debut = monotonic_ms();
+    DERNIERE_MS.store(debut, Ordering::Relaxed);
+    TROU_MS.store(0, Ordering::Relaxed);
     loop {
         let t = monotonic_ms();
+        super::atelier::fond::tourne();
         let p = if reglages::animations() == Mode::Aucun { PLEIN } else { avance(t, debut, 520, Courbe::EntreeSortieCubique) };
         fb::reset_clip();
         super::atelier::fond::dessine();
@@ -170,14 +219,22 @@ pub fn arrivee(barre: (i32, i32, i32, i32), dock: (i32, i32, i32, i32), peint_ba
     /// Au-dela, ce qui est pret s'affiche tel quel.
     const ATTENTE_WIDGETS: u64 = 700;
     let mode = reglages::animations();
-    if fb::width() == 0 || mode == Mode::Aucun {
+    if fb::width() == 0 {
         return;
     }
     let deplace = mode == Mode::Normal;
-    let debut = monotonic_ms();
     let mut venues = Vec::new();
-    venues.extend(Venue::prend(barre, debut, -barre.3, peint_barre));
-    venues.extend(Venue::prend(dock, debut + 60, 70, peint_dock));
+    let mut prepare = || if mode != Mode::Aucun {
+        // Datees du debut du mouvement, ci-dessous.
+        venues.extend(Venue::prend(barre, 0, -barre.3, peint_barre));
+        venues.extend(Venue::prend(dock, 60, 70, peint_dock));
+    };
+    if A_LEVER.swap(false, Ordering::Relaxed) { revele(&mut prepare); } else { prepare(); }
+    if mode == Mode::Aucun {
+        return;
+    }
+    let debut = monotonic_ms();
+    for v in &mut venues { v.debut += debut; }
     let (mut images, mut widgets_la) = (0u32, false);
     loop {
         let pret = widgets_prets();
@@ -189,6 +246,7 @@ pub fn arrivee(barre: (i32, i32, i32, i32), dock: (i32, i32, i32, i32), peint_ba
             }
         }
         fb::reset_clip();
+        super::atelier::fond::tourne();
         super::widgets::draw_fond();
         let mut bouge = !widgets_la;
         for v in &venues {
@@ -203,7 +261,8 @@ pub fn arrivee(barre: (i32, i32, i32, i32), dock: (i32, i32, i32, i32), peint_ba
         }
         montre();
     }
-    crate::serial_println!("BOUCHAUD_ACCUEIL images={} duree_ms={} elements={}", images, monotonic_ms() - debut, venues.len());
+    crate::serial_println!("BOUCHAUD_ACCUEIL images={} duree_ms={} elements={} trou_max_ms={}", images, monotonic_ms() - debut, venues.len(),
+        TROU_MS.load(Ordering::Relaxed));
 }
 
 // --- Le depart ---------------------------------------------------------------

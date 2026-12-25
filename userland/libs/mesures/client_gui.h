@@ -28,11 +28,14 @@
 #define CG_HELLO 1u
 #define CG_TITLE 3u
 #define CG_FRAME 6u
+#define CG_COPIE 7u
 #define CG_CONFIGURE 0x101u
 #define CG_KEY 0x103u
 #define CG_POINTER 0x104u
 #define CG_WHEEL 0x105u
 #define CG_CLOSE 0x106u
+#define CG_COLLE 0x107u
+#define CG_CHARGE_MAX 4096u
 
 /* Codes logiques de touche (window_manager::touche). */
 enum { CG_T_CAR = 0, CG_T_ENTREE, CG_T_RETOUR, CG_T_TAB, CG_T_HAUT, CG_T_BAS, CG_T_GAUCHE,
@@ -47,6 +50,12 @@ struct cg_app {
     void (*clic)(int x, int y);
     void (*touche)(uint32_t code, uint32_t unicode, uint32_t modificateurs);
     void (*molette)(int delta, int x, int y); /* positif : vers le haut */
+    /* Facultatif : un second descripteur a surveiller (-1 : aucun), et quoi
+     * faire quand il a quelque chose a lire. */
+    int (*autre_fd)(void);
+    void (*autre_lit)(void);
+    /* Facultatif : le presse-papiers du bureau vient de changer. */
+    void (*presse_papiers)(const char *s, size_t n);
 };
 
 static int cg_fd = -1;
@@ -64,12 +73,18 @@ static inline uint32_t cg__env(const char *s) { const char *v = getenv(s); retur
 
 static inline void cg__envoie(uint16_t genre, const void *charge, uint32_t n)
 {
-    uint8_t d[16 + 128];
-    if (n > 128) n = 128;
+    static uint8_t d[16 + CG_CHARGE_MAX];
+    if (n > CG_CHARGE_MAX) n = CG_CHARGE_MAX;
     cg__p32(d, CG_MAGIC); cg__p16(d + 4, 1); cg__p16(d + 6, genre);
     cg__p32(d + 8, n); cg__p32(d + 12, cg_seq++);
     memcpy(d + 16, charge, n);
-    (void)!write(cg_fd, d, 16 + n);
+    for (size_t o = 0; o < 16 + n;) {
+        ssize_t r = write(cg_fd, d + o, 16 + n - o);
+        if (r > 0) { o += (size_t)r; continue; }
+        if (r < 0 && errno != EINTR && errno != EAGAIN) return;
+        struct pollfd f = { cg_fd, POLLOUT, 0 };
+        if (errno == EAGAIN && poll(&f, 1, 1000) <= 0) return;
+    }
 }
 
 /* --- dessin ---------------------------------------------------------------- */
@@ -159,6 +174,7 @@ static inline int cg__pompe(const struct cg_app *a)
             if (a->molette) a->molette((int32_t)cg__g32(c + 4), (int32_t)cg__g32(c + 8), (int32_t)cg__g32(c + 12));
             redessine = 1;
         }
+        if (genre == CG_COLLE && a->presse_papiers) a->presse_papiers((const char *)c, len);
         if (genre == CG_CONFIGURE && len >= 16) {
             uint32_t w = cg__g32(c + 4), h = cg__g32(c + 8);
             if (w && h && w <= cg_aw && h <= cg_ah && (w != cg_l || h != cg_h)) { cg_l = w; cg_h = h; redessine = 1; }
@@ -194,11 +210,14 @@ static inline int cg_lance(const struct cg_app *a)
     cg__present(a);
     fprintf(stderr, "APP_GUI_PRETE titre=%s pid=%d police=%d\n", a->titre, (int)getpid(), police);
     for (;;) {
-        f.revents = 0;
-        int r = poll(&f, 1, a->periode_ms);
+        struct pollfd g = { a->autre_fd ? a->autre_fd() : -1, POLLIN, 0 };
+        struct pollfd deux[2] = { { cg_fd, POLLIN, 0 }, g };
+        int r = poll(deux, 2, a->periode_ms);
+        f = deux[0];
         if (r < 0) { if (errno == EINTR) continue; return 1; }
         int redessine = r == 0; /* tic periodique */
-        if (r > 0 && cg__pompe(a)) redessine = 1;
+        if (deux[1].revents && a->autre_lit) { a->autre_lit(); redessine = 1; }
+        if (f.revents && cg__pompe(a)) redessine = 1;
         if (redessine) cg__present(a);
     }
 }

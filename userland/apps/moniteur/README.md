@@ -39,9 +39,10 @@ binaire, **Moniteur** retombe sur le Moniteur intégré.
 
 **Moniteur système** : charge globale et par cœur logique (`/proc/stat`,
 lignes `cpuN`), mémoire utilisée et disponible, stockage (ATA, NVMe,
-persistance), réseau (`NET_METRICS`), affichage, avec deux minutes d'historique.
-Fréquence effective, températures et utilisation GPU affichent `N/A` : le
-noyau ne les mesure pas.
+persistance), réseau (`NET_METRICS`) et carte graphique (`GPU_DEVICE` : nom,
+occupation, fréquences, mémoire, température, puissance de la puce, bridage,
+images par seconde), avec deux minutes d'historique. Ce que la machine ne
+mesure pas s'affiche `N/A`.
 
 **Gestionnaire de tâches** : onglet Applications (fenêtres de
 `/proc/bouchaud/fenetres`, avec CPU et mémoire du processus qui les porte) et

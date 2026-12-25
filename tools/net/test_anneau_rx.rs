@@ -300,12 +300,13 @@ fn un_anneau_entierement_abime_rend_la_main() {
 #[test]
 fn le_drainage_passe_le_dernier_descripteur_sans_perdre_eor() {
     let mut anneau = Anneau::neuf();
-    anneau.curseur = 62;
-    for index in [62usize, 63, 0, 1] {
+    let dernier = DESCRIPTEURS - 1;
+    anneau.curseur = dernier - 1;
+    for index in [dernier - 1, dernier, 0, 1] {
         anneau.depose(index, recu(64));
     }
     let (bonnes, _) = anneau.draine(8);
-    assert_eq!(bonnes.len(), 4, "le passage 63 -> 0 perd des trames");
+    assert_eq!(bonnes.len(), 4, "le passage du dernier au premier perd des trames");
     assert_eq!(anneau.curseur, 2);
     assert_ne!(anneau.opts1[DESCRIPTEURS - 1] & EOR, 0, "EOR perdu au passage");
     assert_eq!(anneau.invariant(), None);
@@ -338,8 +339,13 @@ fn un_drainage_borne_laisse_le_reste_pour_le_passage_suivant() {
     assert_eq!(premier.len(), 32);
     let bilan = anneau.recensement();
     assert_eq!(bilan.processeur, DESCRIPTEURS - 32);
-    let (second, _) = anneau.draine(32);
-    assert_eq!(second.len(), 32, "le reste de l'anneau est perdu");
+    let mut reste = 0;
+    while !anneau.recensement().tout_au_materiel() {
+        let (suite, _) = anneau.draine(32);
+        assert_eq!(suite.len(), 32, "le reste de l'anneau est perdu");
+        reste += suite.len();
+    }
+    assert_eq!(reste, DESCRIPTEURS - 32);
     assert!(anneau.recensement().tout_au_materiel());
 }
 

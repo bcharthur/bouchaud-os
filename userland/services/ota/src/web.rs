@@ -139,14 +139,16 @@ fn connecte(u: &Url) -> Result<Flux, Echec> {
     Ok(Flux { s, rx: Vec::new(), fin: false, ferme: false })
 }
 
-fn requete(u: &Url) -> String {
-    format!("GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: bouchaud-ota/1\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
+/// `plage` : premier et dernier octet voulus.
+fn requete(u: &Url, plage: Option<(u64, u64)>) -> String {
+    let plage = plage.map(|(a, b)| format!("Range: bytes={}-{}\r\n", a, b)).unwrap_or_default();
+    format!("GET {} HTTP/1.1\r\nHost: {}\r\n{plage}User-Agent: bouchaud-ota/1\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
         u.chemin, u.hote)
 }
 
 /// Une requete, une connexion (`Connection: close`) : la fin du corps est
 /// soit Content-Length, soit chunked, soit la fermeture.
-fn une_requete(u: &Url, max: usize) -> Result<Reponse, Echec> {
+fn une_requete(u: &Url, max: usize, plage: Option<(u64, u64)>) -> Result<Reponse, Echec> {
     let mut flux = connecte(u)?;
     let brut = if u.https {
         let mut sess = handshake::connect(flux, &u.hote,
@@ -159,7 +161,7 @@ fn une_requete(u: &Url, max: usize) -> Result<Reponse, Echec> {
             sess.close();
             return Err(Echec::Confiance(ligne));
         }
-        if !sess.send_app(requete(u).as_bytes()) {
+        if !sess.send_app(requete(u, plage).as_bytes()) {
             return Err(Echec::Transport("envoi_requete".into()));
         }
         // Borne : en-tetes + corps maximal + marge de cadrage chunked.
@@ -167,7 +169,7 @@ fn une_requete(u: &Url, max: usize) -> Result<Reponse, Echec> {
         sess.close();
         r
     } else {
-        if !flux.send(requete(u).as_bytes()) { return Err(Echec::Transport("envoi_requete".into())); }
+        if !flux.send(requete(u, plage).as_bytes()) { return Err(Echec::Transport("envoi_requete".into())); }
         while !http_complet(&flux.rx) && flux.rx.len() <= max + 64 * 1024 {
             if !flux.lit_un_peu() { break; }
         }
@@ -233,11 +235,13 @@ fn analyse(brut: &[u8]) -> Option<Reponse> {
 
 /// GET avec redirections (chacune repasse par la confiance stricte ; https
 /// vers http est refuse).
-pub fn get(url: &str, max: usize) -> Result<Reponse, Echec> {
+pub fn get(url: &str, max: usize) -> Result<Reponse, Echec> { get_plage(url, max, None) }
+
+pub fn get_plage(url: &str, max: usize, plage: Option<(u64, u64)>) -> Result<Reponse, Echec> {
     let mut courante = url.to_string();
     for _ in 0..=REDIRECTIONS_MAX {
         let u = decoupe(&courante).ok_or_else(|| Echec::Protocole(format!("url_invalide {}", courante)))?;
-        let r = une_requete(&u, max)?;
+        let r = une_requete(&u, max, plage)?;
         if matches!(r.statut, 301 | 302 | 303 | 307 | 308) {
             let cible = r.entete("location").ok_or_else(|| Echec::Protocole("redirection_sans_location".into()))?.to_string();
             let suivante = if cible.starts_with("http://") || cible.starts_with("https://") {

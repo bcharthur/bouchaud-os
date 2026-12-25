@@ -22,6 +22,44 @@ pub fn texte() -> Vec<u8> {
     t.into_bytes()
 }
 
+/// `/proc/bouchaud/rapide` : ce que les widgets montrent, relu chaque seconde.
+/// Rien de couteux ici.
+pub fn rapide() -> Vec<u8> {
+    use crate::drivers::{ac97, bluetooth, iwx::pilote as wifi, radio_pilotage};
+    use crate::gui::atelier::{reglages, theme::Apparence};
+    let mut t = String::with_capacity(512);
+    let mut ligne = |cle: &str, v: u64| { let _ = writeln!(t, "{}={}", cle, v); };
+    let m = crate::kernel::system_metrics::current().unwrap_or_default();
+    if let Some(c) = m.cpu_busy_pct { ligne("cpu.charge", c); }
+    if m.ram_total_bytes != 0 { ligne("memoire.pct", m.ram_used_bytes * 100 / m.ram_total_bytes); }
+    if let Some(g) = m.gpu {
+        ligne("gpu.charge", g.occupation_pct.into());
+        ligne("cpu.temperature", g.coeur_c.into());
+    }
+    // Le bus PCI ne se parcourt qu'une fois.
+    static PRESENT: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+    let present = match PRESENT.load(core::sync::atomic::Ordering::Relaxed) {
+        0 => {
+            let p = wifi::present().is_some();
+            PRESENT.store(1 + p as u8, core::sync::atomic::Ordering::Relaxed);
+            p
+        }
+        p => p == 2,
+    };
+    ligne("wifi.present", present as u64);
+    ligne("wifi.allume", radio_pilotage::wifi_allume() as u64);
+    ligne("bluetooth.present", (crate::drivers::xhci_active::bt_present() || bluetooth::pilote::pret()) as u64);
+    ligne("bluetooth.allume", radio_pilotage::bluetooth_allume() as u64);
+    ligne("radio.en_cours", radio_pilotage::en_cours().into());
+    ligne("son.pret", ac97::pret() as u64);
+    ligne("son.volume", ac97::volume().into());
+    ligne("son.muet", ac97::muet() as u64);
+    ligne("ecran.sombre", (reglages::apparence() == Apparence::Sombre) as u64);
+    ligne("ecran.luminosite", reglages::luminosite().into());
+    if let Some(nom) = radio_pilotage::reseau() { let _ = writeln!(t, "wifi.reseau={}", nom); }
+    t.into_bytes()
+}
+
 fn systeme(t: &mut String) {
     use crate::kernel::update as u;
     let _ = writeln!(t, "systeme.version={}", crate::kernel::blackbox::BUILD_COMMIT);

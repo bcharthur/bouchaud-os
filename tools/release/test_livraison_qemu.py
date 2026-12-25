@@ -225,14 +225,14 @@ def main(argv: list[str]) -> int:
                        and "BOUCHAUD_OTA_INACTIF raison=sans_source" not in b.texte(),
                        "agent OTA actif (canal stable configure)")
                 # 1. Terminal
-                if b.ouvre_par_le_menu("Terminal"):
-                    if b.note(b.attend(r"BOUCHAUD_ATELIER_FENETRE_OUVERTE titre=Terminal", 30) is not None,
+                if b.ouvre_par_le_menu("Bouchaud Commande"):
+                    if b.note(b.attend(r"BOUCHAUD_ATELIER_FENETRE_OUVERTE titre=Bouchaud Commande", 30) is not None,
                               "Terminal ouvert par le menu Demarrer"):
                         b.gestes("attente 1", "capture 02-terminal")
                         # La commande de l'etat des mises a jour, TAPEE au clavier.
                         b.gestes(*tape("bo-update status"), "attente 2", "capture 02b-bo-update")
                         b.note(b.attend(r"BOUCHAUD_BO_UPDATE_STATUS version=\S+ commit=[0-9a-f]{40} slot_actif=A canal=stable", 60) is not None,
-                               "bo-update status tape dans le Terminal : version, commit, slot A, canal stable")
+                               "bo-update status tape dans Bouchaud Commande : version, commit, slot A, canal stable")
                 # 2. DOOM
                 if b.ouvre_par_le_menu("DOOM"):
                     m = b.attend(r"BOUCHAUD_DOOM_ATELIER_LAUNCH pid=(\d+)", 60)

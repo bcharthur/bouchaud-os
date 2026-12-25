@@ -36,6 +36,12 @@ static inline int gp_may_try(struct gp_guard prev, bo_u64 build, struct gp_guard
     return 1;
 }
 
+/* The 3D engine normally opens once the native mode has held. A machine whose
+ * last boot proved everything may open it BEFORE the desktop, so that the
+ * wallpaper moves from its first image. The mark already says "trial": a boot
+ * that dies there is followed by a boot at rest, as for the display. */
+static inline int gp_may_hurry(struct gp_guard prev) { return prev.mark == GP_GOOD; }
+
 /* ---- is the native mode worth keeping? ------------------------------------ */
 struct gp_trial { bo_u64 frames; bo_u64 missed; };
 static inline int gp_native_holds(const struct bo_graphics_state *s, struct gp_trial from)

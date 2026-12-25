@@ -22,7 +22,7 @@ impl Sonnette {
     pub fn fd(&self) -> i32 { self.0 }
 }
 
-pub struct Film { video: SoftwareVideo, texture: Texture, pub cadre: Cadre, joue: bool }
+pub struct Film { video: SoftwareVideo, texture: Texture, pub cadre: Cadre, pub fixe: bool, joue: bool }
 
 pub fn ouvre(chemin: &Path, sonne: impl Fn() + Send + Sync + 'static) -> Result<SoftwareVideo, Echec> {
     let mpv: Arc<MpvLibrary> = MpvLibrary::load(Some(Path::new("/usr/lib/frame/libmpv.so.2")))?;
@@ -42,7 +42,7 @@ impl Film {
         let e = match a.alignment.as_str() { "contain" => (el / vl).min(eh / vh), "center" => 1.0, _ => (el / vl).max(eh / vh) };
         let (al, ah) = if a.alignment == "stretch" { (el, eh) } else { (vl * e, vh * e) };
         // Reduire se fait mieux au decodage ; agrandir, sur la carte.
-        if al < vl || ah < vh { video.set_output_size(al.round() as u32, ah.round() as u32); }
+        if al < vl || ah < vh { video.reduce(al.round() as u32, ah.round() as u32); }
         let (sx, sy) = (el / al, eh / ah);
         let place = |s: f32, p: f32| if s < 1.0 { (1.0 - s) * p } else { (1.0 - s) * 0.5 };
         let (mut echelle, mut debut) = ([sx, sy], [place(sx, a.position_x), place(sy, a.position_y)]);
@@ -54,9 +54,10 @@ impl Film {
             dimension: TextureDimension::D2, format: TextureFormat::Rgba8Unorm, usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
             view_formats: &[], texture_binding_view_dimension: None,
         });
+        let fixe = chemin.extension().is_some_and(|e| ["png", "jpg", "jpeg", "webp", "bmp"].iter().any(|x| e.eq_ignore_ascii_case(x)));
         video.set_speed(a.playback_speed.into());
         let cadre = Cadre { echelle, debut, ton: [a.saturation, a.hue.to_radians(), a.brightness, a.contrast], gamma: [a.gamma, 0.0, 0.0, 0.0] };
-        let mut f = Self { video, texture, cadre, joue: false };
+        let mut f = Self { video, texture, cadre, fixe, joue: false };
         f.releve(gpu);
         Ok(f)
     }

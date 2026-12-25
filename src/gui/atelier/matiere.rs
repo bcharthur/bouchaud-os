@@ -191,6 +191,22 @@ pub fn flou_arriere(cadre: Rect, rayon: u32, flou: usize) {
     fb::note_pixels_dessines((l * h) as u64);
 }
 
+/// Un disque aux bords lisses : centre et rayon en seiziemes de pixel, 256
+/// echantillons par pixel. Un pave arrondi de cette taille parait carre.
+pub fn rond(cx: i32, cy: i32, r: i32, couleur: u32, opacite: u32) {
+    for y in (cy - r) >> 4..=(cy + r) >> 4 {
+        for x in (cx - r) >> 4..=(cx + r) >> 4 {
+            let dedans = (0..256).filter(|i| {
+                let (dx, dy) = (2 * (x * 16 + i % 16 - cx) + 1, 2 * (y * 16 + i / 16 - cy) + 1);
+                dx * dx + dy * dy <= 4 * r * r
+            }).count() as u32;
+            if dedans != 0 && x >= 0 && y >= 0 {
+                fb::blend_rect_rgb(x as usize, y as usize, 1, couleur, (opacite * dedans / 256) as u8);
+            }
+        }
+    }
+}
+
 /// Plaque de verre flottante (dock, menu, centre) : ombre, verre, liseré,
 /// filet -- aux couleurs de l'apparence courante.
 pub fn plaque_verre(cadre: Rect, rayon: u32, opacite: u8) {

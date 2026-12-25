@@ -10,7 +10,7 @@ use alloc::{format, string::String, vec::Vec};
 use crate::gui::framebuffer as fb;
 use crate::gui::client::Client;
 use crate::gui::windowing::Rect;
-use crate::kernel::sync::SleepMutex;
+use crate::kernel::sync::{SleepMutex, SpinLock};
 
 const CHEMIN: &str = "/bin/visuels-centre";
 /// La surface de `userland/apps/visuels/centre_app.cpp`.
@@ -95,7 +95,9 @@ pub fn ouvre(cwd: usize) -> bool {
     let luminosite = (reglages::luminosite().saturating_sub(20) as u32) * 100 / 80;
     let env = [
         format!("VISUELS_SOMBRE={}", (reglages::apparence() == Apparence::Sombre) as u8),
-        format!("VISUELS_WIFI={}", if wifi { 1 } else { -1 }),
+        format!("VISUELS_WIFI={}", crate::drivers::radio_pilotage::wifi_allume() as u8),
+        format!("VISUELS_BLUETOOTH={}", crate::drivers::radio_pilotage::bluetooth_allume() as u8),
+        format!("VISUELS_CONNECTE={}", wifi as u8),
         format!("VISUELS_VOLUME={}", if son { ac97::volume() } else { 0 }),
         format!("VISUELS_MUET={}", (son && ac97::muet()) as u8),
         format!("VISUELS_LUMINOSITE={}", luminosite),
@@ -211,6 +213,17 @@ pub fn pompe() -> (bool, Option<Reglage>) {
     (trame || sale, reglage)
 }
 
+/// Les reglages demandes au clavier (`apparence`, `luminosite`) : le bureau les
+/// applique, comme ceux du panneau.
+static DEMANDES: SpinLock<Vec<Reglage>> = SpinLock::new(Vec::new());
+
+pub fn demande_reglage(r: Reglage) {
+    DEMANDES.lock().push(r);
+    crate::kernel::sync::reveil::INTERFACE.signale(crate::kernel::sync::reveil::Source::Explicite);
+}
+
+pub fn prends_reglages() -> Vec<Reglage> { core::mem::take(&mut *DEMANDES.lock()) }
+
 /// « visuels:cle=valeur », envoye par le panneau ou par les Reglages dans un
 /// message de titre. La valeur va de 0 a 100.
 pub fn lit_reglage(titre: &str) -> Option<Reglage> {
@@ -223,6 +236,8 @@ pub fn lit_reglage(titre: &str) -> Option<Reglage> {
         "muet" => Some(Reglage::Muet(v != 0)),
         // Jamais ramene a cent : ce serait une autre prise.
         "sortie" => valeur.parse::<u8>().ok().map(|n| Reglage::Sortie((n != 0).then_some(n))),
+        "wifi" => Some(Reglage::Radio(if v != 0 { 15 } else { 16 })),
+        "bluetooth" => Some(Reglage::Radio(if v != 0 { 6 } else { 17 })),
         "radio" if matches!(v, 1 | 3 | 6 | 7) => Some(Reglage::Radio(v)),
         _ => None,
     }

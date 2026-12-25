@@ -37,6 +37,7 @@
 //! --, sans quoi « le busy-poll a disparu » resterait une affirmation.
 
 use crate::arch::x86_64::cpu;
+use crate::net::transport::reception::{self, Reception, OPTIONS_SYN};
 use crate::net::transport::retransmission::{self, Emission, Expiration};
 use crate::net::ipv4::Ipv4Addr;
 use crate::net;
@@ -73,17 +74,26 @@ fn checksum(src: &Ipv4Addr, dst: &Ipv4Addr, seg: &[u8]) -> u16 {
 #[allow(clippy::too_many_arguments)]
 fn build(buf: &mut [u8], dst: &Ipv4Addr, sport: u16, dport: u16, seq: u32, ack: u32,
          flags: u8, window: u16, payload: &[u8]) -> usize {
-    let total = 20 + payload.len();
+    build_options(buf, dst, sport, dport, seq, ack, flags, window, &[], payload)
+}
+
+/// `options` : longueur multiple de quatre.
+#[allow(clippy::too_many_arguments)]
+fn build_options(buf: &mut [u8], dst: &Ipv4Addr, sport: u16, dport: u16, seq: u32, ack: u32,
+                 flags: u8, window: u16, options: &[u8], payload: &[u8]) -> usize {
+    let entete = 20 + options.len();
+    let total = entete + payload.len();
     buf[0] = (sport >> 8) as u8; buf[1] = sport as u8;
     buf[2] = (dport >> 8) as u8; buf[3] = dport as u8;
     buf[4..8].copy_from_slice(&seq.to_be_bytes());
     buf[8..12].copy_from_slice(&ack.to_be_bytes());
-    buf[12] = 0x50; // data offset = 5 mots (20 octets)
+    buf[12] = (entete as u8 / 4) << 4; // data offset, en mots
     buf[13] = flags;
     buf[14] = (window >> 8) as u8; buf[15] = window as u8;
     buf[16] = 0; buf[17] = 0; // checksum
     buf[18] = 0; buf[19] = 0; // urgent
-    buf[20..total].copy_from_slice(payload);
+    buf[20..entete].copy_from_slice(options);
+    buf[entete..total].copy_from_slice(payload);
     let c = checksum(&net::our_ip(), dst, &buf[..total]);
     buf[16] = (c >> 8) as u8; buf[17] = c as u8;
     total
@@ -121,36 +131,10 @@ fn parse(seg: &[u8]) -> Option<Seg> {
 // faisant durer un transfert de 44 Ko plus de 2 minutes.
 const WINDOW: u16 = 65535;
 
-/// Construit un segment SYN avec l'option MSS (1460) : sans elle le pair
-/// suppose un MSS de 536 o et fragmente en ~2,7x plus de segments, ce qui
-/// aggrave le risque de debordement de l'anneau RX. Renvoie la longueur.
+/// Le SYN de `fetch`, avec l'option MSS seule : ce chemin ne sait ni l'echelle
+/// de fenetre ni l'acquittement selectif, il ne les annonce donc pas.
 fn build_syn(buf: &mut [u8], dst: &Ipv4Addr, sport: u16, dport: u16, isn: u32) -> usize {
-    // En-tete de 24 octets (data offset = 6 mots) : 20 fixes + option MSS 4 o.
-    let total = 24;
-    buf[0] = (sport >> 8) as u8; buf[1] = sport as u8;
-    buf[2] = (dport >> 8) as u8; buf[3] = dport as u8;
-    buf[4..8].copy_from_slice(&isn.to_be_bytes());
-    buf[8..12].copy_from_slice(&0u32.to_be_bytes());
-    buf[12] = 0x60; // data offset = 6 mots (24 octets)
-    buf[13] = SYN;
-    buf[14] = (WINDOW >> 8) as u8; buf[15] = WINDOW as u8;
-    buf[16] = 0; buf[17] = 0; // checksum
-    buf[18] = 0; buf[19] = 0; // urgent
-    // Option MSS : kind=2, len=4, valeur=1460.
-    buf[20] = 2; buf[21] = 4;
-    buf[22] = (1460u16 >> 8) as u8; buf[23] = 1460u16 as u8;
-    let c = checksum(&net::our_ip(), dst, &buf[..total]);
-    buf[16] = (c >> 8) as u8; buf[17] = c as u8;
-    total
-}
-
-struct PendingSeg {
-    seq: u32,
-    data: Vec<u8>,
-}
-
-fn seq_less(a: u32, b: u32) -> bool {
-    (a as i32).wrapping_sub(b as i32) < 0
+    build_options(buf, dst, sport, dport, isn, 0, SYN, WINDOW, &OPTIONS_SYN[..4], &[])
 }
 
 /// Ouvre une connexion, envoie `request`, accumule la reponse dans `out`.
@@ -477,7 +461,7 @@ impl Poignee {
     /// main ; il attendait la reponse ARP du premier paquet vers chaque hote.
     fn emet_syn(&mut self) {
         let mut seg = [0u8; 64];
-        let l = build(&mut seg, &self.dst, self.sport, self.dport, self.isn, 0, SYN, WINDOW, &[]);
+        let l = build_options(&mut seg, &self.dst, self.sport, self.dport, self.isn, 0, SYN, WINDOW, &OPTIONS_SYN, &[]);
         // Horloge MONOTONE, jamais le tick PIT, qui retarde quand la machine peine.
         self.envoi_ms = crate::kernel::timer::monotonic_ms();
         self.envois += 1;
@@ -507,7 +491,7 @@ impl Poignee {
                 break;
             }
             if h.flags & SYN != 0 {
-                issue = Avancee::Ouverte(self.ouvre(h.seq));
+                issue = Avancee::Ouverte(self.ouvre(h.seq, &rb[20..h.data_off]));
                 break;
             }
         }
@@ -548,16 +532,16 @@ impl Poignee {
         issue
     }
 
-    fn ouvre(&self, leur_seq: u32) -> TcpConn {
+    fn ouvre(&self, leur_seq: u32, options: &[u8]) -> TcpConn {
         let (seq, ack) = (self.isn.wrapping_add(1), leur_seq.wrapping_add(1));
-        let mut seg = [0u8; 64];
-        let a = build(&mut seg, &self.dst, self.sport, self.dport, seq, ack, ACK, WINDOW, &[]);
-        net::send_ip_immediat(self.dst, 6, &seg[..a]);
-        TcpConn {
-            dst: self.dst, sport: self.sport, dport: self.dport, seq, ack, rx: Vec::new(), ooo: Vec::new(),
+        let mut conn = TcpConn {
+            dst: self.dst, sport: self.sport, dport: self.dport, seq,
+            reception: Reception::neuve(ack, reception::accord(options)),
             peer_fin: false, closed: false, rst_seen: false, fin_seen: false,
             emission: Emission::neuve(seq), abandonnee: false,
-        }
+        };
+        conn.emet(ACK);
+        conn
     }
 }
 
@@ -567,9 +551,8 @@ pub struct TcpConn {
     sport: u16,
     dport: u16,
     seq: u32,         // notre prochain numero de sequence
-    ack: u32,         // prochain octet attendu du pair
-    pub rx: Vec<u8>,  // donnees applicatives recues, en attente de lecture
-    ooo: Vec<PendingSeg>, // petits segments arrives hors ordre, remis en ordre ensuite
+    /// Octets recus, remise en ordre et fenetre annoncee.
+    reception: Reception,
     pub peer_fin: bool,
     pub closed: bool,
     pub rst_seen: bool,
@@ -607,11 +590,26 @@ impl TcpConn {
     /// Emet un segment de donnees deja enregistre dans la file. Rend `false`
     /// si la trame n'est pas partie ; le segment reste alors en file et
     /// repartira a son echeance.
-    fn emet_donnees(&self, seq: u32, charge: &[u8]) -> bool {
+    fn emet_donnees(&mut self, seq: u32, charge: &[u8]) -> bool {
         let mut seg = [0u8; 1600];
-        let l = build(&mut seg, &self.dst, self.sport, self.dport, seq, self.ack, PSH | ACK, WINDOW, charge);
+        let l = build(&mut seg, &self.dst, self.sport, self.dport, seq, self.reception.ack(), PSH | ACK,
+                      self.reception.fenetre(), charge);
         net::send_ip_immediat(self.dst, 6, &seg[..l])
     }
+
+    /// Un segment sans donnees : l'acquittement, la place qui reste et, s'il
+    /// manque un segment, ce qui est arrive apres lui.
+    fn emet(&mut self, drapeaux: u8) {
+        let mut options = [0u8; reception::OPTIONS_MAX];
+        let n = self.reception.options(&mut options);
+        let mut seg = [0u8; 64];
+        let l = build_options(&mut seg, &self.dst, self.sport, self.dport, self.seq, self.reception.ack(), drapeaux,
+                              self.reception.fenetre(), &options[..n], &[]);
+        net::send_ip_immediat(self.dst, 6, &seg[..l]);
+    }
+
+    /// Octets recus en ordre, pas encore lus.
+    pub fn rx(&self) -> &[u8] { &self.reception.rx }
 
     /// Met un morceau en file PUIS l'emet. L'ordre compte : un segment emis
     /// sans etre enregistre ne serait jamais renvoye.
@@ -639,7 +637,7 @@ impl TcpConn {
     /// partielle, et `writable` cesse d'annoncer `POLLOUT`.
     pub fn ecrit(&mut self, data: &[u8]) -> usize {
         if self.closed { return 0; }
-        let mss = 1400usize;
+        let mss = self.reception.mss_pair();
         let mut off = 0;
         while off < data.len() {
             if !self.emission.a_de_la_place() {
@@ -693,7 +691,7 @@ impl TcpConn {
     /// applicatif sans laisser un gros trou temporel cote client.
     pub fn send_no_pump(&mut self, data: &[u8]) -> bool {
         if self.closed { return false; }
-        let mss = 1400usize;
+        let mss = self.reception.mss_pair();
         let mut off = 0;
         while off < data.len() {
             let end = (off + mss).min(data.len());
@@ -714,7 +712,7 @@ impl TcpConn {
 
     /// Prochain octet attendu : avance a chaque donnee et au FIN du pair.
     pub fn prochain_recu(&self) -> u32 {
-        self.ack
+        self.reception.ack()
     }
 
     /// Fait avancer la connexion : lit les segments disponibles, acquitte, et
@@ -736,7 +734,8 @@ impl TcpConn {
     /// une attente, c'est du processeur brule.
     pub fn pump(&mut self, budget: u32) {
         let mut rb = [0u8; 2048];
-        let mut seg = [0u8; 64];
+        // Segments en ordre pas encore acquittes : un ACK pour deux suffit.
+        let mut dus = 0u32;
         // Segments du bon hote mais d'une autre connexion. Ils sont remis a
         // disposition **apres** la boucle, jamais pendant : les rendre tout de
         // suite les ferait reprendre au tour suivant par ce meme appel, qui les
@@ -767,20 +766,26 @@ impl TcpConn {
                 self.emission.acquitte_segment(h.ack, plen > 0, maintenant);
             }
             if plen > 0 {
-                self.accept_segment(h.seq, &rb[h.data_off..n]);
-                // ACK cumulatif. Si le segment etait hors sequence, on re-ACK
-                // volontairement le prochain octet attendu.
-                let a = build(&mut seg, &self.dst, self.sport, self.dport, self.seq, self.ack, ACK, WINDOW, &[]);
-                net::send_ip_immediat(self.dst, 6, &seg[..a]);
+                let attendu = h.seq == self.reception.ack();
+                let trou = self.reception.trou();
+                self.reception.accepte(h.seq, &rb[h.data_off..n]);
+                dus += 1;
+                // Hors sequence, ou trou en cours : le pair doit le savoir tout
+                // de suite, un ACK par segment.
+                if dus >= 2 || !attendu || trou {
+                    self.emet(ACK);
+                    dus = 0;
+                }
             }
-            if h.flags & FIN != 0 && h.seq.wrapping_add(plen as u32) == self.ack {
-                self.ack = self.ack.wrapping_add(1);
+            if h.flags & FIN != 0 && h.seq.wrapping_add(plen as u32) == self.reception.ack() {
+                self.reception.fin();
                 self.peer_fin = true;
                 self.fin_seen = true;
-                let a = build(&mut seg, &self.dst, self.sport, self.dport, self.seq, self.ack, ACK, WINDOW, &[]);
-                net::send_ip_immediat(self.dst, 6, &seg[..a]);
+                self.emet(ACK);
+                dus = 0;
             }
         }
+        if dus != 0 { self.emet(ACK); }
 
         for segment in differes {
             net::depose_en_attente(6, self.dst, &segment);
@@ -794,10 +799,11 @@ impl TcpConn {
     /// millisecondes tant que l'application attend sur `poll`.
     fn renvoie_si_besoin(&mut self, maintenant: u64) {
         if self.emission.vide() || self.rst_seen { return; }
-        let (dst, sport, dport, ack) = (self.dst, self.sport, self.dport, self.ack);
+        let (dst, sport, dport, ack) = (self.dst, self.sport, self.dport, self.reception.ack());
+        let fenetre = self.reception.fenetre();
         let bilan = self.emission.renvoie(maintenant, |seq, charge| {
             let mut seg = [0u8; 1600];
-            let l = build(&mut seg, &dst, sport, dport, seq, ack, PSH | ACK, WINDOW, charge);
+            let l = build(&mut seg, &dst, sport, dport, seq, ack, PSH | ACK, fenetre, charge);
             net::send_ip_immediat(dst, 6, &seg[..l])
         });
         if bilan.renvoyes != 0 || bilan.abandon {
@@ -809,58 +815,6 @@ impl TcpConn {
             self.abandonnee = true;
             self.closed = true;
             self.peer_fin = true;
-        }
-    }
-
-    fn accept_segment(&mut self, seq: u32, data: &[u8]) {
-        if data.is_empty() { return; }
-
-        if seq == self.ack {
-            self.rx.extend_from_slice(data);
-            self.ack = self.ack.wrapping_add(data.len() as u32);
-            self.flush_ooo();
-            return;
-        }
-
-        // Segment deja recu/retransmis. Si c'est un chevauchement, on garde
-        // uniquement la partie nouvelle.
-        if seq_less(seq, self.ack) {
-            let skip = self.ack.wrapping_sub(seq) as usize;
-            if skip >= data.len() { return; }
-            self.rx.extend_from_slice(&data[skip..]);
-            self.ack = self.ack.wrapping_add((data.len() - skip) as u32);
-            self.flush_ooo();
-            return;
-        }
-
-        // Tampon de reordonnancement. Il doit couvrir une fenetre entiere en
-        // vol : a 65535 octets annonces et 1460 par segment, cela fait
-        // quarante-cinq segments. Le plafond de seize d'origine suffisait aux
-        // rafales d'un echange TLS, mais un transfert soutenu le depassait —
-        // et tout ce qui deborde ici doit etre retransmis, ce qui suffit a
-        // effondrer le debit.
-        if self.ooo.len() >= 64 { return; }
-        for p in &self.ooo {
-            if p.seq == seq { return; }
-        }
-        self.ooo.push(PendingSeg { seq, data: data.to_vec() });
-    }
-
-    fn flush_ooo(&mut self) {
-        loop {
-            let mut found = None;
-            let mut i = 0usize;
-            while i < self.ooo.len() {
-                if self.ooo[i].seq == self.ack {
-                    found = Some(i);
-                    break;
-                }
-                i += 1;
-            }
-            let idx = match found { Some(i) => i, None => break };
-            let p = self.ooo.remove(idx);
-            self.rx.extend_from_slice(&p.data);
-            self.ack = self.ack.wrapping_add(p.data.len() as u32);
         }
     }
 
@@ -878,10 +832,10 @@ impl TcpConn {
         // par morceaux ne sont jamais coupes.
         let deadline = 3 * timer::TICKS_PER_SECOND.max(1);
         let mut last = timer::ticks();
-        while self.rx.len() < want && !self.peer_fin && !self.closed {
-            let before = self.rx.len();
+        while self.rx().len() < want && !self.peer_fin && !self.closed {
+            let before = self.rx().len();
             self.pump(100_000);
-            if self.rx.len() != before {
+            if self.rx().len() != before {
                 last = timer::ticks();
             } else if timer::ticks().wrapping_sub(last) >= deadline {
                 break;
@@ -898,23 +852,20 @@ impl TcpConn {
                 net::attente_cedante();
             }
         }
-        self.rx.len() >= want
+        self.rx().len() >= want
     }
 
     /// Consomme `n` octets en tete du tampon de reception.
     pub fn take(&mut self, n: usize) -> Vec<u8> {
-        let n = n.min(self.rx.len());
-        let out = self.rx[..n].to_vec();
-        self.rx.drain(..n);
+        let out = self.reception.rx.prend(n);
+        if !self.closed && !self.peer_fin && self.reception.a_rouvrir() { self.emet(ACK); }
         out
     }
 
     /// Ferme la connexion (FIN).
     pub fn close(&mut self) {
         if self.closed { return; }
-        let mut seg = [0u8; 64];
-        let f = build(&mut seg, &self.dst, self.sport, self.dport, self.seq, self.ack, FIN | ACK, WINDOW, &[]);
-        net::send_ip_immediat(self.dst, 6, &seg[..f]);
+        self.emet(FIN | ACK);
         self.seq = self.seq.wrapping_add(1);
         self.closed = true;
     }

@@ -286,6 +286,11 @@ jobs:
       # BOUCHAUD_AGENT_TERMINAL_V1 : l'examen du modele, et aucune injection.
       - name: Agent du terminal (examen hote)
         run: tools/agent/test-agent-core.sh
+      # BOUCHAUD_ASSISTANT_V1 : fiches, boutons proposes et protocole du moteur.
+      - name: Dialogue de l'Assistant (preuve hote)
+        run: |
+          cc -Wall -Wextra -Werror -fsanitize=address,undefined -o target-test-dialogue userland/apps/assistant/test_dialogue.c
+          ./target-test-dialogue
       # BOUCHAUD_UPDATE_AB_V1 : coupure a chaque octet et a chaque etape,
       # exploration exhaustive ; le module de production est inclus tel quel.
       - name: Mise a jour A/B (preuve hote)

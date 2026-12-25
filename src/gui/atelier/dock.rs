@@ -48,6 +48,8 @@ pub const ICONE: i32 = 64;
 pub const ICONE_MAX: i32 = 104;
 /// Ecart entre deux cases : nul, `slot` le contient deja.
 pub const ECART: i32 = 0;
+/// Diametre du point « ouverte ».
+pub const POINT: i32 = 6;
 /// Marge laterale interieure : `pad_x = tile × 0,125`.
 pub const REMBOURRAGE: i32 = 8;
 /// Marge au-dessus des icones : `pad_top = tile × 0,156`.
@@ -214,9 +216,9 @@ impl Agencement {
         }
         Boite {
             x: self.x[r] + (self.w[r] - largeur) / 2,
-            y: self.ligne_icones() + 2,
+            y: self.ligne_icones() + 1,
             w: largeur,
-            h: 4,
+            h: largeur,
         }
     }
 

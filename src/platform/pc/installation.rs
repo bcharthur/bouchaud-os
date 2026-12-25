@@ -278,6 +278,27 @@ fn lit_fichier(chemin: &str) -> Option<Vec<u8>> {
     Some(octets)
 }
 
+/// Le noyau du slot demarre, si le ramdisk n'en porte que l'empreinte. Un octet
+/// different, et l'on ne l'installe pas.
+fn noyau_du_slot() -> Option<Vec<u8>> {
+    let attendue = lit_fichier(&alloc::format!("{}/kernel-x86_64.sha256", DOSSIER_CHARGE))?;
+    let resultat = crate::kernel::update::noyau_du_slot().and_then(|n| {
+        let lue = crate::net::security::tls::sha256::sha256(&n);
+        let texte: alloc::string::String = lue.iter().map(|o| alloc::format!("{:02x}", o)).collect();
+        if attendue.get(..64) == Some(texte.as_bytes()) { Ok(n) } else { Err("empreinte_differente") }
+    });
+    match resultat {
+        Ok(n) => {
+            crate::serial_println!("BOUCHAUD_INSTALL_NOYAU source=slot octets={}", n.len());
+            Some(n)
+        }
+        Err(cause) => {
+            crate::serial_println!("BOUCHAUD_INSTALL_NOYAU source=slot refus={}", cause);
+            None
+        }
+    }
+}
+
 fn charge_d_amorcage() -> Result<Charge, Erreur> {
     let lit = |nom: &str| {
         let chemin = alloc::format!("{}/{}", DOSSIER_CHARGE, nom);
@@ -290,7 +311,7 @@ fn charge_d_amorcage() -> Result<Charge, Erreur> {
     Ok(Charge {
         shim: lit("bootx64.efi")?,
         chargeur: lit("bouchaud-loader.efi")?,
-        noyau: lit("kernel-x86_64")?,
+        noyau: noyau_du_slot().or_else(|| lit("kernel-x86_64").ok()).ok_or(Erreur::ChargeIntrouvable)?,
         config: lit("boot.json")?,
     })
 }

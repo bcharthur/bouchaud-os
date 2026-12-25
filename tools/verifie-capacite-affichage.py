@@ -17,6 +17,9 @@ origine, et `bo_display_present` juge avant de lire.
   6. `Object::Fenetre` (BOUCHAUD_BUREAU_RING3_2A) n'est construit qu'au
      lancement du compositeur, et sa capacite ne porte ni DUP ni TRANSFER.
 
+  7. l'ecran se rend au texte par `rend_au_texte`, qui juge et bascule sous le
+     verrou `PRISE` ; `present` le tient de son test a sa prise.
+
 Fail-closed ; chaque regle a son temoin negatif.
 """
 import re
@@ -29,6 +32,7 @@ AFF = "src/kernel/native/affichage.rs"
 WM = "src/gui/window_manager.rs"
 BANC = "tools/ci/run_native_ipc_probe.sh"
 FEN = "src/kernel/native/fenetre.rs"
+EXEC = "src/kernel/process/exec.rs"
 
 
 def sans_commentaires(t):
@@ -81,6 +85,16 @@ def verifie(racine: Path) -> list:
     pose = pres.find("region.avec_octets(")
     if prise < 0 or relit < 0 or not (prise < relit < pose):
         fautes.append(f"{AFF} : present ne relit plus la prise du bureau noyau apres avoir publie la sienne")
+    verrou, teste, lache = (pres.find(j) for j in ("PRISE.lock()", "gfx::is_active()", "drop(prise)"))
+    if verrou < 0 or not (verrou < teste < prise < lache < pose):
+        fautes.append(f"{AFF} : present ne tient plus PRISE de son test a sa prise de l'ecran")
+    rend = aff[aff.find("pub fn rend_au_texte("):]
+    rend = rend[:rend.find("\n}\n")]
+    pas = [rend.find(j) for j in ("PRISE.lock()", "ecran_au_compositeur()", "gfx::leave()")]
+    if min(pas) < 0 or pas != sorted(pas):
+        fautes.append(f"{AFF} : rend_au_texte ne juge plus sous PRISE avant de basculer")
+    if "gfx::leave" in sans_commentaires((racine / EXEC).read_text(encoding="utf-8")):
+        fautes.append(f"{EXEC} : rend l'ecran sans passer par rend_au_texte")
     lance = aff[aff.find("pub fn lance_compositeur("):]
     lance = lance[:lance.find("\n}\n")]
     echec = lance[lance.find("BOUCHAUD_COMPOSITEUR_ECHEC") - 400:lance.find("BOUCHAUD_COMPOSITEUR_ECHEC")]
@@ -120,13 +134,16 @@ def temoins():
         ("src/kernel/native/abi/dispatch.rs", "        numbers::FENETRE_LIT =>",
          "        numbers::HANDLE_COUNT if false => { let _ = Object::Fenetre(todo!()); Ok(0) }\n        numbers::FENETRE_LIT =>"),
         (BANC, "verifie_capture_composited.py", "verifie_rien.py"),
+        (AFF, "    let prise = PRISE.lock();\n", "    let prise = ();\n"),
+        (AFF, "    let _prise = PRISE.lock();\n    if crate::drivers::gfx::is_active()", "    if crate::drivers::gfx::is_active()"),
+        (EXEC, "crate::kernel::native::affichage::rend_au_texte();", "crate::drivers::gfx::leave();"),
         ("src/kernel/native/abi/dispatch.rs", "        numbers::DISPLAY_PRESENT =>",
          "        numbers::HANDLE_COUNT if false => Ok(handle::install(Object::Display, Rights::TOUS)?.raw()),\n        numbers::DISPLAY_PRESENT =>"),
     ]
     for n, (f, a, b) in enumerate(negatifs, 1):
         with tempfile.TemporaryDirectory() as d:
             racine = Path(d)
-            for rel in (AFF, WM, BANC, FEN, "src/kernel/native/abi/dispatch.rs", "src/kernel/native/object.rs"):
+            for rel in (AFF, WM, BANC, FEN, EXEC, "src/kernel/native/abi/dispatch.rs", "src/kernel/native/object.rs"):
                 (racine / rel).parent.mkdir(parents=True, exist_ok=True)
                 (racine / rel).write_text((RACINE / rel).read_text(encoding="utf-8"), encoding="utf-8")
             t = (racine / f).read_text(encoding="utf-8")
@@ -148,7 +165,7 @@ def main():
     if t:
         print("capacite d'affichage :", t)
         return 1
-    print("CAPACITE_AFFICHAGE_OK negatifs=13")
+    print("CAPACITE_AFFICHAGE_OK negatifs=16")
     return 0
 
 

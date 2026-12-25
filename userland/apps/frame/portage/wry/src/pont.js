@@ -43,7 +43,9 @@
       b.onclick = f; bas.append(b); return b;
     };
     let ici = "";
-    const finit = (chemin) => { voile.remove(); envoie("/_choix", chemin); };
+    const finit = (chemin) => { removeEventListener("keydown", echap, true); voile.remove(); envoie("/_choix", chemin); };
+    const echap = (e) => { if (e.key === "Escape") { e.stopPropagation(); finit(""); } };
+    addEventListener("keydown", echap, true);
     const ligne = (icone, nom, f) => {
       const l = el("div", "padding:8px 10px;border-radius:6px;cursor:pointer;white-space:nowrap;overflow:hidden", icone + "  " + nom);
       l.onmouseenter = () => { l.style.background = "#30343b"; };

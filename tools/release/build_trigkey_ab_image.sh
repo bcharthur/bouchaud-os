@@ -157,11 +157,15 @@ done
 # (si BO_NATIF_LADYBIRD designe l'artefact natif), /etc/bouchaud (version, OTA
 # stable). Sans Ladybird, l'image est construite mais declaree NON livrable.
 bash tools/release/assemble_systeme.sh "$WORK/systeme" ${BO_NATIF_LADYBIRD:+"$BO_NATIF_LADYBIRD"} | tee "$OUT/systeme.txt"
-# L'installateur du noyau recopie ces cinq fichiers sur le disque interne.
+# L'installateur du noyau recopie ces fichiers sur le disque interne. Le noyau
+# n'y est pas deux fois : il est lu dans le slot demarre et compare a cette
+# empreinte (BOUCHAUD_NOYAU_DU_SLOT_V1).
 mkdir -p "$WORK/systeme/install"
 cp "$SHIM" "$WORK/systeme/install/bootx64.efi"
 cp "$OUT/slot-a/bootx64.efi" "$WORK/systeme/install/bouchaud-loader.efi"
-cp "$OUT/slot-a/kernel-x86_64" "$OUT/slot-a/boot.json" "$WORK/systeme/install/"
+cp "$OUT/slot-a/boot.json" "$WORK/systeme/install/"
+sha256sum "$OUT/slot-a/kernel-x86_64" | cut -d' ' -f1 > "$WORK/systeme/install/kernel-x86_64.sha256"
+cmp "$OUT/slot-a/kernel-x86_64" "$OUT/slot-b/kernel-x86_64"
 # Tar USTAR deterministe (tools/release/tar_systeme.py) : le meme pour A et B.
 python3 tools/release/tar_systeme.py "$WORK/systeme" "$OUT/slot-a/ramdisk" "$OUT/slot-b/ramdisk"
 if [ "$LAB_COMPLET" = 1 ]; then

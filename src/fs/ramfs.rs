@@ -63,8 +63,9 @@ pub const MAX_FILE_SIZE: usize = 64 * 1024 * 1024;
 /// un module de 1,2 Mo depasse 64 Mio, `ftruncate` rendait EFBIG et le module
 /// restait interprete -- la page du captcha gelait plusieurs minutes.
 pub const SEUIL_CREUX: usize = 4 * 1024 * 1024;
-/// Taille LOGIQUE maximale d'un `memfd` creux ; la memoire suit l'usage.
-pub const MAX_CREUX: usize = 1024 * 1024 * 1024;
+/// Taille LOGIQUE maximale d'un `memfd` ou d'un gros fichier ; la memoire suit
+/// l'usage. Le modele de l'Assistant fait 1,2 Gio.
+pub const MAX_CREUX: usize = 2 * 1024 * 1024 * 1024;
 
 /// BOUCHAUD_GROS_FICHIERS_V1 -- au-dela de ce seuil, un fichier NOMME prend la
 /// meme forme creuse : ses pages remplacent `content`. Un bloc contigu du tas

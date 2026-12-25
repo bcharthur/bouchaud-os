@@ -1,0 +1,180 @@
+//! `rustc --edition 2021 --test tools/security/test_permissions.rs`
+#![allow(dead_code)]
+extern crate alloc;
+#[path = "../../src/kernel/security/permissions.rs"]
+mod permissions;
+use permissions::{Permission::*, *};
+
+const TOUTES: [Permission; 4] = PERMISSIONS;
+
+#[test]
+fn a_qui_appartient_un_programme() {
+    assert_eq!(application_de("/home/atelier/Applications/mGBA/programme"), Some("mGBA"));
+    assert_eq!(application_de("/home/atelier/Applications/Jeu/squashfs-root/AppRun"), Some("Jeu"));
+    assert_eq!(application_de("/persist/apps/demo/bin/demo"), Some("demo"));
+    assert_eq!(application_de("/usr/bin/wine"), Some(WINDOWS));
+    assert_eq!(application_de("/usr/lib/wine/x86_64-unix/wineserver"), Some(WINDOWS));
+    // Le systeme n'est pas une application telechargee ; un nom voisin non plus.
+    for systeme in ["/bin/prog", "/usr/lib/frame/frame-ui", "/usr/bin/winecfg", "/home/atelier/Applications", "/home/atelier/ApplicationsX/a/b"] {
+        assert_eq!(application_de(systeme), None, "{systeme}");
+    }
+}
+
+#[test]
+fn un_nom_trompeur_ne_prend_pas_l_identite_d_une_autre() {
+    let long = format!("/Applications/{}/p", "a".repeat(65));
+    for chemin in ["/Applications/Programmes Windows/p", "/Applications/a\tb/p", "/Applications/a\nb/p", &long] {
+        let nom = application_de(chemin).expect("toujours une application");
+        assert_ne!(nom, WINDOWS);
+        let mut r = Registre::neuf();
+        let n = r.numero(nom);
+        assert!(TOUTES.iter().all(|&p| !r.permise(n, p)));
+    }
+}
+
+#[test]
+fn ce_que_protege_chaque_permission() {
+    for (chemin, attendu) in [
+        ("/home/atelier/Documents/a", Some(Fichiers)), ("/home/atelier", Some(Fichiers)),
+        ("/persist/Downloads/a.gba", Some(Fichiers)), ("/root/x", Some(Fichiers)),
+        ("/media/CLE/photo", Some(Cles)), ("/media", Some(Cles)), ("/dev/dri/renderD128", Some(Graphique)),
+        ("/home/atelier/Applications/.maison/x", None), ("/home/atelier/Applications/mGBA/programme", None),
+        ("/home/atelier/.opengl/libGL.so.1", None), ("/tmp/x", None), ("/usr/lib/a.so", None), ("/dev/dsp", None),
+        ("/homes/x", None), ("/mediatheque", None), ("/home", None), ("/persist", None),
+    ] { assert_eq!(pour_chemin(chemin), attendu, "{chemin}"); }
+    assert_eq!(pour_socket(2), Some(Reseau));
+    assert_eq!(pour_socket(10), Some(Reseau));
+    assert_eq!(pour_socket(1), None);
+}
+
+#[test]
+fn rien_n_est_permis_sans_reponse() {
+    let mut r = Registre::neuf();
+    let n = r.numero("jeu");
+    for p in TOUTES {
+        assert!(!r.permise(n, p));
+        // Sans bureau, personne ne peut repondre : refus immediat.
+        assert_eq!(r.demande(n, p, "x", false, 10), Reponse::Refuse);
+        assert_eq!(r.demande(n, p, "x", true, 10), Reponse::Attendre);
+    }
+    // Un numero inconnu n'ouvre rien ; 0 n'est pas une application.
+    assert!(!r.permise(99, Reseau));
+    assert_eq!(r.demande(99, Reseau, "", true, 0), Reponse::Refuse);
+    assert!(!r.decide(99, Reseau, true, 0));
+    assert!(r.permise(0, Reseau));
+}
+
+#[test]
+fn une_reponse_vaut_pour_une_application_et_une_permission() {
+    let mut r = Registre::neuf();
+    let (a, b) = (r.numero("a"), r.numero("b"));
+    assert_eq!(r.demande(a, Reseau, "", true, 0), Reponse::Attendre);
+    assert_eq!(r.question(0).unwrap().nom, "a");
+    assert!(r.decide(a, Reseau, true, 5));
+    assert!(r.question(5).is_none());
+    assert_eq!(r.demande(a, Reseau, "", true, 6), Reponse::Permis);
+    assert!(!r.permise(a, Fichiers) && !r.permise(b, Reseau));
+    // Retirer agit des la demande suivante, sans reposer la question.
+    assert!(r.decide(a, Reseau, false, 7));
+    assert_eq!(r.demande(a, Reseau, "", true, 8), Reponse::Refuse);
+    assert!(!r.permise(a, Reseau));
+}
+
+#[test]
+fn une_question_ignoree_n_insiste_pas() {
+    let mut r = Registre::neuf();
+    let n = r.numero("a");
+    let mut t = 0;
+    for _ in 0..QUESTIONS_IGNOREES_MAX {
+        assert_eq!(r.demande(n, Cles, "", true, t), Reponse::Attendre);
+        r.sans_reponse(n, Cles, t);
+        // Un second fil qui attendait la meme reponse ne compte pas double.
+        r.sans_reponse(n, Cles, t);
+        assert_eq!(r.demande(n, Cles, "", true, t + REPOS_MS - 1), Reponse::Refuse);
+        t += REPOS_MS;
+    }
+    assert_eq!(r.demande(n, Cles, "", true, t * 9), Reponse::Refuse);
+    // La personne peut toujours l'accorder elle-meme.
+    assert!(r.decide(n, Cles, true, t));
+    assert!(r.permise(n, Cles));
+}
+
+#[test]
+fn une_question_disparait_avec_le_programme() {
+    let mut r = Registre::neuf();
+    let n = r.numero("a");
+    r.demande(n, Reseau, "", true, 1000);
+    assert!(r.question(1900).is_some());
+    r.demande(n, Reseau, "", true, 1900);
+    assert!(r.question(2800).is_some());
+    assert!(r.question(2900).is_none());
+}
+
+#[test]
+fn les_reponses_survivent_au_redemarrage() {
+    let mut r = Registre::neuf();
+    let (a, b) = (r.numero("Mon jeu"), r.numero("b"));
+    r.numero("jamais demandee");
+    r.decide(a, Reseau, true, 0);
+    r.decide(a, Cles, false, 0);
+    r.decide(b, Graphique, true, 0);
+    let texte = r.exporte();
+    assert_eq!(texte, "PERMISSIONS1\n+?-? Mon jeu\n???+ b\n");
+    let mut s = Registre::neuf();
+    assert_eq!(s.importe(&texte), 2);
+    let a = s.numero("Mon jeu");
+    assert!(s.permise(a, Reseau) && !s.permise(a, Fichiers));
+    assert_eq!(s.decision(a, Cles), Decision::Refusee);
+    // Le disque n'annule pas une reponse plus recente.
+    s.decide(a, Reseau, false, 1);
+    s.importe(&texte);
+    assert!(!s.permise(a, Reseau));
+}
+
+#[test]
+fn un_fichier_abime_n_accorde_rien() {
+    for texte in ["", "++++ a\n", "PERMISSIONS2\n++++ a\n", "PERMISSIONS1\n+++++ a\n", "PERMISSIONS1\n+++ a\n",
+        "PERMISSIONS1\n++++a\n", "PERMISSIONS1\n+++x a\n", "PERMISSIONS1\n++++ \n"] {
+        let mut r = Registre::neuf();
+        assert_eq!(r.importe(texte), 0, "{texte:?}");
+        let n = r.numero("a");
+        assert!(TOUTES.iter().all(|&p| !r.permise(n, p)));
+    }
+}
+
+#[test]
+fn desinstaller_oublie() {
+    let mut r = Registre::neuf();
+    let n = r.numero("a");
+    r.decide(n, Fichiers, true, 0);
+    assert!(r.oublie("a") && !r.oublie("a") && !r.oublie("z"));
+    assert_eq!(r.numero("a"), n);
+    assert_eq!(r.decision(n, Fichiers), Decision::Demander);
+}
+
+#[test]
+fn le_journal_reste_lisible() {
+    let mut r = Registre::neuf();
+    let n = r.numero("a");
+    r.decide(n, Reseau, false, 0);
+    for t in 0..5000 { r.demande(n, Reseau, "1.2.3.4:80", true, t); }
+    r.decide(n, Fichiers, true, 6000);
+    for t in 0..5000 { r.demande(n, Fichiers, "/home/atelier/x\ty", true, 6000 + t); }
+    let t = r.releve(12_000, |_| true);
+    assert_eq!(t.lines().filter(|l| l.starts_with("journal=")).count(), 4, "{t}");
+    assert!(t.contains("journal=7\treseau\tbloque\t5000\ta\t1.2.3.4:80"), "{t}");
+    assert!(t.contains("journal=6\tfichiers\tutilise\t1\ta\t/home/atelier/x?y"), "{t}");
+    assert!(t.starts_with("application=1\t1\ta\trefusee\t0\tpermise\t5000\tdemander\t0\tdemander\t0\n"), "{t}");
+    // Borne, et chaque application absente sans reponse disparait de la liste.
+    for i in 0..1000 { r.demande(n, Reseau, &format!("{i}"), true, 9); }
+    assert!(r.releve(9, |_| false).lines().count() <= 201);
+}
+
+#[test]
+fn une_table_pleine_ne_donne_rien() {
+    let mut r = Registre::neuf();
+    for i in 0..512 { r.numero(&format!("a{i}")); }
+    let n = r.numero("intruse");
+    assert!(TOUTES.iter().all(|&p| !r.permise(n, p)));
+    assert_eq!(r.numero("autre"), n);
+}

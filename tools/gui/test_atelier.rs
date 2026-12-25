@@ -15,6 +15,8 @@ mod jetons;
 mod mouvement;
 #[path = "../../src/gui/atelier/dock.rs"]
 mod dock;
+#[path = "../../src/gui/atelier/console.rs"]
+mod console;
 #[path = "../../src/gui/atelier/centre.rs"]
 mod centre;
 #[path = "../../src/gui/atelier/lanceur.rs"]
@@ -29,6 +31,8 @@ mod menu_fenetre;
 mod animations;
 #[path = "../../src/gui/atelier/fichiers.rs"]
 mod fichiers;
+#[path = "../../src/gui/atelier/echelle.rs"]
+mod echelle;
 #[path = "../../src/gui/atelier/flou.rs"]
 mod flou;
 #[path = "../../src/gui/atelier/version.rs"]
@@ -1314,4 +1318,153 @@ fn la_selection_suit_le_fichier_quand_la_liste_change() {
     liste.retain(|x| x.noeud != choisi);
     assert_eq!(rang(&liste, choisi), None, "un fichier disparu ne designe personne");
     assert!(par_noeud(&liste, choisi).is_none());
+}
+
+// --- Bouchaud Commande : la mise en page en cases ------------------------------
+
+fn en_texte(i: &console::Image) -> Vec<String> {
+    i.rangs.iter().map(|r| {
+        let mut t: Vec<char> = Vec::new();
+        for b in r {
+            assert!(t.len() <= b.col, "deux morceaux se chevauchent : {r:?}");
+            t.resize(b.col, ' ');
+            t.extend(b.texte.chars());
+        }
+        t.into_iter().collect()
+    }).collect()
+}
+
+fn vue<'a>(lignes: &'a [console::Ligne], texte: &'a str) -> console::Vue<'a> {
+    console::Vue { lignes, partiel: None, occupe: None, question: None, avant: texte, texte, invite: "Demandez",
+        palette: None, gauche: "~", droite: "local", defil: 0 }
+}
+
+fn affiche(i: &console::Image) { for l in en_texte(i) { println!("|{l}") } }
+
+#[test]
+fn console_accueil_et_sortie() {
+    use console::*;
+    let mut l: Vec<Ligne> = (0..BANNIERE).map(|n| Ligne::neuve(Genre::Banniere(n), "")).collect();
+    l.push(Ligne::neuve(Genre::Moi, "c'est quoi mon ip"));
+    l.push(Ligne { genre: Genre::Action(Etat::Reussi), texte: "ip".into(), detail: "Vos adresses réseau".into() });
+    l.push(Ligne::neuve(Genre::Sortie, "eth0 192.168.1.95"));
+    l.push(Ligne::neuve(Genre::Sortie, "lo 127.0.0.1"));
+    let i = compose(&vue(&l, ""), 100, 34);
+    affiche(&i);
+    let t = en_texte(&i);
+    assert!(t.len() <= 34 && t.iter().all(|r| r.chars().count() <= 100));
+    assert!(t[0].contains("██████╗"));
+    let sortie = t.iter().position(|r| r == "  ⎿  eth0 192.168.1.95").unwrap();
+    assert_eq!(t[sortie + 1], "     lo 127.0.0.1", "une seule equerre par sortie");
+    assert!(t[sortie - 1].starts_with("● ip  Vos adresses"));
+    let (x, y) = i.curseur.unwrap();
+    assert!(x == 4 && t[y].starts_with("│ ❯  Demandez"));
+    // Trop etroit pour les grandes lettres : le nom en clair, une fois.
+    let e = en_texte(&compose(&vue(&l, ""), 50, 34));
+    assert_eq!(e.iter().filter(|r| r.contains("BOUCHAUD COMMANDE")).count(), 1);
+    assert!(e.iter().all(|r| !r.contains('█')));
+}
+
+#[test]
+fn console_banniere_alignee() {
+    for mot in 0..2 {
+        let l: Vec<usize> = (0..6).map(|h| console::banniere(mot * 6 + h, 100).unwrap().chars().count()).collect();
+        assert!(l.iter().all(|x| *x == l[0]), "{l:?}");
+    }
+}
+
+#[test]
+fn console_question_et_palette() {
+    use console::*;
+    let titre = ["Arrêter ce programme : kill 42".to_string(), "Attention : effet immédiat.".to_string()];
+    let options = [("Oui".to_string(), String::new()), ("Non".to_string(), "ne rien faire".to_string())];
+    let mut v = vue(&[], "");
+    v.question = Some(Liste { titre: &titre, options: &options, choix: 1 });
+    let i = compose(&v, 60, 20);
+    affiche(&i);
+    let t = en_texte(&i);
+    assert!(i.curseur.is_none() && i.cibles.len() == 2);
+    assert!(t[i.cibles[1].0].contains("❯ Non") && t[i.cibles[0].0].contains("Oui"));
+    let beaucoup: Vec<(String, String)> = (0..30).map(|n| (format!("/c{n}"), "fait ceci".into())).collect();
+    let mut v = vue(&[], "/");
+    v.palette = Some(Liste { titre: &[], options: &beaucoup, choix: 29 });
+    let i = compose(&v, 60, 30);
+    affiche(&i);
+    let t = en_texte(&i);
+    assert_eq!(i.cibles.len(), PALETTE);
+    let (r, n) = *i.cibles.last().unwrap();
+    assert!(n == 29 && t[r].contains("❯ /c29"));
+}
+
+#[test]
+fn console_defile_coupe_et_tient_partout() {
+    use console::*;
+    let l: Vec<Ligne> = (0..200).map(|n| Ligne::neuve(Genre::Sortie, format!("ligne {n}"))).collect();
+    let mut v = vue(&l, "");
+    assert!(en_texte(&compose(&v, 60, 20)).iter().any(|r| r.ends_with("ligne 199")));
+    v.defil = 100;
+    let t = en_texte(&compose(&v, 60, 20));
+    assert!(!t.iter().any(|r| r.ends_with("ligne 199")) && t.iter().any(|r| r.ends_with("ligne 99")));
+    v.defil = 100_000;
+    assert!(en_texte(&compose(&v, 60, 20))[0].ends_with("ligne 0"));
+    assert_eq!(coupe("un deux trois", 7, true), ["un deux", "trois"]);
+    assert_eq!(coupe("un deux trois", 6, true), ["un", "deux", "trois"]);
+    assert_eq!(coupe("abcdefgh", 3, false), ["abc", "def", "gh"]);
+    assert_eq!(coupe("abcdefgh ij", 3, true).concat().replace(' ', ""), "abcdefghij");
+    // Aucune taille, aucun texte ne fait deborder ni paniquer.
+    let options = [("Oui".to_string(), "précision ".repeat(9)), ("é".repeat(80), String::new())];
+    let titre = ["é ".repeat(90)];
+    for cols in [0, 1, 20, 21, 37, 80, 140] { for h in [0, 1, 4, 5, 9, 30] { for texte in ["", "abc", &"é".repeat(300)] {
+        for mode in 0..3 {
+            let mut v = vue(&l, texte);
+            v.occupe = Some(("Réflexion…", 7));
+            if mode == 1 { v.question = Some(Liste { titre: &titre, options: &options, choix: 1 }) }
+            if mode == 2 { v.palette = Some(Liste { titre: &[], options: &options, choix: 0 }) }
+            let i = compose(&v, cols, h);
+            assert!(i.rangs.len() <= h.max(4));
+            assert!(en_texte(&i).iter().all(|r| r.chars().count() <= cols.max(20)), "{cols} {h} {mode}");
+            if let Some((x, y)) = i.curseur { assert!(x < cols.max(20) && y < i.rangs.len()) }
+        }
+    } } }
+}
+
+/// Le chemin vectoriel du fond floute rend les pixels du chemin simple.
+#[test]
+fn flou_du_lanceur_identique_au_simple() {
+    use echelle::{agrandit_avx2, assombrit, mele_avx2, mix, place};
+    if !std::is_x86_feature_detected!("avx2") { return; }
+    let ql = 100usize;
+    let rang: Vec<u32> = (0..ql as u32).map(|i| i.wrapping_mul(0x9e37_79b9) | 0xff00_0000).collect();
+    for x0 in 0..9 {
+        for l in [1usize, 5, 37, 380] {
+            let debut = place(x0, ql).0;
+            let a = &rang[debut..=place(x0 + l - 1, ql).1];
+            let mut sortie = vec![0u32; l];
+            let (de, fin) = unsafe { agrandit_avx2(a, x0, debut, &mut sortie) };
+            for i in de..fin {
+                let (g, d, f) = place(x0 + i, ql);
+                assert_eq!(sortie[i], mix(rang[g], rang[d], f), "x0={x0} l={l} i={i}");
+            }
+            assert!(l < 12 || fin - de > l - 12);
+            let mut sombre = sortie.clone();
+            assombrit(&mut sombre, 141, true);
+            assert!(sombre.iter().zip(&sortie).all(|(s, p)| *s == mix(0, *p, 141)));
+        }
+    }
+    let autre: Vec<u32> = rang.iter().map(|p| p.rotate_left(9) & 0xff_ffff).collect();
+    for t in [0, 32, 141, 256] {
+        let mut m = rang.clone();
+        let n = unsafe { mele_avx2(&mut m, &autre, t) };
+        assert!(n == 96 && (0..n).all(|i| m[i] & 0xff_ffff == mix(autre[i], rang[i], t)));
+    }
+}
+
+/// Le noyau n'a pas de registres vectoriels a la compilation : un intrinseque y
+/// devient du code scalaire. Le bureau n'ecrit son AVX2 qu'en `asm!`.
+#[test]
+fn aucun_intrinseque_vectoriel_dans_le_bureau() {
+    for f in std::fs::read_dir("src/gui/atelier").expect("a lancer depuis la racine").flatten() {
+        let texte = std::fs::read_to_string(f.path()).unwrap_or_default();
+        assert!(!texte.lines().any(|l| !l.trim_start().starts_with("//") && l.contains("_mm256_")), "{:?}", f.path());
+    }
 }

@@ -98,8 +98,8 @@ fi
 cat <<EOF
 
 QUALIFICATION PHYSIQUE (une seule passe, sur le Trigkey, avec votre autorisation pour le deploiement) :
-  1. Atelier 2   : bureau, dock, centre de controle (volume/luminosite), themes ; ouvrir le Terminal.
-  2. Dans le Terminal :  source /etc/bouchaud/qualification-physique.sh
+  1. Atelier 2   : bureau, dock, centre de controle (volume/luminosite), themes ; ouvrir Bouchaud Commande.
+  2. Dans Bouchaud Commande :  source /etc/bouchaud/qualification-physique.sh
      (Wi-Fi, Bluetooth, partage CPU ; une douzaine de secondes de calcul)
   3. Ladybird    : lancer le navigateur depuis le dock ; charger une page locale puis un site ;
                    noter le temps jusqu'a l'affichage et toute fenetre noire / figee.

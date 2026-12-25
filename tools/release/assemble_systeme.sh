@@ -139,10 +139,25 @@ musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/journal-g
   userland/apps/journal/journal-gui.c
 # Moniteur systeme et Gestionnaire de taches : deux applications ring 3 distinctes,
 # qui lisent /proc (userland/libs/mesures).
-for app in moniteur/moniteur-gui taches/taches-gui osi/osi-gui usb/usb-gui; do
+for app in moniteur/moniteur-gui taches/taches-gui osi/osi-gui usb/usb-gui permissions/permissions-gui; do
   musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -I userland/libs/mesures \
     -o "$SORTIE/bin/$(basename "$app")" "userland/apps/$app.c"
 done
+
+# BOUCHAUD_ASSISTANT_V1 : la fenetre toujours, le moteur s'il est construit
+# (`userland/apps/assistant/construit.sh`). Le modele (1,3 Go) n'est jamais dans
+# l'image : elle n'en porte que l'adresse et l'empreinte.
+musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -I userland/libs/mesures \
+  -o "$SORTIE/bin/assistant-gui" userland/apps/assistant/assistant-gui.c
+mkdir -p "$SORTIE/usr/share/assistant"
+cp userland/apps/assistant/{assistant.liste,consigne.txt,fiches.txt} "$SORTIE/usr/share/assistant/"
+if [ -n "${BOUCHAUD_ASSISTANT:-}" ] && [ -x "$BOUCHAUD_ASSISTANT/assistant-moteur" ]; then
+  cp "$BOUCHAUD_ASSISTANT/assistant-moteur" "$SORTIE/bin/assistant-moteur"
+  mkdir -p "$SORTIE/usr/share/licences"
+  cp "$BOUCHAUD_ASSISTANT/LICENCE-llama.cpp" "$SORTIE/usr/share/licences/LICENCE-llama.cpp.txt"
+else
+  echo "SYSTEME_AVERTISSEMENT BOUCHAUD_ASSISTANT absent : Assistant sans moteur" >&2
+fi
 
 # BOUCHAUD_VISUELS_WIDGETS_V2 : les widgets du bureau, le code C++ de BouchaudVisuels tel quel.
 userland/apps/visuels/construit.sh "$SORTIE/bin/visuels-widgets"

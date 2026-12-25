@@ -326,8 +326,23 @@ def fonds(p):
     return tuile("bleunuit", s, p, arete=.4)
 
 
+def permissions(p):
+    # Un bouclier, coche en ambre : la personne a decide.
+    bouclier = '<path d="M128 40l76 26v58c0 48-32 78-76 96-44-18-76-48-76-96V66z" fill="url(#bleuvif)"/>'
+    moitie = '<path d="M128 40l76 26v58c0 48-32 78-76 96z" fill="url(#marine)" opacity=".55"/>'
+    return tuile("creme", pose(bouclier, p) + moitie + trait("M92 126l27 27 48-54", "#ffc24a", 26 if p else 19), p)
+
+
+def assistant(p):
+    # Une bulle de dialogue et une etincelle : on lui parle, il repond d'ici.
+    bulle = '<path d="M66 58h124q30 0 30 30v64q0 30-30 30h-66l-42 34v-34H66q-30 0-30-30V88q0-30 30-30z" fill="url(#papier)"/>'
+    etoile = '<path d="M128 72q8 40 48 48-40 8-48 48-8-40-48-48 40-8 48-48z" fill="url(#bleuvif)"/>'
+    eclat = '<path d="M182 74q3 15 18 18-15 3-18 18-3-15-18-18 15-3 18-18z" fill="url(#ambre)"/>'
+    return tuile("bleunuit", pose(bulle, p) + etoile + ("" if p else eclat), p, arete=.4)
+
+
 APPS = {f.__name__: f for f in (navigateur, calculatrice, terminal, fichiers, edition, notes, insights,
-                                moniteur, journal, taches, doom, lanceur, logiciels, reseau, fonds)}
+                                moniteur, journal, taches, doom, lanceur, logiciels, reseau, fonds, permissions, assistant)}
 APPS["services"] = reglages
 # Types de fichiers qui partagent la matiere des tuiles (20 et 48 px).
 FICHIERS = {"corbeille": corbeille, "image": image}
@@ -361,7 +376,7 @@ def fabrique(manifeste):
 
 def planche(sortie):
     from PIL import Image
-    im = Image.new("RGBA", (8 * 220, 2 * 330), "#3b3aa8")
+    im = Image.new("RGBA", (8 * 220, 3 * 330), "#3b3aa8")
     im.paste("#d9d4d2", (0, 330, 8 * 220, 660))
     for i, dessin in enumerate([*APPS.values(), *FICHIERS.values()]):
         x, y = (i % 8) * 220, (i // 8) * 330

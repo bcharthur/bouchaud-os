@@ -1,0 +1,4 @@
+{ "title": "Carène", "description": "Les falaises cosmiques de la nébuleuse de la Carène, en relief sous la souris. Image : NASA, ESA, CSA, STScI.", "type": "scene", "file": "scene.json", "preview": "preview.jpg",
+  "general": { "properties": {
+    "relief": { "type": "slider", "text": "Relief", "value": 1, "min": 0, "max": 2, "order": 0 },
+    "lueur": { "type": "slider", "text": "Lueur sous la souris", "value": 1, "min": 0, "max": 2, "order": 1 } } } }

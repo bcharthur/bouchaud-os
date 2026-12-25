@@ -1,4 +1,4 @@
-# Limites connues au 24 décembre 2026
+# Limites connues au 25 décembre 2026
 
 Une anomalie dont la cause n'est pas prouvée reste ici avec sa signature, même si elle ne s'est pas reproduite. Une nouvelle occurrence rouvre l'issue citée.
 
@@ -8,7 +8,9 @@ Une anomalie dont la cause n'est pas prouvée reste ici avec sa signature, même
 |---|---|
 | Récupération | Retour arrière et coupure de courant jamais rejoués sur le SSD installé : `NOT_RUN`. |
 | Endurance | 24 h avec bureau, navigateur et application 3D ; 50 démarrages de suite : `NOT_RUN` (série arrêtée à la main à 10 sur 10). |
-| Permissions | Pas de permission par application. |
+| Permissions | Quatre accès seulement : réseau, documents, clés USB, carte graphique. Tous les programmes Windows partagent une identité. Un programme installé par `apk` n'est pas concerné. Le nom, la taille et la date d'un document restent visibles. Ce qui est déjà ouvert le reste après un retrait, sauf une nouvelle connexion. Les applications partagent un même dossier personnel. |
+| Assistant | Petit modèle de 2 milliards de paramètres : il peut se tromper avec assurance. Sur les sujets sensibles (harcèlement, arnaque, détresse, permissions), une fiche écrite et vérifiée répond à sa place. Il n'agit pas sur la machine : il propose d'ouvrir une application, la personne clique. 1,3 Go à télécharger une fois. Son moteur n'est dans l'image que si elle est construite avec `BOUCHAUD_ASSISTANT` ([construction](CONSTRUIRE.md)). |
+| Réseau | Une application qui envoie beaucoup ignore encore la fenêtre annoncée par l'autre côté. |
 | Périphériques USB | FAT32 seulement ; 12 000 éléments au plus par clé, lecture seule au-delà ; un fichier modifié est repris en mémoire en entier. Notification du clavier et de la souris : prouvée sous KVM, `NOT_RUN` sur le Trigkey. |
 | 3D | OpenGL en fenêtre seulement. Vulkan, suites publiques de tests et affichage sans relecture : `NOT_RUN`. Aucun quota de mémoire vidéo par application. |
 | Son | Entendu sur la prise jack. Rien en HDMI (écran sans haut-parleurs probable). |
@@ -17,7 +19,8 @@ Une anomalie dont la cause n'est pas prouvée reste ici avec sa signature, même
 | Réglages | Plusieurs pages sont en lecture seule. |
 | Terminal | Ne lance pas de programme externe en attendant sa fin depuis le bureau. |
 | Navigateur | Pages lourdes : rendus de 60 à 90 ms sur YouTube, creux d'environ 3 s à l'entrée en plein écran. TF1 et SoundCloud ne lisent pas. |
-| Matériel | Pas de capteurs ni de gestion d'énergie. |
+| Matériel | Températures, fréquences et puissance lues sur AMD Cezanne seulement, jamais comparées à un autre outil sur la même machine. Pas de ventilateur, pas de gestion d'énergie. |
+| Fond d'écran | Effets automatiques : les nuages s'arrêtent près des objets, un ciel très encombré reste donc presque fixe. Scènes du Workshop et GIF non éprouvés avec les effets. Endurance de plusieurs heures avec les effets : `NOT_RUN`. |
 | Stockage | Pas de système de fichiers disque généraliste ; `/persist` tient en zones. |
 
 ## Anomalies ouvertes, cause non prouvée
@@ -31,9 +34,10 @@ Une anomalie dont la cause n'est pas prouvée reste ici avec sa signature, même
 | Souris absente au démarrage | non détectée, revient en la rebranchant. | décembre |
 | Fil épinglé derrière un cœur muet (#293) | `REVEIL_COEUR_MUET_ECHEC`, écart de 1 413 ms, environ 1 sur 60 en KVM SMP2. 24 ms au pire à `d1fee261`. | 11/11 |
 | Démarrage à froid du navigateur figé (#283) | `jalons manquants=7` après le fork des rendus. | 14/11 |
-| Battements manqués pendant une mise à jour (#303) | `updated_battements_manques` | 12/11 |
+| Battements manqués pendant une mise à jour (#303) | `updated_battements_manques`. Journal du 25/12 : le bureau calculait son fond 2,3 s d'un seul tenant pendant le silence. Il cède maintenant le cœur ; à surveiller avant de clore. | 25/12 |
 | Onglet resté ouvert | `PROCESS_SWAPS_PREUVE ECHEC`, `closed=79/80` : `on_close` n'atteint pas le navigateur. | 17/11 |
 | Réseau utilisateur QEMU | l'invité n'arrive plus à joindre l'hôte (`partie_5_non_reprise`, `code=28`). | novembre |
+| Banc NVMe, scénario `quarantaine` | quatre `NVME_IO_DELAI` ensemble au lieu d'un, puis `NVME_HORS_SERVICE delais_consecutifs=2`. Le banc ne retient qu'une lecture ; cause non prouvée (hôte ou serveur NBD). | #555, 24/12 |
 | Banc de coupure (#288) | faux `INVENTION` possible, 1 sur environ 180 coupures. | novembre |
 | `python -c` | `raise SystemExit(42)` rend `statut=0` au shell. | novembre |
 
