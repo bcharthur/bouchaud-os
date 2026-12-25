@@ -242,18 +242,41 @@ pub fn lisere_visuels(cadre: Rect, rayon: u32) {
     if cadre.width < 4 || cadre.height < 4 {
         return;
     }
+    // Le noyau calcule ses flottants en logiciel : le contour d'une taille est garde.
+    let cle = (cadre.width, cadre.height, rayon);
+    let mut gardes = LISERES.lock();
+    if !gardes.iter().any(|g| g.0 == cle) {
+        if gardes.len() >= 8 { gardes.remove(0); }
+        gardes.push((cle, contour(cadre, rayon)));
+    }
+    let Some((_, points)) = gardes.iter().find(|g| g.0 == cle) else { return };
+    let (_, y0, _, y1) = fb::clip_rect();
+    for &(dx, dy, n, a) in points {
+        let (x, y) = (cadre.x + dx as i32, (cadre.y + dy as i32).max(0) as usize);
+        if y < y0 || y >= y1 { continue; }
+        // Ce qui sort a gauche de l'ecran n'est pas peint.
+        let coupe = (-x).max(0) as usize;
+        if coupe < n as usize { fb::blend_rect_rgb((x + coupe as i32) as usize, y, n as usize - coupe, 0xffffff, a); }
+    }
+}
+
+/// Un segment du lisere : place dans le cadre, longueur, opacite.
+type Segment = (u16, u16, u16, u8);
+static LISERES: crate::kernel::sync::SpinLock<Vec<((u32, u32, u32), Vec<Segment>)>> = crate::kernel::sync::SpinLock::new(Vec::new());
+
+fn contour(cadre: Rect, rayon: u32) -> Vec<Segment> {
+    let cadre = Rect::new(0, 0, cadre.width, cadre.height);
+    let mut points: Vec<Segment> = Vec::new();
     let (w, h) = (cadre.width as f32, cadre.height as f32);
     // `span` : jusqu'ou porte l'eclat de chaque coin ; `d = span / √2`.
     let portee = (w.min(h) * 0.5 + w.max(h) * 0.18) * core::f32::consts::FRAC_1_SQRT_2;
-    let (gauche, haut) = (cadre.x as f32, cadre.y as f32);
-    let clip = decoupe();
     for (anneau, force) in [(1u32, 0.85f32), (2, 0.10)] {
         let interieur = Rect::new(cadre.x + anneau as i32, cadre.y + anneau as i32,
             cadre.width.saturating_sub(2 * anneau), cadre.height.saturating_sub(2 * anneau));
         crate::gui::graphics::spans_stroke_rounded_rect_aa(interieur,
-            rayon.saturating_sub(anneau), 1, clip, |x, y, largeur, couverture| {
+            rayon.saturating_sub(anneau), 1, cadre, |x, y, largeur, couverture| {
                 for px in x..x + largeur as i32 {
-                    let (dx, dy) = (px as f32 - gauche, y as f32 - haut);
+                    let (dx, dy) = (px as f32, y as f32);
                     let diagonale = core::f32::consts::FRAC_1_SQRT_2 / portee;
                     let avant = degrade_eclat((dx + dy) * diagonale);
                     let arriere = degrade_eclat((w - dx + h - dy) * diagonale);
@@ -262,10 +285,14 @@ pub fn lisere_visuels(cadre: Rect, rayon: u32) {
                         * (1.0 - force * ECLAT_AVANT * avant)
                         * (1.0 - force * ECLAT_ARRIERE * arriere);
                     let a = (a * couverture as f32) as u8;
-                    fb::blend_rect_rgb(px.max(0) as usize, y.max(0) as usize, 1, 0xffffff, a);
+                    match points.last_mut() {
+                        Some(p) if (p.0 + p.2) as i32 == px && p.1 as i32 == y && p.3 == a => p.2 += 1,
+                        _ => points.push((px as u16, y as u16, 1, a)),
+                    }
                 }
             });
     }
+    points
 }
 
 /// La plaque du Dock : flou, ombre, teinte et contour de BouchaudVisuels.

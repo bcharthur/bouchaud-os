@@ -38,7 +38,7 @@ pub use legacy::{
     pixels_texte,
     clip_rect,
     decoupe_touche,
-    note_pixels_dessines,
+    note_pixels_dessines, regle_avx2,
     dernier_present_rect,
     lfb_present_generation,
     debut_trame,

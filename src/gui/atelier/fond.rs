@@ -71,13 +71,27 @@ pub fn anime_voulu() -> bool {
 /// chaque changement de fil, fils noyau compris (`etat_vectoriel`).
 /// `BO_ATELIER_FOND_AVX2=0` force le chemin scalaire, pour comparer.
 pub fn avx2() -> bool {
-    crate::arch::x86_64::usermode::avx_actif()
+    // Demande a chaque ligne de verre : la reponse est gardee.
+    match AVX2.load(core::sync::atomic::Ordering::Relaxed) { 0 => regle_avx2(), v => v == 2 }
+}
+
+static AVX2: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// Relit la reponse d'`avx2`, une fois par trame, et la donne aux boucles de pixels.
+fn regle_avx2() -> bool {
+    use core::sync::atomic::Ordering::Relaxed;
+    let oui = crate::arch::x86_64::usermode::avx_actif()
         && core::arch::x86_64::__cpuid_count(7, 0).ebx >> 5 & 1 == 1
-        && !crate::shell::exported().iter().any(|e| e == "BO_ATELIER_FOND_AVX2=0")
+        && !crate::shell::exported().iter().any(|e| e == "BO_ATELIER_FOND_AVX2=0");
+    AVX2.store(1 + oui as u8, Relaxed);
+    super::echelle::AVX2.store(oui, Relaxed);
+    fb::regle_avx2(oui);
+    oui
 }
 
 /// Avance le champ si sa trame est due ; vrai s'il faut repeindre le fond.
 pub fn anime(maintenant_ns: u64, souris: (usize, usize), cout_ns: u64, grille: Option<u64>) -> bool {
+    regle_avx2();
     let (l, h) = (fb::width(), fb::height());
     if let Some(neuve) = super::fond_frame::avance(maintenant_ns / 1_000_000, souris) {
         return neuve;
