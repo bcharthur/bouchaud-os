@@ -283,6 +283,7 @@ static void dessine_accueil(int W, int H)
         struct stat st;
         int reprise = stat(PARTIEL, &st) == 0, l = 260;
         if (etape == PANNE) centre(&cg_p14, y + 96, panne, AT_DANGER, 0);
+        if (access(MOTEUR, X_OK) != 0) return;
         at_bouton(cg_toile(), &cg_p14, (W - l) / 2, y + 128, l, 40,
                   access(MODELE, R_OK) == 0 ? "Réessayer" : reprise ? "Reprendre le téléchargement" : "Installer (1,3 Go)", AT_PRINCIPAL);
         zone((W - l) / 2, y + 128, l, 40, Z_INSTALLE);
@@ -411,7 +412,8 @@ int main(void)
     consigne = fichier(PARTAGE "consigne.txt");
     fiches = fichier(PARTAGE "fiches.txt");
     for (size_t n = strlen(consigne); n && consigne[n - 1] == '\n';) consigne[--n] = 0;
-    if (access(MODELE, R_OK) == 0) reveille();
+    if (access(MOTEUR, X_OK) != 0) en_panne("Cette version du système a été construite sans l'Assistant.");
+    else if (access(MODELE, R_OK) == 0) reveille();
     static const struct cg_app a = { .titre = "Assistant", .largeur = 900, .hauteur = 680, .periode_ms = -1,
         .dessine = dessine, .clic = clic, .touche = touche, .molette = molette, .autre_fd = autre_fd, .autre_lit = autre_lit };
     return cg_lance(&a);

@@ -28,7 +28,11 @@ pub struct Machine {
     pub gpu_c: Option<u32>,
     pub gpu_pct: Option<u32>,
     pub puissance_w: Option<u32>,
-    pub limite_w: Option<u32>,
+    /// La puce dit elle-meme se retenir, faute de puissance ou parce qu'elle est
+    /// trop chaude. Sa puissance instantanee depasse souvent sa limite durable :
+    /// les comparer ferait croire a un ralentissement qui n'existe pas.
+    pub retenue_puissance: bool,
+    pub retenue_chaleur: bool,
     pub ecran_hz: Option<u32>,
     pub images_par_s: Option<u32>,
     /// (occupes, total), en octets, du volume personnel.
@@ -83,8 +87,10 @@ pub fn examine(m: &Machine) -> Vec<Constat> {
         }
     }
     if let Some(t) = m.cpu_c {
-        let limite = m.puissance_w.zip(m.limite_w).filter(|(p, l)| *l != 0 && p * 100 >= l * 95);
-        let watts = limite.map_or(String::new(), |(p, l)| format!(" La puce est à sa limite de puissance ({p} W sur {l}) : elle ralentit pour ne pas la dépasser."));
+        let consomme = m.puissance_w.map_or(String::new(), |p| format!(" ({p} W)"));
+        let watts = if m.retenue_chaleur { " La puce se ralentit pour ne pas chauffer davantage.".into() }
+            else if m.retenue_puissance { format!(" La puce travaille au maximum de la puissance permise{consomme}.") }
+            else { String::new() };
         if t >= CPU_BRULANT { dit(Grave, Sujet::Chaleur, format!("Le processeur est brûlant : {t} °C.{watts}"), "Dégagez les aérations et fermez le programme le plus gourmand."); }
         else if t >= CPU_CHAUD { dit(Attention, Sujet::Chaleur, format!("Le processeur chauffe : {t} °C.{watts}"), "C'est supportable un moment ; vérifiez que l'air circule."); }
         else { dit(Bien, Sujet::Chaleur, format!("La température est bonne : {t} °C.{watts}"), ""); }

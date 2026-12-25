@@ -1,4 +1,4 @@
-# Limites connues au 24 décembre 2026
+# Limites connues au 25 décembre 2026
 
 Une anomalie dont la cause n'est pas prouvée reste ici avec sa signature, même si elle ne s'est pas reproduite. Une nouvelle occurrence rouvre l'issue citée.
 
@@ -8,7 +8,9 @@ Une anomalie dont la cause n'est pas prouvée reste ici avec sa signature, même
 |---|---|
 | Récupération | Retour arrière et coupure de courant jamais rejoués sur le SSD installé : `NOT_RUN`. |
 | Endurance | 24 h avec bureau, navigateur et application 3D ; 50 démarrages de suite : `NOT_RUN` (série arrêtée à la main à 10 sur 10). |
-| Permissions | Pas de permission par application. |
+| Permissions | Quatre accès seulement : réseau, documents, clés USB, carte graphique. Tous les programmes Windows partagent une identité. Un programme installé par `apk` n'est pas concerné. Le nom, la taille et la date d'un document restent visibles. Ce qui est déjà ouvert le reste après un retrait, sauf une nouvelle connexion. Les applications partagent un même dossier personnel. |
+| Assistant | Petit modèle de 2 milliards de paramètres : il peut se tromper avec assurance. Il n'agit pas sur la machine. 1,3 Go à télécharger une fois. Son moteur n'est dans l'image que si elle est construite avec `BOUCHAUD_ASSISTANT` ([construction](CONSTRUIRE.md)). |
+| Réseau | Une application qui envoie beaucoup ignore encore la fenêtre annoncée par l'autre côté. |
 | Périphériques USB | FAT32 seulement ; 12 000 éléments au plus par clé, lecture seule au-delà ; un fichier modifié est repris en mémoire en entier. Notification du clavier et de la souris : prouvée sous KVM, `NOT_RUN` sur le Trigkey. |
 | 3D | OpenGL en fenêtre seulement. Vulkan, suites publiques de tests et affichage sans relecture : `NOT_RUN`. Aucun quota de mémoire vidéo par application. |
 | Son | Entendu sur la prise jack. Rien en HDMI (écran sans haut-parleurs probable). |

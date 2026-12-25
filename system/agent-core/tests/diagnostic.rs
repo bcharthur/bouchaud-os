@@ -4,7 +4,7 @@ fn saine() -> Machine {
     Machine {
         coeurs: 16, cpu_pct: Some(7), programmes: vec![("/bin/bo-navigateur".into(), 40)],
         ram_utilisee_mo: 3000, ram_totale_mo: 14000, cpu_c: Some(58), gpu_c: Some(50), gpu_pct: Some(30),
-        puissance_w: Some(12), limite_w: Some(54), ecran_hz: Some(100), images_par_s: Some(100),
+        puissance_w: Some(12), retenue_puissance: false, retenue_chaleur: false, ecran_hz: Some(100), images_par_s: Some(100),
         disque: Some((20 << 30, 200 << 30)), reseau_present: true, reseau_adresse: true, mise_a_jour_saine: Some(true), refus: vec![],
     }
 }
@@ -36,9 +36,11 @@ fn chaque_probleme_est_nomme_avec_sa_mesure() {
     assert_eq!(trouve(&m, Sujet::Processeur).gravite, Attention);
     m.ram_utilisee_mo = 13_500;
     assert_eq!(trouve(&m, Sujet::Memoire).gravite, Grave);
-    m.cpu_c = Some(96); m.puissance_w = Some(54);
+    m.cpu_c = Some(96); m.puissance_w = Some(63); m.retenue_puissance = true;
     let c = trouve(&m, Sujet::Chaleur);
-    assert!(c.gravite == Grave && c.dit.contains("96 °C") && c.dit.contains("limite de puissance (54 W sur 54)"));
+    assert!(c.gravite == Grave && c.dit.contains("96 °C") && c.dit.contains("puissance permise (63 W)"));
+    m.retenue_chaleur = true;
+    assert!(trouve(&m, Sujet::Chaleur).dit.contains("se ralentit pour ne pas chauffer"));
     m.gpu_pct = Some(99); m.images_par_s = Some(40);
     assert!(trouve(&m, Sujet::Graphique).dit.contains("40 images par seconde sur 100"));
     m.disque = Some((97, 100));

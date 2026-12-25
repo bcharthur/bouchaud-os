@@ -27,6 +27,10 @@ pub struct Mesures {
     pub bride: u16,
 }
 
+/// Les causes de `bride`, dans l'ordre de `THROTTLER_STATUS_BIT_*`.
+pub const BRIDE_PUISSANCE: u16 = 0b1111;
+pub const BRIDE_CHALEUR: u16 = 0b111_0000 | 0b110_0000_0000;
+
 /// Mots de 16 bits de la table.
 pub const MOTS: usize = 74;
 

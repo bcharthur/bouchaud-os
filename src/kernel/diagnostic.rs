@@ -5,6 +5,7 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use bouchaud_agent_core::diagnostic::{self as d, Machine, Veille};
+use crate::drivers::amd::telemetrie::{BRIDE_CHALEUR, BRIDE_PUISSANCE};
 use crate::kernel::security::{autorisations, permissions::{Evenement, Permission}};
 use crate::kernel::sync::SpinLock;
 use crate::kernel::{system_metrics, task, timer};
@@ -23,7 +24,8 @@ fn machine() -> Machine {
             m.gpu_c = Some(g.temperature_c.into());
             m.gpu_pct = Some(g.occupation_pct.into());
             m.puissance_w = Some(g.puissance_w.into());
-            m.limite_w = Some(g.limite_w.into());
+            m.retenue_puissance = g.bride & BRIDE_PUISSANCE != 0;
+            m.retenue_chaleur = g.bride & BRIDE_CHALEUR != 0;
         }
     }
     m.disque = crate::fs::atelier::occupation();
@@ -41,15 +43,19 @@ fn vers(p: Permission) -> &'static str {
     }
 }
 
-/// La part d'un coeur prise par chaque programme pendant une seconde.
+/// Les deux derniers releves du temps processeur, un par seconde.
+struct Charges { avant: (u64, Vec<(u32, u64)>), dernier: (u64, Vec<(u32, u64)>) }
+static CHARGES: SpinLock<Charges> = SpinLock::new(Charges { avant: (0, Vec::new()), dernier: (0, Vec::new()) });
+
+/// La part d'un coeur prise par chaque programme depuis une a deux secondes.
+/// Sans attente : le terminal appelle depuis le fil qui peint le bureau.
 fn programmes() -> Vec<(String, u32)> {
-    let avant = task::charges_graphiques();
-    let debut = timer::monotonic_ns();
-    task::sleep_ticks(timer::TICKS_PER_SECOND);
+    let (debut, avant) = CHARGES.lock().avant.clone();
+    if debut == 0 { return Vec::new(); }
     let ecoule = timer::monotonic_ns().saturating_sub(debut).max(1);
     let noms = task::processes();
     task::charges_graphiques().iter().filter_map(|c| {
-        let depuis = avant.iter().find(|a| a.pid == c.pid).map_or(0, |a| a.cpu_ns);
+        let depuis = avant.iter().find(|a| a.0 == c.pid).map_or(0, |a| a.1);
         let part = (c.cpu_ns.saturating_sub(depuis).saturating_mul(100) / ecoule) as u32;
         let p = noms.iter().find(|p| p.pid == c.pid)?;
         (part != 0).then(|| (p.metadata.lock().name.clone(), part))
@@ -67,8 +73,7 @@ pub fn commande(theme: &str) -> String {
 }
 
 /// `/proc/bouchaud/diagnostic` : la date et l'etat, joints par l'Assistant a une
-/// question sur la machine. Sans attente ni parcours : seuls les programmes
-/// (une seconde de mesure) y manquent.
+/// question sur la machine.
 pub fn releve() -> String {
     let mut t = String::new();
     if let Some(ns) = crate::kernel::abi::realtime_ns_ancree() {
@@ -77,7 +82,9 @@ pub fn releve() -> String {
         t.push_str(&d::date_en_francais(s));
         t.push('\n');
     }
-    t.push_str(&d::raconte(&machine(), ""));
+    let mut m = machine();
+    m.programmes = programmes();
+    t.push_str(&d::raconte(&m, ""));
     t
 }
 
@@ -115,9 +122,15 @@ pub fn permissions(journal: bool) -> String {
 
 static VEILLE: SpinLock<Veille> = SpinLock::new(Veille::neuve());
 
-/// Une fois par seconde, depuis le fil des mesures. Ne lit que des releves deja
-/// faits : ni disque, ni parcours des processus.
+/// Une fois par seconde, depuis le fil des mesures. Ne touche pas au disque.
 pub fn veille() {
+    let charges = (timer::monotonic_ns(), task::charges_graphiques().iter().map(|c| (c.pid, c.cpu_ns)).collect());
+    // L'ancien releve est rendu hors du verrou.
+    let _ancien = {
+        let mut c = CHARGES.lock();
+        let dernier = core::mem::replace(&mut c.dernier, charges);
+        core::mem::replace(&mut c.avant, dernier)
+    };
     let m = machine();
     let alerte = VEILLE.lock().observe(&m, timer::monotonic_ms());
     if let Some(c) = alerte {
