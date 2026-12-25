@@ -14,6 +14,11 @@ if [[ ${BOUCHAUD_P10_GPU_VULKAN:-0} == 1 ]]; then
     VULKAN_COMPOSITOR=ON
     BUILD="$BUILD-vulkan"
 fi
+# BOUCHAUD_NAUTILE_TAILLE_V1 : le slot de mise a jour a une taille fixe. Le code
+# jamais appele part, les fonctions identiques n'en font qu'une quand personne ne
+# compare leurs adresses (`safe`), les relocations se compactent (glibc >= 2.36).
+TAILLE_CXX="-ffunction-sections -fdata-sections"
+TAILLE_LIEN="-Wl,--gc-sections -Wl,--icf=safe -Wl,-z,pack-relative-relocs"
 # BOUCHAUD_PGO_V1 : le compilateur place le code d'apres un vrai parcours
 # (`tools/lab/nautile/suite.html`), comme Chrome et Firefox. `BO_PGO=genere`
 # construit a part les services instrumentes ; sinon le profil versionne sert,
@@ -348,7 +353,7 @@ cmake -S "$SRC" -B "$BUILD" -G Ninja \
     -D_VCPKG_INSTALLED_DIR="$VCPKG_INSTALLED_ROOT" \
     -DVCPKG_TARGET_TRIPLET="$VCPKG_TRIPLET" \
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-    -DCMAKE_CXX_FLAGS="-Wno-error=invalid-constexpr${PGO_FLAGS:+ $PGO_FLAGS}" \
+    -DCMAKE_CXX_FLAGS="-Wno-error=invalid-constexpr $TAILLE_CXX${PGO_FLAGS:+ $PGO_FLAGS}" \
     -DBUILD_SHARED_LIBS=OFF \
     -DBUILD_TESTING=OFF \
     -DENABLE_GUI_TARGETS=ON \
@@ -360,7 +365,7 @@ cmake -S "$SRC" -B "$BUILD" -G Ninja \
     -DENABLE_INSTALL_FREEDESKTOP_FILES=OFF \
     -DLADYBIRD_ENABLE_CPPTRACE=OFF \
     -DLAGOM_USE_LINKER=lld \
-    -DCMAKE_EXE_LINKER_FLAGS="-L$VCPKG/lib"
+    -DCMAKE_EXE_LINKER_FLAGS="-L$VCPKG/lib $TAILLE_LIEN"
 
 # Ladybird construit plusieurs executables uniquement pour LA MACHINE HOTE.
 # Le run #39 a montre que generate_interpreter_layout se liait puis segfaultait
