@@ -58,7 +58,10 @@ int main(int argc, char **argv)
     const llama_vocab *vocab = llama_model_get_vocab(modele);
     llama_context_params cp = llama_context_default_params();
     cp.n_ctx = CONTEXTE; cp.n_batch = LOT; cp.n_ubatch = LOT;
-    cp.n_threads = cp.n_threads_batch = atoi(argv[2]) > 0 ? atoi(argv[2]) : 4;
+    // Lire la question est du calcul, court : le double de fils. Ecrire attend
+    // la memoire, longtemps, et la dispute au bureau.
+    cp.n_threads = atoi(argv[2]) > 0 ? atoi(argv[2]) : 2;
+    cp.n_threads_batch = cp.n_threads * 2;
     cp.no_perf = true;
     llama_context *ctx = llama_init_from_model(modele, cp);
     if (!ctx) { fin(0x15); return 1; }

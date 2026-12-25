@@ -12,7 +12,10 @@ Un résultat physique récent porte sur `d932c1eeaca5` (permissions, réseau, As
 | Bureau, Fichiers, Terminal, Nautile, Périphériques USB, Logiciels, RustRover, DOOM, Réglages ouverts un par un | `deebd1937f71` |
 | Permission demandée par une application téléchargée (carte graphique), accordée, montrée dans Permissions | `d932c1eeaca5` |
 | Réception TCP en réseau local : 127 Mo en 2 s, fichiers identiques, contre 0,82 Mo/s à `deebd1937f71` | `d932c1eeaca5` |
-| Assistant : modèle téléchargé et vérifié en 2 min 30, réponses en quelques secondes, bureau à 98 images/s au moins pendant le calcul | `d932c1eeaca5` |
+| Assistant : modèle téléchargé et vérifié en 2 min 30, réponses en quelques secondes | `d932c1eeaca5` |
+| Coût du modèle pour le bureau à 100 images/s : 75 au plus bas avec six fils de calcul, 92 avec trois, 94 avec deux | `6621a9b97df2` |
+| Après un vrai redémarrage : permission et modèle retrouvés ; Internet refusé à un programme Windows, qui s'ouvre quand même | `90fdb6b8a064` |
+| Une question sensible reçoit la fiche vérifiée, sans le modèle ; Wikipédia dans Nautile | `6621a9b97df2` |
 | Fond animé dès la première image visible | #554 |
 | Effets automatiques du fond : 100 images/s, 2,1 ms par image en moyenne | `80964ef25808` |
 | Mesures de la carte graphique et de la puce : Activité, Tableau OSI, `metrics.json` | `deebd1937f71` ; JSON : `7d00be524630` |
@@ -25,7 +28,7 @@ Un résultat physique récent porte sur `d932c1eeaca5` (permissions, réseau, As
 
 ## Pas joué
 
-Connexion Wi-Fi depuis les Réglages avec le bon mot de passe, 24 h avec une application 3D, 50 démarrages de suite, retour arrière et coupure de courant sur le SSD, appairage Bluetooth, permissions du réseau, des documents et des clés sur le Trigkey, notification du clavier et de la souris USB sur le Trigkey : `NOT_RUN`.
+Connexion Wi-Fi depuis les Réglages avec le bon mot de passe, 24 h avec une application 3D, 50 démarrages de suite, retour arrière et coupure de courant sur le SSD, appairage Bluetooth, permissions des documents et des clés sur le Trigkey, Internet accordé à un programme Windows depuis la question, notification du clavier et de la souris USB sur le Trigkey : `NOT_RUN`.
 
 ## Où en est la stabilisation
 

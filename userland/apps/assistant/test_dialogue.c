@@ -40,6 +40,16 @@ int main(void)
     assert(dg_fiches(f, "Traduis : he threatens, il menace", &r, &seule) == 1 && dg_fiches(f, "Écris un mot sur Windows", &r, &seule) == 0);
     assert(dg_fiches(f, "On m'écrit pour me menacer", &r, &seule) == 1 && dg_fiches(f, "Installer Windows", &r, &seule) == 1);
 
+    assert(dg_effort("Pourquoi mon PC chauffe ?") && dg_effort("Mon ordinateur est lent.") && dg_effort("ça rame!") && !dg_effort("ça ramera"));
+    assert(!dg_effort("Une recette de chocolat chaud") && !dg_effort("Des lentilles pour mon ordinateur"));
+    tx_vide(&r);
+    dg_releve("Nous sommes lundi.\nUn point :\n  !  Ça chauffe.\n     -> Aérez.\n  ok Le reste va.", &r);
+    assert(!strcmp(r.t, "Un point :\n- Attention : Ça chauffe.\n  Conseil : Aérez.\n- Le reste va."));
+    tx_vide(&r); dg_releve("", &r); assert(!r.n);
+
+    assert(dg_tache("Ecris un long mail pour un plombier") && dg_tache("\xc3\x89" "cris-lui") && dg_tache("Resume ce texte"));
+    assert(!dg_tache("Et pour la chaleur ?") && !dg_tache("On m'écrit des menaces"));
+
     size_t s;
     assert(dg_ligne("un deux trois", 8, un, &s) == 7 && s == 8);
     assert(dg_ligne("anticonstitution", 5, un, &s) == 5 && s == 5);

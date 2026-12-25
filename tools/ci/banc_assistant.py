@@ -84,7 +84,7 @@ class Banc(BancUtilisable):
         self.exige(self.attend(r"ASSISTANT_PRET", 90) is not None, "le moteur se reveille")
         time.sleep(1)
         self.capture("03-pret")
-        for i, (nom, minimum) in enumerate((("04-chauffe", 40), ("05-mail", 40), ("06-permissions", 0))):
+        for i, (nom, minimum) in enumerate((("04-chauffe", 0), ("05-mail", 40), ("06-permissions", 0))):
             depuis = self.taille()
             if i:
                 self.clique(ox + l - 100, oy + 26)
@@ -92,13 +92,15 @@ class Banc(BancUtilisable):
             self.clique(ox + l // 2, oy + 56 + 40 + 48 + 19 + 48 * i)
             if not minimum:
                 # Une fiche verifiee repond : le modele n'est pas consulte.
-                self.exige(self.attend(r"ASSISTANT_FICHE octets=\d+ seule=0", 5, depuis) is not None, "la fiche des permissions repond seule")
+                mesure = int(i == 0)
+                self.exige(self.attend(rf"ASSISTANT_FICHE octets=\d+ seule=0 mesure={mesure}", 5, depuis) is not None,
+                           "les mesures de la machine repondent" if mesure else "la fiche des permissions repond seule")
                 time.sleep(1)
                 self.exige("ASSISTANT_QUESTION" not in self.texte()[depuis:], "le modele n'a rien dit")
                 self.capture(nom)
                 continue
-            m = self.attend(r"ASSISTANT_QUESTION octets=\d+ machine=(\d) fiches=(\d)", 10, depuis)
-            attendu = [("1", "0"), ("0", "0")][i]
+            m = self.attend(r"ASSISTANT_QUESTION octets=\d+ machine=(\d) fiches=(\d) jointe=(\d)", 10, depuis)
+            attendu = ("0", "0", "0")  # le releve d'avant ne suit pas dans le mail
             self.exige(m is not None and m.groups() == attendu, f"question {i + 1} envoyee ({m and m.groups()})")
             debut = time.monotonic()
             n = self.reponse(120, depuis)
