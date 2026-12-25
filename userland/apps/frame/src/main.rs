@@ -242,7 +242,7 @@ fn joue() -> Result<(), Echec> {
                 }
                 match &image {
                     Some(Image::Film(f)) => {
-                        sortie.montre(gpu, Some(&f.vue()), f.cadre);
+                        sortie.montre(gpu, Some(f.vues()), f.cadre);
                         sortie.prepare(gpu)?;
                     }
                     _ => sortie.montre(gpu, None, Cadre::ENTIER),
@@ -339,7 +339,9 @@ fn joue() -> Result<(), Echec> {
         let us = t.elapsed().as_micros();
         (n, cumul, pire) = (n + 1, cumul + us, pire.max(us));
         if n == 1 || n.is_multiple_of(6000) {
-            println!("FRAME_FOND images={n} moyenne_us={} pire_us={pire}", cumul / u128::from(n));
+            let part = |us: u128| us / u128::from(n);
+            println!("FRAME_FOND images={n} moyenne_us={} pire_us={pire} envoi_us={} attente_us={} copie_us={}", part(cumul),
+                part(if let Image::Film(f) = im { f.envoi } else { 0 }), part(sortie.durees[0]), part(sortie.durees[1]));
             pire = 0;
         }
     }
