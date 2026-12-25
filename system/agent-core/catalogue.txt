@@ -62,6 +62,11 @@ volume | lecture | volume | Le volume du son
 volume_regle | action | volume {n} | Régler le volume
 son_coupe | action | volume muet | Couper le son
 son_remet | action | volume son | Remettre le son
+sante | lecture | diagnostic | L'état de la machine, expliqué
+lenteur | lecture | diagnostic lenteur | Ce qui peut ralentir la machine
+chaleur | lecture | diagnostic chaleur | D'où vient la chaleur
+permissions | lecture | permissions | Ce que vos applications ont le droit de faire
+permissions_refus | lecture | permissions journal | Ce que vos applications ont tenté ou utilisé
 historique | lecture | history | Les dernières commandes
 eteint | danger | poweroff | Éteindre la machine
 redemarre | danger | reboot | Redémarrer la machine

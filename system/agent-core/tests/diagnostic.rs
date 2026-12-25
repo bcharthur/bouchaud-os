@@ -1,0 +1,94 @@
+use bouchaud_agent_core::diagnostic::{*, Gravite::*};
+
+fn saine() -> Machine {
+    Machine {
+        coeurs: 16, cpu_pct: Some(7), programmes: vec![("/bin/bo-navigateur".into(), 40)],
+        ram_utilisee_mo: 3000, ram_totale_mo: 14000, cpu_c: Some(58), gpu_c: Some(50), gpu_pct: Some(30),
+        puissance_w: Some(12), limite_w: Some(54), ecran_hz: Some(100), images_par_s: Some(100),
+        disque: Some((20 << 30, 200 << 30)), reseau_present: true, reseau_adresse: true, mise_a_jour_saine: Some(true), refus: vec![],
+    }
+}
+fn trouve(m: &Machine, s: Sujet) -> Constat { examine(m).into_iter().find(|c| c.sujet == s).expect("constat") }
+
+#[test]
+fn une_machine_saine_va_bien() {
+    let m = saine();
+    assert!(examine(&m).iter().all(|c| c.gravite == Bien && c.conseil.is_empty()));
+    assert!(raconte(&m, "").starts_with("Tout va bien."));
+    assert!(raconte(&m, "lenteur").starts_with("Rien ne ralentit"));
+}
+
+#[test]
+fn une_mesure_absente_ne_dit_rien() {
+    assert!(examine(&Machine::default()).is_empty());
+    assert!(raconte(&Machine::default(), "").starts_with("Aucune mesure"));
+}
+
+#[test]
+fn chaque_probleme_est_nomme_avec_sa_mesure() {
+    let mut m = saine();
+    m.cpu_pct = Some(97);
+    m.programmes = vec![("/usr/bin/petit".into(), 20), ("/home/atelier/Applications/Jeu/programme-lourd".into(), 1450)];
+    let c = trouve(&m, Sujet::Processeur);
+    assert!(c.gravite == Grave && c.dit.contains("97 %") && c.dit.contains("programme-lourd, qui occupe 14 cœurs"), "{}", c.dit);
+    let mut m = saine();
+    m.programmes = vec![("bloque".into(), 99)];
+    assert_eq!(trouve(&m, Sujet::Processeur).gravite, Attention);
+    m.ram_utilisee_mo = 13_500;
+    assert_eq!(trouve(&m, Sujet::Memoire).gravite, Grave);
+    m.cpu_c = Some(96); m.puissance_w = Some(54);
+    let c = trouve(&m, Sujet::Chaleur);
+    assert!(c.gravite == Grave && c.dit.contains("96 °C") && c.dit.contains("limite de puissance (54 W sur 54)"));
+    m.gpu_pct = Some(99); m.images_par_s = Some(40);
+    assert!(trouve(&m, Sujet::Graphique).dit.contains("40 images par seconde sur 100"));
+    m.disque = Some((97, 100));
+    assert_eq!(trouve(&m, Sujet::Disque).gravite, Grave);
+    m.reseau_adresse = false;
+    assert_eq!(trouve(&m, Sujet::Reseau).gravite, Attention);
+    m.mise_a_jour_saine = Some(false);
+    m.refus = vec![("mGBA".into(), "à Internet".into()), ("x".into(), "y".into())];
+    assert_eq!(trouve(&m, Sujet::Permissions).dit, "mGBA a été empêché d'accéder à Internet (2 refus au total).");
+    let tous = examine(&m);
+    assert!(tous.windows(2).all(|w| w[0].gravite <= w[1].gravite), "les plus graves d'abord");
+    let chaleur = raconte(&m, "chaleur");
+    assert!(chaleur.contains("96 °C") && !chaleur.contains("mGBA") && !chaleur.contains("disque"));
+}
+
+#[test]
+fn la_veille_previent_une_fois_et_attend_que_ca_dure() {
+    let (mut v, bien) = (Veille::neuve(), saine());
+    let mut chaud = saine();
+    chaud.cpu_c = Some(97);
+    assert!(v.observe(&chaud, 0).is_none() && v.observe(&chaud, 19_000).is_none());
+    // Un pic bref ne previent personne.
+    assert!(v.observe(&bien, 19_500).is_none() && v.observe(&chaud, 20_000).is_none());
+    assert_eq!(v.observe(&chaud, 40_000).unwrap().sujet, Sujet::Chaleur);
+    for t in 0..1000 { assert!(v.observe(&chaud, 41_000 + t * 1000).is_none()); }
+    // Autour du seuil : toujours une seule alerte.
+    for t in 0..1000u64 { assert!(v.observe(if t % 60 < 30 { &bien } else { &chaud }, 2_000_000 + t * 1000).is_none()); }
+    // Revenu apres dix minutes de calme : a redire.
+    for t in 0..=600 { assert!(v.observe(&bien, 4_000_000 + t * 1000).is_none()); }
+    assert!(v.observe(&chaud, 4_700_000).is_none());
+    assert!(v.observe(&chaud, 4_720_000).is_some());
+}
+
+#[test]
+fn deux_problemes_deux_alertes() {
+    let mut v = Veille::neuve();
+    let mut m = saine();
+    m.cpu_c = Some(99); m.ram_utilisee_mo = 13_900;
+    v.observe(&m, 0);
+    assert_eq!(v.observe(&m, 10_000).unwrap().sujet, Sujet::Memoire);
+    assert_eq!(v.observe(&m, 20_000).unwrap().sujet, Sujet::Chaleur);
+}
+
+#[test]
+fn jamais_connecte_n_est_pas_une_panne() {
+    let mut v = Veille::neuve();
+    let mut hors = saine();
+    hors.reseau_adresse = false;
+    for t in 0..100 { assert!(v.observe(&hors, t * 1000).is_none()); }
+    v.observe(&saine(), 200_000);
+    v.observe(&hors, 201_000);
+    assert_eq!(v.observe(&hors, 221_000).unwrap().sujet, Sujet::Reseau);
+}

@@ -326,8 +326,15 @@ def fonds(p):
     return tuile("bleunuit", s, p, arete=.4)
 
 
+def permissions(p):
+    # Un bouclier, coche en ambre : la personne a decide.
+    bouclier = '<path d="M128 40l76 26v58c0 48-32 78-76 96-44-18-76-48-76-96V66z" fill="url(#bleuvif)"/>'
+    moitie = '<path d="M128 40l76 26v58c0 48-32 78-76 96z" fill="url(#marine)" opacity=".55"/>'
+    return tuile("creme", pose(bouclier, p) + moitie + trait("M92 126l27 27 48-54", "#ffc24a", 26 if p else 19), p)
+
+
 APPS = {f.__name__: f for f in (navigateur, calculatrice, terminal, fichiers, edition, notes, insights,
-                                moniteur, journal, taches, doom, lanceur, logiciels, reseau, fonds)}
+                                moniteur, journal, taches, doom, lanceur, logiciels, reseau, fonds, permissions)}
 APPS["services"] = reglages
 # Types de fichiers qui partagent la matiere des tuiles (20 et 48 px).
 FICHIERS = {"corbeille": corbeille, "image": image}

@@ -80,6 +80,8 @@ pub enum Element {
     Infobulle,
     /// Notifications, au-dessus de tout sauf du voile (BOUCHAUD_NOTIFICATIONS_V1).
     Notifications,
+    /// Une permission a accorder (BOUCHAUD_PERMISSIONS_V1).
+    Question,
     /// Voile de luminosite : plein ecran, translucide, sous le curseur.
     Voile,
     /// Curseur logiciel. Jamais opaque : il a des bords transparents.

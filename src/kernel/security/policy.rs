@@ -11,6 +11,10 @@ use super::profile::{self, SecurityProfile};
 
 #[derive(Clone)]
 struct Entry {
+    /// BOUCHAUD_PERMISSIONS_V1 : l'application telechargee dont ce processus
+    /// descend (0 : aucune). Posee une fois, heritee, jamais retiree : lancer un
+    /// programme du systeme ne fait pas oublier qui l'a lance.
+    application: u16,
     pid: u32,
     image: String,
     credentials: Credentials,
@@ -21,6 +25,8 @@ struct Entry {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Snapshot {
+    /// Voir `Entry::application`.
+    pub application: u16,
     pub pid: u32,
     pub credentials: Credentials,
     pub capabilities: Capabilities,
@@ -112,6 +118,7 @@ fn make_entry(pid: u32, image: &str, uid: u32, gid: u32, image_jit_sure: bool) -
     let profile = profile::classify(image, uid);
     let nnp = profile::sandboxe(profile);
     Entry {
+        application: super::autorisations::application_de(image),
         pid,
         image: image.to_string(),
         credentials: Credentials::new(uid, gid),
@@ -136,6 +143,7 @@ fn make_entry(pid: u32, image: &str, uid: u32, gid: u32, image_jit_sure: bool) -
 
 fn snapshot(entry: &Entry) -> Snapshot {
     Snapshot {
+        application: entry.application,
         pid: entry.pid,
         credentials: entry.credentials,
         capabilities: entry.capabilities,
@@ -194,6 +202,9 @@ fn ensure_entry<'a>(
             accorde_jit_rwx(capacites, new_profile, nnp, image_jit_sure, pid, image);
         entry.profile = new_profile;
         entry.no_new_privs = nnp;
+        if entry.application == 0 {
+            entry.application = super::autorisations::application_de(image);
+        }
         entry.image.clear();
         entry.image.push_str(image);
     }
@@ -255,6 +266,7 @@ pub fn launch(image: &str) -> Snapshot {
     let gid = session.gid() as u32;
     let profile = profile::classify(image, uid);
     Snapshot {
+        application: super::autorisations::application_de(image),
         pid: 0,
         credentials: Credentials::new(uid, gid),
         capabilities: profile::initial_capabilities(image, uid),
@@ -345,6 +357,18 @@ pub fn renonce_secrets_current() {
 }
 
 /// Le processus `pid` detient-il les secrets de l'utilisateur ?
+/// Un script d'une application (`AppRun`) s'execute sous l'image de son
+/// interpreteur, un programme du systeme : c'est le SCRIPT qui dit a qui il
+/// appartient. Il perd aussi les identifiants, comme tout programme installe.
+pub fn script_execute(chemin: &str) {
+    let application = super::autorisations::application_de(chemin);
+    if application == 0 { return; }
+    avec_entree(&task::current_process(), |e| {
+        if e.application == 0 { e.application = application; }
+        e.capabilities = e.capabilities.without(Capabilities::SECRETS);
+    });
+}
+
 pub fn detient_secrets(pid: u32) -> bool {
     task::process_by_pid(pid).is_some_and(|p| avec_entree(&p, |e| e.capabilities.contains(Capabilities::SECRETS)))
 }

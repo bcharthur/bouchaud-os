@@ -14,6 +14,7 @@ pub mod navigateur;
 #[path = "memory/page_cache.rs"]
 pub mod clean_page_cache;
 pub mod etat_systeme;
+pub mod diagnostic;
 #[path = "memory/readahead.rs"]
 pub mod readahead;
 /// Prechauffage du cache de pages propres pour le navigateur.

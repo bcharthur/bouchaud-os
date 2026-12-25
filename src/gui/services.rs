@@ -1001,6 +1001,7 @@ fn fil_mesures_processus() -> ! {
         let mut depuis = crate::kernel::timer::monotonic_ns();
         crate::drivers::amd::telemetrie::releve();
         crate::kernel::system_metrics::publish_serial();
+        crate::kernel::diagnostic::veille();
         releve_interne(Some(&mut depuis));
         crate::kernel::task::point_cooperatif(&mut depuis);
         // P18_SERVICE_GUARDIAN_V1: deux observateurs se couvrent mutuellement.

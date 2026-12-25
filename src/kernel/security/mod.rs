@@ -1,6 +1,7 @@
 pub mod wx;
 pub mod access;
 pub mod audit;
+pub mod autorisations;
 pub mod capability;
 pub mod chemins;
 pub mod credentials;
@@ -9,6 +10,7 @@ pub mod filesystem;
 pub mod memory;
 pub mod network;
 pub mod path;
+pub mod permissions;
 pub mod policy;
 pub mod profile;
 pub mod repetition;

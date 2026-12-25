@@ -212,7 +212,7 @@ pub const INTERNES: &[&str] = &[
     "alloctest", "append", "apps", "arp", "arping", "ata-integrite", "banc-present", "banc-trame",
     "bip", "bluetooth", "bo-update", "bootlog", "breakpoint", "cargo", "cat", "cd", "chmod",
     "chown", "clear", "compta-injection", "console-async", "contexte-banc", "continuation-banc",
-    "cp", "cpuinfo", "curl", "date", "desktop", "devices", "df", "dhcp", "diag-save", "disktest",
+    "cp", "cpuinfo", "curl", "date", "desktop", "devices", "df", "dhcp", "diag-save", "diagnostic", "disktest",
     "disques-internes", "dmesg", "dns", "dnsdiag", "echo", "edit", "elfinfo", "env", "ethinfo",
     "exec", "exit", "export", "expr-selftest", "false", "fautes", "find", "free", "git",
     "gpu-composition", "gpu-curseur", "gpu-irq", "gpu-tampon", "gpu-trame", "gpuinfo", "grep",
@@ -221,7 +221,7 @@ pub const INTERNES: &[&str] = &[
     "launch", "logout", "ls", "lspci", "lsusb", "meminfo", "memtop", "mkdir", "mkfs.bfs", "mount",
     "mv", "nano", "netbanc-dhcp", "netbanc-rx", "netdiag", "netetat", "nice", "nslookup",
     "nvme-parallele", "nvmetest", "ordo-cession", "ordo-rejet-injecte", "ordo-variante",
-    "panic-test", "passwd", "persist-test", "ping", "pip", "pip3", "poll-selftest", "poweroff",
+    "panic-test", "passwd", "permissions", "persist-test", "ping", "pip", "pip3", "poll-selftest", "poweroff",
     "profil-rip", "ps", "pwd", "pybrowser", "python", "python-selftest", "python3", "reboot",
     "resource-selftest", "resstat", "reveil-precis", "rm", "rmdir", "roadmap", "route", "run",
     "rust-selftest", "rustc", "rustrover", "safe-mode", "sched-latence", "serial-test",
@@ -236,6 +236,7 @@ pub const INTERNES: &[&str] = &[
 
 /// Liste des commandes connues, pour la tab-completion.
 pub const COMMANDS: &[&str] = &[
+    "diagnostic", "permissions",
     "help", "clear", "version", "uname", "sysinfo", "cpuinfo", "meminfo", "resstat", "memtop", "gpuinfo", "resource-selftest", "alloctest",
     "devices", "dmesg", "journal", "history", "uptime", "ticks", "interrupts", "breakpoint",
     "serial-test", "panic-test", "roadmap", "whoami", "id", "users", "useradd",
@@ -1966,6 +1967,8 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
             );
             0
         }
+        "diagnostic" => { println!("{}", crate::kernel::diagnostic::commande(argv.get(1).copied().unwrap_or(""))); 0 }
+        "permissions" => { print!("{}", crate::kernel::diagnostic::permissions(argv.get(1) == Some(&"journal"))); 0 }
         "version" => { c::version(); 0 }
         "uname" => { c::uname(); 0 }
         "sysinfo" => { c::sysinfo(); 0 }

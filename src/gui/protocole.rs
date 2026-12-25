@@ -83,6 +83,10 @@ pub enum Genre {
     /// (`fs::cle_usb::demande`). Le bureau n'obeit qu'a `/bin/usb-gui`, qui a le
     /// foyer : nul autre programme n'efface une cle (BOUCHAUD_USB_GESTIONNAIRE_V1).
     ActionUsb = 12,
+    /// L'application Permissions accorde ou retire un acces
+    /// (`security::autorisations::action`). Le bureau n'obeit qu'a
+    /// `/bin/permissions-gui`, qui a le foyer.
+    ActionPermission = 13,
     // --- gestionnaire de fenetres -> client ---
     Surface = 0x100,
     Configure = 0x101,
@@ -121,6 +125,7 @@ impl Genre {
             8 => Genre::LanceApplication,
             9 => Genre::ReglageRadio,
             12 => Genre::ActionUsb,
+            13 => Genre::ActionPermission,
             10 => Genre::DemandeTaille,
             11 => Genre::PleinEcran,
             0x100 => Genre::Surface,

@@ -1032,6 +1032,7 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
             "bouchaud/systeme" => crate::kernel::etat_systeme::texte(),
             // BOUCHAUD_USB_INVENTAIRE_V1 : ports, appareils et cles USB.
             "bouchaud/usb" => crate::fs::cle_usb::releve(),
+            "bouchaud/permissions" => crate::kernel::security::autorisations::releve(),
             "bouchaud/osi" => crate::net::releve_osi::texte(),
             // BOUCHAUD_TACHES_FENETRES_V1 : les fenetres ouvertes, publiees
             // par le gestionnaire de fenetres, pour le Gestionnaire de taches.

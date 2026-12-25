@@ -264,6 +264,14 @@ fn releve(systeme: &FileSystem, racine: usize) -> Releve {
     r
 }
 
+/// Octets (occupes, total) du volume personnel. `None` sans volume, ou pendant
+/// une ecriture : un releve n'attend pas le disque.
+pub fn occupation() -> Option<(u64, u64)> {
+    let garde = DISQUE.try_lock()?;
+    let occupes: u64 = garde.as_ref()?.occupees.iter().map(|e| e.1).sum();
+    Some((occupes * SECTEUR as u64, format::ZONE_SECTEURS * SECTEUR as u64))
+}
+
 /// Ecrit l'etat courant. Nombre d'entrees, `SANS_ZONE` sans disque, -1 en echec.
 pub fn synchronise() -> i64 {
     match ETAT.load(Acquire) {

@@ -1,0 +1,244 @@
+//! BOUCHAUD_PERMISSIONS_V1, cote noyau : le registre de `permissions.rs`, tenu
+//! pour toute la machine, enregistre sur le disque et montre par le bureau.
+//!
+//! Deux temps, jamais confondus :
+//!   * la PORTE des appels systeme (`syscall.rs`) appelle `demande_*` : elle note
+//!     l'usage ou pose la question, et peut donc attendre ;
+//!   * le CONTROLE (`filesystem.rs`) appelle `permise_chemin` : sans attente, il
+//!     porte sur la cible exacte, et refuse tout ce qui n'est pas accorde.
+
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+use super::permissions::{self, Decision, Permission, Registre, Reponse};
+use super::policy::Snapshot;
+use crate::kernel::sync::SpinLock;
+use crate::kernel::task;
+use crate::kernel::timer::monotonic_ms;
+
+const DOSSIER: &str = ".bouchaud";
+const FICHIER: &str = "permissions";
+/// Le temps de lire la question et d'y repondre.
+const ATTENTE_MS: u64 = 45_000;
+const PAS_MS: u64 = 50;
+
+static REGISTRE: SpinLock<Registre> = SpinLock::new(Registre::neuf());
+static BUREAU: AtomicBool = AtomicBool::new(false);
+static CHARGE: AtomicBool = AtomicBool::new(false);
+static A_ENREGISTRER: AtomicBool = AtomicBool::new(false);
+/// Change a chaque question posee ou close : le bureau ne repeint qu'alors.
+static GENERATION: AtomicU32 = AtomicU32::new(0);
+
+/// Le bureau tourne : quelqu'un peut repondre.
+pub fn bureau_ouvert(ouvert: bool) { BUREAU.store(ouvert, Ordering::Release); }
+
+pub fn numero(nom: &str) -> u16 { REGISTRE.lock().numero(nom) }
+
+/// Le nom des applications est connu de `policy` sous son verrou : aucun appel
+/// d'ici vers `policy` quand REGISTRE est tenu.
+pub fn application_de(image: &str) -> u16 {
+    permissions::application_de(image).map_or(0, numero)
+}
+
+fn change() {
+    GENERATION.fetch_add(1, Ordering::AcqRel);
+    crate::kernel::sync::signale_interface(crate::kernel::sync::SourceReveil::Explicite);
+}
+
+/// Les reponses gardees sur le disque. Relu jusqu'a trouver le fichier : le
+/// volume personnel arrive apres le bureau.
+fn charge() {
+    if CHARGE.load(Ordering::Acquire) { return; }
+    let texte = {
+        let fs = crate::fs::ramfs::fs();
+        let Some(fichier) = fs.resolve("/persist", 0).and_then(|r| fs.find_child(r, DOSSIER))
+            .and_then(|d| fs.find_child(d, FICHIER)) else { return };
+        String::from_utf8(fs.nodes[fichier].content.to_vec()).unwrap_or_default()
+    };
+    if CHARGE.swap(true, Ordering::AcqRel) { return; }
+    let n = REGISTRE.lock().importe(&texte);
+    crate::kernel::dmesg::log_fmt(format_args!("BOUCHAUD_PERMISSIONS_LUES applications={}", n));
+}
+
+fn enregistre_maintenant() -> Result<(), &'static str> {
+    // Ne pas remplacer des reponses qui n'ont pas encore ete lues.
+    charge();
+    let contenu = REGISTRE.lock().exporte();
+    {
+        let mut fs = crate::fs::ramfs::fs();
+        let racine = fs.resolve("/persist", 0).ok_or("zone persistante absente")?;
+        let dossier = match fs.find_child(racine, DOSSIER) {
+            Some(d) => d,
+            None => {
+                let d = fs.mkdir_at(racine, DOSSIER)?;
+                (fs.nodes[d].uid, fs.nodes[d].gid, fs.nodes[d].mode) = (0, 0, 0o700);
+                d
+            }
+        };
+        let fichier = fs.touch_at(dossier, FICHIER)?;
+        (fs.nodes[fichier].uid, fs.nodes[fichier].gid, fs.nodes[fichier].mode) = (0, 0, 0o600);
+        fs.write_node(fichier, &contenu);
+    }
+    CHARGE.store(true, Ordering::Release);
+    if crate::fs::persistance::synchronise() != 0 { return Err("synchronisation du disque en echec"); }
+    Ok(())
+}
+
+fn fil_enregistre() -> ! {
+    while A_ENREGISTRER.swap(false, Ordering::AcqRel) {
+        match enregistre_maintenant() {
+            Ok(()) => crate::serial_println!("BOUCHAUD_PERMISSIONS_ENREGISTREES"),
+            Err(e) => crate::serial_println!("BOUCHAUD_PERMISSIONS_NON_ENREGISTREES raison={}", e),
+        }
+    }
+    task::exit_current(0)
+}
+
+/// Hors du fil du bureau : le disque peut etre lent.
+fn enregistre() {
+    A_ENREGISTRER.store(true, Ordering::Release);
+    if !task::spawn_noyau(fil_enregistre, "permissions") {
+        crate::serial_println!("BOUCHAUD_PERMISSIONS_NON_ENREGISTREES raison=fil-refuse");
+    }
+}
+
+/// Attend la reponse si la question se pose. Faux : refuse.
+fn demande(application: u16, permission: Permission, objet: &str) -> bool {
+    charge();
+    let bureau = BUREAU.load(Ordering::Acquire);
+    let fin = monotonic_ms() + ATTENTE_MS;
+    let mut posee = false;
+    loop {
+        let maintenant = monotonic_ms();
+        let reponse = REGISTRE.lock().demande(application, permission, objet, bureau, maintenant);
+        match reponse {
+            Reponse::Permis => return true,
+            Reponse::Refuse => return false,
+            Reponse::Attendre => {}
+        }
+        if !posee {
+            posee = true;
+            let nom = REGISTRE.lock().nom(application).to_string();
+            crate::serial_println!("BOUCHAUD_PERMISSION_DEMANDE application=\"{}\" permission={}", nom, permission.cle());
+            change();
+        }
+        // Un signal (Ctrl+C, fermeture) ou la fin du delai valent un non.
+        let interrompu = task::sleep_ns_signalable(PAS_MS * 1_000_000).is_some();
+        if interrompu { return false; }
+        if monotonic_ms() >= fin {
+            let nom = {
+                let mut r = REGISTRE.lock();
+                r.sans_reponse(application, permission, monotonic_ms());
+                r.nom(application).to_string()
+            };
+            crate::gui::notifications::pose(crate::gui::notifications::Icone::Alerte,
+                &alloc::format!("{} : accès refusé", nom),
+                &alloc::format!("Sans réponse, il ne peut pas {}.", permission.verbe()),
+                crate::gui::notifications::Cible::Permissions);
+            change();
+        }
+    }
+}
+
+pub fn demande_socket(security: Snapshot, domaine: u32, objet: &str) -> bool {
+    security.application == 0
+        || permissions::pour_socket(domaine).map_or(true, |p| demande(security.application, p, objet))
+}
+
+/// `chemin` : canonique. Peut attendre la reponse de la personne.
+pub fn demande_chemin(security: Snapshot, chemin: &str) -> bool {
+    security.application == 0
+        || permissions::pour_chemin(chemin).map_or(true, |p| demande(security.application, p, chemin))
+}
+
+/// Le controle, sans attente.
+pub fn permise_chemin(security: Snapshot, chemin: &str) -> bool {
+    security.application == 0
+        || permissions::pour_chemin(chemin).map_or(true, |p| REGISTRE.lock().permise(security.application, p))
+}
+
+/// Une application se desinstalle : son dossier s'en va, ses droits aussi.
+pub fn dossier_retire(chemin: &str) {
+    let Some(nom) = permissions::application_de(chemin) else { return };
+    if nom != permissions::WINDOWS && chemin.ends_with(nom) && chemin.rsplit('/').next() == Some(nom)
+        && REGISTRE.lock().oublie(nom)
+    {
+        enregistre();
+    }
+}
+
+// --- Le bureau -------------------------------------------------------------------
+
+#[derive(Clone)]
+pub struct Question { pub application: u16, pub nom: String, pub permission: Permission, pub objet: String }
+
+pub fn question() -> Option<Question> {
+    REGISTRE.lock().question(monotonic_ms()).map(|d| Question {
+        application: d.application, nom: d.nom.clone(), permission: d.permission, objet: d.objet.clone(),
+    })
+}
+
+pub fn generation() -> u32 { GENERATION.load(Ordering::Acquire) }
+
+pub fn decide(application: u16, permission: Permission, permise: bool) {
+    charge();
+    let (nom, neuf) = {
+        let mut r = REGISTRE.lock();
+        let neuf = r.decide(application, permission, permise, monotonic_ms());
+        (r.nom(application).to_string(), neuf)
+    };
+    crate::serial_println!("BOUCHAUD_PERMISSION_DECIDEE application=\"{}\" permission={} permise={}",
+        nom, permission.cle(), permise as u8);
+    if neuf { enregistre(); }
+    change();
+}
+
+/// L'application Permissions change une reponse : numero (u16), permission,
+/// accordee. Le bureau a deja verifie qui la fait (`gui::client`).
+pub fn action(charge_utile: &[u8]) -> bool {
+    let [a, b, p, permise @ (0 | 1)] = charge_utile else { return false };
+    let application = u16::from_le_bytes([*a, *b]);
+    let Some(permission) = Permission::depuis(*p) else { return false };
+    if !REGISTRE.lock().applications().any(|(n, _)| n == application) { return false; }
+    decide(application, permission, *permise == 1);
+    true
+}
+
+fn installees() -> Vec<String> {
+    let mut noms = Vec::new();
+    let fs = crate::fs::ramfs::fs();
+    for racine in ["/home/atelier/Applications", "/persist/Applications", "/Applications", "/persist/apps"] {
+        let Some(dossier) = fs.resolve(racine, 0) else { continue };
+        for i in fs.enfants(dossier).filter(|&i| fs.nodes[i].kind == crate::fs::ramfs::NodeKind::Dir) {
+            let nom = fs.nodes[i].name_str();
+            if nom.starts_with('.') && nom != ".wine" { continue; }
+            if let Some(nom) = permissions::application_de(&alloc::format!("{racine}/{nom}/")) {
+                if !noms.iter().any(|n| n == nom) { noms.push(nom.to_string()); }
+            }
+        }
+    }
+    noms
+}
+
+/// `/proc/bouchaud/permissions`, reserve a `DEBUG` comme les autres releves.
+pub fn releve() -> Vec<u8> {
+    charge();
+    let installees = installees();
+    let mut r = REGISTRE.lock();
+    for nom in &installees { r.numero(nom); }
+    r.releve(monotonic_ms(), |nom| installees.iter().any(|n| n == nom)).into_bytes()
+}
+
+/// Le journal, le plus recent d'abord.
+pub fn journal() -> Vec<permissions::Ligne> { REGISTRE.lock().journal().rev().cloned().collect() }
+
+/// Pour le terminal et l'agent : (application, permissions accordees).
+pub fn accordees() -> Vec<(String, Vec<Permission>)> {
+    charge();
+    let installees = installees();
+    let mut r = REGISTRE.lock();
+    for nom in &installees { r.numero(nom); }
+    r.applications().map(|(n, nom)| (nom.to_string(), permissions::PERMISSIONS.into_iter()
+        .filter(|&p| r.decision(n, p) == Decision::Permise).collect())).collect()
+}

@@ -334,6 +334,13 @@ static PRISES_UDP: SpinLock<Vec<alloc::sync::Weak<SpinLock<SocketState>>>> = Spi
 const DATAGRAMMES_EN_ATTENTE: usize = 1024;
 
 /// `connect`.
+/// « 93.184.216.34:443 », ou `None` si l'adresse n'est pas une adresse IP.
+pub fn destination_ip(addr: u64, len: usize) -> Option<alloc::string::String> {
+    if lit_nom_unix(addr, len).is_some() { return None; }
+    let (ip, port) = read_sockaddr(addr, len)?;
+    Some(alloc::format!("{}.{}.{}.{}:{}", ip[0], ip[1], ip[2], ip[3], port))
+}
+
 pub fn sys_connect(fd: i32, addr: u64, len: usize) -> i64 {
     let state = match socket_of(fd) {
         Ok(state) => state,

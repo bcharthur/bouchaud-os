@@ -16,6 +16,7 @@
 extern crate alloc;
 
 pub mod arguments;
+pub mod diagnostic;
 pub mod modele;
 
 use alloc::{string::String, vec::Vec};

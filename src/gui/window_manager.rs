@@ -117,6 +117,11 @@ fn zone_notifications() -> Rect {
     Rect::neuf(z.x, z.y, z.w.max(0) as u32, z.h.max(0) as u32)
 }
 
+fn zone_question() -> Rect {
+    let z = crate::gui::question::zone();
+    Rect::neuf(z.x, z.y, z.w.max(0) as u32, z.h.max(0) as u32)
+}
+
 fn plein_ecran() -> Rect {
     Rect::neuf(0, 0, fb::width() as u32, fb::height() as u32)
 }
@@ -270,6 +275,9 @@ fn plan_de_scene(
     if crate::gui::notifications::visible() {
         calques.push(Calque::transparent(Element::Notifications, zone_notifications()));
     }
+    if crate::gui::question::visible() {
+        calques.push(Calque::transparent(Element::Question, zone_question()));
+    }
     // BOUCHAUD_ATELIER2_REGLAGES_V1 : le voile de luminosite couvre tout sauf le
     // curseur ; il n'existe que s'il attenue quelque chose.
     if crate::gui::atelier::reglages::opacite_voile() > 0 {
@@ -356,6 +364,7 @@ fn dessine_calque(
         Element::BarreTaches => widgets::draw_taskbar(wins, menu_open, mx, my),
         Element::Infobulle => widgets::draw_infobulle(wins, mx, my),
         Element::Notifications => crate::gui::notifications::dessine(crate::kernel::timer::monotonic_ms()),
+        Element::Question => crate::gui::question::dessine(),
         Element::Curseur => widgets::draw_cursor(souris.0, souris.1),
     }
 }
@@ -603,6 +612,8 @@ fn ouvre_cible(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n: &
     match cible {
         Cible::Aucune => {}
         Cible::Usb => ouvre_app_integree(wins, home, degats, window::KIND_USB, spawn_n),
+        Cible::Moniteur => ouvre_app_integree(wins, home, degats, window::KIND_MONITEUR, spawn_n),
+        Cible::Permissions => ouvre_app_integree(wins, home, degats, window::KIND_PERMISSIONS, spawn_n),
         Cible::Dossier(chemin) => {
             let noeud = crate::fs::ramfs::fs().resolve(&chemin, 0);
             if let Some(noeud) = noeud {
@@ -901,6 +912,8 @@ fn boucle() {
         }
         ouvre_app_integree(&mut wins, home, &mut degats, kind, &mut spawn_n);
     }
+    // Avant tout lancement : une application peut demander des sa premiere ligne.
+    crate::kernel::security::autorisations::bureau_ouvert(true);
     // BOUCHAUD_DOOM_AUTOSTART_BANC_V1 : les bancs QEMU n'ont pas de souris
     // pour double-cliquer ; `BO_AUTOSTART_DOOM=1` ouvre DOOM comme le ferait
     // l'icone (meme chemin `lance_doom`). Une session normale ne l'exporte pas.
@@ -1321,7 +1334,11 @@ fn boucle() {
         let click = left && !prev_left && !glissement_en_cours;
         // BOUCHAUD_NOTIFICATIONS_V1 : un appui sur une notification est a elle,
         // de l'appui au relachement ; la fenetre dessous n'en sait rien.
-        if click {
+        if click && crate::gui::question::clic(mx, my, maintenant) {
+            appui_notification = true;
+            degats.ajoute(Origine::BarreHaute, zone_question());
+            sale = true;
+        } else if click {
             if let Some(cible) = crate::gui::notifications::clic(mx, my, maintenant) {
                 appui_notification = true;
                 ouvre_cible(&mut wins, home, &mut degats, &mut spawn_n, cible);
@@ -2262,6 +2279,11 @@ fn boucle() {
             degats.ajoute(Origine::BarreHaute, zone_notifications());
             sale = true;
         }
+        let (question_change, date_question) = crate::gui::question::avance(maintenant);
+        if question_change {
+            degats.ajoute(Origine::BarreHaute, zone_question());
+            sale = true;
+        }
         // BOUCHAUD_CLE_USB_V1 : monter, ecrire, ejecter -- dans son propre fil.
         let date_cles = crate::fs::cle_usb::tour().map(|dans| maintenant + dans);
         // BOUCHAUD_PLEIN_ECRAN_V1 : une barre apparait ou disparait.
@@ -2676,7 +2698,7 @@ fn boucle() {
             (a, b) => a.or(b),
         };
         let echeance = [echeance, crate::drivers::dcn_mode::echeance_ns(), crate::gui::composition::vue_echeance_ns(),
-            date_bulles.map(|ms| ms * 1_000_000), date_cles.map(|ms| ms * 1_000_000)].into_iter().flatten().min();
+            date_bulles.map(|ms| ms * 1_000_000), date_question.map(|ms| ms * 1_000_000), date_cles.map(|ms| ms * 1_000_000)].into_iter().flatten().min();
         match echeance {
             // Echeance deja atteinte : reboucler tout de suite plutot que de
             // payer deux changements de contexte pour un sommeil nul.
@@ -3687,6 +3709,9 @@ pub(crate) const CHEMIN_OSI: &str = "/bin/osi-gui";
 /// BOUCHAUD_USB_GESTIONNAIRE_V1 : les ports USB et ce qui y est branche ; seul
 /// client autorise a demander un formatage ou une ejection (`Genre::ActionUsb`).
 pub(crate) const CHEMIN_USB: &str = "/bin/usb-gui";
+/// BOUCHAUD_PERMISSIONS_V1 : ce que chaque application a le droit de faire ; seul
+/// client autorise a changer une reponse (`Genre::ActionPermission`).
+pub(crate) const CHEMIN_PERMISSIONS: &str = "/bin/permissions-gui";
 /// BOUCHAUD_FONDS_ECRAN_V1 : lance l'application frame-rust, ou lui demande de se
 /// rouvrir, puis donne au bureau l'adresse de sa page (`connexion::demande`).
 pub(crate) const CHEMIN_FONDS: &str = "/bin/fonds-ecran";
@@ -3769,6 +3794,7 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
         window::KIND_TACHES => Some((CHEMIN_TACHES, "Gestionnaire de tâches", (760, 480))),
         window::KIND_OSI => Some((CHEMIN_OSI, "Tableau OSI", (1080, 700))),
         window::KIND_USB => Some((CHEMIN_USB, "Périphériques USB", (820, 560))),
+        window::KIND_PERMISSIONS => Some((CHEMIN_PERMISSIONS, "Permissions", (860, 600))),
         window::KIND_MONITEUR => Some((CHEMIN_MONITEUR, "Moniteur système", (980, 660))),
         _ => None,
     };
@@ -4607,7 +4633,7 @@ mod profil_trames {
             Element::Fenetre(_) | Element::Fantome(_) => 4,
             Element::Menu => 5,
             Element::Centre => 6,
-            Element::BarreTaches | Element::Infobulle | Element::Notifications => 7,
+            Element::BarreTaches | Element::Infobulle | Element::Notifications | Element::Question => 7,
             Element::Curseur => 8,
         }
     }
