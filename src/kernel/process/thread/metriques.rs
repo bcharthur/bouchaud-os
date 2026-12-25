@@ -366,7 +366,7 @@ fn log_smp_sample(online: usize) {
     };
     let migrations = delta(&current.migrations, &previous.migrations);
     crate::kernel::dmesg::log_fmt(format_args!(
-        "[SMP-SAMPLE] v=3 t_ns={} window_ns={} load={} runnable={} rq={} ctx_delta={} mig_delta={} steal_ok_delta={} steal_try_delta={} steal_rej_bal_delta={} steal_rej_aff_delta={} pf_delta={} tlb_delta={} irq_preempt_delta={} deferred_preempt_delta={} fb_presents_delta={} fb_bytes_delta={}",
+        "[SMP-SAMPLE] v=3 t_ns={} window_ns={} load={} runnable={} rq={} ctx_delta={} mig_delta={} steal_ok_delta={} steal_try_delta={} steal_rej_bal_delta={} steal_rej_aff_delta={} pf_delta={} tlb_delta={} irq_preempt_delta={} deferred_preempt_delta={} fb_presents_delta={} fb_bytes_delta={} coeur_libre={}",
         now, elapsed, sample_list(&load, online), sample_list(&runnable, online),
         sample_list(&rq, online), current.ctx.saturating_sub(previous.ctx),
         migrations[..online].iter().copied().sum::<u64>(),
@@ -380,6 +380,7 @@ fn log_smp_sample(online: usize) {
         current.deferred_preemptions.saturating_sub(previous.deferred_preemptions),
         current.gpu_presents.saturating_sub(previous.gpu_presents),
         current.gpu_bytes.saturating_sub(previous.gpu_bytes),
+        migrations_coeur_libre(),
     ));
 }
 
