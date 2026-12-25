@@ -71,6 +71,7 @@ ENTREES = {"page_fault": ("bo_pf_entree", "page_fault_handler"),
 IF_AUTORISES = {
     "src/arch/x86_64/cpu/idle/lock_park.rs": "idle : sti; hlt",
     "src/arch/x86_64/cpu/idle/scheduler.rs": "idle : sti; hlt",
+    "src/arch/x86_64/cpu/idle/profond.rs": "idle : `endort_coeur`, seul appelant commit_scheduler_idle ; sti; hlt, ou port C2/C3 puis sti",
     "src/arch/x86_64/idt/exceptions.rs": "faute VENUE DE L'ESPACE UTILISATEUR seulement (#PF, et sortie fatale #UD/#GP/#DE/#SS/#PF)",
     "src/arch/x86_64/interrupts.rs": "amorcage (BSP, AP)",
     "src/arch/x86_64/pat.rs": "restauration d'un IF leve a l'entree",

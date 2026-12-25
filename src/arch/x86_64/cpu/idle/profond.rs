@@ -44,7 +44,7 @@ fn sonde_port_sommeil() -> Option<u16> {
 /// Endort ce coeur jusqu'a la prochaine interruption. Interruptions coupees a
 /// l'entree, ouvertes au retour, comme `sti; hlt`.
 #[inline]
-fn dors(cpu: usize) {
+fn endort_coeur(cpu: usize) {
     let mut port = PORT_SOMMEIL[cpu].load(Ordering::Relaxed);
     if port == 0 {
         port = sonde_port_sommeil().map_or(SANS_PORT, u32::from);

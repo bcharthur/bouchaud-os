@@ -41,6 +41,7 @@ FICHIERS = {
     "sommeil": RACINE / "src/kernel/process/thread/sommeil.rs",
     "smp": RACINE / "src/arch/x86_64/smp.rs",
     "idle": RACINE / "src/arch/x86_64/cpu/idle/scheduler.rs",
+    "profond": RACINE / "src/arch/x86_64/cpu/idle/profond.rs",
     "shell": RACINE / "src/shell/mod.rs",
     "flux": RACINE / ".github/workflows/os-primitives.yml",
     "pur": RACINE / "src/kernel/time/reveil_precis.rs",
@@ -58,8 +59,12 @@ PERIODIQUE_EXIGE = ("    if MODE_TIMER_LOCAL.load(Ordering::Acquire) == MODE_LAP
                     "        if !REVEIL_PRECIS_PERIODIQUE.load(Ordering::Relaxed) {\n            return;\n        }")
 HLT = 'unsafe { asm!("sti; hlt", options(nostack)); }'
 AUTOUR_HLT = ("    smp::arme_reveil_precis_avant_hlt();\n"
-              "    " + HLT + "\n"
+              "    endort_coeur(cpu);\n"
               "    smp::retire_reveil_precis_apres_hlt();\n")
+# BOUCHAUD_SOMMEIL_PROFOND_V1 : `endort_coeur` est la seule instruction encadree. Elle
+# n'ouvre les interruptions qu'EN s'endormant (`sti; hlt`) ou APRES (port C2/C3 :
+# une interruption en attente reveille meme IF=0) ; avant, un reveil se perdrait.
+ENDORT_PORT = 'asm!("in al, dx", "sti", "nop",'
 PERIODIQUE = "let court = PERIODIQUE_COURT[cpu].swap(false, Ordering::Relaxed);"
 TSC = "                    ARME_PRECIS[cpu].store(false, Ordering::Relaxed);"
 # BOUCHAUD_REVEIL_DU_V1 : une echeance due ou dans la marge est ARMEE (au plus
@@ -110,8 +115,15 @@ def verifie(t: dict, sources_src: str) -> list:
     if '"reveil-precis" => reveil_precis(argc, &argv),' not in t["shell"]:
         fautes.append("shell : la commande reveil-precis n'est plus branchee.")
     sommeil = corps(t["idle"], "pub fn commit_scheduler_idle_sauf(")
-    if sommeil.count(HLT) != 1 or sommeil.count(AUTOUR_HLT) != 1:
-        fautes.append("idle : l'armement precis n'encadre plus le `sti; hlt` de commit_scheduler_idle.")
+    if "asm!(\"sti; hlt" in sommeil or sommeil.count("endort_coeur(") != 1 or sommeil.count(AUTOUR_HLT) != 1:
+        fautes.append("idle : l'armement precis n'encadre plus le sommeil de commit_scheduler_idle.")
+    dors = corps(t["profond"], "fn endort_coeur(")
+    if dors.count(HLT) != 2 or dors.count(ENDORT_PORT) != 1 or dors.count("asm!(") != 3 or "enable" in dors:
+        fautes.append("idle : `endort_coeur` ouvre les interruptions avant de s'endormir (reveil perdu).")
+    if [l for l in sources_src.splitlines() if " dors(" in l and "fn endort_coeur(" not in l] != ["    endort_coeur(cpu);"]:
+        fautes.append("idle : `endort_coeur` est appele hors de commit_scheduler_idle.")
+    if "un.ecx & (1 << 31) != 0" not in t["profond"] or "__cpuid(6).eax & (1 << 2) == 0" not in t["profond"]:
+        fautes.append("idle : sommeil profond sous hyperviseur, ou sans minuteur qui y survive (ARAT).")
     for f in ("arme_reveil_precis_avant_hlt(", "retire_reveil_precis_apres_hlt("):
         hors = [l for l in sources_src.splitlines() if f in l and "pub fn " not in l]
         if len(hors) != 1:
@@ -221,6 +233,8 @@ def negatifs(t: dict, src: str) -> list:
          "    let maintenant = crate::kernel::timer::monotonic_ns();\n    let decision = crate::kernel::reveil_precis::decide_motif("),
         ("echeance due de nouveau refusee", "pur", DUE_ARMEE, "return Err(Refus::CibleInconnue)"),
         ("armement sorti du hlt", "idle", "    smp::arme_reveil_precis_avant_hlt();\n", ""),
+        ("interruptions ouvertes avant le port", "profond", '"in al, dx", "sti"', '"sti", "in al, dx"'),
+        ("sommeil profond sans ARAT", "profond", " || __cpuid(6).eax & (1 << 2) == 0", ""),
         ("retrait oublie", "idle", "    smp::retire_reveil_precis_apres_hlt();\n", ""),
         ("quantum periodique non restaure", "smp", PERIODIQUE, PERIODIQUE.replace("swap(false", "load(")),
         ("armement TSC jamais efface", "smp", TSC, ""),
@@ -237,7 +251,7 @@ def negatifs(t: dict, src: str) -> list:
             echecs.append(f"mutation inapplicable : {nom}")
             continue
         m[cle] = m[cle].replace(avant, apres, 1)
-        s = src.replace(t[cle], m[cle]) if cle in ("smp", "idle", "shell", "pur") else src
+        s = src.replace(t[cle], m[cle]) if cle in ("smp", "idle", "profond", "shell", "pur") else src
         if not verifie(m, s):
             echecs.append(f"mutation non detectee : {nom}")
     # Une bascule ajoutee ailleurs.
@@ -257,7 +271,7 @@ def main() -> int:
             print(f"verifie-reveil-precis: {f}")
         return 1
     print("verifie-reveil-precis: OK (politique on par defaut (A/B KVM 38732049308), TSC-deadline sous hyperviseur seul, armement autour du hlt, quantum restaure, "
-          "decision pure testee (echeance due armee), periodique et materiel nu a part, A/B a criteres declares ; 36 negatifs)")
+          "decision pure testee (echeance due armee), periodique et materiel nu a part, A/B a criteres declares ; 38 negatifs)")
     return 0
 
 
