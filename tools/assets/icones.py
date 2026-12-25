@@ -341,8 +341,33 @@ def assistant(p):
     return tuile("bleunuit", pose(bulle, p) + etoile + ("" if p else eclat), p, arete=.4)
 
 
+def energie(p):
+    # Un eclair d'ambre : ce que la machine consomme.
+    eclair = '<path d="M146 38L70 140q-6 10 6 10h42l-14 66q-1 10 7 3l78-104q6-10-6-10h-42l14-64q1-10-9-3z" fill="url(#ambre)"/>'
+    return tuile("foret", pose(eclair, p), p, arete=.4)
+
+
+def stockage(p):
+    # Un disque entame : la part occupee en bleu, le quartier d'ambre qui pese.
+    s = ('<circle cx="128" cy="126" r="78" fill="url(#papier)"/>'
+         '<path d="M128 126V48a78 78 0 1 1-67.550 117z" fill="url(#bleuvif)"/>'
+         '<path d="M128 126L60.450 165A78 78 0 0 1 60.450 87z" fill="url(#ambre)"/>')
+    trou = f'<circle cx="128" cy="126" r="{26 if p else 30}" fill="#fbf4ea"/>'
+    return tuile("creme", pose(s, p) + trou, p)
+
+
+def connexions(p):
+    # La machine au centre, ses correspondants autour ; un seul parle, en ambre.
+    e = 14 if p else 9
+    pts = ((66, 74, "bleuclair"), (196, 82, "ambre"), (176, 190, "bleuclair"), (60, 172, "bleuclair"))
+    s = "".join(trait(f"M128 128L{x} {y}", "#7fa8e6", e) for x, y, _ in pts)
+    s += pose("".join(f'<circle cx="{x}" cy="{y}" r="{26 if p else 21}" fill="url(#{f})"/>' for x, y, f in pts), p)
+    return tuile("bleunuit", s + pose(f'<circle cx="128" cy="128" r="{40 if p else 35}" fill="url(#papier)"/>', p), p, arete=.4)
+
+
 APPS = {f.__name__: f for f in (navigateur, calculatrice, terminal, fichiers, edition, notes, insights,
-                                moniteur, journal, taches, doom, lanceur, logiciels, reseau, fonds, permissions, assistant)}
+                                moniteur, journal, taches, doom, lanceur, logiciels, reseau, fonds, permissions, assistant,
+                                energie, stockage, connexions)}
 APPS["services"] = reglages
 # Types de fichiers qui partagent la matiere des tuiles (20 et 48 px).
 FICHIERS = {"corbeille": corbeille, "image": image}

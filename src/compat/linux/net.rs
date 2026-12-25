@@ -92,6 +92,8 @@ pub struct SocketState {
     erreur: i64,
     /// `SO_RCVTIMEO`, en millisecondes ; 0 : attendre sans limite.
     patience_lecture_ms: u64,
+    /// Sa ligne dans `/proc/bouchaud/connexions`, une fois la voie ouverte.
+    suivi: Option<crate::net::connexions::Ligne>,
     /// Present quand le socket `AF_UNIX` ecoute (`listen`).
     pub ecoute_locale: Option<Arc<SpinLock<EcouteLocale>>>,
 }
@@ -186,6 +188,7 @@ impl SocketState {
             poignee: None,
             erreur: 0,
             patience_lecture_ms: 0,
+            suivi: None,
             ecoute_locale: None,
         }
     }
@@ -421,7 +424,7 @@ pub fn sys_connect(fd: i32, addr: u64, len: usize) -> i64 {
 /// Fait avancer une connexion en cours ; vrai si elle l'est encore.
 /// `poll`, `epoll` et chaque appel sur le socket passent ici.
 fn avance_poignee(state: &Arc<SpinLock<SocketState>>) -> bool {
-    let (observe, port, issue) = {
+    let (observe, pair, issue) = {
         let mut s = state.lock();
         let Some((p, observe)) = s.poignee.as_mut() else { return false };
         let observe = *observe;
@@ -433,8 +436,13 @@ fn avance_poignee(state: &Arc<SpinLock<SocketState>>) -> bool {
         };
         s.poignee = None;
         s.erreur = issue;
-        (observe, s.peer.map_or(0, |(_, port)| port), issue)
+        (observe, s.peer, issue)
     };
+    let port = pair.map_or(0, |(_, port)| port);
+    if let Some((ip, port)) = pair.filter(|_| issue == 0) {
+        let ligne = crate::net::connexions::Ligne::ouvre(ip, port, true);
+        state.lock().suivi = Some(ligne);
+    }
     crate::kernel::fd::note_activite(cle_sortie(state));
     crate::kernel::fd::note_activite(crate::kernel::fd::cle_de(state));
     if observe {
@@ -650,11 +658,26 @@ pub fn envoie_octets(fd: i32, data: &[u8], _flags: u32, addr: u64, addr_len: usi
                 );
             }
             if parti {
+                note_emis_udp(&state, ip, port, len);
                 len as i64
             } else {
                 -errno::ENETUNREACH
             }
         }
+    }
+}
+
+/// Compte un datagramme parti dans `/proc/bouchaud/connexions`. La ligne
+/// s'ouvre hors du verrou du socket : elle lit le nom du processus.
+fn note_emis_udp(state: &Arc<SpinLock<SocketState>>, ip: Ipv4Addr, port: u16, octets: usize) {
+    let connue = state.lock().suivi.as_ref().is_some_and(|l| l.vers(ip, port));
+    if !connue {
+        let ligne = crate::net::connexions::Ligne::ouvre(ip, port, false);
+        let ancienne = state.lock().suivi.replace(ligne);
+        drop(ancienne);
+    }
+    if let Some(suivi) = &state.lock().suivi {
+        suivi.emis(octets);
     }
 }
 
@@ -767,6 +790,12 @@ fn livre_datagramme(
             return;
         }
         etat.datagrams.push_back((source, entete.src_port, donnees.to_vec()));
+        if let Some(suivi) = etat.suivi.as_ref().filter(|s| s.vers(source, entete.src_port)) {
+            suivi.recu(donnees.len());
+        }
+    }
+    if entete.src_port == 53 {
+        crate::net::connexions::apprend(donnees);
     }
     if suivi {
         crate::net::sonde_dns::note(crate::net::sonde_dns::Barreau::SocketLivre);
@@ -979,6 +1008,9 @@ fn recoit_octets(fd: i32, buffer: u64, len: usize, flags: u32, addr: u64, addr_l
 
                 if let Some(data) = pret {
                     let read = data.len();
+                    if !apercu {
+                        if let Some(suivi) = &state.lock().suivi { suivi.recu(read); }
+                    }
                     return if user_write(buffer, &data) {
                         read as i64
                     } else {
@@ -1351,6 +1383,7 @@ fn send_bytes(fd: i32, data: &[u8], addr: u64, addr_len: usize, _flags: u32) -> 
                 None => return -errno::EMSGSIZE,
             };
             if crate::net::send_ip(ip, crate::net::internet::ipv4::PROTO_UDP, &packet[..size]) {
+                note_emis_udp(&state, ip, port, data.len());
                 data.len() as i64
             } else {
                 -errno::ENETUNREACH
@@ -1387,7 +1420,9 @@ fn ecrit_tcp(fd: i32, state: &Arc<SpinLock<SocketState>>, data: &[u8], flags: u3
             match borrowed.conn.as_mut() {
                 Some(conn) => {
                     let n = conn.ecrit(&data[total..]);
-                    (n, conn.closed, conn.abandonnee)
+                    let etat = (n, conn.closed, conn.abandonnee);
+                    if let Some(suivi) = &borrowed.suivi { suivi.emis(n); }
+                    etat
                 }
                 None => return -errno::ENOTCONN,
             }

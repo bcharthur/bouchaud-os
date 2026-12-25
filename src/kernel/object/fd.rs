@@ -1048,6 +1048,7 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
             "bouchaud/permissions" => crate::kernel::security::autorisations::releve(),
             "bouchaud/diagnostic" => crate::kernel::diagnostic::releve().into_bytes(),
             "bouchaud/osi" => crate::net::releve_osi::texte(),
+            "bouchaud/connexions" => crate::net::connexions::texte(),
             // BOUCHAUD_TACHES_FENETRES_V1 : les fenetres ouvertes, publiees
             // par le gestionnaire de fenetres, pour le Gestionnaire de taches.
             // L'apparence du bureau, pour les applications (`composants.h`).
@@ -1120,7 +1121,7 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
             "bouchaud" => alloc::vec![
                 Entree::fichier("memoire"), Entree::fichier("ota"), Entree::fichier("appels"),
                 Entree::fichier("journal"), Entree::fichier("journal_octets"),
-                Entree::fichier("systeme"), Entree::fichier("rapide"), Entree::fichier("osi"), Entree::fichier("fenetres"),
+                Entree::fichier("systeme"), Entree::fichier("rapide"), Entree::fichier("osi"), Entree::fichier("connexions"), Entree::fichier("fenetres"),
                 Entree::fichier("metrics"), Entree::fichier("metrics.json"), Entree::fichier("apparence"),
             ],
             pid if !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()) => {

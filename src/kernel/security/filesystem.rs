@@ -103,7 +103,8 @@ fn privileged_device(path: &str) -> bool {
 /// a qui porte `DEBUG` (le profil Systeme), comme `ptrace`.
 fn kernel_trace(path: &str) -> bool {
     matches!(path, "/proc/bouchaud/journal" | "/proc/bouchaud/systeme" | "/proc/bouchaud/rapide" | "/proc/bouchaud/osi"
-        | "/proc/bouchaud/permissions" | "/proc/bouchaud/diagnostic")
+        | "/proc/bouchaud/permissions" | "/proc/bouchaud/diagnostic"
+        | "/proc/bouchaud/connexions")
 }
 
 fn wants_write(flags: u32) -> bool {
