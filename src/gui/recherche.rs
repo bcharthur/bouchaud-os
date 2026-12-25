@@ -33,6 +33,9 @@ pub struct Etat {
     tout: Vec<Entree>,
 }
 
+/// Bouchaud Commande se trouve aussi sous son ancien nom.
+const ALIAS_COMMANDE: &str = "Bouchaud Commande Terminal";
+
 /// Plafond du parcours : au-dela, les fichiers ne sont pas indexes.
 const MAX_FICHIERS: usize = 600;
 
@@ -103,7 +106,8 @@ pub fn ouvre() {
 
 impl Etat {
     fn cherche(&mut self) {
-        self.resultats = r::meilleurs(self.requete.texte(), self.tout.iter().map(|e| e.nom.as_str()))
+        self.resultats = r::meilleurs(self.requete.texte(), self.tout.iter()
+            .map(|e| if matches!(e.quoi, Quoi::Application(0)) { ALIAS_COMMANDE } else { e.nom.as_str() }))
             .into_iter().map(|i| self.tout[i].clone()).collect();
         self.choix = 0;
     }

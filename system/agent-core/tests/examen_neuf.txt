@@ -1,0 +1,40 @@
+# Ecrit sans regarder le modele : 35 sur 38 du premier coup, une action proposee a
+# tort (« ou en sont les mises a jour » voulait les installer), corrigee depuis.
+ouvre nautile | j'ai envie d'aller sur le web, ouvre le navigateur
+ouvre moniteur | montre le moniteur
+ouvre journal | ouvre l'appli journal s'il te plaît
+ouvre permissions | affiche-moi l'application permissions
+fenetres | combien j'ai de fenêtres ouvertes
+paquets | la liste de mes logiciels installés
+bo-update status | où en sont les mises à jour du système
+bo-update consentir | je veux installer la mise à jour maintenant
+apparence sombre | bascule le bureau en sombre
+luminosite 25 | règle l'écran à 25 de luminosité
+sysinfo | résume-moi ce système
+hwinfo | qu'est-ce qu'il y a comme matériel dans la machine
+smpstat | montre l'utilisation du cpu
+memtop | les programmes qui utilisent le plus de mémoire
+netdiag | analyse mon problème de réseau
+bootlog | qu'est-ce qui s'est passé pendant le démarrage
+tree /home | l'arbre de /home
+head a.csv | montre juste les premières lignes de a.csv
+tail /var/log/x.log | les dernières lignes de /var/log/x.log stp
+wc livre.txt | il y a combien de lignes dans livre.txt
+wget https://example.org/z.zip | récupère-moi https://example.org/z.zip
+python jeu.py | lance le programme jeu.py avec python
+git status | qu'est-ce que j'ai changé dans le dépôt git
+git log | montre l'historique des commits
+sync | force l'écriture sur le disque
+help ping | c'est quoi la commande ping
+help wc | explique la commande wc
+help | je voudrais la liste complète des commandes
+ip | rappelle-moi mon adresse ip
+free | combien de mémoire j'utilise
+df | il me reste combien de place disque
+ps | liste les programmes qui tournent
+arp | quelles machines y a-t-il sur mon réseau
+reboot | redémarre l'ordinateur maintenant
+rm vieux.txt | je veux effacer vieux.txt pour de bon
+? | raconte-moi une histoire de pirates
+? | quelle est la capitale du pérou
+? | ouvre une boîte de conserve

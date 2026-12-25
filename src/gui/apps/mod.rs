@@ -12,24 +12,11 @@ pub(crate) mod releve;
 pub mod insights;
 pub mod services;
 pub mod terminal;
-#[cfg(volume_rr)]
 pub(crate) mod terminal_exec;
 
 use crate::gui::event::Key;
 use crate::gui::window::{App, Win, TITLE_H};
 use crate::fs::ramfs;
-use crate::users;
-use alloc::format;
-use alloc::string::ToString;
-
-fn first_word(s: &str) -> &str {
-    s.split(' ').next().unwrap_or(s)
-}
-
-fn is_blocked(cmd: &str) -> bool {
-    matches!(first_word(cmd),
-        "edit" | "nano" | "desktop" | "gui" | "su" | "passwd" | "useradd" | "userdel" | "login")
-}
 
 fn journal_gui_special(cmd: &str, cwd: usize, status: i32, sortie: Option<&str>) {
     let chemin = ramfs::path_string(&ramfs::fs(), cwd);
@@ -78,99 +65,7 @@ pub(crate) fn key_to_app(w: &mut Win, k: Key, evenement: &crate::gui::event::Key
     let (files_l, files_h) = zone_files(w.w, w.h);
 
     let close = match &mut w.app {
-        #[cfg(volume_rr)]
-        App::Terminal { commande: Some(_), .. } => false,
-        App::Terminal { sb, input, cwd, agent, #[cfg(volume_rr)] commande } => match k {
-            Key::Enter => {
-                let prompt = format!("{}:{}$ ", users::session().username(),
-                    ramfs::path_string(&ramfs::fs(), *cwd));
-                let ligne = input.valide();
-                sb.push(format!("{}{}", prompt, ligne));
-                let cmd = ligne.trim().to_string();
-                if cmd.is_empty() { return false; }
-                let cmd = match agent.interprete(&cmd, *cwd) {
-                    crate::shell::agent::Suite::Dit(texte) => {
-                        sb.extend(texte.lines().map(str::to_string));
-                        sb.drain(..sb.len().saturating_sub(300));
-                        return false;
-                    }
-                    crate::shell::agent::Suite::Execute { ligne, entete } => {
-                        sb.extend(entete.iter().flat_map(|e| e.lines()).map(str::to_string));
-                        ligne
-                    }
-                };
-                if cmd == "exit" {
-                    journal_gui_special(&cmd, *cwd, 0, Some("fermeture du terminal"));
-                    return true;
-                }
-                if cmd == "clear" {
-                    journal_gui_special(&cmd, *cwd, 0, Some("ecran efface"));
-                    sb.clear();
-                    return false;
-                }
-                #[cfg(volume_rr)]
-                if first_word(&cmd) == "exec" && users::session().uid() == 0 {
-                    // Les arguments de Git peuvent contenir des identifiants.
-                    let chemin = ramfs::path_string(&ramfs::fs(), *cwd);
-                    crate::kernel::blackbox::terminal_commande("gui", &chemin, "exec");
-                    match terminal_exec::Commande::lance(&cmd, *cwd) {
-                        Ok(c) => {
-                            *commande = Some(c);
-                        }
-                        Err(e) => {
-                            crate::kernel::blackbox::terminal_resultat("gui", 126);
-                            sb.push(e);
-                        }
-                    }
-                    sb.drain(..sb.len().saturating_sub(300));
-                    return false;
-                }
-                // L'editeur plein ecran prendrait le clavier du bureau : Notes
-                // ouvre le fichier a sa place, avec les droits de la session.
-                let editeur = matches!(first_word(&cmd), "nano" | "edit");
-                if let Some(nom) = cmd.split_ascii_whitespace().nth(1).filter(|_| editeur) {
-                    let trouve = {
-                        let fs = ramfs::fs();
-                        fs.resolve_checked(nom, *cwd).map(|i| ramfs::path_string(&fs, i))
-                    };
-                    let (code, message) = match trouve {
-                        Ok(chemin) => { let m = format!("{} : ouvert dans Notes", chemin); demande_notes(chemin); (0, m) }
-                        Err(e) => (1, format!("{} : {}", nom, e)),
-                    };
-                    journal_gui_special(&cmd, *cwd, code, Some(&message));
-                    sb.push(message);
-                } else if is_blocked(&cmd) {
-                    let message = format!("{}: a lancer depuis le shell texte", first_word(&cmd));
-                    journal_gui_special(&cmd, *cwd, 126, Some(&message));
-                    sb.push(message);
-                } else {
-                    let out = crate::shell::run_capture(&cmd, cwd);
-                    for l in out.lines() { sb.push(l.to_string()); }
-                }
-                while sb.len() > 300 { sb.remove(0); }
-                false
-            }
-            Key::Up => { input.remonte(true); false }
-            Key::Down => { input.remonte(false); false }
-            Key::PageUp => { input.defil = (input.defil + 10).min(sb.len()); false }
-            Key::PageDown => { input.defil = input.defil.saturating_sub(10); false }
-            // Ctrl+C abandonne la ligne, Ctrl+L efface l'ecran, Ctrl+V colle.
-            Key::Char(b'c' | b'C') if ctrl => { input.saisie.prend(); false }
-            Key::Char(b'l' | b'L') if ctrl => { sb.clear(); false }
-            Key::Char(b'v' | b'V') if ctrl => {
-                let (octets, _) = crate::gui::presse_papiers::lit();
-                input.saisie.insere(&alloc::string::String::from_utf8_lossy(&octets), LIGNE_MAX);
-                false
-            }
-            _ => {
-                if let Some(g) = geste(evenement) {
-                    input.saisie.geste(g, ctrl, LIGNE_MAX);
-                    input.defil = 0;
-                }
-                false
-            }
-        },
-
+        App::Terminal(t) => t.touche(k, evenement),
         App::Files { cur, scroll, selected, history, ui } => {
             file_explorer::touche_clavier(cur, scroll, selected, history, ui, files_l, files_h, k, evenement);
             false
@@ -183,9 +78,6 @@ pub(crate) fn key_to_app(w: &mut Win, k: Key, evenement: &crate::gui::event::Key
     if let Some(t) = new_title { w.title = t; }
     close
 }
-
-/// Longueur maximale d'une ligne de commande, en octets.
-const LIGNE_MAX: usize = 1000;
 
 /// La touche vue par un champ de saisie. Le caractere est celui du clavier,
 /// accents compris, et non son repli ASCII.
@@ -221,6 +113,10 @@ pub(crate) fn app_click(w: &mut Win, mx: i32, my: i32, _home: usize) {
         rustpad::clic(state, mx - window_x - 3, my - window_y - TITLE_H - 2);
         return;
     }
+    if let App::Terminal(t) = &mut w.app {
+        t.clic(mx - window_x - 3, my - window_y - TITLE_H - 2, win_w - 6, win_h - TITLE_H - 4);
+        return;
+    }
     if let App::Files { cur, scroll, selected, history, ui } = &mut w.app {
         let (bw, bh) = zone_files(win_w, win_h);
         let bx = window_x + 3;
@@ -252,6 +148,10 @@ pub(crate) fn app_echap(w: &mut Win) -> bool {
     if let App::Files { ui, .. } = &mut w.app {
         return file_explorer::echap(ui);
     }
+    if let App::Terminal(t) = &mut w.app {
+        t.echap();
+        return true;
+    }
     false
 }
 
@@ -279,8 +179,8 @@ pub(crate) fn wheel_to_app(w: &mut Win, _mx: i32, _my: i32, delta: i32) {
         file_explorer::molette(*cur, scroll, ui, bw, bh, delta);
         return;
     }
-    if let App::Terminal { sb, input, .. } = &mut w.app {
-        input.defil = (input.defil as i32 + delta * 3).clamp(0, sb.len() as i32) as usize;
+    if let App::Terminal(t) = &mut w.app {
+        t.molette(delta);
         return;
     }
     if let App::Rustpad { state } = &mut w.app {
@@ -320,13 +220,7 @@ pub(crate) fn draw_app(w: &Win) {
         return;
     }
     match &w.app {
-        App::Terminal { sb, input, cwd, #[cfg(volume_rr)] commande, .. } => {
-            #[cfg(volume_rr)]
-            let occupe = commande.is_some();
-            #[cfg(not(volume_rr))]
-            let occupe = false;
-            terminal::draw(sb, input, *cwd, occupe, bx, by, bw, bh);
-        }
+        App::Terminal(t) => t.dessine(bx, by, bw, bh),
         App::Files { cur, scroll, selected, history, ui } =>
             file_explorer::draw(*cur, *scroll, *selected, history, ui, bx, by, bw, bh),
         App::Services                       => services::draw(bx, by, bw, bh),

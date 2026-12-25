@@ -4,7 +4,7 @@ use bouchaud_agent_core::{catalogue, comprend, modele, Reponse, Risque};
 const NOTE_MIN: usize = 90;
 
 fn questions() -> Vec<(&'static str, &'static str)> {
-    lis(concat!(include_str!("questions.txt"), "\n", include_str!("examen_final.txt")))
+    lis(concat!(include_str!("questions.txt"), "\n", include_str!("examen_final.txt"), "\n", include_str!("examen_commande.txt"), "\n", include_str!("examen_neuf.txt")))
 }
 
 fn lis(t: &'static str) -> Vec<(&'static str, &'static str)> {
@@ -25,9 +25,35 @@ fn dit(r: &Reponse) -> String {
 #[test]
 fn examen() { corrige("reglage", lis(include_str!("questions.txt")), NOTE_MIN) }
 
-/// Celui-ci n'a servi a aucun reglage : c'est la mesure honnete du modele.
+/// Regarde une fois depuis (seconde vague d'intentions) : `examen_neuf` a pris
+/// sa place de mesure honnete.
 #[test]
 fn examen_final() { corrige("final", lis(include_str!("examen_final.txt")), 85) }
+
+/// Les intentions de Bouchaud Commande, memes regles.
+#[test]
+fn examen_commande() { corrige("commande", lis(include_str!("examen_commande.txt")), NOTE_MIN) }
+
+/// Celui-ci n'a servi a aucun reglage : c'est la mesure honnete du modele.
+#[test]
+fn examen_neuf() { corrige("neuf", lis(include_str!("examen_neuf.txt")), 85) }
+
+/// La palette, `help` et l'agent parlent des memes commandes.
+#[test]
+fn le_registre_est_coherent() {
+    use bouchaud_agent_core::{applications, commandes};
+    let v: Vec<_> = commandes::registre().collect();
+    assert!(v.len() > 160 && v.iter().all(|f| !f.nom.is_empty() && !f.dit.is_empty()));
+    for (i, f) in v.iter().enumerate() { assert!(!v[..i].iter().any(|g| g.nom == f.nom), "{} deux fois", f.nom) }
+    for i in catalogue().filter(|i| i.risque != Risque::Info) {
+        let nom = i.commande.split(' ').next().unwrap();
+        assert!(commandes::fiche(nom).is_some(), "{nom} : proposee par l'agent, absente du registre");
+    }
+    assert_eq!(commandes::cherche("pin")[0].nom, "ping");
+    assert!(commandes::cherche("memoire").iter().any(|f| f.nom == "free"));
+    assert!(commandes::aide("chown").contains("propriétaire") && commandes::aide("zzz").contains("Aucune"));
+    assert!(applications::toutes().all(|a| applications::application(a).unwrap().0 == a));
+}
 
 fn corrige(nom: &str, questions: Vec<(&str, &str)>, note_min: usize) {
     let (mut juste, mut faux_danger, mut total) = (0, vec![], 0);

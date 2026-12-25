@@ -3,8 +3,9 @@
 # risque : lecture (executee tout de suite), action (confirmation demandee),
 #          danger (confirmation, avec avertissement), info (rien a executer).
 # {ip} {hote} {chemin} {vers} {n} {nom} {texte} sont lus dans la phrase ;
+# {appli} {cmd} {url} : une application, une commande du registre, une adresse web ;
 # {x=valeur} donne une valeur par defaut. L'ORDRE est celui du modele :
-# apres tout changement, relancer tools/agent/entraine.sh.
+# apres tout changement, relancer tools/agent/test-agent-core.sh --entraine.
 ip | lecture | ip | Vos adresses réseau
 arp | lecture | arp | La table ARP : les machines vues sur le réseau local
 arp_oublie | action | arp -d {ip} | Oublier cette machine dans la table ARP
@@ -70,5 +71,38 @@ permissions_refus | lecture | permissions journal | Ce que vos applications ont 
 historique | lecture | history | Les dernières commandes
 eteint | danger | poweroff | Éteindre la machine
 redemarre | danger | reboot | Redémarrer la machine
+ouvre | lecture | ouvre {appli} | Ouvrir cette application
+fenetres | lecture | fenetres | Les fenêtres ouvertes
+paquets | lecture | paquets | Les logiciels installés
+maj_etat | lecture | bo-update status | L'état des mises à jour
+maj_cherche | action | bo-update verifier | Chercher une mise à jour maintenant
+maj_historique | lecture | bo-update historique | Les mises à jour déjà faites
+maj_installe | danger | bo-update consentir | Redémarrer sur la mise à jour prête, s'il y en a une
+sombre | action | apparence sombre | Passer le bureau en sombre
+claire | action | apparence claire | Passer le bureau en clair
+luminosite | action | luminosite {n} | Régler la luminosité de l'écran
+systeme | lecture | sysinfo | Le système en un coup d'œil
+materiel | lecture | hwinfo | Le matériel de cette machine
+charge | lecture | smpstat | La charge de chaque processeur
+memoire_qui | lecture | memtop | Ce qui occupe le plus de mémoire
+reseau_diag | lecture | netdiag | Le diagnostic complet du réseau
+demarrage | lecture | bootlog | Le journal du dernier démarrage
+disques_proteges | lecture | disques-internes | La protection des disques internes
+arbre | lecture | tree {chemin=.} | L'arborescence du dossier
+debut | lecture | head {chemin} | Le début du fichier
+fin | lecture | tail {chemin} | La fin du fichier
+compte_mots | lecture | wc {chemin} | Les lignes, les mots et les octets du fichier
+droits | danger | chmod {n} {chemin} | Changer les droits de ce fichier
+telecharge | action | wget {url} | Récupérer cette adresse et afficher son contenu
+python | action | python {chemin} | Exécuter ce programme Python
+git_etat | lecture | git status | L'état du projet Git
+git_journal | lecture | git log | Les derniers commits du projet Git
+variables | lecture | env | Les variables d'environnement
+enregistre | action | sync | Enregistrer sur le disque tout ce qui attend
+bip | action | bip | Jouer un son d'essai
+diag_garde | action | diag-save | Enregistrer un diagnostic complet
+commande_aide | lecture | help {cmd} | Le mode d'emploi de cette commande
+commandes | lecture | help | Toutes les commandes
+efface_ecran | lecture | clear | Effacer l'écran
 aide | info | - | Demandez en français : « c'est quoi mon ip », « montre-moi la table arp », « supprime notes.txt ». Ce qui modifie la machine demande votre accord. Commandes classiques : help
 hors_sujet | info | - | -

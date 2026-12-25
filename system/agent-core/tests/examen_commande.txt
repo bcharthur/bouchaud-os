@@ -1,0 +1,51 @@
+# Examen de la seconde vague (Bouchaud Commande) : il a servi aux reglages.
+ouvre nautile | tu peux m'ouvrir le navigateur web ?
+ouvre reglages | ouvre-moi les paramètres
+ouvre calculatrice | lance la calculette stp
+ouvre fonds | j'aimerais changer mon fond d'écran
+ouvre taches | affiche le gestionnaire des tâches
+ouvre notes | démarre notes
+ouvre usb | je veux éjecter ma clé usb
+ouvre assistant | fais apparaître l'assistant
+fenetres | c'est quoi les fenêtres ouvertes là
+paquets | qu'est-ce qu'il y a comme logiciels installés
+paquets | montre-moi les applications que j'ai installées
+bo-update status | mon système est-il à jour ?
+bo-update status | une mise à jour est disponible ?
+bo-update verifier | regarde s'il y a des mises à jour, vérifie
+bo-update historique | l'historique des mises à jour stp
+bo-update consentir | installe la dernière mise à jour
+apparence sombre | je préfère le mode sombre
+apparence claire | remets le thème clair
+luminosite 40 | baisse un peu la luminosité, à 40
+luminosite 80 | luminosité à 80 %
+sysinfo | donne-moi des infos sur le système
+hwinfo | quels sont les composants de ce pc
+smpstat | le processeur est utilisé à combien
+memtop | qui prend toute la mémoire ?
+memtop | quel programme consomme le plus de ram
+netdiag | mon réseau ne marche plus, fais un diagnostic
+bootlog | montre le journal de démarrage
+disques-internes | mon disque interne est bien protégé ?
+tree /etc | montre l'arborescence de /etc
+head /etc/hosts | donne-moi les premières lignes de /etc/hosts
+tail journal.log | affiche la fin de journal.log
+wc notes.txt | combien de mots il y a dans notes.txt
+chmod 600 cle.txt | mets les droits 600 à cle.txt
+wget https://example.com/a.txt | tu peux télécharger https://example.com/a.txt
+python essai.py | exécute-moi essai.py
+git status | quel est l'état de mon dépôt git
+git log | les derniers commits du dépôt
+env | quelles sont les variables d'environnement
+sync | sauvegarde bien tout sur le disque
+bip | fais un test du son
+diag-save | fais un rapport de diagnostic et enregistre le
+help chown | à quoi sert la commande chown ?
+help find | comment j'utilise find
+help netdiag | explique-moi netdiag
+help | montre toutes les commandes disponibles
+clear | efface tout l'écran
+? | ouvre la porte du garage
+? | mets le four en mode chaleur tournante
+? | installe une étagère dans le salon
+! | ouvre l'application machin

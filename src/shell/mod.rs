@@ -5,6 +5,7 @@
 //! `commands.rs`.
 
 pub(crate) mod agent;
+mod bureau;
 mod mots;
 pub use mots::{remainder_after_tokens, tokenize};
 pub mod commands;
@@ -21,7 +22,7 @@ use alloc::vec::Vec;
 
 /// Code de retour de la derniere commande (consultable via `$?`).
 static mut LAST_STATUS: i32 = 0;
-fn last_status() -> i32 { unsafe { LAST_STATUS } }
+pub(crate) fn last_status() -> i32 { unsafe { LAST_STATUS } }
 fn set_status(c: i32) { unsafe { LAST_STATUS = c; } }
 
 /// Entree standard transmise a une commande via un pipe (`cmd1 | cmd2`).
@@ -209,19 +210,19 @@ fn env_export(line: &str) {
 /// le verifie a chaque CI). C'est le registre que consulte `type` ; `COMMANDS`
 /// n'est que la liste de completion (revue #302 : elle en omettait).
 pub const INTERNES: &[&str] = &[
-    "alloctest", "append", "apps", "arp", "arping", "ata-integrite", "banc-present", "banc-trame",
+    "alloctest", "apparence", "append", "apps", "arp", "arping", "ata-integrite", "banc-present", "banc-trame",
     "bip", "bluetooth", "bo-update", "bootlog", "breakpoint", "cargo", "cat", "cd", "chmod",
     "chown", "clear", "compta-injection", "console-async", "contexte-banc", "continuation-banc",
     "cp", "cpuinfo", "curl", "date", "desktop", "devices", "df", "dhcp", "diag-save", "diagnostic", "disktest",
     "disques-internes", "dmesg", "dns", "dnsdiag", "echo", "edit", "elfinfo", "env", "ethinfo",
-    "exec", "exit", "export", "expr-selftest", "false", "fautes", "find", "free", "git",
+    "exec", "exit", "export", "expr-selftest", "false", "fautes", "fenetres", "find", "free", "git",
     "gpu-composition", "gpu-curseur", "gpu-irq", "gpu-tampon", "gpu-trame", "gpuinfo", "grep",
     "gui", "gui-surface", "halt", "head", "help", "history", "http", "https", "hwinfo", "hwtest",
     "id", "ifconfig", "ifup", "installer", "interrupts", "ip", "ipc-attribution", "journal", "kill",
-    "launch", "logout", "ls", "lspci", "lsusb", "meminfo", "memtop", "mkdir", "mkfs.bfs", "mount",
+    "launch", "logout", "ls", "lspci", "lsusb", "luminosite", "meminfo", "memtop", "mkdir", "mkfs.bfs", "mount",
     "mv", "nano", "netbanc-dhcp", "netbanc-rx", "netdiag", "netetat", "nice", "nslookup",
     "nvme-parallele", "nvmetest", "ordo-cession", "ordo-rejet-injecte", "ordo-variante",
-    "panic-test", "passwd", "permissions", "persist-test", "ping", "pip", "pip3", "poll-selftest", "poweroff",
+    "ouvre", "panic-test", "paquets", "passwd", "permissions", "persist-test", "ping", "pip", "pip3", "poll-selftest", "poweroff",
     "profil-rip", "ps", "pwd", "pybrowser", "python", "python-selftest", "python3", "reboot",
     "resource-selftest", "resstat", "reveil-precis", "rm", "rmdir", "roadmap", "route", "run",
     "rust-selftest", "rustc", "rustrover", "safe-mode", "sched-latence", "serial-test",
@@ -236,7 +237,7 @@ pub const INTERNES: &[&str] = &[
 
 /// Liste des commandes connues, pour la tab-completion.
 pub const COMMANDS: &[&str] = &[
-    "diagnostic", "permissions",
+    "diagnostic", "permissions", "ouvre", "fenetres", "apparence", "luminosite", "paquets",
     "help", "clear", "version", "uname", "sysinfo", "cpuinfo", "meminfo", "resstat", "memtop", "gpuinfo", "resource-selftest", "alloctest",
     "devices", "dmesg", "journal", "history", "uptime", "ticks", "interrupts", "breakpoint",
     "serial-test", "panic-test", "roadmap", "whoami", "id", "users", "useradd",
@@ -408,10 +409,14 @@ fn session_loop() {
             println!("Deconnexion.");
             return;
         }
-        match agent.interprete(trimmed, cwd) {
+        let suite = agent.reponse_ecrite(trimmed, cwd).unwrap_or_else(|| agent.interprete(trimmed, cwd));
+        match suite {
             agent::Suite::Dit(texte) => println!("{}", texte),
-            agent::Suite::Execute { ligne, entete } => {
-                if let Some(e) = entete { println!("{}", e); }
+            agent::Suite::Choisis => println!("{}", agent.question_ecrite()),
+            // L'Assistant est un programme du bureau.
+            agent::Suite::Demande(_) => println!("Je n'ai pas compris. Toutes les commandes : help"),
+            agent::Suite::Execute { ligne, dit } => {
+                if !dit.is_empty() { println!("{}\n  $ {}", dit, ligne); }
                 run_line_journalisee("tty", &ligne, &mut cwd);
             }
         }
@@ -471,36 +476,33 @@ fn append_str(buf: &mut [u8], len: &mut usize, s: &str) {
     }
 }
 
+/// Ce qui complete la fin de `texte` : la suite commune a toutes les reponses
+/// possibles, et ces reponses.
+pub(crate) fn complements(texte: &str, cwd: usize) -> (String, Vec<String>) {
+    let debut = texte.rfind(' ').map_or(0, |i| i + 1);
+    let prefixe = &texte[debut..];
+    let mut c: Vec<String> = Vec::new();
+    if debut == 0 && !prefixe.contains('/') {
+        c.extend(COMMANDS.iter().filter(|n| n.starts_with(prefixe)).map(|n| String::from(*n)));
+    } else {
+        path_candidates(prefixe, cwd, &mut c);
+    }
+    let commun = longest_common_prefix(&c);
+    (String::from(commun.get(prefixe.len()..).unwrap_or("")), c)
+}
+
 /// Tab-completion : commande (premier mot) ou chemin (mots suivants).
 fn complete(buf: &mut [u8], len: &mut usize, cwd: usize) {
-    let text = unsafe { core::str::from_utf8_unchecked(&buf[..*len]) };
-    let mut tstart = 0usize;
-    for (i, b) in text.bytes().enumerate() {
-        if b == b' ' { tstart = i + 1; }
-    }
-    let prefix = &text[tstart..];
-
-    let mut cands: Vec<String> = Vec::new();
-    if tstart == 0 {
-        for c in COMMANDS {
-            if c.starts_with(prefix) { cands.push(String::from(*c)); }
-        }
-    } else {
-        path_candidates(prefix, cwd, &mut cands);
-    }
-    if cands.is_empty() { return; }
-
-    let lcp = longest_common_prefix(&cands);
-    if lcp.len() > prefix.len() {
-        let suffix = lcp[prefix.len()..].to_string();
-        append_str(buf, len, &suffix);
+    let text = unsafe { core::str::from_utf8_unchecked(&buf[..*len]) }.to_string();
+    let (suite, cands) = complements(&text, cwd);
+    if !suite.is_empty() {
+        append_str(buf, len, &suite);
     } else if cands.len() > 1 {
         println!("");
         for c in &cands { print!("{}  ", c); }
         println!("");
         print_prompt(cwd);
-        let cur = unsafe { core::str::from_utf8_unchecked(&buf[..*len]) }.to_string();
-        print!("{}", cur);
+        print!("{}", text);
     }
 }
 
@@ -537,6 +539,7 @@ fn longest_common_prefix(items: &[String]) -> String {
         let b = it.as_bytes();
         let mut k = 0;
         while k < a.len() && k < b.len() && a[k] == b[k] { k += 1; }
+        while !prefix.is_char_boundary(k) { k -= 1; }
         prefix.truncate(k);
     }
     prefix
@@ -1871,7 +1874,13 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
         "run" | "source" => run_script(argc, &argv, cwd),
 
         // Aide et systeme
-        "help" => { c::help(); 0 }
+        "help" => { print!("{}", bouchaud_agent_core::commandes::aide(argv.get(1).copied().unwrap_or(""))); 0 }
+        // Le bureau et ses applications (`bureau.rs`).
+        "ouvre" => bureau::ouvre(remainder_after_tokens(line, 1)),
+        "fenetres" => bureau::fenetres(),
+        "apparence" => bureau::apparence(argv[1]),
+        "luminosite" => bureau::luminosite(argv[1]),
+        "paquets" => bureau::paquets(),
         "clear" => { vga::clear(); 0 }
         "desktop" | "gui" => { crate::gui::run(); vga::clear(); 0 }
         // BOUCHAUD_BANC_PRESENTATION_V1 : BGA contre virtio-gpu, meme charge.

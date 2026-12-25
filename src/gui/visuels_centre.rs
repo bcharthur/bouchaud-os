@@ -10,7 +10,7 @@ use alloc::{format, string::String, vec::Vec};
 use crate::gui::framebuffer as fb;
 use crate::gui::client::Client;
 use crate::gui::windowing::Rect;
-use crate::kernel::sync::SleepMutex;
+use crate::kernel::sync::{SleepMutex, SpinLock};
 
 const CHEMIN: &str = "/bin/visuels-centre";
 /// La surface de `userland/apps/visuels/centre_app.cpp`.
@@ -210,6 +210,17 @@ pub fn pompe() -> (bool, Option<Reglage>) {
     let sale = core::mem::replace(&mut p.sale, anime);
     (trame || sale, reglage)
 }
+
+/// Les reglages demandes au clavier (`apparence`, `luminosite`) : le bureau les
+/// applique, comme ceux du panneau.
+static DEMANDES: SpinLock<Vec<Reglage>> = SpinLock::new(Vec::new());
+
+pub fn demande_reglage(r: Reglage) {
+    DEMANDES.lock().push(r);
+    crate::kernel::sync::reveil::INTERFACE.signale(crate::kernel::sync::reveil::Source::Explicite);
+}
+
+pub fn prends_reglages() -> Vec<Reglage> { core::mem::take(&mut *DEMANDES.lock()) }
 
 /// « visuels:cle=valeur », envoye par le panneau ou par les Reglages dans un
 /// message de titre. La valeur va de 0 a 100.

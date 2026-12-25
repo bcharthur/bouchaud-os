@@ -17,41 +17,6 @@ use alloc::vec::Vec;
 // Aide et informations
 // ---------------------------------------------------------------------------
 
-pub fn help() {
-    vga::set_color(COLOR_CYAN);
-    println!("Commandes Bouchaud OS {}:", VERSION);
-    vga::set_color(COLOR_DEFAULT);
-    println!("  systeme : help, clear, version, uname, sysinfo, cpuinfo, meminfo, resstat, memtop, gpuinfo, devices");
-    println!("            dmesg, history, uptime, ticks, interrupts, breakpoint, serial-test");
-    println!("            panic-test, roadmap");
-    println!("  noyau   : ps, kill <pid>, free, syscalls, apps, launch <app>, df");
-    println!("  ring 3  : exec <elf64> [args], elfinfo <f>, usermode (autotest), tasks");
-    println!("            poll-selftest (Ladybird M5 : pipe2 + clone + poll, 100% bare-metal)");
-    println!("            vmstat (memoire virtuelle), strace on|off");
-    println!("  session : whoami, id, users, su [user], logout/exit");
-    println!("  comptes : useradd <nom>, userdel <nom>, passwd [user]   (root pour add/del)");
-    println!("  fichiers: pwd, ls [-l] [path], tree [path], cd <path>, mkdir <path>");
-    println!("            touch <file>, write <file> <texte>, append <file> <texte>, cat <file>");
-    println!("            nano <file>, edit <file> (plein ecran), stat <path>, chmod <...> <path>, chown <user> <path>");
-    println!("            cp <src> <dst>, mv <src> <dst>, rm <file>, rmdir <dir>, echo <texte>");
-    println!("  texte   : grep <motif> [f], wc [f], head [-n N] [f], tail [-n N] [f], find [path]");
-    println!("  env     : export NOM=val, env, unset NOM, $NOM, run <script.bsh>");
-    println!("  divers  : date, js-selftest, wasm <f.wasm>, wasm-selftest, rustc <f.rs>");
-    println!("  python  : python (REPL) | python <f.py> [args] | python -c \"code\"");
-    println!("            pip install <paquet> (wheels pures PyPI), pip list");
-    println!("  graphique: desktop (bureau VGA + souris, Echap pour quitter)");
-    println!("  materiel: lspci");
-    println!("  reseau  : ifup, ethinfo, arping <ip>, ping <ip>, ifconfig, ip, route, arp");
-    println!("            dns <nom>, wget/http <url>, https <url> (TLS 1.3 reel), dhcp");
-    println!("            tls [hote] (diagnostic + handshake), tls-selftest (vecteurs crypto)");
-    println!("  disque  : mount, df, sync, mkfs.bfs                                [roadmap]");
-    vga::set_color(COLOR_CYAN);
-    println!("  shell   : cmd1 ; cmd2   &&   ||   cmd > f   cmd >> f   cmd1 | cmd2");
-    println!("            fleches haut/bas = historique, Tab = completion, $? = code retour");
-    println!("            clavier: | = AltGr+6 | < = AltGr+, | > = AltGr+; (ou touche ISO)");
-    vga::set_color(COLOR_DEFAULT);
-}
-
 pub fn version() {
     println!("{} {} - kernel foundation", OS_NAME, VERSION);
     println!("Objectif: OS souverain francais experimental");

@@ -118,8 +118,8 @@ def main(argv: list[str]) -> int:
                 b.note(b.attend(r"phase=IPV4_READY", 120) is not None, "reseau : bail DHCP obtenu")
                 b.note(b.attend(r"BOUCHAUD_MEDIA_IDENTITE support=usb .*identite=autorisee ", 60) is not None,
                        f"la cle de demarrage est reconnue comme le media autorise (GUID {guid[:8]}...)")
-                if b.ouvre_par_le_menu("Terminal"):
-                    if b.note(b.attend(r"BOUCHAUD_ATELIER_FENETRE_OUVERTE titre=Terminal", 30) is not None,
+                if b.ouvre_par_le_menu("Bouchaud Commande"):
+                    if b.note(b.attend(r"BOUCHAUD_ATELIER_FENETRE_OUVERTE titre=Bouchaud Commande", 30) is not None,
                               "Terminal ouvert par le menu Demarrer"):
                         b.gestes("attente 1", "capture 02-terminal")
                 if b.ouvre_par_le_menu("DOOM"):

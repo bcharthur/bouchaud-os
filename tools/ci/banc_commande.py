@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Bouchaud Commande, dans QEMU : taper comme quelqu'un, regarder ce qui se passe.
+
+Une phrase devient une commande, « / » montre la palette, une action demande un
+accord, un programme tourne sans arreter le bureau, une application s'ouvre.
+Avec `--modele` (et le moteur), une question libre recoit sa reponse ici.
+
+  tools/ci/banc_commande.py --boot BOOT --sortie DOSSIER [--moteur D --modele F.gguf]
+
+Les captures sont a REGARDER : le banc juge le journal, pas l'image.
+"""
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from banc_assistant import APP, RACINE, Banc as BancAssistant  # noqa: E402
+from banc_bureau_ring3_entrees import FATAL  # noqa: E402
+
+# Le clavier du systeme est francais ; `sendkey` nomme les touches americaines.
+TOUCHES = {"a": "q", "q": "a", "z": "w", "w": "z", "m": "semicolon", " ": "spc", "/": "shift-dot", ".": "shift-comma",
+           "?": "shift-m", ",": "m", "'": "4", "-": "6", "é": "2", "è": "7", "à": "0", "!": "slash", "\n": "ret"}
+TOUCHES |= {str(n): f"shift-{n}" for n in range(10)}
+PROGRAMME = r"""
+#include <stdio.h>
+#include <unistd.h>
+int main(int n, char **v) { for (int i = 1; i <= 3; i++) { printf("ligne %d %s\n", i, n > 1 ? v[1] : ""); fflush(stdout); sleep(1); } return 3; }
+"""
+
+
+class Banc(BancAssistant):
+    def construit(self):
+        scen = self.sortie / "scen"
+        shutil.rmtree(scen, ignore_errors=True)
+        for d in ("bin", "usr/share/assistant", "home/atelier/.assistant"):
+            (scen / d).mkdir(parents=True, exist_ok=True)
+        polices = ["-I", str(RACINE / "userland/libs/police"), "-I", str(RACINE / "userland/libs/mesures")]
+        for nom, source in (("assistant-gui", APP / "assistant-gui.c"),
+                            ("permissions-gui", RACINE / "userland/apps/permissions/permissions-gui.c")):
+            subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", *polices, "-o", str(scen / "bin" / nom), str(source)], check=True)
+        (scen / "parle.c").write_text(PROGRAMME)
+        subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-o", str(scen / "bin/parle"), str(scen / "parle.c")], check=True)
+        for f in ("assistant.liste", "consigne.txt", "fiches.txt"):
+            shutil.copy(APP / f, scen / "usr/share/assistant" / f)
+        if self.o.modele:
+            shutil.copy(Path(self.o.moteur) / "assistant-moteur", scen / "bin/assistant-moteur")
+            os.link(self.o.modele, scen / "home/atelier/.assistant/luth-2-2b-q4km.gguf")
+        (scen / "garde-vm-vivante").write_text("")
+        (scen / "autorun").write_text("export BO_ATELIER_OUVRE=0\ndesktop\n")
+        self.disque = self.sortie / "disque.img"
+        subprocess.run(["./mkdisk.sh", str(scen)], cwd=RACINE / "tools/userland",
+                       env=dict(os.environ, IMAGE=str(self.disque)), check=True, stdout=subprocess.DEVNULL)
+
+    def tape(self, texte: str, pause: float = 0.09):
+        for c in texte:
+            self.mon.cmd(f"sendkey {TOUCHES.get(c, c)} 40")
+            time.sleep(pause)
+
+    def touche(self, nom: str):
+        self.mon.cmd(f"sendkey {nom} 40")
+        time.sleep(0.25)
+
+    def commande(self, phrase: str, nom: str, reussi: int, capture: str | None = None, delai: float = 25):
+        depuis = self.taille()
+        self.tape(phrase + "\n")
+        m = self.attend(rf"BOUCHAUD_COMMANDE_FIN nom={re.escape(nom)} reussi=(\d) ms=(\d+)", delai, depuis)
+        self.exige(m is not None and int(m.group(1)) == reussi, f"« {phrase} » lance {nom} ({m and m.group(0)})")
+        time.sleep(0.8)
+        if capture:
+            self.capture(capture)
+
+    def joue(self):
+        g = self.attend(r"FENETRE_GEOMETRIE x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+) .*titre=Bouchaud Commande", self.o.attente_boot)
+        self.exige(g is not None, "la fenetre s'ouvre sous son nom")
+        if not g:
+            return
+        time.sleep(3)
+        self.capture("01-accueil")
+        self.commande("c'est quoi mon ip", "ip", 1, "02-ip")
+        self.commande("est ce que le systeme va bien", "diagnostic", 1, "03-diagnostic")
+
+        # La palette : filtrer, descendre, lancer.
+        self.tape("/")
+        time.sleep(0.6)
+        self.capture("04-palette")
+        self.tape("upt")
+        time.sleep(0.5)
+        self.capture("05-palette-filtree")
+        depuis = self.taille()
+        self.touche("ret")
+        self.exige(self.attend(r"BOUCHAUD_COMMANDE_FIN nom=uptime reussi=1", 10, depuis) is not None, "la palette lance l'option visee")
+
+        # Une action demande un accord ; « non » est vise d'abord quand c'est grave.
+        depuis = self.taille()
+        self.tape("eteins la machine\n")
+        time.sleep(1)
+        self.capture("06-accord")
+        self.touche("ret")
+        time.sleep(1.5)
+        self.exige("nom=poweroff" not in self.texte()[depuis:] and self.qemu.poll() is None, "Entrée sur un accord grave n'eteint pas")
+        depuis = self.taille()
+        self.tape("passe en mode clair\n")
+        time.sleep(0.8)
+        self.tape("o")
+        self.exige(self.attend(r"theme=clair", 10, depuis) is not None, "« passe en mode clair » puis « o » change l'apparence")
+        time.sleep(1)
+        self.capture("07-clair")
+        self.tape("apparence sombre\n")
+        time.sleep(1.5)
+
+        # Un programme tourne ; le bureau reste vivant pendant ce temps.
+        depuis = self.taille()
+        self.tape("parle bonjour\n")
+        time.sleep(1.5)
+        self.capture("08-programme")
+        self.exige(self.attend(r"TERMINAL_EXEC_FIN pid=\d+ code=3", 15, depuis) is not None, "le programme de l'anneau 3 finit avec son code")
+        self.exige(self.attend(r"BOUCHAUD_COMMANDE_FIN nom=parle reussi=0", 5, depuis) is not None, "un code non nul est un echec")
+        # Echap interrompt, et ne ferme pas la fenetre.
+        depuis = self.taille()
+        self.tape("parle encore\n")
+        time.sleep(1)
+        self.touche("esc")
+        self.exige(self.attend(r"BOUCHAUD_COMMANDE_FIN nom=parle reussi=0 ms=(\d+)", 5, depuis) is not None, "Échap interrompt")
+        self.touche("esc")
+        self.commande("pwd", "pwd", 1)
+        # Une commande lente sur son fil : le bureau continue de composer.
+        self.commande("ping 10.0.2.2", "ping", 1, "09-ping")
+        self.commande("help chown", "help", 1, "10-help")
+        depuis = self.taille()
+        self.commande("ouvre permissions", "ouvre", 1)
+        self.exige(self.attend(r"BOUCHAUD_APP_LAUNCH chemin=/bin/permissions-gui", 10, depuis) is not None, "« ouvre permissions » l'ouvre")
+        time.sleep(2)
+        self.capture("11-ouvert")
+        x, y = int(g.group(1)), int(g.group(2))
+        self.clique(x + 40, y + 300)  # a cote de Permissions, qui recouvre le reste
+        time.sleep(0.5)
+        if self.o.modele:
+            self.commande("ecris une phrase sur la mer", "Assistant", 1, "12-assistant", 240)
+            self.commande("et maintenant sur la montagne", "Assistant", 1, "13-assistant-suite", 120)
+        else:
+            self.commande("ecris une phrase sur la mer", "Assistant", 1, "12-assistant-sans-modele", 30)
+        self.exige(not FATAL.search(self.texte()), "aucune panique noyau")
+
+    def bilan(self) -> int:
+        print(f"BANC_COMMANDE controles_ok={self.oks} echecs={len(self.echecs)}")
+        print("BANC_COMMANDE_ECHEC " + " | ".join(self.echecs) if self.echecs else "BANC_COMMANDE_OK")
+        return bool(self.echecs)
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--boot", required=True)
+    p.add_argument("--sortie", required=True)
+    p.add_argument("--moteur")
+    p.add_argument("--modele")
+    p.add_argument("--smp", type=int, default=6)
+    p.add_argument("--attente-boot", type=int, default=120)
+    o = p.parse_args()
+    b = Banc(o)
+    b.construit()
+    b.demarre()
+    try:
+        b.joue()
+    finally:
+        b.arrete()
+    return b.bilan()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
