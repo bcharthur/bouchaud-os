@@ -827,6 +827,16 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
             8
         }
         SCHED_SETAFFINITY | SCHED_SETSCHEDULER | SCHED_SETPARAM => 0,
+        // `sched_setattr(0, attr, 0)`, borne d'utilisation seulement, pour tout le
+        // processus (BOUCHAUD_PLAFOND_UTIL_V1). Le reste demeure absent.
+        SCHED_SETATTR => {
+            use crate::kernel::scheduler::plafond::plafond_demande;
+            if args[0] != 0 || args[2] != 0 { return -errno::ENOSYS; }
+            let Some(attr) = user_read(args[1], 56) else { return -errno::EFAULT };
+            let Some(plafond) = plafond_demande(&attr) else { return -errno::ENOSYS };
+            task::current_process().plafond.store(plafond, core::sync::atomic::Ordering::Relaxed);
+            0
+        }
         // `getcpu(cpu, node, tcache)` : le coeur ou tourne l'appelant, et son
         // noeud NUMA (un seul ici). Absent, la glibc rendait -1 a
         // `sched_getcpu()`, et HotSpot se repliait alors sur la page vsyscall

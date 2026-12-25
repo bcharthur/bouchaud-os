@@ -240,6 +240,7 @@ fn construit_fils(
         files: Arc::new(FileTable::new(files)),
         metadata: SpinLock::new(ProcessMetadata { name, arguments, cwd, umask, uid, gid, ecran, image_jit_sure, pgid, sid }),
         espace_rendu: core::sync::atomic::AtomicBool::new(false),
+        plafond: core::sync::atomic::AtomicU32::new(parent.plafond.load(core::sync::atomic::Ordering::Relaxed)),
         lifecycle: SpinLock::new(ProcessLifecycle { exit_code: 0, par_signal: false, zombie: false, threads: 1, groupe_en_sortie: false }),
         signals: SpinLock::new(child_signals),
         temps_recycle: task::TempsRecycle::neuf(),

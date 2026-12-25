@@ -15,7 +15,7 @@
 
 use core::arch::asm;
 use core::arch::x86_64::__cpuid;
-use core::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
 
 use alloc::format;
 use alloc::string::String;
@@ -82,6 +82,72 @@ pub fn echantillonne(cpu: usize, tsc: u64) {
             RATIO_MILLE[cpu].store(da.saturating_mul(1000) / dm, Ordering::Relaxed);
         }
     }
+}
+
+const MSR_PSTATE_LIMITE: u32 = 0xC001_0061;
+const MSR_PSTATE_COMMANDE: u32 = 0xC001_0062;
+const MSR_PSTATE_DEFINITION: u32 = 0xC001_0064;
+use crate::kernel::scheduler::plafond::{self, PALIERS_MAX};
+static PALIERS_MHZ: [AtomicU32; PALIERS_MAX] = [const { AtomicU32::new(0) }; PALIERS_MAX];
+/// 0 : pas encore sondes ; 1 : aucun ; 2 : lisibles.
+static PALIERS: AtomicU8 = AtomicU8::new(0);
+/// Palier demande par chaque coeur, plus un ; 0 : jamais ecrit.
+static PALIER_COEUR: [AtomicU8; MAX_CPUS] = [const { AtomicU8::new(0) }; MAX_CPUS];
+static CHANGEMENTS: AtomicU64 = AtomicU64::new(0);
+/// Banc : 0, chaque processus garde son plafond ; sinon il vaut pour tous ceux
+/// qui en ont un.
+static PLAFOND_FORCE: AtomicU32 = AtomicU32::new(0);
+
+/// Les paliers du micrologiciel, AMD Zen sur materiel nu seulement.
+fn sonde_paliers() -> u8 {
+    let v = __cpuid(0);
+    let un = __cpuid(1);
+    let famille = ((un.eax >> 8) & 0xf) + ((un.eax >> 20) & 0xff);
+    // CPUID.8000_0007:EDX[7] : paliers commandes par registre.
+    if !(v.ebx == 0x6874_7541 && v.edx == 0x6974_6e65 && v.ecx == 0x444d_4163)
+        || un.ecx & (1 << 31) != 0 || !(0x17..=0x19).contains(&famille)
+        || __cpuid(0x8000_0000).eax < 0x8000_0007 || __cpuid(0x8000_0007).edx & (1 << 7) == 0
+    {
+        return 1;
+    }
+    let dernier = ((lit_msr(MSR_PSTATE_LIMITE) >> 4) & 7) as usize;
+    for i in 0..=dernier {
+        PALIERS_MHZ[i].store(plafond::mhz_zen(lit_msr(MSR_PSTATE_DEFINITION + i as u32)), Ordering::Relaxed);
+    }
+    2
+}
+
+fn paliers() -> [u32; PALIERS_MAX] {
+    core::array::from_fn(|i| PALIERS_MHZ[i].load(Ordering::Relaxed))
+}
+
+/// BOUCHAUD_PLAFOND_UTIL_V1 : la tache qui s'installe sur `cpu` est plafonnee a
+/// `plafond`. Une ecriture de registre seulement quand le palier change.
+#[inline]
+pub fn applique_plafond(cpu: usize, plafond: u32) {
+    let demande = PALIER_COEUR[cpu].load(Ordering::Relaxed);
+    if plafond >= plafond::PLEIN && demande <= 1 { return; }
+    change_palier(cpu, plafond, demande);
+}
+
+#[cold]
+fn change_palier(cpu: usize, plafond: u32, demande: u8) {
+    if PALIERS.load(Ordering::Acquire) == 0 { PALIERS.store(sonde_paliers(), Ordering::Release); }
+    if PALIERS.load(Ordering::Acquire) != 2 { return; }
+    let force = PLAFOND_FORCE.load(Ordering::Relaxed);
+    let palier = plafond::palier(if force != 0 && plafond < plafond::PLEIN { force } else { plafond }, &paliers()) as u8;
+    if demande == palier + 1 || demande == 0 && palier == 0 { return; }
+    unsafe { crate::arch::x86_64::usermode::write_msr(MSR_PSTATE_COMMANDE, u64::from(palier)); }
+    PALIER_COEUR[cpu].store(palier + 1, Ordering::Relaxed);
+    CHANGEMENTS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Banc : meme plafond pour toutes les taches plafonnees ; `None`, le leur.
+pub fn force_plafond(p: Option<u32>) { PLAFOND_FORCE.store(p.unwrap_or(0), Ordering::Relaxed); }
+
+/// Plafond force, frequences des paliers, changements de palier.
+pub fn releve_plafond() -> (u32, [u32; PALIERS_MAX], u64) {
+    (PLAFOND_FORCE.load(Ordering::Relaxed), paliers(), CHANGEMENTS.load(Ordering::Relaxed))
 }
 
 /// Etat de l'interface CPPC (AMD) : ce que le micrologiciel a laisse.

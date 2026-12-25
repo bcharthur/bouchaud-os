@@ -12,11 +12,13 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -50,6 +52,15 @@ static void prepare(void)
     setenv("BO_FONDS_ADRESSE", SESSION "/adresse", 1);
 }
 
+/* Un fond doit etre a l'heure, pas rapide : a la vitesse maximale, chacune de ses
+ * images coutait des watts pris aux applications. Au pire, rien ne change. */
+static void plafonne(uint32_t part)
+{
+    struct { uint32_t taille, regle; uint64_t drapeaux; int32_t gentil; uint32_t priorite;
+             uint64_t duree, echeance, periode; uint32_t mini, maxi; } a = { .taille = 56, .drapeaux = 0x58, .maxi = part };
+    if (syscall(SYS_sched_setattr, 0, &a, 0)) printf("FRAME_FOND plafond refuse errno=%d\n", errno);
+}
+
 static int lecteur(void)
 {
     pid_t p = fork();
@@ -62,6 +73,7 @@ static int lecteur(void)
     if (s) { printf("FRAME_FOND opengl indisponible statut=%d\n", s); return 1; }
     prepare();
     setenv("EGL_PLATFORM", "surfaceless", 1);
+    plafonne(700);
     execl("/usr/lib/frame/frame-fond", "frame-fond", (char *)0);
     printf("FRAME_FOND lancement impossible errno=%d\n", errno);
     return 1;

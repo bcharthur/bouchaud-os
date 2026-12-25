@@ -67,6 +67,7 @@ pub fn new_process_avec(name: &str, cwd: usize, parent: u32, uid: u32, gid: u32)
             uid,
             gid, ecran: None, image_jit_sure, pgid: pid, sid: pid }),
         espace_rendu: core::sync::atomic::AtomicBool::new(false),
+        plafond: core::sync::atomic::AtomicU32::new(crate::kernel::scheduler::plafond::PLEIN),
         lifecycle: SpinLock::new(ProcessLifecycle { exit_code: 0, par_signal: false, zombie: false, threads: 1, groupe_en_sortie: false }),
         signals: SpinLock::new(crate::kernel::signal::SignalState::default()),
         temps_recycle: TempsRecycle::neuf(),
