@@ -3,6 +3,10 @@
 
 extern crate alloc;
 
+use super::echelle;
+
+fn avx2() -> bool { echelle::AVX2.load(core::sync::atomic::Ordering::Relaxed) }
+
 /// Une passe de flou de boite (rayon `r`, bords repliques) sur `n` pixels
 /// espaces de `pas` dans `px`.
 fn boite_1d(px: &mut [u32], debut: usize, n: usize, pas: usize, r: usize, tmp: &mut [u32]) {
@@ -46,7 +50,9 @@ pub fn reduit(px: &[u32], l: usize, h: usize, f: usize) -> (usize, usize, alloc:
     let (w2, h2) = ((l + f - 1) / f, (h + f - 1) / f);
     let mut petit = alloc::vec![0u32; w2 * h2];
     for by in 0..h2 {
-        for bx in 0..w2 {
+        // SAFETY : AVX2 atteste ; quatre lignes entieres.
+        let faits = if f == 4 && by * 4 + 4 <= h && avx2() { unsafe { echelle::reduit4_avx2(&px[by * 4 * l..], l, &mut petit[by * w2..(by + 1) * w2]) } } else { 0 };
+        for bx in faits..w2 {
             let (x0, y0) = (bx * f, by * f);
             let (x1, y1) = ((x0 + f).min(l), (y0 + f).min(h));
             let (mut r, mut g, mut b) = (0u32, 0u32, 0u32);
@@ -112,14 +118,25 @@ pub fn agrandit(petit: &[u32], w2: usize, h2: usize, px: &mut [u32], l: usize, h
         for j in [j0,j1] {
             if indices[j&1] == j { continue; }
             let src=&petit[j*w2..(j+1)*w2];
-            for (p,&(i0,i1,t)) in lignes[j&1].iter_mut().zip(&cols) {
-                *p=mix(src[i0],src[i1],t);
+            let ligne = &mut lignes[j&1];
+            // SAFETY : AVX2 atteste ; memes poids et meme arrondi que `mix`.
+            let faits = if f == 4 && avx2() { unsafe { echelle::agrandit_arrondi_avx2(src, 0, 0, ligne, 128) } } else { (0, 0) };
+            for x in (0..faits.0).chain(faits.1..l) {
+                let (i0,i1,t) = cols[x];
+                ligne[x]=mix(src[i0],src[i1],t);
             }
             indices[j&1]=j;
         }
         let haut=&lignes[j0&1];
         let bas=&lignes[j1&1];
-        for ((p,&a),&b) in px[y*l..(y+1)*l].iter_mut().zip(haut).zip(bas) {
+        let sortie=&mut px[y*l..(y+1)*l];
+        let mut faits=0;
+        if avx2() {
+            sortie.copy_from_slice(haut);
+            // SAFETY : AVX2 atteste ; memes poids et meme arrondi que `mix`.
+            faits=unsafe { echelle::mele_arrondi_avx2(sortie,bas,256-ty,128) };
+        }
+        for ((p,&a),&b) in sortie[faits..].iter_mut().zip(&haut[faits..]).zip(&bas[faits..]) {
             *p=mix(a,b,ty);
         }
     }
