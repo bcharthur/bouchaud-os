@@ -61,7 +61,7 @@ Captures du 24 décembre 2026, prises sur le Trigkey en 1920×1080, sans retouch
 <td width="50%"><img src="docs/current/captures/2026-12-24/fichiers.webp" alt="Fichiers"><br><sub><b>Fichiers</b> : copier, coller, renommer, corbeille.</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/current/captures/2026-12-24/terminal.webp" alt="Terminal"><br><sub><b>Terminal</b> : il comprend aussi le français.</sub></td>
+<td width="50%"><img src="docs/current/captures/2026-12-25/commande.webp" alt="Bouchaud Commande"><br><sub><b>Bouchaud Commande</b> : le terminal, en français ou avec une commande.</sub></td>
 <td width="50%"><img src="docs/current/captures/2026-12-24/logiciels.webp" alt="Logiciels"><br><sub><b>Logiciels</b> : installer et ouvrir des programmes Linux et Windows.</sub></td>
 </tr>
 <tr>
@@ -86,7 +86,8 @@ Captures du 24 décembre 2026, prises sur le Trigkey en 1920×1080, sans retouch
 | Mesures : températures, fréquences, puissance, carte graphique | ✅ AMD Cezanne seulement | Machine réelle |
 | Les mêmes mesures en JSON (`/proc/bouchaud/metrics.json`), pour un outil ou une IA | ✅ | Machine réelle |
 | Clés USB : branchement annoncé, ouvrir, écrire, éjecter, formater | ✅ FAT32 | Machine réelle |
-| Notes, Fichiers, Terminal qui comprend le français | ✅ | Machine réelle |
+| Notes, Fichiers | ✅ | Machine réelle |
+| Bouchaud Commande : demander en français, chercher une commande avec `/`, ouvrir ou fermer une application, interroger l'Assistant | ✅ | Machine réelle |
 | Assistant en français, sans Internet une fois son modèle téléchargé (1,3 Go) | ✅ petit modèle, peut se tromper | Machine réelle |
 | Permissions par application : réseau, documents, clés USB, carte graphique | ✅ [limites](docs/current/KNOWN_LIMITATIONS.md) | Machine réelle pour la carte graphique ; les quatre sous émulateur |
 | `diagnostic` : dire en français ce qui ralentit ou chauffe | ✅ | Machine réelle |
