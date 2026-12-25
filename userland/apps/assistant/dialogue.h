@@ -102,17 +102,26 @@ static inline int dg_parle_de_la_machine(const char *q)
     return 0;
 }
 
+/* Un texte a ecrire, traduire ou corriger : le sujet est dans la demande, et
+ * ce qui a ete montre avant n'a rien a y faire. Avec ou sans accents. */
+static inline int dg_tache(const char *q)
+{
+    static const char *const redige[] = { " écri", " ecri", " rédige", " redige", " tradui", " résume", " resume", " corrige", " reformule", " imagine" };
+    char m[600];
+    dg_minuscules(q, m, sizeof m);
+    for (size_t i = 0; i < sizeof redige / sizeof *redige; i++) if (strstr(m, redige[i])) return 1;
+    return 0;
+}
+
 /* Ajoute a `x` les deux premieres fiches dont un mot-cle figure dans la
  * question. `*seule` : l'une d'elles interdit de passer la main au modele.
  * Les signes de tete sont decrits dans `fiches.txt`. */
 static inline int dg_fiches(const char *fiches, const char *q, struct texte *x, int *seule)
 {
-    static const char *const redige[] = { " écri", " rédige", " tradui", " résume", " corrige", " reformule", " imagine" };
     char m[600], mot[64];
-    int n = 0, tache = 0;
+    int n = 0, tache = dg_tache(q);
     *seule = 0;
     dg_minuscules(q, m, sizeof m);
-    for (size_t i = 0; i < sizeof redige / sizeof *redige; i++) if (strstr(m, redige[i])) tache = 1;
     while (*fiches && n < 2) {
         const char *fin = strchr(fiches, '\n'), *barre = strchr(fiches, '|');
         if (!fin) fin = fiches + strlen(fiches);

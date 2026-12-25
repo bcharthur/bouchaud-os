@@ -47,6 +47,9 @@ int main(void)
     assert(!strcmp(r.t, "Un point :\n- Attention : Ça chauffe.\n  Conseil : Aérez.\n- Le reste va."));
     tx_vide(&r); dg_releve("", &r); assert(!r.n);
 
+    assert(dg_tache("Ecris un long mail pour un plombier") && dg_tache("\xc3\x89" "cris-lui") && dg_tache("Resume ce texte"));
+    assert(!dg_tache("Et pour la chaleur ?") && !dg_tache("On m'écrit des menaces"));
+
     size_t s;
     assert(dg_ligne("un deux trois", 8, un, &s) == 7 && s == 8);
     assert(dg_ligne("anticonstitution", 5, un, &s) == 5 && s == 5);

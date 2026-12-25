@@ -166,7 +166,8 @@ static void envoie(void)
     int machine = dg_parle_de_la_machine(q);
     if (machine) { char *e = fichier("/proc/bouchaud/diagnostic"); tx_mot(&infos, e); free(e); }
     int seule, nf = dg_fiches(fiches, q, &infos, &seule);
-    if (!nf && fiche_vue.n) tx_ajoute(&infos, fiche_vue.t, fiche_vue.n);
+    int jointe = !nf && fiche_vue.n && !dg_tache(q);
+    if (jointe) tx_ajoute(&infos, fiche_vue.t, fiche_vue.n);
     tx_vide(&fiche_vue);
     if (!a_suite) {
         tx_mot(&t, "<|im_start|>system\n"); tx_mot(&t, consigne); tx_mot(&t, "<|im_end|>\n");
@@ -180,7 +181,7 @@ static void envoie(void)
     snprintf(tete, sizeof tete, "T%zu\n", t.n);
     if (ecris(tete, strlen(tete)) && ecris(t.t, t.n)) { etape = REPOND; a_suite = 1; }
     else { fin_du_fils(); en_panne("Le moteur s'est arrêté."); }
-    fprintf(stderr, "ASSISTANT_QUESTION octets=%zu machine=%d fiches=%d\n", t.n, machine, nf);
+    fprintf(stderr, "ASSISTANT_QUESTION octets=%zu machine=%d fiches=%d jointe=%d\n", t.n, machine, nf, jointe);
     free(infos.t); free(t.t);
 }
 

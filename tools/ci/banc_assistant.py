@@ -99,8 +99,8 @@ class Banc(BancUtilisable):
                 self.exige("ASSISTANT_QUESTION" not in self.texte()[depuis:], "le modele n'a rien dit")
                 self.capture(nom)
                 continue
-            m = self.attend(r"ASSISTANT_QUESTION octets=\d+ machine=(\d) fiches=(\d)", 10, depuis)
-            attendu = ("0", "0")
+            m = self.attend(r"ASSISTANT_QUESTION octets=\d+ machine=(\d) fiches=(\d) jointe=(\d)", 10, depuis)
+            attendu = ("0", "0", "0")  # le releve d'avant ne suit pas dans le mail
             self.exige(m is not None and m.groups() == attendu, f"question {i + 1} envoyee ({m and m.groups()})")
             debut = time.monotonic()
             n = self.reponse(120, depuis)
