@@ -43,6 +43,22 @@ pub fn etat() -> Option<&'static mut Etat> {
     unsafe { (*core::ptr::addr_of_mut!(ETAT)).as_mut() }
 }
 
+/// L'application que la personne a choisi d'ouvrir depuis l'Assistant.
+static DEMANDEE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(usize::MAX);
+
+/// Une application du lanceur, par son nom exact ; faux pour tout le reste.
+pub fn demande_application(nom: &str) -> bool {
+    let Some(rang) = crate::gui::window::MENU.iter().take(crate::gui::window::applications())
+        .position(|(n, _)| *n == nom) else { return false };
+    DEMANDEE.store(rang, core::sync::atomic::Ordering::Release);
+    true
+}
+
+pub fn prends_demande() -> Option<Entree> {
+    let rang = DEMANDEE.swap(usize::MAX, core::sync::atomic::Ordering::AcqRel);
+    crate::gui::window::MENU.get(rang).map(|(nom, kind)| Entree { nom: String::from(*nom), quoi: Quoi::Application(*kind) })
+}
+
 /// Prepare l'index a l'ouverture : il decrit les fichiers de cet instant.
 pub fn ouvre() {
     let n = crate::gui::window::applications();

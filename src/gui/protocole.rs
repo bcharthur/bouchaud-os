@@ -87,6 +87,11 @@ pub enum Genre {
     /// (`security::autorisations::action`). Le bureau n'obeit qu'a
     /// `/bin/permissions-gui`, qui a le foyer.
     ActionPermission = 13,
+    /// L'Assistant propose d'ouvrir une application du systeme, la personne a
+    /// clique. Charge : son nom dans le lanceur (UTF-8). Le bureau n'obeit
+    /// qu'a `/bin/assistant-gui`, qui a le foyer, et pour un nom du lanceur
+    /// seulement : ni chemin, ni argument, ni extinction.
+    OuvreApplication = 14,
     // --- gestionnaire de fenetres -> client ---
     Surface = 0x100,
     Configure = 0x101,
@@ -126,6 +131,7 @@ impl Genre {
             9 => Genre::ReglageRadio,
             12 => Genre::ActionUsb,
             13 => Genre::ActionPermission,
+            14 => Genre::OuvreApplication,
             10 => Genre::DemandeTaille,
             11 => Genre::PleinEcran,
             0x100 => Genre::Surface,

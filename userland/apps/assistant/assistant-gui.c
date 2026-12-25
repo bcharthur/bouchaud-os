@@ -31,7 +31,9 @@ enum etape { ABSENT, TELECHARGE, REVEIL, PRET, REPOND, PANNE };
 static enum etape etape;
 static char panne[160];
 
-struct message { int moi; struct texte t; };
+struct message { int moi; enum { MODELE_DIT, FICHE, FICHE_SEULE } d_ou; struct texte t; };
+/* La derniere fiche montree : le modele n'etait pas la, il faut le lui dire. */
+static struct texte fiche_vue;
 static struct message msgs[400];
 static int n_msgs, defile, suit = 1, a_suite, relance;
 static int entree = -1, sortie = -1; /* tubes vers et depuis le fils */
@@ -40,9 +42,9 @@ static unsigned long long fait, total = 1274397920ull;
 static char *consigne, *fiches;
 static char ligne_buf[256]; static size_t ligne_n;
 
-static char champ_t[1201];
+static char champ_t[4001];
 static struct ed_historique champ_h;
-static struct ed_texte champ = { .t = champ_t, .max = 1200, .h = &champ_h };
+static struct ed_texte champ = { .t = champ_t, .max = 4000, .h = &champ_h };
 
 static const char *const idees[] = {
     "Pourquoi mon ordinateur chauffe ?",
@@ -53,7 +55,9 @@ static const char *const idees[] = {
 #define N_IDEES ((int)(sizeof idees / sizeof *idees))
 
 struct zone { int x, y, l, h, quoi; };
-enum { Z_ENVOI = 100, Z_ARRET, Z_NEUF, Z_INSTALLE };
+enum { Z_ENVOI = 100, Z_ARRET, Z_NEUF, Z_INSTALLE, Z_COPIE, Z_MODELE, Z_OUVRE /* + rang dans dg_apps */ };
+static const char *copie_dite;
+static int gestes_dits;
 static struct zone zones[16];
 static int n_zones;
 static void zone(int x, int y, int l, int h, int quoi) { if (n_zones < 16) zones[n_zones++] = (struct zone){ x, y, l, h, quoi }; }
@@ -159,7 +163,9 @@ static void envoie(void)
     tx_ajoute(&infos, "", 0);
     int machine = dg_parle_de_la_machine(q);
     if (machine) { char *e = fichier("/proc/bouchaud/diagnostic"); tx_mot(&infos, e); free(e); }
-    int nf = dg_fiches(fiches, q, &infos);
+    int seule, nf = dg_fiches(fiches, q, &infos, &seule);
+    if (!nf && fiche_vue.n) tx_ajoute(&infos, fiche_vue.t, fiche_vue.n);
+    tx_vide(&fiche_vue);
     if (!a_suite) {
         tx_mot(&t, "<|im_start|>system\n"); tx_mot(&t, consigne); tx_mot(&t, "<|im_end|>\n");
         /* La memoire du moteur etait pleine : lui redonner le dernier echange. */
@@ -178,10 +184,38 @@ static void envoie(void)
 
 static void demande(const char *q)
 {
+    gestes_dits = 0;
     if (etape != PRET) return;
     while (*q == ' ' || *q == '\n') q++;
     if (!*q) return;
+    copie_dite = NULL;
     ajoute(1, q);
+    struct texte f = {0};
+    int seule;
+    if (dg_fiches(fiches, q, &f, &seule)) {
+        while (f.n && f.t[f.n - 1] == '\n') f.t[--f.n] = 0;
+        ajoute(0, f.t)->d_ou = seule ? FICHE_SEULE : FICHE;
+        tx_vide(&fiche_vue);
+        tx_mot(&fiche_vue, "Juste avant, à la question « "); tx_mot(&fiche_vue, q); tx_mot(&fiche_vue, " », la fiche suivante a été montrée : ");
+        tx_mot(&fiche_vue, f.t); tx_mot(&fiche_vue, "\n");
+        fprintf(stderr, "ASSISTANT_FICHE octets=%zu seule=%d\n", f.n, seule);
+    } else {
+        ajoute(0, "");
+        relance = 0;
+        envoie();
+    }
+    free(f.t);
+}
+
+/* La fiche ne suffit pas : la meme question, au modele cette fois. */
+static void demande_au_modele(void)
+{
+    if (etape != PRET || n_msgs < 2 || msgs[n_msgs - 1].d_ou != FICHE) return;
+    char *q = strdup(msgs[n_msgs - 2].t.t);
+    if (!q) return;
+    copie_dite = NULL;
+    ajoute(1, q);
+    free(q);
     ajoute(0, "");
     relance = 0;
     envoie();
@@ -194,6 +228,8 @@ static void nouvelle(void)
     if (etape != PRET) return;
     for (int i = 0; i < n_msgs; i++) free(msgs[i].t.t);
     n_msgs = defile = a_suite = 0;
+    tx_vide(&fiche_vue);
+    copie_dite = NULL;
     if (!ecris("N\n", 2)) { fin_du_fils(); en_panne("Le moteur s'est arrêté."); }
 }
 
@@ -246,6 +282,37 @@ static void autre_lit(void)
         if (code == 0) reveille();
         else en_panne(panne[0] ? panne : "Le téléchargement s'est interrompu. Il reprendra où il en était.");
     } else en_panne("Le moteur s'est arrêté. Il manque peut-être de la mémoire.");
+}
+
+/* --- presse-papiers ----------------------------------------------------------------------- */
+
+static char *colle_t;
+static size_t colle_n;
+
+static void presse_papiers(const char *s, size_t n)
+{
+    free(colle_t);
+    colle_t = malloc(n + 1); colle_n = 0;
+    if (!colle_t) return;
+    /* Le champ tient sur une ligne. */
+    for (size_t i = 0; i < n; i++) if (s[i] && s[i] != '\r') colle_t[colle_n++] = s[i] == '\n' || s[i] == '\t' ? ' ' : s[i];
+}
+
+static void colle(void)
+{
+    size_t n = colle_n, place = champ.max - (champ.n - (ed_fin(&champ) - ed_debut(&champ)));
+    if (n > place) { n = place; while (n && ((unsigned char)colle_t[n] & 0xc0) == 0x80) n--; }
+    if (n) { ed_ferme(&champ); ed_insere(&champ, colle_t, n); ed_ferme(&champ); }
+}
+
+static void copie_reponse(void)
+{
+    if (!n_msgs) return;
+    const struct texte *r = &msgs[n_msgs - 1].t;
+    size_t n = r->n;
+    if (n > CG_CHARGE_MAX) { n = CG_CHARGE_MAX; while (n && ((unsigned char)r->t[n] & 0xc0) == 0x80) n--; }
+    cg__envoie(CG_COPIE, r->t, (uint32_t)n);
+    copie_dite = n < r->n ? "Début copié" : "Copié";
 }
 
 /* --- dessin ---------------------------------------------------------------------------- */
@@ -311,7 +378,9 @@ static void dessine_dialogue(int W, int H)
     }
     /* Hauteur d'abord, pour rester colle au dernier mot. */
     int h = 16;
-    for (int i = 0; i < n_msgs; i++) h += paragraphe(msgs[i].t.t, 0, 1 << 20, msgs[i].moi ? l * 3 / 4 - 28 : l - 28, 0, &large) + 34;
+    for (int i = 0; i < n_msgs; i++) h += paragraphe(msgs[i].t.t, 0, 1 << 20, msgs[i].moi ? l * 3 / 4 - 28 : l - 28, 0, &large) + 34 + (msgs[i].d_ou ? 24 : 0);
+    int gestes = etape == PRET && n_msgs >= 2 && !msgs[n_msgs - 1].moi;
+    if (gestes) h += 30;
     int trop = h > dispo ? h - dispo : 0;
     if (suit || defile > trop) defile = trop;
     if (defile == trop) suit = 1;
@@ -324,10 +393,38 @@ static void dessine_dialogue(int W, int H)
             int bx = x + l - large - 28;
             if (y + hp > 0 && y < H) at_pave(cg_toile(), bx, y - 8, large + 28, hp + 14, 12, AT_ACCENT, 255);
             paragraphe(m->t.t, bx + 14, y, lp, 0xffffff, &large);
-        } else if (m->t.n) paragraphe(m->t.t, x, y, lp, AT_ENCRE, &large);
+        } else if (m->t.n) {
+            if (m->d_ou) {
+                if (y > HAUT - 20 && y < H - BAS) cg_texte(&cg_p12, x, y, "Fiche vérifiée de Bouchaud OS", AT_SUCCES, 0, W);
+                y += 24;
+            }
+            paragraphe(m->t.t, x, y, lp, AT_ENCRE, &large);
+        }
         else if (etape == REPOND) { cg_texte(&cg_p14, x, y, "Je réfléchis...", AT_DOUCE, 0, W); hp = 21; }
         y += hp + 34;
     }
+    if (!gestes) return;
+    /* Rien ne s'ouvre sans ce clic. */
+    int choix[3], n = dg_propose(msgs[n_msgs - 2].t.t, msgs[n_msgs - 1].t.t, choix), bx = x, by = y - 16;
+    if (by < HAUT - 8 || by + 30 > H - BAS) return;
+    for (int i = -1; i < n; i++) {
+        char s[64];
+        if (i < 0) snprintf(s, sizeof s, "%s", copie_dite ? copie_dite : "Copier");
+        else snprintf(s, sizeof s, "Ouvrir %s", dg_apps[choix[i]]);
+        int bl = atelier_largeur(&cg_p13, s) + 28;
+        if (bx + bl > x + l) break;
+        at_bouton(cg_toile(), &cg_p13, bx, by, bl, 30, s, AT_NORMAL);
+        zone(bx, by, bl, 30, i < 0 ? Z_COPIE : Z_OUVRE + choix[i]);
+        /* Une fois par reponse : ou cliquer, pour le banc. */
+        if (gestes_dits != n_msgs) fprintf(stderr, "ASSISTANT_GESTE x=%d y=%d nom=%s\n", bx + bl / 2, by + 15, s);
+        bx += bl + 8;
+    }
+    if (msgs[n_msgs - 1].d_ou == FICHE) {
+        int bl = atelier_largeur(&cg_p13, "Demander au modèle") + 28;
+        if (bx + bl <= x + l) { at_bouton(cg_toile(), &cg_p13, bx, by, bl, 30, "Demander au modèle", AT_NORMAL); zone(bx, by, bl, 30, Z_MODELE); }
+        if (gestes_dits != n_msgs) fprintf(stderr, "ASSISTANT_GESTE x=%d y=%d nom=Demander au modèle\n", bx + bl / 2, by + 15);
+    }
+    gestes_dits = n_msgs;
 }
 
 static void dessine(uint32_t lu, uint32_t hu)
@@ -389,6 +486,9 @@ static void clic(int x, int y)
         else if (z->quoi == Z_ENVOI) envoi();
         else if (z->quoi == Z_ARRET) arrete();
         else if (z->quoi == Z_NEUF) nouvelle();
+        else if (z->quoi == Z_COPIE) copie_reponse();
+        else if (z->quoi == Z_MODELE) { gestes_dits = 0; demande_au_modele(); }
+        else if (z->quoi >= Z_OUVRE && z->quoi < Z_OUVRE + DG_APPS) cg__envoie(14, dg_apps[z->quoi - Z_OUVRE], (uint32_t)strlen(dg_apps[z->quoi - Z_OUVRE]));
         else if (z->quoi == Z_INSTALLE) { panne[0] = 0; if (access(MODELE, R_OK) == 0) reveille(); else telecharge(); }
         return;
     }
@@ -400,6 +500,7 @@ static void touche(uint32_t code, uint32_t u, uint32_t mods)
     else if (code == CG_T_ECHAP) arrete();
     else if (code == CG_T_HAUT || code == CG_T_PAGE_HAUT) { defile -= code == CG_T_HAUT ? 42 : 300; if (defile < 0) defile = 0; suit = 0; }
     else if (code == CG_T_BAS || code == CG_T_PAGE_BAS) { defile += code == CG_T_BAS ? 42 : 300; suit = 0; }
+    else if (code == CG_T_CAR && (mods & M_CTRL) && !(mods & M_ALTGR) && (u | 32) == 'v') colle();
     else if (code == CG_T_CAR && (mods & M_CTRL) && !(mods & M_ALTGR) && (u | 32) == 'a') { ed_va(&champ, 0, 0); ed_va(&champ, champ.n, 1); }
     else ed_touche(&champ, code, u, mods);
 }
@@ -415,6 +516,6 @@ int main(void)
     if (access(MOTEUR, X_OK) != 0) en_panne("Cette version du système a été construite sans l'Assistant.");
     else if (access(MODELE, R_OK) == 0) reveille();
     static const struct cg_app a = { .titre = "Assistant", .largeur = 900, .hauteur = 680, .periode_ms = -1,
-        .dessine = dessine, .clic = clic, .touche = touche, .molette = molette, .autre_fd = autre_fd, .autre_lit = autre_lit };
+        .dessine = dessine, .clic = clic, .touche = touche, .molette = molette, .autre_fd = autre_fd, .autre_lit = autre_lit, .presse_papiers = presse_papiers };
     return cg_lance(&a);
 }

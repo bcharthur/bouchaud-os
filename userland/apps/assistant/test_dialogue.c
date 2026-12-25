@@ -20,12 +20,25 @@ int main(void)
     assert(dg_parle_de_la_machine("Pourquoi mon PC chauffe ?") && dg_parle_de_la_machine("Quelle heure est-il ?") && dg_parle_de_la_machine("TEMPÉRATURE"));
     assert(!dg_parle_de_la_machine("\xc3\x89" "cris un mot pour mamie") && !dg_parle_de_la_machine("Traduis bonjour en anglais"));
 
+    int seule;
     const char *f = "# rien, permission | non\nharcèl,menac|le 3018\npermission|une\nmenac|deux\n";
     tx_vide(&r);
-    assert(dg_fiches(f, "On me MENACE, permission ?", &r) == 2 && !strcmp(r.t, "le 3018\nune\n"));
+    assert(dg_fiches(f, "On me MENACE, permission ?", &r, &seule) == 2 && !strcmp(r.t, "le 3018\nune\n"));
     tx_vide(&r);
-    assert(dg_fiches(f, "HARCÈLEMENT", &r) == 1 && dg_fiches(f, "bonjour", &r) == 0);
-    assert(dg_fiches("abc", "abc", &r) == 0 && dg_fiches("", "a", &r) == 0);
+    assert(dg_fiches(f, "HARCÈLEMENT", &r, &seule) == 1 && dg_fiches(f, "bonjour", &r, &seule) == 0);
+    assert(dg_fiches("abc", "abc", &r, &seule) == 0 && dg_fiches("", "a", &r, &seule) == 0);
+
+    int c[3];
+    assert(dg_propose("Mon PC chauffe", "Fermez ce qui tourne dans Tâches, ou dans Moniteur.", c) == 2 && c[0] == 1 && c[1] == 2);
+    assert(dg_propose("Internet ?", "Dans l'application Permissions.", c) == 1 && c[0] == 0);
+    assert(dg_propose("Bonjour", "Des permissions, Fichiersx, éMoniteur", c) == 0);
+    assert(dg_propose("Aide", "Réglages Fichiers Logiciels Nautile", c) == 3 && dg_propose("", "", c) == 0);
+
+    f = "=suicid|3114\n!menac|3018\nwindows|Logiciels\n";
+    tx_vide(&r);
+    assert(dg_fiches(f, "Le suicide", &r, &seule) == 1 && seule && dg_fiches(f, "On me menace", &r, &seule) == 1 && !seule);
+    assert(dg_fiches(f, "Traduis : he threatens, il menace", &r, &seule) == 1 && dg_fiches(f, "Écris un mot sur Windows", &r, &seule) == 0);
+    assert(dg_fiches(f, "On m'écrit pour me menacer", &r, &seule) == 1 && dg_fiches(f, "Installer Windows", &r, &seule) == 1);
 
     size_t s;
     assert(dg_ligne("un deux trois", 8, un, &s) == 7 && s == 8);

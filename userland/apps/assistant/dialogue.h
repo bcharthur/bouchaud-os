@@ -102,27 +102,61 @@ static inline int dg_parle_de_la_machine(const char *q)
     return 0;
 }
 
-/* Ajoute a `x` les deux premieres fiches dont un mot-cle figure dans la question. */
-static inline int dg_fiches(const char *fiches, const char *q, struct texte *x)
+/* Ajoute a `x` les deux premieres fiches dont un mot-cle figure dans la
+ * question. `*seule` : l'une d'elles interdit de passer la main au modele.
+ * Les signes de tete sont decrits dans `fiches.txt`. */
+static inline int dg_fiches(const char *fiches, const char *q, struct texte *x, int *seule)
 {
+    static const char *const redige[] = { " écri", " rédige", " tradui", " résume", " corrige", " reformule", " imagine" };
     char m[600], mot[64];
-    int n = 0;
+    int n = 0, tache = 0;
+    *seule = 0;
     dg_minuscules(q, m, sizeof m);
+    for (size_t i = 0; i < sizeof redige / sizeof *redige; i++) if (strstr(m, redige[i])) tache = 1;
     while (*fiches && n < 2) {
         const char *fin = strchr(fiches, '\n'), *barre = strchr(fiches, '|');
         if (!fin) fin = fiches + strlen(fiches);
         if (*fiches != '#' && barre && barre < fin) {
-            for (const char *p = fiches; p < barre;) {
+            int sensible = *fiches == '!' || *fiches == '=';
+            for (const char *p = fiches + sensible; p < barre && (sensible || !tache);) {
                 size_t l = 0;
                 while (p + l < barre && p[l] != ',') l++;
                 if (l && l < sizeof mot) {
                     memcpy(mot, p, l); mot[l] = 0;
-                    if (strstr(m, mot)) { tx_ajoute(x, barre + 1, (size_t)(fin - barre - 1)); tx_mot(x, "\n"); n++; break; }
+                    if (strstr(m, mot)) { tx_ajoute(x, barre + 1, (size_t)(fin - barre - 1)); tx_mot(x, "\n"); if (*fiches == '=') *seule = 1; n++; break; }
                 }
                 p += l + 1;
             }
         }
         fiches = *fin ? fin + 1 : fin;
+    }
+    return n;
+}
+
+/* Les applications que l'Assistant sait proposer, par leur nom dans le lanceur. */
+static const char *const dg_apps[] = { "Permissions", "Moniteur", "Tâches", "Réglages", "Fichiers", "Logiciels",
+    "Périphériques USB", "Fonds d'écran", "Nautile" };
+#define DG_APPS ((int)(sizeof dg_apps / sizeof *dg_apps))
+
+static inline int dg_lettre(unsigned char c) { c |= 32; return c >= 0x80 || (c >= 'a' && c <= 'z'); }
+
+/* Celles que la reponse nomme (mot entier, majuscule comprise), trois au plus ;
+ * une machine lente ou chaude se regarde toujours dans Moniteur. */
+static inline int dg_propose(const char *question, const char *reponse, int choix[3])
+{
+    static const char *const effort[] = { "chauff", " chaud", " lent", " rame", "processeur", "mémoire vive" };
+    char m[600];
+    int n = 0;
+    dg_minuscules(question, m, sizeof m);
+    for (size_t i = 0; i < sizeof effort / sizeof *effort && !n; i++) if (strstr(m, effort[i])) choix[n++] = 1;
+    for (int a = 0; a < DG_APPS && n < 3; a++) {
+        if (n && choix[0] == a) continue;
+        for (const char *p = reponse; (p = strstr(p, dg_apps[a])); p++) {
+            unsigned char avant = p == reponse ? ' ' : (unsigned char)p[-1], apres = (unsigned char)p[strlen(dg_apps[a])];
+            if (dg_lettre(avant) || dg_lettre(apres)) continue;
+            choix[n++] = a;
+            break;
+        }
     }
     return n;
 }

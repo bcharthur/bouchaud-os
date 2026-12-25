@@ -299,6 +299,7 @@ enum Genre : uint16_t {
     PleinEcran = 11,
     ActionUsb = 12,
     ActionPermission = 13,
+    OuvreApplication = 14,
     Surface = 0x100,
     Configure = 0x101,
     Focus = 0x102,

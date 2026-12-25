@@ -62,7 +62,8 @@ pub fn examine(m: &Machine) -> Vec<Constat> {
     use Gravite::*;
 
     if let Some(pct) = m.cpu_pct {
-        let premier = m.programmes.iter().max_by_key(|p| p.1).filter(|p| p.1 >= 50);
+        // Le fond d'ecran anime travaille sans cesse : c'est son metier.
+        let premier = m.programmes.iter().filter(|p| court(&p.0) != "frame-fond").max_by_key(|p| p.1).filter(|p| p.1 >= 50);
         let qui = premier.map_or(String::new(), |(nom, part)| {
             let coeurs = part / 100;
             if coeurs >= 2 { format!(" Le plus gourmand : {}, qui occupe {} cœurs.", court(nom), coeurs) }

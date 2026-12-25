@@ -9,7 +9,7 @@ Une anomalie dont la cause n'est pas prouvée reste ici avec sa signature, même
 | Récupération | Retour arrière et coupure de courant jamais rejoués sur le SSD installé : `NOT_RUN`. |
 | Endurance | 24 h avec bureau, navigateur et application 3D ; 50 démarrages de suite : `NOT_RUN` (série arrêtée à la main à 10 sur 10). |
 | Permissions | Quatre accès seulement : réseau, documents, clés USB, carte graphique. Tous les programmes Windows partagent une identité. Un programme installé par `apk` n'est pas concerné. Le nom, la taille et la date d'un document restent visibles. Ce qui est déjà ouvert le reste après un retrait, sauf une nouvelle connexion. Les applications partagent un même dossier personnel. |
-| Assistant | Petit modèle de 2 milliards de paramètres : il peut se tromper avec assurance. Il n'agit pas sur la machine. 1,3 Go à télécharger une fois. Son moteur n'est dans l'image que si elle est construite avec `BOUCHAUD_ASSISTANT` ([construction](CONSTRUIRE.md)). |
+| Assistant | Petit modèle de 2 milliards de paramètres : il peut se tromper avec assurance. Sur les sujets sensibles (harcèlement, arnaque, détresse, permissions), une fiche écrite et vérifiée répond à sa place. Il n'agit pas sur la machine : il propose d'ouvrir une application, la personne clique. 1,3 Go à télécharger une fois. Son moteur n'est dans l'image que si elle est construite avec `BOUCHAUD_ASSISTANT` ([construction](CONSTRUIRE.md)). |
 | Réseau | Une application qui envoie beaucoup ignore encore la fenêtre annoncée par l'autre côté. |
 | Périphériques USB | FAT32 seulement ; 12 000 éléments au plus par clé, lecture seule au-delà ; un fichier modifié est repris en mémoire en entier. Notification du clavier et de la souris : prouvée sous KVM, `NOT_RUN` sur le Trigkey. |
 | 3D | OpenGL en fenêtre seulement. Vulkan, suites publiques de tests et affichage sans relecture : `NOT_RUN`. Aucun quota de mémoire vidéo par application. |
@@ -34,7 +34,7 @@ Une anomalie dont la cause n'est pas prouvée reste ici avec sa signature, même
 | Souris absente au démarrage | non détectée, revient en la rebranchant. | décembre |
 | Fil épinglé derrière un cœur muet (#293) | `REVEIL_COEUR_MUET_ECHEC`, écart de 1 413 ms, environ 1 sur 60 en KVM SMP2. 24 ms au pire à `d1fee261`. | 11/11 |
 | Démarrage à froid du navigateur figé (#283) | `jalons manquants=7` après le fork des rendus. | 14/11 |
-| Battements manqués pendant une mise à jour (#303) | `updated_battements_manques` | 12/11 |
+| Battements manqués pendant une mise à jour (#303) | `updated_battements_manques`. Journal du 25/12 : le bureau calculait son fond 2,3 s d'un seul tenant pendant le silence. Il cède maintenant le cœur ; à surveiller avant de clore. | 25/12 |
 | Onglet resté ouvert | `PROCESS_SWAPS_PREUVE ECHEC`, `closed=79/80` : `on_close` n'atteint pas le navigateur. | 17/11 |
 | Réseau utilisateur QEMU | l'invité n'arrive plus à joindre l'hôte (`partie_5_non_reprise`, `code=28`). | novembre |
 | Banc NVMe, scénario `quarantaine` | quatre `NVME_IO_DELAI` ensemble au lieu d'un, puis `NVME_HORS_SERVICE delais_consecutifs=2`. Le banc ne retient qu'une lecture ; cause non prouvée (hôte ou serveur NBD). | #555, 24/12 |

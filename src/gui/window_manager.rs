@@ -1005,6 +1005,10 @@ fn boucle() {
             crate::serial_println!("BOUCHAUD_PKG_LANCE id={} exec={}", id, exec);
             lance_application_zone(&mut wins, home, &mut degats, &exec, &nom, (700, 480));
         }
+        if let Some(entree) = crate::gui::recherche::prends_demande() {
+            ouvre_resultat(&mut wins, home, &mut degats, &mut spawn_n, entree);
+            sale = true;
+        }
         // BOUCHAUD_USB_INVENTAIRE_V1 : ce qui vient d'etre branche ou retire.
         for c in crate::drivers::xhci_active::prends_changements() {
             crate::gui::notifications::annonce_usb(&c);

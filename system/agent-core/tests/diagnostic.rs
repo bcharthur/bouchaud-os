@@ -34,6 +34,8 @@ fn chaque_probleme_est_nomme_avec_sa_mesure() {
     let mut m = saine();
     m.programmes = vec![("bloque".into(), 99)];
     assert_eq!(trouve(&m, Sujet::Processeur).gravite, Attention);
+    m.programmes = vec![("/usr/lib/frame/frame-fond".into(), 119)];
+    assert_eq!(trouve(&m, Sujet::Processeur).gravite, Bien);
     m.ram_utilisee_mo = 13_500;
     assert_eq!(trouve(&m, Sujet::Memoire).gravite, Grave);
     m.cpu_c = Some(96); m.puissance_w = Some(63); m.retenue_puissance = true;

@@ -85,7 +85,9 @@ pub fn dessine() {
         let t = crate::gui::widgets::tronque_a_la_largeur(t, place, corps, gras);
         fb::draw_text_prop(tx.max(0) as usize, (c.y + y) as usize, &t, couleur, corps, gras);
     };
-    ligne(18, &q.nom, p.encre, 16.0, true);
+    // Une identite pour tous les programmes Windows, mais un seul demande.
+    let nom = if q.nom == crate::kernel::security::permissions::WINDOWS { "Un programme Windows" } else { &q.nom };
+    ligne(18, nom, p.encre, 16.0, true);
     ligne(42, &alloc::format!("veut {}.", q.permission.verbe()), p.encre, 14.0, false);
     if !q.objet.is_empty() { ligne(66, &q.objet, p.encre_tenue, 12.5, false); }
     ligne(92, "Vous pourrez changer d'avis dans Permissions.", p.encre_douce, 12.5, false);
