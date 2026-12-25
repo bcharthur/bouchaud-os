@@ -178,7 +178,8 @@ static void dessine(uint32_t l, uint32_t h)
     static const char *const vues[] = { "Dossiers", "Gros fichiers" };
     at_segments(t, &cg_p12, W - 266, 11, 250, 28, vues, 2, vue);
 
-    /* La place du volume qui porte ce dossier. */
+    /* La place de la zone sauvegardee, seule ou le systeme ecrit durablement. A la
+     * racine, `statvfs` rend la memoire vive : ce n'est pas un disque. */
     struct statvfs v;
     int y = 62;
     at_carte(t, 16, y, W - 32, 66);
@@ -187,11 +188,11 @@ static void dessine(uint32_t l, uint32_t h)
     mes_octets(o, sizeof o, total);
     snprintf(s, sizeof s, "%s dans %llu fichier%s%s", o, (unsigned long long)fichiers, fichiers > 1 ? "s" : "",
              fini ? "" : ", calcul en cours…");
-    cg_texte(&cg_p14, 30, y + 11, s, AT_ENCRE, 1, W / 2 + 60);
-    if (!statvfs(courant, &v) && v.f_blocks) {
+    cg_texte(&cg_p14, 30, y + 11, s, AT_ENCRE, 1, W / 2);
+    if (!statvfs("/persist", &v) && v.f_blocks) {
         uint64_t bloc = v.f_frsize ? v.f_frsize : v.f_bsize;
         mes_octets(o, sizeof o, v.f_bavail * bloc); mes_octets(q, sizeof q, v.f_blocks * bloc);
-        snprintf(s, sizeof s, "%s libres sur %s", o, q);
+        snprintf(s, sizeof s, "Zone sauvegardée : %s libres sur %s", o, q);
         cg_texte_droite(&cg_p12, W - 30, y + 14, s, AT_DOUCE, 0);
         int pm = (int)((v.f_blocks - v.f_bfree) * 1000 / v.f_blocks);
         at_jauge(t, 30, y + 44, W - 60, 8, pm, pm > 900 ? AT_DANGER : pm > 750 ? AT_ALERTE : AT_ACCENT);
