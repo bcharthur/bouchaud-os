@@ -140,6 +140,7 @@ class Banc(BancAssistant):
         x, y = int(g.group(1)), int(g.group(2))
         self.clique(x + 40, y + 300)  # a cote de Permissions, qui recouvre le reste
         time.sleep(0.5)
+        self.commande("ferme permissions", "ferme", 1, "11b-ferme")
         if self.o.modele:
             self.commande("ecris une phrase sur la mer", "Assistant", 1, "12-assistant", 240)
             self.commande("et maintenant sur la montagne", "Assistant", 1, "13-assistant-suite", 120)

@@ -6,10 +6,23 @@ use crate::gui::visuels_centre::{demande_reglage, Reglage};
 use crate::{print, println};
 use bouchaud_agent_core::applications;
 
-pub fn ouvre(nom: &str) -> i32 {
+/// Le nom du lanceur pour ce que la personne a ecrit.
+fn application(nom: &str) -> Option<&'static str> {
     let nom = nom.trim();
-    match nom.split_whitespace().chain([nom]).find_map(applications::application) {
-        Some((_, titre)) if crate::gui::recherche::demande_application(titre) => { println!("{} s'ouvre.", titre); 0 }
+    nom.split_whitespace().chain([nom]).find_map(applications::application).map(|(_, titre)| titre)
+}
+
+/// La fenetre se ferme comme par son bouton rouge.
+pub fn ferme(nom: &str) -> i32 {
+    let Some(titre) = application(nom) else { println!("ferme : application inconnue"); return 1 };
+    crate::gui::recherche::demande_fermeture(titre);
+    println!("{} se ferme, si elle est ouverte.", titre);
+    0
+}
+
+pub fn ouvre(nom: &str) -> i32 {
+    match application(nom) {
+        Some(titre) if crate::gui::recherche::demande_application(titre) => { println!("{} s'ouvre.", titre); 0 }
         _ => {
             println!("ouvre : application inconnue. Je connais :");
             for a in applications::toutes() { print!("{}  ", a) }

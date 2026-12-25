@@ -49,3 +49,11 @@ clear | efface tout l'écran
 ? | mets le four en mode chaleur tournante
 ? | installe une étagère dans le salon
 ! | ouvre l'application machin
+ferme calculatrice | tu peux fermer la calculatrice
+ferme nautile | ferme donc le navigateur web
+ouvre logiciels | j'aimerais installer spotify
+ouvre logiciels | comment désinstaller un programme
+volume +10 | monte un peu le son
+volume -10 | le son est trop fort, baisse
+? | ferme la porte à clé
+? | ferme les yeux

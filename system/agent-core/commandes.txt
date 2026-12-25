@@ -15,6 +15,7 @@ history | aide | lecture | | Les dernières commandes
 roadmap | aide | lecture | | Ce qui est prévu pour le système
 version | aide | lecture | | La version de Bouchaud OS
 ouvre | bureau | lecture | <application> | Ouvrir une application : nautile, notes, réglages...
+ferme | bureau | action | <application> | Fermer une application ouverte
 fenetres | bureau | lecture | | Les fenêtres ouvertes
 apparence | bureau | action | [claire ou sombre] | L'apparence du bureau
 luminosite | bureau | action | [0-100] | La luminosité de l'écran

@@ -215,7 +215,7 @@ pub const INTERNES: &[&str] = &[
     "chown", "clear", "compta-injection", "console-async", "contexte-banc", "continuation-banc",
     "cp", "cpuinfo", "curl", "date", "desktop", "devices", "df", "dhcp", "diag-save", "diagnostic", "disktest",
     "disques-internes", "dmesg", "dns", "dnsdiag", "echo", "edit", "elfinfo", "env", "ethinfo",
-    "exec", "exit", "export", "expr-selftest", "false", "fautes", "fenetres", "find", "free", "git",
+    "exec", "exit", "export", "expr-selftest", "false", "fautes", "fenetres", "ferme", "find", "free", "git",
     "gpu-composition", "gpu-curseur", "gpu-irq", "gpu-tampon", "gpu-trame", "gpuinfo", "grep",
     "gui", "gui-surface", "halt", "head", "help", "history", "http", "https", "hwinfo", "hwtest",
     "id", "ifconfig", "ifup", "installer", "interrupts", "ip", "ipc-attribution", "journal", "kill",
@@ -237,7 +237,7 @@ pub const INTERNES: &[&str] = &[
 
 /// Liste des commandes connues, pour la tab-completion.
 pub const COMMANDS: &[&str] = &[
-    "diagnostic", "permissions", "ouvre", "fenetres", "apparence", "luminosite", "paquets",
+    "diagnostic", "permissions", "ouvre", "ferme", "fenetres", "apparence", "luminosite", "paquets",
     "help", "clear", "version", "uname", "sysinfo", "cpuinfo", "meminfo", "resstat", "memtop", "gpuinfo", "resource-selftest", "alloctest",
     "devices", "dmesg", "journal", "history", "uptime", "ticks", "interrupts", "breakpoint",
     "serial-test", "panic-test", "roadmap", "whoami", "id", "users", "useradd",
@@ -1877,6 +1877,7 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
         "help" => { print!("{}", bouchaud_agent_core::commandes::aide(argv.get(1).copied().unwrap_or(""))); 0 }
         // Le bureau et ses applications (`bureau.rs`).
         "ouvre" => bureau::ouvre(remainder_after_tokens(line, 1)),
+        "ferme" => bureau::ferme(remainder_after_tokens(line, 1)),
         "fenetres" => bureau::fenetres(),
         "apparence" => bureau::apparence(argv[1]),
         "luminosite" => bureau::luminosite(argv[1]),

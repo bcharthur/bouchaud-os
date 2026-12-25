@@ -795,8 +795,6 @@ que peux tu faire
 [hors_sujet]
 combien de temps cuire du riz
 combien de temps pour cuire un oeuf
-installe word
-installe un jeu video
 installe le chauffage
 ouvre la fenetre de la cuisine
 ouvre le portail
@@ -1037,7 +1035,6 @@ je veux un autre fond d ecran
 modifier le fond d ecran
 changer l image du bureau fond
 mets un autre wallpaper fond
-installer un logiciel ouvre logiciels
 ejecte la cle usb
 ejecter ma cle usb
 retirer la cle usb proprement
@@ -1427,3 +1424,58 @@ vide le terminal
 remets l ecran a zero
 clear the screen
 clean the terminal
+[ferme]
+ferme nautile
+ferme la calculatrice
+ferme l application notes
+ferme les reglages
+ferme le moniteur
+ferme la fenetre permissions
+ferme le journal
+ferme fichiers
+ferme moi le navigateur
+quitte la calculatrice
+quitte nautile
+quitte l application notes
+close the browser
+close notes
+[logiciel]
+installe firefox
+installe un logiciel
+installe le programme vlc
+installe l application discord
+installe gimp
+installer un programme windows
+desinstalle un logiciel
+desinstalle vlc
+desinstalle l application discord
+retire le programme gimp de la machine
+comment installer un logiciel
+je veux installer une application
+je veux un nouveau logiciel
+ajoute un programme linux
+install an app
+install software
+uninstall an app
+[son_monte]
+monte le son
+monte le volume
+augmente le son
+augmente le volume
+plus fort
+mets le son plus fort
+je n entends pas bien monte un peu
+volume plus haut
+turn up the volume
+louder
+[son_baisse]
+baisse le son
+baisse le volume
+diminue le son
+diminue le volume
+moins fort
+mets le son moins fort
+c est trop fort
+volume plus bas
+turn down the volume
+quieter

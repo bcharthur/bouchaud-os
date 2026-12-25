@@ -1005,6 +1005,15 @@ fn boucle() {
             crate::serial_println!("BOUCHAUD_PKG_LANCE id={} exec={}", id, exec);
             lance_application_zone(&mut wins, home, &mut degats, &exec, &nom, (700, 480));
         }
+        if let Some(nom) = crate::gui::recherche::prends_fermeture() {
+            // Le titre de Nautile est celui de sa page : son programme le designe.
+            let trouve = wins.iter().rposition(|w| w.title == nom
+                || (nom == window::TITRE_NAVIGATEUR && w.app.client().is_some_and(|c| c.image == crate::gui::client::CHEMIN_NAVIGATEUR)));
+            if let Some(i) = trouve {
+                ferme_fenetre(&mut wins, i, &mut degats);
+                sale = true;
+            }
+        }
         if let Some(entree) = crate::gui::recherche::prends_demande() {
             ouvre_resultat(&mut wins, home, &mut degats, &mut spawn_n, entree);
             sale = true;

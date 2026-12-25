@@ -72,6 +72,10 @@ historique | lecture | history | Les dernières commandes
 eteint | danger | poweroff | Éteindre la machine
 redemarre | danger | reboot | Redémarrer la machine
 ouvre | lecture | ouvre {appli} | Ouvrir cette application
+ferme | action | ferme {appli} | Fermer cette application
+logiciel | lecture | ouvre logiciels | Installer ou retirer un logiciel : c'est dans Logiciels
+son_monte | action | volume +10 | Monter le son
+son_baisse | action | volume -10 | Baisser le son
 fenetres | lecture | fenetres | Les fenêtres ouvertes
 paquets | lecture | paquets | Les logiciels installés
 maj_etat | lecture | bo-update status | L'état des mises à jour

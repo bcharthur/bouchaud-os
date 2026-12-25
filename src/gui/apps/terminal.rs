@@ -538,8 +538,8 @@ impl Terminal {
 
 /// Le prochain battement du signe d'activite, s'il y en a un a l'ecran.
 pub(crate) fn echeance_ns(wins: &[Win]) -> Option<u64> {
-    wins.iter().filter_map(|w| match &w.app {
-        App::Terminal(t) if !w.min => t.travail.as_ref().map(|(_, debut)| debut + (t.battement + 1) * BATTEMENT_NS),
+    wins.iter().filter(|w| !w.min).filter_map(|w| match &w.app {
+        App::Terminal(t) => t.travail.as_ref().map(|(_, debut)| debut + (t.battement + 1) * BATTEMENT_NS),
         _ => None,
     }).min()
 }

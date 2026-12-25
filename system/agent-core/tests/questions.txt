@@ -91,7 +91,7 @@ reboot | redémarre la machine
 ? | il fait beau aujourd'hui
 ? | bonjour
 ? | asdf qwer zxcv
-? | installe photoshop
+ouvre logiciels | installe photoshop
 ? | who is the president
 ? | traduis cette phrase en anglais
 # Tournures relachees, fautes, telegraphique.
