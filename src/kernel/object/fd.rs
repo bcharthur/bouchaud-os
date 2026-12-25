@@ -158,6 +158,14 @@ pub struct TimerFdState {
 }
 
 impl FdKind {
+    /// Quelqu'un peut-il attendre que cet objet devienne pret ? Fermer un
+    /// fichier ne change l'etat d'aucune attente : un WebWorker en ferme neuf
+    /// cents en demarrant, et reveillait tout le systeme a chaque fois.
+    pub fn a_une_disponibilite(&self) -> bool {
+        !matches!(self, FdKind::File(_) | FdKind::Dir(_) | FdKind::DossierMonte(_) | FdKind::Instantane(_)
+            | FdKind::Null | FdKind::Zero | FdKind::Random)
+    }
+
     /// Une extremite de plus existe sur cet objet.
     fn retain(&self) {
         match self {
@@ -412,8 +420,7 @@ pub fn notify_readiness() {
     NOTIFS_GLOBALES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     // Tous les abonnes : un evenement sans objet nomme (fermeture, signal,
     // entree) peut concerner n'importe qui -- comme avant ce mecanisme.
-    let files: Vec<Arc<WaitQueue>> = ABONNES.lock().iter().map(|a| Arc::clone(&a.file)).collect();
-    reveille_files(files);
+    reveille_abonnes(|_| true);
     READINESS.wake_all();
 }
 
@@ -451,6 +458,8 @@ struct Abonne {
     /// parking SANS derouler sa pile (`meurt_au_parking`), donc sans
     /// `Drop` ; `desinscrit_tache` retire alors ses abonnements.
     tid: u32,
+    /// Son emplacement au registre : elle seule dort sur `file`.
+    emplacement: usize,
 }
 
 static ABONNES: SpinLock<Vec<Abonne>> = SpinLock::new(Vec::new());
@@ -461,15 +470,23 @@ static FILES_REVEILLEES: core::sync::atomic::AtomicU64 = core::sync::atomic::Ato
 static ATTENTES_ABONNEES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 static REVEILS_A_VIDE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
-fn reveille_files(files: Vec<Arc<WaitQueue>>) {
-    for (i, file) in files.iter().enumerate() {
-        // Une attente abonnee a plusieurs objets touches par la meme
-        // notification n'est reveillee qu'une fois.
-        if files[..i].iter().any(|f| Arc::ptr_eq(f, file)) {
-            continue;
+/// Reveille les abonnes retenus par `concerne`, une fois chacun.
+///
+/// BOUCHAUD_REVEIL_LINEAIRE_V1 : chaque file etait comparee a toutes les
+/// precedentes, puis cherchee dans toute la table des taches. Releve du
+/// Trigkey, 25/12 : 75 % du temps de neuf WebWorkers passait ici. Les entrees
+/// d'un abonnement se suivent (poussees ensemble, `retain` garde l'ordre) : le
+/// voisin suffit ; et l'emplacement du seul dormeur est connu.
+fn reveille_abonnes(concerne: impl Fn(&Abonne) -> bool) {
+    let mut files: Vec<(Arc<WaitQueue>, usize)> = Vec::new();
+    for a in ABONNES.lock().iter().filter(|a| concerne(a)) {
+        if !files.last().is_some_and(|(f, _)| Arc::ptr_eq(f, &a.file)) {
+            files.push((Arc::clone(&a.file), a.emplacement));
         }
-        FILES_REVEILLEES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        file.wake_all();
+    }
+    FILES_REVEILLEES.fetch_add(files.len() as u64, core::sync::atomic::Ordering::Relaxed);
+    for (file, emplacement) in &files {
+        file.reveille_dormeur(*emplacement);
     }
 }
 
@@ -479,13 +496,7 @@ fn reveille_files(files: Vec<Arc<WaitQueue>>) {
 pub fn notifie_cle(cle: usize) {
     NOTIFS_CIBLEES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     note_activite(cle);
-    let files: Vec<Arc<WaitQueue>> = ABONNES
-        .lock()
-        .iter()
-        .filter(|a| a.cle == cle || a.cle == CLE_TOUT)
-        .map(|a| Arc::clone(&a.file))
-        .collect();
-    reveille_files(files);
+    reveille_abonnes(|a| a.cle == cle || a.cle == CLE_TOUT);
     READINESS.wake_all();
 }
 
@@ -546,11 +557,12 @@ impl Abonnement {
             cles.push(CLE_TOUT);
         }
         let file = Arc::new(WaitQueue::new());
-        let tid = crate::kernel::task::try_current().map(|t| t.tid).unwrap_or(0);
+        let (tid, emplacement) = crate::kernel::task::try_current()
+            .map_or((0, usize::MAX), |t| (t.tid, t.emplacement.load(core::sync::atomic::Ordering::Acquire)));
         {
             let mut abonnes = ABONNES.lock();
             for cle in cles {
-                abonnes.push(Abonne { cle, file: Arc::clone(&file), tid });
+                abonnes.push(Abonne { cle, file: Arc::clone(&file), tid, emplacement });
             }
         }
         Self { file }
@@ -617,12 +629,12 @@ pub fn log_dispo() {
 /// Jamais sous le verrou de la table (rang `FdTable`) : le reveil prend la
 /// table des taches, de rang inferieur.
 pub fn ferme_hors_verrou(fermes: impl IntoIterator<Item = FileDesc>) {
-    let mut aucun = true;
+    let mut change = false;
     for desc in fermes {
-        aucun = false;
+        change |= desc.kind.a_une_disponibilite();
         drop(desc);
     }
-    if !aucun {
+    if change {
         notify_readiness();
     }
 }

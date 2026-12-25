@@ -29,6 +29,7 @@ taches, de rang inferieur a `FdTable`) :
 Fail-closed ; tests negatifs.
 """
 
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -82,6 +83,11 @@ def verifie(racine: Path) -> list[str]:
     ferme = corps(fd, "pub fn ferme_hors_verrou(")
     if ferme is None or "notify_readiness()" not in ferme:
         fautes.append("ferme_hors_verrou absent ou ne reveille plus")
+    # Seuls des objets que personne ne peut attendre se ferment en silence.
+    muets = corps(fd, "pub fn a_une_disponibilite(")
+    if muets is None or not set(re.findall(r"FdKind::(\w+)", muets)) <= {
+            "File", "Dir", "DossierMonte", "Instantane", "Null", "Zero", "Random"}:
+        fautes.append("un objet qu'on peut attendre se fermerait sans reveil")
     if "pub fn set(&mut self, fd: usize, desc: FileDesc) -> Option<FileDesc>" not in fd:
         fautes.append("FdTable::set ne rend plus l'ancien descripteur")
     elif "#[must_use" not in avant_fn(fd, "pub fn set(&mut self, fd: usize"):
@@ -154,7 +160,8 @@ def main() -> int:
         print("\n".join("  " + f for f in fautes))
         return 1
     negatifs = [
-        (FD, "    if !aucun {\n        notify_readiness();\n    }", "    let _ = aucun;"),
+        (FD, "    if change {\n        notify_readiness();\n    }", "    let _ = change;"),
+        (FD, "        !matches!(self, FdKind::File(_)", "        !matches!(self, FdKind::Pipe(..) | FdKind::File(_)"),
         (FD, "    #[must_use = \"l'ancien descripteur", "    #[allow(unused)] // \"l'ancien descripteur"),
         (FICHIER, "    let ancien = borrowed.set(new as usize, desc);\n    drop(borrowed);\n    // BOUCHAUD",
          "    let _ = borrowed.set(new as usize, desc);\n    drop(borrowed);\n    // BOUCHAUD"),

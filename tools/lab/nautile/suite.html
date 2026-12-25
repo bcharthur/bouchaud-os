@@ -1,0 +1,36 @@
+<!doctype html><meta charset="utf-8"><title>Indice Nautile</title>
+<style>
+body{font:16px/1.5 sans-serif;margin:0;background:#f4f5f8;color:#1b2030}
+main{max-width:1000px;margin:24px auto;padding:0 24px}
+.carte{background:#fff;border-radius:16px;box-shadow:0 6px 24px #0002;padding:20px;margin:16px 0}
+.grille{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.tuile{height:90px;border-radius:12px;background:linear-gradient(135deg,#7b61ff,#ff5f8f);will-change:transform}
+#etat{position:fixed;top:0;left:0;right:0;background:#1b2030;color:#fff;padding:6px 24px;z-index:9}
+</style><div id="etat">…</div><main id="m"></main>
+<script>
+// Chaque epreuve rend des nombres ; le banc (tools/lab/nautile.py) les juge.
+const m=document.getElementById('m'),etat=document.getElementById('etat'),R={};
+const image=()=>new Promise(r=>requestAnimationFrame(r)),pause=ms=>new Promise(r=>setTimeout(r,ms));
+const dis=t=>{etat.textContent=t;console.log('NAUTILE_EPREUVE '+t);return fetch('/etape?'+encodeURIComponent(t)).catch(()=>{})};
+async function images(ms,f){const t=[];const d=performance.now();let n=0;while(performance.now()-d<ms){const x=await image();t.push(performance.now());f(x-d,n++)}
+ const e=t.slice(1).map((v,i)=>v-t[i]).sort((a,b)=>a-b);return{ips:+(1000*e.length/(t[t.length-1]-t[0])).toFixed(1),p50:+e[e.length>>1].toFixed(1),p99:+e[Math.floor(e.length*.99)].toFixed(1),pire:+e[e.length-1].toFixed(1)}}
+function article(n){const p='Le voilier quitte la baie au petit matin, la voile claque puis se tend, et la coque glisse sans bruit sur une eau presque lisse. ';
+ m.innerHTML='';for(let i=0;i<n;i++){const d=document.createElement('div');d.className='carte';d.innerHTML='<h2>Escale '+i+'</h2><p>'+p.repeat(4)+'</p><div class="grille">'+'<div class="tuile"></div>'.repeat(4)+'</div>';m.append(d)}}
+function calcul(ms){// entiers, objets, chaines, tableaux flottants
+ const d=performance.now();let tours=0,h=0;while(performance.now()-d<ms){const a=new Float64Array(256);for(let i=0;i<256;i++)a[i]=Math.sqrt(i*i+tours);
+ let o={};for(let i=0;i<64;i++)o['c'+(i&15)]=(o['c'+(i&15)]||0)+a[i];let x=tours|0;for(let i=0;i<2000;i++)x=(x*31+i)^(x>>>7);h^=x+o.c3;tours++}return tours/(performance.now()-d)*1000}
+const epreuves={
+ async calcul(){return{tours_s:Math.round(calcul(2500))}},
+ async fils(){const src=calcul.toString()+';onmessage=e=>postMessage(calcul(e.data))',u=URL.createObjectURL(new Blob([src],{type:'text/javascript'}));const r={coeurs:navigator.hardwareConcurrency};
+  for(const n of[1,4,8]){const w=[...Array(n)].map(()=>new Worker(u));const s=await Promise.all(w.map(x=>new Promise((k,z)=>{x.onmessage=e=>k(e.data);x.onerror=z;x.postMessage(2000)})));w.forEach(x=>x.terminate());r['tours_s_'+n]=Math.round(s.reduce((a,b)=>a+b))}return r},
+ async document(){const d=performance.now();let n=0;while(performance.now()-d<2500){article(20);m.offsetHeight;for(const c of m.children){c.style.paddingLeft=(n%30)+'px'}m.offsetHeight;n++}return{pages_s:+(n/(performance.now()-d)*1000).toFixed(1)}},
+ async animation(){article(3);const t=[...document.querySelectorAll('.tuile')];return images(4000,(x)=>t.forEach((e,i)=>e.style.transform=`translate(${20*Math.sin(x/300+i)}px,${10*Math.cos(x/250+i)}px) rotate(${6*Math.sin(x/400+i)}deg)`))},
+ async defilement(){article(60);await image();return images(4000,(x)=>scrollTo(0,(x*1.5)%(document.body.scrollHeight-innerHeight)))},
+ async toile(){m.innerHTML='<canvas width=1000 height=600></canvas>';const c=m.firstChild.getContext('2d');return images(4000,(x)=>{c.clearRect(0,0,1000,600);for(let i=0;i<300;i++){c.fillStyle=`hsl(${i*7%360} 80% 60%)`;c.beginPath();c.arc(500+400*Math.sin(x/700+i),300+250*Math.cos(x/900+i*1.3),12,0,7);c.fill()}})},
+ async photos(){m.innerHTML='';const d=performance.now();await Promise.all([...Array(16)].map((_,i)=>new Promise((k,z)=>{const e=new Image();e.width=240;e.onload=k;e.onerror=z;e.src='/photo'+(i%4)+'.jpg?'+i+'-'+Math.random();m.append(e)})));await image();return{ms:Math.round(performance.now()-d)}},
+ async molette(){article(80);scrollTo(0,0);await dis('molette_prete');return images(6000,()=>{})},
+};
+(async()=>{const v=new URLSearchParams(location.search).get('e');for(const[n,f]of Object.entries(epreuves)){if(v&&!v.split(',').includes(n))continue;await dis(n);await pause(300);
+ try{R[n]=await f()}catch(e){R[n]={erreur:String(e&&e.message||e)}}scrollTo(0,0)}
+ await dis('fin');etat.textContent=JSON.stringify(R);await fetch('/resultat',{method:'POST',body:JSON.stringify(R)})})();
+</script>
