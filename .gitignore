@@ -328,3 +328,8 @@ reveil-coeur-muet.log
 # BOUCHAUD_CLE_USB_TEST_V1 : repertoires de build du banc (image cle, temoin).
 /target-cle-usb-test
 /target-temoin-ecriture
+/third_party/nautile.profdata
+/third_party/build-ladybird-browser-bouchaud-pgo/
+/third_party/native-browser-bouchaud-pgo/
+
+*.profraw
