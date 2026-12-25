@@ -578,6 +578,24 @@ pub fn register_current_ap() -> Option<CpuId> {
     Some(id)
 }
 
+/// L'autre fil du meme coeur physique ; `None` sans SMT.
+pub fn jumeau(cpu: usize) -> Option<usize> {
+    /// « Aucun », tant que ce nombre de coeurs est inscrit.
+    const AUCUN: u32 = 1 << 31;
+    // Zero : pas encore cherche ; sinon l'indice plus un.
+    static JUMEAUX: [AtomicU32; MAX_CPUS] = [const { AtomicU32::new(0) }; MAX_CPUS];
+    let case = JUMEAUX.get(cpu)?;
+    let inscrits = registered_cpus();
+    let connu = case.load(Ordering::Relaxed);
+    if connu == AUCUN | inscrits as u32 { return None; }
+    if connu != 0 && connu & AUCUN == 0 { return Some(connu as usize - 1); }
+    let coeur = |c: usize| CpuId::from_index(c).and_then(descriptor).map(|d| (d.package_id, d.core_id));
+    let moi = coeur(cpu)?;
+    let autre = (0..inscrits).find(|&c| c != cpu && coeur(c) == Some(moi));
+    case.store(autre.map_or(AUCUN | inscrits as u32, |c| c as u32 + 1), Ordering::Relaxed);
+    autre
+}
+
 pub fn registered_cpus() -> usize {
     REGISTERED_CPUS.load(Ordering::Acquire).min(MAX_CPUS)
 }
