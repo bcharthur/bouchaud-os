@@ -1,6 +1,6 @@
 # État au 25 décembre 2026
 
-Un résultat physique récent porte sur `aad34574189e`, même contenu que `main` à `cd08e26e` : démarrage, bureau, Terminal, permissions, `diagnostic`, Assistant ; santé confirmée. Un résultat vaut pour le SHA cité, pas pour les suivants.
+Un résultat physique récent porte sur `aad34574189e`, même contenu que `main` à `cd08e26e` : démarrage, bureau, Terminal (devenu Bouchaud Commande), permissions, `diagnostic`, Assistant ; santé confirmée. Un résultat vaut pour le SHA cité, pas pour les suivants.
 
 ## Prouvé sur la machine réelle
 
@@ -16,6 +16,7 @@ Un résultat physique récent porte sur `aad34574189e`, même contenu que `main`
 | Coût du modèle pour le bureau à 100 images/s : 75 au plus bas avec six fils de calcul, 92 avec trois, 92 avec deux | `6621a9b97df2` ; deux fils : `75f186bae9ab` |
 | Après un vrai redémarrage : permission et modèle retrouvés ; Internet refusé à un programme Windows, qui s'ouvre quand même | `90fdb6b8a064` |
 | Une question sensible reçoit la fiche vérifiée, sans le modèle ; Wikipédia dans Nautile | `6621a9b97df2` |
+| Bouchaud Commande : `ip`, `diagnostic`, palette `/`, ouvrir et fermer la Calculatrice, deux questions enchaînées à l'Assistant (9 s puis 3 s) ; bureau entre 97 et 102 images/s pendant une réponse | `370addf9e894` (#563) |
 | Fond animé dès la première image visible | #554 |
 | Effets automatiques du fond : 100 images/s, 2,1 ms par image en moyenne | `80964ef25808` |
 | Mesures de la carte graphique et de la puce : Activité, Tableau OSI, `metrics.json` | `deebd1937f71` ; JSON : `7d00be524630` |
