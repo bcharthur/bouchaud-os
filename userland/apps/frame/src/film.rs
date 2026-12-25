@@ -25,7 +25,9 @@ impl Sonnette {
 /// Ce que la carte lit : l'image RVB, ou ses trois plans YUV qu'elle convertit elle-meme.
 pub enum Vues { Rvb(TextureView), Yuv([TextureView; 3]) }
 
-pub struct Film { video: SoftwareVideo, textures: Vec<Texture>, pub cadre: Cadre, pub fixe: bool, joue: bool }
+pub struct Film { video: SoftwareVideo, textures: Vec<Texture>, pub cadre: Cadre, pub fixe: bool, joue: bool,
+    /// Microsecondes passees a envoyer les images a la carte.
+    pub envoi: u128 }
 
 pub fn ouvre(chemin: &Path, sonne: impl Fn() + Send + Sync + 'static) -> Result<SoftwareVideo, Echec> {
     let mpv: Arc<MpvLibrary> = MpvLibrary::load(Some(Path::new("/usr/lib/frame/libmpv.so.2")))?;
@@ -72,7 +74,7 @@ impl Film {
         let fixe = chemin.extension().is_some_and(|e| ["png", "jpg", "jpeg", "webp", "bmp"].iter().any(|x| e.eq_ignore_ascii_case(x)));
         video.set_speed(a.playback_speed.into());
         let cadre = Cadre { echelle, debut, ton: [a.saturation, a.hue.to_radians(), a.brightness, a.contrast], gamma: [a.gamma, 0.0, 0.0, 0.0], yuv };
-        let mut f = Self { video, textures, cadre, fixe, joue: false };
+        let mut f = Self { video, textures, cadre, fixe, joue: false, envoi: 0 };
         f.releve(gpu);
         Ok(f)
     }
@@ -87,7 +89,13 @@ impl Film {
     }
 
     /// Une image neuve est-elle arrivee ?
-    pub fn avance(&mut self, gpu: &GpuContext) -> bool { self.video.update() && self.releve(gpu) }
+    pub fn avance(&mut self, gpu: &GpuContext) -> bool { 
+        if !self.video.update() { return false; }
+        let t = std::time::Instant::now();
+        let faite = self.releve(gpu);
+        self.envoi += t.elapsed().as_micros();
+        faite
+    }
 
     fn releve(&mut self, gpu: &GpuContext) -> bool {
         let pose = |t: &Texture, o: &[u8], pas: u32| gpu.queue().write_texture(t.as_image_copy(), o,

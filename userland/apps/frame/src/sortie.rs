@@ -97,6 +97,8 @@ pub struct Sortie {
     libres: Vec<usize>,
     prets: VecDeque<(usize, Option<SubmissionIndex>)>,
     donne: Option<usize>,
+    /// Microsecondes passees a attendre la carte, puis a copier.
+    pub durees: [u128; 2],
     l: u32,
     h: u32,
 }
@@ -167,7 +169,7 @@ impl Sortie {
             sobre("flou_y", &demi, &vue(&flou)),
         ];
         let tampons = [(); 3].map(|()| tampon(Self::pas(l) as u64 * h as u64 + Self::pas(ql) as u64 * qh as u64, BufferUsages::COPY_DST | BufferUsages::MAP_READ));
-        Self { vue: image, propre, passes, films, forme, formev, lisse, cadre, vie, film: false, force: 0.0, regard: None, masques, halos, vide, net, flou, tampons, libres: vec![0, 1, 2], prets: VecDeque::new(), donne: None, l, h }
+        Self { vue: image, propre, passes, films, forme, formev, lisse, cadre, vie, film: false, force: 0.0, regard: None, masques, halos, vide, net, flou, tampons, libres: vec![0, 1, 2], prets: VecDeque::new(), donne: None, durees: [0; 2], l, h }
     }
 
     fn groupe(d: &Device, forme: &BindGroupLayout, lisse: &Sampler, cadre: &Buffer, [de, u, v]: [&TextureView; 3]) -> BindGroup {
@@ -262,10 +264,12 @@ impl Sortie {
 
     /// Donne au bureau l'image suivante, ou la derniere s'il n'y en a pas d'autre.
     pub fn livre(&mut self, gpu: &GpuContext, vers: &mut [u8]) -> Result<(), Box<dyn std::error::Error>> {
+        let debut = std::time::Instant::now();
         if let Some((i, envoi)) = self.prets.pop_front() {
             gpu.device().poll(PollType::Wait { submission_index: envoi, timeout: None })?;
             if let Some(avant) = self.donne.replace(i) { self.tampons[avant].unmap(); self.libres.push(avant); }
         }
+        let attendu = debut.elapsed().as_micros();
         let tampon = &self.tampons[self.donne.ok_or("aucune image")?];
         let (pn, pf) = (Self::pas(self.l), Self::pas(self.l / 4));
         let coupe = pn as u64 * self.h as u64;
@@ -279,6 +283,7 @@ impl Sortie {
             }
             for (v, d) in dessous.chunks_exact_mut(quart).zip(flou.chunks(pf as usize)) { v.copy_from_slice(&d[..quart]); }
         }
+        self.durees = [self.durees[0] + attendu, self.durees[1] + debut.elapsed().as_micros() - attendu];
         Ok(())
     }
 }
