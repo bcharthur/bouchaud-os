@@ -158,6 +158,7 @@ pub const RECVMMSG: u64 = 299;
 pub const PRLIMIT64: u64 = 302;
 pub const SENDMMSG: u64 = 307;
 pub const GETCPU: u64 = 309;
+pub const SCHED_SETATTR: u64 = 314;
 pub const GETRANDOM: u64 = 318;
 pub const MEMBARRIER: u64 = 324;
 pub const STATX: u64 = 332;
@@ -404,6 +405,7 @@ pub fn name(number: u64) -> &'static str {
         MLOCKALL => "mlockall",
         MUNLOCKALL => "munlockall",
         SCHED_SETAFFINITY => "sched_setaffinity",
+        SCHED_SETATTR => "sched_setattr",
         EPOLL_CREATE => "epoll_create",
         GET_ROBUST_LIST => "get_robust_list",
         MKDIRAT => "mkdirat",
@@ -426,7 +428,7 @@ pub fn print_implemented() {
         ("signaux", &[RT_SIGACTION, RT_SIGPROCMASK, RT_SIGRETURN, RT_SIGSUSPEND, RT_SIGPENDING, SIGALTSTACK, KILL, TKILL, TGKILL, PAUSE, ALARM, SETITIMER, GETITIMER]),
         ("reseau", &[SOCKET, CONNECT, BIND, SENDTO, RECVFROM, SENDMSG, RECVMSG, SENDMMSG, RECVMMSG, SHUTDOWN, GETSOCKNAME, GETPEERNAME, SOCKETPAIR, SETSOCKOPT, GETSOCKOPT]),
         ("temps", &[CLOCK_GETTIME, CLOCK_GETRES, GETTIMEOFDAY, TIME]),
-        ("systeme", &[UNAME, SYSINFO, GETRLIMIT, PRLIMIT64, GETRANDOM, GETUID, GETEUID, GETGID, GETEGID, GETRESUID, GETRESGID, SCHED_GETAFFINITY, SETPRIORITY, GETPRIORITY]),
+        ("systeme", &[UNAME, SYSINFO, GETRLIMIT, PRLIMIT64, GETRANDOM, GETUID, GETEUID, GETGID, GETEGID, GETRESUID, GETRESGID, SCHED_GETAFFINITY, SCHED_SETATTR, SETPRIORITY, GETPRIORITY]),
     ];
     let mut total = 0;
     for (title, numbers) in groups.iter() {

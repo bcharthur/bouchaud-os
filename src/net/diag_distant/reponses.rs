@@ -353,6 +353,13 @@ pub fn rend(t: &mut Reponse, commande: Commande) -> bool {
             let _ = t.write_char('"');
             true
         }
+        Commande::CpuPlafond { n } => {
+            use crate::arch::x86_64::frequence;
+            if n != 0 { frequence::force_plafond((n <= 1024).then_some(u32::from(n))); }
+            let (force, mhz, changements) = frequence::releve_plafond();
+            let _ = write!(t, ",\"force\":{},\"paliers_mhz\":{:?},\"changements\":{}", force, mhz, changements);
+            true
+        }
         Commande::GpuSdma { etape } => {
             if etape != 0 {
                 crate::drivers::amd::sdma::essaie(etape);

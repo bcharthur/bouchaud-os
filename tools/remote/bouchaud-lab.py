@@ -210,6 +210,7 @@ COMMANDES = [
     Commande("dcn-mode", "dcn mode", 160),
     Commande("gpu-sdma", "gpu sdma", 161),
     Commande("gpu-gfx", "gpu gfx", 162),
+    Commande("cpu-plafond", "cpu plafond", 165),
 ]
 
 PAR_NOM = {c.cli: c for c in COMMANDES}

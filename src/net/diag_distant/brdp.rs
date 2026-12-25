@@ -215,6 +215,8 @@ pub enum Commande {
     DcnMode { action: u8, delai_s: u16 },
     /// Moteur de copie du GPU : 0 etat, sinon une etape de `amd::sdma::essaie`.
     GpuSdma { etape: u8 },
+    /// Plafond des taches plafonnees : 0 lit, 1..=1024 force, 1025 rend le leur.
+    CpuPlafond { n: u16 },
     /// Etat du moteur graphique AMD ; `etape` 1 : traducteur
     /// d'adresses, 2 : microcodes, 3 a 6 : file de calcul.
     GpuGfx { etape: u8 },
@@ -292,6 +294,7 @@ impl Commande {
             Commande::DcnMode { .. } => 160,
             Commande::GpuSdma { .. } => 161,
             Commande::GpuGfx { .. } => 162,
+            Commande::CpuPlafond { .. } => 165,
             Commande::Geste { .. } => 163,
             Commande::Ressenti { .. } => 164,
         }
@@ -308,7 +311,7 @@ impl Commande {
             // Une capture et une entree synthetique sont des actes : audites.
             Commande::EcranCapture { .. } | Commande::Souris { .. } | Commande::Geste { .. } | Commande::Touche { .. } |
             Commande::DcnMode { action: 1..=4 | 6..=7, .. } |
-            Commande::GpuSdma { etape: 1..=11 } |
+            Commande::GpuSdma { etape: 1..=11 } | Commande::CpuPlafond { n: 1.. } |
             Commande::DcnEcrit { .. } | Commande::HdaVerbe { .. })
     }
 
@@ -995,6 +998,7 @@ pub fn analyse(ligne: &[u8]) -> Result<Commande, Erreur> {
             combien: entier_borne(ligne, "n", 1, SERIAL_READ_MAX as u64)? as u16,
         }),
         b"gpu sdma" => Ok(Commande::GpuSdma { etape: entier_borne(ligne, "etape", 0, 11)? as u8 }),
+        b"cpu plafond" => Ok(Commande::CpuPlafond { n: entier_borne(ligne, "n", 0, 1025)? as u16 }),
         b"gpu gfx" => Ok(Commande::GpuGfx { etape: entier_borne(ligne, "etape", 0, 14)? as u8 }),
         b"dcn mode" => Ok(Commande::DcnMode {
             action: entier_borne(ligne, "action", 0, 7)? as u8,

@@ -177,6 +177,9 @@ pub struct Process {
     pub lifecycle: SpinLock<ProcessLifecycle>,
     /// Publie apres le rendu du Mm, y compris apres une quarantaine.
     pub espace_rendu: AtomicBool,
+    /// Part de la capacite d'un coeur qu'il peut demander, sur 1024 ; herite par
+    /// `fork`, garde par `execve` (BOUCHAUD_PLAFOND_UTIL_V1).
+    pub plafond: AtomicU32,
     pub signals: SpinLock<crate::kernel::signal::SignalState>,
     /// Temps CPU des fils de ce processus dont l'emplacement a ete recycle.
     pub temps_recycle: TempsRecycle,
