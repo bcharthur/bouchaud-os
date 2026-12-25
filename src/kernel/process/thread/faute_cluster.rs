@@ -186,12 +186,20 @@ const ZERO_CLUSTER_CPUS: usize = 64;
 const ZERO_CLUSTER_MAX_PAGES: u64 = 8;
 #[cfg(not(feature = "p19-tcg-low-latency"))]
 const ZERO_CLUSTER_MAX_PAGES: u64 = 32;
-static ZERO_EXPECTED_PML4: [AtomicU64; ZERO_CLUSTER_CPUS] =
-    [const { AtomicU64::new(u64::MAX) }; ZERO_CLUSTER_CPUS];
-static ZERO_EXPECTED_PAGE: [AtomicU64; ZERO_CLUSTER_CPUS] =
-    [const { AtomicU64::new(u64::MAX) }; ZERO_CLUSTER_CPUS];
-static ZERO_RUN: [AtomicU64; ZERO_CLUSTER_CPUS] =
-    [const { AtomicU64::new(0) }; ZERO_CLUSTER_CPUS];
+/// Par CPU, la suite de fautes en cours : espace, page attendue, longueur.
+struct SuiteDeFautes {
+    pml4: AtomicU64,
+    attendue: AtomicU64,
+    longueur: AtomicU64,
+}
+type SuitesParCpu = [SuiteDeFautes; ZERO_CLUSTER_CPUS];
+const SUITES_VIDES: SuitesParCpu = [const { SuiteDeFautes {
+    pml4: AtomicU64::new(u64::MAX),
+    attendue: AtomicU64::new(u64::MAX),
+    longueur: AtomicU64::new(0),
+} }; ZERO_CLUSTER_CPUS];
+static ZERO_SUITES: SuitesParCpu = SUITES_VIDES;
+static PARTAGE_SUITES: SuitesParCpu = SUITES_VIDES;
 static ZERO_CLUSTER_FAULTS: AtomicU64 = AtomicU64::new(0);
 static ZERO_CLUSTER_TRIGGERED: AtomicU64 = AtomicU64::new(0);
 static ZERO_CLUSTER_MAPPED: AtomicU64 = AtomicU64::new(0);
@@ -200,19 +208,18 @@ static ZERO_CLUSTER_ABORTS: AtomicU64 = AtomicU64::new(0);
 static ZERO_CLUSTER_MAX_BATCH: AtomicU64 = AtomicU64::new(0);
 
 #[inline]
-fn zero_cluster_window(fault_pml4: u64, page: u64) -> u64 {
-    ZERO_CLUSTER_FAULTS.fetch_add(1, Ordering::Relaxed);
+fn cluster_window(suites: &SuitesParCpu, fault_pml4: u64, page: u64) -> u64 {
     let cpu = crate::arch::x86_64::usermode::cpu_index().min(ZERO_CLUSTER_CPUS - 1);
-    let expected_pml4 = ZERO_EXPECTED_PML4[cpu].load(Ordering::Relaxed);
-    let expected_page = ZERO_EXPECTED_PAGE[cpu].load(Ordering::Relaxed);
-    let sequential = expected_pml4 == fault_pml4 && expected_page == page;
+    let suite = &suites[cpu];
+    let sequential = suite.pml4.load(Ordering::Relaxed) == fault_pml4
+        && suite.attendue.load(Ordering::Relaxed) == page;
     let run = if sequential {
-        ZERO_RUN[cpu].fetch_add(1, Ordering::Relaxed) + 1
+        suite.longueur.fetch_add(1, Ordering::Relaxed) + 1
     } else {
-        ZERO_RUN[cpu].store(1, Ordering::Relaxed);
+        suite.longueur.store(1, Ordering::Relaxed);
         1
     };
-    ZERO_EXPECTED_PML4[cpu].store(fault_pml4, Ordering::Relaxed);
+    suite.pml4.store(fault_pml4, Ordering::Relaxed);
     let adaptive: u64 = if run < 2 { 0 }
         else if run < 4 { 2 }
         else if run < 8 { 4 }
@@ -226,11 +233,16 @@ fn zero_cluster_window(fault_pml4: u64, page: u64) -> u64 {
     };
     let window = adaptive.min(pressure_cap);
     let step = crate::kernel::vmm::PAGE_SIZE;
-    ZERO_EXPECTED_PAGE[cpu].store(
+    suite.attendue.store(
         page.saturating_add(step.saturating_mul(window.saturating_add(1))),
         Ordering::Relaxed,
     );
     window
+}
+
+fn zero_cluster_window(fault_pml4: u64, page: u64) -> u64 {
+    ZERO_CLUSTER_FAULTS.fetch_add(1, Ordering::Relaxed);
+    cluster_window(&ZERO_SUITES, fault_pml4, page)
 }
 
 fn fault_cluster_after_zero(
@@ -289,4 +301,58 @@ pub fn zero_fault_cluster_stats() -> (u64, u64, u64, u64, u64, u64) {
         ZERO_CLUSTER_ABORTS.load(Ordering::Relaxed),
         ZERO_CLUSTER_MAX_BATCH.load(Ordering::Relaxed),
     )
+}
+
+/// BOUCHAUD_GRAPPE_PARTAGEE_V1 : la suite d'une projection partagee.
+///
+/// Une image decodee, une surface de fenetre : des megaoctets de `memfd` lus
+/// ou remplis dans l'ordre. Une faute par page de 4 Kio coutait 61 000 fautes
+/// au decodeur d'images pour seize photos (Trigkey, 2026-12-25).
+///
+/// Meme contrat que la grappe anonyme : opportuniste, ouverte par une vraie
+/// suite de fautes, bornee, et chaque page est revalidee sous Mm. Les frames
+/// se prennent AVANT Mm (le cache partage peut dormir) et leurs baux se
+/// rendent APRES.
+fn fault_cluster_after_shared(
+    processus: &Arc<Process>,
+    fault_pml4: u64,
+    current_page: u64,
+    region: &crate::kernel::vma::Vma,
+) {
+    let PromesseBacking::SharedFile { node, mapping_start, file_offset, .. } = region.backing else {
+        return;
+    };
+    let window = cluster_window(&PARTAGE_SUITES, fault_pml4, current_page);
+    if window == 0 { return; }
+    let step = crate::kernel::vmm::PAGE_SIZE;
+    // Jamais au-dela de la fin du fichier : anticiper n'invente pas de page.
+    let taille = crate::fs::backing::logical_len(node) as u64;
+    let mut pretes = Vec::with_capacity(window as usize);
+    for n in 1..=window {
+        let next = current_page.saturating_add(step.saturating_mul(n));
+        let source = file_offset.saturating_add(next.saturating_sub(mapping_start));
+        if next.saturating_add(step) > region.fin || source.saturating_add(step) > taille { break; }
+        let Some(bail) = crate::kernel::partage::page(node, source / step) else { break; };
+        pretes.push((next, bail));
+    }
+    if pretes.is_empty() { return; }
+    let mut mm = processus.mm.lock();
+    if mm.space.pml4() != fault_pml4 { return; }
+    for (next, bail) in &pretes {
+        // La meme projection, avec les memes droits, sinon on s'arrete : un
+        // munmap ou un mprotect est passe entre-temps.
+        let inchangee = crate::kernel::vma::trouve(&mm.promesses, *next).is_some_and(|vue| {
+            vue.id == region.id && vue.drapeaux == region.drapeaux && vue.backing == region.backing
+        });
+        if !inchangee { break; }
+        if mm.space.translate(*next).is_some() { continue; }
+        if !mm.space.map_foreign_accounted(
+            *next,
+            bail.frame(),
+            region.drapeaux,
+            crate::kernel::vmm::ResidentKind::Shared,
+        ) {
+            break;
+        }
+    }
 }

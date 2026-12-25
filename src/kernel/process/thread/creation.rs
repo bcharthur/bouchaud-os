@@ -285,7 +285,11 @@ fn choose_runq_cpu(mask: u64) -> u8 {
         let measured = cpu::load_percent_cpu(cpu_id) as usize;
         let bsp_penalty = if cpu_id == 0 && online > 1 { 24 } else { 0 };
         let _ = rq;
+        // Un coeur physique entier d'abord : l'autre fil ralentit celui-ci.
+        let jumeau = crate::arch::x86_64::cpu_local::jumeau(cpu_id)
+            .map_or(0, |j| if running_count_cpu(j) > 0 { 40 } else { 0 });
         let score = attente_ponderee
+            .saturating_add(jumeau)
             .saturating_add(if running > 0 { (poids_courant / 32) as usize } else { 0 })
             .saturating_add(measured)
             .saturating_add(bsp_penalty);
@@ -323,6 +327,7 @@ fn etat_coeur_reveil(cpu: usize, masque_affinite: u64, maintenant_ns: u64) -> Re
         // P13_REVEIL_COEUR_MUET_V1 : un fil noyau tient le coeur.
         occupant_noyau: en_ligne && occupant_coeur(cpu) != NO_TASK
             && CURRENT_IS_KERNEL[cpu].load(Ordering::Acquire),
+        jumeau_occupe: crate::arch::x86_64::cpu_local::jumeau(cpu).is_some_and(|j| !cpu::is_idle(j)),
     }
 }
 

@@ -1791,7 +1791,11 @@ pub fn sys_close(fd: i32) -> i64 {
         }
     };
 
-    let closed = process.files.lock().close(fd);
+    let (closed, change) = {
+        let mut files = process.files.lock();
+        let change = files.get(fd).is_some_and(|d| d.kind.a_une_disponibilite());
+        (files.close(fd), change)
+    };
     if let Some((node, pid)) = verrouille {
         verrous::libere_fichier(node, pid);
         // `flock` appartient sous Linux a la description de fichier ouverte,
@@ -1804,7 +1808,7 @@ pub fn sys_close(fd: i32) -> i64 {
     if closed {
         // EOF/HUP et place d'un canal peuvent changer a la disparition de la
         // derniere extremite. Le FileTable lock est deja relache ici.
-        crate::kernel::fd::notify_readiness();
+        if change { crate::kernel::fd::notify_readiness(); }
         0
     } else {
         -errno::EBADF

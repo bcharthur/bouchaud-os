@@ -323,6 +323,17 @@ pub(crate) fn wake_wait_queue(wait_queue_key: usize, limit: usize) -> usize {
     woke
 }
 
+/// `wake_wait_queue`, quand un seul emplacement peut dormir sur la file. La cle
+/// tranche si l'emplacement a change d'occupant.
+pub(crate) fn reveille_dormeur(wait_queue_key: usize, emplacement: usize) {
+    let lecture = RegistreLecture::acquire();
+    if let Some(tache) = registre_tache_sous_lecture(&lecture, emplacement) {
+        if tache.wait_queue_key == wait_queue_key && tache.state.reveille() {
+            publish_ready(emplacement);
+        }
+    }
+}
+
 /// Y a-t-il un signal livrable pour la tache courante ?
 ///
 /// Consulte par les attentes bloquantes (`poll`, `wait4`, futex) : une attente

@@ -918,6 +918,9 @@ fn peuple_page_loader(
             }
             FAULTS_FILE.fetch_add(1, Ordering::Relaxed);
             note.pose(crate::kernel::fautes::Categorie::Partage);
+            drop(p);
+            drop(lease);
+            fault_cluster_after_shared(processus, fault_pml4, page, &effective);
             FaultOutcome::Resolved
         }
         PromesseBacking::File { .. } => {
