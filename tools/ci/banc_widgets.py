@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Les widgets du bureau, dans QEMU : toucher les reglages rapides et le calendrier,
+puis ouvrir le lanceur et voir le fond continuer.
+
+  tools/ci/banc_widgets.py --boot BOOT --sortie DOSSIER
+
+Les captures sont a REGARDER : le banc juge le journal, pas l'image.
+"""
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from PIL import Image, ImageChops
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from banc_assistant import RACINE, Banc as BancAssistant  # noqa: E402
+from banc_bureau_ring3_entrees import FATAL  # noqa: E402
+
+X, Y = 1280 - 356 - 24, 30 + 24  # `widgets::widget_rect`, ecran 1280x720
+
+
+class Banc(BancAssistant):
+    def construit(self):
+        scen = self.sortie / "scen"
+        shutil.rmtree(scen, ignore_errors=True)
+        (scen / "bin").mkdir(parents=True)
+        for nom, script in (("visuels-widgets", "construit.sh"), ("visuels-centre", "construit_centre.sh")):
+            subprocess.run(["sh", f"userland/apps/visuels/{script}", str(scen / "bin" / nom)], cwd=RACINE, check=True)
+        shutil.copytree(RACINE / "assets/visuels/polices", scen / "usr/share/visuels/polices")
+        (scen / "garde-vm-vivante").write_text("")
+        (scen / "autorun").write_text("export BO_ATELIER_FOND_ANIME=1\ndesktop\n")
+        self.disque = self.sortie / "disque.img"
+        subprocess.run(["./mkdisk.sh", str(scen)], cwd=RACINE / "tools/userland",
+                       env=dict(os.environ, IMAGE=str(self.disque)), check=True, stdout=subprocess.DEVNULL)
+
+    def touche(self, x: int, y: int, motif: str, quoi: str):
+        depuis = self.taille()
+        self.clique(X + x, Y + y)
+        self.exige(self.attend(motif, 8, depuis) is not None, quoi)
+        time.sleep(1.2)
+
+    def touche_clavier(self, nom: str):
+        self.mon.cmd(f"sendkey {nom} 40")
+        time.sleep(1.5)
+
+    def joue(self):
+        self.exige(self.attend(r"BOUCHAUD_VISUELS_WIDGETS_AFFICHES", self.o.attente_boot) is not None, "les widgets s'affichent")
+        time.sleep(4)
+        self.capture("01-widgets")
+        self.touche(228, 122, r"REGLAGE luminosite=\d+", "la glissiere regle la luminosite")
+        self.capture("02-luminosite")
+        self.touche(228, 16, r"REGLAGE luminosite=\d+", "et la remonte")
+        self.touche(134, 122, r"REGLAGE sombre=0", "la lune passe en clair")
+        self.capture("03-clair")
+        self.touche(134, 122, r"REGLAGE sombre=1", "puis en sombre")
+        self.touche(134, 42, r"REGLAGE radio=6 lancee=1", "Bluetooth : l'interrupteur atteint la radio")
+        self.clique(X + 326, Y + 188 + 25)
+        time.sleep(1.2)
+        self.capture("04-mois-suivant")
+        depuis = self.taille()
+        self.clique(334, 672)  # le lanceur
+        time.sleep(2)
+        self.capture("05-lanceur-a")
+        time.sleep(4)
+        self.capture("06-lanceur-b")
+        a, b = (Image.open(self.sortie / f"{n}.png").convert("RGB").crop((0, 40, 1240, 620)) for n in ("05-lanceur-a", "06-lanceur-b"))
+        self.exige(ImageChops.difference(a, b).getbbox() is not None, "le fond bouge sous le lanceur")
+        # Le meme fond, assombri a 55 % : aucune couleur ne derive.
+        bureau = Image.open(self.sortie / "04-mois-suivant.png").convert("RGB").crop((20, 40, 120, 100))
+        lanceur = Image.open(self.sortie / "05-lanceur-a.png").convert("RGB").crop((20, 40, 120, 100))
+        moyens = [[sum(c.getdata()) / 6000 for c in i.split()] for i in (bureau, lanceur)]
+        self.exige(all(abs(a * 0.55 - b) < 8 for a, b in zip(*moyens)), f"le lanceur garde les couleurs du fond ({moyens})")
+        self.touche_clavier("esc")
+        self.clique(470, 672)  # Bouchaud Commande : le point « ouverte »
+        time.sleep(3)
+        self.capture("07-point")
+        self.exige(not FATAL.search(self.texte()[depuis:]), "aucune panique noyau")
+
+    def bilan(self) -> int:
+        print(f"BANC_WIDGETS controles_ok={self.oks} echecs={len(self.echecs)}")
+        print("BANC_WIDGETS_ECHEC " + " | ".join(self.echecs) if self.echecs else "BANC_WIDGETS_OK")
+        return bool(self.echecs)
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--boot", required=True)
+    p.add_argument("--sortie", required=True)
+    p.add_argument("--smp", type=int, default=6)
+    p.add_argument("--attente-boot", type=int, default=120)
+    o = p.parse_args()
+    o.modele = o.moteur = None
+    b = Banc(o)
+    b.construit()
+    b.demarre()
+    try:
+        b.joue()
+    finally:
+        b.arrete()
+    return b.bilan()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

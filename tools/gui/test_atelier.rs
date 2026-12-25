@@ -31,6 +31,8 @@ mod menu_fenetre;
 mod animations;
 #[path = "../../src/gui/atelier/fichiers.rs"]
 mod fichiers;
+#[path = "../../src/gui/atelier/echelle.rs"]
+mod echelle;
 #[path = "../../src/gui/atelier/flou.rs"]
 mod flou;
 #[path = "../../src/gui/atelier/version.rs"]
@@ -1424,4 +1426,45 @@ fn console_defile_coupe_et_tient_partout() {
             if let Some((x, y)) = i.curseur { assert!(x < cols.max(20) && y < i.rangs.len()) }
         }
     } } }
+}
+
+/// Le chemin vectoriel du fond floute rend les pixels du chemin simple.
+#[test]
+fn flou_du_lanceur_identique_au_simple() {
+    use echelle::{agrandit_avx2, assombrit, mele_avx2, mix, place};
+    if !std::is_x86_feature_detected!("avx2") { return; }
+    let ql = 100usize;
+    let rang: Vec<u32> = (0..ql as u32).map(|i| i.wrapping_mul(0x9e37_79b9) | 0xff00_0000).collect();
+    for x0 in 0..9 {
+        for l in [1usize, 5, 37, 380] {
+            let debut = place(x0, ql).0;
+            let a = &rang[debut..=place(x0 + l - 1, ql).1];
+            let mut sortie = vec![0u32; l];
+            let (de, fin) = unsafe { agrandit_avx2(a, x0, debut, &mut sortie) };
+            for i in de..fin {
+                let (g, d, f) = place(x0 + i, ql);
+                assert_eq!(sortie[i], mix(rang[g], rang[d], f), "x0={x0} l={l} i={i}");
+            }
+            assert!(l < 12 || fin - de > l - 12);
+            let mut sombre = sortie.clone();
+            assombrit(&mut sombre, 141, true);
+            assert!(sombre.iter().zip(&sortie).all(|(s, p)| *s == mix(0, *p, 141)));
+        }
+    }
+    let autre: Vec<u32> = rang.iter().map(|p| p.rotate_left(9) & 0xff_ffff).collect();
+    for t in [0, 32, 141, 256] {
+        let mut m = rang.clone();
+        let n = unsafe { mele_avx2(&mut m, &autre, t) };
+        assert!(n == 96 && (0..n).all(|i| m[i] & 0xff_ffff == mix(autre[i], rang[i], t)));
+    }
+}
+
+/// Le noyau n'a pas de registres vectoriels a la compilation : un intrinseque y
+/// devient du code scalaire. Le bureau n'ecrit son AVX2 qu'en `asm!`.
+#[test]
+fn aucun_intrinseque_vectoriel_dans_le_bureau() {
+    for f in std::fs::read_dir("src/gui/atelier").expect("a lancer depuis la racine").flatten() {
+        let texte = std::fs::read_to_string(f.path()).unwrap_or_default();
+        assert!(!texte.lines().any(|l| !l.trim_start().starts_with("//") && l.contains("_mm256_")), "{:?}", f.path());
+    }
 }

@@ -120,6 +120,13 @@ bool pointeur(int fd, float x, float y, bool appuye) {
             if (x < h->r.left || x > h->r.right || y < h->r.top - marge || y > h->r.bottom + marge) continue;
             if (glissiere) { g_drag = h->id; piste = h->r; }
             else if (h->id == H_DARK) { g_sombre = !g_sombre; regle(fd, "sombre", g_sombre); return true; }
+            else if (h->id == H_WIFI || h->id == H_WIFI_BTN || h->id == H_BT || h->id == H_BT_BTN) {
+                int k = h->id == H_BT || h->id == H_BT_BTN;
+                g_st.radio[k] = !g_st.radio[k];
+                if (!k) g_st.ssid = L"";
+                regle(fd, k ? "bluetooth" : "wifi", g_st.radio[k]);
+                return true;
+            }
             else return change;  // les autres commandes ne sont pas encore branchees
             break;
         }
@@ -149,10 +156,9 @@ int main(int argc, char** argv) {
         tf->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     }
     g_sombre = env("VISUELS_SOMBRE", 1) != 0;
-    int wifi = env("VISUELS_WIFI", -1);  // 1 : le Wi-Fi porte le trafic ; -1 : le cable
-    g_st.radio[0] = wifi;
-    if (wifi == 1) g_st.ssid = L"Connecté";
-    g_st.radio[1] = -1;
+    g_st.radio[0] = env("VISUELS_WIFI", 0);
+    if (env("VISUELS_CONNECTE", 0)) g_st.ssid = L"Connecté";
+    g_st.radio[1] = env("VISUELS_BLUETOOTH", 0);
     g_st.volume = env("VISUELS_VOLUME", 50) / 100.f;
     g_st.mute = env("VISUELS_MUET", 0) != 0;
     g_st.bright = env("VISUELS_LUMINOSITE", 100) / 100.f;

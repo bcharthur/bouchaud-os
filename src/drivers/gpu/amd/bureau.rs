@@ -13,7 +13,7 @@
 use super::acces::{jusqua, pause, Gpu};
 use super::calcul;
 use super::memoire::{BUREAU, BUREAU_OCTETS, MC, ZONE};
-use super::programmes::{Calque, Fond, CALQUE_LIGNE, FOND, VERRE};
+use super::programmes::{Calque, Fond, CALQUE_HAUTEUR, CALQUE_LIGNE, FOND, VERRE};
 use crate::drivers::composition_gpu::R;
 use crate::kernel::sync::SpinLock;
 use crate::kernel::timer::monotonic_ns;
@@ -22,6 +22,8 @@ use core::fmt::Write;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
 
 pub const ZONES_MAX: usize = 24;
+/// Le plus grand calque de widgets que le GPU sait poser.
+pub const CALQUE_MAX: (u32, u32) = (CALQUE_LIGNE, CALQUE_HAUTEUR);
 const L: u32 = 1920;
 const H: u32 = 1080;
 // Dans `memoire::BUREAU` : l'image, puis deux tables (celle d'un travail en
@@ -31,7 +33,7 @@ pub(super) const TABLES: [u64; 2] = [8 << 20, (8 << 20) + 0x1_0000];
 /// Le calque des widgets, puis le fond deja floute qu'on voit sous eux.
 pub(super) const CALQUE: u64 = 9 << 20;
 pub(super) const FLOUTEE: u64 = 24 << 20;
-const CALQUE_OCTETS: u64 = 8 * (CALQUE_LIGNE * CALQUE_LIGNE) as u64;
+const CALQUE_OCTETS: u64 = 8 * (CALQUE_LIGNE * CALQUE_HAUTEUR) as u64;
 const _: () = assert!(4 * (L * H) as u64 <= TABLES[0] && TABLES[0] + TABLES_OCTETS <= CALQUE
     && CALQUE + CALQUE_OCTETS <= 16 << 20 && FLOUTEE + 4 * (L * H) as u64 <= BUREAU_OCTETS);
 
@@ -207,7 +209,7 @@ pub fn prepare(zones: &[R], champ: Option<(u32, impl Iterator<Item = i32>)>) {
 pub fn depose_calque<'a>(ou: R, ligne: impl Fn(usize) -> Option<(usize, &'a [u32], [(i32, i32); 3])>) {
     let mut t = TRAME.lock();
     let Some(g) = t.g else { return };
-    if ou.vide() || ou.l > CALQUE_LIGNE as i32 || ou.h > CALQUE_LIGNE as i32 || ou.x < 0 || ou.y < 0 {
+    if ou.vide() || ou.l > CALQUE_LIGNE as i32 || ou.h > CALQUE_HAUTEUR as i32 || ou.x < 0 || ou.y < 0 {
         t.vitre = R::default();
         return;
     }

@@ -288,6 +288,30 @@ pub fn demarre() -> Etape {
     e
 }
 
+/// Eteint la radio : la carte n'ecrit plus en memoire, puis repart de zero.
+pub fn eteint() {
+    use core::sync::atomic::Ordering;
+    if DEMARRAGE_EN_COURS.swap(true, Ordering::AcqRel) { return; }
+    WIFI_CONNECTE.store(false, Ordering::Release);
+    let mut moteur = MOTEUR.lock();
+    if let Some(dev) = present() {
+        let commande = pci::config_lit32(&dev, 0x04);
+        pci::config_ecrit32(&dev, 0x04, commande & 0xffff & !(1 << 2));
+        let bar = match pci::bar_decode(&dev, 0) {
+            Bar::Memoire32 { adresse, .. } => adresse as u64,
+            Bar::Memoire64 { adresse, .. } => adresse,
+            _ => 0,
+        };
+        if let Some(base) = (bar != 0).then(|| memory::mappe_mmio(bar, 0x2000).ok()).flatten() {
+            Nic::new(Mmio { base }).reset_logiciel();
+        }
+    }
+    *moteur = None;
+    drop(moteur);
+    etape(Etape::Aucune, "radio eteinte");
+    DEMARRAGE_EN_COURS.store(false, Ordering::Release);
+}
+
 fn demarre_exclusif() -> Etape {
     ETAT.lock().echec = None;
     let Some(dev) = present() else {

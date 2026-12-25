@@ -409,17 +409,25 @@ pub fn dessine_verre(cartes: &[Rect], rayon: i32, dessus: impl Fn(usize)) -> boo
 /// Le fond floute et assombri, calcule a la premiere ouverture du lanceur.
 static mut FLOUTE: Option<(usize, usize, Vec<u32>)> = None;
 
+/// Le fond floute suit-il le fond qui bouge ? Il couvre alors toute sa zone.
+pub fn floute_vivant() -> bool {
+    let bouge = super::fond_frame::active()
+        || (champ().is_some() && super::reglages::animations() == super::animations::Mode::Normal);
+    bouge && pret().is_some() && verre().is_some()
+}
+
 /// Peint le fond floute sur les lignes `de..a` (sous la decoupe courante).
 pub fn dessine_floute(de: usize, a: usize) {
     let (largeur, hauteur) = (fb::width(), fb::height());
-    if super::fond_frame::active() {
+    if floute_vivant() {
+        let (Some(pixels), Some(verre)) = (pret(), verre()) else { return };
         let (cx0, cy0, cx1, cy1) = fb::clip_rect();
         let cx1 = cx1.min(largeur);
         if cx1 <= cx0 { return; }
         for y in cy0.max(de)..cy1.min(hauteur).min(a) {
             let destination = fb::ligne_mut(cx0, y, cx1 - cx0);
-            super::fond_frame::ligne(cx0, y, destination, true, |s| s.fill(0));
-            destination.iter_mut().for_each(|p| *p = super::echelle::mix(0, *p, 141));
+            peint(cx0, y, destination, pixels, Some(verre));
+            super::echelle::assombrit(destination, 141, avx2());
             fb::note_pixels_dessines((cx1 - cx0) as u64);
         }
         return;
