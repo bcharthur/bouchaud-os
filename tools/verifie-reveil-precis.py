@@ -120,7 +120,7 @@ def verifie(t: dict, sources_src: str) -> list:
     dors = corps(t["profond"], "fn endort_coeur(")
     if dors.count(HLT) != 2 or dors.count(ENDORT_PORT) != 1 or dors.count("asm!(") != 3 or "enable" in dors:
         fautes.append("idle : `endort_coeur` ouvre les interruptions avant de s'endormir (reveil perdu).")
-    if [l for l in sources_src.splitlines() if " dors(" in l and "fn endort_coeur(" not in l] != ["    endort_coeur(cpu);"]:
+    if [l for l in sources_src.splitlines() if "endort_coeur(" in l and "fn endort_coeur(" not in l] != ["    endort_coeur(cpu);"]:
         fautes.append("idle : `endort_coeur` est appele hors de commit_scheduler_idle.")
     if "un.ecx & (1 << 31) != 0" not in t["profond"] or "__cpuid(6).eax & (1 << 2) == 0" not in t["profond"]:
         fautes.append("idle : sommeil profond sous hyperviseur, ou sans minuteur qui y survive (ARAT).")
