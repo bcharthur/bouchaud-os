@@ -10,8 +10,8 @@ et, fil noyau, n'etait volee par personne.
 Regles :
 
   1. `portee_replacement` : privilege OU historique hors ordonnanceur -> tout
-     coeur ; historique tenu par un fil noyau (et pas au repos) -> un coeur
-     au repos seulement ; sinon l'historique ;
+     coeur ; historique tenu, par qui que ce soit -> un coeur au repos
+     seulement ; sinon l'historique ;
   2. `Selection` en portee `Inactifs` ne retient qu'un coeur au repos qui
      elit (pas un BSP hors ordonnanceur) ;
   3. `publie_pret` passe par `portee_replacement` et `avec_portee`, et
@@ -55,7 +55,7 @@ PORTEE = (f'#[cfg(not(feature = "{BANC}"))]\n'
           "pub fn portee_replacement(reveille: &Reveille, precedent: &Coeur) -> Option<Portee> {\n"
           "    if reveille.privilegiee() || precedent.hors_ordonnanceur {\n"
           "        Some(Portee::Tous)\n"
-          "    } else if precedent.occupant_noyau && !precedent.inactif {\n"
+          "    } else if !precedent.inactif {\n"
           "        Some(Portee::Inactifs)\n"
           "    } else {\n"
           "        None\n"
@@ -161,8 +161,9 @@ def negatifs(t: dict) -> tuple:
         ("hors ordonnanceur reserve aux interactives", "reveil",
          "    if reveille.privilegiee() || precedent.hors_ordonnanceur {\n        Some(Portee::Tous)",
          "    if reveille.privilegiee() || (reveille.classe == Classe::Interactive && precedent.hors_ordonnanceur) {\n        Some(Portee::Tous)"),
-        ("fil noyau occupant ignore", "reveil",
-         "    } else if precedent.occupant_noyau && !precedent.inactif {", "    } else if false {"),
+        ("occupant ignore", "reveil", "    } else if !precedent.inactif {", "    } else if false {"),
+        ("retour aux seuls fils noyau", "reveil",
+         "    } else if !precedent.inactif {", "    } else if precedent.occupant_noyau && !precedent.inactif {"),
         ("vers un coeur occupe", "reveil", "        Some(Portee::Inactifs)\n    } else {", "        Some(Portee::Tous)\n    } else {"),
         ("portee Inactifs sans filtre", "reveil", FILTRE, ""),
         ("publication sur l'historique", "creation", "ReveilSelection::avec_portee(precedent, portee)",

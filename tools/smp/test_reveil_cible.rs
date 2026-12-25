@@ -102,9 +102,11 @@ fn interactive_ordinaire_garde_un_coeur_historique_disponible() {
     assert_eq!(choisit_coeur(0, &ordinaire(), &[coeur_libre(), coeur_libre()]), None);
     let normal = Reveille { classe: Classe::Normale, ..ordinaire() };
     assert_eq!(choisit_coeur(0, &normal, &[coeur_libre(), coeur_libre()]), None);
-    // Occupant UTILISATEUR : son quantum le fait ceder, rien ne change.
+    // Occupant UTILISATEUR : il ne cede qu'a son quantum. Un coeur au repos
+    // passe avant (BOUCHAUD_REVEIL_COEUR_LIBRE_V1) ; sinon l'historique.
     let calcul = Coeur { occupant_utilisateur: true, ..coeur_occupe(Classe::Normale, false, 50_000_000) };
-    assert_eq!(choisit_coeur(0, &normal, &[calcul, coeur_libre()]), None);
+    assert_eq!(choisit_coeur(0, &normal, &[calcul, coeur_libre()]), Some(1));
+    assert_eq!(choisit_coeur(0, &normal, &[calcul, calcul]), None);
 }
 
 // P13_REVEIL_COEUR_MUET_V1 -- le reveil « perdu » entre la demande et la
@@ -165,7 +167,22 @@ fn portee_du_replacement() {
     assert_eq!(portee_replacement(&normal, &Coeur { inactif: true, ..noyau }), None);
     assert_eq!(portee_replacement(&normal, &Coeur { hors_ordonnanceur: true, ..coeur_libre() }), Some(Portee::Tous));
     assert_eq!(portee_replacement(&sensible(), &coeur_libre()), Some(Portee::Tous));
-    assert_eq!(portee_replacement(&normal, &coeur_occupe(Classe::Normale, false, 1)), None);
+    // BOUCHAUD_REVEIL_COEUR_LIBRE_V1 : derriere un calcul aussi, un coeur au
+    // repos vaut mieux qu'attendre d'etre vole.
+    let calcul = coeur_occupe(Classe::Normale, false, 1);
+    assert_eq!(portee_replacement(&normal, &calcul), Some(Portee::Inactifs));
+    assert_eq!(choisit_coeur(0, &normal, &[calcul, coeur_libre()]), Some(1));
+    assert_eq!(choisit_coeur(0, &normal, &[calcul, calcul]), None);
+}
+
+#[test]
+fn un_coeur_physique_entier_avant_l_autre_fil_d_un_calcul() {
+    let normal = Reveille { classe: Classe::Normale, ..ordinaire() };
+    let calcul = coeur_occupe(Classe::Normale, false, 1);
+    let demi = Coeur { jumeau_occupe: true, ..coeur_libre() };
+    assert_eq!(choisit_coeur(0, &normal, &[calcul, demi, coeur_libre()]), Some(2));
+    // Faute de mieux, l'autre fil reste preferable a l'attente.
+    assert_eq!(choisit_coeur(0, &normal, &[calcul, demi]), Some(1));
 }
 
 #[test]
@@ -476,6 +493,7 @@ impl Sim {
             // sensibles ; le replacement des taches ordinaires derriere un
             // fil noyau a ses propres tests (P13_REVEIL_COEUR_MUET_V1).
             occupant_noyau: false,
+            jumeau_occupe: false,
         }
     }
 

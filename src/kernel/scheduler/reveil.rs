@@ -142,6 +142,9 @@ pub struct Coeur {
     /// -- jamais s'il masque les interruptions, si son processeur virtuel est
     /// retire par l'hote, ou s'il n'en atteint pas.
     pub occupant_noyau: bool,
+    /// L'autre fil du meme coeur physique travaille : deux calculs y vont
+    /// chacun aux deux tiers de leur vitesse.
+    pub jumeau_occupe: bool,
 }
 
 /// La tache qu'on reveille.
@@ -199,13 +202,16 @@ pub fn election_locale_en_cours(cible: usize, courant: usize, publication_dans_b
     cible == courant && publication_dans_balayage
 }
 
+/// Occupation, jumeau occupe, attente, affinite, indice.
+type Cout = (u8, bool, usize, u8, usize);
+
 /// Le cout d'un coeur pour une tache sensible. Plus bas vaut mieux.
 ///
 /// L'ordre est lexicographique et TOTAL : un coeur au repos bat tout coeur
 /// occupe ; a occupation egale, celui qui fait le moins attendre ; a attente
 /// egale, le coeur precedent -- la residence de cache est gratuite ; et enfin
 /// l'indice, pour que la decision soit deterministe et donc testable.
-fn cout(coeur: &Coeur, indice: usize, precedent: usize) -> (u8, usize, u8, usize) {
+fn cout(coeur: &Coeur, indice: usize, precedent: usize) -> Cout {
     // Quatre rangs d'occupation, du moins couteux a deplacer au plus couteux :
     // un coeur au repos ne coute rien ; une tache de fond coute peu ; une
     // interactive coute une reponse ; un pair sensible coute SA latence, et
@@ -227,7 +233,7 @@ fn cout(coeur: &Coeur, indice: usize, precedent: usize) -> (u8, usize, u8, usize
         .saturating_mul(4)
         .saturating_add(coeur.attente_normale);
     let affinite = if indice == precedent { 0 } else { 1 };
-    (rang, attente, affinite, indice)
+    (rang, coeur.jumeau_occupe, attente, affinite, indice)
 }
 
 /// Choisit le coeur d'accueil d'une tache qu'on reveille.
@@ -294,11 +300,15 @@ pub enum Portee {
 /// meilleur cout. Historique tenu par un fil noyau : un coeur au repos s'il
 /// en est un -- deplacer vers un autre coeur occupe ne garantit rien de plus
 /// et coute une migration. Sinon : l'historique, comme avant.
+///
+/// BOUCHAUD_REVEIL_COEUR_LIBRE_V1 : la meme regle vaut derriere TOUT occupant.
+/// Une normale posee derriere un calcul attendait qu'un coeur au repos vienne
+/// la voler, avec un repit de vingt millisecondes entre deux vols.
 #[cfg(not(feature = "banc-reveil-historique"))]
 pub fn portee_replacement(reveille: &Reveille, precedent: &Coeur) -> Option<Portee> {
     if reveille.privilegiee() || precedent.hors_ordonnanceur {
         Some(Portee::Tous)
-    } else if precedent.occupant_noyau && !precedent.inactif {
+    } else if !precedent.inactif {
         Some(Portee::Inactifs)
     } else {
         None
@@ -334,7 +344,7 @@ pub struct Selection {
     precedent: usize,
     actif: bool,
     inactifs_seulement: bool,
-    meilleur: Option<(usize, (u8, usize, u8, usize))>,
+    meilleur: Option<(usize, Cout)>,
 }
 
 impl Selection {
