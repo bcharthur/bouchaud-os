@@ -98,6 +98,10 @@ pub fn preempt_from_irq(anticipe: bool) {
     // Le pull distant reste réservé au chemin schedule() lorsque la tâche
     // courante s'est réellement bloquée.
     if ready_count_cpu(cpu_id) == 0 {
+        if let Some(accueil) = accueil_coeur_physique_libre(cur, cpu_id) {
+            part_vers(cur, cpu_id, accueil);
+            return;
+        }
         note_renonce_battement(cpu_id, RENONCE_FILE_VIDE);
         termine_transition_ordonnanceur();
         stall_site_clear();
@@ -174,6 +178,75 @@ pub fn preempt_from_irq(anticipe: bool) {
 
     // Quand cette pile IRQ reprend plus tard, la passation qui vient de la
     // remettre en service est deja acquittee par la continuation precedente.
+    stall_site_set(42, 0);
+    complete_switch_handoff();
+    stall_site_clear();
+}
+
+/// BOUCHAUD_COEUR_PHYSIQUE_LIBRE_V1 : compte des battements ou l'autre fil de ce
+/// coeur physique travaillait, et migrations faites pour cette raison.
+static BATTEMENTS_SERRES: [AtomicU32; MAX_CPUS] = [const { AtomicU32::new(0) }; MAX_CPUS];
+static MIGRATIONS_COEUR_LIBRE: AtomicU64 = AtomicU64::new(0);
+
+pub fn migrations_coeur_libre() -> u64 {
+    MIGRATIONS_COEUR_LIBRE.load(Ordering::Relaxed)
+}
+
+/// La tache utilisateur `cur`, seule sur ce coeur, y est-elle a l'etroit depuis
+/// assez longtemps, et ou irait-elle ? Lectures atomiques seulement (IRQ).
+fn accueil_coeur_physique_libre(cur: usize, cpu_id: usize) -> Option<usize> {
+    use crate::arch::x86_64::cpu_local::jumeau;
+    use crate::kernel::scheduler::equilibrage::{
+        battements_avant_depart, coeur_physique_libre, compte_serre, REPIT_MIGRATION_NS,
+    };
+    let voisin = jumeau(cpu_id)?;
+    let compte = compte_serre(BATTEMENTS_SERRES[cpu_id].load(Ordering::Relaxed), !cpu::is_idle(voisin));
+    BATTEMENTS_SERRES[cpu_id].store(compte, Ordering::Relaxed);
+    let tache = &tasks()[cur];
+    if compte < battements_avant_depart(cpu_id, voisin)
+        || tache.noyau
+        || tache.state != TaskState::Ready
+        || (cpu_id == 0 && !IDLE_BSP_PRET.load(Ordering::Acquire))
+    {
+        return None;
+    }
+    let derniere = tache.last_migration_ns.charge();
+    if derniere != 0 && crate::kernel::timer::monotonic_ns().saturating_sub(derniere) < REPIT_MIGRATION_NS {
+        return None;
+    }
+    let accueil = coeur_physique_libre(
+        cpu_id,
+        smp::schedulable_cpus().min(MAX_CPUS),
+        jumeau,
+        coeur_electeur_au_repos,
+        |c| allowed_on(tache, c),
+    )?;
+    BATTEMENTS_SERRES[cpu_id].store(0, Ordering::Relaxed);
+    Some(accueil)
+}
+
+/// Quitte ce coeur pour `accueil` : la boucle idle d'ici termine la passation,
+/// qui publie la tache la-bas APRES l'abandon de sa pile. Porte de transition
+/// tenue, interruptions coupees ; rend la main sur l'autre coeur.
+fn part_vers(cur: usize, cpu_id: usize, accueil: usize) {
+    MIGRATIONS_COEUR_LIBRE.fetch_add(1, Ordering::Relaxed);
+    IRQ_PREEMPTIONS.fetch_add(1, Ordering::Relaxed);
+    CONTEXT_SWITCHES.fetch_add(1, Ordering::Relaxed);
+    unsafe {
+        let ptr = registre_pointeur_ordonnanceur(cur).expect("registre: tache absente");
+        usermode::sauve_vecteurs((*ptr).fpu_ptr() as *mut u8);
+        (*ptr).fs_base = usermode::fs_base();
+        // Datee au DEPART : sinon la boucle idle d'ici, qui n'a plus rien a faire,
+        // la reprend dans la file d'accueil avant que l'autre coeur ne s'eveille.
+        (*ptr).last_migration_ns.range(crate::kernel::timer::monotonic_ns());
+        SWITCH_ACCUEIL[cpu_id].store(accueil, Ordering::Relaxed);
+        let ptr = abandonne_la_tache_courante(cpu_id, cur);
+        let idle = kernel_ctx().rsp;
+        stall_site_clear();
+        note_commutation_registre((*ptr).tid);
+        switch_context(&mut (*ptr).ctx.rsp, idle);
+    }
+    // Elue sur le coeur d'accueil : meme reprise qu'une preemption ordinaire.
     stall_site_set(42, 0);
     complete_switch_handoff();
     stall_site_clear();
