@@ -325,27 +325,21 @@ pub(crate) fn clip(s: &str, n: usize) -> &str {
     &s[..end]
 }
 
-/// BOUCHAUD_ATELIER2_DOCK_V1 : applications EPINGLEES au dock, dans l'ordre.
-/// (libelle de l'infobulle, `kind` lance par un clic quand aucune fenetre de
-/// l'application n'est ouverte). Le `kind` est explicite, comme dans `MENU`.
-pub(crate) const EPINGLES: [(&str, usize); 9] = [
-    (TITRE_NAVIGATEUR, KIND_NAVIGATEUR),
-    (TITRE_COMMANDE, 0),
-    ("Fichiers", KIND_FICHIERS),
-    ("Notes", KIND_NOTES),
-    ("Calculatrice", KIND_CALCULATRICE),
-    ("Moniteur", KIND_MONITEUR),
-    ("Journal", KIND_JOURNAL),
-    ("Fonds d'écran", KIND_FONDS),
-    ("Réglages", KIND_SERVICES),
-];
+/// BOUCHAUD_ATELIER2_DOCK_V1 : applications EPINGLEES au dock, dans l'ordre que
+/// la personne a choisi. (libelle de l'infobulle, `kind` lance par un clic quand
+/// aucune fenetre de l'application n'est ouverte). Un `kind` absent de `MENU`
+/// n'a pas de cellule.
+pub(crate) fn epingles() -> impl Iterator<Item = (&'static str, usize)> {
+    let barre = crate::gui::atelier::reglages::choix().barre;
+    (0..barre.kinds().len()).filter_map(move |i| MENU.iter().find(|e| e.1 == barre.kinds()[i] as usize).copied())
+}
 
 /// L'epingle d'une fenetre, si son application est epinglee. Une fenetre et
 /// une epingle se reconnaissent par leur ICONE (`icones::pour_app` et
 /// `icones::pour_kind`) : la meme traduction que le bureau et le menu.
 pub(crate) fn epingle_de(w: &Win) -> Option<usize> {
     let icone = crate::gui::icones::pour_app(&w.app)?;
-    EPINGLES.iter().position(|&(_, kind)| crate::gui::icones::pour_kind(kind) == Some(icone))
+    epingles().position(|(_, kind)| crate::gui::icones::pour_kind(kind) == Some(icone))
 }
 
 /// Les fenetres « autres » du dock (application non epinglee), dans l'ordre de
@@ -356,7 +350,7 @@ pub(crate) fn fenetres_autres(wins: &[Win]) -> impl Iterator<Item = usize> + '_ 
 
 /// Ce que le dock contient.
 pub(crate) fn contenu_dock(wins: &[Win]) -> crate::gui::atelier::dock::Contenu {
-    crate::gui::atelier::dock::Contenu { epingles: EPINGLES.len(), autres: fenetres_autres(wins).count() }
+    crate::gui::atelier::dock::Contenu { epingles: epingles().count(), autres: fenetres_autres(wins).count() }
 }
 
 /// Le dock pose pour le pointeur `(mx, my)`. LA definition, pour le peintre,
@@ -388,7 +382,7 @@ pub(crate) fn sous_loupe(mx: i32, my: i32) -> bool {
 
 fn dock_au_repos(autres: usize) -> crate::gui::atelier::dock::Agencement {
     crate::gui::atelier::dock::agence(width() as u32, height() as u32, rangee(autres).gauche,
-        crate::gui::atelier::dock::Contenu { epingles: EPINGLES.len(), autres }, None, 0)
+        crate::gui::atelier::dock::Contenu { epingles: epingles().count(), autres }, None, 0)
 }
 
 /// Fenetres non epinglees au dernier tour du bureau : la rangee est centree,
@@ -398,7 +392,7 @@ static AUTRES: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize
 fn rangee(autres: usize) -> crate::gui::atelier::ilots::Rangee {
     crate::gui::atelier::ilots::agence(width() as u32, height() as u32,
         crate::gui::widgets::largeurs_ilots(),
-        crate::gui::atelier::dock::Contenu { epingles: EPINGLES.len(), autres })
+        crate::gui::atelier::dock::Contenu { epingles: epingles().count(), autres })
 }
 
 /// La rangee d'ilots. LA definition, pour le peintre, le clic et les degats.

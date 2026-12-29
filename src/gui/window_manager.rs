@@ -4410,7 +4410,7 @@ fn handle_click(
         Some(crate::gui::atelier::dock::Cible::Epingle(k)) => match widgets::fenetre_epinglee(wins, k) {
             Some(i) => cellule_fenetre = Some(i),
             None => {
-                let kind = window::EPINGLES[k].1;
+                let Some((_, kind)) = window::epingles().nth(k) else { return };
                 lance_par_kind(wins, home, degats, spawn_n, kind);
                 let emp = window::agencement_dock(wins, mx, my).empreinte(fb::height() as u32);
                 crate::gui::atelier::effets::rebondit(k, emp);

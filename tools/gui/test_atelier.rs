@@ -1586,7 +1586,11 @@ fn l_ombre_tombe_et_s_eteint_en_s_eloignant() {
 fn chaque_choix_ecrit_se_relit() {
     use personnalisation::{Choix, ORIGINE};
     let autre = Choix { accent: Some(0x00a0ff), verre: 30, flou: 2, ombres: 0, contour: 2, coins: 0, souple: false,
-        vitesse: 2, loupe: 0, bond: false, processeur: false, memoire: false, date: false, widgets: false };
+        vitesse: 2, loupe: 0, bond: false, processeur: false, memoire: false, date: false, widgets: false, ..ORIGINE };
+    let mut autre = autre;
+    assert!(autre.regle("barre", ""), "une barre vide est un choix");
+    assert!(autre.barre.kinds().is_empty());
+    assert!(autre.regle("barre", "11,6") && autre.barre.kinds() == [11, 6], "dans l'ordre choisi");
     let mut relu = ORIGINE;
     for ligne in autre.texte().lines() {
         let (cle, valeur) = ligne.split_once('=').unwrap();
@@ -1605,7 +1609,8 @@ fn un_choix_inconnu_ou_hors_bornes_ne_change_rien() {
     use personnalisation::ORIGINE;
     for (cle, valeur) in [("verre", "29"), ("verre", "96"), ("verre", "-1"), ("verre", ""), ("flou", "3"),
         ("ombres", "101"), ("coins", "300"), ("accent", "12345"), ("accent", "+12345"), ("accent", "bleu12"),
-        ("souple", "oui"), ("vitesse", "9"), ("inconnu", "1"), ("", "")] {
+        ("souple", "oui"), ("vitesse", "9"), ("inconnu", "1"), ("", ""),
+        ("barre", "1,1"), ("barre", "64"), ("barre", "1,"), ("barre", "a"), ("barre", "0,1,2,3,4,5,6,7,8,9,10,11,12")] {
         let mut c = ORIGINE;
         assert!(!c.regle(cle, valeur), "{cle}={valeur}");
         assert_eq!(c, ORIGINE, "{cle}={valeur}");

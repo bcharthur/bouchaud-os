@@ -415,7 +415,7 @@ pub(crate) fn application_active(wins: &[Win]) -> &'static str {
     let Some(i) = indice_focus(wins) else { return "Bouchaud OS" };
     let w = &wins[i];
     if let Some(e) = window::epingle_de(w) {
-        return window::EPINGLES[e].0;
+        return window::epingles().nth(e).map_or("Application", |e| e.0);
     }
     match &w.app {
         App::Insights => "Insights",
@@ -1732,7 +1732,7 @@ fn libelle_cible(wins: &[Win], cible: crate::gui::atelier::dock::Cible) -> Strin
     use crate::gui::atelier::dock::Cible;
     match cible {
         Cible::Applications => String::from("Applications"),
-        Cible::Epingle(k) => String::from(window::EPINGLES.get(k).map_or("", |e| e.0)),
+        Cible::Epingle(k) => String::from(window::epingles().nth(k).map_or("", |e| e.0)),
         Cible::Fenetre(i) => match fenetre_autre(wins, i).and_then(|i| wins.get(i)) {
             Some(w) => {
                 let titre: String = w.title.chars().take(40).collect();
@@ -1869,7 +1869,7 @@ pub(crate) fn draw_taskbar(wins: &[Win], menu_open: bool, mx: i32, my: i32) {
                 (0, false, false)
             }
             Cible::Epingle(k) => {
-                if let Some(icone) = crate::gui::icones::pour_kind(window::EPINGLES[k].1) {
+                if let Some(icone) = window::epingles().nth(k).and_then(|e| crate::gui::icones::pour_kind(e.1)) {
                     crate::gui::icones::dessine(icone, ic.x.max(0) as usize, ic.y.max(0) as usize,
                         ic.w as usize);
                 }

@@ -9,6 +9,34 @@ extern crate alloc;
 use alloc::format;
 use alloc::string::String;
 
+/// Les applications de la barre, dans l'ordre : leurs `kind` de `window::MENU`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Barre { n: u8, kinds: [u8; Barre::MAX] }
+
+impl Barre {
+    pub const MAX: usize = 12;
+
+    const fn de(kinds: &[u8]) -> Barre {
+        let mut b = Barre { n: kinds.len() as u8, kinds: [0; Barre::MAX] };
+        let mut i = 0;
+        while i < kinds.len() { b.kinds[i] = kinds[i]; i += 1; }
+        b
+    }
+
+    pub fn kinds(&self) -> &[u8] { &self.kinds[..self.n as usize] }
+
+    /// « 6,0,1 ». Vide : aucune. `None` : trop, deux fois la meme, ou illisible.
+    fn lit(texte: &str) -> Option<Barre> {
+        let mut b = Barre::de(&[]);
+        for mot in texte.split(',').filter(|_| !texte.is_empty()) {
+            let k = mot.parse::<u8>().ok().filter(|k| *k < 64 && !b.kinds().contains(k))?;
+            *b.kinds.get_mut(b.n as usize)? = k;
+            b.n += 1;
+        }
+        Some(b)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Choix {
     /// `None` : la couleur suit le fond d'ecran.
@@ -36,11 +64,15 @@ pub struct Choix {
     pub date: bool,
     /// Horloge et calendrier du bureau.
     pub widgets: bool,
+    pub barre: Barre,
 }
 
 pub const ORIGINE: Choix = Choix {
     accent: None, verre: 62, flou: 1, ombres: 100, contour: 1, coins: 100, souple: true, vitesse: 1,
     loupe: 100, bond: true, processeur: true, memoire: true, date: true, widgets: true,
+    // Nautile, Commande, Fichiers, Notes, Calculatrice, Moniteur, Journal,
+    // Fonds d'ecran, Reglages.
+    barre: Barre::de(&[6, 0, 1, 9, 4, 3, 7, 16, 8]),
 };
 
 fn nombre(v: &str, min: u8, max: u8, ou: &mut u8) -> bool {
@@ -77,16 +109,19 @@ impl Choix {
             "memoire" => oui(valeur, &mut self.memoire),
             "date" => oui(valeur, &mut self.date),
             "widgets" => oui(valeur, &mut self.widgets),
+            "barre" => Barre::lit(valeur).map(|b| self.barre = b).is_some(),
             _ => false,
         }
     }
 
     pub fn texte(&self) -> String {
         let accent = self.accent.map_or(String::from("fond"), |c| format!("{:06x}", c));
+        let barre: alloc::vec::Vec<String> = self.barre.kinds().iter().map(|k| format!("{}", k)).collect();
         format!("accent={}\nverre={}\nflou={}\nombres={}\ncontour={}\ncoins={}\nsouple={}\nvitesse={}\nloupe={}\n\
-            bond={}\nprocesseur={}\nmemoire={}\ndate={}\nwidgets={}\n",
+            bond={}\nprocesseur={}\nmemoire={}\ndate={}\nwidgets={}\nbarre={}\n",
             accent, self.verre, self.flou, self.ombres, self.contour, self.coins, self.souple as u8, self.vitesse,
-            self.loupe, self.bond as u8, self.processeur as u8, self.memoire as u8, self.date as u8, self.widgets as u8)
+            self.loupe, self.bond as u8, self.processeur as u8, self.memoire as u8, self.date as u8, self.widgets as u8,
+            barre.join(","))
     }
 
     /// Allure des mouvements, en pour cent de la normale.

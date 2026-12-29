@@ -34,6 +34,7 @@ dans `/proc/bouchaud/personnalisation`. Épreuve : `tools/ci/banc_personnalisati
 | Verre | opacité, flou, ombres, reflet du bord, coins |
 | Mouvement | mouvement des fenêtres, vitesse, souplesse, bond au lancement |
 | Barre et bureau | loupe, processeur, mémoire, date, horloge et calendrier |
+| Applications | celles de la barre, douze au plus, dans l'ordre d'ajout |
 
 ## 1. Cartographie du rendu existant
 

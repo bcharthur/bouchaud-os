@@ -17,18 +17,21 @@
 #define COLONNE 190
 #define MARGE 20
 
-static struct { const char *cle; char v[8]; } choix[] = {
+static struct { const char *cle; char v[40]; } choix[] = {
     { "sombre", "1" }, { "animations", "0" }, { "accent", "fond" }, { "verre", "62" }, { "flou", "1" },
     { "ombres", "100" }, { "contour", "1" }, { "coins", "100" }, { "souple", "1" }, { "vitesse", "1" },
     { "loupe", "100" }, { "bond", "1" }, { "processeur", "1" }, { "memoire", "1" }, { "date", "1" },
-    { "widgets", "1" },
+    { "widgets", "1" }, { "barre", "" },
 };
 
-static const char *const pages[] = { "Apparence", "Verre", "Mouvement", "Barre et bureau" };
+static const char *const pages[] = { "Apparence", "Verre", "Mouvement", "Barre et bureau", "Applications" };
+#define BARRE_MAX 12 /* `personnalisation::Barre::MAX` */
+static struct { int kind; char nom[32]; } apps[40];
+static int n_apps;
 static const uint32_t couleurs[] = { 0x4b95f0, 0x7a5af0, 0xd457c8, 0xf0566a, 0xf0883e, 0xe0b020, 0x3cba6c, 0x25b5b5 };
 
 /* Ce que le dernier dessin a rendu cliquable. */
-enum genre { PAGE, VALEUR, BASCULE, CURSEUR, FONDS, ORIGINE };
+enum genre { PAGE, VALEUR, BASCULE, CURSEUR, FONDS, ORIGINE, EPINGLE };
 static struct zone { enum genre genre; const char *cle; int x, y, l, h, a, b; } zones[64];
 static int n_zones, page, tenu = -1, confirme, dite = -1;
 
@@ -44,11 +47,18 @@ static void relis(void)
     char t[512];
     FILE *f = fopen("/proc/bouchaud/personnalisation", "r");
     if (!f) return;
+    n_apps = 0;
     while (fgets(t, sizeof t, f)) {
         char *v = strchr(t, '=');
         if (!v) continue;
         *v++ = 0;
         v[strcspn(v, "\n")] = 0;
+        char *nom = strchr(v, ':');
+        if (!strcmp(t, "app") && nom && n_apps < N(apps)) {
+            apps[n_apps].kind = atoi(v);
+            snprintf(apps[n_apps++].nom, sizeof apps[0].nom, "%s", nom + 1);
+            continue;
+        }
         for (int i = 0; i < N(choix); i++)
             if (!strcmp(choix[i].cle, t) && strlen(v) < sizeof choix[i].v) strcpy(choix[i].v, v);
     }
@@ -57,14 +67,14 @@ static void relis(void)
 
 static void demande(const char *quoi)
 {
-    char t[64];
+    char t[80];
     int n = snprintf(t, sizeof t, "perso:%s", quoi);
     cg__envoie(CG_TITLE, t, (uint32_t)n);
 }
 
 static void pose(const char *cle, const char *v)
 {
-    char t[48];
+    char t[64];
     char *ou = valeur(cle);
     if (!strcmp(ou, v)) return;
     snprintf(ou, sizeof choix[0].v, "%s", v);
@@ -102,13 +112,18 @@ static void segments(int y, const char *cle, const char *const *textes, int n)
     for (int i = 0; i < n; i++) retiens(VALEUR, cle, x + l * i / n, y + 12, l / n, 28, i, 0);
 }
 
-static void bascule(int y, const char *cle)
+static void interrupteur(int x, int y, int oui)
 {
     const struct at_toile *t = cg_toile();
+    int dessus = at_zone(x, y, 44, 24);
+    at_pave(t, x, y, 44, 24, 12, oui ? AT_ACCENT : AT_VOILE, oui ? 255 : dessus ? 70 : 50);
+    at_pave(t, oui ? x + 22 : x + 2, y + 2, 20, 20, 10, 0xffffff, 255);
+}
+
+static void bascule(int y, const char *cle)
+{
     int x = droite - 44, oui = entier(cle);
-    int dessus = at_zone(x, y + 14, 44, 24);
-    at_pave(t, x, y + 14, 44, 24, 12, oui ? AT_ACCENT : AT_VOILE, oui ? 255 : dessus ? 70 : 50);
-    at_pave(t, oui ? x + 22 : x + 2, y + 16, 20, 20, 10, 0xffffff, 255);
+    interrupteur(x, y + 14, oui);
     retiens(BASCULE, cle, x, y + 14, 44, 24, !oui, 0);
 }
 
@@ -230,6 +245,52 @@ static void page_barre(int y)
     libelle(y + 25, "Horloge et calendrier", 0); bascule(y + 25, "widgets");
 }
 
+/* La place de l'application dans la barre, ou -1 ; `*n` : combien y sont. */
+static int place(int kind, int *n)
+{
+    int ou = -1;
+    const char *p = valeur("barre");
+    for (*n = 0; *p; ++*n) {
+        char *fin;
+        if (strtol(p, &fin, 10) == kind) ou = *n;
+        if (fin == p) break;
+        p = *fin == ',' ? fin + 1 : fin;
+    }
+    return ou;
+}
+
+/* Retire l'application de la barre, ou l'y ajoute a la fin. */
+static void epingle(int kind)
+{
+    char v[40] = "", *fin;
+    int n, ou = place(kind, &n), l = 0;
+    if (ou < 0 && n >= BARRE_MAX) return;
+    for (const char *p = valeur("barre"); *p; p = *fin == ',' ? fin + 1 : fin) {
+        long k = strtol(p, &fin, 10);
+        if (fin == p) break;
+        if (k != kind) l += snprintf(v + l, sizeof v - (size_t)l, "%s%ld", l ? "," : "", k);
+    }
+    if (ou < 0) snprintf(v + l, sizeof v - (size_t)l, "%s%d", l ? "," : "", kind);
+    pose("barre", v);
+}
+
+static void page_applications(int y)
+{
+    int x = COLONNE + MARGE, n, rangees = (n_apps + 1) / 2, moitie = (droite - x) / 2;
+    char s[64];
+    place(-1, &n);
+    snprintf(s, sizeof s, "Dans la barre : %d sur %d", n, BARRE_MAX);
+    titre(y, s);
+    at_carte(cg_toile(), x, y + 24, droite + 16 - x, rangees * 42 + 2);
+    for (int i = 0; i < n_apps; i++) {
+        int xx = x + 16 + i / rangees * moitie, yy = y + 25 + i % rangees * 42, dedans = place(apps[i].kind, &n) >= 0;
+        int b = xx + moitie - 64;
+        cg_texte(&cg_p13, xx, yy + 12, apps[i].nom, dedans || n < BARRE_MAX ? AT_ENCRE : AT_TENUE, 0, b - 8);
+        interrupteur(b, yy + 9, dedans);
+        retiens(EPINGLE, "barre", b, yy + 9, 44, 24, apps[i].kind, 0);
+    }
+}
+
 static void dessine(uint32_t l, uint32_t h)
 {
     const struct at_toile *t = cg_toile();
@@ -251,7 +312,8 @@ static void dessine(uint32_t l, uint32_t h)
     case 0: page_apparence(20); break;
     case 1: page_verre(20); break;
     case 2: page_mouvement(20); break;
-    default: page_barre(20);
+    case 3: page_barre(20); break;
+    default: page_applications(20);
     }
     at_bouton(t, &cg_p12, 12, H - 46, COLONNE - 24, 30, confirme ? "Confirmer ?" : "Remettre d'origine", confirme ? AT_DESTRUCTIF : AT_NORMAL);
     retiens(ORIGINE, "origine", 12, H - 46, COLONNE - 24, 30, 0, 0);
@@ -283,6 +345,7 @@ static void clic(int x, int y)
         case CURSEUR: tenu = i; tire(z, x); break;
         case FONDS: demande("fonds"); break;
         case ORIGINE: if (vu) demande("origine=1"); else confirme = 1; break;
+        case EPINGLE: epingle(z->a); break;
         case BASCULE: pose(z->cle, z->a ? "1" : "0"); break;
         case VALEUR:
             if (strcmp(z->cle, "accent")) snprintf(v, sizeof v, "%d", z->a);

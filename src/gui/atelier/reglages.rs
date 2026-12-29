@@ -123,6 +123,16 @@ pub fn personnalisation() -> alloc::string::String {
         choix().texte())
 }
 
+/// Ce que lit l'application Personnalisation : les choix, puis les applications
+/// qu'elle peut mettre dans la barre.
+pub fn personnalisation_publiee() -> alloc::vec::Vec<u8> {
+    let mut t = personnalisation();
+    for (nom, kind) in crate::gui::window::MENU.iter().filter(|e| e.1 < 64) {
+        t.push_str(&alloc::format!("app={}:{}\n", kind, nom));
+    }
+    t.into_bytes()
+}
+
 fn pose(cle: &str, valeur: &str) -> bool {
     match (cle, valeur) {
         ("sombre", "0" | "1") => THEME.store((valeur == "1") as u8, Ordering::Relaxed),
