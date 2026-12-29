@@ -9,6 +9,9 @@ envoie() { tar -czf /tmp/p.tgz -C / preuves; curl -sf -m 120 -H "X-Sha256: $(sha
 # Une etape bloquee ne doit pas retenir la machine : personne n'est devant.
 ( sleep 9000; echo "delai_global code=124" >> $P/resultats.txt; envoie; echo b > /proc/sysrq-trigger ) &
 { uname -a; git rev-parse HEAD; sha256sum "$BOOT"; lscpu; free -m; systemd-detect-virt; } > $P/hote.txt 2>&1
+# Un TSC mal etalonne au demarrage fait passer Linux sur HPET : a savoir pour
+# juger des delais fins.
+{ echo "clocksource=$(cat /sys/devices/system/clocksource/clocksource0/current_clocksource)"; dmesg | grep -iE 'tsc|clocksource'; } > $P/horloge.txt 2>&1
 etape preflight python3 tools/ci/p13_kvm_host_preflight.py --min-cpus 8 --output $P/preflight-kvm8.json
 grep -q '^preflight code=0' $P/resultats.txt || exit 2
 P13_QUALIFICATION_OUT=$P/smp8 etape smp8 bash tools/ci/run_p13_dedicated_kvm.sh "$BOOT" smp8
