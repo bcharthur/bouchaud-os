@@ -42,8 +42,10 @@ pub fn store_from_raw(host: &str, raw: &[u8]) {
     let head = &raw[..head_end];
     for line in head.split(|&c| c == b'\n') {
         let line = core::str::from_utf8(line).unwrap_or("").trim_end_matches('\r');
-        if line.len() > 11 && line[..11].eq_ignore_ascii_case("set-cookie:") {
-            store_one(host, line[11..].trim());
+        // `split_at_checked` : la ligne vient du serveur, l'octet 11 peut tomber
+        // au milieu d'un caractere.
+        if let Some((nom, valeur)) = line.split_at_checked(11) {
+            if nom.eq_ignore_ascii_case("set-cookie:") { store_one(host, valeur.trim()); }
         }
     }
 }

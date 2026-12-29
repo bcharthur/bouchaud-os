@@ -33,6 +33,12 @@ const FLAG_PRIORITY: u8 = 0x20;
 const SETTINGS_ENABLE_PUSH: u16 = 0x2;
 const SETTINGS_INITIAL_WINDOW_SIZE: u16 = 0x4;
 
+/// Trame acceptee : 16 Kio, la valeur par defaut que nous ne relevons pas.
+const TRAME_MAX: usize = 16_384;
+/// Corps et bloc d'en-tetes accumules d'une reponse.
+const CORPS_MAX: usize = crate::net::encoding::inflate::PLAFOND;
+const BLOC_MAX: usize = 64 * 1024;
+
 fn build_frame(ftype: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
     let len = payload.len();
     let mut f = Vec::with_capacity(9 + len);
@@ -77,7 +83,7 @@ pub fn fetch(sess: &mut Session, host: &str, path: &str, trace: &mut Vec<String>
         ("user-agent", super::http::USER_AGENT),
         ("accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
         ("accept-language", "fr-FR,fr;q=0.9,en;q=0.8"),
-        ("accept-encoding", "gzip, deflate, br"),
+        ("accept-encoding", "gzip, deflate"),
     ];
     if let Some(c) = &cookie { hdrs.push(("cookie", c.as_str())); }
     let req = hpack::encode_request(&hdrs);
@@ -118,6 +124,10 @@ pub fn fetch(sess: &mut Session, host: &str, path: &str, trace: &mut Vec<String>
         let ftype = buf[3];
         let flags = buf[4];
         let stream = u32::from_be_bytes([buf[5] & 0x7f, buf[6], buf[7], buf[8]]);
+        if flen > TRAME_MAX || body.len() > CORPS_MAX || header_block.len() > BLOC_MAX {
+            trace.push(String::from("h2: reponse demesuree"));
+            return None;
+        }
         if !ensure(sess, &mut buf, 9 + flen) { break; }
         let payload = buf[9..9 + flen].to_vec();
         buf.drain(..9 + flen);
