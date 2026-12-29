@@ -26,6 +26,20 @@ Un agent unique peut porter les deux labels si le préflight classe 8 passe. L�
 
 `tools/lab/linux_p13/` construit un Linux entièrement en mémoire, sans aucun pilote de disque (la construction refuse sinon). `construit.sh DOSSIER SHA ADRESSE:PORT` prépare le slot et l'environnement, `recoit.py` les sert et range les preuves, `depose.py` l'installe en candidat A/B à un seul essai. Il joue les scripts officiels, critères inchangés : trois campagnes SMP1/2/4, SMP8 et 30 minutes d'endurance SMP8. Le chargeur revient ensuite seul au système sain. SVM doit être actif dans l'UEFI. Résultat du 29/12/2026 sur le Trigkey (Ryzen 7 5800H, Linux 6.12.123 natif, 8 cœurs) pour `a2c9d49a` : précontrôle, SMP8 et trois campagnes `QUALIFIED` ; endurance SMP8 `NOT_ESTABLISHED`, 0 cycle sur 6 (un gel du noyau au cycle 1 ; sonde d’ordonnanceur `NON_QUALIFIANT` aux cinq autres, charge trop faible). **P13 strict n’est donc pas acquis.** Retour au système sain démontré.
 
+### Résultats sur le Trigkey (29 décembre 2026)
+
+Linux natif, Ryzen 7 5800H, 8 cœurs physiques, `/dev/kvm`. Critères officiels, inchangés.
+
+| SHA | SMP1/2/4 (3 campagnes) | SMP8 | Endurance SMP8 | Verdict |
+|---|---|---|---|---|
+| `e6d936b3` | 1 et 3 `QUALIFIED`, 2 `NOT_ESTABLISHED` | `QUALIFIED` | 1 805 s réelles, `QUALIFIE` | incomplet |
+| `f718876f` | 3 sur 3 `QUALIFIED` | `QUALIFIED` | 1 809 s réelles, 74 cycles, `QUALIFIE` | **complet** |
+| `d131b073` | 3 sur 3 `QUALIFIED` | `QUALIFIED` | 1 820 s réelles, 75 cycles, `QUALIFIE` | **complet** |
+
+`d131b073` est la même branche, avec les correctifs #572 à #604. Preuves : SHA‑256 `548276f29c99ace2997836c237647a3779e822a137c086dd959958a909f82825`. Linux y a déclaré le TSC instable et pris HPET.
+
+`f718876f` est la branche `chore/candidat-stabilisation` : `main` à `a2c9d49a` plus les correctifs #572 à #589. La campagne 2 de `e6d936b3` échouait sur la latence au repos, cause traitée par #589. Les diagnostics joints aux campagnes affichent `baseline=NOT_ESTABLISHED` : c'est leur texte fixe, le verdict est la ligne `P13_DEDICATED_RESULT`.
+
 ## Préparer Linux
 
 Activer SVM dans l’UEFI. Remplacer la variable `sha` par la tête exacte vérifiée sur GitHub avant de commencer. Depuis le compte administrateur Linux avec le dépôt au SHA à tester :
