@@ -1444,6 +1444,8 @@ pub fn wifi(argc: usize, argv: &[&str]) -> i32 {
 /// l'heritent. Plus elle est haute, plus la part de CPU est petite (poids de CFS : 1024 a 0, 110 a 10).
 pub fn nice(argc: usize, argv: &[&str]) -> i32 {
     use crate::kernel::task;
+    // La console de secours n'est pas une tache : elle n'a pas de priorite.
+    if task::try_current().is_none() { println!("nice: aucun programme en cours ici"); return 1; }
     if argc > 1 {
         match argv[1].parse::<i32>() {
             Ok(n) if (-20..=19).contains(&n) => task::pose_gentillesse(n as i8),
