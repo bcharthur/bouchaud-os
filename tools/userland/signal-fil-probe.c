@@ -8,7 +8,9 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <pthread.h>
+#include <sched.h>
 #include <semaphore.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -179,6 +181,125 @@ static void pose(int s, void (*f)(int), int drapeaux)
     sigaction(s, &a, NULL);
 }
 
+/* Un calcul sans aucun appel systeme, sous une pluie de signaux : ils arrivent,
+ * et aucun registre ne bouge. */
+static atomic_int calcule, pluie;
+static long derive;
+static void *calcul(void *x)
+{
+    cible = tid();
+    calcule = 1;
+    while (pluie < 2000) {
+        long g = 0;
+        __asm__ volatile(
+            "mov $1, %%rax\n mov $2, %%rbx\n mov $3, %%rcx\n mov $4, %%rdx\n mov $5, %%rsi\n"
+            "mov $6, %%rdi\n mov $7, %%r8\n mov $8, %%r9\n mov $9, %%r10\n mov $10, %%r11\n"
+            "mov $11, %%r12\n mov $12, %%r13\n mov $13, %%r14\n mov $14, %%r15\n movq %%r15, %%xmm7\n"
+            "movq $77, -64(%%rsp)\n"
+            "movq $200000, %0\n1: decq %0\n jnz 1b\n"
+            "add %%rbx, %%rax\n add %%rcx, %%rax\n add %%rdx, %%rax\n add %%rsi, %%rax\n"
+            "add %%rdi, %%rax\n add %%r8, %%rax\n add %%r9, %%rax\n add %%r10, %%rax\n"
+            "add %%r11, %%rax\n add %%r12, %%rax\n add %%r13, %%rax\n add %%r14, %%rax\n add %%r15, %%rax\n"
+            "movq %%xmm7, %%rbx\n add %%rbx, %%rax\n add -64(%%rsp), %%rax\n mov %%rax, %0\n"
+            : "+m"(g) :: "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12",
+              "r13", "r14", "r15", "xmm7", "cc", "memory");
+        derive += g != 105 + 14 + 77;
+    }
+    return x;
+}
+static void goutte(int s) { double x = s; __asm__ volatile("movq %0, %%xmm7" :: "x"(x) : "xmm7"); atomic_fetch_add(&pluie, 1); }
+
+static siginfo_t vue;
+static atomic_int vues;
+static int valeurs[8];
+static void lis_info(int s, siginfo_t *i, void *u)
+{
+    (void)s; (void)u;
+    vue = *i;
+    if (vues < 8) valeurs[vues] = i->si_value.sival_int;
+    vues++;
+}
+static char pile_autre[65536];
+static atomic_int sur_autre;
+static sigjmp_buf retour;
+static void debordement(int s, siginfo_t *i, void *u)
+{
+    (void)s; (void)i; (void)u;
+    char ici;
+    stack_t p;
+    sigaltstack(NULL, &p);
+    sur_autre = &ici > pile_autre && &ici < pile_autre + sizeof pile_autre && p.ss_flags == SS_ONSTACK;
+    siglongjmp(retour, 1);
+}
+static int creuse(int n) { volatile char bloc[4096]; bloc[0] = n; return creuse(n + 1) + bloc[0]; }
+static void *deborde(void *x)
+{
+    stack_t p = { .ss_sp = pile_autre, .ss_size = sizeof pile_autre };
+    sigaltstack(&p, NULL);
+    if (!sigsetjmp(retour, 1)) creuse(0);
+    return x;
+}
+static void complements(pid_t pid)
+{
+    pthread_t c;
+    struct sigaction a = { .sa_sigaction = lis_info, .sa_flags = SA_SIGINFO };
+    sigemptyset(&a.sa_mask);
+
+    pose(SIGUSR1, goutte, SA_RESTART);
+    cible = 0;
+    pthread_create(&c, NULL, calcul, NULL);
+    double fin = maintenant() + 60;
+    attends(&calcule, 1, 5);
+    while (pluie < 2000 && maintenant() < fin) {
+        int avant = pluie;
+        syscall(SYS_tgkill, pid, cible, SIGUSR1);
+        for (double f = maintenant() + 2; pluie == avant && maintenant() < f;);
+        if (pluie == avant) break;
+    }
+    juge(pluie >= 2000 && !derive, "calcul sans appel systeme : signaux, registres", pluie, derive);
+    if (pluie >= 2000) pthread_join(c, NULL);
+
+    sigaction(SIGUSR2, &a, NULL);
+    syscall(SYS_tgkill, pid, tid(), SIGUSR2);
+    juge(vues == 1 && vue.si_code == SI_TKILL && vue.si_pid == pid && vue.si_uid == getuid(), "siginfo de tgkill", vue.si_code, vue.si_pid);
+    kill(pid, SIGUSR2);
+    juge(vues == 2 && vue.si_code == SI_USER && vue.si_pid == pid, "siginfo de kill", vue.si_code, vue.si_pid);
+
+    /* Temps reel : autant de livraisons que de levees, dans l'ordre. */
+    sigset_t m, avant;
+    sigemptyset(&m);
+    sigaddset(&m, SIGRTMIN + 2);
+    sigaddset(&m, SIGUSR2);
+    pthread_sigmask(SIG_BLOCK, &m, &avant);
+    sigaction(SIGRTMIN + 2, &a, NULL);
+    vues = 0;
+    for (int i = 0; i < 5; i++) sigqueue(pid, SIGRTMIN + 2, (union sigval){ .sival_int = 40 + i });
+    kill(pid, SIGUSR2); kill(pid, SIGUSR2);
+    siginfo_t i;
+    struct timespec bref = { 0, 20000000 };
+    int pris = sigtimedwait(&m, &i, &bref);
+    juge(pris == SIGUSR2 && i.si_pid == pid && !vues, "sigtimedwait", pris, vues);
+    pthread_sigmask(SIG_SETMASK, &avant, NULL);
+    while (vues < 5 && maintenant() < fin) sched_yield();
+    int ordre = 0;
+    for (int k = 0; k < 5; k++) ordre += valeurs[k] == 40 + k;
+    juge(vues == 5 && ordre == 5 && vue.si_code == SI_QUEUE, "signaux temps reel en file", vues, ordre);
+    pthread_sigmask(SIG_BLOCK, &m, NULL);
+    double t0 = maintenant();
+    pris = sigtimedwait(&m, &i, &bref);
+    juge(pris == -1 && errno == EAGAIN && maintenant() - t0 >= 0.02, "sigtimedwait : echeance", pris, (maintenant() - t0) * 1000);
+    pthread_sigmask(SIG_SETMASK, &avant, NULL);
+
+    struct sigaction d = { .sa_sigaction = debordement, .sa_flags = SA_SIGINFO | SA_ONSTACK };
+    sigaction(SIGSEGV, &d, NULL);
+    pthread_create(&c, NULL, deborde, NULL);
+    pthread_join(c, NULL);
+    juge(sur_autre, "debordement de pile, traite sur la pile alternative", sur_autre, 1);
+    stack_t p = { .ss_sp = pile_autre, .ss_size = 100 };
+    int trop = sigaltstack(&p, NULL), e = errno;
+    juge(trop == -1 && e == ENOMEM && !sigaltstack(NULL, &p) && p.ss_flags == SS_DISABLE, "sigaltstack : refus, et une pile par fil", e, p.ss_flags);
+}
+
 int main(void)
 {
     pthread_t v[3], d;
@@ -249,6 +370,7 @@ int main(void)
         usleep(100);
     }
     juge(echanges == 2 * ECHANGES, "variables de condition sous signaux", echanges, 2 * ECHANGES);
+    complements(pid);
     printf("SIGNAL_FIL_PROBE_%s echecs=%d\n", echecs ? "FAIL" : "OK", echecs);
     fflush(stdout);
     _exit(echecs != 0);
