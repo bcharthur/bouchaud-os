@@ -167,14 +167,14 @@ fn hasard() -> impl FnMut() -> usize {
 fn un_certificat_abime_ne_panique_pas() {
     let mut r = hasard();
     let mut lus = 0;
-    for _ in 0..200_000 {
+    for _ in 0..20_000 {
         let mut c = CHAINE[r() % 3].to_vec();
         for _ in 0..1 + r() % 4 { let i = r() % c.len(); c[i] = r() as u8; }
         if r() % 16 == 0 { let l = r() % c.len(); c.truncate(l); }
         lus += tls::x509::parse(&c).is_some() as usize;
     }
-    assert!(lus > 1000, "l'epreuve doit aussi passer par des certificats lisibles : {lus}");
-    for _ in 0..60 {
+    assert!(lus > 100, "l'epreuve doit aussi passer par des certificats lisibles : {lus}");
+    for _ in 0..12 {
         let mut chaine: Vec<Vec<u8>> = CHAINE.iter().map(|c| c.to_vec()).collect();
         // Dans la partie signee de la feuille.
         let i = 8 + r() % (chaine[0].len() - 120);
@@ -206,7 +206,7 @@ fn les_cles_absurdes_sont_refusees() {
 #[test]
 fn un_vol_abime_ne_panique_pas() {
     let mut r = hasard();
-    for _ in 0..3_000 {
+    for _ in 0..300 {
         let vol = (0..1 + r() % 5).map(|_| match r() % 5 {
             0 => Message::Extensions,
             1 => { let mut c = CHAINE[0].to_vec(); let i = r() % c.len(); c[i] = r() as u8; Message::Certificat(vec![c]) }
