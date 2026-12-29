@@ -64,6 +64,8 @@ fi
 tools/release/build_bo_ota.sh "$SORTIE/bin/bo-ota" >/dev/null
 # BOUCHAUD_PAQUETS_V1 : le gestionnaire de paquets (sans la feature `banc`).
 tools/release/build_bo_pkg.sh "$SORTIE/bin/bo-pkg" >/dev/null
+# BOUCHAUD_FICHIERS_RING3_V1 : le gestionnaire de fichiers (Rust, `userland/libs/bo`).
+tools/release/build_fichiers.sh "$SORTIE/bin/fichiers-gui" >/dev/null
 
 # --- compositeur ring 3 ---------------------------------------------------------
 (cd userland/services/composited && OUT="$TRAVAIL/composited" bash ./build.sh >/dev/null)

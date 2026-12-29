@@ -170,7 +170,7 @@ pub(crate) const NAV_HAUTEUR: i32 = 604;
 /// doit pas decaler silencieusement les autres vers la mauvaise application.
 pub(crate) const MENU: [(&str, usize); 24] = [
     (TITRE_NAVIGATEUR, KIND_NAVIGATEUR), ("DOOM", KIND_DOOM),
-    (TITRE_COMMANDE, 0), ("Fichiers", 1), ("Moniteur", KIND_MONITEUR), ("Tâches", KIND_TACHES),
+    (TITRE_COMMANDE, 0), ("Fichiers", KIND_FICHIERS), ("Moniteur", KIND_MONITEUR), ("Tâches", KIND_TACHES),
     ("Réglages", KIND_SERVICES),
     ("Calculatrice", 4), ("Rustpad", 5), ("Journal", KIND_JOURNAL),
     ("Notes", KIND_NOTES), ("Insights", KIND_INSIGHTS), ("Logiciels", KIND_LOGICIELS),
@@ -202,7 +202,7 @@ pub(crate) const KIND_ETEINDRE: usize = usize::MAX - 2;
 /// Icones du bureau : (libelle, kind). Cliquables pour lancer l'application.
 pub(crate) const ICONS: [(&str, usize); 9] = [
     (TITRE_NAVIGATEUR, KIND_NAVIGATEUR),
-    ("Calculatrice", 4), (TITRE_COMMANDE, 0), ("Fichiers", 1), ("Rustpad", 5), ("Réglages", KIND_SERVICES),
+    ("Calculatrice", 4), (TITRE_COMMANDE, 0), ("Fichiers", KIND_FICHIERS), ("Rustpad", 5), ("Réglages", KIND_SERVICES),
     ("Notes", KIND_NOTES), ("Insights", KIND_INSIGHTS), ("DOOM", KIND_DOOM),
 ];
 
@@ -240,13 +240,12 @@ pub(crate) const KIND_MONITEUR: usize = 3;
 /// distincte du Moniteur systeme. Lancee par `ouvre_app_integree`.
 pub(crate) const KIND_TACHES: usize = 13;
 pub(crate) const KIND_CALCULATRICE: usize = 4;
+/// Fichiers (ring 3, `/bin/fichiers-gui`).
+pub(crate) const KIND_FICHIERS: usize = 1;
 
 pub(crate) enum App {
     Services,
     Terminal(alloc::boxed::Box<crate::gui::apps::terminal::Terminal>),
-    /// `selected` est un noeud du RAMFS, pas un rang de la liste.
-    Files { cur: usize, scroll: i32, selected: Option<usize>, history: crate::gui::apps::file_explorer::History,
-        ui: crate::gui::apps::file_explorer::Ui },
     Rustpad { state: crate::gui::apps::rustpad::RustpadState },
     Insights,
     /// Fenetre d'un client ring 3 : le contenu vient de sa surface partagee.
@@ -326,7 +325,7 @@ pub(crate) fn clip(s: &str, n: usize) -> &str {
 pub(crate) const EPINGLES: [(&str, usize); 9] = [
     (TITRE_NAVIGATEUR, KIND_NAVIGATEUR),
     (TITRE_COMMANDE, 0),
-    ("Fichiers", 1),
+    ("Fichiers", KIND_FICHIERS),
     ("Notes", KIND_NOTES),
     ("Calculatrice", KIND_CALCULATRICE),
     ("Moniteur", KIND_MONITEUR),
@@ -691,20 +690,6 @@ pub(crate) fn make_app(kind: usize, home: usize, spawn_n: &mut i32) -> Win {
         0 => Win::new(TITRE_COMMANDE.to_string(), x, y, 900, 600,
             crate::gui::windowing::WindowFlags::STANDARD,
             App::Terminal(alloc::boxed::Box::new(crate::gui::apps::terminal::Terminal::neuf(home)))),
-        // BOUCHAUD_ATELIER_FICHIERS_V1 : assez large pour la barre laterale
-        // (`fichiers::LARGEUR_MIN_LATERALE`) et quatre colonnes de grille.
-        1 => Win::new("Fichiers".to_string(), x, y, 780, 470,
-            crate::gui::windowing::WindowFlags::STANDARD,
-            // BOUCHAUD_DOSSIERS_PERSONNELS_V1 : Fichiers s'ouvre sur le dossier
-            // personnel (persistant), a defaut sur l'accueil du compte.
-            App::Files { cur: {
-                    // Le chemin d'abord, le verrou ensuite : `dossier_personnel`
-                    // interroge la zone, jamais sous le garde du RAMFS.
-                    let perso = crate::fs::dossiers::dossier_personnel();
-                    crate::fs::ramfs::fs().resolve(&perso, 0).unwrap_or(home)
-                },
-                scroll: 0, selected: None, history: crate::gui::apps::file_explorer::History::new(),
-                ui: crate::gui::apps::file_explorer::Ui::new() }),
         5 => Win::new("Rustpad — Hello World".to_string(), x, y, 560, 400,
             crate::gui::windowing::WindowFlags::STANDARD,
             App::Rustpad { state: crate::gui::apps::rustpad::RustpadState::new() }),

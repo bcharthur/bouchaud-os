@@ -39,17 +39,16 @@ Chaque composant est décrit dans un tableau de propriétés, puis par ses primi
 | Cible | Ring 3, client BOGU |
 | État | Notes : **fait** (`notes-gui`, aussi depuis la recherche et Fichiers), `notes.rs` **supprimé**. Rustpad (379 lignes) : à faire, il exécute son code par `lang/`. |
 
-### `apps/file_explorer.rs`, `atelier/fichiers.rs` (1 311 lignes)
+### `apps/file_explorer.rs`, `atelier/fichiers.rs` (1 762 lignes)
 
 | Propriété | Valeur |
 |---|---|
 | Responsabilité | Gestionnaire de fichiers |
-| Dépendances | `ramfs`, `fs::dossiers`, `widgets` |
-| Pourquoi dans le noyau | Lit l'arbre du ramfs directement |
-| Cible | Ring 3 |
+| Cible | Ring 3, client BOGU |
+| État | **Fait** (`fichiers-gui`, `userland/apps/fichiers`) : lit et écrit par les appels du système, avec les droits de la personne. Première application écrite avec `userland/libs/bo`. |
 
-- **Primitives nécessaires :** `getdents` (existe), ouverture d'un fichier « dans » une autre application (canal ou URI).
-- **Supprimable :** `file_explorer.rs` et `atelier/fichiers.rs`.
+- **Primitive ajoutée :** `Genre::OuvreDocument` (ouvrir un document dans Notes), accepté du seul `/bin/fichiers-gui` au premier plan.
+- **Supprimable :** **supprimé**, avec `FileSystem::deplace`, la copie en fond de `cle_usb` et les icônes de fichiers embarquées dans le noyau.
 
 ### `apps/terminal.rs` + aiguillage dans `apps/mod.rs`
 

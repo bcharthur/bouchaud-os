@@ -5,13 +5,13 @@
 //!
 //! Ou se trouve chaque chose dans la fenetre Fichiers -- barre de navigation,
 //! fil d'Ariane, barre laterale, grille ou liste, barre d'etat -- et ce que
-//! designe un point. Le peintre (`apps::file_explorer`), le clic, le survol et
+//! designe un point. Le peintre (`vue.rs`), le clic, le survol et
 //! le defilement lisent les MEMES boites : ce qui est surligne est ce qui
 //! s'ouvre (la regle BOUCHAUD_GUI_HOVER_CONTRAT_V1 du menu, appliquee ici).
 //!
 //! Il decide aussi comment on CLASSE et comment on NOMME un element (type par
-//! extension, taille lisible). Il ne lit pas le RAMFS : le peintre lui donne
-//! des `Entree`, le harnais hote aussi.
+//! extension, taille lisible). Il ne lit pas le disque : `disque.rs` lui donne
+//! des `Entree`, le harnais hote (`tools/gui/test_atelier.rs`) aussi.
 //!
 //! # Ce qu'il ne fait pas
 //!
@@ -22,6 +22,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use super::dock::Boite;
+pub use super::noms::nom_libre;
 
 /// Hauteur de la barre de navigation.
 pub const BARRE_H: i32 = 44;
@@ -397,22 +398,20 @@ pub struct Entree {
     pub nom: String,
     pub dossier: bool,
     pub octets: usize,
-    /// Indice du noeud RAMFS (opaque ici).
-    pub noeud: usize,
 }
 
-/// Le rang d'un noeud dans la liste affichee.
+/// Le rang d'un element dans la liste affichee.
 ///
-/// La selection et le menu retiennent un NOEUD. Ils retenaient un rang : un
+/// La selection et le menu retiennent un NOM. Ils retenaient un rang : un
 /// fichier cree ailleurs les faisait glisser sur le voisin, et Suppr mettait
 /// ce voisin a la corbeille.
-pub fn rang(e: &[Entree], noeud: usize) -> Option<usize> {
-    e.iter().position(|x| x.noeud == noeud)
+pub fn rang(e: &[Entree], nom: &str) -> Option<usize> {
+    e.iter().position(|x| x.nom == nom)
 }
 
-/// L'entree d'un noeud, si elle est encore dans la liste.
-pub fn par_noeud(e: &[Entree], noeud: usize) -> Option<&Entree> {
-    e.iter().find(|x| x.noeud == noeud)
+/// L'entree de ce nom, si elle est encore dans la liste.
+pub fn par_nom<'a>(e: &'a [Entree], nom: &str) -> Option<&'a Entree> {
+    e.iter().find(|x| x.nom == nom)
 }
 
 /// Ordre d'affichage : les dossiers d'abord, puis par nom sans tenir compte
@@ -427,7 +426,6 @@ pub fn trie(entrees: &mut [Entree]) {
                 la.cmp(lb)
             })
             .then_with(|| a.nom.cmp(&b.nom))
-            .then_with(|| a.noeud.cmp(&b.noeud))
     });
 }
 
@@ -513,23 +511,6 @@ pub enum Action {
     ViderCorbeille,
 }
 
-/// Premier nom libre : « base », puis « base 2 », « base 3 »... La casse
-/// compte comme dans le RAMFS (noms exacts).
-pub fn nom_libre(base: &str, existants: &[&str]) -> String {
-    if !existants.contains(&base) {
-        return base.into();
-    }
-    let mut n = 2usize;
-    loop {
-        let candidat = alloc::format!("{} {}", base, n);
-        if !existants.contains(&candidat.as_str()) {
-            return candidat;
-        }
-        n += 1;
-    }
-}
-
-/// Les entrees du menu, selon ce qui est sous le pointeur.
 /// Les entrees du menu, selon ce qui est sous le pointeur. `texte` : le
 /// fichier vise s'edite dans Notes ([`editable_dans_notes`]).
 pub fn actions(sur_element: bool, dossier: bool, texte: bool) -> &'static [Action] {
@@ -677,23 +658,23 @@ impl Geometrie {
 // ─── Historique ────────────────────────────────────────────────────────────
 
 /// Historique de navigation d'une fenetre (Product M1), borne a 32 entrees
-/// dans chaque sens. Les noeuds anciens sont REVALIDES avant chaque retour :
+/// dans chaque sens. Les dossiers anciens sont REVALIDES avant chaque retour :
 /// un dossier supprime entre-temps est saute, jamais ouvert.
-pub struct Historique {
-    previous: Vec<usize>,
-    following: Vec<usize>,
+pub struct Historique<T> {
+    previous: Vec<T>,
+    following: Vec<T>,
 }
-impl Historique {
+impl<T: PartialEq> Historique<T> {
     pub fn new() -> Self { Self { previous: Vec::new(), following: Vec::new() } }
-    pub fn visit(&mut self, current: usize, destination: usize) {
+    pub fn visit(&mut self, current: T, destination: T) {
         if current == destination { return; }
         if self.previous.len() >= 32 { self.previous.remove(0); }
         self.previous.push(current);
         self.following.clear();
     }
-    pub fn back(&mut self, current: usize, valid: impl Fn(usize) -> bool) -> Option<usize> {
+    pub fn back(&mut self, current: T, valid: impl Fn(&T) -> bool) -> Option<T> {
         while let Some(node) = self.previous.pop() {
-            if valid(node) {
+            if valid(&node) {
                 if self.following.len() >= 32 { self.following.remove(0); }
                 self.following.push(current);
                 return Some(node);
@@ -701,9 +682,9 @@ impl Historique {
         }
         None
     }
-    pub fn forward(&mut self, current: usize, valid: impl Fn(usize) -> bool) -> Option<usize> {
+    pub fn forward(&mut self, current: T, valid: impl Fn(&T) -> bool) -> Option<T> {
         while let Some(node) = self.following.pop() {
-            if valid(node) {
+            if valid(&node) {
                 if self.previous.len() >= 32 { self.previous.remove(0); }
                 self.previous.push(current);
                 return Some(node);

@@ -225,8 +225,6 @@ enum Demande {
     Formate(u32, String),
     Ejecte(u32),
     Remonte(u32),
-    /// Copier l'arbre `src` dans `dossier` sous `nom`.
-    Copie { src: usize, dossier: usize, nom: String },
 }
 
 static DEMANDES: SpinLock<Vec<Demande>> = SpinLock::new(Vec::new());
@@ -252,18 +250,6 @@ pub fn demande(charge: &[u8]) -> bool {
     };
     DEMANDES.lock().push(demande);
     true
-}
-
-/// Copie depuis une cle, hors du fil du bureau : le contenu arrive au rythme de
-/// l'USB. La fin est annoncee.
-pub fn copie_en_fond(src: usize, dossier: usize, nom: &str) {
-    DEMANDES.lock().push(Demande::Copie { src, dossier, nom: nom.to_string() });
-}
-
-/// Le noeud est-il sous `/media` ?
-pub fn sur_une_cle(noeud: usize) -> bool {
-    let media = MEDIA.load(Ordering::Relaxed);
-    media != usize::MAX && noeud != media && sous(&ramfs::fs(), noeud, media)
 }
 
 fn sous(fs: &ramfs::FileSystem, mut noeud: usize, racine: usize) -> bool {
@@ -489,7 +475,7 @@ fn essaie_de_monter(montages: &mut Vec<Montage>, numero: u32, modele: &str) -> R
     let voulu = if etiquette.is_empty() { modele } else { &etiquette };
     let nom = {
         let pris: Vec<&str> = montages.iter().map(|m| m.nom.as_str()).collect();
-        crate::gui::atelier::fichiers::nom_libre(voulu, &pris)
+        super::noms::nom_libre(voulu, &pris)
     };
     let nom = if ramfs::Node::nom_acceptable(&nom) { nom } else { format!("cle-{numero}") };
     let mut connus = BTreeMap::new();
@@ -851,17 +837,6 @@ fn execute(montages: &mut Vec<Montage>, d: Demande) {
                     if xhci::cle_geometrie(numero).is_some() { publie(numero, |v| v.message = String::from(e)); }
                     notifications::pose(Icone::Alerte, "Formatage impossible", e, Cible::Usb);
                 }
-            }
-        }
-        Demande::Copie { src, dossier, nom } => {
-            let r = super::operations::copie_entiere(src, dossier, &nom);
-            AFFICHAGE.fetch_add(1, Ordering::Release);
-            match r {
-                Ok(_) => {
-                    let ou = ramfs::path_string(&ramfs::fs(), dossier);
-                    notifications::pose(Icone::Stockage, "Copie termin\u{e9}e", &nom, Cible::Dossier(ou));
-                }
-                Err(e) => notifications::pose(Icone::Alerte, "Copie impossible", &format!("{nom} : {e}"), Cible::Aucune),
             }
         }
         Demande::Ejecte(numero) => {
