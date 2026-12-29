@@ -35,6 +35,11 @@ int main(int argc, char **argv)
     assert(f.genre == FMT_LINUX && f.libc == FMT_GLIBC && !strcmp(f.interprete, "/lib64/ld-linux-x86-64.so.2"));
     for (size_t k = 0; k < n - 0x100; k++) (void)fmt_reconnait(d, k, k);
     EST(0x305, FMT_ABIME);                                       /* coupe avant la fin de l'interprete */
+    /* L'interprete apres les octets examines : a relire, pas « abime ». */
+    f = fmt_reconnait(d, 0x300, n);
+    assert(f.genre == FMT_LINUX && f.loin == 0x300 && f.loin_l == 28 && !f.interprete[0]);
+    assert(fmt_interprete(&f, d + 0x300, f.loin_l) && f.libc == FMT_GLIBC && !f.loin_l);
+    f = fmt_reconnait(d, 0x300, n); assert(!fmt_interprete(&f, d + 0x300, 5) && f.genre == FMT_ABIME);
     memcpy(d + 8, "AI\2", 3); EST(n, FMT_APPIMAGE);
     n = elf("/lib/ld-musl-x86_64.so.1", 3, 62, 0x1000); assert(fmt_reconnait(d, n, n).libc == FMT_MUSL);
     n = elf(0, 2, 62, 0x1000); f = fmt_reconnait(d, n, n); assert(f.genre == FMT_LINUX && f.libc == FMT_STATIQUE);
