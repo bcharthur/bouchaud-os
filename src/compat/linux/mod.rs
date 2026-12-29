@@ -899,9 +899,13 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
         RT_SIGRETURN => proc::sys_rt_sigreturn(frame),
         RT_SIGSUSPEND if args[1] != 8 => -errno::EINVAL,
         RT_SIGSUSPEND => sys_sigsuspend(frame, Some(args[0])),
-        // Pas de pile de signal alternative : la trame est ecrite sur la pile
-        // courante, sous la zone rouge.
-        SIGALTSTACK => 0,
+        SIGALTSTACK => crate::kernel::signal::sys_sigaltstack(
+            &mut task::current_exclusif().pile_signaux, frame.rsp, args[0], args[1],
+        ),
+        RT_SIGTIMEDWAIT if args[3] != 8 => -errno::EINVAL,
+        RT_SIGTIMEDWAIT => proc::sys_sigtimedwait(args[0], args[1], args[2]),
+        RT_SIGQUEUEINFO => proc::sys_sigqueueinfo(args[0] as i32, None, args[1] as u32, args[2]),
+        RT_TGSIGQUEUEINFO => proc::sys_sigqueueinfo(args[0] as i32, Some(args[1] as i32), args[2] as u32, args[3]),
         RT_SIGPENDING => {
             let pending = task::current_process().signals.lock().pending
                 | task::current().signaux_fil.load(Ordering::SeqCst);

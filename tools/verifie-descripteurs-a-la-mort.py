@@ -62,7 +62,7 @@ def verifie(racine: Path) -> list[str]:
     if not avant(ec, "ferme_descripteurs(&current().process);", "notify_parent_of_exit();"):
         fautes.append(f"{VIE} : exit_current previent le parent avant de fermer les descripteurs")
     tp = corps(src[VIE], "tue_processus")
-    if not avant(tp, "ferme_descripteurs(&process);", "notify_parent_of_exit_for(process.parent);"):
+    if not avant(tp, "ferme_descripteurs(&process);", "notify_parent_of_exit_for(&process);"):
         fautes.append(f"{VIE} : tue_processus ne ferme pas les descripteurs avant de prevenir")
     fd = corps(src[VIE], "ferme_descripteurs")
     # BOUCHAUD_EOF_HORS_CLOSE_V1 : fermer = `ferme_hors_verrou`, qui detruit

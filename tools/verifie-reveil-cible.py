@@ -244,8 +244,8 @@ def main():
 
     # ------------------------------------------------------------------ 5
     for chemin, signature, nom in (
-        (RESCHEDULE, "extern \"x86-interrupt\" fn reschedule_interrupt_handler(", "l'IPI de replanification"),
-        (TIMER, "extern \"x86-interrupt\" fn timer_interrupt_handler(", "le balayage de quantum"),
+        (RESCHEDULE, "fn reschedule_interrupt_handler(", "l'IPI de replanification"),
+        (TIMER, "fn timer_interrupt_handler(", "le balayage de quantum"),
     ):
         source = lit(chemin, fautes)
         if source is None:

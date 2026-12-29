@@ -433,18 +433,22 @@ hit_us={} miss_us={} miss_read_us={} wait_us={} worst_us={}",
 /// Deux effets distincts, tous deux necessaires : `SIGCHLD` (que le parent
 /// peut avoir choisi d'intercepter) et le reveil d'un `wait4` bloquant.
 fn notify_parent_of_exit() {
-    let (parent_pid, is_zombie) = {
-        let process = &current().process;
-        (process.parent, process.lifecycle.lock().zombie)
-    };
-    if !is_zombie { return; }
-    notify_parent_of_exit_for(parent_pid);
+    let process = &current().process;
+    if !process.lifecycle.lock().zombie { return; }
+    notify_parent_of_exit_for(process);
 }
 
 // P18_CHILD_EXIT_NOTIFY_V1: le kill distant ne sort pas depuis le thread vise.
 // Le meme chemin SIGCHLD/wait4 doit fonctionner pour une sortie forcee.
-fn notify_parent_of_exit_for(parent_pid: u32) {
+fn notify_parent_of_exit_for(mort: &Process) {
+    let parent_pid = mort.parent;
     if parent_pid == 0 { return; }
+    let (statut, par_signal) = {
+        let lifecycle = mort.lifecycle.lock();
+        (lifecycle.exit_code, lifecycle.par_signal)
+    };
+    let uid = mort.metadata.lock().uid as u32;
+    let info = crate::kernel::signal::InfoSignal::fils(mort.pid, uid, statut, par_signal);
     let mut parent_trouve = false;
     for index in 0..tasks().len() {
         if tasks()[index].state == TaskState::Zombie {
@@ -458,7 +462,7 @@ fn notify_parent_of_exit_for(parent_pid: u32) {
         // entre deux fils du parent : une seconde publication serait alors
         // visible pour le meme deces. Les attentes wait4 restent individuelles.
         if !parent_trouve {
-            process.signals.lock().raise(crate::kernel::signal::SIGCHLD);
+            process.signals.lock().leve(info);
             parent_trouve = true;
         }
         if tasks()[index]
@@ -1210,7 +1214,7 @@ pub fn tue_processus(pid: u32, code: i32) {
             ferme_descripteurs(&process);
             libere_natif_a_la_mort(pid, code);
             differe_retrait_force(Arc::clone(&process));
-            notify_parent_of_exit_for(process.parent);
+            notify_parent_of_exit_for(&process);
         }
     }
 }

@@ -605,7 +605,11 @@ pub fn reveille_pour_signal(pid: u32) {
 /// systeme le prenait, jamais celui qu'on visait s'il dormait dans un `futex`.
 /// JavaScriptCore suspend ainsi les fils qu'il balaie ; le ramasse-miettes de
 /// Claude Code attendait alors pour toujours (Trigkey, 19 decembre 2026).
-pub fn signale_fil(pid: Option<u32>, tid: u32, signal: u32) -> bool {
+///
+/// Un fil qui calcule en mode utilisateur ne passera par aucun appel systeme :
+/// une interruption va le chercher sur son coeur (`idt/signaux.rs`).
+pub fn signale_fil(pid: Option<u32>, tid: u32, info: crate::kernel::signal::InfoSignal) -> ResultatSignal {
+    let signal = info.signal;
     let registre = tasks();
     for index in 0..registre.len() {
         let tache = &registre[index];
@@ -615,14 +619,51 @@ pub fn signale_fil(pid: Option<u32>, tid: u32, signal: u32) -> bool {
         if signal != 0 {
             // SeqCst, AVANT la transition : le parking publie `Blocked` puis
             // relit ce mot, au moins l'un des deux voit l'autre.
-            tache.signaux_fil.fetch_or(1 << (signal - 1), Ordering::SeqCst);
+            {
+                let bit = 1 << (signal - 1);
+                let mut infos = tache.infos_fil.lock();
+                if !infos.ajoute(info, tache.signaux_fil.load(Ordering::SeqCst) & bit != 0) {
+                    return ResultatSignal::FilePleine;
+                }
+                tache.signaux_fil.fetch_or(bit, Ordering::SeqCst);
+            }
             if tache.state.reveille() {
                 publish_ready(index);
+            } else if !tache.en_appel_systeme.charge() {
+                let coeur = tache.on_cpu.charge();
+                if coeur >= 0 && coeur as usize != local_cpu() {
+                    smp::reschedule_cpu(coeur as usize);
+                }
             }
         }
-        return true;
+        return ResultatSignal::Pose;
     }
-    false
+    ResultatSignal::Absent
+}
+
+/// Ce qu'est devenu un signal adresse a un fil.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ResultatSignal {
+    Pose,
+    /// Aucun fil vivant de ce numero.
+    Absent,
+    /// Trop de signaux temps reel deja en attente.
+    FilePleine,
+}
+
+/// Prend le plus ancien signal adresse au FIL COURANT parmi `voulus`.
+pub fn prend_signal_cible(voulus: u64) -> Option<crate::kernel::signal::InfoSignal> {
+    let fil = try_current()?;
+    if fil.signaux_fil.load(Ordering::SeqCst) & voulus == 0 {
+        return None;
+    }
+    let mut infos = fil.infos_fil.lock();
+    let signal = (fil.signaux_fil.load(Ordering::SeqCst) & voulus).trailing_zeros() + 1;
+    let (info, reste) = infos.retire(signal);
+    if !reste {
+        fil.signaux_fil.fetch_and(!(1 << (signal - 1)), Ordering::SeqCst);
+    }
+    Some(info)
 }
 
 /// Termine de force toutes les taches (utilise apres une faute fatale).

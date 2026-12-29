@@ -57,6 +57,8 @@ impl Task {
             wake_deadline_ns: EcheanceAtomique::neuf(0),
             masque_signaux: EcheanceAtomique::neuf(0),
             signaux_fil: AtomicU64::new(0),
+            infos_fil: SpinLock::new(crate::kernel::signal::FileSignaux::neuve()),
+            pile_signaux: crate::kernel::signal::PileSignaux::AUCUNE,
             attente_futex: DrapeauAtomique::neuf(false),
             waiting_for_child: DrapeauAtomique::neuf(false),
             fresh: true,
