@@ -828,6 +828,10 @@ pub fn sys_mremap(
     if old_size == 0 || new_size == 0 || flags & !MREMAP_MAYMOVE != 0 {
         return -errno::EINVAL;
     }
+    // Au-dela, les arrondis et les sommes plus bas debordent.
+    if [old_addr, old_size, new_size].iter().any(|&v| v >= 1 << 47) {
+        return -errno::ENOMEM;
+    }
     // Linux : l'ancienne zone doit etre entierement mappee, sinon EFAULT. La libc
     // musl sonde ainsi la pile page par page (pthread_getattr_np) et s'arrete a la
     // premiere erreur : reussir sur une zone vide la faisait deborder de la pile.
@@ -905,14 +909,14 @@ pub fn sys_mremap(
     while copied < old_size {
         let wanted =
             core::cmp::min(CHUNK as u64, old_size - copied) as usize;
-        let data = match super::user_read(old_addr + copied, wanted) {
+        let data = match super::user_read(old_addr.wrapping_add(copied), wanted) {
             Some(data) => data,
             None => {
                 let _ = sys_munmap(new_addr as u64, new_size);
                 return -errno::EFAULT;
             }
         };
-        if !super::user_write(new_addr as u64 + copied, &data) {
+        if !super::user_write((new_addr as u64).wrapping_add(copied), &data) {
             let _ = sys_munmap(new_addr as u64, new_size);
             return -errno::EFAULT;
         }

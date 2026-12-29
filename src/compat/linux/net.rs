@@ -645,6 +645,10 @@ pub fn envoie_octets(fd: i32, data: &[u8], _flags: u32, addr: u64, addr_len: usi
             if port == 53 && filtre_ladybird(&state, ip, data) {
                 return data.len() as i64;
             }
+            // Un datagramme ne depasse pas 65 507 octets : rien a reserver au-dela.
+            if len > 65_507 {
+                return -errno::EMSGSIZE;
+            }
             let mut packet = alloc::vec![0u8; len + 8];
             let size = match crate::net::transport::udp::build(&mut packet, source_port, port, &data) {
                 Some(size) => size,
@@ -1116,30 +1120,30 @@ const CMSG_ENTETE: usize = 16;
 /// entierement la-dessus — sans elle, chaque processus devrait tout recopier.
 fn lit_descripteurs_envoyes(msghdr: u64) -> Vec<i32> {
     let mut fds = Vec::new();
-    let controle = match crate::kernel::abi::user_read_u64(msghdr + MSG_CONTROL) {
+    let controle = match crate::kernel::abi::user_read_u64(msghdr.wrapping_add(MSG_CONTROL)) {
         Some(adresse) if adresse != 0 => adresse,
         _ => return fds,
     };
-    let longueur = crate::kernel::abi::user_read_u64(msghdr + MSG_CONTROLLEN)
-        .unwrap_or(0) as usize;
+    let longueur = crate::kernel::abi::user_read_u64(msghdr.wrapping_add(MSG_CONTROLLEN))
+        .unwrap_or(0).min(65536) as usize; // Linux refuse aussi un controle demesure
     if longueur < CMSG_ENTETE {
         return fds;
     }
 
     let mut position = 0usize;
     while position + CMSG_ENTETE <= longueur {
-        let base = controle + position as u64;
+        let base = controle.wrapping_add(position as u64);
         let taille = match crate::kernel::abi::user_read_u64(base) {
             Some(valeur) => valeur as usize,
             None => break,
         };
-        if taille < CMSG_ENTETE || position + taille > longueur {
+        if taille < CMSG_ENTETE || taille > longueur - position {
             break;
         }
-        let niveau = crate::kernel::abi::user_read(base + 8, 4)
+        let niveau = crate::kernel::abi::user_read(base.wrapping_add(8), 4)
             .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
             .unwrap_or(0);
-        let genre = crate::kernel::abi::user_read(base + 12, 4)
+        let genre = crate::kernel::abi::user_read(base.wrapping_add(12), 4)
             .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
             .unwrap_or(0);
 
@@ -1147,7 +1151,7 @@ fn lit_descripteurs_envoyes(msghdr: u64) -> Vec<i32> {
             let mut decalage = CMSG_ENTETE;
             while decalage + 4 <= taille {
                 if let Some(brut) = crate::kernel::abi::user_read(
-                    base + decalage as u64, 4) {
+                    base.wrapping_add(decalage as u64), 4) {
                     fds.push(i32::from_le_bytes([brut[0], brut[1], brut[2], brut[3]]));
                 }
                 decalage += 4;
@@ -1161,12 +1165,12 @@ fn lit_descripteurs_envoyes(msghdr: u64) -> Vec<i32> {
 
 // P17_SCM_RIGHTS_BOUNDED_RECEIVE
 fn capacite_descripteurs_recus(msghdr: u64) -> usize {
-    let controle = match crate::kernel::abi::user_read_u64(msghdr + MSG_CONTROL) {
+    let controle = match crate::kernel::abi::user_read_u64(msghdr.wrapping_add(MSG_CONTROL)) {
         Some(adresse) if adresse != 0 => adresse,
         _ => return 0,
     };
     let _ = controle;
-    let disponible = crate::kernel::abi::user_read_u64(msghdr + MSG_CONTROLLEN)
+    let disponible = crate::kernel::abi::user_read_u64(msghdr.wrapping_add(MSG_CONTROLLEN))
         .unwrap_or(0) as usize;
     if disponible < CMSG_ENTETE + 4 {
         0
@@ -1178,14 +1182,14 @@ fn capacite_descripteurs_recus(msghdr: u64) -> usize {
 /// Ecrit dans le `msghdr` les descripteurs recus. Rend le nombre ecrit.
 fn ecrit_descripteurs_recus(msghdr: u64, fds: &[i32]) -> usize {
     if fds.is_empty() {
-        let _ = user_write(msghdr + MSG_CONTROLLEN, &0u64.to_le_bytes());
+        let _ = user_write(msghdr.wrapping_add(MSG_CONTROLLEN), &0u64.to_le_bytes());
         return 0;
     }
-    let controle = match crate::kernel::abi::user_read_u64(msghdr + MSG_CONTROL) {
+    let controle = match crate::kernel::abi::user_read_u64(msghdr.wrapping_add(MSG_CONTROL)) {
         Some(adresse) if adresse != 0 => adresse,
         _ => return 0,
     };
-    let disponible = crate::kernel::abi::user_read_u64(msghdr + MSG_CONTROLLEN)
+    let disponible = crate::kernel::abi::user_read_u64(msghdr.wrapping_add(MSG_CONTROLLEN))
         .unwrap_or(0) as usize;
 
     // On n'ecrit que ce qui tient : l'appelant a dimensionne son tampon, et
@@ -1196,36 +1200,36 @@ fn ecrit_descripteurs_recus(msghdr: u64, fds: &[i32]) -> usize {
         core::cmp::min(fds.len(), (disponible - CMSG_ENTETE) / 4)
     };
     if tiennent == 0 {
-        let _ = user_write(msghdr + MSG_CONTROLLEN, &0u64.to_le_bytes());
+        let _ = user_write(msghdr.wrapping_add(MSG_CONTROLLEN), &0u64.to_le_bytes());
         // `MSG_CTRUNC` : le recepteur doit savoir qu'il a perdu des
         // descripteurs, sinon il attendrait indefiniment ce qui n'arrivera pas.
-        let _ = user_write(msghdr + MSG_FLAGS, &8u32.to_le_bytes());
+        let _ = user_write(msghdr.wrapping_add(MSG_FLAGS), &8u32.to_le_bytes());
         return 0;
     }
 
     let taille = CMSG_ENTETE + tiennent * 4;
     let _ = user_write(controle, &(taille as u64).to_le_bytes());
-    let _ = user_write(controle + 8, &SOL_SOCKET.to_le_bytes());
-    let _ = user_write(controle + 12, &SCM_RIGHTS.to_le_bytes());
+    let _ = user_write(controle.wrapping_add(8), &SOL_SOCKET.to_le_bytes());
+    let _ = user_write(controle.wrapping_add(12), &SCM_RIGHTS.to_le_bytes());
     for (index, fd) in fds.iter().take(tiennent).enumerate() {
-        let _ = user_write(controle + CMSG_ENTETE as u64 + (index * 4) as u64,
+        let _ = user_write(controle.wrapping_add(CMSG_ENTETE as u64).wrapping_add((index * 4) as u64),
                            &fd.to_le_bytes());
     }
-    let _ = user_write(msghdr + MSG_CONTROLLEN, &(taille as u64).to_le_bytes());
+    let _ = user_write(msghdr.wrapping_add(MSG_CONTROLLEN), &(taille as u64).to_le_bytes());
     if tiennent < fds.len() {
-        let _ = user_write(msghdr + MSG_FLAGS, &8u32.to_le_bytes());
+        let _ = user_write(msghdr.wrapping_add(MSG_FLAGS), &8u32.to_le_bytes());
     }
     tiennent
 }
 
 /// Lit les `iovec` d'un `msghdr` : (adresse, longueur) pour chacun.
 fn read_iovecs(msghdr: u64) -> Option<Vec<(u64, usize)>> {
-    let iov = crate::kernel::abi::user_read_u64(msghdr + MSG_IOV)?;
-    let count = crate::kernel::abi::user_read_u64(msghdr + MSG_IOVLEN)? as usize;
+    let iov = crate::kernel::abi::user_read_u64(msghdr.wrapping_add(MSG_IOV))?;
+    let count = crate::kernel::abi::user_read_u64(msghdr.wrapping_add(MSG_IOVLEN))? as usize;
     let mut out = Vec::new();
     for index in 0..count.min(64) {
-        let base = crate::kernel::abi::user_read_u64(iov + (index * 16) as u64)?;
-        let len = crate::kernel::abi::user_read_u64(iov + (index * 16) as u64 + 8)? as usize;
+        let base = crate::kernel::abi::user_read_u64(iov.wrapping_add((index * 16) as u64))?;
+        let len = crate::kernel::abi::user_read_u64(iov.wrapping_add((index * 16) as u64).wrapping_add(8))? as usize;
         out.push((base, len));
     }
     Some(out)
@@ -1240,8 +1244,8 @@ pub fn sys_sendmsg(fd: i32, msghdr: u64, flags: u32) -> i64 {
         Some(list) => list,
         None => return -errno::EFAULT,
     };
-    let name = crate::kernel::abi::user_read_u64(msghdr + MSG_NAME).unwrap_or(0);
-    let namelen = crate::kernel::abi::user_read(msghdr + MSG_NAMELEN, 4)
+    let name = crate::kernel::abi::user_read_u64(msghdr.wrapping_add(MSG_NAME)).unwrap_or(0);
+    let namelen = crate::kernel::abi::user_read(msghdr.wrapping_add(MSG_NAMELEN), 4)
         .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
         .unwrap_or(0);
 
@@ -1478,7 +1482,7 @@ pub fn sys_recvmsg(fd: i32, msghdr: u64, flags: u32) -> i64 {
         Some(value) => *value,
         None => return 0,
     };
-    let name = crate::kernel::abi::user_read_u64(msghdr + MSG_NAME).unwrap_or(0);
+    let name = crate::kernel::abi::user_read_u64(msghdr.wrapping_add(MSG_NAME)).unwrap_or(0);
 
     // BOUCHAUD_SCM_RECEPTION_ATOMIQUE_V1
     // Un sendmsg publie ses droits et ses octets ensemble. Le recvmsg doit
@@ -1544,6 +1548,7 @@ pub fn sys_recvmsg(fd: i32, msghdr: u64, flags: u32) -> i64 {
         // tampon de controle peut en rendre. Le reste se ferme, et `MSG_CTRUNC`
         // le dit, comme sous Linux.
         let mut recus = recus;
+        let capacite = if process.files.lock().plein() { 0 } else { capacite };
         let perdus = recus.split_off(core::cmp::min(capacite, recus.len()));
         let tronque = !perdus.is_empty();
         crate::kernel::fd::ferme_hors_verrou(perdus);
@@ -1557,9 +1562,9 @@ pub fn sys_recvmsg(fd: i32, msghdr: u64, flags: u32) -> i64 {
         }
         ecrit_descripteurs_recus(msghdr, &installes);
         let drapeaux = if tronque { MSG_CTRUNC } else { 0 };
-        let _ = user_write(msghdr + MSG_FLAGS, &drapeaux.to_le_bytes());
+        let _ = user_write(msghdr.wrapping_add(MSG_FLAGS), &drapeaux.to_le_bytes());
         if name != 0 {
-            user_write(msghdr + MSG_NAMELEN, &16u32.to_le_bytes());
+            user_write(msghdr.wrapping_add(MSG_NAMELEN), &16u32.to_le_bytes());
         }
         return data.len() as i64;
     }
@@ -1568,7 +1573,7 @@ pub fn sys_recvmsg(fd: i32, msghdr: u64, flags: u32) -> i64 {
     let received = sys_recvfrom(fd, base, len, flags, name, 0);
     if received >= 0 && name != 0 {
         // `msg_namelen` doit refleter la taille reellement ecrite.
-        user_write(msghdr + MSG_NAMELEN, &16u32.to_le_bytes());
+        user_write(msghdr.wrapping_add(MSG_NAMELEN), &16u32.to_le_bytes());
     }
     received
 }
@@ -1660,7 +1665,7 @@ pub fn sys_setsockopt(fd: i32, level: u32, option: u32, value: u64, len: usize) 
     // Le seul reglage dont l'absence changerait ce que lit le programme.
     const SO_RCVTIMEO: u32 = 20;
     if level == SOL_SOCKET && option == SO_RCVTIMEO && len >= 16 {
-        let (Some(s), Some(us)) = (crate::kernel::abi::user_read_u64(value), crate::kernel::abi::user_read_u64(value + 8)) else {
+        let (Some(s), Some(us)) = (crate::kernel::abi::user_read_u64(value), crate::kernel::abi::user_read_u64(value.wrapping_add(8))) else {
             return -errno::EFAULT;
         };
         if let Ok(state) = socket_of(fd) {
@@ -1764,7 +1769,7 @@ pub fn sys_socketpair(_domain: u32, kind: u32, _protocol: u32, out: u64) -> i64 
         }
         (borrowed.insert(end_a), borrowed.insert(end_b))
     };
-    if !user_write(out, &first.to_le_bytes()) || !user_write(out + 4, &second.to_le_bytes()) {
+    if !user_write(out, &first.to_le_bytes()) || !user_write(out.wrapping_add(4), &second.to_le_bytes()) {
         return -errno::EFAULT;
     }
     0
@@ -2072,13 +2077,13 @@ pub fn sys_sendmmsg(fd: i32, msgvec: u64, vlen: u32, flags: u32) -> i64 {
     }
     let mut envoyes = 0i64;
     for index in 0..vlen as u64 {
-        let entree = msgvec + index * MMSGHDR_TAILLE;
+        let entree = msgvec.wrapping_add(index * MMSGHDR_TAILLE);
         let resultat = sys_sendmsg(fd, entree, flags);
         if resultat < 0 {
             // Linux ne signale l'erreur que si aucun message n'est parti.
             return if envoyes > 0 { envoyes } else { resultat };
         }
-        crate::kernel::abi::user_write(entree + MMSG_LEN, &(resultat as u32).to_le_bytes());
+        crate::kernel::abi::user_write(entree.wrapping_add(MMSG_LEN), &(resultat as u32).to_le_bytes());
         envoyes += 1;
     }
     envoyes
@@ -2095,12 +2100,12 @@ pub fn sys_recvmmsg(fd: i32, msgvec: u64, vlen: u32, flags: u32, _timeout: u64) 
     }
     let mut recus = 0i64;
     for index in 0..vlen as u64 {
-        let entree = msgvec + index * MMSGHDR_TAILLE;
+        let entree = msgvec.wrapping_add(index * MMSGHDR_TAILLE);
         let resultat = sys_recvmsg(fd, entree, flags);
         if resultat < 0 {
             return if recus > 0 { recus } else { resultat };
         }
-        crate::kernel::abi::user_write(entree + MMSG_LEN, &(resultat as u32).to_le_bytes());
+        crate::kernel::abi::user_write(entree.wrapping_add(MMSG_LEN), &(resultat as u32).to_le_bytes());
         recus += 1;
 
         // C8/V2 : une rafale recvmmsg peut etre longue. Ce point est hors

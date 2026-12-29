@@ -739,6 +739,11 @@ impl Drop for FileDesc {
     }
 }
 
+/// Descripteurs par processus. Un numero choisi par un programme (`dup2`) fait
+/// grandir la table d'autant : sans borne, un seul appel epuisait le tas du
+/// noyau et arretait la machine.
+pub const LIMITE_FD: usize = 65_536;
+
 /// Table de descripteurs d'un processus.
 ///
 /// `Clone` est ce dont `fork` a besoin : les descripteurs sont dupliques mais
@@ -758,6 +763,11 @@ impl FdTable {
             entries.push(Some(FileDesc::new(FdKind::Console)));
         }
         FdTable { entries }
+    }
+
+    /// Plus de place pour deux descripteurs de plus (un tube) : `EMFILE`.
+    pub fn plein(&self) -> bool {
+        self.entries.len() + 2 > LIMITE_FD && self.open_count() + 2 > LIMITE_FD
     }
 
     /// Installe un descripteur au premier emplacement libre >= `min`.

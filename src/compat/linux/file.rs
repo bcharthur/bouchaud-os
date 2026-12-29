@@ -369,7 +369,7 @@ pub fn lit_octets(fd: i32, buffer: u64, count: usize, non_bloquant: bool) -> i64
             let mut ecrits = 0usize;
             while ecrits < count {
                 let n = (count - ecrits).min(zeros.len());
-                if !user_write(buffer + ecrits as u64, &zeros[..n]) {
+                if !user_write(buffer.wrapping_add(ecrits as u64), &zeros[..n]) {
                     return if ecrits > 0 { ecrits as i64 } else { -errno::EFAULT };
                 }
                 ecrits += n;
@@ -419,7 +419,7 @@ pub fn lit_octets(fd: i32, buffer: u64, count: usize, non_bloquant: bool) -> i64
             if offset >= contenu.len() {
                 return 0;
             }
-            let fin = core::cmp::min(contenu.len(), offset + count);
+            let fin = core::cmp::min(contenu.len(), offset.saturating_add(count));
             if !user_write(buffer, &contenu[offset..fin]) {
                 return -errno::EFAULT;
             }
@@ -658,7 +658,7 @@ pub fn sys_write(fd: i32, buffer: u64, count: usize) -> i64 {
     let mut ecrits = 0usize;
     while ecrits < count {
         let n = (count - ecrits).min(TRANCHE_COPIE);
-        let data = match user_read(buffer + ecrits as u64, n) {
+        let data = match user_read(buffer.wrapping_add(ecrits as u64), n) {
             Some(data) => data,
             None => return if ecrits > 0 { ecrits as i64 } else { -errno::EFAULT },
         };
@@ -694,7 +694,7 @@ fn lit_fichier_par_tranches(node: usize, offset: usize, buffer: u64, wanted: usi
         if got == 0 {
             break;
         }
-        if !user_write(buffer + copies as u64, &tampon[..got]) {
+        if !user_write(buffer.wrapping_add(copies as u64), &tampon[..got]) {
             return if copies > 0 { Ok(copies) } else { Err(-errno::EFAULT) };
         }
         copies += got;
@@ -734,6 +734,21 @@ fn ecrit_memfd_creux(node: usize, debut: usize, data: &[u8]) -> i64 {
 fn doit_grossir(fs: &ramfs::FileSystem, node: usize, fin: usize) -> bool {
     fin > ramfs::SEUIL_GROS && fs.nodes[node].creux == 0
         && fs.racine_durable(node) != Some(ramfs::Durable::Persist)
+}
+
+/// Agrandit un fichier ordinaire, zeros a la fin. La longueur vient d'un
+/// programme : `resize` seul ferait paniquer le noyau quand le tas n'a pas de
+/// bloc assez grand. `false` = plus de place.
+fn agrandit(content: &mut Vec<u8>, longueur: usize) -> bool {
+    if longueur <= content.len() {
+        return true;
+    }
+    let manque = longueur - content.len();
+    if content.try_reserve(manque).is_err() && content.try_reserve_exact(manque).is_err() {
+        return false;
+    }
+    content.resize(longueur, 0);
+    true
 }
 
 /// Change la taille d'un fichier que l'appelant tient.
@@ -783,7 +798,11 @@ fn retaille(node: usize, length: usize) -> i64 {
     if length > ramfs::MAX_FILE_SIZE {
         return -errno::EFBIG;
     }
-    fs.nodes[node].content.resize(length, 0);
+    let content = &mut fs.nodes[node].content;
+    content.truncate(length);
+    if !agrandit(content, length) {
+        return -errno::ENOSPC;
+    }
     fs.touche(node); // BOUCHAUD_MTIME_STABLE_V1
     0
 }
@@ -952,15 +971,12 @@ fn ecrit_octets_interne(fd: i32, data: &[u8], verrou_tenu: bool) -> i64 {
                     return ecrits;
                 }
                 let content = &mut fs.nodes[node].content;
-                if start + data.len() > ramfs::MAX_FILE_SIZE {
+                let end = start.saturating_add(data.len());
+                if end > ramfs::MAX_FILE_SIZE {
                     return -errno::EFBIG;
                 }
-                if content.len() < start {
-                    content.resize(start, 0);
-                }
-                let end = start + data.len();
-                if content.len() < end {
-                    content.resize(end, 0);
+                if !agrandit(content, end) {
+                    return -errno::ENOSPC;
                 }
                 content[start..end].copy_from_slice(&data);
                 fs.touche(node); // BOUCHAUD_MTIME_STABLE_V1
@@ -1075,11 +1091,11 @@ fn ecrit_octets_interne(fd: i32, data: &[u8], verrou_tenu: bool) -> i64 {
 pub fn sys_readv(fd: i32, iov: u64, count: usize) -> i64 {
     let mut total = 0i64;
     for index in 0..count {
-        let base = match user_read_u64(iov + (index * 16) as u64) {
+        let base = match user_read_u64(iov.wrapping_add((index * 16) as u64)) {
             Some(value) => value,
             None => return -errno::EFAULT,
         };
-        let len = match user_read_u64(iov + (index * 16) as u64 + 8) {
+        let len = match user_read_u64(iov.wrapping_add((index * 16) as u64).wrapping_add(8)) {
             Some(value) => value as usize,
             None => return -errno::EFAULT,
         };
@@ -1121,8 +1137,8 @@ fn rassemble_court(iov: u64, count: usize) -> Option<Result<Vec<u8>, i64>> {
     let mut vecteurs = Vec::with_capacity(count);
     let mut total = 0usize;
     for index in 0..count {
-        let base = user_read_u64(iov + (index * 16) as u64)?;
-        let len = user_read_u64(iov + (index * 16) as u64 + 8)? as usize;
+        let base = user_read_u64(iov.wrapping_add((index * 16) as u64))?;
+        let len = user_read_u64(iov.wrapping_add((index * 16) as u64).wrapping_add(8))? as usize;
         total = total.checked_add(len)?;
         if total > crate::kernel::fd::PIPE_BUF {
             return None;
@@ -1156,11 +1172,11 @@ pub fn sys_writev(fd: i32, iov: u64, count: usize) -> i64 {
     }
     let mut total = 0i64;
     for index in 0..count {
-        let base = match user_read_u64(iov + (index * 16) as u64) {
+        let base = match user_read_u64(iov.wrapping_add((index * 16) as u64)) {
             Some(value) => value,
             None => return -errno::EFAULT,
         };
-        let len = match user_read_u64(iov + (index * 16) as u64 + 8) {
+        let len = match user_read_u64(iov.wrapping_add((index * 16) as u64).wrapping_add(8)) {
             Some(value) => value as usize,
             None => return -errno::EFAULT,
         };
@@ -1380,7 +1396,7 @@ pub fn sys_pread(fd: i32, buffer: u64, count: usize, offset: i64) -> i64 {
             if offset >= contenu.len() {
                 return 0;
             }
-            let fin = core::cmp::min(contenu.len(), offset + count);
+            let fin = core::cmp::min(contenu.len(), offset.saturating_add(count));
             if !user_write(buffer, &contenu[offset..fin]) {
                 return -errno::EFAULT;
             }
@@ -1432,8 +1448,8 @@ pub fn sys_pwrite(fd: i32, buffer: u64, count: usize, offset: i64) -> i64 {
                 let mut ecrits = 0usize;
                 while ecrits < count {
                     let n = (count - ecrits).min(TRANCHE_COPIE);
-                    let r = match user_read(buffer + ecrits as u64, n) {
-                        Some(data) => ecrit_memfd_creux(node, offset + ecrits, &data),
+                    let r = match user_read(buffer.wrapping_add(ecrits as u64), n) {
+                        Some(data) => ecrit_memfd_creux(node, offset.saturating_add(ecrits), &data),
                         None => -errno::EFAULT,
                     };
                     if r <= 0 {
@@ -1461,12 +1477,12 @@ pub fn sys_pwrite(fd: i32, buffer: u64, count: usize, offset: i64) -> i64 {
                 return sys_pwrite(fd, buffer, count, offset as i64);
             }
             let content = &mut fs.nodes[node].content;
-            if offset + data.len() > ramfs::MAX_FILE_SIZE {
+            let end = offset.saturating_add(data.len());
+            if end > ramfs::MAX_FILE_SIZE {
                 return -errno::EFBIG;
             }
-            let end = offset + data.len();
-            if content.len() < end {
-                content.resize(end, 0);
+            if !agrandit(content, end) {
+                return -errno::ENOSPC;
             }
             content[offset..end].copy_from_slice(&data);
             fs.touche(node); // BOUCHAUD_MTIME_STABLE_V1
@@ -1863,7 +1879,7 @@ pub fn sys_dup(fd: i32) -> i64 {
 
 /// `dup2`.
 pub fn sys_dup2(old: i32, new: i32) -> i64 {
-    if new < 0 {
+    if new < 0 || new as usize >= crate::kernel::fd::LIMITE_FD {
         return -errno::EBADF;
     }
 
@@ -1889,7 +1905,7 @@ pub fn sys_dup2(old: i32, new: i32) -> i64 {
 
 /// `dup3`.
 pub fn sys_dup3(old: i32, new: i32, flags: u32) -> i64 {
-    if new < 0 {
+    if new < 0 || new as usize >= crate::kernel::fd::LIMITE_FD {
         return -errno::EBADF;
     }
     if old == new {
@@ -1926,7 +1942,7 @@ pub fn sys_pipe(addr: u64, flags: u32) -> i64 {
     let read_fd = borrowed.insert(read_end);
     let write_fd = borrowed.insert(write_end);
     drop(borrowed);
-    if !user_write(addr, &read_fd.to_le_bytes()) || !user_write(addr + 4, &write_fd.to_le_bytes()) {
+    if !user_write(addr, &read_fd.to_le_bytes()) || !user_write(addr.wrapping_add(4), &write_fd.to_le_bytes()) {
         return -errno::EFAULT;
     }
     0
@@ -1960,6 +1976,12 @@ pub fn sys_fcntl(fd: i32, command: u32, arg: u64) -> i64 {
                 Some(desc) => desc.clone(),
                 None => return -errno::EBADF,
             };
+            if arg as usize >= crate::kernel::fd::LIMITE_FD {
+                return -errno::EINVAL;
+            }
+            if borrowed.plein() {
+                return -errno::EMFILE;
+            }
             desc.cloexec = command == F_DUPFD_CLOEXEC;
             borrowed.insert_at_least(desc, arg as usize) as i64
         }
@@ -3318,10 +3340,9 @@ pub fn sys_fallocate(fd: i32, mode: u32, debut: i64, longueur: i64) -> i64 {
     }
     let content = &mut fs.nodes[node].content;
     if content.len() < fin {
-        if content.try_reserve(fin - content.len()).is_err() {
+        if !agrandit(content, fin) {
             return -errno::ENOSPC;
         }
-        content.resize(fin, 0);
         fs.touche(node);
     }
     0
@@ -3919,7 +3940,7 @@ const POLLERR: u32 = 0x008;
 const POLLHUP: u32 = 0x010;
 const POLLOUT: u32 = 0x004;
 /// Borne de `nfds` pour `select` : Linux borne de meme a sa table.
-const SELECT_FD_MAX: i32 = 65_536;
+const SELECT_FD_MAX: i32 = crate::kernel::fd::LIMITE_FD as i32;
 
 /// Ce qu'un canal repond quand on lui propose des octets.
 pub enum Capacite {
@@ -4184,6 +4205,11 @@ fn plus_proche(a: Option<u64>, b: Option<u64>) -> Option<u64> {
 
 /// `poll` / `ppoll` : `struct pollfd { int fd; short events; short revents; }`.
 pub fn sys_poll(fds: u64, count: usize, timeout_ms: i32) -> i64 {
+    // Comme Linux : pas plus d'entrees que de descripteurs possibles. Sans
+    // borne, un balayage d'un million d'entrees tenait un coeur sans fin.
+    if count > crate::kernel::fd::LIMITE_FD {
+        return -errno::EINVAL;
+    }
     let deadline_ns = if timeout_ms < 0 {
         None
     } else {
@@ -4200,7 +4226,7 @@ pub fn sys_poll(fds: u64, count: usize, timeout_ms: i32) -> i64 {
         // balayage et le parking change la generation de NOTRE file.
         let mut cles = Vec::new();
         for index in 0..count {
-            if let Some(octets) = user_read(fds + (index * 8) as u64, 4) {
+            if let Some(octets) = user_read(fds.wrapping_add((index * 8) as u64), 4) {
                 cles_du_fd(i32::from_le_bytes([octets[0], octets[1], octets[2], octets[3]]), &mut cles);
             }
         }
@@ -4217,13 +4243,13 @@ pub fn sys_poll(fds: u64, count: usize, timeout_ms: i32) -> i64 {
                 task::poll_phase_set(task::POLL_BALAYAGE, task::poll_detail(etape, index, fd));
             };
             etape(task::ETAPE_LIT_FD, task::FD_INCONNU);
-            let base = fds + (index * 8) as u64;
+            let base = fds.wrapping_add((index * 8) as u64);
             let fd = match user_read(base, 4) {
                 Some(bytes) => i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
                 None => { task::poll_phase_set(task::POLL_HORS, 0); return -errno::EFAULT; }
             };
             etape(task::ETAPE_LIT_EVENTS, fd as u32);
-            let events = match user_read(base + 4, 2) {
+            let events = match user_read(base.wrapping_add(4), 2) {
                 Some(bytes) => u16::from_le_bytes([bytes[0], bytes[1]]) as u32,
                 None => { task::poll_phase_set(task::POLL_HORS, 0); return -errno::EFAULT; }
             };
@@ -4249,7 +4275,7 @@ pub fn sys_poll(fds: u64, count: usize, timeout_ms: i32) -> i64 {
                 ready += 1;
             }
             etape(task::ETAPE_REND_REVENTS, fd as u32);
-            user_write(base + 6, &(revents as u16).to_le_bytes());
+            user_write(base.wrapping_add(6), &(revents as u16).to_le_bytes());
         }
         if ready > 0 || deadline_ns.map_or(false, |d| crate::kernel::timer::monotonic_ns() >= d) {
             task::poll_phase_set(task::POLL_RETOUR, ready as u64);
@@ -4295,7 +4321,7 @@ pub fn sys_select(
     let deadline_ns = if timeout == 0 {
         None
     } else {
-        let (Some(secondes), Some(fraction)) = (user_read_u64(timeout), user_read_u64(timeout + 8)) else {
+        let (Some(secondes), Some(fraction)) = (user_read_u64(timeout), user_read_u64(timeout.wrapping_add(8))) else {
             return -errno::EFAULT;
         };
         if secondes > i64::MAX as u64 || fraction > i64::MAX as u64 {
@@ -4315,7 +4341,7 @@ pub fn sys_select(
     for (ensemble, adresse) in demandes.iter_mut().zip(adresses) {
         if adresse == 0 { continue; }
         for (mot, bits) in ensemble.iter_mut().enumerate() {
-            match user_read_u64(adresse + (mot * 8) as u64) {
+            match user_read_u64(adresse.wrapping_add((mot * 8) as u64)) {
                 Some(valeur) => *bits = valeur,
                 None => return -errno::EFAULT,
             }
@@ -4357,7 +4383,7 @@ pub fn sys_select(
             for (ensemble, adresse) in resultats.iter().zip(adresses) {
                 if adresse == 0 { continue; }
                 for (mot, bits) in ensemble.iter().enumerate() {
-                    user_write(adresse + (mot * 8) as u64, &bits.to_le_bytes());
+                    user_write(adresse.wrapping_add((mot * 8) as u64), &bits.to_le_bytes());
                 }
             }
             return ready;
@@ -4427,7 +4453,7 @@ pub fn sys_epoll_ctl(epfd: i32, operation: u32, fd: i32, event: u64) -> i64 {
     let (events, data) = if matches!(operation, EPOLL_CTL_ADD | EPOLL_CTL_MOD) {
         // `struct epoll_event` est *packed* sur x86-64 : events (4) puis
         // data (8) sans remplissage.
-        match (user_read(event, 4), user_read_u64(event + 4)) {
+        match (user_read(event, 4), user_read_u64(event.wrapping_add(4))) {
             (Some(b), Some(data)) => (u32::from_le_bytes([b[0], b[1], b[2], b[3]]), data),
             _ => return -errno::EFAULT,
         }
@@ -4521,9 +4547,9 @@ pub fn sys_epoll_wait(epfd: i32, events: u64, max: i32, timeout_ms: i32) -> i64 
             }
             let prets = list.lock().livre(v.fd, &v.identite, prets, empreinte);
             if prets != 0 {
-                let base = events + (written * 12) as u64;
+                let base = events.wrapping_add((written * 12) as u64);
                 user_write(base, &prets.to_le_bytes());
-                user_write(base + 4, &v.donnee.to_le_bytes());
+                user_write(base.wrapping_add(4), &v.donnee.to_le_bytes());
                 written += 1;
             }
         }
@@ -4725,7 +4751,7 @@ pub fn sys_timerfd_gettime(fd: i32, out: u64) -> i64 {
 /// Lit un `struct timespec` et le convertit en nanosecondes.
 fn read_timespec_ns(addr: u64) -> Option<u64> {
     let seconds = crate::kernel::abi::user_read_u64(addr)?;
-    let nanos = crate::kernel::abi::user_read_u64(addr + 8)?;
+    let nanos = crate::kernel::abi::user_read_u64(addr.wrapping_add(8))?;
     Some(seconds.saturating_mul(1_000_000_000).saturating_add(nanos))
 }
 
@@ -4735,8 +4761,8 @@ fn write_itimerspec(addr: u64, interval_ticks: u64, value_ticks: u64) {
     for (offset, ticks) in [(0u64, interval_ticks), (16, value_ticks)] {
         let seconds = ticks / per_second;
         let nanos = (ticks % per_second) * (1_000_000_000 / per_second);
-        user_write(addr + offset, &seconds.to_le_bytes());
-        user_write(addr + offset + 8, &nanos.to_le_bytes());
+        user_write(addr.wrapping_add(offset), &seconds.to_le_bytes());
+        user_write(addr.wrapping_add(offset).wrapping_add(8), &nanos.to_le_bytes());
     }
 }
 
