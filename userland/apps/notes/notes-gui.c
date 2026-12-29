@@ -481,8 +481,6 @@ static void boite(int x, int y, int l, int h, uint32_t c)
 static void mot(const struct atelier_police *p, int x, int y, const char *s, uint32_t c)
 { struct at_toile t = toile(); at_ecrit(&t, p, x, y, s, c, 0, vw); }
 
-static const uint32_t choix_sombre = 0x264f78, choix_clair = 0xadd6ff;
-
 struct entree { const char *texte, *touches; enum action action; };
 #define TRAIT { 0, 0, A_RIEN }
 #define FIN { 0, 0, A_NOUVEAU }
@@ -598,7 +596,7 @@ static void dessine_champ(struct ed_texte *e, int x, int y, int l, const char *i
         size_t de = ed_debut(e) < d ? d : ed_debut(e);
         int a = atelier_largeur_n(&p13, e->t + d, de - d), b = atelier_largeur_n(&p13, e->t + d, ed_fin(e) - d);
         if (b > l - 20) b = l - 20;
-        boite(x + 10 + a, y + 5, b - a, 20, at__claire ? choix_clair : choix_sombre);
+        boite(x + 10 + a, y + 5, b - a, 20, AT_SURLIGNE);
     }
     if (e->n) at_ecrit(&t, &p13, x + 10, y + 7, e->t + d, AT_ENCRE, 0, x + l - 8);
     else at_ecrit(&t, &p13, x + 10, y + 7, invite, AT_TENUE, 0, x + l - 8);
@@ -766,7 +764,7 @@ static void dessine_dialogue(void)
         const struct fiche *f = &fiches[fiche_haut + i];
         int fy = ly + i * 28;
         if (fiche_haut + i == fiche_choisie) at_pave(&t, x + 22, fy + 1, l - 44, 26, 5, AT_ACCENT, 90);
-        at_pave(&t, x + 32, fy + (f->dossier ? 9 : 7), f->dossier ? 14 : 11, f->dossier ? 11 : 14, 2, f->dossier ? 0xffb340 : AT_TENUE, 255);
+        at_pave(&t, x + 32, fy + (f->dossier ? 9 : 7), f->dossier ? 14 : 11, f->dossier ? 11 : 14, 2, f->dossier ? AT_ALERTE : AT_TENUE, 255);
         at_ecrit_court(&t, &p13, x + 56, fy + 6, f->nom, AT_ENCRE, 0, x + l - 30);
     }
     dessine_champ(&nom, x + 20, y + h - 46, l - 40 - 240, "Nom du fichier");
@@ -782,7 +780,7 @@ static void dessine_page(void)
 {
     struct at_toile t = toile();
     int y = page_y() + 6, h = ligne_h();
-    uint32_t choix = at__claire ? choix_clair : choix_sombre;
+    uint32_t choix = AT_SURLIGNE;
     size_t de = ed_debut(&doc), a = ed_fin(&doc), n = visibles();
     met_en_page();
     if (haut > haut_max()) haut = haut_max();

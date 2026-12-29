@@ -469,7 +469,7 @@ static void dessine_dialogue(int W, int H)
         if (m->moi) {
             int bx = x + l - large - 28;
             if (y + hp > 0 && y < H) at_pave(cg_toile(), bx, y - 8, large + 28, hp + 14, 12, AT_ACCENT, 255);
-            paragraphe(m->t.t, bx + 14, y, lp, 0xffffff, &large);
+            paragraphe(m->t.t, bx + 14, y, lp, AT_SUR_ACCENT, &large);
         } else if (m->t.n) {
             if (m->d_ou) {
                 if (y > HAUT - 20 && y < H - BAS) cg_texte(&cg_p12, x, y, m->d_ou == RELEVE ? "Mesuré à l'instant sur cet ordinateur" : "Fiche vérifiée de Bouchaud OS", AT_SUCCES, 0, W);

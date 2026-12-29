@@ -18,12 +18,13 @@
 /* L'apparence du bureau, relue a chaque dessin (`at_debut`) : les couleurs que le
  * noyau publie (`reglages::publie`), ou a defaut celles-ci. */
 #define AT__COULEURS 15
-struct at_palette { uint32_t encre, douce, tenue, contenu, lateral, champ, carte, voile, accent, danger, succes, alerte, violet, cyan, sur_accent; };
+struct at_palette { uint32_t encre, douce, tenue, contenu, lateral, champ, carte, voile, accent, danger, succes, alerte, violet, cyan, sur_accent,
+    corail, surligne; /* pas publiees : celles-ci, toujours */ };
 static struct at_palette at__palettes[2] = {
     { 0xf5f5f7, 0xb4b4ba, 0x7c7c82, 0x1e1e1f, 0x28282a, 0x39393c, 0x2a2a2c, 0xffffff,
-      0x8c7bff, 0xf2555a, 0x30d158, 0xffb340, 0xbf5af2, 0x64d2ff, 0x101014 },
+      0x8c7bff, 0xf2555a, 0x30d158, 0xffb340, 0xbf5af2, 0x64d2ff, 0x101014, 0xf08a5d, 0x264f78 },
     { 0x1d1d1f, 0x55555a, 0x8e8e93, 0xffffff, 0xf2f2f5, 0xffffff, 0xf7f7f9, 0x000000,
-      0x7a5af0, 0xe5484d, 0x248a3d, 0xb25000, 0x8944ab, 0x0071a4, 0xffffff },
+      0x7a5af0, 0xe5484d, 0x248a3d, 0xb25000, 0x8944ab, 0x0071a4, 0xffffff, 0xc2491d, 0xadd6ff },
 };
 static int at__claire;
 #define AT_(c)         (at__palettes[at__claire].c)
@@ -44,6 +45,18 @@ static int at__claire;
 #define AT_ALERTE      AT_(alerte)
 #define AT_VIOLET      AT_(violet)
 #define AT_CYAN        AT_(cyan)
+#define AT_CORAIL      AT_(corail)
+/* Fond d'un texte selectionne. */
+#define AT_SURLIGNE    AT_(surligne)
+/* La poignee d'un curseur ou d'un interrupteur, et son trait. */
+#define AT_POIGNEE     0xffffff
+#define AT_POIGNEE_TRAIT 0x000000
+/* Les couleurs que la personne peut prendre pour accent. */
+static const uint32_t at_accents[] __attribute__((unused)) = {
+    0x4b95f0, 0x7a5af0, 0xd457c8, 0xf0566a, 0xf0883e, 0xe0b020, 0x3cba6c, 0x25b5b5,
+};
+/* La palette d'une apparence, meme si ce n'est pas celle en cours. */
+#define AT_DE(sombre)  (&at__palettes[!(sombre)])
 
 #define AT_RAYON       7
 #define AT_RAYON_CARTE 11
@@ -141,6 +154,11 @@ static inline void at_carte(const struct at_toile *t, int x, int y, int l, int h
     at_contour(t, x, y, l, h, AT_RAYON_CARTE, AT_VOILE, 20);
 }
 
+/* Assombrit toute la fenetre derriere une question : le reste n'est plus
+ * cliquable. */
+static inline void at_estompe(const struct at_toile *t)
+{ at_pave(t, 0, 0, t->l, t->h, 0, 0x000000, 115); }
+
 /* Ligne choisie d'une liste. */
 static inline void at_choisie(const struct at_toile *t, int x, int y, int l, int h)
 { at_pave(t, x, y, l, h, 6, AT_ACCENT, at__claire ? 70 : 200); }
@@ -229,7 +247,7 @@ static inline void at_bouton(const struct at_toile *t, const struct atelier_poli
     int dessus = at_zone(x, y, l, h) && style != AT_INACTIF;
     uint32_t encre = style == AT_NORMAL ? AT_ENCRE : style == AT_INACTIF ? AT_TENUE : AT_SUR_ACCENT;
     if (style == AT_PRINCIPAL) at_pave(t, x, y, l, h, AT_RAYON, AT_ACCENT, 255);
-    else if (style == AT_DESTRUCTIF) { at_pave(t, x, y, l, h, AT_RAYON, AT_DANGER, dessus ? 255 : 46); encre = dessus ? 0xffffff : AT_DANGER; }
+    else if (style == AT_DESTRUCTIF) { at_pave(t, x, y, l, h, AT_RAYON, AT_DANGER, dessus ? 255 : 46); encre = dessus ? AT_SUR_ACCENT : AT_DANGER; }
     else at_pave(t, x, y, l, h, AT_RAYON, AT_VOILE, style == AT_INACTIF ? 12 : 30);
     if (dessus && style != AT_DESTRUCTIF) at_pave(t, x, y, l, h, AT_RAYON, AT_VOILE, 28);
     if (style != AT_INACTIF) at_contour(t, x, y, l, h, AT_RAYON, AT_VOILE, 24);

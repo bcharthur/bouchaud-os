@@ -150,7 +150,7 @@ static const char *libelle(const char *genre)
 static void picto(int x, int y, const char *genre)
 {
     const struct at_toile *t = cg_toile();
-    uint32_t b = 0xffffff, f = AT_ACCENT;
+    uint32_t b = AT_SUR_ACCENT, f = AT_ACCENT;
     if (!strcmp(genre, "concentrateur")) f = AT_TENUE;
     at_pave(t, x, y, 32, 32, 9, f, 255);
     if (!strcmp(genre, "clavier") || !strcmp(genre, "clavier-souris")) {
@@ -219,7 +219,7 @@ static void dessine_dialogue(int W, int H)
     char s[240], v[32];
     n_zones = 0; /* rien d'autre n'est cliquable */
     at_debut();
-    at_pave(t, 0, 0, W, H, 0, 0x000000, 120);
+    at_estompe(t);
     at_carte(t, x, y, l, 226);
     at_pave(t, x + 1, y + 1, l - 2, 224, AT_RAYON_CARTE, AT_CONTENU, 255);
     cg_texte(&cg_p16, x + 20, y + 18, "Formater cette clé ?", AT_ENCRE, 1, x + l - 20);

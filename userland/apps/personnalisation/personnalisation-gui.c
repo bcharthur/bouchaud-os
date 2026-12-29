@@ -28,7 +28,6 @@ static const char *const pages[] = { "Apparence", "Verre", "Mouvement", "Barre e
 #define BARRE_MAX 12 /* `personnalisation::Barre::MAX` */
 static struct { int kind; char nom[32]; } apps[40];
 static int n_apps;
-static const uint32_t couleurs[] = { 0x4b95f0, 0x7a5af0, 0xd457c8, 0xf0566a, 0xf0883e, 0xe0b020, 0x3cba6c, 0x25b5b5 };
 
 /* Ce que le dernier dessin a rendu cliquable. */
 enum genre { PAGE, VALEUR, BASCULE, CURSEUR, FONDS, ORIGINE, EPINGLE };
@@ -117,7 +116,7 @@ static void interrupteur(int x, int y, int oui)
     const struct at_toile *t = cg_toile();
     int dessus = at_zone(x, y, 44, 24);
     at_pave(t, x, y, 44, 24, 12, oui ? AT_ACCENT : AT_VOILE, oui ? 255 : dessus ? 70 : 50);
-    at_pave(t, oui ? x + 22 : x + 2, y + 2, 20, 20, 10, 0xffffff, 255);
+    at_pave(t, oui ? x + 22 : x + 2, y + 2, 20, 20, 10, AT_POIGNEE, 255);
 }
 
 static void bascule(int y, const char *cle)
@@ -136,8 +135,8 @@ static void curseur(int y, const char *cle, int a, int b)
     at_zone(x - 6, y + 12, l + 12, 28);
     at_pave(t, x, y + 23, l, 6, 3, AT_VOILE, 40);
     at_pave(t, x, y + 23, place + 9, 6, 3, AT_ACCENT, 255);
-    at_pave(t, x + place, y + 17, 18, 18, 9, 0xffffff, 255);
-    at_contour(t, x + place, y + 17, 18, 18, 9, 0x000000, 60);
+    at_pave(t, x + place, y + 17, 18, 18, 9, AT_POIGNEE, 255);
+    at_contour(t, x + place, y + 17, 18, 18, 9, AT_POIGNEE_TRAIT, 60);
     snprintf(s, sizeof s, "%d %%", v);
     cg_texte_droite(&cg_p13, droite, y + 18, s, AT_ENCRE, 0);
     retiens(CURSEUR, cle, x - 6, y + 12, l + 12, 28, a, b);
@@ -148,9 +147,11 @@ static void apercu(int x, int y, int sombre)
 {
     const struct at_toile *t = cg_toile();
     int l = 172, h = 104, choisi = entier("sombre") == sombre;
-    uint32_t verre = sombre ? 0x17171d : 0xf5f5f8, encre = sombre ? 0xf2f2f5 : 0x222228;
+    const struct at_palette *p = AT_DE(sombre);
+    uint32_t verre = p->contenu, encre = p->encre;
     int dessus = at_zone(x, y, l, h);
-    at_pave(t, x, y, l, h, 12, sombre ? 0x27365e : 0x7fa8e6, 255);
+    at_pave(t, x, y, l, h, 12, p->contenu, 255);
+    at_pave(t, x, y, l, h, 12, p->accent, sombre ? 90 : 130);
     at_pave(t, x + 26, y + 18, 104, 52, 6, verre, 255);
     at_pave(t, x + 34, y + 28, 56, 4, 2, encre, 170);
     at_pave(t, x + 34, y + 38, 76, 4, 2, encre, 80);
@@ -180,14 +181,14 @@ static void page_apparence(int y)
     int auto_ = !strcmp(a, "fond");
     at_bouton(t, &cg_p13, x + 16, y + 38, 200, 30, "Suivre le fond d'écran", auto_ ? AT_PRINCIPAL : AT_NORMAL);
     retiens(VALEUR, "accent", x + 16, y + 38, 200, 30, -1, 0);
-    for (int i = 0; i < N(couleurs); i++) {
+    for (int i = 0; i < N(at_accents); i++) {
         char h[8];
         int cx = x + 16 + i * 40, cy = y + 82;
-        snprintf(h, sizeof h, "%06x", couleurs[i]);
+        snprintf(h, sizeof h, "%06x", at_accents[i]);
         int dessus = at_zone(cx, cy, 30, 30), choisi = !strcmp(a, h);
         if (choisi) at_contour(t, cx - 1, cy - 1, 32, 32, 16, AT_ENCRE, 255);
-        at_pave(t, cx + (choisi ? 3 : 1), cy + (choisi ? 3 : 1), choisi ? 24 : 28, choisi ? 24 : 28, 14, couleurs[i], dessus || choisi ? 255 : 225);
-        retiens(VALEUR, "accent", cx, cy, 30, 30, (int)couleurs[i], 0);
+        at_pave(t, cx + (choisi ? 3 : 1), cy + (choisi ? 3 : 1), choisi ? 24 : 28, choisi ? 24 : 28, 14, at_accents[i], dessus || choisi ? 255 : 225);
+        retiens(VALEUR, "accent", cx, cy, 30, 30, (int)at_accents[i], 0);
     }
     y += 144;
     titre(y, "Fond d'écran");
@@ -350,7 +351,7 @@ static void clic(int x, int y)
         case VALEUR:
             if (strcmp(z->cle, "accent")) snprintf(v, sizeof v, "%d", z->a);
             else if (z->a < 0) strcpy(v, "fond");
-            else snprintf(v, sizeof v, "%06x", (unsigned)z->a & 0xffffff);
+            else snprintf(v, sizeof v, "%06x", (unsigned)z->a);
             pose(z->cle, v);
         }
         return;
