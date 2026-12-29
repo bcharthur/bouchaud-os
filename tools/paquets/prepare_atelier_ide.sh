@@ -10,7 +10,6 @@ sha=${3:-}
 version=2026.3.2
 somme_rr=6ad687d620a4
 alpine=https://dl-cdn.alpinelinux.org/alpine/v3.23
-apk=apk-tools-static-3.0.12-r0.apk
 cle=alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub
 codex=rust-v0.177.4
 somme_codex=ce7f935d57c42f85e579062da33705e99bd1f88dd174d2abd866db077e63d22c
@@ -23,6 +22,10 @@ telecharge() { [ -f "$2" ] || { curl -fsSL --proto '=https' -o "$2.partiel" "$1"
 # --- racine Alpine, chaque paquet verifie par apk contre la cle officielle
 mkdir -p cles apk
 telecharge "https://alpinelinux.org/keys/$cle" "cles/$cle"
+# Alpine ne garde que la derniere revision d'une branche : son nom se lit dans la
+# liste. La signature, elle, reste verifiee plus bas.
+apk=$(curl -fsSL --proto '=https' "$alpine/main/x86_64/" | grep -oE 'apk-tools-static-[0-9][0-9A-Za-z.-]*\.apk' | sort -uV | tail -1)
+[ -n "$apk" ] || { echo "outil apk introuvable dans $alpine/main/x86_64/" >&2; exit 1; }
 telecharge "$alpine/main/x86_64/$apk" "apk/$apk"
 [ -x apk.static ] || { tar -xzf "apk/$apk" -C apk sbin/apk.static 2>/dev/null; cp apk/sbin/apk.static .; }
 ./apk.static --keys-dir "$travail/cles" verify "apk/$apk" >/dev/null
