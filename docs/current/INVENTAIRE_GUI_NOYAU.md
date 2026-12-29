@@ -37,7 +37,7 @@ Chaque composant est décrit dans un tableau de propriétés, puis par ses primi
 |---|---|
 | Responsabilité | Éditeurs de texte |
 | Cible | Ring 3, client BOGU |
-| État | Notes : **fait** (`notes-gui`, aussi depuis la recherche et Fichiers), `notes.rs` **supprimé**. Rustpad (379 lignes) : à faire, il exécute son code par `lang/`. |
+| État | **Fait**. Notes : `notes-gui`, aussi depuis la recherche et Fichiers. Rustpad : « Exécuter le programme » (F9) dans Notes pour un fichier `.rs`, par `/bin/essai-rust`, un processus séparé. `notes.rs` et `rustpad.rs` **supprimés**. |
 
 ### `apps/file_explorer.rs`, `atelier/fichiers.rs` (1 762 lignes)
 
@@ -138,7 +138,7 @@ Chaque composant est décrit dans un tableau de propriétés, puis par ses primi
 | Propriété | Valeur |
 |---|---|
 | Responsabilité | Interpréteurs (`expr`, mini-Rust, Python, pip) |
-| Dépendances | Shell noyau, Rustpad, wasm |
+| Dépendances | Shell noyau, wasm |
 | Pourquoi dans le noyau | Le shell noyau les appelle |
 | Cible | Ring 3 |
 
@@ -153,7 +153,7 @@ Chaque étape doit retirer du code noyau, prouvée par un banc. Le chemin de ret
    - Calculatrice → `calculatrice-gui` ;
    - `calculator.rs` supprimé (−163 lignes nettes) ;
    - le bureau noyau la lance comme DOOM (`banc_calculatrice_bureau_noyau.py`).
-2. **Notes et Rustpad → un éditeur ring 3.** Il faut d'abord une bibliothèque de texte côté client, parce que la police 5×7 actuelle ne suffit pas pour éditer.
+2. **Fait :** Notes et Rustpad → un éditeur ring 3.
 3. **Journal, Insights, Système, Services → applications ring 3.** Il faut d'abord un appel natif de lecture des compteurs et des services.
 4. **Fichiers → ring 3.**
 5. **Le bureau par défaut devient `composited`.** Il faut fond, icônes, menu et barre. Le bureau noyau reste disponible par configuration (retour).

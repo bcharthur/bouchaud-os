@@ -57,12 +57,12 @@ macro_rules! tuile {
 /// Les tuiles dans leur ordre propre (INDEPENDANT de `window::ICONS`).
 /// Le bureau comme le dock doivent utiliser `pour_kind` / `pour_app`, jamais
 /// le rang d'une icone de bureau : l'index 8 est Moniteur, 11 est DOOM.
-const SOURCES: [[&[u8]; 6]; 22] = [
+const SOURCES: [[&[u8]; 6]; 21] = [
     tuile!("navigateur"),
     tuile!("calculatrice"),
     tuile!("terminal"),
     tuile!("fichiers"),
-    tuile!("edition"),
+    tuile!("connexions"),
     tuile!("services"),
     tuile!("notes"),
     tuile!("insights"),
@@ -79,7 +79,6 @@ const SOURCES: [[&[u8]; 6]; 22] = [
     tuile!("assistant"),
     tuile!("energie"),
     tuile!("stockage"),
-    tuile!("connexions"),
 ];
 
 pub const NOMBRE: usize = SOURCES.len();
@@ -118,7 +117,7 @@ const PERMISSIONS: usize = 17;
 const ASSISTANT: usize = 18;
 const ENERGIE: usize = 19;
 const STOCKAGE: usize = 20;
-const CONNEXIONS: usize = 21;
+const CONNEXIONS: usize = 4;
 /// Indice de la tuile du lanceur d'applications (cellule du Dock).
 pub const LANCEUR: usize = 12;
 
@@ -224,7 +223,6 @@ pub fn pour_kind(kind: usize) -> Option<usize> {
         4 => Some(1), // Calculatrice
         0 => Some(2), // Terminal
         1 => Some(3), // Fichiers
-        5 => Some(4), // Rustpad
         crate::gui::window::KIND_SERVICES => Some(5),
         crate::gui::window::KIND_NOTES => Some(6),
         crate::gui::window::KIND_OSI => Some(RESEAU),
@@ -277,7 +275,6 @@ pub fn pour_app(app: &crate::gui::window::App) -> Option<usize> {
         App::Navigateur { .. } => 0,
         App::Doom { .. } => 11,
         App::Terminal { .. } => 2,
-        App::Rustpad { .. } => 4,
         App::Services => 5,
         App::Insights => 7,
     })

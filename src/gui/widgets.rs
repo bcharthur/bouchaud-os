@@ -448,7 +448,6 @@ pub(crate) fn application_active(wins: &[Win]) -> &'static str {
         return window::EPINGLES[e].0;
     }
     match &w.app {
-        App::Rustpad { .. } => "Rustpad",
         App::Insights => "Insights",
         App::Doom { .. } => "DOOM",
         _ => "Application",

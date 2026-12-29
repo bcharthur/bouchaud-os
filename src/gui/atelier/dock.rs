@@ -19,7 +19,7 @@
 //!   * les applications EPINGLEES, lancables meme fermees (un point sous
 //!     l'icone dit qu'une fenetre est ouverte) ;
 //!   * apres un separateur, une cellule par fenetre ouverte d'une application
-//!     non epinglee (Rustpad, DOOM, un client ring 3 quelconque).
+//!     non epinglee (DOOM, un client ring 3 quelconque).
 //! Ce module ne connait que des NOMBRES : quelles applications sont epinglees
 //! et quelles fenetres sont « autres » est decide par `window` et `widgets`.
 //!

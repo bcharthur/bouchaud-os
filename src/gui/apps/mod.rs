@@ -6,7 +6,6 @@
 //! Le navigateur ne figure plus ici : il vit en ring 3, dans
 //! `tools/userland/navigateur/`, et s'affiche par Qt sur `/dev/fb0`.
 
-pub mod rustpad;
 pub(crate) mod releve;
 pub mod insights;
 pub mod services;
@@ -54,7 +53,6 @@ pub(crate) fn key_to_app(w: &mut Win, k: Key, evenement: &crate::gui::event::Key
 
     let close = match &mut w.app {
         App::Terminal(t) => t.touche(k, evenement),
-        App::Rustpad { state } => rustpad::on_key(state, k),
 
         _ => false,
     };
@@ -86,7 +84,6 @@ pub(crate) fn app_click(w: &mut Win, mx: i32, my: i32, _home: usize) {
     let (l, h) = (w.w - 6, w.h - TITLE_H - 4);
     match &mut w.app {
         App::Services => services::click(x, y),
-        App::Rustpad { state } => rustpad::clic(state, x, y),
         App::Terminal(t) => t.clic(x, y, l, h),
         _ => {}
     }
@@ -107,7 +104,6 @@ pub(crate) fn wheel_to_app(w: &mut Win, _mx: i32, _my: i32, delta: i32) {
     if delta == 0 { return; }
     match &mut w.app {
         App::Terminal(t) => t.molette(delta),
-        App::Rustpad { state } => rustpad::on_wheel(state, delta),
         _ => {}
     }
 }
@@ -146,7 +142,6 @@ pub(crate) fn draw_app(w: &Win) {
         App::Terminal(t) => t.dessine(bx, by, bw, bh),
         App::Services                       => services::draw(bx, by, bw, bh),
         App::Insights                       => insights::draw(bx, by, bw, bh),
-        App::Rustpad { state }              => rustpad::draw(state, bx, by, bw, bh),
         // Le contenu d'un client ring 3 n'est pas dessine : il est *compose*.
         // Les pixels existent deja, dans la surface partagee.
         App::Navigateur { client }          => crate::gui::widgets::compose_client(w, client),

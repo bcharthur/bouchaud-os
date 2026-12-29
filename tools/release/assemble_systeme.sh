@@ -81,6 +81,9 @@ musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/calculatr
 # BOUCHAUD_NOTES_RING3_V1 : Bouchaud Notes est elle aussi une application ring 3.
 musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/notes-gui" \
   userland/apps/notes/notes-gui.c
+# BOUCHAUD_ESSAI_RUST_V1 : « Executer le programme » de Notes, dans son processus.
+rustc --edition 2021 --target x86_64-unknown-linux-musl -C opt-level=2 -C panic=abort -C strip=symbols \
+  -o "$SORTIE/bin/essai-rust" userland/apps/essai-rust/essai.rs
 # Logiciels non natifs : la fenetre Logiciels, le pont X11 (xbridge) et l'installeur
 # (bopkg). bopkg a besoin d'une libz.a musl : BOUCHAUD_LIBZ_A, sinon il est omis et
 # la fenetre Logiciels ne pourra pas telecharger.
