@@ -25,12 +25,16 @@ from banc_bureau_ring3_entrees import FATAL  # noqa: E402
 
 # Le clavier du systeme est francais ; `sendkey` nomme les touches americaines.
 TOUCHES = {"a": "q", "q": "a", "z": "w", "w": "z", "m": "semicolon", " ": "spc", "/": "shift-dot", ".": "shift-comma",
-           "?": "shift-m", ",": "m", "'": "4", "-": "6", "é": "2", "è": "7", "à": "0", "!": "slash", "\n": "ret"}
+           "?": "shift-m", ",": "m", "'": "4", "-": "6", "é": "2", "è": "7", "à": "0", "!": "slash", "\n": "ret",
+           ";": "comma", "|": "alt_r-6", '"': "3"}
 TOUCHES |= {str(n): f"shift-{n}" for n in range(10)}
 PROGRAMME = r"""
 #include <stdio.h>
 #include <unistd.h>
-int main(int n, char **v) { for (int i = 1; i <= 3; i++) { printf("ligne %d %s\n", i, n > 1 ? v[1] : ""); fflush(stdout); sleep(1); } return 3; }
+int main(int n, char **v) {
+  if (n == 1) { char l[256]; while (fgets(l, sizeof l, stdin)) printf("lu %s", l); return 0; }
+  for (int i = 1; i <= 3; i++) { printf("ligne %d %s\n", i, n > 1 ? v[1] : ""); fflush(stdout); sleep(1); }
+  return 3; }
 """
 
 
@@ -129,6 +133,19 @@ class Banc(BancAssistant):
         self.exige(self.attend(r"BOUCHAUD_COMMANDE_FIN nom=parle reussi=0 ms=(\d+)", 5, depuis) is not None, "Échap interrompt")
         self.touche("esc")
         self.commande("pwd", "pwd", 1)
+        # Un programme au milieu d'une ligne : enchaine, entre des tubes, interrompu.
+        self.commande("parle un ; pwd", "parle", 1, "08b-enchaine")
+        self.commande("pwd ; parle deux", "pwd", 0)
+        self.commande('parle "a;b" | grep "3 a;b"', "parle", 1)
+        self.commande("echo bonjour | parle | grep \"lu bonjour\"", "echo", 1, "08c-tubes")
+        depuis = self.taille()
+        self.tape("parle long ; mkdir /tmp/trop\n")
+        time.sleep(1)
+        self.touche("esc")
+        self.exige(self.attend(r"BOUCHAUD_COMMANDE_FIN nom=parle reussi=0", 3, depuis) is not None, "Échap interrompt le programme d'une ligne")
+        # La suite de la ligne n'a pas eu lieu : le dossier n'existe pas encore.
+        self.commande("mkdir /tmp/trop", "mkdir", 1)
+        self.commande("mkdir /tmp/trop", "mkdir", 0, "08d-interrompu")
         # Une commande lente sur son fil : le bureau continue de composer.
         self.commande("ping 10.0.2.2", "ping", 1, "09-ping")
         self.commande("help chown", "help", 1, "10-help")

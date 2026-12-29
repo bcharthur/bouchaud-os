@@ -1,7 +1,7 @@
 //! Le decoupage d'une ligne, pur (`tools/shell/test_mots.rs`) : operateurs,
 //! developpement des variables, mots.
 
-use alloc::string::String;
+use alloc::{string::String, vec::Vec};
 
 fn blanc(b: u8) -> bool { matches!(b, b' ' | b'\t' | b'\r' | b'\n') }
 
@@ -37,6 +37,33 @@ pub fn tokenize<'a>(line: &'a str, out: &mut [&'a str; 12]) -> usize {
         i = passe_les_blancs(line, fin);
     }
     count
+}
+
+/// Tous les mots : les arguments d'un programme n'ont pas de limite de nombre.
+pub fn mots(line: &str) -> Vec<&str> {
+    let (mut i, mut v) = (passe_les_blancs(line, 0), Vec::new());
+    while i < line.len() {
+        let (m, fin) = mot(line, i);
+        v.push(m);
+        i = passe_les_blancs(line, fin);
+    }
+    v
+}
+
+/// Le texte de `echo` : le reste apres `n` mots, sans les guillemets qui entourent
+/// un mot. Les espaces entre les mots restent tels quels.
+pub fn texte(line: &str, n: usize) -> String {
+    let reste = remainder_after_tokens(line, n);
+    let (mut s, mut i) = (String::with_capacity(reste.len()), 0);
+    while i < reste.len() {
+        let debut = passe_les_blancs(reste, i);
+        s.push_str(&reste[i..debut]);
+        if debut >= reste.len() { break; }
+        let (m, fin) = mot(reste, debut);
+        s.push_str(m);
+        i = fin;
+    }
+    s
 }
 
 /// Le reste de la ligne apres `n` mots (pour `echo`, `write`, ...).

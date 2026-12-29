@@ -30,6 +30,24 @@ fn le_reste_ne_change_pas() {
     assert_eq!(remainder_after_tokens("echo", 3), "");
 }
 
+#[test]
+fn echo_perd_ses_guillemets_et_garde_ses_espaces() {
+    assert_eq!(texte("echo \"T1 a; reboot\"", 1), "T1 a; reboot");
+    assert_eq!(texte("echo '{\"a\": 1}'", 1), "{\"a\": 1}");
+    assert_eq!(texte("echo l'heure  c'est  \"a  b\" fin ", 1), "l'heure  c'est  a  b fin");
+    assert_eq!(texte("echo 'jamais ferme", 1), "'jamais ferme");
+    assert_eq!(texte("echo", 1), "");
+    assert_eq!(texte("echo ''", 1), "");
+}
+
+#[test]
+fn un_programme_recoit_tous_ses_arguments() {
+    let ligne = format!("p {}", (0..40).map(|i| i.to_string()).collect::<Vec<_>>().join(" "));
+    assert_eq!(mots(&ligne).len(), 41);
+    assert_eq!(mots("python3 -c 'print(1)'"), ["python3", "-c", "print(1)"]);
+    assert!(mots("  ").is_empty());
+}
+
 fn coupe(l: &str) -> Vec<&str> {
     let (mut v, mut d) = (Vec::new(), 0);
     while let Some(p) = hors_guillemets(l, d, |b| b == b';' || b == b'|') { v.push(&l[d..p]); d = p + 1; }
