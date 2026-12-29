@@ -1053,7 +1053,7 @@ impl crate::fs::vfs::SystemeFichiers<FdKind> for ProcFs {
             // par le gestionnaire de fenetres, pour le Gestionnaire de taches.
             // L'apparence du bureau, pour les applications (`composants.h`).
             "bouchaud/apparence" => crate::gui::atelier::reglages::publie(),
-            "bouchaud/personnalisation" => crate::gui::atelier::reglages::personnalisation().into_bytes(),
+            "bouchaud/personnalisation" => crate::gui::atelier::reglages::personnalisation_publiee(),
             "bouchaud/fenetres" => crate::gui::fenetres_publiees::instantane(),
             "self/maps" | "self/smaps" => carte_memoire(),
             // BOUCHAUD_VFS_MONTAGES_V1 : servis VIVANTS. L'instantane RAMFS

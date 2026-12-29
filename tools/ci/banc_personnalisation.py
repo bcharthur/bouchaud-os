@@ -137,16 +137,21 @@ class Banc(BancUtilisable):
         self.tire("loupe", 0.0, "loupe=0")
         time.sleep(0.8)
         self.capture("08-barre")
+        self.page(4)
+        self.choisit("barre", 11, "barre=6,0,1,9,4,3,7,16,8,11")
+        self.choisit("barre", 0, "barre=6,1,9,4,3,7,16,8,11")
+        time.sleep(0.8)
+        self.capture("09-applications")
         self.exige(self.attend(r"BOUCHAUD_PERSONNALISATION gardee=1", 5) is not None, "les choix sont ecrits")
         time.sleep(3)
         self.exige(not FATAL.search(self.texte()), "aucune panique noyau")
 
     def rejoue(self):
         """Apres redemarrage."""
-        self.exige(self.attend(r"BOUCHAUD_PERSONNALISATION relue lignes=16", self.o.attente_boot) is not None, "les seize choix sont relus")
+        self.exige(self.attend(r"BOUCHAUD_PERSONNALISATION relue lignes=17", self.o.attente_boot) is not None, "les dix-sept choix sont relus")
         if not self.ouverte():
             return
-        self.capture("09-redemarre")
+        self.capture("10-redemarre")
         self.page(1)
         depuis = self.taille()
         _, _, x, y, l, h = self.zone("origine")
@@ -154,7 +159,7 @@ class Banc(BancUtilisable):
             self.clique(self.ox + x + l // 2, self.oy + y + h // 2)
         self.accepte("origine=1", depuis)
         time.sleep(1.5)
-        self.capture("10-remis")
+        self.capture("11-remis")
         self.exige(not FATAL.search(self.texte()), "aucune panique noyau")
 
     def bilan(self) -> int:
