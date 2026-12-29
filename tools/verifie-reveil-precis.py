@@ -27,7 +27,11 @@ Regles :
      n'attend plus le tic), l'echeance dans la marge (armee exactement), la
      politique desactivee et l'arrondi superieur du compte ;
   5. l'A/B a des criteres declares (`analyse_ab_reveil_precis.py`) : quorum
-     de 4 tours, ordre AB/BA, armements nuls sous `off`.
+     de 4 tours, ordre AB/BA, armements nuls sous `off` ;
+  6. `wait_for_interrupt` ne sert qu'a un AP qui attend l'ordonnanceur
+     (BOUCHAUD_REESSAI_DORT_V1). Une fois des taches elues, son `hlt` nu se
+     declare au repos sans relever un minuteur dont le tir s'est perdu : le
+     fil installe y reste pour toujours.
 
 Fail-closed ; tests negatifs par mutation.
 """
@@ -36,6 +40,7 @@ from pathlib import Path
 
 RACINE = Path(__file__).resolve().parents[1]
 FICHIERS = {
+    "courant": RACINE / "src/kernel/process/thread/courant.rs",
     "creation": RACINE / "src/kernel/process/thread/creation.rs",
     "replanif": RACINE / "src/arch/x86_64/idt/reschedule.rs",
     "sommeil": RACINE / "src/kernel/process/thread/sommeil.rs",
@@ -180,6 +185,15 @@ def verifie(t: dict, sources_src: str) -> list:
             fautes.append(f"analyse A/B : critere retire ({jalon}).")
     if 'AB_SORTIE=$PWD/ab-reveil-precis-kvm-smp1 BO_QEMU_KVM=1 tools/ci/run_ab_reveil_precis.sh target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin 4 1' not in t["flux"]:
         fautes.append("CI : l'A/B KVM n'est plus mesure dans os-primitives.")
+    nus = [l for l in sources_src.splitlines()
+           if "wait_for_interrupt()" in l and not l.lstrip().startswith("//")]
+    attente_ap = ("    while !SCHEDULER_ENABLED.load(Ordering::Acquire) {\n"
+                  "        crate::arch::x86_64::cpu::wait_for_interrupt();\n    }")
+    # La definition, et l'attente de l'AP.
+    if len(nus) != 2 or attente_ap not in t["smp"]:
+        fautes.append("`wait_for_interrupt` sert ailleurs qu'a l'attente de l'ordonnanceur par un AP.")
+    if "        sleep_ticks_noyau(1);" not in corps(t["courant"], "pub fn fault_retry_yield("):
+        fautes.append("un reessai de faute sans autre tache ne dort plus avec une echeance.")
     return fautes
 
 
@@ -219,6 +233,7 @@ def negatifs(t: dict, src: str) -> list:
         ("materiel nu actif par defaut", "smp", MATERIEL_OFF, MATERIEL_OFF.replace("false", "true")),
         ("materiel nu sans autorisation", "smp", MATERIEL_EXIGE,
          "    let maintenant = crate::kernel::timer::monotonic_ns();\n    let decision = crate::kernel::reveil_precis::decide_motif("),
+        ("reessai de faute endormi sans echeance", "courant", "        sleep_ticks_noyau(1);", "        cpu::wait_for_interrupt();"),
         ("echeance due de nouveau refusee", "pur", DUE_ARMEE, "return Err(Refus::CibleInconnue)"),
         ("armement sorti du hlt", "idle", "    smp::arme_reveil_precis_avant_hlt();\n", ""),
         ("retrait oublie", "idle", "    smp::retire_reveil_precis_apres_hlt();\n", ""),
