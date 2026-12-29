@@ -75,8 +75,14 @@ const HS_CLIENT_HELLO: u8 = 1;
 const HS_SERVER_HELLO: u8 = 2;
 const HS_ENCRYPTED_EXTENSIONS: u8 = 8;
 const HS_CERTIFICATE: u8 = 11;
+const HS_CERTIFICATE_REQUEST: u8 = 13;
 const HS_CERTIFICATE_VERIFY: u8 = 15;
 const HS_FINISHED: u8 = 20;
+
+/// Taille d'un message de handshake et nombre de certificats acceptes : bien
+/// au-dela des chaines reelles, et rien qu'un serveur puisse faire enfler.
+const MESSAGE_MAX: usize = 128 * 1024;
+const CERTIFICATS_MAX: usize = 10;
 
 /// Groupe d'echange de cles ECDHE supporte pour le `key_share` TLS 1.3.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -133,7 +139,9 @@ impl KeyPair {
                 if peer.len() != 32 { return None; }
                 let mut p = [0u8; 32];
                 p.copy_from_slice(peer);
-                Some(x25519::x25519(&self.private, &p).to_vec())
+                let secret = x25519::x25519(&self.private, &p);
+                // RFC 8446 7.4.2 : un point d'ordre faible donne un secret nul.
+                (secret != [0u8; 32]).then(|| secret.to_vec())
             }
             KxGroup::Secp256r1 => p256::ecdh(&self.private, peer).map(|x| x.to_vec()),
         }
@@ -605,6 +613,11 @@ pub fn connect<T: Transport>(mut conn: T, hostname: &str, plateforme: &Plateform
     let mut leaf: Option<x509::Certificate> = None;
     let mut th_through_cert: Option<Vec<u8>> = None;
     let mut alpn = String::new();
+    // BOUCHAUD_TLS_SERVEUR_PROUVE_V1 : le dernier message accepte. Un
+    // certificat est public ; seul CertificateVerify prouve que le serveur en
+    // a la cle. Finished n'est donc recu qu'apres lui, et chaque message une
+    // seule fois, dans l'ordre de la RFC 8446 (figure 1).
+    let mut precedent = 0u8;
 
     let feed = |conn: &mut T, hs_buf: &mut Vec<u8>, s_hs: &mut DirKeys| -> Result<(), &'static str> {
         loop {
@@ -636,6 +649,9 @@ pub fn connect<T: Transport>(mut conn: T, hostname: &str, plateforme: &Plateform
             feed(&mut conn, &mut hs_buf, &mut s_hs)?;
         }
         let mlen = ((hs_buf[1] as usize) << 16) | ((hs_buf[2] as usize) << 8) | hs_buf[3] as usize;
+        if mlen > MESSAGE_MAX {
+            return Err("message de handshake demesure");
+        }
         while hs_buf.len() < 4 + mlen {
             feed(&mut conn, &mut hs_buf, &mut s_hs)?;
         }
@@ -643,6 +659,16 @@ pub fn connect<T: Transport>(mut conn: T, hostname: &str, plateforme: &Plateform
         let full: Vec<u8> = hs_buf[..4 + mlen].to_vec();
         let body: Vec<u8> = hs_buf[4..4 + mlen].to_vec();
         hs_buf.drain(..4 + mlen);
+
+        if !matches!((precedent, msg_type),
+            (0, HS_ENCRYPTED_EXTENSIONS)
+            | (HS_ENCRYPTED_EXTENSIONS, HS_CERTIFICATE_REQUEST | HS_CERTIFICATE)
+            | (HS_CERTIFICATE_REQUEST, HS_CERTIFICATE)
+            | (HS_CERTIFICATE, HS_CERTIFICATE_VERIFY)
+            | (HS_CERTIFICATE_VERIFY, HS_FINISHED)) {
+            return Err("message serveur hors sequence");
+        }
+        precedent = msg_type;
 
         match msg_type {
             HS_ENCRYPTED_EXTENSIONS => {
@@ -739,7 +765,7 @@ fn parse_certificate_msg(body: &[u8], out: &mut Vec<Vec<u8>>) {
     let list_len = ((body[p] as usize) << 16) | ((body[p + 1] as usize) << 8) | body[p + 2] as usize;
     p += 3;
     let end = (p + list_len).min(body.len());
-    while p + 3 <= end {
+    while p + 3 <= end && out.len() < CERTIFICATS_MAX {
         let clen = ((body[p] as usize) << 16) | ((body[p + 1] as usize) << 8) | body[p + 2] as usize;
         p += 3;
         if p + clen > end { break; }
