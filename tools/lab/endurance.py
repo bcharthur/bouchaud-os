@@ -5,7 +5,8 @@
 
 N'ouvre rien et n'ecrit rien sur la machine : les applications sont deja a
 l'ecran. Un releve BRDP par minute, 512 Kio de journal serie toutes les cinq
-minutes. Les criteres sont dans `juge`, fixes avant l'essai.
+minutes, les compteurs cumules du rendu une fois par heure (rien ne leur echappe
+entre deux journaux). Les criteres sont dans `juge`, fixes avant l'essai.
 """
 import argparse
 import json
@@ -22,7 +23,8 @@ TROU_MAX_S = 600          # au-dela, personne n'a vu ce qui s'est passe
 CADENCE_MIN = 50          # images/s du bureau, mediane d'un journal
 CROISSANCE_MAX = 256 << 20  # memoire entre la 1re heure stabilisee et la fin
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
-PANNES_GPU = re.compile(r"AMDGPU[^\n]*(perdu|reinitialis|expire|faute)|GFX_(PERDU|BLOQUE)", re.I)
+# Les lignes de `src/drivers/gpu/amd/clients.rs`.
+PANNES_GPU = re.compile(r"BOUCHAUD_AMD_RENDU (bloque|relance|faute|morceau_perdu)")
 
 
 def lit_journal(serie: str) -> dict:
@@ -41,8 +43,9 @@ def lit_journal(serie: str) -> dict:
     }
 
 
-def juge(releves: list[dict], journaux: list[dict], programmes: list[str], duree_s: float) -> dict:
+def juge(releves: list[dict], journaux: list[dict], rendus: list[dict], programmes: list[str], duree_s: float) -> dict:
     """PURE. `releves` : {t, status, update}. `journaux` : lit_journal + t.
+    `rendus` : {t, travaux, fautes, generation} de `gpu gfx`.
     Une donnee absente est un echec : un silence n'est pas une preuve."""
     vus = [r for r in releves if r.get("status") and r.get("update")]
     if len(vus) < 2 or len(journaux) < 2:
@@ -74,7 +77,11 @@ def juge(releves: list[dict], journaux: list[dict], programmes: list[str], duree
         "horloge_noyau": noyau >= 0.99 * couvert,
         "jamais_perdu_de_vue": trou <= TROU_MAX_S,
         "sans_panique": not any(j["panique"] for j in journaux),
-        "sans_panne_gpu": not any(j["pannes_gpu"] for j in journaux),
+        "sans_panne_gpu": not any(j["pannes_gpu"] for j in journaux) and len(rendus) >= 2
+            and all(r[c] is not None and r[c] == rendus[0][c] for r in rendus for c in ("fautes", "generation"))
+            and rendus[-1]["t"] >= z["t"] - 3600 - TROU_MAX_S,
+        "rendu_au_travail": len(rendus) >= 2 and None not in [r["travaux"] for r in rendus]
+            and all(x["travaux"] < y["travaux"] for x, y in zip(rendus, rendus[1:])),
         "bureau_fluide": None not in cadences and min(cadences) >= CADENCE_MIN,
         "fond_anime": None not in fonds and all(x < y for x, y in zip(fonds, fonds[1:])),
         "memoire_stable": croissance is not None and croissance <= CROISSANCE_MAX,
@@ -102,6 +109,17 @@ def journal_serie(fichier: Path) -> str:
     return fichier.read_text(errors="replace")
 
 
+def lit_rendu() -> dict:
+    """Etape 0 : lecture seule."""
+    lab = bplab.brdp()
+    try:
+        with bplab.client_brdp(30.0) as client:
+            return client.commande("gpu-gfx", etape=0)
+    except (lab.ErreurLab, OSError, bplab.CibleIntrouvable) as e:
+        print("RENDU_ABSENT", str(e)[:120], flush=True)
+        return {}
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--heures", type=float, default=24.0)
@@ -110,7 +128,7 @@ def main() -> int:
     a = p.parse_args()
     (a.sortie / "serie").mkdir(parents=True)
     duree = a.heures * 3600
-    releves, journaux, debut, prochain, perdu = [], [], time.time(), 0.0, 0
+    releves, journaux, rendus, debut, prochain, perdu = [], [], [], time.time(), 0.0, 0
     build = None
     # Un releve de plus que la duree : la couverture se mesure entre releves.
     while time.time() - debut < duree + 120:
@@ -126,7 +144,14 @@ def main() -> int:
             if serie:
                 journaux.append({"t": t, **lit_journal(serie)})
                 prochain = t + 300
-        v = juge(releves, journaux, a.programme, duree)
+        if vu and (not rendus or t - rendus[-1]["t"] >= 3600 or t - debut >= duree):
+            gfx = lit_rendu()
+            if gfx:
+                rendu = gfx.get("rendu") or {}
+                rendus.append({"t": t, **{c: rendu.get(c) for c in ("travaux", "fautes", "generation")}})
+                with (a.sortie / "rendus.jsonl").open("a") as f:
+                    f.write(json.dumps({"t": t, **gfx}) + "\n")
+        v = juge(releves, journaux, rendus, a.programme, duree)
         bplab.ecrit_json(a.sortie / "rapport.json", {"build": build, "niveau": "PHYSICAL", "programmes": a.programme, **v})
         # Une machine muette depuis une heure ne reviendra pas seule.
         perdu = 0 if vu else perdu + 1
