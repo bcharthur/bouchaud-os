@@ -3,7 +3,7 @@
 //! Position et boutons passent tels quels. La molette, non : le pilote rend le
 //! quatrieme octet du paquet IntelliMouse, qui compte a l'envers du protocole
 //! GUI. La conversion est faite ici, une fois, a la frontiere — plutot que dans
-//! chacun des consommateurs (navigateur, explorateur de fichiers, Rustpad), ou
+//! chacun des consommateurs (navigateur, explorateur de fichiers), ou
 //! il aurait suffi d'en oublier un.
 //!
 //! `kernel::input` ne passe pas par ce module : il publie de l'evdev, dont la

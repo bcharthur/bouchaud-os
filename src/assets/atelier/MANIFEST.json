@@ -573,54 +573,6 @@
       "alpha": true,
       "licence": "icones-bouchaud"
     },
-    "src/assets/atelier/apps/edition-18.png": {
-      "sha256": "0964ee263b49e460234633113eff36730670e9d65e4113cd575e04150a3a27f0",
-      "octets": 685,
-      "largeur": 18,
-      "hauteur": 18,
-      "alpha": true,
-      "licence": "icones-bouchaud"
-    },
-    "src/assets/atelier/apps/edition-48.png": {
-      "sha256": "15e748d2ee94b60f5f8b1ec38e406242a804a9877ad22920fb672286f3918453",
-      "octets": 2341,
-      "largeur": 48,
-      "hauteur": 48,
-      "alpha": true,
-      "licence": "icones-bouchaud"
-    },
-    "src/assets/atelier/apps/edition-56.png": {
-      "sha256": "0868fa0ad0dd8612ebbde730f5cfb9e4e714dada2a56c648176654beb1be254a",
-      "octets": 2722,
-      "largeur": 56,
-      "hauteur": 56,
-      "alpha": true,
-      "licence": "icones-bouchaud"
-    },
-    "src/assets/atelier/apps/edition-64.png": {
-      "sha256": "2d3b65aba8c3cafd8ea387530ff404bbedd473433164ba74f14937f733c754fe",
-      "octets": 3142,
-      "largeur": 64,
-      "hauteur": 64,
-      "alpha": true,
-      "licence": "icones-bouchaud"
-    },
-    "src/assets/atelier/apps/edition-72.png": {
-      "sha256": "fc2b38b37cfa56ac6d486c75d951222906beb8645347db41c7f1c6f93ea97e00",
-      "octets": 3730,
-      "largeur": 72,
-      "hauteur": 72,
-      "alpha": true,
-      "licence": "icones-bouchaud"
-    },
-    "src/assets/atelier/apps/edition-104.png": {
-      "sha256": "3f93a29eda0be9f94b7fe96030239e234e7194b57c6ae9ca02fab85eba62c2e1",
-      "octets": 5558,
-      "largeur": 104,
-      "hauteur": 104,
-      "alpha": true,
-      "licence": "icones-bouchaud"
-    },
     "src/assets/atelier/apps/notes-18.png": {
       "sha256": "6c0dc7246158b2c4dddfe8972583b986e94d6c80efa1c698f248b1eba1e08a0d",
       "octets": 516,

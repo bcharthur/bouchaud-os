@@ -12,7 +12,6 @@ ROOT = Path(__file__).resolve().parents[1]
 interfaces = [
     "src/gui/apps/file_explorer.rs",
     "src/gui/apps/insights.rs",
-    "src/gui/apps/rustpad.rs",
     "src/gui/apps/services.rs",
     "src/gui/apps/terminal.rs",
     "src/gui/power_screen.rs",

@@ -42,8 +42,8 @@ macro_rules! tuiles {
     };
 }
 
-fn tuiles() -> [(&'static str, usize, &'static [u8]); 84] {
-    tuiles!("navigateur", "calculatrice", "terminal", "fichiers", "edition", "services",
+fn tuiles() -> [(&'static str, usize, &'static [u8]); 78] {
+    tuiles!("navigateur", "calculatrice", "terminal", "fichiers", "services",
         "notes", "insights", "moniteur", "journal", "taches", "doom", "lanceur", "logiciels")
 }
 

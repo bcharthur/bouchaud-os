@@ -168,11 +168,11 @@ pub(crate) const NAV_HAUTEUR: i32 = 604;
 ///
 /// Le `kind` est explicite et non deduit de la position : retirer une entree ne
 /// doit pas decaler silencieusement les autres vers la mauvaise application.
-pub(crate) const MENU: [(&str, usize); 24] = [
+pub(crate) const MENU: [(&str, usize); 23] = [
     (TITRE_NAVIGATEUR, KIND_NAVIGATEUR), ("DOOM", KIND_DOOM),
     (TITRE_COMMANDE, 0), ("Fichiers", 1), ("Moniteur", KIND_MONITEUR), ("Tâches", KIND_TACHES),
     ("Réglages", KIND_SERVICES),
-    ("Calculatrice", 4), ("Rustpad", 5), ("Journal", KIND_JOURNAL),
+    ("Calculatrice", 4), ("Journal", KIND_JOURNAL),
     ("Notes", KIND_NOTES), ("Insights", KIND_INSIGHTS), ("Logiciels", KIND_LOGICIELS),
     ("Tableau OSI", KIND_OSI), ("Périphériques USB", KIND_USB),
     ("Fonds d'écran", KIND_FONDS), ("Permissions", KIND_PERMISSIONS),
@@ -200,16 +200,16 @@ pub(crate) const KIND_REDEMARRER: usize = usize::MAX - 1;
 pub(crate) const KIND_ETEINDRE: usize = usize::MAX - 2;
 
 /// Icones du bureau : (libelle, kind). Cliquables pour lancer l'application.
-pub(crate) const ICONS: [(&str, usize); 9] = [
+pub(crate) const ICONS: [(&str, usize); 8] = [
     (TITRE_NAVIGATEUR, KIND_NAVIGATEUR),
-    ("Calculatrice", 4), (TITRE_COMMANDE, 0), ("Fichiers", 1), ("Rustpad", 5), ("Réglages", KIND_SERVICES),
+    ("Calculatrice", 4), (TITRE_COMMANDE, 0), ("Fichiers", 1), ("Réglages", KIND_SERVICES),
     ("Notes", KIND_NOTES), ("Insights", KIND_INSIGHTS), ("DOOM", KIND_DOOM),
 ];
 
 /// Positions des icones de bureau (x, y). Modifiables par drag-and-drop.
-pub(crate) static mut ICON_POSITIONS: [(i32, i32); 9] = [
+pub(crate) static mut ICON_POSITIONS: [(i32, i32); 8] = [
     (16, 42), (16, 132), (16, 222), (16, 312), (16, 402), (106, 42),
-    (106, 132), (106, 222), (196, 42),
+    (106, 132), (106, 222),
 ];
 
 /// Etat applicatif porte par une fenetre.
@@ -247,7 +247,6 @@ pub(crate) enum App {
     /// `selected` est un noeud du RAMFS, pas un rang de la liste.
     Files { cur: usize, scroll: i32, selected: Option<usize>, history: crate::gui::apps::file_explorer::History,
         ui: crate::gui::apps::file_explorer::Ui },
-    Rustpad { state: crate::gui::apps::rustpad::RustpadState },
     Insights,
     /// Fenetre d'un client ring 3 : le contenu vient de sa surface partagee.
     Navigateur { client: alloc::boxed::Box<crate::gui::client::Client> },
@@ -705,9 +704,6 @@ pub(crate) fn make_app(kind: usize, home: usize, spawn_n: &mut i32) -> Win {
                 },
                 scroll: 0, selected: None, history: crate::gui::apps::file_explorer::History::new(),
                 ui: crate::gui::apps::file_explorer::Ui::new() }),
-        5 => Win::new("Rustpad — Hello World".to_string(), x, y, 560, 400,
-            crate::gui::windowing::WindowFlags::STANDARD,
-            App::Rustpad { state: crate::gui::apps::rustpad::RustpadState::new() }),
         // L'ARBRE NE TENAIT PAS. La premiere capture montrait « Navigateur »
         // hors de l'ecran et les colonnes de droite coupees par le bord : une
         // fenetre dimensionnee pour six lignes Ladybird ne montre pas une

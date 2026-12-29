@@ -245,7 +245,7 @@ fn les_icones_du_bureau_se_decodent() {
     }
     let icones = [
         tuile!("navigateur", "56"), tuile!("calculatrice", "56"), tuile!("terminal", "56"),
-        tuile!("fichiers", "56"), tuile!("edition", "56"), tuile!("services", "56"),
+        tuile!("fichiers", "56"), tuile!("services", "56"),
         tuile!("notes", "56"), tuile!("insights", "56"), tuile!("moniteur", "48"),
         tuile!("journal", "48"), tuile!("taches", "56"), tuile!("logiciels", "56"),
         tuile!("lanceur", "56"), tuile!("doom", "56"), tuile!("taches", "18"),
