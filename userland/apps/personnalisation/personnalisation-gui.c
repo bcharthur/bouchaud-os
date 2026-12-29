@@ -339,7 +339,7 @@ static void clic(int x, int y)
     tenu = -1;
     for (int i = 0; i < n_zones; i++) {
         const struct zone *z = &zones[i];
-        char v[8];
+        char v[12];
         if (x < z->x || y < z->y || x >= z->x + z->l || y >= z->y + z->h) continue;
         switch (z->genre) {
         case PAGE: page = z->a; break;

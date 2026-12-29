@@ -33,6 +33,9 @@ typedef unsigned char u8;
 #define SYS_poll           7
 #define SYS_socket        41
 #define SYS_sendto        44
+#define SYS_setsockopt 54
+#define SOL_SOCKET 1
+#define SO_RCVTIMEO 20
 #define SYS_recvfrom      45
 #define SYS_bind          49
 #define SYS_exit          60
@@ -319,6 +322,9 @@ void principal(void) {
         int fd = ouvre_udp();
         lie(fd, 40004);
         envoie_requete(fd, 0x4444, "example.net", 10, 0, 2, 99);
+        // Sans lui, un `recvfrom` bloquant attend pour toujours, comme sous Linux.
+        struct { i64 s, us; } limite = { 1, 500000 };
+        sys6(SYS_setsockopt, fd, SOL_SOCKET, SO_RCVTIMEO, (i64)&limite, sizeof limite, 0);
 
         u64 mur_avant = maintenant_ms();
         u64 cpu_avant = processeur_ms();
