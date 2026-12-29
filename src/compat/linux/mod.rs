@@ -550,6 +550,13 @@ fn arg_pid(valeur: u64) -> i64 {
 /// Aiguillage principal.
 fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
     use nr::*;
+    // Avant de rien creer : `open` refuse ne laisse pas de fichier, `accept`
+    // refuse laisse la connexion en file.
+    if matches!(number, OPEN | OPENAT | ACCEPT | ACCEPT4)
+        && avec_processus(|process| process.files.lock().plein())
+    {
+        return -errno::EMFILE;
+    }
     match number {
         #[cfg(volume_rr_rust)]
         0x424f01 => crate::gui::connexion::demande(args[0], args[1] as usize),

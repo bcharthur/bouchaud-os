@@ -1572,6 +1572,7 @@ pub fn sys_recvmsg(fd: i32, msghdr: u64, flags: u32) -> i64 {
         let perdus = recus.split_off(core::cmp::min(capacite, recus.len()));
         let tronque = !perdus.is_empty();
         crate::kernel::fd::ferme_hors_verrou(perdus);
+        let attendus = recus.len();
         let mut installes: Vec<i32> = Vec::new();
         for mut desc in recus {
             desc.cloexec = flags & MSG_CMSG_CLOEXEC != 0;
@@ -1581,7 +1582,7 @@ pub fn sys_recvmsg(fd: i32, msghdr: u64, flags: u32) -> i64 {
             }
         }
         ecrit_descripteurs_recus(msghdr, &installes);
-        let drapeaux = if tronque { MSG_CTRUNC } else { 0 };
+        let drapeaux = if tronque || installes.len() < attendus { MSG_CTRUNC } else { 0 };
         let _ = user_write(msghdr + MSG_FLAGS, &drapeaux.to_le_bytes());
         if name != 0 {
             user_write(msghdr + MSG_NAMELEN, &16u32.to_le_bytes());

@@ -783,6 +783,11 @@ impl FdTable {
         true
     }
 
+    /// Aucun numero libre.
+    pub fn plein(&self) -> bool {
+        self.entries.len() >= self.limite && self.entries[..self.limite].iter().all(Option::is_some)
+    }
+
     /// Installe un descripteur au premier emplacement libre >= `min`. Table
     /// pleine : il est rendu, a fermer par [`ferme_hors_verrou`].
     pub fn insert_at_least(&mut self, desc: FileDesc, min: usize) -> Result<i32, FileDesc> {
