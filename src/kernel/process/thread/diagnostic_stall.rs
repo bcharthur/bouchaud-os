@@ -814,7 +814,12 @@ pub fn sert_diagnostic() {
     // ligne est la seule qui distingue un noyau bloque d'un noyau occupe, et
     // elle ne sort que si un CPU attend depuis assez longtemps pour que ce soit
     // anormal.
-    for cpu in 0..4usize {
+    //
+    // BOUCHAUD_RELEVE_TOUS_COEURS_V1 : TOUS les coeurs, pas les quatre
+    // premiers. L'endurance SMP8 native du 29/12 s'est figee sur un coeur
+    // entre 4 et 7, a 100 % dans le noyau : aucune ligne ne disait ou.
+    let en_ligne = crate::arch::x86_64::smp::schedulable_cpus();
+    for cpu in 0..en_ligne {
         let Some(attente) = crate::kernel::sync::attente_verrou(cpu) else {
             continue;
         };
@@ -824,7 +829,7 @@ pub fn sert_diagnostic() {
             "contendu"
         };
         crate::serial_println!(
-            "[SMP-SPIN] cpu={} genre={} verrou={:#x} proprio={} depuis={}ms site={}:{}",
+            "[SMP-SPIN] cpu={} genre={} verrou={:#x} proprio={} depuis={}ms site={}:{} detenteur={}:{}",
             cpu,
             genre,
             attente.verrou,
@@ -832,6 +837,8 @@ pub fn sert_diagnostic() {
             now.wrapping_sub(attente.depuis),
             attente.fichier,
             attente.ligne,
+            attente.fichier_detenteur,
+            attente.ligne_detenteur,
         );
     }
 
@@ -857,6 +864,29 @@ pub fn sert_diagnostic() {
         STALL_PF_BEGIN[2].load(Ordering::Acquire), STALL_PF_DONE[2].load(Ordering::Acquire), STALL_PF_FAIL[2].load(Ordering::Acquire), STALL_PF_FILE_BEGIN[2].load(Ordering::Acquire), STALL_PF_FILE_DONE[2].load(Ordering::Acquire),
         STALL_PF_BEGIN[3].load(Ordering::Acquire), STALL_PF_DONE[3].load(Ordering::Acquire), STALL_PF_FAIL[3].load(Ordering::Acquire), STALL_PF_FILE_BEGIN[3].load(Ordering::Acquire), STALL_PF_FILE_DONE[3].load(Ordering::Acquire),
     );
+
+    // Les lignes ci-dessus gardent leur forme (quatre coeurs : `analyse_session.py`,
+    // `symbolise_noyau.py`). Au-dela, une ligne par coeur OCCUPE seulement.
+    for cpu in 4..en_ligne {
+        if coeur_electeur_au_repos(cpu) {
+            continue;
+        }
+        crate::serial_println!(
+            "[SMP-COEUR] t={} cpu={} cur={} noyau={} site={}:{:#x} syscall={} phase={} ipi={}/{}ms/{:#x}/u{} pf={}/{}/{}",
+            now,
+            cpu,
+            CURRENT[cpu].load(Ordering::Acquire),
+            CURRENT_IS_KERNEL[cpu].load(Ordering::Acquire) as u8,
+            STALL_KERNEL_SITE[cpu].load(Ordering::Acquire),
+            STALL_KERNEL_AUX[cpu].load(Ordering::Acquire),
+            STALL_SYSCALL_NR[cpu].load(Ordering::Acquire) as i64,
+            STALL_SYSCALL_PHASE[cpu].load(Ordering::Acquire),
+            STALL_IPI_COUNT[cpu].load(Ordering::Acquire), ipi_age(cpu),
+            STALL_IPI_RIP[cpu].load(Ordering::Acquire), STALL_IPI_USER[cpu].load(Ordering::Acquire),
+            STALL_PF_BEGIN[cpu].load(Ordering::Acquire), STALL_PF_DONE[cpu].load(Ordering::Acquire),
+            STALL_PF_FAIL[cpu].load(Ordering::Acquire),
+        );
+    }
 
     let releve = crate::kernel::timer::monotonic_ns().saturating_sub(debut_ns);
     let pire_fil = RELEVE_FIL_PIRE_NS.fetch_max(releve, Ordering::Relaxed).max(releve);
