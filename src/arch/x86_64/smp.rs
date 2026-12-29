@@ -1635,7 +1635,21 @@ pub fn local_scheduler_timer_enabled() -> bool {
     LOCAL_SCHED_TIMER.load(Ordering::Acquire)
 }
 
-/// Invalide sur les autres CPU les traductions appartenant a `pml4`.
+/// Un shootdown publie, dont les acquittements restent a attendre
+/// ([`attend_shootdown`]). Tant qu'il existe, son emetteur ne quitte pas le
+/// coeur (`shootdown_en_vol_local`).
+#[must_use]
+pub(crate) struct Emission {
+    coeur: usize,
+    sequence: u64,
+    targets: u64,
+}
+
+/// Demande aux autres CPU d'invalider les traductions appartenant a `pml4`.
+///
+/// INTERRUPTIONS MASQUEES (BOUCHAUD_SHOOTDOWN_SANS_FENETRE_V1) : le coeur lu
+/// ici est exclu des cibles et designe le creneau ; une commutation entre cette
+/// lecture et la publication fausserait les deux.
 ///
 /// Les CPU vises sont ceux du masque `active_cpus`, lu APRES les ecritures de
 /// PTE et une barriere complete (`AddressSpace::invalidation`) ; un CPU qui
@@ -1644,22 +1658,20 @@ pub fn local_scheduler_timer_enabled() -> bool {
 /// sans PCID), soit l'active apres les PTE neuves. Seuls les vises servent le
 /// creneau (`sert_shootdowns` ignore les autres) : l'IPI ne va qu'a eux
 /// (`envoie_shootdown`, BOUCHAUD_SHOOTDOWN_CIBLE_V1).
-pub fn shootdown_tlb(pml4: u64, active_cpus: u64, start: u64, len: u64) {
-    demande_shootdown(pml4, active_cpus, start, len, false);
-}
-
-pub(crate) fn barriere_cr3(pml4: u64) {
-    assert_ne!(vmm::current_pml4(), pml4, "barriere CR3 sur l'espace local");
-    demande_shootdown(pml4, u64::MAX, 0, 0, true);
-}
-
-fn demande_shootdown(pml4: u64, active_cpus: u64, start: u64, len: u64, attend_sortie_cr3: bool) {
+pub(crate) fn publie_shootdown(
+    pml4: u64,
+    active_cpus: u64,
+    start: u64,
+    len: u64,
+    attend_sortie_cr3: bool,
+) -> Option<Emission> {
+    debug_assert!(!x86_64::instructions::interrupts::are_enabled());
     let current = cpu_index();
     let online = ONLINE_MASK.load(Ordering::Acquire) as u64;
     let self_bit = if current < 64 { 1u64 << current } else { 0 };
     let targets = active_cpus & online & !self_bit;
     if targets == 0 {
-        return;
+        return None;
     }
 
     let slot = &TLB_SLOTS[current];
@@ -1671,16 +1683,36 @@ fn demande_shootdown(pml4: u64, active_cpus: u64, start: u64, len: u64, attend_s
     slot.pml4.store(pml4, Ordering::Relaxed);
     slot.start.store(start, Ordering::Relaxed);
     slot.len.store(len, Ordering::Relaxed);
-    slot.targets.store(targets, Ordering::Relaxed);
     slot.acknowledgements.store(0, Ordering::Relaxed);
     slot.attend_sortie_cr3.store(attend_sortie_cr3, Ordering::Relaxed);
+    // Les cibles EN DERNIER des champs : un gestionnaire qui tenait encore la
+    // generation precedente ne peut se reconnaitre vise qu'en voyant deja tous
+    // les autres champs de celle-ci (dont `attend_sortie_cr3`).
+    slot.targets.store(targets, Ordering::Release);
     // Publication release: le handler qui observe la generation voit tous les
     // champs precedents. La slot n'est rendue libre qu'apres tous les ACK.
     slot.sequence.store(sequence, Ordering::Release);
     TLB_SHOOTDOWN_COUNT.fetch_add(1, Ordering::Relaxed);
 
     unsafe { envoie_shootdown(targets, online & !self_bit) };
+    Some(Emission { coeur: current, sequence, targets })
+}
 
+pub(crate) fn barriere_cr3(pml4: u64) {
+    let emission = x86_64::instructions::interrupts::without_interrupts(|| {
+        assert_ne!(vmm::current_pml4(), pml4, "barriere CR3 sur l'espace local");
+        publie_shootdown(pml4, u64::MAX, 0, 0, true)
+    });
+    if let Some(emission) = emission {
+        attend_shootdown(emission);
+    }
+}
+
+/// Attend que toutes les cibles d'`emission` aient acquitte, puis rend le
+/// creneau.
+pub(crate) fn attend_shootdown(emission: Emission) {
+    let Emission { coeur: current, sequence, targets } = emission;
+    let slot = &TLB_SLOTS[current];
     // BOUCHAUD_C1_SHOOTDOWN_REEMISSION_V1
     //
     // L'attente etait un `spin_loop` NU : une diffusion envoyee une fois, puis
@@ -1791,7 +1823,7 @@ fn sert_shootdowns(cpu: usize) -> usize {
     if bit != 0 {
         for slot in TLB_SLOTS.iter() {
             let sequence = slot.sequence.load(Ordering::Acquire);
-            if sequence == 0 || slot.targets.load(Ordering::Relaxed) & bit == 0 {
+            if sequence == 0 || slot.targets.load(Ordering::Acquire) & bit == 0 {
                 continue;
             }
             if slot.acknowledgements.load(Ordering::Relaxed) & bit != 0 {
@@ -1840,7 +1872,7 @@ fn sert_shootdowns(cpu: usize) -> usize {
 
 /// L'etat du creneau de shootdown d'un CPU : (sequence, cibles, acquittements).
 ///
-/// L'attente d'acquittement de `demande_shootdown` est un `spin_loop` SANS
+/// L'attente d'acquittement de `attend_shootdown` est un `spin_loop` SANS
 /// borne : si un seul CPU cible n'acquitte jamais, l'emetteur y reste pour
 /// toujours. C'est ce que montre le blocage mm-ng6 -- `munmap` immobile
 /// pendant 285 secondes, sans faute de page et sans gros verrou. Ces trois
