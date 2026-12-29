@@ -57,26 +57,24 @@ fn alg_from_oid(oid: &[u8]) -> SigAlg {
 }
 
 // Convertit un UTCTime/GeneralizedTime en entier comparable AAAAMMJJhhmmss.
-fn parse_time(d: &Der) -> u64 {
+// `None` si ce n'est pas une date : le certificat vient du reseau.
+fn parse_time(d: &Der) -> Option<u64> {
     let s = d.content;
-    let digit = |c: u8| (c - b'0') as u64;
-    let two = |i: usize| -> u64 {
-        if i + 1 < s.len() { digit(s[i]) * 10 + digit(s[i + 1]) } else { 0 }
-    };
-    if d.tag == asn1::TAG_UTCTIME && s.len() >= 12 {
+    let chiffres = if d.tag == asn1::TAG_UTCTIME { 12 } else { 14 };
+    if !s.get(..chiffres)?.iter().all(u8::is_ascii_digit) { return None; }
+    let two = |i: usize| (s[i] - b'0') as u64 * 10 + (s[i + 1] - b'0') as u64;
+    Some(if d.tag == asn1::TAG_UTCTIME {
         // YYMMDDHHMMSSZ : pivot 2000.
         let yy = two(0);
         let year = if yy >= 50 { 1900 + yy } else { 2000 + yy };
         year * 10_000_000_000 + two(2) * 100_000_000 + two(4) * 1_000_000
             + two(6) * 10_000 + two(8) * 100 + two(10)
-    } else if s.len() >= 14 {
+    } else {
         // YYYYMMDDHHMMSSZ
         let year = two(0) * 100 + two(2);
         year * 10_000_000_000 + two(4) * 100_000_000 + two(6) * 1_000_000
             + two(8) * 10_000 + two(10) * 100 + two(12)
-    } else {
-        0
-    }
+    })
 }
 
 fn parse_pubkey(spki: &Der) -> PubKey {
@@ -211,10 +209,8 @@ pub fn parse(der: &[u8]) -> Option<Certificate> {
     cert.subject = subject.full.to_vec();
 
     let mut vi = validity.children();
-    if let (Some(nb), Some(na)) = (vi.next(), vi.next()) {
-        cert.not_before = parse_time(&nb);
-        cert.not_after = parse_time(&na);
-    }
+    cert.not_before = parse_time(&vi.next()?)?;
+    cert.not_after = parse_time(&vi.next()?)?;
     cert.pubkey = parse_pubkey(&spki);
 
     parse_extensions(&mut tc, &mut cert);

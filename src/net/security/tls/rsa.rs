@@ -25,6 +25,13 @@ impl RsaPubKey {
         }
     }
 
+    /// Une cle que l'on accepte de calculer : 2048 a 8192 bits, exposant
+    /// impair d'au plus 32 bits. Elle vient du serveur ; un module nul
+    /// arretait le calcul, un module d'un mebioctet l'occupait des heures.
+    fn acceptable(&self) -> bool {
+        (2048..=8192).contains(&self.n.bit_len()) && self.e.bit_len() <= 32 && self.e.get_bit(0) == 1
+    }
+
     // Operation publique : sig^e mod n, renvoyee zero-paddee a n_bytes.
     fn raw(&self, sig: &[u8]) -> Vec<u8> {
         let s = BigUint::from_bytes_be(sig);
@@ -53,7 +60,7 @@ const SHA256_PREFIX: [u8; 19] = [
 
 /// Verifie une signature PKCS#1 v1.5 (SHA-256) sur le message `msg`.
 pub fn verify_pkcs1_sha256(key: &RsaPubKey, msg: &[u8], sig: &[u8]) -> bool {
-    if sig.len() != key.n_bytes { return false; }
+    if !key.acceptable() || sig.len() != key.n_bytes { return false; }
     let em = key.raw(sig);
     let hash = sha256(msg);
     // EM attendu : 00 01 FF..FF 00 || prefix || hash
@@ -88,7 +95,7 @@ fn mgf1(seed: &[u8], len: usize) -> Vec<u8> {
 
 /// Verifie une signature RSA-PSS (SHA-256, MGF1-SHA256, salt = 32) sur `msg`.
 pub fn verify_pss_sha256(key: &RsaPubKey, msg: &[u8], sig: &[u8]) -> bool {
-    if sig.len() != key.n_bytes { return false; }
+    if !key.acceptable() || sig.len() != key.n_bytes { return false; }
     let mhash = sha256(msg);
     let em = key.raw(sig);
     let em_len = key.n_bytes;
