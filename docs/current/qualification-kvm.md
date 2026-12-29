@@ -34,8 +34,11 @@ Linux natif, Ryzen 7 5800H, 8 cœurs physiques, `/dev/kvm`. Critères officiels,
 |---|---|---|---|---|
 | `e6d936b3` | 1 et 3 `QUALIFIED`, 2 `NOT_ESTABLISHED` | `QUALIFIED` | 1 805 s réelles, `QUALIFIE` | incomplet |
 | `f718876f` | 3 sur 3 `QUALIFIED` | `QUALIFIED` | 1 809 s réelles, 74 cycles, `QUALIFIE` | **complet** |
+| `d131b073` | 3 sur 3 `QUALIFIED` | `QUALIFIED` | 1 820 s réelles, 75 cycles, `QUALIFIE` | **complet** |
 
-`f718876f` est la branche `chore/candidat-stabilisation` : `main` à `a2c9d49a` plus les correctifs #572 à #589. Ce qui a fait passer la campagne manquante est #589 (attente au repos). Les diagnostics joints aux campagnes affichent `baseline=NOT_ESTABLISHED` : c'est leur texte fixe, le verdict est la ligne `P13_DEDICATED_RESULT`.
+`d131b073` est la même branche, avec les correctifs #572 à #604. Preuves : SHA‑256 `548276f29c99ace2997836c237647a3779e822a137c086dd959958a909f82825`. Linux y a déclaré le TSC instable et pris HPET.
+
+`f718876f` est la branche `chore/candidat-stabilisation` : `main` à `a2c9d49a` plus les correctifs #572 à #589. La campagne 2 de `e6d936b3` échouait sur la latence au repos, cause traitée par #589. Les diagnostics joints aux campagnes affichent `baseline=NOT_ESTABLISHED` : c'est leur texte fixe, le verdict est la ligne `P13_DEDICATED_RESULT`.
 
 ## Préparer Linux
 
