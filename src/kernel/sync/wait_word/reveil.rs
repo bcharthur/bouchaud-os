@@ -18,14 +18,17 @@ pub fn wait_word_wake(uaddr: u64, count: u32) -> u32 {
         return 0;
     }
 
-    let mut scheduler_wakes = 0u32;
-    for _ in 0..logical {
-        if entry.wait.signal_one() { scheduler_wakes += 1; }
-    }
+    // BOUCHAUD_FUTEX_REVEILLE_CHACUN_V1 -- UN parcours, `count` fils DISTINCTS.
+    //
+    // Un `signal_one` par dormeur reprenait chaque fois le registre au debut :
+    // un fil reveille tot, deja revenu dormir sur le meme mot (barriere,
+    // ronde suivante), consommait le reveil d'un autre, qui dormait pour
+    // toujours. tools/userland/futex-reveil-echeance.c, niveau 4.
+    //
     // A waiter between ticket and WaitQueue registration observes the advanced
-    // generation and will not sleep; count it as logically woken even if no
-    // scheduler task was parked yet.
-    let _ = scheduler_wakes;
+    // generation and will not sleep; it counts as logically woken even though
+    // no scheduler task was parked yet.
+    entry.wait.signal_plusieurs(count as usize);
     WW_WAKES.fetch_add(logical as u64, Ordering::Relaxed);
     prune_wait_word(&entry);
     logical
