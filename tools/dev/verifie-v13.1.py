@@ -19,10 +19,10 @@ if "let translated = {" not in ct or "let mut mm = process.mm.lock();" not in ct
 
 st = signal.read_text(encoding="utf-8")
 wt = wake.read_text(encoding="utf-8")
-if "pub fn signal_one(&self) -> bool" not in st:
-    print("WaitSource::signal_one missing")
+if "pub fn signal_plusieurs(&self, limite: usize) -> usize" not in st:
+    print("WaitSource::signal_plusieurs missing")
     raise SystemExit(3)
-if "entry.wait.signal_one()" not in wt:
+if "entry.wait.signal_plusieurs(count as usize)" not in wt:
     print("wait_word targeted wake contract missing")
     raise SystemExit(4)
 

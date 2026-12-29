@@ -2,14 +2,23 @@
 
 impl WaitQueue {
     pub fn wake_one(&self) -> bool {
+        self.wake_plusieurs(1) != 0
+    }
+
+    pub fn wake_all(&self) -> usize {
+        self.wake_plusieurs(usize::MAX)
+    }
+
+    /// Reveille au plus `limite` dormeurs, chacun une fois.
+    pub fn wake_plusieurs(&self, limite: usize) -> usize {
         self.point.signale_seul();
         if self.point.dormeurs() == 0 {
             WAITQ_WAKE_SANS_VERROU.fetch_add(1, Ordering::Relaxed);
-            return false;
+            return 0;
         }
         // Plus de gros verrou : `wake_wait_queue` lit le registre sans verrou
         // et tranche chaque reveil par compare_exchange.
-        crate::kernel::task::wake_wait_queue(self.key(), 1) != 0
+        crate::kernel::task::wake_wait_queue(self.key(), limite)
     }
 
     /// `wake_all` d'une file ou une seule tache peut dormir, celle de
@@ -23,15 +32,6 @@ impl WaitQueue {
         } else {
             crate::kernel::task::reveille_dormeur(self.key(), emplacement);
         }
-    }
-
-    pub fn wake_all(&self) -> usize {
-        self.point.signale_seul();
-        if self.point.dormeurs() == 0 {
-            WAITQ_WAKE_SANS_VERROU.fetch_add(1, Ordering::Relaxed);
-            return 0;
-        }
-        crate::kernel::task::wake_wait_queue(self.key(), usize::MAX)
     }
 
 }
