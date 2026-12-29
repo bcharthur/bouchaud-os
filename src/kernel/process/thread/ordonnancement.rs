@@ -265,7 +265,16 @@ pub fn activations_gardees() -> u64 {
     ACTIVATIONS_GARDEES.load(Ordering::Relaxed)
 }
 
-fn pick_next(_after: usize, cpu: usize) -> Option<usize> {
+/// BOUCHAUD_VOL_COURANTE_PRETE_V1 : `cur`, encore prete, ne fait que ceder son
+/// tour. Elle le cede a sa propre file, jamais a une tache d'un autre coeur :
+/// sa file vide, `pick_next` volait `console` a un coeur au repos pas encore
+/// eveille, et la servait 1 ms a la place d'un programme reveille a l'heure.
+/// Le vol reste a une tache bloquee ou terminee, et a la boucle de repos.
+fn vole_permis(cur: usize) -> bool {
+    tasks().get(cur).is_none_or(|t| t.state != TaskState::Ready)
+}
+
+fn pick_next(after: usize, cpu: usize) -> Option<usize> {
     let len = tasks().len();
     if len == 0 { return None; }
 
@@ -295,6 +304,10 @@ fn pick_next(_after: usize, cpu: usize) -> Option<usize> {
             PICK_JETEE_NON_ELIGIBLE[cpu.min(MAX_CPUS - 1)].fetch_add(1, Ordering::Relaxed);
             remet_si_perdue(&tache, mot);
         }
+    }
+
+    if !vole_permis(after) {
+        return None;
     }
 
     let now = crate::kernel::timer::monotonic_ns();
