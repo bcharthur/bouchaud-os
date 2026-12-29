@@ -2,7 +2,7 @@
 //! fenetres, regler l'apparence. Elles passent par les memes portes que le
 //! lanceur et les Reglages ; aucune n'a de droit a elle.
 use crate::gui::atelier::{reglages, theme::Apparence};
-use crate::gui::visuels_centre::{demande_reglage, Reglage};
+use crate::gui::reglage_demande::{demande_reglage, Reglage};
 use crate::{print, println};
 use bouchaud_agent_core::applications;
 

@@ -8,6 +8,7 @@ Les captures sont a REGARDER : le banc juge le journal, pas l'image.
 """
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from banc_assistant import RACINE, Banc as BancAssistant  # noqa: E402
 from banc_bureau_ring3_entrees import FATAL  # noqa: E402
 
-X, Y = 1280 - 356 - 24, 30 + 24  # `widgets::widget_rect`, ecran 1280x720
+X, Y = 1280 - 356 - 24, 24  # `widgets::widget_rect`, ecran 1280x720
 
 
 class Banc(BancAssistant):
@@ -28,8 +29,7 @@ class Banc(BancAssistant):
         scen = self.sortie / "scen"
         shutil.rmtree(scen, ignore_errors=True)
         (scen / "bin").mkdir(parents=True)
-        for nom, script in (("visuels-widgets", "construit.sh"), ("visuels-centre", "construit_centre.sh")):
-            subprocess.run(["sh", f"userland/apps/visuels/{script}", str(scen / "bin" / nom)], cwd=RACINE, check=True)
+        subprocess.run(["sh", "userland/apps/visuels/construit.sh", str(scen / "bin/visuels-widgets")], cwd=RACINE, check=True)
         shutil.copytree(RACINE / "assets/visuels/polices", scen / "usr/share/visuels/polices")
         (scen / "garde-vm-vivante").write_text("")
         (scen / "autorun").write_text("export BO_ATELIER_FOND_ANIME=1\ndesktop\n")
@@ -62,20 +62,22 @@ class Banc(BancAssistant):
         time.sleep(1.2)
         self.capture("04-mois-suivant")
         depuis = self.taille()
-        self.clique(334, 672)  # le lanceur
+        g = [tuple(map(int, m)) for m in re.findall(r"BOUCHAUD_ATELIER_DEMARRER fenetres=\d+ x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)", self.texte())][-1]
+        applis = (g[0] + g[2] // 2, g[1] + g[3] // 2)
+        self.clique(*applis)
         time.sleep(2)
         self.capture("05-lanceur-a")
         time.sleep(4)
         self.capture("06-lanceur-b")
         a, b = (Image.open(self.sortie / f"{n}.png").convert("RGB").crop((0, 40, 1240, 620)) for n in ("05-lanceur-a", "06-lanceur-b"))
         self.exige(ImageChops.difference(a, b).getbbox() is not None, "le fond bouge sous le lanceur")
-        # Le meme fond, assombri a 55 % : aucune couleur ne derive.
+        # La carte ne voile pas le bureau : autour d'elle, aucune couleur ne change.
         bureau = Image.open(self.sortie / "04-mois-suivant.png").convert("RGB").crop((20, 40, 120, 100))
         lanceur = Image.open(self.sortie / "05-lanceur-a.png").convert("RGB").crop((20, 40, 120, 100))
         moyens = [[sum(c.getdata()) / 6000 for c in i.split()] for i in (bureau, lanceur)]
-        self.exige(all(abs(a * 0.55 - b) < 8 for a, b in zip(*moyens)), f"le lanceur garde les couleurs du fond ({moyens})")
+        self.exige(all(abs(a - b) < 8 for a, b in zip(*moyens)), f"le lanceur garde les couleurs du fond ({moyens})")
         self.touche_clavier("esc")
-        self.clique(470, 672)  # Bouchaud Commande : le point « ouverte »
+        self.clique(applis[0] + 2 * g[2], applis[1])  # le Terminal : le trait « ouverte »
         time.sleep(3)
         self.capture("07-point")
         self.exige(not FATAL.search(self.texte()[depuis:]), "aucune panique noyau")

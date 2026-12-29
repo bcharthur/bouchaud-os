@@ -58,9 +58,9 @@ pub fn pointeur(client: &mut Client, x: i32, y: i32, boutons: u32, nu: bool) {
 }
 
 /// Releve le programme : (son image a change, le reglage demande).
-pub fn pompe(client: &mut Client) -> (bool, Option<crate::gui::visuels_centre::Reglage>) {
+pub fn pompe(client: &mut Client) -> (bool, Option<crate::gui::reglage_demande::Reglage>) {
     let trame = client.pompe();
-    let reglage = crate::gui::visuels_centre::lit_reglage(&client.titre);
+    let reglage = crate::gui::reglage_demande::lit_reglage(&client.titre);
     if reglage.is_some() { client.titre.clear(); }
     if !trame { return (false, reglage); }
     let mut image = IMAGE.lock();

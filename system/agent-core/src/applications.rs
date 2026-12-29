@@ -15,6 +15,7 @@ const NOMS: &[(&str, &str)] = &[
     ("osi", "Tableau OSI"), ("usb", "Périphériques USB"), ("peripheriques", "Périphériques USB"),
     ("fonds", "Fonds d'écran"), ("fond", "Fonds d'écran"), ("wallpaper", "Fonds d'écran"),
     ("permissions", "Permissions"), ("permission", "Permissions"), ("autorisations", "Permissions"),
+    ("personnalisation", "Personnalisation"), ("personnaliser", "Personnalisation"), ("theme", "Personnalisation"),
     ("assistant", "Assistant"), ("doom", "DOOM"),
 ];
 

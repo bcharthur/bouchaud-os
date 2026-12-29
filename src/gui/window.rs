@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 // vingt-deux et huit pixels de marge. Toutes les geometries en descendent, y
 // compris celles du menu et des boutons : rien ici n'est un nombre pose a la
 // main deux fois.
-pub(crate) const BAR_H: usize = 30;        // hauteur de la barre du haut
+pub(crate) const BAR_H: usize = 0;        // place reservee en haut : aucune (BOUCHAUD_ILOTS_V1)
 
 /// Bande du bas reservee au dock Atelier : dock, marge et ombre.
 /// BOUCHAUD_VISUELS_BUREAU_V1 : titre central et raccourcis de l'ancien bureau.
@@ -42,8 +42,10 @@ pub(crate) const MENU_W: i32 = 226;        // largeur du menu Démarrer
 const _: () = {
     assert!(BAR_H as u32 == crate::gui::disposition::HAUTEUR_BARRE);
     assert!(DOCK_H as u32 == crate::gui::disposition::HAUTEUR_ZONE_DOCK);
-    assert!(crate::gui::atelier::dock::ICONE as usize == crate::gui::icones::TAILLE_DOCK);
-    assert!(crate::gui::atelier::dock::OMBRE as u32 == crate::gui::disposition::DEBORD_OMBRE);
+    assert!(crate::gui::atelier::dock::ICONE_MAX as usize <= crate::gui::icones::TAILLE_DOCK_MAX);
+    assert!(crate::gui::atelier::dock::OMBRE == crate::gui::atelier::ombre::PEINTE);
+    assert!(crate::gui::atelier::centre::OMBRE == crate::gui::atelier::ombre::DEBORD);
+    assert!(crate::gui::disposition::DEBORD_VERRE as i32 == crate::gui::atelier::ombre::DEBORD);
     assert!(MENU_ITEM_H == crate::gui::disposition::HAUTEUR_LIGNE_MENU);
     assert!(MENU_HEADER_H == crate::gui::disposition::ENTETE_MENU);
     // Deux entrees du menu ne partagent jamais un `kind` : la seconde ouvrirait
@@ -143,7 +145,9 @@ pub(crate) fn regle_barres(wins: &[Win], panneau_ouvert: bool, my: i32) -> (bool
     let reserve = plein && wins.iter().rev().find(|w| !w.min).is_some_and(|w| w.plein_ecran());
     let appele = !reserve && (my >= h - 2 || (dock_visible() && my >= h - DOCK_H as i32));
     let dock_cache = plein && !appele;
-    (BARRE_CACHEE.swap(plein, Relaxed) != plein, DOCK_CACHE.swap(dock_cache, Relaxed) != dock_cache)
+    AUTRES.store(fenetres_autres(wins).count(), Relaxed);
+    // Les ilots et le dock forment une seule rangee : ils partent ensemble.
+    (BARRE_CACHEE.swap(dock_cache, Relaxed) != dock_cache, DOCK_CACHE.swap(dock_cache, Relaxed) != dock_cache)
 }
 
 /// Rayon des coins : aucun en plein ecran, le fond s'y verrait.
@@ -168,7 +172,7 @@ pub(crate) const NAV_HAUTEUR: i32 = 604;
 ///
 /// Le `kind` est explicite et non deduit de la position : retirer une entree ne
 /// doit pas decaler silencieusement les autres vers la mauvaise application.
-pub(crate) const MENU: [(&str, usize); 24] = [
+pub(crate) const MENU: [(&str, usize); 25] = [
     (TITRE_NAVIGATEUR, KIND_NAVIGATEUR), ("DOOM", KIND_DOOM),
     (TITRE_COMMANDE, 0), ("Fichiers", 1), ("Moniteur", KIND_MONITEUR), ("Tâches", KIND_TACHES),
     ("Réglages", KIND_SERVICES),
@@ -178,6 +182,7 @@ pub(crate) const MENU: [(&str, usize); 24] = [
     ("Fonds d'écran", KIND_FONDS), ("Permissions", KIND_PERMISSIONS),
     ("Assistant", KIND_ASSISTANT),
     ("Énergie", KIND_ENERGIE), ("Stockage", KIND_STOCKAGE), ("Connexions", KIND_CONNEXIONS),
+    ("Personnalisation", KIND_PERSONNALISATION),
     ("Quitter", usize::MAX),
     ("Redémarrer", KIND_REDEMARRER),
     ("Éteindre", KIND_ETEINDRE),
@@ -230,6 +235,8 @@ pub(crate) const KIND_ASSISTANT: usize = 18;
 pub(crate) const KIND_ENERGIE: usize = 19;
 pub(crate) const KIND_STOCKAGE: usize = 20;
 pub(crate) const KIND_CONNEXIONS: usize = 21;
+/// Personnalisation : couleurs, verre, mouvement, barre (ring 3).
+pub(crate) const KIND_PERSONNALISATION: usize = 22;
 pub(crate) const KIND_INSIGHTS: usize = 10;
 /// DOOM est un client graphique ring 3, independant de Ladybird.
 pub(crate) const KIND_DOOM: usize = 11;
@@ -357,8 +364,9 @@ pub(crate) fn contenu_dock(wins: &[Win]) -> crate::gui::atelier::dock::Contenu {
 /// Le dock pose pour le pointeur `(mx, my)`. LA definition, pour le peintre,
 /// l'infobulle, le clic et les degats.
 pub(crate) fn agencement_dock(wins: &[Win], mx: i32, my: i32) -> crate::gui::atelier::dock::Agencement {
-    crate::gui::atelier::dock::agence(width() as u32, height() as u32, contenu_dock(wins),
-        Some((mx, my)))
+    let c = contenu_dock(wins);
+    crate::gui::atelier::dock::agence(width() as u32, height() as u32, rangee(c.autres).gauche, c,
+        Some((mx, my)), crate::gui::atelier::effets::loupe() * crate::gui::atelier::reglages::choix().loupe as i32 / 100)
 }
 
 /// La cellule Applications AU REPOS, `autres` fenetres non epinglees ouvertes.
@@ -366,9 +374,56 @@ pub(crate) fn agencement_dock(wins: &[Win], mx: i32, my: i32) -> crate::gui::ate
 /// un pointeur pose en son centre designe toujours Applications, agrandie ou
 /// non (test d'hote `le_centre_au_repos_reste_sous_le_pointeur_agrandi`).
 pub(crate) fn start_btn(autres: usize) -> Rect {
-    let a = crate::gui::atelier::dock::agence(width() as u32, height() as u32,
-        crate::gui::atelier::dock::Contenu { epingles: EPINGLES.len(), autres }, None);
-    depuis_boite(a.cellule(0))
+    depuis_boite(dock_au_repos(autres).cellule(0))
+}
+
+/// Sa boite au repos : le lanceur en sort et s'y replie.
+pub(crate) fn cellule_applications() -> crate::gui::atelier::dock::Boite {
+    dock_au_repos(AUTRES.load(core::sync::atomic::Ordering::Relaxed)).cellule(0)
+}
+
+/// Le pointeur agrandit-il les icones du dock ?
+pub(crate) fn sous_loupe(mx: i32, my: i32) -> bool {
+    crate::gui::atelier::dock::sous_influence(&dock_au_repos(AUTRES.load(core::sync::atomic::Ordering::Relaxed)),
+        height() as u32, mx, my)
+}
+
+fn dock_au_repos(autres: usize) -> crate::gui::atelier::dock::Agencement {
+    crate::gui::atelier::dock::agence(width() as u32, height() as u32, rangee(autres).gauche,
+        crate::gui::atelier::dock::Contenu { epingles: EPINGLES.len(), autres }, None, 0)
+}
+
+/// Fenetres non epinglees au dernier tour du bureau : la rangee est centree,
+/// sa place depend donc de leur nombre.
+static AUTRES: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+fn rangee(autres: usize) -> crate::gui::atelier::ilots::Rangee {
+    crate::gui::atelier::ilots::agence(width() as u32, height() as u32,
+        crate::gui::widgets::largeurs_ilots(),
+        crate::gui::atelier::dock::Contenu { epingles: EPINGLES.len(), autres })
+}
+
+/// La rangee d'ilots. LA definition, pour le peintre, le clic et les degats.
+pub(crate) fn ilots() -> crate::gui::atelier::ilots::Rangee {
+    rangee(AUTRES.load(core::sync::atomic::Ordering::Relaxed))
+}
+
+pub(crate) fn ilot(i: crate::gui::atelier::ilots::Ilot) -> Rect { depuis_boite(ilots().boite(i)) }
+
+/// Reperes `(largeur, haut)` qui posent le centre de controle au-dessus de
+/// l'ilot d'etat (voir `atelier::centre::cadre`).
+pub(crate) fn ancre_centre() -> (u32, u32) {
+    use crate::gui::atelier::centre as c;
+    let e = ilot(crate::gui::atelier::ilots::Ilot::Etat);
+    let l = (e.x + c::LARGEUR as i32 + c::MARGE_DROITE).clamp(0, width() as i32);
+    let haut = height() as i32 - DOCK_H as i32 - c::hauteur() as i32 - c::ECART_BARRE - 4;
+    (l as u32, haut.max(0) as u32)
+}
+
+/// Repere vertical qui pose le menu « Fenetre » au-dessus de la rangee.
+pub(crate) fn haut_menu_fenetre() -> i32 {
+    use crate::gui::atelier::menu_fenetre as m;
+    height() as i32 - DOCK_H as i32 - m::panneau(0, 0).h - 4
 }
 
 fn depuis_boite(b: crate::gui::atelier::dock::Boite) -> Rect {
@@ -420,7 +475,7 @@ pub(crate) fn regle_menu_fenetre(ouvert: Option<(i32, bool)>) {
 
 pub(crate) fn menu_rect() -> Rect {
     if let Some((x, _)) = menu_fenetre() {
-        let p = crate::gui::atelier::menu_fenetre::panneau(x, BAR_H as i32);
+        let p = crate::gui::atelier::menu_fenetre::panneau(x, haut_menu_fenetre());
         return Rect { x: p.x, y: p.y, w: p.w, h: p.h };
     }
     if recherche_ouverte() {
@@ -430,16 +485,14 @@ pub(crate) fn menu_rect() -> Rect {
             height() as i32, crate::gui::atelier::recherche::MAX_RESULTATS);
         return Rect { x: p.x, y: p.y, w: p.w, h: p.h };
     }
-    // BOUCHAUD_VISUELS_LANCEUR_V1 : ouvert depuis le Dock, le menu est le
-    // lanceur plein ecran ; depuis la marque, la liste sous la barre.
+    // Ouvert depuis le dock, le menu est la carte des applications ; depuis la
+    // marque, la liste au-dessus d'elle.
     if lanceur() {
-        // Le flou descend jusqu'en bas, derriere le Dock ; la grille, elle,
-        // se range dans `zone_lanceur`.
-        let z = zone_lanceur();
-        return Rect { x: z.x, y: z.y, w: z.w, h: height() as i32 - z.y };
+        return depuis_boite(carte_lanceur());
     }
     let h = MENU.len() as i32 * MENU_ITEM_H + MENU_HEADER_H + 8;
-    Rect { x: 8, y: BAR_H as i32 + 6, w: MENU_W, h }
+    let x = ilot(crate::gui::atelier::ilots::Ilot::Pastille).x;
+    Rect { x, y: (height() as i32 - DOCK_H as i32 - h - 4).max(0), w: MENU_W, h }
 }
 
 /// Le menu ouvert (ou sur le point de l'etre) est-il le lanceur ?
@@ -447,10 +500,18 @@ pub(crate) fn lanceur() -> bool {
     !recherche_ouverte() && menu_fenetre().is_none() && !MENU_DEPUIS_BARRE.load(core::sync::atomic::Ordering::Relaxed)
 }
 
-/// Entre la barre du haut et la bande du Dock.
-pub(crate) fn zone_lanceur() -> crate::gui::atelier::dock::Boite {
-    crate::gui::atelier::dock::Boite { x: 0, y: BAR_H as i32, w: crate::gui::framebuffer::width() as i32,
-        h: (height() as i32 - BAR_H as i32 - DOCK_H as i32).max(0) }
+/// La carte des applications, centree sur l'ilot qui l'ouvre.
+pub(crate) fn carte_lanceur() -> crate::gui::atelier::dock::Boite {
+    let d = dock_au_repos(AUTRES.load(core::sync::atomic::Ordering::Relaxed)).cadre;
+    crate::gui::atelier::lanceur::carte(width() as i32, height() as i32 - DOCK_H as i32, d.x + d.w / 2,
+        cases_lanceur())
+}
+
+/// L'entree de `MENU` du bouton du bas de la carte sous le pointeur.
+pub(crate) fn bouton_lanceur_sous(mx: i32, my: i32) -> Option<usize> {
+    use crate::gui::atelier::lanceur as l;
+    let nom = l::BOUTONS[l::bouton_sous(carte_lanceur(), mx, my)?];
+    MENU.iter().position(|(libelle, _)| *libelle == nom)
 }
 
 /// Les applications du menu : tout ce qui precede « Quitter ».
@@ -486,7 +547,7 @@ pub(crate) fn menu_proto() -> crate::gui::protocole::Rect {
 /// Ligne du menu sous le pointeur, ou `None` si le menu n'est pas survole.
 pub(crate) fn ligne_menu_survolee(mx: i32, my: i32) -> Option<usize> {
     if let Some((x, _)) = menu_fenetre() {
-        return crate::gui::atelier::menu_fenetre::ligne_sous(x, BAR_H as i32, mx, my);
+        return crate::gui::atelier::menu_fenetre::ligne_sous(x, haut_menu_fenetre(), mx, my);
     }
     if recherche_ouverte() {
         let n = crate::gui::recherche::etat().map_or(0, |e| e.resultats.len());
@@ -494,7 +555,7 @@ pub(crate) fn ligne_menu_survolee(mx: i32, my: i32) -> Option<usize> {
             crate::gui::framebuffer::width() as i32, height() as i32, n, mx, my);
     }
     if lanceur() {
-        return crate::gui::atelier::lanceur::case_sous(zone_lanceur(), cases_lanceur(), mx, my);
+        return crate::gui::atelier::lanceur::case_sous(carte_lanceur(), cases_lanceur(), mx, my);
     }
     crate::gui::disposition::ligne_menu_survolee(menu_proto(), mx, my)
 }
@@ -502,7 +563,7 @@ pub(crate) fn ligne_menu_survolee(mx: i32, my: i32) -> Option<usize> {
 /// Rectangle repeint quand la ligne `index` prend ou perd le survol.
 pub(crate) fn rect_ligne_menu(index: usize) -> crate::gui::protocole::Rect {
     if let Some((x, _)) = menu_fenetre() {
-        let c = crate::gui::atelier::menu_fenetre::ligne(x, BAR_H as i32, index);
+        let c = crate::gui::atelier::menu_fenetre::ligne(x, haut_menu_fenetre(), index);
         return crate::gui::protocole::Rect::neuf(c.x, c.y, c.w as u32, c.h as u32);
     }
     if recherche_ouverte() {
@@ -511,7 +572,7 @@ pub(crate) fn rect_ligne_menu(index: usize) -> crate::gui::protocole::Rect {
         return crate::gui::protocole::Rect::neuf(c.x, c.y, c.w as u32, c.h as u32);
     }
     if lanceur() {
-        let c = crate::gui::atelier::lanceur::cellule(zone_lanceur(), cases_lanceur(), index);
+        let c = crate::gui::atelier::lanceur::cellule(carte_lanceur(), index);
         return crate::gui::protocole::Rect::neuf(c.x, c.y, c.w as u32, c.h as u32);
     }
     crate::gui::disposition::rect_ligne_menu(menu_proto(), index)

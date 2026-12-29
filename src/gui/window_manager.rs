@@ -203,18 +203,8 @@ fn plan_de_scene(
 
     // BOUCHAUD_ATELIER2_WIDGET_V1 : le widget horloge, sous les fenetres.
     let (wx, wy, ww, wh) = widgets::widget_rect();
-    if !centre_ouvert {
-        calques.push(Calque::transparent(Element::Widget,
-            Rect::neuf(wx as i32, wy as i32, ww as u32, wh as u32)));
-    }
-
-    // BOUCHAUD_ATELIER_VERRE_V1 : la barre du haut et le dock sont du VERRE.
-    // Declares opaques, ils masqueraient le fond que leur translucidite montre :
-    // le culling sauterait le fond sous eux et le verre se melangerait a la
-    // trame precedente.
-    if window::barre_haute_visible() {
-        calques.push(Calque::transparent(Element::BarreHaute, barre_haute_rect()));
-    }
+    calques.push(Calque::transparent(Element::Widget,
+        Rect::neuf(wx as i32, wy as i32, ww as u32, wh as u32)));
 
     for (index, w) in wins.iter().enumerate() {
         if w.min {
@@ -250,23 +240,27 @@ fn plan_de_scene(
         }
     }
 
-    if menu_open {
+    if menu_open && !crate::gui::atelier::effets::masquee(crate::gui::atelier::effets::CLE_MENU) {
         // Meme forme que les fenetres, meme raison.
         // Du VERRE flou : jamais opaque. Declare opaque, le culling sauterait
         // l'arriere-plan que le flou doit lire.
-        // Le lanceur peint chaque pixel de sa zone : inutile de peindre dessous.
-        calques.push(if window::lanceur() && crate::gui::atelier::fond::floute_vivant() {
-            Calque::avec_ombre(Element::Menu, empreinte_menu(), depuis_widget(menu_rect()))
-        } else { Calque::transparent(Element::Menu, empreinte_menu()) });
+        calques.push(Calque::transparent(Element::Menu, empreinte_menu()));
     }
 
-    if centre_ouvert {
+    if centre_ouvert && !crate::gui::atelier::effets::masquee(crate::gui::atelier::effets::CLE_CENTRE) {
         // Du VERRE : jamais opaque, pour la meme raison que les barres.
         calques.push(Calque::transparent(Element::Centre, empreinte_centre()));
     }
 
-    if window::dock_visible() {
-        calques.push(Calque::transparent(Element::BarreTaches, barre_taches_rect()));
+    // BOUCHAUD_ATELIER_VERRE_V1 : les ilots et le dock sont du VERRE. Declares
+    // opaques, ils masqueraient le fond que leur translucidite montre : le
+    // culling sauterait le fond sous eux et le verre se melangerait a la trame
+    // precedente.
+    let en_route = crate::gui::atelier::effets::barre(COURSE_BARRE).is_some();
+    if window::dock_visible() || en_route {
+        let place = |r: Rect| if en_route { zone_barre() } else { r };
+        calques.push(Calque::transparent(Element::BarreHaute, place(barre_haute_rect())));
+        calques.push(Calque::transparent(Element::BarreTaches, place(barre_taches_rect())));
     }
     // Aucune infobulle par-dessus un panneau ouvert : elle masquait le bas du
     // menu Applications, ouvert justement depuis la cellule survolee.
@@ -311,7 +305,7 @@ fn fond_decoupe(calques: &[Calque], zone: Rect) {
         if r.vide() { return None; }
         // Un verre partiellement visible doit lire tout son arriere-plan.
         for dessous in calques.iter().take_while(|d| d.element != c.element) {
-            if matches!(dessous.element,Element::Widget | Element::BarreHaute) {
+            if matches!(dessous.element,Element::Widget) {
                 let b = dessous.bornes_dessin.intersecte(&zone);
                 if scene::se_touchent(&b,&r) && !scene::recouvre(&r,&b) { return None; }
             }
@@ -326,6 +320,24 @@ fn fond_decoupe(calques: &[Calque], zone: Rect) {
         widgets::draw_fond();
     }
     fb::set_clip(zone.x as usize,zone.y as usize,zone.largeur as usize,zone.hauteur as usize);
+}
+
+/// Ce que la rangee d'ilots parcourt pour passer sous l'ecran.
+const COURSE_BARRE: i32 = crate::gui::atelier::dock::HAUTEUR_ZONE as i32;
+
+/// Le bas de l'ecran, avec ce que le ressort depasse.
+fn zone_barre() -> Rect {
+    let h = COURSE_BARRE + 12;
+    Rect::neuf(0, fb::height() as i32 - h, fb::width() as u32, h as u32)
+}
+
+/// Peint la rangee d'ilots a sa place, ou la ou son mouvement l'a menee.
+fn peint_barre(dessine: impl FnOnce()) {
+    use crate::gui::atelier::effets;
+    match effets::barre(COURSE_BARRE) {
+        Some(dy) => effets::compose_ouverture(vers_boite(zone_barre()), dy, 255, dessine),
+        None => dessine(),
+    }
 }
 
 /// Dessine un calque. Le seul endroit qui traduit un `Element` en pixels.
@@ -344,8 +356,8 @@ fn dessine_calque(
         Element::Icone(index) => widgets::draw_icone(index),
         Element::Widget => widgets::draw_widget(),
         Element::Voile => widgets::draw_voile(),
-        Element::BarreHaute => widgets::draw_barre_haute(wins, centre_ouvert,
-            menu_open && window::menu_depuis_barre(), mx, my),
+        Element::BarreHaute => peint_barre(|| widgets::draw_barre_haute(wins, centre_ouvert,
+            menu_open && window::menu_depuis_barre(), mx, my)),
         Element::Fenetre(index) => {
             if let Some(w) = wins.get(index) {
                 let actif = widgets::indice_focus(wins) == Some(index);
@@ -359,12 +371,8 @@ fn dessine_calque(
         }
         Element::Fantome(rang) => crate::gui::atelier::effets::dessine_instantane(rang),
         Element::Menu => widgets::draw_menu(mx, my),
-        Element::Centre => if crate::gui::visuels_centre::actif() {
-            crate::gui::visuels_centre::dessine()
-        } else {
-            widgets::draw_centre(mx, my)
-        },
-        Element::BarreTaches => widgets::draw_taskbar(wins, menu_open, mx, my),
+        Element::Centre => widgets::draw_centre(mx, my),
+        Element::BarreTaches => peint_barre(|| widgets::draw_taskbar(wins, menu_open, mx, my)),
         Element::Infobulle => widgets::draw_infobulle(wins, mx, my),
         Element::Notifications => crate::gui::notifications::dessine(crate::kernel::timer::monotonic_ms()),
         Element::Question => crate::gui::question::dessine(),
@@ -451,9 +459,9 @@ fn barre_taches_rect() -> Rect {
 // dont `plan_de_scene` derive les bornes d'`Element::BarreHaute`. Les deux ne
 // peuvent plus designer deux bandes differentes.
 
-/// Rectangle de la barre du HAUT : horloge, CPU, RAM, disque.
+/// Rectangle des ilots d'etat : horloge, reseau, processeur, memoire.
 fn barre_haute_rect() -> Rect {
-    disposition::barre_haute(fb::width() as u32)
+    disposition::ilots(fb::width() as u32, fb::height() as u32)
 }
 
 // BOUCHAUD_GUI_EMPREINTE_OMBRE_V1
@@ -495,16 +503,60 @@ fn proto_from_window_rect(rect: crate::gui::windowing::Rect) -> Rect {
 /// Ce que le centre de controle peut peindre, ombre comprise.
 /// (BOUCHAUD_ATELIER_CENTRE_V1 : bornes du calque ET de chaque degat.)
 fn empreinte_centre() -> Rect {
-    if crate::gui::visuels_centre::actif() {
-        let r = crate::gui::visuels_centre::rect();
-        return Rect::neuf(r.x, r.y, r.width, r.height);
+    let (l, b) = window::ancre_centre();
+    depuis_boite(crate::gui::atelier::centre::empreinte(l, b))
+}
+
+/// Un ilot et son ombre.
+fn empreinte_ilot(b: &window::Rect) -> Rect {
+    if b.w <= 0 { return Rect::default(); }
+    disposition::empreinte_verre(Rect::neuf(b.x, b.y, b.w as u32, b.h as u32))
+}
+
+/// Tous les ilots d'etat, ombre comprise.
+fn zone_ilots() -> Rect {
+    let c = window::ilots().cadre();
+    disposition::empreinte_verre(depuis_boite(c))
+}
+
+/// Regle la luminosite ou le volume d'apres l'abscisse du pointeur.
+fn regle_curseur(action: crate::gui::atelier::centre::Action, mx: i32, degats: &mut Degats) {
+    use crate::gui::atelier::{centre as c, reglages};
+    use crate::gui::reglage_demande::Reglage;
+    let (l, b) = window::ancre_centre();
+    let v = c::valeur_piste(c::boite_action(l, b, action), mx);
+    let tout = if action == c::Action::VolumePiste {
+        if !crate::drivers::ac97::muet() && crate::drivers::ac97::volume() == v { return; }
+        let _ = crate::drivers::ac97::pret() || crate::drivers::ac97::init();
+        applique_reglage(Reglage::Volume(v))
+    } else {
+        let v = 20 + (v as u32 * 80 / 100) as u8;
+        if reglages::luminosite() == v { return; }
+        applique_reglage(Reglage::Luminosite(v))
+    };
+    // Le voile de luminosite couvre l'ecran ; le volume rallume aussi sa tuile.
+    if tout { degats.tout(); } else { degats.ajoute(Origine::Menu, empreinte_centre()); }
+}
+
+/// Le bouton tenu, le curseur suit le pointeur, meme hors de sa piste.
+fn tire_curseur(mx: i32, my: i32, appuye: bool, ouvert: bool,
+    tenu: &mut Option<Option<crate::gui::atelier::centre::Action>>, degats: &mut Degats) {
+    use crate::gui::atelier::centre::{self as c, Action};
+    if !appuye {
+        *tenu = None;
+        return;
     }
-    depuis_boite(crate::gui::atelier::centre::empreinte(fb::width() as u32, BAR_H as u32))
+    let action = *tenu.get_or_insert_with(|| {
+        let (l, b) = window::ancre_centre();
+        c::action_sous(l, b, mx, my).filter(|a| ouvert && matches!(a, Action::LuminositePiste | Action::VolumePiste))
+    });
+    if let (true, Some(action)) = (ouvert, action) { regle_curseur(action, mx, degats); }
 }
 
 /// Une action du centre, telle que la peint `widgets::draw_centre`.
 fn rect_action_centre(action: crate::gui::atelier::centre::Action) -> Rect {
-    depuis_boite(crate::gui::atelier::centre::boite_action(fb::width() as u32, BAR_H as u32, action))
+    let (l, b) = window::ancre_centre();
+    depuis_boite(crate::gui::atelier::centre::boite_action(l, b, action))
 }
 
 fn depuis_boite(b: crate::gui::atelier::dock::Boite) -> Rect {
@@ -515,27 +567,54 @@ fn vers_boite(r: Rect) -> crate::gui::atelier::dock::Boite {
     crate::gui::atelier::dock::Boite { x: r.x, y: r.y, w: r.largeur as i32, h: r.hauteur as i32 }
 }
 
+fn boite_widget(r: window::Rect) -> crate::gui::atelier::dock::Boite {
+    vers_boite(depuis_widget(r))
+}
+
+/// Le menu ouvert (carte des applications, recherche, menu de fenetre) sort de
+/// l'ilot qui le commande, ou s'y replie. A appeler tant que le menu est la.
+fn anime_menu(ouvre: bool) {
+    use crate::gui::atelier::{centre, dock, effets, ilots::Ilot, lanceur, recherche};
+    let pastille = || boite_widget(window::ilot(Ilot::Pastille));
+    let mut cadre = boite_widget(menu_rect());
+    let (ilot, rayon) = if window::menu_fenetre().is_some() {
+        (pastille(), 10)
+    } else if window::recherche_ouverte() {
+        let n = crate::gui::recherche::etat().map_or(0, |e| e.resultats.len());
+        cadre = recherche::panneau(fb::width() as i32, fb::height() as i32, n);
+        (pastille(), (recherche::BARRE / 2) as u32)
+    } else if window::lanceur() {
+        (window::cellule_applications(), lanceur::RAYON)
+    } else {
+        (pastille(), centre::RAYON)
+    };
+    let ilot = dock::Boite { h: ilot.h.max(8), ..ilot };
+    let anime = if ouvre { effets::deploie } else { effets::replie };
+    anime(effets::CLE_MENU, cadre, ilot, rayon, || widgets::draw_menu(-1, -1));
+}
+
 /// Ouvre ou ferme le centre. Ce qu'il couvrait redevient bureau (ombre
 /// comprise), et le bouton de la barre change de voile.
 fn bascule_centre(centre_ouvert: &mut bool, ouvert: bool, degats: &mut Degats) {
     if *centre_ouvert == ouvert {
         return;
     }
+    {
+        use crate::gui::atelier::{centre, effets};
+        let (l, b) = window::ancre_centre();
+        let ilot = boite_widget(window::ilot(crate::gui::atelier::ilots::Ilot::Etat));
+        let anime = if ouvert { effets::deploie } else { effets::replie };
+        anime(effets::CLE_CENTRE, centre::cadre(l, b), ilot, centre::RAYON, || widgets::draw_centre(-1, -1));
+    }
     *centre_ouvert = ouvert;
     degats.ajoute(Origine::Menu, empreinte_centre());
-    if !ouvert {
-        crate::gui::visuels_centre::ferme();
-    }
-    // Les widgets du bureau s'effacent tant que le centre est ouvert : ils
-    // transparaitraient entre ses tuiles.
-    let (wx, wy, ww, wh) = widgets::widget_rect();
-    degats.ajoute(Origine::Menu, Rect::neuf(wx as i32, wy as i32, ww as u32, wh as u32));
     degats.ajoute(Origine::BarreHaute, barre_haute_rect());
 }
 
 /// Referme le menu quel qu'il soit (liste, Launchpad, Spotlight) : ce qu'il
 /// couvrait redevient bureau.
 fn ferme_menu(menu_open: &mut bool, degats: &mut Degats) {
+    if *menu_open { anime_menu(false); }
     *menu_open = false;
     for (rect, cible) in transition::menu_bascule(window::menu_proto(), barre_taches_rect()).iter() {
         degats.ajoute(origine_de(cible), rect);
@@ -584,6 +663,7 @@ fn ouvre_recherche(menu_open: &mut bool, degats: &mut Degats) {
     crate::gui::recherche::ouvre();
     window::regle_recherche(true);
     *menu_open = true;
+    anime_menu(true);
     degats.ajoute(Origine::Menu, empreinte_menu());
     degats.ajoute(Origine::BarreHaute, barre_haute_rect());
 }
@@ -628,7 +708,7 @@ fn ouvre_cible(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n: &
 
 /// Idem pour le menu deroulant.
 fn empreinte_menu() -> Rect {
-    disposition::empreinte_fenetre_peinte(depuis_widget(menu_rect()))
+    disposition::empreinte_verre(depuis_widget(menu_rect()))
 }
 
 /// Rectangle ecran d'une fenetre, cadre et barre de titre compris.
@@ -798,7 +878,7 @@ fn boucle() {
     if fb::width() != 0 {
         widgets_visuels_tente = true;
         widgets_visuels = crate::gui::visuels_widgets::lance(home);
-        let (b, d) = (barre_haute_rect(), window::agencement_dock(&wins, -1, -1).empreinte(fb::height() as u32));
+        let (b, d) = (zone_ilots(), window::agencement_dock(&wins, -1, -1).empreinte(fb::height() as u32));
         crate::gui::accueil::arrivee(
             (b.x, b.y, b.largeur as i32, b.hauteur as i32), (d.x, d.y, d.w, d.h),
             &|| widgets::draw_barre_haute(&wins, false, false, -1, -1),
@@ -818,6 +898,10 @@ fn boucle() {
     // BOUCHAUD_ATELIER_CENTRE_V1 : le centre de controle, ouvert depuis la
     // barre du haut. Exclusif avec le menu Applications.
     let mut centre_ouvert = false;
+    let mut loupe_ouverte = false;
+    // Le curseur tenu depuis l'appui ; `Some(None)` : l'appui etait ailleurs.
+    let mut curseur_tenu: Option<Option<crate::gui::atelier::centre::Action>> = None;
+    let mut releve_centre = 0u64;
     let mut survol_centre: Option<crate::gui::atelier::centre::Action> = None;
     let mut survol_bouton_centre = false;
     // BOUCHAUD_ATELIER_DOCK_SURVOL_V1 : la cellule du dock survolee, et ce
@@ -1226,6 +1310,7 @@ fn boucle() {
                 continue;
             }
             if menu_open && window::recherche_ouverte() && k != Key::Other {
+                crate::gui::atelier::effets::acheve(crate::gui::atelier::effets::CLE_MENU);
                 TOUCHES_VERS_BUREAU.fetch_add(1, Ordering::Relaxed);
                 let mut ouvrir = None;
                 if let Some(etat) = crate::gui::recherche::etat() {
@@ -1405,9 +1490,7 @@ fn boucle() {
             // fenetres que le GPU pose.
             if flux && !flux_brdp { crate::gui::composition::vue_due(); }
             flux_brdp = flux;
-            if centre_ouvert {
-                crate::gui::visuels_centre::pointeur(mxu as i32, myu as i32, boutons);
-            }
+            tire_curseur(mxu as i32, myu as i32, boutons & 1 != 0, centre_ouvert, &mut curseur_tenu, &mut degats);
             if let Some(client) = widgets_visuels.as_mut() {
                 let (x, y) = (mxu as i32, myu as i32);
                 let nu = !menu_open && !centre_ouvert && !crate::gui::question::visible()
@@ -1674,7 +1757,7 @@ fn boucle() {
         // `atelier::centre`, celles que peint `draw_centre` et que lit le clic.
         // Le bouton n'est mesure que pres de la barre : sa largeur depend du
         // libelle reseau, qu'on ne recalcule pas a chaque tour pour rien.
-        let pres_barre = my < BAR_H as i32 && window::barre_haute_visible();
+        let pres_barre = my >= fb::height() as i32 - DOCK_H as i32 && window::barre_haute_visible();
         if pres_barre || survol_bouton_centre {
             let survole = pres_barre && widgets::bouton_centre().hit(mx, my);
             if survole != survol_bouton_centre {
@@ -1688,6 +1771,13 @@ fn boucle() {
         // L'agrandissement suit le pointeur : tant qu'il bouge au-dessus du
         // dock, la bande du dock est recomposee -- et rien d'autre.
         let pres_dock = my >= fb::height() as i32 - crate::gui::atelier::dock::HAUTEUR_ZONE as i32;
+        // Le pointeur arrive : la loupe s'ouvre d'un ressort, pas d'un coup.
+        let sous_loupe = pres_dock && window::dock_visible() && window::sous_loupe(mx, my);
+        if sous_loupe && !loupe_ouverte {
+            crate::gui::atelier::effets::loupe_entre(vers_boite(barre_taches_rect()));
+            sale = true;
+        }
+        loupe_ouverte = sous_loupe;
         if pres_dock || survol_dock.is_some() {
             let h = fb::height() as u32;
             let nouveau = if pres_dock && !menu_open && !centre_ouvert {
@@ -1731,7 +1821,7 @@ fn boucle() {
             }
         }
         let nouveau_centre = if centre_ouvert {
-            crate::gui::atelier::centre::action_sous(fb::width() as u32, BAR_H as u32, mx, my)
+            { let (l, b) = window::ancre_centre(); crate::gui::atelier::centre::action_sous(l, b, mx, my) }
         } else {
             None
         };
@@ -2030,7 +2120,7 @@ fn boucle() {
         if let Some(client) = widgets_visuels.as_mut() {
             let avant = widgets::widget_rect();
             let (image, reglage) = crate::gui::visuels_widgets::pompe(client);
-            if let Some(r) = reglage { crate::gui::visuels_centre::demande_reglage(r); }
+            if let Some(r) = reglage { crate::gui::reglage_demande::demande_reglage(r); }
             if image {
                 for (x, y, l, h) in [avant, widgets::widget_rect()] {
                     degats.ajoute(Origine::Icone, Rect::neuf(x as i32, y as i32, l as u32, h as u32));
@@ -2039,27 +2129,38 @@ fn boucle() {
             }
         }
 
-        // BOUCHAUD_VISUELS_CENTRE_V2 : l'image du panneau et ses reglages.
-        let (trame, reglage) = crate::gui::visuels_centre::pompe();
-        if trame {
-            degats.ajoute(Origine::Menu, empreinte_centre());
-            sale = true;
+        // L'etat des radios, du son et de l'ecran change sans geste.
+        let t = crate::kernel::timer::monotonic_ms();
+        if centre_ouvert && t.saturating_sub(releve_centre) >= 250 {
+            releve_centre = t;
+            if widgets::centre_a_change() {
+                degats.ajoute(Origine::Menu, empreinte_centre());
+                sale = true;
+            }
         }
         // Les Reglages (fenetre ordinaire) demandent les memes reglages.
         let des_reglages = wins.iter_mut().find_map(|w| {
             let client = w.app.client_mut()?;
-            if client.image != CHEMIN_REGLAGES {
-                return None;
-            }
-            let r = crate::gui::visuels_centre::lit_reglage(&client.titre)?;
+            let r = match client.image.as_str() {
+                CHEMIN_REGLAGES => crate::gui::reglage_demande::lit_reglage(&client.titre)?,
+                CHEMIN_PERSONNALISATION => crate::gui::reglage_demande::lit_personnalisation(&client.titre)?,
+                _ => return None,
+            };
             client.titre.clear();
             Some(r)
         });
-        for r in [reglage, des_reglages].into_iter().flatten().chain(crate::gui::visuels_centre::prends_reglages()) {
-            if applique_reglage(r) {
+        for r in des_reglages.into_iter().chain(crate::gui::reglage_demande::prends_reglages()) {
+            if matches!(r, crate::gui::reglage_demande::Reglage::Fonds) {
+                lance_par_kind(&mut wins, home, &mut degats, &mut spawn_n, window::KIND_FONDS);
+                sale = true;
+            } else if applique_reglage(r) {
                 sale = true;
                 degats.tout();
             }
+        }
+        if crate::gui::atelier::reglages::tour_choix(t) {
+            sale = true;
+            degats.tout();
         }
 
         for w in &mut wins {
@@ -2258,6 +2359,15 @@ fn boucle() {
                 let avant_minute = (60u64.saturating_sub(dt.second as u64)) * 1000 + 50;
                 avant_minute.clamp(PERIODE_HORLOGE_MS, politique::PERIODE_LIEN_MS)
             };
+            // Seulement si une valeur affichee a change : une machine au repos
+            // ne se repeint pas.
+            if widgets::releve_occupation() && window::dock_visible() {
+                use crate::gui::atelier::ilots::Ilot;
+                for i in [Ilot::Processeur, Ilot::Memoire] {
+                    degats.ajoute(Origine::BarreHaute, empreinte_ilot(&window::ilot(i)));
+                }
+                sale = true;
+            }
             if change {
                 for w in wins.iter().filter(|w| !w.min && matches!(w.app, App::Services | App::Insights)) {
                     degats.ajoute(Origine::Client, window::zone_utile(w));
@@ -2270,7 +2380,7 @@ fn boucle() {
                 }
                 // BOUCHAUD_GUI_TOPBAR_DAMAGE_V1 : la barre du HAUT. Voir
                 // `barre_haute_rect`. La barre du bas n'a rien qui bouge tout seul.
-                for (rect, cible) in transition::tic_horloge(fb::width() as u32).iter() {
+                for (rect, cible) in transition::tic_horloge(fb::width() as u32, fb::height() as u32).iter() {
                     degats.ajoute(origine_de(cible), rect);
                 }
             }
@@ -2315,6 +2425,9 @@ fn boucle() {
         // BOUCHAUD_PLEIN_ECRAN_V1 : une barre apparait ou disparait.
         let (haut_change, dock_change) = window::regle_barres(&wins, menu_open || centre_ouvert, my);
         if haut_change { degats.ajoute(Origine::BarreHaute, barre_haute_rect()); }
+        if dock_change {
+            crate::gui::atelier::effets::barre_bouge(!window::dock_visible(), vers_boite(zone_barre()));
+        }
         if dock_change { degats.ajoute(Origine::BarreTaches, barre_taches_rect()); }
         sale |= haut_change || dock_change;
         if sale && !cadence.due(maintenant_ns) {
@@ -2360,21 +2473,18 @@ fn boucle() {
             // Le verre floute ce qu'il y a dessous : un degat qui le touche le
             // recompose en entier (voir `Degats::etend_aux`).
             {
-                let (l, b) = (fb::width() as u32, BAR_H as u32);
+                let (l, b) = window::ancre_centre();
                 let mut zones = [Rect::default(); 5];
-                if window::barre_haute_visible() { zones[0] = barre_haute_rect(); }
+                if window::barre_haute_visible() { zones[0] = depuis_boite(window::ilots().cadre()); }
                 if window::dock_visible() {
                     zones[1] = depuis_boite(window::agencement_dock(&wins, mx, my).cadre);
                 }
                 if !centre_ouvert {
                     let (wx, wy, ww, wh) = widgets::widget_rect();
-                    zones[4] = Rect::neuf(wx as i32 + 10, wy as i32 + 2, ww as u32 - 20, wh as u32 - 20);
+                    if ww != 0 { zones[4] = Rect::neuf(wx as i32 + 10, wy as i32 + 2, ww as u32 - 20, wh as u32 - 20); }
                 }
-                // Le lanceur floute un fond precalcule : rien a etendre.
-                if menu_open && !window::lanceur() { zones[2] = depuis_widget(menu_rect()); }
-                if centre_ouvert { zones[3] = if crate::gui::visuels_centre::actif() {
-                    empreinte_centre()
-                } else { depuis_boite(crate::gui::atelier::centre::cadre(l,b)) }; }
+                if menu_open { zones[2] = depuis_widget(menu_rect()); }
+                if centre_ouvert { zones[3] = depuis_boite(crate::gui::atelier::centre::cadre(l,b)); }
                 degats.etend_aux(&zones);
             }
             if matches!(GUI_RENDER_DIAGNOSTIC_MODE, 1 | 3) { degats.tout(); }
@@ -3682,9 +3792,9 @@ fn ouvre_dans_notes(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, chemi
 
 /// Applique un reglage demande par une application BouchaudVisuels. Vrai s'il faut
 /// tout redessiner.
-fn applique_reglage(reglage: crate::gui::visuels_centre::Reglage) -> bool {
+fn applique_reglage(reglage: crate::gui::reglage_demande::Reglage) -> bool {
     use crate::gui::atelier::{reglages, theme::Apparence};
-    use crate::gui::visuels_centre::Reglage;
+    use crate::gui::reglage_demande::Reglage;
     match reglage {
         Reglage::Volume(v) => {
             crate::drivers::ac97::regle_muet(false);
@@ -3707,6 +3817,8 @@ fn applique_reglage(reglage: crate::gui::visuels_centre::Reglage) -> bool {
             crate::serial_println!("BOUCHAUD_VISUELS_REGLAGE radio={} lancee={}", n, lancee as u8);
             false
         }
+        Reglage::Personnalise(d) => reglages::personnalise(&d),
+        Reglage::Fonds => false,
         Reglage::Luminosite(v) => {
             let ancien = reglages::opacite_voile();
             let change = reglages::regle_luminosite(v);
@@ -3750,6 +3862,9 @@ pub(crate) const CHEMIN_ASSISTANT: &str = "/bin/assistant-gui";
 pub(crate) const CHEMIN_ENERGIE: &str = "/bin/energie-gui";
 pub(crate) const CHEMIN_STOCKAGE: &str = "/bin/stockage-gui";
 pub(crate) const CHEMIN_CONNEXIONS: &str = "/bin/connexions-gui";
+/// BOUCHAUD_PERSONNALISATION_V1 : seul client autorise a changer les choix du
+/// bureau (`reglage_demande::lit_personnalisation`).
+pub(crate) const CHEMIN_PERSONNALISATION: &str = "/bin/personnalisation-gui";
 /// BOUCHAUD_FONDS_ECRAN_V1 : lance l'application frame-rust, ou lui demande de se
 /// rouvrir, puis donne au bureau l'adresse de sa page (`connexion::demande`).
 pub(crate) const CHEMIN_FONDS: &str = "/bin/fonds-ecran";
@@ -3837,6 +3952,7 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
         window::KIND_ENERGIE => Some((CHEMIN_ENERGIE, "Énergie", (860, 640))),
         window::KIND_STOCKAGE => Some((CHEMIN_STOCKAGE, "Stockage", (900, 620))),
         window::KIND_CONNEXIONS => Some((CHEMIN_CONNEXIONS, "Connexions", (900, 600))),
+        window::KIND_PERSONNALISATION => Some((CHEMIN_PERSONNALISATION, "Personnalisation", (820, 600))),
         window::KIND_MONITEUR => Some((CHEMIN_MONITEUR, "Moniteur système", (980, 660))),
         _ => None,
     };
@@ -4097,88 +4213,74 @@ fn handle_click(
     // Centre ouvert : un clic sur une action la declenche ; un clic dans le
     // panneau hors action ne fait rien ; un clic AILLEURS ferme le centre et
     // s'arrete la -- comme le menu, il ne traverse pas vers ce qui est dessous.
-    if *centre_ouvert && crate::gui::visuels_centre::actif() {
-        // Le panneau BouchaudVisuels recoit le pointeur par la boucle ; un clic ailleurs
-        // le ferme.
-        if !crate::gui::visuels_centre::dans_panneau(mx, my) {
-            bascule_centre(centre_ouvert, false, degats);
-        }
-        return;
-    }
     if *centre_ouvert {
-        use crate::gui::atelier::centre as c;
-        let (l, b) = (fb::width() as u32, BAR_H as u32);
+        use crate::gui::atelier::{animations::Mode, centre as c, reglages, theme::Apparence};
+        use crate::gui::reglage_demande::Reglage;
+        let (l, b) = window::ancre_centre();
+        if c::dans_panneau(l, b, mx, my) {
+            crate::gui::atelier::effets::acheve(crate::gui::atelier::effets::CLE_CENTRE);
+        }
         match c::action_sous(l, b, mx, my) {
             Some(c::Action::VerifierMisesAJour) => {
                 // Un compteur que l'agent OTA relit : ni attente, ni reseau ici.
                 crate::kernel::update::ota::verifier_maintenant();
                 widgets::invalide_version();
-                degats.ajoute(Origine::Menu, empreinte_centre());
-                return;
             }
             Some(c::Action::Diagnostic) => {
                 crate::gui::atelier::reglages::bascule_diagnostic();
                 degats.ajoute(Origine::BarreHaute, barre_haute_rect());
-                degats.ajoute(Origine::Menu, rect_action_centre(c::Action::Diagnostic));
-                return;
             }
-            Some(c::Action::VolumePiste) => {
-                let v = c::valeur_piste(c::boite_action(l, b, c::Action::VolumePiste), mx);
-                let _ = crate::drivers::ac97::pret() || crate::drivers::ac97::init();
-                crate::drivers::ac97::regle_muet(false);
-                crate::drivers::ac97::regle_volume(v);
-                crate::serial_println!("BOUCHAUD_ATELIER_REGLAGE volume={}", crate::drivers::ac97::volume());
-                degats.ajoute(Origine::Menu, rect_action_centre(c::Action::VolumePiste));
-                degats.ajoute(Origine::Menu, rect_action_centre(c::Action::VolumeMuet));
-                return;
-            }
-            Some(c::Action::TesterSon) => {
-                crate::drivers::son_test::clic();
-                degats.ajoute(Origine::Menu, rect_action_centre(c::Action::TesterSon));
-                return;
+            Some(curseur @ (c::Action::VolumePiste | c::Action::LuminositePiste)) => {
+                regle_curseur(curseur, mx, degats);
             }
             Some(c::Action::VolumeMuet) => {
                 let _ = crate::drivers::ac97::pret() || crate::drivers::ac97::init();
-                crate::drivers::ac97::regle_muet(!crate::drivers::ac97::muet());
-                degats.ajoute(Origine::Menu, rect_action_centre(c::Action::VolumePiste));
-                degats.ajoute(Origine::Menu, rect_action_centre(c::Action::VolumeMuet));
-                return;
+                applique_reglage(Reglage::Muet(!crate::drivers::ac97::muet()));
             }
-            Some(c::Action::LuminositePiste) => {
-                let v = c::valeur_piste(c::boite_action(l, b, c::Action::LuminositePiste), mx);
-                if crate::gui::atelier::reglages::regle_luminosite(20 + (v as u32 * 80 / 100) as u8) {
-                    // Le voile couvre l'ecran : tout est a recomposer.
-                    degats.tout();
-                } else {
-                    degats.ajoute(Origine::Menu, rect_action_centre(c::Action::LuminositePiste));
-                }
-                return;
+            Some(c::Action::TesterSon) => { crate::drivers::son_test::clic(); }
+            Some(c::Action::Wifi) if widgets::wifi_pilotable() => {
+                let allume = crate::drivers::radio_pilotage::wifi_allume();
+                applique_reglage(Reglage::Radio(if allume { 16 } else { 15 }));
             }
-            Some(segment @ (c::Action::ApparenceClaire | c::Action::ApparenceSombre)) => {
-                use crate::gui::atelier::theme::Apparence;
-                let apparence = if segment == c::Action::ApparenceSombre {
-                    Apparence::Sombre
+            Some(c::Action::Bluetooth) => {
+                let allume = crate::drivers::radio_pilotage::bluetooth_allume();
+                applique_reglage(Reglage::Radio(if allume { 17 } else { 6 }));
+            }
+            Some(c::Action::Sortie) => {
+                // Automatique, puis chaque prise branchee, puis de nouveau
+                // automatique.
+                let s = crate::drivers::hda::sorties();
+                let suivante = if s.manuelle {
+                    let rang = s.actives.iter().position(|a| a.0 == s.courante).map_or(0, |i| i + 1);
+                    s.actives.get(rang).map(|a| a.0)
                 } else {
-                    Apparence::Claire
+                    s.actives.first().map(|a| a.0)
                 };
-                // Tout change : fond, verre, fenetres. Le fond est regenere
-                // une fois pour l'apparence (cache de `atelier::fond`).
-                if crate::gui::atelier::reglages::regle_apparence(apparence) {
-                    degats.tout();
-                }
-                return;
+                applique_reglage(Reglage::Sortie(suivante));
             }
-            Some(segment @ (c::Action::AnimationsNormales | c::Action::AnimationsReduites
-                | c::Action::AnimationsAucune)) => {
-                use crate::gui::atelier::animations::Mode;
-                crate::gui::atelier::reglages::regle_animations(match segment {
-                    c::Action::AnimationsReduites => Mode::Reduit,
-                    c::Action::AnimationsAucune => Mode::Aucun,
-                    _ => Mode::Normal,
+            // Un appui essaie l'autre vitesse, un second la garde ; sans
+            // second appui, l'ecran revient seul a la precedente.
+            Some(c::Action::Cadence) => { crate::drivers::dcn_mode::alterne(); }
+            Some(c::Action::Apparence) => {
+                // Tout change : fond, verre, fenetres.
+                let sombre = reglages::apparence() == Apparence::Sombre;
+                if applique_reglage(Reglage::Sombre(!sombre)) { degats.tout(); }
+            }
+            Some(c::Action::Animations) => {
+                reglages::regle_animations(match reglages::animations() {
+                    Mode::Normal => Mode::Reduit,
+                    Mode::Reduit => Mode::Aucun,
+                    Mode::Aucun => Mode::Normal,
                 });
-                for s in c::SEGMENTS_ANIMATIONS {
-                    degats.ajoute(Origine::Menu, rect_action_centre(s));
-                }
+            }
+            Some(page @ (c::Action::Wifi | c::Action::WifiPage | c::Action::BluetoothPage | c::Action::Reglages
+                | c::Action::Fonds | c::Action::Energie)) => {
+                bascule_centre(centre_ouvert, false, degats);
+                ouvre_app_integree(wins, home, degats, match page {
+                    c::Action::Fonds => window::KIND_FONDS,
+                    c::Action::Energie => window::KIND_ENERGIE,
+                    _ => window::KIND_SERVICES,
+                }, spawn_n);
                 return;
             }
             // Les memes chemins que le menu Applications : ecrire ce que la
@@ -4193,14 +4295,12 @@ fn handle_click(
                 crate::gui::power_screen::begin();
                 crate::kernel::power::reboot();
             }
-            Some(c::Action::QuitterBureau) => {
-                crate::serial_println!("BOUCHAUD_BUREAU_FIN raison=centre_quitter");
-                *quit = true;
-                return;
-            }
             None => {}
         }
-        if !c::dans_panneau(l, b, mx, my) {
+        if c::dans_panneau(l, b, mx, my) {
+            // Une tuile en change souvent une autre (le son et sa sourdine).
+            degats.ajoute(Origine::Menu, empreinte_centre());
+        } else {
             bascule_centre(centre_ouvert, false, degats);
         }
         return;
@@ -4208,17 +4308,12 @@ fn handle_click(
     // Une barre cachee ne recoit aucun clic : il est pour la fenetre dessous.
     let barre = |r: &window::Rect| window::barre_haute_visible() && r.hit(mx, my);
     if (barre(&widgets::bouton_centre())
-        || (window::dock_visible() && widgets::indicateur_version().hit(mx, my)))
+        || (window::dock_visible() && widgets::indicateur_version().hit(mx, my)
+            && widgets::cible_dock(wins, mx, my).is_none()))
         && !*menu_open
     {
-        // BOUCHAUD_ATELIER_VERSION_V1 : l'indicateur ouvre le centre, dont le
-        // bloc Systeme est le panneau detaille.
-        // BOUCHAUD_VISUELS_CENTRE_V2 : le bouton ouvre le panneau BouchaudVisuels ;
-        // l'indicateur de version garde celui d'Atelier (mises a jour,
-        // alimentation).
-        if barre(&widgets::bouton_centre()) {
-            crate::gui::visuels_centre::ouvre(home);
-        }
+        // BOUCHAUD_ATELIER_VERSION_V1 : l'indicateur de version ouvre le meme
+        // panneau, dont le pied dit l'etat des mises a jour.
         bascule_centre(centre_ouvert, true, degats);
         return;
     }
@@ -4250,6 +4345,7 @@ fn handle_click(
             bascule_centre(centre_ouvert, false, degats);
             window::regle_menu_fenetre(Some((b.x, agrandie)));
             *menu_open = true;
+            anime_menu(true);
             degats.ajoute(Origine::Menu, empreinte_menu());
             degats.ajoute(Origine::BarreHaute, barre_haute_rect());
             return;
@@ -4257,6 +4353,12 @@ fn handle_click(
     }
     if !*menu_open && barre(&widgets::bouton_recherche()) {
         bascule_centre(centre_ouvert, false, degats);
+        ouvre_recherche(menu_open, degats);
+        return;
+    }
+    if *menu_open && window::lanceur()
+        && crate::gui::atelier::lanceur::champ(window::carte_lanceur()).contient(mx, my) {
+        ferme_menu(menu_open, degats);
         ouvre_recherche(menu_open, degats);
         return;
     }
@@ -4275,8 +4377,9 @@ fn handle_click(
         //     surligne rien non plus.
         //
         // Ce qui est surligne doit etre ce qui s'ouvre. Une seule definition.
-        if let Some(row) = window::ligne_menu_survolee(mx, my) {
-            if window::lanceur() && row >= window::applications() {
+        let bouton = window::lanceur().then(|| window::bouton_lanceur_sous(mx, my)).flatten();
+        if let Some(row) = bouton.or_else(|| window::ligne_menu_survolee(mx, my)) {
+            if bouton.is_none() && window::lanceur() && row >= window::applications() {
                 // Une application de la bibliotheque (BOUCHAUD_PAQUETS_V1).
                 if let Some(app) = crate::gui::bibliotheque::liste().get(row - window::applications()) {
                     crate::serial_println!("BOUCHAUD_PKG_LANCE id={} exec={}", app.id, app.exec);
@@ -4317,6 +4420,7 @@ fn handle_click(
                 }
             }
         }
+        if !*quit { anime_menu(false); }
         *menu_open = false;
         // Le menu se referme : la zone qu'il OCCUPAIT redevient bureau -- son
         // ombre portee comprise, sans quoi la bande sombre resterait a l'ecran --
@@ -4341,6 +4445,7 @@ fn handle_click(
         window::ancre_menu_barre(depuis_marque);
         crate::gui::bibliotheque::rafraichit();
         *menu_open = true;
+        anime_menu(true);
         journalise_menu();
         for (rect, cible) in transition::menu_bascule(window::menu_proto(), barre_taches_rect()).iter() {
             degats.ajoute(origine_de(cible), rect);

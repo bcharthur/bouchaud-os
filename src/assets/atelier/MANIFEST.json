@@ -30,6 +30,11 @@
     "icones-bouchaud": {
       "licence": "projet Bouchaud OS",
       "source": "tools/assets/icones.py (dessins vectoriels originaux)"
+    },
+    "fluent": {
+      "licence": "MIT",
+      "source": "@fluentui/svg-icons 1.1.348 (npm)",
+      "texte": "assets/atelier/sources/fluent/LICENSE"
     }
   },
   "fichiers": {
@@ -1464,6 +1469,262 @@
     "src/assets/atelier/apps/connexions-104.png": {
       "sha256": "b568a2fa0058bd4d574b45c6efb5d6f28afcaf9b73e84a5dd96c8edf00c65325",
       "octets": 6533,
+      "largeur": 104,
+      "hauteur": 104,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/symboles/fluent-wifi_1-16.png": {
+      "sha256": "552a3832f9fda411156d67ad284dd17e8dc19e0e52494467f17a809cedea7db1",
+      "octets": 243,
+      "largeur": 16,
+      "hauteur": 16,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-wifi_1-18.png": {
+      "sha256": "49c7ebf5d2d3ccf934e3063d5dd4c34bebe174a1a9463306a54f377cb49c6975",
+      "octets": 263,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-developer_board-16.png": {
+      "sha256": "226002bd85b4ba822aedb3f7ec20c2245102065e005b5431289a3fd87e5e99a3",
+      "octets": 253,
+      "largeur": 16,
+      "hauteur": 16,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-bluetooth-18.png": {
+      "sha256": "63a3948d8afd751d233ff914109a61ed2a53d7e20efd77e128e04dc045a2e27b",
+      "octets": 220,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-speaker_2-18.png": {
+      "sha256": "9be6426a9343f04afbadb893a2821baa89819c449cd53988841879424f0f7899",
+      "octets": 274,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-speaker_mute-18.png": {
+      "sha256": "a9a1653601de84590799dc3f21f796a622aa1a72b08eadc83fe171e2e0f0c6c4",
+      "octets": 261,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-weather_moon-18.png": {
+      "sha256": "e56f0029b3d5fa27d0e1d17261dff3ce40cc16c55b0b455f77e45b7a54b42575",
+      "octets": 272,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-weather_sunny-18.png": {
+      "sha256": "35a0c930a18fd3d9571c493b5ce01baba409d1872f32f5fdc7a0baba7e3110cd",
+      "octets": 275,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-music_note_2-18.png": {
+      "sha256": "bb631a4b78aed910ab05f6fc57bda3a38f4ad424b20eb1b4c74f5a84d1014f54",
+      "octets": 298,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-sparkle-18.png": {
+      "sha256": "fdf3d1c93a21d856a8e05aaa1351207a5ae3b6fe65ae904435314460d4383f40",
+      "octets": 236,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-arrow_sync-18.png": {
+      "sha256": "3ec1cbac88430fdc1d7c4807b2bc09d4fdff5a0d12b538bf13f8fa97a6c6af41",
+      "octets": 274,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-image-18.png": {
+      "sha256": "856a73f9f0bbc779b7159b2f76323739b82435df9cdcedec00e9b9c87c5c9e6f",
+      "octets": 267,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-flash-18.png": {
+      "sha256": "89920587346b5b12de1d6f334fcf22201a4adbd7ecd3c03060188bd95cb8d283",
+      "octets": 262,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-settings-18.png": {
+      "sha256": "93096716c8a2907ceeba9f65c1825b006326a5735f20cf5bb64302768be95393",
+      "octets": 300,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-search-16.png": {
+      "sha256": "23ae3f69ed298a8dc81983dfa69e5f1dc045ae0ecd6e073f45bc6a0e4b9d5b04",
+      "octets": 244,
+      "largeur": 16,
+      "hauteur": 16,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-search-18.png": {
+      "sha256": "f682bca69e060bedcddd3fe1fd6f54084898cd40f62ec98a451d065364a9d86d",
+      "octets": 281,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-options-16.png": {
+      "sha256": "75247bc20a71bee7fc249e0a6630d73f8105da024237926b3ea453659816ab36",
+      "octets": 218,
+      "largeur": 16,
+      "hauteur": 16,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-desktop-18.png": {
+      "sha256": "0af60f9563f7a70569ceda25b1ee8e5e30a5cd12336ba1f3d9074809f29fb839",
+      "octets": 229,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-plug_disconnected-16.png": {
+      "sha256": "0f5528c37da07ec937b9b8f6c572d35fbc86f7c816ac484cb802992f4267cc74",
+      "octets": 300,
+      "largeur": 16,
+      "hauteur": 16,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-power-18.png": {
+      "sha256": "fd199ddb1754884779c9830bbe077dcfedb8fd36a0fa86edb5cc9b7c7633c56c",
+      "octets": 259,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-arrow_counterclockwise-18.png": {
+      "sha256": "d09682548c1a0240d959b1838de57d3f29d27278ce10a1ec440b48e650e3a1c2",
+      "octets": 280,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-pulse-18.png": {
+      "sha256": "4772a76877f2718328afceb5f12d0a11e3383d1f5f5e3fb913a7fd4202e631b1",
+      "octets": 232,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-chevron_right-16.png": {
+      "sha256": "f89e99ee90d359dc3b386338ac6f9613196caa666ea8d08421768b64e5f817dc",
+      "octets": 123,
+      "largeur": 16,
+      "hauteur": 16,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-alert-18.png": {
+      "sha256": "c2735da0580ccb4e7bfb40746452a776f728b9b1042da705282be43ab4d71b0f",
+      "octets": 253,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-dismiss-16.png": {
+      "sha256": "672c9c1282f1d2f1705384660d02e68e7b2f5db3b76a19a1ae37e6ac4a274614",
+      "octets": 125,
+      "largeur": 16,
+      "hauteur": 16,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/symboles/fluent-chevron_left-16.png": {
+      "sha256": "2eb6e21130d304a239efb5bd706e0f989b3fa909eaf562325b92645f600484cb",
+      "octets": 120,
+      "largeur": 16,
+      "hauteur": 16,
+      "alpha": true,
+      "licence": "fluent"
+    },
+    "src/assets/atelier/apps/personnalisation-18.png": {
+      "sha256": "baa7729e7052071f09d8815b46a915f2599cf2f39e6ef794245b9f72fb728ae0",
+      "octets": 676,
+      "largeur": 18,
+      "hauteur": 18,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/personnalisation-48.png": {
+      "sha256": "80d2bd8705c0fd21bb8bfb6db2fe2994fdbe1eda7fc0b459ca1141f5a0943d15",
+      "octets": 2212,
+      "largeur": 48,
+      "hauteur": 48,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/personnalisation-56.png": {
+      "sha256": "929b43084993991d107a3af2fe6c610b4b61fe8316c6ad13f01290586dd6e858",
+      "octets": 2753,
+      "largeur": 56,
+      "hauteur": 56,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/personnalisation-64.png": {
+      "sha256": "a1f28cbd6f7913becb980e6529222e60f9ddfb8c84438f2518924a55849fdb33",
+      "octets": 3078,
+      "largeur": 64,
+      "hauteur": 64,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/personnalisation-72.png": {
+      "sha256": "847f3f6247281f3f47ce50c332ffdc9ca5b1c9353c978d16a4cb26fabb1ca9c5",
+      "octets": 3679,
+      "largeur": 72,
+      "hauteur": 72,
+      "alpha": true,
+      "licence": "icones-bouchaud"
+    },
+    "src/assets/atelier/apps/personnalisation-104.png": {
+      "sha256": "3277bc43e91e3ad0ce6a845d6b5e9a9ca078ff4ab11a6557898ef9bea5953468",
+      "octets": 5696,
       "largeur": 104,
       "hauteur": 104,
       "alpha": true,

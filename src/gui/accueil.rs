@@ -212,7 +212,7 @@ impl Venue {
     }
 }
 
-/// La barre descend, le Dock monte, puis les widgets arrivent un a un.
+/// Les ilots puis le dock montent, puis les widgets arrivent un a un.
 /// `widgets_prets` les fait avancer et dit quand ils ont leur image.
 pub fn arrivee(barre: (i32, i32, i32, i32), dock: (i32, i32, i32, i32), peint_barre: &dyn Fn(), peint_dock: &dyn Fn(),
                mut widgets_prets: impl FnMut() -> bool) {
@@ -226,7 +226,7 @@ pub fn arrivee(barre: (i32, i32, i32, i32), dock: (i32, i32, i32, i32), peint_ba
     let mut venues = Vec::new();
     let mut prepare = || if mode != Mode::Aucun {
         // Datees du debut du mouvement, ci-dessous.
-        venues.extend(Venue::prend(barre, 0, -barre.3, peint_barre));
+        venues.extend(Venue::prend(barre, 0, 70, peint_barre));
         venues.extend(Venue::prend(dock, 60, 70, peint_dock));
     };
     if A_LEVER.swap(false, Ordering::Relaxed) { revele(&mut prepare); } else { prepare(); }

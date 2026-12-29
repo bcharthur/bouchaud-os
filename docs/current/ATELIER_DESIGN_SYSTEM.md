@@ -2,6 +2,39 @@
 
 Branche `claude/atelier-experience-20261103`, partie de `main@69e179a4` (Atomic Platform fusionnée). Rien ici ne touche à P13, à la mise à jour A/B, à l'ordonnanceur ni à la sécurité.
 
+## 0. Le bureau en îlots (BOUCHAUD_ILOTS_V1)
+
+L'interface vient de Smooth (`third_party/smooth/PROVENANCE.md`). Les sections suivantes
+racontent les étapes précédentes ; là où elles parlent d'une barre du haut, d'une photo de
+fond ou de DejaVu, celle-ci fait foi.
+
+- **Une seule rangée, en bas** : processeur, mémoire, état (réseau, date, heure), pastille
+  (application active, recherche), puis les applications. Rien n'est réservé en haut.
+  Géométrie : `ilots.rs`, `dock.rs` ; bande commune : `disposition::ilots`.
+- **Deux panneaux** : la carte des applications (`lanceur.rs`) et les réglages rapides
+  (`centre.rs`). Chacun sort de l'îlot qui l'ouvre.
+- **Verre** : fond flouté et ravivé, teinte en dégradé, liseré blanc d'un pixel qui
+  s'éteint vers le bas, ombre qui tombe de six pixels (`matiere.rs`, `ombre.rs`). Ce qu'une
+  plaque peint tient dans `disposition::empreinte_verre`.
+- **Mouvement** : des ressorts (`ressort.rs`), au plus critique en partant ; le mode réduit
+  n'en garde aucun déplacement.
+- **Couleur** : l'accent est tiré du fond d'écran, ou choisi (`couleur.rs`).
+- **Police** : Selawik. **Symboles** : Fluent.
+
+### Personnalisation (BOUCHAUD_PERSONNALISATION_V1)
+
+`/bin/personnalisation-gui` (anneau 3) envoie « perso:clé=valeur » ; le bureau n'écoute que
+ce programme, vérifie la valeur (`personnalisation.rs`), l'applique aussitôt et l'écrit une
+seconde après le dernier geste dans `/home/atelier/.config/personnalisation`. L'état se lit
+dans `/proc/bouchaud/personnalisation`. Épreuve : `tools/ci/banc_personnalisation.py`.
+
+| Page | Choix |
+|---|---|
+| Apparence | clair ou sombre, couleur, fond d'écran |
+| Verre | opacité, flou, ombres, reflet du bord, coins |
+| Mouvement | mouvement des fenêtres, vitesse, souplesse, bond au lancement |
+| Barre et bureau | loupe, processeur, mémoire, date, horloge et calendrier |
+
 ## 1. Cartographie du rendu existant
 
 Tout le bureau est un **fil noyau** (`gui::window_manager`) qui compose par **dégâts** dans un double tampon logiciel (`drivers::display::bochs`, BGA 1280×720 en QEMU BIOS, GOP sur matériel). Il ne redessine que sur événement, et au plus `PERIODE_TRAME_MS` par seconde.

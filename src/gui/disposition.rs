@@ -29,12 +29,13 @@
 // d'inclure ce fichier tel quel via `#[path]`, sans le noyau autour.
 use super::protocole::Rect;
 
-/// Hauteur de la barre du haut. Doit rester egale a `window::BAR_H`.
-pub const HAUTEUR_BARRE: u32 = 30;
+/// Place reservee en HAUT de l'ecran : aucune, tout vit dans la rangee du bas
+/// (BOUCHAUD_ILOTS_V1). Doit rester egale a `window::BAR_H`.
+pub const HAUTEUR_BARRE: u32 = 0;
 
 /// Hauteur de la BANDE du bas : le dock flottant Atelier, sa marge et son
 /// ombre (`atelier::dock::HAUTEUR_ZONE`). Doit rester egale a `window::DOCK_H`.
-pub const HAUTEUR_ZONE_DOCK: u32 = 120;
+pub const HAUTEUR_ZONE_DOCK: u32 = 80;
 
 /// Debord de l'ombre portee, en pixels.
 ///
@@ -60,18 +61,15 @@ pub const BANDE_ACCENT: i32 = 6;
 pub const LARGEUR_CURSEUR: u32 = 14;
 pub const HAUTEUR_CURSEUR: u32 = 22;
 
-/// Barre du HAUT : titre, statistiques CPU/RAM/Disque, horloge.
-///
-/// C'est ici que se trouvent les seuls pixels du bureau qui changent tout
-/// seuls. Voir `widgets::draw_topbar`.
-pub const fn barre_haute(largeur: u32) -> Rect {
-    Rect::neuf(0, 0, largeur, HAUTEUR_BARRE)
+/// Les ilots d'etat : horloge, reseau, processeur, memoire. Ils partagent la
+/// bande du bas avec l'ilot des applications. Voir `widgets::draw_barre_haute`.
+pub const fn ilots(largeur: u32, hauteur: u32) -> Rect {
+    barre_taches(largeur, hauteur)
 }
 
 /// Bande du BAS : le dock (cellule Applications et cellules de fenetres).
 ///
-/// Rien n'y change avec le temps : elle ne depend que de la liste des fenetres
-/// et de l'ouverture du menu. Pleine largeur : le dock est centre et sa
+/// Pleine largeur : le dock est centre et sa
 /// largeur suit le nombre de fenetres, donc un dock qui retrecit est repeint
 /// en entier par un seul degat.
 pub const fn barre_taches(largeur: u32, hauteur: u32) -> Rect {
@@ -110,6 +108,23 @@ pub fn empreinte_fenetre_peinte(cadre: Rect) -> Rect {
         cadre.y - DEBORD_OMBRE as i32,
         cadre.largeur.saturating_add(DEBORD_OMBRE * 2),
         cadre.hauteur.saturating_add(DEBORD_OMBRE * 2),
+    )
+}
+
+/// Debord de l'ombre du verre flottant : ilots, menus, panneaux. Egal a
+/// `atelier::ombre::DEBORD`.
+pub const DEBORD_VERRE: u32 = 26;
+
+/// Ce qu'une plaque de VERRE occupe, ombre comprise.
+pub fn empreinte_verre(cadre: Rect) -> Rect {
+    if cadre.vide() {
+        return cadre;
+    }
+    Rect::neuf(
+        cadre.x - DEBORD_VERRE as i32,
+        cadre.y - DEBORD_VERRE as i32,
+        cadre.largeur.saturating_add(DEBORD_VERRE * 2),
+        cadre.hauteur.saturating_add(DEBORD_VERRE * 2),
     )
 }
 

@@ -70,11 +70,11 @@ impl Banc {
             .map_or(bureau, |b| (b.x + b.w / 2, b.y + b.h / 2));
         let (x, y, appui) = match n {
             // Balayages rapides le long du Dock.
-            0..=99 => (va(n, 34, l / 5, l * 4 / 5), h - 40, false),
+            0..=99 => (va(n, 34, l / 5, l * 4 / 5), h - 34, false),
             // Entrees et sorties par le haut.
             100..=179 => (va(n, 80, l / 3, l * 2 / 3), va(n, 12, h - 170, h - 8), false),
             // Dans la zone d'influence, mais sur aucune icone.
-            180..=239 => (va(n, 24, l / 4, l * 3 / 4), va(n, 10, h - 119, h - 96), false),
+            180..=239 => (va(n, 24, l / 4, l * 3 / 4), va(n, 10, h - 79, h - 62), false),
             // Menu Applications, ouvert depuis le Dock agrandi.
             240..=259 => (apps.0, apps.1, false),
             260..=261 => (apps.0, apps.1, true),

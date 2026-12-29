@@ -3,7 +3,7 @@
  * (BOUCHAUD_ATLAS_POLICE_V1).
  *
  * Le noyau publie dans /usr/share/atelier/glyphes-<px>.bin les glyphes qu'il
- * dessine LUI-MEME pour le bureau (fontdue, DejaVu Sans) : memes couvertures,
+ * dessine LUI-MEME pour le bureau (fontdue, Selawik) : memes couvertures,
  * memes avances, meme ligne de base, meme melange au pixel pres
  * (`drivers/display/pixels.rs::melange`), meme gras (chaque pixel double vers
  * la droite). Une application qui dessine avec ce fichier ressemble donc au

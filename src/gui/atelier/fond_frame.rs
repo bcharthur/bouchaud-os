@@ -30,6 +30,39 @@ struct Source {
     /// La soie telle qu'au debut du passage : la recalculer a chaque image
     /// prenait plus d'une trame.
     soie: Vec<u32>,
+    /// Prochain releve de l'accent (`couleur::accent`).
+    releve_ms: u64,
+}
+
+/// Entre deux releves de l'accent : un fond choisi en cours de session donne sa
+/// couleur au bureau sans que chaque image d'une video ne la fasse trembler.
+const RELEVE_MS: u64 = 5_000;
+/// Ecart de teinte, en degres, sous lequel l'accent ne change pas.
+const TEINTE_VOISINE: f32 = 20.0;
+
+impl Source {
+    /// Lit la copie floutee au quart : peu de pixels, deja moyennes.
+    fn releve_accent(&mut self) {
+        let (l, h) = (self.client.surface.largeur, crate::gui::framebuffer::height());
+        let (ql, qh) = (l / 4, h / 4);
+        if ql == 0 || qh == 0 { return; }
+        let mut vus: Vec<u32> = Vec::with_capacity(512);
+        let mut rang = alloc::vec![0u32; ql];
+        for i in 0..16 {
+            let q = i * qh / 16;
+            lit_face(&self.client, h + q / 4, q % 4 * ql, &mut rang);
+            vus.extend(rang.iter().step_by((ql / 32).max(1)));
+        }
+        let neuf = super::couleur::accent(vus.into_iter());
+        let proche = match (neuf, super::reglages::accent()) {
+            (Some(a), Some(b)) => {
+                let d = (a.tsl().0 - b.tsl().0).abs();
+                d.min(360.0 - d) < TEINTE_VOISINE
+            }
+            _ => false,
+        };
+        if !proche { super::reglages::regle_accent(neuf); }
+    }
 }
 
 static mut SOURCE: Option<Source> = None;
@@ -103,7 +136,7 @@ pub fn tour(maintenant_ms: u64, (l, h): (usize, usize), voulue: bool) -> bool {
             crate::serial_println!("BOUCHAUD_FOND_FRAME lance pid={} essai={}", client.pid, essais);
             // SAFETY : comme `source`.
             unsafe {
-                SOURCE = Some(Source { client, prete: false, demande_ms: None, fondu: 0, rangs: [Vec::new(), Vec::new()], soie: Vec::new() });
+                SOURCE = Some(Source { client, prete: false, demande_ms: None, fondu: 0, rangs: [Vec::new(), Vec::new()], soie: Vec::new(), releve_ms: 0 });
             }
         }
         Err(e) => {
@@ -119,6 +152,10 @@ pub fn tour(maintenant_ms: u64, (l, h): (usize, usize), voulue: bool) -> bool {
 pub fn avance(maintenant_ms: u64, souris: (usize, usize)) -> Option<bool> {
     let s = source()?;
     let neuve = core::mem::take(&mut s.prete);
+    if neuve && maintenant_ms >= s.releve_ms {
+        s.releve_ms = maintenant_ms + RELEVE_MS;
+        s.releve_accent();
+    }
     // Le lecteur repart de l'image deja a l'ecran : un fondu la troublerait.
     if neuve && s.fondu == 0 && (super::fond::image_gardee() || unsafe { *core::ptr::addr_of!(D_EMBLEE) }) { s.fondu = FONDU; }
     if neuve && s.fondu < FONDU {
@@ -136,13 +173,18 @@ pub fn avance(maintenant_ms: u64, souris: (usize, usize)) -> Option<bool> {
 /// Une image attend-elle sa trame ?
 pub fn prete() -> bool { source().is_some_and(|s| s.prete) }
 
+/// Un morceau de la face du programme : la seule lecture de sa surface.
+fn lit_face(client: &Client, y: usize, x: usize, vers: &mut [u32]) {
+    client.surface.copie_ligne_de(client.face(), y, x, vers.len(), vers);
+}
+
 /// Peint un morceau de la ligne `y`. `soie` peint l'ancien fond sous le verre,
 /// encore visible pendant le passage. Faux : rien a peindre.
 pub fn ligne(x0: usize, y: usize, sortie: &mut [u32], verre: bool, soie: impl FnOnce(&mut [u32])) -> bool {
     let Some(s) = source().filter(|s| s.fondu != 0) else { return false };
     // Toujours la face : le programme n'y ecrit plus.
     let (client, h) = (&s.client, crate::gui::framebuffer::height());
-    let lit = |y: usize, x: usize, vers: &mut [u32]| client.surface.copie_ligne_de(client.face(), y, x, vers.len(), vers);
+    let lit = |y: usize, x: usize, vers: &mut [u32]| lit_face(client, y, x, vers);
     if s.fondu == FONDU && !verre {
         lit(y, x0, sortie);
         return true;

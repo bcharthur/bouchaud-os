@@ -57,7 +57,7 @@ macro_rules! tuile {
 /// Les tuiles dans leur ordre propre (INDEPENDANT de `window::ICONS`).
 /// Le bureau comme le dock doivent utiliser `pour_kind` / `pour_app`, jamais
 /// le rang d'une icone de bureau : l'index 8 est Moniteur, 11 est DOOM.
-const SOURCES: [[&[u8]; 6]; 22] = [
+const SOURCES: [[&[u8]; 6]; 23] = [
     tuile!("navigateur"),
     tuile!("calculatrice"),
     tuile!("terminal"),
@@ -80,6 +80,7 @@ const SOURCES: [[&[u8]; 6]; 22] = [
     tuile!("energie"),
     tuile!("stockage"),
     tuile!("connexions"),
+    tuile!("personnalisation"),
 ];
 
 pub const NOMBRE: usize = SOURCES.len();
@@ -119,6 +120,7 @@ const ASSISTANT: usize = 18;
 const ENERGIE: usize = 19;
 const STOCKAGE: usize = 20;
 const CONNEXIONS: usize = 21;
+const PERSONNALISATION: usize = 22;
 /// Indice de la tuile du lanceur d'applications (cellule du Dock).
 pub const LANCEUR: usize = 12;
 
@@ -235,6 +237,7 @@ pub fn pour_kind(kind: usize) -> Option<usize> {
         crate::gui::window::KIND_ENERGIE => Some(ENERGIE),
         crate::gui::window::KIND_STOCKAGE => Some(STOCKAGE),
         crate::gui::window::KIND_CONNEXIONS => Some(CONNEXIONS),
+        crate::gui::window::KIND_PERSONNALISATION => Some(PERSONNALISATION),
         crate::gui::window::KIND_INSIGHTS => Some(7),
         crate::gui::window::KIND_LOGICIELS => Some(LOGICIELS),
         3 => Some(8), // Moniteur
@@ -269,6 +272,7 @@ pub fn pour_app(app: &crate::gui::window::App) -> Option<usize> {
             crate::gui::window_manager::CHEMIN_ENERGIE => ENERGIE,
             crate::gui::window_manager::CHEMIN_STOCKAGE => STOCKAGE,
             crate::gui::window_manager::CHEMIN_CONNEXIONS => CONNEXIONS,
+            crate::gui::window_manager::CHEMIN_PERSONNALISATION => PERSONNALISATION,
             crate::gui::window_manager::CHEMIN_TACHES => TACHES,
             crate::gui::window_manager::CHEMIN_REGLAGES => 5,
             _ => return None,
