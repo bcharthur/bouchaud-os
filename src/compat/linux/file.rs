@@ -429,7 +429,7 @@ pub fn lit_octets(fd: i32, buffer: u64, count: usize, non_bloquant: bool) -> i64
             (fin - offset) as i64
         }
         FdKind::Dir(_) | FdKind::DossierMonte(_) => -errno::EISDIR,
-        FdKind::Framebuffer | FdKind::VirtualTerminal | FdKind::GpuRender(_) | FdKind::GpuAmd(_) => -errno::EINVAL,
+        FdKind::Framebuffer | FdKind::VirtualTerminal | FdKind::GpuRender(_) | FdKind::GpuAmd(_) | FdKind::GpuTravail(_) => -errno::EINVAL,
         #[cfg(feature = "banc-gpu-venus")]
         FdKind::GpuFence(_) => -errno::EINVAL,
         FdKind::InputKeyboard => read_input(buffer, count, input::Device::Keyboard),
@@ -973,7 +973,7 @@ fn ecrit_octets_interne(fd: i32, data: &[u8], verrou_tenu: bool) -> i64 {
             data.len() as i64
         }
         FdKind::Dir(_) | FdKind::DossierMonte(_) => -errno::EISDIR,
-        FdKind::Framebuffer | FdKind::VirtualTerminal | FdKind::GpuRender(_) | FdKind::GpuAmd(_) => -errno::EINVAL,
+        FdKind::Framebuffer | FdKind::VirtualTerminal | FdKind::GpuRender(_) | FdKind::GpuAmd(_) | FdKind::GpuTravail(_) => -errno::EINVAL,
         #[cfg(feature = "banc-gpu-venus")]
         FdKind::GpuFence(_) => -errno::EINVAL,
         FdKind::InputKeyboard | FdKind::InputMouse => count as i64,
@@ -3400,6 +3400,7 @@ pub fn sys_ioctl(fd: i32, request: u64, arg: u64) -> i64 {
         }
         FdKind::GpuRender(session) => super::virtgpu::ioctl(&session, request as u32, arg),
         FdKind::GpuAmd(client) => super::amdgpu::ioctl(&client, request as u32, arg),
+        FdKind::GpuTravail(travail) => super::amdgpu::ioctl_travail(travail, request as u32, arg),
         #[cfg(feature = "banc-gpu-venus")]
         FdKind::GpuFence(instant) => super::virtgpu::ioctl_fence(instant, request as u32, arg),
         // --- Sortie audio, protocole OSS -------------------------------------
@@ -4135,6 +4136,7 @@ fn readable(fd: i32) -> bool {
         }
         FdKind::EventFd(state) => state.lock().counter > 0,
         FdKind::Inotify(etat) => etat.lock().instance.lisible(),
+        FdKind::GpuTravail(travail) => crate::drivers::amd::clients::fini(travail),
         #[cfg(feature = "banc-gpu-venus")]
         FdKind::GpuFence(_) => true,
         FdKind::TimerFd(state) => {
@@ -4169,6 +4171,8 @@ fn readiness_deadline_ns(fd: i32) -> Option<u64> {
             ))
         }
         FdKind::Socket(_) => Some(crate::kernel::timer::monotonic_ns().saturating_add(2_000_000)),
+        // Le GPU ne previent pas de la fin d'un travail : la relire.
+        FdKind::GpuTravail(_) => Some(crate::kernel::timer::monotonic_ns().saturating_add(500_000)),
         _ => None,
     }
 }
