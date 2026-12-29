@@ -39,7 +39,7 @@ rm -rf /s/slot; mkdir -p /s/slot; cp arch/x86/boot/bzImage /s/slot/bootx64.efi
 rm -rf "$D/env"; mkdir -p "$D/env"
 git clone -q --no-hardlinks "$RACINE" "$D/env/depot"; git -C "$D/env/depot" checkout -q "$SHA"
 [ "$(git -C "$D/env/depot" rev-parse HEAD)" = "$SHA" ]
-(cd "$D/env/depot" && tools/ci/build_kernel.sh > "$D/noyau-bouchaud.log" 2>&1 && tools/ci/fabrique-scenario-endurance.sh endurance-scenario > "$D/scenario.log" 2>&1)
+(cd "$D/env/depot" && tools/ci/build_kernel.sh > "$D/noyau-bouchaud.log" 2>&1 && tools/ci/fabrique-scenario-endurance.sh endurance-scenario kvm > "$D/scenario.log" 2>&1)
 (cd "$D/env/depot/target" && find . -type f ! -name 'bootimage-bouchaud-os.bin' -delete && find . -type d -empty -delete)
 cp "$ICI/campagne.sh" "$D/env/campagne.sh"
 cat > "$D/env/Dockerfile" <<'F'
