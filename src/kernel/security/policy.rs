@@ -360,10 +360,13 @@ pub fn renonce_secrets_current() {
 /// Un script d'une application (`AppRun`) s'execute sous l'image de son
 /// interpreteur, un programme du systeme : c'est le SCRIPT qui dit a qui il
 /// appartient. Il perd aussi les identifiants, comme tout programme installe.
-pub fn script_execute(chemin: &str) {
+pub fn script_execute(chemin: &str) { script_de(&task::current_process(), chemin) }
+
+/// La meme regle, pour un processus que le noyau construit.
+pub fn script_de(process: &task::Process, chemin: &str) {
     let application = super::autorisations::application_de(chemin);
     if application == 0 { return; }
-    avec_entree(&task::current_process(), |e| {
+    avec_entree(process, |e| {
         if e.application == 0 { e.application = application; }
         e.capabilities = e.capabilities.without(Capabilities::SECRETS);
     });

@@ -7,7 +7,7 @@
 pub(crate) mod agent;
 mod bureau;
 mod mots;
-pub use mots::{remainder_after_tokens, tokenize};
+pub use mots::{hors_guillemets, octets, remainder_after_tokens, tokenize, Protection};
 pub mod commands;
 pub mod editor;
 pub mod history;
@@ -596,26 +596,21 @@ pub fn run_capture(line: &str, cwd: &mut usize) -> String {
     vga::capture_take().unwrap_or_default()
 }
 
-/// Decoupe et execute une ligne (chainage + redirections).
+/// Decoupe et execute une ligne (chainage + redirections). Un operateur entre
+/// guillemets est du texte.
 fn run_line(line: &str, cwd: &mut usize) {
     let bytes = line.as_bytes();
-    let mut start = 0usize;
-    let mut i = 0usize;
-    let mut sep = Sep::Always;
-
-    while i < bytes.len() {
-        if bytes[i] == b';' {
-            run_chained(&line[start..i], sep, cwd);
-            sep = Sep::Always; i += 1; start = i;
-        } else if bytes[i] == b'&' && i + 1 < bytes.len() && bytes[i + 1] == b'&' {
-            run_chained(&line[start..i], sep, cwd);
-            sep = Sep::And; i += 2; start = i;
-        } else if bytes[i] == b'|' && i + 1 < bytes.len() && bytes[i + 1] == b'|' {
-            run_chained(&line[start..i], sep, cwd);
-            sep = Sep::Or; i += 2; start = i;
-        } else {
-            i += 1;
-        }
+    let (mut start, mut i, mut sep) = (0usize, 0usize, Sep::Always);
+    while let Some(p) = hors_guillemets(line, i, |b| matches!(b, b';' | b'&' | b'|')) {
+        let suivant = match (bytes[p], bytes.get(p + 1)) {
+            (b';', _) => (Sep::Always, p + 1),
+            (b'&', Some(b'&')) => (Sep::And, p + 2),
+            (b'|', Some(b'|')) => (Sep::Or, p + 2),
+            _ => { i = p + 1; continue; }
+        };
+        run_chained(&line[start..p], sep, cwd);
+        (sep, start) = suivant;
+        i = start;
     }
     run_chained(&line[start..], sep, cwd);
 }
@@ -633,10 +628,11 @@ fn run_chained(seg: &str, sep: Sep, cwd: &mut usize) {
     set_status(code);
 }
 
-/// Execute un segment : gere `$?` et la redirection `>`/`>>`, puis dispatche.
+/// Execute un segment : gere la redirection `>`/`>>`, puis dispatche. Les
+/// variables sont developpees APRES le decoupage : leur valeur est du texte,
+/// jamais un operateur.
 fn run_segment(seg: &str, cwd: &mut usize) -> i32 {
-    let expanded = expand_vars(seg);
-    let (cmd, redir) = parse_redirect(&expanded);
+    let (cmd, redir) = parse_redirect(seg);
     let cmd = trim(cmd);
     if cmd.is_empty() { return 0; }
 
@@ -645,7 +641,8 @@ fn run_segment(seg: &str, cwd: &mut usize) -> i32 {
             vga::capture_start();
             let code = run_pipeline(cmd, cwd);
             let out = vga::capture_take().unwrap_or_default();
-            let rc = commands::redirect(trim(path), &out, append, *cwd);
+            let path = unquote(&expand_vars(trim(path)));
+            let rc = commands::redirect(&path, &out, append, *cwd);
             if rc != 0 { rc } else { code }
         }
         None => run_pipeline(cmd, cwd),
@@ -657,18 +654,16 @@ fn run_segment(seg: &str, cwd: &mut usize) -> i32 {
 /// La sortie de chaque etage devient l'entree standard (`stdin`) de la suivante.
 fn run_pipeline(cmd: &str, cwd: &mut usize) -> i32 {
     // Decoupe sur les `|` simples (les `||` ont deja ete traites en amont).
-    let mut stages: Vec<&str> = Vec::new();
-    let b = cmd.as_bytes();
+    let mut stages: Vec<String> = Vec::new();
     let mut start = 0usize;
-    let mut i = 0usize;
-    while i < b.len() {
-        if b[i] == b'|' { stages.push(&cmd[start..i]); i += 1; start = i; }
-        else { i += 1; }
+    while let Some(p) = hors_guillemets(cmd, start, |b| b == b'|') {
+        stages.push(expand_vars(&cmd[start..p]));
+        start = p + 1;
     }
-    stages.push(&cmd[start..]);
+    stages.push(expand_vars(&cmd[start..]));
 
     if stages.len() == 1 {
-        return dispatch(trim(cmd), cwd);
+        return dispatch(trim(&stages[0]), cwd);
     }
 
     let mut input: Option<String> = None;
@@ -686,44 +681,8 @@ fn run_pipeline(cmd: &str, cwd: &mut usize) -> i32 {
     code
 }
 
-/// Developpe `$?`, `$NOM` et `${NOM}` dans un segment de commande.
-fn expand_vars(seg: &str) -> String {
-    if !contains(seg, "$") { return String::from(seg); }
-    use core::fmt::Write;
-    let mut out = String::new();
-    let b = seg.as_bytes();
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] != b'$' { out.push(b[i] as char); i += 1; continue; }
-        // $?
-        if i + 1 < b.len() && b[i + 1] == b'?' {
-            let _ = write!(out, "{}", last_status());
-            i += 2;
-            continue;
-        }
-        // ${NOM}
-        if i + 1 < b.len() && b[i + 1] == b'{' {
-            let mut j = i + 2;
-            while j < b.len() && b[j] != b'}' { j += 1; }
-            let name = &seg[i + 2..j];
-            if let Some(v) = env_get(name) { out.push_str(&v); }
-            i = if j < b.len() { j + 1 } else { j };
-            continue;
-        }
-        // $NOM
-        let mut j = i + 1;
-        while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_') { j += 1; }
-        if j > i + 1 {
-            let name = &seg[i + 1..j];
-            if let Some(v) = env_get(name) { out.push_str(&v); }
-            i = j;
-            continue;
-        }
-        out.push('$');
-        i += 1;
-    }
-    out
-}
+/// Developpe `$?`, `$NOM` et `${NOM}` dans une commande.
+fn expand_vars(seg: &str) -> String { mots::developpe(seg, last_status(), env_get) }
 
 /// Execute un script : chaque ligne non vide (et non commentaire `#`) est lancee.
 /// `ordo-variante [defaut|ipi-interactive]` : affiche (et bascule) la variante
@@ -1840,17 +1799,11 @@ fn contains(hay: &str, needle: &str) -> bool {
 
 /// Separe une commande de sa redirection `>`/`>>` eventuelle.
 fn parse_redirect(s: &str) -> (&str, Option<(&str, bool)>) {
-    let bytes = s.as_bytes();
-    // Cherche ">>" puis ">".
-    for w in 0..bytes.len() {
-        if bytes[w] == b'>' {
-            if w + 1 < bytes.len() && bytes[w + 1] == b'>' {
-                return (&s[..w], Some((&s[w + 2..], true)));
-            }
-            return (&s[..w], Some((&s[w + 1..], false)));
-        }
+    match hors_guillemets(s, 0, |b| b == b'>') {
+        Some(w) if s.as_bytes().get(w + 1) == Some(&b'>') => (&s[..w], Some((&s[w + 2..], true))),
+        Some(w) => (&s[..w], Some((&s[w + 1..], false))),
+        None => (s, None),
     }
-    (s, None)
 }
 
 /// Dispatcher : route le premier token vers la commande, renvoie un code retour.

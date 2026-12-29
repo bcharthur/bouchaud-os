@@ -426,34 +426,14 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
     // avec (interpreteur, argument, chemin du script, arguments d'origine...).
     // Quatre niveaux au plus (un script dont l'interpreteur est un script).
     let mut scripts: Vec<String> = Vec::new();
-    for _ in 0..4 {
-        let mut tete = [0u8; 160];
-        let lu = crate::fs::backing::read_at(node, 0, &mut tete);
-        if lu < 3 || &tete[0..2] != b"#!" {
-            break;
-        }
-        let fin = tete[..lu].iter().position(|&b| b == b'\n').unwrap_or(lu);
-        let ligne = match core::str::from_utf8(&tete[2..fin]) {
-            Ok(texte) => texte.trim(),
-            Err(_) => return Err(-errno::ENOEXEC),
-        };
-        let (interp, arg) = match ligne.split_once(|c: char| c == ' ' || c == '\t') {
-            Some((i, a)) => (i, a.trim()),
-            None => (ligne, ""),
-        };
-        if interp.is_empty() {
-            return Err(-errno::ENOEXEC);
-        }
-        let mut nouveau: Vec<String> = Vec::new();
-        nouveau.push(String::from(interp));
-        if !arg.is_empty() {
-            nouveau.push(String::from(arg));
-        }
-        nouveau.push(path.clone());
-        scripts.push(path.clone());
-        nouveau.extend(argv.iter().skip(1).cloned());
+    for _ in 0..crate::kernel::exec::SCRIPTS_MAX {
+        let lu = crate::kernel::exec::script(node, &path, &argv).map_err(|_| -errno::ENOEXEC)?;
+        let Some((interp, nouveau)) = lu else { break };
         argv = nouveau;
-        path = sans_liens(interp)?;
+        scripts.push(core::mem::replace(&mut path, sans_liens(&interp)?));
+        // L'interpreteur est un programme lance comme un autre : il lui faut les
+        // memes droits (Linux verifie son bit d'execution).
+        crate::kernel::security::execution::authorize_user_path(&path).map_err(|_| -errno::EACCES)?;
         node = {
             let fs = crate::fs::ramfs::fs();
             match fs.resolve(&path, cwd) {
