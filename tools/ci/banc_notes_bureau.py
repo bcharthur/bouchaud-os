@@ -87,7 +87,7 @@ class Banc(BancUtilisable):
         self.exige(r is not None and r.group(1) == "6", f"Ctrl+R relit le fichier : {r.group(1) if r else '?'} octets (6)")
         for nom, touches, attendu, dit in (
                 ("essai", ESSAI, "statut=0 octets=18", "F9 execute essai.rs dans /bin/essai-rust"),
-                ("boucle", BOUCLE_NOM, "statut=1 octets=17", "un programme sans fin est arrete avec une erreur")):
+                ("boucle", BOUCLE_NOM, "statut=1 octets=39", "un programme sans fin est arrete avec une erreur")):
             avant = self.taille()
             self.frappe("ctrl-o", *touches, "ret", "f9")
             e = self.attend(r"NOTES_GUI_ESSAI (statut=-?\d+ octets=\d+)", 30, avant)
