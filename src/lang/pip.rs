@@ -326,7 +326,7 @@ fn unzip_into(zip: &[u8], site: usize, metadata: &mut String) -> Result<usize, (
         let raw = &zip[data_start..data_start + comp_size];
         let data = match method {
             0 => raw.to_vec(),
-            8 => match crate::net::encoding::inflate::inflate(raw) {
+            8 => match crate::net::encoding::inflate::inflate(raw, crate::net::encoding::inflate::PLAFOND) {
                 Ok(d) => d,
                 Err(_) => {
                     println!("pip: decompression echouee pour {}", name);

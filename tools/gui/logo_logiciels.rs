@@ -4,11 +4,6 @@ extern crate alloc;
 
 #[path = "../../src/net/encoding/inflate.rs"]
 pub mod inflate;
-pub mod brotli {
-    pub fn decode(_: &[u8]) -> Option<Vec<u8>> {
-        None
-    }
-}
 pub mod net {
     pub mod encoding {
         pub use crate::inflate;

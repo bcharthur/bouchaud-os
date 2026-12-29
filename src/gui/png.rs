@@ -30,7 +30,6 @@
 //! `tools/gui/test_png.rs` l'inclut tel quel pour le comparer, image par image,
 //! a ce que le generateur d'assets a encode.
 
-use alloc::vec;
 use alloc::vec::Vec;
 
 /// Une image decodee, en `0xAARRGGBB`.
@@ -133,16 +132,21 @@ pub fn decode(octets: &[u8]) -> Option<Image> {
         _ => return None,
     };
 
-    let brut = crate::net::encoding::inflate::zlib_decode(&comprime).ok()?;
     let par_ligne = largeur.checked_mul(composantes)?;
-    if brut.len() < hauteur.checked_mul(par_ligne + 1)? {
+    let attendu = hauteur.checked_mul(par_ligne + 1)?;
+    // Un peu de reste apres la derniere ligne est tolere, pas une bombe.
+    let brut = crate::net::encoding::inflate::zlib_decode(&comprime, attendu + 4096).ok()?;
+    if brut.len() < attendu {
         return None;
     }
 
-    let mut lignes = vec![0u8; hauteur * par_ligne];
+    let mut lignes = Vec::new();
+    lignes.try_reserve_exact(hauteur * par_ligne).ok()?;
+    lignes.resize(hauteur * par_ligne, 0u8);
     defiltre(&brut, &mut lignes, hauteur, par_ligne, composantes)?;
 
-    let mut pixels = Vec::with_capacity(largeur * hauteur);
+    let mut pixels = Vec::new();
+    pixels.try_reserve_exact(largeur * hauteur).ok()?;
     for index in 0..largeur * hauteur {
         let source = &lignes[index * composantes..(index + 1) * composantes];
         pixels.push(match couleur {

@@ -30,7 +30,7 @@ pub fn build_get(host: &str, path: &str) -> String {
          User-Agent: {ua}\r\n\
          Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8\r\n\
          Accept-Language: fr-FR,fr;q=0.9,en;q=0.8\r\n\
-         Accept-Encoding: gzip, deflate, br\r\n\
+         Accept-Encoding: gzip, deflate\r\n\
          {cookie}Connection: close\r\n\r\n",
         path = path, host = host, ua = USER_AGENT, cookie = cookie_line
     )
