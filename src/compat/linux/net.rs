@@ -1586,11 +1586,8 @@ pub fn sys_recvmsg(fd: i32, msghdr: u64, flags: u32) -> i64 {
             }
         }
         ecrit_descripteurs_recus(msghdr, &installes);
-        let drapeaux = if tronque { MSG_CTRUNC } else { 0 };
-        let _ = user_write(msghdr.wrapping_add(MSG_FLAGS), &drapeaux.to_le_bytes());
-            }
         let drapeaux = if tronque || installes.len() < attendus { MSG_CTRUNC } else { 0 };
-        let _ = user_write(msghdr + MSG_FLAGS, &drapeaux.to_le_bytes());
+        let _ = user_write(msghdr.wrapping_add(MSG_FLAGS), &drapeaux.to_le_bytes());
         if name != 0 {
             user_write(msghdr.wrapping_add(MSG_NAMELEN), &16u32.to_le_bytes());
         }
