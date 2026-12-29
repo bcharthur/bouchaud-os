@@ -1047,10 +1047,17 @@ pub fn sys_msync(addr: u64, length: u64, flags: u32) -> i64 {
     };
     let (mut persist, mut atelier) = (false, false);
     for node in noeuds {
-        partage::writeback(node);
+        let durable = crate::fs::ramfs::fs().racine_durable(node);
+        // MS_ASYNC ne fait pas attendre, et une lecture par descripteur voit
+        // deja la projection (`coherence_avant_lecture`) : hors d'un volume
+        // durable, rien a recopier. Xvfb l'appelle sur ses 8 Mio d'ecran a
+        // chaque tour de boucle, et y passait 99 % d'un coeur.
+        if flags & ASYNC == 0 || durable.is_some() {
+            partage::writeback(node);
+        }
         if flags & SYNC != 0 {
-            use crate::fs::ramfs::{fs, Durable};
-            match fs().racine_durable(node) {
+            use crate::fs::ramfs::Durable;
+            match durable {
                 Some(Durable::Persist) => persist = true,
                 Some(Durable::Atelier) => atelier = true,
                 None => {}
