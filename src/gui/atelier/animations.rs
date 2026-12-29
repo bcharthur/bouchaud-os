@@ -24,6 +24,7 @@
 
 use super::dock::Boite;
 use super::mouvement::{applique, Courbe, PLEIN};
+use super::ressort::{self, Ressort};
 
 /// Nombre d'animations simultanees au plus.
 pub const CAPACITE: usize = 8;
@@ -50,6 +51,12 @@ pub const fn admet_instantane(retenus: usize, nouveau: usize) -> bool {
 /// une ouverture de 200 ms etait a moitie finie avant d'etre vue, et la
 /// mesure n'en montrait qu'une trame.
 pub const EN_ATTENTE: u64 = u64::MAX;
+
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+/// Allure des mouvements, en pour cent, et droit de depasser leur place : les
+/// choix de la personne (`personnalisation`).
+pub static ALLURE: AtomicU32 = AtomicU32::new(100);
+pub static SOUPLE: AtomicBool = AtomicBool::new(true);
 
 /// Reglage utilisateur du mouvement.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -83,6 +90,15 @@ pub enum Nature {
     /// Agrandir ou restaurer : l'image glisse d'un cadre a l'autre, puis se
     /// fond dans la fenetre reelle.
     Zoom,
+    /// Un ilot grandit jusqu'a devenir le panneau qu'il ouvre.
+    Deploie,
+    /// Le panneau se replie dans son ilot.
+    Replie,
+    /// Les icones du dock grandissent a l'arrivee du pointeur.
+    Loupe,
+    /// La rangee d'ilots revient a l'ecran, ou passe sous son bord.
+    Emerge,
+    Plonge,
 }
 
 /// Part du zoom pendant laquelle la fenetre reelle reste cachee (255 ms sur
@@ -111,22 +127,50 @@ impl Animation {
         self.debut_ms.saturating_add(self.duree_ms as u64)
     }
 
+    /// Millisecondes jouees a `maintenant_ms`, a l'allure choisie.
+    fn jouees(&self, maintenant_ms: u64) -> u64 {
+        maintenant_ms.saturating_sub(self.debut_ms) * ALLURE.load(Relaxed) as u64 / 100
+    }
+
     /// Avancement brut, 0..=PLEIN.
     pub fn avancement(&self, maintenant_ms: u64) -> u32 {
         if self.debut_ms == EN_ATTENTE {
             return if self.duree_ms == 0 { PLEIN } else { 0 };
         }
-        if self.duree_ms == 0 || maintenant_ms >= self.fin_ms() {
+        let ecoule = self.jouees(maintenant_ms);
+        if ecoule >= self.duree_ms as u64 {
             return PLEIN;
         }
-        let ecoule = maintenant_ms.saturating_sub(self.debut_ms);
         (ecoule * PLEIN as u64 / self.duree_ms as u64) as u32
     }
 
     /// Avancement apres la courbe de la nature.
     pub fn progression(&self, maintenant_ms: u64) -> u32 {
+        if let Some(r) = ressort_de(self.nature).filter(|_| self.duree_ms == duree_ms(Mode::Normal, self.nature)) {
+            if self.avancement(maintenant_ms) >= PLEIN { return PLEIN; }
+            return r.avance(self.ecoule(maintenant_ms));
+        }
         applique(courbe(self.nature), self.avancement(maintenant_ms))
     }
+
+    /// Millisecondes depuis la premiere trame montree.
+    pub fn ecoule(&self, maintenant_ms: u64) -> u64 {
+        if self.debut_ms == EN_ATTENTE { 0 } else { self.jouees(maintenant_ms) }
+    }
+}
+
+/// Le ressort d'une nature en mode normal ; les autres suivent une courbe. Son
+/// avancement peut depasser `PLEIN` avant de s'y poser.
+pub fn ressort_de(nature: Nature) -> Option<Ressort> {
+    let r = match nature {
+        Nature::Ouverture | Nature::Deploie => Some(ressort::PANNEAU),
+        Nature::Survol | Nature::Loupe => Some(ressort::SUIVI),
+        Nature::Replie => Some(ressort::RETRAIT),
+        Nature::Emerge => Some(ressort::EMERGE),
+        Nature::Plonge => Some(ressort::PLONGE),
+        _ => None,
+    }?;
+    Some(if SOUPLE.load(Relaxed) { r } else { Ressort { zeta: 1.0, ..r } })
 }
 
 /// La courbe de chaque nature : une ouverture decelere (elle arrive), une
@@ -141,23 +185,33 @@ pub const fn courbe(nature: Nature) -> Courbe {
         Nature::Reduction | Nature::Retour => Courbe::Mac,
         // Deux temps (deplacement, fondu) : la courbe est dans `zoom`.
         Nature::Zoom => Courbe::Lineaire,
+        // Portees par un ressort (`ressort_de`).
+        _ => Courbe::SortieCubique,
     }
 }
 
 /// Duree d'une nature dans un mode. Zero veut dire « pas d'animation ».
 pub const fn duree_ms(mode: Mode, nature: Nature) -> u32 {
     match (mode, nature) {
-        (Mode::Normal, Nature::Ouverture) => 200,
+        (Mode::Normal, Nature::Ouverture) => 380,
         (Mode::Normal, Nature::Fermeture) => 150,
         (Mode::Reduit, Nature::Ouverture) => 110,
         (Mode::Reduit, Nature::Fermeture) => 90,
-        (Mode::Normal, Nature::Survol) => 120,
+        (Mode::Normal, Nature::Survol) | (Mode::Normal, Nature::Loupe) => 260,
         (Mode::Reduit, Nature::Survol) => 80,
         // Le rebond est un DEPLACEMENT : le mode reduit n'en garde rien.
-        (Mode::Normal, Nature::Rebond) => 320,
+        (Mode::Normal, Nature::Rebond) => ressort::BOND_MS,
         (Mode::Reduit, Nature::Rebond) => 0,
         (Mode::Normal, Nature::Reduction) | (Mode::Normal, Nature::Retour) => 420,
         (Mode::Normal, Nature::Zoom) => 340,
+        // Le temps qu'il faut au ressort pour se poser au demi-pixel pres.
+        (Mode::Normal, Nature::Deploie) => 560,
+        (Mode::Normal, Nature::Replie) => 380,
+        (Mode::Normal, Nature::Emerge) => 400,
+        (Mode::Normal, Nature::Plonge) => 260,
+        // Des deplacements : le mode reduit n'en garde rien.
+        (Mode::Reduit, Nature::Deploie) | (Mode::Reduit, Nature::Replie) | (Mode::Reduit, Nature::Loupe)
+        | (Mode::Reduit, Nature::Emerge) | (Mode::Reduit, Nature::Plonge) => 0,
         (Mode::Reduit, Nature::Reduction) | (Mode::Reduit, Nature::Retour)
         | (Mode::Reduit, Nature::Zoom) => 0,
         (Mode::Aucun, _) => 0,
@@ -199,7 +253,7 @@ pub const fn opacite(nature: Nature, depart: u8, p: u32) -> u8 {
         Nature::Fermeture => (depart as u32 * (PLEIN - p) / PLEIN) as u8,
         Nature::Survol => (255 * p / PLEIN) as u8,
         Nature::Rebond => 255,
-        Nature::Reduction | Nature::Retour | Nature::Zoom => 255,
+        _ => 255,
     }
 }
 
@@ -255,20 +309,34 @@ pub const fn zoom(depart: Boite, arrivee: Boite, t: u32) -> (Boite, u8) {
     }, 255)
 }
 
-/// Fraction du rebond consacree au premier bond, en pour mille.
-pub const PREMIER_BOND: u32 = 640;
+/// Hauteur d'un bond de `max` pixels a la progression `p` : elan, montee, chute,
+/// petit rebond (`ressort::bond`). Nulle au depart et a l'arrivee.
+pub fn hauteur_rebond(max: i32, p: u32) -> i32 {
+    (max as f32 * ressort::bond(p.min(PLEIN) as f32 / PLEIN as f32) + 0.5) as i32
+}
 
-/// Hauteur d'un rebond de `max` pixels a la progression `p` : deux paraboles,
-/// la seconde au tiers de la premiere. Nulle au depart et a l'arrivee.
-pub const fn hauteur_rebond(max: i32, p: u32) -> i32 {
-    let p = if p > PLEIN { PLEIN } else { p };
-    let (u, d, h) = if p < PREMIER_BOND {
-        (p, PREMIER_BOND, max)
-    } else {
-        (p - PREMIER_BOND, PLEIN - PREMIER_BOND, max / 3)
+/// La boite `x` du chemin de `de` a `vers` (0.0 : au depart ; au-dela de 1.0 : le
+/// ressort depasse).
+pub fn boite_entre(de: Boite, vers: Boite, x: f32) -> Boite {
+    let m = |a: i32, b: i32| {
+        let v = a as f32 + (b - a) as f32 * x;
+        (if v < 0.0 { v - 0.5 } else { v + 0.5 }) as i32
     };
-    // 4 u (d - u) / d^2, en entiers.
-    (4 * h as i64 * u as i64 * (d - u) as i64 / (d as i64 * d as i64)) as i32
+    let (g, h) = (m(de.x, vers.x), m(de.y, vers.y));
+    let (d, b) = (m(de.x + de.w, vers.x + vers.w), m(de.y + de.h, vers.y + vers.h));
+    Boite { x: g, y: h, w: (d - g).max(1), h: (b - h).max(1) }
+}
+
+/// Opacite (0..=255) du contenu d'un panneau, `ms` apres le debut du mouvement :
+/// il entre une fois la plaque en route, et sort avant qu'elle ne se referme.
+pub const fn opacite_contenu(nature: Nature, ms: u64) -> u32 {
+    let (retard, duree) = match nature {
+        Nature::Replie => (0, ressort::CONTENU_SORT_MS as u64),
+        _ => (40, ressort::CONTENU_ENTRE_MS as u64),
+    };
+    let passe = ms.saturating_sub(retard);
+    let k = if passe >= duree { 255 } else { (passe * 255 / duree) as u32 };
+    if matches!(nature, Nature::Replie) { 255 - k } else { k }
 }
 
 /// Union de deux boites ; une boite vide est neutre.

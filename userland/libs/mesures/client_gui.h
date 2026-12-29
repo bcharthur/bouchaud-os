@@ -56,6 +56,9 @@ struct cg_app {
     void (*autre_lit)(void);
     /* Facultatif : le presse-papiers du bureau vient de changer. */
     void (*presse_papiers)(const char *s, size_t n);
+    /* Facultatif : le pointeur bouge bouton enfonce, puis le bouton remonte
+     * (`appuye` nul). */
+    void (*glisse)(int x, int y, int appuye);
 };
 
 static int cg_fd = -1;
@@ -167,6 +170,7 @@ static inline int cg__pompe(const struct cg_app *a)
             int32_t x = (int32_t)cg__g32(c + 4), y = (int32_t)cg__g32(c + 8);
             uint32_t b = cg__g32(c + 12);
             if ((b & 1) && !(boutons_prec & 1) && x >= 0 && y >= 0 && a->clic) a->clic(x, y);
+            else if (a->glisse && (boutons_prec & 1)) { a->glisse(x, y, (int)(b & 1)); redessine = 1; }
             if (at_survol(x, y) || ((b & 1) && !(boutons_prec & 1))) redessine = 1;
             boutons_prec = b;
         }

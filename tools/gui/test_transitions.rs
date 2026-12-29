@@ -55,7 +55,7 @@ mod scene;
 #[path = "../../src/gui/transition.rs"]
 mod transition;
 
-use disposition::{BANDE_ACCENT, ENTETE_MENU, HAUTEUR_BARRE, HAUTEUR_LIGNE_MENU};
+use disposition::{BANDE_ACCENT, ENTETE_MENU, HAUTEUR_BARRE, HAUTEUR_LIGNE_MENU, HAUTEUR_ZONE_DOCK};
 use protocole::Rect;
 use scene::{Calque, Element};
 use transition::Rects;
@@ -63,7 +63,7 @@ use transition::Rects;
 // ─── Ecran simule ──────────────────────────────────────────────────────────
 
 const L: usize = 400;
-const H: usize = 260;
+const H: usize = 340;
 const LIGNES_MENU: usize = 7;
 
 fn ecran() -> Rect {
@@ -73,11 +73,11 @@ fn ecran() -> Rect {
 /// Le menu, calcule comme `window::menu_rect`.
 fn menu() -> Rect {
     let h = LIGNES_MENU as i32 * HAUTEUR_LIGNE_MENU + ENTETE_MENU + 8;
-    Rect::neuf(2, H as i32 - HAUTEUR_BARRE as i32 - h, 178, h as u32)
+    Rect::neuf(2, H as i32 - HAUTEUR_ZONE_DOCK as i32 - h, 178, h as u32)
 }
 
 fn barre_haute() -> Rect {
-    disposition::barre_haute(L as u32)
+    disposition::ilots(L as u32, H as u32)
 }
 
 fn barre_taches() -> Rect {
@@ -125,14 +125,14 @@ fn positions_initiales() -> [(i32, i32); ICONES] {
 // `window::taskbar_btn` les posent. Le modele suit la vraie geometrie : c'est
 // elle que les degats de `transition` doivent couvrir.
 const MARGE_BARRE: i32 = 4;
-const BOUTON_H: u32 = HAUTEUR_BARRE - MARGE_BARRE as u32 * 2;
+const BOUTON_H: u32 = 22;
 const DEMARRER_W: u32 = 74;
 const TACHE_W: u32 = 148;
 const TACHE_PAS: i32 = TACHE_W as i32 + 6;
 const TACHE_X0: i32 = MARGE_BARRE + DEMARRER_W as i32 + 10;
 
 fn sommet_barre_basse() -> i32 {
-    H as i32 - HAUTEUR_BARRE as i32 + MARGE_BARRE
+    H as i32 - BOUTON_H as i32 - 2 * MARGE_BARRE
 }
 
 fn bouton_demarrer() -> Rect {
@@ -144,14 +144,24 @@ fn bouton_taches(index: usize) -> Rect {
         TACHE_W, BOUTON_H)
 }
 
-/// Champ de l'heure : coin haut droit de la barre du haut.
-fn champ_horloge() -> Rect {
-    Rect::neuf(L as i32 - 90, MARGE_BARRE, 82, BOUTON_H)
+/// La plaque des ilots, en haut de la bande qu'elle partage avec le dock.
+fn plaque_ilots() -> Rect {
+    Rect::neuf(MARGE_BARRE, H as i32 - HAUTEUR_ZONE_DOCK as i32 + MARGE_BARRE, L as u32 - 2 * MARGE_BARRE as u32, 30)
 }
 
-/// Champ des statistiques CPU/RAM/Disque : centre de la barre du haut.
+/// La plaque du dock, dessous.
+fn plaque_dock() -> Rect {
+    Rect::neuf(MARGE_BARRE, sommet_barre_basse() - MARGE_BARRE, L as u32 - 2 * MARGE_BARRE as u32, 30)
+}
+
+/// Champ de l'heure, dans son ilot.
+fn champ_horloge() -> Rect {
+    Rect::neuf(L as i32 - 90, plaque_ilots().y + 4, 82, BOUTON_H)
+}
+
+/// Champ des statistiques CPU/RAM/Disque.
 fn champ_stats() -> Rect {
-    Rect::neuf(L as i32 / 2 - 140, MARGE_BARRE, 280, BOUTON_H)
+    Rect::neuf(L as i32 / 2 - 190, plaque_ilots().y + 4, 280, BOUTON_H)
 }
 
 // ─── Etat du bureau ────────────────────────────────────────────────────────
@@ -355,7 +365,7 @@ fn peins_icone(toile: &mut Toile, index: usize, etat: &Etat) {
 }
 
 fn peins_barre_haute(toile: &mut Toile, etat: &Etat) {
-    toile.remplis(barre_haute(), 0x0d_1a_30);
+    toile.remplis(plaque_ilots(), 0x0d_1a_30);
     // Les deux seuls champs du bureau qui changent sans que personne l'annonce.
     toile.remplis(champ_horloge(), 0xf0_c0_60 ^ (etat.horloge * 0x00_01_07));
     toile.remplis(champ_stats(), 0x5a_b4_d6 ^ (etat.stats * 0x01_00_03));
@@ -382,13 +392,8 @@ fn peins_fenetre(toile: &mut Toile, fen: &Fen, focalisee: bool) {
 
 fn peins_menu(toile: &mut Toile, etat: &Etat) {
     let m = menu();
-    // Le menu garde une ombre DECALEE : `draw_menu` peint une copie du cadre
-    // translatee vers le bas et la droite.
-    let debord = disposition::DEBORD_OMBRE as i32;
-    toile.remplis(
-        Rect::neuf(m.x + debord, m.y + debord, m.largeur, m.hauteur),
-        0x05_07_0a,
-    );
+    // Du verre : son ombre remplit tout ce que `empreinte_verre` declare.
+    toile.remplis(disposition::empreinte_verre(m), 0x05_07_0a);
     toile.remplis(m, 0x14_20_3a);
     toile.remplis(Rect::neuf(m.x, m.y, BANDE_ACCENT as u32, m.hauteur), 0x25_63_eb);
     for index in 0..disposition::lignes_menu(m) {
@@ -416,7 +421,7 @@ fn peins_menu(toile: &mut Toile, etat: &Etat) {
 }
 
 fn peins_barre_taches(toile: &mut Toile, etat: &Etat) {
-    toile.remplis(barre_taches(), 0x0d_1a_30);
+    toile.remplis(plaque_dock(), 0x0d_1a_30);
     toile.remplis(
         bouton_demarrer(),
         if etat.menu_ouvert { 0x0c_5c_bf } else { 0x1a_3f_6b },
@@ -465,7 +470,6 @@ fn plan(etat: &Etat) -> alloc::vec::Vec<Calque> {
             empreinte_icone(index, etat.icones[index]),
         ));
     }
-    calques.push(Calque::plein(Element::BarreHaute, barre_haute()));
     for (index, fen) in etat.fenetres.iter().enumerate() {
         if fen.min {
             continue;
@@ -477,13 +481,11 @@ fn plan(etat: &Etat) -> alloc::vec::Vec<Calque> {
         ));
     }
     if etat.menu_ouvert {
-        calques.push(Calque::avec_ombre(
-            Element::Menu,
-            disposition::empreinte_fenetre_peinte(menu()),
-            menu(),
-        ));
+        calques.push(Calque::transparent(Element::Menu, disposition::empreinte_verre(menu())));
     }
-    calques.push(Calque::plein(Element::BarreTaches, barre_taches()));
+    // Du verre : jamais opaques, au-dessus des fenetres et du menu.
+    calques.push(Calque::transparent(Element::BarreHaute, barre_haute()));
+    calques.push(Calque::transparent(Element::BarreTaches, barre_taches()));
     calques.push(Calque::transparent(
         Element::Curseur,
         disposition::curseur(etat.souris.0, etat.souris.1),
@@ -894,7 +896,7 @@ fn fenetre_maximisee_puis_restauree() {
         x: 0,
         y: HAUTEUR_BARRE as i32,
         w: L as i32,
-        h: H as i32 - 2 * HAUTEUR_BARRE as i32,
+        h: H as i32 - HAUTEUR_BARRE as i32 - HAUTEUR_ZONE_DOCK as i32,
         ..a.fenetres[index]
     };
     let maximiser = liste(transition::fenetre_bougee(
@@ -1098,9 +1100,9 @@ fn changer_le_focus_vise_les_fenetres_ET_la_barre_des_taches() {
 }
 
 #[test]
-fn le_tic_d_horloge_vise_la_barre_du_haut() {
+fn le_tic_d_horloge_vise_les_ilots() {
     assert_eq!(
-        cibles(transition::tic_horloge(L as u32)),
+        cibles(transition::tic_horloge(L as u32, H as u32)),
         alloc::vec![Cible::BarreHaute],
     );
 }
@@ -1245,7 +1247,7 @@ fn le_tic_d_horloge() {
     let a = bureau_deux_fenetres();
     let mut b = a.clone();
     b.horloge = a.horloge + 1;
-    let degats = liste(transition::tic_horloge(L as u32));
+    let degats = liste(transition::tic_horloge(L as u32, H as u32));
     oracle("tic d'horloge", &a, &b, &degats);
 }
 
@@ -1254,7 +1256,7 @@ fn les_statistiques_changent() {
     let a = bureau_deux_fenetres();
     let mut b = a.clone();
     b.stats = a.stats + 7;
-    let degats = liste(transition::tic_horloge(L as u32));
+    let degats = liste(transition::tic_horloge(L as u32, H as u32));
     oracle("CPU / RAM changent", &a, &b, &degats);
 }
 
@@ -1264,7 +1266,7 @@ fn l_horloge_et_les_statistiques_changent_ensemble() {
     let mut b = a.clone();
     b.horloge = a.horloge + 1;
     b.stats = a.stats + 3;
-    let degats = liste(transition::tic_horloge(L as u32));
+    let degats = liste(transition::tic_horloge(L as u32, H as u32));
     oracle("horloge + statistiques", &a, &b, &degats);
 }
 
@@ -1275,7 +1277,7 @@ fn le_tic_d_horloge_avec_le_menu_ouvert() {
     let a = menu_ouvert_sur(3);
     let mut b = a.clone();
     b.horloge = a.horloge + 1;
-    let degats = liste(transition::tic_horloge(L as u32));
+    let degats = liste(transition::tic_horloge(L as u32, H as u32));
     oracle("tic d'horloge, menu ouvert", &a, &b, &degats);
 }
 
@@ -1287,12 +1289,12 @@ fn le_tic_d_horloge_sous_une_fenetre_maximisee() {
         0,
         HAUTEUR_BARRE as i32,
         L as i32,
-        H as i32 - 2 * HAUTEUR_BARRE as i32,
+        H as i32 - HAUTEUR_BARRE as i32 - HAUTEUR_ZONE_DOCK as i32,
         0x00_10_00,
     ));
     let mut b = a.clone();
     b.horloge = a.horloge + 1;
-    let degats = liste(transition::tic_horloge(L as u32));
+    let degats = liste(transition::tic_horloge(L as u32, H as u32));
     oracle("tic d'horloge sous une fenetre maximisee", &a, &b, &degats);
 }
 

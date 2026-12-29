@@ -4,6 +4,7 @@
 Sources (versionnees) -> ressources pretes pour le noyau (versionnees aussi) :
 
   assets/atelier/sources/lucide/*.svg   sous-ensemble Lucide (ISC), tel quel
+  assets/atelier/sources/fluent/*.svg   sous-ensemble Fluent (MIT), tel quel
   assets/atelier/sources/logo/*.svg     marque Bouchaud OS (provisoire)
   assets/atelier/sources/fond/*.jpg     photographie du fond (LGPLv3, KDE)
   tools/assets/icones.py                tuiles applicatives « matiere douce »
@@ -49,6 +50,34 @@ SYMBOLES = [
     ("copy", (16,)),
 ]
 
+# Ilots et reglages rapides : Fluent System Icons (MIT), dessins de 20 px.
+FLUENT = [
+    ("wifi_1", (16, 18)),
+    ("developer_board", (16,)),
+    ("bluetooth", (18,)),
+    ("speaker_2", (18,)),
+    ("speaker_mute", (18,)),
+    ("weather_moon", (18,)),
+    ("weather_sunny", (18,)),
+    ("music_note_2", (18,)),
+    ("sparkle", (18,)),
+    ("arrow_sync", (18,)),
+    ("image", (18,)),
+    ("flash", (18,)),
+    ("settings", (18,)),
+    ("search", (16, 18)),
+    ("options", (16,)),
+    ("desktop", (18,)),
+    ("plug_disconnected", (16,)),
+    ("power", (18,)),
+    ("arrow_counterclockwise", (18,)),
+    ("pulse", (18,)),
+    ("chevron_right", (16,)),
+    ("alert", (18,)),
+    ("dismiss", (16,)),
+    ("chevron_left", (16,)),
+]
+
 # Icones de types de fichiers (increment D) : (identifiant, glyphe Lucide du
 # badge, teinte du badge). Le dossier a sa propre forme.
 TYPES_FICHIERS = [
@@ -75,6 +104,11 @@ def symbole(nom: str) -> str:
   stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
   {glyphe(nom)}
 </svg>"""
+
+
+def fluent(nom: str) -> str:
+    texte = (SOURCES / "fluent" / f"{nom}.svg").read_text(encoding="utf-8")
+    return texte.replace("<svg ", '<svg fill="#ffffff" ', 1)
 
 
 def dossier() -> str:
@@ -160,6 +194,8 @@ def main() -> int:
         "licences": {
             "lucide": {"licence": "ISC", "source": "lucide-static 1.67.0 (npm)",
                        "texte": "assets/atelier/sources/lucide/LICENSE"},
+            "fluent": {"licence": "MIT", "source": "@fluentui/svg-icons 1.1.348 (npm)",
+                       "texte": "assets/atelier/sources/fluent/LICENSE"},
             "fond-summer_1am": {"licence": "LGPL-3.0", "auteur": "Risto Saukonpää",
                                 "source": "KDE/plasma-workspace-wallpapers summer_1am",
                                 "metadata": "assets/atelier/sources/fond/metadata.json"},
@@ -192,6 +228,10 @@ def main() -> int:
         for t in tailles:
             ecrit(SORTIE / "symboles" / f"{nom}-{t}.png", rend(symbole(nom), t), manifeste,
                   largeur=t, hauteur=t, alpha=True, licence="lucide")
+    for nom, tailles in FLUENT:
+        for t in tailles:
+            ecrit(SORTIE / "symboles" / f"fluent-{nom}-{t}.png", rend(fluent(nom), t), manifeste,
+                  largeur=t, hauteur=t, alpha=True, licence="fluent")
     logo = (SOURCES / "logo" / "bouchaud-os-provisoire.svg").read_text(encoding="utf-8")
     for t in TAILLES_LOGO:
         ecrit(SORTIE / "logo" / f"bouchaud-os-{t}.png", rend(logo, t), manifeste,

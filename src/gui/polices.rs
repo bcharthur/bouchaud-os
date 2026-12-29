@@ -34,7 +34,9 @@ pub enum Graisse {
 /// Les separer permet de changer de police sans toucher au code de rendu.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Famille {
-    /// Texte d'interface et de contenu : la police par defaut.
+    /// Le texte du bureau : la police de l'interface.
+    Interface,
+    /// Texte de contenu, et ce que l'interface n'a pas (fleches, symboles).
     Sans,
     /// Chasse fixe : terminal, code, colonnes alignees.
     Mono,
@@ -52,8 +54,20 @@ pub struct Police {
 /// Les polices du systeme. Ajouter une ligne suppose d'ajouter le fichier :
 /// `include_bytes!` refuse de compiler sinon, et la barriere refuse un fichier
 /// qui ne serait pas declare ici.
-pub fn manifeste() -> [Police; 4] {
+pub fn manifeste() -> [Police; 6] {
     [
+        Police {
+            famille: Famille::Interface,
+            graisse: Graisse::Normale,
+            fichier: "Selawik.ttf",
+            octets: include_bytes!("../assets/fonts/Selawik.ttf"),
+        },
+        Police {
+            famille: Famille::Interface,
+            graisse: Graisse::Grasse,
+            fichier: "Selawik-Semibold.ttf",
+            octets: include_bytes!("../assets/fonts/Selawik-Semibold.ttf"),
+        },
         Police {
             famille: Famille::Sans,
             graisse: Graisse::Normale,
@@ -88,4 +102,4 @@ pub const REPERTOIRE: &str = "/usr/share/fonts/truetype/dejavu";
 ///
 /// Sert a la barriere : une configuration qui prefere une famille absente
 /// n'echoue pas, elle tombe en silence sur la suivante. Autant le dire.
-pub const FAMILLES_FOURNIES: [&str; 2] = ["DejaVu Sans", "DejaVu Sans Mono"];
+pub const FAMILLES_FOURNIES: [&str; 4] = ["DejaVu Sans", "DejaVu Sans Mono", "Selawik", "Selawik Semibold"];

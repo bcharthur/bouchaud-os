@@ -18,7 +18,7 @@
 //! * `BO_ATELIER_THEME=clair|sombre` : l'apparence d'Atelier 2
 //!   (`atelier::theme`). Sombre par defaut ; se change dans le centre.
 
-use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use super::animations::Mode;
 use super::theme::Apparence;
 
@@ -60,16 +60,153 @@ pub fn apparence() -> Apparence {
     if THEME.load(Ordering::Relaxed) == 1 { Apparence::Sombre } else { Apparence::Claire }
 }
 
+/// Les palettes claire et sombre, a l'accent du fond d'ecran.
+static PALETTES: crate::kernel::sync::SpinLock<[super::theme::Palette; 2]> =
+    crate::kernel::sync::SpinLock::new([super::theme::CLAIRE, super::theme::SOMBRE]);
+static ACCENT: AtomicU32 = AtomicU32::new(0);
+
 /// La palette de l'apparence courante : ce que lisent tous les peintres du
 /// chrome.
-/// Les encres de la barre du haut. Elle n'est presque que du verre : c'est le
-/// fond d'ecran, sombre dans les deux apparences, qui decide de la lisibilite.
-pub fn palette_barre() -> &'static super::theme::Palette {
-    &super::theme::SOMBRE
+pub fn palette() -> super::theme::Palette {
+    PALETTES.lock()[THEME.load(Ordering::Relaxed) as usize & 1]
 }
 
-pub fn palette() -> &'static super::theme::Palette {
-    super::theme::de(apparence())
+/// Le fond d'ecran a change de couleur (`None` : il est gris). Rend `true` si
+/// le chrome est a repeindre.
+pub fn regle_accent(accent: Option<super::couleur::Couleur>) -> bool {
+    let code = accent.map_or(0, |a| a.code() | 1 << 24);
+    if ACCENT.swap(code, Ordering::Relaxed) == code || choix().accent.is_some() { return false; }
+    refait_palettes();
+    true
+}
+
+/// Les deux palettes, d'apres le fond et les choix de la personne.
+fn refait_palettes() {
+    let c = choix();
+    let code = c.accent.map_or(ACCENT.load(Ordering::Relaxed), |a| a | 1 << 24);
+    let corps = c.verre as f32 / 100.0;
+    let neuves = if code != 0 {
+        let a = super::couleur::vive(super::couleur::Couleur::de(code & 0xffffff));
+        [super::couleur::palette(Apparence::Claire, a, corps), super::couleur::palette(Apparence::Sombre, a, corps)]
+    } else {
+        // Un fond gris garde ses couleurs ; le corps du verre suit le choix.
+        let teinte = |p: super::theme::Palette| {
+            let ecart = c.verre as i32 - super::personnalisation::ORIGINE.verre as i32;
+            let v = |o: u8| (o as i32 + ecart * 255 / 100).clamp(40, 247) as u8;
+            super::theme::Palette { verre_dock: v(p.verre_dock), verre_panneau: v(p.verre_panneau), ..p }
+        };
+        [teinte(super::theme::CLAIRE), teinte(super::theme::SOMBRE)]
+    };
+    *PALETTES.lock() = neuves;
+    crate::serial_println!("BOUCHAUD_ATELIER_ACCENT fond={:06x} clair={:06x} sombre={:06x}",
+        code & 0xffffff, neuves[0].accent, neuves[1].accent);
+}
+
+// BOUCHAUD_PERSONNALISATION_V1
+//
+// Les choix de la personne : appliques ici, gardes dans son espace durable et
+// publies aux applications. Le format et les bornes sont dans
+// `personnalisation`.
+
+static CHOIX: crate::kernel::sync::SpinLock<super::personnalisation::Choix> =
+    crate::kernel::sync::SpinLock::new(super::personnalisation::ORIGINE);
+/// Date (ms) a laquelle ecrire les choix ; 0 : rien a ecrire.
+static A_ECRIRE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static RELUS: AtomicBool = AtomicBool::new(false);
+const FICHIER: &str = "personnalisation";
+
+pub fn choix() -> super::personnalisation::Choix { *CHOIX.lock() }
+
+/// L'apparence, le mouvement et les choix, une ligne chacun.
+pub fn personnalisation() -> alloc::string::String {
+    alloc::format!("sombre={}\nanimations={}\n{}", (apparence() == Apparence::Sombre) as u8, code(animations()),
+        choix().texte())
+}
+
+fn pose(cle: &str, valeur: &str) -> bool {
+    match (cle, valeur) {
+        ("sombre", "0" | "1") => THEME.store((valeur == "1") as u8, Ordering::Relaxed),
+        ("animations", "0" | "1" | "2") => ANIMATIONS.store(valeur.as_bytes()[0] - b'0', Ordering::Relaxed),
+        _ => return CHOIX.lock().regle(cle, valeur),
+    }
+    true
+}
+
+fn applique_choix() {
+    let c = choix();
+    super::animations::ALLURE.store(c.allure(), Ordering::Relaxed);
+    super::animations::SOUPLE.store(c.souple, Ordering::Relaxed);
+    refait_palettes();
+}
+
+/// Ecrire les choix une seconde apres le dernier : un curseur tire en change
+/// cent d'affilee.
+fn retiens() { A_ECRIRE.store(crate::kernel::timer::monotonic_ms() + 1_000, Ordering::Relaxed); }
+
+/// Une demande « cle=valeur » de l'application Personnalisation. Vrai : tout
+/// l'ecran est a repeindre.
+pub fn personnalise(demande: &str) -> bool {
+    let fait = if demande == "origine=1" {
+        *CHOIX.lock() = super::personnalisation::ORIGINE;
+        ANIMATIONS.store(0, Ordering::Relaxed);
+        true
+    } else {
+        demande.split_once('=').is_some_and(|(cle, valeur)| pose(cle, valeur))
+    };
+    crate::serial_println!("BOUCHAUD_PERSONNALISATION {} ok={}", demande.escape_debug(), fait as u8);
+    if fait { applique_choix(); retiens(); }
+    fait
+}
+
+/// A chaque tour du bureau : relit les choix des que l'espace durable est la,
+/// puis ecrit ceux qui ont change. Vrai : tout l'ecran est a repeindre.
+pub fn tour_choix(maintenant_ms: u64) -> bool {
+    let quand = A_ECRIRE.load(Ordering::Relaxed);
+    let a_lire = !RELUS.load(Ordering::Relaxed);
+    if !(a_lire || quand != 0 && maintenant_ms >= quand) || !crate::fs::atelier::pret() { return false; }
+    let mut fs = crate::fs::ramfs::fs();
+    let Some(racine) = fs.resolve(crate::fs::atelier::RACINE, 0) else { return false };
+    let dossier = fs.resolve(".config", racine);
+    if a_lire {
+        RELUS.store(true, Ordering::Relaxed);
+        let Some(noeud) = dossier.and_then(|d| fs.resolve(FICHIER, d)) else { return false };
+        drop(fs);
+        let Some(octets) = crate::fs::backing::contenu(noeud) else { return false };
+        let avant = personnalisation();
+        let texte = alloc::string::String::from_utf8_lossy(&octets);
+        let lues = texte.lines().filter_map(|l| l.split_once('=')).filter(|(c, v)| pose(c, v)).count();
+        crate::serial_println!("BOUCHAUD_PERSONNALISATION relue lignes={}", lues);
+        applique_choix();
+        return avant != personnalisation();
+    }
+    A_ECRIRE.store(0, Ordering::Relaxed);
+    let dossier = match dossier { Some(d) => Ok(d), None => fs.mkdir_at(racine, ".config") };
+    let noeud = dossier.and_then(|d| fs.touch_at(d, FICHIER));
+    drop(fs);
+    let ecrit = noeud.is_ok_and(|n| crate::fs::atelier::rend_modifiable(n)
+        && crate::fs::ramfs::fs().write_node_bytes(n, personnalisation().as_bytes()));
+    crate::serial_println!("BOUCHAUD_PERSONNALISATION gardee={}", ecrit as u8);
+    false
+}
+
+/// L'accent tire du fond, ou `None`.
+pub fn accent() -> Option<super::couleur::Couleur> {
+    match ACCENT.load(Ordering::Relaxed) { 0 => None, c => Some(super::couleur::Couleur::de(c)) }
+}
+
+/// Ce que lisent les applications ring 3 (`composants.h::at_debut`) : l'apparence,
+/// puis les couleurs dans l'ordre de `struct at_palette`.
+pub fn publie() -> alloc::vec::Vec<u8> {
+    let p = palette();
+    let claire = apparence() == Apparence::Claire;
+    let (carte, succes, alerte, violet, cyan) = if claire { (p.lateral, 0x16a34a, 0xb45309, 0x8944ab, 0x0071a4) }
+        else { (p.lateral, 0x4ade80, 0xfbbf24, 0xbf5af2, 0x64d2ff) };
+    let mut t = alloc::string::String::from(if claire { "claire\n" } else { "sombre\n" });
+    for c in [p.encre, p.encre_douce, p.encre_tenue, p.contenu, p.lateral, p.champ, carte, p.survol, p.accent,
+        p.danger, succes, alerte, violet, cyan, p.sur_accent] {
+        t.push_str(&alloc::format!("{:06x}\n", c));
+    }
+    t.into_bytes()
 }
 
 /// Change l'apparence ; rend `true` si elle a change (tout l'ecran est alors
@@ -81,6 +218,7 @@ pub fn regle_apparence(a: Apparence) -> bool {
     }
     crate::serial_println!("BOUCHAUD_ATELIER_REGLAGE theme={}",
         if code == 1 { "sombre" } else { "clair" });
+    retiens();
     true
 }
 
@@ -105,6 +243,7 @@ pub fn animations() -> Mode {
 pub fn regle_animations(mode: Mode) {
     if animations() != mode {
         ANIMATIONS.store(code(mode), Ordering::Relaxed);
+        retiens();
         crate::serial_println!("BOUCHAUD_ATELIER_REGLAGE animations={:?}", mode);
     }
 }

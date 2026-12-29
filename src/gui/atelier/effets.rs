@@ -61,9 +61,20 @@ struct Instantane {
     pixels: Vec<u32>,
     /// La fenetre dont c'est l'image (0 pour une fermeture : elle n'est plus).
     fenetre: u64,
-    /// La place dans le dock, ou le cadre d'arrivee d'un zoom.
+    /// La place dans le dock, le cadre d'arrivee d'un zoom, l'ilot d'un panneau.
     autre: Boite,
+    /// Panneau : position (0 dans l'ilot, 1 deploye) et vitesse au depart.
+    elan: (f32, f32),
 }
+
+/// Les panneaux qui sortent d'un ilot : le centre, et le menu quel qu'il soit.
+pub const CLE_CENTRE: u64 = (1 << 60) | 1;
+pub const CLE_MENU: u64 = (1 << 60) | 2;
+/// La rangee d'ilots, et la loupe de son dock.
+const CLE_BARRE: u64 = (1 << 60) | 3;
+const CLE_LOUPE: u64 = (1 << 60) | 4;
+/// Ce qu'un ressort peut depasser, en pixels, sur le plus grand panneau.
+const DEPASSEMENT: i32 = 16;
 
 static mut REGISTRE: Registre = Registre::neuf();
 static mut INSTANTANES: Vec<Instantane> = Vec::new();
@@ -237,7 +248,7 @@ pub fn deplace(fenetre: u64, nature: Nature, cadre: Boite, autre: Boite, rayon: 
     let anciennes: Vec<u64> = instantanes().iter().filter(|i| i.fenetre == fenetre)
         .map(|i| i.cle).collect();
     for cle in anciennes {
-        for n in [Nature::Reduction, Nature::Retour, Nature::Zoom] {
+        for n in [Nature::Reduction, Nature::Retour, Nature::Zoom, Nature::Deploie, Nature::Replie] {
             if let Some(a) = registre().annule(cle, n) {
                 retire(a);
             }
@@ -261,7 +272,7 @@ pub fn masquee(fenetre: u64) -> bool {
     }
     instantanes().iter().filter(|i| i.fenetre == fenetre && fenetre != 0).any(|i| {
         registre().par_cle(i.cle).is_some_and(|a| match a.nature {
-            Nature::Retour => true,
+            Nature::Retour | Nature::Deploie => true,
             Nature::Zoom => a.avancement(unsafe { HORLOGE_TRAME }) < an::ZOOM_DEPLACEMENT,
             _ => false,
         })
@@ -315,14 +326,109 @@ fn photographie(cadre: Boite, rayon: u32, nature: Nature, duree: u32, depart: u8
         INSTANTANES_OCTETS += pixels.capacity() * 4;
         INSTANTANES_PIC = INSTANTANES_PIC.max(INSTANTANES_OCTETS);
     }
-    instantanes().push(Instantane { cle, cadre: visible, rayon, pixels, fenetre, autre });
-    let bornes = agrandit(an::union(visible, autre), crate::gui::disposition::DEBORD_OMBRE as i32);
+    let elan = (if nature == Nature::Replie { 1.0 } else { 0.0 }, 0.0);
+    instantanes().push(Instantane { cle, cadre: visible, rayon, pixels, fenetre, autre, elan });
+    let bornes = bornes_de(visible, autre);
     if let Some(e) = registre().lance(Animation {
         cle, nature, debut_ms: an::EN_ATTENTE,
         duree_ms: duree, depart, bornes,
     }) {
         retire(e);
     }
+}
+
+/// Ce qu'un instantane peut peindre entre ses deux places, ombre comprise.
+fn bornes_de(cadre: Boite, autre: Boite) -> Boite {
+    agrandit(an::union(cadre, autre), crate::gui::disposition::DEBORD_VERRE as i32 + DEPASSEMENT)
+}
+
+/// Le panneau `cle` sort de l'ilot `ilot` pour occuper `cadre`. Repris en plein
+/// repli, il repart d'ou il est, a la vitesse qu'il avait.
+pub fn deploie(cle: u64, cadre: Boite, ilot: Boite, rayon: u32, dessine: impl FnOnce()) {
+    if !retourne(cle, cadre, Nature::Deploie) {
+        deplace(cle, Nature::Deploie, cadre, ilot, rayon, dessine);
+    }
+}
+
+/// Le panneau `cle` se replie dans `ilot`.
+pub fn replie(cle: u64, cadre: Boite, ilot: Boite, rayon: u32, dessine: impl FnOnce()) {
+    if !retourne(cle, cadre, Nature::Replie) {
+        deplace(cle, Nature::Replie, cadre, ilot, rayon, dessine);
+    }
+}
+
+/// On agit dans le panneau `cle` pendant qu'il se deploie : il prend sa place.
+pub fn acheve(cle: u64) {
+    if !fil_ok() { return; }
+    let vises: Vec<u64> = instantanes().iter().filter(|i| i.fenetre == cle).map(|i| i.cle).collect();
+    for c in vises {
+        if let Some(a) = registre().annule(c, Nature::Deploie) { retire(a); }
+    }
+}
+
+/// Le mouvement d'un panneau change de sens sans changer d'image.
+fn retourne(cle: u64, cadre: Boite, nature: Nature) -> bool {
+    if !fil_ok() { return false; }
+    let Some(i) = instantanes().iter_mut().find(|i| i.fenetre == cle && i.cadre == cadre) else { return false };
+    let Some(a) = registre().par_cle(i.cle).filter(|a| a.nature != nature) else { return false };
+    let duree = an::duree_ms(mode(), nature);
+    if duree == 0 { return false; }
+    i.elan = position(i, &a, crate::kernel::timer::monotonic_ms());
+    registre().annule(i.cle, a.nature);
+    if let Some(e) = registre().lance(Animation { nature, debut_ms: an::EN_ATTENTE, duree_ms: duree, ..a }) {
+        retire(e);
+    }
+    true
+}
+
+/// Position (0 ilot, 1 panneau) et vitesse d'un panneau en mouvement.
+fn position(i: &Instantane, a: &Animation, maintenant: u64) -> (f32, f32) {
+    let Some(r) = an::ressort_de(a.nature) else { return i.elan };
+    let but = if a.nature == Nature::Deploie { 1.0 } else { 0.0 };
+    r.echantillon(i.elan.0, i.elan.1, but, a.ecoule(maintenant) as f32 / 1000.0)
+}
+
+/// Lance une animation sans image : la loupe du dock, la rangee d'ilots.
+fn lance_simple(cle: u64, nature: Nature, contraire: Nature, zone: Boite) {
+    if !fil_ok() || !unsafe { BUREAU_POSE } { return; }
+    if let Some(a) = registre().annule(cle, contraire) { retire(a); }
+    let duree = an::duree_ms(mode(), nature);
+    if duree == 0 { return; }
+    if let Some(e) = registre().lance(Animation {
+        cle, nature, debut_ms: an::EN_ATTENTE, duree_ms: duree, depart: 0, bornes: zone,
+    }) {
+        retire(e);
+    }
+}
+
+/// Le pointeur entre au-dessus du dock : ses icones grandissent dans `zone`.
+pub fn loupe_entre(zone: Boite) { lance_simple(CLE_LOUPE, Nature::Loupe, Nature::Loupe, zone); }
+
+/// Force de la loupe, en 256es, a l'instant de la trame ; 256 : etablie.
+pub fn loupe() -> i32 {
+    if !lecture_ok() { return 256; }
+    match registre().cherche(CLE_LOUPE, Nature::Loupe) {
+        Some(a) => {
+            unsafe { ANIME_CETTE_TRAME = true; }
+            a.progression(unsafe { HORLOGE_TRAME }) as i32 * 256 / 1000
+        }
+        None => 256,
+    }
+}
+
+/// La rangee d'ilots passe sous le bord de l'ecran, ou en revient.
+pub fn barre_bouge(cachee: bool, zone: Boite) {
+    let (n, contraire) = if cachee { (Nature::Plonge, Nature::Emerge) } else { (Nature::Emerge, Nature::Plonge) };
+    lance_simple(CLE_BARRE, n, contraire, zone);
+}
+
+/// Descente de la rangee d'ilots a l'instant de la trame, si elle bouge.
+/// `course` : ce qu'elle parcourt pour disparaitre.
+pub fn barre(course: i32) -> Option<i32> {
+    if !lecture_ok() { return None; }
+    let a = registre().par_cle(CLE_BARRE)?;
+    let p = a.progression(unsafe { HORLOGE_TRAME }) as i32;
+    Some(if a.nature == Nature::Emerge { course * (1000 - p) / 1000 } else { course * p / 1000 })
 }
 
 /// Appele a chaque tour du bureau, avant la composition. Verse dans `ajoute`
@@ -364,8 +470,7 @@ pub fn tour(maintenant: u64, peinte: impl Fn(u64) -> Option<Boite>, mut ajoute_z
                     n += 1;
                 }
             },
-            Nature::Fermeture | Nature::Survol | Nature::Rebond
-            | Nature::Reduction | Nature::Retour | Nature::Zoom => {
+            _ => {
                 if let Some(a) = registre().cherche(cle, nature) {
                     ajoute(a.bornes);
                 }
@@ -492,7 +597,7 @@ pub fn rebondit(epingle: usize, zone: Boite) {
         return;
     }
     let duree = an::duree_ms(mode(), Nature::Rebond);
-    if duree == 0 {
+    if duree == 0 || !super::reglages::choix().bond {
         return;
     }
     if let Some(e) = registre().lance(Animation {
@@ -600,7 +705,7 @@ pub fn bornes_instantane(rang: usize) -> Option<Boite> {
         return None;
     }
     let i = instantanes().get(rang)?;
-    Some(agrandit(an::union(i.cadre, i.autre), crate::gui::disposition::DEBORD_OMBRE as i32))
+    Some(bornes_de(i.cadre, i.autre))
 }
 
 /// Libere tout (le bureau s'en va).
@@ -738,6 +843,7 @@ pub fn dessine_instantane(rang: usize) {
     match a.nature {
         Nature::Reduction => return dessine_genie(i, p),
         Nature::Retour => return dessine_genie(i, 1000 - p.min(1000)),
+        Nature::Deploie | Nature::Replie => return dessine_panneau(i, &a, t),
         _ => {}
     }
     let (cible, alpha) = if a.nature == Nature::Zoom {
@@ -767,6 +873,42 @@ pub fn dessine_instantane(rang: usize) {
         // Le centre du pixel d'ecran, ramene dans l'image (16.16).
         let sy = (((2 * (y - cible.y) + 1) as i64) << 15) * ch as i64 / h.max(1) as i64 - 32768;
         peint_ligne(i, ligne, dest.x - cible.x, w, sy, alpha as u32)
+    });
+}
+
+/// Un panneau en route : une plaque de verre entre l'ilot et le panneau, et le
+/// contenu, attache a son bord bas, qui s'y revele.
+fn dessine_panneau(i: &Instantane, a: &Animation, t: u64) {
+    unsafe { ANIME_CETTE_TRAME = true; }
+    let x = position(i, a, t).0;
+    let b = an::boite_entre(i.autre, i.cadre, x);
+    let rayon = an::boite_entre(Boite { h: i.autre.h / 2, ..Boite::default() },
+        Boite { h: i.rayon as i32, ..Boite::default() }, x).h.clamp(4, (b.w.min(b.h) / 2).max(4));
+    super::matiere::plaque_verre(crate::gui::windowing::Rect::new(b.x, b.y, b.w as u32, b.h as u32),
+        rayon as u32, super::reglages::palette().verre_panneau);
+    let alpha = an::opacite_contenu(a.nature, a.ecoule(t));
+    // Le contour de l'image reste dehors : la plaque porte le sien.
+    let Some(dest) = inter(decoupe(), agrandit(b, -2)) else { return };
+    if alpha == 0 { return; }
+    let (cw, ch) = (i.cadre.w, i.cadre.h);
+    let dx = i.cadre.x + (b.x + b.w / 2) - (i.cadre.x + cw / 2);
+    let dy = i.cadre.y + (b.y + b.h) - (i.cadre.y + ch);
+    let k = alpha + (alpha >> 7);
+    par_lignes(dest.y, dest.y + dest.h, |y| {
+        let sy = y - dy;
+        if sy < 2 || sy >= ch - 2 { return 0; }
+        // Le plus etroit des deux arrondis : celui de la plaque, celui de l'image.
+        let ra = super::flou::retrait_coin(rayon, (y - b.y).min(b.y + b.h - 1 - y)) + 2;
+        let ri = super::flou::retrait_coin(i.rayon as i32, sy.min(ch - 1 - sy)) + 2;
+        let g = dest.x.max(b.x + ra).max(dx + ri);
+        let d = (dest.x + dest.w).min(b.x + b.w - ra).min(dx + cw - ri);
+        if d <= g { return 0; }
+        let depuis = (sy * cw + g - dx) as usize;
+        let Some(rang) = i.pixels.get(depuis..depuis + (d - g) as usize) else { return 0 };
+        for (p, q) in fb::ligne_mut(g as usize, y as usize, (d - g) as usize).iter_mut().zip(rang) {
+            *p = if k >= 256 { *q } else { entre(*p, *q, k) };
+        }
+        (d - g) as u64
     });
 }
 

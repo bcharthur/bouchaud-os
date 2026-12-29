@@ -365,9 +365,19 @@ def connexions(p):
     return tuile("bleunuit", s + pose(f'<circle cx="128" cy="128" r="{40 if p else 35}" fill="url(#papier)"/>', p), p, arete=.4)
 
 
+def personnalisation(p):
+    # Trois reglages poses a trois hauteurs : chacun met son bureau a sa main.
+    e = 20 if p else 15
+    s = ""
+    for x, y, c in ((72, 160, "bleuvif"), (128, 88, "ambre"), (184, 140, "vert")):
+        s += trait(f"M{x} 62V194", "#b9c2d3", e)
+        s += pose(f'<circle cx="{x}" cy="{y}" r="{29 if p else 25}" fill="url(#{c})"/>', p)
+    return tuile("creme", s, p)
+
+
 APPS = {f.__name__: f for f in (navigateur, calculatrice, terminal, fichiers, edition, notes, insights,
                                 moniteur, journal, taches, doom, lanceur, logiciels, reseau, fonds, permissions, assistant,
-                                energie, stockage, connexions)}
+                                energie, stockage, connexions, personnalisation)}
 APPS["services"] = reglages
 # Types de fichiers qui partagent la matiere des tuiles (20 et 48 px).
 FICHIERS = {"corbeille": corbeille, "image": image}

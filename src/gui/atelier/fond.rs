@@ -188,6 +188,8 @@ fn pret() -> Option<&'static Pixels> {
             *core::ptr::addr_of_mut!(PILE) = None;
             let mut pixels = prepare(largeur, hauteur, apparence);
             if !image_gardee() { fond_anime::prepare(&mut pixels); }
+            let pas = (pixels.len() / super::couleur::ECHANTILLONS).max(1);
+            super::reglages::regle_accent(super::couleur::accent(pixels.iter().step_by(pas | 1).copied()));
             let mut verre = Vec::new();
             if verre.try_reserve_exact(pixels.len()).is_ok() {
                 verre.extend_from_slice(&pixels);

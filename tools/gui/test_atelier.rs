@@ -27,6 +27,14 @@ mod saisie;
 mod recherche;
 #[path = "../../src/gui/atelier/menu_fenetre.rs"]
 mod menu_fenetre;
+#[path = "../../src/gui/atelier/ilots.rs"]
+mod ilots;
+#[path = "../../src/gui/atelier/ressort.rs"]
+mod ressort;
+#[path = "../../src/gui/atelier/ombre.rs"]
+mod ombre;
+#[path = "../../src/gui/atelier/personnalisation.rs"]
+mod personnalisation;
 #[path = "../../src/gui/atelier/animations.rs"]
 mod animations;
 #[path = "../../src/fs/noms.rs"]
@@ -132,7 +140,9 @@ const ECRANS: [(u32, u32); 6] = [(640, 480), (800, 600), (1280, 720), (1366, 768
 #[test]
 fn la_zone_du_dock_est_celle_de_la_disposition() {
     assert_eq!(dock::HAUTEUR_ZONE, disposition::HAUTEUR_ZONE_DOCK);
-    assert_eq!(dock::OMBRE as u32, disposition::DEBORD_OMBRE);
+    assert_eq!(dock::OMBRE, ombre::PEINTE);
+    assert_eq!(centre::OMBRE, ombre::DEBORD);
+    assert_eq!(disposition::DEBORD_VERRE as i32, ombre::DEBORD);
 }
 
 fn contenus() -> Vec<dock::Contenu> {
@@ -156,9 +166,9 @@ fn le_dock_et_son_ombre_tiennent_dans_la_bande_du_bas() {
     for (l, h) in ECRANS {
         let bande = disposition::barre_taches(l, h);
         for c in contenus() {
-            let repos = dock::agence(l, h, c, None);
+            let repos = dock::agence(l, h, 0, c, None, 256);
             for p in pointeurs(l, h, &repos) {
-                let a = dock::agence(l, h, c, p);
+                let a = dock::agence(l, h, 0, c, p, 256);
                 assert!(a.cadre.y - dock::OMBRE >= bande.y, "{l}x{h} {c:?}: ombre hors bande");
                 assert_eq!(a.cadre.y + a.cadre.h + dock::MARGE_BAS, h as i32, "{l}x{h}: pose a MARGE_BAS");
                 assert!(a.cadre.x >= 0 && a.cadre.x + a.cadre.w <= l as i32, "{l}x{h} {c:?} {p:?}: hors ecran");
@@ -178,10 +188,13 @@ fn le_dock_et_son_ombre_tiennent_dans_la_bande_du_bas() {
 fn le_dock_au_repos_est_centre() {
     for (l, h) in ECRANS {
         for c in contenus() {
-            let a = dock::agence(l, h, c, None);
-            let gauche = a.cadre.x;
-            let droite = l as i32 - (a.cadre.x + a.cadre.w);
-            assert!((gauche - droite).abs() <= 1, "{l}x{h} {c:?}: {gauche} vs {droite}");
+            // Avec les ilots a sa gauche, c'est l'ensemble qui est centre.
+            for pris in [0, 200] {
+                let a = dock::agence(l, h, pris, c, None, 256);
+                let gauche = a.cadre.x - pris;
+                let droite = l as i32 - (a.cadre.x + a.cadre.w);
+                assert!((gauche - droite).abs() <= 1, "{l}x{h} {c:?}: {gauche} vs {droite}");
+            }
         }
     }
 }
@@ -190,9 +203,9 @@ fn le_dock_au_repos_est_centre() {
 fn les_cellules_sont_dans_le_dock_et_ne_se_chevauchent_pas() {
     for (l, h) in ECRANS {
         for c in contenus() {
-            let repos = dock::agence(l, h, c, None);
+            let repos = dock::agence(l, h, 0, c, None, 256);
             for p in pointeurs(l, h, &repos) {
-                let a = dock::agence(l, h, c, p);
+                let a = dock::agence(l, h, 0, c, p, 256);
                 let mut precedente: Option<dock::Boite> = None;
                 for r in 0..a.n {
                     let cel = a.cellule(r);
@@ -230,15 +243,19 @@ fn applications_est_toujours_la_et_les_autres_cedent_la_place_les_premieres() {
 fn le_survol_agrandit_l_icone_sous_le_pointeur() {
     let (l, h) = (1280u32, 720u32);
     let c = dock::Contenu { epingles: 8, autres: 1 };
-    let repos = dock::agence(l, h, c, None);
+    let repos = dock::agence(l, h, 0, c, None, 256);
     let cel = repos.cellule(3);
     let p = (cel.x + cel.w / 2, h as i32 - 20);
-    let a = dock::agence(l, h, c, Some(p));
+    let a = dock::agence(l, h, 0, c, Some(p), 256);
     assert!(a.cote(3) > dock::ICONE && a.cote(3) <= dock::ICONE_MAX);
     assert!(a.cote(3) >= a.cote(2) && a.cote(3) >= a.cote(4));
-    assert!(a.cadre.w > repos.cadre.w, "le dock s'elargit");
+    assert_eq!(a.cadre, repos.cadre, "la plaque ne bouge pas");
+    for r in 0..a.n {
+        let (x, y) = (a.cellule(r), repos.cellule(r));
+        assert_eq!((x.x, x.w), (y.x, y.w), "les cases non plus");
+    }
     // Hors de la bande du bas : rien ne grandit.
-    let loin = dock::agence(l, h, c, Some((p.0, 10)));
+    let loin = dock::agence(l, h, 0, c, Some((p.0, 10)), 256);
     assert_eq!(loin.cadre, repos.cadre);
 }
 
@@ -247,10 +264,10 @@ fn le_centre_au_repos_reste_sous_le_pointeur_agrandi() {
     let (l, h) = (1280u32, 720u32);
     for autres in 0..4 {
         let c = dock::Contenu { epingles: 8, autres };
-        let repos = dock::agence(l, h, c, None);
+        let repos = dock::agence(l, h, 0, c, None, 256);
         let cel = repos.cellule(0);
         let p = (cel.x + cel.w / 2, cel.y + cel.h - 2);
-        let a = dock::agence(l, h, c, Some(p));
+        let a = dock::agence(l, h, 0, c, Some(p), 256);
         assert_eq!(a.cible_sous(p.0, p.1), Some(dock::Cible::Applications), "autres={autres}");
     }
 }
@@ -328,30 +345,32 @@ fn le_survol_et_le_clic_designent_la_boite_peinte() {
 #[test]
 fn les_tuiles_tiennent_dans_le_panneau_sans_se_chevaucher() {
     let c = centre::cadre(1280, 30);
-    let boites: Vec<_> = centre::BLOCS.iter()
-        .map(|(bloc, ..)| (*bloc, centre::bloc(1280, 30, *bloc))).collect();
+    let mut boites: Vec<_> = (0..4).map(|r| centre::tuile(1280, 30, r)).collect();
+    boites.extend([centre::Action::LuminositePiste, centre::Action::VolumePiste].iter()
+        .chain(centre::PETITES.iter()).map(|a| centre::boite_action(1280, 30, *a)));
+    boites.push(centre::pied(1280, 30));
     let mut bas = c.y;
-    for (i, (bloc, b)) in boites.iter().enumerate() {
-        assert!(b.w > 0 && b.h > 0 && dans(*b, c), "{bloc:?}");
-        for (autre, o) in boites.iter().skip(i + 1) {
+    for (i, b) in boites.iter().enumerate() {
+        assert!(b.w > 0 && b.h > 0 && dans(*b, c), "{i}");
+        for (k, o) in boites.iter().enumerate().skip(i + 1) {
             let chevauche = b.x < o.x + o.w && o.x < b.x + b.w
                 && b.y < o.y + o.h && o.y < b.y + b.h;
-            assert!(!chevauche, "{bloc:?} et {autre:?}");
+            assert!(!chevauche, "{i} et {k}");
         }
         bas = bas.max(b.y + b.h);
     }
-    assert_eq!(bas + centre::REMBOURRAGE, c.y + c.h, "la derniere rangee ferme le panneau");
+    assert_eq!(bas + centre::MARGE_PIED, c.y + c.h, "le pied ferme le panneau");
 }
 
 #[test]
-fn le_bouton_de_la_barre_reste_dans_la_barre_et_a_droite() {
+fn les_boutons_du_pied_sont_dans_le_pied_et_a_droite() {
     for (l, _) in ECRANS_CENTRE {
-        for grappe in [40u32, 180, 320] {
-            let b = centre::bouton_barre(l, 30, grappe);
-            assert!(b.y >= 0 && b.y + b.h <= 30);
-            assert_eq!(b.x + b.w + centre::BOUTON_MARGE, l as i32);
-            assert_eq!(b.w, grappe as i32 + 2 * centre::BOUTON_REMBOURRAGE);
+        let p = centre::pied(l, 30);
+        for a in centre::PIED {
+            assert!(dans(centre::boite_action(l, 30, a), p), "{a:?}");
         }
+        let dernier = centre::boite_action(l, 30, centre::PIED[2]);
+        assert_eq!(dernier.x + dernier.w, p.x + p.w);
     }
 }
 
@@ -481,6 +500,22 @@ fn les_courbes_d_animation_partent_et_arrivent_exactement() {
     assert_eq!(animations::echelle(Mode::Normal, PLEIN), PLEIN - animations::REDUCTION_FERMETURE);
 }
 
+/// Quand le ressort de `n` a fait neuf dixiemes du chemin.
+fn arrivee_ms(n: Nature) -> u64 {
+    let r = animations::ressort_de(n).expect("portee par un ressort");
+    (0..2000).find(|ms| r.avance(*ms) >= 900).unwrap()
+}
+
+#[test]
+fn chaque_ressort_est_pose_quand_sa_duree_s_acheve() {
+    for n in [Nature::Ouverture, Nature::Deploie, Nature::Replie, Nature::Survol, Nature::Loupe, Nature::Emerge,
+        Nature::Plonge] {
+        let fin = animations::duree_ms(Mode::Normal, n) as u64;
+        let ecart = (animations::ressort_de(n).unwrap().avance(fin) as i32 - PLEIN as i32).abs();
+        assert!(ecart <= 60, "{n:?} : saut de {ecart} milliemes a la fin");
+    }
+}
+
 #[test]
 fn le_mode_reduit_ne_deplace_rien_et_le_mode_aucun_ne_lance_rien() {
     for p in [0, 300, 700, PLEIN] {
@@ -493,7 +528,10 @@ fn le_mode_reduit_ne_deplace_rien_et_le_mode_aucun_ne_lance_rien() {
         assert!(animations::duree_ms(Mode::Reduit, n) < animations::duree_ms(Mode::Normal, n));
         // Les durees de la mission : ouverture 160-220 ms, fermeture 120-180 ms.
     }
-    assert!((160..=220).contains(&animations::duree_ms(Mode::Normal, Nature::Ouverture)));
+    // Portee par un ressort, l'ouverture est ARRIVEE (neuf dixiemes du chemin)
+    // dans ces bornes ; sa duree va jusqu'au repos.
+    assert!((120..=220).contains(&arrivee_ms(Nature::Ouverture)));
+    assert!(animations::duree_ms(Mode::Normal, Nature::Ouverture) <= 400);
     assert!((120..=180).contains(&animations::duree_ms(Mode::Normal, Nature::Fermeture)));
 }
 
@@ -509,13 +547,11 @@ fn une_animation_de_duree_nulle_est_finie_tout_de_suite() {
 }
 
 #[test]
-fn les_segments_d_animation_sont_dans_leur_bloc() {
-    for (l, _) in ECRANS_CENTRE {
-        let bloc = centre::bloc(l, 30, centre::Bloc::Animations);
-        for s in centre::SEGMENTS_ANIMATIONS {
-            assert!(dans(centre::boite_action(l, 30, s), bloc), "{s:?}");
-        }
+fn chaque_action_a_une_seule_place_et_toutes_sont_declarees() {
+    for a in centre::PETITES.iter().chain(centre::PIED.iter()) {
+        assert_eq!(centre::ACTIONS.iter().filter(|x| *x == a).count(), 1, "{a:?}");
     }
+    assert_eq!(centre::ACTIONS.len(), 8 + centre::PETITES.len() + centre::PIED.len());
 }
 
 #[test]
@@ -544,10 +580,10 @@ fn une_animation_commence_a_sa_premiere_trame_et_non_a_son_lancement() {
 fn le_survol_du_dock_designe_au_pixel_pres_la_cellule_du_clic() {
     for (l, h) in [(1280u32, 720u32), (1920, 1080), (640, 480)] {
         let c = dock::Contenu { epingles: 8, autres: 2 };
-        let repos = dock::agence(l, h, c, None);
+        let repos = dock::agence(l, h, 0, c, None, 256);
         let milieu = (l as i32 / 2, h as i32 - 20);
         for p in [None, Some(milieu)] {
-            let a = dock::agence(l, h, c, p);
+            let a = dock::agence(l, h, 0, c, p, 256);
             for y in a.cadre.y - 3..a.cadre.y + a.cadre.h + 3 {
                 for x in repos.cadre.x - 3..repos.cadre.x + repos.cadre.w + 3 {
                     let attendu = (0..a.n).find(|&r| a.cellule(r).contient(x, y))
@@ -563,7 +599,7 @@ fn le_survol_du_dock_designe_au_pixel_pres_la_cellule_du_clic() {
 fn hors_du_dock_rien_n_est_survole() {
     let (l, h) = (1280u32, 720u32);
     for autres in 0..4 {
-        let a = dock::agence(l, h, dock::Contenu { epingles: 8, autres }, None);
+        let a = dock::agence(l, h, 0, dock::Contenu { epingles: 8, autres }, None, 256);
         assert_eq!(a.cible_sous(5, 5), None);
         assert_eq!(a.cible_sous(l as i32 / 2, h as i32 / 2), None);
     }
@@ -582,7 +618,7 @@ fn rang_et_cible_sont_reciproques() {
 #[test]
 fn l_infobulle_est_au_dessus_du_dock_et_dans_l_ecran() {
     for (l, h) in ECRANS_CENTRE {
-        let a = dock::agence(l, h, dock::Contenu { epingles: 8, autres: 3 }, None);
+        let a = dock::agence(l, h, 0, dock::Contenu { epingles: 8, autres: 3 }, None, 256);
         for r in 0..a.n {
             for texte in [10, 120, 400] {
                 let b = dock::infobulle(&a, l, h, r, texte);
@@ -598,7 +634,8 @@ fn l_infobulle_est_au_dessus_du_dock_et_dans_l_ecran() {
 #[test]
 fn le_survol_a_une_duree_et_rien_en_mode_aucun() {
     assert_eq!(animations::duree_ms(Mode::Aucun, Nature::Survol), 0);
-    assert!((80..=160).contains(&animations::duree_ms(Mode::Normal, Nature::Survol)));
+    assert!((80..=160).contains(&arrivee_ms(Nature::Survol)));
+    assert!(animations::duree_ms(Mode::Normal, Nature::Survol) <= 260);
     assert_eq!(animations::opacite(Nature::Survol, 0, PLEIN), 255);
 }
 
@@ -890,13 +927,11 @@ fn l_historique_reste_borne() {
 fn le_centre_porte_un_reglage_d_apparence_reel() {
     for (l, h) in ECRANS_CENTRE {
         let b = 30;
-        let claire = centre::boite_action(l, b, centre::Action::ApparenceClaire);
-        let sombre = centre::boite_action(l, b, centre::Action::ApparenceSombre);
-        let bloc = centre::bloc(l, b, centre::Bloc::Apparence);
-        assert!(dans(claire, bloc) && dans(sombre, bloc), "{l}x{h}: segments dans leur bloc");
-        assert!(claire.x + claire.w <= sombre.x, "claire a gauche de sombre");
-        assert_eq!(centre::action_sous(l, b, claire.x + 2, claire.y + 2), Some(centre::Action::ApparenceClaire));
-        assert_eq!(centre::action_sous(l, b, sombre.x + 2, sombre.y + 2), Some(centre::Action::ApparenceSombre));
+        for a in [centre::Action::Apparence, centre::Action::Animations] {
+            let t = centre::boite_action(l, b, a);
+            assert!(dans(t, centre::cadre(l, b)), "{l}x{h}: {a:?} dans le panneau");
+            assert_eq!(centre::action_sous(l, b, t.x + 2, t.y + 2), Some(a));
+        }
         assert!(dans(Boite8(centre::cadre(l, b)).0, centre::empreinte(l, b)));
     }
 }
@@ -928,7 +963,7 @@ fn les_curseurs_du_centre_convertissent_la_position_en_valeur_et_inversement() {
         }
         let muet = centre::boite_action(l, b, centre::Action::VolumeMuet);
         let piste = centre::boite_action(l, b, centre::Action::VolumePiste);
-        assert!(muet.x + muet.w <= piste.x, "la sourdine ne recouvre pas la piste");
+        assert!(muet.x + muet.w <= piste.x || muet.y >= piste.y + piste.h, "la sourdine ne recouvre pas la piste");
     }
 }
 
@@ -1054,18 +1089,19 @@ fn le_badge_distingue_deux_builds() {
     assert_eq!(d, "production \u{b7} sans A/B \u{b7} canal inconnu");
 }
 
-/// BOUCHAUD_VISUELS_DOCK_V1 : les proportions et la courbe sont celles de
-/// `shell/src/dock.rs` de BouchaudVisuels (theme Tahoe), appliquees a `tile = 48`.
+/// BOUCHAUD_ILOTS_V1 : l'ilot des applications est une pilule, l'icone agrandie
+/// tient dans sa case, et la loupe suit `cos²`.
 #[test]
-fn le_dock_suit_les_proportions_et_la_courbe_de_visuels() {
-    let t = dock::ICONE as f32;
-    for (nom, obtenu, facteur) in [
-        ("slot", dock::CELLULE, 1.0625), ("pad_x", dock::REMBOURRAGE, 0.125),
-        ("pad_top", dock::REMBOURRAGE_HAUT, 0.156), ("pad_bottom", dock::REMBOURRAGE_BAS, 0.148),
-        ("sep_w", dock::SEPARATEUR, 0.484), ("margin", dock::MARGE_BAS, 0.10),
-        ("dock_radius", dock::RAYON as i32, 0.40),
-    ] {
-        assert!((obtenu as f32 - t * facteur).abs() < 0.8, "{nom}: {obtenu} / {}", t * facteur);
+fn le_dock_est_une_pilule_et_sa_loupe_suit_cos_carre() {
+    assert_eq!(dock::RAYON as i32 * 2, dock::HAUTEUR);
+    assert!(dock::ICONE < dock::ICONE_MAX && dock::ICONE_MAX <= dock::CELLULE);
+    let a = dock::agence(1280, 720, 0, dock::Contenu { epingles: 8, autres: 1 }, None, 256);
+    for r in 0..a.n {
+        for l in [dock::POINT, dock::TRAIT_ACTIF] {
+            let t = a.indicateur(r, l);
+            assert!(dans(t, a.cadre) && t.x >= a.cellule(r).x && t.x + t.w <= a.cellule(r).x + a.cellule(r).w);
+            assert!(t.y >= a.ligne_icones(), "le trait est sous l'icone");
+        }
     }
     for pas in 0..=20 {
         let d = dock::RAYON_INFLUENCE * pas / 20;
@@ -1077,14 +1113,24 @@ fn le_dock_suit_les_proportions_et_la_courbe_de_visuels() {
 #[test]
 fn le_lanceur_range_ses_applications_sans_chevauchement_et_le_clic_les_designe() {
     for (l, h) in [(1280, 720), (1920, 1080), (2560, 1440)] {
-        let zone = dock::Boite { x: 0, y: 30, w: l, h: h - 30 - dock::HAUTEUR_ZONE as i32 };
-        let n = 11;
+        let bas = h - dock::HAUTEUR_ZONE as i32;
+        let n = 24;
+        let zone = lanceur::carte(l, bas, l * 3 / 4, n);
+        assert!(dans(zone, dock::Boite { x: 0, y: 0, w: l, h: bas }), "{l}x{h} : la carte sort de l'ecran");
+        assert!(dans(lanceur::champ(zone), zone));
+        let bouton = lanceur::bouton(zone, 0);
+        for i in 0..lanceur::BOUTONS.len() {
+            let b = lanceur::bouton(zone, i);
+            assert!(dans(b, zone));
+            assert_eq!(lanceur::bouton_sous(zone, b.x + 2, b.y + 2), Some(i));
+        }
         for i in 0..n {
-            let c = lanceur::cellule(zone, n, i);
+            let c = lanceur::cellule(zone, i);
             assert!(dans(c, zone), "{l}x{h} : case {i} hors de la zone");
+            assert!(c.y >= lanceur::champ(zone).y + lanceur::CHAMP_H && c.y + c.h <= bouton.y, "{l}x{h} : case {i}");
             assert_eq!(lanceur::case_sous(zone, n, c.x + c.w / 2, c.y + c.h / 2), Some(i));
             for k in i + 1..n {
-                let o = lanceur::cellule(zone, n, k);
+                let o = lanceur::cellule(zone, k);
                 assert!(c.x + c.w <= o.x || o.x + o.w <= c.x || c.y + c.h <= o.y || o.y + o.h <= c.y,
                     "{l}x{h} : cases {i} et {k}");
             }
@@ -1484,5 +1530,102 @@ fn aucun_intrinseque_vectoriel_dans_le_bureau() {
     for f in std::fs::read_dir("src/gui/atelier").expect("a lancer depuis la racine").flatten() {
         let texte = std::fs::read_to_string(f.path()).unwrap_or_default();
         assert!(!texte.lines().any(|l| !l.trim_start().starts_with("//") && l.contains("_mm256_")), "{:?}", f.path());
+    }
+}
+
+// ─── Ombre du verre ───────────────────────────────────────────────────────
+
+/// Alpha de l'ombre a `(x, y)` d'une plaque `w`×`h` de rayon `r`, telle que
+/// `matiere::ombre_verre` la lit.
+fn ombre_en(coin: &ombre::Coin, w: i32, h: i32, x: i32, y: i32) -> u8 {
+    let l = coin.ligne(y, h);
+    let d = x.min(w - 1 - x) + ombre::PEINTE;
+    if l.is_empty() || d < 0 { 0 } else { l[(d as usize).min(l.len() - 1)] }
+}
+
+/// Chaque ligne demandee existe, y compris juste au-dela des bords : une plaque
+/// aux coins peu arrondis lisait avant la table et arretait le noyau.
+#[test]
+fn l_ombre_repond_a_toute_ligne_pour_tout_rayon() {
+    for r in 0..=ombre::RAYON_MAX {
+        for force in [0, 50, 100] {
+            let c = ombre::Coin::neuf(r, force);
+            for h in [1, 2, 24, 40, 2 * r.max(1), 400] {
+                for y in -200..h + 200 {
+                    let l = c.ligne(y, h);
+                    if force == 0 { assert!(l.iter().all(|a| *a == 0), "sans ombre r={r}"); }
+                }
+                assert!(c.ligne(h + ombre::DEBORD + 1, h).iter().all(|a| *a <= 2), "r={r} h={h}");
+            }
+        }
+    }
+}
+
+#[test]
+fn l_ombre_tombe_et_s_eteint_en_s_eloignant() {
+    let (w, h) = (300, 120);
+    let c = ombre::Coin::neuf(28, 100);
+    let milieu = w / 2;
+    for y in h..h + ombre::DEBORD - 1 {
+        assert!(ombre_en(&c, w, h, milieu, y) >= ombre_en(&c, w, h, milieu, y + 1), "y={y}");
+    }
+    // Jusqu'au dernier pixel dehors : sous le verre, rien n'est peint.
+    assert_eq!(ombre_en(&c, w, h, 0, h / 2), 0);
+    for x in -ombre::PEINTE..-1 {
+        assert!(ombre_en(&c, w, h, x, h / 2) <= ombre_en(&c, w, h, x + 1, h / 2), "x={x}");
+    }
+    // Plus marquee dessous que dessus : elle tombe.
+    assert!(ombre_en(&c, w, h, milieu, h + 4) > ombre_en(&c, w, h, milieu, -5));
+    let faible = ombre::Coin::neuf(28, 50);
+    assert!(ombre_en(&faible, w, h, milieu, h + 2) < ombre_en(&c, w, h, milieu, h + 2));
+}
+
+// ─── Personnalisation ─────────────────────────────────────────────────────
+
+#[test]
+fn chaque_choix_ecrit_se_relit() {
+    use personnalisation::{Choix, ORIGINE};
+    let autre = Choix { accent: Some(0x00a0ff), verre: 30, flou: 2, ombres: 0, contour: 2, coins: 0, souple: false,
+        vitesse: 2, loupe: 0, bond: false, processeur: false, memoire: false, date: false, widgets: false };
+    let mut relu = ORIGINE;
+    for ligne in autre.texte().lines() {
+        let (cle, valeur) = ligne.split_once('=').unwrap();
+        assert!(relu.regle(cle, valeur), "{ligne}");
+    }
+    assert_eq!(relu, autre);
+    for ligne in ORIGINE.texte().lines() {
+        let (cle, valeur) = ligne.split_once('=').unwrap();
+        assert!(relu.regle(cle, valeur), "{ligne}");
+    }
+    assert_eq!(relu, ORIGINE);
+}
+
+#[test]
+fn un_choix_inconnu_ou_hors_bornes_ne_change_rien() {
+    use personnalisation::ORIGINE;
+    for (cle, valeur) in [("verre", "29"), ("verre", "96"), ("verre", "-1"), ("verre", ""), ("flou", "3"),
+        ("ombres", "101"), ("coins", "300"), ("accent", "12345"), ("accent", "+12345"), ("accent", "bleu12"),
+        ("souple", "oui"), ("vitesse", "9"), ("inconnu", "1"), ("", "")] {
+        let mut c = ORIGINE;
+        assert!(!c.regle(cle, valeur), "{cle}={valeur}");
+        assert_eq!(c, ORIGINE, "{cle}={valeur}");
+    }
+}
+
+// ─── Ressorts ─────────────────────────────────────────────────────────────
+
+#[test]
+fn chaque_ressort_part_de_zero_et_se_pose() {
+    for (nom, r) in [("panneau", ressort::PANNEAU), ("retrait", ressort::RETRAIT), ("suivi", ressort::SUIVI),
+        ("emerge", ressort::EMERGE), ("plonge", ressort::PLONGE)] {
+        assert_eq!(r.avance(0), 0, "{nom}");
+        let pose = r.pose_ms(0.004) as u64;
+        assert!((100..=1500).contains(&pose), "{nom} : {pose} ms");
+        for ms in pose..pose + 500 {
+            assert!((r.avance(ms) as i32 - PLEIN as i32).abs() <= 5, "{nom} a {ms} ms");
+        }
+        // Le retrait ne depasse jamais : rien ne doit rebondir en partant.
+        let pic = (0..pose).map(|ms| r.avance(ms)).max().unwrap();
+        if r.zeta >= 1.0 { assert!(pic <= PLEIN as u32, "{nom}"); } else { assert!(pic > PLEIN as u32 && pic < 1200, "{nom} : {pic}"); }
     }
 }

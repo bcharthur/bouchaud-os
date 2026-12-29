@@ -1,6 +1,6 @@
 //! BOUCHAUD_ATLAS_POLICE_V1 -- la police d'Atelier pour les applications ring 3.
 //!
-//! Le bureau dessine son texte avec `fontdue` sur DejaVu Sans. Une application
+//! Le bureau dessine son texte avec `fontdue` sur Selawik. Une application
 //! ring 3 (Notes, Calculatrice...) n'a pas de rasteriseur TrueType : elle
 //! dessinait en 5x7, et ne ressemblait pas au reste d'Atelier. Le noyau publie
 //! donc, une fois, les glyphes qu'il dessine LUI-MEME -- memes couvertures,

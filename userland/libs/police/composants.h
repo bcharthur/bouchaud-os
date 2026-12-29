@@ -15,13 +15,15 @@
 
 #include "atelier.h"
 
-/* L'apparence du bureau, relue a chaque dessin (`at_debut`). */
-struct at_palette { uint32_t encre, douce, tenue, contenu, lateral, champ, carte, voile, accent, danger, succes, alerte, violet, cyan; };
-static const struct at_palette at__palettes[2] = {
+/* L'apparence du bureau, relue a chaque dessin (`at_debut`) : les couleurs que le
+ * noyau publie (`reglages::publie`), ou a defaut celles-ci. */
+#define AT__COULEURS 15
+struct at_palette { uint32_t encre, douce, tenue, contenu, lateral, champ, carte, voile, accent, danger, succes, alerte, violet, cyan, sur_accent; };
+static struct at_palette at__palettes[2] = {
     { 0xf5f5f7, 0xb4b4ba, 0x7c7c82, 0x1e1e1f, 0x28282a, 0x39393c, 0x2a2a2c, 0xffffff,
-      0x0a84ff, 0xf2555a, 0x30d158, 0xffb340, 0xbf5af2, 0x64d2ff },
+      0x8c7bff, 0xf2555a, 0x30d158, 0xffb340, 0xbf5af2, 0x64d2ff, 0x101014 },
     { 0x1d1d1f, 0x55555a, 0x8e8e93, 0xffffff, 0xf2f2f5, 0xffffff, 0xf7f7f9, 0x000000,
-      0x007aff, 0xe5484d, 0x248a3d, 0xb25000, 0x8944ab, 0x0071a4 },
+      0x7a5af0, 0xe5484d, 0x248a3d, 0xb25000, 0x8944ab, 0x0071a4, 0xffffff },
 };
 static int at__claire;
 #define AT_(c)         (at__palettes[at__claire].c)
@@ -35,6 +37,8 @@ static int at__claire;
 /* Ce qu'on pose a faible opacite : traits, survol, alternance. */
 #define AT_VOILE       AT_(voile)
 #define AT_ACCENT      AT_(accent)
+/* Ce qu'on pose sur l'accent. */
+#define AT_SUR_ACCENT  AT_(sur_accent)
 #define AT_DANGER      AT_(danger)
 #define AT_SUCCES      AT_(succes)
 #define AT_ALERTE      AT_(alerte)
@@ -170,9 +174,28 @@ static int at__nombre, at__dessus = -1, at__sx = -1, at__sy = -1;
 /* Au debut de chaque dessin. */
 static inline void at_debut(void)
 {
-    char c = 0;
+    char t[160];
     int fd = open("/proc/bouchaud/apparence", O_RDONLY | O_CLOEXEC);
-    if (fd >= 0) { if (read(fd, &c, 1) == 1) at__claire = c == 'c'; close(fd); }
+    if (fd >= 0) {
+        int n = (int)read(fd, t, sizeof t);
+        close(fd);
+        if (n > 0) at__claire = t[0] == 'c';
+        /* "claire\n", puis quinze "rrggbb\n" ; sinon les valeurs d'origine. */
+        if (n == 7 + 7 * AT__COULEURS) {
+            uint32_t lues[AT__COULEURS];
+            int bon = 1;
+            for (int i = 0; i < AT__COULEURS; i++) {
+                lues[i] = 0;
+                for (int j = 0; j < 6; j++) {
+                    char c = t[7 + 7 * i + j];
+                    int v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+                    if (v < 0) { bon = 0; v = 0; }
+                    lues[i] = lues[i] << 4 | (uint32_t)v;
+                }
+            }
+            if (bon) memcpy(&at__palettes[at__claire], lues, sizeof lues);
+        }
+    }
     at__nombre = 0; at__dessus = -1;
 }
 
@@ -204,7 +227,7 @@ static inline void at_bouton(const struct at_toile *t, const struct atelier_poli
                              const char *texte, enum at_style style)
 {
     int dessus = at_zone(x, y, l, h) && style != AT_INACTIF;
-    uint32_t encre = style == AT_NORMAL ? AT_ENCRE : style == AT_INACTIF ? AT_TENUE : 0xffffff;
+    uint32_t encre = style == AT_NORMAL ? AT_ENCRE : style == AT_INACTIF ? AT_TENUE : AT_SUR_ACCENT;
     if (style == AT_PRINCIPAL) at_pave(t, x, y, l, h, AT_RAYON, AT_ACCENT, 255);
     else if (style == AT_DESTRUCTIF) { at_pave(t, x, y, l, h, AT_RAYON, AT_DANGER, dessus ? 255 : 46); encre = dessus ? 0xffffff : AT_DANGER; }
     else at_pave(t, x, y, l, h, AT_RAYON, AT_VOILE, style == AT_INACTIF ? 12 : 30);

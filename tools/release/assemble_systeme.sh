@@ -145,7 +145,8 @@ musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -o "$SORTIE/bin/journal-g
 # Moniteur systeme et Gestionnaire de taches : deux applications ring 3 distinctes,
 # qui lisent /proc (userland/libs/mesures).
 for app in moniteur/moniteur-gui taches/taches-gui osi/osi-gui usb/usb-gui permissions/permissions-gui \
-           energie/energie-gui stockage/stockage-gui connexions/connexions-gui; do
+           energie/energie-gui stockage/stockage-gui connexions/connexions-gui \
+           personnalisation/personnalisation-gui; do
   musl-gcc -O2 -static-pie -fPIE -I userland/libs/police -I userland/libs/mesures \
     -o "$SORTIE/bin/$(basename "$app")" "userland/apps/$app.c"
 done
@@ -167,7 +168,6 @@ fi
 
 # BOUCHAUD_VISUELS_WIDGETS_V2 : les widgets du bureau, le code C++ de BouchaudVisuels tel quel.
 userland/apps/visuels/construit.sh "$SORTIE/bin/visuels-widgets"
-userland/apps/visuels/construit_centre.sh "$SORTIE/bin/visuels-centre"
 userland/apps/visuels/construit_reglages.sh "$SORTIE/bin/visuels-reglages"
 mkdir -p "$SORTIE/usr/share/visuels/polices"
 cp assets/visuels/polices/*.ttf "$SORTIE/usr/share/visuels/polices/"

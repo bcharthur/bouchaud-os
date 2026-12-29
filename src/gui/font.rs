@@ -1,4 +1,5 @@
-//! Rendu de police vectorielle (DejaVu Sans embarquee), no_std, antialiase.
+//! Rendu des polices vectorielles embarquees (Selawik, repli DejaVu Sans), no_std,
+//! antialiase.
 //!
 //! Chemin PRIMAIRE : `fontdue` (rasterizer mature, fuzz-teste, meilleure
 //! qualite d'antialiasing et metriques completes — cmap 4/12, glyphes
@@ -10,7 +11,7 @@
 //! renvoie un repli (largeurs monospace / `draw_text` -> false) et le moteur
 //! web retombe sur la police bitmap 8x8 : le boot n'est jamais casse.
 //!
-//! IMPORTANT : `char_width`/`text_width`/`draw_text` doivent avancer le crayon
+//! IMPORTANT : `text_width` et `draw_text` doivent avancer le crayon
 //! EXACTEMENT pareil (meme arrondi), sinon le layout et les zones de clic se
 //! desynchronisent du rendu.
 
@@ -418,109 +419,94 @@ fn font() -> Option<&'static Font> {
 }
 
 // ----------------------------------------------------------------------------
-// Chemin primaire : fontdue
+// Chemin primaire : fontdue (BOUCHAUD_POLICE_INTERFACE_V1)
 // ----------------------------------------------------------------------------
-static mut FD_FONT: Option<fontdue::Font> = None;
-static mut FD_TRIED: bool = false;
-static mut FD_CACHE: Option<hashbrown::HashMap<(char, i32), Glyph>> = None;
-// Cache des avances : fontdue::Font::metrics() EVALUE LE CONTOUR du glyphe a
-// chaque appel (pas une simple lecture de table comme le rasterizer maison),
-// et le layout mesure chaque mot plusieurs fois -> sans ce cache, la mise en
-// page passait de ~1s a 4-6s sur une page reelle (regression mesuree au boot).
-static mut FD_ADV: Option<hashbrown::HashMap<(char, i32), i32>> = None;
-// Idem pour l'ascent par taille de police (une entree par px utilise).
-static mut FD_ASCENT: Option<hashbrown::HashMap<i32, i32>> = None;
+//
+// L'interface est composee en Selawik, normale et demi-grasse : deux petites
+// polices, analysees en quelques millisecondes. Ce qu'elles n'ont pas (fleches,
+// notes de musique, autres ecritures) vient de DejaVu Sans, analysee a la
+// PREMIERE demande : ses 6253 glyphes coutaient 2,3 s sous TCG au demarrage.
 
-fn fd_font() -> Option<&'static fontdue::Font> {
-    unsafe {
-        if !FD_TRIED {
-            FD_TRIED = true;
-            // Le temps de cette analyse est MESURE : 2,3 a 2,5 s sous QEMU TCG
-            // (13/11/2026, 6253 glyphes, toutes geometries calculees d'avance,
-            // `load_substitutions: false` n'y change rien), sur le chemin
-            // critique de la premiere trame du bureau. Sous accelerateur
-            // materiel, a mesurer : cette ligne le dira.
-            let debut_ms = crate::kernel::timer::monotonic_ms();
-            match fontdue::Font::from_bytes(FONT_DATA, fontdue::FontSettings::default()) {
-                Ok(f) => {
-                    crate::serial_println!("[font_ttf] fontdue: DejaVuSans charge ({} glyphes)", f.glyph_count());
-                    crate::serial_println!(
-                        "BOUCHAUD_POLICE_ANALYSEE glyphes={} duree_ms={}",
-                        f.glyph_count(),
-                        crate::kernel::timer::monotonic_ms().saturating_sub(debut_ms)
-                    );
-                    FD_FONT = Some(f);
-                    FD_CACHE = Some(hashbrown::HashMap::new());
-                    FD_ADV = Some(hashbrown::HashMap::new());
-                    FD_ASCENT = Some(hashbrown::HashMap::new());
-                }
-                Err(e) => {
-                    crate::serial_println!("[font_ttf] fontdue: echec ({}), repli rasterizer maison", e);
-                }
+/// Une police analysee : 0 normale, 1 demi-grasse, 2 DejaVu Sans.
+static mut FD: [Option<Option<fontdue::Font>>; 3] = [None, None, None];
+type Cle = (char, i32, bool);
+static mut FD_CACHE: Option<hashbrown::HashMap<Cle, Glyph>> = None;
+// `Font::metrics()` EVALUE LE CONTOUR du glyphe a chaque appel, et la mise en
+// page mesure chaque mot plusieurs fois.
+static mut FD_ADV: Option<hashbrown::HashMap<Cle, f32>> = None;
+
+fn fd_police(n: usize) -> Option<&'static fontdue::Font> {
+    // SAFETY : fil unique du gestionnaire de fenetres.
+    let place = unsafe { &mut (*core::ptr::addr_of_mut!(FD))[n] };
+    place.get_or_insert_with(|| {
+        use crate::gui::polices::{manifeste, Famille, Graisse};
+        let (famille, graisse) = match n {
+            0 => (Famille::Interface, Graisse::Normale),
+            1 => (Famille::Interface, Graisse::Grasse),
+            _ => (Famille::Sans, Graisse::Normale),
+        };
+        let p = manifeste().into_iter().find(|p| p.famille == famille && p.graisse == graisse)?;
+        let debut_ms = crate::kernel::timer::monotonic_ms();
+        match fontdue::Font::from_bytes(p.octets, fontdue::FontSettings::default()) {
+            Ok(f) => {
+                crate::serial_println!("BOUCHAUD_POLICE_ANALYSEE fichier={} glyphes={} duree_ms={}", p.fichier,
+                    f.glyph_count(), crate::kernel::timer::monotonic_ms().saturating_sub(debut_ms));
+                Some(f)
+            }
+            Err(e) => {
+                crate::serial_println!("[font_ttf] fontdue: echec de {} ({})", p.fichier, e);
+                None
             }
         }
-        FD_FONT.as_ref()
+    }).as_ref()
+}
+
+/// La police qui a ce caractere ; a defaut, celle de l'interface.
+fn fd_pour(c: char, gras: bool) -> Option<&'static fontdue::Font> {
+    let f = fd_police(gras as usize).or_else(|| fd_police(0));
+    match f {
+        Some(f) if f.lookup_glyph_index(c) != 0 => Some(f),
+        _ => fd_police(2).filter(|r| r.lookup_glyph_index(c) != 0).or(f),
     }
 }
 
-// Avance d'un caractere via fontdue, avec le MEME arrondi partout (voir doc de
-// tete) : metrics() et rasterize() renvoient la meme advance_width.
-fn fd_advance(f: &fontdue::Font, c: char, px: i32) -> i32 {
-    unsafe {
-        let cache = FD_ADV.as_mut().unwrap();
-        *cache.entry((c, px)).or_insert_with(|| (f.metrics(c, px as f32).advance_width + 0.5) as i32)
-    }
+// Avance EXACTE d'un caractere. Le crayon additionne ces valeurs et n'arrondit
+// qu'au moment de poser : largeur mesuree et texte dessine restent d'accord, et
+// l'espacement des lettres ne derive pas.
+fn fd_advance(c: char, px: i32, gras: bool) -> Option<f32> {
+    // SAFETY : fil unique du gestionnaire de fenetres.
+    let cache = unsafe { (*core::ptr::addr_of_mut!(FD_ADV)).get_or_insert_with(hashbrown::HashMap::new) };
+    if let Some(a) = cache.get(&(c, px, gras)) { return Some(*a); }
+    let a = fd_pour(c, gras)?.metrics(c, px as f32).advance_width;
+    cache.insert((c, px, gras), a);
+    Some(a)
 }
 
-// Ascent (position de la ligne de base sous le sommet du texte) par taille.
-fn fd_ascent(f: &fontdue::Font, px: i32) -> i32 {
-    unsafe {
-        let cache = FD_ASCENT.as_mut().unwrap();
-        *cache.entry(px).or_insert_with(|| {
-            (f.horizontal_line_metrics(px as f32)
-                .map(|m| m.ascent).unwrap_or(px as f32 * 0.8) + 0.5) as i32
-        })
-    }
-}
+/// Ligne de base sous le sommet du texte. Les mesures du bureau sont prises pour
+/// des capitales centrees dans le corps : la meme position pour toute police.
+fn fd_ascent(px: i32) -> i32 { (px as f32 * 0.914 + 0.5) as i32 }
 
 // Rasterise (ou ressort du cache) un glyphe fontdue au format `Glyph` commun.
 // top = hauteur du sommet du bitmap au-dessus de la ligne de base.
-fn fd_glyph(f: &'static fontdue::Font, c: char, px: i32) -> &'static Glyph {
-    unsafe {
-        let cache = FD_CACHE.as_mut().unwrap();
-        cache.entry((c, px)).or_insert_with(|| {
-            let (m, cov) = f.rasterize(c, px as f32);
-            Glyph {
-                w: m.width,
-                h: m.height,
-                left: m.xmin,
-                top: m.ymin + m.height as i32,
-                advance: (m.advance_width + 0.5) as i32,
-                cov,
-            }
-        })
+fn fd_glyph(c: char, px: i32, gras: bool) -> Option<&'static Glyph> {
+    // SAFETY : fil unique du gestionnaire de fenetres.
+    let cache = unsafe { (*core::ptr::addr_of_mut!(FD_CACHE)).get_or_insert_with(hashbrown::HashMap::new) };
+    let cle = (c, px, gras);
+    if !cache.contains_key(&cle) {
+        let (m, cov) = fd_pour(c, gras)?.rasterize(c, px as f32);
+        cache.insert(cle, Glyph {
+            w: m.width, h: m.height, left: m.xmin, top: m.ymin + m.height as i32,
+            advance: (m.advance_width + 0.5) as i32, cov,
+        });
     }
-}
-
-/// La police vectorielle est-elle disponible ?
-pub fn ready() -> bool { fd_font().is_some() || font().is_some() }
-
-/// Avance (largeur) d'un caractere en pixels a la taille `px`. Repli monospace
-/// (`px` ~ 8*scale = une cellule bitmap) si la police vectorielle est absente.
-pub fn char_width(c: char, px: i32) -> i32 {
-    if let Some(f) = fd_font() { return fd_advance(f, c, px); }
-    match font() {
-        Some(f) => (f.advance(f.glyph_id(c)) as f32 * px as f32 / f.upem + 0.5) as i32,
-        None => px,
-    }
+    cache.get(&cle)
 }
 
 /// Largeur totale d'une chaine en pixels. Repli monospace (`px` par caractere).
-pub fn text_width(s: &str, px: i32) -> i32 {
-    if let Some(f) = fd_font() {
-        let mut w = 0i32;
-        for c in s.chars() { w += fd_advance(f, c, px); }
-        return w;
+pub fn text_width(s: &str, px: i32, gras: bool) -> i32 {
+    if fd_police(0).is_some() {
+        let w: f32 = s.chars().filter_map(|c| fd_advance(c, px, gras)).sum();
+        return (w + 0.5) as i32;
     }
     match font() {
         Some(f) => {
@@ -587,13 +573,14 @@ pub fn draw_text(x: i32, y_top: i32, s: &str, rgb: u32, px: i32, bold: bool) -> 
         return true;
     }
     // Chemin primaire : fontdue.
-    if let Some(f) = fd_font() {
-        let baseline = y_top + fd_ascent(f, px);
-        let mut pen = x;
+    if fd_police(0).is_some() {
+        let baseline = y_top + fd_ascent(px);
+        let mut pen = x as f32;
         for ch in s.chars() {
-            let g = fd_glyph(f, ch, px);
-            blit_glyph(g, pen + g.left, baseline - g.top, rgb, bold);
-            pen += g.advance;
+            let Some(g) = fd_glyph(ch, px, bold) else { continue };
+            // La demi-grasse est une vraie police : aucun pixel double.
+            blit_glyph(g, ifloor(pen + 0.5) + g.left, baseline - g.top, rgb, false);
+            pen += fd_advance(ch, px, bold).unwrap_or(0.0);
         }
         return true;
     }
@@ -646,13 +633,11 @@ pub fn draw_mono(x: i32, y_top: i32, c: char, rgb: u32, px: i32, bold: bool) {
 /// avance, couverture). `None` si `fontdue` n'est pas disponible (le repli
 /// maison n'est pas exporte : il ne rendrait pas le meme texte).
 pub fn glyphe_exporte(c: char, px: i32) -> Option<(usize, usize, i32, i32, i32, &'static [u8])> {
-    let f = fd_font()?;
-    let g = fd_glyph(f, c, px);
+    let g = fd_glyph(c, px, false)?;
     Some((g.w, g.h, g.left, g.top, g.advance, &g.cov))
 }
 
 /// Hauteur au-dessus de la ligne de base, en pixels, pour `px`.
 pub fn ascendante(px: i32) -> Option<i32> {
-    fd_font().map(|f| fd_ascent(f, px))
+    fd_police(0).map(|_| fd_ascent(px))
 }
-
