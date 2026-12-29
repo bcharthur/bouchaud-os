@@ -138,8 +138,8 @@ Chaque composant est décrit dans un tableau de propriétés, puis par ses primi
 
 | Propriété | Valeur |
 |---|---|
-| Responsabilité | Interpréteurs (`expr`, mini-Rust, Python, pip) |
-| Dépendances | Shell noyau, Rustpad, wasm |
+| Responsabilité | Interpréteurs (`expr`, mini-Rust) ; Python, pip et WebAssembly en sont sortis |
+| Dépendances | Shell noyau, Rustpad |
 | Pourquoi dans le noyau | Le shell noyau les appelle |
 | Cible | Ring 3 |
 

@@ -21,7 +21,7 @@ head a.csv | montre juste les premières lignes de a.csv
 tail /var/log/x.log | les dernières lignes de /var/log/x.log stp
 wc livre.txt | il y a combien de lignes dans livre.txt
 wget https://example.org/z.zip | récupère-moi https://example.org/z.zip
-python jeu.py | lance le programme jeu.py avec python
+exec /usr/bin/python3 jeu.py | lance le programme jeu.py avec python
 git status | qu'est-ce que j'ai changé dans le dépôt git
 git log | montre l'historique des commits
 sync | force l'écriture sur le disque

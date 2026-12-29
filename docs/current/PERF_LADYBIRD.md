@@ -188,11 +188,7 @@ Mesure : temps mural hôte entre le lancement de QEMU et le premier octet du noy
 - Le coût n'est pas déplacé vers le démarrage : l'interpréteur n'est lu qu'au premier `python`, en **29 à 38 ms** par le pilote de disque du noyau (`BOUCHAUD_PYTHON_INTERPRETE_CHARGE`), puis gardé en mémoire.
 - **WHPX : non mesuré.** On s'attend à un gain au moins aussi grand, puisque chaque lecture BIOS en mode réel y est une sortie de VM, mais rien ne le prouve. La commande `Mesure-Acceleration.ps1` le mesurera : la colonne hôte → noyau doit baisser.
 - KVM et matériel : non mesurés.
-- Banc de non-régression : `tools/ci/run_python_disque.sh` (job `qemu / python depuis le disque`). Il vérifie :
-  - le calcul réel de Python depuis le disque ;
-  - un interpréteur lu une seule fois ;
-  - le refus nommé sur un disque qui ne le porte pas ;
-  - l'image de boot sous 20 Mo.
+- Depuis le 29/12, le noyau ne contient plus aucun interpréteur Python : `python3` est le vrai CPython, en anneau 3. Le banc `tools/ci/run_python_disque.sh` le fait calculer, vérifie son code de sortie et garde l'image de boot sous 20 Mo.
 
 ### Du noyau au bureau : où partent les 5,2 à 5,8 s sous TCG (13/11)
 
