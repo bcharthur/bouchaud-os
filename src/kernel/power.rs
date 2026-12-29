@@ -85,9 +85,10 @@ impl core::fmt::Write for Ligne {
 fn garde_les_fichiers(quand: &str) -> (Verdict, Verdict) {
     let atelier = crate::fs::atelier::synchronise();
     let persisted = crate::fs::persistance::synchronise();
-    for (volume, v) in [("/home", &atelier), ("/persist", &persisted)] {
+    // « persistance: N fichier(s) ecrit(s) » est lu par run_extinction_contention.sh.
+    for (volume, v) in [("atelier", &atelier), ("persistance", &persisted)] {
         match v {
-            Ok(n) => crate::serial_println!("[kernel] {}: {} fichier(s) garde(s) {}", volume, n, quand),
+            Ok(n) => crate::serial_println!("[kernel] {}: {} fichier(s) ecrit(s) {}", volume, n, quand),
             Err(e) => crate::serial_println!("[kernel] {}: {} {}", volume, e.phrase(), quand),
         }
     }
