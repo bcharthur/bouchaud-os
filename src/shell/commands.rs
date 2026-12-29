@@ -1966,13 +1966,15 @@ pub fn disk_placeholder(cmd: &str) {
 /// qu'un fichier survit a un redemarrage, et il mentait. Elle appelle donc
 /// maintenant la meme primitive que l'appel systeme : `persistance::synchronise`.
 pub fn sync_persistant() -> i32 {
-    let ecrits = crate::fs::persistance::synchronise();
-    if ecrits < 0 {
-        vga::set_color(COLOR_YELLOW);
-        println!("sync: zone persistante indisponible (disque de donnees trop petit ou absent)");
-        vga::set_color(COLOR_DEFAULT);
-        return 1;
-    }
+    let ecrits = match crate::fs::persistance::synchronise() {
+        Ok(n) => n,
+        Err(e) => {
+            vga::set_color(COLOR_YELLOW);
+            println!("sync: {}", e.phrase());
+            vga::set_color(COLOR_DEFAULT);
+            return 1;
+        }
+    };
     println!("sync: {} fichier(s) ecrit(s) sous {}", ecrits, crate::fs::persistance::RACINE);
     0
 }

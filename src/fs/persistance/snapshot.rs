@@ -59,7 +59,7 @@ fn ecarte_les_caches_qui_debordent(meta: Vec<Entree>) -> Option<Vec<Entree>> {
 /// a rien a copier : pas de zone, contenu trop grand, memoire insuffisante.
 /// Un `fsync` sans zone copiait tout `/persist`, un bloc contigu par fichier,
 /// et paniquait au-dela de 128 Mio.
-fn rassemble_snapshot() -> Result<Vec<SnapshotEntree>, i64> {
+fn rassemble_snapshot() -> Result<Vec<SnapshotEntree>, Echec> {
     // BOUCHAUD_PERSIST_INSTANTANE_UNIQUE_V1 : la collecte (chemins, noeuds,
     // longueurs) et la copie des contenus se font sous UNE prise du RAMFS.
     // Elles en faisaient deux : un fichier tronque ou supprime entre les
@@ -70,15 +70,15 @@ fn rassemble_snapshot() -> Result<Vec<SnapshotEntree>, i64> {
     // length 0 »). La presence de la zone est lue AVANT la prise : elle
     // interroge le volume, pas le RAMFS.
     if debut().is_none() {
-        return Err(SANS_ZONE);
+        return Err(Echec::SansZone);
     }
     let systeme = fs();
-    let retenues = ecarte_les_caches_qui_debordent(rassemble_sous(&systeme)).ok_or(-1)?;
+    let retenues = ecarte_les_caches_qui_debordent(rassemble_sous(&systeme)).ok_or(Echec::Ecriture)?;
     let mut out = Vec::with_capacity(retenues.len());
     for entree in retenues {
         let noeud = &systeme.nodes[entree.noeud];
         let mut contenu = Vec::new();
-        contenu.try_reserve_exact(entree.longueur).map_err(|_| -1)?;
+        contenu.try_reserve_exact(entree.longueur).map_err(|_| Echec::Ecriture)?;
         if noeud.creux != 0 {
             contenu.resize(entree.longueur, 0);
             crate::kernel::partage::lit_garde(entree.noeud, &mut contenu);

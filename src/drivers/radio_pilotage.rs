@@ -366,8 +366,10 @@ fn memorise(ssid: &[u8], pmk: Option<&[u8; 32]>) -> &'static str {
     if ecrit.is_none() {
         return "non memorise : ecriture refusee";
     }
-    let _ = crate::fs::persistance::synchronise();
-    "memorise pour le prochain demarrage"
+    match crate::fs::persistance::synchronise() {
+        Ok(_) => "memorise pour le prochain demarrage",
+        Err(_) => "non memorise : ecriture sur le disque en echec",
+    }
 }
 
 fn oublie_la_memoire() -> bool {
@@ -378,8 +380,8 @@ fn oublie_la_memoire() -> bool {
             return false;
         }
     }
-    let _ = crate::fs::persistance::synchronise();
-    true
+    // Une cle encore sur le disque reviendrait au prochain demarrage.
+    !crate::fs::durabilite::perte(&crate::fs::persistance::synchronise())
 }
 
 fn relit_la_memoire() -> Option<(Vec<u8>, Option<[u8; 32]>)> {

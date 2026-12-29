@@ -1055,8 +1055,8 @@ pub fn sys_msync(addr: u64, length: u64, flags: u32) -> i64 {
         partage::ferme(node);
     }
     // Une transaction par volume, une fois tous les verrous relaches.
-    let erreur_persist = persist && crate::fs::persistance::synchronise() < 0;
-    let erreur_atelier = atelier && crate::fs::atelier::synchronise() < 0;
+    let erreur_persist = persist && crate::fs::persistance::synchronise().is_err();
+    let erreur_atelier = atelier && crate::fs::atelier::synchronise().is_err();
     if erreur_persist || erreur_atelier { return -errno::EIO; }
     if couvert { 0 } else { -errno::ENOMEM }
 }

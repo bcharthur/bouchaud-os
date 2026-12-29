@@ -15,6 +15,7 @@
 //! complete.
 
 use super::atelier_format::{self as format, Entree, Etendue, Superbloc, SECTEUR};
+use super::durabilite::{Echec, Verdict};
 use super::ramfs::{fs, FileSystem, NodeKind};
 use crate::drivers::bloc::{self, Volume};
 use crate::kernel::sync::SleepMutex;
@@ -272,18 +273,18 @@ pub fn occupation() -> Option<(u64, u64)> {
     Some((occupes * SECTEUR as u64, format::ZONE_SECTEURS * SECTEUR as u64))
 }
 
-/// Ecrit l'etat courant. Nombre d'entrees, `SANS_ZONE` sans disque, -1 en echec.
-pub fn synchronise() -> i64 {
+/// Ecrit l'etat courant ; `Ok(0)` quand il l'etait deja.
+pub fn synchronise() -> Verdict {
     match ETAT.load(Acquire) {
-        ABSENT => return super::persistance::SANS_ZONE,
-        ECHEC => return super::persistance::REFUS_MONTAGE_INCOMPLET,
+        ABSENT => return Err(Echec::SansZone),
+        ECHEC => return Err(Echec::MontageIncomplet),
         _ => {}
     }
     let mut garde = DISQUE.lock();
-    let Some(disque) = garde.as_mut() else { return -1 };
+    let Some(disque) = garde.as_mut() else { return Err(Echec::Ecriture) };
     let generation = GENERATION.load(Acquire);
     if ECRITE.load(Acquire) == generation {
-        return 0;
+        return Ok(0);
     }
     let debut = crate::kernel::timer::monotonic_ms();
     match transaction(disque) {
@@ -294,11 +295,11 @@ pub fn synchronise() -> i64 {
                 crate::serial_println!("ATELIER_COMMIT generation={} entrees={} ecrits={} octets={} ms={}",
                     disque.generation, entrees, ecrits, octets, ms);
             }
-            entrees as i64
+            Ok(entrees)
         }
         Err(raison) => {
             crate::serial_println!("ATELIER_ECHEC raison={}", raison);
-            -1
+            Err(Echec::Ecriture)
         }
     }
 }
@@ -836,7 +837,7 @@ fn fil() -> ! {
         if t < reprise || t.saturating_sub(vue_ms) < CALME_MS && retard < PLAFOND_MS {
             continue;
         }
-        if synchronise() < 0 {
+        if synchronise().is_err() {
             if ETAT.load(Acquire) == ECHEC {
                 crate::kernel::task::exit_current(1);
             }

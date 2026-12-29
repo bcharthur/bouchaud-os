@@ -24,8 +24,8 @@ n'existe pas.
 
 1. `synchronise` distingue « aucune zone » de « l'ecriture a echoue ». Un
    code unique pour les deux etats rend les deux enquetes impossibles.
-2. Le verdict d'extinction ne compte PAS l'absence de zone comme un echec,
-   sur le chemin de l'extinction ET sur celui du redemarrage.
+2. Le verdict d'extinction ne compte PAS l'absence de zone comme un echec, et
+   compte toujours une ecriture ratee, de /persist comme de /home, sur le chemin de l'extinction ET sur celui du redemarrage.
 3. La ligne PERSIST du bloc de detail a bien TROIS cas, et non deux. C'est
    la STRUCTURE qui est verifiee, pas la formulation : figer le texte exact
    d'un message ferait crier cette garde a chaque reecriture, et une garde
@@ -42,7 +42,7 @@ from pathlib import Path
 RACINE = Path(__file__).resolve().parents[1]
 
 POWER = RACINE / "src/kernel/power.rs"
-SYNC = RACINE / "src/fs/persistance/sync.rs"
+SYNC = RACINE / "src/fs/durabilite.rs"
 IO = RACINE / "src/fs/persistance/io.rs"
 
 
@@ -60,15 +60,15 @@ def main():
     io = lit(IO, fautes)
 
     # 1. Les deux situations ont deux codes.
-    if sync is not None and "pub const SANS_ZONE" not in sync:
+    if sync is not None and ("SansZone," not in sync or "Ecriture," not in sync):
         fautes.append(
-            "persistance/sync.rs : `SANS_ZONE` a disparu. « Rien a ecrire » et "
+            "durabilite.rs : `Echec::SansZone` ou `Echec::Ecriture` a disparu. « Rien a ecrire » et "
             "« je n'ai pas pu ecrire » redeviennent le meme code, et les deux "
             "enquetes qu'ils demandent redeviennent impossibles a separer."
         )
     if io is not None:
         debut = io.find("fn synchronise_snapshot")
-        absence = io.find("SANS_ZONE", debut) if debut >= 0 else -1
+        absence = io.find("Echec::SansZone", debut) if debut >= 0 else -1
         if absence < 0:
             fautes.append(
                 "persistance/io.rs : l'absence de zone rend de nouveau un "
@@ -79,17 +79,19 @@ def main():
 
     if power is not None:
         # 2. Le verdict ne compte pas l'absence comme un echec.
-        verdicts = re.findall(r"let complet = vidage\.complet\(\) && persisted ([^;]+);", power)
+        verdicts = re.findall(r"let complet = ([^;]+);", power)
         if not verdicts:
             fautes.append("power.rs : le verdict d'extinction est introuvable.")
         for v in verdicts:
-            if ">= 0" in v or "== 0" in v:
-                fautes.append(
-                    "power.rs : le verdict compte de nouveau l'absence de zone "
-                    "comme un echec (`persisted %s`). Le Stage 2 a cle unique "
-                    "n'a aucune zone de persistance, et son extinction serait "
-                    "declaree incomplete a chaque fois." % v.strip()
-                )
+            # `perte` distingue seule « rien a ecrire » d'une ecriture ratee
+            # (tools/fs/test_durabilite.rs) ; un seuil numerique s'est trompe
+            # dans les deux sens (`>= 0`, puis `-1 >= -2`).
+            for attendu in ("vidage.complet()", "!perte(&persisted)", "!perte(&atelier)"):
+                if attendu not in v:
+                    fautes.append(
+                        "power.rs : le verdict d'extinction ne tient plus "
+                        "compte de `%s` (lu : `%s`)." % (attendu, v.strip())
+                    )
         if len(verdicts) < 2:
             fautes.append(
                 "power.rs : un seul chemin porte le verdict. L'extinction et "
@@ -107,7 +109,7 @@ def main():
         # la distinction.
         debut_rapport = power.find("fn rapporte_echec(")
         corps_rapport = power[debut_rapport:] if debut_rapport >= 0 else ""
-        if "persisted == crate::fs::persistance::SANS_ZONE" not in corps_rapport:
+        if "Err(Echec::SansZone) =>" not in corps_rapport:
             fautes.append(
                 "power.rs : le bloc de detail ne distingue plus « rien a "
                 "ecrire » de « ECHEC d ecriture ». C'est la ligne que "
