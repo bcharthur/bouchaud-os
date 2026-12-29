@@ -25,6 +25,7 @@ pub mod cache_jetable;
 pub mod inotify;
 pub mod inotify_core;
 pub mod dossiers;
+pub mod durabilite;
 pub mod dossiers_politique;
 pub mod ecriture_differee;
 pub mod ecriture_differee_politique;

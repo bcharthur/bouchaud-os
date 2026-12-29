@@ -1050,7 +1050,7 @@ fn compte_le_demarrage() {
             return;
         }
     };
-    let rc = crate::fs::persistance::synchronise();
+    let rc = crate::fs::durabilite::code(&crate::fs::persistance::synchronise());
     let slot = match crate::kernel::update::passage().map(|p| p.slot) {
         Some(bouchaud_update_core::Slot::A) => "A",
         Some(bouchaud_update_core::Slot::B) => "B",

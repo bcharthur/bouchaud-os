@@ -81,8 +81,7 @@ fn enregistre_maintenant() -> Result<(), &'static str> {
         fs.write_node(fichier, &contenu);
     }
     CHARGE.store(true, Ordering::Release);
-    if crate::fs::persistance::synchronise() != 0 { return Err("synchronisation du disque en echec"); }
-    Ok(())
+    crate::fs::persistance::synchronise().map(|_| ()).map_err(|e| e.phrase())
 }
 
 fn fil_enregistre() -> ! {

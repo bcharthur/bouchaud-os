@@ -212,9 +212,9 @@ fn redemarre(sequence: &str, pourquoi: &str) -> ! {
     crate::kernel::garde_redemarrage::arme();
     historique(&format!("redemarrage sequence={} consentement={}", sequence, pourquoi));
     // L'etat et l'historique sont dans /persist : les ecrire AVANT de couper.
-    let atelier = crate::fs::atelier::synchronise();
+    let atelier = crate::fs::durabilite::code(&crate::fs::atelier::synchronise());
     crate::serial_println!("BOUCHAUD_OTA_ATELIER_AVANT_REDEMARRAGE rc={}", atelier);
-    let rc = crate::fs::persistance::synchronise();
+    let rc = crate::fs::durabilite::code(&crate::fs::persistance::synchronise());
     crate::serial_println!("BOUCHAUD_OTA_SYNC_AVANT_REDEMARRAGE rc={}", rc);
     crate::kernel::power::reboot();
 }

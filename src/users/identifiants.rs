@@ -168,10 +168,7 @@ pub fn persiste() -> Result<(), &'static str> {
         fs.nodes[fichier].mode = 0o600;
         fs.write_node(fichier, &contenu);
     }
-    if crate::fs::persistance::synchronise() != 0 {
-        return Err("synchronisation du disque en echec");
-    }
-    Ok(())
+    crate::fs::persistance::synchronise().map(|_| ()).map_err(|e| e.phrase())
 }
 
 /// Relit le fichier s'il existe. `Ok(0)` : rien a restaurer (premiere fois).

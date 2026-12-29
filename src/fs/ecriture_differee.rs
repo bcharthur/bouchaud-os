@@ -89,20 +89,20 @@ fn fil() -> ! {
             continue;
         };
         let us = crate::kernel::timer::monotonic_ns().saturating_sub(debut) / 1000;
-        if r >= 0 {
+        if let Ok(entrees) = r {
             etat.reussie(g);
             let n = TRANSACTIONS.fetch_add(1, Ordering::Relaxed) + 1;
             // Une ligne pour les premieres, puis une sur 32 : un navigateur
             // ecrit souvent.
             if n <= 8 || n % 32 == 0 {
                 crate::serial_println!("BOUCHAUD_ECRITURE_DIFFEREE n={} generation={} entrees={} us={}",
-                    n, g, r, us);
+                    n, g, entrees, us);
             }
         } else {
             etat.echouee(maintenant);
             let n = ECHECS.fetch_add(1, Ordering::Relaxed) + 1;
             crate::serial_println!("BOUCHAUD_ECRITURE_DIFFEREE_ECHEC n={} resultat={} reprise_ms={}",
-                n, r, etat.reprise_ms.saturating_sub(maintenant));
+                n, crate::fs::durabilite::code(&r), etat.reprise_ms.saturating_sub(maintenant));
         }
     }
 }
