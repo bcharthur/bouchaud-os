@@ -595,13 +595,7 @@ fn ouvre_resultat(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n
     use crate::gui::recherche::Quoi;
     match entree.quoi {
         Quoi::Application(kind) => lance_par_kind(wins, home, degats, spawn_n, kind),
-        Quoi::Dossier(noeud) => {
-            let mut fenetre = make_app(1, home, spawn_n);
-            if let App::Files { cur, .. } = &mut fenetre.app {
-                *cur = noeud;
-            }
-            ouvre_fenetre(wins, fenetre, degats);
-        }
+        Quoi::Dossier(chemin) => lance_fichiers(wins, home, degats, Some(&chemin)),
         Quoi::Fichier(chemin) => {
             ouvre_dans_notes(wins, home, degats, &chemin);
         }
@@ -617,12 +611,7 @@ fn ouvre_cible(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n: &
         Cible::Usb => ouvre_app_integree(wins, home, degats, window::KIND_USB, spawn_n),
         Cible::Moniteur => ouvre_app_integree(wins, home, degats, window::KIND_MONITEUR, spawn_n),
         Cible::Permissions => ouvre_app_integree(wins, home, degats, window::KIND_PERMISSIONS, spawn_n),
-        Cible::Dossier(chemin) => {
-            let noeud = crate::fs::ramfs::fs().resolve(&chemin, 0);
-            if let Some(noeud) = noeud {
-                ouvre_resultat(wins, home, degats, spawn_n, crate::gui::recherche::Entree::dossier(noeud, &chemin));
-            }
-        }
+        Cible::Dossier(chemin) => lance_fichiers(wins, home, degats, Some(&chemin)),
     }
 }
 
@@ -845,7 +834,6 @@ fn boucle() {
     // BOUCHAUD_CLIC_PERDU_V1 : fronts montants deja vus (`mouse::appuis_gauche`).
     let mut appuis_vus = mouse::appuis_gauche();
     // Bouton DROIT : menu contextuel des applications natives (Fichiers).
-    let mut prev_droit = false;
     let mut drag: Option<Drag> = None;
     // Position du pointeur a l'appui qui a ouvert le glissement en cours.
     let mut depart_glissement = (0i32, 0i32);
@@ -990,7 +978,6 @@ fn boucle() {
     let mut fond_gpu = ([crate::drivers::composition_gpu::R::default(); crate::drivers::amd::bureau::ZONES_MAX], 0usize);
     let mut fond_n = 0usize;
     let mut appui_notification = false;
-    let mut affichage_cles = 0u64;
     // BOUCHAUD_RESSENTI_V1
     let mut ressenti = alloc::boxed::Box::new(crate::gui::ressenti::Ressenti::neuf());
     let mut mouvement_ns: Option<u64> = None;
@@ -1298,17 +1285,6 @@ fn boucle() {
                 sale = true;
                 degats.ajoute(Origine::Fenetre, empreinte_fenetre(&wins[index]));
                 TOUCHES_VERS_BUREAU.fetch_add(1, Ordering::Relaxed);
-                // BOUCHAUD_FICHIERS_PRESSE_PAPIERS_V1 : Ctrl+C / X / V dans
-                // Fichiers (l'application ne voit que la touche).
-                let k = match k {
-                    Key::Char(b'c') | Key::Char(b'C') if evenement.modificateurs.ctrl
-                        && matches!(wins[index].app, App::Files { .. }) => Key::Fonction(32),
-                    Key::Char(b'x') | Key::Char(b'X') if evenement.modificateurs.ctrl
-                        && matches!(wins[index].app, App::Files { .. }) => Key::Fonction(33),
-                    Key::Char(b'v') | Key::Char(b'V') if evenement.modificateurs.ctrl
-                        && matches!(wins[index].app, App::Files { .. }) => Key::Fonction(34),
-                    other => other,
-                };
                 if apps::key_to_app(&mut wins[index], k, &evenement, home) {
                     ferme_fenetre(&mut wins, index, &mut degats);
                 }
@@ -1363,33 +1339,6 @@ fn boucle() {
         }
         if !left { appui_notification = false; }
         let click = click && !appui_notification;
-        // BOUCHAUD_ATELIER_FICHIERS_V1 : front montant du bouton droit. Un
-        // client ring 3 recoit deja l'etat des boutons (`transmet_position`) ;
-        // seules les applications natives sont servies ici.
-        let droit = crate::drivers::mouse::buttons() & 0x2 != 0;
-        let clic_droit = droit && !prev_droit && !glissement_en_cours && !menu_open && !centre_ouvert;
-        prev_droit = droit;
-        if clic_droit {
-            if let Some(i) = (0..wins.len()).rev().find(|&i| {
-                let w = &wins[i];
-                !w.min && mx >= w.x && mx < w.x + w.w && my >= w.y && my < w.y + w.h
-            }) {
-                if !window::est_client(&wins[i]) {
-                    let index = if i + 1 == wins.len() { i } else {
-                        let cadre_perdu = widgets::indice_focus(&wins).map(|p| cadre_fenetre(&wins[p]));
-                        let index = remonte_fenetre(&mut wins, i);
-                        for (rect, cible) in transition::focus_transfere(
-                            cadre_perdu, cadre_fenetre(&wins[index]), barre_taches_rect()).iter() {
-                            degats.ajoute(origine_de(cible), rect);
-                        }
-                        index
-                    };
-                    apps::app_clic_droit(&mut wins[index], mx, my);
-                    degats.ajoute(Origine::Fenetre, empreinte_fenetre(&wins[index]));
-                    sale = true;
-                }
-            }
-        }
         let release = !left && prev_left;
         prev_left = left;
         // La position part au client quand le curseur bouge **ou** quand un
@@ -1717,18 +1666,6 @@ fn boucle() {
             }
             dernier_pointeur_dock = (mx, my);
             survol_dock = nouveau;
-        }
-        // Survol dans l'application native active (BOUCHAUD_ATELIER_FICHIERS_V1).
-        // Meme contrat que le menu : l'ancienne et la nouvelle cible sont
-        // recomposees, rien d'autre.
-        if let Some(i) = widgets::indice_focus(&wins) {
-            if !window::est_client(&wins[i]) && !menu_open && !centre_ouvert {
-                if let Some((avant, apres)) = apps::app_survol(&mut wins[i], mx, my) {
-                    degats.ajoute(Origine::Fenetre, avant);
-                    degats.ajoute(Origine::Fenetre, apres);
-                    sale = true;
-                }
-            }
         }
         let nouveau_centre = if centre_ouvert {
             crate::gui::atelier::centre::action_sous(fb::width() as u32, BAR_H as u32, mx, my)
@@ -2170,21 +2107,6 @@ fn boucle() {
             ouvre_dans_notes(&mut wins, home, &mut degats, &chemin);
             sale = true;
         }
-        if apps::prends_demande_logiciels() {
-            match wins.iter().position(|w| w.app.client().is_some_and(|c| c.image == CHEMIN_LOGICIELS)) {
-                Some(i) => {
-                    if wins[i].min {
-                        let id = wins[i].id;
-                        route_window_command(&mut wins[i], crate::gui::windowing::WindowCommand::Restore(id));
-                    }
-                    remonte_fenetre(&mut wins, i);
-                }
-                None => ouvre_app_integree(&mut wins, home, &mut degats, window::KIND_LOGICIELS, &mut spawn_n),
-            }
-            degats.tout();
-            sale = true;
-        }
-
         // ---- Animations (BOUCHAUD_ATELIER_EFFETS_V1) ----
         // Registre vide : rien n'est ajoute, la cadence est celle d'avant. Une
         // animation en cours salit sa zone (ancienne et nouvelle position) ; la
@@ -2281,23 +2203,6 @@ fn boucle() {
                 if centre_ouvert {
                     degats.ajoute(Origine::Menu, empreinte_centre());
                 }
-            }
-        }
-        // Une cle montee, ecrite ou retiree change ce que Fichiers montre ; un
-        // dossier parti avec elle laisse la place a la liste des cles.
-        let affichage = crate::fs::cle_usb::generation_affichage();
-        if affichage != affichage_cles {
-            affichage_cles = affichage;
-            for w in wins.iter_mut() {
-                if let App::Files { cur, selected, .. } = &mut w.app {
-                    let fs = crate::fs::ramfs::fs();
-                    if !fs.nodes.get(*cur).is_some_and(|n| n.used) {
-                        *cur = fs.resolve("/media", 0).unwrap_or(0);
-                        *selected = None;
-                    }
-                } else { continue; }
-                degats.ajoute(Origine::Fenetre, empreinte_fenetre(w));
-                sale = true;
             }
         }
         let (bulles_changent, date_bulles) = crate::gui::notifications::avance(maintenant);
@@ -3680,6 +3585,42 @@ fn ouvre_dans_notes(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, chemi
     lance_application_zone_env(wins, home, degats, CHEMIN_NOTES, &titre, ZONE_NOTES, &env);
 }
 
+/// BOUCHAUD_FICHIERS_RING3_V1 : Fichiers ne liste, ne copie, ne supprime ni ne
+/// dessine plus rien dans le noyau ; c'est l'application ring 3
+/// `/bin/fichiers-gui` (`userland/apps/fichiers`), avec les droits de la
+/// personne. Assez large pour la barre laterale et quatre colonnes de grille.
+pub(crate) const CHEMIN_FICHIERS: &str = "/bin/fichiers-gui";
+const ZONE_FICHIERS: (i32, i32) = (774, 440);
+
+/// Ouvre Fichiers sur `dossier`, a defaut sur le dossier personnel.
+fn lance_fichiers(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, dossier: Option<&str>) {
+    let personnel = crate::fs::dossiers::dossier_personnel();
+    // Ce qui survit au redemarrage : c'est le noyau qui le sait.
+    let durables: Vec<&str> = {
+        let fs = crate::fs::ramfs::fs();
+        [crate::fs::persistance::RACINE, crate::fs::atelier::RACINE].into_iter()
+            .filter(|r| fs.resolve(r, 0).is_some_and(|n| fs.racine_durable(n).is_some())).collect()
+    };
+    let env = [
+        alloc::format!("BO_DOSSIER_PERSONNEL={}", personnel),
+        alloc::format!("BO_DOSSIER={}", dossier.unwrap_or(&personnel)),
+        alloc::format!("BO_RACINES_DURABLES={}", durables.join(":")),
+    ];
+    lance_application_zone_env(wins, cwd, degats, CHEMIN_FICHIERS, "Fichiers", ZONE_FICHIERS, &env);
+}
+
+/// La fenetre de l'application `image`, si elle est ouverte, passe devant.
+fn remonte_application(wins: &mut Vec<Win>, degats: &mut Degats, image: &str) -> bool {
+    let Some(i) = wins.iter().position(|w| w.app.client().is_some_and(|c| c.image == image)) else { return false };
+    if wins[i].min {
+        let id = wins[i].id;
+        route_window_command(&mut wins[i], crate::gui::windowing::WindowCommand::Restore(id));
+    }
+    remonte_fenetre(wins, i);
+    degats.tout();
+    true
+}
+
 /// Applique un reglage demande par une application BouchaudVisuels. Vrai s'il faut
 /// tout redessiner.
 fn applique_reglage(reglage: crate::gui::visuels_centre::Reglage) -> bool {
@@ -3821,6 +3762,14 @@ fn ouvre_app_integree(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, kind
     if kind == window::KIND_SERVICES
         && lance_application_zone(wins, cwd, degats, CHEMIN_REGLAGES, "Réglages", ZONE_REGLAGES)
     {
+        return;
+    }
+    if kind == window::KIND_FICHIERS {
+        lance_fichiers(wins, cwd, degats, None);
+        return;
+    }
+    // Une seule fenetre Logiciels : elle installe.
+    if kind == window::KIND_LOGICIELS && remonte_application(wins, degats, CHEMIN_LOGICIELS) {
         return;
     }
     // Applications ring 3 sans double dans le noyau : si le programme manque a

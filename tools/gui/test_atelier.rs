@@ -29,7 +29,9 @@ mod recherche;
 mod menu_fenetre;
 #[path = "../../src/gui/atelier/animations.rs"]
 mod animations;
-#[path = "../../src/gui/atelier/fichiers.rs"]
+#[path = "../../src/fs/noms.rs"]
+mod noms;
+#[path = "../../userland/apps/fichiers/src/modele.rs"]
 mod fichiers;
 #[path = "../../src/gui/atelier/echelle.rs"]
 mod echelle;
@@ -784,9 +786,9 @@ fn le_genre_vient_de_l_extension_et_un_dossier_reste_un_dossier() {
 
 #[test]
 fn le_tri_met_les_dossiers_d_abord_puis_l_ordre_alphabetique() {
-    let e = |nom: &str, dossier: bool, noeud: usize| Entree { nom: nom.into(), dossier, octets: 0, noeud };
-    let mut v = vec![e("zeta.txt", false, 1), e("Beta", true, 2), e("alpha", true, 3),
-        e("Alpha.txt", false, 4), e("beta.txt", false, 5)];
+    let e = |nom: &str, dossier: bool| Entree { nom: nom.into(), dossier, octets: 0 };
+    let mut v = vec![e("zeta.txt", false), e("Beta", true), e("alpha", true),
+        e("Alpha.txt", false), e("beta.txt", false)];
     fichiers::trie(&mut v);
     let noms: Vec<&str> = v.iter().map(|x| x.nom.as_str()).collect();
     assert_eq!(noms, vec!["alpha", "Beta", "Alpha.txt", "beta.txt", "zeta.txt"]);
@@ -863,7 +865,7 @@ fn l_historique_recule_avance_et_saute_les_dossiers_disparus() {
     assert!(h.peut_avancer());
     assert_eq!(h.forward(2, |_| true), Some(3));
     // Un dossier disparu (2) est saute au retour.
-    assert_eq!(h.back(3, |n| n != 2), Some(1));
+    assert_eq!(h.back(3, |n| *n != 2), Some(1));
     // Une nouvelle visite efface l'avenir.
     h.visit(1, 9);
     assert!(!h.peut_avancer());
@@ -1305,19 +1307,19 @@ fn les_fleches_haut_et_bas_rejouent_les_commandes() {
 
 #[test]
 fn la_selection_suit_le_fichier_quand_la_liste_change() {
-    use fichiers::{par_noeud, rang, trie, Entree};
-    let e = |nom: &str, noeud: usize| Entree { nom: nom.into(), dossier: false, octets: 0, noeud };
-    let mut liste = vec![e("banane", 7), e("cerise", 9)];
+    use fichiers::{par_nom, rang, trie, Entree};
+    let e = |nom: &str| Entree { nom: nom.into(), dossier: false, octets: 0 };
+    let mut liste = vec![e("banane"), e("cerise")];
     trie(&mut liste);
-    let choisi = liste[0].noeud;
-    liste.push(e("abricot", 12));
+    let choisi = liste[0].nom.clone();
+    liste.push(e("abricot"));
     trie(&mut liste);
     assert_eq!(liste[0].nom, "abricot", "le rang 0 designe maintenant un autre fichier");
-    assert_eq!(rang(&liste, choisi), Some(1));
-    assert_eq!(par_noeud(&liste, choisi).unwrap().nom, "banane");
-    liste.retain(|x| x.noeud != choisi);
-    assert_eq!(rang(&liste, choisi), None, "un fichier disparu ne designe personne");
-    assert!(par_noeud(&liste, choisi).is_none());
+    assert_eq!(rang(&liste, &choisi), Some(1));
+    assert_eq!(par_nom(&liste, &choisi).unwrap().nom, "banane");
+    liste.retain(|x| x.nom != choisi);
+    assert_eq!(rang(&liste, &choisi), None, "un fichier disparu ne designe personne");
+    assert!(par_nom(&liste, &choisi).is_none());
 }
 
 // --- Bouchaud Commande : la mise en page en cases ------------------------------

@@ -1,0 +1,21 @@
+[package]
+name = "fichiers-gui"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "BOUCHAUD_FICHIERS_RING3_V1 : le gestionnaire de fichiers, hors du noyau"
+
+[[bin]]
+name = "fichiers-gui"
+path = "src/main.rs"
+
+[dependencies]
+bo = { path = "../../libs/bo" }
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+debug = false
+strip = true
+codegen-units = 1
+lto = true

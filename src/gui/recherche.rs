@@ -12,7 +12,7 @@ use crate::gui::atelier::saisie::{Geste, Saisie};
 #[derive(Clone)]
 pub enum Quoi {
     Application(usize),
-    Dossier(usize),
+    Dossier(String),
     Fichier(String),
 }
 
@@ -20,10 +20,6 @@ pub enum Quoi {
 pub struct Entree {
     pub nom: String,
     pub quoi: Quoi,
-}
-
-impl Entree {
-    pub fn dossier(noeud: usize, nom: &str) -> Self { Self { nom: nom.into(), quoi: Quoi::Dossier(noeud) } }
 }
 
 pub struct Etat {
@@ -98,8 +94,8 @@ pub fn ouvre() {
                     let complet = alloc::format!("{}/{}", chemin.trim_end_matches('/'), nom);
                     vus += 1;
                     if noeud.kind == NodeKind::Dir {
-                        a_voir.push((i, complet));
-                        tout.push(Entree { nom, quoi: Quoi::Dossier(i) });
+                        a_voir.push((i, complet.clone()));
+                        tout.push(Entree { nom, quoi: Quoi::Dossier(complet) });
                     } else {
                         tout.push(Entree { nom, quoi: Quoi::Fichier(complet) });
                     }

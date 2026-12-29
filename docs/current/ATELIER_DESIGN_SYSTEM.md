@@ -416,7 +416,9 @@ Sous-ensemble Lucide : 34 glyphes sur 40 autorisés. Le type vient de l'extensio
 - **Échap** est proposé à l'application native avant de fermer la fenêtre ;
 - **survol** dans l'application active : l'ancienne et la nouvelle cible sont recomposées, rien d'autre.
 
-**Géométrie pure** : `atelier::fichiers`, avec `Geometrie`, `Cible`, `segments`, `actions`, `Historique`, `trie`, `genre` et `taille_lisible`.
+**Depuis BOUCHAUD_FICHIERS_RING3_V1**, Fichiers est une application ring 3 (`userland/apps/fichiers`) : ce qui suit décrit l'incrément d'origine, quand elle vivait dans le noyau. Les raccourcis, les boîtes et les couleurs sont restés les mêmes.
+
+**Géométrie pure** : `userland/apps/fichiers/src/modele.rs`, avec `Geometrie`, `Cible`, `segments`, `actions`, `Historique`, `trie`, `genre` et `taille_lisible`.
 
 **Preuves.**
 - `test_atelier` : **88 tests** (+15) :
@@ -451,7 +453,7 @@ Sous-ensemble Lucide : 34 glyphes sur 40 autorisés. Le type vient de l'extensio
 | Avant (`cefad34a`) | 414×284 | 15,5 ms | 26,4 ms | 0,13 µs |
 | Après | 774×434 | **9,4 ms** | 25,5 ms | **0,028 µs** |
 
-La fenêtre est 2,9 fois plus grande pour un coût moindre. Les icônes sont des PNG pré-rendus, posés en blit, au lieu d'une couverture calculée pixel par pixel. La mesure reste dans le noyau : `BOUCHAUD_ATELIER_FICHIERS_PEINTURE`, toutes les 8 peintures complètes.
+La fenêtre est 2,9 fois plus grande pour un coût moindre. Les icônes sont des PNG pré-rendus, posés en blit, au lieu d'une couverture calculée pixel par pixel.
 
 **Limites.**
 - Pas de recherche : aucun index n'existe, donc aucun champ factice.

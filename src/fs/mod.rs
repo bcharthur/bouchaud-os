@@ -32,6 +32,7 @@ pub mod gpt;
 /// BOUCHAUD_FIND_PARCOURS_V1 : parcours pur et borne (find).
 pub mod parcours;
 pub mod persistance;
+pub mod noms;
 pub mod operations;
 pub mod liens;
 pub mod ramfs;

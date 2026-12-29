@@ -55,7 +55,6 @@ pub mod centre;
 pub mod reglages;
 pub mod animations;
 pub mod effets;
-pub mod fichiers;
 pub mod saisie;
 pub mod session;
 pub mod theme;

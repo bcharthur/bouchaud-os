@@ -257,6 +257,7 @@ pub fn pour_app(app: &crate::gui::window::App) -> Option<usize> {
         // le programme lance, pas par le titre que le client choisit.
         App::Application { client } => match client.image.as_str() {
             crate::gui::window_manager::CHEMIN_NOTES => 6,
+            crate::gui::window_manager::CHEMIN_FICHIERS => 3,
             crate::gui::window_manager::CHEMIN_LOGICIELS => LOGICIELS,
             crate::gui::window_manager::CHEMIN_JOURNAL => 9,
             crate::gui::window_manager::CHEMIN_CALCULATRICE => 1,
@@ -276,7 +277,6 @@ pub fn pour_app(app: &crate::gui::window::App) -> Option<usize> {
         App::Navigateur { .. } => 0,
         App::Doom { .. } => 11,
         App::Terminal { .. } => 2,
-        App::Files { .. } => 3,
         App::Rustpad { .. } => 4,
         App::Services => 5,
         App::Insights => 7,

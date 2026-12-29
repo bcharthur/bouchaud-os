@@ -87,6 +87,15 @@ jobs:
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/calculatrice-bureau-noyau
 
+      # BOUCHAUD_FICHIERS_RING3_V1 : Fichiers est l'application ring 3
+      # /bin/fichiers-gui. Une vraie session au clavier et a la souris, jugee
+      # par un temoin qui relit les dossiers ; puis Fichiers tuee et rouverte.
+      - name: Bureau noyau -- Fichiers est l'application ring 3 (TCG)
+        run: |
+          python3 tools/ci/banc_fichiers_bureau_noyau.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/fichiers-bureau-noyau
+
       # BOUCHAUD_NOTES_RING3_V1 : Notes est l'application ring 3
       # /bin/notes-gui, dessinee avec la police d'Atelier publiee par le noyau ;
       # saisie, F2 (fsync), F3 (relecture) dans le vrai bureau.
@@ -173,6 +182,8 @@ jobs:
             target/calculatrice-bureau-noyau/*.png
             target/notes-bureau/serie.log
             target/notes-bureau/*.png
+            target/fichiers-bureau-noyau/serie.log
+            target/fichiers-bureau-noyau/*.png
             target/taches-bureau/serie.log
             target/taches-bureau/*.png
             target/usb-bureau/serie.log

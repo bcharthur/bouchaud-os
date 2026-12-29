@@ -110,8 +110,8 @@ def main() -> int:
         (RAMFS, "        self.detache(idx);\n        self.recycle(idx);\n", "        self.detache(idx);\n"),
         (RAMFS, "    pub fn touche(&mut self, idx: usize) {\n",
          "    pub fn touche(&mut self, idx: usize) {\n        self.nodes[idx].used = false;\n"),
-        ("src/fs/operations.rs", "        self.change_parent(src, parent);\n", "        self.nodes[src].parent = parent;\n"),
-        ("src/gui/apps/file_explorer.rs", "    fs.enfants(dossier)\n", "    (0..ramfs::MAX_NODES)\n"),
+        ("src/compat/linux/file.rs", "            fs.change_parent(s, p);\n", "            fs.nodes[s].parent = p;\n"),
+        ("src/fs/operations.rs", "vus.extend(self.enfants(courant));", "vus.extend((0..MAX_NODES).filter(|&i| self.nodes[i].parent == courant));"),
     ]
     for n, (f, a, b) in enumerate(negatifs, 1):
         if not mutation(f, a, b):
