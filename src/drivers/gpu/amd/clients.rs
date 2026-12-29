@@ -125,6 +125,17 @@ pub fn fini(travail: Travail) -> bool {
 }
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Travail { generation: u32, pub numero: u32 }
+impl Travail {
+    /// Des deux, celui qui finira le dernier. Celui d'un anneau perdu est fini.
+    pub fn dernier_de(self, autre: Travail) -> Travail {
+        match (fini(self), fini(autre)) {
+            (true, _) => autre,
+            (_, true) => self,
+            _ if self.numero.wrapping_sub(autre.numero) as i32 >= 0 => self,
+            _ => autre,
+        }
+    }
+}
 
 /// Memoire ordinaire que les applications peuvent prendre par ici.
 const ORDINAIRE_MAX: u64 = 512 << 20;

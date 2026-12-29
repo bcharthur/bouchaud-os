@@ -7,6 +7,7 @@
 use super::{errno, fault_in_user_range, user_read, user_write};
 use crate::drivers::amd::clients::{self, Client, Refus, Travail};
 use crate::drivers::amd::espace::{ECRIT, EXECUTE, LIT, PAGE};
+use crate::kernel::fd::{FdKind, FileDesc};
 use crate::kernel::task;
 use crate::kernel::timer::monotonic_ns;
 use alloc::vec::Vec;
@@ -77,6 +78,8 @@ pub(super) fn ioctl(c: &Client, requete: u32, a: u64) -> i64 {
         (0x64, 0x09, 8) => lis(a, 8).and_then(|b| sans_occupation(|| c.dernier(), || c.ferme(m32(&b, 0))).map(|_| 0)),
         (0x64, 0xbf, 8) => synchro_neuve(c, a),
         (0x64, 0xc0, 8) => lis(a, 8).and_then(|b| c.retire_synchro(m32(&b, 0)).map(|_| 0).map_err(refus)),
+        (0x64, 0xc1, 16) => synchro_en_fd(c, a),
+        (0x64, 0xc2, 16) => fd_en_synchro(c, a),
         (0x64, 0xc3, 40) => synchro_attend(c, a),
         (0x64, n @ (0xc4 | 0xc5), 16) => synchro_pose(c, a, n == 0xc5),
         (0x64, 0x40, 32) => cree(c, a),
@@ -160,6 +163,52 @@ fn synchro_pose(c: &Client, a: u64, signale: bool) -> Issue {
         c.pose_synchro(n, signale.then(Travail::default)).map_err(refus)?;
     }
     Ok(0)
+}
+/// `sync_file` : le travail qui signalera la synchronisation, dans un
+/// descripteur. RADV deplace ainsi un semaphore d'une file a l'autre des que la
+/// sienne soumet depuis un fil a part ; refuse, l'application perd la carte
+/// (`VK_ERROR_DEVICE_LOST`).
+fn synchro_en_fd(c: &Client, a: u64) -> Issue {
+    let mut b = lis(a, 16)?;
+    // Sans ce drapeau, c'est la synchronisation elle-meme qui se partagerait
+    // entre processus : pas servi, et non annonce (`capacite`).
+    if m32(&b, 4) != 1 { return Err(-errno::EINVAL); }
+    let travail = c.lit_synchro(m32(&b, 0)).map_err(refus)?.ok_or(-errno::EINVAL)?;
+    let fd = descripteur(travail);
+    pose32(&mut b, 8, fd as u32);
+    rends(a, &b).inspect_err(|_| referme(fd))
+}
+fn fd_en_synchro(c: &Client, a: u64) -> Issue {
+    let b = lis(a, 16)?;
+    if m32(&b, 4) != 1 { return Err(-errno::EINVAL); }
+    let travail = travail_du_fd(m32(&b, 8) as i32)?;
+    c.pose_synchro(m32(&b, 0), Some(travail)).map(|_| 0).map_err(refus)
+}
+fn descripteur(travail: Travail) -> i32 {
+    let mut d = FileDesc::new(FdKind::GpuTravail(travail));
+    d.cloexec = true;
+    super::processus_courant().files.lock().insert(d)
+}
+fn referme(fd: i32) { super::processus_courant().files.lock().close(fd); }
+fn travail_du_fd(fd: i32) -> Result<Travail, i64> {
+    match super::processus_courant().files.lock().get(fd).map(|d| d.kind.clone()) {
+        Some(FdKind::GpuTravail(t)) => Ok(t),
+        Some(_) => Err(-errno::EINVAL),
+        None => Err(-errno::EBADF),
+    }
+}
+/// Les appels sur un `sync_file` : `SYNC_IOC_MERGE` seulement.
+pub(super) fn ioctl_travail(travail: Travail, requete: u32, a: u64) -> i64 {
+    if requete != 0xc030_3e03 { return -errno::EINVAL; }
+    let fusionne = || -> Issue {
+        let mut b = lis(a, 48)?;
+        if m64(&b, 40) != 0 { return Err(-errno::EINVAL); }
+        // Un seul anneau, dans l'ordre : le plus recent finit le dernier.
+        let fd = descripteur(travail.dernier_de(travail_du_fd(m32(&b, 32) as i32)?));
+        pose32(&mut b, 36, fd as u32);
+        rends(a, &b).inspect_err(|_| referme(fd))
+    };
+    fusionne().unwrap_or_else(|e| e)
 }
 fn synchro_attend(c: &Client, a: u64) -> Issue {
     let mut b = lis(a, 40)?;

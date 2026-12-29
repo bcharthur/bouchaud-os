@@ -55,6 +55,9 @@ pub enum FdKind {
     GpuRender(Arc<()>),
     /// Le meme nœud, servi par le GPU AMD.
     GpuAmd(Arc<crate::drivers::amd::clients::Client>),
+    /// `sync_file` : la fin d'un travail confie au GPU AMD. Lisible des qu'il
+    /// est fini ; se passe d'un appel, ou d'un processus, a l'autre.
+    GpuTravail(crate::drivers::amd::clients::Travail),
     /// sync_file d'une clôture déjà confirmée par VirtIO.
     #[cfg(feature = "banc-gpu-venus")]
     GpuFence(u64),
