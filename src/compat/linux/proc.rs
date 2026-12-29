@@ -609,6 +609,7 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
     crate::kernel::fd::ferme_hors_verrou(fermes);
     crate::kernel::security::filesystem::retire_descripteurs_secrets(&process);
     process.signals.lock().reset_for_exec();
+    super::robuste::libere_verrous_robustes();
     task::current().signaux_fil.store(0, core::sync::atomic::Ordering::SeqCst);
     {
         // Nouvelle image, un seul fil : le groupe est rendu.

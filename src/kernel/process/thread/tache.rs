@@ -106,6 +106,9 @@ pub struct Task {
     /// Voir `usermode::pose_gs_programme`.
     pub gs_base: u64,
     pub clear_child_tid: u64,
+    /// `set_robust_list` : la liste des verrous robustes tenus, dans l'espace du
+    /// programme (`abi::robuste`). Lue et ecrite par ce seul fil.
+    pub liste_robuste: u64,
     pub futex_key: EcheanceAtomique,
     pub wait_queue_key: CleAtomique,
     pub wake_deadline_ns: EcheanceAtomique,
