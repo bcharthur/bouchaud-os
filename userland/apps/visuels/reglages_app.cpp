@@ -270,6 +270,15 @@ aj::Row bouton(const std::wstring& libelle, const wchar_t* texte_bouton, int act
     return r;
 }
 
+/// La radio allumee se dit ; eteinte ou en panne, elle s'allume d'un bouton.
+aj::Row radio(const std::wstring& libelle, const char* etat, int action) {
+    const std::string e = brut(etat);
+    if (e.rfind("prêt", 0) == 0 || e.rfind("connecté", 0) == 0) return ligne(libelle, L"Allumée");
+    aj::Row r = bouton(libelle, L"Allumer", action);
+    r.detail = texte_bref(etat);
+    return r;
+}
+
 std::wstring force(int rssi) {
     return rssi >= -55 ? L"Signal excellent" : rssi >= -67 ? L"Signal bon" : rssi >= -78 ? L"Signal moyen" : L"Signal faible";
 }
@@ -378,7 +387,7 @@ aj::Page page_wifi() {
     p.groups.push_back(groupe(L"", {
         ligne(L"Internet passe par", oui_non("reseau.par_wifi", L"le Wi‑Fi", L"le câble"), L"Le Wi‑Fi prend le relais quand le câble est débranché"),
         bouton(L"Réseaux", L"Rechercher", 3),
-        bouton(L"Radio Wi‑Fi", L"Allumer", 1),
+        radio(L"Radio Wi‑Fi", "wifi.etat", 1),
     }));
     p.groups.push_back(groupe_reseaux());
     return p;
@@ -397,8 +406,7 @@ aj::Page page_bluetooth() {
         p.groups.push_back(groupe(L"Mon appareil", { b }));
     } else if (g_radio_message_bt && !g_radio_message.empty()) p.groups.push_back(groupe(L"", { ligne(L"Connexion impossible", L"", g_radio_message) }));
     p.groups.push_back(groupe(L"Bluetooth", {
-        ligne(L"État", texte_bref("bluetooth.etat")),
-        bouton(L"Radio Bluetooth", L"Allumer", 6),
+        radio(L"Radio Bluetooth", "bluetooth.etat", 6),
         bouton(L"Appareils", L"Rechercher", 7),
     }));
     p.groups.push_back(groupe_appareils());
