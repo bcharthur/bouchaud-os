@@ -419,7 +419,7 @@ fn pile_de_faute(pid: u32, rsp: u64, base: u64) {
     let mut adr = rsp & !7;
     let fin = adr.saturating_add(OCTETS);
     'balayage: while adr < fin {
-        let fin_page = ((adr | 0xfff) + 1).min(fin).min(adr + tampon.len() as u64);
+        let fin_page = (adr | 0xfff).saturating_add(1).min(fin).min(adr.saturating_add(tampon.len() as u64));
         let longueur = (fin_page - adr) as usize;
         if !tache.process.mm.lock().space.read(adr, &mut tampon[..longueur]) {
             break;

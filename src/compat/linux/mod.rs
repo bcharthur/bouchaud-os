@@ -289,13 +289,13 @@ fn sys_setitimer(which: u32, new_value: u64, old_value: u64) -> i64 {
     if new_value == 0 {
         return 0;
     }
-    let seconds = user_read_u64(new_value + 16).unwrap_or(0);
-    let micros = user_read_u64(new_value + 24).unwrap_or(0);
+    let seconds = user_read_u64(new_value.wrapping_add(16)).unwrap_or(0);
+    let micros = user_read_u64(new_value.wrapping_add(24)).unwrap_or(0);
     let deadline = if seconds == 0 && micros == 0 {
         0 // desarmement
     } else {
         crate::kernel::timer::ticks()
-            + crate::kernel::timer::ms_to_ticks(seconds * 1000 + micros / 1000).max(1)
+            .saturating_add(crate::kernel::timer::ms_to_ticks(seconds.saturating_mul(1000).saturating_add(micros / 1000)).max(1))
     };
     task::set_alarm(deadline);
     0
@@ -311,9 +311,9 @@ fn sys_getitimer(which: u32, out: u64) -> i64 {
     let per_second = crate::kernel::timer::TICKS_PER_SECOND;
     // it_interval reste nul : les alarmes ne se repetent pas.
     user_write(out, &0u64.to_le_bytes());
-    user_write(out + 8, &0u64.to_le_bytes());
-    user_write(out + 16, &(remaining_ticks / per_second).to_le_bytes());
-    user_write(out + 24, &((remaining_ticks % per_second) * (1_000_000 / per_second)).to_le_bytes());
+    user_write(out.wrapping_add(8), &0u64.to_le_bytes());
+    user_write(out.wrapping_add(16), &(remaining_ticks / per_second).to_le_bytes());
+    user_write(out.wrapping_add(24), &((remaining_ticks % per_second) * (1_000_000 / per_second)).to_le_bytes());
     0
 }
 
@@ -550,6 +550,13 @@ fn arg_pid(valeur: u64) -> i64 {
 /// Aiguillage principal.
 fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
     use nr::*;
+    // Un seul endroit refuse le descripteur de trop, avant de rien creer.
+    if matches!(number, OPEN | OPENAT | DUP | PIPE | PIPE2 | SOCKET | SOCKETPAIR | ACCEPT | ACCEPT4 | EPOLL_CREATE
+        | EPOLL_CREATE1 | EVENTFD | EVENTFD2 | TIMERFD_CREATE | MEMFD_CREATE | INOTIFY_INIT | INOTIFY_INIT1)
+        && avec_processus(|process| process.files.lock().plein())
+    {
+        return -errno::EMFILE;
+    }
     match number {
         #[cfg(volume_rr_rust)]
         0x424f01 => crate::gui::connexion::demande(args[0], args[1] as usize),
@@ -936,7 +943,7 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
             let ns = 1_000_000_000 / crate::kernel::timer::TICKS_PER_SECOND;
             if args[1] != 0 {
                 user_write(args[1], &0u64.to_le_bytes());
-                user_write(args[1] + 8, &ns.to_le_bytes());
+                user_write(args[1].wrapping_add(8), &ns.to_le_bytes());
             }
             0
         }
@@ -948,7 +955,7 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
             let ns = realtime_ns();
             if args[0] != 0 {
                 user_write(args[0], &(ns / 1_000_000_000).to_le_bytes());
-                user_write(args[0] + 8, &((ns % 1_000_000_000) / 1000).to_le_bytes());
+                user_write(args[0].wrapping_add(8), &((ns % 1_000_000_000) / 1000).to_le_bytes());
             }
             0
         }
@@ -1204,7 +1211,7 @@ fn sys_clock_gettime(clock: i32, out: u64) -> i64 {
     }
     let seconds = ns / 1_000_000_000;
     let nanos = ns % 1_000_000_000;
-    if !user_write(out, &seconds.to_le_bytes()) || !user_write(out + 8, &nanos.to_le_bytes()) {
+    if !user_write(out, &seconds.to_le_bytes()) || !user_write(out.wrapping_add(8), &nanos.to_le_bytes()) {
         return -errno::EFAULT;
     }
     0
@@ -1228,7 +1235,7 @@ fn timespec_ms(addr: u64) -> Option<u64> {
         return None;
     }
     let seconds = user_read_u64(addr)?;
-    let nanos = user_read_u64(addr + 8)?;
+    let nanos = user_read_u64(addr.wrapping_add(8))?;
     let total_ns = seconds.saturating_mul(1_000_000_000).saturating_add(nanos);
     if total_ns == 0 {
         return Some(0);
@@ -1252,7 +1259,7 @@ fn timespec_ns(addr: u64) -> Option<u64> {
         return None;
     }
     let seconds = user_read_u64(addr)?;
-    let nanos = user_read_u64(addr + 8)?;
+    let nanos = user_read_u64(addr.wrapping_add(8))?;
     Some(seconds.saturating_mul(1_000_000_000).saturating_add(nanos))
 }
 
@@ -1268,7 +1275,7 @@ fn ecrit_reste(remain: u64, reste_ns: Option<u64>) -> i64 {
     let ns = reste_ns.unwrap_or(0);
     if remain != 0 {
         user_write(remain, &(ns / 1_000_000_000).to_le_bytes());
-        user_write(remain + 8, &(ns % 1_000_000_000).to_le_bytes());
+        user_write(remain.wrapping_add(8), &(ns % 1_000_000_000).to_le_bytes());
     }
     if reste_ns.is_some() { -errno::EINTR } else { 0 }
 }
@@ -1436,6 +1443,13 @@ fn sys_futex(args: [u64; 6]) -> i64 {
 }
 
 /// `arch_prctl` : c'est ainsi que la libc installe le TLS (`%fs`).
+/// Une base FS ou GS choisie par un programme : zero ou son propre espace. Une
+/// adresse non canonique fait fauter l'instruction qui la pose, dans le noyau :
+/// un seul appel arretait la machine.
+fn base_de_fil_permise(addr: u64) -> bool {
+    addr == 0 || crate::kernel::vmm::is_user_range(addr, 1)
+}
+
 fn sys_arch_prctl(code: i32, addr: u64) -> i64 {
     const ARCH_SET_GS: i32 = 0x1001;
     const ARCH_SET_FS: i32 = 0x1002;
@@ -1443,6 +1457,9 @@ fn sys_arch_prctl(code: i32, addr: u64) -> i64 {
     const ARCH_GET_GS: i32 = 0x1004;
     match code {
         ARCH_SET_FS => {
+            if !base_de_fil_permise(addr) {
+                return -errno::EPERM;
+            }
             usermode::set_fs_base(addr);
             task::current_exclusif().fs_base = addr;
             0
@@ -1452,7 +1469,7 @@ fn sys_arch_prctl(code: i32, addr: u64) -> i64 {
         }
         ARCH_SET_GS => {
             // Jamais une adresse du noyau : voir `pose_gs_programme`.
-            if addr != 0 && !crate::kernel::vmm::is_user_range(addr, 1) {
+            if !base_de_fil_permise(addr) {
                 return -errno::EPERM;
             }
             // Le fil d'abord : une commutation entre les deux le repose.
@@ -1501,7 +1518,7 @@ fn proc_clone3(args: [u64; 6], frame: &TrapFrame) -> i64 {
         return -errno::EINVAL;
     }
 
-    let lire = |decalage: u64| -> Option<u64> { user_read_u64(adresse + decalage) };
+    let lire = |decalage: u64| -> Option<u64> { user_read_u64(adresse.wrapping_add(decalage)) };
 
     let (flags, child_tid, parent_tid, pile, taille_pile, tls) = match (
         lire(0), lire(16), lire(24), lire(40), lire(48), lire(56),
@@ -1511,7 +1528,7 @@ fn proc_clone3(args: [u64; 6], frame: &TrapFrame) -> i64 {
     };
 
     // `clone` attend le sommet de pile ; `clone3` donne la base et la taille.
-    let sommet = if pile != 0 { pile + taille_pile } else { 0 };
+    let sommet = if pile != 0 { pile.wrapping_add(taille_pile) } else { 0 };
 
     proc_clone([flags, sommet, parent_tid, child_tid, tls, 0], frame)
 }
@@ -1531,6 +1548,10 @@ fn proc_clone(args: [u64; 6], frame: &TrapFrame) -> i64 {
     let parent_tid = args[2];
     let child_tid = args[3];
     let tls = args[4];
+
+    if flags & CLONE_SETTLS != 0 && !base_de_fil_permise(tls) {
+        return -errno::EPERM;
+    }
 
     if flags & CLONE_THREAD == 0 {
         // Sans `CLONE_THREAD`, ce n'est pas un fil : c'est un nouveau
@@ -1714,7 +1735,7 @@ fn sys_prlimit(args: [u64; 6]) -> i64 {
             _ => (RLIM_INFINITY, RLIM_INFINITY),
         };
         user_write(old, &soft.to_le_bytes());
-        user_write(old + 8, &hard.to_le_bytes());
+        user_write(old.wrapping_add(8), &hard.to_le_bytes());
     }
 
     if new != 0 && resource == RLIMIT_AS {

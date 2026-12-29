@@ -136,8 +136,14 @@ fn read_u64(data: &[u8], offset: usize) -> u64 {
     u64::from_le_bytes(bytes)
 }
 
-/// Analyse un en-tete ELF64 x86-64 et ses en-tetes de programme.
-pub fn parse(data: &[u8]) -> Result<ElfHeader, &'static str> {
+/// Taille totale des en-tetes de programme : la limite de Linux.
+const TABLE_MAX: usize = 64 * 1024;
+/// Chemin d'un `PT_INTERP` : la limite de Linux (`PATH_MAX`).
+const INTERP_MAX: u64 = 4096;
+
+/// Analyse l'en-tete ELF64 x86-64, sans ses en-tetes de programme. Rend aussi
+/// la place de leur table dans le fichier, de taille bornee.
+fn lit_entete(data: &[u8]) -> Result<(ElfHeader, core::ops::Range<usize>), &'static str> {
     if data.len() < 64 {
         return Err("fichier trop court pour un ELF64");
     }
@@ -159,39 +165,38 @@ pub fn parse(data: &[u8]) -> Result<ElfHeader, &'static str> {
         return Err("type ELF non executable (ET_EXEC ou ET_DYN attendu)");
     }
 
-    let entry = read_u64(data, 24);
     let phoff = read_u64(data, 32);
     let phentsize = read_u16(data, 54);
     let phnum = read_u16(data, 56);
-
     if phentsize < 56 {
         return Err("taille d'en-tete de programme invalide");
     }
-    let mut headers = Vec::new();
-    for index in 0..phnum as usize {
-        let base = phoff as usize + index * phentsize as usize;
-        if base + 56 > data.len() {
-            return Err("en-tetes de programme hors du fichier");
-        }
-        headers.push(ProgramHeader {
-            kind: read_u32(data, base),
-            flags: read_u32(data, base + 4),
-            offset: read_u64(data, base + 8),
-            vaddr: read_u64(data, base + 16),
-            filesz: read_u64(data, base + 32),
-            memsz: read_u64(data, base + 40),
-            align: read_u64(data, base + 48),
-        });
+    let octets = phentsize as usize * phnum as usize;
+    if octets > TABLE_MAX {
+        return Err("trop d'en-tetes de programme");
     }
+    let fin = (phoff as usize).checked_add(octets).ok_or("en-tetes de programme hors du fichier")?;
+    Ok((ElfHeader { kind, entry: read_u64(data, 24), phoff, phentsize, phnum, headers: Vec::new() }, phoff as usize..fin))
+}
 
-    Ok(ElfHeader {
-        kind,
-        entry,
-        phoff,
-        phentsize,
-        phnum,
-        headers,
-    })
+/// Les en-tetes de programme, depuis leur table (bornee par `lit_entete`).
+fn lit_table(table: &[u8], phentsize: u16) -> Vec<ProgramHeader> {
+    table.chunks_exact(phentsize as usize).map(|p| ProgramHeader {
+        kind: read_u32(p, 0),
+        flags: read_u32(p, 4),
+        offset: read_u64(p, 8),
+        vaddr: read_u64(p, 16),
+        filesz: read_u64(p, 32),
+        memsz: read_u64(p, 40),
+        align: read_u64(p, 48),
+    }).collect()
+}
+
+/// Analyse un en-tete ELF64 x86-64 et ses en-tetes de programme.
+pub fn parse(data: &[u8]) -> Result<ElfHeader, &'static str> {
+    let (mut entete, table) = lit_entete(data)?;
+    entete.headers = lit_table(data.get(table).ok_or("en-tetes de programme hors du fichier")?, entete.phentsize);
+    Ok(entete)
 }
 
 /// Analyse un ELF sans charger son fichier complet.
@@ -200,29 +205,42 @@ pub fn parse_node(node: usize) -> Result<ElfHeader, &'static str> {
     if crate::fs::backing::read_at(node, 0, &mut ehdr) != ehdr.len() {
         return Err("fichier trop court pour un ELF64");
     }
-    if ehdr[0..4] != ELF_MAGIC {
-        return Err("signature ELF absente");
-    }
-
-    let phoff = read_u64(&ehdr, 32) as usize;
-    let phentsize = read_u16(&ehdr, 54) as usize;
-    let phnum = read_u16(&ehdr, 56) as usize;
-    if phentsize < 56 {
-        return Err("taille d'en-tete de programme invalide");
-    }
-
-    let need = phoff
-        .checked_add(phentsize.checked_mul(phnum).ok_or("Phdr overflow")?)
-        .ok_or("Phdr overflow")?;
-    if need > crate::fs::backing::logical_len(node) {
+    let (mut entete, table) = lit_entete(&ehdr)?;
+    if table.end > crate::fs::backing::logical_len(node) {
         return Err("en-tetes de programme hors du fichier");
     }
-
-    let mut metadata = alloc::vec![0u8; need.max(64)];
-    if crate::fs::backing::read_at(node, 0, &mut metadata) != metadata.len() {
+    let mut octets = alloc::vec![0u8; table.len()];
+    if crate::fs::backing::read_at(node, table.start, &mut octets) != octets.len() {
         return Err("lecture metadata ELF incomplete");
     }
-    parse(&metadata)
+    entete.headers = lit_table(&octets, entete.phentsize);
+    Ok(entete)
+}
+
+/// BOUCHAUD_ELF_ABIME_V1 : tout ce que le chargement additionne ou reserve est
+/// juge ici, avant la premiere allocation. Un fichier abime ou hostile est
+/// refuse ; il n'arrete pas la machine. `total` : taille du fichier.
+fn verifie_image(header: &ElfHeader, base: u64, total: u64) -> Result<(), &'static str> {
+    // Une entree non canonique ferait fauter le retour vers le programme.
+    let entree = base.checked_add(header.entry).ok_or("point d'entree hors de l'espace utilisateur")?;
+    if !vmm::is_user_range(entree, 1) {
+        return Err("point d'entree hors de l'espace utilisateur");
+    }
+    for ph in &header.headers {
+        let dans_le_fichier = ph.offset.checked_add(ph.filesz).is_some_and(|fin| fin <= total);
+        match ph.kind {
+            PT_LOAD => {
+                verifie_segment(base.checked_add(ph.vaddr).ok_or("segment overflow")?, ph.memsz)?;
+                if ph.filesz > ph.memsz || !dans_le_fichier {
+                    return Err("segment PT_LOAD hors du fichier");
+                }
+            }
+            PT_INTERP if ph.filesz > INTERP_MAX || !dans_le_fichier => return Err("PT_INTERP hors du fichier"),
+            PT_TLS | PT_PHDR if base.checked_add(ph.vaddr).is_none() => return Err("segment overflow"),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Le segment `[start, start + memsz]` et les pages entieres qui le portent
@@ -259,13 +277,7 @@ pub fn load_node_lazy(
     let base = if header.kind == ET_DYN { base_hint } else { 0 };
     let total = crate::fs::backing::logical_len(node) as u64;
 
-    for ph in header.headers.iter().filter(|p| p.kind == PT_LOAD) {
-        let start = base + ph.vaddr;
-        verifie_segment(start, ph.memsz)?;
-        if ph.filesz > ph.memsz || ph.offset.saturating_add(ph.filesz) > total {
-            return Err("segment PT_LOAD hors du fichier");
-        }
-    }
+    verifie_image(&header, base, total)?;
 
     let mut interp = None;
     let mut tls = None;
@@ -379,10 +391,7 @@ pub fn load(
 
     // Verifie que l'image tient dans le creneau utilisateur : un ET_EXEC lie
     // pour Linux (0x400000) tomberait sinon dans les tables du noyau.
-    for ph in header.headers.iter().filter(|p| p.kind == PT_LOAD) {
-        let start = base + ph.vaddr;
-        verifie_segment(start, ph.memsz)?;
-    }
+    verifie_image(&header, base, data.len() as u64)?;
 
     let mut interp = None;
     let mut tls = None;
@@ -392,12 +401,7 @@ pub fn load(
     for ph in header.headers.iter() {
         match ph.kind {
             PT_INTERP => {
-                let start = ph.offset as usize;
-                let end = start + ph.filesz as usize;
-                if end > data.len() {
-                    return Err("PT_INTERP hors du fichier");
-                }
-                let raw = &data[start..end];
+                let raw = &data[ph.offset as usize..][..ph.filesz as usize];
                 let text = raw.split(|&b| b == 0).next().unwrap_or(raw);
                 interp = Some(String::from_utf8_lossy(text).into_owned());
             }
@@ -429,9 +433,6 @@ pub fn load(
 
                 let file_start = ph.offset as usize;
                 let file_end = file_start + ph.filesz as usize;
-                if file_end > data.len() {
-                    return Err("segment PT_LOAD hors du fichier");
-                }
                 if !space.write(vaddr, &data[file_start..file_end]) {
                     return Err("ecriture du segment impossible");
                 }
