@@ -2121,7 +2121,8 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
 
         // Fichiers
         "type" | "which" => type_cmd(argc, &argv, *cwd),
-        "pwd" => { ramfs::print_path(&ramfs::fs(), *cwd); println!(""); 0 }
+        // Une seule ecriture : en deux, une ligne du noyau s'y glissait.
+        "pwd" => { let chemin = ramfs::path_string(&ramfs::fs(), *cwd); println!("{}", chemin); 0 }
         "ls" => c::ls(argc, &argv, *cwd),
         "tree" => c::tree(argc, &argv, *cwd),
         "cd" => c::cd(argc, &argv, cwd),
