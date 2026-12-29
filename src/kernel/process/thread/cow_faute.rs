@@ -42,7 +42,15 @@ pub fn casse_cow_courant(adresse: u64) -> IssueCow {
                 // ni COW inscriptible ni inscriptible. Releve pour le cas ou
                 // la faute serait inattendue (un SIGSEGV suit).
                 if let Some((pte, possedee, proprietaires)) = process.mm.lock().space.etat_cow(page) {
-                    if pte & crate::kernel::vmm::PTE_PRESENT != 0 {
+                    // Au plus dix lignes par seconde : un programme en boucle
+                    // rendait la machine muette, son journal plein de ce refus.
+                    static DERNIER_NS: AtomicU64 = AtomicU64::new(0);
+                    let ici = crate::kernel::timer::monotonic_ns();
+                    let avant = DERNIER_NS.load(Ordering::Relaxed);
+                    if pte & crate::kernel::vmm::PTE_PRESENT != 0
+                        && ici.saturating_sub(avant) >= 100_000_000
+                        && DERNIER_NS.compare_exchange(avant, ici, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+                    {
                         crate::kernel::dmesg::log_fmt(format_args!(
                             "COW_REFUS pid={} page={:#x} pte={:#x} possedee={} proprietaires={}",
                             process.pid, page, pte, possedee, proprietaires,

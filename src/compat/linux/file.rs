@@ -4181,9 +4181,16 @@ fn readiness_deadline_ns(fd: i32) -> Option<u64> {
     let kind = genre_du_fd(fd)?;
     match kind {
         FdKind::TimerFd(state) => {
-            let deadline = state.lock().deadline;
+            let (mut deadline, periode) = { let s = state.lock(); (s.deadline, s.interval) };
             if deadline == 0 { return None; }
             let now_ticks = crate::kernel::timer::ticks();
+            // Echu et pas lu : seule la periode suivante est un reveil a
+            // venir. Rendre l'echeance passee faisait tourner a vide, sans
+            // fin, une attente qui ne demande pas la lecture.
+            if deadline <= now_ticks {
+                if periode == 0 { return None; }
+                deadline = deadline.saturating_add(((now_ticks - deadline) / periode + 1).saturating_mul(periode));
+            }
             let remaining = deadline.saturating_sub(now_ticks);
             Some(crate::kernel::timer::monotonic_ns().saturating_add(
                 remaining.saturating_mul(1_000_000_000 / crate::kernel::timer::TICKS_PER_SECOND),
@@ -4275,7 +4282,10 @@ pub fn sys_poll(fds: u64, count: usize, timeout_ms: i32) -> i64 {
                 ready += 1;
             }
             etape(task::ETAPE_REND_REVENTS, fd as u32);
-            user_write(base.wrapping_add(6), &(revents as u16).to_le_bytes());
+            if !user_write(base.wrapping_add(6), &(revents as u16).to_le_bytes()) {
+                task::poll_phase_set(task::POLL_HORS, 0);
+                return -errno::EFAULT;
+            }
         }
         if ready > 0 || deadline_ns.map_or(false, |d| crate::kernel::timer::monotonic_ns() >= d) {
             task::poll_phase_set(task::POLL_RETOUR, ready as u64);
