@@ -57,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [health, primitives, mm]
+        suite: [health, primitives, mm, commandes]
     steps:
       - uses: actions/checkout@v4
       - name: Dependances
@@ -73,6 +73,7 @@ jobs:
             health) tools/ci/run_system_health.sh image/bootimage-bouchaud-os.bin ;;
             primitives) tools/ci/run_os_primitives.sh image/bootimage-bouchaud-os.bin ;;
             mm) tools/ci/run_mm_ng6.sh image/bootimage-bouchaud-os.bin ;;
+            commandes) tools/ci/balaie_commandes.py --boot image/bootimage-bouchaud-os.bin ;;
           esac
       - uses: actions/upload-artifact@v4
         if: always()
@@ -86,6 +87,7 @@ jobs:
             mm-ng6.log
             mmstress.readelf.txt
             mmstress.sha256
+            target/balayage/serie-*.log
           if-no-files-found: ignore
 
   dns:
