@@ -69,6 +69,18 @@ class SMP8AndSoak(unittest.TestCase):
         self.assertFalse(good)
         self.assertGreater(len(missing), 0)
 
+    def test_la_duree_est_mesuree(self):
+        """Six cycles de 24 s ne font pas trente minutes."""
+        court = lambda n: {'ok': True, 'elapsed_s': 24.0}
+        cycles, temps, bon = soak.endure(court, 1800, 6)
+        self.assertEqual((len(cycles), temps, bon), (75, 1800.0, True))
+
+    def test_un_cycle_rate_condamne_sans_boucler(self):
+        cycles, _, bon = soak.endure(lambda n: {'ok': n != 2, 'elapsed_s': 1.0}, 1800, 6)
+        self.assertEqual((len(cycles), bon), (6, False))
+        cycles, _, bon = soak.endure(lambda n: {'ok': n != 9, 'elapsed_s': 24.0}, 1800, 6)
+        self.assertEqual((len(cycles), bon), (9, False))
+
 
 class TrigkeyEvidence(unittest.TestCase):
     def test_missing_criteria_always_red(self):
