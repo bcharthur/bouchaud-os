@@ -107,7 +107,7 @@ jobs:
         if: inputs.perimetre != 'smp8'
         shell: bash
         run: |
-          tools/ci/fabrique-scenario-endurance.sh endurance-scenario
+          tools/ci/fabrique-scenario-endurance.sh endurance-scenario kvm
           PYTHONPATH=tools/ci/reliability python3 tools/ci/p13_kvm_soak.py \
             target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --disk endurance-scenario/endurance.img \

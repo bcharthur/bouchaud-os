@@ -34,7 +34,13 @@
 # qui se fige (interblocage, famine) ou echoue rend le cycle rouge, meme si le
 # noyau n'a pas panique.
 #
-#     tools/ci/fabrique-scenario-endurance.sh TRAVAIL
+#     tools/ci/fabrique-scenario-endurance.sh TRAVAIL [tcg|kvm]
+#
+# kvm : la sonde d'ordonnanceur recoit la charge du banc d'attribution
+# (BOUCHAUD_REVEILS_CONCURRENTS_V1, `run_ordonnanceur_attribution.sh`). Sans
+# elle, sur materiel rapide, la charge ne retarde pas l'election et rien n'est
+# jugeable (Trigkey natif, a2c9d49a : 0 a 9 reveils retardes sur 300, 15
+# exiges, 5 cycles sur 5). Criteres et seuils inchanges ; tcg (defaut) inchange.
 #
 # Produit TRAVAIL/endurance.img et TRAVAIL/marqueurs-endurance.txt (un
 # marqueur par ligne, a passer a `soak.py --require`).
@@ -45,6 +51,11 @@ TRAVAIL=${1:?usage: fabrique-scenario-endurance.sh TRAVAIL}
 mkdir -p "$TRAVAIL"
 TRAVAIL=$(cd "$TRAVAIL" && pwd)
 SCENARIO="$TRAVAIL/scenario"
+case "${2:-tcg}" in
+  tcg) CHARGE="" ;;
+  kvm) CHARGE=" 3 reveils-concurrents" ;;
+  *) echo "accelerateur inconnu : $2 (tcg ou kvm)" >&2; exit 2 ;;
+esac
 rm -rf "$SCENARIO" "$TRAVAIL/sondes"
 mkdir -p "$SCENARIO/bin"
 
@@ -75,6 +86,10 @@ echo ENDURANCE_PROCESSUS_DEBUT && /bin/session-probe 4 && /bin/verrous-probe && 
 smpstat
 echo ENDURANCE_CYCLE_FIN
 AUTORUN
+if [ -n "$CHARGE" ]; then
+  sed -i "s#/bin/ordonnanceur-probe 8 &&#/bin/ordonnanceur-probe 8$CHARGE \&\&#" "$SCENARIO/autorun"
+  grep -qF "/bin/ordonnanceur-probe 8$CHARGE && echo ENDURANCE_ORDONNANCEUR_OK" "$SCENARIO/autorun"
+fi
 
 # Les marqueurs EXIGES de chaque cycle. Les relevés sont exiges ici aussi :
 # un cycle ou `smpstat` n'a rien emis ne peut pas nourrir les budgets, et doit
