@@ -10,9 +10,6 @@ extern crate alloc;
 // `crate::net::encoding::inflate`, recree ici sans toucher a la source.
 #[path = "../../src/net/encoding/inflate.rs"]
 pub mod inflate_reel;
-pub mod brotli {
-    pub fn decode(_body: &[u8]) -> Option<alloc::vec::Vec<u8>> { None }
-}
 pub mod net {
     pub mod encoding {
         pub use crate::inflate_reel as inflate;

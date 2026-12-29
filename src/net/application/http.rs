@@ -30,7 +30,7 @@ pub fn build_get(host: &str, path: &str) -> String {
          User-Agent: {ua}\r\n\
          Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8\r\n\
          Accept-Language: fr-FR,fr;q=0.9,en;q=0.8\r\n\
-         Accept-Encoding: gzip, deflate, br\r\n\
+         Accept-Encoding: gzip, deflate\r\n\
          {cookie}Connection: close\r\n\r\n",
         path = path, host = host, ua = USER_AGENT, cookie = cookie_line
     )
@@ -143,8 +143,8 @@ fn dechunk(body: &[u8]) -> (Vec<u8>, bool) {
         if size == 0 {
             return (out, true); // chunk terminal
         }
-        let chunk_end = after_size + size;
-        if chunk_end > body.len() { break; } // chunk incomplet
+        // La taille vient du serveur : elle peut etre demesuree.
+        let Some(chunk_end) = after_size.checked_add(size).filter(|&f| f <= body.len()) else { break };
         out.extend_from_slice(&body[after_size..chunk_end]);
         // Saute le \r\n de fin de chunk.
         i = chunk_end;
@@ -164,7 +164,7 @@ fn parse_hex(s: &[u8]) -> usize {
             b' ' | b'\r' | b'\t' => continue,
             _ => break,
         };
-        v = v * 16 + d;
+        v = v.saturating_mul(16).saturating_add(d);
     }
     v
 }

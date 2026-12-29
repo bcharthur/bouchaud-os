@@ -1,6 +1,4 @@
 //! Couche presentation (OSI L6) : codages de transfert de contenu.
-//!   - `inflate` : DEFLATE / zlib / gzip ;
-//!   - `brotli`  : decodeur Brotli (RFC 7932) + dictionnaire embarque
-//!     (brotli_tables.rs et brotli_dict.bin sont inclus par brotli.rs).
+//! `inflate` : DEFLATE / zlib / gzip. Brotli n'est ni demande ni decode par le
+//! noyau ; le navigateur a le sien, en ring 3.
 pub mod inflate;
-pub mod brotli;

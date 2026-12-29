@@ -32,15 +32,6 @@ extern crate alloc;
 #[path = "../../src/net/encoding/inflate.rs"]
 pub mod inflate_reel;
 
-/// `inflate.rs` cite `super::brotli` dans `decode_content`, une fonction dont
-/// PNG n'a que faire. Un module reduit a cette signature suffit a le faire
-/// compiler, et rend explicite ce que ce test n'exerce pas.
-pub mod brotli {
-    pub fn decode(_body: &[u8]) -> Option<alloc::vec::Vec<u8>> {
-        None
-    }
-}
-
 pub mod net {
     pub mod encoding {
         pub use crate::inflate_reel as inflate;
@@ -264,5 +255,43 @@ fn les_icones_du_bureau_se_decodent() {
             image.pixels.iter().any(|p| p >> 24 == 255),
             "{nom} : aucun pixel opaque, l'icone serait invisible"
         );
+    }
+}
+
+/// Une bombe : 8 Kio qui donnent 1,29 Mo. Valide, elle est refusee au plafond.
+#[test]
+fn une_bombe_de_decompression_est_refusee() {
+    // Bloc fixe : un octet nul, puis des copies de 258 octets a distance 1.
+    let (mut bits, mut n, mut flux) = (0u64, 0u32, vec![0x78u8, 0x01]);
+    let mut pousse = |v: u64, k: u32, flux: &mut Vec<u8>| {
+        bits |= v << n;
+        n += k;
+        while n >= 8 { flux.push(bits as u8); bits >>= 8; n -= 8; }
+    };
+    pousse(0b011, 3, &mut flux);           // dernier bloc, codes fixes
+    pousse(0b0000_1100, 8, &mut flux);     // litteral 0 (code 00110000, a l'envers)
+    for _ in 0..5_000 {
+        pousse(0b1010_0011, 8, &mut flux); // longueur 258 (code 11000101, a l'envers)
+        pousse(0, 5, &mut flux);           // distance 1
+    }
+    pousse(0, 7 + 7, &mut flux);           // fin de bloc, puis bourrage
+    assert_eq!(inflate_reel::zlib_decode(&flux, 1 << 21).map(|o| o.len()), Ok(1 + 5_000 * 258));
+    assert!(inflate_reel::zlib_decode(&flux, 1 << 20).is_err());
+}
+
+/// Un fichier abime ne fait jamais paniquer le decodeur.
+#[test]
+fn un_fichier_abime_ne_panique_pas() {
+    let sain = std::fs::read_dir("tools/gui/vecteurs-png").unwrap()
+        .map(|e| std::fs::read(e.unwrap().path()).unwrap())
+        .filter(|o| o.starts_with(&[0x89, b'P', b'N', b'G'])).collect::<Vec<_>>();
+    assert!(!sain.is_empty());
+    let mut e = 0x1234_5678_9abc_def1u64;
+    let mut r = move || { e ^= e << 13; e ^= e >> 7; e ^= e << 17; e as usize };
+    for _ in 0..20_000 {
+        let mut o = sain[r() % sain.len()].clone();
+        for _ in 0..1 + r() % 6 { let i = r() % o.len(); o[i] = r() as u8; }
+        if r() % 8 == 0 { let l = r() % o.len(); o.truncate(l); }
+        let _ = png::decode(&o);
     }
 }

@@ -679,7 +679,6 @@ pub const PREREQUIS: &[(&str, &str)] = &[
     ("net.http2", "net.tls"),
     ("net.hpack", "net.http2"),
     ("net.gzip", "net.http1"),
-    ("net.brotli", "net.http1"),
     // LE CANAL D'ENQUETE N'ATTEND PAS DHCP, ET C'EST TOUT SON INTERET.
     //
     // Un OFFER DHCP est une trame ENTRANTE, c'est-a-dire la chose en panne le
@@ -775,7 +774,6 @@ pub const TOPOLOGIE: &[(&str, &str, Genre)] = &[
     ("net.http2", "net.application", Genre::Protocole),
     ("net.hpack", "net.application", Genre::Protocole),
     ("net.gzip", "net.application", Genre::Protocole),
-    ("net.brotli", "net.application", Genre::Protocole),
     // --- Navigateur ------------------------------------------------------
     ("browser", "", Genre::Groupe),
     ("browser.host", "browser", Genre::Processus),

@@ -18,15 +18,6 @@ mod flou;
 #[path = "../../src/net/encoding/inflate.rs"]
 pub mod inflate_reel;
 
-/// `inflate.rs` cite `super::brotli` dans `decode_content`, une fonction dont
-/// PNG n'a que faire. Un module reduit a cette signature suffit a le faire
-/// compiler, et rend explicite ce que ce test n'exerce pas.
-pub mod brotli {
-    pub fn decode(_body: &[u8]) -> Option<alloc::vec::Vec<u8>> {
-        None
-    }
-}
-
 pub mod net {
     pub mod encoding {
         pub use crate::inflate_reel as inflate;

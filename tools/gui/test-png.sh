@@ -9,6 +9,6 @@ cd "$(dirname "$0")/../.."
 SORTIE=${TMPDIR:-/tmp}/bo-test-png
 
 echo "== decodeur PNG (hote) =="
-rustc --edition 2021 --test -O -o "$SORTIE" tools/gui/test_png.rs
+rustc --edition 2021 --test -O -C overflow-checks=on -o "$SORTIE" tools/gui/test_png.rs
 "$SORTIE"
 rm -f "$SORTIE"
