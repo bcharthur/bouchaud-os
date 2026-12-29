@@ -289,9 +289,9 @@ jobs:
           if-no-files-found: warn
 
   python-disque:
-    # BOUCHAUD_PYTHON_DISQUE_V1 : l'interpreteur Python (16,4 Mo) n'est plus
-    # dans le noyau. Prouve qu'il calcule depuis le disque, qu'un disque sans
-    # lui donne un refus nomme sans panique, et que l'image de boot a maigri.
+    # BOUCHAUD_PYTHON_ANNEAU3_V1 : le vrai CPython, programme de l'anneau 3.
+    # Prouve qu'il calcule, que son code de sortie arrive au shell, qu'un
+    # disque sans lui donne un refus nomme, et que l'image de boot reste petite.
     name: qemu / python depuis le disque
     needs: [gate, kernel-build]
     if: needs.gate.outputs.run == 'true'
@@ -306,7 +306,7 @@ jobs:
         with:
           name: integration-bootimage
           path: image
-      - name: Python lu sur le disque de donnees
+      - name: CPython en anneau 3
         run: tools/ci/run_python_disque.sh image/bootimage-bouchaud-os.bin
       - uses: actions/upload-artifact@v4
         if: always()

@@ -98,7 +98,7 @@ fin | lecture | tail {chemin} | La fin du fichier
 compte_mots | lecture | wc {chemin} | Les lignes, les mots et les octets du fichier
 droits | danger | chmod {n} {chemin} | Changer les droits de ce fichier
 telecharge | action | wget {url} | Récupérer cette adresse et afficher son contenu
-python | action | python {chemin} | Exécuter ce programme Python
+python | action | exec /usr/bin/python3 {chemin} | Exécuter ce programme Python
 git_etat | lecture | git status | L'état du projet Git
 git_journal | lecture | git log | Les derniers commits du projet Git
 variables | lecture | env | Les variables d'environnement

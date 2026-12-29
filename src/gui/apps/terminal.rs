@@ -65,7 +65,6 @@ fn du_shell_texte(cmd: &str) -> bool {
     match m.next().unwrap_or("") {
         "edit" | "nano" | "desktop" | "gui" | "su" | "passwd" | "useradd" | "login" => true,
         "session" => m.next() == Some("pose"),
-        "python" | "python3" => m.next().is_none(),
         _ => false,
     }
 }

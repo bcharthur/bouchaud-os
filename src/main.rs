@@ -49,7 +49,6 @@ mod net;
 mod platform;
 mod shell;
 mod users;
-mod wasm;
 
 /// Version courante de Bouchaud OS.
 pub const VERSION: &str = "0.35.0";
@@ -243,8 +242,6 @@ fn kernel_main(boot_info: &'static boot::BootInfo) -> ! {
     fs::ramfs::fs().init();
     users::create_home_dirs();
     kernel::dmesg::log("ramfs: monte sur /");
-    lang::pyweb::install();
-    kernel::dmesg::log("pyweb: /dev/web pret, browser.py installe");
     kernel::sysroot::install();
     // Archive userland du second disque : c'est ce qui permet d'installer un
     // programme sans reconstruire le noyau. Le pilote est sonde juste avant,

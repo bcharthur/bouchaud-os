@@ -222,8 +222,8 @@ pub const INTERNES: &[&str] = &[
     "launch", "logout", "ls", "lspci", "lsusb", "luminosite", "meminfo", "memtop", "mkdir", "mkfs.bfs", "mount",
     "mv", "nano", "netbanc-dhcp", "netbanc-rx", "netdiag", "netetat", "nice", "nslookup",
     "nvme-parallele", "nvmetest", "ordo-cession", "ordo-rejet-injecte", "ordo-variante",
-    "ouvre", "panic-test", "paquets", "passwd", "permissions", "persist-test", "ping", "pip", "pip3", "poll-selftest", "poweroff",
-    "profil-rip", "ps", "pwd", "pybrowser", "python", "python-selftest", "python3", "reboot",
+    "ouvre", "panic-test", "paquets", "passwd", "permissions", "persist-test", "ping", "poll-selftest", "poweroff",
+    "profil-rip", "ps", "pwd", "reboot",
     "resource-selftest", "resstat", "reveil-precis", "rm", "rmdir", "roadmap", "route", "run",
     "rust-selftest", "rustc", "rustrover", "safe-mode", "sched-latence", "serial-test",
     "serie-banc-attend", "serie-detenteur-suspendu", "serie-dormeur-masque", "serie-lente",
@@ -231,7 +231,7 @@ pub const INTERNES: &[&str] = &[
     "shutdown", "smoltest", "smpstat", "sonde-ecriture-interne", "source", "stat", "strace", "su",
     "sync", "syscalls", "sysinfo", "tail", "tasks", "ticks", "tls", "tls-selftest", "touch", "tree",
     "true", "type", "uname", "unset", "uptime", "usbetat", "usbfault", "usbvolume", "useradd",
-    "userdel", "usermode", "users", "version", "vmstat", "volume", "wasm", "wasm-selftest", "wc",
+    "userdel", "usermode", "users", "version", "vmstat", "volume", "wc",
     "wget", "which", "whoami", "wifi", "write",
 ];
 
@@ -243,7 +243,7 @@ pub const COMMANDS: &[&str] = &[
     "serial-test", "panic-test", "roadmap", "whoami", "id", "users", "useradd",
     "userdel", "passwd", "su", "pwd", "ls", "tree", "cd", "mkdir", "touch", "cat",
     "write", "append", "nano", "edit", "rm", "rmdir", "cp", "mv", "stat", "chmod", "chown",
-    "echo", "date", "expr-selftest", "wasm", "wasm-selftest", "grep", "wc", "head", "tail", "find", "lspci", "lsusb", "usbetat", "usbfault", "usbvolume", "ping", "ifconfig",
+    "echo", "date", "expr-selftest", "grep", "wc", "head", "tail", "find", "lspci", "lsusb", "usbetat", "usbfault", "usbvolume", "ping", "ifconfig",
     "ip", "route", "arp", "dhcp", "dns", "wget", "curl", "mount", "df", "sync",
     "installer", "bo-update", "mkfs.bfs", "true", "false", "logout", "exit", "poweroff", "halt", "shutdown",
     "export", "env", "unset", "run",
@@ -254,8 +254,6 @@ pub const COMMANDS: &[&str] = &[
     "disques-internes", "sonde-ecriture-interne",
     "diag-save",
     "git", "rustc", "cargo", "rust-selftest",
-    "python", "python3", "pip", "pip3", "python-selftest",
-    "pybrowser",
     "exec", "elfinfo", "usermode", "poll-selftest", "tasks", "vmstat", "strace", "profil-rip",
     "ipc-attribution",
 ];
@@ -2340,8 +2338,6 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
         }
         "tls-selftest" => { crate::net::tls::selftest(); 0 }
         "expr-selftest" => { c::expr_selftest(); 0 }
-        "wasm" => c::wasm(argc, &argv, *cwd),
-        "wasm-selftest" => { c::wasm_selftest(); 0 }
         "tls" => { crate::net::tls_cmd(argc, &argv); 0 }
         "dhcp" => { crate::net::dhcp::run(); 0 }
 
@@ -2358,15 +2354,6 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
         // Rustc / Cargo — interpréteur Rust minimal
         "rustc" | "cargo" => c::rustc_run(argc, &argv, *cwd),
         "rust-selftest" => { c::rust_selftest(); 0 }
-
-        // Python — interpréteur RustPython embarqué (WASM/WASI) + pip
-        "python" | "python3" => c::python_run(line, argc, &argv, *cwd),
-        "pip" | "pip3" => c::pip_cmd(argc, &argv),
-        "python-selftest" => { c::python_selftest(); 0 }
-
-        // Navigateur Web simpliste en Python : test d'integration des
-        // couches (Python -> WASI -> RAMFS -> TCP/TLS -> console).
-        "pybrowser" => c::pybrowser_cmd(argc, &argv, *cwd),
 
         // Mode utilisateur : execution de binaires Linux natifs en ring 3.
         "exec" => c::exec_cmd(argc, &argv, *cwd),

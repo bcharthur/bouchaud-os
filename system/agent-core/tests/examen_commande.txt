@@ -33,7 +33,7 @@ tail journal.log | affiche la fin de journal.log
 wc notes.txt | combien de mots il y a dans notes.txt
 chmod 600 cle.txt | mets les droits 600 à cle.txt
 wget https://example.com/a.txt | tu peux télécharger https://example.com/a.txt
-python essai.py | exécute-moi essai.py
+exec /usr/bin/python3 essai.py | exécute-moi essai.py
 git status | quel est l'état de mon dépôt git
 git log | les derniers commits du dépôt
 env | quelles sont les variables d'environnement

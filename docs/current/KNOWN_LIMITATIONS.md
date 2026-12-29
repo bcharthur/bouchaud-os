@@ -39,7 +39,7 @@ Une anomalie dont la cause n'est pas prouvée reste ici avec sa signature, même
 | Réseau utilisateur QEMU | l'invité n'arrive plus à joindre l'hôte (`partie_5_non_reprise`, `code=28`). | novembre |
 | Banc NVMe, scénario `quarantaine` | quatre `NVME_IO_DELAI` ensemble au lieu d'un, puis `NVME_HORS_SERVICE delais_consecutifs=2`. Le banc ne retient qu'une lecture ; cause non prouvée (hôte ou serveur NBD). | #555, 24/12 |
 | Banc de coupure (#288) | faux `INVENTION` possible, 1 sur environ 180 coupures. | novembre |
-| `python -c` | `raise SystemExit(42)` rend `statut=0` au shell. | novembre |
+| `python3`, `pip` | Absents tant que le volume « outils » n'est pas installé : le noyau n'embarque plus d'interpréteur. | 29 décembre |
 
 ## Causes établies, correctif à décider
 
