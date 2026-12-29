@@ -43,8 +43,13 @@ static int lit_format(const char *chemin, struct format *f)
     if (fd < 0 || fstat(fd, &s) || !S_ISREG(s.st_mode)) { if (fd >= 0) close(fd); return -1; }
     size_t n = 0;
     for (ssize_t k; n < sizeof tete && (k = read(fd, tete + n, sizeof tete - n)) > 0;) n += (size_t)k;
-    close(fd);
     *f = fmt_reconnait(tete, n, (uint64_t)s.st_size);
+    if (f->loin_l) {
+        uint32_t l = f->loin_l;     /* 64 octets au plus */
+        if (pread(fd, tete, l, (off_t)f->loin) == (ssize_t)l) fmt_interprete(f, tete, l);
+        else f->genre = FMT_ABIME;
+    }
+    close(fd);
     return 0;
 }
 
