@@ -7,6 +7,7 @@
 # inotify-probe.c (INOTIFY_PROBE_OK : surveillance de fichiers),
 # epoll-probe.c (EPOLL_PROBE_OK : fronts, une-fois, erreurs ; meme sonde sous Linux),
 # signal-fil-probe.c (SIGNAL_FIL_PROBE_OK : tkill et tgkill, fil endormi, suspension, FUTEX_WAKE_OP),
+# quotas-datagrammes-probe.c (QUOTAS_DATAGRAMMES_PROBE_OK : RLIMIT_NOFILE, UDP vers 127.0.0.1, futimens sans nom ; meme sonde sous Linux),
 # gros-fichier-probe.c (GROS_PROBE_OK : fichiers de plus de 64 Mio, troncature, ajouts),
 # gs-probe.c (GS_PROBE_OK : GS du programme, par fil ; meme sonde sous Linux),
 # droits-probe.c (DROITS_PROBE_OK : un descripteur reste attache a son envoi ; meme sonde sous Linux),

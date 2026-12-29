@@ -966,10 +966,11 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
         // --- Informations systeme ---
         UNAME => sys_uname(args[0]),
         SYSINFO => sys_sysinfo(args[0]),
-        GETRLIMIT | PRLIMIT64 => sys_prlimit(args),
+        GETRLIMIT => sys_prlimit(0, args[0], 0, args[1]),
+        PRLIMIT64 => sys_prlimit(args[0] as u32, args[1], args[2], args[3]),
         // `setrlimit(resource, new)` : meme traitement que `prlimit64`, avec les
         // arguments decales d'un cran et pas d'ancienne valeur a rendre.
-        SETRLIMIT => sys_prlimit([0, args[0], args[1], 0, 0, 0]),
+        SETRLIMIT => sys_prlimit(0, args[0], args[1], 0),
         GETRANDOM => sys_getrandom(args[0], args[1] as usize),
         SYSLOG => 0,
         MEMBARRIER => 0,
@@ -1682,22 +1683,27 @@ fn sys_sysinfo(addr: u64) -> i64 {
 /// `getrlimit` / `prlimit64`.
 /// `getrlimit` / `setrlimit` / `prlimit64`.
 ///
-/// Un seul quota est reellement applique : `RLIMIT_AS`. Ce n'est pas de la
-/// paresse mais un choix — c'est le seul qui change quelque chose au projet de
-/// processus separes. Un renderer qui fuit sans plafond emporte la machine, et
+/// Deux quotas sont reellement appliques : `RLIMIT_AS` et `RLIMIT_NOFILE`. Un renderer qui fuit sans plafond emporte la machine, et
 /// l'isolation des pannes ne vaut plus rien ; avec un plafond, sa `mmap` echoue
 /// proprement et le processus meurt seul. Les autres ressources continuent de
 /// se declarer illimitees, ce qui est la verite.
-fn sys_prlimit(args: [u64; 6]) -> i64 {
+fn sys_prlimit(pid: u32, resource: u64, new: u64, old: u64) -> i64 {
     const RLIMIT_STACK: u64 = 3;
     const RLIMIT_NOFILE: u64 = 7;
     const RLIMIT_AS: u64 = 9;
     const RLIM_INFINITY: u64 = u64::MAX;
-    // prlimit64(pid, resource, new, old) et getrlimit(resource, old).
-    let (resource, new, old) = if args[3] != 0 || args[2] != 0 {
-        (args[1], args[2], args[3])
-    } else {
-        (args[0], 0, args[1])
+    // Seulement pour soi : regler les quotas d'un autre n'est pas fourni.
+    if pid != 0 && pid != task::current_process().pid {
+        return -errno::EPERM;
+    }
+    // Lues d'abord : `new` et `old` peuvent etre la meme adresse.
+    let demande = match new {
+        0 => None,
+        _ => match (user_read_u64(new), user_read_u64(new + 8)) {
+            (Some(soft), Some(hard)) if soft <= hard => Some((soft, hard)),
+            (Some(_), Some(_)) => return -errno::EINVAL,
+            _ => return -errno::EFAULT,
+        },
     };
 
     // L'ancienne valeur se lit **avant** d'installer la nouvelle : c'est ce que
@@ -1706,7 +1712,10 @@ fn sys_prlimit(args: [u64; 6]) -> i64 {
     if old != 0 {
         let (soft, hard) = match resource {
             RLIMIT_STACK => (crate::kernel::vmm::USER_STACK_SIZE, crate::kernel::vmm::USER_STACK_SIZE),
-            RLIMIT_NOFILE => (1024, 1024),
+            RLIMIT_NOFILE => {
+                let (soft, hard) = task::current_process().files.lock().limites();
+                (soft as u64, hard as u64)
+            }
             RLIMIT_AS => {
                 let limite = task::current_process().mm.lock().limite_as;
                 let valeur = if limite == 0 { RLIM_INFINITY } else { limite };
@@ -1718,11 +1727,13 @@ fn sys_prlimit(args: [u64; 6]) -> i64 {
         user_write(old + 8, &hard.to_le_bytes());
     }
 
-    if new != 0 && resource == RLIMIT_AS {
-        let soft = match user_read_u64(new) {
-            Some(valeur) => valeur,
-            None => return -errno::EFAULT,
-        };
+    let Some((soft, hard)) = demande else { return 0 };
+    if resource == RLIMIT_NOFILE
+        && !task::current_process().files.lock().change_limites(soft as usize, hard as usize)
+    {
+        return -errno::EPERM;
+    }
+    if resource == RLIMIT_AS {
         // 0 en interne veut dire « pas de plafond » ; c'est ce que represente
         // `RLIM_INFINITY` cote utilisateur.
         task::current_process().mm.lock().limite_as =

@@ -1512,12 +1512,8 @@ pub fn sys_memfd_create(nom_addr: u64, _flags: u32) -> i64 {
     // pratique, et le respecter evite qu'un tampon fuie dans un `execve`.
     let mut desc = FileDesc::fichier_partage_inscriptible(idx);
     desc.cloexec = _flags & 1 != 0;
-    let fd = process.files.lock().insert(desc);
-    if fd < 0 {
-        -errno::EMFILE
-    } else {
-        fd as i64
-    }
+    let fd = process.files.installe(desc);
+    fd as i64
 }
 
 /// Traduit l'echec d'une creation de nœud en numero d'erreur POSIX.
@@ -1573,16 +1569,14 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
     // de bash echouait sur `/dev/fd/63` introuvable. Sans descripteur N, les
     // trois noms standard gardent la console ; `/dev/fd/N` rend ENOENT.
     if let Some(numero) = crate::fs::vfs::descripteur_designe(&path) {
-        let mut table = process.files.lock();
-        match table.get(numero) {
-            Some(desc) => {
-                if flags & O_DIRECTORY != 0 && !matches!(desc.kind, FdKind::Dir(_) | FdKind::DossierMonte(_)) {
+        let ouvert = process.files.lock().get(numero).cloned();
+        match ouvert {
+            Some(mut copie) => {
+                if flags & O_DIRECTORY != 0 && !matches!(copie.kind, FdKind::Dir(_) | FdKind::DossierMonte(_)) {
                     return -errno::ENOTDIR;
                 }
-                let mut copie = desc.clone();
                 copie.cloexec = flags & O_CLOEXEC != 0;
-                let fd = table.insert(copie);
-                return if fd < 0 { -errno::EMFILE } else { fd as i64 };
+                return process.files.installe(copie) as i64;
             }
             None if !path.starts_with("/dev/std") => return -errno::ENOENT,
             None => {}
@@ -1599,7 +1593,7 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
         let mut desc = FileDesc::new(kind);
         desc.flags = flags;
         desc.cloexec = flags & O_CLOEXEC != 0;
-        let fd = process.files.lock().insert(desc);
+        let fd = process.files.installe(desc);
         return fd as i64;
     }
 
@@ -1645,7 +1639,7 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
         let mut desc = FileDesc::new(kind);
         desc.flags = flags;
         desc.cloexec = flags & O_CLOEXEC != 0;
-        let fd = process.files.lock().insert(desc);
+        let fd = process.files.installe(desc);
         return fd as i64;
     }
 
@@ -1767,7 +1761,7 @@ pub fn sys_openat(dirfd: i32, path_addr: u64, flags: u32, mode: u32) -> i64 {
     if flags & O_APPEND != 0 {
         desc.place_position(backing::disk_len(node).unwrap_or(longueur));
     }
-    let fd = process.files.lock().insert(desc);
+    let fd = process.files.installe(desc);
     fd as i64
 }
 
@@ -1850,15 +1844,12 @@ pub fn sys_lseek(fd: i32, offset: i64, whence: u32) -> i64 {
 /// `dup`.
 pub fn sys_dup(fd: i32) -> i64 {
     let process = task::current_process();
-    let mut borrowed = process.files.lock();
-    let mut desc = match borrowed.get(fd) {
-        Some(desc) => desc.clone(),
-        None => return -errno::EBADF,
-    };
+    let ouvert = process.files.lock().get(fd).cloned();
+    let Some(mut desc) = ouvert else { return -errno::EBADF };
     // P17_POSIX_DUP_CLOEXEC
     // dup() cree un NOUVEAU descripteur : FD_CLOEXEC n'est pas copie.
     desc.cloexec = false;
-    borrowed.insert(desc) as i64
+    process.files.installe(desc) as i64
 }
 
 /// `dup2`.
@@ -1878,6 +1869,11 @@ pub fn sys_dup2(old: i32, new: i32) -> i64 {
         Some(desc) => desc.clone(),
         None => return -errno::EBADF,
     };
+    if new as usize >= borrowed.limites().0 {
+        drop(borrowed);
+        crate::kernel::fd::ferme_hors_verrou([desc]);
+        return -errno::EBADF;
+    }
     desc.cloexec = false;
     let ancien = borrowed.set(new as usize, desc);
     drop(borrowed);
@@ -1905,6 +1901,11 @@ pub fn sys_dup3(old: i32, new: i32, flags: u32) -> i64 {
         Some(desc) => desc.clone(),
         None => return -errno::EBADF,
     };
+    if new as usize >= borrowed.limites().0 {
+        drop(borrowed);
+        crate::kernel::fd::ferme_hors_verrou([desc]);
+        return -errno::EBADF;
+    }
     desc.cloexec = flags & O_CLOEXEC != 0;
     let ancien = borrowed.set(new as usize, desc);
     drop(borrowed);
@@ -1916,16 +1917,16 @@ pub fn sys_dup3(old: i32, new: i32, flags: u32) -> i64 {
 pub fn sys_pipe(addr: u64, flags: u32) -> i64 {
     let shared = crate::kernel::fd::new_pipe();
     let process = task::current_process();
-    let mut borrowed = process.files.lock();
     let mut read_end = FileDesc::new(FdKind::Pipe(shared.clone(), true));
     let mut write_end = FileDesc::new(FdKind::Pipe(shared, false));
     read_end.flags = flags;
     write_end.flags = flags;
     read_end.cloexec = flags & O_CLOEXEC != 0;
     write_end.cloexec = flags & O_CLOEXEC != 0;
-    let read_fd = borrowed.insert(read_end);
-    let write_fd = borrowed.insert(write_end);
-    drop(borrowed);
+    let (read_fd, write_fd) = match process.files.installe_paire(read_end, write_end) {
+        Ok(paire) => paire,
+        Err(code) => return code,
+    };
     if !user_write(addr, &read_fd.to_le_bytes()) || !user_write(addr + 4, &write_fd.to_le_bytes()) {
         return -errno::EFAULT;
     }
@@ -1961,7 +1962,14 @@ pub fn sys_fcntl(fd: i32, command: u32, arg: u64) -> i64 {
                 None => return -errno::EBADF,
             };
             desc.cloexec = command == F_DUPFD_CLOEXEC;
-            borrowed.insert_at_least(desc, arg as usize) as i64
+            let hors_limite = arg >= borrowed.limites().0 as u64;
+            let refuse = match borrowed.insert_at_least(desc, arg as usize) {
+                Ok(fd) => return fd as i64,
+                Err(desc) => desc,
+            };
+            drop(borrowed);
+            crate::kernel::fd::ferme_hors_verrou([refuse]);
+            if hors_limite { -errno::EINVAL } else { -errno::EMFILE }
         }
         F_GETFD => match borrowed.get(fd) {
             Some(desc) => {
@@ -2560,7 +2568,9 @@ pub fn sys_utimensat(dirfd: i32, path_addr: u64, times: u64, flags: u32) -> i64 
     }
     let security = policy::current();
     let mut fs = ramfs::fs();
-    let Some(node) = fs.resolve(&path, 0) else { return -errno::ENOENT };
+    // Un fichier sans nom (`tmpfile`) reste date par son descripteur.
+    let sans_nom = expected.filter(|&n| fs.nodes[n].est_supprime());
+    let Some(node) = sans_nom.or_else(|| fs.resolve(&path, 0)) else { return -errno::ENOENT };
     if expected.is_some_and(|fd_node| node != fd_node) {
         return -errno::EBADF;
     }
@@ -4403,7 +4413,7 @@ pub fn sys_epoll_create(flags: u32) -> i64 {
         crate::kernel::sync::SpinLock::new(crate::kernel::fd::epoll_core::Liste::new()),
     )));
     desc.cloexec = flags & EPOLL_CLOEXEC != 0;
-    let fd = process.files.lock().insert(desc);
+    let fd = process.files.installe(desc);
     fd as i64
 }
 
@@ -4560,7 +4570,7 @@ pub fn sys_eventfd(initial: u32, flags: u32) -> i64 {
     let mut desc = FileDesc::new(FdKind::EventFd(state));
     desc.cloexec = flags & EFD_CLOEXEC != 0;
     let process = task::current_process();
-    let fd = process.files.lock().insert(desc);
+    let fd = process.files.installe(desc);
     fd as i64
 }
 
@@ -4578,7 +4588,7 @@ pub fn sys_inotify_init(flags: u32) -> i64 {
         desc.flags |= O_NONBLOCK;
     }
     let process = task::current_process();
-    let fd = process.files.lock().insert(desc);
+    let fd = process.files.installe(desc);
     fd as i64
 }
 
@@ -4651,7 +4661,7 @@ pub fn sys_timerfd_create(flags: u32) -> i64 {
     let mut desc = FileDesc::new(FdKind::TimerFd(state));
     desc.cloexec = flags & TFD_CLOEXEC != 0;
     let process = task::current_process();
-    let fd = process.files.lock().insert(desc);
+    let fd = process.files.installe(desc);
     fd as i64
 }
 

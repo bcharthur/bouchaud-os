@@ -119,7 +119,7 @@ impl Surface {
     /// deviendra un `sendmsg`.
     pub fn descripteur(&self, processus: &Process) -> i32 {
         let desc = FileDesc::fichier_partage_inscriptible(self.node);
-        processus.files.lock().insert(desc)
+        processus.files.installe(desc)
     }
 
     /// Adresse noyau du premier octet d'une page, si elle existe.
