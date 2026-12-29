@@ -1227,7 +1227,7 @@ fn read_iovecs(msghdr: u64) -> Option<Vec<(u64, usize)>> {
     let iov = crate::kernel::abi::user_read_u64(msghdr.wrapping_add(MSG_IOV))?;
     let count = crate::kernel::abi::user_read_u64(msghdr.wrapping_add(MSG_IOVLEN))? as usize;
     let mut out = Vec::new();
-    for index in 0..count.min(64) {
+    for index in 0..count.min(super::file::IOV_MAX) {
         let base = crate::kernel::abi::user_read_u64(iov.wrapping_add((index * 16) as u64))?;
         let len = crate::kernel::abi::user_read_u64(iov.wrapping_add((index * 16) as u64).wrapping_add(8))? as usize;
         out.push((base, len));
@@ -2064,6 +2064,10 @@ const MMSGHDR_TAILLE: u64 = 64;
 /// Position de `msg_len` dans `struct mmsghdr`.
 const MMSG_LEN: u64 = 56;
 
+/// Messages traites par appel, comme Linux : au-dela, le reste est ignore.
+/// `vlen` seul laissait un programme boucler des heures en noyau.
+const MMSG_MAX: u32 = super::file::IOV_MAX as u32;
+
 /// `sendmmsg(fd, msgvec, vlen, flags)` : plusieurs messages en un appel.
 ///
 /// La glibc s'en sert dans son resolveur de noms — elle interroge tous les
@@ -2076,14 +2080,16 @@ pub fn sys_sendmmsg(fd: i32, msgvec: u64, vlen: u32, flags: u32) -> i64 {
         return -errno::EFAULT;
     }
     let mut envoyes = 0i64;
-    for index in 0..vlen as u64 {
+    for index in 0..vlen.min(MMSG_MAX) as u64 {
         let entree = msgvec.wrapping_add(index * MMSGHDR_TAILLE);
         let resultat = sys_sendmsg(fd, entree, flags);
         if resultat < 0 {
             // Linux ne signale l'erreur que si aucun message n'est parti.
             return if envoyes > 0 { envoyes } else { resultat };
         }
-        crate::kernel::abi::user_write(entree.wrapping_add(MMSG_LEN), &(resultat as u32).to_le_bytes());
+        if !crate::kernel::abi::user_write(entree.wrapping_add(MMSG_LEN), &(resultat as u32).to_le_bytes()) {
+            return if envoyes > 0 { envoyes } else { -errno::EFAULT };
+        }
         envoyes += 1;
     }
     envoyes
@@ -2099,13 +2105,15 @@ pub fn sys_recvmmsg(fd: i32, msgvec: u64, vlen: u32, flags: u32, _timeout: u64) 
         return -errno::EFAULT;
     }
     let mut recus = 0i64;
-    for index in 0..vlen as u64 {
+    for index in 0..vlen.min(MMSG_MAX) as u64 {
         let entree = msgvec.wrapping_add(index * MMSGHDR_TAILLE);
         let resultat = sys_recvmsg(fd, entree, flags);
         if resultat < 0 {
             return if recus > 0 { recus } else { resultat };
         }
-        crate::kernel::abi::user_write(entree.wrapping_add(MMSG_LEN), &(resultat as u32).to_le_bytes());
+        if !crate::kernel::abi::user_write(entree.wrapping_add(MMSG_LEN), &(resultat as u32).to_le_bytes()) {
+            return if recus > 0 { recus } else { -errno::EFAULT };
+        }
         recus += 1;
 
         // C8/V2 : une rafale recvmmsg peut etre longue. Ce point est hors
