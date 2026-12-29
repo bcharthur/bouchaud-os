@@ -756,7 +756,13 @@ pub const LIMITE_FD: usize = 65_536;
 #[derive(Clone)]
 pub struct FdTable {
     entries: Vec<Option<FileDesc>>,
+    /// `RLIMIT_NOFILE` : aucun numero n'atteint `limite`, que le programme peut
+    /// relever jusqu'a `plafond`. Herite par `fork`, garde par `execve`.
+    limite: usize,
+    plafond: usize,
 }
+
+const DESCRIPTEURS: usize = 1024;
 
 impl FdTable {
     /// Table neuve avec 0/1/2 relies a la console, comme apres un `fork` d'init.
@@ -765,31 +771,52 @@ impl FdTable {
         for _ in 0..3 {
             entries.push(Some(FileDesc::new(FdKind::Console)));
         }
-        FdTable { entries }
+        FdTable { entries, limite: DESCRIPTEURS, plafond: LIMITE_FD }
     }
 
-    /// Plus de place pour deux descripteurs de plus (un tube) : `EMFILE`.
+    /// `RLIMIT_NOFILE` : (limite, plafond).
+    pub fn limites(&self) -> (usize, usize) {
+        (self.limite, self.plafond)
+    }
+
+    /// Faux : ce serait relever le plafond. Ce qui est deja ouvert le reste.
+    pub fn change_limites(&mut self, limite: usize, plafond: usize) -> bool {
+        if plafond > self.plafond {
+            return false;
+        }
+        (self.limite, self.plafond) = (limite, plafond);
+        true
+    }
+
+    /// Aucun numero libre.
     pub fn plein(&self) -> bool {
-        self.entries.len() + 2 > LIMITE_FD && self.open_count() + 2 > LIMITE_FD
+        self.entries.len() >= self.limite && self.entries[..self.limite].iter().all(Option::is_some)
     }
 
-    /// Installe un descripteur au premier emplacement libre >= `min`.
-    pub fn insert_at_least(&mut self, desc: FileDesc, min: usize) -> i32 {
+    /// Installe un descripteur au premier emplacement libre >= `min`. Table
+    /// pleine : il est rendu, a fermer par [`ferme_hors_verrou`].
+    pub fn insert_at_least(&mut self, desc: FileDesc, min: usize) -> Result<i32, FileDesc> {
+        if min >= self.limite {
+            return Err(desc);
+        }
         while self.entries.len() < min {
             self.entries.push(None);
         }
-        for (index, slot) in self.entries.iter_mut().enumerate().skip(min) {
+        for (index, slot) in self.entries.iter_mut().enumerate().take(self.limite).skip(min) {
             if slot.is_none() {
                 *slot = Some(desc);
-                return index as i32;
+                return Ok(index as i32);
             }
         }
+        if self.entries.len() >= self.limite {
+            return Err(desc);
+        }
         self.entries.push(Some(desc));
-        (self.entries.len() - 1) as i32
+        Ok((self.entries.len() - 1) as i32)
     }
 
     /// Installe un descripteur au premier emplacement libre.
-    pub fn insert(&mut self, desc: FileDesc) -> i32 {
+    pub fn insert(&mut self, desc: FileDesc) -> Result<i32, FileDesc> {
         self.insert_at_least(desc, 0)
     }
 
@@ -855,6 +882,12 @@ impl FdTable {
     /// Nombre de descripteurs ouverts.
     pub fn open_count(&self) -> usize {
         self.entries.iter().filter(|slot| slot.is_some()).count()
+    }
+
+    /// Retire un descripteur, a fermer par [`ferme_hors_verrou`].
+    #[must_use = "le descripteur retire se ferme hors du verrou de la table (ferme_hors_verrou)"]
+    pub fn retire(&mut self, fd: i32) -> Option<FileDesc> {
+        self.entries.get_mut(usize::try_from(fd).ok()?)?.take()
     }
 
     /// Retire TOUS les descripteurs, pour qu'ils soient fermes par

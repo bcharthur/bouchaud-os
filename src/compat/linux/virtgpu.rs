@@ -116,7 +116,8 @@ fn rend_fence(arg: u64, buf: &mut [u8]) -> i64 {
     let process = super::processus_courant();
     let mut descripteur = FileDesc::new(FdKind::GpuFence(crate::kernel::timer::monotonic_ns()));
     descripteur.cloexec = true;
-    let fd = process.files.lock().insert(descripteur);
+    let fd = process.files.installe(descripteur);
+    if fd < 0 { return fd as i64; }
     buf[28..32].copy_from_slice(&fd.to_le_bytes());
     if user_write(arg, buf) { return 0; }
     process.files.lock().close(fd);

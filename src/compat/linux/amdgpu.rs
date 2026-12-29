@@ -174,7 +174,7 @@ fn synchro_en_fd(c: &Client, a: u64) -> Issue {
     // entre processus : pas servi, et non annonce (`capacite`).
     if m32(&b, 4) != 1 { return Err(-errno::EINVAL); }
     let travail = c.lit_synchro(m32(&b, 0)).map_err(refus)?.ok_or(-errno::EINVAL)?;
-    let fd = descripteur(travail);
+    let fd = descripteur(travail)?;
     pose32(&mut b, 8, fd as u32);
     rends(a, &b).inspect_err(|_| referme(fd))
 }
@@ -184,10 +184,13 @@ fn fd_en_synchro(c: &Client, a: u64) -> Issue {
     let travail = travail_du_fd(m32(&b, 8) as i32)?;
     c.pose_synchro(m32(&b, 0), Some(travail)).map(|_| 0).map_err(refus)
 }
-fn descripteur(travail: Travail) -> i32 {
+fn descripteur(travail: Travail) -> Result<i32, i64> {
     let mut d = FileDesc::new(FdKind::GpuTravail(travail));
     d.cloexec = true;
-    super::processus_courant().files.lock().insert(d)
+    match super::processus_courant().files.installe(d) {
+        fd @ 0.. => Ok(fd),
+        refus => Err(refus as i64),
+    }
 }
 fn referme(fd: i32) { super::processus_courant().files.lock().close(fd); }
 fn travail_du_fd(fd: i32) -> Result<Travail, i64> {
@@ -204,7 +207,7 @@ pub(super) fn ioctl_travail(travail: Travail, requete: u32, a: u64) -> i64 {
         let mut b = lis(a, 48)?;
         if m64(&b, 40) != 0 { return Err(-errno::EINVAL); }
         // Un seul anneau, dans l'ordre : le plus recent finit le dernier.
-        let fd = descripteur(travail.dernier_de(travail_du_fd(m32(&b, 32) as i32)?));
+        let fd = descripteur(travail.dernier_de(travail_du_fd(m32(&b, 32) as i32)?))?;
         pose32(&mut b, 36, fd as u32);
         rends(a, &b).inspect_err(|_| referme(fd))
     };

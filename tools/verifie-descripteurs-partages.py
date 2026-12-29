@@ -57,14 +57,15 @@ def main() -> int:
         erreurs,
     )
 
-    for site, code, debut, fin, verrou in (
-        ("memfd", memoire, "pub fn sys_memfd_create(", "fn errno_creation(", ".files.lock()"),
-        ("client", client, "let mut prepare = move |processus:", "alloc::vec![", ".files.lock()"),
-        ("surface", surface, "pub fn descripteur(", "fn page(", ".lock()"),
+    # `FileTable::installe` prend FdTable : le descripteur lui arrive construit.
+    for site, code, debut, fin, verrous in (
+        ("memfd", memoire, "pub fn sys_memfd_create(", "fn errno_creation(", (".files.lock()", ".files.installe(")),
+        ("client", client, "let mut prepare = move |processus:", "alloc::vec![", (".files.lock()", ".files.installe(")),
+        ("surface", surface, "pub fn descripteur(", "fn page(", (".lock()", ".files.installe(")),
     ):
         section = code.partition(debut)[2].partition(fin)[0]
         constructeur = section.find("FileDesc::fichier_partage_inscriptible(")
-        prise = section.find(verrou)
+        prise = min((p for p in map(section.find, verrous) if p >= 0), default=-1)
         exige(
             0 <= constructeur < prise,
             f"{site} : la prise de reference partagee peut attendre sous FdTable",

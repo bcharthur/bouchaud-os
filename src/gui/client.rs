@@ -294,7 +294,7 @@ impl Client {
             processus.metadata.lock().ecran = Some(ecran);
             let surface = FileDesc::fichier_partage_inscriptible(surface_node);
             let gui = FileDesc::new(FdKind::SocketPair(canal_client.clone(), canal_wm.clone()));
-            let (fd_surface, fd_gui) = {
+            {
                 let mut files = processus.files.lock();
                 // Le binaire Ladybird de référence imprime les URL complètes.
                 // Éviter la fuite des paramètres de connexion sur COM1.
@@ -305,8 +305,9 @@ impl Client {
                         }
                     }
                 }
-                (files.insert(surface), files.insert(gui))
-            };
+            }
+            let fd_surface = processus.files.installe(surface);
+            let fd_gui = processus.files.installe(gui);
             alloc::vec![
                 alloc::format!("BO_SURFACE_FD={}", fd_surface),
                 alloc::format!("BO_SURFACE_WIDTH={}", largeur_px),

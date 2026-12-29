@@ -124,6 +124,10 @@ pub struct Node {
 }
 
 impl Node {
+    pub fn est_supprime(&self) -> bool {
+        self.used && self.supprime
+    }
+
     pub const fn empty() -> Self {
         Self {
             used: false,
