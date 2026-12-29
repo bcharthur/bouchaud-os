@@ -16,12 +16,12 @@
 #include "atelier.h"
 
 /* L'apparence du bureau, relue a chaque dessin (`at_debut`). */
-struct at_palette { uint32_t encre, douce, tenue, contenu, lateral, champ, carte, voile, accent, danger, succes, alerte, violet, cyan; };
+struct at_palette { uint32_t encre, douce, tenue, contenu, lateral, champ, carte, voile, accent, danger, succes, alerte, violet, cyan, corail, surligne; };
 static const struct at_palette at__palettes[2] = {
     { 0xf5f5f7, 0xb4b4ba, 0x7c7c82, 0x1e1e1f, 0x28282a, 0x39393c, 0x2a2a2c, 0xffffff,
-      0x0a84ff, 0xf2555a, 0x30d158, 0xffb340, 0xbf5af2, 0x64d2ff },
+      0x0a84ff, 0xf2555a, 0x30d158, 0xffb340, 0xbf5af2, 0x64d2ff, 0xf08a5d, 0x264f78 },
     { 0x1d1d1f, 0x55555a, 0x8e8e93, 0xffffff, 0xf2f2f5, 0xffffff, 0xf7f7f9, 0x000000,
-      0x007aff, 0xe5484d, 0x248a3d, 0xb25000, 0x8944ab, 0x0071a4 },
+      0x007aff, 0xe5484d, 0x248a3d, 0xb25000, 0x8944ab, 0x0071a4, 0xc2491d, 0xadd6ff },
 };
 static int at__claire;
 #define AT_(c)         (at__palettes[at__claire].c)
@@ -40,6 +40,11 @@ static int at__claire;
 #define AT_ALERTE      AT_(alerte)
 #define AT_VIOLET      AT_(violet)
 #define AT_CYAN        AT_(cyan)
+#define AT_CORAIL      AT_(corail)
+/* Fond d'un texte selectionne. */
+#define AT_SURLIGNE    AT_(surligne)
+/* Texte et pictogrammes poses sur AT_ACCENT ou AT_DANGER. */
+#define AT_SUR_ACCENT  0xffffff
 
 #define AT_RAYON       7
 #define AT_RAYON_CARTE 11
@@ -137,6 +142,11 @@ static inline void at_carte(const struct at_toile *t, int x, int y, int l, int h
     at_contour(t, x, y, l, h, AT_RAYON_CARTE, AT_VOILE, 20);
 }
 
+/* Assombrit toute la fenetre derriere une question : le reste n'est plus
+ * cliquable. */
+static inline void at_estompe(const struct at_toile *t)
+{ at_pave(t, 0, 0, t->l, t->h, 0, 0x000000, 115); }
+
 /* Ligne choisie d'une liste. */
 static inline void at_choisie(const struct at_toile *t, int x, int y, int l, int h)
 { at_pave(t, x, y, l, h, 6, AT_ACCENT, at__claire ? 70 : 200); }
@@ -204,9 +214,9 @@ static inline void at_bouton(const struct at_toile *t, const struct atelier_poli
                              const char *texte, enum at_style style)
 {
     int dessus = at_zone(x, y, l, h) && style != AT_INACTIF;
-    uint32_t encre = style == AT_NORMAL ? AT_ENCRE : style == AT_INACTIF ? AT_TENUE : 0xffffff;
+    uint32_t encre = style == AT_NORMAL ? AT_ENCRE : style == AT_INACTIF ? AT_TENUE : AT_SUR_ACCENT;
     if (style == AT_PRINCIPAL) at_pave(t, x, y, l, h, AT_RAYON, AT_ACCENT, 255);
-    else if (style == AT_DESTRUCTIF) { at_pave(t, x, y, l, h, AT_RAYON, AT_DANGER, dessus ? 255 : 46); encre = dessus ? 0xffffff : AT_DANGER; }
+    else if (style == AT_DESTRUCTIF) { at_pave(t, x, y, l, h, AT_RAYON, AT_DANGER, dessus ? 255 : 46); encre = dessus ? AT_SUR_ACCENT : AT_DANGER; }
     else at_pave(t, x, y, l, h, AT_RAYON, AT_VOILE, style == AT_INACTIF ? 12 : 30);
     if (dessus && style != AT_DESTRUCTIF) at_pave(t, x, y, l, h, AT_RAYON, AT_VOILE, 28);
     if (style != AT_INACTIF) at_contour(t, x, y, l, h, AT_RAYON, AT_VOILE, 24);
