@@ -969,14 +969,54 @@ fn volume_bb_depart(premier: u64, places: u64) -> u64 {
     VOLUME_BB_DEPART_POUR.store(premier, Ordering::Release);
     VOLUME_BB_DEPART.store(depart, Ordering::Release);
     crate::serial_println!("BOUCHAUD_BLACKBOX_DEPART place={} places={} lectures={}", depart, places, lectures);
+    garde_la_fin_fatale(premier, places, depart, &mut tampon);
     depart
+}
+
+/// BOUCHAUD_BLACKBOX_COFFRE_V1 : la fin du demarrage precedent, s'il a panique,
+/// part au coffre avant que l'anneau ne la recouvre.
+fn garde_la_fin_fatale(premier: u64, anneau: u64, depart: u64, tampon: &mut [u8]) {
+    use crate::kernel::blackbox_depart as d;
+    let n = d::fin_a_garder(anneau, depart, |place| {
+        blackbox_lis_place(place, tampon).ok()?;
+        (&tampon[..8] == BLACKBOX_RECORD_MAGIC).then(|| {
+            (u64::from_le_bytes(tampon[16..24].try_into().unwrap_or([0; 8])), tampon[10..12] == [9, 0])
+        })
+    });
+    let mut gardes = 0;
+    for k in 0..n {
+        if blackbox_lis_place((depart + anneau - n + k) % anneau, tampon).is_ok()
+            && blackbox_ecris(premier, anneau + k, 1, tampon) {
+            gardes += 1;
+        }
+    }
+    if n != 0 {
+        crate::serial_println!("BOUCHAUD_BLACKBOX_COFFRE panique_precedente=1 gardes={}/{}", gardes, n);
+    }
+}
+
+/// Ecrit `lot` enregistrements a partir de `place`, sur le support retenu.
+fn blackbox_ecris(premier: u64, place: u64, lot: usize, tampon: &[u8]) -> bool {
+    let n = lot * BLACKBOX_RECORD_BYTES / 512;
+    let lba = premier.saturating_add(place.saturating_mul((BLACKBOX_RECORD_BYTES / 512) as u64));
+    let donnees = &tampon[..lot * BLACKBOX_RECORD_BYTES];
+    if volume_bb_support().0 {
+        return crate::drivers::bloc::ecrit(crate::drivers::nvme::VOLUME_INTERNE, lba, n, donnees).blocs() == n;
+    }
+    let ecrit = unsafe {
+        avec_le_volume_bb(|c, d, i| {
+            let mut vide: [u8; 0] = [];
+            stockage_transfere(c, d, i, true, lba, n, &mut vide, Some(donnees)) == n
+        })
+    };
+    ecrit == Some(true)
 }
 
 /// Le vidage d'un lot par le volume : meme decoupage que le mode dedie.
 fn blackbox_vidange_volume(maximum: usize, fournit: &mut impl FnMut(&mut [u8]) -> Option<u64>) -> usize {
     let record_blocks = (BLACKBOX_RECORD_BYTES / 512) as u64;
-    let (interne, premier, blocs) = volume_bb_support();
-    let places = blocs / record_blocks;
+    let (_, premier, blocs) = volume_bb_support();
+    let places = crate::kernel::blackbox_depart::places_anneau(blocs / record_blocks);
     if places == 0 {
         return 0;
     }
@@ -984,20 +1024,7 @@ fn blackbox_vidange_volume(maximum: usize, fournit: &mut impl FnMut(&mut [u8]) -
     #[allow(static_mut_refs)]
     let tampon = unsafe { &mut VOLUME_BB_TAMPON };
     let ecris = |lot: usize, place: u64, tampon: &[u8]| -> bool {
-        let n = lot * BLACKBOX_RECORD_BYTES / 512;
-        let lba = premier.saturating_add(place.saturating_mul(record_blocks));
-        let donnees = &tampon[..lot * BLACKBOX_RECORD_BYTES];
-        let ok = if interne {
-            crate::drivers::bloc::ecrit(crate::drivers::nvme::VOLUME_INTERNE, lba, n, donnees).blocs() == n
-        } else {
-            let ecrit = unsafe {
-                avec_le_volume_bb(|c, d, i| {
-                    let mut vide: [u8; 0] = [];
-                    stockage_transfere(c, d, i, true, lba, n, &mut vide, Some(donnees)) == n
-                })
-            };
-            ecrit == Some(true)
-        };
+        let ok = blackbox_ecris(premier, place, lot, tampon);
         if ok {
             BLACKBOX_WRITES.fetch_add(lot as u64, Ordering::Relaxed);
         } else {

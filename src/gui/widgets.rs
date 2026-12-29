@@ -1483,11 +1483,13 @@ pub(crate) fn pixels_client_copies_par_le_processeur() -> u64 {
 
 // Un SEUL site de lecture de la face (P10+.3c).
 pub(crate) fn copie_face_client(
-    client: &crate::gui::client::Client, y: usize, zy: usize,
+    client: &crate::gui::client::Client, y: usize, zy: i32,
     colonne: usize, destination: &mut [u32],
 ) {
+    // `zy` est negatif quand le haut de la fenetre sort de l'ecran.
+    let Ok(ligne) = usize::try_from(y as i32 - zy) else { return };
     let pris = destination.len();
-    client.surface.copie_ligne_de(client.face(), y - zy, colonne, pris, destination);
+    client.surface.copie_ligne_de(client.face(), ligne, colonne, pris, destination);
     client.note_lecture(destination);
 }
 
@@ -1507,9 +1509,8 @@ pub(crate) fn compose_client(w: &Win, client: &crate::gui::client::Client) {
     // doivent decrire le MEME rectangle, sinon l'un peint un fond que l'autre
     // recouvre, ou pire, laisse a decouvert ce que personne ne peint.
     let (peinte_l, peinte_h) = client.composable();
-    let hauteur = (zone.hauteur as usize).min(peinte_h);
-    let largeur = (zone.largeur as usize).min(peinte_l);
-    let (zx, zy) = (zone.x.max(0) as usize, zone.y.max(0) as usize);
+    let hauteur = (zone.hauteur as usize).min(peinte_h) as i32;
+    let largeur = (zone.largeur as usize).min(peinte_l) as i32;
 
     // BOUCHAUD_GUI_CLIP_V1
     //
@@ -1521,10 +1522,10 @@ pub(crate) fn compose_client(w: &Win, client: &crate::gui::client::Client) {
     // pour une fenetre de navigateur -- davantage que le fond d'ecran. Et cela
     // meme quand la seule chose qui avait bouge etait le curseur.
     let (cx0, cy0, cx1, cy1) = fb::clip_rect();
-    let x_debut = zx.max(cx0);
-    let x_fin = (zx + largeur).min(cx1);
-    let y_debut = zy.max(cy0);
-    let y_fin = (zy + hauteur).min(cy1);
+    let x_debut = zone.x.max(cx0 as i32);
+    let x_fin = (zone.x + largeur).min(cx1 as i32);
+    let y_debut = zone.y.max(cy0 as i32);
+    let y_fin = (zone.y + hauteur).min(cy1 as i32);
     if x_fin <= x_debut || y_fin <= y_debut {
         return;
     }
@@ -1532,7 +1533,7 @@ pub(crate) fn compose_client(w: &Win, client: &crate::gui::client::Client) {
     // trame ne sont PAS recopies par le processeur. Il ne reste que ce qui
     // est sous un calque superieur (ombre, dock, curseur...), au pixel.
     use crate::drivers::composition_gpu::{soustrait, R, MORCEAUX_MAX};
-    let decoupe = R::neuf(x_debut as i32, y_debut as i32, (x_fin - x_debut) as i32, (y_fin - y_debut) as i32);
+    let decoupe = R::neuf(x_debut, y_debut, x_fin - x_debut, y_fin - y_debut);
     let mut morceaux = [R::default(); MORCEAUX_MAX * 2];
     let n = match crate::gui::composition::morceaux_gpu(w.id.get()) {
         Some((gpu, ng)) => match soustrait(decoupe, &gpu[..ng], &mut morceaux) {
@@ -1546,14 +1547,14 @@ pub(crate) fn compose_client(w: &Win, client: &crate::gui::client::Client) {
         let (mx0, my0) = (m.x as usize, m.y as usize);
         let (largeur_m, hauteur_m) = (m.l as usize, m.h as usize);
         // Colonne de depart DANS la surface : la decoupe peut couper a gauche.
-        let colonne = mx0 - zx;
+        let colonne = (m.x - zone.x) as usize;
         for y in my0..my0 + hauteur_m {
             let destination = fb::ligne_mut(mx0, y, largeur_m);
             if destination.is_empty() {
                 continue;
             }
             // La FACE uniquement.
-            copie_face_client(client, y, zy, colonne, destination);
+            copie_face_client(client, y, zone.y, colonne, destination);
         }
         copies += (largeur_m * hauteur_m) as u64;
     }

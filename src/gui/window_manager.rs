@@ -1515,10 +1515,14 @@ fn boucle() {
                                     drag = Some(Drag::Move(ox, oy));
                                 }
                             }
-                            w.x = mx - ox; w.y = my - oy;
+                            if w.placement == crate::gui::windowing::WindowPlacement::Normal {
+                                w.x = mx - ox; w.y = my - oy;
+                                clamp_win(w);
+                            }
                         }
                         Drag::Resize(edge) => {
                             use crate::gui::windowing::ResizeEdge::*;
+                            w.placement = crate::gui::windowing::WindowPlacement::Normal;
                             if matches!(edge, Left | NorthWest | SouthWest) {
                                 let right = w.x + w.w; w.x = mx.min(right - MIN_W); w.w = right - w.x;
                             }
@@ -1529,9 +1533,9 @@ fn boucle() {
                             if matches!(edge, Bottom | SouthWest | SouthEast) { w.h = (my - w.y).max(MIN_H); }
                             if w.x + w.w > fb::width() as i32 { w.w = fb::width() as i32 - w.x; }
                             if w.y + w.h > fb::height() as i32 - DOCK_H as i32 { w.h = fb::height() as i32 - DOCK_H as i32 - w.y; }
+                            clamp_win(w);
                         }
                     }
-                    clamp_win(w);
                 }
                 let apres = wins.last().map(cadre_fenetre).unwrap_or_default();
                 for (rect, cible) in transition::fenetre_bougee(avant, apres).iter() {

@@ -184,7 +184,7 @@ class Banc(BancUtilisable):
         time.sleep(3)
         self.capture("5-apres-la-mort")
         depuis = self.taille()
-        self.clique(487, 671)  # l'icone Fichiers du Dock
+        self.clique(910, 684)  # l'icone Fichiers de l'ilot des applications
         if not self.ouverte(depuis, 30, "le bureau est vivant et rouvre Fichiers"):
             return
         self.clique_zone(88, 373)

@@ -651,10 +651,10 @@ pub(crate) fn toggle_max(w: &mut Win) {
 }
 
 pub(crate) fn clamp_win(w: &mut Win) {
-    if w.x < 0 { w.x = 0; }
-    if w.y < BAR_H as i32 { w.y = BAR_H as i32; }
-    if w.x + w.w > width() as i32 { w.x = width() as i32 - w.w; }
-    if w.y + w.h > height() as i32 - DOCK_H as i32 { w.y = height() as i32 - DOCK_H as i32 - w.h; }
+    // Trop grande, elle est ramenee a la place libre : la remonter poussait sa
+    // barre de titre hors de l'ecran.
+    let r = crate::gui::windowing::WorkArea(zone_de_travail()).constrain(w.rect(), MIN_W as u32, MIN_H as u32);
+    if r != w.rect() { w.set_rect(r); }
 }
 
 /// Le scenario automatise M8 demande au bureau d'ouvrir directement le

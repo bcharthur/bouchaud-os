@@ -4,9 +4,10 @@
 #
 #   tools/ci/run_interpretes_bornes.sh BOOTIMAGE
 #
-# `rustc`, `wasm` et `python` s'executent dans le noyau. Un demarrage, une suite
-# de petits programmes hostiles : chacun doit rendre une erreur ou finir, et le
-# suivant doit tourner. Avant le correctif, sept d'entre eux arretaient la
+# `rustc` s'execute dans le noyau. Un demarrage, une suite de petits programmes
+# hostiles : chacun doit rendre une erreur ou finir, et le suivant doit tourner.
+# Python et WebAssembly l'ont quitte : le noyau ne doit plus les interpreter
+# (`run_python_disque.sh` eprouve CPython en anneau 3). Avant le correctif, sept d'entre eux arretaient la
 # machine (double faute, allocation refusee, division).
 #
 # BO_ACCEL=kvm : KVM au lieu de TCG.
@@ -93,8 +94,7 @@ exige "aucune panique noyau" absent 'KERNEL PANIC|panicked at|DOUBLE FAULT'
 exige "les treize essais finissent" test "$(grep -acE '^ESSAI_FINI ' "$PROPRE")" = 13
 exige "la suite va au bout" vu '^ESSAIS_TERMINES'
 exige "un programme Rust ordinaire tourne encore" vu '^RUST_VIVANT 42'
-# RustPython ne leve pas MemoryError : il s'arrete, et `python` le dit.
-exige "Python n'obtient pas un gigaoctet" absent '^PYTHON_TROP'
-exige "et le programme rend une erreur" vu '^python: execution :'
-exige "Python tourne encore ensuite" vu '^PYTHON_VIVANT 30'
+exige "le noyau n'interprete plus WebAssembly" test "$(grep -acE '^wasm: commande inconnue' "$PROPRE")" = 3
+exige "le noyau n'interprete plus Python" test "$(grep -acE '^python: commande inconnue' "$PROPRE")" = 2
+exige "aucun programme Python n'a tourne" absent '^PYTHON_'
 [ "$echecs" = 0 ] && echo INTERPRETES_BORNES_OK || { echo "INTERPRETES_BORNES_ECHEC n=$echecs"; exit 1; }
