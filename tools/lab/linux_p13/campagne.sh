@@ -6,6 +6,8 @@ cd /depot; P=/preuves; mkdir -p $P
 BOOT=$PWD/target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin
 etape() { local n=$1; shift; date -u +%FT%TZ > $P/$n.debut; "$@" > $P/$n.log 2>&1; echo "$n code=$?" | tee -a $P/resultats.txt; envoie; }
 envoie() { tar -czf /tmp/p.tgz -C / preuves; curl -sf -m 120 -H "X-Sha256: $(sha256sum /tmp/p.tgz | cut -d' ' -f1)" --data-binary @/tmp/p.tgz "http://$HOTE/preuves" > /dev/null || echo ENVOI_RATE; }
+# Une etape bloquee ne doit pas retenir la machine : personne n'est devant.
+( sleep 9000; echo "delai_global code=124" >> $P/resultats.txt; envoie; echo b > /proc/sysrq-trigger ) &
 { uname -a; git rev-parse HEAD; sha256sum "$BOOT"; lscpu; free -m; systemd-detect-virt; } > $P/hote.txt 2>&1
 etape preflight python3 tools/ci/p13_kvm_host_preflight.py --min-cpus 8 --output $P/preflight-kvm8.json
 grep -q '^preflight code=0' $P/resultats.txt || exit 2
