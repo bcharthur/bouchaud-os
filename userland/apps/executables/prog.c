@@ -197,6 +197,16 @@ static void carte_graphique(void)
     setenv("VGL_LOGO", "0", 1);
 }
 
+/* BOUCHAUD_VULKAN_INSTALLE_V1 : la carte AMD, sinon le processeur. L'image
+ * passe par la memoire (le serveur X n'a pas de carte) et se copie avec le
+ * moteur 3D : le noyau n'offre pas le moteur de copie aux programmes. */
+static void vulkan(void)
+{
+    setenv("VK_DRIVER_FILES", "/usr/share/vulkan/icd.d/radeon_icd.json:/usr/share/vulkan/icd.d/lvp_icd.json", 1);
+    setenv("MESA_VK_WSI_DEBUG", "sw", 1);
+    setenv("RADV_DEBUG", "nodma", 1);
+}
+
 static int lance(const char *nom, char **argv)
 {
     struct format f;
@@ -231,6 +241,7 @@ static int lance(const char *nom, char **argv)
         }
         argv[0] = p;
         carte_graphique();
+        vulkan();
         execv(p, argv);
     }
     fprintf(stderr, "PROG_LANCE nom=%s errno=%d\n", nom, errno);

@@ -158,8 +158,8 @@ Ladybird enregistre dans `/persist/Downloads`, ou dans `/tmp` quand son profil e
 | AppImage | copiée puis dépliée, sans FUSE | idem |
 | Programme Windows | copié, lancé par Wine | Wine, que Logiciels installe seul (130 Mo la première fois) ; sans .NET |
 
-**OpenGL.** Avant d'ouvrir un programme Linux, Logiciels prépare Mesa, qui dessine avec le processeur (OpenGL 4.5, aucune accélération par le GPU). Les paquets viennent de Debian et d'Alpine ; chacun est vérifié par l'empreinte de `userland/apps/bopkg/opengl.liste` ou par sa signature. Ils sont gardés dans `/home/atelier/.opengl`. Sans réseau la première fois, le programme s'ouvre quand même, sans OpenGL.
+**OpenGL et Vulkan.** Avant d'ouvrir un programme Linux, Logiciels prépare Mesa. Avec la permission Carte graphique et une carte AMD prise en charge, c'est la carte qui dessine ([PILOTE_AMD_3D.md](PILOTE_AMD_3D.md)) ; sinon, le processeur (OpenGL 4.5). Les paquets viennent de Debian et d'Alpine ; chacun est vérifié par l'empreinte de `userland/apps/bopkg/opengl.liste` ou par sa signature. Ils sont gardés dans `/home/atelier/.opengl`. Sans réseau la première fois, le programme s'ouvre quand même, sans OpenGL.
 
 Tant qu'il reste dans Téléchargements, un programme garde le profil « non fiable » du noyau. L'installer lui donne le profil « installée » : réseau, autres programmes et JIT, mais ni périphérique ni droit système, même lancé par root. Ses réglages vont dans `/home/atelier/Applications/.maison`, conservés après désinstallation.
 
-Limites : pas de vérification d'éditeur ni de signature pour ces programmes ; pas de rendu OpenGL matériel ; un programme en mode texte s'ouvre sans terminal.
+Limites : pas de vérification d'éditeur ni de signature pour ces programmes ; un programme en mode texte s'ouvre sans terminal.
