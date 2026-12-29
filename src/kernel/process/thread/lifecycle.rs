@@ -24,6 +24,8 @@ fn sortie_du_fil(code: i32, par_signal: bool) -> ! {
     // BOUCHAUD_RELEVES_GLOBAUX_ESPACES_V1 : les releves `scope=global` (au
     // plus un par seconde), decides une fois pour toute cette sortie.
     let releve_global = releve_global_du();
+    // Avant l'etat Zombie : lire la liste peut attendre une page.
+    crate::kernel::abi::robuste::libere_verrous_robustes();
     {
         let task = current();
         marque_zombie(task);

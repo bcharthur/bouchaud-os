@@ -29,6 +29,7 @@ pub mod nr;
 pub mod proc;
 pub mod profil;
 pub mod pty;
+pub mod robuste;
 pub mod shm;
 pub mod verrous;
 mod virtgpu;
@@ -751,10 +752,8 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
             task::current_exclusif().clear_child_tid = args[0];
             task::current().tid as i64
         }
-        // `set_robust_list` peut legitimement etre accepte sans effet : la glibc
-        // s'en sert pour nettoyer les verrous d'un fil mort, ce qui degrade
-        // proprement quand personne ne le fait.
-        SET_ROBUST_LIST | GET_ROBUST_LIST => 0,
+        SET_ROBUST_LIST => robuste::sys_set_robust_list(args[0], args[1]),
+        GET_ROBUST_LIST => robuste::sys_get_robust_list(args[0] as i32, args[1], args[2]),
         // `rseq`, lui, doit etre **refuse**.
         //
         // Repondre « reussi » a ce qu'on n'implemente pas est pire que de
@@ -1341,8 +1340,12 @@ fn sys_futex(args: [u64; 6]) -> i64 {
     const FUTEX_REQUEUE: u32 = 3;
     const FUTEX_CMP_REQUEUE: u32 = 4;
     const FUTEX_WAKE_OP: u32 = 5;
+    const FUTEX_LOCK_PI: u32 = 6;
+    const FUTEX_UNLOCK_PI: u32 = 7;
+    const FUTEX_TRYLOCK_PI: u32 = 8;
     const FUTEX_WAIT_BITSET: u32 = 9;
     const FUTEX_WAKE_BITSET: u32 = 10;
+    const FUTEX_LOCK_PI2: u32 = 13;
     const FUTEX_PRIVATE_FLAG: u32 = 128;
     const FUTEX_CLOCK_REALTIME: u32 = 256;
 
@@ -1382,6 +1385,18 @@ fn sys_futex(args: [u64; 6]) -> i64 {
                 -errno::ETIMEDOUT
             }
         }
+        // `LOCK_PI` date toujours sur l'heure du jour, `LOCK_PI2` selon le drapeau.
+        FUTEX_LOCK_PI | FUTEX_LOCK_PI2 => {
+            let murale = operation == FUTEX_LOCK_PI || raw_operation & FUTEX_CLOCK_REALTIME != 0;
+            let echeance = timespec_ms(args[3]).map(|ms| if murale {
+                crate::kernel::timer::monotonic_ms().saturating_add(ms.saturating_sub(realtime_ms()))
+            } else {
+                ms
+            });
+            robuste::prend_pi(uaddr, echeance, false)
+        }
+        FUTEX_TRYLOCK_PI => robuste::prend_pi(uaddr, None, true),
+        FUTEX_UNLOCK_PI => robuste::rend_pi(uaddr),
         FUTEX_WAKE | FUTEX_WAKE_BITSET => task::futex_wake(uaddr, expected) as i64,
         FUTEX_REQUEUE | FUTEX_CMP_REQUEUE => {
             // BOUCHAUD_FUTEX_REQUEUE_REVEILLE_V1

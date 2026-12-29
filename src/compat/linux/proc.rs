@@ -599,6 +599,7 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
         fil.signaux_fil.store(0, core::sync::atomic::Ordering::SeqCst);
         fil.pile_signaux = signal::PileSignaux::AUCUNE;
     }
+    super::robuste::libere_verrous_robustes();
     {
         // Nouvelle image, un seul fil : le groupe est rendu.
         let mut lifecycle = process.lifecycle.lock();

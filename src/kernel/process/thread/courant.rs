@@ -601,6 +601,11 @@ pub fn process_of_tid(tid: u32) -> Option<Arc<Process>> {
         .map(|t| t.process.clone())
 }
 
+/// Un fil de ce numero peut-il encore s'executer ?
+pub fn fil_vivant(tid: u32) -> bool {
+    tasks().iter().any(|t| t.tid == tid && t.state != TaskState::Zombie)
+}
+
 /// Alloue un identifiant de tache.
 pub fn alloc_tid() -> u32 {
     NEXT_TID.fetch_add(1, Ordering::Relaxed)
