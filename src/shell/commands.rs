@@ -1882,6 +1882,7 @@ pub fn python_run(line: &str, argc: usize, argv: &[&str; 12], cwd: usize) -> i32
     for i in 2..argc {
         extra.push(argv[i]);
     }
+    drop(fs); // le script ouvre des fichiers : ce verrou serait repris
     crate::lang::python::run_file(&abs, &extra, cwd, &cwd_path)
 }
 

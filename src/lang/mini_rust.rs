@@ -4,6 +4,11 @@
 //! println!/print!/format!/assert!, opérateurs arithmétiques et logiques,
 //! méthodes de base sur str et i64, appels de fonctions utilisateur.
 //! Usage : tester des snippets Rust directement dans l'OS sans compilateur.
+//!
+//! BOUCHAUD_INTERPRETE_BORNE_V1 : il s'execute dans le noyau, sur la pile de
+//! 64 Kio de son appelant et dans le tas commun. Aucun programme ne doit donc
+//! pouvoir arreter la machine : tout est borne ici (source, pas, pile, texte,
+//! sortie) et rend une erreur lisible. `tools/lang/test_mini_rust.rs` le prouve.
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -11,10 +16,32 @@ use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::boxed::Box;
 
+/// Au-dela, ce n'est plus un essai mais un fichier qu'on a pris pour un autre.
+const SOURCE_MAX: usize = 256 * 1024;
+/// Part de la pile de 64 Kio qu'un programme peut prendre, analyse ou execution.
+const PILE_MAX: usize = 32 * 1024;
+/// Operateurs et appels enchaines par instruction : `a+a+a...` fait un arbre
+/// profond sans que l'analyse ne descende, et il faut encore le liberer.
+const CHAINE_MAX: usize = 64;
+/// Texte que tout un programme peut copier, et ce qu'il peut afficher.
+const TEXTE_MAX: usize = 16 * 1024 * 1024;
+const SORTIE_MAX: usize = 64 * 1024;
+
+const TROP_IMBRIQUE: &str = "programme trop imbriqué";
+const TROP_DE_TEXTE: &str = "trop de texte en mémoire";
+
+#[inline(never)]
+fn sommet_de_pile() -> usize {
+    let repere = 0u8;
+    core::hint::black_box(&repere) as *const u8 as usize
+}
+
+fn pile_epuisee(base: usize) -> bool { base.saturating_sub(sommet_de_pile()) > PILE_MAX }
+
 fn isqrt(n: i64) -> i64 {
     if n <= 0 { return 0; }
     let mut x = n;
-    let mut y = (x + 1) / 2;
+    let mut y = (x - 1) / 2 + 1;
     while y < x { x = y; y = (x + n / x) / 2; }
     x
 }
@@ -108,20 +135,20 @@ fn lex(src: &str) -> Vec<T> {
         }
         // Chaîne littérale
         if b[i] == b'"' {
-            i += 1; let mut s = String::new();
+            i += 1; let mut s: Vec<u8> = Vec::new();
             while i < b.len() && b[i] != b'"' {
                 if b[i] == b'\\' && i+1 < b.len() {
                     i += 1;
                     match b[i] {
-                        b'n' => s.push('\n'), b't' => s.push('\t'), b'r' => s.push('\r'),
-                        b'"' => s.push('"'),  b'\\' => s.push('\\'), b'0' => s.push('\0'),
-                        c    => { s.push('\\'); s.push(c as char); }
+                        b'n' => s.push(b'\n'), b't' => s.push(b'\t'), b'r' => s.push(b'\r'),
+                        b'"' => s.push(b'"'),  b'\\' => s.push(b'\\'), b'0' => s.push(b'\0'),
+                        c    => { s.push(b'\\'); s.push(c); }
                     }
-                } else { s.push(b[i] as char); }
+                } else { s.push(b[i]); }
                 i += 1;
             }
             if i < b.len() { i += 1; }
-            out.push(T::Str(s)); continue;
+            out.push(T::Str(String::from_utf8_lossy(&s).into_owned())); continue;
         }
         // Caractère littéral → entier
         if b[i] == b'\'' && i+2 < b.len() && b[i+2] == b'\'' {
@@ -202,9 +229,20 @@ struct FnDef { params: Vec<String>, body: Vec<S> }
 
 // ─── Parser ───────────────────────────────────────────────────────────────────
 
-struct Pr { t: Vec<T>, i: usize }
+struct Pr { t: Vec<T>, i: usize, base: usize, chaine: usize, trop: bool }
 
 impl Pr {
+    fn neuf(src: &str, base: usize) -> Pr { Pr { t: lex(src), i: 0, base, chaine: 0, trop: false } }
+
+    /// Trop profond : l'analyse saute a la fin et le programme est refuse.
+    fn borne(&mut self) -> bool {
+        if pile_epuisee(self.base) || self.chaine > CHAINE_MAX { self.trop = true; }
+        if self.trop { self.i = self.t.len(); }
+        self.trop
+    }
+    /// Un noeud de plus au-dessus de `l`.
+    fn enchaine(&mut self) -> bool { self.chaine += 1; !self.borne() }
+
     fn pk(&self) -> &T { self.t.get(self.i).unwrap_or(&T::Eof) }
     fn adv(&mut self) -> T { let r = self.t.get(self.i).cloned().unwrap_or(T::Eof); if self.i < self.t.len() { self.i += 1; } r }
     fn eat(&mut self, tok: &T) -> bool { if self.pk() == tok { self.i += 1; true } else { false } }
@@ -222,7 +260,8 @@ impl Pr {
                 match self.pk() {
                     T::P(b'<') => { d += 1; self.i += 1; }
                     T::P(b'>') if d > 0 => { d -= 1; self.i += 1; }
-                    T::P(b',') | T::P(b')') | T::P(b'{') | T::P(b';') | T::Arrow | T::Eof if d == 0 => break,
+                    T::Eof => break,
+                    T::P(b',') | T::P(b')') | T::P(b'{') | T::P(b';') | T::Arrow if d == 0 => break,
                     _ => { self.i += 1; }
                 }
             }
@@ -250,6 +289,8 @@ impl Pr {
             if let T::Id(n) = self.pk().clone() {
                 self.i += 1;
                 if n != "self" { ps.push(n); }
+            } else if !matches!(self.pk(), T::P(b',' | b':')) {
+                self.adv(); // `fn f(5)` : avancer, sinon l'analyse ne finit jamais
             }
             self.skip_type();
             self.ep_bool(b',');
@@ -283,6 +324,8 @@ impl Pr {
     }
 
     fn parse_stmt(&mut self) -> Option<S> {
+        self.chaine = 0;
+        if self.borne() { return None; }
         match self.pk().clone() {
             T::KPub | T::KUse | T::KStruct | T::KImpl | T::KMod => { self.skip_item(); None }
             T::KFn => { self.skip_item(); None }
@@ -349,12 +392,12 @@ impl Pr {
 
     fn or(&mut self) -> E {
         let mut l = self.and();
-        while self.eat(&T::Or) { let r = self.and(); l = E::BinOp(l.into(), "||", r.into()); }
+        while self.eat(&T::Or) && self.enchaine() { let r = self.and(); l = E::BinOp(l.into(), "||", r.into()); }
         l
     }
     fn and(&mut self) -> E {
         let mut l = self.cmp();
-        while self.eat(&T::And) { let r = self.cmp(); l = E::BinOp(l.into(), "&&", r.into()); }
+        while self.eat(&T::And) && self.enchaine() { let r = self.cmp(); l = E::BinOp(l.into(), "&&", r.into()); }
         l
     }
     fn cmp(&mut self) -> E {
@@ -371,7 +414,7 @@ impl Pr {
         let mut l = self.mul();
         loop {
             let op: &'static str = match self.pk() { T::Op(b'+') => "+", T::Op(b'-') => "-", _ => break };
-            self.i += 1; let r = self.mul(); l = E::BinOp(l.into(), op, r.into());
+            self.i += 1; if !self.enchaine() { break; } let r = self.mul(); l = E::BinOp(l.into(), op, r.into());
         }
         l
     }
@@ -379,7 +422,7 @@ impl Pr {
         let mut l = self.range();
         loop {
             let op: &'static str = match self.pk() { T::Op(b'*') => "*", T::Op(b'/') => "/", T::Op(b'%') => "%", _ => break };
-            self.i += 1; let r = self.range(); l = E::BinOp(l.into(), op, r.into());
+            self.i += 1; if !self.enchaine() { break; } let r = self.range(); l = E::BinOp(l.into(), op, r.into());
         }
         l
     }
@@ -389,6 +432,7 @@ impl Pr {
         l
     }
     fn unary(&mut self) -> E {
+        if self.borne() { return E::Int(0); }
         match self.pk() {
             T::Op(b'!') => { self.i += 1; E::UnOp("!", self.unary().into()) }
             T::Op(b'-') => { self.i += 1; E::UnOp("-", self.unary().into()) }
@@ -403,6 +447,7 @@ impl Pr {
             match self.pk() {
                 T::P(b'.') => {
                     self.i += 1;
+                    if !self.enchaine() { break; }
                     // Saute ::
                     if self.pk() == &T::P(b':') && self.t.get(self.i+1) == Some(&T::P(b':')) { self.i += 2; }
                     let m = self.eat_id().unwrap_or_default();
@@ -414,6 +459,7 @@ impl Pr {
                 }
                 T::P(b'[') => {
                     self.i += 1;
+                    if !self.enchaine() { break; }
                     let idx = self.expr();
                     self.ep(b']');
                     e = E::Method(e.into(), "__idx__".into(), alloc::vec![idx]);
@@ -528,6 +574,8 @@ struct Ctx<'a> {
     scopes: Vec<BTreeMap<String, Val>>,
     out:    &'a mut String,
     steps:  u32,
+    base:   usize, // adresse de pile a l'entree
+    texte:  usize, // octets de texte encore permis
 }
 
 const STEP_LIMIT: u32 = 500_000;
@@ -551,6 +599,18 @@ impl<'a> Ctx<'a> {
     fn push(&mut self) { self.scopes.push(BTreeMap::new()); }
     fn pop(&mut self)  { self.scopes.pop(); }
 
+    fn paie(&mut self, octets: usize) -> bool {
+        match self.texte.checked_sub(octets) {
+            Some(reste) => { self.texte = reste; true }
+            None => { self.texte = 0; false }
+        }
+    }
+    fn ecrit(&mut self, s: &str) -> Flow {
+        if self.out.len() + s.len() > SORTIE_MAX { return Flow::Err("sortie trop longue".into()); }
+        self.out.push_str(s);
+        Flow::Ok(Val::Unit)
+    }
+
     fn step(&mut self) -> bool { self.steps += 1; self.steps < STEP_LIMIT }
 
     fn run(&mut self, stmts: &[S]) -> Flow {
@@ -561,7 +621,7 @@ impl<'a> Ctx<'a> {
     }
 
     fn stmt(&mut self, s: &S) -> Flow {
-        if !self.step() { return Flow::Err("timeout (100k steps)".into()); }
+        if !self.step() { return Flow::Err("programme trop long, arrêté".into()); }
         match s {
             S::Let(name, init) => {
                 let v = if let Some(e) = init { match self.eval(e) { Flow::Ok(v) => v, f => return f } }
@@ -578,9 +638,10 @@ impl<'a> Ctx<'a> {
                     },
                     "-=" => Val::Int(cur.as_int().wrapping_sub(v.as_int())),
                     "*=" => Val::Int(cur.as_int().wrapping_mul(v.as_int())),
-                    "/=" => { let d = v.as_int(); if d == 0 { return Flow::Err("division par zéro".into()); } Val::Int(cur.as_int() / d) }
+                    "/=" => { let d = v.as_int(); if d == 0 { return Flow::Err("division par zéro".into()); } Val::Int(cur.as_int().wrapping_div(d)) }
                     _    => v,
                 };
+                if let Val::Str(s) = &nv { if !self.paie(s.len()) { return Flow::Err(TROP_DE_TEXTE.into()); } }
                 self.set(name, nv);
             }
             S::Expr(e) => { match self.eval(e) { Flow::Ok(_) => {} f => return f } }
@@ -600,14 +661,14 @@ impl<'a> Ctx<'a> {
                 match r { Flow::Ok(_) => {} other => return other }
             }
             S::While(cond, body) => loop {
-                if !self.step() { return Flow::Err("timeout".into()); }
+                if !self.step() { return Flow::Err("programme trop long, arrêté".into()); }
                 let cv = match self.eval(cond) { Flow::Ok(v) => v, f => return f };
                 if !cv.truthy() { break; }
                 self.push(); let r = self.run(body); self.pop();
                 match r { Flow::Ok(_) => {} Flow::Brk => break, Flow::Cnt => continue, other => return other }
             },
             S::Loop(body) => loop {
-                if !self.step() { return Flow::Err("timeout".into()); }
+                if !self.step() { return Flow::Err("programme trop long, arrêté".into()); }
                 self.push(); let r = self.run(body); self.pop();
                 match r { Flow::Ok(_) => {} Flow::Brk => break, Flow::Cnt => continue, other => return other }
             },
@@ -620,7 +681,7 @@ impl<'a> Ctx<'a> {
                 };
                 let mut n = lo;
                 while n < hi {
-                    if !self.step() { return Flow::Err("timeout".into()); }
+                    if !self.step() { return Flow::Err("programme trop long, arrêté".into()); }
                     self.push();
                     self.def(var, Val::Int(n));
                     let r = self.run(body);
@@ -634,7 +695,15 @@ impl<'a> Ctx<'a> {
     }
 
     fn eval(&mut self, e: &E) -> Flow {
-        if !self.step() { return Flow::Err("timeout".into()); }
+        if !self.step() { return Flow::Err("programme trop long, arrêté".into()); }
+        if pile_epuisee(self.base) { return Flow::Err(TROP_IMBRIQUE.into()); }
+        match self.eval_noeud(e) {
+            Flow::Ok(Val::Str(s)) if !self.paie(s.len()) => Flow::Err(TROP_DE_TEXTE.into()),
+            f => f,
+        }
+    }
+
+    fn eval_noeud(&mut self, e: &E) -> Flow {
         match e {
             E::Int(n)  => Flow::Ok(Val::Int(*n)),
             E::Bool(b) => Flow::Ok(Val::Bool(*b)),
@@ -648,7 +717,7 @@ impl<'a> Ctx<'a> {
             E::UnOp(op, inner) => {
                 let v = match self.eval(inner) { Flow::Ok(v) => v, f => return f };
                 Flow::Ok(match *op {
-                    "-" => Val::Int(-v.as_int()),
+                    "-" => Val::Int(v.as_int().wrapping_neg()),
                     "!" => Val::Bool(!v.truthy()),
                     _   => v,
                 })
@@ -665,8 +734,8 @@ impl<'a> Ctx<'a> {
                     ("+", _, _) => Val::Int(lv.as_int().wrapping_add(rv.as_int())),
                     ("-", _, _) => Val::Int(lv.as_int().wrapping_sub(rv.as_int())),
                     ("*", _, _) => Val::Int(lv.as_int().wrapping_mul(rv.as_int())),
-                    ("/", _, _) => { let d = rv.as_int(); if d == 0 { return Flow::Err("division par zéro".into()); } Val::Int(lv.as_int() / d) }
-                    ("%", _, _) => { let d = rv.as_int(); if d == 0 { return Flow::Err("modulo par zéro".into()); } Val::Int(lv.as_int() % d) }
+                    ("/", _, _) => { let d = rv.as_int(); if d == 0 { return Flow::Err("division par zéro".into()); } Val::Int(lv.as_int().wrapping_div(d)) }
+                    ("%", _, _) => { let d = rv.as_int(); if d == 0 { return Flow::Err("modulo par zéro".into()); } Val::Int(lv.as_int().wrapping_rem(d)) }
                     ("==", Val::Str(a), Val::Str(b)) => Val::Bool(a == b),
                     ("==", _, _) => Val::Bool(lv.as_int() == rv.as_int()),
                     ("!=", Val::Str(a), Val::Str(b)) => Val::Bool(a != b),
@@ -694,6 +763,10 @@ impl<'a> Ctx<'a> {
                 let ov = match self.eval(obj) { Flow::Ok(v) => v, f => return f };
                 let mut vals = Vec::new();
                 for a in args { match self.eval(a) { Flow::Ok(v) => vals.push(v), f => return f } }
+                if let ("repeat", Val::Str(s)) = (method.as_str(), &ov) {
+                    let fois = usize::try_from(vals.first().map_or(0, Val::as_int)).unwrap_or(usize::MAX);
+                    if s.len().saturating_mul(fois) > self.texte { return Flow::Err(TROP_DE_TEXTE.into()); }
+                }
                 Flow::Ok(self.method(ov, method, vals))
             }
         }
@@ -701,19 +774,10 @@ impl<'a> Ctx<'a> {
 
     fn exec_macro(&mut self, mac: &str, fmt: &str, vals: Vec<Val>) -> Flow {
         match mac {
-            "println" => {
-                let s = fmt_apply(fmt, &vals);
-                self.out.push_str(&s); self.out.push('\n');
+            "println" | "eprintln" => {
+                return self.ecrit(&(fmt_apply(fmt, &vals) + "\n"));
             }
-            "print" => {
-                let s = fmt_apply(fmt, &vals);
-                self.out.push_str(&s);
-            }
-            "eprint" | "eprintln" => {
-                let s = fmt_apply(fmt, &vals);
-                self.out.push_str(&s);
-                if mac == "eprintln" { self.out.push('\n'); }
-            }
+            "print" | "eprint" => return self.ecrit(&fmt_apply(fmt, &vals)),
             "format" => {
                 return Flow::Ok(Val::Str(fmt_apply(fmt, &vals)));
             }
@@ -746,7 +810,9 @@ impl<'a> Ctx<'a> {
             "todo"          => return Flow::Err("non implémenté (todo!)".into()),
             "unimplemented" => return Flow::Err("non implémenté".into()),
             "dbg" => {
-                for v in &vals { self.out.push_str(&format!("[dbg] {}\n", v.display())); }
+                for v in &vals {
+                    if let Flow::Err(e) = self.ecrit(&format!("[dbg] {}\n", v.display())) { return Flow::Err(e); }
+                }
             }
             "vec" => {
                 return Flow::Ok(vals.into_iter().next().unwrap_or(Val::Unit));
@@ -761,7 +827,7 @@ impl<'a> Ctx<'a> {
         match m {
             "len"        => Val::Int(match &obj { Val::Str(s) => s.len() as i64, _ => 0 }),
             "is_empty"   => Val::Bool(match &obj { Val::Str(s) => s.is_empty(), _ => true }),
-            "abs"        => Val::Int(obj.as_int().abs()),
+            "abs"        => Val::Int(obj.as_int().wrapping_abs()),
             "to_string"  | "to_owned" | "clone" => obj,
             "to_uppercase" => Val::Str(match obj { Val::Str(s) => s.chars().map(|c| c.to_ascii_uppercase()).collect(), _ => String::new() }),
             "to_lowercase" => Val::Str(match obj { Val::Str(s) => s.chars().map(|c| c.to_ascii_lowercase()).collect(), _ => String::new() }),
@@ -785,14 +851,15 @@ impl<'a> Ctx<'a> {
         // Fonctions intégrées
         match name {
             "__unit__" | "__assoc__" => return Flow::Ok(Val::Unit),
-            "abs"      => return Flow::Ok(Val::Int(args.get(0).map(|v| v.as_int()).unwrap_or(0).abs())),
+            "abs"      => return Flow::Ok(Val::Int(args.get(0).map(|v| v.as_int()).unwrap_or(0).wrapping_abs())),
             "min"      => return Flow::Ok(Val::Int(args.get(0).map(|v| v.as_int()).unwrap_or(0).min(args.get(1).map(|v| v.as_int()).unwrap_or(0)))),
             "max"      => return Flow::Ok(Val::Int(args.get(0).map(|v| v.as_int()).unwrap_or(0).max(args.get(1).map(|v| v.as_int()).unwrap_or(0)))),
             "sqrt"     => return Flow::Ok(Val::Int(isqrt(args.get(0).map(|v| v.as_int()).unwrap_or(0).max(0)))),
             _ => {}
         }
         // Fonction utilisateur
-        if let Some(func) = self.fns.get(name).cloned() {
+        let fns = self.fns;
+        if let Some(func) = fns.get(name) {
             if self.scopes.len() > 64 { return Flow::Err("débordement de pile".into()); }
             self.push();
             for (i, param) in func.params.iter().enumerate() {
@@ -828,7 +895,9 @@ fn fmt_apply(fmt: &str, args: &[Val]) -> String {
         } else if b[i] == b'}' && i+1 < b.len() && b[i+1] == b'}' {
             out.push('}'); i += 2;
         } else {
-            out.push(b[i] as char); i += 1;
+            let debut = i;
+            while i < b.len() && (i == debut || !matches!(b[i], b'{' | b'}')) { i += 1; }
+            out.push_str(&fmt[debut..i]);
         }
     }
     out
@@ -836,9 +905,8 @@ fn fmt_apply(fmt: &str, args: &[Val]) -> String {
 
 // ─── Collecte des fonctions (1er passage) ────────────────────────────────────
 
-fn collect_fns(src: &str) -> BTreeMap<String, FnDef> {
-    let toks = lex(src);
-    let mut p = Pr { t: toks, i: 0 };
+fn collect_fns(src: &str, base: usize) -> Option<BTreeMap<String, FnDef>> {
+    let mut p = Pr::neuf(src, base);
     let mut fns = BTreeMap::new();
     while p.pk() != &T::Eof {
         while matches!(p.pk(), T::KPub) { p.i += 1; }
@@ -858,32 +926,24 @@ fn collect_fns(src: &str) -> BTreeMap<String, FnDef> {
             p.skip_item();
         }
     }
-    fns
+    (!p.trop).then_some(fns)
 }
 
 // ─── API publique ─────────────────────────────────────────────────────────────
 
 /// Exécute un programme Rust (sous-ensemble). Renvoie (sortie, erreur_éventuelle).
 pub fn run(src: &str) -> (String, Option<String>) {
-    let fns = collect_fns(src);
+    let base = sommet_de_pile();
     let mut out = String::new();
-    if let Some(main) = fns.get("main").cloned() {
-        let mut ctx = Ctx { fns: &fns, scopes: alloc::vec![BTreeMap::new()], out: &mut out, steps: 0 };
+    if src.len() > SOURCE_MAX { return (out, Some("programme trop grand (256 Kio au plus)".into())); }
+    let Some(fns) = collect_fns(src, base) else { return (out, Some(TROP_IMBRIQUE.into())) };
+    if let Some(main) = fns.get("main") {
+        let mut ctx = Ctx { fns: &fns, scopes: alloc::vec![BTreeMap::new()], out: &mut out, steps: 0,
+            base, texte: TEXTE_MAX };
         let r = ctx.run(&main.body);
         let err = match r { Flow::Err(e) => Some(e), _ => None };
         (out, err)
     } else {
         (out, Some("pas de fn main() trouvée".into()))
     }
-}
-
-/// Évalue une expression simple et renvoie le résultat sous forme de chaîne.
-pub fn eval_expr(src: &str) -> String {
-    let toks = lex(src);
-    let mut p = Pr { t: toks, i: 0 };
-    let e = p.expr();
-    let fns = BTreeMap::new();
-    let mut out = String::new();
-    let mut ctx = Ctx { fns: &fns, scopes: alloc::vec![BTreeMap::new()], out: &mut out, steps: 0 };
-    match ctx.eval(&e) { Flow::Ok(v) => v.display(), _ => "erreur".into() }
 }

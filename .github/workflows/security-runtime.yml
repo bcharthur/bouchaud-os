@@ -29,6 +29,9 @@ jobs:
           rustc --test tools/security/test_security_policy.rs \
             -o target/security-host/security-policy-tests
           target/security-host/security-policy-tests
+          rustc --edition 2021 -C opt-level=2 --test tools/lang/test_mini_rust.rs \
+            -o target/security-host/mini-rust-tests
+          target/security-host/mini-rust-tests
 
       - name: QEMU + probe toolchain
         run: |
@@ -44,11 +47,16 @@ jobs:
           bash tools/ci/run_security_runtime.sh \
             target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin
 
+      - name: Aucun programme interprete n'arrete la machine
+        run: tools/ci/run_interpretes_bornes.sh target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: security-runtime-proof
-          path: target/security-runtime-ci/security-ring3.log
+          path: |
+            target/security-runtime-ci/security-ring3.log
+            target/interpretes-bornes/serie.log
           if-no-files-found: error
           retention-days: 14
 

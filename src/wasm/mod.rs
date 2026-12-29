@@ -30,11 +30,13 @@
 
 use alloc::format;
 use alloc::string::{String, ToString};
+use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use wasmi::core::{Trap, ValueType};
-use wasmi::{Caller, Config, Engine, Extern, ExternType, Linker, Memory, Module as WModule, Store, Value as WVal};
+use wasmi::errors::{MemoryError, TableError};
+use wasmi::{Caller, Config, Engine, Extern, ExternType, Linker, Memory, Module as WModule, ResourceLimiter, Store, Value as WVal};
 
 use crate::fs::ramfs::{self, NodeKind, PERM_R, PERM_W};
 
@@ -47,6 +49,42 @@ const FUEL: u64 = 200_000_000;
 /// interactif recharge en plus ce budget a chaque lecture clavier.
 pub const PYTHON_FUEL: u64 = 50_000_000_000;
 
+// BOUCHAUD_WASM_BORNE_V1 : la memoire d'un module est prise dans le tas du
+// noyau, ou une allocation refusee arrete la machine. Tout ce qu'un module
+// demande est donc borne avant d'etre alloue ; au-dela, il recoit une erreur.
+// `tools/ci/run_interpretes_bornes.sh` le prouve, modules hostiles a l'appui.
+/// Module accepte (l'interpreteur Python pese 16,4 Mo).
+const MODULE_MAX: usize = 24 * 1024 * 1024;
+/// Memoire lineaire d'un module.
+const MEMOIRE_MAX: usize = 64 * 1024 * 1024;
+const TABLE_MAX: u32 = 256 * 1024;
+/// Octets, vecteurs et abonnements d'un seul appel WASI ; fichiers ouverts.
+const TRANSFERT_MAX: usize = 16 * 1024 * 1024;
+const VECTEURS_MAX: usize = 1024;
+const FICHIERS_MAX: usize = 1024;
+/// Sortie gardee en memoire quand elle n'est pas affichee au fil de l'eau.
+const SORTIE_MAX: usize = 1024 * 1024;
+
+struct Limites;
+
+impl ResourceLimiter for Limites {
+    /// `wasmi` agrandit un `Vec` : il double sa place d'un seul tenant, l'ancienne
+    /// encore prise. On s'assure que ce bloc existe avant de dire oui.
+    fn memory_growing(&mut self, courant: usize, voulu: usize, _max: Option<usize>) -> Result<bool, MemoryError> {
+        Ok(voulu <= MEMOIRE_MAX && Vec::<u8>::new().try_reserve_exact(voulu.max(courant * 2)).is_ok())
+    }
+    fn table_growing(&mut self, _courant: u32, voulu: u32, _max: Option<u32>) -> Result<bool, TableError> {
+        Ok(voulu <= TABLE_MAX)
+    }
+}
+
+fn cree_store(engine: &Engine, host: HostState, fuel: u64) -> Store<HostState> {
+    let mut store = Store::new(engine, host);
+    store.limiter(|etat| &mut etat.limites);
+    let _ = store.add_fuel(fuel);
+    store
+}
+
 // ---------------------------------------------------------------------------
 // Codes d'erreur WASI preview1 (differents des errno POSIX !)
 // ---------------------------------------------------------------------------
@@ -56,6 +94,7 @@ mod errno {
     pub const BADF: i32 = 8;
     pub const EXIST: i32 = 20;
     pub const INVAL: i32 = 28;
+    pub const MFILE: i32 = 33;
     pub const ISDIR: i32 = 31;
     pub const NAMETOOLONG: i32 = 37;
     pub const NOENT: i32 = 44;
@@ -101,6 +140,7 @@ pub struct HostState {
     /// 4 = preouverture de `.` (repertoire courant du shell) -- c'est via `.`
     /// que la libc WASI resout les chemins relatifs.
     fds: Vec<Option<FdEntry>>,
+    limites: Limites,
 }
 
 impl HostState {
@@ -117,6 +157,7 @@ impl HostState {
             args: Vec::new(),
             env: Vec::new(),
             interactive: false,
+            limites: Limites,
             fds: vec![
                 None,
                 None,
@@ -189,6 +230,13 @@ fn push_out(caller: &mut Caller<'_, HostState>, bytes: &[u8]) {
                 crate::print!("{}", b as char);
             }
         }
+        return;
+    }
+    let deja = caller.data().out.len();
+    if deja >= SORTIE_MAX { return; }
+    if deja + bytes.len() >= SORTIE_MAX {
+        caller.data_mut().out.push_str(&String::from_utf8_lossy(&bytes[..SORTIE_MAX - deja]));
+        caller.data_mut().out.push_str("\n[sortie coupee a 1 Mio]\n");
         return;
     }
     match core::str::from_utf8(bytes) {
@@ -279,15 +327,18 @@ fn filestat_raw(ino: u64, ft: u8, size: u64) -> [u8; 64] {
 }
 
 /// Alloue un fd libre (>= 5, apres les stdio et les deux preouvertures).
-fn alloc_fd(st: &mut HostState, entry: FdEntry) -> i32 {
+fn alloc_fd(st: &mut HostState, entry: FdEntry) -> Result<i32, i32> {
     for (i, slot) in st.fds.iter_mut().enumerate().skip(5) {
         if slot.is_none() {
             *slot = Some(entry);
-            return i as i32;
+            return Ok(i as i32);
         }
     }
+    if st.fds.len() >= FICHIERS_MAX {
+        return Err(errno::MFILE);
+    }
     st.fds.push(Some(entry));
-    (st.fds.len() - 1) as i32
+    Ok((st.fds.len() - 1) as i32)
 }
 
 /// Lecture clavier bloquante d'une ligne, injectee dans le tampon stdin.
@@ -319,7 +370,7 @@ fn scatter_to_iovs(caller: &mut Caller<'_, HostState>, iovs: i32, iovs_len: i32,
     };
     let mut copied = 0usize;
     let base = iovs.max(0) as usize;
-    for k in 0..(iovs_len.max(0) as usize) {
+    for k in 0..(iovs_len.max(0) as usize).min(VECTEURS_MAX) {
         let (p, l) = {
             let d = mem.data(&*caller);
             let rec = base + k * 8;
@@ -353,7 +404,7 @@ fn gather_from_iovs(caller: &mut Caller<'_, HostState>, iovs: i32, iovs_len: i32
     let mut collected: Vec<u8> = Vec::new();
     let d = mem.data(&*caller);
     let base = iovs.max(0) as usize;
-    for k in 0..(iovs_len.max(0) as usize) {
+    for k in 0..(iovs_len.max(0) as usize).min(VECTEURS_MAX) {
         let rec = base + k * 8;
         if rec + 8 > d.len() {
             break;
@@ -361,10 +412,21 @@ fn gather_from_iovs(caller: &mut Caller<'_, HostState>, iovs: i32, iovs_len: i32
         let p = u32::from_le_bytes([d[rec], d[rec + 1], d[rec + 2], d[rec + 3]]) as usize;
         let l = u32::from_le_bytes([d[rec + 4], d[rec + 5], d[rec + 6], d[rec + 7]]) as usize;
         if p + l <= d.len() {
-            collected.extend_from_slice(&d[p..p + l]);
+            // Une ecriture partielle est permise : le module rappelle avec la suite.
+            let n = l.min(TRANSFERT_MAX - collected.len());
+            collected.extend_from_slice(&d[p..p + n]);
+            if n < l { break; }
         }
     }
     collected
+}
+
+/// Octets que les iovecs peuvent recevoir.
+fn place_des_iovs(caller: &mut Caller<'_, HostState>, iovs: i32, iovs_len: i32) -> usize {
+    let n = (iovs_len.max(0) as usize).min(VECTEURS_MAX);
+    read_bytes(caller, iovs, (n * 8) as i32).map_or(0, |v| v.chunks_exact(8)
+        .fold(0usize, |total, c| total.saturating_add(u32::from_le_bytes([c[4], c[5], c[6], c[7]]) as usize)))
+        .min(TRANSFERT_MAX)
 }
 
 fn wasi_fd_read(caller: &mut Caller<'_, HostState>, fd: i32, iovs: i32, iovs_len: i32, nread: i32) -> i32 {
@@ -391,8 +453,9 @@ fn wasi_fd_read(caller: &mut Caller<'_, HostState>, fd: i32, iovs: i32, iovs_len
         Some(_) => return errno::ISDIR,
         None => return errno::BADF,
     };
+    let place = place_des_iovs(caller, iovs, iovs_len);
     let data: Vec<u8> = {
-        let reste = crate::fs::backing::logical_len(node).saturating_sub(pos);
+        let reste = crate::fs::backing::logical_len(node).saturating_sub(pos).min(place);
         let mut v = alloc::vec![0u8; reste];
         let lus = crate::fs::backing::read_at(node, pos, &mut v);
         v.truncate(lus);
@@ -435,8 +498,8 @@ fn wasi_fd_write(caller: &mut Caller<'_, HostState>, fd: i32, iovs: i32, iovs_le
         if append {
             pos = content.len();
         }
-        let end = pos + bytes.len();
-        if end > ramfs::MAX_FILE_SIZE {
+        let end = pos.saturating_add(bytes.len());
+        if end > ramfs::MAX_FILE_SIZE || content.try_reserve(end.saturating_sub(content.len())).is_err() {
             return errno::NOSPC;
         }
         if content.len() < end {
@@ -515,10 +578,10 @@ fn wasi_path_open(
         }
     }
     const FDFLAG_APPEND: i32 = 1;
-    Ok(alloc_fd(
+    alloc_fd(
         caller.data_mut(),
         FdEntry { node, pos: 0, dir: is_dir, append: fdflags & FDFLAG_APPEND != 0 },
-    ))
+    )
 }
 
 /// Entrees d'un repertoire pour `fd_readdir` : (nom, inode, type).
@@ -645,6 +708,7 @@ fn build_linker(engine: &Engine) -> Linker<HostState> {
         "random_get",
         |mut caller: Caller<'_, HostState>, ptr: i32, len: i32| -> i32 {
             let n = len.max(0) as usize;
+            if n > TRANSFERT_MAX { return errno::INVAL; }
             let buf: Vec<u8> = (0..n).map(|_| prng_byte()).collect();
             write_mem(&mut caller, ptr, &buf);
             errno::SUCCESS
@@ -669,6 +733,7 @@ fn build_linker(engine: &Engine) -> Linker<HostState> {
         "poll_oneoff",
         |mut caller: Caller<'_, HostState>, in_: i32, out: i32, nsubs: i32, nevents: i32| -> i32 {
             let n = nsubs.max(0) as usize;
+            if n > VECTEURS_MAX { return errno::INVAL; }
             let subs = match read_bytes(&mut caller, in_, (n * 48) as i32) {
                 Some(b) => b,
                 None => return errno::INVAL,
@@ -747,8 +812,8 @@ fn build_linker(engine: &Engine) -> Linker<HostState> {
             let size = crate::fs::backing::logical_len(node) as i64;
             let new = match whence {
                 0 => offset,              // SET
-                1 => pos as i64 + offset, // CUR
-                2 => size + offset,       // END
+                1 => (pos as i64).saturating_add(offset), // CUR
+                2 => size.saturating_add(offset),         // END
                 _ => return errno::INVAL,
             };
             if new < 0 {
@@ -851,7 +916,11 @@ fn build_linker(engine: &Engine) -> Linker<HostState> {
             if !fs.can(node, PERM_W) {
                 return errno::ACCES;
             }
-            fs.nodes[node].content.resize(size, 0);
+            let contenu = &mut fs.nodes[node].content;
+            if contenu.try_reserve(size.saturating_sub(contenu.len())).is_err() {
+                return errno::NOSPC;
+            }
+            contenu.resize(size, 0);
             errno::SUCCESS
         },
     )
@@ -1173,27 +1242,33 @@ fn make_engine() -> Engine {
 
 /// Cache du dernier module parse : wasmi traduit tout le module a chaque
 /// `Module::new`, ce qui coute plusieurs dizaines de secondes pour les 16 Mo
-/// de l'interpreteur Python. Les octets etant `include_bytes!` (adresse
-/// statique stable), on reutilise l'`Engine` + `Module` d'une invocation a
-/// l'autre : seul le `Store` (memoire lineaire, etat) est recree. Noyau
-/// mono-thread : le `static mut` est sur.
-static mut MODULE_CACHE: Option<(usize, usize, Engine, WModule)> = None;
+/// de l'interpreteur Python. Seul le `Store` (memoire lineaire, etat) est recree.
+///
+/// La cle porte l'empreinte du contenu : un fichier lu dans un tampon rendu puis
+/// repris a la meme adresse et a la meme taille n'est pas le meme module. Le
+/// verrou n'est jamais tenu pendant la traduction.
+type Prepare = Arc<(Engine, WModule)>;
+static MODULE_CACHE: crate::kernel::sync::SpinLock<Option<((usize, usize, u64), Prepare)>> =
+    crate::kernel::sync::SpinLock::new(None);
 
-fn engine_and_module(bytes: &[u8]) -> Result<(&'static Engine, &'static WModule), String> {
-    let key = (bytes.as_ptr() as usize, bytes.len());
-    unsafe {
-        let cache = &mut *core::ptr::addr_of_mut!(MODULE_CACHE);
-        let hit = matches!(cache, Some((p, l, _, _)) if *p == key.0 && *l == key.1);
-        if !hit {
-            let engine = make_engine();
-            let module = WModule::new(&engine, bytes).map_err(|e| format!("module invalide : {}", e))?;
-            *cache = Some((key.0, key.1, engine, module));
-        }
-        match &*core::ptr::addr_of!(MODULE_CACHE) {
-            Some((_, _, engine, module)) => Ok((engine, module)),
-            None => Err("cache module indisponible".into()),
-        }
+fn empreinte(octets: &[u8]) -> u64 {
+    octets.iter().fold(0xcbf2_9ce4_8422_2325, |h, o| (h ^ *o as u64).wrapping_mul(0x100_0000_01b3))
+}
+
+fn prepare(bytes: &[u8]) -> Result<Prepare, String> {
+    if bytes.len() > MODULE_MAX {
+        return Err(format!("module trop grand : {} octets, {} au plus", bytes.len(), MODULE_MAX));
     }
+    let cle = (bytes.as_ptr() as usize, bytes.len(), empreinte(bytes));
+    if let Some((connue, p)) = &*MODULE_CACHE.lock() {
+        if *connue == cle { return Ok(p.clone()); }
+    }
+    let engine = make_engine();
+    let module = WModule::new(&engine, bytes).map_err(|e| format!("module invalide : {}", e))?;
+    let neuf: Prepare = Arc::new((engine, module));
+    let ancien = MODULE_CACHE.lock().replace((cle, neuf.clone()));
+    drop(ancien); // hors du verrou : c'est toute la traduction precedente
+    Ok(neuf)
 }
 
 // ----------------------------------------------------------------------------
@@ -1223,19 +1298,19 @@ pub fn run_program(
     fuel: u64,
     cwd_node: usize,
 ) -> RunResult {
-    let (engine, module) = match engine_and_module(bytes) {
+    let prepare = match prepare(bytes) {
         Ok(v) => v,
         Err(e) => return RunResult { output: String::new(), result: None, exit_code: None, error: Some(e) },
     };
+    let (engine, module) = &*prepare;
     let mut host = HostState::with_cwd(cwd_node);
     host.args = args;
     host.env = env;
     host.stdin = stdin;
     host.interactive = interactive;
-    let mut store = Store::new(engine, host);
-    let _ = store.add_fuel(fuel);
+    let mut store = cree_store(engine, host, fuel);
     let linker = build_linker(engine);
-    let instance = match linker.instantiate(&mut store, &module).and_then(|pre| pre.start(&mut store)) {
+    let instance = match linker.instantiate(&mut store, module).and_then(|pre| pre.start(&mut store)) {
         Ok(i) => i,
         Err(e) => {
             return RunResult { output: String::new(), result: None, exit_code: None, error: Some(format!("instanciation : {}", e)) }
@@ -1290,8 +1365,7 @@ pub fn instantiate(bytes: &[u8]) -> Result<Instance, String> {
         .filter(|e| matches!(e.ty(), ExternType::Func(_)))
         .map(|e| e.name().to_string())
         .collect();
-    let mut store = Store::new(&engine, HostState::new());
-    let _ = store.add_fuel(FUEL);
+    let mut store = cree_store(&engine, HostState::new(), FUEL);
     let linker = build_linker(&engine);
     let instance = linker
         .instantiate(&mut store, &module)
