@@ -172,6 +172,18 @@ fn lit_nom_unix(addr: u64, len: usize) -> Option<Vec<u8>> {
 }
 
 impl SocketState {
+    /// Une prise du reseau, pas une prise locale `AF_UNIX`.
+    pub fn est_internet(&self) -> bool { !self.unix }
+
+    /// L'acces au reseau est retire (`security::retrait`) : la connexion se
+    /// ferme pour tous ceux qui la partagent, ce qui attendait est perdu.
+    pub fn coupe(&mut self) {
+        if let Some(conn) = self.conn.as_mut() { conn.close(); }
+        self.poignee = None;
+        self.datagrams.clear();
+        self.eof = true;
+    }
+
     fn new(kind: SocketKind, unix: bool) -> Self {
         SocketState {
             kind,

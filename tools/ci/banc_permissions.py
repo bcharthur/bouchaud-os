@@ -15,10 +15,13 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import select
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -36,6 +39,27 @@ def constante(fichier: str, motif: str) -> int:
     return int(re.search(motif, (RACINE / fichier).read_text(encoding="utf-8")).group(1))
 
 
+class Parleur(threading.Thread):
+    """Serveur de l'hote : envoie sans arret, et dit quand le client part."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.ecoute = socket.create_server(("127.0.0.1", 0))
+        self.port = self.ecoute.getsockname()[1]
+        self.coupe = threading.Event()
+
+    def run(self):
+        client, _ = self.ecoute.accept()
+        try:
+            while True:
+                client.sendall(b"x")
+                if select.select([client], [], [], 0.1)[0] and not client.recv(16):
+                    break
+        except OSError:
+            pass
+        self.coupe.set()
+
+
 class Banc(BancUtilisable):
     def construit(self):
         b, scen = self.sortie / "bin", self.sortie / "scen"
@@ -51,6 +75,9 @@ class Banc(BancUtilisable):
         shutil.copy(scen / "bin/permissions-probe", appli / "programme")
         (appli / "AppRun").write_text("#!/bin/permissions-probe\n")
         (appli / "AppRun").chmod(0o755)
+        self.parleur = Parleur()
+        self.parleur.start()
+        (appli / "port").write_text(str(self.parleur.port))
         (scen / "home/atelier/Documents/journal-intime.txt").write_text("prive\n")
         # Une application au nom long, deja decidee : elle doit s'afficher et se relire.
         autre = scen / "home/atelier/Applications/Un jeu au nom vraiment tres long pour une liste"
@@ -161,12 +188,23 @@ class Banc(BancUtilisable):
         self.exige(self.sonde("suivi_document", 15, avant) == "0", "le document s'ouvre des que la personne le permet")
         time.sleep(1.5)
         self.capture("04-permis")
+        self.refuse("garde_avant", "l'application garde le document ouvert", "1")
+        self.refuse("projection_avant", "et projete en memoire", "0")
+        self.refuse("flux_avant", "une connexion recoit des donnees", "1")
+        self.refuse("envoi_avant", "une prise UDP envoie", "1")
         avant = self.taille()
         self.interrupteur("reseau", avant)
         self.exige(self.sonde("suivi_reseau", 15, avant) == EACCES, "Internet retire : meme la prise deja ouverte ne joint plus personne")
+        r = self.sonde("envoi_apres", 15, avant)
+        self.exige(r is not None and int(r) < 0, f"elle n'envoie plus rien non plus (envoi_apres={r})")
+        r = self.sonde("flux_apres", 15, avant)
+        self.exige(r is not None and int(r) <= 0, f"la connexion etablie est coupee (flux_apres={r})")
+        self.exige(self.parleur.coupe.wait(20), "et l'autre cote la voit fermee")
         avant = self.taille()
         self.interrupteur("fichiers", avant)
         self.exige(self.sonde("suivi_document", 15, avant) == EACCES, "les fichiers retires se referment aussitot")
+        self.exige(self.sonde("garde_apres", 15, avant) == "0", "le document reste ouvert ne donne plus rien")
+        self.exige(self.sonde("projection_apres", 15, avant) == "11", "sa projection en memoire a disparu")
         self.clique(self.ox + 860 - 60, self.oy + 31)
         time.sleep(1.8)
         self.capture("05-journal")
