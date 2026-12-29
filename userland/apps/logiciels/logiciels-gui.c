@@ -420,7 +420,7 @@ static void prepare_opengl(void)
     static const char *const liste = "/usr/share/bouchaud/opengl.liste", *const garde = "/home/atelier/.opengl";
     static int fait;
     if (fait || access(liste, F_OK) || access("/home/atelier", W_OK)) return;
-    occupe("Préparation d'OpenGL (110 Mo la première fois)...");
+    occupe("Préparation de l'affichage 3D (125 Mo la première fois)...");
     appui("/usr/lib/dri/swrast_dri.so", serveur);
     char *f[] = { "/bin/bopkg", "fige", (char *)liste, (char *)garde, NULL };
     int rc = lance(f);
