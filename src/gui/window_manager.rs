@@ -789,7 +789,7 @@ fn boucle() {
         crate::gui::windowing::WINDOW_RADIUS,
     );
 
-    let home = ramfs::fs().resolve(users::session().home(), 0).unwrap_or(0);
+    let home = ramfs::fs().resolve(&users::session().home(), 0).unwrap_or(0);
     let mut flux_brdp = false;
     let mut widgets_visuels: Option<Client> = None;
     let mut widgets_visuels_tente = false;

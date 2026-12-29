@@ -8,6 +8,10 @@ pub mod identifiants;
 pub mod motdepasse;
 pub mod verrou;
 
+use alloc::{string::String, vec::Vec};
+use core::sync::atomic::{AtomicU16, Ordering};
+
+use crate::kernel::sync::SpinLock;
 use motdepasse::{Empreinte, ITERATIONS_DEFAUT, LONGUEUR_SEL};
 
 pub const MAX_USERS: usize = 16;
@@ -55,16 +59,29 @@ impl UserRec {
     fn mot_de_passe_correct(&self, pass: &str) -> bool {
         self.empreinte.verifie(pass)
     }
+
+    fn facteur(&mut self, f: Facteur) -> &mut Empreinte {
+        match f {
+            Facteur::MotDePasse => &mut self.empreinte,
+            Facteur::Pin => &mut self.pin,
+            Facteur::Schema => &mut self.schema,
+        }
+    }
+
+    /// Masque des facteurs que ce compte sait verifier (bits de `Facteur::bit`).
+    fn facteurs(&self) -> u8 {
+        [(Facteur::MotDePasse, &self.empreinte), (Facteur::Pin, &self.pin), (Facteur::Schema, &self.schema)]
+            .iter().filter(|(_, e)| !e.est_verrouille()).fold(0, |m, (f, _)| m | f.bit())
+    }
 }
 
-static mut USERS: [UserRec; MAX_USERS] = [UserRec::empty(); MAX_USERS];
+/// BOUCHAUD_COMPTES_VERROU_V1 : le Terminal, l'ecran de verrouillage et les
+/// appels systeme lisent la table depuis des coeurs differents. Une empreinte se
+/// derive (PBKDF2, des millisecondes) toujours HORS du verrou.
+static USERS: SpinLock<[UserRec; MAX_USERS]> = SpinLock::new([UserRec::empty(); MAX_USERS]);
 
-/// Session courante : identifiee par l'uid de l'utilisateur connecte.
-pub struct Session {
-    uid: u16,
-}
-
-static mut SESSION: Session = Session { uid: 0 };
+/// L'uid de l'utilisateur connecte.
+static SESSION: AtomicU16 = AtomicU16::new(0);
 
 fn copy_into(dst: &mut [u8], src: &str) -> usize {
     let bytes = src.as_bytes();
@@ -73,41 +90,22 @@ fn copy_into(dst: &mut [u8], src: &str) -> usize {
     n
 }
 
-fn slot_by_name(name: &str) -> Option<usize> {
-    unsafe {
-        for i in 0..MAX_USERS {
-            if USERS[i].used && USERS[i].name_str() == name {
-                return Some(i);
-            }
-        }
-    }
-    None
+/// Une copie du compte : ce que l'appelant lit ne change pas sous lui.
+fn compte(voulu: impl Fn(&UserRec) -> bool) -> Option<UserRec> {
+    USERS.lock().iter().find(|u| u.used && voulu(u)).copied()
 }
 
-fn slot_by_uid(uid: u16) -> Option<usize> {
-    unsafe {
-        for i in 0..MAX_USERS {
-            if USERS[i].used && USERS[i].uid == uid {
-                return Some(i);
-            }
-        }
-    }
-    None
-}
+fn compte_nomme(name: &str) -> Option<UserRec> { compte(|u| u.name_str() == name) }
 
-fn free_slot() -> Option<usize> {
-    unsafe {
-        for i in 0..MAX_USERS {
-            if !USERS[i].used { return Some(i); }
-        }
-    }
-    None
-}
+/// Tous les comptes, dans l'ordre de la table.
+fn comptes() -> Vec<UserRec> { USERS.lock().iter().filter(|u| u.used).copied().collect() }
 
-/// Cree un compte de bas niveau (sans verification de droits).
-fn create(name: &str, pass: &str, uid: u16, home: &str) -> Result<u16, &'static str> {
-    let empreinte = Empreinte::nouvelle(pass, sel_neuf(), ITERATIONS_DEFAUT);
-    installe(name, empreinte, uid, home)
+/// Change un compte sous le verrou.
+fn modifie(name: &str, f: impl FnOnce(&mut UserRec) -> Result<(), &'static str>) -> Result<(), &'static str> {
+    match USERS.lock().iter_mut().find(|u| u.used && u.name_str() == name) {
+        Some(u) => f(u),
+        None => Err("utilisateur inconnu"),
+    }
 }
 
 /// Cree un compte SANS mot de passe utilisable.
@@ -116,29 +114,34 @@ fn create(name: &str, pass: &str, uid: u16, home: &str) -> Result<u16, &'static 
 /// uid et un repertoire, et rien ne les ouvre tant que `passwd` n'a pas pose
 /// de mot de passe.
 fn create_verrouille(name: &str, uid: u16, home: &str) -> Result<u16, &'static str> {
-    installe(name, Empreinte::verrouille(), uid, home)
+    installe(name, Empreinte::verrouille(), Some(uid), home)
 }
 
+/// Sans `uid`, le premier libre (>= 1001) : choisi sous le verrou, deux creations
+/// simultanees n'ont pas le meme.
 fn installe(
     name: &str,
     empreinte: Empreinte,
-    uid: u16,
+    uid: Option<u16>,
     home: &str,
 ) -> Result<u16, &'static str> {
     if name.is_empty() { return Err("nom vide"); }
     if name.len() > NAME_LEN { return Err("nom trop long"); }
-    if slot_by_name(name).is_some() { return Err("utilisateur deja existant"); }
-    let slot = free_slot().ok_or("table utilisateurs pleine")?;
-    unsafe {
-        let u = &mut USERS[slot];
-        *u = UserRec::empty();
-        u.used = true;
-        u.uid = uid;
-        u.gid = uid;
-        u.name_len = copy_into(&mut u.name, name);
-        u.empreinte = empreinte;
-        u.home_len = copy_into(&mut u.home, home);
-    }
+    let mut table = USERS.lock();
+    if table.iter().any(|u| u.used && u.name_str() == name) { return Err("utilisateur deja existant"); }
+    let uid = match uid {
+        Some(uid) => uid,
+        None => table.iter().filter(|u| u.used).map(|u| u.uid).fold(1000, u16::max)
+            .checked_add(1).ok_or("plus d'uid libre")?,
+    };
+    let u = table.iter_mut().find(|u| !u.used).ok_or("table utilisateurs pleine")?;
+    *u = UserRec::empty();
+    u.used = true;
+    u.uid = uid;
+    u.gid = uid;
+    u.name_len = copy_into(&mut u.name, name);
+    u.empreinte = empreinte;
+    u.home_len = copy_into(&mut u.home, home);
     Ok(uid)
 }
 
@@ -155,41 +158,25 @@ fn installe(
 /// meme la chaine vide, tant que `passwd` n'en a pas pose un. C'est un etat sur
 /// par defaut : refuser est toujours recuperable, accepter ne l'est pas.
 pub fn init() {
-    unsafe { USERS = [UserRec::empty(); MAX_USERS]; }
+    *USERS.lock() = [UserRec::empty(); MAX_USERS];
     let _ = create_verrouille("root", 0, "/");
     let _ = create_verrouille("guest", 1000, "/home/guest");
-    unsafe { SESSION.uid = 0; }
-}
-
-/// Prochain uid libre (>= 1001) pour un nouvel utilisateur.
-fn next_uid() -> u16 {
-    let mut max = 1000u16;
-    unsafe {
-        for i in 0..MAX_USERS {
-            if USERS[i].used && USERS[i].uid > max { max = USERS[i].uid; }
-        }
-    }
-    max + 1
+    SESSION.store(0, Ordering::Release);
 }
 
 /// Ajoute un utilisateur (home = /home/<nom>). Renvoie son uid.
 pub fn add_user(name: &str, pass: &str) -> Result<u16, &'static str> {
-    let uid = next_uid();
-    let mut home = [0u8; HOME_LEN];
-    let mut len = copy_into(&mut home, "/home/");
-    len += copy_into(&mut home[len..], name);
-    let home_str = unsafe { core::str::from_utf8_unchecked(&home[..len]) };
-    create(name, pass, uid, home_str)
+    let empreinte = Empreinte::nouvelle(pass, sel_neuf(), ITERATIONS_DEFAUT);
+    installe(name, empreinte, None, &alloc::format!("/home/{}", name))
 }
 
 /// Supprime un utilisateur par nom. root (uid 0) ne peut pas etre supprime.
 pub fn remove_user(name: &str) -> Result<(), &'static str> {
-    let slot = slot_by_name(name).ok_or("utilisateur inconnu")?;
-    unsafe {
-        if USERS[slot].uid == 0 { return Err("impossible de supprimer root"); }
-        USERS[slot].used = false;
-    }
-    Ok(())
+    modifie(name, |u| {
+        if u.uid == 0 { return Err("impossible de supprimer root"); }
+        u.used = false;
+        Ok(())
+    })
 }
 
 /// Change le mot de passe d'un utilisateur.
@@ -198,29 +185,18 @@ pub fn remove_user(name: &str) -> Result<(), &'static str> {
 /// attaquant qui a vu les deux empreintes savoir que le mot de passe a change
 /// sans changer de sel, et reutiliser le travail deja fait sur le premier.
 pub fn set_password(name: &str, pass: &str) -> Result<(), &'static str> {
-    let slot = slot_by_name(name).ok_or("utilisateur inconnu")?;
     let empreinte = Empreinte::nouvelle(pass, sel_neuf(), ITERATIONS_DEFAUT);
-    unsafe {
-        USERS[slot].empreinte = empreinte;
-    }
-    Ok(())
+    modifie(name, |u| { u.empreinte = empreinte; Ok(()) })
 }
 
 /// Verrouille un compte : plus aucun mot de passe ne l'ouvre.
 pub fn verrouille(name: &str) -> Result<(), &'static str> {
-    let slot = slot_by_name(name).ok_or("utilisateur inconnu")?;
-    unsafe {
-        USERS[slot].empreinte = Empreinte::verrouille();
-    }
-    Ok(())
+    modifie(name, |u| { u.empreinte = Empreinte::verrouille(); Ok(()) })
 }
 
 /// Ce compte est-il sans mot de passe utilisable ?
 pub fn est_verrouille(name: &str) -> bool {
-    match slot_by_name(name) {
-        Some(slot) => unsafe { USERS[slot].empreinte.est_verrouille() },
-        None => true,
-    }
+    compte_nomme(name).map_or(true, |u| u.empreinte.est_verrouille())
 }
 
 /// Aucun compte n'a de mot de passe utilisable.
@@ -229,65 +205,30 @@ pub fn est_verrouille(name: &str) -> bool {
 /// proposer l'enrolement plutot que de refuser indefiniment : sans mot de
 /// passe par defaut ET sans enrolement, la machine serait inaccessible.
 pub fn aucun_mot_de_passe_defini() -> bool {
-    unsafe {
-        for index in 0..MAX_USERS {
-            if USERS[index].used && !USERS[index].empreinte.est_verrouille() {
-                return false;
-            }
-        }
-    }
-    true
+    compte(|u| !u.empreinte.est_verrouille()).is_none()
 }
 
 // --- Facteurs d'ouverture --------------------------------------------------
 
 use verrou::Facteur;
 
-fn empreinte_du(slot: usize, f: Facteur) -> &'static mut Empreinte {
-    unsafe {
-        match f {
-            Facteur::MotDePasse => &mut USERS[slot].empreinte,
-            Facteur::Pin => &mut USERS[slot].pin,
-            Facteur::Schema => &mut USERS[slot].schema,
-        }
-    }
-}
-
 /// Masque des facteurs que ce compte sait verifier (bits de `Facteur::bit`).
 pub fn facteurs_disponibles(name: &str) -> u8 {
-    let Some(slot) = slot_by_name(name) else { return 0 };
-    let mut m = 0;
-    for f in [Facteur::MotDePasse, Facteur::Pin, Facteur::Schema] {
-        if !empreinte_du(slot, f).est_verrouille() {
-            m |= f.bit();
-        }
-    }
-    m
+    compte_nomme(name).map_or(0, |u| u.facteurs())
 }
 
 /// Union des facteurs de tous les comptes : y a-t-il quelque chose a demander ?
 pub fn une_session_est_protegee() -> bool {
-    unsafe {
-        for i in 0..MAX_USERS {
-            if USERS[i].used && facteurs_disponibles(USERS[i].name_str()) != 0 {
-                return true;
-            }
-        }
-    }
-    false
+    compte(|u| u.facteurs() != 0).is_some()
 }
 
 /// Les uid des comptes qui protegent la session (au moins un facteur), dans
 /// l'ordre de la table. Rend leur nombre.
 pub fn comptes_proteges(sortie: &mut [u16; MAX_USERS]) -> usize {
     let mut n = 0;
-    unsafe {
-        for i in 0..MAX_USERS {
-            if USERS[i].used && facteurs_disponibles(USERS[i].name_str()) != 0 {
-                sortie[n] = USERS[i].uid;
-                n += 1;
-            }
-        }
+    for u in USERS.lock().iter().filter(|u| u.used && u.facteurs() != 0) {
+        sortie[n] = u.uid;
+        n += 1;
     }
     n
 }
@@ -295,15 +236,14 @@ pub fn comptes_proteges(sortie: &mut [u16; MAX_USERS]) -> usize {
 /// Verifie un facteur. `saisie` est le texte presente ; pour un schema, sa forme
 /// canonique (`"14789"`). Un facteur non pose refuse toujours.
 pub fn verifie_facteur(name: &str, f: Facteur, saisie: &str) -> bool {
-    let Some(slot) = slot_by_name(name) else { return false };
+    let Some(mut u) = compte_nomme(name) else { return false };
     let texte = alloc::format!("{}{}", f.domaine(), saisie);
-    empreinte_du(slot, f).verifie(&texte)
+    u.facteur(f).verifie(&texte)
 }
 
 /// Pose (ou remplace) un facteur apres controle de sa force. Sel neuf a chaque
 /// pose. Ne persiste pas : voir `identifiants::persiste`.
 pub fn pose_facteur(name: &str, f: Facteur, secret: &str) -> Result<(), &'static str> {
-    let slot = slot_by_name(name).ok_or("utilisateur inconnu")?;
     match f {
         Facteur::MotDePasse => verrou::mot_de_passe_valide(secret)?,
         Facteur::Pin => verrou::pin_valide(secret)?,
@@ -314,29 +254,28 @@ pub fn pose_facteur(name: &str, f: Facteur, secret: &str) -> Result<(), &'static
         }
     }
     let texte = alloc::format!("{}{}", f.domaine(), secret);
-    *empreinte_du(slot, f) = Empreinte::nouvelle(&texte, sel_neuf(), ITERATIONS_DEFAUT);
-    Ok(())
+    let empreinte = Empreinte::nouvelle(&texte, sel_neuf(), ITERATIONS_DEFAUT);
+    modifie(name, |u| { *u.facteur(f) = empreinte; Ok(()) })
 }
 
 /// Retire un facteur. On ne retire jamais le DERNIER facteur d'un compte qui
 /// protege la session : ce serait l'ouvrir sans le dire.
 pub fn retire_facteur(name: &str, f: Facteur) -> Result<(), &'static str> {
-    let slot = slot_by_name(name).ok_or("utilisateur inconnu")?;
-    let reste = facteurs_disponibles(name) & !f.bit();
-    if reste == 0 && facteurs_disponibles(name) != 0 {
-        return Err("c'est le dernier facteur : utilisez `session retire-tout`");
-    }
-    *empreinte_du(slot, f) = Empreinte::verrouille();
-    Ok(())
+    modifie(name, |u| {
+        if u.facteurs() != 0 && u.facteurs() & !f.bit() == 0 {
+            return Err("c'est le dernier facteur : utilisez `session retire-tout`");
+        }
+        *u.facteur(f) = Empreinte::verrouille();
+        Ok(())
+    })
 }
 
 /// Retire tous les facteurs d'un compte (la session n'est plus protegee).
 pub fn retire_tous_facteurs(name: &str) -> Result<(), &'static str> {
-    let slot = slot_by_name(name).ok_or("utilisateur inconnu")?;
-    for f in [Facteur::MotDePasse, Facteur::Pin, Facteur::Schema] {
-        *empreinte_du(slot, f) = Empreinte::verrouille();
-    }
-    Ok(())
+    modifie(name, |u| {
+        for f in [Facteur::MotDePasse, Facteur::Pin, Facteur::Schema] { *u.facteur(f) = Empreinte::verrouille(); }
+        Ok(())
+    })
 }
 
 /// Un sel tire de la source d'aleas du noyau.
@@ -348,65 +287,49 @@ fn sel_neuf() -> [u8; LONGUEUR_SEL] {
 
 /// Verifie un couple (nom, mot de passe). Renvoie l'uid en cas de succes.
 pub fn authenticate(name: &str, pass: &str) -> Option<u16> {
-    let slot = slot_by_name(name)?;
-    unsafe {
-        if USERS[slot].mot_de_passe_correct(pass) { Some(USERS[slot].uid) } else { None }
-    }
+    let u = compte_nomme(name)?;
+    u.mot_de_passe_correct(pass).then_some(u.uid)
 }
 
 /// Resout un nom d'utilisateur en uid.
 pub fn uid_of_name(name: &str) -> Option<u16> {
-    slot_by_name(name).map(|s| unsafe { USERS[s].uid })
+    compte_nomme(name).map(|u| u.uid)
 }
 
 /// Renvoie le nom associe a un uid (ou "?" si inconnu).
-pub fn name_of_uid(uid: u16) -> &'static str {
-    match slot_by_uid(uid) {
-        Some(s) => unsafe { USERS[s].name_str() },
-        None => "?",
-    }
+pub fn name_of_uid(uid: u16) -> String {
+    compte(|u| u.uid == uid).map_or_else(|| String::from("?"), |u| String::from(u.name_str()))
 }
 
 /// Renvoie le repertoire d'accueil associe a un uid (ou "/").
-pub fn home_of_uid(uid: u16) -> &'static str {
-    match slot_by_uid(uid) {
-        Some(s) => unsafe { USERS[s].home_str() },
-        None => "/",
-    }
+pub fn home_of_uid(uid: u16) -> String {
+    compte(|u| u.uid == uid).map_or_else(|| String::from("/"), |u| String::from(u.home_str()))
 }
 
 /// Existe-t-il un compte pour cet uid ?
 pub fn uid_exists(uid: u16) -> bool {
-    slot_by_uid(uid).is_some()
+    compte(|u| u.uid == uid).is_some()
 }
 
 /// Liste tous les comptes (commande `users`).
 pub fn list() {
-    unsafe {
-        for i in 0..MAX_USERS {
-            if USERS[i].used {
-                crate::println!("{}:x:{}:{}:{}", USERS[i].name_str(), USERS[i].uid, USERS[i].gid, USERS[i].home_str());
-            }
-        }
+    for u in comptes() {
+        crate::println!("{}:x:{}:{}:{}", u.name_str(), u.uid, u.gid, u.home_str());
     }
 }
 
 /// Cree dans le RAMFS les repertoires d'accueil manquants (mode 700).
 pub fn create_home_dirs() {
+    let comptes = comptes();
     let mut fs = crate::fs::ramfs::fs();
-    unsafe {
-        for i in 0..MAX_USERS {
-            if !USERS[i].used { continue; }
-            let home = USERS[i].home_str();
-            let uid = USERS[i].uid;
-            if home == "/" { continue; }
-            if fs.resolve(home, 0).is_some() { continue; }
-            if let Some((parent, name)) = fs.resolve_parent_name(home, 0) {
-                if let Ok(idx) = fs.mkdir_at(parent, name) {
-                    fs.nodes[idx].uid = uid;
-                    fs.nodes[idx].gid = uid;
-                    fs.nodes[idx].mode = 0o700;
-                }
+    for u in &comptes {
+        let home = u.home_str();
+        if home == "/" || fs.resolve(home, 0).is_some() { continue; }
+        if let Some((parent, name)) = fs.resolve_parent_name(home, 0) {
+            if let Ok(idx) = fs.mkdir_at(parent, name) {
+                fs.nodes[idx].uid = u.uid;
+                fs.nodes[idx].gid = u.uid;
+                fs.nodes[idx].mode = 0o700;
             }
         }
     }
@@ -414,16 +337,21 @@ pub fn create_home_dirs() {
 
 // --- Session ---------------------------------------------------------------
 
+/// La session courante, telle qu'elle est a cet instant.
+#[derive(Clone, Copy)]
+pub struct Session {
+    uid: u16,
+}
+
 impl Session {
     pub fn uid(&self) -> u16 { self.uid }
     pub fn gid(&self) -> u16 { self.uid }
     pub fn is_root(&self) -> bool { self.uid == 0 }
-    pub fn username(&self) -> &'static str { name_of_uid(self.uid) }
-    pub fn home(&self) -> &'static str { home_of_uid(self.uid) }
-    pub fn set_uid(&mut self, uid: u16) { self.uid = uid; }
+    pub fn username(&self) -> String { name_of_uid(self.uid) }
+    pub fn home(&self) -> String { home_of_uid(self.uid) }
 }
 
-/// Accede a la session globale courante.
-pub fn session() -> &'static mut Session {
-    unsafe { &mut SESSION }
-}
+pub fn session() -> Session { Session { uid: SESSION.load(Ordering::Acquire) } }
+
+/// Ouvre la session de `uid`.
+pub fn ouvre_session(uid: u16) { SESSION.store(uid, Ordering::Release) }

@@ -268,7 +268,7 @@ enum Sep { Always, And, Or }
 pub fn run() -> ! {
     loop {
         let uid = login_screen();
-        users::session().set_uid(uid);
+        users::ouvre_session(uid);
         dmesg::log("shell: session ouverte");
         session_loop();
         dmesg::log("shell: session fermee");
@@ -387,7 +387,7 @@ fn print_prompt(cwd: usize) {
 
 /// Boucle de session : prompt + execution, jusqu'a `logout`/`exit`.
 fn session_loop() {
-    let mut cwd = ramfs::fs().resolve(users::session().home(), 0).unwrap_or(0);
+    let mut cwd = ramfs::fs().resolve(&users::session().home(), 0).unwrap_or(0);
     let mut line_buf = [0u8; 256];
     let mut agent = agent::Agent::default();
 
