@@ -221,11 +221,6 @@ pub fn parse_node(node: usize) -> Result<ElfHeader, &'static str> {
 /// juge ici, avant la premiere allocation. Un fichier abime ou hostile est
 /// refuse ; il n'arrete pas la machine. `total` : taille du fichier.
 fn verifie_image(header: &ElfHeader, base: u64, total: u64) -> Result<(), &'static str> {
-    // Une entree non canonique ferait fauter le retour vers le programme.
-    let entree = base.checked_add(header.entry).ok_or("point d'entree hors de l'espace utilisateur")?;
-    if !vmm::is_user_range(entree, 1) {
-        return Err("point d'entree hors de l'espace utilisateur");
-    }
     for ph in &header.headers {
         let dans_le_fichier = ph.offset.checked_add(ph.filesz).is_some_and(|fin| fin <= total);
         match ph.kind {
@@ -239,6 +234,11 @@ fn verifie_image(header: &ElfHeader, base: u64, total: u64) -> Result<(), &'stat
             PT_TLS | PT_PHDR if base.checked_add(ph.vaddr).is_none() => return Err("segment overflow"),
             _ => {}
         }
+    }
+    // Une entree non canonique ferait fauter le retour vers le programme.
+    // Jugee apres les segments, dont le refus dit quoi corriger.
+    if !base.checked_add(header.entry).is_some_and(|entree| vmm::is_user_range(entree, 1)) {
+        return Err("point d'entree hors de l'espace utilisateur");
     }
     Ok(())
 }

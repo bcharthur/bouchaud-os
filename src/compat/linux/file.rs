@@ -1087,8 +1087,15 @@ fn ecrit_octets_interne(fd: i32, data: &[u8], verrou_tenu: bool) -> i64 {
     }
 }
 
+/// Vecteurs par appel, comme Linux (`UIO_MAXIOV`). Des vecteurs vides ne
+/// coutent rien au programme : sans borne, il en faisait lire sans fin au noyau.
+pub(super) const IOV_MAX: usize = 1024;
+
 /// `readv` : lectures vectorisees (`struct iovec { void *base; size_t len; }`).
 pub fn sys_readv(fd: i32, iov: u64, count: usize) -> i64 {
+    if count > IOV_MAX {
+        return -errno::EINVAL;
+    }
     let mut total = 0i64;
     for index in 0..count {
         let base = match user_read_u64(iov.wrapping_add((index * 16) as u64)) {
@@ -1131,7 +1138,7 @@ pub fn sys_readv(fd: i32, iov: u64, count: usize) -> i64 {
 /// Les vecteurs d'un `writev`, rassembles s'ils sont plusieurs et tiennent en
 /// `PIPE_BUF` octets ; `None` sinon (chemin vecteur par vecteur).
 fn rassemble_court(iov: u64, count: usize) -> Option<Result<Vec<u8>, i64>> {
-    if !(2..=1024).contains(&count) {
+    if !(2..=IOV_MAX).contains(&count) {
         return None;
     }
     let mut vecteurs = Vec::with_capacity(count);
@@ -1160,6 +1167,9 @@ fn rassemble_court(iov: u64, count: usize) -> Option<Result<Vec<u8>, i64>> {
 
 /// `writev` : le chemin qu'emprunte tout `printf` de musl.
 pub fn sys_writev(fd: i32, iov: u64, count: usize) -> i64 {
+    if count > IOV_MAX {
+        return -errno::EINVAL;
+    }
     // BOUCHAUD_TUBE_ATOMIQUE_V1 : un `writev` est UNE ecriture. Jusqu'a
     // PIPE_BUF octets en tout, ses vecteurs partent d'un seul `ecrit_octets` :
     // musl vide son tampon stdio par un `writev` a deux vecteurs, qu'un autre
