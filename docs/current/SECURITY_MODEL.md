@@ -21,10 +21,11 @@ Une application téléchargée (`Applications/NOM`, un paquet, un programme Wind
 
 - L'identité vient du chemin de l'exécutable, suivie par le noyau à travers `fork` et `exec` ; un interpréteur du système lancé par l'application la garde.
 - Seul un clic sur le panneau du bureau répond : aucune application ne peut le dessiner ni le valider.
+- Un retrait coupe aussi ce qui est déjà ouvert, dans tous les processus de l'application : document ouvert ou projeté, connexion, prise, carte graphique ([`retrait.rs`](../../src/kernel/security/retrait.rs)). Une connexion rendue ensuite est à rouvrir.
 - Les secrets (`.ssh`, jetons) restent refusés même avec l'accès aux documents.
 - Le système et ce qu'il livre ne passent pas par ici : leur frontière est le profil ci-dessous.
 
-Règles : [`permissions.rs`](../../src/kernel/security/permissions.rs), pures et testées sur l'hôte ; application : `autorisations.rs`. Banc : `tools/ci/banc_permissions.py`, 34 contrôles. Limites : [liste](KNOWN_LIMITATIONS.md).
+Règles : [`permissions.rs`](../../src/kernel/security/permissions.rs), pures et testées sur l'hôte ; application : `autorisations.rs`. Banc : `tools/ci/banc_permissions.py`, 43 contrôles. Limites : [liste](KNOWN_LIMITATIONS.md).
 
 ## Profils du navigateur : autorités maximales observées
 | Profil | JIT | NET_CONNECT | DEVICE_IO | IPC_TRANSFER | Sandbox / exec appelant |

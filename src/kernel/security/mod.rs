@@ -14,6 +14,7 @@ pub mod permissions;
 pub mod policy;
 pub mod profile;
 pub mod repetition;
+pub mod retrait;
 pub mod sandbox;
 pub mod syscall;
 

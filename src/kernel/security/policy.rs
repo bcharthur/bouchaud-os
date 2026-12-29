@@ -356,7 +356,11 @@ pub fn renonce_secrets_current() {
     avec_entree(&task::current_process(), |e| e.capabilities = e.capabilities.without(Capabilities::SECRETS));
 }
 
-/// Le processus `pid` detient-il les secrets de l'utilisateur ?
+/// Les processus de cette application, enfants compris.
+pub fn processus_de(application: u16) -> Vec<u32> {
+    CONTEXTS.lock().iter().filter(|e| application != 0 && e.application == application).map(|e| e.pid).collect()
+}
+
 /// Un script d'une application (`AppRun`) s'execute sous l'image de son
 /// interpreteur, un programme du systeme : c'est le SCRIPT qui dit a qui il
 /// appartient. Il perd aussi les identifiants, comme tout programme installe.
@@ -372,6 +376,7 @@ pub fn script_de(process: &task::Process, chemin: &str) {
     });
 }
 
+/// Le processus `pid` detient-il les secrets de l'utilisateur ?
 pub fn detient_secrets(pid: u32) -> bool {
     task::process_by_pid(pid).is_some_and(|p| avec_entree(&p, |e| e.capabilities.contains(Capabilities::SECRETS)))
 }
