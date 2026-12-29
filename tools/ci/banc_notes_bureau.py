@@ -41,6 +41,9 @@ class Banc(BancUtilisable):
         cc = ["musl-gcc", "-O2", "-static-pie", "-fPIE"]
         subprocess.run(cc + ["-I", str(RACINE / "userland/libs/police"), "-o", str(b / "notes-gui"),
                              str(RACINE / "userland/apps/notes/notes-gui.c")], check=True)
+        # Comme build_bo_pkg.sh : un runner neuf n'a pas cette cible.
+        subprocess.run(["rustup", "target", "add", "x86_64-unknown-linux-musl"], cwd=RACINE,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         subprocess.run(["rustc", "--edition", "2021", "--target", "x86_64-unknown-linux-musl", "-C", "opt-level=2",
                         "-C", "panic=abort", "-o", str(b / "essai-rust"),
                         str(RACINE / "userland/apps/essai-rust/essai.rs")], check=True)
