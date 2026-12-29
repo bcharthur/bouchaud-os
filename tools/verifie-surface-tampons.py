@@ -60,7 +60,7 @@ ENVOI = ("            if !self.envoie(Genre::Liberation, &charge) {\n"
          "                self.bilan.liberations_retardees += 1;\n                break;\n            }\n"
          "            self.tampons.liberation_envoyee(t);")
 APRES = "        self.envoie_liberations();\n        trame_prete\n    }"
-FACE = "surface.copie_ligne_de(client.face(), y - zy, colonne, pris, destination);"
+FACE = "surface.copie_ligne_de(client.face(), ligne, colonne, pris, destination);"
 # BOUCHAUD_BUREAU_RING3_2A : le pont vers le compositeur ring 3 lit, lui aussi,
 # la FACE -- et seulement elle.
 FACE_PONT = "    let face = c.face();"
@@ -196,7 +196,7 @@ def negatifs(t: dict, src: str) -> list:
         ("liberation marquee sans envoi", "client", "                self.bilan.liberations_retardees += 1;\n                break;\n",
          "                self.bilan.liberations_retardees += 1;\n"),
         ("liberations jamais envoyees", "client", "        self.envoie_liberations();\n        trame_prete", "        trame_prete"),
-        ("composition hors face", "widgets", FACE, "surface.copie_ligne_de(0, y - zy, colonne, pris, destination);"),
+        ("composition hors face", "widgets", FACE, "surface.copie_ligne_de(0, ligne, colonne, pris, destination);"),
         ("pont ring 3 hors face", "pont", FACE_PONT, "    let face = 0usize;"),
         ("regle impure", "pur", "pub fn trame_prete(", "pub unsafe fn trame_prete("),
         ("lecture hors tampons", "surface", "tampon >= self.tampons || ", ""),
