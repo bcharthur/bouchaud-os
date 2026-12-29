@@ -1,0 +1,33 @@
+#!/bin/busybox sh
+# Seul programme de l'image : charger l'environnement en memoire, jouer la
+# qualification P13, renvoyer les preuves, redemarrer. Aucun disque accessible.
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t proc p /proc; mount -t sysfs s /sys; mount -t devtmpfs d /dev
+mkdir -p /dev/pts /dev/shm; mount -t devpts p /dev/pts
+[ -e /dev/watchdog ] && watchdog -T 60 -t 10 /dev/watchdog
+dit() { echo "<4>P13 $*" > /dev/kmsg; }
+HOTE=$(cat /hote)
+dit "Qualification P13 sous Linux natif. Aucun disque accessible. Hote : $HOTE"
+R=/r; mkdir -p $R; mount -t tmpfs -o size=75%,mode=755 t $R
+reseau=non
+for essai in 1 2 3 4 5 6 7 8; do
+  for c in /sys/class/net/*; do n=${c##*/}; [ $n = lo ] && continue
+    ip link set $n up; udhcpc -i $n -n -q -t 5 -s /dhcp > /dev/null 2>&1
+  done
+  ip link set lo up
+  if wget -q -T 60 -O - http://$HOTE/racine.tgz | tar -xz -C $R && [ -f $R/pret ]; then reseau=oui; break; fi
+  sleep 5
+done
+if [ $reseau = oui ]; then
+  dit "environnement charge ; campagne en cours (1 h environ)"
+  for m in proc sys dev; do mount --bind /$m $R/$m; done
+  mkdir -p $R/tmp $R/dev/shm; mount -t tmpfs s $R/dev/shm
+  mount -t cgroup2 c $R/sys/fs/cgroup
+  chroot $R /campagne.sh "$HOTE" > $R/campagne.out 2>&1
+  dit "campagne terminee code=$?"
+  tail -5 $R/campagne.out > /dev/kmsg
+else
+  dit "ECHEC environnement non recu"
+fi
+sleep 10; reboot -f
