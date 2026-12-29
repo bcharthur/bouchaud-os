@@ -3,7 +3,7 @@
 // The AP behaviour remains direct. If CPU0 ever receives a reschedule IPI while
 // it was running userland, the same BSP-defer policy applies.
 
-extern "x86-interrupt" fn reschedule_interrupt_handler(stack: InterruptStackFrame) {
+fn reschedule_interrupt_handler(stack: InterruptStackFrame) {
     let entree_tsc = crate::arch::x86_64::cpu::rdtsc();
     smp::note_premiere_irq(smp::RESCHEDULE_VECTOR, stack.instruction_pointer.as_u64(), stack.stack_pointer.as_u64());
     let _gs = GsGuard::enter(&stack);

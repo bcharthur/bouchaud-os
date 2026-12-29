@@ -53,7 +53,7 @@ pub static TICS_RAFALE_PIT: core::sync::atomic::AtomicU64 = core::sync::atomic::
 pub static PURGES_PIT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 const RAFALE_PURGE: u64 = 8;
 
-extern "x86-interrupt" fn timer_interrupt_handler(stack: InterruptStackFrame) {
+fn timer_interrupt_handler(stack: InterruptStackFrame) {
     let entree_tsc = crate::arch::x86_64::cpu::rdtsc();
     smp::note_premiere_irq(InterruptIndex::Timer.as_u8(), stack.instruction_pointer.as_u64(), stack.stack_pointer.as_u64());
     let _gs = GsGuard::enter(&stack);

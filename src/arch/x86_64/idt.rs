@@ -41,11 +41,11 @@ pub fn init() {
         IDT.invalid_opcode.set_handler_addr(x86_64::VirtAddr::new(bo_ud_entree as usize as u64));
         IDT.divide_error.set_handler_fn(divide_error_handler);
         IDT.stack_segment_fault.set_handler_fn(stack_segment_handler);
-        IDT[InterruptIndex::Timer.as_usize()].set_handler_fn(timer_interrupt_handler);
+        IDT[InterruptIndex::Timer.as_usize()].set_handler_addr(x86_64::VirtAddr::new(bo_minuteur_entree as usize as u64));
         IDT[InterruptIndex::Keyboard.as_usize()].set_handler_fn(keyboard_interrupt_handler);
         IDT[InterruptIndex::Mouse.as_usize()].set_handler_fn(mouse_interrupt_handler);
         IDT[InterruptIndex::AtaPrimary.as_usize()].set_handler_fn(ata_primary_handler);
-        IDT[smp::RESCHEDULE_VECTOR as usize].set_handler_fn(reschedule_interrupt_handler);
+        IDT[smp::RESCHEDULE_VECTOR as usize].set_handler_addr(x86_64::VirtAddr::new(bo_replanifie_entree as usize as u64));
         IDT[smp::PANIC_STOP_VECTOR as usize].set_handler_fn(panic_stop_handler);
         IDT[smp::TLB_SHOOTDOWN_VECTOR as usize].set_handler_fn(tlb_shootdown_interrupt_handler);
         // BOUCHAUD_VIRTIO_GPU_IRQ_V1 : achevements virtio-gpu (MSI-X vers le LAPIC).
@@ -85,6 +85,7 @@ include!("idt/imprevus.rs");
 include!("idt/preemption.rs");
 include!("idt/timer.rs");
 include!("idt/reschedule.rs");
+include!("idt/signaux.rs");
 
 // IRQ périphériques fragmentées par responsabilité.
 include!("idt/keyboard.rs");
