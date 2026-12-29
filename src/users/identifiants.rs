@@ -23,7 +23,7 @@ use alloc::string::String;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use super::motdepasse::Empreinte;
-use super::{installe, slot_by_name, MAX_USERS, USERS};
+use super::{compte_nomme, comptes, installe, modifie};
 
 const DOSSIER: &str = ".bouchaud";
 const FICHIER: &str = "identifiants";
@@ -83,24 +83,18 @@ pub fn exporte() -> String {
     s.push_str(ENTETE);
     s.push('\n');
     s.push_str(&alloc::format!("OPTIONS inactivite={}\n", inactivite_s()));
-    unsafe {
-        for i in 0..MAX_USERS {
-            let u = &USERS[i];
-            if !u.used {
-                continue;
-            }
-            // Un compte sans aucun facteur n'a rien a ecrire.
-            if u.empreinte.est_verrouille() && u.pin.est_verrouille() && u.schema.est_verrouille() {
-                continue;
-            }
-            s.push_str(&alloc::format!("{} {} {} ", u.name_str(), u.uid, u.home_str()));
-            hex(&u.empreinte.serialise(), &mut s);
-            s.push(' ');
-            hex(&u.pin.serialise(), &mut s);
-            s.push(' ');
-            hex(&u.schema.serialise(), &mut s);
-            s.push('\n');
+    for u in comptes() {
+        // Un compte sans aucun facteur n'a rien a ecrire.
+        if u.facteurs() == 0 {
+            continue;
         }
+        s.push_str(&alloc::format!("{} {} {} ", u.name_str(), u.uid, u.home_str()));
+        hex(&u.empreinte.serialise(), &mut s);
+        s.push(' ');
+        hex(&u.pin.serialise(), &mut s);
+        s.push(' ');
+        hex(&u.schema.serialise(), &mut s);
+        s.push('\n');
     }
     s
 }
@@ -132,15 +126,14 @@ pub fn importe(texte: &str) -> usize {
         else {
             continue;
         };
-        if slot_by_name(nom).is_none() && installe(nom, Empreinte::verrouille(), uid, home).is_err() {
+        if compte_nomme(nom).is_none() && installe(nom, Empreinte::verrouille(), Some(uid), home).is_err() {
             continue;
         }
-        let Some(slot) = slot_by_name(nom) else { continue };
-        unsafe {
-            USERS[slot].empreinte = mdp;
-            USERS[slot].pin = pin;
-            USERS[slot].schema = schema;
-        }
+        let pose = modifie(nom, |u| {
+            (u.empreinte, u.pin, u.schema) = (mdp, pin, schema);
+            Ok(())
+        });
+        if pose.is_err() { continue; }
         n += 1;
     }
     n

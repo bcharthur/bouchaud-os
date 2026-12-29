@@ -51,7 +51,7 @@ pub fn run_if_present() {
 
     // Pas de connexion en mode non interactif : le script s'execute en root,
     // comme un `init`. C'est aussi ce qui lui permet de lire tout le disque.
-    users::session().set_uid(0);
+    users::ouvre_session(0);
 
     // La sortie doit atteindre l'hote pour qu'il puisse l'analyser. On recopie
     // au fil de l'eau : si le noyau panique au milieu du scenario, tout ce qui

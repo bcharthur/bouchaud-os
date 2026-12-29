@@ -13,7 +13,7 @@ use alloc::string::String;
 /// Le dossier personnel de la session courante.
 pub fn dossier_personnel() -> String {
     let s = crate::users::session();
-    chemin(s.username(), crate::fs::persistance::zone_disponible(), s.home())
+    chemin(&s.username(), crate::fs::persistance::zone_disponible(), &s.home())
 }
 
 /// Cree, s'ils manquent, le dossier personnel de la session et ses
@@ -21,9 +21,9 @@ pub fn dossier_personnel() -> String {
 /// noeud existant.
 pub fn prepare_session() -> Option<usize> {
     let s = crate::users::session();
-    let (compte, uid, gid) = (s.username(), s.uid(), s.gid());
+    let (compte, uid, gid) = (&s.username(), s.uid(), s.gid());
     let durable = crate::fs::persistance::zone_disponible();
-    let cible = chemin(compte, durable, s.home());
+    let cible = chemin(compte, durable, &s.home());
     if !durable || !nom_acceptable(compte) {
         // Sans zone, l'accueil declare reste ce qu'il etait.
         return crate::fs::ramfs::fs().resolve(&cible, 0);

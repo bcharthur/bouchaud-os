@@ -325,8 +325,8 @@ pub fn su(argc: usize, argv: &[&str; 12], cwd: &mut usize) {
     let pass = read_pass("Mot de passe: ", &mut buf);
     match users::authenticate(target, pass) {
         Some(uid) => {
-            users::session().set_uid(uid);
-            *cwd = ramfs::fs().resolve(users::session().home(), 0).unwrap_or(0);
+            users::ouvre_session(uid);
+            *cwd = ramfs::fs().resolve(&users::session().home(), 0).unwrap_or(0);
             println!("session: {}", users::session().username());
         }
         None => {
@@ -387,12 +387,9 @@ pub fn userdel(argc: usize, argv: &[&str; 12]) {
 
 /// `passwd [user]` : change un mot de passe (soi-meme, ou tout compte si root).
 pub fn passwd(argc: usize, argv: &[&str; 12]) {
-    let target = if argc >= 2 {
-        argv[1]
-    } else {
-        users::session().username()
-    };
-    if argc >= 2 && argv[1] != users::session().username() && !users::session().is_root() {
+    let moi = users::session().username();
+    let target = if argc >= 2 { argv[1] } else { moi.as_str() };
+    if argc >= 2 && argv[1] != moi && !users::session().is_root() {
         println!("passwd: seul root peut changer le mot de passe d'un autre compte");
         return;
     }
@@ -407,7 +404,7 @@ pub fn passwd(argc: usize, argv: &[&str; 12]) {
 /// `session` : gerer la protection de la session (mot de passe, PIN, schema).
 pub fn session(argc: usize, argv: &[&str; 12]) {
     use crate::users::verrou::Facteur;
-    let moi = users::session().username();
+    let moi = &users::session().username();
     let sous = if argc >= 2 { argv[1] } else { "etat" };
     let facteur = |n: &str| match n {
         "mdp" => Some(Facteur::MotDePasse),
@@ -570,7 +567,7 @@ pub fn tree(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
 
 pub fn cd(argc: usize, argv: &[&str; 12], cwd: &mut usize) -> i32 {
     if argc < 2 {
-        *cwd = ramfs::fs().resolve(users::session().home(), 0).unwrap_or(0);
+        *cwd = ramfs::fs().resolve(&users::session().home(), 0).unwrap_or(0);
         return 0;
     }
     let fs = ramfs::fs();
