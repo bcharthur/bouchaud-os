@@ -1981,9 +1981,19 @@ pub fn sync_persistant() -> i32 {
 // Mode utilisateur : binaires Linux natifs en ring 3
 // ---------------------------------------------------------------------------
 
+/// Lance un programme et attend sa fin : par `task::run` depuis le shell texte,
+/// par des tubes depuis le fil de commande du Terminal.
+fn execute(chemin: &str, args: &[String], cwd: usize) -> Result<i32, String> {
+    use crate::gui::apps::terminal_exec;
+    if terminal_exec::sur_son_fil() { return terminal_exec::execute(args, cwd, crate::shell::take_stdin()) }
+    crate::kernel::exec::exec(chemin, args, &crate::kernel::exec::shell_environment(), cwd)
+}
+
 /// `exec <binaire> [args...]` : charge un ELF64 et l'execute en ring 3.
-pub fn exec_cmd(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
-    if argc < 2 {
+pub fn exec_cmd(line: &str, cwd: usize) -> i32 {
+    let args: alloc::vec::Vec<String> = crate::shell::mots_de(line).into_iter().skip(1)
+        .filter(|a| !a.is_empty()).map(String::from).collect();
+    let Some(nom) = args.first() else {
         println!("usage: exec <binaire-elf64> [arguments...]");
         println!(
             "  le binaire doit etre statique-PIE, ou lie a {:#x}",
@@ -1991,18 +2001,11 @@ pub fn exec_cmd(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
         );
         println!("  voir tools/userland/README.md pour la chaine musl");
         return 1;
-    }
-    let mut args = alloc::vec::Vec::new();
-    for i in 1..argc {
-        if !argv[i].is_empty() {
-            args.push(String::from(argv[i]));
-        }
-    }
-    let env = crate::kernel::exec::shell_environment();
-    match crate::kernel::exec::exec(argv[1], &args, &env, cwd) {
+    };
+    match execute(nom, &args, cwd) {
         Ok(code) => {
             if code != 0 {
-                println!("exec: {} termine avec le code {}", argv[1], code);
+                println!("exec: {} termine avec le code {}", nom, code);
             }
             code
         }
@@ -2030,11 +2033,9 @@ pub fn exec_cmd(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
 /// introuvable dit qu'il est introuvable, un fichier present mais non
 /// executable dit qu'il ne l'est pas. Confondre les deux, c'est envoyer
 /// chercher un binaire manquant qui est en fait la, sans son bit `+x`.
-pub fn execute_programme(line: &str, argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
-    let nom = argv[0];
-    if nom.is_empty() {
-        return 0;
-    }
+pub fn execute_programme(line: &str, cwd: usize) -> i32 {
+    let mots = crate::shell::mots_de(line);
+    let Some(nom) = mots.first().copied().filter(|n| !n.is_empty()) else { return 0 };
 
     let chemin = match resout_programme(nom, cwd) {
         Some(chemin) => chemin,
@@ -2058,17 +2059,9 @@ pub fn execute_programme(line: &str, argc: usize, argv: &[&str; 12], cwd: usize)
         }
     }
 
-    let mut args = alloc::vec::Vec::new();
-    args.push(String::from(chemin.as_str()));
-    for i in 1..argc {
-        if !argv[i].is_empty() {
-            args.push(String::from(argv[i]));
-        }
-    }
-    let _ = line;
-
-    let env = crate::kernel::exec::shell_environment();
-    match crate::kernel::exec::exec(&chemin, &args, &env, cwd) {
+    let mut args = alloc::vec![chemin.clone()];
+    args.extend(mots[1..].iter().filter(|a| !a.is_empty()).map(|a| String::from(*a)));
+    match execute(&chemin, &args, cwd) {
         Ok(code) => code,
         Err(message) => {
             vga::set_color(vga::COLOR_RED);

@@ -7,7 +7,7 @@
 pub(crate) mod agent;
 mod bureau;
 mod mots;
-pub use mots::{hors_guillemets, octets, remainder_after_tokens, tokenize, Protection};
+pub use mots::{hors_guillemets, mots as mots_de, octets, remainder_after_tokens, tokenize, Protection};
 pub mod commands;
 pub mod editor;
 pub mod history;
@@ -617,7 +617,8 @@ fn run_line(line: &str, cwd: &mut usize) {
 
 fn run_chained(seg: &str, sep: Sep, cwd: &mut usize) {
     let seg = trim(seg);
-    if seg.is_empty() { return; }
+    // Une ligne interrompue s'arrete la : `sleep 100 ; rm x` n'efface rien.
+    if seg.is_empty() || crate::gui::apps::terminal_exec::ligne_interrompue() { return; }
     let run = match sep {
         Sep::Always => true,
         Sep::And => last_status() == 0,
@@ -2096,7 +2097,7 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
         "stat" => c::stat(argc, &argv, *cwd),
         "chmod" => c::chmod(argc, &argv, *cwd),
         "chown" => c::chown(argc, &argv, *cwd),
-        "echo" => { println!("{}", remainder_after_tokens(line, 1)); 0 }
+        "echo" => { println!("{}", mots::texte(line, 1)); 0 }
         "date" => { c::date(); 0 }
         "bip" => c::bip(argc, &argv),
         "volume" => c::volume(argc, &argv),
@@ -2369,7 +2370,7 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
         "pybrowser" => c::pybrowser_cmd(argc, &argv, *cwd),
 
         // Mode utilisateur : execution de binaires Linux natifs en ring 3.
-        "exec" => c::exec_cmd(argc, &argv, *cwd),
+        "exec" => c::exec_cmd(line, *cwd),
         "elfinfo" => c::elfinfo(argc, &argv, *cwd),
         "usermode" => { crate::kernel::exec::selftest(*cwd); 0 }
         "poll-selftest" => crate::kernel::exec::poll_selftest(*cwd),
@@ -2402,7 +2403,7 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
         //
         // Un autorun, un lanceur de bureau ou un script tiers n'a aucune raison
         // de connaitre ce mot-cle : il n'existe dans aucun shell POSIX.
-        _ => c::execute_programme(line, argc, &argv, *cwd),
+        _ => c::execute_programme(line, *cwd),
     }
 }
 
