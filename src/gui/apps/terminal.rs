@@ -78,7 +78,13 @@ fn sur_place(cmd: &str) -> bool {
 
 /// Le programme et ses arguments, si la ligne n'est que cela.
 fn programme(cmd: &str, cwd: usize) -> Option<Vec<String>> {
-    if cmd.contains([';', '&', '|', '>', '<', '$', '\\', '`']) { return None }
+    // Une ligne a operateur ou a variable va au shell ; entre guillemets, c'est
+    // du texte (`python3 -c "import os; print(1)"`).
+    if crate::shell::octets(cmd).any(|(_, b, p)| match p {
+        crate::shell::Protection::Aucune => matches!(b, b';' | b'&' | b'|' | b'>' | b'<' | b'$' | b'\\' | b'`'),
+        crate::shell::Protection::Double => b == b'$',
+        crate::shell::Protection::Simple => false,
+    }) { return None }
     let mut m = [""; 12];
     let n = crate::shell::tokenize(cmd, &mut m);
     let args = if m[0] == "exec" { &m[1..n] } else { &m[..n] };

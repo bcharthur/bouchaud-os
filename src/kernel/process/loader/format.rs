@@ -61,6 +61,25 @@ pub fn identifie(data: &[u8]) -> Format {
     Format::Inconnu
 }
 
+/// Octets lus en tete d'un script : comme Linux (`BINPRM_BUF_SIZE`).
+pub const TETE_SCRIPT: usize = 256;
+
+/// `#!interpreteur [argument]`. `None` : pas un script. `Err` : premiere ligne
+/// illisible, vide, ou plus longue que la tete -- un chemin coupe lancerait un
+/// autre programme.
+pub fn shebang(tete: &[u8]) -> Result<Option<(&str, &str)>, ()> {
+    let Some(reste) = tete.strip_prefix(b"#!") else { return Ok(None) };
+    let fin = match reste.iter().position(|&b| b == b'\n') {
+        Some(n) => n,
+        None if tete.len() >= TETE_SCRIPT => return Err(()),
+        None => reste.len(),
+    };
+    let ligne = core::str::from_utf8(&reste[..fin]).map_err(|_| ())?.trim();
+    let (interprete, argument) = ligne.split_once([' ', '\t']).unwrap_or((ligne, ""));
+    if interprete.is_empty() { return Err(()); }
+    Ok(Some((interprete, argument.trim())))
+}
+
 /// Offset de l'en-tete PE annonce par le prefixe MZ, s'il est plausible.
 pub fn offset_pe(data: &[u8]) -> Option<usize> {
     if data.len() < E_LFANEW + 4 {

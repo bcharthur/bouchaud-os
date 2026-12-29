@@ -1,4 +1,5 @@
 //! `rustc --edition 2021 --test tools/shell/test_mots.rs`
+extern crate alloc;
 #[path = "../../src/shell/mots.rs"]
 mod mots;
 use mots::*;
@@ -27,4 +28,51 @@ fn le_reste_ne_change_pas() {
     assert_eq!(remainder_after_tokens("echo a  b", 1), "a  b");
     assert_eq!(remainder_after_tokens("echo", 1), "");
     assert_eq!(remainder_after_tokens("echo", 3), "");
+}
+
+fn coupe(l: &str) -> Vec<&str> {
+    let (mut v, mut d) = (Vec::new(), 0);
+    while let Some(p) = hors_guillemets(l, d, |b| b == b';' || b == b'|') { v.push(&l[d..p]); d = p + 1; }
+    v.push(&l[d..]);
+    v
+}
+
+#[test]
+fn un_operateur_entre_guillemets_est_du_texte() {
+    assert_eq!(coupe("echo \"a; reboot\""), ["echo \"a; reboot\""]);
+    assert_eq!(coupe("python3 -c 'import os; print(1|2)' ; ls"), ["python3 -c 'import os; print(1|2)' ", " ls"]);
+    assert_eq!(coupe("a \"x;y\";b|c"), ["a \"x;y\"", "b", "c"]);
+    assert_eq!(coupe("export U='http://a/?x;y'"), ["export U='http://a/?x;y'"]);
+    assert_eq!(coupe("export U='a'\\''b;c'"), ["export U='a'\\''b;c'"]);
+}
+
+#[test]
+fn une_apostrophe_de_phrase_ne_protege_rien() {
+    assert_eq!(coupe("echo l'heure; ls"), ["echo l'heure", " ls"]);
+    assert_eq!(coupe("echo 'jamais ferme; ls"), ["echo 'jamais ferme", " ls"]);
+    assert_eq!(coupe("echo l'un; echo l'autre"), ["echo l'un", " echo l'autre"]);
+}
+
+#[test]
+fn les_variables() {
+    let v = |n: &str| match n { "HOME" => Some("/h; ls".to_string()), _ => None };
+    assert_eq!(developpe("\u{e9}t\u{e9} $HOME/\u{e0} $?", 7, v), "\u{e9}t\u{e9} /h; ls/\u{e0} 7");
+    assert_eq!(developpe("a${HOME}b ${RIEN}$ $", 0, v), "a/h; lsb $ $");
+    assert_eq!(developpe("e '$HOME' \"$HOME\"", 0, v), "e '$HOME' \"/h; ls\"");
+    assert_eq!(developpe("${HOME", 0, v), "${HOME");
+    assert_eq!(developpe("$HOME$HOME", 0, v), "/h; ls/h; ls");
+}
+
+#[test]
+fn aucune_ligne_ne_fait_tomber_le_shell() {
+    let pieces = ["'", "\"", ";", "|", "&", ">", "$", "{", "}", "?", "\u{e9}", " ", "a", "=", "\\"];
+    let mut g = 0x9e37_79b9_7f4a_7c15u64;
+    for _ in 0..200_000 {
+        let mut l = String::new();
+        for _ in 0..(g % 14) { g ^= g << 13; g ^= g >> 7; g ^= g << 17; l.push_str(pieces[(g % 15) as usize]); }
+        g = g.wrapping_mul(6364136223846793005).wrapping_add(1);
+        assert_eq!(coupe(&l).len(), 1 + octets(&l).filter(|&(_, b, p)| p == Protection::Aucune && matches!(b, b';' | b'|')).count());
+        developpe(&l, 1, |_| None);
+        mots_de(&l);
+    }
 }
