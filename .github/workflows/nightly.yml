@@ -108,6 +108,9 @@ jobs:
           graine=$((GITHUB_RUN_NUMBER * 10000))
           tools/ci/assaut_appels.py --boot image/bootimage-bouchaud-os.bin --graine "$graine" --manches 1000 --sortie assaut/un
           tools/ci/assaut_appels.py --boot image/bootimage-bouchaud-os.bin --graine "$((graine + 5000))" --manches 2000 --ensemble 4 --sortie assaut/quatre
+          for f in fichiers cadres; do
+            tools/ci/assaut_appels.py --boot image/bootimage-bouchaud-os.bin --graine "$graine" --manches 1000 --ensemble 4 --famille "$f" --sortie "assaut/$f"
+          done
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

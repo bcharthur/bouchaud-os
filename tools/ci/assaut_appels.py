@@ -4,6 +4,9 @@
     tools/ci/assaut_appels.py --boot BOOTIMAGE [--manches 1500] [--ensemble 4] [--accel kvm]
     tools/ci/assaut_appels.py --boot BOOTIMAGE --rejoue GRAINE     # chaque appel ecrit avant d'etre lance
 
+`--famille fichiers` : programmes aux en-tetes abimes. `--famille cadres` : cadres de
+signal, gestionnaires et piles absurdes.
+
 Lance `tools/userland/assaut.c` dans une vraie machine. Panique, machine muette
 ou processus impossible a tuer : la graine est notee et la suite reprend a la
 graine suivante sur une machine neuve.
@@ -31,8 +34,9 @@ def passe(o, graine: int, manches: int, bavard: bool) -> tuple[int, str | None, 
     scen = o.sortie / "scen"
     shutil.rmtree(scen, ignore_errors=True)
     (scen / "bin").mkdir(parents=True)
-    shutil.copy(o.sortie / "assaut", scen / "bin/assaut")
-    (scen / "autorun").write_text(f"/bin/assaut {graine} {manches} {o.appels} {1 if bavard else o.ensemble}{' -v' if bavard else ''}\n")
+    programme = f"/bin/assaut-{o.famille}"
+    shutil.copy(o.sortie / "assaut", scen / programme[1:])
+    (scen / "autorun").write_text(f"{programme} {graine} {manches} {o.appels} {1 if bavard else o.ensemble}{' -v' if bavard else ''}\n")
     disque, journal = o.sortie / "disque.img", o.sortie / f"serie-{graine}.log"
     subprocess.run(["./mkdisk.sh", str(scen)], cwd=RACINE / "tools/userland", check=True,
                    env=dict(os.environ, IMAGE=str(disque)), stdout=subprocess.DEVNULL)
@@ -74,6 +78,8 @@ def main() -> int:
     ap.add_argument("--manches", type=int, default=1500)
     ap.add_argument("--appels", type=int, default=400)
     ap.add_argument("--ensemble", type=int, default=1, help="manches simultanees : courses entre coeurs")
+    ap.add_argument("--famille", choices=("appels", "fichiers", "cadres"), default="appels",
+                    help="appels au hasard, programmes au format abime, registres absurdes")
     ap.add_argument("--rejoue", type=int, help="une seule graine, chaque appel ecrit au journal")
     o = ap.parse_args()
     o.boot, o.sortie = o.boot.resolve(), o.sortie.resolve()

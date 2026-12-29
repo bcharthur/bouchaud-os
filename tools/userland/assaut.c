@@ -132,6 +132,86 @@ static void manche(uint64_t graine, long appels, int bavard)
     }
 }
 
+static void libre_adresse(void) { _exit(0); }
+
+static uint64_t bizarre(void)
+{
+    static const uint64_t v[] = { 0, 1, 55, 4095, 4096, 0x7fffffff, 0xffffffff, 0x100000000, 0x400000000000, 0x7ffffffff000, 0x7fffffffffff,
+        0x800000000000, 0xffff7fffffffffff, 0xffff800000000000, 0x7fffffffffffffff, 0x8000000000000000, 0xfffffffffffff000, 0xffffffffffffffff };
+    uint64_t b = v[un(sizeof v / sizeof *v)];
+    return un(4) ? b : b + un(8192) - 4096;
+}
+
+/* Un programme abime : une copie de celui-ci, quelques champs de ses en-tetes
+ * remplaces. Le noyau lit ce format lui-meme. */
+static void manche_fichier(uint64_t graine, const char *soi, int bavard)
+{
+    static char tete[1024], bloc[65536];
+    char ou[64];
+    etat = graine * 0x9E3779B97F4A7C15ull + 0x7654321;
+    setpgid(0, 0);
+    snprintf(ou, sizeof ou, "/tmp/abime-%lu", graine);
+    int e = open(soi, O_RDONLY), s = open(ou, O_RDWR | O_CREAT | O_TRUNC, 0755);
+    if (e < 0 || s < 0) { fprintf(stderr, "ASSAUT_COPIE_REFUSEE %s\n", strerror(errno)); return; }
+    for (ssize_t n; (n = read(e, bloc, sizeof bloc)) > 0;) if (write(s, bloc, (size_t)n) != n) return;
+    if (pread(s, tete, sizeof tete, 0) != sizeof tete) return;
+    long phnum = tete[56] & 15;
+    for (int i = 1 + (int)un(3); i > 0; i--) {
+        uint64_t b = bizarre();
+        size_t o, n = 8;
+        switch (un(6)) {
+        case 0: o = 24 + 8 * un(2); break;                          /* e_entry, e_phoff */
+        case 1: o = 54 + 2 * un(2); n = 2; break;                   /* e_phentsize, e_phnum */
+        case 2: o = 64 + 56 * un((uint64_t)phnum); n = 4; b = 1 + un(7); break;  /* p_type */
+        default: o = 64 + 56 * un((uint64_t)phnum) + 8 * (1 + un(6)); /* le reste d'un segment */
+        }
+        memcpy(tete + o, &b, n);
+        if (bavard) fprintf(stderr, "ASSAUT_CHAMP octet=%zu taille=%zu valeur=%#lx\n", o, n, b);
+    }
+    if (pwrite(s, tete, sizeof tete, 0) != sizeof tete) return;
+    /* Un fichier a trous : enorme, sans rien occuper. */
+    if (!un(8) && ftruncate(s, (off_t)1 << (30 + un(12))) != 0) {}
+    close(e); close(s);
+    pid_t f = fork();
+    if (f == 0) { execl(ou, ou, "--rien", (char *)0); _exit(1); }
+    for (int t = 0, st; f > 0 && t < 100 && waitpid(f, &st, WNOHANG) == 0; t++) usleep(10000);
+    if (f > 0) kill(f, SIGKILL);
+    unlink(ou);
+}
+
+/* Des registres absurdes rendus au noyau : cadre de signal, gestionnaire, pile. */
+static void manche_cadre(uint64_t graine, int bavard)
+{
+    static uint64_t cadre[512] __attribute__((aligned(64)));
+    etat = graine * 0x9E3779B97F4A7C15ull + 0x1111111;
+    setpgid(0, 0);
+    uint64_t rip = un(3) ? bizarre() : (uint64_t)(uintptr_t)&manche_cadre, rsp = un(3) ? bizarre() : (uint64_t)(uintptr_t)(cadre + 400);
+    long genre = (long)un(4);
+    if (bavard) fprintf(stderr, "ASSAUT_CADRE genre=%ld rip=%#lx rsp=%#lx\n", genre, rip, rsp);
+    if (genre == 0) {                                               /* rt_sigreturn, cadre fabrique */
+        for (int i = 0; i < 512; i++) cadre[i] = un(3) ? 0 : bizarre();
+        cadre[5 + 15] = rsp; cadre[5 + 16] = rip;                    /* uc_mcontext : rsp, rip */
+        if (un(2)) cadre[5 + 17] = un(2) ? 0x202 : bizarre();        /* rflags */
+        if (un(2)) cadre[5 + 18] = un(2) ? 0x33 : bizarre();         /* cs, gs, fs, ss */
+        if (un(2)) cadre[5 + 23] = un(2) ? 0 : (uint64_t)(uintptr_t)(cadre + 256) + un(64); /* fpstate */
+        __asm__ volatile("mov %0, %%rsp\n mov $15, %%eax\n syscall" :: "r"(cadre) : "rax", "rcx", "r11", "memory");
+    } else if (genre == 1) {                                        /* gestionnaire et restaurateur absurdes */
+        uint64_t sa[4] = { rip, 0x04000000 | (un(2) ? 0x08000000 : 0) | 4, bizarre(), 0 };
+        uint64_t ss[3] = { bizarre(), 0, bizarre() };
+        syscall(SYS_sigaltstack, ss, 0);
+        syscall(SYS_rt_sigaction, SIGUSR1, sa, 0, 8);
+        syscall(SYS_tkill, syscall(SYS_gettid), SIGUSR1);
+    } else if (genre == 2) {                                        /* signal recu avec une pile absurde */
+        uint64_t sa[4] = { (uint64_t)(uintptr_t)&libre_adresse, 0x04000000 | 4, (uint64_t)(uintptr_t)&libre_adresse, 0 };
+        syscall(SYS_rt_sigaction, SIGUSR1, sa, 0, 8);
+        syscall(SYS_rt_sigaction, SIGSEGV, sa, 0, 8);
+        long pid = getpid();
+        __asm__ volatile("mov %0, %%rsp\n mov $62, %%eax\n mov $10, %%esi\n syscall\n push %%rax" :: "r"(rsp), "D"(pid) : "rax", "rcx", "rsi", "r11", "memory");
+    } else {                                                        /* saut direct */
+        __asm__ volatile("mov %0, %%rsp\n jmp *%1" :: "r"(rsp), "r"(rip));
+    }
+}
+
 static long libre_kio(void)
 {
     char l[128]; long v = -1;
@@ -143,6 +223,9 @@ static long libre_kio(void)
 
 int main(int argc, char **argv)
 {
+    if (argc > 1 && !strcmp(argv[1], "--rien")) return 0;
+    /* Un nom en -fichiers ou -cadres choisit la famille. */
+    int fichiers = strstr(argv[0], "-fichiers") != 0, cadres = strstr(argv[0], "-cadres") != 0;
     uint64_t debut = argc > 1 ? strtoull(argv[1], 0, 10) : 1;
     long manches = argc > 2 ? atol(argv[2]) : 100, appels = argc > 3 ? atol(argv[3]) : 400;
     int ensemble = argc > 4 ? atoi(argv[4]) : 1, bavard = argc > 5, intuables = 0, tuees = 0;
@@ -155,7 +238,12 @@ int main(int argc, char **argv)
         (void)!write(2, l, (size_t)snprintf(l, sizeof l, "ASSAUT_MANCHE graine=%lu\n", g));
         for (int k = 0; k < ensemble; k++) {
             e[k] = fork();
-            if (e[k] == 0) { manche(g + (uint64_t)k, appels, bavard); _exit(0); }
+            if (e[k] == 0) {
+                if (fichiers) manche_fichier(g + (uint64_t)k, argv[0], bavard);
+                else if (cadres) manche_cadre(g + (uint64_t)k, bavard);
+                else manche(g + (uint64_t)k, appels, bavard);
+                _exit(0);
+            }
             if (e[k] < 0) { fprintf(stderr, "ASSAUT_FORK_REFUSE %s\n", strerror(errno)); return 2; }
         }
         for (int t = 0; t < 600 && reste; t++) {
