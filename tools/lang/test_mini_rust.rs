@@ -3,6 +3,10 @@
 //! `src/lang/mini_rust.rs` est compile tel quel et execute, comme dans le noyau,
 //! sur une pile de 64 Kio. Un programme hostile rend une erreur ; il ne deborde
 //! ni la pile ni la memoire, et il finit.
+//!
+//! La borne se mesure en octets de pile : le test est donc compile comme le
+//! noyau, optimise et debordements verifies.
+// rustc: -O -C overflow-checks=on
 extern crate alloc;
 
 #[path = "../../src/lang/mini_rust.rs"]
