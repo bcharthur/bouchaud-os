@@ -33,7 +33,9 @@ for source in $(find tools -name 'test_*.rs' | sort); do
     total=$((total + 1))
     printf '%-38s ' "$nom"
 
-    if ! rustc --edition 2021 --test -o "$SORTIE/$nom" "$source" \
+    # Un test peut demander le mode du noyau : `// rustc: OPTIONS`.
+    # shellcheck disable=SC2046
+    if ! rustc --edition 2021 --test $(sed -n 's,^// rustc: ,,p' "$source") -o "$SORTIE/$nom" "$source" \
             >"$SORTIE/$nom.compile" 2>&1; then
         echo "COMPILATION"
         sed 's/^/    /' "$SORTIE/$nom.compile" | awk 'NR<=12'
