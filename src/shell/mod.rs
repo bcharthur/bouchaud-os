@@ -19,35 +19,37 @@ use crate::kernel::dmesg;
 use crate::users;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use crate::kernel::sync::SpinLock;
+use core::sync::atomic::{AtomicI32, Ordering};
+
+// BOUCHAUD_SHELL_ETAT_VERROUILLE_V1 -- la fenetre Terminal execute une commande
+// sur son fil pendant que le bureau lit les variables exportees sur le sien :
+// un `export` pouvait deplacer le tableau sous une lecture en cours.
 
 /// Code de retour de la derniere commande (consultable via `$?`).
-static mut LAST_STATUS: i32 = 0;
-pub(crate) fn last_status() -> i32 { unsafe { LAST_STATUS } }
-fn set_status(c: i32) { unsafe { LAST_STATUS = c; } }
+static LAST_STATUS: AtomicI32 = AtomicI32::new(0);
+pub(crate) fn last_status() -> i32 { LAST_STATUS.load(Ordering::Acquire) }
+fn set_status(c: i32) { LAST_STATUS.store(c, Ordering::Release) }
 
 /// Entree standard transmise a une commande via un pipe (`cmd1 | cmd2`).
-static mut STDIN: Option<String> = None;
-fn set_stdin(data: Option<String>) { unsafe { STDIN = data; } }
+static STDIN: SpinLock<Option<String>> = SpinLock::new(None);
+fn set_stdin(data: Option<String>) {
+    // L'ancienne valeur est liberee apres le verrou.
+    let _ancienne = core::mem::replace(&mut *STDIN.lock(), data);
+}
 /// Recupere (et consomme) l'entree standard fournie par un pipe.
-pub fn take_stdin() -> Option<String> { unsafe { STDIN.take() } }
+pub fn take_stdin() -> Option<String> { STDIN.lock().take() }
 
 // --- Variables d'environnement --------------------------------------------
 
-static mut ENV: Option<Vec<(String, String)>> = None;
-
-fn env_mut() -> &'static mut Vec<(String, String)> {
-    unsafe {
-        if ENV.is_none() { ENV = Some(Vec::new()); }
-        ENV.as_mut().unwrap()
-    }
-}
+static ENV: SpinLock<Vec<(String, String)>> = SpinLock::new(Vec::new());
 
 fn env_set(name: &str, val: &str) {
-    let env = env_mut();
-    for (k, v) in env.iter_mut() {
-        if k == name { *v = val.to_string(); return; }
+    let mut env = ENV.lock();
+    match env.iter_mut().find(|(k, _)| k == name) {
+        Some((_, v)) => *v = val.to_string(),
+        None => env.push((name.to_string(), val.to_string())),
     }
-    env.push((name.to_string(), val.to_string()));
 }
 
 /// Pose une variable exportee avant l'entree dans le bureau.
@@ -60,15 +62,10 @@ pub fn set_exported_for_boot(name: &str, value: &str) {
 }
 
 fn env_get(name: &str) -> Option<String> {
-    for (k, v) in env_mut().iter() {
-        if k == name { return Some(v.clone()); }
-    }
-    None
+    ENV.lock().iter().find(|(k, _)| k == name).map(|(_, v)| v.clone())
 }
 
-fn env_unset(name: &str) {
-    env_mut().retain(|(k, _)| k != name);
-}
+fn env_unset(name: &str) { ENV.lock().retain(|(k, _)| k != name) }
 
 /// Repertoires ou chercher un programme nomme sans barre oblique.
 ///
@@ -85,16 +82,15 @@ pub fn path_de_recherche() -> String {
 /// `export QT_QPA_PLATFORM=...` n'aurait aucun effet, ce qui est exactement le
 /// contraire de ce qu'attend quiconque a deja utilise un shell.
 pub fn exported() -> Vec<String> {
-    env_mut()
+    ENV.lock()
         .iter()
         .map(|(k, v)| alloc::format!("{}={}", k, v))
         .collect()
 }
 
 fn env_list() {
-    for (k, v) in env_mut().iter() {
-        println!("{}={}", k, v);
-    }
+    // L'affichage peut attendre la console : jamais sous le verrou.
+    for ligne in exported() { println!("{}", ligne); }
 }
 
 /// Retire les guillemets d'un mot, comme la *suppression de guillemets* POSIX
