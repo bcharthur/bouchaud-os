@@ -14,4 +14,4 @@ for c in 1 2 3; do P13_QUALIFICATION_OUT=$P/campagne-$c etape campagne-$c bash t
 export PYTHONPATH=tools/ci/reliability
 etape soak-smp8 python3 tools/ci/p13_kvm_soak.py "$BOOT" --disk endurance-scenario/endurance.img \
   --markers endurance-scenario/marqueurs-endurance.txt --minutes 30 --output $P/soak-smp8
-! grep -v 'code=0$' $P/resultats.txt
+if grep -v 'code=0$' $P/resultats.txt; then exit 1; fi
