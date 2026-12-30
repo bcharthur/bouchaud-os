@@ -96,6 +96,11 @@ pub enum Genre {
     /// clique. Charge : son chemin absolu (UTF-8). Le bureau n'obeit qu'a
     /// `/bin/fichiers-gui`, qui a le foyer (BOUCHAUD_FICHIERS_RING3_V1).
     OuvreDocument = 15,
+    /// Les Reglages demandent de supprimer toutes les donnees, la personne a
+    /// confirme (`persistance::demande_effacement`) : la machine redemarre.
+    /// Charge exacte `TOUT`. Le bureau n'obeit qu'a `/bin/visuels-reglages`,
+    /// qui a le foyer (BOUCHAUD_EFFACEMENT_V1).
+    EffaceDonnees = 17,
     // --- gestionnaire de fenetres -> client ---
     Surface = 0x100,
     Configure = 0x101,
@@ -137,6 +142,7 @@ impl Genre {
             13 => Genre::ActionPermission,
             14 => Genre::OuvreApplication,
             15 => Genre::OuvreDocument,
+            17 => Genre::EffaceDonnees,
             10 => Genre::DemandeTaille,
             11 => Genre::PleinEcran,
             0x100 => Genre::Surface,

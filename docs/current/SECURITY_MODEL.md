@@ -27,6 +27,10 @@ Une application téléchargée (`Applications/NOM`, un paquet, un programme Wind
 
 Règles : [`permissions.rs`](../../src/kernel/security/permissions.rs), pures et testées sur l'hôte ; application : `autorisations.rs`. Banc : `tools/ci/banc_permissions.py`, 43 contrôles. Limites : [liste](KNOWN_LIMITATIONS.md).
 
+## Tout supprimer
+
+Réglages > Données > « Supprimer toutes mes données », puis confirmer. Une marque remplace l'en-tête de `/persist` et la machine redémarre ; avant tout montage, `src/fs/persistance/effacement.rs` remet à zéro `/persist`, l'atelier et ses blocs gardés, la marque en dernier : une coupure ne laisse jamais l'effacement à moitié fait. Banc : `tools/ci/banc_effacement.py`, 14 contrôles sous KVM, dont la recherche des documents dans l'image du disque et une coupure en plein effacement. PHYSICAL : `NOT_RUN`. Ne partent pas : le système, le journal de vol (messages du noyau), et les copies d'usure qu'un SSD garde hors d'atteinte ; seul un chiffrement du disque les couvrirait.
+
 ## Profils du navigateur : autorités maximales observées
 | Profil | JIT | NET_CONNECT | DEVICE_IO | IPC_TRANSFER | Sandbox / exec appelant |
 |---|---|---|---|---|---|

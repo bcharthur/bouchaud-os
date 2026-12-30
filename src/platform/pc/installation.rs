@@ -963,6 +963,14 @@ pub fn execute_le_montage_differe() -> bool {
         );
         return false;
     }
+    if let Some(fait) = crate::fs::persistance::termine_l_effacement() {
+        use crate::gui::notifications::{pose, Cible, Icone};
+        if fait {
+            pose(Icone::Stockage, "Vos donn\u{e9}es ont \u{e9}t\u{e9} supprim\u{e9}es", "Cet ordinateur est comme au premier jour.", Cible::Aucune);
+        } else {
+            pose(Icone::Alerte, "Suppression incompl\u{e8}te", "Elle reprendra au prochain d\u{e9}marrage.", Cible::Aucune);
+        }
+    }
     let restaures = crate::fs::persistance::monte();
     crate::serial_println!(
         "BOUCHAUD_STAGE2_PERSIST_NVME fichiers={} (differe)",

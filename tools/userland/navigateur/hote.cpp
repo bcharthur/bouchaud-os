@@ -301,6 +301,7 @@ enum Genre : uint16_t {
     ActionPermission = 13,
     OuvreApplication = 14,
     OuvreDocument = 15,
+    EffaceDonnees = 17,
     Surface = 0x100,
     Configure = 0x101,
     Focus = 0x102,
