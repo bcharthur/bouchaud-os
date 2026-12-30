@@ -149,8 +149,16 @@ impl Disque {
         bon
     }
 
-    fn rebond(&self, octets: usize) -> &mut [u8] {
-        unsafe { core::slice::from_raw_parts_mut(self.rebond.1 as *mut u8, octets.min(REBOND)) }
+    // Le tampon de rebond appartient au disque, que `DISQUE` garde pour un seul
+    // appelant ; aucune commande n'est en cours pendant ces copies.
+    fn vers_rebond(&self, source: &[u8]) {
+        assert!(source.len() <= REBOND);
+        unsafe { core::ptr::copy_nonoverlapping(source.as_ptr(), self.rebond.1 as *mut u8, source.len()) }
+    }
+
+    fn du_rebond(&self, cible: &mut [u8]) {
+        assert!(cible.len() <= REBOND);
+        unsafe { core::ptr::copy_nonoverlapping(self.rebond.1 as *const u8, cible.as_mut_ptr(), cible.len()) }
     }
 
     /// Lance le port ; muet, il recoit d'abord une remise a zero du lien, qui
@@ -166,7 +174,8 @@ impl Disque {
 
     fn identifie(&mut self) -> Result<(), &'static str> {
         if !self.emet(IDENTIFIE, 0, SECTEUR, false, LIMITE_MS) { return Err("identify"); }
-        let r = self.rebond(SECTEUR);
+        let mut r = [0u8; SECTEUR];
+        self.du_rebond(&mut r);
         let mot = |i: usize| u16::from_le_bytes([r[i * 2], r[i * 2 + 1]]);
         // Mot 83 : bit 10, adresses de 48 bits ; bits 12 et 13, vidanges.
         if mot(83) & 1 << 10 == 0 { return Err("sans-lba48"); }
@@ -191,13 +200,13 @@ impl Disque {
             let n = reste.min(REBOND);
             if ecriture {
                 let (tete, suite) = a_ecrire.split_at(n);
-                self.rebond(n).copy_from_slice(tete);
+                self.vers_rebond(tete);
                 a_ecrire = suite;
             }
             if !self.emet(if ecriture { ECRIT } else { LIT }, lba, n, ecriture, LIMITE_MS) { return false; }
             if !ecriture {
                 let (tete, suite) = core::mem::take(&mut lu).split_at_mut(n);
-                tete.copy_from_slice(self.rebond(n));
+                self.du_rebond(tete);
                 lu = suite;
             }
             lba += (n / SECTEUR) as u64;

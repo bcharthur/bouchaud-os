@@ -389,6 +389,10 @@ if [ "$SCENARIO" = mise-a-jour ] || [ "$SCENARIO" = sans-cle ] || [ "$OTA_COMPLE
   dd if=/dev/zero of="$OUT/disque-ab.img" bs=512 seek="$lba" count=$(( (oct + 511) / 512 )) conv=notrunc status=none
 fi
 cp /usr/share/OVMF/OVMF_VARS_4M.fd "$OUT/vars.fd"
+# The image has just been written: without this the first flush the loader asks
+# for also writes the whole image out, past the firmware's 5 s NVMe limit, and
+# the loader rightly refuses an attempt it could not make durable.
+sync "$OUT/disque-ab.img"
 
 # --- talking to the machine (recovery scenarios) ----------------------------
 envoie() { python3 -c 'import socket, sys

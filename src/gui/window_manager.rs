@@ -2627,6 +2627,7 @@ fn boucle() {
             // `delta_ms`. La chronologie va donc jusqu'au navigateur.
             if derniere_trame == 0 {
                 crate::platform::pc::ecran_faute::point("bureau-premiere-trame");
+                BUREAU_OUVERT.store(true, core::sync::atomic::Ordering::Release);
                 journalise_demarrer(window::fenetres_autres(&wins).count());
             }
             derniere_trame = maintenant;
@@ -3588,6 +3589,9 @@ pub fn inactif_depuis_ms() -> u64 {
     let maintenant = crate::kernel::timer::monotonic_ns() / 1_000_000;
     maintenant.saturating_sub(DERNIERE_ACTIVITE_MS.load(core::sync::atomic::Ordering::Relaxed))
 }
+
+/// La premiere trame est posee : le bureau ecoute les clics.
+pub(crate) static BUREAU_OUVERT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// BOUCHAUD_LIVRAISON_V1 : la geometrie REELLE du bouton Demarrer (elle
 /// depend du nombre de fenetres) et des lignes du menu, telle que l'Atelier
