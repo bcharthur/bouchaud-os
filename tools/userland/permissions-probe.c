@@ -82,6 +82,19 @@ static pid_t lecteur(int f)
     if (c == MAP_FAILED) _exit(98);
     for (;;) { (void)*c; dors(50); }
 }
+/* Un enfant attend un datagramme qui ne viendra jamais : sans delai, seul le
+ * retrait d'Internet peut le reveiller. Rend 0 a la fin du flux. */
+static pid_t auditeur(void)
+{
+    struct sockaddr_in a = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_ANY) };
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0 || bind(s, (struct sockaddr *)&a, sizeof a)) return -1;
+    pid_t p = fork();
+    if (p) { close(s); return p; }
+    char b;
+    int r = recv(s, &b, 1, 0);
+    _exit(r == 0 ? 0 : r < 0 ? 2 : 3);
+}
 static int mort_par(pid_t p)
 {
     int s = 0;
@@ -139,9 +152,10 @@ int main(int argc, char **argv)
 
     /* La personne change d'avis dans l'application Permissions. */
     int vu = -9999, vr = -9999, garde = -1, tcp = flux();
-    pid_t enfant = 0;
+    pid_t enfant = 0, ecoute = auditeur();
     dis("flux_avant", tcp < 0 ? tcp : lit(tcp));
     dis("envoi_avant", envoie(s));
+    dis("attente_avant", ecoute < 0 ? -1 : mort_par(ecoute));
     for (;;) {
         int r = ouvre(DOCUMENT, O_RDONLY), n = joint(s);
         if (r != vu) dis("suivi_document", vu = r);
@@ -166,6 +180,7 @@ int main(int argc, char **argv)
             dis("envoi_apres", envoie(s));
             int l; do l = lit(tcp); while (l == 1);
             dis("flux_apres", l);
+            dis("attente_apres", mort_par(ecoute));
             tcp = -1;
         }
         dors(300);
