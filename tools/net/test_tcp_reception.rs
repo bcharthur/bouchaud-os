@@ -6,7 +6,7 @@ extern crate alloc;
 mod reception;
 use reception::*;
 
-const TOUT: Accord = Accord { mss: 1460, echelle: true, sack: true };
+const TOUT: Accord = Accord { mss: 1460, echelle: Some(5), sack: true };
 
 fn flux(n: usize) -> Vec<u8> { (0..n).map(|i| (i * 31 + i / 251) as u8).collect() }
 
@@ -21,10 +21,12 @@ fn blocs(r: &Reception) -> Vec<(u32, u32)> {
 #[test]
 fn options_de_la_poignee() {
     assert_eq!(accord(&OPTIONS_SYN), TOUT);
-    assert_eq!(accord(&[]), Accord { mss: 536, echelle: false, sack: false });
+    assert_eq!(accord(&[]), Accord { mss: 536, echelle: None, sack: false });
     // Linux : MSS, SACK, horodatage, NOP, echelle.
     let linux = [2, 4, 5, 0xb4, 4, 2, 8, 10, 0, 0, 0, 1, 0, 0, 0, 2, 1, 3, 3, 7];
-    assert_eq!(accord(&linux), TOUT);
+    assert_eq!(accord(&linux), Accord { echelle: Some(7), ..TOUT });
+    // RFC 7323 : quatorze au plus.
+    assert_eq!(accord(&[3, 3, 200]).echelle, Some(14));
     // Longueurs mensongeres : rien n'est lu hors du segment, rien ne boucle.
     for o in [&[2u8][..], &[2, 0], &[3, 1, 0], &[2, 40, 5], &[5, 255, 1], &[0, 2, 4]] { let _ = accord(o); }
 }
@@ -93,6 +95,12 @@ fn la_fenetre_dit_la_place_reelle_et_se_rouvre() {
     r.fenetre();
     assert!(!r.a_rouvrir());
     // Un pair sans echelle ne lit que seize bits.
-    let mut r = Reception::neuve(0, Accord { echelle: false, ..TOUT });
+    let mut r = Reception::neuve(0, Accord { echelle: None, ..TOUT });
     assert_eq!(r.fenetre(), 65535);
+}
+
+#[test]
+fn la_place_du_pair_se_lit_a_son_echelle() {
+    assert_eq!(Reception::neuve(0, Accord { echelle: Some(7), ..TOUT }).fenetre_pair(383), 383 * 128);
+    assert_eq!(Reception::neuve(0, Accord { echelle: None, ..TOUT }).fenetre_pair(65_535), 65_535);
 }

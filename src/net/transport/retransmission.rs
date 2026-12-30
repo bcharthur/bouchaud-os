@@ -155,6 +155,10 @@ pub struct Renvoi {
     pub abandon: bool,
 }
 
+/// Ce que demande une fenetre close ([`Emission::sonde`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sonde { Rien, Envoie, Abandon }
+
 /// L'etat d'emission d'une connexion.
 pub struct Emission {
     /// La file, sur le TAS. Voir l'en-tete du module : en ligne, elle faisait
@@ -176,6 +180,19 @@ pub struct Emission {
     /// Dernier ACK recu, pour compter les doublons.
     dernier_ack: u32,
     doublons: u32,
+    /// Dernier renvoi rapide.
+    rapide_ms: u64,
+
+    /// BOUCHAUD_TCP_FENETRE_DU_PAIR_V1 : la place qu'il annonce, et le premier
+    /// numero qu'il ne peut pas encore recevoir.
+    fenetre: u32,
+    bord: u32,
+    /// Des octets attendent que sa fenetre s'ouvre.
+    retenue: bool,
+    /// Prochaine sonde (0 : pas armee), son pas, celles restees sans reponse.
+    sonde_ms: u64,
+    sonde_pas_ms: u64,
+    sondes_muettes: u32,
 
     // --- mesures ---
     pub segments_emis: u64,
@@ -206,6 +223,13 @@ impl Emission {
             rto_ms: RTO_INITIAL_MS,
             dernier_ack: isn,
             doublons: 0,
+            rapide_ms: 0,
+            fenetre: 65_535,
+            bord: isn.wrapping_add(65_535),
+            retenue: false,
+            sonde_ms: 0,
+            sonde_pas_ms: 0,
+            sondes_muettes: 0,
             segments_emis: 0,
             segments_retransmis: 0,
             retransmissions_rapides: 0,
@@ -417,6 +441,65 @@ impl Emission {
         self.acquitte(ack, maintenant_ms)
     }
 
+    /// Traite l'ACK d'un segment entrant ET la place qu'il annonce, en octets.
+    ///
+    /// Vu le 30 decembre 2026 : nous envoyions 64 segments a un telephone qui
+    /// lisait lentement, sans regarder sa fenetre. Il jetait l'excedent en
+    /// repetant son ACK ; pris pour des pertes, ces ACK faisaient renvoyer huit
+    /// fois le meme segment en quelques millisecondes, puis tout abandonner.
+    /// N'est un doublon (RFC 5681) que l'ACK qui n'annonce rien de neuf pendant
+    /// que des octets sont en vol.
+    pub fn recoit(&mut self, ack: u32, porte_donnees: bool, fenetre: u32, maintenant_ms: u64) -> bool {
+        let compte = seq_avant(self.snd_una, ack) || (fenetre == self.fenetre && !self.vide());
+        let avance = compte && self.acquitte_segment(ack, porte_donnees, maintenant_ms);
+        if !seq_avant(ack, self.snd_una) { self.annonce(ack, fenetre); }
+        avance
+    }
+
+    /// Le pair peut recevoir `fenetre` octets a partir de `ack`.
+    pub fn annonce(&mut self, ack: u32, fenetre: u32) {
+        self.fenetre = fenetre;
+        self.bord = ack.wrapping_add(fenetre);
+        self.sondes_muettes = 0;
+    }
+
+    fn place(&self) -> usize { (self.bord.wrapping_sub(self.snd_nxt) as i32).max(0) as usize }
+
+    /// Taille du prochain segment, quand il reste `reste` octets a envoyer. Zero :
+    /// attendre. Un bout de segment ne part que si rien d'autre n'est en vol :
+    /// sinon une fenetre qui s'entrouvre donnerait une pluie de miettes.
+    pub fn permis(&self, mss: usize, reste: usize) -> usize {
+        let (voulu, place) = (mss.min(reste), self.place());
+        if !self.a_de_la_place() { 0 } else if place >= voulu { voulu } else if self.vide() { place } else { 0 }
+    }
+
+    /// L'appelant a, ou n'a plus, d'octets que [`Self::permis`] refuse.
+    pub fn retient(&mut self, oui: bool) { self.retenue = oui; }
+
+    /// Le pair a dit n'avoir plus de place, et rien n'est en vol.
+    pub fn pair_plein(&self) -> bool { self.retenue && self.place() == 0 && self.vide() }
+
+    /// Fenetre close, plus rien en vol : l'annonce de sa reouverture a pu se
+    /// perdre, et chacun attendrait l'autre. On la redemande (RFC 9293, 3.8.6.1),
+    /// sans fin tant qu'il repond.
+    pub fn sonde(&mut self, maintenant_ms: u64) -> Sonde {
+        if !self.pair_plein() { self.sonde_ms = 0; return Sonde::Rien; }
+        if self.sonde_ms == 0 {
+            (self.sonde_pas_ms, self.sondes_muettes) = (self.rto_ms, 0);
+        } else if maintenant_ms < self.sonde_ms {
+            return Sonde::Rien;
+        } else if self.sondes_muettes >= RETRANSMISSIONS_MAX {
+            return Sonde::Abandon;
+        } else {
+            self.sondes_muettes += 1;
+            self.sonde_pas_ms = (self.sonde_pas_ms * 2).min(RTO_MAX_MS);
+            self.sonde_ms = maintenant_ms + self.sonde_pas_ms;
+            return Sonde::Envoie;
+        }
+        self.sonde_ms = maintenant_ms + self.sonde_pas_ms;
+        Sonde::Rien
+    }
+
     /// Renvoie ce qui doit l'etre a `maintenant_ms`, par `emet(seq, charge)`.
     ///
     /// D'abord la retransmission rapide (trois ACK purs dupliques) : le pair
@@ -432,7 +515,14 @@ impl Emission {
     pub fn renvoie<F: FnMut(u32, &[u8]) -> bool>(&mut self, maintenant_ms: u64, mut emet: F) -> Renvoi {
         let mut bilan = Renvoi::default();
 
-        if let Some(index) = self.retransmission_rapide() {
+        // Une perte donne un ACK repete par segment arrive apres elle : jusqu'a
+        // 63. Un seul renvoi y repond ; le suivant laisse a celui-ci le temps
+        // d'arriver, sinon les huit essais partaient dans le meme aller-retour.
+        let patience = RTO_MIN_MS.max(self.srtt_ms);
+        let rapide = self.retransmission_rapide()
+            .filter(|&i| self.file[i].retransmissions == 0 || maintenant_ms.saturating_sub(self.rapide_ms) >= patience);
+        if let Some(index) = rapide {
+            self.rapide_ms = maintenant_ms;
             // Revue #338 : la retransmission rapide est bornee comme le RTO.
             // Des ACK dupliques entretenus repoussaient sinon l'echeance a
             // chaque renvoi, et l'abandon (ETIMEDOUT) n'arrivait jamais.
