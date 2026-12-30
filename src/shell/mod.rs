@@ -1846,7 +1846,8 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
 
 fn noms_du_dossier(dossier: &str, cwd: usize) -> Vec<String> {
     let fs = ramfs::fs();
-    let Some(lisibles) = fs.resolve(dossier, cwd).and_then(|d| fs.enfants_lisibles(d).ok()) else { return Vec::new() };
+    // Chaque dossier du chemin doit se laisser traverser : une etoile ne montre rien de plus que `ls`.
+    let Ok(lisibles) = fs.resolve_checked(dossier, cwd).and_then(|d| fs.enfants_lisibles(d)) else { return Vec::new() };
     lisibles.into_iter().map(|n| String::from(fs.nodes[n].name_str())).collect()
 }
 
