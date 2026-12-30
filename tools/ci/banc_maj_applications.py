@@ -64,6 +64,8 @@ class Banc(banc_reseau_sur.Banc):
         (installees / "Outil.bo").chmod(0o755)
         subprocess.run([str(RACINE / "tools/release/build_bo_ota.sh"), str((scen / "bin/bo-ota").resolve()), "--banc"], check=True, stdout=subprocess.DEVNULL,
                        env=dict(os.environ, BO_OTA_TARGET_DIR=str(cible), BOUCHAUD_CA_BANC_DEV=str((self.sortie / "certs/ca.der").resolve())))
+        subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-I", str(RACINE / "userland/libs/police"), "-I", str(RACINE / "userland/libs/mesures"),
+                        "-o", str(scen / "bin/personnalisation-gui"), str(RACINE / "userland/apps/personnalisation/personnalisation-gui.c")], check=True)
         (scen / "garde-vm-vivante").write_text("")
         (scen / "autorun").write_text("export BO_ATELIER_OUVRE=0\nexport BO_AUTOSTART_APP=/home/atelier/Applications/Outil.bo\ndesktop\n")
         self.disque = self.sortie / "disque.img"
@@ -84,6 +86,14 @@ class Banc(banc_reseau_sur.Banc):
         self.tape(*(CLAVIER.get(t, t) for t in "bo-ota"), "ret")
         self.exige(self.patiente(lambda: self.serveur.prises("/outil/Outil.bo.version") > vues), f"l'agent a regarde ({version} offerte)")
         return avant
+
+    def presse_zone(self, g, quoi: str, depuis: int):
+        """Une commande de Personnalisation, la ou elle dit etre."""
+        z = self.attend(rf"PERSO_ZONE cle={quoi} x=(\d+) y=(\d+) l=(\d+) h=(\d+)", 10, depuis)
+        self.exige(z is not None, f"la commande {quoi.split()[0]} est la")
+        x, y, l, h = map(int, z.groups())
+        time.sleep(0.8)
+        self.clique(int(g.group(1)) + 1 + x + l // 2, int(g.group(2)) + 33 + y + h // 2)
 
     def patiente(self, quoi, delai: float = 40) -> bool:
         fin = time.monotonic() + delai
@@ -142,6 +152,27 @@ class Banc(banc_reseau_sur.Banc):
         self.installee("1.3", avant, "la personne accepte")
         self.exige(self.attend(r"SONDE_NATIF outil=1\.3 passages=3 ecrit=true", 20, avant) is not None, "elle s'ouvre, avec ses donnees d'avant la chute")
         self.exige(self.texte()[avant:].count("demande un nouvel accès") == 1, "elle n'a ete prevenue qu'une fois")
+
+        # La personne n'en veut plus : l'editeur n'est meme plus interroge.
+        x, y, l, h = map(int, re.findall(r"BOUCHAUD_ATELIER_DEMARRER fenetres=\d+ x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)", self.texte())[-1])
+        self.clique(x + l // 2, y + h // 2)
+        time.sleep(1.2)
+        avant = self.taille()
+        self.tape(*"perso", "ret")
+        g = self.attend(r"FENETRE_GEOMETRIE x=(-?\d+) y=(-?\d+) .*titre=Personnalisation", 20, avant)
+        self.exige(g is not None, "Personnalisation s'ouvre")
+        self.presse_zone(g, r"page valeur=4", avant)
+        self.presse_zone(g, r"maj valeur=\d+", avant)
+        self.exige(self.attend(r"BOUCHAUD_PERSONNALISATION maj=0 ok=1", 10, avant) is not None, "« Les installer toutes seules » se decoche")
+        self.capture("5-decochee")
+        self.ferme("Personnalisation")
+        vues = self.serveur.prises("/outil/Outil.bo.version")
+        self.clique(400, 560)
+        self.tape("ctrl-c")
+        time.sleep(1)
+        self.tape(*(CLAVIER.get(t, t) for t in "bo-ota"), "ret")
+        time.sleep(12)
+        self.exige(self.serveur.prises("/outil/Outil.bo.version") == vues, "l'agent relance ne demande plus rien a l'editeur")
         self.exige(not FATAL.search(re.sub(r"panicked at src/outil_maj\.rs:", "", self.texte())), "aucune panique noyau")
 
     def bilan(self) -> int:
