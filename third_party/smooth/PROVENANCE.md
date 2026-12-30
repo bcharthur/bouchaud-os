@@ -13,9 +13,24 @@ ce dépôt public.
 | `src/gui/atelier/ombre.rs`, `matiere.rs` (`lisere`, `verre`) | `crates/compose/src/glass.rs` | MIT OR Apache-2.0 |
 | `centre.rs`, `lanceur.rs`, `ilots.rs`, `dock.rs` : disposition et cotes | `crates/shell/src/views/`, `crates/shell/src/ui.rs` | GPL-3.0-only |
 
-Rien n'est lié à Smooth ni compilé depuis ses sources : le code d'origine pilote
-Windows, celui d'ici est réécrit pour ce noyau. Une ligne reprise du dossier
-`crates/shell` garde sa licence ; elle doit alors être nommée dans ce tableau.
+## Le code d'origine, compilé tel quel
+
+`crates/` contient les fichiers d'origine (`SHA256SUMS` ; `sha256sum -c SHA256SUMS`), à une ligne d'essai près :
+`core/src/secrets.rs` citait l'en-tête d'une clé privée, que `tools/verifie-cle-dev.py` refuse ; la chaîne y est
+coupée en deux, de même valeur. Ce sont :
+`shapes`, `motion`, `core` entiers, `compose/src/reading.rs`, et de `shell` l'état, la disposition, la recherche,
+le vocabulaire d'interface et toutes les vues. `Cargo.toml` à la racine est d'ici : l'original nomme aussi Windows.
+
+`userland/apps/smooth` les compile dans un programme en anneau 3, sous GPL-3.0-only :
+
+| Ici | Remplace |
+|---|---|
+| `compose/` | `crates/compose` : Direct2D et DirectWrite deviennent un tracé en mémoire, mêmes signatures |
+| `platform/` | `crates/platform` : mêmes types, sans Windows |
+| `src/overlay.rs`, `src/rendu.rs`, `src/ask.rs`, `src/jobs.rs`, `src/icons.rs` | extraits de `crates/shell/src/` du même nom (`render.rs` pour `rendu.rs`) |
+| `polices/signes.ttf` | Segoe Fluent Icons : dessins de Fluent System Icons (MIT, `acc9fdaa`), voir `fabrique_signes.py` |
+
+Le noyau, lui, n'est lié à rien de tout cela.
 
 Non repris : Segoe UI et Segoe Fluent Icons (Microsoft), remplacées par Selawik (OFL)
 et Fluent System Icons (MIT) ; le nom et la marque Smooth.

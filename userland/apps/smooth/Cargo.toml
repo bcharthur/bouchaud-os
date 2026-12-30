@@ -1,0 +1,29 @@
+[workspace]
+members = ["compose", "platform"]
+
+[package]
+name = "smooth-bouchaud"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "GPL-3.0-only"
+description = "BOUCHAUD_SMOOTH_V1 : l'interface de Smooth, depuis ses propres sources, hors du noyau"
+
+[[bin]]
+name = "smooth"
+path = "src/main.rs"
+
+[dependencies]
+smooth-core = { path = "../../../third_party/smooth/crates/core" }
+smooth-motion = { path = "../../../third_party/smooth/crates/motion" }
+smooth-compose = { path = "compose" }
+smooth-platform = { path = "platform" }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+debug = false
+strip = true
+codegen-units = 1
+lto = true
