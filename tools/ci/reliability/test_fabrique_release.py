@@ -74,6 +74,24 @@ class FabriqueReleaseTests(unittest.TestCase):
         for f in ("manifest", "manifest.sig", "release.json", "system.img"):
             self.assertIn(f"  {f}\n", sommes)
 
+    @unittest.skipUnless(fr.openssl_sait_mldsa(), "NOT_RUN : ML-DSA demande OpenSSL 3.5")
+    def test_seconde_signature_post_quantique(self):
+        k, pq, s = cle(self.d, "dev"), self.d / "pq.pem", self.d / "r"
+        subprocess.run(["openssl", "genpkey", "-algorithm", "ML-DSA-65", "-out", str(pq)], check=True, capture_output=True)
+        self.assertEqual(self.lance("--sequence", "5", "--sortie", str(s), "--cle-dev", str(k), "--cle-pq", str(pq)), 0)
+        texte, signature = (s / "manifest").read_bytes(), (s / "manifest.sig-pq").read_bytes()
+        self.assertTrue(fr.verifie_pq(fr.publique_pq_de(pq), texte, signature))
+        self.assertFalse(fr.verifie_pq(fr.publique_pq_de(pq), texte + b" ", signature))
+        self.assertIn("  manifest.sig-pq\n", (s / "SHA256SUMS").read_text())
+        self.assertEqual(json.loads((s / "release.json").read_text())["signature_post_quantique"]["algorithme"], "ml-dsa-65")
+        # Une cle qui n'est pas ML-DSA ne passe pas pour telle.
+        self.assertEqual(self.lance("--sequence", "6", "--sortie", str(self.d / "r2"), "--cle-dev", str(k), "--cle-pq", str(k)), 2)
+
+    def test_moitie_post_quantique_engagee(self):
+        t = '    ("a", "' + "a" * 64 + '", Some(include_bytes!("a.mldsa65"))),\n    ("b", "' + "b" * 64 + '", None),\n'
+        self.assertEqual(fr.cles_production(t), [("a", "a" * 64), ("b", "b" * 64)])
+        self.assertEqual((fr.cle_pq_engagee(t, "a"), fr.cle_pq_engagee(t, "b"), fr.cle_pq_engagee(t, "c")), ("a.mldsa65", None, None))
+
     def test_sequence_non_croissante_refusee(self):
         k = cle(self.d, "dev")
         for prec in ("5", "6"):

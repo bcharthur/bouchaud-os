@@ -11,6 +11,7 @@ Produit dans DIR (qui doit etre vide ou absent : une release n'est jamais
 reecrite) :
   manifest        le manifeste v2 CANONIQUE (system/update-core/src/manifeste.rs)
   manifest.sig    sa signature Ed25519 (64 octets)
+  manifest.sig-pq avec --cle-pq : sa signature ML-DSA-65 (BOUCHAUD_POST_QUANTIQUE_V1)
   release.json    descripteur : version, sequence, canal, commit, materiel,
                   empreintes, cle, informations de rollback
   system-slot.parts + system-slot.img.partNNN (--parties-mio, BOUCHAUD_OTA_V1) :
@@ -50,6 +51,7 @@ MATERIEL_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 VERSION_RE = re.compile(r"^[A-Za-z0-9._+-]{1,64}$")
 # En-tete SPKI DER d'une cle publique Ed25519 (RFC 8410), suivi des 32 octets.
 SPKI_ED25519 = bytes.fromhex("302a300506032b6570032100")
+SPKI_MLDSA65 = bytes.fromhex("308207b2300b0609608648016503040312038207a100")
 
 
 class Refus(Exception):
@@ -76,8 +78,17 @@ def manifeste_v2(version: str, sequence: int, materiel: str, sha256: str, octets
 
 def cles_production(texte: str) -> list[tuple[str, str]]:
     """Les cles publiques ENGAGEES (hors commentaires)."""
+    return [(nom, h) for nom, h, _ in _engagees(texte)]
+
+
+def cle_pq_engagee(texte: str, nom: str) -> str | None:
+    """Le fichier de la moitie ML-DSA-65 de cette cle, si elle en a une."""
+    return next((pq or None for n, _, pq in _engagees(texte) if n == nom), None)
+
+
+def _engagees(texte: str) -> list[tuple[str, str, str]]:
     sans = "\n".join(l.split("//", 1)[0] for l in texte.splitlines())
-    return re.findall(r'\(\s*"([^"]+)"\s*,\s*"([0-9a-f]{64})"\s*\)', sans)
+    return re.findall(r'\(\s*"([^"]+)"\s*,\s*"([0-9a-f]{64})"\s*,\s*(?:None|Some\(\s*include_bytes!\("([^"/]+)"\)\s*\))\s*,?\s*\)', sans)
 
 
 def signe(cle_pem: Path, donnees: bytes) -> bytes:
@@ -89,6 +100,45 @@ def signe(cle_pem: Path, donnees: bytes) -> bytes:
         if r.returncode != 0 or len(r.stdout) != 64:
             raise Refus("signature_impossible")
         return r.stdout
+
+
+def openssl_sait_mldsa() -> bool:
+    """OpenSSL 3.5 et suivants."""
+    r = subprocess.run(["openssl", "list", "-signature-algorithms"], capture_output=True)
+    return b"ML-DSA-65" in r.stdout
+
+
+def publique_pq_de(cle_pem: Path) -> bytes:
+    r = subprocess.run(["openssl", "pkey", "-in", str(cle_pem), "-pubout", "-outform", "DER"], capture_output=True)
+    if r.returncode != 0 or len(r.stdout) != len(SPKI_MLDSA65) + 1952 or not r.stdout.startswith(SPKI_MLDSA65):
+        raise Refus("cle_post_quantique_illisible (ML-DSA-65, OpenSSL >= 3.5)")
+    return r.stdout[len(SPKI_MLDSA65):]
+
+
+def signe_pq(cle_pem: Path, donnees: bytes) -> bytes:
+    """ML-DSA-65, dans le contexte que le noyau exige (manifeste.rs, CONTEXTE). Relue."""
+    publique_pq_de(cle_pem)
+    with tempfile.TemporaryDirectory() as d:
+        m, s = Path(d, "m"), Path(d, "s")
+        m.write_bytes(donnees)
+        commun = ["-inkey", str(cle_pem), "-in", str(m), "-pkeyopt", "context-string:bouchaud-systeme"]
+        for sens in (["-sign", "-out", str(s)], ["-verify", "-sigfile", str(s)]):
+            if subprocess.run(["openssl", "pkeyutl", sens[0], "-rawin", *commun, *sens[1:]], capture_output=True).returncode != 0:
+                raise Refus("signature_post_quantique_impossible")
+        if s.stat().st_size != 3309:
+            raise Refus("signature_post_quantique_impossible")
+        return s.read_bytes()
+
+
+def verifie_pq(publique: bytes, donnees: bytes, signature: bytes) -> bool:
+    with tempfile.TemporaryDirectory() as d:
+        k, m, s = Path(d, "k"), Path(d, "m"), Path(d, "s")
+        k.write_bytes(SPKI_MLDSA65 + publique)
+        m.write_bytes(donnees)
+        s.write_bytes(signature)
+        r = subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-keyform", "DER", "-inkey", str(k),
+                            "-in", str(m), "-sigfile", str(s), "-pkeyopt", "context-string:bouchaud-systeme"], capture_output=True)
+        return r.returncode == 0
 
 
 def verifie(publique_hex: str, donnees: bytes, signature: bytes) -> bool:
@@ -161,9 +211,20 @@ def fabrique(a: argparse.Namespace) -> Path:
     else:
         raise Refus("aucune_cle (--cle, --cle-dev ou --cle-lab)")
 
+    # BOUCHAUD_POST_QUANTIQUE_V1 : la cle du noyau qui installera l'exige ou non ;
+    # une release de production qui l'oublierait ne s'installerait nulle part.
+    cle_pq = Path(a.cle_pq) if getattr(a, "cle_pq", None) else None
+    if a.cle:
+        attendue = cle_pq_engagee(CLES_PRODUCTION.read_text(encoding="utf-8"), nom)
+        if bool(attendue) != bool(cle_pq):
+            raise Refus("cle_pq_et_cle_engagee_en_desaccord")
+        if attendue and (CLES_PRODUCTION.parent / attendue).read_bytes() != publique_pq_de(cle_pq):
+            raise Refus("cle_pq_n_est_pas_celle_engagee")
+    signature_pq = signe_pq(cle_pq, texte) if cle_pq else None
+
     joints = [Path(j) for j in (a.joint or [])]
     noms = [j.name for j in joints]
-    if len(set(noms)) != len(noms) or set(noms) & {"manifest", "manifest.sig", "release.json", "SHA256SUMS", image.name}:
+    if len(set(noms)) != len(noms) or set(noms) & {"manifest", "manifest.sig", "manifest.sig-pq", "release.json", "SHA256SUMS", image.name}:
         raise Refus("joint_en_double_ou_reserve")
     for j in joints:
         if not j.is_file():
@@ -193,6 +254,8 @@ def fabrique(a: argparse.Namespace) -> Path:
         (sortie / "system-slot.parts").write_text("".join(f"{n} {o} {h}\n" for n, o, h in parties))
     (sortie / "manifest").write_bytes(texte)
     (sortie / "manifest.sig").write_bytes(signature)
+    if signature_pq:
+        (sortie / "manifest.sig-pq").write_bytes(signature_pq)
     descripteur = {
         "schema": "bouchaud-release/1",
         "version": a.version,
@@ -208,8 +271,12 @@ def fabrique(a: argparse.Namespace) -> Path:
         "joints": {n: sha256_fichier(sortie / n) for n in sorted(noms)},
         "parties": [{"fichier": n, "octets": o, "sha256": h} for n, o, h in parties],
     }
+    if signature_pq:
+        descripteur["signature_post_quantique"] = {"fichier": "manifest.sig-pq", "algorithme": "ml-dsa-65"}
     (sortie / "release.json").write_text(json.dumps(descripteur, indent=2, sort_keys=True) + "\n")
     sommes = {f: sha256_fichier(sortie / f) for f in ("manifest", "manifest.sig", "release.json", *noms)}
+    if signature_pq:
+        sommes["manifest.sig-pq"] = sha256_fichier(sortie / "manifest.sig-pq")
     if parties:
         sommes["system-slot.parts"] = sha256_fichier(sortie / "system-slot.parts")
         sommes.update({n: h for n, _, h in parties})
@@ -235,6 +302,7 @@ def main(argv: list[str]) -> int:
     g.add_argument("--cle")
     g.add_argument("--cle-dev")
     g.add_argument("--cle-lab", help="cle privee du laboratoire physique (canal lab seulement)")
+    p.add_argument("--cle-pq", help="cle privee ML-DSA-65 : la seconde moitie de la cle qui signe")
     a = p.parse_args(argv[1:])
     try:
         sortie = fabrique(a)

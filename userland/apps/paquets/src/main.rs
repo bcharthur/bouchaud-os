@@ -134,7 +134,7 @@ fn cles() -> Vec<CleDeConfiance> {
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .filter_map(|l| {
             let h = bouchaud_update_core::manifeste::cle_hex(l)?;
-            Some(CleDeConfiance { nom: "depot", publique: h, developpement: false })
+            Some(CleDeConfiance { nom: "depot", publique: h, quantique: None, developpement: false })
         })
         .collect()
 }

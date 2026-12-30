@@ -43,3 +43,18 @@ Réglages > Données > « Supprimer toutes mes données », puis confirmer. Une 
 | BrowserNetwork (RequestServer) | non | oui | non | oui | oui / refusé |
 Le bit EXEC du profil Content/Network décrit l'autorité d'image (être lancé), pas l'autorisation de lancer un autre programme. Le courtier dispose aussi de NET_CONNECT : ne pas présenter RequestServer comme l'unique profil doté du bit réseau. Les droits effectifs sont l'intersection des droits ambiants et du profil ; `transition_exec` ne peut en ajouter et `no_new_privs` est monotone. Les répertoires non fiables sont classés avant les noms de courtier. W^X est une règle distincte des permissions JIT ; aucune qualification exhaustive ou de production n'est déduite de cette lecture.
 Sources : [`src/kernel/security/profile.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/kernel/security/profile.rs), [`src/kernel/security/execution.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/kernel/security/execution.rs), [`src/kernel/security/wx.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/kernel/security/wx.rs).
+
+## Face à un ordinateur quantique (`BOUCHAUD_POST_QUANTIQUE_V1`)
+
+Une telle machine n'existe pas encore. Deux risques n'attendent pas : une conversation enregistrée aujourd'hui et ouverte plus tard, et une clé de confiance gravée pour des années dans une machine.
+
+| Ce qui est protégé | Comment | État |
+|---|---|---|
+| Les connexions HTTPS du système, de `bo::Site`, des mises à jour | X25519 **et** ML‑KEM‑768 (groupe TLS `X25519MLKEM768`) : il faut casser les deux. Un serveur qui l'ignore reçoit X25519 seul, sans aller-retour de plus | fait |
+| Une mise à jour du système | Ed25519 **et** ML‑DSA‑65 sur le même manifeste (`manifest.sig`, `manifest.sig-pq`) : une clé à deux moitiés exige les deux signatures | fait pour les clés de banc et de laboratoire ; aucune clé de production n'existe encore, `cles_production.rs` dit comment en créer une à deux moitiés |
+| Nautile | sa propre pile (OpenSSL de Ladybird) | non mesuré |
+| La signature d'une application, le catalogue | Ed25519 seul | à faire |
+| Le certificat d'un serveur | ECDSA ou RSA : c'est au Web de changer d'abord | hors de portée |
+| Les données sur le disque | non chiffrées : aucun rapport avec le quantique | hors sujet ici |
+
+Aucune bibliothèque tierce : `src/net/security/tls/{sha3,mlkem}.rs`, `system/update-core/src/mldsa.rs`. ML‑KEM ne branche, n'indexe et ne divise sur aucun secret ; aucune mesure de fuite par le temps n'a été faite, aucun audit extérieur non plus. C'est pourquoi chaque algorithme neuf s'ajoute à l'ancien et ne le remplace jamais. Preuves : vecteurs du NIST (`tools/crypto/`), OpenSSL 3.5 de l'autre côté (`system/tls-core/tests/session.rs`), installation refusée sans la seconde signature (`tools/ci/run_ab_rollback.sh mise-a-jour`). Avec l'OpenSSL 3.0 d'un runner, ces deux dernières se disent `NOT_RUN` ; les vecteurs passent partout.
