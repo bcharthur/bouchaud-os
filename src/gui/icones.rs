@@ -225,6 +225,24 @@ pub fn dessine_externe(png: &[u8], x: usize, y: usize, cote: usize) {
     }
 }
 
+/// L'icone d'un fichier ou d'un dossier, celle que montre Fichiers.
+pub fn dessine_fichier(nom: &str, dossier: bool, x: usize, y: usize, cote: usize) {
+    use crate::gui::genre_fichier::{genre, Genre};
+    macro_rules! type_fichier {
+        ($nom:literal) => { include_bytes!(concat!("../assets/atelier/fichiers/", $nom, "-48.png")).as_slice() };
+    }
+    dessine_externe(match genre(nom, dossier) {
+        Genre::Dossier => type_fichier!("dossier"),
+        Genre::Fichier => type_fichier!("fichier"),
+        Genre::Texte => type_fichier!("texte"),
+        Genre::Image => type_fichier!("image"),
+        Genre::Code => type_fichier!("code"),
+        Genre::Archive => type_fichier!("archive"),
+        Genre::Executable => type_fichier!("executable"),
+        Genre::Corbeille => type_fichier!("corbeille"),
+    }, x, y, cote);
+}
+
 /// L'icone associee a un `kind` d'application, s'il en a une.
 ///
 /// Le `kind` est ce que portent les fenetres et les entrees de menu ; l'indice

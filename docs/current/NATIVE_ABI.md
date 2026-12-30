@@ -1,4 +1,4 @@
-# ABI native Bouchaud — v1.10 (version du noyau et du SDK)
+# ABI native Bouchaud — v1.11 (version du noyau et du SDK)
 
 **Source de vérité du contrat :** `src/kernel/native/abi/{types,numbers,wire}.rs`.
 **Description C unique :** `userland/libs/bouchaud-sdk/include/bouchaud/abi.h` (+ wrappers `sdk.h`).
@@ -24,8 +24,9 @@ Un programme natif n'inclut que `bouchaud/sdk.h`, définit `int bo_main(const st
 | 1.8 | `WAITSET_ADD` : argument 3 = masque d'intérêt ; 0 = tout sauf `WRITABLE` (un canal ouvert est presque toujours inscriptible, et le surveiller par défaut empêchait `WAITSET_WAIT` de dormir). |
 | 1.9 | objet **Graphismes** (kind 9), droit `GRAPHICS_CONTROL` (bit 11), `GRAPHICS_STATE` (0xA0), `GRAPHICS_ORDER` (0xA1), `GRAPHICS_LOADS` (0xA2) |
 | 1.10 | manifeste d'application (§9), objets **Dossier** (10), **Fichier** (11), **Reseau** (12), **Flux** (13), appels 0xB0–0xB9 et 0xC0–0xC2, erreurs `AlreadyExists` (16) et `NotEmpty` (17) |
+| 1.11 | `acces_choisit` (0xBA) : un fichier choisi par la personne ; erreur `Cancelled` (18) |
 
-La version 1.10 est attestée par `ABI_MAJOR` et `ABI_MINOR` dans `types.rs` sur le main de référence. Les numéros et droits des additions sont décrits ci-dessous ; les structures binaires exactes et le SDK priment. Inventaire statique, pas nouvelle qualification de tous les appels.
+La version 1.11 est attestée par `ABI_MAJOR` et `ABI_MINOR` dans `types.rs` sur le main de référence. Les numéros et droits des additions sont décrits ci-dessous ; les structures binaires exactes et le SDK priment. Inventaire statique, pas nouvelle qualification de tous les appels.
 
 ## 2. Appels
 
@@ -65,13 +66,14 @@ Espace de noms `0x424F_0000 + n` (disjoint des numéros Linux). Retour : `>= 0` 
 | 0xA0 | `graphics_state(cap, etat*)` | INSPECT | mode, échange, copies GPU, trames et créneaux manqués cumulés, empreinte du noyau |
 | 0xA1 | `graphics_order(cap, ordre, a, b)` | GRAPHICS_CONTROL | étape du moteur de copie, échange de surfaces, mode natif avec retour automatique, confirmation, classe d'un processus ; `DeviceError` = refusé par le matériel |
 | 0xA2 | `graphics_loads(cap, charges*, max)` | INSPECT | un enregistrement par processus utilisateur (`max` ≤ 256) : parent, fenêtre, focus, temps processeur, plus longue salve en cours |
-| 0xB0 | `acces_obtient(genre, objet, len)` | manifeste + accord | 1 dossier privé, 2 documents, 3 clés USB, 4 `hote:port` ; **la seule façon d'obtenir une racine** |
+| 0xB0 | `acces_obtient(genre, objet, len)` | manifeste + accord | 1 dossier privé, 2 documents, 3 clés USB, 4 `hote:port` ; avec 0xBA, **la seule façon d'obtenir une racine** |
 | 0xB1 | `dossier_ouvre(dossier, nom, len, mode)` | READ et/ou WRITE selon le mode | mode : 1 lire, 2 écrire, 4 créer, 8 neuf, 16 vider, 32 sous-dossier ; un NOM, jamais un chemin ; un lien symbolique est refusé |
 | 0xB2 | `dossier_liste(dossier, premier, tampon, cap)` | READ | entrées `{genre u16, len u16, 0 u32, taille u64, nom}` ; 0 à la fin |
 | 0xB3 | `dossier_retire(dossier, nom, len)` | WRITE | fichier, ou dossier vide |
 | 0xB4 | `dossier_remplace(dossier, nom, len, contenu, taille)` | WRITE | atomique **et** durable au retour ; ≤ 8 Mio |
 | 0xB5–0xB6 | `fichier_lit/ecrit(fichier, position, tampon, taille)` | READ / WRITE | ≤ 1 Mio par appel |
 | 0xB7–0xB9 | `fichier_taille/retaille/durable(fichier)` | INSPECT / WRITE / WRITE | |
+| 0xBA | `acces_choisit(genre, nom, len, sortie, cap ≥ 256)` | manifeste + geste de la personne | genre : 1 lire, 2 modifier, 3 enregistrer ; rend un Dossier qui ne connaît **qu'un nom**, écrit dans `sortie` ; `Cancelled` : elle a renoncé ; `WouldBlock` : sa fenêtre n'est pas devant |
 | 0xC0 | `reseau_connecte(reseau)` | READ+WRITE | nom résolu par le noyau ; la machine elle-même est refusée |
 | 0xC1–0xC2 | `flux_lit/ecrit(flux, tampon, taille, delai_ns)` | READ / WRITE | lire 0 : l'autre a fini ; connexion perdue : `PeerClosed` |
 
@@ -119,7 +121,7 @@ Espace de noms `0x424F_0000 + n` (disjoint des numéros Linux). Retour : `>= 0` 
 
 ## 7. Erreurs
 
-`InvalidCall 1, InvalidArgument 2, BadHandle 3, WrongType 4, AccessDenied 5, WouldBlock 6, BufferTooSmall 7, QueueFull 8, PeerClosed 9, NoSpace 10, Fault 11, TooLarge 12, NotFound 13, TimedOut 14, DeviceError 15, AlreadyExists 16, NotEmpty 17`.
+`InvalidCall 1, InvalidArgument 2, BadHandle 3, WrongType 4, AccessDenied 5, WouldBlock 6, BufferTooSmall 7, QueueFull 8, PeerClosed 9, NoSpace 10, Fault 11, TooLarge 12, NotFound 13, TimedOut 14, DeviceError 15, AlreadyExists 16, NotEmpty 17, Cancelled 18`.
 Le contrat vise l’absence d’effets partiels en cas d’erreur ; vérifier par appel, notamment pour les opérations d’installation et I/O : ni handle installé, ni message consommé, ni processus lancé (les arguments sont lus et validés avant toute mutation ; les échecs tardifs sont annulés).
 
 ## 8. Limites et preuves historiques
@@ -136,10 +138,11 @@ Le contrat vise l’absence d’effets partiels en cas d’erreur ; vérifier pa
 Applications anciennes : couche POSIX. Applications nouvelles : cette API, par la bibliothèque `bo`.
 
 ```rust
-bo::application! { nom: "Carnet", version: "1.0", documents: oui, reseau: ["exemple.org:80"] }
+bo::application! { nom: "Exemple", version: "1.0", reseau: ["exemple.org:80"] }
 
 let prive = bo::Folder::prive()?;               // à elle seule, sans question
 prive.remplace("reglages", &octets)?;           // l'ancien ou le nouveau, et sur le disque
+let photo = bo::Document::ouvre()?;              // la personne choisit UN fichier : c'est l'accord
 let page = bo::Network::vers("exemple.org:80")?.connecte()?;   // la personne est interrogée
 canal.envoie_avec(b"tiens", &[(prive.capacite(), Rights::READ)])?;   // prêté, en lecture seule
 ```
@@ -148,11 +151,26 @@ canal.envoie_avec(b"tiens", &[(prive.capacite(), Rights::READ)])?;   // prêté,
 - **Ouvrir** : le lanceur montre chaque `.bo` sous le nom de son fichier, avec l'icône qu'il porte (note `0x4249`, 64×64 RVBA brut : le noyau ne décode aucune image d'un programme téléchargé) ; un double-clic dans Fichiers l'ouvre d'où qu'il soit, confiné. Hors d'`Applications`, elle n'a pas de dossier privé.
 - **Le manifeste ne donne rien, il ferme.** Dès le lancement et pour toujours, le processus perd POSIX : ni chemin (sauf polices et apparence), ni prise, ni `fork`, ni `execve`, ni signal vers un autre. Reste une **liste** : mémoire, fils, horloge, descripteurs confiés par le bureau. Un appel Linux ajouté demain est donc refusé d'office.
 - **Un accès non annoncé est refusé sans déranger la personne** ; un accès annoncé pose la question une fois.
+- **Choisir, c'est permettre.** `Document::ouvre`, `modifie` et `enregistre` font peindre par le noyau un panneau que l'application ne voit pas. Elle reçoit le fichier choisi et lui seul : ni ses voisins, ni leurs noms, ni le droit de le supprimer. Rien à annoncer, aucune question. Refusé si sa fenêtre n'est pas au premier plan ; un remplacement est dit avant. Carnet n'a ainsi aucun accès aux documents (`src/gui/choix.rs`, `src/gui/atelier/choix.rs`).
 - **Chaque usage relit l'accord** : le retirer ferme les fichiers, dossiers et connexions déjà ouverts, même prêtés à un autre processus.
 - **Versions** : `api=1.N` se lance sur tout noyau 1.M avec M ≥ N ; sinon le lancement est refusé, et dit pourquoi.
 
-Preuve : `tools/ci/banc_api_native.py` (94 contrôles, KVM ; le même source sans manifeste sert de témoin, puis Carnet, `userland/apps/carnet`, s'utilise à la souris et au clavier) et `COUPURE_PROGRAMME=… tools/ci/run_coupure_persistance.sh` (coupures pendant `remplace`). **PHYSICAL : NOT_RUN.**
+### Ce que cela change par rapport à POSIX
 
-Limites : le dossier privé tient au NOM du fichier, sans signature (remplacer `Carnet.bo` par un autre `Carnet.bo` lui donne ses données) ; une poignée en transit dans un message non lu n'est pas coupée tout de suite, mais ne donnera rien ; pas d'attente d'un Flux dans un waitset (lire avec un délai, dans une `Task`) ; ni serveur, ni UDP, ni TLS dans la bibliothèque.
+Chaque ligne est un contrôle du banc ci-dessous, sauf mention contraire. Le même source, compilé sans manifeste, sert de témoin.
+
+| Une application… | POSIX (témoin) | Native |
+|---|---|---|
+| plus sûre | lire et effacer un document, sortir sur Internet, tuer un autre programme : 14 gestes sur 14 réussissent (témoin lancé hors du bureau ; dans le bureau, les permissions filtrent réseau et documents, pas le reste) | 14 sur 14 refusés ; un fichier ou une destination à la fois, par un geste de la personne ; retirer l'accord coupe ce qui est déjà ouvert |
+| plus facile à écrire | choisir un fichier : à écrire soi-même, avec accès à tout le dossier | `Document::ouvre()?`, une ligne ; `remplace` est atomique et durable sans `fsync` ni renommage |
+| plus facile à distribuer | exécutable, icône, lanceur et droits à part | un fichier `.bo` à poser dans `Applications` ; le retirer efface ses accès |
+| plus robuste | sa mort est aussi propre ; un fichier réécrit sur place peut rester à moitié écrit après une coupure | une faute mémoire ferme fenêtre, panneau et connexions, le bureau continue ; après une coupure, `remplace` laisse l'ancien ou le nouveau (`run_coupure_persistance.sh`) |
+| portable d'une version à l'autre | aucune version demandée : l'échec vient en cours d'usage | Carnet 1.0 (API 1.10, bibliothèque d'alors) marche sur le noyau 1.11 ; une application trop récente est refusée au lancement, avec la raison |
+
+Pas démontré : l'écriture par quelqu'un d'autre que ce projet ; deux versions **majeures** ; une distribution signée par un tiers.
+
+Preuve : `tools/ci/banc_api_native.py` (132 contrôles, KVM ; le même source sans manifeste sert de témoin, puis Carnet, `userland/apps/carnet`, s'utilise à la souris et au clavier) et `COUPURE_PROGRAMME=… tools/ci/run_coupure_persistance.sh` (coupures pendant `remplace`). **PHYSICAL : NOT_RUN.**
+
+Limites : le dossier privé tient au NOM du fichier, sans signature (remplacer `Carnet.bo` par un autre `Carnet.bo` lui donne ses données) ; une poignée en transit dans un message non lu n'est pas coupée tout de suite, mais ne donnera rien ; un document choisi est à rechoisir au lancement suivant ; pas d'attente d'un Flux dans un waitset (lire avec un délai, dans une `Task`) ; ni serveur, ni UDP, ni TLS dans la bibliothèque.
 
 Sources de revue : [`src/kernel/native/abi/numbers.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/kernel/native/abi/numbers.rs), [`src/kernel/native/abi/types.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/kernel/native/abi/types.rs), [`src/kernel/native/abi/dispatch.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/kernel/native/abi/dispatch.rs), [`src/kernel/native/fenetre.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/kernel/native/fenetre.rs), [`src/kernel/process/thread/lifecycle.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/kernel/process/thread/lifecycle.rs), [`userland/libs/bouchaud-sdk/include/bouchaud/abi.h`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/userland/libs/bouchaud-sdk/include/bouchaud/abi.h).

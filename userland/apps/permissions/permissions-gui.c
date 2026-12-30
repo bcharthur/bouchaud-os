@@ -170,6 +170,7 @@ static int dessine_journal(int y, int W, int H)
         else if (!strcmp(j->quoi, "retire")) { snprintf(s, sizeof s, "Vous avez retiré l'accès %s", o); c = AT_DANGER; }
         else if (!strcmp(j->quoi, "sans-reponse")) { snprintf(s, sizeof s, "Question restée sans réponse, donc refusé : accès %s", o); c = AT_ALERTE; }
         else if (!strcmp(j->quoi, "bloque")) { snprintf(s, sizeof s, "Accès %s bloqué", o); c = AT_DANGER; }
+        else if (!strcmp(j->quoi, "choisi")) { snprintf(s, sizeof s, "Vous lui avez choisi ce fichier, et lui seul"); c = AT_SUCCES; }
         else { snprintf(s, sizeof s, "A utilisé son accès %s", o); c = AT_ACCENT; }
         at_pave(t, x, y + 6, 8, 8, 4, c, 255);
         at_ecrit_court(t, &cg_p13, x + 20, y, j->nom, AT_ENCRE, 1, x + 200);

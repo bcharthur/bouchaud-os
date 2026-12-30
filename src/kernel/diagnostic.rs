@@ -101,6 +101,7 @@ pub fn permissions(journal: bool) -> String {
                 Evenement::SansReponse => "sans réponse de votre part, pas d'accès",
                 Evenement::Utilise => "a utilisé son accès",
                 Evenement::Bloque => "a été bloqué : accès",
+                Evenement::Choisi => "vous lui avez choisi un fichier :",
             };
             let age = maintenant.saturating_sub(l.quand_ms) / 60_000;
             t.push_str(&alloc::format!("  il y a {:>4} min  {} : {} {}", age, l.application, fait, vers(l.permission)));

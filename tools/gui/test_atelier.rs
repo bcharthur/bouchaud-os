@@ -39,6 +39,8 @@ mod personnalisation;
 mod animations;
 #[path = "../../src/fs/noms.rs"]
 mod noms;
+#[path = "../../src/gui/genre_fichier.rs"]
+mod genre_fichier;
 #[path = "../../userland/apps/fichiers/src/modele.rs"]
 mod fichiers;
 #[path = "../../src/gui/atelier/echelle.rs"]

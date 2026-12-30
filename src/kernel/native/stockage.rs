@@ -61,7 +61,14 @@ impl Porte {
     }
 }
 
-pub struct Dossier { chemin: String, porte: Porte }
+pub struct Dossier {
+    chemin: String,
+    /// La racine accordee, en tete de `chemin`.
+    racine: usize,
+    porte: Porte,
+    /// Le seul nom que cette poignee connaisse (BOUCHAUD_CHOIX_V1).
+    seul: Option<String>,
+}
 
 pub struct Fichier { noeud: Tenu, porte: Porte }
 
@@ -89,6 +96,13 @@ fn lit_nom(ptr: u64, len: u64) -> Result<String> {
 
 fn dossier_en(fs: &FileSystem, chemin: &str) -> Option<usize> {
     fs.resolve(chemin, 0).filter(|&n| fs.nodes[n].kind == NodeKind::Dir)
+}
+
+/// `chemin`, sous `racine`, sans suivre un seul lien symbolique dessous : un
+/// dossier remplace par un lien apres coup ne mene nulle part.
+pub fn sans_lien(fs: &FileSystem, racine: &str, chemin: &str) -> Option<usize> {
+    chemin.strip_prefix(racine)?.split('/').filter(|m| !m.is_empty()).try_fold(dossier_en(fs, racine)?, |ou, m|
+        fs.find_child(ou, m).filter(|&n| fs.nodes[n].kind == NodeKind::Dir))
 }
 
 /// Un nouveau nœud appartient a l'utilisateur, et a lui seul.
@@ -141,19 +155,19 @@ pub fn obtient(args: [u64; 6]) -> Result<u64> {
             let nom = if s.application == 0 { manifeste.nom.clone() }
                 else { autorisations::nom_installee(s.application).ok_or_else(|| refus("natif-non-installee", 0))? };
             let porte = Porte { application: s.application, permission: None };
-            (Object::Dossier(Dossier { chemin: dossier_prive(&nom)?, porte }), Rights::STOCKAGE_DEFAULT)
+            (Object::Dossier(Dossier::racine(dossier_prive(&nom)?, porte)), Rights::STOCKAGE_DEFAULT)
         }
         ACCES_DOCUMENTS | ACCES_CLES => {
             let (annonce, permission, racine) = if args[0] == ACCES_DOCUMENTS {
-                (manifeste.documents, Permission::Fichiers, "/home/atelier/Documents")
+                (manifeste.documents, Permission::Fichiers, crate::fs::dossiers::sous_dossier("Documents"))
             } else {
-                (manifeste.cles, Permission::Cles, "/media")
+                (manifeste.cles, Permission::Cles, String::from("/media"))
             };
             if !annonce { return Err(refus("natif-acces-non-annonce", args[0])); }
-            demande(permission, racine)?;
-            if dossier_en(&ramfs::fs(), racine).is_none() { return Err(Error::NotFound); }
+            demande(permission, &racine)?;
+            if dossier_en(&ramfs::fs(), &racine).is_none() { return Err(Error::NotFound); }
             let porte = Porte { application: s.application, permission: Some(permission) };
-            (Object::Dossier(Dossier { chemin: String::from(racine), porte }), Rights::STOCKAGE_DEFAULT)
+            (Object::Dossier(Dossier::racine(racine, porte)), Rights::STOCKAGE_DEFAULT)
         }
         ACCES_RESEAU => {
             if args[2] > 300 { return Err(Error::InvalidArgument); }
@@ -167,6 +181,41 @@ pub fn obtient(args: [u64; 6]) -> Result<u64> {
         _ => return Err(Error::InvalidArgument),
     };
     Ok(handle::install(objet, droits)?.raw())
+}
+
+/// `choisit(genre, nom propose, longueur, sortie, capacite)` : la personne
+/// choisit UN fichier, et ce geste est l'accord. Rend un dossier qui ne connait
+/// que ce nom ; `sortie` recoit le nom, termine par un zero.
+pub fn choisit(args: [u64; 6]) -> Result<u64> {
+    use crate::gui::choix::{demande, Genre, Refus as Non};
+    let manifeste = policy::manifeste_courant().ok_or_else(|| refus("natif-sans-manifeste", args[0]))?;
+    let (genre, droits) = match args[0] {
+        1 => (Genre::Lire, Rights::STOCKAGE_DEFAULT.without(Rights::WRITE)),
+        2 => (Genre::Modifier, Rights::STOCKAGE_DEFAULT),
+        3 => (Genre::Enregistrer, Rights::STOCKAGE_DEFAULT),
+        _ => return Err(Error::InvalidArgument),
+    };
+    if args[4] < 256 { return Err(Error::BufferTooSmall); }
+    let propose = if args[2] == 0 { String::new() } else { lit_nom(args[1], args[2])? };
+    let s = policy::current();
+    // Le nom que la personne lui connait, pas celui qu'elle se donne.
+    let nom = if s.application == 0 { manifeste.nom.clone() } else { autorisations::nom_montre(s.application) };
+    let choisi = demande(s.pid, nom, genre, &propose).map_err(|r| match r {
+        Non::Occupe | Non::ArrierePlan => Error::WouldBlock,
+        Non::Annule => Error::Cancelled,
+        Non::SansBureau => Error::TimedOut,
+    })?;
+    if !natif::nom_valide(&choisi.nom) { return Err(Error::InvalidArgument); }
+    let mut nom = choisi.nom.clone().into_bytes();
+    nom.push(0);
+    usercopy::write(args[3], &nom)?;
+    if s.application != 0 {
+        let permission = if choisi.lieu == "/media" { Permission::Cles } else { Permission::Fichiers };
+        autorisations::note_choix(s.application, permission, &format!("{}/{}", choisi.dossier, choisi.nom));
+    }
+    let porte = Porte { application: s.application, permission: None };
+    let dossier = Dossier { racine: choisi.lieu.len(), chemin: choisi.dossier, porte, seul: Some(choisi.nom) };
+    Ok(handle::install(Object::Dossier(dossier), droits)?.raw())
 }
 
 fn poignee(id: u64, droits: Rights, genre: ObjectKind) -> Result<handle::Entry> {
@@ -188,12 +237,21 @@ fn avec_fichier<R>(id: u64, droits: Rights, f: impl FnOnce(&Fichier) -> Result<R
 }
 
 impl Dossier {
+    fn racine(chemin: String, porte: Porte) -> Dossier { Dossier { racine: chemin.len(), chemin, porte, seul: None } }
+
+    fn noeud(&self, fs: &FileSystem) -> Option<usize> { sans_lien(fs, &self.chemin[..self.racine], &self.chemin) }
+
+    /// Ce que l'application a a elle seule n'a rien a lui cacher.
+    fn montre(&self, nom: &str) -> bool {
+        self.seul.as_deref().map_or(true, |s| s == nom)
+            && (self.porte.permission.is_none() && self.seul.is_none() || !chemins::secret(&format!("{}/{}", self.chemin, nom)))
+    }
+
     /// Le chemin d'un enfant, s'il est montrable : les identifiants restent
     /// refuses, meme dans des documents accordes.
     fn enfant(&self, nom: &str) -> Result<String> {
-        let chemin = format!("{}/{}", self.chemin, nom);
-        if self.porte.permission.is_some() && chemins::secret(&chemin) { return Err(refus("natif-secret", 0)); }
-        Ok(chemin)
+        if !self.montre(nom) { return Err(refus(if self.seul.is_some() { "natif-autre-fichier" } else { "natif-secret" }, 0)); }
+        Ok(format!("{}/{}", self.chemin, nom))
     }
 }
 
@@ -215,8 +273,9 @@ pub fn ouvre(args: [u64; 6]) -> Result<u64> {
         let chemin = d.enfant(&nom)?;
         let garde = droits.without(Rights::READ | Rights::WRITE) | voulus;
         if mode & SOUS_DOSSIER != 0 {
+            if d.seul.is_some() { return Err(Error::AccessDenied); }
             let mut fs = ramfs::fs();
-            let parent = dossier_en(&fs, &d.chemin).ok_or(Error::NotFound)?;
+            let parent = d.noeud(&fs).ok_or(Error::NotFound)?;
             match fs.find_child(parent, &nom) {
                 Some(_) if mode & NEUF != 0 => return Err(Error::AlreadyExists),
                 Some(n) if fs.nodes[n].kind == NodeKind::Dir => {}
@@ -228,7 +287,7 @@ pub fn ouvre(args: [u64; 6]) -> Result<u64> {
                 }
             }
             drop(fs);
-            return Ok(handle::install(Object::Dossier(Dossier { chemin, porte: d.porte }), garde)?.raw());
+            return Ok(handle::install(Object::Dossier(Dossier { chemin, racine: d.racine, porte: d.porte, seul: None }), garde)?.raw());
         }
         let fichier = Fichier { noeud: tient(d, &nom, mode)?, porte: d.porte };
         let n = fichier.noeud.noeud();
@@ -249,7 +308,7 @@ fn tient(d: &Dossier, nom: &str, mode: u64) -> Result<Tenu> {
     for tour in 0..16 {
         let n = {
             let mut fs = ramfs::fs();
-            let parent = dossier_en(&fs, &d.chemin).ok_or(Error::NotFound)?;
+            let parent = d.noeud(&fs).ok_or(Error::NotFound)?;
             match fs.find_child(parent, nom) {
                 Some(_) if mode & NEUF != 0 && tour == 0 => return Err(Error::AlreadyExists),
                 Some(n) => match fs.nodes[n].kind {
@@ -268,7 +327,7 @@ fn tient(d: &Dossier, nom: &str, mode: u64) -> Result<Tenu> {
         };
         let tenu = Tenu::prend(n);
         let fs = ramfs::fs();
-        if dossier_en(&fs, &d.chemin).and_then(|p| fs.find_child(p, nom)) == Some(n) { return Ok(tenu); }
+        if d.noeud(&fs).and_then(|p| fs.find_child(p, nom)) == Some(n) { return Ok(tenu); }
         // `tenu` se rend apres `fs` : fermer un nœud peut reprendre l'arborescence.
         drop(fs);
     }
@@ -283,10 +342,10 @@ pub fn liste(args: [u64; 6]) -> Result<u64> {
     avec_dossier(args[0], Rights::READ, |d, _| {
         let vus: Vec<(usize, bool, String)> = {
             let fs = ramfs::fs();
-            let parent = dossier_en(&fs, &d.chemin).ok_or(Error::NotFound)?;
+            let parent = d.noeud(&fs).ok_or(Error::NotFound)?;
             fs.enfants(parent)
                 .filter(|&n| matches!(fs.nodes[n].kind, NodeKind::File | NodeKind::Dir))
-                .filter(|&n| d.porte.permission.is_none() || !chemins::secret(&format!("{}/{}", d.chemin, fs.nodes[n].name_str())))
+                .filter(|&n| d.montre(fs.nodes[n].name_str()))
                 .skip(args[1] as usize)
                 .map(|n| (n, fs.nodes[n].kind == NodeKind::Dir, String::from(fs.nodes[n].name_str())))
                 .collect()
@@ -312,8 +371,10 @@ pub fn retire(args: [u64; 6]) -> Result<u64> {
     let nom = lit_nom(args[1], args[2])?;
     avec_dossier(args[0], Rights::WRITE, |d, _| {
         d.enfant(&nom)?;
+        // Choisi pour etre lu ou ecrit, pas pour disparaitre.
+        if d.seul.is_some() { return Err(refus("natif-retire-choisi", 0)); }
         let mut fs = ramfs::fs();
-        let parent = dossier_en(&fs, &d.chemin).ok_or(Error::NotFound)?;
+        let parent = d.noeud(&fs).ok_or(Error::NotFound)?;
         let n = fs.find_child(parent, &nom).ok_or(Error::NotFound)?;
         if backing::est_systeme(n) { return Err(Error::AccessDenied); }
         if fs.nodes[n].kind == NodeKind::Dir && !fs.is_empty_dir(n) { return Err(Error::NotEmpty); }
@@ -338,7 +399,7 @@ pub fn remplace(args: [u64; 6]) -> Result<u64> {
         let s = policy::current();
         let ancien = {
             let fs = ramfs::fs();
-            let parent = dossier_en(&fs, &d.chemin).ok_or(Error::NotFound)?;
+            let parent = d.noeud(&fs).ok_or(Error::NotFound)?;
             fs.find_child(parent, &nom)
         };
         if let Some(n) = ancien {
@@ -346,7 +407,7 @@ pub fn remplace(args: [u64; 6]) -> Result<u64> {
         }
         let n = {
             let mut fs = ramfs::fs();
-            let parent = dossier_en(&fs, &d.chemin).ok_or(Error::NotFound)?;
+            let parent = d.noeud(&fs).ok_or(Error::NotFound)?;
             let cible = fs.find_child(parent, &nom);
             // Un autre l'a cree ou remplace depuis le controle : a refaire.
             if cible != ancien { return Err(Error::WouldBlock); }

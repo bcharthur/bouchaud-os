@@ -22,7 +22,8 @@ ERRORS = {'InvalidCall': 'INVALID_CALL', 'InvalidArgument': 'INVALID_ARGUMENT',
           'BufferTooSmall': 'BUFFER_TOO_SMALL', 'QueueFull': 'QUEUE_FULL',
           'PeerClosed': 'PEER_CLOSED', 'NoSpace': 'NO_SPACE', 'Fault': 'FAULT',
           'TooLarge': 'TOO_LARGE', 'NotFound': 'NOT_FOUND', 'TimedOut': 'TIMED_OUT',
-          'DeviceError': 'DEVICE', 'AlreadyExists': 'ALREADY_EXISTS', 'NotEmpty': 'NOT_EMPTY'}
+          'DeviceError': 'DEVICE', 'AlreadyExists': 'ALREADY_EXISTS', 'NotEmpty': 'NOT_EMPTY',
+          'Cancelled': 'CANCELLED'}
 KINDS = {'Channel': 'CHANNEL', 'Event': 'EVENT', 'WaitSet': 'WAITSET', 'Update': 'UPDATE', 'Display': 'DISPLAY', 'Graphismes': 'GRAPHISMES',
          'SharedRegion': 'SHARED_REGION', 'Process': 'PROCESS',
          'Dossier': 'DOSSIER', 'Fichier': 'FICHIER', 'Reseau': 'RESEAU', 'Flux': 'FLUX'}

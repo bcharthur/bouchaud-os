@@ -22,6 +22,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use super::dock::Boite;
+pub use super::genre_fichier::{genre, Genre};
 pub use super::noms::nom_libre;
 
 /// Hauteur de la barre de navigation.
@@ -343,40 +344,6 @@ pub fn segments(zone: Boite, largeurs: &[i32]) -> (Vec<(usize, Boite)>, Option<B
 }
 
 // ─── Modele ────────────────────────────────────────────────────────────────
-
-/// Le genre d'un element, pour son icone et sa colonne « Type ».
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Genre {
-    Dossier,
-    Fichier,
-    Texte,
-    Image,
-    Code,
-    Archive,
-    Executable,
-    Corbeille,
-}
-
-/// Le genre d'apres le nom (extension) ; un dossier est un dossier.
-pub fn genre(nom: &str, dossier: bool) -> Genre {
-    if dossier {
-        return if nom == ".corbeille" { Genre::Corbeille } else { Genre::Dossier };
-    }
-    let ext = match nom.rfind('.') {
-        Some(p) if p > 0 && p + 1 < nom.len() => &nom[p + 1..],
-        _ => return Genre::Fichier,
-    };
-    let e: String = ext.chars().map(|c| c.to_ascii_lowercase()).collect();
-    match e.as_str() {
-        "txt" | "md" | "log" | "conf" | "cfg" | "ini" | "csv" => Genre::Texte,
-        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "ppm" | "svg" | "webp" => Genre::Image,
-        "rs" | "c" | "h" | "cpp" | "py" | "sh" | "js" | "ts" | "html" | "css" | "json"
-        | "toml" | "yaml" | "yml" => Genre::Code,
-        "zip" | "tar" | "gz" | "tgz" | "xz" | "bz2" | "7z" => Genre::Archive,
-        "elf" | "bin" | "exe" | "so" | "appimage" | "run" | "apk" | "bo" => Genre::Executable,
-        _ => Genre::Fichier,
-    }
-}
 
 /// Libelle de la colonne « Type ».
 pub const fn libelle(g: Genre) -> &'static str {

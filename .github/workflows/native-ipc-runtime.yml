@@ -16,6 +16,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          # banc_api_native.py reconstruit Carnet 1.0 depuis son commit.
+          fetch-depth: 0
 
       - name: Cache Cargo
         uses: actions/cache@v4

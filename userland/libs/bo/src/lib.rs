@@ -6,6 +6,7 @@
 //!   d'Atelier ;
 //! * [`Task`] : un travail long hors de la boucle de la fenetre ;
 //! * [`Folder`] et [`File`] : ses donnees privees, ou ce que la personne accorde ;
+//! * [`Document`] : UN fichier que la personne choisit elle-meme ;
 //! * [`Network`] : UNE destination annoncee, et les connexions qu'on en tire ;
 //! * [`Channel`] : des messages entiers entre processus, poignees comprises ;
 //! * [`Capability`] : le droit derriere chacun, qu'on peut reduire et preter ;
@@ -58,7 +59,7 @@ pub use canal::{Channel, Message};
 pub use capacite::{Capability, Error, Result};
 pub use dessin::{Boite, Toile};
 pub use fenetre::{Event, Window};
-pub use fichier::{Entree, File, Folder};
+pub use fichier::{Document, Entree, File, Folder};
 pub use police::{Corps, Polices};
 pub use reseau::{Network, Stream};
 pub use tache::{Suivi, Task};

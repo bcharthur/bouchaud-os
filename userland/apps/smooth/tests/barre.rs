@@ -4,12 +4,56 @@ use std::process::Command;
 
 const ETAT: &str = "sombre=1\naccent=#ff5577\nloupe=100\nbond=1\nprocesseur=1\nmemoire=1\ndate=1\ncpu=12\nram=1000 4000\nheure=2026 12 30 3 5 7\nreseau=1 0\nson=1 40 0\npastille=Notes\napp=fichiers\tFichiers\t1\t\napp=notes\tNotes\t1\t*7,\napp=\tCarnet\t0\t9,\n";
 
+/// Un ELF qui n'a qu'un segment de notes : une icône unie.
+fn native(rvba: [u8; 4]) -> Vec<u8> {
+    let mut note = vec![];
+    for m in [9u32, 64 * 64 * 4, 0x4249] {
+        note.extend(m.to_le_bytes());
+    }
+    note.extend(b"Bouchaud\0\0\0\0");
+    note.extend(rvba.repeat(64 * 64));
+    let mut e = vec![0u8; 120];
+    e[..6].copy_from_slice(b"\x7fELF\x02\x01");
+    e[32] = 64;
+    e[56] = 1;
+    e[64] = 4;
+    e[72] = 120;
+    e[96..104].copy_from_slice(&(note.len() as u64).to_le_bytes());
+    e.extend(note);
+    e
+}
+
+#[test]
+fn une_application_native_a_son_icone() {
+    let f = std::env::temp_dir().join(format!("smooth-native-{}.bo", std::process::id()));
+    let teinte = |octets: &[u8]| {
+        std::fs::write(&f, octets).unwrap();
+        let etat = ETAT.replace("app=\tCarnet", &format!("app={}\tCarnet", f.display()));
+        let ((_, ilots, cases), image) = barre_et_image("native", &etat, 1280);
+        let (x, y) = (((cases[3].0 + cases[3].1) / 2.0) as usize - 9, (ilots[4][1] + ilots[4][3] / 2) as usize - 9);
+        let p = &image.bgra[(y * image.w as usize + x) * 4..][..4];
+        [p[2], p[1], p[0], p[3]]
+    };
+    assert_eq!(teinte(&native([200, 30, 60, 255])), [200, 30, 60, 255]);
+    // Abîmée, elle laisse la lettre du nom : jamais une panne de la barre.
+    let coupee = native([200, 30, 60, 255]);
+    assert_ne!(teinte(&coupee[..9000])[..3], [200, 30, 60]);
+    assert_ne!(teinte(b"\x7fELF")[..3], [200, 30, 60]);
+    std::fs::remove_file(&f).unwrap();
+}
+
 /// Le nombre de cases annoncé, les îlots `[x, y, w, h]`, et les cases dessinées `(gauche, droite)`.
-fn barre(nom: &str, etat: &str, largeur: i32) -> (usize, Vec<[i32; 4]>, Vec<(f32, f32)>) {
+type Barre = (usize, Vec<[i32; 4]>, Vec<(f32, f32)>);
+fn barre(nom: &str, etat: &str, largeur: i32) -> Barre {
+    barre_et_image(nom, etat, largeur).0
+}
+
+fn barre_et_image(nom: &str, etat: &str, largeur: i32) -> (Barre, smooth_platform::image::Pixels) {
     let d = std::env::temp_dir().join(format!("smooth-barre-{}-{nom}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     std::fs::write(d.join("etat.txt"), etat).unwrap();
     let s = Command::new(env!("CARGO_BIN_EXE_smooth")).arg("barre").arg(d.join("etat.txt")).arg(d.join("barre.png")).arg(largeur.to_string()).output().unwrap();
+    let image = std::fs::read(d.join("barre.png"));
     std::fs::remove_dir_all(&d).unwrap();
     assert!(s.status.success(), "{}", String::from_utf8_lossy(&s.stderr));
     let (mut n, mut ilots, mut cases) = (0, vec![], vec![]);
@@ -22,7 +66,7 @@ fn barre(nom: &str, etat: &str, largeur: i32) -> (usize, Vec<[i32; 4]>, Vec<(f32
             cases.push((v[0], v[1]));
         }
     }
-    (n, ilots, cases)
+    ((n, ilots, cases), smooth_platform::image::decode(&image.unwrap(), 0).unwrap())
 }
 
 /// `dock::pose_par_smooth` : une case tous les 42 points, 5 après le bord de l'îlot.

@@ -45,7 +45,7 @@ impl Permission {
 pub enum Decision { Demander, Permise, Refusee }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Evenement { Autorise, Refuse, Retire, SansReponse, Utilise, Bloque }
+pub enum Evenement { Autorise, Refuse, Retire, SansReponse, Utilise, Bloque, Choisi }
 
 impl Evenement {
     pub const fn cle(self) -> &'static str {
@@ -56,6 +56,7 @@ impl Evenement {
             Evenement::SansReponse => "sans-reponse",
             Evenement::Utilise => "utilise",
             Evenement::Bloque => "bloque",
+            Evenement::Choisi => "choisi",
         }
     }
 }
@@ -112,7 +113,7 @@ pub fn pour_chemin(chemin: &str) -> Option<Permission> {
     const COMMUNS: [&str; 7] = ["/home/atelier/Applications", "/home/atelier/.opengl", "/home/atelier/.logiciels",
         "/home/atelier/.paquets", "/persist/Applications", "/persist/apps", "/Applications"];
     if COMMUNS.iter().any(|r| sous(chemin, r)) { return None; }
-    ["/home", "/persist", "/root", "/Downloads", "/Documents", "/Bureau"].iter().any(|r| sous(chemin, r) && chemin != "/home" && chemin != "/persist")
+    ["/home", "/persist", "/root", "/Downloads", "/Documents", "/Images", "/T\u{e9}l\u{e9}chargements", "/Bureau"].iter().any(|r| sous(chemin, r) && chemin != "/home" && chemin != "/persist")
         .then_some(Permission::Fichiers)
 }
 
@@ -243,6 +244,11 @@ impl Registre {
             d.repos_jusqu_a = maintenant.saturating_add(REPOS_MS);
         }
         self.note(application, permission, Evenement::SansReponse, "", maintenant);
+    }
+
+    /// La personne a choisi `objet` pour elle, sans rien lui accorder d'autre.
+    pub fn choisi(&mut self, application: u16, permission: Permission, objet: &str, maintenant: u64) {
+        self.note(application, permission, Evenement::Choisi, objet, maintenant);
     }
 
     /// La personne decide. Vrai : quelque chose est a enregistrer.

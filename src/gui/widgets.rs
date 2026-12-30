@@ -1164,13 +1164,17 @@ impl Icone {
 
 /// Une seule traduction pour le dock et la barre de titre.
 /// L'image d'une fenetre pour la barre de Smooth : un nom de tuile, ou le
-/// chemin d'un logo officiel.
-pub(crate) fn image_fenetre(w: &Win) -> &'static str {
-    match icone_fenetre(w) {
-        Some(Icone::Tuile(i)) => crate::gui::icones::NOMS[i],
-        #[allow(unreachable_patterns)]
-        Some(_) => "/usr/share/logos/rustrover.png",
-        None => "",
+/// chemin du fichier qui la porte.
+pub(crate) fn image_fenetre(w: &Win) -> &str {
+    let icone = icone_fenetre(w);
+    if let Some(Icone::Tuile(i)) = icone { return crate::gui::icones::NOMS[i]; }
+    let App::Application { client } = &w.app else { return "" };
+    match crate::gui::bibliotheque::image(&client.image) {
+        "" if icone.is_some() => "/usr/share/logos/rustrover.png",
+        // Un chemin porte le nom d'un fichier de la personne : un caractere de
+        // controle y couperait la ligne envoyee a la barre.
+        i if i.chars().any(char::is_control) => "",
+        i => i,
     }
 }
 
@@ -1184,7 +1188,10 @@ fn icone_fenetre(w: &Win) -> Option<Icone> {
             return crate::gui::icones::logo_officiel("rustrover").map(Icone::Officielle);
         }
     }
-    crate::gui::icones::pour_app(&w.app).map(Icone::Tuile)
+    let App::Application { client } = &w.app else { return crate::gui::icones::pour_app(&w.app).map(Icone::Tuile) };
+    crate::gui::icones::pour_app(&w.app).map(Icone::Tuile).or_else(|| {
+        crate::gui::bibliotheque::liste().iter().find(|a| a.exec == client.image)?.icone.as_deref().map(Icone::Officielle)
+    })
 }
 
 /// Origine de l'image d'une icone, dans son rectangle.
@@ -2026,8 +2033,11 @@ fn draw_recherche(mx: i32, my: i32) {
                 }
                 (None, "Application")
             }
-            crate::gui::recherche::Quoi::Dossier(_) => (Some(3), "Dossier"),
-            crate::gui::recherche::Quoi::Fichier(_) => (Some(4), "Fichier"),
+            quoi @ (crate::gui::recherche::Quoi::Dossier(_) | crate::gui::recherche::Quoi::Fichier(_)) => {
+                let dossier = matches!(quoi, crate::gui::recherche::Quoi::Dossier(_));
+                crate::gui::icones::dessine_fichier(&e.nom, dossier, (c.x + 12) as usize, (c.y + 8) as usize, 24);
+                (None, if dossier { "Dossier" } else { "Fichier" })
+            }
         };
         if let Some(icone) = icone {
             crate::gui::icones::dessine(icone, (c.x + 10) as usize, (c.y + 6) as usize, 28);

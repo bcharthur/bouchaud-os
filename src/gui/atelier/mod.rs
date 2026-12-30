@@ -52,6 +52,7 @@ pub mod recherche;
 pub mod menu_fenetre;
 pub mod notification;
 pub mod question;
+pub mod choix;
 pub mod matiere;
 pub mod ombre;
 pub mod personnalisation;
