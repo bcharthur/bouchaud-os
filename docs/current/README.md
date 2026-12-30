@@ -6,6 +6,7 @@
 |---|---|
 | Qu’est-ce qui marche ou non ? | [État courant](STATUS_CURRENT.md), [limites](KNOWN_LIMITATIONS.md), [feuille de route](ROADMAP_CURRENT.md) |
 | Comment travaille-t-on, humain ou IA ? | [Méthode](../../BOUCHAUD_AI_CONTEXT.md), [branches et pull requests](../../CONTRIBUTING.md) |
+| Sur quels PC ? | [Matériel](MATERIEL.md) |
 | Comment fonctionne chaque couche (OSI, pilotes, services, entrées et sorties) ? | [Fonctionnement](FONCTIONNEMENT.md) |
 | Comment démarrer et suivre le code ? | [Construire et démarrer](../../README.md#construire-et-démarrer), [architecture](ARCHITECTURE_CURRENT.md), [concordance](CODE_DOC_CONCORDANCE.md) |
 | Qu’a-t-on réellement mesuré ? | [Performances](PERF_LADYBIRD.md), [campagnes Trigkey](TRIGKEY_CAMPAIGN.md), [CI et preuves](CI_AND_PROOFS.md) |

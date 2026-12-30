@@ -1307,6 +1307,14 @@ fn boucle() {
                 }
                 continue;
             }
+            // Le lanceur montre un champ de recherche : y taper suffit, sans
+            // cliquer dessus d'abord. La touche est servie juste apres.
+            if menu_open && window::lanceur() && !window::recherche_ouverte() && matches!(k, Key::Char(c) if c > b' ')
+                && !evenement.modificateurs.ctrl && !evenement.modificateurs.alt
+            {
+                ferme_menu(&mut menu_open, &mut degats);
+                ouvre_recherche(&mut menu_open, &mut degats);
+            }
             if menu_open && window::recherche_ouverte() && k != Key::Other {
                 crate::gui::atelier::effets::acheve(crate::gui::atelier::effets::CLE_MENU);
                 TOUCHES_VERS_BUREAU.fetch_add(1, Ordering::Relaxed);
