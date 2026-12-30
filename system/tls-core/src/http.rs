@@ -37,7 +37,7 @@ pub fn date_utc(s: u64) -> (u64, u64, u64, u64, u64, u64) {
 /// `date_utc`, en AAAAMMJJhhmmss (`validate::stamp`).
 pub fn stamp_unix(s: u64) -> u64 {
     let (a, mo, j, h, mi, se) = date_utc(s);
-    crate::validate::stamp(a, mo, j, h, mi, se)
+    super::validate::stamp(a, mo, j, h, mi, se)
 }
 
 /// Une reponse HTTP/1.1 est-elle complete ?
