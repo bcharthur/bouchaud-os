@@ -11,6 +11,7 @@ mod jobs;
 #[path = "../../../../third_party/smooth/crates/shell/src/layout.rs"]
 mod layout;
 mod overlay;
+#[cfg(feature = "rendu")]
 mod rendu;
 #[path = "../../../../third_party/smooth/crates/shell/src/search.rs"]
 mod search;
@@ -35,10 +36,11 @@ fn gfx() -> smooth_platform::Result<Rc<Gfx>> {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let fait = match args.split_first() {
+        #[cfg(feature = "rendu")]
         Some((mot, reste)) if mot == "rendu" => rendu::run(reste),
         Some((mot, [entree, sortie, reste @ ..])) if mot == "barre" => bureau::image(entree, sortie, reste),
         None => bureau::run(),
-        _ => Err("usage : smooth [rendu VUE sortie.png | barre etat.txt sortie.png LARGEUR [x y]]".into()),
+        _ => Err("usage : smooth [barre etat.txt sortie.png LARGEUR [x y]]".into()),
     };
     if let Err(e) = fait {
         eprintln!("SMOOTH_ECHEC {e}");

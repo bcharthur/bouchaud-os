@@ -32,8 +32,8 @@ class Banc(BancCommande):
         subprocess.run(["bash", "tools/release/build_fichiers.sh", str(scen / "bin/fichiers-gui")], cwd=RACINE, check=True)
         icones = scen / "usr/share/smooth/icones"
         icones.mkdir(parents=True)
-        for i in (RACINE / "src/assets/atelier/apps").glob("*-104.png"):
-            shutil.copy(i, icones / i.name.replace("-104", ""))
+        for i in (RACINE / "src/assets/atelier/apps").glob("*-72.png"):
+            shutil.copy(i, icones / i.name.replace("-72", ""))
         (scen / "garde-vm-vivante").write_text("")
         (scen / "autorun").write_text("export BO_ATELIER_FOND_ANIME=1\ndesktop\n")
         self.disque = self.sortie / "disque.img"

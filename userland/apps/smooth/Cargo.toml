@@ -13,6 +13,11 @@ description = "BOUCHAUD_SMOOTH_V1 : l'interface de Smooth, depuis ses propres so
 name = "smooth"
 path = "src/main.rs"
 
+[features]
+# `smooth rendu VUE sortie.png` : dessine n'importe quelle vue, pour les regarder.
+# Hors du programme livre, qui n'embarque que la barre.
+rendu = []
+
 [dependencies]
 bo = { path = "../../libs/bo" }
 smooth-core = { path = "../../../third_party/smooth/crates/core" }
@@ -23,8 +28,12 @@ serde_json = { version = "1", features = ["preserve_order"] }
 
 [profile.release]
 panic = "abort"
-opt-level = 2
+# Les vues : petites. Le trace, lui, reste rapide (dependances, ci-dessous).
+opt-level = "s"
 debug = false
 strip = true
 codegen-units = 1
 lto = true
+
+[profile.release.package."*"]
+opt-level = 2
