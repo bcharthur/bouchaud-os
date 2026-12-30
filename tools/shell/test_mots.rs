@@ -94,3 +94,68 @@ fn aucune_ligne_ne_fait_tomber_le_shell() {
         mots_de(&l);
     }
 }
+
+fn dossier(ou: &str) -> Vec<String> {
+    let noms: &[&str] = match ou {
+        "" => &["b.txt", "a.txt", "photo 1.jpg", ".cache", "-r", "l'été.txt"],
+        "/tmp/" => &["dl-2", "dl-1", "autre"],
+        "/q/" => &["a\"' b*"],
+        _ => &[],
+    };
+    noms.iter().map(|n| n.to_string()).collect()
+}
+
+#[test]
+fn une_etoile_devient_des_noms() {
+    let d = |l: &str| deplie(l, dossier);
+    assert_eq!(d("rm /tmp/dl-*").unwrap(), "rm '/tmp/dl-1' '/tmp/dl-2'");
+    assert_eq!(mots(&d("rm *.txt").unwrap()), ["rm", "a.txt", "b.txt", "l'été.txt"]);
+    assert_eq!(mots(&d("cat photo?1*").unwrap()), ["cat", "photo 1.jpg"]);
+    // Ni fichier cache, ni nom pris pour une option.
+    assert_eq!(mots(&d("rm *").unwrap()), ["rm", "./-r", "a.txt", "b.txt", "l'été.txt", "photo 1.jpg"]);
+    assert_eq!(mots(&d("ls .c*").unwrap()), ["ls", ".cache"]);
+    // Rien ne suit : la commande ne part pas.
+    assert_eq!(d("rm x*"), Err("aucun fichier ne correspond à x*".to_string()));
+    assert_eq!(d("rm /a*/b"), Ok("rm /a*/b".to_string()));
+    assert!(d("rm /q/*").is_err());
+}
+
+#[test]
+fn une_etoile_entre_guillemets_reste_une_etoile() {
+    for l in ["grep 'a*' f", "echo \"*\"", "  rm   a.txt "] { assert_eq!(deplie(l, dossier).unwrap(), l); }
+}
+
+#[test]
+fn un_modele_se_suit_entier() {
+    for (m, n, oui) in [("*", "", true), ("a*b*c", "aXbYbZc", true), ("a*b", "abc", false), ("?", "é", true), ("?", "", false), ("**a", "ba", true), ("a", "ab", false)] {
+        assert_eq!(suit(m, n), oui, "{m} {n}");
+    }
+}
+
+#[test]
+fn chaque_sortie_va_ou_on_la_dirige() {
+    use Vers::*;
+    let e = |l: &'static str| { let e = etage(l).unwrap(); (mots(&e.commande).join(" "), e.entree, e.sortie, e.erreurs) };
+    assert_eq!(e("ls -l"), ("ls -l".into(), None, Suite, Personne));
+    assert_eq!(e("p a > f"), ("p a".into(), None, Fichier("f", false), Personne));
+    assert_eq!(e("p>>f"), ("p".into(), None, Fichier("f", true), Personne));
+    assert_eq!(e("p 2> f"), ("p".into(), None, Suite, Fichier("f", false)));
+    assert_eq!(e("p 2>>f a"), ("p a".into(), None, Suite, Fichier("f", true)));
+    assert_eq!(e("p > a 2> b"), ("p".into(), None, Fichier("a", false), Fichier("b", false)));
+    assert_eq!(e("p > a 2>&1"), ("p".into(), None, Fichier("a", false), Sortie));
+    assert_eq!(e("p 2>&1 > a"), ("p".into(), None, Fichier("a", false), Personne));
+    assert_eq!(e("p &> a"), ("p".into(), None, Fichier("a", false), Sortie));
+    assert_eq!(e("p 2>&1"), ("p".into(), None, Suite, Sortie));
+    assert_eq!(e("echo x >&2"), ("echo x".into(), None, Personne, Personne));
+    assert_eq!(e("p 2> f >&2"), ("p".into(), None, Fichier("f", false), Sortie));
+    assert_eq!(e("p < a > b"), ("p".into(), Some("a"), Fichier("b", false), Personne));
+    // Un « 2 » qui est un argument, un nom entre guillemets, une etoile de texte.
+    assert_eq!(e("echo a2> f"), ("echo a2".into(), None, Fichier("f", false), Personne));
+    assert_eq!(e("p > 'a b' c"), ("p c".into(), None, Fichier("'a b'", false), Personne));
+    assert_eq!(e("echo '2> f'"), ("echo 2> f".into(), None, Suite, Personne));
+}
+
+#[test]
+fn une_redirection_sans_fichier_se_dit() {
+    for l in ["p >", "p 2> ", "p > > f", "p <", "p >&9", "p 2>&2"] { assert!(etage(l).is_err(), "{l}"); }
+}
