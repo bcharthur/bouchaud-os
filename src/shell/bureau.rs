@@ -6,26 +6,44 @@ use crate::gui::reglage_demande::{demande_reglage, Reglage};
 use crate::{print, println};
 use bouchaud_agent_core::applications;
 
-/// Le nom du lanceur pour ce que la personne a ecrit.
-fn application(nom: &str) -> Option<&'static str> {
+use crate::gui::bibliotheque;
+
+enum Trouvee { Integree(&'static str), Native(alloc::string::String) }
+
+/// Ce que la personne designe. Une application installee ne prend jamais le nom
+/// d'une application integree, mais passe avant un mot perdu dans une phrase.
+fn application(nom: &str) -> Option<Trouvee> {
     let nom = nom.trim();
-    nom.split_whitespace().chain([nom]).find_map(applications::application).map(|(_, titre)| titre)
+    let integree = |mot: &str| applications::application(mot).map(|(_, titre)| Trouvee::Integree(titre));
+    integree(nom).or_else(|| bibliotheque::native(nom).map(Trouvee::Native))
+        .or_else(|| nom.split_whitespace().find_map(integree))
 }
 
 /// La fenetre se ferme comme par son bouton rouge.
 pub fn ferme(nom: &str) -> i32 {
-    let Some(titre) = application(nom) else { println!("ferme : application inconnue"); return 1 };
-    crate::gui::recherche::demande_fermeture(titre);
+    let (quoi, titre) = match &application(nom) {
+        Some(Trouvee::Integree(t)) => (alloc::string::String::from(*t), alloc::string::String::from(*t)),
+        Some(Trouvee::Native(c)) => (c.clone(), bibliotheque::nom_natif(c).into()),
+        None => { println!("ferme : application inconnue"); return 1 }
+    };
+    crate::gui::recherche::demande_fermeture(&quoi);
     println!("{} se ferme, si elle est ouverte.", titre);
     0
 }
 
 pub fn ouvre(nom: &str) -> i32 {
     match application(nom) {
-        Some(titre) if crate::gui::recherche::demande_application(titre) => { println!("{} s'ouvre.", titre); 0 }
+        Some(Trouvee::Integree(titre)) if crate::gui::recherche::demande_application(titre) => { println!("{} s'ouvre.", titre); 0 }
+        Some(Trouvee::Native(chemin)) => {
+            println!("{} s'ouvre.", bibliotheque::nom_natif(&chemin));
+            crate::gui::apps::demande_native(chemin);
+            crate::kernel::sync::signale_interface(crate::kernel::sync::SourceReveil::Explicite);
+            0
+        }
         _ => {
             println!("ouvre : application inconnue. Je connais :");
             for a in applications::toutes() { print!("{}  ", a) }
+            for a in bibliotheque::noms_natifs() { print!("{}  ", a) }
             println!("");
             1
         }

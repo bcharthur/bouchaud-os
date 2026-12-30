@@ -1032,6 +1032,7 @@ impl Client {
                 let signee = self.image.ends_with(NATIVE) || self.image.starts_with("/bin/");
                 let texte = phrase(charge);
                 let suite = if !signee { "sans_nom" } else if texte.is_none() { "vide" } else if self.a_le_focus { "devant" }
+                    else if self.image.ends_with(NATIVE) && crate::kernel::security::autorisations::muette(&self.image) { "muette" }
                     else if !self.cadence_avis.accepte(crate::kernel::timer::monotonic_ms()) { "trop" } else { "ok" };
                 crate::serial_println!("BOUCHAUD_AVIS pid={} suite={}", self.pid, suite);
                 if suite == "ok" { self.avis.extend(texte); }

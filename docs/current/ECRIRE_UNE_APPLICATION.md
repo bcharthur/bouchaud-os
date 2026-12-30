@@ -20,7 +20,7 @@ Elle s'ouvre déjà : une fenêtre, un bouton, une donnée gardée, un test. Cop
 | Un fichier choisi | `Document::ouvre()?`, `Document::enregistre("nom.txt")?` | un panneau ; l'application ne reçoit que ce fichier |
 | Tous les documents | `documents: oui` au manifeste, puis `Folder::documents()?` | une question, une fois |
 | Internet | `reseau: ["exemple.org:443"]`, puis `Network::vers("exemple.org:443")?` | une question qui nomme les adresses |
-| Prévenir | `fenetre.previens("Le thé est prêt.")?` | une bulle au nom de l'application, qui la ramène d'un clic |
+| Prévenir | `fenetre.previens("Le thé est prêt.")?` | une bulle au nom de l'application, qui la ramène d'un clic ; la personne peut les couper dans Permissions |
 | Un travail long | `Task::lance(\|suivi\| …)`, puis `fenetre.attend(&[tache.fd()], None)` | la fenêtre répond toujours |
 
 Le système signe la bulle, n'en montre pas plus de trois en trente secondes, et se tait quand la fenêtre est devant. Elle ne part pas d'une application fermée.

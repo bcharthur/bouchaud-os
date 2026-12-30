@@ -74,6 +74,7 @@ const APPLICATIONS_MAX: usize = 512;
 const NOM_MAX: usize = 64;
 const OBJET_MAX: usize = 160;
 const ENTETE: &str = "PERMISSIONS1";
+const MUETTE: &str = "muette";
 
 /// Tous les programmes Windows partagent un serveur Wine et un dossier : les
 /// distinguer serait une promesse que rien ne tient.
@@ -178,10 +179,10 @@ pub enum Reconnue { Connue, Nouvelle, Etrangere }
 pub enum Presence { Absente = 0, Installee = 1, Retirable = 2 }
 
 #[derive(Clone, Debug)]
-struct Application { nom: String, droits: [Droit; 4], editeur: Option<Editeur> }
+struct Application { nom: String, droits: [Droit; 4], editeur: Option<Editeur>, muette: bool }
 
 impl Application {
-    fn neuve(nom: &str) -> Self { Self { nom: nom.into(), droits: [DROIT_NEUF; 4], editeur: None } }
+    fn neuve(nom: &str) -> Self { Self { nom: nom.into(), droits: [DROIT_NEUF; 4], editeur: None, muette: false } }
 }
 
 #[derive(Clone, Debug)]
@@ -329,7 +330,7 @@ impl Registre {
         match a.editeur {
             Some(e) if e == editeur => return Reconnue::Connue,
             Some(_) if garde => return Reconnue::Etrangere,
-            Some(_) => a.droits = [DROIT_NEUF; 4],
+            Some(_) => (a.droits, a.muette) = ([DROIT_NEUF; 4], false),
             None => {}
         }
         a.editeur = Some(editeur);
@@ -341,11 +342,23 @@ impl Registre {
         self.applications.get((application as usize).checked_sub(1)?)?.editeur
     }
 
+    /// BOUCHAUD_AVIS_V1 : la personne ne veut plus de ses avis. Ce n'est pas une
+    /// permission : prevenir ne donne acces a rien, et rien ne se demande.
+    pub fn muette(&self, application: u16) -> bool {
+        (application as usize).checked_sub(1).and_then(|i| self.applications.get(i)).is_some_and(|a| a.muette)
+    }
+
+    /// Vrai : quelque chose est a enregistrer.
+    pub fn rend_muette(&mut self, application: u16, muette: bool) -> bool {
+        let Some(a) = (application as usize).checked_sub(1).and_then(|i| self.applications.get_mut(i)) else { return false };
+        core::mem::replace(&mut a.muette, muette) != muette
+    }
+
     /// L'application est desinstallee : une autre du meme nom n'herite de rien.
     pub fn oublie(&mut self, nom: &str) -> bool {
         let Some(a) = self.applications.iter_mut().find(|a| a.nom == nom) else { return false };
-        let change = a.droits.iter().any(|d| d.decision != Decision::Demander);
-        a.droits = [DROIT_NEUF; 4];
+        let change = a.muette || a.droits.iter().any(|d| d.decision != Decision::Demander);
+        (a.droits, a.muette) = ([DROIT_NEUF; 4], false);
         change
     }
 
@@ -376,6 +389,7 @@ impl Registre {
         }
         for a in &self.applications {
             if let Some(e) = &a.editeur { t.push_str(&format!("= {} {}\n", e.texte(), a.nom)); }
+            if a.muette { t.push_str(&format!("= {MUETTE} {}\n", a.nom)); }
         }
         t
     }
@@ -389,10 +403,12 @@ impl Registre {
             let Some((signes, nom)) = ligne.split_once(' ') else { continue };
             if signes == "=" {
                 let Some((e, nom)) = nom.split_once(' ') else { continue };
-                let (Some(e), false) = (Editeur::lit(e), nom.is_empty() || nom.len() > NOM_MAX || nom.chars().any(char::is_control)) else { continue };
+                if nom.is_empty() || nom.len() > NOM_MAX || nom.chars().any(char::is_control) { continue; }
+                let editeur = Editeur::lit(e);
+                if editeur.is_none() && e != MUETTE { continue; }
                 // Celui du disque est le plus ancien connu : il l'emporte.
                 let i = self.numero(nom) as usize - 1;
-                self.applications[i].editeur = Some(e);
+                match editeur { Some(e) => self.applications[i].editeur = Some(e), None => self.applications[i].muette = true }
                 continue;
             }
             if signes.len() != 4 || nom.is_empty() || nom.len() > NOM_MAX || nom.chars().any(char::is_control)
@@ -423,7 +439,7 @@ impl Registre {
     pub fn releve(&self, maintenant: u64, present: impl Fn(&str) -> Presence, donnees: impl Fn(&str) -> u64) -> String {
         let mut t = String::new();
         for (i, a) in self.applications.iter().enumerate() {
-            let decide = a.droits.iter().any(|d| d.decision != Decision::Demander);
+            let decide = a.muette || a.droits.iter().any(|d| d.decision != Decision::Demander);
             let octets = donnees(&a.nom);
             let presence = present(&a.nom);
             if !decide && octets == 0 && presence == Presence::Absente { continue; }
@@ -433,7 +449,7 @@ impl Registre {
                 t.push_str(&format!("\t{}\t{}", e, d.fois));
             }
             let editeur = a.editeur.as_ref().map_or(String::from("-"), |e| e.texte().chars().take(20).collect());
-            t.push_str(&format!("\t{}\t{}\n", octets, editeur));
+            t.push_str(&format!("\t{}\t{}\t{}\n", octets, editeur, a.muette as u8));
         }
         for l in self.journal.iter().rev() {
             t.push_str(&format!("journal={}\t{}\t{}\t{}\t{}\t{}\n", maintenant.saturating_sub(l.quand_ms) / 1000,
