@@ -76,6 +76,7 @@ La collecte retient maintenant chaque dossier, **avant** son contenu, ainsi que 
 | `run_persist_cache.sh` | `PERSIST_CACHE_OK`. L'arbre de cache écarté compte 2103 entrées, soit 2101 fichiers et ses 2 dossiers, qui sont maintenant des entrées. L'assertion reste exacte et l'explication est en commentaire. |
 | `run_faute_persistance.sh` 3 répétitions | `FAUTE_PERSISTANCE_OK`, 0 échec, instantané 64/64 |
 | `tools/ci/run_avant.py` (KVM), 16 jours simulés, QEMU tué chaque jour | `AVANT_OK` : 12 états, chacun rend ce que son jour contenait ; 15 écritures refusées sur 15 ; tout le volume effacé, la veille intacte puis reprise |
+| `tools/ci/run_avant.py --plein` (KVM), les 64 Gio remplis | `AVANT_PLEIN_OK` : les plus anciens états cèdent leur place, l'écriture en cours aboutit |
 | `tools/ci/run_atelier_durable.py` (KVM), 8 coupures | `ATELIER_DURABLE_OK`, 0 contenu abîmé |
 | Tests hôte | `tools/fs/test_persist_meta.rs` (6 : aller-retour, disque d'avant, genre et version inconnus, bornes) ; `tools/fs/test_ecriture_differee.rs` (8 : rien à écrire, calme, rafale, plafond, échec et repli, écriture pendant la transaction, chemins) ; `test_atelier` 88 |
 

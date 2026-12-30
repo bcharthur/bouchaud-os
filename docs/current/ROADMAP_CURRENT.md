@@ -3,7 +3,7 @@
 Au 30 décembre 2026, dans l'ordre. Le pourquoi de cet ordre est dans la [vision](../VISION.md).
 
 1. **Finir la stabilisation.** 50 démarrages, 24 h avec une application 3D, retour arrière et coupure de courant sur le SSD, campagne FULL verte sur le SHA de `main` retenu.
-2. **Stockage.** Un système de fichiers à blocs pour les données personnelles : journal, instantanés, chiffrement, au-delà des 64 Mio de `/persist` ([état](STOCKAGE_S1.md)). exFAT pour les clés.
+2. **Stockage.** Un système de fichiers à blocs pour les données personnelles : au-delà des 64 Mio de `/persist`, avec journal, instantanés et chiffrement ([état](STOCKAGE_S1.md)). Les instantanés existent sur les 64 Gio de `/home/atelier` ; reste le chiffrement, et y amener les dossiers déjà remplis. exFAT pour les clés.
 3. **« Pourquoi ? » et « Annuler ».** Un historique unique des actions, avec leur auteur et leur accord, lisible par la personne et par l'Assistant. L'annulation d'un réglage d'abord, d'un fichier ensuite, quand les instantanés existent.
 4. **Le bureau hors du noyau** ([inventaire](INVENTAIRE_GUI_NOYAU.md), [plan](FENETRES_RING3_PLAN.md)), puis les pilotes Wi‑Fi et USB en services relançables.
 5. **Applications natives.** Trousse de développement autonome, catalogue par éditeur signé contre le quantique, UDP, IPv6 et contrôle de congestion, GPU dans `bo`, deux versions majeures d'ABI servies ensemble, une première application écrite par quelqu'un d'autre.
