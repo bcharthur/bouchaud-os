@@ -8,6 +8,7 @@
 //!
 //! * `modele.rs` : ou est chaque chose, et ce qu'elle designe (pur) ;
 //! * `disque.rs` : ce qui touche aux fichiers ;
+//! * `sauvegarde.rs` : Documents et Images sur une cle USB ;
 //! * `appli.rs` : l'etat de la fenetre et les gestes ;
 //! * `vue.rs` : le dessin.
 //!
@@ -22,6 +23,7 @@ mod disque;
 mod modele;
 #[path = "../../../../src/fs/noms.rs"]
 mod noms;
+mod sauvegarde;
 #[path = "../../../../src/gui/genre_fichier.rs"]
 mod genre_fichier;
 mod veille;

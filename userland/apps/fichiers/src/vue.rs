@@ -212,6 +212,15 @@ impl Peintre<'_, '_, '_> {
         let (b, p) = (self.g.etat(), self.t.palette);
         self.t.bande(b, p.titre_actif);
         self.t.bande(Boite { h: 1, ..b }, p.separateur);
+        if self.a.cle().is_some() {
+            let s = self.g.sauvegarde();
+            let survole = self.a.survol == Cible::Sauvegarde;
+            self.t.pave(s, 6, p.accent, if self.a.tache.is_some() { 0x50 } else if survole { 0xff } else { 0xd8 });
+            self.t.texte_centre(s.x, s.w, s.y + 3, "Sauvegarder Documents et Images", 0xffffff, Corps::C12, true);
+            let etat = self.t.polices.tient(&self.a.etat(), s.x - 26, Corps::C12, false);
+            self.t.texte(b.x + 14, b.y + 6, &etat, p.encre_douce, Corps::C12, false);
+            return;
+        }
         let support = self.a.support();
         let place = b.w - 40 - self.t.polices.largeur(support, Corps::C12, false);
         let etat = self.t.polices.tient(&self.a.etat(), place, Corps::C12, false);

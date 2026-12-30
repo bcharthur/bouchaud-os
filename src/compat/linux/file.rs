@@ -4710,7 +4710,11 @@ pub fn sys_statfs(path_addr: u64, out: u64) -> i64 {
     if resolve(&path).is_none() && device_for_path(&path).is_none() {
         return -errno::ENOENT;
     }
-    let zone = if sous_persist(&path) { crate::fs::persistance::occupation() } else { None };
+    let zone = if sous_persist(&path) {
+        crate::fs::persistance::occupation()
+    } else {
+        crate::fs::cle_usb::occupation(&path).map(|(pris, tout)| (pris, tout, crate::fs::ramfs::fs().used_nodes(), crate::fs::ramfs::MAX_NODES))
+    };
     if user_write(out, &statfs_bytes(zone)) { 0 } else { -errno::EFAULT }
 }
 

@@ -140,6 +140,7 @@ Ceci est une **photo fixe**, animée automatiquement : un petit réseau de neuro
 | Mesures : températures, fréquences, puissance, carte graphique | ✅ AMD Cezanne seulement | Machine réelle |
 | Les mêmes mesures en JSON (`/proc/bouchaud/metrics.json`), pour un outil ou une IA | ✅ | Machine réelle |
 | Clés USB : branchement annoncé, ouvrir, écrire, éjecter, formater | ✅ FAT32 | Machine réelle |
+| Sauvegarder Documents et Images sur une clé USB, en gardant les anciennes versions | ✅ à la demande | Émulateur |
 | Notes, Fichiers | ✅ | Machine réelle |
 | Bouchaud Commande : demander en français, chercher une commande avec `/`, ouvrir ou fermer une application, interroger l'Assistant | ✅ | Machine réelle |
 | Assistant en français, sans Internet une fois son modèle téléchargé (1,3 Go) | ✅ petit modèle, peut se tromper | Machine réelle |
