@@ -112,7 +112,7 @@ pub fn exporte() -> String {
 pub fn caviarde(octets: &mut [u8]) -> (usize, core::ops::Range<usize>) {
     const DEBUT: &[u8] = b"\nroot 0 /";
     const LONGUEUR: usize = Empreinte::OCTETS_SERIALISES * 2;
-    let (mut n, mut touche, mut i) = (0, usize::MAX..0, 0);
+    let (mut n, mut debut, mut fin, mut i) = (0, usize::MAX, 0, 0);
     while let Some(p) = octets.get(i..).and_then(|o| o.windows(DEBUT.len()).position(|w| w == DEBUT)) {
         i += p + DEBUT.len();
         // Le dossier personnel, puis l'empreinte.
@@ -120,10 +120,10 @@ pub fn caviarde(octets: &mut [u8]) -> (usize, core::ops::Range<usize>) {
         let Some(hexa) = octets.get_mut(e..e + LONGUEUR) else { continue };
         if !hexa.iter().all(u8::is_ascii_hexdigit) || hexa.iter().all(|&b| b == b'0') { continue; }
         hexa.fill(b'0');
-        (n, touche) = (n + 1, touche.start.min(e)..touche.end.max(e + LONGUEUR));
+        (n, debut, fin) = (n + 1, debut.min(e), fin.max(e + LONGUEUR));
         i = e + LONGUEUR;
     }
-    (n, touche)
+    (n, debut.min(fin)..fin)
 }
 
 /// Une ligne d'identifiants ne depasse pas ces octets : ce que deux lectures
