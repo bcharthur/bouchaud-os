@@ -1,0 +1,41 @@
+# Écrire une application native
+
+Une application Bouchaud est **un seul fichier**, `Nom.bo` : le programme, ce qu'il pourra demander, et son icône. L'installer, c'est le double-cliquer. L'ABI et ses preuves sont dans [NATIVE_ABI.md](NATIVE_ABI.md).
+
+## La première, en trois commandes
+
+```sh
+tools/release/nouvelle_application.sh "Mes courses" ~/courses
+cargo test --manifest-path ~/courses/Cargo.toml --target x86_64-unknown-linux-gnu   # depuis un dossier hors du dépôt
+tools/release/build_application.sh ~/courses "Mes courses.bo"
+```
+
+Elle s'ouvre déjà : une fenêtre, un bouton, une donnée gardée, un test. Copiez le fichier sur une clé USB, ou téléchargez-le avec Nautile, puis ouvrez-le dans Fichiers.
+
+## Ce qu'elle a, ce qu'elle demande
+
+| Besoin | Code | La personne voit |
+|---|---|---|
+| Garder ses données | `Folder::prive()?.remplace("etat", octets)` | rien : c'est son dossier à elle, atomique et durable |
+| Un fichier choisi | `Document::ouvre()?`, `Document::enregistre("nom.txt")?` | un panneau ; l'application ne reçoit que ce fichier |
+| Tous les documents | `documents: oui` au manifeste, puis `Folder::documents()?` | une question, une fois |
+| Internet | `reseau: ["exemple.org:443"]`, puis `Network::vers("exemple.org:443")?` | une question qui nomme les adresses |
+| Un travail long | `Task::lance(\|suivi\| …)`, puis `fenetre.attend(&[tache.fd()], None)` | la fenêtre répond toujours |
+
+Ce qui n'est pas au manifeste ne peut pas être demandé. Un refus est une erreur ordinaire, `Error::Refuse` : dites à la personne ce qu'elle ne pourra pas faire, et continuez.
+
+## Trois habitudes
+
+- **Enregistrer à chaque changement.** `remplace` rend la main quand c'est sur le disque : il n'y a rien à sauver à la fermeture.
+- **Dessiner avec `t.palette`.** Clair, sombre et la couleur du bureau suivent.
+- **Séparer ce qui se teste.** Lire et calculer dans des fonctions pures ; Carnet (`userland/apps/carnet`) montre une application complète en 250 lignes.
+
+## Distribuer une mise à jour
+
+Signez toujours avec la même clé, et gardez-la hors du dépôt : une mise à jour garde les données de la personne seulement si la même clé la signe.
+
+```sh
+BO_EDITEUR_CLE=~/cles/editeur.pem tools/release/build_application.sh ~/courses "Mes courses.bo"
+```
+
+Preuve du gabarit : `tools/ci/test_nouvelle_application.sh` le crée, le teste, le construit et relit son manifeste.
