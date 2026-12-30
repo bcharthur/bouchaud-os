@@ -22,8 +22,11 @@ fn milieu(c: Cadre) -> (i32, i32) { (c.x + c.w / 2, c.y + c.h / 2) }
 fn garni(enregistre: bool, propose: &str) -> Choix {
     let mut c = neuf(enregistre, propose);
     c.montre(Some(vec![e("zebre.txt", false), e("Été", true), e("abc.txt", false), e("bac", true)]));
+    vise(&mut c);
     c
 }
+/// Ce que `gui::choix` lit sur le disque apres chaque geste.
+fn vise(c: &mut Choix) { c.pris = c.elements.iter().find(|e| e.nom == c.saisie.texte()).map(|e| e.dossier); }
 fn noms(c: &Choix) -> Vec<&str> { c.elements.iter().map(|e| e.nom.as_str()).collect() }
 fn dans(b: Cadre, c: Cadre) -> bool { c.contient(b.x, b.y) && c.contient(b.x + b.w - 1, b.y + b.h - 1) }
 
@@ -117,13 +120,16 @@ fn enregistrer_demande_un_nom_correct_dans_un_dossier_qui_existe() {
     assert_eq!((x.retenu(), x.remplacera()), (Some("Carnet.txt"), false));
     for faux in ["", "  ", ".cache", "a/b", "bac", "a\u{7}b", &"x".repeat(201)] {
         x.saisie = saisie::Saisie::neuve(faux);
+        vise(&mut x);
         assert_eq!(x.retenu(), None, "{faux:?}");
     }
     // Choisir un fichier existant reprend son nom, et le dit.
     let (lx, ly) = milieu(x.rang(c, 3));
     assert_eq!(x.clic(c, lx, ly, 9000, 0), Effet::Peindre);
+    vise(&mut x);
     assert_eq!((x.retenu(), x.remplacera()), (Some("zebre.txt"), true));
     for g in ['2'].map(Geste::Caractere) { x.touche(c, Touche::Texte(g), false, 9000); }
+    vise(&mut x);
     assert_eq!((x.retenu(), x.remplacera(), x.choisi), (Some("zebre.txt2"), false, None));
     assert_eq!(x.touche(c, Touche::Entree, false, 9000), Effet::Valider);
     x.montre(None);
@@ -142,6 +148,10 @@ fn une_frappe_destinee_a_la_fenetre_d_avant_ne_remplace_rien() {
     assert!(x.remplacera());
     assert_eq!(x.touche(c, Touche::Entree, false, 9000), Effet::Rien);
     assert_eq!(x.touche(c, Touche::Entree, false, 9000), Effet::Valider);
+    // Un fichier que la liste, bornee, ne montre pas se remplace aussi.
+    x = garni(true, "au-dela.txt");
+    x.pris = Some(false);
+    assert!(x.remplacera() && x.touche(c, Touche::Entree, false, 9000) == Effet::Rien);
     // Un nom libre ne met rien en danger.
     assert_eq!(garni(true, "neuf.txt").touche(c, Touche::Entree, false, 9000), Effet::Valider);
 }
