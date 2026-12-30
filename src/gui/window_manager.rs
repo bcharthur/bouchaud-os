@@ -3859,6 +3859,7 @@ fn ouvre_native(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, chemin: &
         Some(Err(raison)) => raison,
         None => String::from("Le fichier n'est plus là."),
     };
+    if crate::gui::epreuve::revient(chemin, nom) { return false; }
     crate::gui::notifications::pose(crate::gui::notifications::Icone::Alerte, &alloc::format!("{nom} ne s'ouvre pas"),
         &raison, crate::gui::notifications::Cible::Aucune);
     false

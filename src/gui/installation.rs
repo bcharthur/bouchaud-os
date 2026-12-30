@@ -147,6 +147,27 @@ fn installe(p: &Proposition) -> Result<(), String> {
         ramfs::fs().libere_noeud(copie);
         return Err("Le fichier a changé entre-temps.".into());
     }
+    // Ce qui marche se garde d'abord ; abime, il n'y a rien a garder.
+    let ancienne = ramfs::fs().find_child(parent, fichier);
+    if let Some(n) = ancienne.filter(|&n| autorisations::editeur_de(n).is_ok()) {
+        if let Err(raison) = crate::gui::epreuve::garde(fichier, n) {
+            ramfs::fs().libere_noeud(copie);
+            return Err(raison);
+        }
+    }
+    remplace(copie, parent, fichier)?;
+    crate::kernel::partage::balaie();
+    if ecrit_tout() { Ok(()) } else { Err("Le disque n'a pas répondu : à refaire après un redémarrage.".into()) }
+}
+
+/// Tout ce qui vient de changer, sur les deux volumes de la personne.
+pub(super) fn ecrit_tout() -> bool {
+    let atelier = !crate::fs::durabilite::perte(&crate::fs::atelier::synchronise());
+    crate::fs::persistance::synchronise().is_ok() && atelier
+}
+
+/// `copie`, deja dans `parent`, prend la place de `fichier`.
+pub(super) fn remplace(copie: usize, parent: usize, fichier: &str) -> Result<(), String> {
     {
         let mut fs = ramfs::fs();
         let ancienne = fs.find_child(parent, fichier);
@@ -161,7 +182,5 @@ fn installe(p: &Proposition) -> Result<(), String> {
         fs.touche(copie);
         fs.touche(parent);
     }
-    crate::kernel::partage::balaie();
-    let atelier = !crate::fs::durabilite::perte(&crate::fs::atelier::synchronise());
-    if atelier && crate::fs::persistance::synchronise().is_ok() { Ok(()) } else { Err("Le disque n'a pas répondu : à refaire après un redémarrage.".into()) }
+    Ok(())
 }

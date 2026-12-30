@@ -1351,7 +1351,10 @@ impl Client {
         let rouvre = if self.environnement { Cible::Aucune }
             else { Cible::Application { chemin: self.image.clone(), titre: String::from(nom), zone: (l as i32, h as i32) } };
         let ouverte = crate::kernel::timer::monotonic_ms().saturating_sub(self.naissance_ms);
-        crate::kernel::incidents::constate(self.pid, code, nom, native, ouverte, rouvre);
+        let incident = crate::kernel::incidents::constate(self.pid, code, nom, native, ouverte, rouvre);
+        if native && self.protocole_actif() && (!incident || ouverte >= crate::gui::epreuve::ESSAI_MS) {
+            crate::gui::epreuve::reussie(&self.image);
+        }
     }
 
     pub fn termine(&mut self) {
@@ -1363,6 +1366,8 @@ impl Client {
             return;
         }
         self.etat = Etat::Termine;
+        // La personne la ferme, et elle s'etait ouverte (BOUCHAUD_EPREUVE_V1).
+        if self.image.ends_with(crate::gui::bibliotheque::NATIVE) && self.protocole_actif() { crate::gui::epreuve::reussie(&self.image); }
         RACINES.lock().retain(|r| r.0 != self.pid);
         // Le navigateur a une seule instance et son propre arret : immediat.
         if crate::gui::services::racine() == self.pid {

@@ -45,6 +45,8 @@ Un système trop ancien refuse alors de l'ouvrir et dit pourquoi : « Mettez Bou
 
 ## Distribuer une mise à jour
 
+Le système garde la version d'avant et ses données. Si la nouvelle s'arrête toute seule dans sa première minute, ou ne démarre pas, les deux reviennent et la personne en est prévenue ; dès qu'elle a tenu une minute, ou que la personne l'a refermée, la copie est effacée. Vous n'avez rien à écrire pour cela.
+
 Signez toujours avec la même clé, et gardez-la hors du dépôt : une mise à jour garde les données de la personne seulement si la même clé la signe.
 
 ```sh
