@@ -91,6 +91,7 @@ pub struct Client {
     vers_wm: Arc<SpinLock<Canal>>,
     tampon: Vec<u8>,
     touches_attente: crate::gui::key_queue::KeyQueue,
+    pointeur: crate::gui::politique::FilPointeur,
     degat: Rect,
     /// BOUCHAUD_GPU_COMPOSITION_V2 : ce que le client a peint et que la
     /// texture GPU de sa fenetre n'a pas encore recu (coordonnees surface).
@@ -447,6 +448,7 @@ impl Client {
             vers_wm,
             tampon: Vec::new(),
             touches_attente: crate::gui::key_queue::KeyQueue::new(),
+            pointeur: Default::default(),
             degat: Rect::default(),
             degat_gpu: Rect::default(),
             serie: 0,
@@ -578,10 +580,10 @@ impl Client {
             boutons,
         }
         .encode();
-        if self.remplace_dernier(Genre::Pointer, &charge) {
+        if self.pointeur.remplacable(boutons) && self.remplace_dernier(Genre::Pointer, &charge) {
             return;
         }
-        self.envoie(Genre::Pointer, &charge);
+        if self.envoie(Genre::Pointer, &charge) { self.pointeur.note(boutons); }
     }
 
     fn remplace_dernier(&mut self, genre: Genre, charge: &[u8]) -> bool {

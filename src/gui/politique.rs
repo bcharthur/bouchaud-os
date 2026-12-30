@@ -227,6 +227,25 @@ pub fn avec_scrutation_usb(
     }
 }
 
+/// BOUCHAUD_CLIC_APPLICATION_OCCUPEE_V1 : ce qu'un client a recu du pointeur.
+///
+/// Un message non lu est remplace par le suivant, pour qu'une application lente
+/// ne parcoure pas des positions perimees. Mais celui ou un bouton CHANGE ne
+/// l'est jamais : une page occupee 650 ms a peindre lisait le relachement a la
+/// place de l'appui, et le clic n'avait pas eu lieu.
+#[derive(Clone, Copy, Default)]
+pub struct FilPointeur { boutons: u32, simple_mouvement: bool }
+
+impl FilPointeur {
+    /// Le dernier message peut-il ceder sa place a celui-ci ?
+    pub fn remplacable(&self, boutons: u32) -> bool { self.simple_mouvement && boutons == self.boutons }
+
+    /// Un message de plus est parti.
+    pub fn note(&mut self, boutons: u32) {
+        *self = Self { boutons, simple_mouvement: boutons == self.boutons };
+    }
+}
+
 /// BOUCHAUD_CLIC_PERDU_V1 : un appui gauche entier (enfonce PUIS relache)
 /// tombe-t-il entre deux tours du bureau ?
 ///

@@ -1419,7 +1419,10 @@ fn boucle() {
         mouvement_ns = mouvement_ns.or(crate::drivers::mouse::prend_mouvement());
         let (mut mxu, mut myu) = mouse::pos();
         let mut wheel = mouse::take_wheel();
-        let mut left = mouse::left_down();
+        // Lu une seule fois : un bouton relache entre deux lectures serait un
+        // clic pour le bureau, et rien pour l'application.
+        let boutons_lus = mouse::buttons() as u32;
+        let mut left = boutons_lus & 1 != 0;
         // BOUCHAUD_CLIC_PERDU_V1 : un clic entier tombe entre deux tours (trame
         // longue) ; il est rejoue ici pour un tour, relache au tour suivant.
         let appuis = mouse::appuis_gauche();
@@ -1477,7 +1480,7 @@ fn boucle() {
         // l'appui et le relachement, aucun message ne portait le relachement, et
         // le clic suivant n'avait plus de front montant a montrer. Un seul clic
         // fonctionnait, puis plus aucun.
-        let boutons = crate::drivers::mouse::buttons() as u32 | appui_rejoue as u32;
+        let boutons = boutons_lus | appui_rejoue as u32;
         let flux = crate::net::diag_distant::VUE.active();
         if (mxu, myu) != derniere_souris || boutons != derniers_boutons || flux != flux_brdp {
             // Une vue qui s'ouvre sur un bureau immobile attend aussi les
