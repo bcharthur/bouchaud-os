@@ -33,6 +33,16 @@ Ce qui n'est pas au manifeste ne peut pas être demandé. Un refus est une erreu
 - **Dessiner avec `t.palette`.** Clair, sombre et la couleur du bureau suivent.
 - **Séparer ce qui se teste.** Lire et calculer dans des fonctions pures ; Minuteur (`userland/apps/minuteur`) montre une application complète, tests compris, en 250 lignes ; Carnet et Météo vont plus loin.
 
+## Sur quels systèmes elle marche
+
+Une application marche sur le système pour lequel elle est écrite et sur tous les suivants, sans la recompiler. Sans précision, elle demande l'API 1.11. Les avis datent de la 1.12 : sur un système plus ancien, `previens` ne fait rien. Si l'application n'a pas de sens sans eux, dites-le :
+
+```rust
+bo::application! { nom: "Minuteur", version: "1.0", api: "1.12", icone: "../icone.rgba" }
+```
+
+Un système trop ancien refuse alors de l'ouvrir et dit pourquoi : « Mettez Bouchaud à jour : Minuteur 1.0 demande l'API 1.12, ce système offre 1.11. » `bo::version()` donne la version du système, pour qui veut s'adapter.
+
 ## Distribuer une mise à jour
 
 Signez toujours avec la même clé, et gardez-la hors du dépôt : une mise à jour garde les données de la personne seulement si la même clé la signe.
