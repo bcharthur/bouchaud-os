@@ -53,7 +53,9 @@ def somme(o: bytes) -> int:
 
 
 def openssl(*a: str):
-    subprocess.run(["openssl", *a], check=True, capture_output=True)
+    r = subprocess.run(["openssl", *a], capture_output=True, text=True)
+    if r.returncode:
+        sys.exit(f"openssl {a[0]} : {r.stderr.strip()}")
 
 
 class Serveur(threading.Thread):
@@ -141,14 +143,19 @@ class Banc(banc_api_native.Banc):
                     "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign")
         openssl("x509", "-in", str(d / "ca.pem"), "-outform", "DER", "-out", str(d / "ca.der"))
         jour = lambda n: time.strftime("%Y%m%d%H%M%SZ", time.gmtime(time.time() + n * 86400))  # noqa: E731
+        # `openssl x509` ne date un certificat que depuis la 3.4 ; `openssl ca`, toujours.
+        (d / "ca.cnf").write_text(f"[ca]\ndefault_ca=ici\n[ici]\ndatabase={d}/index.txt\nserial={d}/serie\nunique_subject=no\nnew_certs_dir={d}\n"
+                                  "default_md=sha256\npolicy=nom\n[nom]\ncommonName=supplied\n")
+        (d / "index.txt").write_text("")
+        (d / "serie").write_text("01\n")
         faits = {}
         for nom, ca, sujet, fin in (("bon", "ca", "10.0.2.2", 20), ("inconnu", "ca-inconnue", "10.0.2.2", 20),
                                     ("autre", "ca", "exemple.org", 20), ("perime", "ca", "10.0.2.2", -5)):
             cle, cert, ext = d / f"{nom}.key", d / f"{nom}.pem", d / f"{nom}.ext"
             ext.write_text(f"subjectAltName=DNS:{sujet}\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n")
             openssl("req", *ec, "-subj", f"/CN={sujet}", "-keyout", str(cle), "-out", str(d / "csr"))
-            openssl("x509", "-req", "-in", str(d / "csr"), "-CA", str(d / f"{ca}.pem"), "-CAkey", str(d / f"{ca}.key"), "-CAcreateserial",
-                    "-not_before", jour(-10), "-not_after", jour(fin), "-extfile", str(ext), "-out", str(cert))
+            openssl("ca", "-batch", "-notext", "-config", str(d / "ca.cnf"), "-in", str(d / "csr"), "-cert", str(d / f"{ca}.pem"),
+                    "-keyfile", str(d / f"{ca}.key"), "-startdate", jour(-10), "-enddate", jour(fin), "-extfile", str(ext), "-out", str(cert))
             faits[nom] = (cert, cle)
         return faits
 
