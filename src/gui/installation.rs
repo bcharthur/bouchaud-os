@@ -29,6 +29,8 @@ pub struct Proposition {
     /// La version qu'elle remplace.
     pub ancienne: Option<String>,
     pub acces: String,
+    /// Une mise a jour de fond (`maj_applications.rs`) : elle ne s'ouvre pas.
+    discrete: bool,
 }
 
 impl Proposition {
@@ -77,7 +79,7 @@ pub fn examine(source: &str, node: usize, m: &Manifeste) -> Result<Suite, String
     if m.cles { acces.push("vos clés USB".into()); }
     let acces = if acces.is_empty() { "Elle ne demandera aucun accès.".into() } else { format!("Pourra demander : {}.", acces.join(", ")) };
     Ok(Suite::Propose(Proposition {
-        source: source.into(), cible, editeur, empreinte, nom: m.nom.clone(), version: m.version.clone(), ancienne, acces,
+        source: source.into(), cible, editeur, empreinte, nom: m.nom.clone(), version: m.version.clone(), ancienne, acces, discrete: false,
     }))
 }
 
@@ -91,9 +93,13 @@ pub fn accepte(p: Proposition) {
     if autorisations::ouverte(&p.cible) {
         return pose(Icone::Alerte, &format!("Fermez d'abord {}", p.nom), "Puis recommencez.", Cible::Aucune);
     }
+    confie(p, false);
+}
+
+pub fn confie(p: Proposition, discrete: bool) {
     {
         let mut f = A_FAIRE.lock();
-        f.attente.push(p);
+        f.attente.push(Proposition { discrete, ..p });
         if core::mem::replace(&mut f.au_travail, true) { return; }
     }
     if !task::spawn_noyau(fil, "installe-application") { travaille(); }
@@ -115,6 +121,8 @@ fn travaille() {
         crate::serial_println!("BOUCHAUD_INSTALLATION nom=\"{}\" version={} remplace={} resultat={}", p.nom, p.version,
             p.ancienne.as_deref().unwrap_or("-"), fait.as_ref().err().map_or("ok", |r| r));
         match fait {
+            Ok(()) if p.discrete => pose(Icone::Stockage, &format!("{} est à jour", p.nom), &format!("La {} est installée.", p.version),
+                Cible::Application { chemin: p.cible, titre: p.nom, zone: (700, 480) }),
             Ok(()) => {
                 pose(Icone::Stockage, &format!("{} est installé{}", p.nom, if p.ancienne.is_some() { " : à jour" } else { "" }),
                     "Retrouvez-le dans le lanceur.", Cible::Aucune);
@@ -157,6 +165,7 @@ fn installe(p: &Proposition) -> Result<(), String> {
         }
     }
     remplace(copie, parent, fichier)?;
+    crate::gui::maj_applications::retire(&p.source);
     crate::kernel::partage::balaie();
     if ecrit_tout() { Ok(()) } else { Err("Le disque n'a pas répondu : à refaire après un redémarrage.".into()) }
 }

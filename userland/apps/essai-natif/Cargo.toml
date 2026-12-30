@@ -47,7 +47,13 @@ name = "essai-sur"
 path = "src/sur.rs"
 required-features = ["banc-ca-dev"]
 
+[[bin]]
+name = "outil-maj"
+path = "src/outil_maj.rs"
+required-features = ["banc-maj"]
+
 [features]
+banc-maj = []
 banc-ca-dev = ["bo/banc-ca-dev"]
 
 [dependencies]

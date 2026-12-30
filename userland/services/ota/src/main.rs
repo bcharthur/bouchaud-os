@@ -21,6 +21,7 @@
 //!
 //! Il ne detient AUCUNE capacite d'installation et n'ecrit sur aucun disque :
 //! RAM (`/update/`) et STATE (`/persist/.bouchaud/`), comme avant.
+mod applications;
 mod natif;
 mod recupere;
 mod web;
@@ -512,6 +513,7 @@ fn main() {
         std::thread::spawn(move || natif::controle(h));
     }
     let t0 = Instant::now();
+    std::thread::spawn(|| applications::suit());
     if sources().is_empty() {
         // Inerte, mais VIVANT : serviced le redemarrerait sinon en boucle.
         println!("BOUCHAUD_OTA_INACTIF raison=sans_source config={}", CONFIG);

@@ -20,7 +20,7 @@ pub const ABI_MAJOR: u16 = 1;
 /// choisit, champ `recoit` du manifeste, message `Genre::Partage`, additif.
 /// 1.14 (BOUCHAUD_SERVICE_V1) : une application ecoute un port du reseau local,
 /// champ `ecoute` du manifeste, objet Service, additif.
-pub const ABI_MINOR: u16 = 14;
+pub const ABI_MINOR: u16 = 15;
 pub const ABI_VERSION_PACKED: u64 = ((ABI_MAJOR as u64) << 16) | ABI_MINOR as u64;
 
 /// Native syscall namespace. Linux x86-64 syscalls currently used by the

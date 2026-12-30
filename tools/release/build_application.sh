@@ -30,4 +30,10 @@ install -m 755 "$BINAIRE" "$SORTIE"
 if [[ -n ${BO_EDITEUR_CLE:-} ]]; then
   python3 "$RACINE/tools/release/signe_application.py" --cle "$BO_EDITEUR_CLE" "$SORTIE" "$SORTIE" >/dev/null
 fi
+# BOUCHAUD_MAJ_APPLICATIONS_V1 : `maj` du manifeste designe SORTIE.bo ; le systeme
+# lit d'abord ce petit fichier, a poser a cote.
+if grep -aqE '^maj=https://' "$SORTIE"; then
+  grep -aoPm1 '^version=\K.*' "$SORTIE" > "$SORTIE.version"
+  [[ -n ${BO_EDITEUR_CLE:-} ]] || { echo "APPLICATION_REFUS maj_sans_cle $NOM : une mise a jour se signe (BO_EDITEUR_CLE)" >&2; exit 1; }
+fi
 echo "APPLICATION_OK signee=$([[ -n ${BO_EDITEUR_CLE:-} ]] && echo 1 || echo 0) sortie=$SORTIE octets=$(stat -c %s "$SORTIE")"

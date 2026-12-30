@@ -32,6 +32,9 @@ jobs:
           rustc --edition 2021 --test tools/security/test_natif.rs \
             -o target/security-host/natif-tests
           target/security-host/natif-tests
+          rustc --edition 2021 --test tools/update/test_version_application.rs \
+            -o target/security-host/version-application-tests
+          target/security-host/version-application-tests
           rustc --edition 2021 -C opt-level=2 --test tools/lang/test_mini_rust.rs \
             -o target/security-host/mini-rust-tests
           target/security-host/mini-rust-tests

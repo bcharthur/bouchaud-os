@@ -24,3 +24,4 @@ pub mod ed25519;
 pub mod manifeste;
 pub mod anti_retour;
 pub mod ota;
+pub mod application;

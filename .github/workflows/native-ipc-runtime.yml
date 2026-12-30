@@ -170,6 +170,13 @@ jobs:
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/installation-bureau
 
+      # BOUCHAUD_MAJ_APPLICATIONS_V1 : un vrai serveur HTTPS et le vrai agent.
+      - name: Bureau noyau -- les applications se tiennent a jour (TCG)
+        run: |
+          python3 tools/ci/banc_maj_applications.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/maj-applications
+
       # BOUCHAUD_CLE_RETIREE_V1 : une cle volee n'ouvre plus rien, sa remplacante herite.
       - name: Bureau noyau -- cle d'editeur retiree (TCG)
         run: |

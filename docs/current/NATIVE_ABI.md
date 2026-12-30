@@ -1,4 +1,4 @@
-# ABI native Bouchaud — v1.14 (version du noyau et du SDK)
+# ABI native Bouchaud — v1.15 (version du noyau et du SDK)
 
 **Source de vérité du contrat :** `src/kernel/native/abi/{types,numbers,wire}.rs`.
 **Description C unique :** `userland/libs/bouchaud-sdk/include/bouchaud/abi.h` (+ wrappers `sdk.h`).
@@ -28,8 +28,9 @@ Un programme natif n'inclut que `bouchaud/sdk.h`, définit `int bo_main(const st
 | 1.12 | message `Previent` au bureau (§9, avis) ; aucun appel nouveau |
 | 1.13 | `canal_choisit` (0xBB), champ `recoit` du manifeste, message `Partage` du bureau (§9, partage) |
 | 1.14 | objet **Service** (14), `service_accueille` (0xC3), `service_adresse` (0xC4), champ `ecoute` du manifeste (§9, réseau local) |
+| 1.15 | champ `maj` du manifeste (§9, mises à jour) ; aucun appel nouveau |
 
-La version 1.14 est attestée par `ABI_MAJOR` et `ABI_MINOR` dans `types.rs` sur le main de référence. Les numéros et droits des additions sont décrits ci-dessous ; les structures binaires exactes et le SDK priment. Inventaire statique, pas nouvelle qualification de tous les appels.
+La version 1.15 est attestée par `ABI_MAJOR` et `ABI_MINOR` dans `types.rs` sur le main de référence. Les numéros et droits des additions sont décrits ci-dessous ; les structures binaires exactes et le SDK priment. Inventaire statique, pas nouvelle qualification de tous les appels.
 
 ## 2. Appels
 
@@ -161,6 +162,7 @@ canal.envoie_avec(b"tiens", &[(prive.capacite(), Rights::READ)])?;   // prêté,
 - **Désinstaller** (`BOUCHAUD_DESINSTALLATION_V1`) : un bouton dans Permissions, confirmé sur place. L'application, ses données, ses accès et son éditeur partent ensemble ; son nom redevient libre. Fermée d'abord ; celles du système restent.
 - **Télécharger** (`BOUCHAUD_TELECHARGEMENTS_V1`) : « Téléchargements » du dossier personnel mène là où Nautile enregistre ; avant, Fichiers montrait un autre dossier, toujours vide.
 - **Installer** (`BOUCHAUD_INSTALLATION_V1`, `src/gui/installation.rs`) : un double-clic dans Fichiers sur un `.bo` téléchargé montre son nom, sa version, son éditeur et ce qu'il pourra demander ; « Installer » le copie dans `Applications` sous le nom de son manifeste, puis l'ouvre. La copie est vérifiée avant de prendre la place de l'ancienne : on installe ce qui a été montré, ou rien. Du même éditeur, c'est « Mettre à jour », et les données restent ; ouverte, elle est d'abord à fermer. D'un autre éditeur, ou du nom d'une application livrée, c'est refusé.
+- **Se tenir à jour** (`BOUCHAUD_MAJ_APPLICATIONS_V1`, `src/gui/maj_applications.rs`). `maj=https://…/NOM.bo` dans le manifeste : l'agent `/bin/bo-ota` (anneau 3, sans autorité) lit `NOM.bo.version` au démarrage, toutes les 6 h et sur demande, puis télécharge en mémoire une version plus récente. Le noyau vérifie l'éditeur, la signature, la version et l'API comme pour une installation à la main. Si elle ne demande rien de plus, elle remplace l'ancienne dès que l'application est fermée ; sinon la personne est prévenue et décide. Une version qui est tombée ne revient pas. Réglage : Personnalisation, Applications. Preuve : `tools/ci/banc_maj_applications.py`.
 - **Ouvrir** : le lanceur montre chaque `.bo` sous le nom de son fichier, avec l'icône qu'il porte (note `0x4249`, 64×64 RVBA brut : le noyau ne décode aucune image d'un programme téléchargé) ; aucun bit d'exécution à poser. Fichiers montre `Applications` dans sa barre latérale.
 - **Le manifeste ne donne rien, il ferme.** Dès le lancement et pour toujours, le processus perd POSIX : ni chemin (sauf polices et apparence), ni prise, ni `fork`, ni `execve`, ni signal vers un autre. Reste une **liste** : mémoire, fils, horloge, descripteurs confiés par le bureau. Un appel Linux ajouté demain est donc refusé d'office.
 - **Un accès non annoncé est refusé sans déranger la personne** ; un accès annoncé pose la question une fois.

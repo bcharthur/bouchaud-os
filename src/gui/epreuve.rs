@@ -122,6 +122,9 @@ fn remet(chemin: &str) -> Result<String, String> {
     let parent = ramfs::fs().resolve(ou, 0).ok_or("Son dossier a disparu.")?;
     let provisoire = format!(".installe-{fichier}");
     if let Some(n) = ramfs::fs().find_child(parent, &provisoire) { ramfs::fs().libere_noeud(n); }
+    // Celle qui est tombee : les mises a jour de fond ne la rapporteront pas.
+    let tombee = ramfs::fs().find_child(parent, fichier);
+    if let Some(m) = tombee.and_then(|n| crate::kernel::exec::manifeste(n).ok().flatten()) { crate::gui::maj_applications::note_tombee(fichier, &m.version); }
     let copie = copie_entiere(programme, parent, &provisoire)?;
     crate::gui::installation::remplace(copie, parent, fichier)?;
     // Ses donnees telles qu'elle les avait laissees : la nouvelle a pu les changer.
