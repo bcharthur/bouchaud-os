@@ -126,8 +126,8 @@ pub const EVT_CONSTRUCTEUR: u8 = 0xFF;
 pub const SOUS_EVT_DEMARRE: u8 = 0x02;
 pub const SOUS_EVT_FIN_CHARGEMENT: u8 = 0x06;
 
-/// Version au format d'origine, celui que repond l'AX200 (variante 0x14) meme
-/// quand on lui demande les TLV des puces plus recentes.
+/// Ce que dit la version, au format d'origine (l'AX200 du Trigkey au demarrage)
+/// ou en champs « type, longueur, valeur » (le meme, son micrologiciel lance).
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub struct Version {
     pub variante: u8,
@@ -183,7 +183,7 @@ pub fn sonde<T: Transport>(t: &mut T, tentatives: u32) -> Result<Sonde, String> 
 /// `retour` : parametres de la reponse a `0xFC05`, octet de statut deja retire.
 pub fn lit_version(retour: &[u8]) -> Option<Version> {
     if retour.len() != 9 || retour[0] != PLATEFORME_INTEL {
-        return None;
+        return lit_version_en_champs(retour);
     }
     Some(Version {
         variante: retour[1],
@@ -191,6 +191,24 @@ pub fn lit_version(retour: &[u8]) -> Option<Version> {
         mode: match retour[3] { 0x06 => Mode::BootLoader, 0x23 => Mode::Operationnel, o => Mode::Inconnu(o) },
         revision_firmware: retour[4],
     })
+}
+
+/// Les deux champs utiles : 0x12 dit la puce (`f0 37 14 00` : plateforme 0x37,
+/// variante 0x14), 0x1c l'image qui tourne (3 : operationnelle).
+fn lit_version_en_champs(retour: &[u8]) -> Option<Version> {
+    let (mut variante, mut mode, mut o) = (None, None, 0);
+    while o + 2 <= retour.len() {
+        let valeur = retour.get(o + 2..o + 2 + retour[o + 1] as usize)?;
+        match (retour[o], valeur) {
+            (0x12, [_, PLATEFORME_INTEL, v, _]) => variante = Some(v & 0x3f),
+            (0x1c, [3]) => mode = Some(Mode::Operationnel),
+            // Un boot loader qui repond ainsi attend un fichier nomme autrement.
+            (0x1c, [m]) => mode = Some(Mode::Inconnu(*m)),
+            _ => {}
+        }
+        o += 2 + valeur.len();
+    }
+    Some(Version { variante: variante?, revision_materiel: 0, mode: mode?, revision_firmware: 0 })
 }
 
 impl Version {

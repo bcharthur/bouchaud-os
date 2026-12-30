@@ -290,6 +290,13 @@ fn la_version_de_l_ax200_se_lit_au_format_d_origine() {
     assert_eq!(intel::lit_version(&op).unwrap().mode, Mode::Operationnel);
     assert_eq!(intel::lit_version(&boot[..8]), None, "tronquee");
     assert_eq!(intel::lit_version(&[0x38, 0x14, 1, 6, 3, 0, 0, 0, 0]), None, "autre plateforme");
+    // Reponse reelle de l'AX200 du Trigkey, micrologiciel deja lance (2026-12-30).
+    let champs = [0x10, 4, 0x30, 5, 0x10, 0, 0x11, 4, 0x32, 5, 0, 0, 0x12, 4, 0xf0, 0x37, 0x14, 0, 0x13, 4, 0x20, 0x37, 0x12, 0,
+        0x15, 2, 0x11, 0x14, 0x16, 2, 1, 0, 0x17, 2, 0x87, 0x80, 0x18, 2, 0x29, 0, 0x1c, 1, 3, 0x1d, 2, 7, 0x1a, 0x1e, 1, 1,
+        0x1f, 4, 0x53, 0xd2, 0, 0, 0x20, 1, 4, 0x21, 1, 4, 0x22, 1, 0xb0, 0x34, 0];
+    let v = intel::lit_version(&champs).unwrap();
+    assert_eq!((v.variante, v.mode), (0x14, Mode::Operationnel));
+    assert_eq!(intel::lit_version(&champs[..41]), None, "champs tronques");
 }
 
 /// Boot loader simule : n'accepte le « secure send » que par le bulk, n'emet pas
