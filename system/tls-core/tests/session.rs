@@ -27,7 +27,9 @@ struct Serveur { p: Child, dit: ChildStdin, port: u16, d: PathBuf }
 impl Drop for Serveur { fn drop(&mut self) { let _ = self.p.kill(); let _ = self.p.wait(); let _ = std::fs::remove_dir_all(&self.d); } }
 
 /// `suite` : chacune des trois que la pile connait.
-fn serveur(nom: &str, suite: &str) -> Serveur {
+fn serveur(nom: &str, suite: &str) -> Serveur { serveur_avec(nom, suite, &[]) }
+
+fn serveur_avec(nom: &str, suite: &str, plus: &[&str]) -> Serveur {
     let d = std::env::temp_dir().join(format!("bo-tls-{}-{nom}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     let (cle, cert) = (d.join("cle"), d.join("cert"));
@@ -35,7 +37,7 @@ fn serveur(nom: &str, suite: &str) -> Serveur {
         "-subj", "/CN=localhost", "-keyout"]).arg(&cle).arg("-out").arg(&cert).stderr(Stdio::null()).status().unwrap().success());
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let mut p = Command::new("openssl").args(["s_server", "-tls1_3", "-ciphersuites", suite, "-accept", &port.to_string(), "-key"]).arg(&cle)
-        .arg("-cert").arg(&cert).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        .arg("-cert").arg(&cert).args(plus).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
     let dit = p.stdin.take().unwrap();
     Serveur { p, dit, port, d }
 }
@@ -76,6 +78,24 @@ fn le_serveur_change_de_cle_et_la_conversation_continue() {
             assert!(n > 0, "le serveur n'a pas pu lire : {}", String::from_utf8_lossy(&sortie));
             sortie.extend(&b[..n]);
         }
+    }
+}
+
+/// BOUCHAUD_POST_QUANTIQUE_V1 : la cle hybride quand le serveur la connait ;
+/// sinon X25519 du premier coup, ou P-256 apres un aller-retour.
+#[test]
+fn la_cle_s_echange_avec_chaque_genre_de_serveur() {
+    let connus = Command::new("openssl").args(["list", "-kem-algorithms"]).output().unwrap().stdout;
+    for (groupes, attendu) in [("X25519MLKEM768", "x25519mlkem768"), ("X25519", "x25519"), ("P-256", "secp256r1")] {
+        if groupes.contains("MLKEM") && !String::from_utf8_lossy(&connus).contains(groupes) {
+            eprintln!("NOT_RUN {groupes} : cet openssl (< 3.5) ne le connait pas");
+            continue;
+        }
+        let mut o = serveur_avec(groupes, "TLS_AES_128_GCM_SHA256", &["-groups", groupes]);
+        let mut s = joint(o.port);
+        assert_eq!(s.report.kx_group, attendu);
+        o.dit.write_all(b"bonjour\n").unwrap();
+        lis(&mut s, "bonjour\n");
     }
 }
 
