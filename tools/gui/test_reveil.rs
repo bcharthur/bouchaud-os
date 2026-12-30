@@ -654,6 +654,30 @@ fn la_periode_de_l_horloge_se_relache_quand_rien_ne_change_a_la_seconde() {
         maintenant_ms: 1000 + politique::PERIODE_LIEN_MS, ..repos }));
 }
 
+/// BOUCHAUD_CLIC_APPLICATION_OCCUPEE_V1 : ce que lit une application qui ne lit
+/// rien pendant tout le geste.
+#[test]
+fn une_application_occupee_recoit_le_clic_entier() {
+    let file = |gestes: &[(i32, u32)]| {
+        let (mut fil, mut file) = (politique::FilPointeur::default(), Vec::new());
+        for &(x, boutons) in gestes {
+            if fil.remplacable(boutons) && !file.is_empty() { *file.last_mut().unwrap() = (x, boutons); continue }
+            file.push((x, boutons));
+            fil.note(boutons);
+        }
+        file
+    };
+    assert_eq!(file(&[(5, 1), (5, 0)]), [(5, 1), (5, 0)]);
+    // Les positions perimees s'effacent toujours.
+    assert_eq!(file(&[(1, 0), (2, 0), (3, 0)]), [(3, 0)]);
+    // L'appui reste ou il a eu lieu, le relachement aussi.
+    assert_eq!(file(&[(1, 0), (5, 1), (6, 1), (9, 1), (9, 0), (12, 0), (20, 0)]),
+        [(1, 0), (5, 1), (9, 1), (9, 0), (20, 0)]);
+    // Un double-clic garde ses deux appuis ; un autre bouton n'en efface aucun.
+    assert_eq!(file(&[(5, 1), (5, 0), (5, 1), (5, 0)]).len(), 4);
+    assert_eq!(file(&[(5, 1), (5, 3), (5, 2), (5, 0)]).len(), 4);
+}
+
 /// BOUCHAUD_CLIC_PERDU_V1 : un clic entier entre deux tours est rejoue une
 /// fois ; un appui vu, maintenu ou en cours de relachement ne l'est jamais.
 #[test]
