@@ -72,9 +72,9 @@ pub fn decide(
     echouee: u64,
     materiel: &str,
 ) -> Result<Decision, Refus> {
-    let (m, _) = manifeste::verifie_signe(texte, signature, cles).map_err(|e| match e {
+    let (m, _) = manifeste::verifie_signe(texte, signature, None, cles).map_err(|e| match e {
         RefusManifeste::AucuneCleDeConfiance => Refus::AucuneCleDeConfiance,
-        RefusManifeste::SignatureNonFiable => Refus::SignatureNonFiable,
+        RefusManifeste::SignatureNonFiable | RefusManifeste::SignatureQuantique => Refus::SignatureNonFiable,
         RefusManifeste::Format => Refus::ManifesteNonCanonique,
     })?;
     if m.sequence == 0 {

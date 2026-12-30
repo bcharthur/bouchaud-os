@@ -409,11 +409,35 @@ pub fn vide() -> bool {
 /// consomme, et l'appelant reessaie. C'est ce que fait `/dev/dsp` en mode non
 /// bloquant, et cela evite qu'une ecriture tienne le verrou pendant 40 ms.
 pub fn ecrit(donnees: &[u8]) -> usize {
+    crate::drivers::voix::note_programme();
     if hda_actif() {
         return crate::drivers::hda::ecrit(donnees);
     }
     let mut etat = ETAT.lock();
     unsafe { etat.ecrit(donnees) }
+}
+
+/// Silence sur lequel les voix des applications natives s'ajoutent.
+pub(super) static SILENCE: [u8; 4_800 * 4] = [0; 4_800 * 4];
+
+/// Trames, a 48 kHz, que la carte n'a pas encore jouees.
+pub fn trames_en_vol() -> usize {
+    if hda_actif() { return crate::drivers::hda::trames_en_vol(); }
+    unsafe { ETAT.lock().trames_en_vol() }
+}
+
+/// BOUCHAUD_SON_NATIF_V1 : aucun programme n'ecrit ; porte l'avance de la carte a
+/// `avance` trames, faites des voix seules. Le format choisi par un programme reste.
+pub fn ecrit_voix(avance: usize) {
+    if hda_actif() { return crate::drivers::hda::ecrit_voix(avance); }
+    let mut e = ETAT.lock();
+    unsafe {
+        let manque = avance.saturating_sub(e.trames_en_vol()).min(SILENCE.len() / 4);
+        let format = (e.frequence, e.voies, e.bits);
+        (e.frequence, e.voies, e.bits) = (FREQUENCE_NATIVE, 2, 16);
+        e.ecrit(&SILENCE[..manque * 4]);
+        (e.frequence, e.voies, e.bits) = format;
+    }
 }
 
 impl Ac97 {
@@ -504,6 +528,7 @@ impl Ac97 {
         // Position fractionnaire dans la source, en 16.16.
         let pas = ((self.frequence as u64) << 16) / FREQUENCE_NATIVE as u64;
         let mut position: u64 = 0;
+        let mut voix = crate::drivers::voix::pour_melanger();
 
         while ecrites < ECHANTILLONS_PAR_TAMPON {
             let trame = (position >> 16) as usize;
@@ -512,6 +537,7 @@ impl Ac97 {
             }
             let base = trame * octets_par_trame;
             let (gauche, droite) = self.lit_trame(source, base);
+            let (gauche, droite) = voix.mele(gauche, droite);
             write_volatile(destination.add(ecrites * 2), gauche);
             write_volatile(destination.add(ecrites * 2 + 1), droite);
             ecrites += 1;

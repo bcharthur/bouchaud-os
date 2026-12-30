@@ -3,7 +3,7 @@
 
 mod compte;
 
-use bo::{touche, Boite, Corps, Event, Folder, Toile, Window};
+use bo::{touche, Boite, Corps, Event, Folder, Son, Toile, Window};
 use compte::{Compte, Etat};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -96,6 +96,23 @@ impl Minuteur {
     }
 }
 
+/// Trois appels de deux notes, a cote de la fenetre. Sans carte son, ou sur un
+/// systeme plus ancien, l'avis suffit.
+fn sonne() {
+    std::thread::spawn(|| {
+        let joue = || -> bo::Result<()> {
+            let son = Son::ouvre()?;
+            for _ in 0..3 {
+                son.note(880.0, Duration::from_millis(180), 0.4)?;
+                son.note(1174.7, Duration::from_millis(320), 0.4)?;
+                son.joue(&[0; 24_000])?;
+            }
+            son.termine()
+        };
+        bo::journal(&format!("MINUTEUR sonne={:?}", joue()));
+    });
+}
+
 fn main() -> std::io::Result<()> {
     let mut w = Window::open("Minuteur")?;
     let horloge = Horloge(SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64), Instant::now());
@@ -107,6 +124,7 @@ fn main() -> std::io::Result<()> {
         let maintenant = horloge.lit();
         if m.compte.sonne(maintenant) {
             m.garde();
+            sonne();
             w.previens(&compte::annonce(m.compte.prevue))?;
         }
         if !w.en_attente() { w.presente(|t| m.dessine(t, maintenant))?; }

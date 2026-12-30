@@ -46,6 +46,8 @@ pub struct Manifeste {
     pub ecoute: Option<u16>,
     /// Genres de contenu qu'elle sait recevoir d'une autre (BOUCHAUD_PARTAGE_V1).
     pub recoit: Vec<String>,
+    /// BOUCHAUD_MAJ_APPLICATIONS_V1 : ou le systeme prend ses mises a jour.
+    pub maj: Option<String>,
 }
 
 /// La note Bouchaud de ce `genre` dans un segment `PT_NOTE`, si elle y est. Une note illisible arrete la
@@ -62,20 +64,6 @@ pub fn note(mut octets: &[u8], cherche: u32) -> Option<&[u8]> {
         if genre == cherche && proprietaire == NOTE_PROPRIETAIRE { return Some(contenu); }
         octets = octets.get(debut.checked_add(arrondi(taille)?)?..)?;
     }
-}
-
-/// BOUCHAUD_EDITEUR_V1 : la signature de l'editeur, en QUEUE du fichier : sa cle
-/// publique Ed25519, la signature, puis `SIGNATURE_MAGIE`. Un chargeur ELF ne lit
-/// pas ces octets. Signe : `SIGNATURE_DOMAINE`, puis le SHA-512 de ce qui precede.
-pub const SIGNATURE_MAGIE: &[u8; 16] = b"BOUCHAUD-SIGNE1\n";
-pub const SIGNATURE_OCTETS: usize = 32 + 64 + 16;
-pub const SIGNATURE_DOMAINE: &[u8] = b"bouchaud-application-v1\n";
-
-/// (cle, signature), si ces derniers octets en portent une.
-pub fn signature(queue: &[u8]) -> Option<([u8; 32], [u8; 64])> {
-    let q = queue.get(queue.len().checked_sub(SIGNATURE_OCTETS)?..)?;
-    if &q[96..] != SIGNATURE_MAGIE { return None; }
-    Some((q[..32].try_into().ok()?, q[32..96].try_into().ok()?))
 }
 
 fn texte_simple(t: &str) -> bool {
@@ -112,13 +100,28 @@ pub fn genre_partage(t: &str) -> bool {
     (1..=24).contains(&t.len()) && !t.starts_with('-') && t.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
 }
 
+/// Ou se trouve la derniere version : HTTPS, un hote que `destination` accepte, et
+/// un chemin sans rien a interpreter.
+pub fn adresse_maj(texte: &str) -> bool {
+    let Some((hote, chemin)) = texte.strip_prefix("https://").and_then(|r| r.split_once('/')) else { return false };
+    let hote = if hote.contains(':') { hote.to_string() } else { alloc::format!("{hote}:443") };
+    texte.len() <= 240 && destination(&hote).is_some() && chemin.len() > 3 && chemin.ends_with(".bo") && !chemin.contains("..")
+        && chemin.bytes().all(|c| c.is_ascii_alphanumeric() || b"/._-~%".contains(&c))
+}
+
 impl Manifeste {
+    /// Tout ce que cette version peut demander, `ancienne` le pouvait deja.
+    pub fn n_ajoute_rien(&self, ancienne: &Manifeste) -> bool {
+        self.reseau.iter().all(|r| ancienne.reseau.contains(r)) && self.documents <= ancienne.documents && self.cles <= ancienne.cles
+            && (self.ecoute.is_none() || self.ecoute == ancienne.ecoute)
+    }
+
     /// Une ligne `champ=valeur` par fait. Un champ inconnu est REFUSE : le lire
     /// a moitie lancerait une application sans ce qu'elle croit avoir demande.
     pub fn lit(octets: &[u8]) -> Result<Manifeste, &'static str> {
         if octets.len() > MANIFESTE_MAX { return Err("manifeste trop long"); }
         let texte = core::str::from_utf8(octets).map_err(|_| "manifeste illisible")?;
-        let (mut nom, mut version, mut api, mut ecoute) = (None, None, None, None);
+        let (mut nom, mut version, mut api, mut ecoute, mut maj) = (None, None, None, None, None);
         let (mut reseau, mut documents, mut cles, mut recoit) = (Vec::new(), false, false, Vec::new());
         for ligne in texte.lines().filter(|l| !l.is_empty()) {
             let (champ, valeur) = ligne.split_once('=').ok_or("ligne de manifeste sans valeur")?;
@@ -136,6 +139,7 @@ impl Manifeste {
                     if !reseau.iter().any(|r| r == valeur) { reseau.push(valeur.to_string()); }
                 }
                 "ecoute" if ecoute.is_none() => ecoute = Some(port_ecoute(valeur).ok_or("port d'ecoute invalide")?),
+                "maj" if maj.is_none() && adresse_maj(valeur) => maj = Some(valeur.to_string()),
                 "acces" if valeur == "documents" => documents = true,
                 "acces" if valeur == "cles" => cles = true,
                 "recoit" => {
@@ -150,7 +154,7 @@ impl Manifeste {
             nom: nom.ok_or("manifeste sans nom")?,
             version: version.ok_or("manifeste sans version")?,
             api: api.ok_or("manifeste sans version d'API")?,
-            reseau, documents, cles, recoit, ecoute,
+            reseau, documents, cles, recoit, ecoute, maj,
         })
     }
 

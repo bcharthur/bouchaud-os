@@ -40,7 +40,7 @@ La collecte retient maintenant chaque dossier, **avant** son contenu, ainsi que 
 - La référence du fil est la génération figée à la fin du montage : les écritures faites avant son lancement, celles d'un autorun par exemple, sont écrites elles aussi.
 - La politique est pure (`fs/ecriture_differee_politique.rs`).
 
-**Politique de déclenchement, pas borne de durabilité** : objectif de déclencher une transaction sous 8 s après la première mutation, hors échecs et délais I/O. Sur main, `synchronise_snapshot` ne contrôle pas les deux résultats de `volume_barriere()` ; un `fsync` réussi ne garantit donc pas inconditionnellement zéro perte électrique. Le candidat #390 refuse un retour de barrière négatif ; il reste non qualifié côté Navigateur. Voir [NETWORK_STORAGE.md](NETWORK_STORAGE.md).
+**Politique de déclenchement, pas borne de durabilité** : objectif de déclencher une transaction sous 8 s après la première mutation, hors échecs et délais I/O. Une barrière en échec fait échouer la transaction et le `fsync` qui l’attend ; la coupure de courant sur le SSD du Trigkey reste `NOT_RUN`.
 
 ### 3. Dossiers personnels (`BOUCHAUD_DOSSIERS_PERSONNELS_V1`)
 
@@ -64,7 +64,6 @@ La collecte retient maintenant chaque dossier, **avant** son contenu, ainsi que 
 | `run_persist_cache.sh` | `PERSIST_CACHE_OK`. L'arbre de cache écarté compte 2103 entrées, soit 2101 fichiers et ses 2 dossiers, qui sont maintenant des entrées. L'assertion reste exacte et l'explication est en commentaire. |
 | `run_faute_persistance.sh` 3 répétitions | `FAUTE_PERSISTANCE_OK`, 0 échec, instantané 64/64 |
 | Tests hôte | `tools/fs/test_persist_meta.rs` (6 : aller-retour, disque d'avant, genre et version inconnus, bornes) ; `tools/fs/test_ecriture_differee.rs` (8 : rien à écrire, calme, rafale, plafond, échec et repli, écriture pendant la transaction, chemins) ; `test_atelier` 88 |
-| Capture QEMU réelle | `atelier/capture-s1-fichiers-notes-persistants.png` : Fichiers dans `~/Documents` (« Sur le disque · persistant »), double-clic sur `lisez-moi.txt`, Notes ouvert en PERSIST |
 
 ## Limites (prochains incréments du chantier stockage)
 

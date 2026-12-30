@@ -512,7 +512,10 @@ fn update_install_begin(args: [u64; 6]) -> Result<u64> {
     let brut = super::usercopy::read(args[4], 64)?;
     let mut signature = [0u8; 64];
     signature.copy_from_slice(&brut);
-    crate::kernel::update::installation_commence(cible, &texte, &signature).map_err(refus_install)?;
+    // args[5]: BOUCHAUD_POST_QUANTIQUE_V1, 0 or its ML-DSA-65 signature. A
+    // system whose key requires one refuses without it.
+    let quantique = if args[5] == 0 { None } else { Some(super::usercopy::read(args[5], bouchaud_update_core::mldsa::SIGNATURE)?) };
+    crate::kernel::update::installation_commence(cible, &texte, &signature, quantique.as_deref().and_then(|q| q.try_into().ok())).map_err(refus_install)?;
     Ok(0)
 }
 
@@ -739,6 +742,8 @@ fn dispatch_inner(number: u64, args: [u64; 6]) -> Result<u64> {
         numbers::FLUX_ECRIT => flux::ecrit(args),
         numbers::SERVICE_ACCUEILLE => flux::accueille(args),
         numbers::SERVICE_ADRESSE => flux::adresse(args),
+        numbers::SON_JOUE => crate::kernel::native::son::joue(args),
+        numbers::SON_RESTE => crate::kernel::native::son::reste(args),
 
         _ => Err(Error::InvalidCall),
     }

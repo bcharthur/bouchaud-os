@@ -6,7 +6,8 @@
 //! client applicatif actuel puisse parler aux frontaux Google/GitHub.
 
 use super::record::{self, CipherSuite, DirKeys, KeySchedule, CT_HANDSHAKE, CT_ALERT, CT_APPLICATION_DATA};
-use super::{hash, x25519, p256, x509, validate};
+use super::{hash, mlkem, x25519, p256, x509, validate};
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use alloc::string::String;
 use alloc::format;
@@ -60,6 +61,9 @@ const TLS_AES_256_GCM_SHA384: u16 = record::TLS_AES_256_GCM_SHA384_ID;
 const TLS_CHACHA20_POLY1305_SHA256: u16 = record::TLS_CHACHA20_POLY1305_SHA256_ID;
 
 // Groupes et signatures.
+/// BOUCHAUD_POST_QUANTIQUE_V1 : ML-KEM-768 et X25519 ensemble
+/// (draft-ietf-tls-ecdhe-mlkem). Il faut casser les deux.
+const GROUP_X25519MLKEM768: u16 = 0x11ec;
 const GROUP_X25519: u16 = 0x001d;
 const GROUP_SECP256R1: u16 = 0x0017;
 const GROUP_SECP384R1: u16 = 0x0018;
@@ -87,6 +91,7 @@ const CERTIFICATS_MAX: usize = 10;
 /// Groupe d'echange de cles ECDHE supporte pour le `key_share` TLS 1.3.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum KxGroup {
+    Hybride,
     X25519,
     Secp256r1,
 }
@@ -94,12 +99,14 @@ enum KxGroup {
 impl KxGroup {
     fn id(self) -> u16 {
         match self {
+            KxGroup::Hybride => GROUP_X25519MLKEM768,
             KxGroup::X25519 => GROUP_X25519,
             KxGroup::Secp256r1 => GROUP_SECP256R1,
         }
     }
     fn from_id(id: u16) -> Option<KxGroup> {
         match id {
+            GROUP_X25519MLKEM768 => Some(KxGroup::Hybride),
             GROUP_X25519 => Some(KxGroup::X25519),
             GROUP_SECP256R1 => Some(KxGroup::Secp256r1),
             _ => None,
@@ -107,6 +114,7 @@ impl KxGroup {
     }
     fn name(self) -> &'static str {
         match self {
+            KxGroup::Hybride => "x25519mlkem768",
             KxGroup::X25519 => "x25519",
             KxGroup::Secp256r1 => "secp256r1",
         }
@@ -117,6 +125,8 @@ impl KxGroup {
 struct KeyPair {
     group: KxGroup,
     private: [u8; 32],
+    /// Groupe hybride : la cle ML-KEM a garder.
+    quantique: Option<Box<[u8; mlkem::DK]>>,
     public: Vec<u8>,
 }
 
@@ -124,17 +134,35 @@ impl KeyPair {
     /// Genere une paire ephemere pour le groupe demande.
     fn generate(group: KxGroup, p: &Plateforme) -> KeyPair {
         let private = random32(p);
+        let mut quantique = None;
         let public = match group {
+            KxGroup::Hybride => {
+                let (ek, dk) = mlkem::cles(&random32(p), &random32(p));
+                quantique = Some(Box::new(dk));
+                [&ek[..], &x25519::base_mul(&private)].concat()
+            }
             KxGroup::X25519 => x25519::base_mul(&private).to_vec(),
             // Point non compresse 0x04||X||Y (65 octets).
             KxGroup::Secp256r1 => p256::derive_pubkey(&private),
         };
-        KeyPair { group, private, public }
+        KeyPair { group, private, quantique, public }
+    }
+
+    /// Du groupe hybride, la part que X25519 seul demanderait : un serveur qui
+    /// ignore ML-KEM repond ainsi sans aller-retour de plus.
+    fn part_x25519(&self) -> KeyPair {
+        KeyPair { group: KxGroup::X25519, private: self.private, quantique: None, public: self.public[mlkem::EK..].to_vec() }
     }
 
     /// Calcule le secret partage ECDHE a partir de la cle publique du serveur.
     fn shared(&self, peer: &[u8]) -> Option<Vec<u8>> {
         match self.group {
+            KxGroup::Hybride => {
+                let (porte, x) = peer.split_first_chunk::<{ mlkem::CT }>()?;
+                let mut secret = mlkem::ouvre(self.quantique.as_ref()?, porte).to_vec();
+                secret.extend(self.part_x25519().shared(x)?);
+                Some(secret)
+            }
             KxGroup::X25519 => {
                 if peer.len() != 32 { return None; }
                 let mut p = [0u8; 32];
@@ -290,7 +318,7 @@ fn build_client_hello(hostname: &str, random: &[u8; 32], kp: &KeyPair, cookie: O
     // supported_groups
     {
         let mut g = Vec::new();
-        for group in [GREASE_0A0A, GROUP_X25519, GROUP_SECP256R1, GROUP_SECP384R1] {
+        for group in [GREASE_0A0A, GROUP_X25519MLKEM768, GROUP_X25519, GROUP_SECP256R1, GROUP_SECP384R1] {
             push_u16(&mut g, group);
         }
         let body = with_u16_len(&g);
@@ -343,11 +371,15 @@ fn build_client_hello(hostname: &str, random: &[u8; 32], kp: &KeyPair, cookie: O
         push_ext(&mut ext, 44, c);
     }
 
-    // key_share : un seul groupe offert (celui de `kp`).
+    // key_share : le groupe de `kp`, et X25519 seul a cote de l'hybride.
     {
         let mut entry = Vec::new();
         push_u16(&mut entry, kp.group.id());
         entry.extend_from_slice(&with_u16_len(&kp.public));
+        if kp.group == KxGroup::Hybride {
+            push_u16(&mut entry, GROUP_X25519);
+            entry.extend_from_slice(&with_u16_len(&kp.part_x25519().public));
+        }
         let list = with_u16_len(&entry);
         push_ext(&mut ext, 51, &list);
     }
@@ -550,10 +582,9 @@ fn read_server_hello<T: Transport>(conn: &mut T) -> Result<Vec<u8>, &'static str
 
 /// Effectue le handshake TLS 1.3 complet sur une connexion TCP deja ouverte.
 pub fn connect<T: Transport>(mut conn: T, hostname: &str, plateforme: &Plateforme) -> Result<Session<T>, &'static str> {
-    // Premier ClientHello : key_share x25519 (accepte par la quasi-totalite des
-    // serveurs). Si le serveur impose un autre groupe, il repond par un
+    // Premier ClientHello : X25519 avec ML-KEM-768, et X25519 seul. Si le serveur impose un autre groupe, il repond par un
     // HelloRetryRequest et on rejoue avec le groupe demande (ex. secp256r1).
-    let mut kp = KeyPair::generate(KxGroup::X25519, plateforme);
+    let mut kp = KeyPair::generate(KxGroup::Hybride, plateforme);
     let random = random32(plateforme);
 
     let ch = build_client_hello(hostname, &random, &kp, None);
@@ -601,6 +632,7 @@ pub fn connect<T: Transport>(mut conn: T, hostname: &str, plateforme: &Plateform
             }
         }
         ServerHelloKind::Hello { group, server_pub, cipher } => {
+            if group == GROUP_X25519 { kp = kp.part_x25519(); }
             if group != kp.group.id() {
                 return Err("ServerHello : groupe key_share non offert");
             }

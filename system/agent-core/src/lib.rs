@@ -76,6 +76,49 @@ pub enum Reponse {
     HorsSujet,
 }
 
+/// BOUCHAUD_ASSISTANT_AGIT_V1 : les seules commandes que l'Assistant peut
+/// demander. Ni fichier, ni compte, ni reseau : cela se fait dans Commande.
+pub const GESTES: &[&str] = &["volume", "apparence", "luminosite", "ouvre", "ferme", "session", "poweroff", "reboot"];
+/// Une question, un texte a ecrire ou un refus n'est pas un geste.
+const PAS_UN_GESTE: &[&str] = &["comment", "pourquoi", "combien", "quel", "quelle", "quels", "quelles", "quoi", "qui", "quand", "est-ce",
+    "ne", "n", "pas", "jamais", "sans", "si", "ecris", "ecrire", "ecrit", "redige", "rediger", "traduis", "traduire", "traduction", "resume",
+    "resumer", "corrige", "corriger", "reformule", "imagine", "raconte", "explique", "expliquer", "invente", "mail", "lettre", "poeme",
+    "histoire", "how", "why", "what", "write", "translate"];
+const MOTS_GESTE: usize = 14;
+
+/// « Tu peux baisser le son » demande de baisser le son.
+fn sans_politesse(phrase: &str) -> &str {
+    const DEBUTS: &[&str] = &["tu peux ", "peux-tu ", "peux tu ", "tu pourrais ", "pourrais-tu ", "vous pouvez ", "pouvez-vous ",
+        "pourriez-vous ", "je veux ", "je voudrais ", "j'aimerais ", "merci de "];
+    let p = phrase.trim();
+    DEBUTS.iter().find_map(|d| p.get(..d.len()).filter(|t| t.eq_ignore_ascii_case(d)).map(|_| &p[d.len()..])).unwrap_or(p)
+}
+
+/// Le modele a appris « baisse le son » : « baisser le son » dit la meme chose.
+fn imperatif(phrase: &str) -> String {
+    let (verbe, suite) = phrase.split_once(' ').unwrap_or((phrase, ""));
+    let v = match arguments::sans_accent(verbe).as_str() {
+        "mettre" => "mets", "ouvrir" => "ouvre", "eteindre" => "eteins",
+        v if v.len() > 4 && v.ends_with("er") => &verbe[..verbe.len() - 1],
+        _ => verbe,
+    };
+    alloc::format!("{v} {suite}")
+}
+
+/// Ce que la personne demande de FAIRE, ou rien : la phrase va alors au modele.
+pub fn geste(phrase: &str) -> Option<Proposition> {
+    let mots = modele::mots(phrase);
+    if mots.len() > MOTS_GESTE || mots.iter().any(|m| PAS_UN_GESTE.contains(&m.as_str())) { return None }
+    let essaie = |phrase: &str| match comprend(phrase) {
+        Reponse::Commande(p) => {
+            let nom = p.ligne.split(' ').next()?;
+            (GESTES.contains(&nom) && (p.risque != Risque::Lecture || nom == "ouvre")).then_some(p)
+        }
+        _ => None,
+    };
+    essaie(phrase).or_else(|| essaie(&imperatif(sans_politesse(phrase))))
+}
+
 /// Il faut ce score, et cet ecart avec le second, pour que l'agent decide seul.
 const SCORE_SUR: i32 = 3300;
 const ECART_SUR: i32 = 700;

@@ -278,7 +278,7 @@ fn cipher_code(name: &str) -> u64 {
     }
 }
 fn kx_code(name: &str) -> u64 {
-    match name { "x25519" => 1, "secp256r1" => 2, _ => 255 }
+    match name { "x25519" => 1, "secp256r1" => 2, "x25519mlkem768" => 3, _ => 255 }
 }
 fn alpn_code(name: &str) -> u64 {
     match name { "" => 0, "http/1.1" => 1, "h2" => 2, _ => 255 }
@@ -627,7 +627,7 @@ pub fn cipher_nom(v: u64) -> &'static str {
     }
 }
 pub fn kx_nom(v: u64) -> &'static str {
-    match v { 1 => "x25519", 2 => "secp256r1", 0 => "aucun", _ => "inconnu" }
+    match v { 1 => "x25519", 2 => "secp256r1", 3 => "x25519mlkem768", 0 => "aucun", _ => "inconnu" }
 }
 pub fn alpn_nom(v: u64) -> &'static str {
     match v { 0 => "non-negocie", 1 => "http/1.1", 2 => "h2", _ => "autre" }

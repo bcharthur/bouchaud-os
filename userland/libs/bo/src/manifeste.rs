@@ -28,6 +28,7 @@ pub const fn note<const N: usize>(genre: u32, o: &[u8]) -> Note<N> {
 /// ancienne version du systeme qui suffit ; 1.11 si elle n'est pas dite.
 /// `recoit` : ce que d'autres applications peuvent lui envoyer (1.13).
 /// `ecoute` : le port ouvert aux appareils du reseau local (1.14).
+/// `maj` : l'adresse https de la derniere version ; le systeme l'installe (1.15).
 ///
 /// ```ignore
 /// bo::application! {
@@ -37,10 +38,10 @@ pub const fn note<const N: usize>(genre: u32, o: &[u8]) -> Note<N> {
 /// ```
 #[macro_export]
 macro_rules! application {
-    (nom: $nom:literal, version: $version:literal $(, api: $api:literal)? $(, documents: $d:ident)? $(, cles: $c:ident)? $(, reseau: [$($r:literal),+ $(,)?])? $(, recoit: [$($g:literal),+ $(,)?])? $(, ecoute: $e:literal)? $(, icone: $i:literal)? $(,)?) => {
+    (nom: $nom:literal, version: $version:literal $(, api: $api:literal)? $(, documents: $d:ident)? $(, cles: $c:ident)? $(, reseau: [$($r:literal),+ $(,)?])? $(, recoit: [$($g:literal),+ $(,)?])? $(, ecoute: $e:literal)? $(, maj: $m:literal)? $(, icone: $i:literal)? $(,)?) => {
         $crate::application!(@note concat!("api=", $crate::application!(@api $($api)?), "\nnom=", $nom, "\nversion=", $version, "\n",
             $($crate::application!(@oui $d "acces=documents\n"),)? $($crate::application!(@oui $c "acces=cles\n"),)?
-            $($("reseau=", $r, "\n",)+)? $($("recoit=", $g, "\n",)+)? $("ecoute=", $e, "\n",)?));
+            $($("reseau=", $r, "\n",)+)? $($("recoit=", $g, "\n",)+)? $("ecoute=", $e, "\n",)? $("maj=", $m, "\n",)?));
         $($crate::application!(@icone $i);)?
     };
     (@icone $i:literal) => {

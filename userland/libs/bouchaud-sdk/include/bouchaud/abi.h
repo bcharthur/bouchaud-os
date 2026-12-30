@@ -20,7 +20,7 @@ typedef unsigned long      bo_usize;
 
 /* ABI version: major << 16 | minor. */
 #define BO_ABI_MAJOR 1
-#define BO_ABI_MINOR 14
+#define BO_ABI_MINOR 16
 
 #define BO_NATIVE_BASE            0x424f0000UL
 #define BO_NR_VERSION             (BO_NATIVE_BASE + 0x00)
@@ -94,6 +94,8 @@ typedef unsigned long      bo_usize;
 #define BO_NR_FLUX_ECRIT          (BO_NATIVE_BASE + 0xc2)
 #define BO_NR_SERVICE_ACCUEILLE   (BO_NATIVE_BASE + 0xc3)
 #define BO_NR_SERVICE_ADRESSE     (BO_NATIVE_BASE + 0xc4)
+#define BO_NR_SON_JOUE            (BO_NATIVE_BASE + 0xc5)
+#define BO_NR_SON_RESTE           (BO_NATIVE_BASE + 0xc6)
 
 /* Errors are returned as negative values: -BO_E_xxx. */
 #define BO_E_INVALID_CALL      1
@@ -130,6 +132,7 @@ typedef unsigned long      bo_usize;
 #define BO_KIND_RESEAU         12
 #define BO_KIND_FLUX           13
 #define BO_KIND_SERVICE        14
+#define BO_KIND_SON            15
 
 /* Rights. */
 #define BO_RIGHT_READ          (1u << 0)

@@ -22,6 +22,7 @@ Elle s'ouvre déjà : une fenêtre, un bouton, une donnée gardée, un test. Cop
 | Internet | `reseau: ["exemple.org:443"]`, puis `Network::vers("exemple.org:443")?` | une question qui nomme les adresses |
 | Être jointe par un appareil proche | `ecoute: 8080` au manifeste, puis `Service::ouvre(8080)?.accueille(délai)` | une question, une fois ; rien d'Internet n'y arrive. Rien n'est chiffré : dites-le à la personne |
 | Prévenir | `fenetre.previens("Le thé est prêt.")?` | une bulle au nom de l'application, qui la ramène d'un clic ; la personne peut les couper dans Permissions |
+| Jouer un son | `Son::ouvre()?.note(880.0, durée, 0.4)?`, ou `.joue(&bo::son::wav(octets)?)?` | rien ; elle peut faire taire l'application dans Permissions |
 | Envoyer un texte à une autre | `Channel::partage_texte(texte)?` | un panneau : à quelle application ? |
 | En recevoir un | `recoit: ["texte"]` au manifeste, puis `Event::Recu { de, canal, .. }` et `canal.prends_texte()?` | l'application s'ouvre avec le contenu |
 | Un travail long | `Task::lance(\|suivi\| …)`, puis `fenetre.attend(&[tache.fd()], None)` | la fenêtre répond toujours |
@@ -40,7 +41,7 @@ Ce qui n'est pas au manifeste ne peut pas être demandé. Un refus est une erreu
 
 ## Sur quels systèmes elle marche
 
-Une application marche sur le système pour lequel elle est écrite et sur tous les suivants, sans la recompiler. Sans précision, elle demande l'API 1.11. Le partage entre applications demande la 1.13, `ecoute` la 1.14. Les avis datent de la 1.12 : sur un système plus ancien, `previens` ne fait rien. Si l'application n'a pas de sens sans eux, dites-le :
+Une application marche sur le système pour lequel elle est écrite et sur tous les suivants, sans la recompiler. Sans précision, elle demande l'API 1.11. Le partage entre applications demande la 1.13, `ecoute` la 1.14, `maj` la 1.15. Les avis datent de la 1.12 : sur un système plus ancien, `previens` ne fait rien. Si l'application n'a pas de sens sans eux, dites-le :
 
 ```rust
 bo::application! { nom: "Minuteur", version: "1.0", api: "1.12", icone: "../icone.rgba" }
@@ -49,6 +50,14 @@ bo::application! { nom: "Minuteur", version: "1.0", api: "1.12", icone: "../icon
 Un système trop ancien refuse alors de l'ouvrir et dit pourquoi : « Mettez Bouchaud à jour : Minuteur 1.0 demande l'API 1.12, ce système offre 1.11. » `bo::version()` donne la version du système, pour qui veut s'adapter.
 
 ## Distribuer une mise à jour
+
+Annoncez où se trouve la dernière version, et le système s'en charge :
+
+```rust
+bo::application! { nom: "Mes courses", version: "1.1", api: "1.15", maj: "https://exemple.org/mes-courses.bo" }
+```
+
+`build_application.sh` écrit alors deux fichiers, à poser côte à côte sur n'importe quel serveur HTTPS : `mes-courses.bo` et `mes-courses.bo.version`. La version se compte en nombres (`1.10` vient après `1.9`). La mise à jour se fait sans question quand l'application est fermée ; si la nouvelle version annonce un accès de plus, la personne décide.
 
 Le système garde la version d'avant et ses données. Si la nouvelle s'arrête toute seule dans sa première minute, ou ne démarre pas, les deux reviennent et la personne en est prévenue ; dès qu'elle a tenu une minute, ou que la personne l'a refermée, la copie est effacée. Vous n'avez rien à écrire pour cela.
 

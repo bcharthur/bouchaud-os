@@ -9,6 +9,12 @@
 
 #[path = "../../system/update-core/src/ed25519.rs"]
 mod ed25519;
+#[path = "../../system/update-core/src/mldsa.rs"]
+#[allow(dead_code)]
+mod mldsa;
+#[path = "../../src/net/security/tls/sha3.rs"]
+#[allow(dead_code)]
+mod sha3;
 #[path = "../../system/update-core/src/manifeste.rs"]
 mod manifeste;
 
@@ -173,27 +179,50 @@ fn manifeste_canonique_seul_accepte() {
 #[test]
 fn chaine_de_confiance_cle_signature_manifeste() {
     let c = cle_openssl();
-    let cles = [CleDeConfiance { nom: "dev-test", publique: c.publique, developpement: true }];
+    let cles = [CleDeConfiance { nom: "dev-test", publique: c.publique, quantique: None, developpement: true }];
     let s = signe(&c, CANONIQUE.as_bytes());
-    let (m, k) = verifie_signe(CANONIQUE.as_bytes(), &s, &cles).expect("trusted");
+    let (m, k) = verifie_signe(CANONIQUE.as_bytes(), &s, None, &cles).expect("trusted");
     assert_eq!((m.essais, k.nom, k.developpement), (3, "dev-test", true));
     // No trusted key configured: never trusted.
-    assert_eq!(verifie_signe(CANONIQUE.as_bytes(), &s, &[]).unwrap_err(), RefusManifeste::AucuneCleDeConfiance);
+    assert_eq!(verifie_signe(CANONIQUE.as_bytes(), &s, None, &[]).unwrap_err(), RefusManifeste::AucuneCleDeConfiance);
     // One byte of the manifest changed (more attempts): the signature no longer holds.
     let altere = CANONIQUE.replace("essais=3", "essais=9");
-    assert_eq!(verifie_signe(altere.as_bytes(), &s, &cles).unwrap_err(), RefusManifeste::SignatureNonFiable);
+    assert_eq!(verifie_signe(altere.as_bytes(), &s, None, &cles).unwrap_err(), RefusManifeste::SignatureNonFiable);
     // Signed by an untrusted key.
     let autre = cle_openssl();
     let s2 = signe(&autre, CANONIQUE.as_bytes());
-    assert_eq!(verifie_signe(CANONIQUE.as_bytes(), &s2, &cles).unwrap_err(), RefusManifeste::SignatureNonFiable);
+    assert_eq!(verifie_signe(CANONIQUE.as_bytes(), &s2, None, &cles).unwrap_err(), RefusManifeste::SignatureNonFiable);
     // A trusted signature over NON-canonical bytes is still refused.
     let nc = format!("{CANONIQUE}extra=1\n");
     let s3 = signe(&c, nc.as_bytes());
-    assert_eq!(verifie_signe(nc.as_bytes(), &s3, &cles).unwrap_err(), RefusManifeste::Format);
+    assert_eq!(verifie_signe(nc.as_bytes(), &s3, None, &cles).unwrap_err(), RefusManifeste::Format);
     assert_eq!(manifeste::cle_hex(&c.publique.iter().map(|b| format!("{b:02x}")).collect::<String>()), Some(c.publique));
-    assert_eq!(manifeste::cle_hex("zz"), None);
+    assert_eq!(manifeste::cle_hex::<32>("zz"), None);
     std::fs::remove_dir_all(&c.dir).ok();
     std::fs::remove_dir_all(&autre.dir).ok();
+}
+
+/// BOUCHAUD_POST_QUANTIQUE_V1 : signe une fois par OpenSSL 3.5 avec deux cles
+/// jetees depuis (celui de la CI ne sait pas encore ML-DSA).
+#[test]
+fn une_cle_a_deux_moities_exige_les_deux_signatures() {
+    let v: Vec<Vec<u8>> = include_str!("signature_hybride.txt").lines().filter(|l| !l.starts_with('#')).map(hex).collect();
+    let (publique, signature, bonne) = (a32(&v[0]), a64(&v[2]), <&[u8; mldsa::SIGNATURE]>::try_from(&v[3][..]).unwrap());
+    let moitie: &'static [u8; mldsa::CLE] = Box::leak(Box::new(v[1].clone().try_into().unwrap()));
+    let cles = |quantique| [CleDeConfiance { nom: "deux", publique, quantique, developpement: true }];
+    let t = CANONIQUE.as_bytes();
+    let verdict = |t: &[u8], s: &[u8; 64], q: Option<&[u8; mldsa::SIGNATURE]>, c: &[CleDeConfiance]| verifie_signe(t, s, q, c).map(|(m, _)| m.essais);
+    let deux = cles(Some(moitie));
+    assert_eq!(verdict(t, &signature, Some(bonne), &deux), Ok(3));
+    // Ed25519 seul : c'est ce qu'aurait celui qui l'a casse.
+    assert_eq!(verdict(t, &signature, None, &deux), Err(RefusManifeste::SignatureQuantique));
+    let mut fausse = *bonne;
+    fausse[2000] ^= 4;
+    assert_eq!(verdict(t, &signature, Some(&fausse), &deux), Err(RefusManifeste::SignatureQuantique));
+    // ML-DSA seul ne suffit pas non plus.
+    assert_eq!(verdict(t, &[7; 64], Some(bonne), &deux), Err(RefusManifeste::SignatureNonFiable));
+    // Un systeme d'avant, dont la cle n'a qu'une moitie, se met a jour.
+    assert_eq!(verdict(t, &signature, Some(bonne), &cles(None)), Ok(3));
 }
 
 #[test]

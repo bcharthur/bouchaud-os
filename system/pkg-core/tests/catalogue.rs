@@ -14,7 +14,7 @@ const PUB: &str = include_str!("vecteurs/cle-test.pub");
 fn cles() -> Vec<CleDeConfiance> {
     let mut k = [0u8; 32];
     for i in 0..32 { k[i] = u8::from_str_radix(&PUB[2 * i..2 * i + 2], 16).unwrap(); }
-    vec![CleDeConfiance { nom: "test", publique: k, developpement: true }]
+    vec![CleDeConfiance { nom: "test", publique: k, quantique: None, developpement: true }]
 }
 
 fn cat() -> Catalogue { ouvre(IDX7, &cles()).unwrap() }
@@ -35,7 +35,7 @@ fn ouverture_signature_et_forme() {
     assert_eq!(d.icone.as_ref().unwrap().0, "icones/demo.png");
     assert!(c.get("libx").unwrap().icone.is_none());
     assert_eq!(ouvre(IDX7, &[]).unwrap_err(), Refus::AucuneCle);
-    let autre = vec![CleDeConfiance { nom: "a", publique: [9; 32], developpement: true }];
+    let autre = vec![CleDeConfiance { nom: "a", publique: [9; 32], quantique: None, developpement: true }];
     assert_eq!(ouvre(IDX7, &autre).unwrap_err(), Refus::SignatureNonFiable);
     // Un octet change, n'importe ou : refuse.
     for i in 0..IDX7.len() {

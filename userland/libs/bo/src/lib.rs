@@ -12,6 +12,7 @@
 //!   chiffrees avec un serveur verifie ([`Secure`]) ou nues ;
 //! * [`Service`] : attendre les appareils du reseau local, sur UN port annonce ;
 //! * [`Site`] : lire et envoyer (HTTPS), sur une session qui se garde et se reprend ;
+//! * [`Son`] : des notes, un fichier WAV ; plusieurs applications jouent a la fois ;
 //! * [`Channel`] : des messages entiers entre processus, poignees comprises ;
 //!   [`Channel::vers`] mene a l'application que la personne choisit ;
 //! * [`Capability`] : le droit derriere chacun, qu'on peut reduire et preter ;
@@ -58,6 +59,7 @@ mod groupe;
 pub mod manifeste;
 mod reseau;
 mod site;
+pub mod son;
 mod police;
 mod tache;
 pub mod touche;
@@ -72,6 +74,7 @@ pub use groupe::{Courrier, Group, Poste};
 pub use police::{Corps, Polices};
 pub use reseau::{hasard, Network, Reponse, Secure, Service, Stream};
 pub use site::Site;
+pub use son::Son;
 pub use tache::{Suivi, Task};
 
 /// Une ligne au journal, en UNE ecriture : `eprintln!` en fait une par morceau,

@@ -49,7 +49,7 @@ fn signature_et_charge() {
     // La signature est verifiee par le vrai Ed25519 de update-core.
     let m = man("a", "A", "1", &[]);
     assert_eq!(verifie_signe(&m, &[0; 64], &[]).unwrap_err(), Refus::AucuneCle);
-    let cle = CleDeConfiance { nom: "test", publique: [7; 32], developpement: true };
+    let cle = CleDeConfiance { nom: "test", publique: [7; 32], quantique: None, developpement: true };
     assert_eq!(verifie_signe(&m, &[0; 64], &[cle]).unwrap_err(), Refus::SignatureNonFiable);
     let pq = analyse(&m).unwrap();
     assert_eq!(verifie_charge(&pq, 41, &[0xab; 32]), Err(Refus::ChargeLongueur));

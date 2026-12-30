@@ -13,7 +13,7 @@ bornée.
 
 Le noyau, les pilotes, le bureau et la pile réseau ne constituent pas des compartiments ring 3 indépendants. Les processus Navigateur et services natifs utilisent des espaces d’adressage séparés ; la seule présence d’un processus ne démontre pas son confinement complet. Les droits des handles natifs et les transferts atténués sont décrits dans [NATIVE_ABI.md](NATIVE_ABI.md). Les refus de copie utilisateur, la gestion des références, W^X et les tests négatifs font partie du contrat à vérifier sur le SHA exact.
 
-La PR #397 reprend de #341 une exception JIT_RWX bornée pour HotSpot ; elle n’est pas intégrée par cette documentation. Ne pas généraliser cette exception à tous les processus. La signature Ed25519 du mécanisme A/B et la relecture disque ont des preuves historiques HOST/TCG ; elles ne constituent pas un Secure Boot de production. Le plancher anti-retour est implémenté et les clés de production ont un circuit distinct du LAB, documenté dans [UPDATE_RECOVERY.md](UPDATE_RECOVERY.md). Aucun changement de politique ou de protection ici.
+Une seule exception à W^X existe (`BOUCHAUD_JIT_RWX_V1`) : un lanceur Java installé par `root`. Elle ne s’étend à aucun autre programme. La signature des images A/B et leur relecture ne sont pas un Secure Boot de production ; les clés de production ont un circuit distinct du laboratoire ([UPDATE_RECOVERY.md](UPDATE_RECOVERY.md)).
 
 ## Permissions par application
 
@@ -31,6 +31,17 @@ Règles : [`permissions.rs`](../../src/kernel/security/permissions.rs), pures et
 
 Un programme qui porte un manifeste Bouchaud est confiné par le noyau dès son lancement, avant sa première instruction : aucun chemin, aucune prise, aucun autre processus. Fichiers et réseau passent par des poignées, pour ce que le manifeste annonce **et** que la personne accorde, ou pour le seul fichier qu'elle choisit dans le panneau du bureau (noté au journal des permissions). Son dossier privé (`/home/atelier/.donnees/NOM`) est fermé aux autres applications. Règles pures : [`natif.rs`](../../src/kernel/security/natif.rs) ; contrat, preuves et limites : [NATIVE_ABI.md §9](NATIVE_ABI.md).
 
+## Quand l'Assistant agit
+
+Un modèle de langage se laisse convaincre par ce qu'il lit : une page ou un document piégé peut lui faire écrire n'importe quoi. Il n'a donc aucun moyen d'agir (`BOUCHAUD_ASSISTANT_AGIT_V1`).
+
+- Seule la phrase **tapée par la personne** est transmise au système, avant que le modèle ne la voie. Ce que le modèle répond n'est jamais transmis.
+- `system/agent-core` (`geste`) la traduit en une commande d'une liste de huit : `volume`, `apparence`, `luminosite`, `ouvre`, `ferme`, `session`, `poweroff`, `reboot`. Ni fichier, ni compte, ni réseau, ni permission.
+- Le noyau montre la phrase, la commande exacte et deux boutons, au-dessus des fenêtres ; la souris seule y répond. Ouvrir une application se fait sans question : cela n'accorde rien.
+- Limite : si le programme de l'Assistant lui-même était compromis, il pourrait transmettre une autre phrase ; la question la montrerait telle quelle.
+
+Preuve : `tools/ci/banc_assistant_agit.py`, où un faux modèle répond « Éteins l'ordinateur » à tout ; `system/agent-core/tests/gestes.rs`.
+
 ## Tout supprimer
 
 Réglages > Données > « Supprimer toutes mes données », puis confirmer. Une marque remplace l'en-tête de `/persist` et la machine redémarre ; avant tout montage, `src/fs/persistance/effacement.rs` remet à zéro `/persist`, l'atelier et ses blocs gardés, la marque en dernier : une coupure ne laisse jamais l'effacement à moitié fait. Banc : `tools/ci/banc_effacement.py`, 14 contrôles sous KVM, dont la recherche des documents dans l'image du disque et une coupure en plein effacement. PHYSICAL : `NOT_RUN`. Ne partent pas : le système, le journal de vol (messages du noyau), et les copies d'usure qu'un SSD garde hors d'atteinte ; seul un chiffrement du disque les couvrirait.
@@ -43,3 +54,19 @@ Réglages > Données > « Supprimer toutes mes données », puis confirmer. Une 
 | BrowserNetwork (RequestServer) | non | oui | non | oui | oui / refusé |
 Le bit EXEC du profil Content/Network décrit l'autorité d'image (être lancé), pas l'autorisation de lancer un autre programme. Le courtier dispose aussi de NET_CONNECT : ne pas présenter RequestServer comme l'unique profil doté du bit réseau. Les droits effectifs sont l'intersection des droits ambiants et du profil ; `transition_exec` ne peut en ajouter et `no_new_privs` est monotone. Les répertoires non fiables sont classés avant les noms de courtier. W^X est une règle distincte des permissions JIT ; aucune qualification exhaustive ou de production n'est déduite de cette lecture.
 Sources : [`src/kernel/security/profile.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/kernel/security/profile.rs), [`src/kernel/security/execution.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/kernel/security/execution.rs), [`src/kernel/security/wx.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/kernel/security/wx.rs).
+
+## Face à un ordinateur quantique (`BOUCHAUD_POST_QUANTIQUE_V1`)
+
+Une telle machine n'existe pas encore. Deux risques n'attendent pas : une conversation enregistrée aujourd'hui et ouverte plus tard, et une clé de confiance gravée pour des années dans une machine.
+
+| Ce qui est protégé | Comment | État |
+|---|---|---|
+| Les connexions HTTPS du système, de `bo::Site`, des mises à jour | X25519 **et** ML‑KEM‑768 (groupe TLS `X25519MLKEM768`) : il faut casser les deux. Un serveur qui l'ignore reçoit X25519 seul, sans aller-retour de plus | fait |
+| Une mise à jour du système | Ed25519 **et** ML‑DSA‑65 sur le même manifeste (`manifest.sig`, `manifest.sig-pq`) : une clé à deux moitiés exige les deux signatures | fait pour les clés de banc et de laboratoire ; aucune clé de production n'existe encore, `cles_production.rs` dit comment en créer une à deux moitiés |
+| Nautile | sa propre pile (OpenSSL de Ladybird) | non mesuré |
+| Une application (`BOUCHAUD_EDITEUR_PQ_V1`) | Ed25519 **et** ML‑DSA‑65 si son éditeur a les deux clés. Dès qu'une version signée deux fois est ouverte, une seule signature ne suffit plus, même avec la bonne clé | fait ; au choix de l'éditeur |
+| Le catalogue de paquets | Ed25519 seul | à faire |
+| Le certificat d'un serveur | ECDSA ou RSA : c'est au Web de changer d'abord | hors de portée |
+| Les données sur le disque | non chiffrées : aucun rapport avec le quantique | hors sujet ici |
+
+Aucune bibliothèque tierce : `src/net/security/tls/{sha3,mlkem}.rs`, `system/update-core/src/mldsa.rs`. ML‑KEM ne branche, n'indexe et ne divise sur aucun secret ; aucune mesure de fuite par le temps n'a été faite, aucun audit extérieur non plus. C'est pourquoi chaque algorithme neuf s'ajoute à l'ancien et ne le remplace jamais. Preuves : vecteurs du NIST (`tools/crypto/`), OpenSSL 3.5 de l'autre côté (`system/tls-core/tests/session.rs`), installation refusée sans la seconde signature (`tools/ci/run_ab_rollback.sh mise-a-jour`, `tools/ci/banc_cle_retiree.py`). Limite : la liste des clés d'éditeur retirées ne nomme que la moitié Ed25519 de la clé qui remplace. Avec l'OpenSSL 3.0 d'un runner, ces dernières se disent `NOT_RUN` ; les vecteurs passent partout.
