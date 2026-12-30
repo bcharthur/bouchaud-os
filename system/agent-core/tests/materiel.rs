@@ -1,6 +1,7 @@
 use bouchaud_agent_core::materiel::*;
 
 fn piece(vendeur: u16, appareil: u16, classe: (u8, u8), pilote: bool) -> Option<Piece> {
+    let pilote = if pilote { Pilote::Oui } else { Pilote::Aucun };
     role(classe.0, classe.1).map(|role| Piece { vendeur, appareil, role, pilote })
 }
 
@@ -35,4 +36,13 @@ fn une_machine_complete_va_bien() {
     let t: Vec<Piece> = [piece(0x1002, 0x1638, (3, 0), true), piece(0x8086, 0x2723, (2, 0x80), true), piece(0xabcd, 1, (1, 8), true)].into_iter().flatten().collect();
     assert!(manques(&t).is_empty());
     assert!(raconte(&t).starts_with("Tous les composants reconnus") && raconte(&t).contains("Le disque a son pilote (abcd:0001)."));
+}
+
+#[test]
+fn un_pilote_jamais_essaye_n_est_ni_un_manque_ni_une_promesse() {
+    let cable = Piece { vendeur: 0x8086, appareil: 0x15fc, role: Role::Cable, pilote: Pilote::JamaisEssaye };
+    let t = raconte(&[cable]);
+    assert!(t.contains("encore jamais essayé sur ce modèle (Intel 8086:15fc)") && !t.contains("a son pilote"), "{t}");
+    let wifi = piece(0x14c3, 0x7961, (2, 0x80), false).unwrap();
+    assert!(manques(&[cable, wifi])[0].1.is_empty(), "ne pas y envoyer quelqu'un sans Wi-Fi");
 }

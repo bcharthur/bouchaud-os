@@ -1,4 +1,7 @@
-//! Pilote carte reseau Intel e1000 (82540EM, ce que QEMU emule par defaut).
+//! Pilote des cartes reseau gigabit Intel : la 82540EM que QEMU emule par
+//! defaut, les cartes 82574/82583, et le reseau integre aux PC Intel
+//! (I217, I218, I219). Memes registres, memes descripteurs ; ce qui change
+//! d'une puce a l'autre est dit par [`Puce`].
 //!
 //! Acces aux registres via MMIO (BAR0 mappe grace a l'offset memoire physique).
 //! Anneaux RX/TX et tampons alloues dans l'arene DMA (`kernel::memory`). Permet
@@ -60,6 +63,9 @@ const REG_IMC: u32 = 0x00D8;
 const REG_RCTL: u32 = 0x0100;
 const REG_TCTL: u32 = 0x0400;
 const REG_TIPG: u32 = 0x0410;
+const REG_RFCTL: u32 = 0x5008;
+const REG_TXDCTL: u32 = 0x3828;
+const REG_FEXTNVM11: u32 = 0x5BBC;
 const REG_RDBAL: u32 = 0x2800;
 const REG_RDBAH: u32 = 0x2804;
 const REG_RDLEN: u32 = 0x2808;
@@ -81,6 +87,40 @@ const N_RX: usize = 64; // Google peut envoyer un burst de segments TLS; 16 etai
 const N_TX: usize = 16;
 const BUF: usize = 2048;
 const DESC_SZ: usize = 16;
+
+/// Ce qui distingue les puces de la famille.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Puce {
+    /// 82540EM : celle de QEMU.
+    Emulee,
+    /// 82574, 82583 : cartes additionnelles et cartes meres de serveur.
+    Carte,
+    /// I217, I218, I219 : integree au chipset, partagee avec le moteur de
+    /// gestion Intel.
+    Integree,
+}
+
+/// La puce de cette famille, d'apres les numeros publics (pci-ids.ucw.cz).
+/// Une puce Intel absente d'ici n'est PAS pilotee : l'AX200 est Intel aussi.
+pub fn puce(d: &pci::PciDevice) -> Option<Puce> {
+    if d.vendor != 0x8086 { return None; }
+    Some(match d.device {
+        0x100E => Puce::Emulee,
+        0x10D3 | 0x10F6 | 0x150C => Puce::Carte,
+        0x153A | 0x153B | 0x1559 | 0x155A | 0x156F | 0x1570 | 0x15A0..=0x15A3 | 0x15B7..=0x15B9 | 0x15BB..=0x15BE
+        | 0x15D6..=0x15D8 | 0x15DF..=0x15E3 | 0x15F4 | 0x15F5 | 0x15F9..=0x15FC | 0x0D4C..=0x0D4F | 0x0D53 | 0x0D55
+        | 0x0DC5..=0x0DC8 | 0x1A1C..=0x1A1F | 0x550A..=0x5511 | 0x57A0 | 0x57A1 | 0x57B3..=0x57BA => Puce::Integree,
+        _ => return None,
+    })
+}
+
+static mut PUCE: Puce = Puce::Emulee;
+
+/// La carte filaire en service est-elle une vraie, et non celle de QEMU ? Une
+/// vraie carte n'herite jamais des adresses convenues de l'emulateur.
+pub fn carte_reelle() -> bool {
+    rtl8168::is_ready() || unsafe { READY && PUCE != Puce::Emulee }
+}
 
 static mut MMIO: u64 = 0;
 static mut READY: bool = false;
@@ -110,7 +150,7 @@ const ATTENTE_TX: u32 = 20_000;
 /// n'a pas de lien, ou qu'on l'a demande (`net::bascule`).
 fn wifi_actif() -> bool {
     crate::drivers::iwx::pilote::wifi_connecte()
-        && (wifi_prefere() || !(rtl8168::is_ready() && rtl8168::link_up()))
+        && (wifi_prefere() || !lien_filaire())
 }
 
 pub fn wifi_porte_le_trafic() -> bool { wifi_actif() }
@@ -131,21 +171,19 @@ pub fn tx_anneau_plein() -> u64 {
 }
 
 fn supported_network_device() -> Option<pci::PciDevice> {
-    let mut intel_qemu = None;
+    let mut intel = None;
     let mut realtek = None;
     pci::parcours(&mut |device| {
         if rtl8168::is_supported(device) {
             realtek = Some(*device);
             return false;
         }
-        // Le pilote historique est un 82540EM, pas un pilote Intel generique.
-        // L'AX200 Wi-Fi du TRIGKEY ne doit jamais recevoir ses registres e1000.
-        if device.vendor == 0x8086 && device.device == 0x100E {
-            intel_qemu = Some(*device);
+        if intel.is_none() && puce(device).is_some() {
+            intel = Some(*device);
         }
         true
     });
-    realtek.or(intel_qemu)
+    realtek.or(intel)
 }
 
 /// La reception est-elle arretee ? Si oui, arme une reparation.
@@ -218,17 +256,14 @@ pub fn init() -> bool {
     let dev = match supported_network_device() {
         Some(d) => d,
         None => {
-            dmesg::log("netdev: aucune carte filaire supportee (8086:100e ou 10ec:8168)");
+            dmesg::log("netdev: aucune carte filaire prise en charge (Intel gigabit ou Realtek 8168)");
             return false;
         }
     };
     if rtl8168::is_supported(&dev) {
         return rtl8168::init_with_device(&dev);
     }
-    if dev.vendor != 0x8086 || dev.device != 0x100E {
-        dmesg::log("e1000: identifiant Intel non supporte");
-        return false;
-    }
+    let Some(modele) = puce(&dev) else { return false };
 
     pci::enable_bus_master(&dev);
     let bar0 = (pci::bar(&dev, 0) & 0xFFFF_FFF0) as u64;
@@ -246,9 +281,20 @@ pub fn init() -> bool {
     unsafe {
         MMIO = memory::phys_offset() + bar0;
 
-        // Reset du controleur.
-        reg_write(REG_CTRL, reg_read(REG_CTRL) | 0x0400_0000); // CTRL.RST
-        delay(200_000);
+        if modele == Puce::Integree {
+            // Pas de remise a zero : sur l'I219 elle fige la puce si le
+            // micrologiciel a laisse des descripteurs en vol, et elle se
+            // negocie avec le moteur de gestion. L'arret des deux sens suffit
+            // pour changer d'anneaux.
+            reg_write(REG_IMC, 0xFFFF_FFFF);
+            reg_write(REG_RCTL, 0);
+            reg_write(REG_TCTL, 0x8); // PSP seul
+            let _ = reg_read(REG_STATUS);
+            delay(400_000);
+        } else {
+            reg_write(REG_CTRL, reg_read(REG_CTRL) | 0x0400_0000); // CTRL.RST
+            delay(200_000);
+        }
         // Masque toutes les interruptions (on fonctionne en polling).
         reg_write(REG_IMC, 0xFFFF_FFFF);
         let _ = reg_read(REG_ICR);
@@ -260,6 +306,20 @@ pub fn init() -> bool {
             ral as u8, (ral >> 8) as u8, (ral >> 16) as u8, (ral >> 24) as u8,
             rah as u8, (rah >> 8) as u8,
         ];
+        if MAC == [0; 6] || MAC == [0xFF; 6] {
+            dmesg::log("e1000: adresse MAC illisible, carte laissee de cote");
+            return false;
+        }
+        if modele != Puce::Emulee {
+            // Descripteurs d'origine, les seuls que ce pilote sait lire.
+            reg_write(REG_RFCTL, reg_read(REG_RFCTL) & !0x8000);
+            // Chaque descripteur emis est rendu tout de suite : l'anneau est court.
+            reg_write(REG_TXDCTL, (reg_read(REG_TXDCTL) & !0x003F_0000) | 0x0141_0000);
+        }
+        if modele == Puce::Integree {
+            // Bit reserve au correctif « requetes multiples » de l'I219.
+            reg_write(REG_FEXTNVM11, reg_read(REG_FEXTNVM11) | 0x0000_2000);
+        }
 
         // Table de filtrage multicast a zero.
         for i in 0..128 {
@@ -316,21 +376,26 @@ pub fn init() -> bool {
         // Active la liaison (Set Link Up + Auto-Speed Detect).
         reg_write(REG_CTRL, reg_read(REG_CTRL) | 0x40 | 0x20);
 
+        PUCE = modele;
         READY = true;
     }
-    dmesg::log("e1000: initialise (RX/TX prets)");
+    dmesg::log_fmt(format_args!("e1000: initialise (RX/TX prets) 8086:{:04x} {:?}", dev.device, modele));
     true
 }
 
 /// Lien physique etabli ?
 /// Vitesse negociee du lien, en megabits par seconde. Zero si le lien est bas.
 ///
-/// Seul le pilote RTL8168 la rend aujourd'hui : l'e1000 emule de QEMU annonce
-/// toujours un gigabit, et l'inventer serait un chiffre faux plutot qu'une
-/// absence de chiffre.
+/// L'e1000 emule de QEMU annonce toujours un gigabit, et le repeter serait un
+/// chiffre faux plutot qu'une absence de chiffre.
 pub fn vitesse_mbps() -> u32 {
     if rtl8168::is_ready() { return rtl8168::vitesse_mbps(); }
-    0
+    unsafe {
+        if !READY || PUCE == Puce::Emulee { return 0; }
+        let etat = reg_read(REG_STATUS);
+        if etat & 0x2 == 0 { return 0; }
+        match (etat >> 6) & 3 { 0 => 10, 1 => 100, _ => 1000 }
+    }
 }
 
 /// Le lien est-il en duplex integral ?
@@ -352,7 +417,11 @@ pub fn reveille_le_lien() -> bool {
 }
 
 pub fn link_up() -> bool {
-    if wifi_actif() { return true; }
+    wifi_actif() || lien_filaire()
+}
+
+/// Le cable porte-t-il, quoi que fasse le Wi-Fi ?
+fn lien_filaire() -> bool {
     if rtl8168::is_ready() { return rtl8168::link_up(); }
     unsafe {
         if !READY { return false; }
@@ -368,6 +437,11 @@ pub fn send(frame: &[u8]) -> bool {
         if parti { WIFI_TX.fetch_add(1, Ordering::Relaxed); crate::net::tableau::TX.note(frame); }
         return parti;
     }
+    envoie_filaire(frame)
+}
+
+/// Sous [`ANNEAU_TX`].
+fn envoie_filaire(frame: &[u8]) -> bool {
     if rtl8168::is_ready() {
         let ok = rtl8168::send(frame);
         if ok { crate::net::tableau::TX.note(frame); }
@@ -426,16 +500,10 @@ pub fn send(frame: &[u8]) -> bool {
 }
 
 /// Emet par la carte filaire quoi que fasse le Wi-Fi : c'est la voie du
-/// pilotage. Le Wi-Fi n'existe que sur la machine physique, dont la carte
-/// filaire est la RTL8168.
+/// pilotage.
 pub fn send_filaire(frame: &[u8]) -> bool {
-    if !wifi_actif() {
-        return send(frame);
-    }
     let _anneau = ANNEAU_TX.lock();
-    let ok = rtl8168::is_ready() && rtl8168::send(frame);
-    if ok { crate::net::tableau::TX.note(frame); }
-    ok
+    envoie_filaire(frame)
 }
 
 /// La derniere trame rendue par `receive` vient-elle du cable alors qu'Internet
@@ -492,7 +560,7 @@ static DERNIER_DESC_CPU: AtomicU64 = AtomicU64::new(0);
 /// `RX_RECOVERY_*` qui ne dit pas laquelle a parle n'est pas exploitable.
 pub fn nom_pilote() -> &'static str {
     if wifi_actif() { return "iwx-wifi"; }
-    if rtl8168::is_ready() { "rtl8168" } else { "e1000" }
+    if rtl8168::is_ready() { "rtl8168" } else if carte_reelle() { "e1000e" } else { "e1000" }
 }
 
 /// `(reparations demandees, reparations executees)` du pilote en service.

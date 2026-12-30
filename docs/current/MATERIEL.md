@@ -33,14 +33,17 @@ Le banc prouve le noyau et le bureau, pas les défauts propres aux micrologiciel
 | Clavier, souris | USB (xHCI), PS/2, Bluetooth LE | PHYSICAL | Pavés tactiles I2C, courants sur les portables récents : prévoir une souris |
 | Disque | NVMe ; clés USB | PHYSICAL | Intel RST/VMD |
 | Disque SATA (AHCI) | Démarrage, installation, données gardées après coupure | KVM | Essai sur une machine réelle |
-| Réseau câblé | Realtek RTL8168 | PHYSICAL | Intel I219 et I225 |
+| Réseau câblé Realtek RTL8168 | Oui | PHYSICAL | |
+| Réseau câblé Intel 82574 (e1000e) | Oui | KVM | Essai sur une machine réelle |
+| Réseau câblé Intel I217, I218, I219 | Écrit, jamais essayé | COMPILÉ | Tout essai : aucun émulateur ne les imite |
+| Réseau câblé Intel I225, I226 | Non | | Pilote |
 | Wi‑Fi, Bluetooth | Intel AX200 | PHYSICAL | AX201, AX210, Realtek, MediaTek, Qualcomm |
 | Son | HD Audio | PHYSICAL | Son numérique des portables récents (SOF) |
 | Énergie | Arrêt, redémarrage | PHYSICAL | Batterie, veille, capot |
 
 ## Sur votre machine
 
-`diagnostic materiel`, dans le Terminal, nomme les composants sans pilote, avec leurs numéros et ce qu'on peut faire en attendant (câble au lieu du Wi‑Fi, réglage RAID du BIOS…). Ces lignes suffisent à remplir la fiche d'une machine. Le relevé dit si un pilote existe, pas si le composant fonctionne ; les pavés tactiles I2C, caméras et batteries n'y paraissent pas. Rien n'est envoyé (`BOUCHAUD_MATERIEL_V1`, `system/agent-core/src/materiel.rs`).
+`diagnostic materiel`, dans le Terminal, nomme les composants sans pilote, avec leurs numéros et ce qu'on peut faire en attendant (câble au lieu du Wi‑Fi, réglage RAID du BIOS…). Ces lignes suffisent à remplir la fiche d'une machine. Le relevé dit si un pilote existe et s'il a déjà été essayé sur ce modèle, pas si le composant fonctionne ; les pavés tactiles I2C, caméras et batteries n'y paraissent pas. Rien n'est envoyé (`BOUCHAUD_MATERIEL_V1`, `system/agent-core/src/materiel.rs`).
 
 ## Certifier une machine
 

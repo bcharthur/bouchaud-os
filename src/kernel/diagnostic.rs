@@ -40,7 +40,8 @@ fn machine() -> Machine {
 /// Les composants du bus dont une personne se sert, et si le systeme a leur
 /// pilote. Pas s'il sert en ce moment : le son, par exemple, attend d'etre utile.
 fn pieces() -> Vec<Piece> {
-    use crate::drivers::{amd, iwx, rtl8168};
+    use crate::drivers::{amd, e1000::{self, Puce}, iwx, rtl8168};
+    use materiel::Pilote;
     let mut v = Vec::new();
     crate::arch::x86_64::pci::parcours(&mut |d| {
         let Some(role) = materiel::role(d.class, d.subclass) else { return true };
@@ -49,14 +50,18 @@ fn pieces() -> Vec<Piece> {
             // IDE, AHCI, NVMe : des interfaces communes a toutes les marques.
             Role::Disque => true,
             Role::Raid => false,
-            Role::Cable => rtl8168::is_supported(d) || (d.vendor, d.device) == (0x8086, 0x100e),
+            Role::Cable => match e1000::puce(d) {
+                Some(Puce::Integree) => { v.push(Piece { vendeur: d.vendor, appareil: d.device, role, pilote: Pilote::JamaisEssaye }); return true }
+                Some(_) => true,
+                None => rtl8168::is_supported(d),
+            },
             Role::Wifi => iwx::pilote::present().is_some_and(|w| (w.vendor, w.device) == (d.vendor, d.device)),
             // HD Audio est une interface commune ; un DSP (04:01, 04:80) ne l'est pas.
             Role::Son => d.subclass == 0x03 || (d.vendor, d.device) == (0x8086, 0x2415),
             // xHCI seulement : les anciens controleurs doublent souvent ses ports.
             Role::Usb => d.prog_if == 0x30,
         };
-        v.push(Piece { vendeur: d.vendor, appareil: d.device, role, pilote });
+        v.push(Piece { vendeur: d.vendor, appareil: d.device, role, pilote: if pilote { Pilote::Oui } else { Pilote::Aucun } });
         true
     });
     v

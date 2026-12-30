@@ -164,10 +164,11 @@ jobs:
             --sortie target/installation-bureau
 
       # BOUCHAUD_BO_SUR_V1 : HTTPS des applications natives, bon serveur et mauvais.
-      - name: Bureau noyau -- reseau chiffre des applications (TCG)
+      - name: Bureau noyau -- reseau chiffre des applications, carte Intel e1000e (TCG)
         run: |
           python3 tools/ci/banc_reseau_sur.py \
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --carte e1000e \
             --sortie target/reseau-sur
 
       # BOUCHAUD_INCIDENT_V1 : une application tombe, le systeme l'explique.
