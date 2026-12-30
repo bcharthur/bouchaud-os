@@ -1191,11 +1191,34 @@ pub fn chown(argc: usize, argv: &[&str; 12], cwd: usize) -> i32 {
 
 /// Ecrit `data` dans le fichier `path` (cree si besoin), en mode ecriture ou
 /// ajout. Utilise par les redirections `>` et `>>` du shell.
+/// Ce que `< fichier` donne a lire ; `None` : c'est dit.
+pub fn entree(path: &str, cwd: usize) -> Option<Vec<u8>> {
+    if path == "/dev/null" { return Some(Vec::new()); }
+    let trouve = {
+        let fs = ramfs::fs();
+        fs.resolve_checked(path, cwd).and_then(|i| match fs.nodes[i].kind {
+            _ if !fs.can(i, PERM_R) => Err("permission denied"),
+            NodeKind::File => Ok(i),
+            _ => Err("pas un fichier"),
+        })
+    };
+    // Hors du verrou du systeme de fichiers, comme `cat`.
+    let lu = trouve.and_then(|i| {
+        if crate::fs::backing::logical_len(i) > crate::gui::apps::terminal_exec::TRANSMIS_MAX { return Err("fichier trop long"); }
+        crate::fs::backing::contenu(i).ok_or("lecture impossible")
+    });
+    match lu {
+        Ok(o) => Some(o),
+        Err(e) => { println!("{}: {}", path, e); None }
+    }
+}
+
 pub fn redirect(path: &str, data: &[u8], append: bool, cwd: usize) -> i32 {
     if path.is_empty() {
         println!("redirection: fichier cible manquant");
         return 1;
     }
+    if path == "/dev/null" { return 0; }
     let mut fs = ramfs::fs();
     let idx = match fs.resolve_checked(path, cwd) {
         Ok(i) => i,

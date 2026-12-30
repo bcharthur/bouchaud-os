@@ -131,3 +131,31 @@ fn un_modele_se_suit_entier() {
         assert_eq!(suit(m, n), oui, "{m} {n}");
     }
 }
+
+#[test]
+fn chaque_sortie_va_ou_on_la_dirige() {
+    use Vers::*;
+    let e = |l: &'static str| { let e = etage(l).unwrap(); (mots(&e.commande).join(" "), e.entree, e.sortie, e.erreurs) };
+    assert_eq!(e("ls -l"), ("ls -l".into(), None, Suite, Personne));
+    assert_eq!(e("p a > f"), ("p a".into(), None, Fichier("f", false), Personne));
+    assert_eq!(e("p>>f"), ("p".into(), None, Fichier("f", true), Personne));
+    assert_eq!(e("p 2> f"), ("p".into(), None, Suite, Fichier("f", false)));
+    assert_eq!(e("p 2>>f a"), ("p a".into(), None, Suite, Fichier("f", true)));
+    assert_eq!(e("p > a 2> b"), ("p".into(), None, Fichier("a", false), Fichier("b", false)));
+    assert_eq!(e("p > a 2>&1"), ("p".into(), None, Fichier("a", false), Sortie));
+    assert_eq!(e("p 2>&1 > a"), ("p".into(), None, Fichier("a", false), Personne));
+    assert_eq!(e("p &> a"), ("p".into(), None, Fichier("a", false), Sortie));
+    assert_eq!(e("p 2>&1"), ("p".into(), None, Suite, Sortie));
+    assert_eq!(e("echo x >&2"), ("echo x".into(), None, Personne, Personne));
+    assert_eq!(e("p 2> f >&2"), ("p".into(), None, Fichier("f", false), Sortie));
+    assert_eq!(e("p < a > b"), ("p".into(), Some("a"), Fichier("b", false), Personne));
+    // Un « 2 » qui est un argument, un nom entre guillemets, une etoile de texte.
+    assert_eq!(e("echo a2> f"), ("echo a2".into(), None, Fichier("f", false), Personne));
+    assert_eq!(e("p > 'a b' c"), ("p c".into(), None, Fichier("'a b'", false), Personne));
+    assert_eq!(e("echo '2> f'"), ("echo 2> f".into(), None, Suite, Personne));
+}
+
+#[test]
+fn une_redirection_sans_fichier_se_dit() {
+    for l in ["p >", "p 2> ", "p > > f", "p <", "p >&9", "p 2>&2"] { assert!(etage(l).is_err(), "{l}"); }
+}
