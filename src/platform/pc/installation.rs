@@ -41,7 +41,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::drivers::bloc::{self, Achevement, Descripteur, Genre, PiloteBloc, Requete, Volume};
-use crate::drivers::nvme;
+use crate::drivers::interne;
 use crate::fs::fat32;
 use crate::fs::gpt::{self, Partition, Support};
 
@@ -60,6 +60,8 @@ pub enum Erreur {
     DisqueTropPetit,
     /// Le disque porte des partitions qu'on n'a pas ecrites.
     DisqueOccupe,
+    /// Impossible de savoir ce que le disque porte : on n'y ecrit pas.
+    DisqueIllisible,
     ChargeIntrouvable,
     TableRefusee,
     FormatageRefuse,
@@ -76,11 +78,12 @@ pub enum Erreur {
 impl Erreur {
     pub fn phrase(self) -> &'static str {
         match self {
-            Erreur::DisqueAbsent => "aucun disque interne : le pilote NVMe n'a pas demarre",
+            Erreur::DisqueAbsent => "aucun disque interne utilisable",
             Erreur::DisqueTropPetit => "disque trop petit pour porter une ESP et un systeme",
             Erreur::DisqueOccupe => {
                 "le disque porte deja des partitions ; utilisez --ecrase pour les detruire"
             }
+            Erreur::DisqueIllisible => "le disque ne se lit pas : rien n'y a ete ecrit",
             Erreur::ChargeIntrouvable => {
                 "/install est absent de l'archive : cette image ne sait pas s'installer"
             }
@@ -120,7 +123,7 @@ struct DisqueInterne {
 
 impl DisqueInterne {
     fn ouvre() -> Option<Self> {
-        let (blocs, taille_bloc) = nvme::geometrie()?;
+        let (blocs, taille_bloc) = interne::geometrie()?;
         Some(Self { blocs, taille_bloc })
     }
 }
@@ -134,14 +137,14 @@ impl Support for DisqueInterne {
     }
     fn lit(&mut self, lba: u64, sortie: &mut [u8]) -> bool {
         let n = sortie.len() / self.taille_bloc;
-        n != 0 && bloc::lit(nvme::VOLUME_INTERNE, lba, n, sortie).blocs() == n
+        n != 0 && bloc::lit(interne::VOLUME, lba, n, sortie).blocs() == n
     }
     fn ecrit(&mut self, lba: u64, donnees: &[u8]) -> bool {
         let n = donnees.len() / self.taille_bloc;
-        n != 0 && bloc::ecrit(nvme::VOLUME_INTERNE, lba, n, donnees).blocs() == n
+        n != 0 && bloc::ecrit(interne::VOLUME, lba, n, donnees).blocs() == n
     }
     fn vidange(&mut self) -> bool {
-        bloc::vidange(nvme::VOLUME_INTERNE)
+        bloc::vidange(interne::VOLUME)
     }
 }
 
@@ -209,13 +212,13 @@ impl PiloteBloc for Fenetre {
         if blocs == 0 {
             return Descripteur::absent();
         }
-        let interne = bloc::descripteur(nvme::VOLUME_INTERNE);
+        let disque = bloc::descripteur(interne::VOLUME);
         Descripteur {
-            taille_bloc: interne.taille_bloc,
+            taille_bloc: disque.taille_bloc,
             blocs,
-            profondeur_file: interne.profondeur_file,
-            vidange_reelle: interne.vidange_reelle,
-            nom: "nvme0p2",
+            profondeur_file: disque.profondeur_file,
+            vidange_reelle: disque.vidange_reelle,
+            nom: "systeme",
         }
     }
 
@@ -223,14 +226,14 @@ impl PiloteBloc for Fenetre {
         let Some(lba) = self.adresse(requete.lba, requete.blocs) else {
             return Achevement::Erreur;
         };
-        bloc::lit(nvme::VOLUME_INTERNE, lba, requete.blocs, tampon)
+        bloc::lit(interne::VOLUME, lba, requete.blocs, tampon)
     }
 
     fn soumet_ecriture(&self, requete: Requete, donnees: &[u8]) -> Achevement {
         if requete.genre == Genre::Vidange {
             // Une vidange porte sur le DISQUE, pas sur la fenetre : le cache
             // qu'elle vide est celui du controleur.
-            return if bloc::vidange(nvme::VOLUME_INTERNE) {
+            return if bloc::vidange(interne::VOLUME) {
                 Achevement::Fait(0)
             } else {
                 Achevement::Erreur
@@ -239,7 +242,7 @@ impl PiloteBloc for Fenetre {
         let Some(lba) = self.adresse(requete.lba, requete.blocs) else {
             return Achevement::Erreur;
         };
-        bloc::ecrit(nvme::VOLUME_INTERNE, lba, requete.blocs, donnees)
+        bloc::ecrit(interne::VOLUME, lba, requete.blocs, donnees)
     }
 }
 
@@ -357,6 +360,27 @@ pub struct Etat {
     pub bouchaud: bool,
     /// La table n'a pu etre lue que par sa copie de secours.
     pub degradee: bool,
+    /// Le disque refuse les lectures : personne ne sait ce qu'il porte.
+    pub illisible: bool,
+}
+
+/// Ce que porte un disque sans table GPT. L'absence de table n'est PAS un disque
+/// vierge : un ancien Windows partitionne en MBR, un volume chiffre ou un
+/// systeme de fichiers pose a meme le disque n'en ont pas non plus. `None` :
+/// vierge, son premier et son dernier Mio sont a zero.
+fn sans_table(disque: &mut DisqueInterne) -> Result<Option<&'static str>, Erreur> {
+    let blocs = ((1 << 20) / disque.taille_bloc) as u64;
+    let mut lu = alloc::vec![0u8; 1 << 20];
+    let mut occupe = None;
+    for lba in [disque.blocs.saturating_sub(blocs), 0] {
+        if !disque.lit(lba, &mut lu) { return Err(Erreur::DisqueIllisible); }
+        if lu.iter().any(|o| *o != 0) { occupe = Some("Donn\u{e9}es d'un autre syst\u{e8}me"); }
+    }
+    // Table MBR : quatre entrees de 16 octets, le type au cinquieme.
+    if lu[510..512] == [0x55, 0xAA] && (0..4).any(|i| !matches!(lu[446 + i * 16 + 4], 0 | 0xEE)) {
+        occupe = Some("Partitions d'un autre syst\u{e8}me");
+    }
+    Ok(occupe)
 }
 
 /// Regarde le disque sans rien y ecrire.
@@ -382,6 +406,12 @@ pub fn examine() -> Etat {
                 etat.bouchaud = true;
             }
             etat.partitions.push((nom, p.premier, p.blocs()));
+        }
+    } else {
+        match sans_table(&mut disque) {
+            Ok(Some(nom)) => etat.partitions.push((nom.into(), 0, disque.blocs)),
+            Ok(None) => {}
+            Err(_) => etat.illisible = true,
         }
     }
     etat
@@ -449,15 +479,14 @@ pub fn installe(
     };
     let taille_bloc = disque.taille_bloc;
 
-    if !ecrase {
-        if let Ok((partitions, _)) = gpt::lit_table(&mut disque) {
-            let etrangere = partitions
-                .iter()
-                .any(|p| p.type_guid != gpt::TYPE_ESP && !est_type_bouchaud(&p.type_guid));
-            if etrangere {
-                return Err(Erreur::DisqueOccupe);
-            }
-        }
+    let etrangere = match gpt::lit_table(&mut disque) {
+        Ok((partitions, _)) => partitions
+            .iter()
+            .any(|p| p.type_guid != gpt::TYPE_ESP && !est_type_bouchaud(&p.type_guid)),
+        Err(_) => sans_table(&mut disque)?.is_some(),
+    };
+    if !ecrase && etrangere {
+        return Err(Erreur::DisqueOccupe);
     }
 
     let table = gpt::disposition(disque.blocs, taille_bloc).ok_or(Erreur::DisqueTropPetit)?;
@@ -549,7 +578,7 @@ pub fn installe(
     // En dernier, et apres une barriere : tant que ce secteur n'est pas sur le
     // disque, l'ecran d'installation revient au demarrage suivant.
     disque.vidange();
-    if !bloc::vidange_aboutie(nvme::VOLUME_INTERNE) {
+    if !bloc::vidange_aboutie(interne::VOLUME) {
         crate::serial_println!("BOUCHAUD_INSTALL_VIDANGE_REFUSEE");
         return Err(Erreur::VidangeRefusee);
     }
@@ -558,7 +587,7 @@ pub fn installe(
 
     progres(Etape::Vidange);
     let barriere_reelle = disque.vidange();
-    if !bloc::vidange_aboutie(nvme::VOLUME_INTERNE) {
+    if !bloc::vidange_aboutie(interne::VOLUME) {
         crate::serial_println!("BOUCHAUD_INSTALL_VIDANGE_REFUSEE");
         return Err(Erreur::VidangeRefusee);
     }
@@ -947,10 +976,10 @@ pub fn execute_le_montage_differe() -> bool {
         return false;
     }
 
-    if !nvme::present() {
+    if !interne::present() {
         crate::serial_println!(
             "BOUCHAUD_NVME_PERSISTENCE_ABSENTE raison={}",
-            if nvme::hors_service() { "disque-hors-service" } else { "aucun-disque" }
+            if interne::hors_service() { "disque-hors-service" } else { "aucun-disque" }
         );
         return false;
     }
@@ -959,7 +988,7 @@ pub fn execute_le_montage_differe() -> bool {
     if !monte_le_systeme_installe() {
         crate::serial_println!(
             "BOUCHAUD_NVME_PERSISTENCE_ABSENTE raison=aucune-partition-bouchaud hors_service={}",
-            nvme::hors_service() as u8
+            interne::hors_service() as u8
         );
         return false;
     }

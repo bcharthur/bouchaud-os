@@ -273,7 +273,7 @@ pub fn run(boot: &'static BootInfo) -> ! {
     // L'echec n'est pas fatal : une machine sans NVMe -- QEMU, une cle seule --
     // doit continuer de demarrer en live. C'est l'installateur, et lui seul,
     // qui exige un disque.
-    let nvme_pret = crate::drivers::nvme::bring_up();
+    let interne_pret = crate::drivers::interne::bring_up();
     point_de_controle("nvme-bring-up");
 
     // LA PERSISTANCE N'EST PLUS UNE ETAPE D'AMORCAGE.
@@ -289,7 +289,7 @@ pub fn run(boot: &'static BootInfo) -> ! {
     // Ladybird voyage dans l'image UEFI et vit en RAM. La persistance n'ajoute
     // que la survie a une coupure. Elle est donc DEMANDEE ici et executee par
     // le bureau, une fois la premiere image rendue.
-    if nvme_pret {
+    if interne_pret {
         crate::platform::pc::installation::differe_le_montage();
     } else {
         crate::serial_println!(
@@ -463,7 +463,7 @@ pub fn run(boot: &'static BootInfo) -> ! {
         persist_restored,
         network_ready as u8,
         if crate::drivers::e1000::using_rtl8168() { "rtl8168" } else { "e1000" },
-        nvme_pret as u8,
+        interne_pret as u8,
     );
     // Le systeme demarre TOUJOURS en live. La persistance, si le disque en
     // porte une, s'ajoute apres le premier rendu du bureau et le dit

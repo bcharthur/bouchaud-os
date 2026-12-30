@@ -263,7 +263,7 @@ fn kernel_main(boot_info: &'static boot::BootInfo) -> ! {
     //
     // Le montage de la partition est DEMANDE, pas fait : il part dans son
     // propre fil une fois le bureau peint. Voir `installation::differe_le_montage`.
-    if drivers::nvme::bring_up() {
+    if drivers::interne::bring_up() {
         platform::pc::installation::differe_le_montage();
     }
     // BOUCHAUD_VIRTIO_PCI_V1 : premier composant de P10 -- transport virtio
