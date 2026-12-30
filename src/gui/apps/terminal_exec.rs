@@ -88,7 +88,7 @@ pub(crate) fn execute(args: &[String], cwd: usize, entree: Option<Vec<u8>>) -> R
     if crate::users::session().uid() != 0 {
         return Err(String::from("seul root lance un programme depuis cette fenêtre"));
     }
-    let mut c = Commande::lance(args, cwd, entree.is_some())?;
+    let mut c = Commande::lance_separe(args, cwd, entree.is_some(), crate::shell::erreurs_a_part())?;
     if let Some(e) = entree { c.dit(&e); }
     c.ecrivain = None; // fin de l'entree
     let transmet = crate::shell::transmet();
@@ -96,7 +96,9 @@ pub(crate) fn execute(args: &[String], cwd: usize, entree: Option<Vec<u8>>) -> R
     let code = loop {
         if ARRET.load(Ordering::Acquire) { break 130 }
         let (octets, code) = c.releve();
-        let recu = !octets.is_empty();
+        let erreurs = c.erreurs();
+        let recu = !octets.is_empty() || !erreurs.is_empty();
+        crate::shell::note_erreurs(&erreurs);
         if transmet {
             total += octets.len();
             if total > TRANSMIS_MAX { crate::shell::deborde(); break 1 }
@@ -124,6 +126,8 @@ pub(crate) fn execute(args: &[String], cwd: usize, entree: Option<Vec<u8>>) -> R
 pub(crate) struct Commande {
     pub(crate) pid: u32,
     lecteur: FileDesc,
+    /// Ses erreurs, quand elles ont leur propre tube.
+    erreurs: Option<FileDesc>,
     ecrivain: Option<FileDesc>,
 }
 
@@ -131,7 +135,12 @@ impl Commande {
     /// `parle` : le programme lit ses questions sur son entree. Sinon elle est
     /// vide ; aucun caractere du clavier global n'est herite.
     pub(crate) fn lance(args: &[String], cwd: usize, parle: bool) -> Result<Self, String> {
+        Self::lance_separe(args, cwd, parle, false)
+    }
+
+    fn lance_separe(args: &[String], cwd: usize, parle: bool, separe: bool) -> Result<Self, String> {
         let tube = fd::new_pipe();
+        let tube_erreurs = if separe { fd::new_pipe() } else { tube.clone() };
         let lecteur = FileDesc::new(FdKind::Pipe(tube.clone(), true));
         let entree = parle.then(fd::new_pipe);
         let ecrivain = entree.as_ref().map(|t| {
@@ -140,22 +149,37 @@ impl Commande {
             e
         });
         let mut prepare = |p: &task::Process| {
-            let mut sortie = FileDesc::new(FdKind::Pipe(tube.clone(), false));
-            sortie.flags = 1; // O_WRONLY
+            let ecrit = |t: &Arc<SpinLock<fd::PipeState>>| {
+                let mut d = FileDesc::new(FdKind::Pipe(t.clone(), false));
+                d.flags = 1; // O_WRONLY
+                d
+            };
+            // Melees, les deux sorties partagent un seul descripteur, donc un seul ordre.
+            let sortie = ecrit(&tube);
+            let erreurs = if separe { ecrit(&tube_erreurs) } else { sortie.clone() };
             let source = match &entree {
                 Some(t) => FileDesc::new(FdKind::Pipe(t.clone(), true)),
                 None => FileDesc::new(FdKind::Null),
             };
             let anciens = {
                 let mut table = p.files.lock();
-                [table.set(0, source), table.set(1, sortie.clone()), table.set(2, sortie)]
+                [table.set(0, source), table.set(1, sortie), table.set(2, erreurs)]
             };
             fd::ferme_hors_verrou(anciens.into_iter().flatten());
             Vec::new()
         };
         let chemin = args.first().ok_or_else(|| String::from("aucun programme"))?;
         let pid = exec::lance_detache(chemin, args, &exec::shell_environment(), cwd, &mut prepare)?;
-        Ok(Self { pid, lecteur, ecrivain })
+        let erreurs = separe.then(|| FileDesc::new(FdKind::Pipe(tube_erreurs, true)));
+        Ok(Self { pid, lecteur, erreurs, ecrivain })
+    }
+
+    /// Tout ce qu'il a dit de travers depuis la derniere fois.
+    fn erreurs(&self) -> Vec<u8> {
+        let Some(FdKind::Pipe(tube, _)) = self.erreurs.as_ref().map(|e| &e.kind) else { return Vec::new() };
+        let octets = core::mem::take(&mut tube.lock().buffer).into_iter().collect::<Vec<u8>>();
+        if !octets.is_empty() { fd::notifie_cle(fd::cle_de(tube)) }
+        octets
     }
 
     /// Ecrit sur l'entree du programme.

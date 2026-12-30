@@ -138,3 +138,74 @@ pub fn developpe(ligne: &str, statut: i32, valeur: impl Fn(&str) -> Option<Strin
     sortie.push_str(&ligne[copie..]);
     sortie
 }
+
+// BOUCHAUD_SORTIES_SEPAREES_V1 -- `2>` donnait « 2 » en argument, et les erreurs
+// d'un programme entraient dans le fichier qui attendait sa sortie.
+
+/// Ou va une sortie. Un chemin garde ses guillemets et ses variables.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Vers<'a> {
+    /// La suite de la ligne : l'etage d'apres, ou la personne.
+    Suite,
+    /// La personne, meme au milieu d'un tube.
+    Personne,
+    /// Un fichier ; `true` : a la suite.
+    Fichier(&'a str, bool),
+    /// Avec la sortie ordinaire (erreurs seulement).
+    Sortie,
+}
+
+#[derive(PartialEq, Eq, Debug)]
+pub struct Etage<'a> {
+    pub commande: String,
+    pub entree: Option<&'a str>,
+    pub sortie: Vers<'a>,
+    pub erreurs: Vers<'a>,
+}
+
+/// `< f`, `> f`, `>> f`, `2> f`, `2>> f`, `&> f`, `2>&1`, `>&2`, ou qu'ils
+/// soient dans la commande. Le fichier est UN mot ; la suite reste a la commande.
+pub fn etage(s: &str) -> Result<Etage<'_>, &'static str> {
+    let o = s.as_bytes();
+    let mut e = Etage { commande: String::with_capacity(s.len()), entree: None, sortie: Vers::Suite, erreurs: Vers::Personne };
+    let (mut copie, mut i) = (0, 0);
+    while let Some(w) = hors_guillemets(s, i, |b| matches!(b, b'<' | b'>')) {
+        // Le chiffre (ou `&`) colle devant, s'il est seul dans son mot.
+        let devant = w.checked_sub(1).filter(|&d| o[w] == b'>' && matches!(o[d], b'1' | b'2' | b'&') && (d == 0 || blanc(o[d - 1])));
+        let (debut, qui) = devant.map_or((w, b'1'), |d| (d, o[d]));
+        let ajoute = o[w] == b'>' && o.get(w + 1) == Some(&b'>');
+        let apres = w + 1 + ajoute as usize;
+        e.commande.push_str(&s[copie..debut]);
+        e.commande.push(' ');
+        if o[w] == b'>' && o.get(apres) == Some(&b'&') {
+            match (qui, o.get(apres + 1)) {
+                (b'2', Some(b'1')) => e.erreurs = Vers::Sortie,
+                (b'1', Some(b'2')) => {
+                    e.sortie = e.erreurs;
+                    if e.sortie != Vers::Personne { e.erreurs = Vers::Sortie; }
+                }
+                _ => return Err("cette redirection n'existe pas ici"),
+            }
+            i = apres + 2;
+        } else {
+            let d = passe_les_blancs(s, apres);
+            if d >= s.len() || operateur(o[d]) { return Err("il manque le nom du fichier"); }
+            let fin = hors_guillemets(s, d, operateur).unwrap_or(s.len()).min(mot(s, d).1);
+            let f = &s[d..fin];
+            match (o[w], qui) {
+                (b'<', _) => e.entree = Some(f),
+                (_, b'2') => e.erreurs = Vers::Fichier(f, ajoute),
+                (_, b'&') => (e.sortie, e.erreurs) = (Vers::Fichier(f, ajoute), Vers::Sortie),
+                _ => {
+                    // `2>&1 > f` : les erreurs restent ou allait la sortie d'avant.
+                    if e.erreurs == Vers::Sortie { e.erreurs = Vers::Personne; }
+                    e.sortie = Vers::Fichier(f, ajoute);
+                }
+            }
+            i = fin;
+        }
+        copie = i;
+    }
+    e.commande.push_str(&s[copie..]);
+    Ok(e)
+}

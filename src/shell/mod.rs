@@ -67,6 +67,26 @@ fn sortie_entiere() -> Option<Vec<u8>> {
     None
 }
 
+/// Les erreurs d'un programme quand elles ne suivent pas sa sortie ; `None` :
+/// elles la suivent, dans l'ordre ou elles viennent.
+static ERREURS: SpinLock<Option<Vec<u8>>> = SpinLock::new(None);
+pub(crate) fn erreurs_a_part() -> bool { ERREURS.lock().is_some() }
+pub(crate) fn note_erreurs(octets: &[u8]) {
+    const MAX: usize = 1 << 20;
+    if let Some(e) = ERREURS.lock().as_mut() {
+        if e.len() > MAX { return; }
+        e.extend_from_slice(octets);
+        if e.len() > MAX { e.extend_from_slice("\n(erreurs coupées à 1 Mio)\n".as_bytes()); }
+    }
+}
+/// Vers qui regarde : le tube ou le fichier de la ligne n'en voit rien.
+fn a_la_personne(octets: &[u8]) {
+    if octets.is_empty() { return; }
+    if erreurs_a_part() { note_erreurs(octets) }
+    else if transmet() { vga::capture_octets(octets); }
+    else { print!("{}", String::from_utf8_lossy(octets)); }
+}
+
 // --- Variables d'environnement --------------------------------------------
 
 static ENV: SpinLock<Vec<(String, String)>> = SpinLock::new(Vec::new());
@@ -646,64 +666,70 @@ fn run_chained(seg: &str, sep: Sep, cwd: &mut usize) {
         Sep::Or => last_status() != 0,
     };
     if !run { return; }
-    let code = run_segment(seg, cwd);
+    let code = run_pipeline(seg, cwd);
     set_status(code);
 }
 
-/// Execute un segment : gere la redirection `>`/`>>`, puis dispatche. Les
-/// variables sont developpees APRES le decoupage : leur valeur est du texte,
-/// jamais un operateur.
-fn run_segment(seg: &str, cwd: &mut usize) -> i32 {
-    let (cmd, redir) = parse_redirect(seg);
-    let cmd = trim(cmd);
-    if cmd.is_empty() { return 0; }
-
-    match redir {
-        Some((path, append)) => {
-            commence_sortie();
-            let code = run_pipeline(cmd, cwd);
-            let Some(out) = sortie_entiere() else { return 1 };
-            let path = unquote(&expand_vars(trim(path)));
-            let rc = commands::redirect(&path, &out, append, *cwd);
-            if rc != 0 { rc } else { code }
-        }
-        None => run_pipeline(cmd, cwd),
+/// Execute une suite d'etages `cmd1 | cmd2 | ...`. Chacun a ses redirections, et
+/// sa sortie devient l'entree du suivant. Les variables sont developpees APRES
+/// le decoupage : leur valeur est du texte, jamais un operateur.
+fn run_pipeline(ligne: &str, cwd: &mut usize) -> i32 {
+    let mut etages: Vec<&str> = Vec::new();
+    let mut debut = 0usize;
+    // Les `||` ont deja ete traites en amont.
+    while let Some(p) = hors_guillemets(ligne, debut, |b| b == b'|') {
+        etages.push(&ligne[debut..p]);
+        debut = p + 1;
     }
-}
+    etages.push(&ligne[debut..]);
 
-/// Execute une commande en gerant les pipes `cmd1 | cmd2 | ...`.
-///
-/// La sortie de chaque etage devient l'entree standard (`stdin`) de la suivante.
-fn run_pipeline(cmd: &str, cwd: &mut usize) -> i32 {
-    // Decoupe sur les `|` simples (les `||` ont deja ete traites en amont).
-    let mut stages: Vec<String> = Vec::new();
-    let mut start = 0usize;
-    while let Some(p) = hors_guillemets(cmd, start, |b| b == b'|') {
-        stages.push(expand_vars(&cmd[start..p]));
-        start = p + 1;
-    }
-    stages.push(expand_vars(&cmd[start..]));
-
-    if stages.len() == 1 {
-        return dispatch(trim(&stages[0]), cwd);
-    }
-
-    let mut input: Option<Vec<u8>> = None;
+    let mut recu: Option<Vec<u8>> = None;
     let mut code = 0;
-    let n = stages.len();
-    for (idx, stage) in stages.iter().enumerate() {
-        let stage = trim(stage);
-        let last = idx == n - 1;
-        set_stdin(input.take());
-        if !last { commence_sortie(); }
-        code = dispatch(stage, cwd);
-        set_stdin(None);
-        if !last {
-            input = sortie_entiere();
-            if input.is_none() { return 1; }
+    let dernier = etages.len() - 1;
+    for (i, etage) in etages.iter().enumerate() {
+        let etage = match mots::etage(etage) {
+            Ok(e) => e,
+            Err(raison) => { println!("redirection: {}", raison); return 2; }
+        };
+        match run_etage(&etage, recu.take(), i < dernier, cwd) {
+            Ok((c, sortie)) => (code, recu) = (c, sortie),
+            Err(c) => return c,
         }
     }
     code
+}
+
+/// Le code de l'etage, et ce qu'il transmet a `suivant`. `Err` : la ligne s'arrete.
+fn run_etage(e: &mots::Etage, recu: Option<Vec<u8>>, suivant: bool, cwd: &mut usize) -> Result<(i32, Option<Vec<u8>>), i32> {
+    use mots::Vers;
+    let nom = |f: &str| unquote(&expand_vars(f));
+    let entree = match e.entree {
+        Some(f) => Some(commands::entree(&nom(f), *cwd).ok_or(1)?),
+        None => recu,
+    };
+    let commande = expand_vars(trim(&e.commande));
+    let capte = suivant || e.sortie != Vers::Suite;
+    let a_part = matches!(e.erreurs, Vers::Fichier(..)) || (capte && e.erreurs == Vers::Personne);
+    // Une ligne d'un script herite de ce que le script a regle, sauf si elle le change.
+    let avant = (a_part || capte || e.erreurs == Vers::Sortie)
+        .then(|| core::mem::replace(&mut *ERREURS.lock(), a_part.then(Vec::new)));
+    set_stdin(entree);
+    if capte { commence_sortie(); }
+    let code = dispatch(trim(&commande), cwd);
+    let sortie = if capte { sortie_entiere() } else { Some(Vec::new()) };
+    set_stdin(None);
+    let erreurs = avant.and_then(|a| core::mem::replace(&mut *ERREURS.lock(), a)).unwrap_or_default();
+
+    let mut rate = 0;
+    if let Vers::Fichier(f, ajoute) = e.erreurs { rate = commands::redirect(&nom(f), &erreurs, ajoute, *cwd); }
+    else { a_la_personne(&erreurs); }
+    let mut sortie = sortie.ok_or(1)?;
+    match e.sortie {
+        Vers::Fichier(f, ajoute) => rate = commands::redirect(&nom(f), &core::mem::take(&mut sortie), ajoute, *cwd).max(rate),
+        Vers::Personne => a_la_personne(&core::mem::take(&mut sortie)),
+        Vers::Suite | Vers::Sortie => {}
+    }
+    Ok((if rate != 0 { rate } else { code }, suivant.then_some(sortie)))
 }
 
 /// Developpe `$?`, `$NOM` et `${NOM}` dans une commande.
@@ -1820,15 +1846,6 @@ fn contains(hay: &str, needle: &str) -> bool {
         if &h[w..w + n.len()] == n { return true; }
     }
     false
-}
-
-/// Separe une commande de sa redirection `>`/`>>` eventuelle.
-fn parse_redirect(s: &str) -> (&str, Option<(&str, bool)>) {
-    match hors_guillemets(s, 0, |b| b == b'>') {
-        Some(w) if s.as_bytes().get(w + 1) == Some(&b'>') => (&s[..w], Some((&s[w + 2..], true))),
-        Some(w) => (&s[..w], Some((&s[w + 1..], false))),
-        None => (s, None),
-    }
 }
 
 type CommandeFichier = fn(usize, &[&str; 12], usize) -> i32;
