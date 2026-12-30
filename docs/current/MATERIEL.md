@@ -38,6 +38,10 @@ Le banc prouve le noyau et le bureau, pas les défauts propres aux micrologiciel
 | Son | HD Audio | PHYSICAL | Son numérique des portables récents (SOF) |
 | Énergie | Arrêt, redémarrage | PHYSICAL | Batterie, veille, capot |
 
+## Sur votre machine
+
+`diagnostic materiel`, dans le Terminal, nomme les composants sans pilote, avec leurs numéros et ce qu'on peut faire en attendant (câble au lieu du Wi‑Fi, réglage RAID du BIOS…). Ces lignes suffisent à remplir la fiche d'une machine. Le relevé dit si un pilote existe, pas si le composant fonctionne ; les pavés tactiles I2C, caméras et batteries n'y paraissent pas. Rien n'est envoyé (`BOUCHAUD_MATERIEL_V1`, `system/agent-core/src/materiel.rs`).
+
 ## Certifier une machine
 
 Une machine entre dans le tableau « qualifiée » quand, sur elle et au même SHA : cinquante démarrages d'affilée arrivent au bureau ; installation, mise à jour et retour arrière sont joués ; chaque composant de sa fiche est essayé à la main ; vingt-quatre heures passent sans panique. Une étape non jouée s'écrit `NOT_RUN`.
