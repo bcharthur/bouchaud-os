@@ -8,7 +8,7 @@ mod json;
 mod temps;
 
 use bo::saisie::Saisie;
-use bo::{touche, Boite, Channel, Corps, Error, Event, Folder, Network, Task, Toile, Window};
+use bo::{touche, Boite, Channel, Corps, Error, Event, Folder, Site, Task, Toile, Window};
 use std::time::{Duration, Instant};
 use temps::{Ciel, Lieu, Temps};
 
@@ -63,7 +63,7 @@ struct Meteo {
 }
 
 fn lit<T>(ou: &str, chemin: &str, comprend: impl Fn(&[u8]) -> Option<T>) -> bo::Result<(T, Vec<u8>)> {
-    let page = Network::vers(ou)?.page(chemin, PAGE_MAX)?;
+    let page = Site::vers(ou)?.max(PAGE_MAX).lis(chemin)?;
     if page.statut != 200 { return Err(Error::Introuvable); }
     comprend(&page.corps).map(|t| (t, page.corps)).ok_or(Error::Invalide)
 }

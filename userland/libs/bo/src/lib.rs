@@ -5,10 +5,12 @@
 //! * [`Toile`] : dessiner dans cette fenetre, avec la palette et la police
 //!   d'Atelier ;
 //! * [`Task`] : un travail long hors de la boucle de la fenetre ;
+//! * [`Group`] : plusieurs travaux, leurs messages dans la boucle de la fenetre ;
 //! * [`Folder`] et [`File`] : ses donnees privees, ou ce que la personne accorde ;
 //! * [`Document`] : UN fichier que la personne choisit elle-meme ;
 //! * [`Network`] : UNE destination annoncee, et les connexions qu'on en tire,
 //!   chiffrees avec un serveur verifie ([`Secure`]) ou nues ;
+//! * [`Site`] : lire et envoyer (HTTPS), sur une session qui se garde et se reprend ;
 //! * [`Channel`] : des messages entiers entre processus, poignees comprises ;
 //!   [`Channel::vers`] mene a l'application que la personne choisit ;
 //! * [`Capability`] : le droit derriere chacun, qu'on peut reduire et preter ;
@@ -50,9 +52,11 @@ mod capacite;
 mod dessin;
 mod fenetre;
 mod fichier;
+mod groupe;
 #[doc(hidden)]
 pub mod manifeste;
 mod reseau;
+mod site;
 mod police;
 mod tache;
 pub mod touche;
@@ -61,10 +65,12 @@ pub use abi::types::Rights;
 pub use canal::{Channel, Message};
 pub use capacite::{version, Capability, Error, Result};
 pub use dessin::{Boite, Toile};
-pub use fenetre::{Event, Window};
+pub use fenetre::{Event, Quoi, Window};
 pub use fichier::{Document, Entree, File, Folder};
+pub use groupe::{Courrier, Group, Poste};
 pub use police::{Corps, Polices};
 pub use reseau::{Network, Reponse, Secure, Stream};
+pub use site::Site;
 pub use tache::{Suivi, Task};
 
 /// Une ligne au journal, en UNE ecriture : `eprintln!` en fait une par morceau,

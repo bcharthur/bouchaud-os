@@ -9,7 +9,7 @@ use std::io::{self, Read, Write};
 use std::time::{Duration, SystemTime};
 
 /// Le droit de joindre `hote:port`.
-pub struct Network { capacite: Capability, hote: String }
+pub struct Network { capacite: Capability, pub(crate) hote: String }
 
 impl Network {
     /// La personne est interrogee la premiere fois.
@@ -40,31 +40,6 @@ impl Network {
             return Err(Error::PasSur);
         }
         Ok(Secure { session, reste: Vec::new() })
-    }
-
-    /// Lit une page (`GET`), chiffree. `max` : la taille au-dela de laquelle on
-    /// renonce. Une page arrivee a moitie est une erreur. Une redirection est
-    /// rendue telle quelle : elle mene peut-etre ou la personne n'a rien permis.
-    pub fn page(&self, chemin: &str, max: usize) -> Result<Reponse> {
-        if !chemin.starts_with('/') || chemin.chars().any(|c| c.is_ascii_control() || c == ' ') { return Err(Error::Invalide); }
-        let mut s = self.securise()?;
-        s.write_all(format!("GET {chemin} HTTP/1.1\r\nHost: {}\r\nUser-Agent: bo/1\r\nAccept: */*\r\nAccept-Encoding: identity\r\n\
-            Connection: close\r\n\r\n", self.hote).as_bytes()).map_err(|_| s.panne())?;
-        let rend = |r: Reponse| if r.corps.len() > max { Err(Error::TropGrand) } else { Ok(r) };
-        let mut brut = Vec::new();
-        loop {
-            // La fin dite ne suffit que si rien n'annonce la longueur.
-            let Some(bloc) = s.bloc()? else {
-                let r = http::analyse(&brut).ok_or(Error::Invalide)?;
-                let annoncee = r.entete("content-length").is_some() || r.entete("transfer-encoding").is_some();
-                return if annoncee { Err(Error::Ferme) } else { rend(r) };
-            };
-            brut.extend_from_slice(&bloc);
-            if brut.len() > max.saturating_add(64 << 10) { return Err(Error::TropGrand); }
-            if http::http_complet(&brut) {
-                return rend(http::analyse(&brut).ok_or(Error::Invalide)?);
-            }
-        }
     }
 
     pub fn capacite(&self) -> &Capability { &self.capacite }
@@ -102,8 +77,8 @@ pub struct Secure { session: handshake::Session<Conduit>, reste: Vec<u8> }
 impl Secure {
     /// Le temps laisse a chaque lecture et ecriture (30 s au depart).
     pub fn delai(&mut self, delai: Duration) { self.session.conn.flux.delai(delai); }
-    fn panne(&self) -> Error { self.session.conn.panne.unwrap_or(if self.session.conn.fin { Error::Ferme } else { Error::PasSur }) }
-    fn bloc(&mut self) -> Result<Option<Vec<u8>>> { self.session.recois().map_err(|_| self.panne()) }
+    pub(crate) fn panne(&self) -> Error { self.session.conn.panne.unwrap_or(if self.session.conn.fin { Error::Ferme } else { Error::PasSur }) }
+    pub(crate) fn bloc(&mut self) -> Result<Option<Vec<u8>>> { self.session.recois().map_err(|_| self.panne()) }
 }
 
 impl Read for Secure {

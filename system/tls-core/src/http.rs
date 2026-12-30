@@ -44,6 +44,8 @@ pub fn stamp_unix(s: u64) -> u64 {
 pub fn http_complet(r: &[u8]) -> bool {
     let Some(fin) = fin_entetes(r) else { return false };
     let tete = String::from_utf8_lossy(&r[..fin]).to_ascii_lowercase();
+    // Ces reponses-la n'ont jamais de corps.
+    if matches!(tete.split_whitespace().nth(1), Some("204" | "304")) { return true; }
     if let Some(n) = tete.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok()) {
         return r.len() >= fin + 4 + n;
     }
@@ -110,6 +112,7 @@ mod tests {
         let r = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabcde";
         assert!(http_complet(r));
         assert!(!http_complet(&r[..r.len() - 1]));
+        assert!(http_complet(b"HTTP/1.1 204 No Content\r\nServer: x\r\n\r\n"));
         let c = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n";
         assert!(http_complet(c));
         assert_eq!(analyse(c).unwrap().corps, b"abcde");

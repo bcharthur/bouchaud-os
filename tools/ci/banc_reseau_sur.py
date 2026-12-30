@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Le reseau chiffre des applications natives (BOUCHAUD_BO_SUR_V1).
 
-`userland/apps/essai-natif/src/sur.rs` lit des pages par `bo::Network::page` et
+`userland/apps/essai-natif/src/sur.rs` lit et envoie par `bo::Site`, et
 converse par `bo::Secure` avec les serveurs de ce banc : un bon, un certificat
 d'une autorite inconnue, un pour un autre nom, un perime, et un serveur qui ne
 chiffre pas. La personne n'est interrogee qu'une fois.
+
+Par couche : une session sert plusieurs demandes et se reprend ; une reponse
+compressee est rendue entiere, et bornee ; un envoi ne part jamais deux fois.
+Dix demandes sont menees de front (`bo::Group`) sans perdre un geste.
 
 Puis Meteo (`userland/apps/meteo`), une vraie application : une ville cherchee,
 choisie, son temps ; et hors ligne, le dernier releve, date.
@@ -18,6 +22,7 @@ Sortie : BANC_RESEAU_SUR_OK, ou BANC_RESEAU_SUR_ECHEC (code 1).
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import os
 import re
@@ -64,6 +69,7 @@ class Serveur(threading.Thread):
         super().__init__(daemon=True)
         self.s, self.recu, self.ctx = socket.create_server(("127.0.0.1", 0)), [], None
         self.port = self.s.getsockname()[1]
+        self.rang, self.de_front, self.pointe, self.verrou = 0, 0, 0, threading.Lock()
         if cert:
             self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             self.ctx.minimum_version = ssl.TLSVersion.TLSv1_3
@@ -87,19 +93,33 @@ class Serveur(threading.Thread):
             c.settimeout(60)
             if self.ctx:
                 c = self.ctx.wrap_socket(c, server_side=True)
-            demande = b""
-            while b"\r\n\r\n" not in demande:
-                morceau = c.recv(4096)
-                if not morceau:
+            with self.verrou:
+                self.rang += 1
+                rang = self.rang
+            while True:
+                demande = b""
+                while b"\r\n\r\n" not in demande:
+                    morceau = c.recv(4096)
+                    if not morceau:
+                        return
+                    demande += morceau
+                self.recu.append(demande)
+                tete, _, corps = demande.partition(b"\r\n\r\n")
+                chemin = tete.split()[1].decode()
+                if not chemin.startswith("/s/"):
+                    break
+                taille = re.search(rb"(?i)content-length: (\d+)", tete)
+                while taille and len(corps) < int(taille.group(1)):
+                    corps += c.recv(65536)
+                if not self.session(c, chemin[3:], corps, rang):
+                    c.unwrap()
+                    c.close()
                     return
-                demande += morceau
-            self.recu.append(demande)
-            tete, _, corps = demande.partition(b"\r\n\r\n")
             if tete.startswith(b"ECHO "):
                 while len(corps) < int(tete.split()[1]):
                     corps += c.recv(65536)
                 c.sendall(corps)
-            elif not self.repond(c, tete.split()[1].decode()):
+            elif not self.repond(c, chemin):
                 c.close()  # Sans close_notify : une coupure.
                 return
             if self.ctx:
@@ -107,6 +127,27 @@ class Serveur(threading.Thread):
             c.close()
         except OSError:
             pass
+
+    def session(self, c, quoi: str, corps: bytes, rang: int) -> bool:
+        """Faux : raccroche apres, sans l'avoir annonce."""
+        if quoi == "avale":
+            return False
+        entete = b""
+        if quoi == "lente":
+            with self.verrou:
+                self.de_front += 1
+                self.pointe = max(self.pointe, self.de_front)
+            time.sleep(1)
+            with self.verrou:
+                self.de_front -= 1
+        elif quoi in ("comprimee", "bombe", "abimee"):
+            corps, entete = gzip.compress(bytes(8 << 20) if quoi == "bombe" else GRANDE), b"Content-Encoding: gzip\r\n"
+            if quoi == "abimee":
+                corps = corps[:-8] + bytes(b ^ 1 for b in corps[-8:-4]) + corps[-4:]
+        elif quoi != "recois":
+            corps = b"%d" % rang
+        c.sendall(b"HTTP/1.1 200 OK\r\n" + entete + b"Content-Length: %d\r\n\r\n" % len(corps) + corps)
+        return quoi != "raccroche"
 
     def repond(self, c, chemin: str) -> bool:
         ok = b"HTTP/1.1 200 OK\r\n"
@@ -193,6 +234,10 @@ class Banc(banc_api_native.Banc):
         self.capture("01-question")
         self.largeur = int((self.sortie / "01-question.ppm").read_bytes()[:20].split()[1])
         self.repond(True)
+        self.exige(self.attend(r"SONDE_SUR groupe_pret=1", 240) is not None, "les couches repondent")
+        for _ in range(4):
+            time.sleep(0.2)
+            self.tape("n")
         self.exige(self.attend(r"SONDE_SUR fini=1", 240) is not None, "l'application va au bout")
         vu = dict(re.findall(r"SONDE_SUR (\w+)=(\S*)", self.texte()))
         grande, mot = f"200:{len(GRANDE)}:{somme(GRANDE)}", f"200:7:{somme(b'bonjour')}"
@@ -207,8 +252,19 @@ class Banc(banc_api_native.Banc):
                 ("chemin", "Invalide", "un chemin ne peut pas glisser un en-tete"),
                 ("inconnu", "PasSur", "autorite inconnue : refuse"), ("autre_nom", "PasSur", "certificat d'un autre nom : refuse"),
                 ("perime", "PasSur", "certificat perime : refuse"), ("clair", "PasSur", "un serveur qui ne chiffre pas : refuse"),
-                ("echo", "true", "100 Ko aller et retour"), ("refus", "true", "une destination non annoncee reste fermee")):
+                ("echo", "true", "100 Ko aller et retour"), ("refus", "true", "une destination non annoncee reste fermee"),
+                ("session", "true:true", "session : une connexion sert trois demandes, et se rouvre quand le serveur a raccroche"),
+                ("comprimee", grande, "presentation : une reponse compressee arrive entiere"),
+                ("bombe", "Some(TropGrand)", "8 Mio caches dans quelques Kio : refuses avant d'etre etales"),
+                ("abimee", "Some(Invalide)", "une reponse compressee abimee est refusee"),
+                ("envoi", "true", "application : 50 Ko envoyes, recus tels quels"),
+                ("avale", "Some(Ferme)", "un envoi reste sans reponse : une erreur"),
+                ("groupe", "10", "concurrence : dix demandes reviennent toutes dans la boucle de la fenetre")):
             self.exige(vu.get(nom) == attendu, f"{quoi} ({nom}={vu.get(nom)})")
+        bon = self.serveurs["bon"]
+        self.exige(sum(b"/s/avale" in d for d in bon.recu) == 1, "et il n'est pas parti deux fois")
+        self.exige(bon.pointe == 6, f"six de front, jamais plus (pointe={bon.pointe})")
+        self.exige(int(vu.get("gestes", 0)) >= 1, f"les gestes arrivent pendant ce temps (gestes={vu.get('gestes')})")
         self.exige(self.serveurs["bon"].recu and all(not self.serveurs[n].recu for n in ("inconnu", "autre", "perime")),
                    "aucun serveur refuse n'a recu la moindre demande")
         self.exige(len(re.findall(r"BOUCHAUD_PERMISSION_DEMANDE ", self.texte())) == 1, "une seule question")

@@ -24,6 +24,8 @@ Elle s'ouvre déjà : une fenêtre, un bouton, une donnée gardée, un test. Cop
 | Envoyer un texte à une autre | `Channel::partage_texte(texte)?` | un panneau : à quelle application ? |
 | En recevoir un | `recoit: ["texte"]` au manifeste, puis `Event::Recu { de, canal, .. }` et `canal.prends_texte()?` | l'application s'ouvre avec le contenu |
 | Un travail long | `Task::lance(\|suivi\| …)`, puis `fenetre.attend(&[tache.fd()], None)` | la fenêtre répond toujours |
+| Plusieurs travaux à la fois | `Group::neuf()`, `groupe.lance(\|poste\| …)`, puis `fenetre.attend_groupe(&mut groupe, None)` | une seule attente pour les gestes et les résultats ; lâcher le groupe arrête tout |
+| Lire ou envoyer sur un site | `Site::vers("exemple.org:443")?.lis("/chemin")`, `.envoie(…)` | chiffré, session gardée, décompressé, jamais envoyé deux fois |
 
 Le système signe la bulle, n'en montre pas plus de trois en trente secondes, et se tait quand la fenêtre est devant. Elle ne part pas d'une application fermée.
 
