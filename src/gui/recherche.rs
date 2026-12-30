@@ -116,6 +116,9 @@ pub fn ouvre() {
 }
 
 impl Etat {
+    /// Ce que montre le panneau : les resultats, ou la phrase qui dit qu'il n'y en a pas.
+    pub fn lignes(&self) -> usize { if self.requete.texte().trim().is_empty() { 0 } else { self.resultats.len().max(1) } }
+
     fn cherche(&mut self) {
         self.resultats = r::meilleurs(self.requete.texte(), self.tout.iter()
             .map(|e| if matches!(e.quoi, Quoi::Application(0)) { ALIAS_COMMANDE } else { e.nom.as_str() }))

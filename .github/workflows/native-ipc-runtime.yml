@@ -169,6 +169,12 @@ jobs:
           python3 tools/ci/banc_cle_retiree.py \
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/cle-retiree
+      # BOUCHAUD_LANCEUR_PROGRAMMES_V1 : le lanceur connait les programmes installes.
+      - name: Bureau noyau -- lanceur (TCG)
+        run: |
+          python3 tools/ci/banc_lanceur.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/lanceur
 
       # BOUCHAUD_BO_SUR_V1 : HTTPS des applications natives, bon serveur et mauvais.
       - name: Bureau noyau -- reseau chiffre des applications, carte Intel e1000e (TCG)
