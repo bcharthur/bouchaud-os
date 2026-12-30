@@ -31,7 +31,7 @@ Ce qui n'est pas au manifeste ne peut pas être demandé. Un refus est une erreu
 
 - **Enregistrer à chaque changement.** `remplace` rend la main quand c'est sur le disque : il n'y a rien à sauver à la fermeture.
 - **Dessiner avec `t.palette`.** Clair, sombre et la couleur du bureau suivent.
-- **Séparer ce qui se teste.** Lire et calculer dans des fonctions pures ; Carnet (`userland/apps/carnet`) montre une application complète en 250 lignes.
+- **Séparer ce qui se teste.** Lire et calculer dans des fonctions pures ; Minuteur (`userland/apps/minuteur`) montre une application complète, tests compris, en 250 lignes ; Carnet et Météo vont plus loin.
 
 ## Distribuer une mise à jour
 
