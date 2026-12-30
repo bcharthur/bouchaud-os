@@ -20,7 +20,10 @@ cd "$T/ailleurs"
 if "$KIT/bo" cle "$T/editeur.pem" >/dev/null 2>&1; then echec "une cle ecrasee"; fi
 [[ $(stat -c %a "$T/editeur.pem") = 600 ]] || echec "la cle est lisible par d'autres"
 [[ $(BO_EDITEUR_CLE="$T/editeur.pem" "$KIT/bo" construit "$T/app") == *"signee=1"* ]] || echec "l'application n'est pas signee"
-[[ $("$KIT/bo" dit "Mes Études.bo") == *"nom=Mes Études"* ]] || echec "elle ne dit pas son nom"
+sed -i 's/^bo::application! {.*/bo::application! { nom: "Mes Études", version: "1.0", documents: oui, reseau: ["exemple.org:443"] }/' "$T/app/src/main.rs"
+"$KIT/bo" construit "$T/app" >/dev/null
+DIT=$("$KIT/bo" dit "Mes Études.bo")
+[[ $DIT == $'api=1.11\nnom=Mes Études\nversion=1.0\nacces=documents\nreseau=exemple.org:443' ]] || echec "elle n'annonce pas tout : $DIT"
 if "$KIT/bo" dit "$KIT/GUIDE.md" >/dev/null 2>&1; then echec "n'importe quel fichier passe pour une application"; fi
 for a in carnet minuteur meteo; do "$KIT/bo" construit "$KIT/userland/apps/$a" "$T/$a.bo" >/dev/null; done
 if grep -hF "$RACINE/" "$T"/cible/*/release/deps/*.d "$T"/cible/tests/*/debug/deps/*.d; then echec "le kit lit encore le depot"; fi
