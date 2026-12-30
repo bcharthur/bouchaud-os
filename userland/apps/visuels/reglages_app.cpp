@@ -425,7 +425,7 @@ aj::Page page_panneau() {
     aj::Group g = bt ? groupe_appareils() : groupe_reseaux();
     if (en_cours == (bt ? 7 : 3)) g.title += L" · recherche…";
     p.groups.push_back(g);
-    if (bt) p.groups.push_back(groupe(L"", { ligne(L"Claviers et souris", L"", L"Les enceintes et les casques ne sont pas encore pris en charge") }));
+    if (bt) p.groups.push_back(groupe(L"", { ligne(L"Votre appareil n'est pas l\u00e0 ?", L"", L"Mettez-le en mode appairage, pr\u00e8s de l'ordinateur") }));
     return p;
 }
 

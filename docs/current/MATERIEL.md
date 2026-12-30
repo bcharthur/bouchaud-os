@@ -31,7 +31,8 @@ Le banc prouve le noyau et le bureau, pas les défauts propres aux micrologiciel
 |---|---|---|---|
 | Écran | GOP partout ; AMD Cezanne accéléré | PHYSICAL | Intel et NVIDIA : image fixe du micrologiciel, sans changement de mode |
 | Clavier, souris | USB (xHCI), PS/2, Bluetooth LE | PHYSICAL | Pavés tactiles I2C, courants sur les portables récents : prévoir une souris |
-| Disque | NVMe ; clés USB | PHYSICAL | SATA (AHCI) : le système démarre et s'essaie, il ne s'installe pas ; Intel RST/VMD |
+| Disque | NVMe ; clés USB | PHYSICAL | Intel RST/VMD |
+| Disque SATA (AHCI) | Démarrage, installation, données gardées après coupure | KVM | Essai sur une machine réelle |
 | Réseau câblé | Realtek RTL8168 | PHYSICAL | Intel I219 et I225 |
 | Wi‑Fi, Bluetooth | Intel AX200 | PHYSICAL | AX201, AX210, Realtek, MediaTek, Qualcomm |
 | Son | HD Audio | PHYSICAL | Son numérique des portables récents (SOF) |
