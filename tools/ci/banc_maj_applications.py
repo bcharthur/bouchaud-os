@@ -50,7 +50,8 @@ class Banc(banc_reseau_sur.Banc):
         editeur, autre = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
         self.versions = {}
         for version, plus, tombe, cle in (("1.0", "", 0, editeur), ("1.1", "", 0, editeur), ("1.2", "", 1, editeur),
-                                          ("1.3", "acces=cles\n", 0, editeur), ("1.4", "", 0, autre)):
+                                          ("1.3", "acces=cles\n", 0, editeur), ("1.4", "", 0, autre),
+                                          ("1.5", "acces=cles\n", 0, editeur)):
             note = f"api=1.15\nnom=Outil\nversion={version}\n{plus}maj=https://10.0.2.2:{self.serveur.port}/outil/Outil.bo\n"
             subprocess.run(["cargo", f"+{chaine}", "build", "--release", "-q", "--locked", "--target", CIBLE, "--features", "banc-maj", "--bin", "outil-maj",
                             "--manifest-path", str(RACINE / "userland/apps/essai-natif/Cargo.toml")], check=True, cwd="/",
@@ -153,7 +154,9 @@ class Banc(banc_reseau_sur.Banc):
         self.exige(self.attend(r"SONDE_NATIF outil=1\.3 passages=3 ecrit=true", 20, avant) is not None, "elle s'ouvre, avec ses donnees d'avant la chute")
         self.exige(self.texte()[avant:].count("demande un nouvel accès") == 1, "elle n'a ete prevenue qu'une fois")
 
-        # La personne n'en veut plus : l'editeur n'est meme plus interroge.
+        # La personne n'en veut plus : ni ce qui attend la fermeture, ni l'editeur interroge.
+        prises, tard = self.serveur.prises("/outil/Outil.bo"), self.offre("1.5")
+        self.exige(self.patiente(lambda: self.serveur.prises("/outil/Outil.bo") == prises + 1), "la 1.5 est telechargee, l'application ouverte")
         x, y, l, h = map(int, re.findall(r"BOUCHAUD_ATELIER_DEMARRER fenetres=\d+ x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)", self.texte())[-1])
         self.clique(x + l // 2, y + h // 2)
         time.sleep(1.2)
@@ -166,6 +169,10 @@ class Banc(banc_reseau_sur.Banc):
         self.exige(self.attend(r"BOUCHAUD_PERSONNALISATION maj=0 ok=1", 10, avant) is not None, "« Les installer toutes seules » se decoche")
         self.capture("5-decochee")
         self.ferme("Personnalisation")
+        time.sleep(1)
+        self.ferme("Outil")
+        time.sleep(12)
+        self.exige("BOUCHAUD_INSTALLATION nom" not in self.texte()[tard:], "decoche avant la fermeture : la 1.5 ne s'installe pas")
         vues = self.serveur.prises("/outil/Outil.bo.version")
         self.clique(400, 560)
         self.tape("ctrl-c")

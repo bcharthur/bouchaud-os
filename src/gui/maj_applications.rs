@@ -74,6 +74,8 @@ fn fil() -> ! {
     let mut vues: Vec<(String, String)> = Vec::new();
     loop {
         task::sleep_ticks(crate::kernel::timer::ms_to_ticks(PERIODE_MS));
+        // Decoche : ce qui etait deja telecharge ne s'installe pas non plus.
+        if !crate::gui::atelier::reglages::choix().maj_applications { continue; }
         for (n, fichier) in preparees() { traite(n, &fichier, &mut vues); }
     }
 }
