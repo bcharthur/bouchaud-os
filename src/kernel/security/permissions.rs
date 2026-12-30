@@ -326,18 +326,20 @@ impl Registre {
 
     pub fn journal(&self) -> impl DoubleEndedIterator<Item = &Ligne> { self.journal.iter() }
 
-    /// `/proc/bouchaud/permissions`. `present` : l'application est installee.
-    pub fn releve(&self, maintenant: u64, present: impl Fn(&str) -> bool) -> String {
+    /// `/proc/bouchaud/permissions`. `present` : l'application est installee ;
+    /// `donnees` : les octets qu'elle a ranges chez elle.
+    pub fn releve(&self, maintenant: u64, present: impl Fn(&str) -> bool, donnees: impl Fn(&str) -> u64) -> String {
         let mut t = String::new();
         for (i, a) in self.applications.iter().enumerate() {
             let decide = a.droits.iter().any(|d| d.decision != Decision::Demander);
-            if !decide && !present(&a.nom) { continue; }
+            let octets = donnees(&a.nom);
+            if !decide && octets == 0 && !present(&a.nom) { continue; }
             t.push_str(&format!("application={}\t{}\t{}", i + 1, present(&a.nom) as u8, a.nom));
             for d in &a.droits {
                 let e = match d.decision { Decision::Demander => "demander", Decision::Permise => "permise", Decision::Refusee => "refusee" };
                 t.push_str(&format!("\t{}\t{}", e, d.fois));
             }
-            t.push('\n');
+            t.push_str(&format!("\t{}\n", octets));
         }
         for l in self.journal.iter().rev() {
             t.push_str(&format!("journal={}\t{}\t{}\t{}\t{}\t{}\n", maintenant.saturating_sub(l.quand_ms) / 1000,

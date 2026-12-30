@@ -5,15 +5,18 @@
  * journal de ce qu'elles ont demande, utilise ou tente.
  *
  * Source : /proc/bouchaud/permissions (src/kernel/security/permissions.rs) :
- *   application=numero installee nom, puis pour chaque permission : etat fois
+ *   application=numero installee nom, puis pour chaque permission : etat fois,
+ *   puis les octets qu'elle a ranges dans son dossier prive
  *   journal=il_y_a_s permission evenement fois application objet
  *
  * Action : message ActionPermission (13) au bureau, qui n'obeit qu'a ce
  * programme et seulement s'il a le foyer : numero (u16), permission, accordee.
+ * La permission 0xFF, accordee = 0, supprime les donnees de l'application.
  *
  * Journal (lu par les bancs) :
  *   PERMISSIONS_RELEVE applications= journal=
  *   PERMISSIONS_BOUTON application= permission= etat= x= y=
+ *   PERMISSIONS_DONNEES application= octets= sure= x= y=
  *   PERMISSIONS_DEMANDE application= permission= accordee=
  */
 #include "client_gui.h"
@@ -25,7 +28,7 @@ static const char *const cles[N_PERM] = { "reseau", "fichiers", "cles", "graphiq
 static const char *const titres[N_PERM] = { "Internet", "Mes fichiers", "Clés USB", "Carte 3D" };
 
 enum etat { DEMANDER, PERMISE, REFUSEE };
-struct appli { unsigned numero; int installee; char nom[72]; enum etat etat[N_PERM]; unsigned long long fois[N_PERM]; };
+struct appli { unsigned numero; int installee; char nom[72]; enum etat etat[N_PERM]; unsigned long long fois[N_PERM], octets; };
 struct ligne { unsigned long long age; int perm; char quoi[16], nom[72], objet[200]; unsigned fois; };
 /* Une application native est un fichier `NOM.bo` : la personne connait NOM. */
 static void sans_suffixe(char *nom) { size_t n = strlen(nom); if (n > 3 && !strcmp(nom + n - 3, ".bo")) nom[n - 3] = 0; }
@@ -67,6 +70,7 @@ static void releve(void)
                 a->etat[p] = !strcmp(e, "permise") ? PERMISE : !strcmp(e, "refusee") ? REFUSEE : DEMANDER;
                 a->fois[p] = strtoull(champ(&l), 0, 10);
             }
+            a->octets = strtoull(champ(&l), 0, 10);
         } else if (!strncmp(l, "journal=", 8) && n_lignes < 200) {
             struct ligne *j = &lignes[n_lignes]; l += 8;
             j->age = strtoull(champ(&l), 0, 10);
@@ -89,6 +93,33 @@ static void demande(const struct appli *a, int perm, int accordee)
     uint8_t c[4] = { (uint8_t)a->numero, (uint8_t)(a->numero >> 8), (uint8_t)perm, (uint8_t)accordee };
     cg__envoie(ACTION_PERMISSION, c, sizeof c);
     fprintf(stderr, "PERMISSIONS_DEMANDE application=%u permission=%s accordee=%d\n", a->numero, cles[perm], accordee);
+}
+
+/* Supprimer se confirme sur place : le premier clic arme le bouton, un second,
+ * distinct, l'exécute. Armé, il se désarme seul. */
+#define ARME_MIN_MS 500
+#define ARME_MAX_MS 5000
+static unsigned arme;
+static long long arme_ms;
+static long long instant(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
+
+static int armee(const struct appli *a) { return arme && arme == a->numero && instant() - arme_ms < ARME_MAX_MS; }
+
+static void supprime(const struct appli *a)
+{
+    if (!armee(a)) { arme = a->numero; arme_ms = instant(); return; }
+    if (instant() - arme_ms < ARME_MIN_MS) return;
+    arme = 0;
+    uint8_t c[4] = { (uint8_t)a->numero, (uint8_t)(a->numero >> 8), 0xFF, 0 };
+    cg__envoie(ACTION_PERMISSION, c, sizeof c);
+    fprintf(stderr, "PERMISSIONS_DONNEES_DEMANDE application=%u\n", a->numero);
+}
+
+static void taille(char *s, size_t n, unsigned long long o)
+{
+    if (o < 1000) snprintf(s, n, "%llu o", o);
+    else if (o < 1000000) snprintf(s, n, "%llu Ko", (o + 500) / 1000);
+    else snprintf(s, n, "%llu,%llu Mo", o / 1000000, o / 100000 % 10);
 }
 
 /* --- dessin ------------------------------------------------------------------ */
@@ -132,6 +163,13 @@ static int dessine_applis(int y, int W)
         if (!a->installee) snprintf(s, sizeof s, "Désinstallée");
         else if (!permises) snprintf(s, sizeof s, "Aucun accès");
         else snprintf(s, sizeof s, "%d accès permis", permises);
+        if (a->octets) {
+            size_t k = strlen(s);
+            memcpy(s + k, " · ", 5);
+            taille(s + k + 4, sizeof s - k - 4, a->octets);
+            at_bouton(t, &cg_p12, x + 176, y + 27, 78, 21, armee(a) ? "Confirmer" : "Effacer", armee(a) ? AT_DESTRUCTIF : AT_NORMAL);
+            zone(x + 172, y + 22, 86, 30, -1, i, N_PERM);
+        }
         cg_texte(&cg_p12, x + 14, y + 30, s, permises ? AT_ENCRE : AT_DOUCE, 0, x + 254);
         for (int p = 0; p < N_PERM; p++) {
             int cx = x + 260 + col * p + col / 2;
@@ -207,6 +245,11 @@ static void dessine(uint32_t l, uint32_t h)
     tout[0] = 0;
     for (int i = 0; i < n_zones && k < sizeof tout - 160; i++) if (zones[i].appli >= 0) {
         const struct appli *a = &applis[zones[i].appli];
+        if (zones[i].perm == N_PERM) {
+            k += (size_t)snprintf(tout + k, sizeof tout - k, "PERMISSIONS_DONNEES application=%u octets=%llu sure=%d x=%d y=%d nom=%s\n",
+                                  a->numero, a->octets, armee(a), zones[i].x + zones[i].l / 2, zones[i].y + zones[i].h / 2, a->nom);
+            continue;
+        }
         k += (size_t)snprintf(tout + k, sizeof tout - k, "PERMISSIONS_BOUTON application=%u permission=%s etat=%d x=%d y=%d nom=%s\n",
                               a->numero, cles[zones[i].perm], a->etat[zones[i].perm],
                               zones[i].x + zones[i].l / 2, zones[i].y + zones[i].h / 2, a->nom);
@@ -222,7 +265,9 @@ static void clic(int x, int y)
         const struct zone *z = &zones[i];
         if (x < z->x || x >= z->x + z->l || y < z->y || y >= z->y + z->h) continue;
         if (z->page >= 0) { page = z->page; defile = 0; }
-        else if (y >= 88) demande(&applis[z->appli], z->perm, applis[z->appli].etat[z->perm] != PERMISE);
+        else if (y < 88) return;
+        else if (z->perm == N_PERM) supprime(&applis[z->appli]);
+        else demande(&applis[z->appli], z->perm, applis[z->appli].etat[z->perm] != PERMISE);
         return;
     }
 }

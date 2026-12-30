@@ -152,6 +152,7 @@ canal.envoie_avec(b"tiens", &[(prive.capacite(), Rights::READ)])?;   // prêté,
 - **Le manifeste ne donne rien, il ferme.** Dès le lancement et pour toujours, le processus perd POSIX : ni chemin (sauf polices et apparence), ni prise, ni `fork`, ni `execve`, ni signal vers un autre. Reste une **liste** : mémoire, fils, horloge, descripteurs confiés par le bureau. Un appel Linux ajouté demain est donc refusé d'office.
 - **Un accès non annoncé est refusé sans déranger la personne** ; un accès annoncé pose la question une fois.
 - **Choisir, c'est permettre.** `Document::ouvre`, `modifie` et `enregistre` font peindre par le noyau un panneau que l'application ne voit pas. Elle reçoit le fichier choisi et lui seul : ni ses voisins, ni leurs noms, ni le droit de le supprimer. Rien à annoncer, aucune question. Refusé si sa fenêtre n'est pas au premier plan ; un remplacement est dit avant. Carnet n'a ainsi aucun accès aux documents (`src/gui/choix.rs`, `src/gui/atelier/choix.rs`).
+- **Ses données sont à la personne.** Permissions dit ce que chaque application a rangé dans son dossier privé, même désinstallée, et le supprime après confirmation ; ouverte, l'application est d'abord à fermer. C'est une suppression, pas un effacement des cellules du disque.
 - **Chaque usage relit l'accord** : le retirer ferme les fichiers, dossiers et connexions déjà ouverts, même prêtés à un autre processus.
 - **Versions** : `api=1.N` se lance sur tout noyau 1.M avec M ≥ N ; sinon le lancement est refusé, et dit pourquoi.
 
@@ -169,7 +170,7 @@ Chaque ligne est un contrôle du banc ci-dessous, sauf mention contraire. Le mê
 
 Pas démontré : l'écriture par quelqu'un d'autre que ce projet ; deux versions **majeures** ; une distribution signée par un tiers.
 
-Preuve : `tools/ci/banc_api_native.py` (128 contrôles, KVM ; le même source sans manifeste sert de témoin, puis Carnet, `userland/apps/carnet`, s'utilise à la souris et au clavier) et `COUPURE_PROGRAMME=… tools/ci/run_coupure_persistance.sh` (coupures pendant `remplace`). **PHYSICAL : NOT_RUN.**
+Preuve : `tools/ci/banc_api_native.py` (136 contrôles, KVM ; le même source sans manifeste sert de témoin, puis Carnet, `userland/apps/carnet`, s'utilise à la souris et au clavier) et `COUPURE_PROGRAMME=… tools/ci/run_coupure_persistance.sh` (coupures pendant `remplace`). **PHYSICAL : NOT_RUN.**
 
 Limites : le dossier privé tient au NOM du fichier, sans signature (remplacer `Carnet.bo` par un autre `Carnet.bo` lui donne ses données) ; une poignée en transit dans un message non lu n'est pas coupée tout de suite, mais ne donnera rien ; un document choisi est à rechoisir au lancement suivant ; pas d'attente d'un Flux dans un waitset (lire avec un délai, dans une `Task`) ; ni serveur, ni UDP, ni TLS dans la bibliothèque.
 

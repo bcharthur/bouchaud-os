@@ -141,6 +141,19 @@ fn dossier_prive(nom: &str) -> Result<String> {
     Ok(chemin)
 }
 
+/// Ce que les applications natives ont range chez elles : (nom, dossier), sur
+/// chaque volume. Un lien pose la ne mene nulle part.
+pub fn dossiers_prives(fs: &FileSystem) -> Vec<(String, usize)> {
+    let mut v: Vec<(String, usize)> = Vec::new();
+    for base in ["/home/atelier", "/persist"] {
+        let Some(tous) = sans_lien(fs, base, &format!("{base}/{}", chemins::DONNEES_PRIVEES)) else { continue };
+        for n in fs.enfants(tous) {
+            if fs.nodes[n].kind == NodeKind::Dir && !v.iter().any(|d| d.1 == n) { v.push((String::from(fs.nodes[n].name_str()), n)); }
+        }
+    }
+    v
+}
+
 /// `obtient(genre, objet, longueur)` : le seul moyen d'avoir une racine.
 pub fn obtient(args: [u64; 6]) -> Result<u64> {
     let manifeste = policy::manifeste_courant().ok_or_else(|| refus("natif-sans-manifeste", args[0]))?;

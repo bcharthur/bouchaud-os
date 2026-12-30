@@ -232,10 +232,80 @@ pub fn decide(application: u16, permission: Permission, permise: bool) {
 pub fn action(charge_utile: &[u8]) -> bool {
     let [a, b, p, permise @ (0 | 1)] = charge_utile else { return false };
     let application = u16::from_le_bytes([*a, *b]);
+    if (*p, *permise) == (SES_DONNEES, 0) { return efface_donnees(application); }
     let Some(permission) = Permission::depuis(*p) else { return false };
     if !REGISTRE.lock().applications().any(|(n, _)| n == application) { return false; }
     decide(application, permission, *permise == 1);
     true
+}
+
+// --- Les donnees d'une application -------------------------------------------------
+
+/// Dans `action`, a la place d'une permission : ce que l'application a range chez elle.
+const SES_DONNEES: u8 = 0xFF;
+/// Ce qui vient d'etre retire et reste a ecrire sur le disque.
+static EFFACEES: SpinLock<Vec<String>> = SpinLock::new(Vec::new());
+
+/// (nom, octets) de chaque application native qui a des donnees.
+fn donnees() -> Vec<(String, u64)> {
+    let rangees: Vec<(String, Vec<usize>)> = {
+        let fs = crate::fs::ramfs::fs();
+        crate::kernel::native::stockage::dossiers_prives(&fs).into_iter()
+            .filter(|d| d.0.ends_with(crate::gui::bibliotheque::NATIVE))
+            .map(|(nom, n)| (nom, fs.arbre(n).unwrap_or_default().into_iter()
+                .filter(|&n| fs.nodes[n].kind == crate::fs::ramfs::NodeKind::File).collect()))
+            .collect()
+    };
+    let mut v: Vec<(String, u64)> = Vec::new();
+    for (nom, fichiers) in rangees {
+        // `logical_len` prend l'arborescence : jamais sous sa garde.
+        let octets = fichiers.into_iter().map(|n| crate::fs::backing::logical_len(n) as u64).sum();
+        match v.iter_mut().find(|d| d.0 == nom) { Some(d) => d.1 += octets, None => v.push((nom, octets)) }
+    }
+    v
+}
+
+/// La personne supprime les donnees d'une application, et d'elle seule. Sur le
+/// fil du bureau, le seul qui lance des applications : aucune ne demarre pendant.
+fn efface_donnees(application: u16) -> bool {
+    use crate::gui::notifications::{pose, Cible, Icone};
+    let Some(nom) = nom_installee(application) else { return false };
+    let montre = nom_montre(application);
+    // Ouverte, elle les reecrirait aussitot. Un processus fini reste connu un temps.
+    let ouverte = |pid: u32| task::process_by_pid(pid).is_some() && task::code_de_sortie(pid).is_none();
+    if super::policy::processus_de(application).into_iter().any(ouverte) {
+        pose(Icone::Alerte, &alloc::format!("Fermez d'abord {montre}"), "Puis effacez ses donn\u{e9}es.", Cible::Aucune);
+        return true;
+    }
+    {
+        let mut fs = crate::fs::ramfs::fs();
+        for (_, n) in crate::kernel::native::stockage::dossiers_prives(&fs).into_iter().filter(|d| d.0 == nom) {
+            let parent = fs.nodes[n].parent;
+            if fs.retire_arbre(n).is_err() { return false; }
+            fs.touche(parent);
+        }
+    }
+    crate::kernel::partage::balaie();
+    EFFACEES.lock().push(montre);
+    if !task::spawn_noyau(fil_efface, "donnees-application") { ecrit_effacement(); }
+    true
+}
+
+fn ecrit_effacement() {
+    use crate::gui::notifications::{pose, Cible, Icone};
+    loop {
+        let Some(nom) = EFFACEES.lock().pop() else { return };
+        let atelier = !crate::fs::durabilite::perte(&crate::fs::atelier::synchronise());
+        let fait = crate::fs::persistance::synchronise().is_ok() && atelier;
+        crate::serial_println!("BOUCHAUD_DONNEES_EFFACEES application=\"{}\" durable={}", nom, fait as u8);
+        if fait { pose(Icone::Stockage, &alloc::format!("{nom} : donn\u{e9}es supprim\u{e9}es"), "Il s'ouvrira comme la premi\u{e8}re fois.", Cible::Aucune); }
+        else { pose(Icone::Alerte, &alloc::format!("{nom} : suppression non enregistr\u{e9}e"), "Le disque n'a pas r\u{e9}pondu ; elles peuvent revenir au red\u{e9}marrage.", Cible::Aucune); }
+    }
+}
+
+fn fil_efface() -> ! {
+    ecrit_effacement();
+    task::exit_current(0)
 }
 
 fn installees() -> Vec<String> {
@@ -264,10 +334,11 @@ fn installees() -> Vec<String> {
 /// `/proc/bouchaud/permissions`, reserve a `DEBUG` comme les autres releves.
 pub fn releve() -> Vec<u8> {
     charge();
-    let installees = installees();
+    let (installees, donnees) = (installees(), donnees());
     let mut r = REGISTRE.lock();
-    for nom in &installees { r.numero(nom); }
-    r.releve(monotonic_ms(), |nom| installees.iter().any(|n| n == nom)).into_bytes()
+    for nom in installees.iter().chain(donnees.iter().map(|d| &d.0)) { r.numero(nom); }
+    r.releve(monotonic_ms(), |nom| installees.iter().any(|n| n == nom),
+        |nom| donnees.iter().find(|d| d.0 == nom).map_or(0, |d| d.1)).into_bytes()
 }
 
 /// Le journal, le plus recent d'abord.

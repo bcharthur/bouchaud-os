@@ -274,6 +274,7 @@ class Banc(banc_permissions.Banc):
         time.sleep(1.5)
         avant = self.lance("Carnet")
         self.exige(self.attend(r"CARNET pret lignes=4", 20, avant) is not None, "rouverte, elle retrouve ses lignes")
+        self.donnees()
         self.recherche()
         avant = self.lance("Fragile")
         self.panneau(avant, "Lire")
@@ -296,6 +297,37 @@ class Banc(banc_permissions.Banc):
         time.sleep(0.8)
         self.capture("07-trop-recente")
 
+    def donnees(self):
+        """Permissions supprime les donnees de Carnet, et d'elle seule : fermee, et apres confirmation."""
+        def bouton(depuis: int, sure: int):
+            m = self.attend(rf"PERMISSIONS_DONNEES application=\d+ octets=(\d+) sure={sure} x=(\d+) y=(\d+) nom=Carnet\b", 10, depuis)
+            return m and tuple(map(int, m.groups()))
+
+        def supprime() -> int:
+            depuis = self.taille()
+            self.clique(self.ox + bx, self.oy + by)
+            self.exige(bouton(depuis, 1) is not None and "PERMISSIONS_DONNEES_DEMANDE" not in self.texte()[depuis:],
+                       "un premier clic ne fait que demander confirmation")
+            time.sleep(0.7)
+            self.capture("11-confirmer")
+            self.clique(self.ox + bx, self.oy + by)
+            return depuis
+
+        g = re.findall(r"FENETRE_GEOMETRIE x=-?\d+ y=-?\d+ w=\d+ h=\d+ fermer_x=(\d+) fermer_y=(\d+) titre=Carnet", self.texte())[-1]
+        self.clique(self.ox + 30, self.oy + 560)  # Permissions passe devant
+        octets, bx, by = bouton(0, 0) or (0, 0, 0)
+        self.exige(octets > 0, f"Permissions dit ce que Carnet a range chez elle ({octets} octets)")
+        depuis = supprime()
+        self.exige(self.attend(r"BOUCHAUD_NOTIFICATION titre=.Fermez d'abord Carnet", 10, depuis) is not None, "ouverte, elle garde ses donnees")
+        self.mon.cmd("sendkey alt-tab")
+        time.sleep(1)
+        self.clique(*map(int, g))
+        time.sleep(1.5)
+        self.exige(self.attend(r"BOUCHAUD_DONNEES_EFFACEES application=.Carnet. durable=1", 15, supprime()) is not None,
+                   "fermee, ses donnees sont supprimees, et le disque l'a note")
+        avant = self.lance("Carnet")
+        self.exige(self.attend(r"CARNET pret lignes=0", 20, avant) is not None, "elle repart comme la premiere fois")
+
     def recherche(self):
         """Taper dans le lanceur ouvert cherche aussi parmi les applications installees."""
         x, y, l, h = map(int, re.findall(r"BOUCHAUD_ATELIER_DEMARRER fenetres=\d+ x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)", self.texte())[-1])
@@ -306,7 +338,7 @@ class Banc(banc_permissions.Banc):
         self.capture("08-recherche")  # clavier francais : « q » donne a
         avant = self.taille()
         self.tape("ret")
-        self.exige(self.attend(r"CARNET pret lignes=4", 20, avant) is not None, "taper son nom et Entree l'ouvre")
+        self.exige(self.attend(r"CARNET pret lignes=0", 20, avant) is not None, "taper son nom et Entree l'ouvre")
 
     def bilan(self) -> int:
         print(f"BANC_API_NATIVE controles_ok={self.oks} echecs={len(self.echecs)}")

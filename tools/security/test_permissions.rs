@@ -160,14 +160,19 @@ fn le_journal_reste_lisible() {
     for t in 0..5000 { r.demande(n, Reseau, "1.2.3.4:80", true, t); }
     r.decide(n, Fichiers, true, 6000);
     for t in 0..5000 { r.demande(n, Fichiers, "/home/atelier/x\ty", true, 6000 + t); }
-    let t = r.releve(12_000, |_| true);
+    let t = r.releve(12_000, |_| true, |_| 7);
     assert_eq!(t.lines().filter(|l| l.starts_with("journal=")).count(), 4, "{t}");
     assert!(t.contains("journal=7\treseau\tbloque\t5000\ta\t1.2.3.4:80"), "{t}");
     assert!(t.contains("journal=6\tfichiers\tutilise\t1\ta\t/home/atelier/x?y"), "{t}");
-    assert!(t.starts_with("application=1\t1\ta\trefusee\t0\tpermise\t5000\tdemander\t0\tdemander\t0\n"), "{t}");
+    assert!(t.starts_with("application=1\t1\ta\trefusee\t0\tpermise\t5000\tdemander\t0\tdemander\t0\t7\n"), "{t}");
     // Borne, et chaque application absente sans reponse disparait de la liste.
     for i in 0..1000 { r.demande(n, Reseau, &format!("{i}"), true, 9); }
-    assert!(r.releve(9, |_| false).lines().count() <= 201);
+    assert!(r.releve(9, |_| false, |_| 0).lines().count() <= 201);
+    // Desinstallee et jamais decidee, elle reste montree tant qu'elle a des donnees.
+    let mut r = Registre::neuf();
+    r.numero("Vieille.bo");
+    assert_eq!(r.releve(0, |_| false, |_| 0), "");
+    assert_eq!(r.releve(0, |_| false, |_| 12).lines().next().unwrap().split('\t').last(), Some("12"));
 }
 
 #[test]
