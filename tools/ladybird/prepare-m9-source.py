@@ -110,7 +110,10 @@ if "M9_BODY_DRAIN_BEGIN" not in data:
     if (bouchaud_trace && m_internal_stream_data && !m_internal_stream_data->read_stream)
         outln("[ladybird-bouchaud] M9_BODY_DRAIN_SKIP reason=no-read-stream total={}", total_size);
 
-    if (m_internal_stream_data && m_internal_stream_data->read_stream && m_internal_stream_data->read_notifier && m_internal_stream_data->read_notifier->on_activation) {
+    // BOUCHAUD_DRAIN_RESPECTE_LA_PAUSE_V1 : en pause, le corps attend qu'on sache
+    // qui le lira (la page, ou un telechargement dans un autre processus). Le
+    // lire ici le consommait : le fichier arrivait tronque a 1445 octets.
+    if (!m_body_delivery_paused && m_internal_stream_data && m_internal_stream_data->read_stream && m_internal_stream_data->read_notifier && m_internal_stream_data->read_notifier->on_activation) {
         // BOUCHAUD_DRAIN_MESURE_V1 : ce que la lecture FORCEE recupere. Zero
         // partout = le notificateur avait deja tout livre ; le contournement
         // ne sert plus et peut partir (audit des prepare-*.py).
