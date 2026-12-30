@@ -130,6 +130,9 @@ class Banc(banc_permissions.Banc):
         avant = self.double(SUIVANTE)
         self.exige(self.attend(r"SONDE_NATIF outil=1\.1 passages=3", 15, avant) is not None
                    and "INSTALLATION_PROPOSEE" not in self.texte()[avant:], "deja installee, elle s'ouvre sans rien demander")
+        avant = self.double(SUIVANTE)
+        self.exige(self.attend(r"BOUCHAUD_NATIF_DEJA_OUVERTE chemin=\S*/Outil\.bo", 10, avant) is not None
+                   and "BOUCHAUD_APP_LAUNCH" not in self.texte()[avant:], "deja ouverte, elle revient devant au lieu de se dedoubler")
         self.ferme()
         self.desinstalle()
 

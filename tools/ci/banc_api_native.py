@@ -377,7 +377,17 @@ class Banc(banc_permissions.Banc):
         self.ferme("Ancien")
 
     def recherche(self):
-        """Taper dans le lanceur ouvert cherche aussi parmi les applications installees."""
+        """Le lanceur trouve aussi les applications installees : ouverte, elle revient ; fermee, elle demarre."""
+        avant = self.cherche_carnet()
+        self.exige(self.attend(r"BOUCHAUD_NATIF_DEJA_OUVERTE chemin=\S*/Carnet\.bo", 20, avant) is not None
+                   and "CARNET pret" not in self.texte()[avant:], "taper son nom et Entree ramene Carnet, deja ouverte, sans la dedoubler")
+        time.sleep(1)
+        self.ferme("Carnet")
+        time.sleep(1)
+        avant = self.cherche_carnet()
+        self.exige(self.attend(r"CARNET pret lignes=0", 20, avant) is not None, "taper son nom et Entree l'ouvre")
+
+    def cherche_carnet(self) -> int:
         x, y, l, h = map(int, re.findall(r"BOUCHAUD_ATELIER_DEMARRER fenetres=\d+ x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)", self.texte())[-1])
         self.clique(x + l // 2, y + h // 2)
         time.sleep(1.2)
@@ -386,7 +396,7 @@ class Banc(banc_permissions.Banc):
         self.capture("08-recherche")  # clavier francais : « q » donne a
         avant = self.taille()
         self.tape("ret")
-        self.exige(self.attend(r"CARNET pret lignes=0", 20, avant) is not None, "taper son nom et Entree l'ouvre")
+        return avant
 
     def bilan(self) -> int:
         print(f"BANC_API_NATIVE controles_ok={self.oks} echecs={len(self.echecs)}")

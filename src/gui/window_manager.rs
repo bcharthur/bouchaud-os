@@ -3747,18 +3747,22 @@ fn lance_navigateur(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats) {
 /// l'echec est journalise, le bureau continue.
 pub(crate) const CHEMIN_CALCULATRICE: &str = "/bin/calculatrice-gui";
 
-fn lance_calculatrice(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats) {
-    if let Some(index) = wins.iter().position(|w| {
-        matches!(w.app, App::Application { .. }) && w.window.title == "Calculatrice"
-    }) {
-        let w = wins.remove(index);
-        ouvre_fenetre(wins, w, degats);
-        if let Some(w) = wins.last_mut() {
-            let id = w.id;
-            route_window_command(w, crate::gui::windowing::WindowCommand::Restore(id));
-        }
-        return;
+/// L'application lancee depuis `image` est deja ouverte : sa fenetre revient
+/// devant. Faux s'il faut la lancer.
+fn ramene_ouverte(wins: &mut Vec<Win>, degats: &mut Degats, image: &str) -> bool {
+    let Some(index) = wins.iter().position(|w| matches!(&w.app, App::Application { client } if client.image == image && !client.sorti()))
+        else { return false };
+    let w = wins.remove(index);
+    ouvre_fenetre(wins, w, degats);
+    if let Some(w) = wins.last_mut() {
+        let id = w.id;
+        route_window_command(w, crate::gui::windowing::WindowCommand::Restore(id));
     }
+    true
+}
+
+fn lance_calculatrice(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats) {
+    if ramene_ouverte(wins, degats, CHEMIN_CALCULATRICE) { return; }
     lance_application_zone(wins, cwd, degats, CHEMIN_CALCULATRICE, "Calculatrice", (320, 420));
 }
 
@@ -3793,6 +3797,11 @@ fn lance_installee(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, exec: 
 /// BOUCHAUD_API_NATIVE_V1 : ouvre une application native. Ce qui n'en est pas une
 /// ne se lance pas d'ici, quel que soit son nom : seul le manifeste confine.
 fn ouvre_native(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, chemin: &str) -> bool {
+    // Elle a un seul dossier a elle : deux exemplaires s'y effaceraient l'un l'autre.
+    if ramene_ouverte(wins, degats, chemin) {
+        crate::serial_println!("BOUCHAUD_NATIF_DEJA_OUVERTE chemin={}", chemin);
+        return true;
+    }
     let nom = crate::gui::bibliotheque::nom_natif(chemin);
     let noeud = crate::fs::ramfs::fs().resolve(chemin, 0);
     let lue = noeud.map(|n| crate::kernel::exec::manifeste(n).and_then(|m| {
