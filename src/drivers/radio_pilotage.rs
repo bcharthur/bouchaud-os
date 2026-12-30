@@ -283,12 +283,6 @@ fn execute(n: u8) -> (bool, String) {
             (true, String::from("Wi-Fi \u{e9}teint"))
         }
         17 => {
-            // L'appareil connecte raccroche avant que la radio se taise.
-            APPAREIL_VOULU.store(false, Ordering::Release);
-            for _ in 0..100 {
-                if APPAREIL.lock().is_none() { break; }
-                crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(20));
-            }
             // Le fil de l'appareil rend la radio avant qu'on la coupe.
             APPAREIL_VOULU.store(false, Ordering::Release);
             for _ in 0..300 {
