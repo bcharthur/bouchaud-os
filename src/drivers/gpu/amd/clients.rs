@@ -88,6 +88,8 @@ fn relance(generation: u32) {
     let ancien = if GENERATION.load(Acquire) == generation { MOTEUR.lock().as_ref().map(|m| (m.g, m.vu)) } else { None };
     if let Some((g, vu)) = ancien {
         crate::serial_println!("BOUCHAUD_AMD_RENDU bloque travail={} faute={:x?}", vu.wrapping_add(1), HUB_GFX.faute(g).map(|(s, a)| (decode_faute(s), a)));
+        // Avant la remise a zero, qui l'efface : ou chaque processeur s'est arrete.
+        super::triangle::etat(g, "bloque");
         let issue = demarre(g);
         crate::serial_println!("BOUCHAUD_AMD_RENDU relance={:?}", issue);
         if issue.is_err() {

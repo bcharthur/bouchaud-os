@@ -6,7 +6,7 @@
 
 use super::{errno, fault_in_user_range, user_read, user_write};
 use crate::drivers::amd::clients::{self, Client, Refus, Travail};
-use crate::drivers::amd::espace::{ECRIT, EXECUTE, LIT, PAGE};
+use crate::drivers::amd::espace::{mode_de_cache, ECRIT, EXECUTE, LIT, PAGE};
 use crate::kernel::fd::{FdKind, FileDesc};
 use crate::kernel::task;
 use crate::kernel::timer::monotonic_ns;
@@ -304,7 +304,8 @@ fn adresse(c: &Client, a: u64) -> Issue {
             // Pages sans memoire (PRT) : non servies.
             if drapeaux & 0x10 != 0 || drapeaux & 2 == 0 { return Err(-errno::EINVAL); }
             if operation == 4 { match cache() { Ok(()) | Err(-2) => {} Err(e) => return Err(e) } }
-            let droits = LIT | if drapeaux & 4 != 0 { ECRIT } else { 0 } | if drapeaux & 8 != 0 { EXECUTE } else { 0 };
+            let droits = LIT | if drapeaux & 4 != 0 { ECRIT } else { 0 } | if drapeaux & 8 != 0 { EXECUTE } else { 0 }
+                | mode_de_cache(drapeaux).ok_or(-errno::EINVAL)?;
             c.montre(n, ou, depuis, octets, droits).map(|_| 0).map_err(refus)
         }
         2 | 3 => cache().map(|_| 0),
