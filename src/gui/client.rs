@@ -1391,6 +1391,8 @@ impl Client {
 impl Drop for Client {
     fn drop(&mut self) {
         self.clot_composition();
+        // Ce qu'on lui envoyait et qu'elle n'a pas pris rend sa place.
+        if self.image.ends_with(crate::gui::bibliotheque::NATIVE) { crate::kernel::native::partage::renonce(&self.image); }
         if self.mesure || self.surface.tampons > 1 {
             let b = self.bilan;
             crate::serial_println!(

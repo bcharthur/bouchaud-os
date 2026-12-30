@@ -37,6 +37,7 @@ class Banc(banc_api_native.Banc):
         essai = compile_essai(self.sortie / "cible", f"10.0.2.2:{self.parleur.port}", "10.0.2.2:1", "10.0.2.2:1") / "essai-partage"
         for nom in ("Alice", "Bob"):
             shutil.copy(essai, installees / f"{nom}.bo")
+        shutil.copy(essai.with_name("essai-perdu"), installees / "Perdu.bo")
         subprocess.run([str(RACINE / "tools/release/build_application.sh"), str(RACINE / "userland/apps/carnet"),
                         str((livrees / "Carnet.bo").resolve())], check=True,
                        env=dict(os.environ, BO_APPLICATIONS_TARGET_DIR=str((self.sortie / "cible").resolve())))
@@ -121,6 +122,7 @@ class Banc(banc_api_native.Banc):
         self.clique(*self.panneau(avant, "Partager")["valider"])
         self.fini("Some(Err(Ferme))", avant, "Bob se tait : Alice n'attend pas", 15)
         self.alice()
+        self.abandons()
         avant = self.taille()
         self.tape("r")
         self.exige(self.attend(r"BOUCHAUD_PERMISSION_DEMANDE .*permission=reseau", 20, avant) is not None, "Internet : la personne est interrogee")
@@ -129,6 +131,25 @@ class Banc(banc_api_native.Banc):
         self.fini('Some(Ok("lui:Err(Refuse) moi:Ok(())"))', avant, "l'Internet d'Alice, prete a Bob, ne lui sert a rien ; a elle, si")
         self.capture("04-fin")
         self.exige(not FATAL.search(self.texte()), "aucune panique noyau")
+
+    def abandons(self):
+        """Revue de #632 : choisie, elle s'arrete avant d'ecouter. Neuf fois : une de plus que les places."""
+        debut = self.taille()
+        for n in range(9):
+            avant = self.taille()
+            self.tape("p")
+            self.clique(*self.panneau(avant, "Partager")["valider"])
+            # Bien avant les vingt secondes qu'Alice patiente.
+            m = self.attend(r"PARTAGE fini=(.*)", 18, avant)
+            if m is None or m.group(1).strip() != "Some(Err(Ferme))":
+                return self.exige(False, f"abandon {n + 1} : Alice l'apprend aussitot ({m and m.group(1).strip()})")
+            time.sleep(1.2)
+        self.exige(self.texte()[debut:].count("BOUCHAUD_PARTAGE_ABANDONNE") == 9, "neuf partages abandonnes : Alice l'apprend, la place se rend")
+        avant = self.taille()
+        self.tape("t")
+        self.clique(*self.panneau(avant, "Partager")["valider"])
+        self.exige(self.attend(r'CARNET recu="2 lignes de Alice\."', 20, avant) is not None, "et Carnet recoit encore")
+        self.alice()
 
     def bilan(self) -> int:
         print(f"BANC_PARTAGE controles_ok={self.oks} echecs={len(self.echecs)}")
