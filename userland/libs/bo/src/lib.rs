@@ -58,7 +58,7 @@ pub mod touche;
 
 pub use abi::types::Rights;
 pub use canal::{Channel, Message};
-pub use capacite::{Capability, Error, Result};
+pub use capacite::{version, Capability, Error, Result};
 pub use dessin::{Boite, Toile};
 pub use fenetre::{Event, Window};
 pub use fichier::{Document, Entree, File, Folder};

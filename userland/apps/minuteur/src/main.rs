@@ -7,7 +7,7 @@ use bo::{touche, Boite, Corps, Event, Folder, Toile, Window};
 use compte::{Compte, Etat};
 use std::time::{Duration, Instant, SystemTime};
 
-bo::application! { nom: "Minuteur", version: "1.0", icone: "../icone.rgba" }
+bo::application! { nom: "Minuteur", version: "1.0", api: "1.12", icone: "../icone.rgba" }
 
 const CHOIX: [i32; 4] = [5, 10, 25, 45];
 const HAUT: i32 = 52;

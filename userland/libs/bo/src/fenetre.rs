@@ -173,7 +173,14 @@ impl Window {
     /// Previent la personne quand la fenetre n'est plus devant : une bulle, au
     /// nom de l'application, qui la ramene d'un clic. Le systeme se tait si la
     /// fenetre est devant, et au-dela de trois avis en trente secondes.
-    pub fn previens(&mut self, phrase: &str) -> io::Result<()> { self.demande(Genre::Previent, phrase.as_bytes()) }
+    ///
+    /// Avant l'API 1.12 le bureau ne connait pas ce message et fermerait son
+    /// canal : l'appel ne fait alors rien. Une application qui n'a pas de sens
+    /// sans avis le declare, `api: "1.12"`, et ne s'ouvre pas sur ces systemes.
+    pub fn previens(&mut self, phrase: &str) -> io::Result<()> {
+        if crate::version() < (1, 12) { return Ok(()); }
+        self.demande(Genre::Previent, phrase.as_bytes())
+    }
 
     /// Envoie un message au bureau. Une charge trop longue est refusee, jamais
     /// tronquee.

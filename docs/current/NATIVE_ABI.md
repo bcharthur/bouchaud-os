@@ -1,4 +1,4 @@
-# ABI native Bouchaud — v1.11 (version du noyau et du SDK)
+# ABI native Bouchaud — v1.12 (version du noyau et du SDK)
 
 **Source de vérité du contrat :** `src/kernel/native/abi/{types,numbers,wire}.rs`.
 **Description C unique :** `userland/libs/bouchaud-sdk/include/bouchaud/abi.h` (+ wrappers `sdk.h`).
@@ -25,8 +25,9 @@ Un programme natif n'inclut que `bouchaud/sdk.h`, définit `int bo_main(const st
 | 1.9 | objet **Graphismes** (kind 9), droit `GRAPHICS_CONTROL` (bit 11), `GRAPHICS_STATE` (0xA0), `GRAPHICS_ORDER` (0xA1), `GRAPHICS_LOADS` (0xA2) |
 | 1.10 | manifeste d'application (§9), objets **Dossier** (10), **Fichier** (11), **Reseau** (12), **Flux** (13), appels 0xB0–0xB9 et 0xC0–0xC2, erreurs `AlreadyExists` (16) et `NotEmpty` (17) |
 | 1.11 | `acces_choisit` (0xBA) : un fichier choisi par la personne ; erreur `Cancelled` (18) |
+| 1.12 | message `Previent` au bureau (§9, avis) ; aucun appel nouveau |
 
-La version 1.11 est attestée par `ABI_MAJOR` et `ABI_MINOR` dans `types.rs` sur le main de référence. Les numéros et droits des additions sont décrits ci-dessous ; les structures binaires exactes et le SDK priment. Inventaire statique, pas nouvelle qualification de tous les appels.
+La version 1.12 est attestée par `ABI_MAJOR` et `ABI_MINOR` dans `types.rs` sur le main de référence. Les numéros et droits des additions sont décrits ci-dessous ; les structures binaires exactes et le SDK priment. Inventaire statique, pas nouvelle qualification de tous les appels.
 
 ## 2. Appels
 
@@ -173,7 +174,7 @@ Chaque ligne est un contrôle du banc ci-dessous, sauf mention contraire. Le mê
 | plus facile à écrire | choisir un fichier : à écrire soi-même, avec accès à tout le dossier | `Document::ouvre()?`, une ligne ; `remplace` est atomique et durable sans `fsync` ni renommage |
 | plus facile à distribuer | exécutable, icône, lanceur et droits à part | un fichier `.bo`, un double-clic pour l'installer ou le mettre à jour en gardant ses données ; le retirer efface ses accès (`banc_installation.py`) |
 | plus robuste | sa mort est aussi propre ; un fichier réécrit sur place peut rester à moitié écrit après une coupure | une faute mémoire ferme fenêtre, panneau et connexions, le bureau continue ; après une coupure, `remplace` laisse l'ancien ou le nouveau (`run_coupure_persistance.sh`) |
-| portable d'une version à l'autre | aucune version demandée : l'échec vient en cours d'usage | Carnet 1.0 (API 1.10, bibliothèque d'alors) marche sur le noyau 1.11 ; une application trop récente est refusée au lancement, avec la raison |
+| portable d'une version à l'autre | aucune version demandée : l'échec vient en cours d'usage | Carnet 1.0 (API 1.10, bibliothèque d'alors) marche sur le noyau 1.12 ; une application trop récente est refusée au lancement, avec la raison ; celle qui se passe d'une nouveauté déclare la version qui lui suffit et continue de marcher sur l'ancien système (Minuteur sur le système de `d0bf70b6`, essayé à la main dans les deux cas) |
 
 Pas démontré : l'écriture par quelqu'un d'autre que ce projet ; deux versions **majeures** ; une distribution signée par un tiers (les clés du banc sont les nôtres) ; un annuaire ou une révocation de clés d'éditeur.
 

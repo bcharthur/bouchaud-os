@@ -2,7 +2,7 @@
 //! (tools/ci/banc_incident.py), et previent quand on l'oublie (BOUCHAUD_AVIS_V1).
 use bo::{Boite, Corps, Event, Window};
 
-bo::application! { nom: "Chute", version: "1.0" }
+bo::application! { nom: "Chute", version: "1.0", api: "1.12" }
 
 fn main() -> std::io::Result<()> {
     let mut w = Window::open("Chute")?;
