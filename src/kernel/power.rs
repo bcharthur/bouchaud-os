@@ -83,6 +83,8 @@ impl core::fmt::Write for Ligne {
 
 /// Ecrit les deux volumes durables avant de couper : `/home` et `/persist`.
 fn garde_les_fichiers(quand: &str) -> (Verdict, Verdict) {
+    // La personne vient de demander que rien ne soit garde.
+    if crate::fs::persistance::effacement_demande() { return (Ok(0), Ok(0)); }
     let atelier = crate::fs::atelier::synchronise();
     let persisted = crate::fs::persistance::synchronise();
     // « persistance: N fichier(s) ecrit(s) » est lu par run_extinction_contention.sh.

@@ -31,6 +31,10 @@ Règles : [`permissions.rs`](../../src/kernel/security/permissions.rs), pures et
 
 Un programme qui porte un manifeste Bouchaud est confiné par le noyau dès son lancement, avant sa première instruction : aucun chemin, aucune prise, aucun autre processus. Fichiers et réseau passent par des poignées, pour ce que le manifeste annonce **et** que la personne accorde. Son dossier privé (`/home/atelier/.donnees/NOM`) est fermé aux autres applications. Règles pures : [`natif.rs`](../../src/kernel/security/natif.rs) ; contrat, preuves et limites : [NATIVE_ABI.md §9](NATIVE_ABI.md).
 
+## Tout supprimer
+
+Réglages > Données > « Supprimer toutes mes données », puis confirmer. Une marque remplace l'en-tête de `/persist` et la machine redémarre ; avant tout montage, `src/fs/persistance/effacement.rs` remet à zéro `/persist`, l'atelier et ses blocs gardés, la marque en dernier : une coupure ne laisse jamais l'effacement à moitié fait. Banc : `tools/ci/banc_effacement.py`, 14 contrôles sous KVM, dont la recherche des documents dans l'image du disque et une coupure en plein effacement. PHYSICAL : `NOT_RUN`. Ne partent pas : le système, le journal de vol (messages du noyau), et les copies d'usure qu'un SSD garde hors d'atteinte ; seul un chiffrement du disque les couvrirait.
+
 ## Profils du navigateur : autorités maximales observées
 | Profil | JIT | NET_CONNECT | DEVICE_IO | IPC_TRANSFER | Sandbox / exec appelant |
 |---|---|---|---|---|---|

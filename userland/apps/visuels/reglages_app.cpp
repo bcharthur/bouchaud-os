@@ -680,6 +680,48 @@ aj::Page page_services() {
     return p;
 }
 
+// ================= Tout supprimer (BOUCHAUD_EFFACEMENT_V1)
+// Deux gestes : demander, puis confirmer en sachant ce qui part. Quitter la page
+// ou attendre annule.
+bool g_efface = false;
+bool g_efface_refuse = false;
+
+aj::Page page_donnees() {
+    aj::Page p;
+    p.groups.push_back(groupe(L"Où sont vos données", {
+        ligne(L"Sur cet ordinateur seulement", L"", L"Aucun compte n'est demandé, et Bouchaud OS n'en envoie aucune copie"),
+        ligne(L"Accès des applications", L"", L"L'application Permissions montre et retire chaque accès"),
+    }));
+    if (!g_efface) {
+        aj::Row b;
+        b.kind = aj::Kind::Button;
+        b.label = L"Supprimer toutes mes données";
+        b.detail = L"Documents, réglages, mots de passe et applications ajoutées";
+        b.button = L"Supprimer…";
+        b.click = [] { g_efface = true; g_efface_refuse = false; };
+        std::vector<aj::Row> l = { b };
+        if (g_efface_refuse) l.push_back(ligne(L"Rien n'a été supprimé", L"", L"Ce système n'est pas installé sur le disque, ou le disque a refusé"));
+        p.groups.push_back(groupe(L"Tout supprimer", l));
+        return p;
+    }
+    aj::Row oui, non;
+    oui.kind = non.kind = aj::Kind::Button;
+    non.label = L"Garder mes données";
+    non.button = L"Annuler";
+    non.click = [] { g_efface = false; };
+    oui.label = L"Tout supprimer, sans retour possible";
+    oui.detail = L"L'ordinateur redémarre et revient au premier jour";
+    oui.button = L"Supprimer et redémarrer";
+    oui.click = [] {
+        g_efface = false;
+        // Accepte, le bureau redemarre : la suite ne se voit que refusee.
+        g_efface_refuse = true;
+        if (g_canal >= 0) envoie(g_canal, 17, "TOUT", 4);
+    };
+    p.groups.push_back(groupe(L"Tout supprimer ?", { non, oui }));
+    return p;
+}
+
 }  // namespace
 
 // ================= Ce que leur interface demande
@@ -690,6 +732,7 @@ std::vector<SideItem>& SidebarItems() {
         { L"Réseau", 0xE774, 0x007AFF, page_reseau, 0, L"ethernet cable adresse", L"reseau" },
         { L"Système", 0xE770, 0x8E8E93, page_systeme, 1, L"version memoire processeur", L"systeme" },
         { L"Services", 0xE9D9, 0x34C759, page_services, 1, L"processus pilotes", L"services" },
+        { L"Données", 0xE72E, 0x007AFF, page_donnees, 1, L"confidentialite vie privee supprimer effacer", L"donnees" },
         { L"Écran", 0xE706, 0x007AFF, page_ecran, 2, L"luminosite apparence", L"ecran" },
         { L"Son", 0xE767, 0xFF2D55, page_son, 2, L"volume audio", L"son" },
         { L"USB", 0xE88E, 0x8E8E93, page_usb, 3, L"clavier souris cle", L"usb" },
@@ -706,7 +749,7 @@ std::wstring SymbolFor(const std::wstring& l) {
     static const std::map<std::wstring, std::wstring> m = {
         { L"Wi‑Fi", L"wifi" }, { L"Bluetooth", L"" }, { L"Réseau", L"globe" }, { L"Système", L"desktopcomputer" },
         { L"Services", L"gearshape.fill" }, { L"Écran", L"sun.max.fill" }, { L"Son", L"speaker.wave.3.fill" },
-        { L"USB", L"cable.connector" }, { L"Matériel", L"internaldrive.fill" },
+        { L"USB", L"cable.connector" }, { L"Données", L"hand.raised.fill" }, { L"Matériel", L"internaldrive.fill" },
     };
     auto it = m.find(l);
     return it == m.end() ? L"" : it->second;
@@ -807,7 +850,7 @@ bool clic(float x, float y) {
     const Hit* h = HitAt({ x, y });
     if (!h) return false;
     if (h->kind == H_LIGHT && h->a == 0) exit(0);  // le bouton rouge ferme
-    if (h->kind == H_SIDE) { oublie_secret(); SelectSide(h->a); return true; }
+    if (h->kind == H_SIDE) { oublie_secret(); g_efface = g_efface_refuse = false; SelectSide(h->a); return true; }
     if (h->kind == H_SLIDER) { g_glisse = *h; g_glissant = true; SliderTo(g_glisse, x); return true; }
     if (h->kind == H_TOGGLE) {
         aj::Row* r = RowOf(*h);

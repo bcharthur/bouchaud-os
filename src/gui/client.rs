@@ -1023,6 +1023,15 @@ impl Client {
                     charge.first().copied().unwrap_or(0), acceptee as u8);
                 false
             }
+            Genre::EffaceDonnees => {
+                let permis = self.a_le_focus && self.image == crate::gui::window_manager::CHEMIN_REGLAGES && charge == b"TOUT";
+                if permis && crate::fs::persistance::demande_effacement() {
+                    crate::gui::power_screen::begin();
+                    crate::kernel::power::reboot();
+                }
+                crate::serial_println!("BOUCHAUD_EFFACEMENT refuse={}", if permis { "disque" } else { "client" });
+                false
+            }
             Genre::PressePapiersEcrit => {
                 // Seul le client qui a le FOYER peut ecrire. Un client
                 // d'arriere-plan qui le pourrait remplacerait silencieusement

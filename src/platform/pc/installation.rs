@@ -985,6 +985,8 @@ pub fn execute_le_montage_differe() -> bool {
             raison, restaures),
         autre => crate::serial_println!("BOUCHAUD_PERSIST_MONTAGE etat={:?} compteur=non", autre),
     }
+    // L'atelier aussi attend sa suppression : ni ouvert, ni reecrit.
+    if crate::fs::persistance::etat_montage() == EtatMontage::Echec("effacement_incomplet") { return true; }
     crate::fs::ecriture_differee::demarre();
     crate::fs::atelier::demarre();
     repose_les_applications();
