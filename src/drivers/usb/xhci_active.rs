@@ -7674,7 +7674,15 @@ fn allume_a_part() {
 ///
 /// Si l'arbre n'a jamais ete parcouru -- le cas hors du bureau de reference --
 /// la commande le parcourt maintenant.
+///
+/// Dans une tache, pour DORMIR entre deux tours : tourner a vide jusqu'a vingt
+/// secondes affamait tout ce qui partage le coeur, a commencer par la console,
+/// qui n'affichait plus rien avant la fin.
 pub fn lsusb(attente_ms: u64) {
+    crate::kernel::task::avec_tache(|| lsusb_en_tache(attente_ms))
+}
+
+fn lsusb_en_tache(attente_ms: u64) {
     if !ACTIVE.load(Ordering::Acquire) && CONTROLLERS.load(Ordering::Acquire) == 0 {
         allume_a_part();
     }
@@ -7744,7 +7752,7 @@ pub fn lsusb(attente_ms: u64) {
             if maintenant >= limite {
                 break;
             }
-            wait_ms(10);
+            crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(10));
         }
     } else {
         // Meme sans attente, un tour de scrutation : afficher l'etat du
