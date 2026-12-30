@@ -74,6 +74,9 @@ pub struct SocketState {
     pub datagrams: alloc::collections::VecDeque<(Ipv4Addr, u16, Vec<u8>)>,
     /// Le pair a ferme, ou la connexion a echoue.
     pub eof: bool,
+    /// Internet a ete retire a son application : plus rien n'entre ni ne sort.
+    /// Distinct de `eof`, que `shutdown` pose aussi.
+    coupee: bool,
     /// CE SOCKET A-T-IL DEJA INTERROGE UN RESOLVEUR ?
     ///
     /// Les trois derniers barreaux de l'echelle DNS -- `poll_ready`,
@@ -184,6 +187,7 @@ impl SocketState {
         self.poignee = None;
         self.datagrams.clear();
         self.eof = true;
+        self.coupee = true;
     }
 
     fn new(kind: SocketKind, unix: bool) -> Self {
@@ -197,6 +201,7 @@ impl SocketState {
             peer: None,
             datagrams: alloc::collections::VecDeque::new(),
             eof: false,
+            coupee: false,
             interroge_dns: false,
             unix_nom: None,
             prise: 0,
@@ -580,7 +585,7 @@ fn filtre_ladybird(state: &Arc<SpinLock<SocketState>>, ip: Ipv4Addr, data: &[u8]
     reponse[10..12].fill(0);
     {
         let mut s = state.lock();
-        if s.datagrams.len() >= 128 { return true; }
+        if s.coupee || s.datagrams.len() >= 128 { return true; }
         s.datagrams.push_back((ip,53,reponse));
     }
     static TOTAL: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
@@ -784,12 +789,13 @@ fn livre_datagramme(source: Ipv4Addr, de: u16, vers: u16, donnees: &[u8]) -> boo
     let mut lie = None;
     let mut connecte = None;
     for prise in &prises {
-        let (port, pair, boucle) = {
+        let (port, pair, boucle, coupee) = {
             let etat = prise.lock();
-            (etat.local_port, etat.peer, etat.boucle)
+            (etat.local_port, etat.peer, etat.boucle, etat.coupee)
         };
-        // Liee a 127.0.0.1, une prise n'entend que cette machine.
-        if port != vers || (boucle && !local) {
+        // Liee a 127.0.0.1, une prise n'entend que cette machine. Coupee, elle
+        // n'entend plus rien, meme si un appel en cours la tient encore.
+        if coupee || port != vers || (boucle && !local) {
             continue;
         }
         match pair {
@@ -822,7 +828,8 @@ fn livre_datagramme(source: Ipv4Addr, de: u16, vers: u16, donnees: &[u8]) -> boo
     }
     {
         let mut etat = destination.lock();
-        if etat.datagrams.len() >= DATAGRAMMES_EN_ATTENTE {
+        // Relu ici : le retrait a pu passer depuis le choix de la prise.
+        if etat.coupee || etat.datagrams.len() >= DATAGRAMMES_EN_ATTENTE {
             return true;
         }
         etat.datagrams.push_back((source, de, donnees.to_vec()));
@@ -1084,6 +1091,7 @@ fn recoit_octets(fd: i32, buffer: u64, len: usize, flags: u32, addr: u64, addr_l
                 let patience = state.lock().patience_lecture_ms;
                 let debut = crate::kernel::timer::monotonic_ms();
                 while state.lock().datagrams.is_empty() {
+                    if state.lock().coupee { return 0; }
                     if patience != 0 && crate::kernel::timer::monotonic_ms().saturating_sub(debut) >= patience {
                         break;
                     }
@@ -1106,6 +1114,8 @@ fn recoit_octets(fd: i32, buffer: u64, len: usize, flags: u32, addr: u64, addr_l
             };
             let attend_dns = state.lock().interroge_dns;
             match datagram {
+                // Fin du flux, comme en TCP.
+                None if state.lock().coupee => 0,
                 None => {
                     if attend_dns {
                         crate::net::sonde_dns::note(

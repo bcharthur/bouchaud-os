@@ -53,6 +53,8 @@ ESSAIS = {
     "vfork": ("$F vfork", False),
     "vfork_exec": ("$F vfork_exec", False),
     "signal": ("$F signal", False),
+    "signal_valeur": ("$F signal_valeur", False),
+    "signal_fil": ("$F signal_fil", False),
     "prise": ("$F prise", False),
     "memoire": ("$F memoire", False),
     "ecran": ("$X cat /tmp/xfb/64/image", False),

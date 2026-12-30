@@ -10,6 +10,7 @@
 #include <sys/shm.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -36,7 +37,7 @@ static int service(void)
     if (p == (void *)-1 || bind(s, (void *)&a, sizeof a) || listen(s, 8)) return 1;
     strcpy(p, "secret");
     FILE *f = fopen("/tmp/service.pid", "w");
-    fprintf(f, "%d\n", getpid());
+    fprintf(f, "%d %d\n", getpid(), (int)syscall(SYS_gettid));
     fclose(f);
     for (;;) { int c = accept(s, 0, 0); if (c >= 0) close(c); }
 }
@@ -84,6 +85,15 @@ int main(int n, char **v)
         FILE *f = fopen("/tmp/service.pid", "r");
         int pid = 0;
         return !f || fscanf(f, "%d", &pid) != 1 || kill(pid, SIGURG);
+    }
+    /* Les memes signaux avec une valeur jointe : au processus, puis au fil. */
+    if (!strcmp(quoi, "signal_valeur") || !strcmp(quoi, "signal_fil")) {
+        FILE *f = fopen("/tmp/service.pid", "r");
+        int pid, tid;
+        if (!f || fscanf(f, "%d %d", &pid, &tid) != 2) return 1;
+        siginfo_t i = { .si_signo = SIGURG, .si_code = SI_QUEUE };
+        return (quoi[7] == 'v' ? syscall(SYS_rt_sigqueueinfo, pid, SIGURG, &i)
+                               : syscall(SYS_rt_tgsigqueueinfo, pid, tid, SIGURG, &i)) != 0;
     }
     if (!strcmp(quoi, "prise")) {
         struct sockaddr_un a;
