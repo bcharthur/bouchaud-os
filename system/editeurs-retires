@@ -1,0 +1,6 @@
+# Cles d'editeur retirees (BOUCHAUD_CLE_RETIREE_V1), livrees avec le systeme signe.
+#
+#   <cle publique, 64 chiffres hexadecimaux> [cle qui la remplace]
+#
+# `signe_application.py --publique CLE.pem` donne ces chiffres. Une ligne ne
+# s'ajoute qu'a la demande de l'editeur, ou sur la preuve que sa cle a fui.

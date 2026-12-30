@@ -267,3 +267,45 @@ fn une_table_pleine_ne_donne_rien() {
     assert!(TOUTES.iter().all(|&p| !r.permise(n, p)));
     assert_eq!(r.numero("autre"), n);
 }
+
+/// BOUCHAUD_CLE_RETIREE_V1
+#[test]
+fn une_cle_retiree_ne_prouve_plus_rien_et_sa_suivante_herite() {
+    let e = |n: u8| Editeur::Cle([n; 32]);
+    let h = |n: u8| format!("{n:02x}").repeat(32);
+    let (l, illisibles) = Retirees::lit(&format!("# note\n\n{} {}\n{} {}\n{}\n", h(1), h(2), h(2), h(3), h(9)));
+    assert_eq!((l.nombre(), illisibles), (3, 0));
+    assert!(l.retiree(&e(1)) && l.retiree(&e(2)) && l.retiree(&e(9)) && !l.retiree(&e(3)));
+    assert!(l.remplacee(&e(1)) && !l.remplacee(&e(9)) && !l.remplacee(&e(3)));
+    // La chaine se suit jusqu'a la cle d'aujourd'hui, jamais a rebours ni a une cle retiree.
+    assert!(l.succede(&e(1), &e(3)) && l.succede(&e(2), &e(3)));
+    assert!(!l.succede(&e(3), &e(1)) && !l.succede(&e(1), &e(2)) && !l.succede(&e(9), &e(3)) && !l.succede(&e(1), &e(4)));
+    // Ni une application du systeme, ni une non signee, ne change de main ainsi.
+    assert!(!l.succede(&Editeur::Systeme, &e(3)) && !l.succede(&Editeur::Empreinte([1; 32]), &e(3)));
+    assert!(!l.retiree(&Editeur::Empreinte([1; 32])));
+    // Une boucle ne bloque pas ; aucune de ses cles ne vaut.
+    let (b, _) = Retirees::lit(&format!("{} {}\n{} {}\n", h(1), h(2), h(2), h(1)));
+    assert!(!b.succede(&e(1), &e(2)) && !b.succede(&e(1), &e(5)));
+    // Une fin de ligne illisible retire quand meme la cle, sans heritier, et se signale.
+    let (m, illisibles) = Retirees::lit(&format!("{} zz\n{} {}\nzz\n", h(1), h(2), h(2)));
+    assert_eq!((m.nombre(), illisibles), (2, 3));
+    assert!(m.retiree(&e(1)) && !m.succede(&e(1), &e(2)));
+}
+
+#[test]
+fn changer_de_cle_garde_reponses_et_donnees() {
+    let mut r = Registre::neuf();
+    let a = r.numero("Outil.bo");
+    r.reconnait(a, Editeur::Cle([1; 32]), false);
+    r.decide(a, Permission::Reseau, true, 1);
+    r.change_de_cle(a, Editeur::Cle([2; 32]));
+    assert_eq!(r.reconnait(a, Editeur::Cle([2; 32]), true), Reconnue::Connue);
+    assert!(r.permise(a, Permission::Reseau));
+    assert_eq!(r.reconnait(a, Editeur::Cle([1; 32]), true), Reconnue::Etrangere);
+}
+
+/// La liste livree : une ligne illisible y laisserait une cle volee en service.
+#[test]
+fn la_liste_livree_se_lit_entierement() {
+    assert_eq!(Retirees::lit(include_str!("../../system/editeurs-retires")).1, 0);
+}

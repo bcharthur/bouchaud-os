@@ -604,6 +604,7 @@ pub fn run(boot: &'static BootInfo) -> ! {
     if crate::kernel::update::en_recovery() {
         crate::kernel::update::recovery::run();
     }
+    crate::kernel::security::autorisations::charge_retirees();
     crate::kernel::update::lance_superviseur();
 
     // LE MODE DE SECOURS EST CONSULTE ICI, ET NULLE PART AILLEURS.
