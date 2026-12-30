@@ -244,7 +244,7 @@ class Banc(banc_permissions.Banc):
         time.sleep(1.2)
         self.capture(f"lanceur-{nom}")
         cx, cy, cl, ch, icone = map(int, case.groups())
-        self.exige(icone == (nom in ("Carnet", "Ancien")), f"avec l'icone que porte son fichier ({nom} : {icone})")
+        self.exige(icone == (nom in ("Carnet", "Ancien", "Météo")), f"avec l'icone que porte son fichier ({nom} : {icone})")
         avant = self.taille()
         self.clique(cx + cl // 2, cy + ch // 2)
         return avant
@@ -402,12 +402,16 @@ class Banc(banc_permissions.Banc):
         self.exige(self.attend(r"CARNET pret lignes=0", 20, avant) is not None, "taper son nom et Entree l'ouvre")
 
     def cherche_carnet(self) -> int:
+        return self.cherche("c", "q", "r", "n", "e", "t")  # clavier francais : « q » donne a
+
+    def cherche(self, *touches: str) -> int:
+        """Tape dans le lanceur, puis Entree. Rend la position au journal."""
         x, y, l, h = map(int, re.findall(r"BOUCHAUD_ATELIER_DEMARRER fenetres=\d+ x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)", self.texte())[-1])
         self.clique(x + l // 2, y + h // 2)
         time.sleep(1.2)
-        self.tape("c", "q", "r", "n", "e", "t")
+        self.tape(*touches)
         time.sleep(0.8)
-        self.capture("08-recherche")  # clavier francais : « q » donne a
+        self.capture("08-recherche")
         avant = self.taille()
         self.tape("ret")
         return avant

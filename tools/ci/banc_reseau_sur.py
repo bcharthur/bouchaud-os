@@ -6,6 +6,9 @@ converse par `bo::Secure` avec les serveurs de ce banc : un bon, un certificat
 d'une autorite inconnue, un pour un autre nom, un perime, et un serveur qui ne
 chiffre pas. La personne n'est interrogee qu'une fois.
 
+Puis Meteo (`userland/apps/meteo`), une vraie application : une ville cherchee,
+choisie, son temps ; et hors ligne, le dernier releve, date.
+
 L'autorite du bon serveur est nee et morte ici (feature `banc-ca-dev`, jamais
 livree). Les serveurs notent ce qu'ils recoivent : a un serveur refuse, rien.
 
@@ -15,6 +18,7 @@ Sortie : BANC_RESEAU_SUR_OK, ou BANC_RESEAU_SUR_ECHEC (code 1).
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -27,11 +31,18 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import banc_permissions  # noqa: E402
+import banc_api_native  # noqa: E402
 from banc_api_native import CIBLE  # noqa: E402
 from banc_permissions import FATAL, RACINE, constante  # noqa: E402
 
 GRANDE = bytes(i * i % 251 for i in range(300_000))
+
+
+LIEUX = {"results": [{"name": "Paris", "latitude": 48.85341, "longitude": 2.3488, "admin1": "\u00cele-de-France", "country": "France"},
+                     {"name": "Paris", "latitude": 33.66094, "longitude": -95.55551, "admin1": "Texas", "country": "\u00c9tats-Unis"}]}
+PREVISION = {"current": {"time": "2026-12-30T10:15", "temperature_2m": 10.1, "weather_code": 61, "wind_speed_10m": 16.1, "is_day": 1},
+             "daily": {"time": ["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03"], "weather_code": [80, 1, 0, 71, 95],
+                       "temperature_2m_max": [10.4, 8.4, 10.9, 5.8, 6.4], "temperature_2m_min": [8.4, 5.5, 4.5, -2.7, 1.3]}}
 
 
 def somme(o: bytes) -> int:
@@ -59,8 +70,15 @@ class Serveur(threading.Thread):
 
     def run(self):
         while True:
-            c, _ = self.s.accept()
+            try:
+                c, _ = self.s.accept()
+            except OSError:
+                return
             threading.Thread(target=self.sert, args=(c,), daemon=True).start()
+
+    def eteint(self):
+        self.s.shutdown(socket.SHUT_RDWR)
+        self.s.close()
 
     def sert(self, c: socket.socket):
         try:
@@ -94,6 +112,9 @@ class Serveur(threading.Thread):
             c.sendall(ok + b"Content-Length: 7\r\n\r\nbonjour")
         elif chemin == "/grande":
             c.sendall(ok + b"Content-Length: %d\r\n\r\n" % len(GRANDE) + GRANDE)
+        elif chemin.startswith("/v1/"):
+            corps = json.dumps(LIEUX if "/search?" in chemin else PREVISION).encode()
+            c.sendall(ok + b"Transfer-Encoding: chunked\r\n\r\n%x\r\n" % len(corps) + corps + b"\r\n0\r\n\r\n")
         elif chemin == "/morceaux":
             c.sendall(ok + b"Transfer-Encoding: chunked\r\n\r\n")
             for i in range(0, len(GRANDE), 70_001):
@@ -111,7 +132,7 @@ class Serveur(threading.Thread):
         return True
 
 
-class Banc(banc_permissions.Banc):
+class Banc(banc_api_native.Banc):
     def certificats(self, d: Path) -> dict[str, tuple[Path, Path]]:
         d.mkdir(parents=True, exist_ok=True)
         ec = ("-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes")
@@ -133,15 +154,16 @@ class Banc(banc_permissions.Banc):
 
     def construit(self):
         certs = self.certificats(self.sortie / "certs")
-        self.serveurs = {n: Serveur(*c) for n, c in certs.items()} | {"clair": Serveur(None)}
+        self.serveurs = {n: Serveur(*c) for n, c in certs.items()} | {"clair": Serveur(None), "lieux": Serveur(*certs["bon"]), "meteo": Serveur(*certs["bon"])}
         ou = {n: f"10.0.2.2:{s.port}" for n, s in self.serveurs.items()}
         chaine = re.search(r'^channel *= *"(.*)"', (RACINE / "rust-toolchain.toml").read_text(), re.M).group(1)
         subprocess.run(["rustup", "target", "add", "--toolchain", chaine, CIBLE], check=False, capture_output=True)
         cible = (self.sortie / "cible").resolve()
-        subprocess.run(["cargo", f"+{chaine}", "build", "--release", "-q", "--locked", "--target", CIBLE, "--features", "banc-ca-dev", "--bin", "essai-sur",
-                        "--manifest-path", str(RACINE / "userland/apps/essai-natif/Cargo.toml")], check=True, cwd="/",
-                       env=dict(os.environ, CARGO_TARGET_DIR=str(cible), BOUCHAUD_CA_BANC_DEV=str((self.sortie / "certs/ca.der").resolve()),
-                                ESSAI_BON=ou["bon"], ESSAI_INCONNU=ou["inconnu"], ESSAI_AUTRE_NOM=ou["autre"], ESSAI_PERIME=ou["perime"], ESSAI_CLAIR=ou["clair"]))
+        for projet, option, nom in (("essai-natif", "banc-ca-dev", "essai-sur"), ("meteo", "banc", "meteo")):
+            subprocess.run(["cargo", f"+{chaine}", "build", "--release", "-q", "--locked", "--target", CIBLE, "--features", option, "--bin", nom,
+                            "--manifest-path", str(RACINE / f"userland/apps/{projet}/Cargo.toml")], check=True, cwd="/",
+                           env=dict(os.environ, CARGO_TARGET_DIR=str(cible), BOUCHAUD_CA_BANC_DEV=str((self.sortie / "certs/ca.der").resolve()),
+                                    BO_METEO_LIEUX=ou["lieux"], BO_METEO_PREVISION=ou["meteo"], ESSAI_BON=ou["bon"], ESSAI_INCONNU=ou["inconnu"], ESSAI_AUTRE_NOM=ou["autre"], ESSAI_PERIME=ou["perime"], ESSAI_CLAIR=ou["clair"]))
         scen = self.sortie / "scen"
         installees = scen / "home/atelier/Applications"
         for d in (installees, scen / "tmp", scen / "persist/.bouchaud"):
@@ -149,6 +171,7 @@ class Banc(banc_permissions.Banc):
         binaire = cible / CIBLE / "release/essai-sur"
         print(f"  application : {binaire.stat().st_size // 1024} Kio, autorites comprises")
         shutil.copy(binaire, installees / "Sur.bo")
+        shutil.copy(binaire.with_name("meteo"), installees / "Météo.bo")
         (scen / "garde-vm-vivante").write_text("")
         (scen / "autorun").write_text("export BO_ATELIER_OUVRE=0\nexport BO_AUTOSTART_APP=/home/atelier/Applications/Sur.bo\ndesktop\n")
         self.disque = self.sortie / "disque.img"
@@ -181,7 +204,42 @@ class Banc(banc_permissions.Banc):
         self.exige(self.serveurs["bon"].recu and all(not self.serveurs[n].recu for n in ("inconnu", "autre", "perime")),
                    "aucun serveur refuse n'a recu la moindre demande")
         self.exige(len(re.findall(r"BOUCHAUD_PERMISSION_DEMANDE ", self.texte())) == 1, "une seule question")
+        self.meteo()
         self.exige(not FATAL.search(self.texte()), "aucune panique noyau")
+
+    def meteo(self):
+        lieux, prevision = self.serveurs["lieux"], self.serveurs["meteo"]
+        avant = self.lance("Météo")
+        self.exige(self.attend(r"METEO pret lieu=0 connu=0", 20, avant) is not None, "Meteo s'ouvre")
+        time.sleep(1)
+        self.capture("02-meteo-neuve")
+        self.exige("BOUCHAUD_PERMISSION_DEMANDE" not in self.texte()[avant:], "sans rien demander tant qu'on ne cherche rien")
+        self.tape("p", "q", "r", "i", "s", "ret")  # clavier francais : « q » donne a
+        self.exige(self.attend(r"BOUCHAUD_PERMISSION_DEMANDE .*permission=reseau", 20, avant) is not None, "chercher une ville : la question est posee")
+        self.exige(not lieux.recu, "et rien n'est parti avant la reponse")
+        self.repond(True)
+        self.exige(self.attend(r"METEO lieux=2", 30, avant) is not None, "deux villes de ce nom")
+        time.sleep(0.8)
+        self.capture("03-meteo-lieux")
+        self.tape("ret")
+        self.exige(self.attend(r"METEO degres=10° code=61 jours=5", 30, avant) is not None, "le temps de la premiere")
+        time.sleep(0.8)
+        self.capture("04-meteo")
+        chemins = [d.split()[1].decode() for d in lieux.recu + prevision.recu]
+        self.exige(len(chemins) == 2 and chemins[0].startswith("/v1/search?name=paris&") and "latitude=48.85&longitude=2.35&" in chemins[1],
+                   f"le service n'a recu que la ville, au kilometre ({chemins})")
+        entetes = {l.split(b":")[0].decode() for d in lieux.recu + prevision.recu for l in d.split(b"\r\n")[1:] if l}
+        self.exige(entetes == {"Host", "User-Agent", "Accept", "Accept-Encoding", "Connection"}, f"et rien sur la machine ({sorted(entetes)})")
+        self.ferme("Météo")
+        for s in (lieux, prevision):
+            s.eteint()
+        time.sleep(1)
+        avant = self.cherche("semicolon", "e", "t", "e", "o")
+        self.exige(self.attend(r"METEO pret lieu=1 connu=1", 20, avant) is not None, "« meteo », sans accents, la rouvre ; elle sait encore la ville")
+        self.exige(self.attend(r"METEO echec=\w+ connu=1", 60, avant) is not None, "hors ligne, elle garde le dernier releve")
+        time.sleep(0.8)
+        self.capture("05-meteo-hors-ligne")
+        self.exige("BOUCHAUD_PERMISSION_DEMANDE" not in self.texte()[avant:], "sans redemander")
 
     def bilan(self) -> int:
         print(f"BANC_RESEAU_SUR controles_ok={self.oks} echecs={len(self.echecs)}")

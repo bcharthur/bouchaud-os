@@ -48,7 +48,7 @@ impl Network {
     pub fn page(&self, chemin: &str, max: usize) -> Result<Reponse> {
         if !chemin.starts_with('/') || chemin.chars().any(|c| c.is_ascii_control() || c == ' ') { return Err(Error::Invalide); }
         let mut s = self.securise()?;
-        s.write_all(format!("GET {chemin} HTTP/1.1\r\nHost: {}\r\nUser-Agent: Bouchaud\r\nAccept: */*\r\nAccept-Encoding: identity\r\n\
+        s.write_all(format!("GET {chemin} HTTP/1.1\r\nHost: {}\r\nUser-Agent: bo/1\r\nAccept: */*\r\nAccept-Encoding: identity\r\n\
             Connection: close\r\n\r\n", self.hote).as_bytes()).map_err(|_| s.panne())?;
         let mut brut = Vec::new();
         loop {

@@ -38,12 +38,15 @@ macro_rules! application {
         $crate::application!(@note concat!("api=1.11\nnom=", $nom, "\nversion=", $version, "\n",
             $($crate::application!(@oui $d "acces=documents\n"),)? $($crate::application!(@oui $c "acces=cles\n"),)?
             $($("reseau=", $r, "\n",)+)?));
-        $(const _: () = {
+        $($crate::application!(@icone $i);)?
+    };
+    (@icone $i:literal) => {
+        const _: () = {
             #[used]
             #[link_section = ".note.bouchaud"]
             static ICONE: $crate::manifeste::Note<{ 64 * 64 * 4 }> =
                 $crate::manifeste::note($crate::manifeste::ICONE, include_bytes!($i) as &[u8; 64 * 64 * 4]);
-        };)?
+        };
     };
     (@oui oui $t:literal) => { $t };
     (@note $texte:expr) => {
