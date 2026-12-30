@@ -59,6 +59,8 @@ fn couverture(i: i32, j: i32, l: i32, h: i32, r: i32) -> u32 {
 }
 
 impl Toile<'_> {
+    /// Les pixels `0xAARRGGBB`, `l` par ligne : pour qui dessine lui-meme.
+    pub fn pixels(&mut self) -> &mut [u32] { self.px }
     fn point(&mut self, x: i32, y: i32, rgb: u32, a: u32) {
         if x < 0 || y < 0 || x >= self.l || y >= self.h || a == 0 {
             return;

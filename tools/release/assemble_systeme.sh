@@ -175,6 +175,13 @@ mkdir -p "$SORTIE/usr/share/visuels/polices"
 cp assets/visuels/polices/*.ttf "$SORTIE/usr/share/visuels/polices/"
 userland/apps/visuels/prepare_icones.sh "$SORTIE/usr/share/visuels/icones"
 
+# BOUCHAUD_SMOOTH_V1 : la barre du bureau, avec les propres vues de Smooth.
+tools/release/build_smooth.sh "$SORTIE/bin/smooth" >/dev/null
+mkdir -p "$SORTIE/usr/share/smooth/icones"
+for i in src/assets/atelier/apps/*-72.png; do
+  cp "$i" "$SORTIE/usr/share/smooth/icones/$(basename "$i" -72.png).png"
+done
+
 # --- Qualification physique (BOUCHAUD_QUALIFICATION_PHYSIQUE_V1) -----------------------------
 # Les sondes utilisateur du partage de CPU et de la pression memoire, et le script qui les enchaine
 # avec les commandes wifi / bluetooth : `source /etc/bouchaud/qualification-physique.sh`.

@@ -70,6 +70,8 @@ pub struct Client {
     pub taille_accordee: Option<(u32, u32)>,
     /// Le client demande (vrai) ou rend (faux) l'ecran entier.
     pub plein_ecran_demande: Option<bool>,
+    /// Ou la barre a pose ses ilots, brut : seul `gui::smooth` le lit.
+    pub ilots: Option<Vec<u8>>,
     /// Le programme lance, tel que le bureau l'a demande : c'est lui, pas le
     /// titre (que le client choisit), qui designe l'icone d'une application
     /// d'Atelier (BOUCHAUD_ICONE_PAR_IMAGE_V1).
@@ -460,6 +462,7 @@ impl Client {
             generation_presse_papiers: 0,
             taille_demandee: None,
             plein_ecran_demande: None,
+            ilots: None,
             taille_accordee: None,
             onglets: false,
             tampons: Tampons::simple(),
@@ -470,6 +473,9 @@ impl Client {
         client.annonce_surface();
         Ok(client)
     }
+
+    /// L'etat du bureau, pour sa barre. Faux : le canal est plein, a redire.
+    pub fn envoie_etat_bureau(&mut self, texte: &str) -> bool { self.envoie(Genre::EtatBureau, texte.as_bytes()) }
 
     fn envoie(&mut self, genre: Genre, charge: &[u8]) -> bool {
         self.serie = self.serie.wrapping_add(1);
@@ -969,6 +975,10 @@ impl Client {
                     // Un programme d'arriere-plan ne prend pas l'ecran ; il peut le rendre.
                     if !actif || self.a_le_focus { self.plein_ecran_demande = Some(actif); }
                 }
+                false
+            }
+            Genre::IlotsBureau => {
+                self.ilots = Some(charge.to_vec());
                 false
             }
             Genre::ActionUsb => {

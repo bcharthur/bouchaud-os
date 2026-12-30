@@ -57,7 +57,14 @@ macro_rules! tuile {
 /// Les tuiles dans leur ordre propre (INDEPENDANT de `window::ICONS`).
 /// Le bureau comme le dock doivent utiliser `pour_kind` / `pour_app`, jamais
 /// le rang d'une icone de bureau : l'index 8 est Moniteur, 11 est DOOM.
-const SOURCES: [[&[u8]; 6]; 22] = [
+macro_rules! tuiles {
+    ($(tuile!($nom:literal)),+ $(,)?) => {
+        const SOURCES: [[&[u8]; 6]; 22] = [$(tuile!($nom)),+];
+        /// Le nom de chaque tuile : celui de son image, pour la barre en anneau 3.
+        pub const NOMS: [&str; 22] = [$($nom),+];
+    };
+}
+tuiles!(
     tuile!("navigateur"),
     tuile!("calculatrice"),
     tuile!("terminal"),
@@ -80,7 +87,7 @@ const SOURCES: [[&[u8]; 6]; 22] = [
     tuile!("energie"),
     tuile!("stockage"),
     tuile!("personnalisation"),
-];
+);
 
 pub const NOMBRE: usize = SOURCES.len();
 

@@ -11,6 +11,13 @@ fond ou de DejaVu, celle-ci fait foi.
 - **Une seule rangée, en bas** : processeur, mémoire, état (réseau, date, heure), pastille
   (application active, recherche), puis les applications. Rien n'est réservé en haut.
   Géométrie : `ilots.rs`, `dock.rs` ; bande commune : `disposition::ilots`.
+- **La barre est un programme** (BOUCHAUD_SMOOTH_V1) : `/bin/smooth`, les vues d'origine de
+  Smooth au-dessus de la bibliothèque `bo`. Le bureau lui envoie son état (`EtatBureau`, à
+  chaque changement et une fois par seconde) ; elle rend une image et la place de ses îlots
+  (`IlotsBureau`), que `src/gui/smooth.rs` borne à la bande. Le verre et les clics restent au
+  bureau, visés d'après ces places. Morte, elle est relancée (cinq fois au plus) ; d'ici là, ou
+  sans elle, la barre du noyau sert de repli. Clic droit sur une application : le menu de sa
+  fenêtre. Preuve : `tools/ci/banc_smooth.py`, `userland/apps/smooth/tests/barre.rs`.
 - **Deux panneaux** : la carte des applications (`lanceur.rs`) et les réglages rapides
   (`centre.rs`). Chacun sort de l'îlot qui l'ouvre.
 - **Verre** : fond flouté et ravivé, teinte en dégradé, liseré blanc d'un pixel qui

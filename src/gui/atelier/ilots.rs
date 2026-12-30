@@ -30,6 +30,9 @@ pub struct Rangee {
 }
 
 impl Rangee {
+    /// Une rangee posee par un autre : la barre de Smooth.
+    pub const fn posee(boites: [Boite; 4]) -> Rangee { Rangee { boites, gauche: 0 } }
+
     /// Vide (`w == 0`) quand l'ilot s'est efface.
     pub const fn boite(&self, i: Ilot) -> Boite { self.boites[i as usize] }
 
@@ -38,7 +41,7 @@ impl Rangee {
         let vus = || self.boites.iter().filter(|b| b.w > 0);
         let x = vus().map(|b| b.x).min().unwrap_or(0);
         let droite = vus().map(|b| b.x + b.w).max().unwrap_or(0);
-        Boite { x, y: self.boites[Ilot::Pastille as usize].y, w: droite - x, h: HAUTEUR }
+        Boite { x, y: self.boites[Ilot::Pastille as usize].y, w: droite - x, h: self.boites[Ilot::Pastille as usize].h.max(HAUTEUR) }
     }
 }
 

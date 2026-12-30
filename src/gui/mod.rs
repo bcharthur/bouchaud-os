@@ -90,6 +90,7 @@ pub fn pose_echelle_affichage(echelle: u32) -> u32 {
 pub mod surface;
 pub mod surface_tampons;
 pub mod visuels_widgets;
+pub mod smooth;
 pub mod reglage_demande;
 pub mod desktop;
 pub(crate) mod fenetres_publiees;
