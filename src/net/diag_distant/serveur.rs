@@ -788,7 +788,7 @@ impl Direct {
         while let Some(n) = self.session.en_attente.retire(&mut ligne) {
             let hello = match brdp::analyse(&ligne[..n]) {
                 Ok(Commande::Hello { .. }) if !self.session.authentifiee => true,
-                Ok(Commande::Souris { .. } | Commande::Touche { .. } | Commande::Quit) => false,
+                Ok(Commande::Souris { .. } | Commande::Geste { .. } | Commande::Touche { .. } | Commande::Quit) => false,
                 // Ce canal montre et pilote le bureau, rien d'autre.
                 _ => {
                     self.session.fermer = true;
