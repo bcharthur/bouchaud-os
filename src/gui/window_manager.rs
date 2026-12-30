@@ -2065,7 +2065,8 @@ fn boucle() {
             && !wins.iter().any(|w| matches!(&w.app, App::Navigateur { .. })) {
             // Lu AVANT le lancement, qui consomme l'URL. Le demarrage de
             // service reste reduit au Dock ; une ouverture d'URL se montre.
-            let montrer = crate::gui::services::url_en_attente();
+            let revient = crate::gui::services::prend_revient_visible();
+            let montrer = crate::gui::services::url_en_attente() || revient;
             lance_navigateur(&mut wins, home, &mut degats);
             if let Some(w) = wins.last_mut() {
                 if let App::Navigateur { client } = &mut w.app {
@@ -3394,6 +3395,7 @@ fn pompe_clients(wins: &mut Vec<Win>, recompose_aveugle: bool,
         }
         let zone_fenetre = zone_utile(w);
         let visible = !w.window.min;
+        let navigateur = matches!(w.app, App::Navigateur { .. });
         let a_le_focus = focus == Some(index);
         if let Some(client) = w.app.client_mut() {
             // Le presse-papiers suit le FOYER, et le foyer est connu ici et
@@ -3454,7 +3456,10 @@ fn pompe_clients(wins: &mut Vec<Win>, recompose_aveugle: bool,
                     gpu_sale |= crate::gui::composition::route_degat(w.window.id.get(), ecran, degats_routes);
                 }
             }
-            if client.fermeture_demandee || !client.vivant() {
+            if client.fermeture_demandee {
+                morts.push(index);
+            } else if !client.vivant() {
+                if navigateur { crate::gui::services::mort_visible(visible); }
                 morts.push(index);
             }
         }
