@@ -100,7 +100,8 @@ struct Console {
     /// Pile de tampons de capture. Quand elle n'est pas vide, la sortie texte
     /// est ecrite dans le tampon du sommet au lieu d'aller a l'ecran. La pile
     /// permet d'imbriquer redirections (`>`) et pipes (`|`).
-    captures: alloc::vec::Vec<alloc::string::String>,
+    /// Des OCTETS : un tube porte aussi une archive ou une image.
+    captures: alloc::vec::Vec<alloc::vec::Vec<u8>>,
 }
 
 static CONSOLE: SpinLockIrq<Console> = SpinLockIrq::new(Console {
@@ -388,11 +389,23 @@ pub fn capture_en_cours() -> bool { CAPTURES.load(Ordering::Acquire) != 0 }
 /// Demarre une capture (empile un tampon vide).
 pub fn capture_start() {
     CAPTURES.fetch_add(1, Ordering::AcqRel);
-    avec_console(|console| console.captures.push(alloc::string::String::new()));
+    avec_console(|console| console.captures.push(alloc::vec::Vec::new()));
 }
 
-/// Termine la capture courante et renvoie le texte accumule.
-pub fn capture_take() -> Option<alloc::string::String> {
+/// Une sortie de programme rejoint la capture telle quelle, octet pour octet.
+/// `false` : personne ne capture.
+pub fn capture_octets(octets: &[u8]) -> bool {
+    avec_console(|console| console.captures.last_mut().map(|c| c.extend_from_slice(octets)).is_some()) == Some(true)
+}
+
+/// Le `println!` des commandes, vers une capture.
+struct Vers<'a>(&'a mut alloc::vec::Vec<u8>);
+impl fmt::Write for Vers<'_> {
+    fn write_str(&mut self, s: &str) -> fmt::Result { self.0.extend_from_slice(s.as_bytes()); Ok(()) }
+}
+
+/// Termine la capture courante et renvoie les octets accumules.
+pub fn capture_take() -> Option<alloc::vec::Vec<u8>> {
     CAPTURES.fetch_sub(1, Ordering::AcqRel);
     avec_console(|console| console.captures.pop()).flatten()
 }
@@ -446,7 +459,7 @@ fn _print_vers(args: fmt::Arguments, serie: bool, capturable: bool) {
     // concurrent ne peut pas retirer le tampon entre les deux.
     let capturee = avec_console(|console| match console.captures.last_mut() {
         Some(top) if capturable => {
-            let _ = top.write_fmt(args);
+            let _ = Vers(top).write_fmt(args);
             true
         }
         _ => false,

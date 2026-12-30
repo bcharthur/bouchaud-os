@@ -26,12 +26,21 @@ from banc_bureau_ring3_entrees import FATAL  # noqa: E402
 # Le clavier du systeme est francais ; `sendkey` nomme les touches americaines.
 TOUCHES = {"a": "q", "q": "a", "z": "w", "w": "z", "m": "semicolon", " ": "spc", "/": "shift-dot", ".": "shift-comma",
            "?": "shift-m", ",": "m", "'": "4", "-": "6", "é": "2", "è": "7", "à": "0", "!": "slash", "\n": "ret",
-           ";": "comma", "|": "alt_r-6", '"': "3", ">": "shift-less"}
+           ";": "comma", "&": "1", "|": "alt_r-6", '"': "3", ">": "shift-less"}
 TOUCHES |= {str(n): f"shift-{n}" for n in range(10)}
 PROGRAMME = r"""
 #include <stdio.h>
 #include <unistd.h>
+#include <string.h>
+#define BRUT 100000
+static unsigned char o(int i) { return (unsigned char)(i * 167 + i / 256); }
 int main(int n, char **v) {
+  if (n == 2 && !strcmp(v[1], "brut")) { for (int i = 0; i < BRUT; i++) putchar(o(i)); return 0; }
+  if (n == 2 && !strcmp(v[1], "passe")) { int c; while ((c = getchar()) != EOF) putchar(c); return 0; }
+  if (n == 2 && !strcmp(v[1], "deluge")) { static char b[65536]; for (int i = 0; i < 160; i++) fwrite(b, 1, sizeof b, stdout); return 0; }
+  if (n == 4 && !strcmp(v[1], "juge")) { FILE *f = fopen(v[2], "rb"); int c, i = 0, k = v[3][0] - '0';
+    if (!f) return 1; while ((c = getc(f)) != EOF) { if (c != o(i % BRUT)) { printf("octet %d\n", i); return 1; } i++; }
+    printf("%d octets justes\n", i); return i != k * BRUT; }
   if (n == 1) { char l[256]; while (fgets(l, sizeof l, stdin)) printf("lu %s", l); return 0; }
   for (int i = 1; i <= 3; i++) { printf("ligne %d %s\n", i, n > 1 ? v[1] : ""); fflush(stdout); sleep(1); }
   return 3; }
@@ -153,6 +162,13 @@ class Banc(BancAssistant):
         self.commande("pwd ; parle deux", "pwd", 0)
         self.commande('parle "a;b" | grep "3 a;b"', "parle", 1)
         self.commande("echo bonjour | parle | grep \"lu bonjour\"", "echo", 1, "08c-tubes")
+        # Des octets, pas du texte : tubes, `>`, `>>` et `cat` n'en changent aucun.
+        self.commande("parle brut > /tmp/a ; cat /tmp/a > /tmp/b ; parle brut | parle passe > /tmp/c ; parle brut >> /tmp/c", "parle", 1)
+        self.commande("parle juge /tmp/a 1 && parle juge /tmp/b 1 && parle juge /tmp/c 2", "parle", 1, "08e-octets")
+        self.commande("cat /tmp/a | parle passe | cat > /tmp/d ; parle juge /tmp/d 1", "cat", 1)
+        # Trop pour un tube : la ligne echoue, l'etage suivant ne part pas.
+        self.commande("parle deluge | mkdir /tmp/apres", "parle", 0, "08f-trop")
+        self.commande("mkdir /tmp/apres", "mkdir", 1)
         depuis = self.taille()
         self.tape("parle long ; mkdir /tmp/trop\n")
         time.sleep(1)

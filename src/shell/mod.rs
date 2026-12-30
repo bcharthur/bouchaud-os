@@ -20,7 +20,7 @@ use crate::users;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use crate::kernel::sync::SpinLock;
-use core::sync::atomic::{AtomicI32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 
 // BOUCHAUD_SHELL_ETAT_VERROUILLE_V1 -- la fenetre Terminal execute une commande
 // sur son fil pendant que le bureau lit les variables exportees sur le sien :
@@ -32,13 +32,35 @@ pub(crate) fn last_status() -> i32 { LAST_STATUS.load(Ordering::Acquire) }
 fn set_status(c: i32) { LAST_STATUS.store(c, Ordering::Release) }
 
 /// Entree standard transmise a une commande via un pipe (`cmd1 | cmd2`).
-static STDIN: SpinLock<Option<String>> = SpinLock::new(None);
-fn set_stdin(data: Option<String>) {
+static STDIN: SpinLock<Option<Vec<u8>>> = SpinLock::new(None);
+fn set_stdin(data: Option<Vec<u8>>) {
     // L'ancienne valeur est liberee apres le verrou.
     let _ancienne = core::mem::replace(&mut *STDIN.lock(), data);
 }
 /// Recupere (et consomme) l'entree standard fournie par un pipe.
-pub fn take_stdin() -> Option<String> { STDIN.lock().take() }
+pub fn take_stdin_octets() -> Option<Vec<u8>> { STDIN.lock().take() }
+/// La meme, pour une commande qui traite du texte.
+pub fn take_stdin() -> Option<String> { take_stdin_octets().map(|o| String::from_utf8_lossy(&o).into_owned()) }
+
+/// Une sortie trop longue pour un tube ou un fichier : ce qui en manque ne se
+/// verrait pas, alors rien n'est transmis.
+static DEBORDE: AtomicBool = AtomicBool::new(false);
+pub(crate) fn deborde() { DEBORDE.store(true, Ordering::Release) }
+/// Sorties en cours vers un tube ou un fichier, et non vers quelqu'un.
+static TRANSMISSIONS: AtomicUsize = AtomicUsize::new(0);
+pub(crate) fn transmet() -> bool { TRANSMISSIONS.load(Ordering::Acquire) != 0 }
+fn commence_sortie() {
+    TRANSMISSIONS.fetch_add(1, Ordering::AcqRel);
+    vga::capture_start();
+}
+/// Ce qu'un etage a ecrit, ou `None` (et c'est dit) s'il y en avait trop.
+fn sortie_entiere() -> Option<Vec<u8>> {
+    TRANSMISSIONS.fetch_sub(1, Ordering::AcqRel);
+    let o = vga::capture_take().unwrap_or_default();
+    if !DEBORDE.swap(false, Ordering::AcqRel) { return Some(o); }
+    println!("sortie trop longue ({} Mio au plus) : rien n'a été transmis", crate::gui::apps::terminal_exec::TRANSMIS_MAX >> 20);
+    None
+}
 
 // --- Variables d'environnement --------------------------------------------
 
@@ -587,7 +609,7 @@ pub fn run_batch(script: &str) -> i32 {
 pub fn run_capture(line: &str, cwd: &mut usize) -> String {
     vga::capture_start();
     run_line_journalisee("gui", trim(line), cwd);
-    vga::capture_take().unwrap_or_default()
+    String::from_utf8_lossy(&vga::capture_take().unwrap_or_default()).into_owned()
 }
 
 /// Decoupe et execute une ligne (chainage + redirections). Un operateur entre
@@ -633,9 +655,9 @@ fn run_segment(seg: &str, cwd: &mut usize) -> i32 {
 
     match redir {
         Some((path, append)) => {
-            vga::capture_start();
+            commence_sortie();
             let code = run_pipeline(cmd, cwd);
-            let out = vga::capture_take().unwrap_or_default();
+            let Some(out) = sortie_entiere() else { return 1 };
             let path = unquote(&expand_vars(trim(path)));
             let rc = commands::redirect(&path, &out, append, *cwd);
             if rc != 0 { rc } else { code }
@@ -661,17 +683,20 @@ fn run_pipeline(cmd: &str, cwd: &mut usize) -> i32 {
         return dispatch(trim(&stages[0]), cwd);
     }
 
-    let mut input: Option<String> = None;
+    let mut input: Option<Vec<u8>> = None;
     let mut code = 0;
     let n = stages.len();
     for (idx, stage) in stages.iter().enumerate() {
         let stage = trim(stage);
         let last = idx == n - 1;
         set_stdin(input.take());
-        if !last { vga::capture_start(); }
+        if !last { commence_sortie(); }
         code = dispatch(stage, cwd);
-        if !last { input = Some(vga::capture_take().unwrap_or_default()); }
         set_stdin(None);
+        if !last {
+            input = sortie_entiere();
+            if input.is_none() { return 1; }
+        }
     }
     code
 }
