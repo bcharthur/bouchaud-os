@@ -88,7 +88,7 @@ def cle_pq_engagee(texte: str, nom: str) -> str | None:
 
 def _engagees(texte: str) -> list[tuple[str, str, str]]:
     sans = "\n".join(l.split("//", 1)[0] for l in texte.splitlines())
-    return re.findall(r'\(\s*"([^"]+)"\s*,\s*"([0-9a-f]{64})"\s*,\s*(?:None|Some\(\s*include_bytes!\("([^"/]+)"\)\s*\))\s*,?\s*\)', sans)
+    return re.findall(r'\(\s*"([^"]+)"\s*,\s*"([0-9a-f]{64})"\s*(?:,\s*(?:None|Some\(\s*include_bytes!\("([^"/]+)"\)\s*\))\s*)?,?\s*\)', sans)
 
 
 def signe(cle_pem: Path, donnees: bytes) -> bytes:
