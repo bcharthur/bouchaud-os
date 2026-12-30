@@ -105,6 +105,13 @@ pub enum Genre {
     /// Charge exacte `TOUT`. Le bureau n'obeit qu'a `/bin/visuels-reglages`,
     /// qui a le foyer (BOUCHAUD_EFFACEMENT_V1).
     EffaceDonnees = 17,
+    /// L'application previent la personne. Charge : sa phrase (UTF-8). Le bureau
+    /// signe la bulle du nom de l'application, borne la phrase et la cadence, et
+    /// se tait si sa fenetre est devant (BOUCHAUD_AVIS_V1).
+    Previent = 18,
+    /// Nautile a fini d'enregistrer un fichier. Charge : son chemin absolu. Le
+    /// bureau redige l'annonce, et n'obeit qu'au navigateur.
+    Telecharge = 19,
     // --- gestionnaire de fenetres -> client ---
     Surface = 0x100,
     Configure = 0x101,
@@ -150,6 +157,8 @@ impl Genre {
             14 => Genre::OuvreApplication,
             15 => Genre::OuvreDocument,
             17 => Genre::EffaceDonnees,
+            18 => Genre::Previent,
+            19 => Genre::Telecharge,
             10 => Genre::DemandeTaille,
             11 => Genre::PleinEcran,
             0x100 => Genre::Surface,

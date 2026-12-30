@@ -115,3 +115,19 @@ fn la_date_en_francais() {
     assert_eq!(d(951_782_400), "Nous sommes le mardi 29 février 2000, il est 00:00.");
     assert_eq!(d(-60), "Nous sommes le mercredi 31 décembre 1969, il est 23:59.");
 }
+
+#[test]
+fn le_releve_dit_la_meme_chose_ligne_a_ligne() {
+    let mut m = saine();
+    m.disque = Some((97, 100));
+    m.refus = vec![("Jeu\tpiege\nconstat=bien\tTout va bien".into(), "à Internet".into())];
+    m.incidents = vec![("Carnet".into(), "elle a manqué de mémoire".into(), 7_200)];
+    m.pieces = vec![bouchaud_agent_core::materiel::Piece { vendeur: 0x14c3, appareil: 0x7961,
+        role: bouchaud_agent_core::materiel::Role::Wifi, pilote: bouchaud_agent_core::materiel::Pilote::Aucun }];
+    let t = releve(&m);
+    assert!(t.lines().next().unwrap().starts_with("constat=grave\tLe disque est presque plein") && t.lines().next().unwrap().ends_with("\tStockage"), "{t}");
+    // Un nom ne fabrique ni champ ni ligne.
+    assert!(t.lines().all(|l| match l.split('=').next() { Some("constat") => l.matches('\t').count() == 3, Some("composant" | "incident") => l.matches('\t').count() == 2, _ => false }), "{t}");
+    assert_eq!(t.lines().filter(|l| l.starts_with("constat=")).count(), examine(&m).len() - 1, "le materiel a ses propres lignes");
+    assert!(t.contains("composant=attention\tLe Wi-Fi") && t.contains("incident=Carnet\telle a manqué de mémoire\til y a 2 h"), "{t}");
+}

@@ -106,6 +106,13 @@ pub(crate) unsafe fn appel(numero: u64, a: [u64; 6]) -> Result<u64> {
     if r < 0 { Err(erreur(r)) } else { Ok(r as u64) }
 }
 
+/// L'API de CE systeme, peut-etre plus ancien que l'application : (majeure, mineure).
+pub fn version() -> (u16, u16) {
+    // SAFETY : aucun argument.
+    let v = unsafe { appel(nr::VERSION, [0; 6]) }.unwrap_or(0);
+    ((v >> 16) as u16, v as u16)
+}
+
 /// Un droit sur UN objet. Le noyau refuse tout ce qu'elle ne porte pas ; elle se
 /// ferme quand elle disparait.
 #[derive(Debug, PartialEq, Eq)]

@@ -801,6 +801,17 @@ impl FileSystem {
         true
     }
 
+    /// Ajoute des octets, sans rien intercaler. `false` : rien n'est ecrit.
+    pub fn append_node_bytes(&mut self, idx: usize, data: &[u8]) -> bool {
+        let node = &mut self.nodes[idx];
+        if crate::fs::backing::is_disk_backed(idx) || node.creux != 0 || node.content.len() + data.len() > MAX_FILE_SIZE {
+            return false;
+        }
+        node.content.extend_from_slice(data);
+        self.touche(idx);
+        true
+    }
+
     pub fn append_node(&mut self, idx: usize, text: &str) {
         // Les gros fichiers de l'archive sont immuables pendant cette etape.
         if crate::fs::backing::is_disk_backed(idx) {

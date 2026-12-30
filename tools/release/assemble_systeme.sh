@@ -69,6 +69,7 @@ tools/release/build_fichiers.sh "$SORTIE/bin/fichiers-gui" >/dev/null
 # BOUCHAUD_API_NATIVE_V1 : les applications natives livrees avec le systeme.
 tools/release/build_application.sh userland/apps/carnet "$SORTIE/usr/share/bouchaud/applications/Carnet.bo" >/dev/null
 tools/release/build_application.sh userland/apps/meteo "$SORTIE/usr/share/bouchaud/applications/Météo.bo" >/dev/null
+tools/release/build_application.sh userland/apps/minuteur "$SORTIE/usr/share/bouchaud/applications/Minuteur.bo" >/dev/null
 
 # --- compositeur ring 3 ---------------------------------------------------------
 (cd userland/services/composited && OUT="$TRAVAIL/composited" bash ./build.sh >/dev/null)

@@ -24,7 +24,8 @@ pub const fn note<const N: usize>(genre: u32, o: &[u8]) -> Note<N> {
 }
 
 /// Declare l'application. Ce qui n'est pas annonce ici ne pourra pas meme etre
-/// demande. L'icone : 64 pixels de cote, RVBA, sans en-tete.
+/// demande. L'icone : 64 pixels de cote, RVBA, sans en-tete. `api` : la plus
+/// ancienne version du systeme qui suffit ; 1.11 si elle n'est pas dite.
 ///
 /// ```ignore
 /// bo::application! {
@@ -34,8 +35,8 @@ pub const fn note<const N: usize>(genre: u32, o: &[u8]) -> Note<N> {
 /// ```
 #[macro_export]
 macro_rules! application {
-    (nom: $nom:literal, version: $version:literal $(, documents: $d:ident)? $(, cles: $c:ident)? $(, reseau: [$($r:literal),+ $(,)?])? $(, icone: $i:literal)? $(,)?) => {
-        $crate::application!(@note concat!("api=1.11\nnom=", $nom, "\nversion=", $version, "\n",
+    (nom: $nom:literal, version: $version:literal $(, api: $api:literal)? $(, documents: $d:ident)? $(, cles: $c:ident)? $(, reseau: [$($r:literal),+ $(,)?])? $(, icone: $i:literal)? $(,)?) => {
+        $crate::application!(@note concat!("api=", $crate::application!(@api $($api)?), "\nnom=", $nom, "\nversion=", $version, "\n",
             $($crate::application!(@oui $d "acces=documents\n"),)? $($crate::application!(@oui $c "acces=cles\n"),)?
             $($("reseau=", $r, "\n",)+)?));
         $($crate::application!(@icone $i);)?
@@ -48,6 +49,8 @@ macro_rules! application {
                 $crate::manifeste::note($crate::manifeste::ICONE, include_bytes!($i) as &[u8; 64 * 64 * 4]);
         };
     };
+    (@api) => { "1.11" };
+    (@api $a:literal) => { $a };
     (@oui oui $t:literal) => { $t };
     (@note $texte:expr) => {
         const _: () = {

@@ -212,6 +212,31 @@ fn desinstaller_oublie() {
 }
 
 #[test]
+fn faire_taire_une_application() {
+    let mut r = Registre::neuf();
+    let (a, b) = (r.numero("Minuteur.bo"), r.numero("b.bo"));
+    assert!(!r.muette(a) && !r.muette(0) && !r.muette(99) && !r.rend_muette(0, true) && !r.rend_muette(99, true));
+    assert!(r.rend_muette(a, true) && !r.rend_muette(a, true));
+    assert!(r.muette(a) && !r.muette(b) && TOUTES.iter().all(|&p| r.decision(a, p) == Decision::Demander));
+    // Une ligne en `=` : un systeme plus ancien la saute, et garde les autres.
+    r.decide(b, Reseau, true, 0);
+    let texte = r.exporte();
+    assert_eq!(texte, "PERMISSIONS1\n+??? b.bo\n= muette Minuteur.bo\n");
+    let mut s = Registre::neuf();
+    s.importe(&texte);
+    let (a, b) = (s.numero("Minuteur.bo"), s.numero("b.bo"));
+    assert!(s.muette(a) && !s.muette(b) && s.permise(b, Reseau));
+    assert!(s.releve(0, |_| Presence::Installee, |_| 0).lines().any(|l| l.contains("Minuteur.bo") && l.ends_with("\t1")));
+    // Ni un autre editeur ni une reinstallation n'heritent du silence.
+    s.reconnait(a, Editeur::Cle([1; 32]), false);
+    assert!(s.muette(a));
+    s.reconnait(a, Editeur::Cle([2; 32]), false);
+    assert!(!s.muette(a));
+    s.rend_muette(a, true);
+    assert!(s.oublie("Minuteur.bo") && !s.muette(a));
+}
+
+#[test]
 fn le_journal_reste_lisible() {
     let mut r = Registre::neuf();
     let n = r.numero("a");
@@ -223,7 +248,7 @@ fn le_journal_reste_lisible() {
     assert_eq!(t.lines().filter(|l| l.starts_with("journal=")).count(), 4, "{t}");
     assert!(t.contains("journal=7\treseau\tbloque\t5000\ta\t1.2.3.4:80"), "{t}");
     assert!(t.contains("journal=6\tfichiers\tutilise\t1\ta\t/home/atelier/x?y"), "{t}");
-    assert!(t.starts_with("application=1\t1\ta\trefusee\t0\tpermise\t5000\tdemander\t0\tdemander\t0\t7\t-\n"), "{t}");
+    assert!(t.starts_with("application=1\t1\ta\trefusee\t0\tpermise\t5000\tdemander\t0\tdemander\t0\t7\t-\t0\n"), "{t}");
     // Borne, et chaque application absente sans reponse disparait de la liste.
     for i in 0..1000 { r.demande(n, Reseau, &format!("{i}"), true, 9); }
     assert!(r.releve(9, |_| Presence::Absente, |_| 0).lines().count() <= 201);

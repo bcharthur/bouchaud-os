@@ -15,7 +15,9 @@ echo 'namespace { void RenderLeopard() {} }'
 b 34 186; b 296 412; b 485 1127
 # Sans leurs trois boutons : la fenetre de Bouchaud porte deja les siens.
 echo 'void DrawLights(aj::Ctx&) {}'
-b 1148 1314; b 1678 1893
+# Sans leur ligne « Compte » : Bouchaud OS n'en a pas.
+b 1148 1196; echo '    y = SEARCH_Y + SEARCH_H + 14 - g_sideScroll;'
+b 1224 1314; b 1678 1893
 echo '}'
 # Leur verre : capsule, coin continu, panneau flottant, contour de fenetre.
 F=third_party/visuels/src/finder/tahoe.cpp

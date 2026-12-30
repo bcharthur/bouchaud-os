@@ -7,19 +7,22 @@
  * Source : /proc/bouchaud/permissions (src/kernel/security/permissions.rs) :
  *   application=numero installee nom, puis pour chaque permission : etat fois,
  *   puis les octets qu'elle a ranges dans son dossier prive, et son editeur
- *   (systeme, cle:…, empreinte:…, ou « - » avant son premier lancement)
+ *   (systeme, cle:…, empreinte:…, ou « - » avant son premier lancement), et 1
+ *   si la personne a coupe ses avis
  *   journal=il_y_a_s permission evenement fois application objet
  *
  * Action : message ActionPermission (13) au bureau, qui n'obeit qu'a ce
  * programme et seulement s'il a le foyer : numero (u16), permission, accordee.
  * accordee = 0 et la permission 0xFF : supprime les donnees de l'application ;
  * 0xFE : la desinstalle, donnees et acces compris (si installee = 2).
+ * 0xFD : ses avis, montres (1) ou non (0).
  *
  * Journal (lu par les bancs) :
  *   PERMISSIONS_RELEVE applications= journal=
  *   PERMISSIONS_BOUTON application= permission= etat= x= y=
  *   PERMISSIONS_DONNEES application= octets= sure= x= y=
  *   PERMISSIONS_RETRAIT application= sure= x= y=   (desinstaller)
+ *   PERMISSIONS_AVIS application= montres= x= y=
  *   PERMISSIONS_DEMANDE application= permission= accordee=
  */
 #include "client_gui.h"
@@ -27,17 +30,18 @@
 #define ACTION_PERMISSION 13u
 #define N_PERM 4
 /* Zones d'une ligne qui ne sont pas des permissions. */
-enum { SES_DONNEES = N_PERM, ELLE_MEME };
+enum { SES_AVIS = N_PERM, SES_DONNEES, ELLE_MEME };
+#define N_COL (N_PERM + 1) /* les permissions, puis les avis */
 #define G 360 /* la part gauche d'une ligne : nom, etat, boutons */
 
 static const char *const cles[N_PERM] = { "reseau", "fichiers", "cles", "graphique" };
-static const char *const titres[N_PERM] = { "Internet", "Mes fichiers", "Clés USB", "Carte 3D" };
+static const char *const titres[N_COL] = { "Internet", "Mes fichiers", "Clés USB", "Carte 3D", "Avis" };
 
 enum etat { DEMANDER, PERMISE, REFUSEE };
-struct appli { unsigned numero; int installee; char nom[72], editeur[24]; enum etat etat[N_PERM]; unsigned long long fois[N_PERM], octets; };
+struct appli { unsigned numero; int installee, native, muette; char nom[72], editeur[24]; enum etat etat[N_PERM]; unsigned long long fois[N_PERM], octets; };
 struct ligne { unsigned long long age; int perm; char quoi[16], nom[72], objet[200]; unsigned fois; };
 /* Une application native est un fichier `NOM.bo` : la personne connait NOM. */
-static void sans_suffixe(char *nom) { size_t n = strlen(nom); if (n > 3 && !strcmp(nom + n - 3, ".bo")) nom[n - 3] = 0; }
+static int sans_suffixe(char *nom) { size_t n = strlen(nom); int bo = n > 3 && !strcmp(nom + n - 3, ".bo"); if (bo) nom[n - 3] = 0; return bo; }
 
 static struct appli applis[128];
 static struct ligne lignes[200];
@@ -70,7 +74,7 @@ static void releve(void)
         if (fin) { *fin = 0; s = fin + 1; } else s += strlen(s);
         if (!strncmp(l, "application=", 12) && n_applis < 128) {
             struct appli *a = &applis[n_applis++]; l += 12;
-            a->numero = (unsigned)strtoul(champ(&l), 0, 10); a->installee = atoi(champ(&l)); COPIE(a->nom, champ(&l)); sans_suffixe(a->nom);
+            a->numero = (unsigned)strtoul(champ(&l), 0, 10); a->installee = atoi(champ(&l)); COPIE(a->nom, champ(&l)); a->native = sans_suffixe(a->nom);
             for (int p = 0; p < N_PERM; p++) {
                 char *e = champ(&l);
                 a->etat[p] = !strcmp(e, "permise") ? PERMISE : !strcmp(e, "refusee") ? REFUSEE : DEMANDER;
@@ -78,6 +82,7 @@ static void releve(void)
             }
             a->octets = strtoull(champ(&l), 0, 10);
             COPIE(a->editeur, champ(&l));
+            a->muette = atoi(champ(&l));
         } else if (!strncmp(l, "journal=", 8) && n_lignes < 200) {
             struct ligne *j = &lignes[n_lignes]; l += 8;
             j->age = strtoull(champ(&l), 0, 10);
@@ -100,6 +105,12 @@ static void demande(const struct appli *a, int perm, int accordee)
     uint8_t c[4] = { (uint8_t)a->numero, (uint8_t)(a->numero >> 8), (uint8_t)perm, (uint8_t)accordee };
     cg__envoie(ACTION_PERMISSION, c, sizeof c);
     fprintf(stderr, "PERMISSIONS_DEMANDE application=%u permission=%s accordee=%d\n", a->numero, cles[perm], accordee);
+}
+
+static void regle_avis(const struct appli *a)
+{
+    uint8_t c[4] = { (uint8_t)a->numero, (uint8_t)(a->numero >> 8), 0xFD, (uint8_t)a->muette };
+    cg__envoie(ACTION_PERMISSION, c, sizeof c);
 }
 
 /* Supprimer se confirme sur place : le premier clic arme le bouton, un second,
@@ -138,12 +149,12 @@ static void zone(int x, int y, int l, int h, int pg, int a, int p)
 
 /* Vert : permis. Rouge : refuse. Gris : jamais decide, donc refuse, et la
  * question se posera. */
-static void interrupteur(int cx, int y, const struct appli *a, int p)
+static void interrupteur(int cx, int y, enum etat e)
 {
     const struct at_toile *t = cg_toile();
-    int x = cx - 21, allume = a->etat[p] == PERMISE;
+    int x = cx - 21, allume = e == PERMISE;
     at_pave(t, x, y, 42, 22, 11, allume ? AT_SUCCES : AT_VOILE, allume ? 255 : 46);
-    at_pave(t, allume ? x + 22 : x + 2, y + 2, 18, 18, 9, allume ? AT_SUR_ACCENT : a->etat[p] == REFUSEE ? AT_DANGER : AT_TENUE, 255);
+    at_pave(t, allume ? x + 22 : x + 2, y + 2, 18, 18, 9, allume ? AT_SUR_ACCENT : e == REFUSEE ? AT_DANGER : AT_TENUE, 255);
 }
 
 static void bouton_sur(int x, int y, int l, const struct appli *a, int i, int quoi, const char *s)
@@ -159,9 +170,9 @@ static void nom_court(int x, int y, const char *s, int xmax) { at_ecrit_court(cg
  * permet. */
 static void dessine_titres(int W)
 {
-    int x = 16, col = (W - 32 - G) / N_PERM;
+    int x = 16, col = (W - 32 - G) / N_COL;
     cg_boite(0, 88, W, ENTETE - 88, AT_CONTENU);
-    for (int p = 0; p < N_PERM; p++) {
+    for (int p = 0; p < N_COL; p++) {
         int cx = x + G + col * p + col / 2, l = atelier_largeur(&cg_p12, titres[p]);
         cg_texte(&cg_p12, cx - l / 2, 96, titres[p], AT_DOUCE, 1, W);
     }
@@ -170,7 +181,7 @@ static void dessine_titres(int W)
 static int dessine_applis(int y, int W)
 {
     const struct at_toile *t = cg_toile();
-    int x = 16, L = W - 32, col = (L - G) / N_PERM;
+    int x = 16, L = W - 32, col = (L - G) / N_COL;
     if (!n_applis) {
         cg_texte(&cg_p14, x, y + 8, lu ? "Aucune application téléchargée." : "Le relevé du système est illisible.", AT_ENCRE, 1, W);
         cg_texte(&cg_p13, x, y + 34, "Installez un programme Linux ou Windows depuis Logiciels : il apparaîtra ici, sans aucun droit.", AT_DOUCE, 0, W - 16);
@@ -205,11 +216,19 @@ static int dessine_applis(int y, int W)
         cg_texte(&cg_p12, x + 14, y + 30, s, permises ? AT_ENCRE : AT_DOUCE, 0, x + 174);
         for (int p = 0; p < N_PERM; p++) {
             int cx = x + G + col * p + col / 2;
-            interrupteur(cx, y + 9, a, p);
+            interrupteur(cx, y + 9, a->etat[p]);
             const char *e = a->etat[p] == PERMISE ? (a->fois[p] ? "utilisé" : "permis") : a->etat[p] == REFUSEE ? "refusé" : "demandera";
             int l = atelier_largeur(&cg_p12, e);
             cg_texte(&cg_p12, cx - l / 2, y + 34, e, a->etat[p] == REFUSEE ? AT_DANGER : AT_DOUCE, 0, W);
             zone(cx - col / 2, y, col, 54, -1, i, p);
+        }
+        /* Les autres programmes n'ont pas d'avis : rien a regler. */
+        if (a->native) {
+            int cx = x + G + col * SES_AVIS + col / 2;
+            const char *e = a->muette ? "coupés" : "montrés";
+            interrupteur(cx, y + 9, a->muette ? DEMANDER : PERMISE);
+            cg_texte(&cg_p12, cx - atelier_largeur(&cg_p12, e) / 2, y + 34, e, AT_DOUCE, 0, W);
+            zone(cx - col / 2, y, col, 54, -1, i, SES_AVIS);
         }
     }
     return y;
@@ -265,7 +284,7 @@ static void dessine(uint32_t l, uint32_t h)
     cg_boite(0, 0, W, 88, AT_CONTENU);
     if (!page && n_applis) dessine_titres(W);
     cg_texte(&cg_p16, 16, 14, "Ce que vos applications ont le droit de faire", AT_ENCRE, 1, W - 230);
-    cg_texte(&cg_p12, 16, 38, "Rien n'est permis sans votre accord. Un accès retiré est coupé tout de suite.", AT_DOUCE, 0, W - 230);
+    cg_texte(&cg_p12, 16, 38, "Aucun accès sans votre accord. Un accès retiré est coupé tout de suite.", AT_DOUCE, 0, W - 230);
     at_segments(cg_toile(), &cg_p13, W - 226, 16, 210, 30, onglets, 2, page);
     zone(W - 226, 16, 105, 30, 0, -1, -1);
     zone(W - 121, 16, 105, 30, 1, -1, -1);
@@ -281,6 +300,11 @@ static void dessine(uint32_t l, uint32_t h)
         if (zones[i].perm == ELLE_MEME) {
             k += (size_t)snprintf(tout + k, sizeof tout - k, "PERMISSIONS_RETRAIT application=%u sure=%d x=%d y=%d nom=%s\n",
                                   a->numero, armee(a, ELLE_MEME), zones[i].x + zones[i].l / 2, zones[i].y + zones[i].h / 2, a->nom);
+            continue;
+        }
+        if (zones[i].perm == SES_AVIS) {
+            k += (size_t)snprintf(tout + k, sizeof tout - k, "PERMISSIONS_AVIS application=%u montres=%d x=%d y=%d nom=%s\n",
+                                  a->numero, !a->muette, zones[i].x + zones[i].l / 2, zones[i].y + zones[i].h / 2, a->nom);
             continue;
         }
         if (zones[i].perm == SES_DONNEES) {
@@ -304,6 +328,7 @@ static void clic(int x, int y)
         if (x < z->x || x >= z->x + z->l || y < z->y || y >= z->y + z->h) continue;
         if (z->page >= 0) { page = z->page; defile = 0; }
         else if (y < (page ? 88 : ENTETE)) return;
+        else if (z->perm == SES_AVIS) regle_avis(&applis[z->appli]);
         else if (z->perm >= N_PERM) supprime(&applis[z->appli], z->perm);
         else demande(&applis[z->appli], z->perm, applis[z->appli].etat[z->perm] != PERMISE);
         return;

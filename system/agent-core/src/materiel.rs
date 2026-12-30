@@ -95,28 +95,33 @@ pub fn manques(pieces: &[Piece]) -> Vec<(String, &'static str)> {
     }, conseil(x.role, marche))).collect()
 }
 
+/// Chaque fonction de l'ordinateur en une phrase, ce qui manque d'abord :
+/// (pilote, phrase, conseil).
+pub fn etats(pieces: &[Piece]) -> Vec<(Pilote, String, &'static str)> {
+    let mut v: Vec<_> = manques(pieces).into_iter().map(|(dit, conseil)| (Pilote::Aucun, dit, conseil)).collect();
+    v.extend(fonctions(pieces).into_iter().filter_map(|f| Some(match (f.pilote, f.role) {
+        (Pilote::Oui, r) => (Pilote::Oui, format!("{} a son pilote ({}).", sujet(r), f.noms), ""),
+        (Pilote::JamaisEssaye, r) => (Pilote::JamaisEssaye, format!("{} a un pilote, encore jamais essayé sur ce modèle ({}).", sujet(r), f.noms), ""),
+        // Le micrologiciel a pose l'image : elle sert, sans plus.
+        (Pilote::Aucun, Role::Ecran) => (Pilote::Oui, format!("L'écran marche dans le mode choisi au démarrage, sans accélération ({}).", f.noms), ""),
+        (Pilote::Aucun, _) => return None,
+    })));
+    v
+}
+
 /// `diagnostic materiel`
 pub fn raconte(pieces: &[Piece]) -> String {
     if pieces.is_empty() { return "Aucun composant n'a pu être relevé.".into(); }
-    let manques = manques(pieces);
-    let mut t = String::from(match manques.len() {
+    let etats = etats(pieces);
+    let mut t = String::from(match etats.iter().filter(|e| e.0 == Pilote::Aucun).count() {
         0 => "Tous les composants reconnus de cet ordinateur ont leur pilote.",
         1 => "Un composant de cet ordinateur n'a pas de pilote :",
         _ => "Plusieurs composants de cet ordinateur n'ont pas de pilote :",
     });
-    for (dit, conseil) in &manques {
-        t.push_str("\n  !  ");
+    for (pilote, dit, conseil) in &etats {
+        t.push_str(match pilote { Pilote::Aucun => "\n  !  ", Pilote::JamaisEssaye => "\n  ?  ", Pilote::Oui => "\n  ok " });
         t.push_str(dit);
         if !conseil.is_empty() { t.push_str("\n     -> "); t.push_str(conseil); }
-    }
-    for f in fonctions(pieces) {
-        t.push_str(&match (f.pilote, f.role) {
-            (Pilote::Oui, r) => format!("\n  ok {} a son pilote ({}).", sujet(r), f.noms),
-            (Pilote::JamaisEssaye, r) => format!("\n  ?  {} a un pilote, encore jamais essayé sur ce modèle ({}).", sujet(r), f.noms),
-            // Le micrologiciel a pose l'image : elle sert, sans plus.
-            (Pilote::Aucun, Role::Ecran) => format!("\n  ok L'écran marche dans le mode choisi au démarrage, sans accélération ({}).", f.noms),
-            (Pilote::Aucun, _) => continue,
-        });
     }
     t.push_str("\n  --  Un pavé tactile, une caméra ou une batterie ne se voient pas ici.\n  --  Rien de tout cela n'a quitté cette machine.");
     t
