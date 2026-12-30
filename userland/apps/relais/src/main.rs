@@ -107,9 +107,10 @@ fn sert(p: &Poste<Message>, mut s: Stream, code: &str, posee: &Posee) {
     if let Err(e) = &r { bo::journal(&format!("RELAIS client={:?}", e.kind())); }
     // Rien ne lui a ete repondu : sa place se rend tout de suite.
     if r.as_ref().is_err_and(|e| pourquoi(e).1.is_empty()) { return; }
-    // Tout est parti ne veut pas dire tout est arrive.
+    // Tout est parti ne veut pas dire tout est arrive : seul un telephone qui
+    // raccroche apres avoir tout lu le confirme.
     let fin = s.termine(Duration::from_secs(20));
-    if let Ok(Some(nom)) = r { p.envoie(if fin == Err(Error::Ferme) { Message::Manque(nom) } else { Message::Pris(nom) }); }
+    if let Ok(Some(nom)) = r { p.envoie(if fin.is_ok() { Message::Pris(nom) } else { Message::Manque(nom) }); }
 }
 
 /// Lit sans laisser l'autre faire durer : l'echeance vaut pour le tout.
@@ -335,7 +336,7 @@ impl Relais {
                 self.recus.insert(0, r);
             }
             Message::Interrompu(nom, raison) => { bo::journal(&format!("RELAIS interrompu=1 raison=\"{raison}\"")); self.message = format!("« {nom} » est effacé : {raison}."); }
-            Message::Manque(nom) => { bo::journal("RELAIS manque=1"); self.message = format!("Le téléphone n'a pas pris « {nom} » en entier."); }
+            Message::Manque(nom) => { bo::journal("RELAIS manque=1"); self.message = format!("« {nom} » n'est peut-être pas arrivé en entier sur le téléphone."); }
             Message::Range(cle, r) => {
                 bo::journal(&format!("RELAIS range={r:?}"));
                 for x in self.recus.iter_mut().filter(|x| x.cle == cle) { x.en_cours = false; }

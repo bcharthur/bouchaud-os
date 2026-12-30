@@ -41,7 +41,7 @@ impl Site {
         let repetable = matches!(methode, "GET" | "HEAD") && corps.is_none();
         if let Some((mut s, quand)) = self.ouverte.take() {
             if repetable || quand.elapsed() < FRAICHE {
-                match self.echange(&mut s, &demande) {
+                match self.echange(&mut s, &demande, methode == "HEAD") {
                     Ok((r, suite)) => { if suite { self.ouverte = Some((s, Instant::now())); } return Ok(r); }
                     Err((Error::Ferme, true)) if repetable => {}
                     Err((e, _)) => return Err(e),
@@ -49,14 +49,14 @@ impl Site {
             }
         }
         let mut s = self.reseau.securise()?;
-        let (r, suite) = self.echange(&mut s, &demande).map_err(|(e, _)| e)?;
+        let (r, suite) = self.echange(&mut s, &demande, methode == "HEAD").map_err(|(e, _)| e)?;
         if suite { self.ouverte = Some((s, Instant::now())); }
         Ok(r)
     }
 
     /// La reponse, et si la connexion peut resservir. L'erreur dit si RIEN n'etait
-    /// encore arrive.
-    fn echange(&self, s: &mut Secure, demande: &[u8]) -> std::result::Result<(Reponse, bool), (Error, bool)> {
+    /// encore arrive. `tete` : la reponse annonce un corps qu'elle n'envoie pas.
+    fn echange(&self, s: &mut Secure, demande: &[u8], tete: bool) -> std::result::Result<(Reponse, bool), (Error, bool)> {
         s.write_all(demande).map_err(|_| (s.panne(), true))?;
         let mut brut = Vec::new();
         let complete = loop {
@@ -67,9 +67,9 @@ impl Site {
                 Err(e) => return Err((e, brut.is_empty())),
             }
             if brut.len() > self.max.saturating_add(64 << 10) { return Err((Error::TropGrand, false)); }
-            if http::http_complet(&brut) { break true; }
+            if if tete { http::entetes_complets(&brut) } else { http::http_complet(&brut) } { break true; }
         };
-        lue(&brut, complete, self.max).map_err(|e| (e, false))
+        lue(&brut, complete, tete, self.max).map_err(|e| (e, false))
     }
 }
 
@@ -91,11 +91,13 @@ fn requete(hote: &str, methode: &str, chemin: &str, entetes: &[(&str, &str)], co
 }
 
 /// `complete` : le cadrage dit que tout est la ; sinon le serveur a DIT sa fin.
-fn lue(brut: &[u8], complete: bool, max: usize) -> Result<(Reponse, bool)> {
+fn lue(brut: &[u8], complete: bool, tete: bool, max: usize) -> Result<(Reponse, bool)> {
     let mut r = http::analyse(brut).ok_or(Error::Invalide)?;
     let annoncee = r.entete("content-length").is_some() || r.entete("transfer-encoding").is_some();
     if !complete && annoncee { return Err(Error::Ferme); }
     match r.entete("content-encoding").map(str::to_ascii_lowercase).as_deref() {
+        // Rien n'est venu, et rien ne devait venir.
+        _ if tete || matches!(r.statut, 204 | 304) => r.corps.clear(),
         None | Some("identity") => {}
         Some("gzip" | "x-gzip") => {
             if r.corps.is_empty() { return Err(Error::Invalide); }
@@ -127,7 +129,10 @@ mod tests {
 
     #[test]
     fn la_connexion_ne_ressert_que_si_tout_est_dit() {
-        let ok = |r: &[u8], complete| lue(r, complete, 100).map(|(r, garde)| (r.corps, garde));
+        let ok = |r: &[u8], complete| lue(r, complete, false, 100).map(|(r, garde)| (r.corps, garde));
+        let (r, garde) = lue(b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 900\r\n\r\n", true, true, 100).unwrap();
+        assert!(r.corps.is_empty() && garde && r.entete("content-length") == Some("900"), "HEAD");
+        assert_eq!(ok(b"HTTP/1.1 304 Not Modified\r\nContent-Encoding: gzip\r\n\r\n", true), Ok((vec![], true)));
         assert_eq!(ok(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nab", true), Ok((b"ab".to_vec(), true)));
         assert_eq!(ok(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: Close\r\n\r\nab", true), Ok((b"ab".to_vec(), false)));
         assert_eq!(ok(b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nab", true), Ok((b"ab".to_vec(), false)));

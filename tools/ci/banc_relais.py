@@ -113,6 +113,15 @@ class Banc(banc_service.Banc):
         self.coupe(s)
         self.exige(lus > 0 and self.attend(r"RELAIS manque=1", 30, avant) is not None, "le telephone lache au milieu : la personne le sait")
         self.exige("RELAIS pris" not in self.texte()[avant:], "et rien ne pretend qu'il l'a pris")
+        # Il ne raccroche pas et ne lit plus : rien ne confirme qu'il a tout.
+        avant = self.taille()
+        with self.branche() as s:
+            s.sendall(f"GET {code}/prendre HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+            lus = 0
+            while lus < len(GROS):
+                lus += len(s.recv(1 << 20))
+            muet = self.attend(r"RELAIS manque=1", 40, avant)
+        self.exige(muet is not None and "RELAIS pris" not in self.texte()[avant:], "un telephone muet n'est pas dit servi")
         self.exige(self.telephone("GET", code + "/prendre")[1] == GROS, "il recommence, et l'a en entier")
 
     def ensemble(self, code: str):
