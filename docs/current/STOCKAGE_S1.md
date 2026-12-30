@@ -53,7 +53,7 @@ La collecte retient maintenant chaque dossier, **avant** son contenu, ainsi que 
 - Fichiers s'ouvre sur le dossier personnel ; Accueil le désigne, et Documents, Images et Téléchargements n'y sont plus « absents ».
 - Un double-clic sur un fichier texte, code ou sans extension (≤ 256 Kio), ou l'entrée **Ouvrir dans Notes** du menu contextuel, ouvre une fenêtre « Notes — nom ». L'application dépose une demande que le bureau prend au tour suivant.
 - Notes ouvre et enregistre **n'importe quel chemin**. Sous `/persist`, F2 est une transaction disque immédiate (sémantique `fsync`), et la marque PERSIST suit le fichier réellement édité.
-- La barre d'état de Fichiers indique « Sur le disque · persistant » ou « RAMFS · non persistant », selon le dossier courant.
+- La barre d'état de Fichiers indique « Gardé sur le disque » ou « Effacé à l’extinction », selon le dossier courant.
 
 ## Preuves
 

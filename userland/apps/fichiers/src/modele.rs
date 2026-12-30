@@ -81,7 +81,7 @@ pub enum Cible {
     Retour,
     Avance,
     Parent,
-    /// Segment `i` du fil d'Ariane (0 = racine).
+    /// Segment `i` du fil d'Ariane (0 : son depart).
     Segment(usize),
     VueGrille,
     VueListe,

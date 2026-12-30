@@ -425,7 +425,7 @@ Branche `claude/atelier-fichiers-20261104`, issue de la tête de la PR #243.
 | Barre de navigation | Précédent, Suivant et Parent (glyphes Lucide, grisés quand inactifs) ; fil d'Ariane cliquable (« Racine › home › … », qui s'abrège par le milieu avec une ellipse) ; bascule Grille / Liste. |
 | Barre latérale | **Favoris** : Accueil, Documents, Images, Téléchargements. **Emplacements** : Racine, Applications, Temporaire. Le dossier courant est surligné. |
 | Contenu | Grille (cellules de 104×100, icônes de 48 px) ou liste (Nom, Type, Taille ; icônes de 20 px). Survol, sélection et état vide. |
-| Barre d'état | Nombre d'éléments, élément sélectionné (type, taille) ou résultat de la dernière action ; à droite, « RAMFS · non persistant ». |
+| Barre d'état | Nombre d'éléments, élément sélectionné (type, taille) ou résultat de la dernière action ; à droite, « Gardé sur le disque » ou « Effacé à l’extinction ». |
 | Menu contextuel | Au clic droit. Sur un dossier : Ouvrir, Copier le chemin, Propriétés. Sur un fichier : Copier le chemin, Propriétés. Sur le fond : Afficher en grille, Afficher en liste, Copier le chemin du dossier. |
 
 **Icônes.** Fabriquées par `fabrique-atelier.py` :
