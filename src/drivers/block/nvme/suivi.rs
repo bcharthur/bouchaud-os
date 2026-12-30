@@ -387,3 +387,13 @@ impl AnneauSoumission {
         }
     }
 }
+
+/// Une echeance compte-t-elle comme un NOUVEAU silence du disque ?
+///
+/// Les commandes en vol pendant un meme silence expirent ensemble : quatre
+/// lectures coincees deux secondes ne sont pas quatre delais consecutifs.
+/// Seule une commande partie APRES la derniere echeance dit que le disque se
+/// tait encore.
+pub fn nouveau_silence(depart_ms: u64, derniere_echeance_ms: u64) -> bool {
+    depart_ms >= derniere_echeance_ms
+}
