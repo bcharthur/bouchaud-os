@@ -1963,17 +1963,8 @@ fn draw_lanceur(mx: i32, my: i32) {
             }
             nom
         } else {
-            // L'icone officielle du paquet. Sans elle, la case d'une application
-            // tierce reste sans image : jamais d'icone inventee. La Bibliotheque,
-            // application du systeme, partage celle de Logiciels.
             let app = &installees[i - integrees];
-            if let Some(png) = &app.icone {
-                crate::gui::icones::dessine_externe(png, x, y, cote as usize);
-            } else if app.exec == crate::gui::bibliotheque::CHEMIN_BIBLIOTHEQUE {
-                if let Some(icone) = crate::gui::icones::pour_kind(window::KIND_LOGICIELS) {
-                    crate::gui::icones::dessine(icone, x, y, cote as usize);
-                }
-            }
+            icone_installee(app, x, y, cote as usize);
             &app.nom
         };
         let nom = tronque_a_la_largeur(nom, (c.w - 8) as usize, 12.0, false);
@@ -2029,6 +2020,12 @@ fn draw_recherche(mx: i32, my: i32) {
         let (icone, genre) = match &e.quoi {
             crate::gui::recherche::Quoi::Application(kind) =>
                 (crate::gui::icones::pour_kind(*kind), "Application"),
+            crate::gui::recherche::Quoi::Installee(exec) => {
+                if let Some(app) = crate::gui::bibliotheque::liste().iter().find(|a| a.exec == *exec) {
+                    icone_installee(app, (c.x + 10) as usize, (c.y + 6) as usize, 28);
+                }
+                (None, "Application")
+            }
             crate::gui::recherche::Quoi::Dossier(_) => (Some(3), "Dossier"),
             crate::gui::recherche::Quoi::Fichier(_) => (Some(4), "Fichier"),
         };
@@ -2040,6 +2037,19 @@ fn draw_recherche(mx: i32, my: i32) {
         let w = fb::text_width(genre, 12.0, false) as i32;
         fb::draw_text_prop((c.x + c.w - w - 14) as usize, (c.y + 13) as usize, genre,
             if choisi { p.sur_accent } else { p.encre_tenue }, 12.0, false);
+    }
+}
+
+/// L'icone officielle du paquet. Sans elle, une application tierce reste sans
+/// image : jamais d'icone inventee. La Bibliotheque, application du systeme,
+/// partage celle de Logiciels.
+fn icone_installee(app: &crate::gui::bibliotheque::Installee, x: usize, y: usize, cote: usize) {
+    if let Some(png) = &app.icone {
+        crate::gui::icones::dessine_externe(png, x, y, cote);
+    } else if app.exec == crate::gui::bibliotheque::CHEMIN_BIBLIOTHEQUE {
+        if let Some(icone) = crate::gui::icones::pour_kind(window::KIND_LOGICIELS) {
+            crate::gui::icones::dessine(icone, x, y, cote);
+        }
     }
 }
 

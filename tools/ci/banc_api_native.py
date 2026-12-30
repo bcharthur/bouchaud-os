@@ -199,11 +199,27 @@ class Banc(banc_permissions.Banc):
         time.sleep(1.5)
         avant = self.lance("Carnet")
         self.exige(self.attend(r"CARNET pret lignes=2", 20, avant) is not None, "rouverte, elle retrouve ses deux lignes")
+        self.recherche(ox, oy)
         avant = self.lance("Futur")
         self.exige(self.attend(r'BOUCHAUD_NOTIFICATION titre="Futur ne s.ouvre pas" detail="Mettez Bouchaud', 10, avant) is not None,
                    "une application trop recente dit pourquoi elle ne s'ouvre pas")
         time.sleep(0.8)
         self.capture("07-trop-recente")
+
+    def recherche(self, ox: int, oy: int):
+        """Taper dans le lanceur ouvert cherche aussi parmi les applications installees."""
+        g = self.attend(r"FENETRE_GEOMETRIE .* fermer_x=(\d+) fermer_y=(\d+) titre=Carnet", 10, self.texte().rfind("CARNET pret"))
+        if g: self.clique(int(g.group(1)), int(g.group(2)))
+        time.sleep(1.5)
+        x, y, l, h = map(int, re.findall(r"BOUCHAUD_ATELIER_DEMARRER fenetres=\d+ x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)", self.texte())[-1])
+        self.clique(x + l // 2, y + h // 2)
+        time.sleep(1.2)
+        self.tape("c", "q", "r", "n", "e", "t")
+        time.sleep(0.8)
+        self.capture("08-recherche")  # clavier francais : « q » donne a
+        avant = self.taille()
+        self.tape("ret")
+        self.exige(self.attend(r"CARNET pret lignes=2", 20, avant) is not None, "taper son nom et Entree l'ouvre")
 
     def bilan(self) -> int:
         print(f"BANC_API_NATIVE controles_ok={self.oks} echecs={len(self.echecs)}")

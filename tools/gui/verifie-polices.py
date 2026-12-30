@@ -63,6 +63,13 @@ def fichiers_declares_en_octets() -> set[str]:
     # `DejaVuSans.ttf` passe par `gui::font::FONT_DATA` plutot que par un
     # `include_bytes!` direct : c'est la meme police, chargee une seule fois
     # pour le rasterizer du bureau.
+    # BOUCHAUD_POLICES_COMPRESSEES_V1 : embarquees compressees. Il faut les DEUX
+    # moities : `build.rs` qui compresse le fichier, `polices.rs` qui l'inclut.
+    construction = (RACINE / "build.rs").read_text(encoding="utf-8")
+    liste = re.search(r"for nom in \[([^\]]*)\] \{\s*let chemin = format!\(\"src/assets/fonts/", construction)
+    compressees = set(re.findall(r'"([^"]+)"', liste.group(1))) if liste else set()
+    inclus |= compressees & set(
+        re.findall(r'include_bytes!\(concat!\(env!\("OUT_DIR"\), "/([^"]+)\.deflate"\)\)', source))
     if "FONT_DATA" in source:
         police = RACINE / "src" / "gui" / "font.rs"
         for nom in re.findall(

@@ -675,6 +675,7 @@ fn ouvre_resultat(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n
     use crate::gui::recherche::Quoi;
     match entree.quoi {
         Quoi::Application(kind) => lance_par_kind(wins, home, degats, spawn_n, kind),
+        Quoi::Installee(exec) => { lance_installee(wins, home, degats, &exec, &entree.nom); }
         Quoi::Dossier(chemin) => lance_fichiers(wins, home, degats, Some(&chemin)),
         Quoi::Fichier(chemin) => {
             ouvre_dans_notes(wins, home, degats, &chemin);
@@ -1088,7 +1089,7 @@ fn boucle() {
         // BOUCHAUD_PAQUETS_V1 : la Bibliotheque demande de lancer une application installee.
         if let Some((id, nom, exec)) = crate::gui::bibliotheque::prend_demande() {
             crate::serial_println!("BOUCHAUD_PKG_LANCE id={} exec={}", id, exec);
-            lance_application_zone(&mut wins, home, &mut degats, &exec, &nom, (700, 480));
+            lance_installee(&mut wins, home, &mut degats, &exec, &nom);
         }
         if let Some(nom) = crate::gui::recherche::prends_fermeture() {
             // Le titre de Nautile est celui de sa page : son programme le designe.
@@ -3759,6 +3760,16 @@ fn ouvre_dans_notes(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, chemi
     lance_application_zone_env(wins, home, degats, CHEMIN_NOTES, &titre, ZONE_NOTES, &env);
 }
 
+/// Ouvre une application de la bibliotheque, d'ou que vienne la demande : le
+/// lanceur, la recherche ou la Bibliotheque.
+fn lance_installee(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, exec: &str, nom: &str) -> bool {
+    if exec.ends_with(crate::gui::bibliotheque::NATIVE) {
+        ouvre_native(wins, home, degats, exec)
+    } else {
+        lance_application_zone(wins, home, degats, exec, nom, (700, 480))
+    }
+}
+
 /// BOUCHAUD_API_NATIVE_V1 : ouvre une application native. Ce qui n'en est pas une
 /// ne se lance pas d'ici, quel que soit son nom : seul le manifeste confine.
 fn ouvre_native(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, chemin: &str) -> bool {
@@ -4444,11 +4455,7 @@ fn handle_click(
                 // Une application de la bibliotheque (BOUCHAUD_PAQUETS_V1).
                 if let Some(app) = crate::gui::bibliotheque::liste().get(row - window::applications()) {
                     crate::serial_println!("BOUCHAUD_PKG_LANCE id={} exec={}", app.id, app.exec);
-                    fenetre_ouverte = if app.exec.ends_with(crate::gui::bibliotheque::NATIVE) {
-                        ouvre_native(wins, home, degats, &app.exec)
-                    } else {
-                        lance_application_zone(wins, home, degats, &app.exec, &app.nom, (700, 480))
-                    };
+                    fenetre_ouverte = lance_installee(wins, home, degats, &app.exec, &app.nom);
                 }
             } else if let Some(&(_, kind)) = MENU.get(row) {
                 if kind == usize::MAX {

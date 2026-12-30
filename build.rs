@@ -85,6 +85,17 @@ fn main() {
         .expect("parse bundled DejaVu Sans");
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
 
+    // BOUCHAUD_POLICES_COMPRESSEES_V1 : ces trois polices ne servent qu'une fois
+    // par demarrage. La partition d'un slot est de taille fixe et le noyau y est
+    // range tel quel : compressees, elles y prennent moitie moins.
+    for nom in ["DejaVuSans-Bold.ttf", "DejaVuSansMono.ttf", "DejaVuSansMono-Bold.ttf"] {
+        let chemin = format!("src/assets/fonts/{nom}");
+        println!("cargo:rerun-if-changed={chemin}");
+        let octets = fs::read(&chemin).expect("police embarquee");
+        fs::write(output.join(format!("{nom}.deflate")), miniz_oxide::deflate::compress_to_vec(&octets, 10))
+            .expect("ecrire la police compressee");
+    }
+
     for scale in 1usize..=6 {
         let cell_width = 8 * scale;
         let cell_height = 10 * scale;
