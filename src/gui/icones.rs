@@ -58,35 +58,35 @@ macro_rules! tuile {
 /// Le bureau comme le dock doivent utiliser `pour_kind` / `pour_app`, jamais
 /// le rang d'une icone de bureau : l'index 8 est Moniteur, 11 est DOOM.
 macro_rules! tuiles {
-    ($($nom:literal),+ $(,)?) => {
+    ($(tuile!($nom:literal)),+ $(,)?) => {
         const SOURCES: [[&[u8]; 6]; 22] = [$(tuile!($nom)),+];
         /// Le nom de chaque tuile : celui de son image, pour la barre en anneau 3.
         pub const NOMS: [&str; 22] = [$($nom),+];
     };
 }
 tuiles!(
-    "navigateur",
-    "calculatrice",
-    "terminal",
-    "fichiers",
-    "connexions",
-    "services",
-    "notes",
-    "insights",
-    "moniteur",
-    "journal",
-    "taches",
-    "doom",
-    "lanceur",
-    "logiciels",
-    "reseau",
-    "usb",
-    "fonds",
-    "permissions",
-    "assistant",
-    "energie",
-    "stockage",
-    "personnalisation",
+    tuile!("navigateur"),
+    tuile!("calculatrice"),
+    tuile!("terminal"),
+    tuile!("fichiers"),
+    tuile!("connexions"),
+    tuile!("services"),
+    tuile!("notes"),
+    tuile!("insights"),
+    tuile!("moniteur"),
+    tuile!("journal"),
+    tuile!("taches"),
+    tuile!("doom"),
+    tuile!("lanceur"),
+    tuile!("logiciels"),
+    tuile!("reseau"),
+    tuile!("usb"),
+    tuile!("fonds"),
+    tuile!("permissions"),
+    tuile!("assistant"),
+    tuile!("energie"),
+    tuile!("stockage"),
+    tuile!("personnalisation"),
 );
 
 pub const NOMBRE: usize = SOURCES.len();
