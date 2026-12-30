@@ -112,6 +112,10 @@ pub enum Genre {
     /// Nautile a fini d'enregistrer un fichier. Charge : son chemin absolu. Le
     /// bureau redige l'annonce, et n'obeit qu'au navigateur.
     Telecharge = 19,
+    /// L'Assistant transmet la phrase que la personne vient d'ecrire : est-ce un
+    /// geste a faire (`gui::geste`) ? Le bureau n'obeit qu'a `/bin/assistant-gui`,
+    /// et demande lui-meme l'accord (BOUCHAUD_ASSISTANT_AGIT_V1).
+    DemandeGeste = 20,
     // --- gestionnaire de fenetres -> client ---
     Surface = 0x100,
     Configure = 0x101,
@@ -142,6 +146,8 @@ pub enum Genre {
     /// poignee du canal (`u64`), le genre du contenu, un zero, le nom de l'autre
     /// (BOUCHAUD_PARTAGE_V1).
     Partage = 0x10C,
+    /// Ce qu'est devenue une `DemandeGeste` : un code, puis un texte UTF-8.
+    ReponseGeste = 0x10D,
 }
 
 impl Genre {
@@ -163,6 +169,7 @@ impl Genre {
             17 => Genre::EffaceDonnees,
             18 => Genre::Previent,
             19 => Genre::Telecharge,
+            20 => Genre::DemandeGeste,
             10 => Genre::DemandeTaille,
             11 => Genre::PleinEcran,
             0x100 => Genre::Surface,
@@ -179,6 +186,7 @@ impl Genre {
             16 => Genre::IlotsBureau,
             0x10B => Genre::EtatBureau,
             0x10C => Genre::Partage,
+            0x10D => Genre::ReponseGeste,
             _ => return None,
         })
     }

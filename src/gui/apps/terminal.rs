@@ -71,7 +71,7 @@ fn du_shell_texte(cmd: &str) -> bool {
 
 /// Celles-ci restent dans le tour du bureau : elles verrouillent son ecran, ou
 /// arretent la machine sous lui.
-fn sur_place(cmd: &str) -> bool {
+pub(crate) fn sur_place(cmd: &str) -> bool {
     matches!(premier_mot(cmd), "session" | "reboot" | "poweroff" | "halt" | "shutdown")
 }
 

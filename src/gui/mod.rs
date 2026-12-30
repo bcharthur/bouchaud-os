@@ -30,6 +30,7 @@ pub mod notifications;
 pub mod question;
 pub mod installation;
 pub mod maj_applications;
+pub mod geste;
 pub mod genre_fichier;
 pub mod choix;
 /// Geometrie de dessin partagee, pure et totale : voir `geometrie.rs`.
