@@ -693,6 +693,12 @@ fn ouvre_cible(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n: &
         Cible::Moniteur => ouvre_app_integree(wins, home, degats, window::KIND_MONITEUR, spawn_n),
         Cible::Permissions => ouvre_app_integree(wins, home, degats, window::KIND_PERMISSIONS, spawn_n),
         Cible::Dossier(chemin) => lance_fichiers(wins, home, degats, Some(&chemin)),
+        Cible::Installation(chemin) => { ouvre_native(wins, home, degats, &chemin); }
+        // Fermee depuis : il n'y a plus rien a ramener.
+        Cible::Fenetre(id) => if let Some(i) = wins.iter().position(|w| w.id.get() == id) {
+            crate::serial_println!("BOUCHAUD_AVIS_OUVERT titre={}", wins[i].title);
+            ramene(wins, degats, i);
+        },
         Cible::Application { chemin, titre, zone } => {
             if chemin.ends_with(crate::gui::bibliotheque::NATIVE) { ouvre_native(wins, home, degats, &chemin); }
             else { lance_application_zone(wins, home, degats, &chemin, &titre, zone); }
@@ -3382,6 +3388,16 @@ fn accorde_taille(w: &mut Win) -> bool {
 
 /// BOUCHAUD_PLEIN_ECRAN_CLIENT_V1 : une video, un jeu. Le `Configure` qui suit
 /// part du chemin commun, avec la nouvelle zone utile.
+/// BOUCHAUD_AVIS_V1 : une application previent. Le nom est celui que le systeme
+/// lui connait, pas celui qu'elle se donne.
+fn transmet_avis(w: &mut Win) {
+    use crate::gui::{bibliotheque, notifications::{pose, Cible, Icone}};
+    let Some((avis, image)) = w.app.client_mut().filter(|c| !c.avis.is_empty())
+        .map(|c| (core::mem::take(&mut c.avis), c.image.clone())) else { return };
+    let nom = if image.ends_with(bibliotheque::NATIVE) { bibliotheque::nom_natif(&image) } else { &w.window.title };
+    for dit in &avis { pose(Icone::Application, nom, dit, Cible::Fenetre(w.id.get())); }
+}
+
 fn accorde_plein_ecran(w: &mut Win) -> bool {
     let Some(actif) = w.app.client_mut().and_then(|c| c.plein_ecran_demande.take()) else { return false };
     if !actif { return w.window.quitte_plein_ecran(); }
@@ -3409,6 +3425,7 @@ fn pompe_clients(wins: &mut Vec<Win>, recompose_aveugle: bool,
     // la fenetre qui est lue, pas l'intention de celui qui l'a bougee.
     let focus = crate::gui::widgets::indice_focus(wins);
     for (index, w) in wins.iter_mut().enumerate() {
+        transmet_avis(w);
         if accorde_plein_ecran(w) | accorde_taille(w) {
             // L'ancien cadre, le neuf et leurs ombres.
             degats.tout();
@@ -3873,13 +3890,18 @@ fn lance_fichiers(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, dossier:
 /// La fenetre de l'application `image`, si elle est ouverte, passe devant.
 fn remonte_application(wins: &mut Vec<Win>, degats: &mut Degats, image: &str) -> bool {
     let Some(i) = wins.iter().position(|w| w.app.client().is_some_and(|c| c.image == image)) else { return false };
+    ramene(wins, degats, i);
+    true
+}
+
+/// La fenetre `i` passe devant, rouverte si elle etait rangee.
+fn ramene(wins: &mut Vec<Win>, degats: &mut Degats, i: usize) {
     if wins[i].min {
         let id = wins[i].id;
         route_window_command(&mut wins[i], crate::gui::windowing::WindowCommand::Restore(id));
     }
     remonte_fenetre(wins, i);
     degats.tout();
-    true
 }
 
 /// Applique un reglage demande par une application BouchaudVisuels. Vrai s'il faut

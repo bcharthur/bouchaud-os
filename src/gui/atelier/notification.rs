@@ -26,7 +26,7 @@ const LECTURE_ALERTE_MS: u64 = 12_000;
 const CROIX: i32 = 26;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Icone { Stockage, Clavier, Souris, Autre, Alerte }
+pub enum Icone { Stockage, Clavier, Souris, Autre, Alerte, Application, Fichier }
 
 /// Ce qu'ouvre un clic.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -34,6 +34,34 @@ pub enum Cible {
     Aucune, Usb, Permissions, Moniteur, Dossier(String),
     /// Relancer ce programme, sous ce titre, avec cette zone utile.
     Application { chemin: String, titre: String, zone: (i32, i32) },
+    /// Ramener devant la fenetre qui a prevenu.
+    Fenetre(u64),
+    /// Une application telechargee : proposer de l'installer.
+    Installation(String),
+}
+
+/// La phrase d'une application, telle qu'on accepte de la montrer : une ligne,
+/// sans caractere qui se cache ou retourne le texte. `None` : rien a dire.
+pub fn phrase(brut: &[u8]) -> Option<String> {
+    const LONGUEUR: usize = 160;
+    let texte = core::str::from_utf8(brut).ok()?;
+    let cache = |c: char| c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
+    let propre: String = texte.lines().next()?.chars().filter(|&c| !cache(c)).take(LONGUEUR).collect();
+    let propre = propre.trim();
+    (!propre.is_empty()).then(|| propre.into())
+}
+
+/// Une application previent trois fois en trente secondes, pas davantage.
+#[derive(Clone, Copy, Default)]
+pub struct Cadence { derniers: [u64; 3] }
+
+impl Cadence {
+    pub fn accepte(&mut self, maintenant: u64) -> bool {
+        let maintenant = maintenant.max(1);
+        if self.derniers[0] != 0 && maintenant < self.derniers[0] + 30_000 { return false; }
+        self.derniers = [self.derniers[1], self.derniers[2], maintenant];
+        true
+    }
 }
 
 #[derive(Clone, Debug)]

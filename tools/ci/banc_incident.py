@@ -5,7 +5,8 @@
 erreur, ou finit normalement, selon la touche. Le bureau reste debout, une
 notification dit laquelle s'est arretee, un clic la rouvre, et
 `diagnostic incidents` dit pourquoi, avec ses dernieres lignes. Une fermeture
-voulue ne dit rien.
+voulue ne dit rien. Et une application qu'on a laissee derriere previent
+(BOUCHAUD_AVIS_V1) : signee par le systeme, bornee, un clic la ramene.
 
 Niveau de preuve : QEMU (TCG ou KVM), jamais PHYSICAL.
 Sortie : BANC_INCIDENT_OK, ou BANC_INCIDENT_ECHEC (code 1).
@@ -53,6 +54,29 @@ class Banc(banc_api_native.Banc):
         self.exige(self.attend(r'BOUCHAUD_NOTIFICATION titre="Chute s\'est arr\S+"', 5, avant) is not None, "et annoncee")
         return avant
 
+    def previent(self):
+        avant = self.taille()
+        self.tape("n")
+        self.exige(self.attend(r"BOUCHAUD_AVIS pid=\d+ suite=devant", 10, avant) is not None, "devant la personne, elle ne derange pas")
+        self.tape("t")
+        time.sleep(1)
+        self.clique(200, 560)  # le terminal, derriere
+        # Ni son retournement de texte ni sa ligne cachee ; le nom vient du systeme.
+        self.exige(self.attend(r'BOUCHAUD_NOTIFICATION titre="Chute" detail="Le the est pret"', 15, avant) is not None, "derriere, elle previent, sous son nom")
+        time.sleep(1.2)
+        self.capture("01b-avis")
+        suites = re.findall(r"BOUCHAUD_AVIS pid=\d+ suite=(ok|trop)", self.texte()[avant:])
+        self.exige(suites == ["ok"] * 3 + ["trop"] * 3, f"trois avis, pas davantage ({' '.join(suites)})")
+        largeur, hauteur, marge, haut = self.bulle
+        self.clique(self.largeur - marge - largeur // 2, haut + marge + hauteur // 2)
+        self.exige(self.attend(r"BOUCHAUD_AVIS_OUVERT titre=Chute", 5, avant) is not None, "un clic la ramene")
+        time.sleep(0.8)
+        self.capture("01c-ramenee")
+        avant = self.taille()
+        self.tape("n")
+        self.exige(self.attend(r"BOUCHAUD_AVIS pid=\d+ suite=devant", 10, avant) is not None, "et c'est elle qui recoit le clavier")
+        time.sleep(7)  # les bulles s'en vont
+
     def rouvre(self, depuis: int):
         time.sleep(0.8)
         largeur, hauteur, marge, haut = self.bulle
@@ -64,6 +88,7 @@ class Banc(banc_api_native.Banc):
         time.sleep(1)
         self.capture("01-ouverte")
         self.largeur = int((self.sortie / "01-ouverte.ppm").read_bytes()[:20].split()[1])
+        self.previent()
         avant = self.tombe("p", 134)
         time.sleep(0.8)
         self.capture("02-panique")

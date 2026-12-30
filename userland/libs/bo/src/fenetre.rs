@@ -170,6 +170,11 @@ impl Window {
     /// Remplace le presse-papiers du bureau.
     pub fn copie(&mut self, texte: &str) -> io::Result<()> { self.demande(Genre::PressePapiersEcrit, texte.as_bytes()) }
 
+    /// Previent la personne quand la fenetre n'est plus devant : une bulle, au
+    /// nom de l'application, qui la ramene d'un clic. Le systeme se tait si la
+    /// fenetre est devant, et au-dela de trois avis en trente secondes.
+    pub fn previens(&mut self, phrase: &str) -> io::Result<()> { self.demande(Genre::Previent, phrase.as_bytes()) }
+
     /// Envoie un message au bureau. Une charge trop longue est refusee, jamais
     /// tronquee.
     pub fn demande(&mut self, genre: Genre, charge: &[u8]) -> io::Result<()> {

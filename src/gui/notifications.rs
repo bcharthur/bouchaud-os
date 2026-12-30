@@ -103,6 +103,15 @@ fn dessine_icone(icone: Icone, x: i32, y: i32) {
             blanc(12, 9, 16, 12, 2, 0xff);
             blanc(17, 21, 6, 10, 1, 0xff);
         }
+        Icone::Application => {
+            blanc(9, 10, 22, 20, 4, 0xff);
+            matiere::pave(Rect::new(x + 9, y + 16, 22, 2), 0, fond, 0xff);
+        }
+        Icone::Fichier => {
+            blanc(18, 8, 4, 12, 1, 0xff);
+            for i in 0..7 { blanc(13 + i, 18 + i, (14 - 2 * i) as u32, 1, 0, 0xff); }
+            blanc(11, 29, 18, 3, 1, 0xff);
+        }
         Icone::Alerte => {
             blanc(18, 9, 4, 14, 2, 0xff);
             blanc(18, 27, 4, 4, 2, 0xff);

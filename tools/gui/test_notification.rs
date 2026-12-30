@@ -80,6 +80,23 @@ fn la_zone_couvre_tout_ce_qui_se_peint() {
 }
 
 #[test]
+fn une_phrase_ne_se_cache_ni_ne_deborde() {
+    assert_eq!(phrase("Le thé est prêt".as_bytes()).as_deref(), Some("Le thé est prêt"));
+    assert_eq!(phrase("a\u{202e}b\u{200b}c\x07\nsuite".as_bytes()).as_deref(), Some("abc"));
+    assert_eq!(phrase("é".repeat(500).as_bytes()).unwrap().chars().count(), 160);
+    for vide in [&b""[..], b"  \n x", "\u{200b}".as_bytes(), &[0xff, 0xfe]] { assert_eq!(phrase(vide), None); }
+}
+
+#[test]
+fn trois_avis_en_trente_secondes() {
+    let mut c = Cadence::default();
+    assert!([0, 10, 20].iter().all(|&t| c.accepte(t)));
+    assert!(!c.accepte(30) && !c.accepte(29_999));
+    // Un refus ne repousse pas la suite.
+    assert!(c.accepte(30_001) && !c.accepte(30_002) && c.accepte(30_010));
+}
+
+#[test]
 fn la_meme_annonce_ne_se_repete_pas() {
     let mut p = pile(1);
     p.pose(Icone::Souris, "t0", "d", Cible::Usb);
