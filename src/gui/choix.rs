@@ -24,7 +24,7 @@ pub enum Genre { Lire, Modifier, Enregistrer }
 
 pub struct Choisi {
     /// Un des lieux montres, puis les dossiers ouverts dessous.
-    pub lieu: &'static str,
+    pub lieu: String,
     pub dossier: String,
     pub nom: String,
 }
@@ -138,7 +138,7 @@ fn lit(choix: &mut Choix) {
     let dossier = choix.dossier();
     let vus: Option<Vec<(usize, bool, String)>> = {
         let fs = crate::fs::ramfs::fs();
-        crate::kernel::native::stockage::sans_lien(&fs, g::LIEUX[choix.lieu].1, &dossier).map(|d| {
+        crate::kernel::native::stockage::sans_lien(&fs, choix.racine(), &dossier).map(|d| {
             fs.enfants(d).filter(|&n| matches!(fs.nodes[n].kind, NodeKind::File | NodeKind::Dir))
                 .map(|n| (n, fs.nodes[n].kind == NodeKind::Dir, String::from(fs.nodes[n].name_str())))
                 .filter(|(_, _, nom)| !nom.starts_with('.') && !chemins::secret(&alloc::format!("{dossier}/{nom}")))
@@ -179,7 +179,8 @@ pub fn avance(maintenant: u64) -> (bool, Option<u64>) {
         if partie { crate::serial_println!("BOUCHAUD_CHOIX_ABANDONNE"); }
         return (partie, None);
     };
-    let mut choix = Choix::neuf(genre == Genre::Enregistrer, &propose);
+    let mut choix = Choix::neuf(genre == Genre::Enregistrer, &propose, core::array::from_fn(|i|
+        crate::fs::dossiers::SOUS_DOSSIERS.get(i).map_or(String::from("/media"), |nom| crate::fs::dossiers::sous_dossier(nom))));
     lit(&mut choix);
     publie(vue.insert(Vue { jeton, genre, application, choix, depuis: maintenant }));
     GRANDE.store(true, Ordering::Relaxed);
@@ -203,7 +204,7 @@ fn applique(effet: Effet) -> bool {
         }
         Effet::Valider => {
             let Some(nom) = v.choix.retenu().map(String::from) else { return false };
-            Some(Choisi { lieu: g::LIEUX[v.choix.lieu].1, dossier: v.choix.dossier(), nom })
+            Some(Choisi { lieu: v.choix.racine().clone(), dossier: v.choix.dossier(), nom })
         }
     };
     crate::serial_println!("BOUCHAUD_CHOIX_FAIT genre={:?} choisi={}", v.genre, issue.is_some() as u8);
@@ -267,7 +268,7 @@ pub fn dessine() {
         matiere::pave(Rect::new(x.min(b.x + b.w - 14), b.y + 10, 1, 18), 0, p.accent, 0xff);
     }
     let survole = |cible: Cible| choix.survol == Some(cible);
-    for (i, (nom, _)) in g::LIEUX.iter().enumerate() {
+    for (i, nom) in g::LIEUX.iter().enumerate() {
         let b = choix.boite_lieu(c, i);
         if i == choix.lieu {
             matiere::pave(rect(b), 8, p.accent, 0x38);
@@ -301,7 +302,8 @@ pub fn dessine() {
         ecrit(b.x + b.w - l - 12, b.y + 8, l + 4, &t, encre(p.encre_tenue), 12.5, false);
     }
     if choix.elements.is_empty() {
-        let t = if g::LIEUX[choix.lieu] == g::CLES && choix.sous.is_empty() { "Aucune clé USB branchée." } else { "Aucun fichier ici." };
+        let t = if choix.lieu == g::CLES && choix.sous.is_empty() { "Aucune clé USB branchée." }
+            else if !choix.present { "Ce dossier n'existe plus." } else { "Aucun fichier ici." };
         ecrit(tete.x + 10, choix.rang(c, 0).y + 8, tete.w - 20, t, p.encre_tenue, 13.5, false);
     }
     let (annuler, valider) = (g::annuler(c), g::valider(c));

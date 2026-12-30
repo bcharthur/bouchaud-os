@@ -3795,8 +3795,18 @@ fn lance_installee(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, exec: 
 fn ouvre_native(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, chemin: &str) -> bool {
     let nom = crate::gui::bibliotheque::nom_natif(chemin);
     let noeud = crate::fs::ramfs::fs().resolve(chemin, 0);
-    let raison = match noeud.map(crate::kernel::exec::manifeste) {
+    let lue = noeud.map(|n| crate::kernel::exec::manifeste(n).and_then(|m| {
+        if m.is_some() { crate::kernel::security::autorisations::reconnait(chemin, n)?; }
+        Ok(m)
+    }));
+    let raison = match lue {
         Some(Ok(Some(_))) => {
+            // Un fichier telecharge n'a pas le bit d'execution de POSIX. La personne
+            // vient de l'ouvrir et son manifeste le confine : c'est l'accord.
+            if let Some(n) = noeud {
+                let mut fs = crate::fs::ramfs::fs();
+                if fs.nodes[n].mode & 0o100 == 0 { fs.nodes[n].mode |= 0o100; fs.note_durable(n); }
+            }
             if lance_application_zone(wins, home, degats, chemin, nom, (700, 480)) { return true; }
             String::from("Elle n'a pas démarré.")
         }

@@ -113,7 +113,7 @@ pub fn pour_chemin(chemin: &str) -> Option<Permission> {
     const COMMUNS: [&str; 7] = ["/home/atelier/Applications", "/home/atelier/.opengl", "/home/atelier/.logiciels",
         "/home/atelier/.paquets", "/persist/Applications", "/persist/apps", "/Applications"];
     if COMMUNS.iter().any(|r| sous(chemin, r)) { return None; }
-    ["/home", "/persist", "/root", "/Downloads", "/Documents", "/Bureau"].iter().any(|r| sous(chemin, r) && chemin != "/home" && chemin != "/persist")
+    ["/home", "/persist", "/root", "/Downloads", "/Documents", "/Images", "/T\u{e9}l\u{e9}chargements", "/Bureau"].iter().any(|r| sous(chemin, r) && chemin != "/home" && chemin != "/persist")
         .then_some(Permission::Fichiers)
 }
 
@@ -128,8 +128,49 @@ struct Droit { decision: Decision, ignorees: u8, repos_jusqu_a: u64, usage: u64,
 
 const DROIT_NEUF: Droit = Droit { decision: Decision::Demander, ignorees: 0, repos_jusqu_a: 0, usage: 0, fois: 0 };
 
+/// BOUCHAUD_EDITEUR_V1 : de qui vient une application native. Le NOM d'un fichier
+/// se copie ; ceci, non.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Editeur {
+    /// Livree dans l'image du systeme.
+    Systeme,
+    /// Signee : la cle publique de son editeur. Une mise a jour garde la meme.
+    Cle([u8; 32]),
+    /// Non signee : l'empreinte du fichier. La moindre modification en fait une autre.
+    Empreinte([u8; 32]),
+}
+
+impl Editeur {
+    fn texte(&self) -> String {
+        let (genre, o) = match self {
+            Editeur::Systeme => return "systeme".into(),
+            Editeur::Cle(o) => ("cle", o),
+            Editeur::Empreinte(o) => ("empreinte", o),
+        };
+        let mut t = format!("{genre}:");
+        for b in o { t.push_str(&format!("{b:02x}")); }
+        t
+    }
+    fn lit(t: &str) -> Option<Editeur> {
+        if t == "systeme" { return Some(Editeur::Systeme); }
+        let (genre, hexa) = t.split_once(':')?;
+        if hexa.len() != 64 || !hexa.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) { return None; }
+        let mut o = [0; 32];
+        for (i, b) in o.iter_mut().enumerate() { *b = u8::from_str_radix(&hexa[i * 2..i * 2 + 2], 16).ok()?; }
+        match genre { "cle" => Some(Editeur::Cle(o)), "empreinte" => Some(Editeur::Empreinte(o)), _ => None }
+    }
+}
+
+/// Ce que `reconnait` conclut d'un fichier qui porte le nom d'une application.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reconnue { Connue, Nouvelle, Etrangere }
+
 #[derive(Clone, Debug)]
-struct Application { nom: String, droits: [Droit; 4] }
+struct Application { nom: String, droits: [Droit; 4], editeur: Option<Editeur> }
+
+impl Application {
+    fn neuve(nom: &str) -> Self { Self { nom: nom.into(), droits: [DROIT_NEUF; 4], editeur: None } }
+}
 
 #[derive(Clone, Debug)]
 pub struct Ligne {
@@ -162,10 +203,10 @@ impl Registre {
         if self.applications.len() >= APPLICATIONS_MAX {
             // Table pleine : la derniere place, commune, dont on oublie les droits.
             let derniere = &mut self.applications[APPLICATIONS_MAX - 1];
-            if derniere.nom != ILLISIBLE { *derniere = Application { nom: ILLISIBLE.into(), droits: [DROIT_NEUF; 4] }; }
+            if derniere.nom != ILLISIBLE { *derniere = Application::neuve(ILLISIBLE); }
             return APPLICATIONS_MAX as u16;
         }
-        self.applications.push(Application { nom: nom.into(), droits: [DROIT_NEUF; 4] });
+        self.applications.push(Application::neuve(nom));
         self.applications.len() as u16
     }
 
@@ -268,6 +309,21 @@ impl Registre {
         true
     }
 
+    /// Un fichier va s'executer sous le nom de cette application. La premiere fois,
+    /// son editeur est retenu. D'un autre editeur, il n'herite de rien : ni des
+    /// donnees (`garde` : elle en a encore, il ne s'ouvre donc pas), ni des reponses.
+    pub fn reconnait(&mut self, application: u16, editeur: Editeur, garde: bool) -> Reconnue {
+        let Some(a) = (application as usize).checked_sub(1).and_then(|i| self.applications.get_mut(i)) else { return Reconnue::Etrangere };
+        match a.editeur {
+            Some(e) if e == editeur => return Reconnue::Connue,
+            Some(_) if garde => return Reconnue::Etrangere,
+            Some(_) => a.droits = [DROIT_NEUF; 4],
+            None => {}
+        }
+        a.editeur = Some(editeur);
+        Reconnue::Nouvelle
+    }
+
     /// L'application est desinstallee : une autre du meme nom n'herite de rien.
     pub fn oublie(&mut self, nom: &str) -> bool {
         let Some(a) = self.applications.iter_mut().find(|a| a.nom == nom) else { return false };
@@ -282,7 +338,8 @@ impl Registre {
         self.demandes.first()
     }
 
-    /// Ce que le disque garde : les reponses de la personne, rien d'autre.
+    /// Ce que le disque garde : les reponses de la personne, et de qui venait
+    /// chaque application. Un systeme plus ancien saute les lignes en `=`.
     pub fn exporte(&self) -> String {
         let mut t = format!("{ENTETE}\n");
         for a in self.applications.iter().filter(|a| a.droits.iter().any(|d| d.decision != Decision::Demander)) {
@@ -292,6 +349,9 @@ impl Registre {
             t.push(' ');
             t.push_str(&a.nom);
             t.push('\n');
+        }
+        for a in &self.applications {
+            if let Some(e) = &a.editeur { t.push_str(&format!("= {} {}\n", e.texte(), a.nom)); }
         }
         t
     }
@@ -303,6 +363,14 @@ impl Registre {
         let mut lues = 0;
         for ligne in lignes {
             let Some((signes, nom)) = ligne.split_once(' ') else { continue };
+            if signes == "=" {
+                let Some((e, nom)) = nom.split_once(' ') else { continue };
+                let (Some(e), false) = (Editeur::lit(e), nom.is_empty() || nom.len() > NOM_MAX || nom.chars().any(char::is_control)) else { continue };
+                // Celui du disque est le plus ancien connu : il l'emporte.
+                let i = self.numero(nom) as usize - 1;
+                self.applications[i].editeur = Some(e);
+                continue;
+            }
             if signes.len() != 4 || nom.is_empty() || nom.len() > NOM_MAX || nom.chars().any(char::is_control)
                 || !signes.bytes().all(|c| matches!(c, b'?' | b'+' | b'-'))
             { continue; }
@@ -339,7 +407,8 @@ impl Registre {
                 let e = match d.decision { Decision::Demander => "demander", Decision::Permise => "permise", Decision::Refusee => "refusee" };
                 t.push_str(&format!("\t{}\t{}", e, d.fois));
             }
-            t.push_str(&format!("\t{}\n", octets));
+            let editeur = a.editeur.as_ref().map_or(String::from("-"), |e| e.texte().chars().take(20).collect());
+            t.push_str(&format!("\t{}\t{}\n", octets, editeur));
         }
         for l in self.journal.iter().rev() {
             t.push_str(&format!("journal={}\t{}\t{}\t{}\t{}\t{}\n", maintenant.saturating_sub(l.quand_ms) / 1000,

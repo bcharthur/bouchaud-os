@@ -12,13 +12,9 @@ use super::question::{Cadre, GARDE_MS, OMBRE};
 use super::saisie::{Geste, Saisie};
 
 /// Ce qu'on montre a une personne : ses dossiers, jamais ceux du systeme.
-pub const LIEUX: [(&str, &str); 4] = [
-    ("Documents", "/home/atelier/Documents"),
-    ("Images", "/home/atelier/Images"),
-    ("T\u{e9}l\u{e9}chargements", "/home/atelier/T\u{e9}l\u{e9}chargements"),
-    (CLES.0, CLES.1),
-];
-pub const CLES: (&str, &str) = ("Cl\u{e9}s USB", "/media");
+pub const LIEUX: [&str; 4] = ["Documents", "Images", "T\u{e9}l\u{e9}chargements", "Cl\u{e9}s USB"];
+/// Le rang des cles : leur racine n'est pas une cle.
+pub const CLES: usize = 3;
 
 const LARGEUR: i32 = 680;
 const HAUTEUR: i32 = 470;
@@ -66,6 +62,9 @@ pub fn champ(c: Cadre) -> Cadre { Cadre { x: c.x + MARGE, y: c.y + TETE, w: c.w 
 
 pub struct Choix {
     pub enregistre: bool,
+    /// Ou se trouve chacun des `LIEUX` : les dossiers de CETTE personne, ceux
+    /// que Fichiers lui montre.
+    pub racines: [String; 4],
     pub lieu: usize,
     /// Les dossiers ouverts sous ce lieu.
     pub sous: Vec<String>,
@@ -89,18 +88,20 @@ pub fn nom_donne(texte: &str) -> Option<&str> {
 }
 
 impl Choix {
-    pub fn neuf(enregistre: bool, propose: &str) -> Choix {
+    pub fn neuf(enregistre: bool, propose: &str, racines: [String; 4]) -> Choix {
         Choix {
-            enregistre, lieu: 0, sous: Vec::new(), elements: Vec::new(), present: false, choisi: None, defil: 0,
+            enregistre, racines, lieu: 0, sous: Vec::new(), elements: Vec::new(), present: false, choisi: None, defil: 0,
             saisie: Saisie::neuve(propose), survol: None, dernier: None, touche: false,
         }
     }
 
+    pub fn racine(&self) -> &String { &self.racines[self.lieu] }
+
     /// Le dossier montre.
     pub fn dossier(&self) -> String {
-        self.sous.iter().fold(String::from(LIEUX[self.lieu].1), |c, s| format!("{c}/{s}"))
+        self.sous.iter().fold(self.racine().clone(), |c, s| format!("{c}/{s}"))
     }
-    pub fn titre_dossier(&self) -> &str { self.sous.last().map_or(LIEUX[self.lieu].0, |s| s) }
+    pub fn titre_dossier(&self) -> &str { self.sous.last().map_or(LIEUX[self.lieu], |s| s) }
 
     /// Ce que contient `dossier()`. `None` : il n'existe pas.
     pub fn montre(&mut self, elements: Option<Vec<Element>>) {
@@ -111,8 +112,7 @@ impl Choix {
         (self.choisi, self.defil, self.dernier) = (None, 0, None);
     }
 
-    /// La racine des cles n'est pas une cle.
-    fn accueille(&self) -> bool { self.present && (LIEUX[self.lieu] != CLES || !self.sous.is_empty()) }
+    fn accueille(&self) -> bool { self.present && (self.lieu != CLES || !self.sous.is_empty()) }
 
     /// Le nom que « Valider » rendrait ; `None` : rien a valider.
     pub fn retenu(&self) -> Option<&str> {

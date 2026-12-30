@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -26,6 +27,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import banc_permissions  # noqa: E402
 from banc_permissions import FATAL, RACINE, Parleur, constante  # noqa: E402
+
+sys.path.insert(0, str(RACINE / "tools/release"))
+from signe_application import Ed25519PrivateKey, signe  # noqa: E402
 
 CIBLE = "x86_64-unknown-linux-musl"
 # La premiere Carnet, avec SA bibliotheque (API 1.10) : son binaire doit marcher tel quel.
@@ -41,34 +45,46 @@ ATTENDUS = {
 }
 
 
-def compile_essai(cible: Path, destination: str, temoin: str) -> Path:
+def compile_essai(cible: Path, destination: str, temoin: str, echange: str) -> Path:
     """Construit hors de l'arbre, comme `tools/release/build_fichiers.sh`."""
     chaine = re.search(r'^channel *= *"(.*)"', (RACINE / "rust-toolchain.toml").read_text(), re.M).group(1)
     subprocess.run(["rustup", "target", "add", "--toolchain", chaine, CIBLE], check=False, capture_output=True)
     subprocess.run(["cargo", f"+{chaine}", "build", "--release", "-q", "--locked", "--target", CIBLE, "--manifest-path",
                     str(RACINE / "userland/apps/essai-natif/Cargo.toml")], check=True, cwd="/",
-                   env=dict(os.environ, CARGO_TARGET_DIR=str(cible.resolve()), ESSAI_DESTINATION=destination, ESSAI_TEMOIN=temoin))
+                   env=dict(os.environ, CARGO_TARGET_DIR=str(cible.resolve()), ESSAI_DESTINATION=destination, ESSAI_TEMOIN=temoin,
+                            ESSAI_ECHANGE=echange))
     return cible / CIBLE / "release"
 
 
 class Banc(banc_permissions.Banc):
     def construit(self):
         scen = self.sortie / "scen"
-        installees, documents = scen / "home/atelier/Applications", scen / "home/atelier/Documents"
+        # Le dossier personnel de la session, celui que montre Fichiers.
+        installees, documents = scen / "home/atelier/Applications", scen / "persist/home/root/Documents"
         livrees = scen / "usr/share/bouchaud/applications"
         for d in (scen / "bin", installees, livrees, documents, scen / "media", scen / "tmp", scen / "persist/.bouchaud"):
             d.mkdir(parents=True, exist_ok=True)
         self.parleur, self.parleur_temoin = Parleur(), Parleur()
         for p in (self.parleur, self.parleur_temoin):
             p.start()
-        binaires = compile_essai(self.sortie / "cible", *(f"10.0.2.2:{p.port}" for p in (self.parleur, self.parleur_temoin)))
+        self.ecoute = socket.create_server(("127.0.0.1", 0))
+        binaires = compile_essai(self.sortie / "cible", *(f"10.0.2.2:{p}" for p in (self.parleur.port, self.parleur_temoin.port, self.ecoute.getsockname()[1])))
         shutil.copy(binaires / "essai-natif", installees / "Essai.bo")
         shutil.copy(binaires / "essai-natif", installees / "Fragile.bo")
         shutil.copy(binaires / "essai-futur", installees / "Futur.bo")
         subprocess.run([str(RACINE / "tools/release/build_application.sh"), str(RACINE / "userland/apps/carnet"),
                         str((livrees / "Carnet.bo").resolve())], check=True,
                        env=dict(os.environ, BO_APPLICATIONS_TARGET_DIR=str((self.sortie / "cible").resolve())))
+        # Carnet 1.0 signee, sa mise a jour, un faux du meme nom, et la mise a jour abimee.
+        editeur, autre = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
         self.ancienne(installees / "Ancien.bo")
+        (installees / "Ancien.bo").write_bytes(signe((installees / "Ancien.bo").read_bytes(), editeur))
+        neuve = (livrees / "Carnet.bo").read_bytes()
+        maj = signe(neuve, editeur)
+        i = maj.index(b"Ajouter une ligne")
+        for nom, octets in (("maj", maj), ("autre", signe(neuve, autre)), ("nue", neuve), ("abimee", maj[:i] + b"a" + maj[i + 1:])):
+            (scen / "echange").mkdir(exist_ok=True)
+            (scen / "echange" / nom).write_bytes(octets)
         (documents / "Courses").mkdir()
         (documents / "Courses/liste.txt").write_text("du beurre")
         (documents / "Courses/prive.txt").write_text("secret")
@@ -80,7 +96,7 @@ class Banc(banc_permissions.Banc):
                         "-I", str(RACINE / "userland/libs/mesures"), "-o", str(scen / "bin/permissions-gui"),
                         str(RACINE / "userland/apps/permissions/permissions-gui.c")], check=True)
         (scen / "garde-vm-vivante").write_text("")
-        (scen / "autorun").write_text("/bin/essai-posix\necho TEMOIN_FINI\n/bin/essai-futur\necho FUTUR_FINI\n"
+        (scen / "autorun").write_text("/bin/essai-posix\necho TEMOIN_FINI\n/bin/essai-posix lance-echange\n/bin/essai-futur\necho FUTUR_FINI\n"
                                       "export BO_ATELIER_OUVRE=17\nexport BO_AUTOSTART_APP=/home/atelier/Applications/Essai.bo\ndesktop\n")
         self.disque = self.sortie / "disque.img"
         subprocess.run(["./mkdisk.sh", str(scen.resolve())], cwd=RACINE / "tools/userland",
@@ -291,6 +307,7 @@ class Banc(banc_permissions.Banc):
         self.exige(self.attend(r"CARNET lignes=1 faites=0", 10, avant) is not None, "et fait son travail")
         time.sleep(0.8)
         self.capture("10-ancienne")
+        self.editeur()
         avant = self.lance("Futur")
         self.exige(self.attend(r'BOUCHAUD_NOTIFICATION titre="Futur ne s.ouvre pas" detail="Mettez Bouchaud', 10, avant) is not None,
                    "une application trop recente dit pourquoi elle ne s'ouvre pas")
@@ -327,6 +344,42 @@ class Banc(banc_permissions.Banc):
                    "fermee, ses donnees sont supprimees, et le disque l'a note")
         avant = self.lance("Carnet")
         self.exige(self.attend(r"CARNET pret lignes=0", 20, avant) is not None, "elle repart comme la premiere fois")
+
+    def ferme(self, titre: str):
+        """Ferme la fenetre de ce titre, au premier plan."""
+        g = re.findall(rf"FENETRE_GEOMETRIE x=-?\d+ y=-?\d+ w=\d+ h=\d+ fermer_x=(\d+) fermer_y=(\d+) titre={titre}\b", self.texte())[-1]
+        avant = self.taille()
+        self.clique(*map(int, g))
+        self.exige(self.attend(rf"FENETRE_FERMEE titre={titre}\b", 10, avant) is not None, f"{titre} se ferme")
+
+    def echange(self, source: str):
+        avant = self.taille()
+        self.direction.sendall(f"/echange/{source} /home/atelier/Applications/Ancien.bo\n".encode())
+        self.vaut("echange", "ok", f"le fichier est remplace ({source})", 10, avant)
+
+    def refuse_ancien(self, motif: str, quoi: str):
+        avant = self.lance("Ancien")
+        self.exige(self.attend(rf"BOUCHAUD_NOTIFICATION titre=.Ancien ne s.ouvre pas. detail=.{motif}", 10, avant) is not None, quoi)
+        self.exige("BOUCHAUD_NATIF" not in self.texte()[avant:], "aucun processus n'est ne")
+
+    def editeur(self):
+        """BOUCHAUD_EDITEUR_V1 : une mise a jour garde tout, un faux du meme nom n'a rien."""
+        self.ecoute.settimeout(10)
+        self.direction, _ = self.ecoute.accept()
+        self.ferme("Ancien")
+        for faux, motif, quoi in (("autre", "Ce fichier vient d'un autre", "un autre editeur, sous le meme nom : ses donnees lui restent fermees"),
+                                  ("nue", "Ce fichier vient d'un autre", "la signature retiree : de meme"),
+                                  ("abimee", "Ce fichier a \u00e9t\u00e9 modifi\u00e9", "un octet change apres la signature : refusee")):
+            self.echange(faux)
+            self.refuse_ancien(motif, quoi)
+        self.capture("12-autre-editeur")
+        self.echange("maj")
+        avant = self.lance("Ancien")
+        self.exige(self.attend(r'BOUCHAUD_NATIF .*version=1\.1 api=1\.11 .*Ancien\.bo', 10, avant) is not None
+                   and self.attend(r"CARNET pret lignes=1", 20, avant) is not None, "la mise a jour de son editeur garde les donnees")
+        m = re.search(r"BOUCHAUD_EDITEUR signee=1 octets=(\d+) ms=(\d+)", self.texte()[avant:])
+        print(f"  verification de la signature : {m and m.groups()} (octets, ms)")
+        self.ferme("Ancien")
 
     def recherche(self):
         """Taper dans le lanceur ouvert cherche aussi parmi les applications installees."""

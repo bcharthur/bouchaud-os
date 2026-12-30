@@ -6,7 +6,8 @@
  *
  * Source : /proc/bouchaud/permissions (src/kernel/security/permissions.rs) :
  *   application=numero installee nom, puis pour chaque permission : etat fois,
- *   puis les octets qu'elle a ranges dans son dossier prive
+ *   puis les octets qu'elle a ranges dans son dossier prive, et son editeur
+ *   (systeme, cle:…, empreinte:…, ou « - » avant son premier lancement)
  *   journal=il_y_a_s permission evenement fois application objet
  *
  * Action : message ActionPermission (13) au bureau, qui n'obeit qu'a ce
@@ -28,7 +29,7 @@ static const char *const cles[N_PERM] = { "reseau", "fichiers", "cles", "graphiq
 static const char *const titres[N_PERM] = { "Internet", "Mes fichiers", "Clés USB", "Carte 3D" };
 
 enum etat { DEMANDER, PERMISE, REFUSEE };
-struct appli { unsigned numero; int installee; char nom[72]; enum etat etat[N_PERM]; unsigned long long fois[N_PERM], octets; };
+struct appli { unsigned numero; int installee; char nom[72], editeur[24]; enum etat etat[N_PERM]; unsigned long long fois[N_PERM], octets; };
 struct ligne { unsigned long long age; int perm; char quoi[16], nom[72], objet[200]; unsigned fois; };
 /* Une application native est un fichier `NOM.bo` : la personne connait NOM. */
 static void sans_suffixe(char *nom) { size_t n = strlen(nom); if (n > 3 && !strcmp(nom + n - 3, ".bo")) nom[n - 3] = 0; }
@@ -71,6 +72,7 @@ static void releve(void)
                 a->fois[p] = strtoull(champ(&l), 0, 10);
             }
             a->octets = strtoull(champ(&l), 0, 10);
+            COPIE(a->editeur, champ(&l));
         } else if (!strncmp(l, "journal=", 8) && n_lignes < 200) {
             struct ligne *j = &lignes[n_lignes]; l += 8;
             j->age = strtoull(champ(&l), 0, 10);
@@ -158,7 +160,15 @@ static int dessine_applis(int y, int W)
         char s[120];
         int permises = 0;
         at_carte(t, x, y, L, 54);
-        nom_court(x + 14, y + 9, a->nom, x + 254);
+        /* D'où elle vient : sa clé abrégée distingue deux éditeurs. */
+        const char *e0 = a->editeur;
+        char de[40] = "";
+        if (!strcmp(e0, "systeme")) snprintf(de, sizeof de, "du système");
+        else if (!strncmp(e0, "cle:", 4)) snprintf(de, sizeof de, "signée %.4s", e0 + 4);
+        else if (!strncmp(e0, "empreinte:", 10)) snprintf(de, sizeof de, "non signée");
+        int ld = de[0] ? atelier_largeur(&cg_p12, de) : 0;
+        nom_court(x + 14, y + 9, a->nom, x + 246 - ld);
+        if (ld) cg_texte(&cg_p12, x + 254 - ld, y + 10, de, AT_DOUCE, 0, x + 256);
         for (int p = 0; p < N_PERM; p++) permises += a->etat[p] == PERMISE;
         if (!a->installee) snprintf(s, sizeof s, "Désinstallée");
         else if (!permises) snprintf(s, sizeof s, "Aucun accès");

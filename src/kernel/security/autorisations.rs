@@ -11,7 +11,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use super::permissions::{self, Decision, Permission, Registre, Reponse};
+use super::permissions::{self, Decision, Editeur, Permission, Reconnue, Registre, Reponse};
 use super::policy::Snapshot;
 use crate::kernel::sync::SpinLock;
 use crate::kernel::task;
@@ -162,6 +162,61 @@ pub fn demande_acces(application: u16, permission: Permission, objet: &str) -> b
 pub fn numero_ailleurs(image: &str) -> u16 {
     if let Some(nom) = permissions::application_de(image) { return numero(nom); }
     numero(if image.len() <= 64 && !image.chars().any(char::is_control) { image } else { permissions::ILLISIBLE })
+}
+
+/// BOUCHAUD_EDITEUR_V1 : avant d'executer `node` sous l'identite de `chemin`,
+/// verifier que ce fichier vient bien de l'editeur de cette application.
+/// L'erreur est pour la personne.
+pub fn reconnait(chemin: &str, node: usize) -> Result<(), String> {
+    const LIVREES: &str = "/usr/share/bouchaud/applications/";
+    let livree = chemin.starts_with(LIVREES);
+    // Les programmes du systeme n'ont pas d'identite d'application.
+    if !livree && ["/bin/", "/usr/"].iter().any(|r| chemin.starts_with(r)) { return Ok(()); }
+    charge();
+    let editeur = if livree { Editeur::Systeme } else { editeur_de(node)? };
+    let application = numero_ailleurs(chemin);
+    let garde = nom_installee(application).is_some_and(|nom| donnees().iter().any(|d| d.0 == nom && d.1 != 0));
+    let verdict = REGISTRE.lock().reconnait(application, editeur, garde);
+    match verdict {
+        Reconnue::Connue => Ok(()),
+        Reconnue::Nouvelle => { enregistre(); Ok(()) }
+        Reconnue::Etrangere => {
+            crate::serial_println!("BOUCHAUD_EDITEUR_ETRANGER chemin={}", chemin);
+            Err(alloc::format!("Ce fichier vient d'un autre \u{e9}diteur. Pour l'accepter, effacez d'abord les donn\u{e9}es de {}.", nom_montre(application)))
+        }
+    }
+}
+
+fn editeur_de(node: usize) -> Result<Editeur, String> {
+    use super::natif;
+    use bouchaud_update_core::ed25519::{verifie, Sha512};
+    let debut = monotonic_ms();
+    let taille = crate::fs::backing::logical_len(node);
+    let illisible = || String::from("Le disque n'a pas rendu tout le fichier.");
+    let mut tampon = alloc::vec![0u8; 64 * 1024];
+    let n = taille.min(natif::SIGNATURE_OCTETS);
+    if crate::fs::backing::read_at(node, taille - n, &mut tampon[..n]) != n { return Err(illisible()); }
+    let signature = natif::signature(&tampon[..n]);
+    let fin = if signature.is_some() { taille - natif::SIGNATURE_OCTETS } else { taille };
+    let (mut h, mut lu) = (Sha512::new(), 0);
+    while lu < fin {
+        let n = (fin - lu).min(tampon.len());
+        if crate::fs::backing::read_at(node, lu, &mut tampon[..n]) != n { return Err(illisible()); }
+        h.update(&tampon[..n]);
+        lu += n;
+    }
+    let empreinte = h.finalize();
+    let editeur = match signature {
+        None => { let mut o = [0; 32]; o.copy_from_slice(&empreinte[..32]); Editeur::Empreinte(o) }
+        Some((cle, signature)) => {
+            let mut message = Vec::from(natif::SIGNATURE_DOMAINE);
+            message.extend_from_slice(&empreinte);
+            if !verifie(&cle, &message, &signature) { return Err(String::from("Ce fichier a \u{e9}t\u{e9} modifi\u{e9} apr\u{e8}s sa signature.")); }
+            Editeur::Cle(cle)
+        }
+    };
+    crate::serial_println!("BOUCHAUD_EDITEUR signee={} octets={} ms={}", signature.is_some() as u8, taille, monotonic_ms() - debut);
+    Ok(editeur)
 }
 
 /// Le nom d'une application INSTALLEE : une identite faite d'un chemin n'a pas

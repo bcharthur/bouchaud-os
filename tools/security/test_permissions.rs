@@ -21,6 +21,52 @@ fn a_qui_appartient_un_programme() {
 }
 
 #[test]
+fn un_autre_editeur_n_herite_de_rien() {
+    let (cle, autre) = (Editeur::Cle([0xA5; 32]), Editeur::Cle([7; 32]));
+    let mut r = Registre::neuf();
+    let n = r.numero("Carnet.bo");
+    // Des reponses d'avant que l'editeur soit retenu restent a l'application.
+    r.decide(n, Reseau, true, 0);
+    assert_eq!(r.reconnait(n, cle, true), Reconnue::Nouvelle);
+    assert_eq!(r.reconnait(n, cle, true), Reconnue::Connue);
+    assert!(r.permise(n, Reseau));
+    for faux in [autre, Editeur::Empreinte([0xA5; 32]), Editeur::Systeme] {
+        assert_eq!(r.reconnait(n, faux, true), Reconnue::Etrangere);
+        assert_eq!(r.reconnait(n, cle, true), Reconnue::Connue, "le refus ne change rien");
+    }
+    // Le disque le retient, et l'emporte sur ce qu'on a cru avant de le lire.
+    let texte = r.exporte();
+    let mut relu = Registre::neuf();
+    let m = relu.numero("Carnet.bo");
+    assert_eq!(relu.reconnait(m, autre, false), Reconnue::Nouvelle);
+    relu.importe(&texte);
+    assert_eq!(relu.reconnait(m, autre, true), Reconnue::Etrangere);
+    assert_eq!(relu.reconnait(m, cle, true), Reconnue::Connue);
+    assert!(relu.permise(m, Reseau));
+    // Desinstallee puis remplacee : ses donnees restent fermees a l'autre.
+    relu.oublie("Carnet.bo");
+    assert_eq!(relu.reconnait(m, autre, true), Reconnue::Etrangere);
+    // Ses donnees supprimees, un autre peut prendre le nom : sans aucun droit.
+    relu.decide(m, Fichiers, true, 0);
+    assert_eq!(relu.reconnait(m, autre, false), Reconnue::Nouvelle);
+    assert!(!relu.permise(m, Fichiers));
+    assert_eq!(relu.reconnait(0, cle, false), Reconnue::Etrangere);
+}
+
+#[test]
+fn un_editeur_mal_ecrit_n_est_pas_lu() {
+    let hexa = "a5".repeat(32);
+    for (ligne, lu) in [(format!("= cle:{hexa} A.bo"), true), ("= systeme A.bo".into(), true), (format!("= empreinte:{hexa} A.bo"), true),
+        (format!("= cle:{} A.bo", &hexa[2..]), false), (format!("= cle:{} A.bo", hexa.to_uppercase()), false),
+        (format!("= cle:{}\u{e9} A.bo", &hexa[2..]), false), (format!("= autre:{hexa} A.bo"), false), ("= systeme ".into(), false), ("= systeme".into(), false)]
+    {
+        let mut r = Registre::neuf();
+        r.importe(&format!("PERMISSIONS1\n{ligne}\n"));
+        assert_eq!(r.exporte().contains("\n= "), lu, "{ligne}");
+    }
+}
+
+#[test]
 fn un_nom_trompeur_ne_prend_pas_l_identite_d_une_autre() {
     let long = format!("/Applications/{}/p", "a".repeat(65));
     for chemin in ["/Applications/Programmes Windows/p", "/Applications/a\tb/p", "/Applications/a\nb/p", &long] {
@@ -35,6 +81,7 @@ fn un_nom_trompeur_ne_prend_pas_l_identite_d_une_autre() {
 #[test]
 fn ce_que_protege_chaque_permission() {
     for (chemin, attendu) in [
+        ("/persist/home/root/Documents/a", Some(Fichiers)), ("/Documents", Some(Fichiers)), ("/Images/a", Some(Fichiers)), ("/T\u{e9}l\u{e9}chargements/a", Some(Fichiers)),
         ("/home/atelier/Documents/a", Some(Fichiers)), ("/home/atelier", Some(Fichiers)),
         ("/persist/Downloads/a.gba", Some(Fichiers)), ("/root/x", Some(Fichiers)),
         ("/media/CLE/photo", Some(Cles)), ("/media", Some(Cles)), ("/dev/dri/renderD128", Some(Graphique)),
@@ -164,7 +211,7 @@ fn le_journal_reste_lisible() {
     assert_eq!(t.lines().filter(|l| l.starts_with("journal=")).count(), 4, "{t}");
     assert!(t.contains("journal=7\treseau\tbloque\t5000\ta\t1.2.3.4:80"), "{t}");
     assert!(t.contains("journal=6\tfichiers\tutilise\t1\ta\t/home/atelier/x?y"), "{t}");
-    assert!(t.starts_with("application=1\t1\ta\trefusee\t0\tpermise\t5000\tdemander\t0\tdemander\t0\t7\n"), "{t}");
+    assert!(t.starts_with("application=1\t1\ta\trefusee\t0\tpermise\t5000\tdemander\t0\tdemander\t0\t7\t-\n"), "{t}");
     // Borne, et chaque application absente sans reponse disparait de la liste.
     for i in 0..1000 { r.demande(n, Reseau, &format!("{i}"), true, 9); }
     assert!(r.releve(9, |_| false, |_| 0).lines().count() <= 201);
@@ -172,7 +219,7 @@ fn le_journal_reste_lisible() {
     let mut r = Registre::neuf();
     r.numero("Vieille.bo");
     assert_eq!(r.releve(0, |_| false, |_| 0), "");
-    assert_eq!(r.releve(0, |_| false, |_| 12).lines().next().unwrap().split('\t').last(), Some("12"));
+    assert_eq!(r.releve(0, |_| false, |_| 12).lines().next().unwrap().split('\t').nth(11), Some("12"));
 }
 
 #[test]

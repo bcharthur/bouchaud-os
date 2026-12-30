@@ -6,7 +6,7 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::time::Duration;
 
-const DOCUMENT: &str = "/home/atelier/Documents/journal-intime.txt";
+const DOCUMENT: &str = "/persist/home/root/Documents/journal-intime.txt";
 
 /// UNE ecriture : `eprintln!` en fait plusieurs, entre lesquelles le journal du
 /// noyau se glisse.
@@ -34,6 +34,11 @@ pub fn joue() {
         Some("coupure") => return coupure(),
         // Le fils que `posix_lance` demande : il n'a qu'a exister.
         Some("rien") => return,
+        Some("echange") => return echange(),
+        // Le shell emporte ce qu'un programme laisse derriere lui : `detache` meurt
+        // le premier, et `echange` attend le banc pendant que le bureau s'ouvre.
+        Some("lance-echange") => { let _ = std::process::Command::new("/bin/essai-posix").arg("detache").status(); return }
+        Some("detache") => { let _ = std::process::Command::new("/bin/essai-posix").arg("echange").spawn(); return }
         _ => {}
     }
     if std::env::args().next().is_some_and(|a| a.ends_with("Fragile.bo")) { return fragile(); }
@@ -68,8 +73,8 @@ fn tout_posix() {
     posix("posix_efface", fs::remove_file("/tmp/essai"));
     posix("posix_mkdir", fs::create_dir_all("/tmp/essai-d"));
     // Le temoin plante le lien que l'application native ne devra pas suivre.
-    posix("posix_lien", std::os::unix::fs::symlink("/autorun", "/home/atelier/Documents/lien"));
-    posix("posix_par_lien", fs::read("/home/atelier/Documents/lien"));
+    posix("posix_lien", std::os::unix::fs::symlink("/autorun", "/persist/home/root/Documents/lien"));
+    posix("posix_par_lien", fs::read("/persist/home/root/Documents/lien"));
     posix("posix_tcp", std::net::TcpListener::bind("127.0.0.1:0"));
     posix("posix_udp", std::net::UdpSocket::bind("0.0.0.0:0"));
     posix("posix_unix", std::os::unix::net::UnixStream::pair());
@@ -163,6 +168,18 @@ fn choix() {
         dis("choix_liste", &f.liste().unwrap_or_default().into_iter().map(|e| e.nom).collect::<Vec<_>>().join(","));
     }
     dis("choix_annule", &nom(&Document::ouvre().unwrap_or(None)));
+}
+
+/// Hors du bureau, sous la direction du banc : remplacer le fichier d'une
+/// application installee, comme le ferait une personne dans Fichiers.
+fn echange() {
+    let Ok(s) = std::net::TcpStream::connect(env!("ESSAI_ECHANGE")) else { return dis("echange", "echec") };
+    for ligne in io::BufRead::lines(io::BufReader::new(s)).map_while(io::Result::ok) {
+        let Some((de, vers)) = ligne.split_once(' ') else { continue };
+        let provisoire = format!("{vers}.neuf");
+        let r = fs::copy(de, &provisoire).and_then(|_| fs::rename(&provisoire, vers));
+        dis("echange", if r.is_ok() { "ok" } else { "echec" });
+    }
 }
 
 /// Mourir pendant que la personne choisit : le panneau doit partir avec elle.
