@@ -946,20 +946,20 @@ impl TcpConn {
         if self.closed { return; }
         self.emet(FIN | ACK);
         self.seq = self.seq.wrapping_add(1);
-        self.oublie();
+        self.oublie(false);
     }
 
     /// Arrete tout, sans attendre : l'autre l'apprend aussitot, meme en plein envoi.
     pub fn rompt(&mut self) {
         if self.closed { return; }
         self.emet(RST | ACK);
-        self.oublie();
+        self.oublie(true);
     }
 
-    fn oublie(&mut self) {
+    fn oublie(&mut self, rompue: bool) {
         self.closed = true;
-        if !self.peer_fin {
-            FERMEES.lock().ferme((self.dst, self.dport, self.sport), self.seq, crate::kernel::timer::monotonic_ms());
+        if rompue || !self.peer_fin {
+            FERMEES.lock().ferme((self.dst, self.dport, self.sport), self.seq, rompue, crate::kernel::timer::monotonic_ms());
             DES_FERMEES.store(true, Ordering::Release);
         }
     }
