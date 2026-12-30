@@ -80,15 +80,21 @@ pub fn examine(source: &str, node: usize, m: &Manifeste) -> Result<Suite, String
     }))
 }
 
-/// Une copie peut etre longue : elle ne se fait pas sur le fil du bureau.
-static A_FAIRE: SpinLock<Vec<Proposition>> = SpinLock::new(Vec::new());
+/// Une copie peut etre longue : elle ne se fait pas sur le fil du bureau. Un seul
+/// fil a la fois : deux installations de la meme application se marcheraient dessus.
+struct File { attente: Vec<Proposition>, au_travail: bool }
+static A_FAIRE: SpinLock<File> = SpinLock::new(File { attente: Vec::new(), au_travail: false });
 
 /// La personne a dit oui.
 pub fn accepte(p: Proposition) {
     if autorisations::ouverte(&p.cible) {
         return pose(Icone::Alerte, &format!("Fermez d'abord {}", p.nom), "Puis recommencez.", Cible::Aucune);
     }
-    A_FAIRE.lock().push(p);
+    {
+        let mut f = A_FAIRE.lock();
+        f.attente.push(p);
+        if core::mem::replace(&mut f.au_travail, true) { return; }
+    }
     if !task::spawn_noyau(fil, "installe-application") { travaille(); }
 }
 
@@ -99,7 +105,11 @@ fn fil() -> ! {
 
 fn travaille() {
     loop {
-        let Some(p) = A_FAIRE.lock().pop() else { return };
+        let p = {
+            let mut f = A_FAIRE.lock();
+            if f.attente.is_empty() { f.au_travail = false; return; }
+            f.attente.remove(0)
+        };
         let fait = installe(&p);
         crate::serial_println!("BOUCHAUD_INSTALLATION nom=\"{}\" version={} remplace={} resultat={}", p.nom, p.version,
             p.ancienne.as_deref().unwrap_or("-"), fait.as_ref().err().map_or("ok", |r| r));
@@ -119,6 +129,12 @@ fn installe(p: &Proposition) -> Result<(), String> {
     let source = resout(&p.source).ok_or("Le fichier n'est plus là.")?;
     let (dossier, fichier) = p.cible.rsplit_once('/').ok_or("Aucun disque où la ranger.")?;
     let parent = resout(dossier).ok_or("Aucun disque où la ranger.")?;
+    // Une autre a pu prendre la place depuis la question.
+    if let Some(n) = resout(&p.cible) {
+        if autorisations::editeur_de(n).is_ok_and(|(e, _)| e != p.editeur) {
+            return Err("Une autre application a pris ce nom entre-temps.".into());
+        }
+    }
     let provisoire = format!(".installe-{fichier}");
     // Restee d'une installation coupee.
     {

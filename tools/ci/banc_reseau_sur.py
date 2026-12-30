@@ -194,7 +194,8 @@ class Banc(banc_api_native.Banc):
         for nom, attendu, quoi in (
                 ("page", mot, "une page se lit"), ("grande", grande, "300 Ko arrivent intacts"), ("morceaux", grande, "par morceaux aussi"),
                 ("sans_longueur", mot, "sans longueur annoncee, la fin DITE suffit"), ("absente", "404:0:0", "une page absente est une reponse"),
-                ("trop_grande", "TropGrand", "la taille maximale est tenue"), ("coupee", "Ferme", "une page arrivee a moitie est une erreur"),
+                ("trop_grande", "TropGrand", "la taille maximale est tenue"),
+                ("trop_sans_longueur", "TropGrand", "meme quand le serveur n'annonce rien"), ("coupee", "Ferme", "une page arrivee a moitie est une erreur"),
                 ("coupee_sans_longueur", "Ferme", "meme quand rien n'annoncait sa longueur"),
                 ("chemin", "Invalide", "un chemin ne peut pas glisser un en-tete"),
                 ("inconnu", "PasSur", "autorite inconnue : refuse"), ("autre_nom", "PasSur", "certificat d'un autre nom : refuse"),

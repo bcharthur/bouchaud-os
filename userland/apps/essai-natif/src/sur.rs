@@ -26,6 +26,7 @@ fn main() {
     page("sans_longueur", bon, "/sans-longueur", 1 << 20);
     page("absente", bon, "/absente", 1 << 20);
     page("trop_grande", bon, "/grande", 1000);
+    page("trop_sans_longueur", bon, "/sans-longueur", 3);
     page("coupee", bon, "/coupee", 1 << 20);
     page("coupee_sans_longueur", bon, "/coupee-sans-longueur", 1 << 20);
     page("chemin", bon, "/a b\r\nX: y", 1000);

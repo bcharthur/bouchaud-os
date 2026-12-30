@@ -50,19 +50,19 @@ impl Network {
         let mut s = self.securise()?;
         s.write_all(format!("GET {chemin} HTTP/1.1\r\nHost: {}\r\nUser-Agent: bo/1\r\nAccept: */*\r\nAccept-Encoding: identity\r\n\
             Connection: close\r\n\r\n", self.hote).as_bytes()).map_err(|_| s.panne())?;
+        let rend = |r: Reponse| if r.corps.len() > max { Err(Error::TropGrand) } else { Ok(r) };
         let mut brut = Vec::new();
         loop {
             // La fin dite ne suffit que si rien n'annonce la longueur.
             let Some(bloc) = s.bloc()? else {
                 let r = http::analyse(&brut).ok_or(Error::Invalide)?;
                 let annoncee = r.entete("content-length").is_some() || r.entete("transfer-encoding").is_some();
-                return if annoncee { Err(Error::Ferme) } else { Ok(r) };
+                return if annoncee { Err(Error::Ferme) } else { rend(r) };
             };
             brut.extend_from_slice(&bloc);
             if brut.len() > max.saturating_add(64 << 10) { return Err(Error::TropGrand); }
             if http::http_complet(&brut) {
-                let r = http::analyse(&brut).ok_or(Error::Invalide)?;
-                return if r.corps.len() > max { Err(Error::TropGrand) } else { Ok(r) };
+                return rend(http::analyse(&brut).ok_or(Error::Invalide)?);
             }
         }
     }
