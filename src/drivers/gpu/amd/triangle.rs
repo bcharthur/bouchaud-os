@@ -179,7 +179,7 @@ pub fn couvre(t: &[(i32, i32); 3], x: i32, y: i32) -> bool {
 }
 
 #[cfg(not(test))]
-pub(super) use materiel::{arrete, essaie, prepare, Anneau, SAUTS, SAUTS_OCTETS};
+pub(super) use materiel::{arrete, essaie, etat, prepare, Anneau, SAUTS, SAUTS_OCTETS};
 #[cfg(not(test))]
 mod materiel {
     use super::*;
@@ -242,7 +242,7 @@ mod materiel {
         pause(1);
     }
 
-    fn etat(g: Gpu, quand: &str) {
+    pub(in super::super) fn etat(g: Gpu, quand: &str) {
         let l = |r: usize| g.lit(G0 + r);
         crate::serial_println!("BOUCHAUD_AMD_ANNEAU_ETAT {} lu={:#x} ecrit={:#x} me={:#x} arrets={:#x}/{:#x}/{:#x} occupe={:#x} cpf={:#x} grbm={:#x}/{:#x}/{:#x}",
             quand, l(0x1c0), l(0x1054), l(0x1b6), l(0x19d), l(0x19e), l(0x19c), l(0x19f), l(0x87), l(4), l(2), l(5));

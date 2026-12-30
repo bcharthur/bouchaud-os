@@ -82,6 +82,31 @@ fn rien_n_est_rendu_sans_un_geste_reflechi() {
 }
 
 #[test]
+fn choisir_une_application_reste_un_geste() {
+    let c = cadre(ECRANS[0], HAUT);
+    let mut x = Choix::parmi(["Carnet", "Courrier"].map(String::from).into_iter());
+    let (vx, vy) = milieu(valider(c));
+    assert_eq!(x.retenu(), None);
+    assert_eq!(x.clic(c, vx, vy, 9000, 0), Effet::Rien);
+    // La colonne des lieux n'existe pas.
+    let (lx, ly) = milieu(x.boite_lieu(c, 3));
+    x.clic(c, lx, ly, 9000, 0);
+    assert_eq!((x.lieu, x.enregistre), (0, false));
+    let (ax, ay) = milieu(x.rang(c, 1));
+    x.clic(c, ax, ay, 9000, 5000);
+    assert_eq!(x.retenu(), Some("Courrier"));
+    assert_eq!(x.touche(c, Touche::Entree, false, 9000), Effet::Valider);
+    // Seule, elle est deja designee ; mais la premiere Entree a pu etre tapee
+    // pour la fenetre d'avant.
+    let mut x = Choix::parmi(["Carnet"].map(String::from).into_iter());
+    assert_eq!(x.retenu(), Some("Carnet"));
+    assert_eq!(x.touche(c, Touche::Entree, false, GARDE_MS - 1), Effet::Rien);
+    assert_eq!(x.touche(c, Touche::Entree, false, 9000), Effet::Rien);
+    assert_eq!(x.touche(c, Touche::Entree, false, 9000), Effet::Valider);
+    assert_eq!(Choix::parmi(std::iter::empty()).retenu(), None);
+}
+
+#[test]
 fn deux_clics_rapides_sur_le_meme_fichier_l_ouvrent() {
     let c = cadre(ECRANS[0], HAUT);
     let mut x = garni(false, "");

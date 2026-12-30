@@ -9,7 +9,7 @@
 //! foi ; un dossier absent de l'etat, ou d'une autre version, est ignore.
 //!
 //! L'icone affichee est celle que l'editeur a livree DANS le paquet signe
-//! (`icone=` du manifeste) ; sans elle, le lanceur laisse la case sans image
+//! (`icone=` du manifeste) ; sans elle, le lanceur montre l'initiale du nom
 //! plutot que d'en inventer une.
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -80,6 +80,7 @@ pub fn rafraichit() {
         }
     }
     natives(&mut v);
+    programmes(&mut v);
     unsafe { *core::ptr::addr_of_mut!(LISTE) = v };
 }
 
@@ -107,6 +108,15 @@ pub fn native(nom: &str) -> Option<String> {
     fichiers_natifs().into_iter().map(|(_, c)| c).find(|c| sans_accent(nom_natif(c)) == voulu)
 }
 
+/// Les applications installees qui savent recevoir ce genre de contenu, sauf
+/// celle qui le propose : (nom, chemin).
+pub fn receveurs(genre: &str, sauf: &str) -> Vec<(String, String)> {
+    use crate::kernel::native::abi::types::{ABI_MAJOR, ABI_MINOR};
+    fichiers_natifs().into_iter().filter(|(n, c)| nom_natif(c) != sauf
+        && matches!(crate::kernel::exec::manifeste(*n), Ok(Some(m)) if m.servie_par((ABI_MAJOR, ABI_MINOR)) && m.recoit.iter().any(|r| r == genre)))
+        .map(|(_, c)| (String::from(nom_natif(&c)), c)).collect()
+}
+
 /// Leurs noms, pour qui en cherche une.
 pub fn noms_natifs() -> Vec<String> { fichiers_natifs().iter().map(|(_, c)| String::from(nom_natif(c))).collect() }
 
@@ -120,6 +130,32 @@ fn natives(v: &mut Vec<Installee>) {
         if matches!(crate::kernel::exec::manifeste(n), Ok(None)) { continue; }
         v.push(Installee { id: exec.clone(), nom: String::from(nom_natif(&exec)), icone: crate::kernel::exec::icone(n), image: exec.clone(), exec });
     }
+}
+
+/// BOUCHAUD_LANCEUR_PROGRAMMES_V1 : les programmes Linux et Windows installes par
+/// Logiciels (`/bin/prog`). Le lanceur les ignorait : ils n'existaient qu'au fond
+/// de cette fenetre.
+fn programmes(v: &mut Vec<Installee>) {
+    let fs = crate::fs::ramfs::fs();
+    for racine in RACINES_PROGRAMMES {
+        let Some(dossier) = fs.resolve(racine, 0) else { continue };
+        for n in fs.enfants(dossier) {
+            let nom = fs.nodes[n].name_str();
+            if v.len() >= MAX { return; }
+            if nom.starts_with('.') || fs.nodes[n].kind != crate::fs::ramfs::NodeKind::Dir || fs.find_child(n, PROGRAMME).is_none() { continue; }
+            v.push(Installee { id: String::from(nom), nom: String::from(nom), exec: alloc::format!("{racine}/{nom}/{PROGRAMME}"), icone: None, image: String::new() });
+        }
+    }
+}
+
+/// Ou `/bin/prog` les range (`racine`, prog.c).
+const RACINES_PROGRAMMES: [&str; 2] = ["/home/atelier/Applications", "/Applications"];
+const PROGRAMME: &str = "programme";
+
+/// Le nom sous lequel Logiciels connait ce programme ; `None` : ce n'en est pas un.
+pub fn programme(exec: &str) -> Option<&str> {
+    let nom = RACINES_PROGRAMMES.iter().find_map(|r| exec.strip_prefix(r)?.strip_prefix('/'))?.strip_suffix(PROGRAMME)?.strip_suffix('/')?;
+    (!nom.is_empty() && !nom.contains('/')).then_some(nom)
 }
 
 pub const NATIVE: &str = ".bo";

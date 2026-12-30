@@ -298,6 +298,7 @@ enum Genre : u16 {
     /// dans la session de l'utilisateur. Charge : l'URL.
     OuvreOnglet = 0x10A,
     EtatBureau = 0x10B, // uniquement vers la barre
+    Partage = 0x10C, // uniquement vers une application native
 };
 
 // Bits du champ `modificateurs` d'un message `Key`. Definis cote noyau dans

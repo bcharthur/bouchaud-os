@@ -488,6 +488,13 @@ impl Client {
     }
 
     /// L'etat du bureau, pour sa barre. Faux : le canal est plein, a redire.
+    /// Ce qu'une autre application lui envoie, une fois qu'elle ecoute.
+    pub fn recoit_partages(&mut self) {
+        if !self.protocole_actif() || !self.image.ends_with(crate::gui::bibliotheque::NATIVE) { return; }
+        let (pid, image) = (self.pid, self.image.clone());
+        crate::kernel::native::partage::livre(pid, &image, |charge| self.envoie(Genre::Partage, charge));
+    }
+
     pub fn envoie_etat_bureau(&mut self, texte: &str) -> bool { self.envoie(Genre::EtatBureau, texte.as_bytes()) }
 
     fn envoie(&mut self, genre: Genre, charge: &[u8]) -> bool {
@@ -1353,7 +1360,10 @@ impl Client {
         let rouvre = if self.environnement { Cible::Aucune }
             else { Cible::Application { chemin: self.image.clone(), titre: String::from(nom), zone: (l as i32, h as i32) } };
         let ouverte = crate::kernel::timer::monotonic_ms().saturating_sub(self.naissance_ms);
-        crate::kernel::incidents::constate(self.pid, code, nom, native, ouverte, rouvre);
+        let incident = crate::kernel::incidents::constate(self.pid, code, nom, native, ouverte, rouvre);
+        if native && self.protocole_actif() && (!incident || ouverte >= crate::gui::epreuve::ESSAI_MS) {
+            crate::gui::epreuve::reussie(&self.image);
+        }
     }
 
     pub fn termine(&mut self) {
@@ -1365,6 +1375,8 @@ impl Client {
             return;
         }
         self.etat = Etat::Termine;
+        // La personne la ferme, et elle s'etait ouverte (BOUCHAUD_EPREUVE_V1).
+        if self.image.ends_with(crate::gui::bibliotheque::NATIVE) && self.protocole_actif() { crate::gui::epreuve::reussie(&self.image); }
         RACINES.lock().retain(|r| r.0 != self.pid);
         // Le navigateur a une seule instance et son propre arret : immediat.
         if crate::gui::services::racine() == self.pid {
@@ -1379,6 +1391,8 @@ impl Client {
 impl Drop for Client {
     fn drop(&mut self) {
         self.clot_composition();
+        // Ce qu'on lui envoyait et qu'elle n'a pas pris rend sa place.
+        if self.image.ends_with(crate::gui::bibliotheque::NATIVE) { crate::kernel::native::partage::renonce(&self.image); }
         if self.mesure || self.surface.tampons > 1 {
             let b = self.bilan;
             crate::serial_println!(

@@ -16,6 +16,15 @@ const VALIDE: u64 = 1;
 /// Page de memoire ordinaire, coherente avec les caches du processeur.
 pub const ORDINAIRE: u64 = 1 << 1 | 1 << 2;
 const ADRESSE: u64 = 0x0000_ffff_ffff_f000;
+/// Comment la page passe par le cache L2 de la carte (MTYPE, bits 57 et 58).
+const CACHE: u64 = 3 << 57;
+/// BOUCHAUD_AMD_HORS_CACHE_V1 : le mode de cache demande a la projection
+/// (`AMDGPU_VM_MTYPE_*`), tel que `gmc_v9_0.c` le range dans la page. `None` :
+/// inconnu. Mesa met ses listes de commandes hors du cache ; ignorer sa demande
+/// laissait la carte relire celles d'avant, et s'arreter sans faute.
+pub const fn mode_de_cache(drapeaux: u32) -> Option<u64> {
+    Some(match drapeaux >> 5 & 0xf { 0 | 1 => 0, 2 | 5 => 1 << 57, 3 => 2 << 57, 4 => 3 << 57, _ => return None })
+}
 /// Quatre niveaux de neuf bits, et la page.
 const LIMITE: u64 = 1 << 48;
 
@@ -50,7 +59,7 @@ impl Espace {
     /// n'est remplace : une adresse deja prise est refusee, avant toute ecriture.
     pub fn projette(&mut self, t: &mut impl Tables, ou: u64, octets: u64, cible: impl Fn(u64) -> u64, droits: u64) -> Result<(), &'static str> {
         let fin = ou.checked_add(octets).filter(|f| *f <= LIMITE).ok_or("hors-espace")?;
-        if (ou | octets) % PAGE != 0 || octets == 0 || droits & !(LIT | ECRIT | EXECUTE) != 0
+        if (ou | octets) % PAGE != 0 || octets == 0 || droits & !(LIT | ECRIT | EXECUTE | CACHE) != 0
             || droits & LIT == 0 || (0..octets).step_by(PAGE as usize).any(|d| cible(d) & !(ADRESSE | ORDINAIRE) != 0)
         {
             return Err("projection-invalide");
@@ -141,6 +150,19 @@ mod tests {
         assert_eq!(e.tables().len(), 5);
         e.retire(&mut t, ou, PAGE);
         assert_eq!((e.traduit(&t, ou), e.traduit(&t, ou + PAGE).is_some()), (None, true));
+    }
+
+    #[test]
+    fn les_commandes_hors_du_cache() {
+        // Lire, ecrire, executer, hors cache : ce que Mesa demande pour elles.
+        assert_eq!(mode_de_cache(0x8e), Some(3 << 57));
+        assert_eq!(mode_de_cache(0x0e), Some(0));
+        assert_eq!(mode_de_cache(6 << 5), None);
+        let mut t = Faux::neuf(8);
+        let mut e = Espace::neuf(&mut t).unwrap();
+        e.projette(&mut t, 1 << 32, PAGE, |_| 0x5000, LIT | 3 << 57).unwrap();
+        assert_eq!(t.lit(e.entree(&t, 1 << 32).unwrap()), 0x5000 | LIT | VALIDE | 3 << 57);
+        assert_eq!(e.traduit(&t, 1 << 32), Some((0x5000, LIT)));
     }
 
     #[test]

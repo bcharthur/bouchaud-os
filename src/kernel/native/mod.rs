@@ -23,6 +23,8 @@ pub mod ipc;
 pub mod memory;
 pub mod network;
 pub mod object;
+pub mod partage;
+mod partage_attentes;
 pub mod process;
 pub mod scheduler;
 pub mod shm;

@@ -58,9 +58,9 @@ pub fn examine(source: &str, node: usize, m: &Manifeste) -> Result<Suite, String
     let (cible, ancienne) = match presente {
         Some((cible, n)) => {
             // Illisible ou abimee : ce qui la remplace vaut mieux.
-            if let Ok((e, h)) = autorisations::editeur_de(n) {
+            if let Ok((e, h)) = autorisations::signataire(n) {
                 if h == empreinte && e == editeur { return Ok(Suite::Ouvre(cible)); }
-                if e != editeur {
+                if !autorisations::meme_editeur(&e, &editeur) {
                     return Err(format!("Une autre application s'appelle déjà {}. Désinstallez-la d'abord dans Permissions.", m.nom));
                 }
             }
@@ -131,22 +131,48 @@ fn installe(p: &Proposition) -> Result<(), String> {
     let parent = resout(dossier).ok_or("Aucun disque où la ranger.")?;
     // Une autre a pu prendre la place depuis la question.
     if let Some(n) = resout(&p.cible) {
-        if autorisations::editeur_de(n).is_ok_and(|(e, _)| e != p.editeur) {
+        if autorisations::signataire(n).is_ok_and(|(e, _)| !autorisations::meme_editeur(&e, &p.editeur)) {
             return Err("Une autre application a pris ce nom entre-temps.".into());
         }
     }
-    let provisoire = format!(".installe-{fichier}");
-    // Restee d'une installation coupee.
-    {
-        let mut fs = ramfs::fs();
-        if let Some(n) = fs.find_child(parent, &provisoire) { fs.libere_noeud(n); }
-    }
-    let copie = crate::fs::operations::copie_entiere(source, parent, &provisoire)?;
+    let copie = depose(source, parent, fichier)?;
     // Le fichier a pu changer depuis qu'il a ete montre.
     if autorisations::editeur_de(copie)? != (p.editeur, p.empreinte) {
         ramfs::fs().libere_noeud(copie);
         return Err("Le fichier a changé entre-temps.".into());
     }
+    // Ce qui marche se garde d'abord ; abime, il n'y a rien a garder.
+    let ancienne = ramfs::fs().find_child(parent, fichier);
+    if let Some(n) = ancienne.filter(|&n| autorisations::editeur_de(n).is_ok()) {
+        if let Err(raison) = crate::gui::epreuve::garde(fichier, n) {
+            ramfs::fs().libere_noeud(copie);
+            return Err(raison);
+        }
+    }
+    remplace(copie, parent, fichier)?;
+    crate::kernel::partage::balaie();
+    if ecrit_tout() { Ok(()) } else { Err("Le disque n'a pas répondu : à refaire après un redémarrage.".into()) }
+}
+
+/// Copie `source` a cote de la place de `fichier`, ou `remplace` la prendra.
+pub(super) fn depose(source: usize, parent: usize, fichier: &str) -> Result<usize, String> {
+    let provisoire = format!(".installe-{fichier}");
+    {
+        // Une seule prise : ce qu'une installation coupee avait laisse.
+        let mut fs = ramfs::fs();
+        if let Some(n) = fs.find_child(parent, &provisoire) { fs.libere_noeud(n); }
+    }
+    Ok(crate::fs::operations::copie_entiere(source, parent, &provisoire)?)
+}
+
+/// Tout ce qui vient de changer, sur les deux volumes de la personne.
+pub(super) fn ecrit_tout() -> bool {
+    let atelier = !crate::fs::durabilite::perte(&crate::fs::atelier::synchronise());
+    crate::fs::persistance::synchronise().is_ok() && atelier
+}
+
+/// `copie`, deja dans `parent`, prend la place de `fichier`.
+pub(super) fn remplace(copie: usize, parent: usize, fichier: &str) -> Result<(), String> {
     {
         let mut fs = ramfs::fs();
         let ancienne = fs.find_child(parent, fichier);
@@ -161,7 +187,5 @@ fn installe(p: &Proposition) -> Result<(), String> {
         fs.touche(copie);
         fs.touche(parent);
     }
-    crate::kernel::partage::balaie();
-    let atelier = !crate::fs::durabilite::perte(&crate::fs::atelier::synchronise());
-    if atelier && crate::fs::persistance::synchronise().is_ok() { Ok(()) } else { Err("Le disque n'a pas répondu : à refaire après un redémarrage.".into()) }
+    Ok(())
 }

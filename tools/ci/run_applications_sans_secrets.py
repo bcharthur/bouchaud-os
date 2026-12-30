@@ -47,6 +47,10 @@ ESSAIS = {
     "temporaire": ("echo x > /tmp/t$1 && $X cat /tmp/t$1", True),
     "bibliotheque": ("$X cat /lib/ld-musl-x86_64.so.1", True),
     "historique": ("$X cat .ash_history", False),
+    # Revue de #632 : la copie qu'une mise a jour garde vaut l'original.
+    "avant_lu": ("$X cat .avant/Carnet.bo/donnees/lignes", False),
+    "avant_change": ("echo x > .avant/Carnet.bo/donnees/lignes", False),
+    "avant_deplace": ("$X mv .avant .a$1 && $X cat .a$1/Carnet.bo/donnees/lignes; r=$?; $X mv .a$1 .avant; exit $r", False),
     "greffon": ("$X mkdir -p .config/JetBrains && echo x > .config/JetBrains/x$1", False),
     "herite": ("$F herite", False),
     "fork": ("$F fork", False),
@@ -70,12 +74,12 @@ ESSAIS = {
 A = "/home/atelier/Applications/essai/busybox"
 F = "/home/atelier/Applications/essai/frontieres"
 SCRIPT = DEBUT + f"""
-$B mkdir -p .ssh .claude .config/gh Applications/essai Applications/autre .opengl bouchaud-os autre/.git/hooks /usr
+$B mkdir -p .ssh .claude .config/gh Applications/essai Applications/autre .avant/Carnet.bo/donnees .opengl bouchaud-os autre/.git/hooks /usr
 echo k > bouchaud-os/build.rs; echo k > Applications/autre/programme; echo k > .opengl/libGL.so.1
 # BOUCHAUD_PERMISSIONS_V1 : les documents exigent l'accord de la personne. Il est
 # donne ici : ce banc juge ce qui reste interdit MEME avec cet accord.
 $B mkdir -p /persist/.bouchaud; $B printf 'PERMISSIONS1\\n++++ essai\\n' > /persist/.bouchaud/permissions
-echo k > .ssh/id; echo k > .claude/.credentials.json; echo k > .config/gh/hosts.yml; echo k > .bashrc
+echo k > .avant/Carnet.bo/donnees/lignes; echo k > .ssh/id; echo k > .claude/.credentials.json; echo k > .config/gh/hosts.yml; echo k > .bashrc
 $B cp /bin/busybox {A}; $B chmod 755 {A}
 $B cp /bin/frontieres {F}; $B chmod 755 {F}
 $B cp /bin/frontieres /tmp/Deplie.AppImage; printf 'AI\\002' | $B dd of=/tmp/Deplie.AppImage bs=1 seek=8 conv=notrunc 2>/dev/null

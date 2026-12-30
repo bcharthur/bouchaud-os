@@ -24,7 +24,7 @@ from banc_assistant import APP, RACINE, Banc as BancAssistant  # noqa: E402
 from banc_bureau_ring3_entrees import FATAL  # noqa: E402
 
 # Le clavier du systeme est francais ; `sendkey` nomme les touches americaines.
-TOUCHES = {"a": "q", "q": "a", "z": "w", "w": "z", "m": "semicolon", " ": "spc", "/": "shift-dot", ".": "shift-comma",
+TOUCHES = {"a": "q", "q": "a", "z": "w", "w": "z", "m": "semicolon", " ": "spc", "/": "shift-dot", "*": "backslash", "<": "less", ".": "shift-comma",
            "?": "shift-m", ",": "m", "'": "4", "-": "6", "é": "2", "è": "7", "à": "0", "!": "slash", "\n": "ret",
            ";": "comma", "&": "1", "|": "alt_r-6", '"': "3", ">": "shift-less"}
 TOUCHES |= {str(n): f"shift-{n}" for n in range(10)}
@@ -37,6 +37,7 @@ static unsigned char o(int i) { return (unsigned char)(i * 167 + i / 256); }
 int main(int n, char **v) {
   if (n == 2 && !strcmp(v[1], "brut")) { for (int i = 0; i < BRUT; i++) putchar(o(i)); return 0; }
   if (n == 2 && !strcmp(v[1], "passe")) { int c; while ((c = getchar()) != EOF) putchar(c); return 0; }
+  if (n == 2 && !strcmp(v[1], "peste")) { fputs("il dit\n", stdout); fflush(stdout); fputs("il rale\n", stderr); return 0; }
   if (n == 2 && !strcmp(v[1], "deluge")) { static char b[65536]; for (int i = 0; i < 160; i++) fwrite(b, 1, sizeof b, stdout); return 0; }
   if (n == 4 && !strcmp(v[1], "juge")) { FILE *f = fopen(v[2], "rb"); int c, i = 0, k = v[3][0] - '0';
     if (!f) return 1; while ((c = getc(f)) != EOF) { if (c != o(i % BRUT)) { printf("octet %d\n", i); return 1; } i++; }
@@ -168,6 +169,16 @@ class Banc(BancAssistant):
         self.commande("cat /tmp/a | parle passe | cat > /tmp/d ; parle juge /tmp/d 1", "cat", 1)
         # Trop pour un tube : la ligne echoue, l'etage suivant ne part pas.
         self.commande("parle deluge | mkdir /tmp/apres", "parle", 0, "08f-trop")
+        # BOUCHAUD_SORTIES_SEPAREES_V1 : ses erreurs n'entrent pas dans sa sortie, sauf si on le demande.
+        self.commande("parle peste > /tmp/o", "parle", 1, "08h-erreur-vue")
+        self.commande("cat < /tmp/o | grep dit", "cat", 1)
+        self.commande("grep rale /tmp/o", "grep", 0)
+        self.commande("parle peste 2> /tmp/e ; grep rale /tmp/e", "parle", 1)
+        self.commande("grep dit /tmp/e", "grep", 0)
+        self.commande("parle peste > /tmp/m 2>&1 ; grep rale /tmp/m", "parle", 1)
+        self.commande("parle peste 2>/dev/null | grep rale", "parle", 0)
+        self.commande("parle peste 2>&1 | grep rale", "parle", 1)
+        self.commande("parle peste 2>", "parle", 0, "08i-sans-nom")
         # Un fichier qui existe n'est pas remplace par l'excuse d'un etage deborde.
         self.commande("echo garde > /tmp/resultat", "echo", 1)
         self.commande("parle deluge | parle > /tmp/resultat", "parle", 0)
@@ -193,6 +204,14 @@ class Banc(BancAssistant):
         self.commande("stat /tmp/n3", "stat", 1)
         self.commande("touch /tmp/n2", "touch", 1)
         self.commande("rm /tmp/n1 /tmp/n2", "rm", 1)
+        # BOUCHAUD_NOMS_EN_ETOILE_V1 : une etoile vaut tous les noms qui la suivent.
+        self.commande("touch /tmp/e1 /tmp/e2 \"/tmp/e 3\" /tmp/f1", "touch", 1)
+        self.commande("ls /tmp/e*", "ls", 1, "09c-etoile")
+        self.commande("rm /tmp/e*", "rm", 1)
+        self.commande("stat /tmp/e2", "stat", 0)
+        self.commande("stat \"/tmp/e 3\"", "stat", 0)
+        self.commande("stat /tmp/f1", "stat", 1)
+        self.commande("rm /tmp/e*", "rm", 0, "09d-aucun")
         self.commande("stat /tmp/n2", "stat", 0)
         self.commande("rm /tmp/absent /tmp/n3", "rm", 0)
         self.commande("stat /tmp/n3", "stat", 0, "09c-noms")

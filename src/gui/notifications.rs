@@ -32,7 +32,19 @@ pub fn annonce_usb(c: &crate::drivers::xhci_active::inventaire::Changement) {
 }
 
 /// Voir `Pile::avance`.
-pub fn avance(maintenant: u64) -> (bool, Option<u64>) { PILE.lock().avance(maintenant) }
+pub fn avance(maintenant: u64) -> (bool, Option<u64>) {
+    // Mesurer hors du verrou, sur le fil du bureau.
+    loop {
+        let Some(detail) = PILE.lock().a_mesurer() else { break };
+        let lignes = n::en_lignes(&detail, |t| fb::text_width(t, CORPS_DETAIL, false) <= PLACE as usize);
+        PILE.lock().mesure(&detail, lignes);
+    }
+    PILE.lock().avance(maintenant)
+}
+
+/// Entre l'icone et la croix.
+const PLACE: i32 = n::LARGEUR - 14 - 40 - 12 - 34;
+const CORPS_DETAIL: f32 = 12.5;
 
 pub fn visible() -> bool { PILE.lock().visibles().next().is_some() }
 
@@ -43,31 +55,32 @@ pub fn clic(x: i32, y: i32, maintenant: u64) -> Option<Cible> {
 /// Le pointeur est-il sur une bulle ? L'application dessous ne le voit pas.
 pub fn sous(x: i32, y: i32) -> bool {
     let (l, h) = (fb::width() as i32, crate::gui::window::BAR_H as i32);
-    let visibles = PILE.lock().visibles().count();
-    (0..visibles).any(|r| {
-        let c = n::cadre(l, h, r);
-        x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + c.h
-    })
+    let cadres = PILE.lock().cadres(l, h);
+    cadres.iter().any(|c| x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + c.h)
 }
 
 pub fn zone() -> n::Cadre { n::zone(fb::width() as i32, crate::gui::window::BAR_H as i32) }
 
 pub fn dessine(maintenant: u64) {
     let p = crate::gui::atelier::reglages::palette();
-    let bulles: alloc::vec::Vec<n::Bulle> = PILE.lock().visibles().cloned().collect();
-    for (rang, b) in bulles.iter().enumerate() {
-        let c = n::cadre(fb::width() as i32, crate::gui::window::BAR_H as i32, rang);
+    let (bulles, cadres): (alloc::vec::Vec<n::Bulle>, _) = {
+        let pile = PILE.lock();
+        (pile.visibles().cloned().collect(), pile.cadres(fb::width() as i32, crate::gui::window::BAR_H as i32))
+    };
+    for (b, c) in bulles.iter().zip(cadres) {
         let x = c.x + b.decalage(maintenant);
         let r = Rect::new(x, c.y, c.w as u32, c.h as u32);
         matiere::ombre_douce(r, 14, n::OMBRE as u32, p.ombre_flottant);
         matiere::pave(r, 14, p.contenu, 0xf6);
         matiere::filet(r, 14, p.filet, p.filet_opacite);
         dessine_icone(&b.icone, x + 14, c.y + 14);
-        let place = (c.w - 14 - 40 - 12 - 34).max(0) as usize;
+        let place = (c.w - n::LARGEUR + PLACE).max(0) as usize;
         let tx = x + 66;
         if tx >= fb::width() as i32 { continue; }
         texte(tx, c.y + 14, &b.titre, place, p.encre, 14.0, true);
-        texte(tx, c.y + 36, &b.detail, place, p.encre_douce, 12.5, false);
+        for (i, ligne) in b.lignes.iter().enumerate() {
+            texte(tx, c.y + 36 + i as i32 * n::INTERLIGNE, ligne, place, p.encre_douce, CORPS_DETAIL, false);
+        }
         let k = n::croix(n::Cadre { x, ..c });
         texte(k.x + 8, k.y + 5, "\u{d7}", 20, p.encre_tenue, 14.0, false);
     }

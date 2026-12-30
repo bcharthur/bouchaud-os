@@ -155,6 +155,13 @@ jobs:
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/api-native
 
+      # BOUCHAUD_PARTAGE_V1 : deux applications se parlent, la personne ayant choisi.
+      - name: Bureau noyau -- partager entre applications (TCG)
+        run: |
+          python3 tools/ci/banc_partage.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/partage
+
       # BOUCHAUD_INSTALLATION_V1 : un double-clic installe ou met a jour, un
       # autre editeur est refuse, « Annuler » n'installe rien.
       - name: Bureau noyau -- installer une application (TCG)
@@ -162,6 +169,19 @@ jobs:
           python3 tools/ci/banc_installation.py \
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/installation-bureau
+
+      # BOUCHAUD_CLE_RETIREE_V1 : une cle volee n'ouvre plus rien, sa remplacante herite.
+      - name: Bureau noyau -- cle d'editeur retiree (TCG)
+        run: |
+          python3 tools/ci/banc_cle_retiree.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/cle-retiree
+      # BOUCHAUD_LANCEUR_PROGRAMMES_V1 : le lanceur connait les programmes installes.
+      - name: Bureau noyau -- lanceur (TCG)
+        run: |
+          python3 tools/ci/banc_lanceur.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/lanceur
 
       # BOUCHAUD_BO_SUR_V1 : HTTPS des applications natives, bon serveur et mauvais.
       - name: Bureau noyau -- reseau chiffre des applications, carte Intel e1000e (TCG)

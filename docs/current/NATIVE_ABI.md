@@ -1,4 +1,4 @@
-# ABI native Bouchaud — v1.12 (version du noyau et du SDK)
+# ABI native Bouchaud — v1.13 (version du noyau et du SDK)
 
 **Source de vérité du contrat :** `src/kernel/native/abi/{types,numbers,wire}.rs`.
 **Description C unique :** `userland/libs/bouchaud-sdk/include/bouchaud/abi.h` (+ wrappers `sdk.h`).
@@ -26,8 +26,9 @@ Un programme natif n'inclut que `bouchaud/sdk.h`, définit `int bo_main(const st
 | 1.10 | manifeste d'application (§9), objets **Dossier** (10), **Fichier** (11), **Reseau** (12), **Flux** (13), appels 0xB0–0xB9 et 0xC0–0xC2, erreurs `AlreadyExists` (16) et `NotEmpty` (17) |
 | 1.11 | `acces_choisit` (0xBA) : un fichier choisi par la personne ; erreur `Cancelled` (18) |
 | 1.12 | message `Previent` au bureau (§9, avis) ; aucun appel nouveau |
+| 1.13 | `canal_choisit` (0xBB), champ `recoit` du manifeste, message `Partage` du bureau (§9, partage) |
 
-La version 1.12 est attestée par `ABI_MAJOR` et `ABI_MINOR` dans `types.rs` sur le main de référence. Les numéros et droits des additions sont décrits ci-dessous ; les structures binaires exactes et le SDK priment. Inventaire statique, pas nouvelle qualification de tous les appels.
+La version 1.13 est attestée par `ABI_MAJOR` et `ABI_MINOR` dans `types.rs` sur le main de référence. Les numéros et droits des additions sont décrits ci-dessous ; les structures binaires exactes et le SDK priment. Inventaire statique, pas nouvelle qualification de tous les appels.
 
 ## 2. Appels
 
@@ -75,6 +76,7 @@ Espace de noms `0x424F_0000 + n` (disjoint des numéros Linux). Retour : `>= 0` 
 | 0xB5–0xB6 | `fichier_lit/ecrit(fichier, position, tampon, taille)` | READ / WRITE | ≤ 1 Mio par appel |
 | 0xB7–0xB9 | `fichier_taille/retaille/durable(fichier)` | INSPECT / WRITE / WRITE | |
 | 0xBA | `acces_choisit(genre, nom, len, sortie, cap ≥ 256)` | manifeste + geste de la personne | genre : 1 lire, 2 modifier, 3 enregistrer ; rend un Dossier qui ne connaît **qu'un nom**, écrit dans `sortie` ; `Cancelled` : elle a renoncé ; `WouldBlock` : sa fenêtre n'est pas devant |
+| 0xBB | `canal_choisit(genre, len, sortie, cap ≥ 256)` | manifeste + geste de la personne | rend un Channel vers l'application choisie, dont le nom va dans `sortie` ; mêmes refus que 0xBA |
 | 0xC0 | `reseau_connecte(reseau)` | READ+WRITE | nom résolu par le noyau ; la machine elle-même est refusée |
 | 0xC1–0xC2 | `flux_lit/ecrit(flux, tampon, taille, delai_ns)` | READ / WRITE | lire 0 : l'autre a fini ; connexion perdue : `PeerClosed` |
 
@@ -150,6 +152,7 @@ canal.envoie_avec(b"tiens", &[(prive.capacite(), Rights::READ)])?;   // prêté,
 
 - **Un fichier** : un exécutable statique qui porte son manifeste (note ELF `Bouchaud`, genre `0x424F`). Le retirer d'`Applications` efface ses accès. `tools/release/build_application.sh DOSSIER SORTIE.bo` le construit et refuse un programme sans manifeste ou lié dynamiquement.
 - **Son éditeur** (`BOUCHAUD_EDITEUR_V1`). `BO_EDITEUR_CLE=cle.pem build_application.sh …` signe le fichier (Ed25519, en queue) ; `signe_application.py --neuve cle.pem` crée la clé, qui reste chez son auteur. Au premier lancement, le système retient cette clé. Une mise à jour signée de la même garde données et accès ; un fichier du même nom venu d'un autre, ou sans signature, ne s'ouvre pas tant que la personne n'a pas effacé les données de l'ancienne, et n'hérite d'aucun accès. Un fichier modifié après signature ne s'ouvre jamais. Une application non signée est reconnue à son contenu exact : sa mise à jour demande donc d'effacer. Permissions dit « du système », « signée a5b3 » ou « non signée ». La clé dit « le même qu'avant », pas « digne de confiance » : aucun annuaire d'éditeurs n'existe.
+- **Une clé volée se retire** (`BOUCHAUD_CLE_RETIREE_V1`). `system/editeurs-retires`, livré dans le système signé, nomme les clés auxquelles ne plus se fier et, s'il y en a une, celle qui remplace chacune. Une mise à jour du système suffit : ce que la clé retirée a signé ne s'ouvre plus et ne s'installe plus, déjà installé compris, et la personne lit pourquoi. La version signée de la nouvelle clé se propose comme une mise à jour ; données et réponses restent. Aucun autre éditeur ne profite du retrait. Une clé retirée sans remplaçante laisse les données en place, que seule Permissions peut supprimer. `signe_application.py --publique CLE.pem` donne les chiffres à publier. La liste livrée est vide. Preuve : `tools/ci/banc_cle_retiree.py`.
 - **Avis** (`BOUCHAUD_AVIS_V1`) : `Window::previens("phrase")`. Le bureau pose la bulle au nom que le système connaît à l'application (celui de son fichier), jamais au titre qu'elle se donne ; une application POSIX, dont le titre est libre, est refusée. La phrase tient en une ligne de 160 caractères, sans caractère qui se cache ou retourne le texte. Trois avis en trente secondes, aucun si la fenêtre est devant. Pas encore de réglage par application. Nautile a son propre message : il donne le chemin du fichier enregistré, et c'est le bureau qui rédige « Téléchargé. Cliquez pour l'installer. ». Preuve : `tools/ci/banc_incident.py`, `tools/gui/test_notification.rs`. La personne coupe les avis d'une application dans Permissions, sans rien changer d'autre ; l'application n'en sait rien.
 - **Réseau chiffré** (`BOUCHAUD_BO_SUR_V1`) : `Network::page("/chemin", max)` lit une page, `Network::securise()` ouvre une connexion TLS 1.3. Le serveur doit prouver qu'il est l'hôte annoncé au manifeste, devant les autorités du système ; aucun réglage ne s'en passe, et rien n'est envoyé à un serveur refusé. Une page arrivée à moitié est une erreur. Une application POSIX embarque sa propre pile et ses propres autorités. La question montre toutes les adresses que l'accord ouvre. Météo (`userland/apps/meteo`) en vit : elle n'envoie que la ville choisie, au kilomètre, et garde le dernier relevé pour quand Internet manque. Preuve : `tools/ci/banc_reseau_sur.py` (36 contrôles, KVM, Météo comprise) et `system/tls-core/tests/session.rs` (face à OpenSSL).
 - **Une seule fois ouverte** : l'ouvrir de nouveau ramène sa fenêtre ; deux exemplaires se partageraient le même dossier privé.
@@ -164,6 +167,17 @@ canal.envoie_avec(b"tiens", &[(prive.capacite(), Rights::READ)])?;   // prêté,
 - **Chaque usage relit l'accord** : le retirer ferme les fichiers, dossiers et connexions déjà ouverts, même prêtés à un autre processus.
 - **Versions** : `api=1.N` se lance sur tout noyau 1.M avec M ≥ N ; sinon le lancement est refusé, et dit pourquoi.
 
+### Partager entre applications (BOUCHAUD_PARTAGE_V1)
+
+Une application ne peut ni en nommer une autre, ni la lancer, ni savoir qu'elle existe. Elle propose un **genre** de contenu ; le bureau montre celles dont le manifeste l'annonce (`recoit: ["texte"]`) ; la personne choisit, et ce geste est l'accord. L'autre s'ouvre ou revient devant, et chacune tient un bout du même canal.
+
+- Envoyer : `Channel::partage_texte(t)`, ou `Channel::vers(genre)` pour un autre contenu. Recevoir : `Event::Recu { genre, de, canal }`, puis `canal.prends_texte()`.
+- `de` est le nom que le **système** connaît, pas celui que l'émetteur se donne.
+- Prêter un fichier sans le copier : `envoie_avec`, avec `READ | INSPECT`. Celui qui reçoit ne peut ni l'écrire ni élargir ce droit ; retirer la permission de l'émetteur coupe aussi ce qu'il a prêté.
+- **Internet ne se prête pas** : une poignée Reseau ou Flux passée à une autre application y est refusée. Chacune a la réponse de la personne, la sienne.
+- Le canal dure tant que les deux le gardent. Si l'autre ne s'ouvre pas, se ferme ou se tait, l'émetteur reçoit `Ferme` ou `Delai`, jamais une attente sans fin.
+- Genres : `[a-z0-9-]`, 24 lettres, 8 par application. Convention : « texte » est un message UTF-8, auquel on répond par un message quand il est pris.
+
 ### Ce que cela change par rapport à POSIX
 
 Chaque ligne est un contrôle du banc ci-dessous, sauf mention contraire. Le même source, compilé sans manifeste, sert de témoin.
@@ -176,7 +190,7 @@ Chaque ligne est un contrôle du banc ci-dessous, sauf mention contraire. Le mê
 | plus robuste | sa mort est aussi propre ; un fichier réécrit sur place peut rester à moitié écrit après une coupure | une faute mémoire ferme fenêtre, panneau et connexions, le bureau continue ; après une coupure, `remplace` laisse l'ancien ou le nouveau (`run_coupure_persistance.sh`) |
 | portable d'une version à l'autre | aucune version demandée : l'échec vient en cours d'usage | Carnet 1.0 (API 1.10, bibliothèque d'alors) marche sur le noyau 1.12 ; une application trop récente est refusée au lancement, avec la raison ; celle qui se passe d'une nouveauté déclare la version qui lui suffit et continue de marcher sur l'ancien système (Minuteur sur le système de `d0bf70b6`, essayé à la main dans les deux cas) |
 
-Pas démontré : l'écriture par quelqu'un d'autre que ce projet ; deux versions **majeures** ; une distribution signée par un tiers (les clés du banc sont les nôtres) ; un annuaire ou une révocation de clés d'éditeur.
+Pas démontré : l'écriture par quelqu'un d'autre que ce projet ; deux versions **majeures** ; une distribution signée par un tiers (les clés du banc sont les nôtres) ; un annuaire d'éditeurs ; le retrait d'une clé par une vraie mise à jour (le banc démarre avec la liste).
 
 Preuve : `tools/ci/banc_api_native.py` (163 contrôles, KVM ; le même source sans manifeste sert de témoin, puis Carnet, `userland/apps/carnet`, s'utilise à la souris et au clavier) et `COUPURE_PROGRAMME=… tools/ci/run_coupure_persistance.sh` (coupures pendant `remplace`). **PHYSICAL** (Trigkey) à `8054c2c7` : Carnet s'ouvre depuis le lanceur, « Enregistrer une copie… » et « Importer… » passent par le panneau, Permissions montre et supprime ses données (suppression jouée à `142cab50`). Refus d'un autre éditeur, mise à jour signée, installation, coupures : NOT_RUN.
 

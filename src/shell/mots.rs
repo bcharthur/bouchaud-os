@@ -138,3 +138,127 @@ pub fn developpe(ligne: &str, statut: i32, valeur: impl Fn(&str) -> Option<Strin
     sortie.push_str(&ligne[copie..]);
     sortie
 }
+
+// BOUCHAUD_NOMS_EN_ETOILE_V1 -- `rm essai-*` cherchait un fichier nomme « essai-* ».
+
+/// `nom` suit-il `modele` ? `*` : n'importe quelle suite ; `?` : un caractere.
+pub fn suit(modele: &str, nom: &str) -> bool {
+    let (m, n): (Vec<char>, Vec<char>) = (modele.chars().collect(), nom.chars().collect());
+    let (mut i, mut j, mut etoile) = (0, 0, None);
+    while j < n.len() {
+        if m.get(i) == Some(&'*') { etoile = Some((i, j)); i += 1; }
+        else if m.get(i).is_some_and(|&c| c == '?' || c == n[j]) { i += 1; j += 1; }
+        else if let Some((e, depuis)) = etoile { etoile = Some((e, depuis + 1)); i = e + 1; j = depuis + 1; }
+        else { return false; }
+    }
+    m[i..].iter().all(|&c| c == '*')
+}
+
+/// Remplace chaque mot hors guillemets qui porte `*` ou `?` dans son dernier
+/// element par les fichiers qui le suivent, tries. `noms` : les entrees d'un dossier.
+///
+/// Un fichier cache n'est pris que si le modele commence par un point. Aucun
+/// fichier : la raison. Un nom ne devient jamais une option (`./-r`).
+pub fn deplie(ligne: &str, noms: impl Fn(&str) -> Vec<String>) -> Result<String, String> {
+    let mut sortie = String::with_capacity(ligne.len());
+    let mut i = 0;
+    while i < ligne.len() {
+        let debut = passe_les_blancs(ligne, i);
+        sortie.push_str(&ligne[i..debut]);
+        if debut >= ligne.len() { break; }
+        let (m, fin) = mot(ligne, debut);
+        let entre = matches!(ligne.as_bytes()[debut], b'\'' | b'"') && fin - debut == m.len() + 2;
+        let (dossier, modele) = m.split_at(m.rfind('/').map_or(0, |p| p + 1));
+        if entre || !modele.contains(['*', '?']) || dossier.contains(['*', '?']) {
+            sortie.push_str(&ligne[debut..fin]);
+        } else {
+            let mut pris: Vec<String> = noms(dossier).into_iter()
+                .filter(|n| suit(modele, n) && (!n.starts_with('.') || modele.starts_with('.'))).collect();
+            if pris.is_empty() { return Err(alloc::format!("aucun fichier ne correspond à {m}")); }
+            pris.sort();
+            for (k, n) in pris.iter().enumerate() {
+                if k > 0 { sortie.push(' '); }
+                let protege = if dossier.is_empty() && n.starts_with('-') { "./" } else { dossier };
+                let entier = alloc::format!("{protege}{n}");
+                // Avec les deux guillemets, le nom se recouperait en d'autres noms.
+                let Some(q) = ['\'', '"'].into_iter().find(|&q| !entier.contains(q)) else {
+                    return Err(alloc::format!("{entier} : renommez ce fichier, ses guillemets ne se transmettent pas"));
+                };
+                sortie.push(q); sortie.push_str(&entier); sortie.push(q);
+            }
+        }
+        i = fin;
+    }
+    Ok(sortie)
+}
+
+// BOUCHAUD_SORTIES_SEPAREES_V1 -- `2>` donnait « 2 » en argument, et les erreurs
+// d'un programme entraient dans le fichier qui attendait sa sortie.
+
+/// Ou va une sortie. Un chemin garde ses guillemets et ses variables.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Vers<'a> {
+    /// La suite de la ligne : l'etage d'apres, ou la personne.
+    Suite,
+    /// La personne, meme au milieu d'un tube.
+    Personne,
+    /// Un fichier ; `true` : a la suite.
+    Fichier(&'a str, bool),
+    /// Avec la sortie ordinaire (erreurs seulement).
+    Sortie,
+}
+
+#[derive(PartialEq, Eq, Debug)]
+pub struct Etage<'a> {
+    pub commande: String,
+    pub entree: Option<&'a str>,
+    pub sortie: Vers<'a>,
+    pub erreurs: Vers<'a>,
+}
+
+/// `< f`, `> f`, `>> f`, `2> f`, `2>> f`, `&> f`, `2>&1`, `>&2`, ou qu'ils
+/// soient dans la commande. Le fichier est UN mot ; la suite reste a la commande.
+pub fn etage(s: &str) -> Result<Etage<'_>, &'static str> {
+    let o = s.as_bytes();
+    let mut e = Etage { commande: String::with_capacity(s.len()), entree: None, sortie: Vers::Suite, erreurs: Vers::Personne };
+    let (mut copie, mut i) = (0, 0);
+    while let Some(w) = hors_guillemets(s, i, |b| matches!(b, b'<' | b'>')) {
+        // Le chiffre (ou `&`) colle devant, s'il est seul dans son mot.
+        let devant = w.checked_sub(1).filter(|&d| o[w] == b'>' && matches!(o[d], b'1' | b'2' | b'&') && (d == 0 || blanc(o[d - 1])));
+        let (debut, qui) = devant.map_or((w, b'1'), |d| (d, o[d]));
+        let ajoute = o[w] == b'>' && o.get(w + 1) == Some(&b'>');
+        let apres = w + 1 + ajoute as usize;
+        e.commande.push_str(&s[copie..debut]);
+        e.commande.push(' ');
+        if o[w] == b'>' && o.get(apres) == Some(&b'&') {
+            match (qui, o.get(apres + 1)) {
+                (b'2', Some(b'1')) => e.erreurs = Vers::Sortie,
+                (b'1', Some(b'2')) => {
+                    e.sortie = e.erreurs;
+                    if e.sortie != Vers::Personne { e.erreurs = Vers::Sortie; }
+                }
+                _ => return Err("cette redirection n'existe pas ici"),
+            }
+            i = apres + 2;
+        } else {
+            let d = passe_les_blancs(s, apres);
+            if d >= s.len() || operateur(o[d]) { return Err("il manque le nom du fichier"); }
+            let fin = hors_guillemets(s, d, operateur).unwrap_or(s.len()).min(mot(s, d).1);
+            let f = &s[d..fin];
+            match (o[w], qui) {
+                (b'<', _) => e.entree = Some(f),
+                (_, b'2') => e.erreurs = Vers::Fichier(f, ajoute),
+                (_, b'&') => (e.sortie, e.erreurs) = (Vers::Fichier(f, ajoute), Vers::Sortie),
+                _ => {
+                    // `2>&1 > f` : les erreurs restent ou allait la sortie d'avant.
+                    if e.erreurs == Vers::Sortie { e.erreurs = Vers::Personne; }
+                    e.sortie = Vers::Fichier(f, ajoute);
+                }
+            }
+            i = fin;
+        }
+        copie = i;
+    }
+    e.commande.push_str(&s[copie..]);
+    Ok(e)
+}

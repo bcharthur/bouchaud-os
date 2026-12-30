@@ -53,6 +53,9 @@ use super::profile::SecurityProfile;
 /// BOUCHAUD_API_NATIVE_V1 : sous `/home/atelier` (ou `/persist`), un dossier par
 /// application native, qu'aucune autre application n'ouvre.
 pub const DONNEES_PRIVEES: &str = ".donnees";
+/// BOUCHAUD_EPREUVE_V1 : au meme endroit, ce qu'une mise a jour a remplace, tant
+/// qu'elle n'a pas fait ses preuves.
+pub const VERSIONS_D_AVANT: &str = ".avant";
 
 /// Le profil persistant du navigateur, tel que le processus navigateur le place
 /// (`tools/ladybird/ui-bouchaud/main.cpp`).
@@ -129,7 +132,13 @@ pub fn ecran_prive(path: &str) -> bool {
 
 /// Les identifiants et la vie privee de l'utilisateur.
 pub fn secret(path: &str) -> bool {
-    if ["/persist/.bouchaud", "/persist/.donnees", "/home/atelier/.donnees", PROFIL_NAVIGATEUR, MAGASIN_DU_CHROME].iter().any(|r| sous_arbre(path, r)) {
+    if ["/persist/.bouchaud", PROFIL_NAVIGATEUR, MAGASIN_DU_CHROME].iter().any(|r| sous_arbre(path, r)) {
+        return true;
+    }
+    // Les donnees d'une application native, et la copie qu'en garde sa mise a jour :
+    // ce sont les memes octets.
+    if ["/persist/", "/home/atelier/"].iter().filter_map(|b| path.strip_prefix(b))
+        .any(|r| [DONNEES_PRIVEES, VERSIONS_D_AVANT].iter().any(|d| sous_arbre(r, d))) {
         return true;
     }
     if ecran_prive(path) {

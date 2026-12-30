@@ -384,7 +384,7 @@ class Banc(banc_permissions.Banc):
         self.capture("12-autre-editeur")
         self.echange("maj")
         avant = self.lance("Ancien")
-        self.exige(self.attend(r'BOUCHAUD_NATIF .*version=1\.1 api=1\.11 .*Ancien\.bo', 10, avant) is not None
+        self.exige(self.attend(r'BOUCHAUD_NATIF .*version=1\.2 api=1\.13 .*Ancien\.bo', 10, avant) is not None
                    and self.attend(r"CARNET pret lignes=1", 20, avant) is not None, "la mise a jour de son editeur garde les donnees")
         m = re.search(r"BOUCHAUD_EDITEUR signee=1 octets=(\d+) ms=(\d+)", self.texte()[avant:])
         print(f"  verification de la signature : {m and m.groups()} (octets, ms)")

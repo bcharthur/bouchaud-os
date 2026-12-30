@@ -26,7 +26,7 @@ from signe_application import Ed25519PrivateKey, signe  # noqa: E402
 CIBLE = "x86_64-unknown-linux-musl"
 ZONE = (774, 440)
 # Apres les trois dossiers personnels, dans l'ordre des noms.
-PREMIERE, SUIVANTE, AUTRE = 3, 4, 5
+PREMIERE, SUIVANTE, AUTRE, RATEE = 3, 4, 5, 6
 COLONNES = 5
 
 
@@ -39,28 +39,20 @@ class Banc(banc_permissions.Banc):
         subprocess.run([str(RACINE / "tools/release/build_fichiers.sh"), str((scen / "bin/fichiers-gui").resolve())], check=True)
         chaine = re.search(r'^channel *= *"(.*)"', (RACINE / "rust-toolchain.toml").read_text(), re.M).group(1)
         cible = (self.sortie / "cible").resolve()
-        subprocess.run(["cargo", f"+{chaine}", "build", "--release", "-q", "--locked", "--target", CIBLE, "--bin", "outil1", "--bin", "outil2",
+        subprocess.run(["cargo", f"+{chaine}", "build", "--release", "-q", "--locked", "--target", CIBLE, "--bin", "outil1", "--bin", "outil2", "--bin", "outil3",
                         "--manifest-path", str(RACINE / "userland/apps/essai-natif/Cargo.toml")], check=True, cwd="/",
                        env=dict(os.environ, CARGO_TARGET_DIR=str(cible)))
-        un, deux = ((cible / CIBLE / "release" / n).read_bytes() for n in ("outil1", "outil2"))
-        editeur, autre = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
-        # Comme un telechargement : sans bit d'execution.
-        for nom, octets in (("Outil (1).bo", signe(un, editeur)), ("Outil (2).bo", signe(deux, editeur)), ("Outil (3).bo", signe(deux, autre))):
-            (personnel / nom).write_bytes(octets)
-            (personnel / nom).chmod(0o644)
-        # « Telechargements » est un lien sur une machine installee : le suivre.
-        (personnel / "Outil (1).bo").rename(scen / "tmp/un.bo")
-        # L'archive de demarrage ignore les liens : un programme le pose.
-        source = self.sortie / "lie.c"
-        source.write_text('#include <unistd.h>\nint main(void) { return symlink("/tmp/un.bo", "/persist/home/root/Outil (1).bo"); }\n')
-        subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-o", str(scen / "bin/lie"), str(source)], check=True)
+        un, deux, self.trois = ((cible / CIBLE / "release" / n).read_bytes() for n in ("outil1", "outil2", "outil3"))
+        autorun = self.prepare(scen, un, deux)
         subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-I", str(RACINE / "userland/libs/police"), "-I", str(RACINE / "userland/libs/mesures"),
                         "-o", str(scen / "bin/permissions-gui"), str(RACINE / "userland/apps/permissions/permissions-gui.c")], check=True)
         (scen / "garde-vm-vivante").write_text("")
-        (scen / "autorun").write_text("/bin/lie\nexport BO_ATELIER_OUVRE=1\ndesktop\n")
+        (scen / "autorun").write_text("export BO_ATELIER_OUVRE=1\n" + autorun)
         self.disque = self.sortie / "disque.img"
         subprocess.run(["./mkdisk.sh", str(scen.resolve())], cwd=RACINE / "tools/userland",
                        env=dict(os.environ, IMAGE=str(self.disque.resolve())), check=True, stdout=subprocess.DEVNULL)
+        lit = lambda nom: constante("src/gui/atelier/notification.rs", rf"pub const {nom}: i32 = (\d+)")  # noqa: E731
+        self.bulle = lit("LARGEUR"), lit("HAUTEUR"), lit("MARGE")
         self.haut = constante("src/gui/window.rs", r"const BAR_H: usize = (\d+)")
         self.garde = constante("src/gui/atelier/question.rs", r"GARDE_MS: u64 = (\d+)") / 1000
 
@@ -94,6 +86,23 @@ class Banc(banc_permissions.Banc):
         self.clique(g[4], g[5])
         time.sleep(1.5)
 
+    def prepare(self, scen, un: bytes, deux: bytes) -> str:
+        """Pose les fichiers du scenario ; rend la fin de l'autorun."""
+        personnel = scen / "persist/home/root"
+        editeur, autre = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+        # Comme un telechargement : sans bit d'execution.
+        for nom, octets in (("Outil (1).bo", signe(un, editeur)), ("Outil (2).bo", signe(deux, editeur)), ("Outil (3).bo", signe(deux, autre)),
+                            ("Outil (4).bo", signe(self.trois, editeur))):
+            (personnel / nom).write_bytes(octets)
+            (personnel / nom).chmod(0o644)
+        # « Telechargements » est un lien sur une machine installee : le suivre.
+        (personnel / "Outil (1).bo").rename(scen / "tmp/un.bo")
+        # L'archive de demarrage ignore les liens : un programme le pose.
+        source = self.sortie / "lie.c"
+        source.write_text('#include <unistd.h>\nint main(void) { return symlink("/tmp/un.bo", "/persist/home/root/Outil (1).bo"); }\n')
+        subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-o", str(scen / "bin/lie"), str(source)], check=True)
+        return "/bin/lie\ndesktop\n"
+
     def joue(self):
         self.exige(self.attend(r"APP_GUI_PRETE titre=Fichiers", self.o.attente_boot) is not None, "Fichiers s'ouvre sur le dossier personnel")
         time.sleep(2.5)
@@ -123,7 +132,10 @@ class Banc(banc_permissions.Banc):
         self.proposee(avant, "1.1", "1.0", "fermee, la mise a jour revient")
         self.repond(True)
         self.exige(self.attend(r"SONDE_NATIF outil=1\.1 passages=2 ecrit=true", 20, avant) is not None, "a jour, elle retrouve ses donnees")
+        self.exige('BOUCHAUD_EPREUVE fichier="Outil.bo" suite=commence' in self.texte()[avant:], "la version d'avant est gardee")
+        avant = self.taille()
         self.ferme()
+        self.exige(self.attend(r'BOUCHAUD_EPREUVE fichier="Outil.bo" suite=reussie', 10, avant) is not None, "elle a marche : la copie s'en va")
         avant = self.double(AUTRE)
         self.exige(self.attend(r"BOUCHAUD_NOTIFICATION titre=.* detail=.Une autre application s'appelle d", 10, avant) is not None, "un autre editeur ne la remplace pas")
         self.capture("5-autre-editeur")
@@ -134,7 +146,52 @@ class Banc(banc_permissions.Banc):
         self.exige(self.attend(r"BOUCHAUD_NATIF_DEJA_OUVERTE chemin=\S*/Outil\.bo", 10, avant) is not None
                    and "BOUCHAUD_APP_LAUNCH" not in self.texte()[avant:], "deja ouverte, elle revient devant au lieu de se dedoubler")
         self.ferme()
+        self.ratee()
         self.desinstalle()
+
+    def ratee(self):
+        """BOUCHAUD_EPREUVE_V1 : la mise a jour tombe, la version d'avant revient avec ses donnees."""
+        avant = self.double(RATEE)
+        self.proposee(avant, "1.2", "1.1", "une version 1.2 se propose")
+        self.repond(True)
+        self.exige(self.attend(r"SONDE_NATIF outil=1\.2 gache=true", 20, avant) is not None, "elle s'ouvre et reecrit ses donnees")
+        # Revue de #632 : un reste de copie, et le retour arriere figeait le systeme.
+        self.reste_de_copie()
+        self.exige(self.attend(r'BOUCHAUD_INCIDENT application="Outil" .*code=134', 15, avant) is not None, "puis tombe")
+        self.exige(self.attend(r'BOUCHAUD_EPREUVE fichier="Outil.bo" suite=annulee resultat=1\.1', 15, avant) is not None, "la 1.1 reprend sa place")
+        self.exige(self.attend(r'BOUCHAUD_NOTIFICATION titre="Outil : mise', 5, avant) is not None
+                   and len(re.findall(r'BOUCHAUD_NOTIFICATION titre="Outil', self.texte()[avant:].split("suite=annulee")[1])) == 1, "la personne le lit, une seule fois")
+        time.sleep(1)
+        self.capture("5b-annulee")
+        largeur, hauteur, marge = self.bulle
+        avant = self.taille()
+        self.clique(self.largeur - marge - largeur // 2, self.haut + marge + hauteur // 2)
+        self.exige(self.attend(r"SONDE_NATIF outil=1\.1 passages=4 ecrit=true", 20, avant) is not None, "un clic la rouvre, avec ses donnees d'avant")
+        time.sleep(1)
+        self.ferme()
+
+    def reste_de_copie(self):
+        self.ouvre_par_nom("c", "o", "semicolon", "semicolon", "q", "n", "d", "e")
+        time.sleep(2)
+        touches = {"/": "shift-dot", ".": "shift-comma", "-": "6", "a": "q", "m": "semicolon", " ": "spc", "A": "shift-q", "O": "shift-o"}
+        avant = self.taille()
+        self.tape(*(touches.get(t, t) for t in "cp /tmp/un.bo /persist/Applications/.installe-Outil.bo"), "ret")
+        self.exige(self.attend(r"BOUCHAUD_COMMANDE_FIN nom=cp reussi=1", 15, avant) is not None, "une copie inachevee traine a cote d'elle")
+        g = self.geometrie("Bouchaud Commande")
+        self.clique(g[4], g[5])
+        time.sleep(1)
+        g = self.geometrie("Outil")
+        self.clique(g[0] + g[2] // 2, g[1] + g[3] - 30)
+        time.sleep(0.5)
+        self.tape("x")
+
+    def ouvre_par_nom(self, *touches: str):
+        x, y, l, h = map(int, re.findall(r"BOUCHAUD_ATELIER_DEMARRER fenetres=\d+ x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)", self.texte())[-1])
+        self.clique(x + l // 2, y + h // 2)
+        time.sleep(1.2)
+        self.tape(*touches)
+        time.sleep(0.8)
+        self.tape("ret")
 
     def desinstalle(self):
         """BOUCHAUD_DESINSTALLATION_V1 : application, donnees et acces partent ensemble, sur confirmation."""
@@ -171,7 +228,8 @@ class Banc(banc_permissions.Banc):
         self.exige(self.attend(r"SONDE_NATIF outil=1\.1 passages=1 ecrit=true", 20, avant) is not None, "et ne trouve aucune donnee de la premiere")
 
     def bilan(self) -> int:
-        self.exige(not FATAL.search(self.texte()), "aucune panique noyau")
+        # La seule panique attendue est celle de la version ratee.
+        self.exige(not FATAL.search(re.sub(r"panicked at src/outil3\.rs:", "", self.texte())), "aucune panique noyau")
         print(f"BANC_INSTALLATION controles_ok={self.oks} echecs={len(self.echecs)}")
         if self.echecs:
             print("BANC_INSTALLATION_ECHEC " + " | ".join(self.echecs))

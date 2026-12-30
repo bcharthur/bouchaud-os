@@ -24,6 +24,7 @@
 //!   - `surface` : memoire de pixels partagee avec un client ring 3 ;
 //!   - `client` : session (processus, surface, canal) d'un client.
 
+pub mod epreuve;
 pub mod apps;
 pub mod notifications;
 pub mod question;

@@ -2,12 +2,13 @@
 //!
 //! Ses lignes vivent dans son dossier prive, sans question. Pour en sortir ou en
 //! faire entrer, la personne choisit elle-meme UN fichier : Carnet n'annonce
-//! aucun acces a ses documents, et n'en voit rien d'autre.
+//! aucun acces a ses documents, et n'en voit rien d'autre. De meme pour les
+//! autres applications : il n'atteint que celle qu'elle choisit.
 
 use bo::saisie::Saisie;
-use bo::{touche, Boite, Corps, Document, Error, Event, Folder, Task, Toile, Window};
+use bo::{touche, Boite, Channel, Corps, Document, Error, Event, Folder, Task, Toile, Window};
 
-bo::application! { nom: "Carnet", version: "1.1", icone: "../icone.rgba" }
+bo::application! { nom: "Carnet", version: "1.2", api: "1.13", recoit: ["texte"], icone: "../icone.rgba" }
 
 const LIGNES: &str = "lignes";
 const RANG: i32 = 40;
@@ -24,6 +25,7 @@ struct Ligne { faite: bool, texte: String }
 enum Choix {
     Copie(bo::Result<Option<String>>),
     Import(bo::Result<Option<(String, Vec<Ligne>)>>),
+    Envoi(bo::Result<Option<String>>),
 }
 
 struct Carnet {
@@ -74,6 +76,7 @@ fn rang(l: i32, i: usize) -> Boite { Boite::neuve(MARGE, LISTE + i as i32 * RANG
 fn croix(r: Boite) -> Boite { Boite::neuve(r.x + r.w - 34, r.y + 4, 28, 28) }
 fn enregistrer(h: i32) -> Boite { Boite::neuve(MARGE, h - PIED + 12, 196, 36) }
 fn importer(h: i32) -> Boite { Boite::neuve(MARGE + 208, h - PIED + 12, 116, 36) }
+fn envoyer(h: i32) -> Boite { Boite::neuve(MARGE + 336, h - PIED + 12, 116, 36) }
 fn visibles(h: i32) -> usize { ((h - LISTE - PIED) / RANG).max(1) as usize }
 
 impl Carnet {
@@ -129,6 +132,11 @@ impl Carnet {
             self.choix = Task::lance(|_| Choix::Import(choisit_et_lit())).ok();
             self.message.clear();
         }
+        if envoyer(h).contient(x, y) && self.choix.is_none() && !self.lignes.is_empty() {
+            let contenu = ecrit(&self.lignes, "[x]", "[ ]");
+            self.choix = Task::lance(move |_| Choix::Envoi(Channel::partage_texte(&String::from_utf8_lossy(&contenu)))).ok();
+            self.message.clear();
+        }
         let Some(i) = (0..visibles(h)).find(|&i| rang(l, i).contient(x, y)) else { return };
         let n = i + self.defil;
         if n >= self.lignes.len() { return; }
@@ -141,19 +149,23 @@ impl Carnet {
         self.defil = (self.defil as i32 + de).clamp(0, self.lignes.len().saturating_sub(visibles(h)) as i32) as usize;
     }
 
+    fn ajoute(&mut self, de: &str, lignes: Vec<Ligne>) -> String {
+        let n = lignes.len();
+        self.lignes.splice(0..0, lignes);
+        self.defil = 0;
+        self.change();
+        // `change` a pu avoir a dire que rien n'est garde.
+        if self.message.is_empty() { format!("{n} ligne{} de {de}.", if n > 1 { "s" } else { "" }) } else { self.message.clone() }
+    }
+
     fn choix_fait(&mut self) {
         let message = match self.choix.take().and_then(Task::resultat) {
-            Some(Choix::Copie(Ok(None)) | Choix::Import(Ok(None))) => String::new(),
+            Some(Choix::Copie(Ok(None)) | Choix::Import(Ok(None)) | Choix::Envoi(Ok(None))) => String::new(),
+            Some(Choix::Envoi(Ok(Some(nom)))) => format!("Envoyé à {nom}."),
+            Some(Choix::Envoi(Err(e))) => format!("Rien d'envoyé : {e}."),
             Some(Choix::Copie(Ok(Some(nom)))) => format!("Enregistré : {nom}."),
             Some(Choix::Copie(Err(e))) => format!("Pas de copie : {e}."),
-            Some(Choix::Import(Ok(Some((nom, lignes))))) => {
-                let n = lignes.len();
-                self.lignes.splice(0..0, lignes);
-                self.defil = 0;
-                self.change();
-                // `change` a pu avoir a dire que rien n'est garde.
-                if self.message.is_empty() { format!("{n} ligne{} de {nom}.", if n > 1 { "s" } else { "" }) } else { self.message.clone() }
-            }
+            Some(Choix::Import(Ok(Some((nom, lignes))))) => self.ajoute(&nom, lignes),
             Some(Choix::Import(Err(e))) => format!("Rien d'importé : {e}."),
             None => "L'opération s'est interrompue.".into(),
         };
@@ -204,11 +216,12 @@ impl Carnet {
         let actif = !self.lignes.is_empty() && self.choix.is_none();
         t.pave(b, 10, if actif { p.accent } else { p.champ }, if actif && sous(b) { 0xe0 } else { 0xff });
         t.texte_centre(b.x, b.w, b.y + 10, "Enregistrer une copie…", if actif { p.sur_accent } else { p.encre_tenue }, Corps::C13, true);
-        let b = importer(h);
-        let actif = self.choix.is_none();
-        t.pave(b, 10, p.champ, 0xff);
-        if actif && sous(b) { t.pave(b, 10, p.survol, p.survol_opacite); }
-        t.texte_centre(b.x, b.w, b.y + 10, "Importer…", if actif { p.encre } else { p.encre_tenue }, Corps::C13, true);
+        for (b, nom, actif) in [(importer(h), "Importer…", self.choix.is_none()), (envoyer(h), "Envoyer…", actif)] {
+            t.pave(b, 10, p.champ, 0xff);
+            if actif && sous(b) { t.pave(b, 10, p.survol, p.survol_opacite); }
+            t.texte_centre(b.x, b.w, b.y + 10, nom, if actif { p.encre } else { p.encre_tenue }, Corps::C13, true);
+        }
+        let b = envoyer(h);
         let message = t.polices.tient(&self.message, l - b.x - b.w - 16 - MARGE, Corps::C13, false);
         t.texte(b.x + b.w + 16, b.y + 10, &message, p.encre_douce, Corps::C13, false);
     }
@@ -228,6 +241,13 @@ fn main() -> std::io::Result<()> {
             Event::Survol { x, y } => c.survol = (x, y),
             Event::Molette { delta, .. } => c.defile(w.taille().1, -delta.signum()),
             Event::Autre(_) => c.choix_fait(),
+            Event::Recu { de, canal, .. } => {
+                c.message = match canal.prends_texte() {
+                    Ok(texte) => c.ajoute(&de, importe(texte.as_bytes())),
+                    Err(e) => format!("{de} n'a rien envoyé : {e}."),
+                };
+                bo::journal(&format!("CARNET recu=\"{}\"", c.message));
+            }
             _ => {}
         }
     }
