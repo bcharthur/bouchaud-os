@@ -56,6 +56,10 @@ fn ce_qui_ne_tient_pas_n_est_ni_montre_ni_annonce() {
     assert_eq!(cases.len(), n);
     sont_visees(&ilots, &cases);
     tiennent(&ilots, 800);
+    // Un tres grand ecran les tiendrait toutes : le bureau, lui, en refuse plus de 24.
+    let (n, ilots, cases) = barre("large", &etat, 3840);
+    assert_eq!((n, cases.len()), (24, 24));
+    sont_visees(&ilots, &cases);
 }
 
 #[test]

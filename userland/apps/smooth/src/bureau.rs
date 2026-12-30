@@ -20,6 +20,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+/// Le bureau n'accepte pas plus de cases (`dock::MAX_CELLULES`), lanceur compris.
+const CELLULES_MAX: usize = 24;
+
 /// L'écran a une seule barre.
 const ECRAN: isize = 1;
 /// L'ordre des places envoyées au bureau (`Disposition::lit`).
@@ -171,8 +174,9 @@ impl Barre {
         let mut ctx = self.ctx();
         self.places = layout::islands(&self.st, &self.gfx.shared, &mut ctx, None);
         // Ce qui ne tient pas n'est pas montré : le bureau n'a pas de liste à ouvrir derrière un bouton « plus ».
-        if self.st.tasks.len() > ctx.apps {
-            self.st.tasks.truncate(ctx.apps);
+        let tient = ctx.apps.min(CELLULES_MAX - 1);
+        if self.st.tasks.len() > tient {
+            self.st.tasks.truncate(tient);
             ctx = self.ctx();
             self.places = layout::islands(&self.st, &self.gfx.shared, &mut ctx, None);
         }
