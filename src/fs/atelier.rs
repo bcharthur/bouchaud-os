@@ -691,8 +691,10 @@ fn transaction(disque: &mut Disque) -> Result<(usize, usize, usize), &'static st
             for &(e, _, version) in &r.fichiers {
                 r.entrees[e].contenu = *neufs.get(&version).or_else(|| disque.connus.get(&version)).ok_or("version")?;
             }
-            disque.connus.append(&mut neufs.clone());
-            let vivantes: BTreeMap<u64, Etendue> = r.fichiers.iter().filter_map(|f| disque.connus.get_key_value(&f.2)).map(|(k, v)| (*k, *v)).collect();
+            // `connus` ne change qu'au commit : ce qu'une transaction manquee a
+            // ecrit n'est garde par rien, la suivante peut passer dessus.
+            let vivantes: BTreeMap<u64, Etendue> = r.fichiers.iter()
+                .filter_map(|f| neufs.get_key_value(&f.2).or_else(|| disque.connus.get_key_value(&f.2))).map(|(k, v)| (*k, *v)).collect();
             break (r, vivantes);
         }
         tour += 1;
@@ -923,13 +925,22 @@ fn monte() -> Result<(Disque, usize, usize), &'static str> {
 fn fil() -> ! {
     let ticks = crate::kernel::timer::TICKS_PER_SECOND.max(1);
     let (mut vue, mut vue_ms, mut depuis, mut reprise, mut delai) = (0, 0, None, 0, 5_000);
+    let mut allegee = 0;
     loop {
         crate::kernel::task::sleep_ticks(ticks);
         // Un fichier remplace par `rename` ou retire par le bureau.
         crate::kernel::partage::balaie();
         let (g, t) = (GENERATION.load(Acquire), crate::kernel::timer::monotonic_ms());
+        // Tout est commis, par ce fil ou par un `sync` : la memoire se rend.
         if g == ECRITE.load(Acquire) {
             depuis = None;
+            if allegee != g {
+                allegee = g;
+                let (fichiers, octets) = allege();
+                if octets >= 16 << 20 {
+                    crate::serial_println!("ATELIER_ALLEGE fichiers={} octets={}", fichiers, octets);
+                }
+            }
             continue;
         }
         if g != vue {
@@ -947,10 +958,6 @@ fn fil() -> ! {
             reprise = t + delai;
         } else {
             (depuis, reprise, delai) = (None, 0, 5_000);
-            let (fichiers, octets) = allege();
-            if octets >= 16 << 20 {
-                crate::serial_println!("ATELIER_ALLEGE fichiers={} octets={}", fichiers, octets);
-            }
         }
     }
 }
