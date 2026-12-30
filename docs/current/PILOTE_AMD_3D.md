@@ -14,7 +14,7 @@
 | 7 Bureau | PHYSICAL, partiel | fond vivant, widgets, flou et transparence de leur verre : trame entière environ 3,15 → 0,14 ms de processeur (médiane), 98 à 101 images par seconde ; écran réel comparé, 0 point faux. Fenêtres : `NOT_RUN` |
 | 8 Espaces séparés | PHYSICAL, partiel | le même dessin depuis un VMID isolé : 131 072 points, 0 faux ; page fermée, adresse du noyau et page en lecture seule : chaque écriture bloquée et nommée, puis dessin juste, trois fois de suite (`91e10055be53`) |
 | 9 Triangle | PHYSICAL, partiel | 403 triangles, 393 216 points, 0 faux, trois fois de suite (`ac262614886a`) ; profondeur : 400 triangles, 131 072 points, 0 faux ; 24 h avec le bureau : `NOT_RUN` |
-| 10 Mesa | PHYSICAL, partiel | OpenGL (`radeonsi`) : voir plus bas. Vulkan (RADV) et suites publiques de tests : `NOT_RUN` |
+| 10 Mesa | PHYSICAL, partiel | OpenGL (`radeonsi`) : voir plus bas. Vulkan (RADV) : calculs et pixels justes hors écran (`VK_SONDE_OK`, 500 tours), puis `vkcube` en fenêtre, le 29 décembre. Suites publiques de tests : `NOT_RUN` |
 
 ## Fautes et reprise
 
@@ -94,7 +94,7 @@ Sans effet ici : `DisableGfxOff`, et `SetGfxCGPG`, que le SMU refuse de recevoir
 - L'adresse d'un tampon de commandes se transmet sous sa forme canonique. Tronquée à 48 bits, une adresse haute arrête l'anneau sans aucune faute signalée ; même une liste vide bloque.
 - Une mémoire demandée « processeur, avec caches » doit l'être vraiment : relire une image dans la mémoire de la carte plafonnait à 72 millions de points par seconde, contre 760 à 790 depuis.
 
-**Ce qui manque.** Vulkan ; un affichage sans relecture ; les programmes musl (Alpine) et 32 bits ; les interruptions (les fins de travaux sont lues) ; l'essai de 24 heures.
+**Ce qui manque.** Un affichage sans relecture ; les programmes musl (Alpine) et 32 bits ; les interruptions (les fins de travaux sont lues) ; l'essai de 24 heures.
 
 ## Point de départ
 

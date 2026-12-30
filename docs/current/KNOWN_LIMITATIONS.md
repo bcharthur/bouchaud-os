@@ -12,7 +12,7 @@ Une anomalie dont la cause n'est pas prouvée reste ici avec sa signature, même
 | Assistant | Petit modèle de 2 milliards de paramètres : il peut se tromper avec assurance. Sur les sujets sensibles (harcèlement, arnaque, détresse, permissions), une fiche écrite et vérifiée répond à sa place. Ce qu'il écrit ne déclenche jamais rien. Une phrase de la personne peut, elle, demander un geste : son, luminosité, apparence, ouvrir ou fermer une application, verrouiller, éteindre, redémarrer ; le système pose la question avant d'agir. Ni fichier, ni compte, ni réseau : cela se fait dans Bouchaud Commande. Une formulation qu'il ne reconnaît pas va au modèle, qui répond sans agir. 1,3 Go à télécharger une fois. Son moteur n'est dans l'image que si elle est construite avec `BOUCHAUD_ASSISTANT` ([construction](CONSTRUIRE.md)). |
 | Réseau | Une application qui envoie beaucoup ignore encore la fenêtre annoncée par l'autre côté. |
 | Périphériques USB | FAT32 seulement ; 12 000 éléments au plus par clé, lecture seule au-delà ; un fichier modifié est repris en mémoire en entier. Notification du clavier et de la souris : prouvée sous KVM, `NOT_RUN` sur le Trigkey. |
-| 3D | OpenGL en fenêtre seulement. Vulkan, suites publiques de tests et affichage sans relecture : `NOT_RUN`. Aucun quota de mémoire vidéo par application. |
+| 3D | OpenGL et Vulkan en fenêtre seulement. Suites publiques de tests, endurance et affichage sans relecture : `NOT_RUN`. Aucun quota de mémoire vidéo par application. |
 | Son | Entendu sur la prise jack. Rien en HDMI (écran sans haut-parleurs probable). |
 | Wi-Fi | Réglable à l'écran ; la connexion avec le bon mot de passe depuis cette page est `NOT_RUN` sur le Trigkey. |
 | Bluetooth | Recherche seulement, aucun appairage qualifié. |

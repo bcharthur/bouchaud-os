@@ -122,7 +122,7 @@ Captures du 24 décembre 2026, prises sur le Trigkey en 1920×1080, sans retouch
 | Échange de clés et signatures qui résistent à un ordinateur quantique | ✅ [ce qui est couvert](docs/current/SECURITY_MODEL.md#face-à-un-ordinateur-quantique-bouchaud_post_quantique_v1) | Émulateur ; vrais sites depuis un PC |
 | Écran en 1080p à 100 Hz natifs | ✅ automatique au démarrage | Machine réelle |
 | Copies du bureau par le GPU AMD | ✅ automatiques si l'image contient le microcode AMD, sinon par le processeur | Machine réelle |
-| 3D OpenGL par le GPU AMD, en fenêtre | ⚠️ endurance non jouée, pas de Vulkan | Machine réelle |
+| 3D par le GPU AMD, en fenêtre : OpenGL et Vulkan | ⚠️ endurance et suites publiques de tests non jouées | Machine réelle |
 | Gestion d'énergie, veille | ❌ | — |
 
 ## Construire et démarrer
