@@ -278,17 +278,17 @@ fn execute(n: u8) -> (bool, String) {
         },
         16 => {
             LIAISON_VOULUE.store(false, Ordering::Release);
+            if crate::drivers::e1000::wifi_porte_le_trafic() { crate::net::bascule::vers_ethernet(); }
+            wifi::eteint();
+            (true, String::from("Wi-Fi \u{e9}teint"))
+        }
+        17 => {
             // L'appareil connecte raccroche avant que la radio se taise.
             APPAREIL_VOULU.store(false, Ordering::Release);
             for _ in 0..100 {
                 if APPAREIL.lock().is_none() { break; }
                 crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(20));
             }
-            if crate::drivers::e1000::wifi_porte_le_trafic() { crate::net::bascule::vers_ethernet(); }
-            wifi::eteint();
-            (true, String::from("Wi-Fi \u{e9}teint"))
-        }
-        17 => {
             // Le fil de l'appareil rend la radio avant qu'on la coupe.
             APPAREIL_VOULU.store(false, Ordering::Release);
             for _ in 0..300 {
