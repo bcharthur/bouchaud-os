@@ -42,7 +42,9 @@ impl Reglages {
     pub fn note(self, ou: &str) {
         let neuf = Self::releve();
         if neuf.volume != self.volume {
-            note(&alloc::format!("Volume : {} → {} %", self.volume, neuf.volume), ou, "volume", &alloc::format!("volume={}", self.volume));
+            // Regler le volume retablit le son : les deux reviennent ensemble.
+            let (dit, muet) = if self.muet && !neuf.muet { (", son rétabli", "&muet=1") } else { ("", "") };
+            note(&alloc::format!("Volume : {} → {} %{dit}", self.volume, neuf.volume), ou, "volume", &alloc::format!("volume={}{muet}", self.volume));
         } else if neuf.muet != self.muet {
             note(if neuf.muet { "Son coupé" } else { "Son rétabli" }, ou, "muet", &alloc::format!("muet={}", self.muet as u8));
         }
@@ -63,6 +65,19 @@ fn numeros_surs() -> bool {
     CHARGE.load(Acquire) || matches!(etat_montage(), EtatMontage::SansZone | EtatMontage::Echec(_))
 }
 
+/// D'ou vient un geste qui en annule un autre.
+pub const ANNULATION: &str = "Vous avez annulé un changement";
+
+/// Le bureau n'a pas pu appliquer l'annulation du dernier fait sur `cle` : elle
+/// reste possible.
+pub fn rends(cle: &str) {
+    let mut r = REGISTRE.lock();
+    let numero = r.dernier_annule(cle).map(|f| f.numero);
+    if let Some(n) = numero { r.n_a_pas_pu(n); }
+    A_ECRIRE.store(crate::kernel::timer::monotonic_ms() + CALME_MS, Release);
+    crate::serial_println!("BOUCHAUD_HISTORIQUE_RENDU cle={} numero={}", cle, numero.unwrap_or(0));
+}
+
 /// Defait un fait. `Err` : une phrase pour la personne.
 pub fn annule(numero: u32) -> Result<String, &'static str> {
     use crate::kernel::security::{autorisations, permissions::PERMISSIONS};
@@ -78,7 +93,11 @@ pub fn annule(numero: u32) -> Result<String, &'static str> {
         // sachant ce qu'on accorde.
         PERMISSIONS.into_iter().find(|p| p.cle() == cle).map(|p| autorisations::decide(autorisations::numero(nom), p, false)).is_some()
     } else {
-        crate::gui::reglage_demande::lit_retour(&retour).map(|r| crate::gui::reglage_demande::demande_reglage_de(r, "Vous avez annulé un changement")).is_some()
+        use crate::gui::reglage_demande::{demande_reglage_de, lit_retour};
+        // Une Personnalisation est un seul reglage, quoi que contienne sa valeur.
+        let gestes: Option<alloc::vec::Vec<_>> = if retour.starts_with("perso:") { lit_retour(&retour).map(|r| alloc::vec![r]) }
+            else { retour.split('&').map(lit_retour).collect() };
+        gestes.map(|g| g.into_iter().for_each(|r| demande_reglage_de(r, ANNULATION))).is_some()
     };
     A_ECRIRE.store(crate::kernel::timer::monotonic_ms() + CALME_MS, Release);
     if !fait { REGISTRE.lock().n_a_pas_pu(numero); }

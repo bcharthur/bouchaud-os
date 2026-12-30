@@ -26,6 +26,8 @@ from run_atelier_durable import disque  # noqa: E402
 
 
 class Banc(eff.Banc):
+    PERIPHERIQUES = ("-audiodev", "none,id=s", "-device", "AC97,audiodev=s")
+
     def construit(self):
         scen = self.sortie / "scen"
         shutil.rmtree(scen, ignore_errors=True)
@@ -37,7 +39,7 @@ class Banc(eff.Banc):
         self.nvme.unlink(missing_ok=True)
         disque(self.nvme)
         self.disque = self.sortie / "disque.img"
-        self.scene("luminosite 60\napparence claire\n")
+        self.scene("volume 30\nvolume muet\nluminosite 60\napparence claire\n")
 
     def scene(self, avant: str):
         (self.sortie / "scen/autorun").write_text(f"export BO_ATELIER_OUVRE=8\nexport VISUELS_PAGE=historique\n{avant}desktop\n")
@@ -56,7 +58,7 @@ class Banc(eff.Banc):
         return True
 
     def joue(self):
-        for quoi in ("Luminosité : 100 → 60 %", "Apparence claire"):
+        for quoi in (r"Volume : \d+ → 30 %", "Son coupé", "Luminosité : 100 → 60 %", "Apparence claire"):
             m = self.attend(rf'BOUCHAUD_HISTORIQUE quoi="{quoi}" pourquoi="Depuis le terminal[^"]*" annulable=1', self.o.attente_boot)
             self.exige(m is not None, f"« {quoi} » est note, avec sa raison")
         self.exige(self.attend(r"REGLAGES_PAGE id=historique", 60) is not None, "la page Historique s'ouvre")

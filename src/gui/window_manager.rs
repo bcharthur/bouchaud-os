@@ -3960,6 +3960,9 @@ fn applique(reglage: crate::gui::reglage_demande::Reglage, ou: &'static str) -> 
             if lancee && matches!(n, 6 | 15 | 16 | 17) {
                 crate::kernel::historique::note(&alloc::format!("{radio} {}", if allumee { "allumé" } else { "éteint" }), ou, cle,
                     &alloc::format!("{cle}={}", !allumee as u8));
+            } else if ou == crate::kernel::historique::ANNULATION {
+                // La radio est deja occupee : « Annuler » reste propose.
+                crate::kernel::historique::rends(cle);
             }
             crate::serial_println!("BOUCHAUD_VISUELS_REGLAGE radio={} lancee={}", n, lancee as u8);
             false

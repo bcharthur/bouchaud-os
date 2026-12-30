@@ -62,6 +62,10 @@ impl Historique {
         if let Some(f) = self.faits.iter_mut().find(|f| f.numero == numero) { f.annule = false; }
     }
 
+    /// Le fait sur `cle` qu'on vient d'annuler. S'il y en a eu plusieurs, le plus
+    /// recent repond pour tous : ils menent au meme reglage.
+    pub fn dernier_annule(&self, cle: &str) -> Option<&Fait> { self.recents().find(|f| f.annule && f.cle == cle) }
+
     pub fn trouve(&self, numero: u32) -> Option<&Fait> { self.faits.iter().find(|f| f.numero == numero) }
 
     /// Les faits, le plus recent d'abord.
@@ -176,6 +180,7 @@ mod tests {
         assert_eq!(h.annule(9), None);
         assert_eq!(h.annule(1).as_deref(), Some("volume=40"));
         assert_eq!(h.annule(1), None);
+        assert_eq!((h.dernier_annule("volume").map(|f| f.numero), h.dernier_annule("systeme").map(|f| f.numero)), (Some(1), None));
         h.n_a_pas_pu(1);
         assert_eq!(h.annule(1).as_deref(), Some("volume=40"));
         // Annule, le meme reglage ne se confond pas avec le suivant.

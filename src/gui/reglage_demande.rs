@@ -31,7 +31,8 @@ pub enum Reglage {
 /// applique.
 static DEMANDES: SpinLock<Vec<(Reglage, &'static str)>> = SpinLock::new(Vec::new());
 
-pub fn demande_reglage(r: Reglage) { demande_reglage_de(r, "Depuis le terminal, ou par l'Assistant à votre demande") }
+pub const DEMANDE: &str = "Depuis le terminal, ou par l'Assistant à votre demande";
+pub fn demande_reglage(r: Reglage) { demande_reglage_de(r, DEMANDE) }
 
 /// `ou` : d'ou vient le geste, pour l'historique.
 pub fn demande_reglage_de(r: Reglage, ou: &'static str) {
