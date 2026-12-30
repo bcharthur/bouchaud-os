@@ -447,9 +447,10 @@ pub fn session(argc: usize, argv: &[&str; 12]) {
             }
         }
         "retire-tout" => {
-            let _ = users::retire_tous_facteurs(moi);
-            let _ = users::identifiants::persiste();
-            println!("session: plus aucune protection");
+            match users::retire_tous_facteurs(moi) {
+                Ok(()) => { let _ = users::identifiants::persiste(); println!("session: plus aucune protection"); }
+                Err(e) => println!("session: {}", e),
+            }
         }
         "delai" if argc >= 3 => match argv[2].parse::<u32>() {
             Ok(n) => match users::identifiants::regle_inactivite_s(n) {

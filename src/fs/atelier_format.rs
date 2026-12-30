@@ -99,7 +99,14 @@ pub struct Superbloc {
     /// Les etats d'avant qui gardent leur place, du plus ancien au plus recent ;
     /// une case vide a une table de zero octet (BOUCHAUD_AVANT_V1).
     pub avant: [Avant; AVANT_MAX],
+    /// Contenus et tables sont chiffres, ou en train de l'etre
+    /// (BOUCHAUD_CHIFFREMENT_V1).
+    pub chiffree: bool,
 }
+
+/// Ajoute a la somme d'un superbloc chiffre. Un noyau d'avant le chiffrement y lit
+/// donc une zone ABIMEE, ou il n'ecrit rien, et jamais une zone neuve.
+const CHIFFREE: u32 = 0x4348_4946;
 
 // BOUCHAUD_AVANT_V1 -- les etats d'avant.
 //
@@ -185,15 +192,14 @@ impl Superbloc {
         for (i, a) in self.avant.iter().enumerate() {
             a.encode(&mut s[AVANT_DEBUT + i * AVANT_TAILLE..]);
         }
-        let c = somme(&s[..SECTEUR - 4]);
+        let c = somme(&s[..SECTEUR - 4]) ^ if self.chiffree { CHIFFREE } else { 0 };
         s[SECTEUR - 4..].copy_from_slice(&c.to_le_bytes());
         s
     }
 
     pub fn decode(s: &[u8]) -> Option<Superbloc> {
-        if s.len() != SECTEUR || &s[..8] != MAGIE || u32_le(&s[SECTEUR - 4..]) != somme(&s[..SECTEUR - 4]) {
-            return None;
-        }
+        if s.len() != SECTEUR || &s[..8] != MAGIE { return None; }
+        let chiffree = match u32_le(&s[SECTEUR - 4..]) ^ somme(&s[..SECTEUR - 4]) { 0 => false, CHIFFREE => true, _ => return None };
         let b = Superbloc {
             generation: u64_le(&s[8..]),
             table_lba: u64_le(&s[16..]),
@@ -202,6 +208,7 @@ impl Superbloc {
             somme_table: u32_le(&s[32..]),
             date: u64_le(&s[36..]),
             avant: core::array::from_fn(|i| Avant::decode(&s[AVANT_DEBUT + i * AVANT_TAILLE..])),
+            chiffree,
         };
         (b.table_octets as usize <= TABLE_MAX
             && b.entrees as usize <= ENTREES_MAX

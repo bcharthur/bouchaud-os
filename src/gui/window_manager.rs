@@ -1190,7 +1190,7 @@ fn boucle() {
                 derniere_activite = maintenant;
             }
             let delai = crate::users::identifiants::inactivite_s() as u64 * 1000;
-            if crate::users::verrou::doit_verrouiller(maintenant.wrapping_sub(derniere_activite), delai)
+            if crate::gui::verrou::rattrape() || crate::users::verrou::doit_verrouiller(maintenant.wrapping_sub(derniere_activite), delai)
                 && crate::gui::verrou::verrouille(crate::gui::verrou::Raison::Inactivite)
             {
                 degats.tout();
@@ -3950,6 +3950,10 @@ fn applique_reglage(reglage: crate::gui::reglage_demande::Reglage) -> bool {
         }
         Reglage::Personnalise(d) => reglages::personnalise(&d),
         Reglage::Fonds | Reglage::Panneau { .. } => false,
+        Reglage::Protege(d) => {
+            crate::gui::verrou::protege::montre(d);
+            true
+        }
         Reglage::Luminosite(v) => {
             let ancien = reglages::opacite_voile();
             let change = reglages::regle_luminosite(v);

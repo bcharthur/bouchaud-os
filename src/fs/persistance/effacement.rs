@@ -85,6 +85,35 @@ fn termine_l_effacement() -> Result<(), &'static str> {
     if fait { Ok(()) } else { Err("effacement_incomplet") }
 }
 
+/// Retire de tout `/persist`, demi-zone inactive et restes compris, l'empreinte du
+/// mot de passe qui ouvre maintenant le volume chiffre. `None` : a refaire.
+pub fn oublie_le_mot_de_passe() -> Option<usize> {
+    use crate::users::identifiants::{caviarde, persiste, LIGNE_MAX};
+    let base = debut()?;
+    // Les deux demi-zones portent d'abord un fichier sans elle.
+    persiste().ok()?;
+    synchronise().ok()?;
+    let _transaction = TRANSACTION.lock();
+    if montage_refuse() { return None; }
+    let partage = (LIGNE_MAX / SECTOR_SIZE) as u64;
+    let mut lu = vec![0u8; TRANCHE_EFFACEE as usize * SECTOR_SIZE];
+    let (mut de, mut total) = (2, 0);
+    while de < SECTEURS_ZONE {
+        let n = (SECTEURS_ZONE - de).min(TRANCHE_EFFACEE) as usize;
+        let octets = &mut lu[..n * SECTOR_SIZE];
+        if volume_lit(base + de, n, octets) != n { return None; }
+        let (combien, touche) = caviarde(octets);
+        if combien != 0 {
+            let (a, b) = (touche.start / SECTOR_SIZE, touche.end.div_ceil(SECTOR_SIZE));
+            if volume_ecrit(base + de + a as u64, b - a, &octets[a * SECTOR_SIZE..b * SECTOR_SIZE]) != b - a { return None; }
+            total += combien;
+        }
+        if de + n as u64 == SECTEURS_ZONE { break; }
+        de += n as u64 - partage;
+    }
+    volume_barriere().then_some(total)
+}
+
 /// Rend le nombre de secteurs ecrits : lire d'abord epargne l'usure du disque.
 fn remet_a_zero(lba: u64, secteurs: u64) -> Option<u64> {
     let mut lu = vec![0u8; TRANCHE_EFFACEE as usize * SECTOR_SIZE];

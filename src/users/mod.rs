@@ -186,11 +186,33 @@ pub fn remove_user(name: &str) -> Result<(), &'static str> {
 /// sans changer de sel, et reutiliser le travail deja fait sur le premier.
 pub fn set_password(name: &str, pass: &str) -> Result<(), &'static str> {
     let empreinte = Empreinte::nouvelle(pass, sel_neuf(), ITERATIONS_DEFAUT);
+    suit_le_volume(name, pass)?;
     modifie(name, |u| { u.empreinte = empreinte; Ok(()) })
+}
+
+/// Le volume chiffre s'ouvre par le mot de passe de root : l'un change, l'autre
+/// aussi, ou aucun des deux.
+fn suit_le_volume(name: &str, pass: &str) -> Result<(), &'static str> {
+    if uid_of_name(name) != Some(0) || !crate::fs::chiffrement::actif() { return Ok(()); }
+    crate::fs::chiffrement::change_secret(pass)
+}
+
+/// Le volume vient de s'ouvrir avec `mot` : la session en cours s'en souvient, pour
+/// se deverrouiller. Rien n'en est ecrit (`identifiants::exporte`).
+pub fn retient(name: &str, mot: &str) {
+    let empreinte = Empreinte::nouvelle(mot, sel_neuf(), ITERATIONS_DEFAUT);
+    let _ = modifie(name, |u| { u.empreinte = empreinte; Ok(()) });
+}
+
+/// Sans son mot de passe, un volume chiffre ne s'ouvrirait plus.
+fn garde_le_volume(name: &str) -> Result<(), &'static str> {
+    if uid_of_name(name) == Some(0) && crate::fs::chiffrement::actif() { return Err("ce mot de passe ouvre vos fichiers chiffr\u{e9}s"); }
+    Ok(())
 }
 
 /// Verrouille un compte : plus aucun mot de passe ne l'ouvre.
 pub fn verrouille(name: &str) -> Result<(), &'static str> {
+    garde_le_volume(name)?;
     modifie(name, |u| { u.empreinte = Empreinte::verrouille(); Ok(()) })
 }
 
@@ -255,12 +277,14 @@ pub fn pose_facteur(name: &str, f: Facteur, secret: &str) -> Result<(), &'static
     }
     let texte = alloc::format!("{}{}", f.domaine(), secret);
     let empreinte = Empreinte::nouvelle(&texte, sel_neuf(), ITERATIONS_DEFAUT);
+    if f == Facteur::MotDePasse { suit_le_volume(name, secret)?; }
     modifie(name, |u| { *u.facteur(f) = empreinte; Ok(()) })
 }
 
 /// Retire un facteur. On ne retire jamais le DERNIER facteur d'un compte qui
 /// protege la session : ce serait l'ouvrir sans le dire.
 pub fn retire_facteur(name: &str, f: Facteur) -> Result<(), &'static str> {
+    if f == Facteur::MotDePasse { garde_le_volume(name)?; }
     modifie(name, |u| {
         if u.facteurs() != 0 && u.facteurs() & !f.bit() == 0 {
             return Err("c'est le dernier facteur : utilisez `session retire-tout`");
@@ -272,6 +296,7 @@ pub fn retire_facteur(name: &str, f: Facteur) -> Result<(), &'static str> {
 
 /// Retire tous les facteurs d'un compte (la session n'est plus protegee).
 pub fn retire_tous_facteurs(name: &str) -> Result<(), &'static str> {
+    garde_le_volume(name)?;
     modifie(name, |u| {
         for f in [Facteur::MotDePasse, Facteur::Pin, Facteur::Schema] { *u.facteur(f) = Empreinte::verrouille(); }
         Ok(())

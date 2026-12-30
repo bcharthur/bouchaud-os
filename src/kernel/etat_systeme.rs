@@ -80,6 +80,12 @@ fn systeme(t: &mut String) {
     let _ = writeln!(t, "disque.nvme={}", m.nvme_present as u8);
     let _ = writeln!(t, "disque.lu_mo={}", m.nvme_read_bytes >> 20);
     let _ = writeln!(t, "disque.ecrit_mo={}", m.nvme_write_bytes >> 20);
+    let _ = writeln!(t, "protection.mot={}", crate::gui::verrou::protege::a_un_mot_de_passe() as u8);
+    let _ = match (crate::fs::chiffrement::actif(), crate::fs::chiffrement::progression()) {
+        (true, None) => writeln!(t, "protection.disque=oui"),
+        (true, Some(p)) => writeln!(t, "protection.disque=en_cours\nprotection.chiffre={p}"),
+        _ => writeln!(t, "protection.disque={}", if crate::fs::atelier::chiffrable() { "possible" } else { "non" }),
+    };
     let _ = writeln!(t, "ecran.trames={}", m.desktop_frames);
     let _ = writeln!(t, "processus.nombre={}", crate::kernel::process::count());
 }

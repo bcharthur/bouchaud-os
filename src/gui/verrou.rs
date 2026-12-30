@@ -34,6 +34,8 @@ use crate::gui::windowing::Rect;
 use crate::users::verrou::{self, Essais, Facteur};
 use crate::users::{self, MAX_USERS};
 
+pub mod protege;
+
 const ACCENT: u32 = 0x0a84ff;
 const TEXTE: u32 = 0xf5f5f7;
 const DISCRET: u32 = 0xb4b4ba;
@@ -98,6 +100,8 @@ impl Ecran {
     }
 
     fn masque(&self) -> u8 {
+        // Un code court se devine hors ligne : seul le mot de passe ouvre le volume.
+        if crate::fs::atelier::ferme() { return Facteur::MotDePasse.bit(); }
         users::facteurs_disponibles(&self.nom())
     }
 
@@ -235,6 +239,7 @@ fn peint(e: &Ecran, maintenant_ms: u64, curseur: (usize, usize)) {
     centre_texte(cx, py + 56, initiale.encode_utf8(&mut tmp), 0xffffff, 30.0, true);
     centre_texte(cx, py + 128, &e.nom(), TEXTE, 24.0, true);
     let accueil = match e.raison {
+        Raison::Demarrage if crate::fs::atelier::ferme() => "Vos fichiers sont chiffrés",
         Raison::Demarrage => "Bienvenue",
         Raison::Verrouillage => "Session verrouillée",
         Raison::Inactivite => "Verrouillée après inactivité",
@@ -360,7 +365,22 @@ fn essaie(e: &mut Ecran) -> bool {
             if e.saisie.is_empty() {
                 return false;
             }
-            users::verifie_facteur(nom, e.mode, &e.saisie)
+            if crate::fs::atelier::ferme() {
+                match crate::fs::atelier::ouvre(&e.saisie) {
+                    Ok(ouvert) => {
+                        if ouvert { users::retient(nom, &e.saisie); }
+                        ouvert
+                    }
+                    Err(raison) => {
+                        crate::serial_println!("BOUCHAUD_SESSION_VOLUME erreur={}", raison);
+                        e.message = Some(String::from("Le disque ne s'ouvre pas ; rien n'y a été changé"));
+                        e.reinitialise_saisie();
+                        return false;
+                    }
+                }
+            } else {
+                users::verifie_facteur(nom, e.mode, &e.saisie)
+            }
         }
         Facteur::Schema => {
             if e.points.len() < verrou::SCHEMA_MIN {
@@ -399,7 +419,9 @@ fn essaie(e: &mut Ecran) -> bool {
 /// Affiche l'ecran et ne rend la main qu'une fois la session ouverte.
 pub fn demande(raison: Raison) {
     let mut comptes_buf = [0u16; MAX_USERS];
-    let n = users::comptes_proteges(&mut comptes_buf);
+    let mut n = users::comptes_proteges(&mut comptes_buf);
+    // Le volume ferme suit le mot de passe de root, et n'attend personne d'autre.
+    if crate::fs::atelier::ferme() { (comptes_buf[0], n) = (0, 1); }
     if n == 0 || fb::width() == 0 {
         return;
     }
@@ -599,11 +621,35 @@ pub fn demande(raison: Raison) {
 /// Au demarrage du bureau : relit les identifiants, puis demande la session si
 /// un compte en protege une.
 pub fn avant_le_bureau() {
+    // Sur un systeme installe, un fil monte `/persist` : sans l'attendre, il n'y
+    // aurait aucun mot de passe a demander, et la session s'ouvrirait.
+    let fin = crate::kernel::timer::monotonic_ms() + PATIENCE_MS;
+    while !comptes_lisibles() && crate::kernel::timer::monotonic_ms() < fin { crate::kernel::task::sleep_ticks(4); }
+    A_RATTRAPER.store(!comptes_lisibles(), Relaxed);
+    ouvre_ou_demande();
+}
+
+use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
+const PATIENCE_MS: u64 = 15_000;
+static A_RATTRAPER: AtomicBool = AtomicBool::new(false);
+
+fn comptes_lisibles() -> bool { !crate::platform::pc::installation::montage_en_cours() || crate::fs::atelier::connu() }
+
+/// Le disque a repondu apres l'arrivee du bureau : le mot de passe se demande
+/// maintenant. Vrai : l'ecran est a repeindre.
+pub fn rattrape() -> bool {
+    if !A_RATTRAPER.load(Relaxed) || !comptes_lisibles() { return false; }
+    A_RATTRAPER.store(false, Relaxed);
+    ouvre_ou_demande();
+    true
+}
+
+fn ouvre_ou_demande() {
     match users::identifiants::charge() {
         Ok(n) => crate::serial_println!("BOUCHAUD_SESSION_IDENTIFIANTS restaures={}", n),
         Err(e) => crate::serial_println!("BOUCHAUD_SESSION_IDENTIFIANTS erreur={}", e),
     }
-    if users::une_session_est_protegee() {
+    if users::une_session_est_protegee() || crate::fs::atelier::ferme() {
         demande(Raison::Demarrage);
     } else {
         crate::gui::accueil::a_lever();
