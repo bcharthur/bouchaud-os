@@ -1801,6 +1801,35 @@ fn parse_redirect(s: &str) -> (&str, Option<(&str, bool)>) {
     }
 }
 
+type CommandeFichier = fn(usize, &[&str; 12], usize) -> i32;
+
+/// BOUCHAUD_CHAQUE_NOM_V1 : `rm a b c` agit sur chaque nom. Seul le premier
+/// l'etait, et la commande annoncait un succes. Un nom refuse n'arrete pas les
+/// suivants, mais la ligne echoue.
+fn chacun(line: &str, argc: usize, argv: &[&str; 12], cwd: usize, commande: CommandeFichier) -> i32 {
+    if argc <= 2 { return commande(argc, argv, cwd); }
+    let noms = &mots_de(line)[1..];
+    if let Some(option) = noms.iter().find(|n| n.len() > 1 && n.starts_with('-')) {
+        println!("{}: option inconnue : {}", argv[0], option);
+        return 1;
+    }
+    let mut statut = 0;
+    for nom in noms {
+        let mut un = [""; 12];
+        un[0] = argv[0];
+        un[1] = nom;
+        statut = commande(2, &un, cwd).max(statut);
+    }
+    statut
+}
+
+/// Une source, une destination : un nom de trop se dit, il ne s'ignore pas.
+fn deux_noms(argc: usize, argv: &[&str; 12], cwd: usize, commande: CommandeFichier) -> i32 {
+    if argc <= 3 { return commande(argc, argv, cwd); }
+    println!("{}: une source et une destination, rien de plus", argv[0]);
+    1
+}
+
 /// Dispatcher : route le premier token vers la commande, renvoie un code retour.
 fn dispatch(line: &str, cwd: &mut usize) -> i32 {
     let mut argv = [""; 12];
@@ -2078,17 +2107,17 @@ fn dispatch(line: &str, cwd: &mut usize) -> i32 {
         "ls" => c::ls(argc, &argv, *cwd),
         "tree" => c::tree(argc, &argv, *cwd),
         "cd" => c::cd(argc, &argv, cwd),
-        "mkdir" => c::mkdir(argc, &argv, *cwd),
-        "touch" => c::touch(argc, &argv, *cwd),
-        "cat" => c::cat(argc, &argv, *cwd),
+        "mkdir" => chacun(line, argc, &argv, *cwd, c::mkdir),
+        "touch" => chacun(line, argc, &argv, *cwd, c::touch),
+        "cat" => chacun(line, argc, &argv, *cwd, c::cat),
         "write" => { c::write(line, argc, &argv, *cwd); 0 }
         "append" => { c::append(line, argc, &argv, *cwd); 0 }
         "nano" => { c::nano(argc, &argv, *cwd); 0 }
         "edit" => { if argc >= 2 { editor::edit(argv[1], *cwd); } else { println!("usage: edit <fichier>"); } 0 }
-        "rm" => c::rm(argc, &argv, *cwd),
-        "rmdir" => c::rmdir(argc, &argv, *cwd),
-        "cp" => c::cp(argc, &argv, *cwd),
-        "mv" => c::mv(argc, &argv, *cwd),
+        "rm" => chacun(line, argc, &argv, *cwd, c::rm),
+        "rmdir" => chacun(line, argc, &argv, *cwd, c::rmdir),
+        "cp" => deux_noms(argc, &argv, *cwd, c::cp),
+        "mv" => deux_noms(argc, &argv, *cwd, c::mv),
         "stat" => c::stat(argc, &argv, *cwd),
         "chmod" => c::chmod(argc, &argv, *cwd),
         "chown" => c::chown(argc, &argv, *cwd),

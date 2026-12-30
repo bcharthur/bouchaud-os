@@ -16,8 +16,47 @@ pub fn dossier_personnel() -> String {
     chemin(&s.username(), crate::fs::persistance::zone_disponible(), &s.home())
 }
 
-/// Le chemin d'un des `SOUS_DOSSIERS` de la session courante.
-pub fn sous_dossier(nom: &str) -> String { super::dossiers_politique::sous_dossier(&dossier_personnel(), nom) }
+/// Le chemin d'un des `SOUS_DOSSIERS` de la session courante, liens suivis.
+pub fn sous_dossier(nom: &str) -> String {
+    suit(super::dossiers_politique::sous_dossier(&dossier_personnel(), nom))
+}
+
+/// Le meme endroit, sans lien : `FileSystem::resolve` n'en suit pas.
+pub fn suit(chemin: String) -> String {
+    match super::liens::suit(&*crate::fs::ramfs::fs(), &chemin, true) { Ok(Some(vrai)) => vrai, _ => chemin }
+}
+
+/// BOUCHAUD_TELECHARGEMENTS_V1 : le navigateur enregistre sur le grand volume
+/// (`gui::client`) ; « Telechargements » du dossier personnel y mene. Appele au
+/// montage de ce volume. Un dossier qui contient deja quelque chose reste.
+pub fn relie_telechargements() {
+    use crate::fs::ramfs::NodeKind;
+    let racine = crate::fs::atelier::RACINE;
+    let vrai = alloc::format!("{racine}/{TELECHARGEMENTS_DU_NAVIGATEUR}");
+    let personnel = dossier_personnel();
+    let nom = SOUS_DOSSIERS[2];
+    let etat = {
+        let mut fs = crate::fs::ramfs::fs();
+        let (Some(ou), Some(volume)) = (fs.resolve(&personnel, 0), fs.resolve(racine, 0)) else { return };
+        if fs.find_child(volume, TELECHARGEMENTS_DU_NAVIGATEUR).is_none() && fs.mkdir_at(volume, TELECHARGEMENTS_DU_NAVIGATEUR).is_err() { return; }
+        let ancien = fs.find_child(ou, nom);
+        match ancien {
+            Some(n) if fs.nodes[n].kind == NodeKind::Lien => "deja",
+            Some(n) if fs.nodes[n].kind != NodeKind::Dir || fs.enfants(n).next().is_some() => "garde",
+            _ => {
+                if let Some(n) = ancien { fs.libere_noeud(n); }
+                match fs.touch_at(ou, nom) {
+                    Ok(n) => { fs.devient_lien(n, vrai.as_bytes()); "relie" }
+                    Err(_) => "echec",
+                }
+            }
+        }
+    };
+    crate::serial_println!("BOUCHAUD_TELECHARGEMENTS etat={} vers={}", etat, vrai);
+}
+
+/// Sous la racine du grand volume.
+pub const TELECHARGEMENTS_DU_NAVIGATEUR: &str = "Downloads";
 
 /// Cree, s'ils manquent, le dossier personnel de la session et ses
 /// sous-dossiers. Rend le noeud du dossier personnel. Ne modifie jamais un

@@ -115,6 +115,9 @@ pub(crate) fn sur_faute_sans_memoire(fautif: u32) -> bool {
     }
 }
 
+/// La derniere victime est-elle ce processus ?
+pub fn oom_a_tue(pid: u32) -> bool { OOM_VICTIME.lock().as_ref().is_some_and(|v| v.pid == pid) }
+
 /// (victimes tuees, abandons, attentes)
 pub fn oom_stats() -> (u64, u64, u64) {
     (

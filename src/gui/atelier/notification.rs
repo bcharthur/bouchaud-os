@@ -30,7 +30,11 @@ pub enum Icone { Stockage, Clavier, Souris, Autre, Alerte }
 
 /// Ce qu'ouvre un clic.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub enum Cible { Aucune, Usb, Permissions, Moniteur, Dossier(String) }
+pub enum Cible {
+    Aucune, Usb, Permissions, Moniteur, Dossier(String),
+    /// Relancer ce programme, sous ce titre, avec cette zone utile.
+    Application { chemin: String, titre: String, zone: (i32, i32) },
+}
 
 #[derive(Clone, Debug)]
 pub struct Bulle {

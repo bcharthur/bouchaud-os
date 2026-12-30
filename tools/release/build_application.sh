@@ -2,6 +2,7 @@
 # BOUCHAUD_API_NATIVE_V1 -- construit une application native.
 #
 #   build_application.sh DOSSIER SORTIE.bo      (ex. userland/apps/carnet Carnet.bo)
+#   BO_EDITEUR_CLE=cle.pem build_application.sh DOSSIER SORTIE.bo      (signee)
 #
 # UN fichier : l'executable, son manifeste et son icone. L'installer, c'est le
 # copier dans Applications. Construit hors de l'arbre, comme `build_fichiers.sh`.
@@ -25,4 +26,8 @@ if [[ $(readelf -lW "$BINAIRE") == *INTERP* ]]; then
 fi
 mkdir -p "$(dirname "$SORTIE")"
 install -m 755 "$BINAIRE" "$SORTIE"
-echo "APPLICATION_OK sortie=$SORTIE octets=$(stat -c %s "$SORTIE")"
+# Une mise a jour garde les donnees de la personne si la meme cle la signe.
+if [[ -n ${BO_EDITEUR_CLE:-} ]]; then
+  python3 "$RACINE/tools/release/signe_application.py" --cle "$BO_EDITEUR_CLE" "$SORTIE" "$SORTIE" >/dev/null
+fi
+echo "APPLICATION_OK signee=$([[ -n ${BO_EDITEUR_CLE:-} ]] && echo 1 || echo 0) sortie=$SORTIE octets=$(stat -c %s "$SORTIE")"

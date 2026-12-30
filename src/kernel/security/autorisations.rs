@@ -11,7 +11,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use super::permissions::{self, Decision, Permission, Registre, Reponse};
+use super::permissions::{self, Decision, Editeur, Permission, Reconnue, Registre, Reponse};
 use super::policy::Snapshot;
 use crate::kernel::sync::SpinLock;
 use crate::kernel::task;
@@ -103,14 +103,21 @@ fn enregistre() {
 }
 
 /// Attend la reponse si la question se pose. Faux : refuse.
-fn demande(application: u16, permission: Permission, objet: &str) -> bool {
+fn demande(application: u16, permission: Permission, objet: &str) -> bool { demande_tout(application, permission, objet, objet) }
+
+/// `tout` : ce que la reponse couvrira, `objet` compris ; c'est ce qu'on montre.
+fn demande_tout(application: u16, permission: Permission, objet: &str, tout: &str) -> bool {
     charge();
     let bureau = BUREAU.load(Ordering::Acquire);
     let fin = monotonic_ms() + ATTENTE_MS;
     let mut posee = false;
     loop {
         let maintenant = monotonic_ms();
-        let reponse = REGISTRE.lock().demande(application, permission, objet, bureau, maintenant);
+        let reponse = {
+            let mut r = REGISTRE.lock();
+            let quoi = if r.permise(application, permission) { objet } else { tout };
+            r.demande(application, permission, quoi, bureau, maintenant)
+        };
         match reponse {
             Reponse::Permis => return true,
             Reponse::Refuse => return false,
@@ -119,7 +126,7 @@ fn demande(application: u16, permission: Permission, objet: &str) -> bool {
         if !posee {
             posee = true;
             let nom = REGISTRE.lock().nom(application).to_string();
-            crate::serial_println!("BOUCHAUD_PERMISSION_DEMANDE application=\"{}\" permission={}", nom, permission.cle());
+            crate::serial_println!("BOUCHAUD_PERMISSION_DEMANDE application=\"{}\" permission={} objet=\"{}\"", nom, permission.cle(), tout);
             change();
         }
         // Un signal (Ctrl+C, fermeture) ou la fin du delai valent un non.
@@ -153,8 +160,8 @@ pub fn demande_chemin(security: Snapshot, chemin: &str) -> bool {
 
 /// BOUCHAUD_API_NATIVE_V1 : une application native demande un acces nomme, sans
 /// passer par un chemin ni une socket. Peut attendre la personne.
-pub fn demande_acces(application: u16, permission: Permission, objet: &str) -> bool {
-    demande(application, permission, objet)
+pub fn demande_acces(application: u16, permission: Permission, objet: &str, tout: &str) -> bool {
+    demande_tout(application, permission, objet, tout)
 }
 
 /// Un programme natif lance hors des dossiers d'applications (une cle, un
@@ -162,6 +169,89 @@ pub fn demande_acces(application: u16, permission: Permission, objet: &str) -> b
 pub fn numero_ailleurs(image: &str) -> u16 {
     if let Some(nom) = permissions::application_de(image) { return numero(nom); }
     numero(if image.len() <= 64 && !image.chars().any(char::is_control) { image } else { permissions::ILLISIBLE })
+}
+
+/// BOUCHAUD_EDITEUR_V1 : avant d'executer `node` sous l'identite de `chemin`,
+/// verifier que ce fichier vient bien de l'editeur de cette application.
+/// L'erreur est pour la personne.
+pub fn reconnait(chemin: &str, node: usize) -> Result<(), String> {
+    const LIVREES: &str = "/usr/share/bouchaud/applications/";
+    let livree = chemin.starts_with(LIVREES);
+    // Les programmes du systeme n'ont pas d'identite d'application.
+    if !livree && ["/bin/", "/usr/"].iter().any(|r| chemin.starts_with(r)) { return Ok(()); }
+    charge();
+    let editeur = if livree { Editeur::Systeme } else { editeur_de(node)?.0 };
+    let application = numero_ailleurs(chemin);
+    let garde = a_des_donnees(application);
+    let verdict = REGISTRE.lock().reconnait(application, editeur, garde);
+    match verdict {
+        Reconnue::Connue => Ok(()),
+        Reconnue::Nouvelle => { enregistre(); Ok(()) }
+        Reconnue::Etrangere => {
+            crate::serial_println!("BOUCHAUD_EDITEUR_ETRANGER chemin={}", chemin);
+            Err(autre_editeur(application))
+        }
+    }
+}
+
+fn autre_editeur(application: u16) -> String {
+    alloc::format!("Ce fichier vient d'un autre \u{e9}diteur. Pour l'accepter, effacez d'abord les donn\u{e9}es de {}.", nom_montre(application))
+}
+
+fn a_des_donnees(application: u16) -> bool {
+    nom_installee(application).is_some_and(|nom| donnees().iter().any(|d| d.0 == nom && d.1 != 0))
+}
+
+/// Ce que `reconnait` refuserait si ce fichier etait installe en `chemin`. Ne
+/// retient rien : la personne n'a pas encore dit oui.
+pub fn accepterait(chemin: &str, editeur: &Editeur) -> Result<(), String> {
+    charge();
+    let application = numero_ailleurs(chemin);
+    let connu = REGISTRE.lock().editeur(application);
+    if connu.is_some_and(|e| e != *editeur) && a_des_donnees(application) { return Err(autre_editeur(application)); }
+    Ok(())
+}
+
+/// Une fenetre au moins de l'application installee en `chemin` tourne encore.
+pub fn ouverte(chemin: &str) -> bool { tourne(numero_ailleurs(chemin)) }
+
+/// Un processus fini reste connu un temps.
+fn tourne(application: u16) -> bool {
+    super::policy::processus_de(application).into_iter()
+        .any(|pid| task::process_by_pid(pid).is_some() && task::code_de_sortie(pid).is_none())
+}
+
+/// L'editeur de ce fichier, et l'empreinte de son programme.
+pub fn editeur_de(node: usize) -> Result<(Editeur, [u8; 64]), String> {
+    use super::natif;
+    use bouchaud_update_core::ed25519::{verifie, Sha512};
+    let debut = monotonic_ms();
+    let taille = crate::fs::backing::logical_len(node);
+    let illisible = || String::from("Le disque n'a pas rendu tout le fichier.");
+    let mut tampon = alloc::vec![0u8; 64 * 1024];
+    let n = taille.min(natif::SIGNATURE_OCTETS);
+    if crate::fs::backing::read_at(node, taille - n, &mut tampon[..n]) != n { return Err(illisible()); }
+    let signature = natif::signature(&tampon[..n]);
+    let fin = if signature.is_some() { taille - natif::SIGNATURE_OCTETS } else { taille };
+    let (mut h, mut lu) = (Sha512::new(), 0);
+    while lu < fin {
+        let n = (fin - lu).min(tampon.len());
+        if crate::fs::backing::read_at(node, lu, &mut tampon[..n]) != n { return Err(illisible()); }
+        h.update(&tampon[..n]);
+        lu += n;
+    }
+    let empreinte = h.finalize();
+    let editeur = match signature {
+        None => { let mut o = [0; 32]; o.copy_from_slice(&empreinte[..32]); Editeur::Empreinte(o) }
+        Some((cle, signature)) => {
+            let mut message = Vec::from(natif::SIGNATURE_DOMAINE);
+            message.extend_from_slice(&empreinte);
+            if !verifie(&cle, &message, &signature) { return Err(String::from("Ce fichier a \u{e9}t\u{e9} modifi\u{e9} apr\u{e8}s sa signature.")); }
+            Editeur::Cle(cle)
+        }
+    };
+    crate::serial_println!("BOUCHAUD_EDITEUR signee={} octets={} ms={}", signature.is_some() as u8, taille, monotonic_ms() - debut);
+    Ok((editeur, empreinte))
 }
 
 /// Le nom d'une application INSTALLEE : une identite faite d'un chemin n'a pas
@@ -232,10 +322,110 @@ pub fn decide(application: u16, permission: Permission, permise: bool) {
 pub fn action(charge_utile: &[u8]) -> bool {
     let [a, b, p, permise @ (0 | 1)] = charge_utile else { return false };
     let application = u16::from_le_bytes([*a, *b]);
+    if (*p, *permise) == (SES_DONNEES, 0) { return retire(application, false); }
+    if (*p, *permise) == (ELLE_MEME, 0) { return retire(application, true); }
     let Some(permission) = Permission::depuis(*p) else { return false };
     if !REGISTRE.lock().applications().any(|(n, _)| n == application) { return false; }
     decide(application, permission, *permise == 1);
     true
+}
+
+// --- Les donnees d'une application -------------------------------------------------
+
+/// Dans `action`, a la place d'une permission : ce que l'application a range chez elle.
+const SES_DONNEES: u8 = 0xFF;
+/// De meme : l'application, ses donnees et ses acces (BOUCHAUD_DESINSTALLATION_V1).
+const ELLE_MEME: u8 = 0xFE;
+/// Ce qui vient d'etre retire et reste a ecrire sur le disque ; vrai : l'application aussi.
+static RETIREES: SpinLock<Vec<(String, bool)>> = SpinLock::new(Vec::new());
+
+/// (nom, octets) de chaque application native qui a des donnees.
+fn donnees() -> Vec<(String, u64)> {
+    let rangees: Vec<(String, Vec<usize>)> = {
+        let fs = crate::fs::ramfs::fs();
+        crate::kernel::native::stockage::dossiers_prives(&fs).into_iter()
+            .filter(|d| d.0.ends_with(crate::gui::bibliotheque::NATIVE))
+            .map(|(nom, n)| (nom, fs.arbre(n).unwrap_or_default().into_iter()
+                .filter(|&n| fs.nodes[n].kind == crate::fs::ramfs::NodeKind::File).collect()))
+            .collect()
+    };
+    let mut v: Vec<(String, u64)> = Vec::new();
+    for (nom, fichiers) in rangees {
+        // `logical_len` prend l'arborescence : jamais sous sa garde.
+        let octets = fichiers.into_iter().map(|n| crate::fs::backing::logical_len(n) as u64).sum();
+        match v.iter_mut().find(|d| d.0 == nom) { Some(d) => d.1 += octets, None => v.push((nom, octets)) }
+    }
+    v
+}
+
+/// Les fichiers `NOM.bo` que la personne a installes. Ceux du systeme restent,
+/// et un programme fait d'un dossier se retire dans Logiciels.
+fn retirables(fs: &crate::fs::ramfs::FileSystem, nom: &str) -> Vec<usize> {
+    if !nom.ends_with(crate::gui::bibliotheque::NATIVE) { return Vec::new(); }
+    permissions::RACINES.into_iter().filter(|r| !r.starts_with("/usr/"))
+        .filter_map(|r| fs.find_child(fs.resolve(r, 0)?, nom))
+        .filter(|&n| fs.nodes[n].kind == crate::fs::ramfs::NodeKind::File).collect()
+}
+
+/// La personne supprime les donnees d'une application, et d'elle seule, ou la
+/// desinstalle (`entiere`). Sur le fil du bureau, le seul qui lance des
+/// applications : aucune ne demarre pendant.
+fn retire(application: u16, entiere: bool) -> bool {
+    use crate::gui::notifications::{pose, Cible, Icone};
+    let Some(nom) = nom_installee(application) else { return false };
+    let montre = nom_montre(application);
+    // Ouverte, elle les reecrirait aussitot.
+    if tourne(application) {
+        pose(Icone::Alerte, &alloc::format!("Fermez d'abord {montre}"), if entiere { "Puis d\u{e9}sinstallez-la." } else { "Puis effacez ses donn\u{e9}es." }, Cible::Aucune);
+        return true;
+    }
+    {
+        let mut fs = crate::fs::ramfs::fs();
+        if entiere {
+            let fichiers = retirables(&fs, &nom);
+            if fichiers.is_empty() { return false; }
+            for n in fichiers {
+                let parent = fs.nodes[n].parent;
+                fs.libere_noeud(n);
+                fs.touche(parent);
+            }
+        }
+        for (_, n) in crate::kernel::native::stockage::dossiers_prives(&fs).into_iter().filter(|d| d.0 == nom) {
+            let parent = fs.nodes[n].parent;
+            if fs.retire_arbre(n).is_err() { return false; }
+            fs.touche(parent);
+        }
+    }
+    crate::kernel::partage::balaie();
+    crate::kernel::incidents::oublie(&montre);
+    if entiere {
+        REGISTRE.lock().desinstalle(&nom);
+        super::retrait::coupe_tout(application);
+        enregistre();
+        change();
+    }
+    RETIREES.lock().push((montre, entiere));
+    if !task::spawn_noyau(fil_efface, "donnees-application") { ecrit_effacement(); }
+    true
+}
+
+fn ecrit_effacement() {
+    use crate::gui::notifications::{pose, Cible, Icone};
+    loop {
+        let Some((nom, entiere)) = RETIREES.lock().pop() else { return };
+        let atelier = !crate::fs::durabilite::perte(&crate::fs::atelier::synchronise());
+        let fait = crate::fs::persistance::synchronise().is_ok() && atelier;
+        crate::serial_println!("{} application=\"{}\" durable={}",
+            if entiere { "BOUCHAUD_DESINSTALLATION" } else { "BOUCHAUD_DONNEES_EFFACEES" }, nom, fait as u8);
+        if fait && entiere { pose(Icone::Stockage, &alloc::format!("{nom} est d\u{e9}sinstall\u{e9}"), "Ses donn\u{e9}es et ses acc\u{e8}s sont supprim\u{e9}s.", Cible::Aucune); }
+        else if fait { pose(Icone::Stockage, &alloc::format!("{nom} : donn\u{e9}es supprim\u{e9}es"), "Il s'ouvrira comme la premi\u{e8}re fois.", Cible::Aucune); }
+        else { pose(Icone::Alerte, &alloc::format!("{nom} : suppression non enregistr\u{e9}e"), "Le disque n'a pas r\u{e9}pondu ; tout peut revenir au red\u{e9}marrage.", Cible::Aucune); }
+    }
+}
+
+fn fil_efface() -> ! {
+    ecrit_effacement();
+    task::exit_current(0)
 }
 
 fn installees() -> Vec<String> {
@@ -264,10 +454,20 @@ fn installees() -> Vec<String> {
 /// `/proc/bouchaud/permissions`, reserve a `DEBUG` comme les autres releves.
 pub fn releve() -> Vec<u8> {
     charge();
-    let installees = installees();
+    let (installees, donnees) = (installees(), donnees());
+    let retirables: Vec<bool> = {
+        let fs = crate::fs::ramfs::fs();
+        installees.iter().map(|nom| !retirables(&fs, nom).is_empty()).collect()
+    };
+    let presence = |nom: &str| match installees.iter().position(|n| n == nom) {
+        Some(i) if retirables[i] => permissions::Presence::Retirable,
+        Some(_) => permissions::Presence::Installee,
+        None => permissions::Presence::Absente,
+    };
     let mut r = REGISTRE.lock();
-    for nom in &installees { r.numero(nom); }
-    r.releve(monotonic_ms(), |nom| installees.iter().any(|n| n == nom)).into_bytes()
+    for nom in installees.iter().chain(donnees.iter().map(|d| &d.0)) { r.numero(nom); }
+    r.releve(monotonic_ms(), presence,
+        |nom| donnees.iter().find(|d| d.0 == nom).map_or(0, |d| d.1)).into_bytes()
 }
 
 /// Le journal, le plus recent d'abord.

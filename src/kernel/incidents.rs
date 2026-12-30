@@ -1,0 +1,100 @@
+//! BOUCHAUD_INCIDENT_V1, cote noyau : le bureau constate qu'une application s'est
+//! arretee toute seule ; `bouchaud_agent_core::incident` juge et raconte. La
+//! personne est prevenue, et peut la rouvrir d'un clic.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering::{AcqRel, Acquire, Release}};
+use bouchaud_agent_core::incident::{self, Fin, Incident, Paroles, Registre};
+use crate::gui::notifications::{pose, Cible, Icone};
+use crate::kernel::{sync::SpinLock, task};
+
+const DOSSIER: &str = ".bouchaud";
+const FICHIER: &str = "incidents";
+
+static REGISTRE: SpinLock<Registre> = SpinLock::new(Registre::neuf());
+static PAROLES: SpinLock<Paroles> = SpinLock::new(Paroles::neuves());
+static CHARGE: AtomicBool = AtomicBool::new(false);
+static A_ENREGISTRER: AtomicBool = AtomicBool::new(false);
+
+/// Ce qu'un programme ecrit sur la console.
+pub fn ecoute(pid: u32, octets: &[u8]) { PAROLES.lock().ecoute(pid, octets); }
+
+fn maintenant_s() -> i64 { crate::kernel::abi::realtime_ns_ancree().map_or(0, |ns| (ns / 1_000_000_000) as i64) }
+
+/// Une fenetre a perdu son programme sans qu'on l'ait fermee. `rouvre` : ce qu'un
+/// clic sur la notification relance.
+pub fn constate(pid: u32, code: i32, application: &str, native: bool, ouverte_ms: u64, rouvre: Cible) {
+    let trace = PAROLES.lock().prend(pid);
+    let Some(cause) = incident::cause(Fin { code, memoire: task::oom_a_tue(pid), native }) else { return };
+    crate::serial_println!("BOUCHAUD_INCIDENT application=\"{}\" pid={} code={} ouverte_ms={}", application, pid, code, ouverte_ms);
+    charge();
+    let fois = REGISTRE.lock().ajoute(Incident {
+        quand_s: maintenant_s(), application: application.into(), cause, duree_s: ouverte_ms / 1_000, trace,
+    });
+    let suite = if rouvre == Cible::Aucune { "Le reste du système va bien." } else { "Cliquez ici pour la rouvrir." };
+    let detail = if fois < 3 { String::from(suite) } else { alloc::format!("{fois} fois en un jour. {suite}") };
+    pose(Icone::Alerte, &alloc::format!("{application} s'est arrêtée"), &detail, rouvre);
+    A_ENREGISTRER.store(true, Release);
+    // Le disque peut etre lent : hors du fil du bureau.
+    if !task::spawn_noyau(fil_enregistre, "incidents") { crate::serial_println!("BOUCHAUD_INCIDENTS_NON_ENREGISTRES raison=fil-refuse"); }
+}
+
+/// `diagnostic incidents`
+pub fn raconte() -> String {
+    charge();
+    REGISTRE.lock().raconte(maintenant_s())
+}
+
+/// (application, cause, il y a combien de secondes), le plus recent d'abord.
+pub fn recents() -> Vec<(String, String, i64)> {
+    charge();
+    let maintenant = maintenant_s();
+    REGISTRE.lock().recents(maintenant).map(|i| (i.application.clone(), i.cause.clone(), maintenant - i.quand_s)).collect()
+}
+
+/// Le volume personnel arrive apres le bureau : relu jusqu'a le trouver.
+fn charge() {
+    if CHARGE.load(Acquire) { return; }
+    let texte = {
+        let fs = crate::fs::ramfs::fs();
+        let Some(dossier) = fs.resolve("/persist", 0).and_then(|r| fs.find_child(r, DOSSIER)) else { return };
+        fs.find_child(dossier, FICHIER).map(|f| String::from_utf8_lossy(&fs.nodes[f].content.to_vec()).into_owned()).unwrap_or_default()
+    };
+    if !CHARGE.swap(true, AcqRel) { REGISTRE.lock().importe(&texte); }
+}
+
+/// La personne supprime les donnees de cette application. L'appelant synchronise.
+pub fn oublie(application: &str) {
+    charge();
+    REGISTRE.lock().oublie(application);
+    let _ = range();
+}
+
+fn enregistre() -> Result<(), &'static str> {
+    range()?;
+    crate::fs::persistance::synchronise().map(|_| ()).map_err(|e| e.phrase())
+}
+
+fn range() -> Result<(), &'static str> {
+    // Sans avoir lu l'ancien, on ne l'ecrase pas.
+    charge();
+    if !CHARGE.load(Acquire) { return Err("zone persistante absente"); }
+    let texte = REGISTRE.lock().exporte();
+    let mut fs = crate::fs::ramfs::fs();
+    let dossier = fs.resolve("/persist", 0).and_then(|r| fs.find_child(r, DOSSIER)).ok_or("zone persistante absente")?;
+    let fichier = fs.touch_at(dossier, FICHIER)?;
+    (fs.nodes[fichier].uid, fs.nodes[fichier].gid, fs.nodes[fichier].mode) = (0, 0, 0o600);
+    fs.write_node(fichier, &texte);
+    Ok(())
+}
+
+fn fil_enregistre() -> ! {
+    while A_ENREGISTRER.swap(false, AcqRel) {
+        match enregistre() {
+            Ok(()) => crate::serial_println!("BOUCHAUD_INCIDENTS_ENREGISTRES"),
+            Err(e) => crate::serial_println!("BOUCHAUD_INCIDENTS_NON_ENREGISTRES raison={}", e),
+        }
+    }
+    task::exit_current(0)
+}

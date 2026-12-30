@@ -693,6 +693,10 @@ fn ouvre_cible(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, spawn_n: &
         Cible::Moniteur => ouvre_app_integree(wins, home, degats, window::KIND_MONITEUR, spawn_n),
         Cible::Permissions => ouvre_app_integree(wins, home, degats, window::KIND_PERMISSIONS, spawn_n),
         Cible::Dossier(chemin) => lance_fichiers(wins, home, degats, Some(&chemin)),
+        Cible::Application { chemin, titre, zone } => {
+            if chemin.ends_with(crate::gui::bibliotheque::NATIVE) { ouvre_native(wins, home, degats, &chemin); }
+            else { lance_application_zone(wins, home, degats, &chemin, &titre, zone); }
+        }
     }
 }
 
@@ -2080,7 +2084,8 @@ fn boucle() {
             && !wins.iter().any(|w| matches!(&w.app, App::Navigateur { .. })) {
             // Lu AVANT le lancement, qui consomme l'URL. Le demarrage de
             // service reste reduit au Dock ; une ouverture d'URL se montre.
-            let montrer = crate::gui::services::url_en_attente();
+            let revient = crate::gui::services::prend_revient_visible();
+            let montrer = crate::gui::services::url_en_attente() || revient;
             lance_navigateur(&mut wins, home, &mut degats);
             if let Some(w) = wins.last_mut() {
                 if let App::Navigateur { client } = &mut w.app {
@@ -3410,7 +3415,9 @@ fn pompe_clients(wins: &mut Vec<Win>, recompose_aveugle: bool,
         }
         let zone_fenetre = zone_utile(w);
         let visible = !w.window.min;
+        let navigateur = matches!(w.app, App::Navigateur { .. });
         let a_le_focus = focus == Some(index);
+        let application = matches!(w.app, App::Application { .. });
         if let Some(client) = w.app.client_mut() {
             // Le presse-papiers suit le FOYER, et le foyer est connu ici et
             // nulle part ailleurs. C'est aussi le seul endroit qui voit tous
@@ -3471,6 +3478,9 @@ fn pompe_clients(wins: &mut Vec<Win>, recompose_aveugle: bool,
                 }
             }
             if client.fermeture_demandee || !client.vivant() {
+                // Le navigateur et Doom ont leur propre reprise.
+                if application { client.explique_sa_fin(&w.window.title); }
+                if navigateur && !client.fermeture_demandee { crate::gui::services::mort_visible(visible); }
                 morts.push(index);
             }
         }
@@ -3747,18 +3757,22 @@ fn lance_navigateur(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats) {
 /// l'echec est journalise, le bureau continue.
 pub(crate) const CHEMIN_CALCULATRICE: &str = "/bin/calculatrice-gui";
 
-fn lance_calculatrice(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats) {
-    if let Some(index) = wins.iter().position(|w| {
-        matches!(w.app, App::Application { .. }) && w.window.title == "Calculatrice"
-    }) {
-        let w = wins.remove(index);
-        ouvre_fenetre(wins, w, degats);
-        if let Some(w) = wins.last_mut() {
-            let id = w.id;
-            route_window_command(w, crate::gui::windowing::WindowCommand::Restore(id));
-        }
-        return;
+/// L'application lancee depuis `image` est deja ouverte : sa fenetre revient
+/// devant. Faux s'il faut la lancer.
+fn ramene_ouverte(wins: &mut Vec<Win>, degats: &mut Degats, image: &str) -> bool {
+    let Some(index) = wins.iter().position(|w| matches!(&w.app, App::Application { client } if client.image == image && !client.sorti()))
+        else { return false };
+    let w = wins.remove(index);
+    ouvre_fenetre(wins, w, degats);
+    if let Some(w) = wins.last_mut() {
+        let id = w.id;
+        route_window_command(w, crate::gui::windowing::WindowCommand::Restore(id));
     }
+    true
+}
+
+fn lance_calculatrice(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats) {
+    if ramene_ouverte(wins, degats, CHEMIN_CALCULATRICE) { return; }
     lance_application_zone(wins, cwd, degats, CHEMIN_CALCULATRICE, "Calculatrice", (320, 420));
 }
 
@@ -3793,14 +3807,36 @@ fn lance_installee(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, exec: 
 /// BOUCHAUD_API_NATIVE_V1 : ouvre une application native. Ce qui n'en est pas une
 /// ne se lance pas d'ici, quel que soit son nom : seul le manifeste confine.
 fn ouvre_native(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, chemin: &str) -> bool {
+    // Elle a un seul dossier a elle : deux exemplaires s'y effaceraient l'un l'autre.
+    if ramene_ouverte(wins, degats, chemin) {
+        crate::serial_println!("BOUCHAUD_NATIF_DEJA_OUVERTE chemin={}", chemin);
+        return true;
+    }
     let nom = crate::gui::bibliotheque::nom_natif(chemin);
     let noeud = crate::fs::ramfs::fs().resolve(chemin, 0);
-    let raison = match noeud.map(crate::kernel::exec::manifeste) {
-        Some(Ok(Some(_))) => {
+    let lue = noeud.map(|n| crate::kernel::exec::manifeste(n).and_then(|m| {
+        use crate::gui::installation::{examine, installee, Suite};
+        match &m {
+            Some(m) if !installee(chemin) => return examine(chemin, n, m).map(Err),
+            Some(_) => crate::kernel::security::autorisations::reconnait(chemin, n)?,
+            None => {}
+        }
+        Ok(Ok::<_, Suite>(m))
+    }));
+    let raison = match lue {
+        Some(Ok(Err(crate::gui::installation::Suite::Propose(p)))) => { crate::gui::question::propose(p); return true; }
+        Some(Ok(Err(crate::gui::installation::Suite::Ouvre(c)))) => return ouvre_native(wins, home, degats, &c),
+        Some(Ok(Ok(Some(_)))) => {
+            // Un fichier telecharge n'a pas le bit d'execution de POSIX. La personne
+            // vient de l'ouvrir et son manifeste le confine : c'est l'accord.
+            if let Some(n) = noeud {
+                let mut fs = crate::fs::ramfs::fs();
+                if fs.nodes[n].mode & 0o100 == 0 { fs.nodes[n].mode |= 0o100; fs.note_durable(n); }
+            }
             if lance_application_zone(wins, home, degats, chemin, nom, (700, 480)) { return true; }
             String::from("Elle n'a pas démarré.")
         }
-        Some(Ok(None)) => String::from("Ce fichier n'est pas une application Bouchaud."),
+        Some(Ok(Ok(None))) => String::from("Ce fichier n'est pas une application Bouchaud."),
         Some(Err(raison)) => raison,
         None => String::from("Le fichier n'est plus là."),
     };
@@ -3829,6 +3865,7 @@ fn lance_fichiers(wins: &mut Vec<Win>, cwd: usize, degats: &mut Degats, dossier:
         alloc::format!("BO_DOSSIER_PERSONNEL={}", personnel),
         alloc::format!("BO_DOSSIER={}", dossier.unwrap_or(&personnel)),
         alloc::format!("BO_RACINES_DURABLES={}", durables.join(":")),
+        alloc::format!("BO_APPLICATIONS={}", crate::kernel::native::stockage::dossier_applications().unwrap_or_default()),
     ];
     lance_application_zone_env(wins, cwd, degats, CHEMIN_FICHIERS, "Fichiers", ZONE_FICHIERS, &env);
 }

@@ -12,6 +12,8 @@
 #![no_std]
 extern crate alloc;
 
+pub mod http;
+
 macro_rules! module_du_noyau {
     ($($nom:ident => $fichier:literal),* $(,)?) => {
         $( #[path = $fichier] pub mod $nom; )*

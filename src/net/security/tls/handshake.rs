@@ -174,6 +174,13 @@ pub struct Session<T: Transport> {
     /// Protocole ALPN selectionne par le serveur ("h2", "http/1.1" ou "").
     pub alpn: String,
     rx_plain: Vec<u8>,
+    suite: CipherSuite,
+    /// Les secrets courants (client, serveur) : un KeyUpdate en derive les suivants.
+    secrets: [Vec<u8>; 2],
+    /// Un message de handshake peut s'etaler sur plusieurs records.
+    hs_reste: Vec<u8>,
+    /// Comment la reception a fini. Elle ne reprend pas.
+    finie: Option<Result<(), &'static str>>,
 }
 
 // Extrait le protocole ALPN selectionne d'un message EncryptedExtensions.
@@ -754,6 +761,10 @@ pub fn connect<T: Transport>(mut conn: T, hostname: &str, plateforme: &Plateform
         post_finished_fin_seen,
         alpn,
         rx_plain: Vec::new(),
+        suite,
+        secrets: [c_ap_secret, s_ap_secret],
+        hs_reste: Vec::new(),
+        finie: None,
     })
 }
 
@@ -787,46 +798,85 @@ fn tls_ct_name(t: u8) -> &'static str {
     }
 }
 
+const DELAI: &str = "pas de reponse a temps";
+
 impl<T: Transport> Session<T> {
     pub fn send_app(&mut self, data: &[u8]) -> bool {
         let rec = self.c_ap.encrypt(CT_APPLICATION_DATA, data);
         self.conn.send(&rec)
     }
 
-    /// Lit le prochain bloc de donnees applicatives dechiffrees (un ou plusieurs
-    /// records), sans attendre la fermeture. Renvoie `None` a la fin du flux
-    /// (peer_fin/closed, alerte, ou plus aucun record disponible). Utilise par la
-    /// pile HTTP/2 qui doit lire/repondre des frames de maniere interactive.
-    pub fn recv_some(&mut self) -> Option<Vec<u8>> {
+    /// Le prochain bloc dechiffre. `Ok(None)` : l'autre a DIT sa fin
+    /// (close_notify). Une coupure est une erreur, pas une fin, et un record
+    /// falsifie n'est jamais saute (BOUCHAUD_TLS_FIN_DITE_V1).
+    pub fn recois(&mut self) -> Result<Option<Vec<u8>>, &'static str> {
         if !self.rx_plain.is_empty() {
-            return Some(core::mem::take(&mut self.rx_plain));
+            return Ok(Some(core::mem::take(&mut self.rx_plain)));
         }
-        let mut empty_reads = 0u32;
+        if let Some(fin) = self.finie { return fin.map(|()| None); }
+        let r = self.lit_bloc();
+        // Un delai n'est pas une fin : les donnees peuvent encore arriver.
+        self.finie = match &r {
+            Ok(None) => Some(Ok(())),
+            Err(e) if *e != DELAI => Some(Err(*e)),
+            _ => None,
+        };
+        r
+    }
+
+    fn lit_bloc(&mut self) -> Result<Option<Vec<u8>>, &'static str> {
+        let mut vides = 0u32;
         loop {
-            match read_raw_record(&mut self.conn) {
-                Some((hdr, body)) => match hdr[0] {
-                    record::CT_CHANGE_CIPHER_SPEC => continue,
-                    CT_APPLICATION_DATA => match self.s_ap.decrypt(&hdr, &body) {
-                        Some((CT_APPLICATION_DATA, pt)) => {
-                            if pt.is_empty() { continue; }
-                            return Some(pt);
-                        }
-                        // NewSessionTicket / KeyUpdate post-handshake : ignores.
-                        Some((CT_HANDSHAKE, _)) => continue,
-                        Some((CT_ALERT, _)) => return None,
-                        _ => continue,
-                    },
-                    CT_ALERT => return None,
-                    _ => return None,
+            let Some((hdr, body)) = read_raw_record(&mut self.conn) else {
+                let e = self.conn.etat();
+                vides += 1;
+                if e.peer_fin || e.closed { return Err("connexion perdue"); }
+                if vides >= 2 { return Err(DELAI); }
+                continue;
+            };
+            match hdr[0] {
+                record::CT_CHANGE_CIPHER_SPEC => continue,
+                CT_APPLICATION_DATA => match self.s_ap.decrypt(&hdr, &body).ok_or("record falsifie")? {
+                    (CT_APPLICATION_DATA, pt) if pt.is_empty() => continue,
+                    (CT_APPLICATION_DATA, pt) => return Ok(Some(pt)),
+                    (CT_HANDSHAKE, m) => self.apres_poignee(&m)?,
+                    (CT_ALERT, a) if a.get(1) == Some(&0) => return Ok(None),
+                    _ => return Err("alerte TLS"),
                 },
-                None => {
-                    if self.conn.etat().peer_fin || self.conn.etat().closed { return None; }
-                    empty_reads += 1;
-                    if empty_reads >= 2 { return None; }
-                }
+                _ => return Err("record inattendu"),
             }
         }
     }
+
+    /// NewSessionTicket : ignore. KeyUpdate (RFC 8446, 4.6.3) : le serveur change
+    /// de cle, et peut demander que le client en fasse autant.
+    fn apres_poignee(&mut self, morceau: &[u8]) -> Result<(), &'static str> {
+        const HS_KEY_UPDATE: u8 = 24;
+        self.hs_reste.extend_from_slice(morceau);
+        if self.hs_reste.len() > 1 << 17 { return Err("message de handshake demesure"); }
+        while self.hs_reste.len() >= 4 {
+            let n = 4 + u32::from_be_bytes([0, self.hs_reste[1], self.hs_reste[2], self.hs_reste[3]]) as usize;
+            if self.hs_reste.len() < n { break; }
+            let m: Vec<u8> = self.hs_reste.drain(..n).collect();
+            if m[0] != HS_KEY_UPDATE { continue; }
+            self.s_ap = self.renouvelle(1);
+            if m.get(4) == Some(&1) {
+                let rec = self.c_ap.encrypt(CT_HANDSHAKE, &handshake_msg(HS_KEY_UPDATE, &[0]));
+                if !self.conn.send(&rec) { return Err("connexion perdue"); }
+                self.c_ap = self.renouvelle(0);
+            }
+        }
+        Ok(())
+    }
+
+    fn renouvelle(&mut self, sens: usize) -> DirKeys {
+        let alg = self.suite.hash_alg();
+        self.secrets[sens] = hash::hkdf_expand_label(alg, &self.secrets[sens], b"traffic upd", &[], alg.len());
+        DirKeys::new(self.suite, &self.secrets[sens])
+    }
+
+    /// `recois`, pour qui ne distingue pas la fin de la coupure.
+    pub fn recv_some(&mut self) -> Option<Vec<u8>> { self.recois().ok().flatten() }
 
     pub fn recv_all(&mut self, max: usize) -> Vec<u8> {
         let mut trace_sink: Vec<String> = Vec::new();

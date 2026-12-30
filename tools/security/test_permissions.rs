@@ -21,6 +21,54 @@ fn a_qui_appartient_un_programme() {
 }
 
 #[test]
+fn un_autre_editeur_n_herite_de_rien() {
+    let (cle, autre) = (Editeur::Cle([0xA5; 32]), Editeur::Cle([7; 32]));
+    let mut r = Registre::neuf();
+    let n = r.numero("Carnet.bo");
+    // Des reponses d'avant que l'editeur soit retenu restent a l'application.
+    r.decide(n, Reseau, true, 0);
+    assert_eq!(r.editeur(n), None);
+    assert_eq!(r.reconnait(n, cle, true), Reconnue::Nouvelle);
+    assert_eq!((r.editeur(n), r.editeur(0), cle.montre().as_str()), (Some(cle), None, "signée a5a5"));
+    assert_eq!(r.reconnait(n, cle, true), Reconnue::Connue);
+    assert!(r.permise(n, Reseau));
+    for faux in [autre, Editeur::Empreinte([0xA5; 32]), Editeur::Systeme] {
+        assert_eq!(r.reconnait(n, faux, true), Reconnue::Etrangere);
+        assert_eq!(r.reconnait(n, cle, true), Reconnue::Connue, "le refus ne change rien");
+    }
+    // Le disque le retient, et l'emporte sur ce qu'on a cru avant de le lire.
+    let texte = r.exporte();
+    let mut relu = Registre::neuf();
+    let m = relu.numero("Carnet.bo");
+    assert_eq!(relu.reconnait(m, autre, false), Reconnue::Nouvelle);
+    relu.importe(&texte);
+    assert_eq!(relu.reconnait(m, autre, true), Reconnue::Etrangere);
+    assert_eq!(relu.reconnait(m, cle, true), Reconnue::Connue);
+    assert!(relu.permise(m, Reseau));
+    // Desinstallee puis remplacee : ses donnees restent fermees a l'autre.
+    relu.oublie("Carnet.bo");
+    assert_eq!(relu.reconnait(m, autre, true), Reconnue::Etrangere);
+    // Ses donnees supprimees, un autre peut prendre le nom : sans aucun droit.
+    relu.decide(m, Fichiers, true, 0);
+    assert_eq!(relu.reconnait(m, autre, false), Reconnue::Nouvelle);
+    assert!(!relu.permise(m, Fichiers));
+    assert_eq!(relu.reconnait(0, cle, false), Reconnue::Etrangere);
+}
+
+#[test]
+fn un_editeur_mal_ecrit_n_est_pas_lu() {
+    let hexa = "a5".repeat(32);
+    for (ligne, lu) in [(format!("= cle:{hexa} A.bo"), true), ("= systeme A.bo".into(), true), (format!("= empreinte:{hexa} A.bo"), true),
+        (format!("= cle:{} A.bo", &hexa[2..]), false), (format!("= cle:{} A.bo", hexa.to_uppercase()), false),
+        (format!("= cle:{}\u{e9} A.bo", &hexa[2..]), false), (format!("= autre:{hexa} A.bo"), false), ("= systeme ".into(), false), ("= systeme".into(), false)]
+    {
+        let mut r = Registre::neuf();
+        r.importe(&format!("PERMISSIONS1\n{ligne}\n"));
+        assert_eq!(r.exporte().contains("\n= "), lu, "{ligne}");
+    }
+}
+
+#[test]
 fn un_nom_trompeur_ne_prend_pas_l_identite_d_une_autre() {
     let long = format!("/Applications/{}/p", "a".repeat(65));
     for chemin in ["/Applications/Programmes Windows/p", "/Applications/a\tb/p", "/Applications/a\nb/p", &long] {
@@ -151,6 +199,16 @@ fn desinstaller_oublie() {
     assert!(r.oublie("a") && !r.oublie("a") && !r.oublie("z"));
     assert_eq!(r.numero("a"), n);
     assert_eq!(r.decision(n, Fichiers), Decision::Demander);
+    // Par la personne, avec ses donnees : rien ne reste, pas meme son editeur.
+    let (cle, autre) = (Editeur::Cle([1; 32]), Editeur::Cle([2; 32]));
+    r.reconnait(n, cle, false);
+    r.decide(n, Reseau, true, 0);
+    r.desinstalle("a");
+    r.desinstalle("jamais-vue");
+    assert_eq!((r.editeur(n), r.decision(n, Reseau)), (None, Decision::Demander));
+    assert!(!r.exporte().contains(" a\n"), "{}", r.exporte());
+    assert_eq!(r.reconnait(n, autre, false), Reconnue::Nouvelle);
+    assert!(r.releve(0, |_| Presence::Retirable, |_| 0).starts_with("application=1\t2\ta\t"));
 }
 
 #[test]
@@ -161,14 +219,19 @@ fn le_journal_reste_lisible() {
     for t in 0..5000 { r.demande(n, Reseau, "1.2.3.4:80", true, t); }
     r.decide(n, Fichiers, true, 6000);
     for t in 0..5000 { r.demande(n, Fichiers, "/home/atelier/x\ty", true, 6000 + t); }
-    let t = r.releve(12_000, |_| true);
+    let t = r.releve(12_000, |_| Presence::Installee, |_| 7);
     assert_eq!(t.lines().filter(|l| l.starts_with("journal=")).count(), 4, "{t}");
     assert!(t.contains("journal=7\treseau\tbloque\t5000\ta\t1.2.3.4:80"), "{t}");
     assert!(t.contains("journal=6\tfichiers\tutilise\t1\ta\t/home/atelier/x?y"), "{t}");
-    assert!(t.starts_with("application=1\t1\ta\trefusee\t0\tpermise\t5000\tdemander\t0\tdemander\t0\n"), "{t}");
+    assert!(t.starts_with("application=1\t1\ta\trefusee\t0\tpermise\t5000\tdemander\t0\tdemander\t0\t7\t-\n"), "{t}");
     // Borne, et chaque application absente sans reponse disparait de la liste.
     for i in 0..1000 { r.demande(n, Reseau, &format!("{i}"), true, 9); }
-    assert!(r.releve(9, |_| false).lines().count() <= 201);
+    assert!(r.releve(9, |_| Presence::Absente, |_| 0).lines().count() <= 201);
+    // Desinstallee et jamais decidee, elle reste montree tant qu'elle a des donnees.
+    let mut r = Registre::neuf();
+    r.numero("Vieille.bo");
+    assert_eq!(r.releve(0, |_| Presence::Absente, |_| 0), "");
+    assert_eq!(r.releve(0, |_| Presence::Absente, |_| 12).lines().next().unwrap().split('\t').nth(11), Some("12"));
 }
 
 #[test]

@@ -130,7 +130,8 @@ def main():
 
         # La regle qui compte : ne JAMAIS fabriquer une configuration QEMU sur
         # du materiel reel. `SansBail` n'est legitime que pour SLIRP.
-        if "using_rtl8168()" not in veilleur:
+        # La sincerite de `carte_reelle` : tools/verifie-reseau-sans-triche.py.
+        if "e1000::carte_reelle()" not in veilleur:
             fautes.append(
                 "net/mod.rs : le veilleur ne distingue plus la carte physique "
                 "de SLIRP. Sur RTL8168, un DHCP absent deviendrait la fausse "

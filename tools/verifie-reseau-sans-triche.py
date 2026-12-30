@@ -117,6 +117,13 @@ def corps(source, signature):
     return reste[: fin.start()] if fin else reste
 
 
+def carte_reelle_sincere(source):
+    """`e1000::carte_reelle()` doit dire oui a la Realtek ET a toute carte qui
+    n'est pas celle de QEMU : c'est elle qui interdit les adresses convenues."""
+    c = corps(code_seul(source), "pub fn carte_reelle() -> bool {")
+    return c is not None and "rtl8168::is_ready()" in c and "PUCE != Puce::Emulee" in c
+
+
 def lit(chemin, fautes):
     try:
         return chemin.read_text(encoding="utf-8", errors="replace")
@@ -157,12 +164,19 @@ def main():
                 "de QEMU serait de nouveau remis au navigateur sur la machine "
                 "physique, ou il ne mene nulle part."
             )
-        elif "using_rtl8168()" not in repli or "[0, 0, 0, 0]" not in repli:
+        elif "e1000::carte_reelle()" not in repli or "[0, 0, 0, 0]" not in repli:
             fautes.append(
                 "net/mod.rs : `resolveur_compile` ne rend plus RIEN sur une "
                 "carte reelle. Une adresse qui ne mene nulle part vaut moins "
                 "que pas d'adresse : sans resolveur le navigateur le dit, avec "
                 "un faux il attend un delai d'attente et accuse le reseau."
+            )
+        carte = lit(RACINE / "src/drivers/network/e1000.rs", fautes)
+        if carte is not None and not carte_reelle_sincere(carte):
+            fautes.append(
+                "e1000.rs : `carte_reelle` ne reconnait plus toutes les vraies "
+                "cartes (Realtek, Intel). Elles heriteraient des adresses "
+                "convenues de QEMU."
             )
         oubli = corps(code_seul(mod), "fn oublie_la_presomption_slirp() {")
         if oubli is None:

@@ -9,7 +9,7 @@ use crate::dessin::Toile;
 use crate::police::Polices;
 use crate::protocole::{Configure, Entete, Genre, Molette, Pointeur, Rect, Touche, Trame, CHARGE_MAX,
     FENETRE_PRINCIPALE, TAILLE_ENTETE};
-use crate::theme::{self, Apparence, Palette};
+use crate::theme::{self, Palette};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
@@ -298,8 +298,39 @@ impl Window {
     }
 }
 
-/// L'apparence choisie dans les Reglages, relue a chaque dessin.
-fn palette() -> &'static Palette {
-    let claire = std::fs::read("/proc/bouchaud/apparence").is_ok_and(|o| o.first() == Some(&b'c'));
-    theme::de(if claire { Apparence::Claire } else { Apparence::Sombre })
+/// L'apparence du bureau et ses couleurs, accent choisi compris.
+fn palette() -> Palette { std::fs::read_to_string("/proc/bouchaud/apparence").map_or(theme::SOMBRE, |t| lit_palette(&t)) }
+
+/// Ce que publie `reglages::publie` : l'apparence, puis une couleur par ligne.
+/// Ce qui manque ou ne se lit pas garde sa valeur d'origine.
+fn lit_palette(texte: &str) -> Palette {
+    let mut lignes = texte.lines();
+    let mut p = if lignes.next().is_some_and(|l| l.starts_with('c')) { theme::CLAIRE } else { theme::SOMBRE };
+    // `carte`, puis `succes`, `alerte`, `violet` et `cyan` n'ont pas de place ici.
+    let (mut a, mut b, mut c, mut d, mut e) = (0, 0, 0, 0, 0);
+    for ou in [&mut p.encre, &mut p.encre_douce, &mut p.encre_tenue, &mut p.contenu, &mut p.lateral, &mut p.champ, &mut a, &mut p.survol,
+        &mut p.accent, &mut p.danger, &mut b, &mut c, &mut d, &mut e, &mut p.sur_accent] {
+        if let Some(v) = lignes.next().filter(|l| l.len() == 6 && !l.starts_with('+')).and_then(|l| u32::from_str_radix(l, 16).ok()) { *ou = v; }
+    }
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn les_couleurs_du_bureau_sont_celles_de_l_application() {
+        // L'ordre des lignes est celui du noyau.
+        let noyau = include_str!("../../../../src/gui/atelier/reglages.rs");
+        assert!(noyau.contains("for c in [p.encre, p.encre_douce, p.encre_tenue, p.contenu, p.lateral, p.champ, carte, p.survol, p.accent,\n        p.danger, succes, alerte, violet, cyan, p.sur_accent] {"));
+        let texte: String = (1..=15).map(|i| format!("{i:06x}\n")).collect();
+        let p = lit_palette(&format!("sombre\n{texte}"));
+        assert_eq!((p.encre, p.champ, p.survol, p.accent, p.danger, p.sur_accent), (1, 6, 8, 9, 10, 15));
+        assert_eq!(p.separateur, theme::SOMBRE.separateur);
+        // Un bureau plus ancien ou un fichier abime : les couleurs d'origine.
+        assert_eq!(lit_palette("claire").accent, theme::CLAIRE.accent);
+        assert_eq!(lit_palette("").accent, theme::SOMBRE.accent);
+        assert_eq!(lit_palette("claire\nzzzzzz\n12\n+12345\n").encre_tenue, theme::CLAIRE.encre_tenue);
+    }
 }

@@ -39,6 +39,7 @@ pub struct Fin {
 }
 
 pub struct Appli {
+    applications: PathBuf,
     accueil: PathBuf,
     durables: Vec<PathBuf>,
     pub dossier: PathBuf,
@@ -73,12 +74,15 @@ impl Appli {
             v.to_string_lossy().split(':').filter(|r| !r.is_empty()).map(PathBuf::from).collect()
         });
         let dossier = env("BO_DOSSIER").filter(|d| disque::ouvrable(d)).unwrap_or(accueil.clone());
-        Self::dans(accueil, durables, dossier)
+        let mut a = Self::dans(accueil, durables, dossier);
+        a.applications = env("BO_APPLICATIONS").unwrap_or_default();
+        a.relit();
+        a
     }
 
     fn dans(accueil: PathBuf, durables: Vec<PathBuf>, dossier: PathBuf) -> Self {
         let mut a = Self {
-            accueil, durables, dossier, entrees: Vec::new(), raccourcis: Default::default(),
+            accueil, applications: PathBuf::new(), durables, dossier, entrees: Vec::new(), raccourcis: Default::default(),
             historique: f::Historique::new(), defil: 0, choisi: None, vue: Vue::Grille, survol: Cible::Rien,
             menu: None, message: None, renomme: None, presse: None, dernier_clic: None, tache: None,
             veille: Veille::nouvelle(), demandes: Vec::new(),
@@ -90,10 +94,17 @@ impl Appli {
 
     // ─── Ce que la vue lit ─────────────────────────────────────────────────
 
-    /// Les dossiers du fil d'Ariane, de la racine au dossier courant.
+    /// Les dossiers du fil d'Ariane, jusqu'au dossier courant. Chez elle, la
+    /// personne part de « Accueil », pas de l'endroit ou le systeme le range.
     pub fn ariane(&self) -> Vec<(PathBuf, String)> {
-        let mut v: Vec<(PathBuf, String)> = self.dossier.ancestors()
-            .map(|d| (d.into(), d.file_name().map_or("Racine".into(), |n| n.to_string_lossy().into_owned())))
+        let departs = [(self.accueil.as_path(), "Accueil"), (Path::new("/media"), "Clés USB"), (Path::new("/"), "Racine")];
+        let (depart, nom_depart) = departs.into_iter().find(|(d, _)| self.dossier.starts_with(d)).unwrap_or((Path::new("/"), "Racine"));
+        let mut v: Vec<(PathBuf, String)> = self.dossier.ancestors().take_while(|d| d.starts_with(depart))
+            .map(|d| (d.into(), match d.file_name() {
+                _ if d == depart => nom_depart.into(),
+                Some(n) if n == f::NOM_CORBEILLE => "Corbeille".into(),
+                n => n.map_or(String::new(), |n| n.to_string_lossy().into_owned()),
+            }))
             .collect();
         v.reverse();
         v
@@ -108,6 +119,7 @@ impl Appli {
     }
 
     pub fn chemin_raccourci(&self, i: usize) -> PathBuf {
+        if f::RACCOURCIS[i].1 == f::APPLICATIONS { return self.applications.clone(); }
         match f::RACCOURCIS[i].1.strip_prefix('~') {
             Some(reste) => self.accueil.join(reste.trim_start_matches('/')),
             None => f::RACCOURCIS[i].1.into(),
@@ -119,9 +131,9 @@ impl Appli {
         if self.dossier.starts_with("/media") && self.dossier != Path::new("/media") {
             "Sur la clé USB · écrit automatiquement"
         } else if self.durables.iter().any(|r| self.dossier.starts_with(r)) {
-            "Sur le disque · persistant"
+            "Gardé sur le disque"
         } else {
-            "En mémoire · non persistant"
+            "Effacé à l'extinction"
         }
     }
 
@@ -236,8 +248,11 @@ impl Appli {
             // Le bureau la lance confinee, d'ou qu'elle vienne, ou dit pourquoi non.
             self.demandes.push(Demande::Notes(chemin.to_string_lossy().into_owned()));
             self.message = Some(format!("Ouverture de « {} »", nom.trim_end_matches(".bo")));
-        } else if genre == f::Genre::Executable
-            && ["/home/atelier/Downloads", "/persist/Downloads", "/Downloads", "/tmp"].iter().any(|d| chemin.starts_with(d))
+        } else if genre == f::Genre::Executable && {
+            // « Telechargements » est un lien vers le dossier du navigateur.
+            let vrai = std::fs::canonicalize(&chemin).unwrap_or(chemin);
+            ["/home/atelier/Downloads", "/persist/Downloads", "/Downloads", "/tmp"].iter().any(|d| vrai.starts_with(d))
+        }
         {
             self.demandes.push(Demande::Logiciels);
             self.message = Some("Installez-le depuis la fenêtre Logiciels".into());
@@ -587,7 +602,10 @@ mod tests {
         assert_eq!(a.choisi.as_deref(), Some("bis.txt"), "le choix suit le nouveau nom");
 
         a.touche(T, touche::SUPPRIMER, 0, 0);
-        assert_eq!(noms(&a), [".corbeille", "Documents", "note.txt"]);
+        assert_eq!(noms(&a), ["Documents", "note.txt"], "la corbeille n'est pas un dossier de plus");
+        a.visite(d.join(f::NOM_CORBEILLE));
+        assert_eq!(noms(&a), ["bis.txt"]);
+        assert_eq!(a.ariane().iter().map(|s| s.1.as_str()).collect::<Vec<_>>(), ["Accueil", "Corbeille"]);
         disque::supprime(&d).unwrap();
     }
 
@@ -606,8 +624,10 @@ mod tests {
     #[test]
     fn l_historique_et_les_demandes_au_bureau() {
         let (d, mut a) = essai("historique");
+        assert_eq!(a.ariane(), [(d.clone(), "Accueil".to_string())]);
         a.ouvre("Documents");
         assert_eq!(a.dossier, d.join("Documents"));
+        assert_eq!(a.ariane(), [(d.clone(), "Accueil".to_string()), (d.join("Documents"), "Documents".to_string())]);
         a.touche(T, touche::RETOUR, 0, 0);
         assert_eq!(a.dossier, d);
         assert!(a.historique.peut_reculer());
@@ -615,7 +635,9 @@ mod tests {
         a.agit(Action::CopierChemin, None);
         let p = d.to_string_lossy();
         assert_eq!(a.demandes, [Demande::Notes(format!("{p}/note.txt")), Demande::Copie(p.to_string())]);
-        assert_eq!(a.support(), "Sur le disque · persistant");
+        assert_eq!(a.support(), "Gardé sur le disque");
+        a.dossier = d.parent().unwrap().into();
+        assert_eq!(a.ariane()[0], (PathBuf::from("/"), "Racine".to_string()));
         disque::supprime(&d).unwrap();
     }
 

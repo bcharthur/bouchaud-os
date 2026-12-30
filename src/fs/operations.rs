@@ -48,7 +48,7 @@ impl FileSystem {
     }
 
     /// Les noeuds de l'arbre de `src`, racine comprise, parents avant enfants.
-    fn arbre(&self, src: usize) -> Result<Vec<usize>, &'static str> {
+    pub(crate) fn arbre(&self, src: usize) -> Result<Vec<usize>, &'static str> {
         let mut vus = alloc::vec![src];
         let mut i = 0;
         while i < vus.len() {

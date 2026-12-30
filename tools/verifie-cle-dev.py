@@ -42,6 +42,7 @@ SHIPPING = [
     ".github/workflows/release-trigkey.yml",
     "tools/release/build_trigkey_image.sh",
     "tools/release/build_trigkey_ab_image.sh",
+    "tools/release/build_application.sh",
 ]
 # Les chemins de PUBLICATION ne connaissent pas le laboratoire : ni sa
 # feature, ni sa cle, ni son profil d'image, ni son canal. (Le script d'image

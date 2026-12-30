@@ -37,9 +37,9 @@ pub fn liste(dossier: &Path) -> io::Result<Vec<Entree>> {
     for e in fs::read_dir(dossier)? {
         let e = e?;
         let nom = e.file_name().to_string_lossy().into_owned();
-        // Le fichier des origines est du ressort de la corbeille, pas un
-        // document a montrer.
-        if nom.starts_with(f::NOM_ORIGINES) {
+        // La corbeille s'ouvre par son raccourci, et son fichier des origines ne
+        // regarde qu'elle : ni l'un ni l'autre n'est un document a montrer.
+        if nom.starts_with(f::NOM_ORIGINES) || nom == f::NOM_CORBEILLE {
             continue;
         }
         // Un element parti entre-temps n'est simplement plus la ; un lien

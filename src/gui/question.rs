@@ -12,6 +12,7 @@ use crate::gui::atelier::{composants, matiere, question as g};
 use crate::gui::choix;
 use crate::gui::event::{Key, KeyEvent};
 use crate::gui::framebuffer as fb;
+use crate::gui::installation::{self, Proposition};
 use crate::gui::windowing::Rect;
 use crate::kernel::security::autorisations::{self, Question};
 
@@ -22,6 +23,16 @@ struct Vue { question: Option<Question>, depuis: u64, relue: u64, generation: u3
 /// Fil unique du bureau.
 static VUE: crate::kernel::sync::SpinLock<Vue> =
     crate::kernel::sync::SpinLock::new(Vue { question: None, depuis: 0, relue: 0, generation: 0 });
+
+/// Une installation a accepter, et depuis quand elle est montree (0 : pas encore).
+static INSTALLATION: crate::kernel::sync::SpinLock<Option<(Proposition, u64)>> = crate::kernel::sync::SpinLock::new(None);
+
+/// La derniere demandee remplace la precedente.
+pub fn propose(p: Proposition) {
+    crate::serial_println!("BOUCHAUD_INSTALLATION_PROPOSEE nom=\"{}\" version={} editeur=\"{}\" remplace={}",
+        p.nom, p.version, p.editeur(), p.ancienne.as_deref().unwrap_or("-"));
+    *INSTALLATION.lock() = Some((p, 0));
+}
 
 fn ecran() -> (i32, i32) { (fb::width() as i32, crate::gui::window::BAR_H as i32) }
 
@@ -46,13 +57,19 @@ pub fn avance(maintenant: u64) -> (bool, Option<u64>) {
         }
     }
     let date = v.question.as_ref().map(|_| v.relue + RELECTURE_MS);
+    // Une permission passe devant : le delai de garde repart quand elle s'en va.
+    let couverte = v.question.is_some();
     drop(v);
+    if let Some((_, depuis)) = INSTALLATION.lock().as_mut() {
+        if couverte { *depuis = 0 } else if *depuis == 0 { *depuis = maintenant.max(1); change = true; }
+    }
     let (choix_change, date_choix) = choix::avance(maintenant);
     (change | choix_change, date.into_iter().chain(date_choix).min())
 }
 
 fn posee() -> bool { VUE.lock().question.is_some() }
-pub fn visible() -> bool { posee() || choix::visible() }
+fn installe() -> bool { INSTALLATION.lock().is_some() }
+pub fn visible() -> bool { posee() || installe() || choix::visible() }
 
 /// Celle du choix contient celle de la question.
 pub fn zone() -> g::Cadre { let (l, h) = ecran(); choix::zone().unwrap_or(g::zone(l, h)) }
@@ -90,7 +107,7 @@ pub fn touche(e: &KeyEvent, maintenant: u64) -> Option<bool> {
 
 /// Le pointeur et la molette, a chaque tour. Rend (molette prise, repeindre).
 pub fn souris(x: i32, y: i32, crans: i32) -> (bool, bool) {
-    if posee() || !choix::visible() { return (false, false); }
+    if posee() || installe() || !choix::visible() { return (false, false); }
     (true, choix::souris(x, y, crans))
 }
 
@@ -101,7 +118,7 @@ pub fn clic(x: i32, y: i32, maintenant: u64) -> bool {
         let mut v = VUE.lock();
         let Some(q) = v.question.clone() else {
             drop(v);
-            return choix::clic(x, y, maintenant);
+            return clic_installation(x, y, maintenant).unwrap_or_else(|| choix::clic(x, y, maintenant));
         };
         let reponse = g::clic(l, h, x, y, maintenant.saturating_sub(v.depuis));
         if matches!(reponse, g::Clic::Permettre | g::Clic::Refuser) { v.question = None; }
@@ -113,6 +130,19 @@ pub fn clic(x: i32, y: i32, maintenant: u64) -> bool {
         r => autorisations::decide(q.application, q.permission, r == g::Clic::Permettre),
     }
     true
+}
+
+fn clic_installation(x: i32, y: i32, maintenant: u64) -> Option<bool> {
+    let (l, h) = ecran();
+    let mut place = INSTALLATION.lock();
+    let (_, depuis) = place.as_ref()?;
+    let age = if *depuis == 0 { 0 } else { maintenant.saturating_sub(*depuis) };
+    let reponse = g::clic(l, h, x, y, age);
+    if matches!(reponse, g::Clic::Dehors | g::Clic::Rien) { return Some(reponse == g::Clic::Rien); }
+    let p = place.take()?.0;
+    drop(place);
+    if reponse == g::Clic::Permettre { installation::accepte(p); }
+    Some(true)
 }
 
 /// Un cadenas : ce panneau vient du systeme.
@@ -127,7 +157,22 @@ pub(crate) fn cadenas(x: i32, y: i32) {
 
 pub fn dessine() {
     let question = VUE.lock().question.clone();
-    let Some(q) = question else { return choix::dessine() };
+    if let Some(q) = question {
+        // Une identite pour tous les programmes Windows, mais un seul demande.
+        let nom = if q.nom == crate::kernel::security::permissions::WINDOWS { "Un programme Windows" } else { &q.nom };
+        return panneau(nom, &alloc::format!("veut {}.", q.permission.verbe()), &q.objet,
+            "Vous pourrez changer d'avis dans Permissions.", ["Refuser", "Permettre"]);
+    }
+    let proposee = INSTALLATION.lock().as_ref().map(|(p, _)| p.clone());
+    let Some(i) = proposee else { return choix::dessine() };
+    let (titre, version, oui) = match &i.ancienne {
+        Some(v) => (alloc::format!("Mettre à jour {} ?", i.nom), alloc::format!("Version {v} → {}, {}. Vos données restent.", i.version, i.editeur()), "Mettre à jour"),
+        None => (alloc::format!("Installer {} ?", i.nom), alloc::format!("Version {}, {}.", i.version, i.editeur()), "Installer"),
+    };
+    panneau(&titre, &version, &i.acces, "Rien ne lui est permis sans votre accord.", ["Annuler", oui]);
+}
+
+fn panneau(titre: &str, quoi: &str, objet: &str, note: &str, [non, oui]: [&str; 2]) {
     let p = crate::gui::atelier::reglages::palette();
     let (l, h) = ecran();
     let c = g::cadre(l, h);
@@ -141,13 +186,11 @@ pub fn dessine() {
         let t = crate::gui::widgets::tronque_a_la_largeur(t, place, corps, gras);
         fb::draw_text_prop(tx.max(0) as usize, (c.y + y) as usize, &t, couleur, corps, gras);
     };
-    // Une identite pour tous les programmes Windows, mais un seul demande.
-    let nom = if q.nom == crate::kernel::security::permissions::WINDOWS { "Un programme Windows" } else { &q.nom };
-    ligne(18, nom, p.encre, 16.0, true);
-    ligne(42, &alloc::format!("veut {}.", q.permission.verbe()), p.encre, 14.0, false);
-    if !q.objet.is_empty() { ligne(66, &q.objet, p.encre_tenue, 12.5, false); }
-    ligne(92, "Vous pourrez changer d'avis dans Permissions.", p.encre_douce, 12.5, false);
+    ligne(18, titre, p.encre, 16.0, true);
+    ligne(42, quoi, p.encre, 14.0, false);
+    if !objet.is_empty() { ligne(66, objet, p.encre_tenue, 12.5, false); }
+    ligne(92, note, p.encre_douce, 12.5, false);
     let bouton = |b: g::Cadre, t: &str, s| composants::bouton(b.x as usize, b.y as usize, b.w as usize, b.h as usize, t, s);
-    bouton(g::bouton_refuser(c), "Refuser", composants::Style::Normal);
-    bouton(g::bouton_permettre(c), "Permettre", composants::Style::Principal);
+    bouton(g::bouton_refuser(c), non, composants::Style::Normal);
+    bouton(g::bouton_permettre(c), oui, composants::Style::Principal);
 }

@@ -98,7 +98,7 @@ class Banc(BancUtilisable):
         self.qemu = subprocess.Popen(
             ["qemu-system-x86_64", *accel, "-drive", f"format=raw,file={self.o.boot}",
              "-drive", f"format=raw,file={self.disque}", "-m", "2048", "-smp", str(self.o.smp),
-             "-display", "none", "-no-reboot",
+             "-display", "none", "-no-reboot", "-nic", f"user,model={getattr(self.o, 'carte', 'e1000')}",
              "-monitor", f"unix:{self.socket},server,nowait", "-serial", f"file:{self.log}"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.mon = Moniteur(self.socket)
@@ -107,6 +107,11 @@ class Banc(BancUtilisable):
     def sonde(self, nom: str, delai: float = 30, depuis: int = 0) -> str | None:
         m = self.attend(rf"SONDE_PERM {nom}=(-?\d+)", delai, depuis)
         return m.group(1) if m else None
+
+    def tape(self, *touches: str):
+        for t in touches:
+            self.mon.cmd(f"sendkey {t}")
+            time.sleep(0.12)
 
     def refuse(self, nom: str, quoi: str, attendu: str = EACCES):
         r = self.sonde(nom)

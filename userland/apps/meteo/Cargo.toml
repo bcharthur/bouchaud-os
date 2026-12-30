@@ -1,0 +1,25 @@
+[package]
+name = "meteo"
+version = "1.0.0"
+edition = "2021"
+publish = false
+description = "Meteo : le temps qu'il fait dans la ville choisie, sans compte"
+
+[[bin]]
+name = "meteo"
+path = "src/main.rs"
+
+[features]
+# Les serveurs de tools/ci/banc_reseau_sur.py et leur autorite. Jamais livree.
+banc = ["bo/banc-ca-dev"]
+
+[dependencies]
+bo = { path = "../../libs/bo" }
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+debug = false
+strip = true
+codegen-units = 1
+lto = true

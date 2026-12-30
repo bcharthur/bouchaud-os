@@ -30,7 +30,7 @@ pub struct Toile<'a> {
     pub h: i32,
     pub polices: &'a Polices,
     /// La palette du bureau, claire ou sombre.
-    pub palette: &'static Palette,
+    pub palette: Palette,
 }
 
 /// Le melange du bureau, au bit pres (`pixels::melange`).
@@ -151,6 +151,31 @@ impl Toile<'_> {
         }
     }
 
+    /// Texte C16 agrandi `facteur` fois : un grand chiffre. Le bord des lettres
+    /// est retendu apres l'agrandissement ; il reste net.
+    pub fn texte_grand(&mut self, x: i32, y: i32, s: &str, rgb: u32, facteur: i32) {
+        let f = facteur.clamp(1, 16);
+        let polices = self.polices;
+        let p = polices.police(Corps::C16);
+        let mut x = x;
+        for g in s.chars().filter_map(|c| p.glyphe(c)) {
+            let (l, h, vu) = (g.largeur as i32, g.hauteur as i32, p.couverture(g));
+            let en = |i: i32, j: i32| if i < 0 || j < 0 || i >= l || j >= h { 0 } else { vu[(j * l + i) as usize] as i32 };
+            for j in -f / 2..h * f + f / 2 {
+                for i in -f / 2..l * f + f / 2 {
+                    // Le centre du pixel dessine, en 256es de pixel d'origine.
+                    let (u, v) = ((2 * i + 1) * 128 / f - 128, (2 * j + 1) * 128 / f - 128);
+                    let (a, b, du, dv) = (u >> 8, v >> 8, u & 255, v & 255);
+                    let haut = en(a, b) * (256 - du) + en(a + 1, b) * du;
+                    let bas = en(a, b + 1) * (256 - du) + en(a + 1, b + 1) * du;
+                    let c = (haut * (256 - dv) + bas * dv) >> 16;
+                    self.point(x + g.gauche * f + i, y + (p.ascendante - g.haut) * f + j, rgb, ((c - 112) * f + 128).clamp(0, 255) as u32);
+                }
+            }
+            x += g.avance * f;
+        }
+    }
+
     /// Texte qui finit en `x`.
     pub fn texte_droite(&mut self, x: i32, y: i32, s: &str, rgb: u32, corps: Corps, gras: bool) {
         self.texte(x - self.polices.largeur(s, corps, gras), y, s, rgb, corps, gras);
@@ -171,7 +196,7 @@ mod tests {
     fn rien_ne_s_ecrit_hors_de_la_toile() {
         let polices = crate::police::tests::polices();
         let mut px = vec![0u32; 20 * 10];
-        let mut t = Toile { px: &mut px, l: 20, h: 10, polices: &polices, palette: &CLAIRE };
+        let mut t = Toile { px: &mut px, l: 20, h: 10, polices: &polices, palette: CLAIRE };
         for (x, y) in [(-15, -15), (15, 5), (-100, 0), (0, 100), (i32::MIN / 4, i32::MIN / 4)] {
             let b = Boite::neuve(x, y, 30, 30);
             t.bande(b, 1);
@@ -179,6 +204,7 @@ mod tests {
             t.filet(b, 8, 3, 255);
             t.ombre(b, 8, 6, 40);
             t.texte(x, y, "Texte", 4, Corps::C13, true);
+            t.texte_grand(x, y, "Texte", 4, 5);
         }
     }
 

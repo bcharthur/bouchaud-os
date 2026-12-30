@@ -26,7 +26,7 @@ from banc_bureau_ring3_entrees import FATAL  # noqa: E402
 # Le clavier du systeme est francais ; `sendkey` nomme les touches americaines.
 TOUCHES = {"a": "q", "q": "a", "z": "w", "w": "z", "m": "semicolon", " ": "spc", "/": "shift-dot", ".": "shift-comma",
            "?": "shift-m", ",": "m", "'": "4", "-": "6", "é": "2", "è": "7", "à": "0", "!": "slash", "\n": "ret",
-           ";": "comma", "|": "alt_r-6", '"': "3"}
+           ";": "comma", "|": "alt_r-6", '"': "3", ">": "shift-less"}
 TOUCHES |= {str(n): f"shift-{n}" for n in range(10)}
 PROGRAMME = r"""
 #include <stdio.h>
@@ -35,6 +35,19 @@ int main(int n, char **v) {
   if (n == 1) { char l[256]; while (fgets(l, sizeof l, stdin)) printf("lu %s", l); return 0; }
   for (int i = 1; i <= 3; i++) { printf("ligne %d %s\n", i, n > 1 ? v[1] : ""); fflush(stdout); sleep(1); }
   return 3; }
+"""
+# Un programme a cote, qui ecrit ses traces sans cesse : detache de la ligne qui
+# le lance (double fork), sans fenetre qui prendrait le clavier.
+VOISIN = r"""
+#include <stdio.h>
+#include <sys/wait.h>
+#include <unistd.h>
+int main(void) {
+  pid_t p = fork();
+  if (p) { waitpid(p, 0, 0); return 0; }
+  if (fork()) _exit(0);
+  for (;;) { fputs("trace du voisin\n", stderr); usleep(1000); }
+}
 """
 
 
@@ -50,13 +63,15 @@ class Banc(BancAssistant):
             subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", *polices, "-o", str(scen / "bin" / nom), str(source)], check=True)
         (scen / "parle.c").write_text(PROGRAMME)
         subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-o", str(scen / "bin/parle"), str(scen / "parle.c")], check=True)
+        (scen / "voisin.c").write_text(VOISIN)
+        subprocess.run(["musl-gcc", "-O2", "-static-pie", "-fPIE", "-o", str(scen / "bin/voisin"), str(scen / "voisin.c")], check=True)
         for f in ("assistant.liste", "consigne.txt", "fiches.txt"):
             shutil.copy(APP / f, scen / "usr/share/assistant" / f)
         if self.o.modele:
             shutil.copy(Path(self.o.moteur) / "assistant-moteur", scen / "bin/assistant-moteur")
             os.link(self.o.modele, scen / "home/atelier/.assistant/luth-2-2b-q4km.gguf")
         (scen / "garde-vm-vivante").write_text("")
-        (scen / "autorun").write_text("export BO_ATELIER_OUVRE=0\ndesktop\n")
+        (scen / "autorun").write_text("/bin/voisin\nexport BO_ATELIER_OUVRE=0\ndesktop\n")
         self.disque = self.sortie / "disque.img"
         subprocess.run(["./mkdisk.sh", str(scen)], cwd=RACINE / "tools/userland",
                        env=dict(os.environ, IMAGE=str(self.disque)), check=True, stdout=subprocess.DEVNULL)
@@ -148,6 +163,19 @@ class Banc(BancAssistant):
         self.commande("mkdir /tmp/trop", "mkdir", 0, "08d-interrompu")
         # Une commande lente sur son fil : le bureau continue de composer.
         self.commande("ping 10.0.2.2", "ping", 1, "09-ping")
+        # BOUCHAUD_CAPTURE_A_SOI_V1 : ce qu'ecrit un autre programme n'y entre pas.
+        self.exige("trace du voisin" in self.texte(), "un programme voisin ecrit pendant ce temps")
+        self.commande("ping 10.0.2.2 > /tmp/p", "ping", 1)
+        self.commande("grep 10.0.2.2 /tmp/p", "grep", 1)
+        self.commande("grep voisin /tmp/p", "grep", 0, "09b-voisin")
+        # BOUCHAUD_CHAQUE_NOM_V1 : chaque nom de la ligne compte.
+        self.commande("touch /tmp/n1 /tmp/n2 /tmp/n3", "touch", 1)
+        self.commande("stat /tmp/n3", "stat", 1)
+        self.commande("touch /tmp/n2", "touch", 1)
+        self.commande("rm /tmp/n1 /tmp/n2", "rm", 1)
+        self.commande("stat /tmp/n2", "stat", 0)
+        self.commande("rm /tmp/absent /tmp/n3", "rm", 0)
+        self.commande("stat /tmp/n3", "stat", 0, "09c-noms")
         self.commande("help chown", "help", 1, "10-help")
         depuis = self.taille()
         self.commande("ouvre permissions", "ouvre", 1)

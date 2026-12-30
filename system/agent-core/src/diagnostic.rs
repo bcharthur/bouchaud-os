@@ -10,7 +10,7 @@ use alloc::{format, string::{String, ToString}, vec::Vec};
 pub enum Gravite { Grave, Attention, Bien }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Sujet { Processeur, Memoire, Chaleur, Graphique, Disque, Reseau, Systeme, Permissions }
+pub enum Sujet { Processeur, Memoire, Chaleur, Graphique, Disque, Reseau, Systeme, Permissions, Applications, Materiel }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Constat { pub gravite: Gravite, pub sujet: Sujet, pub dit: String, pub conseil: String }
@@ -42,6 +42,11 @@ pub struct Machine {
     pub mise_a_jour_saine: Option<bool>,
     /// (application, ce qui lui est refuse), le plus recent d'abord.
     pub refus: Vec<(String, String)>,
+    /// (application, cause, il y a combien de secondes) : celles qui se sont
+    /// arretees toutes seules depuis un jour, la plus recente d'abord.
+    pub incidents: Vec<(String, String, i64)>,
+    /// Les composants releves sur le bus (`materiel`).
+    pub pieces: Vec<crate::materiel::Piece>,
 }
 
 const CPU_CHAUD: u32 = 88;
@@ -124,6 +129,12 @@ pub fn examine(m: &Machine) -> Vec<Constat> {
         let autres = match m.refus.len() { 1 => String::new(), n => format!(" ({} refus au total)", n) };
         dit(Attention, Sujet::Permissions, format!("{appli} a été empêché d'accéder {quoi}{autres}."), "Si ce n'était pas voulu, permettez-le dans l'application Permissions.");
     }
+    if let Some((appli, cause, age)) = m.incidents.first() {
+        let autres = match m.incidents.iter().filter(|i| i.0 == *appli).count() { 1 => String::new(), n => format!(" C'est arrivé {n} fois depuis un jour.") };
+        dit(Attention, Sujet::Applications, format!("{appli} s'est arrêtée toute seule {} : {cause}.{autres}", crate::incident::il_y_a(*age)),
+            "Rouvrez-la ; si cela recommence, « diagnostic incidents » donne de quoi la réparer.");
+    }
+    for (manque, conseil) in crate::materiel::manques(&m.pieces) { dit(Attention, Sujet::Materiel, manque, conseil); }
     c.sort_by_key(|c| c.gravite);
     c
 }
@@ -218,6 +229,8 @@ pub fn titre(sujet: Sujet) -> &'static str {
         Sujet::Reseau => "Réseau perdu",
         Sujet::Systeme => "Système",
         Sujet::Permissions => "Accès refusé",
+        Sujet::Applications => "Application arrêtée",
+        Sujet::Materiel => "Composant sans pilote",
     }
 }
 
