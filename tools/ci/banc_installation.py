@@ -48,6 +48,9 @@ class Banc(banc_permissions.Banc):
         for nom, octets in (("Outil (1).bo", signe(un, editeur)), ("Outil (2).bo", signe(deux, editeur)), ("Outil (3).bo", signe(deux, autre))):
             (personnel / nom).write_bytes(octets)
             (personnel / nom).chmod(0o644)
+        # « Telechargements » est un lien sur une machine installee : le suivre.
+        (personnel / "Outil (1).bo").rename(scen / "tmp/un.bo")
+        (personnel / "Outil (1).bo").symlink_to("/tmp/un.bo")
         (scen / "garde-vm-vivante").write_text("")
         (scen / "autorun").write_text("export BO_ATELIER_OUVRE=1\ndesktop\n")
         self.disque = self.sortie / "disque.img"
