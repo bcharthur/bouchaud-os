@@ -142,6 +142,15 @@ jobs:
             --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
             --sortie target/permissions-bureau
 
+      # BOUCHAUD_API_NATIVE_V1 : une application native fait son travail par
+      # poignees, tout POSIX lui est ferme, et retirer un acces coupe ce qui est
+      # ouvert. Le meme source sans manifeste sert de temoin.
+      - name: Bureau noyau -- application native (TCG)
+        run: |
+          python3 tools/ci/banc_api_native.py \
+            --boot target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin \
+            --sortie target/api-native
+
       # BOUCHAUD_NATIVE_SERVICES_V1 : service ring 3 supervise (spawn natif,
       # crash injecte, hang, budget, arret, fuite de handles) et refus des
       # cycles d'objets natifs. SMP1 et SMP4 sur le MEME noyau.
@@ -164,6 +173,8 @@ jobs:
         run: |
           B=target/x86_64-bouchaud_os/debug/bootimage-bouchaud-os.bin
           COUPURE_SORTIE=target/coupure-persistance bash tools/ci/run_coupure_persistance.sh "$B" 8
+          COUPURE_PROGRAMME=target/api-native/cible/x86_64-unknown-linux-musl/release/essai-natif \
+            COUPURE_SORTIE=target/coupure-native bash tools/ci/run_coupure_persistance.sh "$B" 4
 
       - uses: actions/upload-artifact@v4
         if: always()

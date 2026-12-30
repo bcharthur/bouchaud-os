@@ -16,6 +16,7 @@ use crate::kernel::native::ipc::{
 };
 use crate::kernel::native::object::Object;
 use crate::kernel::native::shm::SharedRegion;
+use crate::kernel::native::{flux, stockage};
 use crate::kernel::native::waitset::WaitSet;
 
 fn result_u64(result: Result<u64>) -> i64 {
@@ -720,6 +721,20 @@ fn dispatch_inner(number: u64, args: [u64; 6]) -> Result<u64> {
         numbers::GRAPHICS_STATE => crate::kernel::native::graphismes::etat(args),
         numbers::GRAPHICS_ORDER => crate::kernel::native::graphismes::ordre(args),
         numbers::GRAPHICS_LOADS => crate::kernel::native::graphismes::charges(args),
+
+        numbers::ACCES_OBTIENT => stockage::obtient(args),
+        numbers::DOSSIER_OUVRE => stockage::ouvre(args),
+        numbers::DOSSIER_LISTE => stockage::liste(args),
+        numbers::DOSSIER_RETIRE => stockage::retire(args),
+        numbers::DOSSIER_REMPLACE => stockage::remplace(args),
+        numbers::FICHIER_LIT => stockage::lit(args),
+        numbers::FICHIER_ECRIT => stockage::ecrit(args),
+        numbers::FICHIER_TAILLE => stockage::taille(args),
+        numbers::FICHIER_RETAILLE => stockage::retaille(args),
+        numbers::FICHIER_DURABLE => stockage::durable(args),
+        numbers::RESEAU_CONNECTE => flux::connecte(args),
+        numbers::FLUX_LIT => flux::lit(args),
+        numbers::FLUX_ECRIT => flux::ecrit(args),
 
         _ => Err(Error::InvalidCall),
     }

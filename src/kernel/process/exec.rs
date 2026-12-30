@@ -117,6 +117,28 @@ pub(crate) fn script(node: usize, path: &str, argv: &[String]) -> Result<Option<
     Ok(Some((interprete.to_string(), neuf)))
 }
 
+/// BOUCHAUD_API_NATIVE_V1 : le manifeste de cette image, si elle est native.
+/// Illisible, ou ecrit pour un systeme plus recent : elle ne se lance pas, et
+/// la raison se lit.
+pub(crate) fn manifeste(node: usize) -> Result<Option<crate::kernel::security::natif::Manifeste>, String> {
+    use crate::kernel::native::abi::{ABI_MAJOR, ABI_MINOR};
+    use crate::kernel::security::natif;
+    const PT_NOTE: u32 = 4;
+    let Ok(entete) = elf::parse_node(node) else { return Ok(None) };
+    for ph in entete.headers.iter().filter(|ph| ph.kind == PT_NOTE && ph.filesz <= natif::NOTES_MAX as u64) {
+        let mut octets = alloc::vec![0u8; ph.filesz as usize];
+        let lus = crate::fs::backing::read_at(node, ph.offset as usize, &mut octets).min(octets.len());
+        let Some(contenu) = natif::note(&octets[..lus]) else { continue };
+        let m = natif::Manifeste::lit(contenu).map_err(String::from)?;
+        if !m.servie_par((ABI_MAJOR, ABI_MINOR)) {
+            return Err(alloc::format!("{} {} demande l'API Bouchaud {}.{} ; ce systeme offre {}.{}. Mettez Bouchaud a jour.",
+                m.nom, m.version, m.api.0, m.api.1, ABI_MAJOR, ABI_MINOR));
+        }
+        return Ok(Some(m));
+    }
+    Ok(None)
+}
+
 #[derive(Clone, Copy)]
 enum ImageSource<'a> {
     Node(usize),
@@ -465,6 +487,11 @@ fn construit_tache(
     // Apres `prepare`, qui pose l'heritage de securite : un script appartient a
     // son application, pas a celle de son interpreteur.
     for s in &scripts { crate::kernel::security::policy::script_de(&process, s); }
+    if let ImageSource::Node(node) = source {
+        if let Some(m) = manifeste(node).map_err(|m| alloc::format!("{} : {}", name, m))? {
+            crate::kernel::security::policy::confine_natif(&process, m);
+        }
+    }
 
     let mut noeuds = Vec::new();
     if let ImageSource::Node(node) = source {

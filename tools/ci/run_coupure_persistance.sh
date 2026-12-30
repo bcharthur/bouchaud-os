@@ -57,10 +57,16 @@ CYCLES=${2:-10}
 OUT=${COUPURE_SORTIE:-target/coupure-persistance}
 SMP=${BO_SMP:-2}
 rm -rf "$OUT"; mkdir -p "$OUT/scenario/bin"
+PROGRAMME=${COUPURE_PROGRAMME:-}   # meme protocole, autre programme : `essai-natif coupure`
+if [[ -n $PROGRAMME ]]; then
+  install -m 755 "$PROGRAMME" "$OUT/scenario/bin/programme"
+  printf 'console-async off\n/bin/programme coupure\n' > "$OUT/scenario/autorun"
+else
 musl-gcc -O2 -Wall -fno-stack-protector -fno-asynchronous-unwind-tables \
   -idirafter /usr/include -idirafter /usr/include/x86_64-linux-gnu \
   -static-pie tools/userland/persist-coupure-probe.c -o "$OUT/scenario/bin/persist-coupure-probe"
 printf 'console-async off\n/bin/persist-coupure-probe\n' > "$OUT/scenario/autorun"
+fi
 IMAGE="$PWD/$OUT/disque.img" bash tools/userland/mkdisk.sh "$PWD/$OUT/scenario" >/dev/null
 accel=(-cpu max); nom=tcg
 if [[ ${BO_QEMU_KVM:-0} == 1 ]]; then accel=(-enable-kvm -cpu host); nom=kvm; fi

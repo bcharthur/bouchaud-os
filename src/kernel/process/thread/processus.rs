@@ -208,6 +208,9 @@ pub struct Process {
     pub temps_recycle: TempsRecycle,
     /// Appels systeme de ce processus, par numero (BOUCHAUD_APPELS_PAR_PROCESSUS_V1).
     pub appels: AppelsSyscall,
+    /// BOUCHAUD_API_NATIVE_V1 : une application native, sans POSIX. Le meme fait
+    /// que `security::policy`, lisible sans verrou a chaque appel systeme.
+    pub natif: AtomicBool,
 }
 
 /// Nombre de numeros d'appel systeme comptes par processus.

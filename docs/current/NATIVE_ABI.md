@@ -1,11 +1,11 @@
-# ABI native Bouchaud — v1.9 (version du noyau et du SDK)
+# ABI native Bouchaud — v1.10 (version du noyau et du SDK)
 
 **Source de vérité du contrat :** `src/kernel/native/abi/{types,numbers,wire}.rs`.
 **Description C unique :** `userland/libs/bouchaud-sdk/include/bouchaud/abi.h` (+ wrappers `sdk.h`).
 **Gardes :** `tools/verifie-contrat-abi-v1.py` (contrat gelé `tools/architecture/abi-v1-contract.json` : aucun numéro, droit, erreur ou struct existant ne bouge) et `tools/ci/verifie_sdk_abi.py` (le SDK décrit exactement le noyau, testé par mutation). Les deux tournent en CI Fast.
 **Preuve d'exécution :** `tools/ci/run_native_ipc_probe.sh` et `tools/ci/run_native_services.sh` (QEMU, ring 3), job `native-ipc-runtime`.
 
-Un programme natif n'inclut que `bouchaud/sdk.h`, définit `int bo_main(const struct bo_start *)` et se construit avec `userland/libs/bouchaud-sdk/build-program.sh` (freestanding, statique, W^X vérifié). Il n'écrit jamais d'appel système brut.
+Un programme natif n'inclut que `bouchaud/sdk.h`, définit `int bo_main(const struct bo_start *)` et se construit avec `userland/libs/bouchaud-sdk/build-program.sh` (freestanding, statique, W^X vérifié). Il n'écrit jamais d'appel système brut. Une **application** s'écrit en Rust avec `userland/libs/bo` : §9.
 
 ## 1. Version
 
@@ -23,8 +23,9 @@ Un programme natif n'inclut que `bouchaud/sdk.h`, définit `int bo_main(const st
 | 1.7 | `SHM_MAP` / `SHM_UNMAP` (projection de mémoire partagée). |
 | 1.8 | `WAITSET_ADD` : argument 3 = masque d'intérêt ; 0 = tout sauf `WRITABLE` (un canal ouvert est presque toujours inscriptible, et le surveiller par défaut empêchait `WAITSET_WAIT` de dormir). |
 | 1.9 | objet **Graphismes** (kind 9), droit `GRAPHICS_CONTROL` (bit 11), `GRAPHICS_STATE` (0xA0), `GRAPHICS_ORDER` (0xA1), `GRAPHICS_LOADS` (0xA2) |
+| 1.10 | manifeste d'application (§9), objets **Dossier** (10), **Fichier** (11), **Reseau** (12), **Flux** (13), appels 0xB0–0xB9 et 0xC0–0xC2, erreurs `AlreadyExists` (16) et `NotEmpty` (17) |
 
-La version 1.9 est attestée par `ABI_MAJOR` et `ABI_MINOR` dans `types.rs` sur le main de référence. Les numéros et droits des additions sont décrits ci-dessous ; les structures binaires exactes et le SDK priment. Inventaire statique, pas nouvelle qualification de tous les appels.
+La version 1.10 est attestée par `ABI_MAJOR` et `ABI_MINOR` dans `types.rs` sur le main de référence. Les numéros et droits des additions sont décrits ci-dessous ; les structures binaires exactes et le SDK priment. Inventaire statique, pas nouvelle qualification de tous les appels.
 
 ## 2. Appels
 
@@ -64,6 +65,15 @@ Espace de noms `0x424F_0000 + n` (disjoint des numéros Linux). Retour : `>= 0` 
 | 0xA0 | `graphics_state(cap, etat*)` | INSPECT | mode, échange, copies GPU, trames et créneaux manqués cumulés, empreinte du noyau |
 | 0xA1 | `graphics_order(cap, ordre, a, b)` | GRAPHICS_CONTROL | étape du moteur de copie, échange de surfaces, mode natif avec retour automatique, confirmation, classe d'un processus ; `DeviceError` = refusé par le matériel |
 | 0xA2 | `graphics_loads(cap, charges*, max)` | INSPECT | un enregistrement par processus utilisateur (`max` ≤ 256) : parent, fenêtre, focus, temps processeur, plus longue salve en cours |
+| 0xB0 | `acces_obtient(genre, objet, len)` | manifeste + accord | 1 dossier privé, 2 documents, 3 clés USB, 4 `hote:port` ; **la seule façon d'obtenir une racine** |
+| 0xB1 | `dossier_ouvre(dossier, nom, len, mode)` | READ et/ou WRITE selon le mode | mode : 1 lire, 2 écrire, 4 créer, 8 neuf, 16 vider, 32 sous-dossier ; un NOM, jamais un chemin ; un lien symbolique est refusé |
+| 0xB2 | `dossier_liste(dossier, premier, tampon, cap)` | READ | entrées `{genre u16, len u16, 0 u32, taille u64, nom}` ; 0 à la fin |
+| 0xB3 | `dossier_retire(dossier, nom, len)` | WRITE | fichier, ou dossier vide |
+| 0xB4 | `dossier_remplace(dossier, nom, len, contenu, taille)` | WRITE | atomique **et** durable au retour ; ≤ 8 Mio |
+| 0xB5–0xB6 | `fichier_lit/ecrit(fichier, position, tampon, taille)` | READ / WRITE | ≤ 1 Mio par appel |
+| 0xB7–0xB9 | `fichier_taille/retaille/durable(fichier)` | INSPECT / WRITE / WRITE | |
+| 0xC0 | `reseau_connecte(reseau)` | READ+WRITE | nom résolu par le noyau ; la machine elle-même est refusée |
+| 0xC1–0xC2 | `flux_lit/ecrit(flux, tampon, taille, delai_ns)` | READ / WRITE | lire 0 : l'autre a fini ; connexion perdue : `PeerClosed` |
 
 **Aucun appel ne crée librement un objet Update.** Le noyau en donne deux à `/bin/serviced system` au lancement : santé (`INSPECT|UPDATE_HEALTH|DUP|TRANSFER`) et installation (`INSPECT|UPDATE_INSTALL|TRANSFER`), que serviced passe atténuée (`INSPECT|UPDATE_INSTALL`) à `updated` seul. Voir [UPDATE_RECOVERY.md](UPDATE_RECOVERY.md).
 
@@ -76,7 +86,7 @@ Espace de noms `0x424F_0000 + n` (disjoint des numéros Linux). Retour : `>= 0` 
 - **Handle** : identifiant opaque **local au processus** (slot 32 bits + génération 31 bits ; bit 63 nul). Un handle fermé puis réutilisé change de génération : l'ancien identifiant rend `BadHandle` (pas d'ABA).
 - **Objet** : compté par références. Il vit tant qu'un handle, un message en file ou un waitset le référence.
 - **Droits** (`READ WRITE SIGNAL MAP DUP TRANSFER INSPECT WAIT UPDATE_HEALTH UPDATE_INSTALL DISPLAY_PRESENT GRAPHICS_CONTROL`) : attachés au **handle**, pas à l'objet. Ils ne croissent jamais : `dup` et `send_attenuated` intersectent.
-- **Types** : Channel (1), Event (2), WaitSet (3), SharedRegion (4), Process (5), Update (6), Display (7), Fenetre (8), Graphismes (9).
+- **Types** : Channel (1), Event (2), WaitSet (3), SharedRegion (4), Process (5), Update (6), Display (7), Fenetre (8), Graphismes (9), Dossier (10), Fichier (11), Reseau (12), Flux (13).
 - **DENY par défaut** : un processus neuf n'a **aucun** handle. Il ne reçoit que ce que son lanceur lui passe (§5) ou ce qu'on lui envoie par canal.
 
 ## 4. Transfert et propriété
@@ -109,7 +119,7 @@ Espace de noms `0x424F_0000 + n` (disjoint des numéros Linux). Retour : `>= 0` 
 
 ## 7. Erreurs
 
-`InvalidCall 1, InvalidArgument 2, BadHandle 3, WrongType 4, AccessDenied 5, WouldBlock 6, BufferTooSmall 7, QueueFull 8, PeerClosed 9, NoSpace 10, Fault 11, TooLarge 12, NotFound 13, TimedOut 14, DeviceError 15`.
+`InvalidCall 1, InvalidArgument 2, BadHandle 3, WrongType 4, AccessDenied 5, WouldBlock 6, BufferTooSmall 7, QueueFull 8, PeerClosed 9, NoSpace 10, Fault 11, TooLarge 12, NotFound 13, TimedOut 14, DeviceError 15, AlreadyExists 16, NotEmpty 17`.
 Le contrat vise l’absence d’effets partiels en cas d’erreur ; vérifier par appel, notamment pour les opérations d’installation et I/O : ni handle installé, ni message consommé, ni processus lancé (les arguments sont lus et validés avant toute mutation ; les échecs tardifs sont annulés).
 
 ## 8. Limites et preuves historiques
@@ -120,5 +130,28 @@ Le contrat vise l’absence d’effets partiels en cas d’erreur ; vérifier pa
 - Console et sortie passent encore par `write(1)` / `exit_group` (isolés dans le runtime SDK).
 - Preuves : appels 1.0/1.1 en TCG et KVM hébergés (CI) ; objet Update (0x70–0x75) en **HOST + TCG seulement** (bancs A/B sous OVMF), ni KVM ni PHYSICAL ; **PHYSICAL non démontré** pour l'ensemble.
 - Update : `begin`/`write`/`verify`/`finish` sont sérialisés dans le noyau (`BOUCHAUD_INSTALL_SERIALISE_V1`) ; aucune clé de production n'est configurée (installation refusée hors banc) ; pas d'anti-rollback ([UPDATE_RECOVERY.md](UPDATE_RECOVERY.md)).
+
+## 9. Applications natives (BOUCHAUD_API_NATIVE_V1)
+
+Applications anciennes : couche POSIX. Applications nouvelles : cette API, par la bibliothèque `bo`.
+
+```rust
+bo::application! { nom: "Carnet", version: "1.0", documents: oui, reseau: ["exemple.org:80"] }
+
+let prive = bo::Folder::prive()?;               // à elle seule, sans question
+prive.remplace("reglages", &octets)?;           // l'ancien ou le nouveau, et sur le disque
+let page = bo::Network::vers("exemple.org:80")?.connecte()?;   // la personne est interrogée
+canal.envoie_avec(b"tiens", &[(prive.capacite(), Rights::READ)])?;   // prêté, en lecture seule
+```
+
+- **Un fichier** : un exécutable statique qui porte son manifeste (note ELF `Bouchaud`, genre `0x424F`). L'installer, c'est le poser dans `Applications/NOM.bo` ; le retirer efface ses accès.
+- **Le manifeste ne donne rien, il ferme.** Dès le lancement et pour toujours, le processus perd POSIX : ni chemin (sauf polices et apparence), ni prise, ni `fork`, ni `execve`, ni signal vers un autre. Reste une **liste** : mémoire, fils, horloge, descripteurs confiés par le bureau. Un appel Linux ajouté demain est donc refusé d'office.
+- **Un accès non annoncé est refusé sans déranger la personne** ; un accès annoncé pose la question une fois.
+- **Chaque usage relit l'accord** : le retirer ferme les fichiers, dossiers et connexions déjà ouverts, même prêtés à un autre processus.
+- **Versions** : `api=1.N` se lance sur tout noyau 1.M avec M ≥ N ; sinon le lancement est refusé, et dit pourquoi.
+
+Preuve : `tools/ci/banc_api_native.py` (80 contrôles, KVM ; le même source sans manifeste sert de témoin) et `COUPURE_PROGRAMME=… tools/ci/run_coupure_persistance.sh` (coupures pendant `remplace`). **PHYSICAL : NOT_RUN.**
+
+Limites : le dossier privé tient au NOM du fichier, sans signature (remplacer `Carnet.bo` par un autre `Carnet.bo` lui donne ses données) ; une poignée en transit dans un message non lu n'est pas coupée tout de suite, mais ne donnera rien ; pas d'attente d'un Flux dans un waitset (lire avec un délai, dans une `Task`) ; ni serveur, ni UDP, ni TLS dans la bibliothèque.
 
 Sources de revue : [`src/kernel/native/abi/numbers.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/kernel/native/abi/numbers.rs), [`src/kernel/native/abi/types.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/kernel/native/abi/types.rs), [`src/kernel/native/abi/dispatch.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/kernel/native/abi/dispatch.rs), [`src/kernel/native/fenetre.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/kernel/native/fenetre.rs), [`src/kernel/process/thread/lifecycle.rs`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/src/kernel/process/thread/lifecycle.rs), [`userland/libs/bouchaud-sdk/include/bouchaud/abi.h`](https://github.com/bcharthur/bouchaud-os/blob/11c5b17ebc2d1e9ee0cf3d1851452e938bb2ea6f/userland/libs/bouchaud-sdk/include/bouchaud/abi.h).

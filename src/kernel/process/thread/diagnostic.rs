@@ -71,6 +71,7 @@ pub fn new_process_avec(name: &str, cwd: usize, parent: u32, uid: u32, gid: u32)
         signals: SpinLock::new(crate::kernel::signal::SignalState::default()),
         temps_recycle: TempsRecycle::neuf(),
         appels: AppelsSyscall::neuf(),
+        natif: AtomicBool::new(false),
     });
     note_processus_cree();
     PROCESSES.lock().push(process.clone());

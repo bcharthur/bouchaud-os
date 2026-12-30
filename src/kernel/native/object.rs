@@ -1,9 +1,11 @@
 use super::abi::types::{ObjectKind, Signals};
 use super::event::Event;
 use super::fenetre::Fenetre;
+use super::flux::{Flux, Reseau};
 use super::ipc::ChannelEndpoint;
 use super::process::ProcessRef;
 use super::shm::SharedRegion;
+use super::stockage::{Dossier, Fichier};
 use super::waitset::WaitSet;
 
 pub enum Object {
@@ -20,6 +22,11 @@ pub enum Object {
     Fenetre(Fenetre),
     /// Capacite graphique (`graphismes.rs`) : aucun etat, tout est dans le droit.
     Graphismes,
+    /// Stockage et reseau d'une application native (`stockage.rs`, `flux.rs`).
+    Dossier(Dossier),
+    Fichier(Fichier),
+    Reseau(Reseau),
+    Flux(Flux),
     Legacy(ObjectKind),
 }
 
@@ -35,6 +42,10 @@ impl Object {
             Self::Display => ObjectKind::Display,
             Self::Fenetre(_) => ObjectKind::Fenetre,
             Self::Graphismes => ObjectKind::Graphismes,
+            Self::Dossier(_) => ObjectKind::Dossier,
+            Self::Fichier(_) => ObjectKind::Fichier,
+            Self::Reseau(_) => ObjectKind::Reseau,
+            Self::Flux(_) => ObjectKind::Flux,
             Self::Legacy(kind) => *kind,
         }
     }
@@ -51,6 +62,8 @@ impl Object {
             Self::Display => super::entrees::signaux(),
             Self::Fenetre(fenetre) => fenetre.signals(),
             Self::Graphismes => Signals::NONE,
+            // Sans droit WAIT : un flux s'attend par sa lecture bornee.
+            Self::Dossier(_) | Self::Fichier(_) | Self::Reseau(_) | Self::Flux(_) => Signals::NONE,
             Self::Legacy(_) => Signals::NONE,
         }
     }

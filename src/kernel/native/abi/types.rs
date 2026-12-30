@@ -13,7 +13,9 @@ pub const ABI_MAJOR: u16 = 1;
 /// Tous les appelants connus passaient 0 et aucun n'attendait `WRITABLE`.
 /// 1.9 (BOUCHAUD_REPARTITEUR_GRAPHIQUE_V1) : objet Graphismes, droit
 /// GRAPHICS_CONTROL, GRAPHICS_STATE / ORDER / LOADS, additif.
-pub const ABI_MINOR: u16 = 9;
+/// 1.10 (BOUCHAUD_API_NATIVE_V1) : manifeste d'application, objets Dossier,
+/// Fichier, Reseau et Flux, erreurs AlreadyExists et NotEmpty, additif.
+pub const ABI_MINOR: u16 = 10;
 pub const ABI_VERSION_PACKED: u64 = ((ABI_MAJOR as u64) << 16) | ABI_MINOR as u64;
 
 /// Native syscall namespace. Linux x86-64 syscalls currently used by the
@@ -42,6 +44,9 @@ pub enum Error {
     /// BOUCHAUD_COMPOSITORD_PRESENTATION_V1 (ABI 1.3) : le peripherique a
     /// refuse (presentation non affichee, relecture impossible).
     DeviceError = 15,
+    /// BOUCHAUD_API_NATIVE_V1 (ABI 1.10).
+    AlreadyExists = 16,
+    NotEmpty = 17,
 }
 
 impl Error {
@@ -73,6 +78,13 @@ pub enum ObjectKind {
     /// creee par un appel : le noyau la donne au superviseur, qui la confie a
     /// `/bin/graphismed`.
     Graphismes = 9,
+    /// BOUCHAUD_API_NATIVE_V1 (ABI 1.10) : ce qu'une application native recoit
+    /// pour ce que son manifeste annonce et que la personne accorde.
+    Dossier = 10,
+    Fichier = 11,
+    /// Une destination reseau, et une seule.
+    Reseau = 12,
+    Flux = 13,
     LegacyFile = 0x100,
     LegacyWindow = 0x101,
     LegacySocket = 0x102,
@@ -169,6 +181,12 @@ impl Rights {
         Self::READ.0 | Self::WRITE.0 | Self::MAP.0 | Self::DUP.0 |
         Self::TRANSFER.0 | Self::INSPECT.0
     );
+
+    /// Dossiers et fichiers (ABI 1.10) : `INSPECT` donne la taille.
+    pub const STOCKAGE_DEFAULT: Self = Self(
+        Self::READ.0 | Self::WRITE.0 | Self::DUP.0 | Self::TRANSFER.0 | Self::INSPECT.0
+    );
+    pub const RESEAU_DEFAULT: Self = Self::STOCKAGE_DEFAULT;
 
     #[inline]
     pub const fn contains(self, wanted: Self) -> bool {

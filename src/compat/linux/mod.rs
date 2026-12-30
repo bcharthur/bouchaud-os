@@ -680,17 +680,7 @@ fn dispatch(number: u64, args: [u64; 6], frame: &mut TrapFrame) -> i64 {
                 | Some(crate::kernel::fd::FdKind::Dir(idx)) => Some(idx),
                 _ => None,
             };
-            match noeud {
-                Some(idx) if crate::fs::persistance::sous_racine(idx) => {
-                    crate::kernel::partage::coherence_avant_lecture(idx);
-                    if crate::fs::persistance::synchronise().is_err() { -5 } else { 0 }
-                }
-                Some(idx) if crate::fs::atelier::sous_racine(idx) => {
-                    crate::kernel::partage::coherence_avant_lecture(idx);
-                    if crate::fs::atelier::synchronise().is_err() { -5 } else { 0 }
-                }
-                _ => 0,
-            }
+            noeud.map_or(0, |idx| crate::fs::contenu::synchronise(idx).map_or(-5, |()| 0))
         }
         // `sync` ecrit tout ce qui doit survivre a l'extinction.
         SYNC => {

@@ -1,4 +1,5 @@
 use alloc::string::{String, ToString};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -7,6 +8,7 @@ use crate::kernel::task;
 
 use super::capability::Capabilities;
 use super::credentials::{CredentialError, Credentials};
+use super::natif::Manifeste;
 use super::profile::{self, SecurityProfile};
 
 #[derive(Clone)]
@@ -21,6 +23,8 @@ struct Entry {
     capabilities: Capabilities,
     profile: SecurityProfile,
     no_new_privs: bool,
+    /// BOUCHAUD_API_NATIVE_V1 : pose au lancement, jamais retire.
+    natif: Option<Arc<Manifeste>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -32,6 +36,8 @@ pub struct Snapshot {
     pub capabilities: Capabilities,
     pub profile: SecurityProfile,
     pub no_new_privs: bool,
+    /// Une application native : voir `natif.rs`.
+    pub natif: bool,
 }
 
 static CONTEXTS: SpinLock<Vec<Entry>> = SpinLock::new(Vec::new());
@@ -138,6 +144,7 @@ fn make_entry(pid: u32, image: &str, uid: u32, gid: u32, image_jit_sure: bool) -
         // dont on suppose qu'il peut etre compromis. Le drapeau est donc pose
         // par le profil, avant que le programme ne tourne.
         no_new_privs: profile::sandboxe(profile),
+        natif: None,
     }
 }
 
@@ -149,6 +156,7 @@ fn snapshot(entry: &Entry) -> Snapshot {
         capabilities: entry.capabilities,
         profile: entry.profile,
         no_new_privs: entry.no_new_privs,
+        natif: entry.natif.is_some(),
     }
 }
 
@@ -272,6 +280,7 @@ pub fn launch(image: &str) -> Snapshot {
         capabilities: profile::initial_capabilities(image, uid),
         profile,
         no_new_privs: false,
+        natif: false,
     }
 }
 
@@ -374,6 +383,30 @@ pub fn script_de(process: &task::Process, chemin: &str) {
         if e.application == 0 { e.application = application; }
         e.capabilities = e.capabilities.without(Capabilities::SECRETS);
     });
+}
+
+/// BOUCHAUD_API_NATIVE_V1 : ce processus execute une application native. Il perd
+/// pour toujours POSIX (`natif::appel_permis`), les identifiants et le droit de
+/// lancer. Hors du systeme et des dossiers d'applications, elle recoit une
+/// identite faite de son chemin : ses permissions ne sont celles de personne.
+pub fn confine_natif(process: &task::Process, manifeste: Manifeste) {
+    let image = process.metadata.lock().name.clone();
+    let systeme = ["/bin/", "/usr/"].iter().any(|r| image.starts_with(r));
+    let ailleurs = if systeme { 0 } else { super::autorisations::numero_ailleurs(&image) };
+    crate::serial_println!("BOUCHAUD_NATIF pid={} nom=\"{}\" version={} api={}.{} image={}",
+        process.pid, manifeste.nom, manifeste.version, manifeste.api.0, manifeste.api.1, image);
+    avec_entree(process, |e| {
+        if e.application == 0 { e.application = ailleurs; }
+        e.capabilities = e.capabilities.without(Capabilities::SECRETS).without(Capabilities::EXEC)
+            .without(Capabilities::NET_CONNECT);
+        e.no_new_privs = true;
+        e.natif = Some(Arc::new(manifeste));
+    });
+    process.natif.store(true, Ordering::Release);
+}
+
+pub fn manifeste_courant() -> Option<Arc<Manifeste>> {
+    avec_entree(&task::current_process(), |e| e.natif.clone())
 }
 
 /// Le processus `pid` detient-il les secrets de l'utilisateur ?

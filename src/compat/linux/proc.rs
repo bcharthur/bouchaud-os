@@ -243,6 +243,7 @@ fn construit_fils(
         signals: SpinLock::new(child_signals),
         temps_recycle: task::TempsRecycle::neuf(),
         appels: task::AppelsSyscall::neuf(),
+        natif: core::sync::atomic::AtomicBool::new(parent.natif.load(core::sync::atomic::Ordering::Acquire)),
     });
     task::register_process(child.clone());
 
@@ -450,6 +451,10 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
     if elf::parse_node(node).is_err() {
         return Err(-errno::ENOEXEC);
     }
+    let manifeste = crate::kernel::exec::manifeste(node).map_err(|raison| {
+        crate::serial_println!("BOUCHAUD_NATIF_REFUS chemin={} {}", path, raison);
+        -errno::ENOEXEC
+    })?;
     let apres_entetes_ns = crate::kernel::timer::monotonic_ns();
 
     let mut space = match vmm::AddressSpace::new() {
@@ -587,6 +592,7 @@ fn prepare_execve(path_addr: u64, argv_addr: u64, envp_addr: u64) -> Result<Trap
         metadata.image_jit_sure = image_jit_sure;
     }
     scripts.iter().for_each(|s| crate::kernel::security::policy::script_execute(s));
+    if let Some(m) = manifeste { crate::kernel::security::policy::confine_natif(&process, m); }
     // BOUCHAUD_EOF_HORS_CLOSE_V1 : le pere de `posix_spawn` attend la fin de
     // fichier de ce tube CLOEXEC pour savoir que l'exec a reussi.
     let fermes = process.files.lock().close_on_exec();

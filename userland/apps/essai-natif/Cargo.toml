@@ -1,0 +1,30 @@
+[package]
+name = "essai-natif"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "BOUCHAUD_API_NATIVE_V1 : ce qu'une application native peut et ne peut pas (tools/ci/banc_api_native.py)"
+
+[[bin]]
+name = "essai-natif"
+path = "src/natif.rs"
+
+# Le MEME programme sans manifeste : la preuve que chaque refus vient de lui.
+[[bin]]
+name = "essai-posix"
+path = "src/posix.rs"
+
+[[bin]]
+name = "essai-futur"
+path = "src/futur.rs"
+
+[dependencies]
+bo = { path = "../../libs/bo" }
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+debug = false
+strip = true
+codegen-units = 1
+lto = true
