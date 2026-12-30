@@ -150,14 +150,19 @@ void oublie_secret() {
 }
 
 // Genre 9 : une demande radio (voir `gui::protocole::Genre::ReglageRadio`).
+// La radio ne fait qu'une chose a la fois : demandee pendant une recherche, une
+// connexion part des que celle-ci finit.
+std::string g_differee;
+bool occupee() { long n = nombre("radio.en_cours"); return !g_differee.empty() || (n != 0 && n != 3 && n != 7); }
 void demande_radio(std::string charge) {
+    if (nombre("radio.en_cours")) { g_differee.swap(charge); std::fill(charge.begin(), charge.end(), '\0'); return; }
     if (g_canal >= 0) envoie(g_canal, 9, charge.data(), charge.size());
     std::fill(charge.begin(), charge.end(), '\0');
 }
 
 void rejoint() {
     size_t n = g_secret.size();
-    if (g_choisi.empty() || g_choisi.size() > 32 || nombre("radio.en_cours") || (n != 0 && (n < 8 || n > 63))) return;
+    if (g_choisi.empty() || g_choisi.size() > 32 || occupee() || (n != 0 && (n < 8 || n > 63))) return;
     demande_radio(std::string{ '\1', (char)g_choisi.size() } + g_choisi + g_secret);
     g_radio_message.clear();
     auto it = g_etat.find("radio.en_cours");
@@ -305,7 +310,7 @@ aj::Group groupe_reseaux() {
         b.label = large(nom);
         b.detail = detail;
         b.button = L"Rejoindre";
-        b.enabled = nombre("radio.en_cours") == 0;
+        b.enabled = !occupee();
         b.click = [nom, ouvert] {
             oublie_secret();
             g_radio_message.clear();
@@ -336,13 +341,14 @@ aj::Group groupe_appareils() {
         }
         std::string adresse = s.substr(0, 17);
         // Sans nom, rien ne dit que c'est un clavier ou une souris.
+        if (nom.empty() && g_panneau) continue;
         if (nom.empty()) { l.push_back(ligne(L"Appareil sans nom", force(rssi), large(adresse))); continue; }
         aj::Row b;
         b.kind = aj::Kind::Button;
         b.label = large(nom);
         b.detail = force(rssi) + L" · " + large(adresse);
         b.button = L"Connecter";
-        b.enabled = nombre("radio.en_cours") == 0 && !g_etat.count("bluetooth.appareil");
+        b.enabled = !occupee() && !g_etat.count("bluetooth.appareil");
         b.click = [adresse, genre] {
             std::string charge = "\3";
             for (int i = 0; i < 6; i++) charge += (char)strtol(adresse.substr(i * 3, 2).c_str(), nullptr, 16);
@@ -362,6 +368,15 @@ aj::Group groupe_appareils() {
 bool allumee(const char* etat) {
     const std::string e = brut(etat);
     return e.rfind("prêt", 0) == 0 || e.rfind("connecté", 0) == 0;
+}
+
+void envoie_differee() {
+    if (g_differee.empty() || nombre("radio.en_cours")) return;
+    std::string charge;
+    charge.swap(g_differee);
+    int action = charge[0] == '\1' ? 12 : charge[0] == '\3' ? 14 : 0;
+    demande_radio(std::move(charge));
+    if (auto it = g_etat.find("radio.en_cours"); action && it != g_etat.end()) it->second = std::to_string(action);
 }
 
 void cherche_seul() {
@@ -403,7 +418,7 @@ aj::Page page_panneau() {
         b.detail = c.size() > 1 && c[1] == "1" ? L"Connecté" : L"Connexion en cours…";
         b.click = [] { demande_radio("\4"); };
         l.push_back(b);
-    } else if (en_cours == 12 || en_cours == 4 || en_cours == 14) l.push_back(ligne(L"Connexion en cours…", L""));
+    } else if (!g_differee.empty() || en_cours == 12 || en_cours == 4 || en_cours == 14) l.push_back(ligne(L"Connexion en cours…", L""));
     else if (g_radio_message_bt == bt && !g_radio_message.empty()) l.push_back(ligne(L"Connexion impossible", L"", g_radio_message));
     p.groups.push_back(groupe(L"", l));
     if (!allumee(bt ? "bluetooth.etat" : "wifi.etat")) return p;
@@ -893,6 +908,7 @@ int main(int argc, char** argv) {
             relu = time(nullptr);
             if (lit_etat()) {
                 retient_recherches();
+                envoie_differee();
                 cherche_seul();
                 g_dark = nombre("ecran.sombre") != 0;
                 ShowPage();
