@@ -10,7 +10,7 @@ use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use super::hci::Transport;
+use super::hci::{Remontage, Transport};
 use crate::kernel::sync::SpinLock;
 
 const PROFONDEUR: usize = 64;
@@ -19,20 +19,26 @@ struct Files {
     evenements: VecDeque<Vec<u8>>,
     acl: VecDeque<Vec<u8>>,
     perdus: u32,
+    morceaux: [Remontage; 2],
 }
 
 /// Pendant l'amorcage, le bulk IN porte des evenements HCI et non de l'ACL.
 static AMORCE: AtomicBool = AtomicBool::new(false);
 
-pub fn mode_amorce(actif: bool) { AMORCE.store(actif, Ordering::Release); }
+pub fn mode_amorce(actif: bool) {
+    FILES.lock().morceaux = [Remontage::new(), Remontage::new()];
+    AMORCE.store(actif, Ordering::Release);
+}
 
-static FILES: SpinLock<Files> = SpinLock::new(Files { evenements: VecDeque::new(), acl: VecDeque::new(), perdus: 0 });
+static FILES: SpinLock<Files> = SpinLock::new(Files { evenements: VecDeque::new(), acl: VecDeque::new(), perdus: 0, morceaux: [Remontage::new(), Remontage::new()] });
 
 /// Appele par le pilote xHCI pour chaque transfert termine (kind 9 : evenement, 10 : ACL).
-pub fn recu(kind: u8, donnees: &[u8]) {
+/// `paquet` : taille maximale d'un paquet du point, qui dit ou finit un transfert.
+pub fn recu(kind: u8, donnees: &[u8], paquet: usize) {
     if donnees.is_empty() { return; }
     let kind = if AMORCE.load(Ordering::Acquire) { 9 } else { kind };
     let mut f = FILES.lock();
+    let Some(entier) = f.morceaux[(kind != 9) as usize].recoit(kind != 9, donnees, paquet) else { return };
     let file = if kind == 9 { &mut f.evenements } else { &mut f.acl };
     if file.len() >= PROFONDEUR {
         file.pop_front();
@@ -40,7 +46,7 @@ pub fn recu(kind: u8, donnees: &[u8]) {
         // `file` emprunte `f` : le compteur est incremente apres.
     }
     let file = if kind == 9 { &mut f.evenements } else { &mut f.acl };
-    file.push_back(donnees.to_vec());
+    file.push_back(entier);
 }
 
 pub fn evenements_perdus() -> u32 { FILES.lock().perdus }

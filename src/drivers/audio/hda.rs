@@ -28,7 +28,7 @@
 
 use core::ptr::{read_volatile, write_volatile};
 
-use alloc::vec::Vec;
+use alloc::{collections::VecDeque, vec::Vec};
 
 use crate::arch::x86_64::pci::{self, Bar};
 use crate::kernel::sync::SleepMutex;
@@ -159,7 +159,16 @@ struct Hda {
     voies: u8,
     bits: u8,
     echantillons_joues: u64,
+    miroir: Option<Miroir>,
 }
+
+/// BOUCHAUD_SON_ENCEINTE_V1 : le son part vers une enceinte Bluetooth. La carte
+/// joue du silence et reste l'horloge ; ce qu'elle aurait joue, a l'instant ou
+/// elle l'aurait joue, attend l'enceinte.
+struct Miroir { anneau: Vec<u8>, joues: VecDeque<u8> }
+
+/// Une enceinte qui ne suit plus perd du son, elle ne prend pas de retard.
+const MIROIR_MAX: usize = FREQUENCE_NATIVE as usize * OCTETS_PAR_TRAME / 4;
 
 unsafe impl Send for Hda {}
 
@@ -194,6 +203,7 @@ static ETAT: SleepMutex<Hda> = SleepMutex::new(Hda {
     voies: 2,
     bits: 16,
     echantillons_joues: 0,
+    miroir: None,
 });
 
 fn attend_us(us: u64) {
@@ -738,6 +748,14 @@ impl Hda {
             let n = ((self.joue_abs - self.zero_abs) as usize).min(OCTETS_ANNEAU / 2);
             let debut = (self.zero_abs % OCTETS_ANNEAU as u64) as usize;
             let n1 = n.min(OCTETS_ANNEAU - debut);
+            if let Some(m) = &mut self.miroir {
+                for morceau in [debut..debut + n1, 0..n - n1] {
+                    m.joues.extend(&m.anneau[morceau.clone()]);
+                    m.anneau[morceau].fill(0);
+                }
+                let trop = m.joues.len().saturating_sub(MIROIR_MAX);
+                m.joues.drain(..trop);
+            }
             core::ptr::write_bytes(self.anneau.add(debut), 0, n1);
             if n > n1 {
                 core::ptr::write_bytes(self.anneau, 0, n - n1);
@@ -759,6 +777,7 @@ impl Hda {
         self.joue_abs = 0;
         self.zero_abs = 0;
         core::ptr::write_bytes(self.anneau, 0, OCTETS_ANNEAU);
+        if let Some(m) = &mut self.miroir { m.anneau.fill(0); }
         let bdl_p = self.bdl_phys();
         self.prepare_flux(bdl_p);
     }
@@ -828,14 +847,20 @@ impl Hda {
             let part = (position & 0xffff) as i64;
             let entre = |a: i16, b: i16| (a as i64 + (((b as i64 - a as i64) * part) >> 16)) as i16;
             let (mut g, mut d) = (entre(g0, g1), entre(d0, d1));
-            // Sans amplificateur dans le codec (HDMI), le volume se regle ici.
-            if self.pas_volume == 0 {
+            // Sans amplificateur dans le codec (HDMI), ou vers une enceinte, le
+            // volume se regle ici.
+            if self.pas_volume == 0 || self.miroir.is_some() {
                 let v = if self.muet { 0 } else { self.volume as i32 };
                 g = (g as i32 * v / 100) as i16;
                 d = (d as i32 * v / 100) as i16;
             }
             let off = ((self.ecrit_abs % OCTETS_ANNEAU as u64) as usize) + ecrites * OCTETS_PAR_TRAME;
             let off = off % OCTETS_ANNEAU;
+            if let Some(m) = &mut self.miroir {
+                m.anneau[off..off + 2].copy_from_slice(&g.to_le_bytes());
+                m.anneau[off + 2..off + 4].copy_from_slice(&d.to_le_bytes());
+                (g, d) = (0, 0);
+            }
             write_volatile(self.anneau.add(off) as *mut i16, g);
             write_volatile(self.anneau.add(off + 2) as *mut i16, d);
             ecrites += 1;
@@ -971,6 +996,25 @@ pub fn vide() -> bool {
 pub fn ecrit(donnees: &[u8]) -> usize {
     let mut e = ETAT.lock();
     unsafe { e.ecrit(donnees) }
+}
+
+/// Le son va a l'enceinte (`true`) ou a la carte. Ce qui est deja ecrit finit
+/// ou il a commence. Faux : pas de carte son, donc pas d'horloge.
+pub fn vers_enceinte(oui: bool) -> bool {
+    let mut e = ETAT.lock();
+    e.miroir = (oui && e.pret).then(|| Miroir { anneau: alloc::vec![0; OCTETS_ANNEAU], joues: VecDeque::new() });
+    e.pret
+}
+
+/// Rend `trames` trames stereo a 48 kHz dues a l'enceinte, si elles y sont toutes.
+pub fn prend_pour_enceinte(sortie: &mut Vec<i16>, trames: usize) -> bool {
+    let mut e = ETAT.lock();
+    unsafe { e.recolte(); }
+    let Some(m) = e.miroir.as_mut().filter(|m| m.joues.len() >= trames * OCTETS_PAR_TRAME) else { return false };
+    let mut o = m.joues.drain(..trames * OCTETS_PAR_TRAME);
+    sortie.clear();
+    while let (Some(a), Some(b)) = (o.next(), o.next()) { sortie.push(i16::from_le_bytes([a, b])); }
+    true
 }
 
 /// Echantillons (trames a 48 kHz) joues depuis le demarrage du pilote.

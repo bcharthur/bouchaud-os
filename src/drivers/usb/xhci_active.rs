@@ -4639,7 +4639,8 @@ fn process_hid_event(controller: &mut Controller, event: Trb) {
             }
             9 | 10 => {
                 if bt_retenu(controller, &controller.hids[index]) {
-                    crate::drivers::bluetooth::transport::recu(controller.hids[index].kind, data);
+                    let point = &controller.hids[index];
+                    crate::drivers::bluetooth::transport::recu(point.kind, data, (point.max_packet & 0x7ff) as usize);
                 }
                 Verdict::Analyse
             }
