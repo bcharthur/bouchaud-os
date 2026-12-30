@@ -90,6 +90,7 @@ Sans effet ici : `DisableGfxOff`, et `SetGfxCGPG`, que le SMU refuse de recevoir
 
 **Deux pièges.**
 
+- Le mode de cache demandé à la projection d'une page se respecte (`AMDGPU_VM_MTYPE_*`). Mesa met ses listes de commandes hors du cache L2 ; l'ignorer laissait la carte relire celles d'avant : anneau arrêté sans faute, deux fois en moins de dix minutes avec glmark2 en boucle (`017bedee`).
 - L'adresse d'un tampon de commandes se transmet sous sa forme canonique. Tronquée à 48 bits, une adresse haute arrête l'anneau sans aucune faute signalée ; même une liste vide bloque.
 - Une mémoire demandée « processeur, avec caches » doit l'être vraiment : relire une image dans la mémoire de la carte plafonnait à 72 millions de points par seconde, contre 760 à 790 depuis.
 
