@@ -7,6 +7,7 @@ fn main() {
     let mut w = bo::Window::open("Outil").expect("fenetre");
     let _ = w.presente(|_| ());
     eprintln!("SONDE_NATIF outil=1.2 gache={gache}");
-    std::thread::sleep(std::time::Duration::from_secs(1));
+    // Au premier signe de la personne : le banc choisit le moment.
+    while !matches!(w.attend(&[], None), bo::Event::Touche { .. }) {}
     panic!("la version ratee");
 }

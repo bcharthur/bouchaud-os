@@ -81,13 +81,15 @@ impl Stream {
     pub fn delai(&mut self, delai: Duration) { self.delai = delai; }
     /// Attend que l'autre raccroche, apres avoir tout ecrit : lacher la connexion
     /// plus tot abandonnerait ce que le reseau a perdu et qui reste a renvoyer.
-    pub fn termine(mut self, delai: Duration) {
+    /// [`Error::Ferme`] : il a coupe avant d'avoir tout recu.
+    pub fn termine(mut self, delai: Duration) -> Result<()> {
         let fin = std::time::Instant::now() + delai;
         let mut b = [0; 4096];
         while let Some(reste) = fin.checked_duration_since(std::time::Instant::now()) {
             self.delai(reste);
-            if !matches!(self.read(&mut b), Ok(n) if n > 0) { return; }
+            if self.echange(nr::FLUX_LIT, b.as_mut_ptr() as u64, b.len())? == 0 { return Ok(()); }
         }
+        Err(Error::Delai)
     }
     fn echange(&self, numero: u64, ou: u64, n: usize) -> Result<usize> {
         if n == 0 { return Ok(0); }

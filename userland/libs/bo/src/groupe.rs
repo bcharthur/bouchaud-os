@@ -17,14 +17,14 @@ use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// Travaux menes de front ; les suivants attendent leur tour.
+/// Travaux menes de front, sans autre precision ; les suivants attendent leur tour.
 const DE_FRONT: usize = 6;
 /// Messages en attente : au-dela, qui envoie attend que la fenetre suive.
 const EN_ATTENTE: usize = 256;
 
 type Travail<M> = Box<dyn FnOnce(&Poste<M>) + Send>;
 
-struct Commun<M> { suivi: Suivi, reveil: PipeWriter, sonne: AtomicBool, actifs: AtomicUsize, file: Mutex<VecDeque<Travail<M>>> }
+struct Commun<M> { suivi: Suivi, reveil: PipeWriter, sonne: AtomicBool, actifs: AtomicUsize, de_front: usize, file: Mutex<VecDeque<Travail<M>>> }
 
 impl<M> Commun<M> {
     /// Un octet au plus dans le tube, quel que soit le nombre de messages.
@@ -59,17 +59,21 @@ impl<M> Drop for Garde<'_, M> {
 }
 
 impl<M: Send + 'static> Group<M> {
-    pub fn neuf() -> std::io::Result<Group<M>> {
+    pub fn neuf() -> std::io::Result<Group<M>> { Group::de_front(DE_FRONT) }
+
+    /// `n` travaux de front au lieu de six : pour qui sert plusieurs appareils et
+    /// doit garder des places a la personne.
+    pub fn de_front(n: usize) -> std::io::Result<Group<M>> {
         let (reveil, ecrit) = std::io::pipe()?;
         let (envoi, courrier) = sync_channel(EN_ATTENTE);
-        let commun = Commun { suivi: Suivi::default(), reveil: ecrit, sonne: AtomicBool::new(false), actifs: AtomicUsize::new(0), file: Mutex::default() };
+        let commun = Commun { suivi: Suivi::default(), reveil: ecrit, sonne: AtomicBool::new(false), actifs: AtomicUsize::new(0), de_front: n.clamp(1, 32), file: Mutex::default() };
         Ok(Group { commun: Arc::new(commun), envoi, courrier, reveil })
     }
 
-    /// Mene `travail` a cote de la fenetre. Six de front ; les autres attendent.
+    /// Mene `travail` a cote de la fenetre ; au-dela du nombre de front, il attend.
     pub fn lance(&self, travail: impl FnOnce(&Poste<M>) + Send + 'static) -> std::io::Result<()> {
         self.commun.file.lock().unwrap_or_else(|e| e.into_inner()).push_back(Box::new(travail));
-        if self.commun.actifs.fetch_add(1, SeqCst) >= DE_FRONT { self.commun.actifs.fetch_sub(1, SeqCst); return Ok(()); }
+        if self.commun.actifs.fetch_add(1, SeqCst) >= self.commun.de_front { self.commun.actifs.fetch_sub(1, SeqCst); return Ok(()); }
         self.fil(|p| loop {
             while let Some(t) = p.commun.suivant() {
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { let _garde = Garde(p); t(p) }));
@@ -77,7 +81,7 @@ impl<M: Send + 'static> Group<M> {
             p.commun.actifs.fetch_sub(1, SeqCst);
             // Un travail pose entre la file vide et ce decompte n'aurait eu personne.
             if p.commun.file.lock().unwrap_or_else(|e| e.into_inner()).is_empty() || p.arrete()
-                || p.commun.actifs.fetch_add(1, SeqCst) >= DE_FRONT && { p.commun.actifs.fetch_sub(1, SeqCst); true } { return; }
+                || p.commun.actifs.fetch_add(1, SeqCst) >= p.commun.de_front && { p.commun.actifs.fetch_sub(1, SeqCst); true } { return; }
         }).inspect_err(|_| { self.commun.actifs.fetch_sub(1, SeqCst); })
     }
 

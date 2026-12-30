@@ -304,7 +304,7 @@ pub fn synchronise() -> Verdict {
         }
         Err(raison) => {
             crate::serial_println!("ATELIER_ECHEC raison={}", raison);
-            Err(Echec::Ecriture)
+            Err(if raison == "zone_pleine" { Echec::Plein } else { Echec::Ecriture })
         }
     }
 }
