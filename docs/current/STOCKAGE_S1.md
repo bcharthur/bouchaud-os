@@ -55,6 +55,18 @@ La collecte retient maintenant chaque dossier, **avant** son contenu, ainsi que 
 - Notes ouvre et enregistre **n'importe quel chemin**. Sous `/persist`, F2 est une transaction disque immédiate (sémantique `fsync`), et la marque PERSIST suit le fichier réellement édité.
 - La barre d'état de Fichiers indique « Gardé sur le disque » ou « Effacé à l’extinction », selon le dossier courant.
 
+### 5. Les versions d'avant (`BOUCHAUD_AVANT_V1`)
+
+`/home/atelier` (64 Gio, copie sur écriture) garde ses anciens états. `/avant` en montre un dossier par date, que Fichiers ouvre par « Versions d'avant ».
+
+- **Rien de plus à écrire** : l'état qu'un commit remplace est encore entier sur le disque ; il suffit de ne pas rendre sa place. Le superbloc en nomme douze au plus, dans des octets que les noyaux d'avant écrivaient à zéro. Un retour A/B relit donc la même zone et oublie seulement l'historique.
+- **Lesquels** : un par quart d'heure au plus, puis de plus en plus espacés, deux mois au plus (`avant_a_oublier`).
+- **Lecture seule pour tous**, root compris. Aucune commande n'efface un état : un programme qui effacerait ou chiffrerait tout le volume n'atteint pas `/avant`. Quand la place manque, le plus ancien cède la sienne ; remplir le disque reste donc un moyen d'en perdre.
+- **« Remettre à sa place »** recopie l'élément où il était et met d'abord la version actuelle à la corbeille : la reprise se défait aussi.
+- Documents, Images et la corbeille mènent à ce volume **s'ils sont encore vides**, comme Téléchargements. Un dossier déjà rempli reste dans `/persist`, sans versions d'avant : rien n'est déplacé sans la personne.
+- Ce qu'on efface reste lisible dans `/avant` jusqu'à deux mois. « Supprimer toutes mes données » efface aussi les états d'avant. « Effacer » une application dans Permissions, non : ses données d'avant y restent, refusées aux autres applications.
+- Une application a besoin de la permission « Mes fichiers » pour lire `/avant` ; les identifiants et les données privées des autres y restent refusés.
+
 ## Preuves
 
 | Preuve | Résultat |
@@ -63,6 +75,8 @@ La collecte retient maintenant chaque dossier, **avant** son contenu, ainsi que 
 | `run_coupure_persistance.sh` 6 cycles (écrire, fsync, renommer, fsync du dossier, coupure) | `COUPURE_PERSISTANCE_OK`, 0 incohérence, 0 régression, 0 invention |
 | `run_persist_cache.sh` | `PERSIST_CACHE_OK`. L'arbre de cache écarté compte 2103 entrées, soit 2101 fichiers et ses 2 dossiers, qui sont maintenant des entrées. L'assertion reste exacte et l'explication est en commentaire. |
 | `run_faute_persistance.sh` 3 répétitions | `FAUTE_PERSISTANCE_OK`, 0 échec, instantané 64/64 |
+| `tools/ci/run_avant.py` (KVM), 16 jours simulés, QEMU tué chaque jour | `AVANT_OK` : 12 états, chacun rend ce que son jour contenait ; 15 écritures refusées sur 15 ; tout le volume effacé, la veille intacte puis reprise |
+| `tools/ci/run_atelier_durable.py` (KVM), 8 coupures | `ATELIER_DURABLE_OK`, 0 contenu abîmé |
 | Tests hôte | `tools/fs/test_persist_meta.rs` (6 : aller-retour, disque d'avant, genre et version inconnus, bornes) ; `tools/fs/test_ecriture_differee.rs` (8 : rien à écrire, calme, rafale, plafond, échec et repli, écriture pendant la transaction, chemins) ; `test_atelier` 88 |
 | Capture QEMU réelle | `atelier/capture-s1-fichiers-notes-persistants.png` : Fichiers dans `~/Documents` (« Sur le disque · persistant »), double-clic sur `lisez-moi.txt`, Notes ouvert en PERSIST |
 

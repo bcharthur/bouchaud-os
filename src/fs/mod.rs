@@ -11,6 +11,7 @@
 
 pub mod atelier;
 pub mod atelier_format;
+pub mod avant;
 pub mod backing;
 #[cfg(volume_outils)]
 mod outils_index;

@@ -97,7 +97,8 @@ impl Appli {
     /// Les dossiers du fil d'Ariane, jusqu'au dossier courant. Chez elle, la
     /// personne part de « Accueil », pas de l'endroit ou le systeme le range.
     pub fn ariane(&self) -> Vec<(PathBuf, String)> {
-        let departs = [(self.accueil.as_path(), "Accueil"), (Path::new("/media"), "Clés USB"), (Path::new("/"), "Racine")];
+        let departs = [(self.accueil.as_path(), "Accueil"), (Path::new("/media"), "Clés USB"),
+            (Path::new(f::AVANT), "Versions d'avant"), (Path::new("/"), "Racine")];
         let (depart, nom_depart) = departs.into_iter().find(|(d, _)| self.dossier.starts_with(d)).unwrap_or((Path::new("/"), "Racine"));
         let mut v: Vec<(PathBuf, String)> = self.dossier.ancestors().take_while(|d| d.starts_with(depart))
             .map(|d| (d.into(), match d.file_name() {
@@ -128,7 +129,9 @@ impl Appli {
 
     /// Ou vit ce qui est affiche, et si cela survit au redemarrage.
     pub fn support(&self) -> &'static str {
-        if self.dossier.starts_with("/media") && self.dossier != Path::new("/media") {
+        if self.dans_avant() {
+            "Lecture seule · rien ne s'y efface"
+        } else if self.dossier.starts_with("/media") && self.dossier != Path::new("/media") {
             "Sur la clé USB · écrit automatiquement"
         } else if self.durables.iter().any(|r| self.dossier.starts_with(r)) {
             "Gardé sur le disque"
@@ -163,6 +166,11 @@ impl Appli {
 
     fn corbeille(&self) -> Corbeille {
         Corbeille::de(&self.accueil)
+    }
+
+    /// Dans les etats d'avant, qui se regardent et se recopient.
+    fn dans_avant(&self) -> bool {
+        self.dossier.starts_with(f::AVANT)
     }
 
     fn dans_corbeille(&self) -> bool {
@@ -401,6 +409,18 @@ impl Appli {
                 Ok((n, true)) => self.dit(Ok(()), format!("« {n} » restauré dans l'accueil (origine disparue)"), "", None),
                 Err(e) => self.dit(Err(e), String::new(), "Restauration impossible", None),
             },
+            Action::Remettre => {
+                let Some(cible) = chemin.to_str().and_then(f::place_d_avant).map(PathBuf::from) else { return };
+                let c = self.corbeille();
+                self.lance(move |suivi| Fin {
+                    message: match disque::remet(&chemin, &cible, &c, suivi) {
+                        Ok(true) => format!("« {nom} » remis à sa place ; la version actuelle est à la corbeille"),
+                        Ok(false) => format!("« {nom} » remis à sa place"),
+                        Err(e) => format!("Impossible de le remettre : {}", raison(&e)),
+                    },
+                    choisi: None,
+                });
+            }
             Action::ViderCorbeille => {
                 let c = self.corbeille();
                 self.lance(move |suivi| Fin {
@@ -475,7 +495,8 @@ impl Appli {
         let e = self.element_choisi();
         let (dossier, texte) = e.map_or((false, false), |e|
             (e.dossier, !e.dossier && f::editable_dans_notes(f::genre(&e.nom, false), e.octets)));
-        let actions = f::actions_dans(e.is_some(), dossier, texte, self.dans_corbeille());
+        let actions = if self.dans_avant() { f::actions_d_avant(e.is_some(), dossier, self.dossier == Path::new(f::AVANT)) }
+            else { f::actions_dans(e.is_some(), dossier, texte, self.dans_corbeille()) };
         self.menu = Some(Menu { x, y, element: self.choisi.clone(), actions, survol: None });
         self.message = None;
     }
@@ -527,6 +548,10 @@ impl Appli {
             _ => None,
         };
         if let Some(a) = action {
+            if self.dans_avant() && a != Action::Copier {
+                self.message = Some("Une version d'avant ne se modifie pas : copiez-la, ou remettez-la à sa place".into());
+                return;
+            }
             self.menu = None;
             let element = if a == Action::Coller { None } else { choisi };
             return self.agit(a, element);
@@ -639,6 +664,26 @@ mod tests {
         a.dossier = d.parent().unwrap().into();
         assert_eq!(a.ariane()[0], (PathBuf::from("/"), "Racine".to_string()));
         disque::supprime(&d).unwrap();
+    }
+
+    #[test]
+    fn une_version_d_avant_ne_se_modifie_pas() {
+        use super::f::*;
+        assert_eq!(place_d_avant("/avant/2026-12-30 23h40/projet/a.txt").as_deref(), Some("/home/atelier/projet/a.txt"));
+        for non in ["/avant", "/avant/2026-12-30 23h40", "/avant/2026-12-30 23h40/", "/home/avant/x/y"] { assert_eq!(place_d_avant(non), None); }
+        for (element, dossier, date) in [(true, true, true), (true, true, false), (true, false, false), (false, false, true)] {
+            let a = actions_d_avant(element, dossier, date);
+            assert!(a.iter().all(|a| matches!(a, Action::Ouvrir | Action::Remettre | Action::Copier | Action::CopierChemin
+                | Action::Proprietes | Action::VueGrille | Action::VueListe)), "{a:?}");
+            assert_eq!(a.contains(&Action::Remettre), element && !date);
+        }
+        let (d, mut a) = essai("avant-clavier");
+        std::fs::write(d.join("x"), "x").unwrap();
+        a.relit();
+        a.choisi = Some("x".into());
+        a.dossier = AVANT.into();
+        a.touche((760, 520), touche::SUPPRIMER, 0, 0);
+        assert!(d.join("x").exists() && a.message.is_some_and(|m| m.contains("ne se modifie pas")));
     }
 
     #[test]

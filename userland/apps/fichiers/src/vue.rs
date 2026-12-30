@@ -21,7 +21,7 @@ const SYMBOLES: [&[u8]; 13] = [symbole!("house"), symbole!("file-text"), symbole
     symbole!("chevron-right"), symbole!("arrow-up"), symbole!("copy"), symbole!("circle-alert")];
 
 /// Une icone par raccourci, exige a la compilation.
-const RACCOURCIS: [S; f::RACCOURCIS.len()] = [S::Accueil, S::Documents, S::Images, S::Telechargements, S::Dossier,
+const RACCOURCIS: [S; f::RACCOURCIS.len()] = [S::Accueil, S::Documents, S::Images, S::Telechargements, S::Dossier, S::Dossier,
     S::Racine, S::Dossier, S::Grille, S::Dossier];
 
 macro_rules! type_fichier {
@@ -242,7 +242,7 @@ impl Peintre<'_, '_, '_> {
 
 fn glyphe(a: Action) -> S {
     match a {
-        Action::Ouvrir | Action::NouveauDossier | Action::Corbeille | Action::Restaurer => S::Dossier,
+        Action::Ouvrir | Action::NouveauDossier | Action::Corbeille | Action::Restaurer | Action::Remettre => S::Dossier,
         Action::OuvrirNotes | Action::Proprietes | Action::NouveauFichier | Action::Renommer => S::Documents,
         Action::CopierChemin | Action::Copier | Action::Couper | Action::Coller => S::Copier,
         Action::VueGrille => S::Grille,

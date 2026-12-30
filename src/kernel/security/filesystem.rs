@@ -44,6 +44,8 @@ pub enum FsDeny {
     Permission,
     /// BOUCHAUD_API_NATIVE_V1 : une application native n'ouvre pas de chemin.
     Natif,
+    /// BOUCHAUD_AVANT_V1 : un etat d'avant se lit, il ne se modifie pas.
+    Fige,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +74,7 @@ pub const fn detail(reason: FsDeny) -> u64 {
         FsDeny::Secret => 10,
         FsDeny::Permission => 11,
         FsDeny::Natif => 12,
+        FsDeny::Fige => 13,
     }
 }
 
@@ -89,6 +92,7 @@ pub const fn reason(reason: FsDeny) -> &'static str {
         FsDeny::Secret => "secrets-denied",
         FsDeny::Permission => "permission-not-granted",
         FsDeny::Natif => "native-application",
+        FsDeny::Fige => "past-state-read-only",
     }
 }
 
@@ -392,6 +396,9 @@ pub fn open_allowed_canonique(
     if security.natif && (write || !super::natif::ressource_publique(&canonical)) {
         return Err(FsDeny::Natif);
     }
+    if write && chemins::fige(&canonical) {
+        return Err(FsDeny::Fige);
+    }
     secrets_proteges(security, canonical.as_str(), write)?;
     permission_accordee(security, canonical.as_str())?;
     #[cfg(not(feature = "banc-gpu-venus"))]
@@ -460,6 +467,9 @@ pub fn mutation_allowed_canonique(
     canonical: String,
     kind: Mutation,
 ) -> Result<(), FsDeny> {
+    if chemins::fige(&canonical) {
+        return Err(FsDeny::Fige);
+    }
     if !sandbox_path_allowed(security, canonical.as_str(), true) {
         return Err(FsDeny::SandboxPath);
     }

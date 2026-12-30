@@ -288,6 +288,21 @@ impl Corbeille {
     }
 }
 
+/// BOUCHAUD_AVANT_V1 : recopie `src`, un element d'un etat d'avant, a `cible`, ou
+/// il etait. Ce qui s'y trouve aujourd'hui va d'abord a la corbeille : remettre se
+/// defait aussi. Une copie qui echoue le ramene.
+pub fn remet(src: &Path, cible: &Path, corbeille: &Corbeille, suivi: &Suivi) -> io::Result<bool> {
+    let dossier = cible.parent().ok_or(ErrorKind::NotFound)?;
+    fs::create_dir_all(dossier)?;
+    // D'abord a cote, sous un nom libre : rien ne bouge si la copie echoue.
+    let neuf = dossier.join(copie(src, dossier, suivi)?);
+    if neuf == cible {
+        return Ok(false);
+    }
+    corbeille.jette(cible).and_then(|()| renomme(&neuf, cible)).inspect_err(|_| { let _ = supprime(&neuf); })?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -393,6 +408,28 @@ mod tests {
         assert_eq!(c.vide(&Suivi::default()).unwrap(), (1, 0));
         assert!(e.noms(f::NOM_CORBEILLE).is_empty());
         assert_eq!(c.origines().unwrap(), "");
+    }
+
+    #[test]
+    fn remettre_un_etat_d_avant_se_defait_a_la_corbeille() {
+        let e = Essai::neuf("avant");
+        let c = Corbeille::de(&e.0);
+        let (src, suivi) = (e.fichier("jour/projet/note.txt", "hier"), Suivi::default());
+        let cible = e.0.join("projet/note.txt");
+        // Tout avait disparu, dossier compris.
+        assert!(!remet(&src, &cible, &c, &suivi).unwrap());
+        assert_eq!(fs::read_to_string(&cible).unwrap(), "hier");
+        fs::write(&cible, "aujourd'hui").unwrap();
+        assert!(remet(&src, &cible, &c, &suivi).unwrap());
+        assert_eq!(fs::read_to_string(&cible).unwrap(), "hier");
+        assert_eq!(e.noms("projet"), ["note.txt"], "aucune copie ne traine");
+        assert_eq!(fs::read_to_string(c.dossier.join("note.txt")).unwrap(), "aujourd'hui");
+        // Un dossier entier, pareil.
+        assert!(remet(&e.0.join("jour/projet"), &e.0.join("projet"), &c, &suivi).unwrap());
+        assert_eq!(fs::read_to_string(c.dossier.join("projet/note.txt")).unwrap(), "hier");
+        // Une source illisible ne coute rien a ce qui est en place.
+        assert!(remet(&e.0.join("jour/absent"), &cible, &c, &suivi).is_err());
+        assert_eq!(fs::read_to_string(&cible).unwrap(), "hier");
     }
 
     #[test]

@@ -119,7 +119,7 @@ pub fn pour_chemin(chemin: &str) -> Option<Permission> {
     const COMMUNS: [&str; 7] = ["/home/atelier/Applications", "/home/atelier/.opengl", "/home/atelier/.logiciels",
         "/home/atelier/.paquets", "/persist/Applications", "/persist/apps", "/Applications"];
     if COMMUNS.iter().any(|r| sous(chemin, r)) { return None; }
-    ["/home", "/persist", "/root", "/Downloads", "/Documents", "/Images", "/T\u{e9}l\u{e9}chargements", "/Bureau"].iter().any(|r| sous(chemin, r) && chemin != "/home" && chemin != "/persist")
+    ["/home", "/persist", "/avant", "/root", "/Downloads", "/Documents", "/Images", "/T\u{e9}l\u{e9}chargements", "/Bureau"].iter().any(|r| sous(chemin, r) && chemin != "/home" && chemin != "/persist")
         .then_some(Permission::Fichiers)
 }
 

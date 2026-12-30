@@ -14,7 +14,7 @@
 //! Aucune ecriture hors du volume STATE, aucune si la relecture n'a pas ete
 //! complete.
 
-use super::atelier_format::{self as format, Entree, Etendue, Superbloc, SECTEUR};
+use super::atelier_format::{self as format, Avant, Entree, Etendue, Superbloc, SECTEUR};
 use super::durabilite::{Echec, Verdict};
 use super::ramfs::{fs, FileSystem, NodeKind};
 use crate::drivers::bloc::{self, Volume};
@@ -170,6 +170,10 @@ pub fn cache_ecrit(empreinte: &[u8], octets: &[u8], sert: &dyn Fn(&[u8; 32]) -> 
 struct Disque {
     emplacement: usize,
     generation: u64,
+    /// L'etat commis, `None` tant que la zone n'a jamais servi.
+    commis: Option<Avant>,
+    /// Les etats d'avant et leurs etendues, du plus ancien au plus recent.
+    avant: Vec<(Avant, Vec<(u64, u64)>)>,
     /// Etendues de l'etat commis, table comprise.
     occupees: Vec<(u64, u64)>,
     /// Version de noeud -> contenu deja sur le disque. Une version n'est
@@ -178,6 +182,63 @@ struct Disque {
 }
 
 static DISQUE: SleepMutex<Option<Disque>> = SleepMutex::new(None);
+
+impl Disque {
+    /// Tout ce qu'une transaction ne doit pas reecrire : l'etat commis, les etats
+    /// d'avant, et les contenus que quelqu'un lit encore.
+    fn tenues(&self) -> Vec<(u64, u64)> {
+        let lus: Vec<(u64, u64)> = super::backing::contenus_tenus().iter().map(|e| (e.lba, format::secteurs(e.octets as usize))).collect();
+        format::etendues_uniques(self.avant.iter().map(|a| a.1.as_slice()).chain([self.occupees.as_slice(), lus.as_slice()]))
+    }
+
+    /// Bascule sur `etat`. En echec, le superbloc a peut-etre atteint le disque :
+    /// on ne sait plus quel etat est commis, donc plus ce qui est libre. Plus
+    /// rien n'est ecrit.
+    fn bascule(&mut self, etat: Avant, avant: Vec<(Avant, Vec<(u64, u64)>)>) -> Result<(), &'static str> {
+        let mut cases = [Avant::default(); format::AVANT_MAX];
+        for (case, a) in cases.iter_mut().zip(&avant) { *case = a.0; }
+        let s = Superbloc {
+            generation: self.generation + 1, table_lba: etat.table_lba, table_octets: etat.table_octets,
+            entrees: etat.entrees, somme_table: etat.somme_table, date: etat.date, avant: cases,
+        };
+        let place = 1 - self.emplacement;
+        if !ecrit(format::ZONE_DEBUT + format::EMPLACEMENTS[place], &s.encode()) || !bloc::vidange_aboutie(Volume::DONNEES) {
+            ETAT.store(ECHEC, Release);
+            return Err("superbloc_incertain");
+        }
+        (self.emplacement, self.generation, self.commis, self.avant) = (place, s.generation, Some(etat), avant);
+        super::avant::montre(self.avant.iter().map(|a| a.0));
+        Ok(())
+    }
+
+    /// Plus de place : l'etat le plus ancien rend la sienne. Faux s'il n'y en a pas.
+    fn oublie_le_plus_ancien(&mut self) -> Result<bool, &'static str> {
+        let Some(commis) = self.commis.filter(|_| !self.avant.is_empty()) else { return Ok(false) };
+        let parti = self.avant[0].0;
+        self.bascule(commis, self.avant[1..].to_vec())?;
+        crate::serial_println!("ATELIER_AVANT_OUBLIE date={} raison=place restent={}", parti.date, self.avant.len());
+        Ok(true)
+    }
+}
+
+/// La table d'un etat d'avant, si elle est encore entiere.
+pub fn table_avant(a: &Avant) -> Option<Vec<Entree>> {
+    let table = lit(format::ZONE_DEBUT + a.table_lba, a.table_octets as usize)?;
+    if format::somme(&table) != a.somme_table { return None; }
+    format::decode_table(&table, a.entrees as usize)
+}
+
+/// Un petit contenu d'un etat d'avant (la cible d'un lien).
+pub fn contenu_avant(e: &Etendue) -> Option<Vec<u8>> {
+    lit(format::ZONE_DEBUT + e.lba, e.octets as usize).filter(|c| format::somme(c) == e.somme)
+}
+
+fn etendues_de(a: &Avant, entrees: &[Entree]) -> Vec<(u64, u64)> {
+    let mut v: Vec<(u64, u64)> = entrees.iter().filter(|e| e.contenu.octets != 0)
+        .map(|e| (e.contenu.lba, format::secteurs(e.contenu.octets as usize))).collect();
+    v.push((a.table_lba, format::secteurs(a.table_octets as usize)));
+    format::etendues_uniques([v.as_slice()].into_iter())
+}
 
 /// Un releve coherent de l'arborescence, sans les contenus.
 struct Releve {
@@ -270,6 +331,15 @@ fn releve(systeme: &FileSystem, racine: usize) -> Releve {
     r
 }
 
+/// Octets que seuls les etats d'avant occupent, et leur nombre.
+pub fn occupation_avant() -> Option<(u64, usize)> {
+    let garde = DISQUE.try_lock()?;
+    let d = garde.as_ref()?;
+    let total: u64 = format::etendues_uniques(d.avant.iter().map(|a| a.1.as_slice()).chain([d.occupees.as_slice()])).iter().map(|e| e.1).sum();
+    let present: u64 = d.occupees.iter().map(|e| e.1).sum();
+    Some((total.saturating_sub(present) * SECTEUR as u64, d.avant.len()))
+}
+
 /// Octets (occupes, total) du volume personnel. `None` sans volume, ou pendant
 /// une ecriture : un releve n'attend pas le disque.
 pub fn occupation() -> Option<(u64, u64)> {
@@ -292,7 +362,17 @@ pub fn synchronise() -> Verdict {
         return Ok(0);
     }
     let debut = crate::kernel::timer::monotonic_ms();
-    match transaction(disque) {
+    let resultat = loop {
+        match transaction(disque) {
+            Err("zone_pleine") => match disque.oublie_le_plus_ancien() {
+                Ok(true) => continue,
+                Ok(false) => break Err("zone_pleine"),
+                Err(raison) => break Err(raison),
+            },
+            r => break r,
+        }
+    };
+    match resultat {
         Ok((entrees, ecrits, octets)) => {
             ECRITE.fetch_max(generation, AcqRel);
             let ms = crate::kernel::timer::monotonic_ms().saturating_sub(debut);
@@ -572,7 +652,7 @@ fn allege() -> (usize, usize) {
 
 fn transaction(disque: &mut Disque) -> Result<(usize, usize, usize), &'static str> {
     let racine = racine_noeud();
-    let mut libre = format::Allocateur::depuis(disque.occupees.clone()).ok_or("etendues")?;
+    let mut libre = format::Allocateur::depuis(disque.tenues()).ok_or("etendues")?;
     // Les etendues ecrites ici ne deviennent « connues » qu'au commit.
     let mut neufs: BTreeMap<u64, Etendue> = BTreeMap::new();
     let mut octets = 0;
@@ -643,29 +723,29 @@ fn transaction(disque: &mut Disque) -> Result<(usize, usize, usize), &'static st
     if !ecrit(format::ZONE_DEBUT + lba, &table) || !bloc::vidange_aboutie(Volume::DONNEES) {
         return Err("table");
     }
-    let s = Superbloc {
-        generation: disque.generation + 1,
+    let maintenant = crate::kernel::abi::unix_time();
+    let etat = Avant {
+        date: maintenant,
         table_lba: lba,
         table_octets: table.len() as u32,
         entrees: releve.entrees.len() as u32,
         somme_table: format::somme(&table),
     };
-    let place = 1 - disque.emplacement;
-    if !ecrit(format::ZONE_DEBUT + format::EMPLACEMENTS[place], &s.encode()) || !bloc::vidange_aboutie(Volume::DONNEES) {
-        // Le superbloc a peut-etre atteint le disque : on ne sait plus quel
-        // etat est commis, donc plus ce qui est libre. Plus rien n'est ecrit.
-        ETAT.store(ECHEC, Release);
-        return Err("superbloc_incertain");
+    // L'etat remplace est encore entier : le garder ne coute que sa place.
+    let mut avant = disque.avant.clone();
+    if let Some(commis) = disque.commis.filter(|c| c.entrees != 0 && format::avant_du(avant.last().map(|a| a.0.date), maintenant)) {
+        avant.push((commis, disque.occupees.clone()));
     }
+    let dates: Vec<u64> = avant.iter().map(|a| a.0.date).collect();
+    for i in format::avant_a_oublier(&dates, maintenant).into_iter().rev() { avant.remove(i); }
+    disque.bascule(etat, avant)?;
     let mut occupees: Vec<(u64, u64)> = vivantes.values().map(|e| (e.lba, format::secteurs(e.octets as usize))).collect();
     occupees.push((lba, format::secteurs(table.len())));
-    // Supprime mais encore ouvert, un fichier garde sa place jusqu'a la fin.
-    let commises: alloc::collections::BTreeSet<u64> = vivantes.values().map(|e| e.lba).collect();
-    occupees.extend(super::backing::contenus_atelier().iter()
-        .filter(|(_, e)| !commises.contains(&e.lba))
-        .map(|(_, e)| (e.lba, format::secteurs(e.octets as usize))));
-    *disque = Disque { emplacement: place, generation: s.generation, occupees, connus: entrees.1.clone() };
-    Ok((s.entrees as usize, neufs.len(), octets))
+    // Un fichier supprime mais encore ouvert garde sa place : `Disque::tenues`.
+    occupees = format::etendues_uniques([occupees.as_slice()].into_iter());
+    let nombre = releve.entrees.len();
+    (disque.occupees, disque.connus) = (occupees, entrees.1.clone());
+    Ok((nombre, neufs.len(), octets))
 }
 
 // --- demarrage -----------------------------------------------------------------
@@ -690,7 +770,7 @@ pub fn demarre() {
             *DISQUE.lock() = Some(disque);
             ECRITE.store(GENERATION.load(Acquire), Release);
             ETAT.store(PRET, Release);
-            super::dossiers::relie_telechargements();
+            super::dossiers::relie_au_grand_volume();
             crate::kernel::task::spawn_noyau(fil, "atelier-durable");
             crate::kernel::task::spawn_noyau(verifie, "atelier-verifie");
         }
@@ -729,7 +809,7 @@ fn monte() -> Result<(Disque, usize, usize), &'static str> {
         format::Etat::Abime => return Err("superblocs_abimes"),
         format::Etat::Neuf => {
             RACINE_NOEUD.store(racine, Release);
-            return Ok((Disque { emplacement: 1, generation: 0, occupees: Vec::new(), connus: BTreeMap::new() }, 0, 0));
+            return Ok((Disque { emplacement: 1, generation: 0, commis: None, avant: Vec::new(), occupees: Vec::new(), connus: BTreeMap::new() }, 0, 0));
         }
     };
     let table = lit(format::ZONE_DEBUT + s.table_lba, s.table_octets as usize).ok_or("table_illisible")?;
@@ -819,9 +899,25 @@ fn monte() -> Result<(Disque, usize, usize), &'static str> {
             }
         }
     }
+    let occupees = format::etendues_uniques([occupees.as_slice()].into_iter());
     format::Allocateur::depuis(occupees.clone()).ok_or("etendues_melees")?;
+    // Un etat d'avant abime s'oublie, seul : il ne vaut jamais un refus de monter.
+    let mut avant: Vec<(Avant, Vec<(u64, u64)>)> = Vec::new();
+    for a in s.avant.iter().filter(|a| a.table_octets != 0) {
+        let Some(e) = table_avant(a).map(|t| etendues_de(a, &t)) else {
+            crate::serial_println!("ATELIER_AVANT_OUBLIE date={} raison=abime", a.date);
+            continue;
+        };
+        let ensemble = format::etendues_uniques(avant.iter().map(|x| x.1.as_slice()).chain([occupees.as_slice(), e.as_slice()]));
+        if format::Allocateur::depuis(ensemble).is_none() {
+            crate::serial_println!("ATELIER_AVANT_OUBLIE date={} raison=melange", a.date);
+            continue;
+        }
+        avant.push((*a, e));
+    }
+    super::avant::montre(avant.iter().map(|a| a.0));
     RACINE_NOEUD.store(racine, Release);
-    Ok((Disque { emplacement, generation: s.generation, occupees, connus }, entrees.len(), octets))
+    Ok((Disque { emplacement, generation: s.generation, commis: Some(s.comme_avant()), avant, occupees, connus }, entrees.len(), octets))
 }
 
 fn fil() -> ! {

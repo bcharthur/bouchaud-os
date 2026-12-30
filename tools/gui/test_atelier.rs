@@ -782,6 +782,9 @@ fn les_raccourcis_sont_dans_la_barre_laterale_et_disjoints() {
     for i in 0..fichiers::RACCOURCIS.len() {
         let b = g.raccourci(i);
         assert!(dans(b, g.laterale()), "{i}");
+        // La fenetre telle que le bureau l'ouvre.
+        let ouverte = Geometrie::new(774, 440);
+        assert!(dans(ouverte.raccourci(i), ouverte.laterale()), "{i}");
         if let Some(p) = prec {
             assert!(b.y >= p.y + p.h, "{i}");
         }

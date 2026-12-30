@@ -141,6 +141,11 @@ pub fn secret(path: &str) -> bool {
         .any(|r| [DONNEES_PRIVEES, VERSIONS_D_AVANT].iter().any(|d| sous_arbre(r, d))) {
         return true;
     }
+    // Un etat d'avant garde les memes octets sous `/avant/DATE/`.
+    if path.strip_prefix("/avant/").and_then(|r| r.split_once('/'))
+        .is_some_and(|(_, r)| [DONNEES_PRIVEES, VERSIONS_D_AVANT].iter().any(|d| sous_arbre(r, d))) {
+        return true;
+    }
     if ecran_prive(path) {
         return true;
     }
@@ -167,6 +172,10 @@ fn programme_installe(path: &str) -> bool {
             || path.strip_prefix(racine).and_then(|r| r.strip_prefix('/')).is_some_and(|r| !r.starts_with('.'))
     })
 }
+
+/// BOUCHAUD_AVANT_V1 : les etats d'avant ne se modifient pas, qui que l'on soit.
+/// Un programme qui chiffrerait ou effacerait tout ne peut pas les atteindre.
+pub fn fige(path: &str) -> bool { sous_arbre(path, "/avant") }
 
 /// Ce que le systeme et le terminal executent : y ecrire serait agir plus tard
 /// avec les droits d'un autre.
