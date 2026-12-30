@@ -82,7 +82,7 @@ impl Minuteur {
         // Ce qui est passe.
         let piste = Boite::neuve(l / 2 - 176, HAUT + 146, 352, 6);
         t.pave(piste, 3, p.encre, 0x20);
-        let total = (c.duree as u64 * 1000).max(reste);
+        let total = (c.prevue as u64 * 1000).max(reste);
         let fait = (piste.w as u64 * (total - reste) / total) as i32;
         if c.etat != Etat::Pret && fait > 0 { t.pave(Boite { w: fait.max(6), ..piste }, 3, p.accent, 0xff); }
         let dit = match c.etat {
@@ -107,7 +107,7 @@ fn main() -> std::io::Result<()> {
         let maintenant = horloge.lit();
         if m.compte.sonne(maintenant) {
             m.garde();
-            w.previens(&compte::annonce(m.compte.duree))?;
+            w.previens(&compte::annonce(m.compte.prevue))?;
         }
         if !w.en_attente() { w.presente(|t| m.dessine(t, maintenant))?; }
         // Reveille au changement de chiffre ; immobile, il dort.

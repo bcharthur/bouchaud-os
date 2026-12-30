@@ -168,6 +168,10 @@ class Banc(BancAssistant):
         self.commande("cat /tmp/a | parle passe | cat > /tmp/d ; parle juge /tmp/d 1", "cat", 1)
         # Trop pour un tube : la ligne echoue, l'etage suivant ne part pas.
         self.commande("parle deluge | mkdir /tmp/apres", "parle", 0, "08f-trop")
+        # Un fichier qui existe n'est pas remplace par l'excuse d'un etage deborde.
+        self.commande("echo garde > /tmp/resultat", "echo", 1)
+        self.commande("parle deluge | parle > /tmp/resultat", "parle", 0)
+        self.commande("grep garde /tmp/resultat", "grep", 1, "08g-garde")
         self.commande("mkdir /tmp/apres", "mkdir", 1)
         depuis = self.taille()
         self.tape("parle long ; mkdir /tmp/trop\n")

@@ -20,7 +20,7 @@ use crate::users;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use crate::kernel::sync::SpinLock;
-use core::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering};
 
 // BOUCHAUD_SHELL_ETAT_VERROUILLE_V1 -- la fenetre Terminal execute une commande
 // sur son fil pendant que le bureau lit les variables exportees sur le sien :
@@ -44,8 +44,12 @@ pub fn take_stdin() -> Option<String> { take_stdin_octets().map(|o| String::from
 
 /// Une sortie trop longue pour un tube ou un fichier : ce qui en manque ne se
 /// verrait pas, alors rien n'est transmis.
-static DEBORDE: AtomicBool = AtomicBool::new(false);
-pub(crate) fn deborde() { DEBORDE.store(true, Ordering::Release) }
+///
+/// Un bit par sortie emboitee, celle qui deborde et celles qui la contiennent :
+/// `a | b > f` ne doit pas ecrire dans `f` l'excuse de `a`.
+static DEBORDE: AtomicU64 = AtomicU64::new(0);
+fn bit(profondeur: usize) -> u64 { 1 << profondeur.min(63) }
+pub(crate) fn deborde() { DEBORDE.fetch_or(bit(TRANSMISSIONS.load(Ordering::Acquire)), Ordering::AcqRel); }
 /// Sorties en cours vers un tube ou un fichier, et non vers quelqu'un.
 static TRANSMISSIONS: AtomicUsize = AtomicUsize::new(0);
 pub(crate) fn transmet() -> bool { TRANSMISSIONS.load(Ordering::Acquire) != 0 }
@@ -55,9 +59,10 @@ fn commence_sortie() {
 }
 /// Ce qu'un etage a ecrit, ou `None` (et c'est dit) s'il y en avait trop.
 fn sortie_entiere() -> Option<Vec<u8>> {
-    TRANSMISSIONS.fetch_sub(1, Ordering::AcqRel);
+    let profondeur = TRANSMISSIONS.fetch_sub(1, Ordering::AcqRel);
     let o = vga::capture_take().unwrap_or_default();
-    if !DEBORDE.swap(false, Ordering::AcqRel) { return Some(o); }
+    if DEBORDE.fetch_and(!bit(profondeur), Ordering::AcqRel) & bit(profondeur) == 0 { return Some(o); }
+    if profondeur > 1 { deborde(); }
     println!("sortie trop longue ({} Mio au plus) : rien n'a été transmis", crate::gui::apps::terminal_exec::TRANSMIS_MAX >> 20);
     None
 }
