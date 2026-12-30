@@ -82,6 +82,13 @@ pub const FINAL_KO: bool = match option_env!("BOUCHAUD_BANC_FINAL_KO") {
     None => false,
 };
 
+/// Le banc finit-il par une panique noyau plutot que par une extinction ?
+/// La cle doit alors porter l'enregistrement fatal.
+pub const PANIQUE: bool = match option_env!("BOUCHAUD_BANC_PANIQUE") {
+    Some(v) => !matches!(v.as_bytes(), b"0" | b"non" | b"off"),
+    None => false,
+};
+
 /// Les pannes artificielles sont-elles armees ?
 ///
 /// Le banc d'endurance mesure une DUREE, pas une reprise : il tourne sans
@@ -270,6 +277,16 @@ fn fil_arbitre() -> ! {
             );
         }
         if ecoule >= SECONDES * NS {
+            if PANIQUE {
+                // Un systeme installe ecrit sur son disque interne : meme
+                // partition que la cle du banc, presentee en NVMe.
+                if option_env!("BOUCHAUD_BANC_PANIQUE") == Some("nvme") {
+                    usb::blackbox_pose_nvme(34, 65536);
+                    let _ = crate::kernel::blackbox::checkpoint("banc-nvme");
+                    crate::kernel::task::sleep_ticks(1000);
+                }
+                panic!("BANC_IO_PANIQUE voulue par le banc");
+            }
             // LE VIDAGE FINAL EST SABORDE ICI, ET PAS PLUS TOT.
             //
             // Arme apres le checkpoint, juste avant l'extinction : les trois

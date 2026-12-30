@@ -45,6 +45,8 @@ pub mod lab; // LAB MODE : anneau d'evenements, auditeur, debugger distant
 
 #[path = "debug/blackbox.rs"]
 pub mod blackbox; // BOUCHAUD_TRIGKEY_BLACKBOX_V1
+#[path = "debug/panique_voulue.rs"]
+pub mod panique_voulue;
 #[path = "debug/blackbox_depart.rs"]
 pub mod blackbox_depart;
 #[path = "debug/souffle.rs"]

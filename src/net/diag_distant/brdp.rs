@@ -138,6 +138,8 @@ pub enum Commande {
 
     // BOUCHAUD_P0_REMOTE_CONTROL_V1
     SystemReboot,
+    /// Panique voulue sur le fil du bureau, images de laboratoire seulement.
+    SystemPanique,
     SystemShutdown,
     BrowserStart,
     BrowserStop,
@@ -260,6 +262,7 @@ impl Commande {
             Commande::InternetProofStatus => 20,
             // BOUCHAUD_P0_REMOTE_CONTROL_V1
             Commande::SystemReboot => 100,
+            Commande::SystemPanique => 102,
             Commande::SystemShutdown => 101,
             Commande::BrowserStart => 110,
             Commande::BrowserStop => 111,
@@ -299,7 +302,7 @@ impl Commande {
 
     pub fn est_controle(&self) -> bool {
         matches!(self,
-            Commande::SystemReboot | Commande::SystemShutdown |
+            Commande::SystemReboot | Commande::SystemPanique | Commande::SystemShutdown |
             Commande::BrowserStart | Commande::BrowserStop | Commande::BrowserRestart |
             Commande::NavigateurOuvre { .. } |
             Commande::ProcessKill { .. } | Commande::ProcessKillTree { .. } |
@@ -888,6 +891,7 @@ pub fn analyse(ligne: &[u8]) -> Result<Commande, Erreur> {
         }
         // BOUCHAUD_P0_REMOTE_CONTROL_V1
         b"system reboot" => Ok(Commande::SystemReboot),
+        b"system panique" => Ok(Commande::SystemPanique),
         b"system shutdown" => Ok(Commande::SystemShutdown),
         b"browser start" => Ok(Commande::BrowserStart),
         b"browser stop" => Ok(Commande::BrowserStop),

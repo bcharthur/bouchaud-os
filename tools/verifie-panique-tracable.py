@@ -92,6 +92,16 @@ def main():
                     "ne repond pas couterait alors l'affichage, qui est la seule "
                     "chose qu'on ait toujours."
                 )
+            # Les releves peuvent ne jamais rendre la main : la trace passe
+            # avant eux, puis les emporte a leur tour.
+            releve = handler.find("releve_contexte_courant")
+            second = handler.find("blackbox::vide_en_panique")
+            if not 0 <= cle < releve < second:
+                fautes.append(
+                    "panic.rs : la trace doit partir AVANT les releves, puis une "
+                    "seconde fois apres eux (panique du 30 decembre 2026, dont "
+                    "rien n'etait sur le disque)."
+                )
         # 2. Le message se formate sans allouer.
         if "MessagePanique" not in panic:
             fautes.append(
@@ -147,7 +157,10 @@ def main():
                     "en memoire. Une cle absente couterait alors la trace "
                     "entiere, alors qu'elle ne devrait rien couter du tout."
                 )
-            if "BUDGET_FATAL_NS" not in pan:
+            vide = corps(bb, "pub fn vide_en_panique()") or ""
+            if "vide_en_panique()" not in pan:
+                fautes.append("blackbox.rs : `panique` ne vide plus vers le support.")
+            if "BUDGET_FATAL_NS" not in vide:
                 fautes.append(
                     "blackbox.rs : le vidage de panique n'est plus borne. Une "
                     "panique qui attendrait sans fin remplacerait un diagnostic "

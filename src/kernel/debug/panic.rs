@@ -102,6 +102,22 @@ fn panic(info: &PanicInfo) -> ! {
         None => crate::platform::pc::ecran_faute::affiche_panique("?", 0, Some(message.texte())),
     }
 
+    // LA TRACE PART SUR LE SUPPORT AVANT LES RELEVES.
+    //
+    // COM1 n'existe pas sur la machine de reference : ce qui n'est pas ecrit
+    // ici est perdu. Le 30 decembre 2026, l'ecriture venait en dernier ; le
+    // bureau a panique, la machine a redemarre, et rien n'etait sur le disque.
+    // L'enregistrement est pose EN MEMOIRE d'abord, puis vide avec un budget
+    // borne : une panique qui attendrait sans fin remplacerait un diagnostic
+    // par un ecran noir.
+    let lieu = info.location();
+    crate::kernel::blackbox::panique(
+        cpu,
+        lieu.map(|l| l.file()).unwrap_or("?"),
+        lieu.map(|l| l.line()).unwrap_or(0),
+        message.texte(),
+    );
+
     vga::set_color(vga::COLOR_RED);
     println!("");
     println!("*** KERNEL PANIC ***");
@@ -120,25 +136,8 @@ fn panic(info: &PanicInfo) -> ! {
     idt::releve_contexte_courant(cpu, None);
     serial_println!("======== fin du releve ========");
 
-    // LA TRACE PART SUR LA CLE, PARCE QUE COM1 N'EXISTE PAS ICI.
-    //
-    // Tout ce qui precede va sur COM1. La machine de reference n'en a pas : la
-    // panique du 17 septembre n'a donc laisse que huit lignes a l'ecran, et
-    // l'archive ne contenait pas un mot de la session. Quatre sessions passees
-    // a rendre l'enregistreur increvable, et le seul evenement qu'il devait
-    // absolument retenir ne lui etait jamais confie.
-    //
-    // `fatal_best_effort` pose l'enregistrement EN MEMOIRE d'abord -- ce qui ne
-    // peut pas echouer -- puis tente un vidage borne vers la cle. Le budget est
-    // borne : une panique qui attendrait sans fin remplacerait un diagnostic
-    // par un ecran noir.
-    let lieu = info.location();
-    crate::kernel::blackbox::panique(
-        cpu,
-        lieu.map(|l| l.file()).unwrap_or("?"),
-        lieu.map(|l| l.line()).unwrap_or(0),
-        message.texte(),
-    );
+    // Les releves ci-dessus, a leur tour.
+    crate::kernel::blackbox::vide_en_panique();
 
     smp::arrete_les_autres_cpu();
     // BOUCHAUD_LAB_PANIQUE_REDEMARRE_V1 -- profil LAB uniquement.

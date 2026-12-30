@@ -236,6 +236,7 @@ pub fn quittes(avant: &Plan, apres: &Plan, mut sale: impl FnMut(Rect)) {
 /// Repose dans l'image du bureau les pixels que le GPU va chercher lui-meme :
 /// une capture lit cette image.
 pub fn materialise(wins: &[Win]) {
+    crate::kernel::panique_voulue::execute();
     crate::gui::atelier::fond::materialise();
     let plan = *COURANT.lock();
     for f in plan.fenetres.iter().flatten() {
