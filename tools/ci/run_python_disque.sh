@@ -106,7 +106,8 @@ PY
 joue() {  # joue NOM
   local nom=$1 code
   set +e
-  timeout 900 qemu-system-x86_64 ${QEMU_ACCEL:-} \
+  # Sans carte reseau : le DHCP du noyau ecrivait au milieu des lignes attendues.
+  timeout 900 qemu-system-x86_64 ${QEMU_ACCEL:-} -nic none \
     -drive format=raw,file="$BOOT",snapshot=on \
     -drive format=raw,file="$OUT/$nom.img" \
     -m 2048 -display none -no-reboot \
