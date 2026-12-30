@@ -133,6 +133,8 @@ static ERREURS: AtomicU64 = AtomicU64::new(0);
 static DELAIS: AtomicU64 = AtomicU64::new(0);
 /// Delais consecutifs sur le chemin d'entree-sortie.
 static DELAIS_SUITE: AtomicU64 = AtomicU64::new(0);
+/// Heure de la derniere echeance, pour ne compter un silence qu'une fois.
+static DERNIERE_ECHEANCE_MS: AtomicU64 = AtomicU64::new(0);
 /// Le disque a-t-il ete retire du service apres des delais repetes ?
 static HORS_SERVICE: AtomicBool = AtomicBool::new(false);
 /// Requetes refusees parce que le pilote etait deja occupe trop longtemps.
@@ -1367,13 +1369,14 @@ impl PiloteNvme {
                         octets,
                     );
                 }
+                let depart = crate::kernel::timer::monotonic_ms();
                 if let Err(raison) =
                     transfert_es(&ctx, ecriture, requete.lba + faits as u64, lot as u32)
                 {
                     // Sur echeance, l'emplacement N'EST PAS rendu : il est en
                     // quarantaine, et seul l'achevement tardif le liberera.
                     if raison == "delai" {
-                        note_delai_es();
+                        note_delai_es(depart);
                     } else {
                         rend_le_jeton(emplacement);
                     }
@@ -1445,6 +1448,7 @@ impl PiloteNvme {
             return Achevement::Erreur;
         };
         let sqe = commande_vidange(cid, ctx.nsid);
+        let depart = crate::kernel::timer::monotonic_ms();
         let resultat = emet_es(&sqe, LIMITE_VIDANGE_MS);
         // Une vidange qui expire laisse elle aussi son emplacement en
         // quarantaine : le controleur n'a rien annule.
@@ -1459,7 +1463,7 @@ impl PiloteNvme {
             }
             Err(raison) => {
                 if raison == "delai" {
-                    note_delai_es();
+                    note_delai_es(depart);
                 }
                 Achevement::Erreur
             }
@@ -1660,7 +1664,11 @@ pub fn hors_service() -> bool {
 
 /// Compte un delai sur le chemin d'entree-sortie, et retire le disque du
 /// service quand ils s'enchainent.
-fn note_delai_es() {
+fn note_delai_es(depart_ms: u64) {
+    let derniere = DERNIERE_ECHEANCE_MS.fetch_max(crate::kernel::timer::monotonic_ms(), Ordering::AcqRel);
+    if !nouveau_silence(depart_ms, derniere) {
+        return;
+    }
     let suite = DELAIS_SUITE.fetch_add(1, Ordering::AcqRel) + 1;
     if suite >= DELAIS_AVANT_HORS_SERVICE && !HORS_SERVICE.swap(true, Ordering::AcqRel) {
         crate::serial_println!(

@@ -577,3 +577,23 @@ fn la_reinitialisation_libere_tous_les_emplacements() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Un silence du disque ne compte qu'une fois.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn des_commandes_figees_ensemble_sont_un_seul_silence() {
+    let (mut derniere, mut suite) = (0, 0);
+    let mut expire = |depart: u64, maintenant: u64| {
+        suite += nouveau_silence(depart, derniere) as u32;
+        derniere = derniere.max(maintenant);
+        suite
+    };
+    // Quatre lectures parties ensemble, un silence de deux secondes.
+    for (depart, fin) in [(1000, 3000), (1001, 3001), (1001, 3002), (1002, 3002)] {
+        assert_eq!(expire(depart, fin), 1);
+    }
+    // La suivante part apres : si elle expire aussi, le disque est muet.
+    assert_eq!(expire(3010, 5010), 2);
+}
