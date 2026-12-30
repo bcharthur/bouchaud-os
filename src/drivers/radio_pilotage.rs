@@ -92,7 +92,7 @@ pub fn demande(charge: &[u8]) -> bool {
         }
         [2] => lance(13),
         // Connecter un appareil : adresse, type d'adresse.
-        [3, a @ .., type_adresse] if a.len() == 6 => connecte_appareil(a.try_into().unwrap_or([0; 6]), *type_adresse & 1),
+        [3, a @ .., type_adresse] if a.len() == 6 => connecte_appareil(a.try_into().unwrap_or([0; 6]), (*type_adresse).min(2)),
         [4] => { APPAREIL_VOULU.store(false, Ordering::Release); true }
         _ => false,
     }
@@ -134,14 +134,16 @@ fn fil_appareil() -> ! {
     let vise = *APPAREIL.lock();
     if let Some((adresse, type_adresse)) = vise {
         let debut = crate::kernel::timer::monotonic_ms();
-        let issue = bluetooth::pilote::connecte_hid(adresse, type_adresse, |actif| {
+        let garde = |actif| {
             if actif && !APPAREIL_ACTIF.swap(true, Ordering::AcqRel) {
                 crate::serial_println!("BOUCHAUD_BT_APPAREIL actif=1 en_ms={}", crate::kernel::timer::monotonic_ms() - debut);
             }
             // Un appairage qui n'aboutit pas ne retient pas la radio.
             APPAREIL_VOULU.load(Ordering::Acquire)
                 && (actif || crate::kernel::timer::monotonic_ms() - debut < 30_000)
-        });
+        };
+        // Type 2 : une enceinte ou un casque (Bluetooth classique).
+        let issue = if type_adresse == 2 { bluetooth::son::joue(adresse, garde) } else { bluetooth::pilote::connecte_hid(adresse, type_adresse, garde) };
         crate::serial_println!("BOUCHAUD_BT_APPAREIL fin={:?}", issue);
         let actif = APPAREIL_ACTIF.swap(false, Ordering::AcqRel);
         *RELEVE.lock() = Releve { action: 14, reussie: actif, texte: match issue {
@@ -216,7 +218,13 @@ fn execute(n: u8) -> (bool, String) {
         }
         7 => match bluetooth::hci::scanne(&mut bluetooth::transport::Usb, 400) {
             Ok(vus) => {
-                let mut s = alloc::format!("{} peripherique(s)\n", vus.len());
+                let audio = bluetooth::son::cherche();
+                let mut s = alloc::format!("{} peripherique(s)\n", vus.len() + audio.len());
+                for p in audio {
+                    let a = p.adresse;
+                    let _ = writeln!(s, "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} rssi={} type=2 {}", a[0], a[1], a[2], a[3], a[4], a[5], p.rssi,
+                        p.nom.as_deref().map(lisible).unwrap_or_default());
+                }
                 for p in vus.iter().take(32) {
                     let a = p.adresse;
                     let _ = writeln!(s, "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} rssi={} type={} {}", a[0], a[1], a[2], a[3], a[4], a[5], p.rssi,
@@ -270,6 +278,12 @@ fn execute(n: u8) -> (bool, String) {
         },
         16 => {
             LIAISON_VOULUE.store(false, Ordering::Release);
+            // L'appareil connecte raccroche avant que la radio se taise.
+            APPAREIL_VOULU.store(false, Ordering::Release);
+            for _ in 0..100 {
+                if APPAREIL.lock().is_none() { break; }
+                crate::kernel::task::sleep_ticks(crate::kernel::timer::ms_to_ticks(20));
+            }
             if crate::drivers::e1000::wifi_porte_le_trafic() { crate::net::bascule::vers_ethernet(); }
             wifi::eteint();
             (true, String::from("Wi-Fi \u{e9}teint"))
@@ -341,13 +355,16 @@ pub fn surveille_la_liaison() {
 }
 
 const DOSSIER: &str = ".bouchaud";
-const FICHIER: &str = "wifi";
 
 fn memorise(ssid: &[u8], pmk: Option<&[u8; 32]>) -> &'static str {
+    range("wifi", &crate::net::wifi::memoire::encode(ssid, pmk))
+}
+
+/// Un secret de radio, lisible du seul systeme.
+pub fn range(fichier: &str, texte: &str) -> &'static str {
     if !crate::platform::pc::installation::systeme_monte() {
         return "non memorise : partition d'etat absente";
     }
-    let texte = crate::net::wifi::memoire::encode(ssid, pmk);
     // Sous le verrou du RAMFS : aucune E/S.
     let ecrit: Option<()> = (|| {
         let mut fs = crate::fs::ramfs::fs();
@@ -356,7 +373,7 @@ fn memorise(ssid: &[u8], pmk: Option<&[u8; 32]>) -> &'static str {
             Some(d) => d,
             None => fs.mkdir_at(racine, DOSSIER).ok()?,
         };
-        let f = fs.touch_at(d, FICHIER).ok()?;
+        let f = fs.touch_at(d, fichier).ok()?;
         fs.nodes[f].mode = 0o600;
         if !fs.write_node_bytes(f, texte.as_bytes()) {
             return None;

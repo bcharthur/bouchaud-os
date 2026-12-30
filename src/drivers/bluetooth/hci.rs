@@ -52,6 +52,33 @@ pub fn commande(opcode: u16, params: &[u8]) -> Vec<u8> {
     v
 }
 
+/// Recolle ce que l'USB livre par morceaux d'un paquet (64 octets a pleine
+/// vitesse) : un evenement ou une trame ACL dit sa longueur en tete.
+#[derive(Default)]
+pub struct Remontage { partiel: Vec<u8> }
+
+impl Remontage {
+    pub const fn new() -> Self { Remontage { partiel: Vec::new() } }
+
+    pub fn recoit(&mut self, acl: bool, morceau: &[u8]) -> Option<Vec<u8>> {
+        self.partiel.extend_from_slice(morceau);
+        let p = &self.partiel;
+        let attendu = match (acl, p.len()) {
+            (false, 2..) => 2 + p[1] as usize,
+            (true, 4..) => 4 + u16::from_le_bytes([p[2], p[3]]) as usize,
+            _ => usize::MAX,
+        };
+        if p.len() >= attendu {
+            let mut entier = core::mem::take(&mut self.partiel);
+            entier.truncate(attendu);
+            return Some(entier);
+        }
+        // Un paquet court finit le transfert : la suite ne viendra pas.
+        if morceau.len() % 64 != 0 || attendu > 4096 { self.partiel.clear(); }
+        None
+    }
+}
+
 /// Evenement decode.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Evenement {
