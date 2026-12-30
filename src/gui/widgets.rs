@@ -2001,8 +2001,7 @@ fn draw_recherche(mx: i32, my: i32) {
     let p = crate::gui::atelier::reglages::palette();
     let Some(etat) = crate::gui::recherche::etat() else { return };
     let (l, h) = (fb::width() as i32, fb::height() as i32);
-    let n = etat.resultats.len();
-    let cadre = r::panneau(l, h, n);
+    let cadre = r::panneau(l, h, etat.lignes());
     matiere::plaque_verre(rect_de(cadre), (r::BARRE / 2) as u32, p.verre_panneau);
     loupe(cadre.x + 30, cadre.y + r::BARRE / 2 - 2, 9, p.encre_douce);
     let (texte, couleur) = if etat.requete.est_vide() {
@@ -2015,6 +2014,11 @@ fn draw_recherche(mx: i32, my: i32) {
         let w = fb::text_width(etat.requete.avant(), 22.0, false) as i32;
         matiere::pave(crate::gui::windowing::Rect::new(cadre.x + 56 + w, cadre.y + 15, 2, 26), 1,
             p.accent, 0xff);
+    }
+    if etat.resultats.is_empty() && etat.lignes() != 0 {
+        let c = r::ligne(l, h, 0);
+        fb::draw_text_prop((c.x + 14) as usize, (c.y + 11) as usize,
+            "Aucune application ni aucun fichier de ce nom", p.encre_tenue, 15.0, false);
     }
     let survol = window::ligne_menu_survolee(mx, my);
     for (i, e) in etat.resultats.iter().enumerate() {
@@ -2050,8 +2054,8 @@ fn draw_recherche(mx: i32, my: i32) {
     }
 }
 
-/// L'icone officielle du paquet. Sans elle, une application tierce reste sans
-/// image : jamais d'icone inventee. La Bibliotheque, application du systeme,
+/// L'icone officielle du paquet. Sans elle, l'initiale, comme dans la barre :
+/// jamais d'icone inventee. La Bibliotheque, application du systeme,
 /// partage celle de Logiciels.
 fn icone_installee(app: &crate::gui::bibliotheque::Installee, x: usize, y: usize, cote: usize) {
     if let Some(png) = &app.icone {
@@ -2060,6 +2064,9 @@ fn icone_installee(app: &crate::gui::bibliotheque::Installee, x: usize, y: usize
         if let Some(icone) = crate::gui::icones::pour_kind(window::KIND_LOGICIELS) {
             crate::gui::icones::dessine(icone, x, y, cote);
         }
+    } else {
+        let c = cote as i32;
+        tuile_initiale(crate::gui::atelier::dock::Boite { x: x as i32, y: y as i32, w: c, h: c }, &app.nom);
     }
 }
 

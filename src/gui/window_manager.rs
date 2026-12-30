@@ -580,7 +580,7 @@ fn anime_menu(ouvre: bool) {
     let (ilot, rayon) = if window::menu_fenetre().is_some() {
         (pastille(), 10)
     } else if window::recherche_ouverte() {
-        let n = crate::gui::recherche::etat().map_or(0, |e| e.resultats.len());
+        let n = crate::gui::recherche::etat().map_or(0, |e| e.lignes());
         cadre = recherche::panneau(fb::width() as i32, fb::height() as i32, n);
         (pastille(), (recherche::BARRE / 2) as u32)
     } else if window::lanceur() {
@@ -3818,6 +3818,10 @@ fn ouvre_dans_notes(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, chemi
 fn lance_installee(wins: &mut Vec<Win>, home: usize, degats: &mut Degats, exec: &str, nom: &str) -> bool {
     if exec.ends_with(crate::gui::bibliotheque::NATIVE) {
         ouvre_native(wins, home, degats, exec)
+    } else if let Some(programme) = crate::gui::bibliotheque::programme(exec) {
+        // Lui seul sait preparer l'ecran, OpenGL ou Wine, et dire ce qui manque.
+        let env = [alloc::format!("BO_LOGICIELS_OUVRE={programme}")];
+        lance_application_zone_env(wins, home, degats, CHEMIN_LOGICIELS, "Logiciels", (640, 440), &env)
     } else {
         lance_application_zone(wins, home, degats, exec, nom, (700, 480))
     }

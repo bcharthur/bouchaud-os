@@ -483,15 +483,16 @@ static void desinstalle(void)
     scanne();
 }
 
-static void ouvre(void)
+/* Vrai : le bureau a recu la demande. */
+static int ouvre(void)
 {
-    if (!n) return;
+    if (!n) return 0;
     const char *nom = liste[choix].nom;
     char man[300], l[300], cmd[320] = "";
     if (liste[choix].programme) {
         occupe("Ouverture...");
         prepare_programme(installe_dans(nom));
-        if (prog("pret", nom)) return;
+        if (prog("pret", nom)) return 0;
         snprintf(cmd, sizeof cmd, "/usr/bin/app-%s", nom);
     }
     snprintf(man, sizeof man, ETAT "/%s.files", nom);
@@ -501,12 +502,13 @@ static void ouvre(void)
             if (!strncmp(l, "usr/bin/", 8)) { l[strcspn(l, "\n")] = 0; snprintf(cmd, sizeof cmd, "/%s", l); break; }
         fclose(f);
     }
-    if (!cmd[0]) { snprintf(statut, sizeof statut, "%s n'est pas installé", nom); return; }
+    if (!cmd[0]) { snprintf(statut, sizeof statut, "%s n'est pas installé", nom); return 0; }
     char t[400]; int k = snprintf(t, sizeof t, "x11:%s", cmd);
     fprintf(stderr, "LOGICIELS_OUVRE nom=%s commande=%s\n", nom, cmd);
     envoie(BO_GUI_TITLE, t, (uint32_t)k);
     /* C'est le bureau qui lance : ici, rien ne dit encore que la fenetre viendra. */
     snprintf(statut, sizeof statut, "%s : ouverture demandée, sa fenêtre va apparaître", nom);
+    return 1;
 }
 
 static void clic(int x, int y)
@@ -618,6 +620,17 @@ int main(void)
     if (poll(&f, 1, 200) > 0) tour();
     dessine();
     fprintf(stderr, "LOGICIELS_PRET fichiers=%d\n", n);
+    /* BOUCHAUD_LANCEUR_PROGRAMMES_V1 : ouvert par le lanceur pour CE programme.
+     * Reussi, cette fenetre n'a plus rien a dire ; sinon elle dit ce qui manque. */
+    const char *voulu = getenv("BO_LOGICIELS_OUVRE");
+    if (voulu) {
+        choisit(voulu);
+        if (n && !strcmp(liste[choix].nom, voulu)) {
+            unsetenv("BO_LOGICIELS_OUVRE");
+            if (ouvre()) { dessine(); sleep(1); return 0; }
+        } else snprintf(statut, sizeof statut, "Ce programme n'est plus installé.");
+        dessine();
+    }
     for (;;) {
         f.revents = 0;
         /* Un telechargement qui se termine apparait seul dans la liste. */
